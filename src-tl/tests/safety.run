@@ -170,3 +170,9 @@ build0 < tests/safety/ok_span.tl
 check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
 build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
+build0 < tests/safety/ok_once_grow.tl
+check0 < tests/safety/ok_once_grow.tl => tests/safety/ok_once_grow.report
+!1 build0 < tests/safety/reject_once_reset.tl => tests/safety/reject_once_reset.out
+!1 check0 < tests/safety/reject_once_reset.tl => tests/safety/reject_once_reset.report
+!1 build0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.out
+!1 check0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.report
