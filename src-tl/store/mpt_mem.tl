@@ -568,7 +568,11 @@ fn mm_col(n: u64) -> u64 {
     } else if t == MM_BRANCH {
         let m = mm_w(n, MM_DM);
         let i = 0;
-        if m & (m - 1) != 0 && mm_pf_code != 0 {
+        let more = 0;
+        if m != 0 {
+            more = m & (m - 1);
+        }
+        if more != 0 && mm_pf_code != 0 {
             // two or more to walk: the later ones' lines are on their way
             // while the first one's subtrie is walked
             while i < 16 fuel 16 {
