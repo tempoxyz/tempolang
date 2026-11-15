@@ -55,10 +55,13 @@ fn get_num() -> u64 {
     return put(d);
 }
 
-fn put_limbs(a: u64) -> u64 {
+@total fn put_limbs(a: u64) -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
         sp();
+        if a >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
         put_num(limb[a * 4 + j]);
         j = j + 1;
     }
@@ -79,10 +82,14 @@ fn cmd_op() -> u64 {
     let op = get_num();
     if op >= n_ops {
         flush();
-        exit(5);
+        rt_fatal(5);
     }
     let p = 0;
-    while p < op_np[op] fuel MAX_PARAMS {
+    let np = op_np[op];
+    if np > MAX_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    while p < np fuel MAX_PARAMS {
         let j = 0;
         while j < 4 fuel 4 {
             limb[(IS_ARG + p) * 4 + j] = get_num();
@@ -93,7 +100,7 @@ fn cmd_op() -> u64 {
     // Address arguments must fit in 160 bits, u64 ones in 64.
     if !it_args_ok(op) {
         flush();
-        exit(6);
+        rt_fatal(6);
     }
     return run_op(op);
 }
@@ -112,7 +119,7 @@ fn cmd_put() -> u64 {
     let s = get_num();
     if s >= n_states {
         flush();
-        exit(5);
+        rt_fatal(5);
     }
     get_slot(G_K0);
     get_slot(G_K1);
@@ -161,6 +168,9 @@ fn run_op(op: u64) -> u64 {
     if inv == NIL {
         put('-');
     } else {
+        if inv >= MAX_INVS {
+            fail(K_LIMIT, 0);
+        }
         put_src(inv_s[inv], inv_e[inv]);
     }
     return put('\n');
@@ -211,12 +221,12 @@ var rng: u64;
 }
 
 // Uniform in 0..n.
-fn below(n: u64) -> u64 {
+@total fn below(n: u64) -> u64 {
     mul64(rnext(), n);
     return m_hi;
 }
 
-fn gen_init() -> u64 {
+@total fn gen_init() -> u64 {
     u_set(G_POOL, 0, 0, 0, 0);
     u_set(G_POOL + 1, 1, 0, 0, 0);
     u_set(G_POOL + 2, 2, 0, 0, 0);
@@ -224,18 +234,22 @@ fn gen_init() -> u64 {
     u_set(G_POOL + 4, 1, 0, 549453824, 0);
     u_set(G_POOL + 5, U64_MAX, U64_MAX, M32, 0);
     u_set(G_ONE, 1, 0, 0, 0);
-    g_nb32 = 3;
     g_b32[0] = G_POOL;
     g_b32[1] = G_POOL + 1;
     g_b32[2] = G_POOL + 2;
+    let nb = 3;
     let c = 0;
     while c < n_consts fuel MAX_CONSTS {
         if cn_ty[c] == 3 {
-            g_b32[g_nb32] = CN_SLOT + c;
-            g_nb32 = g_nb32 + 1;
+            if nb >= 24 {
+                fail(K_LIMIT, 0);
+            }
+            g_b32[nb] = CN_SLOT + c;
+            nb = nb + 1;
         }
         c = c + 1;
     }
+    g_nb32 = nb;
     return 0;
 }
 
@@ -253,6 +267,9 @@ fn gen_init() -> u64 {
 
 fn dom_at(t: u64, i: u64) -> u64 {
     if t == 3 {
+        if i >= 24 {
+            fail(K_LIMIT, 0);
+        }
         return g_b32[i];
     }
     return G_POOL + i;
@@ -333,8 +350,16 @@ fn gen_env() -> u64 {
 // random words.
 fn ir_interesting(d: u64) -> u64 {
     let v = below(n_states);
-    let k0 = G_POOL + below(6);
-    let k1 = G_POOL + below(6);
+    let r0 = below(6);
+    if r0 >= 6 {
+        fail(K_LIMIT, 0);
+    }
+    let k0 = G_POOL + r0;
+    let r1 = below(6);
+    if r1 >= 6 {
+        fail(K_LIMIT, 0);
+    }
+    let k1 = G_POOL + r1;
     st_get(G_X, v, k0, k1);
     let c = below(16);
     if c < 2 {
@@ -377,6 +402,9 @@ fn cmd_gen() -> u64 {
     gen_init();
     gen_env();
     let i = 0;
+    if n > 1000000000 {
+        fail(K_LIMIT, 0);
+    }
     while i < n fuel 1000000000 {
         if below(64) == 0 {
             gen_env();
@@ -386,6 +414,9 @@ fn cmd_gen() -> u64 {
         sp();
         put_num(op);
         let p = 0;
+        if op >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
         while p < op_np[op] fuel MAX_PARAMS {
             let t = pa_ty[op_p0[op] + p];
             if t == 0 {
@@ -451,7 +482,7 @@ fn ir_go() -> u64 {
             cmd_put();
         } else {
             flush();
-            exit(4);
+            rt_fatal(4);
         }
     }
     flush();

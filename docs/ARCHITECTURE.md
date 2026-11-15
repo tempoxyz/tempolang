@@ -77,6 +77,7 @@ document until it has them.
 | Node functions @total, second pass: what tlc infer0 proves on the validator build gets @total (with @span where its proof rests on a requirement unchecked callers never prove), and the 36 slot accessors whose proofs rested on their callers' argument ranges get written @pre bounds; fixpoint over the validator and follower builds | node 2,366 of 56,758 function lines checked (4.2%, from 1,978, 3.5%), 54 more @total functions; src-tl 21,445 of 246,686 (8.7%, from 8.5%) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass; check0 on the validator build alloc_in_run 0, violations unchanged (89) |
 | Node leaf helpers: @total over the validator build, byte loops @trusted with reasons (scripts/meter.sh) | node 1,515 of 56,296 function lines checked (2.7%, from 1,150, 2.0%), 68 @trusted in 8 functions; src-tl 5,278 of 239,928 (2.2%, from 2.0%) | [#347](https://github.com/tempoxyz/tempolang/pull/347) | (next docs change) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 violations 0 |
 | autototal over the node builds: @total on every node, store, lib, crypto, drivers and net function tlc check0 proves in all 45 build inputs (scripts/autototal.sh) | src-tl 17,303 of 243,508 function lines checked (7.1%, from 15,879, 6.5%); node 1,885 of 56,404 (3.3%, from 1,515, 2.7%); follower and validator ELFs byte-identical | [#366](https://github.com/tempoxyz/tempolang/pull/366) | (next docs change) | Hand: scripts/meter.sh --check; tests/node/check0/run.sh violations 0 |
+| Compiler checks: range facts, capacity guards and autototal over src-tl/tlc.files; x86.tl, u256.tl and tl0c/effects.tl fully checked (scripts/autototal.sh, scripts/meter.sh) | compiler trap sites proven 29.4% -> 71.8% (unproven 3,635 of 12,882); checked compiler functions 524 of 1,166 (523 @total, from 65); src-tl 27,584 of 250,740 function lines checked (11.0%, from 21,057, 8.5%); seed fixed point byte-identical | [#336](https://github.com/tempoxyz/tempolang/pull/336) | (next docs change) | Hand: scripts/bootstrap.sh; scripts/meter.sh --check; scripts/autototal.sh src-tl/tlc.files |
 
 Unreferenced (no number here, or no run on record):
 
@@ -638,10 +639,80 @@ Ratchet: checked >= 10.6% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 26,478 | 10.7% |
-| `@trusted` | 2,508 | 1.0% |
-| legacy, unchecked (`@legacy;` files) | 219,259 | 88.3% |
-| total | 248,245 | |
+| checked (by default or `@total`) | 36,425 | 14.4% |
+| `@trusted` | 2,666 | 1.1% |
+| legacy, unchecked (`@legacy;` files) | 213,958 | 84.6% |
+| total | 253,049 | |
+
+Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
+with intervals per local, and also: scalar globals tracked like locals
+inside a function until a call; inferred ranges for globals without an
+initializer or `@range` (a global indexing arrays of length up to L gets
+the candidate `<= L`, an array whose elements index such arrays the
+element range; walks drop every candidate some store can break until none
+breaks, so the rest hold inductively in that build); an invariant for each
+local a loop assigns (one quiet walk of the body from any state); guards
+that end in a function that never returns (`if n == CAP { t0_fail(45); }`),
+and an else that leaves; `x + K op e` comparisons; each function's return
+interval at its calls; u8 parameters; and a `priv` function's parameters
+in the range its callers (all in its file) pass. `tlc check0` lists every
+unproven site as `site L kind K` and the summary ends `inferred N dropped
+M`. A function whose body ends in `return f(...)` of such a function never
+returns either (parse.tl's `fail_m`), so its guards count too. With
+capacity guards added before the unguarded pushes of the compiler's lexers,
+parsers and prover (and the symbol interner's counters updated before its
+byte loop, whose call would forget them), the proven trap sites of
+src-tl/tlc.files went from 29.4% to 42.0% (unproven 6,394 of 11,033). The
+rest are mostly indexes by the parser position and by token values (which
+hold symbols or literal values, so no range is inferred) and functions that
+call unchecked ones. `ok_range_facts.tl`, `ok_noret_return.tl` and
+`reject_range_unguarded.tl` (65) pin it; `reject_glob_track_calls.tl` and
+`reject_glob_track_stores.tl` (65) keep a tracked scalar global in the
+store-join of the inferred ranges, `ok_cond_bracket_and.tl` splits a
+condition only outside brackets, and an invariant walk runs only for a
+loop body under 512 tokens outside another one, so deep nests stay linear.
+
+`scripts/autototal.sh [--apply] LIST[:LIST...] [REGEX]` reports, per file,
+the share of trap sites proven, the blockers of unchecked functions by kind
+and the functions one or two sites short; with `--apply` it marks `@total`
+every function with no unproven site, then drops the mark from every
+function whose check fails (usually a call to an unchecked one, 66) until
+every listed build checks clean. It is the one marker for inferred
+functions too. Applied to the compiler it marked 65 functions (checked 5,278 to
+5,894 lines on main with the latest passes).
+
+The compiler's own trap sites then went further, by edits a checker can read
+rather than new rules: a capacity guard (`if v >= LEN { fail }`) before each
+index by a parameter or a local that is never reassigned, bounded by the
+array's length (an id by its table's capacity); `if n > F { fail }` before a
+`while i < n fuel F` loop that starts at 0; `exit(N)` in compiler files through
+rt.tl's `rt_fatal`, so a raw syscall no longer blocks `@total`; tl0c's error
+writer and x86.tl's table-full message as two small `@trusted` functions; and
+tl0c's `err_num` iterative instead of recursive, which bounds `fail_at` and
+every function that calls it. The proven trap sites of src-tl/tlc.files went
+from 44.1% to 66.1% (unproven 6,837 of 12,225 to 4,329 of 12,755; the guards
+add 530 proven sites of their own, 64.6% on the old count), compiler
+`@total` functions from 75 to 288 (x86.tl 90 of 101), bounded functions from
+751 to 821, and src-tl from 5,894 to 7,829 checked lines (3.2%).
+
+The next pass did the same by hand, function by function, where the
+report lists a function one or two sites short: guards at a function's entry
+instead of per line, `pos + 4 > len` rewritten as `pos > len || len - pos < 4`,
+wrapping 32-bit arithmetic masked on its operands (`(d & M32) + (k & M32)`,
+the same value mod 2^32), loop counters bounded by their fuel, and two
+`@trusted` raw accesses in tlc.tl (its error flush and diagnostic field load).
+Every guard aborts the way its file already does on a limit, and fires only
+where the old code trapped or on values no input produces; the compiler built
+from it emits byte-identical output (the seed's fixed point, and `tlc check`
+output on tests/lang2 and tests/lang3). The proven trap sites of
+src-tl/tlc.files went from 66.1% to 71.8% (unproven 3,635 of 12,882), checked
+compiler functions from 299 to 524 of 1,166 (523 `@total` marks), and
+x86.tl, u256.tl and tl0c/effects.tl check every function, so they carry no
+`@legacy;` marker. src-tl went from 21,057 to 27,584 checked function lines
+(8.5% to 11.0%; tl0c/ 22.0%, the top-level compiler files 24.5%). The rest
+of the compiler's unproven sites are mostly indexes by token values and parser
+positions read from tables (no range is inferred for an array element that
+is not itself an index) and loops over counts held in globals.
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -1042,6 +1113,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_close` | syscall: close(2) |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_write_part` | syscall: write(2) |
+| `src-tl/tl0c/lex.tl` | `err_flush` | raw write(2) of err_buf[0..n_err], n_err <= 128 |
+| `src-tl/tlc.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
+| `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
+| `src-tl/x86.tl` | `asm_full` | raw write(2) of asm_full_msg[i..e], e <= 128 |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
@@ -3173,6 +3248,19 @@ src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
   fees into the same fee manager slot, or into the same recipient, do not
   conflict: the committer accepts the record while the current balance
   covers the need and adds the delta.
+- Packed and capped deltas: the fee AMM's pool slot (two u128 reserves
+  in one word: has_enough_reserve_validator_token checks the validator
+  half, execute_fee_swap subtracts from it and adds to the user half under
+  its u128 bound) and a TIP-20 total_supply that a mint adds to (checked
+  against supply_cap, which stays an exact read) are delta windows too
+  (exec/tempo.tl px_pval, px_ucheck). The pool's record carries the least
+  validator half and the most user half, the mint's the most total_supply
+  (the worker's value plus the least room left under the cap), for which
+  every check passes the same way and no value the slot takes is zero
+  (storage gas); the committer adds the difference while its value is
+  within them, and reruns the transaction otherwise. A check that failed
+  in the worker, a touch outside the window (a burn, a view, the AMM's own
+  mint and burn) or a table that is full leaves the slot an exact read.
 - Only written keys are checked: from the fork on the committer notes, by
   key hash, every node write it makes (replays, its own reruns, system
   transactions: exec/tempo.tl px_wnote at the write-back seam and in the
@@ -3284,6 +3372,16 @@ workers and windows of 16 and 1024 blocks, waiting for records and not
 (blk lines identical, all_ok=1201, parx_forks=1; one worker waited for
 replays all 728 transactions, more workers conflict on that run's shared
 accounts), and TL_PAR_CANARY=1 with two workers breaks it.
+On Moderato blocks 350001-353000 (242,253 transactions, 17.18 Ggas, before
+T8: faucet mints of the four test tokens and cross-token fee swaps) the
+conflicts were the fee AMM pool and those tokens' total_supply: with three
+workers the committer refused 212,405 records (TL_PAR_CANARY=2), 100,208
+with the pool a packed delta window and 7,995 with total_supply a capped
+one too; waiting for records (TL_PARX_WAIT=1) it replays 234,519 of the
+239,253 window transactions. Replay Mgas/s, #374's build against this one,
+interleaved, median of 3 rounds on a loaded 5-core Hand (load 16 to 52):
+sequential 648 and 603 (282 to 658, noise), 2 cores 855 and 932, 4 cores
+802 and 952 (954 waiting for records); every block all_ok.
 
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,
@@ -3304,8 +3402,9 @@ limit. Workers also compute each record's logs bloom, which the
 committer's receipt copies instead of hashing the logs. tests/node/par
 runs the mixed devnet with TL_PAR=4 and TL_PAR_SHARD=2 (the committer
 waits for each mark): blk lines identical to sequential, par_fast=400 of
-515 replays; with TL_PAR_CANARY=4 (every record marked) it breaks the
-chain (all_ok=87), so the owner table is what keeps it correct. The
+515 replays; with TL_PAR_CANARY=4 (every record marked, its
+delta-window reads unchecked too) it breaks the chain (all_ok=87), so the
+owner table is what keeps it correct. The
 per-transaction timers (par_wait_us, par_commit_us, par_cr, par_cw, par_wr,
 par_wx) cost a clock call each and now run only with TL_PAR_TIME=1;
 par_root_us (receipts and state root of parallel blocks) is always on.
@@ -3938,6 +4037,36 @@ tlnet run to block 300 with slot 6 restarted from the genesis-only input:
 300 blocks from its own store, finality back 13 s after the restart; with
 its store deleted, 300 blocks fetched from its four peers, 14 s (loopback
 peers on an idle network; the slow case above had busy peers).
+
+Starting from genesis without a tempo node. A full-state tl validator
+used to take block 0, and everything finalized before it started, from a
+tempo validator's RPC, so up.sh refused a tl validator before the first
+tempo slot and tl-validator-full.sh waited 120 s for a finalized block and
+exited: a devnet with one or two tempo validators of four never finalized.
+Now `src-tl/node/genesis.sh <genesis.json> -` writes an E line (genesis.json's
+nonce, timestamp, gas limit, base fee, difficulty, mix hash, coinbase, extra
+data and which of London, Shanghai, Cancun and Prague are active at genesis)
+in place of B 0 and R, and the validator builds block 0 itself once the
+alloc is loaded (node/val_glue.tl vg_gen_synth): the state root is its own
+of the alloc, the Tempo fields are general and shared gas limit 0 and
+timestamp_millis_part timestamp % 1000, as tempo's from_genesis seals it.
+tl-validator-full.sh starts from that input when no RPC answers within
+RPC_WAIT (10 s) or nothing is finalized yet, and up.sh takes tl validators
+in any slot and devnets with no tempo validator (FOLS=""). tlnet now starts
+from its genesis.json alone and checks that all six validators anchored
+tempo's block 0 (0x6265e98a...). Validators starting together build their
+binary once (BIN.lock, and build-validator.sh renames a per-process file
+over the output), and the age passphrase is retried: typed before age
+asked, it was dropped, and on a loaded host 5 of 7 validators sat in age.
+On the hosted Hand, a 4-slot localnet (epoch length 120, 420 funded
+accounts) brought up from genesis by up.sh, blast.sh at 50 tx/s for 120 s
+into every validator's RPC (TL_HTTP=1): tempo + 3 tl finalized 822 blocks,
+2945 transactions landed; 2 tempo + 2 tl finalized 405, 3830 landed; 4 tl
+(no tempo node) finalized 3031, 2060 landed. Every tempo validator's hash
+and state root matched at every height and every tl finalized digest
+matched tempo's and the other tl validators'. Each tl RPC refused 800 of
+the 1400 transactions blast.sh sent it (8 of its 14 batches; the tempo RPC
+refused none), which is open.
 
 Transactions sent only to a tempolang validator. scripts/mixnet/rpc-only.sh
 brings up 5 tempo validators and one full-state tl validator of the

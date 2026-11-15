@@ -26,14 +26,21 @@ var pu_imp: [u8; SF_FN];
 var pu_lm: [u64; SYM_CAP];
 var pu_np: u64;
 
-fn pu_intrinsic_pure(n: u64) -> u64 {
+@total fn pu_intrinsic_pure(n: u64) -> u64 {
     return n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_NEG || n == S_LOAD64 || n == S_LOAD8 || n == S_ARGC || n == S_BUFADDR || n == S_MULHI || n == S_CARRY || n == S_ROTL || n == S_ROTR || n == S_NOT;
 }
 
 // Whether a call to the name n has no effect.
-fn pu_pure(n: u64) -> u64 {
+@total fn pu_pure(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if sf_user(n) {
-        return pu_imp[sf_fi[n] - 1] == 0;
+        let f = sf_fi[n];
+        if f == 0 || f > SF_FN {
+            fail_at(1, 0);
+        }
+        return pu_imp[f - 1] == 0;
     }
     return fn_def[n] == 0 && pu_intrinsic_pure(n);
 }

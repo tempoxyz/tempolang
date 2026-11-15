@@ -138,11 +138,18 @@ fn cy_attr_var(name: u64) -> u64 {
 
 // Every @capacity counter is back in [0, N]: at a function's entry, after a
 // call to a user function (which may insert or reset).
-fn cy_reset() -> u64 {
+@total fn cy_reset() -> u64 {
     let i = 0;
     while i < cy_nv fuel CY_MAX {
         let s = cy_list[i];
-        sf_set(s, 1, 0, cy_n[s] - 1);
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let c = cy_n[s];
+        if c == 0 {
+            fail_at(1, 0);
+        }
+        sf_set(s, 1, 0, c - 1);
         i = i + 1;
     }
     return 0;
@@ -150,9 +157,13 @@ fn cy_reset() -> u64 {
 
 // The largest value s holds once an assignment left it unknown (safety.tl's
 // havoc): N for a @capacity counter, which every store keeps.
-fn cy_hi(s: u64) -> u64 {
-    if cy_n[s] != 0 {
-        return cy_n[s] - 1;
+@total fn cy_hi(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let c = cy_n[s];
+    if c != 0 {
+        return c - 1;
     }
     return T0_U64_MAX;
 }
@@ -209,9 +220,12 @@ fn cy_join(jx: u64) -> u64 {
 }
 
 // Whether tokens b..e evict from ring counter x: a store "x = x - ...".
-fn cy_evicts(x: u64, b: u64, e: u64) -> u64 {
+@total fn cy_evicts(x: u64, b: u64, e: u64) -> u64 {
     let t = b;
-    while t + 3 < e fuel MAX_TOK {
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    while t < e && t + 3 < e fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && tok_val[t] == x && sf_isp(t + 1, P_EQ) && tok_kind[t + 2] == TK_IDENT && tok_val[t + 2] == x && sf_isp(t + 3, P_MINUS) {
             return 1;
         }
@@ -537,7 +551,7 @@ fn cy_check() -> u64 {
     return 0;
 }
 
-fn cy_putw(w: u64) -> u64 {
+@total fn cy_putw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
     while k < w && i < 48 fuel 48 {
@@ -554,7 +568,7 @@ fn cy_putw(w: u64) -> u64 {
 }
 
 // check0's line after the summary.
-fn cy_report() -> u64 {
+@total fn cy_report() -> u64 {
     if cy_nv == 0 {
         return 0;
     }

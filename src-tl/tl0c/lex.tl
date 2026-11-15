@@ -120,7 +120,7 @@ var sym_slot: [u64; SYM_HCAP];
 var sym_start: [u64; SYM_CAP];
 var sym_len: [u64; SYM_CAP];
 var sym_pool: [u8; POOL_CAP];
-var n_pool: u64;
+@capacity(POOL_CAP, fatal) var n_pool: u64;
 @capacity(SYM_CAP, fatal) var n_sym: u64;
 
 var str_pool: [u8; STR_CAP];
@@ -137,23 +137,42 @@ var err_head: [u8; 16] = "tl0c: error ";
 var err_line: [u8; 8] = " line ";
 var n_err: u64;
 
-fn err_put(c: u64) -> u64 {
-    if n_err < 128 {
+@total fn err_put(c: u64) -> u64 {
+    if n_err < 128 && c < 256 {
         err_buf[n_err] = c;
         n_err = n_err + 1;
     }
     return 0;
 }
 
-fn err_num(v: u64) -> u64 {
-    if v >= 10 {
-        err_num(v / 10);
+// The digits of v, most significant first, ending at err_dig[19] (err_num).
+var err_dig: [u8; 20];
+
+@total fn err_num(v: u64) -> u64 {
+    let n = 0;
+    let x = v;
+    while n < 20 && (n == 0 || x != 0) fuel 20 {
+        err_dig[19 - n] = x % 10;
+        x = x / 10;
+        n = n + 1;
     }
-    err_put('0' + v % 10);
+    let k = 0;
+    if n <= 20 {
+        k = 20 - n;
+    }
+    while k < 20 fuel 20 {
+        err_put('0' + err_dig[k]);
+        k = k + 1;
+    }
     return 0;
 }
 
-fn fail_at(code: u64, line: u64) -> u64 {
+@trusted("raw write(2) of err_buf[0..n_err], n_err <= 128") fn err_flush() -> u64 {
+    write(2, err_buf, 0, n_err);
+    return 0;
+}
+
+@total fn fail_at(code: u64, line: u64) -> u64 {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -167,8 +186,8 @@ fn fail_at(code: u64, line: u64) -> u64 {
     }
     err_num(line);
     err_put('\n');
-    write(2, err_buf, 0, n_err);
-    exit(1);
+    err_flush();
+    rt_fatal(1);
     return 0;
 }
 
@@ -177,7 +196,7 @@ var lim_txt: [u8; 512] = "tokens|names|string bytes|files|types|structs|struct f
 
 // A program past one of tl0c's fixed tables (k: lim_txt's item): error
 // 45 naming it, "tl0c: error 45 line L: more T than tl0c holds".
-fn fail_lim(k: u64, line: u64) -> u64 {
+@total fn fail_lim(k: u64, line: u64) -> u64 {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -210,12 +229,12 @@ fn fail_lim(k: u64, line: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while lim_tail[i] != 0 fuel 32 {
+    while i < 32 && lim_tail[i] != 0 fuel 32 {
         err_put(lim_tail[i]);
         i = i + 1;
     }
-    write(2, err_buf, 0, n_err);
-    exit(1);
+    err_flush();
+    rt_fatal(1);
     return 0;
 }
 
@@ -224,12 +243,21 @@ var lim_tail: [u8; 32] = " than tl0c holds\n";
 // ---- symbols ----
 
 // Byte i of the source (which 0), of kw_text (which 1) or of en_nbuf (2).
-fn lx_byte(which: u64, i: u64) -> u64 {
+@total fn lx_byte(which: u64, i: u64) -> u64 {
     if which == 0 {
+        if i >= MAX_SRC {
+            fail_at(1, 0);
+        }
         return src[i];
     }
     if which == 2 {
+        if i >= 512 {
+            fail_at(1, 0);
+        }
         return en_nbuf[i];          // a name tl0c/enum.tl spells (E.V)
+    }
+    if i >= 512 {
+        fail_at(1, 0);
     }
     return kw_text[i];
 }
@@ -265,17 +293,25 @@ fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
     if n_sym == SYM_CAP || n_pool + n > POOL_CAP {
         fail_lim(1, 0);
     }
-    sym_start[n_sym] = n_pool;
-    sym_len[n_sym] = n;
+    let y = n_sym;
+    sym_start[y] = n_pool;
+    sym_len[y] = n;
+    sym_slot[idx] = y + 1;
+    n_sym = y + 1;
     i = 0;
+    if n > MAX_SRC {
+        fail_at(1, 0);
+    }
     while i < n fuel MAX_SRC {
-        sym_pool[n_pool] = lx_byte(which, s + i);
+        let b = lx_byte(which, s + i);
+        if n_pool >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        sym_pool[n_pool] = b;
         n_pool = n_pool + 1;
         i = i + 1;
     }
-    sym_slot[idx] = n_sym + 1;
-    n_sym = n_sym + 1;
-    return n_sym - 1;
+    return y;
 }
 
 // Intern kw_text's words, so the S_* constants are their symbols.
@@ -294,27 +330,30 @@ fn lx_init() -> u64 {
 
 // ---- the lexer ----
 
-fn t0_is_alpha(c: u64) -> u64 {
+@total fn t0_is_alpha(c: u64) -> u64 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-fn t0_is_digit(c: u64) -> u64 {
+@total fn t0_is_digit(c: u64) -> u64 {
     return c >= '0' && c <= '9';
 }
 
-fn t0_is_word(c: u64) -> u64 {
+@total fn t0_is_word(c: u64) -> u64 {
     return t0_is_alpha(c) || t0_is_digit(c) || c == '_';
 }
 
 // The source byte at i, or 256 past the end (Rust's b.get(i) == None).
-fn lx_get(i: u64) -> u64 {
+@total fn lx_get(i: u64) -> u64 {
     if i < len {
+        if i >= MAX_SRC {
+            fail_at(1, 0);
+        }
         return src[i];
     }
     return 256;
 }
 
-fn lx_escape(c: u64, line: u64) -> u64 {
+@total fn lx_escape(c: u64, line: u64) -> u64 {
     if c == 'n' {
         return 10;
     }
@@ -346,9 +385,12 @@ fn lx_push(kind: u64, val: u64, n: u64, line: u64) -> u64 {
     return 0;
 }
 
-fn str_push(c: u64, line: u64) -> u64 {
+@total fn str_push(c: u64, line: u64) -> u64 {
     if n_str == STR_CAP {
         fail_lim(2, line);
+    }
+    if c > 255 {
+        fail_at(1, 0);
     }
     str_pool[n_str] = c;
     n_str = n_str + 1;
@@ -356,7 +398,7 @@ fn str_push(c: u64, line: u64) -> u64 {
 }
 
 // A digit's value in base, or P_NONE.
-fn lx_digit(c: u64, base: u64) -> u64 {
+@total fn lx_digit(c: u64, base: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }
@@ -415,7 +457,7 @@ fn lx_number(s: u64, e: u64, line: u64) -> u64 {
     return v;
 }
 
-fn lx_punct2(c: u64, d: u64) -> u64 {
+@total fn lx_punct2(c: u64, d: u64) -> u64 {
     if c == '-' && d == '>' {
         return P_ARROW;
     }
@@ -446,7 +488,7 @@ fn lx_punct2(c: u64, d: u64) -> u64 {
     return P_NONE;
 }
 
-fn lx_punct1(c: u64) -> u64 {
+@total fn lx_punct1(c: u64) -> u64 {
     if c == '(' {
         return P_LP;
     }

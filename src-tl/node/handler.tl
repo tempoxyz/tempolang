@@ -920,7 +920,7 @@ fn hd_fee_post(actual_in: AmountW, coll: AmountW, env: u64) -> u64 {
 const HD_FM_POOLS = 3;
 const HD_T20_QUOTE = 6;
 
-@range(140737488355328) var hd_fp: u64;       // 16 private words for fee settlement
+@range(140737488355328) var hd_fp: u64;       // 20 private words for fee settlement
 var hd_fp_hop: Addr20;   // 20 bytes: two-hop intermediate of this tx (transient), zero = direct
 var hd_fp_b: u64;     // 64 bytes scratch
 
@@ -928,14 +928,14 @@ var hd_fp_b: u64;     // 64 bytes scratch
     if hd_fp != 0 {
         return 0;
     }
-    hd_fp = arena_alloc(32 * 16);
+    hd_fp = arena_alloc(32 * 20);
     hd_fp_hop = arena_alloc(32);
     hd_fp_b = arena_alloc(64);
     hd_zero(hd_fp_hop, 32);
     return 0;
 }
 
-@total @pre(k < 16) fn hd_fpw(k: u64) -> u64 {
+@total @pre(k < 20) fn hd_fpw(k: u64) -> u64 {
     return hd_fp + 32 * k;
 }
 
@@ -961,17 +961,26 @@ fn hd_pool_slot(out32: u64, user20: u64, val20: u64) -> u64 {
 }
 
 // has_enough_reserve_validator_token: pool (user20, val20) holds a nonzero
-// validator reserve >= amount (word).
+// validator reserve >= amount (word). A packed delta window (exec/tempo.tl
+// px_pval): a check of the validator half only.
 fn hd_pool_enough(user20: Addr20, val20: Addr20, amount: AmountW) -> u64 {
     let k = hd_fpw(5);
     hd_pool_slot(k, user20, val20);
     let v = hd_fpw(6);
+    let pf = px_fee;
+    px_fee = 2;
     hd_sload(hd_a_fm, k, v);
-    if hd_iszero(v, 16) {
-        return 0;
-    }
+    px_fee = pf;
     let r = hd_fpw(7);
     w_from_be(r, v, 0, 16);
+    let u = hd_fpw(16);
+    w_from_be(u, v, 16, 16);
+    px_pval(hd_a_fm, k, r, u);
+    if hd_iszero(v, 16) {
+        px_pfail(hd_a_fm, k);
+        return 0;
+    }
+    px_pcheck(hd_a_fm, k, r, amount);
     return w_lt(r, amount) == 0;
 }
 
@@ -1076,31 +1085,42 @@ fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
 
 // execute_fee_swap: out = amount_in * M / SCALE; pool user += in, validator
 // -= out. Returns 1 on insufficient liquidity or u128 overflow (state
-// untouched).
+// untouched). A packed delta window (exec/tempo.tl px_pval): the validator
+// half checked and subtracted from, the user half added to.
 fn hd_fee_swap(user20: Addr20, val20: Addr20, ain: AmountW, aout: AmountW) -> u64 {
     hd_amm_out(aout, ain);
     let k = hd_fpw(12);
     hd_pool_slot(k, user20, val20);
     let v = hd_fpw(13);
+    let pf = px_fee;
+    px_fee = 2;
     hd_sload(hd_a_fm, k, v);
+    px_fee = pf;
     let rv = hd_fpw(7);
     w_from_be(rv, v, 0, 16);
     let ru = hd_fpw(14);
     w_from_be(ru, v, 16, 16);
+    px_pval(hd_a_fm, k, rv, ru);
     if w_lt(rv, aout) {
+        px_pfail(hd_a_fm, k);
         return 1;
     }
+    px_pcheck(hd_a_fm, k, rv, aout);
     w_sub(rv, rv, aout);
     w_add(ru, ru, ain);
     let t = hd_fp_b;
     w_to_be(t, 0, ru);
     if hd_iszero(t, 16) == 0 {
+        px_pfail(hd_a_fm, k);
         return 1;
     }
+    px_pval(hd_a_fm, k, rv, ru);
     hd_copy(v + 16, t + 16, 16);
     w_to_be(t, 0, rv);
     hd_copy(v, t + 16, 16);
+    px_fee = 2;
     hd_sstore(hd_a_fm, k, v);
+    px_fee = pf;
     return 0;
 }
 
@@ -1433,6 +1453,22 @@ fn px_pn_flush() -> u64 {
     return 0;
 }
 
+// 1 when the 16 big-endian bytes at a are below those at b
+fn px_lt16(a: u64, b: u64) -> u64 {
+    let x = w_bswap(load64(a));
+    let y = w_bswap(load64(b));
+    if x != y {
+        if x < y {
+            return 1;
+        }
+        return 0;
+    }
+    if w_bswap(load64(a + 8)) < w_bswap(load64(b + 8)) {
+        return 1;
+    }
+    return 0;
+}
+
 // 1 when the big-endian a < b
 @total @span(a, 39, b, 39) fn px_lt32(a: u64, b: u64) -> u64 {
     let i = 0;
@@ -1760,12 +1796,25 @@ fn px_rslot(p: u64, t: u64, dk: u64) -> u64 {
     if st != load64(p + 72) {
         return px_why(p);
     }
-    if load64(p + 112) == 1 {
-        if load64(t) != 0 || px_dn == 16 {
+    let fl = load64(p + 112);
+    if (fl & 1) == 1 {
+        if px_dn == 16 {
             return px_why(p);
         }
-        // a delta-window slot: at least the value its checks need
-        if px_z32(p + 120) == 0 && px_lt32(t, p + 120) == 1 {
+        if fl == 3 {
+            // a packed delta-window slot (exec/tempo.tl px_pneed): its high
+            // half at least, its low half at most what the record allows
+            if px_lt16(t, p + 120) == 1 || px_lt16(p + 136, t + 16) == 1 {
+                return px_why(p);
+            }
+        } else if fl == 5 {
+            // a capped delta-window slot (exec/tempo.tl px_uneed): nonzero
+            // and at most what the record allows
+            if px_z32(t) == 1 || px_lt32(p + 120, t) == 1 {
+                return px_why(p);
+            }
+        } else if load64(t) != 0 || (px_z32(p + 120) == 0 && px_lt32(t, p + 120) == 1) {
+            // a delta-window slot: at least the value its checks need
             return px_why(p);
         }
         let d = dk + 96 * px_dn;
@@ -1810,7 +1859,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     let fx = px_fidx;
     px_fidx = 0;
     let pw = rec + 32;
-    if fast == 1 && fx != 0 && (px_canary == 0 || px_canary == 4) {
+    if fast == 1 && fx != 0 && px_canary == 0 {
         // the worker's index (exec_par_index): only the delta-window slot
         // reads are checked, then straight to the writes
         let j = 0;
@@ -1825,8 +1874,10 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     }
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
-        if fast == 1 && k < PX_W_DESTROY && (k != PX_R_SLOT || load64(p + 112) != 1) {
-            // sharded commit: no other worker wrote the key (exec_par_cls)
+        if fast == 1 && k < PX_W_DESTROY && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1 || px_canary == 4) {
+            // sharded commit: no other worker wrote the key (exec_par_cls;
+            // TL_PAR_CANARY=4: its delta-window slots unchecked too, their
+            // writes taken as recorded)
             k = 0;
             px_nfast = px_nfast + 1;
         } else if fast == 0 && k < PX_W_DESTROY && px_canary != 3 && px_full == 0 {
@@ -2049,7 +2100,7 @@ fn exec_par_wkeys(rec: u64, out: u64, cap: u64) -> u64 {
     let nd = 0;
     let p = rec + 32;
     while load64(p) != PX_END fuel 1048576 {
-        if load64(p) == PX_R_SLOT && load64(p + 112) == 1 && nd < 16 {
+        if load64(p) == PX_R_SLOT && (load64(p + 112) & 1) == 1 && nd < 16 {
             px_kd[nd] = px_kkey(px_wh(p + 16, p + 40, 3));
             nd = nd + 1;
         }
@@ -2159,7 +2210,8 @@ fn px_kother(tabs: u64, stride: u64, n: u64, x: u64, om: u64, any: u64) -> u64 {
 
 // Worker w's record at rec: 1 when no other worker wrote a key it reads
 // (px_wread's tags; a delta-window slot read only against plain writes),
-// else 2. TL_PAR_CANARY=4 marks every record 1.
+// else 2. TL_PAR_CANARY=4 marks every record 1 (and the committer leaves
+// their delta-window reads unchecked).
 fn exec_par_cls(rec: u64, tabs: u64, stride: u64, n: u64, w: u64) -> u64 {
     if px_canary == 4 {
         return 1;
@@ -2219,7 +2271,7 @@ fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
     let p = rec + 32;
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
-        if k == PX_R_SLOT && load64(p + 112) == 1 {
+        if k == PX_R_SLOT && (load64(p + 112) & 1) == 1 {
             if n == 16 || 8 * (n + 3) > room {
                 return 0;
             }

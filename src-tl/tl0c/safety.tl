@@ -145,7 +145,7 @@ var sf_pr: u64;
 // @slots's "(" + 1 (tl0c/own.tl), while pass 1 reads it.
 var sf_psl: u64;
 var sf_cmd: [u8; 8] = "check0";
-var sf_txt: [u8; 512] = "fn \0 line \0 cost \0inf\0 traps \0 unproven \0 raw \0 alloc\0 run\0 @init\0 @run\0 @bound\0 @total\0 @must\0violation \0summary fns \0 bounded \0 recursive \0 bound_attr \0 total_attr \0 alloc_fns \0 run_reach \0 alloc_in_run \0 violations \0\n\0_\0 recursive\0 unbounded\0 unbounded \0 @rec=\0 @pre\0 @trusted\0 slot_args \0 slot_trusted \0";
+var sf_txt: [u8; 512] = "fn \0 line \0 cost \0inf\0 traps \0 unproven \0 raw \0 alloc\0 run\0 @init\0 @run\0 @bound\0 @total\0 @must\0violation \0summary fns \0 bounded \0 recursive \0 bound_attr \0 total_attr \0 alloc_fns \0 run_reach \0 alloc_in_run \0 violations \0\n\0_\0 recursive\0 unbounded\0 unbounded \0 @rec=\0 @pre\0 @trusted\0site \0 kind \0 inferred \0 dropped \0 slot_args \0 slot_trusted \0";
 
 // The call graph: per function (source order, fl_*) its body's braces and
 // its edges; the first direct allocating call's line + 1.
@@ -212,6 +212,71 @@ var sf_ctot: u64;
 var sf_crec: u64;
 var sf_ecost: u64;
 var sf_lastx: u64;
+// Per function (fl_*): it never returns (no return, and its body ends in a
+// statement that leaves: an exit or a call to such a function), and the
+// interval of the values it returns. sf_crlo / sf_crhi: the current
+// function's so far; sf_ifx: the last if left on every branch.
+var sf_noret: [u8; SF_FN];
+// Parameter ranges from the calls (sf_param_ranges): per priv function
+// (all its callers are in its file, so the ranges are the same in every
+// build) and parameter (the first SF_PK), the join of the arguments every
+// call passes, collected (sf_pcol) by walks that assume the previous
+// round's ranges; a function no call reaches keeps the full range.
+const SF_PK = 8;
+const SF_PKN = 524288;
+var sf_plo: [u64; SF_PKN];
+var sf_phi: [u64; SF_PKN];
+var sf_jlo: [u64; SF_PKN];
+var sf_jhi: [u64; SF_PKN];
+var sf_pok: [u8; SF_FN];
+var sf_jn: [u8; SF_FN];
+var sf_pcol: u64;
+// Loop invariants (sf_while): a stack of the locals a loop body assigns,
+// with their intervals on entry.
+const SF_WX = 4096;
+var sf_wxs: [u64; SF_WX];
+var sf_wxlo: [u64; SF_WX];
+var sf_wxhi: [u64; SF_WX];
+@capacity(SF_WX, drop) var sf_nwx: u64;
+var sf_rtok: [u8; SF_FN];
+// Globals in a function: a scalar global read in a condition or stored is
+// tracked as a local (sf_loc 3) until a call, which may store it, puts it
+// back to its range (sf_gh). sf_ncall counts calls walked.
+const SF_GL = 4096;
+var sf_gls: [u64; SF_GL];
+@capacity(SF_GL, drop) var sf_ngl: u64;
+var sf_ncall: u64;
+// Inferred ranges (sf_vinf): a global scalar indexing arrays of length up
+// to L gets the candidate range L + 1, an array whose elements index
+// arrays of length up to L the element range L + 1; walks with
+// sf_infer set drop each candidate a store (or a read) can break, until
+// none breaks, so the rest hold inductively. sf_psym: the array of the
+// last indexed place.
+var sf_vinf: [u8; SYM_CAP];
+var sf_bnd2: [u64; SYM_CAP];
+var sf_vbad: [u8; SYM_CAP];
+var sf_nbad: u64;
+var sf_ninf: u64;
+var sf_ndrop: u64;
+var sf_infer: u64;
+var sf_psym: u64;
+var sf_rtlo: [u64; SF_FN];
+var sf_rthi: [u64; SF_FN];
+var sf_crlo: u64;
+var sf_crhi: u64;
+var sf_cret8: u64;
+var sf_ifx: u64;
+// The last statement never goes on (sf_dvx), the last if on no branch
+// (sf_ifdv).
+var sf_dvx: u64;
+// Loop-invariant walks in progress: each walk repeats the body's own loop
+// scans, so only a loop outside any other invariant walk whose body is
+// shorter than SF_INVT tokens gets one; the rest keep the havoc of their
+// assigned locals (deep nests stay linear).
+const SF_INVD = 1;
+const SF_INVT = 512;
+@capacity(SF_INVD, drop) var sf_invd: u64;
+var sf_ifdv: u64;
 // Re-walks of a @rec cycle's members: sf_quiet drops sites and violations,
 // sf_inscc (an SCC id + 1) costs calls inside it as 1, and sf_kmode counts
 // only those calls (the fan-out), so sf_unit, a statement's own step, is 0.
@@ -273,20 +338,41 @@ var sf_vc: [u64; SF_VIO];
 var sf_vl: [u64; SF_VIO];
 // trusted: counts every violation; only the first SF_VIO are kept.
 @capacity(SF_VIO, trusted) var sf_nv: u64;
+const SF_US = 65536;
+var sf_usk: [u8; SF_US];
+var sf_usl: [u64; SF_US];
+@capacity(SF_US, drop) var sf_nus: u64;
 
 // ---- pass 1: attributes ----
 
-fn sf_weq(st: u64, ws: u64, n: u64) -> u64 {
+@total fn sf_weq(st: u64, ws: u64, n: u64) -> u64 {
     let k = 0;
-    while k < n && sym_pool[st + k] == sf_words[ws + k] fuel 64 {
+    if n > 64 {
+        fail_at(1, 0);
+    }
+    while k < n fuel 64 {
+        if k >= 64 || st >= POOL_CAP || ws >= 128 {
+            fail_at(1, 0);
+        }
+        let p = st + k;
+        let q = ws + k;
+        if p >= POOL_CAP || q >= 128 {
+            fail_at(1, 0);
+        }
+        if sym_pool[p] != sf_words[q] {
+            return 0;
+        }
         k = k + 1;
     }
-    return k == n;
+    return 1;
 }
 
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
 // 11 legacy, or 0.
-fn sf_word_of(s: u64) -> u64 {
+@total fn sf_word_of(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     let n = sym_len[s];
     let st = sym_start[s];
     let i = 0;
@@ -298,8 +384,11 @@ fn sf_word_of(s: u64) -> u64 {
             return 0;
         }
         if c == ' ' {
-            if i - ws == n && sf_weq(st, ws, n) {
+            if i >= ws && i - ws == n && sf_weq(st, ws, n) {
                 return w;
+            }
+            if w >= 128 {
+                fail_at(1, 0);
             }
             w = w + 1;
             ws = i + 1;
@@ -469,6 +558,9 @@ fn sf_attrs() -> u64 {
 
 // The var item name's @range.
 fn sf_attr_var(name: u64) -> u64 {
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
     sf_vrng[name] = sf_pr;
     sf_pr = 0;
     cy_attr_var(name);
@@ -476,8 +568,15 @@ fn sf_attr_var(name: u64) -> u64 {
 }
 
 // decl_fn: function name's attributes.
-fn sf_attr_fn(name: u64) -> u64 {
-    sf_attr[name] = sf_pa;
+@total fn sf_attr_fn(name: u64) -> u64 {
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let pa = sf_pa;
+    if pa > 255 {
+        fail_at(1, 0);
+    }
+    sf_attr[name] = pa;
     sf_bnd[name] = sf_pb;
     sf_rbnd[name] = sf_prr;
     sf_pret[name] = sf_ppre;
@@ -499,7 +598,7 @@ fn sf_attr_fn(name: u64) -> u64 {
 
 // ---- arithmetic that saturates instead of trapping ----
 
-fn sf_sadd(a: u64, b: u64) -> u64 {
+@total fn sf_sadd(a: u64, b: u64) -> u64 {
     if a >= SF_INF || b >= SF_INF || a >= SF_INF - b {
         return SF_INF;
     }
@@ -530,14 +629,14 @@ fn sf_mul64(a: u64, b: u64) -> u64 {
     return a * b;
 }
 
-fn sf_max(a: u64, b: u64) -> u64 {
+@total fn sf_max(a: u64, b: u64) -> u64 {
     if a > b {
         return a;
     }
     return b;
 }
 
-fn sf_min(a: u64, b: u64) -> u64 {
+@total fn sf_min(a: u64, b: u64) -> u64 {
     if a < b {
         return a;
     }
@@ -545,7 +644,7 @@ fn sf_min(a: u64, b: u64) -> u64 {
 }
 
 // Every bit at or below x's highest bit.
-fn sf_smear(x: u64) -> u64 {
+@total fn sf_smear(x: u64) -> u64 {
     let v = x | (x >> 1);
     v = v | (v >> 2);
     v = v | (v >> 4);
@@ -557,16 +656,25 @@ fn sf_smear(x: u64) -> u64 {
 
 // ---- tokens ----
 
-fn sf_isp(t: u64, p: u64) -> u64 {
+@total fn sf_isp(t: u64, p: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return tok_kind[t] == TK_P && tok_val[t] == p;
 }
 
-fn sf_iskw(t: u64, s: u64) -> u64 {
+@total fn sf_iskw(t: u64, s: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return tok_kind[t] == TK_IDENT && tok_val[t] == s;
 }
 
 // The brace, bracket or paren matching the opener at t.
-fn sf_match(t: u64) -> u64 {
+@total fn sf_match(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     let open = tok_val[t];
     let close = P_RB;
     if open == P_LP {
@@ -578,8 +686,14 @@ fn sf_match(t: u64) -> u64 {
     let j = t;
     while j < t0_n_tok fuel MAX_TOK {
         if sf_isp(j, open) {
+            if d >= MAX_TOK {
+                fail_at(1, 0);
+            }
             d = d + 1;
         } else if sf_isp(j, close) {
+            if d == 0 {
+                fail_at(1, 0);
+            }
             d = d - 1;
             if d == 0 {
                 return j;
@@ -590,7 +704,7 @@ fn sf_match(t: u64) -> u64 {
     return j;
 }
 
-fn sf_find_p(t: u64, p: u64) -> u64 {
+@total fn sf_find_p(t: u64, p: u64) -> u64 {
     let j = t;
     while j < t0_n_tok && !sf_isp(j, p) fuel MAX_TOK {
         j = j + 1;
@@ -598,7 +712,7 @@ fn sf_find_p(t: u64, p: u64) -> u64 {
     return j;
 }
 
-fn sf_find_kw(t: u64, s: u64) -> u64 {
+@total fn sf_find_kw(t: u64, s: u64) -> u64 {
     let j = t;
     while j < t0_n_tok && !sf_iskw(j, s) fuel MAX_TOK {
         j = j + 1;
@@ -606,23 +720,30 @@ fn sf_find_kw(t: u64, s: u64) -> u64 {
     return j;
 }
 
-fn sf_has_kw(s: u64, e: u64, k: u64) -> u64 {
+@total fn sf_has_kw(s: u64, e: u64, k: u64) -> u64 {
     return sf_find_kw(s, k) < e;
 }
 
 // Skip a type: [ ... ] or one name.
-fn sf_skip_ty() -> u64 {
+@total fn sf_skip_ty() -> u64 {
     if tk_is_p(P_LS) {
         tp = sf_match(tp) + 1;
         return 0;
     }
-    tp = tp + 1;
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    tp = t + 1;
     return 0;
 }
 
 // A call to a program function (a pre-seed intrinsic's name always means
 // the intrinsic, as gen_call has it).
-fn sf_user(n: u64) -> u64 {
+@total fn sf_user(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     return fn_def[n] != 0 && (n < S_EXIT || n > S_BUFADDR);
 }
 
@@ -633,6 +754,9 @@ fn sf_user(n: u64) -> u64 {
 // block-scoped and sequential).
 var sf_gi: u64;
 fn sf_const_at(s: u64, u: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if cn_def[s] == 0 {
         return 0;
     }
@@ -673,6 +797,9 @@ fn sf_const_at(s: u64, u: u64) -> u64 {
 // or a syscall6 whose number is not a literal (or an unshadowed const)
 // other than mmap (9), brk (12) or mremap (25).
 fn sf_alloc_at(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     let n = tok_val[t];
     if sf_user(n) {
         return 0;
@@ -681,9 +808,15 @@ fn sf_alloc_at(t: u64) -> u64 {
         return 1;
     }
     if n == S_SYSCALL6 {
+        if t >= MAX_TOK - 2 {
+            fail_at(1, 0);
+        }
         let v = tok_val[t + 2];
         let lit = tok_kind[t + 2] == TK_NUM;
         if tok_kind[t + 2] == TK_IDENT && sf_const_at(v, t + 2) {
+            if v >= SYM_CAP {
+                fail_at(1, 0);
+            }
             v = cn_val[v];
             lit = 1;
         }
@@ -773,6 +906,9 @@ fn sf_graph() -> u64 {
                     if sf_ne == SF_MAXE {
                         t0_lim(16);
                     }
+                    if s >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
                     sf_edge[sf_ne] = sf_fi[s] - 1;
                     sf_eon[sf_ne] = once;
                     sf_ne = sf_ne + 1;
@@ -802,12 +938,24 @@ fn sf_graph() -> u64 {
 // shape, G a parameter or local, or no such set, is 73.
 fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
     let t = b + 1;
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
     let line = tok_line[fl_tok[i]];
     if !sf_iskw(t, S_IF) || tok_kind[t + 1] != TK_IDENT || tok_kind[t + 3] != TK_NUM || !sf_isp(t + 4, P_LB) {
         return sf_viol(73, line);
     }
+    if t >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
     let g = tok_val[t + 1];
+    if t >= MAX_TOK - 3 {
+        fail_at(1, 0);
+    }
     let v = tok_val[t + 3];
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if gv_def[g] == 0 || sf_user(g) {
         return sf_viol(73, line);
     }
@@ -874,6 +1022,9 @@ fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
 // included), over every edge.
 fn sf_reaches(a: u64, f: u64) -> u64 {
     sf_oep = sf_oep + 1;
+    if a >= SF_FN {
+        fail_at(1, 0);
+    }
     sf_ovis[a] = sf_oep;
     sf_oq[0] = a;
     let n = 1;
@@ -883,9 +1034,15 @@ fn sf_reaches(a: u64, f: u64) -> u64 {
         if x == f {
             return 1;
         }
+        if x >= SF_FN {
+            fail_at(1, 0);
+        }
         let k = sf_ef[x];
         while k < sf_ef[x] + sf_en[x] fuel SF_MAXE {
             let y = sf_edge[k];
+            if y >= SF_FN {
+                fail_at(1, 0);
+            }
             if sf_ovis[y] != sf_oep {
                 sf_ovis[y] = sf_oep;
                 sf_oq[n] = y;
@@ -948,14 +1105,23 @@ fn sf_fresh(f: u64) -> u64 {
     if !sf_user(f) {
         return 0;
     }
+    if f >= SYM_CAP {
+        fail_at(1, 0);
+    }
     let i = sf_fi[f] - 1;
     let t = sf_bs[i] + 1;
     let e = sf_be[i];
     if sf_iskw(t, S_RETURN) {
+        if t >= MAX_TOK - 1 {
+            fail_at(1, 0);
+        }
         return tok_kind[t + 1] == TK_IDENT && sf_isp(t + 2, P_LP) && sf_alloc_at(t + 1) && sf_isp(sf_match(t + 2) + 1, P_SEMI) && sf_isp(sf_match(t + 2) + 2, P_RB) && sf_match(t + 2) + 2 == e;
     }
     if !(sf_iskw(t, S_LET) && tok_kind[t + 1] == TK_IDENT && sf_isp(t + 2, P_EQ) && tok_kind[t + 3] == TK_IDENT && sf_isp(t + 4, P_LP) && sf_alloc_at(t + 3)) {
         return 0;
+    }
+    if t >= MAX_TOK - 1 {
+        fail_at(1, 0);
     }
     let x = tok_val[t + 1];
     let j = sf_match(t + 4) + 2;
@@ -988,15 +1154,24 @@ fn sf_once_assigns() -> u64 {
             let g = tok_val[t];
             if tok_kind[t] == TK_IDENT && sf_og[g] != 0 {
                 if t < sf_bs[i] || sf_iskw(t - 1, S_LET) {
+                    if g >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
                     sf_shf[g] = i + 1;
                     sf_shp[g] = t;
                     sf_she[g] = sf_scope_end(i, t);
                 } else if sf_isp(t + 1, P_EQ) && !(sf_shf[g] == i + 1 && t > sf_shp[g] && t < sf_she[g]) {
                     let r = t + 2;
                     let ok = t >= sf_ors[i] && t < sf_ore[i] && sf_ogs[i] == g + 1;
+                    if g >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
                     if (sf_og[g] & 2) != 0 {
                         ok = ok && tok_kind[r] == TK_NUM && tok_val[r] == 1 && sf_isp(r + 1, P_SEMI);
                     } else {
+                        if r >= MAX_TOK {
+                            fail_at(1, 0);
+                        }
                         let lit = tok_kind[r] == TK_NUM && tok_val[r] != 0 && sf_isp(r + 1, P_SEMI);
                         let al = tok_kind[r] == TK_IDENT && sf_isp(r + 1, P_LP) && (sf_alloc_at(r) || sf_fresh(tok_val[r])) && sf_isp(sf_match(r + 1) + 1, P_SEMI);
                         ok = ok && (lit || al);
@@ -1039,11 +1214,24 @@ fn sf_once_assigns() -> u64 {
 // sf_plk its index token or SF_NONE, sf_ple the token after it.
 var sf_plk: u64;
 var sf_ple: u64;
-fn sf_place_at(t: u64) -> u64 {
-    if tok_kind[t] != TK_IDENT || gv_def[tok_val[t]] == 0 || sf_user(tok_val[t]) {
+@total fn sf_place_at(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] != TK_IDENT {
+        return 0;
+    }
+    let v = tok_val[t];
+    if v >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if gv_def[v] == 0 || sf_user(v) {
         return 0;
     }
     if sf_isp(t + 1, P_LS) {
+        if t >= MAX_TOK - 2 {
+            fail_at(1, 0);
+        }
         if !((tok_kind[t + 2] == TK_IDENT || tok_kind[t + 2] == TK_NUM) && sf_isp(t + 3, P_RS)) {
             return 0;
         }
@@ -1057,12 +1245,18 @@ fn sf_place_at(t: u64) -> u64 {
 }
 
 // Whether the places at a (index token ka) and b (kb) are the same.
-fn sf_place_eq(a: u64, ka: u64, b: u64, kb: u64) -> u64 {
+@total fn sf_place_eq(a: u64, ka: u64, b: u64, kb: u64) -> u64 {
+    if a >= MAX_TOK || b >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_val[a] != tok_val[b] {
         return 0;
     }
     if ka == SF_NONE || kb == SF_NONE {
         return ka == kb;
+    }
+    if ka >= MAX_TOK || kb >= MAX_TOK {
+        fail_at(1, 0);
     }
     return tok_kind[ka] == tok_kind[kb] && tok_val[ka] == tok_val[kb];
 }
@@ -1070,6 +1264,9 @@ fn sf_place_eq(a: u64, ka: u64, b: u64, kb: u64) -> u64 {
 // Whether the RHS at r (ending at ";") is fresh: an allocation or fresh function's result, or a local "let x = A(...)" of
 // function i.
 fn sf_rhs_fresh(i: u64, r: u64) -> u64 {
+    if r >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[r] == TK_IDENT && sf_isp(r + 1, P_LP) {
         return (sf_alloc_at(r) || sf_fresh(tok_val[r])) && sf_isp(sf_match(r + 1) + 1, P_SEMI);
     }
@@ -1077,6 +1274,9 @@ fn sf_rhs_fresh(i: u64, r: u64) -> u64 {
         let j = sf_bs[i];
         while j < r fuel MAX_TOK {
             if sf_iskw(j, S_LET) && tok_val[j + 1] == tok_val[r] && sf_isp(j + 2, P_EQ) {
+                if j >= MAX_TOK - 3 {
+                    fail_at(1, 0);
+                }
                 return tok_kind[j + 3] == TK_IDENT && sf_isp(j + 4, P_LP) && (sf_alloc_at(j + 3) || sf_fresh(tok_val[j + 3])) && sf_isp(sf_match(j + 4) + 1, P_SEMI);
             }
             j = j + 1;
@@ -1090,14 +1290,22 @@ fn sf_rhs_fresh(i: u64, r: u64) -> u64 {
 fn sf_blk_sets(i: u64, b: u64, e: u64, p: u64, kp: u64, z: u64) -> u64 {
     let j = b + 1;
     while j < e fuel MAX_TOK {
+        if p >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if sf_place_at(j) == tok_val[p] && sf_isp(sf_ple, P_EQ) && sf_place_eq(j, sf_plk, p, kp) {
             let r = sf_ple + 1;
             if z {
                 if sf_rhs_fresh(i, r) {
                     return 1;
                 }
-            } else if !(tok_kind[r] == TK_NUM && tok_val[r] == 0) {
-                return 1;
+            } else {
+                if r >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                if !(tok_kind[r] == TK_NUM && tok_val[r] == 0) {
+                    return 1;
+                }
             }
         }
         j = j + 1;
@@ -1149,7 +1357,15 @@ fn sf_blk_allocs(i: u64, b: u64, m: u64) -> u64 {
     while j < m fuel MAX_TOK {
         if tok_kind[j] == TK_IDENT && sf_isp(j + 1, P_LP) {
             if sf_user(tok_val[j]) {
-                if sf_fn_allocs(sf_fi[tok_val[j]] - 1) {
+                let v = tok_val[j];
+                if v >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                let fi = sf_fi[v];
+                if fi == 0 {
+                    fail_at(1, 0);
+                }
+                if sf_fn_allocs(fi - 1) {
                     return 1;
                 }
             } else if sf_alloc_at_in(i, j) {
@@ -1165,13 +1381,20 @@ fn sf_blk_allocs(i: u64, b: u64, m: u64) -> u64 {
 // 1 no, 2 yes).
 var sf_dalc: [u8; SF_FN];
 fn sf_fn_allocs(f: u64) -> u64 {
+    if f >= SF_FN {
+        fail_at(1, 0);
+    }
     if sf_dalc[f] == 0 {
         sf_dalc[f] = 1;
         let j = sf_bs[f];
-        while j < sf_be[f] fuel MAX_TOK {
+        let e = sf_be[f];
+        if e > MAX_TOK {
+            fail_at(1, 0);
+        }
+        while j < e fuel MAX_TOK {
             if tok_kind[j] == TK_IDENT && sf_isp(j + 1, P_LP) && !sf_user(tok_val[j]) && sf_alloc_at_in(f, j) {
                 sf_dalc[f] = 2;
-                j = sf_be[f];
+                return 1;
             }
             j = j + 1;
         }
@@ -1249,6 +1472,9 @@ fn sf_guard_assigns() -> u64 {
         while t < e fuel MAX_TOK {
             let g = tok_val[t];
             if tok_kind[t] == TK_IDENT && sf_gvar[g] != 0 && sf_iskw(t - 1, S_LET) {
+                if g >= SYM_CAP {
+                    fail_at(1, 0);
+                }
                 sf_shf[g] = i + 1;
                 sf_shp[g] = t;
                 sf_she[g] = sf_scope_end(i, t);
@@ -1284,9 +1510,18 @@ fn sf_dfs() -> u64 {
             while sp > 0 fuel SF_DFS_FUEL {
                 let x = sf_stk[sp - 1];
                 let e = sf_ste[sp - 1];
+                if x >= SF_FN {
+                    fail_at(1, 0);
+                }
                 if e < sf_ef[x] + sf_en[x] {
                     sf_ste[sp - 1] = e + 1;
+                    if e >= SF_MAXE {
+                        fail_at(1, 0);
+                    }
                     let y = sf_edge[e];
+                    if y >= SF_FN {
+                        fail_at(1, 0);
+                    }
                     if sf_st[y] == 0 {
                         sf_st[y] = 1;
                         sf_stk[sp] = y;
@@ -1294,6 +1529,9 @@ fn sf_dfs() -> u64 {
                         sp = sp + 1;
                     }
                 } else {
+                    if x >= SF_FN {
+                        fail_at(1, 0);
+                    }
                     sf_st[x] = 2;
                     sf_ord[sf_nord] = x;
                     sf_nord = sf_nord + 1;
@@ -1322,9 +1560,15 @@ fn sf_reach() -> u64 {
     while h < nq fuel SF_FN {
         let x = sf_stk[h];
         h = h + 1;
+        if x >= SF_FN {
+            fail_at(1, 0);
+        }
         let e = sf_ef[x];
         while e < sf_ef[x] + sf_en[x] fuel SF_MAXE {
             let y = sf_edge[e];
+            if y >= SF_FN {
+                fail_at(1, 0);
+            }
             if sf_rr[y] == 0 && sf_eon[e] == 0 {
                 sf_rr[y] = 1;
                 sf_stk[nq] = y;
@@ -1338,8 +1582,8 @@ fn sf_reach() -> u64 {
 
 // ---- violations and sites ----
 
-fn sf_viol(code: u64, line: u64) -> u64 {
-    if sf_quiet {
+@total fn sf_viol(code: u64, line: u64) -> u64 {
+    if sf_quiet || sf_infer {
         return 0;
     }
     if sf_rep == 0 {
@@ -1354,13 +1598,21 @@ fn sf_viol(code: u64, line: u64) -> u64 {
 }
 
 // A trap site, proven unreachable or not.
-fn sf_site(ok: u64, line: u64) -> u64 {
-    if sf_quiet {
+@total fn sf_site(ok: u64, line: u64) -> u64 {
+    if sf_quiet || sf_infer {
         return 0;
     }
-    sf_ntr[sf_cur] = sf_ntr[sf_cur] + 1;
+    let ic1 = sf_ntr[sf_cur];
+    if ic1 >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    sf_ntr[sf_cur] = ic1 + 1;
     if ok == 0 {
-        sf_nun[sf_cur] = sf_nun[sf_cur] + 1;
+        let ic1 = sf_nun[sf_cur];
+        if ic1 >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        sf_nun[sf_cur] = ic1 + 1;
         if sf_ctot {
             sf_viol(65, line);
         }
@@ -1368,11 +1620,32 @@ fn sf_site(ok: u64, line: u64) -> u64 {
     return 0;
 }
 
-fn sf_raw(line: u64) -> u64 {
-    if sf_quiet {
+// A trap site of kind k (1 + 2 - 3 * 4 / 5 % 6 << 7 >> 8 index 9 shift
+// count 10 carry 11 store8 12 syscall 13 u8 store 14 fuel 15 raw): unproven
+// ones are listed by tlc check0 as "site L kind K".
+fn sf_sitek(ok: u64, line: u64, k: u64) -> u64 {
+    if ok == 0 && sf_rep && sf_quiet == 0 && sf_infer == 0 && sf_nus < SF_US {
+        sf_usk[sf_nus] = k;
+        sf_usl[sf_nus] = line;
+        sf_nus = sf_nus + 1;
+    }
+    return sf_site(ok, line);
+}
+
+@total fn sf_raw(line: u64) -> u64 {
+    if sf_quiet || sf_infer {
         return 0;
     }
-    sf_nraw[sf_cur] = sf_nraw[sf_cur] + 1;
+    let ic1 = sf_nraw[sf_cur];
+    if ic1 >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    sf_nraw[sf_cur] = ic1 + 1;
+    if sf_rep && sf_nus < SF_US {
+        sf_usk[sf_nus] = 15;
+        sf_usl[sf_nus] = line;
+        sf_nus = sf_nus + 1;
+    }
     if sf_ctot {
         sf_viol(65, line);
     }
@@ -1386,6 +1659,9 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
         t0_lim(17);
     }
     sf_lgs[sf_nlg] = s;
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     sf_lgl[sf_nlg] = sf_loc[s];
     sf_lglo[sf_nlg] = sf_vlo[s];
     sf_lghi[sf_nlg] = sf_vhi[s];
@@ -1408,14 +1684,266 @@ fn sf_undo(m: u64) -> u64 {
 }
 
 // Local s gets a new value in [lo, hi].
-fn sf_assign(s: u64, lo: u64, hi: u64) -> u64 {
+@total fn sf_assign(s: u64, lo: u64, hi: u64) -> u64 {
     sf_set(s, 1, lo, hi);
-    sf_ver[s] = sf_ver[s] + 1;
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let ic1 = sf_ver[s];
+    if ic1 >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    sf_ver[s] = ic1 + 1;
     return 0;
 }
 
-fn sf_rel_add(a: u64, b: u64, strict: u64) -> u64 {
+// Whether s is a scalar global.
+@total fn sf_gscalar(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if gv_def[s] == 0 {
+        return 0;
+    }
+    let k = ty_kind[gv_ty[s]];
+    return k == TYK_U64 || k == TYK_U8;
+}
+
+// Scalar global g's range: [0, hi].
+@total fn sf_ghi(g: u64) -> u64 {
+    let hi = T0_U64_MAX;
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if ty_kind[gv_ty[g]] == TYK_U8 {
+        hi = 255;
+    }
+    let vr = sf_vrng[g];
+    if vr != 0 {
+        hi = sf_min(hi, vr - 1);
+    }
+    return hi;
+}
+
+// Track scalar global g as a local in this function.
+@total fn sf_gtrack(g: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_loc[g] != 0 {
+        return 0;
+    }
+    sf_set(g, 3, 0, sf_ghi(g));
+    let ic1 = sf_ver[g];
+    if ic1 >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    sf_ver[g] = ic1 + 1;
+    if sf_ngl < SF_GL {
+        sf_gls[sf_ngl] = g;
+        sf_ngl = sf_ngl + 1;
+    }
+    return 0;
+}
+
+// A call may store any global: tracked ones go back to their range.
+@total fn sf_gh() -> u64 {
+    let i = 0;
+    while i < sf_ngl fuel SF_GL {
+        let g = sf_gls[i];
+        if g >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if sf_loc[g] == 3 {
+            sf_set(g, 3, 0, sf_ghi(g));
+            let ic2 = sf_ver[g];
+            if ic2 >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            sf_ver[g] = ic2 + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether tokens s..e hold a call.
+@total fn sf_has_call(s: u64, e: u64) -> u64 {
+    let t = s;
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    while t < e && t + 1 < e fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// A store breaks the range of v: 71, or the candidate is dropped.
+@total fn sf_rng_bad(v: u64, line: u64) -> u64 {
+    if v >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_vinf[v] {
+        if sf_vbad[v] == 0 {
+            sf_vbad[v] = 1;
+            let ic1 = sf_nbad;
+            if ic1 >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            sf_nbad = ic1 + 1;
+        }
+        return 0;
+    }
+    return sf_viol(71, line);
+}
+
+// Candidate ranges from A[g] (g a scalar global) and B[A[...]] (A a
+// global array), for globals without an initializer or a @range.
+fn sf_cands() -> u64 {
+    let t = 0;
+    while t + 3 < t0_n_tok fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LS) && gv_def[tok_val[t]] && ty_kind[gv_ty[tok_val[t]]] == TYK_ARR && tok_kind[t + 2] == TK_IDENT && t > 0 && !sf_isp(t - 1, P_DOT) {
+            let l = ty_b[gv_ty[tok_val[t]]];
+            let x = tok_val[t + 2];
+            if gv_def[x] && sf_vrng[x] == 0 && l < T0_U64_MAX {
+                let k = ty_kind[gv_ty[x]];
+                if (k == TYK_U64 && sf_isp(t + 3, P_RS)) || (k == TYK_ARR && sf_isp(t + 3, P_LS) && sf_isp(sf_match(t + 3) + 1, P_RS)) {
+                    sf_vinf[x] = 2;
+                    if l + 1 > sf_bnd2[x] {
+                        sf_bnd2[x] = l + 1;
+                    }
+                }
+            }
+        }
+        t = t + 1;
+    }
+    // Globals with an initializer keep no candidate.
+    t = 0;
+    while t + 3 < t0_n_tok fuel MAX_TOK {
+        if sf_iskw(t, S_VAR) && tok_kind[t + 1] == TK_IDENT && sf_vinf[tok_val[t + 1]] {
+            let e = t + 3;
+            if sf_isp(e, P_LS) {
+                e = sf_match(e) + 1;
+            } else {
+                e = e + 1;
+            }
+            if sf_isp(e, P_EQ) {
+                sf_vinf[tok_val[t + 1]] = 0;
+            }
+        }
+        t = t + 1;
+    }
+    t = 0;
+    while t < t0_n_tok fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT {
+            let x = tok_val[t];
+            if sf_vinf[x] == 2 {
+                sf_vinf[x] = 1;
+                sf_vrng[x] = sf_bnd2[x];
+            } else if sf_vinf[x] != 1 {
+                sf_vinf[x] = 0;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Rounds of walks, each collecting the arguments of every call under the
+// previous round's parameter ranges (the first assumes none), so each
+// round's ranges hold for every call.
+fn sf_param_ranges() -> u64 {
+    sf_infer = 1;
+    let r = 0;
+    while r < 3 fuel 3 {
+        let i = 0;
+        while i < n_fl fuel SF_FN {
+            sf_jn[i] = 0;
+            i = i + 1;
+        }
+        sf_pcol = 1;
+        let k = 0;
+        while k < sf_nord fuel SF_FN {
+            sf_walk(sf_ord[k]);
+            k = k + 1;
+        }
+        sf_pcol = 0;
+        i = 0;
+        while i < n_fl && i < SF_PKN / SF_PK fuel SF_FN {
+            sf_pok[i] = sf_jn[i] && sf_orig[fl_sym[i]] != 0;
+            let p = 0;
+            while p < SF_PK fuel SF_PK {
+                sf_plo[i * SF_PK + p] = sf_jlo[i * SF_PK + p];
+                sf_phi[i * SF_PK + p] = sf_jhi[i * SF_PK + p];
+                p = p + 1;
+            }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+    sf_infer = 0;
+    return 0;
+}
+
+// Drop broken candidates until the rest hold.
+fn sf_infer_ranges() -> u64 {
+    sf_cands();
+    sf_infer = 1;
+    let it = 0;
+    while it < 16 fuel 16 {
+        sf_nbad = 0;
+        let k = 0;
+        while k < sf_nord fuel SF_FN {
+            sf_walk(sf_ord[k]);
+            k = k + 1;
+        }
+        if sf_nbad == 0 {
+            break;
+        }
+        let t = 0;
+        while t < t0_n_tok fuel MAX_TOK {
+            if tok_kind[t] == TK_IDENT && sf_vbad[tok_val[t]] {
+                sf_ndrop = sf_ndrop + 1;
+                sf_vrng[tok_val[t]] = 0;
+                sf_vinf[tok_val[t]] = 0;
+                sf_vbad[tok_val[t]] = 0;
+            }
+            t = t + 1;
+        }
+        it = it + 1;
+    }
+    if sf_nbad != 0 {
+        // Not settled: no inferred range.
+        let t = 0;
+        while t < t0_n_tok fuel MAX_TOK {
+            if tok_kind[t] == TK_IDENT && sf_vinf[tok_val[t]] {
+                sf_vrng[tok_val[t]] = 0;
+                sf_vinf[tok_val[t]] = 0;
+            }
+            t = t + 1;
+        }
+    }
+    sf_infer = 0;
+    let t = 0;
+    while t < t0_n_tok fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_vinf[tok_val[t]] == 1 {
+            sf_vinf[tok_val[t]] = 3;
+            sf_ninf = sf_ninf + 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+@total fn sf_rel_add(a: u64, b: u64, strict: u64) -> u64 {
     if sf_nrl < SF_REL {
+        if a >= SYM_CAP || b >= SYM_CAP {
+            fail_at(1, 0);
+        }
         sf_rls[sf_nrl] = strict;
         sf_rla[sf_nrl] = a;
         sf_rlb[sf_nrl] = b;
@@ -1427,7 +1955,7 @@ fn sf_rel_add(a: u64, b: u64, strict: u64) -> u64 {
 }
 
 // a + d <= b (a, b locals; region.tl's span facts use d > 1).
-fn sf_rel_d(a: u64, b: u64, d: u64) -> u64 {
+@total fn sf_rel_d(a: u64, b: u64, d: u64) -> u64 {
     sf_rel_add(a, b, 0);
     if sf_nrl != 0 && sf_rla[sf_nrl - 1] == a && sf_rlb[sf_nrl - 1] == b {
         sf_rls[sf_nrl - 1] = d;
@@ -1436,12 +1964,21 @@ fn sf_rel_d(a: u64, b: u64, d: u64) -> u64 {
 }
 
 // The largest d with a + d <= b known, plus one (0: none).
-fn sf_rel_max(a: u64, b: u64) -> u64 {
+@total fn sf_rel_max(a: u64, b: u64) -> u64 {
     let best = 0;
     let i = 0;
     while i < sf_nrl fuel SF_REL {
-        if sf_rla[i] == a && sf_rlb[i] == b && sf_rlva[i] == sf_ver[a] && sf_rlvb[i] == sf_ver[b] && sf_rls[i] + 1 > best {
-            best = sf_rls[i] + 1;
+        if sf_rla[i] == a && sf_rlb[i] == b {
+            if a >= SYM_CAP || b >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            let r1 = sf_rls[i];
+            if r1 >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            if sf_rlva[i] == sf_ver[a] && sf_rlvb[i] == sf_ver[b] && r1 + 1 > best {
+                best = r1 + 1;
+            }
         }
         i = i + 1;
     }
@@ -1449,16 +1986,21 @@ fn sf_rel_max(a: u64, b: u64) -> u64 {
 }
 
 // Whether a <= b is known (both locals, neither assigned since).
-fn sf_rel(a: u64, b: u64) -> u64 {
+@total fn sf_rel(a: u64, b: u64) -> u64 {
     return sf_rel2(a, b, 0);
 }
 
 // a <= b, or a < b when strict.
-fn sf_rel2(a: u64, b: u64, strict: u64) -> u64 {
+@total fn sf_rel2(a: u64, b: u64, strict: u64) -> u64 {
     let i = 0;
     while i < sf_nrl fuel SF_REL {
-        if sf_rla[i] == a && sf_rlb[i] == b && sf_rlva[i] == sf_ver[a] && sf_rlvb[i] == sf_ver[b] && sf_rls[i] >= strict {
-            return 1;
+        if sf_rla[i] == a && sf_rlb[i] == b {
+            if a >= SYM_CAP || b >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if sf_rlva[i] == sf_ver[a] && sf_rlvb[i] == sf_ver[b] && sf_rls[i] >= strict {
+                return 1;
+            }
         }
         i = i + 1;
     }
@@ -1471,7 +2013,13 @@ fn sf_havoc(s: u64, e: u64) -> u64 {
     while t < e fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && t > 0 {
             let x = tok_val[t];
-            if sf_loc[x] != 0 && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
+            if x >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if sf_loc[x] == 3 && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) {
+                sf_set(x, 3, 0, sf_ghi(x));
+                sf_ver[x] = sf_ver[x] + 1;
+            } else if sf_loc[x] != 0 && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
                 sf_assign(x, 0, cy_hi(x));
             }
         }
@@ -1482,9 +2030,12 @@ fn sf_havoc(s: u64, e: u64) -> u64 {
 
 // A one-token term's interval in sf_rlo / sf_rhi; 1 when the token is a
 // local.
-fn sf_term(t: u64) -> u64 {
+@total fn sf_term(t: u64) -> u64 {
     sf_rlo = 0;
     sf_rhi = T0_U64_MAX;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[t] == TK_NUM {
         sf_rlo = tok_val[t];
         sf_rhi = sf_rlo;
@@ -1494,6 +2045,12 @@ fn sf_term(t: u64) -> u64 {
         return 0;
     }
     let s = tok_val[t];
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_loc[s] == 0 && cn_def[s] == 0 && sf_gscalar(s) && t > 0 && !sf_isp(t - 1, P_DOT) && !sf_isp(t + 1, P_LS) && !sf_isp(t + 1, P_DOT) {
+        sf_gtrack(s);
+    }
     if sf_loc[s] != 0 {
         sf_rlo = sf_vlo[s];
         sf_rhi = sf_vhi[s];
@@ -1505,11 +2062,18 @@ fn sf_term(t: u64) -> u64 {
     } else if gv_def[s] && ty_kind[gv_ty[s]] == TYK_U8 {
         sf_rhi = 255;
     }
+    let vr = sf_vrng[s];
+    if gv_def[s] && vr != 0 {
+        sf_rhi = sf_min(sf_rhi, vr - 1);
+    }
     return 0;
 }
 
 // x op t, t in [tlo, thi].
-fn sf_constrain(x: u64, op: u64, tlo: u64, thi: u64) -> u64 {
+@total fn sf_constrain(x: u64, op: u64, tlo: u64, thi: u64) -> u64 {
+    if x >= SYM_CAP {
+        fail_at(1, 0);
+    }
     let lo = sf_vlo[x];
     let hi = sf_vhi[x];
     if op == P_LT {
@@ -1547,11 +2111,11 @@ fn sf_constrain(x: u64, op: u64, tlo: u64, thi: u64) -> u64 {
     return 0;
 }
 
-fn sf_cmp_op(op: u64) -> u64 {
+@total fn sf_cmp_op(op: u64) -> u64 {
     return op == P_LT || op == P_LE || op == P_GT || op == P_GE || op == P_EQEQ || op == P_NE;
 }
 
-fn sf_negate(op: u64) -> u64 {
+@total fn sf_negate(op: u64) -> u64 {
     if op == P_LT {
         return P_GE;
     }
@@ -1570,7 +2134,7 @@ fn sf_negate(op: u64) -> u64 {
     return P_EQEQ;
 }
 
-fn sf_flip(op: u64) -> u64 {
+@total fn sf_flip(op: u64) -> u64 {
     if op == P_LT {
         return P_GT;
     }
@@ -1596,6 +2160,9 @@ fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
     let alo = sf_rlo;
     let ahi = sf_rhi;
     let bl = sf_term(b);
+    if a >= MAX_TOK || b >= MAX_TOK {
+        fail_at(1, 0);
+    }
     let blo = sf_rlo;
     let bhi = sf_rhi;
     // A @capacity counter a later call in the condition may store.
@@ -1606,13 +2173,25 @@ fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
         bl = 0;
     }
     if al {
+        if a >= MAX_TOK {
+            fail_at(1, 0);
+        }
         sf_constrain(tok_val[a], op, blo, bhi);
     }
     if bl {
+        if b >= MAX_TOK {
+            fail_at(1, 0);
+        }
         sf_constrain(tok_val[b], sf_flip(op), alo, ahi);
     }
     if al && bl {
+        if a >= MAX_TOK {
+            fail_at(1, 0);
+        }
         let x = tok_val[a];
+        if b >= MAX_TOK {
+            fail_at(1, 0);
+        }
         let y = tok_val[b];
         if op == P_LT || op == P_LE || op == P_EQEQ {
             sf_rel_add(x, y, op == P_LT);
@@ -1630,6 +2209,10 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
     if e <= s {
         return 0;
     }
+    if e - s == 5 {
+        // Region facts (tl0c/region.tl) from a five-token atom.
+        rg_atom5(s, pos);
+    }
     if sf_isp(s, P_LP) && sf_match(s) == e - 1 {
         return sf_assume(s + 1, e - 1, pos);
     }
@@ -1643,6 +2226,9 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
         return 0;
     }
     if e - s == 1 {
+        if s >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[s] == TK_IDENT && sf_loc[tok_val[s]] != 0 && !cy_stale(tok_val[s]) {
             let x = tok_val[s];
             if pos {
@@ -1654,10 +2240,128 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
         return 0;
     }
     if e - s == 3 && tok_kind[s + 1] == TK_P && sf_cmp_op(tok_val[s + 1]) {
+        if s >= MAX_TOK - 1 {
+            fail_at(1, 0);
+        }
         sf_cmp_fact(s, tok_val[s + 1], s + 2, pos);
+        return 0;
     }
-    if e - s == 5 {
-        rg_atom5(s, pos);
+    // L op R with x or x + K (x a local, K a literal) on one side and any
+    // expression on the other: x gets the other side's interval, less K.
+    let d = 0;
+    let t = s;
+    let k = 0;
+    while t < e && k == 0 fuel MAX_TOK {
+        if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
+            d = d + 1;
+        } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+        } else if d == 0 && tok_kind[t] == TK_P && sf_cmp_op(tok_val[t]) {
+            k = t;
+        }
+        t = t + 1;
+    }
+    if k == 0 {
+        return 0;
+    }
+    let op = tok_val[k];
+    if pos == 0 {
+        op = sf_negate(op);
+    }
+    let x = sf_offx(s, k);
+    let kk = sf_offk;
+    if x != SF_NONE && sf_span(k + 1, e) {
+        sf_cmp_off(x, kk, op, sf_rlo, sf_rhi);
+    }
+    x = sf_offx(k + 1, e);
+    kk = sf_offk;
+    if x != SF_NONE && sf_span(s, k) {
+        sf_cmp_off(x, kk, sf_flip(op), sf_rlo, sf_rhi);
+    }
+    return 0;
+}
+
+var sf_offk: u64;
+
+// Tokens s..e as x or x + K, x a local: x (K in sf_offk), else SF_NONE.
+@total fn sf_offx(s: u64, e: u64) -> u64 {
+    if s >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[s] != TK_IDENT {
+        return SF_NONE;
+    }
+    let v = tok_val[s];
+    if v >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_loc[v] == 0 {
+        return SF_NONE;
+    }
+    sf_offk = 0;
+    if e == s + 1 {
+        return tok_val[s];
+    }
+    if e == s + 3 && sf_isp(s + 1, P_PLUS) {
+        if s >= MAX_TOK - 2 {
+            fail_at(1, 0);
+        }
+        if tok_kind[s + 2] == TK_NUM {
+            sf_offk = tok_val[s + 2];
+            return tok_val[s];
+        }
+    }
+    return SF_NONE;
+}
+
+// The interval of tokens a..b as one operand of a comparison, walked
+// quietly; 0 (and the full interval) when they are not exactly one.
+fn sf_span(a: u64, b: u64) -> u64 {
+    let st = tp;
+    let q = sf_quiet;
+    let ec = sf_ecost;
+    sf_quiet = 1;
+    tp = a;
+    sf_val(sf_expr(4));
+    let ok = tp == b;
+    tp = st;
+    sf_quiet = q;
+    sf_ecost = ec;
+    if ok == 0 {
+        sf_top();
+    }
+    return ok;
+}
+
+// x + K op t, t in [tlo, thi], and x + K did not overflow.
+@total fn sf_cmp_off(x: u64, kk: u64, op: u64, tlo: u64, thi: u64) -> u64 {
+    if kk == 0 {
+        return sf_constrain(x, op, tlo, thi);
+    }
+    if op == P_LT || op == P_LE || op == P_EQEQ {
+        if thi < kk || (op == P_LT && thi == kk) {
+            // x + K < K or x + K <= t < K: no such x.
+            if x >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            sf_set(x, sf_loc[x], 1, 0);
+            return 0;
+        }
+        let lo = 0;
+        if op == P_EQEQ && tlo >= kk {
+            lo = tlo - kk;
+        }
+        if op == P_EQEQ {
+            sf_constrain(x, P_GE, lo, lo);
+            return sf_constrain(x, P_LE, thi - kk, thi - kk);
+        }
+        return sf_constrain(x, op, 0, thi - kk);
+    }
+    if (op == P_GT || op == P_GE) && tlo >= kk {
+        return sf_constrain(x, op, tlo - kk, tlo - kk);
     }
     return 0;
 }
@@ -1670,9 +2374,13 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     let t = s;
     let has_or = 0;
     while t < e fuel MAX_TOK {
-        if sf_isp(t, P_LP) {
+        if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
             d = d + 1;
-        } else if sf_isp(t, P_RP) {
+        } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
+            if d == 0 {
+                // Not one condition (a stray closer): nothing assumed.
+                return 0;
+            }
             d = d - 1;
         } else if d == 0 && sf_isp(t, P_OROR) {
             has_or = 1;
@@ -1695,9 +2403,13 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     t = s;
     let a = s;
     while t < e fuel MAX_TOK {
-        if sf_isp(t, P_LP) {
+        if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
             d = d + 1;
-        } else if sf_isp(t, P_RP) {
+        } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
+            if d == 0 {
+                // Not one condition (a stray closer): nothing assumed.
+                return 0;
+            }
             d = d - 1;
         } else if d == 0 && sf_isp(t, sep) {
             cy_clb = a;
@@ -1716,16 +2428,19 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
 
 // ---- expressions ----
 
-fn sf_top() -> u64 {
+@total fn sf_top() -> u64 {
     sf_rlo = 0;
     sf_rhi = T0_U64_MAX;
     return 0;
 }
 
 // Finish a lazy result as an interval.
-fn sf_val(k: u64) -> u64 {
+@total fn sf_val(k: u64) -> u64 {
     if k == SFK_NAME {
         let s = sf_rsym;
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if sf_loc[s] != 0 {
             sf_pm[s] = 0;
             sf_rlo = sf_vlo[s];
@@ -1741,15 +2456,20 @@ fn sf_val(k: u64) -> u64 {
         if gv_def[s] && ty_kind[gv_ty[s]] == TYK_U8 {
             sf_rhi = 255;
         }
-        if sf_vrng[s] != 0 {
-            sf_rhi = sf_min(sf_rhi, sf_vrng[s] - 1);
+        let vr = sf_vrng[s];
+        if vr != 0 && sf_gscalar(s) {
+            sf_rhi = sf_min(sf_rhi, vr - 1);
         }
         sf_rhi = sf_min(sf_rhi, in_name_hi(s));
         return 0;
     }
     if k == SFK_PLACE {
         sf_top();
-        if ty_kind[sf_rty] == TYK_U8 {
+        let rty = sf_rty;
+        if rty >= MAX_TY {
+            fail_at(1, 0);
+        }
+        if ty_kind[rty] == TYK_U8 {
             sf_rhi = 255;
         }
         if sf_prng != 0 {
@@ -1761,10 +2481,14 @@ fn sf_val(k: u64) -> u64 {
 }
 
 // The type of a lazy result used as a place (an indexed or field base).
-fn sf_place_ty(k: u64) -> u64 {
+@total fn sf_place_ty(k: u64) -> u64 {
     if k == SFK_NAME {
-        if gv_def[sf_rsym] {
-            return gv_ty[sf_rsym];
+        let s = sf_rsym;
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if gv_def[s] {
+            return gv_ty[s];
         }
         return TY_U64;
     }
@@ -1778,7 +2502,7 @@ fn sf_place_ty(k: u64) -> u64 {
 // symbols or SF_NONE.
 fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, line: u64) -> u64 {
     if op == P_PLUS {
-        sf_site(ahi <= T0_U64_MAX - bhi || sf_rgok, line);
+        sf_sitek(ahi <= T0_U64_MAX - bhi || sf_rgok, line, 1);
         sf_rlo = sf_add64(alo, blo);
         sf_rhi = sf_add64(ahi, bhi);
         return 0;
@@ -1788,7 +2512,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         if ok == 0 && ls != SF_NONE && rs != SF_NONE && sf_rel(rs, ls) {
             ok = 1;
         }
-        sf_site(ok, line);
+        sf_sitek(ok, line, 2);
         sf_rlo = 0;
         if alo >= bhi {
             sf_rlo = alo - bhi;
@@ -1800,22 +2524,26 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         return 0;
     }
     if op == P_STAR {
-        sf_site(bhi == 0 || ahi <= T0_U64_MAX / bhi, line);
+        sf_sitek(bhi == 0 || ahi <= T0_U64_MAX / bhi, line, 3);
         sf_rlo = sf_mul64(alo, blo);
         sf_rhi = sf_mul64(ahi, bhi);
         return 0;
     }
     if op == P_SLASH {
-        sf_site(blo >= 1, line);
+        sf_sitek(blo >= 1, line, 4);
         sf_rlo = 0;
         if bhi != 0 {
             sf_rlo = alo / bhi;
         }
-        sf_rhi = ahi / sf_max(blo, 1);
+        let bd = sf_max(blo, 1);
+        if bd == 0 {
+            fail_at(1, 0);
+        }
+        sf_rhi = ahi / bd;
         return 0;
     }
     if op == P_PCT {
-        sf_site(blo >= 1, line);
+        sf_sitek(blo >= 1, line, 5);
         if ahi < blo {
             sf_rlo = alo;
             sf_rhi = ahi;
@@ -1829,7 +2557,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         return 0;
     }
     if op == P_SHL {
-        sf_site(bhi <= 63, line);
+        sf_sitek(bhi <= 63, line, 6);
         sf_rlo = 0;
         sf_rhi = T0_U64_MAX;
         // An empty count interval (blo > bhi, a path its conditions rule
@@ -1841,7 +2569,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         return 0;
     }
     if op == P_SHR {
-        sf_site(bhi <= 63, line);
+        sf_sitek(bhi <= 63, line, 7);
         sf_rlo = 0;
         if bhi <= 63 {
             sf_rlo = alo >> bhi;
@@ -1900,10 +2628,14 @@ fn sf_expr(min: u64) -> u64 {
         if op == P_ANDAND || op == P_OROR {
             let m = sf_nlg;
             let rm = sf_nrl;
+            let nc = sf_ncall;
             sf_assume(s0, opt, op == P_ANDAND);
             sf_val(sf_expr(lv + 1));
             sf_undo(m);
             sf_nrl = rm;
+            if sf_ncall != nc {
+                sf_gh();
+            }
             sf_rlo = 0;
             sf_rhi = 1;
             rg_none();
@@ -1975,10 +2707,13 @@ fn sf_unary() -> u64 {
             tp = tp + 1;
             let t = sf_place_ty(k);
             let rg = 0;
+            let ps = SF_NONE;
             if k == SFK_NAME {
                 rg = sf_vrng[sf_rsym];
+                ps = sf_rsym;
             } else if k == SFK_PLACE {
                 rg = sf_prng;
+                ps = sf_psym;
             }
             let rt = in_root(k);
             let n = 0;
@@ -1989,11 +2724,12 @@ fn sf_unary() -> u64 {
             }
             sf_val(sf_expr(1));
             want_p(P_RS);
-            sf_site(n != 0 && sf_rhi < n, line);
+            sf_sitek(n != 0 && sf_rhi < n, line, 8);
             k = SFK_PLACE;
             sf_rty = e;
             sf_prng = rg;
             in_set_root(rt);
+            sf_psym = ps;
         } else if eat_p(P_DOT) {
             let t = sf_place_ty(k);
             let f = p_ident();
@@ -2015,6 +2751,7 @@ fn sf_unary() -> u64 {
             k = SFK_PLACE;
             sf_rty = ft;
             sf_prng = 0;
+            sf_psym = SF_NONE;
         } else {
             if k == SFK_PLACE {
                 rg_none();
@@ -2034,6 +2771,7 @@ fn sf_call(n: u64) -> u64 {
     let a1 = 0;
     let a2 = 0;
     let bufr = 0;
+    let bsym = 0;
     while eat_p(P_RP) == 0 fuel MAX_TOK {
         let k = sf_expr(1);
         let bs = SF_NONE;
@@ -2042,6 +2780,7 @@ fn sf_call(n: u64) -> u64 {
                 bs = sf_rsym;
             } else if na == 1 && sf_vrng[sf_rsym] != 0 {
                 bufr = 1;
+                bsym = sf_rsym;
             }
             in_escape(sf_rsym);
         }
@@ -2067,7 +2806,33 @@ fn sf_call(n: u64) -> u64 {
             break;
         }
     }
+    if sf_user(n) || n == S_CALL2 {
+        sf_ncall = sf_ncall + 1;
+        sf_gh();
+    }
+    if sf_user(n) && sf_pcol {
+        if n >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let j = sf_fi[n] - 1;
+        let k = 0;
+        while k < na && k < SF_PK && j < SF_PKN / SF_PK fuel SF_PK {
+            let lo = sf_asl[base + k];
+            let hi = sf_ash[base + k];
+            if sf_jn[j] {
+                lo = sf_min(lo, sf_jlo[j * SF_PK + k]);
+                hi = sf_max(hi, sf_jhi[j * SF_PK + k]);
+            }
+            sf_jlo[j * SF_PK + k] = lo;
+            sf_jhi[j * SF_PK + k] = hi;
+            k = k + 1;
+        }
+        sf_jn[j] = 1;
+    }
     if sf_user(n) {
+        if n >= SYM_CAP {
+            fail_at(1, 0);
+        }
         let j = sf_fi[n] - 1;
         let inner = sf_scc[j] == sf_scc[sf_cur] && sf_cyc[j] != 0;
         let c = SF_INF;
@@ -2113,7 +2878,15 @@ fn sf_call(n: u64) -> u64 {
         cy_after(j);
         sf_asp = base;
         sf_top();
+        if sf_rtok[j] && inner == 0 && !(sf_inscc != 0 && sf_scc[j] == sf_inscc) {
+            sf_rlo = sf_rtlo[j];
+            sf_rhi = sf_rthi[j];
+        }
         rg_result(j);
+        if sf_rtok[j] && inner == 0 && !(sf_inscc != 0 && sf_scc[j] == sf_inscc) {
+            sf_rlo = sf_rtlo[j];
+            sf_rhi = sf_rthi[j];
+        }
         return 0;
     }
     sf_asp = base;
@@ -2122,22 +2895,22 @@ fn sf_call(n: u64) -> u64 {
     }
     if bufr && (n == S_READ || n == S_ARGV) {
         // A syscall fills a @range buffer with anything.
-        sf_viol(71, line);
+        sf_rng_bad(bsym, line);
     }
     sf_top();
     if n == S_SLT || n == S_CARRY {
         sf_rhi = 1;
     } else if n == S_SAR || n == S_ROTL || n == S_ROTR {
-        sf_site(a1 <= 63, line);
+        sf_sitek(a1 <= 63, line, 9);
     } else if n == S_ADC || n == S_SBB {
-        sf_site(a2 <= 1, line);
+        sf_sitek(a2 <= 1, line, 10);
     } else if n == S_LOAD8 {
         if rg_raw(base, 1) == 0 {
             sf_raw(line);
         }
         sf_rhi = 255;
     } else if n == S_STORE8 {
-        sf_site(a1 <= 255, line);
+        sf_sitek(a1 <= 255, line, 11);
         if rg_raw(base, 1) == 0 {
             sf_raw(line);
         }
@@ -2149,7 +2922,7 @@ fn sf_call(n: u64) -> u64 {
         }
         sf_raw(line);
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
-        sf_site(0, line);
+        sf_sitek(0, line, 12);
     }
     if n == S_ARENA || n == S_MMAP {
         // The arena is one hint-less mmap and arena_alloc traps past its
@@ -2159,6 +2932,9 @@ fn sf_call(n: u64) -> u64 {
         sf_rhi = SF_ADDR_TOP;
     }
     if n == S_ARENA {
+        if base >= SF_ARGS {
+            fail_at(1, 0);
+        }
         rg_arena(sf_asl[base]);
     } else {
         rg_none();
@@ -2168,6 +2944,9 @@ fn sf_call(n: u64) -> u64 {
 
 // The index of callee j's parameter s, or SF_NONE.
 fn sf_pidx(j: u64, s: u64) -> u64 {
+    if j >= MAX_FN {
+        fail_at(1, 0);
+    }
     let t = fl_tok[j] + 1;
     let k = 0;
     while !sf_isp(t, P_RP) fuel MAX_TOK {
@@ -2189,6 +2968,9 @@ fn sf_pidx(j: u64, s: u64) -> u64 {
 // local in the caller (or SF_NONE); 0 when it is none of those.
 fn sf_pre_term(j: u64, t: u64, base: u64, na: u64) -> u64 {
     sf_rsym = SF_NONE;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[t] == TK_NUM {
         sf_rlo = tok_val[t];
         sf_rhi = sf_rlo;
@@ -2214,7 +2996,7 @@ fn sf_pre_term(j: u64, t: u64, base: u64, na: u64) -> u64 {
 
 // Whether a op b holds for the intervals (and the caller's relations
 // between bare locals la, lb).
-fn sf_pre_holds(op: u64, alo: u64, ahi: u64, la: u64, blo: u64, bhi: u64, lb: u64) -> u64 {
+@total fn sf_pre_holds(op: u64, alo: u64, ahi: u64, la: u64, blo: u64, bhi: u64, lb: u64) -> u64 {
     let rel = la != SF_NONE && lb != SF_NONE;
     if op == P_LT {
         return ahi < blo || (rel && sf_rel2(la, lb, 1));
@@ -2237,6 +3019,9 @@ fn sf_pre_holds(op: u64, alo: u64, ahi: u64, la: u64, blo: u64, bhi: u64, lb: u6
 // A call to a @pre function is a site: proven when every conjunct of the
 // precondition holds for the arguments; unproven in a @total caller is 72.
 fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
+    if j >= MAX_FN {
+        fail_at(1, 0);
+    }
     let s = sf_pret[fl_sym[j]];
     let e = sf_match(s - 1);
     let ok = 1;
@@ -2262,12 +3047,25 @@ fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
         }
         t = t + 1;
     }
-    if sf_quiet {
+    if sf_quiet || sf_infer {
         return 0;
     }
-    sf_ntr[sf_cur] = sf_ntr[sf_cur] + 1;
+    let ic2 = sf_ntr[sf_cur];
+    if ic2 >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    sf_ntr[sf_cur] = ic2 + 1;
     if ok == 0 {
-        sf_nun[sf_cur] = sf_nun[sf_cur] + 1;
+        let ic2 = sf_nun[sf_cur];
+        if ic2 >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        sf_nun[sf_cur] = ic2 + 1;
+        if sf_rep && sf_nus < SF_US {
+            sf_usk[sf_nus] = 16;
+            sf_usl[sf_nus] = line;
+            sf_nus = sf_nus + 1;
+        }
         if sf_ctot {
             sf_viol(72, line);
         }
@@ -2286,6 +3084,9 @@ fn sf_pre_ok(s: u64, e: u64) -> u64 {
                 return 0;
             }
             let b = a + 2;
+            if b >= MAX_TOK {
+                fail_at(1, 0);
+            }
             if !(tok_kind[b] == TK_NUM || (tok_kind[b] == TK_IDENT && (sf_loc[tok_val[b]] != 0 || cn_def[tok_val[b]]))) {
                 return 0;
             }
@@ -2299,11 +3100,17 @@ fn sf_pre_ok(s: u64, e: u64) -> u64 {
 // ---- statements ----
 
 // Whether tokens from t are exactly a call to a @must function then ";".
-fn sf_must_at(t: u64) -> u64 {
+@total fn sf_must_at(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[t] != TK_IDENT || !sf_isp(t + 1, P_LP) {
         return 0;
     }
     let n = tok_val[t];
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if sf_user(n) == 0 || (sf_attr[n] & SF_A_MUST) == 0 {
         return 0;
     }
@@ -2311,14 +3118,20 @@ fn sf_must_at(t: u64) -> u64 {
 }
 
 // A pending @must result's violation, at its line.
-fn sf_pm_viol(v: u64) -> u64 {
+@total fn sf_pm_viol(v: u64) -> u64 {
+    if v == 0 {
+        fail_at(1, 0);
+    }
     sf_viol(64, v - 1);
     return 0;
 }
 
 // Local s gets a new binding or value: an unread @must result it held is
 // dropped.
-fn sf_unpend(s: u64) -> u64 {
+@total fn sf_unpend(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if sf_pm[s] != 0 {
         // Only a new value in the block that bound it: one in an if's
         // branch or a loop's body leaves the old one live on other paths.
@@ -2356,6 +3169,9 @@ fn sf_pend(s: u64, line: u64) -> u64 {
     if sf_quiet {
         return 0;
     }
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     sf_pm[s] = line + 1;
     sf_pmb[s] = sf_bcur;
     if sf_npm < SF_PM {
@@ -2369,6 +3185,7 @@ fn sf_pend(s: u64, line: u64) -> u64 {
 // continue.
 fn sf_stmt() -> u64 {
     let line = tok_line[tp];
+    sf_dvx = 0;
     if eat_kw(S_LET) {
         let n = p_ident();
         if eat_p(P_COLON) {
@@ -2390,22 +3207,39 @@ fn sf_stmt() -> u64 {
     }
     if eat_kw(S_IF) {
         let c = sf_if();
-        sf_lastx = 0;
+        sf_lastx = sf_ifx;
+        sf_dvx = sf_ifdv;
         return c;
     }
     if eat_kw(S_WHILE) {
         let c = sf_while();
         sf_lastx = 0;
+        sf_dvx = 0;
         return c;
     }
     sf_ecost = 0;
     if eat_kw(S_RETURN) {
         if eat_p(P_SEMI) == 0 {
+            // return f(...) of a function that never returns leaves too.
+            let s0 = tp;
             sf_val(sf_expr(1));
+            if tok_kind[s0] == TK_IDENT && sf_isp(s0 + 1, P_LP) && sf_match(s0 + 1) == tp - 1 && sf_user(tok_val[s0]) {
+                sf_dvx = sf_noret[sf_fi[tok_val[s0]] - 1];
+            }
             want_p(P_SEMI);
             rg_return();
+            if sf_cret8 && sf_rhi > 255 {
+                sf_rlo = 0;
+                sf_rhi = 255;
+            }
+            if sf_dvx == 0 {
+                sf_crlo = sf_min(sf_crlo, sf_rlo);
+                sf_crhi = sf_max(sf_crhi, sf_rhi);
+            }
         } else {
             rg_rbad = 1;
+            sf_crlo = 0;
+            sf_crhi = T0_U64_MAX;
         }
         sf_lastx = 1;
         return sf_sadd(sf_unit, sf_ecost);
@@ -2416,7 +3250,7 @@ fn sf_stmt() -> u64 {
         return sf_unit;
     }
     sf_lastx = 0;
-    if tok_kind[tp] == TK_IDENT && sf_isp(tp + 1, P_EQ) && sf_loc[tok_val[tp]] != 0 {
+    if tok_kind[tp] == TK_IDENT && sf_isp(tp + 1, P_EQ) && sf_loc[tok_val[tp]] != 0 && sf_loc[tok_val[tp]] != 3 {
         let x = tok_val[tp];
         let xt = tp;
         tp = tp + 2;
@@ -2437,27 +3271,54 @@ fn sf_stmt() -> u64 {
         let t = TY_U64;
         let rg = 0;
         let rt = in_root(k);
+        let tv = SF_NONE;
+        let gs = SF_NONE;
         if k == SFK_PLACE {
             t = sf_rty;
             rg = sf_prng;
+            tv = sf_psym;
         } else if k == SFK_NAME && gv_def[sf_rsym] {
             t = gv_ty[sf_rsym];
             rg = sf_vrng[sf_rsym];
+            tv = sf_rsym;
+            if sf_gscalar(sf_rsym) {
+                gs = sf_rsym;
+            }
         }
         sf_val(sf_expr(1));
         want_p(P_SEMI);
         if ty_kind[t] == TYK_U8 {
-            sf_site(sf_rhi <= 255, line);
+            sf_sitek(sf_rhi <= 255, line, 13);
         }
         if rg != 0 && sf_rhi > rg - 1 {
             // A store must keep a @range var's promise, in every function.
-            sf_viol(71, line);
+            if tv != SF_NONE {
+                sf_rng_bad(tv, line);
+            } else {
+                sf_viol(71, line);
+            }
+        }
+        if gs != SF_NONE {
+            let lo = sf_rlo;
+            let hi = sf_min(sf_rhi, sf_ghi(gs));
+            sf_gtrack(gs);
+            sf_set(gs, 3, lo, hi);
+            sf_ver[gs] = sf_ver[gs] + 1;
         }
         in_store(rt, sf_rhi);
         return sf_sadd(sf_unit, sf_ecost);
     }
     sf_val(k);
     sf_must_drop(s0, tp, line);
+    if tok_kind[s0] == TK_IDENT && sf_isp(s0 + 1, P_LP) && sf_match(s0 + 1) == tp - 1 {
+        let n = tok_val[s0];
+        if sf_user(n) {
+            sf_lastx = sf_noret[sf_fi[n] - 1];
+        } else {
+            sf_lastx = n == S_EXIT;
+        }
+        sf_dvx = sf_lastx;
+    }
     want_p(P_SEMI);
     // A call to exit or to a function that never returns leaves too.
     sf_lastx = cy_dies_at(s0);
@@ -2468,22 +3329,54 @@ fn sf_block() -> u64 {
     want_p(P_LB);
     let c = 0;
     let lx = 0;
+    let ended = 0;
+    let dv = 0;
     let outer = sf_bcur;
     sf_bcur = sf_nb;
-    sf_nb = sf_nb + 1;
+    let ic1 = sf_nb;
+    if ic1 >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    sf_nb = ic1 + 1;
     while eat_p(P_RB) == 0 fuel MAX_TOK {
         c = sf_sadd(c, sf_stmt());
         lx = sf_lastx;
+        if sf_lastx && ended == 0 {
+            ended = 1;
+            dv = sf_dvx;
+        }
     }
     sf_bcur = outer;
     sf_lastx = lx;
+    sf_dvx = dv;
     return c;
+}
+
+// Whether tokens bs..be assign or declare a local named in cs..ce.
+fn sf_clobbers(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+    let t = bs;
+    while t < be fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && t > 0 && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
+            let u = cs;
+            while u < ce fuel MAX_TOK {
+                if tok_kind[u] == TK_IDENT && tok_val[u] == tok_val[t] {
+                    return 1;
+                }
+                u = u + 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
 }
 
 // A loop's next iteration reads what its condition or body (tokens s..e)
 // names other than as an assignment's target: results pending there are
 // read.
 fn sf_loop_reads(s: u64, e: u64) -> u64 {
+    if s == 0 {
+        fail_at(1, 0);
+    }
     let k = 0;
     while k < sf_npm fuel SF_PM {
         let x = sf_pms[k];
@@ -2508,7 +3401,11 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
 // there is no else.
 fn sf_if() -> u64 {
     t0_deep();
-    let st = tp - 1;
+    let tp0 = tp;
+    if tp0 == 0 {
+        fail_at(1, 0);
+    }
+    let st = tp0 - 1;
     let cs = tp;
     let ce = sf_find_p(tp, P_LB);
     sf_ecost = 0;
@@ -2516,9 +3413,12 @@ fn sf_if() -> u64 {
     let c = sf_sadd(sf_unit, sf_ecost);
     let m = sf_nlg;
     let rm = sf_nrl;
+    let nc = sf_ncall;
     sf_assume(cs, ce, 1);
     let ct = sf_block();
     let tx = sf_lastx;
+    let tdv = sf_dvx;
+    let te = tp;
     // A @capacity counter the then-block stores keeps the join of the
     // branches' intervals rather than [0, N] (an evicting ring insert).
     let jx = cy_first(ce, tp);
@@ -2533,14 +3433,20 @@ fn sf_if() -> u64 {
     sf_nrl = rm;
     let ce2 = 0;
     let has_else = 0;
+    let ex = 0;
+    let edv = 0;
     if eat_kw(S_ELSE) {
         has_else = 1;
         sf_assume(cs, ce, 0);
         if eat_kw(S_IF) {
             ce2 = sf_if();
+            ex = sf_ifx;
+            edv = sf_ifdv;
             jx = 0;
         } else {
             ce2 = sf_block();
+            ex = sf_lastx;
+            edv = sf_dvx;
             cy_jlo = jlo;
             cy_jhi = jhi;
             if sf_lastx == 0 {
@@ -2562,12 +3468,26 @@ fn sf_if() -> u64 {
         sf_nrl = rm;
     }
     sf_havoc(st, tp);
-    if tx && has_else == 0 {
+    if sf_ncall != nc {
+        sf_gh();
+    }
+    if tx && ex == 0 && sf_clobbers(cs, ce, te, tp) == 0 {
+        // Only the else path (or none) goes on, and it keeps the
+        // condition's locals.
         sf_assume(cs, ce, 0);
+    } else if ex && tx == 0 && sf_clobbers(cs, ce, ce, te) == 0 {
+        sf_assume(cs, ce, 1);
+    }
+    sf_ifx = tx && ex;
+    sf_ifdv = tdv && edv;
+    if jx > SYM_CAP {
+        fail_at(1, 0);
     }
     if jx != 0 && jlo <= jhi && sf_loc[jx - 1] != 0 {
         sf_set(jx - 1, 1, jlo, jhi);
     }
+    sf_ifx = tx && ex;
+    sf_ifdv = tdv && edv;
     return sf_sadd(c, sf_max(ct, ce2));
 }
 
@@ -2583,9 +3503,9 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
     let t = cs;
     let a = cs;
     while t <= ce fuel MAX_TOK {
-        if t < ce && sf_isp(t, P_LP) {
+        if t < ce && (sf_isp(t, P_LP) || sf_isp(t, P_LS)) {
             d = d + 1;
-        } else if t < ce && sf_isp(t, P_RP) {
+        } else if t < ce && (sf_isp(t, P_RP) || sf_isp(t, P_RS)) {
             d = d - 1;
         } else if t == ce || (d == 0 && sf_isp(t, P_ANDAND)) {
             if t - a == 3 && tok_kind[a + 1] == TK_P {
@@ -2656,16 +3576,82 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64) -> u64 {
 fn sf_while() -> u64 {
     t0_deep();
     let st = tp - 1;
+    if st >= MAX_TOK {
+        fail_at(1, 0);
+    }
     let line = tok_line[st];
     let cs = tp;
     let ce = sf_find_kw(tp, S_FUEL);
+    if ce >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
     let fv = tok_val[ce + 1];
     if tok_kind[ce + 1] == TK_IDENT {
         fv = cn_val[fv];
     }
     let bs = ce + 2;
     let be = sf_match(bs);
+    // The locals the body assigns, and their intervals on entry.
+    let w0 = sf_nwx;
+    let t = bs;
+    while t < be fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && sf_loc[tok_val[t]] == 1 && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) && sf_nwx < SF_WX {
+            let x = tok_val[t];
+            sf_wxs[sf_nwx] = x;
+            sf_wxlo[sf_nwx] = sf_vlo[x];
+            sf_wxhi[sf_nwx] = sf_vhi[x];
+            sf_nwx = sf_nwx + 1;
+        }
+        t = t + 1;
+    }
     sf_havoc(st, be + 1);
+    if sf_has_call(cs, be) {
+        sf_gh();
+    }
+    if sf_nwx > w0 && sf_invd < SF_INVD && be - bs < SF_INVT && sf_has_kw(bs, be, S_CONTINUE) == 0 {
+        // One quiet walk of the body from any state gives an interval each
+        // assigned local has after any iteration; with its entry interval
+        // that is an invariant at the loop's head.
+        let q = sf_quiet;
+        let ec = sf_ecost;
+        let m0 = sf_nlg;
+        let rm0 = sf_nrl;
+        sf_quiet = 1;
+        sf_val(sf_expr(1));
+        tp = bs;
+        sf_assume(cs, ce, 1);
+        sf_invd = sf_invd + 1;
+        sf_block();
+        sf_invd = sf_invd - 1;
+        let lx = sf_lastx;
+        let k = w0;
+        while k < sf_nwx fuel SF_WX {
+            let x = sf_wxs[k];
+            if lx == 0 {
+                sf_wxlo[k] = sf_min(sf_wxlo[k], sf_vlo[x]);
+                sf_wxhi[k] = sf_max(sf_wxhi[k], sf_vhi[x]);
+            }
+            k = k + 1;
+        }
+        sf_undo(m0);
+        sf_nrl = rm0;
+        sf_quiet = q;
+        sf_ecost = ec;
+        tp = cs;
+        k = w0;
+        while k < sf_nwx fuel SF_WX {
+            let x = sf_wxs[k];
+            if sf_wxlo[k] <= sf_wxhi[k] {
+                sf_set(x, sf_loc[x], sf_wxlo[k], sf_wxhi[k]);
+                sf_ver[x] = sf_ver[x] + 1;
+            }
+            k = k + 1;
+        }
+        if sf_has_call(cs, be) {
+            sf_gh();
+        }
+    }
+    sf_nwx = w0;
     let m = sf_nlg;
     let rm = sf_nrl;
     sf_ecost = 0;
@@ -2674,13 +3660,16 @@ fn sf_while() -> u64 {
     want_kw(S_FUEL);
     tp = tp + 1;
     let it = sf_iters(cs, ce, bs, be);
-    sf_site(it <= fv, line);
+    sf_sitek(it <= fv, line, 14);
     let n = sf_min(fv, it);
     sf_assume(cs, ce, 1);
     let cb = sf_block();
     sf_loop_reads(cs, be);
     sf_undo(m);
     sf_nrl = rm;
+    if sf_has_call(cs, be) {
+        sf_gh();
+    }
     if sf_has_kw(bs, be, S_BREAK) == 0 {
         sf_assume(cs, ce, 0);
     }
@@ -2692,14 +3681,21 @@ fn sf_while() -> u64 {
 // Walk function i's body: its worst-case steps (with the sf_quiet,
 // sf_inscc and sf_kmode modes as set).
 fn sf_walk(i: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
     let s = fl_sym[i];
     let line = tok_line[fl_tok[i]];
     sf_cur = i;
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     sf_ctot = (sf_attr[s] & SF_A_TOTAL) != 0;
     sf_crec = 0;
     sf_nlg = 0;
     sf_nrl = 0;
     sf_npm = 0;
+    sf_ngl = 0;
     sf_nb = 1;
     sf_bcur = 0;
     sf_p0 = SF_NONE;
@@ -2717,9 +3713,28 @@ fn sf_walk(i: u64) -> u64 {
             sf_p0 = p;
         }
         want_p(P_COLON);
+        let pt = tp;
         sf_skip_ty();
-        // Any u64, or what every caller passes (tl0c/infer.tl).
+        // Any u64, or what every caller passes (tl0c/infer.tl), met with
+        // a u8's 255 and a priv function's caller ranges (sf_param_ranges).
         in_param(i, pk, p);
+        if p >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let plo = sf_vlo[p];
+        let phi = sf_vhi[p];
+        if tp == pt + 1 && tok_kind[pt] == TK_IDENT && tok_val[pt] == S_U8 {
+            phi = sf_min(phi, 255);
+            plo = sf_min(plo, phi);
+        }
+        if i >= SF_FN {
+            fail_at(1, 0);
+        }
+        if sf_pok[i] && pk < SF_PK && i < SF_PKN / SF_PK && sf_plo[i * SF_PK + pk] <= phi {
+            plo = sf_max(plo, sf_plo[i * SF_PK + pk]);
+            phi = sf_max(plo, sf_min(phi, sf_phi[i * SF_PK + pk]));
+        }
+        sf_assign(p, plo, phi);
         rg_param(i, p, pk);
         pk = pk + 1;
         if eat_p(P_COMMA) == 0 {
@@ -2727,10 +3742,16 @@ fn sf_walk(i: u64) -> u64 {
             break;
         }
     }
+    sf_crlo = T0_U64_MAX;
+    sf_crhi = 0;
+    sf_cret8 = 0;
     if eat_p(P_ARROW) {
+        sf_cret8 = tok_kind[tp] == TK_IDENT && tok_val[tp] == S_U8;
         sf_skip_ty();
     }
+    let bs = tp;
     rg_spans(i, s, line);
+    let bs = tp;
     if sf_pret[s] != 0 {
         // @pre holds on entry (each caller proves it, or counts the site).
         let ps = sf_pret[s];
@@ -2745,10 +3766,48 @@ fn sf_walk(i: u64) -> u64 {
         sf_viol(69, line);
     }
     let c = sf_sadd(sf_unit, sf_block());
+    let bdv = sf_dvx;
+    let be = tp;
+    if sf_lastx == 0 {
+        // Falling off the end.
+        sf_crlo = 0;
+        sf_crhi = T0_U64_MAX;
+    }
+    sf_noret[i] = bdv;
+    sf_rtlo[i] = sf_crlo;
+    sf_rthi[i] = sf_crhi;
+    sf_rtok[i] = 1;
+    if sf_crlo > sf_crhi {
+        // No return reached: no value.
+        sf_rtlo[i] = 0;
+        sf_rthi[i] = 0;
+    }
     rg_end(i);
+    let bdv = sf_dvx;
+    let be = tp;
+    if sf_lastx == 0 {
+        // Falling off the end.
+        sf_crlo = 0;
+        sf_crhi = T0_U64_MAX;
+    }
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    sf_noret[i] = bdv;
+    sf_rtlo[i] = sf_crlo;
+    sf_rthi[i] = sf_crhi;
+    sf_rtok[i] = 1;
+    if sf_crlo > sf_crhi {
+        // No return reached: no value.
+        sf_rtlo[i] = 0;
+        sf_rthi[i] = 0;
+    }
     let k = 0;
     while k < sf_npm fuel SF_PM {
         let x = sf_pms[k];
+        if x >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if sf_pm[x] != 0 {
             sf_pm_viol(sf_pm[x]);
             sf_pm[x] = 0;
@@ -2759,13 +3818,37 @@ fn sf_walk(i: u64) -> u64 {
     return c;
 }
 
-fn sf_bound_check(i: u64) -> u64 {
+// The line of function i's (fl_*) name token.
+@total fn sf_fn_line(i: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let t = fl_tok[i];
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    return tok_line[t];
+}
+
+@total fn sf_bound_check(i: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
     let s = fl_sym[i];
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if (sf_attr[s] & SF_A_BOUND) != 0 {
+        if i >= SF_FN {
+            fail_at(1, 0);
+        }
         if sf_rec[i] {
-            sf_viol(63, tok_line[fl_tok[i]]);
+            sf_viol(63, sf_fn_line(i));
         } else if sf_cost[i] > sf_bnd[s] {
-            sf_viol(62, tok_line[fl_tok[i]]);
+            if i >= MAX_FN {
+                fail_at(1, 0);
+            }
+            sf_viol(62, sf_fn_line(i));
         }
     }
     return 0;
@@ -2776,6 +3859,9 @@ fn sf_func(i: u64) -> u64 {
     let c = sf_walk(i);
     if sf_crec {
         c = SF_INF;
+    }
+    if i >= SF_FN {
+        fail_at(1, 0);
     }
     sf_rec[i] = sf_crec;
     sf_cost[i] = c;
@@ -2802,6 +3888,9 @@ fn sf_rec_scc(id: u64) -> u64 {
     while i < n_fl fuel SF_FN {
         if sf_scc[i] == id {
             let s = fl_sym[i];
+            if s >= SYM_CAP {
+                fail_at(1, 0);
+            }
             if (sf_attr[s] & SF_A_REC) == 0 {
                 ok = 0;
             } else {
@@ -2904,6 +3993,9 @@ fn sf_sccs() -> u64 {
         e = sf_ef[x];
         while e < sf_ef[x] + sf_en[x] fuel SF_MAXE {
             let y = sf_edge[e];
+            if y >= SF_FN {
+                fail_at(1, 0);
+            }
             sf_redge[sf_rf[y] + sf_rn[y]] = x;
             sf_rn[y] = sf_rn[y] + 1;
             if y == x {
@@ -2917,6 +4009,9 @@ fn sf_sccs() -> u64 {
     while k > 0 fuel SF_FN {
         k = k - 1;
         let r = sf_ord[k];
+        if r >= SF_FN {
+            fail_at(1, 0);
+        }
         if sf_scc[r] == 0 {
             sf_nscc = sf_nscc + 1;
             let id = sf_nscc;
@@ -2927,6 +4022,9 @@ fn sf_sccs() -> u64 {
                 sp = sp - 1;
                 let v = sf_stk[sp];
                 sf_sccn[id - 1] = sf_sccn[id - 1] + 1;
+                if v >= SF_FN {
+                    fail_at(1, 0);
+                }
                 e = sf_rf[v];
                 while e < sf_rf[v] + sf_rn[v] fuel SF_MAXE {
                     let w = sf_redge[e];
@@ -2967,14 +4065,22 @@ fn sf_check() -> u64 {
     sf_once_assigns();
     sf_dfs();
     sf_sccs();
+    sf_infer_ranges();
+    sf_param_ranges();
     // Callers first: each parameter's join over its calls (tl0c/infer.tl).
     in_prepass();
     let k = 0;
     while k < sf_nord fuel SF_FN {
         let x = sf_ord[k];
         sf_func(x);
+        if x >= SF_FN {
+            fail_at(1, 0);
+        }
         if sf_cyc[x] {
             let id = sf_scc[x] - 1;
+            if id >= SF_FN {
+                fail_at(1, 0);
+            }
             sf_sccl[id] = sf_sccl[id] - 1;
             if sf_sccl[id] == 0 {
                 sf_rec_scc(id + 1);
@@ -3067,7 +4173,7 @@ fn sf_roots() -> u64 {
     return 0;
 }
 
-fn sf_rputw(w: u64) -> u64 {
+@total fn sf_rputw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
     while k < w && i < 96 fuel 96 {
@@ -3084,7 +4190,7 @@ fn sf_rputw(w: u64) -> u64 {
 }
 
 // check0's line after the summary, when the program has a dispatcher.
-fn sf_roots_report() -> u64 {
+@total fn sf_roots_report() -> u64 {
     if sf_nrd == 0 {
         return 0;
     }
@@ -3156,6 +4262,9 @@ fn sf_infer() -> u64 {
                 let k = 0;
                 while k < sf_en[i] fuel SF_MAXE {
                     let j = sf_edge[sf_ef[i] + k];
+                    if j >= SF_FN {
+                        fail_at(1, 0);
+                    }
                     if sf_inf[j] == 1 && rg_nd[j] != 0 && sf_is_checked(j) == 0 {
                         sf_inf[j] = 0;
                         ch = 1;
@@ -3175,7 +4284,7 @@ fn sf_infer() -> u64 {
 // when there is any.
 var sf_inftx: [u8; 48] = "infer \0 line \0infer: \0 functions, \0 lines\n\0";
 
-fn sf_infw(w: u64) -> u64 {
+@total fn sf_infw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
     while k < w && i < 48 fuel 48 {
@@ -3221,7 +4330,7 @@ fn sf_infer_report() -> u64 {
 
 // ---- the report (tlc check0) ----
 
-fn sf_putw(w: u64) -> u64 {
+@total fn sf_putw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
     while k < w && i < 512 fuel 512 {
@@ -3237,7 +4346,7 @@ fn sf_putw(w: u64) -> u64 {
     return 0;
 }
 
-fn sf_putn(w: u64, v: u64) -> u64 {
+@total fn sf_putn(w: u64, v: u64) -> u64 {
     sf_putw(w);
     put_num(v);
     return 0;
@@ -3275,6 +4384,9 @@ fn sf_report() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
         let s = fl_sym[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         let a = sf_attr[s];
         sf_putw(0);
         sf_put_name(s);
@@ -3347,6 +4459,13 @@ fn sf_report() -> u64 {
         rw = rw + sf_nraw[i];
         i = i + 1;
     }
+    let u = 0;
+    while u < sf_nus fuel SF_US {
+        sf_putn(32, sf_usl[u]);
+        sf_putn(33, sf_usk[u]);
+        sf_putw(24);
+        u = u + 1;
+    }
     let v = 0;
     while v < sf_nv && v < SF_VIO fuel SF_VIO {
         sf_putn(14, sf_vc[v]);
@@ -3367,10 +4486,12 @@ fn sf_report() -> u64 {
     sf_putn(21, nrr);
     sf_putn(22, nar);
     if ow_nr + ow_nf != 0 {
-        sf_putn(32, ow_nck);
-        sf_putn(33, ow_nun);
+        sf_putn(36, ow_nck);
+        sf_putn(37, ow_nun);
     }
     sf_putn(23, sf_nv);
+    sf_putn(34, sf_ninf);
+    sf_putn(35, sf_ndrop);
     sf_putw(24);
     ef_report();
     sf_roots_report();
@@ -3399,7 +4520,7 @@ fn tl0c_check0() -> u64 {
     // Units and sealed types (tl0c/units.tl; checked from sf_passes).
     un_report();
     if sf_nv != 0 {
-        exit(1);
+        rt_fatal(1);
     }
     return 0;
 }

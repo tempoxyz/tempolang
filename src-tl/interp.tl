@@ -85,20 +85,26 @@ fn interp_reset() -> u64 {
 
 // ---- the state store ----
 
-fn mix(h: u64, v: u64) -> u64 {
+@total fn mix(h: u64, v: u64) -> u64 {
     return wmul(h ^ v, FNV_PRIME);
 }
 
 // The bucket hash of (s, limb slot k0, limb slot k1).
-fn key_hash(s: u64, k0: u64, k1: u64) -> u64 {
+@total fn key_hash(s: u64, k0: u64, k1: u64) -> u64 {
     let h = mix(FNV_OFF, s);
     let i = 0;
     while i < 4 fuel 4 {
+        if k0 >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
         h = mix(h, limb[k0 * 4 + i]);
         i = i + 1;
     }
     i = 0;
     while i < 4 fuel 4 {
+        if k1 >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
         h = mix(h, limb[k1 * 4 + i]);
         i = i + 1;
     }
@@ -115,6 +121,9 @@ fn ent_is(e: u64, s: u64, k0: u64, k1: u64) -> u64 {
     }
     let i = 0;
     while i < 4 fuel 4 {
+        if k0 >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
         if load64(e + 16 + i * 8) != limb[k0 * 4 + i] || load64(e + 48 + i * 8) != limb[k1 * 4 + i] {
             return 0;
         }
@@ -140,7 +149,13 @@ fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
             store64(e + 8, s);
             let j = 0;
             while j < 4 fuel 4 {
+                if k0 >= U_LIMBS / 4 {
+                    fail(K_LIMIT, 0);
+                }
                 store64(e + 16 + j * 8, limb[k0 * 4 + j]);
+                if k1 >= U_LIMBS / 4 {
+                    fail(K_LIMIT, 0);
+                }
                 store64(e + 48 + j * 8, limb[k1 * 4 + j]);
                 j = j + 1;
             }
@@ -163,6 +178,9 @@ fn st_grow() -> u64 {
     tab = arena_alloc(tab_cap * ENT_WORDS * 8);
     tab_used = 0;
     let i = 0;
+    if old_cap > MAX_TAB {
+        fail(K_LIMIT, 0);
+    }
     while i < old_cap fuel MAX_TAB {
         let e = old + i * ENT_WORDS * 8;
         if load64(e) != 0 && (load64(e + 80) | load64(e + 88) | load64(e + 96) | load64(e + 104)) != 0 {
@@ -193,6 +211,9 @@ fn st_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
         if e != 0 {
             v = load64(e + 80 + j * 8);
         }
+        if d >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
         limb[d * 4 + j] = v;
         j = j + 1;
     }
@@ -207,6 +228,9 @@ fn st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     }
     let j = 0;
     while j < 4 fuel 4 {
+        if v >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
         store64(e + 80 + j * 8, limb[v * 4 + j]);
         j = j + 1;
     }
@@ -240,7 +264,10 @@ fn key_val_at(d: u64, k: u64, lv: u64) -> u64 {
     } else {
         let n = k - KEY_NODE;
         if lv >= 3 {
-            exit(77);
+            rt_fatal(77);
+        }
+        if n >= MAX_KNODES {
+            fail(K_LIMIT, 0);
         }
         key_val_at(IS_KN + lv * 2, kn_k0[n], lv + 1);
         key_val_at(IS_KN + lv * 2 + 1, kn_k1[n], lv + 1);
@@ -258,7 +285,7 @@ fn u_mul64(d: u64, a: u64, c: u64) -> u64 {
         let hi = m_hi;
         let s = add64(lo, carry, 0);
         limb[d * 4 + i] = s;
-        carry = hi + u_carry;
+        carry = wadd(hi, u_carry);
         i = i + 1;
     }
     return carry != 0;
@@ -282,7 +309,7 @@ fn u_mul256(d: u64, a: u64, b: u64) -> u64 {
             let s1 = add64(it_m8[i + j], lo, 0);
             let c1 = u_carry;
             it_m8[i + j] = add64(s1, carry, 0);
-            carry = hi + c1 + u_carry;
+            carry = wadd(wadd(hi, c1), u_carry);
             j = j + 1;
         }
         it_m8[i + 4] = carry;
@@ -391,7 +418,7 @@ fn map_key(k0: u64, k1: u64) -> u64 {
     return 0;
 }
 
-fn scalar_key() -> u64 {
+@total fn scalar_key() -> u64 {
     u_zero(IS_K0);
     u_zero(IS_K1);
     return 0;
@@ -402,6 +429,9 @@ fn scalar_key() -> u64 {
 fn push(a: u64) -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
+        if a >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
         store64(vs + vs_n * 32 + j * 8, limb[a * 4 + j]);
         j = j + 1;
     }
@@ -413,6 +443,9 @@ fn pop(d: u64) -> u64 {
     vs_n = vs_n - 1;
     let j = 0;
     while j < 4 fuel 4 {
+        if d >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
         limb[d * 4 + j] = load64(vs + vs_n * 32 + j * 8);
         j = j + 1;
     }
@@ -423,6 +456,9 @@ fn pop(d: u64) -> u64 {
 
 // Push the value of expression id, or set stop on a fault.
 fn it_eval(id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     if k == 0 {
         return push(id);
@@ -498,7 +534,7 @@ fn it_eval(id: u64) -> u64 {
 }
 
 // CmpOp::holds for cmp = u_cmp(l, r) (0 less, 1 equal, 2 greater).
-fn holds(op: u64, cmp: u64) -> u64 {
+@total fn holds(op: u64, cmp: u64) -> u64 {
     if op == 0 {
         return cmp != 2;
     }
@@ -659,6 +695,9 @@ fn interp_call(op: u64) -> u64 {
         u_zero(IS_LOC + i);
         i = i + 1;
     }
+    if op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     exec_block(op_body[op]);
     if stop != STOP_NONE {
         rollback();
@@ -691,6 +730,9 @@ fn it_args_ok(op: u64) -> u64 {
 
 // w slot d = the value of invariant expression id; 1 on overflow (None).
 fn eval_inv(id: u64, d: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     if k == 0 {
         i_from_u256(d, id);
@@ -778,6 +820,9 @@ fn ksum(d: u64, m: u64, key: u64) -> u64 {
 
 // Whether invariant i's atoms hold (the bound variable, if any, in IS_BOUND).
 fn inv_atoms_hold(i: u64) -> u64 {
+    if i >= MAX_INVS {
+        fail(K_LIMIT, 0);
+    }
     let k = inv_a[i];
     while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
         if eval_inv(a_y[k], 0) || eval_inv(a_z[k], 1) {
@@ -795,15 +840,24 @@ fn inv_atoms_hold(i: u64) -> u64 {
 // present entry in expression id's maps (cells keyed by it, KSum over it):
 // 0 when an instance fails.
 fn inv_keyed_sites(i: u64, id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     let st = NIL;
     let pos = 0;
     if k == 4 && e_b[id] == KEY_BOUND {
         st = e_a[id];
     } else if k == 4 && e_c[id] == KEY_BOUND {
+        if id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         st = e_a[id];
         pos = 1;
     } else if k == 8 && e_b[id] == KEY_BOUND {
+        if id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         st = e_a[id];
     }
     if st != NIL {

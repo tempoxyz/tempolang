@@ -38,34 +38,52 @@ var sf_trs: [u64; SYM_CAP];
 var sf_dflt: [u8; SF_FN];
 
 // The file token t is in: the number of file breaks at or before it.
-fn sf_file_of(t: u64) -> u64 {
+@total fn sf_file_of(t: u64) -> u64 {
     let lo = 0;
     let hi = n_fs;
-    while lo < hi fuel 64 {
+    let k = 0;
+    while k < 64 && lo < hi fuel 64 {
+        if lo > MAX_FILES || hi > MAX_FILES {
+            fail_at(1, 0);
+        }
         let m = (lo + hi) >> 1;
+        if m >= MAX_FILES {
+            fail_at(1, 0);
+        }
         if fs_tok[m] <= t {
             lo = m + 1;
         } else {
             hi = m;
         }
+        k = k + 1;
     }
     return lo;
 }
 
 // sf_attrs read attributes followed by ";": a module attribute. Only
 // @legacy and @trusted("reason") are; the file gets their mode.
-fn sf_module_attr() -> u64 {
+@total fn sf_module_attr() -> u64 {
     if (sf_pa & (255 - SF_A_TRUSTED)) != 0 || sf_pr != 0 {
         t0_fail(60);
     }
     let f = sf_file_of(tp);
     if sf_plg {
+        if f >= MAX_FILES1 {
+            fail_at(1, 0);
+        }
         sf_fmode[f] = sf_fmode[f] | SF_M_LEGACY;
     }
     if (sf_pa & SF_A_TRUSTED) != 0 {
+        if f >= MAX_FILES1 {
+            fail_at(1, 0);
+        }
         sf_fmode[f] = sf_fmode[f] | SF_M_TRUSTED;
     }
-    tp = tp + 1;
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    tp = t + 1;
     sf_pa = 0;
     sf_pb = 0;
     sf_prr = 0;
@@ -77,11 +95,15 @@ fn sf_module_attr() -> u64 {
 
 // Before the walks: every function of a file without a module mode that is
 // not @trusted is checked, as if @total.
-fn sf_default_checks() -> u64 {
+@total fn sf_default_checks() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
         let s = fl_sym[i];
-        if sf_fmode[sf_file_of(fl_tok[i])] == 0 && (sf_attr[s] & (SF_A_TRUSTED | SF_A_TOTAL)) == 0 {
+        let fi = sf_file_of(fl_tok[i]);
+        if s >= SYM_CAP || fi >= MAX_FILES1 {
+            fail_at(1, 0);
+        }
+        if sf_fmode[fi] == 0 && (sf_attr[s] & (SF_A_TRUSTED | SF_A_TOTAL)) == 0 {
             sf_attr[s] = sf_attr[s] | SF_A_TOTAL;
             sf_dflt[i] = 1;
         }
@@ -91,8 +113,15 @@ fn sf_default_checks() -> u64 {
 }
 
 // Whether function i (fl_*) is checked: by default or by @total.
-fn sf_is_checked(i: u64) -> u64 {
-    return (sf_attr[fl_sym[i]] & SF_A_TOTAL) != 0;
+@total fn sf_is_checked(i: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let s = fl_sym[i];
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    return (sf_attr[s] & SF_A_TOTAL) != 0;
 }
 
 // The passes after safety.tl's (one call each). Most run over checked
@@ -137,15 +166,27 @@ fn mt_is_meter0(a: u64) -> u64 {
 }
 
 // A string token's text (t1 = token + 1; 0 prints "-").
-fn mt_str(t1: u64) -> u64 {
+@total fn mt_str(t1: u64) -> u64 {
     if t1 == 0 {
         put('-');
         return 0;
     }
     let t = t1 - 1;
     let k = 0;
-    while k < tok_len[t] fuel STR_CAP {
-        let c = str_pool[tok_val[t] + k];
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let n = tok_len[t];
+    let b = tok_val[t];
+    if n > STR_CAP || b > STR_CAP {
+        fail_at(1, 0);
+    }
+    while k < n fuel STR_CAP {
+        let p = b + k;
+        if p >= STR_CAP {
+            fail_at(1, 0);
+        }
+        let c = str_pool[p];
         if c == '|' || c == 10 {
             c = ' ';
         }
@@ -155,10 +196,22 @@ fn mt_str(t1: u64) -> u64 {
     return 0;
 }
 
-fn mt_sym_put(s: u64) -> u64 {
+@total fn mt_sym_put(s: u64) -> u64 {
     let k = 0;
-    while k < sym_len[s] fuel POOL_CAP {
-        put(sym_pool[sym_start[s] + k]);
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let n = sym_len[s];
+    let b = sym_start[s];
+    if n > POOL_CAP || b > POOL_CAP {
+        fail_at(1, 0);
+    }
+    while k < n fuel POOL_CAP {
+        let p = b + k;
+        if p >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        put(sym_pool[p]);
         k = k + 1;
     }
     return 0;
@@ -242,6 +295,9 @@ fn tl0c_meter0() -> u64 {
                 b = b + 1;
             }
             let e = sf_match(b);
+            if mt_n >= SF_FN {
+                t0_lim(7);
+            }
             mt_l1[mt_n] = tok_line[e];
             mt_n = mt_n + 1;
             pl = 0;

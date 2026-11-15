@@ -1159,7 +1159,7 @@ fn vg_st_try() -> u64 {
     }
     let i = 0;
     while i < VG_ST_RING fuel VG_ST_RING {
-        if mem_eq(vg_st_ring + 32 * i, d, 32) == 1 {
+        if mem_eq(wadd(vg_st_ring, 32 * i), d, 32) == 1 {
             return 1;
         }
         i = i + 1;
