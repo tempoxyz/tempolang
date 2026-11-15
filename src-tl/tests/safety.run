@@ -362,3 +362,11 @@ build0 < tests/safety/ok_cap_join_exact.tl
 check0 < tests/safety/ok_cap_join_exact.tl => tests/safety/ok_cap_join_exact.report
 build0 < tests/safety/ok_roots_unbounded.tl
 !1 check0 < tests/safety/ok_roots_unbounded.tl => tests/safety/ok_roots_unbounded.report
+!1 build0 < tests/safety/reject_infer_fallback_ret.tl => tests/safety/reject_infer_fallback_ret.out
+!1 check0 < tests/safety/reject_infer_fallback_ret.tl => tests/safety/reject_infer_fallback_ret.report
+!1 build0 < tests/safety/reject_loop_global_rel.tl => tests/safety/reject_loop_global_rel.out
+!1 check0 < tests/safety/reject_loop_global_rel.tl => tests/safety/reject_loop_global_rel.report
+build0 < tests/safety/ok_infer_ret_top.tl
+check0 < tests/safety/ok_infer_ret_top.tl => tests/safety/ok_infer_ret_top.report
+build0 < tests/safety/ok_cap_join_ijfull.tl
+check0 < tests/safety/ok_cap_join_ijfull.tl => tests/safety/ok_cap_join_ijfull.report
