@@ -35,7 +35,7 @@ var no_hello: [u8; 8] = "hello";
 var no_hexd: [u8; 16] = "0123456789abcdef";
 
 fn no_die(code: u64) -> u64 {
-    na_eputs(bufaddr(no_fail));
+    na_eputs(bufaddr(no_fail), 32);
     na_enum(code);
     na_eput(10);
     na_eflush();
@@ -59,8 +59,8 @@ fn main() -> u64 {
     let port = na_num(2);
     let sk = arena_alloc(32);
     let peer = arena_alloc(32);
-    na_hex(3, sk);
-    na_hex(4, peer);
+    na_hex_s(3, sk, 32);
+    na_hex_s(4, peer, 32);
     let secs = 30;
     let count = 18446744073709551615;
     if argc() > 5 {
@@ -93,7 +93,7 @@ fn main() -> u64 {
     if argc() > 7 {
         if argv(7, na_a, 0, 4095) != 1 {
             ns = arena_alloc(4096);
-            nsn = na_hex(7, ns);
+            nsn = na_hex_s(7, ns, 2048);
         }
     }
     let c = arena_alloc(NS_BYTES);
@@ -141,7 +141,7 @@ fn main() -> u64 {
             no_die(10 + r);
         }
     }
-    na_eputs(bufaddr(no_hs));
+    na_eputs(bufaddr(no_hs), 32);
     na_eflush();
     if argc() > 8 {
         // HELLO: announce ourselves on channel 0 (net-shim p2p starts
@@ -223,17 +223,17 @@ fn main() -> u64 {
     let fr = arena_alloc(64);
     let k = pp_data(fr, 0, bufaddr(no_bye), 3);
     nc_send(c, fd, fr, k);
-    na_eputs(bufaddr(no_sum));
+    na_eputs(bufaddr(no_sum), 32);
     na_enum(msgs);
-    na_eputs(bufaddr(no_votes));
+    na_eputs(bufaddr(no_votes), 16);
     na_enum(votes);
-    na_eputs(bufaddr(no_certs));
+    na_eputs(bufaddr(no_certs), 16);
     na_enum(certs);
-    na_eputs(bufaddr(no_bad));
+    na_eputs(bufaddr(no_bad), 16);
     na_enum(bad);
-    na_eputs(bufaddr(no_pings));
+    na_eputs(bufaddr(no_pings), 16);
     na_enum(pings);
-    na_eputs(bufaddr(no_other));
+    na_eputs(bufaddr(no_other), 16);
     na_enum(other);
     na_eput(10);
     na_eflush();

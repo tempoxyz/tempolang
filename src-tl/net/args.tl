@@ -1,9 +1,9 @@
 // Command-line helpers for src-tl/net drivers (after rt.tl, lib/mem.tl and
 // sys.tl).
-//   na_hex(i, dst) -> bytes       argument i as hex ("-" is empty)
+//   na_hex_s(i, dst, dn) -> bytes argument i as hex into dn bytes ("-" is empty)
 //   na_num(i) -> u64              decimal argument i
 //   na_ip(i) -> u32 a.b.c.d as (a<<24)|(b<<16)|(c<<8)|d
-//   na_eputs(s) / na_enum(v) / na_eflush()   diagnostics on stderr
+//   na_eputs(s, n) / na_enum(v) / na_eflush()   diagnostics on stderr
 
 var na_a: [u8; 4096];
 var na_e: [u8; 4096];
@@ -66,10 +66,6 @@ fn na_dec(v: u64, c: u64) -> u64 {
         k = k + 1;
     }
     return h;
-}
-
-@trusted("na_hex's contract: dst holds the argument's bytes, half its hex digits (at most 2047; na_hex_s halts past them)") fn na_hex(i: u64, dst: u64) -> u64 {
-    return na_hex_s(i, dst, 2048);
 }
 
 fn na_num(i: u64) -> u64 {
@@ -144,19 +140,16 @@ fn na_eput(c: u64) -> u64 {
     return 0;
 }
 
-@trusted("na_eputs's contract: s is a NUL-terminated string of at most 4096 bytes (the callers' global byte arrays)") fn na_eputs(s: u64) -> u64 {
+// s, n bytes, up to its first NUL (or all n).
+@span(s, n) @pre(n <= 4096) fn na_eputs(s: u64, n: u64) -> u64 {
     let i = 0;
-    while i < 4096 fuel 4096 {
-        let c = mem_ld8(s, 4096, i);
+    while i < n fuel 4096 {
+        let c = mem_ld8(s, n, i);
         if c == 0 {
             return 0;
         }
         na_eput(c);
         i = i + 1;
-    }
-    if mem_ld8(s, 4097, 4096) != 0 {
-        // the old loop's fuel ran out
-        rt_fatal(70);
     }
     return 0;
 }

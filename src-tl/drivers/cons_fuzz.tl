@@ -100,9 +100,9 @@ fn cf_eqn(a: u64, b: u64, n: u64) -> u64 {
 // A check failed: seed s, check c.
 fn cf_bad(s: u64, c: u64) -> u64 {
     cf_fail = cf_fail + 1;
-    na_eputs(bufaddr(cf_m_fail));
+    na_eputs(bufaddr(cf_m_fail), 32);
     na_enum(s);
-    na_eputs(bufaddr(cf_m_what));
+    na_eputs(bufaddr(cf_m_what), 16);
     na_enum(c);
     na_eput(10);
     na_eflush();

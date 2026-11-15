@@ -987,11 +987,11 @@ fn main() -> u64 {
     let t0 = sk_now_ms();
     tb_check(tb_reopen(), 9);
     let ms = sk_now_ms() - t0;
-    na_eputs(bufaddr(tb_m_ms));
+    na_eputs(bufaddr(tb_m_ms), 32);
     na_enum(ms);
-    na_eputs(bufaddr(tb_m_rec));
+    na_eputs(bufaddr(tb_m_rec), 16);
     na_enum(bs_n);
-    na_eputs(bufaddr(tb_m_size));
+    na_eputs(bufaddr(tb_m_size), 16);
     na_enum(bs_size);
     na_eput(10);
     na_eflush();

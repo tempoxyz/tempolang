@@ -845,7 +845,7 @@ fn main() -> u64 {
     sb_kv(20, rv_body_bad);
     put(10);
     flush();
-    na_eputs(bufaddr(sb_m_sign));
+    na_eputs(bufaddr(sb_m_sign), 32);
     na_enum(sign_ms);
     na_eput(10);
     na_eflush();
