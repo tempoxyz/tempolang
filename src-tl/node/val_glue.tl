@@ -204,7 +204,9 @@ var vg_block_ms: u64;
 // cadence's lead follows it (vg_pace_wait), so under the cadence the child
 // starts earlier rather than the block later. The leader never waits for
 // the child on its thread: node_propose returns 0 while the child builds
-// (the voter asks again) and node_idle steps the voter once it is done.
+// (the voter asks again) and node_idle steps the voter once it is done;
+// asked with no child for its parent (verified after the build time, as
+// under load), it forks one then and waits the same way.
 const VG_BL_STEP = 25;
 const VG_BL_MAX = 450;
 var vg_bl: u64;
@@ -213,11 +215,38 @@ var vg_bmax_k: [u8; 16] = "TL_BUILD_MAX_MS=";
 var vg_fx_defer: u64;        // 1: node_propose returned 0 for a building child
 var vg_n_defer: u64;         // ... times
 var vg_n_bl_up: u64;         // deadline raises
+var vg_n_fork_now: u64;      // children node_propose asked node_idle to start
+var vg_fn_pend: u64;         // 1: node_idle forks the child for vg_fn_* (below)
+var vg_fn_par: [u8; 32];
+var vg_fn_view: u64;
+var vg_fn_pview: u64;
+var vg_fn_epoch: u64;
+var vg_fn_ts: u64;
+var vg_fn_tried: u64;        // the view one was last asked for (once a view)
+
+// The child node_propose asked for (vg_fn_*), forked between messages.
+fn vg_fork_now() -> u64 {
+    vg_fn_pend = 0;
+    vt_extra_n = 0;
+    vt_ctx_epoch = vg_fn_epoch;
+    vt_ctx_pview = vg_fn_pview;
+    sx_participant_pk(vd_me, vt_ctx_leader);
+    vt_build_ms = vg_pipe_dl();
+    vt_sel_ms = vg_sel_ms;
+    flush();
+    let r = pr_fork(bufaddr(vg_fn_par), vg_fn_view, vg_fn_ts);
+    vt_build_ms = vg_build_ms;
+    if r == 1 && pr_fx_pid != 0 {
+        vg_n_fork_now = vg_n_fork_now + 1;
+    }
+    return r;
+}
 var vg_k_dl: [u8; 8] = "dl_ms";
 var vg_k_cut: [u8; 8] = "cut";
 var vg_k_capd: [u8; 8] = "capd";
 var vg_k_grp: [u8; 8] = "grp_us";
 var vg_k_dfr: [u8; 8] = "defer";
+var vg_k_fnow: [u8; 8] = "fnow";
 
 // The child's deadline under TL_PIPE (else vg_build_ms).
 fn vg_pipe_dl() -> u64 {
@@ -1815,6 +1844,9 @@ fn node_idle(now: u64) -> u64 {
     if vg_sp_pend == 1 {
         vg_spec_run();
     }
+    if vg_fn_pend == 1 {
+        vg_fork_now();
+    }
     // a proposal deferred to its building child: the voter asked again as
     // soon as the child is done (sx_on_timeout's step, before the view's
     // deadline only), not on its next 50 ms tick
@@ -2184,6 +2216,23 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         vg_fx_defer = 1;
         return 0;
     }
+    // no child for this proposal (the parent was verified only after the
+    // cadence's build time, so node_propose came first): start one now
+    // rather than build on this thread
+    // (node_idle forks it: no @run path may reach the mapping pr_fork
+    // makes on first use)
+    if pr_pipe != 0 && vg_st_on == 0 && vg_spec == 2 && vt_extra_n == 0 && vg_fn_tried != view && pr_fx_for(parent, view, ts_ms) == 0 {
+        mem_copy(bufaddr(vg_fn_par), parent, 32);
+        vg_fn_view = view;
+        vg_fn_pview = vt_ctx_pview;
+        vg_fn_epoch = vt_ctx_epoch;
+        vg_fn_ts = ts_ms;
+        vg_fn_tried = view;
+        vg_fn_pend = 1;
+        vg_n_defer = vg_n_defer + 1;
+        vg_fx_defer = 1;
+        return 0;
+    }
     vg_fx_defer = 0;
     if vg_st_on == 1 && pr_fx_take(parent, view, ts_ms, out) == 1 {
         // a speculative child already built it: nothing to stream
@@ -2298,6 +2347,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pr_pipe != 0 {
         vg_kv(bufaddr(vg_k_grp), pr_stg[PR_G_GRP]);
         vg_kv(bufaddr(vg_k_dfr), vg_n_defer);
+        vg_kv(bufaddr(vg_k_fnow), vg_n_fork_now);
     }
     if vg_pace_ms > 0 {
         vg_kv(bufaddr(vg_k_pace), vg_pace_ms);
