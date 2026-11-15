@@ -1595,6 +1595,23 @@ without (import included). With workers the summary line adds rwp_gens,
 rwp_warm_us, rwp_fork_us and rwp_fork_max_us (per generation: the warm-up,
 the forks, the worst forks).
 
+Shared answers (`node/rpc_memo.tl`): the result bytes of eth_call,
+eth_estimateGas, eth_getProof, eth_createAccessList, debug_traceCall,
+trace_call(Many) and the transaction and block traces are kept in memory the
+follower maps MAP_SHARED before it clones the first workers (the one memory
+they share: CLONE_FILES shares only the file table), so the same request on
+any worker, of any generation alive, copies bytes instead of executing. A result is found again only by its
+exact method and params bytes and a tag: for answers that read the head, the
+follower's input count and stored-block count as the image saw them (one
+generation); for traces that name their transaction or block (no block tag
+word), the reorg count, so they outlive generations. Only successes are kept,
+never a null trace or params naming `pending`. Each worker writes the
+partition of its slot (a slot is reused only once its worker is reaped) (a direct-mapped table and a 32 MiB ring) under a seqlock; a reader
+copies the bytes, then checks the entry and the ring unchanged, else computes
+the answer. `tests/node/rpc` asks each fixture's call, proof and trace
+requests twice with and without it and requires identical bytes (16510
+answers); with workers the summary line adds memo_hits and memo_puts.
+
 eth_getProof (`node/rpc_proof.tl`) answers up to 5000 blocks below the
 head, as rpc.tempo.xyz runs reth (`--rpc.eth-proof-window 5000`; reth's
 default is 0): an older block is error 4444, a later one, an unknown hash
@@ -2499,6 +2516,35 @@ medians of 5 runs alternating with the timers-only build) par_ser_us on
 block 749 goes from 10.2-13.2 to 6.0-6.9 us per transaction; par_root_us
 (receipts trie and state root, wall clock on the loaded Hand) is 13-19 us
 per transaction and is now most of the committer's time per block.
+
+### Differential fuzz of the execution modes
+
+tests/node/difffuzz checks that every way the node can execute a block
+gives the same block. gen.sh draws a random transaction stream from a seed
+(dev keys 4 to 9; 0x76 calls on fresh 2D and expiring nonces with random
+fee tokens to the TIP-20s (transfer, approve, transferFrom, memo, permit
+with a junk signature, mint, burn), the stablecoin DEX (place, placeFlip,
+cancel, swaps, withdraw, createPair), the AccountKeychain and the
+FeeManager; contract creations whose init code is random SSTORE, SLOAD,
+LOG, CALL, CREATE and JUMP fragments and raw bytes; gas limits that run out
+midway for one call in five). drivers/tx_sign.tl signs it and the tl
+builder (drivers/node_valrpc.tl mode o, on tests/node/rpc_pool/idle's
+genesis) builds it into blocks, whose roots, bloom and gas are the
+builder's own execution. The full-state follower then imports them
+sequentially, under TL_PAR=2/4/8 with TL_PAR_MIN=1, as a Y file under
+TL_PARX=2/4 and with TL_EVPROF=1, and the builder runs again under each
+TL_PAR: every block must be all_ok with the same blk line (less timings)
+as the sequential import. EXTRA adds follower binaries from other
+branches. A diverging seed's input is shrunk (ddmin over its transactions)
+into KEEP, and a TL_PAR_CANARY=1 run must diverge. The quick arm (6 seeds
+of 12 blocks of 24 transactions) runs in the node group; the heavy arm
+(TL_HEAVY=1: 48 seeds of 40 blocks of 40) in the nightly difffuzz
+workflow.
+
+| Run | Seeds | Blocks | Transactions | Divergences | Seed-blocks per hour |
+| --- | --- | --- | --- | --- | --- |
+| Hand, nice 15, JOBS=2, TL_PAR modes and builder | 60 | 2460 | 73717 | 0 | 8540 |
+| quick arm, all modes | 4 | 52 | 936 | 0 | 8139 |
 
 ## Mixed devnet
 
@@ -3547,6 +3593,35 @@ state-gas reservoir.
   table limits of tl0c name their table that way (they were error 45, 7 or
   1 with no text), and the assembler's code, label and jump tables print
   what overflowed and exit 1 (they were a bare exit 13 or 14).
+- **Checker soundness fuzzing**: with checks on by default a false proof is
+  the worst bug, so `fuzz_tlc sound` (src-tl/tests/fuzz_sound.tl) writes
+  each random program three ways: P as drawn (a helper h and a function f,
+  checked by default, with `@pre`, `@range` globals, guarded indexes,
+  counted loops, `||` and `!`, off-by-one bounds, and in half the
+  programs raw `load64`/`store64`/`load8`/`store8` through a global
+  array, arena blocks from a `@trusted` helper and a pointer parameter);
+  T, the same without attributes but with h's `@pre` and every `@range`
+  store asserted by a trap; and R, T with every read passed through an
+  identity call (so neither gen.tl's elision nor the checker knows a bound
+  and every check stays) and every raw access checked against the regions
+  the program allocated (padded so blocks are never adjacent). A rejected
+  line of P is patched in all three (a statement blanked, a condition or
+  value made 0, a loop bound made 0) until P builds; then a `@trusted`
+  main runs f on 48 argument tuples that satisfy its `@pre`. R must not
+  trap where the checker accepted P, P must print what R prints, and T must
+  match R (an elided check that was needed). On main 6,000 programs (3,578
+  of the first 5,000 accepted) found no unsound proof and no elision bug.
+  Against the open checker branches (1,000 to 2,000 programs each) it found
+  one class, in region inference: a parameter's `+` overflow need is
+  proven only at checked call sites, so a function called from a
+  `@trusted` caller counted as proven and trapped
+  (tests/safety/reject_infer_trusted_caller.tl pins main's error 65).
+  Mutating safety.tl's rules one operator at a time (rule mutation test,
+  run by hand) found mutants the regression suite missed:
+  tests/safety/reject_rel_assigned.tl (a relation `x <= y` kept after `y`
+  is assigned) and ok_ne_exact.tl (`x != 0` with `x` known to be 0 made
+  the checker trap) now kill them. CI runs 300 programs per push, the heavy
+  list 10,000.
 - **Store crash DST**: tests/store/state_kill.sh SIGKILLs a real process
   committing blocks to state_kv over kv.tl and restarts it on the same file,
   half the kills timed (0.01..1 s), half by the driver at a disk op drawn

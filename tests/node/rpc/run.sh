@@ -138,6 +138,13 @@ for fx in presto_40m moderato_43m presto_fin devnet_dev presto_wit presto_wit2; 
     { echo "H 0 0 0 0 $nc"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; cat "$OUT/m"; sed 's/^/J /' "$OUT/cq"; sed 's/^/J /' "$OUT/cq"; } | "$bin" | grep '^rpc ' > "$OUT/c$nc" || :
   done
   echo "$fx: cache $(wc -l < "$OUT/c0") answers, $(cmp -s "$OUT/c0" "$OUT/c1" && echo identical || echo DIFFERENT)" >> "$OUT/actual"
+  # node/rpc_memo.tl: the call, proof and trace answers twice (the second
+  # from the kept bytes) against the same answers without it
+  grep -E '"method":"(eth_call|eth_estimateGas|eth_getProof|eth_createAccessList|debug_trace[A-Za-z]*|trace_[A-Za-z]*)"' "$OUT/q" > "$OUT/mq" || :
+  for nc in 0 1; do
+    { echo "H 0 0 0 0 $nc"; echo "Q 1000000 0"; gzip -dc "$D/$fx/stream.txt.gz"; cat "$OUT/m"; sed 's/^/J /' "$OUT/mq"; sed 's/^/J /' "$OUT/mq"; } | "$bin" | grep '^rpc ' > "$OUT/k$nc" || :
+  done
+  echo "$fx: memo $(wc -l < "$OUT/k0") answers, $(cmp -s "$OUT/k0" "$OUT/k1" && echo identical || echo DIFFERENT)" >> "$OUT/actual"
 done
 # The witness fixtures without upstream's nodes (witness_only, with the
 # proof_miss lines printed) and with forged ones (every M node's last byte
