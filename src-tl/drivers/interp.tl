@@ -28,11 +28,11 @@
 // in table order, then "end". A program that does not parse prints
 // "error <kind> <line>" and exits 1, as drivers/parse.tl does.
 
-var ip: u64;
+@range(16777217) var ip: u64;
 var total_len: u64;
 
 fn skip_ws() -> u64 {
-    while ip < total_len && (src[ip] == ' ' || src[ip] == '\n' || src[ip] == '\t' || src[ip] == '\r') fuel MAX_SRC {
+    while ip < total_len && ip < MAX_SRC && (src[ip] == ' ' || src[ip] == '\n' || src[ip] == '\t' || src[ip] == '\r') fuel MAX_SRC {
         ip = ip + 1;
     }
     return 0;
@@ -41,7 +41,7 @@ fn skip_ws() -> u64 {
 fn get_num() -> u64 {
     skip_ws();
     let v = 0;
-    while ip < total_len && src[ip] >= '0' && src[ip] <= '9' fuel 21 {
+    while ip < total_len && ip < MAX_SRC && src[ip] >= '0' && src[ip] <= '9' fuel 21 {
         v = v * 10 + (src[ip] - '0');
         ip = ip + 1;
     }
@@ -318,11 +318,23 @@ fn gen_env() -> u64 {
                     if st_bool[s] {
                         u_set(G_V, below(4) != 0, 0, 0, 0);
                     } else if st_b32[s] {
-                        u_copy(G_V, g_b32[below(g_nb32)]);
+                        let r = below(g_nb32);
+                        if r >= g_nb32 || r >= 24 {
+                            fail(K_LIMIT, 0);
+                        }
+                        u_copy(G_V, g_b32[r]);
                     } else if st_addr[s] {
-                        u_copy(G_V, G_POOL + below(6));
+                        let r = below(6);
+                        if r >= 6 {
+                            fail(K_LIMIT, 0);
+                        }
+                        u_copy(G_V, G_POOL + r);
                     } else {
-                        u_set(G_V, 1000000 + below(16), 0, 0, 0);
+                        let r = below(16);
+                        if r >= 16 {
+                            fail(K_LIMIT, 0);
+                        }
+                        u_set(G_V, 1000000 + r, 0, 0, 0);
                     }
                     gen_put(s, k0, k1, G_V);
                     b = b + 1;
@@ -424,18 +436,34 @@ fn cmd_gen() -> u64 {
             let t = di_pa_ty_at(op, p);
             if t == 0 {
                 if rnext() >> 63 == 1 {
-                    u_copy(IS_ARG + p, G_POOL + below(3));
+                    let r = below(3);
+                    if r >= 3 {
+                        fail(K_LIMIT, 0);
+                    }
+                    u_copy(IS_ARG + p, G_POOL + r);
                 } else {
-                    u_copy(IS_ARG + p, G_POOL + below(6));
+                    let r = below(6);
+                    if r >= 6 {
+                        fail(K_LIMIT, 0);
+                    }
+                    u_copy(IS_ARG + p, G_POOL + r);
                 }
             } else if t == 2 {
                 if below(4) != 0 {
-                    u_copy(IS_ARG + p, G_POOL + below(4));
+                    let r = below(4);
+                    if r >= 4 {
+                        fail(K_LIMIT, 0);
+                    }
+                    u_copy(IS_ARG + p, G_POOL + r);
                 } else {
                     u_set(IS_ARG + p, rnext(), 0, 0, 0);
                 }
             } else if t == 3 {
-                u_copy(IS_ARG + p, g_b32[below(g_nb32)]);
+                let r = below(g_nb32);
+                if r >= g_nb32 || r >= 24 {
+                    fail(K_LIMIT, 0);
+                }
+                u_copy(IS_ARG + p, g_b32[r]);
             } else {
                 ir_interesting(IS_ARG + p);
             }
@@ -455,7 +483,7 @@ fn cmd_gen() -> u64 {
 fn ir_go() -> u64 {
     total_len = len;
     let z = 0;
-    while z < total_len && src[z] != 0 fuel MAX_SRC {
+    while z < total_len && z < MAX_SRC && src[z] != 0 fuel MAX_SRC {
         z = z + 1;
     }
     len = z;
@@ -468,7 +496,7 @@ fn ir_go() -> u64 {
     ip = z + 1;
     while 1 fuel MAX_SRC {
         skip_ws();
-        if ip >= total_len {
+        if ip >= total_len || ip >= MAX_SRC {
             break;
         }
         let c = src[ip];
