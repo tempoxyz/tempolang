@@ -39,9 +39,31 @@ fn pcm_init() -> u64 {
     return 0;
 }
 
+// The buffers pcm_init made (their only assignments); each halts on 0.
+@trusted("pcm_m is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS) fn pcm_mp() -> u64 {
+    if pcm_m == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return pcm_m;
+}
+@trusted("pcm_b is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS) fn pcm_bp() -> u64 {
+    if pcm_b == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return pcm_b;
+}
+@trusted("pcm_r is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS) fn pcm_rp() -> u64 {
+    if pcm_r == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return pcm_r;
+}
+@trusted("pcm_vn is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS) fn pcm_vnp() -> u64 {
+    if pcm_vn == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return pcm_vn;
+}
+@trusted("pcm_p is 0 or the 8 * PCM_PL-byte block pcm_init made; halts on 0") @span(return, PCM_PL) fn pcm_pp() -> u64 {
+    if pcm_p == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return pcm_p;
+}
+
 // Limb i of a PCM_LIMBS-limb buffer (pcm_m, pcm_b, pcm_r, pcm_vn); an
 // index past it halts.
-fn pcm_ld(a: u64, i: u64) -> u64 {
+@span(a, PCM_LIMBS) fn pcm_ld(a: u64, i: u64) -> u64 {
     if i >= PCM_LIMBS {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -49,7 +71,7 @@ fn pcm_ld(a: u64, i: u64) -> u64 {
     return span_ld64(a, PCM_LIMBS, i);
 }
 
-fn pcm_st(a: u64, i: u64, v: u64) -> u64 {
+@span(a, PCM_LIMBS) fn pcm_st(a: u64, i: u64, v: u64) -> u64 {
     if i >= PCM_LIMBS {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -64,7 +86,7 @@ fn pcm_pld(i: u64) -> u64 {
         rt_fatal(SPAN_BAD);
         return 0;
     }
-    return span_ld64(pcm_p, PCM_PL, i);
+    return span_ld64(pcm_pp(), PCM_PL, i);
 }
 
 fn pcm_pst(i: u64, v: u64) -> u64 {
@@ -72,13 +94,13 @@ fn pcm_pst(i: u64, v: u64) -> u64 {
         rt_fatal(SPAN_BAD);
         return 0;
     }
-    span_st64(pcm_p, PCM_PL, i, v);
+    span_st64(pcm_pp(), PCM_PL, i, v);
     return 0;
 }
 
 // The 32-byte big-endian input word at byte s as a u64; sets pcm_big when
 // it does not fit in 40 bits (the caller masks the result to 40 bits).
-fn pcm_word(buf: u64, off: u64, len: u64, s: u64) -> u64 {
+@span(buf, len) fn pcm_word(buf: u64, off: u64, len: u64, s: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 32 fuel 32 {
@@ -97,7 +119,7 @@ fn pcm_word(buf: u64, off: u64, len: u64, s: u64) -> u64 {
 
 // Big-endian bytes [s, s+n) into limbs of a; returns the limb count
 // (at least 1).
-fn pcm_load(a: u64, buf: u64, off: u64, len: u64, s: u64, n: u64) -> u64 {
+@span(buf, len, a, PCM_LIMBS) fn pcm_load(a: u64, buf: u64, off: u64, len: u64, s: u64, n: u64) -> u64 {
     if n > PCM_NMAX4 {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -155,7 +177,7 @@ fn pcm_setmod() -> u64 {
     let k = 1;
     while k < n fuel PCM_LIMBS {
         let t = n - k;
-        if pcm_ld(pcm_m, t) != 0 {
+        if pcm_ld(pcm_mp(), t) != 0 {
             break;
         }
         m = t;
@@ -170,7 +192,7 @@ fn pcm_setmod() -> u64 {
         return 0;
     }
     pcm_n = m;
-    let s = pcm_clz32(pcm_ld(pcm_m, m - 1));
+    let s = pcm_clz32(pcm_ld(pcm_mp(), m - 1));
     if s > 32 {
         rt_fatal(SPAN_BAD);     // pcm_clz32 counts at most 32
         return 0;
@@ -178,11 +200,11 @@ fn pcm_setmod() -> u64 {
     pcm_s = s;
     let i = 0;
     while i < m fuel PCM_LIMBS {
-        let v = (pcm_ld(pcm_m, i) << s) & PCM_M32;
+        let v = (pcm_ld(pcm_mp(), i) << s) & PCM_M32;
         if i > 0 && s > 0 {
-            v = v | (pcm_ld(pcm_m, i - 1) >> (32 - s));
+            v = v | (pcm_ld(pcm_mp(), i - 1) >> (32 - s));
         }
-        pcm_st(pcm_vn, i, v);
+        pcm_st(pcm_vnp(), i, v);
         i = i + 1;
     }
     return 0;
@@ -205,7 +227,7 @@ fn pcm_reduce(ul: u64) -> u64 {
         return 0;
     }
     if n == 1 {
-        let d = pcm_ld(pcm_m, 0) & PCM_M32;
+        let d = pcm_ld(pcm_mp(), 0) & PCM_M32;
         if d == 0 {
             rt_fatal(SPAN_BAD);     // pc_modexp returns before a zero modulus
             return 0;
@@ -247,8 +269,8 @@ fn pcm_reduce(ul: u64) -> u64 {
         }
         pcm_pst(0, (pcm_pld(0) << s) & PCM_M32);
     }
-    let vtop = pcm_ld(pcm_vn, n - 1) & PCM_M32;
-    let vsec = pcm_ld(pcm_vn, n - 2) & PCM_M32;
+    let vtop = pcm_ld(pcm_vnp(), n - 1) & PCM_M32;
+    let vsec = pcm_ld(pcm_vnp(), n - 2) & PCM_M32;
     if vtop == 0 {
         rt_fatal(SPAN_BAD);     // normalized: its top bit is set
         return 0;
@@ -286,7 +308,7 @@ fn pcm_reduce(ul: u64) -> u64 {
         let borrow = 0;
         let i = 0;
         while i < n fuel PCM_LIMBS {
-            let p = qhat * (pcm_ld(pcm_vn, i) & PCM_M32) + (carry & PCM_M32);
+            let p = qhat * (pcm_ld(pcm_vnp(), i) & PCM_M32) + (carry & PCM_M32);
             carry = p >> 32;
             let x = (pcm_pld(i + j) & PCM_M32) + 4294967296 - (p & PCM_M32) - (borrow & 1);
             pcm_pst(i + j, x & PCM_M32);
@@ -300,7 +322,7 @@ fn pcm_reduce(ul: u64) -> u64 {
             let c = 0;
             i = 0;
             while i < n fuel PCM_LIMBS {
-                let t = (pcm_pld(i + j) & PCM_M32) + (pcm_ld(pcm_vn, i) & PCM_M32) + (c & 1);
+                let t = (pcm_pld(i + j) & PCM_M32) + (pcm_ld(pcm_vnp(), i) & PCM_M32) + (c & 1);
                 pcm_pst(i + j, t & PCM_M32);
                 c = t >> 32;
                 i = i + 1;
@@ -331,7 +353,7 @@ fn pcm_reduce(ul: u64) -> u64 {
 }
 
 // d = a * b mod m (a, b, d: n limbs; d may alias a or b).
-fn pcm_mulmod(d: u64, a: u64, b: u64) -> u64 {
+@span(d, PCM_LIMBS, a, PCM_LIMBS, b, PCM_LIMBS) fn pcm_mulmod(d: u64, a: u64, b: u64) -> u64 {
     let n = pcm_n;
     if n == 0 {
         rt_fatal(SPAN_BAD);
@@ -388,7 +410,7 @@ fn pcm_mulmod(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // Status as pc_call's: 0 ok, 1 failure (all gas), 2 unsupported size.
-fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
+@span(buf, len) fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
     pcm_big = 0;
     let bs = pcm_word(buf, off, len, 0) & PCM_M40;
     let bbig = pcm_big;
@@ -498,11 +520,11 @@ fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
     }
     let i = 0;
     while i < ms fuel PCM_F4 {
-        span_st8(pc_out, PC_OUT_CAP, i, 0);
+        span_st8(pc_outp(), PC_OUT_CAP, i, 0);
         i = i + 1;
     }
     pc_out_len = ms;
-    let ml = pcm_load(pcm_m, buf, off, len, 96 + bs + es, ms);
+    let ml = pcm_load(pcm_mp(), buf, off, len, 96 + bs + es, ms);
     if ml > PCM_NMAX {
         rt_fatal(SPAN_BAD);     // pcm_load returns at most PCM_NMAX limbs
         return 0;
@@ -511,7 +533,7 @@ fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
     let nz = 0;
     i = 0;
     while i < ml fuel PCM_LIMBS {
-        if pcm_ld(pcm_m, i) != 0 {
+        if pcm_ld(pcm_mp(), i) != 0 {
             nz = 1;
         }
         i = i + 1;
@@ -526,15 +548,15 @@ fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
         return 0;
     }
     // base mod m into pcm_b (via the product buffer)
-    let bl = pcm_load(pcm_p, buf, off, len, 96, bs);
+    let bl = pcm_load(pcm_pp(), buf, off, len, 96, bs);
     pcm_reduce(bl);
     i = 0;
     while i < n fuel PCM_LIMBS {
-        pcm_st(pcm_b, i, pcm_pld(i));
-        pcm_st(pcm_r, i, 0);
+        pcm_st(pcm_bp(), i, pcm_pld(i));
+        pcm_st(pcm_rp(), i, 0);
         i = i + 1;
     }
-    pcm_st(pcm_r, 0, 1);
+    pcm_st(pcm_rp(), 0, 1);
     // r = 1 mod m
     let n2 = 2 * n + 1;
     i = 0;
@@ -546,7 +568,7 @@ fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
     pcm_reduce(n);
     i = 0;
     while i < n fuel PCM_LIMBS {
-        pcm_st(pcm_r, i, pcm_pld(i));
+        pcm_st(pcm_rp(), i, pcm_pld(i));
         i = i + 1;
     }
     let started = 0;
@@ -556,10 +578,10 @@ fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
         let t = 0;
         while t < 8 fuel 8 {
             if started == 1 {
-                pcm_mulmod(pcm_r, pcm_r, pcm_r);
+                pcm_mulmod(pcm_rp(), pcm_rp(), pcm_rp());
             }
             if ((c >> (7 - t)) & 1) == 1 {
-                pcm_mulmod(pcm_r, pcm_r, pcm_b);
+                pcm_mulmod(pcm_rp(), pcm_rp(), pcm_bp());
                 started = 1;
             }
             t = t + 1;
@@ -572,11 +594,11 @@ fn pc_modexp(buf: u64, off: u64, len: u64, gas: u64) -> u64 {
         let q = i / 4;
         let c = 0;
         if q < n {
-            c = (pcm_ld(pcm_r, q) >> (8 * (i % 4))) & 255;
+            c = (pcm_ld(pcm_rp(), q) >> (8 * (i % 4))) & 255;
         }
         let i1 = i + 1;
         if i1 <= ms {
-            span_st8(pc_out, PC_OUT_CAP, ms - i1, c & 255);   // c is a byte already
+            span_st8(pc_outp(), PC_OUT_CAP, ms - i1, c & 255);   // c is a byte already
         }
         i = i + 1;
     }

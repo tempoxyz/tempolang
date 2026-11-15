@@ -1619,7 +1619,7 @@ fn rv_have_notar(ep: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn rv_req_notar(out: u64, id: u64, ep: u64, v: u64) -> u64 {
+@span(out, 74) fn rv_req_notar(out: u64, id: u64, ep: u64, v: u64) -> u64 {
     rv_put_id(out, id);
     mem_st8(out, 10, 8, 0);
     mem_st8(out, 10, 9, 2);

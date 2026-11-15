@@ -74,8 +74,30 @@ fn tz_init() -> u64 {
     return 0;
 }
 
-@total @pre(k < 16) fn tz_tw(k: u64) -> u64 {
+@trusted("tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 16 checked; halts otherwise") @span(return, 32) @pre(k < 16) fn tz_tw(k: u64) -> u64 {
+    if tz_t == 0 || k >= 16 { rt_fatal(99); return 0; }
     return tz_t + 32 * k;
+}
+
+// Scratch words k and k + 1 as one 64-byte block.
+@trusted("tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 15 checked; halts otherwise") @span(return, 64) @pre(k < 15) fn tz_tw2(k: u64) -> u64 {
+    if tz_t == 0 || k >= 15 { rt_fatal(99); return 0; }
+    return tz_t + 32 * k;
+}
+
+@trusted("tz_ab is 0 or the 128-byte block tz_init made (its only assignment); halts on 0") @span(return, 128) fn tz_abp() -> u64 {
+    if tz_ab == 0 { rt_fatal(99); return 0; }
+    return tz_ab;
+}
+
+@trusted("tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); n <= TZ_DATACAP checked; halts otherwise") @span(return, n) fn tz_datawin(n: u64) -> u64 {
+    if n > TZ_DATACAP || tz_data == 0 { rt_fatal(99); return 0; }
+    return tz_data;
+}
+
+@trusted("tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); halts on 0") @span(return, TZ_DATACAP) fn tz_datap() -> u64 {
+    if tz_data == 0 { rt_fatal(99); return 0; }
+    return tz_data;
 }
 
 @total fn env_set(k: u64, w: u64) -> u64 {
@@ -181,7 +203,7 @@ fn tz_init() -> u64 {
 @pre(p <= 64) fn tz_rlp_word(p: u64, w: u64) -> u64 {
     let n = w_bytelen(w);
     if n == 0 {
-        span_st8(tz_ab, 128, p, 0x80);
+        span_st8(tz_abp(), 128, p, 0x80);
         return p + 1;
     }
     if n > 32 { rt_fatal(99); return 0; }
@@ -189,10 +211,10 @@ fn tz_init() -> u64 {
     w_to_be(t, 0, w);
     let last = span_ld8(t, 32, 31) & 255;
     if n == 1 && last < 0x80 {
-        span_st8(tz_ab, 128, p, last);
+        span_st8(tz_abp(), 128, p, last);
         return p + 1;
     }
-    span_st8(tz_ab, 128, p, 0x80 + n);
+    span_st8(tz_abp(), 128, p, 0x80 + n);
     ev_move(tz_ab + p + 1, tz_t + 32 * 14 + 32 - n, n);
     return p + 1 + n;
 }
@@ -203,7 +225,7 @@ fn tz_init() -> u64 {
     let a = tz_auth + 192 * j;
     let p = tz_rlp_word(3, a);       // 3: room for 0x05 and a long list header
     if p > 36 { rt_fatal(99); return 0; }
-    span_st8(tz_ab, 128, p, 0x94);
+    span_st8(tz_abp(), 128, p, 0x94);
     w_to_be(tz_tw(15), 0, a + 32);
     ev_move(tz_ab + p + 1, tz_t + 32 * 15 + 12, 20);
     p = p + 21;
@@ -212,13 +234,13 @@ fn tz_init() -> u64 {
     let len = p - 3;
     let d = tz_tw(15);
     if len < 56 {
-        span_st8(tz_ab, 128, 2, 0xc0 + len);
-        span_st8(tz_ab, 128, 1, 0x05);
+        span_st8(tz_abp(), 128, 2, 0xc0 + len);
+        span_st8(tz_abp(), 128, 1, 0x05);
         keccak256(tz_ab + 1, p - 1, d);
     } else {
-        span_st8(tz_ab, 128, 1, 0xf8);
-        span_st8(tz_ab, 128, 2, len);
-        span_st8(tz_ab, 128, 0, 0x05);
+        span_st8(tz_abp(), 128, 1, 0xf8);
+        span_st8(tz_abp(), 128, 2, len);
+        span_st8(tz_abp(), 128, 0, 0x05);
         keccak256(tz_ab, p, d);
     }
     let i = 0;
@@ -264,7 +286,7 @@ fn tz_apply_auths() -> u64 {
             // r || s: 64 bytes in scratch slots 12 and 13.
             let i = 0;
             while i < 64 fuel 64 {
-                ec_in[32 + i] = span_ld8(tz_tw(12), 64, i) & 255;
+                ec_in[32 + i] = span_ld8(tz_tw2(12), 64, i) & 255;
                 i = i + 1;
             }
             if tz_ecrecover_address(w_low64(a + 96)) == 0 {
@@ -274,7 +296,7 @@ fn tz_apply_auths() -> u64 {
                 w_zero(aw);
                 let k = 0;
                 while k < 20 fuel 20 {
-                    span_st8(tz_ab, 128, k, ec_addr[k]);
+                    span_st8(tz_abp(), 128, k, ec_addr[k]);
                     k = k + 1;
                 }
                 w_from_be(aw, tz_ab, 0, 20);
@@ -297,9 +319,9 @@ fn tz_apply_auths() -> u64 {
             if w_is_zero(a + 32) {
                 sx_set_code(auth, tz_ab, 0);
             } else {
-                span_st8(tz_ab, 128, 0, 0xef);
-                span_st8(tz_ab, 128, 1, 0x01);
-                span_st8(tz_ab, 128, 2, 0x00);
+                span_st8(tz_abp(), 128, 0, 0xef);
+                span_st8(tz_abp(), 128, 1, 0x01);
+                span_st8(tz_abp(), 128, 2, 0x00);
                 w_to_be(tz_tw(15), 0, a + 32);
                 ev_move(tz_ab + 3, tz_t + 32 * 15 + 12, 20);
                 let cb = sx_halloc(23);      // sx_set_code keeps the pointer
@@ -353,12 +375,13 @@ fn tz_next_excess_blob_gas(fork: u64, excess: u64, used: u64, basefee: u64) -> u
     return s - target;
 }
 
-@total @pre(k < TX_N) fn tz_f(k: u64) -> u64 {
+@trusted("tz_w is 0 or the 32 * TX_N-byte block tz_init made (its only assignment); k < TX_N checked; halts otherwise") @span(return, 32) @pre(k < TX_N) fn tz_f(k: u64) -> u64 {
+    if tz_w == 0 || k >= TX_N { rt_fatal(99); return 0; }
     return tz_w + 32 * k;
 }
 
 // d = a * m (m a u64); returns 1 when the product overflows 256 bits.
-fn tz_mul64(d: u64, a: u64, m: u64) -> u64 {
+@span(d, 32, a, 32) fn tz_mul64(d: u64, a: u64, m: u64) -> u64 {
     let ml = m & TZ_M32;
     let mh = m >> 32;
     let carry = 0;
@@ -557,7 +580,7 @@ fn tx_run() -> u64 {
     let zeros = 0;
     let i = 0;
     while i < dlen fuel TZ_DATACAP {
-        if span_ld8(tz_data, TZ_DATACAP, i) == 0 {
+        if span_ld8(tz_datap(), TZ_DATACAP, i) == 0 {
             zeros = wadd(zeros, 1);      // no wrap: at most dlen
         }
         i = i + 1;
@@ -627,7 +650,7 @@ fn tx_run() -> u64 {
         }
         let b = 0;
         while b < nb fuel 64 {
-            if (span_ld64(ev_blobs, 256, 4 * b + 3) >> 56) != 1 {
+            if (span_ld64(ev_blobsp(), 256, 4 * b + 3) >> 56) != 1 {
                 return TXERR_BLOB;
             }
             b = b + 1;
@@ -683,9 +706,9 @@ fn tx_run() -> u64 {
     ev_ftop = 0;
     ev_origin = sender;
     let cost = tz_tw(4);
-    tz_mul64(cost, ev_price, gl);
+    tz_mul64(cost, ev_pricep(), gl);
     if blobgas != 0 {
-        tz_mul64(t2, ev_blobfee, blobgas);
+        tz_mul64(t2, ev_blobfeep(), blobgas);
         w_add(cost, cost, t2);
     }
     if tempo == 0 {
@@ -749,7 +772,8 @@ fn tx_run() -> u64 {
         let t = sx_slot(aw);
         if t >= SX_MAXA { rt_fatal(99); return 0; }
         sx_warm_acct(t);
-        st = ev_do_create(EV_REC, sender, t, value, tz_data, tz_dlen, gas, 0);
+        let cdl = tz_dlen;
+        st = ev_do_create(EV_REC, sender, t, value, tz_datawin(cdl), cdl, gas, 0);
         left = ev_r_gas;
     } else {
         let t = sx_slot(tz_f(TX_TO));
@@ -780,12 +804,14 @@ fn tx_run() -> u64 {
             if codei >= SX_MAXA { rt_fatal(99); return 0; }
             if pre {
                 tp_caller = sender + 1;
-                st = ev_precompile(t, tz_data, tz_dlen, gas);
+                let tdl = tz_dlen;
+                st = ev_precompile(t, tz_datawin(tdl), tdl, gas);
                 tp_caller = 0;
             } else if sx_clen[codei] == 0 {
                 ev_r_gas = gas;
             } else {
-                st = ev_exec_frame(EV_REC, sx_code[codei], sx_clen[codei], t, sender, value, tz_data, tz_dlen, 0, gas, 0);
+                let tcl = sx_clen[codei];
+                st = ev_exec_frame(EV_REC, ev_sxcode(codei, tcl), tcl, t, sender, value, tz_data, tz_dlen, 0, gas, 0);
             }
             left = ev_r_gas;
             if st != EV_OK {
@@ -826,7 +852,7 @@ fn tx_run() -> u64 {
     }
     // refund unused gas to the sender
     if used > gl { rt_fatal(99); return 0; }
-    tz_mul64(t2, ev_price, gl - used);
+    tz_mul64(t2, ev_pricep(), gl - used);
     w_add(t2, acct_balance(sender), t2);
     sx_set_bal(sender, t2);
     // priority fee to the coinbase

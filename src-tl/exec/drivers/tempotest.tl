@@ -61,10 +61,10 @@ fn sender() -> u64 {
     return wl(0, 0x5e5e5e5e, 0, 1);
 }
 
-fn mk(addr: u64, code: u64, n: u64) -> u64 {
+@span(code, n) fn mk(addr: u64, code: u64, n: u64) -> u64 {
     let i = acct_get(addr);
     if n != 0 {
-        acct_set_code(i, code, 0, n);
+        acct_set_code(i, code, n);
     }
     return i;
 }
@@ -105,7 +105,7 @@ fn tn_a20(w: u64) -> u64 {
     return b + 12;
 }
 
-fn tn_put(w: u64, nonce: u64, bal: u64, code: u64, n: u64) -> u64 {
+@span(code, n) fn tn_put(w: u64, nonce: u64, bal: u64, code: u64, n: u64) -> u64 {
     let a = tn_a20(w);
     let b = tz_alloc(32);
     w_to_be(b, 0, w64(bal));
@@ -116,6 +116,11 @@ fn tn_put(w: u64, nonce: u64, bal: u64, code: u64, n: u64) -> u64 {
     }
     state_set_account(a, nonce, b, ch);
     return 0;
+}
+
+// tn_put with no code.
+fn tn_put0(w: u64, nonce: u64, bal: u64) -> u64 {
+    return tn_put(w, nonce, bal, tz_alloc(8), 0);
 }
 
 fn tn_sset(w: u64, key: u64, val: u64) -> u64 {
@@ -150,7 +155,7 @@ fn tn_acct(w: u64) -> u64 {
     let o = w_new();
     w_from_be(o, wadd(r, 32), 0, 32);
     let q = (TNS_AE / 8) * (e - 1);
-    return wadd(wadd(wmul(span_ld64(tns_a, TNS_MAXA * (TNS_AE / 8), q + 13), 1000), wmul(w_low64(o), 10)), span_ld64(tns_a, TNS_MAXA * (TNS_AE / 8), q + 12));
+    return wadd(wadd(wmul(span_ld64(tns_ag(), TNS_MAXA * (TNS_AE / 8), q + 13), 1000), wmul(w_low64(o), 10)), span_ld64(tns_ag(), TNS_MAXA * (TNS_AE / 8), q + 12));
 }
 
 fn tn_begin() -> u64 {
@@ -159,7 +164,7 @@ fn tn_begin() -> u64 {
     tp_init();
     tns_reset();
     tns_on = 1;
-    tn_put(sender(), 1, 1000000, 0, 0);
+    tn_put0(sender(), 1, 1000000);
     return 0;
 }
 
@@ -209,7 +214,7 @@ fn tn_vectors() -> u64 {
     // to X re-creates it with balance 3 only.
     tn_begin();
     let x = tn_caddr(sender(), 1);
-    tn_put(x, 0, 7, 0, 0);
+    tn_put0(x, 0, 7);
     tp_miss = 1;
     chk(1101, tn_tx(0, 1, bytes(3, 0x60, 0xbb, 0xff, 0, 0), 3, 0, 1), 0);
     chk(1102, tz_status, EV_OK);
@@ -218,11 +223,11 @@ fn tn_vectors() -> u64 {
     // Two destroys: X, then the coinbase (fee 0 at price 0: touched and
     // empty, EIP-161), a no-op in the node state where it never existed.
     chk(1105, tns_destroys, 2);
-    chk(1115, tns_eq(tns_dl, tn_a20(tt_cb), 20) + tns_eq(tns_dl, tn_a20(x), 20), 1);
+    chk(1115, tns_eq(tns_dlg(), tn_a20(tt_cb), 20) + tns_eq(tns_dlg(), tn_a20(x), 20), 1);
     chk(1106, tn_tx(x, 0, 0, 0, 3, 2), 0);
     chk(1107, tn_acct(x), 1030);
     chk(1108, tns_destroys, 3);
-    chk(1118, tns_eq(tns_dl, tn_a20(tt_cb), 20), 1);
+    chk(1118, tns_eq(tns_dlg(), tn_a20(tt_cb), 20), 1);
 
     // (12) EIP-161: E (balance 1, nonce 0, no code; node slot 5 = 9 never
     // loaded by exec) touched and emptied in a tx is deleted by sx_tx_end;
@@ -230,7 +235,7 @@ fn tn_vectors() -> u64 {
     // E does not resurrect slot 5.
     tn_begin();
     let ea = wl(0, 0xe161e161, 0, 5);
-    tn_put(ea, 0, 1, 0, 0);
+    tn_put0(ea, 0, 1);
     tn_sset(ea, 5, 9);
     tp_miss = 1;
     sx_tx_begin();
@@ -256,7 +261,7 @@ fn tn_vectors() -> u64 {
     chk(1211, tn_tx(z, 0, 0, 0, 0, 2), 0);
     chk(1212, tn_acct(z), 0);
     chk(1213, wsub(tns_destroys, d0), 1);
-    chk(1214, tns_eq(tns_dl, tn_a20(tt_cb), 20), 1);
+    chk(1214, tns_eq(tns_dlg(), tn_a20(tt_cb), 20), 1);
 
     // (13) EIP-7610 through the node state: factory F runs CREATE2(value 0,
     // init = one zero byte, salt 0) and stores the result at slot 0
@@ -354,7 +359,7 @@ fn tn_vectors() -> u64 {
     // what the earlier txs wrote is read back from the node state.
     tn_begin();
     let ca = wl(0, 0xcace0000, 0, 9);
-    tn_put(ca, 1, 0, 0, 0);
+    tn_put0(ca, 1, 0);
     tn_sset(ca, 5, 9);
     tp_miss = 1;
     sx_tx_begin();
@@ -395,6 +400,13 @@ fn tn_vectors() -> u64 {
     return 0;
 }
 
+// forks.tl answers as regions: fk_runtime's code.
+@trusted("fk_runtime(id) is runtime id's decoded code, fk_alloc(zr_len(id) + 8); halts unless n == zr_len(id)") @span(return, n) fn tt_rt(id: u64, n: u64) -> u64 {
+    if id >= FK_NRT || n != zr_len(id) {
+        rt_fatal(99); return 0;
+    }
+    return fk_runtime(id);
+}
 
 // ---- fork-boundary writes (forks.tl tempo_fork_markers; tempo
 // crates/evm/src/block.rs f8b31d6 apply_pre_execution_changes). Code hash
@@ -488,7 +500,7 @@ fn tf_vectors() -> u64 {
     tn_begin();
     fk_addr(0x5af2, 2, 0);
     let w = w_new();
-    w_from_be(w, fk_a, 0, 20);
+    w_from_be(w, fk_ap(), 0, 20);
     tn_put(w, 0, 0, bytes(1, 0x00, 0, 0, 0, 0), 1);
     tempo_fork_markers(Fork.T10, 0);
     chk(1450, tfv_hash(0x5af2, 2, 0), 0xbc36789e7a1e2814);   // keccak256(0x00)
@@ -497,8 +509,8 @@ fn tf_vectors() -> u64 {
     // A marker keeps nonce and balance.
     tn_begin();
     fk_addr(0xb10c, 2, 0);
-    w_from_be(w, fk_a, 0, 20);
-    tn_put(w, 3, 5, 0, 0);
+    w_from_be(w, fk_ap(), 0, 20);
+    tn_put0(w, 3, 5);
     tempo_fork_markers(Fork.T6, 0);
     chk(1460, tfv_hash(0xb10c, 2, 0), ef);
     chk(1461, tn_acct(w), 1000 + 50 + 3);
@@ -508,14 +520,14 @@ fn tf_vectors() -> u64 {
     let id = 0;
     let fh = tz_alloc(32);
     while id < 8 fuel 8 {
-        let c = fk_runtime(id);
-        let n = zr_len(id);
-        keccak256(c, n, fh);
+        let rn = zr_len(id);
+        let c = tt_rt(id, rn);
+        keccak256(c, rn, fh);
         chk(1470 + id, fk_eq32(fh, fk_rt_hash[id]), 1);
         let same = 1;
         let i = 0;
-        while i < n fuel ZR_MAX {
-            if span_ld8(c, n, i) != wadd(wmul(fk_hexval(zr_hex(id, wmul(2, i))), 16), fk_hexval(zr_hex(id, wadd(wmul(2, i), 1)))) {
+        while i < rn fuel ZR_MAX {
+            if span_ld8(c, rn, i) != wadd(wmul(fk_hexval(zr_hex(id, wmul(2, i))), 16), fk_hexval(zr_hex(id, wadd(wmul(2, i), 1)))) {
                 same = 0;
             }
             i = i + 1;
@@ -925,7 +937,7 @@ fn main() -> u64 {
     return 0;
 }
 // Byte v at a[i] of the n-byte buffer a (the vectors stay inside it).
-fn tt_b(a: u64, n: u64, i: u64, v: u64) -> u64 {
+@span(a, n) fn tt_b(a: u64, n: u64, i: u64, v: u64) -> u64 {
     if i < n && v <= 255 {
         span_st8(a, n, i, v);
     }
@@ -933,7 +945,7 @@ fn tt_b(a: u64, n: u64, i: u64, v: u64) -> u64 {
 }
 
 // Four code bytes at a[i..i + 4] of the n-byte buffer a.
-fn tt_code(a: u64, n: u64, i: u64, b0: u64, b1: u64, b2: u64, b3: u64) -> u64 {
+@span(a, n) fn tt_code(a: u64, n: u64, i: u64, b0: u64, b1: u64, b2: u64, b3: u64) -> u64 {
     tt_b(a, n, i, b0);
     tt_b(a, n, wadd(i, 1), b1);
     tt_b(a, n, wadd(i, 2), b2);

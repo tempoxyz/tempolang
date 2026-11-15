@@ -115,7 +115,7 @@ var dx_ncalls: [u64; 64];
     return p;
 }
 
-@total fn dx_w() -> u64 {
+@total @span(return, 32) fn dx_w() -> u64 {
     return dx_alloc(32);
 }
 
@@ -179,14 +179,14 @@ fn dx_rev_tick(sel: u64, tb: u64) -> u64 {
 }
 
 // 32-byte BE word of a u64.
-fn dx_k64(v: u64) -> u64 {
+@span(return, 32) @total fn dx_k64(v: u64) -> u64 {
     let p = dx_alloc(32);
     hd_put64be(p + 24, v);
     return p;
 }
 
 // 2-byte i16 key (biased tb) as a 32-byte zero-padded word.
-fn dx_k16(tb: u64) -> u64 {
+@span(return, 32) @total fn dx_k16(tb: u64) -> u64 {
     let p = dx_alloc(32);
     let v = tb ^ 0x8000;
     store8(p + 30, (v >> 8) & 255);
@@ -195,7 +195,7 @@ fn dx_k16(tb: u64) -> u64 {
 }
 
 // balances[user][token] slot.
-fn dx_bal_slot(user20: u64, tok20: u64) -> u64 {
+@span(return, 32) fn dx_bal_slot(user20: u64, tok20: u64) -> u64 {
     let k1 = dx_alloc(32);
     hd_map(k1, user20, 20, DX_BAL);
     let k = dx_alloc(32);
@@ -205,14 +205,22 @@ fn dx_bal_slot(user20: u64, tok20: u64) -> u64 {
 
 // ---- packed fields of a 32-byte BE slot value v ----------------------------
 
-fn dx_fget(v: u64, off: u64, n: u64) -> u64 {
-    return np_be(v + 32 - off - n, n);
+@span(v, 32) @pre(n <= 8 && off <= 31) fn dx_fget(v: u64, off: u64, n: u64) -> u64 {
+    let e = 32 - off;
+    if n > e {
+        return 0;                        // unreachable: every field fits its slot
+    }
+    return np_be(v + (e - n), n);
 }
 
-fn dx_fset(v: u64, off: u64, n: u64, x: u64) -> u64 {
+@span(v, 32) @pre(n <= 8 && off <= 31) fn dx_fset(v: u64, off: u64, n: u64, x: u64) -> u64 {
+    let e = 32 - off;
+    if n > e {
+        return 0;                        // unreachable: every field fits its slot
+    }
     let i = 0;
     while i < n fuel 8 {
-        store8(v + 31 - off - i, (x >> (8 * i)) & 255);
+        store8(v + (e - 1 - i), (x >> (8 * i)) & 255);
         i = i + 1;
     }
     return 0;
@@ -225,20 +233,20 @@ fn dx_fset(v: u64, off: u64, n: u64, x: u64) -> u64 {
 }
 
 // Low n bytes of word w into the field.
-fn dx_fset_w(v: u64, off: u64, n: u64, w: u64) -> u64 {
+@span(v, 32) @pre(off <= 16 && n <= 16) fn dx_fset_w(v: u64, off: u64, n: u64, w: u64) -> u64 {
     let t = dx_alloc(32);
     w_to_be(t, 0, w);
-    hd_copy(v + 32 - off - n, t + 32 - n, n);
+    hd_copy(v + (32 - off - n), t + (32 - n), n);
     return 0;
 }
 
 // u128 field as u64 id into dx_u; NP_UNS above 2^64 (unreachable: order
 // ids count up from 1, one per order, so ids and links stay far below it).
-fn dx_fget_id(v: u64, off: u64) -> u64 {
-    if hd_iszero(v + 16 - off, 8) == 0 {
+@span(v, 32) @pre(off <= 16) @total fn dx_fget_id(v: u64, off: u64) -> u64 {
+    if hd_iszero(v + (16 - off), 8) == 0 {
         return np_uns(40);   // unreachable: order ids stay below 2^64
     }
-    dx_u = np_be(v + 24 - off, 8);
+    dx_u = np_be(v + (24 - off), 8);
     return NP_OK;
 }
 
@@ -269,7 +277,7 @@ fn dx_sstore_group(k: u64, v: u64) -> u64 {
 }
 
 // Packed field write (Slot::new_at_loc): SLOAD, insert, SSTORE.
-fn dx_fwrite(k: u64, off: u64, n: u64, w: u64) -> u64 {
+@pre(off <= 16 && n <= 16) fn dx_fwrite(k: u64, off: u64, n: u64, w: u64) -> u64 {
     let v = dx_alloc(32);
     let r = dx_sload(k, v);
     if r != NP_OK {
@@ -279,7 +287,7 @@ fn dx_fwrite(k: u64, off: u64, n: u64, w: u64) -> u64 {
     return dx_sstore(k, v);
 }
 
-fn dx_fwrite64(k: u64, off: u64, n: u64, x: u64) -> u64 {
+@pre(n <= 8 && off <= 31) fn dx_fwrite64(k: u64, off: u64, n: u64, x: u64) -> u64 {
     let v = dx_alloc(32);
     let r = dx_sload(k, v);
     if r != NP_OK {
@@ -360,21 +368,21 @@ fn dx_usd(tok20: u64) -> u64 {
 // Book record bk: +0 base (20), +32 quote (20), +64 best_bid tb, +72 best_ask
 // tb, +80 book_id, +96 key (32), +128 base slot (32).
 
-fn dx_book_new(key32: u64) -> u64 {
+@span(key32, 32, return, 160) @total fn dx_book_new(key32: u64) -> u64 {
     let bk = dx_alloc(160);
     hd_copy(bk + 96, key32, 32);
     hd_map(bk + 128, key32, 32, DX_BOOKS);
     return bk;
 }
 
-fn dx_bslot(bk: u64, i: u64) -> u64 {
+@span(bk, 160, return, 32) @total fn dx_bslot(bk: u64, i: u64) -> u64 {
     let k = dx_alloc(32);
     dx_add(k, bk + 128, i);
     return k;
 }
 
 // self.books[key].read(): base, quote, the tick slot.
-fn dx_book_read(bk: u64) -> u64 {
+@span(bk, 160) fn dx_book_read(bk: u64) -> u64 {
     let v = dx_alloc(32);
     let r = dx_sload(dx_bslot(bk, 0), v);
     if r != NP_OK {
@@ -401,7 +409,7 @@ fn dx_book_read(bk: u64) -> u64 {
 }
 
 // books[key].best_bid_tick / best_ask_tick .write(tb) (packed: RMW).
-fn dx_best_write(bk: u64, is_bid: u64, tb: u64) -> u64 {
+@span(bk, 160) fn dx_best_write(bk: u64, is_bid: u64, tb: u64) -> u64 {
     let off = 2;
     if is_bid {
         off = 0;
@@ -421,7 +429,7 @@ fn dx_book_key(out32: u64, base20: u64, quote20: u64) -> u64 {
 // ---- tick levels --------------------------------------------------------------
 // Level record lv: +0 head, +8 tail, +32 total_liquidity (word).
 
-fn dx_lvl_slot(bk: u64, tb: u64, is_bid: u64) -> u64 {
+@span(bk, 160, return, 32) @total fn dx_lvl_slot(bk: u64, tb: u64, is_bid: u64) -> u64 {
     let side = 3;
     if is_bid {
         side = 2;
@@ -431,7 +439,7 @@ fn dx_lvl_slot(bk: u64, tb: u64, is_bid: u64) -> u64 {
     return k;
 }
 
-fn dx_lvl_read(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
+@span(lv, 64, bk, 160) fn dx_lvl_read(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
     let k = dx_lvl_slot(bk, tb, is_bid);
     let v = dx_alloc(32);
     let r = dx_sload(k, v);
@@ -461,7 +469,7 @@ fn dx_lvl_read(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
     return NP_OK;
 }
 
-fn dx_lvl_write(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
+@span(lv, 64, bk, 160) fn dx_lvl_write(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
     let k = dx_lvl_slot(bk, tb, is_bid);
     let v = dx_alloc(32);
     let a = dx_w();
@@ -483,7 +491,7 @@ fn dx_lvl_write(lv: u64, bk: u64, tb: u64, is_bid: u64) -> u64 {
     return NP_OK;
 }
 
-fn dx_lvl_delete(bk: u64, tb: u64, is_bid: u64) -> u64 {
+@span(bk, 160) fn dx_lvl_delete(bk: u64, tb: u64, is_bid: u64) -> u64 {
     let k = dx_lvl_slot(bk, tb, is_bid);
     let z = dx_alloc(32);
     let r = dx_sstore(k, z);
@@ -501,7 +509,7 @@ fn dx_lvl_delete(bk: u64, tb: u64, is_bid: u64) -> u64 {
 // ---- tick bitmaps -----------------------------------------------------------------
 
 // bitmap word slot of word index wib (biased: tick >> 8 = wib - 128).
-fn dx_bm_slot(bk: u64, wib: u64, is_bid: u64) -> u64 {
+@span(bk, 160, return, 32) fn dx_bm_slot(bk: u64, wib: u64, is_bid: u64) -> u64 {
     let side = 6;
     if is_bid {
         side = 5;
@@ -520,7 +528,7 @@ fn dx_bm_slot(bk: u64, wib: u64, is_bid: u64) -> u64 {
 }
 
 // set_tick_bit / delete_tick_bit (calc_tick_word_idx bounds-checks the tick).
-fn dx_bit_write(bk: u64, tb: u64, is_bid: u64, set: u64) -> u64 {
+@span(bk, 160) fn dx_bit_write(bk: u64, tb: u64, is_bid: u64, set: u64) -> u64 {
     if tb < DX_MIN_TB || tb > DX_MAX_TB {
         return dx_rev(DXE_INVALID_TICK);
     }
@@ -542,7 +550,7 @@ fn dx_bit_write(bk: u64, tb: u64, is_bid: u64, set: u64) -> u64 {
 }
 
 // next_initialized_tick(tb, is_bid) -> dx_nt, dx_has.
-fn dx_next_tick(bk: u64, tb: u64, is_bid: u64) -> u64 {
+@span(bk, 160) fn dx_next_tick(bk: u64, tb: u64, is_bid: u64) -> u64 {
     let v = dx_alloc(32);
     dx_has = 0;
     if is_bid {
@@ -632,7 +640,7 @@ fn dx_next_tick(bk: u64, tb: u64, is_bid: u64) -> u64 {
 // +40 version, +48 book_index, +64 maker (20), +96 book_key (32), +128 amount
 // (word), +160 remaining (word), +192 prev, +200 next.
 
-@total fn dx_order_new() -> u64 {
+@total @span(return, 224) fn dx_order_new() -> u64 {
     return dx_alloc(224);
 }
 
@@ -640,7 +648,7 @@ fn dx_next_tick(bk: u64, tb: u64, is_bid: u64) -> u64 {
 // cancelStaleOrder of an id no order can have) used instead of id.
 var dx_bigk: u64;
 
-fn dx_oslot(id: u64) -> u64 {
+@span(return, 32) fn dx_oslot(id: u64) -> u64 {
     let k = dx_alloc(32);
     if dx_bigk != 0 {
         hd_map(k, dx_bigk, 32, DX_ORDERS);
@@ -672,7 +680,7 @@ fn dx_big_id_op(sel: u64, caller20: u64, a0: u64) -> u64 {
     return r;
 }
 
-fn dx_oslot_i(base: u64, i: u64) -> u64 {
+@span(base, 32, return, 32) @total fn dx_oslot_i(base: u64, i: u64) -> u64 {
     let k = dx_alloc(32);
     dx_add(k, base, i);
     return k;
@@ -680,7 +688,7 @@ fn dx_oslot_i(base: u64, i: u64) -> u64 {
 
 // OrderHandler::version_and_slot: T8+ loads slot 0 (into v) and decodes the
 // version byte (offset 31) into dx_u; before T8 Legacy without a load.
-fn dx_oversion(base: u64, v: u64) -> u64 {
+@span(v, 32) fn dx_oversion(base: u64, v: u64) -> u64 {
     hd_zero(v, 32);
     if gas_tempo < Fork.T8 {
         dx_u = 0;
@@ -699,7 +707,7 @@ fn dx_oversion(base: u64, v: u64) -> u64 {
 
 // read_in_book (bk32 known) or read (bk32 = 0: a V2 record resolves its book
 // key from book_keys[index]).
-fn dx_oread(o: u64, id: u64, bk32: u64) -> u64 {
+@span(o, 224) fn dx_oread(o: u64, id: u64, bk32: u64) -> u64 {
     let base = dx_oslot(id);
     let v = dx_alloc(32);
     let r = dx_oversion(base, v);
@@ -856,7 +864,8 @@ fn dx_ofield_write(id: u64, f: u64, w: u64) -> u64 {
         return r;
     }
     dx_oloc(dx_u, f);
-    return dx_fwrite(dx_oslot_i(base, dx_u), dx_has, 16, w);
+    let off = dx_has & 16;                   // dx_oloc sets 0 or 16
+    return dx_fwrite(dx_oslot_i(base, dx_u), off, 16, w);
 }
 
 fn dx_ofield_write64(id: u64, f: u64, x: u64) -> u64 {
@@ -897,7 +906,7 @@ fn dx_omaker(id: u64, out20: u64) -> u64 {
 
 // write_in_book(order, book_id): before T8 the legacy struct store; T8+ a V2
 // record (book id set) or V1, clearing the legacy tail when slot 0 was set.
-fn dx_owrite(o: u64, book_id: u64) -> u64 {
+@span(o, 224) fn dx_owrite(o: u64, book_id: u64) -> u64 {
     let id = load64(o);
     let base = dx_oslot(id);
     let a = dx_w();
@@ -1069,7 +1078,7 @@ fn dx_bal_sub(user20: u64, tok20: u64, w: u64) -> u64 {
 
 // ---- TIP-1060 storage credits (storage_credits/mod.rs) ---------------------------
 
-fn dx_cred_key() -> u64 {
+@span(return, 32) fn dx_cred_key() -> u64 {
     let k = dx_alloc(32);
     hd_copy(k + 12, dx_a, 20);
     return k;
@@ -1101,7 +1110,14 @@ fn dx_cred_tstore(mode: u64, budget: u64, pend: u64) -> u64 {
     w_from_be(aw, dx_cred, 0, 20);
     let kw = dx_w();
     w_from_be(kw, dx_cred_key(), 0, 32);
-    let te = sx_sfind(1, sx_slot(aw), kw, 1) - 1;
+    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    if t1 == 0 {
+        rt_fatal(95); return NP_OOG;
+    }
+    if t1 > SX_MAXT {
+        rt_fatal(95); return NP_OOG;
+    }
+    let te = t1 - 1;
     let w = dx_w();
     store64(w, mode);
     store64(w + 8, budget);
@@ -1210,7 +1226,7 @@ fn dx_with_budget(limit: u64, op: u64, o: u64, id: u64) -> u64 {
     return NP_OK;
 }
 
-fn dx_cslot(user20: u64) -> u64 {
+@span(return, 32) fn dx_cslot(user20: u64) -> u64 {
     let k = dx_alloc(32);
     hd_map(k, user20, 20, DX_CREDS);
     return k;
@@ -1230,7 +1246,7 @@ fn dx_credit_slots(user20: u64, slots: u64) -> u64 {
         return dx_overflow();
     }
     let cur = np_be(v + 24, 8);
-    let upd = cur + slots;
+    let upd = wadd(cur, slots);
     if upd < cur {
         upd = 0xffffffffffffffff;
     }
@@ -1276,7 +1292,7 @@ fn dx_delete_tracked(id: u64) -> u64 {
 }
 
 // write_order_spending_dex_storage_credits(order, id).
-fn dx_owrite_spending(o: u64, book_id: u64) -> u64 {
+@span(o, 224) fn dx_owrite_spending(o: u64, book_id: u64) -> u64 {
     let user = o + 64;
     let v = dx_alloc(32);
     let r = dx_sload(dx_cslot(user), v);
@@ -1486,7 +1502,7 @@ fn dx_taker_out(out: u64, fill: u64, tb: u64, is_bid: u64) -> u64 {
 }
 
 // step_exact_in(amount_in, order, is_bid); 0 on overflow (None).
-fn dx_step_in(amount: u64, o: u64, is_bid: u64) -> u64 {
+@span(o, 224) fn dx_step_in(amount: u64, o: u64, is_bid: u64) -> u64 {
     let rem = o + 160;
     let tb = load64(o + 16);
     if is_bid {
@@ -1518,7 +1534,7 @@ fn dx_step_in(amount: u64, o: u64, is_bid: u64) -> u64 {
 }
 
 // step_exact_out(amount_out, order, is_bid); 0 on overflow.
-fn dx_step_out(amount: u64, o: u64, is_bid: u64) -> u64 {
+@span(o, 224) fn dx_step_out(amount: u64, o: u64, is_bid: u64) -> u64 {
     let rem = o + 160;
     let tb = load64(o + 16);
     let demand = dx_w();
@@ -1616,7 +1632,7 @@ fn dx_ev_placed(id: u64, maker20: u64, tok20: u64, amt: u64, is_bid: u64, tb: u6
 }
 
 // OrderFlipped(orderId, maker, token indexed; amount, isBid, tick, flipTick).
-fn dx_ev_flipped(o: u64, tok20: u64) -> u64 {
+@span(o, 224) fn dx_ev_flipped(o: u64, tok20: u64) -> u64 {
     let t = dx_alloc(128);
     hd_copy(t, dx_t_flipped, 32);
     dx_topic_id(t + 32, load64(o));
@@ -1714,7 +1730,7 @@ fn dx_debit(sender20: u64, tok20: u64, amt: u64, check_pause: u64) -> u64 {
 // ---- commit / place ------------------------------------------------------------------
 
 // commit_order_to_book(order, charge_credits).
-fn dx_commit(o: u64, charge: u64) -> u64 {
+@span(o, 224) fn dx_commit(o: u64, charge: u64) -> u64 {
     let bk = dx_book_new(o + 96);
     let r = dx_book_read(bk);
     if r != NP_OK {
@@ -1789,7 +1805,7 @@ fn dx_commit(o: u64, charge: u64) -> u64 {
 }
 
 // rewrite_order: track_minted_credits(DEX, write_in_book) -> dx_u.
-fn dx_rewrite_tracked(o: u64, book_id: u64) -> u64 {
+@span(o, 224) fn dx_rewrite_tracked(o: u64, book_id: u64) -> u64 {
     let r = dx_cred_bal();
     if r != NP_OK {
         return r;
@@ -1956,6 +1972,9 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
         return r;
     }
     let id = dx_u;
+    if id == 0xffffffffffffffff {
+        return np_uns(40);               // unreachable: order ids stay below 2^64
+    }
     if is_flip && gas_tempo >= Fork.T1C {
         r = dx_set_next_id(id + 1);
     } else {
@@ -1963,7 +1982,11 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
         if r != NP_OK {
             return r;
         }
-        r = dx_set_next_id(dx_u + 1);
+        let id2 = dx_u;
+        if id2 == 0xffffffffffffffff {
+            return np_uns(40);           // unreachable: order ids stay below 2^64
+        }
+        r = dx_set_next_id(id2 + 1);
     }
     if r != NP_OK {
         return r;
@@ -2043,7 +2066,11 @@ fn dx_create_pair(base20: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        book_id = np_be(lv + 24, 8) + 1;
+        let nb = np_be(lv + 24, 8);
+        if nb == 0xffffffffffffffff {
+            return np_uns(47);           // unreachable: book_keys stays far below 2^64
+        }
+        book_id = nb + 1;
     }
     let v = dx_alloc(32);
     hd_copy(v + 12, base20, 20);
@@ -2071,6 +2098,9 @@ fn dx_create_pair(base20: u64) -> u64 {
         return r;
     }
     let n = np_be(lv + 24, 8);
+    if n == 0xffffffffffffffff {
+        return np_uns(47);               // unreachable: book_keys stays far below 2^64
+    }
     let d = dx_alloc(32);
     keccak256(lk, 32, d);
     r = dx_sstore(dx_oslot_i(d, n), key);
@@ -2095,7 +2125,7 @@ const E_INVALID_TOKEN_T20 = 0xc1ab6dc1;
 // ---- fills ------------------------------------------------------------------------
 
 // partial_fill_order(order, level, fill, taker).
-fn dx_partial_fill(bk: u64, o: u64, lv: u64, fill: u64, taker20: u64) -> u64 {
+@span(bk, 160, o, 224, lv, 64) fn dx_partial_fill(bk: u64, o: u64, lv: u64, fill: u64, taker20: u64) -> u64 {
     let b2 = dx_book_new(o + 96);
     let r = dx_book_read(b2);
     if r != NP_OK {
@@ -2136,7 +2166,7 @@ fn dx_partial_fill(bk: u64, o: u64, lv: u64, fill: u64, taker20: u64) -> u64 {
 }
 
 // flip_in_place(order, base, quote) (T5+), in a checkpoint.
-fn dx_flip_in_place(o: u64, base20: u64, quote20: u64) -> u64 {
+@span(o, 224) fn dx_flip_in_place(o: u64, base20: u64, quote20: u64) -> u64 {
     let f = dx_order_new();
     hd_copy(f, o, 224);
     store64(f + 8, load64(o + 8) == 0);
@@ -2190,7 +2220,7 @@ fn dx_flip_in_place(o: u64, base20: u64, quote20: u64) -> u64 {
 
 // fill_order(deltas, book, order, level, taker): the next order into o and
 // level into lv, dx_has = 1 when there is one.
-fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
+@span(bk, 160, o, 224, lv, 64) fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
     let b2 = dx_book_new(bk + 96);
     let r = dx_book_read(b2);
     if r != NP_OK {
@@ -2243,7 +2273,7 @@ fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
             if gas_tempo >= Fork.T5 {
                 let sel = 0;
                 if np_out_len >= 4 {
-                    sel = np_be(np_out, 4);
+                    sel = np_be(np_o(), 4);
                 }
                 if dx_panic {
                     sel = 0x4e487b71;
@@ -2358,7 +2388,7 @@ fn dx_fill_order(bk: u64, o: u64, lv: u64, taker20: u64) -> u64 {
 }
 
 // Pre-T5 flip: place_flip(maker, base, amount, !is_bid, flip_tick, tick, true).
-fn dx_place_inner_flip(o: u64, base20: u64, quote20: u64) -> u64 {
+@span(o, 224) fn dx_place_inner_flip(o: u64, base20: u64, quote20: u64) -> u64 {
     let key = dx_alloc(32);
     // place_flip reads quote_token of the base first (before its checkpoint).
     let q = dx_alloc(32);
@@ -2705,7 +2735,7 @@ fn dx_swap_out(sender20: u64, tin: u64, tout: u64, amt_out: u64, max_in: u64) ->
 
 // ---- quotes (T12+: per order, the swap's own walk without writes) ------------------
 
-fn dx_next_after(bk: u64, o: u64, is_bid: u64) -> u64 {
+@span(bk, 160, o, 224) fn dx_next_after(bk: u64, o: u64, is_bid: u64) -> u64 {
     let next = load64(o + 200);
     if next != 0 {
         dx_has = 1;
@@ -2834,7 +2864,7 @@ fn dx_quote(tin: u64, tout: u64, amt: u64, exact_in: u64) -> u64 {
 // ---- cancel / withdraw ---------------------------------------------------------------
 
 // cancel_active_order(order).
-fn dx_cancel_active(o: u64) -> u64 {
+@span(o, 224) fn dx_cancel_active(o: u64) -> u64 {
     let bk = dx_book_new(o + 96);
     let tb = load64(o + 16);
     let is_bid = load64(o + 8);
@@ -3019,7 +3049,7 @@ fn dx_withdraw(user20: u64, tok20: u64, amt: u64) -> u64 {
 // ---- dispatch ---------------------------------------------------------------------
 
 // uint128 argument i into w; 0 when the word is not a valid uint128.
-fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
+@total fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
     if gas_tempo < Fork.T11 {
         w_from_be(w, p, 16, 16);               // lax decoding: the low 16 bytes
@@ -3033,7 +3063,7 @@ fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
 }
 
 // int16 argument i as a biased tick into dx_u; 0 when not sign-extended.
-fn dx_arg_i16(inp: u64, i: u64) -> u64 {
+@total fn dx_arg_i16(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
     let hi = load8(p + 30);
     if gas_tempo < Fork.T11 {
@@ -3055,7 +3085,7 @@ fn dx_arg_i16(inp: u64, i: u64) -> u64 {
     return 1;
 }
 
-fn dx_arg_bool(inp: u64, i: u64) -> u64 {
+@total fn dx_arg_bool(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
     if gas_tempo < Fork.T11 {
         dx_has = hd_iszero(p, 32) == 0;          // lax: any nonzero word is true
@@ -3077,11 +3107,12 @@ fn dx_ret_u128(w: u64) -> u64 {
 
 fn dx_unknown(sel: u64) -> u64 {
     np_rev(0xaa4bc69a);
-    hd_zero(np_out + 4, 32);
-    store8(np_out + 4, (sel >> 24) & 255);
-    store8(np_out + 5, (sel >> 16) & 255);
-    store8(np_out + 6, (sel >> 8) & 255);
-    store8(np_out + 7, sel & 255);
+    let npo1 = np_o();
+    hd_zero(npo1 + 4, 32);
+    store8(npo1 + 4, (sel >> 24) & 255);
+    store8(npo1 + 5, (sel >> 16) & 255);
+    store8(npo1 + 6, (sel >> 8) & 255);
+    store8(npo1 + 7, sel & 255);
     np_out_len = 36;
     return NP_REV;
 }
@@ -3112,7 +3143,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     let a1 = dx_w();
     if sel == 0xf8856c0f || sel == 0xf0122b75 {
         // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, amount, limit)
-        dx_ncalls[0] = dx_ncalls[0] + 1;
+        dx_ncalls[0] = wadd(dx_ncalls[0], 1);
         if np_need(n, 4) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || dx_arg_u128(a0, inp, 2) == 0 || dx_arg_u128(a1, inp, 3) == 0 {
             return np_rev_empty();
         }
@@ -3127,7 +3158,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xe7c98f1a || sel == 0x1576fa0e {
         // quoteSwapExactAmountIn / Out(tokenIn, tokenOut, amount)
-        dx_ncalls[1] = dx_ncalls[1] + 1;
+        dx_ncalls[1] = wadd(dx_ncalls[1], 1);
         if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || dx_arg_u128(a0, inp, 2) == 0 {
             return np_rev_empty();
         }
@@ -3135,7 +3166,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x63813125 || sel == 0x922828f1 {
         // place(token, amount, isBid, tick) / placeFlip(..., flipTick)
-        dx_ncalls[2] = dx_ncalls[2] + 1;
+        dx_ncalls[2] = wadd(dx_ncalls[2], 1);
         let fl = sel == 0x922828f1;
         if np_need(n, 4 + fl) == 0 || np_arg_addr_ok(inp, 0) == 0 || dx_arg_u128(a0, inp, 1) == 0 || dx_arg_bool(inp, 2) == 0 {
             return np_rev_empty();
@@ -3165,7 +3196,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x81649d06 {
         // cancel(orderId)
-        dx_ncalls[3] = dx_ncalls[3] + 1;
+        dx_ncalls[3] = wadd(dx_ncalls[3], 1);
         if np_need(n, 1) == 0 || dx_arg_u128(a0, inp, 0) == 0 {
             return np_rev_empty();
         }
@@ -3180,7 +3211,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x08fab167 {
         // withdraw(token, amount)
-        dx_ncalls[4] = dx_ncalls[4] + 1;
+        dx_ncalls[4] = wadd(dx_ncalls[4], 1);
         if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || dx_arg_u128(a0, inp, 1) == 0 {
             return np_rev_empty();
         }
@@ -3192,7 +3223,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x9ccb0744 {
         // createPair(base)
-        dx_ncalls[5] = dx_ncalls[5] + 1;
+        dx_ncalls[5] = wadd(dx_ncalls[5], 1);
         if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
@@ -3287,10 +3318,11 @@ fn dx_view_level(base20: u64, tb: u64, is_bid: u64) -> u64 {
             dx_hp = mark;
         }
     }
-    hd_zero(np_out, 96);
-    hd_put64be(np_out + 24, load64(lv));
-    hd_put64be(np_out + 56, load64(lv + 8));
-    w_to_be(np_out, 64, lv + 32);
+    let npo1 = np_o();
+    hd_zero(npo1, 96);
+    hd_put64be(npo1 + 24, load64(lv));
+    hd_put64be(npo1 + 56, load64(lv + 8));
+    w_to_be(npo1, 64, lv + 32);
     np_out_len = 96;
     return NP_OK;
 }
@@ -3302,11 +3334,12 @@ fn dx_view_book(key32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    hd_zero(np_out, 64);
-    hd_copy(np_out + 12, bk, 20);
-    hd_copy(np_out + 44, bk + 32, 20);
-    dx_word_tick(np_out + 64, load64(bk + 64));
-    dx_word_tick(np_out + 96, load64(bk + 72));
+    let npo1 = np_o();
+    hd_zero(npo1, 64);
+    hd_copy(npo1 + 12, bk, 20);
+    hd_copy(npo1 + 44, bk + 32, 20);
+    dx_word_tick(npo1 + 64, load64(bk + 64));
+    dx_word_tick(npo1 + 96, load64(bk + 72));
     np_out_len = 128;
     return NP_OK;
 }
@@ -3328,7 +3361,7 @@ fn dx_view_order(id: u64) -> u64 {
     if load64(o) >= dx_u {
         return dx_rev(DXE_ORDER_NONE);
     }
-    let p = np_out;
+    let p = np_o();
     hd_zero(p, 352);
     hd_put64be(p + 24, load64(o));
     hd_copy(p + 44, o + 64, 20);
@@ -3399,12 +3432,13 @@ fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
     }
     r = np_auth_as(np_pid, user20, role);
     if r == NP_REV && np_out_len >= 4 {
-        let sel = np_be(np_out, 4);
+        let sel = np_be(np_o(), 4);
         let lookup = 0;
         if gas_tempo >= Fork.T2 {
             lookup = sel == 0x720caa4f || sel == 0xcb9f942f;
         } else if sel == 0x4e487b71 && np_out_len >= 36 {
-            lookup = hd_iszero(np_out + 4, 31) && load8(np_out + 35) == 0x11;
+            let npo1 = np_o();
+            lookup = hd_iszero(npo1 + 4, 31) && load8(npo1 + 35) == 0x11;
         }
         if lookup {
             np_flag = 0;
@@ -3459,7 +3493,7 @@ fn dx_cancel_stale(id: u64) -> u64 {
 }
 
 // uint32 argument into dx_u; 0 when invalid.
-fn dx_arg_u32(inp: u64, i: u64) -> u64 {
+@total fn dx_arg_u32(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
     if gas_tempo < Fork.T11 {
         dx_u = np_be(p + 28, 4);                 // lax: the low 4 bytes
@@ -3501,7 +3535,7 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 1) == 0 || dx_arg_i16(inp, 0) == 0 {
             return np_rev_empty();
         }
-        let tb = dx_u;
+        let tb = dx_u & 0xffff;              // dx_arg_i16: a biased 16-bit tick
         if gas_tempo >= Fork.T2 {
             // tick % 10 != 0 (sign-independent)
             let t = tb;
@@ -3524,7 +3558,7 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 1) == 0 || dx_arg_u32(inp, 0) == 0 {
             return np_rev_empty();
         }
-        let price = dx_u;
+        let price = dx_u & 0xffffffff;       // dx_arg_u32: 4 bytes
         if price < 98000 || price > 102000 {
             // (price as i32 - 100000) as i16
             let tv = (price + 0x100000000 - 100000) & 0xffff;
@@ -3602,10 +3636,11 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             if r3 != NP_OK {
                 return r3;
             }
-            hd_zero(np_out, 64);
+            hd_zero(np_o(), 64);
             if dx_u != 0 {
-                store8(np_out + 31, 1);
-                hd_put64be(np_out + 56, dx_u - 1);
+                let npo1 = np_o();
+                store8(npo1 + 31, 1);
+                hd_put64be(npo1 + 56, dx_u - 1);
             }
             np_out_len = 64;
             return NP_OK;

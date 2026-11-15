@@ -252,6 +252,26 @@ fn sy_init() -> u64 {
     return 0;
 }
 
+// sy_orig, sy_cand, sy_best (sy_init) and sy_save (proto_canon) through a
+// halting getter the checker trusts.
+@trusted("sy_orig, sy_cand, sy_best and sy_save are 0 or KW * 8 + 8-byte mappings from mem_alloc8 (their only assignments); halts on 0 or k past 4") @span(return, KW) fn sy_sp(k: u64) -> u64 {
+    let p = 0;
+    if k == 1 {
+        p = sy_orig;
+    } else if k == 2 {
+        p = sy_cand;
+    } else if k == 3 {
+        p = sy_best;
+    } else if k == 4 {
+        p = sy_save;
+    }
+    if p == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return p;
+}
+
 fn sy_find_free() -> u64 {
     sy_nfree = 0;
     let i = 0;
@@ -340,27 +360,27 @@ fn sy_canon() -> u64 {
         return sy_tree();
     }
     sy_init();
-    proto_pack(sy_orig);
+    proto_pack(sy_sp(1));
     let np = 2;
     if sy_nfree == 3 {
         np = 6;
     }
     let pi = 0;
     while pi < np && pi < 6 fuel 6 {
-        proto_unpack(sy_orig);
+        proto_unpack(sy_sp(1));
         sy_permute(pi);
         sy_tree();
-        proto_pack(sy_cand);
-        if pi == 0 || sy_less(sy_cand, sy_best) == 1 {
+        proto_pack(sy_sp(2));
+        if pi == 0 || sy_less(sy_sp(2), sy_sp(3)) == 1 {
             let i = 0;
             while i < KW fuel 64 {
-                mem_st64(sy_best, KW, i, mem_ld64(sy_cand, KW, i));
+                mem_st64(sy_sp(3), KW, i, mem_ld64(sy_sp(2), KW, i));
                 i = i + 1;
             }
         }
         pi = pi + 1;
     }
-    proto_unpack(sy_best);
+    proto_unpack(sy_sp(3));
     return 0;
 }
 
@@ -371,11 +391,11 @@ fn proto_canon(addr: u64) -> u64 {
     if sy_save == 0 {
         sy_save = mem_alloc8(KW * 8 + 8);
     }
-    proto_pack(sy_save);
+    proto_pack(sy_sp(4));
     proto_unpack(addr);
     sy_canon();
     proto_pack(addr);
-    proto_unpack(sy_save);
+    proto_unpack(sy_sp(4));
     return 0;
 }
 

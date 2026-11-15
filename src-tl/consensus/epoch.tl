@@ -134,8 +134,18 @@ var ep_magic: [u8; 8] = "TLEPOCH";
     return 2;
 }
 
+// The len bytes at off of the m bytes at b, as an address; halts unless
+// they lie inside them.
+@trusted("b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them") @span(b, m, return, len) fn ep_win(b: u64, m: u64, off: u64, len: u64) -> u64 {
+    if off > m || len > m - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return b + off;
+}
+
 // -1 / 0 / 1 as 0 / 1 / 2 for a < b, a == b, a > b over n bytes.
-@total fn ep_cmp(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) fn ep_cmp(a: u64, b: u64, n: u64) -> u64 {
     // past 4096 bytes the loop ran out of fuel (trapped) unless the bytes
     // differ earlier: compare the first 4096 and halt where it trapped
     let i = 0;
@@ -156,14 +166,14 @@ var ep_magic: [u8; 8] = "TLEPOCH";
     return 1;
 }
 
-@total fn ep_eq(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) fn ep_eq(a: u64, b: u64, n: u64) -> u64 {
     if ep_cmp(a, b, n) == 1 {
         return 1;
     }
     return 0;
 }
 
-@total fn ep_cpy(d: u64, s: u64, n: u64) -> u64 {
+@total @span(d, n, s, n) fn ep_cpy(d: u64, s: u64, n: u64) -> u64 {
     if n > 1048576 {
         rt_fatal(70);
         return 0;
@@ -178,8 +188,8 @@ var ep_magic: [u8; 8] = "TLEPOCH";
 
 // A set at cw_pos of buf (UInt n in lo..EP_MAXSET, then n strictly
 // increasing 32-byte keys); n, cw_err on a violation.
-@total @pre(buf < EP_AMAX)
-fn ep_set(buf: u64, lo: u64) -> u64 {
+@total @pre(buf < EP_AMAX) @span(buf, bn)
+fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
     let n = cw_uint(buf, 32);
     if cw_err != 0 || n < lo || n > EP_MAXSET {
         cw_err = 1;
@@ -202,7 +212,7 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
                 cw_err = 1;
                 return 0;
             }
-            if ep_cmp(buf + p - 32, buf + p, 32) != 0 {
+            if ep_cmp(ep_win(buf, bn, p - 32, 32), ep_win(buf, bn, p, 32), 32) != 0 {
                 cw_err = 1;
                 return 0;
             }
@@ -213,7 +223,7 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
 }
 
 // Address of key i of the set encoding at s (count n < 128: one length byte).
-@total fn ep_set_key(s: u64, i: u64) -> u64 {
+@trusted("s is a set encoding (one count byte, then that many 32-byte keys, all mapped) and every caller passes i below its count") @span(return, 32) fn ep_set_key(s: u64, i: u64) -> u64 {
     if s < EP_AMAX && i < 0x100000000 {
         return s + 1 + 32 * i;
     }
@@ -221,8 +231,17 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     return U64_ALL;
 }
 
+// Address of keys k .. k + len / 32 of the set encoding at s.
+@trusted("s is a set encoding (one count byte, then that many 32-byte keys, all mapped) and every caller passes k + len / 32 at most its count") @span(return, len) fn ep_set_kn(s: u64, k: u64, len: u64) -> u64 {
+    if s < EP_AMAX && k < 0x100000000 {
+        return s + 1 + 32 * k;
+    }
+    rt_fatal(70);
+    return U64_ALL;
+}
+
 // Index of the 32-byte key k in the set encoding at s (count n), or U64_ALL.
-@total fn ep_set_find(s: u64, n: u64, k: u64) -> u64 {
+@total @span(k, 32) fn ep_set_find(s: u64, n: u64, k: u64) -> u64 {
     if n > EP_MAXSET {
         rt_fatal(70);
         return U64_ALL;
@@ -237,7 +256,20 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     return U64_ALL;
 }
 
-@total fn ep_outcome(a: u64, n: u64) -> u64 {
+// The 5 bytes at g (m of them mapped): 0, then a big-endian u32, as that
+// u32; U64_ALL when m < 5 or the first byte is not 0.
+@total @span(g, m) fn ep_be5(g: u64, m: u64) -> u64 {
+    if m < 5 {
+        return U64_ALL;
+    }
+    if mem_ld8(g, m, 0) != 0 {
+        return U64_ALL;
+    }
+    return ((mem_ld8(g, m, 1) & 255) << 24) | ((mem_ld8(g, m, 2) & 255) << 16)
+        | ((mem_ld8(g, m, 3) & 255) << 8) | (mem_ld8(g, m, 4) & 255);
+}
+
+@total @span(a, n) fn ep_outcome(a: u64, n: u64) -> u64 {
     if a >= EP_AMAX || n >= EP_AMAX {
         rt_fatal(70);
         return 0;
@@ -266,12 +298,10 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     if p + 5 > n {
         return 0;
     }
-    let g = a + p;
-    if mem_ld8(g, 5, 0) != 0 {
+    let t = ep_be5(a + p, n - p);
+    if t == U64_ALL {
         return 0;
     }
-    let t = ((mem_ld8(g, 5, 1) & 255) << 24) | ((mem_ld8(g, 5, 2) & 255) << 16)
-        | ((mem_ld8(g, 5, 3) & 255) << 8) | (mem_ld8(g, 5, 4) & 255);
     cw_pos = p + 5;
     if t == 0 || t > EP_MAXSET {
         return 0;
@@ -297,7 +327,7 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
         return 0;
     }
     ep_o_dealers = a + q;
-    ep_o_ndealers = ep_set(a, 1);
+    ep_o_ndealers = ep_set(a, n, 1);
     let r = cw_pos;
     if r < q || r > n {
         rt_fatal(70);
@@ -306,14 +336,14 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     ep_o_dealersn = r - q;
     q = r;
     ep_o_players = a + q;
-    ep_o_nplayers = ep_set(a, 1);
+    ep_o_nplayers = ep_set(a, n, 1);
     r = cw_pos;
     if r < q || r > n {
         rt_fatal(70);
         return 0;
     }
     ep_o_playersn = r - q;
-    ep_o_nrev = ep_set(a, 0);
+    ep_o_nrev = ep_set(a, n, 0);
     r = cw_pos;
     if r < p0 || r > n {
         rt_fatal(70);
@@ -322,7 +352,7 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     ep_o_outn = r - p0;
     q = r;
     ep_o_next = a + q;
-    ep_o_nnext = ep_set(a, 1);
+    ep_o_nnext = ep_set(a, n, 1);
     r = cw_pos;
     if r < q || r > n {
         rt_fatal(70);
@@ -404,10 +434,34 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return 1;
 }
 
+// Byte i of the 0-terminated string at s.
+@trusted("s is a 0-terminated string and every caller reads i at most its first 0's index (ep_strlen stops there; copies stop below ep_strlen), so the byte is mapped") fn ep_sbyte(s: u64, i: u64) -> u64 {
+    return load8(s + i);
+}
+
+// Byte i of the dn bytes at d; halts when i is out of range.
+@total @span(d, dn) fn ep_get8(d: u64, dn: u64, i: u64) -> u64 {
+    if i >= dn {
+        rt_fatal(70);
+        return 0;
+    }
+    return mem_ld8(d, dn, i);
+}
+
+// Byte i of the dn bytes at d set to v; halts when i or v is out of range.
+@total @span(d, dn) fn ep_put8(d: u64, dn: u64, i: u64, v: u64) -> u64 {
+    if i >= dn || v > 255 {
+        rt_fatal(70);
+        return 0;
+    }
+    mem_st8(d, dn, i, v);
+    return 0;
+}
+
 @total fn ep_strlen(s: u64) -> u64 {
     let n = 0;
     while n < 4096 fuel 4096 {
-        if mem_ld8(s, 4096, n) == 0 {
+        if ep_sbyte(s, n) == 0 {
             return n;
         }
         n = n + 1;
@@ -424,14 +478,23 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     if bn > 4096 || tn > 4096 {
         return 0;
     }
-    let p = mem_alloc8(bn + tn + 32);
+    let pn = bn + tn + 32;
+    let p = mem_alloc8(pn);
     if p >= EP_AMAX {
         rt_fatal(70);
         return 0;
     }
-    ep_cpy(p, base, bn);
-    mem_st8(p + bn, 1, 0, 46);
-    ep_cpy(p + bn + 1, tag, tn);
+    let i = 0;
+    while i < bn fuel 4096 {
+        ep_put8(p, pn, i, ep_sbyte(base, i));
+        i = i + 1;
+    }
+    ep_put8(p, pn, bn, 46);
+    i = 0;
+    while i < tn fuel 4096 {
+        ep_put8(p, pn, bn + 1 + i, ep_sbyte(tag, i));
+        i = i + 1;
+    }
     let k = bn + 1 + tn;
     let m = 0;
     let v = e;
@@ -447,15 +510,15 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
         let mm = m - 1;
         let j = 0;
         while j <= mm fuel 24 {
-            mem_st8(p + k + j, 1, 0, 48 + ep_dig[mm - j]);
+            ep_put8(p, pn, k + j, 48 + ep_dig[mm - j]);
             j = j + 1;
         }
     }
-    mem_st8(p + k + m, 1, 0, 0);
+    ep_put8(p, pn, k + m, 0);
     return p;
 }
 
-@total fn ep_put64(a: u64, v: u64) -> u64 {
+@total @span(a, 8) fn ep_put64(a: u64, v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         mem_st8(a, 8, i, (v >> (8 * i)) & 255);
@@ -464,7 +527,7 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return 0;
 }
 
-@total fn ep_get64(a: u64) -> u64 {
+@total @span(a, 8) fn ep_get64(a: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 8 fuel 8 {
@@ -498,27 +561,39 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return n;
 }
 
+const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
+
+fn ep_sinit() -> u64 {
+    if ep_sbuf == 0 {
+        ep_sbuf = mem_alloc8(EP_SBUF);
+    }
+    return 0;
+}
+
+@trusted("ep_sbuf is 0 or the EP_SBUF-byte mapping ep_sinit made (its only assignment); halts on 0") @span(return, EP_SBUF) fn ep_sb() -> u64 {
+    if ep_sbuf == 0 { rt_fatal(70); return 0; }
+    return ep_sbuf;
+}
+
 // State file: "TLEPOCH" 0, epoch, boundary 32, has share, share 32,
 // outcome length, outcome, sha256 of everything before it (32).
-fn ep_save(path: u64, epoch: u64, bound: u64, share: u64, out: u64, n: u64) -> u64 {
-    if ep_sbuf == 0 {
-        ep_sbuf = mem_alloc8(EP_SCAP + 256);
-    }
+@span(bound, 32, out, n) fn ep_save(path: u64, epoch: u64, bound: u64, share: u64, out: u64, n: u64) -> u64 {
+    ep_sinit();
     if n > EP_SCAP {
         return 0;
     }
-    let s = ep_sbuf;
+    let s = ep_sb();
     if s >= EP_AMAX {
         rt_fatal(70);
         return 0;
     }
-    ep_cpy(s, bufaddr(ep_magic), 8);
+    ep_cpy(s, ep_magic, 8);
     ep_put64(s + 8, epoch);
     ep_cpy(s + 16, bound, 32);
     let k = 48;
     let i = 0;
     while i < 40 fuel 40 {
-        mem_st8(s, EP_SCAP + 256, k + i, 0);
+        mem_st8(s, EP_SBUF, k + i, 0);
         i = i + 1;
     }
     if share != 0 {
@@ -535,18 +610,22 @@ fn ep_save(path: u64, epoch: u64, bound: u64, share: u64, out: u64, n: u64) -> u
     if tl > 4096 {
         return 0;
     }
-    let tmp = mem_alloc8(tl + 8);
+    let tn = tl + 8;
+    let tmp = mem_alloc8(tn);
     if tmp >= EP_AMAX {
         rt_fatal(70);
         return 0;
     }
-    ep_cpy(tmp, path, tl);
-    let x = tmp + tl;
-    mem_st8(x, 5, 0, 46);
-    mem_st8(x, 5, 1, 116);
-    mem_st8(x, 5, 2, 109);
-    mem_st8(x, 5, 3, 112);
-    mem_st8(x, 5, 4, 0);
+    let j = 0;
+    while j < tl fuel 4096 {
+        ep_put8(tmp, tn, j, ep_sbyte(path, j));
+        j = j + 1;
+    }
+    ep_put8(tmp, tn, tl, 46);
+    ep_put8(tmp, tn, tl + 1, 116);
+    ep_put8(tmp, tn, tl + 2, 109);
+    ep_put8(tmp, tn, tl + 3, 112);
+    ep_put8(tmp, tn, tl + 4, 0);
     if sys_write_file(tmp, s, k) != 0 {
         return 0;
     }
@@ -557,10 +636,8 @@ fn ep_save(path: u64, epoch: u64, bound: u64, share: u64, out: u64, n: u64) -> u
 }
 
 fn ep_load(path: u64) -> u64 {
-    if ep_sbuf == 0 {
-        ep_sbuf = mem_alloc8(EP_SCAP + 256);
-    }
-    let s = ep_sbuf;
+    ep_sinit();
+    let s = ep_sb();
     if s >= EP_AMAX {
         rt_fatal(70);
         return 0;
@@ -569,7 +646,7 @@ fn ep_load(path: u64) -> u64 {
     if n == U64_ALL {
         return 0;
     }
-    if n < 96 + 32 || ep_eq(s, bufaddr(ep_magic), 8) == 0 {
+    if n < 96 + 32 || ep_eq(s, ep_magic, 8) == 0 {
         return 0;
     }
     let on = ep_get64(s + 88);

@@ -14,7 +14,7 @@
 // nonces at the RX_* offsets, the handshake packets, then the session: two
 // AES-256-CTR streams under aes-secret (egress, ingress, IV zero), AES-256
 // under mac-secret for the MAC updates and the two running keccak MACs.
-//   rx_new(priv32, remote_pub64) / rx_new0(priv32) -> c
+//   rx_new(priv32, remote_pub64 or 0) -> c
 //   rx_set_eph(c, eph32, nonce32)      the ephemeral key and nonce (random
 //                                      in a client, fixed in tests)
 //   rx_auth(c, rnd, pad) -> length     initiator: the auth packet at
@@ -23,12 +23,12 @@
 //   rx_read_auth(c, pkt, n) -> 0 | RX_E_*  recipient: takes auth
 //   rx_ack(c, rnd, pad) -> length      recipient: the ack packet at
 //       c + RX_ACK, and derives
-//   rx_seal_s(c, data, n, out, on) -> length  one frame of frame-data
+//   rx_seal(c, data, n, out) -> length  one frame of frame-data
 //       (msg-id || msg-data): header, header-mac, body, frame-mac
 //   rx_open_hdr(c, in32) -> frame-size | U64_ALL (bad MAC or header)
 //   rx_body_len(size) -> bytes that follow the 32-byte header (padded
 //       size + 16)
-//   rx_open_body(c, in, m, size) -> 0 | U64_ALL   checks the frame MAC and
+//   rx_open_body(c, in, size) -> 0 | U64_ALL   checks the frame MAC and
 //       decrypts in place (frame-data at in[0..size])
 
 const RX_E_ECIES = 1;
@@ -70,8 +70,6 @@ const RX_WORDS = 321;
 const RX_SZMAX = 18446744073709551584;
 
 var rx_pb: [u8; 1024];
-// rx_new0's remote key: none yet (64 zero bytes)
-var rx_zpub: [u8; 64];
 var rx_h: [u8; 128];
 var rx_sd: [u8; 32];
 var rx_sig: [u8; 65];
@@ -117,6 +115,11 @@ var rx_sig: [u8; 65];
 
 @trusted("arena allocation of n bytes (a connection, devp2p's frame buffers)") @span(return, n) fn rx_alloc(n: u64) -> u64 {
     return arena_alloc(n);
+}
+
+// A fresh connection block (zeroed by rx_keys).
+@span(return, RX_SIZE) fn rx_blk() -> u64 {
+    return rx_alloc(RX_SIZE);
 }
 
 // --- the connection's fields and bytes ---------------------------------------
@@ -189,17 +192,12 @@ var rx_sig: [u8; 65];
     return 0;
 }
 
-// A connection block for the 32-byte key priv and the remote's 64-byte
-// public key rpub (rx_new0: none yet, the RX_RPUB bytes stay 0).
-@span(priv, 32, rpub, 64, return, RX_SIZE) fn rx_new(priv: u64, rpub: u64) -> u64 {
-    let c = rx_alloc(RX_SIZE);
+// A connection with static key priv (32 bytes) and remote key rpub (64
+// bytes, or 0). Checked callers that need the block's span take rx_blk()
+// and call rx_keys themselves.
+@span(priv, 32, rpub, 64) fn rx_new(priv: u64, rpub: u64) -> u64 {
+    let c = rx_blk();
     rx_keys(c, priv, rpub);
-    return c;
-}
-
-@span(priv, 32, return, RX_SIZE) fn rx_new0(priv: u64) -> u64 {
-    let c = rx_alloc(RX_SIZE);
-    rx_keys(c, priv, rx_zpub);
     return c;
 }
 
@@ -246,7 +244,7 @@ var rx_sig: [u8; 65];
     let pn = sz + 2;
     mem_st8(pkt, RX_PKT, 0, (sz >> 8) & 255);
     mem_st8(pkt, RX_PKT, 1, sz & 255);
-    if ei_encrypt_s(rx_at(c, RX_RPUB), plain, n, pkt, 2, rnd, pkt + 2, RX_PKT - 2) == 0 {
+    if ei_encrypt(rx_at(c, RX_RPUB), plain, n, pkt, 2, rnd, pkt + 2, RX_PKT - 2) == 0 {
         return 0;
     }
     return pn;
@@ -390,12 +388,7 @@ var rx_sig: [u8; 65];
         return U64_ALL;
     }
     // sz == n - 2
-    let m = n - 2 - EI_OVER;
-    if m > 1024 {
-        rt_fatal(70);
-        return 0;
-    }
-    return ei_decrypt_s(rx_at(c, RX_PRIV), pkt + 2, n - 2, pkt, 2, rx_pb, m);
+    return ei_decrypt(rx_at(c, RX_PRIV), pkt + 2, n - 2, pkt, 2, rx_pb, RX_PKT);
 }
 
 // rlp_list over the m plaintext bytes in rx_pb (m from rx_unwrap: at most
@@ -602,6 +595,23 @@ fn rx_body_len(size: u64) -> u64 {
     return ((size + 15) / 16) * 16 + 16;
 }
 
+// out maps on >= 32 + rx_body_len(n) bytes: header, header-mac, padded
+// body, frame-mac; halts if it is shorter.
+@span(c, RX_SIZE, data, n, out, on) fn rx_seal(c: u64, data: u64, n: u64, out: u64, on: u64) -> u64 {
+    if n > EI_MAX {
+        // the old body copy ran out of fuel (trapped)
+        rt_fatal(70);
+        return 0;
+    }
+    let pn = ((n + 15) / 16) * 16;
+    let need = 32 + pn + 16;
+    if need > on {
+        rt_fatal(70);
+        return 0;
+    }
+    return rx_seal_s(c, data, n, out, need);
+}
+
 // The zero padding body[n..pn], body mapping bn bytes (pn <= bn).
 @span(body, bn) fn rx_pad(body: u64, bn: u64, n: u64, pn: u64) -> u64 {
     let i = 0;
@@ -622,7 +632,7 @@ fn rx_body_len(size: u64) -> u64 {
     }
     let pn = ((n + 15) / 16) * 16;
     if on < 48 || pn > on - 48 {
-        // out is shorter than the frame
+        // rx_seal passes 32 + pn + 16
         rt_fatal(70);
         return 0;
     }
@@ -654,7 +664,7 @@ fn rx_body_len(size: u64) -> u64 {
         return 0;
     }
     rx_cpd(out, on, tp, rx_dg, 16);
-    return tp + 16;
+    return on;
 }
 
 @span(c, RX_SIZE, in, 32) fn rx_open_hdr(c: u64, in: u64) -> u64 {
@@ -673,21 +683,21 @@ fn rx_body_len(size: u64) -> u64 {
     return ((mem_ld8(in, 32, 0) & 255) << 16) | ((mem_ld8(in, 32, 1) & 255) << 8) | mem_ld8(in, 32, 2);
 }
 
-// in maps m bytes, at least rx_body_len(size) (halts otherwise): the padded
-// body and the frame-mac.
-@span(c, RX_SIZE, in, m) fn rx_open_body(c: u64, in: u64, m: u64, size: u64) -> u64 {
+// in maps inl >= rx_body_len(size) bytes: the padded body and the
+// frame-mac; halts if it is shorter.
+@span(c, RX_SIZE, in, inl) fn rx_open_body(c: u64, in: u64, size: u64, inl: u64) -> u64 {
     if size > RX_SZMAX {
         // the old arithmetic overflowed (trapped)
         rt_fatal(70);
         return 0;
     }
     let pn = ((size + 15) / 16) * 16;
-    let e = pn + 16;
-    if e > m {
+    let need = pn + 16;
+    if need > inl {
         rt_fatal(70);
         return 0;
     }
-    return rx_open_body_s(c, in, e, pn);
+    return rx_open_body_s(c, in, need, pn);
 }
 
 // 0 when the 16 bytes at t equal rx_dg[0..16].

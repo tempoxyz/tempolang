@@ -36,7 +36,7 @@
 //   acct_find(addr_w) -> i + 1, or 0 when absent (or deleted)
 //   acct_get(addr_w) -> i       find or create (empty: nonce 0, balance 0, no code)
 //   acct_addr(i) -> w  acct_balance(i) -> w (mutable)  acct_nonce(i)
-//   acct_set_nonce(i, n)  acct_set_code(i, buf, off, n)
+//   acct_set_nonce(i, n)  acct_set_code(i, buf, n)
 //   acct_code(i) -> buf  acct_code_len(i)
 //   acct_count() -> n     accounts 0..n-1 ever created (check acct_live)
 //   acct_live(i)          1 unless deleted (selfdestruct, EIP-161 touch-delete)
@@ -81,6 +81,7 @@ const ENV_DIFFICULTY = 6;
 const ENV_EXCESS_BLOB_GAS = 7;
 const ENV_CHAINID = 8;
 const ENV_N = 9;
+const EV_ENV_BYTES = 288;   // 32 * ENV_N
 
 const TX_SENDER = 0;
 const TX_TO = 1;            // the call target; ignored when TX_IS_CREATE is 1

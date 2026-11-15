@@ -27,7 +27,7 @@ fn sm_case(name: u64, n: u64, key: u64, want: u64, want_gas: u64) -> u64 {
     let a = w_new();
     sm_addr(a, 0xcc);
     let c = acct_get(a);
-    acct_set_code(c, sm_code, 0, n);
+    acct_set_code(c, sm_code, n);
     sm_addr(a, 0xaa);
     let s = acct_get(a);
     w_set64(w, 1000000000000);

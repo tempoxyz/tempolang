@@ -3190,7 +3190,6 @@ var k6j_vzinv1: u64;
 @slots(k6v, d, a, b)
 // ct-public: d a b
 @pre(d < K6_NSLOT && a < K6_NSLOT && b < K6_NSLOT)
-@trusted("the top word s4 + h3 + carry stays below 2^34 (h3 = mulhi(r7, K6_C) < 2^33), but the prover has no interval for mulhi")
 fn ct_k6_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
     let a1 = k6v[a * 4 + 1];
@@ -3355,7 +3354,6 @@ fn ct_k6_mul(d: u64, a: u64, b: u64) -> u64 {
 @slots(k6v, d, a)
 // ct-public: d a
 @pre(d < K6_NSLOT && a < K6_NSLOT)
-@trusted("the top word s4 + h3 + carry stays below 2^34 (h3 = mulhi(r7, K6_C) < 2^33), but the prover has no interval for mulhi")
 fn ct_k6_sqr(d: u64, a: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
     let a1 = k6v[a * 4 + 1];
@@ -3710,7 +3708,6 @@ fn k6_init() -> u64 {
 // locals; q may be p. Infinity (Z = 0) stays infinity, and secp256k1 has no
 // point with Y = 0.
 @pre(q < 5246 && p < 5246)
-@trusted("straight-line doubling with inlined k6 reductions: each top word s4 + h3 + carry stays below 2^34, but the prover has no interval for mulhi")
 @slots(k6v, q, p) fn k6_dbl(q: u64, p: u64) -> u64 {
     let c0 = 0;
     let c1 = 0;

@@ -24,6 +24,9 @@ const AL_AHT = 32768;
 const AL_KMAX = 65536;
 const AL_KHT = 131072;
 const AL_XMAX = 128;
+const AL_XBYTES = 2560;   // 20 * AL_XMAX
+const AL_KBYTES = 2097152;   // 32 * AL_KMAX
+const AL_ABYTES = 327680;   // 20 * AL_AMAX
 
 var al_ready: u64;
 @range(140737488355328) var al_a: u64;          // AL_AMAX x 20
@@ -54,16 +57,77 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     return 0;
 }
 
+@trusted("al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0") @span(return, AL_ABYTES) fn al_ap() -> u64 {
+    if al_a == 0 { rt_fatal(99); return 0; }
+    return al_a;
+}
+
+@trusted("al_aht is 0 or the 8 * AL_AHT-byte block al_init made (its only assignment); halts on 0") @span(return, AL_AHT) fn al_ahtp() -> u64 {
+    if al_aht == 0 { rt_fatal(99); return 0; }
+    return al_aht;
+}
+
+@trusted("al_k is 0 or the 32 * AL_KMAX-byte block al_init made (its only assignment); halts on 0") @span(return, AL_KBYTES) fn al_kp() -> u64 {
+    if al_k == 0 { rt_fatal(99); return 0; }
+    return al_k;
+}
+
+@trusted("al_ka is 0 or the 8 * AL_KMAX-byte block al_init made (its only assignment); halts on 0") @span(return, AL_KMAX) fn al_kap() -> u64 {
+    if al_ka == 0 { rt_fatal(99); return 0; }
+    return al_ka;
+}
+
+@trusted("al_kht is 0 or the 8 * AL_KHT-byte block al_init made (its only assignment); halts on 0") @span(return, AL_KHT) fn al_khtp() -> u64 {
+    if al_kht == 0 { rt_fatal(99); return 0; }
+    return al_kht;
+}
+
+@trusted("al_x is 0 or the 20 * AL_XMAX-byte block al_init made (its only assignment); halts on 0") @span(return, AL_XBYTES) fn al_xp() -> u64 {
+    if al_x == 0 { rt_fatal(99); return 0; }
+    return al_x;
+}
+
+@trusted("al_t is 0 or the 64-byte block al_init made (its only assignment); halts on 0") @span(return, 64) fn al_tp() -> u64 {
+    if al_t == 0 { rt_fatal(99); return 0; }
+    return al_t;
+}
+
+// Entry windows for al_eq and the access-list key/address scratch.
+@trusted("al_a is 0 or the 20 * AL_AMAX-byte block al_init made; i < AL_AMAX so the 20 bytes at 20 * i lie inside; halts on 0") @pre(i < AL_AMAX) @span(return, 20) fn al_aat(i: u64) -> u64 {
+    if al_a == 0 || i >= AL_AMAX { rt_fatal(99); return 0; }
+    return al_a + 20 * i;
+}
+
+@trusted("al_k is 0 or the 32 * AL_KMAX-byte block al_init made; j < AL_KMAX so the 32 bytes at 32 * j lie inside; halts on 0") @pre(j < AL_KMAX) @span(return, 32) fn al_kat(j: u64) -> u64 {
+    if al_k == 0 || j >= AL_KMAX { rt_fatal(99); return 0; }
+    return al_k + 32 * j;
+}
+
+@trusted("al_x is 0 or the 20 * AL_XMAX-byte block al_init made; i < AL_XMAX so the 20 bytes at 20 * i lie inside; halts on 0") @pre(i < AL_XMAX) @span(return, 20) fn al_xat(i: u64) -> u64 {
+    if al_x == 0 || i >= AL_XMAX { rt_fatal(99); return 0; }
+    return al_x + 20 * i;
+}
+
+@trusted("al_t is 0 or the 64-byte block al_init made; bytes 32..52 lie inside; halts on 0") @span(return, 20) fn al_tw() -> u64 {
+    if al_t == 0 { rt_fatal(99); return 0; }
+    return al_t + 32;
+}
+
+@trusted("al_t is 0 or the 64-byte block al_init made; bytes 44..64 lie inside; halts on 0") @span(return, 20) fn al_tk() -> u64 {
+    if al_t == 0 { rt_fatal(99); return 0; }
+    return al_t + 44;
+}
+
 @total fn al_reset() -> u64 {
     al_init();
     let i = 0;
     while i < AL_AHT fuel AL_AHT {
-        span_st64(al_aht, AL_AHT, i, 0);
+        span_st64(al_ahtp(), AL_AHT, i, 0);
         i = i + 1;
     }
     i = 0;
     while i < AL_KHT fuel AL_KHT {
-        span_st64(al_kht, AL_KHT, i, 0);
+        span_st64(al_khtp(), AL_KHT, i, 0);
         i = i + 1;
     }
     al_an = 0;
@@ -83,11 +147,11 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 }
 
 @total @pre(j < AL_KMAX) fn al_key_acct(j: u64) -> u64 {
-    return span_ld64(al_ka, AL_KMAX, j);
+    return span_ld64(al_kap(), AL_KMAX, j);
 }
 
 // Whether the n bytes at a and at b are equal (n <= 32).
-@total @pre(n <= 32) fn al_eq(a: u64, b: u64, n: u64) -> u64 {
+@total @pre(n <= 32) @span(a, n, b, n) fn al_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
         if span_ld8(a, n, i) != span_ld8(b, n, i) {
@@ -98,7 +162,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     return 1;
 }
 
-@total @pre(n <= 32) fn al_mix(p: u64, n: u64, seed: u64) -> u64 {
+@total @pre(n <= 32) @span(p, n) fn al_mix(p: u64, n: u64, seed: u64) -> u64 {
     let h = wmul(seed ^ 0x6a09e667f3bcc908, 0x9e3779b97f4a7c15);
     let i = 0;
     while i < n fuel 32 {
@@ -111,13 +175,13 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 // Index of address a20, added when absent (add 1); AL_AMAX when absent and
 // not added or full. The table (AL_AHT slots, at most AL_AMAX used) always
 // has an empty slot, so the probe ends within AL_AHT steps.
-@total fn al_find(a20: u64, add: u64) -> u64 {
+@total @span(a20, 20) fn al_find(a20: u64, add: u64) -> u64 {
     al_init();
     let h = al_mix(a20, 20, 0) % AL_AHT;
     let c = 0;
     while c < AL_AHT fuel AL_AHT {
         if h >= AL_AHT { rt_fatal(99); return AL_AMAX; }
-        let e = span_ld64(al_aht, AL_AHT, h);
+        let e = span_ld64(al_ahtp(), AL_AHT, h);
         if e == 0 {
             if add == 0 {
                 return AL_AMAX;
@@ -129,15 +193,15 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
             }
             let k = 0;
             while k < 20 fuel 20 {
-                span_st8(al_a, 20 * AL_AMAX, 20 * i + k, span_ld8(a20, 20, k) & 255);
+                span_st8(al_ap(), 20 * AL_AMAX, 20 * i + k, span_ld8(a20, 20, k) & 255);
                 k = k + 1;
             }
             al_an = i + 1;
-            span_st64(al_aht, AL_AHT, h, i + 1);
+            span_st64(al_ahtp(), AL_AHT, h, i + 1);
             return i;
         }
         if e > AL_AMAX { rt_fatal(99); return AL_AMAX; }
-        if al_eq(al_a + 20 * (e - 1), a20, 20) == 1 {
+        if al_eq(al_aat(e - 1), a20, 20) == 1 {
             return e - 1;
         }
         h = (h + 1) % AL_AHT;
@@ -147,12 +211,12 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     return AL_AMAX;
 }
 
-@total fn al_add_addr(a20: u64) -> u64 {
+@total @span(a20, 20) fn al_add_addr(a20: u64) -> u64 {
     al_find(a20, 1);
     return 0;
 }
 
-@total fn al_add_key(a20: u64, k32: u64) -> u64 {
+@total @span(a20, 20, k32, 32) fn al_add_key(a20: u64, k32: u64) -> u64 {
     let a = al_find(a20, 1);
     if a >= AL_AMAX {
         return 0;
@@ -161,7 +225,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     let c = 0;
     while c < AL_KHT fuel AL_KHT {
         if h >= AL_KHT { rt_fatal(99); return 0; }
-        let e = span_ld64(al_kht, AL_KHT, h);
+        let e = span_ld64(al_khtp(), AL_KHT, h);
         if e == 0 {
             let j = al_kn;
             if j >= AL_KMAX {
@@ -170,16 +234,16 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
             }
             let k = 0;
             while k < 32 fuel 32 {
-                span_st8(al_k, 32 * AL_KMAX, 32 * j + k, span_ld8(k32, 32, k) & 255);
+                span_st8(al_kp(), 32 * AL_KMAX, 32 * j + k, span_ld8(k32, 32, k) & 255);
                 k = k + 1;
             }
-            span_st64(al_ka, AL_KMAX, j, a);
+            span_st64(al_kap(), AL_KMAX, j, a);
             al_kn = j + 1;
-            span_st64(al_kht, AL_KHT, h, j + 1);
+            span_st64(al_khtp(), AL_KHT, h, j + 1);
             return 0;
         }
         if e > AL_KMAX { rt_fatal(99); return 0; }
-        if span_ld64(al_ka, AL_KMAX, e - 1) == a && al_eq(al_k + 32 * (e - 1), k32, 32) == 1 {
+        if span_ld64(al_kap(), AL_KMAX, e - 1) == a && al_eq(al_kat(e - 1), k32, 32) == 1 {
             return 0;
         }
         h = (h + 1) % AL_KHT;
@@ -189,13 +253,13 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     return 0;
 }
 
-@total fn al_exclude(a20: u64) -> u64 {
+@total @span(a20, 20) fn al_exclude(a20: u64) -> u64 {
     al_init();
     let xn = al_xn;
     if xn < AL_XMAX {
         let k = 0;
         while k < 20 fuel 20 {
-            span_st8(al_x, 20 * AL_XMAX, 20 * xn + k, span_ld8(a20, 20, k) & 255);
+            span_st8(al_xp(), 20 * AL_XMAX, 20 * xn + k, span_ld8(a20, 20, k) & 255);
             k = k + 1;
         }
         al_xn = xn + 1;
@@ -205,12 +269,12 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 
 // Whether a20 is excluded: listed, or (al_pre) a built-in precompile of
 // the fork.
-@total fn al_excluded(a20: u64) -> u64 {
+@total @span(a20, 20) fn al_excluded(a20: u64) -> u64 {
     let xn = al_xn;
     if xn > AL_XMAX { rt_fatal(99); return 0; }
     let i = 0;
     while i < xn fuel AL_XMAX {
-        if al_eq(al_x + 20 * i, a20, 20) == 1 {
+        if al_eq(al_xat(i), a20, 20) == 1 {
             return 1;
         }
         i = i + 1;
@@ -235,14 +299,14 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 }
 
 // The address (low 160 bits) of word w as 20 big-endian bytes at al_t + 32.
-@total fn al_waddr(w: u64) -> u64 {
+@total @span(return, 20) fn al_waddr(w: u64) -> u64 {
     w_to_be(al_t, 0, w);
     let k = 0;
     while k < 20 fuel 20 {
-        span_st8(al_t, 64, 32 + k, span_ld8(al_t, 64, 12 + k) & 255);
+        span_st8(al_tp(), 64, 32 + k, span_ld8(al_tp(), 64, 12 + k) & 255);
         k = k + 1;
     }
-    return al_t + 32;
+    return al_tw();
 }
 
 fn ev_al_step(op: u64) -> u64 {
@@ -254,24 +318,24 @@ fn ev_al_step(op: u64) -> u64 {
             if self_i < SX_MAXA {
                 w_to_be(al_t + 32, 0, acct_addr(self_i));
             }
-            al_add_key(al_t + 44, al_t);
+            al_add_key(al_tk(), al_tp());
         }
         return 0;
     }
     if op == 0x3c || op == 0x3f || op == 0x3b || op == 0x31 || op == 0xff {
         if cf_sp >= 1 {
-            let a = al_waddr(ev_a(0));
-            if al_excluded(a) == 0 {
-                al_add_addr(a);
+            al_waddr(ev_a(0));
+            if al_excluded(al_tw()) == 0 {
+                al_add_addr(al_tw());
             }
         }
         return 0;
     }
     if op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xfa {
         if cf_sp >= 5 {
-            let a = al_waddr(ev_a(1));
-            if al_excluded(a) == 0 {
-                al_add_addr(a);
+            al_waddr(ev_a(1));
+            if al_excluded(al_tw()) == 0 {
+                al_add_addr(al_tw());
             }
         }
     }

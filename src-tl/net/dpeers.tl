@@ -103,11 +103,7 @@ var dw_head: [u8; 32];
 var dw_headn: u64;
 var dw_fd: [u64; DW_MAX];
 var dw_st: [u64; DW_MAX];
-// The slots' RLPx connections: slot i's is the RX_SIZE bytes at
-// dw_cpool + RX_SIZE * i (dw_conn), allocated once with the first slot.
-// DW_MAX * RX_SIZE (16 connections of 2568 bytes)
-const DW_CPOOL = 41088;
-var dw_cpool: u64;
+var dw_c: [u64; DW_MAX];
 var dw_ib: [u64; DW_MAX];
 var dw_in: [u64; DW_MAX];
 var dw_fsz: [u64; DW_MAX];
@@ -801,27 +797,6 @@ fn dw_listen(port: u64) -> u64 {
 
 // --- slots ------------------------------------------------------------------
 
-@trusted("dw_cpool is 0 or the DW_CPOOL-byte block dw_slot allocates (its only assignment, once); halts on 0") @span(return, DW_CPOOL) fn dw_cpoolg() -> u64 {
-    if dw_cpool == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return dw_cpool;
-}
-
-// Slot i's connection (halts unless the slot has its buffers).
-@span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
-    if i >= DW_MAX {
-        rt_fatal(70);
-        return dw_cpoolg();
-    }
-    if dw_ib[i] == 0 {
-        rt_fatal(70);
-        return dw_cpoolg();
-    }
-    return dw_cpoolg() + RX_SIZE * i;
-}
-
 // A free slot with its buffers (allocated once) and a fresh RLPx state
 // (keeping its cipher and MAC contexts), or U64_ALL.
 fn dw_slot(now: u64) -> u64 {
@@ -831,10 +806,8 @@ fn dw_slot(now: u64) -> u64 {
             if dw_ib[i] == 0 {
                 dw_ib[i] = rx_alloc(DW_IN);
                 dw_ob[i] = rx_alloc(DW_OUT);
-                if dw_cpool == 0 {
-                    dw_cpool = rx_alloc(DW_CPOOL);
-                }
-                let nc = dw_conn(i);
+                let nc = rx_alloc(RX_SIZE);
+                dw_c[i] = nc;
                 let k = 0;
                 while k < RX_SIZE fuel RX_SIZE {
                     mem_st8(nc, RX_SIZE, k, 0);
@@ -879,6 +852,21 @@ fn dw_slot(now: u64) -> u64 {
         i = i + 1;
     }
     return U64_ALL;
+}
+
+// Slot i's connection: dw_c[i] is 0 or the RX_SIZE-byte block dw_slot
+// made (its only assignment).
+@trusted("dw_c[i] is 0 or the RX_SIZE-byte rx_alloc block dw_slot made (its only assignment); halts on 0 or i >= DW_MAX") @span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
+    if i >= DW_MAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let c = dw_c[i];
+    if c == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return c;
 }
 
 // n bytes at byte off of slot i's input and output buffers (dw_slot made
@@ -1025,13 +1013,9 @@ fn dw_ecies_rnd() -> u64 {
     let c = dw_conn(i);
     let t = dp_tmpb();
     let k = rlp_put_u64_s(dp_ib, 16, 0, id);
-    if k > DP_TMP {
-        rt_fatal(70);
-        return 0;
-    }
     rx_cps(t, DP_TMP, dp_ib, 16, k);
     if rx_ld(c, RX_SNAPPY) == 1 {
-        k = dw_add(k, sn_encode_s(data, n, t + k, DP_TMP - k));
+        k = dw_add(k, sn_encode_at(data, n, t, DP_TMP, k));
     } else {
         rx_cpd(t, DP_TMP, k, data, n);
         k = dw_add(k, n);
@@ -1046,7 +1030,7 @@ fn dw_ecies_rnd() -> u64 {
         return 0;
     }
     let ot = dw_tail(i);
-    let f = rx_seal_s(c, t, k, dw_out_at(i, ot, need), need);
+    let f = rx_seal(c, t, k, dw_out_at(i, ot, need), need);
     dw_ot[i] = dw_add(ot, f);
     return 1;
 }
@@ -1946,12 +1930,13 @@ fn dw_read_status() -> u64 {
                 rt_fatal(70);
                 return 1;
             }
-            let need = dw_add(32, rx_body_len(fs));
+            let bl = rx_body_len(fs);
+            let need = dw_add(32, bl);
             if have < need {
                 break;
             }
-            let bl = rx_body_len(fs);
-            if rx_open_body(c, dw_in_at(i, dw_add(pos, 32), bl), bl, fs) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
+            let bp = dw_in_at(i, dw_add(pos, 32), bl);
+            if rx_open_body(c, bp, fs, bl) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
                 dw_n_bad = dw_inc(dw_n_bad);
                 dw_close(i);
                 return 1;

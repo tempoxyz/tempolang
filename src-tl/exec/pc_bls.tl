@@ -60,8 +60,8 @@ var pcb_d2: [u8; 512] = "1000100009230884085508320812079607820770075907490740073
 }
 
 // bls2537_init runs in exec_init (init.tl).
-fn pc_bls(n: u64, buf: u64, off: u64, len: u64) -> u64 {
-    let k = pc_bls_call(n, pc_inp(buf, off), len);
+@span(buf, len) fn pc_bls(n: u64, buf: u64, off: u64, len: u64) -> u64 {
+    let k = pc_bls_call(n, pc_inp(buf, off, len), len);
     if k == 0 {
         return 1;
     }
