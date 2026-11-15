@@ -392,3 +392,21 @@ build0 < tests/safety/ok_infer_ret_top.tl
 check0 < tests/safety/ok_infer_ret_top.tl => tests/safety/ok_infer_ret_top.report
 build0 < tests/safety/ok_cap_join_ijfull.tl
 check0 < tests/safety/ok_cap_join_ijfull.tl => tests/safety/ok_cap_join_ijfull.report
+!1 build0 < tests/safety/reject_fit_f7_lt.tl => tests/safety/reject_fit_f7_lt.out
+!1 check0 < tests/safety/reject_fit_f7_lt.tl => tests/safety/reject_fit_f7_lt.report
+!1 build0 < tests/safety/reject_fit_f18_neg.tl => tests/safety/reject_fit_f18_neg.out
+!1 check0 < tests/safety/reject_fit_f18_neg.tl => tests/safety/reject_fit_f18_neg.report
+!1 build0 < tests/safety/reject_fit_f2_xreassign.tl => tests/safety/reject_fit_f2_xreassign.out
+!1 check0 < tests/safety/reject_fit_f2_xreassign.tl => tests/safety/reject_fit_f2_xreassign.report
+!1 build0 < tests/safety/reject_fit_f3_yreassign.tl => tests/safety/reject_fit_f3_yreassign.out
+!1 check0 < tests/safety/reject_fit_f3_yreassign.tl => tests/safety/reject_fit_f3_yreassign.report
+!1 build0 < tests/safety/reject_fit_f12_loop.tl => tests/safety/reject_fit_f12_loop.out
+!1 check0 < tests/safety/reject_fit_f12_loop.tl => tests/safety/reject_fit_f12_loop.report
+!1 build0 < tests/safety/reject_fit_f13_shadow.tl => tests/safety/reject_fit_f13_shadow.out
+!1 check0 < tests/safety/reject_fit_f13_shadow.tl => tests/safety/reject_fit_f13_shadow.report
+!1 build0 < tests/safety/reject_fit_f29_andleak.tl => tests/safety/reject_fit_f29_andleak.out
+!1 check0 < tests/safety/reject_fit_f29_andleak.tl => tests/safety/reject_fit_f29_andleak.report
+build0 < tests/safety/ok_fit_f5_swap.tl
+check0 < tests/safety/ok_fit_f5_swap.tl => tests/safety/ok_fit_f5_swap.report
+build0 < tests/safety/ok_fit_f10b_mul.tl
+check0 < tests/safety/ok_fit_f10b_mul.tl => tests/safety/ok_fit_f10b_mul.report
