@@ -158,6 +158,9 @@ var pax_ts: [u8; 16];        // nanosleep
 var pax_k6: [u8; 16] = "TL_PARX_D=";
 var pax_k11: [u8; 16] = "TL_NOCOW=";
 var pax_k12: [u8; 16] = "TL_PARX_OWN=";
+var pax_k13: [u8; 16] = "TL_PARX_SPEC=";
+var pax_spec: u64;           // TL_PARX_SPEC (default 1): workers speculate a sender's nonce (handler.tl exec_par_run)
+var pax_lbl5: [u8; 32] = " parx_spec= parx_specbad=";
 var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
@@ -557,6 +560,8 @@ fn pax_init() -> u64 {
     pax_scap = pax_getenv(b, n, bufaddr(pax_k10), 16, 400);
     pax_nc = pax_getenv(b, n, bufaddr(pax_k11), 9, 1);
     exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
+    pax_spec = pax_getenv(b, n, bufaddr(pax_k13), 13, 1);
+    exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;
     }
@@ -1223,6 +1228,7 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
         }
     }
     let ns = (cnt + sub - 1) / sub;
+    exec_par_smode(pax_spec, 1);
     pax_wid = w;
     pax_cf = 0;
     pax_csub = sub;
@@ -1704,6 +1710,10 @@ fn pax_summary() -> u64 {
     put_num(exec_par_ostat(2));
     pax_put4(34, 13);
     put_num(imp_po_nt);
+    pax_put5(0, 11);
+    put_num(exec_par_ostat(3));
+    pax_put5(11, 14);
+    put_num(exec_par_ostat(4));
     pax_sched_put();
     return 0;
 }
@@ -1714,6 +1724,18 @@ fn pax_summary() -> u64 {
         let x = i + j;
         if x < 48 {
             put(pax_lbl4[x]);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+@pre(i <= 32 && n <= 32) fn pax_put5(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 32 {
+        let x = i + j;
+        if x < 32 {
+            put(pax_lbl5[x]);
         }
         j = j + 1;
     }

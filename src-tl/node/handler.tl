@@ -1380,25 +1380,51 @@ fn exec_start() -> u64 {
 // exec_par_run (worker): runs tx on exec's emptied caches, recording every
 // node read and write (exec/tempo.tl px_*) at rec, cap bytes: the record's
 // length, or 0 when the tx must run on the committer instead (not
-// recordable, not IF_OK, or it changed a block-wide flag). Record: status,
-// if_success, if_gas_used, the logs' offset, the ops to PX_END, the logs'
-// length and bytes.
+// recordable, not IF_OK, or it changed a block-wide flag). Record: status
+// (1: run on a speculated nonce, below), if_success, if_gas_used, the
+// logs' offset, the ops to PX_END, the logs' length and bytes.
+//
+// Speculated nonces (TL_PARX workers, TL_PARX_SPEC=1, the default): a
+// legacy-typed tx refused only for its nonce, the tx's nonce above the one
+// this worker's state holds for its sender (an earlier tx of the sender ran
+// on another worker or on the committer, so this worker never saw the
+// increment), runs again with the sender's nonce set to the tx's in this
+// worker's state first (journaled like its other writes, so the window's
+// end drops it). In a valid block a tx's nonce is its sender's nonce at its
+// place in the block, so the record then reads what the committer will
+// have; its status 1 makes the committer check every read of it
+// (exec_par_commit: px_full, no fast path, no window-owner skips), so a
+// wrong guess is refused there and the tx runs on the committer as before.
+// The Moderato replay had about 6% of all transactions refused on their
+// worker this way (TXERR_NONCE), each then run on the committer.
 fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     if cap < 8192 {
         return 0;
     }
-    px_nw = 0;
-    tp_miss = 0;
-    sx_reset();
-    tp_miss = 1;
     let bh = if_bh_miss;
     let nu = hd_nunsup;
     if_txquiet = 1;
-    px_begin(rec + 32, cap - 4096);
     px_rok = 0;
-    let r = exec_tx(tx, sender, env);
-    let n = px_end();
-    if r == IF_OK {
+    let sp = 0;
+    let r = 0;
+    let n = 0;
+    let att = 0;
+    while att < 2 fuel 2 {
+        att = att + 1;
+        px_nw = 0;
+        tp_miss = 0;
+        sx_reset();
+        tp_miss = 1;
+        px_begin(rec + 32, cap - 4096);
+        r = exec_tx(tx, sender, env);
+        n = px_end();
+        if att == 1 && r == IF_INVALID && px_spec_on == 1 && na_txerr == TXERR_NONCE && TxType(po[tx]) != TxType.Tempo && px_nonce_set(sender) == 1 {
+            sp = 1;
+        } else {
+            break;
+        }
+    }
+    if r == IF_OK || sp == 1 {
         px_rok = 1;              // its writes are in this worker's state, recorded or not
     }
     if n == 0 || r != IF_OK || if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
@@ -1412,7 +1438,7 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
         return 0;
     }
     px_rok = 0;
-    store64(rec, r);
+    store64(rec, sp);
     store64(rec + 8, if_success);
     store64(rec + 16, if_gas_used);
     store64(rec + 24, lo);
@@ -2291,12 +2317,69 @@ var px_rok: u64;              // worker: the last exec_par_run ran with writes a
     return 0;
 }
 
+// TL_PARX_SPEC (exec/par_ahead.tl): in its workers (pax_child, wk 1) any
+// nonzero mode speculates a sender's nonce (exec_par_run); in the committer
+// (pax_init, wk 0) mode 2 (diagnostics) takes speculated records like any
+// other, with the block's and the window's skips: on the Moderato replay
+// the reads that refuse them are refused that way too, so mode 1's full
+// check is what keeps a wrong guess out in the case no skip covers (a
+// sender's account no transaction of the window wrote).
+var px_spec_on: u64;
+var px_spec_nochk: u64;
+var px_nspec: u64;            // committer: speculated-nonce records offered, refused
+var px_nspecbad: u64;
+var px_nsb: u64;              // px_nonce_set's scratch: balance 32, code hash 32
+
+@total fn exec_par_smode(m: u64, wk: u64) -> u64 {
+    if wk == 1 {
+        px_spec_on = 0;
+        if m != 0 {
+            px_spec_on = 1;
+        }
+        return 0;
+    }
+    px_spec_nochk = 0;
+    if m == 2 {
+        px_spec_nochk = 1;
+    }
+    return 0;
+}
+
+// The sender's nonce in this worker's state set to the failed tx's (exec
+// tx.tl left it at TX_NONCE) when that is above it: 1 when set.
+fn px_nonce_set(sender: u64) -> u64 {
+    let tn = tz_f(TX_NONCE);
+    if w_fits64(tn) == 0 {
+        return 0;
+    }
+    let want = w_low64(tn);
+    if px_nsb == 0 {
+        px_nsb = nd_alloc(64);
+    }
+    if state_account(sender, px_nsb, px_nsb + 32) != IF_OK {
+        return 0;
+    }
+    if if_nonce >= want {
+        return 0;
+    }
+    if state_set_account(sender, want, px_nsb, px_nsb + 32) != IF_OK {
+        return 0;
+    }
+    return 1;
+}
+
 @total fn exec_par_ostat(i: u64) -> u64 {
     if i == 0 {
         return px_oskip;
     }
     if i == 1 {
         return px_ochk;
+    }
+    if i == 3 {
+        return px_nspec;
+    }
+    if i == 4 {
+        return px_nspecbad;
     }
     return px_ooff;
 }
@@ -2580,7 +2663,29 @@ fn px_dchk(p: u64, t: u64, dk: u64, st: u64) -> u64 {
 // below 2^192): IF_OK with if_success, if_gas_used and if_logs set; else
 // IF_INVALID with nothing written (run the tx here); IF_UNAVAILABLE when a
 // write failed.
+// A record run on a speculated nonce (status 1, exec_par_run) has every
+// read checked, whatever the window's notes or the block's writes say.
 fn exec_par_commit(rec: u64, env: u64) -> u64 {
+    if load64(rec) != 1 {
+        return exec_par_commit1(rec, env);
+    }
+    px_nspec = px_nspec + 1;
+    if px_spec_nochk == 1 {
+        return exec_par_commit1(rec, env);
+    }
+    let full0 = px_full;
+    px_full = 1;
+    px_fast = 0;
+    px_fidx = 0;
+    let r = exec_par_commit1(rec, env);
+    px_full = full0;
+    if r != IF_OK {
+        px_nspecbad = px_nspecbad + 1;
+    }
+    return r;
+}
+
+fn exec_par_commit1(rec: u64, env: u64) -> u64 {
     if px_t == 0 {
         px_t = nd_alloc(128 + 16 * 96);
     }

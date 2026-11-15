@@ -4672,6 +4672,34 @@ as above: 8 cores 2,600 against 3,564 (+37%), 16 cores 2,654 against
 3,790 (+43%), 24 cores 2,621 against 3,746 (+43%), 48 cores 2,646
 against 3,885 (+47%); without the verifier +11% to +14%.
 
+Speculated nonces (TL_PARX_SPEC, default 1; node/handler.tl exec_par_run,
+px_nonce_set). A worker's state misses the nonce increments of a sender's
+transactions that ran elsewhere: on another worker, or on the committer
+when it took a late one and the worker skipped it. Each later transaction
+of that sender in the window then failed on its worker with TXERR_NONCE
+and ran on the committer: on Moderato 350001-351000 with four workers on
+the Hand, 4,429 of 79,805 transactions in one run (63% of the 7,000 to
+13,000 the committer ran itself; the rest late, refused or the fee check),
+and on the box the committer ran 54,606 of 413,432 itself at 16 cores
+(lane/no-cow, TL_PAR_TIME=2: 1.55 s running transactions against 3.20 s
+replaying 353,826 records), the next wall once the state root is split
+(rw-k4: the roots verifier 2.4 s busy and 1.8 s idle of a 4.8 s replay,
+the committer blocked on its pipe 0.2 s). Now a legacy-typed transaction
+refused only for its nonce, with its nonce above the one the worker holds,
+runs again with the sender's nonce set to the transaction's in the
+worker's state first (journaled, so the window's end drops it). In a valid
+block a transaction's nonce is its sender's nonce at its place, so the
+record reads what the committer has; the record's status word 1 has the
+committer check every read of it (px_full: no fast path, no skips of keys
+the block or only that worker wrote), so a wrong guess is refused and the
+transaction runs on the committer as before. On the Hand 1,053 to 1,216
+records per 1,000 blocks were speculated, 40% to 43% of them refused (the
+skipped transaction's fee debit or transfer left the sender's balance
+behind too); every block all_ok. TL_PARX_SPEC=0 turns it off; 2
+(diagnostics) keeps the committer's skips for those records (still all_ok:
+the reads that refused them are keys the block wrote). The summary gains
+parx_spec and parx_specbad (speculated records offered, refused).
+
 Placement (par_ahead.tl pax_place; TL_PARX_PIN=0 turns it off). Past about
 8 cores every transaction is a replayed record, so the committer alone sets
 the pace, and on a 48-thread box (24 cores, two SMT threads each) 47 workers
