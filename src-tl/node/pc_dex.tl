@@ -129,7 +129,7 @@ var dx_ncalls: [u64; 64];
 // Error with one 32-byte argument word (BE at p).
 fn dx_rev1(sel: u64, p: u64) -> u64 {
     np_rev(sel);
-    hd_copy(np_out + 4, p, 32);
+    hd_copy(np_o() + 4, p, 32);
     np_out_len = 36;
     dx_panic = 0;
     return NP_REV;
@@ -138,8 +138,9 @@ fn dx_rev1(sel: u64, p: u64) -> u64 {
 // TempoPrecompileError::under_overflow(): Panic(0x11), a system error.
 fn dx_overflow() -> u64 {
     np_rev(0x4e487b71);
-    hd_zero(np_out + 4, 32);
-    store8(np_out + 35, 0x11);
+    let o = np_o();
+    hd_zero(o + 4, 32);
+    store8(o + 35, 0x11);
     np_out_len = 36;
     dx_panic = 1;
     return NP_REV;
@@ -218,10 +219,12 @@ fn dx_rev_tick(sel: u64, tb: u64) -> u64 {
     if n > e {
         return 0;                        // unreachable: every field fits its slot
     }
-    let i = 0;
-    while i < n fuel 8 {
-        store8(v + (e - 1 - i), (x >> (8 * i)) & 255);
-        i = i + 1;
+    let p = e;
+    let y = x;
+    while p > e - n fuel 8 {
+        p = p - 1;
+        store8(v + p, y & 255);         // byte e - 1 - i takes bits 8i..8i+7
+        y = y >> 8;
     }
     return 0;
 }
@@ -3277,7 +3280,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
 
 // int16 return word.
 fn dx_ret_tick(tb: u64) -> u64 {
-    dx_word_tick(np_out, tb);
+    dx_word_tick(np_o(), tb);
     np_out_len = 32;
     return NP_OK;
 }
