@@ -1891,7 +1891,7 @@ var px_dirty: u64;    // a replay wrote the node behind exec's caches
 // each delta-window read only when another worker wrote that slot,
 // against the buffered value (px_dchk), and writes a slot only w wrote as
 // recorded. The conflict groups a pipelined selector chooses
-// (drivers/node_build.tl nbp_groups) keep every key of a transfer but the
+// (node/propose.tl pr_groups) keep every key of a transfer but the
 // fee manager's slots on one worker, so their records go through without
 // a node read and with no wait for the sharded commit's marks. Anything
 // else (a write other than an account that stays or a delta-window slot,
