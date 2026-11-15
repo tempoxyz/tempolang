@@ -1930,11 +1930,13 @@ fn dw_read_status() -> u64 {
                 rt_fatal(70);
                 return 1;
             }
-            let need = dw_add(32, rx_body_len(fs));
+            let bl = rx_body_len(fs);
+            let need = dw_add(32, bl);
             if have < need {
                 break;
             }
-            if rx_open_body(c, dw_in_at(i, dw_add(pos, 32), need - 32), fs, need - 32) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
+            let bp = dw_in_at(i, dw_add(pos, 32), bl);
+            if rx_open_body(c, bp, fs, bl) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
                 dw_n_bad = dw_inc(dw_n_bad);
                 dw_close(i);
                 return 1;
