@@ -937,9 +937,11 @@ fn vg_vx_line(num: u64) -> u64 {
 // TL_PAR's default in the validator (node/import.tl imp_px_dflt): a quarter
 // of the CPUs this process may run on (sched_getaffinity), so four
 // validators on one box split it, and none below eight CPUs, where two
-// workers lose to sequential verification. Built and verified blocks then
-// run on persistent TL_PAR workers (node/vpx.tl) without anyone setting
-// TL_PAR; TL_PAR=<n> in the environment still wins, TL_PAR=0 turns them off.
+// workers lose to sequential verification. Verified blocks then run on
+// persistent TL_PAR workers (node/vpx.tl) without anyone setting TL_PAR;
+// built blocks stay sequential (node/import.tl imp_px_init: TL_PAR_BUILD
+// defaults to 0 under this default). TL_PAR=<n> in the environment still
+// wins (and builds in parallel too), TL_PAR=0 turns the workers off.
 var vg_cpu: [u8; 128];
 fn vg_par_default() -> u64 {
     let nb = syscall6(204, 0, 128, bufaddr(vg_cpu), 0, 0, 0);
