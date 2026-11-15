@@ -96,7 +96,7 @@ fn sf_is_checked(i: u64) -> u64 {
 }
 
 // The passes over checked functions after safety.tl's (one call each).
-fn sf_passes() -> u64 {
+@total fn sf_passes() -> u64 {
     return 0;
 }
 

@@ -82,7 +82,7 @@ var g_fail: u64;
 var g_fail_op: u64;
 var g_fail_stmt: u64;
 
-fn g_res(i: u64) -> u64 {
+@total fn g_res(i: u64) -> u64 {
     if i == 0 {
         return RAX;
     }
@@ -142,21 +142,21 @@ fn g_map_slot(st: u64, k0: u64, k1: u64) -> u64 {
 }
 
 // A slot's state and keys (a scalar's keys are NO_KEY).
-fn g_sl_st(sl: u64) -> u64 {
+@total fn g_sl_st(sl: u64) -> u64 {
     if sl < G_MAP {
         return sl;
     }
     return (sl - G_MAP) >> 20;
 }
 
-fn g_sl_k0(sl: u64) -> u64 {
+@total fn g_sl_k0(sl: u64) -> u64 {
     if sl < G_MAP {
         return NO_KEY;
     }
     return ((sl - G_MAP) >> 10) & 1023;
 }
 
-fn g_sl_k1(sl: u64) -> u64 {
+@total fn g_sl_k1(sl: u64) -> u64 {
     if sl < G_MAP {
         return NO_KEY;
     }
@@ -330,7 +330,7 @@ var g_pr: u64;
 // 1 while compiling an op that needs no frame (no locals, no temporaries).
 var g_frameless: u64;
 
-fn g_forget() -> u64 {
+@total fn g_forget() -> u64 {
     g_pc9 = 0;
     g_pcd = 0;
     g_scr_ok = 0;
@@ -405,7 +405,7 @@ fn g_prep2(l: u64, r: u64) -> u64 {
     return 0;
 }
 
-fn g_mbase(o: u64, ptr: u64) -> u64 {
+@total fn g_mbase(o: u64, ptr: u64) -> u64 {
     let kind = o / G_2_32;
     if kind == G_FRAME {
         return RBP;

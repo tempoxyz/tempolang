@@ -172,7 +172,7 @@ fn fl_toks(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn fl_join(a: u64, b: u64) -> u64 {
+@total fn fl_join(a: u64, b: u64) -> u64 {
     if a != 0 {
         return a;
     }
@@ -320,7 +320,7 @@ fn fl_block(t: u64, pc: u64) -> u64 {
 }
 
 // Note a require whose condition is labeled l (statement tokens a..b).
-fn fl_abort(l: u64, line: u64, a: u64, b: u64) -> u64 {
+@total fn fl_abort(l: u64, line: u64, a: u64, b: u64) -> u64 {
     if l != 0 && fl_ab == 0 {
         fl_ab = l;
         fl_ab_line = line;

@@ -59,7 +59,7 @@ var asm_fix_at: [u64; ASM_MAX_FIXUPS];
 var asm_fix_label: [u64; ASM_MAX_FIXUPS];
 var asm_n_fixups: u64;
 
-fn asm_reset() -> u64 {
+@total fn asm_reset() -> u64 {
     asm_len = 0;
     asm_n_labels = 0;
     asm_n_fixups = 0;

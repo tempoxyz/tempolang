@@ -448,7 +448,7 @@ fn sf_attr_fn(name: u64) -> u64 {
 
 // ---- arithmetic that saturates instead of trapping ----
 
-fn sf_sadd(a: u64, b: u64) -> u64 {
+@total fn sf_sadd(a: u64, b: u64) -> u64 {
     if a >= SF_INF || b >= SF_INF || a >= SF_INF - b {
         return SF_INF;
     }
@@ -479,14 +479,14 @@ fn sf_mul64(a: u64, b: u64) -> u64 {
     return a * b;
 }
 
-fn sf_max(a: u64, b: u64) -> u64 {
+@total fn sf_max(a: u64, b: u64) -> u64 {
     if a > b {
         return a;
     }
     return b;
 }
 
-fn sf_min(a: u64, b: u64) -> u64 {
+@total fn sf_min(a: u64, b: u64) -> u64 {
     if a < b {
         return a;
     }
@@ -494,7 +494,7 @@ fn sf_min(a: u64, b: u64) -> u64 {
 }
 
 // Every bit at or below x's highest bit.
-fn sf_smear(x: u64) -> u64 {
+@total fn sf_smear(x: u64) -> u64 {
     let v = x | (x >> 1);
     v = v | (v >> 2);
     v = v | (v >> 4);
@@ -1150,11 +1150,11 @@ fn sf_constrain(x: u64, op: u64, tlo: u64, thi: u64) -> u64 {
     return 0;
 }
 
-fn sf_cmp_op(op: u64) -> u64 {
+@total fn sf_cmp_op(op: u64) -> u64 {
     return op == P_LT || op == P_LE || op == P_GT || op == P_GE || op == P_EQEQ || op == P_NE;
 }
 
-fn sf_negate(op: u64) -> u64 {
+@total fn sf_negate(op: u64) -> u64 {
     if op == P_LT {
         return P_GE;
     }
@@ -1173,7 +1173,7 @@ fn sf_negate(op: u64) -> u64 {
     return P_EQEQ;
 }
 
-fn sf_flip(op: u64) -> u64 {
+@total fn sf_flip(op: u64) -> u64 {
     if op == P_LT {
         return P_GT;
     }

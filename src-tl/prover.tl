@@ -78,7 +78,7 @@ fn p_row(t: u64, r: u64) -> u64 {
 }
 
 // 1 if table 0 has row r, for a caller about to load it; else p_over.
-fn p_row_fits(r: u64) -> u64 {
+@total fn p_row_fits(r: u64) -> u64 {
     if r >= MAX_ROWS {
         p_over = 1;
         return 0;
@@ -116,13 +116,13 @@ fn p_is_constant(b: u64) -> u64 {
     return 1;
 }
 
-fn p_shr_a() -> u64 {
+@total fn p_shr_a() -> u64 {
     ga_lo = (ga_lo >> 1) | (ga_hi << 63);
     ga_hi = ga_hi >> 1;
     return 0;
 }
 
-fn p_shr_b() -> u64 {
+@total fn p_shr_b() -> u64 {
     gb_lo = (gb_lo >> 1) | (gb_hi << 63);
     gb_hi = gb_hi >> 1;
     return 0;
