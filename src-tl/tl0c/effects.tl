@@ -151,4 +151,3 @@ var ef_txt: [u8; 40] = "effects caps \0 grants \0 sites \0";
     put('\n');
     return 0;
 }
-@legacy;

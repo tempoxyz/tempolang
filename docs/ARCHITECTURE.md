@@ -74,6 +74,7 @@ document until it has them.
 | Node functions @total over the validator build (callee-closed fixpoint, scripts/meter.sh) | node 1,800 of 56,404 function lines checked (3.2%, from 1,515, 2.7%); src-tl 16,164 of 243,645 (6.6%, from 6.5%) | [#353](https://github.com/tempoxyz/tempolang/pull/353) | [54833563](https://github.com/tempoxyz/tempolang/commit/548335638d6c9686aa42594c33e4ccc7bb4883d7) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 alloc_in_run 0 violations 0 |
 | Node leaf helpers: @total over the validator build, byte loops @trusted with reasons (scripts/meter.sh) | node 1,515 of 56,296 function lines checked (2.7%, from 1,150, 2.0%), 68 @trusted in 8 functions; src-tl 5,278 of 239,928 (2.2%, from 2.0%) | [#347](https://github.com/tempoxyz/tempolang/pull/347) | (next docs change) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 violations 0 |
 | autototal over the node builds: @total on every node, store, lib, crypto, drivers and net function tlc check0 proves in all 45 build inputs (scripts/autototal.sh) | src-tl 17,303 of 243,508 function lines checked (7.1%, from 15,879, 6.5%); node 1,885 of 56,404 (3.3%, from 1,515, 2.7%); follower and validator ELFs byte-identical | [#366](https://github.com/tempoxyz/tempolang/pull/366) | (next docs change) | Hand: scripts/meter.sh --check; tests/node/check0/run.sh violations 0 |
+| Compiler checks: range facts, capacity guards and autototal over src-tl/tlc.files; x86.tl, u256.tl and tl0c/effects.tl fully checked (scripts/autototal.sh, scripts/meter.sh) | compiler trap sites proven 29.4% -> 71.8% (unproven 3,635 of 12,882); checked compiler functions 524 of 1,166 (523 @total, from 65); src-tl 27,584 of 250,740 function lines checked (11.0%, from 21,057, 8.5%); seed fixed point byte-identical | [#336](https://github.com/tempoxyz/tempolang/pull/336) | (next docs change) | Hand: scripts/bootstrap.sh; scripts/meter.sh --check; scripts/autototal.sh src-tl/tlc.files |
 
 Unreferenced (no number here, or no run on record):
 
@@ -631,14 +632,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 8.0% of src-tl function lines.
+Ratchet: checked >= 10.5% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 21,057 | 8.5% |
-| `@trusted` | 2,195 | 0.9% |
-| legacy, unchecked (`@legacy;` files) | 223,147 | 90.6% |
-| total | 246,399 | |
+| checked (by default or `@total`) | 27,584 | 11.0% |
+| `@trusted` | 2,226 | 0.9% |
+| legacy, unchecked (`@legacy;` files) | 220,930 | 88.1% |
+| total | 250,740 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -690,6 +691,25 @@ from 44.1% to 66.1% (unproven 6,837 of 12,225 to 4,329 of 12,755; the guards
 add 530 proven sites of their own, 64.6% on the old count), compiler
 `@total` functions from 75 to 288 (x86.tl 90 of 101), bounded functions from
 751 to 821, and src-tl from 5,894 to 7,829 checked lines (3.2%).
+
+The next pass did the same by hand, function by function, where the
+report lists a function one or two sites short: guards at a function's entry
+instead of per line, `pos + 4 > len` rewritten as `pos > len || len - pos < 4`,
+wrapping 32-bit arithmetic masked on its operands (`(d & M32) + (k & M32)`,
+the same value mod 2^32), loop counters bounded by their fuel, and two
+`@trusted` raw accesses in tlc.tl (its error flush and diagnostic field load).
+Every guard aborts the way its file already does on a limit, and fires only
+where the old code trapped or on values no input produces; the compiler built
+from it emits byte-identical output (the seed's fixed point, and `tlc check`
+output on tests/lang2 and tests/lang3). The proven trap sites of
+src-tl/tlc.files went from 66.1% to 71.8% (unproven 3,635 of 12,882), checked
+compiler functions from 299 to 524 of 1,166 (523 `@total` marks), and
+x86.tl, u256.tl and tl0c/effects.tl check every function, so they carry no
+`@legacy;` marker. src-tl went from 21,057 to 27,584 checked function lines
+(8.5% to 11.0%; tl0c/ 22.0%, the top-level compiler files 24.5%). The rest
+of the compiler's unproven sites are mostly indexes by token values and parser
+positions read from tables (no range is inferred for an array element that
+is not itself an index) and loops over counts held in globals.
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -986,6 +1006,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_write_part` | syscall: write(2) |
 | `src-tl/tl0c/lex.tl` | `err_flush` | raw write(2) of err_buf[0..n_err], n_err <= 128 |
+| `src-tl/tlc.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
+| `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
 | `src-tl/x86.tl` | `asm_full` | raw write(2) of asm_full_msg[i..e], e <= 128 |
 <!-- trusted:end -->
 
