@@ -53,6 +53,7 @@ REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; 
   for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl $RPC $DP; do cat "$x"; printf '\n\034'; done
   sed "$REN" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
-"$TLC" build0 < "$SD2/all.tl" > "$O.tmp"
+# comment-only lines go blank (line numbers kept) to stay under MAX_SRC
+sed 's|^[[:space:]]*//.*$||' "$SD2/all.tl" | "$TLC" build0 > "$O.tmp"
 chmod +x "$O.tmp"; mv "$O.tmp" "$O"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"; rm -rf "$SD2"
