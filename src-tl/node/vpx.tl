@@ -56,6 +56,7 @@ const VPX_LOG = 536870912;       // mirror ring bytes (shared, touched as used)
 const VPX_BUF = 268435456;       // an entry's payload scratch
 const VPX_WAIT_MS = 400;         // the block handed before must be done by then
 const VPX_HDR = 88;              // state_full.tl SF_MLE
+var vpx_ppid: u64;               // the validator's pid: the workers die with it
 var vpx_on: u64;                 // 1 while the workers live
 var vpx_ctl: u64;
 var vpx_log: u64;
@@ -153,10 +154,12 @@ fn vpx_start() -> u64 {
     imp_px_pgen = vpx_gen;
     imp_px_kmem = 0;                 // no sharded commit
     flush();
+    vpx_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
     w = 0;
     while w < vpx_n fuel 64 {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
+            imp_pdeath(vpx_ppid);
             vpx_worker(w);
         }
         if slt(pid, 0) == 1 {
@@ -399,7 +402,6 @@ fn vpx_w_exec(w: u64) -> u64 {
 }
 
 fn vpx_worker(w: u64) -> u64 {
-    syscall6(157, 1, 9, 0, 0, 0, 0);          // PR_SET_PDEATHSIG, SIGKILL
     if_txquiet = 1;
     ovl_mirror(0, 0, 0, 0, 0);
     imp_px_role = w + 1;
@@ -414,7 +416,7 @@ fn vpx_worker(w: u64) -> u64 {
             if idle < 64 {
                 syscall6(24, 0, 0, 0, 0, 0, 0);
             } else {
-                if (idle & 4095) == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) == 1 {
+                if (idle & 4095) == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != vpx_ppid {
                     syscall6(60, 0, 0, 0, 0, 0, 0);
                 }
                 vpx_nap(50);
