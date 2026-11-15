@@ -2,6 +2,12 @@
 // source: G1 and G2 have the same shape over Fp and Fp2).
 //   G1: y^2 = x^3 + 4 over Fp; G2: y^2 = x^3 + 4(u + 1) over Fp2 (M-twist).
 
+// A G1 Jacobian point at slot s takes s .. s + 2; ladder temps take 7 and 14
+// slots; a lookup table of n <= 16 points of m <= 6 slots stays below 96.
+const BFP_NS3 = NSLOT - 2;
+const BFP_NS7 = NSLOT - 6;
+const BFP_NS14 = NSLOT - 13;
+const BFP_NS96 = NSLOT - 95;
 @slots(fe, 12) const T_G1 = 288;
 @slots(fe, 20) const T_G1M = 300;
 @slots(fe, 20) const T_G2 = 320;
@@ -24,6 +30,7 @@ fn ct_g2_mulb3(d: u64, a: u64) -> u64 {
     return 0;
 }
 
+@trusted("calls bj_init, the run-once JIT emitter")
 fn curve_init() -> u64 {
     bj_init();
     ct_fp_copy(S_ZERO2, S_ZERO);
@@ -43,6 +50,7 @@ fn curve_init() -> u64 {
 
 // ct-public: d s
 @slots(fe, d, s)
+@pre(d < BFP_NS3 && s < BFP_NS3)
 fn ct_g1_copy(d: u64, s: u64) -> u64 {
     ct_fp_copy(d, s);
     ct_fp_copy(d + 1, s + 1);
@@ -52,6 +60,7 @@ fn ct_g1_copy(d: u64, s: u64) -> u64 {
 
 // ct-public: d
 @slots(fe, d)
+@pre(d < BFP_NS3)
 fn ct_g1_set_inf(d: u64) -> u64 {
     ct_fp_copy(d, S_ZERO);
     ct_fp_copy(d + 1, S_ONE);
@@ -61,6 +70,7 @@ fn ct_g1_set_inf(d: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < BFP_NS3 && a < BFP_NS2)
 fn ct_g1_from_affine(d: u64, a: u64) -> u64 {
     ct_fp_copy(d, a);
     ct_fp_copy(d + 1, a + 1);
@@ -79,6 +89,7 @@ fn ct_g1_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < BFP_NS3 && a < BFP_NS3)
 fn ct_g1_neg(d: u64, a: u64) -> u64 {
     ct_fp_copy(d, a);
     ct_fp_neg(d + 1, a + 1);
@@ -88,6 +99,7 @@ fn ct_g1_neg(d: u64, a: u64) -> u64 {
 
 // ct-public: d p q
 @slots(fe, d, p, q)
+@pre(d < BFP_NS3 && p < BFP_NS3 && q < BFP_NS3)
 fn ct_g1_add_tl(d: u64, p: u64, q: u64) -> u64 {
     let x1 = p;
     let y1 = p + 1;
@@ -183,6 +195,7 @@ fn ct_g1_dbl_tl(d: u64, p: u64) -> u64 {
 // infinity included). d may alias p.
 // ct-public: d p k
 @slots(fe, d, p, k)
+@pre(d < BFP_NS3 && p < BFP_NS3 && k < NSLOT)
 fn ct_g1_mul(d: u64, p: u64, k: u64) -> u64 {
     let t0 = SM_T;
     let t1 = SM_T + 48;
@@ -241,6 +254,7 @@ fn ct_g1_mul(d: u64, p: u64, k: u64) -> u64 {
 // Affine (x, y) of p into d, d+1; returns 1 if p is infinity (then d = 0).
 // ct-public: d p
 @slots(fe, d, p)
+@pre(d < BFP_NS2 && p < BFP_NS3)
 fn ct_g1_to_affine(d: u64, p: u64) -> u64 {
     let zi = T_G1M + 6 * 1;
     let inf = ct_fp_eq(p + 2 * 1, S_ZERO);
@@ -251,12 +265,14 @@ fn ct_g1_to_affine(d: u64, p: u64) -> u64 {
 }
 
 @slots(fe, p)
+@pre(p < BFP_NS3)
 fn g1_is_inf(p: u64) -> u64 {
     return ct_fp_eq(p + 2 * 1, S_ZERO);
 }
 
 // 1 if affine (x, y) at a satisfies y^2 = x^3 + b.
 @slots(fe, a)
+@pre(a < BFP_NS2)
 fn g1_on_curve(a: u64) -> u64 {
     let t = T_G1M + 7 * 1;
     let u = T_G1M + 8 * 1;
@@ -320,6 +336,7 @@ fn g1_in_subgroup(p: u64) -> u64 {
 
 // ct-public: d s
 @slots(fe, d, s)
+@pre(d < BFP_NS6 && s < BFP_NS6)
 fn ct_g2_copy(d: u64, s: u64) -> u64 {
     ct_fp2_copy(d, s);
     ct_fp2_copy(d + 2, s + 2);
@@ -329,6 +346,7 @@ fn ct_g2_copy(d: u64, s: u64) -> u64 {
 
 // ct-public: d
 @slots(fe, d)
+@pre(d < BFP_NS6)
 fn ct_g2_set_inf(d: u64) -> u64 {
     ct_fp2_copy(d, S_ZERO2);
     ct_fp2_copy(d + 2, S_ONE2);
@@ -338,6 +356,7 @@ fn ct_g2_set_inf(d: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < BFP_NS6 && a < BFP_NS4)
 fn ct_g2_from_affine(d: u64, a: u64) -> u64 {
     ct_fp2_copy(d, a);
     ct_fp2_copy(d + 2, a + 2);
@@ -356,6 +375,7 @@ fn ct_g2_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < BFP_NS6 && a < BFP_NS6)
 fn ct_g2_neg(d: u64, a: u64) -> u64 {
     ct_fp2_copy(d, a);
     ct_fp2_neg(d + 2, a + 2);
@@ -460,6 +480,7 @@ fn ct_g2_dbl_tl(d: u64, p: u64) -> u64 {
 // no exceptional case. d may alias p.
 // ct-public: d p k
 @slots(fe, d, p, k)
+@pre(d < BFP_NS6 && p < BFP_NS6 && k < NSLOT)
 fn ct_g2_mul(d: u64, p: u64, k: u64) -> u64 {
     let acc = SM_T + 192;
     let u = acc + 6;
@@ -528,6 +549,7 @@ fn ct_g2_mul(d: u64, p: u64, k: u64) -> u64 {
 // Affine (x, y) of p into d, d+2; returns 1 if p is infinity (then d = 0).
 // ct-public: d p
 @slots(fe, d, p)
+@pre(d < BFP_NS4 && p < BFP_NS6)
 fn ct_g2_to_affine(d: u64, p: u64) -> u64 {
     let zi = T_G2M + 6 * 2;
     let inf = ct_fp2_eq(p + 2 * 2, S_ZERO2);
@@ -538,12 +560,14 @@ fn ct_g2_to_affine(d: u64, p: u64) -> u64 {
 }
 
 @slots(fe, p)
+@pre(p < BFP_NS6)
 fn g2_is_inf(p: u64) -> u64 {
     return ct_fp2_eq(p + 2 * 2, S_ZERO2);
 }
 
 // 1 if affine (x, y) at a satisfies y^2 = x^3 + b.
 @slots(fe, a)
+@pre(a < BFP_NS4)
 fn g2_on_curve(a: u64) -> u64 {
     let t = T_G2M + 7 * 2;
     let u = T_G2M + 8 * 2;
@@ -631,6 +655,7 @@ const G1_X2L = 0x0000000100000000;
 // for some 1 < k < 2^128, which no point of order r allows; such an a gives
 // 0. Temps t..t+6.
 @slots(fe, d, a, t)
+@pre(d < BFP_NS3 && a < BFP_NS3 && t < BFP_NS7)
 fn g1_mul_x2_jac_tl(d: u64, a: u64, t: u64) -> u64 {
     let x = d;
     let y = d + 1;
@@ -721,6 +746,7 @@ fn g1_mul_x2_jac_tl(d: u64, a: u64, t: u64) -> u64 {
 // +-a or infinity for some 1 < k < 2^64, which no point of order r allows;
 // such an a gives 0. Temps t..t+13.
 @slots(fe, d, a, t)
+@pre(d < BFP_NS6 && a < BFP_NS6 && t < BFP_NS14)
 fn g2_mul_absx_jac_tl(d: u64, a: u64, t: u64) -> u64 {
     let x = d;
     let y = d + 2;
@@ -865,6 +891,7 @@ fn ct_sm_divc(q: u64, s: u64) -> u64 {
 // sm_s[9] = a1, sm_s[10] = a2, sm_s[4], sm_s[5] = a3 (low, high word).
 // ct-public: k
 @slots(fe, k)
+@pre(k < NSLOT)
 fn ct_sm_digits(k: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
@@ -970,6 +997,7 @@ fn ct_sm_digit(b: u64, o: u64, w: u64, j: u64, top: u64, neg: u64) -> u64 {
 // when s is 1.
 // ct-public: d t b n m
 @slots(fe, d, t, b)
+@pre(d < BFP_NS6 && t < BFP_NS96 && b < NSLOT && n <= 16 && m <= 6)
 fn ct_sm_lookup_tl(d: u64, t: u64, b: u64, n: u64, m: u64) -> u64 {
     let e = fe[b * NL];
     let s = fe[b * NL + 1];
@@ -1034,4 +1062,3 @@ fn ct_sm_cneg2(d: u64, a: u64, neg: u64) -> u64 {
     ct_g2_select(d, neg, d, a);
     return 0;
 }
-@legacy;
