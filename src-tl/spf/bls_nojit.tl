@@ -11,11 +11,15 @@ fn bj_init() -> u64 {
 }
 
 @slots(fe, d, a, b)
+@total
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
     return ct_fp_mul_tl(d, a, b);
 }
 
 @slots(fe, d, a)
+@total
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_sqr(d: u64, a: u64) -> u64 {
     return ct_fp_sqr_tl(d, a);
 }
@@ -26,16 +30,22 @@ fn ct_fp_mul2(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
 }
 
 @slots(fe, d, a, b)
+@total
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_add(d: u64, a: u64, b: u64) -> u64 {
     return ct_fp_add_tl(d, a, b);
 }
 
 @slots(fe, d, a, b)
+@total
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_sub(d: u64, a: u64, b: u64) -> u64 {
     return ct_fp_sub_tl(d, a, b);
 }
 
 @slots(fe, d, a, b)
+@total
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_addnr(d: u64, a: u64, b: u64) -> u64 {
     return ct_fp_addnr_tl(d, a, b);
 }
@@ -86,6 +96,8 @@ fn ct_g2_dbl(d: u64, p: u64) -> u64 {
 }
 
 @slots(fe, d, a)
+@total
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_inv(d: u64, a: u64) -> u64 {
     return ct_fp_inv_tl(d, a);
 }

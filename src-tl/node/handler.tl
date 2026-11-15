@@ -1983,7 +1983,7 @@ fn px_tr_isd(rec: u64, fx: u64, nd: u64, a20: u64, k32: u64) -> u64 {
     return 0;
 }
 
-fn px_tr_no() -> u64 {
+@total fn px_tr_no() -> u64 {
     px_tr_off = 1;
     return IF_INVALID;
 }

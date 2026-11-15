@@ -919,15 +919,17 @@ fn np_abi_bool(inp: u64, i: u64) -> u64 {
 // One step of core::str::lossy's Utf8Chunks over p[i..len): the index after
 // the next character when it is valid, else (1 << 63) | the end of the
 // maximal invalid subsequence starting at i.
-fn pa_utf8_step(p: u64, i: u64, len: u64) -> u64 {
+// A missing continuation byte reads as 0, which no lead byte accepts, so
+// each "i >= len" exit below returns what the byte checks would.
+@span(p, len) @pre(i < len) @total fn pa_utf8_step(p: u64, i: u64, len: u64) -> u64 {
     let b = load8(p + i);
     i = i + 1;
     if b < 128 {
         return i;
     }
     let bad = 1 << 63;
-    let c1 = 0;
-    if i < len { c1 = load8(p + i); }
+    if i >= len { return bad | i; }
+    let c1 = load8(p + i);
     if b >= 0xc2 && b <= 0xdf {
         if c1 < 0x80 || c1 > 0xbf { return bad | i; }
         return i + 1;
@@ -939,8 +941,8 @@ fn pa_utf8_step(p: u64, i: u64, len: u64) -> u64 {
         else { ok = c1 >= 0x80 && c1 <= 0xbf; }
         if ok == 0 { return bad | i; }
         i = i + 1;
-        let c2 = 0;
-        if i < len { c2 = load8(p + i); }
+        if i >= len { return bad | i; }
+        let c2 = load8(p + i);
         if c2 < 0x80 || c2 > 0xbf { return bad | i; }
         return i + 1;
     }
@@ -951,19 +953,19 @@ fn pa_utf8_step(p: u64, i: u64, len: u64) -> u64 {
         else { ok4 = c1 >= 0x80 && c1 <= 0xbf; }
         if ok4 == 0 { return bad | i; }
         i = i + 1;
-        let c3 = 0;
-        if i < len { c3 = load8(p + i); }
+        if i >= len { return bad | i; }
+        let c3 = load8(p + i);
         if c3 < 0x80 || c3 > 0xbf { return bad | i; }
         i = i + 1;
-        let c4 = 0;
-        if i < len { c4 = load8(p + i); }
+        if i >= len { return bad | i; }
+        let c4 = load8(p + i);
         if c4 < 0x80 || c4 > 0xbf { return bad | i; }
         return i + 1;
     }
     return bad | i;
 }
 
-fn np_abi_utf8(p: u64, len: u64) -> u64 {
+@span(p, len) fn np_abi_utf8(p: u64, len: u64) -> u64 {
     let i = 0;
     while i < len fuel PA_FUEL {
         let r = pa_utf8_step(p, i, len);
@@ -975,7 +977,7 @@ fn np_abi_utf8(p: u64, len: u64) -> u64 {
     return 1;
 }
 
-@once fn np_abi_lossy(p: u64, len: u64) -> u64 {
+@once @span(p, len) fn np_abi_lossy(p: u64, len: u64) -> u64 {
     if pa_lossy == 0 {
         pa_lossy = nd_mmap(3 * PA_MEMLIMIT);
     }

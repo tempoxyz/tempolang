@@ -78,24 +78,24 @@ var ro_saved: u64;
 var ro_blob_save: u64;
 var ro_blobw_save: u64;         // 32: ev_blobfee
 
-fn ro_init() -> u64 {
+@total fn ro_init() -> u64 {
     if ro_inited == 1 {
         return 0;
     }
     ro_inited = 1;
-    ro_addr = arena_alloc(32 * RO_AMAX);
-    ro_bal = arena_alloc(32 * RO_AMAX);
-    ro_sk = mmap(32 * RO_SMAX);
-    ro_sv = mmap(32 * RO_SMAX);
-    ro_heap = mmap(RO_HEAP);
-    ro_w = arena_alloc(32 * 8);
-    ro_b_cb = arena_alloc(32);
-    ro_b_rnd = arena_alloc(32);
-    ro_b_blob = arena_alloc(32);
-    ro_bh_h = arena_alloc(32 * RO_BHMAX);
-    ro_benv = arena_alloc(BE_SIZE);
-    ro_bh_save = arena_alloc(256 * 32);
-    ro_blobw_save = arena_alloc(32);
+    ro_addr = nd_alloc(32 * RO_AMAX);
+    ro_bal = nd_alloc(32 * RO_AMAX);
+    ro_sk = nd_mmap(32 * RO_SMAX);
+    ro_sv = nd_mmap(32 * RO_SMAX);
+    ro_heap = nd_mmap(RO_HEAP);
+    ro_w = nd_alloc(32 * 8);
+    ro_b_cb = nd_alloc(32);
+    ro_b_rnd = nd_alloc(32);
+    ro_b_blob = nd_alloc(32);
+    ro_bh_h = nd_alloc(32 * RO_BHMAX);
+    ro_benv = nd_alloc(BE_SIZE);
+    ro_bh_save = nd_alloc(256 * 32);
+    ro_blobw_save = nd_alloc(32);
     return 0;
 }
 
@@ -112,7 +112,7 @@ fn ro_init() -> u64 {
     return 0;
 }
 
-fn ro_reset() -> u64 {
+@total fn ro_reset() -> u64 {
     ro_init();
     ro_n = 0;
     ro_ns = 0;
