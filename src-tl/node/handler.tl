@@ -1247,7 +1247,7 @@ fn px_now() -> u64 {
     if px_tim == 0 {
         return 0;
     }
-    syscall6(228, 1, bufaddr(px_clk), 0, 0, 0, 0);
+    syscall6(228, (px_tim / 2) * 2 + 1, bufaddr(px_clk), 0, 0, 0, 0);   // TL_PAR_TIME=2: thread CPU time
     return load64(bufaddr(px_clk)) * 1000000 + load64(bufaddr(px_clk) + 8) / 1000;
 }
 
