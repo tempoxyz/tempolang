@@ -34,6 +34,9 @@ var ow_rs: [u64; OW_CAP];
 var ow_rl: [u64; OW_CAP];
 var ow_rp: [u64; OW_CAP];
 var ow_rt: [u64; OW_CAP];
+// OW_TOK1: guard bounds as named consts (check0 reads a const, not an expression, in a condition).
+const OW_TOK1 = MAX_TOK - 1;
+
 @capacity(OW_CAP, fatal) var ow_nr: u64;
 var ow_fs: [u64; OW_CAP];
 var ow_ft: [u64; OW_CAP];
@@ -54,7 +57,7 @@ var ow_nun: u64;
     if ow_nr == OW_CAP || ow_nf == OW_CAP {
         t0_fail(45);
     }
-    if j >= MAX_TOK - 1 {
+    if j >= OW_TOK1 {
         fail_at(1, 0);
     }
     if sf_iskw(j, S_CONST) {

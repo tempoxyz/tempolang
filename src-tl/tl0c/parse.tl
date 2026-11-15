@@ -35,6 +35,9 @@ const T0_DATA_BASE = 0x10000000;
 var ty_kind: [u8; MAX_TY];
 var ty_a: [u64; MAX_TY];
 var ty_b: [u64; MAX_TY];
+// T0_DEPTH256: guard bounds as named consts (check0 reads a const, not an expression, in a condition).
+const T0_DEPTH256 = ASM_MAX_DEPTH - 256;
+
 @capacity(MAX_TY, fatal) var n_ty: u64;
 
 // Per symbol: const, struct (record + 1), function, global.
@@ -139,7 +142,7 @@ var t0_at_line: u64;
 // is an error, not a trap. Called first in a function of every recursive
 // cycle of the parser, the code generator and the safety checker.
 fn t0_deep() -> u64 {
-    if load64(ASM_DEPTH_ADDR) > ASM_MAX_DEPTH - 256 {
+    if load64(ASM_DEPTH_ADDR) > T0_DEPTH256 {
         t0_fail(48);
     }
     return 0;

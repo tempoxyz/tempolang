@@ -28,6 +28,9 @@ const MAX_FILES1 = MAX_FILES + 1;
 
 // Token index where file i + 1 starts (file 0 starts at token 0).
 var fs_tok: [u64; MAX_FILES];
+// SC_POOL4: guard bounds as named consts (check0 reads a const, not an expression, in a condition).
+const SC_POOL4 = POOL_CAP - 4;
+
 @capacity(MAX_FILES, fatal) var n_fs: u64;
 // The symbol of "priv" + 1, or 0 when the source never spells it.
 var priv_sym: u64;
@@ -67,7 +70,7 @@ var priv_text: [u8; 8] = "priv";
     while y < n_sym fuel SYM_CAP {
         if sym_len[y] == 4 {
             let b = sym_start[y];
-            if b > POOL_CAP - 4 {
+            if b > SC_POOL4 {
                 fail_at(1, 0);
             }
             let k = 0;
