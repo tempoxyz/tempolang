@@ -26,8 +26,9 @@
 # and per validator
 #   cpu rate=<offered> <name> <kind> cores=<CPU over the load's seconds>
 #       us_per_tx=<CPU us per transaction landed during the load>
-# (the busiest process of the node's session: the validator binary, not
-# its feed or its scripts). With KEEP_BLOCKS=1 each step's blocks stay in
+# (the busiest process of the node's session and the others of its
+# program, such as a tl validator's recovery workers: not its feed or its
+# scripts). With KEEP_BLOCKS=1 each step's blocks stay in
 # MIXNET/ramp/blk-<rate> ("<number> <timestamp ms> <txs> <gas> <view>
 # <parentView> <proposer> <hash>").
 # With LOADERS=n, n load.sh run side by side, each with RATE/n and its own
@@ -99,15 +100,18 @@ blocks() {
   awk "$HX"' { print hx($1), hx($2), $3, hx($4), $5, $6, $7, $8 }' "$W/blk" > "$W/blk.d"
 }
 # per node: "<name> <kind> <pid> <utime+stime ticks>" of its session's
-# busiest process
+# busiest process, with the processes of the same program in the session
+# added (a tl validator's sender recovery workers, forked from it) and
+# the CPU of children they reaped (its speculative builds)
 cpus() {
   local d sid
   for d in "$MIXNET"/run/*; do
     [ -f "$d/pid" ] || continue
     sid=$(cat "$d/pid")
     for p in $(ps -o pid= -s "$sid" 2> /dev/null); do
-      awk -v n="$(basename "$d")" -v k="$(cat "$d/kind")" -v p="$p" '{ sub(/^.*\) /, ""); print n, k, p, $12 + $13 }' "/proc/$p/stat" 2> /dev/null
-    done | sort -k4 -n | tail -1
+      awk -v p="$p" '{ c = $2; sub(/^.*\) /, ""); print p, c, $12 + $13 + $14 + $15 }' "/proc/$p/stat" 2> /dev/null
+    done | awk -v n="$(basename "$d")" -v k="$(cat "$d/kind")" '{ t[$2] += $3; if ($3 > m) { m = $3; bp = $1; bc = $2 } }
+      END { if (bp != "") print n, k, bp, t[bc] }'
   done
 }
 TCK=$(getconf CLK_TCK 2> /dev/null || echo 100)

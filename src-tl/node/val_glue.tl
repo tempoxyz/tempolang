@@ -158,6 +158,32 @@ const VG_IDLE_PRE_MS = 10;
 var vg_idle_t: u64;
 // The selection's own budget (node/propose.tl vt_sel_ms).
 const VG_SEL_MS = 100;
+// The node input's "K <ms>" sets the build deadline (the selection a
+// third of it).
+var vg_build_ms: u64;
+var vg_sel_ms: u64;
+// Sender recovery workers (propose.tl rcw_start): the node input's
+// "W <n>" line, 0 for none.
+const VG_RECW = 2;
+var vg_recw: u64;
+var vg_m_rw: [u8; 24] = "recovery workers ";
+var vg_m_rws: [u8; 48] = " workers posted/taken/full/waits ";
+var vg_m_cc: [u8; 16] = " bal_cached ";
+// Speculative builds (node/propose.tl pr_sp_build): after a verified block of
+// view v, between messages, the block this validator would propose at
+// v + 1, in a forked child (propose.tl pr_fork; the node input's "P 1"
+// builds here instead, "P 0" turns them off).
+const VG_SPEC = 2;
+var vg_spec: u64;
+var vg_sp_pend: u64;
+var vg_sp_par: [u8; 32];
+var vg_sp_view: u64;
+var vg_sp_pview: u64;
+var vg_sp_epoch: u64;
+var vg_m_sp: [u8; 24] = " spec built/used ";
+var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
+var vg_m_skip: [u8; 32] = " spec other leader ";
+var vg_m_px: [u8; 32] = " par blocks/rep/run ";      // with TL_PAR: verified, rebuilt and built (children's included)
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
 
@@ -319,6 +345,36 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_n_sel_cap);
         na_eput(47);
         na_enum(vt_n_sel_slow);
+        na_eputs(bufaddr(vg_m_rws));
+        na_enum(vt_n_rcw_post);
+        na_eput(47);
+        na_enum(vt_n_rcw_hit);
+        na_eput(47);
+        na_enum(vt_n_rcw_full);
+        na_eput(47);
+        na_enum(vt_n_sel_wait);
+        na_eputs(bufaddr(vg_m_cc));
+        na_enum(vt_n_sel_cc);
+        na_eputs(bufaddr(vg_m_sp));
+        na_enum(vt_n_spec_built);
+        na_eput('/');
+        na_enum(vt_n_spec_used);
+        na_eputs(bufaddr(vg_m_fk));
+        na_enum(vt_n_spec_forks);
+        na_eput('/');
+        na_enum(vt_n_spec_waits);
+        na_eput('/');
+        na_enum(vt_n_spec_lost);
+        na_eputs(bufaddr(vg_m_skip));
+        na_enum(vg_n_sp_skip);
+    }
+    if imp_px_w != 0 {
+        na_eputs(bufaddr(vg_m_px));
+        na_enum(imp_px_blocks);
+        na_eput('/');
+        na_enum(imp_px_rep);
+        na_eput('/');
+        na_enum(imp_px_run);
     }
     na_eput(10);
     na_eflush();
@@ -483,6 +539,10 @@ fn node_start(gen: u64) -> u64 {
     imp_epoch_len = ep_len;
     if_epoch_len = ep_len;
     read_in();
+    vg_recw = VG_RECW;
+    vg_spec = VG_SPEC;
+    vg_build_ms = VG_BUILD_MS;
+    vg_sel_ms = VG_SEL_MS;
     let chain = 4217;
     let inited = 0;
     let num = 0;
@@ -496,6 +556,13 @@ fn node_start(gen: u64) -> u64 {
             chain = get_dec();
         } else if tag == 'M' {
             vg_mempool_open();
+        } else if tag == 'W' {
+            vg_recw = get_dec();
+        } else if tag == 'P' {
+            vg_spec = get_dec();
+        } else if tag == 'K' {
+            vg_build_ms = get_dec();
+            vg_sel_ms = vg_build_ms / 3;
         } else if tag == 'G' {
             vg_gossip_line();
         } else if tag == 'Z' {
@@ -614,6 +681,15 @@ fn node_start(gen: u64) -> u64 {
     }
     if dw_cfg == 1 {
         dw_start(gen, chain);
+    }
+    if mp_fd != 0 || vr_on == 1 {
+        // sender recovery workers for the mempool (propose.tl rcw_start)
+        flush();
+        let nw = rcw_start(vg_recw);
+        vg_puts(bufaddr(vg_m_node));
+        vg_puts(bufaddr(vg_m_rw));
+        put_num(nw);
+        put(10);
     }
     flush();
     vg_inrun = 1;
@@ -1015,9 +1091,14 @@ fn node_idle(now: u64) -> u64 {
     if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t + VG_IDLE_MS {
         vg_idle_t = now;
         mp_poll(now);
+        rcw_dispatch();
         if pr_ready == 1 {
             pr_preclassify(now, VG_IDLE_PRE_MS);
         }
+    }
+    vg_spec_cut();
+    if vg_sp_pend == 1 {
+        vg_spec_run();
     }
     if dw_on == 1 {
         dw_set_head(vt_tip, vt_tip_num);
@@ -1025,6 +1106,82 @@ fn node_idle(now: u64) -> u64 {
     }
     vg_st_try();
     return vr_poll();
+}
+
+// 1 when view v's leader is known (the seed of the view before it, or
+// round robin) and is another validator: a speculative build for v is
+// wasted work that competes with verification for the cores.
+var vg_n_sp_skip: u64;             // speculative builds not started or cut short for that
+fn vg_other_leads(v: u64) -> u64 {
+    let l = sx_leader(v);
+    if l == SX_NOLEADER || l >= SX_NMAX || l == sx_me[sx_inst] {
+        return 0;
+    }
+    return 1;
+}
+
+// The forked child still building for a view that another validator
+// turned out to lead (its seed came after the fork): stop it.
+fn vg_spec_cut() -> u64 {
+    if pr_fx_pid == 0 || pr_fx == 0 || load64(pr_fx + 8) != 1 {
+        return 0;
+    }
+    if vg_other_leads(load64(pr_fx + 32)) == 0 {
+        return 0;
+    }
+    pr_fx_reap();
+    vg_n_sp_skip = vg_n_sp_skip + 1;
+    return 1;
+}
+
+// A speculative build on the verified block digest of view v, for the
+// next idle step (the latest view only: a fetched ancestor's is late).
+fn vg_spec_want(digest: u64, v: u64) -> u64 {
+    if vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 {
+        return 0;
+    }
+    if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch) {
+        return 0;
+    }
+    mem_copy(bufaddr(vg_sp_par), digest, 32);
+    vg_sp_pview = v;
+    vg_sp_view = v + 1;
+    vg_sp_epoch = sx_hook_epoch;
+    vg_sp_pend = 1;
+    return 1;
+}
+
+// The pending speculative build: not near an epoch's boundary (its
+// outcome, re-proposal and dealer logs go through node_propose).
+fn vg_spec_run() -> u64 {
+    vg_sp_pend = 0;
+    if pr_ready == 0 {
+        return 0;
+    }
+    if vg_other_leads(vg_sp_view) == 1 {
+        vg_n_sp_skip = vg_n_sp_skip + 1;
+        return 0;
+    }
+    let par = bufaddr(vg_sp_par);
+    if ep_len != 0 {
+        let ph = vg_height(par);
+        if ph == U64_ALL || ph + 2 >= ep_last(vg_sp_epoch) || vg_can_log(vg_sp_epoch, ph + 1) == 1 {
+            return 0;
+        }
+    }
+    vt_extra_n = 0;
+    vt_ctx_epoch = vg_sp_epoch;
+    vt_ctx_pview = vg_sp_pview;
+    sx_participant_pk(vd_me, vt_ctx_leader);
+    vt_build_ms = vg_build_ms;
+    vt_sel_ms = vg_sel_ms;
+    let now = sk_now_ms();
+    mp_poll(now);
+    if vg_spec == 2 {
+        flush();
+        return pr_fork(par, vg_sp_view, now);
+    }
+    return pr_sp_build(par, vg_sp_view, now);
 }
 
 fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
@@ -1083,6 +1240,7 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     if r == 1 {
         vg_ver_ok = vg_ver_ok + 1;
         vd_ver_ok = vd_ver_ok + 1;
+        vg_spec_want(digest, sx_hook_view);
     } else if r == 0 {
         vg_ver_bad = vg_ver_bad + 1;
         vd_ver_no = vd_ver_no + 1;
@@ -1197,10 +1355,14 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_ctx_epoch = sx_hook_epoch;
     vt_ctx_pview = sx_hook_parent_view;
     sx_participant_pk(vd_me, vt_ctx_leader);
-    vt_build_ms = VG_BUILD_MS;
-    vt_sel_ms = VG_SEL_MS;
+    vt_build_ms = vg_build_ms;
+    vt_sel_ms = vg_sel_ms;
     let r = 0;
-    if vg_st_on == 1 {
+    if vg_st_on == 1 && pr_fx_take(parent, view, ts_ms, out) == 1 {
+        // a speculative child already built it: nothing to stream
+        vt_n_propose = vt_n_propose + 1;
+        r = 1;
+    } else if vg_st_on == 1 {
         // streamed: the selection goes to the tempolang peers before we
         // execute it, so they rebuild the block while we do
         vt_build_ms = vg_st_ms;
@@ -1299,6 +1461,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     }
     rv_store(out, vt_raw[s], vt_len[s]);
     rv_have(out);
+    vg_spec_want(out, view);
     let e = sb_next % VD_NB;
     sb_len[e] = 0;
     if sb_parse(e, vt_raw[s], vt_len[s]) == 1 {

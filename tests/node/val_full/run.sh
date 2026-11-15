@@ -168,18 +168,24 @@ grep -q ' propose_match=150 .* mp_in=1 .* mp_strike=0 .* build_skip=0 .* build_b
 awk -v f=$D/gaslim.txt '$1 == "B" && $2 == 20 { while ((getline l < f) > 0) print l } { print }' "$OUT/in.txt" | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
 grep -q ' finfail=0 .* txs_built=8160 .* mp_in=60 .* mp_strike=0 .* build_skip=0 build_cut=0 .* propose_ok=150 ' "$OUT/v" || { echo "gas limit selection: FAIL"; fail=1; }
 gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
-grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=280 build_retry=0 .* mp_inc=215 mp_bad=218 mp_seen=241 mp_strike=0 build_empty=0 certify_held_tried=48 certify_held=48 nonce_stale=284 nonce_gap=206 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=0 build_fallback=0 propose_ok=285 .* decoy_tried=36 decoy_built=36 decoy_match=36 .* journal_max=23$' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
+grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 propose_held=95 propose_held_match=95 txblock_tried=216 txblock_match=216 txs_built=280 build_retry=0 .* mp_inc=215 mp_bad=218 mp_seen=241 mp_strike=0 build_empty=0 certify_held_tried=48 certify_held=48 nonce_stale=284 nonce_gap=206 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=0 build_fallback=0 propose_ok=285 .* decoy_tried=36 decoy_built=36 decoy_match=36 .* journal_max=23 rcw_taken=0$' "$OUT/v" || { echo "builder: FAIL"; fail=1; }
 # each block executes once: our own builds are kept verified with their
 # build's state (self_kept: 285 proposals and 36 decoys), and verifying the
 # 95 held blocks and the 285 state-root mutants executes only them on
 # their parent's kept state (exec=380), also with every block finalized 3
 # blocks late (argument 2), where re-applying the unfinalized ancestors
 # took 3-4 executions per verification and proposal
+# The same with two sender recovery workers (argument 3: propose.tl
+# rcw_start, forked once the chain is loaded): each proposal waits for
+# them to finish what was posted, and the selection must come out byte
+# for byte as without them, with senders taken from the workers.
 gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
 for lag in 0 3; do
   "$OUT/voter" 0 $lag < "$OUT/t15.txt" | grep '^voter \|^bench ' | tee "$OUT/v"
   grep -q ' finfail=0 .* propose_match=285 .* txblock_match=216 .* decoy_match=36 self_kept=321 exec=380 ' "$OUT/v" || { echo "kept state, lag $lag: FAIL"; fail=1; }
 done
+"$OUT/voter" 0 0 2 < "$OUT/t15.txt" | grep '^voter ' | tee "$OUT/v"
+grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 .* txblock_tried=216 txblock_match=216 txs_built=280 build_retry=0 .* mp_bad=218 .* rcw_taken=[1-9]' "$OUT/v" || { echo "recovery workers: FAIL"; fail=1; }
 gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" 1 | grep '^voter ' | tee "$OUT/v"
 grep -q ' final=380 finfail=0 .* propose_tried=285 .* build_skip=0 build_cut=28 .* build_fallback=0 propose_ok=285 ' "$OUT/v" || { echo "builder cut: FAIL"; fail=1; }
 gzip -dc tests/node/rpc/devnet_dev/stream.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
@@ -190,7 +196,7 @@ gzip -dc $D/mix.txt.gz > "$OUT/mix.txt"
 m=$(awk 'NR == FNR { h[$1] = "0x" $2; t[$1] = $3; next } $1 == "B" && ($2 in h) && h[$2] == $3 { n++; if (t[$2] > 0) { w++; x += t[$2] } } END { print n + 0, w + 0, x + 0 }' $D/mix_tl.txt "$OUT/mix.txt")
 if [ "$m" = "183 77 235" ]; then echo "mixnet tl-built blocks in the chain: ok"; else echo "mixnet tl-built blocks in the chain: FAIL ($m)"; fail=1; fi
 "$OUT/voter" < "$OUT/mix.txt" | grep '^voter ' | tee "$OUT/v"
-grep -q ' final=1200 finfail=0 .* propose_tried=900 propose_match=900 propose_held=300 propose_held_match=300 txblock_tried=383 txblock_match=383 txs_built=646 build_retry=0 .* build_empty=0 certify_held_tried=150 certify_held=150 nonce_stale=506 nonce_gap=376 build_skip=0 .* build_fallback=0 propose_ok=900 .* decoy_tried=68 decoy_built=68 decoy_match=68 .* journal_max=28$' "$OUT/v" || { echo "mixnet builder: FAIL"; fail=1; }
+grep -q ' final=1200 finfail=0 .* propose_tried=900 propose_match=900 propose_held=300 propose_held_match=300 txblock_tried=383 txblock_match=383 txs_built=646 build_retry=0 .* build_empty=0 certify_held_tried=150 certify_held=150 nonce_stale=506 nonce_gap=376 build_skip=0 .* build_fallback=0 propose_ok=900 .* decoy_tried=68 decoy_built=68 decoy_match=68 .* journal_max=28 rcw_taken=0$' "$OUT/v" || { echo "mixnet builder: FAIL"; fail=1; }
 # 6: the snapshot after SECONDS (exit 3 on removal writes the same one)
 awk '/^B 151 /{exit} {print}' "$OUT/in.txt" > "$OUT/in150.txt"
 "$OUT/val" $PORT "$(cat $D/signing.key.hex)" $D/signing.share "$OUT/genesis.json" 0 "$OUT/j" < "$OUT/in150.txt" > "$OUT/o" 2> "$OUT/e" || true
