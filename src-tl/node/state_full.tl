@@ -450,7 +450,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
     return 0;
 }
 
-fn sf_gc() -> u64 {
+@total fn sf_gc() -> u64 {
     let i = 0;
     while i < SF_OV_MAX fuel SF_OV_MAX {
         if sf_ov_live[i] == 1 {
@@ -828,6 +828,6 @@ fn sfh_oldest() -> u64 {
 }
 
 // Stats for reports.
-fn sf_stats_records() -> u64 { return sf_pn; }
+@total fn sf_stats_records() -> u64 { return sf_pn; }
 fn sf_stats_applied() -> u64 { return sf_applied; }
 @legacy;

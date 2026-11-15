@@ -148,7 +148,7 @@ fn if_bh_get(n: u64, out32: u64) -> u64 {
     return 1;
 }
 
-fn if_bh_reset() -> u64 {
+@total fn if_bh_reset() -> u64 {
     let i = 0;
     while i < 256 fuel 256 {
         if_bh_num[i] = 0;

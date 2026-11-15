@@ -220,6 +220,24 @@ fn vg_stats(force: u64) -> u64 {
         na_eput(47);
         na_enum(vg_n_gnew);
     }
+    if vg_n_st_sent + vg_n_st_in > 0 {
+        na_eputs(bufaddr(vg_m_st));
+        na_enum(vg_n_st_sent);
+        na_eput(47);
+        na_enum(vg_n_st_in);
+        na_eput(47);
+        na_enum(vg_n_st_built);
+        na_eput(47);
+        na_enum(vg_n_st_fail);
+        na_eput(47);
+        na_enum(vg_n_st_miss);
+        na_eput(47);
+        na_enum(vg_n_st_late);
+        na_eput(47);
+        na_enum(vg_n_st_hit);
+        na_eput(47);
+        na_enum(vg_n_st_ms);
+    }
     if dw_on == 1 {
         na_eputs(bufaddr(vg_m_dw));
         na_enum(dw_n_live);
@@ -443,6 +461,12 @@ fn node_start(gen: u64) -> u64 {
             vg_mempool_open();
         } else if tag == 'G' {
             vg_gossip_line();
+        } else if tag == 'Z' {
+            vg_st_on = 1;
+            vg_st_ms = get_dec();
+            if vg_st_ms == 0 {
+                vg_st_ms = VG_BUILD_MS;
+            }
         } else if tag == 'D' {
             vg_devp2p_line();
         } else if tag == 'H' {
@@ -599,6 +623,9 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 }
 
 fn node_tx_in(p: u64, n: u64) -> u64 {
+    if n >= 2 && load8(p) == VG_ST_TAG && load8(p + 1) == 1 {
+        return vg_st_in(p, n);
+    }
     vg_n_gin = vg_n_gin + 1;
     let a = 0;
     if vr_on == 1 {
@@ -608,6 +635,194 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
     }
     vg_n_gnew = vg_n_gnew + a;
     return a;
+}
+
+// --- streamed selections (channel 6, tempolang peers only) ------------------------
+//
+// "Z <ms>" on the node input turns streaming on with a build budget of ms
+// (0: VG_BUILD_MS). Our proposal then selects only what its measured work
+// per transaction fits in the budget and executes all of it (node/propose.tl
+// vt_stream), and between the selection and the execution sends the
+// gossip peers (the "G" lines) the selection: tag VG_ST_TAG, version 1,
+// epoch, view, parent view, timestamp (ms) as u64 LE, the parent digest,
+// our key, the fee recipient (20), the extra data's length (u64) and bytes,
+// the transaction count (u64) and each transaction's hash (32). A peer that
+// holds every transaction rebuilds the block from it (pr_spec) while we
+// build: the same parent, header and transactions give the same digest,
+// and the block is kept verified with its overlay, so our proposal verifies
+// at once (a "hit"). Any difference (a transaction it lacks, a cut, a
+// struck transaction we selected again around) gives another digest, and
+// our block is then verified as usual. Tempo validators register no
+// channel 6 and are never sent one.
+const VG_ST_TAG = 0xf5;
+const VG_ST_CAP = 1048576;
+const VG_ST_HDR = 134;          // 2 + 4 * 8 + 32 + 32 + 20 + 8 + 8 (+ extra, hashes)
+const VG_ST_RING = 8;
+const VG_ST_WAIT_MS = 2000;     // a selection whose parent we lack waits this long
+var vg_st_on: u64;
+var vg_st_ms: u64;
+var vg_st_tx: u64;              // VG_ST_CAP: the selection we send
+var vg_st_rx: u64;              // VG_ST_CAP: the last one received
+var vg_st_rxn: u64;
+var vg_st_have: u64;            // 1: vg_st_rx waits for its parent
+var vg_st_t: u64;
+var vg_st_ring: u64;            // VG_ST_RING * 32: digests rebuilt
+var vg_st_ri: u64;
+var vg_st_dig: [u8; 32];
+var vg_st_led: [u8; 32];
+var vg_n_st_sent: u64;
+var vg_n_st_in: u64;
+var vg_n_st_built: u64;
+var vg_n_st_fail: u64;
+var vg_n_st_miss: u64;          // a transaction not in our pool
+var vg_n_st_late: u64;          // its parent never came
+var vg_n_st_hit: u64;           // a proposal we had rebuilt
+var vg_n_st_ms: u64;            // the rebuilds' time (ms)
+var vg_m_st: [u8; 48] = " stream sent/in/built/fail/miss/late/hit/ms ";
+
+fn vg_st_init() -> u64 {
+    if vg_st_tx == 0 {
+        vg_st_tx = arena_alloc(VG_ST_CAP);
+        vg_st_rx = arena_alloc(VG_ST_CAP);
+        vg_st_ring = arena_alloc(32 * VG_ST_RING);
+    }
+    return 0;
+}
+
+// Sends the selection pr_begin made (pr_sel, pr_b_ts) for view.
+fn vg_st_send(view: u64) -> u64 {
+    if pr_nsel == 0 || VG_ST_HDR + vt_extra_n + 32 * pr_nsel > VG_ST_CAP {
+        return 0;
+    }
+    vg_st_init();
+    let b = vg_st_tx;
+    store8(b, VG_ST_TAG);
+    store8(b + 1, 1);
+    store64(b + 2, vt_ctx_epoch);
+    store64(b + 10, view);
+    store64(b + 18, vt_ctx_pview);
+    store64(b + 26, pr_b_ts);
+    mem_copy(b + 34, imp_p_hash, 32);
+    mem_copy(b + 66, vt_ctx_leader, 32);
+    mem_copy(b + 98, vt_fee_recipient, 20);
+    store64(b + 118, vt_extra_n);
+    let p = b + 126;
+    if vt_extra_n > 0 {
+        mem_copy(p, vt_extra, vt_extra_n);
+        p = p + vt_extra_n;
+    }
+    store64(p, pr_nsel);
+    p = p + 8;
+    let i = 0;
+    while i < pr_nsel fuel PR_MAXTX {
+        mem_copy(p, mp_h + pr_sel[i] * 32, 32);
+        p = p + 32;
+        i = i + 1;
+    }
+    vg_n_st_sent = vg_n_st_sent + 1;
+    return node_gossip_tx(b, p - b);
+}
+
+fn vg_st_in(p: u64, n: u64) -> u64 {
+    vg_n_st_in = vg_n_st_in + 1;
+    if n < VG_ST_HDR || n > VG_ST_CAP || vt_ready == 0 || pr_ready == 0 {
+        return 0;
+    }
+    vg_st_init();
+    mem_copy(vg_st_rx, p, n);
+    vg_st_rxn = n;
+    vg_st_have = 1;
+    vg_st_t = sk_now_ms();
+    vg_st_try();
+    return 0;
+}
+
+// Rebuilds the waiting selection once its parent is here.
+fn vg_st_try() -> u64 {
+    if vg_st_have == 0 {
+        return 0;
+    }
+    let b = vg_st_rx;
+    let n = vg_st_rxn;
+    let xn = load64(b + 118);
+    if xn > n || 126 + xn + 8 > n {
+        vg_st_have = 0;
+        return 0;
+    }
+    let q = b + 126 + xn;
+    let k = load64(q);
+    q = q + 8;
+    if k == 0 || k > PR_MAXTX || (q - b) + 32 * k > n {
+        vg_st_have = 0;
+        return 0;
+    }
+    let parent = b + 34;
+    if vt_have_tip == 0 || mem_eq(parent, vt_tip, 32) == 0 {
+        let s = vt_find(parent);
+        if s == VT_NONE {
+            if sk_now_ms() > vg_st_t + VG_ST_WAIT_MS {
+                vg_st_have = 0;
+                vg_n_st_late = vg_n_st_late + 1;
+            }
+            return 0;
+        }
+    }
+    vg_st_have = 0;
+    let i = 0;
+    while i < k fuel PR_MAXTX {
+        let s = mp_find(q + 32 * i);
+        if s == MP_NONE {
+            vg_n_st_miss = vg_n_st_miss + 1;
+            return 0;
+        }
+        pr_sel[i] = s;
+        i = i + 1;
+    }
+    pr_nsel = k;
+    // the leader's header fields, ours restored after
+    let fr = vt_fee_recipient;
+    let co = vt_ctx_on;
+    let ce = vt_ctx_epoch;
+    let cp = vt_ctx_pview;
+    mem_copy(vg_st_led, b + 66, 32);
+    vt_ctx_epoch = load64(b + 2);
+    vt_ctx_pview = load64(b + 18);
+    mem_copy(vt_ctx_leader, vg_st_led, 32);
+    vt_fee_recipient = b + 98;
+    vt_extra = b + 126;
+    vt_extra_n = xn;
+    vt_ctx_on = 0;
+    let t0 = sk_now_ms();
+    let v = pr_spec(parent, load64(b + 10), load64(b + 26), bufaddr(vg_st_dig));
+    vg_n_st_ms = vg_n_st_ms + sk_now_ms() - t0;
+    vt_fee_recipient = fr;
+    vt_extra_n = 0;
+    vt_ctx_on = co;
+    vt_ctx_epoch = ce;
+    vt_ctx_pview = cp;
+    pr_nsel = 0;
+    if v == 1 {
+        vg_n_st_built = vg_n_st_built + 1;
+        mem_copy(vg_st_ring + 32 * (vg_st_ri % VG_ST_RING), bufaddr(vg_st_dig), 32);
+        vg_st_ri = vg_st_ri + 1;
+    } else {
+        vg_n_st_fail = vg_n_st_fail + 1;
+    }
+    return v;
+}
+
+fn vg_st_rebuilt(d: u64) -> u64 {
+    if vg_st_ring == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < VG_ST_RING fuel VG_ST_RING {
+        if mem_eq(vg_st_ring + 32 * i, d, 32) == 1 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
 }
 
 // --- devp2p (net/dpeers.tl) ---------------------------------------------------------
@@ -723,6 +938,7 @@ fn node_idle(now: u64) -> u64 {
         dw_set_head(vt_tip, vt_tip_num);
         dw_poll(now);
     }
+    vg_st_try();
     return vr_poll();
 }
 
@@ -764,6 +980,9 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
         vg_ver_bad = vg_ver_bad + 1;
         vt_ctx_on = 0;
         return 0;
+    }
+    if vg_st_rebuilt(digest) == 1 {
+        vg_n_st_hit = vg_n_st_hit + 1;
     }
     let r = vt_node_verify(parent, digest);
     vt_ctx_on = 0;
@@ -886,7 +1105,20 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     sx_participant_pk(vd_me, vt_ctx_leader);
     vt_build_ms = VG_BUILD_MS;
     vt_sel_ms = VG_SEL_MS;
-    let r = vt_node_propose(parent, view, ts_ms, out);
+    let r = 0;
+    if vg_st_on == 1 {
+        // streamed: the selection goes to the tempolang peers before we
+        // execute it, so they rebuild the block while we do
+        vt_build_ms = vg_st_ms;
+        vt_stream = 1;
+        if pr_begin(parent, view, ts_ms) == 1 {
+            vg_st_send(view);
+            r = pr_end(parent, view, out);
+        }
+        vt_stream = 0;
+    } else {
+        r = vt_node_propose(parent, view, ts_ms, out);
+    }
     vt_extra_n = 0;
     if r != 1 {
         // the voter asks again on every step until the view ends: count

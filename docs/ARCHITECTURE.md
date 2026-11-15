@@ -38,15 +38,15 @@ document until it has them.
 | Mixed devnet (4 tempo + 3 tl) throughput ramp | every tx landed up to 6,000 tx/s; 5,187.0 tx/s at 7,000 (328,654 of 425,270) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: scripts/mixnet/ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
 | Validator CPU per landed tx at 6,000 tx/s | tl 144 us (0.77 cores) vs tempo 162 us (0.87 cores) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
 | tl-majority soak under faults | 92 faults in 85 min, 170,997 (node, height) pairs to block 26,023 with 0 hash or root mismatches, 129,346 digests on a tempo node, no fork | [#257](https://github.com/tempoxyz/tempolang/pull/257) | [898020b9b5](https://github.com/tempoxyz/tempolang/commit/898020b9b5) | box: scripts/mixnet/soak.sh --cool, check.sh, tl-audit.sh; CI [43643657773](https://github.com/tempoxyz/tempolang/actions/runs/43643657773) |
-| Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | MERGE | CI on that commit: `tlc check0`'s units line, tests/units |
+| Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | [522c703](https://github.com/tempoxyz/tempolang/commit/522c703) | CI on that commit: `tlc check0`'s units line, tests/units |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | EEST blockchain tests (vendored smoke subset) | every test passes, every importer mutant caught | [#79](https://github.com/tempoxyz/tempolang/pull/79) | [f67dc0e482](https://github.com/tempoxyz/tempolang/commit/f67dc0e482) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) (job evm-bc) |
-| Follower synced from peers over devp2p alone (eth/68 blocks, tempo/1 certificates), no RPC | tlnet: 121 blocks from genesis all ok, every one finalized (own or descendant certificate), hashes equal the validators'; tempo v1.18.3 devnet: 1,273 blocks all ok, live lag p50 848 ms / p90 1.07 s | [#276](https://github.com/tempoxyz/tempolang/pull/276) | (next docs change) | CI `test (tlnet)` (tests/node/tlnet/p2p.sh) |
-| EEST v5.4.0 state tests in full (tests/evm/eest.sh, every state test at Cancun, Prague and Osaka) | 55,233/55,233: Cancun 16,847, Prague 18,869, Osaka 19,517 (the 60,309 once quoted has no run behind it) | [#274](https://github.com/tempoxyz/tempolang/pull/274) | (next docs change) | CI eest workflow: [43649009818](https://github.com/tempoxyz/tempolang/actions/runs/43649009818) |
-| secp256k1 recovery scalars: safegcd inversion (1/Z mod p, 1/r mod n) and exact 64-bit GLV split | inversion 1.5 us vs 3.6-4.1 us, split 0.3-0.5 us vs 1.6-2.4 us (two of each per recovery); ecrecover A/B best 15.7k vs 14.8k /s (shared Hand, nice 15, noisy) | #283 | (next docs change) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
-| secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | #283 | (next docs change) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
+| Follower synced from peers over devp2p alone (eth/68 blocks, tempo/1 certificates), no RPC | tlnet: 121 blocks from genesis all ok, every one finalized (own or descendant certificate), hashes equal the validators'; tempo v1.18.3 devnet: 1,273 blocks all ok, live lag p50 848 ms / p90 1.07 s | [#276](https://github.com/tempoxyz/tempolang/pull/276) | [e15bf17](https://github.com/tempoxyz/tempolang/commit/e15bf17) | CI `test (tlnet)` (tests/node/tlnet/p2p.sh) |
+| EEST v5.4.0 state tests in full (tests/evm/eest.sh, every state test at Cancun, Prague and Osaka) | 55,233/55,233: Cancun 16,847, Prague 18,869, Osaka 19,517 (the 60,309 once quoted has no run behind it) | [#274](https://github.com/tempoxyz/tempolang/pull/274) | [0dbf00c](https://github.com/tempoxyz/tempolang/commit/0dbf00c) | CI eest workflow: [43649009818](https://github.com/tempoxyz/tempolang/actions/runs/43649009818) |
+| secp256k1 recovery scalars: safegcd inversion (1/Z mod p, 1/r mod n) and exact 64-bit GLV split | inversion 1.5 us vs 3.6-4.1 us, split 0.3-0.5 us vs 1.6-2.4 us (two of each per recovery); ecrecover A/B best 15.7k vs 14.8k /s (shared Hand, nice 15, noisy) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
+| secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | (next docs change) | Hand: tests/node/par/run.sh |
 
 Unreferenced (no number here, or no run on record):
@@ -342,18 +342,21 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 0.3% of src-tl function lines.
+Ratchet: checked >= 0.6% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 869 | 0.4% |
+| checked (by default or `@total`) | 1,436 | 0.6% |
 | `@trusted` | 194 | 0.1% |
-| legacy, unchecked (`@legacy;` files) | 227,187 | 99.5% |
-| total | 228,250 | |
+| legacy, unchecked (`@legacy;` files) | 227,270 | 99.3% |
+| total | 228,900 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
-names and types at compile time and trap at run time.
+names and types at compile time and trap at run time. In src-tl/node/,
+567 of 52,172 function lines (1.1%) are checked: `@total` on the 58
+functions whose every trap site the checker proves and whose callees are
+all checked, in both the follower and the validator builds (from 0).
 
 Trusted functions (`scripts/meter.sh --rows` prints these rows):
 
@@ -1022,6 +1025,37 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   transaction sent to the tempo RPC landed; 93% of the mempool-only ones
   did, as a candidate's transactions leave the mempool when it is verified
   and do not come back if that candidate is nullified.
+- **Streamed selections** (tl to tl only): a verifier normally executes
+  a proposal only once the whole block arrives, after the leader has
+  executed it, so every view pays for execution twice, one run after the
+  other. With "Z <ms>" on the node input, node_propose is split in two
+  (node/propose.tl pr_begin: the state at the parent and the selection;
+  pr_end: execute and seal). Between the halves val_glue sends the gossip
+  peers the selection: epoch, view, parent view, timestamp, parent digest,
+  leader key, fee recipient, extra data and the transactions' hashes in
+  order (tag 0xf5 on channel 6). A peer that holds every transaction
+  rebuilds the block while the leader executes it (pr_spec: the same
+  parent, header fields and transactions, executed and sealed as our own
+  build is, kept verified with its overlay). When the leader's block has
+  the digest the peer built, the keccak of the header covers every root
+  and the transactions root, so the block verifies at once, with no
+  second execution and no wait for its bytes. Anything that differs (a
+  transaction the peer lacks, an overrun cut, a struck transaction the
+  leader selected around) gives another digest, and the block is then
+  verified as usual, so no validity rule changes. To keep the two builds
+  the same, a streaming leader selects only what its measured work per
+  transaction fits in the budget and executes all of it (vt_stream: no
+  9/8 slack, and the deadline cuts only past twice the budget). Tempo
+  v1.18.3 registers channels 0..5 only and drops a connection that sends
+  on another, and its verifier waits for the full block from marshal, so
+  tempo validators are never sent one: in a mixed network it shortens
+  tl-led views (the leader's tl peers vote as soon as its proposal is
+  seen, so notarization waits on the second-fastest tempo verifier, not
+  the fourth-fastest of six). tests/node/tlnet/rpc.sh runs with it on
+  (STREAM=1, the default): on the five tl validators, 10 proposals with
+  transactions were streamed, the other four rebuilt each (40 of 40) and
+  all 40 verified as the block they had rebuilt, with every digest the
+  same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets.
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
@@ -1418,6 +1452,22 @@ receipts, eth_getLogs over 10, 100 and 1000 blocks and by address, eth_call,
 debug_traceTransaction with callTracer, eth_getProof, eth_sendRawTransaction
 of included txs) driven by `drivers/rpc_bench.tl` (a closed loop of C
 kept-alive connections), p50 / p99 per method, mixed and alone.
+
+Encoded answers (`node/rpc_cache.tl`): each stored block's eth_getBlockBy*
+objects (hashes and full), its receipts and its logs are kept as the exact
+bytes the writer produced, in a 1 GiB ring, written on first read and, with
+workers, for the head and as many older blocks as 4 ms allows before each
+generation's fork, so every worker starts with them.
+eth_getTransactionReceipt and eth_getBlockReceipts copy receipts; eth_getLogs
+copies a block's whole log run when unfiltered, skips a block whose logs bloom
+has none of the filter's addresses, and otherwise matches the kept addresses
+and topics without decoding the block. `tests/node/rpc` asks each fixture's
+block, receipt and log requests twice with and without the cache (the `H`
+line's fifth number 1) and requires identical bytes (3748 answers); replaying
+devnet_dev's 1092 such requests 30 times takes 4.1 s with it and 9.8 s
+without (import included). With workers the summary line adds rwp_gens,
+rwp_warm_us, rwp_fork_us and rwp_fork_max_us (per generation: the warm-up,
+the forks, the worst forks).
 
 eth_getProof (`node/rpc_proof.tl`) answers up to 5000 blocks below the
 head, as rpc.tempo.xyz runs reth (`--rpc.eth-proof-window 5000`; reth's

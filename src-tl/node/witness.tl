@@ -71,7 +71,7 @@ fn wt_init() -> u64 {
 }
 
 // Drops every node (a new block); the witness table stays.
-fn wt_reset() -> u64 {
+@total fn wt_reset() -> u64 {
     wn_n = 1;                 // node 0 = the empty trie
     wn_kind[0] = WK_EMPTY;
     wn_h[0] = 0;

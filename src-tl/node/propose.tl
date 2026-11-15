@@ -88,6 +88,11 @@ var vt_build_ms: u64;       // build deadline in ms (0: none; set by the glue)
 var vt_build_maxtx: u64;    // seal after this many executed txs (0: no cap; drivers)
 var vt_sel_ms: u64;         // the selection's own time budget in ms (0: none; set by the glue)
 var vt_self_check: u64;     // 1: verify each own block as a peer's (drivers)
+var vt_stream: u64;         // 1: peers rebuild the selection (val_glue): no slack, no deadline cut
+var pr_b_ts: u64;           // pr_begin's header timestamp
+var pr_b_n: u64;            // and its unfinalized ancestors
+var vt_n_spec: u64;         // pr_spec builds sealed verified
+var vt_n_spec_fail: u64;    // pr_spec builds that failed
 var pr_buf: u64;
 var pr_p: u64;
 var pr_stk: [u64; 16];
@@ -935,7 +940,7 @@ fn pr_lane_of(s: u64) -> u64 {
 }
 
 // Empties every lane (the entries stay classified).
-fn pr_lclear() -> u64 {
+@total fn pr_lclear() -> u64 {
     let i = 0;
     while i < PR_LT fuel PR_LT {
         pr_lt[i] = 0;
@@ -1540,7 +1545,10 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         if vt_build_ms > el {
             left = vt_build_ms - el;
         }
-        let c = left * 1000000 / (pr_xns + pr_zns) * 9 / 8 + 64;
+        let c = left * 1000000 / (pr_xns + pr_zns);
+        if vt_stream == 0 {
+            c = c * 9 / 8 + 64;
+        }
         if c < maxn {
             maxn = c;
             pr_selcap = c;
@@ -1676,7 +1684,11 @@ fn pr_build(ts: u64, view: u64) -> u64 {
     imp_build = 1;
     imp_b_skip = 1;
     imp_b_deadline = 0;
-    if vt_build_ms > 0 {
+    if vt_build_ms > 0 && vt_stream == 1 && pr_xns > 0 {
+        // peers execute the selection whole: cut only an overrun of twice
+        // the deadline (then they verify our block as usual)
+        imp_b_deadline = pr_t0 + 2 * vt_build_ms;
+    } else if vt_build_ms > 0 {
         // leave the measured time sealing takes (at most a third)
         let z = pr_nsel * pr_zns / 1000000;
         if z > vt_build_ms / 3 {
@@ -1839,20 +1851,17 @@ fn pr_fail(code: u64) -> u64 {
     return 0;
 }
 
-fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
-    vt_init();
-    pr_init();
-    pr_t0 = imp_now_ms();
-    vt_n_propose = vt_n_propose + 1;
-    // State and parent record at parent: the tip, or a verified candidate
-    // with its unfinalized ancestors applied.
+// State and parent record at parent: the tip, or a verified candidate
+// with its unfinalized ancestors applied. The number of those ancestors,
+// else VT_NONE with vt_propose_code set (the state rewound).
+fn pr_at_parent(parent: u64) -> u64 {
     let n = 0;
+    let c = 0;
     if vt_have_tip == 0 || mem_eq(parent, vt_tip, 32) == 0 {
         let s = vt_find(parent);
         if s == VT_NONE {
-            return pr_fail(PR_NOPARENT);
-        }
-        if vt_st[s] != VT_VALID {
+            c = PR_NOPARENT;
+        } else if vt_st[s] != VT_VALID {
             // a parent that arrived after its view (fetched, or a block
             // the voter never asked about): verify it and its ancestors
             let save = vt_ctx_on;
@@ -1861,20 +1870,41 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             vt_ctx_on = save;
             s = vt_find(parent);
             if pv != 1 || s == VT_NONE || vt_st[s] != VT_VALID {
+                c = PR_UNVERIFIED;
                 if pv == 0 {
-                    return pr_fail(PR_INVALID);
+                    c = PR_INVALID;
                 }
-                return pr_fail(PR_UNVERIFIED);
             }
         }
-        n = vt_path(s);
-        if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
-            return pr_fail(PR_NOPATH);
+        if c == 0 {
+            n = vt_path(s);
+            if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
+                c = PR_NOPATH;
+            }
         }
     }
-    let ae = pr_reapply(n);
-    if ae != 0 {
-        return pr_fail(ae);
+    if c == 0 {
+        c = pr_reapply(n);
+    }
+    if c != 0 {
+        vt_rewind();
+        vt_propose_code = c;
+        return VT_NONE;
+    }
+    return n;
+}
+
+// The first half of node_propose: the state at parent and the selection
+// (pr_sel, pr_nsel; pr_b_ts the header timestamp). 1, else 0 (pr_fail).
+// val_glue sends the selection to tempolang peers between the halves.
+fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> u64 {
+    vt_init();
+    pr_init();
+    pr_t0 = imp_now_ms();
+    vt_n_propose = vt_n_propose + 1;
+    let n = pr_at_parent(parent);
+    if n == VT_NONE {
+        return pr_fail(vt_propose_code);
     }
     let ts = ts_ms;
     if ts <= imp_p_ms {
@@ -1887,6 +1917,58 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pr_ms_exec = 0;
     pr_select(ts, view);
     pr_ms_sel = imp_now_ms() - pr_t0;
+    pr_b_ts = ts;
+    pr_b_n = n;
+    return 1;
+}
+
+fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if pr_begin(parent, view, ts_ms) != 1 {
+        return 0;
+    }
+    return pr_end(parent, view, out);
+}
+
+// A peer's streamed selection rebuilt (val_glue): the glue set pr_sel /
+// pr_nsel to its mempool slots, the consensus context, extra data and fee
+// recipient to the leader's; the block is executed and sealed as our own
+// would be (pr_seal: kept verified with its overlay when nothing was
+// struck, else verified as a peer's), so the leader's block, when it has
+// the same digest, verifies at once. 1 with the digest at out, else 0.
+fn pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
+    vt_init();
+    pr_init();
+    let keep = pr_nsel;
+    let n = pr_at_parent(parent);
+    if n == VT_NONE || ts <= imp_p_ms {
+        vt_rewind();
+        vt_n_spec_fail = vt_n_spec_fail + 1;
+        return 0;
+    }
+    pr_nsel = keep;
+    let bms = vt_build_ms;
+    vt_build_ms = 0;
+    let e = pr_build(ts, view);
+    vt_build_ms = bms;
+    let v = 0;
+    if e == 0 {
+        v = pr_seal(parent, ts, view, out);
+    } else {
+        vt_rewind();
+    }
+    if v == 1 {
+        vt_n_spec = vt_n_spec + 1;
+    } else {
+        vt_n_spec_fail = vt_n_spec_fail + 1;
+    }
+    return v;
+}
+
+// The second half: execute the selection, seal it (digest at out). 1, else 0.
+fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
+    let ts = pr_b_ts;
+    let n = pr_b_n;
+    let ae = 0;
     let e = pr_build(ts, view);
     // A struck tx may have held back another at its nonce (a replacement):
     // select again without it, and execute again only when that changes

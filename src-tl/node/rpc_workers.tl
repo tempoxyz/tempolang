@@ -348,11 +348,20 @@ fn rwp_child(ctl: u64) -> u64 {
 }
 
 // The follower, about to wait for input: a fresh generation when the head
-// moved since the live one was forked.
+// moved since the live one was forked. Times its parts
+// (node/rpc_cache.tl rjc_warm, then the forks) for the summary line.
+var rwp_gens: u64;
+var rwp_warm_ns: u64;
+var rwp_fork_ns: u64;
+var rwp_fork_max: u64;
 fn rwp_fresh() -> u64 {
     if rwp_n == 0 || rh_lfd == 0 || rwp_gen == rpc_n_blocks + 1 {
         return 0;
     }
+    let t0 = rjc_now();
+    rjc_warm();
+    let t1 = rjc_now();
+    rwp_warm_ns = rwp_warm_ns + (t1 - t0);
     if rwp_ctl_w == 0 {
         // first generation: a non-blocking listener, so a worker that loses
         // an accept to another goes back to poll
@@ -400,6 +409,12 @@ fn rwp_fresh() -> u64 {
     syscall6(3, cr, 0, 0, 0, 0, 0);
     rwp_ctl_w = cw + 1;
     rwp_gen = rpc_n_blocks + 1;
+    let df = rjc_now() - t1;
+    rwp_gens = rwp_gens + 1;
+    rwp_fork_ns = rwp_fork_ns + df;
+    if df > rwp_fork_max {
+        rwp_fork_max = df;
+    }
     return 0;
 }
 @legacy;

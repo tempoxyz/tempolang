@@ -106,7 +106,7 @@ fn flt_rand() -> u64 {
     return z ^ (z >> 31);
 }
 
-fn flt_best() -> u64 {
+@total fn flt_best() -> u64 {
     if rs_have == 0 {
         return 0;
     }
