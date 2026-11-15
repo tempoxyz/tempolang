@@ -1846,9 +1846,9 @@ var tf_a: u64;           // factory address
         return 0;
     }
     tf_inited = 1;
-    tf_b = arena_alloc(1024);
+    tf_b = nd_alloc(1024);
     tf_dcap = 16384;
-    tf_d = arena_alloc(tf_dcap);
+    tf_d = nd_alloc(tf_dcap);
     tf_t_created = np_c32(0x44f7b8011db3e364, 0x7a530b4ff635726d, 0xe5fafc8fa8ad10f0, 0xf31c0eb9dd52fc65);
     tf_t_role = np_c32(0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
     tf_a = np_c20(0x20fc0000);
@@ -1879,7 +1879,7 @@ fn tf_addr(sender20: u64, salt32: u64, out20: u64) -> u64 {
 fn tf_dneed(sz: u64) -> u64 {
     if sz > tf_dcap {
         tf_dcap = (sz + 1048575) / 1048576 * 1048576;
-        tf_d = mmap(tf_dcap);
+        tf_d = nd_mmap(tf_dcap);
     }
     return 0;
 }

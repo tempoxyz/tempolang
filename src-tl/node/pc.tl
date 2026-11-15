@@ -148,7 +148,7 @@ fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
 
 // ---- metered storage context (storage/evm.rs) ------------------------------
 
-fn np_use(g: u64) -> u64 {
+@total fn np_use(g: u64) -> u64 {
     if ev_use(g) == 0 {
         return NP_OOG;
     }
@@ -412,9 +412,9 @@ fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
 // (TIP-20 UserRewardInfo, FeeAMM Pool, TIP-403 PolicyData).
 var np_gl: u64;
 // np_gl and the buffers made with it, on first use.
-@once fn np_gl_once() -> u64 {
+@total @once fn np_gl_once() -> u64 {
     if np_gl == 0 {
-        np_gl = arena_alloc(32);
+        np_gl = nd_alloc(32);
     }
     return 0;
 }

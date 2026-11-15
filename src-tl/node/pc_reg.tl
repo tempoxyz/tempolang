@@ -27,7 +27,7 @@ var rg_t: u64;           // MasterRegistered topic
         return 0;
     }
     rg_inited = 1;
-    rg_b = arena_alloc(32 * 8);
+    rg_b = nd_alloc(32 * 8);
     rg_t = np_c32(0xb5c59136d5edcbb7, 0x8af73e696fa65a73, 0xa2856c847f832a8d, 0x7be05cff85629015);
     return 0;
 }

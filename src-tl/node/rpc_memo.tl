@@ -81,8 +81,8 @@ fn rjm_init() -> u64 {
         return 1;
     }
     rjm_mem = p;
-    rjm_scr = mmap(RJM_MAXV);
-    rjm_kb = mmap(RJM_KCAP);
+    rjm_scr = nd_mmap(RJM_MAXV);
+    rjm_kb = nd_mmap(RJM_KCAP);
     return 0;
 }
 

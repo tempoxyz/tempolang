@@ -299,9 +299,9 @@ fn ca_verify_in(c: u64, inner32: u64) -> u64 {
 var sh_hash: u64;
 
 // sh_hash and the buffers made with it, on first use.
-@once fn sh_hash_once() -> u64 {
+@total @once fn sh_hash_once() -> u64 {
     if sh_hash == 0 {
-        sh_hash = arena_alloc(32);
+        sh_hash = nd_alloc(32);
     }
     return 0;
 }

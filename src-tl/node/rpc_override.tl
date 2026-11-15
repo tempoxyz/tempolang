@@ -242,7 +242,7 @@ fn ro_u256(a: u64, n: u64, dst: u64) -> u64 {
 
 // The low 64 bits of a 32-byte big-endian word; ro_big 1 when it is larger.
 var ro_big: u64;
-fn ro_low64(w: u64) -> u64 {
+@total @span(w, 32) fn ro_low64(w: u64) -> u64 {
     ro_big = 0;
     let j = 0;
     while j < 24 fuel 24 {
@@ -253,7 +253,7 @@ fn ro_low64(w: u64) -> u64 {
     }
     let v = 0;
     j = 24;
-    while j < 32 fuel 8 {
+    while j < 32 fuel 32 {
         v = (v << 8) | load8(w + j);
         j = j + 1;
     }

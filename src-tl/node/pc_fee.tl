@@ -37,7 +37,7 @@ var fe_t_rebal: u64;
         return 0;
     }
     fe_inited = 1;
-    fe_b = arena_alloc(1024);
+    fe_b = nd_alloc(1024);
     fe_t_mint = np_c32(0xf114ca9eb82947af, 0x39f957fa726280fd, 0x3d5d81c3d7635a4a, 0xeb5c302962856eba);
     fe_t_user = np_c32(0xabc7758d4ca817ce, 0x0d125eb731121a13, 0x04c36077b791253b, 0xe835b95472368856);
     fe_t_val = np_c32(0x6eb51f8f7e857fb2, 0xcaf4257da4219a86, 0xadeed7128412764e, 0x41334968165f5f0c);

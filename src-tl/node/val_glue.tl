@@ -985,8 +985,8 @@ var vg_m_st2: [u8; 24] = " stream carried/added ";
 
 @once fn vg_st_init() -> u64 {
     if vg_st_tx == 0 {
-        vg_st_tx = arena_alloc(VG_ST_CAP);
-        vg_st_rx = arena_alloc(VG_ST_CAP);
+        vg_st_tx = nd_alloc(VG_ST_CAP);
+        vg_st_rx = nd_alloc(VG_ST_CAP);
         vg_st_ring = arena_alloc(32 * VG_ST_RING);
     }
     return 0;

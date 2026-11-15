@@ -28,7 +28,7 @@ var cc_b: u64;           // scratch words cc_b + 32k, k < 8
     }
     cc_inited = 1;
     cc_a = np_c20(0xc077e000);
-    cc_b = arena_alloc(32 * 8);
+    cc_b = nd_alloc(32 * 8);
     return 0;
 }
 
