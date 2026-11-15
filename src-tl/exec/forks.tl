@@ -49,7 +49,7 @@
     return state_sstore(addr20, slot32, val32);
 }
 
-@trusted("arena_alloc halts when the arena is full") fn fk_alloc(n: u64) -> u64 {
+@trusted("arena_alloc halts when the arena is full") @span(return, n) fn fk_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 

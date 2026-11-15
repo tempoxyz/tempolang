@@ -16,5 +16,6 @@ sound $B 0x50d90000 3000 $B/tlc 16
 sound $B 0x50db0000 1000 $B/tlc 32
 sound $B 0x50dd0000 3000 $B/tlc 64
 sound $B 0x50df0000 2000 $B/tlc 128
+sound $B 0x50e10000 2000 $B/tlc 256
 caps $B 0xca960000 5000 $B/tlc
 caps $B 0xca980000 5000 $B/tlc 1

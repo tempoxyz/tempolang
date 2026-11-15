@@ -54,31 +54,20 @@ fn ct_ag_mul() -> u64 {
     return 0;
 }
 
-// Big-endian u64 of the 8 bytes at a.
-// ct-public: a
-fn ct_ag_be64(a: u64) -> u64 {
+// Big-endian u64 of ag_pad[o..o+8].
+// ct-public: o
+@pre(o <= 8) fn ct_ag_be64(o: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        v = (v << 8) | load8(a + i);
+        v = (v << 8) | ag_pad[o + i];
         i = i + 1;
     }
     return v;
 }
 
-// X = (X ^ the k <= 16 bytes at a, zero padded) * H.
-// ct-public: a k
-fn ct_ag_absorb(a: u64, k: u64) -> u64 {
-    let i = 0;
-    while i < 16 fuel 16 {
-        ag_pad[i] = 0;
-        i = i + 1;
-    }
-    let j = 0;
-    while j < k fuel 16 {
-        ag_pad[j] = load8(a + j);
-        j = j + 1;
-    }
+// X = (X ^ ag_pad) * H.
+fn ct_ag_absorb() -> u64 {
     let hi = 0;
     let lo = 0;
     let b = 0;
@@ -93,30 +82,41 @@ fn ct_ag_absorb(a: u64, k: u64) -> u64 {
     return 0;
 }
 
-// GHASH update_padded over n bytes at a.
+// GHASH update_padded over n bytes at a: each 16-byte block, the last
+// zero padded, into ag_pad and absorbed.
+@span(a, n) @pre(n <= AG_CMAX)
 fn ag_feed(a: u64, n: u64) -> u64 {
-    let off = 0;
-    while off < n fuel 4294967297 {
-        let k = n - off;
-        if k > 16 {
-            k = 16;
+    let nb = (n + 15) / 16;
+    let blk = 0;
+    while blk < nb fuel 4294967297 {
+        let off = 16 * blk;
+        let j = 0;
+        while j < 16 fuel 16 {
+            let v = 0;
+            let q = off + j;
+            if q < n {
+                v = load8(a + q);
+            }
+            ag_pad[j] = v;
+            j = j + 1;
         }
-        ct_ag_absorb(a + off, k);
-        off = off + k;
+        ct_ag_absorb();
+        blk = blk + 1;
     }
     return 0;
 }
 
 // H = E_K(0), X = 0, J0 = nonce || 0 0 0 1, S = E_K(J0).
+@span(nonce, 12)
 fn ag_begin(nonce: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
         ag_pad[i] = 0;
         i = i + 1;
     }
-    aes_encrypt_block(bufaddr(ag_pad), bufaddr(ag_pad));
-    ag_h[0] = ct_ag_be64(bufaddr(ag_pad));
-    ag_h[1] = ct_ag_be64(bufaddr(ag_pad) + 8);
+    aes_encrypt_block(ag_pad, ag_pad);
+    ag_h[0] = ct_ag_be64(0);
+    ag_h[1] = ct_ag_be64(8);
     ag_x[0] = 0;
     ag_x[1] = 0;
     let j = 0;
@@ -128,11 +128,12 @@ fn ag_begin(nonce: u64) -> u64 {
     ag_j0[13] = 0;
     ag_j0[14] = 0;
     ag_j0[15] = 1;
-    aes_encrypt_block(bufaddr(ag_j0), bufaddr(ag_s));
+    aes_encrypt_block(ag_j0, ag_s);
     return 0;
 }
 
 // The length block, then S ^= GHASH (the full tag in ag_s).
+@pre(aad_n <= AG_CMAX && n <= AG_CMAX)
 fn ag_finish(aad_n: u64, n: u64) -> u64 {
     ag_x[0] = ag_x[0] ^ (aad_n * 8);
     ag_x[1] = ag_x[1] ^ (n * 8);
@@ -151,23 +152,15 @@ fn ct_ag_tagx() -> u64 {
     return 0;
 }
 
-// dst[0..k] = src[0..k] ^ ag_ks[0..k].
-// ct-public: src dst k
-fn ct_ag_xor(src: u64, dst: u64, k: u64) -> u64 {
-    let i = 0;
-    while i < k fuel 64 {
-        store8(dst + i, load8(src + i) ^ ag_ks[i]);
-        i = i + 1;
-    }
-    return 0;
-}
-
 // Ctr32BE keystream over n bytes from src to dst, the first counter block
-// J0 + 1 (the counter wraps mod 2^32 like the crate's).
+// J0 + 1 (the counter wraps mod 2^32 like the crate's): block blk's four
+// counters from 2 + 4 blk.
+@span(src, n, dst, n) @pre(n <= AG_CMAX)
 fn ag_ctr_apply(src: u64, dst: u64, n: u64) -> u64 {
-    let c = 2;
-    let off = 0;
-    while off < n fuel 1073741825 {
+    let nb = (n + 63) / 64;
+    let blk = 0;
+    while blk < nb fuel 1073741825 {
+        let c = (2 + 4 * blk) & 4294967295;
         let b = 0;
         while b < 4 fuel 4 {
             let j = 0;
@@ -182,18 +175,22 @@ fn ag_ctr_apply(src: u64, dst: u64, n: u64) -> u64 {
             ag_ctr[16 * b + 15] = v & 255;
             b = b + 1;
         }
-        aes_encrypt4(bufaddr(ag_ctr), bufaddr(ag_ks));
-        let k = n - off;
-        if k > 64 {
-            k = 64;
+        aes_encrypt4(ag_ctr, ag_ks);
+        let off = 64 * blk;
+        let i = 0;
+        while i < 64 fuel 64 {
+            let q = off + i;
+            if q < n {
+                store8(dst + q, load8(src + q) ^ ag_ks[i]);
+            }
+            i = i + 1;
         }
-        ct_ag_xor(src + off, dst + off, k);
-        off = off + k;
-        c = (c + 4) & 4294967295;
+        blk = blk + 1;
     }
     return 0;
 }
 
+@span(key, kn, nonce, 12, aad, aad_n, pt, n, out, n, tag, 16)
 fn ag_seal(key: u64, kn: u64, nonce: u64, aad: u64, aad_n: u64, pt: u64, n: u64, out: u64, tag: u64) -> u64 {
     if n > AG_AMAX || aad_n > AG_AMAX {
         return 1;
@@ -216,6 +213,7 @@ fn ag_seal(key: u64, kn: u64, nonce: u64, aad: u64, aad_n: u64, pt: u64, n: u64,
 
 // 1 when ag_s equals the 16 bytes at tag.
 // ct-public: tag
+@span(tag, 16)
 fn ct_ag_tag_eq(tag: u64) -> u64 {
     let d = 0;
     let i = 0;
@@ -226,6 +224,7 @@ fn ct_ag_tag_eq(tag: u64) -> u64 {
     return (wsub(d, 1) >> 63) & 1;
 }
 
+@span(key, kn, nonce, 12, aad, aad_n, ct, n, tag, 16, out, n)
 fn ag_open(key: u64, kn: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, n: u64, tag: u64, out: u64) -> u64 {
     if n > AG_CMAX || aad_n > AG_AMAX {
         return 0;
@@ -243,4 +242,3 @@ fn ag_open(key: u64, kn: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, n: u64,
     ag_ctr_apply(ct, out, n);
     return 1;
 }
-@legacy;

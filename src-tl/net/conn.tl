@@ -179,7 +179,7 @@ fn nc_room(n: u64) -> u64 {
     return 0;
 }
 
-@trusted("arena allocation of the record buffer when a record outgrows it") fn nc_alloc(n: u64) -> u64 {
+@trusted("arena allocation of the record buffer when a record outgrows it") @span(return, n) fn nc_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 

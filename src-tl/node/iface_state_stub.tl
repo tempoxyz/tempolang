@@ -101,6 +101,9 @@ fn ovl_has(d32: u64) -> u64 { return 0; }
 fn ovl_nth(i: u64) -> u64 { return 0; }
 fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 { return 18446744073709551615; }
 fn ovl_load(p: u64, n: u64) -> u64 { return IF_INVALID; }
+fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 { return 0; }
+@total fn ovl_mirror_bad() -> u64 { return 1; }
+fn ovl_mirror_init() -> u64 { return 0; }
 fn state_dirty_drop() -> u64 { return 1; }
 fn ovl_home() -> u64 { return IF_OK; }
 fn ovl_head(d32: u64) -> u64 { return IF_OK; }
@@ -109,3 +112,12 @@ fn ovl_seal(d32: u64) -> u64 { return IF_INVALID; }
 fn ovl_drop(d32: u64) -> u64 { return IF_INVALID; }
 fn ovl_commit(d32: u64) -> u64 { return IF_INVALID; }
 @legacy;
+
+// No slots overlay table here (store/state.tl st_q_turn, st_q_step).
+fn st_q_turn() -> u64 {
+    return 0;
+}
+
+fn st_q_step(n: u64) -> u64 {
+    return 0;
+}

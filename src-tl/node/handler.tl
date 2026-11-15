@@ -1290,6 +1290,10 @@ var hd_env: u64;        // block env of the current tx (BE_* record)
 // payer's balance is not checked (handler/config.rs before_execution,
 // settle_transaction, resolve_fee_context); the fee token is still resolved.
 var hd_rpc: u64;
+// 1: validation only (node/rpc_pool.tl's admission, with exec/tx.tl's
+// tz_vonly): every check up to the fee collection, the key authorization
+// and the nonce, then IF_OK without the calls or the write-back.
+var hd_vonly: u64;
 var hd_rpc_ferr: u64;   // simulation: resolve_fee_context's error, raised at before_execution (0, hd_fc_last's 1 / 2, 4 no fee token covers max_fee)
 var hd_rpc_mw: u64;     // simulation: max_fee (word) of the current tx
 var hd_sender: Addr20;     // sender (20 bytes) of the current tx
@@ -2691,7 +2695,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         }
     }
     let r = na_exec_tx(tx, sender, env);
-    if r != IF_OK {
+    if r != IF_OK || hd_vonly == 1 {
         return r;
     }
     hd_logs_build();
@@ -3803,6 +3807,11 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
                 }
             }
         }
+    }
+    if hd_vonly == 1 {
+        jr_revert(0);
+        sx_tx_end();
+        return IF_OK;
     }
     // apply_authorization_list: after the key authorization, before the
     // commitments and the batch; its refund joins the batch's (record_refund)

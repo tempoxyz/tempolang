@@ -878,7 +878,7 @@ fn st_b(p: u64, n: u64, i: u64) -> u64 {
 }
 
 // Forwarders to the harness's unchecked or raw callees (json.tl, root.tl, init.tl, the runtime).
-@trusted("arena allocation; arena_alloc halts when the arena is full") fn st_alloc(n: u64) -> u64 {
+@trusted("arena allocation; arena_alloc halts when the arena is full") @span(return, n) fn st_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 

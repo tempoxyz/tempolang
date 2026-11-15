@@ -41,10 +41,11 @@
 // Big-endian 32 bytes at arena address a -> skf slot d.
 // ct-public: d a
 @slots(skf, d)
+@span(a, 32)
 fn ct_ecdh_load_be(d: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
-        let o = a + 28 - 4 * k;
+        let o = a + (28 - 4 * k);
         skf[d * 8 + k] = (load8(o) << 24) | (load8(o + 1) << 16) | (load8(o + 2) << 8) | load8(o + 3);
         k = k + 1;
     }
@@ -54,10 +55,11 @@ fn ct_ecdh_load_be(d: u64, a: u64) -> u64 {
 // skf slot s -> big-endian 32 bytes at arena address a.
 // ct-public: s a
 @slots(skf, s)
+@span(a, 32)
 fn ct_ecdh_store_be(s: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
-        let o = a + 28 - 4 * k;
+        let o = a + (28 - 4 * k);
         let x = skf[s * 8 + k];
         store8(o, (x >> 24) & 255);
         store8(o + 1, (x >> 16) & 255);
@@ -205,6 +207,7 @@ fn ct_ecdh_ladder() -> u64 {
 // writes the affine result to out64, then clears the scalar and the
 // ladder's secret state.
 // ct-public: out64
+@span(out64, 64)
 fn ct_ecdh_mul(out64: u64) -> u64 {
     ct_k6_from32(EH_K, EH_SK);
     ct_ecdh_ladder();
@@ -234,11 +237,23 @@ fn ct_ecdh_on_curve() -> u64 {
     return ((z | wsub(0, z)) >> 63) ^ 1;
 }
 
+// The point at p64 into skf slots EH_SX and EH_SY. ecdh_mul's API
+// passes a 64-byte point or 0 (for G), and calls this only when p64 is
+// not 0, a fact a @span cannot state.
+// ct-public: p64
+@trusted("p64 is ecdh_mul's nonzero point argument: 64 caller-owned bytes")
+fn ct_ecdh_load_pt(p64: u64) -> u64 {
+    ct_ecdh_load_be(EH_SX, p64);
+    ct_ecdh_load_be(EH_SY, p64 + 32);
+    return 0;
+}
+
 // out64 = k * P (P = G when p64 is 0): 1, or 0 when k is not in [1, n-1]
 // or P is not a point of the curve (coordinates below p, on the curve).
 // Only those two public outcomes decide a branch.
 // ct-entry
 // ct-public: k32 p64 out64
+@span(k32, 32, out64, 64)
 fn ecdh_mul(k32: u64, p64: u64, out64: u64) -> u64 {
     // ct-trusted: the curve's public constants, once
     sk_init();
@@ -246,8 +261,7 @@ fn ecdh_mul(k32: u64, p64: u64, out64: u64) -> u64 {
         ct_k6_from32(EH_P, SK_GX);
         ct_k6_from32(EH_P + 1, SK_GY);
     } else {
-        ct_ecdh_load_be(EH_SX, p64);
-        ct_ecdh_load_be(EH_SY, p64 + 32);
+        ct_ecdh_load_pt(p64);
         // ct-declassify: the point is public
         let inr = ct_sk_lt(EH_SX, SK_P) & ct_sk_lt(EH_SY, SK_P);
         if inr == 0 {
@@ -271,4 +285,3 @@ fn ecdh_mul(k32: u64, p64: u64, out64: u64) -> u64 {
     ct_ecdh_mul(out64);
     return 1;
 }
-@legacy;

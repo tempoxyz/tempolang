@@ -51,6 +51,12 @@
 #     import): TL_WBTX=1 (per tx) gives blk lines identical to it, and
 #     TL_WBCANARY=1 (one changed slot left out of a flush) must break the
 #     chain (state_ok < 1201).
+#  7. the full-state validator's persistent workers (node/vpx.tl): its
+#     catch-up over the mixed devnet run with TL_PAR=2 and 3,
+#     TL_PAR_MIN=1 commits every block (state roots matched, caught up to
+#     1200), the workers forked once and handed every block with
+#     transactions; TL_VPX_CANARY=1 (the workers skip the overlay mirror)
+#     must break the chain.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -145,6 +151,24 @@ for p in 2 3 s4; do
     grep -q " finfail=0 .* propose_match=${m%:*} .* txblock_match=${m#*:} " "$OUT/v" && [ "${rep:-0}" -gt 0 ] || { echo "build $f par$p: FAIL"; fail=1; }
     [ $sh = 1 ] || [ "$(sum par_fast "$OUT/v")" -gt 0 ] || { echo "build $f par$p: sharded commit took no record"; fail=1; }
   done
+done
+# 7: the validator's persistent workers (node/vpx.tl): its catch-up over
+# the mixed devnet run commits every block through them (forked once, kept
+# on its state by the overlay mirror), every state root matched; with the
+# mirror skipped (TL_VPX_CANARY=1) the chain must break
+sh scripts/node-devnet/build-validator.sh "${TL0C:-$TLC}" "$OUT/val" > /dev/null
+gzip -dc tests/node/val_full/genesis.json.gz > "$OUT/genesis.json"
+H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$OUT/mix.txt")
+{ echo "U 1"; cat "$OUT/mix.txt"; } > "$OUT/vmix.txt"
+PORT=$((20000 + $$ % 20000))
+for c in 2:0 3:0 2:1; do
+  p=${c%:*}; cn=${c#*:}; PORT=$((PORT + 1))
+  TL_PAR=$p TL_PAR_MIN=1 TL_VPX_CANARY=$cn "$OUT/val" $PORT 1111111111111111111111111111111111111111111111111111111111111111 - "$OUT/genesis.json" 0 < "$OUT/vmix.txt" > "$OUT/vo" 2> /dev/null || true
+  vp=$(grep -o 'vpx forks/hands/early/waits/restarts/missed [0-9/]*' "$OUT/vo" | cut -d' ' -f3)
+  echo "validator par$p canary=$cn: $(grep '^node: caught up\|^node: catch-up failed' "$OUT/vo" | tr '\n' ' ')vpx=$vp par_rep=$(sum par_rep "$OUT/vo")"
+  if [ "$cn" = 0 ]; then
+    grep -q "^node: caught up to 1200 $H\$" "$OUT/vo" && [ "${vp%%/*}" = 1 ] && [ "$(echo "$vp" | cut -d/ -f2)" -gt 300 ] && [ "$(sum par_rep "$OUT/vo")" -gt 0 ] || { echo "validator par$p: FAIL"; fail=1; }
+  elif grep -q "^node: caught up to 1200 " "$OUT/vo"; then echo "validator mirror canary: NOT caught"; fail=1; else echo "validator mirror canary: caught"; fi
 done
 [ $fail = 0 ] && echo "par: ok"
 exit $fail
