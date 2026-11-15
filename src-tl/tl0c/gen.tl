@@ -22,6 +22,9 @@ const K_VAL = 0;
 const T0_K_NAME = 1;
 const K_PLACE = 2;
 const MAX_LOC = 65536;
+// Token limits as one token, for loop conditions the checker reads.
+const T0_TOK1 = MAX_TOK - 1;
+const T0_TOK2 = MAX_TOK - 2;
 const MAX_LOOPS = 65536;
 const T0_ARENA_SIZE = 17179869184;
 
@@ -54,12 +57,21 @@ var loop_end: [u64; MAX_LOOPS];
 @capacity(MAX_LOOPS, fatal) var n_loops: u64;
 
 // A local's displacement + 1, or 0 when s is not a local.
-fn gen_local(s: u64) -> u64 {
+@total fn gen_local(s: u64) -> u64 {
     let i = n_loc;
-    while i > il_lb fuel MAX_LOC {
+    if i > MAX_LOC {
+        fail_at(1, 0);
+    }
+    let k = 0;
+    while k < MAX_LOC && i > il_lb && i <= MAX_LOC fuel MAX_LOC {
+        k = k + 1;
         i = i - 1;
         if loc_sym[i] == s {
-            return loc_disp[i] + 1;
+            let d = loc_disp[i];
+            if d >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            return d + 1;
         }
     }
     return 0;
@@ -160,10 +172,18 @@ fn rc_use(d: u64) -> u64 {
             sh = 30;
         }
         if rc_cnt[k] == 0 {
-            rc_list[rc_n] = k;
-            rc_n = rc_n + 1;
+            let n = rc_n;
+            if n >= RC_N {
+                fail_at(1, 0);
+            }
+            rc_list[n] = k;
+            rc_n = n + 1;
         }
-        rc_cnt[k] = rc_cnt[k] + (1 << sh);
+        let c = rc_cnt[k];
+        if c >= SF_INF {
+            fail_at(1, 0);
+        }
+        rc_cnt[k] = c + (1 << sh);
         return 0;
     }
     return rc_reg[k];
@@ -318,7 +338,8 @@ fn rc_save_vol(push: u64, full: u64) -> u64 {
         first = 0;
     }
     let i = 0;
-    while i < 9 - first fuel 9 {
+    let n = 9 - first;
+    while i < n && i < 9 fuel 9 {
         let j = first + i;
         if push == 0 {
             j = 8 - i;
@@ -342,7 +363,7 @@ fn rc_assign() -> u64 {
         let best = RC_N;
         let bc = 3;
         let i = 0;
-        while i < rc_n fuel RC_N {
+        while i < rc_n && i < RC_N fuel RC_N {
             let k = rc_list[i];
             if rc_reg[k] == 0 && rc_cnt[k] > bc {
                 bc = rc_cnt[k];
@@ -370,11 +391,15 @@ fn rc_assign() -> u64 {
     return 0;
 }
 
-fn rc_clear() -> u64 {
+@total fn rc_clear() -> u64 {
     let i = 0;
-    while i < rc_n fuel RC_N {
-        rc_cnt[rc_list[i]] = 0;
-        rc_reg[rc_list[i]] = 0;
+    while i < rc_n && i < RC_N fuel RC_N {
+        let k = rc_list[i];
+        if k >= RC_N {
+            fail_at(1, 0);
+        }
+        rc_cnt[k] = 0;
+        rc_reg[k] = 0;
         i = i + 1;
     }
     rc_n = 0;
@@ -643,12 +668,14 @@ fn t0_ub_fin(op: u64, lu: u64, ru: u64, ri: u64) -> u64 {
 }
 
 // The bound of the local at d among the first top marks, or T0_NOB.
-fn t0_bm_at(top: u64, d: u64) -> u64 {
+@total fn t0_bm_at(top: u64, d: u64) -> u64 {
     if bm_off {
         return T0_NOB;
     }
     let i = top;
-    while i > 0 fuel BM_N {
+    let k = 0;
+    while k < BM_N && i > 0 && i <= BM_N fuel BM_N {
+        k = k + 1;
         i = i - 1;
         if bm_d[i] == d {
             return bm_u[i];
@@ -657,7 +684,7 @@ fn t0_bm_at(top: u64, d: u64) -> u64 {
     return T0_NOB;
 }
 
-fn t0_bm_get(d: u64) -> u64 {
+@total fn t0_bm_get(d: u64) -> u64 {
     if bm_n == 0 {
         return T0_NOB;
     }
@@ -665,7 +692,7 @@ fn t0_bm_get(d: u64) -> u64 {
 }
 
 // The local at d now holds a value at most u (T0_NOB: unknown).
-fn t0_bm_set(d: u64, u: u64) -> u64 {
+@total fn t0_bm_set(d: u64, u: u64) -> u64 {
     if u == T0_NOB && t0_bm_get(d) == T0_NOB {
         return 0;
     }
@@ -683,17 +710,17 @@ fn t0_bm_set(d: u64, u: u64) -> u64 {
 // After a branch that falls through to where its skipping path joins it:
 // undo its marks (from s0; those from s1 on are its body's), a local the
 // body marked keeping the larger of its bounds at s0 and at the body's end.
-fn t0_bm_join(s0: u64, s1: u64) -> u64 {
+@total fn t0_bm_join(s0: u64, s1: u64) -> u64 {
     let e = bm_n;
     let m = e;
     let j = s1;
-    while j < e fuel BM_N {
+    while j < e && j < BM_N fuel BM_N {
         let d = bm_d[j];
         let u0 = t0_bm_at(s0, d);
         if u0 != T0_NOB {
             let ue = t0_bm_at(e, d);
             if ue > u0 {
-                if m == BM_N {
+                if m >= BM_N {
                     bm_off = 1;
                     return 0;
                 }
@@ -705,24 +732,25 @@ fn t0_bm_join(s0: u64, s1: u64) -> u64 {
         j = j + 1;
     }
     j = e;
-    bm_n = s0;
-    while j < m fuel BM_N {
-        bm_d[bm_n] = bm_d[j];
-        bm_u[bm_n] = bm_u[j];
-        bm_n = bm_n + 1;
+    let n = s0;
+    while j < m && j < BM_N && n < BM_N fuel BM_N {
+        bm_d[n] = bm_d[j];
+        bm_u[n] = bm_u[j];
+        n = n + 1;
         j = j + 1;
     }
+    bm_n = n;
     return 0;
 }
 
 // A while's condition and body, tokens [a, b): drop the bound of every
 // local named before a "=".
-fn t0_bm_loop(a: u64, b: u64) -> u64 {
+@total fn t0_bm_loop(a: u64, b: u64) -> u64 {
     if bm_n == 0 {
         return 0;
     }
     let i = a;
-    while i < b fuel MAX_TOK {
+    while i < b && i < T0_TOK1 fuel MAX_TOK {
         if tok_kind[i] == TK_IDENT && tok_kind[i + 1] == TK_P && tok_val[i + 1] == P_EQ {
             let d = gen_local(tok_val[i]);
             if d != 0 {
@@ -736,10 +764,13 @@ fn t0_bm_loop(a: u64, b: u64) -> u64 {
 
 // The token after the block starting at token t ("{"). A "}" before any
 // "{" is a malformed block (error 10), not a depth to go below zero.
-fn t0_block_end(t: u64) -> u64 {
+@total fn t0_block_end(t: u64) -> u64 {
     let depth = 0;
     let i = t;
-    while tok_kind[i] != TK_EOF fuel MAX_TOK {
+    while i < MAX_TOK && tok_kind[i] != TK_EOF fuel MAX_TOK {
+        if depth >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[i] == TK_P {
             if tok_val[i] == P_LB {
                 depth = depth + 1;
@@ -755,12 +786,15 @@ fn t0_block_end(t: u64) -> u64 {
         }
         i = i + 1;
     }
+    if i >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return i;
 }
 
 // The value of token t if it is a number or const, with t0_cv_ok set.
 var t0_cv_ok: u64;
-fn t0_cval(t: u64) -> u64 {
+@total fn t0_cval(t: u64) -> u64 {
     t0_cv_ok = 0;
     if t >= MAX_TOK {
         fail_at(1, 0);
@@ -786,7 +820,7 @@ fn t0_cval(t: u64) -> u64 {
 // + 1 (0 if not), with t0_cmp_c = C and t0_cmp_op = op as if x were left.
 var t0_cmp_c: u64;
 var t0_cmp_op: u64;
-fn t0_cmp3(a: u64) -> u64 {
+@total fn t0_cmp3(a: u64) -> u64 {
     if a >= MAX_TOK - 1 {
         fail_at(1, 0);
     }
@@ -814,6 +848,9 @@ fn t0_cmp3(a: u64) -> u64 {
         } else if op == P_GE {
             op = P_LE;
         }
+    }
+    if x >= MAX_TOK {
+        fail_at(1, 0);
     }
     if tok_kind[x] != TK_IDENT || tok_val[x] <= S_CONTINUE {
         return 0;
@@ -849,12 +886,21 @@ fn t0_bm_lt(d: u64, op: u64, c: u64) -> u64 {
 fn t0_cond_marks(a: u64, b: u64) -> u64 {
     let depth = 0;
     let i = a;
+    if b >= MAX_TOK {
+        fail_at(1, 0);
+    }
     while i < b fuel MAX_TOK {
+        if depth >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[i] == TK_P {
             let v = tok_val[i];
             if v == P_LP || v == P_LS {
                 depth = depth + 1;
             } else if v == P_RP || v == P_RS {
+                if depth == 0 {
+                    fail_at(1, 0);
+                }
                 depth = depth - 1;
             } else if v == P_OROR && depth == 0 {
                 return 0;
@@ -867,11 +913,17 @@ fn t0_cond_marks(a: u64, b: u64) -> u64 {
     depth = 0;
     while i <= b fuel MAX_TOK {
         let end = i == b;
+        if depth >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if end == 0 && tok_kind[i] == TK_P {
             let v = tok_val[i];
             if v == P_LP || v == P_LS {
                 depth = depth + 1;
             } else if v == P_RP || v == P_RS {
+                if depth == 0 {
+                    fail_at(1, 0);
+                }
                 depth = depth - 1;
             } else if v == P_ANDAND && depth == 0 {
                 end = 1;
@@ -892,13 +944,16 @@ fn t0_cond_marks(a: u64, b: u64) -> u64 {
 }
 
 // The first "{" at or after token t (none occurs inside an expression).
-fn t0_find_lb(t: u64) -> u64 {
+@total fn t0_find_lb(t: u64) -> u64 {
     let i = t;
-    while !(tok_kind[i] == TK_P && tok_val[i] == P_LB) fuel MAX_TOK {
+    while i < MAX_TOK && !(tok_kind[i] == TK_P && tok_val[i] == P_LB) fuel MAX_TOK {
         if tok_kind[i] == TK_EOF {
             return i;
         }
         i = i + 1;
+    }
+    if i >= MAX_TOK {
+        fail_at(1, 0);
     }
     return i;
 }
@@ -983,6 +1038,9 @@ fn t0_affine(t: u64) -> u64 {
     }
     let m = 1;
     let c = 0;
+    if t >= MAX_TOK - 2 {
+        fail_at(1, 0);
+    }
     let i = t + 1;
     if tok_kind[i] == TK_P && tok_val[i] == P_STAR {
         m = t0_cval(i + 1);
@@ -991,13 +1049,16 @@ fn t0_affine(t: u64) -> u64 {
         }
         i = i + 2;
     }
-    while tok_kind[i] == TK_P && tok_val[i] == P_PLUS fuel MAX_TOK {
+    while i < T0_TOK2 && tok_kind[i] == TK_P && tok_val[i] == P_PLUS fuel MAX_TOK {
         let v = t0_cval(i + 1);
         if t0_cv_ok == 0 || v > T0_NOB - c {
             return 0;
         }
         c = c + v;
         i = i + 2;
+    }
+    if i >= MAX_TOK {
+        fail_at(1, 0);
     }
     if tok_kind[i] != TK_P || tok_val[i] != P_RS {
         return 0;
@@ -1013,7 +1074,7 @@ fn t0_ub_bound(d: u64, m: u64, c: u64) -> u64 {
 }
 
 // After a passed check that x * m + c < n (x the local d - 1): x's bound.
-fn t0_bm_learn(d: u64, m: u64, c: u64, n: u64) -> u64 {
+@total fn t0_bm_learn(d: u64, m: u64, c: u64, n: u64) -> u64 {
     if d == 0 || n == 0 {
         return 0;
     }
@@ -1105,6 +1166,13 @@ fn t0_store(tk: u64) -> u64 {
 // it either runs to its end or traps (every trap is the same ud2), and it
 // makes no syscall in between; and every access it scans runs once the
 // check does. The scan reads tokens from t; 1 when it emitted the check.
+@total fn t0_ty_kind(t: u64) -> u64 {
+    if t >= MAX_TY {
+        fail_at(1, 0);
+    }
+    return ty_kind[t];
+}
+
 @total fn t0_pure_call(s: u64) -> u64 {
     return s == S_WADD || s == S_WSUB || s == S_WMUL || s == S_SAR || s == S_SLT || s == S_NEG || s == S_MULHI || s == S_ADC || s == S_SBB || s == S_CARRY || s == S_ROTL || s == S_ROTR || s == S_NOT;
 }
@@ -1119,6 +1187,9 @@ fn t0_hoist(t: u64, xs: u64, d: u64, m: u64, c: u64, n: u64) -> u64 {
     // at its ";".
     let semi = 0;
     let j = t0_stmt_tp;
+    if j >= MAX_TOK || t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[j] == TK_IDENT && tok_val[j] == S_RETURN {
         semi = 1;
     }
@@ -1133,7 +1204,9 @@ fn t0_hoist(t: u64, xs: u64, d: u64, m: u64, c: u64, n: u64) -> u64 {
     }
     let depth = 0;
     let i = t;
-    while i < t + 20000 fuel 20000 {
+    let ni = 0;
+    while ni < 20000 && i < T0_TOK1 fuel 20000 {
+        ni = ni + 1;
         let k = tok_kind[i];
         let v = tok_val[i];
         if k == TK_EOF {
@@ -1147,6 +1220,9 @@ fn t0_hoist(t: u64, xs: u64, d: u64, m: u64, c: u64, n: u64) -> u64 {
                 break;
             }
             if v == P_LP {
+                if depth >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 depth = depth + 1;
             } else if v == P_RP {
                 if depth == 0 {
@@ -1161,6 +1237,9 @@ fn t0_hoist(t: u64, xs: u64, d: u64, m: u64, c: u64, n: u64) -> u64 {
                 }
             }
         } else if k == TK_IDENT {
+            if v >= SYM_CAP {
+                fail_at(1, 0);
+            }
             if v == S_IF || v == S_WHILE || v == S_RETURN || v == S_BREAK || v == S_CONTINUE || v == S_FUEL || v == S_ELSE {
                 break;
             }
@@ -1175,12 +1254,13 @@ fn t0_hoist(t: u64, xs: u64, d: u64, m: u64, c: u64, n: u64) -> u64 {
             if nk == TK_P && nv == P_LP && t0_pure_call(v) == 0 {
                 break;
             }
-            if nk == TK_P && nv == P_LS && v > S_CONTINUE && gen_local(v) == 0 && gv_def[v] && ty_kind[gv_ty[v]] == TYK_ARR {
+            if nk == TK_P && nv == P_LS && v > S_CONTINUE && gen_local(v) == 0 && gv_def[v] && t0_ty_kind(gv_ty[v]) == TYK_ARR {
                 if t0_affine(i + 2) == d {
-                    if v >= SYM_CAP {
+                    let gt = gv_ty[v];
+                    if gt >= MAX_TY {
                         fail_at(1, 0);
                     }
-                    let n2 = ty_b[gv_ty[v]];
+                    let n2 = ty_b[gt];
                     if n2 == 0 || t0_af_c > n2 - 1 {
                         break;
                     }
@@ -1216,14 +1296,19 @@ var t0_stmt_tp: u64;
 // The innermost "(" open before token t: whether it groups or opens a
 // pure intrinsic's arguments (passing its ")" keeps the code straight).
 var t0_open_at: u64;
-fn t0_open_pure(t: u64) -> u64 {
+@total fn t0_open_pure(t: u64) -> u64 {
     let depth = 0;
     let j = t;
     if t0_open_at != 0 && t0_open_at < t {
         j = t0_open_at;
     }
-    while j > t0_stmt_tp fuel MAX_TOK {
+    let k = 0;
+    while k < MAX_TOK && j > t0_stmt_tp && j <= MAX_TOK fuel MAX_TOK {
+        k = k + 1;
         j = j - 1;
+        if depth >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[j] == TK_P {
             let v = tok_val[j];
             if v == P_RP {
@@ -1231,6 +1316,9 @@ fn t0_open_pure(t: u64) -> u64 {
             } else if v == P_LP {
                 if depth == 0 {
                     t0_open_at = j;
+                    if j == 0 {
+                        fail_at(1, 0);
+                    }
                     let s = tok_val[j - 1];
                     if tok_kind[j - 1] != TK_IDENT || s <= S_CONTINUE {
                         return 1;
@@ -1460,16 +1548,23 @@ fn t0_index(gb0: u64, n: u64, sz: u64) -> u64 {
 // The simple right operand at tp for an operator of level lv: 1 = an
 // immediate (r_sym holds the value), 2 = a local (r_sym holds disp), 4 or 5
 // a global scalar (below), 0 = none.
-fn t0_simple_rhs(lv: u64) -> u64 {
-    let k = tok_kind[tp];
+@total fn t0_simple_rhs(lv: u64) -> u64 {
+    let save = tp;
+    if save >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let k = tok_kind[save];
     if k != TK_NUM && k != TK_IDENT {
         return 0;
     }
-    let save = tp;
-    tp = tp + 1;
+    tp = save + 1;
     let nlv = gen_binop();
-    let nk = tok_kind[tp];
-    let nv = tok_val[tp];
+    let p = tp;
+    if p >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let nk = tok_kind[p];
+    let nv = tok_val[p];
     tp = save;
     if nlv > lv {
         return 0;
@@ -1478,10 +1573,10 @@ fn t0_simple_rhs(lv: u64) -> u64 {
         return 0;
     }
     if k == TK_NUM {
-        r_sym = tok_val[tp];
+        r_sym = tok_val[save];
         return 1;
     }
-    let s = tok_val[tp];
+    let s = tok_val[save];
     if s <= S_CONTINUE {
         return 0;
     }
@@ -1644,9 +1739,12 @@ fn t0_cond(f: u64) -> u64 {
     let depth = 0;
     let ands = 0;
     let ors = 0;
-    while tok_kind[t] != TK_EOF fuel MAX_TOK {
+    while t < MAX_TOK && tok_kind[t] != TK_EOF fuel MAX_TOK {
         let kd = tok_kind[t];
         let v = tok_val[t];
+        if depth >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if kd == TK_P {
             if v == P_LP || v == P_LS {
                 depth = depth + 1;
@@ -1806,7 +1904,7 @@ var r2_end: u64;
 
 // Whether token t is a lone number, const or local (sa_k, sa_v as
 // t0_simple_at sets them), whatever follows it.
-fn t0_simple_tok(t: u64) -> u64 {
+@total fn t0_simple_tok(t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -1997,9 +2095,12 @@ fn t0_gen_rhs2() -> u64 {
 
 // Whether the tokens at tp are such a rotation for gen_expr(min): its
 // left-rotate count, or 0; sa_v holds x's displacement.
-fn t0_rot_at(min: u64) -> u64 {
+@total fn t0_rot_at(min: u64) -> u64 {
     let t = tp;
     let i = 0;
+    if t >= MAX_TOK - 12 {
+        fail_at(1, 0);
+    }
     while i < 12 fuel 12 {
         if tok_kind[t + i] == TK_EOF {
             return 0;
@@ -2389,9 +2490,12 @@ var sa_k: u64;
 var sa_v: u64;
 
 // The token ending the argument starting at token t: its "," or ")".
-fn t0_arg_end(t: u64) -> u64 {
+@total fn t0_arg_end(t: u64) -> u64 {
     let depth = 0;
-    while tok_kind[t] != TK_EOF fuel MAX_TOK {
+    while t < MAX_TOK && tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if depth >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[t] == TK_P {
             let v = tok_val[t];
             if v == P_LP || v == P_LS {
@@ -2407,12 +2511,15 @@ fn t0_arg_end(t: u64) -> u64 {
         }
         t = t + 1;
     }
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return t;
 }
 
 // Whether token t is a simple argument followed by end (P_COMMA or P_RP):
 // sa_k 1 an immediate sa_v, 2 a local at displacement sa_v.
-fn t0_simple_at(t: u64, end: u64) -> u64 {
+@total fn t0_simple_at(t: u64, end: u64) -> u64 {
     if t >= MAX_TOK - 1 {
         fail_at(1, 0);
     }
@@ -2449,11 +2556,17 @@ fn t0_simple_at(t: u64, end: u64) -> u64 {
 }
 
 // Whether tokens t.. are carry() then ")" (carry the intrinsic).
-fn t0_carry_at(t: u64) -> u64 {
+@total fn t0_carry_at(t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
-    return tok_kind[t] == TK_IDENT && tok_val[t] == S_CARRY && fn_def[S_CARRY] == 0 && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_LP && tok_kind[t + 2] == TK_P && tok_val[t + 2] == P_RP && tok_kind[t + 3] == TK_P && tok_val[t + 3] == P_RP;
+    if tok_kind[t] != TK_IDENT || tok_val[t] != S_CARRY || fn_def[S_CARRY] != 0 {
+        return 0;
+    }
+    if t >= MAX_TOK - 3 {
+        fail_at(1, 0);
+    }
+    return tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_LP && tok_kind[t + 2] == TK_P && tok_val[t + 2] == P_RP && tok_kind[t + 3] == TK_P && tok_val[t + 3] == P_RP;
 }
 
 // Register dst (1 rcx, 2 rdx) = the simple argument at token t (re-read).
@@ -2485,8 +2598,12 @@ fn t0_load_simple(t: u64, end: u64, dst: u64) -> u64 {
 // When the argument at tp is a lone number (below 2^31), const or local
 // followed by "," or ")": push it and move past it; else 0.
 fn t0_push_simple() -> u64 {
-    let e = tok_val[tp + 1];
-    if tok_kind[tp + 1] != TK_P || !(e == P_COMMA || e == P_RP) {
+    let p = tp;
+    if p >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let e = tok_val[p + 1];
+    if tok_kind[p + 1] != TK_P || !(e == P_COMMA || e == P_RP) {
         return 0;
     }
     if t0_simple_at(tp, e) == 0 {
@@ -2558,19 +2675,29 @@ var il_sn: u64;
 var t0_nret: u64;
 
 // The token of parameter k of function i (fl index).
-fn il_ptok(i: u64, k: u64) -> u64 {
+@total fn il_ptok(i: u64, k: u64) -> u64 {
     if i >= MAX_FN {
         fail_at(1, 0);
     }
-    let t = fl_tok[i] + 1;
+    let t0 = fl_tok[i];
+    if t0 >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let t = t0 + 1;
     let j = 0;
     let depth = 0;
-    while j < k fuel MAX_TOK {
+    while j < k && t < MAX_TOK fuel MAX_TOK {
+        if depth >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[t] == TK_P {
             let v = tok_val[t];
             if v == P_LS {
                 depth = depth + 1;
             } else if v == P_RS {
+                if depth == 0 {
+                    fail_at(1, 0);
+                }
                 depth = depth - 1;
             } else if v == P_COMMA && depth == 0 {
                 j = j + 1;
@@ -2590,7 +2717,8 @@ fn il_pmask(i: u64, v: u64) -> u64 {
     if i >= MAX_FN {
         fail_at(1, 0);
     }
-    while k < fn_np[fl_sym[i]] fuel 64 {
+    let np = fn_np[fl_sym[i]];
+    while k < np && k < 64 fuel 64 {
         let t = il_ptok(i, k);
         if t >= MAX_TOK {
             fail_at(1, 0);
@@ -2617,18 +2745,28 @@ fn il_scan() -> u64 {
         il_asg[s] = 0;
         let b = t0_find_lb(fl_tok[i]);
         let e = t0_block_end(b);
-        let cost = e - b - 2;
-        let ok = il_on && e > b + 1 && cost <= IL_MAX && fn_np[s] <= 64;
+        if e > MAX_TOK || b >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        let ok = il_on && e > b + 1 && e - b - 2 <= IL_MAX && fn_np[s] <= 64;
+        let cost = 0;
+        if ok {
+            cost = e - b - 2;
+        }
         let t = b + 1;
-        while ok && t + 1 < e fuel MAX_TOK {
+        while ok && t + 1 < e && t < T0_TOK2 fuel MAX_TOK {
             if tok_kind[t] == TK_IDENT && tok_val[t] > S_CONTINUE && tok_kind[t + 1] == TK_P {
                 let v = tok_val[t];
+                if v >= SYM_CAP {
+                    fail_at(1, 0);
+                }
                 let nv = tok_val[t + 1];
                 if nv == P_LP && fn_def[v] && il_cost[v] != 0 && il_fi[v] <= i {
-                    if v >= SYM_CAP {
+                    let ic = il_cost[v];
+                    if ic > IL_MAX {
                         fail_at(1, 0);
                     }
-                    cost = cost + il_cost[v];
+                    cost = cost + ic;
                     if cost > IL_MAX {
                         ok = 0;
                     }
@@ -2654,7 +2792,14 @@ fn il_scan() -> u64 {
 
 // Whether the call of n (after its "(") is compiled in place.
 fn il_can(n: u64) -> u64 {
-    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0) && il_fi[n] <= il_cur && il_sn + fn_np[n] <= IL_STK;
+    let sn = il_sn;
+    if n >= SYM_CAP || sn > IL_STK {
+        fail_at(1, 0);
+    }
+    if fn_np[n] > IL_STK {
+        return 0;
+    }
+    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0) && il_fi[n] <= il_cur && sn + fn_np[n] <= IL_STK;
 }
 
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps

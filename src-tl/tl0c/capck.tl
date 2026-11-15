@@ -194,9 +194,16 @@ var cy_jhi: u64;
 // The first @capacity counter tokens b..e store, as its symbol + 1, or 0.
 fn cy_first(b: u64, e: u64) -> u64 {
     let t = b;
-    while t + 1 < e fuel MAX_TOK {
-        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && cy_n[tok_val[t]] != 0 && cy_pol[tok_val[t]] != 4 {
-            return tok_val[t] + 1;
+    if b == 0 {
+        fail_at(1, 0);
+    }
+    while t < T0_TOK1 && t + 1 < e fuel MAX_TOK {
+        let s = tok_val[t];
+        if tok_kind[t] == TK_IDENT && s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && cy_n[s] != 0 && cy_pol[s] != 4 {
+            return s + 1;
         }
         t = t + 1;
     }
@@ -204,11 +211,14 @@ fn cy_first(b: u64, e: u64) -> u64 {
 }
 
 // Widen [cy_jlo, cy_jhi] by counter jx's interval here (jx symbol + 1).
-fn cy_join(jx: u64) -> u64 {
+@total fn cy_join(jx: u64) -> u64 {
     if jx == 0 {
         return 0;
     }
     let x = jx - 1;
+    if x >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if sf_loc[x] == 0 {
         cy_jlo = 0;
         cy_jhi = cy_hi(x);
