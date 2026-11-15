@@ -313,9 +313,13 @@ var sf_ass: [u64; SF_ARGS];
 var sf_loc: [u8; SYM_CAP];
 var sf_vlo: [u64; SYM_CAP];
 var sf_vhi: [u64; SYM_CAP];
-// sf_while: each condition token's local's lower bound on loop entry.
+// sf_while: each condition token's local's lower bound on loop entry, a
+// stack (sf_wlon its top): the body pass walks nested loops before the
+// outer loop's sf_iters reads its own entries.
 const SF_WLO = 64;
-var sf_wlo: [u64; SF_WLO];
+const SF_WLS = 512;
+var sf_wlo: [u64; SF_WLS];
+var sf_wlon: u64;
 var sf_ver: [u64; SYM_CAP];
 var sf_pm: [u64; SYM_CAP];
 var sf_lgs: [u64; SF_LOG];
@@ -3776,7 +3780,7 @@ fn sf_gkept(x: u64, bs: u64, be: u64) -> u64 {
 // The loop's proven iteration bound, or SF_NONE: a conjunct x < T or
 // x <= T (or T > x, T >= x) of the condition (tokens cs..ce) where the
 // body (bs..be) increments x by a literal K >= 1 once per iteration.
-fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
     let best = SF_NONE;
     if sf_has_kw(bs, be, S_CONTINUE) {
         return best;
@@ -3836,8 +3840,8 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
                     // + 1) iterations.
                     sf_term(tt);
                     let lo = 0;
-                    if xt >= cs && xt - cs < SF_WLO {
-                        lo = sf_wlo[xt - cs];
+                    if xt >= cs && xt - cs < wn {
+                        lo = sf_wlo[wb + (xt - cs)];
                     }
                     let h = 0;
                     if sf_rhi > lo {
@@ -4045,14 +4049,18 @@ fn sf_while() -> u64 {
     let be = sf_match(bs);
     // Each condition local's lower bound on entry, before the havoc
     // forgets it (sf_iters: a local the body only steps up keeps it).
+    // Entries past the stack's room stay unrecorded (lower bound 0).
+    let wb = sf_wlon;
     let q = cs;
-    while q < ce && q - cs < SF_WLO fuel SF_WLO {
-        sf_wlo[q - cs] = 0;
+    while q < ce && q - cs < SF_WLO && wb + (q - cs) < SF_WLS fuel SF_WLO {
+        sf_wlo[wb + (q - cs)] = 0;
         if tok_kind[q] == TK_IDENT && sf_loc[tok_val[q]] != 0 {
-            sf_wlo[q - cs] = sf_vlo[tok_val[q]];
+            sf_wlo[wb + (q - cs)] = sf_vlo[tok_val[q]];
         }
         q = q + 1;
     }
+    let wn = q - cs;
+    sf_wlon = wb + wn;
     let b = sf_ijn;
     let kj = 0;
     if sf_quiet == 0 && sf_has_kw(bs, be, S_BREAK) == 0 && sf_has_kw(bs, be, S_CONTINUE) == 0 {
@@ -4132,7 +4140,8 @@ fn sf_while() -> u64 {
     let cc = sf_sadd(sf_unit, sf_ecost);
     want_kw(S_FUEL);
     tp = tp + 1;
-    let it = sf_iters(cs, ce, bs, be);
+    let it = sf_iters(cs, ce, bs, be, wb, wn);
+    sf_wlon = wb;
     sf_sitek(it <= fv, line, 14);
     let n = sf_min(fv, it);
     sf_assume(cs, ce, 1);
