@@ -183,7 +183,7 @@ fn st_pow2(n: u64) -> u64 {
 }
 
 // Every allocation of state.tl, once.
-fn st_init() -> u64 {
+@once fn st_init() -> u64 {
     if st_ready == 1 {
         return 0;
     }
@@ -1178,7 +1178,7 @@ fn st_unshare_slab() -> u64 {
 }
 
 // keccak(slot) into the slot records lo..hi of the slab.
-fn st_hash_range(lo: u64, hi: u64) -> u64 {
+@once fn st_hash_range(lo: u64, hi: u64) -> u64 {
     if st_hsrc == 0 {
         st_hsrc = mmap(24 * ST_HB);
         st_hlen = st_hsrc + 8 * ST_HB;

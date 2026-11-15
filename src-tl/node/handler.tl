@@ -50,7 +50,7 @@ var hd_fr_a: u64;       // their accounts, 20 bytes each (HD_FR_MAX)
 var hd_fr_k: u64;       // their slots, 32 bytes each
 var hd_uk: u64;         // 96 scratch bytes of hd_usd
 
-fn hd_init() -> u64 {
+@once fn hd_init() -> u64 {
     if hd_inited == 1 {
         return 0;
     }
@@ -895,7 +895,7 @@ var hd_fp: u64;       // 16 private words for fee settlement
 var hd_fp_hop: u64;   // 20 bytes: two-hop intermediate of this tx (transient), zero = direct
 var hd_fp_b: u64;     // 64 bytes scratch
 
-fn hd_fp_init() -> u64 {
+@once fn hd_fp_init() -> u64 {
     if hd_fp != 0 {
         return 0;
     }
@@ -1233,6 +1233,14 @@ fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     return r;
 }
 
+// hd_rpc_mw and the buffers made with it, on first use.
+@once fn hd_rpc_mw_once() -> u64 {
+    if hd_rpc_mw == 0 {
+        hd_rpc_mw = arena_alloc(32);
+    }
+    return 0;
+}
+
 fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     lg_reset();
     hd_fee_log = 0;
@@ -1259,9 +1267,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     if hd_rpc == 1 {
         // a simulation resolves the fee context at before_execution
         // (tempo_tx_pre), after the intrinsic gas check, inside the journal
-        if hd_rpc_mw == 0 {
-            hd_rpc_mw = arena_alloc(32);
-        }
+        hd_rpc_mw_once();
         w_copy(hd_rpc_mw, maxw);
         if hd_resolve_token(tx, sender, maxw) != IF_OK {
             hd_rpc_ferr = 4;
@@ -1391,7 +1397,7 @@ fn hd_xw(k: u64) -> u64 {
     return hd_x + 32 * k;
 }
 
-fn hd_aa_init() -> u64 {
+@once fn hd_aa_init() -> u64 {
     if hd_aa_inited == 1 {
         return 0;
     }
@@ -1471,7 +1477,7 @@ var hd_ln: u64;          // 4 scratch words: key bytes, value, slot, map base
 var hd_la: u64;          // 3 argument words
 var hd_lnow: u64;
 
-fn hd_ln_init() -> u64 {
+@once fn hd_ln_init() -> u64 {
     if hd_ln == 0 {
         hd_ln = arena_alloc(32 * 4);
         hd_la = arena_alloc(32 * 3);
@@ -1621,7 +1627,7 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
 // address, cleared for the zero address) and bump its nonce. Returns the
 // regular refund: TxEip7702AuthRefund per applied entry whose authority
 // existed or was touched (the sender). The sg_* globals are kept.
-fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
+@once fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
     if hd_au_b == 0 {
         hd_au_b = arena_alloc(192);
     }
@@ -2131,9 +2137,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     let maxw = hd_xw(16);
     hd_spend(maxw, gl, maxf);
     if hd_rpc == 1 {
-        if hd_rpc_mw == 0 {
-            hd_rpc_mw = arena_alloc(32);
-        }
+        hd_rpc_mw_once();
         w_copy(hd_rpc_mw, maxw);
     }
     if hd_resolve_token(tx, sender, maxw) != IF_OK {
@@ -2150,9 +2154,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if hd_rpc == 1 {
         // simulation (FEE_CHARGE off): resolve_fee_context's own reads of
         // the fee token, which collect_fee would otherwise make
-        if hd_rpc_mw == 0 {
-            hd_rpc_mw = arena_alloc(32);
-        }
+        hd_rpc_mw_once();
         w_copy(hd_rpc_mw, maxw);
         if w_is_zero(maxw) == 0 {
             let ck = hd_xw(14);
@@ -2491,7 +2493,7 @@ var hd_cr_c: [u64; 2];   // the configurable roles (S_CA_SIG slots) for register
 var hd_cr_s: [u64; 2];   //   and their account slots
 var hd_cr_n: u64;
 
-fn hd_rk_init() -> u64 {
+@once fn hd_rk_init() -> u64 {
     if hd_rk_w == 0 {
         hd_rk_w = arena_alloc(32 * 8);
     }
@@ -2747,7 +2749,7 @@ const HD_KC_ORIGIN = 5;
 var hd_kc_on: u64;       // 1: the current tx is keychain-signed (hd_kid set)
 var hd_kc_topic: u64;    // AccessKeySpend topic
 
-fn hd_kc_init() -> u64 {
+@once fn hd_kc_init() -> u64 {
     if hd_kc_topic != 0 {
         return 0;
     }
@@ -3021,7 +3023,7 @@ fn hd_kc_refund(sender20: u64, token20: u64, amount: u64) -> u64 {
 
 var hd_rw: u64;          // 16 scratch words
 
-fn hd_rww(k: u64) -> u64 {
+@once fn hd_rww(k: u64) -> u64 {
     if hd_rw == 0 {
         hd_rw = arena_alloc(32 * 16);
     }
@@ -3163,7 +3165,7 @@ var hd_ka_sigty: u64;    // its signature type (0 secp256k1, 1 P256, 2 WebAuthn)
 var hd_ka_deleg: u64;    // 1: admin-signed authorization used by its signer's tx (T6)
 var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
 
-fn hd_ka_init() -> u64 {
+@once fn hd_ka_init() -> u64 {
     if hd_kab != 0 {
         return 0;
     }
@@ -3448,7 +3450,7 @@ const HD_SET_CAP = 1048576;
 var hd_sb: u64;          // 12 scratch words
 var hd_sn: u64;          // length of the last hd_set_len
 
-fn hd_sw(k: u64) -> u64 {
+@once fn hd_sw(k: u64) -> u64 {
     if hd_sb == 0 {
         hd_sb = arena_alloc(32 * 12);
     }

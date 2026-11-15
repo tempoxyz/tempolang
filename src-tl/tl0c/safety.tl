@@ -103,7 +103,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy effect grant ";
+var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy effect grant once ";
 // @rec(N) per function, @pre's "(" token + 1, @range(N) + 1 per var, and
 // the pending ones while pass 1 reads them.
 var sf_rbnd: [u64; SYM_CAP];
@@ -123,6 +123,22 @@ var sf_be: [u64; SF_FN];
 var sf_ef: [u64; SF_FN];
 var sf_en: [u64; SF_FN];
 var sf_edge: [u64; SF_MAXE];
+// @once: per function symbol; per edge, whether its call sits in its
+// caller's guarded region (sf_reach does not follow it); per function, the
+// region's tokens [sf_ors, sf_ore), its guard's test (1 for "== 1"), its
+// guard var + 1, and per var symbol 1 if it guards some @once function,
+// | 2 if some guard tests "== 1"; the fn and token of a local of its name.
+var sf_once: [u8; SYM_CAP];
+var sf_pon: u64;
+var sf_eon: [u8; SF_MAXE];
+var sf_ors: [u64; SF_FN];
+var sf_ore: [u64; SF_FN];
+var sf_ogv: [u64; SF_FN];
+var sf_og: [u64; SYM_CAP];
+var sf_oset: [u8; SF_FN];
+var sf_ogs: [u64; SF_FN];
+var sf_shf: [u64; SYM_CAP];
+var sf_shp: [u64; SYM_CAP];
 var sf_ne: u64;
 var sf_dal: [u64; SF_FN];
 var sf_st: [u8; SF_FN];
@@ -253,6 +269,7 @@ fn sf_attrs() -> u64 {
     sf_plg = 0;
     sf_ptr = 0;
     sf_pa = 0;
+    sf_pon = 0;
     sf_pb = 0;
     sf_pr = 0;
     sf_prr = 0;
@@ -329,6 +346,8 @@ fn sf_attrs() -> u64 {
             sf_pa = sf_pa | SF_A_TRUSTED;
         } else if w == 11 {
             sf_plg = 1;
+        } else if w == 14 {
+            sf_pon = 1;
         } else {
             ef_attr(w - 12);
         }
@@ -348,7 +367,7 @@ fn sf_attrs() -> u64 {
         let want = S_FN;
         if sf_pr != 0 {
             want = S_VAR;
-            if sf_pa != 0 || ef_pc != 0 || ef_pg != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 {
                 tp = j;
                 t0_fail(60);
             }
@@ -375,6 +394,8 @@ fn sf_attr_fn(name: u64) -> u64 {
     sf_rbnd[name] = sf_prr;
     sf_pret[name] = sf_ppre;
     sf_trs[name] = sf_ptr;
+    sf_once[name] = sf_pon;
+    sf_pon = 0;
     sf_ptr = 0;
     ef_attr_fn(name);
     sf_pa = 0;
@@ -577,22 +598,133 @@ fn sf_graph() -> u64 {
         sf_ef[i] = sf_ne;
         let e = sf_match(t);
         sf_be[i] = e;
+        sf_ors[i] = 0;
+        sf_ore[i] = 0;
+        if sf_once[fl_sym[i]] != 0 {
+            sf_once_region(i, t, e);
+        }
         while t < e fuel MAX_TOK {
             if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
                 let s = tok_val[t];
+                let once = t >= sf_ors[i] && t < sf_ore[i];
                 if sf_user(s) {
                     if sf_ne == SF_MAXE {
                         t0_fail(45);
                     }
                     sf_edge[sf_ne] = sf_fi[s] - 1;
+                    sf_eon[sf_ne] = once;
                     sf_ne = sf_ne + 1;
-                } else if sf_dal[i] == 0 && sf_alloc_at_in(i, t) {
+                } else if sf_dal[i] == 0 && once == 0 && sf_alloc_at_in(i, t) {
                     sf_dal[i] = tok_line[t] + 1;
                 }
             }
             t = t + 1;
         }
         sf_en[i] = sf_ne - sf_ef[i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// @once fn i (body tokens [b, e]): its body opens with a guard on a
+// global scalar var G, either "if G == 1 { return ...; }" or
+// "if G != 0 { return ...; }" (the region is the rest of the body), or
+// "if G == 0 { ... }" (the region is that block); no else. Allocation and
+// calls in the region are not run-phase reach (@run, 61): G's every
+// assignment in the program is in the region and sets it nonzero (1 for
+// "== 1"; a nonzero literal or an allocation result otherwise), so the
+// region runs at most once. A body of another shape, or G a parameter or
+// local, is 73.
+fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
+    let t = b + 1;
+    let line = tok_line[fl_tok[i]];
+    if !sf_iskw(t, S_IF) || tok_kind[t + 1] != TK_IDENT || tok_kind[t + 3] != TK_NUM || !sf_isp(t + 4, P_LB) {
+        return sf_viol(73, line);
+    }
+    let g = tok_val[t + 1];
+    let v = tok_val[t + 3];
+    if gv_def[g] == 0 || sf_user(g) {
+        return sf_viol(73, line);
+    }
+    let m = sf_match(t + 4);
+    if sf_iskw(m + 1, S_ELSE) {
+        return sf_viol(73, line);
+    }
+    if sf_isp(t + 2, P_EQEQ) && v == 0 {
+        sf_ors[i] = t + 5;
+        sf_ore[i] = m;
+        sf_ogv[i] = SF_NONE;
+    } else if (sf_isp(t + 2, P_EQEQ) && v == 1) || (sf_isp(t + 2, P_NE) && v == 0) {
+        // The guard block is one return statement.
+        if !sf_iskw(t + 5, S_RETURN) || sf_find_p(t + 5, P_SEMI) != m - 1 {
+            return sf_viol(73, line);
+        }
+        sf_ors[i] = m + 1;
+        sf_ore[i] = e;
+        sf_ogv[i] = SF_NONE;
+        if sf_isp(t + 2, P_EQEQ) {
+            sf_ogv[i] = 1;
+        }
+    } else {
+        return sf_viol(73, line);
+    }
+    // G is not a parameter or a local.
+    let j = fl_tok[i];
+    while j < e fuel MAX_TOK {
+        if tok_kind[j] == TK_IDENT && tok_val[j] == g && (j < b || sf_iskw(j - 1, S_LET)) {
+            return sf_viol(73, line);
+        }
+        j = j + 1;
+    }
+    sf_ogs[i] = g + 1;
+    sf_og[g] = sf_og[g] | 1;
+    if sf_ogv[i] == 1 {
+        sf_og[g] = sf_og[g] | 2;
+    }
+    return 0;
+}
+
+// Every assignment to an @once guard var G (a local or parameter of the
+// same name aside): inside the region of an @once function guarded on G,
+// and setting it nonzero, to 1 when some guard tests "G == 1" (73). Every
+// @once function's region assigns its G.
+fn sf_once_assigns() -> u64 {
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        let t = fl_tok[i];
+        let e = sf_be[i];
+        while t < e fuel MAX_TOK {
+            let g = tok_val[t];
+            if tok_kind[t] == TK_IDENT && sf_og[g] != 0 {
+                if t < sf_bs[i] || sf_iskw(t - 1, S_LET) {
+                    sf_shf[g] = i + 1;
+                    sf_shp[g] = t;
+                } else if sf_isp(t + 1, P_EQ) && !(sf_shf[g] == i + 1 && t > sf_shp[g]) {
+                    let r = t + 2;
+                    let ok = t >= sf_ors[i] && t < sf_ore[i] && sf_ogs[i] == g + 1;
+                    if (sf_og[g] & 2) != 0 {
+                        ok = ok && tok_kind[r] == TK_NUM && tok_val[r] == 1 && sf_isp(r + 1, P_SEMI);
+                    } else {
+                        let lit = tok_kind[r] == TK_NUM && tok_val[r] != 0 && sf_isp(r + 1, P_SEMI);
+                        let al = tok_kind[r] == TK_IDENT && sf_isp(r + 1, P_LP) && sf_alloc_at(r) && sf_isp(sf_match(r + 1) + 1, P_SEMI);
+                        ok = ok && (lit || al);
+                    }
+                    if ok {
+                        sf_oset[i] = 1;
+                    } else {
+                        sf_viol(73, tok_line[t]);
+                    }
+                }
+            }
+            t = t + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_fl fuel SF_FN {
+        if sf_ogs[i] != 0 && sf_oset[i] == 0 {
+            sf_viol(73, tok_line[fl_tok[i]]);
+        }
         i = i + 1;
     }
     return 0;
@@ -651,7 +783,7 @@ fn sf_reach() -> u64 {
         let e = sf_ef[x];
         while e < sf_ef[x] + sf_en[x] fuel SF_MAXE {
             let y = sf_edge[e];
-            if sf_rr[y] == 0 {
+            if sf_rr[y] == 0 && sf_eon[e] == 0 {
                 sf_rr[y] = 1;
                 sf_stk[nq] = y;
                 nq = nq + 1;
@@ -2090,6 +2222,7 @@ fn sf_sccs() -> u64 {
 fn sf_check() -> u64 {
     sf_default_checks();
     sf_graph();
+    sf_once_assigns();
     sf_dfs();
     sf_sccs();
     let k = 0;
@@ -2287,8 +2420,10 @@ fn tl0c_check0() -> u64 {
     asm_reset();
     lx_init();
     t0_lex();
+    t0_enum();
     t0_scope();
     decls();
+    en_post();
     gen_program();
     sf_check();
     sf_report();

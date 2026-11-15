@@ -680,7 +680,7 @@ var vg_n_st_hit: u64;           // a proposal we had rebuilt
 var vg_n_st_ms: u64;            // the rebuilds' time (ms)
 var vg_m_st: [u8; 48] = " stream sent/in/built/fail/miss/late/hit/ms ";
 
-fn vg_st_init() -> u64 {
+@once fn vg_st_init() -> u64 {
     if vg_st_tx == 0 {
         vg_st_tx = arena_alloc(VG_ST_CAP);
         vg_st_rx = arena_alloc(VG_ST_CAP);
@@ -1315,7 +1315,7 @@ var vg_n_kept: u64;
 var vg_m_pnoout: [u8; 48] = "P fail no-outcome view ";
 var vg_m_oeq: [u8; 8] = "O ";
 
-fn vg_ep_init() -> u64 {
+@once fn vg_ep_init() -> u64 {
     if vg_va != 0 {
         return 0;
     }
@@ -1707,13 +1707,19 @@ var vg_bd_c: [u64; VG_NBD];
 var vg_bd_dig: u64;
 var vg_n_bd: u64;
 
+// vg_bd_dig and the buffers made with it, on first use.
+@once fn vg_bd_dig_once() -> u64 {
+    if vg_bd_dig == 0 {
+        vg_bd_dig = arena_alloc(32 * VG_NBD);
+    }
+    return 0;
+}
+
 fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
     if xn == 0 || xn > VG_BDCAP {
         return 0;
     }
-    if vg_bd_dig == 0 {
-        vg_bd_dig = arena_alloc(32 * VG_NBD);
-    }
+    vg_bd_dig_once();
     let i = e % VG_NBD;
     if vg_bd_c[i] < xn {
         let c = (xn + 2047) & 0xfffffffffffff800;

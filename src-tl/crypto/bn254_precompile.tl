@@ -25,7 +25,7 @@ const BNP_A = 468;
 
 var bnp_buf: u64;   // arena, 192 bytes
 
-fn bnp_setup() -> u64 {
+@once fn bnp_setup() -> u64 {
     if bnp_buf == 0 {
         bnp_buf = arena_alloc(192);
     }

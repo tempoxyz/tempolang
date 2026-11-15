@@ -78,7 +78,7 @@ var dx_has: u64;          // bool result
 var dx_nt: u64;           // next_initialized_tick result (biased)
 var dx_ncalls: [u64; 64];
 
-fn dx_init() -> u64 {
+@once fn dx_init() -> u64 {
     if dx_inited == 1 {
         return 0;
     }

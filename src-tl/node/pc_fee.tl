@@ -32,7 +32,7 @@ var fe_t_dist: u64;
 var fe_t_burn: u64;
 var fe_t_rebal: u64;
 
-fn fe_init() -> u64 {
+@once fn fe_init() -> u64 {
     if fe_inited == 1 {
         return 0;
     }
