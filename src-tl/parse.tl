@@ -144,6 +144,16 @@ var cn_e: [u64; MAX_CONSTS];
 var cn_ty: [u64; MAX_CONSTS];
 var cn_line: [u64; MAX_CONSTS];
 var n_consts: u64;
+// Fork-parameterised constants: 'const X: T = a else b else c;' gives
+// variant 0 the value a (the newest fork's), variant 1 b, and so on. Every
+// constant with alternatives has the same count, cn_nvar; the checker
+// proves the program once per variant (cn_variant), and a module selects
+// one at run time. Values: cn_alt[(c * CN_MAXV + v) * 4 + limb].
+const CN_MAXV = 4;
+var cn_nalt: [u64; MAX_CONSTS];
+var cn_alt: [u64; 256];
+var cn_nvar: u64;
+var ex_cn: [u64; MAX_EXPRS];   // literal expression e is constant ex_cn[e] - 1
 
 // Guards: name, line, condition text, guarded states (bit s), and the token
 // position of the condition, parsed again per writing op.
@@ -812,15 +822,40 @@ fn pconst() -> u64 {
         c = MAX_CONSTS - 1;
     }
     let d = CN_SLOT + c;
-    if !parse_lit(d, tk_s[vt], tk_e[vt]) {
-        fail_m(K_SYNTAX, tk_line[vt], 21, vt, 0);
+    let v = 0;
+    while 1 fuel CN_MAXV {
+        if !parse_lit(d, tk_s[vt], tk_e[vt]) {
+            fail_m(K_SYNTAX, tk_line[vt], 21, vt, 0);
+        }
+        if ty == 2 && (limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0) {
+            fail_m(K_TYPE, tk_line[vt], 34, vt, 0);
+        }
+        if ty == 0 && (limb[d * 4 + 3] != 0 || limb[d * 4 + 2] > M32) {
+            fail_m(K_TYPE, tk_line[vt], 35, vt, 0);
+        }
+        let j = 0;
+        while j < 4 fuel 4 {
+            cn_alt[(c * CN_MAXV + v) * 4 + j] = limb[d * 4 + j];
+            j = j + 1;
+        }
+        if !is_kw(pos, W_ELSE) {
+            break;
+        }
+        pos = pos + 1;
+        v = v + 1;
+        if v >= CN_MAXV {
+            fail_m(K_LIMIT, tk_line[vt], 36, vt, 0);
+        }
+        vt = expect(T_NUMBER);
     }
-    if ty == 2 && (limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0) {
-        fail_m(K_TYPE, tk_line[vt], 34, vt, 0);
+    cn_nalt[c] = v;
+    if v != 0 {
+        if cn_nvar > 1 && cn_nvar != v + 1 {
+            fail_m(K_SYNTAX, tk_line[vt], 21, vt, 0);
+        }
+        cn_nvar = v + 1;
     }
-    if ty == 0 && (limb[d * 4 + 3] != 0 || limb[d * 4 + 2] > M32) {
-        fail_m(K_TYPE, tk_line[vt], 35, vt, 0);
-    }
+    cn_variant1(c, 0);
     expect(T_SEMI);
     if n_consts >= MAX_CONSTS {
         fail_m(K_LIMIT, tk_line[kw], 36, kw, 0);
@@ -830,6 +865,42 @@ fn pconst() -> u64 {
     cn_ty[n_consts] = ty;
     cn_line[n_consts] = tk_line[kw];
     n_consts = n_consts + 1;
+    return 0;
+}
+
+// Constant c takes its value of variant k (its only value when it has no
+// alternatives).
+fn cn_variant1(c: u64, k: u64) -> u64 {
+    let v = k;
+    if v > cn_nalt[c] {
+        v = 0;
+    }
+    let j = 0;
+    while j < 4 fuel 4 {
+        limb[(CN_SLOT + c) * 4 + j] = cn_alt[(c * CN_MAXV + v) * 4 + j];
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Every constant, and every literal expression naming one, takes its
+// value of variant k.
+fn cn_variant(k: u64) -> u64 {
+    let c = 0;
+    while c < n_consts fuel MAX_CONSTS {
+        cn_variant1(c, k);
+        c = c + 1;
+    }
+    if cn_nvar < 2 {
+        return 0;
+    }
+    let e = 0;
+    while e < n_exprs fuel MAX_EXPRS {
+        if ex_cn[e] != 0 {
+            u_copy(e, CN_SLOT + ex_cn[e] - 1);
+        }
+        e = e + 1;
+    }
     return 0;
 }
 
@@ -1307,6 +1378,14 @@ fn add_lit_slot(d: u64) -> u64 {
     return add_expr(0, 0, 0, 0);
 }
 
+// Constant c as a literal expression, which remembers c so that
+// cn_variant can give it each variant's value.
+fn add_const_slot(c: u64) -> u64 {
+    let e = add_lit_slot(CN_SLOT + c);
+    ex_cn[e] = c + 1;
+    return e;
+}
+
 // The right side of x = ... for an opaque x of type ty (3 bytes32, 0
 // address): a parameter, constant, scalar or map cell of that type.
 fn opaque_value(ty: u64, aop: u64) -> u64 {
@@ -1333,7 +1412,7 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
             fail_m(K_TYPE, tk_line[vt], 48, vt, 0);
         }
         pos = pos + 1;
-        return add_lit_slot(CN_SLOT + c);
+        return add_const_slot(c);
     }
     if find_local(s, e) == NIL {
         let st = find_state(s, e);
@@ -1588,7 +1667,7 @@ fn opaque_operand() -> u64 {
         }
         pos = pos + 1;
         oo_ty = cn_ty[c];
-        return add_lit_slot(CN_SLOT + c);
+        return add_const_slot(c);
     }
     let st = find_state(s, e);
     if st == NIL || st_opaque(st) == NIL {
@@ -1776,6 +1855,11 @@ fn scale_operand(t: u64) -> u64 {
     if c == NIL || find_local(s, e) != NIL || find_param(s, e) != NIL {
         return 0;
     }
+    // a fork-parameterised constant is a MulV/DivV operand: its scale
+    // differs per variant
+    if cn_nalt[c] != 0 {
+        return 0;
+    }
     let v = CN_SLOT + c;
     if cn_ty[c] != 1 && cn_ty[c] != 2 {
         return 1;
@@ -1800,7 +1884,7 @@ fn scale_const() -> u64 {
         if c == NIL || find_local(tk_s[t], tk_e[t]) != NIL || find_param(tk_s[t], tk_e[t]) != NIL {
             fail_m(K_TYPE, tk_line[t], 59, t, 0);
         }
-        if cn_ty[c] != 1 && cn_ty[c] != 2 {
+        if (cn_ty[c] != 1 && cn_ty[c] != 2) || cn_nalt[c] != 0 {
             fail_m(K_TYPE, tk_line[t], 60, t, 0);
         }
         u_copy(d, CN_SLOT + c);
@@ -1904,7 +1988,7 @@ fn term() -> u64 {
             if cn_ty[c] == 3 || cn_ty[c] == 0 {
                 fail_m(K_TYPE, tk_line[t], 64, t, 0);
             }
-            return add_lit_slot(CN_SLOT + c);
+            return add_const_slot(c);
         }
         let st = find_state(s, e);
         if st != NIL {

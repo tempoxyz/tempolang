@@ -1,8 +1,9 @@
 // Nonce (2D nonces and expiring-nonce replay protection) as a tl-ledger
 // program: the state-changing surface of Tempo's reference node,
-// crates/precompiles/src/nonce/mod.rs in tempoxyz/tempo at 18679029 (latest
-// fork: T11+, so the expiring-nonce window is 300 s and the ring holds
-// 3,000,000 entries).
+// crates/precompiles/src/nonce/mod.rs in tempoxyz/tempo at 18679029 (every
+// fork: from T11 the expiring-nonce window is 300 s and the ring holds
+// 3,000,000 entries, before it 30 s and 300,000: the constants' two
+// variants, each checked).
 //
 // The precompile's ABI (dispatch.rs) has only a view, getNonce. Both state
 // changes are internal, called by the node's transaction handler:
@@ -33,15 +34,14 @@
 //     and requires idx == expiring_nonce_ring_ptr (WitnessMismatch, which
 //     the reference never returns).
 
-// Left out: initialize (storage layout only); gas; the fork-dependent
-// constants of earlier forks (pre-T11 capacity 300,000).
+// Left out: initialize (storage layout only); gas.
 
 ledger nonce;
 
 const U64_MAX: u256 = 18446744073709551615;
-// expiring_nonce_max_expiry_secs() and expiring_nonce_set_capacity() at T11+.
-const MAX_EXPIRY_SECS: u256 = 300;
-const CAPACITY: u256 = 3000000;
+// expiring_nonce_max_expiry_secs() and expiring_nonce_set_capacity(): variant 0 from T11, variant 1 before it.
+const MAX_EXPIRY_SECS: u256 = 300 else 30;
+const CAPACITY: u256 = 3000000 else 300000;
 
 state nonces: map[address][bytes32] u256;
 state expiring_nonce_seen: map[bytes32] u256;

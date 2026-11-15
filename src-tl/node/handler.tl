@@ -1787,64 +1787,23 @@ fn hd_ln_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 // check_and_mark_expiring_nonce (nonce/mod.rs:123) for hash32; 0 ok, 1
-// invalid. T11 on (the fork nonce.tl models): the checked program's
-// check_and_mark_expiring_nonce, its witness the ring pointer.
+// invalid: the checked program's check_and_mark_expiring_nonce, its witness
+// the ring pointer, with the fork's constants (nonce.tl's variants: T11 on
+// a 300 s window and 3,000,000 slots, before it 30 s and 300,000).
 fn hd_expiring(hash32: u64, vb: u64, now: u64) -> u64 {
+    hd_ln_init();
     if gas_tempo >= TEMPO_T11 {
-        hd_ln_init();
-        hd_lnow = now;
-        w_from_be(hd_la, hash32, 0, 32);
-        lr_set(hd_la + 32, vb, 0, 0, 0);
-        tlg_nonce_get(hd_la + 64, tlg_nonce_S_expiring_nonce_ring_ptr, hd_ln, hd_ln);
-        if tlg_nonce_check_and_mark_expiring_nonce(hd_la) != 0 {
-            return 1;
-        }
-        return 0;
+        tlg_nonce_variant(0);
+    } else {
+        tlg_nonce_variant(1);
     }
-    let maxs = 30;
-    let cap = 300000;
-    if gas_tempo >= TEMPO_T11 {
-        maxs = 300;
-        cap = 3000000;
-    }
-    if vb <= now || vb > now + maxs {
+    hd_lnow = now;
+    w_from_be(hd_la, hash32, 0, 32);
+    lr_set(hd_la + 32, vb, 0, 0, 0);
+    tlg_nonce_get(hd_la + 64, tlg_nonce_S_expiring_nonce_ring_ptr, hd_ln, hd_ln);
+    if tlg_nonce_check_and_mark_expiring_nonce(hd_la) != 0 {
         return 1;
     }
-    let k = hd_tw(7);
-    let v = hd_tw(8);
-    hd_map(k, hash32, 32, HD_SEEN);
-    hd_sload(hd_a_nonce, k, v);
-    if hd_be64(v) != 0 && hd_be64(v) > now {
-        return 1;
-    }
-    hd_u64_32(k, HD_RING_PTR);
-    hd_sload(hd_a_nonce, k, v);
-    let ptr = hd_be64(v);
-    let rk = hd_tw(9);
-    hd_u64_32(hd_tw(10), ptr);
-    hd_map(rk, hd_tw(10), 32, HD_RING);
-    let old = hd_tw(11);
-    hd_sload(hd_a_nonce, rk, old);
-    if hd_iszero(old, 32) == 0 {
-        hd_map(k, old, 32, HD_SEEN);
-        hd_sload(hd_a_nonce, k, v);
-        if hd_be64(v) != 0 && hd_be64(v) > now {
-            return 1;
-        }
-        hd_u64_32(v, 0);
-        hd_sstore(hd_a_nonce, k, v);
-    }
-    hd_sstore(hd_a_nonce, rk, hash32);
-    hd_map(k, hash32, 32, HD_SEEN);
-    hd_u64_32(v, vb);
-    hd_sstore(hd_a_nonce, k, v);
-    let next = ptr + 1;
-    if next >= cap {
-        next = 0;
-    }
-    hd_u64_32(k, HD_RING_PTR);
-    hd_u64_32(v, next);
-    hd_sstore(hd_a_nonce, k, v);
     return 0;
 }
 

@@ -155,6 +155,19 @@ fn tlg_nonce_ws() -> u64 {
     return tlg_nonce_w + 544 + 32 * c;
 }
 
+@pre(k < 2) fn tlg_nonce_variant(k: u64) -> u64 {
+    tlg_nonce_ws();
+    if k == 0 {
+        lr_set(tlg_nonce_w + 576, 300, 0, 0, 0);
+        lr_set(tlg_nonce_w + 608, 3000000, 0, 0, 0);
+    }
+    if k == 1 {
+        lr_set(tlg_nonce_w + 576, 30, 0, 0, 0);
+        lr_set(tlg_nonce_w + 608, 300000, 0, 0, 0);
+    }
+    return 0;
+}
+
 @pre(a < 140737488355328) fn tlg_nonce_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_nonce_increment_nonce(a);

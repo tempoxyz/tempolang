@@ -4063,14 +4063,21 @@ fn check_op(o: u64) -> u64 {
 }
 
 fn check() -> u64 {
-    ck_init();
-    check_genesis();
-    let o = 0;
-    while o < n_ops fuel MAX_OPS {
-        st_ops = st_ops + 1;
-        check_op(o);
-        o = o + 1;
+    // once per variant of the fork-parameterised constants (parse.tl)
+    let k = 0;
+    while k == 0 || k < cn_nvar fuel CN_MAXV {
+        cn_variant(k);
+        ck_init();
+        check_genesis();
+        let o = 0;
+        while o < n_ops fuel MAX_OPS {
+            st_ops = st_ops + 1;
+            check_op(o);
+            o = o + 1;
+        }
+        k = k + 1;
     }
+    cn_variant(0);
     if ck_rec {
         return 0;
     }
