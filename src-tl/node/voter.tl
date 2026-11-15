@@ -472,6 +472,7 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         }
         // kept, then the next block opens on it; a block that cannot be
         // kept (no overlay slot left) stays open and the rest stack on it
+        vt_rx_save(vt_dig + c * 32, imp_exec_reached);
         if ov == 1 {
             if ovl_seal(vt_dig + c * 32) == IF_OK {
                 ovl_open(vt_dig + c * 32);
@@ -646,9 +647,98 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     return 0;
 }
 
+// Receipts of executed blocks for the JSON-RPC (vt_wants_receipts): a block
+// executed while verified (vt_at) or built here (node/propose.tl pr_seal)
+// keeps, by digest, what node/rpc.tl rpc_after_block takes from its
+// execution (the senders, imp_kept and its logs, how far it got), so
+// vt_fin_ovl commits it from its overlay without executing it a second time
+// for its receipts. Execution is a function of the parent state and the
+// block, so they are the receipts that execution would give. VT_RXN
+// entries, round robin; VT_RX 0 executes again as before.
+const VT_RX = 1;
+const VT_RXN = 4;
+var vt_rx_dig: [u8; 128];
+var vt_rx_ok: [u64; 4];
+var vt_rx_mem: [u64; 4];
+var vt_rx_cap: [u64; 4];
+var vt_rx_num: [u64; 4];
+var vt_rx_n: [u64; 4];
+var vt_rx_used: [u64; 4];
+var vt_rx_reached: [u64; 4];
+var vt_rx_next: u64;
+var vt_n_rxsave: u64;
+var vt_n_rxhit: u64;
+
+fn vt_rx_save(d32: u64, reached: u64) -> u64 {
+    if VT_RX == 0 || vt_wants_receipts() == 0 || imp_kept_over == 1 || imp_exec_reached < 2 {
+        return 0;
+    }
+    let n = imp_kept_n;
+    let need = n * 64 + imp_kept_used + 8;
+    let e = vt_rx_next;
+    vt_rx_ok[e] = 0;
+    if need > vt_rx_cap[e] {
+        if vt_rx_cap[e] > 0 {
+            syscall6(11, vt_rx_mem[e], vt_rx_cap[e], 0, 0, 0, 0);
+            vt_rx_cap[e] = 0;
+        }
+        let cap = 1048576;
+        while cap < need fuel 40 {
+            cap = cap * 2;
+        }
+        let m = mmap(cap);
+        if m == 0 {
+            return 0;
+        }
+        vt_rx_mem[e] = m;
+        vt_rx_cap[e] = cap;
+    }
+    let m = vt_rx_mem[e];
+    mem_copy(m, imp_senders, n * 32);
+    mem_copy(m + n * 32, imp_kept, n * 32);
+    mem_copy(m + n * 64, imp_kept_logs, imp_kept_used);
+    mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
+    vt_rx_num[e] = imp_kept_num;
+    vt_rx_n[e] = n;
+    vt_rx_used[e] = imp_kept_used;
+    vt_rx_reached[e] = reached;
+    vt_rx_ok[e] = 1;
+    vt_rx_next = (e + 1) % VT_RXN;
+    vt_n_rxsave = vt_n_rxsave + 1;
+    return 1;
+}
+
+// The kept receipts of block d32 back where rpc_after_block reads them;
+// 1 found.
+fn vt_rx_load(d32: u64) -> u64 {
+    if VT_RX == 0 {
+        return 0;
+    }
+    let e = 0;
+    while e < VT_RXN fuel 4 {
+        if vt_rx_ok[e] == 1 && mem_eq(bufaddr(vt_rx_dig) + 32 * e, d32, 32) == 1 {
+            let n = vt_rx_n[e];
+            let m = vt_rx_mem[e];
+            mem_copy(imp_senders, m, n * 32);
+            mem_copy(imp_kept, m + n * 32, n * 32);
+            mem_copy(imp_kept_logs, m + n * 64, vt_rx_used[e]);
+            imp_kept_num = vt_rx_num[e];
+            imp_kept_n = n;
+            imp_kept_used = vt_rx_used[e];
+            imp_kept_over = 0;
+            imp_exec_reached = vt_rx_reached[e];
+            vt_n_rxhit = vt_n_rxhit + 1;
+            return 1;
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
 // node_finalized on the full state: the n blocks of vt_chain are committed
 // from their overlays (executing those that have none), each executed once
-// more on the committed state when the RPC wants its receipts.
+// more on the committed state when the RPC wants its receipts and its own
+// execution's were not kept (vt_rx_load).
 @effect(final) fn vt_fin_ovl(n: u64) -> u64 {
     let e = vt_at(n, 0, 0);
     let rx = vt_wants_receipts();
@@ -656,7 +746,12 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     while e == 0 && i < n fuel VT_DEPTH {
         let c = vt_chain[i];
         let d = vt_dig + c * 32;
-        if rx == 1 || ovl_has(d) == 0 {
+        // receipts from the execution that made its overlay, if kept
+        let kept = 0;
+        if rx == 1 && ovl_has(d) == 1 {
+            kept = vt_rx_load(d);
+        }
+        if kept == 0 && (rx == 1 || ovl_has(d) == 0) {
             // on the committed state: kept again when it had no overlay
             // (none was free), else executed for its receipts only
             state_abort();

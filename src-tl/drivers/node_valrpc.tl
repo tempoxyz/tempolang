@@ -30,7 +30,7 @@
 // differs from the block after the first, the parent hash being in state
 // by EIP-2935) and one summary line.
 
-var wv: [u8; 512] = "valrpc blocks proposed propose_ok same_txs same_receipts same_state txs_input txs_built committed commit_fail rpc_sink rpc_del rpc_blocks mp_in mp_dup mp_inc mp_bad mp_seen mp_strike own_blocks extra_proposals ";
+var wv: [u8; 512] = "valrpc blocks proposed propose_ok same_txs same_receipts same_state txs_input txs_built committed commit_fail rpc_sink rpc_del rpc_blocks mp_in mp_dup mp_inc mp_bad mp_seen mp_strike own_blocks extra_proposals rx_kept rx_again ";
 var vargs: [u8; 32];
 var mode: u64;
 var pout: u64;
@@ -378,6 +378,8 @@ fn main() -> u64 {
     kv(19, mp_n_strike);
     kv(20, n_own);
     kv(21, n_extra);
+    kv(22, vt_n_rxhit);
+    kv(23, vt_n_rx);
     put(10);
     flush();
     return 0;
