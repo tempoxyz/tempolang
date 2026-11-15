@@ -951,9 +951,12 @@ fn st_pw_slot(s: u64) -> u64 {
     return mm_pw_add(load64(load64(s + ST_S_ACCT) + ST_A_SNODE), s + ST_S_HSLOT);
 }
 
+const ST_SYNC_POP = 256;      // pool bytes an insert may take (a new leaf)
 fn st_sync() -> u64 {
     let i = 0;
     let ds = st_sync_order(st_ds, st_dsn, ST_S_HSLOT);
+    // the pool pages the inserts below may take, faulted in at once
+    mm_prefault(ST_SYNC_POP * (st_dsn + st_dan));
     // prefetch walks MM_PW_D - 1 inserts ahead (mm_pw_add)
     mm_pw_reset();
     while i + 1 < MM_PW_D && i < st_dsn fuel MM_PW_D {
