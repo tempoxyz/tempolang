@@ -120,6 +120,9 @@ fn main() -> u64 {
     while z1 < total && src[z1] != 0 fuel MAX_SRC {
         z1 = z1 + 1;
     }
+    if z1 > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
     len = z1;
     if lex() != 0 {
         fail(K_SYNTAX, lex_line);
