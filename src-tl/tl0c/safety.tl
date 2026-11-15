@@ -2195,7 +2195,7 @@ fn sf_check() -> u64 {
 // without an attribute: every trap and raw site proven, not on an unproven
 // cycle, and calling only such functions or @trusted ones (the greatest
 // fixed point over the call graph).
-var sf_inf: [u8; SF_FN];
+var sf_clos_ok: [u8; SF_FN];
 
 fn sf_own_ok(i: u64) -> u64 {
     if sf_nun[i] != 0 || sf_nraw[i] != 0 {
@@ -2207,12 +2207,12 @@ fn sf_own_ok(i: u64) -> u64 {
     return 1;
 }
 
-fn sf_infer() -> u64 {
+fn sf_clos() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
-        sf_inf[i] = sf_own_ok(i);
+        sf_clos_ok[i] = sf_own_ok(i);
         if (sf_attr[fl_sym[i]] & SF_A_TRUSTED) != 0 {
-            sf_inf[i] = 2;
+            sf_clos_ok[i] = 2;
         }
         i = i + 1;
     }
@@ -2222,11 +2222,11 @@ fn sf_infer() -> u64 {
         ch = 0;
         i = 0;
         while i < n_fl fuel SF_FN {
-            if sf_inf[i] == 1 {
+            if sf_clos_ok[i] == 1 {
                 let k = 0;
                 while k < sf_en[i] fuel SF_MAXE {
-                    if sf_inf[sf_edge[sf_ef[i] + k]] == 0 {
-                        sf_inf[i] = 0;
+                    if sf_clos_ok[sf_edge[sf_ef[i] + k]] == 0 {
+                        sf_clos_ok[i] = 0;
                         ch = 1;
                         k = sf_en[i];
                     }
@@ -2261,13 +2261,13 @@ fn sf_infw(w: u64) -> u64 {
     return 0;
 }
 
-fn sf_infer_report() -> u64 {
-    sf_infer();
+fn sf_clos_report() -> u64 {
+    sf_clos();
     let nf = 0;
     let nl = 0;
     let i = 0;
     while i < n_fl fuel SF_FN {
-        if sf_inf[i] == 1 && (sf_attr[fl_sym[i]] & SF_A_TOTAL) == 0 {
+        if sf_clos_ok[i] == 1 && (sf_attr[fl_sym[i]] & SF_A_TOTAL) == 0 {
             sf_infw(0);
             sf_put_name(fl_sym[i]);
             sf_infw(1);
@@ -2453,7 +2453,7 @@ fn tl0c_check0() -> u64 {
     sf_check();
     sf_report();
     rg_report();
-    sf_infer_report();
+    sf_clos_report();
     // Units and sealed types (tl0c/units.tl).
     un_check();
     un_report();
