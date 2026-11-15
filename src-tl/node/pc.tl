@@ -58,7 +58,10 @@ var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
 var np_out: u64;          // return / revert data
 var np_out_len: u64;
 
-@trusted("np_out, np_init: mmap(NP_OUTCAP), never reassigned; before the init np_out is 0 and a use faults") @span(return, NP_OUTCAP) fn np_o() -> u64 {
+@trusted("np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init") @span(return, NP_OUTCAP) fn np_o() -> u64 {
+    if np_out == 0 {
+        rt_fatal(98);                   // used before np_init: halt, never a read near address 0
+    }
     return np_out;
 }
 
