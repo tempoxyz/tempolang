@@ -83,9 +83,9 @@ fn main() -> u64 {
         put(' ');
         let i = 0;
         let m = pc_out_len;
-        while i < m && i < PT_BUF fuel PT_BUF {
-            pt_hex(span_ld8(pc_out, m, i) >> 4);
-            pt_hex(span_ld8(pc_out, m, i) & 15);
+        while i < m && i < PC_OUT_CAP fuel PC_OUT_CAP {
+            pt_hex(span_ld8(pc_outp(), PC_OUT_CAP, i) >> 4);
+            pt_hex(span_ld8(pc_outp(), PC_OUT_CAP, i) & 15);
             i = i + 1;
         }
         put('\n');

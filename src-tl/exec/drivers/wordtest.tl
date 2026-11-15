@@ -12,6 +12,16 @@ const WT_LINES = 1048576;  // cases per run
 
 var wt_by: u64;
 var wt_by2: u64;           // 64 bytes
+
+// The byte buffers as spans for the checker.
+@trusted("wt_by is 0 or tz_alloc(WT_BY) (main, its only assignment); halts on 0") @span(return, WT_BY) fn wt_byp() -> u64 {
+    if wt_by == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return wt_by;
+}
+@trusted("wt_by2 is 0 or tz_alloc(64) (main, its only assignment); halts on 0") @span(return, 64) fn wt_by2p() -> u64 {
+    if wt_by2 == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return wt_by2;
+}
 var wt_nb: u64;
 var wt_a: u64;             // the case's words: sources a, b, n, result d, scratch t
 var wt_b: u64;
@@ -147,7 +157,7 @@ fn wt_parse(s: u64, e: u64, w: u64, bytes: u64) -> u64 {
         while i < nb && i < WT_BY fuel WT_BY {
             let hi = wt_hexval(js_at(wadd(s, wmul(2, i))));
             let lo = wt_hexval(js_at(wadd(s, wadd(wmul(2, i), 1))));
-            span_st8(wt_by, WT_BY, i, (hi & 15) * 16 + (lo & 15));
+            span_st8(wt_byp(), WT_BY, i, (hi & 15) * 16 + (lo & 15));
             i = i + 1;
         }
     }
@@ -233,8 +243,8 @@ fn wt_case(s: u64, len: u64) -> u64 {
         keccak256(wt_by, wt_nb, wt_by2);
         i = 0;
         while i < 32 fuel 32 {
-            put(wt_digit(span_ld8(wt_by2, 64, i) >> 4));
-            put(wt_digit(span_ld8(wt_by2, 64, i) & 15));
+            put(wt_digit(span_ld8(wt_by2p(), 64, i) >> 4));
+            put(wt_digit(span_ld8(wt_by2p(), 64, i) & 15));
             i = i + 1;
         }
         w_keccak(d, wt_by, 0, wt_nb);

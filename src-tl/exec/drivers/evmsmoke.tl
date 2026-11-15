@@ -20,6 +20,12 @@ fn sm_addr(d: u64, b: u64) -> u64 {
 
 var sm_code: u64;
 
+// sm_code as a span for the checker.
+@trusted("sm_code is 0 or tz_alloc(SM_CAP) (main, its only assignment); halts on 0") @span(return, SM_CAP) fn sm_g() -> u64 {
+    if sm_code == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return sm_code;
+}
+
 // Runs code (bytes at sm_code, n) with calldata empty and gas 100000; returns slot key's value low64.
 fn sm_case(name: u64, n: u64, key: u64, want: u64, want_gas: u64) -> u64 {
     sx_reset();
@@ -27,7 +33,8 @@ fn sm_case(name: u64, n: u64, key: u64, want: u64, want_gas: u64) -> u64 {
     let a = w_new();
     sm_addr(a, 0xcc);
     let c = acct_get(a);
-    acct_set_code(c, sm_code, n);
+    if n > SM_CAP { rt_fatal(SPAN_BAD); return 0; }
+    acct_set_code(c, sm_g(), n);
     sm_addr(a, 0xaa);
     let s = acct_get(a);
     w_set64(w, 1000000000000);
@@ -76,7 +83,7 @@ fn sm_case(name: u64, n: u64, key: u64, want: u64, want_gas: u64) -> u64 {
 
 fn sm_set(i: u64, b: u64) -> u64 {
     if i < SM_CAP && b <= 255 {
-        span_st8(sm_code, SM_CAP, i, b);
+        span_st8(sm_g(), SM_CAP, i, b);
     }
     return 0;
 }
