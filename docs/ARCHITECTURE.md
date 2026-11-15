@@ -928,6 +928,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_dec` | node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole |
 | `src-tl/exec/par_ahead.tl` | `pax_is_system` | import.tl's imp_is_system on parse slot t |
 | `src-tl/exec/par_ahead.tl` | `pax_recover` | sighash.tl's recover_sender of parse slot t into the 20 bytes at out20 |
+| `src-tl/exec/par_ahead.tl` | `pax_recover_q` | sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position |
+| `src-tl/exec/par_ahead.tl` | `pax_sq_flush` | crypto/hooks.tl's srq_flush: the queued recoveries, at once |
+| `src-tl/exec/par_ahead.tl` | `pax_sq_rc` | crypto/hooks.tl's srq_rc: queued recovery p's code (2 past the queue) |
+| `src-tl/exec/par_ahead.tl` | `pax_sigbatch` | import.tl's imp_sigbatch: TL_SIGBATCH, read once |
 | `src-tl/exec/par_ahead.tl` | `pax_par_begin` | handler.tl's exec_par_begin |
 | `src-tl/exec/par_ahead.tl` | `pax_par_sync` | handler.tl's exec_par_sync |
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
@@ -3514,7 +3518,10 @@ offline builder on 1 core (RCW 0) 16,852-16,905 -> 17,858-18,036 tx/s
 (select 29.7k -> 32.5k tx/s), with 4 recovery workers unchanged (32.9k
 both: recovery is off the validator's thread there); the 1-core moderato
 replay (3,000 blocks, 242,253 transactions) 15,481-17,275 -> 16,835-18,246
-tx/s in paired runs.
+tx/s in five paired runs (+5-9%, every run all_ok=3000), and on 4 cores
+with TL_PARX=3 31,572-38,192 -> 36,985-38,532 tx/s (the committer bounds
+it). The built chains import with every state root checked (CHECK, RCW 0
+and 4).
 
 Measured on the shared 5-core Hand (3 interleaved rounds, medians, load
 4 to 9): 1 core 12,013 tx/s on main against 12,482; 2 cores with one
