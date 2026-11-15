@@ -3246,12 +3246,16 @@ fn sf_expr(min: u64) -> u64 {
             let m = sf_nlg;
             let rm = sf_nrl;
             let nc = sf_ncall;
+            let r0 = tp;
             sf_assume(s0, opt, op == P_ANDAND);
             sf_val(sf_expr(lv + 1));
+            let r1 = tp;
             sf_undo(m);
             sf_nrl = rm;
             if sf_ncall != nc {
-                sf_gh();
+                // Only the right operand's callees' globals go back to
+                // their range (the left one ran on every path).
+                sf_gh_span(r0, r1);
             }
             sf_rlo = 0;
             sf_rhi = 1;
@@ -4367,7 +4371,7 @@ fn sf_if() -> u64 {
     sf_npv = pv;
     sf_havoc(st, tp);
     if sf_ncall != nc {
-        sf_gh();
+        sf_gh_span(st, tp);
     }
     if tx && ex == 0 && sf_clobbers(cs, ce, te, tp) == 0 {
         // Only the else path (or none) goes on, and it keeps the

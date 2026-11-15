@@ -426,6 +426,8 @@ check0 < tests/safety/ok_fit_f10b_mul.tl => tests/safety/ok_fit_f10b_mul.report
 !1 check0 < tests/safety/fuel_cap.tl => tests/safety/fuel_cap.report
 # global_mods.tl: a call havocs only the globals its callee may store (sf_mods).
 !1 check0 < tests/safety/global_mods.tl => tests/safety/global_mods.report
+# global_mods_span.tl: a call in an && / || right operand or an if havocs only its callee's globals.
+!1 check0 < tests/safety/global_mods_span.tl => tests/safety/global_mods_span.report
 build0 < tests/safety/ok_mulhi_range.tl
 check0 < tests/safety/ok_mulhi_range.tl => tests/safety/ok_mulhi_range.report
 !1 build0 < tests/safety/reject_mulhi_range.tl => tests/safety/reject_mulhi_range.out
