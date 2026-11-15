@@ -2519,6 +2519,36 @@ fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
     let nu = 0;
     let ne = 0;
     let k = 0;
+    // The expiring lane needs no sender: when it is past the bound the
+    // block is hot before any other worker's senders are in, so worker w
+    // hands its own txs to the committer at once.
+    let nx = 0;
+    while k < n fuel IMP_MAX_TX {
+        if load8(imp_sys + k) == 0 {
+            ne = ne + 1;
+            if imp_px_ltag(pv[txs] + k) == PX_TEXP {
+                nx = nx + 1;
+            }
+        }
+        k = k + 1;
+    }
+    if imp_px_hotp != 0 && nx > 1 && nx * 100 > ne * imp_px_hotp {
+        k = 0;
+        while k < n fuel IMP_MAX_TX {
+            store8(imp_px_hk + k, 0);
+            if load8(imp_sys + k) == 0 {
+                store8(imp_px_hk + k, 1);
+                let h = imp_px_mem + PX_HDR * k;
+                if k % imp_px_w == w && load64(h) == 0 {
+                    imp_px_pub(h, 2);
+                }
+            }
+            k = k + 1;
+        }
+        return 0;
+    }
+    ne = 0;
+    k = 0;
     while k < n fuel IMP_MAX_TX {
         let h = imp_px_mem + PX_HDR * k;
         while load8(h + 52) == 0 fuel 18446744073709551615 {
