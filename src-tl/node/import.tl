@@ -1959,6 +1959,10 @@ var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers 
 var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
 var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
 const PX_PF_D = 4;           // the committer prefetches the hinted records of the record this many ahead
+var imp_pf_on: u64;          // TL_PREFETCH=1: the staged prefetch below (imp_px_pf)
+var imp_pf_k: [u8; 16] = "TL_PREFETCH=";
+const PX_PF_D0 = 12;         // TL_PREFETCH: the record's bytes, this many ahead
+const PX_PF_D1 = 8;          // its hinted records, reads and writes
 
 // Persistent worker w finished the block handed to it (or died): 1.
 fn imp_px_pdone(w: u64) -> u64 {
@@ -2837,6 +2841,7 @@ fn imp_px_init() -> u64 {
     imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k12), 7, 1);
     imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k13), 14, 0);
     exec_par_hints(imp_px_getenv(b, n, bufaddr(imp_px_k14), 11, 1));
+    imp_pf_on = imp_px_getenv(b, n, bufaddr(imp_pf_k), 12, 0);
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     imp_rq_split = imp_px_getenv(b, n, bufaddr(imp_rq_sk), 15, 1);
     if imp_px_tim < 3 {
@@ -3691,8 +3696,21 @@ fn imp_px_waitall(n: u64) -> u64 {
 // The hinted state records of the record PX_PF_D after tx k, when it is
 // in, into the cache (handler.tl exec_par_pf).
 // TL_PARX only (imp_px_on 2), whose headers carry their window's generation.
+// TL_PREFETCH=1 makes it a pipeline over the records ahead, each stage
+// on the record its distance ahead of tx k (handler.tl exec_par_pf2): the
+// record's bytes at PX_PF_D0, every hinted record at PX_PF_D1, the
+// account record behind each hinted slot at PX_PF_D, so by the time the
+// committer checks a record its reads find their state records, and the
+// records' accounts, in the cache. Near a block's end the stages reach into
+// the next block of the window. Prefetches only: roots never change.
 fn imp_px_pf(k: u64) -> u64 {
     if imp_px_on != 2 {
+        return 0;
+    }
+    if imp_pf_on != 0 {
+        imp_px_pf_at(k + PX_PF_D0, 0);
+        imp_px_pf_at(k + PX_PF_D1, 1);
+        imp_px_pf_at(k + PX_PF_D, 2);
         return 0;
     }
     let g = imp_pa_g + k + PX_PF_D;
@@ -3702,6 +3720,19 @@ fn imp_px_pf(k: u64) -> u64 {
     let h = imp_pa_hdr + PX_HDR * g;
     if imp_px_state(h) == 1 {
         exec_par_pf(imp_pa_tab + load64(h + 8));
+    }
+    return 0;
+}
+
+// One TL_PREFETCH stage on the record of window transaction imp_pa_g + k.
+fn imp_px_pf_at(k: u64, stage: u64) -> u64 {
+    let g = imp_pa_g + k;
+    if g >= imp_pa_cap {
+        return 0;
+    }
+    let h = imp_pa_hdr + PX_HDR * g;
+    if imp_px_state(h) == 1 {
+        exec_par_pf2(imp_pa_tab + load64(h + 8), load64(h + 16), stage);
     }
     return 0;
 }

@@ -217,6 +217,12 @@ fn st_fmap(n: u64) -> u64 {
     // state_hint_pf's stub: 0f 18 0f, 0f 18 4f 40, c3
     st_pf_code = mmap(4096);
     store64(st_pf_code, 0xc3404f180f0f180f);
+    // state_pf_span's: 0f 18 0f, 0f 18 4f 40, 0f 18 8f 80 00 00 00,
+    // 0f 18 8f c0 00 00 00, c3 (same page)
+    st_pf4_code = st_pf_code + 64;
+    store64(st_pf4_code, 0x0f404f180f0f180f);
+    store64(st_pf4_code + 8, 0x180f000000808f18);
+    store64(st_pf4_code + 16, 0x0000c3000000c08f);
     mprotect(st_pf_code, 4096, 5);
     st_keccak256(st_tmp, 0, st_kempty);
     st_atrie = 0;
@@ -397,6 +403,7 @@ fn st_mem_set(a: u64) -> u64 {
 var st_want: u64;     // the record offered to the next read (0: none)
 var st_hint_n: u64;   // offers taken
 var st_pf_code: u64;  // prefetcht0 [rdi], [rdi + 64]; ret (state_hint_pf)
+var st_pf4_code: u64; // prefetcht0 [rdi], [rdi + 64], [rdi + 128], [rdi + 192]; ret (state_pf_span)
 
 // 1 when a is an account record of the slab whose key is addr20.
 fn st_hint_acct(a: u64, addr20: u64) -> u64 {
@@ -467,6 +474,40 @@ fn state_hint_pf(h: u64) -> u64 {
     }
     if (h >= st_sslab && h < st_sslab + ST_S_SIZE * st_sn) || (h >= st_aslab && h < st_aslab + ST_A_SIZE * st_an) {
         call2(st_pf_code, h, 0);
+    }
+    return 0;
+}
+
+// TL_PREFETCH (node/import.tl imp_px_pf): the account record a hinted slot
+// record s belongs to, into the cache, once s itself is in. state_sload and
+// state_sstore check a slot hint against its account's key (st_hint_slot),
+// so a hinted slot read costs that record's miss as well as the slot's.
+// Only prefetches: nothing is written, and an address outside the slabs is
+// left alone, so results never change.
+fn state_hint_pfa(s: u64) -> u64 {
+    if st_ready == 0 || s == 0 || st_pf_code == 0 {
+        return 0;
+    }
+    if s < st_sslab || s >= st_sslab + ST_S_SIZE * st_sn || (s - st_sslab) % ST_S_SIZE != 0 {
+        return 0;
+    }
+    let a = load64(s);
+    if a >= st_aslab && a < st_aslab + ST_A_SIZE * st_an {
+        call2(st_pf_code, a, 0);
+    }
+    return 0;
+}
+
+// Brings n bytes from p on into the cache, four lines per call, at most
+// 64 KiB (prefetcht0 never faults, so any address will do).
+fn state_pf_span(p: u64, n: u64) -> u64 {
+    if st_pf4_code == 0 || p == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < 65536 fuel 256 {
+        call2(st_pf4_code, p + i, 0);
+        i = i + 256;
     }
     return 0;
 }

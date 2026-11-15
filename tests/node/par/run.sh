@@ -40,7 +40,11 @@
 #     waited for; TL_PAR_CANARY=1 with 2 workers must break the chain.
 #     These run unplaced (TL_PARX_PIN=0: the worker counts asked for);
 #     TL_PARX=64 placed (the default) must give the same blk lines with
-#     fewer workers than CPUs (parx_workers).
+#     fewer workers than CPUs (parx_workers). The committer's staged
+#     prefetch (TL_PREFETCH=1, node/import.tl imp_px_pf) with 1, 2 and 3
+#     workers, waiting and not: the same blk lines, parx_rep=728 with one
+#     worker waited for (prefetches change nothing), and the canary with
+#     it must still break the chain.
 #  5. building in parallel: the voter driver (node_propose builds every
 #     block from its mempool, tests/node/val_full) over tests/node/devnet's
 #     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
@@ -137,6 +141,20 @@ blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx placed: blk lines differ
 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
+# the committer's staged prefetch (TL_PREFETCH=1): prefetches only
+for wt in 1 0; do
+  for p in 1 2 3; do
+    TL_PREFETCH=1 TL_PARX=$p TL_PARX_WIN=64 TL_PARX_WAIT=$wt TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+    ok=$(sum all_ok "$OUT/x"); rep=$(sum parx_rep "$OUT/x")
+    echo "parx$p prefetch wait=$wt: all_ok=$ok parx_rep=$rep parx_run=$(sum parx_run "$OUT/x")"
+    blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx$p prefetch wait=$wt: blk lines differ from sequential"; fail=1; }
+    [ "$ok" = 1201 ] || { echo "parx$p prefetch wait=$wt: all_ok wrong"; fail=1; }
+    [ $p != 1 ] || [ $wt != 1 ] || [ "$rep" = 728 ] || { echo "parx1 prefetch wait=1: parx_rep is not 728"; fail=1; }
+  done
+done
+TL_PREFETCH=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "parx prefetch canary: caught (all_ok=$c)"; else echo "parx prefetch canary: NOT caught"; fail=1; fi
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
 for p in 2 3 s4; do

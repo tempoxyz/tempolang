@@ -35,6 +35,10 @@ fn exec_par_pf(rec: u64) -> u64 {
     return 0;
 }
 
+fn exec_par_pf2(rec: u64, len: u64, stage: u64) -> u64 {
+    return 0;
+}
+
 fn exec_par_commit(rec: u64, env: u64) -> u64 {
     return IF_INVALID;
 }

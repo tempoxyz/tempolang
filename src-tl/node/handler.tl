@@ -1558,6 +1558,71 @@ fn exec_par_pf(rec: u64) -> u64 {
     }
     return 0;
 }
+
+// TL_PREFETCH (node/import.tl imp_px_pf): the committer's staged prefetch
+// of the record a few transactions ahead. Stage 0 brings the record's
+// first len bytes (at most 4 KiB) in: a worker on another core wrote them.
+// Stage 1 brings in the hinted records of every account and slot op, writes
+// as well as reads (exec_par_pf stops at the first write). Stage 2, the
+// closest, brings in the account record behind each hinted slot record
+// (state.tl state_hint_pfa), which the hint's check reads too. Prefetches
+// only; at most 128 ops a record.
+fn exec_par_pf2(rec: u64, len: u64, stage: u64) -> u64 {
+    if px_hon == 0 {
+        return 0;
+    }
+    if stage == 0 {
+        let n = len;
+        if n > 4096 {
+            n = 4096;
+        }
+        return state_pf_span(rec, n);
+    }
+    let p = rec + 32;
+    let n = 0;
+    while n < 128 fuel 128 {
+        let k = load64(p);
+        let l = 0;
+        let hh = 0;
+        let sl = 0;
+        if k == PX_R_ACCT {
+            hh = load64(p + 128);
+            l = 136;
+        } else if k == PX_R_SLOT {
+            hh = load64(p + 152);
+            sl = 1;
+            l = 160;
+        } else if k == PX_W_ACCT {
+            hh = load64(p + 104);
+            l = 112;
+        } else if k == PX_W_SLOT {
+            hh = load64(p + 96);
+            sl = 1;
+            l = 104;
+        } else if k == PX_R_EXISTS || k == PX_R_HASST {
+            l = 40;
+        } else if k == PX_R_CC {
+            l = 72;
+        } else if k == PX_W_DESTROY {
+            l = 32;
+        } else if k == PX_W_CC {
+            l = 64;
+        } else {
+            return 0;            // PX_END, code (rare) or anything else
+        }
+        if hh != 0 {
+            if stage == 1 {
+                state_hint_pf(hh);
+            } else if sl == 1 {
+                state_hint_pfa(hh);
+            }
+        }
+        p = p + l;
+        n = n + 1;
+    }
+    return 0;
+}
+
 var px_nchk: u64;     // reads checked
 
 // The committer starts (on 1) or ends (0) a block run in parallel: from

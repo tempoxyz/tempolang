@@ -4324,6 +4324,35 @@ devnet run with each mode against the sequential import, an adversarial
 synth.sh chain (every transaction on an expiring nonce: each block one
 group, fewer records refused than with 0 or 2), and that TL_PAR_CANARY=1
 still breaks both with the scheduler on.
+Staged prefetch (TL_PREFETCH=1, default 0; node/import.tl imp_px_pf,
+node/handler.tl exec_par_pf2, store/state.tl state_hint_pfa). The
+committer's record prefetch (TL_PX_HINT) brings in the hinted records of
+the record four ahead, reads only. With TL_PREFETCH=1 it is a pipeline:
+at transaction k the committer brings in the record bytes of k + 12 (a
+worker on another core wrote them), every hinted record of k + 8, writes
+as well as reads, and at k + 4 the account record behind each hinted slot
+record, which the hint's check (st_hint_slot) reads as well. Near a
+block's end the stages reach into the next block of the window.
+Prefetches only: on Moderato 350001-351000 every root, receipt and bloom
+checks the same on and off with the same parx_rep, parx_inv and
+parx_hint, and tests/node/par/run.sh runs the TL_PARX cases and the
+canary with it. Sizing first (perf cycles and AMD's
+ex_no_retire.load_not_complete, 4 cores, TL_PARX_WAIT=1, Moderato after
+the 350000 snapshot): no major faults, so the state never comes from the
+disk; the committer's state reads (state_sload, state_sstore and their
+probes) take 13% of its samples and 19% of its load-stall samples, about
+a quarter of its busy cycles. Page faults weigh more: 34% of
+exec_par_commit's samples are in the kernel, 114,303 committer faults in
+the 4.8 s replay (1.5 a transaction): 46k copy-on-write faults on account
+records (st_snew writes the slot list's head into a page the forked
+workers share), 37k first touches of the workers' shared record pages
+and 20k read faults in st_probe (swap on the 14 GB Hand). Prefetches do
+nothing for faults (prefetcht0 drops an unmapped page). Result: committer
+thread CPU per replayed record (TL_PAR_TIME=2) 10.45 us with
+TL_PREFETCH=1 against 10.74 on par-sched and 10.76 with it off, 4
+interleaved rounds (-2.7%, inside the 9.1-11.7 spread between runs);
+Mgas/s on the loaded Hand is noise. q/bj-state-prefetch.sh measures it at
+1, 8, 16 and 48 cores.
 On Moderato blocks 350001-353000 (242,253 transactions, 17.18 Ggas, before
 T8: faucet mints of the four test tokens and cross-token fee swaps) the
 conflicts were the fee AMM pool and those tokens' total_supply: with three
