@@ -3899,6 +3899,36 @@ tlnet run to block 300 with slot 6 restarted from the genesis-only input:
 its store deleted, 300 blocks fetched from its four peers, 14 s (loopback
 peers on an idle network; the slow case above had busy peers).
 
+Starting from genesis without a tempo node. A full-state tl validator
+used to take block 0, and everything finalized before it started, from a
+tempo validator's RPC, so up.sh refused a tl validator before the first
+tempo slot and tl-validator-full.sh waited 120 s for a finalized block and
+exited: a devnet with one or two tempo validators of four never finalized.
+Now `src-tl/node/genesis.sh <genesis.json> -` writes an E line (genesis.json's
+nonce, timestamp, gas limit, base fee, difficulty, mix hash, coinbase, extra
+data and which of London, Shanghai, Cancun and Prague are active at genesis)
+in place of B 0 and R, and the validator builds block 0 itself once the
+alloc is loaded (node/val_glue.tl vg_gen_synth): the state root is its own
+of the alloc, the Tempo fields are general and shared gas limit 0 and
+timestamp_millis_part timestamp % 1000, as tempo's from_genesis seals it.
+tl-validator-full.sh starts from that input when no RPC answers within
+RPC_WAIT (10 s) or nothing is finalized yet, and up.sh takes tl validators
+in any slot and devnets with no tempo validator (FOLS=""). tlnet now starts
+from its genesis.json alone and checks that all six validators anchored
+tempo's block 0 (0x6265e98a...). Validators starting together build their
+binary once (BIN.lock, and build-validator.sh renames a per-process file
+over the output), and the age passphrase is retried: typed before age
+asked, it was dropped, and on a loaded host 5 of 7 validators sat in age.
+On the hosted Hand, a 4-slot localnet (epoch length 120, 420 funded
+accounts) brought up from genesis by up.sh, blast.sh at 50 tx/s for 120 s
+into every validator's RPC (TL_HTTP=1): tempo + 3 tl finalized 822 blocks,
+2945 transactions landed; 2 tempo + 2 tl finalized 405, 3830 landed; 4 tl
+(no tempo node) finalized 3031, 2060 landed. Every tempo validator's hash
+and state root matched at every height and every tl finalized digest
+matched tempo's and the other tl validators'. Each tl RPC refused 800 of
+the 1400 transactions blast.sh sent it (8 of its 14 batches; the tempo RPC
+refused none), which is open.
+
 Transactions sent only to a tempolang validator. scripts/mixnet/rpc-only.sh
 brings up 5 tempo validators and one full-state tl validator of the
 7-slot localnet with TL_HTTP=1 (up.sh gives each tl validator HTTP=p+5,
