@@ -434,7 +434,8 @@ fn mm_hp_long(out: u64, a: u64, n: u64, leaf: u64) -> u64 {
         o = o + 1;
         i = i + 2;
     }
-    let w = rlp_put_bytes(out, hp, o);
+    // out holds the string (mm_hp's contract): its header and o bytes
+    let w = rlp_put_bytes_s(out, rlp_hlen(o) + o, 0, hp, o);
     mpt_sp = save;
     return w;
 }
@@ -461,12 +462,13 @@ var mm_eo: u64;
 // at out + 3 and its list header just before it, so the encoding starts at
 // out + mm_eo; returns its length. Nothing is copied.
 fn mm_enc_in(n: u64, out: u64) -> u64 {
+    let cap = mm_bound(n);
     let pay = out + 3;
     let p = pay;
     let t = mm_w(n, 0);
     if t == MM_LEAF {
         p = p + mm_hp(p, mm_w(n, MM_PA), mm_w(n, MM_PL), 1);
-        p = p + rlp_put_bytes(p, mm_w(n, MM_VA), mm_w(n, MM_VL));
+        p = p + rlp_put_bytes_s(out, cap, p - out, mm_w(n, MM_VA), mm_w(n, MM_VL));
     } else if t == MM_EXT {
         p = p + mm_hp(p, mm_w(n, MM_PA), mm_w(n, MM_PL), 0);
         p = p + mm_ref(p, mm_w(n, MM_XC));
@@ -503,7 +505,7 @@ fn mm_enc_in(n: u64, out: u64) -> u64 {
             i = i + 1;
         }
         if mm_w(n, MM_VL) > 0 {
-            p = p + rlp_put_bytes(p, mm_w(n, MM_VA), mm_w(n, MM_VL));
+            p = p + rlp_put_bytes_s(out, cap, p - out, mm_w(n, MM_VA), mm_w(n, MM_VL));
         } else {
             store8(p, 0x80);
             p = p + 1;
@@ -513,7 +515,7 @@ fn mm_enc_in(n: u64, out: u64) -> u64 {
     let pl = p - pay;
     let h = rlp_put_hdr_len(pl);
     mm_eo = 3 - h;
-    rlp_put_hdr(out + mm_eo, 0xc0, pl);
+    rlp_put_hdr_s(out, cap, mm_eo, 0xc0, pl);
     return h + pl;
 }
 
@@ -758,7 +760,31 @@ fn mm_pf_b(at: u64, b: u64) -> u64 {
 // page table of it and leaves its pages writable in the parent (a fork
 // that kept them would make the parent's first write to every pool page
 // in state_root a copy-on-write fault); on 0 makes it MADV_DOFORK again.
+// The regions mm_fork_add registered (other memory only the committer
+// touches, such as node/state_full.tl's capture set) go with it.
+var mm_fk_at: [u64; 4];
+var mm_fk_len: [u64; 4];
+var mm_fk_n: u64;
+
+fn mm_fork_add(at: u64, len: u64) -> u64 {
+    if mm_fk_n < 4 {
+        mm_fk_at[mm_fk_n] = at;
+        mm_fk_len[mm_fk_n] = len;
+        mm_fk_n = mm_fk_n + 1;
+    }
+    return 0;
+}
+
 fn mm_fork_skip(on: u64) -> u64 {
+    let adv = 11;
+    if on == 1 {
+        adv = 10;
+    }
+    let i = 0;
+    while i < mm_fk_n fuel 4 {
+        syscall6(28, mm_fk_at[i], mm_fk_len[i], adv, 0, 0, 0);
+        i = i + 1;
+    }
     if mm_pool == 0 {
         return 0;
     }

@@ -52,11 +52,12 @@ fn sr_close() -> u64 {
     mpt_root(sr_smark, sroot);
     mpt_truncate(sr_smark);
     let pay = sr_buf + 1024;
+    // the payload in sr_buf[1024..1536)
     let p = pay;
-    p = p + rlp_put_uint_be(p, sr_buf + 32, 32);
-    p = p + rlp_put_uint_be(p, sr_buf + 64, 32);
-    p = p + rlp_put_bytes(p, sroot, 32);
-    p = p + rlp_put_bytes(p, sr_buf + 96, 32);
+    p = p + rlp_put_uint_be_s(sr_buf, 1536, p - sr_buf, sr_buf + 32, 32);
+    p = p + rlp_put_uint_be_s(sr_buf, 1536, p - sr_buf, sr_buf + 64, 32);
+    p = p + rlp_put_bytes_s(sr_buf, 1536, p - sr_buf, sroot, 32);
+    p = p + rlp_put_bytes_s(sr_buf, 1536, p - sr_buf, sr_buf + 96, 32);
     if sr_ext == 1 {
         store8(p, 0xa1);
         store8(p + 1, 0);
@@ -64,7 +65,7 @@ fn sr_close() -> u64 {
         p = p + 34;
     }
     let v = sr_buf + 2048;
-    let l = mpt_wrap(v, pay, p - pay);
+    let l = mpt_wrap_s(sr_buf, 2560, 2048, pay, p - pay);
     st_keccak256(sr_buf, 20, sr_buf + 1536);
     mpt_put(sr_buf + 1536, 32, v, l);
     return 0;
@@ -78,7 +79,7 @@ fn sr_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
         store8(sr_buf + 32 + i, 0);
         i = i + 1;
     }
-    rlp_wr_be(sr_buf + 56, nonce, 8);
+    rlp_wr_be_s(sr_buf, 64, 56, nonce, 8);
     rlp_copy(sr_buf + 64, bal32, 32);
     rlp_copy(sr_buf + 96, codehash32, 32);
     sr_ext = 0;
@@ -109,7 +110,7 @@ fn sr_slot(slot32: u64, val32: u64) -> u64 {
         exit(77);
     }
     let v = sr_buf + 2560;
-    let w = rlp_put_uint_be(v, val32, 32);
+    let w = rlp_put_uint_be_s(sr_buf, 3072, 2560, val32, 32);
     if w == 1 && load8(v) == 0x80 {
         // zero: the slot is absent (a delete, so a zero listed after a
         // nonzero value of the same slot clears it)

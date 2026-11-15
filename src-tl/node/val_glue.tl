@@ -731,6 +731,130 @@ fn vg_anchor0(gen: u64, n: u64) -> u64 {
     return 0;
 }
 
+// The node input's "U 1" (or 2): each block the catch-up commits prints
+// "node: vx <number> txs=<n> us=<us>", the time vt_at took executing it
+// (decode, checks, execution and roots: what verifying it costs), for
+// scripts/node-build/bench.sh CHECK=1.
+var vg_vx: u64;
+var vg_m_vx: [u8; 8] = " vx ";
+var vg_m_vxt: [u8; 8] = " txs=";
+var vg_m_vxu: [u8; 8] = " us=";
+var vg_m_vxs: [u8; 16] = " vx summary";
+var vg_m_vxh: [u8; 16] = " mp_hints=";
+var vg_m_vxr: [u8; 16] = " rcw_hints=";
+var vg_m_vpx: [u8; 64] = " vpx forks/hands/early/waits/restarts/missed ";
+// node/vpx.tl's counts (with TL_PAR)
+fn vg_vpx_put() -> u64 {
+    if imp_px_w == 0 {
+        return 0;
+    }
+    vg_puts(bufaddr(vg_m_vpx));
+    put_num(vpx_forks);
+    put(47);
+    put_num(vpx_hands);
+    put(47);
+    put_num(vpx_early);
+    put(47);
+    put_num(vpx_waits);
+    put(47);
+    put_num(vpx_restarts);
+    put(47);
+    put_num(vpx_r_bad);
+    return 0;
+}
+// "U 2" also fills the mempool before the catch-up's first block: the
+// whole source (an "M" line before the blocks) is read, the recovery
+// workers recover its senders and the entries are classified for the next
+// block (pr_preclassify), as a validator that held the blocks'
+// transactions in its pool before their proposals came.
+var vg_vx_pw: u64;
+var vg_m_vxp: [u8; 16] = " prewarm ";
+fn vg_vx_prewarm() -> u64 {
+    if vg_vx_pw == 1 || mp_fd == 0 {
+        return 0;
+    }
+    vg_vx_pw = 1;
+    flush();
+    rcw_start(vg_recw);
+    let t0 = sk_now_ms();
+    while mp_poll(t0) > 0 fuel 1000000 {
+    }
+    let ts: u64 = imp_p_ms;
+    let idle = 0;
+    while pr_pcq < mp_tail && idle < 20000 fuel 100000000 {
+        let q = pr_pcq;
+        pr_preclassify(ts + 1, 1000);
+        if pr_pcq == q {
+            idle = idle + 1;
+            store64(tmp, 0);
+            store64(tmp + 8, 200000);
+            syscall6(35, tmp, 0, 0, 0, 0, 0);
+        } else {
+            idle = 0;
+        }
+    }
+    vg_puts(bufaddr(vg_m_node));
+    vg_puts(bufaddr(vg_m_vxp));
+    put_num(mp_live);
+    put(32);
+    put_num(vt_n_rcw_hit);
+    put(32);
+    put_num(sk_now_ms() - t0);
+    put(10);
+    flush();
+    return 0;
+}
+
+// After the catch-up, with "U 1": each block node_verify executed prints
+// "node: vx <number> txs=<n> us=<us> view=<v> arr_ms=<ms> ok=<verdict>
+// w=<unix ms>": vt_at's time for it and the time since its bytes arrived
+// (node_block) to the verdict.
+var vg_arr: [u64; VT_N];
+var vg_arr_d: [u64; VT_N];          // the first 8 bytes of the digest it is for
+var vg_m_vxv: [u8; 8] = " view=";
+var vg_m_vxa: [u8; 16] = " arr_ms=";
+var vg_m_vxo: [u8; 8] = " ok=";
+fn vg_vx_vline(digest: u64, r: u64) -> u64 {
+    let s = vt_find(digest);
+    let now = sk_now_ms();
+    vg_puts(bufaddr(vg_m_node));
+    vg_puts(bufaddr(vg_m_vx));
+    if s == VT_NONE {
+        put('?');
+    } else {
+        put_num(vt_num[s]);
+    }
+    vg_puts(bufaddr(vg_m_vxt));
+    put_num(vt_vx_ltx);
+    vg_puts(bufaddr(vg_m_vxu));
+    put_num(vt_vx_last);
+    vg_puts(bufaddr(vg_m_vxv));
+    put_num(sx_hook_view);
+    vg_puts(bufaddr(vg_m_vxa));
+    if s != VT_NONE && vg_arr_d[s] == load64(digest) && now >= vg_arr[s] {
+        put_num(now - vg_arr[s]);
+    } else {
+        put('?');
+    }
+    vg_puts(bufaddr(vg_m_vxo));
+    put_num(r);
+    vg_wall();
+    put(10);
+    return 0;
+}
+
+fn vg_vx_line(num: u64) -> u64 {
+    vg_puts(bufaddr(vg_m_node));
+    vg_puts(bufaddr(vg_m_vx));
+    put_num(num);
+    vg_puts(bufaddr(vg_m_vxt));
+    put_num(vt_vx_ltx);
+    vg_puts(bufaddr(vg_m_vxu));
+    put_num(vt_vx_last);
+    put(10);
+    return 0;
+}
+
 fn node_start(gen: u64) -> u64 {
     vg_tr_init();
     tempo_schemas();
@@ -788,6 +912,8 @@ fn node_start(gen: u64) -> u64 {
             }
         } else if tag == 'D' {
             vg_devp2p_line();
+        } else if tag == 'U' {
+            vg_vx = get_dec();
         } else if tag == 'H' {
             // H <port> [<bytes>]: the RPC's block ring in that many bytes
             // (node/rpc.tl, default RS_CAP)
@@ -810,6 +936,7 @@ fn node_start(gen: u64) -> u64 {
             if inited == 0 {
                 imp_init(chain);
                 vt_init();
+                vpx_init();
                 nfin_chain = chain;
                 inited = 1;
             }
@@ -826,6 +953,7 @@ fn node_start(gen: u64) -> u64 {
             if inited == 0 {
                 imp_init(chain);
                 vt_init();
+                vpx_init();
                 nfin_chain = chain;
                 inited = 1;
             }
@@ -851,6 +979,9 @@ fn node_start(gen: u64) -> u64 {
                 }
                 vg_anchor0(gen, n);
             } else {
+                if vg_vx == 2 {
+                    vg_vx_prewarm();
+                }
                 vt_node_block(bh, raw, n);
                 vg_commit(bh, 0, num, 0, 0);
                 if mem_eq(vt_tip, bh, 32) == 0 {
@@ -865,6 +996,9 @@ fn node_start(gen: u64) -> u64 {
                 }
                 vg_caught = vg_caught + 1;
                 vg_input_boundary(raw, n);
+                if vg_vx != 0 {
+                    vg_vx_line(num);
+                }
             }
         } else {
             skip_line();
@@ -888,6 +1022,20 @@ fn node_start(gen: u64) -> u64 {
     put(32);
     vg_hex32(vt_tip);
     put(10);
+    if vg_vx != 0 {
+        // the stages (TL_STAGES=1), the senders taken from the mempool and
+        // TL_PAR's counts over the catch-up
+        vg_puts(bufaddr(vg_m_node));
+        vg_puts(bufaddr(vg_m_vxs));
+        imp_st_summary();
+        vg_puts(bufaddr(vg_m_vxh));
+        put_num(vt_n_mphint);
+        vg_puts(bufaddr(vg_m_vxr));
+        put_num(vt_n_rwhint);
+        vg_vpx_put();
+        imp_px_summary();
+        put(10);
+    }
     if mp_fd != 0 {
         // what the mempool source holds already
         let a = mp_poll(sk_now_ms());
@@ -1349,6 +1497,7 @@ fn node_intake(now: u64) -> u64 {
     return vg_in_hot;
 }
 
+var vg_m_rpcw: [u8; 8] = " rpcw ";
 @total fn vg_in_stats() -> u64 {
     if (vg_n_iq_in | vg_n_gbout | vr_n_req) == 0 {
         return 0;
@@ -1393,6 +1542,17 @@ fn node_intake(now: u64) -> u64 {
     na_enum(pl_n_glow);
     na_eput(47);
     na_enum(pl_n_gother);
+    // node/val_rpc.tl's front workers: " rpcw <workers>/<calls admitted
+    // from their rings>/<with their sender>/<ms vr_poll and vr_poll_until
+    // spent, front workers or not>"
+    na_eputs(bufaddr(vg_m_rpcw));
+    na_enum(vr_fr_n);
+    na_eput(47);
+    na_enum(vr_n_fr);
+    na_eput(47);
+    na_enum(vr_n_fr_rec);
+    na_eput(47);
+    na_enum(vr_rpc_us / 1000);
     vg_in_max = 0;
     vg_in_rpc_max = 0;
     vg_iq_hi = 0;
@@ -1858,6 +2018,12 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     let s = vt_find(digest);
     if s != VT_NONE {
         vg_want_missing(digest, sx_now[0]);
+        if vg_arr_d[s] != load64(digest) {
+            vg_arr_d[s] = load64(digest);
+            vg_arr[s] = sk_now_ms();
+        }
+        // its workers start on it now (node/vpx.tl), before node_verify
+        vpx_hand(s, 1);
     }
     vg_try_fin();
     return 0;
@@ -1898,7 +2064,12 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('v', sx_hook_view, 0);
     }
+    vpx_want(digest, 0);
+    let vx0 = vt_vx_n;
     let r = vt_node_verify(parent, digest);
+    if vg_vx != 0 && vt_vx_n > vx0 {
+        vg_vx_vline(digest, r);
+    }
     if vd_tr != 0 {
         vd_tr_ev('w', sx_hook_view, r);
     }
@@ -2535,6 +2706,9 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
         i = i + 1;
     }
     let tip0 = vt_tip_num;
+    if n == 1 {
+        vpx_want(digest, 0);         // a block committed unverified (node/vpx.tl)
+    }
     vt_node_finalized(digest, epoch, view, cert, certlen);
     i = 0;
     while i < n fuel VT_DEPTH {

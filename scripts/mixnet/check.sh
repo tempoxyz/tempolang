@@ -15,10 +15,14 @@
 #                  unchecked, fin=bad a mismatch (FIN); the follower holds a
 #                  block until it is proven, so its log is finalized blocks
 #                  only; block 0 is skipped
-#   tl-validator   its log: "F <view> <digest>" per finalized block, mapped
-#                  to a height with eth_getBlockByHash on a reference node
-#                  (after "tl-validator-full: removed; following", the
-#                  launcher's switch to an RPC follower: as tl-follow)
+#   tl-validator   its log: "F <view> <digest> ... n=<height>" per finalized
+#                  block (an F line without n= is mapped to a height with
+#                  eth_getBlockByHash on a reference node); with its own
+#                  JSON-RPC (TL_HTTP=1) also the stateRoot it serves at that
+#                  height, and a mismatch when the block it serves there has
+#                  another hash (after "tl-validator-full: removed;
+#                  following", the launcher's switch to an RPC follower: as
+#                  tl-follow)
 #   zempo-follow   its log (zempo-node.sh follower): "blk <n> 0x<hash>
 #                  state_root=0x<root> ok" per verified block (hash and
 #                  stateRoot both compared); "blk <n> FAIL <error>" is a
@@ -31,7 +35,9 @@
 # CAP of them), its head, and the second-highest head of all nodes. The
 # reference at a height is the majority (hash, stateRoot) of the RPC nodes
 # that have it (at least one other than the node itself, or the only RPC
-# node up); heights without a reference wait for the next round.
+# node up); with no RPC node up (tempolang validators only) the majority
+# hash, and stateRoot where they serve one, of the log nodes that have it
+# (at least two); heights without a reference wait for the next round.
 # Per round one line in MIXNET/check.log (and on stdout):
 #   <ts> <node>=<head>(-<lag>[,stopped]) | <node>=down ... common=<min head
 #   of up nodes> pairs=<compared (node,height)> hash_mm=.. state_mm=..
@@ -174,10 +180,12 @@ ref_node() { # the up RPC node with the highest head, validators first on a tie
 ingest_tl_validator() {
   local n=$1 used ref u req="" i=0 d r0 num
   if log_new "$n" && [ "$LOGN" -gt 0 ]; then
-    used=$(tail -c +$((LOGOFF + 1)) "$LOGF" | head -c "$LOGN" | awk -v tot="$LOGN" -v r="$ROUND" -v pf="$C/$n.pend" '
+    used=$(tail -c +$((LOGOFF + 1)) "$LOGF" | head -c "$LOGN" | awk -v tot="$LOGN" -v r="$ROUND" -v pf="$C/$n.pend" -v tbl="$C/$n.tbl" '
       { pos += length($0) + 1; if (pos > tot) exit; last = pos }
       $1 == "F" && $2 ~ /^[0-9]+$/ { d = $3; sub(/^0x/, "", d)
-        if (length(d) == 64 && d ~ /^[0-9a-f]+$/) print "0x" d, r >> pf }
+        if (length(d) != 64 || d !~ /^[0-9a-f]+$/) next
+        h = ""; for (i = 4; i <= NF; i++) if ($i ~ /^n=[0-9]+$/) h = substr($i, 3)
+        if (h != "") print h + 0, "0x" d, "-", "-" >> tbl; else print "0x" d, r >> pf }
       END { print last + 0 }')
     echo $((LOGOFF + used)) > "$C/$n.off"
   fi
@@ -215,7 +223,21 @@ head_tl-validator() {
   else ingest_tl_validator "$1"; fi
   r=$(tbl_head "$1") || return 1; echo "$r log"
 }
-rows_tl-validator() { tbl_rows "$@"; }
+# with its own JSON-RPC (TL_HTTP=1: MIXNET/run/<name>/http) each row gets the
+# stateRoot it serves at that height, or verdict rpcbad when the block it
+# serves there has another hash than its F line
+rows_tl-validator() {
+  local n=$1 u req="" h x
+  u=$(reg_get "$n" http) || { tbl_rows "$@"; return 0; }
+  tbl_rows "$@" > "$C/$n.rows"
+  [ -s "$C/$n.rows" ] || return 0
+  while read -r h x; do printf -v x 0x%x "$h"; req="$req${req:+,}{\"jsonrpc\":\"2.0\",\"id\":$h,\"method\":\"eth_getBlockByNumber\",\"params\":[\"$x\",false]}"; done < "$C/$n.rows"
+  rpc "$u" "[$req]" 2> /dev/null | jq -r '.[]? | select(.result != null) | "\(.id) \(.result.hash) \(.result.stateRoot)"' 2> /dev/null > "$C/$n.rpcrows" || :
+  awk 'NR == FNR { hh[$1] = $2; sr[$1] = $3; next }
+    !($1 in hh) { print; next }
+    hh[$1] == $2 { print $1, $2, sr[$1], $4; next }
+    { print $1, $2, "-", "rpcbad" }' "$C/$n.rpcrows" "$C/$n.rows"
+}
 
 # ---- metrics: "key value" lines (g.* global, n.<node>.* per node) -------------
 declare -A M
@@ -291,7 +313,9 @@ round() {
       { "rows_$k" "$n" $(awk -v b="${HEAD[$n]}" '$1 <= b' "$T/U") | awk -v n="$n" '{ print n, "rpc", $0 }' > "$T/V.$n"; } &
     else
       # shellcheck disable=SC2046
-      "rows_$k" "$n" $(cat "$T/S.$n") | awk -v n="$n" -v k="$k" '{ print n, k, $0 }' > "$T/V.$n"
+      # every sampled height (not only its own): with no RPC node up the log
+      # nodes are each other's reference
+      "rows_$k" "$n" $(cat "$T/U") | awk -v n="$n" -v k="$k" '{ print n, k, $0 }' > "$T/V.$n"
     fi
   done
   wait
@@ -303,10 +327,21 @@ round() {
     FILENAME ~ /\/V$/ {
       node = $1; kind = $2; h = $3; hash[node, h] = $4; sr[node, h] = $5; ver[node, h] = $6; has[node, h] = 1; kd[node] = kind
       if (kind == "rpc") { key = $4 " " $5; c = ++votes[h, key]; nv[h]++; if (c > best[h]) { best[h] = c; refk[h] = key } }
+      else { c = ++lvotes[h, $4]; lnv[h]++; if (c > lbest[h]) { lbest[h] = c; lref[h] = $4 }
+        if ($5 != "-") { c = ++svotes[h, $5]; snv[h]++; if (c > sbest[h]) { sbest[h] = c; sref[h] = $5 } } }
       next }
     { node = $1; h = $2; seen[node] = 1
       if (!((node, h) in has)) { pnd(node, h); next }
       own = (kd[node] == "rpc") ? 1 : 0
+      # no RPC node up (a tempolang-only devnet, or its one tempo node down):
+      # the majority of the log nodes holding the height is the reference
+      if (nrpc == 0) {
+        if (lnv[h] < 2) { pnd(node, h); next }
+        pairs[node]++; if (h > done_[node]) done_[node] = h
+        if (hash[node, h] != lref[h]) { hm[node]++; print ts, node, "height=" h, "HASH", "got=" hash[node, h], "want=" lref[h], "votes=" lbest[h] "/" lnv[h], "(log nodes)" >> mm }
+        else if (ver[node, h] == "rpcbad") { hm[node]++; print ts, node, "height=" h, "HASH", "its RPC serves another block than its F line", "hash=" hash[node, h] >> mm }
+        else if (sr[node, h] != "-" && snv[h] >= 2 && sr[node, h] != sref[h]) { sm[node]++; print ts, node, "height=" h, "STATEROOT", "got=" sr[node, h], "want=" sref[h], "votes=" sbest[h] "/" snv[h], "(log nodes)" >> mm }
+        next }
       if (nv[h] - own < 1 && !(nrpc == 1 && own)) { pnd(node, h); next }
       pairs[node]++; if (h > done_[node]) done_[node] = h
       if (nrpc == 1 && own) next
@@ -317,6 +352,7 @@ round() {
       else if (sr[node, h] != "-" && sr[node, h] != R[2]) { sm[node]++; print ts, node, "height=" h, "STATEROOT", "got=" sr[node, h], "want=" R[2] >> mm }
       else if (ver[node, h] == "bad") { sm[node]++; print ts, node, "height=" h, "STATE", "tl state=bad (its root differs from the header)", "hash=" hash[node, h] >> mm }
       else if (ver[node, h] == "finbad") { sm[node]++; print ts, node, "height=" h, "FIN", "tl fin=bad (its finalization certificate failed)", "hash=" hash[node, h] >> mm }
+      else if (ver[node, h] == "rpcbad") { hm[node]++; print ts, node, "height=" h, "HASH", "its RPC serves another block than its F line", "hash=" hash[node, h] >> mm }
       else if (ver[node, h] == "na") un[node]++ }
     END { for (x in seen) print x, pairs[x] + 0, hm[x] + 0, sm[x] + 0, un[x] + 0, (x in pend) ? pend[x] : -1, done_[x] + 0 }
   ' "$T/V" "$T/S" > "$T/res"

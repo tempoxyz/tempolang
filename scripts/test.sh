@@ -553,7 +553,18 @@ fi
 
 # The node's offline import checks over the pinned chain vectors
 # (tests/node/run.sh; summaries must equal tests/node/expected.txt).
-if [ -f tests/node/run.sh ] && grp node && want node; then
+# SHARD=i/3 splits the node group into three jobs of about six minutes each,
+# by the times CI reports (par alone takes about four).
+nshard() {
+  case $1 in
+    node|ca|chan|check0|devnet|difffuzz|dkg|fin|keychain|mempool) echo 1 ;;
+    par|mixnet|paths|replaybox|rpc|rpc_call) echo 2 ;;
+    *) echo 3 ;;
+  esac
+}
+nwant() { case ${SHARD:-} in */3) [ "$(nshard "$1")" = "${SHARD%/*}" ] ;; *) true ;; esac; }
+
+if [ -f tests/node/run.sh ] && grp node && want node && nwant node; then
   if TL0C="$TL0C" sh tests/node/run.sh tests/crypto/tlc.sh > "$T/node.log" 2>&1; then ok "node ($(tail -n 1 "$T/node.log"))"; else bad node "$(tail -n 3 "$T/node.log" | tr '\n' ' ')"; fi
   took node
 fi
@@ -587,6 +598,7 @@ for g in ca chan check0 devnet difffuzz dkg fee fin keychain mempool mixnet par 
   esac
   case $g in state_full|fee) gg=$g ;; *) gg=node ;; esac
   [ -d "tests/node/${g%/p384}" ] && grp $gg && want "node/$g" || continue
+  [ "$gg" != node ] || nwant "$g" || continue
   l="$T/node_$(echo "$g" | tr / _).log"
   if TL0C="$TL0C" "$@" > "$l" 2>&1; then ok "node/$g ($(tail -n 1 "$l"))"; else bad "node/$g" "$(tail -n 3 "$l" | tr '\n' ' ')"; fi
   took "node/$g"
@@ -608,12 +620,13 @@ if [ -f tests/store/run.sh ] && grp store && want store; then
   took store
 fi
 
-# x86_crypto.tl and x86_jit.tl: encodings against GNU as, the generated
-# hashes against tl0, the forced no-SHA-NI path and the perf map
-# (tests/crypto/x86/run.sh).
-if [ -f tests/crypto/x86/run.sh ] && grp core && want crypto/x86; then
-  if sh tests/crypto/x86/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/x86.log" 2>&1; then ok "crypto/x86"; else bad crypto/x86 "$(tail -n 3 "$T/x86.log" | tr '\n' ' ')"; fi
-  took crypto/x86
+# Every crypto suite (tests/crypto/run.sh): each primitive's frozen vectors,
+# x86_crypto.tl and x86_jit.tl against GNU as and tl0 (tests/crypto/x86),
+# the WebAuthn fuzz corpus, the BLS bench build, the globals clash check and
+# the driver copies (mklibs).
+if [ -f tests/crypto/run.sh ] && grp core && want crypto; then
+  if sh tests/crypto/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/crypto.log" 2>&1; then ok "crypto"; else bad crypto "$(grep -E 'FAIL|error|rejected|stale' "$T/crypto.log" | head -n 3 | tr '\n' ' ')"; fi
+  took crypto
 fi
 
 # The Zone SPF (src-tl/spf): the core's build, purity check, unit checks and

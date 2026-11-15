@@ -24,6 +24,8 @@
 #     3 give the same blk lines with par_trust>0, round robin the same
 #     with par_trust=0, and TL_PAR_TRUST=2 (other workers' writes ignored)
 #     must break the chain.
+#     TL_PAR=8 TL_PAR_NOWAKE=1: no worker wakes the committer, so each of
+#     its sleeps on a pending record ends by its timeout; the same.
 #  2. canary TL_PAR_CANARY=1: the committer accepts every record without
 #     checking its reads; it must break the chain (all_ok < 1201), so the
 #     checks in 1 are what keeps the parallel import correct.
@@ -52,6 +54,12 @@
 #     import): TL_WBTX=1 (per tx) gives blk lines identical to it, and
 #     TL_WBCANARY=1 (one changed slot left out of a flush) must break the
 #     chain (state_ok < 1201).
+#  7. the full-state validator's persistent workers (node/vpx.tl): its
+#     catch-up over the mixed devnet run with TL_PAR=2 and 3,
+#     TL_PAR_MIN=1 commits every block (state roots matched, caught up to
+#     1200), the workers forked once and handed every block with
+#     transactions; TL_VPX_CANARY=1 (the workers skip the overlay mirror)
+#     must break the chain.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -71,17 +79,17 @@ blk "$OUT/wbtx" | cmp -s "$OUT/seq.blk" - || { echo "wbtx: blk lines differ from
 TL_PAR=0 TL_WBCANARY=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/wbcan" 2> /dev/null || true
 c=$(sum state_ok "$OUT/wbcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "write-back canary: caught (state_ok=$c)"; else echo "write-back canary: NOT caught"; fail=1; fi
-for p in 2 3 r2 s3 t5 f5 g5 s8; do
-  a=1; sh=1; nf=0; nof=0
-  case $p in r*) p=2; a=0;; s8) p=8; sh=2; nf=1;; s*) p=4; sh=2; nf=1;; t*) p=5;; f*) p=6; nof=3;; g*) p=7; a=0; nof=4;; esac
-  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a TL_PAR_SHARD=$sh TL_PAR_NOFORK=$nof TL_PAR_TRUST=0 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
-  blk "$OUT/par$p" > "$OUT/par$p.blk"
-  ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p"); skip=$(sum par_skip "$OUT/par$p")
-  echo "par$p: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
-  cmp -s "$OUT/seq.blk" "$OUT/par$p.blk" || { echo "par$p: blk lines differ from sequential"; fail=1; }
-  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] && [ "${skip:-0}" -gt 0 ] || { echo "par$p: all_ok, par_rep or par_skip wrong"; fail=1; }
-  fast=$(sum par_fast "$OUT/par$p")
-  [ $nf = 0 ] || [ "${fast:-0}" -gt 0 ] || { echo "par$p: sharded commit took no record (par_fast=$fast)"; fail=1; }
+for p in 2 3 r2 s3 t5 f5 g5 s8 w8; do
+  l=$p; a=1; sh=1; nf=0; nof=0; nw=0
+  case $p in r*) p=2; a=0;; s8) p=8; sh=2; nf=1;; s*) p=4; sh=2; nf=1;; t*) p=5;; f*) p=6; nof=3;; g*) p=7; a=0; nof=4;; w*) p=8; nw=1;; esac
+  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a TL_PAR_SHARD=$sh TL_PAR_NOFORK=$nof TL_PAR_NOWAKE=$nw TL_PAR_TRUST=0 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$l" 2> /dev/null
+  blk "$OUT/par$l" > "$OUT/par$l.blk"
+  ok=$(sum all_ok "$OUT/par$l"); rep=$(sum par_rep "$OUT/par$l"); run=$(sum par_run "$OUT/par$l"); skip=$(sum par_skip "$OUT/par$l")
+  echo "par$l: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
+  cmp -s "$OUT/seq.blk" "$OUT/par$l.blk" || { echo "par$l: blk lines differ from sequential"; fail=1; }
+  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] && [ "${skip:-0}" -gt 0 ] || { echo "par$l: all_ok, par_rep or par_skip wrong"; fail=1; }
+  fast=$(sum par_fast "$OUT/par$l")
+  [ $nf = 0 ] || [ "${fast:-0}" -gt 0 ] || { echo "par$l: sharded commit took no record (par_fast=$fast)"; fail=1; }
 done
 # the trusted commit (the default)
 for p in 2 3 r3; do
@@ -154,6 +162,24 @@ for p in 2 3 s4; do
     grep -q " finfail=0 .* propose_match=${m%:*} .* txblock_match=${m#*:} " "$OUT/v" && [ "${rep:-0}" -gt 0 ] || { echo "build $f par$p: FAIL"; fail=1; }
     [ $sh = 1 ] || [ "$(sum par_fast "$OUT/v")" -gt 0 ] || { echo "build $f par$p: sharded commit took no record"; fail=1; }
   done
+done
+# 7: the validator's persistent workers (node/vpx.tl): its catch-up over
+# the mixed devnet run commits every block through them (forked once, kept
+# on its state by the overlay mirror), every state root matched; with the
+# mirror skipped (TL_VPX_CANARY=1) the chain must break
+sh scripts/node-devnet/build-validator.sh "${TL0C:-$TLC}" "$OUT/val" > /dev/null
+gzip -dc tests/node/val_full/genesis.json.gz > "$OUT/genesis.json"
+H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$OUT/mix.txt")
+{ echo "U 1"; cat "$OUT/mix.txt"; } > "$OUT/vmix.txt"
+PORT=$((20000 + $$ % 20000))
+for c in 2:0 3:0 2:1; do
+  p=${c%:*}; cn=${c#*:}; PORT=$((PORT + 1))
+  TL_PAR=$p TL_PAR_MIN=1 TL_VPX_CANARY=$cn "$OUT/val" $PORT 1111111111111111111111111111111111111111111111111111111111111111 - "$OUT/genesis.json" 0 < "$OUT/vmix.txt" > "$OUT/vo" 2> /dev/null || true
+  vp=$(grep -o 'vpx forks/hands/early/waits/restarts/missed [0-9/]*' "$OUT/vo" | cut -d' ' -f3)
+  echo "validator par$p canary=$cn: $(grep '^node: caught up\|^node: catch-up failed' "$OUT/vo" | tr '\n' ' ')vpx=$vp par_rep=$(sum par_rep "$OUT/vo")"
+  if [ "$cn" = 0 ]; then
+    grep -q "^node: caught up to 1200 $H\$" "$OUT/vo" && [ "${vp%%/*}" = 1 ] && [ "$(echo "$vp" | cut -d/ -f2)" -gt 300 ] && [ "$(sum par_rep "$OUT/vo")" -gt 0 ] || { echo "validator par$p: FAIL"; fail=1; }
+  elif grep -q "^node: caught up to 1200 " "$OUT/vo"; then echo "validator mirror canary: NOT caught"; fail=1; else echo "validator mirror canary: caught"; fi
 done
 [ $fail = 0 ] && echo "par: ok"
 exit $fail

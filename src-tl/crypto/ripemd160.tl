@@ -27,13 +27,13 @@ var rmd_h: [u64; 5];
 var rmd_x: [u64; 16];
 var rmd_tail: [u8; 128];
 
+// The value of hex digit c ('0'..'9', 'a'..'f'): bit 6 is set only for
+// letters, and 'a' + 9 = 0x6a.
 fn rmd_hexd(c: u64) -> u64 {
-    if c >= 'a' {
-        return c - 'a' + 10;
-    }
-    return c - '0';
+    return (c + 9 * ((c >> 6) & 1)) & 15;
 }
 
+@pre(s <= 31)
 fn rmd_rol(x: u64, s: u64) -> u64 {
     return ((x << s) | (x >> (32 - s))) & RMD_M32;
 }
@@ -87,8 +87,14 @@ fn rmd_rol(x: u64, s: u64) -> u64 {
     return 0;
 }
 
-// rmd_h = compress(rmd_h, the 64-byte block at b).
-fn rmd_compress(b: u64) -> u64 {
+// rmd_h = compress(rmd_h, the 64-byte block at src + o); halts (exit 70)
+// unless it lies inside the n bytes at src.
+@span(src, n)
+fn rmd_compress(src: u64, n: u64, o: u64) -> u64 {
+    if o + 64 > n {
+        rt_fatal(70);
+    }
+    let b = src + o;
     let i = 0;
     while i < 8 fuel 8 {
         let w = load64(b + 8 * i);
@@ -110,69 +116,78 @@ fn rmd_compress(b: u64) -> u64 {
     while g < 5 fuel 5 {
         let kl = rmd_kleft(g);
         let kr = rmd_kright(g);
-        let j = 16 * g;
-        let e = j + 16;
-        while j < e fuel 16 {
-            let t = (rmd_rol((al + rmd_fg(g, bl, cl, dl) + rmd_x[rmd_hexd(rmd_rl[j])] + kl) & RMD_M32, rmd_hexd(rmd_sl[j])) + el) & RMD_M32;
+        let jj = 0;
+        while jj < 16 fuel 16 {
+            let j = 16 * g + jj;
+            let t = wadd(rmd_rol(wadd(wadd(al, rmd_fg(g, bl, cl, dl)), wadd(rmd_x[rmd_hexd(rmd_rl[j])], kl)) & RMD_M32, rmd_hexd(rmd_sl[j])), el) & RMD_M32;
             al = el;
             el = dl;
             dl = rmd_rol(cl, 10);
             cl = bl;
             bl = t;
-            t = (rmd_rol((ar + rmd_fg(4 - g, br, cr, dr) + rmd_x[rmd_hexd(rmd_rr[j])] + kr) & RMD_M32, rmd_hexd(rmd_sr[j])) + er) & RMD_M32;
+            t = wadd(rmd_rol(wadd(wadd(ar, rmd_fg(4 - g, br, cr, dr)), wadd(rmd_x[rmd_hexd(rmd_rr[j])], kr)) & RMD_M32, rmd_hexd(rmd_sr[j])), er) & RMD_M32;
             ar = er;
             er = dr;
             dr = rmd_rol(cr, 10);
             cr = br;
             br = t;
-            j = j + 1;
+            jj = jj + 1;
         }
         g = g + 1;
     }
-    let t = (rmd_h[1] + cl + dr) & RMD_M32;
-    rmd_h[1] = (rmd_h[2] + dl + er) & RMD_M32;
-    rmd_h[2] = (rmd_h[3] + el + ar) & RMD_M32;
-    rmd_h[3] = (rmd_h[4] + al + br) & RMD_M32;
-    rmd_h[4] = (rmd_h[0] + bl + cr) & RMD_M32;
+    let t = wadd(wadd(rmd_h[1], cl), dr) & RMD_M32;
+    rmd_h[1] = wadd(wadd(rmd_h[2], dl), er) & RMD_M32;
+    rmd_h[2] = wadd(wadd(rmd_h[3], el), ar) & RMD_M32;
+    rmd_h[3] = wadd(wadd(rmd_h[4], al), br) & RMD_M32;
+    rmd_h[4] = wadd(wadd(rmd_h[0], bl), cr) & RMD_M32;
     rmd_h[0] = t;
     return 0;
 }
 
+@span(src, n, dst, 20)
 fn ripemd160_to(src: u64, n: u64, dst: u64) -> u64 {
     rmd_h[0] = 0x67452301;
     rmd_h[1] = 0xefcdab89;
     rmd_h[2] = 0x98badcfe;
     rmd_h[3] = 0x10325476;
     rmd_h[4] = 0xc3d2e1f0;
+    // n < 2^47 (a span), so under 2^41 full blocks
     let nf = n / 64;
     let k = 0;
-    while k < nf fuel 288230376151711744 {
-        rmd_compress(src + 64 * k);
+    while k < nf fuel 2199023255552 {
+        rmd_compress(src, n, 64 * k);
         k = k + 1;
     }
     // tail: the rest, 0x80, zeros, then the bit length (64-bit LE) in the
     // last 8 bytes of one or two blocks
-    let r = n - 64 * nf;
-    let tb = bufaddr(rmd_tail);
+    let r = n % 64;
     let i = 0;
-    while i < r fuel 64 {
-        rmd_tail[i] = load8(src + 64 * nf + i);
-        i = i + 1;
+    let q = 64 * nf;
+    while q < n fuel 140737488355328 {
+        rmd_tail[i] = load8(src + q);
+        i = (i + 1) & 63;
+        q = q + 1;
     }
     rmd_tail[r] = 128;
     let tl = 64;
     if r >= 56 {
         tl = 128;
     }
-    i = r + 1;
-    while i < tl - 8 fuel 128 {
-        rmd_tail[i] = 0;
-        i = i + 1;
+    // zeros to byte 120 (past the length field of a one-block tail too)
+    let z = r + 1;
+    while z < 120 fuel 120 {
+        rmd_tail[z] = 0;
+        z = z + 1;
     }
-    store64(tb + tl - 8, wmul(n, 8));
-    rmd_compress(tb);
+    let bits = wmul(n, 8);
+    k = 0;
+    while k < 8 fuel 8 {
+        rmd_tail[tl - 8 + k] = (bits >> (8 * k)) & 255;
+        k = k + 1;
+    }
+    rmd_compress(rmd_tail, 128, 0);
     if tl == 128 {
-        rmd_compress(tb + 64);
+        rmd_compress(rmd_tail, 128, 64);
     }
     i = 0;
     while i < 5 fuel 5 {
@@ -186,6 +201,7 @@ fn ripemd160_to(src: u64, n: u64, dst: u64) -> u64 {
     return 0;
 }
 
+@span(in, n, out, 32)
 fn ripemd160_precompile(in: u64, n: u64, out: u64) -> u64 {
     ripemd160_to(in, n, out + 12);
     store64(out, 0);
@@ -195,4 +211,3 @@ fn ripemd160_precompile(in: u64, n: u64, out: u64) -> u64 {
     store8(out + 11, 0);
     return 32;
 }
-@legacy;

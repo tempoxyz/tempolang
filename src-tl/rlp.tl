@@ -209,27 +209,6 @@ var rd_val: u64;
     return n;
 }
 
-@trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_wr_be(out: u64, v: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 8 {
-        store8(out + i, (v >> (8 * (n - 1 - i))) & 0xff);
-        i = i + 1;
-    }
-    return n;
-}
-
-// Header for a payload of len bytes; base is 0x80 (string) or 0xc0 (list).
-@trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_put_hdr(out: u64, base: u64, len: u64) -> u64 {
-    if len <= 55 {
-        store8(out, base + len);
-        return 1;
-    }
-    let ll = rlp_be_len(len);
-    store8(out, base + 55 + ll);
-    rlp_wr_be(out + 1, len, ll);
-    return 1 + ll;
-}
-
 @trusted("rlp_be_len is at most 8") fn rlp_put_hdr_len(len: u64) -> u64 {
     if len <= 55 {
         return 1;
@@ -237,53 +216,11 @@ var rd_val: u64;
     return 1 + rlp_be_len(len);
 }
 
-// The string src[0..n].
-@trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_put_bytes(out: u64, src: u64, n: u64) -> u64 {
-    if n == 1 {
-        let b = load8(src);
-        if b < 0x80 {
-            store8(out, b);
-            return 1;
-        }
-    }
-    let h = rlp_put_hdr(out, 0x80, n);
-    rlp_copy(out + h, src, n);
-    return h + n;
-}
-
-// A big-endian unsigned integer src[0..n]: leading zero bytes are dropped
-// (zero encodes as the empty string 0x80).
-@trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_put_uint_be(out: u64, src: u64, n: u64) -> u64 {
-    let s = 0;
-    while s < n fuel 1099511627776 {
-        if load8(src + s) != 0 {
-            break;
-        }
-        s = s + 1;
-    }
-    return rlp_put_bytes(out, src + s, n - s);
-}
-
-@trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_put_u64(out: u64, v: u64) -> u64 {
-    if v == 0 {
-        store8(out, 0x80);
-        return 1;
-    }
-    if v < 0x80 {
-        store8(out, v);
-        return 1;
-    }
-    let n = rlp_be_len(v);
-    store8(out, 0x80 + n);
-    rlp_wr_be(out + 1, v, n);
-    return 1 + n;
-}
-
 // ---- checked encoders over spans ----
 //
 // buf[0..cap) is the caller's output span. Each writer puts its item at
-// buf[off..] and returns the bytes written, the same bytes as the raw writer
-// of the same name without _s (tests/rlp_enc compares them); an item that
+// buf[off..] and returns the bytes written, the same bytes as the raw writers
+// tests/rlp_enc keeps as its reference (it compares them); an item that
 // would end past cap halts (rlp_bad: a trap, with rlp_bad_code RLP_BAD) before
 // it writes. src[0..n] is the caller's input, read through rlp_src8 and
 // rlp_copy.

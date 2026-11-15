@@ -128,6 +128,8 @@ build0 < tests/safety/mem_bundle.tl
 check0 < tests/safety/mem_bundle.tl => tests/safety/mem_bundle.report
 build0 < tests/safety/ok_rec_depth.tl
 check0 < tests/safety/ok_rec_depth.tl => tests/safety/ok_rec_depth.report
+build0 < tests/safety/ok_rec_loop.tl
+check0 < tests/safety/ok_rec_loop.tl => tests/safety/ok_rec_loop.report
 build0 < tests/safety/ok_range.tl
 check0 < tests/safety/ok_range.tl => tests/safety/ok_range.report
 build0 < tests/safety/ok_arena_range.tl
@@ -168,6 +170,10 @@ check0 < tests/safety/ok_pre.tl => tests/safety/ok_pre.report
 !1 check0 < tests/safety/reject_rec_rebind.tl => tests/safety/reject_rec_rebind.report
 !1 build0 < tests/safety/reject_rec_partial.tl => tests/safety/reject_rec_partial.out
 !1 check0 < tests/safety/reject_rec_partial.tl => tests/safety/reject_rec_partial.report
+!1 build0 < tests/safety/reject_rec_loop_walk.tl => tests/safety/reject_rec_loop_walk.out
+!1 check0 < tests/safety/reject_rec_loop_walk.tl => tests/safety/reject_rec_loop_walk.report
+!1 build0 < tests/safety/reject_rec_bound_loop.tl => tests/safety/reject_rec_bound_loop.out
+!1 check0 < tests/safety/reject_rec_bound_loop.tl => tests/safety/reject_rec_bound_loop.report
 !1 build0 < tests/safety/reject_range_store.tl => tests/safety/reject_range_store.out
 !1 check0 < tests/safety/reject_range_store.tl => tests/safety/reject_range_store.report
 !1 build0 < tests/safety/reject_range_read.tl => tests/safety/reject_range_read.out
@@ -278,6 +284,24 @@ check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
 !1 check0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.report
 build0 < tests/safety/ok_span.tl
 check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
+# A span offset's lower bound: top - 32 * k below a stack top proven k slots
+# up stays in the span; past the bound it is a 65.
+!1 build0 < tests/safety/reject_span_down.tl => tests/safety/reject_span_down.out
+!1 check0 < tests/safety/reject_span_down.tl => tests/safety/reject_span_down.report
+!1 build0 < tests/safety/reject_span_sub_lo.tl => tests/safety/reject_span_sub_lo.out
+!1 check0 < tests/safety/reject_span_sub_lo.tl => tests/safety/reject_span_sub_lo.report
+!1 build0 < tests/safety/reject_span_sub_twice.tl => tests/safety/reject_span_sub_twice.out
+!1 check0 < tests/safety/reject_span_sub_twice.tl => tests/safety/reject_span_sub_twice.report
+!1 build0 < tests/safety/reject_avail_sub_hi.tl => tests/safety/reject_avail_sub_hi.out
+!1 check0 < tests/safety/reject_avail_sub_hi.tl => tests/safety/reject_avail_sub_hi.report
+!1 build0 < tests/safety/reject_span_sub_hi.tl => tests/safety/reject_span_sub_hi.out
+!1 check0 < tests/safety/reject_span_sub_hi.tl => tests/safety/reject_span_sub_hi.report
+!1 build0 < tests/safety/reject_span_stale_lo.tl => tests/safety/reject_span_stale_lo.out
+!1 check0 < tests/safety/reject_span_stale_lo.tl => tests/safety/reject_span_stale_lo.report
+!1 build0 < tests/safety/reject_avail_down.tl => tests/safety/reject_avail_down.out
+!1 check0 < tests/safety/reject_avail_down.tl => tests/safety/reject_avail_down.report
+build0 < tests/safety/ok_span_down.tl
+check0 < tests/safety/ok_span_down.tl => tests/safety/ok_span_down.report
 build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
 build0 < tests/safety/ok_infer_widen.tl
@@ -376,6 +400,10 @@ build0 < tests/safety/ok_fuel_offset.tl
 check0 < tests/safety/ok_fuel_offset.tl => tests/safety/ok_fuel_offset.report
 !1 build0 < tests/safety/reject_fuel_offset.tl => tests/safety/reject_fuel_offset.out
 !1 check0 < tests/safety/reject_fuel_offset.tl => tests/safety/reject_fuel_offset.report
+build0 < tests/safety/ok_fuel_continue.tl
+check0 < tests/safety/ok_fuel_continue.tl => tests/safety/ok_fuel_continue.report
+!1 build0 < tests/safety/reject_fuel_continue.tl => tests/safety/reject_fuel_continue.out
+!1 check0 < tests/safety/reject_fuel_continue.tl => tests/safety/reject_fuel_continue.report
 build0 < tests/safety/ok_fuel_nested.tl
 check0 < tests/safety/ok_fuel_nested.tl => tests/safety/ok_fuel_nested.report
 !1 build0 < tests/safety/reject_fuel_nested.tl => tests/safety/reject_fuel_nested.out
@@ -388,3 +416,5 @@ build0 < tests/safety/ok_infer_ret_top.tl
 check0 < tests/safety/ok_infer_ret_top.tl => tests/safety/ok_infer_ret_top.report
 build0 < tests/safety/ok_cap_join_ijfull.tl
 check0 < tests/safety/ok_cap_join_ijfull.tl => tests/safety/ok_cap_join_ijfull.report
+!1 build0 < tests/safety/reject_paren_assign.tl => tests/safety/reject_paren_assign.out
+!1 build0 < tests/safety/reject_paren_place.tl => tests/safety/reject_paren_place.out

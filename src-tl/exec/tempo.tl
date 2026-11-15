@@ -357,15 +357,7 @@ fn tp_op_millis() -> u64 {
     if ovf != 0 {
         w_store4(d, TP_MAX, TP_MAX, TP_MAX, TP_MAX);
     }
-    return tp_ev_pushw(d) + EV_CONT;
-}
-
-// evm.tl is not checked yet: its helpers this file calls, as forwarders.
-@trusted("forwarder: evm.tl's ev_pushw, not checked yet") fn tp_ev_pushw(w: u64) -> u64 {
-    return ev_pushw(w);
-}
-@trusted("forwarder: evm.tl's ev_alloc_nz, not checked yet") fn tp_ev_alloc_nz(n: u64) -> u64 {
-    return ev_alloc_nz(n);
+    return ev_pushw(d) + EV_CONT;
 }
 
 // ---- TIP-1060 storage credits (T7+) --------------------------------------
@@ -789,7 +781,7 @@ fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     }
     ev_r_gas = gas - if_pc_gas;
     ev_r_len = if_pc_out_len;
-    ev_r_out = tp_ev_alloc_nz(if_pc_out_len);
+    ev_r_out = ev_alloc_nz(if_pc_out_len);
     ev_move(ev_r_out, if_pc_out, if_pc_out_len);
     if if_pc_success == 1 {
         return EV_OK;
@@ -2265,11 +2257,25 @@ const TP_WLN = 131072;       // the dirty and loaded lists' accounts, 2 * SX_MAX
 // (state.tl sx_dl_on) the accounts the tx changed or loaded since the last
 // write-back and the entries it wrote, sorted (the order of a full scan);
 // else every one. Returns the entry count (tp_el), tp_wl/tp_wln set.
+// Batched (tp_bat, no TL_PAR records) the lists stay unsorted, accounts
+// made distinct by marks: tp_bat_add takes them in any order and the
+// flush sorts the block's lists; tp_wb_sort sorts them for a tx that
+// falls back to writing at once (tp_wb_unsorted is 1 until it does).
+@range(140737488355328) var tp_wlm: u64;  // SX_MAXA words: tp_wlser when listed
+var tp_wlser: u64;
+var tp_wb_unsorted: u64;
+var tp_eln: u64;
+
 fn tp_wb_lists() -> u64 {
     if tp_wl == 0 {
         tp_wl = tp_alloc(8 * TP_WLN);
         tp_el = tp_alloc(8 * SX_MAXS);
+        tp_wlm = tp_alloc(8 * SX_MAXA);
     }
+    if tp_bat == 1 && px_rec == 0 && px_div == 0 {
+        return tp_wb_lists_marked();
+    }
+    tp_wb_unsorted = 0;
     let n = 0;
     let q = 0;
     while q < sx_dln fuel SX_MAXA {
@@ -2310,7 +2316,64 @@ fn tp_wb_lists() -> u64 {
         q = q + 1;
     }
     sx_sort(tp_el, sx_dlen);
+    tp_eln = sx_dlen;
     return sx_dlen;
+}
+
+// tp_wb_lists unsorted: each account once (marks), the entries as listed
+// (sx_dle holds each once).
+fn tp_wb_lists_marked() -> u64 {
+    tp_wlser = wadd(tp_wlser, 1);
+    let n = 0;
+    let q = 0;
+    while q < sx_dln fuel SX_MAXA {
+        let i = sx_al(sx_dla, q);
+        if i >= SX_MAXA || n >= TP_WLN {
+            rt_fatal(99); return 0;
+        }
+        if span_ld64(tp_wlm, SX_MAXA, i) != tp_wlser {
+            span_st64(tp_wlm, SX_MAXA, i, tp_wlser);
+            span_st64(tp_wl, TP_WLN, n, i);
+            n = n + 1;
+        }
+        q = q + 1;
+    }
+    q = 0;
+    while q < sx_nln fuel SX_MAXA {
+        let i = sx_al(sx_nl, q);
+        if i >= SX_MAXA || n >= TP_WLN {
+            rt_fatal(99); return 0;
+        }
+        if span_ld64(tp_wlm, SX_MAXA, i) != tp_wlser {
+            span_st64(tp_wlm, SX_MAXA, i, tp_wlser);
+            span_st64(tp_wl, TP_WLN, n, i);
+            n = n + 1;
+        }
+        q = q + 1;
+    }
+    tp_wln = n;
+    q = 0;
+    while q < sx_dlen fuel SX_MAXS {
+        span_st64(tp_el, SX_MAXS, q, sx_el(sx_dle, q));
+        q = q + 1;
+    }
+    tp_eln = sx_dlen;
+    tp_wb_unsorted = 1;
+    return sx_dlen;
+}
+
+// Sorts tp_wb_lists_marked's lists (distinct already) as tp_wb_lists would
+// have left them.
+fn tp_wb_sort() -> u64 {
+    if tp_wb_unsorted == 1 {
+        tp_wb_unsorted = 0;
+        if tp_wln > TP_WLN || tp_eln > SX_MAXS {
+            rt_fatal(99); return 0;
+        }
+        sx_sort(tp_wl, tp_wln);
+        sx_sort(tp_el, tp_eln);
+    }
+    return 0;
 }
 
 fn tp_write_back() -> u64 {
@@ -2337,6 +2400,7 @@ fn tp_write_back() -> u64 {
         }
         // a tx that deleted an account (or a full scan): the block's
         // earlier writes go first, then this tx's as without batching
+        tp_wb_sort();
         if tp_bat_flush() == IF_UNAVAILABLE {
             return IF_UNAVAILABLE;
         }

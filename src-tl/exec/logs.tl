@@ -94,6 +94,25 @@ const LG_TOP = 140737488355328;   // 2^47: every mapping lies below it
     return 0;
 }
 
+// out[off..off + n] = the heap's bytes [h..h + n], 8 at a time: one bounds
+// check for the whole run instead of one per byte (lg_w8 / lg_hb).
+@trusted("raw 8-byte loads and stores inside the checked ranges: off + n <= cap and h + n <= LG_HEAP") fn lg_cp(out: u64, cap: u64, off: u64, h: u64, n: u64) -> u64 {
+    if n > cap || off > cap - n { rt_fatal(93); return 0; }
+    if n > LG_HEAP || h > LG_HEAP - n { rt_fatal(93); return 0; }
+    let d = out + off;
+    let src = lg_heap + h;
+    let i = 0;
+    while i + 8 <= n fuel 4294967296 {
+        store64(d + i, load64(src + i));
+        i = i + 8;
+    }
+    while i < n fuel 8 {
+        store8(d + i, load8(src + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
 @total fn lg_reset() -> u64 {
     lg_n = 0;
     lg_hp = 0;
@@ -392,11 +411,7 @@ fn lg_item_at(k: u64, out: u64, cap: u64, off0: u64) -> u64 {
     let len = lg_hdr_at(out, cap, off0, 0xc0, lg_plen(k));
     if len > 9 { rt_fatal(93); return 0; }
     lg_w8(out, cap, off0 + len, 0x80 + 20);
-    let i = 0;
-    while i < 20 fuel 20 {
-        lg_w8(out, cap, off0 + len + 1 + i, lg_hb(o + 24 + i));
-        i = i + 1;
-    }
+    lg_cp(out, cap, off0 + len + 1, o + 24, 20);
     len = len + 21;
     let h = lg_hdr_at(out, cap, off0 + len, 0xc0, 33 * ntop);
     if h > 9 { rt_fatal(93); return 0; }
@@ -405,11 +420,7 @@ fn lg_item_at(k: u64, out: u64, cap: u64, off0: u64) -> u64 {
     while t < ntop fuel 4 {
         let q = off0 + len + 33 * t;
         lg_w8(out, cap, q, 0x80 + 32);
-        i = 0;
-        while i < 32 fuel 32 {
-            lg_w8(out, cap, q + 1 + i, lg_hb(o + 44 + 32 * t + i));
-            i = i + 1;
-        }
+        lg_cp(out, cap, q + 1, o + 44 + 32 * t, 32);
         t = t + 1;
     }
     len = len + 33 * ntop;
@@ -421,11 +432,7 @@ fn lg_item_at(k: u64, out: u64, cap: u64, off0: u64) -> u64 {
         h = lg_hdr_at(out, cap, off0 + len, 0x80, n);
         if h > 9 { rt_fatal(93); return 0; }
         len = len + h;
-        i = 0;
-        while i < n fuel 4294967296 {
-            lg_w8(out, cap, off0 + len + i, lg_hb(d + i));
-            i = i + 1;
-        }
+        lg_cp(out, cap, off0 + len, d, n);
         len = len + n;
     }
     return len;
