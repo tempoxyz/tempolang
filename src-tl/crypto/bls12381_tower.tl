@@ -103,6 +103,8 @@ fn ct_fp2_mulxi(d: u64, a: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@total
+@pre(d < BFP_NS2 && a < BFP_NS2)
 fn ct_fp2_inv(d: u64, a: u64) -> u64 {
     ct_fp_sqr(T2I, a);
     ct_fp_sqr(T2I + 1, a + 1);
