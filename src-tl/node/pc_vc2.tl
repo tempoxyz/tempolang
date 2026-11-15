@@ -169,7 +169,7 @@ fn v2_ai_slot(i: u64, out32: u64) -> u64 {
 }
 
 // Big-endian byte index of active_indices element i inside its slot.
-fn v2_ai_off(i: u64) -> u64 {
+@total fn v2_ai_off(i: u64) -> u64 {
     return 24 - 8 * (i % 4);
 }
 

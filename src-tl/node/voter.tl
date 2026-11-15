@@ -137,7 +137,7 @@ fn vt_find(d32: u64) -> u64 {
     return VT_NONE;
 }
 
-fn vt_free_slot() -> u64 {
+@total fn vt_free_slot() -> u64 {
     let i = 0;
     while i < VT_N fuel VT_N {
         if vt_st[i] == VT_EMPTY {
@@ -502,7 +502,7 @@ fn vt_prune() -> u64 {
     return 0;
 }
 
-fn vt_verdict(e: u64) -> u64 {
+@total fn vt_verdict(e: u64) -> u64 {
     if e == 0 {
         return 1;
     }
@@ -635,7 +635,7 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
 }
 
 // Frees every slot at or below the new tip.
-fn vt_free_below() -> u64 {
+@total fn vt_free_below() -> u64 {
     let k = 0;
     while k < VT_N fuel VT_N {
         if vt_st[k] != VT_EMPTY && vt_num[k] <= vt_tip_num {

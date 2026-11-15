@@ -1603,7 +1603,7 @@ fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
 // TempoSignature::validate_version (tt_signature.rs:1003) for the signature
 // sig_parse just read: a V1 keychain (0x03) from T1C, or a V2 keychain (0x04)
 // before T1C, makes the tx invalid.
-fn hd_kc_version_bad() -> u64 {
+@total fn hd_kc_version_bad() -> u64 {
     if sg_type == SG_KEYCHAIN && gas_tempo >= TEMPO_T1C {
         return 1;
     }

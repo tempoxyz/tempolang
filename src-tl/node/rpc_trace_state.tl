@@ -441,7 +441,7 @@ fn tc_blocks() -> u64 {
 
 // The ring bytes a block of n record bytes takes: at least 8, so a block
 // that read nothing (an empty one) still has a place in the ring's order.
-fn tc_room(n: u64) -> u64 {
+@total fn tc_room(n: u64) -> u64 {
     if n < 8 {
         return 8;
     }
@@ -591,7 +591,7 @@ fn trs_get(kind: u64, a20: u64, k32: u64, create: u64) -> u64 {
     return r;
 }
 
-fn trs_missed() -> u64 {
+@total fn trs_missed() -> u64 {
     trs_miss = 1;
     return IF_UNAVAILABLE;
 }

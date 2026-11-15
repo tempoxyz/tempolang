@@ -46,7 +46,7 @@ fn enc_range(s: u64, from: u64, to: u64) -> u64 {
 }
 
 // Fields before the signature in each typed tx's list.
-fn unsigned_n(ty: u64) -> u64 {
+@total fn unsigned_n(ty: u64) -> u64 {
     if ty == TX_2930 {
         return 8;
     }

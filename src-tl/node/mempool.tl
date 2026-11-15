@@ -203,7 +203,7 @@ fn mp_enable() -> u64 {
     return 0;
 }
 
-fn mp_slot(q: u64) -> u64 {
+@total fn mp_slot(q: u64) -> u64 {
     return q & (MP_N - 1);
 }
 
@@ -315,7 +315,7 @@ fn mp_add(p: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn mp_hexv(c: u64) -> u64 {
+@total fn mp_hexv(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }
