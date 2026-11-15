@@ -82,6 +82,11 @@ mutant sync_order_scatter state.tl 's/store64\(st_dsrt \+ 8 \* at, e\);/store64(
 # A branch's batched child hashes are never computed (its references keep
 # whatever the scratch held).
 mutant branch_batch_unhashed mpt.tl 's/        keccak256_many\(nq, qs, ql, qd\);\n//'
+# The sort merges nothing: every input is taken as one ascending run.
+mutant sort_one_run mpt.tl 's/if mpt_cmp\(load64\(a \+ 8 \* \(i - 1\)\), load64\(a \+ 8 \* i\)\) > 1 \{/if mpt_cmp(load64(a + 8 * (i - 1)), load64(a + 8 * i)) > 2 {/'
+# An in-place encoding's list header is written where the encoding does
+# not start (the reference hashes from the payload's first bytes).
+mutant enc_in_offset mpt_mem.tl 's/    mm_eo = 3 - h;/    mm_eo = 3 - h;\n    rlp_put_hdr(out, 0xc0, pl);\n    mm_eo = 0;/'
 # RLP: the declared length is not checked against the bytes present.
 mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_E_SHORT;\n    \}\n//'
 # (A bound computed as off + len cannot wrap here: rlp.tl rejects length
