@@ -86,9 +86,9 @@ var np_v: u64;            // 32-byte value scratch
     }
     np_inited = 1;
     hd_init();
-    np_w = arena_alloc(32 * 64);
-    np_b = arena_alloc(4096);
-    np_out = mmap(NP_OUTCAP);
+    np_w = nd_alloc(32 * 64);
+    np_b = nd_alloc(4096);
+    np_out = nd_mmap(NP_OUTCAP);
     np_a_403 = np_c20(0x403c0000);
     np_a_kc = np_c20(0xaaaaaaaa);
     np_a_guard = np_c20(0xb10c0000);
@@ -100,10 +100,10 @@ var np_v: u64;            // 32-byte value scratch
     np_t_memo = np_c32(0x57bc7354aa85aed3, 0x39e000bccffabbc5, 0x29466af35f0772c8, 0xf8ee1145927de7f0);
     np_t_spend = np_c32(0xe0815e3aaadddf4d, 0xd75bde97fc060f0c, 0x38afe18e87a169be, 0x86a3f5c28247f192);
     np_r_issuer = np_c32(0x114e74f6ea3bd819, 0x998f78687bfcb11b, 0x140da08e9b7d222f, 0xa9c1f1ba1f2aa122);
-    np_ev = arena_alloc(160);
-    np_evd = arena_alloc(256);
-    np_k = arena_alloc(32);
-    np_v = arena_alloc(32);
+    np_ev = nd_alloc(160);
+    np_evd = nd_alloc(256);
+    np_k = nd_alloc(32);
+    np_v = nd_alloc(32);
     return 0;
 }
 
@@ -160,8 +160,15 @@ fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
 // surcharge is not loaded at all and the access runs out of gas; its
 // account is still warmed. 1 when that happens to a20 / k32.
 fn np_cold_skip(a20: u64, k32: u64) -> u64 {
-    if gas_tempo < Fork.T4 || cf_gas >= gp(GP_COLD_SLOAD) - gp(GP_WARM) {
+    if gas_tempo < Fork.T4 {
         return 0;
+    }
+    let gc = gp(GP_COLD_SLOAD);
+    let gw = gp(GP_WARM);
+    if gc >= gw {
+        if cf_gas >= gc - gw {
+            return 0;
+        }
     }
     let aw = np_tw(60);
     w_from_be(aw, a20, 0, 20);
@@ -305,12 +312,12 @@ var np_nc_kc: u64;       // 20 bytes: the keychain address
 var np_nc_s1: u64;       // 32 bytes
 var np_nc_s2: u64;       // 32 bytes
 
-@once fn np_noncred_init() -> u64 {
+@total @once fn np_noncred_init() -> u64 {
     if np_nc_tok == 0 {
-        np_nc_tok = arena_alloc(20);
-        np_nc_kc = arena_alloc(20);
-        np_nc_s1 = arena_alloc(32);
-        np_nc_s2 = arena_alloc(32);
+        np_nc_tok = nd_alloc(20);
+        np_nc_kc = nd_alloc(20);
+        np_nc_s1 = nd_alloc(32);
+        np_nc_s2 = nd_alloc(32);
     }
     return 0;
 }
@@ -361,8 +368,12 @@ fn np_credit_read(aw: u64) -> u64 {
     }
     let e = sx_sfind(0, sx_slot(tp_cred), aw, 1) - 1;
     if sx_warm_slot(e) {
-        if ev_use(gp(GP_COLD_SLOAD) - gp(GP_WARM)) == 0 {
-            return 0;
+        let gc = gp(GP_COLD_SLOAD);
+        let gw = gp(GP_WARM);
+        if gc >= gw {
+            if ev_use(gc - gw) == 0 {
+                return 0;
+            }
         }
     }
     return 1;
@@ -429,7 +440,7 @@ fn np_group_load(a20: u64, k32: u64) -> u64 {
 
 // with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash;
 // code a lazy witness left out, tp_cmiss, has a non-empty hash).
-fn np_acct_code(a20: u64) -> u64 {
+@total fn np_acct_code(a20: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -437,8 +448,12 @@ fn np_acct_code(a20: u64) -> u64 {
     w_from_be(aw, a20, 0, 20);
     let i = sx_slot(aw);
     if sx_warm_acct(i) {
-        if ev_use(gp(GP_COLD_ACCOUNT) - gp(GP_WARM)) == 0 {
-            return NP_OOG;
+        let gc = gp(GP_COLD_ACCOUNT);
+        let gw = gp(GP_WARM);
+        if gc >= gw {
+            if ev_use(gc - gw) == 0 {
+                return NP_OOG;
+            }
         }
     }
     np_flag = 0;
@@ -452,7 +467,7 @@ fn np_acct_code(a20: u64) -> u64 {
 // T14, with_loaded_account's gas (np_acct_code's), then a nonzero
 // configuration commitment in the account extension (exec's tp_reg, set
 // through tempo_set_registered). Before T14: false, no read, no gas.
-fn np_retired_root(a20: u64) -> u64 {
+@total fn np_retired_root(a20: u64) -> u64 {
     np_flag = 0;
     if gas_tempo < Fork.T14 {
         return NP_OK;
@@ -581,8 +596,8 @@ fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
     return hd_iszero(np_arg(inp, i), 12);
 }
 
-fn np_arg_addr(inp: u64, i: u64) -> u64 {
-    return np_arg(inp, i) + 12;
+@total fn np_arg_addr(inp: u64, i: u64) -> u64 {
+    return wadd(np_arg(inp, i), 12);
 }
 
 // ---- the seam --------------------------------------------------------------

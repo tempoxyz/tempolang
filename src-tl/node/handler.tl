@@ -55,26 +55,26 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
         return 0;
     }
     hd_inited = 1;
-    hd_w = arena_alloc(32 * 24);
-    hd_b = arena_alloc(512);
-    hd_mc = mmap(2 * HD_MC_N * 128);
-    hd_out = mmap(HD_OUTCAP);
-    hd_a_fm = arena_alloc(32);
-    hd_a_path = arena_alloc(32);
-    hd_a_ousd = arena_alloc(32);
-    hd_a_dex = arena_alloc(32);
-    hd_topic = arena_alloc(32);
-    hd_fee_token = arena_alloc(32);
-    hd_fee_payer = arena_alloc(32);
-    hd_fee_amt = arena_alloc(32);
-    hd_val_tok = arena_alloc(32);
-    hd_k = arena_alloc(32);
-    hd_v = arena_alloc(32);
-    hd_v2 = arena_alloc(32);
-    hd_chctx = arena_alloc(32);
-    hd_fr_a = arena_alloc(20 * HD_FR_MAX);
-    hd_fr_k = arena_alloc(32 * HD_FR_MAX);
-    hd_uk = arena_alloc(96);
+    hd_w = nd_alloc(32 * 24);
+    hd_b = nd_alloc(512);
+    hd_mc = nd_mmap(2 * HD_MC_N * 128);
+    hd_out = nd_mmap(HD_OUTCAP);
+    hd_a_fm = nd_alloc(32);
+    hd_a_path = nd_alloc(32);
+    hd_a_ousd = nd_alloc(32);
+    hd_a_dex = nd_alloc(32);
+    hd_topic = nd_alloc(32);
+    hd_fee_token = nd_alloc(32);
+    hd_fee_payer = nd_alloc(32);
+    hd_fee_amt = nd_alloc(32);
+    hd_val_tok = nd_alloc(32);
+    hd_k = nd_alloc(32);
+    hd_v = nd_alloc(32);
+    hd_v2 = nd_alloc(32);
+    hd_chctx = nd_alloc(32);
+    hd_fr_a = nd_alloc(20 * HD_FR_MAX);
+    hd_fr_k = nd_alloc(32 * HD_FR_MAX);
+    hd_uk = nd_alloc(96);
     hd_zero(hd_a_fm, 20);
     store8(hd_a_fm, 0xfe);
     store8(hd_a_fm + 1, 0xec);
@@ -577,6 +577,9 @@ fn hd_calls_of(tx: u64) -> u64 {
 }
 
 fn hd_sel(k: u64) -> u64 {
+    if k >= 1024 {
+        return 0;
+    }
     if hd_clen[k] < 4 {
         return 0;
     }
@@ -971,9 +974,9 @@ var hd_fp_b: u64;     // 64 bytes scratch
     if hd_fp != 0 {
         return 0;
     }
-    hd_fp = arena_alloc(32 * 20);
-    hd_fp_hop = arena_alloc(32);
-    hd_fp_b = arena_alloc(64);
+    hd_fp = nd_alloc(32 * 20);
+    hd_fp_hop = nd_alloc(32);
+    hd_fp_b = nd_alloc(64);
     hd_zero(hd_fp_hop, 32);
     return 0;
 }
@@ -1486,11 +1489,11 @@ var px_nchk: u64;     // reads checked
 // the workers' fork on it notes every node write (exec/tempo.tl px_wnote).
 fn exec_par_begin(on: u64) -> u64 {
     if px_fd == 0 {
-        px_fd = arena_alloc(96 * PX_FDMAX);
+        px_fd = nd_alloc(96 * PX_FDMAX);
     }
     px_fdn = 0;
     if px_pn == 0 {
-        px_pn = arena_alloc(8 * PX_PNMAX);
+        px_pn = nd_alloc(8 * PX_PNMAX);
     }
     px_pnn = 0;
     px_bw_clear();
@@ -1667,8 +1670,8 @@ var px_bwt: u64;             // the hash table: entry index + 1 (0 empty)
 
 fn px_bw_clear() -> u64 {
     if px_bw == 0 {
-        px_bw = arena_alloc(128 * PX_BWMAX);
-        px_bwt = arena_alloc(8 * PX_BWTAB);
+        px_bw = nd_alloc(128 * PX_BWMAX);
+        px_bwt = nd_alloc(8 * PX_BWTAB);
         let z = 0;
         while z < PX_BWTAB fuel PX_BWTAB {
             store64(px_bwt + 8 * z, 0);
@@ -1935,7 +1938,7 @@ fn px_rslot(p: u64, t: u64, dk: u64) -> u64 {
 // write failed.
 fn exec_par_commit(rec: u64, env: u64) -> u64 {
     if px_t == 0 {
-        px_t = arena_alloc(128 + 16 * 96);
+        px_t = nd_alloc(128 + 16 * 96);
     }
     let t = px_t;
     let dk = px_t + 128;
@@ -2566,31 +2569,31 @@ var hd_aa_outn: u64;
         return 0;
     }
     hd_aa_inited = 1;
-    hd_x = arena_alloc(32 * 24);
-    hd_a_kc = arena_alloc(32);
+    hd_x = nd_alloc(32 * 24);
+    hd_a_kc = nd_alloc(32);
     hd_zero(hd_a_kc, 20);
     store8(hd_a_kc, 0xaa);
     store8(hd_a_kc + 1, 0xaa);
     store8(hd_a_kc + 2, 0xaa);
     store8(hd_a_kc + 3, 0xaa);
-    hd_kid = arena_alloc(32);
-    hd_a_nonce = arena_alloc(32);
+    hd_kid = nd_alloc(32);
+    hd_a_nonce = nd_alloc(32);
     hd_zero(hd_a_nonce, 20);
     store8(hd_a_nonce, 0x4e);
     store8(hd_a_nonce + 1, 0x4f);
     store8(hd_a_nonce + 2, 0x4e);
     store8(hd_a_nonce + 3, 0x43);
     store8(hd_a_nonce + 4, 0x45);
-    hd_ntopic = arena_alloc(32);
+    hd_ntopic = nd_alloc(32);
     hd_put64be(hd_ntopic, 0x42d98041765078b1);
     hd_put64be(hd_ntopic + 8, 0x557c6a9fe7e4a272);
     hd_put64be(hd_ntopic + 16, 0x30ca413fc141df57);
     hd_put64be(hd_ntopic + 24, 0xd89acd6cc68ffb45);
-    hd_buf = mmap(16777216 + 64);
-    hd_ctw = arena_alloc(32 * HD_MAXC);
-    hd_ccr = arena_alloc(HD_MAXC);
-    hd_cd = arena_alloc(8 * HD_MAXC);
-    hd_cl = arena_alloc(8 * HD_MAXC);
+    hd_buf = nd_mmap(16777216 + 64);
+    hd_ctw = nd_alloc(32 * HD_MAXC);
+    hd_ccr = nd_alloc(HD_MAXC);
+    hd_cd = nd_alloc(8 * HD_MAXC);
+    hd_cl = nd_alloc(8 * HD_MAXC);
     return 0;
 }
 
@@ -2796,7 +2799,7 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
 // existed or was touched (the sender). The sg_* globals are kept.
 @once fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
     if hd_au_b == 0 {
-        hd_au_b = arena_alloc(192);
+        hd_au_b = nd_alloc(192);
     }
     let t0 = sg_type; let t1 = sg_prim; let t2 = sg_r; let t3 = sg_s;
     let t4 = sg_v; let t5 = sg_par; let t6 = sg_x; let t7 = sg_y;
@@ -2907,11 +2910,18 @@ var hd_hx_n: u64;
 var hd_hx_hit: u64;      // recoveries a hint saved (a count)
 var hd_hx_h: u64;        // arena 32
 
-fn hd_hx_rec(tx: u64) -> u64 {
-    if hd_hx_n == 0 || tx < hd_hx_t0 || tx - hd_hx_t0 >= hd_hx_n {
+@total fn hd_hx_rec(tx: u64) -> u64 {
+    if hd_hx_n == 0 {
         return 0;
     }
-    return hd_hx + (tx - hd_hx_t0) * HD_HX;
+    if tx < hd_hx_t0 {
+        return 0;
+    }
+    let o = tx - hd_hx_t0;
+    if o >= hd_hx_n {
+        return 0;
+    }
+    return wadd(hd_hx, wmul(o, HD_HX));
 }
 
 // Right after recover_sender(t, sender) returned IF_OK: t's record at rec.
@@ -2931,7 +2941,7 @@ fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
     }
     if fp != 0 && pp[fld(s, T_FEE_PAYER)] != 0 {
         if hd_hx_h == 0 {
-            hd_hx_h = arena_alloc(32);
+            hd_hx_h = nd_alloc(32);
         }
         if tx_fee_payer_hash(t, sender, hd_hx_h) == 0 && secp256k1_recover(hd_hx_h, sh_recid, sh_r, sh_s, rec + 22) == 0 {
             store8(rec + 21, 0);
@@ -3735,10 +3745,10 @@ var hd_cr_n: u64;
     return 0;
 }
 
-fn hd_rk_seen(w: u64) -> u64 {
+@total fn hd_rk_seen(w: u64) -> u64 {
     let j = 0;
-    while j < hd_rk_n fuel 8 {
-        if w_eq(w, hd_rk_w + 32 * j) {
+    while j < hd_rk_n && j < 8 fuel 8 {
+        if w_eq(w, wadd(hd_rk_w, 32 * j)) {
             return 1;
         }
         j = j + 1;
@@ -3746,11 +3756,11 @@ fn hd_rk_seen(w: u64) -> u64 {
     return 0;
 }
 
-fn hd_rk_role(a20: u64, si: u64) -> u64 {
-    let w = hd_rk_w + 32 * hd_rk_n;
+@total fn hd_rk_role(a20: u64, si: u64) -> u64 {
+    let w = wadd(hd_rk_w, wmul(32, hd_rk_n));
     w_from_be(w, a20, 0, 20);
     let g = tp_root_key_gas(sx_slot(w), si, hd_rk_seen(w));
-    hd_rk_n = hd_rk_n + 1;
+    hd_rk_n = wadd(hd_rk_n, 1);
     return g;
 }
 
@@ -3761,7 +3771,7 @@ fn hd_rk_role(a20: u64, si: u64) -> u64 {
 // access when it is not the caller; an account already charged pays only
 // its derivation again. TP_MAX: invalid.
 fn hd_ca_role(c: u64, si: u64, paid: u64) -> u64 {
-    let w = hd_rk_w + 32 * hd_rk_n;
+    let w = wadd(hd_rk_w, wmul(32, hd_rk_n));
     w_from_be(w, po[fld(c, 0)], 0, 20);
     let ri = sx_slot(w);
     let seen = hd_rk_seen(w);
@@ -3986,7 +3996,7 @@ var hd_kc_topic: u64;    // AccessKeySpend topic
     if hd_kc_topic != 0 {
         return 0;
     }
-    hd_kc_topic = arena_alloc(32);
+    hd_kc_topic = nd_alloc(32);
     hd_put64be(hd_kc_topic, 0xe0815e3aaadddf4d);
     hd_put64be(hd_kc_topic + 8, 0xd75bde97fc060f0c);
     hd_put64be(hd_kc_topic + 16, 0x38afe18e87a169be);
@@ -4402,11 +4412,11 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
     if hd_kab != 0 {
         return 0;
     }
-    hd_kab = arena_alloc(32 * 40);
-    hd_kaw = arena_alloc(32 * 4);
-    hd_ka_kid = arena_alloc(32);
-    hd_ka_signer = arena_alloc(32);
-    hd_ka_topic = arena_alloc(32);
+    hd_kab = nd_alloc(32 * 40);
+    hd_kaw = nd_alloc(32 * 4);
+    hd_ka_kid = nd_alloc(32);
+    hd_ka_signer = nd_alloc(32);
+    hd_ka_topic = nd_alloc(32);
     hd_put64be(hd_ka_topic, 0x7c46af0758d3eca5);
     hd_put64be(hd_ka_topic + 8, 0xe8195833bff1e515);
     hd_put64be(hd_ka_topic + 16, 0x3f6249fc0f2968a8);
