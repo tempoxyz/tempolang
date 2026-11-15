@@ -1661,12 +1661,16 @@ var imp_px_kmem: u64;
 var imp_px_run0: u64;
 var imp_px_ndiv0: u64;
 var imp_px_nfast: u64;      // records replayed by the sharded commit
-var imp_px_shd: u64;        // TL_PAR_SHARD: 0 off, 1 (default) on, 2 the committer waits for each mark (tests)
+var imp_px_shd: u64;        // TL_PAR_SHARD: 0 off, 1 (default) on, 2 the committer waits for each mark (tests), 3 for every record and mark of the block before it starts (the serial floor, par_ser_us)
 var imp_px_k6: [u8; 16] = "TL_PAR_SHARD=";
 var imp_px_k7: [u8; 16] = "TL_PAR_TIME=";
-var imp_px_tim: u64;        // TL_PAR_TIME=1: the per-tx timers (a clock call each, so off by default)
+var imp_px_tim: u64;        // TL_PAR_TIME=1: the per-tx timers (a clock call each, so off by default); 2: on thread CPU time
 var imp_px_troot: u64;      // parallel blocks: receipts and state roots (us)
 var imp_px_lbl4: [u8; 16] = " par_root_us=";
+var imp_px_tm: u64;         // TL_PAR_TIME: committer waiting for sharded-commit marks (us)
+var imp_px_ts: u64;         // TL_PAR_TIME: the committer's serial tx loop less its waits (us)
+var imp_px_lbl5: [u8; 48] = " par_mark_us= par_ser_us= par_rcpt_us=";
+var imp_px_trc: u64;        // TL_PAR_TIME: the committer's receipts (us)
 var imp_px_rb: u64;         // the committer's next receipt: its bloom from the worker (0: compute it)
 
 fn imp_px_clk() -> u64 {
@@ -1675,10 +1679,19 @@ fn imp_px_clk() -> u64 {
 }
 
 fn imp_px_us() -> u64 {
-    if imp_px_tim == 0 {
+    if imp_px_tim == 0 || imp_px_tim == 3 {
         return 0;
     }
-    syscall6(228, 1, imp_clk, 0, 0, 0, 0);
+    return imp_px_clkc();
+}
+
+// TL_PAR_TIME's clock (us): 1 monotonic, 2 and 3 the thread's CPU time
+fn imp_px_clkc() -> u64 {
+    let c = 1;
+    if imp_px_tim >= 2 {
+        c = 3;                   // CLOCK_THREAD_CPUTIME_ID
+    }
+    syscall6(228, c, imp_clk, 0, 0, 0, 0);
     return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
 }
 
@@ -1719,6 +1732,14 @@ fn imp_px_summary() -> u64 {
     put_num(imp_px_nfast);
     imp_px_put(bufaddr(imp_px_lbl4), 13);
     put_num(imp_px_troot);
+    if imp_px_tim != 0 {
+        imp_px_put(bufaddr(imp_px_lbl5), 13);
+        put_num(imp_px_tm);
+        imp_px_put(bufaddr(imp_px_lbl5) + 13, 12);
+        put_num(imp_px_ts);
+        imp_px_put(bufaddr(imp_px_lbl5) + 25, 13);
+        put_num(imp_px_trc);
+    }
     return 0;
 }
 
@@ -1788,7 +1809,9 @@ fn imp_px_init() -> u64 {
     imp_px_bld = imp_px_getenv(b, n, bufaddr(imp_px_k5), 13, 1);
     imp_px_shd = imp_px_getenv(b, n, bufaddr(imp_px_k6), 13, 1);
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
-    exec_par_time(imp_px_tim);
+    if imp_px_tim < 3 {
+        exec_par_time(imp_px_tim);
+    }
     if w > PX_MAXW {
         w = PX_MAXW;
     }
@@ -2229,6 +2252,26 @@ fn imp_px_senders(blk: u64) -> u64 {
 }
 
 // Tx k (t) on the committer: its record replayed, else run here.
+// TL_PAR_SHARD=3 (with TL_PAR_TIME): before the committer starts, every
+// record of the block and its sharded-commit mark are in, so par_ser_us is
+// its serial work alone (block import only).
+fn imp_px_waitall(n: u64) -> u64 {
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        let i = 0;
+        while (k % imp_px_w) < imp_px_nk && (load64(h) == 0 || (load64(h) == 1 && imp_px_kmem != 0 && imp_px_aff == 1 && load8(h + 53) == 0)) fuel 18446744073709551615 {
+            i = i + 1;
+            if (i & 255) == 0 && imp_px_anydead() == 1 {
+                return 0;
+            }
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
@@ -2286,12 +2329,18 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if st == 1 {
         exec_par_full(full);
         let j = 0;
-        while imp_px_on == 1 && imp_px_shd == 2 && imp_px_kmem != 0 && imp_px_aff == 1 && load8(h + 53) == 0 fuel 18446744073709551615 {
+        let tm0 = imp_px_us();
+        while imp_px_on == 1 && imp_px_shd >= 2 && imp_px_kmem != 0 && imp_px_aff == 1 && load8(h + 53) == 0 fuel 18446744073709551615 {
             j = j + 1;
             if (j & 255) == 0 && imp_px_anydead() == 1 && load8(h + 53) == 0 {
                 break;
             }
             syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        if tm0 != 0 {
+            let tm1 = imp_px_us();
+            imp_px_tm = imp_px_tm + tm1 - tm0;
+            t1 = tm1;
         }
         if imp_px_on == 1 && full == 0 && imp_px_aff == 1 && load8(h + 53) == 1 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 {
             exec_par_fast(1);            // sharded commit: no other worker wrote its reads
@@ -2462,6 +2511,14 @@ fn imp_execute1(blk: u64) -> u64 {
     let seen_sys = 0;
     let kk = 0;                  // the receipt's index (k less the skipped)
     let ran = 0;
+    let lt0 = 0;
+    let lw0 = imp_px_tw + imp_px_tm;
+    if imp_px_on == 1 && imp_px_tim != 0 {
+        if imp_px_shd == 3 {
+            imp_px_waitall(n);
+        }
+        lt0 = imp_px_clkc();
+    }
     k = 0;
     while k < n fuel IMP_MAX_TX {
         let t = pv[txs] + k;
@@ -2557,7 +2614,14 @@ fn imp_execute1(blk: u64) -> u64 {
             imp_lanes_tx(load8(imp_pay + k), if_gas_used);
         }
         imp_gas_sum = imp_gas_sum + if_gas_used;
+        let rt0 = 0;
+        if lt0 != 0 {
+            rt0 = imp_px_us();
+        }
         let e = imp_receipt_put(t, kk, imp_gas_sum);
+        if rt0 != 0 {
+            imp_px_trc = imp_px_trc + imp_px_us() - rt0;
+        }
         if e != 0 {
             return e;
         }
@@ -2566,6 +2630,9 @@ fn imp_execute1(blk: u64) -> u64 {
         }
         kk = kk + 1;
         k = k + 1;
+    }
+    if lt0 != 0 {
+        imp_px_ts = imp_px_ts + imp_px_clkc() - lt0 - (imp_px_tw + imp_px_tm - lw0);
     }
     let le = imp_lanes_end(hf, seen_sys);
     if le != 0 {
