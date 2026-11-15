@@ -7,9 +7,18 @@
 //   F <address, 40 hex>        an alloc account at nonce 1 holding 2^100
 //                              units of pathUSD (0x20c0..00) and of
 //                              AlphaUSD (0x20c0..01)
+//   I <address, 40 hex>        ISSUER_ROLE on pathUSD for the address, an
+//                              alloc slot (drivers/node_load.tl's mint and
+//                              burn calls; scripts/node-replay/synth.sh)
 //   X <sender> <kind> 0x<signed EIP-2718 bytes>   drivers/node_load.tl's
-//                              lines (H lines are skipped)
-// usage: node_build <block ms> <feed> <recovery workers> <max blocks> [chain] [pipe]
+//                              lines (H lines are skipped), after every
+//                              other line
+// The X lines are read as the feed needs them, a window of NB_TXN
+// transactions (hold, or NB_TXB bytes) at a time, so the input may be larger
+// than the input buffer (synth.sh's chains); the first window is read
+// before the clock starts, which for an input of at most NB_TXN
+// transactions is all of it.
+// usage: node_build <block ms> <feed> <recovery workers> <max blocks> [chain] [pipe] [hold]
 //   block ms: each block's timestamp step (default 500)
 //   feed: transactions added to the mempool before each block (0: as many
 //     as the mempool holds before the first, the rest as room frees)
@@ -18,6 +27,8 @@
 //   max blocks: stop after this many (0: when the mempool is empty)
 //   chain: 1 prints the chain for a check by another node: the funding as
 //     S lines, then "B <n> <hash> 0" and "R <block hex>" per block from 0
+//   hold: the transactions a window of X lines holds (default and at most
+//     NB_TXN; tests/node/synth reads its input in small ones)
 // The first block's feed is added and its senders recovered before the
 // clock starts. Then each block: the next block's feed through mp_add
 // (admit) and posted to the recovery workers (post), which recover those
@@ -61,8 +72,14 @@ const NB_TXB = 1073741824;  // their bytes
 var nb_txb: u64;
 var nb_off: u64;            // NB_TXN x 8
 var nb_len: u64;            // NB_TXN x 8
-var nb_n: u64;
-var nb_used: u64;
+var nb_n: u64;              // X lines read
+var nb_used: u64;           // of them fed to the mempool
+var nb_w0: u64;             // the held window's first (nb_off and nb_len index from it)
+var nb_eof: u64;            // stdin ended
+var nb_hold: u64;           // transactions a window holds (hold)
+const NB_LOW = 4194304;     // nb_fill reads more below this many unread bytes (a line is shorter)
+var nb_rk: u64;             // 64: a role slot's key
+var nb_one: u64;            // 32: the word 1
 var nb_chain: u64;
 var nb_gas: Gas;
 var nb_tok0: u64;
@@ -244,14 +261,87 @@ fn nb_fund(a20: u64) -> u64 {
     return 0;
 }
 
-// Adds up to k held transactions to the mempool; the number added.
-fn nb_feed(k: u64) -> u64 {
-    let a = 0;
-    while a < k && nb_used < nb_n fuel NB_TXN {
-        if mp_live >= MP_N - 1 {
+// I: roles[addr][ISSUER_ROLE] of pathUSD = 1 as an alloc slot (printed as
+// an S line for the chain's check).
+fn nb_issuer(a20: u64) -> u64 {
+    np_init();
+    hd_map(nb_rk, a20, 20, T20_ROLES);
+    hd_map2(nb_rk + 32, np_r_issuer, 32, nb_rk);
+    prestate_slot(nb_tok0, nb_rk + 32, nb_one);
+    if nb_chain == 1 {
+        put('S'); put(' '); nb_hex(nb_tok0, 20); put(' '); nb_hex(nb_rk + 32, 32); put(' '); nb_hex(nb_one, 32); put('\n');
+    }
+    return 0;
+}
+
+// Keeps at least NB_LOW unread bytes in inb (fewer only at the end of
+// stdin): the unread tail moves to the buffer's start and stdin fills the
+// rest.
+fn nb_fill() -> u64 {
+    if nb_eof == 1 || in_len - ip >= NB_LOW {
+        return 0;
+    }
+    let u = in_len - ip;
+    mem_copy(bufaddr(inb), bufaddr(inb) + ip, u);
+    in_len = u;
+    ip = 0;
+    while in_len < IN_CAP fuel IN_CAP {
+        let r = read(0, inb, in_len, IN_CAP - in_len);
+        if r == 0 || r > IN_CAP {
+            nb_eof = 1;
             break;
         }
-        mp_add(nb_txb + load64(nb_off + 8 * nb_used), load64(nb_len + 8 * nb_used));
+        in_len = in_len + r;
+    }
+    return 0;
+}
+
+// Reads the next window of X lines into nb_txb from its start (every held
+// transaction was fed: mp_add copies them); the number read.
+fn nb_pull() -> u64 {
+    let txo = 0;
+    let cnt = 0;
+    nb_w0 = nb_n;
+    while cnt < nb_hold && txo + MP_MAXTX <= NB_TXB fuel NB_TXN {
+        nb_fill();
+        let tag = get_tag();
+        if tag == 0 {
+            break;
+        }
+        if tag != 'X' {
+            skip_line();
+            continue;
+        }
+        get_dec();
+        get_dec();
+        let n = get_hex(nb_txb + txo);
+        store64(nb_off + 8 * cnt, txo);
+        store64(nb_len + 8 * cnt, n);
+        txo = txo + n;
+        cnt = cnt + 1;
+    }
+    nb_n = nb_n + cnt;
+    return cnt;
+}
+
+// 1 when transactions are left to feed (read or still in stdin).
+fn nb_more() -> u64 {
+    if nb_used < nb_n {
+        return 1;
+    }
+    return nb_pull() > 0;
+}
+
+// Adds up to k transactions to the mempool, reading more X lines as the
+// window runs out; the number added.
+fn nb_feed(k: u64) -> u64 {
+    let a = 0;
+    while a < k fuel NB_TXN {
+        if mp_live >= MP_N - 1 || nb_more() == 0 {
+            break;
+        }
+        let i = nb_used - nb_w0;
+        mp_add(nb_txb + load64(nb_off + 8 * i), load64(nb_len + 8 * i));
         nb_used = nb_used + 1;
         a = a + 1;
     }
@@ -614,7 +704,7 @@ fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         t_lres = t_lres + pr_stg[PR_G_LRES];
         t_merge = t_merge + pr_stg[PR_G_MERGE];
         if n == 0 {
-            if sent == applied && nb_used >= nb_n {
+            if sent == applied && nb_more() == 0 {
                 fin = 1;
                 store64(h + 24, 1);
                 continue;
@@ -968,6 +1058,10 @@ fn main() -> u64 {
     nb_big = arena_alloc(32);
     nb_zero = arena_alloc(64);
     hd_zero(nb_zero, 64);
+    nb_rk = arena_alloc(64);
+    nb_one = arena_alloc(32);
+    hd_zero(nb_one, 32);
+    store8(nb_one + 31, 1);
     nb_tok0 = arena_alloc(32);
     nb_tok1 = arena_alloc(32);
     let i = 0;
@@ -990,6 +1084,10 @@ fn main() -> u64 {
     let nw = nb_arg(3, 0);
     let maxb = nb_arg(4, 0);
     nb_chain = nb_arg(5, 0);
+    nb_hold = nb_arg(7, NB_TXN);
+    if nb_hold == 0 || nb_hold > NB_TXN {
+        nb_hold = NB_TXN;
+    }
     nb_txb = arena_alloc(NB_TXB);
     nb_off = arena_alloc(8 * NB_TXN);
     nb_len = arena_alloc(8 * NB_TXN);
@@ -997,13 +1095,11 @@ fn main() -> u64 {
     if_txquiet = 1;
     pr_init();
     mp_enable();
-    read_in();
     let chain = 1337;
     let inited = 0;
     let anchored = 0;
-    let txo = 0;
-    let cnt = 0;
     while 1 fuel 100000000 {
+        nb_fill();
         let tag = get_tag();
         if tag == 0 {
             break;
@@ -1036,6 +1132,9 @@ fn main() -> u64 {
         } else if tag == 'F' {
             get_hex(pa);
             nb_fund(pa);
+        } else if tag == 'I' {
+            get_hex(pa);
+            nb_issuer(pa);
         } else if tag == 'X' {
             if anchored == 0 {
                 if inited == 0 {
@@ -1052,17 +1151,9 @@ fn main() -> u64 {
                     put('R'); put(' '); nb_hex(raw, n0); put('\n');
                 }
             }
-            get_dec();
-            get_dec();
-            if cnt >= NB_TXN || txo + MP_MAXTX > NB_TXB {
-                exit(63);
-            }
-            let n = get_hex(nb_txb + txo);
-            store64(nb_off + 8 * cnt, txo);
-            store64(nb_len + 8 * cnt, n);
-            txo = txo + n;
-            cnt = cnt + 1;
-            nb_n = cnt;
+            // the X lines are the windows' (nb_pull)
+            ip = ip - 1;
+            break;
         } else {
             skip_line();
         }
@@ -1071,6 +1162,7 @@ fn main() -> u64 {
         exit(60);
     }
     flush();
+    nb_pull();
     let pm = nb_arg(6, 0);
     if pm == 1 || pm == 2 {
         if pm == 2 {

@@ -23,4 +23,3 @@ fn hash_use_jit() -> u64 {
     sha256_use_generic();
     return 0;
 }
-@legacy;

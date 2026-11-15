@@ -2064,6 +2064,49 @@ var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
 var imp_px_k5: [u8; 16] = "TL_PAR_BUILD=";
 
+// par_ahead.tl pax_owner: the word a TL_PARX transaction's owner is taken
+// from (s, its sender's first 8 bytes, but for a 0x76 transaction on a
+// 2D nonce: a lone TIP-20 transfer or mint's recipient, else s xor its
+// nonce key).
+fn imp_px_owner(t: u64, s: u64) -> u64 {
+    if TxType(po[t]) != TxType.Tempo {
+        return s;
+    }
+    let c = pv[t];
+    let nk = fld(c, T_NONCE_KEY);
+    let n = pl[nk];
+    if n == 0 || n > 32 {
+        return s;
+    }
+    let x = 0;
+    let ff = 1;
+    let i = 0;
+    while i < n fuel 32 {
+        let b = load8(po[nk] + i);
+        if b != 255 {
+            ff = 0;
+        }
+        x = x ^ (b << (8 * (i % 8)));
+        i = i + 1;
+    }
+    if ff == 1 && n == 32 {
+        return s;
+    }
+    let cs = fld(c, 4);
+    if pl[cs] == 1 {
+        let call = pv[cs];
+        let inp = fld(call, 2);
+        if imp_to_tip20(fld(call, 0)) == 1 && pl[inp] >= 68 {
+            let q = po[inp];
+            let sel = (load8(q) << 24) | (load8(q + 1) << 16) | (load8(q + 2) << 8) | load8(q + 3);
+            if sel == 0x40c10f19 || sel == 0xa9059cbb || sel == 0x95777d59 || sel == 0xe44f0b12 {
+                return load64(q + 16);
+            }
+        }
+    }
+    return s ^ x;
+}
+
 // The decimal value of environment entry key (klen bytes with its '=') in
 // e[0..n), or def.
 fn imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 {
@@ -2399,6 +2442,7 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         k = k + 1;
     }
     imp_px_shard(w, n);
+    store64(imp_px_slots() + 8 * (PX_MAXW + w), pos);
     syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -2537,9 +2581,66 @@ fn imp_px_shard(w: u64, n: u64) -> u64 {
 }
 
 // Worker w: its txs, then exit without flushing anything.
+// Worker scratch at the start of a worker: exec's hash indexes fresh
+// (handler.tl exec_fork_fresh), and the shared pages it will write
+// faulted in by one MADV_POPULATE_WRITE each instead of one fault per
+// page: the headers of the block's txs, and the start of its record
+// region, sized by the record bytes per tx of the last parallel block
+// (imp_px_rate). A kernel without the advice faults them as before.
+var imp_px_bpt: u64;        // record bytes per tx (the last parallel block's, with slack; 0: 8192)
+var imp_px_lastn: u64;      // txs of the last parallel block
+
+fn imp_px_pop(a: u64, len: u64) -> u64 {
+    let lo = a & 18446744073709547520;
+    let hi = (a + len + 4095) & 18446744073709547520;
+    if hi > lo {
+        syscall6(28, lo, hi - lo, 23, 0, 0, 0);
+    }
+    return 0;
+}
+
+fn imp_px_fresh(w: u64, n: u64) -> u64 {
+    exec_fork_fresh();
+    imp_px_pop(imp_px_mem, PX_HDR * n);
+    let bpt = imp_px_bpt;
+    if bpt == 0 {
+        bpt = 8192;
+    }
+    let est = bpt * (n / imp_px_w + 1);
+    est = est + est / 4;
+    if est > PX_WREG {
+        est = PX_WREG;
+    }
+    imp_px_pop(imp_px_mem + PX_HDR * IMP_MAX_TX + w * PX_WREG, est);
+    return 0;
+}
+
+// Parent, before a parallel block's forks: the record bytes per tx its
+// workers wrote last time (each worker's total in its slot after the pid
+// slots), and those slots cleared.
+fn imp_px_rate(n: u64) -> u64 {
+    let sl = imp_px_slots() + 8 * PX_MAXW;
+    let sum = 0;
+    let w = 0;
+    while w < imp_px_w fuel PX_MAXW {
+        let v = load64(sl + 8 * w);
+        if v < PX_WREG {
+            sum = sum + v;
+        }
+        store64(sl + 8 * w, 0);
+        w = w + 1;
+    }
+    if imp_px_lastn > 0 && sum > 0 {
+        imp_px_bpt = sum / imp_px_lastn + 64;
+    }
+    imp_px_lastn = n;
+    return 0;
+}
+
 fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL: a killed committer takes its workers
     if_txquiet = 1;
+    imp_px_fresh(w, n);
     if imp_px_aff == 1 {
         return imp_px_child_aff(w, txs, n, env);
     }
@@ -2580,6 +2681,7 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         }
         k = k + imp_px_w;
     }
+    store64(imp_px_slots() + 8 * (PX_MAXW + w), pos);
     syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -2685,6 +2787,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     }
     flush();
     imp_px_nk = 0;
+    imp_px_rate(n);
     // the workers never touch the trie pool (store/state.tl state_fork_skip)
     let f0 = imp_px_us();
     let sl = imp_px_slots();
@@ -3453,7 +3556,7 @@ var imp_g_extra: u64;     // arena
 var imp_g_extra_len: u64;
 var imp_g_mix: u64;       // 32
 var imp_g_cb: u64;        // 20 (32)
-const IMP_G_ACCTS = 65536;
+const IMP_G_ACCTS = 1048576;      // synthetic genesis allocs too (scripts/node-replay/synth.sh)
 const IMP_G_SLOTS = 1048576;
 var imp_g_acct: u64;      // per account: addr 32 | bal 32 | codehash 32 | nonce 8 | first slot 8 | slots 8
 var imp_g_slot: u64;      // per slot: key 32 | value 32

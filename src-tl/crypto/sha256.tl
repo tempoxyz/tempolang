@@ -655,7 +655,7 @@ fn sha256_blocks(p: u64, n: u64) -> u64 {
 
 // ct-entry
 // ct-public: addr len
-fn sha256_update(addr: u64, len: u64) -> u64 {
+@trusted("streams len caller bytes at addr through s2blk; s2_fill < 64 between calls (sha256_init zeroes it, each call leaves it below 64)") fn sha256_update(addr: u64, len: u64) -> u64 {
     s2_total = s2_total + len;
     let blk = bufaddr(s2blk);
     let i = 0;
@@ -690,7 +690,7 @@ fn sha256_update(addr: u64, len: u64) -> u64 {
 }
 
 // ct-entry
-fn sha256_final() -> u64 {
+@trusted("pads s2blk from s2_fill < 64 (kept by sha256_init and sha256_update) and writes s2out") fn sha256_final() -> u64 {
     let blk = bufaddr(s2blk);
     store8(blk + s2_fill, 0x80);
     let z = s2_fill + 1;
@@ -724,7 +724,7 @@ fn sha256_final() -> u64 {
 
 // ct-entry
 // ct-public: addr len
-fn sha256_mem(addr: u64, len: u64) -> u64 {
+@total fn sha256_mem(addr: u64, len: u64) -> u64 {
     sha256_init();
     sha256_update(addr, len);
     return sha256_final();

@@ -1100,6 +1100,11 @@ fn pax_bar(s: u64) -> u64 {
 // one recovered at once when its batch is in.
 var pax_sq_g: [u64; 256];
 var pax_sq_p: [u64; 256];
+// The parse slot is gone by then, so its owner (pax_owner) is kept as a
+// word and a flag: 1, the word itself (a TIP-20 recipient); 0, the word
+// xor the sender (0 by sender, else its nonce key's word).
+var pax_sq_o: [u64; 256];
+var pax_sq_f: [u64; 256];
 @capacity(256, drop) var pax_sqn: u64;
 
 fn pax_sq_resolve() -> u64 {
@@ -1123,8 +1128,10 @@ fn pax_sq_resolve() -> u64 {
         if pax_sq_rc(pax_sq_p[i]) != IF_OK {
             pax_hst(gk, 3, 0);
             pax_hst(gk, 0, gen | 3);
+        } else if pax_sq_f[i] == 1 {
+            pax_hst(gk, 3, 1 + pax_sq_o[i] % nw);
         } else {
-            pax_hst(gk, 3, 1 + pax_hld(gk, 4) % nw);
+            pax_hst(gk, 3, 1 + (pax_sq_o[i] ^ pax_hld(gk, 4)) % nw);
         }
         pax_hst(gk, 8, pax_gen);    // the sender is in
         i = i + 1;
@@ -1173,13 +1180,19 @@ fn pax_sq_resolve() -> u64 {
                     if rq >= 256 && pax_sqn < 256 {
                         pax_sq_g[pax_sqn] = gk;
                         pax_sq_p[pax_sqn] = rq - 256;
+                        let o0 = pax_owner(t, 0);
+                        pax_sq_o[pax_sqn] = o0;
+                        pax_sq_f[pax_sqn] = 0;
+                        if pax_owner(t, 18446744073709551615) == o0 {
+                            pax_sq_f[pax_sqn] = 1;
+                        }
                         pax_sqn = pax_sqn + 1;
                         qd = 1;
                     } else if rq != IF_OK {
                         pax_hst(gk, 3, 0);
                         pax_hst(gk, 0, gen | 3);
                     } else {
-                        pax_hst(gk, 3, 1 + pax_hld(gk, 4) % nw);
+                        pax_hst(gk, 3, 1 + pax_owner(t, pax_hld(gk, 4)) % nw);
                     }
                 }
                 if qd == 0 {
@@ -1436,6 +1449,21 @@ fn pax_summary() -> u64 {
         return 1;
     }
     return 0;
+}
+
+// The word a transaction's owner is taken from: its sender's first 8 bytes
+// (s), except for a 0x76 transaction on a 2D nonce. Two of those from one
+// sender share no nonce, so they need not run on one worker: one whose only
+// call is a TIP-20 transfer or mint (with or without a memo) goes to the
+// recipient's owner, so the recipient's balance and reward state stay on
+// the worker that runs the recipient's own transactions; any other goes by
+// its sender and nonce key. On Moderato 350001-355000 one sender (the
+// faucet) sends 82% of the transactions, each a mint on a nonce key of its
+// own, and keyed by sender alone one worker ran all of them. The account
+// nonce (key 0) and the expiring nonces (key 2^256-1, one ring for every
+// sender) stay by sender.
+@trusted("import.tl's imp_px_owner: the owner word of parse slot t from sender word s") fn pax_owner(t: u64, s: u64) -> u64 {
+    return imp_px_owner(t, s);
 }
 
 @trusted("import.tl's imp_is_system on parse slot t") fn pax_is_system(t: u64) -> u64 {

@@ -90,13 +90,17 @@ fn dp_tmp_adv(k: u64, w: u64) -> u64 {
     return k + w;
 }
 
+// The message id's RLP, copied to the front of dp_tmp.
+var dp_ib: [u8; 16];
+
 fn dp_send(c: u64, fd: u64, id: u64, data: u64, n: u64) -> u64 {
     dp_bufs();
-    let k = rx_put_u64(dp_tmp, id);
+    let k = rlp_put_u64_s(dp_ib, 16, 0, id);
     if k > DP_TMP {
         rt_fatal(70);
         return 0;
     }
+    rx_cp(dp_tmp, bufaddr(dp_ib), k);
     if rx_ld(c, RX_SNAPPY) == 1 {
         k = dp_tmp_adv(k, sn_encode(data, n, mem_at(dp_tmp, DP_TMP, k)));
     } else {
@@ -177,9 +181,11 @@ fn dp_lim(p: u64, n: u64) -> u64 {
     return mem_at(p, U64_ALL, n);
 }
 
-// The writer of Hello and Status: dp_p is the offset in out (DP_MSG bytes)
-// of the next byte; the list's payload starts at out + 4.
+// The writer of Hello and Status: dp_p is the offset in dp_mb (DP_MSG
+// bytes) of the next byte; the list's payload starts at dp_mb + 4, and
+// dp_wend copies the finished list to out.
 @range(512) var dp_p: u64;
+var dp_mb: [u8; 512];
 
 fn dp_adv(w: u64) -> u64 {
     if w > DP_MSG {
@@ -195,51 +201,52 @@ fn dp_adv(w: u64) -> u64 {
     return 0;
 }
 
-fn dp_w8(out: u64, v: u64) -> u64 {
+fn dp_w8(v: u64) -> u64 {
     if dp_p >= DP_MSG {
         rt_fatal(70);
         return 0;
     }
-    mem_st8(out, DP_MSG, dp_p, v & 255);
+    dp_mb[dp_p] = v & 255;
     return dp_adv(1);
 }
 
-fn dp_wu64(out: u64, v: u64) -> u64 {
-    return dp_adv(rx_put_u64(mem_at(out, DP_MSG, dp_p), v));
+fn dp_wu64(v: u64) -> u64 {
+    return dp_adv(rlp_put_u64_s(dp_mb, DP_MSG, dp_p, v));
 }
 
-fn dp_wbytes(out: u64, src: u64, n: u64) -> u64 {
-    return dp_adv(rx_put_bytes(mem_at(out, DP_MSG, dp_p), src, n));
+fn dp_wbytes(src: u64, n: u64) -> u64 {
+    return dp_adv(rlp_put_bytes_s(dp_mb, DP_MSG, dp_p, src, n));
 }
 
-// The list header at out and its payload moved up behind it; the length.
+// The list header in front of its payload in dp_mb, the whole list copied
+// to out; the length.
 fn dp_wend(out: u64) -> u64 {
     if dp_p < 4 {
         rt_fatal(70);
         return 0;
     }
     let ln = dp_p - 4;
-    let h = rx_hdr_len(ln);
+    let h = rlp_hlen(ln);
     if h > 4 {
         rt_fatal(70);
         return 0;
     }
-    rx_hdr(out, ln);
-    rx_cp(mem_at(out, DP_MSG, h), mem_at(out, DP_MSG, 4), ln);
+    rlp_put_hdr_s(dp_mb, DP_MSG, 4 - h, 0xc0, ln);
+    rx_cp(out, mem_at(bufaddr(dp_mb), DP_MSG, 4 - h), h + ln);
     return h + ln;
 }
 
 fn dp_hello(out: u64, pub: u64) -> u64 {
     dp_p = 4;
-    dp_wu64(out, 5);
-    dp_wbytes(out, bufaddr(dp_name), 14);
+    dp_wu64(5);
+    dp_wbytes(bufaddr(dp_name), 14);
     // [["eth", 68]]: c6 c5 83 'e' 't' 'h' 44
-    dp_w8(out, 0xc6);
-    dp_w8(out, 0xc5);
-    dp_wbytes(out, bufaddr(dp_eth), 3);
-    dp_wu64(out, 68);
-    dp_wu64(out, 0);
-    dp_wbytes(out, pub, 64);
+    dp_w8(0xc6);
+    dp_w8(0xc5);
+    dp_wbytes(bufaddr(dp_eth), 3);
+    dp_wu64(68);
+    dp_wu64(0);
+    dp_wbytes(pub, 64);
     return dp_wend(out);
 }
 
@@ -251,18 +258,18 @@ var dp_tempo: [u8; 8] = "tempo";
 const DP_NEW_FIN = 0x21;
 fn dp_hello_tempo(out: u64, pub: u64) -> u64 {
     dp_p = 4;
-    dp_wu64(out, 5);
-    dp_wbytes(out, bufaddr(dp_name), 14);
+    dp_wu64(5);
+    dp_wbytes(bufaddr(dp_name), 14);
     // ce | c5 83 'eth' 44 | c7 85 'tempo' 01
-    dp_w8(out, 0xce);
-    dp_w8(out, 0xc5);
-    dp_wbytes(out, bufaddr(dp_eth), 3);
-    dp_wu64(out, 68);
-    dp_w8(out, 0xc7);
-    dp_wbytes(out, bufaddr(dp_tempo), 5);
-    dp_wu64(out, 1);
-    dp_wu64(out, 0);
-    dp_wbytes(out, pub, 64);
+    dp_w8(0xce);
+    dp_w8(0xc5);
+    dp_wbytes(bufaddr(dp_eth), 3);
+    dp_wu64(68);
+    dp_w8(0xc7);
+    dp_wbytes(bufaddr(dp_tempo), 5);
+    dp_wu64(1);
+    dp_wu64(0);
+    dp_wbytes(pub, 64);
     return dp_wend(out);
 }
 
@@ -348,18 +355,21 @@ fn dp_read_hello(msg: u64, n: u64) -> u64 {
     return 0;
 }
 
-// The fork id [hash as 4 bytes, next] at f (at most 15 bytes).
+// The fork id [hash as 4 bytes, next] at f (at most 15 bytes); next is
+// encoded in dp_fb and copied.
+var dp_fb: [u8; 16];
 fn dp_forkid(f: u64, fhash: u64, fnext: u64) -> u64 {
     mem_st8(f, 16, 1, 0x84);
     mem_st8(f, 16, 2, (fhash >> 24) & 255);
     mem_st8(f, 16, 3, (fhash >> 16) & 255);
     mem_st8(f, 16, 4, (fhash >> 8) & 255);
     mem_st8(f, 16, 5, fhash & 255);
-    let w = rx_put_u64(mem_at(f, 16, 6), fnext);
+    let w = rlp_put_u64_s(dp_fb, 16, 0, fnext);
     if w > 9 {
         rt_fatal(70);
         return 0;
     }
+    rx_cp(mem_at(f, 16, 6), bufaddr(dp_fb), w);
     let fl = 5 + w;
     mem_st8(f, 16, 0, 0xc0 + fl);
     return 1 + fl;
@@ -367,12 +377,16 @@ fn dp_forkid(f: u64, fhash: u64, fnext: u64) -> u64 {
 
 fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: u64, fnext: u64) -> u64 {
     dp_p = 4;
-    dp_wu64(out, 68);
-    dp_wu64(out, net);
-    dp_wu64(out, 0);
-    dp_wbytes(out, head, 32);
-    dp_wbytes(out, genesis, 32);
-    dp_adv(dp_forkid(mem_at(out, DP_MSG, dp_p), fhash, fnext));
+    dp_wu64(68);
+    dp_wu64(net);
+    dp_wu64(0);
+    dp_wbytes(head, 32);
+    dp_wbytes(genesis, 32);
+    if dp_p > DP_MSG - 16 {
+        rt_fatal(70);
+        return 0;
+    }
+    dp_adv(dp_forkid(mem_at(bufaddr(dp_mb), DP_MSG, dp_p), fhash, fnext));
     return dp_wend(out);
 }
 
