@@ -16,7 +16,7 @@ var q_v: [u64; CAP];
 }
 
 @total fn push(v: u64) -> u64 {
-    if n_q == CAP {
+    if n_q == 8 { // a literal: a const would make n_q a fill counter (76)
         fail_with(45);
     }
     q_v[n_q] = v;
