@@ -622,7 +622,7 @@ fn sf_attrs() -> u64 {
     return a + b;
 }
 
-fn sf_smul(a: u64, b: u64) -> u64 {
+@total fn sf_smul(a: u64, b: u64) -> u64 {
     if a == 0 || b == 0 {
         return 0;
     }
@@ -632,7 +632,7 @@ fn sf_smul(a: u64, b: u64) -> u64 {
     return a * b;
 }
 
-fn sf_add64(a: u64, b: u64) -> u64 {
+@total fn sf_add64(a: u64, b: u64) -> u64 {
     if a > T0_U64_MAX - b {
         return T0_U64_MAX;
     }

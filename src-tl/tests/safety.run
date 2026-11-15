@@ -122,6 +122,8 @@ build0 < tests/safety/mem_bundle.tl
 check0 < tests/safety/mem_bundle.tl => tests/safety/mem_bundle.report
 build0 < tests/safety/ok_rec_depth.tl
 check0 < tests/safety/ok_rec_depth.tl => tests/safety/ok_rec_depth.report
+build0 < tests/safety/ok_fit_guard.tl
+check0 < tests/safety/ok_fit_guard.tl => tests/safety/ok_fit_guard.report
 build0 < tests/safety/ok_range.tl
 check0 < tests/safety/ok_range.tl => tests/safety/ok_range.report
 build0 < tests/safety/ok_arena_range.tl
@@ -158,6 +160,8 @@ check0 < tests/safety/ok_pre.tl => tests/safety/ok_pre.report
 !1 check0 < tests/safety/reject_rec_nodec.tl => tests/safety/reject_rec_nodec.report
 !1 build0 < tests/safety/reject_rec_entry.tl => tests/safety/reject_rec_entry.out
 !1 check0 < tests/safety/reject_rec_entry.tl => tests/safety/reject_rec_entry.report
+!1 build0 < tests/safety/reject_fit_guard.tl => tests/safety/reject_fit_guard.out
+!1 check0 < tests/safety/reject_fit_guard.tl => tests/safety/reject_fit_guard.report
 !1 build0 < tests/safety/reject_rec_partial.tl => tests/safety/reject_rec_partial.out
 !1 check0 < tests/safety/reject_rec_partial.tl => tests/safety/reject_rec_partial.report
 !1 build0 < tests/safety/reject_range_store.tl => tests/safety/reject_range_store.out

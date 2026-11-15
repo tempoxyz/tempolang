@@ -291,7 +291,7 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
 }
 
 // A name as an expression.
-fn rg_name(n: u64) -> u64 {
+@total fn rg_name(n: u64) -> u64 {
     rg_none();
     if n >= SYM_CAP {
         fail_at(1, 0);

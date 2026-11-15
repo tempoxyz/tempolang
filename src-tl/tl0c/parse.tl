@@ -246,7 +246,7 @@ fn t0_depth_now() -> u64 {
     return ce_v;
 }
 
-fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
+@total fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
     if op == P_PLUS {
         if a > T0_U64_MAX - b {
             t0_fail(47);
@@ -613,7 +613,7 @@ fn decl_struct() -> u64 {
     return 0;
 }
 
-fn decl_fn() -> u64 {
+@total fn decl_fn() -> u64 {
     let name = p_ident();
     // A duplicate is reported at its name, not where its body ends.
     let t0 = tp;
@@ -698,7 +698,7 @@ fn decl_fn() -> u64 {
 
 // Lay out the var items: initialized first (their bytes go to elf_data),
 // then the zeroed ones, then the hidden runtime words.
-fn layout_vars() -> u64 {
+@total fn layout_vars() -> u64 {
     let pass = 0;
     while pass < 2 fuel 2 {
         let i = 0;

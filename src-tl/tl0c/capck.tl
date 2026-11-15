@@ -104,7 +104,7 @@ var cy_txt: [u8; 48] = "capacity vars \0 inserts \0 fatal \0 trusted \0";
 }
 
 // Pass 1, after "@capacity": "(N, policy)".
-fn cy_attr() -> u64 {
+@total fn cy_attr() -> u64 {
     if eat_p(P_LP) == 0 {
         t0_fail(60);
     }
