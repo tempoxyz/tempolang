@@ -571,7 +571,7 @@ fn sf_attrs() -> u64 {
 }
 
 // The var item name's @range.
-fn sf_attr_var(name: u64) -> u64 {
+@total fn sf_attr_var(name: u64) -> u64 {
     if name >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -2174,7 +2174,7 @@ fn sf_infer_ranges() -> u64 {
 }
 
 // The fact a op b (one token each), or its negation.
-fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
+@total fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
     let op = op0;
     if pos == 0 {
         op = sf_negate(op0);

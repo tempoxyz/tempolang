@@ -59,7 +59,7 @@ var cy_txt: [u8; 48] = "capacity vars \0 inserts \0 fatal \0 trusted \0";
 
 // The policy word symbol s spells (1 full, 2 fatal, 3 drop, 4 trusted,
 // 5 evict), or 0.
-fn cy_word(s: u64) -> u64 {
+@total fn cy_word(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -201,7 +201,7 @@ fn cy_attr_var(name: u64) -> u64 {
     return T0_U64_MAX;
 }
 
-fn cy_dies_at(t: u64) -> u64 {
+@total fn cy_dies_at(t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -239,7 +239,7 @@ var cy_jlo: u64;
 var cy_jhi: u64;
 
 // The first @capacity counter tokens b..e store, as its symbol + 1, or 0.
-fn cy_first(b: u64, e: u64) -> u64 {
+@total fn cy_first(b: u64, e: u64) -> u64 {
     if b == 0 {
         fail_at(1, 0);
     }
@@ -295,7 +295,7 @@ fn cy_first(b: u64, e: u64) -> u64 {
 
 // safety.tl's statement "x = ...;" at token t gave x a value of at most hi:
 // 73 and 74 for a @capacity counter.
-fn cy_store(x: u64, t: u64, hi: u64, line: u64) -> u64 {
+@total fn cy_store(x: u64, t: u64, hi: u64, line: u64) -> u64 {
     if x >= SYM_CAP || t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -421,7 +421,7 @@ fn cy_scan(i: u64) -> u64 {
 // Whether token t, a divisor in function i, is always 0: the literal 0, or
 // a local declared "let z = 0;" at the top level of i's body (brace depth 1,
 // before t) that nothing stores again.
-fn cy_zero(i: u64, t: u64) -> u64 {
+@total fn cy_zero(i: u64, t: u64) -> u64 {
     if i >= SF_FN || t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -472,7 +472,7 @@ fn cy_zero(i: u64, t: u64) -> u64 {
 // depth 1, before any return) is a call to exit or to such a function,
 // returns the result of one, or traps: ends in a division (/ or %) by a
 // divisor that is always 0 (cy_zero) and has no && or || that could skip it.
-fn cy_die_fn(i: u64) -> u64 {
+@total fn cy_die_fn(i: u64) -> u64 {
     if i >= SF_FN {
         fail_at(1, 0);
     }
@@ -531,7 +531,7 @@ fn cy_die_fn(i: u64) -> u64 {
 }
 
 // Function i's own stores to @capacity counters (and calls through a pointer).
-fn cy_wr_fn(i: u64) -> u64 {
+@total fn cy_wr_fn(i: u64) -> u64 {
     if i >= SF_FN {
         fail_at(1, 0);
     }
@@ -581,7 +581,7 @@ var cy_clb: u64;
 var cy_cle: u64;
 
 // Whether a fact about x in the current condition is stale (0 outside one).
-fn cy_stale(x: u64) -> u64 {
+@total fn cy_stale(x: u64) -> u64 {
     if x >= SYM_CAP {
         fail_at(1, 0);
     }
