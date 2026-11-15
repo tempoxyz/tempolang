@@ -69,3 +69,6 @@ sound $B 0x50d20000 200 $B/tlc 1
 # @grant and @run against an oracle over the drawn graph; a build that
 # breaks a rule fails, a stricter rejection is counted.
 caps $B 0xca950000 300 $B/tlc
+# FEAT 1: @once regions guarded on G0/G1, their near misses expected as 73,
+# and a run counter per region (main exits 3 when one ran twice).
+caps $B 0xca970000 300 $B/tlc 1
