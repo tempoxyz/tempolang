@@ -94,13 +94,24 @@ fn hm_begin(key: u64, klen: u64) -> u64 {
     }
     ct_hm_pad(0x36);
     sha256_init();
-    sha256_update(hm_pad, 64);
+    sha256_update(bufaddr(hm_pad), 64);
     return 0;
+}
+
+// The tag into s2out: the inner digest, then the outer hash over it.
+// ct-entry
+fn hm_outer() -> u64 {
+    sha256_final();
+    ct_hm_inner();
+    ct_hm_pad(0x5c);
+    sha256_init();
+    sha256_update(bufaddr(hm_pad), 64);
+    sha256_update(bufaddr(hm_ih), 32);
+    return sha256_final();
 }
 
 // ct-entry
 // ct-public: addr n
-@span(addr, n)
 fn hm_update(addr: u64, n: u64) -> u64 {
     return sha256_update(addr, n);
 }
@@ -111,13 +122,7 @@ fn hm_update(addr: u64, n: u64) -> u64 {
 @span(out, n)
 @pre(n <= 32)
 fn hm_end_n(out: u64, n: u64) -> u64 {
-    sha256_final();
-    ct_hm_inner();
-    ct_hm_pad(0x5c);
-    sha256_init();
-    sha256_update(hm_pad, 64);
-    sha256_update(hm_ih, 32);
-    sha256_final();
+    hm_outer();
     return ct_hm_out(out, n);
 }
 
@@ -159,16 +164,19 @@ fn hk_expand(prk: u64, prk_n: u64, info: u64, info_n: u64, l: u64, out: u64) -> 
     while i <= nb fuel 255 {
         hm_begin(prk, prk_n);
         if i > 1 {
-            hm_update(hm_t, 32);
+            hm_update(bufaddr(hm_t), 32);
         }
         hm_update(info, info_n);
         hm_c[0] = i;
-        hm_update(hm_c, 1);
-        hm_end(hm_t);
+        hm_update(bufaddr(hm_c), 1);
+        hm_outer();
         let j = 0;
-        while j < 32 && done < l fuel 32 {
-            store8(out + done, hm_t[j]);
-            done = done + 1;
+        while j < 32 fuel 32 {
+            hm_t[j] = s2out[j];
+            if done < l {
+                store8(out + done, s2out[j]);
+                done = done + 1;
+            }
             j = j + 1;
         }
         i = i + 1;
