@@ -277,7 +277,7 @@ fn ereopen(s: u64) -> u64 {
 
 // ---- transactions ----
 
-fn ld_next() -> u64 {
+@total fn ld_next() -> u64 {
     let x = ld_rng;
     x = x ^ (x << 13);
     x = x ^ (x >> 7);

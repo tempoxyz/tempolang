@@ -34,7 +34,7 @@ var wc_req1: [u8; 64] = "GET / HTTP/1.1|Host: 127.0.0.1|Upgrade: websocket|";
 var wc_req2: [u8; 96] = "Connection: Upgrade|Sec-WebSocket-Version: 13|Sec-WebSocket-Key: ";
 var wc_hacc: [u8; 24] = "sec-websocket-accept:";
 
-fn wc_bad(r: u64) -> u64 {
+@total fn wc_bad(r: u64) -> u64 {
     return r >= 0xfffffffffffff000;
 }
 

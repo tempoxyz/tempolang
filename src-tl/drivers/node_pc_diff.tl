@@ -32,7 +32,7 @@ var df_ops: [u64; 16];      // ops run per tip20.tl op index
 var df_rev: [u64; 16];      // of which reverted
 var df_ip: u64;
 
-fn df_next() -> u64 {
+@total fn df_next() -> u64 {
     df_rng = wadd(df_rng, 0x9E3779B97F4A7C15);
     let z = df_rng;
     z = wmul(z ^ (z >> 30), 0xBF58476D1CE4E5B9);
@@ -44,7 +44,7 @@ fn df_addr(i: u64) -> u64 {
     return df_pool + 32 * i;
 }
 
-fn df_sp() -> u64 {
+@total fn df_sp() -> u64 {
     return put(32);
 }
 
@@ -67,12 +67,12 @@ fn df_alimbs(a20: u64) -> u64 {
     return df_limbs(b);
 }
 
-fn df_zero_limbs() -> u64 {
+@total fn df_zero_limbs() -> u64 {
     df_sp(); put(48); df_sp(); put(48); df_sp(); put(48); df_sp(); put(48);
     return 0;
 }
 
-fn df_small_limbs(v: u64) -> u64 {
+@total fn df_small_limbs(v: u64) -> u64 {
     df_sp(); put_num(v); df_sp(); put(48); df_sp(); put(48); df_sp(); put(48);
     return 0;
 }
@@ -347,7 +347,7 @@ fn df_amount(p: u64, si: u64) -> u64 {
     return 0;
 }
 
-fn df_pick() -> u64 {
+@total fn df_pick() -> u64 {
     let r = df_next() % 16;
     if r < 9 {
         return r % 3;
