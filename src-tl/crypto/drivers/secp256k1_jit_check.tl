@@ -10,6 +10,8 @@
 // 2^128, ...}). sjc_main() prints "jit checks <ok> <total>" and returns
 // 0 when every check passes. Test code: not constant time.
 
+// skf scratch for the scalar checks.
+@slots(skf, 16) const SJC_S = 200;
 var sjc_ok: u64;
 var sjc_total: u64;
 var sjc_rng: u64;
@@ -42,6 +44,7 @@ fn sjc_check(c: u64, id: u64) -> u64 {
 }
 
 // Edge field elements (index e < 16) and random ones below p into slot d.
+@slots(k6v, d)
 fn sjc_edge(d: u64, e: u64) -> u64 {
     let o = SK_ONES;
     let p0 = 18446744069414583343;
@@ -133,15 +136,15 @@ fn sjc_field(n: u64) -> u64 {
         if (i & 3) == 1 {
             let j = 0;
             while j < 8 fuel 8 {
-                skf[200 * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
+                skf[SJC_S * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
                 j = j + 1;
             }
-            k6_scinv(201, 200);
+            k6_scinv(SJC_S + 1, SJC_S);
             let save = k6j_binv;
             k6j_binv = 0;
-            k6_scinv(202, 200);
+            k6_scinv(SJC_S + 2, SJC_S);
             k6j_binv = save;
-            sjc_check(ct_sk_eq(201, 202), 6);
+            sjc_check(ct_sk_eq(SJC_S + 1, SJC_S + 2), 6);
         }
         i = i + 1;
     }
@@ -149,6 +152,7 @@ fn sjc_field(n: u64) -> u64 {
 }
 
 // Jacobian slots p, q represent the same point (or both infinity).
+@slots(k6v, p, q)
 fn sjc_same(p: u64, q: u64) -> u64 {
     let t = K6_V + 10;
     let u = K6_V + 11;
@@ -174,6 +178,7 @@ fn sjc_same(p: u64, q: u64) -> u64 {
 }
 
 // Slot d.. = the affine G-table point j as Jacobian scaled by a random z.
+@slots(k6v, d)
 fn sjc_point(d: u64, j: u64) -> u64 {
     let z = K6_V + 14;
     let z2 = K6_V + 15;
@@ -206,15 +211,16 @@ fn sjc_points(n: u64) -> u64 {
         // mixed: random, equal (doubling) and opposite (infinity) points
         let w = 0;
         while w < 3 fuel 3 {
-            let e = K6_GTAB + 4 * k;
-            let y = e + 2;
+            let jw = k;
+            let yo = 2;
             if w > 0 {
-                e = K6_GTAB + 4 * j;
-                y = e + 2;
+                jw = j;
                 if w == 2 {
-                    y = e + 3;
+                    yo = 3;
                 }
             }
+            let e = K6_GTAB + 4 * jw;
+            let y = e + yo;
             sjc_point(K6_ACC, j);
             k6_inf = 0;
             k6_pmadd(e, y);
@@ -259,8 +265,9 @@ fn sjc_points(n: u64) -> u64 {
 }
 
 // skf slot d = the scalar t r mod n with t = edge e (r in EC_R).
+@slots(skf, d)
 fn sjc_scalar(d: u64, e: u64) -> u64 {
-    let t = 203;
+    let t = SJC_S + 3;
     let j = 0;
     while j < 8 fuel 8 {
         skf[t * 8 + j] = 0;
@@ -345,8 +352,8 @@ fn sjc_rec1(v: u64) -> u64 {
 fn sjc_recover(n: u64) -> u64 {
     sk_init();
     ct_sk_copy(EC_R, SK_GX);
-    let zs = 204;
-    let ss = 205;
+    let zs = SJC_S + 4;
+    let ss = SJC_S + 5;
     let i = 0;
     while i < n fuel 10000 {
         sjc_scalar(zs, i % 12);
@@ -393,9 +400,9 @@ fn sjc_bail() -> u64 {
     skf[EC_R * 8 + 5] = 0x47b6e054;
     skf[EC_R * 8 + 6] = 0x4fb5a22d;
     skf[EC_R * 8 + 7] = 0xd30199d7;
-    let t = 203;
-    let zs = 204;
-    let ss = 205;
+    let t = SJC_S + 3;
+    let zs = SJC_S + 4;
+    let ss = SJC_S + 5;
     let c = 0;
     while c < 2 fuel 2 {
         let j = 0;
@@ -428,6 +435,7 @@ fn sjc_bail() -> u64 {
 // The mod-n split (the form secp256k1.tl had before its 64-bit exact one),
 // for sjc_split.
 // d = round(a * g / 2^384) (a, g < 2^256; the result is < 2^129).
+@slots(skf, d, a, g)
 fn sjc_mulshift(d: u64, a: u64, g: u64) -> u64 {
     ct_sk_mulraw(a, g);
     let v = sk_t[12] + (sk_t[11] >> 31);
@@ -451,6 +459,7 @@ fn sjc_mulshift(d: u64, a: u64, g: u64) -> u64 {
 // then each half is replaced by n - half when above n/2, its bit in the
 // result (1 for r1, 2 for r2) saying the point must be negated. Both halves
 // end up <= 2^128.
+@slots(skf, k, r1, r2)
 fn sjc_split_ref(k: u64, r1: u64, r2: u64) -> u64 {
     sjc_mulshift(SK_C1, k, SK_G1);
     sjc_mulshift(SK_C2, k, SK_G2);
@@ -474,18 +483,19 @@ fn sjc_split_ref(k: u64, r1: u64, r2: u64) -> u64 {
 // ec_split (exact, 64-bit) against the mod-n split on edge scalars (0, 1,
 // n - 1, lambda, n - lambda, 2^255, ...) and random ones: same halves, same
 // negation bits.
+@slots(skf, k)
 fn sjc_split1(k: u64) -> u64 {
-    let f1 = ec_split(k, 211, 212);
-    let f2 = sjc_split_ref(k, 213, 214);
-    return sjc_check(f1 == f2 && ct_sk_eq(211, 213) && ct_sk_eq(212, 214), 8);
+    let f1 = ec_split(k, SJC_S + 11, SJC_S + 12);
+    let f2 = sjc_split_ref(k, SJC_S + 13, SJC_S + 14);
+    return sjc_check(f1 == f2 && ct_sk_eq(SJC_S + 11, SJC_S + 13) && ct_sk_eq(SJC_S + 12, SJC_S + 14), 8);
 }
 
 fn sjc_split(n: u64) -> u64 {
     sjc_split1(SK_LAM);
-    ct_sc_sub(210, SK_ZERO, SK_LAM);
-    sjc_split1(210);
-    ct_sc_sub(210, SK_ZERO, SK_NH);
-    sjc_split1(210);
+    ct_sc_sub(SJC_S + 10, SK_ZERO, SK_LAM);
+    sjc_split1(SJC_S + 10);
+    ct_sc_sub(SJC_S + 10, SK_ZERO, SK_NH);
+    sjc_split1(SJC_S + 10);
     sjc_split1(SK_NH);
     let i = 0;
     while i < n fuel 100000 {
@@ -495,17 +505,17 @@ fn sjc_split(n: u64) -> u64 {
         }
         let j = 0;
         while j < 8 fuel 8 {
-            skf[210 * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
+            skf[(SJC_S + 10) * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
             j = j + 1;
         }
         if (i & 32) != 0 {
             // full 256-bit scalars below n
-            skf[210 * 8 + 7] = skf[210 * 8 + 7] | 0x80000000;
-            if ct_sk_lt(210, SK_N) == 0 {
-                skf[210 * 8 + 7] = 0x7fffffff;
+            skf[(SJC_S + 10) * 8 + 7] = skf[(SJC_S + 10) * 8 + 7] | 0x80000000;
+            if ct_sk_lt(SJC_S + 10, SK_N) == 0 {
+                skf[(SJC_S + 10) * 8 + 7] = 0x7fffffff;
             }
         }
-        sjc_split1(210);
+        sjc_split1(SJC_S + 10);
         i = i + 1;
     }
     return 0;
@@ -514,6 +524,7 @@ fn sjc_split(n: u64) -> u64 {
 // Inversions mod p and mod n (the safegcd binv) against the tl0 ones on
 // every edge, a = 2^k and 2^k - 1 for each k, and random operands: the
 // variable-time step and batch count differ for each.
+@slots(k6v, a)
 fn sjc_inv1(a: u64) -> u64 {
     let d1 = K6_V + 2;
     let d2 = K6_V + 3;
@@ -531,15 +542,15 @@ fn sjc_ninv1() -> u64 {
     }
     let j = 0;
     while j < 8 fuel 8 {
-        skf[200 * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
+        skf[SJC_S * 8 + j] = (k6n[3 * 4 + (j >> 1)] >> (32 * (j & 1))) & SK_M32;
         j = j + 1;
     }
-    k6_scinv(201, 200);
+    k6_scinv(SJC_S + 1, SJC_S);
     let save = k6j_binv;
     k6j_binv = 0;
-    k6_scinv(202, 200);
+    k6_scinv(SJC_S + 2, SJC_S);
     k6j_binv = save;
-    return sjc_check(ct_sk_eq(201, 202), 7);
+    return sjc_check(ct_sk_eq(SJC_S + 1, SJC_S + 2), 7);
 }
 
 fn sjc_inv(n: u64) -> u64 {

@@ -25,24 +25,24 @@
 // and P2 = inf cases chosen by masks; k^-1 is ct_sc_inv.
 
 // Scalar and point slots of skf (secp256k1.tl leaves 430..511 unused).
-const SG_K = 430;
-const SG_KEY = 431;
-const SG_Z = 432;
-const SG_RR = 433;
-const SG_SS = 434;
-const SG_TMP = 435;
-const SG_KI = 436;
-const SG_K2 = 437;
-const SG_X = 438;
-const SG_Y = 439;
-const SG_TAB = 440;
-const SG_ACC = 472;
-const SG_T = 475;
-const SG_D = 478;
-const SG_SEL = 481;
-const SG_A = 483;
-const SG_ZI = 503;
-const SG_ZI2 = 504;
+@slots(skf, 1) const SG_K = 430;
+@slots(skf, 1) const SG_KEY = 431;
+@slots(skf, 1) const SG_Z = 432;
+@slots(skf, 1) const SG_RR = 433;
+@slots(skf, 1) const SG_SS = 434;
+@slots(skf, 1) const SG_TMP = 435;
+@slots(skf, 1) const SG_KI = 436;
+@slots(skf, 1) const SG_K2 = 437;
+@slots(skf, 1) const SG_X = 438;
+@slots(skf, 1) const SG_Y = 439;
+@slots(skf, 32) const SG_TAB = 440;
+@slots(skf, 3) const SG_ACC = 472;
+@slots(skf, 3) const SG_T = 475;
+@slots(skf, 3) const SG_D = 478;
+@slots(skf, 2) const SG_SEL = 481;
+@slots(skf, 20) const SG_A = 483;
+@slots(skf, 1) const SG_ZI = 503;
+@slots(skf, 1) const SG_ZI2 = 504;
 
 var sg_ready: u64;
 var sg_k: [u8; 32];
@@ -203,6 +203,7 @@ fn ct_sg_msg(b: u64, n: u64) -> u64 {
 
 // Slot d = sgn_v as a big-endian integer.
 // ct-public: d
+@slots(skf, d)
 fn ct_sg_v_slot(d: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -249,6 +250,7 @@ fn ct_sg_nonce() -> u64 {
 
 // Point d = flag ? a : d (three slots).
 // ct-public: d a
+@slots(skf, d, a)
 fn ct_sg_pcmov(d: u64, a: u64, flag: u64) -> u64 {
     ct_sk_cmov(d, a, flag);
     ct_sk_cmov(d + 1, a + 1, flag);
@@ -305,6 +307,7 @@ fn ct_sg_madd(inf2: u64) -> u64 {
 
 // SG_ACC = k * G for the scalar in slot k (fixed 4-bit windows, top down).
 // ct-public: k
+@slots(skf, k)
 fn ct_sg_mulg(k: u64) -> u64 {
     ct_sk_copy(SG_ACC, SK_ONE);
     ct_sk_copy(SG_ACC + 1, SK_ONE);
@@ -337,6 +340,7 @@ fn ct_sg_mulg(k: u64) -> u64 {
 
 // Big-endian 32 bytes at arena address a -> slot d.
 // ct-public: d a
+@slots(skf, d)
 fn ct_sg_load_be(d: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -349,6 +353,7 @@ fn ct_sg_load_be(d: u64, a: u64) -> u64 {
 
 // Slot s -> big-endian 32 bytes at arena address a.
 // ct-public: s a
+@slots(skf, s)
 fn ct_sg_store_be(s: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {

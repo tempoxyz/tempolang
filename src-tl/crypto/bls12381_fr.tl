@@ -27,13 +27,13 @@ const FR_R0 = 18446744069414584321;
 const FR_R1 = 6034159408538082302;
 const FR_R2 = 3691218898639771653;
 const FR_R3 = 8353516859464449352;
-const FR_T = 1200;
-const TH_ACC = 1230;
+@slots(fe, 30) const FR_T = 1200;
+@slots(fe, 18) const TH_ACC = 1230;
 const TH_MAX = 256;
-const TH_SIG = 2048;
-const TH_LAM = 2600;
-const TH_XS = 2900;
-const TH_CSIG = 3200;
+@slots(fe, 512) const TH_SIG = 2048;
+@slots(fe, 256) const TH_LAM = 2600;
+@slots(fe, 256) const TH_XS = 2900;
+@slots(fe, 256) const TH_CSIG = 3200;
 
 var th_x: [u64; 256];
 var th_idx: [u64; 256];
@@ -44,6 +44,7 @@ var th_idx: [u64; 256];
 
 // d = x - r if x = (r0..r3) >= r, else x (x < 2r); limbs 4, 5 cleared.
 // ct-public: d
+@slots(fe, d)
 fn ct_fr_fin(d: u64, r0: u64, r1: u64, r2: u64, r3: u64) -> u64 {
     let s0 = sbb(r0, FR_R0, 0);
     let s1 = sbb(r1, FR_R1, carry());
@@ -61,6 +62,7 @@ fn ct_fr_fin(d: u64, r0: u64, r1: u64, r2: u64, r3: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fr_add(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL;
     let bo = b * NL;
@@ -73,6 +75,7 @@ fn ct_fr_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fr_sub(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL;
     let bo = b * NL;
@@ -93,6 +96,7 @@ fn ct_fr_sub(d: u64, a: u64, b: u64) -> u64 {
 
 // Montgomery product d = a b / 2^256 mod r (a, b < r; d may alias a or b).
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fr_mul(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL;
     let bo = b * NL;
@@ -307,12 +311,14 @@ fn ct_fr_mul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fr_to_mont(d: u64, a: u64) -> u64 {
     ct_fr_mul(d, a, H_K + HK_FR_R2);
     return 0;
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fr_from_mont(d: u64, a: u64) -> u64 {
     ct_fr_mul(d, a, S_RAW1);
     return 0;
@@ -320,6 +326,7 @@ fn ct_fr_from_mont(d: u64, a: u64) -> u64 {
 
 // d = a^(r-2) (all 256 exponent bits scanned). Uses FR_T, FR_T+1.
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fr_inv(d: u64, a: u64) -> u64 {
     ct_fr_to_mont(FR_T, S_RAW1);
     let i = 0;
@@ -338,6 +345,7 @@ fn ct_fr_inv(d: u64, a: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d)
 fn fr_from_u64(d: u64, v: u64) -> u64 {
     fp_zero_raw(d);
     fe[d * NL] = v;
@@ -348,9 +356,9 @@ fn fr_from_u64(d: u64, v: u64) -> u64 {
 // bls4 slot ranges: TH_PRE 6656..6911 (batch-inversion prefix products,
 // then the raw MSM scalars), TH_BKT 6912..7103 (64 G1 buckets), TH_MSMT
 // 7104..7115 (MSM accumulators).
-const TH_PRE = 6656;
-const TH_BKT = 6912;
-const TH_MSMT = 7104;
+@slots(fe, 256) const TH_PRE = 6656;
+@slots(fe, 192) const TH_BKT = 6912;
+@slots(fe, 12) const TH_MSMT = 7104;
 
 // Lagrange coefficients at 0 for x = th_x[0..n] into TH_LAM + i:
 // lambda_i = P / (x_i prod_{j != i} (x_j - x_i)) with P = prod_j x_j, the
@@ -412,6 +420,7 @@ fn th_lagrange0(n: u64) -> u64 {
 }
 
 // c bits of the raw slot k from bit pos (bits past 255 read as 0).
+@slots(fe, k)
 fn th_bits(k: u64, pos: u64, c: u64) -> u64 {
     let v = 0;
     let b = 0;
@@ -428,6 +437,7 @@ fn th_bits(k: u64, pos: u64, c: u64) -> u64 {
 // d = sum_i k_i P_i (projective) for public affine P_i at TH_SIG + 2 i and
 // public raw scalars k_i < 2^255 at TH_PRE + i (Pippenger: c-bit windows,
 // 2^c - 1 buckets, running-sum bucket reduction).
+@slots(fe, d)
 fn g1_msm_pub(d: u64, n: u64) -> u64 {
     // c minimizing ceil(255 / c) (n + 2^(c+1)) for n <= TH_MAX.
     let c = 5;
@@ -483,6 +493,7 @@ fn g1_msm_pub(d: u64, n: u64) -> u64 {
 }
 
 // d = k p (projective) for a public raw scalar slot k (256 bits scanned).
+@slots(fe, d, p, k)
 fn g1_mul_pub(d: u64, p: u64, k: u64) -> u64 {
     let acc = TH_ACC + 6;
     let b = TH_ACC + 9;
@@ -500,6 +511,7 @@ fn g1_mul_pub(d: u64, p: u64, k: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d)
 fn threshold_recover(d: u64, n: u64) -> u64 {
     if th_lagrange0(n) == 0 {
         return 0;
@@ -514,6 +526,7 @@ fn threshold_recover(d: u64, n: u64) -> u64 {
     return 1;
 }
 
+@slots(fe, d)
 fn threshold_recover_bytes(d: u64, n: u64) -> u64 {
     if n > TH_MAX {
         return 0;

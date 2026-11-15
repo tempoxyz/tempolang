@@ -30,16 +30,16 @@ fn exec_par_sync() -> u64 {
     return 0;
 }
 
-fn exec_par_canary(on: u64) -> u64 {
+@total fn exec_par_canary(on: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_stat(i: u64) -> u64 {
+@total fn exec_par_stat(i: u64) -> u64 {
     return 0;
 }
 
 // The chain's genesis hardfork; nothing to tell a stub exec.
-fn exec_genesis_fork(hf: u64) -> u64 {
+@total fn exec_genesis_fork(hf: u64) -> u64 {
     return 0;
 }
 
@@ -47,23 +47,23 @@ fn exec_par_begin(on: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_keep(on: u64) -> u64 {
+@total fn exec_par_keep(on: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_full(on: u64) -> u64 {
+@total fn exec_par_full(on: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_time(on: u64) -> u64 {
+@total fn exec_par_time(on: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_fast(on: u64) -> u64 {
+@total fn exec_par_fast(on: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_fidx(x: u64) -> u64 {
+@total fn exec_par_fidx(x: u64) -> u64 {
     return 0;
 }
 
