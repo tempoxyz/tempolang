@@ -59,7 +59,7 @@ var ev_bh: u64;         // 256 big-endian block hashes by number % 256 (blocktes
 // current frame
 var cf_pc: u64;
 var cf_gas: Gas;
-var cf_sp: u64;
+@range(2048) var cf_sp: u64;
 var cf_stk: u64;
 var cf_mem: u64;
 var cf_mcap: u64;
@@ -290,19 +290,21 @@ fn ev_alloc(n: u64) -> u64 {
 
 // ---- stack and gas ----
 
-@trusted("stack slot address of the k-th item from the top; callers check cf_sp > k") fn ev_a(k: u64) -> u64 {
-    return cf_stk + 32 * (cf_sp - 1 - k);
+// The stack slot address of the k-th item from the top: an address only,
+// with no trap; callers check cf_sp > k before they read or write it.
+@total fn ev_a(k: u64) -> u64 {
+    return wadd(cf_stk, wsub(wsub(cf_sp, k), 1) << 5);
 }
 
 @trusted("stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack") fn ev_push64(v: u64) -> u64 {
     w_set64(cf_stk + 32 * cf_sp, v);
-    cf_sp = cf_sp + 1;
+    cf_sp = (cf_sp + 1) & EV_SPM;
     return 0;
 }
 
 @trusted("stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack") fn ev_pushw(w: u64) -> u64 {
     w_copy(cf_stk + 32 * cf_sp, w);
-    cf_sp = cf_sp + 1;
+    cf_sp = (cf_sp + 1) & EV_SPM;
     return 0;
 }
 
@@ -546,7 +548,7 @@ fn ev_access(i: u64) -> u64 {
 @pre(b <= 22639) fn ev_restore_cf(b: u64) -> u64 {
     cf_pc = ev_save[b];
     cf_gas = ev_save[b + 1];
-    cf_sp = ev_save[b + 2];
+    cf_sp = ev_save[b + 2] & EV_SPM;
     cf_stk = ev_save[b + 3];
     cf_mem = ev_save[b + 4];
     cf_mcap = ev_save[b + 5];
@@ -1038,7 +1040,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 if op == 0x56 || op == 0x57 {
                     let dj = itop - 32;
                     if op == 0x57 {
-                        cf_sp = wsub(sp, 2);
+                        cf_sp = wsub(sp, 2) & EV_SPM;
                         let cj1 = itop - 64;
                         if (load64(cj1) | load64(cj1 + 8) | load64(cj1 + 16) | load64(cj1 + 24)) == 0 {
                             let pn = ip + 1;
@@ -1057,7 +1059,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                             break;
                         }
                     } else {
-                        cf_sp = wsub(sp, 1);
+                        cf_sp = wsub(sp, 1) & EV_SPM;
                     }
                     // a bad destination halts with the stack as it was, so the
                     // halt reads as InvalidJump, not a stack underflow
@@ -1207,7 +1209,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                                 xj2 = w_bswap(load64(code + ip + 1)) >> (64 - 8 * nb);
                             }
                             if o2 == 0x57 {
-                                cf_sp = wsub(sp, 1);
+                                cf_sp = wsub(sp, 1) & EV_SPM;
                                 let cj2 = itop - 32;
                                 if (load64(cj2) | load64(cj2 + 8) | load64(cj2 + 16) | load64(cj2 + 24)) == 0 {
                                     // not taken (code sp padded with STOP)
@@ -1352,7 +1354,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 continue;
             }
             if op == 0x50 {
-                cf_sp = wsub(sp, 1);
+                cf_sp = wsub(sp, 1) & EV_SPM;
                 cf_pc = pc + 1;
                 continue;
             }
@@ -1368,7 +1370,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                         continue;
                     }
                     w_store_be32(pm, top - 64);
-                    cf_sp = wsub(sp, 2);
+                    cf_sp = wsub(sp, 2) & EV_SPM;
                     cf_pc = pc + 1;
                     continue;
                 }
@@ -1404,19 +1406,19 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 store64(b, r0);
                 store64(b + 8, r1);
                 store64(b + 16, r2);
-                cf_sp = wsub(sp, 1);
+                cf_sp = wsub(sp, 1) & EV_SPM;
                 cf_pc = pc + 1;
                 continue;
             }
             if op == 0x03 {
                 w_sub(b, a, b);
-                cf_sp = wsub(sp, 1);
+                cf_sp = wsub(sp, 1) & EV_SPM;
                 cf_pc = pc + 1;
                 continue;
             }
             if op == 0x02 {
                 w_mul(b, a, b);
-                cf_sp = wsub(sp, 1);
+                cf_sp = wsub(sp, 1) & EV_SPM;
                 cf_pc = pc + 1;
                 continue;
             }
@@ -1442,7 +1444,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 store64(b + 8, 0);
                 store64(b + 16, 0);
                 store64(b + 24, 0);
-                cf_sp = wsub(sp, 1);
+                cf_sp = wsub(sp, 1) & EV_SPM;
                 cf_pc = q;
                 continue;
             }
@@ -1490,7 +1492,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                     store64(b + 16, load64(a + 16) ^ load64(b + 16));
                     store64(b + 24, load64(a + 24) ^ load64(b + 24));
                 }
-                cf_sp = wsub(sp, 1);
+                cf_sp = wsub(sp, 1) & EV_SPM;
                 cf_pc = q;
                 continue;
             }
@@ -1533,7 +1535,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
     }
     cf_gas = gas - g;
     let n = o1 - 0x5f;
-    cf_sp = wsub(sp, 1);
+    cf_sp = wsub(sp, 1) & EV_SPM;
     if v == 0 {
         cf_pc = q + n + 2;
         return 1;
@@ -1600,7 +1602,7 @@ fn ev_trace_step(pc: u64, op: u64) -> u64 {
             }
             w_from_be(d, ev_buf, 0, n);
         }
-        cf_sp = ev_add(cf_sp, 1);
+        cf_sp = ev_add(cf_sp, 1) & EV_SPM;
         ev_pc_add(1 + n);
         return EV_CONT;
     }
