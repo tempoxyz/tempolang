@@ -50,9 +50,12 @@ var ow_nck: u64;
 var ow_nun: u64;
 
 // sf_attrs: @slots's "(" + 1 before the item at token j (const or fn).
-fn ow_note(j: u64, p: u64) -> u64 {
+@total fn ow_note(j: u64, p: u64) -> u64 {
     if ow_nr == OW_CAP || ow_nf == OW_CAP {
         t0_fail(45);
+    }
+    if j >= MAX_TOK - 1 {
+        fail_at(1, 0);
     }
     if sf_iskw(j, S_CONST) {
         ow_rn[ow_nr] = tok_val[j + 1];
@@ -168,7 +171,7 @@ fn ow_regions() -> u64 {
     return 0;
 }
 
-fn ow_tight(t: u64) -> u64 {
+@total fn ow_tight(t: u64) -> u64 {
     return sf_isp(t, P_STAR) || sf_isp(t, P_SLASH) || sf_isp(t, P_PCT) || sf_isp(t, P_SHL) || sf_isp(t, P_SHR);
 }
 

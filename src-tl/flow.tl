@@ -115,7 +115,10 @@ fn fl_eflush() -> u64 {
     return 0;
 }
 
-fn fl_zname(z: u64) -> u64 {
+@total fn fl_zname(z: u64) -> u64 {
+    if z < 1 || z > MAX_ZONES {
+        fail(K_LIMIT, 0);
+    }
     put_src(zn_s[z - 1], zn_e[z - 1]);
     return 0;
 }
@@ -146,7 +149,7 @@ fn fl_ctx_text() -> u64 {
 
 // "PATH:LINE: error[flow]: op `NAME`: ", counting the diagnostic.
 fn fl_head(line: u64) -> u64 {
-    fl_nd = fl_nd + 1;
+    fl_nd = ck_inc(fl_nd);
     let i = 0;
     while load8(fl_path + i) != 0 fuel 4096 {
         put(load8(fl_path + i));
@@ -165,14 +168,17 @@ fn fl_end() -> u64 {
 }
 
 // The source of tokens a..b, in backquotes.
-fn fl_toks(a: u64, b: u64) -> u64 {
+@total fn fl_toks(a: u64, b: u64) -> u64 {
     put('`');
+    if a >= MAX_TOKS || b >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
     put_src(tk_s[a], tk_e[b]);
     put('`');
     return 0;
 }
 
-fn fl_join(a: u64, b: u64) -> u64 {
+@total fn fl_join(a: u64, b: u64) -> u64 {
     if a != 0 {
         return a;
     }
@@ -186,6 +192,9 @@ fn fl_read(t: u64, z: u64, quiet: u64) -> u64 {
         return z;
     }
     if !quiet {
+        if t >= MAX_TOKS {
+            fail(K_LIMIT, 0);
+        }
         fl_head(tk_line[t]);
         fl_say(FS_READS);
         fl_lab(z);
@@ -204,6 +213,9 @@ fn fl_read(t: u64, z: u64, quiet: u64) -> u64 {
 var fl_rd: u64;
 
 fn fl_read_st(t: u64, st: u64) -> u64 {
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     let quiet = (fl_rd >> st) & 1;
     if st_lab[st] != 0 && st_lab[st] != fl_ctx {
         fl_rd = fl_rd | (1 << st);
@@ -212,13 +224,19 @@ fn fl_read_st(t: u64, st: u64) -> u64 {
 }
 
 // The index of the ')' matching the '(' at token t.
-fn fl_close(t: u64) -> u64 {
+@total fn fl_close(t: u64) -> u64 {
     let i = t;
     let depth = 0;
     while i < n_tok fuel MAX_TOKS {
         if tk_tag[i] == T_LPAREN {
+            if depth >= MAX_TOKS {
+                fail(K_LIMIT, 0);
+            }
             depth = depth + 1;
         } else if tk_tag[i] == T_RPAREN {
+            if depth < 1 {
+                fail(K_LIMIT, 0);
+            }
             depth = depth - 1;
             if depth == 0 {
                 return i;
@@ -258,6 +276,9 @@ fn fl_range(a: u64, b: u64) -> u64 {
 
 // The label of identifier token t in the current op.
 fn fl_ident(t: u64) -> u64 {
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
     let s = tk_s[t];
     let e = tk_e[t];
     let k = n_lc;
@@ -270,6 +291,9 @@ fn fl_ident(t: u64) -> u64 {
     let p = 0;
     while p < op_np[fl_o] fuel MAX_PARAMS {
         let q = op_p0[fl_o] + p;
+        if q >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
         if src_eq(pa_s[q], pa_e[q], s, e) {
             // A mismatched parameter is reported once, at the op.
             return fl_read(t, pa_lab[q], 1);
@@ -288,6 +312,9 @@ fn fl_ident(t: u64) -> u64 {
 
 // Report each declassify in guard g's condition (tokens gd_at[g]..b-1).
 fn fl_guard_declassify(g: u64, b: u64) -> u64 {
+    if g >= MAX_GUARDS {
+        fail(K_LIMIT, 0);
+    }
     let i = gd_at[g];
     while i < b fuel MAX_TOKS {
         if fl_word(i, 3) && tk_tag[i + 1] == T_LPAREN {
@@ -303,9 +330,9 @@ fn fl_guard_declassify(g: u64, b: u64) -> u64 {
 }
 
 // The first token at or after t with tag tag.
-fn fl_find(t: u64, tag: u64) -> u64 {
+@total fn fl_find(t: u64, tag: u64) -> u64 {
     let i = t;
-    while tk_tag[i] != tag && i < n_tok fuel MAX_TOKS {
+    while i < n_tok && tk_tag[i] != tag fuel MAX_TOKS {
         i = i + 1;
     }
     return i;
@@ -320,7 +347,7 @@ fn fl_block(t: u64, pc: u64) -> u64 {
 }
 
 // Note a require whose condition is labeled l (statement tokens a..b).
-fn fl_abort(l: u64, line: u64, a: u64, b: u64) -> u64 {
+@total fn fl_abort(l: u64, line: u64, a: u64, b: u64) -> u64 {
     if l != 0 && fl_ab == 0 {
         fl_ab = l;
         fl_ab_line = line;
@@ -332,6 +359,9 @@ fn fl_abort(l: u64, line: u64, a: u64, b: u64) -> u64 {
 
 // One statement at token t under pc; the token after it.
 fn fl_stmt(t: u64, pc: u64) -> u64 {
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
     let line = tk_line[t];
     if is_kw(t, W_REQUIRE) {
         let el = t + 1;
@@ -346,6 +376,9 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
         let semi = fl_find(t, T_SEMI);
         let l = fl_join(fl_range(t + 3, semi), pc);
         if n_lc < FL_MAX_LC {
+            if t >= MAX_TOKS - 1 {
+                fail(K_LIMIT, 0);
+            }
             lc_s[n_lc] = tk_s[t + 1];
             lc_e[n_lc] = tk_e[t + 1];
             lc_lab[n_lc] = l;
@@ -379,6 +412,9 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
         a = a + 1;
     }
     let semi = fl_find(a, T_SEMI);
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     let tl = st_lab[st];
     if tk_tag[a] != T_ASSIGN {
         // += and -= read the target.
@@ -399,6 +435,9 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
             fl_head(line);
             fl_toks(t, semi);
             fl_say(FS_WPUB);
+            if st >= MAX_STATES {
+                fail(K_LIMIT, 0);
+            }
             put_src(st_s[st], st_e[st]);
             fl_say(FS_UNDER);
             fl_lab(pc);
@@ -423,6 +462,9 @@ fn fl_stmt(t: u64, pc: u64) -> u64 {
             fl_say(FS_TO);
             fl_lab(tl);
             fl_say(FS_SQ);
+            if st >= MAX_STATES {
+                fail(K_LIMIT, 0);
+            }
             put_src(st_s[st], st_e[st]);
             fl_say(FS_Q);
             fl_end();
@@ -443,6 +485,9 @@ fn fl_op(o: u64) -> u64 {
     let p = 0;
     while p < op_np[o] fuel MAX_PARAMS {
         let q = op_p0[o] + p;
+        if q >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
         if pa_lab[q] != 0 && pa_lab[q] != fl_ctx {
             fl_head(op_line[o]);
             fl_say(FS_PARAM);
@@ -461,6 +506,9 @@ fn fl_op(o: u64) -> u64 {
     // run time, so only a declassify in it is reported.
     let k = 0;
     while k < op_ng[o] fuel MAX_OGS {
+        if o >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
         let g = og_g[op_g0[o] + k];
         let b = gd_at[g];
         while !is_kw(b, W_BEFORE) && b < n_tok fuel MAX_TOKS {

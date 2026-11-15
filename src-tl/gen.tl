@@ -82,7 +82,7 @@ var g_fail: u64;
 var g_fail_op: u64;
 var g_fail_stmt: u64;
 
-fn g_res(i: u64) -> u64 {
+@total fn g_res(i: u64) -> u64 {
     if i == 0 {
         return RAX;
     }
@@ -121,7 +121,7 @@ fn g_errors(st: u64) -> u64 {
 
 // --- collect_slots ---
 
-fn g_add_slot(sl: u64) -> u64 {
+@total fn g_add_slot(sl: u64) -> u64 {
     let i = 0;
     while i < g_n_slots fuel G_SLOT_CAP {
         if g_slot[i] == sl {
@@ -130,33 +130,36 @@ fn g_add_slot(sl: u64) -> u64 {
         i = i + 1;
     }
     if g_n_slots == G_SLOT_CAP {
-        exit(30);
+        rt_fatal(30);
     }
     g_slot[g_n_slots] = sl;
     g_n_slots = g_n_slots + 1;
     return 0;
 }
 
-fn g_map_slot(st: u64, k0: u64, k1: u64) -> u64 {
+@total fn g_map_slot(st: u64, k0: u64, k1: u64) -> u64 {
+    if st >= 1048576 || k0 >= 1073741824 || k1 >= 1073741824 {
+        fail(K_LIMIT, 0);
+    }
     return G_MAP + (st << 20) + (k0 << 10) + k1;
 }
 
 // A slot's state and keys (a scalar's keys are NO_KEY).
-fn g_sl_st(sl: u64) -> u64 {
+@total fn g_sl_st(sl: u64) -> u64 {
     if sl < G_MAP {
         return sl;
     }
     return (sl - G_MAP) >> 20;
 }
 
-fn g_sl_k0(sl: u64) -> u64 {
+@total fn g_sl_k0(sl: u64) -> u64 {
     if sl < G_MAP {
         return NO_KEY;
     }
     return ((sl - G_MAP) >> 10) & 1023;
 }
 
-fn g_sl_k1(sl: u64) -> u64 {
+@total fn g_sl_k1(sl: u64) -> u64 {
     if sl < G_MAP {
         return NO_KEY;
     }
@@ -173,6 +176,9 @@ fn g_put_key(op: u64, k: u64) -> u64 {
 // Program::map_text of the map access.
 fn g_put_slot(op: u64, sl: u64) -> u64 {
     let st = g_sl_st(sl);
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
     put_src(st_s[st], st_e[st]);
     if sl < G_MAP {
         return 0;
@@ -189,15 +195,27 @@ fn g_put_slot(op: u64, sl: u64) -> u64 {
 }
 
 fn g_collect_expr(id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     if k == 3 {
         g_add_slot(e_a[id]);
     } else if k == 4 {
+        if id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         g_add_slot(g_map_slot(e_a[id], e_b[id], e_c[id]));
     } else if k == 5 || k == 6 || k == 11 || k == 12 {
+        if id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         g_collect_expr(e_a[id]);
         g_collect_expr(e_b[id]);
     } else if k == 9 || k == 10 {
+        if id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         g_collect_expr(e_a[id]);
     }
     return 0;
@@ -216,7 +234,10 @@ fn g_collect_cond(a0: u64, n: u64) -> u64 {
 }
 
 // The slot an assignment writes.
-fn g_target(st: u64) -> u64 {
+@total fn g_target(st: u64) -> u64 {
+    if st >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
     if s_a[st] == 0 {
         return s_b[st];
     }
@@ -274,7 +295,7 @@ fn g_effects(st: u64, written: u64) -> u64 {
 
 // --- Gen ---
 
-fn g_slot_of(sl: u64) -> u64 {
+@total fn g_slot_of(sl: u64) -> u64 {
     let i = 0;
     while i < g_n_slots fuel G_SLOT_CAP {
         if g_slot[i] == sl {
@@ -282,21 +303,30 @@ fn g_slot_of(sl: u64) -> u64 {
         }
         i = i + 1;
     }
-    exit(31);
+    rt_fatal(31);
     return 0;
 }
 
-fn g_opnd(kind: u64, v: u64) -> u64 {
+@total fn g_opnd(kind: u64, v: u64) -> u64 {
+    if kind >= 65536 || v >= G_2_32 {
+        fail(K_LIMIT, 0);
+    }
     return kind * G_2_32 + v;
 }
 
-fn g_local(l: u64) -> u64 {
+@total fn g_local(l: u64) -> u64 {
+    if l >= MAX_ALL_LOCALS {
+        fail(K_LIMIT, 0);
+    }
     return g_opnd(G_FRAME, asm_neg32(32 * (l + 1)));
 }
 
-fn g_temp() -> u64 {
+@total fn g_temp() -> u64 {
     let t = g_temps;
-    g_temps = g_temps + 1;
+    if t >= 1048576 || g_n_locals >= 1048576 {
+        fail(K_LIMIT, 0);
+    }
+    g_temps = t + 1;
     if g_temps > g_max_temps {
         g_max_temps = g_temps;
     }
@@ -330,7 +360,7 @@ var g_pr: u64;
 // 1 while compiling an op that needs no frame (no locals, no temporaries).
 var g_frameless: u64;
 
-fn g_forget() -> u64 {
+@total fn g_forget() -> u64 {
     g_pc9 = 0;
     g_pcd = 0;
     g_scr_ok = 0;
@@ -338,7 +368,7 @@ fn g_forget() -> u64 {
     return 0;
 }
 
-fn g_bind(l: u64) -> u64 {
+@total fn g_bind(l: u64) -> u64 {
     asm_bind(l);
     g_forget();
     return 0;
@@ -346,7 +376,7 @@ fn g_bind(l: u64) -> u64 {
 
 // The register holding cell operand o's pointer (r9 or rdx), loading it if
 // needed into a register other than avoid.
-fn g_ptr(o: u64, avoid: u64) -> u64 {
+@total fn g_ptr(o: u64, avoid: u64) -> u64 {
     let s = (o & ASM_M32) + 1;
     if g_pc9 == s {
         g_pc_last = R9;
@@ -381,7 +411,7 @@ fn g_ptr(o: u64, avoid: u64) -> u64 {
 // Cell operand o's pointer in r9, for the mul and div chains that use rdx:
 // moved there when rdx already holds it, since g_ptr's avoid only steers a
 // load.
-fn g_ptr9(o: u64) -> u64 {
+@total fn g_ptr9(o: u64) -> u64 {
     let p = g_ptr(o, RDX);
     if p == RDX {
         asm_mov_rr(R9, RDX);
@@ -393,7 +423,7 @@ fn g_ptr9(o: u64) -> u64 {
 }
 
 // Pointers for both operands of a binary form into g_pl and g_pr.
-fn g_prep2(l: u64, r: u64) -> u64 {
+@total fn g_prep2(l: u64, r: u64) -> u64 {
     g_pl = G_NOPTR;
     g_pr = G_NOPTR;
     if l / G_2_32 == G_CELL {
@@ -405,7 +435,7 @@ fn g_prep2(l: u64, r: u64) -> u64 {
     return 0;
 }
 
-fn g_mbase(o: u64, ptr: u64) -> u64 {
+@total fn g_mbase(o: u64, ptr: u64) -> u64 {
     let kind = o / G_2_32;
     if kind == G_FRAME {
         return RBP;
@@ -416,7 +446,10 @@ fn g_mbase(o: u64, ptr: u64) -> u64 {
     return ptr;
 }
 
-fn g_mdisp(o: u64, i: u64) -> u64 {
+@total fn g_mdisp(o: u64, i: u64) -> u64 {
+    if i >= 268435456 {
+        fail(K_LIMIT, 0);
+    }
     let kind = o / G_2_32;
     let v = o & ASM_M32;
     if kind == G_FRAME {
@@ -429,7 +462,7 @@ fn g_mdisp(o: u64, i: u64) -> u64 {
 }
 
 // r8 = v, unless it holds v already.
-fn g_scr(v: u64) -> u64 {
+@total fn g_scr(v: u64) -> u64 {
     if g_scr_ok == 0 || g_scr_v != v {
         asm_mov_imm(G_SCR, v);
         g_scr_ok = 1;
@@ -438,9 +471,13 @@ fn g_scr(v: u64) -> u64 {
     return 0;
 }
 
-fn g_limb(reg: u64, o: u64, i: u64, ptr: u64) -> u64 {
+@total fn g_limb(reg: u64, o: u64, i: u64, ptr: u64) -> u64 {
     if o / G_2_32 == G_IMM {
-        let v = limb[(o & ASM_M32) * 4 + i];
+        let s = o & ASM_M32;
+        if s >= U_LIMBS / 4 || i >= 4 {
+            fail(K_LIMIT, 0);
+        }
+        let v = limb[s * 4 + i];
         if reg == G_SCR {
             g_scr(v);
         } else {
@@ -457,9 +494,13 @@ fn g_limb(reg: u64, o: u64, i: u64, ptr: u64) -> u64 {
 
 // dst = dst op limb i of o: the memory-source form, or through r8 for an
 // immediate.
-fn g_opr(opc: u64, dst: u64, o: u64, i: u64, ptr: u64) -> u64 {
+@total fn g_opr(opc: u64, dst: u64, o: u64, i: u64, ptr: u64) -> u64 {
     if o / G_2_32 == G_IMM {
-        g_scr(limb[(o & ASM_M32) * 4 + i]);
+        let s = o & ASM_M32;
+        if s >= U_LIMBS / 4 || i >= 4 {
+            fail(K_LIMIT, 0);
+        }
+        g_scr(limb[s * 4 + i]);
         asm_alu(opc, dst, G_SCR);
     } else {
         asm_alu_mem(opc, dst, g_mbase(o, ptr), g_mdisp(o, i));
@@ -467,7 +508,7 @@ fn g_opr(opc: u64, dst: u64, o: u64, i: u64, ptr: u64) -> u64 {
     return 0;
 }
 
-fn g_load_res(o: u64) -> u64 {
+@total fn g_load_res(o: u64) -> u64 {
     if o == G_RES {
         return 0;
     }
@@ -484,7 +525,7 @@ fn g_load_res(o: u64) -> u64 {
     return 0;
 }
 
-fn g_store_res(o: u64) -> u64 {
+@total fn g_store_res(o: u64) -> u64 {
     g_rd_op = 0;
     let kind = o / G_2_32;
     let v = o & ASM_M32;
@@ -499,7 +540,7 @@ fn g_store_res(o: u64) -> u64 {
         } else if kind == G_CELL {
             asm_store(p, 8 * i, g_res(i));
         } else {
-            exit(32);
+            rt_fatal(32);
         }
         i = i + 1;
     }
@@ -510,7 +551,7 @@ fn g_store_res(o: u64) -> u64 {
 // chain leaves them. Either operand may be G_RES; the operands keep their
 // source order (the translation validator matches a + b, not b + a), so a
 // G_RES right side goes through r8.
-fn g_chain(add: u64, l: u64, r: u64) -> u64 {
+@total fn g_chain(add: u64, l: u64, r: u64) -> u64 {
     g_rd_op = 0;
     g_prep2(l, r);
     let i = 0;
@@ -540,8 +581,11 @@ fn g_chain(add: u64, l: u64, r: u64) -> u64 {
 }
 
 // Remember that RES holds l op r, exact (no carry or borrow on this path).
-fn g_remember(add: u64, l: u64, r: u64) -> u64 {
+@total fn g_remember(add: u64, l: u64, r: u64) -> u64 {
     if l != G_RES && r != G_RES {
+        if add > 2 {
+            fail(K_LIMIT, 0);
+        }
         g_rd_op = 2 - add;
         g_rd_l = l;
         g_rd_r = r;
@@ -550,7 +594,7 @@ fn g_remember(add: u64, l: u64, r: u64) -> u64 {
 }
 
 // RES = l + r (or l - r); traps on carry or borrow.
-fn g_arith(add: u64, l: u64, r: u64) -> u64 {
+@total fn g_arith(add: u64, l: u64, r: u64) -> u64 {
     g_chain(add, l, r);
     asm_jcc(CC_B, g_trap);
     g_remember(add, l, r);
@@ -558,13 +602,13 @@ fn g_arith(add: u64, l: u64, r: u64) -> u64 {
 }
 
 // Carry set iff a < b (RES = a - b).
-fn g_sub_chain(a: u64, b: u64) -> u64 {
+@total fn g_sub_chain(a: u64, b: u64) -> u64 {
     g_chain(0, a, b);
     return 0;
 }
 
 // Zero flag set iff a == b.
-fn g_eq_chain(a: u64, b: u64) -> u64 {
+@total fn g_eq_chain(a: u64, b: u64) -> u64 {
     g_rd_op = 0;
     g_prep2(a, b);
     let i = 0;
@@ -588,14 +632,17 @@ fn g_eq_chain(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn g_compound(id: u64) -> u64 {
+@total fn g_compound(id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     return k == 5 || k == 6 || k == 9 || k == 10 || k == 11 || k == 12;
 }
 
 // l, or a frame temp holding it when l is RES (whose registers the mul and
 // div chains use).
-fn g_unres(l: u64) -> u64 {
+@total fn g_unres(l: u64) -> u64 {
     if l == G_RES {
         let t = g_temp();
         g_store_res(t);
@@ -607,7 +654,7 @@ fn g_unres(l: u64) -> u64 {
 // The operand of the right side after the left side l: spills l to a
 // temporary first when the right side is a sum, difference, product or
 // quotient too.
-fn g_eval2(l: u64, rid: u64) -> u64 {
+@total fn g_eval2(l: u64, rid: u64) -> u64 {
     if l == G_RES && g_compound(rid) {
         let t = g_temp();
         g_store_res(t);
@@ -621,7 +668,7 @@ fn g_eval2(l: u64, rid: u64) -> u64 {
 // leaves the top limb. It uses rax, rcx, rdx, r10 and r11, so a RES operand
 // is spilled first, a cell's pointer is held in r9, and the result
 // registers and rdx's pointer are forgotten.
-fn g_mul_imm(l: u64, c: u64) -> u64 {
+@total fn g_mul_imm(l: u64, c: u64) -> u64 {
     l = g_unres(l);
     let t = g_temp();
     let v = t & ASM_M32;
@@ -652,7 +699,7 @@ fn g_mul_imm(l: u64, c: u64) -> u64 {
 // A frame temp = floor(l / d) for a u64 immediate d > 0: four chained
 // div r64 from the top limb, the remainder carried in rdx. Registers as
 // g_mul_imm.
-fn g_div_imm(l: u64, d: u64) -> u64 {
+@total fn g_div_imm(l: u64, d: u64) -> u64 {
     l = g_unres(l);
     let t = g_temp();
     let v = t & ASM_M32;
@@ -662,9 +709,10 @@ fn g_div_imm(l: u64, d: u64) -> u64 {
     }
     asm_mov_imm(RCX, d);
     asm_xor_edx_edx();
-    let i = 4;
-    while i > 0 fuel 4 {
-        i = i - 1;
+    let k = 0;
+    while k < 4 fuel 4 {
+        let i = 3 - k;
+        k = k + 1;
         g_limb(RAX, l, i, p);
         asm_div_rcx();
         asm_store(RBP, asm_off32(v, 8 * i), RAX);
@@ -676,7 +724,7 @@ fn g_div_imm(l: u64, d: u64) -> u64 {
 
 // lang3: operand o in a frame temp (RES, or a cell, copied since the mul
 // and div sequences use the result registers, rdx and r9), else o itself.
-fn g_spill(o: u64) -> u64 {
+@total fn g_spill(o: u64) -> u64 {
     if o == G_RES {
         let t = g_temp();
         g_store_res(t);
@@ -692,12 +740,18 @@ fn g_spill(o: u64) -> u64 {
 }
 
 // Frame temp t's limb i into or out of reg.
-fn g_tl(reg: u64, t: u64, i: u64) -> u64 {
+@total fn g_tl(reg: u64, t: u64, i: u64) -> u64 {
+    if i >= 268435456 {
+        fail(K_LIMIT, 0);
+    }
     asm_load(reg, RBP, asm_off32(t & ASM_M32, 8 * i));
     return 0;
 }
 
-fn g_ts(t: u64, i: u64, reg: u64) -> u64 {
+@total fn g_ts(t: u64, i: u64, reg: u64) -> u64 {
+    if i >= 268435456 {
+        fail(K_LIMIT, 0);
+    }
     asm_store(RBP, asm_off32(t & ASM_M32, 8 * i), reg);
     return 0;
 }
@@ -705,7 +759,7 @@ fn g_ts(t: u64, i: u64, reg: u64) -> u64 {
 // lang3 (MulV): a frame temp = l * r, schoolbook over the 16 limb
 // products (rdx:rax = a_i * b_j); a product at or past limb 4, a high half
 // into limb 4 or a carry out of limb 3 traps.
-fn g_mulv(l0: u64, r0: u64) -> u64 {
+@total fn g_mulv(l0: u64, r0: u64) -> u64 {
     let l = g_spill(l0);
     let r = g_spill(r0);
     let t = g_temp();
@@ -765,7 +819,7 @@ fn g_mulv(l0: u64, r0: u64) -> u64 {
 // l's bits enter rem from the top while quotient bits enter q from the
 // bottom), and rem - r replaces rem whenever it does not borrow (or rem
 // carried out of 256 bits).
-fn g_divv(l0: u64, r0: u64) -> u64 {
+@total fn g_divv(l0: u64, r0: u64) -> u64 {
     let l = g_spill(l0);
     let r = g_spill(r0);
     let q = g_temp();
@@ -852,6 +906,9 @@ fn g_divv(l0: u64, r0: u64) -> u64 {
 }
 
 fn g_eval(id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     if k == 0 {
         return g_opnd(G_IMM, id);
@@ -983,7 +1040,7 @@ fn g_stmts(st: u64) -> u64 {
     return 0;
 }
 
-fn g_ret() -> u64 {
+@total fn g_ret() -> u64 {
     if g_frameless == 0 {
         asm_byte(0xc9);
     }

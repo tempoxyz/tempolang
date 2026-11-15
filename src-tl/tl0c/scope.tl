@@ -37,7 +37,7 @@ var sc_new: [u64; SYM_CAP];
 var priv_text: [u8; 8] = "priv";
 
 // The lexer saw a file separator: the next token starts a file.
-fn scope_file_break() -> u64 {
+@total fn scope_file_break() -> u64 {
     if n_fs == MAX_FILES {
         fail_lim(3, 0);
     }
@@ -47,21 +47,31 @@ fn scope_file_break() -> u64 {
 }
 
 // Whether token t is the item word const, struct, var or fn.
-fn scope_item_kw(t: u64) -> u64 {
+@total fn scope_item_kw(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return tok_kind[t] == TK_IDENT && tok_val[t] <= S_FN;
 }
 
 // Whether token t is a priv that starts an item (priv then an item word).
-fn scope_priv_at(t: u64) -> u64 {
+@total fn scope_priv_at(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return priv_sym != 0 && tok_kind[t] == TK_IDENT && tok_val[t] == priv_sym - 1 && scope_item_kw(t + 1);
 }
 
-fn scope_find_priv() -> u64 {
+@total fn scope_find_priv() -> u64 {
     let y = 0;
     while y < n_sym fuel SYM_CAP {
         if sym_len[y] == 4 {
+            let b = sym_start[y];
+            if b > POOL_CAP - 4 {
+                fail_at(1, 0);
+            }
             let k = 0;
-            while k < 4 && sym_pool[sym_start[y] + k] == priv_text[k] fuel 4 {
+            while k < 4 && sym_pool[b + k] == priv_text[k] fuel 4 {
                 k = k + 1;
             }
             if k == 4 {
@@ -75,7 +85,7 @@ fn scope_find_priv() -> u64 {
 }
 
 // A fresh symbol with no spelling (names are only reported by line).
-fn scope_new_sym() -> u64 {
+@total fn scope_new_sym() -> u64 {
     if n_sym == SYM_CAP {
         fail_lim(1, 0);
     }
@@ -108,6 +118,9 @@ fn scope_file(f: u64, s: u64, e: u64) -> u64 {
                 fail_at(19, tok_line[t]);
             }
             if y > S_CONTINUE && sc_file[y] != f + 1 {
+                if y >= SYM_CAP {
+                    fail_at(1, 0);
+                }
                 sc_file[y] = f + 1;
                 sc_new[y] = scope_new_sym();
                 sf_orig[sc_new[y]] = y + 1;

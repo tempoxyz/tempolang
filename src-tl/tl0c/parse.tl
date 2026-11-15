@@ -110,17 +110,23 @@ var ce_sym: u64;
 var t0_at_line: u64;
 
 // Past fixed table k (lex.tl's lim_txt): error 45 naming it.
-fn t0_lim(k: u64) -> u64 {
+@total fn t0_lim(k: u64) -> u64 {
     if t0_at_line != 0 {
         fail_lim(k, t0_at_line);
+    }
+    if tp >= MAX_TOK {
+        fail_at(1, 0);
     }
     fail_lim(k, tok_line[tp]);
     return 0;
 }
 
-fn t0_fail(code: u64) -> u64 {
+@total fn t0_fail(code: u64) -> u64 {
     if t0_at_line != 0 {
         fail_at(code, t0_at_line);
+    }
+    if tp >= MAX_TOK {
+        fail_at(1, 0);
     }
     fail_at(code, tok_line[tp]);
     return 0;
@@ -141,38 +147,52 @@ fn t0_deep() -> u64 {
 
 // ---- tokens ----
 
-fn tk_is_p(c: u64) -> u64 {
+@total fn tk_is_p(c: u64) -> u64 {
+    if tp >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return tok_kind[tp] == TK_P && tok_val[tp] == c;
 }
 
-fn tk_is_kw(s: u64) -> u64 {
+@total fn tk_is_kw(s: u64) -> u64 {
+    if tp >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return tok_kind[tp] == TK_IDENT && tok_val[tp] == s;
 }
 
-fn eat_p(c: u64) -> u64 {
+@total fn eat_p(c: u64) -> u64 {
     if tk_is_p(c) {
-        tp = tp + 1;
+        let t = tp;
+        if t >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        tp = t + 1;
         return 1;
     }
     return 0;
 }
 
-fn eat_kw(s: u64) -> u64 {
+@total fn eat_kw(s: u64) -> u64 {
     if tk_is_kw(s) {
-        tp = tp + 1;
+        let t = tp;
+        if t >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        tp = t + 1;
         return 1;
     }
     return 0;
 }
 
-fn want_p(c: u64) -> u64 {
+@total fn want_p(c: u64) -> u64 {
     if eat_p(c) == 0 {
         t0_fail(10);
     }
     return 0;
 }
 
-fn want_kw(s: u64) -> u64 {
+@total fn want_kw(s: u64) -> u64 {
     if eat_kw(s) == 0 {
         t0_fail(11);
     }
@@ -180,19 +200,27 @@ fn want_kw(s: u64) -> u64 {
 }
 
 // An identifier that is not a keyword: its symbol.
-fn p_ident() -> u64 {
-    if tok_kind[tp] == TK_IDENT && tok_val[tp] > S_CONTINUE {
-        tp = tp + 1;
-        return tok_val[tp - 1];
+@total fn p_ident() -> u64 {
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_IDENT && tok_val[t] > S_CONTINUE {
+        tp = t + 1;
+        return tok_val[t];
     }
     t0_fail(12);
     return 0;
 }
 
-fn p_num() -> u64 {
-    if tok_kind[tp] == TK_NUM {
-        tp = tp + 1;
-        return tok_val[tp - 1];
+@total fn p_num() -> u64 {
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_NUM {
+        tp = t + 1;
+        return tok_val[t];
     }
     t0_fail(13);
     return 0;
@@ -203,7 +231,7 @@ fn p_num() -> u64 {
 // while parsed (P::eval): overflow, / or % by zero and shifts above 63 are
 // errors, as are the expression forms a constant cannot use.
 
-fn ce_value(k: u64) -> u64 {
+@total fn ce_value(k: u64) -> u64 {
     if k == CE_NAME {
         t0_fail(46);
     }
@@ -257,7 +285,7 @@ fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
 }
 
 // No postfix [i], .f or call may follow a constant's operand.
-fn ce_no_postfix() -> u64 {
+@total fn ce_no_postfix() -> u64 {
     if tk_is_p(P_LS) || tk_is_p(P_DOT) || tk_is_p(P_LP) {
         t0_fail(46);
     }
@@ -265,9 +293,13 @@ fn ce_no_postfix() -> u64 {
 }
 
 fn ce_unary() -> u64 {
-    if tok_kind[tp] == TK_NUM {
-        ce_v = tok_val[tp];
-        tp = tp + 1;
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_NUM {
+        ce_v = tok_val[t];
+        tp = t + 1;
         ce_no_postfix();
         return CE_VAL;
     }
@@ -279,6 +311,9 @@ fn ce_unary() -> u64 {
     }
     let n = p_ident();
     ce_no_postfix();
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if pc_def[n] && pc_tok[n] <= tp {
         ce_v = pc_val[n];
         return CE_VAL;
@@ -323,7 +358,7 @@ fn ty_new(k: u64, a: u64, b: u64) -> u64 {
     return n_ty - 1;
 }
 
-fn ty_init() -> u64 {
+@total fn ty_init() -> u64 {
     ty_new(TYK_U8, 0, 0);
     ty_new(TYK_U64, 0, 0);
     return 0;
@@ -353,6 +388,9 @@ fn p_ty() -> u64 {
         return TY_U8;
     }
     // A unit or sealed type (tl0c/units.tl) is a u64.
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if un_kind[n] != 0 {
         return TY_U64;
     }
@@ -362,6 +400,9 @@ fn p_ty() -> u64 {
 // Array lengths named by consts replaced by their values (Gen::resolve).
 fn ty_resolve(t: u64) -> u64 {
     t0_deep();
+    if t >= MAX_TY {
+        fail_at(1, 0);
+    }
     let k = ty_kind[t];
     if k == TYK_ARR {
         let e = ty_resolve(ty_a[t]);
@@ -372,8 +413,14 @@ fn ty_resolve(t: u64) -> u64 {
     }
     if k == TYK_ARRN {
         let c = ty_b[t];
+        if c >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if cn_def[c] == 0 {
             t0_fail(23);
+        }
+        if c >= SYM_CAP || t >= MAX_TY {
+            fail_at(1, 0);
         }
         return ty_new(TYK_ARR, ty_resolve(ty_a[t]), cn_val[c]);
     }
@@ -387,6 +434,9 @@ const T0_MAX_DATA = 1099511627776;
 
 fn ty_size(t: u64) -> u64 {
     t0_deep();
+    if t >= MAX_TY {
+        fail_at(1, 0);
+    }
     let k = ty_kind[t];
     if k == TYK_U8 {
         return 1;
@@ -414,6 +464,9 @@ fn ty_size(t: u64) -> u64 {
 
 fn ty_align(t: u64) -> u64 {
     t0_deep();
+    if t >= MAX_TY {
+        fail_at(1, 0);
+    }
     let k = ty_kind[t];
     if k == TYK_U8 {
         return 1;
@@ -464,10 +517,16 @@ fn decl_struct() -> u64 {
     if size < 8 {
         size = 8;
     }
+    if n_st >= MAX_ST {
+        t0_lim(5);
+    }
     st_first[n_st] = first;
     st_nf[n_st] = n_fd - first;
     st_size[n_st] = size;
     n_st = n_st + 1;
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     st_of[n] = n_st;
     return 0;
 }
@@ -526,6 +585,9 @@ fn decl_fn() -> u64 {
         }
         tp = tp + 1;
     }
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if fn_def[name] {
         fail_at(21, nline);
     }
@@ -566,11 +628,17 @@ fn layout_vars() -> u64 {
                     }
                     elf_data_len = addr;
                     let k = 0;
+                    if bl > STR_CAP {
+                        fail_at(1, 0);
+                    }
                     while k < bl fuel STR_CAP {
                         elf_data[elf_data_len] = str_pool[s + k];
                         elf_data_len = elf_data_len + 1;
                         k = k + 1;
                     }
+                }
+                if n >= SYM_CAP {
+                    fail_at(1, 0);
                 }
                 if gv_def[n] {
                     fail_at(22, vr_line[i]);

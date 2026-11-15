@@ -59,7 +59,7 @@ var asm_fix_at: [u64; ASM_MAX_FIXUPS];
 var asm_fix_label: [u64; ASM_MAX_FIXUPS];
 @capacity(ASM_MAX_FIXUPS, fatal) var asm_n_fixups: u64;
 
-fn asm_reset() -> u64 {
+@total fn asm_reset() -> u64 {
     asm_len = 0;
     asm_n_labels = 0;
     asm_n_fixups = 0;
@@ -67,20 +67,20 @@ fn asm_reset() -> u64 {
 }
 
 // -m as an i32 in two's complement, for 0 <= m <= 2^31.
-fn asm_neg32(m: u64) -> u64 {
-    return (ASM_2_32 - m) & ASM_M32;
+@total fn asm_neg32(m: u64) -> u64 {
+    return (ASM_2_32 - (m & ASM_M32)) & ASM_M32;
 }
 
 // The i32 d plus the offset k, wrapped to 32 bits.
-fn asm_off32(d: u64, k: u64) -> u64 {
-    return (d + k) & ASM_M32;
+@total fn asm_off32(d: u64, k: u64) -> u64 {
+    return ((d & ASM_M32) + (k & ASM_M32)) & ASM_M32;
 }
 
 // A program past the assembler's tables is a compile error that names
 // them (exit 1), not a bare exit status.
 var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error: more labels than ASM_MAX_LABELS\n\0error: more jumps than ASM_MAX_FIXUPS\n\0";
 
-fn asm_full(k: u64) -> u64 {
+@trusted("raw write(2) of asm_full_msg[i..e], e <= 128") fn asm_full(k: u64) -> u64 {
     let i = 0;
     let n = 0;
     while n < k && i < 128 fuel 128 {
@@ -97,10 +97,13 @@ fn asm_full(k: u64) -> u64 {
     return 0;
 }
 
-fn asm_byte(b: u64) -> u64 {
-    if asm_len == ASM_CAP {
+@total fn asm_byte(b: u64) -> u64 {
+    if b > 255 {
+        rt_fatal(1);
+    }
+    if asm_len >= ASM_CAP {
         asm_full(0);
-        exit(1);
+        rt_fatal(1);
     }
     asm_code[asm_len] = b;
     asm_len = asm_len + 1;
@@ -108,7 +111,10 @@ fn asm_byte(b: u64) -> u64 {
 }
 
 // The low 32 bits of v at pos, little-endian.
-fn asm_set32(pos: u64, v: u64) -> u64 {
+@total fn asm_set32(pos: u64, v: u64) -> u64 {
+    if pos >= ASM_CAP - 3 {
+        rt_fatal(1);
+    }
     asm_code[pos] = v & 255;
     asm_code[pos + 1] = (v >> 8) & 255;
     asm_code[pos + 2] = (v >> 16) & 255;
@@ -116,7 +122,7 @@ fn asm_set32(pos: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn asm_u32(v: u64) -> u64 {
+@total fn asm_u32(v: u64) -> u64 {
     asm_byte(v & 255);
     asm_byte((v >> 8) & 255);
     asm_byte((v >> 16) & 255);
@@ -124,28 +130,28 @@ fn asm_u32(v: u64) -> u64 {
     return 0;
 }
 
-fn asm_u64(v: u64) -> u64 {
+@total fn asm_u64(v: u64) -> u64 {
     asm_u32(v & ASM_M32);
     asm_u32(v >> 32);
     return 0;
 }
 
-fn asm_label() -> u64 {
+@total fn asm_label() -> u64 {
     if asm_n_labels == ASM_MAX_LABELS {
         asm_full(1);
-        exit(1);
+        rt_fatal(1);
     }
     asm_label_pos[asm_n_labels] = 0;
     asm_n_labels = asm_n_labels + 1;
     return asm_n_labels - 1;
 }
 
-fn asm_bind(l: u64) -> u64 {
+@total fn asm_bind(l: u64) -> u64 {
     if l >= asm_n_labels {
-        exit(19);
+        rt_fatal(19);
     }
     if asm_label_pos[l] != 0 {
-        exit(10);
+        rt_fatal(10);
     }
     asm_label_pos[l] = asm_len + 1;
     asm_bound_at = asm_len + 1;
@@ -153,7 +159,7 @@ fn asm_bind(l: u64) -> u64 {
 }
 
 // REX prefix, omitted when it would be a bare 0x40.
-fn asm_rex(w: u64, reg: u64, base: u64) -> u64 {
+@total fn asm_rex(w: u64, reg: u64, base: u64) -> u64 {
     let v = 0x40 | (w << 3) | (((reg >> 3) & 1) << 2) | ((base >> 3) & 1);
     if v != 0x40 {
         asm_byte(v);
@@ -162,12 +168,12 @@ fn asm_rex(w: u64, reg: u64, base: u64) -> u64 {
 }
 
 // ModRM for [base + disp], without SIB (base is never rsp or r12).
-fn asm_mem(reg: u64, base: u64, disp: u64) -> u64 {
+@total fn asm_mem(reg: u64, base: u64, disp: u64) -> u64 {
     if (base & 7) == RSP {
-        exit(11);
+        rt_fatal(11);
     }
     if disp > ASM_M32 {
-        exit(17);
+        rt_fatal(17);
     }
     let r = (reg & 7) << 3;
     let b = base & 7;
@@ -184,7 +190,7 @@ fn asm_mem(reg: u64, base: u64, disp: u64) -> u64 {
 }
 
 // mov dst, [base + disp]
-fn asm_load(dst: u64, base: u64, disp: u64) -> u64 {
+@total fn asm_load(dst: u64, base: u64, disp: u64) -> u64 {
     asm_rex(1, dst, base);
     asm_byte(0x8b);
     asm_mem(dst, base, disp);
@@ -192,7 +198,7 @@ fn asm_load(dst: u64, base: u64, disp: u64) -> u64 {
 }
 
 // mov [base + disp], src
-fn asm_store(base: u64, disp: u64, src_reg: u64) -> u64 {
+@total fn asm_store(base: u64, disp: u64, src_reg: u64) -> u64 {
     asm_rex(1, src_reg, base);
     asm_byte(0x89);
     asm_mem(src_reg, base, disp);
@@ -200,7 +206,7 @@ fn asm_store(base: u64, disp: u64, src_reg: u64) -> u64 {
 }
 
 // op dst, src (64-bit register to register).
-fn asm_alu(opcode: u64, dst: u64, src_reg: u64) -> u64 {
+@total fn asm_alu(opcode: u64, dst: u64, src_reg: u64) -> u64 {
     asm_rex(1, src_reg, dst);
     asm_byte(opcode);
     asm_byte(0xc0 | ((src_reg & 7) << 3) | (dst & 7));
@@ -210,7 +216,10 @@ fn asm_alu(opcode: u64, dst: u64, src_reg: u64) -> u64 {
 // op dst, [base + disp]: the r64, r/m64 form of an ALU opcode given as its
 // r/m64, r64 form (ALU_ADD 01 -> 03, ADC 11 -> 13, SUB 29 -> 2b, SBB 19 ->
 // 1b, XOR 31 -> 33, OR 09 -> 0b).
-fn asm_alu_mem(opcode: u64, dst: u64, base: u64, disp: u64) -> u64 {
+@total fn asm_alu_mem(opcode: u64, dst: u64, base: u64, disp: u64) -> u64 {
+    if opcode > 253 {
+        rt_fatal(1);
+    }
     asm_rex(1, dst, base);
     asm_byte(opcode + 2);
     asm_mem(dst, base, disp);
@@ -218,13 +227,13 @@ fn asm_alu_mem(opcode: u64, dst: u64, base: u64, disp: u64) -> u64 {
 }
 
 // mov dst, src (64-bit, 89 /r).
-fn asm_mov_rr(dst: u64, src_reg: u64) -> u64 {
+@total fn asm_mov_rr(dst: u64, src_reg: u64) -> u64 {
     asm_alu(0x89, dst, src_reg);
     return 0;
 }
 
 // mov dst, imm: mov r32, imm32 (zero-extends) when it fits, else movabs.
-fn asm_mov_imm(dst: u64, v: u64) -> u64 {
+@total fn asm_mov_imm(dst: u64, v: u64) -> u64 {
     if v <= ASM_M32 {
         asm_rex(0, 0, dst);
         asm_byte(0xb8 + (dst & 7));
@@ -237,13 +246,13 @@ fn asm_mov_imm(dst: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn asm_rel32(l: u64) -> u64 {
+@total fn asm_rel32(l: u64) -> u64 {
     if l >= asm_n_labels {
-        exit(19);
+        rt_fatal(19);
     }
     if asm_n_fixups == ASM_MAX_FIXUPS {
         asm_full(2);
-        exit(1);
+        rt_fatal(1);
     }
     asm_fix_at[asm_n_fixups] = asm_len;
     asm_fix_label[asm_n_fixups] = l;
@@ -252,25 +261,25 @@ fn asm_rel32(l: u64) -> u64 {
     return 0;
 }
 
-fn asm_jcc(cc: u64, l: u64) -> u64 {
+@total fn asm_jcc(cc: u64, l: u64) -> u64 {
     asm_byte(0x0f);
     asm_byte(0x80 | cc);
     asm_rel32(l);
     return 0;
 }
 
-fn asm_jmp(l: u64) -> u64 {
+@total fn asm_jmp(l: u64) -> u64 {
     asm_byte(0xe9);
     asm_rel32(l);
     return 0;
 }
 
-fn asm_push_rbp() -> u64 {
+@total fn asm_push_rbp() -> u64 {
     asm_byte(0x55);
     return 0;
 }
 
-fn asm_mov_rbp_rsp() -> u64 {
+@total fn asm_mov_rbp_rsp() -> u64 {
     asm_byte(0x48);
     asm_byte(0x89);
     asm_byte(0xe5);
@@ -278,7 +287,7 @@ fn asm_mov_rbp_rsp() -> u64 {
 }
 
 // sub rsp, imm32; returns the immediate's position for asm_patch_i32.
-fn asm_sub_rsp() -> u64 {
+@total fn asm_sub_rsp() -> u64 {
     asm_byte(0x48);
     asm_byte(0x81);
     asm_byte(0xec);
@@ -287,48 +296,53 @@ fn asm_sub_rsp() -> u64 {
     return pos;
 }
 
-fn asm_patch_i32(pos: u64, v: u64) -> u64 {
-    if pos + 4 > asm_len {
-        exit(18);
+@total fn asm_patch_i32(pos: u64, v: u64) -> u64 {
+    if pos > asm_len || asm_len - pos < 4 {
+        rt_fatal(18);
     }
     asm_set32(pos, v);
     return 0;
 }
 
-fn asm_xor_eax_eax() -> u64 {
+@total fn asm_xor_eax_eax() -> u64 {
     asm_byte(0x31);
     asm_byte(0xc0);
     return 0;
 }
 
-fn asm_leave_ret() -> u64 {
+@total fn asm_leave_ret() -> u64 {
     asm_byte(0xc9);
     asm_byte(0xc3);
     return 0;
 }
 
-fn asm_ud2() -> u64 {
+@total fn asm_ud2() -> u64 {
     asm_byte(0x0f);
     asm_byte(0x0b);
     return 0;
 }
 
 // Pad with int3 to a multiple of n (n >= 1).
-fn asm_align(n: u64) -> u64 {
-    while asm_len % n != 0 fuel ASM_CAP {
+@total fn asm_align(n: u64) -> u64 {
+    if n == 0 || n > ASM_CAP {
+        rt_fatal(1);
+    }
+    let k = 0;
+    while k < n && asm_len % n != 0 fuel ASM_CAP {
         asm_byte(0xcc);
+        k = k + 1;
     }
     return 0;
 }
 
 // Resolve every jump: rel32 = target - (fixup + 4), within 2 GiB.
-fn asm_finish() -> u64 {
+@total fn asm_finish() -> u64 {
     let i = 0;
     while i < asm_n_fixups fuel ASM_MAX_FIXUPS {
         let pos = asm_fix_at[i];
         let t = asm_label_pos[asm_fix_label[i]];
         if t == 0 {
-            exit(12);
+            rt_fatal(12);
         }
         t = t - 1;
         let next = pos + 4;
@@ -336,11 +350,11 @@ fn asm_finish() -> u64 {
         if t >= next {
             rel = t - next;
             if rel > 2147483647 {
-                exit(15);
+                rt_fatal(15);
             }
         } else {
             if next - t > 2147483648 {
-                exit(15);
+                rt_fatal(15);
             }
             rel = asm_neg32(next - t);
         }
@@ -369,13 +383,13 @@ const ASM_SYS_READ = 0;
 const ASM_SYS_WRITE = 1;
 const ASM_SYS_EXIT = 60;
 
-fn asm_b2(a: u64, b: u64) -> u64 {
+@total fn asm_b2(a: u64, b: u64) -> u64 {
     asm_byte(a);
     asm_byte(b);
     return 0;
 }
 
-fn asm_b3(a: u64, b: u64, c: u64) -> u64 {
+@total fn asm_b3(a: u64, b: u64, c: u64) -> u64 {
     asm_byte(a);
     asm_byte(b);
     asm_byte(c);
@@ -383,265 +397,265 @@ fn asm_b3(a: u64, b: u64, c: u64) -> u64 {
 }
 
 // call rel32 (Gen: e8 + rel).
-fn asm_call(l: u64) -> u64 {
+@total fn asm_call(l: u64) -> u64 {
     asm_byte(0xe8);
     asm_rel32(l);
     return 0;
 }
 
 // movabs rax, imm64 (Gen::mov_rax, always 10 bytes).
-fn asm_movabs_rax(v: u64) -> u64 {
+@total fn asm_movabs_rax(v: u64) -> u64 {
     asm_b2(0x48, 0xb8);
     asm_u64(v);
     return 0;
 }
 
 // movabs rcx, imm64 (Gen::mov_rcx).
-fn asm_movabs_rcx(v: u64) -> u64 {
+@total fn asm_movabs_rcx(v: u64) -> u64 {
     asm_b2(0x48, 0xb9);
     asm_u64(v);
     return 0;
 }
 
 // mov rax, [rbp + disp32] (Gen::frame_load, always disp32).
-fn asm_frame_load(d: u64) -> u64 {
+@total fn asm_frame_load(d: u64) -> u64 {
     asm_b3(0x48, 0x8b, 0x85);
     asm_u32(d);
     return 0;
 }
 
 // mov [rbp + disp32], rax (Gen::frame_store).
-fn asm_frame_store(d: u64) -> u64 {
+@total fn asm_frame_store(d: u64) -> u64 {
     asm_b3(0x48, 0x89, 0x85);
     asm_u32(d);
     return 0;
 }
 
-fn asm_syscall() -> u64 {
+@total fn asm_syscall() -> u64 {
     asm_b2(0x0f, 0x05);
     return 0;
 }
 
-fn asm_push_rax() -> u64 {
+@total fn asm_push_rax() -> u64 {
     asm_byte(0x50);
     return 0;
 }
 
-fn asm_pop_rax() -> u64 {
+@total fn asm_pop_rax() -> u64 {
     asm_byte(0x58);
     return 0;
 }
 
-fn asm_pop_rcx() -> u64 {
+@total fn asm_pop_rcx() -> u64 {
     asm_byte(0x59);
     return 0;
 }
 
-fn asm_pop_rdx() -> u64 {
+@total fn asm_pop_rdx() -> u64 {
     asm_byte(0x5a);
     return 0;
 }
 
-fn asm_pop_rsi() -> u64 {
+@total fn asm_pop_rsi() -> u64 {
     asm_byte(0x5e);
     return 0;
 }
 
-fn asm_pop_rdi() -> u64 {
+@total fn asm_pop_rdi() -> u64 {
     asm_byte(0x5f);
     return 0;
 }
 
-fn asm_pop_rbp() -> u64 {
+@total fn asm_pop_rbp() -> u64 {
     asm_byte(0x5d);
     return 0;
 }
 
-fn asm_ret() -> u64 {
+@total fn asm_ret() -> u64 {
     asm_byte(0xc3);
     return 0;
 }
 
-fn asm_mov_rdi_rax() -> u64 {
+@total fn asm_mov_rdi_rax() -> u64 {
     asm_b3(0x48, 0x89, 0xc7);
     return 0;
 }
 
-fn asm_mov_rcx_rax() -> u64 {
+@total fn asm_mov_rcx_rax() -> u64 {
     asm_b3(0x48, 0x89, 0xc1);
     return 0;
 }
 
-fn asm_mov_rax_rsi() -> u64 {
+@total fn asm_mov_rax_rsi() -> u64 {
     asm_b3(0x48, 0x89, 0xf0);
     return 0;
 }
 
-fn asm_mov_rax_rdx() -> u64 {
+@total fn asm_mov_rax_rdx() -> u64 {
     asm_b3(0x48, 0x89, 0xd0);
     return 0;
 }
 
-fn asm_mov_rsp_rbp() -> u64 {
+@total fn asm_mov_rsp_rbp() -> u64 {
     asm_b3(0x48, 0x89, 0xec);
     return 0;
 }
 
-fn asm_test_rax() -> u64 {
+@total fn asm_test_rax() -> u64 {
     asm_b3(0x48, 0x85, 0xc0);
     return 0;
 }
 
-fn asm_test_rcx() -> u64 {
+@total fn asm_test_rcx() -> u64 {
     asm_b3(0x48, 0x85, 0xc9);
     return 0;
 }
 
-fn asm_cmp_rax_rcx() -> u64 {
+@total fn asm_cmp_rax_rcx() -> u64 {
     asm_b3(0x48, 0x39, 0xc8);
     return 0;
 }
 
-fn asm_cmp_rdx_rax() -> u64 {
+@total fn asm_cmp_rdx_rax() -> u64 {
     asm_b3(0x48, 0x39, 0xc2);
     return 0;
 }
 
 // cmp rax, 255 (imm32 form, as Gen writes it).
-fn asm_cmp_rax_255() -> u64 {
+@total fn asm_cmp_rax_255() -> u64 {
     asm_b2(0x48, 0x3d);
     asm_u32(255);
     return 0;
 }
 
 // cmp rcx, 63 (imm8 form).
-fn asm_cmp_rcx_63() -> u64 {
+@total fn asm_cmp_rcx_63() -> u64 {
     asm_b2(0x48, 0x83);
     asm_b2(0xf9, 0x3f);
     return 0;
 }
 
-fn asm_add_rax_rcx() -> u64 {
+@total fn asm_add_rax_rcx() -> u64 {
     asm_b3(0x48, 0x01, 0xc8);
     return 0;
 }
 
-fn asm_sub_rax_rcx() -> u64 {
+@total fn asm_sub_rax_rcx() -> u64 {
     asm_b3(0x48, 0x29, 0xc8);
     return 0;
 }
 
-fn asm_and_rax_rcx() -> u64 {
+@total fn asm_and_rax_rcx() -> u64 {
     asm_b3(0x48, 0x21, 0xc8);
     return 0;
 }
 
-fn asm_or_rax_rcx() -> u64 {
+@total fn asm_or_rax_rcx() -> u64 {
     asm_b3(0x48, 0x09, 0xc8);
     return 0;
 }
 
-fn asm_xor_rax_rcx() -> u64 {
+@total fn asm_xor_rax_rcx() -> u64 {
     asm_b3(0x48, 0x31, 0xc8);
     return 0;
 }
 
-fn asm_add_rax_rdx() -> u64 {
+@total fn asm_add_rax_rdx() -> u64 {
     asm_b3(0x48, 0x01, 0xd0);
     return 0;
 }
 
-fn asm_add_rsi_rax() -> u64 {
+@total fn asm_add_rsi_rax() -> u64 {
     asm_b3(0x48, 0x01, 0xc6);
     return 0;
 }
 
 // sub rax, 1 (imm8 form).
-fn asm_sub_rax_1() -> u64 {
+@total fn asm_sub_rax_1() -> u64 {
     asm_b2(0x48, 0x83);
     asm_b2(0xe8, 0x01);
     return 0;
 }
 
 // mul rcx: rdx:rax = rax * rcx, CF on a high half.
-fn asm_mul_rcx() -> u64 {
+@total fn asm_mul_rcx() -> u64 {
     asm_b3(0x48, 0xf7, 0xe1);
     return 0;
 }
 
 // div rcx: rax = rdx:rax / rcx, rdx = the remainder.
-fn asm_div_rcx() -> u64 {
+@total fn asm_div_rcx() -> u64 {
     asm_b3(0x48, 0xf7, 0xf1);
     return 0;
 }
 
-fn asm_xor_edx_edx() -> u64 {
+@total fn asm_xor_edx_edx() -> u64 {
     asm_b2(0x31, 0xd2);
     return 0;
 }
 
-fn asm_shl_rax_cl() -> u64 {
+@total fn asm_shl_rax_cl() -> u64 {
     asm_b3(0x48, 0xd3, 0xe0);
     return 0;
 }
 
-fn asm_shr_rax_cl() -> u64 {
+@total fn asm_shr_rax_cl() -> u64 {
     asm_b3(0x48, 0xd3, 0xe8);
     return 0;
 }
 
 // imul rax, rax, imm32.
-fn asm_imul_rax_imm32(v: u64) -> u64 {
+@total fn asm_imul_rax_imm32(v: u64) -> u64 {
     asm_b3(0x48, 0x69, 0xc0);
     asm_u32(v);
     return 0;
 }
 
 // mov rax, [rax]
-fn asm_load_rax_mrax() -> u64 {
+@total fn asm_load_rax_mrax() -> u64 {
     asm_b3(0x48, 0x8b, 0x00);
     return 0;
 }
 
 // movzx eax, byte [rax]
-fn asm_movzx_eax_mrax() -> u64 {
+@total fn asm_movzx_eax_mrax() -> u64 {
     asm_b3(0x0f, 0xb6, 0x00);
     return 0;
 }
 
 // mov [rcx], rax
-fn asm_store_mrcx_rax() -> u64 {
+@total fn asm_store_mrcx_rax() -> u64 {
     asm_b3(0x48, 0x89, 0x01);
     return 0;
 }
 
 // mov [rcx], al
-fn asm_store_mrcx_al() -> u64 {
+@total fn asm_store_mrcx_al() -> u64 {
     asm_b2(0x88, 0x01);
     return 0;
 }
 
 // setcc al, cc a condition code as for jcc (Gen writes 0x90 | cc).
-fn asm_setcc(cc: u64) -> u64 {
+@total fn asm_setcc(cc: u64) -> u64 {
     asm_b3(0x0f, 0x90 | (cc & 15), 0xc0);
     return 0;
 }
 
 // movzx eax, al
-fn asm_movzx_eax_al() -> u64 {
+@total fn asm_movzx_eax_al() -> u64 {
     asm_b3(0x0f, 0xb6, 0xc0);
     return 0;
 }
 
 // add rsp, imm32
-fn asm_add_rsp_imm32(v: u64) -> u64 {
+@total fn asm_add_rsp_imm32(v: u64) -> u64 {
     asm_b3(0x48, 0x81, 0xc4);
     asm_u32(v);
     return 0;
 }
 
 // The depth counter's increment: rcx = DEPTH_ADDR; rdx = [rcx] + 1; [rcx] = rdx.
-fn asm_depth_inc() -> u64 {
+@total fn asm_depth_inc() -> u64 {
     asm_movabs_rcx(ASM_DEPTH_ADDR);
     asm_b3(0x48, 0x8b, 0x11);
     asm_b2(0x48, 0x83);
@@ -651,7 +665,7 @@ fn asm_depth_inc() -> u64 {
 }
 
 // The depth counter's decrement: rcx = DEPTH_ADDR; rdx = [rcx] - 1; [rcx] = rdx.
-fn asm_depth_dec() -> u64 {
+@total fn asm_depth_dec() -> u64 {
     asm_movabs_rcx(ASM_DEPTH_ADDR);
     asm_b3(0x48, 0x8b, 0x11);
     asm_b2(0x48, 0x83);
@@ -662,19 +676,22 @@ fn asm_depth_dec() -> u64 {
 
 // Gen::func's prologue: push rbp; mov rbp, rsp; sub rsp, imm32. Returns the
 // frame size's position, patched by asm_patch_i32(pos, asm_frame_size(n)).
-fn asm_prologue() -> u64 {
+@total fn asm_prologue() -> u64 {
     asm_push_rbp();
     asm_mov_rbp_rsp();
     return asm_sub_rsp();
 }
 
 // The frame for n 8-byte slots, rounded up to 16 as Gen rounds it.
-fn asm_frame_size(n: u64) -> u64 {
+@total fn asm_frame_size(n: u64) -> u64 {
+    if n > ASM_CAP {
+        rt_fatal(1);
+    }
     return (8 * n + 15) / 16 * 16;
 }
 
 // Gen::func's depth guard: ++depth > MAX_DEPTH jumps to trap.
-fn asm_depth_guard(trap: u64) -> u64 {
+@total fn asm_depth_guard(trap: u64) -> u64 {
     asm_depth_inc();
     asm_movabs_rax(ASM_MAX_DEPTH);
     asm_cmp_rdx_rax();
@@ -683,7 +700,7 @@ fn asm_depth_guard(trap: u64) -> u64 {
 }
 
 // Gen::func's epilogue at the ret label: --depth; mov rsp, rbp; pop rbp; ret.
-fn asm_epilogue() -> u64 {
+@total fn asm_epilogue() -> u64 {
     asm_depth_dec();
     asm_mov_rsp_rbp();
     asm_pop_rbp();
@@ -692,7 +709,7 @@ fn asm_epilogue() -> u64 {
 }
 
 // exit(rax): mov rdi, rax; movabs rax, 60; syscall (_start and exit()).
-fn asm_sys_exit() -> u64 {
+@total fn asm_sys_exit() -> u64 {
     asm_mov_rdi_rax();
     asm_movabs_rax(ASM_SYS_EXIT);
     asm_syscall();
@@ -700,7 +717,7 @@ fn asm_sys_exit() -> u64 {
 }
 
 // _start: call main, then exit with its result; trap: ud2.
-fn asm_start(main_label: u64, trap: u64) -> u64 {
+@total fn asm_start(main_label: u64, trap: u64) -> u64 {
     asm_call(main_label);
     asm_sys_exit();
     asm_bind(trap);
@@ -711,7 +728,7 @@ fn asm_start(main_label: u64, trap: u64) -> u64 {
 // read/write after fd, off and len were pushed: pop rdx; pop rsi; pop rdi;
 // off + len must not carry nor pass n (the buffer's length); rsi += addr;
 // syscall nr.
-fn asm_sys_rw(nr: u64, n: u64, addr: u64, trap: u64) -> u64 {
+@total fn asm_sys_rw(nr: u64, n: u64, addr: u64, trap: u64) -> u64 {
     asm_pop_rdx();
     asm_pop_rsi();
     asm_pop_rdi();
@@ -729,8 +746,11 @@ fn asm_sys_rw(nr: u64, n: u64, addr: u64, trap: u64) -> u64 {
 }
 
 // A call after its np arguments were pushed: call; add rsp, 8 * np.
-fn asm_call_args(l: u64, np: u64) -> u64 {
+@total fn asm_call_args(l: u64, np: u64) -> u64 {
     asm_call(l);
+    if np > ASM_CAP {
+        rt_fatal(1);
+    }
     if np > 0 {
         asm_add_rsp_imm32((8 * np) & ASM_M32);
     }
@@ -738,7 +758,7 @@ fn asm_call_args(l: u64, np: u64) -> u64 {
 }
 
 // rax = (rax == 0): test; sete; movzx.
-fn asm_not() -> u64 {
+@total fn asm_not() -> u64 {
     asm_test_rax();
     asm_setcc(CC_E);
     asm_movzx_eax_al();
@@ -746,7 +766,7 @@ fn asm_not() -> u64 {
 }
 
 // rax = (rax != 0): test; setne; movzx.
-fn asm_truthy() -> u64 {
+@total fn asm_truthy() -> u64 {
     asm_test_rax();
     asm_setcc(CC_NE);
     asm_movzx_eax_al();
@@ -754,40 +774,40 @@ fn asm_truthy() -> u64 {
 }
 
 // The right operand into rcx, the left back into rax: mov rcx, rax; pop rax.
-fn asm_bin_operands() -> u64 {
+@total fn asm_bin_operands() -> u64 {
     asm_mov_rcx_rax();
     asm_pop_rax();
     return 0;
 }
 
 // rax = (rax cc rcx): cmp; setcc; movzx.
-fn asm_cmp_set(cc: u64) -> u64 {
+@total fn asm_cmp_set(cc: u64) -> u64 {
     asm_cmp_rax_rcx();
     asm_setcc(cc);
     asm_movzx_eax_al();
     return 0;
 }
 
-fn asm_add_checked(trap: u64) -> u64 {
+@total fn asm_add_checked(trap: u64) -> u64 {
     asm_add_rax_rcx();
     asm_jcc(CC_B, trap);
     return 0;
 }
 
-fn asm_sub_checked(trap: u64) -> u64 {
+@total fn asm_sub_checked(trap: u64) -> u64 {
     asm_sub_rax_rcx();
     asm_jcc(CC_B, trap);
     return 0;
 }
 
-fn asm_mul_checked(trap: u64) -> u64 {
+@total fn asm_mul_checked(trap: u64) -> u64 {
     asm_mul_rcx();
     asm_jcc(CC_B, trap);
     return 0;
 }
 
 // rax = rax / rcx, or rax % rcx when is_mod; rcx == 0 traps.
-fn asm_divmod(is_mod: u64, trap: u64) -> u64 {
+@total fn asm_divmod(is_mod: u64, trap: u64) -> u64 {
     asm_test_rcx();
     asm_jcc(CC_E, trap);
     asm_xor_edx_edx();
@@ -799,7 +819,7 @@ fn asm_divmod(is_mod: u64, trap: u64) -> u64 {
 }
 
 // rax <<= rcx, or >>= when is_left is 0; rcx > 63 traps.
-fn asm_shift(is_left: u64, trap: u64) -> u64 {
+@total fn asm_shift(is_left: u64, trap: u64) -> u64 {
     asm_cmp_rcx_63();
     asm_jcc(ASM_CC_A, trap);
     if is_left != 0 {
@@ -812,7 +832,7 @@ fn asm_shift(is_left: u64, trap: u64) -> u64 {
 
 // An element's address after the base address was pushed and the index is
 // in rax: index >= n traps; rax = base + index * sz.
-fn asm_index(n: u64, sz: u64, trap: u64) -> u64 {
+@total fn asm_index(n: u64, sz: u64, trap: u64) -> u64 {
     asm_movabs_rcx(n);
     asm_cmp_rax_rcx();
     asm_jcc(CC_AE, trap);
@@ -823,14 +843,14 @@ fn asm_index(n: u64, sz: u64, trap: u64) -> u64 {
 }
 
 // A field's address: rax += off.
-fn asm_field(off: u64) -> u64 {
+@total fn asm_field(off: u64) -> u64 {
     asm_movabs_rcx(off);
     asm_add_rax_rcx();
     return 0;
 }
 
 // A byte store to [rcx]: rax > 255 traps.
-fn asm_store_u8(trap: u64) -> u64 {
+@total fn asm_store_u8(trap: u64) -> u64 {
     asm_cmp_rax_255();
     asm_jcc(ASM_CC_A, trap);
     asm_store_mrcx_al();
@@ -838,7 +858,7 @@ fn asm_store_u8(trap: u64) -> u64 {
 }
 
 // A while loop's fuel step: the counter at fd hitting 0 traps, else it drops by 1.
-fn asm_fuel_step(fd: u64, trap: u64) -> u64 {
+@total fn asm_fuel_step(fd: u64, trap: u64) -> u64 {
     asm_frame_load(fd);
     asm_test_rax();
     asm_jcc(CC_E, trap);
@@ -846,4 +866,3 @@ fn asm_fuel_step(fd: u64, trap: u64) -> u64 {
     asm_frame_store(fd);
     return 0;
 }
-@legacy;

@@ -114,11 +114,20 @@ var tlc_strs: [u8; 1496] = ": ok: \0 ops, \0 alias cases, \0 paths, \0 proof obl
 // ---- output helpers ----
 
 // String TS_x of tlc_strs (NUL-terminated).
-fn tlc_s(o: u64) -> u64 {
+@total fn tlc_s(o: u64) -> u64 {
     let i = o;
-    while tlc_strs[i] != 0 fuel 4096 {
-        put(tlc_strs[i]);
+    let k = 0;
+    while k < 4096 fuel 4096 {
+        if i >= 1496 {
+            fail(K_LIMIT, 0);
+        }
+        let c = tlc_strs[i];
+        if c == 0 {
+            return 0;
+        }
+        put(c);
         i = i + 1;
+        k = k + 1;
     }
     return 0;
 }
@@ -149,14 +158,25 @@ fn tlc_is(a: u64, o: u64) -> u64 {
 }
 
 // rt.tl's out buffer to stderr instead of stdout.
-fn tlc_eflush() -> u64 {
+@trusted("raw write(2) of out[0..n_out], n_out <= OUT_CAP") fn tlc_eflush() -> u64 {
     write(2, out, 0, n_out);
     n_out = 0;
     return 0;
 }
 
-fn tlc_param(op: u64, k: u64) -> u64 {
-    put_src(pa_s[op_p0[op] + k], pa_e[op_p0[op] + k]);
+@total fn tlc_param(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_p0[op];
+    if b >= MAX_ALL_PARAMS || k >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let q = b + k;
+    if q >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    put_src(pa_s[q], pa_e[q]);
     return 0;
 }
 
@@ -164,14 +184,20 @@ fn tlc_param(op: u64, k: u64) -> u64 {
 
 var tlc_r: u64;
 
-fn tlc_f(off: u64) -> u64 {
+@trusted("raw load of field off of the diagnostic record tlc_r points to") fn tlc_f(off: u64) -> u64 {
     return load64(tlc_r + off);
 }
 
 // Program::render of expression id in op.
 fn tlc_render(op: u64, id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let k = ek[id];
     if k == 0 {
+        if id >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
         if limb[id * 4] == U64_ALL && limb[id * 4 + 1] == U64_ALL && limb[id * 4 + 2] == U64_ALL && limb[id * 4 + 3] == U64_ALL {
             return tlc_s(TS_M256);
         }
@@ -184,6 +210,9 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         return tlc_param(op, e_a[id]);
     }
     if k == 2 {
+        if id >= MAX_EXPRS || op >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
         put_src(la_s[op_l0[op] + e_a[id]], la_e[op_l0[op] + e_a[id]]);
         return 0;
     }
@@ -281,12 +310,18 @@ fn tlc_render(op: u64, id: u64) -> u64 {
     return 0;
 }
 
-fn tlc_stmt_text(s: u64) -> u64 {
+@total fn tlc_stmt_text(s: u64) -> u64 {
+    if s >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
     put_src(s_ts[s], s_te[s]);
     return 0;
 }
 
-fn tlc_inv_text(i: u64) -> u64 {
+@total fn tlc_inv_text(i: u64) -> u64 {
+    if i >= MAX_INVS {
+        fail(K_LIMIT, 0);
+    }
     put_src(inv_ts[i], inv_te[i]);
     return 0;
 }
@@ -308,9 +343,15 @@ fn tlc_atom(op: u64, a: u64) -> u64 {
         put('u');
         put('m');
         put('(');
+        if x >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
         put_src(st_s[x], st_e[x]);
         put(')');
         return 0;
+    }
+    if x >= MAX_STATES {
+        fail(K_LIMIT, 0);
     }
     put_src(st_s[x], st_e[x]);
     if k == 1 {
@@ -421,13 +462,19 @@ fn tlc_g(n: u64) -> u64 {
     return 0;
 }
 
-fn tlc_opq(op: u64) -> u64 {
+@total fn tlc_opq(op: u64) -> u64 {
     tlc_s(TS_OPQ);
+    if op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     put_src(op_s[op], op_e[op]);
     return 0;
 }
 
-fn tlc_inv_named(inv: u64) -> u64 {
+@total fn tlc_inv_named(inv: u64) -> u64 {
+    if inv >= MAX_INVS {
+        fail(K_LIMIT, 0);
+    }
     put_src(inv_s[inv], inv_e[inv]);
     tlc_s(TS_QP);
     tlc_inv_text(inv);
@@ -447,6 +494,9 @@ var tlc_caps: [u8; 320] = "the depth of its expressions\0a key reference\0the nu
 fn tlc_cap(n: u64) -> u64 {
     let i = 0;
     let k = 0;
+    if n > 16 {
+        fail(K_LIMIT, 0);
+    }
     while k < n fuel 16 {
         while tlc_caps[i] != 0 fuel 128 {
             i = i + 1;
@@ -478,6 +528,9 @@ fn tlc_lost(path: u64) -> u64 {
 fn tlc_l3(n: u64) -> u64 {
     let i = 0;
     let k = 0;
+    if n > 16 {
+        fail(K_LIMIT, 0);
+    }
     while k < n fuel 16 {
         while tlc_l3s[i] != 0 fuel 128 {
             i = i + 1;
@@ -614,6 +667,9 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         tlc_s(TS_BRK);
         tlc_inv_named(inv);
         tlc_s(TS_SUM);
+        if inv >= MAX_INVS {
+            fail(K_LIMIT, 0);
+        }
         put_src(st_s[inv_a[inv]], st_e[inv_a[inv]]);
         tlc_s(TS_CHG);
         tlc_lin(op, CK_R_ML1);
@@ -623,10 +679,16 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         tlc_lin(op, CK_R_ML2);
     } else if kind == DK_GUARD {
         tlc_g(1);
+        if s >= MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
         put_src(st_s[s_b[s]], st_e[s_b[s]]);
         tlc_g(2);
         tlc_stmt_text(s);
         tlc_g(3);
+        if inv >= MAX_GUARDS {
+            fail(K_LIMIT, 0);
+        }
         put_src(gd_s[inv], gd_e[inv]);
         tlc_g(4);
         put_src(gd_ts[inv], gd_te[inv]);
@@ -638,6 +700,9 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         tlc_g(6);
         let ks = keyref_state(tlc_f(48) - 1000);
         if ks != NIL {
+            if ks >= MAX_STATES {
+                fail(K_LIMIT, 0);
+            }
             put_src(st_s[ks], st_e[ks]);
         }
         tlc_g(7);
@@ -730,10 +795,10 @@ fn tlc_hex4(v: u64) -> u64 {
     return 0;
 }
 
-fn tlc_num4(v: u64) -> u64 {
+@total fn tlc_num4(v: u64) -> u64 {
     let n = 1;
     let x = v;
-    while x >= 10 fuel 20 {
+    while n < 20 && x >= 10 fuel 20 {
         x = x / 10;
         n = n + 1;
     }
@@ -781,11 +846,15 @@ fn tlc_listing() -> u64 {
 }
 
 // compile()'s refusal, as tempolang::x86::compile's Err.
-fn tlc_gen_refusal() -> u64 {
+@total fn tlc_gen_refusal() -> u64 {
     tlc_opq(g_fail_op);
     if g_fail == 1 {
         tlc_s(TS_GLINE);
-        put_num(s_line[g_fail_stmt]);
+        let gs = g_fail_stmt;
+        if gs >= MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
+        put_num(s_line[gs]);
         put(':');
         put(' ');
         put(96);
@@ -810,7 +879,7 @@ fn tlc_usage() -> u64 {
         i = i + 1;
     }
     tlc_eflush();
-    exit(2);
+    rt_fatal(2);
     return 0;
 }
 
@@ -857,6 +926,9 @@ fn tlc_pmsg(msg: u64, t: u64, x: u64) -> u64 {
     while load8(a + i) != 0 fuel 4096 {
         let c = load8(a + i);
         if c == '$' {
+            if t >= MAX_TOKS {
+                fail(K_LIMIT, 0);
+            }
             let j = tk_s[t];
             while j < tk_e[t] fuel MAX_SRC {
                 put(src[j]);
@@ -868,6 +940,9 @@ fn tlc_pmsg(msg: u64, t: u64, x: u64) -> u64 {
             put_word(x);
         } else if c == '^' {
             // One UTF-8 character.
+            if t >= MAX_SRC {
+                fail(K_LIMIT, 0);
+            }
             let b = src[t];
             let k = 1;
             if b >= 0xf0 {
@@ -915,7 +990,7 @@ fn tlc_load(path: u64) -> u64 {
         tlc_z(path);
         tlc_s(TS_NOREAD);
         tlc_eflush();
-        exit(1);
+        rt_fatal(1);
     }
     let buf = arena_alloc(256);
     let pid = sys_fork_capture();
@@ -929,7 +1004,7 @@ fn tlc_load(path: u64) -> u64 {
         }
         program();
         flush();
-        exit(0);
+        rt_fatal(0);
     }
     let n = sys_collect(buf, 255);
     let st = sys_wait(pid);
@@ -950,7 +1025,7 @@ fn tlc_load(path: u64) -> u64 {
         put(')');
         put('\n');
         tlc_eflush();
-        exit(1);
+        rt_fatal(1);
     }
     if st != 0 {
         // "error <kind> <line>": the kind and line, with no message text.
@@ -982,10 +1057,10 @@ fn tlc_load(path: u64) -> u64 {
         tlc_pmsg(msg, t, x);
         put('\n');
         tlc_eflush();
-        exit(1);
+        rt_fatal(1);
     }
     if lex() != 0 {
-        exit(1);
+        rt_fatal(1);
     }
     program();
     return 0;
@@ -1003,14 +1078,19 @@ fn tlc_check(is_gen: u64) -> u64 {
     }
     let lost = tlc_lost(path);
     // flow.tl's information-flow pass (nothing, 0, without labels).
-    let nerr = ck_nrec + lost + flow_check(path);
+    let nf = flow_check(path);
+    let nr = ck_nrec;
+    if nr >= SF_INF || lost >= SF_INF || nf >= SF_INF {
+        fail(K_LIMIT, 0);
+    }
+    let nerr = nr + lost + nf;
     if nerr > 0 {
         tlc_z(path);
         tlc_s(TS_REJ);
         put_num(nerr);
         tlc_s(TS_REJ2);
         tlc_eflush();
-        exit(1);
+        rt_fatal(1);
     }
     if !is_gen {
         tlc_z(path);
@@ -1032,14 +1112,14 @@ fn tlc_check(is_gen: u64) -> u64 {
         put(' ');
         tlc_gen_refusal();
         tlc_eflush();
-        exit(1);
+        rt_fatal(1);
     }
     let outp = sys_argv(3);
     if sys_write_file(outp, bufaddr(asm_code), asm_len) != 0 {
         tlc_z(outp);
         tlc_s(TS_NOWRITE);
         tlc_eflush();
-        exit(1);
+        rt_fatal(1);
     }
     tlc_z(outp);
     put(':');
@@ -1074,7 +1154,12 @@ fn tlc_cost() -> u64 {
         put(96);
         put(':');
         put(' ');
-        put_num(ck_wrd[o] + ck_wwr[o]);
+        let wr = ck_wrd[o];
+        let ww = ck_wwr[o];
+        if wr >= SF_INF || ww >= SF_INF {
+            fail(K_LIMIT, 0);
+        }
+        put_num(wr + ww);
         tlc_l3(10);
         put_num(ck_wrd[o]);
         tlc_l3(5);
@@ -1091,8 +1176,8 @@ fn tlc_cost() -> u64 {
         o = o + 1;
     }
     flush();
-    if ck_nrec + ck_nlost > 0 {
-        exit(1);
+    if ck_nrec != 0 || ck_nlost != 0 {
+        rt_fatal(1);
     }
     return 0;
 }
@@ -1103,10 +1188,14 @@ fn tlc_run() -> u64 {
         tlc_z(sys_argv(2));
         tlc_s(TS_NOREAD);
         tlc_eflush();
-        exit(1);
+        rt_fatal(1);
     }
-    src[len] = 0;
-    len = len + 1;
+    let l = len;
+    if l >= MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
+    src[l] = 0;
+    len = l + 1;
     read_all();
     return ir_go();
 }
@@ -1118,9 +1207,12 @@ fn tlc_dst() -> u64 {
         tlc_z(sys_argv(2));
         tlc_s(TS_NOREAD);
         tlc_eflush();
-        exit(1);
+        rt_fatal(1);
     }
     let n = len;
+    if n >= MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
     src[n] = 0;
     return dst_main(n, n, n, 2);
 }
@@ -1160,7 +1252,7 @@ fn main() -> u64 {
     if tlc_is(cmd, TS_C_BENCH) {
         tlc_s(TS_BENCH);
         tlc_eflush();
-        exit(2);
+        rt_fatal(2);
     }
     if argc() < 3 {
         return tlc_usage();

@@ -76,6 +76,7 @@ document until it has them.
 | Node functions @total, second pass: what tlc infer0 proves on the validator build gets @total (with @span where its proof rests on a requirement unchecked callers never prove), and the 36 slot accessors whose proofs rested on their callers' argument ranges get written @pre bounds; fixpoint over the validator and follower builds | node 2,366 of 56,758 function lines checked (4.2%, from 1,978, 3.5%), 54 more @total functions; src-tl 21,445 of 246,686 (8.7%, from 8.5%) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass; check0 on the validator build alloc_in_run 0, violations unchanged (89) |
 | Node leaf helpers: @total over the validator build, byte loops @trusted with reasons (scripts/meter.sh) | node 1,515 of 56,296 function lines checked (2.7%, from 1,150, 2.0%), 68 @trusted in 8 functions; src-tl 5,278 of 239,928 (2.2%, from 2.0%) | [#347](https://github.com/tempoxyz/tempolang/pull/347) | (next docs change) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 violations 0 |
 | autototal over the node builds: @total on every node, store, lib, crypto, drivers and net function tlc check0 proves in all 45 build inputs (scripts/autototal.sh) | src-tl 17,303 of 243,508 function lines checked (7.1%, from 15,879, 6.5%); node 1,885 of 56,404 (3.3%, from 1,515, 2.7%); follower and validator ELFs byte-identical | [#366](https://github.com/tempoxyz/tempolang/pull/366) | (next docs change) | Hand: scripts/meter.sh --check; tests/node/check0/run.sh violations 0 |
+| Compiler checks: range facts, capacity guards and autototal over src-tl/tlc.files; x86.tl, u256.tl and tl0c/effects.tl fully checked (scripts/autototal.sh, scripts/meter.sh) | compiler trap sites proven 29.4% -> 71.8% (unproven 3,635 of 12,882); checked compiler functions 524 of 1,166 (523 @total, from 65); src-tl 27,584 of 250,740 function lines checked (11.0%, from 21,057, 8.5%); seed fixed point byte-identical | [#336](https://github.com/tempoxyz/tempolang/pull/336) | (next docs change) | Hand: scripts/bootstrap.sh; scripts/meter.sh --check; scripts/autototal.sh src-tl/tlc.files |
 
 Unreferenced (no number here, or no run on record):
 
@@ -633,14 +634,84 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 8.0% of src-tl function lines.
+Ratchet: checked >= 10.5% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 21,057 | 8.5% |
-| `@trusted` | 2,195 | 0.9% |
-| legacy, unchecked (`@legacy;` files) | 223,147 | 90.6% |
-| total | 246,399 | |
+| checked (by default or `@total`) | 27,584 | 11.0% |
+| `@trusted` | 2,226 | 0.9% |
+| legacy, unchecked (`@legacy;` files) | 220,930 | 88.1% |
+| total | 250,740 | |
+
+Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
+with intervals per local, and also: scalar globals tracked like locals
+inside a function until a call; inferred ranges for globals without an
+initializer or `@range` (a global indexing arrays of length up to L gets
+the candidate `<= L`, an array whose elements index such arrays the
+element range; walks drop every candidate some store can break until none
+breaks, so the rest hold inductively in that build); an invariant for each
+local a loop assigns (one quiet walk of the body from any state); guards
+that end in a function that never returns (`if n == CAP { t0_fail(45); }`),
+and an else that leaves; `x + K op e` comparisons; each function's return
+interval at its calls; u8 parameters; and a `priv` function's parameters
+in the range its callers (all in its file) pass. `tlc check0` lists every
+unproven site as `site L kind K` and the summary ends `inferred N dropped
+M`. A function whose body ends in `return f(...)` of such a function never
+returns either (parse.tl's `fail_m`), so its guards count too. With
+capacity guards added before the unguarded pushes of the compiler's lexers,
+parsers and prover (and the symbol interner's counters updated before its
+byte loop, whose call would forget them), the proven trap sites of
+src-tl/tlc.files went from 29.4% to 42.0% (unproven 6,394 of 11,033). The
+rest are mostly indexes by the parser position and by token values (which
+hold symbols or literal values, so no range is inferred) and functions that
+call unchecked ones. `ok_range_facts.tl`, `ok_noret_return.tl` and
+`reject_range_unguarded.tl` (65) pin it; `reject_glob_track_calls.tl` and
+`reject_glob_track_stores.tl` (65) keep a tracked scalar global in the
+store-join of the inferred ranges, `ok_cond_bracket_and.tl` splits a
+condition only outside brackets, and an invariant walk runs only for a
+loop body under 512 tokens outside another one, so deep nests stay linear.
+
+`scripts/autototal.sh [--apply] LIST[:LIST...] [REGEX]` reports, per file,
+the share of trap sites proven, the blockers of unchecked functions by kind
+and the functions one or two sites short; with `--apply` it marks `@total`
+every function with no unproven site, then drops the mark from every
+function whose check fails (usually a call to an unchecked one, 66) until
+every listed build checks clean. It is the one marker for inferred
+functions too. Applied to the compiler it marked 65 functions (checked 5,278 to
+5,894 lines on main with the latest passes).
+
+The compiler's own trap sites then went further, by edits a checker can read
+rather than new rules: a capacity guard (`if v >= LEN { fail }`) before each
+index by a parameter or a local that is never reassigned, bounded by the
+array's length (an id by its table's capacity); `if n > F { fail }` before a
+`while i < n fuel F` loop that starts at 0; `exit(N)` in compiler files through
+rt.tl's `rt_fatal`, so a raw syscall no longer blocks `@total`; tl0c's error
+writer and x86.tl's table-full message as two small `@trusted` functions; and
+tl0c's `err_num` iterative instead of recursive, which bounds `fail_at` and
+every function that calls it. The proven trap sites of src-tl/tlc.files went
+from 44.1% to 66.1% (unproven 6,837 of 12,225 to 4,329 of 12,755; the guards
+add 530 proven sites of their own, 64.6% on the old count), compiler
+`@total` functions from 75 to 288 (x86.tl 90 of 101), bounded functions from
+751 to 821, and src-tl from 5,894 to 7,829 checked lines (3.2%).
+
+The next pass did the same by hand, function by function, where the
+report lists a function one or two sites short: guards at a function's entry
+instead of per line, `pos + 4 > len` rewritten as `pos > len || len - pos < 4`,
+wrapping 32-bit arithmetic masked on its operands (`(d & M32) + (k & M32)`,
+the same value mod 2^32), loop counters bounded by their fuel, and two
+`@trusted` raw accesses in tlc.tl (its error flush and diagnostic field load).
+Every guard aborts the way its file already does on a limit, and fires only
+where the old code trapped or on values no input produces; the compiler built
+from it emits byte-identical output (the seed's fixed point, and `tlc check`
+output on tests/lang2 and tests/lang3). The proven trap sites of
+src-tl/tlc.files went from 66.1% to 71.8% (unproven 3,635 of 12,882), checked
+compiler functions from 299 to 524 of 1,166 (523 `@total` marks), and
+x86.tl, u256.tl and tl0c/effects.tl check every function, so they carry no
+`@legacy;` marker. src-tl went from 21,057 to 27,584 checked function lines
+(8.5% to 11.0%; tl0c/ 22.0%, the top-level compiler files 24.5%). The rest
+of the compiler's unproven sites are mostly indexes by token values and parser
+positions read from tables (no range is inferred for an array element that
+is not itself an index) and loops over counts held in globals.
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -978,6 +1049,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_close` | syscall: close(2) |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_write_part` | syscall: write(2) |
+| `src-tl/tl0c/lex.tl` | `err_flush` | raw write(2) of err_buf[0..n_err], n_err <= 128 |
+| `src-tl/tlc.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
+| `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
+| `src-tl/x86.tl` | `asm_full` | raw write(2) of asm_full_msg[i..e], e <= 128 |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables

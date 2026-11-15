@@ -105,11 +105,23 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     if sym_len[y] != n {
         return 0;
     }
+    let b = sym_start[y];
     let k = 0;
-    while k < n && sym_pool[sym_start[y] + k] == un_text[off + k] fuel 16 {
+    while k < n fuel 16 {
+        if k >= 16 || off >= 16 || b >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        let p = b + k;
+        let q = off + k;
+        if p >= POOL_CAP || q >= 16 {
+            fail_at(1, 0);
+        }
+        if sym_pool[p] != un_text[q] {
+            return 0;
+        }
         k = k + 1;
     }
-    return k == n;
+    return 1;
 }
 
 // The length in tokens of the item at t if it is "unit NAME;",
@@ -119,11 +131,17 @@ fn un_item_at(t: u64) -> u64 {
     if un_wunit == 0 && un_wseal == 0 {
         return 0;
     }
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[t] != TK_IDENT || tok_kind[t + 1] != TK_IDENT {
         return 0;
     }
     if tok_val[t] + 1 != un_wunit && tok_val[t] + 1 != un_wseal {
         return 0;
+    }
+    if t >= MAX_TOK - 2 {
+        fail_at(1, 0);
     }
     if tok_kind[t + 2] == TK_P && tok_val[t + 2] == P_SEMI {
         return 3;
@@ -132,13 +150,22 @@ fn un_item_at(t: u64) -> u64 {
         return 0;
     }
     if tok_val[t] + 1 == un_wseal {
+        if t >= MAX_TOK - 4 {
+            fail_at(1, 0);
+        }
         if tok_kind[t + 4] == TK_P && tok_val[t + 4] == P_SEMI {
             return 5;
         }
         return 0;
     }
+    if t >= MAX_TOK - 4 {
+        fail_at(1, 0);
+    }
     if tok_kind[t + 4] != TK_P || tok_val[t + 4] != P_STAR {
         return 0;
+    }
+    if t >= MAX_TOK - 5 {
+        fail_at(1, 0);
     }
     if tok_kind[t + 5] != TK_IDENT || tok_kind[t + 6] != TK_P || tok_val[t + 6] != P_SEMI {
         return 0;
@@ -174,6 +201,9 @@ fn un_scan() -> u64 {
             if n <= S_NW_LAST || un_kind[n] != 0 {
                 fail_at(114, tok_line[t]);
             }
+            if n >= SYM_CAP {
+                fail_at(1, 0);
+            }
             un_kind[n] = 1;
             if tok_val[t] + 1 == un_wseal {
                 un_kind[n] = 2;
@@ -202,7 +232,7 @@ fn un_scan() -> u64 {
 }
 
 // The file (index) of token t.
-fn un_file_of(t: u64) -> u64 {
+@total fn un_file_of(t: u64) -> u64 {
     let f = 0;
     while f < n_fs && fs_tok[f] <= t fuel MAX_FILES {
         f = f + 1;
@@ -238,7 +268,13 @@ fn un_ty() -> u64 {
 
 // The unit of the elements of an array type at token t ("[" Unit ";" ...).
 fn un_elem_at(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[t] == TK_P && tok_val[t] == P_LS && tok_kind[t + 1] == TK_IDENT && un_kind[tok_val[t + 1]] != 0 {
+        if t >= MAX_TOK - 1 {
+            fail_at(1, 0);
+        }
         return tok_val[t + 1] + 1;
     }
     return 0;
@@ -251,15 +287,19 @@ fn un_sigs() -> u64 {
         let s = fl_sym[i];
         tp = fl_tok[i];
         want_p(P_LP);
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         un_isfn[s] = 1;
         un_pb[s] = un_npu;
         while eat_p(P_RP) == 0 fuel MAX_TOK {
             p_ident();
             want_p(P_COLON);
-            if un_npu == UN_PU {
+            let u = un_ty();
+            if un_npu >= UN_PU {
                 t0_lim(20);
             }
-            un_pu[un_npu] = un_ty();
+            un_pu[un_npu] = u;
             un_nann = un_nann + (un_pu[un_npu] != 0);
             un_npu = un_npu + 1;
             if eat_p(P_COMMA) == 0 {
@@ -284,6 +324,9 @@ fn un_sigs() -> u64 {
         } else if d == 0 && tok_kind[t] == TK_IDENT && tok_val[t] == S_VAR {
             let n = tok_val[t + 1];
             tp = t + 3;
+            if n >= SYM_CAP {
+                fail_at(1, 0);
+            }
             un_gve[n] = un_elem_at(tp);
             un_gv[n] = un_ty();
             un_nann = un_nann + (un_gv[n] != 0 || un_gve[n] != 0);
@@ -322,12 +365,15 @@ fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
     return 0;
 }
 
-fn un_sealed(u: u64) -> u64 {
+@total fn un_sealed(u: u64) -> u64 {
+    if u > SYM_CAP {
+        fail_at(1, 0);
+    }
     return u != 0 && un_kind[u - 1] == 2;
 }
 
 // The product unit of a * b, or 0.
-fn un_prod(a: u64, b: u64) -> u64 {
+@total fn un_prod(a: u64, b: u64) -> u64 {
     let k = 0;
     while k < un_npr fuel UN_PR {
         if (un_py[k] == a && un_pz[k] == b) || (un_py[k] == b && un_pz[k] == a) {
@@ -339,7 +385,7 @@ fn un_prod(a: u64, b: u64) -> u64 {
 }
 
 // The quotient unit of a / b, or 0.
-fn un_quot(a: u64, b: u64) -> u64 {
+@total fn un_quot(a: u64, b: u64) -> u64 {
     let k = 0;
     while k < un_npr fuel UN_PR {
         if un_px[k] == a && un_py[k] == b {
@@ -353,11 +399,15 @@ fn un_quot(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn un_binop(op: u64, a: u64, b: u64, line: u64) -> u64 {
+@total fn un_binop(op: u64, a: u64, b: u64, line: u64) -> u64 {
     let cmp = op == P_EQEQ || op == P_NE || op == P_LT || op == P_LE || op == P_GT || op == P_GE;
     if cmp || op == P_PLUS || op == P_MINUS {
         if a != 0 || b != 0 {
-            un_sites = un_sites + 1;
+            let ns = un_sites;
+            if ns >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            un_sites = ns + 1;
         }
         if a != 0 && b != 0 && a != b && un_sealed(a) == 0 && un_sealed(b) == 0 {
             un_fail(111, line);
@@ -417,6 +467,9 @@ fn un_expr(min: u64) -> u64 {
     }
     un_rname = 0;
     if tp == s0 + 1 && tok_kind[s0] == TK_IDENT {
+        if s0 >= MAX_TOK {
+            fail_at(1, 0);
+        }
         un_rname = tok_val[s0] + 1;
     }
     return u;
@@ -440,8 +493,14 @@ fn un_unary() -> u64 {
         if eat_p(P_LP) {
             u = un_call(n);
         } else if un_isl[n] {
+            if n >= SYM_CAP {
+                fail_at(1, 0);
+            }
             u = un_lu[n];
         } else {
+            if n >= SYM_CAP {
+                fail_at(1, 0);
+            }
             u = un_gv[n];
             b = n;
         }
@@ -469,6 +528,9 @@ fn un_unary() -> u64 {
 // A call after "(": each argument against its parameter's unit.
 fn un_call(n: u64) -> u64 {
     let line = tok_line[tp - 1];
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     let user = un_isfn[n] != 0 && (n < S_EXIT || n > S_NW_LAST);
     let k = 0;
     while eat_p(P_RP) == 0 fuel MAX_TOK {
@@ -493,9 +555,12 @@ fn un_call(n: u64) -> u64 {
 }
 
 // Log symbol n's local state so the enclosing block's end restores it.
-fn un_log(n: u64) -> u64 {
+@total fn un_log(n: u64) -> u64 {
     if un_nlog == UN_LOG {
         t0_lim(21);
+    }
+    if n >= SYM_CAP {
+        fail_at(1, 0);
     }
     un_ls[un_nlog] = n;
     un_lo[un_nlog] = un_lu[n];
@@ -505,8 +570,11 @@ fn un_log(n: u64) -> u64 {
     return 0;
 }
 
-fn un_bind(n: u64, u: u64) -> u64 {
+@total fn un_bind(n: u64, u: u64) -> u64 {
     un_log(n);
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     un_lu[n] = u;
     un_isl[n] = 1;
     un_chk[n] = 0;
@@ -515,6 +583,9 @@ fn un_bind(n: u64, u: u64) -> u64 {
 
 fn un_set_chk(n: u64, c: u64) -> u64 {
     un_log(n);
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     un_chk[n] = c;
     return 0;
 }
@@ -606,11 +677,17 @@ fn un_block() -> u64 {
     return 0;
 }
 
-fn un_isp(t: u64, p: u64) -> u64 {
+@total fn un_isp(t: u64, p: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return tok_kind[t] == TK_P && tok_val[t] == p;
 }
 
-fn un_isnum(t: u64, v: u64) -> u64 {
+@total fn un_isnum(t: u64, v: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return tok_kind[t] == TK_NUM && tok_val[t] == v;
 }
 
@@ -622,6 +699,9 @@ fn un_if() -> u64 {
     let c = tp;
     let pos = 0;
     let neg = 0;
+    if c >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[c] == TK_IDENT {
         if un_isp(c + 1, P_LB) {
             pos = 1;
@@ -665,6 +745,9 @@ fn un_func(i: u64) -> u64 {
         let p = p_ident();
         want_p(P_COLON);
         un_ty();
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         un_bind(p, un_pu[un_pb[s] + k]);
         k = k + 1;
         if eat_p(P_COMMA) == 0 {
@@ -712,7 +795,7 @@ fn un_check() -> u64 {
 
 // tlc check0's line for units: "units: D types (S sealed), A annotations,
 // C checked sites" (nothing for a program that declares none).
-fn un_report() -> u64 {
+@total fn un_report() -> u64 {
     if un_any == 0 {
         return 0;
     }
@@ -739,7 +822,7 @@ fn un_report() -> u64 {
 }
 
 // Piece k of a "|"-separated text.
-fn un_say(t: u64, k: u64) -> u64 {
+@total fn un_say(t: u64, k: u64) -> u64 {
     let i = 0;
     let n = 0;
     while n < k && i < 80 fuel 80 {

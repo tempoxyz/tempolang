@@ -65,7 +65,7 @@ fn gen_local(s: u64) -> u64 {
     return 0;
 }
 
-fn gen_push_local(s: u64, d: u64) -> u64 {
+@total fn gen_push_local(s: u64, d: u64) -> u64 {
     if n_loc == MAX_LOC {
         t0_lim(10);
     }
@@ -75,12 +75,29 @@ fn gen_push_local(s: u64, d: u64) -> u64 {
     return 0;
 }
 
-fn gen_slot() -> u64 {
-    n_slots = n_slots + 1;
-    if n_slots > max_slots {
-        max_slots = n_slots;
+// rt_vars + k (the runtime's words lie in the data segment).
+@total fn t0_rt_at(k: u64) -> u64 {
+    let r = rt_vars;
+    if r >= T0_DATA_BASE + T0_MAX_DATA || k > 4096 {
+        fail_at(1, 0);
     }
-    return asm_neg32(8 * n_slots);
+    return r + k;
+}
+
+// x86-64 frame slots are 8 bytes: past this count 8 * n would wrap.
+const T0_SLOT_MAX = 2305843009213693951;
+
+@total fn gen_slot() -> u64 {
+    let ns = n_slots;
+    if ns >= T0_SLOT_MAX {
+        fail_at(1, 0);
+    }
+    let n1 = ns + 1;
+    n_slots = n1;
+    if n1 > max_slots {
+        max_slots = n1;
+    }
+    return asm_neg32(8 * n1);
 }
 
 // ---- locals in registers ----
@@ -109,13 +126,19 @@ var rc_used: [u64; 16];
 var rc_save_base: u64;
 
 // The counter index of displacement d (slots 1.., then parameters), or RC_N.
-fn rc_key(d: u64) -> u64 {
+@total fn rc_key(d: u64) -> u64 {
     if d >= 0x80000000 {
+        if d > 0x100000000 {
+            fail_at(1, 0);
+        }
         let k = (0x100000000 - d) / 8;
         if k < RC_SLOTS {
             return k;
         }
         return RC_N;
+    }
+    if d < 16 {
+        fail_at(1, 0);
     }
     let k = (d - 16) / 8;
     if k < RC_N - RC_SLOTS {
@@ -261,7 +284,7 @@ fn t0_loc_fuel(d: u64) -> u64 {
 }
 
 // mov [rbp + d], r (save 1) or mov r, [rbp + d] (save 0).
-fn rc_frame_reg(save: u64, r: u64, d: u64) -> u64 {
+@total fn rc_frame_reg(save: u64, r: u64, d: u64) -> u64 {
     asm_rex(1, r, 0);
     if save {
         asm_byte(0x89);
@@ -360,7 +383,10 @@ fn rc_clear() -> u64 {
 }
 
 // rax = the address of global s (Gen::place on a name); its type.
-fn gen_place_global(s: u64) -> u64 {
+@total fn gen_place_global(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if gv_def[s] == 0 {
         t0_fail(30);
     }
@@ -368,12 +394,18 @@ fn gen_place_global(s: u64) -> u64 {
         // lea rax, [disp32]: folds into a load or store (t0_lea).
         t0_lea(16, 16, 0, gv_addr[s]);
     } else {
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         asm_movabs_rax(gv_addr[s]);
     }
     return gv_ty[s];
 }
 
-fn gen_load(t: u64) -> u64 {
+@total fn gen_load(t: u64) -> u64 {
+    if t >= MAX_TY {
+        fail_at(1, 0);
+    }
     let k = ty_kind[t];
     if t0_ea_end != 0 && t0_ea_end == asm_len && (k == TYK_U64 || k == TYK_U8) {
         // Fold the element address's lea into the load.
@@ -405,11 +437,18 @@ fn gen_load(t: u64) -> u64 {
 
 // For a name that is not a local or const: 1 a global u64, 2 a global u8,
 // at an address below 2^31; else 0.
-fn t0_gscalar(s: u64) -> u64 {
+@total fn t0_gscalar(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if s <= S_CONTINUE || gv_def[s] == 0 || gv_addr[s] >= 0x7ffffff0 {
         return 0;
     }
-    let k = ty_kind[gv_ty[s]];
+    let gt = gv_ty[s];
+    if gt >= MAX_TY {
+        fail_at(1, 0);
+    }
+    let k = ty_kind[gt];
     if k == TYK_U64 {
         return 1;
     }
@@ -420,7 +459,7 @@ fn t0_gscalar(s: u64) -> u64 {
 }
 
 // rax (dst 0) or rcx (dst 1) = the global scalar of kind g at address a.
-fn t0_gload(dst: u64, g: u64, a: u64) -> u64 {
+@total fn t0_gload(dst: u64, g: u64, a: u64) -> u64 {
     if g == 1 {
         asm_b3(0x48, 0x8b, 0x04 | (dst << 3));
     } else {
@@ -444,6 +483,9 @@ fn gen_value(k: u64) -> u64 {
             }
             return 0;
         }
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if cn_def[s] {
             asm_movabs_rax(cn_val[s]);
             t0_ub_set(cn_val[s]);
@@ -464,7 +506,7 @@ fn gen_value(k: u64) -> u64 {
 }
 
 // Finish a lazy result as a place: rax = its address; its type.
-fn gen_to_place(k: u64) -> u64 {
+@total fn gen_to_place(k: u64) -> u64 {
     if k == T0_K_NAME {
         return gen_place_global(r_sym);
     }
@@ -523,21 +565,21 @@ var t0_ea_s: u64;
 var t0_ea_d: u64;
 
 // rax's value is at most v (until the next byte is emitted).
-fn t0_ub_set(v: u64) -> u64 {
+@total fn t0_ub_set(v: u64) -> u64 {
     t0_ub = v;
     t0_ub_end = asm_len;
     return 0;
 }
 
 // An upper bound of rax's value, or T0_NOB.
-fn t0_ub_get() -> u64 {
+@total fn t0_ub_get() -> u64 {
     if t0_ub_end != 0 && t0_ub_end == asm_len {
         return t0_ub;
     }
     return T0_NOB;
 }
 
-fn t0_min(a: u64, b: u64) -> u64 {
+@total fn t0_min(a: u64, b: u64) -> u64 {
     if a < b {
         return a;
     }
@@ -720,14 +762,22 @@ fn t0_block_end(t: u64) -> u64 {
 var t0_cv_ok: u64;
 fn t0_cval(t: u64) -> u64 {
     t0_cv_ok = 0;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[t] == TK_NUM {
         t0_cv_ok = 1;
         return tok_val[t];
     }
     let s = tok_val[t];
-    if tok_kind[t] == TK_IDENT && s > S_CONTINUE && gen_local(s) == 0 && cn_def[s] {
-        t0_cv_ok = 1;
-        return cn_val[s];
+    if tok_kind[t] == TK_IDENT && s > S_CONTINUE && gen_local(s) == 0 {
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if cn_def[s] {
+            t0_cv_ok = 1;
+            return cn_val[s];
+        }
     }
     return 0;
 }
@@ -737,6 +787,9 @@ fn t0_cval(t: u64) -> u64 {
 var t0_cmp_c: u64;
 var t0_cmp_op: u64;
 fn t0_cmp3(a: u64) -> u64 {
+    if a >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
     if tok_kind[a + 1] != TK_P {
         return 0;
     }
@@ -746,6 +799,9 @@ fn t0_cmp3(a: u64) -> u64 {
     }
     let x = a;
     let c = a + 2;
+    if a >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[a] != TK_IDENT || tok_val[a] <= S_CONTINUE || gen_local(tok_val[a]) == 0 {
         x = a + 2;
         c = a;
@@ -849,7 +905,7 @@ fn t0_find_lb(t: u64) -> u64 {
 
 // op reg, [base + idx * 2^sc + disp32]: opcode o1 (o2 != 0: o1 o2), REX.W
 // w; base and idx 16 for none (never rsp, rbp, r12 or r13 as base).
-fn t0_ea_emit(w: u64, o1: u64, o2: u64, reg: u64, b: u64, ix: u64, sc: u64, disp: u64) -> u64 {
+@total fn t0_ea_emit(w: u64, o1: u64, o2: u64, reg: u64, b: u64, ix: u64, sc: u64, disp: u64) -> u64 {
     let rex = 0x40 | (w << 3) | ((reg >> 3) << 2);
     if ix != 16 {
         rex = rex | ((ix >> 3) << 1);
@@ -895,7 +951,7 @@ fn t0_ea_emit(w: u64, o1: u64, o2: u64, reg: u64, b: u64, ix: u64, sc: u64, disp
 }
 
 // rax = base + idx * 2^sc + disp (base rax, rcx or 16 none), foldable.
-fn t0_lea(b: u64, ix: u64, sc: u64, disp: u64) -> u64 {
+@total fn t0_lea(b: u64, ix: u64, sc: u64, disp: u64) -> u64 {
     if b == 0 && ix == 16 && disp == 0 {
         return 0;
     }
@@ -915,6 +971,9 @@ fn t0_lea(b: u64, ix: u64, sc: u64, disp: u64) -> u64 {
 var t0_af_m: u64;
 var t0_af_c: u64;
 fn t0_affine(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[t] != TK_IDENT || tok_val[t] <= S_CONTINUE {
         return 0;
     }
@@ -955,10 +1014,17 @@ fn t0_ub_bound(d: u64, m: u64, c: u64) -> u64 {
 
 // After a passed check that x * m + c < n (x the local d - 1): x's bound.
 fn t0_bm_learn(d: u64, m: u64, c: u64, n: u64) -> u64 {
-    if d == 0 || n == 0 || c > n - 1 {
+    if d == 0 || n == 0 {
         return 0;
     }
-    let u = (n - 1 - c) / m;
+    let n1 = n - 1;
+    if c > n1 {
+        return 0;
+    }
+    if m == 0 {
+        fail_at(1, 0);
+    }
+    let u = (n1 - c) / m;
     let old = t0_bm_get(d - 1);
     if u < old {
         t0_bm_set(d - 1, u);
@@ -997,7 +1063,11 @@ fn t0_store(tk: u64) -> u64 {
             t0_ea_end = 0;
         }
         t0_load_simple(tp, P_SEMI, 2);
-        tp = tp + 2;
+        let t2 = tp;
+        if t2 >= MAX_TOK - 1 {
+            fail_at(1, 0);
+        }
+        tp = t2 + 2;
     } else if fold && b == 16 && ix != 0 && ix != 1 {
         asm_len = t0_ea_at;
         t0_ea_end = 0;
@@ -1035,7 +1105,7 @@ fn t0_store(tk: u64) -> u64 {
 // it either runs to its end or traps (every trap is the same ud2), and it
 // makes no syscall in between; and every access it scans runs once the
 // check does. The scan reads tokens from t; 1 when it emitted the check.
-fn t0_pure_call(s: u64) -> u64 {
+@total fn t0_pure_call(s: u64) -> u64 {
     return s == S_WADD || s == S_WSUB || s == S_WMUL || s == S_SAR || s == S_SLT || s == S_NEG || s == S_MULHI || s == S_ADC || s == S_SBB || s == S_CARRY || s == S_ROTL || s == S_ROTR || s == S_NOT;
 }
 fn t0_hoist(t: u64, xs: u64, d: u64, m: u64, c: u64, n: u64) -> u64 {
@@ -1107,6 +1177,9 @@ fn t0_hoist(t: u64, xs: u64, d: u64, m: u64, c: u64, n: u64) -> u64 {
             }
             if nk == TK_P && nv == P_LS && v > S_CONTINUE && gen_local(v) == 0 && gv_def[v] && ty_kind[gv_ty[v]] == TYK_ARR {
                 if t0_affine(i + 2) == d {
+                    if v >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
                     let n2 = ty_b[gv_ty[v]];
                     if n2 == 0 || t0_af_c > n2 - 1 {
                         break;
@@ -1172,7 +1245,7 @@ fn t0_open_pure(t: u64) -> u64 {
 }
 
 // cmp r, n (n below 2^31); jae trap.
-fn t0_bounds_reg(r: u64, n: u64) -> u64 {
+@total fn t0_bounds_reg(r: u64, n: u64) -> u64 {
     asm_byte(0x48 | (r >> 3));
     if r == 0 {
         asm_byte(0x3d);
@@ -1295,7 +1368,10 @@ fn t0_index(gb0: u64, n: u64, sz: u64) -> u64 {
 // ---- expressions ----
 
 // The binary operator at tp: its precedence level + 1, or 0.
-fn gen_binop() -> u64 {
+@total fn gen_binop() -> u64 {
+    if tp >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[tp] != TK_P {
         return 0;
     }
@@ -1331,7 +1407,7 @@ fn gen_binop() -> u64 {
 }
 
 // rax = rax op rcx.
-fn gen_op(op: u64) -> u64 {
+@total fn gen_op(op: u64) -> u64 {
     if op == P_PLUS {
         asm_add_checked(t0_g_trap);
     } else if op == P_MINUS {
@@ -1414,6 +1490,9 @@ fn t0_simple_rhs(lv: u64) -> u64 {
         r_sym = d - 1;
         return 2;
     }
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if cn_def[s] {
         r_sym = cn_val[s];
         return 1;
@@ -1428,7 +1507,7 @@ fn t0_simple_rhs(lv: u64) -> u64 {
 }
 
 // The REX.W opcode of op rax, r/m64 (mem form) for op, or 0.
-fn t0_op_rm(op: u64) -> u64 {
+@total fn t0_op_rm(op: u64) -> u64 {
     if op == P_PLUS {
         return 0x03;
     }
@@ -1451,7 +1530,7 @@ fn t0_op_rm(op: u64) -> u64 {
 }
 
 // The condition code of a comparison operator, or 99.
-fn t0_op_cc(op: u64) -> u64 {
+@total fn t0_op_cc(op: u64) -> u64 {
     if op == P_EQEQ {
         return CC_E;
     }
@@ -1474,7 +1553,7 @@ fn t0_op_cc(op: u64) -> u64 {
 }
 
 // After rax op= operand: the trap check or the comparison's setcc.
-fn t0_op_tail(op: u64) -> u64 {
+@total fn t0_op_tail(op: u64) -> u64 {
     if op == P_PLUS || op == P_MINUS {
         asm_jcc(CC_B, t0_g_trap);
         return 0;
@@ -1492,9 +1571,13 @@ fn t0_op_tail(op: u64) -> u64 {
 // Jump to l when rax is false. Right after a comparison's setcc; movzx
 // (nothing bound or emitted since) those 6 bytes are dropped and the
 // comparison's flags jump directly: jcc (not cc), l.
-fn t0_jfalse(l: u64) -> u64 {
+@total fn t0_jfalse(l: u64) -> u64 {
     if t0_cc_end != 0 && t0_cc_end == asm_len {
-        asm_len = asm_len - 6;
+        let al = asm_len;
+        if al < 6 {
+            fail_at(1, 0);
+        }
+        asm_len = al - 6;
         t0_cc_end = 0;
         asm_jcc(t0_cc ^ 1, l);
         return 0;
@@ -1536,9 +1619,13 @@ fn t0_cmp_loc(d: u64, sk: u64, v: u64, cc: u64) -> u64 {
 }
 
 // Jump to l when rax is true (t0_jfalse's twin).
-fn t0_jtrue(l: u64) -> u64 {
+@total fn t0_jtrue(l: u64) -> u64 {
     if t0_cc_end != 0 && t0_cc_end == asm_len {
-        asm_len = asm_len - 6;
+        let al = asm_len;
+        if al < 6 {
+            fail_at(1, 0);
+        }
+        asm_len = al - 6;
         t0_cc_end = 0;
         asm_jcc(t0_cc, l);
         return 0;
@@ -1720,6 +1807,9 @@ var r2_end: u64;
 // Whether token t is a lone number, const or local (sa_k, sa_v as
 // t0_simple_at sets them), whatever follows it.
 fn t0_simple_tok(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[t] == TK_NUM {
         sa_k = 1;
         sa_v = tok_val[t];
@@ -1734,16 +1824,20 @@ fn t0_simple_tok(t: u64) -> u64 {
         sa_v = d - 1;
         return 1;
     }
-    if cn_def[tok_val[t]] {
+    let v = tok_val[t];
+    if v >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if cn_def[v] {
         sa_k = 1;
-        sa_v = cn_val[tok_val[t]];
+        sa_v = cn_val[v];
         return 1;
     }
     return 0;
 }
 
 // The binary operator level at token t (gen_binop's), or 0.
-fn t0_level_at(t: u64) -> u64 {
+@total fn t0_level_at(t: u64) -> u64 {
     let save = tp;
     tp = t;
     let l = gen_binop();
@@ -1752,7 +1846,10 @@ fn t0_level_at(t: u64) -> u64 {
 }
 
 // Whether token t starts a postfix ([, . or a call's ().
-fn t0_postfix_at(t: u64) -> u64 {
+@total fn t0_postfix_at(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[t] != TK_P {
         return 0;
     }
@@ -1876,7 +1973,7 @@ fn t0_gen_rhs2() -> u64 {
 }
 
 // The condition code cc with its operands swapped (a cc b == b cc' a).
-fn t0_cc_swap(cc: u64) -> u64 {
+@total fn t0_cc_swap(cc: u64) -> u64 {
     if cc == CC_B {
         return ASM_CC_A;
     }
@@ -1909,21 +2006,42 @@ fn t0_rot_at(min: u64) -> u64 {
         }
         i = i + 1;
     }
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if !(tok_kind[t] == TK_P && tok_val[t] == P_LP && tok_kind[t + 4] == TK_P && tok_val[t + 4] == P_RP) {
         return 0;
+    }
+    if t >= MAX_TOK - 6 {
+        fail_at(1, 0);
     }
     if !(tok_kind[t + 6] == TK_P && tok_val[t + 6] == P_LP && tok_kind[t + 10] == TK_P && tok_val[t + 10] == P_RP) {
         return 0;
     }
+    if t >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
     if tok_kind[t + 1] != TK_IDENT || tok_kind[t + 7] != TK_IDENT || tok_val[t + 1] != tok_val[t + 7] {
         return 0;
+    }
+    if t >= MAX_TOK - 3 {
+        fail_at(1, 0);
     }
     if tok_kind[t + 3] != TK_NUM || tok_kind[t + 9] != TK_NUM || tok_kind[t + 2] != TK_P || tok_kind[t + 8] != TK_P {
         return 0;
     }
+    if t >= MAX_TOK - 2 {
+        fail_at(1, 0);
+    }
     let s1 = tok_val[t + 2];
+    if t >= MAX_TOK - 8 {
+        fail_at(1, 0);
+    }
     let s2 = tok_val[t + 8];
     let n1 = tok_val[t + 3];
+    if t >= MAX_TOK - 9 {
+        fail_at(1, 0);
+    }
     let n2 = tok_val[t + 9];
     let k = 0;
     if s1 == P_SHL && s2 == P_SHR {
@@ -1935,6 +2053,9 @@ fn t0_rot_at(min: u64) -> u64 {
     }
     if n1 == 0 || n1 > 63 || n2 == 0 || n2 > 63 || n1 + n2 != 64 {
         return 0;
+    }
+    if t >= MAX_TOK - 5 {
+        fail_at(1, 0);
     }
     let op = tok_val[t + 5];
     if tok_kind[t + 5] != TK_P || !(op == P_PIPE || op == P_CARET || op == P_PLUS) {
@@ -2199,12 +2320,25 @@ fn gen_unary() -> u64 {
 }
 
 // A global [u8; N] named by a buffer argument (Gen::byte_buf): its type.
-fn gen_byte_buf(buf: u64) -> u64 {
+@total fn gen_byte_buf(buf: u64) -> u64 {
+    if buf >= SYM_CAP {
+        fail_at(1, 0);
+    }
     if gv_def[buf] == 0 {
         t0_fail(41);
     }
     let t = gv_ty[buf];
-    if ty_kind[t] != TYK_ARR || ty_kind[ty_a[t]] != TYK_U8 {
+    if t >= MAX_TY {
+        fail_at(1, 0);
+    }
+    if ty_kind[t] != TYK_ARR {
+        t0_fail(42);
+    }
+    let a = ty_a[t];
+    if a >= MAX_TY {
+        fail_at(1, 0);
+    }
+    if ty_kind[a] != TYK_U8 {
         t0_fail(42);
     }
     return t;
@@ -2216,6 +2350,9 @@ fn gen_byte_buf(buf: u64) -> u64 {
 fn gen_arg(k: u64) -> u64 {
     if k == T0_K_NAME {
         let s = r_sym;
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if gen_local(s) == 0 && cn_def[s] == 0 && gv_def[s] != 0 {
             if ty_aggregate(gv_ty[s]) {
                 asm_movabs_rax(gv_addr[s]);
@@ -2231,7 +2368,10 @@ fn gen_arg(k: u64) -> u64 {
     return 0;
 }
 
-fn ty_aggregate(t: u64) -> u64 {
+@total fn ty_aggregate(t: u64) -> u64 {
+    if t >= MAX_TY {
+        fail_at(1, 0);
+    }
     let k = ty_kind[t];
     return k == TYK_ARR || k == TYK_ARRN || k == TYK_STRUCT;
 }
@@ -2273,8 +2413,14 @@ fn t0_arg_end(t: u64) -> u64 {
 // Whether token t is a simple argument followed by end (P_COMMA or P_RP):
 // sa_k 1 an immediate sa_v, 2 a local at displacement sa_v.
 fn t0_simple_at(t: u64, end: u64) -> u64 {
+    if t >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
     if tok_kind[t + 1] != TK_P || tok_val[t + 1] != end {
         return 0;
+    }
+    if t >= MAX_TOK {
+        fail_at(1, 0);
     }
     if tok_kind[t] == TK_NUM {
         sa_k = 1;
@@ -2290,9 +2436,13 @@ fn t0_simple_at(t: u64, end: u64) -> u64 {
         sa_v = d - 1;
         return 1;
     }
-    if cn_def[tok_val[t]] {
+    let v = tok_val[t];
+    if v >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if cn_def[v] {
         sa_k = 1;
-        sa_v = cn_val[tok_val[t]];
+        sa_v = cn_val[v];
         return 1;
     }
     return 0;
@@ -2300,6 +2450,9 @@ fn t0_simple_at(t: u64, end: u64) -> u64 {
 
 // Whether tokens t.. are carry() then ")" (carry the intrinsic).
 fn t0_carry_at(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return tok_kind[t] == TK_IDENT && tok_val[t] == S_CARRY && fn_def[S_CARRY] == 0 && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_LP && tok_kind[t + 2] == TK_P && tok_val[t + 2] == P_RP && tok_kind[t + 3] == TK_P && tok_val[t + 3] == P_RP;
 }
 
@@ -2406,6 +2559,9 @@ var t0_nret: u64;
 
 // The token of parameter k of function i (fl index).
 fn il_ptok(i: u64, k: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
     let t = fl_tok[i] + 1;
     let j = 0;
     let depth = 0;
@@ -2431,8 +2587,14 @@ fn il_ptok(i: u64, k: u64) -> u64 {
 fn il_pmask(i: u64, v: u64) -> u64 {
     let m = 0;
     let k = 0;
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
     while k < fn_np[fl_sym[i]] fuel 64 {
         let t = il_ptok(i, k);
+        if t >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[t] == TK_IDENT && tok_val[t] == v {
             m = m | (1 << k);
         }
@@ -2447,6 +2609,9 @@ fn il_scan() -> u64 {
     let i = 0;
     while i < n_fl fuel MAX_FN {
         let s = fl_sym[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         il_fi[s] = i + 1;
         il_cost[s] = 0;
         il_asg[s] = 0;
@@ -2460,11 +2625,17 @@ fn il_scan() -> u64 {
                 let v = tok_val[t];
                 let nv = tok_val[t + 1];
                 if nv == P_LP && fn_def[v] && il_cost[v] != 0 && il_fi[v] <= i {
+                    if v >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
                     cost = cost + il_cost[v];
                     if cost > IL_MAX {
                         ok = 0;
                     }
                 } else if nv == P_EQ {
+                    if s >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
                     il_asg[s] = il_asg[s] | il_pmask(i, v);
                 }
             }
@@ -2488,17 +2659,20 @@ fn il_can(n: u64) -> u64 {
 
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
 // (cmp qword [addr], MAX_DEPTH - lv + 1; jae trap).
-fn il_guard(lv: u64) -> u64 {
+@total fn il_guard(lv: u64) -> u64 {
     asm_b2(0x48, 0x81);
     asm_b2(0x3c, 0x25);
     asm_u32(ASM_DEPTH_ADDR);
+    if lv > ASM_MAX_DEPTH {
+        fail_at(1, 0);
+    }
     asm_u32(ASM_MAX_DEPTH - lv + 1);
     asm_jcc(CC_AE, t0_g_trap);
     return 0;
 }
 
 // add (ext 0) or sub (ext 5) qword [depth], lv.
-fn il_bump(ext: u64, lv: u64) -> u64 {
+@total fn il_bump(ext: u64, lv: u64) -> u64 {
     asm_b2(0x48, 0x83);
     asm_b2(0x04 | (ext << 3), 0x25);
     asm_u32(ASM_DEPTH_ADDR);
@@ -2508,6 +2682,9 @@ fn il_bump(ext: u64, lv: u64) -> u64 {
 
 // The call of function n after its "(", compiled in place; rax = its result.
 fn il_call(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
     let fi = il_fi[n] - 1;
     let np = fn_np[n];
     let s0 = n_slots;
@@ -2571,8 +2748,14 @@ fn il_call(n: u64) -> u64 {
     il_lvl = il_lvl + 1;
     il_lb = n_loc;
     let k = 0;
+    if np > 64 {
+        fail_at(1, 0);
+    }
     while k < np fuel 64 {
         let j = st + k;
+        if j >= IL_STK {
+            fail_at(1, 0);
+        }
         gen_push_local(tok_val[il_ptok(fi, k)], il_sd[j]);
         if il_sa[j] == 0 {
             t0_bm_set(il_sd[j], il_su[j]);
@@ -2600,7 +2783,11 @@ fn il_call(n: u64) -> u64 {
             fell = 0;
             if tk_is_p(P_RB) == 0 {
                 asm_jmp(g_ret);
-                t0_nret = t0_nret + 1;
+                let ic1 = t0_nret;
+                if ic1 >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                t0_nret = ic1 + 1;
             }
         } else {
             gen_stmt();
@@ -2683,6 +2870,9 @@ fn gen_call(n: u64) -> u64 {
     let u1 = T0_NOB;
     if kind == 2 || (kind == 5 && (n == S_ADC || n == S_SBB)) {
         let e0 = t0_arg_end(tp);
+        if e0 >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[e0] == TK_P && tok_val[e0] == P_COMMA && e0 > tp {
             let a1 = e0 + 1;
             if kind == 2 && t0_simple_at(a1, P_RP) {
@@ -2852,6 +3042,9 @@ fn gen_call(n: u64) -> u64 {
             asm_mov_rax_rsi();
             asm_add_rax_rdx();
             asm_jcc(CC_B, t0_g_trap);
+            if t >= MAX_TY {
+                fail_at(1, 0);
+            }
             asm_movabs_rcx(ty_b[t]);
             asm_cmp_rax_rcx();
             asm_jcc(ASM_CC_A, t0_g_trap);
@@ -2859,8 +3052,14 @@ fn gen_call(n: u64) -> u64 {
             asm_add_rsi_rax();
             asm_call(l_argv);
         } else if n == S_READ {
+            if t >= MAX_TY {
+                fail_at(1, 0);
+            }
             asm_sys_rw(ASM_SYS_READ, ty_b[t], gv_addr[buf], t0_g_trap);
         } else {
+            if t >= MAX_TY {
+                fail_at(1, 0);
+            }
             asm_sys_rw(ASM_SYS_WRITE, ty_b[t], gv_addr[buf], t0_g_trap);
         }
     } else if kind == 5 {
@@ -2958,11 +3157,14 @@ fn gen_call(n: u64) -> u64 {
             // mov rax, r11
             asm_b3(0x4c, 0x89, 0xd8);
         } else {
-            asm_movabs_rcx(rt_vars + 16);
+            asm_movabs_rcx(t0_rt_at(16));
             asm_b3(0x48, 0x8b, 0x01);
             asm_load_rax_mrax();
         }
     } else {
+        if n >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if na != fn_np[n] {
             t0_fail(44);
         }
@@ -2989,6 +3191,9 @@ fn gen_block() -> u64 {
     let ns = n_slots;
     t0_exit = 0;
     while eat_p(P_RB) == 0 fuel MAX_TOK {
+        if tp >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[tp] == TK_EOF {
             t0_fail(16);
         }
@@ -3007,6 +3212,9 @@ fn gen_if() -> u64 {
     let f = asm_label();
     let end = asm_label();
     let c0 = tp;
+    if c0 >= MAX_TOK {
+        fail_at(1, 0);
+    }
     t0_stmt_tp = tp;
     t0_cond(f);
     let c1 = tp;
@@ -3064,6 +3272,9 @@ fn gen_while() -> u64 {
     if fk == TK_NUM {
         fv = fs;
     } else if fk == TK_IDENT && fs > S_CONTINUE {
+        if fs >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if cn_def[fs] == 0 {
             t0_fail(38);
         }
@@ -3149,7 +3360,11 @@ fn gen_stmt() -> u64 {
             want_p(P_SEMI);
         }
         asm_jmp(g_ret);
-        t0_nret = t0_nret + 1;
+        let ic2 = t0_nret;
+        if ic2 >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        t0_nret = ic2 + 1;
         return 0;
     }
     if eat_kw(S_BREAK) {
@@ -3190,7 +3405,11 @@ fn gen_stmt() -> u64 {
             let g = t0_gscalar(r_sym);
             if g != 0 {
                 // [disp32] = rax (a u8 above 255 traps)
-                let a = gv_addr[r_sym];
+                let rs = r_sym;
+                if rs >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                let a = gv_addr[rs];
                 gen_value(gen_expr(1));
                 want_p(P_SEMI);
                 if g == 1 {
@@ -3206,6 +3425,9 @@ fn gen_stmt() -> u64 {
             }
         }
         let t = gen_to_place(k);
+        if t >= MAX_TY {
+            fail_at(1, 0);
+        }
         let tk = ty_kind[t];
         if (tk == TYK_U64 || tk == TYK_U8) && t0_store(tk) {
             return 0;
@@ -3375,6 +3597,9 @@ fn t0_update(d: u64) -> u64 {
 // rax = 0, the ret label, epilogue; the frame size patched last.
 fn gen_func(i: u64) -> u64 {
     let s = fl_sym[i];
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     asm_bind(fn_label[s]);
     il_cur = i;
     // Pass 1 counts local accesses; its code is rewound.
@@ -3404,7 +3629,7 @@ fn gen_func(i: u64) -> u64 {
 // itself (add / cmp / sub qword [DEPTH_ADDR as a disp32]) instead of
 // asm_depth_guard's movabs / load / add / store / movabs / cmp: the same
 // count and the same trap, in 3 instructions and 1 instead of 7 and 4.
-fn t0_depth_guard() -> u64 {
+@total fn t0_depth_guard() -> u64 {
     if ASM_DEPTH_ADDR >= 0x80000000 || ASM_MAX_DEPTH >= 0x80000000 {
         asm_depth_guard(t0_g_trap);
         return 0;
@@ -3423,7 +3648,7 @@ fn t0_depth_guard() -> u64 {
 }
 
 // --depth; mov rsp, rbp; pop rbp; ret.
-fn t0_epilogue() -> u64 {
+@total fn t0_epilogue() -> u64 {
     if ASM_DEPTH_ADDR >= 0x80000000 {
         asm_epilogue();
         return 0;
@@ -3452,6 +3677,9 @@ fn gen_func_body(i: u64) -> u64 {
     bm_off = 0;
     t0_ub_end = 0;
     t0_ea_end = 0;
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     let np = fn_np[s];
     let k = 0;
     want_p(P_LP);
@@ -3478,6 +3706,9 @@ fn gen_func_body(i: u64) -> u64 {
         j = j + 1;
     }
     k = 0;
+    if np > MAX_TOK {
+        fail_at(1, 0);
+    }
     while k < np && rc_mode == 0 fuel MAX_TOK {
         let d = 16 + 8 * k;
         let r = rc_reg[rc_key(d)];
@@ -3507,7 +3738,7 @@ fn gen_func_body(i: u64) -> u64 {
 
 // The shared routines the intrinsics call (Gen::runtime): mmap,
 // arena_alloc and argv.
-fn gen_runtime() -> u64 {
+@total fn gen_runtime() -> u64 {
     // mmap: rax = len -> rax = a fresh zeroed private mapping.
     asm_bind(l_mmap);
     asm_b3(0x48, 0x89, 0xc6);
@@ -3586,7 +3817,7 @@ fn gen_runtime() -> u64 {
     let top = asm_label();
     let done = asm_label();
     asm_bind(l_argv);
-    asm_movabs_rcx(rt_vars + 16);
+    asm_movabs_rcx(t0_rt_at(16));
     asm_b3(0x48, 0x8b, 0x09);
     asm_b3(0x48, 0x8b, 0x01);
     asm_b3(0x48, 0x39, 0xc7);
@@ -3620,7 +3851,7 @@ fn gen_program() -> u64 {
     // _start: save the initial rsp (only with the runtime); rax = main();
     // exit(rax); then the trap and the runtime routines.
     if rt_used {
-        asm_movabs_rcx(rt_vars + 16);
+        asm_movabs_rcx(t0_rt_at(16));
         asm_b3(0x48, 0x89, 0x21);
     }
     if cy_used {

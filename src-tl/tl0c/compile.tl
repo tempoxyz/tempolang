@@ -53,7 +53,15 @@ fn tl0c_syms() -> u64 {
     t0_sym_line(0, 0);
     let i = 0;
     while i < n_fl fuel MAX_FN {
-        t0_sym_line(asm_label_pos[fn_label[fl_sym[i]]], fl_sym[i] + 1);
+        let s = fl_sym[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let lb = fn_label[s];
+        if lb >= ASM_MAX_LABELS {
+            fail_at(1, 0);
+        }
+        t0_sym_line(asm_label_pos[lb], s + 1);
         i = i + 1;
     }
     flush();

@@ -258,6 +258,18 @@ check0 < tests/safety/ok_once_grow.tl => tests/safety/ok_once_grow.report
 !1 check0 < tests/safety/reject_once_early.tl => tests/safety/reject_once_early.report
 !1 build0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.out
 !1 check0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.report
+build0 < tests/safety/ok_range_facts.tl
+check0 < tests/safety/ok_range_facts.tl => tests/safety/ok_range_facts.report
+build0 < tests/safety/ok_noret_return.tl
+check0 < tests/safety/ok_noret_return.tl => tests/safety/ok_noret_return.report
+!1 build0 < tests/safety/reject_range_unguarded.tl => tests/safety/reject_range_unguarded.out
+!1 check0 < tests/safety/reject_range_unguarded.tl => tests/safety/reject_range_unguarded.report
+!1 build0 < tests/safety/reject_glob_track_calls.tl => tests/safety/reject_glob_track_calls.out
+!1 check0 < tests/safety/reject_glob_track_calls.tl => tests/safety/reject_glob_track_calls.report
+!1 build0 < tests/safety/reject_glob_track_stores.tl => tests/safety/reject_glob_track_stores.out
+!1 check0 < tests/safety/reject_glob_track_stores.tl => tests/safety/reject_glob_track_stores.report
+build0 < tests/safety/ok_cond_bracket_and.tl
+check0 < tests/safety/ok_cond_bracket_and.tl => tests/safety/ok_cond_bracket_and.report
 # Pure results (src-tl/tl0c/pure.tl): a dropped result of a function without
 # effects is 95, on by default (the trace replay's imp_zero for hd_zero).
 !1 build0 < tests/safety/reject_pure_drop.tl => tests/safety/reject_pure_drop.out
