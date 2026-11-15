@@ -255,6 +255,28 @@ every other precompile are still the hand-written `src-tl/node/pc_*.tl`,
 checked against the reference only by the pcvec vectors, the oracle traces
 of its program and replay.
 
+The third is `src-tl/node/pc_lg_account_keychain.tl`, gen0's module of
+examples/precompiles/account_keychain.tl (prefix tlg_account_keychain,
+1,306 lines). From T14 (the fork the program models: TIP-1137, so only the
+caller's own unretired root key may manage keys), revokeKey,
+burnKeyAuthorizationWitness and updateSpendingLimit (a new limit within
+u128; the cap's revert stays hand-written, since the reference reaches it
+after loading the limit) run the module's op, and pc_kc.tl emits the events
+(`src-tl/node/pc_kclg.tl`). Its hooks map the five key fields to the packed
+AuthorizedKey word and the limit fields to the SpendingLimitState words,
+load each word once per op, and buffer puts: a key field put marks the row
+dirty only when it changes the loaded copy (is_admin cleared from T14), and
+the embedder stores dirty words after the op in the reference's order.
+The transaction key's read runs the node's is_admin_key, metered, so the
+retired-root check and a foreign key's row load are charged where the
+reference charges them. `tests/node/pcvec/account_keychain_module.txt`
+(206 cases at T14 and T15: found, missing, revoked, expired, admin and
+enforced rows, gas sweeps across every load and store, proxied
+UnauthorizedCaller) matched the hand-written path locally, state and gas;
+its .ref waits on tl-evm-ref. A nonzero transaction key cannot be set in
+pcvec (no keychain-signed transactions), so that path is checked by review.
+
+
 ### tl0
 
 tl0 is the smallest systems subset of tempolang that can express a compiler:
