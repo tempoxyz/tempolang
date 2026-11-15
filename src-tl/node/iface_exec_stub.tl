@@ -42,4 +42,8 @@ fn exec_par_stat(i: u64) -> u64 {
 fn exec_genesis_fork(hf: u64) -> u64 {
     return 0;
 }
+
+fn exec_par_begin(on: u64) -> u64 {
+    return 0;
+}
 @legacy;
