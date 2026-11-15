@@ -677,20 +677,12 @@ fn hash_to_g1(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {
     return h2c_finish(d, H_T + 30);
 }
 
-// minsig_verify on H_T + 32 (an affine G1 point): sig one raw slot, pkey two.
-@trusted("calls bls12381_pairing.tl's minsig_verify, still @legacy, on slots only")
-@slots(fe, sig, pkey)
-@pre(sig < NSLOT && pkey < BFP_NS2)
-fn h2c_minsig_verify(sig: u64, pkey: u64) -> u64 {
-    return minsig_verify(sig, pkey, H_T + 32);
-}
-
 @span(msg, mlen)
 @slots(fe, sig, pkey)
 @pre(sig < NSLOT && pkey < BFP_NS2)
 fn minsig_verify_msg(sig: u64, pkey: u64, msg: u64, mlen: u64) -> u64 {
     hash_to_g1(H_T + 32, msg, mlen, bls_dst_pop, 43);
-    return h2c_minsig_verify(sig, pkey);
+    return minsig_verify(sig, pkey, H_T + 32);
 }
 
 // commonware union_unique(ns, msg): LEB128 varint of nslen, ns, msg.
@@ -701,7 +693,7 @@ fn minsig_verify_ns(sig: u64, pkey: u64, ns: u64, nslen: u64, msg: u64, mlen: u6
     h2c_ns_u(h2c_b, ns, nslen, msg, mlen);
     h2c_field_u(H_T + 30, h2c_b, 256);
     h2c_finish(H_T + 32, H_T + 30);
-    return h2c_minsig_verify(sig, pkey);
+    return minsig_verify(sig, pkey, H_T + 32);
 }
 
 // The 128 uniform bytes of union_unique(ns, msg) into hb + 256 (hb:
