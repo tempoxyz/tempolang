@@ -84,6 +84,7 @@ var st_kempty: u64;   // keccak("")
 var st_atrie: u64;    // account trie root node
 var st_root: u64;     // cached root (32)
 var st_root_ok: u64;
+var st_tgen: u64;     // bumped whenever the tries change (node/state_full.tl sf_tpos)
 var st_in_block: u64;
 var st_number: u64;
 var st_nib: u64;
@@ -1004,6 +1005,7 @@ fn st_pw_slot(s: u64) -> u64 {
 
 const ST_SYNC_POP = 256;      // pool bytes an insert may take (a new leaf)
 fn st_sync() -> u64 {
+    st_tgen = st_tgen + 1;
     let i = 0;
     let ds = st_sync_order(st_ds, st_dsn, ST_S_HSLOT);
     // the pool pages the inserts below may take, faulted in at once
@@ -1177,6 +1179,7 @@ fn st_put_slots(n: u64) -> u64 {
 // mid-block: the journal holds records, not trie nodes. state_root calls it
 // when the pool is three quarters full. Memory mode only.
 fn st_compact() -> u64 {
+    st_tgen = st_tgen + 1;
     let saved = mpt_node_max;
     mpt_node_max = 1024;
     mm_reset();
@@ -1807,6 +1810,7 @@ fn st_reset() -> u64 {
     st_nwiped = 0;
     mm_reset();
     st_atrie = 0;
+    st_tgen = st_tgen + 1;
     st_root_ok = 0;
     st_in_block = 0;
     st_number = 0;
@@ -1964,7 +1968,7 @@ const ST_IMG_W = 64;      // ST_IMG_FP + ST_IMG_G + 2 * ST_IMG_R
 // the page cache as blocks touch them) instead of reading: the slot slab
 // and the node pool, the bulk of it; the tables, probed at random, are
 // read into their huge-page memory.
-fn st_img_mapped(r: u64) -> u64 {
+@total fn st_img_mapped(r: u64) -> u64 {
     if r == 3 || r == 7 {
         return 1;
     }
@@ -1973,7 +1977,7 @@ fn st_img_mapped(r: u64) -> u64 {
 
 // 1 when the state can be imaged now: fixed addresses, memory mode,
 // between blocks, every trie hashed and nothing dirty.
-fn st_img_ready() -> u64 {
+@total fn st_img_ready() -> u64 {
     if st_ready == 0 || st_fix == 0 || st_pmode != 0 || st_in_block != 0 || st_sfd != 0 {
         return 0;
     }
@@ -2086,6 +2090,7 @@ fn st_img_take(w: u64) -> u64 {
     st_cn = load64(g + 16);
     st_cbn = load64(g + 24);
     st_atrie = load64(g + 32);
+    st_tgen = st_tgen + 1;
     st_number = load64(g + 40);
     st_jep = load64(g + 48) + 1;
     mm_pp = load64(g + 56);

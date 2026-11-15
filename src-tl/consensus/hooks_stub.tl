@@ -108,8 +108,16 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
 }
 
 // No state to snapshot.
-// Between network polls (val_glue: serves the JSON-RPC, node/val_rpc.tl).
+// Between network polls (val_glue: serves the JSON-RPC, node/val_rpc.tl,
+// and returns 2 or 1 while it is busy, so the next network wait is 0 or
+// 1 ms; 0 here: the loop's own 20 ms).
 fn node_idle(now: u64) -> u64 {
+    return 0;
+}
+
+// Between network polls when no consensus message waits (val_glue: the
+// intake queue and the JSON-RPC, under a budget); nothing here.
+fn node_intake(now: u64) -> u64 {
     return 0;
 }
 

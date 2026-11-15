@@ -1846,9 +1846,9 @@ var tf_a: u64;           // factory address
         return 0;
     }
     tf_inited = 1;
-    tf_b = arena_alloc(1024);
+    tf_b = nd_alloc(1024);
     tf_dcap = 16384;
-    tf_d = arena_alloc(tf_dcap);
+    tf_d = nd_alloc(tf_dcap);
     tf_t_created = np_c32(0x44f7b8011db3e364, 0x7a530b4ff635726d, 0xe5fafc8fa8ad10f0, 0xf31c0eb9dd52fc65);
     tf_t_role = np_c32(0x4811f35680ba814b, 0xed6b0b926a2949c8, 0xa1000f4f2443cfe9, 0x978745d46a251aec);
     tf_a = np_c20(0x20fc0000);
@@ -1879,7 +1879,7 @@ fn tf_addr(sender20: u64, salt32: u64, out20: u64) -> u64 {
 fn tf_dneed(sz: u64) -> u64 {
     if sz > tf_dcap {
         tf_dcap = (sz + 1048575) / 1048576 * 1048576;
-        tf_d = mmap(tf_dcap);
+        tf_d = nd_mmap(tf_dcap);
     }
     return 0;
 }
@@ -2012,42 +2012,50 @@ fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
 // Whether p[0..l) is valid UTF-8 (Rust's str::from_utf8: no overlong forms,
 // no surrogates, nothing past U+10FFFF). Mainnet block 10,226,008 creates
 // a token named "Quoicou\u00e8rge".
-fn tf_utf8(p: u64, l: u64) -> u64 {
+// One byte per step: need is the continuation bytes the current sequence
+// still expects, first whether the next is its first (bounded by lo/hi).
+@total @span(p, 16777216) @pre(l <= TF_MAXL) fn tf_utf8(p: u64, l: u64) -> u64 {
     let j = 0;
+    let need = 0;
+    let first = 1;
+    let lo = 0x80;
+    let hi = 0xbf;
     while j < l fuel TF_MAXL {
         let c = load8(p + j);
-        let k = 0;
-        let lo = 0x80;
-        let hi = 0xbf;
-        if c < 0x80 {
-            k = 0;
-        } else if c >= 0xc2 && c <= 0xdf {
-            k = 1;
-        } else if c >= 0xe0 && c <= 0xef {
-            k = 2;
-            if c == 0xe0 { lo = 0xa0; }
-            if c == 0xed { hi = 0x9f; }
-        } else if c >= 0xf0 && c <= 0xf4 {
-            k = 3;
-            if c == 0xf0 { lo = 0x90; }
-            if c == 0xf4 { hi = 0x8f; }
-        } else {
-            return 0;
-        }
-        if j + k >= l && k > 0 {
-            return 0;
-        }
-        let i = 1;
-        while i <= k fuel 4 {
-            let d = load8(p + j + i);
-            if i == 1 {
-                if d < lo || d > hi { return 0; }
+        if need > 0 {
+            if first == 1 {
+                if c < lo || c > hi { return 0; }
             } else {
-                if d < 0x80 || d > 0xbf { return 0; }
+                if c < 0x80 || c > 0xbf { return 0; }
             }
-            i = i + 1;
+            need = need - 1;
+            first = 0;
+        } else {
+            let k = 0;
+            lo = 0x80;
+            hi = 0xbf;
+            if c < 0x80 {
+                k = 0;
+            } else if c >= 0xc2 && c <= 0xdf {
+                k = 1;
+            } else if c >= 0xe0 && c <= 0xef {
+                k = 2;
+                if c == 0xe0 { lo = 0xa0; }
+                if c == 0xed { hi = 0x9f; }
+            } else if c >= 0xf0 && c <= 0xf4 {
+                k = 3;
+                if c == 0xf0 { lo = 0x90; }
+                if c == 0xf4 { hi = 0x8f; }
+            } else {
+                return 0;
+            }
+            if k > 0 && k >= l - j {        // j + k >= l
+                return 0;
+            }
+            need = k;
+            first = 1;
         }
-        j = j + 1 + k;
+        j = j + 1;
     }
     return 1;
 }

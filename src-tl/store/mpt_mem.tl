@@ -361,8 +361,50 @@ fn mm_del(n: u64, k: u64, kl: u64, d: u64) -> u64 {
     return n;
 }
 
-// RLP string of the hex-prefix encoding of nibbles a[0..n).
+// RLP string of the hex-prefix encoding of nibbles a[0..n), encoded in
+// place: the bytes at out + 1 and the one-byte header before them (a path
+// of at most 108 nibbles is at most 55 bytes); longer paths go through
+// scratch. Writes up to 8 bytes past its result (mm_bound's slack).
 fn mm_hp(out: u64, a: u64, n: u64, leaf: u64) -> u64 {
+    if n > 108 {
+        return mm_hp_long(out, a, n, leaf);
+    }
+    let hp = out + 1;
+    let flag = 0;
+    if leaf == 1 {
+        flag = 2;
+    }
+    let i = 0;
+    let o = 1;
+    if n % 2 == 1 {
+        store8(hp, ((flag + 1) << 4) | load8(a));
+        i = 1;
+    } else {
+        store8(hp, flag << 4);
+    }
+    while i + 8 <= n fuel 16 {
+        let x = load64(a + i);
+        x = ((x << 4) | (x >> 8)) & 0x00ff00ff00ff00ff;
+        x = (x | (x >> 8)) & 0x0000ffff0000ffff;
+        x = (x | (x >> 16)) & 0xffffffff;
+        store64(hp + o, x);
+        o = o + 4;
+        i = i + 8;
+    }
+    while i < n fuel 8 {
+        store8(hp + o, (load8(a + i) << 4) | load8(a + i + 1));
+        o = o + 1;
+        i = i + 2;
+    }
+    if o == 1 && load8(hp) < 0x80 {
+        store8(out, load8(hp));
+        return 1;
+    }
+    store8(out, 0x80 + o);
+    return o + 1;
+}
+
+fn mm_hp_long(out: u64, a: u64, n: u64, leaf: u64) -> u64 {
     let save = mpt_sp;
     let hp = mpt_alloc(n / 2 + 10);
     let flag = 0;
@@ -434,7 +476,7 @@ fn mm_enc_in(n: u64, out: u64) -> u64 {
         let i = 0;
         let touch = 0;
         while i < 16 fuel 16 {
-            let c = mm_w(n, MM_CH + i);
+            let c = load64(n + 8 * (MM_CH + i));
             if c != 0 {
                 touch = touch + load64(c + 8 * MM_RL);
             }
@@ -442,10 +484,19 @@ fn mm_enc_in(n: u64, out: u64) -> u64 {
         }
         i = touch & 0;
         while i < 16 fuel 16 {
-            let c = mm_w(n, MM_CH + i);
+            let c = load64(n + 8 * (MM_CH + i));
             if c == 0 {
                 store8(p, 0x80);
                 p = p + 1;
+            } else if load64(c + 8 * MM_DIRTY) == 0 && load64(c + 8 * MM_RL) == 33 {
+                // a clean hashed child: its 33-byte reference copied inline
+                let r = c + 8 * MM_REF;
+                store64(p, load64(r));
+                store64(p + 8, load64(r + 8));
+                store64(p + 16, load64(r + 16));
+                store64(p + 24, load64(r + 24));
+                store8(p + 32, load8(r + 32));
+                p = p + 33;
             } else {
                 p = p + mm_ref(p, c);
             }
@@ -852,7 +903,7 @@ fn mm_pf_node(n: u64) -> u64 {
 // run: the walk changes nothing, so no root depends on it. key is the
 // 32-byte key (two nibbles a byte); mm_pw 0 (not built) skips it all.
 const MM_PW_D = 4;               // cursors (a power of two)
-const MM_PW_HOT = 3;             // levels a new cursor walks at once
+const MM_PW_HOT = 2;             // levels a new cursor walks at once (3 measured 10% slower)
 var mm_pw: u64;                  // MM_PW_D cursors: node, nibble depth, key
 var mm_pw_i: u64;
 

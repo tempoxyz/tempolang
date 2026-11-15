@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Builds the fee-mode statedump (tests/evm/diff.sh FEES=1): the tl-exec build
-# list with node2's handler.tl, node precompiles (pc*.tl) and the node files
+# list with the node's handler.tl, node precompiles (pc*.tl) and the node files
 # they need in place of tempo_iface_stub.tl, plus dump.tl, drivers/diff_fee.tl
-# and drivers/statedump.tl. The node side comes from NODE (a node2 worktree,
-# default ../node2), its file selection from NODE/src-tl/node/sources.sh with
+# and drivers/statedump.tl. The node side comes from NODE (default this tree,
+# which holds the node; or another tree to take its node), its file
+# selection from NODE/src-tl/node/sources.sh with
 # EXEC_DIR = this tree. Node files are never edited: statetest.tl's and
 # dump.tl's K_TX (a node codec name too) is renamed in staged copies.
 #   tests/evm/diff_fee_build.sh TLC OUT
@@ -11,8 +12,8 @@ set -euo pipefail
 TLC=$1
 OUTBIN=$2
 root=$(cd "$(dirname "$0")/../.." && pwd)
-NODE=${NODE:-$root/../node2}
-[ -f "$NODE/src-tl/node/handler.tl" ] || { echo "no node2 tree at $NODE (set NODE)" >&2; exit 2; }
+NODE=${NODE:-$root}
+[ -f "$NODE/src-tl/node/handler.tl" ] || { echo "no node tree at $NODE (set NODE)" >&2; exit 2; }
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 for f in statetest.tl dump.tl; do sed 's/\bK_TX\b/ST_K_TX/g' "$root/src-tl/exec/$f" > "$stage/$f"; done

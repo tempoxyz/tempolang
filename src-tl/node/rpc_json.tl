@@ -14,14 +14,14 @@ var rj_full: u64;               // the response outgrew RJ_CAP (dropped, error s
 
 var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
 
-@once fn rj_buf_once() -> u64 {
+@total @once fn rj_buf_once() -> u64 {
     if rj_buf == 0 {
-        rj_buf = mmap(RJ_CAP);
+        rj_buf = nd_mmap(RJ_CAP);
     }
     return 0;
 }
 
-fn rj_init() -> u64 {
+@total fn rj_init() -> u64 {
     if rj == 0 {
         rj_buf_once();
         rj = rj_buf;

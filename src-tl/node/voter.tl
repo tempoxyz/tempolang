@@ -77,6 +77,7 @@ var vt_tip_raw: u64;
 var vt_tip_cap: u64;
 var vt_tip_len: u64;
 var vt_tip_num: u64;
+var vt_tip_ms: u64;         // its header's timestamp (ms)
 var vt_ts: u64;             // 16: timespec
 var vt_h: u64;              // 32 scratch
 
@@ -353,6 +354,14 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
             store8(imp_hint + k * 21, 0);
             mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
             got = got + 1;
+        } else {
+            // not classified (yet): the sender cache's (mempool.tl sc_get)
+            let e = sc_get(mp_hh);
+            if e != 0 {
+                store8(imp_hint + k * 21, 0);
+                mem_copy(imp_hint + k * 21 + 1, e + 32, 20);
+                got = got + 1;
+            }
         }
         k = k + 1;
     }
@@ -610,6 +619,7 @@ fn node_certify(digest: u64) -> u64 {
     let b = vt_keep_tip(vt_raw[s], vt_len[s]);
     vt_tip_len = vt_len[s];
     vt_tip_num = vt_num[s];
+    vt_tip_ms = vt_ms[s];
     mem_copy(vt_tip, vt_dig + s * 32, 32);
     vt_have_tip = 1;
     return 0;
@@ -625,6 +635,7 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     let b = vt_keep_tip(bytes, len);
     vt_tip_len = len;
     vt_tip_num = imp_u(fld(0, 0), I_NUMBER);
+    vt_tip_ms = imp_ms(fld(0, 0));
     mem_copy(vt_tip, imp_hash, 32);
     vt_have_tip = 1;
     state_commit();

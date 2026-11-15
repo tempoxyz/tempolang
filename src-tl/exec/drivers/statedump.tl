@@ -2,11 +2,9 @@
 //   statedump proto FORK < test.json   GeneralStateTests file -> line protocol
 //   statedump proto FORK fee < t.json  the same, Tempo-fork fees kept (dump.tl fee mode)
 //   statedump run < cases.txt          line protocol -> canonical dump (tl0 EVM)
-var sd_arg: [u8; 64];
-
 fn sd_arg_is(i: u64, a: u64, b: u64, c: u64) -> u64 {
-    let n = argv(i, sd_arg, 0, 64);
-    return n >= 3 && sd_arg[0] == a && sd_arg[1] == b && sd_arg[2] == c;
+    let n = st_argv_raw(i);     // into statetest.tl's st_arg
+    return n >= 3 && st_arg[0] == a && st_arg[1] == b && st_arg[2] == c;
 }
 
 fn main() -> u64 {
@@ -46,7 +44,7 @@ fn main() -> u64 {
     let root = j_parse();
     let nt = j_len(root);
     let t = 0;
-    while t < nt fuel ST_CASES {
+    while t < nt && t < ST_CASES fuel ST_CASES {
         let test = j_val(root, t);
         st_name = j_key(root, t);
         // post entries are keyed by the Ethereum fork; Tempo forks reuse Osaka's (else Prague's)
@@ -59,7 +57,7 @@ fn main() -> u64 {
         }
         let m = j_len(post);
         let e = 0;
-        while e < m fuel ST_CASES {
+        while e < m && e < ST_CASES fuel ST_CASES {
             let ix = j_get(j_at(post, e), K_INDEXES);
             st_d = j_num(j_get(ix, K_DATA));
             st_g = j_num(j_get(ix, K_GAS));
@@ -72,4 +70,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

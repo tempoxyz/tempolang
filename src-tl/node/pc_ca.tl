@@ -66,13 +66,13 @@ var ca_top8: [u64; 8];
     ca_inited = 1;
     np_init();
     ca_a = np_c20(0xaacc0000);
-    ca_b = arena_alloc(1280);
-    ca_h = arena_alloc(32);
-    ca_x = arena_alloc(32 * 8);
-    ca_ev = arena_alloc(4096);
-    ca_sarr = arena_alloc(32 + 64 * CA_MAX_OWNERS);
-    ca_rh = arena_alloc(32);
-    ca_code = arena_alloc(32);
+    ca_b = nd_alloc(1280);
+    ca_h = nd_alloc(32);
+    ca_x = nd_alloc(32 * 8);
+    ca_ev = nd_alloc(4096);
+    ca_sarr = nd_alloc(32 + 64 * CA_MAX_OWNERS);
+    ca_rh = nd_alloc(32);
+    ca_code = nd_alloc(32);
     store8(ca_code, 0xef);
     ca_t_upd = np_c32(0x30a5bc758053b4e2, 0xcab86cf2eb8332ad, 0x2abe9f2a115bf06d, 0xd8144b7ef20c70f8);
     ca_t_upg = np_c32(0xed7c30ef4cf895f1, 0x6a2829f39ee208ac, 0xe82cce15126bdf07, 0x160e27c5bc434007);
@@ -155,8 +155,8 @@ fn ca_arr(base: u64, end: u64, w: u64) -> u64 {
     return a;
 }
 
-fn ca_owner(arr: u64, i: u64) -> u64 {
-    return arr + 32 + 64 * i + 12;
+@total fn ca_owner(arr: u64, i: u64) -> u64 {
+    return wadd(wadd(wadd(arr, 32), wmul(64, i)), 12);
 }
 
 fn ca_weight(arr: u64, i: u64) -> u64 {

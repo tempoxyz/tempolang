@@ -32,14 +32,14 @@ var ip_gn: u64;      // ip_groups: groups read
 var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 var ip_bad: u64;     // ip_utf8_seq: length of the maximal invalid prefix
 
-@once fn ip_init() -> u64 {
+@total @once fn ip_init() -> u64 {
     if ip_inited == 1 {
         return 0;
     }
     ip_inited = 1;
-    ip_o = arena_alloc(32);
-    ip_seg = arena_alloc(64);
-    ip_tl = arena_alloc(64);
+    ip_o = nd_alloc(32);
+    ip_seg = nd_alloc(64);
+    ip_tl = nd_alloc(64);
     return 0;
 }
 
@@ -400,7 +400,7 @@ fn ip_fmt(dst: u64, kind: u64) -> u64 {
 fn ip_key_pre(dst: u64, kind: u64) -> u64 {
     if kind == 4 {
         hd_copy(dst, ip_o, 4);
-        store8(dst + 4, ip_port >> 8);
+        store8(dst + 4, (ip_port >> 8) & 255);
         store8(dst + 5, ip_port & 255);
         return 6;
     }
@@ -409,7 +409,7 @@ fn ip_key_pre(dst: u64, kind: u64) -> u64 {
     store8(dst + 17, (ip_scope >> 16) & 255);
     store8(dst + 18, (ip_scope >> 8) & 255);
     store8(dst + 19, ip_scope & 255);
-    store8(dst + 20, ip_port >> 8);
+    store8(dst + 20, (ip_port >> 8) & 255);
     store8(dst + 21, ip_port & 255);
     return 22;
 }

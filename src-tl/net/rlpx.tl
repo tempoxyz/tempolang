@@ -60,51 +60,120 @@ const RX_ACK = 1544;     // ack packet
 const RX_PKT = 1024;
 const RX_SIZE = 2568;
 
+// RX_SIZE / 8: the connection's words
+const RX_WORDS = 321;
+// The largest 3-byte frame header size, and the old frame length bound
+// (rx_body_len's arithmetic overflowed, and trapped, past it).
+const RX_SZMAX = 18446744073709551584;
+
 var rx_pb: [u8; 1024];
 var rx_h: [u8; 128];
 var rx_sd: [u8; 32];
 var rx_sig: [u8; 65];
 
+// --- crypto calls (crypto/*.tl is not checked) -------------------------------
+
+// An AES-256 context under key (IV zero) in x, or a new one when x is 0.
+@trusted("call into crypto/aes_ctr.tl: an AES-256 context under a 32-byte key") fn rx_ax(x: u64, key: u64) -> u64 {
+    if x == 0 {
+        return ax_new(key, 32, 0);
+    }
+    return ax_init(x, key, 32, 0);
+}
+
+@trusted("call into crypto/aes_ctr.tl: one AES block, 16 bytes in and out") fn rx_ecb(x: u64, src: u64, dst: u64) -> u64 {
+    return ax_ecb(x, src, dst);
+}
+
+// A keccak stream state at k, reset, or a new one when k is 0.
+@trusted("call into crypto/keccak_stream.tl: a new or reset state") fn rx_kx(k: u64) -> u64 {
+    if k == 0 {
+        return kx_new();
+    }
+    kx_init(k);
+    return k;
+}
+
+@trusted("call into crypto/keccak_stream.tl: absorb n caller bytes") fn rx_kxu(k: u64, a: u64, n: u64) -> u64 {
+    return kx_update(k, a, n);
+}
+
+@trusted("call into crypto/keccak_stream.tl: the 32-byte digest") fn rx_kxd(k: u64, out: u64) -> u64 {
+    return kx_digest(k, out);
+}
+
+@trusted("call into crypto/secp256k1_sign.tl: sign a 32-byte hash") fn rx_sign(h: u64, k: u64, out: u64) -> u64 {
+    return sign_hash(h, k, out);
+}
+
+@trusted("call into crypto/secp256k1.tl: recover from ec_in into ec_out") fn rx_recover(v: u64) -> u64 {
+    return ecrecover_bytes(v);
+}
+
+@trusted("arena allocation of n bytes (a connection, devp2p's frame buffers)") fn rx_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
+// --- the connection's fields and bytes ---------------------------------------
+
+@pre(off < 2568) fn rx_ld(c: u64, off: u64) -> u64 {
+    return mem_ld64(c, RX_WORDS, off / 8);
+}
+
+@pre(off < 2568) fn rx_st(c: u64, off: u64, v: u64) -> u64 {
+    return mem_st64(c, RX_WORDS, off / 8, v);
+}
+
+// The address of byte off of connection c.
+@pre(off <= 2568) fn rx_at(c: u64, off: u64) -> u64 {
+    return mem_at(c, RX_SIZE, off);
+}
+
 fn rx_cp(dst: u64, src: u64, n: u64) -> u64 {
+    if n > EI_MAX {
+        // the old loop ran out of fuel (trapped)
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel 1099511627776 {
-        store8(dst + i, load8(src + i));
+        mem_st8(dst, n, i, mem_ld8(src, n, i) & 255);
         i = i + 1;
     }
     return 0;
 }
 
 fn rx_new(priv: u64, rpub: u64) -> u64 {
-    let c = arena_alloc(RX_SIZE);
+    let c = rx_alloc(RX_SIZE);
     let i = 0;
     while i < RX_AUTH fuel RX_AUTH {
-        store8(c + i, 0);
+        mem_st8(c, RX_SIZE, i, 0);
         i = i + 1;
     }
-    rx_cp(c + RX_PRIV, priv, 32);
-    ei_pub(c + RX_PRIV, c + RX_PUB);
+    rx_cp(rx_at(c, RX_PRIV), priv, 32);
+    ei_pub(rx_at(c, RX_PRIV), rx_at(c, RX_PUB));
     if rpub != 0 {
-        rx_cp(c + RX_RPUB, rpub, 64);
+        rx_cp(rx_at(c, RX_RPUB), rpub, 64);
     }
     return c;
 }
 
 fn rx_set_eph(c: u64, eph: u64, nonce: u64) -> u64 {
-    rx_cp(c + RX_EPRIV, eph, 32);
-    ei_pub(c + RX_EPRIV, c + RX_EPUB);
-    rx_cp(c + RX_NONCE, nonce, 32);
+    rx_cp(rx_at(c, RX_EPRIV), eph, 32);
+    ei_pub(rx_at(c, RX_EPRIV), rx_at(c, RX_EPUB));
+    rx_cp(rx_at(c, RX_NONCE), nonce, 32);
     return 0;
 }
 
 // rx_sd = static-shared-secret ^ nonce (the 32 bytes the auth signature
 // signs); 0 when the remote key is bad.
 fn rx_sigmsg(c: u64, nonce: u64) -> u64 {
-    if ei_ecdh(c + RX_PRIV, c + RX_RPUB, bufaddr(rx_sd)) == 0 {
+    if ei_ecdh(rx_at(c, RX_PRIV), rx_at(c, RX_RPUB), bufaddr(rx_sd)) == 0 {
         return 0;
     }
     let i = 0;
     while i < 32 fuel 32 {
-        rx_sd[i] = rx_sd[i] ^ load8(nonce + i);
+        rx_sd[i] = rx_sd[i] ^ mem_ld8(nonce, 32, i);
         i = i + 1;
     }
     return 1;
@@ -113,52 +182,139 @@ fn rx_sigmsg(c: u64, nonce: u64) -> u64 {
 // Write the 2-byte size prefix and the ECIES body of plain[0..n] to the
 // remote static key at pkt; returns the packet's length.
 fn rx_wrap(c: u64, plain: u64, n: u64, rnd: u64, pkt: u64) -> u64 {
-    let sz = n + EI_OVER;
-    store8(pkt, sz >> 8);
-    store8(pkt + 1, sz & 255);
-    if ei_encrypt(c + RX_RPUB, plain, n, pkt, 2, rnd, pkt + 2) == 0 {
+    if n > EI_MAX {
+        // ei_encrypt's copy loop ran out of fuel (trapped)
+        rt_fatal(70);
         return 0;
     }
-    return sz + 2;
+    let sz = n + EI_OVER;
+    let pn = sz + 2;
+    mem_st8(pkt, pn, 0, (sz >> 8) & 255);
+    mem_st8(pkt, pn, 1, sz & 255);
+    if ei_encrypt(rx_at(c, RX_RPUB), plain, n, pkt, 2, rnd, mem_at(pkt, pn, 2)) == 0 {
+        return 0;
+    }
+    return pn;
+}
+
+// The handshake body in rx_pb: an RLP list of the ln payload bytes at
+// rx_pb[3..3 + ln] then pad bytes from rnd + 48, ECIES-wrapped into the
+// packet at c + at; returns the packet's length.
+fn rx_hs_end(c: u64, ln: u64, rnd: u64, pad: u64, at: u64) -> u64 {
+    let b = bufaddr(rx_pb);
+    let h = rlp_hlen(ln);
+    if h > 3 || ln > RX_PKT - 3 || pad > RX_PKT - 3 - ln {
+        // past rx_pb (the old code wrote past its 1024 bytes)
+        rt_fatal(70);
+        return 0;
+    }
+    let off = 3 - h;
+    rlp_put_hdr_s(rx_pb, RX_PKT, off, 0xc0, ln);
+    rx_cp(mem_at(b, RX_PKT, 3 + ln), mem_at(rnd, 48, 48), pad);
+    if at != RX_AUTH && at != RX_ACK {
+        rt_fatal(70);
+        return 0;
+    }
+    return rx_wrap(c, mem_at(b, RX_PKT, off), ln + h + pad, rnd, rx_at(c, at));
 }
 
 fn rx_auth(c: u64, rnd: u64, pad: u64) -> u64 {
-    store64(c + RX_INIT, 1);
-    if rx_sigmsg(c, c + RX_NONCE) == 0 {
+    rx_st(c, RX_INIT, 1);
+    if rx_sigmsg(c, rx_at(c, RX_NONCE)) == 0 {
         return 0;
     }
-    if sign_hash(bufaddr(rx_sd), c + RX_EPRIV, bufaddr(rx_sig)) != 0 {
+    if rx_sign(bufaddr(rx_sd), rx_at(c, RX_EPRIV), bufaddr(rx_sig)) != 0 {
         return 0;
     }
-    let b = bufaddr(rx_pb);
-    let p = b + 3;
-    p = p + rlp_put_bytes(p, bufaddr(rx_sig), 65);
-    p = p + rlp_put_bytes(p, c + RX_PUB, 64);
-    p = p + rlp_put_bytes(p, c + RX_NONCE, 32);
-    p = p + rlp_put_u64(p, 4);
-    let ln = p - b - 3;
-    let h = rlp_put_hdr_len(ln);
-    let off = 3 - h;
-    rlp_put_hdr(b + off, 0xc0, ln);
-    rx_cp(p, rnd + 48, pad);
-    let n = rx_wrap(c, b + off, ln + h + pad, rnd, c + RX_AUTH);
-    store64(c + RX_AUTHN, n);
+    let p = 3;
+    let w = 0;
+    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, bufaddr(rx_sig), 65);
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    w = p + w;
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    p = w;
+    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, rx_at(c, RX_PUB), 64);
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    w = p + w;
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    p = w;
+    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, rx_at(c, RX_NONCE), 32);
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    w = p + w;
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    p = w;
+    w = rlp_put_u64_s(rx_pb, RX_PKT, p, 4);
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    w = p + w;
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    p = w;
+    let n = rx_hs_end(c, p - 3, rnd, pad, RX_AUTH);
+    rx_st(c, RX_AUTHN, n);
     return n;
 }
 
 fn rx_ack(c: u64, rnd: u64, pad: u64) -> u64 {
-    let b = bufaddr(rx_pb);
-    let p = b + 3;
-    p = p + rlp_put_bytes(p, c + RX_EPUB, 64);
-    p = p + rlp_put_bytes(p, c + RX_NONCE, 32);
-    p = p + rlp_put_u64(p, 4);
-    let ln = p - b - 3;
-    let h = rlp_put_hdr_len(ln);
-    let off = 3 - h;
-    rlp_put_hdr(b + off, 0xc0, ln);
-    rx_cp(p, rnd + 48, pad);
-    let n = rx_wrap(c, b + off, ln + h + pad, rnd, c + RX_ACK);
-    store64(c + RX_ACKN, n);
+    let p = 3;
+    let w = 0;
+    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, rx_at(c, RX_EPUB), 64);
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    w = p + w;
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    p = w;
+    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, rx_at(c, RX_NONCE), 32);
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    w = p + w;
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    p = w;
+    w = rlp_put_u64_s(rx_pb, RX_PKT, p, 4);
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    w = p + w;
+    if w > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    p = w;
+    let n = rx_hs_end(c, p - 3, rnd, pad, RX_ACK);
+    rx_st(c, RX_ACKN, n);
     if n == 0 {
         return 0;
     }
@@ -172,11 +328,22 @@ fn rx_unwrap(c: u64, pkt: u64, n: u64) -> u64 {
     if n < 2 + EI_OVER || n > RX_PKT {
         return U64_ALL;
     }
-    let sz = (load8(pkt) << 8) | load8(pkt + 1);
+    let sz = (mem_ld8(pkt, n, 0) << 8) | mem_ld8(pkt, n, 1);
     if sz + 2 != n {
         return U64_ALL;
     }
-    return ei_decrypt(c + RX_PRIV, pkt + 2, sz, pkt, 2, bufaddr(rx_pb));
+    return ei_decrypt(rx_at(c, RX_PRIV), mem_at(pkt, n, 2), sz, pkt, 2, bufaddr(rx_pb));
+}
+
+// rlp_list over the m plaintext bytes in rx_pb (m from rx_unwrap: at most
+// RX_PKT).
+fn rx_list(m: u64) -> u64 {
+    if m > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    let b = bufaddr(rx_pb);
+    return rlp_list(b, mem_at(b, RX_PKT, m));
 }
 
 fn rx_read_ack(c: u64, pkt: u64, n: u64) -> u64 {
@@ -184,10 +351,13 @@ fn rx_read_ack(c: u64, pkt: u64, n: u64) -> u64 {
     if m == U64_ALL {
         return RX_E_ECIES;
     }
-    rx_cp(c + RX_ACK, pkt, n);
-    store64(c + RX_ACKN, n);
-    let b = bufaddr(rx_pb);
-    if rlp_list(b, b + m) != 0 {
+    if n > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    rx_cp(rx_at(c, RX_ACK), pkt, n);
+    rx_st(c, RX_ACKN, n);
+    if rx_list(m) != 0 {
         return RX_E_RLP;
     }
     let q = rd_off;
@@ -195,25 +365,28 @@ fn rx_read_ack(c: u64, pkt: u64, n: u64) -> u64 {
     if rlp_fixed(q, e, 64) != 0 {
         return RX_E_RLP;
     }
-    rx_cp(c + RX_REPUB, rd_off, 64);
+    rx_cp(rx_at(c, RX_REPUB), rd_off, 64);
     q = rd_end;
     if rlp_fixed(q, e, 32) != 0 {
         return RX_E_RLP;
     }
-    rx_cp(c + RX_RNONCE, rd_off, 32);
+    rx_cp(rx_at(c, RX_RNONCE), rd_off, 32);
     return rx_derive(c);
 }
 
 fn rx_read_auth(c: u64, pkt: u64, n: u64) -> u64 {
-    store64(c + RX_INIT, 0);
+    rx_st(c, RX_INIT, 0);
     let m = rx_unwrap(c, pkt, n);
     if m == U64_ALL {
         return RX_E_ECIES;
     }
-    rx_cp(c + RX_AUTH, pkt, n);
-    store64(c + RX_AUTHN, n);
-    let b = bufaddr(rx_pb);
-    if rlp_list(b, b + m) != 0 {
+    if n > RX_PKT {
+        rt_fatal(70);
+        return 0;
+    }
+    rx_cp(rx_at(c, RX_AUTH), pkt, n);
+    rx_st(c, RX_AUTHN, n);
+    if rx_list(m) != 0 {
         return RX_E_RLP;
     }
     let q = rd_off;
@@ -226,13 +399,13 @@ fn rx_read_auth(c: u64, pkt: u64, n: u64) -> u64 {
     if rlp_fixed(q, e, 64) != 0 {
         return RX_E_RLP;
     }
-    rx_cp(c + RX_RPUB, rd_off, 64);
+    rx_cp(rx_at(c, RX_RPUB), rd_off, 64);
     q = rd_end;
     if rlp_fixed(q, e, 32) != 0 {
         return RX_E_RLP;
     }
-    rx_cp(c + RX_RNONCE, rd_off, 32);
-    if rx_sigmsg(c, c + RX_RNONCE) == 0 {
+    rx_cp(rx_at(c, RX_RNONCE), rd_off, 32);
+    if rx_sigmsg(c, rx_at(c, RX_RNONCE)) == 0 {
         return RX_E_KEY;
     }
     // recover the initiator's ephemeral key from the signature
@@ -246,12 +419,12 @@ fn rx_read_auth(c: u64, pkt: u64, n: u64) -> u64 {
         ec_in[32 + i] = rx_sig[i];
         i = i + 1;
     }
-    if rx_sig[64] > 1 || ecrecover_bytes(rx_sig[64]) == 0 {
+    if rx_sig[64] > 1 || rx_recover(rx_sig[64]) == 0 {
         return RX_E_SIG;
     }
     i = 0;
     while i < 64 fuel 64 {
-        store8(c + RX_REPUB + i, ec_out[i]);
+        mem_st8(c, RX_SIZE, RX_REPUB + i, ec_out[i]);
         i = i + 1;
     }
     return 0;
@@ -266,59 +439,47 @@ fn rx_read_auth(c: u64, pkt: u64, n: u64) -> u64 {
 // A MAC state: keccak.init((mac-secret ^ nonce) || pkt), in the state at
 // k (0: a new one).
 fn rx_macinit(c: u64, k: u64, nonce: u64, pkt: u64, n: u64) -> u64 {
-    if k == 0 {
-        k = kx_new();
-    } else {
-        kx_init(k);
-    }
+    k = rx_kx(k);
     let i = 0;
     while i < 32 fuel 32 {
-        rx_sd[i] = load8(c + RX_MACS + i) ^ load8(nonce + i);
+        rx_sd[i] = mem_ld8(c, RX_SIZE, RX_MACS + i) ^ mem_ld8(nonce, 32, i);
         i = i + 1;
     }
-    kx_update(k, bufaddr(rx_sd), 32);
-    kx_update(k, pkt, n);
+    rx_kxu(k, bufaddr(rx_sd), 32);
+    rx_kxu(k, pkt, n);
     return k;
-}
-
-// An AES-256 context under key (IV zero) in x, or a new one when x is 0.
-fn rx_ax(x: u64, key: u64) -> u64 {
-    if x == 0 {
-        return ax_new(key, 32, 0);
-    }
-    return ax_init(x, key, 32, 0);
 }
 
 fn rx_derive(c: u64) -> u64 {
     let h = bufaddr(rx_h);
-    if ei_ecdh(c + RX_EPRIV, c + RX_REPUB, h) == 0 {
+    if ei_ecdh(rx_at(c, RX_EPRIV), rx_at(c, RX_REPUB), h) == 0 {
         return RX_E_KEY;
     }
     // h = ephemeral-key || keccak(recipient-nonce || initiator-nonce)
-    let rn = c + RX_RNONCE;
-    let inn = c + RX_NONCE;
-    if load64(c + RX_INIT) == 0 {
-        rn = c + RX_NONCE;
-        inn = c + RX_RNONCE;
+    let rn = rx_at(c, RX_RNONCE);
+    let inn = rx_at(c, RX_NONCE);
+    if rx_ld(c, RX_INIT) == 0 {
+        rn = rx_at(c, RX_NONCE);
+        inn = rx_at(c, RX_RNONCE);
     }
-    rx_cp(h + 64, rn, 32);
-    rx_cp(h + 96, inn, 32);
-    keccak256(h + 64, 64, h + 32);
-    rx_kh(64, h + 32);             // shared-secret
-    rx_kh(64, c + RX_AESS);        // aes-secret
-    rx_cp(h + 32, c + RX_AESS, 32);
-    rx_kh(64, c + RX_MACS);        // mac-secret
-    store64(c + RX_ENC, rx_ax(load64(c + RX_ENC), c + RX_AESS));
-    store64(c + RX_DEC, rx_ax(load64(c + RX_DEC), c + RX_AESS));
-    store64(c + RX_MACC, rx_ax(load64(c + RX_MACC), c + RX_MACS));
-    let a = rx_macinit(c, load64(c + RX_EMAC), rn, c + RX_AUTH, load64(c + RX_AUTHN));
-    let k = rx_macinit(c, load64(c + RX_IMAC), inn, c + RX_ACK, load64(c + RX_ACKN));
-    if load64(c + RX_INIT) == 1 {
-        store64(c + RX_EMAC, a);
-        store64(c + RX_IMAC, k);
+    rx_cp(mem_at(h, 128, 64), rn, 32);
+    rx_cp(mem_at(h, 128, 96), inn, 32);
+    keccak256(mem_at(h, 128, 64), 64, mem_at(h, 128, 32));
+    rx_kh(64, mem_at(h, 128, 32));        // shared-secret
+    rx_kh(64, rx_at(c, RX_AESS));         // aes-secret
+    rx_cp(mem_at(h, 128, 32), rx_at(c, RX_AESS), 32);
+    rx_kh(64, rx_at(c, RX_MACS));         // mac-secret
+    rx_st(c, RX_ENC, rx_ax(rx_ld(c, RX_ENC), rx_at(c, RX_AESS)));
+    rx_st(c, RX_DEC, rx_ax(rx_ld(c, RX_DEC), rx_at(c, RX_AESS)));
+    rx_st(c, RX_MACC, rx_ax(rx_ld(c, RX_MACC), rx_at(c, RX_MACS)));
+    let a = rx_macinit(c, rx_ld(c, RX_EMAC), rn, rx_at(c, RX_AUTH), rx_ld(c, RX_AUTHN));
+    let k = rx_macinit(c, rx_ld(c, RX_IMAC), inn, rx_at(c, RX_ACK), rx_ld(c, RX_ACKN));
+    if rx_ld(c, RX_INIT) == 1 {
+        rx_st(c, RX_EMAC, a);
+        rx_st(c, RX_IMAC, k);
     } else {
-        store64(c + RX_EMAC, k);
-        store64(c + RX_IMAC, a);
+        rx_st(c, RX_EMAC, k);
+        rx_st(c, RX_IMAC, a);
     }
     return 0;
 }
@@ -331,97 +492,127 @@ var rx_dg: [u8; 32];
 // header-mac: update the state with aes(mac, digest[:16]) ^ header-ct;
 // the new digest's first 16 bytes land in rx_dg.
 fn rx_mac_hdr(c: u64, k: u64, ct: u64) -> u64 {
-    kx_digest(k, bufaddr(rx_dg));
-    ax_ecb(load64(c + RX_MACC), bufaddr(rx_dg), bufaddr(rx_seed));
+    rx_kxd(k, bufaddr(rx_dg));
+    rx_ecb(rx_ld(c, RX_MACC), bufaddr(rx_dg), bufaddr(rx_seed));
     let i = 0;
     while i < 16 fuel 16 {
-        rx_seed[i] = rx_seed[i] ^ load8(ct + i);
+        rx_seed[i] = rx_seed[i] ^ mem_ld8(ct, 16, i);
         i = i + 1;
     }
-    kx_update(k, bufaddr(rx_seed), 16);
-    kx_digest(k, bufaddr(rx_dg));
+    rx_kxu(k, bufaddr(rx_seed), 16);
+    rx_kxd(k, bufaddr(rx_dg));
     return 0;
 }
 
 // frame-mac over the body ciphertext ct[0..n]; result in rx_dg[0..16].
 fn rx_mac_body(c: u64, k: u64, ct: u64, n: u64) -> u64 {
-    kx_update(k, ct, n);
-    kx_digest(k, bufaddr(rx_dg));
-    ax_ecb(load64(c + RX_MACC), bufaddr(rx_dg), bufaddr(rx_seed));
+    rx_kxu(k, ct, n);
+    rx_kxd(k, bufaddr(rx_dg));
+    rx_ecb(rx_ld(c, RX_MACC), bufaddr(rx_dg), bufaddr(rx_seed));
     let i = 0;
     while i < 16 fuel 16 {
         rx_seed[i] = rx_seed[i] ^ rx_dg[i];
         i = i + 1;
     }
-    kx_update(k, bufaddr(rx_seed), 16);
-    kx_digest(k, bufaddr(rx_dg));
+    rx_kxu(k, bufaddr(rx_seed), 16);
+    rx_kxd(k, bufaddr(rx_dg));
     return 0;
 }
 
 fn rx_body_len(size: u64) -> u64 {
+    if size > RX_SZMAX {
+        // the old arithmetic overflowed (trapped)
+        rt_fatal(70);
+        return 0;
+    }
     return ((size + 15) / 16) * 16 + 16;
 }
 
 fn rx_seal(c: u64, data: u64, n: u64, out: u64) -> u64 {
+    if n > EI_MAX {
+        // the old body copy ran out of fuel (trapped)
+        rt_fatal(70);
+        return 0;
+    }
+    let pn = ((n + 15) / 16) * 16;
+    let on = 32 + pn + 16;
     // header: frame-size (24-bit), [0, 0] as c2 80 80, zero padding
     let i = 0;
     while i < 16 fuel 16 {
-        store8(out + i, 0);
+        mem_st8(out, on, i, 0);
         i = i + 1;
     }
-    store8(out, (n >> 16) & 255);
-    store8(out + 1, (n >> 8) & 255);
-    store8(out + 2, n & 255);
-    store8(out + 3, 0xc2);
-    store8(out + 4, 0x80);
-    store8(out + 5, 0x80);
-    let enc = load64(c + RX_ENC);
-    let k = load64(c + RX_EMAC);
-    ax_ctr(enc, out, 16);
+    mem_st8(out, on, 0, (n >> 16) & 255);
+    mem_st8(out, on, 1, (n >> 8) & 255);
+    mem_st8(out, on, 2, n & 255);
+    mem_st8(out, on, 3, 0xc2);
+    mem_st8(out, on, 4, 0x80);
+    mem_st8(out, on, 5, 0x80);
+    let enc = rx_ld(c, RX_ENC);
+    let k = rx_ld(c, RX_EMAC);
+    ei_ctr(enc, out, 16);
     rx_mac_hdr(c, k, out);
-    rx_cp(out + 16, bufaddr(rx_dg), 16);
-    let pn = ((n + 15) / 16) * 16;
-    rx_cp(out + 32, data, n);
-    i = n;
-    while i < pn fuel 16 {
-        store8(out + 32 + i, 0);
+    rx_cp(mem_at(out, on, 16), bufaddr(rx_dg), 16);
+    let body = mem_at(out, on, 32);
+    rx_cp(body, data, n);
+    i = 0;
+    while i < 16 fuel 16 {
+        let j = n + i;
+        if j < pn {
+            mem_st8(body, pn, j, 0);
+        }
         i = i + 1;
     }
-    ax_ctr(enc, out + 32, pn);
-    rx_mac_body(c, k, out + 32, pn);
-    rx_cp(out + 32 + pn, bufaddr(rx_dg), 16);
-    return 32 + pn + 16;
+    ei_ctr(enc, body, pn);
+    rx_mac_body(c, k, body, pn);
+    let tp = 32 + pn;
+    if tp > on {
+        rt_fatal(70);
+        return 0;
+    }
+    rx_cp(mem_at(out, on, tp), bufaddr(rx_dg), 16);
+    return on;
 }
 
 fn rx_open_hdr(c: u64, in: u64) -> u64 {
-    let k = load64(c + RX_IMAC);
+    let k = rx_ld(c, RX_IMAC);
     rx_mac_hdr(c, k, in);
     let d = 0;
     let i = 0;
     while i < 16 fuel 16 {
-        d = d | (rx_dg[i] ^ load8(in + 16 + i));
+        d = d | (rx_dg[i] ^ mem_ld8(in, 32, 16 + i));
         i = i + 1;
     }
     if d != 0 {
         return U64_ALL;
     }
-    ax_ctr(load64(c + RX_DEC), in, 16);
-    return (load8(in) << 16) | (load8(in + 1) << 8) | load8(in + 2);
+    ei_ctr(rx_ld(c, RX_DEC), in, 16);
+    return ((mem_ld8(in, 32, 0) & 255) << 16) | ((mem_ld8(in, 32, 1) & 255) << 8) | mem_ld8(in, 32, 2);
 }
 
 fn rx_open_body(c: u64, in: u64, size: u64) -> u64 {
+    if size > RX_SZMAX {
+        // the old arithmetic overflowed (trapped)
+        rt_fatal(70);
+        return 0;
+    }
     let pn = ((size + 15) / 16) * 16;
-    rx_mac_body(c, load64(c + RX_IMAC), in, pn);
+    let e = pn + 16;
+    rx_mac_body(c, rx_ld(c, RX_IMAC), in, pn);
+    if pn > e {
+        rt_fatal(70);
+        return 0;
+    }
+    let t = mem_at(in, e, pn);
     let d = 0;
     let i = 0;
     while i < 16 fuel 16 {
-        d = d | (rx_dg[i] ^ load8(in + pn + i));
+        d = d | (rx_dg[i] ^ mem_ld8(t, 16, i));
         i = i + 1;
     }
     if d != 0 {
         return U64_ALL;
     }
-    ax_ctr(load64(c + RX_DEC), in, pn);
+    ei_ctr(rx_ld(c, RX_DEC), in, pn);
     return 0;
 }
-@legacy;

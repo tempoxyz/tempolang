@@ -43,9 +43,9 @@ var np_t20_ops: [u64; 64];   // executed op counts by np_t20_opi
 }
 
 // TIP-1022 virtual address: bytes 4..14 are 0xfd.
-fn np_is_virtual(a20: u64) -> u64 {
+@total @span(a20, 14) fn np_is_virtual(a20: u64) -> u64 {
     let i = 4;
-    while i < 14 fuel 10 {
+    while i < 14 fuel 14 {
         if load8(a20 + i) != 0xfd {
             return 0;
         }
@@ -128,10 +128,10 @@ var np_rv_m: u64;
 var np_rv_v: u64;
 
 // np_rv_m and the buffers made with it, on first use.
-@once fn np_rv_m_once() -> u64 {
+@total @once fn np_rv_m_once() -> u64 {
     if np_rv_m == 0 {
-        np_rv_m = arena_alloc(32);
-        np_rv_v = arena_alloc(32);
+        np_rv_m = nd_alloc(32);
+        np_rv_v = nd_alloc(32);
     }
     return 0;
 }
@@ -383,9 +383,9 @@ var np_lg_b: u64;        // 4 key and value buffers, then NP_LG_N cache rows
 var np_lg_c: [u64; 4];   // cache row states (+1), 0 free
 var np_lg_bv: u64;       // the last balance or supply word loaded (BE, 32 bytes)
 
-fn np_lg_init(tok: u64) -> u64 {
+@total fn np_lg_init(tok: u64) -> u64 {
     if np_lg_b == 0 {
-        np_lg_b = arena_alloc(32 * 4 + 96 * NP_LG_N + 32);
+        np_lg_b = nd_alloc(32 * 4 + 96 * NP_LG_N + 32);
     }
     np_lg_bv = np_lg_b + 128 + 96 * NP_LG_N;
     np_lg_tok = tok;
@@ -520,9 +520,9 @@ fn np_lg_insufficient(tok: u64, v32: u64, amount: u64) -> u64 {
 // The module's argument words: up to 3.
 var np_lg_a: u64;
 
-fn np_lg_args() -> u64 {
+@total fn np_lg_args() -> u64 {
     if np_lg_a == 0 {
-        np_lg_a = arena_alloc(32 * 3);
+        np_lg_a = nd_alloc(32 * 3);
     }
     return np_lg_a;
 }
@@ -2140,7 +2140,7 @@ var np_t_rrset: u64;                      // RewardRecipientSet(address,address)
 // Scratch words / buffers of these ops, k < 32.
 @once fn np_rx(k: u64) -> u64 {
     if np_rwa == 0 {
-        np_rwa = arena_alloc(32 * 32);
+        np_rwa = nd_alloc(32 * 32);
     }
     return np_rwa + 32 * k;
 }

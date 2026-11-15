@@ -190,9 +190,9 @@ var ch_cin: u64;
 var ch_raw: u64;
 
 // ch_cin and the buffers made with it, on first use.
-@once fn ch_cin_once() -> u64 {
+@total @once fn ch_cin_once() -> u64 {
     if ch_cin == 0 {
-        ch_cin = arena_alloc(4 + 32 * 10);
+        ch_cin = nd_alloc(4 + 32 * 10);
     }
     return 0;
 }

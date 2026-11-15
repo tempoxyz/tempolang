@@ -41,7 +41,9 @@
 #      duplicates after being read, parsed and hashed; 0: empty proposals),
 #      HTTP (a port: "H <port>" on the node input, so the validator serves
 #      the JSON-RPC on 127.0.0.1:HTTP and its eth_sendRawTransaction feeds
-#      its block builder; default none),
+#      its block builder; default none), RPC_RING (bytes: the JSON-RPC's
+#      block ring, "H <port> <bytes>"; default node/rpc.tl's RS_CAP, 6 GiB,
+#      11 minutes of full devnet blocks at 1 a second),
 #      GOSSIP (comma-separated ed25519 public keys in hex, or "*": "G <key>"
 #      lines, or "G *", on the node input, so the transactions its RPC pool
 #      turns pending go to those peers on commonware channel 6 and reach
@@ -53,6 +55,9 @@
 #      SPEC ("P <n>": 2 speculative builds in a forked child, the default;
 #      1 between messages on the validator's thread; 0 none), BUILD_MS
 #      ("K <ms>": the build deadline, default 300; selection a third),
+#      BLOCK_MS ("T <ms>": the block cadence, a proposal no sooner than its
+#      parent's timestamp plus this, as tempo's target block time; default
+#      550, 0 at once),
 #      DEVP2P (1: "D" lines, so the validator speaks devp2p eth/68 to tempo
 #      nodes: its node key is the slot's enode.key (created when missing),
 #      it listens on the slot's execution p2p port (consensus port + 1, the
@@ -169,13 +174,16 @@ if [ "$MEMPOOL" = 1 ] || [ "$MEMPOOL" = 2 ]; then
   { echo "M $J.mempool"; cat "$J.node"; } > "$J.node.m" && mv "$J.node.m" "$J.node"
 fi
 if [ -n "${HTTP:-}" ]; then
-  { echo "H $HTTP"; cat "$J.node"; } > "$J.node.h" && mv "$J.node.h" "$J.node"
+  { echo "H $HTTP${RPC_RING:+ $RPC_RING}"; cat "$J.node"; } > "$J.node.h" && mv "$J.node.h" "$J.node"
 fi
 if [ -n "${SPEC:-}" ]; then
   { echo "P $SPEC"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"
 fi
 if [ -n "${BUILD_MS:-}" ]; then
   { echo "K $BUILD_MS"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"
+fi
+if [ -n "${BLOCK_MS:-}" ]; then
+  { echo "T $BLOCK_MS"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"
 fi
 if [ -n "${RECW:-}" ]; then
   { echo "W $RECW"; cat "$J.node"; } > "$J.node.w" && mv "$J.node.w" "$J.node"

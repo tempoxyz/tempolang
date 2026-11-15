@@ -39,7 +39,13 @@ fn s2_words_init() -> u64 {
     let i = 0;
     let s = 0;
     s2_nw = 0;
+    if i >= 128 {
+        rt_fatal(2);
+    }
     while s2_words[i] != 0 fuel 128 {
+        if i >= 128 {
+            rt_fatal(2);
+        }
         if s2_words[i] == ' ' {
             s2_ws[s2_nw] = s;
             s2_wn[s2_nw] = i - s;
@@ -57,7 +63,10 @@ fn s2_at(s: u64, e: u64, o: u64, w: u64) -> u64 {
         return 0;
     }
     let k = 0;
-    while k < s2_wn[w] fuel 32 {
+    while k < s2_wn[w] && k < 32 fuel 32 {
+        if w >= 16 {
+            rt_fatal(2);
+        }
         if src[s + o + k] != s2_words[s2_ws[w] + k] {
             return 0;
         }
@@ -72,7 +81,7 @@ fn s2_has(s: u64, e: u64, w: u64) -> u64 {
         rt_fatal(2);
     }
     let n = e - s;
-    while o < n fuel 256 {
+    while o < n && o < 256 fuel 256 {
         if s2_at(s, e, o, w) {
             return 1;
         }
@@ -276,9 +285,21 @@ fn s2_key(k: u64) -> u64 {
 // force_verdicts over the requires of block s (and its ifs' branches).
 fn s2_force_block(s: u64) -> u64 {
     while s != NIL fuel MAX_STMTS {
+        if s >= MAX_STMTS {
+            rt_fatal(2);
+        }
         if sk[s] == 0 {
+            if s >= MAX_STMTS {
+                rt_fatal(2);
+            }
             let k = s_a[s];
-            while k < s_a[s] + s_b[s] fuel MAX_ATOMS {
+            if s >= MAX_STMTS {
+                rt_fatal(2);
+            }
+            while k < s_a[s] + s_b[s] && k < MAX_ATOMS fuel MAX_ATOMS {
+                if k >= MAX_ATOMS {
+                    rt_fatal(2);
+                }
                 if ak[k] == 0 && a_x[k] == 4 && ek[a_z[k]] == 0 && (ek[a_y[k]] == 3 || ek[a_y[k]] == 4) {
                     let l = a_y[k];
                     if l >= MAX_EXPRS {
@@ -303,8 +324,17 @@ fn s2_force_block(s: u64) -> u64 {
                 k = k + 1;
             }
         } else if sk[s] == 3 {
+            if s >= MAX_STMTS {
+                rt_fatal(2);
+            }
             s2_force_block(s_c[s]);
+            if s >= MAX_STMTS {
+                rt_fatal(2);
+            }
             s2_force_block(s_d[s]);
+        }
+        if s >= MAX_STMTS {
+            rt_fatal(2);
         }
         s = s_next[s];
     }
@@ -339,6 +369,9 @@ fn s2_report() -> u64 {
     let quiet = 0;
     let i = 0;
     while i < n_ops fuel MAX_OPS {
+        if i >= DST_MAX_OPS {
+            rt_fatal(2);
+        }
         if dst_ok[i] == 0 {
             never = never + 1;
         }
@@ -358,6 +391,9 @@ fn s2_report() -> u64 {
     i = 0;
     while i < n_ops fuel MAX_OPS {
         let s = op_body[i];
+        if i >= DST_MAX_OPS {
+            rt_fatal(2);
+        }
         if dst_ok[i] == 0 || (s != NIL && sk[s] == 0 && dst_rev[i] == 0) {
             vacuous_op(i);
         }
@@ -394,11 +430,20 @@ var s2_window: u64;
 
 fn s2_has_require(s: u64) -> u64 {
     while s != NIL fuel MAX_STMTS {
+        if s >= MAX_STMTS {
+            rt_fatal(2);
+        }
         if sk[s] == 0 {
             return 1;
         }
+        if s >= MAX_STMTS {
+            rt_fatal(2);
+        }
         if sk[s] == 3 && (s2_has_require(s_c[s]) || s2_has_require(s_d[s])) {
             return 1;
+        }
+        if s >= MAX_STMTS {
+            rt_fatal(2);
         }
         s = s_next[s];
     }
@@ -408,17 +453,35 @@ fn s2_has_require(s: u64) -> u64 {
 // Some require of block s says scalar x == 0.
 fn s2_req_zero(s: u64, x: u64) -> u64 {
     while s != NIL fuel MAX_STMTS {
+        if s >= MAX_STMTS {
+            rt_fatal(2);
+        }
         if sk[s] == 0 {
+            if s >= MAX_STMTS {
+                rt_fatal(2);
+            }
             let k = s_a[s];
-            while k < s_a[s] + s_b[s] fuel MAX_ATOMS {
+            if s >= MAX_STMTS {
+                rt_fatal(2);
+            }
+            while k < s_a[s] + s_b[s] && k < MAX_ATOMS fuel MAX_ATOMS {
+                if k >= MAX_ATOMS {
+                    rt_fatal(2);
+                }
                 if ak[k] == 0 && a_x[k] == 4 && ek[a_y[k]] == 3 && e_a[a_y[k]] == x && ek[a_z[k]] == 0 && u_is_zero(a_z[k]) {
                     return 1;
                 }
                 k = k + 1;
             }
         }
+        if s >= MAX_STMTS {
+            rt_fatal(2);
+        }
         if sk[s] == 3 && (s2_req_zero(s_c[s], x) || s2_req_zero(s_d[s], x)) {
             return 1;
+        }
+        if s >= MAX_STMTS {
+            rt_fatal(2);
         }
         s = s_next[s];
     }
@@ -432,7 +495,13 @@ fn s2_one_way_init() -> u64 {
         if !s2_has_require(op_body[o]) {
             let s = op_body[o];
             while s != NIL fuel MAX_STMTS {
+                if s >= MAX_STMTS {
+                    rt_fatal(2);
+                }
                 if sk[s] == 2 && s_a[s] == 0 && s_e[s] == 0 && st_bool[s_b[s]] && ek[s_f[s]] == 0 && limb[s_f[s] * 4] == 1 && limb[s_f[s] * 4 + 1] == 0 && limb[s_f[s] * 4 + 2] == 0 && limb[s_f[s] * 4 + 3] == 0 {
+                    if s >= MAX_STMTS {
+                        rt_fatal(2);
+                    }
                     let x = s_b[s];
                     let p = 0;
                     while p < n_ops fuel MAX_OPS {
@@ -441,6 +510,9 @@ fn s2_one_way_init() -> u64 {
                         }
                         p = p + 1;
                     }
+                }
+                if s >= MAX_STMTS {
+                    rt_fatal(2);
                 }
                 s = s_next[s];
             }

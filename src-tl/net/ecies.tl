@@ -25,6 +25,8 @@
 // lengths, and the tag compare is masked.
 
 const EI_OVER = 113;
+// The old copy loops' fuel: a longer message trapped.
+const EI_MAX = 1099511627776;
 
 var ei_z: [u8; 32];
 var ei_xy: [u8; 64];
@@ -33,7 +35,9 @@ var ei_mk: [u8; 32];
 var ei_tag: [u8; 32];
 var ei_cx: u64;              // the one AES-CTR context ECIES reuses
 
-fn ei_ctx(iv: u64) -> u64 {
+// --- crypto calls (crypto/*.tl is not checked) -------------------------------
+
+@trusted("call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k") fn ei_ctx(iv: u64) -> u64 {
     if ei_cx == 0 {
         ei_cx = ax_new(bufaddr(ei_k), 16, iv);
         return ei_cx;
@@ -41,8 +45,27 @@ fn ei_ctx(iv: u64) -> u64 {
     return ax_init(ei_cx, bufaddr(ei_k), 16, iv);
 }
 
-fn ei_mul(k: u64, p: u64, out: u64) -> u64 {
+@trusted("call into crypto/aes_ctr.tl: CTR keystream over n caller bytes") fn ei_ctr(cx: u64, a: u64, n: u64) -> u64 {
+    return ax_ctr(cx, a, n);
+}
+
+@trusted("call into crypto/sha256.tl: SHA-256 of n caller bytes") fn ei_sha(src: u64, n: u64, dst: u64) -> u64 {
+    return sha256_to(src, n, dst);
+}
+
+@trusted("call into crypto/secp256k1_ecdh.tl: the constant-time ladder") fn ei_mul(k: u64, p: u64, out: u64) -> u64 {
     return ecdh_mul(k, p, out);
+}
+
+// ei_tag = HMAC-SHA256(ei_mk, iv || c || s2) over the n bytes at ivc.
+@trusted("call into crypto/hmac_sha256.tl: the tag over caller bytes") fn ei_mac(ivc: u64, n: u64, s2: u64, s2n: u64) -> u64 {
+    hm_begin(bufaddr(ei_mk), 32);
+    hm_update(ivc, n);
+    if s2n > 0 {
+        hm_update(s2, s2n);
+    }
+    hm_end(bufaddr(ei_tag));
+    return 0;
 }
 
 fn ei_pub(k: u64, out: u64) -> u64 {
@@ -56,7 +79,7 @@ fn ei_ecdh(k: u64, p: u64, out: u64) -> u64 {
     }
     let i = 0;
     while i < 32 fuel 32 {
-        store8(out + i, load8(xy + i));
+        mem_st8(out, 32, i, ei_xy[i]);
         i = i + 1;
     }
     return 1;
@@ -64,88 +87,106 @@ fn ei_ecdh(k: u64, p: u64, out: u64) -> u64 {
 
 // ei_k[0..16] = kE, ei_k[16..32] = kM, ei_mk = SHA256(kM) from ei_z.
 fn ei_kdf() -> u64 {
-    let b = bufaddr(ei_xy);
-    store8(b, 0);
-    store8(b + 1, 0);
-    store8(b + 2, 0);
-    store8(b + 3, 1);
+    ei_xy[0] = 0;
+    ei_xy[1] = 0;
+    ei_xy[2] = 0;
+    ei_xy[3] = 1;
     let i = 0;
     while i < 32 fuel 32 {
-        store8(b + 4 + i, ei_z[i]);
+        ei_xy[4 + i] = ei_z[i];
         i = i + 1;
     }
-    sha256_to(b, 36, bufaddr(ei_k));
-    sha256_to(bufaddr(ei_k) + 16, 16, bufaddr(ei_mk));
-    return 0;
-}
-
-// ei_tag = HMAC-SHA256(ei_mk, iv || c || s2) over the n bytes at ivc.
-fn ei_mac(ivc: u64, n: u64, s2: u64, s2n: u64) -> u64 {
-    hm_begin(bufaddr(ei_mk), 32);
-    hm_update(ivc, n);
-    if s2n > 0 {
-        hm_update(s2, s2n);
-    }
-    hm_end(bufaddr(ei_tag));
+    ei_sha(bufaddr(ei_xy), 36, bufaddr(ei_k));
+    ei_sha(mem_at(bufaddr(ei_k), 64, 16), 16, bufaddr(ei_mk));
     return 0;
 }
 
 fn ei_encrypt(p: u64, msg: u64, n: u64, s2: u64, s2n: u64, rnd: u64, out: u64) -> u64 {
-    store8(out, 4);
-    if ei_pub(rnd, out + 1) == 0 {
+    if n > EI_MAX {
+        // the old copy loop ran out of fuel (trapped)
+        rt_fatal(70);
+        return 0;
+    }
+    let on = n + EI_OVER;
+    mem_st8(out, on, 0, 4);
+    if ei_pub(rnd, mem_at(out, on, 1)) == 0 {
         return 0;
     }
     if ei_ecdh(rnd, p, bufaddr(ei_z)) == 0 {
         return 0;
     }
     ei_kdf();
+    let iv = mem_at(rnd, 48, 32);
+    let ivo = mem_at(out, on, 65);
     let i = 0;
     while i < 16 fuel 16 {
-        store8(out + 65 + i, load8(rnd + 32 + i));
+        mem_st8(ivo, 16, i, mem_ld8(iv, 16, i) & 255);
         i = i + 1;
     }
+    let co = mem_at(out, on, 81);
     i = 0;
     while i < n fuel 1099511627776 {
-        store8(out + 81 + i, load8(msg + i));
+        mem_st8(co, n, i, mem_ld8(msg, n, i) & 255);
         i = i + 1;
     }
-    let cx = ei_ctx(rnd + 32);
-    ax_ctr(cx, out + 81, n);
-    ei_mac(out + 65, 16 + n, s2, s2n);
+    let cx = ei_ctx(iv);
+    ei_ctr(cx, co, n);
+    ei_mac(ivo, 16 + n, s2, s2n);
+    let tp = 81 + n;
+    if tp > on {
+        rt_fatal(70);
+        return 0;
+    }
+    let to = mem_at(out, on, tp);
     i = 0;
     while i < 32 fuel 32 {
-        store8(out + 81 + n + i, ei_tag[i]);
+        mem_st8(to, 32, i, ei_tag[i]);
         i = i + 1;
     }
-    return n + EI_OVER;
+    return on;
 }
 
 fn ei_decrypt(k: u64, in: u64, n: u64, s2: u64, s2n: u64, out: u64) -> u64 {
-    if n < EI_OVER || load8(in) != 4 {
+    if n < EI_OVER {
         return U64_ALL;
     }
-    if ei_ecdh(k, in + 1, bufaddr(ei_z)) == 0 {
+    if mem_ld8(in, n, 0) != 4 {
+        return U64_ALL;
+    }
+    if ei_ecdh(k, mem_at(in, n, 1), bufaddr(ei_z)) == 0 {
         return U64_ALL;
     }
     ei_kdf();
     let m = n - EI_OVER;
-    ei_mac(in + 65, 16 + m, s2, s2n);
+    let ivi = mem_at(in, n, 65);
+    ei_mac(ivi, 16 + m, s2, s2n);
+    let tp = 81 + m;
+    if tp > n {
+        rt_fatal(70);
+        return 0;
+    }
+    let ti = mem_at(in, n, tp);
     let d = 0;
     let i = 0;
     while i < 32 fuel 32 {
-        d = d | (ei_tag[i] ^ load8(in + 81 + m + i));
+        d = d | (ei_tag[i] ^ mem_ld8(ti, 32, i));
         i = i + 1;
     }
     if d != 0 {
         return U64_ALL;
     }
+    if m > EI_MAX {
+        // the old copy loop ran out of fuel (trapped)
+        rt_fatal(70);
+        return 0;
+    }
+    let ci = mem_at(in, n, 81);
     i = 0;
     while i < m fuel 1099511627776 {
-        store8(out + i, load8(in + 81 + i));
+        mem_st8(out, m, i, mem_ld8(ci, m, i) & 255);
         i = i + 1;
     }
-    let cx = ei_ctx(in + 65);
-    ax_ctr(cx, out, m);
+    let cx = ei_ctx(ivi);
+    ei_ctr(cx, out, m);
     return m;
 }
-@legacy;

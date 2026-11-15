@@ -61,7 +61,7 @@ const K8_STEPS = 32;
 const K8_SIZE = 6840;  // K8_CTL + 128 K8_STEPS
 const K8_MIN = 2;      // smaller groups hash one message at a time
 
-fn keccak_init() -> u64 {
+@total fn keccak_init() -> u64 {
     krc[0] = 0x0000000000000001;
     krc[1] = 0x0000000000008082;
     krc[2] = 0x800000000000808a;
@@ -91,7 +91,7 @@ fn keccak_init() -> u64 {
     let y = 0;
     let t = 0;
     while t < 24 fuel 24 {
-        krho[x + 5 * y] = ((t + 1) * (t + 2) / 2) % 64;
+        krho[x % 5 + 5 * (y % 5)] = ((t + 1) * (t + 2) / 2) % 64;
         let nx = y;
         y = (2 * x + 3 * y) % 5;
         x = nx;
@@ -102,12 +102,13 @@ fn keccak_init() -> u64 {
 }
 
 // x rotated left by n, 0 <= n <= 63, without a shift by 64.
+@total @pre(n <= 63)
 fn ct_rotl(x: u64, n: u64) -> u64 {
     return (x << n) | ((x >> 1) >> (63 - n));
 }
 
 // The readable spec permutation, FIPS 202 section 3.2, over kst.
-fn ct_keccak_f_ref() -> u64 {
+@total fn ct_keccak_f_ref() -> u64 {
     let rnd = 0;
     while rnd < 24 fuel 24 {
         // theta
@@ -153,7 +154,7 @@ fn ct_keccak_f_ref() -> u64 {
     return 0;
 }
 
-fn keccak_permute() -> u64 {
+@total fn keccak_permute() -> u64 {
     if k_use_ref == 1 {
         return ct_keccak_f_ref();
     }
@@ -165,7 +166,7 @@ fn keccak_permute() -> u64 {
 
 // kst through the generated code: in, permute (AVX-512) or absorb the
 // zero block and permute (plain), out.
-fn keccak_permute_jit() -> u64 {
+@trusted("runs the generated permutation on kst through k_jit_st and k_jit_ctl, which keccak_jit maps at setup") fn keccak_permute_jit() -> u64 {
     let st = k_jit_st;
     let i = 0;
     while i < 25 fuel 25 {
@@ -418,11 +419,12 @@ fn keccak_reset() -> u64 {
 }
 
 // Absorb the final partial block kblk[0..rem] with padding byte pad.
+@total @pre(rem < KECCAK_RATE && pad <= 255)
 fn keccak_final(rem: u64, pad: u64) -> u64 {
     kblk[rem] = kblk[rem] ^ pad;
     kblk[KECCAK_RATE - 1] = kblk[KECCAK_RATE - 1] ^ 0x80;
     let j = 0;
-    while j < KECCAK_RATE / 8 fuel 17 {
+    while j < 17 fuel 17 {
         let w = 0;
         let k = 8;
         while k > 0 fuel 8 {

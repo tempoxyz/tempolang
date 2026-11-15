@@ -35,6 +35,9 @@
 #      TEMPO_BLOCK_MS (tempo validators' --consensus.target-block-time in
 #      ms; default tempo's own, 550), RECW, SPEC, BUILD_MS (each full-state
 #      tl validator's, scripts/node-devnet/tl-validator-full.sh),
+#      TL_BLOCK_MS (the full-state tl validators' block cadence,
+#      tl-validator-full.sh BLOCK_MS; default TEMPO_BLOCK_MS, else theirs,
+#      550),
 #      TL_VAL (full or stub; default full when this tree has
 #      scripts/node-devnet/tl-validator-full.sh), TL_VAL_BIN (a prebuilt
 #      full-state validator; a BIN set in the environment is ignored),
@@ -42,7 +45,8 @@
 #      serves its JSON-RPC on its slot's HTTP port p+5, recorded in
 #      MIXNET/run/<name>/http; transactions sent there reach only its own
 #      block builder; with TL_GOSSIP also every other tl validator's
-#      pool), TL_GOSSIP (1, the default: each full-state tl validator gets
+#      pool), TL_RPC_RING (bytes: their JSON-RPC block rings, default 6 GiB),
+#      TL_GOSSIP (1, the default: each full-state tl validator gets
 #      "G <ed25519 key>" lines naming every other full-state tl validator,
 #      so the transactions its RPC pool turns pending reach theirs on
 #      commonware channel 6; never a tempo or zempo validator, whose
@@ -66,6 +70,7 @@ export MIXNET=${MIXNET:-$HOME/mixnet/net}
 VALS=${VALS:-tempo tempo tempo tl tl zempo zempo}; FOLS=${FOLS-tempo tl zempo}
 FBASE=${FBASE:-11000}; T=${TEMPO_BIN:-$HOME/devnet/bin/tempo}; R=$(cd "$D/../.." && pwd)
 # full where this tree has the full-state validator, else the stub
+TL_BLOCK_MS=${TL_BLOCK_MS:-${TEMPO_BLOCK_MS:-}}
 TL_VAL=${TL_VAL:-$([ -f "$R/scripts/node-devnet/tl-validator-full.sh" ] && echo full || echo stub)}
 N="$D/node.sh"; W=$MIXNET/data; mkdir -p "$W"
 printf 'tempo-localnet-signing-key-secret\n' > "$MIXNET/secret"; chmod 600 "$MIXNET/secret"
@@ -117,12 +122,12 @@ for d in $SLOTS; do
     [ -n "$RPC0" ] || { RPC0=http://127.0.0.1:$((p + 5)); WS0=ws://127.0.0.1:$((p + 6)); };;
   tl)
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_HTTP:+HTTP=$((p + 5))} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_HTTP:+HTTP=$((p + 5))} ${TL_RPC_RING:+RPC_RING=$TL_RPC_RING} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null
     if [ -n "${TL_HTTP:-}" ] && [ "$TL_VAL" != stub ]; then echo "http://127.0.0.1:$((p + 5))" > "$MIXNET/run/$nm/http"; else rm -f "$MIXNET/run/$nm/http"; fi;;
   tlfull)
     gk=$(gkeys "$d"); dp=$(dpeers "$d")
-    "$N" add "$nm" tl-validator validator - "$p" - "exec env ${gk:+GOSSIP=$gk} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
+    "$N" add "$nm" tl-validator validator - "$p" - "exec env ${gk:+GOSSIP=$gk} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} VERBOSE=${TL_VERBOSE:-2} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal" > /dev/null;;
   zempo)
     "$N" add "$nm" zempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - \
       "exec sh $D/zempo-node.sh validator $d $W/$nm $p $G auto" > /dev/null;;

@@ -130,8 +130,9 @@ fn srlp_u256_len(src32: u64) -> u64 {
     return 1 + n;
 }
 
-fn srlp_put_u256(out: u64, src32: u64) -> u64 {
-    return rlp_put_uint_be(out, src32, 32);
+// The U256 at src32 written at buf[off..] (buf[0..cap) the span); returns its length.
+fn srlp_put_u256(buf: u64, cap: u64, off: u64, src32: u64) -> u64 {
+    return rlp_put_uint_be_s(buf, cap, off, src32, 32);
 }
 
 fn srlp_u64_len(v: u64) -> u64 {

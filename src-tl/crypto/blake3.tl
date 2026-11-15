@@ -336,6 +336,7 @@ fn ct_b3_emit(dst: u64, off: u64, k: u64) -> u64 {
 }
 
 // ct-public: a
+@span(a, B3_BYTES)
 fn ct_b3_save(a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -362,6 +363,7 @@ fn ct_b3_save(a: u64) -> u64 {
 }
 
 // ct-public: a
+@span(a, B3_BYTES)
 fn ct_b3_load(a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -372,7 +374,7 @@ fn ct_b3_load(a: u64) -> u64 {
     b3_flags = load64(a + 64);
     let j = 0;
     while j < 64 fuel 64 {
-        b3_cblk[j] = load64(a + 136 + 8 * j);
+        b3_cblk[j] = load8(a + 136 + 8 * j);
         j = j + 1;
     }
     b3_cblen = load64(a + 648);
@@ -437,7 +439,7 @@ fn b3_add_cv(total: u64) -> u64 {
     return 0;
 }
 
-fn b3_update(src: u64, n: u64) -> u64 {
+@trusted("absorbs n caller bytes at src; b3_cnb * 64 + b3_cblen <= 1024 and b3_sn < 54 hold between calls (b3_init, b3_init_keyed and every writer keep them)") fn b3_update(src: u64, n: u64) -> u64 {
     let p = 0;
     while p < n fuel 1099511627776 {
         if b3_cnb * 64 + b3_cblen == 1024 {
@@ -459,7 +461,7 @@ fn b3_update(src: u64, n: u64) -> u64 {
 
 // Output bytes seek..seek+outn of the XOF stream into out. Leaves the
 // hasher state as it was.
-fn b3_finalize_seek(out: u64, outn: u64, seek: u64) -> u64 {
+@trusted("writes outn bytes at out from the hasher globals, whose bounds hold between calls (see b3_update)") fn b3_finalize_seek(out: u64, outn: u64, seek: u64) -> u64 {
     ct_b3_chunk_node(bufaddr(b3_cblk), b3_cblen);
     let ctr = b3_cctr;
     let blen = b3_cblen;
@@ -490,7 +492,7 @@ fn b3_finalize_seek(out: u64, outn: u64, seek: u64) -> u64 {
     return 0;
 }
 
-fn b3_finalize(out: u64, outn: u64) -> u64 {
+@total fn b3_finalize(out: u64, outn: u64) -> u64 {
     return b3_finalize_seek(out, outn, 0);
 }
 
@@ -502,6 +504,7 @@ fn b3_finalize(out: u64, outn: u64) -> u64 {
     return b3_chunk_reset(0);
 }
 
+@span(key, 32)
 fn b3_init_keyed(key: u64) -> u64 {
     b3_ivs();
     ct_b3_ldkey(key);

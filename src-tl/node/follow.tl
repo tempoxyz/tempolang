@@ -13,8 +13,8 @@ var fol_ts: u64;     // arena 16: struct timespec
 var fol_skip: u64;   // dropping the rest of a line longer than IN_CAP
 var fol_ncap: u64;   // lines dropped that way (cap_full CAP_INPUT)
 
-fn fol_init() -> u64 {
-    fol_ts = arena_alloc(16);
+@total fn fol_init() -> u64 {
+    fol_ts = nd_alloc(16);
     fol_ring_init();
     return 0;
 }
@@ -121,9 +121,9 @@ var fol_r_bu: [u64; FOL_RING];
 var fol_r_hash: u64;   // 32 per slot
 var fol_r_root: u64;   // 32 per slot
 
-fn fol_ring_init() -> u64 {
-    fol_r_hash = arena_alloc(FOL_RING * 32);
-    fol_r_root = arena_alloc(FOL_RING * 32);
+@total fn fol_ring_init() -> u64 {
+    fol_r_hash = nd_alloc(FOL_RING * 32);
+    fol_r_root = nd_alloc(FOL_RING * 32);
     let i = 0;
     while i < FOL_RING fuel FOL_RING {
         fol_r_num[i] = FOL_NONE;
@@ -173,14 +173,16 @@ fn fol_ring_restore(num: u64) -> u64 {
 }
 
 // Forgets ring blocks above num (they are on the abandoned branch).
-fn fol_ring_drop_above(num: u64, upto: u64) -> u64 {
-    let k = num + 1;
-    while k <= upto fuel FOL_RING {
+@total fn fol_ring_drop_above(num: u64, upto: u64) -> u64 {
+    let k = wadd(num, 1);
+    let n = 0;
+    while n < FOL_RING && k <= upto fuel FOL_RING {
+        n = n + 1;
         let s = k % FOL_RING;
         if fol_r_num[s] == k {
             fol_r_num[s] = FOL_NONE;
         }
-        k = k + 1;
+        k = wadd(k, 1);
     }
     return 0;
 }

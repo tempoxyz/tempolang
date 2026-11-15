@@ -1383,7 +1383,8 @@ fn kj_dbl_acc() -> u64 {
 // Z = 1 / zg (madd with zs): K6_ACC (X, Y, Z) is (X zg^2, Y zg^3, Z) there,
 // and back as (X, Y, Z zg) on exit and on a bail. K6_ACC is past infinity on
 // entry. Then writes K6_ACC's affine x,
-// y to slots K6_AX, K6_AY (K6_ACC stays Jacobian). Returns 0, or 1 +
+// y to slots K6_AX, K6_AY (K6_ACC stays Jacobian), unless slot K6_JF is
+// nonzero (ec_recover_batch, which inverts every Z at once). Returns 0, or 1 +
 // (4 k + j) for the first addition with h = 0 (a doubling or infinity:
 // K6_ACC is as before it, and the tl0 code goes on from it). Slot K6_SH
 // holds the position, the digit pointer and the stream, since the field
@@ -1453,6 +1454,10 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
     // affine: zi = 1/Z (the binv entry), x = X zi^2, y = Y zi^3
     kj_patch(done);
     kj_mul(K6_ACC + 2, K6_ACC + 2, zgs);
+    // K6_JF set: K6_ACC stays Jacobian, no inversion here
+    kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(K6_JF));
+    kj_rr(KJ_OTEST, KJ_RAX, KJ_RAX);
+    let jac = kj_jcc_fwd(KJ_CC_NZ);
     let zi = KJ_T;
     let zi2 = KJ_T + 1;
     kj_lea(KJ_RAX, KJ_RBX, kj_ds(KJ_PSL));
@@ -1466,6 +1471,9 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
     kj_mul(K6_AY, K6_ACC + 1, zi2);
     kj_zero(KJ_RAX);
     let out = kj_jmp_fwd();
+    kj_patch(jac);
+    kj_zero(KJ_RAX);
+    let out2 = kj_jmp_fwd();
     let i = 0;
     while i < kj_nepi fuel 8 {
         kj_patch(kj_epi[i]);
@@ -1478,6 +1486,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
     kj_m(KJ_OOR + 2, KJ_RAX, KJ_RBX, sj);
     xj_asm_addi64(KJ_RAX, 1);
     kj_patch(out);
+    kj_patch(out2);
     kj_epilogue_tail();
     return at;
 }
@@ -1535,10 +1544,10 @@ fn kj_find_naf() -> u64 {
 // both ends; else 0.
 fn kj_find(which: u64) -> u64 {
     let a = bufaddr(k6v_at) + 8;
-    let n = 1536;
+    let n = K6_WORDS;
     if which == 1 {
         a = bufaddr(k6n_at) + 8;
-        n = 80;
+        n = K6N_WORDS;
     }
     let s0 = k6v[0];
     let s1 = k6v[n - 1];
@@ -1679,6 +1688,7 @@ fn secp256k1_use_jit() -> u64 {
     if k6j_naf != 0 {
         k6j_shamir = kj_e_shamir;
     }
+    k6_gbig();
     return 1;
 }
 

@@ -28,7 +28,12 @@
 #         send_ms=<ms, the longest sender's first write to last answer>
 #         wall=<sent / send_ms, tx/s> cpu_s=<the senders' user + system s>
 #         per_cpu=<sent / cpu_s> landed=<transactions in the blocks from the
-#         first send to SETTLE s after the last> blocks=<n>
+#         first send to SETTLE s after the last> blocks=<n> nulls=<blocks
+#         the RPC answered null for, evicted from its block ring: landed= is
+#         then too low, and a WARNING line says so> [landed_log=<txs>/<blocks>/
+#         <unmatched>: the same heights counted from the tl validators' logs
+#         under MIXNET/run (scripts/mixnet/landed.sh); unmatched blocks were
+#         built by tempo validators, their txs not in it]
 # usage: scripts/mixnet/blast.sh [rpc url[,rpc url..]] [seconds, default 30]
 # env: MIXNET (default ~/mixnet/net; the rpcs default to all its tempo
 #      validators'), RATE (total tx/s, default 0), ACCOUNTS (default 400),
@@ -162,7 +167,7 @@ times > "$W/times2"
 # the children's user + system seconds: times' second line, "XmY.YYYs XmY.YYYs"
 cpu() { awk 'NR == 2 { s = 0; for (i = 1; i <= 2; i++) { split($i, p, "m"); s += p[1] * 60 + p[2] }; printf "%.2f", s }' "$1"; }
 CPU=$(awk -v a="$(cpu "$W/times1")" -v b="$(cpu "$W/times2")" 'BEGIN { printf "%.2f", b - a }')
-B1=$B0; LANDED=0
+B1=$B0; LANDED=0; NULLS=0; LLOG=
 if [ "$OFFLINE" != 1 ]; then
   sleep "$SETTLE"
   B1=$(printf '%d' "$(q1 eth_blockNumber)")
@@ -172,11 +177,20 @@ while [ "$s" -lt "$SENDERS" ]; do echo "blast sender $s $(grep '^T ' "$W/out$s")
 cat "$W"/err[0-9]* | head -c 600; echo
 if [ "$B1" -gt "$B0" ]; then
   seq $((B0 + 1)) "$B1" | awk 'BEGIN { printf "[" } { printf "%s{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":\"eth_getBlockTransactionCountByNumber\",\"params\":[\"0x%x\"]}", (NR > 1 ? "," : ""), $1, $1 } END { printf "]" }' > "$W/bq.json"
-  LANDED=$(rpc "$W/bq.json" 60 | jq '[.[] | .result // "0x0" | ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end))] | add')
+  # a null count (the block gone from the RPC's ring) is counted, not taken
+  # as 0: landed= is then a lower bound, and nulls= says by how many blocks
+  rpc "$W/bq.json" 60 > "$W/bq.out" || echo '[]' > "$W/bq.out"
+  LANDED=$(jq '[.[] | .result // "0x0" | ltrimstr("0x") | explode | reduce .[] as $c (0; . * 16 + (if $c >= 97 then $c - 87 else $c - 48 end))] | add // 0' "$W/bq.out")
+  NULLS=$(( B1 - B0 - $(jq '[.[] | select(.result != null)] | length' "$W/bq.out" 2> /dev/null || echo 0) ))
+  [ "$NULLS" = 0 ] || echo "blast: WARNING $NULLS of $((B1 - B0)) blocks answered null (evicted from the RPC's block ring?): landed=$LANDED is too low"
+  # the tl validators' own count of the same heights (scripts/mixnet/landed.sh)
+  if ls "$MIXNET"/run/v*/out > /dev/null 2>&1; then
+    LLOG=$(sh "$D/landed.sh" "$MIXNET" $((B0 + 1)) "$B1" | awk '{ for (i = 2; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] } printf "%d/%d/%d", v["txs"], v["blocks"], v["unmatched"] }')
+  fi
 fi
-cat "$W"/out[0-9]* | awk -v sign="$SIGN" -v signed="$SIGNED" -v cpu="$CPU" -v landed="$LANDED" -v blocks=$((B1 - B0)) '$1 == "T" {
+cat "$W"/out[0-9]* | awk -v sign="$SIGN" -v signed="$SIGNED" -v cpu="$CPU" -v landed="$LANDED" -v blocks=$((B1 - B0)) -v nulls="$NULLS" -v llog="$LLOG" '$1 == "T" {
     for (i = 2; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
     sent += v["sent"]; ok += v["ok"]; err += v["err"]; off += v["offered"]; if (v["ms"] > ms) ms = v["ms"] }
   END { if (ms < 1) ms = 1
-    printf "blast offered=%d sent=%d ok=%d err=%d sign_s=%s signed=%s send_ms=%d wall=%d cpu_s=%s per_cpu=%d landed=%d blocks=%d\n",
-      off, sent, ok, err, sign, signed, ms, sent * 1000 / ms, cpu, (cpu > 0 ? sent / cpu : 0), landed, blocks }'
+    printf "blast offered=%d sent=%d ok=%d err=%d sign_s=%s signed=%s send_ms=%d wall=%d cpu_s=%s per_cpu=%d landed=%d blocks=%d nulls=%d%s\n",
+      off, sent, ok, err, sign, signed, ms, sent * 1000 / ms, cpu, (cpu > 0 ? sent / cpu : 0), landed, blocks, nulls, (llog != "" ? " landed_log=" llog : "") }'

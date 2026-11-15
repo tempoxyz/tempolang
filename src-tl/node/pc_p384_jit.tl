@@ -440,7 +440,7 @@ fn p384j_condsub_store(m: u64, sp: u64, ret: u64) -> u64 {
     }
     p384j_alum(P384J_SUB, p384j_s[0], P384J_RIP, m);
     i = 1;
-    while i < 6 fuel 5 {
+    while i < 6 fuel 6 {
         p384j_alum(P384J_SBB, p384j_s[i], P384J_RIP, m + 8 * i);
         i = i + 1;
     }
@@ -479,7 +479,7 @@ fn p384j_gen_mul(m: u64, n0: u64) -> u64 {
 
 // d = a^2 / 2^384 mod p (see the header): t0 at [rsp], t1..t11 in r9..r15,
 // rbx, rbp, rcx, r8 while the square is built.
-fn p384j_gen_sqr() -> u64 {
+@total fn p384j_gen_sqr() -> u64 {
     let f = p384j_entry();
     p384j_q[0] = 99;
     p384j_q[1] = 9;
@@ -576,7 +576,7 @@ fn p384j_gen_sqr() -> u64 {
 }
 
 // d = a + b mod p (sub = 0) or a - b mod p (sub = 1).
-fn p384j_gen_addsub(sub: u64) -> u64 {
+@total fn p384j_gen_addsub(sub: u64) -> u64 {
     let f = p384j_entry();
     let i = 0;
     while i < 8 fuel 8 {
@@ -872,7 +872,7 @@ fn p384j_isone6(qi: u64) -> u64 {
     p384j_mov(P384J_RDI, p384j_q[qi]);
     p384j_alui(6, P384J_RDI, 1);
     let k = 1;
-    while k < 6 fuel 5 {
+    while k < 6 fuel 6 {
         p384j_alu(P384J_OR, P384J_RDI, p384j_q[qi + k]);
         k = k + 1;
     }
@@ -943,7 +943,7 @@ fn p384j_msub(d: u64, b: u64, m: u64) -> u64 {
 fn p384j_rop6(op: u64, opc: u64, di: u64, si: u64) -> u64 {
     p384j_alu(op, p384j_q[di], p384j_q[si]);
     let k = 1;
-    while k < 6 fuel 5 {
+    while k < 6 fuel 6 {
         p384j_alu(opc, p384j_q[di + k], p384j_q[si + k]);
         k = k + 1;
     }

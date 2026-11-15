@@ -66,10 +66,12 @@ code is tested against it.
     ./tlc check examples/tip20.tl
     tests/oracle/run.sh           the oracle's gate (TL_REF=oracle/target/release/tl-ref adds live runs)
     scripts/mixnet/up.sh DIR      a mixed tempo/tl/zempo devnet from a localnet; check.sh, soak.sh
+    scripts/node-replay/synth.sh DIR   a heavy payments-like chain from a seed for the replay benchmarks
 
 After a change to src-tl/, sh scripts/bootstrap.sh --update rebuilds the seed.
-The Rust left is test-only: oracle/ (Tempo's reference behind tl-ref) and
-net-shim/ (real commonware peers for tests/net/interop.sh).
+The Rust left is test-only: oracle/ (Tempo's reference behind tl-ref), and
+net-shim (real commonware peers for tests/net/interop.sh), which the script
+takes from git history.
 
 The native backend, tl0 and the DST need x86-64 Linux.
 

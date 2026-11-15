@@ -2431,7 +2431,7 @@ fn s384_rotr(x: u64, n: u64) -> u64 {
 }
 
 // One compression of s384blk into s384h.
-fn s384_block() -> u64 {
+@total fn s384_block() -> u64 {
     let t = 0;
     while t < 16 fuel 16 {
         let o = 8 * t;

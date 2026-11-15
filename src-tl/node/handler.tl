@@ -212,7 +212,7 @@ fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
 // Storage reads and writes through the EVM storage provider warm the slot
 // and its account (storage/evm.rs sload_journal: account.warm()). e is
 // hd_ent's entry for a20, which holds a20's account index (field 0).
-fn hd_warm(a20: u64, e: u64) -> u64 {
+@total fn hd_warm(a20: u64, e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -269,7 +269,7 @@ var hd_mc_miss: u64;
 // s0..s3 are the entry's second four words, and the second half is
 // pad32(s0) when m is 1 (hd_map), else s0..s3 as they are; it is written to
 // b[32..64] only on a miss.
-fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
+@total @span(out32, 32, b, 64, c, 524264) fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
     let w0 = load64(b);
     let w1 = load64(b + 8);
     let w2 = load64(b + 16);
@@ -284,7 +284,7 @@ fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: 
         store64(out32 + 8, load64(e + 72));
         store64(out32 + 16, load64(e + 80));
         store64(out32 + 24, load64(e + 88));
-        hd_mc_hit = hd_mc_hit + 1;
+        hd_mc_hit = wadd(hd_mc_hit, 1);
         return 0;
     }
     if m == 1 {
@@ -312,7 +312,7 @@ fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: 
     store64(e + 80, load64(out32 + 16));
     store64(e + 88, load64(out32 + 24));
     store64(e + 96, 1);
-    hd_mc_miss = hd_mc_miss + 1;
+    hd_mc_miss = wadd(hd_mc_miss, 1);
     return 0;
 }
 
@@ -1367,6 +1367,60 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     return (lo + 15 + if_logs_len) & 18446744073709551608;
 }
 
+
+// In-block workers (node/import.tl imp_px_start): exec's hash indexes
+// (sx_ahash, sx_shash, sx_thash) hold nothing a worker needs, since
+// exec_par_run starts every tx from emptied caches and an all-zero index
+// is an empty one. exec_fork_fresh (in each worker, after the fork)
+// drops its copy-on-write view of their page-aligned interiors
+// (MADV_DONTNEED: they read as zero again) and faults the account and
+// slot indexes back in as zeroed pages in one batch
+// (MADV_POPULATE_WRITE), since a worker writes most of their pages at
+// random and a zeroed page costs less than a copy-on-write fault; the
+// transient index is left to fault as used. madvise only: the worker
+// maps nothing (a @run path may not reach mmap).
+var hd_fk_a: [u64; 4];
+var hd_fk_l: [u64; 4];
+
+fn hd_fk_set() -> u64 {
+    hd_fk_a[0] = sx_ahash;
+    hd_fk_l[0] = 8 * (SX_AMASK + 1);
+    hd_fk_a[1] = sx_shash;
+    hd_fk_l[1] = 8 * (SX_SMASK + 1);
+    hd_fk_a[2] = sx_thash;
+    hd_fk_l[2] = 8 * (SX_TMASK + 1);
+    let i = 0;
+    while i < 3 fuel 3 {
+        let a = hd_fk_a[i];
+        let lo = (a + 4095) & 18446744073709547520;
+        let hi = (a + hd_fk_l[i]) & 18446744073709547520;
+        if a == 0 || hi <= lo {
+            hd_fk_a[i] = 0;
+            hd_fk_l[i] = 0;
+        } else {
+            hd_fk_a[i] = lo;
+            hd_fk_l[i] = hi - lo;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn exec_fork_fresh() -> u64 {
+    hd_fk_set();
+    let i = 0;
+    while i < 3 fuel 3 {
+        if hd_fk_l[i] != 0 {
+            syscall6(28, hd_fk_a[i], hd_fk_l[i], 4, 0, 0, 0);       // MADV_DONTNEED
+            if i < 2 {
+                syscall6(28, hd_fk_a[i], hd_fk_l[i], 23, 0, 0, 0);  // MADV_POPULATE_WRITE
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 var px_t: u64;        // committer scratch: 4 words, 16 additive keys (a20, slot, gain)
 
 // 1 when the 32-byte big-endian a is below b
@@ -1497,7 +1551,7 @@ fn px_pn_flush() -> u64 {
 }
 
 // 1 when the 16 big-endian bytes at a are below those at b
-fn px_lt16(a: u64, b: u64) -> u64 {
+@total @span(a, 16, b, 16) fn px_lt16(a: u64, b: u64) -> u64 {
     let x = w_bswap(load64(a));
     let y = w_bswap(load64(b));
     if x != y {
@@ -1534,7 +1588,7 @@ const PX_ONES = 18446744073709551615;
 // Delta-window arithmetic on 32-byte big-endian words, mod 2^256: out =
 // a - b (px_dsub) and out = a + d (px_dadd), in 64 bits when the values
 // fit (a fee slot's), else through exec/word.tl with the 64-byte scratch w.
-fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
+@total @span(out, 32, a, 32, b, 32, w, 64) fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
     if (load64(a) | load64(a + 8) | load64(a + 16) | load64(b) | load64(b + 8) | load64(b + 16)) == 0 {
         let x = w_bswap(load64(a + 24));
         let y = w_bswap(load64(b + 24));
@@ -1544,7 +1598,7 @@ fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
             lo = x - y;
         } else {
             hi = PX_ONES;
-            lo = (PX_ONES - (y - x)) + 1;
+            lo = wsub(0, y - x);
         }
         store64(out, hi);
         store64(out + 8, hi);
@@ -1559,7 +1613,7 @@ fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
+@total @span(out, 32, a, 32, d, 32, w, 64) fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
     let dh = load64(d);
     if (load64(a) | load64(a + 8) | load64(a + 16)) == 0 && load64(d + 8) == dh && load64(d + 16) == dh && (dh == 0 || dh == PX_ONES) {
         let x = w_bswap(load64(a + 24));
@@ -1568,7 +1622,7 @@ fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
             store64(out, 0);
             store64(out + 8, 0);
             store64(out + 16, 0);
-            store64(out + 24, w_bswap(x + y));
+            store64(out + 24, w_bswap(wadd(x, y)));
             return 0;
         }
         if dh == PX_ONES && y != 0 {
@@ -1582,7 +1636,7 @@ fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
                 store64(out, PX_ONES);
                 store64(out + 8, PX_ONES);
                 store64(out + 16, PX_ONES);
-                store64(out + 24, w_bswap(x + y));
+                store64(out + 24, w_bswap(wadd(x, y)));
             }
             return 0;
         }
@@ -1621,13 +1675,16 @@ fn px_bw_clear() -> u64 {
             z = z + 1;
         }
     }
-    // empty the table through its entries
-    let j = 0;
-    while j < px_bwn fuel PX_BWMAX {
+    // empty the table through its entries, the last added first: each
+    // one's probe still passes only the entries added before it (emptied
+    // first, an earlier one would end a later one's probe at its slot and
+    // leave the later one in the table, which then filled up)
+    let j = px_bwn;
+    while j > 0 fuel PX_BWMAX {
+        j = j - 1;
         let e = px_bw + 128 * j;
         let i = px_bw_slot(load64(e), e + 8, e + 32);
         store64(px_bwt + 8 * i, 0);
-        j = j + 1;
     }
     px_bwn = 0;
     return 0;
@@ -2339,9 +2396,9 @@ fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
 }
 
 // hd_rpc_mw and the buffers made with it, on first use.
-@once fn hd_rpc_mw_once() -> u64 {
+@total @once fn hd_rpc_mw_once() -> u64 {
     if hd_rpc_mw == 0 {
-        hd_rpc_mw = arena_alloc(32);
+        hd_rpc_mw = nd_alloc(32);
     }
     return 0;
 }
@@ -2587,10 +2644,10 @@ var hd_ln: u64;          // 4 scratch words: key bytes, value, slot, map base
 var hd_la: u64;          // 3 argument words
 var hd_lnow: u64;
 
-@once fn hd_ln_init() -> u64 {
+@total @once fn hd_ln_init() -> u64 {
     if hd_ln == 0 {
-        hd_ln = arena_alloc(32 * 4);
-        hd_la = arena_alloc(32 * 3);
+        hd_ln = nd_alloc(32 * 4);
+        hd_la = nd_alloc(32 * 3);
     }
     return 0;
 }
@@ -2694,10 +2751,10 @@ fn hd_expiring(hash32: u64, vb: u64, now: u64) -> u64 {
 }
 
 // Low 64 bits of a 32-byte big-endian value.
-fn hd_be64(p: u64) -> u64 {
+@total @span(p, 32) fn hd_be64(p: u64) -> u64 {
     let v = 0;
     let i = 24;
-    while i < 32 fuel 8 {
+    while i < 32 fuel 32 {
         v = (v << 8) | load8(p + i);
         i = i + 1;
     }
@@ -3669,9 +3726,9 @@ var hd_cr_c: [u64; 2];   // the configurable roles (S_CA_SIG slots) for register
 var hd_cr_s: [u64; 2];   //   and their account slots
 var hd_cr_n: u64;
 
-@once fn hd_rk_init() -> u64 {
+@total @once fn hd_rk_init() -> u64 {
     if hd_rk_w == 0 {
-        hd_rk_w = arena_alloc(32 * 8);
+        hd_rk_w = nd_alloc(32 * 8);
     }
     hd_rk_n = 0;
     hd_cr_n = 0;
@@ -3780,7 +3837,7 @@ fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
 fn hd_inv(k: u64) -> u64 {
     hd_inv_last = k;
     if HD_DEBUG == 1 && hd_dbg < 40 {
-        hd_dbg = hd_dbg + 1;
+        hd_dbg = wadd(hd_dbg, 1);
         put(73); put(78); put(86); put(32); put_num(k); put(32);
         hd_phex(hd_fee_payer, 20); put(32); hd_phex(hd_fee_token, 20); put(10);
     }
@@ -4201,13 +4258,13 @@ var hd_rw: u64;          // 16 scratch words
 
 @once fn hd_rww(k: u64) -> u64 {
     if hd_rw == 0 {
-        hd_rw = arena_alloc(32 * 16);
+        hd_rw = nd_alloc(32 * 16);
     }
     return hd_rw + 32 * k;
 }
 
 // k32 = base32 + i
-fn hd_rw_add(k32: u64, base32: u64, i: u64) -> u64 {
+@total fn hd_rw_add(k32: u64, base32: u64, i: u64) -> u64 {
     let w = hd_rww(14);
     w_from_be(w, base32, 0, 32);
     let a = hd_rww(15);
@@ -4628,7 +4685,7 @@ var hd_sn: u64;          // length of the last hd_set_len
 
 @once fn hd_sw(k: u64) -> u64 {
     if hd_sb == 0 {
-        hd_sb = arena_alloc(32 * 12);
+        hd_sb = nd_alloc(32 * 12);
     }
     return hd_sb + 32 * k;
 }

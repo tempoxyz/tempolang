@@ -7,9 +7,18 @@
 //   F <address, 40 hex>        an alloc account at nonce 1 holding 2^100
 //                              units of pathUSD (0x20c0..00) and of
 //                              AlphaUSD (0x20c0..01)
+//   I <address, 40 hex>        ISSUER_ROLE on pathUSD for the address, an
+//                              alloc slot (drivers/node_load.tl's mint and
+//                              burn calls; scripts/node-replay/synth.sh)
 //   X <sender> <kind> 0x<signed EIP-2718 bytes>   drivers/node_load.tl's
-//                              lines (H lines are skipped)
-// usage: node_build <block ms> <feed> <recovery workers> <max blocks> [chain]
+//                              lines (H lines are skipped), after every
+//                              other line
+// The X lines are read as the feed needs them, a window of NB_TXN
+// transactions (hold, or NB_TXB bytes) at a time, so the input may be larger
+// than the input buffer (synth.sh's chains); the first window is read
+// before the clock starts, which for an input of at most NB_TXN
+// transactions is all of it.
+// usage: node_build <block ms> <feed> <recovery workers> <max blocks> [chain] [pipe] [hold]
 //   block ms: each block's timestamp step (default 500)
 //   feed: transactions added to the mempool before each block (0: as many
 //     as the mempool holds before the first, the rest as room frees)
@@ -18,6 +27,8 @@
 //   max blocks: stop after this many (0: when the mempool is empty)
 //   chain: 1 prints the chain for a check by another node: the funding as
 //     S lines, then "B <n> <hash> 0" and "R <block hex>" per block from 0
+//   hold: the transactions a window of X lines holds (default and at most
+//     NB_TXN; tests/node/synth reads its input in small ones)
 // The first block's feed is added and its senders recovered before the
 // clock starts. Then each block: the next block's feed through mp_add
 // (admit) and posted to the recovery workers (post), which recover those
@@ -35,11 +46,11 @@
 //      seal_tx_s= fin_tx_s= p50_txs= max_txs=
 // (a stage's tx_s: the transactions over that stage's time alone; tx_per_s
 // over all of them; all_built: 1 when every block was built and became the
-// tip).
+// tip), with TL_PAR set followed by node/import.tl's par_* fields.
 
 var nb_args: [u8; 32];
 const NB_WN = 512;
-var nb_w: [u8; NB_WN] = "admit_us post_us prop_us cls_us lres_us merge_us exec_us root_us seal_us fin_us live blocks txs gas built all_built total_us tx_per_s mgas_per_s admit_tx_s select_tx_s exec_tx_s root_tx_s seal_tx_s fin_tx_s prop_other_us p50_txs max_txs rcw_hit skip cut left ";
+var nb_w: [u8; NB_WN] = "admit_us post_us prop_us cls_us lres_us merge_us exec_us root_us seal_us fin_us live blocks txs gas built all_built total_us tx_per_s mgas_per_s admit_tx_s select_tx_s exec_tx_s root_tx_s seal_tx_s fin_tx_s prop_other_us p50_txs max_txs rcw_hit skip cut left wait_us fill_us dump_us e_wait_us s_wait_us apply_tx_s fill_tx_s dump_tx_s pipe s_busy_us ";
 var nb_clk: u64;
 var nb_e_nonce: u64;        // 8
 var nb_e_ts: u64;
@@ -61,8 +72,14 @@ const NB_TXB = 1073741824;  // their bytes
 var nb_txb: u64;
 var nb_off: u64;            // NB_TXN x 8
 var nb_len: u64;            // NB_TXN x 8
-var nb_n: u64;
-var nb_used: u64;
+var nb_n: u64;              // X lines read
+var nb_used: u64;           // of them fed to the mempool
+var nb_w0: u64;             // the held window's first (nb_off and nb_len index from it)
+var nb_eof: u64;            // stdin ended
+var nb_hold: u64;           // transactions a window holds (hold)
+const NB_LOW = 4194304;     // nb_fill reads more below this many unread bytes (a line is shorter)
+var nb_rk: u64;             // 64: a role slot's key
+var nb_one: u64;            // 32: the word 1
 var nb_chain: u64;
 var nb_gas: Gas;
 var nb_tok0: u64;
@@ -244,18 +261,787 @@ fn nb_fund(a20: u64) -> u64 {
     return 0;
 }
 
-// Adds up to k held transactions to the mempool; the number added.
-fn nb_feed(k: u64) -> u64 {
-    let a = 0;
-    while a < k && nb_used < nb_n fuel NB_TXN {
-        if mp_live >= MP_N - 1 {
+// I: roles[addr][ISSUER_ROLE] of pathUSD = 1 as an alloc slot (printed as
+// an S line for the chain's check).
+fn nb_issuer(a20: u64) -> u64 {
+    np_init();
+    hd_map(nb_rk, a20, 20, T20_ROLES);
+    hd_map2(nb_rk + 32, np_r_issuer, 32, nb_rk);
+    prestate_slot(nb_tok0, nb_rk + 32, nb_one);
+    if nb_chain == 1 {
+        put('S'); put(' '); nb_hex(nb_tok0, 20); put(' '); nb_hex(nb_rk + 32, 32); put(' '); nb_hex(nb_one, 32); put('\n');
+    }
+    return 0;
+}
+
+// Keeps at least NB_LOW unread bytes in inb (fewer only at the end of
+// stdin): the unread tail moves to the buffer's start and stdin fills the
+// rest.
+fn nb_fill() -> u64 {
+    if nb_eof == 1 || in_len - ip >= NB_LOW {
+        return 0;
+    }
+    let u = in_len - ip;
+    mem_copy(bufaddr(inb), bufaddr(inb) + ip, u);
+    in_len = u;
+    ip = 0;
+    while in_len < IN_CAP fuel IN_CAP {
+        let r = read(0, inb, in_len, IN_CAP - in_len);
+        if r == 0 || r > IN_CAP {
+            nb_eof = 1;
             break;
         }
-        mp_add(nb_txb + load64(nb_off + 8 * nb_used), load64(nb_len + 8 * nb_used));
+        in_len = in_len + r;
+    }
+    return 0;
+}
+
+// Reads the next window of X lines into nb_txb from its start (every held
+// transaction was fed: mp_add copies them); the number read.
+fn nb_pull() -> u64 {
+    let txo = 0;
+    let cnt = 0;
+    nb_w0 = nb_n;
+    while cnt < nb_hold && txo + MP_MAXTX <= NB_TXB fuel NB_TXN {
+        nb_fill();
+        let tag = get_tag();
+        if tag == 0 {
+            break;
+        }
+        if tag != 'X' {
+            skip_line();
+            continue;
+        }
+        get_dec();
+        get_dec();
+        let n = get_hex(nb_txb + txo);
+        store64(nb_off + 8 * cnt, txo);
+        store64(nb_len + 8 * cnt, n);
+        txo = txo + n;
+        cnt = cnt + 1;
+    }
+    nb_n = nb_n + cnt;
+    return cnt;
+}
+
+// 1 when transactions are left to feed (read or still in stdin).
+fn nb_more() -> u64 {
+    if nb_used < nb_n {
+        return 1;
+    }
+    return nb_pull() > 0;
+}
+
+// Adds up to k transactions to the mempool, reading more X lines as the
+// window runs out; the number added.
+fn nb_feed(k: u64) -> u64 {
+    let a = 0;
+    while a < k fuel NB_TXN {
+        if mp_live >= MP_N - 1 || nb_more() == 0 {
+            break;
+        }
+        let i = nb_used - nb_w0;
+        mp_add(nb_txb + load64(nb_off + 8 * i), load64(nb_len + 8 * i));
         nb_used = nb_used + 1;
         a = a + 1;
     }
     return a;
+}
+
+// ---- pipelined build (pipe 1) ----
+// The selection runs in its own process (the selector, forked once after
+// the input is read) while this one (the executor) builds: the selector
+// owns the mempool, the recovery workers, the classification and the
+// selection (propose.tl pr_pipe_select), the executor the state, the
+// chain and the build (pr_pipe_build: execution, roots, seal, then
+// node_finalized). They share one mapping with two rings of NBP_D slots:
+// the selector writes each selection (the transactions' bytes and senders)
+// to a selection slot and runs at most NBP_AHEAD blocks ahead; the executor
+// builds it, then writes to a result slot which transactions the block
+// included and the block's write set (state_full.tl ovl_dump), which the
+// selector applies to its own copy of the state (ovl_load, no roots:
+// state_par_settle) before the lane nonces it reads next. So block n + 1
+// is selected while block n executes. Header: 0 selections sent, 8 blocks
+// built, 16 results applied, 24 the selector is done selecting, 32 the
+// executor stopped, 40 the selector's figures are in, 48 the clock's start
+// (the selector's first selection), then its figures from 64.
+// Selection slot: 0 transactions, then from 64 per transaction 8 length,
+// 24 sender (20), 8 its conflict group (nbp_gid), its bytes padded to 8. Result slot: 0 built (1), 8
+// transactions selected, 16 write set length, then from 64 a byte per
+// transaction (1 included, 2 cut, 0 struck), the write set at
+// 64 + PR_MAXTX.
+const NBP_D = 4;
+const NBP_AHEAD = 2;
+const NBP_SEL = 8388608;
+const NBP_RES = 33554432;
+var nbp: u64;
+var nbp_grp: u64;               // 1: conflict groups for the executor's TL_PAR workers (pipe 2)
+var nbp_ls: u64;                // selector: each slot's mempool entries (NBP_D x PR_MAXTX x 8)
+var nbp_ts: u64;                // nanosleep's timespec
+
+fn nbp_sel(k: u64) -> u64 {
+    return nbp + 4096 + (k % NBP_D) * NBP_SEL;
+}
+
+fn nbp_res(k: u64) -> u64 {
+    return nbp + 4096 + NBP_D * NBP_SEL + (k % NBP_D) * NBP_RES;
+}
+
+fn nbp_nap(ns: u64) -> u64 {
+    store64(nbp_ts, 0);
+    store64(nbp_ts + 8, ns);
+    syscall6(35, nbp_ts, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Selector: result k (the block of selection k) applied: its entries out of
+// flight (included ones dropped, struck ones struck, cut ones back), its
+// write set on the state.
+fn nbp_apply(k: u64) -> u64 {
+    let res = nbp_res(k);
+    let sl = nbp_ls + (k % NBP_D) * PR_MAXTX * 8;
+    let n = load64(res + 8);
+    let i = 0;
+    while i < n fuel PR_MAXTX {
+        let s = load64(sl + 8 * i);
+        pr_fly[s] = 0;
+        let f = load8(res + 64 + i);
+        if f == 1 {
+            mp_drop(s);
+        } else if f == 0 {
+            mp_strike(s);
+        }
+        i = i + 1;
+    }
+    if ovl_open(0) != IF_OK || state_begin_block(k + 1, 0) != IF_OK || ovl_load(res + 64 + PR_MAXTX, load64(res + 16)) != IF_OK {
+        exit(71);
+    }
+    state_par_settle();
+    return 0;
+}
+
+// Selector: conflict groups of the selection. Each transaction's sender,
+// and the recipient of a pathUSD-style transfer (a type-2 call of
+// transfer(address,uint256): nbp_rcp), are nodes; a transaction joins its
+// sender's and recipient's groups (union-find) unless the group would
+// pass NBP_GCAP of the block, past which a recipient (a TIP-20 balance the
+// workers already treat as a delta window, #383) stays apart. nbp_gid[i]:
+// the index of the first transaction of i's group, which the executor's
+// TL_PAR workers keep on one worker (import.tl imp_px_gid).
+const NBP_HT = 131072;
+const NBP_GDIV = 64;
+var nbp_hk: u64;                // NBP_HT x 24: address
+var nbp_hg: u64;                // NBP_HT x 8: generation
+var nbp_hn: u64;                // NBP_HT x 8: node
+var nbp_gen: u64;
+var nbp_up: u64;                // 2 x PR_MAXTX x 8: union-find parent
+var nbp_usz: u64;               // ... group size (transactions)
+var nbp_ufst: u64;              // ... first transaction + 1
+var nbp_nn: u64;
+var nbp_snd: u64;               // PR_MAXTX x 8: the sender's node
+var nbp_rnd: u64;               // PR_MAXTX x 8: the recipient's node + 1 (0 none)
+var nbp_gid: u64;               // PR_MAXTX x 8
+var nbp_rc: u64;                // 32 scratch: a recipient
+
+// The node of address a20 (made when new).
+fn nbp_node(a20: u64) -> u64 {
+    let x = wmul(load64(a20) ^ load64(a20 + 8) ^ load64(a20 + 12), 0x9E3779B97F4A7C15);
+    let i = x >> 47;
+    while 1 fuel NBP_HT {
+        let e = nbp_hk + 24 * i;
+        if load64(nbp_hg + 8 * i) != nbp_gen {
+            store64(nbp_hg + 8 * i, nbp_gen);
+            mem_copy(e, a20, 20);
+            let n = nbp_nn;
+            nbp_nn = n + 1;
+            store64(nbp_hn + 8 * i, n);
+            store64(nbp_up + 8 * n, n);
+            store64(nbp_usz + 8 * n, 0);
+            store64(nbp_ufst + 8 * n, 0);
+            return n;
+        }
+        if load64(e) == load64(a20) && load64(e + 8) == load64(a20 + 8) && load64(e + 12) == load64(a20 + 12) {
+            return load64(nbp_hn + 8 * i);
+        }
+        i = (i + 1) & (NBP_HT - 1);
+    }
+    return 0;
+}
+
+fn nbp_find(x: u64) -> u64 {
+    let r = x;
+    while load64(nbp_up + 8 * r) != r fuel 65536 {
+        r = load64(nbp_up + 8 * r);
+    }
+    while load64(nbp_up + 8 * x) != r fuel 65536 {
+        let n = load64(nbp_up + 8 * x);
+        store64(nbp_up + 8 * x, r);
+        x = n;
+    }
+    return r;
+}
+
+// One RLP item at p (a string or a list header's whole item): its end, 0
+// when malformed.
+fn nbp_skip(p: u64, end: u64) -> u64 {
+    if p >= end {
+        return 0;
+    }
+    let b = load8(p);
+    if b < 0x80 {
+        return p + 1;
+    }
+    if b <= 0xb7 {
+        return p + 1 + b - 0x80;
+    }
+    if b <= 0xbf {
+        let ll = b - 0xb7;
+        let l = 0;
+        let i = 0;
+        while i < ll fuel 8 {
+            l = l * 256 + load8(p + 1 + i);
+            i = i + 1;
+        }
+        return p + 1 + ll + l;
+    }
+    return 0;
+}
+
+// The recipient of a type-2 transaction calling transfer(address,uint256)
+// into nbp_rc: 1, else 0.
+fn nbp_rcp(raw: u64, len: u64) -> u64 {
+    let end = raw + len;
+    if len < 80 || load8(raw) != 2 {
+        return 0;
+    }
+    let p = raw + 1;
+    let b = load8(p);
+    if b >= 0xf8 {
+        p = p + 1 + b - 0xf7;
+    } else if b >= 0xc0 {
+        p = p + 1;
+    } else {
+        return 0;
+    }
+    let f = 0;
+    while f < 5 fuel 5 {
+        p = nbp_skip(p, end);
+        if p == 0 {
+            return 0;
+        }
+        f = f + 1;
+    }
+    if p + 21 > end || load8(p) != 0x94 {
+        return 0;
+    }
+    p = nbp_skip(p + 21, end);         // value
+    if p == 0 || p + 70 > end || load8(p) != 0xb8 || load8(p + 1) != 68 {
+        return 0;
+    }
+    p = p + 2;
+    if load8(p) != 0xa9 || load8(p + 1) != 0x05 || load8(p + 2) != 0x9c || load8(p + 3) != 0xbb {
+        return 0;
+    }
+    mem_copy(nbp_rc, p + 16, 20);
+    return 1;
+}
+
+fn nbp_groups() -> u64 {
+    if nbp_hk == 0 {
+        nbp_hk = arena_alloc(24 * NBP_HT);
+        nbp_hg = arena_alloc(8 * NBP_HT);
+        nbp_hn = arena_alloc(8 * NBP_HT);
+        nbp_up = arena_alloc(16 * PR_MAXTX);
+        nbp_usz = arena_alloc(16 * PR_MAXTX);
+        nbp_ufst = arena_alloc(16 * PR_MAXTX);
+        nbp_snd = arena_alloc(8 * PR_MAXTX);
+        nbp_rnd = arena_alloc(8 * PR_MAXTX);
+        nbp_gid = arena_alloc(8 * PR_MAXTX);
+        nbp_rc = arena_alloc(32);
+        hd_zero(nbp_hg, 8 * NBP_HT);
+    }
+    nbp_gen = nbp_gen + 1;
+    nbp_nn = 0;
+    let n = pr_nsel;
+    let cap = n / NBP_GDIV;
+    if cap < 64 {
+        cap = 64;
+    }
+    let i = 0;
+    while i < n fuel PR_MAXTX {
+        let s = pr_sel[i];
+        let a = nbp_node(pr_from + s * 32);
+        let ra = nbp_find(a);
+        store64(nbp_usz + 8 * ra, load64(nbp_usz + 8 * ra) + 1);
+        store64(nbp_snd + 8 * i, a);
+        store64(nbp_rnd + 8 * i, 0);
+        if nbp_rcp(mp_raw[s], mp_len[s]) == 1 {
+            let b = nbp_node(nbp_rc);
+            store64(nbp_rnd + 8 * i, b + 1);
+            let rb = nbp_find(b);
+            if ra != rb && load64(nbp_usz + 8 * ra) + load64(nbp_usz + 8 * rb) <= cap {
+                if load64(nbp_usz + 8 * ra) < load64(nbp_usz + 8 * rb) {
+                    store64(nbp_up + 8 * ra, rb);
+                    store64(nbp_usz + 8 * rb, load64(nbp_usz + 8 * rb) + load64(nbp_usz + 8 * ra));
+                } else {
+                    store64(nbp_up + 8 * rb, ra);
+                    store64(nbp_usz + 8 * ra, load64(nbp_usz + 8 * ra) + load64(nbp_usz + 8 * rb));
+                }
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n fuel PR_MAXTX {
+        let r = nbp_find(load64(nbp_snd + 8 * i));
+        if load64(nbp_ufst + 8 * r) == 0 {
+            store64(nbp_ufst + 8 * r, i + 1);
+        }
+        store64(nbp_gid + 8 * i, load64(nbp_ufst + 8 * r) - 1);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Selector: pr_sel into selection slot k.
+fn nbp_put(k: u64) -> u64 {
+    let sel = nbp_sel(k);
+    let sl = nbp_ls + (k % NBP_D) * PR_MAXTX * 8;
+    let p = sel + 64;
+    let i = 0;
+    while i < pr_nsel fuel PR_MAXTX {
+        let s = pr_sel[i];
+        let n = mp_len[s];
+        if p + 40 + n > sel + NBP_SEL {
+            exit(72);
+        }
+        store64(p, n);
+        mem_copy(p + 8, pr_from + s * 32, 20);
+        store64(p + 32, 0);
+        if nbp_grp == 1 {
+            store64(p + 32, load64(nbp_gid + 8 * i));
+        }
+        mem_copy(p + 40, mp_raw[s], n);
+        p = p + 40 + (n + 7) / 8 * 8;
+        store64(sl + 8 * i, s);
+        i = i + 1;
+    }
+    store64(sel, pr_nsel);
+    return 0;
+}
+
+// The selector process: never returns.
+fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL
+    let h = nbp;
+    if nw > 0 {
+        rcw_start(nw);
+    }
+    mp_now = imp_now_ms();
+    if feed == 0 {
+        nb_feed(NB_TXN);
+    } else {
+        nb_feed(feed);
+    }
+    rcw_dispatch();
+    rcw_drain();
+    let sent = 0;
+    let applied = 0;
+    let fin = 0;
+    let t_admit = 0;
+    let t_rec = 0;
+    let t_cls = 0;
+    let t_lres = 0;
+    let t_merge = 0;
+    let t_apply = 0;
+    let t_wait = 0;
+    let t_busy = 0;
+    let t_grp = 0;
+    store64(h + 48, nb_us());
+    while 1 fuel 100000000000 {
+        if load64(h + 32) == 1 {
+            break;
+        }
+        let w0 = nb_us();
+        let did = 0;
+        while applied < load64(h + 8) fuel NBP_D {
+            nbp_apply(applied);
+            applied = applied + 1;
+            store64(h + 16, applied);
+            did = 1;
+        }
+        let w1 = nb_us();
+        if did == 1 {
+            t_apply = t_apply + w1 - w0;
+        }
+        if fin == 1 {
+            if applied == sent {
+                break;
+            }
+            nbp_nap(50000);
+            t_wait = t_wait + nb_us() - w1;
+            continue;
+        }
+        if maxb > 0 && sent >= maxb {
+            fin = 1;
+            store64(h + 24, 1);
+            continue;
+        }
+        if sent - applied >= NBP_AHEAD {
+            nbp_nap(50000);
+            t_wait = t_wait + nb_us() - w1;
+            continue;
+        }
+        let ta = nb_us();
+        let tb = ta;
+        rcw_dispatch();
+        let tc = nb_us();
+        let n = pr_pipe_select(ts0 + (sent + 1) * bms, sent + 1);
+        let td = nb_us();
+        t_admit = t_admit + tb - ta;
+        t_rec = t_rec + tc - tb;
+        t_cls = t_cls + pr_stg[PR_G_CLS];
+        t_lres = t_lres + pr_stg[PR_G_LRES];
+        t_merge = t_merge + pr_stg[PR_G_MERGE];
+        if n == 0 {
+            if sent == applied && nb_more() == 0 {
+                fin = 1;
+                store64(h + 24, 1);
+                continue;
+            }
+            if sent == applied {
+                // nothing selectable and nothing in flight: more arrivals
+                mp_now = imp_now_ms();
+                if feed == 0 {
+                    nb_feed(NB_TXN);
+                } else {
+                    nb_feed(feed);
+                }
+                rcw_dispatch();
+                rcw_drain();
+            }
+            nbp_nap(50000);
+            t_wait = t_wait + nb_us() - td;
+            continue;
+        }
+        let tg0 = nb_us();
+        if nbp_grp == 1 {
+            nbp_groups();
+        }
+        t_grp = t_grp + nb_us() - tg0;
+        nbp_put(sent);
+        let sh = nbp_sel(sent);
+        store64(sh + 8, pr_stg[PR_G_CLS]);
+        store64(sh + 16, pr_stg[PR_G_LRES]);
+        store64(sh + 24, pr_stg[PR_G_MERGE]);
+        store64(sh + 32, td - tc);
+        store64(sh + 40, w1 - w0);
+        sent = sent + 1;
+        store64(h, sent);
+        // the arrivals of the block after it, which the recovery workers
+        // recover while this one executes (the first time, before)
+        let tf = nb_us();
+        mp_now = imp_now_ms();
+        if feed == 0 {
+            nb_feed(NB_TXN);
+        } else {
+            nb_feed(feed);
+        }
+        let tg = nb_us();
+        rcw_dispatch();
+        if sent == 1 {
+            rcw_drain();
+        }
+        t_admit = t_admit + tg - tf;
+        t_busy = t_busy + nb_us() - ta;
+    }
+    store64(h + 64, t_admit);
+    store64(h + 72, t_rec);
+    store64(h + 80, t_cls);
+    store64(h + 88, t_lres);
+    store64(h + 96, t_merge);
+    store64(h + 104, t_apply);
+    store64(h + 112, t_wait);
+    store64(h + 120, vt_n_rcw_hit);
+    store64(h + 128, nb_n - nb_used + mp_live);
+    store64(h + 136, t_busy + t_apply);
+    store64(h + 144, t_grp);
+    store64(h + 24, 1);
+    store64(h + 40, 1);
+    syscall6(231, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// The executor (this process) over the selector's selections: the summary
+// as the sequential loop prints it, with total_us the time from the first
+// selection to the last block's finalization.
+fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
+    // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE
+    let m = syscall6(9, 0, 4096 + NBP_D * (NBP_SEL + NBP_RES), 3, 16417, 18446744073709551615, 0);
+    if m > 18446744073709547520 {
+        exit(70);
+    }
+    nbp = m;
+    nbp_ts = arena_alloc(16);
+    nbp_ls = arena_alloc(NBP_D * PR_MAXTX * 8);
+    flush();
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 {
+        nbp_selector(bms, feed, nw, maxb, ts0);
+    }
+    if pid > 18446744073709547520 {
+        exit(70);
+    }
+    mp_on = 0;                  // the selector's mempool: blocks drop nothing here
+    sf_ws_code = 1;             // the selector reads nonces and balances, never code
+    let h = nbp;
+    let bh = arena_alloc(64);
+    let out = arena_alloc(64);
+    let num = 0;
+    let seq = 0;
+    let t_wait = 0;
+    let t_fill = 0;
+    let t_prop = 0;
+    let t_exec = 0;
+    let t_root = 0;
+    let t_seal = 0;
+    let t_dump = 0;
+    let t_fin = 0;
+    let ntx = 0;
+    let built = 0;
+    let bad = 0;
+    let maxtx = 0;
+    let tend = 0;
+    let empty = 0;
+    while 1 fuel 1000000 {
+        if maxb > 0 && num >= maxb {
+            break;
+        }
+        if empty >= 8 {
+            // selections that build nothing (every transaction struck)
+            bad = bad + 1;
+            put('n'); put('b'); put(' '); put('f'); put('a'); put('i'); put('l');
+            nb_kv('b', 'l', 'k', num);
+            nb_kv('e', 'm', 'p', empty);
+            put('\n');
+            break;
+        }
+        let ta = nb_us();
+        let stop = 0;
+        while load64(h) <= seq fuel 18446744073709551615 {
+            if load64(h + 24) == 1 && load64(h) <= seq {
+                stop = 1;
+                break;
+            }
+            nbp_nap(50000);
+        }
+        if stop == 1 {
+            break;
+        }
+        let tb = nb_us();
+        let sel = nbp_sel(seq);
+        let n = load64(sel);
+        let p = sel + 64;
+        let i = 0;
+        while i < n fuel PR_MAXTX {
+            let len = load64(p);
+            mem_copy(pr_from + i * 32, p + 8, 20);
+            if imp_px_gid != 0 {
+                store64(imp_px_gid + 8 * i, load64(p + 32));
+            }
+            mp_raw[i] = p + 40;
+            mp_len[i] = len;
+            mp_strk[i] = 0;
+            pr_hs[i] = 1;
+            pr_out[i] = 0;
+            pr_sel[i] = i;
+            p = p + 40 + (len + 7) / 8 * 8;
+            i = i + 1;
+        }
+        pr_nsel = n;
+        if nbp_grp == 1 {
+            imp_px_gn = n;
+        }
+        num = num + 1;
+        mem_copy(bh, vt_tip, 32);
+        let tc = nb_us();
+        let pr = pr_pipe_build(bh, num, ts0 + num * bms, out);
+        let td = nb_us();
+        if pr != 1 {
+            bad = bad + 1;
+            put('n'); put('b'); put(' '); put('f'); put('a'); put('i'); put('l');
+            nb_kv('b', 'l', 'k', num);
+            nb_kv('c', 'o', 'd', vt_propose_code);
+            put('\n');
+            flush();
+            break;
+        }
+        let k = pr_nsel;
+        if k == 0 {
+            empty = empty + 1;
+        } else {
+            empty = 0;
+        }
+        let res = nbp_res(seq);
+        i = 0;
+        while i < n fuel PR_MAXTX {
+            let f = 0;
+            if i >= imp_b_cut {
+                f = 2;
+            }
+            store8(res + 64 + i, f);
+            i = i + 1;
+        }
+        i = 0;
+        while i < k fuel PR_MAXTX {
+            store8(res + 64 + pr_sel[i], 1);
+            i = i + 1;
+        }
+        let wl = ovl_dump(out, res + 64 + PR_MAXTX, NBP_RES - 64 - PR_MAXTX);
+        if wl == 18446744073709551615 {
+            bad = bad + 1;
+            put('n'); put('b'); put(' '); put('f'); put('a'); put('i'); put('l');
+            nb_kv('b', 'l', 'k', num);
+            nb_kv('w', 's', 0, 1);
+
+            put('\n');
+            flush();
+            break;
+        }
+        store64(res + 8, n);
+        store64(res + 16, wl);
+        store64(res, 1);
+        seq = seq + 1;
+        store64(h + 8, seq);
+        let te = nb_us();
+        let len = pr_p;
+        if nb_chain == 1 {
+            put('B'); put(' '); put_num(num); put(' '); nb_hex(out, 32); put(' '); put('0'); put('\n');
+            put('R'); put(' '); nb_hex(pr_buf, len); put('\n');
+        }
+        let tf0 = nb_us();
+        node_finalized(out, 0, num, 0, 0);
+        let tf = nb_us();
+        tend = tf;
+        if mem_eq(vt_tip, out, 32) == 0 {
+            bad = bad + 1;
+        } else {
+            built = built + 1;
+        }
+        let root = pr_stg[PR_G_ROOT];
+        let ex = pr_ms_exec * 1000;
+        if ex > root {
+            ex = ex - root;
+        } else {
+            ex = 0;
+        }
+        t_wait = t_wait + tb - ta;
+        t_fill = t_fill + tc - tb;
+        t_prop = t_prop + td - tc;
+        t_exec = t_exec + ex;
+        t_root = t_root + root;
+        t_seal = t_seal + pr_stg[PR_G_SEAL];
+        t_dump = t_dump + te - td;
+        t_fin = t_fin + tf - tf0;
+        ntx = ntx + k;
+        nb_gas = nb_gas + pr_gas;
+        if k > maxtx {
+            maxtx = k;
+        }
+        if num <= NB_BN {
+            store64(nb_bt + 8 * (num - 1), k);
+        }
+        if nb_chain == 0 {
+            put('n'); put('b'); put(' '); put('p'); put(' ');
+            nb_kv('b', 'l', 'k', num);
+            nb_kv('t', 'x', 's', k);
+            nb_kv('g', 'a', 's', pr_gas);
+            nb_kw(32, tb - ta);
+            nb_kw(33, tc - tb);
+            nb_kw(2, td - tc);
+            nb_kw(6, ex);
+            nb_kw(7, root);
+            nb_kw(8, pr_stg[PR_G_SEAL]);
+            nb_kw(34, te - td);
+            nb_kw(9, tf - tf0);
+            nb_kv('s', 'c', 'l', load64(sel + 8));
+            nb_kv('s', 'l', 'r', load64(sel + 16));
+            nb_kv('s', 'm', 'g', load64(sel + 24));
+            nb_kv('s', 's', 'e', load64(sel + 32));
+            nb_kv('s', 'a', 'p', load64(sel + 40));
+            put('\n');
+            flush();
+        }
+    }
+    // the selector's figures
+    store64(h + 32, 1);
+    let tw = nb_us();
+    while load64(h + 40) == 0 && nb_us() < tw + 10000000 fuel 18446744073709551615 {
+        nbp_nap(100000);
+    }
+    let t0 = load64(h + 48);
+    let total = 1;
+    if tend > t0 {
+        total = tend - t0;
+    }
+    let nbk = num;
+    if nbk > NB_BN {
+        nbk = NB_BN;
+    }
+    let a = 1;
+    while a < nbk fuel NB_BN {
+        let v = load64(nb_bt + 8 * a);
+        let j = a;
+        while j > 0 && load64(nb_bt + 8 * (j - 1)) > v fuel NB_BN {
+            store64(nb_bt + 8 * j, load64(nb_bt + 8 * (j - 1)));
+            j = j - 1;
+        }
+        store64(nb_bt + 8 * j, v);
+        a = a + 1;
+    }
+    let p50 = 0;
+    if nbk > 0 {
+        p50 = load64(nb_bt + 8 * ((nbk - 1) / 2));
+    }
+    let sel = load64(h + 80) + load64(h + 88) + load64(h + 96);
+    put('R'); put('E'); put('S'); put('U'); put('L'); put('T');
+    nb_kw(40, 1 + nbp_grp);
+    nb_kw(11, num);
+    nb_kw(12, ntx);
+    nb_kw(13, nb_gas);
+    nb_kw(14, built);
+    let ok = 0;
+    if bad == 0 && built == num && num > 0 {
+        ok = 1;
+    }
+    nb_kw(15, ok);
+    nb_kw(16, total);
+    nb_kw(17, ntx * 1000000 / total);
+    nb_kw(18, nb_gas / total);
+    nb_kw(19, ntx * 1000000 / (load64(h + 64) + load64(h + 72) + 1));
+    nb_kw(20, ntx * 1000000 / (sel + 1));
+    nb_kw(21, ntx * 1000000 / (t_exec + 1));
+    nb_kw(22, ntx * 1000000 / (t_root + 1));
+    nb_kw(23, ntx * 1000000 / (t_seal + 1));
+    nb_kw(24, ntx * 1000000 / (t_fin + 1));
+    nb_kw(25, t_prop - t_exec - t_root - t_seal);
+    nb_kw(26, p50);
+    nb_kw(27, maxtx);
+    nb_kw(35, t_wait);
+    nb_kw(36, load64(h + 112));
+    nb_kw(41, load64(h + 136));
+    nb_kw(37, ntx * 1000000 / (load64(h + 104) + 1));
+    nb_kw(38, ntx * 1000000 / (t_fill + 1));
+    nb_kw(39, ntx * 1000000 / (t_dump + 1));
+    nb_kv('g', 'r', 'p', load64(h + 144));
+    nb_kw(28, load64(h + 120));
+    nb_kw(29, vt_n_build_skip);
+    nb_kw(30, vt_n_build_cut);
+    nb_kw(31, load64(h + 128));
+    imp_px_summary();
+    put('\n');
+    flush();
+    return 0;
 }
 
 fn main() -> u64 {
@@ -272,6 +1058,10 @@ fn main() -> u64 {
     nb_big = arena_alloc(32);
     nb_zero = arena_alloc(64);
     hd_zero(nb_zero, 64);
+    nb_rk = arena_alloc(64);
+    nb_one = arena_alloc(32);
+    hd_zero(nb_one, 32);
+    store8(nb_one + 31, 1);
     nb_tok0 = arena_alloc(32);
     nb_tok1 = arena_alloc(32);
     let i = 0;
@@ -294,6 +1084,10 @@ fn main() -> u64 {
     let nw = nb_arg(3, 0);
     let maxb = nb_arg(4, 0);
     nb_chain = nb_arg(5, 0);
+    nb_hold = nb_arg(7, NB_TXN);
+    if nb_hold == 0 || nb_hold > NB_TXN {
+        nb_hold = NB_TXN;
+    }
     nb_txb = arena_alloc(NB_TXB);
     nb_off = arena_alloc(8 * NB_TXN);
     nb_len = arena_alloc(8 * NB_TXN);
@@ -301,13 +1095,11 @@ fn main() -> u64 {
     if_txquiet = 1;
     pr_init();
     mp_enable();
-    read_in();
     let chain = 1337;
     let inited = 0;
     let anchored = 0;
-    let txo = 0;
-    let cnt = 0;
     while 1 fuel 100000000 {
+        nb_fill();
         let tag = get_tag();
         if tag == 0 {
             break;
@@ -340,6 +1132,9 @@ fn main() -> u64 {
         } else if tag == 'F' {
             get_hex(pa);
             nb_fund(pa);
+        } else if tag == 'I' {
+            get_hex(pa);
+            nb_issuer(pa);
         } else if tag == 'X' {
             if anchored == 0 {
                 if inited == 0 {
@@ -356,17 +1151,9 @@ fn main() -> u64 {
                     put('R'); put(' '); nb_hex(raw, n0); put('\n');
                 }
             }
-            get_dec();
-            get_dec();
-            if cnt >= NB_TXN || txo + MP_MAXTX > NB_TXB {
-                exit(63);
-            }
-            let n = get_hex(nb_txb + txo);
-            store64(nb_off + 8 * cnt, txo);
-            store64(nb_len + 8 * cnt, n);
-            txo = txo + n;
-            cnt = cnt + 1;
-            nb_n = cnt;
+            // the X lines are the windows' (nb_pull)
+            ip = ip - 1;
+            break;
         } else {
             skip_line();
         }
@@ -375,6 +1162,14 @@ fn main() -> u64 {
         exit(60);
     }
     flush();
+    nb_pull();
+    let pm = nb_arg(6, 0);
+    if pm == 1 || pm == 2 {
+        if pm == 2 {
+            nbp_grp = 1;
+        }
+        return nb_pipe(bms, feed, nw, maxb, nb_e_ts * 1000);
+    }
     if nw > 0 {
         rcw_start(nw);
     }
@@ -543,6 +1338,7 @@ fn main() -> u64 {
     nb_kw(29, vt_n_build_skip);
     nb_kw(30, vt_n_build_cut);
     nb_kw(31, nb_n - nb_used + mp_live);
+    imp_px_summary();
     put('\n');
     flush();
     return 0;

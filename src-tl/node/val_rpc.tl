@@ -4,12 +4,16 @@
 // builder's mempool (node/mempool.tl), so a raw transaction sent to a tl
 // validator lands in the blocks it proposes.
 //
-//   vr_listen(port)       "H <port>" on the node input: keeps every committed
-//                         block for the RPC and listens on 127.0.0.1:port
+//   vr_listen(port)       "H <port> [<bytes>]" on the node input: keeps every
+//                         committed block for the RPC (in a ring of that
+//                         many bytes, default node/rpc.tl's RS_CAP, 6 GiB)
+//                         and listens on 127.0.0.1:port
 //                         (0: the store only). 0 ok, 1 the port is taken.
 //   vr_poll()             serves the requests and WebSocket frames that are
 //                         ready, without waiting (the validator's loop
-//                         between its network polls).
+//                         between its network polls); 2 or 1 while the
+//                         RPC is busy, so the loop's next network wait is
+//                         0 or 1 ms instead of 20.
 //   vr_anchor(raw, n)     the anchor block (genesis): the RPC's first block.
 //   vt_committed(s)       node/voter.tl, for each block node_finalized
 //                         commits (slot s, state committed, imp_kept its
@@ -31,6 +35,10 @@
 //   vr_gossip_in(p, n)    a transaction a peer gossiped (channel 6, node/
 //                         val_glue.tl node_tx_in): admitted to the pool as
 //                         eth_sendRawTransaction admits it; 1 admitted.
+//   vr_gossip_in_job(p, n, jp)   the same with the sender a recovery job
+//                         found (node/val_glue.tl's intake queue).
+//   vr_poll_until(end)    vr_poll for at most until the clock passes end
+//                         (us): node/val_glue.tl node_intake.
 // Each transaction pl_sink_add hands to the mempool, unless it came from
 // a peer, is also gossiped to the validator's tempolang peers
 // (node_gossip_tx) and announced to its devp2p peers (dw_announce), so the
@@ -42,6 +50,7 @@
 
 var vr_on: u64;
 var vr_n_sink: u64;          // handed to the mempool
+var vr_n_reoffer: u64;       // of which offered again after a block (not gossiped again)
 var vr_n_del: u64;           // replaced, taken out of the mempool
 var vr_n_blk: u64;           // committed blocks given to the RPC
 var vr_n_req: u64;           // connections and frames served
@@ -56,13 +65,63 @@ fn vr_listen(port: u64) -> u64 {
     return 0;
 }
 
+// How soon the validator's loop should poll again (its network wait,
+// drivers/sx_validator.tl): 2 at once (the 16 served may have left more
+// ready), 1 within a millisecond (the RPC served something in the last
+// VR_HOT_MS), 0 at its own pace. A network wait of 20 ms between polls
+// left a client's next request waiting there while the loop slept.
+const VR_HOT_MS = 50;
+var vr_hot: u64;                   // ms until which the RPC counts as busy
 fn vr_poll() -> u64 {
     if vr_on == 0 {
         return 0;
     }
     let k = rh_serve_ready(16);
     vr_n_req = vr_n_req + k;
-    return k;
+    if k == 0 {
+        if vr_hot != 0 && imp_now_ms() < vr_hot {
+            return 1;
+        }
+        return 0;
+    }
+    vr_hot = imp_now_ms() + VR_HOT_MS;
+    if k >= 16 {
+        return 2;
+    }
+    return 1;
+}
+
+// vr_poll for node_intake (node/val_glue.tl): requests served one at a
+// time until the clock passes end (us; at least one) or 16 were; 2 when
+// it stopped with more possibly ready.
+fn vr_poll_until(end: u64) -> u64 {
+    if vr_on == 0 {
+        return 0;
+    }
+    let k = 0;
+    let more = 0;
+    while k < 16 fuel 16 {
+        if rh_serve_ready(1) == 0 {
+            break;
+        }
+        k = k + 1;
+        if imp_now_us() >= end {
+            more = 1;
+            break;
+        }
+    }
+    vr_n_req = vr_n_req + k;
+    if k == 0 {
+        if vr_hot != 0 && imp_now_ms() < vr_hot {
+            return 1;
+        }
+        return 0;
+    }
+    vr_hot = imp_now_ms() + VR_HOT_MS;
+    if k >= 16 || more == 1 {
+        return 2;
+    }
+    return 1;
 }
 
 fn vr_anchor(raw: u64, n: u64) -> u64 {
@@ -87,14 +146,28 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
 }
 
 fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
-    if vr_on == 0 || mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 {
+    if vr_on == 0 {
+        return 0;
+    }
+    // gossiped and announced once, as it first turns pending, whether the
+    // mempool takes it or not; not when the pool offers it again after a
+    // block (rpool_on_block), nor when a peer sent it
+    if pl_sink_new == 1 && vr_gin == 0 {
+        node_gossip_tx(p, n);
+        dw_announce(p, n, h32);
+    }
+    if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 {
         return 0;
     }
     if mp_add(p, n) == 1 {
         vr_n_sink = vr_n_sink + 1;
-        if vr_gin == 0 {
-            node_gossip_tx(p, n);
-            dw_announce(p, n, h32);
+        if pl_sink_new == 0 {
+            vr_n_reoffer = vr_n_reoffer + 1;
+        }
+        // the recovery job admission took its sender from serves the
+        // builder's classification too (node/propose.tl rcw_state)
+        if vr_rec_jp != 0 && mem_eq(rcw_job(vr_rec_jp - 1) + 96, h32, 32) == 1 {
+            rcw_jp[mp_slot(mp_tail - 1)] = vr_rec_jp;
         }
         return 1;
     }
@@ -108,6 +181,25 @@ fn vr_gossip_in(p: u64, n: u64) -> u64 {
     vr_gin = 1;
     let r = rpool_gossip_in(p, n);
     vr_gin = 0;
+    return r;
+}
+
+// A peer's transaction from node/val_glue.tl's intake queue, admitted as
+// vr_gossip_in admits it, with the sender of recovery job jp (its position
+// + 1, done, holding these bytes' hash; 0: none, recovered here).
+fn vr_gossip_in_job(p: u64, n: u64, jp: u64) -> u64 {
+    if vr_on == 0 {
+        return 0;
+    }
+    vr_pf_cur = rcw_post;
+    vr_pf_hi = rcw_post;
+    if jp != 0 && rcw_n != 0 && jp <= rcw_post {
+        vr_pf_cur = jp - 1;
+        vr_pf_hi = jp;
+    }
+    let r = vr_gossip_in(p, n);
+    vr_pf_cur = rcw_post;
+    vr_pf_hi = rcw_post;
     return r;
 }
 
@@ -128,6 +220,157 @@ fn vr_pool_raw(h32: u64) -> u64 {
     let n = rpool_raw(h32);
     vr_rawp = rpool_rawp;
     return n;
+}
+
+// The validator's sender recovery workers (node/propose.tl rcw_*) for
+// the RPC pool: rpool_prefetch posts a batch's raw transactions to their
+// ring (pl_rec_post) before the batch is answered, and pl_admit takes each
+// sender from its job (pl_rec_take: by hash, spinning briefly for its
+// worker) instead of recovering it on the validator's thread; 99 when
+// there is none, it is not done yet or it is a keychain signature's, and
+// pl_admit recovers it itself. The job then serves the mempool entry's classification too.
+var vr_pf_cur: u64;                // the batch's next job position
+var vr_pf_hi: u64;                 // and the end of its jobs
+var vr_rec_jp: u64;                // the job pl_rec_take last used + 1
+var vr_n_rec: u64;                 // senders taken from jobs
+var vr_n_rec_wait: u64;            // of which spun for
+var vr_n_rec_miss: u64;            // jobs not done in time: recovered here
+const VR_SPIN = 20000;             // reads of a job's done word (some 20 us)
+fn pl_rec_on() -> u64 {
+    if vr_on == 1 && rcw_n != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn pl_rec_batch() -> u64 {
+    vr_pf_cur = rcw_post;
+    vr_pf_hi = rcw_post;
+    vr_rec_jp = 0;
+    return 0;
+}
+
+// Posts n raw bytes at p (hash h32) as a job: its position + 1, 0 when the
+// ring has no free job.
+fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
+    if vr_on == 0 || rcw_n == 0 || rcw_ro == 1 || n > RCW_PAY {
+        return 0;
+    }
+    let pos = rcw_post;
+    let j = rcw_job(pos);
+    if pos >= RCW_N && load64(j + 8) != pos - RCW_N + 1 {
+        vt_n_rcw_full = vt_n_rcw_full + 1;
+        return 0;
+    }
+    store64(j + 8, 0);
+    mem_copy(j + RCW_HDR, p, n);
+    store64(j + 16, n);
+    mem_copy(j + 96, h32, 32);
+    store64(j, pos + 1);
+    rcw_post = pos + 1;
+    vr_pf_hi = pos + 1;
+    vt_n_rcw_post = vt_n_rcw_post + 1;
+    return pos + 1;
+}
+
+fn pl_rec_take(h32: u64, out20: u64) -> u64 {
+    vr_rec_jp = 0;
+    if vr_on == 0 || rcw_n == 0 || vr_pf_cur >= vr_pf_hi || vr_pf_hi > rcw_post {
+        return 99;
+    }
+    // the batch's next job, as a rule; else a few after it
+    let p = vr_pf_cur;
+    let found = 0;
+    while p < vr_pf_hi && p < vr_pf_cur + 64 fuel 64 {
+        let jj = rcw_job(p);
+        if load64(jj) == p + 1 && mem_eq(jj + 96, h32, 32) == 1 {
+            found = 1;
+            break;
+        }
+        p = p + 1;
+    }
+    if found == 0 {
+        return 99;
+    }
+    vr_pf_cur = p + 1;
+    let j = rcw_job(p);
+    // a job its worker has not finished is waited for only briefly (a
+    // spin, no sleep: a sleep's wake-up costs more than recovering here),
+    // then recovered on this thread while the workers go on ahead
+    if load64(j + 8) != p + 1 {
+        let k = 0;
+        while load64(j + 8) != p + 1 && k < VR_SPIN fuel VR_SPIN {
+            k = k + 1;
+        }
+        if load64(j + 8) != p + 1 {
+            vr_n_rec_miss = vr_n_rec_miss + 1;
+            return 99;
+        }
+        vr_n_rec_wait = vr_n_rec_wait + 1;
+    }
+    if load8(j + 56) != 0 {
+        return 99;
+    }
+    mem_copy(out20, j + 32, 20);
+    vr_rec_jp = p + 1;
+    vr_n_rec = vr_n_rec + 1;
+    return load64(j + 24);
+}
+
+// A peer's transaction from the intake queue with the sender its pool
+// recovered (node/val_glue.tl, channel 6 batches of version 2): pl_admit
+// takes it (IF_OK) instead of recovering, else 99. It is the pool's alone:
+// it never reaches the builder's sender cache, and the recovery job posted
+// for the transaction (vr_claim_jp, linked to its mempool entry) gives the
+// builder the sender it recovers itself, before the block takes it.
+var vr_claim20: u64;
+var vr_claim_jp: u64;
+var vr_n_claim: u64;
+fn pl_claim_take(h32: u64, out20: u64) -> u64 {
+    vr_rec_jp = 0;
+    if vr_claim20 == 0 {
+        return 99;
+    }
+    mem_copy(out20, vr_claim20, 20);
+    if vr_claim_jp != 0 && vr_claim_jp <= rcw_post && mem_eq(rcw_job(vr_claim_jp - 1) + 96, h32, 32) == 1 {
+        vr_rec_jp = vr_claim_jp;
+    }
+    vr_n_claim = vr_n_claim + 1;
+    return IF_OK;
+}
+
+// The builder's sender cache (node/mempool.tl sc_*) for pl_admit: the
+// sender it holds for hash h32 into out20 (IF_OK), else 99; and a sender
+// pl_admit found for decoded tx t (with the keychain fields recover_sender
+// left, for a 0x76 one), kept for the mempool entry's classification.
+fn pl_sc_take(h32: u64, out20: u64) -> u64 {
+    let e = sc_get(h32);
+    if e == 0 {
+        return 99;
+    }
+    mem_copy(out20, e + 32, 20);
+    return IF_OK;
+}
+
+fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
+    let kc = 0;
+    if TxType(po[t]) == TxType.Tempo && sg_user != 0 {
+        kc = 1;
+    }
+    return sc_put(h32, from20, kc, sg_prim, sh_buf + 64);
+}
+
+// 1 when the mempool dropped or refused a transaction since the last call
+// (strikes, time to live, a full ring, one it could not decode): node/
+// rpc_pool.tl then offers its pending entries again after the block.
+var vr_lost: u64;
+fn pl_sink_lost() -> u64 {
+    let d = mp_n_strike + mp_n_old + mp_n_full + mp_n_refuse + mp_n_bad + 1;
+    if d == vr_lost {
+        return 0;
+    }
+    vr_lost = d;
+    return 1;
 }
 
 fn pl_sink_del(h32: u64) -> u64 {

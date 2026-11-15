@@ -148,7 +148,7 @@ fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
 
 // ---- metered storage context (storage/evm.rs) ------------------------------
 
-fn np_use(g: u64) -> u64 {
+@total fn np_use(g: u64) -> u64 {
     if ev_use(g) == 0 {
         return NP_OOG;
     }
@@ -370,7 +370,7 @@ fn np_credit_read(aw: u64) -> u64 {
 
 // Warms the account of a20 (free: storage access loads it) and slot e;
 // 1 when the slot was cold.
-fn np_warm(a20: u64, e: u64) -> u64 {
+@total fn np_warm(a20: u64, e: u64) -> u64 {
     // e is hd_ent's entry for a20, which holds a20's account index
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
@@ -412,9 +412,9 @@ fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
 // (TIP-20 UserRewardInfo, FeeAMM Pool, TIP-403 PolicyData).
 var np_gl: u64;
 // np_gl and the buffers made with it, on first use.
-@once fn np_gl_once() -> u64 {
+@total @once fn np_gl_once() -> u64 {
     if np_gl == 0 {
-        np_gl = arena_alloc(32);
+        np_gl = nd_alloc(32);
     }
     return 0;
 }
@@ -468,12 +468,12 @@ fn np_retired_root(a20: u64) -> u64 {
 }
 
 // Calldata decoding gas (lib.rs input_cost).
-fn np_input_cost(n: u64) -> u64 {
-    let per = 6;
+@total fn np_input_cost(n: u64) -> u64 {
+    let w = n / 32 + (n % 32 + 31) / 32;
     if gas_tempo >= Fork.T11 {
-        per = 30;
+        return w * 30;
     }
-    return (n + 31) / 32 * per;
+    return w * 6;
 }
 
 // dispatch.rs mutate: NP_OK outside a static context; inside one, revert

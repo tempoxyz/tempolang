@@ -530,8 +530,8 @@ fn xj_sha256_build() -> u64 {
 //   eax ebx ecx edx as u32 LE at out[0..16]. Saves rbx.
 // xjn_have() -> 1 when the CPU has SHA (leaf 7 ebx bit 29), SSSE3 (leaf 1
 //   ecx bit 9, pshufb) and SSE4.1 (leaf 1 ecx bit 19, pblendw), else 2;
-//   cached in xjn_ok (0 unknown, 1 yes, 2 no; a caller may set 2 first to
-//   force the generic path).
+//   cached in xjn_ok (0 unknown, 1 yes, 2 no; a caller may set xjn_nosha
+//   to 1 first to force the generic path).
 // xjn_sha256_build() -> f (also xjn_code; code bytes in xjn_len), f(st,
 //   src) with st = xjn_st (512 bytes, filled here): H[0..8] (u32 LE at st)
 //   || K[0..64] (u32 LE, st + 32) || block count (u32 at st + 288, >= 1) ||
@@ -550,6 +550,7 @@ var xjn_st: u64;
 var xjn_probe: u64;
 var xjn_probe_len: u64;
 var xjn_ok: u64;
+var xjn_nosha: u64;
 var xjn_cpu: u64;          // 16-byte probe output buffer
 
 const XJN_MSG = 0;
@@ -670,6 +671,9 @@ fn xjn_get32(a: u64) -> u64 {
         xjn_cpu = arena_alloc(16);
     }
     xjn_ok = 2;
+    if xjn_nosha != 0 {
+        return xjn_ok;
+    }
     call2(f, 0, xjn_cpu);
     if xjn_get32(xjn_cpu) < 7 {
         return xjn_ok;

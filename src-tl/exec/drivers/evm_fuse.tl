@@ -27,6 +27,8 @@ var fz_hop: u64;
 var fz_hgas: u64;
 var fz_hsp: u64;
 var fz_fix: [u64; 64];
+const FZ_CODE = 8192;     // the code buffer's size
+const FZ_BIG = 40000;     // the long PUSH run's buffer
 var fz_vec: [u8; 128] = "600356600560060100|6001600557808001005b00|6005565b0000|600160020100|610004565b00|600160075700005b00|80600100|";
 
 @total fn fz_next() -> u64 {
@@ -35,9 +37,9 @@ var fz_vec: [u8; 128] = "600356600560060100|6001600557808001005b00|6005565b0000|
 }
 
 fn fz_check(c: u64, id: u64) -> u64 {
-    fz_n = fz_n + 1;
+    fz_n = wadd(fz_n, 1);
     if c == 0 {
-        fz_bad = fz_bad + 1;
+        fz_bad = wadd(fz_bad, 1);
         if fz_bad < 20 {
             put('F');
             put(' ');
@@ -58,7 +60,7 @@ fn fz_run(code: u64, n: u64, g: u64, tr: u64) -> u64 {
     ev_halt_gas = 0;
     ev_halt_sp = 0;
     w_zero(fz_w);
-    let r = ev_exec_frame(code, n, fz_c, fz_s, fz_w, 0, 0, 0, g, 0);
+    let r = tz_ev_exec_frame(code, n, fz_c, fz_s, fz_w, 0, 0, 0, g, 0);
     ev_trace = 0;
     return r;
 }
@@ -85,9 +87,11 @@ fn fz_same(r: u64) -> u64 {
     if ev_halt_op != fz_hop || ev_halt_gas != fz_hgas || ev_halt_sp != fz_hsp {
         return 0;
     }
+    let n = fz_len;
+    let m = ev_r_len;
     let i = 0;
-    while i < fz_len fuel 4096 {
-        if load8(ev_r_out + i) != load8(fz_out + i) {
+    while i < n && i < m && i < 4096 fuel 4096 {
+        if span_ld8(ev_r_out, m, i) != span_ld8(fz_out, 4096, i) {
             return 0;
         }
         i = i + 1;
@@ -103,8 +107,23 @@ fn fz_pair(code: u64, p: u64, n: u64, g: u64) -> u64 {
     return 0;
 }
 
+// Byte b at buf[n] (buf holds cap bytes; a byte past it is shed); n + 1.
+fn fz_bb(buf: u64, cap: u64, n: u64, b: u64) -> u64 {
+    if n < cap && b <= 255 {
+        span_st8(buf, cap, n, b);
+    }
+    return wadd(n, 1);
+}
+
+// Byte b at code[n] of the FZ_CODE-byte code buffer; n + 1 (FZ_CODE once
+// full).
 fn fz_b(code: u64, n: u64, b: u64) -> u64 {
-    store8(code + n, b);
+    if n >= FZ_CODE {
+        return FZ_CODE;
+    }
+    if b <= 255 {
+        span_st8(code, FZ_CODE, n, b);
+    }
     return n + 1;
 }
 
@@ -128,9 +147,9 @@ fn fz_gen(code: u64) -> u64 {
             } else if q == 5 {
                 w = 1 + fz_next() % 32;
             }
-            n = fz_b(code, n, 0x5f + w);
+            n = fz_b(code, n, wadd(0x5f, w));
             let i = 0;
-            while i < w fuel 32 {
+            while i < w && i < 32 fuel 32 {
                 let v = fz_next() & 255;
                 if i + 1 < w && fz_next() % 2 == 0 {
                     v = 0;
@@ -244,18 +263,18 @@ fn fz_gen(code: u64) -> u64 {
     n = fz_b(code, n, 0xf3);
     // fix-ups: a JUMPDEST anywhere (forward or back), else the last one
     let f = 0;
-    while f < nf fuel 64 {
+    while f < nf && f < 64 fuel 64 {
         let d = last;
         let t = 0;
         while t < 8 fuel 8 {
             let c = fz_next() % n;
-            if load8(code + c) == 0x5b {
+            if c < FZ_CODE && span_ld8(code, FZ_CODE, c) == 0x5b {
                 d = c;
             }
             t = t + 1;
         }
-        store8(code + fz_fix[f], d >> 8);
-        store8(code + fz_fix[f] + 1, d & 255);
+        let x = fz_b(code, fz_fix[f], d >> 8);
+        fz_b(code, x, d & 255);
         f = f + 1;
     }
     return n;
@@ -264,7 +283,7 @@ fn fz_gen(code: u64) -> u64 {
 fn fz_kept(code: u64, n: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
-        store8(fz_h + i, fz_next() & 255);
+        span_st8(fz_h, 32, i, fz_next() & 255);
         i = i + 1;
     }
     return ev_pac_get(fz_h, code, n);
@@ -274,20 +293,20 @@ fn fz_kept(code: u64, n: u64) -> u64 {
 fn fz_hex(code: u64, idx: u64) -> u64 {
     let j = 0;
     let k = 0;
-    while k < idx fuel 16 {
-        while fz_vec[j] != '|' fuel 128 {
+    while k < idx && k < 16 fuel 16 {
+        while j < 127 && fz_vec[j] != '|' fuel 128 {
             j = j + 1;
         }
-        j = j + 1;
+        j = wadd(j, 1);
         k = k + 1;
     }
     let n = 0;
-    while fz_vec[j] != '|' fuel 64 {
+    while j < 127 && n < 64 && fz_vec[j] != '|' fuel 64 {
         let hi = fz_vec[j];
         let lo = fz_vec[j + 1];
-        if hi >= 0x61 { hi = hi - 0x57; } else { hi = hi - 0x30; }
-        if lo >= 0x61 { lo = lo - 0x57; } else { lo = lo - 0x30; }
-        store8(code + n, hi * 16 + lo);
+        if hi >= 0x61 { hi = wsub(hi, 0x57); } else { hi = wsub(hi, 0x30); }
+        if lo >= 0x61 { lo = wsub(lo, 0x57); } else { lo = wsub(lo, 0x30); }
+        fz_b(code, n, wadd(wmul(hi, 16), lo));
         n = n + 1;
         j = j + 2;
     }
@@ -299,8 +318,8 @@ fn main() -> u64 {
     fz_rng = 11;
     let a = w_new();
     fz_w = w_new();
-    fz_h = arena_alloc(32);
-    fz_out = arena_alloc(4096);
+    fz_h = tz_alloc(32);
+    fz_out = tz_alloc(4096);
     sx_reset();
     w_zero(a);
     store64(a, 0xcccccccccccccccc);
@@ -309,7 +328,7 @@ fn main() -> u64 {
     store64(a, 0xaaaaaaaaaaaaaaaa);
     fz_s = acct_get(a);
     gas_set_fork(FORK_CANCUN, gas_tempo);
-    let code = arena_alloc(8192);
+    let code = tz_alloc(FZ_CODE);
     // fixed vectors, fused (ev_trace 0)
     // PUSH1 3 JUMP | PUSH1 5 PUSH1 6 ADD STOP: 3 is a PUSH marked as a pair
     let n = fz_hex(code, 0);
@@ -344,7 +363,7 @@ fn main() -> u64 {
     while q < 2 fuel 2 {
         n = 0;
         while n < 1023 fuel 1023 {
-            store8(code + n, 0x58);
+            fz_b(code, n, 0x58);
             n = n + 1;
         }
         if q == 0 {
@@ -365,12 +384,14 @@ fn main() -> u64 {
         n = fz_gen(code);
         p = fz_kept(code, n);
         let g = 0;
-        while g < 2000 fuel 2000 {
+        let it = 0;
+        while g < 2000 && it < 2000 fuel 2000 {
+            it = it + 1;
             fz_pair(code, p, n, g);
             if g < 64 {
                 g = g + 1;
             } else {
-                g = g + 13 + fz_next() % 40;
+                g = wadd(g, 13 + fz_next() % 40);
             }
         }
         fz_pair(code, p, n, 100000);
@@ -378,22 +399,23 @@ fn main() -> u64 {
     }
     // a PUSH run long enough that the jump pairs overflow ev_an_build's list:
     // PUSH2 x JUMP JUMPDEST ... with x the next JUMPDEST, then a bad one
+    // (built in big itself: the 35000 bytes do not fit the code buffer)
+    let big = tz_alloc(FZ_BIG);
     n = 0;
-    while n < 7000 * 5 fuel 7000 {
+    let it = 0;
+    while n < 7000 * 5 && it < 7000 fuel 7000 {
+        it = it + 1;
         let d = n + 4;
-        store8(code + n, 0x61);
-        store8(code + n + 1, d >> 8);
-        store8(code + n + 2, d & 255);
-        store8(code + n + 3, 0x56);
-        store8(code + n + 4, 0x5b);
+        fz_bb(big, FZ_BIG, n, 0x61);
+        fz_bb(big, FZ_BIG, n + 1, d >> 8);
+        fz_bb(big, FZ_BIG, n + 2, d & 255);
+        fz_bb(big, FZ_BIG, n + 3, 0x56);
+        fz_bb(big, FZ_BIG, n + 4, 0x5b);
         n = n + 5;
     }
-    let big = arena_alloc(40000);
-    ev_move(big, code, n);
-    store8(big + n, 0x60);
-    store8(big + n + 1, 1);
-    store8(big + n + 2, 0x56);
-    n = n + 3;
+    n = fz_bb(big, FZ_BIG, n, 0x60);
+    n = fz_bb(big, FZ_BIG, n, 1);
+    n = fz_bb(big, FZ_BIG, n, 0x56);
     p = fz_kept(big, n);
     fz_pair(big, p, n, 10000000);
     fz_check(fz_r == EV_ERR && fz_hop == 0x56, 25);
@@ -414,4 +436,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

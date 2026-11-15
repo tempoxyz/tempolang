@@ -49,13 +49,13 @@ var zv_nver: u64;         // attestations fully verified
 var zv_xo: [u64; 32];     // extension OIDs seen in the current certificate
 var zv_xn: [u64; 32];
 
-@once fn zv_init() -> u64 {
+@total @once fn zv_init() -> u64 {
     if zv_inited == 1 {
         return 0;
     }
     zv_inited = 1;
-    zv_buf = arena_alloc(32768);
-    zv_w = arena_alloc(64 * 64);
+    zv_buf = nd_alloc(32768);
+    zv_w = nd_alloc(64 * 64);
     return 0;
 }
 
@@ -380,7 +380,7 @@ fn zv_parse(doc: u64, n: u64) -> u64 {
 var zv_lits: u64;
 @once fn zv_lit(k: u64) -> u64 {
     if zv_lits == 0 {
-        zv_lits = arena_alloc(16 * 12);
+        zv_lits = nd_alloc(16 * 12);
         zv_put_s(0, 0x6d6f64756c655f69, 0x6400000000000000);  // module_id
         zv_put_s(1, 0x6d6f64756c655f69, 0x6400000000000000);
         zv_put_s(2, 0x6469676573740000, 0);                   // digest
@@ -922,7 +922,7 @@ fn zv_verify_parsed(now: u64) -> u64 {
 }
 
 // CBOR byte-string head for length n at p; returns the end.
-fn zv_bhead(p: u64, n: u64) -> u64 {
+@total @span(p, 3) fn zv_bhead(p: u64, n: u64) -> u64 {
     if n < 24 {
         store8(p, 0x40 + n);
         return p + 1;
@@ -933,7 +933,7 @@ fn zv_bhead(p: u64, n: u64) -> u64 {
         return p + 2;
     }
     store8(p, 0x59);
-    store8(p + 1, n >> 8);
+    store8(p + 1, (n >> 8) & 255);
     store8(p + 2, n & 255);
     return p + 3;
 }

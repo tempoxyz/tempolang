@@ -158,9 +158,10 @@ fn rc_init() -> u64 {
 }
 
 fn rc_m_b(c: u64) -> u64 {
-    if rc_mn < 65536 {
-        store8(rc_msg + rc_mn, c);
-        rc_mn = rc_mn + 1;
+    let n = rc_mn;
+    if n < 65536 {
+        store8(rc_msg + n, c & 255);
+        rc_mn = n + 1;
     }
     return 0;
 }
@@ -228,6 +229,9 @@ fn rc_m_dec256(p: u64) -> u64 {
         if nz == 0 {
             break;
         }
+    }
+    if k > 80 {
+        k = 80;
     }
     while k > 0 fuel 96 {
         k = k - 1;
@@ -1523,7 +1527,7 @@ fn rc_m_item(p: u64, k: u64) -> u64 {
 }
 
 // The word at w as a u64 when it is at most lim, else lim.
-fn rc_w_small(w: u64, lim: u64) -> u64 {
+@total @span(w, 32) fn rc_w_small(w: u64, lim: u64) -> u64 {
     let i = 0;
     while i < 24 fuel 24 {
         if load8(w + i) != 0 {
@@ -1533,7 +1537,7 @@ fn rc_w_small(w: u64, lim: u64) -> u64 {
     }
     let v = 0;
     i = 24;
-    while i < 32 fuel 8 {
+    while i < 32 fuel 32 {
         v = (v << 8) | load8(w + i);
         i = i + 1;
     }

@@ -281,7 +281,7 @@ fn main() -> u64 {
         argv(1, mode, 0, 1);
     }
     if mode[0] == 'z' {
-        xjn_ok = 2;                 // as if cpuid lacked the SHA extensions
+        xjn_nosha = 1;              // as if cpuid lacked the SHA extensions
     } else if argc() > 1 {
         argv(2, mode, 2, 12);
         let n = xr_atoi();
