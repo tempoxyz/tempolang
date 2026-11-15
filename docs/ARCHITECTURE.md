@@ -2193,6 +2193,30 @@ re-execute does not run from a snapshot datadir (it reads zero balances
 below the range and stops at the first block), so the later range has no
 re-execute number.
 
+That conversion went through text: "tempo db list --json" for each table
+(a tempo process that opens the whole datadir, about 8 s each before the
+first entry, then pretty-printed JSON), awk to H / s / K lines, and the
+converter parsing them, with every changeset row hashed in one process
+before the first account. The converter's T line skips all of it: it maps
+tempo's MDBX file read-only and walks the HashedAccounts, HashedStorages
+and Bytecodes b-trees itself (libmdbx's pages and nodes, DUPSORT values in
+sub-pages or nested trees, large values on overflow pages; reth's Compact
+account and bytecode encodings), puts every hashed key in a shared table,
+lets forked workers hash the changeset rows (a row range each) and write
+the preimages of the keys the table holds, then loads accounts, slots and
+codes in table order, the order of the text lines, and rebuilds the
+storage tries in the same workers (st_compact_par). The snapshot is byte
+for byte the text path's (tests/node/snapconv: mainnet's genesis, and a
+314-account state with branch pages, nested duplicate trees and code on
+overflow pages, cut from tempo init's own file). On a synthetic state of
+35,014 accounts, 1,224,765 slots and 1,259,784 changeset rows (tempo init
+of a generated genesis; shared Hand, nice 15, load 13-17), the whole text
+path (state-lines.sh into the converter) took 70.1-112.8 s and the T path
+10.9-15.7 s end to end with two workers, the same snapshot both times; the
+converter alone took 12.9-15.9 s on the text lines and 6.2-9.2 s on T
+(table walk 0.7-1.7 s, preimages 0.7-1.2 s). scripts/node-replay/tempo-snap.sh
+and bench-later.sh use T with nproc workers (TEXT=1 keeps the text path).
+
 Tempo's snapshot API keeps only the last five snapshots (four hours
 apart), so the 48,847,743 snapshot is gone and later numbers use the next
 one: mainnet 48,874,499 (348,743 accounts, 9,804,804 slots, 8,890 codes;
