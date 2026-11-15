@@ -233,6 +233,11 @@ var pr_nxt: [u64; MP_N];           // the next entry parked on its lane
 var pr_bid: u64;                   // selections made
 var pr_out: [u64; MP_N];           // pr_pid when struck while building it
 var pr_pid: u64;                   // proposals built
+// Pipelined selection (pr_pipe_select): 1 while the entry is in a block
+// selected but not confirmed yet; pr_pon 1 while a selection skips those
+// entries, each lane's nonce read past its entries in flight.
+var pr_fly: [u64; MP_N];
+var pr_pon: u64;
 // The persistent nonce lanes (pr_link): lane PR_LOOSE holds the entries
 // with no nonce lane (expiring nonces, no readable nonce) in arrival order;
 // every other lane one sender's account nonce or one (sender, nonce key)
@@ -1186,9 +1191,20 @@ fn pr_lres(l: u64) -> u64 {
         return 0;
     }
     pr_lv[l] = st;
+    // a pipelined selection: the lane's entries in flight take its nonces
+    if pr_pon == 1 {
+        let f = p;
+        while f != MP_NONE && pr_non[f] <= st fuel MP_N {
+            if pr_non[f] == st && pr_fly[f] == 1 {
+                st = st + 1;
+            }
+            f = pr_lnext(pr_enx[f]);
+        }
+        pr_lv[l] = st;
+    }
     while p != MP_NONE && pr_non[p] < st fuel MP_N {
         let n = pr_lnext(pr_enx[p]);
-        if pr_out[p] != pr_pid {
+        if pr_out[p] != pr_pid && pr_fly[p] == 0 {
             vt_n_build_stale = vt_n_build_stale + 1;
             if pr_nanc == 0 {
                 pr_unlink(p);
@@ -1215,7 +1231,7 @@ fn pr_lres(l: u64) -> u64 {
 fn pr_lstep(l: u64, s: u64) -> u64 {
     vt_n_lane_steps = vt_n_lane_steps + 1;
     let ok = 0;
-    if pr_out[s] != pr_pid && pr_mark[s] != pr_bid {
+    if pr_out[s] != pr_pid && pr_mark[s] != pr_bid && pr_fly[s] == 0 {
         ok = pr_try(s);
     }
     let n = pr_enx[s];
@@ -2470,6 +2486,85 @@ fn pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
         vt_n_spec_fail = vt_n_spec_fail + 1;
     }
     return v;
+}
+
+// Pipelined building (drivers/node_build.tl PIPE=1): one process selects
+// while another executes. pr_pipe_select picks the next block on the
+// committed state while the blocks selected before it are still being
+// built elsewhere: their entries stay in the mempool, marked in flight
+// (pr_fly), and their lanes' nonces are read past them, so the selection
+// takes each sender's next nonces; the caller clears the marks when it
+// learns what those blocks included. Nothing is dropped as stale meanwhile
+// (pr_nanc 1). The number selected (pr_sel), each marked in flight.
+fn pr_pipe_select(ts_ms: u64, view: u64) -> u64 {
+    vt_init();
+    pr_init();
+    pr_t0 = imp_now_ms();
+    let g = 0;
+    while g < PR_G_N fuel PR_G_N {
+        pr_stg[g] = 0;
+        g = g + 1;
+    }
+    pr_pid = pr_pid + 1;
+    pr_nanc = 1;
+    pr_pon = 1;
+    pr_select(ts_ms, view);
+    pr_pon = 0;
+    pr_nanc = 0;
+    let k = 0;
+    while k < pr_nsel fuel PR_MAXTX {
+        pr_fly[pr_sel[k]] = 1;
+        k = k + 1;
+    }
+    return pr_nsel;
+}
+
+// The executing side: the block of pr_sel (the caller filled those
+// mempool slots' bytes and senders, pr_hs 1) built on parent and sealed as
+// pr_spec seals a streamed selection, without selecting. 1 with the digest
+// at out, else 0 (vt_propose_code set).
+fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    vt_init();
+    pr_init();
+    pr_t0 = imp_now_ms();
+    let g = 0;
+    while g < PR_G_N fuel PR_G_N {
+        pr_stg[g] = 0;
+        g = g + 1;
+    }
+    vt_n_propose = vt_n_propose + 1;
+    let keep = pr_nsel;
+    let n = pr_at_parent(parent);
+    if n == VT_NONE {
+        return pr_fail(vt_propose_code);
+    }
+    let ts = ts_ms;
+    if ts <= imp_p_ms {
+        ts = imp_p_ms + 1;
+    }
+    pr_nsel = keep;
+    pr_pid = pr_pid + 1;
+    pr_nanc = n;
+    pr_ms_exec = 0;
+    pr_b_ts = ts;
+    pr_b_n = n;
+    let bms = vt_build_ms;
+    vt_build_ms = 0;
+    let e = pr_build(ts, view);
+    vt_build_ms = bms;
+    if e != 0 {
+        return pr_fail(e);
+    }
+    if pr_seal_t(parent, ts, view, out) != 1 {
+        return pr_fail(vt_propose_code);
+    }
+    vt_propose_code = 0;
+    if pr_nsel > 0 {
+        vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
+        vt_n_prop_txblk = vt_n_prop_txblk + 1;
+    }
+    pr_ms = imp_now_ms() - pr_t0;
+    return 1;
 }
 
 // The second half: execute the selection, seal it (digest at out). 1, else 0.
