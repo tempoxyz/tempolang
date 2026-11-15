@@ -514,7 +514,7 @@ fn tr_log(k0: u64, rec: u64) -> u64 {
 
 // Byte off of state.tl's storage entry e (SX_SE bytes), with 32 bytes from
 // there inside it.
-@trusted("tr_ep(e, 0) is sx_ent(e), the SX_SE-byte entry e < SX_MAXS of the SX_SE * SX_MAXS-byte sx_sto; it halts otherwise") @span(return, TR_SEB) fn tr_ent(e: u64) -> u64 {
+@trusted("tr_ep(e, 0) is sx_ent(e), the SX_SE-byte entry e < SX_MAXS of the SX_SE * SX_MAXS-byte sx_sto; it halts while sx_sto is 0 and otherwise") @span(return, TR_SEB) fn tr_ent(e: u64) -> u64 {
     return tr_ep(e, 0);
 }
 
@@ -526,6 +526,7 @@ fn tr_log(k0: u64, rec: u64) -> u64 {
 @total fn tr_ep(e: u64, off: u64) -> u64 {
     if e >= SX_MAXS { rt_fatal(99); return 0; }
     if off > TR_SE32 { rt_fatal(99); return 0; }
+    if sx_sto == 0 { rt_fatal(99); return 0; }      // before sx_init
     let a = sx_ent(e);
     if a >= TR_TOP { rt_fatal(99); return 0; }
     return a + off;
