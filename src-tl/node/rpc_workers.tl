@@ -598,6 +598,15 @@ fn rfr_wake(s: u64) -> u64 {
 var rfr_hold_ms: u64;        // the validator's TL_RPC_HOLD_MS, set before the fork
 var rfr_shed: u64;           // 1: the request's calls are refused
 var rfr_hnap: u64;
+var rfr_clk: [u8; 16];
+// The workers fork at the H line (val_rpc.tl vr_listen), before the B line's
+// imp_init allocates imp_clk: imp_now_us read a null clock there and a held
+// worker died, the RPC dead for good (bj-tl-overload: 0 landed). Their own.
+fn rfr_now_us() -> u64 {
+    syscall6(228, 1, bufaddr(rfr_clk), 0, 0, 0, 0);
+    return load64(bufaddr(rfr_clk)) * 1000000 + load64(bufaddr(rfr_clk) + 8) / 1000;
+}
+
 fn rfr_hold_word() -> u64 {
     return rfr_hdr(RWP_MAX - 1);
 }
@@ -613,7 +622,7 @@ fn rfr_hold_wait(p: u64, n: u64) -> u64 {
     }
     let h = rfr_hdr(rwp_ms);
     store64(h + 8, load64(h + 8) + 1);
-    let t0 = imp_now_us();
+    let t0 = rfr_now_us();
     let t = t0;
     while load64(w) != 0 && t - t0 < rfr_hold_ms * 1000 fuel 100000000 {
         store64(bufaddr(rfr_ts), 0);
@@ -623,7 +632,7 @@ fn rfr_hold_wait(p: u64, n: u64) -> u64 {
         if (rfr_hnap & 255) == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid {
             exit(0);
         }
-        t = imp_now_us();
+        t = rfr_now_us();
     }
     store64(h + 24, load64(h + 24) + (t - t0) / 1000);
     if load64(w) != 0 {
