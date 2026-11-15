@@ -1706,6 +1706,9 @@ var imp_px_min: u64;
 var imp_px_mem: u64;        // shared mapping: headers, then a region per worker
 var imp_px_pid: [u64; 64];  // live workers (0: reaped; exec/par_ahead.tl's too)
 var imp_px_nk: u64;         // workers forked for this block
+var imp_px_unk: [u64; 64];  // 1: worker w is still being forked (imp_px_spawn), its pid not read yet
+var imp_px_pg: u64;         // the workers' process group (worker 0's pid; 0: none)
+var imp_px_ch: [u64; 8];    // imp_px_dead's chain of forkers
 var imp_px_on: u64;         // this block runs with workers
 var imp_px_need: u64;       // per tx: 1 while its sender is not recovered
 var imp_px_st: [u8; 16];    // wait4 status word
@@ -1781,12 +1784,15 @@ var imp_px_nfast: u64;      // records replayed by the sharded commit
 var imp_px_shd: u64;        // TL_PAR_SHARD: 0 off, 1 (default) on, 2 the committer waits for each mark (tests), 3 for every record and mark of the block before it starts (the serial floor, par_ser_us)
 var imp_px_k6: [u8; 16] = "TL_PAR_SHARD=";
 var imp_px_k7: [u8; 16] = "TL_PAR_TIME=";
+var imp_px_k8: [u8; 16] = "TL_PAR_NOFORK=";
+var imp_px_nofk: u64;       // TL_PAR_NOFORK=w (tests): worker w's fork fails, and with it its subtree
 var imp_px_tim: u64;        // TL_PAR_TIME=1: the per-tx timers (a clock call each, so off by default); 2: on thread CPU time
 var imp_px_troot: u64;      // parallel blocks: receipts and state roots (us)
 var imp_px_lbl4: [u8; 16] = " par_root_us=";
 var imp_px_tm: u64;         // TL_PAR_TIME: committer waiting for sharded-commit marks (us)
 var imp_px_ts: u64;         // TL_PAR_TIME: the committer's serial tx loop less its waits (us)
-var imp_px_lbl5: [u8; 48] = " par_mark_us= par_ser_us= par_rcpt_us=";
+var imp_px_lbl5: [u8; 64] = " par_mark_us= par_ser_us= par_rcpt_us= par_fork_us=";
+var imp_px_tfk: u64;        // TL_PAR_TIME: the parent forking its workers (us)
 var imp_px_trc: u64;        // TL_PAR_TIME: the committer's receipts (us)
 var imp_px_rt: u64;         // and its RLP after the cumulative gas (0: encode it)
 var imp_rsc: [u8; 32];      // imp_receipt_put: the status and cumulative gas
@@ -1926,6 +1932,8 @@ fn imp_px_summary() -> u64 {
         put_num(imp_px_ts);
         imp_px_put(bufaddr(imp_px_lbl5) + 25, 13);
         put_num(imp_px_trc);
+        imp_px_put(bufaddr(imp_px_lbl5) + 38, 13);
+        put_num(imp_px_tfk);
     }
     return 0;
 }
@@ -1996,6 +2004,7 @@ fn imp_px_init() -> u64 {
     imp_px_bld = imp_px_getenv(b, n, bufaddr(imp_px_k5), 13, 1);
     imp_px_shd = imp_px_getenv(b, n, bufaddr(imp_px_k6), 13, 1);
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
+    imp_px_nofk = imp_px_getenv(b, n, bufaddr(imp_px_k8), 14, 0);
     if imp_px_tim < 3 {
         exec_par_time(imp_px_tim);
     }
@@ -2012,7 +2021,7 @@ fn imp_px_init() -> u64 {
         return 0;
     }
     // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write
-    let m = syscall6(9, 0, PX_HDR * IMP_MAX_TX + w * PX_WREG, 3, 16417, 18446744073709551615, 0);
+    let m = syscall6(9, 0, PX_HDR * IMP_MAX_TX + w * PX_WREG + 4096, 3, 16417, 18446744073709551615, 0);
     if m > 18446744073709547520 {
         return 0;
     }
@@ -2330,7 +2339,7 @@ fn imp_px_own() -> u64 {
     if imp_px_w == 0 {
         return 0;
     }
-    let sz = PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG;
+    let sz = PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG + 4096;
     let m = syscall6(9, 0, sz, 3, 16417, 18446744073709551615, 0);
     syscall6(11, imp_px_mem, sz, 0, 0, 0, 0);    // munmap the parent's
     if m > 18446744073709547520 {
@@ -2344,6 +2353,68 @@ fn imp_px_own() -> u64 {
         w = w + 1;
     }
     imp_px_nk = 0;
+    imp_px_pg = 0;
+    return 0;
+}
+
+// The pid slots after the worker regions (one u64 per worker; 0 not yet
+// forked, all ones the fork failed).
+fn imp_px_slots() -> u64 {
+    return imp_px_mem + PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG;
+}
+
+// The worker that forks worker x (imp_px_spawn halves [lo, hi) and forks
+// the upper half's first worker).
+fn imp_px_forker(x: u64) -> u64 {
+    let lo = 0;
+    let hi = imp_px_w;
+    while hi - lo > 1 fuel 8 {
+        let mid = (lo + hi) / 2;
+        if x >= mid {
+            if x == mid {
+                return lo;
+            }
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0;
+}
+
+// Worker 0 (forked by the committer): forks the other workers in a tree,
+// each a child of the committer (CLONE_PARENT) in worker 0's process
+// group, so the committer forks once per block and the page-table copies
+// of the other forks run beside it. Each fork's pid goes to its slot
+// before the forker does anything else; a failed fork marks its whole
+// subtree failed.
+fn imp_px_spawn(txs: u64, n: u64, env: u64) -> u64 {
+    syscall6(109, 0, 0, 0, 0, 0, 0);    // setpgid(0, 0)
+    let sl = imp_px_slots();
+    let lo = 0;
+    let hi = imp_px_w;
+    while hi - lo > 1 fuel 8 {
+        let mid = (lo + hi) / 2;
+        let pid = wsub(0, 11);                          // EAGAIN
+        if mid != imp_px_nofk {
+            pid = syscall6(56, 32785, 0, 0, 0, 0, 0);   // clone(CLONE_PARENT | SIGCHLD)
+        }
+        if pid == 0 {
+            lo = mid;
+        } else {
+            if slt(pid, 0) == 1 {
+                let v = mid + 1;
+                while v < hi fuel PX_MAXW {
+                    store64(sl + 8 * v, 18446744073709551615);
+                    v = v + 1;
+                }
+                pid = 18446744073709551615;
+            }
+            store64(sl + 8 * mid, pid);
+            hi = mid;
+        }
+    }
+    imp_px_child(lo, txs, n, env);
     return 0;
 }
 
@@ -2361,21 +2432,32 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     flush();
     imp_px_nk = 0;
     // the workers never touch the trie pool (store/state.tl state_fork_skip)
-    state_fork_skip(1);
+    let f0 = imp_px_us();
+    let sl = imp_px_slots();
     let w = 0;
     while w < imp_px_w fuel PX_MAXW {
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-        if pid == 0 {
-            imp_px_child(w, txs, n, env);
-        }
-        if slt(pid, 0) == 1 {
-            break;
-        }
-        imp_px_pid[w] = pid;
-        imp_px_nk = w + 1;
+        store64(sl + 8 * w, 0);
+        imp_px_unk[w] = 0;
         w = w + 1;
     }
+    state_fork_skip(1);
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 {
+        imp_px_spawn(txs, n, env);
+    }
+    if slt(pid, 0) == 0 {
+        syscall6(109, pid, pid, 0, 0, 0, 0);    // setpgid, also done by worker 0 itself
+        imp_px_pg = pid;
+        imp_px_pid[0] = pid;
+        w = 1;
+        while w < imp_px_w fuel PX_MAXW {
+            imp_px_unk[w] = 1;
+            w = w + 1;
+        }
+        imp_px_nk = imp_px_w;
+    }
     state_fork_skip(0);
+    imp_px_tfk = imp_px_tfk + imp_px_us() - f0;
     imp_px_blocks = imp_px_blocks + 1;
     if imp_px_aff == 1 && imp_px_nk < imp_px_w {
         imp_px_stop();           // the assignment counts every worker
@@ -2396,8 +2478,42 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     return imp_px_nk;
 }
 
-// Worker w exited (reaped here).
+// Worker w exited (reaped here). A worker still being forked counts as
+// live until its forker gave its pid, or its forker exited without giving
+// it (it never ran: a failure).
 fn imp_px_dead(w: u64) -> u64 {
+    if imp_px_unk[w] == 0 {
+        return imp_px_reap(w);
+    }
+    let d = 0;
+    let x = w;
+    while imp_px_unk[x] == 1 && d < 8 fuel 8 {
+        imp_px_ch[d] = x;
+        d = d + 1;
+        x = imp_px_forker(x);
+    }
+    let sl = imp_px_slots();
+    while d > 0 fuel 8 {
+        d = d - 1;
+        let a = imp_px_ch[d];
+        let f = imp_px_forker(a);
+        if imp_px_unk[f] == 0 && (load64(sl + 8 * a) != 0 || imp_px_reap(f) == 1) {
+            let p = load64(sl + 8 * a);
+            imp_px_unk[a] = 0;
+            if p == 0 || p == 18446744073709551615 {
+                imp_px_bad = 1;
+                p = 0;
+            }
+            imp_px_pid[a] = p;
+        }
+    }
+    if imp_px_unk[w] == 1 {
+        return 0;
+    }
+    return imp_px_reap(w);
+}
+
+fn imp_px_reap(w: u64) -> u64 {
     let pid = imp_px_pid[w];
     if pid == 0 {
         return 1;
@@ -2413,7 +2529,35 @@ fn imp_px_dead(w: u64) -> u64 {
 }
 
 fn imp_px_stop() -> u64 {
+    // the group takes every worker, also those still forking; only while one
+    // is unreaped, so its id is still ours
+    let pg = imp_px_pg;
+    imp_px_pg = 0;
+    let r = 1;
+    if pg != 0 {
+        r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 1, 0, 0, 0);   // WNOHANG: reap the exited ones
+        while slt(r, 0) == 0 && r != 0 fuel 64 {
+            r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 1, 0, 0, 0);
+        }
+    }
+    if r == 0 {
+        syscall6(62, wsub(0, pg), 9, 0, 0, 0, 0);
+        while r != wsub(0, 10) fuel 1048576 {
+            r = syscall6(61, wsub(0, pg), bufaddr(imp_px_st), 0, 0, 0, 0);
+            if slt(r, 0) == 1 && r != wsub(0, 4) {
+                r = wsub(0, 10);
+            }
+        }
+    }
     let w = 0;
+    while w < PX_MAXW fuel PX_MAXW {
+        imp_px_unk[w] = 0;
+        if pg != 0 {
+            imp_px_pid[w] = 0;
+        }
+        w = w + 1;
+    }
+    w = 0;
     while w < imp_px_nk fuel PX_MAXW {
         let pid = imp_px_pid[w];
         if pid != 0 {

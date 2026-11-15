@@ -14,6 +14,10 @@
 #     for the workers' marks) the same, with par_fast>0; TL_PAR_CANARY=4
 #     (every record marked as reading only its worker's keys) must break
 #     the chain.
+#     The workers fork as a tree (worker 0 forks the rest): the same with
+#     TL_PAR=5, and with TL_PAR=6 and 7 (affinity and round robin) where
+#     TL_PAR_NOFORK fails one fork and its subtree, so the committer runs
+#     their txs itself.
 #  2. canary TL_PAR_CANARY=1: the committer accepts every record without
 #     checking its reads; it must break the chain (all_ok < 1201), so the
 #     checks in 1 are what keeps the parallel import correct.
@@ -55,10 +59,10 @@ blk "$OUT/wbtx" | cmp -s "$OUT/seq.blk" - || { echo "wbtx: blk lines differ from
 TL_PAR=0 TL_WBCANARY=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/wbcan" 2> /dev/null || true
 c=$(sum state_ok "$OUT/wbcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "write-back canary: caught (state_ok=$c)"; else echo "write-back canary: NOT caught"; fail=1; fi
-for p in 2 3 r2 s3; do
-  a=1; sh=1; nf=0
-  case $p in r*) p=2; a=0;; s*) p=4; sh=2; nf=1;; esac
-  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a TL_PAR_SHARD=$sh "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
+for p in 2 3 r2 s3 t5 f5 g5; do
+  a=1; sh=1; nf=0; nof=0
+  case $p in r*) p=2; a=0;; s*) p=4; sh=2; nf=1;; t*) p=5;; f*) p=6; nof=3;; g*) p=7; a=0; nof=4;; esac
+  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a TL_PAR_SHARD=$sh TL_PAR_NOFORK=$nof "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
   blk "$OUT/par$p" > "$OUT/par$p.blk"
   ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p"); skip=$(sum par_skip "$OUT/par$p")
   echo "par$p: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
