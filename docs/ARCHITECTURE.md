@@ -2584,6 +2584,27 @@ fixture, TL_PAR=2, same roots, all_ok=751): state_root 5,195-5,797 ->
 (-15%). tests/store/canaries.sh adds mutants that scatter the sync's
 key-ordered pass and that drop a branch's batched child hashes.
 
+What remained of the flush was waiting on memory: the lines of the dirty
+nodes (mm_col, mm_bound) and of their clean children (the references
+mm_enc copies). Loading them ahead with ordinary loads only moved the
+stall, so mm_init now builds two prefetcht0 stubs in a page of their own
+(store/mpt_mem.tl mm_pf_build, called with call2): mm_flush_run asks for
+the four lines of the node eight places ahead in its height list and the
+reference lines of the children of the one four ahead, and mm_col asks
+for every changed child of a branch before it walks the first. A prefetch
+writes nothing and never faults, so no root depends on it. A node is
+encoded in place (mm_enc_in: the payload at out + 3, its list header just
+before it), so the flush no longer copies each payload behind its header.
+mpt_sort finds the ascending runs already in its input and merges them
+pairwise: a block's transaction and receipt keys rlp(1), rlp(2), ... are
+already in order (only rlp(0) is not), so the receipts root sorts 4,096
+entries with about 4,200 comparisons instead of about 45,000. On the
+hosted Hand (perf cpu-clock samples, medians of five alternating runs of
+the block 749 fixture, TL_PAR=2, all_ok=751 on every run): state_root
+4,136 -> 3,277 samples (-21%), the receipts root 949 -> 805 (-15%).
+tests/store/canaries.sh adds mutants that take every sort input as one
+run and that misplace an in-place encoding's header.
+
 Measured again after #228 (cache-line trie nodes, in-place splits, the
 faster snapshot load) on the next snapshot the API listed, mainnet
 48,901,292 (348,763 accounts, 9,824,587 slots, 8,896 codes; converted in

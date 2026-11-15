@@ -222,53 +222,73 @@ fn mpt_same_key(a: u64, b: u64) -> u64 {
     return 1;
 }
 
-// Bottom-up merge sort of the u64 array a[0..n) with tmp space t.
+// Stable merge sort of the u64 array a[0..n) with tmp space t: the
+// ascending runs already in a are found first and merged pairwise, pass by
+// pass, so sorted input costs one comparison an entry (a block's receipts
+// and transactions: keys rlp(1), rlp(2), ... are in order, only rlp(0) is
+// not). Run ends go in scratch (mpt_alloc, freed on return).
 fn mpt_sort(a: u64, t: u64, n: u64) -> u64 {
-    let w = 1;
+    if n < 2 {
+        return 0;
+    }
+    let save = mpt_sp;
+    let b = mpt_alloc(8 * n);
+    let r = 0;
+    let i = 1;
+    while i < n fuel 1099511627776 {
+        if mpt_cmp(load64(a + 8 * (i - 1)), load64(a + 8 * i)) > 1 {
+            store64(b + 8 * r, i);
+            r = r + 1;
+        }
+        i = i + 1;
+    }
+    store64(b + 8 * r, n);
+    r = r + 1;
     let src = a;
     let dst = t;
-    while w < n fuel 64 {
+    while r > 1 fuel 64 {
+        let k = 0;
         let lo = 0;
-        while lo < n fuel 1099511627776 {
-            let mid = lo + w;
-            if mid > n {
-                mid = n;
+        while k < r fuel 1099511627776 {
+            let mid = load64(b + 8 * k);
+            let hi = mid;
+            if k + 1 < r {
+                hi = load64(b + 8 * (k + 1));
             }
-            let hi = lo + 2 * w;
-            if hi > n {
-                hi = n;
-            }
-            let i = lo;
+            let i2 = lo;
             let j = mid;
             let o = lo;
             while o < hi fuel 1099511627776 {
                 let take_i = 0;
-                if i < mid {
+                if i2 < mid {
                     if j >= hi {
                         take_i = 1;
-                    } else if mpt_cmp(load64(src + 8 * i), load64(src + 8 * j)) <= 1 {
+                    } else if mpt_cmp(load64(src + 8 * i2), load64(src + 8 * j)) <= 1 {
                         take_i = 1;
                     }
                 }
                 if take_i == 1 {
-                    store64(dst + 8 * o, load64(src + 8 * i));
-                    i = i + 1;
+                    store64(dst + 8 * o, load64(src + 8 * i2));
+                    i2 = i2 + 1;
                 } else {
                     store64(dst + 8 * o, load64(src + 8 * j));
                     j = j + 1;
                 }
                 o = o + 1;
             }
+            store64(b + 8 * (k / 2), hi);
             lo = hi;
+            k = k + 2;
         }
+        r = (r + 1) / 2;
         let s = src;
         src = dst;
         dst = s;
-        w = w * 2;
     }
     if src != a {
         rlp_copy(a, src, 8 * n);
     }
+    mpt_sp = save;
     return 0;
 }
 
