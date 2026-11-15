@@ -1693,7 +1693,9 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
-    px_wnote(a20, 0, 1);
+    if px_wlog == 0 {
+        px_wnote(a20, 0, 1);
+    }
     return tp_if_destroy(a20);
 }
 
@@ -1705,7 +1707,9 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
-    px_wnote(a20, 0, 0);
+    if px_wlog == 0 {
+        px_wnote(a20, 0, 0);
+    }
     return tp_if_set_code(a20, code, n);
 }
 
@@ -1718,7 +1722,9 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
-    px_wnote(a20, 0, 0);
+    if px_wlog == 0 {
+        px_wnote(a20, 0, 0);
+    }
     return tp_if_set_account(a20, nonce, bal32, ch32);
 }
 
@@ -1729,7 +1735,9 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
-    px_wnote(a20, 0, 2);
+    if px_wlog == 0 {
+        px_wnote(a20, 0, 2);
+    }
     return tp_if_set_cc(a20, h32);
 }
 
@@ -1741,7 +1749,9 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
-    px_wnote(a20, k32, 0);
+    if px_wlog == 0 {
+        px_wnote(a20, k32, 0);
+    }
     return tp_if_sstore(a20, k32, v32);
 }
 
@@ -1754,12 +1764,27 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
 // a key no note covers still answers the same and its check is skipped
 // (node/handler.tl exec_par_commit). A hash collision only adds a check; a
 // full table answers "written" for every key.
-const PX_WSN = 131072;        // entries (a power of 2), 8 bytes each
-const PX_WSMAX = 98304;       // 3/4: then every key counts as written
+//
+// Each entry also names its writer (its low byte): px_wwr while the note
+// was taken, 0 (the committer itself, or many) unless it is a TL_PARX
+// worker's record being replayed (w + 1, exec/par_ahead.tl), and 0 once two
+// writers noted the key. While px_wwr is w + 1, a note of writer w + 1 does
+// not count: that key only took worker w's own writes, which w also kept in
+// its state (exec_par_keep), so it reads as w saw it. TL_PARX sizes the
+// table to its window (px_wbegin_n) and keeps it for the whole window.
+const PX_WSN = 4194304;       // entries at most (a power of 2), 8 bytes each
+const PX_WSMAX = 3145728;     // 3/4 of them: then every key counts as written
+const PX_WSDEF = 131072;      // entries for one in-block parallel block
 @range(140737488355328) var px_ws: u64;    // the table (0: empty)
 @range(140737488355328) var px_wsl: u64;   // used entries' indices, to clear them
 @capacity(PX_WSMAX, drop) var px_wsu: u64;
 var px_wson: u64;             // 1: the committer notes its node writes
+@range(4194304) var px_wsn: u64;   // entries in use (a power of 2, at most PX_WSN)
+@range(3145728) var px_wslim: u64; // 3/4 of them
+var px_wwr: u64;              // the writer notes are taken for (and reads checked for)
+var px_wfull: u64;            // 1: a write went unnoted, every key counts as written
+var px_wlog: u64;             // 1 (TL_PARX): exec/par_ahead.tl's write log notes the committer's writes, so the write-back seam below does not
+var px_wcan: u64;             // TL_PARX_TRUST=2 (tests): every note counts as the record's own worker's, which must break a chain with conflicts
 
 @pre(a20 < TP_ADDR_MAX) fn px_wh(a20: u64, k32: u64, tag: u64) -> u64 {
     // a20's 20 bytes as three 8-byte loads (bytes 0..8, 8..16, 12..20)
@@ -1774,40 +1799,64 @@ var px_wson: u64;             // 1: the committer notes its node writes
     return h;
 }
 
+// The key word of hash h as an entry holds it (its low byte the writer):
+// never 0, so an entry is never empty.
+fn px_wkey(h: u64) -> u64 {
+    let k = h >> 8;
+    if k == 0 {
+        return 1;
+    }
+    return k;
+}
+
 fn px_wput(h: u64) -> u64 {
-    if px_wsu >= PX_WSMAX {
+    if px_wsu >= px_wslim || px_wsu >= PX_WSMAX || px_wsn == 0 {
         return 0;
     }
-    let i = h & (PX_WSN - 1);
+    let m = (px_wsn - 1) & (PX_WSN - 1);
+    let hk = px_wkey(h);
+    let wr = px_wwr & 255;
+    let i = h & m;
     let n = 0;
     while span_ld64(px_ws, PX_WSN, i) != 0 && n < PX_WSN fuel PX_WSN {
-        if span_ld64(px_ws, PX_WSN, i) == h {
+        let e = span_ld64(px_ws, PX_WSN, i);
+        if (e >> 8) == hk {
+            if (e & 255) != wr {
+                span_st64(px_ws, PX_WSN, i, hk << 8);    // a second writer: many
+            }
             return 0;
         }
-        i = (i + 1) & (PX_WSN - 1);
+        i = (i + 1) & m;
         n = n + 1;
     }
     if n == PX_WSN && span_ld64(px_ws, PX_WSN, i) != 0 {
         rt_fatal(99); return 0;      // out of fuel, as the probe loop traps
     }
-    span_st64(px_ws, PX_WSN, i, h);
+    span_st64(px_ws, PX_WSN, i, (hk << 8) | wr);
     span_st64(px_wsl, PX_WSMAX, px_wsu, i);
     px_wsu = px_wsu + 1;
     return 0;
 }
 
-// 1 when a note covers the key hash h
+// 1 when a note covers the key hash h (one of writer px_wwr only does not,
+// when px_wwr is a worker's)
 fn px_whas(h: u64) -> u64 {
-    if px_wsu >= PX_WSMAX {
+    if px_wsu >= px_wslim || px_wsu >= PX_WSMAX || px_wfull == 1 || px_wsn == 0 {
         return 1;
     }
-    let i = h & (PX_WSN - 1);
+    let m = (px_wsn - 1) & (PX_WSN - 1);
+    let hk = px_wkey(h);
+    let i = h & m;
     let n = 0;
     while span_ld64(px_ws, PX_WSN, i) != 0 && n < PX_WSN fuel PX_WSN {
-        if span_ld64(px_ws, PX_WSN, i) == h {
+        let e = span_ld64(px_ws, PX_WSN, i);
+        if (e >> 8) == hk {
+            if px_wwr != 0 && ((e & 255) == (px_wwr & 255) || px_wcan == 1) {
+                return 0;
+            }
             return 1;
         }
-        i = (i + 1) & (PX_WSN - 1);
+        i = (i + 1) & m;
         n = n + 1;
     }
     if n == PX_WSN && span_ld64(px_ws, PX_WSN, i) != 0 {
@@ -1818,6 +1867,13 @@ fn px_whas(h: u64) -> u64 {
 
 // Starts (on 1) or ends (0) the committer's notes for one block.
 fn px_wbegin(on: u64) -> u64 {
+    return px_wbegin_n(on, PX_WSDEF);
+}
+
+// The same with a table of the power of 2 at least n entries (from 1,024 to
+// PX_WSN): exec/par_ahead.tl's windows, from their transactions (on 2:
+// noted from its write log, px_wlog; 3: that and the canary px_wcan).
+fn px_wbegin_n(on: u64, n: u64) -> u64 {
     if px_ws == 0 {
         px_ws = tp_alloc(8 * PX_WSN);
         px_wsl = tp_alloc(8 * PX_WSMAX);
@@ -1837,7 +1893,43 @@ fn px_wbegin(on: u64) -> u64 {
         j = j + 1;
     }
     px_wsu = 0;
+    let sz = 1024;
+    while sz < n && sz < PX_WSN fuel 32 {
+        sz = sz * 2;
+    }
+    if sz > PX_WSN {
+        sz = PX_WSN;
+    }
+    px_wsn = sz;
+    px_wslim = sz / 4 * 3;
+    px_wwr = 0;
+    px_wfull = 0;
+    px_wcan = 0;
+    px_wlog = 0;
     px_wson = on;
+    if on >= 2 {
+        px_wson = 1;
+        px_wlog = 1;
+    }
+    if on == 3 {
+        px_wcan = 1;
+    }
+    return 0;
+}
+
+// The writer of the next notes and reads (0: the committer; w + 1: a
+// TL_PARX worker's record being replayed).
+@total fn px_wwho(wr: u64) -> u64 {
+    px_wwr = wr;
+    return 0;
+}
+
+// A node write the notes missed (TL_PARX's write log stopped): every key
+// counts as written until the next px_wbegin_n.
+@total fn px_wmiss() -> u64 {
+    if px_wson == 1 {
+        px_wfull = 1;
+    }
     return 0;
 }
 

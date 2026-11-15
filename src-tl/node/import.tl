@@ -1858,6 +1858,24 @@ var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run
 var imp_px_late: u64;        // TL_PARX: txs run here with their sender in but no record yet
 var imp_px_self: u64;        // TL_PARX: txs whose sender the committer recovered (no worker had yet)
 var imp_px_inv: u64;         // TL_PARX: records whose reads no longer matched
+// TL_PARX trusted commit (exec/par_ahead.tl's window notes): a worker keeps
+// the writes of every tx it runs, so one whose writes the committer did not
+// take as recorded can leave a key in the worker's state that no committer
+// write noted. A refused record's writes are noted as the committer's at
+// once (exec_par_noterec). A tx the committer ran because its record was
+// not in yet may still have been run by its worker (it was already
+// running): those txs are queued (imp_pa_lq) and, before a record of
+// worker w is checked, w's part of the queue is looked at again (a worker
+// runs its txs in order, so by then their headers are final): a record that
+// came in is noted the same way, a tx run without a record (state 4, its
+// writes unknown) has w's later records of the window checked in full.
+var imp_pa_lq: u64;          // window txs the committer ran itself (imp_pa_cap words)
+var imp_pa_lqn: u64;
+var imp_pa_lqc: [u64; 64];   // per worker: the queue entries looked at
+var imp_pa_dv: [u64; 64];    // per worker: 1 when its state left the committer's in this window
+var imp_pa_qgen: u64;        // the window the above are for
+var imp_pa_ndiv: u64;        // TL_PARX: worker windows checked in full from some record on
+var imp_pa_nlate: u64;       // TL_PARX: queued txs whose record came in after all
 
 // The state of tx header h (0 pending).
 @total @span(h, 8) fn imp_px_state(h: u64) -> u64 {
@@ -3075,6 +3093,47 @@ fn imp_px_waitall(n: u64) -> u64 {
     return 0;
 }
 
+// The queue and divergence of the window imp_pa_gen.
+fn imp_pa_window() -> u64 {
+    if imp_pa_qgen == imp_pa_gen && imp_pa_lq != 0 {
+        return 0;
+    }
+    if imp_pa_lq == 0 {
+        imp_pa_lq = mmap(8 * imp_pa_cap);
+    }
+    imp_pa_qgen = imp_pa_gen;
+    imp_pa_lqn = 0;
+    let i = 0;
+    while i < 64 fuel 64 {
+        imp_pa_lqc[i] = 0;
+        imp_pa_dv[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Before a record of worker w: the queued txs w ran after all.
+fn imp_pa_resolve(w: u64) -> u64 {
+    let j = imp_pa_lqc[w];
+    while j < imp_pa_lqn fuel 18446744073709551615 {
+        let x = load64(imp_pa_lq + 8 * j);
+        let h = imp_pa_hdr + PX_HDR * x;
+        let s = load64(h);
+        if (s >> 8) == imp_pa_gen && load64(h + 24) == w + 1 {
+            if (s & 255) == 1 {
+                exec_par_noterec(imp_pa_tab + load64(h + 8));
+                imp_pa_nlate = imp_pa_nlate + 1;
+            } else if (s & 255) == 4 && imp_pa_dv[w] == 0 {
+                imp_pa_dv[w] = 1;
+                imp_pa_ndiv = imp_pa_ndiv + 1;
+            }
+        }
+        j = j + 1;
+    }
+    imp_pa_lqc[w] = j;
+    return 0;
+}
+
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
@@ -3090,6 +3149,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         if load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
             w = load64(h + 24) - 1;
         }
+        imp_pa_window();
     } else {
         w = k % imp_px_w;
     }
@@ -3128,6 +3188,12 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if imp_px_aff == 1 && (tag & 255) != 0 {
         w = (tag & 255) - 1;
         full = full | imp_px_div[w];
+    }
+    let pw = 0;                  // TL_PARX: the record's worker + 1
+    if imp_px_on == 2 && st == 1 && load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk && load64(h + 24) <= 64 {
+        pw = load64(h + 24);
+        imp_pa_resolve(pw - 1);
+        full = imp_pa_dv[pw - 1];
     }
     if load8(imp_px_need + k) == 1 {
         if (st != 0 || (imp_px_on == 2 && load64(h + 64) == imp_pa_gen)) && st != 3 && load64(h + 24) != 0 {
@@ -3186,7 +3252,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             }
             imp_px_nfast = imp_px_nfast + 1;
         }
+        exec_par_who(pw);
         let r = exec_par_commit(mb + load64(h + 8), env);
+        exec_par_who(0);
         let t2 = imp_px_us();
         imp_px_tc = imp_px_tc + t2 - t1;
         t1 = t2;
@@ -3205,7 +3273,16 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         if imp_px_on == 2 {
             imp_px_inv = imp_px_inv + 1;
+            exec_par_noterec(mb + load64(h + 8));
         }
+    }
+    if imp_px_on == 2 && st == 0 && imp_pa_lqn < imp_pa_cap {
+        store64(imp_pa_lq + 8 * imp_pa_lqn, imp_pa_g + k);   // its worker may be running it
+        imp_pa_lqn = imp_pa_lqn + 1;
+    }
+    if imp_px_on == 2 && st == 4 && load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk && load64(h + 24) <= 64 && imp_pa_dv[load64(h + 24) - 1] == 0 {
+        imp_pa_dv[load64(h + 24) - 1] = 1;
+        imp_pa_ndiv = imp_pa_ndiv + 1;
     }
     if tag >= 256 {
         imp_px_leave(w);

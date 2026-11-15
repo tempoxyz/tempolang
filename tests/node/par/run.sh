@@ -35,7 +35,10 @@
 #     committer waiting for each record (TL_PARX_WAIT=1) and not: blk lines
 #     identical to the sequential Y import, all_ok=1201, the workers forked
 #     once (parx_forks=1, 75 windows at 16), parx_rep=728 with one worker
-#     waited for; TL_PAR_CANARY=1 with 2 workers must break the chain.
+#     waited for, parx_skip>0 (reads the trusted commit left unchecked);
+#     TL_PAR_CANARY=1 with 2 workers must break the chain, and so must
+#     TL_PARX_TRUST=2 (every noted key taken as the record's own worker's);
+#     TL_PARX_TRUST=0 (every read checked) gives the same blk lines.
 #     These run unplaced (TL_PARX_PIN=0: the worker counts asked for);
 #     TL_PARX=64 placed (the default) must give the same blk lines with
 #     fewer workers than CPUs (parx_workers).
@@ -117,6 +120,7 @@ for wt in 1 0; do
       blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx$p win=$win wait=$wt: blk lines differ from sequential"; fail=1; }
       [ "$ok" = 1201 ] && [ "$fk" = 1 ] || { echo "parx$p win=$win wait=$wt: all_ok or parx_forks wrong"; fail=1; }
       [ $p != 1 ] || [ $wt != 1 ] || [ "$rep" = 728 ] || { echo "parx1 wait=1: parx_rep is not 728"; fail=1; }
+      [ $p != 1 ] || [ $wt != 1 ] || [ "$(sum parx_skip "$OUT/x")" -gt 0 ] || { echo "parx1 wait=1: parx_skip is 0 (no trusted reads)"; fail=1; }
     done
   done
 done
@@ -129,6 +133,13 @@ blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx placed: blk lines differ
 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
+# the trusted commit's canary: every noted key taken as the record's own
+# worker's (TL_PARX_TRUST=2); TL_PARX_TRUST=0 (every read checked) must not
+TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_TRUST=2 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "parx trust canary: caught (all_ok=$c)"; else echo "parx trust canary: NOT caught"; fail=1; fi
+TL_PARX=2 TL_PARX_WIN=64 TL_PARX_TRUST=0 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx TL_PARX_TRUST=0: blk lines differ from sequential"; fail=1; }
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
 for p in 2 3 s4; do

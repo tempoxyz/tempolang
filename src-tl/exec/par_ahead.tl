@@ -114,8 +114,11 @@ var pax_lbad: u64;           // 1: the log missed something (fork afresh)
 var pax_open: u64;           // worker: a window block is open over its state
 var pax_lbl: [u8; 128] = " parx_windows= parx_fork_us= parx_rep= parx_run= parx_wait_us= parx_commit_us= parx_local_us= parx_forks= parx_workers=";
 var pax_lbl2: [u8; 128] = " parx_txs= parx_late= parx_self= parx_inv= parx_rec_max= parx_log_max= parx_win_txs= parx_wr_us= parx_wx_us=";
+var pax_lbl3: [u8; 64] = " parx_skip= parx_chk= parx_div= parx_rlate=";
 var pax_k7: [u8; 16] = "TL_PARX_TXS=";
 var pax_k8: [u8; 16] = "TL_PARX_REC=";
+var pax_k9: [u8; 16] = "TL_PARX_TRUST=";
+var pax_trust: u64;          // TL_PARX_TRUST (default 1): the committer's window notes (exec_par_notes), so a record's read of a key no other writer wrote is not checked; 0 every read checked; 2 (tests) every noted key taken as the record's own worker's, which must break a chain
 var pax_rec: u64;            // TL_PARX_REC (default 1): workers record transactions (0: senders only)
 var pax_txw: u64;            // transactions a window takes (TL_PARX_TXS, else pax_auto)
 var pax_txs: u64;            // committer: window transactions so far
@@ -506,6 +509,7 @@ fn pax_init() -> u64 {
     pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1);
     pax_txw = pax_getenv(b, n, bufaddr(pax_k7), 12, 0);
     pax_rec = pax_getenv(b, n, bufaddr(pax_k8), 12, 1);
+    pax_trust = pax_getenv(b, n, bufaddr(pax_k9), 14, 1);
     if win == 0 {
         win = 1;
     }
@@ -697,8 +701,8 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     pax_tst(PAX_TXN + 8 * p, txs);
     pax_tst(PAX_LOGN + 8 * p, 0);
     pax_gen = ng;
-    // the committer's written-key notes stay off (they would miss the
-    // block-level writes since the workers' state), so every read is checked
+    // the in-block notes off (the workers fork with them off); the window's
+    // own notes start below, once the workers run
     pax_par_begin(0);
     if pax_live == 0 {
         pax_tst(PAX_QUIT, 0);
@@ -745,6 +749,12 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         pax_tst(PAX_FIN, ng - 1);
         pax_tst(PAX_GEN, ng);
     }
+    // from here every committer write is noted (the log seam below sees the
+    // block's own writes too), so a record's read of a key no write of the
+    // window touched, or only its own worker's records, is not checked
+    if pax_trust == 1 || pax_trust == 2 {
+        pax_notes(pax_trust + 1, 16 * txs);   // 2: notes from the log, 3: the canary
+    }
     pax_wl = 1;
     pax_lp = p;
     pax_ln = 0;
@@ -778,6 +788,9 @@ fn pax_stop() -> u64 {
     imp_px_nk = 0;
     pax_cnt = 0;
     imp_pa_on = 0;
+    if pax_trust != 0 {
+        pax_notes(0, 0);
+    }
     pax_wl = 0;
     pax_lb = PAX_NONE;
     return 0;
@@ -841,6 +854,7 @@ fn pax_after() -> u64 {
     if len > PAX_LOGCAP - ln {
         pax_lbad = 1;
         pax_wl = 0;
+        pax_miss();              // the writes from here go unlogged and unnoted
         return 0;
     }
     let e = pax_lgm + pax_lp * PAX_LOGCAP + ln;
@@ -889,6 +903,7 @@ fn pax_lg_failed(r: u64) -> u64 {
 }
 
 fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+    pax_wlog(a20, 0, 0);
     let e = pax_lg_put(1, 112);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -900,6 +915,7 @@ fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
 }
 
 fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
+    pax_wlog(a20, k32, 0);
     let e = pax_lg_put(2, 104);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -910,9 +926,11 @@ fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
 }
 
 fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
+    pax_wlog(a20, 0, 0);
     if n > PAX_LOGCAP {
         pax_lbad = 1;            // pax_lg_put's full log
         pax_wl = 0;
+        pax_miss();
         return 0;
     }
     let e = pax_lg_put(3, 48 + (n + 7) / 8 * 8);
@@ -925,6 +943,7 @@ fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
 }
 
 fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
+    pax_wlog(a20, 0, 2);
     let e = pax_lg_put(4, 72);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -934,6 +953,7 @@ fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
 }
 
 fn pax_lg_destroy(a20: u64) -> u64 {
+    pax_wlog(a20, 0, 1);
     let e = pax_lg_put(5, 40);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -1384,12 +1404,16 @@ fn pax_sq_resolve() -> u64 {
                 z = z + 1;
             }
             let len = 0;
+            let ran = 0;
             pax_par_sync();
             let pos = pax_pos;
             if PAX_WREG - pos > 65536 {
                 len = pax_par_run(pax_fld(txs, k), pax_snd, env, pax_tab + ro + pos, PAX_WREG - pos);
+                ran = 1;
             }
-            if len == 0 {
+            if len == 0 && ran == 1 && pax_stat(5) != 0 {
+                pax_hst(gk, 0, gen | 4);         // ran (its writes kept here) without a record
+            } else if len == 0 {
                 pax_hst(gk, 0, gen | 2);
             } else {
                 if len > PAX_WREG - pos {
@@ -1497,6 +1521,26 @@ fn pax_summary() -> u64 {
     put_num(imp_px_wr);
     pax_put2(96, 12);
     put_num(imp_px_wx);
+    pax_put3(0, 11);
+    put_num(pax_stat(2));
+    pax_put3(11, 10);
+    put_num(pax_stat(3));
+    pax_put3(21, 10);
+    put_num(imp_pa_ndiv);
+    pax_put3(31, 12);
+    put_num(imp_pa_nlate);
+    return 0;
+}
+
+@pre(i <= 64 && n <= 64) fn pax_put3(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 64 {
+        let x = i + j;
+        if x < 64 {
+            put(pax_lbl3[x]);
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
@@ -1675,6 +1719,22 @@ fn pax_summary() -> u64 {
 
 @trusted("handler.tl's exec_par_begin") fn pax_par_begin(on: u64) -> u64 {
     return exec_par_begin(on);
+}
+
+@trusted("handler.tl's exec_par_notes: the committer's notes for a window of about n transactions (on 1), or none") fn pax_notes(on: u64, n: u64) -> u64 {
+    return exec_par_notes(on, n);
+}
+
+@trusted("handler.tl's exec_par_wlog: the committer's node write noted (a20 its address, k32 its slot or 0)") fn pax_wlog(a20: u64, k32: u64, what: u64) -> u64 {
+    return exec_par_wlog(a20, k32, what);
+}
+
+@trusted("handler.tl's exec_par_stat") fn pax_stat(i: u64) -> u64 {
+    return exec_par_stat(i);
+}
+
+@trusted("handler.tl's exec_par_miss") fn pax_miss() -> u64 {
+    return exec_par_miss();
 }
 
 @trusted("handler.tl's exec_par_sync") fn pax_par_sync() -> u64 {

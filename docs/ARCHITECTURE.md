@@ -32,6 +32,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| TL_PARX trusted commit (exec/par_ahead.tl window notes with writers, node/import.tl imp_pa_*): a record read of a key no write of the window touched, or only its worker wrote, is not checked | synth.sh 200 x 16,000 chain, first 50 blocks (816,000 txs), 4 cores, TL_PAR_TIME=2 (committer thread CPU): reads checked 1.66M against 4.37M (2.71M skipped), 6.3 us of committer CPU a replayed record against 7.4 with every read checked and 7.1 on main; every block all_ok; workers spend 76% of their window time on sender recovery, 27% of transactions replayed | this PR | squash of this PR | Hand: ab runs of nf-main / this build (TL_PARX=3, TL_PARX_TRUST=0) under ~/lanes/.replay.lock; box: q/bj-40 |
 | TL_PARX windows sized by transactions (exec/par_ahead.tl pax_auto: 16,384 per worker, at least two blocks; every transaction in a window), the importer never waiting on a worker, on synth.sh's 200 x 16,000 chain | every block all_ok (3,216,000 txs, 170.7 Ggas, parx_txs=3,216,000); replay Mgas/s on the shared 5-core Hand, two sessions: sequential 762 and 1,088 (1 core); TL_PARX=3 at 4 cores (2 workers, async roots) 2,348 (3.08x) and 2,891 / 2,830 (2.6x), main's 1,240 in the first; TL_PARX=1 at 2 cores 1,531 (2.01x; main's TL_PARX_WIN=13 was 856) | this PR | squash of this PR | Hand: q/bj-38 CORES='1 2 4' TXS_SWEEP=65536 SKIP_SYNTH=1 over ~/lanes/r-bench-out/h200, then 4 runs, under ~/lanes/.replay.lock |
 | Synthetic heavy replay chain (scripts/node-replay/synth.sh): 200 blocks of 16,000 payments-like transactions from 100,000 senders, deterministic from a seed, replayed from a follower snapshot of block 0 | every state root, receipts root, bloom and gas matched (all_ok=200; 3,216,000 txs, 170.7 Ggas); replay Mgas/s, medians of 2 interleaved rounds: sequential 1,027 (1 core), 1,034 (2), 1,024 (4); TL_PARX=c-1 1,232 at 2 cores (1.20x), 1,318 at 4 (1.28x), with 2.2-2.4M of the 3.2M transactions outside any TL_PARX window (a window takes blocks while their transactions fit PAX_CAP 262,144); TL_PARX_WIN=13 at 4 cores 1,691 (1.65x, one round), at 2 cores 856 (shared 5-core Hand) | [#438](https://github.com/tempoxyz/tempolang/pull/438) | [5779410240](https://github.com/tempoxyz/tempolang/commit/5779410240) | Hand: synth.sh BLOCKS=200 TXS=16000 ACCOUNTS=100000, then q/bj-35 CORES='1 2 4' ROUNDS=2 SEQ_ALL=1 under ~/lanes/.replay.lock |
 | tl validator intake off the consensus path: channel 6 gossip in batches, peers' transactions through a bounded queue drained between network polls under a 2 ms budget with senders from the recovery workers, consensus messages first (node/val_glue.tl, drivers/sx_validator.tl) | tl x4, blast.sh 45 s into every RPC, base vs head: 5,000 tx/s landed 389-2,428 vs 4,483-4,944 tx/s, longest finalization gap 6.5-42.6 s vs 0.8-2.8 s, all 224,800 accepted; 10,000 tx/s 827-2,172 vs 3,478-8,513, gap 25-49 s vs 4.0-10.9 s; 15,000 tx/s 1,141-1,816 vs 1,865-3,346, gap 33-36 s vs 9.9-11.6 s (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh TL_HTTP=1, scripts/mixnet/blast.sh |
@@ -4164,6 +4165,61 @@ medians of 5 runs alternating with the timers-only build) par_ser_us on
 block 749 goes from 10.2-13.2 to 6.0-6.9 us per transaction; par_root_us
 (receipts trie and state root, wall clock on the loaded Hand) is 13-19 us
 per transaction and is now most of the committer's time per block.
+
+Trusted commit across blocks (TL_PARX_TRUST, default 1; exec/par_ahead.tl
+pax_notes, exec/tempo.tl px_wput / px_whas, node/import.tl imp_pa_*). A
+TL_PARX worker runs window g on the committer's state at the window's start
+(it replayed the log of g - 1 to its end) plus the writes of its own
+transactions, which it keeps. So a record's read of a key that no write of
+the window touched, or that only its own worker's records wrote, answers
+the same on the committer, and need not be checked. From each window's
+start the committer notes every node write it makes by key hash, as the
+in-block notes do (account fields, any slot of the account, one slot,
+destruction, config commitment), in a table sized to the window (16 entries
+a transaction, up to 2^22), and each note names its writer: the worker
+whose record is being replayed (w + 1), else 0 (the committer's own runs,
+system transactions, the block's own writes and deferred delta-window slots
+flushed later), and a key two writers noted becomes 0. The notes are taken
+at exec/par_ahead.tl's write-log seam, which sees every committer write
+(block-level writes outside exec too), so nothing written escapes them; a
+log that overflows stops them and every read is checked. exec_par_commit
+then skips a record's read whose key no note covers or only its own
+worker's notes cover (the in-block skip path, with the writer). What keeps
+it correct is the worker's kept state matching the replayed records:
+- a refused record (the committer runs the transaction itself): the
+  record's own writes are noted as the committer's at once
+  (exec_par_noterec), since its worker kept them;
+- a transaction the committer ran because its record was not in yet, which
+  its worker may have been running: it is queued, and before a record of
+  worker w is checked w's part of the queue is looked at again (a worker
+  runs its transactions in order, so their headers are final by then); a
+  record that came in after all is noted the same way (parx_rlate);
+- a transaction a worker ran with its writes kept but no record (state 4,
+  counted by the record's node writes; a failed transaction writes
+  nothing): that worker's later records of the window are checked in full
+  (parx_div).
+The summary gains parx_skip and parx_chk (record reads skipped and
+checked), parx_div and parx_rlate. tests/node/par runs the mixed devnet
+with it (blk lines identical, parx_skip>0); TL_PARX_TRUST=2 (every noted key
+taken as the record's own worker's) breaks the chain, TL_PARX_TRUST=0 checks
+every read as before. On the synthetic heavy chain (50 blocks, 816,000
+transactions, 4 cores: 2 workers and the roots verifier, TL_PAR_TIME=2 so
+the committer's timers are its thread CPU on the shared Hand) the committer
+checks 1.66M reads instead of 4.37M (2.71M skipped), and a replayed record
+costs it 6.3 us of CPU against 7.4 with every read checked (7.1 on main);
+a transaction it runs itself costs 25.5 us. That is where the records stood
+at 4 cores, and why they barely helped: the two workers spend 76% of their
+window time recovering senders (wt0 26.4 of wt1 34.8 s, 32 us a sender) and
+3 s following the log, so only 27% of the transactions get a record before
+the committer reaches them (parx_late 518k of 816k); the committer, at 25
+us a transaction it runs, is the bound, and the balance point of two
+workers against it is about a third of the transactions replayed. Past 8
+cores the sender recovery is spread thin (32 us over 15 workers), the
+records are in ahead of the committer, and the replay cost (now 6.3 us,
+and lower when fewer of the window's keys were written by late runs) and
+each worker's replay of the whole log (about 3.7 us of worker time a
+transaction at 2 workers) set the pace: q/bj-40 measures it at 8 to 48
+cores, with and without the trusted commit (its trust0 mode).
 
 ### Synthetic replay chain
 

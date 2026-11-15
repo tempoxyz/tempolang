@@ -52,6 +52,26 @@ fn exec_par_begin(on: u64) -> u64 {
     return 0;
 }
 
+fn exec_par_notes(on: u64, n: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_who(wr: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_miss() -> u64 {
+    return 0;
+}
+
+fn exec_par_wlog(a20: u64, k32: u64, what: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_noterec(rec: u64) -> u64 {
+    return 0;
+}
+
 @total fn exec_par_keep(on: u64) -> u64 {
     return 0;
 }

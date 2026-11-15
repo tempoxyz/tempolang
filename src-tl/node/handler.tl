@@ -1509,6 +1509,62 @@ fn exec_par_begin(on: u64) -> u64 {
     return px_wbegin(on);
 }
 
+// TL_PARX (exec/par_ahead.tl): the committer's notes for a whole window of
+// about n transactions (on 1, from the window's start: the workers' state
+// is the committer's there), or none (0). exec_par_who(w + 1) before a
+// record of worker w is committed (0 after): its writes are noted as w's and
+// a key only w wrote reads as w saw it (exec/tempo.tl px_wput, px_whas).
+// exec_par_miss(): a node write went unnoted, so every read is checked.
+fn exec_par_notes(on: u64, n: u64) -> u64 {
+    return px_wbegin_n(on, n);
+}
+
+@total fn exec_par_who(wr: u64) -> u64 {
+    return px_wwho(wr);
+}
+
+@total fn exec_par_miss() -> u64 {
+    return px_wmiss();
+}
+
+// The committer's node write as exec/par_ahead.tl's write log sees it
+// (a block's own writes outside exec too): exec/tempo.tl px_wnote.
+// A replayed record's writes are noted by exec_par_commit itself (with its
+// worker), so only the rest are noted here.
+fn exec_par_wlog(a20: u64, k32: u64, what: u64) -> u64 {
+    if px_wwr != 0 {
+        return 0;
+    }
+    return px_wnote(a20, k32, what);
+}
+
+// A record the committer did not take as recorded (its tx ran here): its
+// writes are noted as the committer's, since its worker kept them in its
+// own state and a later record of that worker may have read them there.
+fn exec_par_noterec(rec: u64) -> u64 {
+    let w0 = px_wwr;
+    px_wwho(0);
+    let p = rec + 32;
+    while load64(p) != PX_END && load64(p) < PX_W_DESTROY fuel 1048576 {
+        p = p + px_oplen(p);
+    }
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        if k == PX_W_DESTROY {
+            px_wnote(p + 8, 0, 1);
+        } else if k == PX_W_CODE || k == PX_W_ACCT {
+            px_wnote(p + 8, 0, 0);
+        } else if k == PX_W_CC {
+            px_wnote(p + 8, 0, 2);
+        } else if k == PX_W_SLOT {
+            px_wnote(p + 8, p + 32, 0);
+        }
+        p = p + px_oplen(p);
+    }
+    px_wwho(w0);
+    return 0;
+}
+
 // Sharded commit: the node writes of a record replayed with its reads
 // unchecked (exec_par_fast) are noted in the committer's written-key table
 // (px_wnote) only once a later record's reads are checked against it, so
