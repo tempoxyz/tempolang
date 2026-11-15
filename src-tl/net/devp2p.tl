@@ -345,19 +345,19 @@ var dp_has68: u64;
 var dp_has_tempo: u64;
 var dp_rkey: u64;
 
-// The byte at address a inside the n-byte message at msg (the RLP
+// The byte at address a + k inside the n-byte message at msg (the RLP
 // readers keep every item inside it); halts outside.
-@span(msg, n) fn dp_mb8(msg: u64, n: u64, a: u64) -> u64 {
-    if a < msg {
+@span(msg, n) @pre(k < 8) fn dp_mb8(msg: u64, n: u64, a: u64, k: u64) -> u64 {
+    if a < msg || a - msg >= n {
         rt_fatal(70);
         return 0;
     }
-    let o = a - msg;
-    if o >= n {
+    let j = (a - msg) + k;
+    if j >= n {
         rt_fatal(70);
         return 0;
     }
-    return mem_ld8(msg, n, o);
+    return mem_ld8(msg, n, j);
 }
 
 @span(msg, n) fn dp_read_hello(msg: u64, n: u64) -> u64 {
@@ -405,12 +405,12 @@ var dp_rkey: u64;
             return DP_E_HELLO;
         }
         if nml == 3 {
-            if dp_mb8(msg, n, nm) == 'e' && dp_mb8(msg, n, nm + 1) == 't' && dp_mb8(msg, n, nm + 2) == 'h' && rd_val == 68 {
+            if dp_mb8(msg, n, nm, 0) == 'e' && dp_mb8(msg, n, nm, 1) == 't' && dp_mb8(msg, n, nm, 2) == 'h' && rd_val == 68 {
                 dp_has68 = 1;
             }
         }
         if nml == 5 {
-            if dp_mb8(msg, n, nm) == 't' && dp_mb8(msg, n, nm + 1) == 'e' && dp_mb8(msg, n, nm + 2) == 'm' && dp_mb8(msg, n, nm + 3) == 'p' && dp_mb8(msg, n, nm + 4) == 'o' && rd_val == 1 {
+            if dp_mb8(msg, n, nm, 0) == 't' && dp_mb8(msg, n, nm, 1) == 'e' && dp_mb8(msg, n, nm, 2) == 'm' && dp_mb8(msg, n, nm, 3) == 'p' && dp_mb8(msg, n, nm, 4) == 'o' && rd_val == 1 {
                 dp_has_tempo = 1;
             }
         }
@@ -532,7 +532,7 @@ var dp_fnext: u64;
         return DP_E_STATUS;
     }
     let fh = rd_off;
-    dp_fhash = ((dp_mb8(msg, n, fh) & 255) << 24) | ((dp_mb8(msg, n, fh + 1) & 255) << 16) | ((dp_mb8(msg, n, fh + 2) & 255) << 8) | dp_mb8(msg, n, fh + 3);
+    dp_fhash = ((dp_mb8(msg, n, fh, 0) & 255) << 24) | ((dp_mb8(msg, n, fh, 1) & 255) << 16) | ((dp_mb8(msg, n, fh, 2) & 255) << 8) | dp_mb8(msg, n, fh, 3);
     q = rd_end;
     if rlp_u64(q, fe) != 0 {
         return DP_E_STATUS;
