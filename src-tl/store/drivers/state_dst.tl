@@ -411,11 +411,25 @@ fn sd_dst() -> u64 {
     let aborts = 0;
     let compacts = 0;
     let prev = sd_t + 704;
+    // seeds with bit 1 (and canary 5) run every block as a TL_PAR block
+    // does for the slots table's overlay: a turn at the block's start, the
+    // old table's entries moved a few at a time between ops, and a flush
+    // now and then (store/state.tl st_q_turn, st_q_step, st_q_flush)
+    let qmode = 0;
+    if (sd_seed & 2) != 0 || st_canary == 5 {
+        qmode = 1;
+    }
     sd_block = 0;
     while sd_block < blocks fuel 1099511627776 {
         state_root(prev);
         if state_begin_block(sd_block + 1, prev) != IF_OK {
             sd_mismatch(16);
+        }
+        if qmode == 1 {
+            if sd_below(10) == 0 {
+                st_q_flush();
+            }
+            st_q_turn();
         }
         sd_on = 0;
         sd_depth = 0;
@@ -453,6 +467,9 @@ fn sd_dst() -> u64 {
                 sd_read_check(sd_mw, sd_below(SD_NA), sd_below(SD_NS));
             } else {
                 sd_root_check(sd_mw);
+            }
+            if qmode == 1 && sd_below(3) == 0 {
+                st_q_step(1 + sd_below(3));
             }
             tops = tops + 1;
             j = j + 1;

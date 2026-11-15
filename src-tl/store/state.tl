@@ -427,7 +427,7 @@ fn st_sfind(k: u64, mk: u64) -> u64 {
     }
     let t = 0;
     while t < 2 fuel 2 {
-        if st_qn[t] != 0 {
+        if st_qn[t] != 0 && (st_canary != 5 || t != st_qo) {
             let q = st_q_tab(t) + 8 * st_probe(st_q_tab(t), ST_QCAP, k, 40);
             if load64(q) != 0 {
                 return q;
