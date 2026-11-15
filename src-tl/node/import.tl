@@ -806,6 +806,15 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         if_logs = imp_nologs;
         if_logs_len = 1;
     }
+    let typ = 256;
+    if TxType(po[t]) != TxType.Legacy {
+        typ = po[t];
+    }
+    if imp_rq_on == 1 {
+        imp_px_rt = 0;
+        imp_px_rb = 0;
+        return imp_rq_put(typ, cum);
+    }
     let i = 0;
     if imp_px_rt != 0 {
         // the worker's bloom and RLP after the cumulative gas (imp_px_bloom)
@@ -839,36 +848,119 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     if imp_px_rb != 0 {
         mem_copy(imp_rbloom, imp_px_rb, 256);    // the worker's (imp_px_bloom)
         imp_px_rb = 0;
-    } else {
+        return imp_receipt_enc(typ, k, if_success, cum, if_logs, if_logs_len, imp_bloom, 0);
+    }
+    return imp_receipt_enc(typ, k, if_success, cum, if_logs, if_logs_len, imp_bloom, 1);
+}
+
+// Receipt k (typ: its 2718 type byte, 256 legacy; status ok, cumulative gas
+// cum, RLP log list logs of ll bytes) into the open trie, its bloom ORed
+// into bloom; with lb 0 its bloom is already in imp_rbloom.
+fn imp_receipt_enc(typ: u64, k: u64, ok: u64, cum: u64, logs: u64, ll: u64, bloom: u64, lb: u64) -> u64 {
+    let i = 0;
+    if lb == 1 {
         while i < 256 fuel 32 {
             store64(imp_rbloom + i, 0);
             i = i + 8;
         }
-        if imp_logs_bloom(imp_rbloom, if_logs, if_logs + if_logs_len) != 0 {
+        if imp_logs_bloom(imp_rbloom, logs, logs + ll) != 0 {
             return E_BLOOM;
         }
     }
     i = 0;
     while i < 256 fuel 32 {
-        store64(imp_bloom + i, load64(imp_bloom + i) | load64(imp_rbloom + i));
+        store64(bloom + i, load64(bloom + i) | load64(imp_rbloom + i));
         i = i + 8;
     }
     enc_init();
     enc_u64(k);
     let kl = wp;
-    if TxType(po[t]) != TxType.Legacy {
-        enc_byte(po[t]);
+    if typ < 256 {
+        enc_byte(typ);
     }
     let s = enc_list_begin();
-    enc_u64(if_success);
+    enc_u64(ok);
     enc_u64(cum);
     enc_str(imp_rbloom, 256);
-    enc_copy(if_logs, if_logs_len);
+    enc_copy(logs, ll);
     enc_list_end(s);
     if trie_put(wb, kl, wb + kl, wp - kl) != IF_OK {
         return U_TRIE;
     }
     return 0;
+}
+
+// Receipts checked by the roots verifier (store/trie_async.tl, set with
+// its D line or TL_PARX's): imp_receipt_put stages each block's receipts
+// here instead of hashing them, and drivers/node_follow.tl ships them with
+// the block's state records; the verifier builds the receipts trie and the
+// bloom and compares both with the header's. The committer then neither
+// encodes, hashes nor blooms a receipt. Entries: type (256 legacy), status,
+// cumulative gas, log list bytes, the log list (8-aligned).
+const IMP_RQ_CAP = 268435456;   // a block's entries (virtual; touched as used)
+var imp_rq: u64;
+var imp_rq_on: u64;          // this block's receipts are staged (imp_rq, not building)
+var imp_rq_dis: u64;         // TL_DRCPT (default 1; imp_px_init): 0 keeps the receipts on the committer
+var imp_rq_k: [u8; 16] = "TL_DRCPT=";
+var imp_rq_buf: u64;
+var imp_rq_n: u64;           // bytes this block
+var imp_rq_cnt: u64;         // receipts this block
+
+fn imp_rq_put(typ: u64, cum: u64) -> u64 {
+    let need = 32 + (if_logs_len + 7) / 8 * 8;
+    if imp_rq_n + need > IMP_RQ_CAP {
+        return U_TRIE;
+    }
+    let e = imp_rq_buf + imp_rq_n;
+    store64(e, typ);
+    store64(e + 8, if_success);
+    store64(e + 16, cum);
+    store64(e + 24, if_logs_len);
+    mem_copy(e + 32, if_logs, if_logs_len);
+    imp_rq_n = imp_rq_n + need;
+    imp_rq_cnt = imp_rq_cnt + 1;
+    return 0;
+}
+
+// Turns the staging on (the verifier runs) unless TL_DRCPT=0: 1 when it is.
+fn imp_rq_start() -> u64 {
+    if imp_rq_dis == 0 {
+        return 0;
+    }
+    if imp_rq_buf == 0 {
+        imp_rq_buf = mmap(IMP_RQ_CAP);
+    }
+    imp_rq = 1;
+    imp_rq_n = 0;
+    imp_rq_cnt = 0;
+    return 1;
+}
+
+// The verifier: the receipts root and bloom of cnt entries at p into
+// root32 and bloom (256): 0, else an error.
+fn imp_rq_roots(p: u64, cnt: u64, root32: u64, bloom: u64) -> u64 {
+    let i = 0;
+    while i < 256 fuel 32 {
+        store64(bloom + i, 0);
+        i = i + 8;
+    }
+    if trie_begin() != IF_OK {
+        return U_TRIE;
+    }
+    let k = 0;
+    let e = 0;
+    while k < cnt fuel 1048576 {
+        let ll = load64(p + 24);
+        if e == 0 {
+            e = imp_receipt_enc(load64(p), k, load64(p + 8), load64(p + 16), p + 32, ll, bloom, 1);
+        }
+        p = p + 32 + (ll + 7) / 8 * 8;
+        k = k + 1;
+    }
+    if trie_root(root32) != IF_OK {
+        return U_TRIE;
+    }
+    return e;
 }
 
 
@@ -2005,6 +2097,7 @@ fn imp_px_init() -> u64 {
     imp_px_shd = imp_px_getenv(b, n, bufaddr(imp_px_k6), 13, 1);
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
     imp_px_nofk = imp_px_getenv(b, n, bufaddr(imp_px_k8), 14, 0);
+    imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     if imp_px_tim < 3 {
         exec_par_time(imp_px_tim);
     }
@@ -2790,6 +2883,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let txs = fld(blk, B_TXS);
     let n = pl[txs];
     imp_exec_reached = 0;
+    imp_rq_on = 0;
     imp_gas_sum = 0;
     hd_hx_n = 0;
     let hinted = 0;
@@ -2927,10 +3021,17 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         store8(imp_bloom + i, 0);
         i = i + 1;
     }
-    if trie_begin() != IF_OK {
-        return U_TRIE;
+    imp_rq_on = 0;
+    if imp_rq == 1 && imp_build == 0 {
+        imp_rq_on = 1;
+        imp_rq_n = 0;
+        imp_rq_cnt = 0;
+    } else {
+        if trie_begin() != IF_OK {
+            return U_TRIE;
+        }
+        imp_trie_open = 1;
     }
-    imp_trie_open = 1;
     imp_lanes_begin(hdr);
     if imp_px_on == 1 && (if_par_veto == 1 || imp_px_start(txs, n, env) == 0) {
         imp_px_stop();
@@ -3108,15 +3209,17 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if imp_gas_sum != imp_u(hdr, I_GAS_USED) {
         return E_GAS_SUM;
     }
-    imp_trie_open = 0;
-    if trie_root(imp_root) != IF_OK {
-        return U_TRIE;
-    }
-    if mem_eq(imp_root, po[fld(inner, I_RECEIPTS_ROOT)], 32) == 0 {
-        return E_RECEIPTS_ROOT;
-    }
-    if mem_eq(imp_bloom, po[fld(inner, I_BLOOM)], 256) == 0 {
-        return E_BLOOM;
+    if imp_rq_on == 0 {
+        imp_trie_open = 0;
+        if trie_root(imp_root) != IF_OK {
+            return U_TRIE;
+        }
+        if mem_eq(imp_root, po[fld(inner, I_RECEIPTS_ROOT)], 32) == 0 {
+            return E_RECEIPTS_ROOT;
+        }
+        if mem_eq(imp_bloom, po[fld(inner, I_BLOOM)], 256) == 0 {
+            return E_BLOOM;
+        }
     }
     if imp_root_every > 1 && imp_u(hdr, I_NUMBER) % imp_root_every != 0 {
         imp_root_deferred = 1;

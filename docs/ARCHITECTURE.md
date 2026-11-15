@@ -3291,6 +3291,19 @@ found at 4260) and two canaries (a flipped record bit in the message, a
 flipped header root); the mixed devnet run (tests/node/val_full/mix.txt.gz)
 gives all_ok=1201 with checked=1200.
 
+The verifier checks each block's receipts as well (TL_DRCPT, default 1).
+The follower stages every receipt (type, status, cumulative gas, its RLP
+log list) instead of hashing it into a trie, and ships the block's
+entries with its records, the header's receipts root and its logs bloom.
+After the block's state root, the verifier builds the receipts trie and
+ORs the receipts' blooms (node/import.tl imp_rq_roots, the encoding the
+follower used inline) and compares both. A bad receipts root reads bad=2
+and a bad bloom bad=3, and the summary's rcpt_ok and bloom_ok count the
+checked blocks, like state_ok. Per-block lines show rcpt and bloom as na,
+as for a deferred root. Canaries 3 and 4 flip the 5th block's receipts
+root and bloom in the message. On Moderato that takes the receipts root
+and the bloom, about 6% of the committer's time, off the committer.
+
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
 Mgas, every state root matched): 1,009 frames, 999 of them on a copy
@@ -3588,12 +3601,17 @@ committer: before the first window the follower starts the D line's
 verifier (store/trie_async.tl), as if a D line had come first, when a core
 is left beside the committer's and the workers' (placed: a CPU the
 committer may run on outside its own core; unplaced: two CPUs more than
-workers), unless a D line did or TL_PARX_D=0; a verifier that took a
-worker's core would cost more than it saves. Without it the committer
-computes every root itself (about 12 us of its 27 us per replayed
-transaction on Moderato) and stays the ceiling from 8 cores. Blk lines
-outside a replay keep their inline roots, so tests/node/par/run.sh is
-unchanged.
+workers), unless a D line did or TL_PARX_D=0. Placed, the workers would
+take every core but the committer's when TL_PARX asks for one per CPU
+(bj-26's TL_PARX=c-1), so from three placed workers the last one's core
+goes to the verifier instead, whenever a verifier runs or a replay will
+start one. The verifier is pinned to the CPUs the committer has outside
+its own core, and the committer to its core alone. A worker less costs
+little: with a sender owning most transactions, every worker but its
+owner is about 20% busy. Without the verifier the committer computes every
+root itself (about 12 us of its 27 us per replayed transaction on
+Moderato) and stays the ceiling from 8 cores. Blk lines outside a replay
+keep their inline roots, so tests/node/par/run.sh is unchanged.
 
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,

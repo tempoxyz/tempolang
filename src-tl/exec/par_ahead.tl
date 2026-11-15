@@ -124,7 +124,10 @@ var pax_sc: [u8; 32] = "/topology/core_siblings_list";
 var pax_ts: [u8; 16];        // nanosleep
 var pax_k6: [u8; 16] = "TL_PARX_D=";
 var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers
-var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed
+var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed; pax_dpin: the verifier's
+var pax_co: [u8; 128];       // pax_dpin: the committer's (its core)
+var pax_dp: u64;             // 1: the verifier is pinned beside the committer's core
+var pax_dwant: u64;          // set before pax_init: 1 when a verifier runs or will (drivers/node_follow.tl)
 
 // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write: 0 on failure.
 fn pax_shm(n: u64) -> u64 {
@@ -299,7 +302,22 @@ fn pax_place(w: u64, smt: u64) -> u64 {
     if n == 0 {
         return w;
     }
-    // the committer: its core and the cores no worker is on
+    pax_cmask(m, s, n);
+    // the roots verifier (TL_PARX_D) needs a core of its own: when the
+    // workers took every other one, the last worker's goes to it, from three
+    // workers on (the workers but one run a few percent of the records; the
+    // roots are a third of the committer's time)
+    if pax_d != 0 && pax_dwant == 1 && n >= 3 && pax_free() == 0 {
+        n = n - 1;
+        pax_cmask(m, s, n);
+    }
+    pax_pin = 1;
+    return n;
+}
+
+// pax_cm: the allowed CPUs m less the cores of the first n workers (the
+// committer's core s kept).
+fn pax_cmask(m: u64, s: u64, n: u64) -> u64 {
     let cm = bufaddr(pax_cm);
     mem_copy(cm, m, 128);
     let t = bufaddr(pax_tm);
@@ -316,8 +334,39 @@ fn pax_place(w: u64, smt: u64) -> u64 {
         }
         i = i + 1;
     }
-    pax_pin = 1;
-    return n;
+    return 0;
+}
+
+// 1 when pax_cm holds a CPU outside the committer's core.
+fn pax_free() -> u64 {
+    let c = 0;
+    while c < PAX_NCPU fuel PAX_NCPU {
+        if pax_bit(bufaddr(pax_cm), c) == 1 && pax_bit(bufaddr(pax_sm), c) == 0 {
+            return 1;
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+// The roots verifier (pid, forked before the workers) onto the CPUs the
+// committer has outside its own core, and the committer then onto its core
+// alone (pax_start), so neither takes the other's (placed only).
+fn pax_dpin(pid: u64) -> u64 {
+    if pax_pin == 0 || pid == 0 || pax_free() == 0 {
+        return 0;
+    }
+    let d = bufaddr(pax_dm);
+    let o = bufaddr(pax_co);
+    let j = 0;
+    while j < 128 fuel 128 {
+        store8(d + j, load8(bufaddr(pax_cm) + j) & (255 - load8(bufaddr(pax_sm) + j)));
+        store8(o + j, load8(bufaddr(pax_cm) + j) & load8(bufaddr(pax_sm) + j));
+        j = j + 1;
+    }
+    syscall6(203, pid, 128, d, 0, 0, 0);
+    pax_dp = 1;
+    return 0;
 }
 
 // This process onto mask m.
@@ -418,14 +467,7 @@ fn pax_droots() -> u64 {
         return 0;
     }
     if pax_pin == 1 {
-        let c = 0;
-        while c < PAX_NCPU fuel PAX_NCPU {
-            if pax_bit(bufaddr(pax_cm), c) == 1 && pax_bit(bufaddr(pax_sm), c) == 0 {
-                return 1;
-            }
-            c = c + 1;
-        }
-        return 0;
+        return pax_free();
     }
     let m = bufaddr(pax_dm);
     pax_zero(m);
@@ -548,7 +590,9 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
         pax_live = w;
         imp_px_nk = w;
         pax_forks = pax_forks + 1;
-        if pax_pin == 1 {
+        if pax_dp == 1 {
+            pax_affine(bufaddr(pax_co));
+        } else if pax_pin == 1 {
             pax_affine(bufaddr(pax_cm));
         }
         if w < pax_w {

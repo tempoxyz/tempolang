@@ -1699,7 +1699,14 @@ fn yf_import() -> u64 {
     if pe != 0 && imp_have_parent == 1 && pipe_fork(imp_p_number) == 1 {
         cnt = pe - imp_p_number % pe;
     }
+    pax_dwant = 0;
+    if ta_on == 1 || (quiet == 1 && pe == 0 && pipe_child == 0) {
+        pax_dwant = 1;
+    }
     pax_init();
+    if ta_on == 1 {
+        pax_dpin(ta_pid);
+    }
     if pax_droots() == 1 && ta_on == 0 && quiet == 1 && pe == 0 && pipe_child == 0 {
         // TL_PARX in replay mode (Q line: per-block verdicts only for bad
         // blocks): the state roots on another core (the D line's verifier,
@@ -1709,6 +1716,8 @@ fn yf_import() -> u64 {
         flush();
         if ta_start() == 0 {
             imp_root_every = 4611686018427387904;
+            imp_rq_start();
+            pax_dpin(ta_pid);
         }
     }
     ys_blocks = 0;
@@ -1961,17 +1970,24 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     let gas_v = v;
     v = 2;
+    // receipts staged for the verifier (imp_rq_on): their root and bloom
+    // count once it checked them (ta_finish), as the state root does
+    let rq = imp_rq_on;
     if e == E_RECEIPTS_ROOT {
         v = 1;
     } else if e == 0 || e == E_BLOOM || e == E_STATE_ROOT || e == U_STATE_ROOT {
         v = 0;
-        n_rcpt_ok = n_rcpt_ok + 1;
+        if rq == 0 {
+            n_rcpt_ok = n_rcpt_ok + 1;
+        }
     }
     let rcpt_v = v;
     // Bloom: accumulated over every executed tx, compared here so it is
     // known even when an earlier check failed.
     v = 2;
-    if r >= 2 {
+    if r >= 2 && rq == 1 {
+        v = 0;
+    } else if r >= 2 {
         v = 1;
         if mem_eq(imp_bloom, po[fld(inner, I_BLOOM)], 256) == 1 {
             v = 0;
@@ -2026,6 +2042,8 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         state_commit();
         committed = 1;
         if ta_on == 1 {
+            ta_rq_root = po[fld(inner, I_RECEIPTS_ROOT)];
+            ta_rq_bloom = po[fld(inner, I_BLOOM)];
             ta_ship(num, po[fld(inner, I_STATE_ROOT)]);
         }
     } else if e > 100 && e < 107 {
@@ -2076,8 +2094,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         verdict(6, send_v);
         verdict(7, exec_v);
         verdict(8, gas_v);
-        verdict(9, rcpt_v);
-        verdict(10, bloom_v);
+        // staged receipts: na here, like a deferred root (the verifier's)
+        verdict(9, rcpt_v + 2 * rq * b2v(rcpt_v == 0));
+        verdict(10, bloom_v + 2 * rq * b2v(bloom_v == 0));
         verdict(11, state_v);
         if held == 1 {
             put(' ');
@@ -2445,6 +2464,10 @@ fn main() -> u64 {
             // with its roots deferred; at EOF "async_root checked=<n>
             // bad=<m> first_bad=<block>" before the summary, which then
             // counts the checked blocks as state_ok; exit 44 on a bad root.
+            // The verifier checks the receipts root and bloom too (node/
+            // import.tl imp_rq, unless TL_DRCPT=0), counted as rcpt_ok and
+            // bloom_ok the same way; canary 3 and 4 flip a bit of the 5th
+            // block's receipts root and bloom.
             ta_canary = get_dec();
             // seal a genesis load and sync the tries, so both copies
             // start from clean tries
@@ -2453,6 +2476,7 @@ fn main() -> u64 {
             flush();
             if ta_start() == 0 {
                 imp_root_every = 4611686018427387904;
+                imp_rq_start();
             }
         } else if tag == 'Q' {
             // Q <summary every> <stop at the first bad block: 0|1> [<root
@@ -2636,6 +2660,7 @@ fn main() -> u64 {
         pend_release(pend_n, 0, b_last, 10);
     }
     let ta_was = ta_on;
+    let rq_was = imp_rq;
     if ta_finish() != 0 {
         snap_bad = 1;
     }
@@ -2648,6 +2673,10 @@ fn main() -> u64 {
         put('\n');
         n_state_ok = n_state_ok + ta_checked;
         n_state_def = n_state_def - ta_checked;
+        if rq_was == 1 {
+            n_rcpt_ok = n_rcpt_ok + ta_checked;
+            n_bloom_ok = n_bloom_ok + ta_checked;
+        }
         // a block whose root was not checked is not all ok
         n_all_ok = n_all_ok - (ta_shipped - ta_checked);
     }
