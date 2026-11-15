@@ -7,7 +7,8 @@
 # of the senders go only into the tl validators' mempool files, so only
 # tl-built blocks carry them) and SETTLE seconds more, and reads the chain
 # back. One line per step:
-#   ramp rate=<offered> sent=<n> refused=<RPC errors> landed=<tx/s in the
+#   ramp rate=<offered> sent=<n> refused=<RPC errors> accepted=<tx/s the
+#        RPCs accepted, LOADER=blast> landed=<tx/s in the
 #        blocks built during the load> after=<transactions that landed in
 #        the settle> total=<transactions in the step's blocks>
 #        blocks=<blocks/s> txs_mean=.. txs_max=.. (transactions per block
@@ -30,6 +31,13 @@
 # ACCOUNTS/n senders (one generator tops out near 1,400 tx/s); the step's
 # window is from the last to start to the first to end, and offered= is
 # what they sent in it (tx/s).
+# With LOADER=blast, scripts/mixnet/blast.sh sends instead of load.sh: each
+# rate's rate * SECS transactions are signed before the devnet starts, from
+# accounts of their own that blast.sh fund adds to the localnet's genesis,
+# and go out over blast.sh's CONNS connections spread over every
+# validator's RPC (the tempo validators', and the tl validators' with
+# TL_HTTP=1); accepted= is the transactions the RPCs accepted a second
+# during the load (load.sh: -).
 # landed tracks rate while the devnet keeps up. The devnet is stopped and
 # its data removed after (KEEP_NET=1 keeps it).
 # usage: scripts/mixnet/ramp.sh <localnet dir> [rates, default "50 100 200 400"] [seconds per step, default 120]
@@ -42,7 +50,9 @@
 #      default 20 gwei here: load.sh's twice eth_gasPrice falls below the
 #      base fee within a minute at 1,000 tx/s and more, and every validator
 #      then holds the transactions),
-#      MIXNET (default a fresh directory under /tmp), TEMPO_BIN, TL_VAL_BIN
+#      MIXNET (default a fresh directory under /tmp), TEMPO_BIN, TL_VAL_BIN,
+#      LOADER (load, the default, or blast; blast.sh's CONNS, NONCES, TPS,
+#      GAS and SEED pass through)
 set -u
 D=$(cd "$(dirname "$0")" && pwd)
 L=${1:?usage: ramp.sh <localnet dir> [rates] [seconds]}; RATES=${2:-50 100 200 400}; SECS=${3:-120}
@@ -52,14 +62,27 @@ ACCOUNTS=${ACCOUNTS:-200}; FIRST=${FIRST:-10}; MP=${MP:-1}; SETTLE=${SETTLE:-20}
 export RESYNC=${RESYNC:-60} MAXFEE=${MAXFEE:-20000000000}
 W=$MIXNET/ramp; mkdir -p "$W"
 sh "$D/../run-id.sh" "$W/runs.txt"
+LOADER=${LOADER:-load}
+if [ "$LOADER" = blast ]; then
+  # every rate's transactions from accounts of their own, signed and funded
+  # before any node starts
+  export BLAST_GENESIS=$L/genesis.json
+  bf=0
+  for R in $RATES; do
+    bash "$D/blast.sh" sign "$W/blast-$R" "$R" "$SECS" "$bf" > "$W/sign-$R.log" 2>&1 || { echo "ramp: blast.sh sign failed"; cat "$W/sign-$R.log"; exit 1; }
+    bf=$((bf + $(bash "$D/blast.sh" accounts "$R" "$SECS")))
+  done
+  bash "$D/blast.sh" fund "$L" 0 "$bf" > "$W/fund.log" 2>&1 || { echo "ramp: blast.sh fund failed"; cat "$W/fund.log"; exit 1; }
+  echo "ramp: blast signed $(cat "$W"/sign-*.log | sed -n 's/.* txs=\([0-9]*\).*/\1/p' | awk '{ s += $1 } END { print s + 0 }') transactions from $bf accounts"
+fi
 cleanup() { [ "${KEEP_NET:-0}" = 1 ] || RESET=1 sh "$D/down.sh" > /dev/null 2>&1; }
 trap cleanup EXIT
 sh "$D/up.sh" "$L" > "$W/up.log" 2>&1 || { echo "ramp: up.sh failed"; cat "$W/up.log"; exit 1; }
-RPC=; TLS=; TEMPOS=
+RPC=; TLS=; TEMPOS=; URLS=
 for d in "$MIXNET"/run/*; do
   case $(cat "$d/kind") in
-  tempo) [ -n "$RPC" ] || RPC=$(cat "$d/rpc"); TEMPOS="$TEMPOS $(cat "$d/log")";;
-  tl-validator) TLS="$TLS $(cat "$d/log")";;
+  tempo) [ -n "$RPC" ] || RPC=$(cat "$d/rpc"); TEMPOS="$TEMPOS $(cat "$d/log")"; URLS="$URLS${URLS:+,}$(cat "$d/rpc")";;
+  tl-validator) TLS="$TLS $(cat "$d/log")"; [ -f "$d/http" ] && URLS="$URLS${URLS:+,}$(cat "$d/http")";;
   esac
 done
 [ -n "$RPC" ] || { echo "ramp: VALS needs a tempo validator"; exit 1; }
@@ -109,6 +132,7 @@ for R in $RATES; do
   mpo=; [ "$MP" = 1 ] && [ -n "$TLS" ] && mpo=auto
   cpus > "$W/cpu0"; c0=$(date +%s%N)
   na=$((ACCOUNTS / LOADERS)); j=0
+  [ "$LOADER" = blast ] && { bash "$D/blast.sh" send "$W/blast-$R" "$URLS" > "$W/load-$R.0.log" 2>&1; j=$LOADERS; }
   while [ "$j" -lt "$LOADERS" ]; do
     LOAD_DIR=$W/load-$R.$j RATE=$(awk -v r="$R" -v n="$LOADERS" 'BEGIN { printf "%g", r / n }') ACCOUNTS=$na FIRST=$((FIRST + j * na)) MEMPOOL_OUT=$mpo bash "$D/load.sh" "$RPC" "$SECS" > "$W/load-$R.$j.log" 2>&1 &
     j=$((j + 1))
@@ -128,6 +152,8 @@ for R in $RATES; do
   # what reached the chain of what was offered in the window (the load
   # lines' n=, inside [t0, t1))
   off=$(awk -v t0="$t0" -v t1="$t1" '$1 == "load" && $2 ~ /^[0-9]+$/ && $3 ~ /^n=/ && $2 * 1000 >= t0 && $2 * 1000 < t1 { s += substr($3, 3) } END { printf "%.1f", (t1 > t0 ? s * 1000 / (t1 - t0) : 0) }' "$W/load-$R.log")
+  # the RPCs' acceptances in the window (blast.sh's ok=)
+  acc=$(awk -v t0="$t0" -v t1="$t1" '$1 == "load" && $2 ~ /^[0-9]+$/ && $7 ~ /^ok=/ && $2 * 1000 >= t0 && $2 * 1000 < t1 { s += substr($7, 4); k = 1 } END { if (!k) print "-"; else printf "%.1f", (t1 > t0 ? s * 1000 / (t1 - t0) : 0) }' "$W/load-$R.log")
   # the tl validators' proposer keys: those of the blocks whose digest a tl
   # validator printed in a P line
   for l in $TLS; do awk '$1 == "P" && $3 ~ /^[0-9]+$/ { d = tolower($4); sub(/^0x/, "", d); print "0x" d }' "$l"; done | sort -u > "$W/pd"
@@ -153,7 +179,7 @@ EOF
   for l in $TEMPOS; do i=$((i + 1)); s=$(sed -n "${i}p" "$W/tlines")
     rf=$((rf + $(tail -n +"$((s + 1))" "$l" | grep -E 'WARN|ERROR' | grep -ciE 'invalid|refus|reject|verif[a-z]* fail|fail[a-z]* (to )?verif') )); done
   [ "${KEEP_BLOCKS:-0}" = 1 ] && cp "$W/blk.d" "$W/blk-$R"
-  echo "ramp rate=$R offered=$off sent=$sent refused=$ref landed=$landed after=$after total=$tot blocks=$bps txs_mean=$mean txs_max=$txsmax gas_p50=$gas50 nullified=$nul tl_blocks=$tlb build_p50=$b50 build_p99=$b99 sel_p50=$s50 exec_us_tx=$xus tl_fail=$tf refusals=$rf heights=$((h0 + 1))..$h1"
+  echo "ramp rate=$R offered=$off sent=$sent refused=$ref accepted=$acc landed=$landed after=$after total=$tot blocks=$bps txs_mean=$mean txs_max=$txsmax gas_p50=$gas50 nullified=$nul tl_blocks=$tlb build_p50=$b50 build_p99=$b99 sel_p50=$s50 exec_us_tx=$xus tl_fail=$tf refusals=$rf heights=$((h0 + 1))..$h1"
   awk -v tck="$TCK" -v ns="$((c1 - c0))" -v r="$R" -v l="$landed" -v t0="$t0" -v t1="$t1" 'NR == FNR { a[$1 " " $3] = $4; next }
     ($1 " " $3) in a { s = ns / 1e9; c = ($4 - a[$1 " " $3]) / tck; n = l * (t1 - t0) / 1000
       printf "cpu rate=%s %s %s cores=%.3f us_per_tx=%.0f\n", r, $1, $2, c / s, (n > 0 ? c * 1e6 / n : 0) }' "$W/cpu0" "$W/cpu1"

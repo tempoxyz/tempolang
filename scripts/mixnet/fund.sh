@@ -11,17 +11,22 @@
 # state root, so fund a localnet before any node starts on it.
 # Rewrites <localnet dir>/genesis.json in place.
 # usage: scripts/mixnet/fund.sh <localnet dir> [first, default 0] [count, default 1000]
-# env: MNEMONIC (default the localnet's "test test ... junk")
+# env: MNEMONIC (default the localnet's "test test ... junk"), KEYS (a file
+#      of balance slots, one 0x<64 hex> a line, funded instead of the
+#      mnemonic's accounts: scripts/mixnet/blast.sh fund)
 set -eu
 L=${1:?usage: fund.sh <localnet dir> [first] [count]}; FIRST=${2:-0}; N=${3:-1000}
 G=$L/genesis.json
 MNEMONIC=${MNEMONIC:-test test test test test test test test test test test junk}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-i=$FIRST
-while [ "$i" -lt $((FIRST + N)) ]; do
-  cast index address "$(cast wallet address --mnemonic "$MNEMONIC" --mnemonic-index "$i")" 9
-  i=$((i + 1))
-done | tr A-F a-f > "$T/keys"
+if [ -n "${KEYS:-}" ]; then tr A-F a-f < "$KEYS" > "$T/keys"
+else
+  i=$FIRST
+  while [ "$i" -lt $((FIRST + N)) ]; do
+    cast index address "$(cast wallet address --mnemonic "$MNEMONIC" --mnemonic-index "$i")" 9
+    i=$((i + 1))
+  done | tr A-F a-f > "$T/keys"
+fi
 BAL=0x000000000000000000000000000000000000000000000000ffffffffffffffff
 SUP=0x0000000000000000000000000000000000000000000000000000000000000008
 cp "$G" "$T/g.json"

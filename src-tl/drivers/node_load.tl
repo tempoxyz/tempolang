@@ -596,6 +596,89 @@ fn ld_parse() -> u64 {
     return 0;
 }
 
+// Blast mode (scripts/mixnet/blast.sh): stdin is one line
+//
+//   B <chain id> <max fee> <gas> <seed> <first> <accounts> <nonces> <token> <what>
+//
+// over the accounts first..first+accounts-1, whose keys are keccak256 of
+// the seed and the account index (8 bytes big-endian each) and whose
+// addresses come from recovering a signature by each key. what 1 prints
+// "F 0x<balance slot> 0x<address>" per account (its slot in the TIP-20
+// balances mapping, slot 9, for the genesis alloc); what 0 prints every
+// account's transactions as "0x<signed EIP-2718 bytes>" lines, nonce major
+// (nonce 0 of every account, then nonce 1, ..): EIP-1559 TIP-20 transfers
+// of <token>, 1 + nonce * accounts + account units to the next account,
+// priority fee 0, max fee <max fee>, gas limit <gas>. Read in order at a
+// fixed rate, the file spaces each account's transactions accounts / rate
+// seconds apart.
+fn ld_blast() -> u64 {
+    ld_pos = 1;
+    ld_chain = ld_num(); ld_maxfee = ld_num(); ld_gas = ld_num();
+    let seed = ld_num(); let first = ld_num(); let na = ld_num();
+    let nn = ld_num();
+    ld_token = ld_hex(20);
+    let what = ld_num();
+    if na < 2 || ld_chain == 0 {
+        ld_die(2);
+    }
+    let bk = arena_alloc(32 * na + 8);
+    let ba = arena_alloc(20 * na + 8);
+    let pre = arena_alloc(72);
+    let a = 0;
+    while a < na fuel 100000000 {
+        let i = 0;
+        while i < 8 fuel 8 {
+            store8(pre + 7 - i, (seed >> (i * 8)) & 255);
+            store8(pre + 15 - i, ((first + a) >> (i * 8)) & 255);
+            i = i + 1;
+        }
+        let key = bk + 32 * a;
+        keccak256(pre, 16, key);
+        ld_copy(ld_hash, key, 32);
+        ld_signh(key);
+        i = 0;
+        while i < 32 fuel 32 {
+            ec_in[i] = load8(key + i);
+            ec_in[32 + i] = load8(ld_sig + i);
+            ec_in[64 + i] = load8(ld_sig + 32 + i);
+            i = i + 1;
+        }
+        if ecrecover_bytes(load8(ld_sig + 64) & 1) == 0 {
+            ld_die(5);
+        }
+        keccak256(bufaddr(ec_out), 64, pre);
+        ld_copy(ba + 20 * a, pre + 12, 20);
+        if what == 1 {
+            i = 0;
+            while i < 64 fuel 64 {
+                store8(pre + i, 0);
+                i = i + 1;
+            }
+            ld_copy(pre + 12, ba + 20 * a, 20);
+            store8(pre + 63, 9);
+            keccak256(pre, 64, ld_hash);
+            put('F'); put(' '); put('0'); put('x'); put_hex(ld_hash, 32);
+            put(' '); put('0'); put('x'); put_hex(ba + 20 * a, 20); put('\n');
+        }
+        a = a + 1;
+    }
+    if what == 0 {
+        let n = 0;
+        while n < nn fuel 100000000 {
+            a = 0;
+            while a < na fuel 100000000 {
+                ld_key[0] = bk + 32 * a;
+                ld_nonce[0] = n;
+                ld_1559(0, ba + 20 * ((a + 1) % na), n * na + a + 1);
+                a = a + 1;
+            }
+            n = n + 1;
+        }
+    }
+    flush();
+    return 0;
+}
+
 fn main() -> u64 {
     read_all();
     eb = arena_alloc(LD_CAP);
@@ -604,6 +687,9 @@ fn main() -> u64 {
     ld_data = arena_alloc(72);
     ld_ksig = arena_alloc(96);
     ld_usig = arena_alloc(72);
+    if len > 0 && src[0] == 'B' {
+        return ld_blast();
+    }
     ld_parse();
     let wt = 0;
     let i = 0;
