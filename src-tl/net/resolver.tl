@@ -1193,6 +1193,14 @@ fn rv_rec_blk(r: u64) -> u64 {
 // A Finalized response to the backfill request at m + rv_off: (Finalization,
 // Block) for height rv_bf_h, the block hashing to the payload and linking to
 // the stored neighbours. 1 ok (rv_ncl, rv_bf_dig).
+// rv_binfo of the block in the record bs_read just put at r (rv_lbufg).
+@span(r, RV_LBUFN) fn rv_binfo_rec(r: u64) -> u64 {
+    let cl = bs_cl;
+    let bl = bs_bl;
+    let o = BS_HDR + cl;
+    return rv_binfo(rv_sl(r, RV_LBUFN, o, bl), bl);
+}
+
 fn rv_bf_check(m: u64) -> u64 {
     let ncl = rv_fin_split(m, rv_bf_h, rv_bf_digg());
     if ncl == 0 {
@@ -1210,7 +1218,7 @@ fn rv_bf_check(m: u64) -> u64 {
     e = bs_by_height(rv_add(rv_bf_h, 1));
     if e != U64_ALL {
         let r = rv_lbufg();
-        if bs_read(e, r, RV_LBUFN) == 0 || rv_binfo(rv_sl(r, RV_LBUFN, BS_HDR + bs_cl, bs_bl), bs_bl) == 0 || rv_eq(rv_bparg(), rv_bf_digg()) == 0 {
+        if bs_read(e, r, RV_LBUFN) == 0 || rv_binfo_rec(r) == 0 || rv_eq(rv_bparg(), rv_bf_digg()) == 0 {
             return 0;
         }
     }
@@ -2029,11 +2037,12 @@ fn rv_split_notar(m: u64, e: u64) -> u64 {
     if len - ncl > mn - bo {
         return 0;
     }
-    let b = rv_sl(rv_msgs(m, mn), mn, bo, len - ncl);
+    let bl = len - ncl;
+    let b = rv_sl(rv_msgs(m, mn), mn, bo, bl);
     if rv_block_hash(b, len - ncl, rv_got_digg()) == 0 {
         return 0;
     }
-    let ok = rv_body_ok(b, len - ncl);
+    let ok = rv_body_ok(rv_sl(rv_msgs(m, mn), mn, bo, bl), bl);
     if ok == 0 {
         rv_body_bad = rv_inc(rv_body_bad);
         return 0;
@@ -2103,7 +2112,7 @@ fn rv_match(from: u64) -> u64 {
         if f >= RV_W {
             return 0;
         }
-        let ok = rv_body_ok(b, len);
+        let ok = rv_body_ok(rv_sl(m, n, off, len), len);
         if ok == 0 {
             rv_body_bad = rv_inc(rv_body_bad);
             return 0;
@@ -2138,7 +2147,7 @@ fn rv_match(from: u64) -> u64 {
         rv_retry(e, now);
         return 0;
     }
-    let ok = rv_body_ok(b, len);
+    let ok = rv_body_ok(rv_sl(m, n, off, len), len);
     if ok == 0 {
         rv_body_bad = rv_inc(rv_body_bad);
         rv_bad = rv_inc(rv_bad);
