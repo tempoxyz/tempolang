@@ -33,7 +33,7 @@ fn fk_init() -> u64 {
 
 @trusted("fk_a is 0 or the 32-byte block fk_init made (its only assignment); halts on 0") @span(return, 32) fn fk_ap() -> u64 {
     if fk_a == 0 { rt_fatal(99); return 0; }
-    return fk_ap();
+    return fk_a;
 }
 
 @trusted("fk_v is 0 or the 32-byte block fk_init made (its only assignment); halts on 0") @span(return, 32) fn fk_vp() -> u64 {
