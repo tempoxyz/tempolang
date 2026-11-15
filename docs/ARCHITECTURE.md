@@ -2105,14 +2105,25 @@ worker processes that answer HTTP requests in parallel, each from a
 copy-on-write image of the follower at its newest block, a read snapshot no
 import touches. A snapshot is published per head: before the follower next
 waits for input after a block it forks the fresh generation first and only
-then retires the live one (a message on each old worker's socket: it
-finishes its request and exits), so a generation is always answering and no
+then retires the live one (a generation word in MAP_SHARED memory: an old
+worker exits at its next event), so a generation is always answering and no
 request waits on the forks or the import. Workers are cloned with
 CLONE_FILES, sharing the follower's file table but not its memory, and take
 connections from one shared epoll set (the listener, and each kept HTTP/1.1
 connection with EPOLLONESHOT), so a ready connection goes to whichever
 worker is idle and none queues behind a busy worker or is handed over when
 a generation retires; a retired worker that wakes with an event re-arms it.
+With a core for every two workers, while another worker idles in the set a
+worker that answered a kept connection holds it for its next request (poll,
+up to 1 ms) instead of re-arming it, so a busy connection stays on one warm worker and core and its
+requests touch no shared epoll state; with more busy connections than
+workers nobody idles and every connection goes through the set. Without the
+hold every request of every worker went through the one set (epoll_wait and
+an EPOLL_CTL_MOD on its lock, mutex and file refcount, plus a poll of the
+worker's socket and getppid) and woke whichever worker slept last on
+another core: on a 48-core box with 16 workers and 8 connections that cost
+953 us worst p99 and 43.7k requests/s against 561 us and 67.5k with the
+hand-over below.
 Before, the follower closed the old generation first and handed every kept
 connection back through itself while it forked, so every client waited for
 all k forks: with a 3 GiB follower (4 forks of about 45 ms each) and 4
@@ -2135,6 +2146,11 @@ receipts, eth_getLogs over 10, 100 and 1000 blocks and by address, eth_call
 debug_traceTransaction with callTracer, eth_getProof, eth_sendRawTransaction
 of included txs) driven by `drivers/rpc_bench.tl` (a closed loop of C
 kept-alive connections), p50 / p99 per method, mixed and alone.
+`scripts/node-rpc/workers.sh <rev>...` sweeps the read workers of
+revisions side by side over worker counts K and connections C: a follower
+with BALLAST bytes of touched memory (so forks cost what a big follower's
+do) imports devnet_dev with a block every 200 ms while drivers/rpc_bench.tl
+keeps C connections of head reads busy for N requests.
 
 Encoded answers (`node/rpc_cache.tl`): each stored block's eth_getBlockBy*
 objects (hashes and full), its receipts and its logs are kept as the exact
