@@ -32,7 +32,9 @@
 //       that shadows G, a set on only some paths, an early return, a
 //       region that calls back into its function). The static oracle adds
 //       73 (74 allowed with it) for the shapes and assignments the rule
-//       names, and drops a region's calls and allocations from @run's
+//       names and for a well-shaped region that may run twice (a set on
+//       only some paths, an early return, or a call before the set that
+//       reaches the function again), and drops a region's calls and allocations from @run's
 //       reach. The rule's invariant is that a region runs at most once:
 //       every region counts its runs in oc[i] and main exits 3 when one
 //       ran twice, so an accepted program that exits 3 is UNSOUND too
@@ -837,6 +839,14 @@ fn cz_expect() -> u64 {
         }
         i = i + 1;
     }
+    // tl0c rejects a well-shaped region that may run twice (a set on only
+    // some paths, an early return before the set, a call back in) with 73.
+    if cz_feat != 0 {
+        cz_why();
+        if (cz_tags & 7) != 0 {
+            m = m | CE_73;
+        }
+    }
     return m;
 }
 
@@ -891,7 +901,7 @@ fn cz_why() -> u64 {
             if cz_eret[i] != 0 {
                 cz_tags = cz_tags | 2;
             }
-            // Whether the region's callees reach i.
+            // Whether the region's callees before the set of G reach i.
             let d = 0;
             while d < cz_k fuel CZ_MF {
                 cz_rr[d] = 0;
@@ -901,7 +911,7 @@ fn cz_why() -> u64 {
             let s = 0;
             while s < cz_ns[i] fuel CZ_MS {
                 let j = i * CZ_MS + s;
-                if cz_inreg(i, j) {
+                if cz_inreg(i, j) && cz_sr[j] != 0 {
                     cz_push(cz_callee(j, 0));
                     cz_push(cz_callee(j, 1));
                 }

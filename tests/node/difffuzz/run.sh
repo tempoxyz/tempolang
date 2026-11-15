@@ -29,7 +29,10 @@
 #     branch, or a script running one with its own env): the same blocks.
 # Env: SEEDS (count, default 6; 48 with TL_HEAVY=1), SEED0 (first seed,
 # default 1), BLOCKS (12; 40 heavy), TXS per block (24; 40 heavy), MODES
-# (TL_PAR values, default "2 4 8"), PARX (TL_PARX values, "2 4"), JOBS (seeds run at once, 2), KEEP (dir:
+# (TL_PAR values, default "2 4 8"), PARX (TL_PARX values, "2 4"), FORKS
+# (1: every stream crosses T8, T11 and T14 with the CurrentCommittee
+# block-end call, gen.sh <forks>; 0: none; default every odd seed; an
+# EXTRA_VR builder from before "X" lines needs 0), JOBS (seeds run at once, 2), KEEP (dir:
 # the input of every diverging seed is kept there, shrunk to a minimal
 # repro: transactions dropped while the same mode still diverges).
 # A canary (TL_PAR_CANARY=1: the parallel committer takes every record
@@ -60,7 +63,8 @@ for e in ${EXTRA:-}; do EXTRA_X="$EXTRA_X x:$e"; done
 for e in ${EXTRA_VR:-}; do EXTRA_X="$EXTRA_X y:$e"; done
 KEEP=${KEEP:-}
 [ -z "$KEEP" ] || mkdir -p "$KEEP"
-export OUT MODES PARX EXTRA_X BLOCKS TXS KEEP
+FORKS=${FORKS:-2}
+export OUT MODES PARX EXTRA_X BLOCKS TXS KEEP FORKS
 cat > "$OUT/one.sh" <<'EOF'
 # one seed: "seed <n> blocks=<b> txs=<t> div=<d> [mode@block ...]"
 set -u
@@ -73,7 +77,7 @@ okc() { grep -o 'all_ok=[0-9]*' "$1" | tail -n 1 | cut -d= -f2; }
 # diverge <stream> <mode>: status 0 when the mode disagrees with sequential
 diverge() {
   build "$1" 0 > "$W/b0"
-  cat "$OUT/genesis" "$W/b0" > "$W/f0"
+  { cat "$OUT/genesis"; grep '^[VE] ' "$1"; cat "$W/b0"; } > "$W/f0"   # the stream's chain spec
   nb=$(( $(grep -c '^B ' "$W/b0") + 1 ))
   case $2 in
     vr*) build "$1" "${2#vr}" > "$W/bm"; : > "$W/l0"; : > "$W/lm"; cmp -s "$W/b0" "$W/bm" && return 1; return 0 ;;
@@ -113,7 +117,8 @@ shrink() { # ddmin over the J lines of $1, keeping the P lines
   awk -v keep="$(awk '/^J /{l=NR} END{print l+1}' "$f")" 'NR <= keep' "$f" > "$f.try"
   mv "$f.try" "$f"
 }
-TMPDIR_DF=$W sh tests/node/difffuzz/gen.sh "$OUT/sign" "$s" "$BLOCKS" "$TXS" > "$W/in"
+fk=$FORKS; [ "$fk" != 2 ] || fk=$((s % 2))
+TMPDIR_DF=$W sh tests/node/difffuzz/gen.sh "$OUT/sign" "$s" "$BLOCKS" "$TXS" "$fk" > "$W/in"
 cat "$OUT/genesis" "$W/in" | "$OUT/vr" o > "$W/vr.log" 2> /dev/null
 nb=$(grep -c '^O B ' "$W/vr.log"); nt=$(grep -o 'txs_built=[0-9]*' "$W/vr.log" | cut -d= -f2)
 div=0; ds=
@@ -128,7 +133,7 @@ for m in $(for p in $MODES; do echo "vr$p $p"; done) $(for p in $PARX; do echo "
     fi
   fi
 done
-echo "seed $s blocks=$nb txs=${nt:-0} div=$div$ds"
+echo "seed $s forks=$fk blocks=$nb txs=${nt:-0} div=$div$ds"
 rm -rf "$W"
 EOF
 t0=$(date +%s)
