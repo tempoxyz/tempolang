@@ -39,7 +39,7 @@ var al_full: u64;
 var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 @range(140737488355328) var al_t: u64;          // 64 scratch
 
-fn al_init() -> u64 {
+@trusted("arena allocation of the tables, once at first use; arena_alloc halts when the arena is full") fn al_init() -> u64 {
     if al_ready == 1 {
         return 0;
     }
@@ -54,16 +54,16 @@ fn al_init() -> u64 {
     return 0;
 }
 
-fn al_reset() -> u64 {
+@total fn al_reset() -> u64 {
     al_init();
     let i = 0;
     while i < AL_AHT fuel AL_AHT {
-        store64(al_aht + 8 * i, 0);
+        span_st64(al_aht, AL_AHT, i, 0);
         i = i + 1;
     }
     i = 0;
     while i < AL_KHT fuel AL_KHT {
-        store64(al_kht + 8 * i, 0);
+        span_st64(al_kht, AL_KHT, i, 0);
         i = i + 1;
     }
     al_an = 0;
@@ -82,14 +82,15 @@ fn al_reset() -> u64 {
     return al_k + 32 * j;
 }
 
-fn al_key_acct(j: u64) -> u64 {
-    return load64(al_ka + 8 * j);
+@total @pre(j < AL_KMAX) fn al_key_acct(j: u64) -> u64 {
+    return span_ld64(al_ka, AL_KMAX, j);
 }
 
-fn al_eq(a: u64, b: u64, n: u64) -> u64 {
+// Whether the n bytes at a and at b are equal (n <= 32).
+@total @pre(n <= 32) fn al_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
-        if load8(a + i) != load8(b + i) {
+        if span_ld8(a, n, i) != span_ld8(b, n, i) {
             return 0;
         }
         i = i + 1;
@@ -97,104 +98,118 @@ fn al_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn al_mix(p: u64, n: u64, seed: u64) -> u64 {
+@total @pre(n <= 32) fn al_mix(p: u64, n: u64, seed: u64) -> u64 {
     let h = wmul(seed ^ 0x6a09e667f3bcc908, 0x9e3779b97f4a7c15);
     let i = 0;
     while i < n fuel 32 {
-        h = wmul(h ^ load8(p + i), 0x100000001b3);
+        h = wmul(h ^ span_ld8(p, n, i), 0x100000001b3);
         i = i + 1;
     }
     return h ^ (h >> 29);
 }
 
 // Index of address a20, added when absent (add 1); AL_AMAX when absent and
-// not added or full.
-fn al_find(a20: u64, add: u64) -> u64 {
+// not added or full. The table (AL_AHT slots, at most AL_AMAX used) always
+// has an empty slot, so the probe ends within AL_AHT steps.
+@total fn al_find(a20: u64, add: u64) -> u64 {
     al_init();
     let h = al_mix(a20, 20, 0) % AL_AHT;
-    while 1 fuel AL_AHT {
-        let e = load64(al_aht + 8 * h);
+    let c = 0;
+    while c < AL_AHT fuel AL_AHT {
+        if h >= AL_AHT { rt_fatal(99); return AL_AMAX; }
+        let e = span_ld64(al_aht, AL_AHT, h);
         if e == 0 {
             if add == 0 {
                 return AL_AMAX;
             }
-            if al_an >= AL_AMAX {
+            let i = al_an;
+            if i >= AL_AMAX {
                 al_full = 1;
                 return AL_AMAX;
             }
-            let i = al_an;
             let k = 0;
             while k < 20 fuel 20 {
-                store8(al_a + 20 * i + k, load8(a20 + k));
+                span_st8(al_a, 20 * AL_AMAX, 20 * i + k, span_ld8(a20, 20, k) & 255);
                 k = k + 1;
             }
-            al_an = al_an + 1;
-            store64(al_aht + 8 * h, i + 1);
+            al_an = i + 1;
+            span_st64(al_aht, AL_AHT, h, i + 1);
             return i;
         }
+        if e > AL_AMAX { rt_fatal(99); return AL_AMAX; }
         if al_eq(al_a + 20 * (e - 1), a20, 20) == 1 {
             return e - 1;
         }
         h = (h + 1) % AL_AHT;
+        c = c + 1;
     }
+    rt_fatal(99);
     return AL_AMAX;
 }
 
-fn al_add_addr(a20: u64) -> u64 {
+@total fn al_add_addr(a20: u64) -> u64 {
     al_find(a20, 1);
     return 0;
 }
 
-fn al_add_key(a20: u64, k32: u64) -> u64 {
+@total fn al_add_key(a20: u64, k32: u64) -> u64 {
     let a = al_find(a20, 1);
-    if a == AL_AMAX {
+    if a >= AL_AMAX {
         return 0;
     }
     let h = al_mix(k32, 32, a + 1) % AL_KHT;
-    while 1 fuel AL_KHT {
-        let e = load64(al_kht + 8 * h);
+    let c = 0;
+    while c < AL_KHT fuel AL_KHT {
+        if h >= AL_KHT { rt_fatal(99); return 0; }
+        let e = span_ld64(al_kht, AL_KHT, h);
         if e == 0 {
-            if al_kn >= AL_KMAX {
+            let j = al_kn;
+            if j >= AL_KMAX {
                 al_full = 1;
                 return 0;
             }
-            let j = al_kn;
             let k = 0;
             while k < 32 fuel 32 {
-                store8(al_k + 32 * j + k, load8(k32 + k));
+                span_st8(al_k, 32 * AL_KMAX, 32 * j + k, span_ld8(k32, 32, k) & 255);
                 k = k + 1;
             }
-            store64(al_ka + 8 * j, a);
-            al_kn = al_kn + 1;
-            store64(al_kht + 8 * h, j + 1);
+            span_st64(al_ka, AL_KMAX, j, a);
+            al_kn = j + 1;
+            span_st64(al_kht, AL_KHT, h, j + 1);
             return 0;
         }
-        if load64(al_ka + 8 * (e - 1)) == a && al_eq(al_k + 32 * (e - 1), k32, 32) == 1 {
+        if e > AL_KMAX { rt_fatal(99); return 0; }
+        if span_ld64(al_ka, AL_KMAX, e - 1) == a && al_eq(al_k + 32 * (e - 1), k32, 32) == 1 {
             return 0;
         }
         h = (h + 1) % AL_KHT;
+        c = c + 1;
     }
+    rt_fatal(99);
     return 0;
 }
 
-fn al_exclude(a20: u64) -> u64 {
+@total fn al_exclude(a20: u64) -> u64 {
     al_init();
-    if al_xn < AL_XMAX {
+    let xn = al_xn;
+    if xn < AL_XMAX {
         let k = 0;
         while k < 20 fuel 20 {
-            store8(al_x + 20 * al_xn + k, load8(a20 + k));
+            span_st8(al_x, 20 * AL_XMAX, 20 * xn + k, span_ld8(a20, 20, k) & 255);
             k = k + 1;
         }
-        al_xn = al_xn + 1;
+        al_xn = xn + 1;
     }
     return 0;
 }
 
 // Whether a20 is excluded: listed, or (al_pre) a built-in precompile of
 // the fork.
-fn al_excluded(a20: u64) -> u64 {
+@total fn al_excluded(a20: u64) -> u64 {
+    let xn = al_xn;
+    if xn > AL_XMAX { rt_fatal(99); return 0; }
     let i = 0;
-    while i < al_xn fuel AL_XMAX {
+    while i < xn fuel AL_XMAX {
         if al_eq(al_x + 20 * i, a20, 20) == 1 {
             return 1;
         }
@@ -205,16 +220,16 @@ fn al_excluded(a20: u64) -> u64 {
     }
     let z = 0;
     while z < 12 fuel 12 {
-        if load8(a20 + z) != 0 {
+        if span_ld8(a20, 20, z) != 0 {
             return 0;
         }
         z = z + 1;
     }
     let n = 0;
-    z = 12;
-    while z < 20 fuel 8 {
-        n = (n << 8) | load8(a20 + z);
-        z = z + 1;
+    let y = 0;
+    while y < 8 fuel 8 {
+        n = (n << 8) | span_ld8(a20, 20, 12 + y);
+        y = y + 1;
     }
     return pc_is_precompile(n, tp_pc_fork(ev_fork));
 }
@@ -224,7 +239,7 @@ fn al_waddr(w: u64) -> u64 {
     w_to_be(al_t, 0, w);
     let k = 0;
     while k < 20 fuel 20 {
-        store8(al_t + 32 + k, load8(al_t + 12 + k));
+        span_st8(al_t, 64, 32 + k, span_ld8(al_t, 64, 12 + k) & 255);
         k = k + 1;
     }
     return al_t + 32;

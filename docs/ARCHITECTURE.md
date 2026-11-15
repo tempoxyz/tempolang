@@ -242,19 +242,27 @@ allocation), so a program without them compiles as before:
   required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-618 of 16,425 (3.8%) of function lines are checked: gas.tl, zone_runtimes.tl and abi.tl
-carry no `@legacy;` marker, and about 70 functions in the other files are
-`@total` (slot accessors, gas, fork, log, access-list, tx-table and word
-helpers), with `@pre` index bounds on the state, gas and tx tables and
-`@range` on the 85 arena pointer vars and on gas.tl's `op_valid` and
-`gas_zone`. The 22 `@trusted` exec functions are word limb primitives
-(word.tl's `w_store4`, `w_copy`, `w_eq`, `w_add_c`, ... and state.tl's
-`sx_wcopy`, `sx_weq`, ...): their only unproven sites are raw
-`load64`/`store64` at a word cell's four limb offsets. The rest trap at
-runtime as before (2,870 of 5,395 exec trap sites unproven, `tlc check0`
-over the blocktest build). The main blockers are raw word access inside
-larger functions, pointer arithmetic on locals, and callees in legacy
-crypto, rlp and json files.
+2,397 of 16,799 (14.3%) of function lines are checked and 529 are `@trusted`:
+gas.tl, zone_runtimes.tl, abi.tl and span.tl carry no `@legacy;` marker,
+and the other files check function by function with `@total`. The pattern
+that makes a raw-memory file check is a few tiny `@trusted` accessors whose
+`@pre` bounds the index (state.tl's `sx_ah`/`sx_sh`/`sx_th` hash slots and
+`sx_ef`/`sx_tf` entry fields, word.tl's `w_ld`/`w_st` limbs and `w_sg`/`w_ss`
+scratch cells, span.tl's `span_ld64`/`span_st64`/`span_ld8`/`span_st8`, the
+same contract as lib/mem.tl but halting through `rt_fatal`, so the pure SPF
+core may use it), `@range` on the table counters (`sx_n`, `sx_sn`, `sx_tn`,
+`sx_htop`, `jr_n`), counted probe loops (`while p < N fuel N`, then
+`rt_fatal`) instead of `while 1`, and halting checks (`if i >= N {
+rt_fatal(code); return 0; }`) on states the tables never reach. So the
+account tables, the journal (`jr_push`, `jr_revert`), the lazy state
+hooks in tempo.tl, the access list, logs, trace frames, word
+division/shifts/exp and the blocktest and fork helpers check; consensus
+output is unchanged (blocktest smoke, SPF fixtures and a word.tl
+differential fuzz identical). `w_divcore` stays raw and `@trusted` (its
+checked form ran 30% slower on 256-bit DIV). What still traps at run time
+is the interpreter (evm.tl, raw `cf_stk` stack access), json/rlp/keccak
+callees and the `rt_mmap`'d trace tables. `sx_sfind` and `sto_get`/`sto_set`
+stay unchecked: in the SPF build they recurse through `state_sload`.
 
 #### Units and sealed types
 
@@ -343,14 +351,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 0.6% of src-tl function lines.
+Ratchet: checked >= 1.2% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 1,436 | 0.6% |
-| `@trusted` | 194 | 0.1% |
-| legacy, unchecked (`@legacy;` files) | 227,270 | 99.3% |
-| total | 228,900 | |
+| checked (by default or `@total`) | 3,215 | 1.4% |
+| `@trusted` | 570 | 0.2% |
+| legacy, unchecked (`@legacy;` files) | 226,624 | 98.4% |
+| total | 230,409 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -364,11 +372,51 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 <!-- trusted:begin -->
 | file | function | reason |
 |---|---|---|
+| `src-tl/exec/alist.tl` | `al_init` | arena allocation of the tables, once at first use; arena_alloc halts when the arena is full |
+| `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
+| `src-tl/exec/evm.tl` | `ev_pac_get` | code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N |
+| `src-tl/exec/span.tl` | `span_ld64` | raw arena load; @pre and a halting check keep i inside the span |
+| `src-tl/exec/span.tl` | `span_st64` | raw arena store; @pre and a halting check keep i inside the span |
+| `src-tl/exec/span.tl` | `span_ld8` | raw arena load; @pre and a halting check keep i inside the span |
+| `src-tl/exec/span.tl` | `span_st8` | raw arena store; @pre and a halting check keep i inside the span |
+| `src-tl/exec/state.tl` | `sx_init` | allocates the state tables from the arena, once |
 | `src-tl/exec/state.tl` | `sx_wcopy` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_wzero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wiszero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_weq` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_wget64` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_bytes_copy` | raw byte copy: callers pass an n-byte source and destination |
 | `src-tl/exec/state.tl` | `sx_ahash_of` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/state.tl` | `sx_ah` | raw load: sx_ahash holds SX_AMASK + 1 words |
+| `src-tl/exec/state.tl` | `sx_ah_set` | raw store: sx_ahash holds SX_AMASK + 1 words |
+| `src-tl/exec/state.tl` | `sx_sh` | raw load: sx_shash holds SX_SMASK + 1 words |
+| `src-tl/exec/state.tl` | `sx_sh_set` | raw store: sx_shash holds SX_SMASK + 1 words |
+| `src-tl/exec/state.tl` | `sx_th` | raw load: sx_thash holds SX_TMASK + 1 words |
+| `src-tl/exec/state.tl` | `sx_th_set` | raw store: sx_thash holds SX_TMASK + 1 words |
+| `src-tl/exec/state.tl` | `sx_ef` | raw load: sx_sto holds SX_MAXS entries of SX_SE bytes |
+| `src-tl/exec/state.tl` | `sx_ef_set` | raw store: sx_sto holds SX_MAXS entries of SX_SE bytes |
+| `src-tl/exec/state.tl` | `sx_tf` | raw load: sx_ts holds SX_MAXT entries of SX_TE bytes |
+| `src-tl/exec/state.tl` | `sx_tf_set` | raw store: sx_ts holds SX_MAXT entries of SX_TE bytes |
+| `src-tl/exec/state.tl` | `acct_set_code` | raw pointer offset: buf + off is inside the caller's buffer |
 | `src-tl/exec/state.tl` | `sx_shash_of` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/statetest.tl` | `st_ld8` | raw byte load; @pre and a halting check keep i inside the span |
+| `src-tl/exec/statetest.tl` | `st_st8` | raw byte store; @pre and a halting check keep i inside the span |
+| `src-tl/exec/statetest.tl` | `st_st64` | raw word store; @pre and a halting check keep word i inside the span |
+| `src-tl/exec/tempo.tl` | `tp_cc_alloc` | arena allocation on first use |
+| `src-tl/exec/tempo.tl` | `tp_chh_alloc` | arena allocation on first use |
+| `src-tl/exec/tempo.tl` | `tp_cmiss_alloc` | arena allocation on first use |
+| `src-tl/exec/tempo.tl` | `tp_if_account` | node state interface: the embedder's state_account |
+| `src-tl/exec/tempo.tl` | `tp_if_sload` | node state interface: the embedder's state_sload |
+| `src-tl/exec/tempo.tl` | `tp_if_code` | node state interface: the embedder's state_code |
+| `src-tl/exec/tempo.tl` | `tp_if_cc` | node state interface: the embedder's state_config_commitment |
+| `src-tl/exec/tempo.tl` | `tp_if_exists` | node state interface: the embedder's state_exists |
+| `src-tl/exec/tempo.tl` | `tp_if_has_storage` | node state interface: the embedder's state_has_storage |
+| `src-tl/exec/tempo.tl` | `tp_empty_hash_at` | raw limb access: its argument is a 32-byte cell |
+| `src-tl/exec/word.tl` | `w_ld` | raw limb access: its word argument is a 32-byte cell |
+| `src-tl/exec/word.tl` | `w_st` | raw limb access: its word argument is a 32-byte cell |
+| `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
+| `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_store4` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_copy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_low64` | raw limb access: its word arguments are 32-byte cells |
@@ -384,6 +432,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_or` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_xor` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_not` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_divcore` | raw scratch digit access: Knuth division over w_scr's DU, DV, DUN, DVN, DQ and DR cells, kept raw for speed |
 | `src-tl/exec/word.tl` | `w_load_be32` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_store_be32` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
@@ -392,6 +441,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/mem.tl` | `mem_st64` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
+| `src-tl/rt.tl` | `rt_fatal` | exits the process with code: it never returns |
+| `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables

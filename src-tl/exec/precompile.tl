@@ -52,8 +52,12 @@ fn pc_init() -> u64 {
     return n == 256 && fork >= FORK_OSAKA;
 }
 
-fn pc_words(n: u64) -> u64 {
-    return (n + 31) / 32;
+@total fn pc_words(n: u64) -> u64 {
+    let q = n / 32;
+    if n % 32 != 0 {
+        q = q + 1;
+    }
+    return q;
 }
 
 // The byte i of the input, zero past its end.

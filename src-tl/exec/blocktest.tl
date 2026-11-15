@@ -228,27 +228,31 @@ fn bt_msg(k: u64) -> u64 {
     return 0;
 }
 
-fn bt_tw(k: u64) -> u64 {
+@total @pre(k < 32) fn bt_tw(k: u64) -> u64 {
     return bt_w + 32 * k;
 }
 
-fn bt_zero(d: u64, n: u64) -> u64 {
-    let i = 0;
-    while i + 8 <= n fuel 1099511627776 {
-        store64(d + i, 0);
-        i = i + 8;
+@total fn bt_zero(d: u64, n: u64) -> u64 {
+    if n > 1099511627776 { rt_fatal(99); return 0; }
+    let nw = n / 8;
+    let k = 0;
+    while k < nw fuel 137438953472 {
+        st_st64(d, nw, k, 0);
+        k = k + 1;
     }
-    while i < n fuel 8 {
-        store8(d + i, 0);
+    let i = nw * 8;
+    while i < n fuel 1099511627776 {
+        st_st8(d, n, i, 0);
         i = i + 1;
     }
     return 0;
 }
 
-fn bt_eq(a: u64, b: u64, n: u64) -> u64 {
+@total fn bt_eq(a: u64, b: u64, n: u64) -> u64 {
+    if n > 1099511627776 { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel 1099511627776 {
-        if load8(a + i) != load8(b + i) {
+        if st_ld8(a, n, i) != st_ld8(b, n, i) {
             return 0;
         }
         i = i + 1;
@@ -256,10 +260,11 @@ fn bt_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn bt_is_zero(a: u64, n: u64) -> u64 {
+@total fn bt_is_zero(a: u64, n: u64) -> u64 {
+    if n > 1099511627776 { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel 1099511627776 {
-        if load8(a + i) != 0 {
+        if st_ld8(a, n, i) != 0 {
             return 0;
         }
         i = i + 1;
@@ -268,18 +273,16 @@ fn bt_is_zero(a: u64, n: u64) -> u64 {
 }
 
 // Address word from its three big-endian chunks (4, 8 and 8 bytes).
-fn bt_addr_set(w: u64, hi: u64, mid: u64, lo: u64) -> u64 {
-    w_zero(w);
-    store64(w, lo);
-    store64(w + 8, mid);
-    store64(w + 16, hi);
+@total fn bt_addr_set(w: u64, hi: u64, mid: u64, lo: u64) -> u64 {
+    w_store4(w, lo, mid, hi, 0);
     return w;
 }
 
 // ---- network and fork ids ----
 
 // Fork id of the name p[0..n], or BF_NONE.
-fn bt_fork_named(p: u64, n: u64) -> u64 {
+@total fn bt_fork_named(p: u64, n: u64) -> u64 {
+    if n >= 64 { return BF_NONE; }
     let i = 0;
     let s = 0;
     let id = 0;
@@ -289,11 +292,14 @@ fn bt_fork_named(p: u64, n: u64) -> u64 {
             break;
         }
         if c == '|' {
-            if i - s == n {
+            if i >= s && i - s == n {
                 let k = 0;
                 let ok = 1;
                 while k < n fuel 64 {
-                    if bt_fnames[s + k] != load8(p + k) {
+                    if s >= 64 { rt_fatal(99); return 0; }
+                    let j = s + k;
+                    if j >= 64 { rt_fatal(99); return 0; }
+                    if bt_fnames[j] != st_ld8(p, n, k) {
                         ok = 0;
                         break;
                     }
@@ -303,6 +309,7 @@ fn bt_fork_named(p: u64, n: u64) -> u64 {
                     return id;
                 }
             }
+            if id >= 64 { rt_fatal(99); return 0; }
             id = id + 1;
             s = i + 1;
         }
@@ -951,14 +958,14 @@ fn bt_receipt(i: u64, ok: u64, cum: u64, fork: u64) -> u64 {
 }
 
 // Big-endian 32-byte ABI word at a equals v.
-fn bt_abi_is(a: u64, v: u64) -> u64 {
+@total fn bt_abi_is(a: u64, v: u64) -> u64 {
     if bt_is_zero(a, 24) == 0 {
         return 0;
     }
     let x = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        x = (x << 8) | load8(a + 24 + i);
+        x = (x << 8) | st_ld8(a, 32, 24 + i);
         i = i + 1;
     }
     return x == v;

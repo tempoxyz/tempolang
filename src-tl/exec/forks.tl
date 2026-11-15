@@ -31,12 +31,10 @@ fn fk_init() -> u64 {
     return 0;
 }
 
-fn fk_zero(d: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 64 {
-        store8(d + i, 0);
-        i = i + 1;
-    }
+// Every caller clears one 32-byte cell.
+@total fn fk_zero(d: u64, n: u64) -> u64 {
+    if n != 32 { rt_fatal(99); return 0; }
+    w_zero(d);
     return 0;
 }
 
@@ -61,19 +59,12 @@ fn fk_addr(pre: u64, nb: u64, lastb: u64) -> u64 {
 }
 
 // 1 when the 32 bytes at ch are keccak256("").
-fn fk_empty(ch: u64) -> u64 {
+@total fn fk_empty(ch: u64) -> u64 {
     return tp_empty_hash_at(ch);
 }
 
-fn fk_eq32(a: u64, b: u64) -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        if load8(a + i) != load8(b + i) {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+@total fn fk_eq32(a: u64, b: u64) -> u64 {
+    return w_eq(a, b);
 }
 
 // deploy_precompile_at_boundary: an account at fk_a whose code is empty gets
@@ -105,13 +96,14 @@ fn fk_marker(fork: u64, at: u64, pre: u64, nb: u64, lastb: u64) -> u64 {
     return fk_deploy(0);
 }
 
-fn fk_hexval(c: u64) -> u64 {
+@total fn fk_hexval(c: u64) -> u64 {
     if c >= 97 {
         return c - 87;
     }
     if c >= 65 {
         return c - 55;
     }
+    if c < 48 { rt_fatal(99); return 0; }
     return c - 48;
 }
 

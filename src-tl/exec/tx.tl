@@ -55,7 +55,8 @@ fn tz_init() -> u64 {
     return tz_t + 32 * k;
 }
 
-fn env_set(k: u64, w: u64) -> u64 {
+@total fn env_set(k: u64, w: u64) -> u64 {
+    if k >= ENV_N { rt_fatal(99); return 0; }
     w_copy(ev_env + 32 * k, w);
     return 0;
 }
@@ -74,7 +75,8 @@ fn env_set(k: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn tx_set(k: u64, w: u64) -> u64 {
+@total fn tx_set(k: u64, w: u64) -> u64 {
+    if k >= TX_N { rt_fatal(99); return 0; }
     w_copy(tz_w + 32 * k, w);
     return 0;
 }
@@ -112,10 +114,11 @@ fn tx_set_data(buf: u64, off: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn tx_add_blob_hash(w: u64) -> u64 {
-    if ev_nblobs < 64 {
-        w_copy(ev_blobs + 32 * ev_nblobs, w);
-        ev_nblobs = ev_nblobs + 1;
+@total fn tx_add_blob_hash(w: u64) -> u64 {
+    let n = ev_nblobs;
+    if n < 64 {
+        w_copy(ev_blobs + 32 * n, w);
+        ev_nblobs = n + 1;
     }
     return 0;
 }
@@ -346,20 +349,8 @@ fn tz_mul64(d: u64, a: u64, m: u64) -> u64 {
 }
 
 // d = a + b; returns the carry out of 256 bits.
-fn tz_addc(d: u64, a: u64, b: u64) -> u64 {
-    let c = 0;
-    let k = 0;
-    while k < 4 fuel 4 {
-        let x = load64(a + 8 * k);
-        let s = wadd(x, load64(b + 8 * k));
-        let c1 = s < x;
-        let s2 = wadd(s, c);
-        let c2 = s2 < s;
-        store64(d + 8 * k, s2);
-        c = c1 | c2;
-        k = k + 1;
-    }
-    return c;
+@total fn tz_addc(d: u64, a: u64, b: u64) -> u64 {
+    return w_add_c(d, a, b);
 }
 
 // EIP-4844 fake_exponential(1, excess, fraction) into d.
@@ -384,11 +375,11 @@ fn tz_blob_fee(d: u64, excess: u64, frac: u64) -> u64 {
     return 0;
 }
 
-fn tz_is_precompile_addr(w: u64) -> u64 {
-    if load64(w + 8) != 0 || load64(w + 16) != 0 || load64(w + 24) != 0 {
+@total fn tz_is_precompile_addr(w: u64) -> u64 {
+    if w_fits64(w) == 0 {
         return 0;
     }
-    return pc_is_precompile(load64(w), tp_pc_fork(tz_fork));
+    return pc_is_precompile(w_low64(w), tp_pc_fork(tz_fork));
 }
 
 // Type-state (tl0c/units.tl): a transaction is applied only with these.
