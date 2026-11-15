@@ -263,7 +263,7 @@ allocation), so a program without them compiles as before:
   required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-3,103 of 17,997 (17.2%) of function lines are checked and 738 are `@trusted`:
+3,183 of 18,050 (17.6%) of function lines are checked and 711 are `@trusted`:
 gas.tl, zone_runtimes.tl, abi.tl, span.tl, word.tl, state.tl, alist.tl, hash.tl and
 drivers/diff_nofee.tl carry no `@legacy;` marker,
 and the other files check function by function with `@total`. The pattern
@@ -538,8 +538,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_al_set` | raw store: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_el` | raw load: the entry lists hold SX_MAXS words |
 | `src-tl/exec/state.tl` | `sx_el_set` | raw store: the entry lists hold SX_MAXS words |
-| `src-tl/exec/state.tl` | `sx_sift` | raw heap sift over the n u64 cells at p, indices below n |
-| `src-tl/exec/state.tl` | `sx_sort` | raw in-place heap sort of the n u64 cells at p |
 | `src-tl/exec/state.tl` | `sx_wcopy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wzero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wiszero` | raw limb access: its word arguments are 32-byte cells |

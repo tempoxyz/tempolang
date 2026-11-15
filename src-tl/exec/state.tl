@@ -204,41 +204,72 @@ var sx_nser: u64;
 }
 
 // In-place heapsort of n u64 at p (ascending).
-@trusted("raw heap sift over the n u64 cells at p, indices below n") fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
+// In-place heapsort of n u64 at p (ascending), through span.tl's bounded
+// accessors: every index is proven below n.
+@pre(s < n) fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
     let r = s;
-    while 2 * r + 1 < n fuel 64 {
-        let c = 2 * r + 1;
-        if c + 1 < n && load64(p + 8 * c + 8) > load64(p + 8 * c) {
-            c = c + 1;
+    let d = 0;
+    while d < 64 fuel 64 {
+        d = d + 1;
+        if r >= 4611686018427387903 {
+            return 0;
         }
-        let a = load64(p + 8 * r);
-        let b = load64(p + 8 * c);
+        let c = 2 * r + 1;
+        if c >= n {
+            return 0;
+        }
+        let c1 = c + 1;
+        if c1 < n {
+            if span_ld64(p, n, c1) > span_ld64(p, n, c) {
+                c = c1;
+            }
+        }
+        if r >= n || c >= n {
+            return 0;
+        }
+        let a = span_ld64(p, n, r);
+        let b = span_ld64(p, n, c);
         if a >= b {
             return 0;
         }
-        store64(p + 8 * r, b);
-        store64(p + 8 * c, a);
+        span_st64(p, n, r, b);
+        span_st64(p, n, c, a);
         r = c;
     }
     return 0;
 }
 
-@trusted("raw in-place heap sort of the n u64 cells at p") fn sx_sort(p: u64, n: u64) -> u64 {
+fn sx_sort(p: u64, n: u64) -> u64 {
     if n < 2 {
         return 0;
     }
-    let s = n / 2;
-    while s > 0 fuel 1048576 {
-        s = s - 1;
-        sx_sift(p, s, n);
+    if n > 1048576 {
+        rt_fatal(95); return 0;
     }
-    let e = n;
-    while e > 1 fuel 1048576 {
-        e = e - 1;
-        let t = load64(p);
-        store64(p, load64(p + 8 * e));
-        store64(p + 8 * e, t);
-        sx_sift(p, 0, e);
+    let h = n / 2;
+    let k = 0;
+    while k < h fuel 1048576 {
+        let q = h - k;      // h - 1 down to 0, below n
+        k = k + 1;
+        if q >= 1 {
+            let r = q - 1;
+            if r < n {
+                sx_sift(p, r, n);
+            }
+        }
+    }
+    k = 1;
+    while k < n fuel 1048576 {
+        let e = n - k;      // n - 1 down to 1
+        k = k + 1;
+        if e < n {
+            if e > 0 {
+                let t = span_ld64(p, n, 0);
+                span_st64(p, n, 0, span_ld64(p, n, e));
+                span_st64(p, n, e, t);
+                sx_sift(p, 0, e);
+            }
+        }
     }
     return 0;
 }
@@ -545,7 +576,34 @@ fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
     return tr_state_post();
 }
 
+// sx_slookup's flag on an entry it just made (index + 1 is below it).
+const SX_NEW = 4294967296;
+
 fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
+    let r = sx_slookup(i, k, create);
+    if r == 0 {
+        return 0;
+    }
+    if r >= SX_NEW {
+        let n = r - SX_NEW;
+        if n >= SX_MAXS {
+            rt_fatal(95); return 0;
+        }
+        sx_h_miss_slot(n);   // tempo.tl: lazy load from the node state
+        if i < SX_MAXA && sx_cmask[i] == 1 {
+            sx_mask_ent(n);
+        }
+        return n + 1;
+    }
+    sx_h_hit_slot(r - 1);     // tempo.tl: retry a failed soft load
+    return r;
+}
+
+// The storage entry for (account i, key k) without the node hooks: index + 1
+// when present, SX_NEW + index for one made just now (zeroed, not loaded),
+// 0 when absent and create is 0. A node state read (the SPF's state_sload)
+// looks entries up here, so the lazy load never re-enters itself.
+fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     let h0 = sx_shash_of(i, k) & SX_SMASK;
     let p = 0;
     while p < 1048576 fuel 1048576 {
@@ -569,17 +627,12 @@ fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
             sx_ef_set(n, 14, h);
             sx_ef_set(n, 15, 0);
             sx_sh_set(h, n + 1);
-            sx_h_miss_slot(n);   // tempo.tl: lazy load from the node state
-            if i < SX_MAXA && sx_cmask[i] == 1 {
-                sx_mask_ent(n);
-            }
-            return n + 1;
+            return SX_NEW + n;
         }
         if e > SX_MAXS {
             rt_fatal(95); return 0;
         }
         if sx_ef(e - 1, 0) == i && sx_weq((sx_sto + SX_SE * (e - 1)) + 8, k) {
-            sx_h_hit_slot(e - 1); // tempo.tl: retry a failed soft load
             return e;
         }
         p = p + 1;
