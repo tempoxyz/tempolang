@@ -57,9 +57,16 @@
 #     1200), the workers forked once and handed every block with
 #     transactions; TL_VPX_CANARY=1 (the workers skip the overlay mirror)
 #     must break the chain.
+#  8. the follower's persistent workers (node/fpx.tl, the default; 1 to 6
+#     run with TL_VPX=0, the per-block forks): with TL_PAR=2 and 3,
+#     TL_PAR_MIN=1 every blk line identical to the sequential import,
+#     all_ok=1201, the workers forked once and handed every block with
+#     transactions (fpx_hands=515), par_rep>0; TL_VPX_CANARY=1 (the workers
+#     skip the committed write sets) must break the chain.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
+export TL_VPX=0                  # 1 to 6: the per-block forks (8 the persistent workers)
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$OUT/nf" > /dev/null
@@ -163,12 +170,22 @@ H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$OUT/mix.txt")
 PORT=$((20000 + $$ % 20000))
 for c in 2:0 3:0 2:1; do
   p=${c%:*}; cn=${c#*:}; PORT=$((PORT + 1))
-  TL_PAR=$p TL_PAR_MIN=1 TL_VPX_CANARY=$cn "$OUT/val" $PORT 1111111111111111111111111111111111111111111111111111111111111111 - "$OUT/genesis.json" 0 < "$OUT/vmix.txt" > "$OUT/vo" 2> /dev/null || true
+  TL_VPX=1 TL_PAR=$p TL_PAR_MIN=1 TL_VPX_CANARY=$cn "$OUT/val" $PORT 1111111111111111111111111111111111111111111111111111111111111111 - "$OUT/genesis.json" 0 < "$OUT/vmix.txt" > "$OUT/vo" 2> /dev/null || true
   vp=$(grep -o 'vpx forks/hands/early/waits/restarts/missed [0-9/]*' "$OUT/vo" | cut -d' ' -f3)
   echo "validator par$p canary=$cn: $(grep '^node: caught up\|^node: catch-up failed' "$OUT/vo" | tr '\n' ' ')vpx=$vp par_rep=$(sum par_rep "$OUT/vo")"
   if [ "$cn" = 0 ]; then
     grep -q "^node: caught up to 1200 $H\$" "$OUT/vo" && [ "${vp%%/*}" = 1 ] && [ "$(echo "$vp" | cut -d/ -f2)" -gt 300 ] && [ "$(sum par_rep "$OUT/vo")" -gt 0 ] || { echo "validator par$p: FAIL"; fail=1; }
   elif grep -q "^node: caught up to 1200 " "$OUT/vo"; then echo "validator mirror canary: NOT caught"; fail=1; else echo "validator mirror canary: caught"; fi
+done
+# 8: the follower's persistent workers (node/fpx.tl)
+for c in 2:0 3:0 2:1; do
+  p=${c%:*}; cn=${c#*:}
+  TL_VPX=1 TL_PAR=$p TL_PAR_MIN=1 TL_VPX_CANARY=$cn "$OUT/nf" < "$OUT/mix.txt" > "$OUT/fp" 2> /dev/null || true
+  ok=$(sum all_ok "$OUT/fp"); fk=$(sum fpx_forks "$OUT/fp"); hd=$(sum fpx_hands "$OUT/fp"); rep=$(sum par_rep "$OUT/fp")
+  echo "follower pool par$p canary=$cn: all_ok=$ok fpx_forks=$fk fpx_hands=$hd par_rep=$rep"
+  if [ "$cn" = 0 ]; then
+    blk "$OUT/fp" | cmp -s "$OUT/seq.blk" - && [ "$ok" = 1201 ] && [ "$fk" = 1 ] && [ "$hd" = 515 ] && [ "${rep:-0}" -gt 0 ] || { echo "follower pool par$p: FAIL"; fail=1; }
+  elif [ "${ok:-0}" -lt 1201 ]; then echo "follower pool canary: caught"; else echo "follower pool canary: NOT caught"; fail=1; fi
 done
 [ $fail = 0 ] && echo "par: ok"
 exit $fail

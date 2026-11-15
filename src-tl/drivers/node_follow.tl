@@ -400,6 +400,7 @@ fn summary() -> u64 {
         }
     }
     imp_px_summary();
+    fpx_summary();
     pax_summary();
     imp_st_summary();
     put('\n');
@@ -2093,6 +2094,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     let body_v = b2v(e != 0);
     let txr_v = 2 - 2 * imp_tx_root_checked;
+    if first == 0 {
+        fpx_hand(raw, rawlen);       // node/fpx.tl: the persistent TL_PAR workers take it
+    }
     e = imp_execute(0);
     let r = imp_exec_reached;
     let send_v = 2;
