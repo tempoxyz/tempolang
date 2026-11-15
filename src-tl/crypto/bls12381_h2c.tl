@@ -27,26 +27,28 @@
 // A denominator of the isogeny map is zero only with probability ~2^-380;
 // that case (which RFC 9380 maps to the identity) is not special-cased.
 
-const H_K = 1024;
-const H_KR = 1024;
-const H_T = 1100;
-const H_P = 1160;
+@slots(fe, 64) const H_K = 1024;
+@slots(fe, 64, H_K) const H_KR = 1024;
+@slots(fe, 45) const H_T = 1100;
+@slots(fe, 12) const H_P = 1160;
 // sqrt(-Z) (h2c_init) and the powers xd^j of map_to_curve_g1_proj.
-const H_SQMZ = 1145;
-const H_XDP = 12808;
+@slots(fe, 1) const H_SQMZ = 1145;
+// h2c_to_affine_pub's 1/Z.
+@slots(fe, 1) const H_ZI = 1156;
+@slots(fe, 16) const H_XDP = 12808;
 // the two map outputs of h2c_q (projective)
-const H_Q = 1172;
+@slots(fe, 6) const H_Q = 1172;
 // Slots 15104..15359 (bls12381_fp.tl): the Jacobian chains' temps (H_JT,
 // 16), Z^2 and Z^3 of their base (H_JP, 4), their state with its counter
 // (H_JS, 7) and base (H_JB, 6), the constants 2^256 R^2 (H_KX) and -8
 // (H_K8N), and bls12381_h2c_g2.tl's map output and temps (H2G_Q, 6 at
 // 15144; H2G_C, H2G_MT .. 15183).
-const H_JT = 15104;
-const H_JP = 15120;
-const H_JS = 15124;
-const H_JB = 15132;
-const H_KX = 15140;
-const H_K8N = 15141;
+@slots(fe, 16) const H_JT = 15104;
+@slots(fe, 4) const H_JP = 15120;
+@slots(fe, 7) const H_JS = 15124;
+@slots(fe, 6) const H_JB = 15132;
+@slots(fe, 1) const H_KX = 15140;
+@slots(fe, 1) const H_K8N = 15141;
 
 var h2c_buf: u64;
 var h2c_dstpop: u64;
@@ -56,6 +58,7 @@ var h2c_mid: [u64; 8];
 var bls_dst_pop: [u8; 43] = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_POP_";
 
 // Raw value of h2c constant k into slot d.
+@slots(fe, d)
 fn h2c_load_k(d: u64, k: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;
@@ -172,6 +175,7 @@ fn expand_message_xmd(msg: u64, mlen: u64, dst: u64, dlen: u64, n: u64, out: u64
 }
 
 // Raw slot d = the nb big-endian bytes at addr (nb <= 48).
+@slots(fe, d)
 fn fp_raw_from_bytes(d: u64, addr: u64, nb: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;
@@ -185,6 +189,7 @@ fn fp_raw_from_bytes(d: u64, addr: u64, nb: u64) -> u64 {
 }
 
 // Raw slot d = the 32 big-endian bytes at addr.
+@slots(fe, d)
 fn fp_raw_from_be32(d: u64, addr: u64) -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
@@ -200,6 +205,7 @@ fn fp_raw_from_be32(d: u64, addr: u64) -> u64 {
 // u0, u1 (Montgomery) at d, d+1 from 128 uniform bytes at ub: each 64-byte
 // string hi || lo is hi 2^256 + lo, so its Montgomery form is one double
 // product, hi (2^256 R^2) + lo R^2 over R (both halves < 2^256 < 2p).
+@slots(fe, d)
 fn h2c_field_from_uniform(d: u64, ub: u64) -> u64 {
     let i = 0;
     while i < 2 fuel 2 {
@@ -211,6 +217,7 @@ fn h2c_field_from_uniform(d: u64, ub: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d)
 fn hash_to_field_g1(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {
     let ub = h2c_buf + 256;
     expand_message_xmd(msg, mlen, dst, dlen, 128, ub);
@@ -219,12 +226,14 @@ fn hash_to_field_g1(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {
 }
 
 // sgn0 of a Montgomery Fp slot: parity of its canonical value.
+@slots(fe, a)
 fn fp_sgn0(a: u64) -> u64 {
     ct_fp_from_mont(H_T + 2, a);
     return fe[(H_T + 2) * NL] & 1;
 }
 
 // d = x^3 + A' x + B' on E1'.
+@slots(fe, d, x)
 fn h2c_gx(d: u64, x: u64) -> u64 {
     ct_fp_sqr(H_T + 3, x);
     ct_fp_add(H_T + 3, H_T + 3, H_K + HK_A);
@@ -234,6 +243,7 @@ fn h2c_gx(d: u64, x: u64) -> u64 {
 }
 
 // Horner: d = sum_i k[base + i] x^i over n coefficients (d may not alias x).
+@slots(fe, d, x)
 fn h2c_poly(d: u64, base: u64, n: u64, x: u64) -> u64 {
     ct_fp_copy(d, H_K + base + n - 1);
     let i = n - 1;
@@ -248,6 +258,7 @@ fn h2c_poly(d: u64, base: u64, n: u64, x: u64) -> u64 {
 // Homogeneous Horner: d = sum_i k[base + i] xn^i xd^(n-1-i) over n
 // coefficients, xd^j at H_XDP + j (d may not alias xn); each step one
 // double product d xn + k[base + i] xd^(n-1-i).
+@slots(fe, d, xn)
 fn h2c_hpoly(d: u64, base: u64, n: u64, xn: u64) -> u64 {
     ct_fp_copy(d, H_K + base + n - 1);
     let i = n - 1;
@@ -263,6 +274,7 @@ fn h2c_hpoly(d: u64, base: u64, n: u64, xn: u64) -> u64 {
 // line SSWU of RFC 9380 F.2 with sqrt_ratio for p = 3 mod 4 (F.2.1.2, one
 // exponentiation for both candidate roots) leaves x = xn / xd, and the
 // isogeny is evaluated on (xn, xd) homogeneously. Inputs are public.
+@slots(fe, d, u)
 fn map_to_curve_g1_proj(d: u64, u: u64) -> u64 {
     let tv1 = H_T + 3;
     let tv2 = H_T + 4;
@@ -339,6 +351,7 @@ fn map_to_curve_g1_proj(d: u64, u: u64) -> u64 {
 }
 
 // map_to_curve_g1 as an affine point d, d+1.
+@slots(fe, d, u)
 fn map_to_curve_g1(d: u64, u: u64) -> u64 {
     map_to_curve_g1_proj(H_T + 20, u);
     ct_g1_to_affine(d, H_T + 20);
@@ -346,6 +359,7 @@ fn map_to_curve_g1(d: u64, u: u64) -> u64 {
 }
 
 // d = k p (projective, 3 slots) for a public 64-bit k; d may alias p.
+@slots(fe, d, p)
 fn g1_mul_u64_pub(d: u64, p: u64, k: u64) -> u64 {
     let acc = H_P;
     let b = H_P + 3;
@@ -367,8 +381,9 @@ const H_EFF_G1 = 0xd201000000010001;
 
 // Affine (x, y) of the projective point p into d, d+1 for public p (one
 // variable-time exponentiation); returns 1 if p is infinity (then d = 0).
+@slots(fe, d, p)
 fn h2c_to_affine_pub(d: u64, p: u64) -> u64 {
-    let zi = H_T + 56;
+    let zi = H_ZI;
     let inf = ct_fp_eq(p + 2, S_ZERO);
     ct_fp_inv(zi, p + 2);
     ct_fp_mul(d, p, zi);
@@ -379,6 +394,7 @@ fn h2c_to_affine_pub(d: u64, p: u64) -> u64 {
 // The sum of the two maps of u0, u1 (slots u, u+1), projective at d (3
 // slots, not in H_Q..H_Q+5): H(m) before cofactor clearing. Clearing is
 // linear, so a batch sums these with its coefficients and clears once.
+@slots(fe, d, u)
 fn h2c_q(d: u64, u: u64) -> u64 {
     map_to_curve_g1_proj(H_Q, u);
     map_to_curve_g1_proj(H_Q + 3, u + 1);
@@ -388,6 +404,7 @@ fn h2c_q(d: u64, u: u64) -> u64 {
 
 // Affine H(m) at d, d+1 from u0, u1 at slots u, u+1; returns 1 if the
 // result is the point at infinity (negligible probability).
+@slots(fe, d, u)
 fn h2c_finish(d: u64, u: u64) -> u64 {
     let q = H_P + 6;
     h2c_q(q, u);
@@ -397,7 +414,10 @@ fn h2c_finish(d: u64, u: u64) -> u64 {
 // ---- cofactor clearing on Jacobian coordinates ----
 
 // d = a op b over Fp (lvl 1) or Fp2 (lvl 2): op 0 mul, 1 add, 2 sub, 3 sqr
-// (b unused).
+// (b unused: callers pass H_NOB).
+@slots(fe, 1, K_RAW) const H_NOB = 0;
+
+@slots(fe, d, a, b)
 fn h2c_fop(lvl: u64, op: u64, d: u64, a: u64, b: u64) -> u64 {
     if lvl == 1 {
         if op == 0 { return ct_fp_mul(d, a, b); }
@@ -416,6 +436,7 @@ fn h2c_fop(lvl: u64, op: u64, d: u64, a: u64, b: u64) -> u64 {
 // input (Z = 0 stays 0; neither curve has a point of order 2). Over Fp with
 // D = 4 X Y^2 and each output one double product: M = X Y^2, E = 3 X^2,
 // X3 = E^2 + (-8) M, Y3 = E (4M - X3) + (-8) Y^4, Z3 = 2 Y Z.
+@slots(fe, s)
 fn h2c_jdbl_tl(lvl: u64, s: u64) -> u64 {
     if lvl == 1 {
         let t = H_JT;
@@ -445,17 +466,17 @@ fn h2c_jdbl_tl(lvl: u64, s: u64) -> u64 {
     let t5 = H_JT + 5 * lvl;
     h2c_fop(lvl, 0, t5, y, z);
     h2c_fop(lvl, 1, z, t5, t5);
-    h2c_fop(lvl, 3, t0, x, 0);
-    h2c_fop(lvl, 3, t1, y, 0);
-    h2c_fop(lvl, 3, t2, t1, 0);
+    h2c_fop(lvl, 3, t0, x, H_NOB);
+    h2c_fop(lvl, 3, t1, y, H_NOB);
+    h2c_fop(lvl, 3, t2, t1, H_NOB);
     h2c_fop(lvl, 1, t3, x, t1);
-    h2c_fop(lvl, 3, t3, t3, 0);
+    h2c_fop(lvl, 3, t3, t3, H_NOB);
     h2c_fop(lvl, 2, t3, t3, t0);
     h2c_fop(lvl, 2, t3, t3, t2);
     h2c_fop(lvl, 1, t3, t3, t3);
     h2c_fop(lvl, 1, t4, t0, t0);
     h2c_fop(lvl, 1, t4, t4, t0);
-    h2c_fop(lvl, 3, t5, t4, 0);
+    h2c_fop(lvl, 3, t5, t4, H_NOB);
     h2c_fop(lvl, 2, x, t5, t3);
     h2c_fop(lvl, 2, x, x, t3);
     h2c_fop(lvl, 2, t3, t3, x);
@@ -472,6 +493,7 @@ fn h2c_jdbl_tl(lvl: u64, s: u64) -> u64 {
 // 0 of slot s + 3 lvl). The counter counts the additions whose Z3 came out
 // 0 (an operand at infinity, or s = +-b), where the formula does not give
 // the sum.
+@slots(fe, s, b, pre)
 fn h2c_jadd_tl(lvl: u64, s: u64, b: u64, pre: u64) -> u64 {
     let x1 = s;
     let y1 = s + lvl;
@@ -485,7 +507,7 @@ fn h2c_jadd_tl(lvl: u64, s: u64, b: u64, pre: u64) -> u64 {
     let t6 = H_JT + 6 * lvl;
     let t7 = H_JT + 7 * lvl;
     h2c_fop(lvl, 0, t0, x1, pre);
-    h2c_fop(lvl, 3, t1, z1, 0);
+    h2c_fop(lvl, 3, t1, z1, H_NOB);
     h2c_fop(lvl, 0, t2, b, t1);
     h2c_fop(lvl, 0, t3, y1, pre + lvl);
     h2c_fop(lvl, 0, t4, b + lvl, z1);
@@ -494,13 +516,13 @@ fn h2c_jadd_tl(lvl: u64, s: u64, b: u64, pre: u64) -> u64 {
     h2c_fop(lvl, 2, t4, t4, t3);
     h2c_fop(lvl, 1, t4, t4, t4);
     h2c_fop(lvl, 1, t5, t2, t2);
-    h2c_fop(lvl, 3, t5, t5, 0);
+    h2c_fop(lvl, 3, t5, t5, H_NOB);
     h2c_fop(lvl, 0, t6, t2, t5);
     h2c_fop(lvl, 0, t0, t0, t5);
     h2c_fop(lvl, 0, t7, z1, b + 2 * lvl);
     h2c_fop(lvl, 0, t7, t7, t2);
     h2c_fop(lvl, 1, z1, t7, t7);
-    h2c_fop(lvl, 3, t1, t4, 0);
+    h2c_fop(lvl, 3, t1, t4, H_NOB);
     h2c_fop(lvl, 2, t1, t1, t6);
     h2c_fop(lvl, 2, t1, t1, t0);
     h2c_fop(lvl, 2, x1, t1, t0);
@@ -524,6 +546,7 @@ fn h2c_jadd_tl(lvl: u64, s: u64, b: u64, pre: u64) -> u64 {
 // no addition was exceptional; then d is k b, and not infinity unless b is
 // (an infinity met on the way shows as an exceptional addition, and
 // doublings never reach it). Temps H_JT .. and H_JP ...
+@slots(fe, d, b)
 fn h2c_mul_jac_tl(lvl: u64, d: u64, b: u64, k: u64) -> u64 {
     let i = 0;
     while i < 3 * lvl fuel 6 {
@@ -531,7 +554,7 @@ fn h2c_mul_jac_tl(lvl: u64, d: u64, b: u64, k: u64) -> u64 {
         i = i + 1;
     }
     fe[(d + 3 * lvl) * NL] = 0;
-    h2c_fop(lvl, 3, H_JP, b + 2 * lvl, 0);
+    h2c_fop(lvl, 3, H_JP, b + 2 * lvl, H_NOB);
     h2c_fop(lvl, 0, H_JP + lvl, H_JP, b + 2 * lvl);
     i = 63;
     while ((k >> i) & 1) == 0 fuel 64 {
@@ -553,6 +576,7 @@ fn h2c_mul_jac_tl(lvl: u64, d: u64, b: u64, k: u64) -> u64 {
 // (h2c_mul_jac) and one inversion; the complete-formula chain when q is
 // infinity or the Jacobian chain meets an exceptional addition (q of small
 // order). q may be H_P + 6 (h2c_finish).
+@slots(fe, d, q)
 fn h2c_clear_affine(d: u64, q: u64) -> u64 {
     let b = H_JB;
     let s = H_JS;
@@ -577,18 +601,21 @@ fn h2c_clear_affine(d: u64, q: u64) -> u64 {
     return h2c_to_affine_pub(d, b);
 }
 
+@slots(fe, d)
 fn hash_to_g1(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {
     hash_to_field_g1(H_T + 30, msg, mlen, dst, dlen);
     return h2c_finish(d, H_T + 30);
 }
 
-fn minsig_verify_msg(sig: u64, pk: u64, msg: u64, mlen: u64) -> u64 {
+@slots(fe, sig, pkey)
+fn minsig_verify_msg(sig: u64, pkey: u64, msg: u64, mlen: u64) -> u64 {
     hash_to_g1(H_T + 32, msg, mlen, h2c_dstpop, 43);
-    return minsig_verify(sig, pk, H_T + 32);
+    return minsig_verify(sig, pkey, H_T + 32);
 }
 
 // commonware union_unique(ns, msg): LEB128 varint of nslen, ns, msg.
-fn minsig_verify_ns(sig: u64, pk: u64, ns: u64, nslen: u64, msg: u64, mlen: u64) -> u64 {
+@slots(fe, sig, pkey)
+fn minsig_verify_ns(sig: u64, pkey: u64, ns: u64, nslen: u64, msg: u64, mlen: u64) -> u64 {
     let vb = h2c_buf + 512;
     let v = nslen;
     let k = 0;
@@ -602,7 +629,7 @@ fn minsig_verify_ns(sig: u64, pk: u64, ns: u64, nslen: u64, msg: u64, mlen: u64)
     xmd3(vb, k + 1, ns, nslen, msg, mlen, h2c_dstpop, 43, 128, ub);
     h2c_field_from_uniform(H_T + 30, ub);
     h2c_finish(H_T + 32, H_T + 30);
-    return minsig_verify(sig, pk, H_T + 32);
+    return minsig_verify(sig, pkey, H_T + 32);
 }
 
 @legacy;

@@ -8,10 +8,10 @@
 //     src-tl/crypto/bls12381_curve.tl src-tl/crypto/bls12381_pairing.tl
 //     src-tl/crypto/drivers/bls_test.tl -o bls_test
 
-const D_RAW = 4096;
-const D_IN = 5120;
-const D_OUT = 6144;
-const D_TMP = 7168;
+@slots(fe, 1024) const D_RAW = 4096;
+@slots(fe, 1024) const D_IN = 5120;
+@slots(fe, 16) const D_OUT = 6144;
+@slots(fe, 96) const D_TMP = 7168;
 
 var pos: u64;
 var ntok: u64;
@@ -367,6 +367,7 @@ fn bytes_eq(a: u64, b: u64, n: u64) -> u64 {
     return x == 0;
 }
 
+@slots(fe, d, want)
 fn fr_raw_check(d: u64, want: u64) -> u64 {
     ct_fr_from_mont(D_TMP + 60, d);
     return ct_fp_eq(D_TMP + 60, want);
@@ -487,9 +488,11 @@ fn run_op4(op: u64) -> u64 {
 // also with the output aliasing the first input; outputs must match limb
 // for limb. Passes trivially (prints "jitdiff off") without BMI2 / ADX.
 
-const JD_IN = 7400;
-const JD_X = 7440;
-const JD_Y = 7460;
+@slots(fe, 24) const JD_IN = 7400;
+@slots(fe, 20) const JD_X = 7440;
+@slots(fe, 20) const JD_Y = 7460;
+// tl0-body temps of g1_mul_x2_jac (t..t+6) and g2_mul_absx_jac (t..t+13)
+@slots(fe, 14) const JD_SCR = 12900;
 var jd_seed: u64;
 
 fn jd_rand() -> u64 {
@@ -502,6 +505,7 @@ fn jd_rand() -> u64 {
 
 // Slot s = a value below (k + 1) p: a random element (or an edge one) plus
 // k p for a random k <= kmax.
+@slots(fe, s)
 fn jd_fill(s: u64, kmax: u64) -> u64 {
     let o = s * NL;
     let e = jd_rand() & 7;
@@ -561,17 +565,23 @@ fn jd_nin(kind: u64) -> u64 {
 // Kernel kind on the inputs at JD_IN.. (the second input at JD_IN + 12)
 // into d (alias: d = the first input, copied there first; the Miller line
 // product always works in place).
+@slots(fe, d)
 fn jd_op(kind: u64, d: u64, alias: u64) -> u64 {
-    let a = JD_IN;
-    let b = JD_IN + 12;
     if alias == 1 || kind == 12 {
         let i = 0;
         while i < jd_nin(kind) fuel 12 {
-            ct_fp_copy(d + i, a + i);
+            ct_fp_copy(d + i, JD_IN + i);
             i = i + 1;
         }
-        a = d;
+        return jd_run(kind, d, d);
     }
+    return jd_run(kind, d, JD_IN);
+}
+
+// jd_op's kernel call with the first input at a (JD_IN, or d when aliased).
+@slots(fe, d, a)
+fn jd_run(kind: u64, d: u64, a: u64) -> u64 {
+    let b = JD_IN + 12;
     if kind == 0 { ct_fp_mul(d, a, b); }
     if kind == 1 { ct_fp_sqr(d, a); }
     if kind == 2 { ct_fp_mul2(d, a, b, b + 1, b + 2); }
@@ -596,7 +606,7 @@ fn jd_op(kind: u64, d: u64, alias: u64) -> u64 {
     if kind == 21 { fp_pow_pub(d, a, K_SQ); }
     if kind == 22 {
         // x^2 a (Jacobian) and the verdict in slot d + 3
-        let ok = g1_mul_x2_jac(d, a, 12900);
+        let ok = g1_mul_x2_jac(d, a, JD_SCR);
         ct_fp_copy(d + 3, S_ZERO);
         fe[(d + 3) * NL] = ok;
     }
@@ -613,7 +623,7 @@ fn jd_op(kind: u64, d: u64, alias: u64) -> u64 {
     }
     if kind == 25 {
         // |x| a on G2 (Jacobian) and the verdict in slot d + 6
-        let ok = g2_mul_absx_jac(d, a, 12900);
+        let ok = g2_mul_absx_jac(d, a, JD_SCR);
         ct_fp_copy(d + 6, S_ZERO);
         fe[(d + 6) * NL] = ok;
     }
@@ -632,7 +642,7 @@ fn jd_op(kind: u64, d: u64, alias: u64) -> u64 {
 }
 
 const JD_NK = 30;
-const JD_TAB = 13200;
+@slots(fe, 49) const JD_TAB = 13200;
 
 // Input bounds per kind (inputs below (k + 1) p): products take up to 4p
 // (one product) or 2p (two, addnr); b1 of the Fp2 product reduced.
@@ -714,6 +724,7 @@ fn jitdiff(seed: u64, count: u64) -> u64 {
 // below 2p).
 
 // Slot s = p (raw limbs).
+@slots(fe, s)
 fn jdi_p(s: u64) -> u64 {
     let o = s * NL;
     fe[o + 0] = BFP_P0;
@@ -726,6 +737,7 @@ fn jdi_p(s: u64) -> u64 {
 }
 
 // Slot d = a - b (raw limbs, no borrow out expected).
+@slots(fe, d, a, b)
 fn jdi_sub(d: u64, a: u64, b: u64) -> u64 {
     let x = a * NL;
     let y = b * NL;
@@ -740,6 +752,7 @@ fn jdi_sub(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // Slot d = a + b (raw limbs).
+@slots(fe, d, a, b)
 fn jdi_add(d: u64, a: u64, b: u64) -> u64 {
     let x = a * NL;
     let y = b * NL;
@@ -754,6 +767,7 @@ fn jdi_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // Slot s = 2^k (raw).
+@slots(fe, s)
 fn jdi_pow2(s: u64, k: u64) -> u64 {
     fp_zero_raw(s);
     fe[s * NL + k / 64] = 1 << (k % 64);
@@ -863,8 +877,9 @@ fn jd_inv(seed: u64, count: u64) -> u64 {
 // so the same result), and on T itself (infinity, reached through the
 // exceptional addition the chain meets and its fallback).
 
-const CC = 7500;
+@slots(fe, 24) const CC = 7500;
 
+@slots(fe, q, want)
 fn clear_same(q: u64, want: u64, winf: u64) -> u64 {
     let a = CC + 20;
     let inf = h2c_clear_affine(a, q);
@@ -918,12 +933,13 @@ fn clear_check(seed: u64, count: u64) -> u64 {
 // the G2 generator) and random 256-bit scalars (any value, also >= r),
 // compared in affine coordinates.
 
-const SD_P = 13250;
-const SD_T = 13270;
-const SD_K = 13300;
-const SD_M = 13301;
+@slots(fe, 20) const SD_P = 13250;
+@slots(fe, 30) const SD_T = 13270;
+@slots(fe, 1) const SD_K = 13300;
+@slots(fe, 1) const SD_M = 13301;
 
 // d = k p by 256 doublings, each followed by an addition kept under a mask.
+@slots(fe, d, p, k)
 fn sd_g1_ref(d: u64, p: u64, k: u64) -> u64 {
     let acc = SD_T + 6;
     let tmp = SD_T + 9;
@@ -939,6 +955,7 @@ fn sd_g1_ref(d: u64, p: u64, k: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d, p, k)
 fn sd_g2_ref(d: u64, p: u64, k: u64) -> u64 {
     let acc = SD_T + 6;
     let tmp = SD_T + 12;
@@ -954,6 +971,7 @@ fn sd_g2_ref(d: u64, p: u64, k: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d)
 fn sd_rand_k(d: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;
@@ -965,6 +983,7 @@ fn sd_rand_k(d: u64) -> u64 {
 }
 
 // 1 if the projective points a and b (G1: g 1, G2: g 2) are equal.
+@slots(fe, a, b)
 fn sd_same(g: u64, a: u64, b: u64) -> u64 {
     let x = D_TMP + 80;
     let y = D_TMP + 90;

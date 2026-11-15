@@ -18,9 +18,9 @@ fn main() -> u64 {
     msg[1] = 107;
     write(1, msg, 0, 2);
     let s2 = sbb(0, 0, carry());
-    id(7);
+    let k7 = id(7);
     let s3 = sbb(9, 0, carry());
-    if s0 != m || s1 != m || s2 != m || s3 != 8 || carry() != 0 { return 2; }
+    if s0 != m || s1 != m || s2 != m || s3 != 8 || k7 != 7 || carry() != 0 { return 2; }
     let c = 0;
     let x = adc(m, m, 1);
     c = carry();

@@ -14,8 +14,8 @@ var fatal_code: u64;
 
 fn add_atom(kind: u64) -> u64 {
     if n_atoms == MAX_ATOMS {
-        trap_fatal(45);
-        return 0;
+        let r = trap_fatal(45);
+        return r;
     }
     a_kind[n_atoms] = kind;
     n_atoms = n_atoms + 1;
