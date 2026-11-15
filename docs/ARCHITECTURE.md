@@ -858,6 +858,16 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/statetest.tl` | `st_ld8` | raw byte load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st8` | raw byte store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st64` | raw word store; @pre and a halting check keep word i inside the span |
+| `src-tl/exec/statetest.tl` | `st_alloc` | arena allocation; arena_alloc halts when the arena is full |
+| `src-tl/exec/statetest.tl` | `st_argv_raw` | argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes |
+| `src-tl/exec/statetest.tl` | `st_jstr` | json.tl: a string node's bytes start at j_in + j_start(n), inside the input |
+| `src-tl/exec/statetest.tl` | `st_j_name_add` | json.tl's j_name_add, not checked yet: registers a key name |
+| `src-tl/exec/statetest.tl` | `st_j_put_str` | json.tl's j_put_str, not checked yet: prints a string node |
+| `src-tl/exec/statetest.tl` | `st_j_hex_u64` | json.tl's j_hex_u64, not checked yet: a hex string node as u64 |
+| `src-tl/exec/statetest.tl` | `st_j_num` | json.tl's j_num, not checked yet: a number node's value |
+| `src-tl/exec/statetest.tl` | `st_er_root` | root.tl's er_root, not checked yet: the state root into the 32-byte buffer |
+| `src-tl/exec/statetest.tl` | `st_setup` | init.tl, root.tl and json.tl's init, not checked yet: allocate their tables once |
+| `src-tl/exec/statetest.tl` | `st_read_parse` | json.tl's j_read_stdin and j_parse, not checked yet: the parsed root node |
 | `src-tl/exec/tempo.tl` | `tp_cc_alloc` | arena allocation on first use |
 | `src-tl/exec/tempo.tl` | `tp_chh_alloc` | arena allocation on first use |
 | `src-tl/exec/tempo.tl` | `tp_cmiss_alloc` | arena allocation on first use |

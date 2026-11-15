@@ -88,14 +88,18 @@ fn st_names_init() -> u64 {
             break;
         }
         if c == '|' {
+            if s > i { rt_fatal(99); return 0; }
             let n = i - s;
-            let b = arena_alloc(n + 8);
+            if n > 64 { rt_fatal(99); return 0; }
+            let b = st_alloc(n + 8);
             let k = 0;
             while k < n fuel 64 {
-                store8(b + k, st_pool[s + k]);
+                let q = s + k;
+                if q >= 640 { rt_fatal(99); return 0; }
+                span_st8(b, n, k, st_pool[q]);
                 k = k + 1;
             }
-            j_name_add(b, n);
+            st_j_name_add(b, n);
             s = i + 1;
         }
         i = i + 1;
@@ -105,11 +109,12 @@ fn st_names_init() -> u64 {
 
 // argv[i] into an arena buffer; returns its length, buffer in st_t0.
 fn st_argv(i: u64) -> u64 {
-    let n = argv(i, st_arg, 0, 64);
-    let b = arena_alloc(72);
+    let n = st_argv_raw(i);
+    if n > 64 { rt_fatal(99); return 0; }
+    let b = st_alloc(72);
     let k = 0;
     while k < n fuel 64 {
-        store8(b + k, st_arg[k]);
+        span_st8(b, 72, k, st_arg[k]);
         k = k + 1;
     }
     st_t0 = b;
@@ -130,10 +135,11 @@ fn put_word(w: u64) -> u64 {
     put('0');
     put('x');
     let started = 0;
-    let k = 64;
-    while k > 0 fuel 64 {
-        k = k - 1;
-        let v = (load64(w + (k / 16) * 8) >> ((k % 16) * 4)) & 15;
+    let j = 0;
+    while j < 64 fuel 64 {
+        let k = 63 - j;
+        j = j + 1;
+        let v = (w_ld(w, k / 16) >> ((k % 16) * 4)) & 15;
         if v != 0 || started || k == 0 {
             put_hex_digit(v);
             started = 1;
@@ -188,12 +194,16 @@ const SM_LOGS = 14;
 
 // The test's short name: the key between "::" and "-fork_" when present.
 fn st_put_name() -> u64 {
-    let p = j_in + j_start(st_name);
+    let p = st_jstr(st_name);
     let l = j_len(st_name);
+    if l > J_STEPS { rt_fatal(99); return 0; }
     let s = 0;
     let i = 0;
-    while i + 1 < l fuel J_STEPS {
-        if load8(p + i) == ':' && load8(p + i + 1) == ':' {
+    while i < l fuel J_STEPS {
+        if i + 1 >= l {
+            break;
+        }
+        if st_b(p, l, i) == ':' && st_b(p, l, i + 1) == ':' {
             s = i + 2;
             break;
         }
@@ -201,16 +211,22 @@ fn st_put_name() -> u64 {
     }
     let e = l;
     i = s;
-    while i + 6 <= l fuel J_STEPS {
-        if load8(p + i) == '-' && load8(p + i + 1) == 'f' && load8(p + i + 2) == 'o' && load8(p + i + 3) == 'r' && load8(p + i + 4) == 'k' && load8(p + i + 5) == '_' {
+    while i < l fuel J_STEPS {
+        if i + 6 > l {
+            break;
+        }
+        if st_b(p, l, i) == '-' && st_b(p, l, i + 1) == 'f' && st_b(p, l, i + 2) == 'o' && st_b(p, l, i + 3) == 'r' && st_b(p, l, i + 4) == 'k' && st_b(p, l, i + 5) == '_' {
             e = i;
             break;
         }
         i = i + 1;
     }
     i = s;
-    while i < e fuel J_STEPS {
-        put(load8(p + i));
+    while i < l fuel J_STEPS {
+        if i >= e {
+            break;
+        }
+        put(st_b(p, l, i));
         i = i + 1;
     }
     return 0;
@@ -226,7 +242,7 @@ fn st_head(kind: u64) -> u64 {
     }
     put(' ');
     if st_bt != 0 {
-        j_put_str(st_bt);
+        st_j_put_str(st_bt);
         put(' ');
         st_put_name();
         return 0;
@@ -289,11 +305,13 @@ fn st_word(n: u64) -> u64 {
 
 fn st_load_pre(pre: u64) -> u64 {
     let n = j_len(pre);
+    if n > ST_ACCTS { rt_fatal(99); return 0; }
     let k = 0;
     while k < n fuel ST_ACCTS {
         let acct = j_val(pre, k);
         let i = acct_get(st_word(j_key(pre, k)));
-        acct_set_nonce(i, j_hex_u64(j_get(acct, K_NONCE)));
+        if i >= SX_MAXA { rt_fatal(99); return 0; }
+        acct_set_nonce(i, st_j_hex_u64(j_get(acct, K_NONCE)));
         j_hex_word(j_get(acct, K_BALANCE), acct_balance(i));
         let code = j_get(acct, K_CODE);
         let cl = j_hex_len(code);
@@ -302,6 +320,7 @@ fn st_load_pre(pre: u64) -> u64 {
         }
         let sto = j_get(acct, K_STORAGE);
         let m = j_len(sto);
+        if m > J_STEPS { rt_fatal(99); return 0; }
         let s = 0;
         while s < m fuel J_STEPS {
             sto_set(i, st_word(j_key(sto, s)), st_word(j_val(sto, s)));
@@ -356,12 +375,14 @@ fn st_load_tx(tx: u64) -> u64 {
     if j_kind(al) == J_ARR {
         ty = 1;
         let n = j_len(al);
+        if n > J_STEPS { rt_fatal(99); return 0; }
         let i = 0;
         while i < n fuel J_STEPS {
             let e = j_at(al, i);
             let j = tx_add_access(st_word(j_get(e, K_ADDRESS)));
             let keys = j_get(e, K_KEYS);
             let m = j_len(keys);
+            if m > J_STEPS { rt_fatal(99); return 0; }
             let q = 0;
             while q < m fuel J_STEPS {
                 tx_add_access_key(j, st_word(j_at(keys, q)));
@@ -378,6 +399,7 @@ fn st_load_tx(tx: u64) -> u64 {
     if bh != 0 {
         ty = 3;
         let n = j_len(bh);
+        if n > J_STEPS { rt_fatal(99); return 0; }
         let i = 0;
         while i < n fuel J_STEPS {
             tx_add_blob_hash(st_word(j_at(bh, i)));
@@ -390,6 +412,7 @@ fn st_load_tx(tx: u64) -> u64 {
         // EIP-7702 set-code tx: one tx_add_auth per tuple (yParity, else v).
         ty = 4;
         let n = j_len(au);
+        if n > J_STEPS { rt_fatal(99); return 0; }
         let i = 0;
         while i < n fuel J_STEPS {
             let e = j_at(au, i);
@@ -410,6 +433,7 @@ fn st_load_tx(tx: u64) -> u64 {
 // 1 when expected state (object) holds address word a.
 fn st_expected(state: u64, a: u64) -> u64 {
     let n = j_len(state);
+    if n > ST_ACCTS { rt_fatal(99); return 0; }
     let k = 0;
     while k < n fuel ST_ACCTS {
         j_hex_word(j_key(state, k), st_t1);
@@ -425,6 +449,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
 // and returns 1 on the first difference.
 fn st_compare(state: u64) -> u64 {
     let n = j_len(state);
+    if n > ST_ACCTS { rt_fatal(99); return 0; }
     let k = 0;
     while k < n fuel ST_ACCTS {
         let acct = j_val(state, k);
@@ -435,13 +460,14 @@ fn st_compare(state: u64) -> u64 {
             st_end();
             return 1;
         }
+        if f > SX_MAXA { rt_fatal(99); return 0; }
         let i = f - 1;
         if !acct_live(i) {
             st_fail_at(a, SM_DEAD);
             st_end();
             return 1;
         }
-        let wn = j_hex_u64(j_get(acct, K_NONCE));
+        let wn = st_j_hex_u64(j_get(acct, K_NONCE));
         if acct_nonce(i) != wn {
             st_fail_at(a, SM_NONCE);
             return st_got_want_num(acct_nonce(i), wn);
@@ -460,9 +486,10 @@ fn st_compare(state: u64) -> u64 {
         if cl > 0 {
             let cb = j_hex_bytes(code);
             let gb = acct_code(i);
+            if cl > J_STEPS { rt_fatal(99); return 0; }
             let c = 0;
             while c < cl fuel J_STEPS {
-                if load8(gb + c) != load8(cb + c) {
+                if span_ld8(gb, cl, c) != span_ld8(cb, cl, c) {
                     st_fail_at(a, SM_CODEBYTE);
                     put(' ');
                     put_num(c);
@@ -474,6 +501,7 @@ fn st_compare(state: u64) -> u64 {
         }
         let sto = j_get(acct, K_STORAGE);
         let m = j_len(sto);
+        if m > J_STEPS { rt_fatal(99); return 0; }
         let s = 0;
         let nz = 0;
         while s < m fuel J_STEPS {
@@ -487,14 +515,16 @@ fn st_compare(state: u64) -> u64 {
                 return st_got_want_word(st_t0, want);
             }
             if !w_is_zero(want) {
-                nz = nz + 1;
+                nz = wadd(nz, 1);
             }
             s = s + 1;
         }
-        if sto_count_nonzero(i) != nz {
+        let cn = sto_count_nonzero(i);
+        if cn != nz {
             // Find a non-zero slot the expectation lacks.
+            if cn > J_STEPS { rt_fatal(99); return 0; }
             let q = 0;
-            while q < sto_count_nonzero(i) fuel J_STEPS {
+            while q < cn fuel J_STEPS {
                 if sto_slot(i, q, st_t1, st_t2) == 0 {
                     break;
                 }
@@ -520,7 +550,7 @@ fn st_compare(state: u64) -> u64 {
                 q = q + 1;
             }
             st_fail_at(a, SM_STORAGE_EXTRA);
-            return st_got_want_num(sto_count_nonzero(i), nz);
+            return st_got_want_num(cn, nz);
         }
         k = k + 1;
     }
@@ -528,11 +558,12 @@ fn st_compare(state: u64) -> u64 {
     // n live accounts means none extra: skip the O(live * n) search (it
     // timed out on EEST Osaka eip7825 access lists of ~3900 addresses).
     let c = acct_count();
+    if c > SX_MAXA { rt_fatal(99); return 0; }
     let live = 0;
     let i = 0;
     while i < c fuel ST_ACCTS {
         if acct_live(i) {
-            live = live + 1;
+            live = wadd(live, 1);
         }
         i = i + 1;
     }
@@ -543,7 +574,7 @@ fn st_compare(state: u64) -> u64 {
     i = 0;
     while i < c fuel ST_ACCTS {
         if acct_live(i) {
-            live = live + 1;
+            live = wadd(live, 1);
             if live > n || !st_expected(state, acct_addr(i)) {
                 st_fail_at(acct_addr(i), SM_EXTRA);
                 st_end();
@@ -562,7 +593,7 @@ fn st_compare(state: u64) -> u64 {
 fn st_check_hashes(entry: u64) -> u64 {
     let h = j_get(entry, K_HASH);
     if h != 0 {
-        er_root(st_hbuf);
+        st_er_root(st_hbuf);
         w_from_be(st_t1, st_hbuf, 0, 32);
         j_hex_word(h, st_t2);
         if !w_eq(st_t1, st_t2) {
@@ -587,9 +618,9 @@ fn st_check_hashes(entry: u64) -> u64 {
 
 fn st_case(test: u64, entry: u64) -> u64 {
     let ix = j_get(entry, K_INDEXES);
-    st_d = j_num(j_get(ix, K_DATA));
-    st_g = j_num(j_get(ix, K_GAS));
-    st_v = j_num(j_get(ix, K_VALUE));
+    st_d = st_j_num(j_get(ix, K_DATA));
+    st_g = st_j_num(j_get(ix, K_GAS));
+    st_v = st_j_num(j_get(ix, K_VALUE));
     sx_reset();
     tx_reset();
     st_load_pre(j_get(test, K_PRE));
@@ -611,7 +642,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
         put(' ');
         st_msg(SM_AUTHS);
         st_end();
-        st_skip = st_skip + 1;
+        st_skip = wadd(st_skip, 1);
         return 0;
     }
     tx_set_fork(st_fork);
@@ -624,76 +655,110 @@ fn st_case(test: u64, entry: u64) -> u64 {
         put(' ');
         put_num(evm_unsupported);
         st_end();
-        st_skip = st_skip + 1;
+        st_skip = wadd(st_skip, 1);
         return 0;
     }
     let expect = j_get(entry, K_EXPECT);
     if expect != 0 && r == 0 {
         st_fail_at(0, SM_APPLIED);
         put(' ');
-        j_put_str(expect);
+        st_j_put_str(expect);
         st_end();
-        st_fail = st_fail + 1;
+        st_fail = wadd(st_fail, 1);
         return 0;
     }
     if expect == 0 && r != 0 {
         st_fail_at(0, SM_REJECTED);
         put_num(r);
         st_end();
-        st_fail = st_fail + 1;
+        st_fail = wadd(st_fail, 1);
         return 0;
     }
     if st_compare(j_get(entry, K_STATE)) {
-        st_fail = st_fail + 1;
+        st_fail = wadd(st_fail, 1);
         return 0;
     }
     if st_check_hashes(entry) {
-        st_fail = st_fail + 1;
+        st_fail = wadd(st_fail, 1);
         return 0;
     }
     st_head(0);
     st_end();
-    st_pass = st_pass + 1;
+    st_pass = wadd(st_pass, 1);
     return 0;
 }
 
 // Count mode: checks every "0x" string decodes; returns the number checked.
-fn st_check_hex(n: u64) -> u64 {
-    let k = j_kind(n);
+// A preorder walk of the tree at n with an explicit stack of open containers
+// (node, next child): json.tl caps a tree's depth at J_DEPTH, below ST_DEPTH,
+// and its size at J_NODE_CAP nodes.
+const ST_DEPTH = 1024;
+var st_stk_n: [u64; 1024];
+var st_stk_i: [u64; 1024];
+
+fn st_check_hex(root: u64) -> u64 {
     let c = 0;
-    if k == J_OBJ {
-        let m = j_len(n);
-        let i = 0;
-        while i < m fuel J_STEPS {
-            c = c + st_check_hex(j_val(n, i));
-            i = i + 1;
+    let sp = 0;
+    let n = root;
+    let v = 0;
+    while v <= J_NODE_CAP fuel 16777217 {
+        let k = j_kind(n);
+        if k == J_OBJ || k == J_ARR {
+            if sp >= ST_DEPTH { rt_fatal(99); return 0; }
+            st_stk_n[sp] = n;
+            st_stk_i[sp] = 0;
+            sp = sp + 1;
+        } else if k == J_STR {
+            let l = j_len(n);
+            if l >= 2 {
+                let p = st_jstr(n);
+                if span_ld8(p, l, 0) == '0' && span_ld8(p, l, 1) == 'x' {
+                    j_hex_digits(n);
+                    c = wadd(c, 1);
+                }
+            }
         }
-    } else if k == J_ARR {
-        let m = j_len(n);
-        let i = 0;
-        while i < m fuel J_STEPS {
-            c = c + st_check_hex(j_at(n, i));
-            i = i + 1;
+        // The next node: the next child of the innermost open container.
+        let next = 0;
+        let q = 0;
+        while q <= ST_DEPTH fuel 1025 {
+            if sp == 0 {
+                break;
+            }
+            if sp > ST_DEPTH { rt_fatal(99); return 0; }
+            let t = st_stk_n[sp - 1];
+            let i = st_stk_i[sp - 1];
+            if i < j_len(t) {
+                st_stk_i[sp - 1] = wadd(i, 1);
+                if j_kind(t) == J_OBJ {
+                    n = j_val(t, i);
+                } else {
+                    n = j_at(t, i);
+                }
+                next = 1;
+                break;
+            }
+            sp = sp - 1;
+            q = q + 1;
         }
-    } else if k == J_STR && j_len(n) >= 2 {
-        let p = j_in + j_start(n);
-        if load8(p) == '0' && load8(p + 1) == 'x' {
-            j_hex_digits(n);
-            c = 1;
+        if next == 0 {
+            return c;
         }
+        v = v + 1;
     }
-    return c;
+    rt_fatal(99);
+    return 0;
 }
 
 fn st_main() -> u64 {
-    exec_init();
-    er_init();
-    j_init();
+    st_setup();
     st_names_init();
     st_t0 = w_new();
     st_t1 = w_new();
     st_t2 = w_new();
-    st_hbuf = arena_alloc(64);
+    let hb = st_alloc(64);
+    if hb >= 140737488355328 { rt_fatal(99); return 0; }
+    st_hbuf = hb;
     if argc() < 2 {
         put_s('u', 's', 'a', 'g');
         put_s('e', ':', ' ', 's');
@@ -730,9 +795,9 @@ fn st_main() -> u64 {
         count = cl == j_klen[K_JCOUNT] && st_bytes_eq(st_t0, j_kaddr[K_JCOUNT], cl);
     }
     st_t0 = w_new();
-    j_read_stdin();
-    let root = j_parse();
+    let root = st_read_parse();
     let nt = j_len(root);
+    if nt > ST_CASES { rt_fatal(99); return 0; }
     let t = 0;
     let cases = 0;
     while t < nt fuel ST_CASES {
@@ -740,8 +805,9 @@ fn st_main() -> u64 {
         st_name = j_key(root, t);
         let post = j_get_buf(j_get(test, K_POST), fb, fl);
         let m = j_len(post);
+        if m > ST_CASES { rt_fatal(99); return 0; }
         if count {
-            cases = cases + m;
+            cases = wadd(cases, m);
             st_check_hex(test);
         } else {
             let e = 0;
@@ -784,6 +850,12 @@ fn st_main() -> u64 {
     return 1;
 }
 
+// Byte i of the span p[0..n), halting outside it.
+fn st_b(p: u64, n: u64, i: u64) -> u64 {
+    if i >= n { rt_fatal(99); return 0; }
+    return span_ld8(p, n, i);
+}
+
 // Byte access to a harness buffer p[0..n) (words: p[0..8n)): @pre and a halting check keep it inside.
 @trusted("raw byte load; @pre and a halting check keep i inside the span") @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); return 0; }
@@ -801,4 +873,48 @@ fn st_main() -> u64 {
     store64(p + i * 8, v);
     return 0;
 }
-@legacy;
+
+// Forwarders to the harness's unchecked or raw callees (json.tl, root.tl, init.tl, the runtime).
+@trusted("arena allocation; arena_alloc halts when the arena is full") fn st_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
+@trusted("argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes") fn st_argv_raw(i: u64) -> u64 {
+    return argv(i, st_arg, 0, 64);
+}
+
+@trusted("json.tl: a string node's bytes start at j_in + j_start(n), inside the input") fn st_jstr(n: u64) -> u64 {
+    return j_in + j_start(n);
+}
+
+@trusted("json.tl's j_name_add, not checked yet: registers a key name") fn st_j_name_add(b: u64, n: u64) -> u64 {
+    return j_name_add(b, n);
+}
+
+@trusted("json.tl's j_put_str, not checked yet: prints a string node") fn st_j_put_str(s: u64) -> u64 {
+    return j_put_str(s);
+}
+
+@trusted("json.tl's j_hex_u64, not checked yet: a hex string node as u64") fn st_j_hex_u64(n: u64) -> u64 {
+    return j_hex_u64(n);
+}
+
+@trusted("json.tl's j_num, not checked yet: a number node's value") fn st_j_num(n: u64) -> u64 {
+    return j_num(n);
+}
+
+@trusted("root.tl's er_root, not checked yet: the state root into the 32-byte buffer") fn st_er_root(out: u64) -> u64 {
+    return er_root(out);
+}
+
+@trusted("init.tl, root.tl and json.tl's init, not checked yet: allocate their tables once") fn st_setup() -> u64 {
+    exec_init();
+    er_init();
+    j_init();
+    return 0;
+}
+
+@trusted("json.tl's j_read_stdin and j_parse, not checked yet: the parsed root node") fn st_read_parse() -> u64 {
+    j_read_stdin();
+    return j_parse();
+}
