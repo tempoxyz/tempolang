@@ -74,11 +74,15 @@ fn ct_fp6_mul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 @slots(fe, d, a, b)
+@total
+@pre(d < BFP_NS12 && a < BFP_NS12 && b < BFP_NS12)
 fn ct_fp12_mul(d: u64, a: u64, b: u64) -> u64 {
     return ct_fp12_mul_tl(d, a, b);
 }
 
 @slots(fe, d, a)
+@total
+@pre(d < BFP_NS12 && a < BFP_NS12)
 fn ct_fp12_sqr(d: u64, a: u64) -> u64 {
     return ct_fp12_sqr_tl(d, a);
 }
@@ -126,11 +130,15 @@ fn ct_fp_sqrt_cand(d: u64, a: u64) -> u64 {
 }
 
 @slots(fe, d, a)
+@total
+@pre(d < BFP_NS12 && a < BFP_NS12)
 fn bp_cyc_sqr(d: u64, a: u64) -> u64 {
     return bp_cyc_sqr_tl(d, a);
 }
 
 @slots(fe, f, l)
+@total
+@pre(f < BFP_NS12 && l < BFP_NS12)
 fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
     return bp_fp12_mul_line_tl(f, l);
 }
