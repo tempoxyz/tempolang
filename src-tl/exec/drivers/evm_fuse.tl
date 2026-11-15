@@ -31,6 +31,26 @@ const FZ_CODE = 8192;     // the code buffer's size
 const FZ_BIG = 40000;     // the long PUSH run's buffer
 var fz_vec: [u8; 128] = "600356600560060100|6001600557808001005b00|6005565b0000|600160020100|610004565b00|600160075700005b00|80600100|";
 
+// The scratch buffers as spans for the checker.
+@trusted("fz_w is 0 or w_new() (main, its only assignment), a 32-byte word; halts on 0") @span(return, 32) fn fz_wp() -> u64 {
+    if fz_w == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return fz_w;
+}
+@trusted("fz_h is 0 or tz_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn fz_hp() -> u64 {
+    if fz_h == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return fz_h;
+}
+@trusted("fz_out is 0 or tz_alloc(4096) (main, its only assignment); halts on 0") @span(return, 4096) fn fz_outp() -> u64 {
+    if fz_out == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return fz_out;
+}
+// A kept copy from fz_kept (ev_pac_get) as an n-byte span: ev_pac_hit checks it lies in the
+// EV_PAC arena with length word n, so the padded copy at p holds n code bytes; halts otherwise.
+@trusted("ev_pac_hit(p, n) means p is an EV_PAC entry analysed for n bytes, whose padded code copy at p maps n bytes; halts unless it holds") @span(return, n) fn fz_pacp(p: u64, n: u64) -> u64 {
+    if ev_pac_hit(p, n) == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return p;
+}
+
 @total fn fz_next() -> u64 {
     fz_rng = wadd(wmul(fz_rng, 6364136223846793005), 1442695040888963407);
     return fz_rng >> 33;
@@ -52,15 +72,16 @@ fn fz_check(c: u64, id: u64) -> u64 {
     return 0;
 }
 
-// Runs code[0..n) at depth 0 with gas g, fused (tr 0) or not (tr 4).
-fn fz_run(code: u64, n: u64, g: u64, tr: u64) -> u64 {
+// Runs code[0..n) (code holds cap bytes) at depth 0 with gas g, fused (tr 0) or not (tr 4).
+@span(code, cap) fn fz_run(code: u64, cap: u64, n: u64, g: u64, tr: u64) -> u64 {
+    if n > cap { rt_fatal(SPAN_BAD); return 0; }
     ev_trace = tr;
     ev_halt_set = 0;
     ev_halt_op = 0;
     ev_halt_gas = 0;
     ev_halt_sp = 0;
     w_zero(fz_w);
-    let r = ev_exec_frame(EV_REC, code, n, fz_c, fz_s, fz_w, 0, 0, 0, g, 0);
+    let r = ev_exec_frame(EV_REC, code, n, fz_c, fz_s, fz_wp(), 0, 0, 0, g, 0);
     ev_trace = 0;
     return r;
 }
@@ -91,7 +112,7 @@ fn fz_same(r: u64) -> u64 {
     let m = ev_r_len;
     let i = 0;
     while i < n && i < m && i < 4096 fuel 4096 {
-        if span_ld8(ev_r_out, m, i) != span_ld8(fz_out, 4096, i) {
+        if span_ld8(ev_routp(m), m, i) != span_ld8(fz_outp(), 4096, i) {
             return 0;
         }
         i = i + 1;
@@ -99,11 +120,16 @@ fn fz_same(r: u64) -> u64 {
     return 1;
 }
 
+// fz_run on a kept copy p of n bytes (fz_kept), unfused.
+fn fz_runk(p: u64, n: u64, g: u64, tr: u64) -> u64 {
+    return fz_run(fz_pacp(p, n), n, n, g, tr);
+}
+
 // One gas limit, both ways, from code (the frame heap) and from p (kept).
-fn fz_pair(code: u64, p: u64, n: u64, g: u64) -> u64 {
-    fz_keep(fz_run(code, n, g, 4));
-    fz_check(fz_same(fz_run(code, n, g, 0)), 1);
-    fz_check(fz_same(fz_run(p, n, g, 0)), 2);
+@span(code, cap) fn fz_pair(code: u64, cap: u64, p: u64, n: u64, g: u64) -> u64 {
+    fz_keep(fz_run(code, cap, n, g, 4));
+    fz_check(fz_same(fz_run(code, cap, n, g, 0)), 1);
+    fz_check(fz_same(fz_runk(p, n, g, 0)), 2);
     return 0;
 }
 
@@ -280,13 +306,14 @@ fn fz_gen(code: u64) -> u64 {
     return n;
 }
 
-fn fz_kept(code: u64, n: u64) -> u64 {
+@span(code, cap) fn fz_kept(code: u64, cap: u64, n: u64) -> u64 {
+    if n > cap { rt_fatal(SPAN_BAD); return 0; }
     let i = 0;
     while i < 32 fuel 32 {
-        span_st8(fz_h, 32, i, fz_next() & 255);
+        span_st8(fz_hp(), 32, i, fz_next() & 255);
         i = i + 1;
     }
-    return ev_pac_get(fz_h, code, n);
+    return ev_pac_get(fz_hp(), code, n);
 }
 
 // The idx-th '|'-separated hex vector of fz_vec into code; its length.
@@ -332,31 +359,31 @@ fn main() -> u64 {
     // fixed vectors, fused (ev_trace 0)
     // PUSH1 3 JUMP | PUSH1 5 PUSH1 6 ADD STOP: 3 is a PUSH marked as a pair
     let n = fz_hex(code, 0);
-    fz_check(fz_run(code, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56, 10);
-    let p = fz_kept(code, n);
-    fz_check(fz_run(p, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56, 11);
+    fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56, 10);
+    let p = fz_kept(code, FZ_CODE, n);
+    fz_check(fz_runk(p, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56, 11);
     // PUSH1 1 PUSH1 5 JUMPI | DUP1 DUP1 ADD STOP: 5 is a DUP marked as a pair
     n = fz_hex(code, 1);
-    fz_check(fz_run(code, n, 1000, 0) == EV_ERR && ev_halt_op == 0x57, 12);
+    fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EV_ERR && ev_halt_op == 0x57, 12);
     // PUSH1 6 JUMP to a byte that is not a JUMPDEST: never a fused jump
     n = fz_hex(code, 2);
-    fz_check(fz_run(code, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56 && ev_halt_sp == 1, 13);
+    fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56 && ev_halt_sp == 1, 13);
     // PUSH1 1 PUSH1 2 ADD STOP: 9 gas; with 8 ADD runs out (sp 2, 2 left)
     n = fz_hex(code, 3);
-    fz_check(fz_run(code, n, 9, 0) == EV_OK && ev_r_gas == 0, 14);
-    fz_check(fz_run(code, n, 8, 0) == EV_ERR && ev_halt_op == 0x01 && ev_halt_sp == 2 && ev_halt_gas == 2, 15);
-    fz_check(fz_run(code, n, 5, 0) == EV_ERR && ev_halt_op == 0x60 && ev_halt_sp == 1 && ev_halt_gas == 2, 16);
+    fz_check(fz_run(code, FZ_CODE, n, 9, 0) == EV_OK && ev_r_gas == 0, 14);
+    fz_check(fz_run(code, FZ_CODE, n, 8, 0) == EV_ERR && ev_halt_op == 0x01 && ev_halt_sp == 2 && ev_halt_gas == 2, 15);
+    fz_check(fz_run(code, FZ_CODE, n, 5, 0) == EV_ERR && ev_halt_op == 0x60 && ev_halt_sp == 1 && ev_halt_gas == 2, 16);
     // PUSH2 4 JUMP JUMPDEST STOP: 3 + 8 + 1 gas; with 11 the JUMPDEST runs out
     n = fz_hex(code, 4);
-    fz_check(fz_run(code, n, 12, 0) == EV_OK && ev_r_gas == 0, 17);
-    fz_check(fz_run(code, n, 11, 0) == EV_ERR && ev_halt_op == 0x5b && ev_halt_gas == 0, 18);
+    fz_check(fz_run(code, FZ_CODE, n, 12, 0) == EV_OK && ev_r_gas == 0, 17);
+    fz_check(fz_run(code, FZ_CODE, n, 11, 0) == EV_ERR && ev_halt_op == 0x5b && ev_halt_gas == 0, 18);
     // PUSH1 1 PUSH1 7 JUMPI ... JUMPDEST STOP: 3 + 3 + 10 + 1
     n = fz_hex(code, 5);
-    fz_check(fz_run(code, n, 17, 0) == EV_OK && ev_r_gas == 0, 19);
-    fz_check(fz_run(code, n, 16, 0) == EV_ERR && ev_halt_op == 0x5b, 20);
+    fz_check(fz_run(code, FZ_CODE, n, 17, 0) == EV_OK && ev_r_gas == 0, 19);
+    fz_check(fz_run(code, FZ_CODE, n, 16, 0) == EV_ERR && ev_halt_op == 0x5b, 20);
     // DUP1 on an empty stack, fused with the PUSH after it: underflow at DUP1
     n = fz_hex(code, 6);
-    fz_check(fz_run(code, n, 100, 0) == EV_ERR && ev_halt_op == 0x80 && ev_halt_sp == 0, 21);
+    fz_check(fz_run(code, FZ_CODE, n, 100, 0) == EV_ERR && ev_halt_op == 0x80 && ev_halt_sp == 0, 21);
     // 1023 PCs (not fused), then PUSH1 PUSH1 (DUP1 PUSH1): the second overflows
     // the stack, so the pair is not fused
     let q = 0;
@@ -375,26 +402,26 @@ fn main() -> u64 {
         n = fz_b(code, n, 0x60);
         n = fz_b(code, n, 1);
         n = fz_b(code, n, 0x00);
-        fz_check(fz_run(code, n, 100000, 0) == EV_ERR && ev_halt_op == 0x60 && ev_halt_sp == 1024, 23 + q);
+        fz_check(fz_run(code, FZ_CODE, n, 100000, 0) == EV_ERR && ev_halt_op == 0x60 && ev_halt_sp == 1024, 23 + q);
         q = q + 1;
     }
     // random programs at a sweep of gas limits, fused against unfused
     let k = 0;
     while k < 400 fuel 400 {
         n = fz_gen(code);
-        p = fz_kept(code, n);
+        p = fz_kept(code, FZ_CODE, n);
         let g = 0;
         let it = 0;
         while g < 2000 && it < 2000 fuel 2000 {
             it = it + 1;
-            fz_pair(code, p, n, g);
+            fz_pair(code, FZ_CODE, p, n, g);
             if g < 64 {
                 g = g + 1;
             } else {
                 g = wadd(g, 13 + fz_next() % 40);
             }
         }
-        fz_pair(code, p, n, 100000);
+        fz_pair(code, FZ_CODE, p, n, 100000);
         k = k + 1;
     }
     // a PUSH run long enough that the jump pairs overflow ev_an_build's list:
@@ -416,10 +443,10 @@ fn main() -> u64 {
     n = fz_bb(big, FZ_BIG, n, 0x60);
     n = fz_bb(big, FZ_BIG, n, 1);
     n = fz_bb(big, FZ_BIG, n, 0x56);
-    p = fz_kept(big, n);
-    fz_pair(big, p, n, 10000000);
+    p = fz_kept(big, FZ_BIG, n);
+    fz_pair(big, FZ_BIG, p, n, 10000000);
     fz_check(fz_r == EV_ERR && fz_hop == 0x56, 25);
-    fz_pair(big, p, n, 50000);
+    fz_pair(big, FZ_BIG, p, n, 50000);
     if fz_bad != 0 {
         put('F');
         put('A');
