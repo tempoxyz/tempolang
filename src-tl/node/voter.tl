@@ -680,12 +680,9 @@ var vt_rx_next: u64;
 var vt_n_rxsave: u64;
 var vt_n_rxhit: u64;
 
-fn vt_rx_save(d32: u64, reached: u64) -> u64 {
-    if VT_RX == 0 || vt_wants_receipts() == 0 || imp_kept_over == 1 || imp_exec_reached < 2 {
-        return 0;
-    }
-    let n = imp_kept_n;
-    let need = n * 64 + imp_kept_used + 8;
+// The next entry, emptied, with room for need bytes: its index, VT_RXN
+// when none could be mapped.
+fn vt_rx_slot(need: u64) -> u64 {
     let e = vt_rx_next;
     vt_rx_ok[e] = 0;
     if need > vt_rx_cap[e] {
@@ -699,10 +696,22 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
         }
         let m = mmap(cap);
         if m == 0 {
-            return 0;
+            return VT_RXN;
         }
         vt_rx_mem[e] = m;
         vt_rx_cap[e] = cap;
+    }
+    return e;
+}
+
+fn vt_rx_save(d32: u64, reached: u64) -> u64 {
+    if VT_RX == 0 || vt_wants_receipts() == 0 || imp_kept_over == 1 || imp_exec_reached < 2 {
+        return 0;
+    }
+    let n = imp_kept_n;
+    let e = vt_rx_slot(n * 64 + imp_kept_used + 8);
+    if e == VT_RXN {
+        return 0;
     }
     let m = vt_rx_mem[e];
     mem_copy(m, imp_senders, n * 32);
@@ -716,6 +725,62 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     vt_rx_ok[e] = 1;
     vt_rx_next = (e + 1) % VT_RXN;
     vt_n_rxsave = vt_n_rxsave + 1;
+    return 1;
+}
+
+// The kept receipts of block d32 for another process (node/propose.tl's
+// forked build hands its block's back with its write set): at out (cap
+// bytes) a 32-byte header (block number + 1, transactions, log bytes, how
+// far execution got) then the entry's bytes; the length, 0 when none is
+// kept or it does not fit.
+fn vt_rx_put(d32: u64, out: u64, cap: u64) -> u64 {
+    if VT_RX == 0 {
+        return 0;
+    }
+    let e = 0;
+    while e < VT_RXN fuel 4 {
+        if vt_rx_ok[e] == 1 && mem_eq(bufaddr(vt_rx_dig) + 32 * e, d32, 32) == 1 {
+            let b = vt_rx_n[e] * 64 + vt_rx_used[e];
+            if 32 + b > cap {
+                return 0;
+            }
+            store64(out, vt_rx_num[e]);
+            store64(out + 8, vt_rx_n[e]);
+            store64(out + 16, vt_rx_used[e]);
+            store64(out + 24, vt_rx_reached[e]);
+            mem_copy(out + 32, vt_rx_mem[e], b);
+            return 32 + b;
+        }
+        e = e + 1;
+    }
+    return 0;
+}
+
+// vt_rx_put's bytes (len at p) kept as block d32's receipts, as vt_rx_save
+// keeps an execution's: 1 kept.
+var vt_n_rxtake: u64;
+fn vt_rx_take(d32: u64, p: u64, len: u64) -> u64 {
+    if VT_RX == 0 || vt_wants_receipts() == 0 || len < 32 {
+        return 0;
+    }
+    let n = load64(p + 8);
+    let used = load64(p + 16);
+    if n > IMP_MAX_TX || used > IMP_KEPT_CAP || 32 + n * 64 + used != len {
+        return 0;
+    }
+    let e = vt_rx_slot(n * 64 + used + 8);
+    if e == VT_RXN {
+        return 0;
+    }
+    mem_copy(vt_rx_mem[e], p + 32, n * 64 + used);
+    mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
+    vt_rx_num[e] = load64(p);
+    vt_rx_n[e] = n;
+    vt_rx_used[e] = used;
+    vt_rx_reached[e] = load64(p + 24);
+    vt_rx_ok[e] = 1;
+    vt_rx_next = (e + 1) % VT_RXN;
+    vt_n_rxtake = vt_n_rxtake + 1;
     return 1;
 }
 
@@ -746,14 +811,37 @@ fn vt_rx_load(d32: u64) -> u64 {
     return 0;
 }
 
+// The last vt_fin_ovl's time in us, by part (node/val_glue.tl prints them
+// on a "TK" line under TL_TRACE): executions for receipts (vt_cm_rx, and
+// the blocks executed, vt_cm_nrx), ovl_commit (vt_cm_ovl), decode and
+// mempool (vt_cm_mp), the RPC's block store (vt_cm_rpc), pruning and
+// rewinding (vt_cm_tail); vt_cm_ntx transactions committed.
+var vt_cm_rx: u64;
+var vt_cm_nrx: u64;
+var vt_cm_ovl: u64;
+var vt_cm_mp: u64;
+var vt_cm_rpc: u64;
+var vt_cm_tail: u64;
+var vt_cm_ntx: u64;
+
 // node_finalized on the full state: the n blocks of vt_chain are committed
 // from their overlays (executing those that have none), each executed once
 // more on the committed state when the RPC wants its receipts and its own
 // execution's were not kept (vt_rx_load).
 @effect(final) fn vt_fin_ovl(n: u64) -> u64 {
+    vt_cm_rx = 0;
+    vt_cm_nrx = 0;
+    vt_cm_ovl = 0;
+    vt_cm_mp = 0;
+    vt_cm_rpc = 0;
+    vt_cm_tail = 0;
+    vt_cm_ntx = 0;
+    let t0 = imp_now_us();
     let e = vt_at(n, 0, 0);
     let rx = vt_wants_receipts();
     let i = 0;
+    let t1 = imp_now_us();
+    vt_cm_rx = t1 - t0;
     while e == 0 && i < n fuel VT_DEPTH {
         let c = vt_chain[i];
         let d = vt_dig + c * 32;
@@ -765,6 +853,7 @@ fn vt_rx_load(d32: u64) -> u64 {
         if kept == 0 && (rx == 1 || ovl_has(d) == 0) {
             // on the committed state: kept again when it had no overlay
             // (none was free), else executed for its receipts only
+            vt_cm_nrx = vt_cm_nrx + 1;
             state_abort();
             if ovl_open(vt_tip) != IF_OK {
                 e = U_CAP;
@@ -780,21 +869,30 @@ fn vt_rx_load(d32: u64) -> u64 {
             }
             state_abort();
         }
+        let t2 = imp_now_us();
+        vt_cm_rx = vt_cm_rx + (t2 - t1);
         if e == 0 && ovl_commit(d) != IF_OK {
             e = U_CAP;
         }
         if e != 0 {
             break;
         }
+        let t3 = imp_now_us();
+        vt_cm_ovl = vt_cm_ovl + (t3 - t2);
         vt_code[c] = 0;
         if mp_on == 1 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
+            vt_cm_ntx = vt_cm_ntx + pl[fld(0, B_TXS)];
             mp_tr_num = vt_num[c];
             mp_seen(0);
         }
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
         vt_n_final = vt_n_final + 1;
+        let t4 = imp_now_us();
+        vt_cm_mp = vt_cm_mp + (t4 - t3);
         vt_committed(c);
+        t1 = imp_now_us();
+        vt_cm_rpc = vt_cm_rpc + (t1 - t4);
         i = i + 1;
     }
     if e != 0 {
@@ -806,6 +904,7 @@ fn vt_rx_load(d32: u64) -> u64 {
     vt_free_below();
     vt_prune();
     vt_rewind();
+    vt_cm_tail = imp_now_us() - t1;
     return 0;
 }
 
