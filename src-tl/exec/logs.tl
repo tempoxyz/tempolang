@@ -153,9 +153,10 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // Word j (little-endian limb) of stack topic t: the stack word ev_a(2 + t).
-@trusted("lg_add runs at LOG0..LOG4, whose stack height ev_run checked against ev_tab: cf_sp >= 2 + ntop > 2 + t, so ev_a(2 + t) is a 32-byte slot of the frame's stack") fn lg_stkw(t: u64, j: u64) -> u64 {
+@trusted("cf_stk is 0 or ev_frame_enter's stack base, with 32 * 2048 bytes above it (EV_STKB); halts on cf_stk == 0, t >= 4, j >= 4 or unless 3 + t <= cf_sp <= 1024, so ev_a(2 + t) = cf_stk + 32 * (cf_sp - 3 - t) is a 32-byte slot of that stack") fn lg_stkw(t: u64, j: u64) -> u64 {
     if t >= 4 { rt_fatal(93); return 0; }
     if j >= 4 { rt_fatal(93); return 0; }
+    if cf_stk == 0 || cf_sp < 3 + t || cf_sp > 1024 { rt_fatal(93); return 0; }
     return span_ld64(ev_a(2 + t), 4, j);
 }
 

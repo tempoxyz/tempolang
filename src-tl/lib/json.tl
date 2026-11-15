@@ -1306,9 +1306,22 @@ fn j_len(n: u64) -> u64 {
 }
 
 // Child id i of container node id: field 2 of its record is the byte
-// offset of its ids in j_kids (j_pop_to). Halts past the mapping, so a
-// forged field 2 reads only j_kids.
+// offset of its ids in j_kids (j_pop_to). Halts unless id is an array or
+// object and i is below its child count (field 1, doubled for an object's
+// key and value), and past the mapping, so a forged field 2 reads only j_kids.
 fn j_kid(id: u64, i: u64) -> u64 {
+    let k = j_kind(id);
+    let c = span_ld64(j_node(id), 4, 1);
+    if (k != J_ARR && k != J_OBJ) || c > J_STACK_CAP {
+        return rt_fatal(2);
+    }
+    let w = c;
+    if k == J_OBJ {
+        w = 2 * c;
+    }
+    if i >= w {
+        return rt_fatal(2);
+    }
     let at = span_ld64(j_node(id), 4, 2);
     if at > J_STK_BYTES || i >= J_STACK_CAP {
         return rt_fatal(2);
