@@ -119,6 +119,8 @@ fn ct_fp_inv(d: u64, a: u64) -> u64 {
 }
 
 @slots(fe, d, a)
+@total
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_sqrt_cand(d: u64, a: u64) -> u64 {
     return ct_fp_sqrt_cand_tl(d, a);
 }
@@ -161,6 +163,8 @@ fn g2_mul_absx_jac(d: u64, a: u64, t: u64) -> u64 {
 }
 
 @slots(fe, d, b)
+@total
+@pre(lvl >= 1 && lvl <= 2 && d < BFP_NS7 && b < BFP_NS6)
 fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
     if lvl == 1 {
         return h2c_mul_jac_tl(1, d, b, H_EFF_G1);

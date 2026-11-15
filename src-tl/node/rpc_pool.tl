@@ -2332,17 +2332,17 @@ var pl_zero: [u8; 32];
     }
     store8(pl_tmp, '{');
     let o = 1;
-    let q = rq_ws(p + 1, e);
+    let q = rq_ws(p + 1, e - (p + 1));
     let first = 1;
     while q < e && load8(q) == '"' fuel 4096 {
-        let ke = rq_str_end(q, e);
+        let ke = rq_str_end(q, e - q);
         if ke == 0 {
             return 0;
         }
         let kn = ke - q - 2;
-        let c = rq_ws(ke, e);
-        let vs = rq_ws(c + 1, e);
-        let ve = rq_skip(vs, e);
+        let c = rq_ws(ke, e - ke);
+        let vs = rq_ws(c + 1, e - (c + 1));
+        let ve = rq_skip(vs, e - vs);
         if ve == 0 {
             return 0;
         }
@@ -2367,9 +2367,9 @@ var pl_zero: [u8; 32];
             }
             first = 0;
         }
-        q = rq_ws(ve, e);
+        q = rq_ws(ve, e - ve);
         if q < e && load8(q) == ',' {
-            q = rq_ws(q + 1, e);
+            q = rq_ws(q + 1, e - (q + 1));
         }
     }
     store8(pl_tmp + o, '}');
