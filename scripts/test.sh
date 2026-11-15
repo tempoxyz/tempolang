@@ -127,6 +127,20 @@ done
 if [ "$ncaps" != 9 ]; then bad "build tlc_pcaps" "$ncaps of 9 bound edits applied"
 elif build tlc_pcaps "$@"; then ! grp core || ok "build tlc_pcaps"
 else bad "build tlc_pcaps" "$(head -c 300 "$T/tlc_pcaps.err")"; fi
+# tlc_acap: tlc with x86.tl's ASM_CAP and elf.tl's ELF_CODE_CAP at 4 MiB
+# (the real ones are 8 MiB), so fuzz_tlc's t0lim program reaches the code
+# limit with few enough tokens and loops; both edits must apply.
+ncaps=0
+for f in x86 elf; do
+  CAPS='ASM_CAP=4194304 ELF_CODE_CAP=4194304' perl -pe 'BEGIN { for (split / /, $ENV{CAPS}) { /(\w+)=(\d+)/; $v{$1} = $2 } } s/^const (\w+) = \d+;/exists $v{$1} ? "const $1 = $v{$1};" : $&/e' "src-tl/$f.tl" > "$T/acap_$f.tl"
+  ncaps=$((ncaps + $(diff "src-tl/$f.tl" "$T/acap_$f.tl" | grep -c '^>')))
+done
+set --; for f in $(cat src-tl/tlc.files); do
+  case $f in x86.tl|elf.tl) set -- "$@" "$T/acap_$f" ;; *) set -- "$@" "src-tl/$f" ;; esac
+done
+if [ "$ncaps" != 2 ]; then bad "build tlc_acap" "$ncaps of 2 bound edits applied"
+elif build tlc_acap "$@"; then ! grp core || ok "build tlc_acap"
+else bad "build tlc_acap" "$(head -c 300 "$T/tlc_acap.err")"; fi
 took builds
 fi
 
