@@ -139,7 +139,7 @@ var snap_every: u64;   // P line: a snapshot after every block number divisible 
 var snap_bad: u64;     // a block was not all ok: no more snapshots
 var snap_last: u64;    // block of the last snapshot written or loaded
 var fin_mode: u64;     // a K or Z line came: hold blocks without a verified certificate
-var pend_n: u64;       // held blocks (a run, oldest first)
+@capacity(PEND_MAX, drop) var pend_n: u64;       // held blocks (a run, oldest first)
 var pend_num: [u64; PEND_MAX];
 var pend_off: [u64; PEND_MAX];   // its blk line in pend_buf
 var pend_len: [u64; PEND_MAX];

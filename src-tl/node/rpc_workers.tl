@@ -36,7 +36,7 @@ var rwp_npoll: u64;
 var rwp_sgen: [u64; 64];     // the generation of each socket's worker
 var rwp_rr: u64;
 var rwp_ka: [u64; 120];      // in a worker: kept connections + 1
-var rwp_nka: u64;
+@capacity(RWP_KA, drop) var rwp_nka: u64;
 var rwp_conn: [u8; 24] = "connection:";
 var rwp_close: [u8; 8] = "close";
 var rwp_h11: [u8; 16] = "HTTP/1.1";
@@ -268,8 +268,12 @@ fn rwp_reap() -> u64 {
 fn rwp_one(c: u64, i: u64) -> u64 {
     if rh_serve(c) == 4 {
         if i == RWP_KA {
-            rwp_ka[rwp_nka] = c + 1;
-            rwp_nka = rwp_nka + 1;
+            if rwp_nka < RWP_KA {
+                rwp_ka[rwp_nka] = c + 1;
+                rwp_nka = rwp_nka + 1;
+            } else {
+                syscall6(3, c, 0, 0, 0, 0, 0);
+            }
         }
         return 0;
     }
