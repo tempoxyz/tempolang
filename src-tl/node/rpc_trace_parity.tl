@@ -759,7 +759,7 @@ fn rpt_types_parse(i: u64) -> u64 {
     if i >= rpc_np || rpc_pl[i] == 0 || load8(rpc_pa[i]) != '[' {
         return 1;
     }
-    let c = rq_elems(rpc_pa[i], rpc_pa[i] + rpc_pl[i]);
+    let c = rq_elems(rpc_pa[i], rpc_pl[i]);
     if c == 4294967295 || c > 8 {
         return 1;
     }
@@ -809,7 +809,7 @@ fn m_ptrace_tx(mode: u64) -> u64 {
         if rpc_np < 2 || rpc_pl[1] == 0 || load8(rpc_pa[1]) != '[' {
             return rpc_inv();
         }
-        let c = rq_elems(rpc_pa[1], rpc_pa[1] + rpc_pl[1]);
+        let c = rq_elems(rpc_pa[1], rpc_pl[1]);
         if c == 4294967295 || c > 64 {
             return rpc_inv();
         }
@@ -937,7 +937,7 @@ fn rpt_block_nf(i: u64) -> u64 {
 }
 
 fn rpt_addr_list(o: u64, oe: u64, k: u64, list: u64) -> u64 {
-    if rq_get(o, oe, k) == 0 {
+    if rq_get(o, oe - o, k) == 0 {
         return 0;
     }
     if rq_vn == 4 && load8(rq_vo) == 'n' {
@@ -946,7 +946,7 @@ fn rpt_addr_list(o: u64, oe: u64, k: u64, list: u64) -> u64 {
     if load8(rq_vo) != '[' {
         return RS_NONE;
     }
-    let c = rq_elems(rq_vo, rq_vo + rq_vn);
+    let c = rq_elems(rq_vo, rq_vn);
     if c == 4294967295 || c > 256 {
         return RS_NONE;
     }
@@ -977,22 +977,22 @@ fn m_ptrace_filter() -> u64 {
     if rpt_fan == RS_NONE || rpt_tan == RS_NONE {
         return rpc_inv();
     }
-    if rq_get(o, oe, rk_after) == 1 {
+    if rq_get(o, oe - o, rk_after) == 1 {
         rpt_after = rq_qty(rq_vo, rq_vn);
         if rq_bad == 1 { rpt_after = rq_num_or(rq_vo, rq_vn); }
     }
-    if rq_get(o, oe, rk_count) == 1 {
+    if rq_get(o, oe - o, rk_count) == 1 {
         rpt_count = rq_qty(rq_vo, rq_vn);
         if rq_bad == 1 { rpt_count = rq_num_or(rq_vo, rq_vn); }
     }
     let from = 0;
     let to = rs_head;
-    if rq_get(o, oe, rk_fromBlock2) == 1 {
+    if rq_get(o, oe - o, rk_fromBlock2) == 1 {
         rpc_sel_tag(rq_vo, rq_vn);
         if rpc_bad == 1 { return rpc_inv(); }
         from = rpc_sel_num;
     }
-    if rq_get(o, oe, rk_toBlock2) == 1 {
+    if rq_get(o, oe - o, rk_toBlock2) == 1 {
         rpc_sel_tag(rq_vo, rq_vn);
         if rpc_bad == 1 { return rpc_inv(); }
         to = rpc_sel_num;

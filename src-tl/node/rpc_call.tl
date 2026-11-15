@@ -348,7 +348,7 @@ var rc_m_dboth: [u8; 64] = "both \"data\" and \"input\" are set and not equal";
 
 // The value of key k in o..oe when present and not null (rq_vo / rq_vn).
 fn rc_get(o: u64, oe: u64, k: u64) -> u64 {
-    if rq_get(o, oe, k) == 0 {
+    if rq_get(o, oe - o, k) == 0 {
         return 0;
     }
     if rq_vn == 4 && rq_eq(rq_vo, 4, rc_lnull) == 1 {
@@ -380,7 +380,7 @@ fn rc_parse(o: u64, oe: u64) -> u64 {
     rc_al_n = 0;
     rc_ak_n = 0;
     let i = 0;
-    let p = rq_ws(o, oe);
+    let p = rq_ws(o, oe - o);
     if p >= oe || load8(p) != '{' {
         return rpc_fail(1, 32602, rc_m_badp);
     }
@@ -437,7 +437,7 @@ fn rc_parse(o: u64, oe: u64) -> u64 {
     }
     if rc_get(o, oe, rc_k_al) == 1 {
         let ae = rq_vo + rq_vn;
-        let na = rq_elems(rq_vo, ae);
+        let na = rq_elems(rq_vo, ae - rq_vo);
         if na == 4294967295 || na > RC_ALMAX {
             return rpc_fail(1, 32602, rc_m_badp);
         }
@@ -457,7 +457,7 @@ fn rc_parse(o: u64, oe: u64) -> u64 {
             rc_al_k0[i] = rc_ak_n;
             rc_al_kn[i] = 0;
             if rc_get(eo, ee, rc_k_keys) == 1 {
-                let nk = rq_elems(rq_vo, rq_vo + rq_vn);
+                let nk = rq_elems(rq_vo, rq_vn);
                 if nk == 4294967295 || nk > 64 || rc_ak_n + nk > RC_AKMAX {
                     return rpc_fail(1, 32602, rc_m_badp);
                 }
@@ -535,7 +535,7 @@ fn rc_parse_aa(o: u64, oe: u64) -> u64 {
         rc_aa = 1;
     }
     if rc_get(o, oe, rc_k_calls) == 1 {
-        let nc = rq_elems(rq_vo, rq_vo + rq_vn);
+        let nc = rq_elems(rq_vo, rq_vn);
         if nc == 4294967295 || nc > RC_CMAX - 1 {
             return rpc_fail(1, 32602, rc_m_badp);
         }
@@ -562,7 +562,7 @@ fn rc_parse_aa(o: u64, oe: u64) -> u64 {
             if hvv == 2 {
                 return rpc_fail(1, 32602, rc_m_badp);
             }
-            if hvv == 0 && rq_get(co, ce, rc_k_value) == 0 {
+            if hvv == 0 && rq_get(co, ce - co, rc_k_value) == 0 {
                 // Call { to, value, input }: value is required (serde)
                 rpc_fail(1, 32602, rc_m_invp);
                 if rpc_req_base != 0 && ce > rpc_req_base {
