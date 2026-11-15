@@ -267,7 +267,7 @@ fn pl_nib(d: u64) -> u64 {
     return 'a' + d - 10;
 }
 
-fn pl_m_hex(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 4096) fn pl_m_hex(p: u64, n: u64) -> u64 {
     pl_m_b('0');
     pl_m_b('x');
     let i = 0;

@@ -631,7 +631,7 @@ fn witness_node(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn ws_is_zero(p: u64, n: u64) -> u64 {
+@total @span(p, n) @pre(n <= 64) fn ws_is_zero(p: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         if load8(p + i) != 0 {
@@ -1053,7 +1053,7 @@ fn ws_root(out32: u64) -> u64 {
 }
 
 
-fn ws_hex(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 64) fn ws_hex(p: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         let b = load8(p + i);
@@ -1112,6 +1112,8 @@ fn ovl_on() -> u64 { return 0; }
 fn ovl_has(d32: u64) -> u64 { return 0; }
 fn ovl_max() -> u64 { return 0; }
 fn ovl_nth(i: u64) -> u64 { return 0; }
+fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 { return 18446744073709551615; }
+fn ovl_load(p: u64, n: u64) -> u64 { return IF_INVALID; }
 fn ovl_home() -> u64 { return IF_OK; }
 fn ovl_head(d32: u64) -> u64 { return IF_OK; }
 fn ovl_open(d32: u64) -> u64 { return IF_INVALID; }

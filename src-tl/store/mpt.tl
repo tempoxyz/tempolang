@@ -342,11 +342,20 @@ fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
     let p = pay;
     let first = mpt_e(lo);
     if hi - lo == 1 {
-        p = p + mpt_hp(p, first, d, mpt_kn(first), 1);
-        p = p + rlp_put_bytes(p, load64(mpt_val + 8 * first), load64(mpt_vlen + 8 * first));
-        let w = mpt_wrap(out, pay, p - pay);
+        // a leaf: its path and the value's header at pay, then the list
+        // header, those and the value written once at out
+        let v = load64(mpt_val + 8 * first);
+        let vl = load64(mpt_vlen + 8 * first);
+        let hw = mpt_hp(pay, first, d, mpt_kn(first), 1);
+        let vh = 0;
+        if vl != 1 || load8(v) >= 0x80 {
+            vh = rlp_put_hdr(pay + hw, 0x80, vl);
+        }
+        let h = rlp_put_hdr(out, 0xc0, hw + vh + vl);
+        rlp_copy(out + h, pay, hw + vh);
+        rlp_copy(out + h + hw + vh, v, vl);
         mpt_sp = save;
-        return w;
+        return h + hw + vh + vl;
     }
     let last = mpt_e(hi - 1);
     let c = d;
@@ -376,7 +385,12 @@ fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
         has_value = 1;
         i = lo + 1;
     }
-    let child = mpt_alloc(mpt_node_max);
+    // the children built here are hashed together (keccak256_many) once
+    // all are encoded, each into its own buffer
+    let qs = mpt_alloc(8 * 16);
+    let ql = mpt_alloc(8 * 16);
+    let qd = mpt_alloc(8 * 16);
+    let nq = 0;
     let nb = 0;
     while nb < 16 fuel 16 {
         let j = i;
@@ -394,11 +408,27 @@ fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
             let r = mpt_lc + 40 * i;
             p = p + rlp_copy(p, r + 1, load8(r));
         } else {
+            let child = mpt_alloc(mpt_node_max);
             let cl = mpt_build(i, j, d + 1, child);
-            p = p + mpt_ref(p, child, cl);
+            mpt_sp = child + (cl + 7) / 8 * 8;
+            if cl < 32 {
+                p = p + rlp_copy(p, child, cl);
+            } else {
+                store8(p, 0xa0);
+                store64(qs + 8 * nq, child);
+                store64(ql + 8 * nq, cl);
+                store64(qd + 8 * nq, p + 1);
+                nq = nq + 1;
+                p = p + 33;
+            }
         }
         i = j;
         nb = nb + 1;
+    }
+    if nq == 1 {
+        st_keccak256(load64(qs), load64(ql), load64(qd));
+    } else if nq > 1 {
+        keccak256_many(nq, qs, ql, qd);
     }
     if i != hi {
         exit(73);

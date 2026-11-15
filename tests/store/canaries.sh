@@ -77,6 +77,11 @@ mutant compact_group_scatter state.tl 's/store64\(st_srt2 \+ 8 \* at, s\);/store
 # A parallel rebuild's subtries keep their first nibble (keys of 64, not 63).
 mutant par_subtrie_nibble state.tl 's/mm_put\(st_nibbles\(s2 \+ ST_S_HSLOT\) \+ 1, 63, v, w\);/mm_put(st_nibbles(s2 + ST_S_HSLOT), 64, v, w);/'
 mutant flush_level_order mpt_mem.tl 's/        mm_hash_batch\(\);\n        lo = hi;/        lo = hi;/'
+# The sync's key-ordered pass loses records (every one lands on the first).
+mutant sync_order_scatter state.tl 's/store64\(st_dsrt \+ 8 \* at, e\);/store64(st_dsrt + 8 * at, load64(src));/'
+# A branch's batched child hashes are never computed (its references keep
+# whatever the scratch held).
+mutant branch_batch_unhashed mpt.tl 's/        keccak256_many\(nq, qs, ql, qd\);\n//'
 # RLP: the declared length is not checked against the bytes present.
 mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_E_SHORT;\n    \}\n//'
 # (A bound computed as off + len cannot wrap here: rlp.tl rejects length

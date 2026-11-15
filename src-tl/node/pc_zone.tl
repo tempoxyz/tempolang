@@ -516,7 +516,7 @@ fn zc_rec_lt(a: u64, b: u64) -> u64 {
     return load64(a + 8) < load64(b + 8);
 }
 
-fn zc_rec_swap(a: u64, b: u64) -> u64 {
+@total @span(a, 16, b, 16) fn zc_rec_swap(a: u64, b: u64) -> u64 {
     let t0 = load64(a);
     let t1 = load64(a + 8);
     store64(a, load64(b));

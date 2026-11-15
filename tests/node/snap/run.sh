@@ -43,10 +43,11 @@
 # 11. Asynchronous state roots ("D [canary]", store/trie_async.tl): a
 #     verifier forked after the load checks every block's root from the
 #     records each block wrote while the executor runs ahead.
-# 12. Senders recovered across blocks in forked workers ("Y <file> 0 0 2",
+# 12. Senders recovered across blocks in re-executed workers ("Y <file> 0 0 2",
 #     and "0 0 3 5": three workers at most 5 blocks ahead): 3841..4260 all
 #     ok with the same summary counts as "Y <file> 0 0 0" and every tx's
-#     sender from a worker (ysenders ... fallback=0).
+#     sender from a worker (ysenders ... fallback=0 ... exec=<workers>);
+#     TL_YSFORK=1 (plain forked workers, exec=0) the same.
 # 13. A growing Y file ("Y <file> 0 420 2 0 20": tail mode): the file starts
 #     with a third of 3841..4260 and the rest is appended in pieces that cut
 #     blocks in two while it imports; the same summary counts as the whole
@@ -220,9 +221,13 @@ sumc() { grep '^summary' "$1" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|
 for sw in "2" "3 5"; do
   { mb; echo "Y $MF 0 0 $sw"; } | "$OUT/nf" > "$OUT/s1.log"
   allok "$OUT/s0.log" 420 && [ -n "$(sumc "$OUT/s0.log")" ] && [ "$(sumc "$OUT/s0.log")" = "$(sumc "$OUT/s1.log")" ] \
-    && grep -q "^ysenders workers=${sw%% *} blocks=420 txs=486 fallback=0 " "$OUT/s1.log" && ! grep -q '^ysenders' "$OUT/s0.log" \
-    && ok 1 "sender workers ($sw): 3841..4260 the inline counts, 486 senders from workers" || ok 0 "sender workers ($sw)"
+    && grep -q "^ysenders workers=${sw%% *} blocks=420 txs=486 fallback=0 wait_ms=[0-9]* exec=${sw%% *}$" "$OUT/s1.log" && ! grep -q '^ysenders' "$OUT/s0.log" \
+    && ok 1 "sender workers ($sw): 3841..4260 the inline counts, 486 senders from re-executed workers" || ok 0 "sender workers ($sw)"
 done
+# forked workers that keep the parent's mappings (TL_YSFORK=1): the same
+{ mb; echo "Y $MF 0 0 2"; } | TL_YSFORK=1 "$OUT/nf" > "$OUT/s1.log"
+[ "$(sumc "$OUT/s0.log")" = "$(sumc "$OUT/s1.log")" ] && grep -q "^ysenders workers=2 blocks=420 txs=486 fallback=0 wait_ms=[0-9]* exec=0$" "$OUT/s1.log" \
+  && ok 1 "sender workers forked (TL_YSFORK=1): the inline counts" || ok 0 "sender workers forked (TL_YSFORK=1)"
 # 13: a growing Y file
 sz=$(wc -c < "$MF"); third=$((sz / 3)); : > "$OUT/g.rlp"; head -c "$third" "$MF" > "$OUT/g.rlp"
 ( p=$third; while [ "$p" -lt "$sz" ]; do sleep 0.1; tail -c +$((p + 1)) "$MF" | head -c 17777 >> "$OUT/g.rlp"; p=$((p + 17777)); done ) &

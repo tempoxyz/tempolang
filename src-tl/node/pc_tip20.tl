@@ -38,7 +38,7 @@ fn np_tb(k: u64) -> u64 {
 }
 
 // Slot of a plain field (u64 index) into k32.
-fn np_slot(k32: u64, s: u64) -> u64 {
+@total @span(k32, 32) fn np_slot(k32: u64, s: u64) -> u64 {
     return np_u64_32(k32, s);
 }
 

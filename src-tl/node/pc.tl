@@ -132,7 +132,7 @@ fn np_tw(k: u64) -> u64 {
 }
 
 // Big-endian u64 of n bytes at p.
-fn np_be(p: u64, n: u64) -> u64 {
+@total @span(p, n) @pre(n <= 8) fn np_be(p: u64, n: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < n fuel 8 {
@@ -142,7 +142,7 @@ fn np_be(p: u64, n: u64) -> u64 {
     return v;
 }
 
-fn np_is_tip20(a20: u64) -> u64 {
+@total @span(a20, 12) fn np_is_tip20(a20: u64) -> u64 {
     return load8(a20) == 0x20 && load8(a20 + 1) == 0xc0 && hd_iszero(a20 + 2, 10);
 }
 

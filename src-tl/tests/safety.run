@@ -194,3 +194,25 @@ build0 < tests/safety/ok_roots_report.tl
 !1 check0 < tests/safety/reject_ring_overwrite.tl => tests/safety/reject_ring_overwrite.report
 build0 < tests/safety/ok_ring_evict.tl
 check0 < tests/safety/ok_ring_evict.tl => tests/safety/ok_ring_evict.report
+# Region facts (tl0c/region.tl): raw sites through parameters, global
+# arrays and arena blocks proven with no attribute; a call passing a short
+# region is 65. Inference: check0 reports a @legacy file's provable functions.
+!1 build0 < tests/safety/reject_region.tl => tests/safety/reject_region.out
+!1 check0 < tests/safety/reject_region.tl => tests/safety/reject_region.report
+build0 < tests/safety/ok_region.tl
+check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
+# Typed spans (@span(p, n), tl0c/region.tl): an access past the span, a
+# caller's too-short buffer and a too-weak guard are 65, a moved span
+# parameter 60.
+!1 build0 < tests/safety/reject_span_past.tl => tests/safety/reject_span_past.out
+!1 check0 < tests/safety/reject_span_past.tl => tests/safety/reject_span_past.report
+!1 build0 < tests/safety/reject_span_short.tl => tests/safety/reject_span_short.out
+!1 check0 < tests/safety/reject_span_short.tl => tests/safety/reject_span_short.report
+!1 build0 < tests/safety/reject_span_guard.tl => tests/safety/reject_span_guard.out
+!1 check0 < tests/safety/reject_span_guard.tl => tests/safety/reject_span_guard.report
+!1 build0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.out
+!1 check0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.report
+build0 < tests/safety/ok_span.tl
+check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
+build0 < tests/safety/ok_infer.tl
+check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report

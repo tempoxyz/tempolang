@@ -145,7 +145,7 @@ fn cb_is_null() -> u64 {
     return 0;
 }
 
-fn zv_name(p: u64, n: u64, c0: u64, c1: u64, len: u64) -> u64 {
+@total @span(p, n) @pre(len >= 2) fn zv_name(p: u64, n: u64, c0: u64, c1: u64, len: u64) -> u64 {
     if n != len {
         return 0;
     }
@@ -515,7 +515,7 @@ fn zv_time(tag: u64, p: u64, n: u64) -> u64 {
     return days * 86400 + h * 3600 + mi * 60 + s;
 }
 
-fn zv_dd(p: u64) -> u64 {
+@total @span(p, 2) fn zv_dd(p: u64) -> u64 {
     let a = load8(p);
     let b = load8(p + 1);
     if a < 48 || a > 57 || b < 48 || b > 57 {

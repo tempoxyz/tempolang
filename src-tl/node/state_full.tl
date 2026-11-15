@@ -827,6 +827,109 @@ fn sfh_oldest() -> u64 {
     return 0;
 }
 
+
+// ---- write sets ----
+// A sealed overlay's records as keys and after values, so another process
+// with the same state at the overlay's parent (the validator that forked a
+// speculative build, node/propose.tl pr_fork) seals the same overlay
+// without executing the block: ovl_dump writes them, ovl_load applies them
+// to the open block. Record: kind 1 account: 8 kind, 24 address, 8 nonce,
+// 8 exists, 32 balance, 32 code hash, 32 commitment (144); kind 2 slot: 8
+// kind, 24 address, 32 slot, 32 value (96). A changed code hash is not
+// carried (the code itself would be): ovl_dump answers SF_WS_NONE for it.
+const SF_WS_A = 144;
+const SF_WS_S = 96;
+const SF_WS_NONE = 18446744073709551615;
+
+// Overlay d32's write set at out (cap bytes): its length, SF_WS_NONE when it
+// does not fit or carries a code change.
+fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
+    sf_init();
+    let i = sf_find(d32);
+    if i == SF_NONE {
+        return SF_WS_NONE;
+    }
+    let w = 0;
+    let k = 0;
+    while k < sf_ov_rn[i] fuel 1099511627776 {
+        let r = sf_pool + SF_REC * (sf_ov_rs[i] + k);
+        let e = load64(r + 8);
+        if load64(r) == 1 {
+            if w + SF_WS_A > cap || st_eq(r + 64, r + 176, 32) == 0 {
+                return SF_WS_NONE;
+            }
+            let p = out + w;
+            store64(p, 1);
+            st_zero(p + 8, 24);
+            rlp_copy(p + 8, e + ST_A_ADDR, 20);
+            store64(p + 32, load64(r + 128));
+            store64(p + 40, load64(r + 136));
+            st_cp32(p + 48, r + 144);
+            st_cp32(p + 80, r + 176);
+            st_cp32(p + 112, r + 208);
+            w = w + SF_WS_A;
+        } else {
+            if w + SF_WS_S > cap {
+                return SF_WS_NONE;
+            }
+            let p = out + w;
+            store64(p, 2);
+            st_zero(p + 8, 24);
+            rlp_copy(p + 8, load64(e + ST_S_ACCT) + ST_A_ADDR, 20);
+            st_cp32(p + 32, e + ST_S_RAW);
+            st_cp32(p + 64, r + 144);
+            w = w + SF_WS_S;
+        }
+        k = k + 1;
+    }
+    return w;
+}
+
+// Applies a write set (ovl_dump's, n bytes at p) to the open block,
+// journaled as execution would: IF_OK, IF_INVALID on a bad record or a
+// full slab (the caller drops the open block).
+fn ovl_load(p: u64, n: u64) -> u64 {
+    sf_init();
+    if sf_open == 0 || st_in_block == 0 {
+        return IF_INVALID;
+    }
+    let w = 0;
+    while w < n fuel 1099511627776 {
+        let q = p + w;
+        let kind = load64(q);
+        if kind == 1 && w + SF_WS_A <= n {
+            let a = st_amk(q + 8);
+            if a == ST_FULL {
+                return IF_INVALID;
+            }
+            st_jacct(a);
+            store64(a + ST_A_NONCE, load64(q + 32));
+            store64(a + ST_A_EXISTS, load64(q + 40));
+            st_cp32(a + ST_A_BAL, q + 48);
+            st_cp32(a + ST_A_CH, q + 80);
+            st_cp32(a + ST_A_CC, q + 112);
+            st_dirty_a(a);
+            w = w + SF_WS_A;
+        } else if kind == 2 && w + SF_WS_S <= n {
+            let a = st_amk(q + 8);
+            if a == ST_FULL {
+                return IF_INVALID;
+            }
+            let s = st_smk(a, q + 32);
+            if s == ST_FULL {
+                return IF_INVALID;
+            }
+            st_jslot(s);
+            st_cp32(s + ST_S_VAL, q + 64);
+            st_dirty_s(s);
+            w = w + SF_WS_S;
+        } else {
+            return IF_INVALID;
+        }
+    }
+    return IF_OK;
+}
+
 // Stats for reports.
 @total fn sf_stats_records() -> u64 { return sf_pn; }
 fn sf_stats_applied() -> u64 { return sf_applied; }

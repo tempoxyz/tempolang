@@ -32,6 +32,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| Snapshot conversion reads tempo's MDBX file directly (snapconv T: own b-tree walk, preimages in forked workers, byte-identical snapshot) | 10.9-15.7 s end to end vs 70.1-112.8 s through tempo db list --json, awk and text lines; converter alone 6.2-9.2 s vs 12.9-15.9 s (35,014 accounts, 1,224,765 slots, 1,259,784 changeset rows; shared Hand, nice 15, two workers) | [#335](https://github.com/tempoxyz/tempolang/pull/335) | [ca855d2c91](https://github.com/tempoxyz/tempolang/commit/ca855d2c91) | Hand: tempo init of a generated genesis, state-lines.sh vs T into node_snapconv, two end-to-end runs and three converter runs; mainnet box job pending |
 | RPC shared answers across read workers (node/rpc_memo.tl: call, proof and trace results in MAP_SHARED memory) | 16,510 call, proof and trace answers byte-identical with and without the shared cache (tests/node/rpc fixtures) | [#304](https://github.com/tempoxyz/tempolang/pull/304) | [fcc1b6bc2a](https://github.com/tempoxyz/tempolang/commit/fcc1b6bc2a481fca2d7cc266177cd358915cbb30) | [test](https://github.com/tempoxyz/tempolang/actions/runs/43666183742) |
 | Validator vote BLS checks batched three at a time (cwv_vb_*) | 1.6-2.1 ms a vote vs 2.4-4.7 ms one by one (shared Hand, nice 15, 600 votes a run) | [#290](https://github.com/tempoxyz/tempolang/pull/290) | [0dbba8d87d](https://github.com/tempoxyz/tempolang/commit/0dbba8d87d) | Hand: scratch cons_fuzz-linked bench, three runs |
 | Precompile mapping-slot hashes cached by preimage (hd_map, hd_map2) | 65-106 ns a cached slot vs 453-667 ns (88% hits over 1,024 holders); misses 578-811 vs 711-913 ns (shared Hand, nice 15, five interleaved runs) | [#290](https://github.com/tempoxyz/tempolang/pull/290) | [0dbba8d87d](https://github.com/tempoxyz/tempolang/commit/0dbba8d87d) | Hand: scratch hd_map bench, 200,000 calls a run |
@@ -45,6 +46,7 @@ document until it has them.
 | Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | [522c703](https://github.com/tempoxyz/tempolang/commit/522c703) | CI on that commit: `tlc check0`'s units line, tests/units |
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
+| Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -56,6 +58,7 @@ document until it has them.
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | [7da4e90](https://github.com/tempoxyz/tempolang/commit/7da4e90) | Hand: tests/node/par/run.sh |
 | Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
 | Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 190 `@capacity` counters in 93 files under src-tl (73 fatal, 94 drop, 7 full, 2 evict, 14 trusted); 7 unchecked stores found and fixed; 1 unsound proof found by the soundness fuzzer's capacity draw and fixed (0 failures in 20,000 programs after); validator build: 12 dispatchers, 100 roots, 11 bound | [#296](https://github.com/tempoxyz/tempolang/pull/296) | (next docs change) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
+| Committer serial floor (block 749, 4,096 transfers; sharded commit, fast-commit index, bulk write-apply, 64-bit delta window, prebuilt receipts) | par_ser_us 10.2-13.2 -> 6.0-6.9 us per transaction (thread CPU, medians of 5, TL_PAR=2 TL_PAR_SHARD=3 TL_PAR_TIME=3); blk lines identical, canaries caught | [#320](https://github.com/tempoxyz/tempolang/pull/320) | (next docs change) | Hand: tests/node/par/run.sh and block 749 as in "In-block parallel execution" |
 | w_from_be loads 20- and 16-byte words (hd_ent, hd_warm); dense-range stage split (TL_STAGES=1) | dev chain 750 blocks, 39,110 txs: 31.11G -> 27.89G user instructions (-10.3%), txs 4.6-5.7 s -> 3.7-4.3 s; serial split senders 40%, txs 44%, state root 7%, commit 2-3%, snapshots/decode/roots ~1% each; outputs and snapshot byte-identical | [#331](https://github.com/tempoxyz/tempolang/pull/331) | squash merge of #331 | Hand: follower on the evm2 dev chain capture (Y file, P 100), perf stat -e instructions:u, interleaved runs |
 
 Unreferenced (no number here, or no run on record):
@@ -269,7 +272,8 @@ allocation), so a program without them compiles as before:
   leaves like a return). Each increment's function must carry out the
   declared policy for a full buffer (74): `full`, it is `@must`, so the
   caller has to handle the full answer (64); `fatal`, it calls exit or a
-  function that never returns; `drop`, the insert is shed on purpose;
+  function that never returns (one whose body exits, or traps by dividing
+  by a divisor that is always 0, as spf's `rt_fatal` does); `drop`, the insert is shed on purpose;
   `trusted`, stores are not proven (counted; two: tl0c's block marks
   restored from saved copies and the safety checker's own violation count).
   `evict`, a ring: the function also drops the oldest record (stores
@@ -473,6 +477,101 @@ The meter still counts files lexically, so inferred functions are not in its
 share yet. `check0` now runs the enum passes too, so it reads programs with
 enums (the node).
 
+#### Region facts and inference
+
+Raw memory sites (load64, store64, load8, store8) were never provable, so
+no function touching arena or global memory could be checked.
+`src-tl/tl0c/region.tl` gives every address expression a form next to its
+interval: bytes known mapped from it (an `arena_alloc(n)` result, a global
+array's address, or one of those plus a proven offset), or a parameter
+plus an offset at most K. A raw access of W bytes is proven when the form
+covers it; through a parameter it becomes a requirement (that parameter
+has K + W bytes mapped), a summary every call proves from its own region
+or passes on as a requirement on its own parameter, bottom-up over the
+call graph. A `+` the interval prover cannot prove is proven inside a
+region (mapped memory lies below 2^47), and on a parameter becomes an
+overflow need its callers prove by the argument's interval, its region
+or their own parameter. Return values carry the least region of their
+`return`s. Forms live only on stable locals (a parameter never assigned,
+a let declared once and never assigned); parameters get none in a
+function on a call cycle, used as a value (call2 targets), or
+`@trusted`. A requirement holds only where every call is checked: a
+function some unchecked caller calls (`@trusted`, a `@legacy` file's)
+or nothing in the program calls (an entry point) counts each site it
+proved through a requirement as unproven, and in checked code that is
+error 65 at the first (`rg_close`); a checker soundness fuzzer
+found a checked callee whose `p + 8` was taken as proven while a
+`@trusted` harness passed 2^64 - 1 (`reject_infer_trusted_caller.tl`).
+The contract such a function needs is declared instead (`@span`,
+`@pre`), whose call sites in unchecked callers are their unproven
+sites. A function with no requirement gains none, so no `@total`
+function or checked file changes; the generated code is unchanged (the
+node follower's ELF and the bootstrap fixed point are byte-identical).
+
+`tlc check0` then reports the inference: the greatest set of functions
+whose every trap and raw site is proven, that are not on an unproven
+cycle and call only such functions or `@trusted` ones (and, when a site
+rests on a requirement, are called and only by such functions), as `infer NAME line
+L` for each not already marked `@total` and `infer: N functions, L
+lines` (and `region: R raw sites and A additions proven, C call sites
+checked, F functions with requirements`). It also runs the enum passes
+now, which it skipped (any program declaring an enum stopped with error
+15). On the node follower's sources (scripts/node-follow/build.sh, one
+check0 over the concatenated build list): 654 of 3,906 raw sites and 1,712
+additions proven, 993 functions with requirements, and 170 functions (2,144
+lines) in `@legacy` files proven total without an attribute. `tests/safety/ok_region.tl` (parameter, global array and arena
+block, exit 42), `reject_region.tl` (a 16-byte array passed where 32
+bytes are loaded, 65) and `ok_infer.tl` (the infer lines of a `@legacy`
+file) pin it.
+
+#### Typed spans
+
+Region facts know a parameter's size only as a constant, but node code
+passes (pointer, length) pairs whose length is known only at run time.
+`@span(p, n)` before a fn (several pairs: `@span(d, n, s, n)`; a length
+is a parameter, number or const) says parameter p has at least n bytes
+mapped. It is a checker fact like `@pre`, so the machine code is the same
+with or without it (`tests/safety/ok_span.tl` built as a `@legacy` file
+with its spans removed is byte-identical). In the body p gets the form
+RG_SPAN (`src-tl/tl0c/region.tl`): p plus an offset at most c, with n a
+local the body never assigns (a moved span or length is error 60), and n
+at most 2^47 (n mapped bytes lie below 2^47). `p + i` with `i + d <= n`
+known leaves d bytes mapped; an access of w bytes at offset at most c is
+proven when `c + w <= lo(n)` as the guards narrowed n. The relational
+facts are safety.tl's `a <= b` facts with an offset (`a + d <= b`), from
+the conditions `i < n`, `i + K < n`, `i + K <= n`, `n - i >= K` and their
+negations, dropped when either side is assigned. Every direct call proves
+the span from the argument's form: an arena block or global array at least
+the length argument's bound, a caller's own span passed with the same
+length (or a local known at most it), a span narrowed by guards, or an
+inferred requirement on the caller's parameter; otherwise the call is an
+unproven site in the caller (65 in checked code), as an unproven `@pre`.
+Being declared, a span holds on call cycles and address-taken functions,
+which inference skips. `tests/safety/ok_span.tl` (byte loops, a guarded
+word, an i < n loop over words, pass-through and a constant-length span,
+exit 42), `reject_span_past.tl` (`i <= n` reads p + n), `reject_span_short.tl`
+(an 8-byte array passed as 16), `reject_span_guard.tl` (`n >= 8` for a
+word at p + 4) and `reject_span_moved.tl` (60) pin it.
+
+In src-tl/node, 29 byte helpers (copy, zero, compare, big-endian, hex and
+JSON string writers, the DKG address parsers) carry `@span`, and a
+`@pre(n <= F)` where their loop's fuel F bounds the length (a loop over n
+bytes with fuel 64 does trap for n > 64, so that is the honest contract);
+with the closure of their callers that gives node 1,119 of 54,458 function
+lines (2.1%) checked (52 of those closure helpers called from `@legacy`
+code declare their sizes, `@span(d, 32)` or `@pre(d <= 15)`, since an
+inferred requirement holds only under checked callers), from 567 (1.1%): about 340 lines from region facts
+alone and the rest from spans. On the follower's sources check0 proves
+715 of 3,230 remaining raw sites and 488 of 3,188 span arguments: most
+callers are `@legacy` code passing computed pointers, so their call sites
+stay unproven. The remaining node blockers are mostly not memory: of
+24,671 unproven trap sites in the follower, 3,285 are raw accesses; the
+rest are arithmetic on globals with no interval (counters, cursors:
+rs_fifo_push, flt_alloc, imp_hf_at), loop fuel over unbounded lengths and
+calls into legacy callees. Next: global invariants (`@range` on node
+counters), return spans for allocators, sub-span calls `f(p + i, n - i)`
+and spans in place of the 32-byte-cell `@trusted` word primitives.
+
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file
 under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it
@@ -480,14 +579,19 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 1.5% of src-tl function lines.
+Ratchet: checked >= 1.9% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 4,079 | 1.7% |
+| checked (by default or `@total`) | 4,631 | 2.0% |
 | `@trusted` | 937 | 0.4% |
-| legacy, unchecked (`@legacy;` files) | 230,071 | 97.9% |
-| total | 235,087 | |
+| legacy, unchecked (`@legacy;` files) | 231,034 | 97.6% |
+| total | 236,602 | |
+| checked (by default or `@total`) | 3,897 | 1.7% |
+| checked (by default or `@total`) | 4,125 | 1.7% |
+| `@trusted` | 608 | 0.3% |
+| legacy, unchecked (`@legacy;` files) | 231,465 | 98.0% |
+| total | 236,198 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -1479,7 +1583,14 @@ A block file gets the same from the follower itself: `Y <path> <offset>
 each mapping the file and recovering the senders of blocks k mod n into a
 shared ring (at most `ahead` blocks, default 4096, past the import) that the
 import reads in order as hints, recovering itself any tx or block a worker
-could not; it prints `ysenders workers= blocks= txs= fallback= wait_ms=`.
+could not; it prints `ysenders workers= blocks= txs= fallback= wait_ms=
+exec=`. The workers re-execute the follower (`/proc/self/exe`, the ring a
+memfd they map again, their arguments in `TL_YSW`), with the parent's large
+anonymous mappings `MADV_DONTFORK` around the fork: a forked worker kept the
+parent's state mapped, so every state page the importer wrote afterwards was
+a copy-on-write fault and a copy for as long as the worker lived (and the
+fork copied the page tables of tens of GB of reserved slabs). A worker now
+holds about 2.4 MB (`exec=` counts them; `TL_YSFORK=1` keeps plain forks).
 Mainnet 30,000,000..30,002,999 (3,000 blocks, 1,551 txs, imported stateless
 so every block stops at `u_state` after its senders) took 587-629 ms with
 senders 0 and 303-367 ms with senders 2 (`nice -n 15`, 5 cores), the same
@@ -2295,6 +2406,30 @@ re-execute does not run from a snapshot datadir (it reads zero balances
 below the range and stops at the first block), so the later range has no
 re-execute number.
 
+That conversion went through text: "tempo db list --json" for each table
+(a tempo process that opens the whole datadir, about 8 s each before the
+first entry, then pretty-printed JSON), awk to H / s / K lines, and the
+converter parsing them, with every changeset row hashed in one process
+before the first account. The converter's T line skips all of it: it maps
+tempo's MDBX file read-only and walks the HashedAccounts, HashedStorages
+and Bytecodes b-trees itself (libmdbx's pages and nodes, DUPSORT values in
+sub-pages or nested trees, large values on overflow pages; reth's Compact
+account and bytecode encodings), puts every hashed key in a shared table,
+lets forked workers hash the changeset rows (a row range each) and write
+the preimages of the keys the table holds, then loads accounts, slots and
+codes in table order, the order of the text lines, and rebuilds the
+storage tries in the same workers (st_compact_par). The snapshot is byte
+for byte the text path's (tests/node/snapconv: mainnet's genesis, and a
+314-account state with branch pages, nested duplicate trees and code on
+overflow pages, cut from tempo init's own file). On a synthetic state of
+35,014 accounts, 1,224,765 slots and 1,259,784 changeset rows (tempo init
+of a generated genesis; shared Hand, nice 15, load 13-17), the whole text
+path (state-lines.sh into the converter) took 70.1-112.8 s and the T path
+10.9-15.7 s end to end with two workers, the same snapshot both times; the
+converter alone took 12.9-15.9 s on the text lines and 6.2-9.2 s on T
+(table walk 0.7-1.7 s, preimages 0.7-1.2 s). scripts/node-replay/tempo-snap.sh
+and bench-later.sh use T with nproc workers (TEXT=1 keeps the text path).
+
 Tempo's snapshot API keeps only the last five snapshots (four hours
 apart), so the 48,847,743 snapshot is gone and later numbers use the next
 one: mainnet 48,874,499 (348,743 accounts, 9,804,804 slots, 8,890 codes;
@@ -2347,6 +2482,28 @@ every block; 1,000 recent mainnet blocks on the witness import: 3.86G ->
 3.72G instructions with identical output. tests/store/canaries.sh's root
 canary rebuilds a 5,000-slot trie and checks it against the incremental
 and full roots, with a mutant that scatters the grouped insert.
+
+A profile of the root phase of block 749 (4,096 transfers: 4,100 dirty
+slots and 4,100 dirty accounts) showed the flush loading every clean child
+of every dirty branch twice, once to collect (mm_col) and once to encode
+(mm_ref), at a cache miss each, and the inserts walking the tries in
+dirty order. Each branch now keeps a mask of the children that may be
+dirty (word 29; mm_ins and mm_del set a child's bit as they descend,
+encoding clears it), so the collection walks only changed paths; a
+branch's encoding loads its children's lines together before it copies
+their references, so the misses overlap. The mask only orders work: a
+dirty child it missed is still encoded by mm_ref from its parent, so the
+roots never depend on it. st_sync inserts the dirty slots and accounts of
+a large block (512 or more) grouped by the first 12 bits of their trie
+keys (one counting pass), so consecutive inserts share the top levels.
+For ordered tries, mpt_root writes a leaf's value once (its list header
+is computed first instead of wrapping a copied payload) and hashes the
+children a branch built in one keccak256_many. On the hosted Hand
+(perf cpu-clock samples over three alternating runs of the block 749
+fixture, TL_PAR=2, same roots, all_ok=751): state_root 5,195-5,797 ->
+3,802-4,317 samples (-24%), the receipts root 1,050-1,108 -> 873-945
+(-15%). tests/store/canaries.sh adds mutants that scatter the sync's
+key-ordered pass and that drop a branch's batched child hashes.
 
 Measured again after #228 (cache-line trie nodes, in-place splits, the
 faster snapshot load) on the next snapshot the API listed, mainnet
@@ -2532,10 +2689,38 @@ limit. Skipping unwritten keys and deferring the delta-window slots cut
 the reads checked per record on block 749 from 80 to 3 (par_skip 315,394,
 par_chk 12,286) and the committer's time at TL_PAR=4 from 238 ms to 102
 ms (same build, TL_PAR_CANARY=3 vs default, back to back on a Hand at
-load 11). Chains of
-transactions from one sender (a faucet) still rerun on the committer
-(30,741 of 38,967 in that capture), since every one after the first reads
-the nonce the previous one wrote.
+load 11).
+
+Sender affinity (TL_PAR_AFF=1, the default) keeps a sender's chain of
+transactions in one worker. The workers first recover the senders still
+due (worker w takes txs w, w + n, ...; a built block's senders come
+hinted from the selection), wait until every tx's sender is known, then
+each computes the same assignment: a sender's txs go to the worker its
+first tx went to, and a new sender goes to the worker with the fewest txs
+so far. Each worker runs its own txs in order and keeps their writes in its
+own state (exec_par_keep), so the second tx of a sender reads the nonce
+and balance the first one wrote. The committer still takes every record
+in block order and checks it, so the block is the sequential one. A
+worker whose write the committer did not take as recorded (a rerun, or a
+tx the builder left out) no longer matches the committer's state, so its
+later records get every read checked (exec_par_full, counted in par_div).
+A worker that finished its own txs exits; only a worker that stops short
+(a signal or an exit code), or all of them exiting, sends the remaining
+txs to the committer. On the 750-block capture at TL_PAR=2, the
+transactions the committer ran itself went from 30,741 (round robin,
+TL_PAR_AFF=0) to 8,043, and the records replayed from 8,226 to 30,924,
+with every blk line identical to the sequential run (all_ok=751; loaded
+Hand, no timings claimed).
+
+Building runs in parallel too (TL_PAR_BUILD=1, the default with TL_PAR).
+node_propose's build (imp_build) uses the same workers and committer. The
+committer leaves out exactly what sequential building leaves out: a tx
+that fails, the cut at the deadline or the gas limit, and subblock txs.
+tests/node/par/run.sh also runs the voter driver (tests/node/val_full)
+with TL_PAR=2 and 3: every proposal over the t15 run and the mixed devnet
+run is the same block byte for byte as built sequentially
+(propose_match=285 txblock_match=216, propose_match=900
+txblock_match=383), with par_rep>0.
 
 Across blocks (post-T8 mainnet averages under one transaction a block, so
 TL_PAR's per-block fork never pays there), a Y import with TL_PARX=<n>
@@ -2558,6 +2743,71 @@ tests/node/par/run.sh imports the mixed devnet run as a Y file with 1 to 3
 workers and windows of 16 and 1024 blocks (blk lines identical, all_ok=1201;
 one worker replays all 728 transactions, more workers conflict on that
 run's shared accounts), and TL_PAR_CANARY=1 with two workers breaks it.
+
+Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
+committer for records that need none. Under sender affinity each worker,
+once all of them ran their transactions, lists the keys its records wrote
+(the committer's write-note tags), and the workers merge the lists into
+one owner table, one part per worker: key to the workers that wrote it,
+plainly or only as a delta-window slot. Each worker then marks every record
+of its own whose reads touch no key another worker wrote (a delta-window
+slot read counts only plain writes). Such a record ran on the block's
+state plus its own worker's earlier records, which the committer replays in
+the same order, so while the committer has taken every earlier record of
+the block as recorded (none rerun here, no worker left its state) its
+reads hold. The committer then checks only its delta-window slots and
+applies its writes (par_fast counts those records). A record not yet
+marked when the committer reaches it takes the checked path, so the marks
+cost no waiting; they pay off when the committer, not the workers, is the
+limit. Workers also compute each record's logs bloom, which the
+committer's receipt copies instead of hashing the logs. tests/node/par
+runs the mixed devnet with TL_PAR=4 and TL_PAR_SHARD=2 (the committer
+waits for each mark): blk lines identical to sequential, par_fast=400 of
+515 replays; with TL_PAR_CANARY=4 (every record marked) it breaks the
+chain (all_ok=87), so the owner table is what keeps it correct. The
+per-transaction timers (par_wait_us, par_commit_us, par_cr, par_cw, par_wr,
+par_wx) cost a clock call each and now run only with TL_PAR_TIME=1;
+par_root_us (receipts and state root of parallel blocks) is always on.
+
+The committer's serial floor. TL_PAR_TIME=2 puts the timers on the
+committer thread's CPU clock (a busy machine's waits drop out),
+TL_PAR_TIME=3 keeps only one clock pair per block, and TL_PAR_SHARD=3
+makes the committer start a block only once every record and mark is in,
+so par_ser_us (its tx loop less its waits) is its serial work alone;
+par_rcpt_us and par_mark_us split out receipts and the wait for marks.
+Block 749 (4,096 transfers) records some 70 reads per transaction (config
+commitments, accounts and existence of a dozen precompile accounts) and
+four delta-window slot reads. Five changes take the committer down to
+what it must do per record:
+- **Fast-commit index**: after its bloom a worker writes the offsets of a
+  record's delta-window reads and of its first write
+  (exec_par_index), and a fast commit checks those reads and walks the
+  writes only, instead of stepping over every read twice.
+- **Deferred notes**: a fast record's writes go into the committer's
+  written-key table (px_wnote, two hashes per slot) only when a later
+  record's reads are checked against it (px_pn_flush), so a block whose
+  every record is fast notes nothing. A fast record's delta-window reads
+  are always checked.
+- **64-bit delta window**: the difference of a delta-window slot and its
+  replayed sum are computed in one u64 with an explicit borrow when both
+  values fit (fee balances do), else through exec/word.tl; key compares
+  are by words, not bytes.
+- **Bulk write-apply**: a fast record's account and slot writes are kept
+  as one last value per key (px_bw_put) and written to the node state in
+  the order the keys were first written before anything else reads it (a
+  record checked in full, exec on the committer, the block's end, a
+  destruction, code, a commitment or an emptied account); its own
+  delta-window reads look there first. A sender's nonce and balance
+  written by every one of its transactions in a block reach the state
+  once.
+- **Prebuilt receipts**: the worker writes the receipt's RLP after the
+  cumulative gas (the bloom as a string and the log list), and the
+  committer encodes only status and cumulative gas around it.
+On the hosted Hand (TL_PAR=2 TL_PAR_SHARD=3 TL_PAR_TIME=3, thread CPU,
+medians of 5 runs alternating with the timers-only build) par_ser_us on
+block 749 goes from 10.2-13.2 to 6.0-6.9 us per transaction; par_root_us
+(receipts trie and state root, wall clock on the loaded Hand) is 13-19 us
+per transaction and is now most of the committer's time per block.
 
 ### Differential fuzz of the execution modes
 
@@ -3406,6 +3656,31 @@ delivers most of the RPC half before the RPC feed does (about 700,000 of
 duplicates. At 4,000 the 32,768 ring overflowed with devp2p on (3,292 tx/s
 landed against 3,961 without); with 131,072 entries and devp2p on no
 entry was refused at 6,000-7,000.
+
+Pipelined building. What sets a mixed devnet's cadence: tempo v1.18.3
+paces its own proposals to --consensus.target-block-time (550 ms by
+default) less a learned network reservation (50 to 300 ms), so a tempo
+leader returns its block 250 to 500 ms into its view at any load; with 4
+of 7 views tempo's that alone holds the network near 2.6 blocks/s however
+fast the tl views are (TEMPO_BLOCK_MS in up.sh sets the flag for a
+devnet's tempo validators). A tl leader proposes as soon as the parent is
+notarized, then builds for up to 300 ms (VG_BUILD_MS). The next view's
+leader is drawn from the notarization's seed, so it is known only then:
+a speculative build on the verified parent (pr_spec) has to run on every
+validator for every view, and between messages it held back each
+validator's votes and verification for the length of the build. Now a
+forked child builds it (node/propose.tl pr_fork) and leaves the block and
+its overlay's write set (state_full ovl_dump: per changed account or slot,
+its key and new value) in a shared mapping; the leader waits for the child
+if it is still building, stores the block and seals the overlay from the
+write set (ovl_load) without executing it. The node input's "P 1" builds
+on the validator's thread instead, "P 0" not at all, "K <ms>" sets the
+build deadline. In tlnet (5 tl validators, CI) 26 of 108 blocks were
+proposed from 143 children, none lost, every digest agreeing. The bound
+that remains: a block's build on its leader and its verification on a
+quorum run one after the other on one core each, about 75 us a
+transaction each (exec_us_tx), and the child's head start is only the gap
+between this validator's verification of the parent and its notarization.
 
 Transaction gossip between tempolang validators. Each transaction a tl
 validator's RPC pool turns pending (pl_sink_add, as it enters the mempool)

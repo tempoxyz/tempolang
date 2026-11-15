@@ -16,7 +16,9 @@
 //     74  an increment in a function that does not carry out the declared
 //         policy for a full buffer: full, the function is @must (its caller
 //         has to handle the full result, error 64 otherwise); fatal, the
-//         function calls exit (a deliberate halt, counted in the report);
+//         function calls exit or a function that never returns (one that
+//         exits, or traps by dividing by 0: a deliberate halt, counted in
+//         the report);
 //         drop needs nothing (the insert is shed on purpose); evict, a
 //         ring: the function also evicts (stores x = x - ..., dropping
 //         the oldest record), so 73 proves the slot it writes is dead
@@ -44,7 +46,7 @@ var cy_tru: u64;
 // 76 stops build0: every program declares its counters (check0 lists
 // them too).
 const CY_STRICT = 1;
-var cy_die: [u8; SF_FN];        // the function never returns: it exits
+var cy_die: [u8; SF_FN];        // the function never returns: it exits or traps
 // The @capacity counters a function may store, itself or through a callee: bit
 // k of cy_wa (k < 64) or cy_wb (k - 64 < 64) for the counter cy_list[k];
 // cy_wo when it stores one past the 128th or calls through a pointer.
@@ -300,27 +302,83 @@ fn cy_scan(i: u64) -> u64 {
     return 0;
 }
 
+// Whether token t, a divisor in function i, is always 0: the literal 0, or
+// a local declared "let z = 0;" at the top level of i's body (brace depth 1,
+// before t) that nothing stores again.
+fn cy_zero(i: u64, t: u64) -> u64 {
+    if tok_kind[t] == TK_NUM {
+        return tok_val[t] == 0;
+    }
+    if tok_kind[t] != TK_IDENT {
+        return 0;
+    }
+    let s = tok_val[t];
+    let k = sf_bs[i] + 1;
+    let d = 1;
+    let init = 0;
+    while k < sf_be[i] fuel MAX_TOK {
+        if sf_isp(k, P_LB) {
+            d = d + 1;
+        } else if sf_isp(k, P_RB) {
+            d = d - 1;
+        }
+        if tok_kind[k] == TK_IDENT && tok_val[k] == s && !sf_isp(k - 1, P_DOT) {
+            if sf_iskw(k - 1, S_LET) {
+                if init || d != 1 || k > t || !sf_isp(k + 1, P_EQ) || tok_kind[k + 2] != TK_NUM || tok_val[k + 2] != 0 || !sf_isp(k + 3, P_SEMI) {
+                    return 0;
+                }
+                init = 1;
+            } else if sf_isp(k + 1, P_EQ) {
+                return 0;
+            }
+        }
+        k = k + 1;
+    }
+    return init;
+}
+
 // Whether function i never returns: a top-level statement of its body (brace
-// depth 1, before any return) is a call to exit or to such a function, or
-// returns the result of one.
+// depth 1, before any return) is a call to exit or to such a function,
+// returns the result of one, or traps: ends in a division (/ or %) by a
+// divisor that is always 0 (cy_zero) and has no && or || that could skip it.
 fn cy_die_fn(i: u64) -> u64 {
     let t = sf_bs[i] + 1;
     let d = 1;
     let first = 1;
+    let ret = 0;
+    let sc = 0;
     while t < sf_be[i] fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && tok_val[t] == S_RETURN {
+            if d != 1 || !first {
+                return 0;
+            }
             // "return f(..);" of a function that never returns never returns.
-            return d == 1 && first && cy_dies_at(t + 1);
+            if cy_dies_at(t + 1) {
+                return 1;
+            }
+            ret = 1;
         }
         if sf_isp(t, P_LB) {
             d = d + 1;
         } else if sf_isp(t, P_RB) {
             d = d - 1;
         }
+        if sf_isp(t, P_ANDAND) || sf_isp(t, P_OROR) {
+            sc = 1;
+        }
+        if d == 1 && sc == 0 && (sf_isp(t, P_SLASH) || sf_isp(t, P_PCT)) && sf_isp(t + 2, P_SEMI) && cy_zero(i, t + 1) {
+            return 1;
+        }
         if d == 1 && first && cy_dies_at(t) {
             return 1;
         }
+        if ret && sf_isp(t, P_SEMI) {
+            return 0;
+        }
         first = sf_isp(t, P_SEMI) || sf_isp(t, P_RB) || sf_isp(t, P_LB);
+        if first {
+            sc = 0;
+        }
         t = t + 1;
     }
     return 0;
