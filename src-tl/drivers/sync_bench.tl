@@ -323,10 +323,10 @@ fn sb_body(k: u64) -> u64 {
     let h0 = rd_off;
     let bl = (he - h0) + tl + (be - te);
     let p = pre;
-    p = p + rlp_put_hdr(x + p, 0xc0, bl);
+    p = p + rlp_put_hdr_s(x, 1048576, p, 0xc0, bl);
     rv_cpy(x + p, h0, he - h0);
     p = p + he - h0;
-    p = p + rlp_put_hdr(x + p, 0xc0, txl);
+    p = p + rlp_put_hdr_s(x, 1048576, p, 0xc0, txl);
     rv_cpy(x + p, tp, te - tp);
     p = p + te - tp;
     store8(x + p, 0x83);

@@ -440,10 +440,10 @@ var tr_rr: u64;
 fn tr_rebuild(h0: u64, he: u64, p1: u64, e1: u64, p2: u64, e2: u64, r0: u64, r1: u64) -> u64 {
     let tl = (e1 - p1) + (e2 - p2);
     let bl = (he - h0) + rlp_put_hdr_len(tl) + tl + (r1 - r0);
-    let p = rlp_put_hdr(tr_mb, 0xc0, bl);
+    let p = rlp_put_hdr_s(tr_mb, 9, 0, 0xc0, bl);
     rv_cpy(tr_mb + p, h0, he - h0);
     p = p + he - h0;
-    p = p + rlp_put_hdr(tr_mb + p, 0xc0, tl);
+    p = p + rlp_put_hdr_s(tr_mb + p, 9, 0, 0xc0, tl);
     rv_cpy(tr_mb + p, p1, e1 - p1);
     p = p + e1 - p1;
     rv_cpy(tr_mb + p, p2, e2 - p2);

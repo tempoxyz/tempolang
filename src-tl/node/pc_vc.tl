@@ -58,13 +58,13 @@ var vc_lz1: u64;
     }
     vc_inited = 1;
     vc_a = np_c20(0xcccccccc);
-    vc_b = arena_alloc(32 * 32);
-    vc_pk = arena_alloc(32);
-    vc_s1 = arena_alloc(32);
-    vc_in = mmap(VC_STRCAP + 64);
-    vc_out = mmap(VC_STRCAP + 64);
-    vc_lz0 = mmap(3 * VC_STRCAP + 64);
-    vc_lz1 = mmap(3 * VC_STRCAP + 64);
+    vc_b = nd_alloc(32 * 32);
+    vc_pk = nd_alloc(32);
+    vc_s1 = nd_alloc(32);
+    vc_in = nd_mmap(VC_STRCAP + 64);
+    vc_out = nd_mmap(VC_STRCAP + 64);
+    vc_lz0 = nd_mmap(3 * VC_STRCAP + 64);
+    vc_lz1 = nd_mmap(3 * VC_STRCAP + 64);
     return 0;
 }
 
@@ -90,11 +90,11 @@ fn vc_base(a20: u64, out32: u64) -> u64 {
 
 // Stored long-string length of head word v, or U64_MAX past u32 (the
 // reference's UnderOverflow).
-fn vc_long_len(v: u64) -> u64 {
+@total @span(v, 32) fn vc_long_len(v: u64) -> u64 {
     if hd_iszero(v, 24) == 0 {
         return 0xffffffffffffffff;
     }
-    let l = (np_be(v + 24, 8) - 1) >> 1;
+    let l = wsub(np_be(v + 24, 8), 1) >> 1;
     if l > 0xffffffff {
         return 0xffffffffffffffff;
     }
@@ -446,7 +446,7 @@ fn vc_put_str(at: u64, p: u64, l: u64) -> u64 {
     let w = (l + 31) / 32 * 32;
     hd_zero(np_out + at + 32, w);
     hd_copy(np_out + at + 32, p, l);
-    return 32 + w;
+    return wadd(32, w);
 }
 
 fn vc_put_msg(at: u64, o: u64, l: u64) -> u64 {

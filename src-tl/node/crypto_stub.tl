@@ -7,6 +7,26 @@
     return 1;
 }
 
+// crypto/hooks.tl's batched recovery queue: never queues here.
+var srq_n: u64;
+var srq_rc: [u64; 256];
+
+@total fn srq_arm(dst: u64) -> u64 {
+    return srq_n;
+}
+
+@total fn srq_disarm() -> u64 {
+    return 0;
+}
+
+@total fn srq_full() -> u64 {
+    return 0;
+}
+
+@total fn srq_flush() -> u64 {
+    return 0;
+}
+
 // sha256 (P256 pre_hash, WebAuthn).
 @total fn sha256(src: u64, n: u64, out32: u64) -> u64 {
     return 1;

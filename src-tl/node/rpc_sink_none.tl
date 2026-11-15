@@ -29,4 +29,18 @@ fn pl_sink_del(h32: u64) -> u64 {
 @total fn pl_rec_take(h32: u64, out20: u64) -> u64 {
     return 99;
 }
+
+// No peers' senders (node/val_rpc.tl pl_claim_take).
+@total fn pl_claim_take(h32: u64, out20: u64) -> u64 {
+    return 99;
+}
+
+// No builder sender cache (node/mempool.tl sc_*).
+@total fn pl_sc_take(h32: u64, out20: u64) -> u64 {
+    return 99;
+}
+
+@total fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
+    return 0;
+}
 @legacy;

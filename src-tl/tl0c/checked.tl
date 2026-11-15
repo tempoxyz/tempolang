@@ -238,19 +238,33 @@ fn tl0c_meter0() -> u64 {
     let ptr = 0;
     let prs = 0;
     mt_n = 0;
-    while tok_kind[t] != TK_EOF fuel MAX_TOK {
+    // Each pass consumes a token and the EOF token is below MAX_TOK, so
+    // k and t < MAX_TOK never end the loop (checked after it).
+    let k = 0;
+    while k < MAX_TOK && t < MAX_TOK && tok_kind[t] != TK_EOF fuel MAX_TOK {
+        k = k + 1;
         if depth == 0 && sf_isp(t, P_AT) {
             if pl == 0 {
                 pl = tok_line[t];
             }
-            while sf_isp(t, P_AT) fuel MAX_TOK {
+            // Each pass consumes two tokens or more.
+            let a = 0;
+            while a < MAX_TOK && sf_isp(t, P_AT) fuel MAX_TOK {
+                a = a + 1;
+                // sf_isp fails there first.
+                if t >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 let w = 0;
-                if tok_kind[t + 1] == TK_IDENT {
-                    w = sf_word_of(tok_val[t + 1]);
+                if un_tk(t + 1) == TK_IDENT {
+                    w = sf_word_of(un_tv(t + 1));
                 }
                 t = t + 2;
                 if sf_isp(t, P_LP) {
-                    if w == 10 && tok_kind[t + 1] == TK_STR {
+                    if t >= MAX_TOK {
+                        fail_at(1, 0);
+                    }
+                    if w == 10 && un_tk(t + 1) == TK_STR {
                         prs = t + 2;
                     }
                     t = sf_match(t) + 1;
@@ -265,7 +279,13 @@ fn tl0c_meter0() -> u64 {
                     mode = mode | SF_M_LEGACY;
                 }
             }
+            if a >= MAX_TOK {
+                fail_at(1, 0);
+            }
             if sf_isp(t, P_SEMI) {
+                if t >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 if ptr {
                     mode = mode | SF_M_TRUSTED;
                     mrs = prs;
@@ -276,7 +296,7 @@ fn tl0c_meter0() -> u64 {
                 prs = 0;
                 t = t + 1;
             }
-        } else if depth == 0 && tok_kind[t] == TK_IDENT && tok_val[t] == S_FN && tok_kind[t + 1] == TK_IDENT {
+        } else if depth == 0 && tok_kind[t] == TK_IDENT && tok_val[t] == S_FN && un_tk(t + 1) == TK_IDENT {
             if mt_n == SF_FN {
                 t0_lim(7);
             }
@@ -284,19 +304,28 @@ fn tl0c_meter0() -> u64 {
                 pl = tok_line[t];
             }
             mt_l0[mt_n] = pl;
-            mt_sym[mt_n] = tok_val[t + 1];
-            mt_tot[mt_n] = ptot;
+            mt_sym[mt_n] = un_tv(t + 1);
+            // ptot is 0 or 1.
+            mt_tot[mt_n] = ptot != 0;
             mt_tr[mt_n] = 0;
             if ptr {
+                // prs is a token index.
+                if prs >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 mt_tr[mt_n] = prs + 1;
             }
             let b = t;
-            while tok_kind[b] != TK_EOF && sf_isp(b, P_LB) == 0 fuel MAX_TOK {
+            while b < MAX_TOK && tok_kind[b] != TK_EOF && sf_isp(b, P_LB) == 0 fuel MAX_TOK {
                 b = b + 1;
             }
             let e = sf_match(b);
             if mt_n >= SF_FN {
                 t0_lim(7);
+            }
+            // sf_match returns a token index.
+            if e >= MAX_TOK {
+                fail_at(1, 0);
             }
             mt_l1[mt_n] = tok_line[e];
             mt_n = mt_n + 1;
@@ -307,6 +336,10 @@ fn tl0c_meter0() -> u64 {
             t = e + 1;
         } else {
             if sf_isp(t, P_LB) {
+                // depth counts tokens.
+                if depth >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 depth = depth + 1;
             } else if sf_isp(t, P_RB) && depth > 0 {
                 depth = depth - 1;
@@ -318,12 +351,23 @@ fn tl0c_meter0() -> u64 {
             t = t + 1;
         }
     }
+    if k >= MAX_TOK || t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     let nc = 0;
     let nt = 0;
     let nl = 0;
     let i = 0;
     while i < mt_n fuel SF_FN {
-        let n = mt_l1[i] - mt_l0[i] + 1;
+        let l0 = mt_l0[i];
+        let l1 = mt_l1[i];
+        // A function ends on or after its first line, and lines number
+        // at most MAX_SRC. Functions share at most a line with each other,
+        // so each sum stays at most MAX_SRC + SF_FN < 2^32.
+        if l0 > l1 || l1 > MAX_SRC || nc >= 4294967296 || nt >= 4294967296 || nl >= 4294967296 {
+            fail_at(1, 0);
+        }
+        let n = l1 - l0 + 1;
         if mt_tot[i] || (mode == 0 && mt_tr[i] == 0) {
             nc = nc + n;
         } else if mt_tr[i] != 0 || (mode & SF_M_LEGACY) == 0 {
@@ -347,12 +391,13 @@ fn tl0c_meter0() -> u64 {
     put(10);
     i = 0;
     while i < mt_n fuel SF_FN {
-        if mt_tr[i] != 0 && mt_tot[i] == 0 {
+        let r = mt_tr[i];
+        if r != 0 && mt_tot[i] == 0 {
             put('t');
             put(' ');
             mt_sym_put(mt_sym[i]);
             put(' ');
-            mt_str(mt_tr[i] - 1);
+            mt_str(r - 1);
             put(10);
         }
         i = i + 1;

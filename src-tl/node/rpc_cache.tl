@@ -112,10 +112,10 @@ fn rjc_arr(s: u64, part: u64) -> u64 {
 fn rjc_alloc(n: u64) -> u64 {
     let ph = rjc_w % RJC_CAP;
     if ph + n > RJC_CAP {
-        rjc_w = rjc_w + (RJC_CAP - ph);
+        rjc_w = wadd(rjc_w, RJC_CAP - ph);
     }
     let a = rjc_w;
-    rjc_w = rjc_w + ((n + 7) & 18446744073709551608);
+    rjc_w = wadd(rjc_w, wadd(n, 7) & 18446744073709551608);
     return a;
 }
 
