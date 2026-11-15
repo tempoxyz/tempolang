@@ -783,7 +783,7 @@ fn vd_tr_ev(ev: u64, view: u64, a: u64) -> u64 {
 fn vd_flush() -> u64 {
     let o = 0;
     while o < sx_ob_n fuel SX_OBMAX {
-        let kind = sx_ob_kind[o];
+        let kind = VoteKind(sx_ob_kind[o]);
         let k = cws_vote(bufaddr(vd_vbuf), kind, vd_epoch, sx_ob_view[o], sx_ob_parent[o], sx_ob_dig + 32 * o, vd_me);
         if k != 0 {
             np_bcast(0, vd_epoch, bufaddr(vd_vbuf), k);
@@ -802,9 +802,9 @@ fn vd_flush() -> u64 {
             put(10);
             if vd_tr != 0 {
                 let ev = 'n';
-                if kind == 1 {
+                if kind == VoteKind.Nullify {
                     ev = 'u';
-                } else if kind == 2 {
+                } else if kind == VoteKind.Finalize {
                     ev = 'k';
                 }
                 vd_tr_ev(ev, sx_ob_view[o], 0);
@@ -838,7 +838,7 @@ fn vd_on_vote(now: u64) -> u64 {
     }
     vd_vin = vd_vin + 1;
     vq_push(np_from, np_msg, np_len);
-    if vd_verbose == 1 && cw_kind == CW_NOTARIZE {
+    if vd_verbose == 1 && cw_kind == VoteKind.Notarize {
         put('N');
         put(' ');
         put_num(cw_view);
@@ -859,14 +859,14 @@ fn vd_on_vote(now: u64) -> u64 {
     cct_vote(np_msg, np_len);
     // a proposal on a parent view we hold no notarization for (only its
     // nullification, or nothing): fetch the parent's notarization
-    if kind == CW_NOTARIZE && pv > sx_finv[0] && pv < v {
+    if kind == VoteKind.Notarize && pv > sx_finv[0] && pv < v {
         if sx_have_notar(pv) == 0 {
             rv_want_notar(vd_epoch, pv, now + VD_FETCH_CERT);
         }
     }
     // and the nullifications of the views between that it lacks (Simplex's
     // resolver, channel 2), the view's leader asked first
-    if kind == CW_NOTARIZE && pv < v && v - pv > 1 {
+    if kind == VoteKind.Notarize && pv < v && v - pv > 1 {
         vd_sr_need(now, v, pv, sx_leader(v), sg);
     }
     return 0;
@@ -927,7 +927,7 @@ fn vd_sr_apply(now: u64, e: u64) -> u64 {
                 sx_copy(b, c, cl);
                 if cw_decode_cert(b, cl) == 1 {
                     vd_sr_fed = vd_sr_fed + 1;
-                    sx_on_cert(now, CW_NULLIFY, vd_epoch, w, 0, cw_payload, b, cl);
+                    sx_on_cert(now, VoteKind.Nullify, vd_epoch, w, 0, cw_payload, b, cl);
                 }
             } else if sq_want(vd_epoch, w, vd_sp_ld[e], now) == 1 {
                 vd_sr_want = vd_sr_want + 1;
@@ -994,12 +994,12 @@ fn vd_on_srcert(now: u64, c: u64, cl: u64) -> u64 {
     let v = cw_view;
     let par = cw_parent;
     let pl = b;
-    if kind != CW_NULLIFY {
+    if kind != VoteKind.Nullify {
         pl = b + (cw_payload - c);
     }
     sq_cert(b, cl);
     rv_cert(b, cl);
-    if kind != CW_NULLIFY && sx_slot(v) != SX_W * SX_NI && sb_find(pl) == U64_ALL {
+    if kind != VoteKind.Nullify && sx_slot(v) != SX_W * SX_NI && sb_find(pl) == U64_ALL {
         rv_want(pl, now + VD_FETCH_CERT);
     }
     let pas = sx_passive[0];
@@ -1040,12 +1040,12 @@ fn vd_on_notar(now: u64, m: u64) -> u64 {
     if rv_ncl + 1 > 512 {
         return 0;
     }
-    store8(c, CW_NOTARIZE);
+    store8(c, VoteKind.Notarize);
     sx_copy(c + 1, m + rv_off, rv_ncl);
     let cl = rv_ncl + 1;
     let b = m + rv_off + rv_ncl;
     let bl = rv_len - rv_ncl;
-    if cw_decode_cert(c, cl) == 0 || cw_kind != CW_NOTARIZE || cw_epoch != vd_epoch || cwv_cert(vd_ident) != 1 {
+    if cw_decode_cert(c, cl) == 0 || cw_kind != VoteKind.Notarize || cw_epoch != vd_epoch || cwv_cert(vd_ident) != 1 {
         vd_cert_bad = vd_cert_bad + 1;
         return 0;
     }
@@ -1056,7 +1056,7 @@ fn vd_on_notar(now: u64, m: u64) -> u64 {
     rv_cert(c, cl);
     sq_cert(c, cl);
     vd_on_block(now, b, bl);
-    sx_on_cert(now, CW_NOTARIZE, vd_epoch, v, par, pl, c, cl);
+    sx_on_cert(now, VoteKind.Notarize, vd_epoch, v, par, pl, c, cl);
     vd_sr_apply_all(now);
     return 0;
 }
@@ -1070,9 +1070,9 @@ fn vd_on_bf(now: u64, m: u64) -> u64 {
         rv_bf_reject(now);
         return 0;
     }
-    store8(c, CW_FINALIZE);
+    store8(c, VoteKind.Finalize);
     sx_copy(c + 1, m + rv_off, rv_ncl);
-    if cw_decode_cert(c, rv_ncl + 1) == 0 || cw_kind != CW_FINALIZE || cwv_cert(vd_ident) != 1 {
+    if cw_decode_cert(c, rv_ncl + 1) == 0 || cw_kind != VoteKind.Finalize || cwv_cert(vd_ident) != 1 {
         vd_cert_bad = vd_cert_bad + 1;
         rv_bf_reject(now);
         return 0;
@@ -1154,9 +1154,9 @@ fn vd_sync(now: u64) -> u64 {
             k = i;
             break;
         }
-        store8(c, CW_FINALIZE);
+        store8(c, VoteKind.Finalize);
         sx_copy(c + 1, rv_sy_c, rv_sy_cl);
-        if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, rv_sy_d, 32) == 0 {
+        if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || ns_eq(cw_payload, rv_sy_d, 32) == 0 {
             if good == 1 {
                 bad = i;
             }
@@ -1205,7 +1205,7 @@ fn vd_sync(now: u64) -> u64 {
             while ok < k fuel VD_SY_BATCH {
                 rv_sy_pick_at(ok);
                 let c = vd_sybuf + 256 * ok;
-                if cw_decode_cert(c, vd_sylen[ok]) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(vd_ident) != 1 {
+                if cw_decode_cert(c, vd_sylen[ok]) == 0 || cw_kind != VoteKind.Finalize || ns_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(vd_ident) != 1 {
                     break;
                 }
                 ok = ok + 1;
@@ -1275,13 +1275,13 @@ fn vd_dv_tick(max: u64) -> u64 {
         let c = vd_sybuf + 256 * i;
         vd_sylen[i] = 0;
         if d != 0 && rv_dv_ccl + 1 <= 256 {
-            store8(c, CW_FINALIZE);
+            store8(c, VoteKind.Finalize);
             sx_copy(c + 1, rv_dv_c, rv_dv_ccl);
             vd_sylen[i] = rv_dv_ccl + 1;
         }
         if vd_sylen[i] == 0 {
             good = 0;
-        } else if cw_decode_cert(c, vd_sylen[i]) == 0 || cw_kind != CW_FINALIZE || ns_eq(cw_payload, d, 32) == 0 || cwv_batch_add() != 1 {
+        } else if cw_decode_cert(c, vd_sylen[i]) == 0 || cw_kind != VoteKind.Finalize || ns_eq(cw_payload, d, 32) == 0 || cwv_batch_add() != 1 {
             good = 0;
         }
         i = i + 1;
@@ -1297,7 +1297,7 @@ fn vd_dv_tick(max: u64) -> u64 {
             let d = rv_dv_at(i);
             let c = vd_sybuf + 256 * i;
             if vd_sylen[i] != 0 {
-                if cw_decode_cert(c, vd_sylen[i]) == 1 && cw_kind == CW_FINALIZE && ns_eq(cw_payload, d, 32) == 1 && cwv_cert(vd_ident) == 1 {
+                if cw_decode_cert(c, vd_sylen[i]) == 1 && cw_kind == VoteKind.Finalize && ns_eq(cw_payload, d, 32) == 1 && cwv_cert(vd_ident) == 1 {
                     ok = 1;
                 }
             }
@@ -1335,15 +1335,15 @@ fn vd_on_cert(now: u64) -> u64 {
         seeded = 1;
     }
     if s != SX_W * SX_NI && seeded == 1 {
-        if cw_kind == CW_NULLIFY && sv_cnull[s] != 0 {
+        if cw_kind == VoteKind.Nullify && sv_cnull[s] != 0 {
             vd_cert_dup = vd_cert_dup + 1;
             return 0;
         }
-        if cw_kind == CW_NOTARIZE && sv_cnotar[s] != 0 {
+        if cw_kind == VoteKind.Notarize && sv_cnotar[s] != 0 {
             vd_cert_dup = vd_cert_dup + 1;
             return 0;
         }
-        if cw_kind == CW_FINALIZE && sv_cfin[s] != 0 {
+        if cw_kind == VoteKind.Finalize && sv_cfin[s] != 0 {
             vd_cert_dup = vd_cert_dup + 1;
             return 0;
         }
@@ -1364,7 +1364,7 @@ fn vd_on_cert(now: u64) -> u64 {
     cct_got(cw_kind, cw_view, np_msg, np_len);
     rv_cert(np_msg, np_len);
     sq_cert(np_msg, np_len);
-    if cw_kind != CW_NULLIFY && s != SX_W * SX_NI && sb_find(cw_payload) == U64_ALL {
+    if cw_kind != VoteKind.Nullify && s != SX_W * SX_NI && sb_find(cw_payload) == U64_ALL {
         rv_want(cw_payload, now + VD_FETCH_CERT);
     }
     // far ahead (joining, or after a stall): skip there as an observer does
@@ -1571,7 +1571,7 @@ fn vd_walk(now: u64) -> u64 {
 // the identity, which a reshare keeps) means the network moved on without
 // us; walk its block's ancestors back to our epoch's boundary.
 fn vd_cert_later(now: u64) -> u64 {
-    if cw_epoch <= vd_epoch || ep_len == 0 || cw_kind == CW_NULLIFY {
+    if cw_epoch <= vd_epoch || ep_len == 0 || cw_kind == VoteKind.Nullify {
         return 0;
     }
     // already catching up over the window to this epoch or a later one

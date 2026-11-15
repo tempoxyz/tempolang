@@ -163,7 +163,7 @@ fn cwt_fields(kind: u64, e: u64, v: u64, p: u64) -> u64 {
     if cw_kind != kind || cw_epoch != e || cw_view != v {
         return 0;
     }
-    if kind != CW_NULLIFY && (cw_parent != p || sx_eq(cw_payload, cwt_pay, 32) == 0) {
+    if kind != VoteKind.Nullify && (cw_parent != p || sx_eq(cw_payload, cwt_pay, 32) == 0) {
         return 0;
     }
     return 1;
@@ -298,7 +298,7 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     // digest (and verify, with BLS linked in).
     if cert != 0 {
         cwt_got_cert = cwt_got_cert + 1;
-        if cw_decode_cert(cert, certlen) != 1 || cw_kind != CW_FINALIZE || cw_view != view || cw_epoch != epoch || sx_eq(cw_payload, digest, 32) != 1 {
+        if cw_decode_cert(cert, certlen) != 1 || cw_kind != VoteKind.Finalize || cw_view != view || cw_epoch != epoch || sx_eq(cw_payload, digest, 32) != 1 {
             return cwt_bad(41);
         }
         if cwt_have_keys == 1 && cwt_verify_on() == 1 && cwt_quick == 0 && cwt_verify_cert(cwt_ident) != 1 {

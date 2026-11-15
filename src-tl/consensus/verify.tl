@@ -616,8 +616,8 @@ fn cwv_both_pts() -> u64 {
     cwv_glv(CWV_GA, CWV_J2, b, c, CWV_GT);
     cwx_ct_g1_add(CWV_BS, CWV_J1, CWV_GA);
     let kind = cw_kind;
-    // can't happen: a decoded kind is at most 2
-    if kind > 3 {
+    // can't happen: a decoded kind is at most Finalize
+    if kind > VoteKind.Finalize {
         rt_fatal(70);
         return 0;
     }
@@ -710,8 +710,8 @@ fn cwv_batch_add() -> u64 {
         return 0;
     }
     let kind = cw_kind;
-    // can't happen: a decoded kind is at most 2
-    if kind > 3 {
+    // can't happen: a decoded kind is at most Finalize
+    if kind > VoteKind.Finalize {
         rt_fatal(70);
         return 0;
     }

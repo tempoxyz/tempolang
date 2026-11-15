@@ -36,8 +36,8 @@
 //   82  kinds mixed: an arm of another enum; a match on a value that is not
 //       of the arms' enum (a u64 needs the cast E(x)); an argument, return,
 //       let or assignment of an enum-typed place given another enum, a
-//       number or plain const, or an untyped u64; == or != between two
-//       enums, or between an enum and a number;
+//       number or plain const, or an untyped u64; a comparison (== != <
+//       > <= >=) between two enums, or between an enum and a number;
 //   83  no such variant;
 //   84  a malformed enum or match;
 //   85  an unreachable arm (one after _, or _ after every variant);
@@ -1238,7 +1238,8 @@ fn en_match(i: u64, depth: u64) -> u64 {
     return tok_kind[i] == TK_EOF;
 }
 
-// == or != at i: two enums must be the same, and an enum is no number.
+// A comparison (== != < > <= >=) at i: two enums must be the same, and an
+// enum is no number.
 fn en_cmp(i: u64) -> u64 {
     if i < 2 {
         return 0;
@@ -1353,7 +1354,7 @@ fn en_check(i: u64) -> u64 {
     let k = tok_kind[i];
     let v = tok_val[i];
     if k == TK_P {
-        if v == P_EQEQ || v == P_NE {
+        if v == P_EQEQ || v == P_NE || v == P_LT || v == P_GT || v == P_LE || v == P_GE {
             en_cmp(i);
         }
         return 0;

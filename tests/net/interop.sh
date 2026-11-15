@@ -48,8 +48,8 @@ cd "$root/src-tl"
 
 C="rt.tl sys.tl crypto/blake3.tl crypto/transcript.tl crypto/sha512.tl crypto/ed25519.tl crypto/x25519.tl crypto/chacha20poly1305.tl net/stream.tl net/sock.tl net/conn.tl net/args.tl"
 "$tlc" build0 $C drivers/net_echo.tl -o "$out/net_echo" >/dev/null
-"$tlc" build0 $C net/p2p.tl lib/mem.tl consensus/codec.tl drivers/net_observe.tl -o "$out/net_observe" >/dev/null
-"$tlc" build0 rt.tl consensus/simplex.tl consensus/codec.tl drivers/simplex_cwv_off.tl drivers/simplex_observe.tl -o "$out/simplex_observe" >/dev/null 2>&1 || true
+"$tlc" build0 $C net/p2p.tl lib/mem.tl consensus/vote.tl consensus/codec.tl drivers/net_observe.tl -o "$out/net_observe" >/dev/null
+"$tlc" build0 rt.tl consensus/vote.tl consensus/simplex.tl consensus/codec.tl drivers/simplex_cwv_off.tl drivers/simplex_observe.tl -o "$out/simplex_observe" >/dev/null 2>&1 || true
 
 TL_SK=$(printf '7a%.0s' $(seq 32))
 RS_SK=$(printf '3c%.0s' $(seq 32))

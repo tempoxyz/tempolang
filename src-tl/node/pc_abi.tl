@@ -193,22 +193,22 @@ var pa_lossy: u64;        // np_abi_lossy's buffer (mmap, 3 * PA_MEMLIMIT reserv
 
 // TEMPO_Tk for a schedule note's k.
 fn pa_fork(k: u64) -> u64 {
-    if k == 0 { return TEMPO_T0; }
-    if k == 1 { return TEMPO_T1; }
-    if k == 2 { return TEMPO_T2; }
-    if k == 3 { return TEMPO_T3; }
-    if k == 4 { return TEMPO_T4; }
-    if k == 5 { return TEMPO_T5; }
-    if k == 6 { return TEMPO_T6; }
-    if k == 7 { return TEMPO_T7; }
-    if k == 8 { return TEMPO_T8; }
-    if k == 9 { return TEMPO_T9; }
-    if k == 10 { return TEMPO_T10; }
-    if k == 11 { return TEMPO_T11; }
-    if k == 12 { return TEMPO_T12; }
-    if k == 13 { return TEMPO_T13; }
-    if k == 14 { return TEMPO_T14; }
-    if k == 15 { return TEMPO_T15; }
+    if k == 0 { return Fork.T0; }
+    if k == 1 { return Fork.T1; }
+    if k == 2 { return Fork.T2; }
+    if k == 3 { return Fork.T3; }
+    if k == 4 { return Fork.T4; }
+    if k == 5 { return Fork.T5; }
+    if k == 6 { return Fork.T6; }
+    if k == 7 { return Fork.T7; }
+    if k == 8 { return Fork.T8; }
+    if k == 9 { return Fork.T9; }
+    if k == 10 { return Fork.T10; }
+    if k == 11 { return Fork.T11; }
+    if k == 12 { return Fork.T12; }
+    if k == 13 { return Fork.T13; }
+    if k == 14 { return Fork.T14; }
+    if k == 15 { return Fork.T15; }
     pa_err = pa_err + 1;
     return 0;
 }
@@ -889,7 +889,7 @@ fn np_abi_ok(gid: u64, inp: u64, n: u64) -> u64 {
     if gid == PA_SHIM {
         v = np_abi_check(inp, n, pa_hd[h], 0, 1, 1);
     } else {
-        v = np_abi_check(inp, n, pa_hd[h], gas_tempo >= TEMPO_T11, gas_tempo >= TEMPO_T11, gas_tempo >= TEMPO_T12);
+        v = np_abi_check(inp, n, pa_hd[h], gas_tempo >= Fork.T11, gas_tempo >= Fork.T11, gas_tempo >= Fork.T12);
     }
     np_abi_bad = v == 0;
     return v;

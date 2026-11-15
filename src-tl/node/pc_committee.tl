@@ -67,7 +67,7 @@ fn np_committee_set(epoch: u64, keys: u64, n: u64) -> u64 {
     cc_raw_store(k, v);
     np_u64_32(k, 1);
     keccak256(k, 32, d);
-    if tz_tempo >= TEMPO_T5 {
+    if tz_tempo >= Fork.T5 {
         cc_raw_load(k, v);
         let prev = np_be(v + 24, 8);
         if hd_iszero(v, 24) && prev > n {
@@ -152,7 +152,7 @@ fn np_committee(caller20: u64, inp: u64, n: u64) -> u64 {
         // the epoch is its word's low 8 bytes (unused: only the system call
         // gets past the caller check); from T11 np_abi_ok has already
         // checked canonical offsets, padding and trailing bytes.
-        if np_need(n, 2) == 0 || (gas_tempo >= TEMPO_T11 && hd_iszero(np_arg(inp, 0), 24) == 0) || hd_iszero(np_arg(inp, 1), 24) == 0 {
+        if np_need(n, 2) == 0 || (gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 0), 24) == 0) || hd_iszero(np_arg(inp, 1), 24) == 0 {
             return np_rev_empty();
         }
         let off = np_be(np_arg(inp, 1) + 24, 8);

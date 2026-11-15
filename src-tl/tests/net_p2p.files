@@ -1,5 +1,5 @@
 rt.tl
 lib/mem.tl
 net/p2p.tl
-consensus/codec.tl
+consensus/vote.tl consensus/codec.tl
 tests/net_p2p.tl

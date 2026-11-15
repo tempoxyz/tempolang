@@ -33,7 +33,7 @@ net/peers.tl
 net/bstore.tl
 net/resolver.tl
 net/sxres.tl
-consensus/codec.tl
+consensus/vote.tl consensus/codec.tl
 consensus/verify.tl
 consensus/sign.tl
 consensus/certs.tl
