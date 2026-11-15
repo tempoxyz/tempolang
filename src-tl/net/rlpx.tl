@@ -525,14 +525,14 @@ fn rx_list(m: u64) -> u64 {
         return RX_E_KEY;
     }
     // h = ephemeral-key || keccak(recipient-nonce || initiator-nonce)
-    let rn = c + RX_RNONCE;
-    let inn = c + RX_NONCE;
+    let ro = RX_RNONCE;
+    let io = RX_NONCE;
     if rx_ld(c, RX_INIT) == 0 {
-        rn = c + RX_NONCE;
-        inn = c + RX_RNONCE;
+        ro = RX_NONCE;
+        io = RX_RNONCE;
     }
-    rx_cpd(rx_h, 128, 64, rn, 32);
-    rx_cpd(rx_h, 128, 96, inn, 32);
+    rx_cpd(rx_h, 128, 64, c + ro, 32);
+    rx_cpd(rx_h, 128, 96, c + io, 32);
     keccak256(mem_at(h, 128, 64), 64, mem_at(h, 128, 32));
     rx_kh(64, mem_at(h, 128, 32));        // shared-secret
     rx_kh(64, rx_at(c, RX_AESS));         // aes-secret
@@ -541,8 +541,8 @@ fn rx_list(m: u64) -> u64 {
     rx_st(c, RX_ENC, rx_ax(rx_ld(c, RX_ENC), rx_at(c, RX_AESS)));
     rx_st(c, RX_DEC, rx_ax(rx_ld(c, RX_DEC), rx_at(c, RX_AESS)));
     rx_st(c, RX_MACC, rx_ax(rx_ld(c, RX_MACC), rx_at(c, RX_MACS)));
-    let a = rx_macinit(c, rx_ld(c, RX_EMAC), rn, rx_at(c, RX_AUTH), rx_ld(c, RX_AUTHN));
-    let k = rx_macinit(c, rx_ld(c, RX_IMAC), inn, rx_at(c, RX_ACK), rx_ld(c, RX_ACKN));
+    let a = rx_macinit(c, rx_ld(c, RX_EMAC), c + ro, rx_at(c, RX_AUTH), rx_ld(c, RX_AUTHN));
+    let k = rx_macinit(c, rx_ld(c, RX_IMAC), c + io, rx_at(c, RX_ACK), rx_ld(c, RX_ACKN));
     if rx_ld(c, RX_INIT) == 1 {
         rx_st(c, RX_EMAC, a);
         rx_st(c, RX_IMAC, k);
