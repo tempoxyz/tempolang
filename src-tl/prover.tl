@@ -70,7 +70,7 @@ var p_hu: [u64; MAX_ROWS];
 var p_over: u64;
 
 // The first slot of row r of table t.
-fn p_row(t: u64, r: u64) -> u64 {
+@total fn p_row(t: u64, r: u64) -> u64 {
     if t >= W_LIMBS || r >= W_LIMBS {
         rt_fatal(1);
     }
@@ -90,7 +90,7 @@ fn p_row(t: u64, r: u64) -> u64 {
 }
 
 // Zero a full-width (LW) row: callers load rows before infeasible().
-fn p_zero_row(b: u64) -> u64 {
+@total fn p_zero_row(b: u64) -> u64 {
     if b >= W_LIMBS / 8 {
         rt_fatal(1);
     }
@@ -102,7 +102,7 @@ fn p_zero_row(b: u64) -> u64 {
     return 0;
 }
 
-fn p_copy_row(d: u64, a: u64) -> u64 {
+@total fn p_copy_row(d: u64, a: u64) -> u64 {
     if d >= W_LIMBS / 8 || a >= W_LIMBS / 8 {
         rt_fatal(1);
     }
@@ -275,7 +275,7 @@ fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn p_hash(b: u64) -> u64 {
+@total fn p_hash(b: u64) -> u64 {
     let h = 0;
     let j = 0;
     let n = p_lw * 8;
@@ -293,7 +293,7 @@ fn p_hash(b: u64) -> u64 {
     return h & HS_MASK;
 }
 
-fn p_row_eq(a: u64, b: u64) -> u64 {
+@total fn p_row_eq(a: u64, b: u64) -> u64 {
     let j = 0;
     let n = p_lw * 8;
     while j < n fuel LW8 {
@@ -537,7 +537,7 @@ fn p_set_aside(n: u64) -> u64 {
 
 // Rust eliminates, before column v of cost c, every alive set-aside
 // variable of lower (cost, original column).
-fn p_retire(c: u64, v: u64) -> u64 {
+@total fn p_retire(c: u64, v: u64) -> u64 {
     if v >= MAX_VARS {
         rt_fatal(1);
     }

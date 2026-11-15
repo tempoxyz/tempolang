@@ -68,7 +68,11 @@ fn s2_at(s: u64, e: u64, o: u64, w: u64) -> u64 {
 
 fn s2_has(s: u64, e: u64, w: u64) -> u64 {
     let o = 0;
-    while o < e - s fuel 256 {
+    if e < s {
+        rt_fatal(2);
+    }
+    let n = e - s;
+    while o < n fuel 256 {
         if s2_at(s, e, o, w) {
             return 1;
         }
@@ -149,10 +153,17 @@ fn s2_init() -> u64 {
 }
 
 // The extern-time base of redraw_externs in mode 5.
-fn s2_time() -> u64 {
+@total fn s2_time() -> u64 {
+    if s2_now > U64_MAX - 2000000 {
+        rt_fatal(2);
+    }
     let base = 1000000 + s2_now;
     if rng_below(4) == 0 {
-        base = base + rng_below(2048);
+        let r = rng_below(2048);
+        if r >= 2048 {
+            rt_fatal(2);
+        }
+        base = base + r;
     }
     return base;
 }
@@ -169,6 +180,9 @@ fn s2_zero_state(st: u64) -> u64 {
     }
     if k == 2 {
         nb = dst_pool;
+    }
+    if na > DST_POOL || nb > DST_POOL {
+        rt_fatal(2);
     }
     u_zero(SL_T);
     let a = 0;
@@ -190,7 +204,11 @@ fn s2_clear_transient() -> u64 {
         return 0;
     }
     let i = 0;
-    while i < s2_n_trans fuel MAX_STATES {
+    let nt = s2_n_trans;
+    if nt > MAX_STATES {
+        rt_fatal(2);
+    }
+    while i < nt fuel MAX_STATES {
         s2_zero_state(s2_trans[i]);
         i = i + 1;
     }

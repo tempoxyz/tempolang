@@ -268,7 +268,7 @@ fn ds_inv_key(k: u64) -> u64 {
 }
 
 // w = w * c mod 2^384 (c < 2^64; exact for the sums of u256 cells here).
-fn w_mul64(w: u64, c: u64) -> u64 {
+@total fn w_mul64(w: u64, c: u64) -> u64 {
     let carry = 0;
     let i = 0;
     while i < DW_LIMBS fuel DW_LIMBS {
@@ -278,7 +278,7 @@ fn w_mul64(w: u64, c: u64) -> u64 {
         let lo = mul64(dst_wide[w * DW_LIMBS + i], c);
         let hi = m_hi;
         dst_wide[w * DW_LIMBS + i] = add64(lo, carry, 0);
-        carry = hi + u_carry;
+        carry = wadd(hi, u_carry);
         i = i + 1;
     }
     return 0;

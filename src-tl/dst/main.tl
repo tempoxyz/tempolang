@@ -206,7 +206,7 @@ fn interesting(d: u64) -> u64 {
 
 // A u64 argument of tests/dst.rs: a numeric constant's pool index a
 // quarter of the time when the program has one, else a policy id.
-fn u64_arg() -> u64 {
+@total fn u64_arg() -> u64 {
     if dst_n_u64x > 0 {
         if rng_below(4) == 0 {
             let x = rng_below(dst_n_u64x);
@@ -220,7 +220,7 @@ fn u64_arg() -> u64 {
 }
 
 // role() of tests/dst.rs: DEFAULT_ADMIN_ROLE (0), a small id, or a role id.
-fn role() -> u64 {
+@total fn role() -> u64 {
     let c = rng_below(8);
     if c <= 1 {
         return 0;

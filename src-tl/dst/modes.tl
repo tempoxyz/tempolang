@@ -329,7 +329,7 @@ fn md_req_mentions(s: u64, p: u64) -> u64 {
     return 0;
 }
 
-fn md_sync_args(op: u64) -> u64 {
+@total fn md_sync_args(op: u64) -> u64 {
     let j = 0;
     if op >= MAX_OPS {
         rt_fatal(2);
@@ -462,7 +462,7 @@ fn md_all_pass(op: u64, p: u64) -> u64 {
     return 1;
 }
 
-fn md_set_addr(op: u64, p: u64, x: u64) -> u64 {
+@total fn md_set_addr(op: u64, p: u64, x: u64) -> u64 {
     if p >= MAX_PARAMS {
         rt_fatal(2);
     }
@@ -594,7 +594,7 @@ fn md_steer_amount(op: u64, q: u64) -> u64 {
 // Parameter type ty's i-th key candidate (a pool index) and their number:
 // addresses md_pool_n, u64 policy ids DST_U64S, bytes32 roles 0, 1, 2 and
 // the role ids (tests/dst.rs steer's domains).
-fn md_dom_n(ty: u64) -> u64 {
+@total fn md_dom_n(ty: u64) -> u64 {
     if ty == 0 {
         return md_pool_n;
     }

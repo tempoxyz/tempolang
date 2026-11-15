@@ -224,7 +224,7 @@ fn fl_read_st(t: u64, st: u64) -> u64 {
 }
 
 // The index of the ')' matching the '(' at token t.
-fn fl_close(t: u64) -> u64 {
+@total fn fl_close(t: u64) -> u64 {
     let i = t;
     let depth = 0;
     while i < n_tok fuel MAX_TOKS {
@@ -330,7 +330,7 @@ fn fl_guard_declassify(g: u64, b: u64) -> u64 {
 }
 
 // The first token at or after t with tag tag.
-fn fl_find(t: u64, tag: u64) -> u64 {
+@total fn fl_find(t: u64, tag: u64) -> u64 {
     let i = t;
     while i < n_tok && tk_tag[i] != tag fuel MAX_TOKS {
         i = i + 1;

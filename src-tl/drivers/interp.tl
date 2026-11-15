@@ -226,7 +226,7 @@ var rng: u64;
     return m_hi;
 }
 
-fn gen_init() -> u64 {
+@total fn gen_init() -> u64 {
     u_set(G_POOL, 0, 0, 0, 0);
     u_set(G_POOL + 1, 1, 0, 0, 0);
     u_set(G_POOL + 2, 2, 0, 0, 0);
