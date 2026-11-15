@@ -93,6 +93,7 @@ document until it has them.
 | Prefetch walk starts two trie levels deep, not three (block 749, TL_PAR=2) | state_root 2,636 -> 2,371 perf samples (-10%, medians of 7 alternating runs); all_ok=751 | [#415](https://github.com/tempoxyz/tempolang/pull/415) | [a5207f4](https://github.com/tempoxyz/tempolang/commit/a5207f4f38ffdcf31503ce210c6be3a64ed3fade) | Hand: perf on block 749 as in "State root" |
 | Trie paths and clean child references encoded in place (block 749, TL_PAR=2) | state_root 2,797 -> 2,424 perf samples (-13%), receipts root 757 -> 679 (medians of 5 alternating runs); all_ok=751 | [#439](https://github.com/tempoxyz/tempolang/pull/439) | [5d8122e](https://github.com/tempoxyz/tempolang/commit/5d8122e73a9c7582cb31aa1392127ee21b6538af) | Hand: perf on block 749 as in "State root" |
 | TL_PAR workers get fresh scratch instead of copy-on-write pages (block 749, TL_PAR=8) | worker CPU 8,648 -> 7,525 perf samples (-13%), block 541 -> 513 ms (medians of 5 alternating runs); all_ok=751 | [#437](https://github.com/tempoxyz/tempolang/pull/437) | [9a2117e](https://github.com/tempoxyz/tempolang/commit/9a2117eef049c796a7917fddb22572498de8b3c8) | Hand: perf, TL_PAR_TIME=1 |
+| TL_PAR on expiring-nonce and system-only blocks: run serially, pool stopped after a hot block; the expiring ring pointer guessed per worker (TL_PAR_XPTR) | 751-block capture at TL_PAR=8: page faults 965k -> 337k, all_ok=751; xnonce fixture: par_rep=705 par_run=0 with guesses, canary 5 (wrong guesses) par_run=705 with identical blocks, canary 6 breaks the chain | this PR | on merge | Hand: tests/node/par/run.sh section 10, /usr/bin/time %R |
 | TL_PAR worker barrier sleeps on a futex instead of spinning on sched_yield (block 749, 4,096 transfers, TL_PAR=8, sharded commit) | block 366 -> 257 ms (-30%), worker CPU 4,042 -> 3,023 perf samples (-25%), on the loaded 5-core Hand (medians of 5 alternating runs); all_ok=751 | [#453](https://github.com/tempoxyz/tempolang/pull/453) | [e009321](https://github.com/tempoxyz/tempolang/commit/e00932137199efb622835b13f6b88b736d38dcd3) | Hand: perf, TL_PAR_TIME=1 |
 | TL_PAR workers' forks leave out the committer-only capture set of the full state (MADV_DONTFORK with the trie pool) (s749 replay, 39,110 transfers in 38 parallel blocks, TL_PAR=8) | replay 7,596 -> 6,508 ms (-14%), block 749 365 -> 340 ms (-7%), system CPU 7.7 -> 6.5 s (-16%), on the loaded 5-core Hand (medians of 7 alternating runs); all_ok=751 | [#463](https://github.com/tempoxyz/tempolang/pull/463) | [e5269ed](https://github.com/tempoxyz/tempolang/commit/e5269edd2f5554e54a05488b63a971ecdfca130e) | Hand: s749 replay, bash time |
 | TL_PAR committer sleeps on a futex while it waits for a worker's record instead of spinning on sched_yield (s749 replay, 39,110 transfers in 38 parallel blocks, TL_PAR=8) | replay 8,217 -> 7,326 ms (-11%), system CPU 7.5 -> 4.8 s (-37%), block 749 flat (407 -> 410 ms), on the loaded 5-core Hand (medians of 9 alternating runs); all_ok=751 | [#475](https://github.com/tempoxyz/tempolang/pull/475) | [1e3e302](https://github.com/tempoxyz/tempolang/commit/1e3e30214231c21c1b1023505da3f106c5c35396) | Hand: s749 replay, bash time |
@@ -4462,6 +4463,26 @@ transactions the committer ran itself went from 30,741 (round robin,
 TL_PAR_AFF=0) to 8,043, and the records replayed from 8,226 to 30,924,
 with every blk line identical to the sequential run (all_ok=751; loaded
 Hand, no timings claimed).
+
+A block whose non-system transactions are mostly expiring-nonce ones
+(past TL_PAR_HOT percent, default 50) or that holds only system
+transactions runs on the committer alone, the pool kept; an
+expiring-hot block also stops the persistent workers until eight cool
+blocks have passed. Expiring nonces share one ring (the Nonce
+precompile's slot 3, its pointer advanced by every expiring tx), so
+with TL_PAR_XPTR=1 (the default) each worker reads the pointer at block
+start and, before the k-th non-system expiring tx of the block, writes
+pointer + k into its own state unrecorded: the tx's recorded read of
+slot 3 is that guess, and the committer checks every read of such a
+record (exec_par_full), so a wrong guess only sends it back. Those txs
+then go by sender, not one lane; a hot block whose expiring txs were
+mostly one sender's keeps the next one serial (imp_px_xnote). On
+tests/node/par/xnonce.txt.gz (707 localnet blocks, two of them full of
+expiring txs) with TL_PAR=2 TL_PAR_HOT=0 every record commits as
+recorded (par_rep=705, par_run=0); TL_PAR_CANARY=5 (every guess one
+too high) sends all 705 back with identical blocks, and
+TL_PAR_CANARY=6 (the same guesses with the checks off) breaks the
+chain.
 
 Building runs in parallel too (TL_PAR_BUILD=1, the default with TL_PAR).
 node_propose's build (imp_build) uses the same workers and committer. The

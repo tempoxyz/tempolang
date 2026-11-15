@@ -68,6 +68,16 @@
 #     process group of their own, caught or not), each killed with SIGKILL
 #     once its workers run must leave no process of its binary within 2 s
 #     (PR_SET_PDEATHSIG in every forked child, node/import.tl imp_pdeath).
+# 10. the expiring ring pointer prediction (TL_PAR_XPTR, node/import.tl
+#     imp_px_xptr0): tests/node/par/xnonce.txt.gz (707 blocks of a
+#     localnet run, blocks 379 and 706 full of expiring-nonce txs) with
+#     TL_PAR=2 TL_PAR_HOT=0 (those blocks handed to the workers): blk lines
+#     identical to the sequential import, all_ok=707, par_rep=705 and
+#     par_run=0 (every expiring tx's guessed ring pointer right).
+#     TL_PAR_CANARY=5 (every guess one too high) the same blk lines with
+#     par_run=705 (each record sent back by the commit's exact read of
+#     slot 3); TL_PAR_CANARY=6 (the same guesses, reads unchecked) must
+#     break the chain.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -208,6 +218,20 @@ for c in 2:1 3:0; do
   echo "pdeath par$p vpx=$x: processes before kill=$nb left=${left:-none}"
   if [ "$x" = 1 ] && [ "$nb" -le 1 ]; then echo "pdeath par$p: no worker started"; fail=1; fi
   if [ -n "$left" ]; then echo "pdeath par$p: FAIL, workers outlive the validator"; kill -9 $left 2> /dev/null; fail=1; fi
+done
+# 10: the expiring ring pointer prediction
+gzip -dc tests/node/par/xnonce.txt.gz > "$OUT/xn.txt"
+TL_PAR=0 "$OUT/nf" < "$OUT/xn.txt" > "$OUT/xs" 2> /dev/null
+blk "$OUT/xs" > "$OUT/xn.blk"
+for cn in 0 5 6; do
+  TL_PAR=2 TL_PAR_HOT=0 TL_PAR_CANARY=$cn "$OUT/nf" < "$OUT/xn.txt" > "$OUT/xp" 2> /dev/null || true
+  ok=$(sum all_ok "$OUT/xp"); rep=$(sum par_rep "$OUT/xp"); run=$(sum par_run "$OUT/xp")
+  echo "xptr canary=$cn: all_ok=$ok par_rep=$rep par_run=$run"
+  case $cn in
+    0) blk "$OUT/xp" | cmp -s "$OUT/xn.blk" - && [ "$ok" = 707 ] && [ "$rep" = 705 ] && [ "$run" = 0 ] || { echo "xptr: FAIL"; fail=1; };;
+    5) blk "$OUT/xp" | cmp -s "$OUT/xn.blk" - && [ "$ok" = 707 ] && [ "$run" = 705 ] || { echo "xptr canary 5: FAIL"; fail=1; };;
+    6) if [ "${ok:-0}" -lt 707 ]; then echo "xptr canary 6: caught"; else echo "xptr canary 6: NOT caught"; fail=1; fi;;
+  esac
 done
 [ $fail = 0 ] && echo "par: ok"
 exit $fail
