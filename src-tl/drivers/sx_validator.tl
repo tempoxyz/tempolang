@@ -445,11 +445,16 @@ fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
 
 // --- node hooks: consensus/hooks_stub.tl (or node/val_glue.tl) ---------------
 
-// The 0-terminated string src (an argv string) copied into the dn bytes at
-// dst with its 0; halts when it does not fit.
-@trusted("src is an argv string, 0-terminated by execve: each byte up to its first 0 is mapped and the copy stops there or at dn - 1") @span(dst, dn) fn vd_argcpy(src: u64, dst: u64, dn: u64) -> u64 {
+// Argument ai (sys_argv) copied into the dn bytes at dst with its 0; halts
+// when it does not fit.
+@trusted("sys_argv returns its own 4097-byte arena buffer (sys_n <= 4096, checked here); the copy reads only bytes 0..sys_n of it, stops at dn, and halts when no 0 is found") @span(dst, dn) fn vd_argcpy(ai: u64, dst: u64, dn: u64) -> u64 {
+    let src = sys_argv(ai);
+    let sn = sys_n;
+    if sn > 4096 {
+        rt_fatal(70);
+    }
     let i = 0;
-    while i < dn fuel 1048576 {
+    while i < dn && i <= sn fuel 1048576 {
         let c = load8(src + i);
         store8(dst + i, c);
         if c == 0 {
@@ -2543,7 +2548,7 @@ fn main() -> u64 {
     let jpath = 0;
     if argc() > 6 {
         // the journal path, copied into vd_jbuf so it has a known span
-        vd_argcpy(sys_argv(6), bufaddr(vd_jbuf), VD_JCAP);
+        vd_argcpy(6, bufaddr(vd_jbuf), VD_JCAP);
         jpath = bufaddr(vd_jbuf);
     }
     let tmo = 2000;
