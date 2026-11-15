@@ -364,7 +364,7 @@ fn tr_loop() -> u64 {
         j = j + 1;
     }
     let sks = arena_alloc(96);
-    let keys = arena_alloc(96);
+    let keys = arena_alloc(32 * NP_MAX);
     j = 0;
     while j < 3 fuel 3 {
         tr_key(sks + 32 * j, j + 1);

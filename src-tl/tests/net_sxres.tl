@@ -469,7 +469,7 @@ fn tr_loop(path: u64) -> u64 {
     }
     tr_check(tl_vn1 != 0 && tl_vn2 != 0 && tl_vz != 0 && tl_vf != 0, 100);
     let sks = arena_alloc(96);
-    let keys = arena_alloc(96);
+    let keys = arena_alloc(32 * NP_MAX);
     let j = 0;
     while j < 3 fuel 3 {
         tr_key(sks + 32 * j, j + 1);

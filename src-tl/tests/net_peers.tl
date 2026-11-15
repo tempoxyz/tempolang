@@ -179,7 +179,7 @@ fn main() -> u64 {
     // SIGALRM after 120 s: a blocked loop fails instead of hanging
     syscall6(37, 120, 0, 0, 0, 0, 0);
     let sks = arena_alloc(4 * 32);
-    let keys = arena_alloc(4 * 32);
+    let keys = arena_alloc(32 * NP_MAX);
     let i = 0;
     while i < 4 fuel 4 {
         tp_key(sks + 32 * i, 10 + i);

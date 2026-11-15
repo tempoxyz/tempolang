@@ -21,7 +21,7 @@ fn na_key(dst: u64, seed: u64) -> u64 {
 fn main() -> u64 {
     let sk = arena_alloc(32);
     na_key(sk, 1);
-    let keys = arena_alloc(4 * 32);
+    let keys = arena_alloc(32 * NP_MAX);
     let i = 0;
     while i < 4 fuel 4 {
         na_key(keys + 32 * i, 10 + i);
