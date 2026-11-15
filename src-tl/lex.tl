@@ -37,7 +37,7 @@ var tk_tag: [u64; MAX_TOKS];
 var tk_s: [u64; MAX_TOKS];
 var tk_e: [u64; MAX_TOKS];
 var tk_line: [u64; MAX_TOKS];
-var n_tok: u64;
+@capacity(MAX_TOKS, fatal) var n_tok: u64;
 var lex_line: u64;
 // 1 when lex() returned 1 because the token table is full.
 var lex_full: u64;

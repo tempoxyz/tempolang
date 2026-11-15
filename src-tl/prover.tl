@@ -49,7 +49,7 @@ var ph_cost: [u64; MAX_VARS];
 var ph_col: [u64; MAX_VARS];
 var ph_rows: [u64; MAX_VARS];
 var ph_alive: [u64; MAX_VARS];
-var n_ph: u64;
+@capacity(MAX_VARS, fatal) var n_ph: u64;
 var ph_live_rows: u64;
 // The rounds keep rows in a bump arena over both tables (and the scratch
 // row's slots): p_cl lists the current rows' first slots, p_nl the next
@@ -59,7 +59,7 @@ var p_cl: [u64; MAX_ROWS];
 var p_nl: [u64; MAX_ROWS];
 // The duplicate filter's used slots, cleared after each round.
 var p_hu: [u64; MAX_ROWS];
-var p_nh: u64;
+@capacity(MAX_ROWS, fatal) var p_nh: u64;
 // 1 once an input outgrew the tables: rows past MAX_ROWS given to
 // infeasible() or prove_nonneg(), or a row a caller would load past them
 // (p_row_fits). Such a call answers 0 (not proved) without reading or

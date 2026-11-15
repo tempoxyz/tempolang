@@ -49,7 +49,7 @@ var fc_pct: [u64; 11];
 
 var fc_rng: u64;
 var fc_b: u64;
-var fc_bn: u64;
+@capacity(FC_BCAP, fatal) var fc_bn: u64;
 
 // The current op's shape: address and amount parameter counts, locals, index.
 var fc_naddr: u64;
@@ -189,6 +189,10 @@ fn fc_s(k: u64) -> u64 {
 
 // The bytes from mark on as a new string handle; the builder drops them.
 fn fc_take(mark: u64) -> u64 {
+    if mark > fc_bn {
+        flush();
+        exit(7);
+    }
     let n = fc_bn - mark;
     let h = arena_alloc(n + 8);
     store64(h, n);

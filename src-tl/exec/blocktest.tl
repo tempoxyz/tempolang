@@ -167,7 +167,7 @@ var bt_q2: u64;             // EIP-7251 output
 var bt_q2len: u64;
 var bt_acc: u64;            // accepted blocks: rlp address, length
 var bt_accl: u64;
-var bt_nacc: u64;
+@capacity(BT_MAXBLK, drop) var bt_nacc: u64;
 var bt_dirty: u64;          // the state holds a rejected block's partial writes
 var bt_test: u64;           // the test object
 var bt_fo: [u64; 32];       // field item starts of the list being decoded

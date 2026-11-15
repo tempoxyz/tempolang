@@ -45,7 +45,7 @@ var hd_chctx: u64;      // 32: channel open context hash of the current tx
 var hd_ctx_tx: u64;     // its tx slot and sender, hashed on first use
 var hd_ctx_snd: u64;
 var hd_ctx_ok: u64;
-var hd_fr_n: u64;       // resolve_fee_context reads of the current tx (hd_fsload)
+@capacity(HD_FR_MAX, drop) var hd_fr_n: u64;       // resolve_fee_context reads of the current tx (hd_fsload)
 var hd_fr_a: u64;       // their accounts, 20 bytes each (HD_FR_MAX)
 var hd_fr_k: u64;       // their slots, 32 bytes each
 var hd_uk: u64;         // 96 scratch bytes of hd_usd
@@ -1246,7 +1246,7 @@ fn exec_start() -> u64 {
     return IF_OK;
 }
 
-fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
+@roots(report) fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let r = hd_exec_tx(tx, sender, env);
     if tp_cc_bad != 0 {
         // a T14+ account's config commitment (TIP-1113 root-key
@@ -1386,7 +1386,7 @@ fn exec_par_begin(on: u64) -> u64 {
 // a block whose every record is fast notes nothing.
 const PX_PNMAX = 65536;
 var px_pn: u64;       // the records whose writes are not noted yet
-var px_pnn: u64;
+@capacity(PX_PNMAX, drop) var px_pnn: u64;    // full: px_pn_flush notes the pending records and empties it
 
 fn px_pn_flush() -> u64 {
     let j = 0;
@@ -1530,7 +1530,7 @@ const PX_BWMAX = 32768;
 const PX_BWTAB = 65536;      // a power of 2, twice PX_BWMAX
 var px_bw: u64;
 var px_bwt: u64;             // the hash table: entry index + 1 (0 empty)
-var px_bwn: u64;
+@capacity(PX_BWMAX, drop) var px_bwn: u64;    // full: px_bw_flush writes the buffer to the node and empties it
 
 fn px_bw_clear() -> u64 {
     if px_bw == 0 {
@@ -1600,6 +1600,7 @@ fn px_bw_find(kind: u64, a20: u64, k32: u64) -> u64 {
 fn px_bw_put(kind: u64, a20: u64, k32: u64, v: u64) -> u64 {
     if px_bwn == PX_BWMAX {
         px_bw_flush();
+        px_bwn = 0;
     }
     let i = px_bw_slot(kind, a20, k32);
     let x = load64(px_bwt + 8 * i);
@@ -1655,7 +1656,7 @@ fn px_bw_flush() -> u64 {
 // value (32) each; written to the node by px_fd_flush.
 const PX_FDMAX = 16;
 var px_fd: u64;
-var px_fdn: u64;
+@capacity(PX_FDMAX, drop) var px_fdn: u64;    // full: the slot is written to the node at once
 
 fn px_fd_find(a20: u64, k32: u64) -> u64 {
     let j = 0;
@@ -1892,6 +1893,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
         // noted when a later record's reads are checked (px_pn_flush)
         if px_pnn == PX_PNMAX {
             px_pn_flush();
+            px_pnn = 0;
         }
         store64(px_pn + 8 * px_pnn, rec);
         px_pnn = px_pnn + 1;
@@ -2456,6 +2458,9 @@ fn hd_lg_add(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
     let p = r + 44 + 32 * ntop + n;
     if tr_on == 1 {
         tr_log(lg_n, r);             // exec/trace.tl
+    }
+    if lg_n == LG_MAX {
+        rt_fatal(93);
     }
     lg_n = lg_n + 1;
     lg_hp = (p - lg_heap + 7) / 8 * 8;

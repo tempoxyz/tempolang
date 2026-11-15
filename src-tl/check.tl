@@ -39,6 +39,8 @@ const CK_QN = 364;
 // max_u256.
 const CK_T0 = 6624;
 const CK_NT = 1022;
+// The end of the term stack (ck_tsp's capacity).
+const CK_TEND = CK_T0 + CK_NT;
 // The stack's spare slot: ck_push's answer once the stack is full.
 const CK_TSPARE = 7646;
 const CK_MAXL = 7647;
@@ -75,7 +77,7 @@ var ck_no: [u64; 16];
 var ck_nl: [u64; 16];
 
 var ck_lw: [u64; CK_WORDS];
-var ck_tsp: u64;
+@capacity(CK_TEND, drop) var ck_tsp: u64;
 
 // tl's own capacity limits (Rust's checker has none): when one is reached
 // the op is rejected with a limit diagnostic whose subject (ck_mwhat) is
@@ -195,7 +197,7 @@ const CK_R_CX = 11328;
 const CK_REC_WORDS = 1436;
 var ck_rec: u64;
 var ck_recs: [u64; CK_NREC];
-var ck_nrec: u64;
+@capacity(CK_NREC, drop) var ck_nrec: u64;
 var ck_mstmt: u64;
 var ck_mexpr: u64;
 var ck_mwhat: u64;
@@ -425,7 +427,7 @@ fn l_is_constant(a: u64) -> u64 {
 }
 
 fn ck_push() -> u64 {
-    if ck_tsp >= CK_T0 + CK_NT {
+    if ck_tsp >= CK_TEND {
         ck_hit(CK_LIM_STACK);
         ck_ovf = ck_ovf + 1;
         return CK_TSPARE;

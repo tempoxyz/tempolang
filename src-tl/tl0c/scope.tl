@@ -28,7 +28,7 @@ const MAX_FILES1 = MAX_FILES + 1;
 
 // Token index where file i + 1 starts (file 0 starts at token 0).
 var fs_tok: [u64; MAX_FILES];
-var n_fs: u64;
+@capacity(MAX_FILES, fatal) var n_fs: u64;
 // The symbol of "priv" + 1, or 0 when the source never spells it.
 var priv_sym: u64;
 // Per symbol: the file (+ 1) whose priv item it names, and its new symbol.

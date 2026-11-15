@@ -85,13 +85,13 @@ var fl_pcl: u64;
 var lc_s: [u64; FL_MAX_LC];
 var lc_e: [u64; FL_MAX_LC];
 var lc_lab: [u64; FL_MAX_LC];
-var n_lc: u64;
+@capacity(FL_MAX_LC, drop) var n_lc: u64;
 // Public writes in the current op: line, state, statement tokens.
 var pw_line: [u64; FL_MAX_PW];
 var pw_st: [u64; FL_MAX_PW];
 var pw_s: [u64; FL_MAX_PW];
 var pw_e: [u64; FL_MAX_PW];
-var n_pw: u64;
+@capacity(FL_MAX_PW, drop) var n_pw: u64;
 
 fn fl_say(k: u64) -> u64 {
     let i = 0;

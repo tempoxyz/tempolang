@@ -51,7 +51,7 @@ var pf_anygen: u64;
 var pf_net: u64;
 var pf_fk: [u8; 4096];
 var pf_pa: [u8; 4096];
-var pf_np: u64;
+@capacity(PF_MAXP, drop) var pf_np: u64;
 var pf_pkey: [u8; 2048];      // PF_MAXP * 64
 var pf_pip: [u64; PF_MAXP];
 var pf_pport: [u64; PF_MAXP];

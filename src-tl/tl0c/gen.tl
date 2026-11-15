@@ -45,13 +45,13 @@ var l_argv: u64;
 // Locals in scope (symbol, frame displacement as an i32), newest last.
 var loc_sym: [u64; MAX_LOC];
 var loc_disp: [u64; MAX_LOC];
-var n_loc: u64;
+@capacity(MAX_LOC, fatal) var n_loc: u64;
 var n_slots: u64;
 var max_slots: u64;
 // Enclosing loops innermost last: continue target (head), break target.
 var loop_head: [u64; MAX_LOOPS];
 var loop_end: [u64; MAX_LOOPS];
-var n_loops: u64;
+@capacity(MAX_LOOPS, fatal) var n_loops: u64;
 
 // A local's displacement + 1, or 0 when s is not a local.
 fn gen_local(s: u64) -> u64 {
@@ -104,7 +104,7 @@ var rc_reg: [u8; RC_N];
 var rc_list: [u64; RC_N];
 var rc_n: u64;
 var rc_used: [u64; 16];
-var rc_nused: u64;
+@capacity(RC_NREG, drop) var rc_nused: u64;
 // Pass 2: the frame slots pass 1 found; the saved registers go after them.
 var rc_save_base: u64;
 
@@ -507,14 +507,16 @@ var t0_ub: u64;
 var t0_ub_end: u64;
 var bm_d: [u64; BM_N];
 var bm_u: [u64; BM_N];
-var bm_n: u64;
+// trusted: marks are restored from saved copies of bm_n (t0_bm_join and
+// the loop exits), which the prover does not follow.
+@capacity(BM_N, trusted) var bm_n: u64;
 var bm_off: u64;
 // The last statement of the block just compiled always leaves it.
 var t0_exit: u64;
 // The last lea of an element address (asm_len after it, where it starts,
 // and its base, index, scale and disp), for gen_load to fold.
 var t0_ea_end: u64;
-var t0_ea_at: u64;
+@capacity(ASM_CAP, drop) var t0_ea_at: u64;
 var t0_ea_b: u64;
 var t0_ea_i: u64;
 var t0_ea_s: u64;
@@ -3088,8 +3090,8 @@ fn gen_while() -> u64 {
     t0_stmt_tp = tp;
     // The condition and the fuel step run every iteration: their locals
     // are counted at the body's depth (registers, rc_use).
-    if n_loops >= MAX_LOOPS {
-        t0_lim(11);
+    if n_loops == MAX_LOOPS {
+        t0_fail(45);
     }
     n_loops = n_loops + 1;
     t0_cond(end);

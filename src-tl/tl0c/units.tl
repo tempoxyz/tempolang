@@ -51,7 +51,7 @@ const UN_PR = 4096;
 var un_px: [u64; UN_PR];
 var un_py: [u64; UN_PR];
 var un_pz: [u64; UN_PR];
-var un_npr: u64;
+@capacity(UN_PR, fatal) var un_npr: u64;
 var un_dtok: [u64; SYM_CAP];
 // A sealed type's validator: its function's symbol + 1 (0: its file).
 var un_mint: [u64; SYM_CAP];
@@ -69,7 +69,7 @@ var un_gv: [u64; SYM_CAP];
 var un_gve: [u64; SYM_CAP];
 const UN_PU = 1048576;
 var un_pu: [u64; UN_PU];
-var un_npu: u64;
+@capacity(UN_PU, fatal) var un_npu: u64;
 // Locals of the function being checked: their unit, whether a local, and
 // the undo log that ends a block's lets.
 var un_lu: [u64; SYM_CAP];
@@ -86,7 +86,7 @@ var un_rname: u64;
 // Whether the last statement of the last block left it (return, break,
 // continue).
 var un_lastx: u64;
-var un_nlog: u64;
+@capacity(UN_LOG, fatal) var un_nlog: u64;
 // The function being checked: its symbol and file.
 var un_cfn: u64;
 var un_cf: u64;

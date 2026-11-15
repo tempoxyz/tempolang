@@ -34,10 +34,10 @@ var rb_ts: [u8; 16];
 var rb_ls: u64;              // per line: body start, body end, tag
 var rb_le: u64;
 var rb_lt: u64;
-var rb_nl: u64;
+@capacity(RB_MAXL, fatal) var rb_nl: u64;
 var rb_ts0: [u64; 128];      // tag name start, end
 var rb_te0: [u64; 128];
-var rb_nt: u64;
+@capacity(RB_MAXT, fatal) var rb_nt: u64;
 var rb_fd: [u64; 512];       // per connection: fd + 1 (0: none), start ns, line, bytes read, buffer
 var rb_t0: [u64; 512];
 var rb_ln: [u64; 512];

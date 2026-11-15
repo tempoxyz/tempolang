@@ -1806,7 +1806,7 @@ fn m_txpool_from() -> u64 {
 
 // Called from rpc_dispatch (node/rpc.tl): 1 when m is a pool method, its
 // answer's return in rpc_extra_ret.
-fn rpc_pool(m: u64, mn: u64) -> u64 {
+@roots(report) fn rpc_pool(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_sendRaw) == 1 { rpc_extra_ret = m_send_raw(); return 1; }
     if rq_eq(m, mn, rn_txpStatus) == 1 { rpc_extra_ret = m_txpool_status(); return 1; }
     if rq_eq(m, mn, rn_txpContent) == 1 { rpc_extra_ret = m_txpool(0); return 1; }

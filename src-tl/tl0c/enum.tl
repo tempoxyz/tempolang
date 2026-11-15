@@ -78,7 +78,7 @@ var en_fret: [u64; SYM_CAP];    // a function's return enum + 1
 var en_fp: [u64; SYM_CAP];      // its first parameter in en_pty + 1 (0: no enum parameter)
 var en_fnp: [u64; SYM_CAP];
 var en_pty: [u64; EN_MAXP];
-var en_npty: u64;
+@capacity(EN_MAXP, fatal) var en_npty: u64;
 
 // Enums and their variants.
 var en_esym: [u64; EN_MAXE];
@@ -89,18 +89,18 @@ var en_named: [u8; EN_MAXE];
 var en_explicit: [u8; EN_MAXE];
 var en_nmsym: [u64; EN_MAXE];   // E.names
 var en_cntsym: [u64; EN_MAXE];  // E.count
-var en_n: u64;
+@capacity(EN_MAXE, fatal) var en_n: u64;
 var en_vs: [u64; EN_MAXV];      // the variant's own word
 var en_vm: [u64; EN_MAXV];      // its symbol E.V
 var en_cov: [u64; EN_MAXV];     // the stamp of the match that covered it
-var en_nev: u64;
+@capacity(EN_MAXV, fatal) var en_nev: u64;
 
 // The rewritten tokens.
 var en_ok: [u8; MAX_TOK];
 var en_ov: [u64; MAX_TOK];
 var en_ol: [u64; MAX_TOK];
 var en_oline: [u64; MAX_TOK];
-var en_nout: u64;
+@capacity(MAX_TOK, fatal) var en_nout: u64;
 
 // Open matches: the brace depth outside, the compared symbol, the next
 // arm, the arm count, whether the last arm is _, and the input index of
@@ -111,7 +111,7 @@ var en_msk: [u64; EN_MAXM];
 var en_msn: [u64; EN_MAXM];
 var en_mswild: [u64; EN_MAXM];
 var en_msend: [u64; EN_MAXM];
-var en_nms: u64;
+@capacity(EN_MAXM, fatal) var en_nms: u64;
 var en_stamp: u64;              // the current function's locals
 var en_mstamp: u64;             // the current match's coverage
 var en_fn: u64;                 // the current function's symbol + 1

@@ -201,7 +201,7 @@ fn m_blob_base_fee() -> u64 {
 // Called from rpc_dispatch (node/rpc.tl): 1 when m is one of these
 // methods, its answer's return in rpc_gas_ret.
 var rpc_gas_ret: u64;
-fn rpc_gas_dispatch(m: u64, mn: u64) -> u64 {
+@roots(report) fn rpc_gas_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_gasPrice) == 1 { rpc_gas_ret = m_gas_price(1); return 1; }
     if rq_eq(m, mn, rn_maxPrio) == 1 { rpc_gas_ret = m_gas_price(0); return 1; }
     if rq_eq(m, mn, rn_blobBaseFee) == 1 { rpc_gas_ret = m_blob_base_fee(); return 1; }

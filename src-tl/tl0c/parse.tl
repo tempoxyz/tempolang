@@ -35,7 +35,7 @@ const T0_DATA_BASE = 0x10000000;
 var ty_kind: [u8; MAX_TY];
 var ty_a: [u64; MAX_TY];
 var ty_b: [u64; MAX_TY];
-var n_ty: u64;
+@capacity(MAX_TY, fatal) var n_ty: u64;
 
 // Per symbol: const, struct (record + 1), function, global.
 var cn_def: [u8; SYM_CAP];
@@ -52,16 +52,16 @@ var gv_ty: [u64; SYM_CAP];
 var st_first: [u64; MAX_ST];
 var st_nf: [u64; MAX_ST];
 var st_size: [u64; MAX_ST];
-var n_st: u64;
+@capacity(MAX_ST, fatal) var n_st: u64;
 var fd_sym: [u64; MAX_FD];
 var fd_ty: [u64; MAX_FD];
 var fd_off: [u64; MAX_FD];
-var n_fd: u64;
+@capacity(MAX_FD, fatal) var n_fd: u64;
 
 // Functions in source order: symbol and the token of "(".
 var fl_sym: [u64; MAX_FN];
 var fl_tok: [u64; MAX_FN];
-var n_fl: u64;
+@capacity(MAX_FN, fatal) var n_fl: u64;
 
 // Var items in source order: symbol, type, string token + 1 (0: none).
 var vr_sym: [u64; MAX_VR];
@@ -69,10 +69,10 @@ var vr_ty: [u64; MAX_VR];
 var vr_init: [u64; MAX_VR];
 // The line of each var's name (a duplicate is reported there).
 var vr_line: [u64; MAX_VR];
-var n_vr: u64;
+@capacity(MAX_VR, fatal) var n_vr: u64;
 
 // The RW segment's size so far, and the hidden runtime words' address.
-var data_size: u64;
+@capacity(T0_MAX_DATA, fatal) var data_size: u64;
 var rt_vars: u64;
 // Whether a function body calls arena_alloc, mmap, argc or argv: only then
 // do the hidden runtime words, _start's rsp save and the runtime routines
@@ -552,10 +552,11 @@ fn layout_vars() -> u64 {
                 let t = ty_resolve(vr_ty[i]);
                 let sz = ty_size(t);
                 let addr = round_up(data_size, 8);
-                data_size = addr + sz;
-                if data_size > T0_MAX_DATA {
+                let end = addr + sz;
+                if end > T0_MAX_DATA {
                     t0_fail(25);
                 }
+                data_size = end;
                 t0_at_line = 0;
                 if init != 0 {
                     let s = tok_val[init - 1];
@@ -595,15 +596,23 @@ fn layout_vars() -> u64 {
     if rt_used {
         let at = round_up(data_size, 8);
         rt_vars = T0_DATA_BASE + at;
-        data_size = at + 24;
+        let end = at + 24;
         if rs_used {
-            data_size = data_size + 8;
+            end = end + 8;
         }
+        if end > T0_MAX_DATA {
+            t0_fail(25);
+        }
+        data_size = end;
     }
     if cy_used {
         let at = round_up(data_size, 8);
         cy_addr = T0_DATA_BASE + at;
-        data_size = at + 8;
+        let end = at + 8;
+        if end > T0_MAX_DATA {
+            t0_fail(25);
+        }
+        data_size = end;
     }
     return 0;
 }

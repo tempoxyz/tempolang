@@ -114,17 +114,17 @@ var tok_kind: [u8; MAX_TOK];
 var tok_val: [u64; MAX_TOK];
 var tok_len: [u64; MAX_TOK];
 var tok_line: [u64; MAX_TOK];
-var t0_n_tok: u64;
+@capacity(MAX_TOK, fatal) var t0_n_tok: u64;
 
 var sym_slot: [u64; SYM_HCAP];
 var sym_start: [u64; SYM_CAP];
 var sym_len: [u64; SYM_CAP];
 var sym_pool: [u8; POOL_CAP];
-var n_pool: u64;
-var n_sym: u64;
+@capacity(POOL_CAP, fatal) var n_pool: u64;
+@capacity(SYM_CAP, fatal) var n_sym: u64;
 
 var str_pool: [u8; STR_CAP];
-var n_str: u64;
+@capacity(STR_CAP, fatal) var n_str: u64;
 
 var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not ";
 
