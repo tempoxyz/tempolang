@@ -316,7 +316,7 @@ fn st_load_pre(pre: u64) -> u64 {
         let code = j_get(acct, K_CODE);
         let cl = j_hex_len(code);
         if cl > 0 {
-            acct_set_code(i, j_hex_bytes(code), 0, cl);
+            acct_set_code(i, j_hex_bytes(code), cl);
         }
         let sto = j_get(acct, K_STORAGE);
         let m = j_len(sto);

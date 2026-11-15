@@ -184,7 +184,7 @@ fn main() -> u64 {
     let a = w_new();
     w_set64(a, 0xcccc);
     let c = acct_get(a);
-    acct_set_code(c, code, 0, clen);
+    acct_set_code(c, code, clen);
     w_set64(a, 0xaaaa);
     let s = acct_get(a);
     w_zero(w);

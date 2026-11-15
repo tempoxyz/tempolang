@@ -117,7 +117,7 @@ fn sender() -> u64 {
 fn mk(addr: u64, code: u64, n: u64) -> u64 {
     let i = acct_get(addr);
     if n != 0 {
-        acct_set_code(i, code, 0, n);
+        acct_set_code(i, code, n);
     }
     return i;
 }
@@ -613,7 +613,7 @@ fn reused_slot_starts_empty() -> u64 {
     acct_set_nonce(x, 9);
     let c = cz_begin();
     cb(0x00);
-    acct_set_code(x, c, 0, 1);
+    acct_set_code(x, c, 1);
     sto_set(x, w64(1), w64(5));
     setup(FORK_CANCUN, Fork.None);
     let y = sx_slot(wl(0, 0x5107b000, 0, 2));   // looked at, not created (acct_get marks it live)
