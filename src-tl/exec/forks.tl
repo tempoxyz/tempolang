@@ -20,7 +20,7 @@
 @range(140737488355328) var fk_v: u64;        // slot value, 32
 @range(140737488355328) var fk_code: u64;     // ZR_MAX bytes
 
-fn fk_init() -> u64 {
+@trusted("arena allocation of fk_'s cells, once at first use; arena_alloc halts when the arena is full") fn fk_init() -> u64 {
     fk_a = arena_alloc(32);
     fk_bal = arena_alloc(32);
     fk_ch = arena_alloc(32);
@@ -29,6 +29,28 @@ fn fk_init() -> u64 {
     fk_v = arena_alloc(32);
     fk_code = arena_alloc(ZR_MAX);
     return 0;
+}
+
+// The node/iface.tl state calls: each embedder (tempo_iface_stub.tl,
+// node_adapter.tl, the SPF) brings its own, not checked yet.
+@trusted("node state interface: the embedder's state_account") fn fk_if_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+    return state_account(addr20, bal32, codehash32);
+}
+
+@trusted("node state interface: the embedder's state_set_code") fn fk_if_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+    return state_set_code(addr20, code, code_len);
+}
+
+@trusted("node state interface: the embedder's state_set_account") fn fk_if_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+    return state_set_account(addr20, nonce, bal32, codehash32);
+}
+
+@trusted("node state interface: the embedder's state_sstore") fn fk_if_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+    return state_sstore(addr20, slot32, val32);
+}
+
+@trusted("arena_alloc halts when the arena is full") fn fk_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
 }
 
 // Every caller clears one 32-byte cell.
@@ -40,21 +62,35 @@ fn fk_init() -> u64 {
 
 // fk_a := the address whose first nb bytes are the big-endian hex digits of
 // pre, left-aligned (0x51653 with nb 3 is 51 65 30), last byte lastb.
-fn fk_addr(pre: u64, nb: u64, lastb: u64) -> u64 {
+@pre(nb >= 1 && nb <= 8 && lastb <= 255) fn fk_addr(pre: u64, nb: u64, lastb: u64) -> u64 {
     fk_zero(fk_a, 32);
     let digits = 0;
     let t = pre;
-    while t != 0 fuel 16 {
+    while digits < 16 fuel 16 {
+        if t == 0 {
+            break;
+        }
         digits = digits + 1;
         t = t >> 4;
     }
-    let v = pre << (4 * (2 * nb - digits));
+    let m = 2 * nb;
+    if digits > m {
+        rt_fatal(99); return 0;
+    }
+    let sh = 4 * (m - digits);
+    if sh > 63 {
+        rt_fatal(99); return 0;
+    }
+    let v = pre << sh;
     let i = 0;
     while i < nb fuel 8 {
-        store8(fk_a + i, (v >> (8 * (nb - 1 - i))) & 255);
+        let r = nb - i;
+        if r >= 1 {
+            span_st8(fk_a, 32, i, (v >> (8 * (r - 1))) & 255);
+        }
         i = i + 1;
     }
-    store8(fk_a + 19, lastb);
+    span_st8(fk_a, 32, 19, lastb);
     return fk_a;
 }
 
@@ -71,24 +107,24 @@ fn fk_addr(pre: u64, nb: u64, lastb: u64) -> u64 {
 // code 0xef, nonce and balance kept; with slot = 1 also slot fk_k := fk_v.
 // Returns 1 when it deployed.
 fn fk_deploy(slot: u64) -> u64 {
-    if state_account(fk_a, fk_bal, fk_ch) != IF_OK {
+    if fk_if_account(fk_a, fk_bal, fk_ch) != IF_OK {
         return 0;
     }
     if fk_empty(fk_ch) == 0 {
         return 0;
     }
     let nonce = if_nonce;
-    store8(fk_code, 0xef);
-    state_set_code(fk_a, fk_code, 1);
+    span_st8(fk_code, ZR_MAX, 0, 0xef);
+    fk_if_set_code(fk_a, fk_code, 1);
     keccak256(fk_code, 1, fk_ch);
-    state_set_account(fk_a, nonce, fk_bal, fk_ch);
+    fk_if_set_account(fk_a, nonce, fk_bal, fk_ch);
     if slot == 1 {
-        state_sstore(fk_a, fk_k, fk_v);
+        fk_if_sstore(fk_a, fk_k, fk_v);
     }
     return 1;
 }
 
-fn fk_marker(fork: u64, at: u64, pre: u64, nb: u64, lastb: u64) -> u64 {
+@pre(nb >= 1 && nb <= 8 && lastb <= 255) fn fk_marker(fork: u64, at: u64, pre: u64, nb: u64, lastb: u64) -> u64 {
     if fork < at {
         return 0;
     }
@@ -109,20 +145,45 @@ fn fk_marker(fork: u64, at: u64, pre: u64, nb: u64, lastb: u64) -> u64 {
 
 // Runtime id's bytes and code hash, decoded and hashed once (every block
 // from T13 checks the live set: about 26 KB of hex and its keccak).
+// The byte of hex digits h and l (the tables hold valid hex).
+fn fk_hexbyte(h: u64, l: u64) -> u64 {
+    let a = fk_hexval(h);
+    let b = fk_hexval(l);
+    if a > 15 || b > 15 {
+        rt_fatal(99); return 0;
+    }
+    return a * 16 + b;
+}
+
 const FK_NRT = 8;
 var fk_rt_code: [u64; FK_NRT];
 var fk_rt_hash: [u64; FK_NRT];
 
-fn fk_runtime(id: u64) -> u64 {
+// Byte i of runtime id's code, from its hex.
+fn fk_rt_byte(id: u64, i: u64) -> u64 {
+    if i >= ZR_MAX {
+        rt_fatal(99); return 0;
+    }
+    return fk_hexbyte(zr_hex(id, 2 * i), zr_hex(id, 2 * i + 1));
+}
+
+@pre(id < FK_NRT) fn fk_runtime(id: u64) -> u64 {
     if fk_rt_code[id] == 0 {
         let n = zr_len(id);
-        let c = arena_alloc(n + 8);
+        if n > ZR_MAX {
+            rt_fatal(99); return 0;
+        }
+        let c = fk_alloc(n + 8);
         let i = 0;
         while i < n fuel ZR_MAX {
-            store8(c + i, fk_hexval(zr_hex(id, 2 * i)) * 16 + fk_hexval(zr_hex(id, 2 * i + 1)));
+            let b = fk_rt_byte(id, i);
+            if b > 255 {
+                rt_fatal(99); return 0;
+            }
+            span_st8(c, n, i, b);
             i = i + 1;
         }
-        let h = arena_alloc(32);
+        let h = fk_alloc(32);
         keccak256(c, n, h);
         fk_rt_hash[id] = h;
         fk_rt_code[id] = c;
@@ -132,25 +193,25 @@ fn fk_runtime(id: u64) -> u64 {
 
 // install_zone_runtimes for one account: fk_a gets runtime id unless its
 // code hash already matches (storage, nonce and balance kept).
-fn fk_install(pre: u64, id: u64) -> u64 {
+@pre(id < FK_NRT) fn fk_install(pre: u64, id: u64) -> u64 {
     fk_addr(pre, 2, 0);
     let n = zr_len(id);
     let code = fk_runtime(id);
     let h = fk_rt_hash[id];
-    if state_account(fk_a, fk_bal, fk_ch) != IF_OK {
+    if fk_if_account(fk_a, fk_bal, fk_ch) != IF_OK {
         return 0;
     }
     if fk_eq32(fk_ch, h) == 1 {
         return 0;
     }
     let nonce = if_nonce;
-    state_set_code(fk_a, code, n);
-    state_set_account(fk_a, nonce, fk_bal, h);
+    fk_if_set_code(fk_a, code, n);
+    fk_if_set_account(fk_a, nonce, fk_bal, h);
     return 1;
 }
 
 // Portal implementation 0x5AD1.., verifier 0x5A56.., messenger 0x5A4D...
-fn fk_install_set(portal: u64, verifier: u64, messenger: u64) -> u64 {
+@pre(portal < FK_NRT && verifier < FK_NRT && messenger < FK_NRT) fn fk_install_set(portal: u64, verifier: u64, messenger: u64) -> u64 {
     fk_install(0x5ad1, portal);
     fk_install(0x5a56, verifier);
     fk_install(0x5a4d, messenger);
@@ -182,10 +243,14 @@ fn fk_zone_factory() -> u64 {
     fk_zero(fk_v, 32);
     let i = 0;
     while i < 20 fuel 20 {
-        store8(fk_v + 8 + i, fk_hexval(fk_owner_hex[2 * i]) * 16 + fk_hexval(fk_owner_hex[2 * i + 1]));
+        let b = fk_hexbyte(fk_owner_hex[2 * i], fk_owner_hex[2 * i + 1]);
+        if b > 255 {
+            rt_fatal(99); return 0;
+        }
+        span_st8(fk_v, 32, 8 + i, b);
         i = i + 1;
     }
-    store8(fk_v + 31, 1);
+    span_st8(fk_v, 32, 31, 1);
     fk_addr(0x5af2, 2, 0);
     if fk_deploy(1) == 0 {
         return 0;
@@ -223,4 +288,3 @@ fn tempo_fork_markers(fork: u64, genesis: u64) -> u64 {
     }
     return 0;
 }
-@legacy;

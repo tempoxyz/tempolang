@@ -48,6 +48,7 @@ document until it has them.
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
 | Exec files that check whole (word, state, alist, hash, diff_nofee), heapsort proven | src-tl/exec 3,183 of 18,050 lines checked (17.6%, from 2,932, 16.3%), 711 `@trusted` (3.9%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders, and the SPF's state_sload looks entries up with the hook-free sx_slookup, so the lazy load never re-enters sx_sfind (the SPF build rejects a re-entry with error 67); sx_sift/sx_sort check over span.tl's bounded accessors | [#344](https://github.com/tempoxyz/tempolang/pull/344) | [2557f05de0](https://github.com/tempoxyz/tempolang/commit/2557f05de076ca08d2f415fa7d9e9299a752997d) | Hand: scripts/meter.sh; SPF 342/342, purity ok; drivers 504/0 |
+| forks.tl checks (fork-boundary state changes) | src-tl/exec 3,343 of 18,108 lines checked (18.5%, from 3,183, 17.6%), 736 `@trusted` (4.1%); forks.tl reaches the embedder's state calls through `@trusted` forwarders and stores bytes through span.tl's bounded accessors | ct_exec/r7c | (next docs change) | Hand: scripts/meter.sh; drivers 558/0; SPF build ok |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -321,7 +322,7 @@ allocation), so a program without them compiles as before:
   MAX_TXS^2 and is 62; a giant fuel on the path blows the bound the same way.
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-3,183 of 18,050 (17.6%) of function lines are checked and 711 are `@trusted`:
+3,343 of 18,108 (18.5%) of function lines are checked and 736 are `@trusted`:
 gas.tl, zone_runtimes.tl, abi.tl, span.tl, word.tl, state.tl, alist.tl, hash.tl and
 drivers/diff_nofee.tl carry no `@legacy;` marker,
 and the other files check function by function with `@total`. The pattern
@@ -609,10 +610,10 @@ Ratchet: checked >= 2.4% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 5,894 | 2.4% |
-| `@trusted` | 1,123 | 0.5% |
-| legacy, unchecked (`@legacy;` files) | 233,656 | 97.1% |
-| total | 240,673 | |
+| checked (by default or `@total`) | 5,846 | 2.4% |
+| `@trusted` | 1,356 | 0.6% |
+| legacy, unchecked (`@legacy;` files) | 234,480 | 97.0% |
+| total | 241,682 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -668,6 +669,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
 | `src-tl/exec/evm.tl` | `ev_a` | stack slot address of the k-th item from the top; callers check cf_sp > k |
 | `src-tl/exec/evm.tl` | `ev_pac_get` | code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N |
+| `src-tl/exec/forks.tl` | `fk_init` | arena allocation of fk_'s cells, once at first use; arena_alloc halts when the arena is full |
+| `src-tl/exec/forks.tl` | `fk_if_account` | node state interface: the embedder's state_account |
+| `src-tl/exec/forks.tl` | `fk_if_set_code` | node state interface: the embedder's state_set_code |
+| `src-tl/exec/forks.tl` | `fk_if_set_account` | node state interface: the embedder's state_set_account |
+| `src-tl/exec/forks.tl` | `fk_if_sstore` | node state interface: the embedder's state_sstore |
+| `src-tl/exec/forks.tl` | `fk_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
 | `src-tl/exec/span.tl` | `span_ld64` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st64` | raw arena store; @pre and a halting check keep i inside the span |
@@ -779,6 +786,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rt.tl` | `flush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/rt.tl` | `rt_fatal` | exits the process with code: it never returns |
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
+| `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
+| `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
+| `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of records read into ta_buf, bounded by TA_CAP before the read; shared-page stores; exits |
+| `src-tl/store/trie_async.tl` | `ta_start` | mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits |
+| `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP |
+| `src-tl/store/trie_async.tl` | `ta_finish` | close and wait4 on the verifier, raw loads of the shared page |
+| `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
@@ -2607,6 +2621,27 @@ fixture, TL_PAR=2, same roots, all_ok=751): state_root 5,195-5,797 ->
 (-15%). tests/store/canaries.sh adds mutants that scatter the sync's
 key-ordered pass and that drop a branch's batched child hashes.
 
+What remained of the flush was waiting on memory: the lines of the dirty
+nodes (mm_col, mm_bound) and of their clean children (the references
+mm_enc copies). Loading them ahead with ordinary loads only moved the
+stall, so mm_init now builds two prefetcht0 stubs in a page of their own
+(store/mpt_mem.tl mm_pf_build, called with call2): mm_flush_run asks for
+the four lines of the node eight places ahead in its height list and the
+reference lines of the children of the one four ahead, and mm_col asks
+for every changed child of a branch before it walks the first. A prefetch
+writes nothing and never faults, so no root depends on it. A node is
+encoded in place (mm_enc_in: the payload at out + 3, its list header just
+before it), so the flush no longer copies each payload behind its header.
+mpt_sort finds the ascending runs already in its input and merges them
+pairwise: a block's transaction and receipt keys rlp(1), rlp(2), ... are
+already in order (only rlp(0) is not), so the receipts root sorts 4,096
+entries with about 4,200 comparisons instead of about 45,000. On the
+hosted Hand (perf cpu-clock samples, medians of five alternating runs of
+the block 749 fixture, TL_PAR=2, all_ok=751 on every run): state_root
+4,136 -> 3,277 samples (-21%), the receipts root 949 -> 805 (-15%).
+tests/store/canaries.sh adds mutants that take every sort input as one
+run and that misplace an in-place encoding's header.
+
 Measured again after #228 (cache-line trie nodes, in-place splits, the
 faster snapshot load) on the next snapshot the API listed, mainnet
 48,901,292 (348,763 accounts, 9,824,587 slots, 8,896 codes; converted in
@@ -4114,10 +4149,15 @@ state-gas reservoir.
   (90 for an effect edge without effect or grant, 61 for an allocation a
   `@run` reaches). A build the oracle says breaks a rule is unsound; a
   rejection the oracle does not predict is counted as over-strict. On main
-  4,000 programs: 0 unsound; the over-strict ones (about 9%, all 61) are
+  4,000 programs: 0 unsound; the over-strict ones (about 9%, all 61) were
   `syscall6(KN, ...)` with a const KN that some closed inner block of the
-  same function shadows with a let, which the checker treats as shadowed
-  everywhere. FEAT 1 adds `@once` regions (for the consensus branch that
+  same function shadows with a let, which the checker treated as shadowed
+  everywhere. The checker now scopes the shadow like tl0 does (a parameter
+  for the whole body, a let from its declaration to the end of its block):
+  1,000 programs went from 93 over-strict to 0, and 5,000 more give 0
+  over-strict and 0 unsound (`ok_run_const_scope.tl`,
+  `reject_run_const_shadow.tl`, `reject_run_const_param.tl` kill the
+  scope rule's 7 non-equivalent mutants). FEAT 1 adds `@once` regions (for the consensus branch that
   introduces it) with a counter that must never pass 1; on that branch it
   found regions that run twice (a guard set on only some paths, an early
   return or a re-entering call before the set, a reset behind a shadowing

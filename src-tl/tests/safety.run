@@ -270,3 +270,9 @@ check0 < tests/safety/ok_noret_return.tl => tests/safety/ok_noret_return.report
 !1 check0 < tests/safety/reject_glob_track_stores.tl => tests/safety/reject_glob_track_stores.report
 build0 < tests/safety/ok_cond_bracket_and.tl
 check0 < tests/safety/ok_cond_bracket_and.tl => tests/safety/ok_cond_bracket_and.report
+!1 build0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.out
+!1 check0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.report
+!1 build0 < tests/safety/reject_run_const_param.tl => tests/safety/reject_run_const_param.out
+!1 check0 < tests/safety/reject_run_const_param.tl => tests/safety/reject_run_const_param.report
+build0 < tests/safety/ok_run_const_scope.tl
+check0 < tests/safety/ok_run_const_scope.tl => tests/safety/ok_run_const_scope.report

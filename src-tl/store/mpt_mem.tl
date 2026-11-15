@@ -77,6 +77,7 @@ fn mm_alloc(n: u64) -> u64 {
         }
         // huge pages where the kernel has them (MADV_HUGEPAGE)
         syscall6(28, mm_pool, MM_MAP, 14, 0, 0, 0);
+        mm_pf_build();
     }
     mm_lim = mm_pool + MM_MAP;
     mm_gap = 0;
@@ -389,8 +390,21 @@ fn mm_bound(n: u64) -> u64 {
 
 // Encode node n at out (which must hold mm_bound(n) bytes).
 fn mm_enc(n: u64, out: u64) -> u64 {
-    let save = mpt_sp;
-    let pay = mpt_alloc(mm_bound(n));
+    let w = mm_enc_in(n, out);
+    if mm_eo != 0 {
+        rlp_copy(out, out + mm_eo, w);
+    }
+    return w;
+}
+
+// mm_enc_in's encoding starts at out + mm_eo (0 to 2).
+var mm_eo: u64;
+
+// Encode node n into out[0..mm_bound(n)) in place: the payload is written
+// at out + 3 and its list header just before it, so the encoding starts at
+// out + mm_eo; returns its length. Nothing is copied.
+fn mm_enc_in(n: u64, out: u64) -> u64 {
+    let pay = out + 3;
     let p = pay;
     let t = mm_w(n, 0);
     if t == MM_LEAF {
@@ -430,9 +444,11 @@ fn mm_enc(n: u64, out: u64) -> u64 {
         }
         mm_set(n, MM_DM, 0);
     }
-    let w = mpt_wrap(out, pay, p - pay);
-    mpt_sp = save;
-    return w;
+    let pl = p - pay;
+    let h = rlp_put_hdr_len(pl);
+    mm_eo = 3 - h;
+    rlp_put_hdr(out + mm_eo, 0xc0, pl);
+    return h + pl;
 }
 
 // The reference to child n written at out, from its cache unless dirty.
@@ -440,8 +456,8 @@ fn mm_ref(out: u64, n: u64) -> u64 {
     if mm_w(n, MM_DIRTY) == 1 {
         let save = mpt_sp;
         let e = mpt_alloc(mm_bound(n));
-        let el = mm_enc(n, e);
-        let rl = mpt_ref(n + 8 * MM_REF, e, el);
+        let el = mm_enc_in(n, e);
+        let rl = mpt_ref(n + 8 * MM_REF, e + mm_eo, el);
         mm_set(n, MM_RL, rl);
         mm_set(n, MM_DIRTY, 0);
         mpt_sp = save;
@@ -552,6 +568,24 @@ fn mm_col(n: u64) -> u64 {
     } else if t == MM_BRANCH {
         let m = mm_w(n, MM_DM);
         let i = 0;
+        let more = 0;
+        if m != 0 {
+            more = m & (m - 1);
+        }
+        if more != 0 && mm_pf_code != 0 {
+            // two or more to walk: the later ones' lines are on their way
+            // while the first one's subtrie is walked
+            while i < 16 fuel 16 {
+                if (m >> i) & 1 == 1 {
+                    let c = mm_w(n, MM_CH + i);
+                    if c != 0 {
+                        call2(mm_pf_code, c, 0);
+                    }
+                }
+                i = i + 1;
+            }
+            i = 0;
+        }
         while m != 0 && i < 16 fuel 16 {
             let c = 0;
             if (m >> i) & 1 == 1 {
@@ -618,8 +652,8 @@ fn mm_fl_queue(n: u64) -> u64 {
     if mm_fl_sp + mm_bound(n) > mm_fl_scr + MM_FL_SCR || mm_hb_n == MM_HB_CAP {
         mm_hash_batch();
     }
-    let sp = mm_fl_sp;
-    let el = mm_enc(n, sp);
+    let el = mm_enc_in(n, mm_fl_sp);
+    let sp = mm_fl_sp + mm_eo;
     if el < 32 {
         rlp_copy(n + 8 * MM_REF, sp, el);
         mm_set(n, MM_RL, el);
@@ -633,9 +667,86 @@ fn mm_fl_queue(n: u64) -> u64 {
         store64(mm_hb_len + 8 * mm_hb_n, el);
         store64(mm_hb_dst + 8 * mm_hb_n, n + 8 * MM_REF + 1);
         mm_hb_n = mm_hb_n + 1;
-        mm_fl_sp = sp + (el + 7) / 8 * 8;
+        mm_fl_sp = (sp + el + 7) / 8 * 8;
     }
     mm_set(n, MM_DIRTY, 0);
+    return 0;
+}
+
+// Prefetches (prefetcht0) ahead of the flush: two stubs mm_pf_build puts
+// in a page of their own, called with call2. mm_pf_code + 0 (node n) asks
+// for n's four lines; mm_pf_code + 64 (branch n) for the reference line of
+// each of n's children. A prefetch never faults and writes nothing, so no
+// root depends on them; mm_pf_code 0 (not built) skips them.
+const MM_PF_NODE = 8;            // mm_flush_run: lines of the node 8 ahead
+const MM_PF_KIDS = 4;            // and children of the one 4 ahead
+var mm_pf_code: u64;
+
+fn mm_pf_b(at: u64, b: u64) -> u64 {
+    store8(mm_pf_code + at, b);
+    return at + 1;
+}
+
+fn mm_pf_build() -> u64 {
+    if mm_pf_code != 0 {
+        return 0;
+    }
+    mm_pf_code = mmap(4096);
+    // prefetcht0 [rdi], [rdi+64], [rdi+128], [rdi+192]; ret
+    let at = 0;
+    let k = 0;
+    while k < 4 fuel 4 {
+        at = mm_pf_b(at, 0x0f);
+        at = mm_pf_b(at, 0x18);
+        if k == 0 {
+            at = mm_pf_b(at, 0x0f);
+        } else if k == 1 {
+            at = mm_pf_b(at, 0x4f);
+            at = mm_pf_b(at, 64);
+        } else {
+            at = mm_pf_b(at, 0x8f);
+            at = mm_pf_b(at, 64 * k);
+            at = mm_pf_b(at, 0);
+            at = mm_pf_b(at, 0);
+            at = mm_pf_b(at, 0);
+        }
+        k = k + 1;
+    }
+    mm_pf_b(at, 0xc3);
+    // 16 times: mov rax, [rdi + 8 (MM_CH + i)]; prefetcht0 [rax + 8 MM_RL]
+    at = 64;
+    k = 0;
+    while k < 16 fuel 16 {
+        at = mm_pf_b(at, 0x48);
+        at = mm_pf_b(at, 0x8b);
+        at = mm_pf_b(at, 0x87);
+        at = mm_pf_b(at, 8 * (MM_CH + k));
+        at = mm_pf_b(at, 0);
+        at = mm_pf_b(at, 0);
+        at = mm_pf_b(at, 0);
+        at = mm_pf_b(at, 0x0f);
+        at = mm_pf_b(at, 0x18);
+        at = mm_pf_b(at, 0x48);
+        at = mm_pf_b(at, 8 * MM_RL);
+        k = k + 1;
+    }
+    mm_pf_b(at, 0xc3);
+    mprotect(mm_pf_code, 4096, 5);
+    return 0;
+}
+
+// Prefetch node n's lines / branch n's children's reference lines.
+fn mm_pf_node(n: u64) -> u64 {
+    if mm_pf_code != 0 {
+        call2(mm_pf_code, n, 0);
+    }
+    return 0;
+}
+
+fn mm_pf_kids(n: u64) -> u64 {
+    if mm_pf_code != 0 && load64(n) == MM_BRANCH {
+        call2(mm_pf_code + 64, n, 0);
+    }
     return 0;
 }
 
@@ -679,6 +790,12 @@ fn mm_flush_run() -> u64 {
         let hi = mm_fl_cnt[h];
         let j = lo;
         while j < hi fuel MM_FL_CAP {
+            if j + MM_PF_NODE < hi {
+                mm_pf_node(load64(mm_fl_sorted + 8 * (j + MM_PF_NODE)));
+            }
+            if j + MM_PF_KIDS < hi {
+                mm_pf_kids(load64(mm_fl_sorted + 8 * (j + MM_PF_KIDS)));
+            }
             mm_fl_queue(load64(mm_fl_sorted + 8 * j));
             j = j + 1;
         }
