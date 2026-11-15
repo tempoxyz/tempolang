@@ -2605,6 +2605,24 @@ the block 749 fixture, TL_PAR=2, all_ok=751 on every run): state_root
 tests/store/canaries.sh adds mutants that take every sort input as one
 run and that misplace an in-place encoding's header.
 
+The inserts before the flush then waited on the same misses, one level
+at a time down each key's path. st_sync now starts a prefetch cursor for
+each insert three inserts ahead (store/mpt_mem.tl mm_pw_add): a third
+stub in the prefetch page walks the cursor down the trie's top three
+levels at once, then one level further at each later insert, asking for
+the node it reaches (and a leaf's path bytes), so each insert finds its
+lower levels already loaded. The cursor reads only node words and skips
+extension paths without comparing them; no node is freed during a sync,
+so a cursor an earlier insert made stale still walks real nodes, and no
+root depends on it. The TL_PAR workers never touch the trie pool, so
+imp_px_start makes the pool MADV_DONTFORK around their forks
+(mm_fork_skip): before, the fork left every pool page copy-on-write in
+the parent, and state_root's first write to each page took a fault.
+Hand perf samples (medians of seven alternating runs, block 749, TL_PAR=2,
+all_ok=751): state_root 2,818 -> 2,661 with the walk, and 2,826 -> 2,655
+with the fork change on top (kernel samples under state_root 405 -> 182),
+about -11% together; the receipts root is unchanged.
+
 Measured again after #228 (cache-line trie nodes, in-place splits, the
 faster snapshot load) on the next snapshot the API listed, mainnet
 48,901,292 (348,763 accounts, 9,824,587 slots, 8,896 codes; converted in
