@@ -142,7 +142,7 @@ fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
     return 0;
 }
 
-fn sk_now_ms() -> u64 {
+@trusted("clock_gettime(2) syscall into sk_ts") fn sk_now_ms() -> u64 {
     syscall6(SK_CLOCK, 0, bufaddr(sk_ts), 0, 0, 0, 0);
     let s = load64(bufaddr(sk_ts));
     let ns = load64(bufaddr(sk_ts) + 8);

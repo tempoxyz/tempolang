@@ -567,6 +567,26 @@ fn tr_body(path: u64) -> u64 {
     tr_word(bufaddr(tr_m_bmut), tr_nmut);
     tr_word(bufaddr(tr_m_bref), tr_nref);
     tr_check(nblk > 0 && tr_nref == tr_nmut, 399);
+    // rlp([[0, 0, 0, [65 empty strings]], [], []]): an inner header of more
+    // fields than rv_body_ok reads (RV_HFIELDS) is refused, not a halt
+    let w = tr_mb;
+    store8(w, 0xf8);
+    store8(w + 1, 74);
+    store8(w + 2, 0xf8);
+    store8(w + 3, 70);
+    store8(w + 4, 0x80);
+    store8(w + 5, 0x80);
+    store8(w + 6, 0x80);
+    store8(w + 7, 0xf8);
+    store8(w + 8, 65);
+    let i = 0;
+    while i < 65 fuel 65 {
+        store8(w + 9 + i, 0x80);
+        i = i + 1;
+    }
+    store8(w + 74, 0xc0);
+    store8(w + 75, 0xc0);
+    tr_check(rv_body_ok(w, 76) == 0, 398);
     return 0;
 }
 
