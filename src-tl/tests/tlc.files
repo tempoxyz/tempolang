@@ -29,5 +29,7 @@ tl0c/units.tl
 tl0c/effects.tl
 tl0c/checked.tl
 tl0c/infer.tl
+tl0c/pure.tl
+tl0c/own.tl
 tl0c/compile.tl
 tlc.tl

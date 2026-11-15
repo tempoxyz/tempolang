@@ -750,6 +750,46 @@ depth 8 (2,048 runs, 2 views, about 4 s, in tests/simplex_dst.run) honest
 runs are clean and all 5 voter mutants are caught; depth 10 is 13,056 runs
 with the same result.
 
+Two checks need no attribute and run on every program tl0c builds:
+
+- **Pure results** (`src-tl/tl0c/pure.tl`, error 95): a function with no
+  effect (it assigns only its own locals, calls only pure intrinsics such as
+  load64, and calls only pure functions; solved as a fixed point, so pure
+  recursion stays pure) has its result as its only output, so dropping it
+  in an expression statement (`f(x);`, `f(x) == 0;`) is an error. The
+  trace replay's wiped-account path once called `imp_zero` (a test) where
+  it meant `hd_zero` (a store); `tests/safety/reject_pure_drop.tl` is that
+  bug and fails to compile. A body that is only `return K;` counts as a
+  hook's stub (another build links an effect), not as pure. The same pass
+  fixed `@must`'s 64 for results bound in one branch of an if and
+  reassigned in another, and for results read on a loop's next iteration.
+  Applied to every build list, tests/tl0 and the node builds it found two
+  dropped calls in tests (one kept for the carry register, now used); a
+  stricter form that also rejected locals bound to a pure result and never
+  read found five dead locals (bls12381_fpmul.tl's unused top limb and its
+  multiplier, an unused trace-step record in rpc_trace_struct.tl, two test
+  locals), all removed, but is not on: fuzz_tlc's generated programs keep
+  such locals by design. In the validator build (120,100 lines) it checks
+  16,365 call statements against 474 pure functions of 4,103.
+- **Slot regions** (`src-tl/tl0c/own.tl`): `@slots(A, N) const R = S;` makes
+  R the owner of slots S..S+N-1 of a shared scratch array A,
+  `@slots(A, N, P)` a part of region P (parts of one region are its
+  owner's scratch and may overlap), and `@slots(A, p, q) fn` marks
+  parameters as slots of A. Regions that are not parts of one another
+  must not overlap (96), a part must lie inside its region (97), `R + K`
+  must stay below N (98), and a slot parameter must get a region of A, not
+  a literal or an unowned const (99). The constant-time ECDH ladder once
+  cleared k6v slots 37..39, where secp256k1_jit.tl keeps p, n and its
+  argument words, and the next ecrecover's inversion never ended;
+  `tests/safety/reject_slots_part.tl`, `reject_slots_overlap.tl` and
+  `reject_slots_arg.tl` are that bug's forms. k6v's whole layout is
+  declared (secp256k1.tl's constants, temporaries 16..36, the JIT's
+  scratch as a part of them and 37..39 as its own, the ECDH ladder's
+  slots as parts of the temporaries) and the 38 functions taking k6v slots
+  (ct_k6_*, k6_*, kj_* and the ladder's) carry `@slots`: the validator
+  build checks 285 slot arguments; 581 that are locals or computed are not
+  checked. skf and the other JIT arenas are not declared yet.
+
 ### Consensus (src-tl/consensus, src-tl/proto)
 
 Tempo runs commonware-consensus 2026.10.0 Simplex per epoch

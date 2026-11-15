@@ -204,3 +204,19 @@ check0 < tests/safety/ok_once_grow.tl => tests/safety/ok_once_grow.report
 !1 check0 < tests/safety/reject_once_early.tl => tests/safety/reject_once_early.report
 !1 build0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.out
 !1 check0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.report
+# Pure results (src-tl/tl0c/pure.tl): a dropped result of a function without
+# effects is 95, on by default (the trace replay's imp_zero for hd_zero).
+!1 build0 < tests/safety/reject_pure_drop.tl => tests/safety/reject_pure_drop.out
+!1 check0 < tests/safety/reject_pure_drop.tl => tests/safety/reject_pure_drop.report
+build0 < tests/safety/ok_pure_drop.tl
+check0 < tests/safety/ok_pure_drop.tl => tests/safety/ok_pure_drop.report
+# Slot regions (src-tl/tl0c/own.tl): owners for shared scratch slots (the
+# ECDH ladder clearing the secp256k1 JIT's k6v slots 37..39).
+!1 build0 < tests/safety/reject_slots_part.tl => tests/safety/reject_slots_part.out
+!1 check0 < tests/safety/reject_slots_part.tl => tests/safety/reject_slots_part.report
+!1 build0 < tests/safety/reject_slots_overlap.tl => tests/safety/reject_slots_overlap.out
+!1 check0 < tests/safety/reject_slots_overlap.tl => tests/safety/reject_slots_overlap.report
+!1 build0 < tests/safety/reject_slots_arg.tl => tests/safety/reject_slots_arg.out
+!1 check0 < tests/safety/reject_slots_arg.tl => tests/safety/reject_slots_arg.report
+build0 < tests/safety/ok_slots.tl
+check0 < tests/safety/ok_slots.tl => tests/safety/ok_slots.report
