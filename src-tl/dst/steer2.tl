@@ -83,7 +83,7 @@ fn s2_extra(u: u64) -> u64 {
     let at = pool_find(u);
     if at == dst_pool {
         if dst_pool == DST_POOL {
-            exit(78);
+            rt_fatal(78);
         }
         u_copy(SL_POOL + dst_pool, u);
         dst_pool = dst_pool + 1;
@@ -158,6 +158,9 @@ fn s2_time() -> u64 {
 }
 
 fn s2_zero_state(st: u64) -> u64 {
+    if st >= MAX_STATES {
+        rt_fatal(2);
+    }
     let k = st_kind[st];
     let na = 1;
     let nb = 1;
@@ -223,6 +226,9 @@ fn s2_key(k: u64) -> u64 {
     }
     if k >= KEY_NODE {
         let n = k - KEY_NODE;
+        if n >= MAX_KNODES {
+            rt_fatal(2);
+        }
         let a = s2_key(kn_k0[n]);
         let b = s2_key(kn_k1[n]);
         if a == DST_POOL || b == DST_POOL {
@@ -237,6 +243,9 @@ fn s2_key(k: u64) -> u64 {
     } else if k >= KEY_CONST {
         u_copy(SL_VAL, CN_SLOT + k - KEY_CONST);
     } else {
+        if k >= MAX_PARAMS {
+            rt_fatal(2);
+        }
         return dst_argi[k];
     }
     let at = pool_find(SL_VAL);
@@ -254,7 +263,13 @@ fn s2_force_block(s: u64) -> u64 {
             while k < s_a[s] + s_b[s] fuel MAX_ATOMS {
                 if ak[k] == 0 && a_x[k] == 4 && ek[a_z[k]] == 0 && (ek[a_y[k]] == 3 || ek[a_y[k]] == 4) {
                     let l = a_y[k];
+                    if l >= MAX_EXPRS {
+                        rt_fatal(2);
+                    }
                     let st = e_a[l];
+                    if st >= MAX_STATES {
+                        rt_fatal(2);
+                    }
                     if st_ext[st] && st_bool[st] && dst_xc[st] != 0 {
                         let a = 0;
                         let b = 0;
@@ -282,6 +297,9 @@ fn s2_force_block(s: u64) -> u64 {
 fn s2_force_verdicts(op: u64) -> u64 {
     if rng_below(2) != 0 {
         return 0;
+    }
+    if op >= MAX_OPS {
+        rt_fatal(2);
     }
     s2_force_block(op_body[op]);
     s2_force_block(op_body[op]);
@@ -329,7 +347,7 @@ fn s2_report() -> u64 {
     }
     if never != 0 || quiet != 0 {
         flush();
-        exit(3);
+        rt_fatal(3);
     }
     return 0;
 }

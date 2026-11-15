@@ -131,7 +131,7 @@ var limb: [u64; U_LIMBS];
 
 // "l3 l2 l1 l0", most significant limb first. It writes output, and a
 // write may be retried, so it is neither @total nor usefully @bound.
-@pre(a < U_POOL) fn u_put(a: u64) -> u64 {
+@pre(a < U_POOL) @total fn u_put(a: u64) -> u64 {
     put_num(limb[a * 4 + 3]);
     put(' ');
     put_num(limb[a * 4 + 2]);

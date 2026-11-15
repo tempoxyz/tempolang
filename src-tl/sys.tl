@@ -41,6 +41,9 @@ fn sys_argv(i: u64) -> u64 {
     let n = argv(i, sys_arg, 0, 4095);
     let p = arena_alloc(n + 1);
     let k = 0;
+    if n > 4096 {
+        rt_fatal(1);
+    }
     while k < n fuel 4096 {
         store8(p + k, sys_arg[k]);
         k = k + 1;
@@ -74,7 +77,7 @@ fn sys_read_file(path: u64, dst: u64, cap: u64) -> u64 {
         }
         n = n + r;
         if n == cap {
-            exit(3);
+            rt_fatal(3);
         }
     }
     sys_close(fd);
@@ -101,6 +104,9 @@ fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
         return 1;
     }
     let k = 0;
+    if n > 1073741824 {
+        rt_fatal(1);
+    }
     while k < n fuel 1073741824 {
         let r = syscall6(SYS_WRITE, fd, addr + k, n - k, 0, 0, 0);
         if slt(r, 0) == 1 || r == 0 {
@@ -123,13 +129,13 @@ fn sys_fork_capture() -> u64 {
     flush();
     let fds = arena_alloc(8);
     if syscall6(SYS_PIPE2, fds, 0, 0, 0, 0, 0) != 0 {
-        exit(4);
+        rt_fatal(4);
     }
     let rfd = load64(fds) & 4294967295;
     let wfd = load64(fds) >> 32;
     let pid = syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0);
     if slt(pid, 0) == 1 {
-        exit(4);
+        rt_fatal(4);
     }
     if pid == 0 {
         syscall6(SYS_DUP2, wfd, 1, 0, 0, 0, 0);
@@ -190,7 +196,7 @@ fn sys_run_capture(av: u64, dst: u64, cap: u64) -> u64 {
     if pid == 0 {
         let envp = arena_alloc(8);
         syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
-        exit(127);
+        rt_fatal(127);
     }
     let n = sys_collect(dst, cap);
     sys_status = sys_wait(pid);
@@ -206,10 +212,10 @@ fn sys_spawn_pipes(av: u64) -> u64 {
     flush();
     let fds = arena_alloc(16);
     if syscall6(SYS_PIPE2, fds, 0, 0, 0, 0, 0) != 0 {
-        exit(4);
+        rt_fatal(4);
     }
     if syscall6(SYS_PIPE2, fds + 8, 0, 0, 0, 0, 0) != 0 {
-        exit(4);
+        rt_fatal(4);
     }
     let in_r = load64(fds) & 4294967295;
     let in_w = load64(fds) >> 32;
@@ -217,7 +223,7 @@ fn sys_spawn_pipes(av: u64) -> u64 {
     let out_w = load64(fds + 8) >> 32;
     let pid = syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0);
     if slt(pid, 0) == 1 {
-        exit(4);
+        rt_fatal(4);
     }
     if pid == 0 {
         syscall6(SYS_DUP2, in_r, 0, 0, 0, 0, 0);
@@ -228,7 +234,7 @@ fn sys_spawn_pipes(av: u64) -> u64 {
         sys_close(out_w);
         let envp = arena_alloc(8);
         syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
-        exit(127);
+        rt_fatal(127);
     }
     sys_close(in_r);
     sys_close(out_w);
@@ -240,6 +246,9 @@ fn sys_spawn_pipes(av: u64) -> u64 {
 // Write n bytes at addr to fd; 1 on failure.
 fn sys_write_all(fd: u64, addr: u64, n: u64) -> u64 {
     let k = 0;
+    if n > 1073741824 {
+        rt_fatal(1);
+    }
     while k < n fuel 1073741824 {
         let r = syscall6(SYS_WRITE, fd, addr + k, n - k, 0, 0, 0);
         if slt(r, 0) == 1 || r == 0 {

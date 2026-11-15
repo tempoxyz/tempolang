@@ -98,6 +98,9 @@ fn put_src(s: u64, e: u64) -> u64 {
 // The byte at i, or 0 past the end.
 fn at(i: u64) -> u64 {
     if i < len {
+        if i >= MAX_SRC {
+            exit(1);
+        }
         return src[i];
     }
     return 0;

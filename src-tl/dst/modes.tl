@@ -48,7 +48,7 @@ var md_words: [u8; 64] = "mode  distinct reverts  never ok ";
 // pool distinct).
 fn mode_init() -> u64 {
     if dst_mode > 5 {
-        exit(2);
+        rt_fatal(2);
     }
     if dst_mode == 5 {
         s2_init();
@@ -75,6 +75,9 @@ fn mode_seed(s: u64) -> u64 {
 
 // A revert of op with 1-based error index got.
 fn md_note(op: u64, got: u64) -> u64 {
+    if op >= 16384 / DST_MAX_ERRS {
+        rt_fatal(2);
+    }
     md_seen[op * DST_MAX_ERRS + got - 1] = 1;
     return 0;
 }
@@ -85,6 +88,9 @@ fn md_exist() -> u64 {
     let v = rng_below(n_states);
     let a = SL_POOL + rng_below(md_pool_n);
     let b = SL_POOL + rng_below(md_pool_n);
+    if v >= MAX_STATES {
+        rt_fatal(2);
+    }
     if st_kind[v] == 0 {
         a = IS_ZERO;
     }
@@ -111,6 +117,9 @@ fn md_extreme(d: u64) -> u64 {
     } else if c == 5 {
         let k = rng_below(3);
         u_zero(d);
+        if d >= U_LIMBS / 4 {
+            rt_fatal(2);
+        }
         limb[d * 4 + 1 + k] = 1;
     } else if c == 6 {
         u_set(d, U64_MAX, U64_MAX, U64_MAX, U64_MAX);
@@ -131,6 +140,9 @@ fn md_extreme(d: u64) -> u64 {
         let k = rng_below(3);
         let s = rng_below(64);
         u_zero(d);
+        if d >= U_LIMBS / 4 {
+            rt_fatal(2);
+        }
         limb[d * 4 + 1 + k] = 1 << s;
     }
     return 0;
@@ -231,6 +243,9 @@ fn md_value(d: u64) -> u64 {
 // ---- steering from the requires (tests/dst.rs steer) ----
 
 fn md_expr_local(id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        rt_fatal(2);
+    }
     let k = ek[id];
     if k == 2 {
         return 1;
@@ -253,6 +268,9 @@ fn md_expr_local(id: u64) -> u64 {
 }
 
 fn md_expr_mentions(id: u64, p: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        rt_fatal(2);
+    }
     let k = ek[id];
     if k == 1 {
         return e_a[id] == p;
@@ -267,6 +285,9 @@ fn md_expr_mentions(id: u64, p: u64) -> u64 {
 }
 
 fn md_atom_mentions(a: u64, p: u64) -> u64 {
+    if a >= MAX_ATOMS {
+        rt_fatal(2);
+    }
     if ak[a] == 1 {
         return a_y[a] == p || a_z[a] == p;
     }
@@ -274,6 +295,9 @@ fn md_atom_mentions(a: u64, p: u64) -> u64 {
 }
 
 fn md_req_mentions(s: u64, p: u64) -> u64 {
+    if s >= MAX_STMTS {
+        rt_fatal(2);
+    }
     let k = s_a[s];
     while k < s_a[s] + s_b[s] fuel MAX_ATOMS {
         if md_atom_mentions(k, p) {
@@ -286,6 +310,9 @@ fn md_req_mentions(s: u64, p: u64) -> u64 {
 
 fn md_sync_args(op: u64) -> u64 {
     let j = 0;
+    if op >= MAX_OPS {
+        rt_fatal(2);
+    }
     while j < op_np[op] fuel MAX_PARAMS {
         u_copy(IS_ARG + j, SL_ARG0 + j);
         j = j + 1;
@@ -315,6 +342,9 @@ fn md_eval(id: u64, d: u64) -> u64 {
 // A bound on a u256 parameter (md_bq, upper md_bup, strict md_bstrict, the
 // other side md_be): amount <= balance[from] is an upper bound.
 fn md_bound(a: u64) -> u64 {
+    if a >= MAX_ATOMS {
+        rt_fatal(2);
+    }
     if ak[a] != 0 {
         return 0;
     }
@@ -342,6 +372,9 @@ fn md_bound(a: u64) -> u64 {
 // Whether require s passes, reading a bound on a u256 argument as "there
 // is room" (its upper side is nonzero).
 fn md_passes(s: u64) -> u64 {
+    if s >= MAX_STMTS {
+        rt_fatal(2);
+    }
     let k = s_a[s];
     while k < s_a[s] + s_b[s] fuel MAX_ATOMS {
         if md_bound(k) {
@@ -376,6 +409,9 @@ fn md_passes(s: u64) -> u64 {
 // Every top-level require of op naming parameter p passes; 2 when none
 // names it.
 fn md_all_pass(op: u64, p: u64) -> u64 {
+    if op >= MAX_OPS {
+        rt_fatal(2);
+    }
     let s = op_body[op];
     let named = 0;
     while s != NIL fuel MAX_STMTS {
@@ -394,6 +430,9 @@ fn md_all_pass(op: u64, p: u64) -> u64 {
 }
 
 fn md_set_addr(op: u64, p: u64, x: u64) -> u64 {
+    if p >= MAX_PARAMS {
+        rt_fatal(2);
+    }
     dst_argi[p] = x;
     u_copy(SL_ARG0 + p, SL_POOL + x);
     u_copy(IS_ARG + p, SL_POOL + x);
@@ -401,9 +440,12 @@ fn md_set_addr(op: u64, p: u64, x: u64) -> u64 {
 }
 
 // Slot d = a & b, and half of a.
-fn md_and(d: u64, a: u64, b: u64) -> u64 {
+@total fn md_and(d: u64, a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
+        if a >= U_LIMBS / 4 || b >= U_LIMBS / 4 || d >= U_LIMBS / 4 {
+            rt_fatal(2);
+        }
         limb[d * 4 + i] = limb[a * 4 + i] & limb[b * 4 + i];
         i = i + 1;
     }
@@ -417,6 +459,9 @@ fn md_half(d: u64, a: u64) -> u64 {
         if i < 3 {
             hi = limb[a * 4 + i + 1] << 63;
         }
+        if a >= U_LIMBS / 4 || d >= U_LIMBS / 4 {
+            rt_fatal(2);
+        }
         limb[d * 4 + i] = (limb[a * 4 + i] >> 1) | hi;
         i = i + 1;
     }
@@ -427,6 +472,9 @@ fn md_half(d: u64, a: u64) -> u64 {
 fn md_steer_amount(op: u64, q: u64) -> u64 {
     let has_lo = 0;
     let has_hi = 0;
+    if op >= MAX_OPS {
+        rt_fatal(2);
+    }
     let s = op_body[op];
     while s != NIL fuel MAX_STMTS {
         if sk[s] == 0 {
@@ -529,11 +577,17 @@ fn md_dom(ty: u64, i: u64) -> u64 {
 
 // steer() of tests/dst.rs over op's drawn arguments.
 fn md_steer(op: u64) -> u64 {
+    if op >= MAX_OPS {
+        rt_fatal(2);
+    }
     let p0 = op_p0[op];
     let np = op_np[op];
     md_op = op;
     md_sync_args(op);
     let p = 0;
+    if np > MAX_PARAMS {
+        rt_fatal(2);
+    }
     while p < np fuel MAX_PARAMS {
         md_keep[p] = rng_below(4) == 0;
         p = p + 1;
@@ -541,6 +595,9 @@ fn md_steer(op: u64) -> u64 {
     let pass = 0;
     while pass < 2 fuel 2 {
         p = 0;
+        if np > MAX_PARAMS {
+            rt_fatal(2);
+        }
         while p < np fuel MAX_PARAMS {
             let ty = pa_ty[p0 + p];
             if ty != 1 && !md_keep[p] {
@@ -572,6 +629,9 @@ fn md_steer(op: u64) -> u64 {
         pass = pass + 1;
     }
     let q = 0;
+    if np > MAX_PARAMS {
+        rt_fatal(2);
+    }
     while q < np fuel MAX_PARAMS {
         if pa_ty[p0 + q] == 1 {
             if rng_below(8) < 5 {
@@ -585,9 +645,15 @@ fn md_steer(op: u64) -> u64 {
 
 // Every argument of op for modes 1..4, into dst_argi and SL_ARG0...
 fn mode_args(op: u64) -> u64 {
+    if op >= MAX_OPS {
+        rt_fatal(2);
+    }
     let p0 = op_p0[op];
     let np = op_np[op];
     let j = 0;
+    if np > MAX_PARAMS {
+        rt_fatal(2);
+    }
     while j < np fuel MAX_PARAMS {
         if pa_ty[p0 + j] == 0 {
             let a = 0;
@@ -625,11 +691,17 @@ fn mode_args(op: u64) -> u64 {
 // type (a MulV of a u64 and a u128 overflowed in the interpreter and
 // trapped the DST).
 fn md_fit_args(op: u64) -> u64 {
+    if op >= MAX_OPS {
+        rt_fatal(2);
+    }
     let p0 = op_p0[op];
     let j = 0;
     while j < op_np[op] fuel MAX_PARAMS {
         let d = SL_ARG0 + j;
         if pa_ty[p0 + j] == 4 {
+            if d >= U_LIMBS / 4 {
+                rt_fatal(2);
+            }
             limb[d * 4 + 2] = 0;
             limb[d * 4 + 3] = 0;
         } else if pa_ty[p0 + j] == 2 && (limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0) {
@@ -682,7 +754,7 @@ fn mode_report() -> u64 {
     nl();
     flush();
     if dst_mode == 4 && (never != 0 || nrev != 13) {
-        exit(1);
+        rt_fatal(1);
     }
     return 0;
 }

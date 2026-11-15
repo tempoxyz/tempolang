@@ -94,9 +94,9 @@ var lex_pos: u64;
     return 99;
 }
 
-fn add_tok(tag: u64, s: u64, e: u64, line: u64) -> u64 {
+@total fn add_tok(tag: u64, s: u64, e: u64, line: u64) -> u64 {
     if n_tok >= MAX_TOKS {
-        exit(1);
+        rt_fatal(1);
     }
     tk_tag[n_tok] = tag;
     tk_s[n_tok] = s;

@@ -45,10 +45,10 @@ fn bytes_eq(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
 fn load_gen() -> u64 {
     g_batch = 1;
     if compile() != 0 {
-        exit(79);
+        rt_fatal(79);
     }
     if n_ops > DST_MAX_OPS || g_n_errs > DST_MAX_ERRS {
-        exit(75);
+        rt_fatal(75);
     }
     let op = 0;
     while op < n_ops fuel MAX_OPS {
@@ -59,6 +59,9 @@ fn load_gen() -> u64 {
         while i < g_op_ns[op] fuel DST_MAX_SLOTS {
             let k = op * DST_MAX_SLOTS + i;
             let sl = g_all_slot[g_op_s0[op] + i];
+            if k >= 4096 {
+                rt_fatal(2);
+            }
             dst_sl_st[k] = g_sl_st(sl);
             dst_sl_k0[k] = g_sl_k0(sl);
             dst_sl_k1[k] = g_sl_k1(sl);
@@ -103,7 +106,7 @@ fn pool_index(u: u64) -> u64 {
         }
         i = i + 1;
     }
-    exit(79);
+    rt_fatal(79);
     return 0;
 }
 
@@ -116,6 +119,9 @@ fn native_key(k: u64) -> u64 {
     }
     if k >= KEY_NODE {
         let n = k - KEY_NODE;
+        if n >= MAX_KNODES {
+            rt_fatal(2);
+        }
         let a = native_key(kn_k0[n]);
         let b = native_key(kn_k1[n]);
         cell_get(SL_VAL, kn_st[n], a, b);
@@ -133,6 +139,9 @@ fn native_key(k: u64) -> u64 {
     if k >= KEY_CONST {
         return pool_index(CN_SLOT + k - KEY_CONST);
     }
+    if k >= MAX_PARAMS {
+        rt_fatal(2);
+    }
     return dst_argi[k];
 }
 
@@ -140,14 +149,23 @@ fn native_key(k: u64) -> u64 {
 // pool indices dst_argi): 0 or the 1-based error index.
 fn native_run(op: u64) -> u64 {
     let i = 0;
+    if op >= DST_MAX_OPS {
+        rt_fatal(2);
+    }
     while i < dst_op_ns[op] fuel DST_MAX_SLOTS {
         let k = op * DST_MAX_SLOTS + i;
+        if k >= 4096 {
+            rt_fatal(2);
+        }
         let a = native_key(dst_sl_k0[k]);
         let b = native_key(dst_sl_k1[k]);
         store64(dst_cellp + i * 8, cell_addr(dst_sl_st[k], a, b));
         i = i + 1;
     }
     let j = 0;
+    if op >= MAX_OPS {
+        rt_fatal(2);
+    }
     while j < op_np[op] * 4 fuel 48 {
         store64(dst_args + j * 8, limb[SL_ARG0 * 4 + j]);
         j = j + 1;
@@ -161,6 +179,9 @@ fn native_run(op: u64) -> u64 {
 // arguments (32 bytes each); records are contiguous, dst_stride(op) apart.
 
 fn dst_stride(op: u64) -> u64 {
+    if op >= DST_MAX_OPS {
+        rt_fatal(2);
+    }
     return 8 * dst_op_ns[op] + 32 * op_np[op];
 }
 
@@ -168,8 +189,14 @@ fn dst_stride(op: u64) -> u64 {
 // sets them up) at rec.
 fn native_fill(op: u64, rec: u64) -> u64 {
     let i = 0;
+    if op >= DST_MAX_OPS {
+        rt_fatal(2);
+    }
     while i < dst_op_ns[op] fuel DST_MAX_SLOTS {
         let k = op * DST_MAX_SLOTS + i;
+        if k >= 4096 {
+            rt_fatal(2);
+        }
         let a = native_key(dst_sl_k0[k]);
         let b = native_key(dst_sl_k1[k]);
         store64(rec + i * 8, cell_addr(dst_sl_st[k], a, b));
@@ -177,6 +204,9 @@ fn native_fill(op: u64, rec: u64) -> u64 {
     }
     let ap = rec + 8 * dst_op_ns[op];
     let j = 0;
+    if op >= MAX_OPS {
+        rt_fatal(2);
+    }
     while j < op_np[op] * 4 fuel 32 {
         store64(ap + j * 8, limb[SL_ARG0 * 4 + j]);
         j = j + 1;
@@ -186,6 +216,9 @@ fn native_fill(op: u64, rec: u64) -> u64 {
 
 // One record through op's single entry: 0 or the 1-based error index.
 fn native_one(op: u64, rec: u64) -> u64 {
+    if op >= DST_MAX_OPS {
+        rt_fatal(2);
+    }
     return call2(dst_code + dst_op_off[op], rec, rec + 8 * dst_op_ns[op]);
 }
 
@@ -193,6 +226,9 @@ fn native_one(op: u64, rec: u64) -> u64 {
 // failing record (its error: native_one on it again, as a failing record
 // leaves its cells untouched), or n when all succeed.
 fn native_batch(op: u64, recs: u64, n: u64) -> u64 {
+    if op >= DST_MAX_OPS {
+        rt_fatal(2);
+    }
     return call2(dst_code + dst_op_boff[op], recs, n);
 }
 @legacy;

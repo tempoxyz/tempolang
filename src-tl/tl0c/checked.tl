@@ -43,6 +43,9 @@ fn sf_file_of(t: u64) -> u64 {
     let hi = n_fs;
     while lo < hi fuel 64 {
         let m = (lo + hi) >> 1;
+        if m >= MAX_FILES {
+            fail_at(1, 0);
+        }
         if fs_tok[m] <= t {
             lo = m + 1;
         } else {
@@ -60,9 +63,15 @@ fn sf_module_attr() -> u64 {
     }
     let f = sf_file_of(tp);
     if sf_plg {
+        if f >= MAX_FILES1 {
+            fail_at(1, 0);
+        }
         sf_fmode[f] = sf_fmode[f] | SF_M_LEGACY;
     }
     if (sf_pa & SF_A_TRUSTED) != 0 {
+        if f >= MAX_FILES1 {
+            fail_at(1, 0);
+        }
         sf_fmode[f] = sf_fmode[f] | SF_M_TRUSTED;
     }
     tp = tp + 1;
@@ -82,6 +91,9 @@ fn sf_default_checks() -> u64 {
     while i < n_fl fuel SF_FN {
         let s = fl_sym[i];
         if sf_fmode[sf_file_of(fl_tok[i])] == 0 && (sf_attr[s] & (SF_A_TRUSTED | SF_A_TOTAL)) == 0 {
+            if s >= SYM_CAP {
+                fail_at(1, 0);
+            }
             sf_attr[s] = sf_attr[s] | SF_A_TOTAL;
             sf_dflt[i] = 1;
         }
@@ -92,6 +104,9 @@ fn sf_default_checks() -> u64 {
 
 // Whether function i (fl_*) is checked: by default or by @total.
 fn sf_is_checked(i: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
     return (sf_attr[fl_sym[i]] & SF_A_TOTAL) != 0;
 }
 
@@ -141,6 +156,9 @@ fn mt_str(t1: u64) -> u64 {
     }
     let t = t1 - 1;
     let k = 0;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     while k < tok_len[t] fuel STR_CAP {
         let c = str_pool[tok_val[t] + k];
         if c == '|' || c == 10 {
@@ -154,6 +172,9 @@ fn mt_str(t1: u64) -> u64 {
 
 fn mt_sym_put(s: u64) -> u64 {
     let k = 0;
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     while k < sym_len[s] fuel POOL_CAP {
         put(sym_pool[sym_start[s] + k]);
         k = k + 1;

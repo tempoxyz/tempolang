@@ -107,7 +107,7 @@ fn in_call(j: u64, base: u64, na: u64) -> u64 {
 }
 
 // Whether a call to j needs no 66: it is checked or inferred.
-fn in_callee_ok(j: u64) -> u64 {
+@total fn in_callee_ok(j: u64) -> u64 {
     return j < SF_FN && in_ok[j] != 0;
 }
 
@@ -117,12 +117,15 @@ const IN_FLD = 4611686018427387904;
 var in_pb: u64;
 var in_pf: u64;
 
-fn in_glob(s: u64) -> u64 {
+@total fn in_glob(s: u64) -> u64 {
     // A scalar global the walk tracks like a local (sf_loc 3) is still one.
     return s < SYM_CAP && (sf_loc[s] == 0 || sf_loc[s] == 3) && gv_def[s] != 0;
 }
 
-fn in_scalar(s: u64) -> u64 {
+@total fn in_scalar(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
     let k = ty_kind[gv_ty[s]];
     return k == TYK_U8 || k == TYK_U64;
 }
@@ -141,7 +144,7 @@ fn in_root(k: u64) -> u64 {
     return 0;
 }
 
-fn in_set_root(rt: u64) -> u64 {
+@total fn in_set_root(rt: u64) -> u64 {
     in_pf = rt / IN_FLD;
     in_pb = rt % IN_FLD;
     return 0;
@@ -178,8 +181,11 @@ fn in_store(rt: u64, hi: u64) -> u64 {
 
 // A bare name passed to a call: a global array or struct passes its
 // address, so anything may be stored into it.
-fn in_escape(s: u64) -> u64 {
+@total fn in_escape(s: u64) -> u64 {
     if in_on != 0 && in_glob(s) && in_scalar(s) == 0 {
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         in_vtop[s] = 1;
     }
     return 0;
@@ -233,7 +239,7 @@ fn in_prepass() -> u64 {
 }
 
 // Before function i's real walk.
-fn in_begin(i: u64) -> u64 {
+@total fn in_begin(i: u64) -> u64 {
     in_bad = 0;
     return 0;
 }
@@ -297,6 +303,9 @@ fn tl0c_infer0() -> u64 {
     let i = 0;
     while i < n_fl && i < SF_FN fuel SF_FN {
         let s = fl_sym[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         let a = sf_attr[s];
         let l0 = tok_line[fl_tok[i]];
         let l1 = tok_line[sf_be[i]];
