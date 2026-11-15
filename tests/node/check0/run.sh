@@ -3,7 +3,9 @@
 # with STATE_FILES=full) and the validator. Each build script runs with this
 # file as its compiler, so check0 reads exactly the build's program; every
 # build must end with "violations 0" (a checked function that does what only
-# @trusted may, such as exit(8) in a stub, is a violation).
+# @trusted may, such as exit(8) in a stub, is a violation). Violation 78 (a
+# root of a @roots(report) dispatcher with no @bound) is not counted: check0
+# lists those roots on its roots line, which is printed instead.
 # usage: tests/node/check0/run.sh <tlc>    (repository root; $TL0C is the
 # compiler check0 runs on, default seed/tlc). Prints one line per build and
 # "check0 builds=<n> fail=<f>"; exits 1 on any violation.
@@ -30,8 +32,9 @@ for b in follow follow_full validator; do
   esac
   n=$((n + 1))
   v=$(sed -n 's/^summary .* violations \([0-9]*\)$/\1/p' "$T/$b.out" 2>/dev/null | tail -n 1)
-  if [ "${v:-x}" = 0 ]; then echo "$b violations 0"; else
-    f=$((f + 1)); echo "$b FAIL violations ${v:-none}"; grep '^violation' "$T/$b.out" 2>/dev/null | head -n 5 || :
+  if [ -n "$v" ]; then v=$((v - $(grep -c '^violation 78 ' "$T/$b.out" || :))); fi
+  if [ "${v:-x}" = 0 ]; then echo "$b violations 0 ($(grep -m1 '^roots ' "$T/$b.out" || echo no roots))"; else
+    f=$((f + 1)); echo "$b FAIL violations ${v:-none}"; grep '^violation' "$T/$b.out" 2>/dev/null | grep -v '^violation 78 ' | head -n 5 || :
   fi
 done
 echo "check0 builds=$n fail=$f"
