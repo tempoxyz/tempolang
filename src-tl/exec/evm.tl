@@ -289,6 +289,16 @@ fn ev_pc_add(n: u64) -> u64 {
     return ev_add(pc, (n + 47) / 8 * 8);
 }
 
+@trusted("cf_value is ev_vals + 32 * depth, a 32-byte slot of the value table (ev_frame_enter); halts on 0") @span(return, 32) fn ev_valp() -> u64 {
+    if cf_value == 0 { rt_fatal(99); return 0; }
+    return cf_value;
+}
+
+@trusted("ev_r_out is 0 or ev_alloc_nz(ev_r_len) (every assignment pairs them); n checked equal to ev_r_len; halts otherwise") @span(return, n) fn ev_routp(n: u64) -> u64 {
+    if n != ev_r_len { rt_fatal(99); return 0; }
+    return ev_r_out;
+}
+
 // ---- frame heap ----
 
 fn ev_alloc_nz(n: u64) -> u64 {
@@ -2541,7 +2551,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
     } else if op == 0xf4 {
         self = cf_self;
         caller = cf_caller;
-        value = cf_value;
+        value = ev_valp();
     } else {
         stat = 1;
         if sx_live[target] {
@@ -2613,7 +2623,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
 
 // Address of CREATE2: keccak(0xff ++ sender ++ salt ++ keccak(init))[12:].
 @pre(sender < SX_MAXA) fn ev_create2_addr(d: u64, sender: u64, salt: u64, init: u64, n: u64) -> u64 {
-    let b = ev_buf;
+    let b = ev_bufp();
     w_to_be(b, 128, acct_addr(sender));
     ev_st8(b, 256, 0, 0xff);
     let i = 0;
@@ -2645,7 +2655,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     let bad = 0;
     if cl > gp(GP_MAX_CODE) {
         bad = 1;
-    } else if cl > 0 && ev_ld8(ev_r_out, cl, 0) == 0xef {
+    } else if cl > 0 && ev_ld8(ev_routp(cl), cl, 0) == 0xef {
         bad = 2;
     } else if ev_mul(gp(GP_CODE_DEPOSIT), cl) > ev_r_gas {
         bad = 3;
@@ -2691,7 +2701,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     return ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
 }
 
-@rec(EV_REC) @pre(r >= 5 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create1(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
+@span(value, 32, init, n) @rec(EV_REC) @pre(r >= 5 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create1(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
     // EIP-7610 storage collision: Ethereum forks only. Tempo's EVM (evm2,
     // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
     // and code hash, never storage, and the chain follows it.
