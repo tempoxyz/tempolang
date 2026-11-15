@@ -799,7 +799,7 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
 
 // ---- tlc gen's report (as drivers/gen.tl) ----
 
-fn tlc_hex(d: u64) -> u64 {
+@total fn tlc_hex(d: u64) -> u64 {
     if d < 10 {
         put('0' + d);
     } else {
@@ -808,7 +808,7 @@ fn tlc_hex(d: u64) -> u64 {
     return 0;
 }
 
-fn tlc_hex4(v: u64) -> u64 {
+@total fn tlc_hex4(v: u64) -> u64 {
     put('0');
     put('x');
     let n = 4;

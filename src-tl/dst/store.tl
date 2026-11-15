@@ -219,7 +219,7 @@ fn w_set_mem(w: u64, p: u64) -> u64 {
 }
 
 // Signed: 0 if a < b, 1 if equal, 2 if a > b.
-fn w_cmp(a: u64, b: u64) -> u64 {
+@total fn w_cmp(a: u64, b: u64) -> u64 {
     let i = DW_LIMBS;
     while i > 0 fuel DW_LIMBS {
         i = i - 1;

@@ -118,7 +118,7 @@ fn find_names() -> u64 {
     return 0;
 }
 
-fn dst_fail_head(i: u64) -> u64 {
+@total fn dst_fail_head(i: u64) -> u64 {
     put_word_raw_fail();
     put_hex(dst_seed);
     put(' ');

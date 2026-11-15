@@ -85,7 +85,7 @@ fn tr_src(s: u64, e: u64) -> u64 {
     return 0;
 }
 
-fn put_hex(v: u64) -> u64 {
+@total fn put_hex(v: u64) -> u64 {
     put('0');
     put('x');
     let started = 0;
