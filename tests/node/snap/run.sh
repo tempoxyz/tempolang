@@ -243,13 +243,13 @@ done
 #     the flipped root and both canaries are caught the same way.
 for dw in "2" "3 2"; do
   if { mb; echo "D 0 $dw"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
-  [ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0$' "$OUT/a.log" && allok "$OUT/a.log" 420 \
+  [ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0 ' "$OUT/a.log" && allok "$OUT/a.log" 420 \
     && tail -1 "$OUT/a.log" | grep -q ' state_ok=420 ' && grep -q "^root_par workers=${dw%% *} " "$OUT/a.log" \
     && { [ "$dw" = 2 ] || grep -q '^root_par workers=3 big=4 ' "$OUT/a.log"; } \
     && ok 1 "split roots ($dw): every root checked by the verifier and its helpers" || ok 0 "split roots ($dw) ($st)"
 done
 if { mb; echo "D 0 3 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
-[ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260$' "$OUT/a.log" \
+[ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260 ' "$OUT/a.log" \
   && ok 1 "split roots: a flipped root is first_bad=4260 (exit 44)" || ok 0 "split roots: a flipped root (exit $st)"
 for c in 1 2 3 4; do
   b=1; [ $c = 3 ] && b=2; [ $c = 4 ] && b=3
