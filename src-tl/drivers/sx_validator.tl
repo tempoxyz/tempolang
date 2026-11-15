@@ -1772,10 +1772,10 @@ fn vd_put_epoch_end() -> u64 {
 // Add the keys of the set encoding at s (count n) that the peer set lacks,
 // up to NP_MAX peers; removed validators stay (their votes map to no
 // signer in vd_enter and are dropped).
-fn vd_track(s: u64, n: u64) -> u64 {
+@span(s, sn) fn vd_track(s: u64, sn: u64, n: u64) -> u64 {
     let k = 0;
     while k < n fuel 16 {
-        let key = ep_set_key(s, k);
+        let key = ep_set_key(s, sn, k);
         let i = 0;
         let have = 0;
         while i < vd_npeer fuel 16 {
@@ -1824,8 +1824,8 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     // a reshare that adds validators: its players and the next round's
     // join the peer set (commonware tracks both), so they are accepted
     // and dealt to
-    vd_track(ep_o_players, ep_o_nplayers);
-    vd_track(ep_o_next, ep_o_nnext);
+    vd_track(ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers);
+    vd_track(ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext);
     // the peers track this epoch's players and next players now: dial at
     // once whatever backoff an earlier refused or failed dial left, so a
     // next player a reshare adds reaches every dealer in the round's
@@ -1845,8 +1845,9 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_ident = vd_poly;
     let n = ep_o_nplayers;
     vd_n = n;
-    let pset = ep_o_players;
-    vd_me = ep_set_find(pset, n, vd_mypk);
+    let pn = ep_o_playersn;
+    let pset = ep_oplayersw(pn);
+    vd_me = ep_set_find(pset, pn, n, vd_mypk);
     // removed by a reshare: neither a player nor a next player of this
     // epoch after being a player (the others stop tracking our key; we
     // hold no share and have nothing to deal). It keeps following as an
@@ -1854,7 +1855,7 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_gone = 0;
     if vd_me != U64_ALL {
         vd_was_player = 1;
-    } else if vd_was_player == 1 && ep_set_find(ep_o_next, ep_o_nnext, vd_mypk) == U64_ALL {
+    } else if vd_was_player == 1 && ep_set_find(ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, vd_mypk) == U64_ALL {
         vd_gone = 1;
         vd_alone_t = now;
         vd_alone_p = vd_fin + vd_sync_ok;
@@ -1868,14 +1869,14 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     while i < 16 fuel 16 {
         vd_pmap[i] = U64_ALL;
         if i < vd_npeer {
-            vd_pmap[i] = ep_set_find(pset, n, vd_keys + 32 * i);
+            vd_pmap[i] = ep_set_find(pset, pn, n, vd_keys + 32 * i);
         }
         vd_faulty[i] = 0;
         i = i + 1;
     }
     // the DKG round of this epoch (dealers = its players)
     let vcn = vd_pcn;
-    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly_of(vcn), vcn, vd_t, pset, n, ep_o_next, ep_o_nnext, 1);
+    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly_of(vcn), vcn, vd_t, pset, pn, n, ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, 1);
     vd_rescan_logs(epoch);
     if ep_outcome(vd_cur, vd_curn) != 1 {
         vd_die(30);
@@ -2061,7 +2062,7 @@ fn vd_transition(now: u64, c: u64) -> u64 {
         dk_why = DK_W_ROUND;
     } else {
         let ocn = ep_o_cn;
-        ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers);
+        ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers);
     }
     vd_put_epoch_end();
     let sh = 0;
@@ -2126,7 +2127,7 @@ fn vd_live_unacked() -> u64 {
     let n = 0;
     let i = 0;
     while i < vd_npeer fuel 16 {
-        let j = ep_set_find(dk_players, dk_np, vd_keys + 32 * i);
+        let j = dk_pfind(vd_keys + 32 * i);
         if j != U64_ALL && dk_dacked[j] == 0 && (i == np_me || np_fd[i] != U64_ALL) {
             n = n + 1;
         }
@@ -2193,7 +2194,7 @@ fn vd_deal_tick(now: u64) -> u64 {
     vd_deal_last = now;
     let i = 0;
     while i < vd_npeer fuel 16 {
-        let j = ep_set_find(dk_players, dk_np, vd_keys + 32 * i);
+        let j = dk_pfind(vd_keys + 32 * i);
         if j != U64_ALL && dk_dacked[j] == 0 {
             let k = dk_deal_msg(j);
             if k > 0 {
@@ -2270,6 +2271,17 @@ fn vd_klt(a: u64, b: u64) -> u64 {
 const VD_ACT_MS = 5000;
 var vd_act: u64;
 var vd_act_last: u64;
+const VD_ACTN = 16 + 32 * EP_MAXSET;
+
+// vd_act as the VD_ACTN-byte buffer vd_dial_tick allocates.
+@trusted("vd_act is set only by vd_dial_tick, to arena_alloc(VD_ACTN), which stays mapped (the arena never frees); halts while it is 0") @span(return, VD_ACTN) fn vd_actp() -> u64 {
+    if vd_act == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return vd_act;
+}
+
 fn vd_dial_tick(now: u64) -> u64 {
     if now < vd_dial_last + VD_DIAL_TICK {
         return 0;
@@ -2278,11 +2290,11 @@ fn vd_dial_tick(now: u64) -> u64 {
     if now >= vd_act_last + VD_ACT_MS {
         vd_act_last = now;
         if vd_act == 0 {
-            vd_act = arena_alloc(16 + 32 * EP_MAXSET);
+            vd_act = arena_alloc(VD_ACTN);
         }
         let na = node_active(vd_act);
         if na > 0 {
-            vd_track(vd_act, na);
+            vd_track(vd_actp(), VD_ACTN, na);
         }
     }
     let i = 0;

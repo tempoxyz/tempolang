@@ -384,6 +384,32 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
     return ep_o_coef;
 }
 
+// The outcome's dealer / player / next-player set encodings as the n-byte
+// spans ep_outcome checked inside its @span(a, n) buffer.
+@trusted("ep_o_dealers / ep_o_dealersn are set by ep_outcome only (their only assignments), together, after ep_set read the set encoding at ep_o_dealers inside its @span(a, n) outcome (q <= r <= n checked), which callers keep mapped while they use it; halts unless n is ep_o_dealersn") @span(return, n) fn ep_odealersw(n: u64) -> u64 {
+    if n != ep_o_dealersn {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_o_dealers;
+}
+
+@trusted("ep_o_players / ep_o_playersn are set by ep_outcome only (their only assignments), together, after ep_set read the set encoding at ep_o_players inside its @span(a, n) outcome (q <= r <= n checked), which callers keep mapped while they use it; halts unless n is ep_o_playersn") @span(return, n) fn ep_oplayersw(n: u64) -> u64 {
+    if n != ep_o_playersn {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_o_players;
+}
+
+@trusted("ep_o_next / ep_o_nextn are set by ep_outcome only (their only assignments), together, after ep_set read the set encoding at ep_o_next inside its @span(a, n) outcome (q <= r <= n checked), which callers keep mapped while they use it; halts unless n is ep_o_nextn") @span(return, n) fn ep_onextw(n: u64) -> u64 {
+    if n != ep_o_nextn {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_o_next;
+}
+
 // The RLP block at b: header fields (TempoHeader: three uints, the Ethereum
 // header as a nested list, then the consensus context).
 fn ep_hdr(b: u64, n: u64) -> u64 {

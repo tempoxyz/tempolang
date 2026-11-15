@@ -108,8 +108,10 @@ var dk_pcoef: u64;
 var dk_pcn: u64;
 var dk_pt: u64;
 var dk_dealers: u64;
+var dk_dealersn: u64;
 @range(DK_MAXD) var dk_nd: u64;
 var dk_players: u64;
+var dk_playersn: u64;
 @range(DK_MAXD) var dk_np: u64;
 var dk_me: u64;
 var dk_q: u64;
@@ -471,7 +473,52 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
     return dk_pcoef;
 }
 
-@span(out, outn, coef, cn) fn dk_round(e: u64, full: u64, out: u64, outn: u64, coef: u64, cn: u64, t: u64, dealers: u64, nd: u64, players: u64, np: u64, v1: u64) -> u64 {
+// dk_dealers / dk_players as the n-byte spans dk_round proved them.
+@trusted("dk_dealers / dk_dealersn are dk_round's dealers and dn, set together from its @span(dealers, dn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_dealersn") @span(return, n) fn dk_dealersw(n: u64) -> u64 {
+    if n != dk_dealersn {
+        rt_fatal(70);
+        return 0;
+    }
+    return dk_dealers;
+}
+
+@trusted("dk_players / dk_playersn are dk_round's players and pn, set together from its @span(players, pn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_playersn") @span(return, n) fn dk_playersw(n: u64) -> u64 {
+    if n != dk_playersn {
+        rt_fatal(70);
+        return 0;
+    }
+    return dk_players;
+}
+
+// Key i of the round's dealers (halts past their count).
+@span(return, 32) fn dk_dkey(i: u64) -> u64 {
+    let sn = dk_dealersn;
+    return ep_set_key(dk_dealersw(sn), sn, i);
+}
+
+@span(return, 32) fn dk_pkey(i: u64) -> u64 {
+    let sn = dk_playersn;
+    return ep_set_key(dk_playersw(sn), sn, i);
+}
+
+// Index of key k in the round's dealers / players, or U64_ALL.
+@span(k, 32) fn dk_dfind(k: u64) -> u64 {
+    let sn = dk_dealersn;
+    return ep_set_find(dk_dealersw(sn), sn, dk_nd, k);
+}
+
+@span(k, 32) fn dk_pfind(k: u64) -> u64 {
+    let sn = dk_playersn;
+    return ep_set_find(dk_playersw(sn), sn, dk_np, k);
+}
+
+// The first len bytes of the round's player keys.
+@span(return, len) fn dk_pkn(len: u64) -> u64 {
+    let sn = dk_playersn;
+    return ep_set_kn(dk_playersw(sn), sn, 0, len);
+}
+
+@span(out, outn, coef, cn, dealers, dn, players, pn) fn dk_round(e: u64, full: u64, out: u64, outn: u64, coef: u64, cn: u64, t: u64, dealers: u64, dn: u64, nd: u64, players: u64, pn: u64, np: u64, v1: u64) -> u64 {
     dk_on = 0;
     // outn + 64 trapped past 2^64
     if outn > DK_OUTMAX {
@@ -491,10 +538,12 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
     dk_pcn = cn;
     dk_pt = t;
     dk_dealers = dealers;
+    dk_dealersn = dn;
     dk_nd = nd;
     dk_players = players;
+    dk_playersn = pn;
     dk_np = np;
-    dk_me = ep_set_find(players, np, dk_pk_m());
+    dk_me = ep_set_find(players, pn, np, dk_pk_m());
     dk_q = dk_quorum(np);
     let i = 0;
     while i < DK_MAXD fuel DK_MAXD {
@@ -598,7 +647,7 @@ fn dk_check_pub(d: u64, c: u64, n: u64) -> u64 {
 fn dk_sign_ack(d: u64, c: u64, n: u64) -> u64 {
     dkx_tr_resume(dk_tr, dk_sum_m(), TR_V0);
     dkx_tr_fork(dk_tr, bufaddr(dk_lack), 3, dk_tr);
-    dkx_tr_commit(dk_tr, ep_set_key(dk_dealers, d), 32);
+    dkx_tr_commit(dk_tr, dk_dkey(d), 32);
     dkx_tr_commit(dk_tr, c, n);
     dkx_tr_summarize(dk_tr, dk_tmp_m());
     dkx_sign_ns(dk_sk_m(), dk_tmp_m(), 0, dk_tmp_m(), 32, dk_ack_m() + 64 * d);
@@ -680,7 +729,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         dk_on_ack(from, m, n);
         return 0;
     }
-    let d = ep_set_find(dk_dealers, dk_nd, from);
+    let d = dk_dfind(from);
     if d == U64_ALL || dk_me == U64_ALL {
         dk_n_bad = dk_inc(dk_n_bad);
         return 0;
@@ -802,7 +851,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     if dk_on == 0 || n < 32 + 1 + 96 + 1 + 64 || n > DK_LOGCAP {
         return 0;
     }
-    let d = ep_set_find(dk_dealers, dk_nd, ep_win(x, n, 0, 32));
+    let d = dk_dfind(ep_win(x, n, 0, 32));
     if d == U64_ALL {
         return 0;
     }
@@ -937,13 +986,13 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     return 1;
 }
 
-@span(coef, cn) fn dk_finish(coef: u64, cn: u64, t: u64, dealers: u64, nd: u64, players: u64, np: u64) -> u64 {
+@span(coef, cn, dealers, dn, players, pn) fn dk_finish(coef: u64, cn: u64, t: u64, dealers: u64, dn: u64, nd: u64, players: u64, pn: u64, np: u64) -> u64 {
     dk_why = 0;
     if dk_on == 0 {
         dk_why = DK_W_ROUND;
         return 0;
     }
-    let me = ep_set_find(players, np, dk_pk_m());
+    let me = ep_set_find(players, pn, np, dk_pk_m());
     if me == U64_ALL || nd == 0 || nd > TH_MAX {
         dk_why = DK_W_NOPLAYER;
         return 0;
@@ -956,7 +1005,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     // the selected dealers' indices in the round's dealers
     let i = 0;
     while i < nd && i < DK_MAXD fuel DK_MAXD {
-        let d = ep_set_find(dk_dealers, dk_nd, ep_set_key(dealers, i));
+        let d = dk_dfind(ep_set_key(dealers, dn, i));
         if d == U64_ALL {
             dk_why = DK_W_DEALER;
             return 0;
@@ -1160,7 +1209,7 @@ fn dk_deal_start(share: u64) -> u64 {
     if dk_on == 0 || q == 0 || q > DK_MAXD {
         return 0;
     }
-    let dme = ep_set_find(dk_dealers, dk_nd, dk_pk_m());
+    let dme = dk_dfind(dk_pk_m());
     dk_d_me = dme;
     if dme == U64_ALL || (dk_full == 0 && share == 0) {
         return 0;
@@ -1252,7 +1301,7 @@ fn dk_deal_msg(j: u64) -> u64 {
     if mem_ld8(m, n, 0) != 1 {
         return 0;
     }
-    let j = ep_set_find(dk_players, dk_np, from);
+    let j = dk_pfind(from);
     if j == U64_ALL {
         dk_n_dackbad = dk_inc(dk_n_dackbad);
         return 0;
@@ -1299,7 +1348,7 @@ fn dk_deal_msg(j: u64) -> u64 {
         ep_put8(out, DK_LOGCAP, p + 1, np);
         p = p + 2;
         let kn = 32 * np;
-        ep_cpy(ep_win(out, DK_LOGCAP, p, kn), ep_set_kn(dk_players, 0, kn), kn);
+        ep_cpy(ep_win(out, DK_LOGCAP, p, kn), dk_pkn(kn), kn);
         p = p + 32 * np;
         ep_put8(out, DK_LOGCAP, p, np);
         p = p + 1;
