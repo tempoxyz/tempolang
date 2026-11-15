@@ -1788,7 +1788,7 @@ fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
     return 1;
 }
 
-fn node_floor(e: u64) -> u64 {
+@total fn node_floor(e: u64) -> u64 {
     oc_floor = e;
     return 0;
 }

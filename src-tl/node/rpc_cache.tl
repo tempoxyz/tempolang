@@ -427,7 +427,7 @@ fn rjc_log_match(t: u64, ent: u64) -> u64 {
 }
 
 // eth_getLogs starts (node/rpc.tl m_logs): the filter changed.
-fn rjc_logs_begin() -> u64 {
+@total fn rjc_logs_begin() -> u64 {
     rjc_fb_ok = 0;
     return 0;
 }
