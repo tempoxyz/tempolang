@@ -2430,6 +2430,21 @@ longest nibble prefix it shares with a sorted neighbour, and hashes them
 in keccak256_many batches before building the branches from the cached
 references: the receipts root of block 749 (4,096 transfers) takes 6.5-7.5
 ms of CPU instead of 8-11 ms on the hosted Hand, with the same roots.
+The sequential import writes the state back once per block (exec/tempo.tl
+`tp_bat`): a tx's write-back only adds its changed accounts and written
+storage entries to block lists, each once, an entry with its value at the
+block's start, and one flush writes each live account and each entry whose
+value differs from the block's start, so a slot k txs of a block write
+costs one node write instead of k (and one undo record). The node state
+stays at the block's start until the flush, so it runs before anything
+reads the node past state.tl's cache: a system tx, the block's end, a
+cache reset, and a tx that deleted an account (the block's earlier writes,
+then that tx's per tx, so its destroy follows them). TL_PAR, building and
+`TL_WBTX=1` keep the per-tx path; `tests/node/par` checks `TL_WBTX=1` gives
+the same blk lines and that `TL_WBCANARY=1` (one changed slot left out of a
+flush) breaks the state root. On the dense capture below: identical blk
+lines and snapshots, the importer's user instructions 27.82G -> 27.49G
+(-1.2%, senders inline) and 14.98G -> 14.65G (-2.2%, Y senders 2).
 TL_STAGES=1 in the follower's environment adds each stage's total to the
 summary (st_<stage>_ms=, node/import.tl imp_st_mark: io between blocks,
 dec, hdr, body, snd, pre, exec, end, rroot, sroot, commit, snap).
