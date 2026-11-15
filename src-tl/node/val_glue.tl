@@ -73,7 +73,9 @@
 //                   also carries s=, x= (the selection's and execution's
 //                   ms), c= (the selection cap) and its stages in us:
 //                   pre= (0 built here, 1 by a forked child, 2 between
-//                   messages), cls_us= lres_us= merge_us= (the selection's
+//                   messages, 3 by a child pre-built from its parent's
+//                   write set, with ahead_us= its head start and ws_us=
+//                   its write-set seal), cls_us= lres_us= merge_us= (the selection's
 //                   classification, lane nonce reads and merge), root_us=
 //                   (receipts and state roots), seal_us=, lanes= (lanes
 //                   read), wait_us= (node_propose on this thread: the
@@ -224,6 +226,41 @@ var vg_sp_epoch: u64;
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
+// Pre-built blocks (TL_PREBUILD, default 1; node/propose.tl pr_fork_ws):
+// our proposal's write set and bytes go to the tempolang gossip peers on
+// channel 6 just before the block goes out on channel 3 (the block's
+// arrival there starts its verification on the voter's one thread, which
+// nothing may fork from), and a peer takes the block from it (node_block,
+// so its TL_PAR workers start too) and forks the child building the block
+// it would propose at the next view right then, instead of after
+// verifying it.
+// TL_PREBUILD_NICE (default 5) is that child's nice value: until the
+// view's notarization names its leader every validator runs one, and the
+// three that lose must not slow the verifications. Message: tag
+// VG_WS_TAG, version 1, the block's digest, its view, number and epoch and
+// the write set's and the block's lengths (u64 LE), then the write set
+// (state_full ovl_dump) and the block's bytes.
+const VG_WS_TAG = 0xf7;
+const VG_WS_HDR = 74;
+const VG_WS_CAP = 12000000;     // with the block after it, inside a peer's 16 MiB outbound buffer
+var vg_pb: u64;
+var vg_pb_nice: u64;
+var vg_ws_tx: u64;              // VG_WS_CAP: the write set we send
+var vg_ws_rx: u64;              // VG_WS_CAP: the last one received
+var vg_ws_have: u64;            // 1: vg_ws_rx waits for its block
+var vg_ws_root: [u8; 32];
+var vg_pb_dig: [u8; 32];        // the block the pre-built child builds on
+var vg_n_ws_out: u64;
+var vg_n_ws_big: u64;           // not sent: no write set (a code change) or too large
+var vg_n_ws_in: u64;
+var vg_n_pb_start: u64;
+var vg_n_pb_nopar: u64;         // its parent not verified here yet
+var vg_n_pb_fail: u64;
+var vg_pb_k: [u8; 16] = "TL_PREBUILD=";
+var vg_pbn_k: [u8; 24] = "TL_PREBUILD_NICE=";
+var vg_m_pb: [u8; 64] = " prebuild ws_out/big/in/started/nopar/fail/used/late/ahead_ms ";
+var vg_k_ahead: [u8; 16] = "ahead_us";
+var vg_k_wsu: [u8; 8] = "ws_us";
 var vg_m_px: [u8; 32] = " par blocks/rep/run ";      // with TL_PAR: verified, rebuilt and built (children's included)
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
@@ -429,6 +466,24 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vt_n_spec_lost);
         na_eputs(bufaddr(vg_m_skip));
         na_enum(vg_n_sp_skip);
+        na_eputs(bufaddr(vg_m_pb));
+        na_enum(vg_n_ws_out);
+        na_eput('/');
+        na_enum(vg_n_ws_big);
+        na_eput('/');
+        na_enum(vg_n_ws_in);
+        na_eput('/');
+        na_enum(vg_n_pb_start);
+        na_eput('/');
+        na_enum(vg_n_pb_nopar);
+        na_eput('/');
+        na_enum(vg_n_pb_fail);
+        na_eput('/');
+        na_enum(vt_n_pb_used);
+        na_eput('/');
+        na_enum(vt_n_pb_late);
+        na_eput('/');
+        na_enum(vt_n_pb_ahead_ms);
     }
     if imp_px_w != 0 {
         na_eputs(bufaddr(vg_m_px));
@@ -571,6 +626,11 @@ fn vg_tr_init() -> u64 {
             n = n + r;
         }
         syscall6(3, fd, 0, 0, 0, 0, 0);
+    }
+    vg_pb = imp_px_getenv(b, n, bufaddr(vg_pb_k), 12, 1);
+    vg_pb_nice = imp_px_getenv(b, n, bufaddr(vg_pbn_k), 17, 5);
+    if vg_pb_nice > 19 {
+        vg_pb_nice = 19;
     }
     let t = imp_px_getenv(b, n, bufaddr(vg_tr_k), 9, 0);
     if t > 8 {
@@ -1273,6 +1333,9 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 }
 
 fn node_tx_in(p: u64, n: u64) -> u64 {
+    if n >= 2 && load8(p) == VG_WS_TAG && load8(p + 1) == 1 {
+        return vg_ws_in(p, n);
+    }
     if n >= 2 && load8(p) == VG_ST_TAG && (load8(p + 1) == 1 || load8(p + 1) == 2) {
         return vg_st_in(p, n);
     }
@@ -2041,7 +2104,7 @@ fn vg_spec_want(digest: u64, v: u64) -> u64 {
     if vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 {
         return 0;
     }
-    if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch) {
+    if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch && vg_pb_failed(digest) == 0) {
         return 0;
     }
     mem_copy(bufaddr(vg_sp_par), digest, 32);
@@ -2087,6 +2150,196 @@ fn vg_spec_run() -> u64 {
         return pr_fork(par, vg_sp_view, now);
     }
     return pr_sp_build(par, vg_sp_view, now);
+}
+
+// 1 when the forked child on block d was a write-set child that failed
+// (its parent's write set did not give the header's root): the regular
+// speculative build may run after d's verification.
+fn vg_pb_failed(d: u64) -> u64 {
+    let h = pr_fx;
+    if h == 0 || load64(h) != pr_fx_gen || load64(h + PR_FX_WS) != 1 || mem_eq(h + 104, d, 32) == 0 {
+        return 0;
+    }
+    if load64(h + 8) == 3 {
+        return 1;
+    }
+    return 0;
+}
+
+// The state root in a block's header (TempoHeader: three integers, then
+// the inner header: parent hash, ommers hash, beneficiary, state root) at
+// out: 1, else 0.
+fn vg_hdr_sroot(b: u64, n: u64, out: u64) -> u64 {
+    if rlp_list(b, b + n) != 0 {
+        return 0;
+    }
+    let lim = rd_end;
+    if rlp_list(rd_off, lim) != 0 {
+        return 0;
+    }
+    let he = rd_end;
+    let p = rd_off;
+    let f = 0;
+    while f < 3 fuel 3 {
+        if rlp_uint(p, he, 32) != 0 {
+            return 0;
+        }
+        p = rd_end;
+        f = f + 1;
+    }
+    if rlp_list(p, he) != 0 {
+        return 0;
+    }
+    let ee = rd_end;
+    p = rd_off;
+    if rlp_fixed(p, ee, 32) != 0 {
+        return 0;
+    }
+    p = rd_end;
+    if rlp_fixed(p, ee, 32) != 0 {
+        return 0;
+    }
+    p = rd_end;
+    if rlp_fixed(p, ee, 20) != 0 {
+        return 0;
+    }
+    p = rd_end;
+    if rlp_fixed(p, ee, 32) != 0 {
+        return 0;
+    }
+    rlp_copy(out, rd_off, 32);
+    return 1;
+}
+
+// Our proposal's write set (slot s, digest d, view v) to the gossip peers,
+// before the block: from the forked child that built it, else dumped from
+// its overlay.
+fn vg_ws_send(s: u64, d: u64, v: u64) -> u64 {
+    if vg_pb == 0 || (vg_g_n == 0 && vg_g_all == 0) {
+        return 0;
+    }
+    if vg_ws_tx == 0 {
+        vg_ws_tx = nd_mmap(VG_WS_CAP);
+    }
+    let b = vg_ws_tx;
+    let h = pr_fx;
+    let wn = 18446744073709551615;
+    let bn = vt_len[s];
+    if bn + VG_WS_HDR >= VG_WS_CAP {
+        vg_n_ws_big = vg_n_ws_big + 1;
+        return 0;
+    }
+    let room = VG_WS_CAP - VG_WS_HDR - bn;
+    if (pr_pre == 1 || pr_pre == 3) && h != 0 && mem_eq(h + 136, d, 32) == 1 && load64(h + 24) > 0 && load64(h + 24) <= room {
+        wn = load64(h + 24);
+        mem_copy(b + VG_WS_HDR, h + PR_FX_HDR + PR_FX_RAW, wn);
+    } else {
+        wn = ovl_dump(d, b + VG_WS_HDR, room);
+    }
+    if wn == 18446744073709551615 || wn == 0 {
+        vg_n_ws_big = vg_n_ws_big + 1;
+        return 0;
+    }
+    mem_copy(b + VG_WS_HDR + wn, vt_raw[s], bn);
+    store8(b, VG_WS_TAG);
+    store8(b + 1, 1);
+    mem_copy(b + 2, d, 32);
+    store64(b + 34, v);
+    store64(b + 42, vt_num[s]);
+    store64(b + 50, vt_ctx_epoch);
+    store64(b + 58, wn);
+    store64(b + 66, bn);
+    vg_n_ws_out = vg_n_ws_out + 1;
+    return vg_gossip_send(b, VG_WS_HDR + wn + bn);
+}
+
+fn vg_ws_in(p: u64, n: u64) -> u64 {
+    vg_n_ws_in = vg_n_ws_in + 1;
+    if vg_pb == 0 || n < VG_WS_HDR || n > VG_WS_CAP {
+        return 0;
+    }
+    let wn = load64(p + 58);
+    let bn = load64(p + 66);
+    if wn > n || bn > n || VG_WS_HDR + wn + bn != n {
+        return 0;
+    }
+    if vg_ws_rx == 0 {
+        vg_ws_rx = nd_mmap(VG_WS_CAP);
+    }
+    // the write set kept for the child; the block as if it came on channel 3
+    // (its digest checked there)
+    mem_copy(vg_ws_rx, p, VG_WS_HDR + wn);
+    node_block(p + 2, p + VG_WS_HDR + wn, bn);
+    vg_ws_have = 1;
+    return vg_pb_try();
+}
+
+// The write set's block is here: fork the child building on it
+// the block this validator would propose at the next view, when that view
+// is the newest, its leader may be us, and the block's parent is verified
+// here (the child seals the block from the write set on the parent).
+fn vg_pb_try() -> u64 {
+    if vg_ws_have == 0 {
+        return 0;
+    }
+    let b = vg_ws_rx;
+    let d = b + 2;
+    let s = vt_find(d);
+    if s == VT_NONE {
+        return 0;
+    }
+    vg_ws_have = 0;
+    let v = load64(b + 34);
+    if vg_spec != 2 || vg_inrun == 0 || mp_fd == 0 || pr_ready == 0 || vt_st[s] != VT_HAVE || load64(b + 50) != sx_hook_epoch {
+        return 0;
+    }
+    if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch) {
+        return 0;
+    }
+    if vg_other_leads(v + 1) == 1 {
+        vg_n_sp_skip = vg_n_sp_skip + 1;
+        return 0;
+    }
+    let par = vt_par + s * 32;
+    if vt_have_tip == 0 || mem_eq(par, vt_tip, 32) == 0 {
+        let ps = vt_find(par);
+        if ps == VT_NONE || vt_st[ps] != VT_VALID || ovl_has(par) == 0 {
+            vg_n_pb_nopar = vg_n_pb_nopar + 1;
+            return 0;
+        }
+    }
+    if ep_len != 0 {
+        let ph = vt_num[s];
+        if ph + 2 >= ep_last(sx_hook_epoch) || vg_can_log(sx_hook_epoch, ph + 1) == 1 {
+            return 0;
+        }
+    }
+    if vg_hdr_sroot(vt_raw[s], vt_len[s], bufaddr(vg_ws_root)) == 0 {
+        vg_n_pb_fail = vg_n_pb_fail + 1;
+        return 0;
+    }
+    vt_extra_n = 0;
+    vt_ctx_epoch = sx_hook_epoch;
+    vt_ctx_pview = v;
+    sx_participant_pk(vd_me, vt_ctx_leader);
+    vt_build_ms = vg_build_ms;
+    vt_sel_ms = vg_sel_ms;
+    let now = sk_now_ms();
+    mp_poll(now);
+    flush();
+    pr_ws_nice = vg_pb_nice;
+    if pr_fork_ws(d, v + 1, now, b + VG_WS_HDR, load64(b + 58), bufaddr(vg_ws_root)) == 0 {
+        vg_n_pb_fail = vg_n_pb_fail + 1;
+        return 0;
+    }
+    mem_copy(bufaddr(vg_sp_par), d, 32);
+    mem_copy(bufaddr(vg_pb_dig), d, 32);
+    vg_sp_pview = v;
+    vg_sp_view = v + 1;
+    vg_sp_epoch = sx_hook_epoch;
+    vg_sp_pend = 0;
+    vg_n_pb_start = vg_n_pb_start + 1;
+    return 1;
 }
 
 fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
@@ -2156,6 +2409,9 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     if r == 1 {
         vg_ver_ok = vg_ver_ok + 1;
         vd_ver_ok = vd_ver_ok + 1;
+        if pr_pb_vend_us == 0 && mem_eq(digest, bufaddr(vg_pb_dig), 32) == 1 {
+            pr_pb_vend_us = imp_now_us();
+        }
         vg_spec_want(digest, sx_hook_view);
     } else if r == 0 {
         vg_ver_bad = vg_ver_bad + 1;
@@ -2400,6 +2656,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     // sent before the line is printed, so the line carries the send's time
     let wu = imp_now_us() - qu;
     let su = imp_now_us();
+    vg_ws_send(s, out, view);
     np_bcast(3, 0, vt_raw[s], vt_len[s]);
     su = imp_now_us() - su;
     put('P');
@@ -2454,6 +2711,10 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     }
     vg_kv(bufaddr(vg_k_wait), wu);
     vg_kv(bufaddr(vg_k_send), su);
+    if pr_pre == 3 {
+        vg_kv(bufaddr(vg_k_ahead), pr_pb_ahead_us);
+        vg_kv(bufaddr(vg_k_wsu), pr_pb_wsu);
+    }
     if what == 1 {
         vg_kv(bufaddr(vg_k_oc), ocu);
     }

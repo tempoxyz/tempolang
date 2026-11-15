@@ -5595,6 +5595,36 @@ quorum run one after the other on one core each, about 75 us a
 transaction each (exec_us_tx), and the child's head start is only the gap
 between this validator's verification of the parent and its notarization.
 
+Pre-built blocks. On one box that gap is a few milliseconds (the votes are
+local), so a view still cost the parent's verification plus the child's
+build back to back (about 780 ms at 30,000 tx/s offered against 550). The
+child now starts when the parent arrives, not when it has been verified
+here: a tl leader sends its proposal's write set (the forked child's, or
+ovl_dump of its overlay) and the block's bytes to the tempolang gossip
+peers on channel 6 (tag 0xf7) just before the block on channel 3. A peer
+stores the block from that message (node_block, which also hands it to
+its TL_PAR workers) and forks the child for the next view at once
+(node/propose.tl pr_fork_ws; the voter's handlers, which verify on
+channel 3's arrival, may not fork). The child positions the parent's
+parent, applies the write set (ovl_load), computes the state root and
+seals the parent's overlay only if that root is the one the parent's
+header commits to, then builds on it while the validator verifies the
+parent. node_propose takes the child's block only for the exact parent,
+view and context it was built for and only once the parent verified on
+the validator itself (verified there and then if it is not yet), so a
+pre-built block on a parent that is invalid, never notarized or not the
+one finalized is never proposed and dies with its child; a failed child
+lets the regular build start after the verification. Until the
+notarization's seed names the next leader every validator runs one such
+child, so the child runs at nice TL_PREBUILD_NICE (default 5; its
+workers inherit it) and the three that lose are cut when the seed comes
+(vg_spec_cut); TL_PREBUILD=0 turns it off. A proposal so built prints
+pre=3, ahead_us= (how much earlier its build started than its parent's
+verification here ended: the build time saved) and ws_us= (the child's
+write-set seal), which scripts/mixnet/trace.sh reports as the stages
+ahead and ws; the stats line adds " prebuild
+ws_out/big/in/started/nopar/fail/used/late/ahead_ms".
+
 Block cadence. A tl leader proposed as soon as the parent was notarized,
 so its blocks held what had arrived in the 50-150 ms since the parent.
 On a local 4-slot devnet (tempo x1 + tl x3, 2,000 tx/s into every RPC)

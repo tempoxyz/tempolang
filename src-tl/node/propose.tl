@@ -3023,6 +3023,8 @@ const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
 const PR_FX_WAIT_MS = 200;
 const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)         // past the build deadline, the child is not waited for
+const PR_FX_WS = 272;              // header: 1 when the child sealed its parent from a write set (pr_fork_ws)
+const PR_FX_WSU = 280;             // header: and the us that took
 var pr_fx: u64;                    // the shared mapping, 0 none
 var pr_fx_pid: u64;                // the building (or exited) child, 0 none
 var pr_fx_gen: u64;
@@ -3031,6 +3033,27 @@ var pr_fx_ts: u64;                 // nanosleep's timespec
 var vt_n_spec_forks: u64;          // children started
 var vt_n_spec_waits: u64;          // proposals that waited for their child
 var vt_n_spec_lost: u64;           // children that failed or were not waited for
+// Pre-built children (pr_fork_ws): the block at view v + 1 started on a
+// peer's block N of view v as soon as N and its proposer's write set are
+// here, before this validator has verified N. The child seals N's overlay
+// from the write set (ovl_load) only when the state root it then computes
+// is the one N's header commits to, and builds on it; node_propose takes
+// the block only once N verified here too (pr_fx_take), so a pre-built
+// block on an N that is invalid, not notarized or not the one finalized is
+// never proposed: it dies with the child.
+var pr_ws_p: u64;                  // the write set (n bytes) the next fork seals its parent from
+var pr_ws_n: u64;
+var pr_ws_nice: u64;               // the child's nice value (its build yields to verification)
+var pr_ws_dig: [u8; 32];
+var pr_ws_root: [u8; 32];          // the state root N's header commits to
+var pr_ws_got: [u8; 32];
+var pr_fx_t0u: u64;                // the child's start (us)
+var pr_pb_vend_us: u64;            // when this validator finished verifying the pre-built child's parent (val_glue), 0 not yet
+var pr_pb_ahead_us: u64;           // the last pre-built proposal's head start: its parent's verification end less the child's start
+var pr_pb_wsu: u64;                // and the child's write-set seal (us)
+var vt_n_pb_used: u64;             // pre-built blocks proposed
+var vt_n_pb_late: u64;             // ... whose parent was verified only when proposing
+var vt_n_pb_ahead_ms: u64;         // their head starts (ms, summed)
 
 // The finished child's work estimates (state 2 or 3: it wrote them before
 // its state), each kept when it measured one.
@@ -3067,6 +3090,17 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     rcw_ro = 1;                                    // the recovery ring's posts are the validator's
     let h = pr_fx;
     let st = 3;
+    if pr_ws_n > 0 {
+        if pr_ws_nice > 0 {
+            syscall6(141, 0, 0, pr_ws_nice, 0, 0, 0);    // setpriority(PRIO_PROCESS, self): its workers inherit it
+        }
+        let wu = imp_now_us();
+        if pr_ws_seal() == 0 {
+            store64(h + 8, 3);
+            syscall6(60, 0, 0, 0, 0, 0, 0);
+        }
+        store64(h + PR_FX_WSU, imp_now_us() - wu);
+    }
     let pb = imp_px_blocks;
     let pp = imp_px_rep;
     let pn = imp_px_run;
@@ -3104,6 +3138,67 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     return 0;
 }
 
+// The child's parent (pr_ws_dig, a block this validator holds but has not
+// verified) sealed from its proposer's write set: the parent's parent
+// positioned, the write set applied, and the overlay sealed only when the
+// state root is the header's (pr_ws_root). 1 sealed and marked verified
+// in this process, else 0.
+fn pr_ws_seal() -> u64 {
+    let d = bufaddr(pr_ws_dig);
+    let s = vt_find(d);
+    if s == VT_NONE {
+        return 0;
+    }
+    if vt_st[s] == VT_VALID {
+        return 1;
+    }
+    if vt_st[s] != VT_HAVE {
+        return 0;
+    }
+    state_abort();
+    let ok = 0;
+    if ovl_open(vt_par + s * 32) == IF_OK && state_begin_block(vt_num[s], 0) == IF_OK && ovl_load(pr_ws_p, pr_ws_n) == IF_OK && state_root(bufaddr(pr_ws_got)) == IF_OK && mem_eq(bufaddr(pr_ws_got), bufaddr(pr_ws_root), 32) == 1 && ovl_seal(d) == IF_OK {
+        ok = 1;
+    }
+    vt_rewind();
+    if ok == 0 {
+        return 0;
+    }
+    vt_st[s] = VT_VALID;
+    vt_code[s] = 0;
+    return 1;
+}
+
+// A forked child building the block at view on parent (digest d, not yet
+// verified here) from the write set ws (wn bytes) its proposer sent and the
+// state root root32 its header carries: 1 started, else 0 (nothing runs
+// here: the regular speculative build follows the verification).
+fn pr_fork_ws(d: u64, view: u64, ts_ms: u64, ws: u64, wn: u64, root32: u64) -> u64 {
+    if ovl_on() == 0 || vt_self_check != 0 || wn == 0 {
+        return 0;
+    }
+    pr_ws_p = ws;
+    pr_ws_n = wn;
+    mem_copy(bufaddr(pr_ws_dig), d, 32);
+    mem_copy(bufaddr(pr_ws_root), root32, 32);
+    let r = pr_fork(d, view, ts_ms);
+    pr_ws_n = 0;
+    if r != 1 || pr_fx_pid == 0 {
+        return 0;
+    }
+    pr_pb_vend_us = 0;
+    return 1;
+}
+
+// The regular build in this process when no child can start, never for a
+// write-set child (its parent is not verified here).
+fn pr_fork_here(parent: u64, view: u64, ts_ms: u64) -> u64 {
+    if pr_ws_n > 0 {
+        return 0;
+    }
+    return pr_sp_build(parent, view, ts_ms);
+}
+
 // Starts the child building the block this validator would propose at
 // view on parent (the glue set the consensus context): 1 started; else
 // the build runs here (pr_sp_build).
@@ -3111,12 +3206,12 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     pr_fx_reap();
     pr_sp_ok = 0;
     if ovl_on() == 0 || vt_self_check != 0 {
-        return pr_sp_build(parent, view, ts_ms);
+        return pr_fork_here(parent, view, ts_ms);
     }
     if pr_fx == 0 {
         let b = syscall6(9, 0, PR_FX_SZ, 3, 0x21, 18446744073709551615, 0);
         if b > 18446744073709547520 {
-            return pr_sp_build(parent, view, ts_ms);
+            return pr_fork_here(parent, view, ts_ms);
         }
         pr_fx = b;
         pr_fx_ts = arena_alloc(16);
@@ -3130,13 +3225,19 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     store64(h + 48, vt_ctx_epoch);
     store64(h + 56, ts_ms);
     mem_copy(h + 104, parent, 32);
+    store64(h + PR_FX_WS, 0);
+    store64(h + PR_FX_WSU, 0);
+    if pr_ws_n > 0 {
+        store64(h + PR_FX_WS, 1);
+    }
     pr_fx_t0 = imp_now_ms();
+    pr_fx_t0u = imp_now_us();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         pr_fx_child(parent, view, ts_ms);
     }
     if pid > 18446744073709547520 {
-        return pr_sp_build(parent, view, ts_ms);
+        return pr_fork_here(parent, view, ts_ms);
     }
     pr_fx_pid = pid;
     vt_n_spec_forks = vt_n_spec_forks + 1;
@@ -3153,6 +3254,31 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let h = pr_fx;
     if load64(h) != pr_fx_gen || load64(h + 32) != view || load64(h + 40) != vt_ctx_pview || load64(h + 48) != vt_ctx_epoch || vt_extra_n != 0 || mem_eq(h + 104, parent, 32) == 0 || ts_ms > load64(h + 56) + PR_SP_AGE_MS {
         return 0;
+    }
+    // a write-set child's parent: verified here before its block is taken
+    // (else the child is dropped and the proposal builds as before)
+    let ws = load64(h + PR_FX_WS);
+    let late = 0;
+    if ws == 1 && (vt_have_tip == 0 || mem_eq(parent, vt_tip, 32) == 0) {
+        let ps = vt_find(parent);
+        if ps == VT_NONE {
+            pr_fx_reap();
+            vt_n_spec_lost = vt_n_spec_lost + 1;
+            return 0;
+        }
+        if vt_st[ps] != VT_VALID {
+            let save = vt_ctx_on;
+            vt_ctx_on = 0;
+            let pv = node_verify(vt_par + ps * 32, parent);
+            vt_ctx_on = save;
+            ps = vt_find(parent);
+            if pv != 1 || ps == VT_NONE || vt_st[ps] != VT_VALID {
+                pr_fx_reap();
+                vt_n_spec_lost = vt_n_spec_lost + 1;
+                return 0;
+            }
+            late = 1;
+        }
     }
     if load64(h + 8) == 1 {
         vt_n_spec_waits = vt_n_spec_waits + 1;
@@ -3209,6 +3335,23 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         g = g + 1;
     }
     pr_pre = 1;
+    if ws == 1 {
+        // its head start: the parent's verification here ended this long
+        // after the child started building
+        pr_pre = 3;
+        let ve = pr_pb_vend_us;
+        if late == 1 || ve == 0 {
+            ve = imp_now_us();
+            vt_n_pb_late = vt_n_pb_late + late;
+        }
+        pr_pb_ahead_us = 0;
+        if ve > pr_fx_t0u {
+            pr_pb_ahead_us = ve - pr_fx_t0u;
+        }
+        pr_pb_wsu = load64(h + PR_FX_WSU);
+        vt_n_pb_used = vt_n_pb_used + 1;
+        vt_n_pb_ahead_ms = vt_n_pb_ahead_ms + pr_pb_ahead_us / 1000;
+    }
     vt_propose_code = 0;
     vt_n_spec_used = vt_n_spec_used + 1;
     if pr_nsel > 0 {

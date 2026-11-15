@@ -18,6 +18,9 @@
 # node_propose took on the validator's thread: the wait for a forked
 # child's build, or the whole build) and send (the block's broadcast)
 # (P cls_us= lres_us= merge_us= root_us= seal_us= wait_us= send_us=),
+# ahead and ws (a block pre-built from its parent's write set: how much
+# earlier its build started than its parent's verification here ended, the
+# build time that saved, and the child's write-set seal; P ahead_us= ws_us=),
 # lead (the proposer's notarization of view v - 1, k, to its build start
 # b), view (k of view v - 1 to k of view v at each validator: the view's
 # length, by its leader's kind),
@@ -47,7 +50,7 @@ $1 == "TB" { v = $3; k = v SUBSEP FILENAME
   else if ($2 == "c") { if (!(k in tcm)) tcm[k] = $4 }
   fs[FILENAME] = 1 }
 END {
-  ns = split("cls lres merge root seal wait send", sn, " ")
+  ns = split("cls lres merge root seal wait send ahead ws", sn, " ")
   for (v in win) {
     tl = (v in tp); kd = tl ? "tl" : "tempo"; o = tl ? tb[v] : ts[v]; org[v] = o
     if (tl) { put(kd " build", tp[v] - tb[v]); if (v in sel) put(kd " sel", sel[v]); if (v in exe) put(kd " exec", exe[v])
