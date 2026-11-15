@@ -72,6 +72,7 @@ FEE_TOKEN=${FEE_TOKEN:-0x20c0000000000000000000000000000000000001}
 GAS=${GAS:-300000}; VALID=${VALID:-3600}; SETTLE=${SETTLE:-10}; MAXFEE=${MAXFEE:-20000000000}
 MNEMONIC=${MNEMONIC:-test test test test test test test test test test test junk}
 W=${BLAST_DIR:-$MIXNET/blast}; mkdir -p "$W"; SD=${SIGN_DIR:-$W/sig}
+rm -f "$W"/tx[0-9]* "$W"/out[0-9]* "$W"/err[0-9]*   # an earlier run's, with other SENDERS
 build() { # build <out> <files under src-tl>
   local o=$1; shift
   [ -x "$o" ] && return 0
