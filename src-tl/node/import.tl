@@ -1802,6 +1802,7 @@ fn imp_execute(blk: u64) -> u64 {
 const PX_HDR = 72;
 const PX_WREG = 268435456;
 const PX_MAXW = 16;
+const PX_BAR_SPIN = 8;            // sched_yield looks before imp_px_bar sleeps on a futex
 const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
 var imp_px_w: u64;          // workers (0: off)
 var imp_px_min: u64;
@@ -2498,13 +2499,28 @@ fn imp_px_bloom(h: u64, rec: u64, len: u64, room: u64) -> u64 {
     return used + x;
 }
 
-// Worker w waits until every worker set its word at km + off to ep.
+// Worker w waits until every worker set its word at km + off to ep: a
+// few sched_yield(2) looks, then futex(2) FUTEX_WAIT on the word it waits
+// for (shared, not private: km is MAP_SHARED across the forked workers).
+// Each worker wakes its own word's waiters after its store, and the kernel
+// compares the word under its futex lock, so a store before the wait
+// returns EAGAIN and a wake is never lost.
 fn imp_px_bar(km: u64, off: u64, w: u64, ep: u64) -> u64 {
     store64(km + off + 8 * w, ep);
+    syscall6(202, km + off + 8 * w, 1, 2147483647, 0, 0, 0);
     let v = 0;
     while v < imp_px_w fuel PX_MAXW {
-        while load64(km + off + 8 * v) != ep fuel 18446744073709551615 {
-            syscall6(24, 0, 0, 0, 0, 0, 0);
+        let a = km + off + 8 * v;
+        let i = 0;
+        let c = load64(a);
+        while c != ep fuel 18446744073709551615 {
+            if i < PX_BAR_SPIN {
+                syscall6(24, 0, 0, 0, 0, 0, 0);
+                i = i + 1;
+            } else {
+                syscall6(202, a, 0, c & 4294967295, 0, 0, 0);   // sleeps only while the word is still c
+            }
+            c = load64(a);
         }
         v = v + 1;
     }
