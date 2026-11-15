@@ -235,7 +235,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 }
 
 // The address (low 160 bits) of word w as 20 big-endian bytes at al_t + 32.
-fn al_waddr(w: u64) -> u64 {
+@total fn al_waddr(w: u64) -> u64 {
     w_to_be(al_t, 0, w);
     let k = 0;
     while k < 20 fuel 20 {

@@ -81,12 +81,12 @@ fn tz_init() -> u64 {
     return 0;
 }
 
-fn tx_set_data(buf: u64, off: u64, n: u64) -> u64 {
+@total fn tx_set_data(buf: u64, off: u64, n: u64) -> u64 {
     if n > TZ_DATACAP {
         evm_unsupported = 1;
         return 0;
     }
-    ev_move(tz_data, buf + off, n);
+    ev_move(tz_data, wadd(buf, off), n);
     tz_dlen = n;
     return 0;
 }

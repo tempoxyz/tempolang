@@ -17,7 +17,7 @@ var pc_bad: u64;
 var pc_n: u64;
 var pc_rng: u64;
 
-fn pc_next() -> u64 {
+@total fn pc_next() -> u64 {
     pc_rng = wadd(wmul(pc_rng, 6364136223846793005), 1442695040888963407);
     return pc_rng >> 33;
 }
