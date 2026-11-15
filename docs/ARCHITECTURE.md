@@ -1487,7 +1487,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
 | `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
 | `src-tl/node/pc.tl` | `np_tw` | scratch word k of np_w, arena_alloc(32 * 64) at np_init |
-| `src-tl/node/pc.tl` | `np_rev` | raw store of the 4-byte selector into np_out, NP_OUTCAP bytes |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
 | `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_chan.tl` | `ch_bw` | word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults |
