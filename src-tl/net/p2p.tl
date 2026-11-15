@@ -51,6 +51,20 @@ var pp_err: u64;
     return pp_vput(out, 10, v);
 }
 
+// The n bytes at s into the dn bytes at d (halts when they do not fit).
+@span(d, dn, s, n) fn pp_cpy(d: u64, dn: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && i < dn fuel 4294967296 {
+        mem_st8(d, dn, i, mem_ld8(s, n, i) & 255);
+        i = i + 1;
+    }
+    if i < n {
+        // the frame does not fit in d
+        rt_fatal(70);
+    }
+    return 0;
+}
+
 // pp_data into out, a span of on bytes (halts when the frame does not fit).
 @span(out, on, msg, n) fn pp_data_s(out: u64, on: u64, ch: u64, msg: u64, n: u64) -> u64 {
     if n > 4294967296 || on == 0 {
@@ -78,18 +92,7 @@ var pp_err: u64;
         rt_fatal(70);
         return 0;
     }
-    let dst = out + kk;
-    let dn = on - kk;
-    let i = 0;
-    while i < n && i < dn fuel 4294967296 {
-        mem_st8(dst, dn, i, mem_ld8(msg, n, i) & 255);
-        i = i + 1;
-    }
-    if i < n {
-        // the frame does not fit in out
-        rt_fatal(70);
-        return 0;
-    }
+    pp_cpy(out + kk, on - kk, msg, n);
     return kk + n;
 }
 

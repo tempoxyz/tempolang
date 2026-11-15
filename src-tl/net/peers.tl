@@ -818,17 +818,17 @@ fn np_total(fl: u64) -> u64 {
 }
 
 // pp_mux over the len bytes at b + off (np_msg) inside b's span of bn.
-@span(b, bn) fn np_mux(b: u64, bn: u64, off: u64, len: u64) -> u64 {
-    if off > bn {
+@span(mb, mbn) fn np_mux(mb: u64, mbn: u64, moff: u64, mlen: u64) -> u64 {
+    if moff > mbn {
         rt_fatal(70);
         return 0;
     }
-    let rest = bn - off;
-    if len > rest {
+    let mrest = mbn - moff;
+    if mlen > mrest {
         rt_fatal(70);
         return 0;
     }
-    return pp_mux(b + off, len);
+    return pp_mux(mb + moff, mlen);
 }
 
 // Bytes from member i: 1 when a whole record made a data message (np_*),
