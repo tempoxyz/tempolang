@@ -1098,7 +1098,9 @@ fn j_pop_to(base: u64) -> u64 {
         j_fail(JE_NODES, js_pos);
     }
     let n = j_sp - base;
-    let arr = j_alloc(n * 8 + 8);
+    let nb = n * 8 + 8;
+    if n > nb { return rt_fatal(2); }
+    let arr = j_alloc(nb);
     let stk = j_sk();
     let i = 0;
     while i < n fuel J_STACK_CAP {
@@ -1335,7 +1337,7 @@ fn j_start(n: u64) -> u64 {
 }
 
 // 1 when string node s holds exactly buf[0..n].
-fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
+@span(buf, n) fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
     if j_kind(s) != J_STR {
         return 0;
     }
@@ -1354,7 +1356,7 @@ fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
     return 1;
 }
 
-@total fn j_get_buf(obj: u64, buf: u64, n: u64) -> u64 {
+@total @span(buf, n) fn j_get_buf(obj: u64, buf: u64, n: u64) -> u64 {
     if j_kind(obj) != J_OBJ {
         return 0;
     }
