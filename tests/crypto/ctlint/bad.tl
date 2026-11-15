@@ -150,4 +150,19 @@ fn entry_pubvar(key: u64) -> u64 {
     return 0;
 }
 
+// An attribute line (@slots, @trusted, @total) between a ct-public line and
+// its fn does not detach the annotation: n stays public, so the loop on it
+// is no violation.
+// ct-public: n
+@slots(a)
+fn ct_attr_pub(a: u64, n: u64) -> u64 {
+    let s = 0;
+    let i = 0;
+    while i < n fuel 64 {
+        s = s + a;
+        i = i + 1;
+    }
+    return s;
+}
+
 // ct-require: entry_ok ct_good helper missing_fn

@@ -159,6 +159,37 @@ fn lex_all() -> u64 {
             } else if ann_at(s + 2, AN_TRUST, 13) && s + 15 < i {
                 push_tok(T_TRUST, s, i);
             }
+        } else if c == '@' {
+            // An attribute (@slots(...), @trusted("..."), @total) says
+            // nothing about constant time: skipped, so that a ct-public
+            // annotation still reaches the fn after it.
+            i = i + 1;
+            while i < len && (is_alpha(src[i]) || is_digit(src[i])) fuel MAX_SRC {
+                i = i + 1;
+            }
+            if i < len && src[i] == '(' {
+                let depth = 0;
+                while i < len fuel MAX_SRC {
+                    let a = src[i];
+                    if a == '"' {
+                        i = i + 1;
+                        while i < len && src[i] != '"' fuel MAX_SRC {
+                            i = i + 1;
+                        }
+                    } else if a == '(' {
+                        depth = depth + 1;
+                    } else if a == ')' {
+                        depth = depth - 1;
+                        if depth == 0 {
+                            i = i + 1;
+                            break;
+                        }
+                    } else if a == '\n' {
+                        line = line + 1;
+                    }
+                    i = i + 1;
+                }
+            }
         } else if is_alpha(c) {
             let s = i;
             while i < len && (is_alpha(src[i]) || is_digit(src[i])) fuel MAX_SRC {

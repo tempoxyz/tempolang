@@ -71,9 +71,9 @@ const DKG_MAXP = 65535;          // MAX_VALIDATORS (u16::MAX)
 const DKG_MAXV = 4096;           // active validators modelled (more: unavailable)
 const DKG_STRCAP = 4096;         // longest endpoint string modelled (more: unavailable)
 const DKG_FAIL = 18446744073709551615;
-const DKG_RAW = 13280;           // fe slots: compressed G2 (2)
-const DKG_AFF = 13282;           // affine G2 (4)
-const DKG_PJ = 13286;            // projective G2 (6)
+@slots(fe, 2) const DKG_RAW = 13280;           // fe slots: compressed G2 (2)
+@slots(fe, 4) const DKG_AFF = 13282;           // affine G2 (4)
+@slots(fe, 6) const DKG_PJ = 13286;            // projective G2 (6)
 
 var dkg_reason: u64;
 var dkg_ran: u64;        // 1: V2 was initialized at the parent, the outcome compared
@@ -710,6 +710,7 @@ fn dkg_uint(bits: u64) -> u64 {
 }
 
 // Raw fe slot d from the 48 big-endian bytes at a.
+@slots(fe, d)
 fn dkg_rawload(d: u64, a: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;

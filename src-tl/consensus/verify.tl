@@ -40,9 +40,9 @@
 // certificates (cwv_batch_add returns 0 past that). Message hashes are
 // cached (cwv_hashq).
 
-const CWV_SIG = 8100;
+@slots(fe, 1) const CWV_SIG = 8100;
 const CWV_SEED = 8101;
-const CWV_PK = 8102;
+@slots(fe, 2) const CWV_PK = 8102;
 
 var cwv_ns: u64;
 var cwv_nslen: [u64; 4];
@@ -94,6 +94,7 @@ fn cwv_init(ns: u64, nslen: u64) -> u64 {
 }
 
 // Raw slot d from n big-endian bytes at a.
+@slots(fe, d)
 fn cwv_load(d: u64, a: u64, n: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;
@@ -180,6 +181,7 @@ fn cwv_memeq(a: u64, b: u64, n: u64) -> u64 {
 
 // The same hash before cofactor clearing, projective at d (3 slots):
 // map(u0) + map(u1), whose h_eff multiple is H.
+@slots(fe, d)
 fn cwv_hashq(k: u64, msg: u64, mlen: u64, d: u64) -> u64 {
     let key = (1 << 40) | (k << 32) | mlen;
     if mlen <= CWV_HCL && cwv_hcoff == 0 {
@@ -231,26 +233,26 @@ fn cwv_hashq(k: u64, msg: u64, mlen: u64, d: u64) -> u64 {
     return 0;
 }
 
-const CWV_S1 = 8150;
-const CWV_S2 = 8152;
-const CWV_J1 = 8154;
-const CWV_J2 = 8157;
-const CWV_J3 = 8160;
-const CWV_Q2 = 8163;
-const CWV_SA = 8166;
-const CWV_HA = 8168;
-const CWV_BS = 8180;
-const CWV_BH = 8183;
-const CWV_BT = 8186;
-const CWV_BU = 8189;
+@slots(fe, 2) const CWV_S1 = 8150;
+@slots(fe, 2) const CWV_S2 = 8152;
+@slots(fe, 3) const CWV_J1 = 8154;
+@slots(fe, 3) const CWV_J2 = 8157;
+@slots(fe, 3) const CWV_J3 = 8160;
+@slots(fe, 3) const CWV_Q2 = 8163;
+@slots(fe, 2) const CWV_SA = 8166;
+@slots(fe, 2) const CWV_HA = 8168;
+@slots(fe, 3) const CWV_BS = 8180;
+@slots(fe, 3) const CWV_BH = 8183;
+@slots(fe, 3) const CWV_BT = 8186;
+@slots(fe, 3) const CWV_BU = 8189;
 // buckets, running and window sums: the threshold MSM's scratch slots
 // (bls12381_fr.tl; only live inside one call of either); cwv_both's
 // table for cwv_glv and its result in the same buckets
-const CWV_BKT = TH_BKT;
-const CWV_RUN = TH_MSMT;
-const CWV_SUM = TH_MSMT + 3;
-const CWV_GT = TH_BKT;
-const CWV_GA = TH_BKT + 9;
+@slots(fe, 192, TH_BKT) const CWV_BKT = 6912;     // TH_BKT
+@slots(fe, 3, TH_MSMT) const CWV_RUN = 7104;     // TH_MSMT
+@slots(fe, 3, TH_MSMT) const CWV_SUM = 7107;     // TH_MSMT + 3
+@slots(fe, 9, TH_BKT) const CWV_GT = 6912;       // TH_BKT
+@slots(fe, 3, TH_BKT) const CWV_GA = 6921;       // TH_BKT + 9
 const CWV_PW = 18;
 var cwv_rb: [u8; 96];
 
@@ -259,7 +261,9 @@ var cwv_rb: [u8; 96];
 // Jacobian coordinates (cheaper doublings) by one double-and-add chain over
 // x^2 adding a in mixed form (g1_mul_x2_jac, which refuses the points that
 // meet an exceptional addition: none of order r does). 1 ok.
-const CWV_SG = T_SG + 30;
+// T_SG + 30 .. + 39 (x, y, z; t0 and g1_mul_x2_jac's temps t0..t0+6)
+@slots(fe, 10, T_SG) const CWV_SG = 6590;
+@slots(fe, a)
 fn cwv_in_subgroup(a: u64) -> u64 {
     let x = CWV_SG;
     let y = CWV_SG + 1;
@@ -287,6 +291,7 @@ fn cwv_in_subgroup(a: u64) -> u64 {
 
 // Decompress and subgroup-check the 48-byte signature at sig into affine a
 // and projective j; 1 ok.
+@slots(fe, a, j)
 fn cwv_g1(sig: u64, a: u64, j: u64) -> u64 {
     cwv_load(CWV_SIG, sig, 48);
     if g1_decompress(a, CWV_SIG) != 1 {
@@ -298,6 +303,7 @@ fn cwv_g1(sig: u64, a: u64, j: u64) -> u64 {
 
 // phi(s) = (beta X : Y : Z) into d: the endomorphism of cwv_in_subgroup,
 // [lambda] on G1 with lambda = -x^2 mod r (lambda^2 + lambda + 1 = 0 mod r).
+@slots(fe, d, s)
 fn cwv_phi(d: u64, s: u64) -> u64 {
     ct_fp_mul(d, s, S_BETA);
     ct_fp_copy(d + 1, s + 1);
@@ -310,6 +316,7 @@ fn cwv_phi(d: u64, s: u64) -> u64 {
 // the table p, phi(p), p + phi(p) at t (9 slots); d, p, t distinct. On G1
 // that is (b + c lambda) p, a 64-bit-entropy multiplier for half the
 // doublings of a 64-bit scalar.
+@slots(fe, d, p, t)
 fn cwv_glv(d: u64, p: u64, b: u64, c: u64, t: u64) -> u64 {
     ct_g1_copy(t, p);
     cwv_phi(t + 3, p);
@@ -338,6 +345,7 @@ fn cwv_glv(d: u64, p: u64, b: u64, c: u64, t: u64) -> u64 {
 // Affine a, b (2 slots each) of the projective points p, q with one
 // inversion (Montgomery's trick: 1/(Zp Zq) times Zq and times Zp); 1 when
 // either is infinity (nothing written). Temps CWV_BT..CWV_BT + 2.
+@slots(fe, a, p, b, q)
 fn cwv_aff2(a: u64, p: u64, b: u64, q: u64) -> u64 {
     if ct_fp_is_zero(p + 2) == 1 || ct_fp_is_zero(q + 2) == 1 {
         return 1;
@@ -466,6 +474,7 @@ fn cwv_batch_reset() -> u64 {
 }
 
 // Point slot s (3 slots) into array a at element e, and back.
+@slots(fe, s)
 fn cwv_put(e: u64, s: u64) -> u64 {
     let i = 0;
     while i < CWV_PW fuel 18 {
@@ -475,6 +484,7 @@ fn cwv_put(e: u64, s: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, s)
 fn cwv_get(s: u64, e: u64) -> u64 {
     let i = 0;
     while i < CWV_PW fuel 18 {
@@ -590,6 +600,7 @@ fn cwv_digits(n: u64) -> u64 {
 // each one's points added into 2^(w-1) buckets by the digit's magnitude
 // (negated for a negative digit, skipped for 0) and the buckets combined
 // by running sums, the window sums joined by w doublings each.
+@slots(fe, d)
 fn cwv_msm(side: u64, d: u64) -> u64 {
     let n = 4 * cwv_bn;
     let have = 0;
@@ -760,6 +771,7 @@ fn cwv_vb_get(s: u64, e: u64) -> u64 {
 
 // Affine of the projective point p into pair j of cwv_vba (2 slots), y
 // negated when neg is 1; 0 when p is infinity.
+@slots(fe, p)
 fn cwv_vb_aff(j: u64, p: u64, neg: u64) -> u64 {
     if ct_fp_is_zero(p + 2) == 1 {
         return 0;

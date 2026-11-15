@@ -35,3 +35,4 @@ fn main() -> u64 {
     ladder();
     return k6v[KJ_PSL * 4] - 7;
 }
+@legacy;

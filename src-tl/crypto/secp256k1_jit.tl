@@ -564,7 +564,7 @@ fn kj_prologue(base: u64) -> u64 {
 }
 
 // Returns 1 from the entry when slot h is zero.
-fn kj_bail(h: u64) -> u64 {
+@slots(k6v, h) fn kj_bail(h: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(h));
     kj_m(KJ_OOR + 2, KJ_RAX, KJ_RBX, kj_ds(h) + 8);
     kj_m(KJ_OOR + 2, KJ_RAX, KJ_RBX, kj_ds(h) + 16);
@@ -647,16 +647,23 @@ fn kj_gen_madd(base: u64) -> u64 {
     let y = KJ_T + 1;
     kj_copym(KJ_RBX, kj_ds(x), KJ_RDI, 0);
     kj_copym(KJ_RBX, kj_ds(y), KJ_RSI, 0);
-    kj_madd_body(0);
+    kj_madd_zp(K6_ACC + 2);
     kj_epilogue_bail();
     return at;
 }
 
-// K6_ACC += (x, y) at KJ_T, KJ_T + 1; kj_bail when h = 0. With zs != 0
+// K6_ACC += (x, y) at KJ_T, KJ_T + 1; kj_bail when h = 0. With a zs
 // the point is (x, y, 1 / k6v[zs]) instead (libsecp256k1's add_zinv: the
 // powers of Z1 zs replace those of Z1, Z3 stays Z1 h), for an accumulator
-// on the curve isomorphic under the R table's Z.
-fn kj_madd_body(zs: u64) -> u64 {
+// on the curve isomorphic under the R table's Z: kj_madd_zp with zp the
+// accumulator's Z1 (K6_ACC + 2), or kj_madd_zs.
+@slots(k6v, zs) fn kj_madd_zs(zs: u64) -> u64 {
+    kj_mul(KJ_T + 11, K6_ACC + 2, zs);
+    return kj_madd_zp(KJ_T + 11);
+}
+
+// zp: Z1, or Z1 zs at KJ_T + 11.
+@slots(k6v, zp) fn kj_madd_zp(zp: u64) -> u64 {
     let x = KJ_T;
     let y = KJ_T + 1;
     let z1z1 = KJ_T + 2;
@@ -671,11 +678,6 @@ fn kj_madd_body(zs: u64) -> u64 {
     let x1 = K6_ACC;
     let y1 = K6_ACC + 1;
     let z1 = K6_ACC + 2;
-    let zp = z1;
-    if zs != 0 {
-        zp = KJ_T + 11;
-        kj_mul(zp, z1, zs);
-    }
     kj_sqr(z1z1, zp);
     kj_mul(u2, x, z1z1);
     kj_mul(s2, y, zp);
@@ -797,7 +799,7 @@ fn kj_jmp(target: u64) -> u64 {
 }
 
 // rax, rcx, rdx, rsi = slot m's limbs and rbp (rbp = 0 or all ones).
-fn kj_masked(m: u64) -> u64 {
+@slots(k6v, m) fn kj_masked(m: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(m));
     kj_rr(KJ_OAND, KJ_RAX, KJ_RBP);
     kj_m(KJ_OMOV + 2, KJ_RCX, KJ_RBX, kj_ds(m) + 8);
@@ -809,7 +811,7 @@ fn kj_masked(m: u64) -> u64 {
 }
 
 // slot x = x / 2 mod m (x < m, m odd at slot m): (x + (m if x odd)) >> 1.
-fn kj_halve(x: u64, m: u64) -> u64 {
+@slots(k6v, x, m) fn kj_halve(x: u64, m: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RBP, KJ_RBX, kj_ds(x));
     kj_i8(4, KJ_RBP, 1);
     kj_neg(KJ_RBP);
@@ -1313,7 +1315,7 @@ fn kj_gen_rtab2(base: u64) -> u64 {
         if i < 7 {
             kj_copy(KJ_T, K6_RD);
             kj_copy(KJ_T + 1, K6_RD + 1);
-            kj_madd_body(0);
+            kj_madd_zp(K6_ACC + 2);
             kj_copy(e + 4, KJ_T + 5);
         }
         i = i + 1;
@@ -1432,7 +1434,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
             kj_rr(KJ_OADD, KJ_RCX, KJ_RSI);
             kj_copym(KJ_RBX, kj_ds(KJ_T), KJ_RSI, kj_ds(K6_GTAB + j));
             kj_copym(KJ_RBX, kj_ds(KJ_T + 1), KJ_RCX, kj_ds(K6_GTAB + 2));
-            kj_madd_body(zgs);
+            kj_madd_zs(zgs);
         } else {
             // X (beta X), Y or -Y at RTAB + 5 i, + 2 or + 3 (Z = zg)
             kj_movi(KJ_RDX, 160);
@@ -1442,7 +1444,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
             kj_rr(KJ_OADD, KJ_RCX, KJ_RSI);
             kj_copym(KJ_RBX, kj_ds(KJ_T), KJ_RSI, kj_ds(K6_RTAB + j - 2));
             kj_copym(KJ_RBX, kj_ds(KJ_T + 1), KJ_RCX, kj_ds(K6_RTAB + 2));
-            kj_madd_body(0);
+            kj_madd_zp(K6_ACC + 2);
         }
         kj_patch(skip);
         j = j + 1;

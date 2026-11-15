@@ -40,7 +40,7 @@
 //     @effect(name) @grant(name)  effect capabilities (90), in effects.tl
 //
 //     @slots(A, ...) before a const or fn: slot regions of a shared
-//                     array A (tl0c/own.tl, 96..99)
+//                     array A (tl0c/own.tl, 96..100)
 //
 // Without attributes, every function's dropped pure results are 95
 // (tl0c/pure.tl).
@@ -121,7 +121,7 @@ var sf_pr: u64;
 // @slots's "(" + 1 (tl0c/own.tl), while pass 1 reads it.
 var sf_psl: u64;
 var sf_cmd: [u8; 8] = "check0";
-var sf_txt: [u8; 512] = "fn \0 line \0 cost \0inf\0 traps \0 unproven \0 raw \0 alloc\0 run\0 @init\0 @run\0 @bound\0 @total\0 @must\0violation \0summary fns \0 bounded \0 recursive \0 bound_attr \0 total_attr \0 alloc_fns \0 run_reach \0 alloc_in_run \0 violations \0\n\0_\0 recursive\0 unbounded\0 unbounded \0 @rec=\0 @pre\0 @trusted\0";
+var sf_txt: [u8; 512] = "fn \0 line \0 cost \0inf\0 traps \0 unproven \0 raw \0 alloc\0 run\0 @init\0 @run\0 @bound\0 @total\0 @must\0violation \0summary fns \0 bounded \0 recursive \0 bound_attr \0 total_attr \0 alloc_fns \0 run_reach \0 alloc_in_run \0 violations \0\n\0_\0 recursive\0 unbounded\0 unbounded \0 @rec=\0 @pre\0 @trusted\0 slot_args \0 slot_trusted \0";
 
 // The call graph: per function (source order, fl_*) its body's braces and
 // its edges; the first direct allocating call's line + 1.
@@ -2358,6 +2358,10 @@ fn sf_report() -> u64 {
     sf_putn(20, na);
     sf_putn(21, nrr);
     sf_putn(22, nar);
+    if ow_nr + ow_nf != 0 {
+        sf_putn(32, ow_nck);
+        sf_putn(33, ow_nun);
+    }
     sf_putn(23, sf_nv);
     sf_putw(24);
     ef_report();

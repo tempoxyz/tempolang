@@ -2,20 +2,22 @@
 // source: G1 and G2 have the same shape over Fp and Fp2).
 //   G1: y^2 = x^3 + 4 over Fp; G2: y^2 = x^3 + 4(u + 1) over Fp2 (M-twist).
 
-const T_G1 = 288;
-const T_G1M = 300;
-const T_G2 = 320;
-const T_G2M = 340;
-const S_ZERO2 = 104;
-const S_ONE2 = 106;
+@slots(fe, 12) const T_G1 = 288;
+@slots(fe, 20) const T_G1M = 300;
+@slots(fe, 20) const T_G2 = 320;
+@slots(fe, 20) const T_G2M = 340;
+@slots(fe, 2) const S_ZERO2 = 104;
+@slots(fe, 2) const S_ONE2 = 106;
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_g1_mulb3(d: u64, a: u64) -> u64 {
     ct_fp_mul(d, a, S_B31M);
     return 0;
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_g2_mulb3(d: u64, a: u64) -> u64 {
     ct_fp2_mulfp(d, a, S_B31M);
     ct_fp2_mulxi(d, d);
@@ -32,7 +34,7 @@ fn curve_init() -> u64 {
 }
 
 // Subgroup-check temps.
-const T_SG = 6560;
+@slots(fe, 48) const T_SG = 6560;
 
 // ---- g1: points over fp in homogeneous projective (X:Y:Z), at slot s:
 // X = s, Y = s+1, Z = s+2*1; infinity is (0:1:0). Complete addition and
@@ -40,6 +42,7 @@ const T_SG = 6560;
 // the ladder has no exceptional cases.
 
 // ct-public: d s
+@slots(fe, d, s)
 fn ct_g1_copy(d: u64, s: u64) -> u64 {
     ct_fp_copy(d, s);
     ct_fp_copy(d + 1, s + 1);
@@ -48,6 +51,7 @@ fn ct_g1_copy(d: u64, s: u64) -> u64 {
 }
 
 // ct-public: d
+@slots(fe, d)
 fn ct_g1_set_inf(d: u64) -> u64 {
     ct_fp_copy(d, S_ZERO);
     ct_fp_copy(d + 1, S_ONE);
@@ -56,6 +60,7 @@ fn ct_g1_set_inf(d: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_g1_from_affine(d: u64, a: u64) -> u64 {
     ct_fp_copy(d, a);
     ct_fp_copy(d + 1, a + 1);
@@ -64,6 +69,7 @@ fn ct_g1_from_affine(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_g1_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
     ct_fp_select(d, bit, a, b);
     ct_fp_select(d + 1, bit, a + 1, b + 1);
@@ -72,6 +78,7 @@ fn ct_g1_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_g1_neg(d: u64, a: u64) -> u64 {
     ct_fp_copy(d, a);
     ct_fp_neg(d + 1, a + 1);
@@ -80,6 +87,7 @@ fn ct_g1_neg(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d p q
+@slots(fe, d, p, q)
 fn ct_g1_add_tl(d: u64, p: u64, q: u64) -> u64 {
     let x1 = p;
     let y1 = p + 1;
@@ -133,6 +141,7 @@ fn ct_g1_add_tl(d: u64, p: u64, q: u64) -> u64 {
 }
 
 // ct-public: d p
+@slots(fe, d, p)
 fn ct_g1_dbl_tl(d: u64, p: u64) -> u64 {
     let x = p;
     let y = p + 1;
@@ -173,6 +182,7 @@ fn ct_g1_dbl_tl(d: u64, p: u64) -> u64 {
 // p; complete formulas, so no exceptional case (p, k p or a sum at
 // infinity included). d may alias p.
 // ct-public: d p k
+@slots(fe, d, p, k)
 fn ct_g1_mul(d: u64, p: u64, k: u64) -> u64 {
     let t0 = SM_T;
     let t1 = SM_T + 48;
@@ -230,6 +240,7 @@ fn ct_g1_mul(d: u64, p: u64, k: u64) -> u64 {
 
 // Affine (x, y) of p into d, d+1; returns 1 if p is infinity (then d = 0).
 // ct-public: d p
+@slots(fe, d, p)
 fn ct_g1_to_affine(d: u64, p: u64) -> u64 {
     let zi = T_G1M + 6 * 1;
     let inf = ct_fp_eq(p + 2 * 1, S_ZERO);
@@ -239,11 +250,13 @@ fn ct_g1_to_affine(d: u64, p: u64) -> u64 {
     return inf;
 }
 
+@slots(fe, p)
 fn g1_is_inf(p: u64) -> u64 {
     return ct_fp_eq(p + 2 * 1, S_ZERO);
 }
 
 // 1 if affine (x, y) at a satisfies y^2 = x^3 + b.
+@slots(fe, a)
 fn g1_on_curve(a: u64) -> u64 {
     let t = T_G1M + 7 * 1;
     let u = T_G1M + 8 * 1;
@@ -265,6 +278,8 @@ fn g1_on_curve(a: u64) -> u64 {
 // projective comparison at the end, no inversion. A chain that meets an
 // exceptional addition (acc = +-a) or infinity has a of order below 2^128,
 // not r: rejected. Public inputs (branches). Slots T_SG .. T_SG + 14.
+@trusted("a is p itself or its normalized copy at T_SG, chosen at run time")
+@slots(fe, p)
 fn g1_in_subgroup(p: u64) -> u64 {
     if ct_fp_is_zero(p + 2) == 1 {
         return 1;
@@ -304,6 +319,7 @@ fn g1_in_subgroup(p: u64) -> u64 {
 // the ladder has no exceptional cases.
 
 // ct-public: d s
+@slots(fe, d, s)
 fn ct_g2_copy(d: u64, s: u64) -> u64 {
     ct_fp2_copy(d, s);
     ct_fp2_copy(d + 2, s + 2);
@@ -312,6 +328,7 @@ fn ct_g2_copy(d: u64, s: u64) -> u64 {
 }
 
 // ct-public: d
+@slots(fe, d)
 fn ct_g2_set_inf(d: u64) -> u64 {
     ct_fp2_copy(d, S_ZERO2);
     ct_fp2_copy(d + 2, S_ONE2);
@@ -320,6 +337,7 @@ fn ct_g2_set_inf(d: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_g2_from_affine(d: u64, a: u64) -> u64 {
     ct_fp2_copy(d, a);
     ct_fp2_copy(d + 2, a + 2);
@@ -328,6 +346,7 @@ fn ct_g2_from_affine(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_g2_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
     ct_fp2_select(d, bit, a, b);
     ct_fp2_select(d + 2, bit, a + 2, b + 2);
@@ -336,6 +355,7 @@ fn ct_g2_select(d: u64, bit: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_g2_neg(d: u64, a: u64) -> u64 {
     ct_fp2_copy(d, a);
     ct_fp2_neg(d + 2, a + 2);
@@ -344,6 +364,7 @@ fn ct_g2_neg(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d p q
+@slots(fe, d, p, q)
 fn ct_g2_add_tl(d: u64, p: u64, q: u64) -> u64 {
     let x1 = p;
     let y1 = p + 2;
@@ -397,6 +418,7 @@ fn ct_g2_add_tl(d: u64, p: u64, q: u64) -> u64 {
 }
 
 // ct-public: d p
+@slots(fe, d, p)
 fn ct_g2_dbl_tl(d: u64, p: u64) -> u64 {
     let x = p;
     let y = p + 2;
@@ -437,6 +459,7 @@ fn ct_g2_dbl_tl(d: u64, p: u64) -> u64 {
 // the end). The same operations for every k and p; complete formulas, so
 // no exceptional case. d may alias p.
 // ct-public: d p k
+@slots(fe, d, p, k)
 fn ct_g2_mul(d: u64, p: u64, k: u64) -> u64 {
     let acc = SM_T + 192;
     let u = acc + 6;
@@ -504,6 +527,7 @@ fn ct_g2_mul(d: u64, p: u64, k: u64) -> u64 {
 
 // Affine (x, y) of p into d, d+2; returns 1 if p is infinity (then d = 0).
 // ct-public: d p
+@slots(fe, d, p)
 fn ct_g2_to_affine(d: u64, p: u64) -> u64 {
     let zi = T_G2M + 6 * 2;
     let inf = ct_fp2_eq(p + 2 * 2, S_ZERO2);
@@ -513,11 +537,13 @@ fn ct_g2_to_affine(d: u64, p: u64) -> u64 {
     return inf;
 }
 
+@slots(fe, p)
 fn g2_is_inf(p: u64) -> u64 {
     return ct_fp2_eq(p + 2 * 2, S_ZERO2);
 }
 
 // 1 if affine (x, y) at a satisfies y^2 = x^3 + b.
+@slots(fe, a)
 fn g2_on_curve(a: u64) -> u64 {
     let t = T_G2M + 7 * 2;
     let u = T_G2M + 8 * 2;
@@ -538,6 +564,8 @@ fn g2_on_curve(a: u64) -> u64 {
 // and -Y_j conj(Z) == c_y conj(Y) W^3. Z = 1 takes p's own (X, Y). An
 // exceptional addition or infinity on the chain means an order below 2^64:
 // rejected. Public inputs (branches). Slots T_SG .. T_SG + 28.
+@trusted("a is p itself or its normalized copy at T_SG, chosen at run time")
+@slots(fe, p)
 fn g2_in_subgroup(p: u64) -> u64 {
     if ct_fp2_eq(p + 4, S_ZERO2) == 1 {
         return 1;
@@ -602,6 +630,7 @@ const G1_X2L = 0x0000000100000000;
 // an addition acc + a is exceptional only when acc = k a = +-a or infinity
 // for some 1 < k < 2^128, which no point of order r allows; such an a gives
 // 0. Temps t..t+6.
+@slots(fe, d, a, t)
 fn g1_mul_x2_jac_tl(d: u64, a: u64, t: u64) -> u64 {
     let x = d;
     let y = d + 1;
@@ -691,6 +720,7 @@ fn g1_mul_x2_jac_tl(d: u64, a: u64, t: u64) -> u64 {
 // of order 2); an addition acc + a is exceptional only when acc = k a =
 // +-a or infinity for some 1 < k < 2^64, which no point of order r allows;
 // such an a gives 0. Temps t..t+13.
+@slots(fe, d, a, t)
 fn g2_mul_absx_jac_tl(d: u64, a: u64, t: u64) -> u64 {
     let x = d;
     let y = d + 2;
@@ -786,8 +816,8 @@ fn g2_mul_absx_jac_tl(d: u64, a: u64, t: u64) -> u64 {
 // (G1: 2 tables of 16 points, acc, u, the digit slot: 14848..14958; G2: 4
 // tables of 8 points, acc, u, the digit slot: 14848..15052), SM_NEGT the
 // tl0 lookup's temp.
-const SM_T = 14848;
-const SM_NEGT = 15100;
+@slots(fe, 205) const SM_T = 14848;
+@slots(fe, 1) const SM_NEGT = 15100;
 // floor((2^128 - 1) / c) - 2^64, c = BLS_ABSX (normalized: top bit set).
 const SM_V = 4040297082790958773;
 // sm_s: 0..3 the scalar, 4..7 a quotient, SM_K + 4 i part i (4 words, the
@@ -834,6 +864,7 @@ fn ct_sm_divc(q: u64, s: u64) -> u64 {
 // The base-c digits of the low 256 bits of raw slot k: sm_s[8] = a0,
 // sm_s[9] = a1, sm_s[10] = a2, sm_s[4], sm_s[5] = a3 (low, high word).
 // ct-public: k
+@slots(fe, k)
 fn ct_sm_digits(k: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
@@ -857,6 +888,7 @@ fn ct_sm_odd(i: u64) -> u64 {
 
 // G2's four parts a0..a3 (odd) at SM_K, SM_K + 4, SM_K + 8, SM_K + 12.
 // ct-public: k
+@slots(fe, k)
 fn ct_sm_split2(k: u64) -> u64 {
     ct_sm_digits(k);
     let a0 = sm_s[8];
@@ -882,6 +914,7 @@ fn ct_sm_split2(k: u64) -> u64 {
 
 // G1's two parts (odd): k0 = a0 + a1 c at SM_K, k1 = a2 + a3 c at SM_K + 4.
 // ct-public: k
+@slots(fe, k)
 fn ct_sm_split1(k: u64) -> u64 {
     ct_sm_digits(k);
     let a0 = sm_s[8];
@@ -915,6 +948,7 @@ fn ct_sm_split1(k: u64) -> u64 {
 // top: j is the part's last window (digit v > 0, since the part is below
 // 2^(w (j + 1))).
 // ct-public: b o w j top neg
+@slots(fe, b)
 fn ct_sm_digit(b: u64, o: u64, w: u64, j: u64, top: u64, neg: u64) -> u64 {
     let pos = j * w;
     let l = o + pos / 64;
@@ -935,6 +969,7 @@ fn ct_sm_digit(b: u64, o: u64, w: u64, j: u64, top: u64, neg: u64) -> u64 {
 // entry read under a mask; the Y slots (m / 3 of them from m / 3) negated
 // when s is 1.
 // ct-public: d t b n m
+@slots(fe, d, t, b)
 fn ct_sm_lookup_tl(d: u64, t: u64, b: u64, n: u64, m: u64) -> u64 {
     let e = fe[b * NL];
     let s = fe[b * NL + 1];
@@ -981,6 +1016,7 @@ fn ct_sm_lookup_tl(d: u64, t: u64, b: u64, n: u64, m: u64) -> u64 {
 // d = psi(a) on the twist in projective coordinates: (conj(X) / gamma_{1,2},
 // conj(Y) / gamma_{1,3}, conj(Z)); d must not alias a.
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_sm_psi(d: u64, a: u64) -> u64 {
     ct_fp2_conj(d, a);
     ct_fp2_mul(d, d, S_PSIX);
@@ -992,6 +1028,7 @@ fn ct_sm_psi(d: u64, a: u64) -> u64 {
 
 // d = a, or -a when neg is 1 (public).
 // ct-public: d a neg
+@slots(fe, d, a)
 fn ct_sm_cneg2(d: u64, a: u64, neg: u64) -> u64 {
     ct_g2_neg(d, a);
     ct_g2_select(d, neg, d, a);

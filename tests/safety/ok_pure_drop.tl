@@ -57,3 +57,4 @@ fn main() -> u64 {
     read_wiped(a);
     return load8(a) + hd_zero(a + 32, 32) + first_zero(a) - 1;
 }
+@legacy;

@@ -662,7 +662,7 @@ fn vd_spk_get(i: u64) -> u64 {
 // (a bad partial then costs only the shortcut: the certificate's seed
 // elects). Skipped once the next view's leader is known.
 const PS_W = 64;
-const VD_SEED = 8175;
+@slots(fe, 1) const VD_SEED = 8175;
 var ps_view: [u64; PS_W];
 var ps_mask: [u64; PS_W];
 var ps_n: [u64; PS_W];

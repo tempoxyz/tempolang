@@ -23,16 +23,16 @@
 //
 // Slots 8110..8149 (verify.tl uses 8150..8169 and 8180..8191).
 
-const CWS_ACC = 8110;
-const CWS_TMP = 8116;
-const CWS_AFF = 8122;
-const CWS_RAW = 8126;
-const CWS_X = 8128;
-const CWS_SK = 8130;
-const CWS_G1 = 8132;
-const CWS_G1B = 8135;
-const CWS_G1A = 8138;
-const CWS_G1R = 8140;
+@slots(fe, 6) const CWS_ACC = 8110;
+@slots(fe, 6) const CWS_TMP = 8116;
+@slots(fe, 4) const CWS_AFF = 8122;
+@slots(fe, 2) const CWS_RAW = 8126;
+@slots(fe, 1) const CWS_X = 8128;
+@slots(fe, 1) const CWS_SK = 8130;
+@slots(fe, 3) const CWS_G1 = 8132;
+@slots(fe, 3) const CWS_G1B = 8135;
+@slots(fe, 2) const CWS_G1A = 8138;
+@slots(fe, 1) const CWS_G1R = 8140;
 
 var cws_coef: u64;
 var cws_t: u64;
@@ -46,6 +46,7 @@ fn cws_poly(coef: u64, t: u64) -> u64 {
 }
 
 // Big-endian bytes of raw slot s (nb bytes, nb <= 48) into out.
+@slots(fe, s)
 fn cws_raw_bytes(s: u64, out: u64, nb: u64) -> u64 {
     let b = 0;
     while b < nb fuel 48 {
@@ -67,6 +68,7 @@ fn cws_coef_load(j: u64) -> u64 {
 }
 
 // Projective G2 point p compressed into 96 bytes at out.
+@slots(fe, p)
 fn cws_g2_out(p: u64, out: u64) -> u64 {
     let inf = ct_g2_to_affine(CWS_AFF, p);
     g2_compress(CWS_RAW, CWS_AFF, inf);

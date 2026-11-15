@@ -26,14 +26,14 @@
 // table of ep_g1_mul / ep_g2_mul (3500..3719), and the MSM tables and temps
 // EM_TAB..EM_PP+5 (3900..6245), all owned by this file.
 
-const E_T = 3500;
-const E_A = 3540;
-const E_ACC = 3546;
-const E_PT = 3552;
-const E_TMP = 3558;
-const E_F = 3570;
-const E_F2 = 3582;
-const E_WIN = 3600;
+@slots(fe, 40) const E_T = 3500;
+@slots(fe, 6) const E_A = 3540;
+@slots(fe, 6) const E_ACC = 3546;
+@slots(fe, 6) const E_PT = 3552;
+@slots(fe, 12) const E_TMP = 3558;
+@slots(fe, 12) const E_F = 3570;
+@slots(fe, 12) const E_F2 = 3582;
+@slots(fe, 120) const E_WIN = 3600;
 
 var ep_err: u64;
 
@@ -51,6 +51,7 @@ fn bls2537_init() -> u64 {
 }
 
 // 64-byte Fp at addr into Montgomery slot d; 0 on a bad encoding.
+@slots(fe, d)
 fn ep_fp_in(d: u64, addr: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
@@ -68,6 +69,7 @@ fn ep_fp_in(d: u64, addr: u64) -> u64 {
 }
 
 // Montgomery slot a as a 64-byte Fp at addr.
+@slots(fe, a)
 fn ep_fp_out(addr: u64, a: u64) -> u64 {
     ct_fp_from_mont(E_T, a);
     let i = 0;
@@ -94,6 +96,7 @@ fn ep_zero(addr: u64, n: u64) -> u64 {
 
 // 128-byte G1 point at addr into projective d (3 slots); 0 with ep_err set
 // on a bad element or a point off the curve.
+@slots(fe, d)
 fn ep_g1_in(d: u64, addr: u64) -> u64 {
     let a = E_T + 1;
     if ep_fp_in(a, addr) == 0 || ep_fp_in(a + 1, addr + 64) == 0 {
@@ -112,6 +115,7 @@ fn ep_g1_in(d: u64, addr: u64) -> u64 {
     return 1;
 }
 
+@slots(fe, p)
 fn ep_g1_out(addr: u64, p: u64) -> u64 {
     let a = E_T + 3;
     if ct_g1_to_affine(a, p) == 1 {
@@ -123,6 +127,7 @@ fn ep_g1_out(addr: u64, p: u64) -> u64 {
 }
 
 // 256-byte G2 point at addr into projective d (6 slots).
+@slots(fe, d)
 fn ep_g2_in(d: u64, addr: u64) -> u64 {
     let a = E_T + 5;
     let i = 0;
@@ -145,6 +150,7 @@ fn ep_g2_in(d: u64, addr: u64) -> u64 {
     return 1;
 }
 
+@slots(fe, p)
 fn ep_g2_out(addr: u64, p: u64) -> u64 {
     let a = E_T + 9;
     if ct_g2_to_affine(a, p) == 1 {
@@ -274,13 +280,13 @@ fn ep_g2_mul(s: u64) -> u64 {
 // 40 and 2^256 / |x| at 48 (8 limbs each), Barrett temps at 56, 66 and 76
 // (9 limbs) and 120 (17 limbs), r at 90, x^2 at 100, |x| at 110.
 
-const EM_TAB = 3900;
-const EM_2P = 6210;
-const EM_NEG = 6216;
-const EM_ACC = 6222;
-const EM_TOT = 6228;
-const EM_PSI = 6234;
-const EM_PP = 6240;
+@slots(fe, 2304) const EM_TAB = 3900;
+@slots(fe, 6) const EM_2P = 6210;
+@slots(fe, 6) const EM_NEG = 6216;
+@slots(fe, 6) const EM_ACC = 6222;
+@slots(fe, 6) const EM_TOT = 6228;
+@slots(fe, 6) const EM_PSI = 6234;
+@slots(fe, 6) const EM_PP = 6240;
 const EM_G1T = 192;
 const EM_G2T = 96;
 const EM_NS = 130;
@@ -586,6 +592,7 @@ fn em_naf_term(src: u64, t: u64) -> u64 {
 }
 
 // Table P, 3P, 5P, 7P of term t from projective p.
+@slots(fe, p)
 fn em_g1_table(t: u64, p: u64) -> u64 {
     let b = EM_TAB + 12 * t;
     ct_g1_copy(b, p);
@@ -596,6 +603,7 @@ fn em_g1_table(t: u64, p: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, p)
 fn em_g2_table(t: u64, p: u64) -> u64 {
     let b = EM_TAB + 24 * t;
     ct_g2_copy(b, p);
@@ -607,6 +615,7 @@ fn em_g2_table(t: u64, p: u64) -> u64 {
 }
 
 // EM_TOT += sum of the batch's terms (one shared doubling chain).
+@trusted("q is a Straus table entry or its negation at EM_NEG, chosen per digit")
 fn em_g1_flush() -> u64 {
     if em_nt == 0 {
         return 0;
@@ -645,6 +654,7 @@ fn em_g1_flush() -> u64 {
     return 0;
 }
 
+@trusted("q is a Straus table entry or its negation at EM_NEG, chosen per digit")
 fn em_g2_flush() -> u64 {
     if em_nt == 0 {
         return 0;
@@ -767,12 +777,14 @@ fn em_g2_terms(s: u64) -> u64 {
 // x slot | y slot << 16 | bucket << 32 | negate << 62; its list link is at
 // em_naf[EM_NX + index].
 
-const EM_BK = 3900;
-const EM_PT1 = 13312;
-const EM_PT2 = 13312;
-const EM_A1 = 13696;
-const EM_A2 = 14336;
-const EM_TP = 14720;
+@slots(fe, 2112, EM_TAB) const EM_BK = 3900;
+// em_pip's range 13312..14751 (the G1 and G2 layouts below share it).
+@slots(fe, 1440) const EM_PIP = 13312;
+@slots(fe, 384, EM_PIP) const EM_PT1 = 13312;
+@slots(fe, 1024, EM_PIP) const EM_PT2 = 13312;
+@slots(fe, 512, EM_PIP) const EM_A1 = 13696;
+@slots(fe, 384, EM_PIP) const EM_A2 = 14336;
+@slots(fe, 32, EM_PIP) const EM_TP = 14720;
 const EM_C1 = 128;
 const EM_C2 = 64;
 const EM_B1 = 512;
@@ -798,6 +810,7 @@ var em_bop: [u64; 512];
 var em_bkd: [u64; 512];
 
 // Fp (g = 1) or Fp2 (g = 2) and G1 / G2 projective helpers.
+@slots(fe, d, a)
 fn em_fcopy(d: u64, a: u64, g: u64) -> u64 {
     ct_fp_copy(d, a);
     if g == 2 {
@@ -806,6 +819,7 @@ fn em_fcopy(d: u64, a: u64, g: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d, a)
 fn em_fneg(d: u64, a: u64, g: u64) -> u64 {
     ct_fp_neg(d, a);
     if g == 2 {
@@ -814,6 +828,7 @@ fn em_fneg(d: u64, a: u64, g: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d, a, b)
 fn em_fadd(d: u64, a: u64, b: u64, g: u64) -> u64 {
     ct_fp_add(d, a, b);
     if g == 2 {
@@ -822,6 +837,7 @@ fn em_fadd(d: u64, a: u64, b: u64, g: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d, a, b)
 fn em_fsub(d: u64, a: u64, b: u64, g: u64) -> u64 {
     ct_fp_sub(d, a, b);
     if g == 2 {
@@ -830,6 +846,7 @@ fn em_fsub(d: u64, a: u64, b: u64, g: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, a, b)
 fn em_feq(a: u64, b: u64, g: u64) -> u64 {
     if g == 1 {
         return ct_fp_eq(a, b);
@@ -838,6 +855,7 @@ fn em_feq(a: u64, b: u64, g: u64) -> u64 {
 }
 
 // d may alias a, not b.
+@slots(fe, d, a, b)
 fn em_fmul(d: u64, a: u64, b: u64, g: u64) -> u64 {
     if g == 1 {
         ct_fp_mul(d, a, b);
@@ -847,6 +865,7 @@ fn em_fmul(d: u64, a: u64, b: u64, g: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d, a)
 fn em_fsqr(d: u64, a: u64, g: u64) -> u64 {
     if g == 1 {
         ct_fp_sqr(d, a);
@@ -856,6 +875,7 @@ fn em_fsqr(d: u64, a: u64, g: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d, a)
 fn em_finv(d: u64, a: u64, g: u64) -> u64 {
     if g == 1 {
         ct_fp_inv(d, a);
@@ -865,6 +885,7 @@ fn em_finv(d: u64, a: u64, g: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d, p, q)
 fn em_padd(d: u64, p: u64, q: u64, g: u64) -> u64 {
     if g == 1 {
         ct_g1_add(d, p, q);
@@ -874,6 +895,7 @@ fn em_padd(d: u64, p: u64, q: u64, g: u64) -> u64 {
     return 0;
 }
 
+@slots(fe, d, p)
 fn em_pcopy(d: u64, p: u64, g: u64) -> u64 {
     if g == 1 {
         ct_g1_copy(d, p);
@@ -884,6 +906,7 @@ fn em_pcopy(d: u64, p: u64, g: u64) -> u64 {
 }
 
 // Affine psi on G2: d = psi(s) (4 slots each).
+@slots(fe, d, s)
 fn em_psi(d: u64, s: u64) -> u64 {
     ct_fp2_conj(d, s);
     ct_fp2_mul(d, d, H2G_K + H2K_PSIX);
@@ -954,6 +977,7 @@ fn em_push(src: u64, xs: u64, ys: u64, s: u64) -> u64 {
 }
 
 // Projective bucket bx += the point (xs, ys), negated when s is 1.
+@slots(fe, bx, xs, ys)
 fn em_pmix(bx: u64, xs: u64, ys: u64, s: u64, g: u64) -> u64 {
     let p = EM_TP + 10;
     em_fcopy(p, xs, g);
@@ -974,6 +998,7 @@ fn em_pmix(bx: u64, xs: u64, ys: u64, s: u64, g: u64) -> u64 {
 // Addition op into its bucket: done at once (0: empty or projective
 // bucket, cancellation) or entered as batch entry n (1; em_bkd 1 for a
 // doubling).
+@trusted("point and bucket slots decoded from the packed addition word op (em_naf)")
 fn em_take(op: u64, n: u64, g: u64) -> u64 {
     let b = (op >> 32) & 1073741823;
     let xs = op & 65535;
@@ -1015,6 +1040,8 @@ fn em_take(op: u64, n: u64, g: u64) -> u64 {
 }
 
 // d = the denominator of batch entry i: x_P - x_B, or 2 y_B to double.
+@trusted("point slot decoded from the packed addition word op (em_naf)")
+@slots(fe, d)
 fn em_den(d: u64, i: u64, g: u64) -> u64 {
     let op = em_bop[i];
     let bx = EM_BK + 3 * g * ((op >> 32) & 1073741823);
@@ -1027,6 +1054,8 @@ fn em_den(d: u64, i: u64, g: u64) -> u64 {
 }
 
 // Batch entry i with inv = 1 / its denominator: B = B + P (or 2 B).
+@trusted("point slots decoded from the packed addition word op (em_naf)")
+@slots(fe, inv)
 fn em_apply(i: u64, inv: u64, g: u64) -> u64 {
     let op = em_bop[i];
     let xs = op & 65535;
@@ -1070,6 +1099,7 @@ fn em_apply(i: u64, inv: u64, g: u64) -> u64 {
 }
 
 // The n batch entries with one inversion.
+@trusted("products base em_abase is EM_A1 or EM_A2, set by em_pip at run time")
 fn em_batch(n: u64, g: u64) -> u64 {
     if n == 0 {
         return 0;
@@ -1161,6 +1191,7 @@ fn em_drain(g: u64) -> u64 {
 }
 
 // EM_TOT = sum over windows w of 2^(c w) sum_j j B_(w, j).
+@trusted("q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state")
 fn em_reduce(g: u64) -> u64 {
     let pz = EM_TP + 10;
     let rr = EM_TP + 16;
@@ -1308,7 +1339,7 @@ fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
                         while j < 4 fuel 4 {
                             let pj = ps + 4 * j;
                             if j > 0 {
-                                em_psi(pj, pj - 4);
+                                em_psi(pj, ps + 4 * j - 4);
                             }
                             if j < 3 {
                                 em_bdiv(EM_X, 2, EM_MUX, 64);

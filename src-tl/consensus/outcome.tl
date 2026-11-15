@@ -58,11 +58,11 @@
 const OC_LCAP = 16384;
 const OC_NK = 4096;
 const OC_NK1 = 4097;
-const OC_ACC = 8650;
-const OC_P = 8656;
-const OC_Q = 8662;
-const OC_T = 8668;
-const OC_S = 8674;
+@slots(fe, 6) const OC_ACC = 8650;
+@slots(fe, 6) const OC_P = 8656;
+@slots(fe, 6) const OC_Q = 8662;
+@slots(fe, 6) const OC_T = 8668;
+@slots(fe, 1) const OC_S = 8674;
 
 var oc_ready: u64;
 var oc_dl: u64;                  // DK_MAXD logs of the round
@@ -362,6 +362,7 @@ fn oc_required() -> u64 {
 }
 
 // Compressed G2 at a into slot d (projective); 1 ok.
+@slots(fe, d)
 fn oc_g2_in(d: u64, a: u64) -> u64 {
     if dk_g2_in(DK_TMP, a) == 0 {
         return 0;
