@@ -237,7 +237,7 @@ var rd_val: u64;
 // The string src[0..n].
 @trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_put_bytes(out: u64, src: u64, n: u64) -> u64 {
     if n == 1 {
-        let b = rlp_src8(src, 0);
+        let b = load8(src);
         if b < 0x80 {
             store8(out, b);
             return 1;
@@ -253,7 +253,7 @@ var rd_val: u64;
 @trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_put_uint_be(out: u64, src: u64, n: u64) -> u64 {
     let s = 0;
     while s < n fuel 1099511627776 {
-        if rlp_src8(src, s) != 0 {
+        if load8(src + s) != 0 {
             break;
         }
         s = s + 1;

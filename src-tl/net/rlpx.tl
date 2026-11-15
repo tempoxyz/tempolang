@@ -114,24 +114,6 @@ var rx_sig: [u8; 65];
     return arena_alloc(n);
 }
 
-// --- rlp.tl's writers (rlp.tl is not checked) ---------------------------------
-
-@trusted("call into rlp.tl: the list header length for len bytes") fn rx_hdr_len(len: u64) -> u64 {
-    return rlp_put_hdr_len(len);
-}
-
-@trusted("call into rlp.tl: a list header of at most 3 bytes at out") fn rx_hdr(out: u64, len: u64) -> u64 {
-    return rlp_put_hdr(out, 0xc0, len);
-}
-
-@trusted("call into rlp.tl: the string src[0..n] at out, n + 2 bytes at most") fn rx_put_bytes(out: u64, src: u64, n: u64) -> u64 {
-    return rlp_put_bytes(out, src, n);
-}
-
-@trusted("call into rlp.tl: the integer v at out, 9 bytes at most") fn rx_put_u64(out: u64, v: u64) -> u64 {
-    return rlp_put_u64(out, v);
-}
-
 // --- the connection's fields and bytes ---------------------------------------
 
 @pre(off < 2568) fn rx_ld(c: u64, off: u64) -> u64 {
@@ -220,14 +202,14 @@ fn rx_wrap(c: u64, plain: u64, n: u64, rnd: u64, pkt: u64) -> u64 {
 // packet at c + at; returns the packet's length.
 fn rx_hs_end(c: u64, ln: u64, rnd: u64, pad: u64, at: u64) -> u64 {
     let b = bufaddr(rx_pb);
-    let h = rx_hdr_len(ln);
+    let h = rlp_hlen(ln);
     if h > 3 || ln > RX_PKT - 3 || pad > RX_PKT - 3 - ln {
         // past rx_pb (the old code wrote past its 1024 bytes)
         rt_fatal(70);
         return 0;
     }
     let off = 3 - h;
-    rx_hdr(mem_at(b, RX_PKT, off), ln);
+    rlp_put_hdr_s(b, RX_PKT, off, 0xc0, ln);
     rx_cp(mem_at(b, RX_PKT, 3 + ln), mem_at(rnd, 48, 48), pad);
     if at != RX_AUTH && at != RX_ACK {
         rt_fatal(70);
@@ -247,7 +229,7 @@ fn rx_auth(c: u64, rnd: u64, pad: u64) -> u64 {
     let b = bufaddr(rx_pb);
     let p = 3;
     let w = 0;
-    w = rx_put_bytes(mem_at(b, RX_PKT, p), bufaddr(rx_sig), 65);
+    w = rlp_put_bytes_s(b, RX_PKT, p, bufaddr(rx_sig), 65);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
@@ -258,7 +240,7 @@ fn rx_auth(c: u64, rnd: u64, pad: u64) -> u64 {
         return 0;
     }
     p = w;
-    w = rx_put_bytes(mem_at(b, RX_PKT, p), rx_at(c, RX_PUB), 64);
+    w = rlp_put_bytes_s(b, RX_PKT, p, rx_at(c, RX_PUB), 64);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
@@ -269,7 +251,7 @@ fn rx_auth(c: u64, rnd: u64, pad: u64) -> u64 {
         return 0;
     }
     p = w;
-    w = rx_put_bytes(mem_at(b, RX_PKT, p), rx_at(c, RX_NONCE), 32);
+    w = rlp_put_bytes_s(b, RX_PKT, p, rx_at(c, RX_NONCE), 32);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
@@ -280,7 +262,7 @@ fn rx_auth(c: u64, rnd: u64, pad: u64) -> u64 {
         return 0;
     }
     p = w;
-    w = rx_put_u64(mem_at(b, RX_PKT, p), 4);
+    w = rlp_put_u64_s(b, RX_PKT, p, 4);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
@@ -300,7 +282,7 @@ fn rx_ack(c: u64, rnd: u64, pad: u64) -> u64 {
     let b = bufaddr(rx_pb);
     let p = 3;
     let w = 0;
-    w = rx_put_bytes(mem_at(b, RX_PKT, p), rx_at(c, RX_EPUB), 64);
+    w = rlp_put_bytes_s(b, RX_PKT, p, rx_at(c, RX_EPUB), 64);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
@@ -311,7 +293,7 @@ fn rx_ack(c: u64, rnd: u64, pad: u64) -> u64 {
         return 0;
     }
     p = w;
-    w = rx_put_bytes(mem_at(b, RX_PKT, p), rx_at(c, RX_NONCE), 32);
+    w = rlp_put_bytes_s(b, RX_PKT, p, rx_at(c, RX_NONCE), 32);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
@@ -322,7 +304,7 @@ fn rx_ack(c: u64, rnd: u64, pad: u64) -> u64 {
         return 0;
     }
     p = w;
-    w = rx_put_u64(mem_at(b, RX_PKT, p), 4);
+    w = rlp_put_u64_s(b, RX_PKT, p, 4);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
