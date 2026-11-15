@@ -20,9 +20,9 @@
 // Code a replay creates is kept until the next replay or capture.
 //
 // Sizing: the ring covers the blocks the RPC keeps (node/rpc.tl's block
-// ring), within tc_max = TC_RATIO times the block ring's bytes (1 GiB for
-// its default 256 MiB: a block's records took 1.6 to 2.8 times its block
-// record on the mainnet, moderato and dev chain fixtures, 2.2 times (3.5 KB a
+// ring), within tc_max = TC_RATIO times the block ring's bytes and at most
+// TC_MAX, 4 GiB (a block's records took 1.6 to 2.8 times its block record
+// on the mainnet, moderato and dev chain fixtures, 2.2 times (3.5 KB a
 // block) live on mainnet). Its wrap point tc_cap starts at 0 and grows
 // by each block that does not fit while the capture's oldest block is
 // still in the block ring (a replay needs the block's record), so it holds
@@ -41,6 +41,7 @@
 // sets trs_miss (the replay is unavailable) and answers IF_UNAVAILABLE.
 
 const TC_RATIO = 4;             // capture ring bytes at most, per block ring byte
+const TC_MAX = 4294967296;      // and at most this many bytes
 const TC_STAGE = 33554432;      // one block's records while it imports (and a replay's)
 const TC_SLOTS = 65536;         // blocks indexed by number % TC_SLOTS
 const TK_ACCT = 1;
@@ -101,6 +102,9 @@ fn trs_init() -> u64 {
     }
     trs_ready = 1;
     tc_max = TC_RATIO * rs_cap;
+    if tc_max > TC_MAX {
+        tc_max = TC_MAX;
+    }
     tc_ring = mmap(tc_max);
     tc_stage = mmap(TC_STAGE);
     ts_key = mmap(TS_N * 8);
