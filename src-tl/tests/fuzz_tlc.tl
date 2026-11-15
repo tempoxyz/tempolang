@@ -1204,6 +1204,18 @@ fn main() -> u64 {
         }
         return tf_ledger();
     }
+    if c == 's' && load8(m + 1) == 'o' {
+        if argc() < 6 {
+            exit(2);
+        }
+        return sd_run();
+    }
+    if c == 's' && load8(m + 1) == 'p' {
+        if argc() < 4 {
+            exit(2);
+        }
+        return sd_print();
+    }
     if c == 's' {
         tg_stress = 1;
         if load8(m + 1) == 'g' && load8(m + 2) == 'e' {
