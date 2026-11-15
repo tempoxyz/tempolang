@@ -265,77 +265,72 @@ fn rf_shortest() -> u64 {
         rt_fatal(99);
         return 0;
     }
-    let r = rfb_r;
-    let s = rfb_s;
-    let mp = rfb_mp;
-    let mm = rfb_mm;
-    let t = rfb_t;
     if m0 == 4503599627370496 {
-        rfb_set(r, m0 * 4);
-        rfb_pow2(s, ne + 2);
-        rfb_set(mp, 2);
-        rfb_set(mm, 1);
+        rfb_set(rfb_r, m0 * 4);
+        rfb_pow2(rfb_s, ne + 2);
+        rfb_set(rfb_mp, 2);
+        rfb_set(rfb_mm, 1);
     } else {
-        rfb_set(r, m0 * 2);
-        rfb_pow2(s, ne + 1);
-        rfb_set(mp, 1);
-        rfb_set(mm, 1);
+        rfb_set(rfb_r, m0 * 2);
+        rfb_pow2(rfb_s, ne + 1);
+        rfb_set(rfb_mp, 1);
+        rfb_set(rfb_mm, 1);
     }
     let ok = 1 - (m0 & 1);
     // k = 64 + up - dn; a scaling loop that would have run out of fuel halts
     let up = 0;
-    rfb_add(t, r, mp);
-    while up < 400 && rf_high(t, ok) == 1 fuel 400 {
-        rfb_mul(s, 10);
+    rfb_add(rfb_t, rfb_r, rfb_mp);
+    while up < 400 && rf_high(rfb_t, ok) == 1 fuel 400 {
+        rfb_mul(rfb_s, 10);
         up = up + 1;
     }
-    if up >= 400 && rf_high(t, ok) == 1 {
+    if up >= 400 && rf_high(rfb_t, ok) == 1 {
         rt_fatal(99);
         return 0;
     }
     let dn = 0;
-    rfb_add(t, r, mp);
-    rfb_mul(t, 10);
-    while dn < 400 && rf_high(t, ok) == 0 fuel 400 {
-        rfb_mul(r, 10);
-        rfb_mul(mp, 10);
-        rfb_mul(mm, 10);
+    rfb_add(rfb_t, rfb_r, rfb_mp);
+    rfb_mul(rfb_t, 10);
+    while dn < 400 && rf_high(rfb_t, ok) == 0 fuel 400 {
+        rfb_mul(rfb_r, 10);
+        rfb_mul(rfb_mp, 10);
+        rfb_mul(rfb_mm, 10);
         dn = dn + 1;
-        rfb_add(t, r, mp);
-        rfb_mul(t, 10);
+        rfb_add(rfb_t, rfb_r, rfb_mp);
+        rfb_mul(rfb_t, 10);
     }
     let k = 64 + up;
-    if (dn >= 400 && rf_high(t, ok) == 0) || dn > k {
+    if (dn >= 400 && rf_high(rfb_t, ok) == 0) || dn > k {
         rt_fatal(99);
         return 0;
     }
     k = k - dn;
     let nd = 0;
     while nd < 30 fuel 32 {
-        rfb_mul(r, 10);
-        rfb_mul(mp, 10);
-        rfb_mul(mm, 10);
+        rfb_mul(rfb_r, 10);
+        rfb_mul(rfb_mp, 10);
+        rfb_mul(rfb_mm, 10);
         let dg = 0;
-        while dg < 10 && rfb_cmp(r, s) >= 1 fuel 10 {
-            rfb_sub(r, s);
+        while dg < 10 && rfb_cmp(rfb_r, rfb_s) >= 1 fuel 10 {
+            rfb_sub(rfb_r, rfb_s);
             dg = dg + 1;
         }
-        if dg >= 10 && rfb_cmp(r, s) >= 1 {
+        if dg >= 10 && rfb_cmp(rfb_r, rfb_s) >= 1 {
             rt_fatal(99);
             return 0;
         }
-        let c = rfb_cmp(r, mm);
+        let c = rfb_cmp(rfb_r, rfb_mm);
         let lo = 0;
         if ok == 1 { lo = c <= 1; } else { lo = c == 0; }
-        rfb_add(t, r, mp);
-        let hi = rf_high(t, ok);
+        rfb_add(rfb_t, rfb_r, rfb_mp);
+        let hi = rf_high(rfb_t, ok);
         if lo == 0 && hi == 0 {
             rf_dig[nd] = dg;
             nd = nd + 1;
         } else {
             if lo == 1 && hi == 1 {
-                rfb_add(t, r, r);
-                if rfb_cmp(t, s) >= 1 { dg = dg + 1; }
+                rfb_add(rfb_t, rfb_r, rfb_r);
+                if rfb_cmp(rfb_t, rfb_s) >= 1 { dg = dg + 1; }
             } else if hi == 1 {
                 dg = dg + 1;
             }
@@ -699,10 +694,9 @@ fn rf_rewards(bf: u64) -> u64 {
         if n == 0 {
             rj_qty(0);
         } else {
-            let t = rfb_t;
-            rfb_set(t, total);
-            rfb_mul(t, rf_pct[i]);
-            let th = rfb_div_u64(t, 100 * RF_PSCALE);
+            rfb_set(rfb_t, total);
+            rfb_mul(rfb_t, rf_pct[i]);
+            let th = rfb_div_u64(rfb_t, 100 * RF_PSCALE);
             while ti < IMP_MAX_TX - 1 && acc < th && ti + 1 < n fuel IMP_MAX_TX {
                 ti = ti + 1;
                 let g = rf_tg[ti];
