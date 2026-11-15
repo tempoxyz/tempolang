@@ -1382,7 +1382,7 @@ fn pax_summary() -> u64 {
     return imp_is_system(t);
 }
 
-fn pax_recover(t: u64, out20: u64) -> u64 {
+@trusted("sighash.tl's recover_sender of parse slot t into the 20 bytes at out20") fn pax_recover(t: u64, out20: u64) -> u64 {
     return recover_sender(t, out20);
 }
 
