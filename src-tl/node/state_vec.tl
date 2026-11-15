@@ -533,3 +533,12 @@ fn ovl_commit(d32: u64) -> u64 { return IF_INVALID; }
 fn state_par_settle() -> u64 { return 1; }
 fn state_dirty_drop() -> u64 { return 1; }
 @legacy;
+
+// No slots overlay table here (store/state.tl st_q_turn, st_q_step).
+fn st_q_turn() -> u64 {
+    return 0;
+}
+
+fn st_q_step(n: u64) -> u64 {
+    return 0;
+}

@@ -201,6 +201,7 @@ fn st_fmap(n: u64) -> u64 {
     st_cbytes = st_fmap(st_cfg_cbytes + 8);
     st_j = mmap(ST_J_REC * ST_J_CAP);
     st_da = mmap(8 * ST_D_CAP);
+    st_qmem = mmap(16 * ST_QCAP + 16 * ST_QMAX);
     st_ds = mmap(8 * ST_D_CAP);
     st_dsrt = mmap(8 * ST_D_CAP);
     st_tmp = arena_alloc(4096);
@@ -529,7 +530,7 @@ fn st_q_drain() -> u64 {
 // the block's new entries go in the emptied one.
 fn st_q_turn() -> u64 {
     if st_qmem == 0 {
-        st_qmem = mmap(16 * ST_QCAP + 16 * ST_QMAX);
+        return 0;                // mapped by st_init (a @run path maps nothing)
     }
     st_q_drain();
     st_qo = 1 - st_qo;
