@@ -467,7 +467,7 @@ fn in_widen_all() -> u64 {
     return 0;
 }
 
-fn in_thr_init() -> u64 {
+@total fn in_thr_init() -> u64 {
     in_nthr = 0;
     let s = 0;
     while s < SYM_CAP fuel SYM_CAP {

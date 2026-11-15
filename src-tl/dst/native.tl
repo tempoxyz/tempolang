@@ -181,7 +181,7 @@ fn native_run(op: u64) -> u64 {
 // A record is the op's cell pointers (8 bytes each, slot order) then its
 // arguments (32 bytes each); records are contiguous, dst_stride(op) apart.
 
-fn dst_stride(op: u64) -> u64 {
+@total fn dst_stride(op: u64) -> u64 {
     if op >= DST_MAX_OPS {
         rt_fatal(2);
     }

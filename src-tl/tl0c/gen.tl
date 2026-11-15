@@ -161,7 +161,7 @@ var rc_save_base: u64;
 
 // The register (number + 1) holding the local at d, or 0 (counts it in the
 // first pass).
-fn rc_use(d: u64) -> u64 {
+@total fn rc_use(d: u64) -> u64 {
     let k = rc_key(d);
     if k == RC_N {
         return 0;
@@ -190,7 +190,7 @@ fn rc_use(d: u64) -> u64 {
 }
 
 // rax = the local at d.
-fn t0_loc_load(d: u64) -> u64 {
+@total fn t0_loc_load(d: u64) -> u64 {
     if t0_st_end != 0 && t0_st_end == asm_len && t0_st_d == d && asm_bound_at != asm_len + 1 {
         return 0;
     }
@@ -207,7 +207,7 @@ fn t0_loc_load(d: u64) -> u64 {
 }
 
 // The local at d = rax.
-fn t0_loc_store(d: u64) -> u64 {
+@total fn t0_loc_store(d: u64) -> u64 {
     let r = rc_use(d);
     if r == 0 {
         asm_frame_store(d);
@@ -223,7 +223,7 @@ fn t0_loc_store(d: u64) -> u64 {
 }
 
 // mul the local at d (rdx:rax = rax * it); the high half traps: jc.
-fn t0_loc_mul(d: u64) -> u64 {
+@total fn t0_loc_mul(d: u64) -> u64 {
     let r = rc_use(d);
     if r == 0 {
         asm_b3(0x48, 0xf7, 0xa5);
@@ -239,7 +239,7 @@ fn t0_loc_mul(d: u64) -> u64 {
 }
 
 // eax = the low 32 bits of the local at d (rax = local & 0xffffffff).
-fn t0_loc_load32(d: u64) -> u64 {
+@total fn t0_loc_load32(d: u64) -> u64 {
     let r = rc_use(d);
     if r == 0 {
         asm_b2(0x8b, 0x85);
@@ -254,7 +254,7 @@ fn t0_loc_load32(d: u64) -> u64 {
 }
 
 // op rax, the local at d (op one of the REX.W r64, r/m64 opcodes).
-fn t0_loc_op(op: u64, d: u64) -> u64 {
+@total fn t0_loc_op(op: u64, d: u64) -> u64 {
     let r = rc_use(d);
     if r == 0 {
         asm_b3(0x48, op, 0x85);
@@ -269,7 +269,7 @@ fn t0_loc_op(op: u64, d: u64) -> u64 {
 }
 
 // rcx = the local at d.
-fn t0_loc_rcx(d: u64) -> u64 {
+@total fn t0_loc_rcx(d: u64) -> u64 {
     let r = rc_use(d);
     if r == 0 {
         asm_b3(0x48, 0x8b, 0x8d);
@@ -284,7 +284,7 @@ fn t0_loc_rcx(d: u64) -> u64 {
 }
 
 // A loop's fuel step on the counter at d: 0 traps, else it goes down by 1.
-fn t0_loc_fuel(d: u64) -> u64 {
+@total fn t0_loc_fuel(d: u64) -> u64 {
     let r = rc_use(d);
     if r == 0 {
         asm_fuel_step(d, t0_g_trap);
@@ -323,7 +323,7 @@ fn t0_loc_fuel(d: u64) -> u64 {
 // Emitted before the arguments are evaluated and after the operation, so
 // popped arguments never overwrite a live register.
 // Register j of rbx, r12, r13, r14, r15, r8, r9, r10, r11.
-fn rc_vol_reg(j: u64) -> u64 {
+@total fn rc_vol_reg(j: u64) -> u64 {
     if j == 0 {
         return 3;
     }
@@ -332,7 +332,7 @@ fn rc_vol_reg(j: u64) -> u64 {
     }
     return j + 3;
 }
-fn rc_save_vol(push: u64, full: u64) -> u64 {
+@total fn rc_save_vol(push: u64, full: u64) -> u64 {
     let first = 5;
     if full {
         first = 0;
@@ -496,7 +496,7 @@ fn rc_assign() -> u64 {
 }
 
 // Finish a lazy result as a value in rax.
-fn gen_value(k: u64) -> u64 {
+@total fn gen_value(k: u64) -> u64 {
     if k == T0_K_NAME {
         let s = r_sym;
         let d = gen_local(s);
@@ -1684,7 +1684,7 @@ fn t0_index(gb0: u64, n: u64, sz: u64) -> u64 {
 
 // rax = (the local at d cc the simple operand of kind sk, value v): cmp
 // the local itself with it; setcc; movzx.
-fn t0_cmp_loc(d: u64, sk: u64, v: u64, cc: u64) -> u64 {
+@total fn t0_cmp_loc(d: u64, sk: u64, v: u64, cc: u64) -> u64 {
     if sk == 1 && v < 0x80000000 {
         // cmp x, imm32
         t0_loc_rmi(0x81, 7, d);
@@ -1818,7 +1818,7 @@ fn t0_cond(f: u64) -> u64 {
 }
 
 // rax = rax op (the simple operand of kind sk, value v).
-fn t0_gen_op_simple(op: u64, sk: u64, v: u64) -> u64 {
+@total fn t0_gen_op_simple(op: u64, sk: u64, v: u64) -> u64 {
     let rm = t0_op_rm(op);
     if sk >= 4 {
         if sk == 4 && op == P_STAR {
@@ -2001,7 +2001,7 @@ fn t0_rhs2(lv: u64) -> u64 {
 }
 
 // rcx = the simple operand of kind k (1 immediate, 2 local), value v.
-fn t0_rcx_simple(k: u64, v: u64) -> u64 {
+@total fn t0_rcx_simple(k: u64, v: u64) -> u64 {
     if k == 2 {
         t0_loc_rcx(v);
     } else if v < 0x80000000 {
@@ -2015,7 +2015,7 @@ fn t0_rcx_simple(k: u64, v: u64) -> u64 {
 }
 
 // rcx = the right operand t0_rhs2 found; tp moves past it.
-fn t0_gen_rhs2() -> u64 {
+@total fn t0_gen_rhs2() -> u64 {
     t0_rcx_simple(r2_k1, r2_v1);
     let op = r2_op;
     let v = r2_v2;
@@ -2448,7 +2448,7 @@ fn gen_unary() -> u64 {
 // A function's argument: a global array or struct (a bare name that is not
 // a local or const) or an aggregate place (g.arr, a[i] of struct type)
 // passes its address; anything else is a value as gen_value makes it.
-fn gen_arg(k: u64) -> u64 {
+@total fn gen_arg(k: u64) -> u64 {
     if k == T0_K_NAME {
         let s = r_sym;
         if s >= SYM_CAP {
@@ -2570,7 +2570,7 @@ var sa_v: u64;
 }
 
 // Register dst (1 rcx, 2 rdx) = the simple argument at token t (re-read).
-fn t0_load_simple(t: u64, end: u64, dst: u64) -> u64 {
+@total fn t0_load_simple(t: u64, end: u64, dst: u64) -> u64 {
     t0_simple_at(t, end);
     if sa_k == 1 {
         if sa_v < 0x80000000 {
@@ -3609,7 +3609,7 @@ fn gen_stmt() -> u64 {
 
 // op the local at d with register s (op one of the REX.W r/m64, r64
 // opcodes 01 09 21 29 31).
-fn t0_loc_rmw(op: u64, d: u64, s: u64) -> u64 {
+@total fn t0_loc_rmw(op: u64, d: u64, s: u64) -> u64 {
     let r = rc_use(d);
     if r == 0 {
         asm_rex(1, s, 0);
@@ -3627,7 +3627,7 @@ fn t0_loc_rmw(op: u64, d: u64, s: u64) -> u64 {
 
 // The opcode byte b (81 or c1) and /ext on the local at d; the caller
 // emits the immediate.
-fn t0_loc_rmi(b: u64, ext: u64, d: u64) -> u64 {
+@total fn t0_loc_rmi(b: u64, ext: u64, d: u64) -> u64 {
     let r = rc_use(d);
     if r == 0 {
         asm_b3(0x48, b, 0x85 | (ext << 3));
