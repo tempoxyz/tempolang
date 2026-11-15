@@ -50,8 +50,12 @@
 @slots(fe, 1) const H_KX = 15140;
 @slots(fe, 1) const H_K8N = 15141;
 
-// an arena_alloc result (below 2^47)
-@range(140737488355328) var h2c_buf: u64;
+// the address of h2c_b (below 2^47), for the consensus code's mem_at spans
+var h2c_buf: u64;
+// h2c scratch: [0, 64) zeros (never written), [64, 96) b0, [96, 128)
+// b0 ^ b_{i-1}, [128, 144) small byte strings, [256, 512) hash_to_field
+// uniform bytes, [512, 528) varint scratch.
+var h2c_b: [u8; 1024];
 var h2c_dstpop: u64;
 var h2c_ready: u64;
 // SHA-256 state after the 64 zero bytes that open expand_message_xmd's b0
@@ -71,7 +75,7 @@ fn h2c_load_k(d: u64, k: u64) -> u64 {
     return 0;
 }
 
-@trusted("init: two arena_alloc buffers (arena_alloc halts when the arena is full), 43 DST bytes into h2c_dstpop's 64")
+@trusted("init: h2c_buf is h2c_b's address; one arena_alloc buffer (arena_alloc halts when the arena is full), 43 DST bytes into h2c_dstpop's 64")
 fn h2c_init() -> u64 {
     let i = 0;
     while i < HK_COUNT fuel 64 {
@@ -91,7 +95,7 @@ fn h2c_init() -> u64 {
     ct_fp_add(H_K8N, H_K8N, H_K8N);
     ct_fp_add(H_K8N, H_K8N, H_K8N);
     ct_fp_neg(H_K8N, H_K8N);
-    h2c_buf = arena_alloc(1024);
+    h2c_buf = bufaddr(h2c_b);
     h2c_dstpop = arena_alloc(64);
     sha256_init();
     sha256_update(h2c_buf, 64);
@@ -109,19 +113,23 @@ fn h2c_init() -> u64 {
     return 0;
 }
 
-// h2c_buf layout: [0, 64) zeros (never written), [64, 96) b0, [96, 128)
-// b0 ^ b_{i-1}, [128, 144) small byte strings, [256, 512) hash_to_field
-// uniform bytes, [512, 528) varint scratch.
-
-// expand_message_xmd over the concatenation of up to three pieces.
-@trusted("hashes caller bytes (a1, a2, a3, dst) and writes ceil(n/32)*32 bytes at the caller's out, through h2c_buf's 1024 bytes")
+// expand_message_xmd over the concatenation of up to three pieces: n
+// bytes at out (a last partial block is written byte by byte).
+@span(a1, l1, a2, l2, a3, l3, dst, dlen, out, n)
+@pre(n <= 8160 && dlen <= 255)
 fn xmd3(a1: u64, l1: u64, a2: u64, l2: u64, a3: u64, l3: u64, dst: u64, dlen: u64, n: u64, out: u64) -> u64 {
-    let zb = h2c_buf;
-    let b0 = h2c_buf + 64;
-    let bx = h2c_buf + 96;
-    let sb = h2c_buf + 128;
+    return xmd3_h(h2c_b, s2out, a1, l1, a2, l2, a3, l3, dst, dlen, n, out);
+}
+
+// xmd3 with its scratch hb (h2c_b) and SHA-256 digest so (s2out) as spans.
+@span(hb, 1024, so, 32, a1, l1, a2, l2, a3, l3, dst, dlen, out, n)
+@pre(n <= 8160 && dlen <= 255)
+fn xmd3_h(hb: u64, so: u64, a1: u64, l1: u64, a2: u64, l2: u64, a3: u64, l3: u64, dst: u64, dlen: u64, n: u64, out: u64) -> u64 {
+    let b0 = hb + 64;
+    let bx = hb + 96;
+    let sb = hb + 128;
     let ell = (n + 31) / 32;
-    store8(sb, n >> 8);
+    store8(sb, (n >> 8) & 255);
     store8(sb + 1, n & 255);
     store8(sb + 2, 0);
     store8(sb + 3, dlen);
@@ -140,11 +148,10 @@ fn xmd3(a1: u64, l1: u64, a2: u64, l2: u64, a3: u64, l3: u64, dst: u64, dlen: u6
     sha256_update(dst, dlen);
     sha256_update(sb + 3, 1);
     sha256_final();
-    let so = bufaddr(s2out);
-    j = 0;
-    while j < 32 fuel 4 {
-        store64(b0 + j, load64(so + j));
-        j = j + 8;
+    let q = 0;
+    while q < 4 fuel 4 {
+        store64(b0 + 8 * q, load64(so + 8 * q));
+        q = q + 1;
     }
     let i = 1;
     while i <= ell fuel 255 {
@@ -152,36 +159,61 @@ fn xmd3(a1: u64, l1: u64, a2: u64, l2: u64, a3: u64, l3: u64, dst: u64, dlen: u6
         while j < 32 fuel 4 {
             let prev = 0;
             if i > 1 {
-                prev = load64(out + (i - 2) * 32 + j);
+                let po = (i - 2) * 32 + j;
+                if po + 8 <= n {
+                    prev = load64(out + po);
+                }
             }
             store64(bx + j, load64(b0 + j) ^ prev);
             j = j + 8;
         }
-        store8(sb + 4, i);
+        store8(sb + 4, i & 255);
         sha256_init();
         sha256_update(bx, 32);
         sha256_update(sb + 4, 1);
         sha256_update(dst, dlen);
         sha256_update(sb + 3, 1);
         sha256_final();
-        j = 0;
-        while j < 32 fuel 4 {
-            store64(out + (i - 1) * 32 + j, load64(so + j));
-            j = j + 8;
+        q = 0;
+        while q < 4 fuel 4 {
+            let o = (i - 1) * 32 + 8 * q;
+            let w = load64(so + 8 * q);
+            if o + 8 <= n {
+                store64(out + o, w);
+            } else {
+                let k = 0;
+                while k < 8 fuel 8 {
+                    let ok = o + k;
+                    if ok < n {
+                        store8(out + ok, (w >> (8 * k)) & 255);
+                    }
+                    k = k + 1;
+                }
+            }
+            q = q + 1;
         }
         i = i + 1;
     }
     return 0;
 }
 
+@span(msg, mlen, dst, dlen, out, n)
+@pre(n <= 8160 && dlen <= 255)
 fn expand_message_xmd(msg: u64, mlen: u64, dst: u64, dlen: u64, n: u64, out: u64) -> u64 {
-    return xmd3(msg, mlen, msg, 0, msg, 0, dst, dlen, n, out);
+    return xmd3_h(h2c_b, s2out, msg, mlen, msg, 0, msg, 0, dst, dlen, n, out);
+}
+
+// expand_message_xmd of n <= 256 bytes into hb + 256 (hb: h2c_b).
+@span(hb, 1024, msg, mlen, dst, dlen)
+@pre(n <= 256 && dlen <= 255)
+fn h2c_expand_u(hb: u64, msg: u64, mlen: u64, dst: u64, dlen: u64, n: u64) -> u64 {
+    return xmd3_h(hb, s2out, msg, mlen, msg, 0, msg, 0, dst, dlen, n, hb + 256);
 }
 
 // Raw slot d = the nb big-endian bytes at addr (nb <= 48).
-@trusted("reads the nb <= 48 caller bytes at addr")
+@span(addr, nb)
 @slots(fe, d)
-@pre(d < NSLOT)
+@pre(d < NSLOT && nb <= 48)
 fn fp_raw_from_bytes(d: u64, addr: u64, nb: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;
@@ -195,7 +227,7 @@ fn fp_raw_from_bytes(d: u64, addr: u64, nb: u64) -> u64 {
 }
 
 // Raw slot d = the 32 big-endian bytes at addr.
-@trusted("reads the 32 caller bytes at addr")
+@span(addr, 32)
 @slots(fe, d)
 @pre(d < NSLOT)
 fn fp_raw_from_be32(d: u64, addr: u64) -> u64 {
@@ -213,9 +245,9 @@ fn fp_raw_from_be32(d: u64, addr: u64) -> u64 {
 // u0, u1 (Montgomery) at d, d+1 from 128 uniform bytes at ub: each 64-byte
 // string hi || lo is hi 2^256 + lo, so its Montgomery form is one double
 // product, hi (2^256 R^2) + lo R^2 over R (both halves < 2^256 < 2p).
+@span(ub, 128)
 @slots(fe, d)
-// ub below 2^48: h2c_buf (below 2^47) + at most 384
-@pre(d < BFP_NS2 && ub < 281474976710656)
+@pre(d < BFP_NS2)
 fn h2c_field_from_uniform(d: u64, ub: u64) -> u64 {
     let i = 0;
     while i < 2 fuel 2 {
@@ -227,13 +259,20 @@ fn h2c_field_from_uniform(d: u64, ub: u64) -> u64 {
     return 0;
 }
 
+// h2c_field_from_uniform on the 128 bytes at hb + off (hb: h2c_b).
+@span(hb, 1024)
 @slots(fe, d)
-@pre(d < BFP_NS2)
+@pre(d < BFP_NS2 && off <= 896)
+fn h2c_field_u(d: u64, hb: u64, off: u64) -> u64 {
+    return h2c_field_from_uniform(d, hb + off);
+}
+
+@span(msg, mlen, dst, dlen)
+@slots(fe, d)
+@pre(d < BFP_NS2 && dlen <= 255)
 fn hash_to_field_g1(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {
-    let ub = h2c_buf + 256;
-    expand_message_xmd(msg, mlen, dst, dlen, 128, ub);
-    h2c_field_from_uniform(d, ub);
-    return 0;
+    h2c_expand_u(h2c_b, msg, mlen, dst, dlen, 128);
+    return h2c_field_u(d, h2c_b, 256);
 }
 
 // sgn0 of a Montgomery Fp slot: parity of its canonical value.
@@ -630,39 +669,54 @@ fn h2c_clear_affine(d: u64, q: u64) -> u64 {
     return h2c_to_affine_pub(d, b);
 }
 
+@span(msg, mlen, dst, dlen)
 @slots(fe, d)
-@pre(d < BFP_NS2)
+@pre(d < BFP_NS2 && dlen <= 255)
 fn hash_to_g1(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {
     hash_to_field_g1(H_T + 30, msg, mlen, dst, dlen);
     return h2c_finish(d, H_T + 30);
 }
 
-@trusted("calls bls12381_pairing.tl's minsig_verify, still @legacy")
+// minsig_verify on H_T + 32 (an affine G1 point): sig one raw slot, pkey two.
+@trusted("calls bls12381_pairing.tl's minsig_verify, still @legacy, on slots only")
 @slots(fe, sig, pkey)
-@pre(sig < NSLOT && pkey < NSLOT)
-fn minsig_verify_msg(sig: u64, pkey: u64, msg: u64, mlen: u64) -> u64 {
-    hash_to_g1(H_T + 32, msg, mlen, h2c_dstpop, 43);
+@pre(sig < NSLOT && pkey < BFP_NS2)
+fn h2c_minsig_verify(sig: u64, pkey: u64) -> u64 {
     return minsig_verify(sig, pkey, H_T + 32);
 }
 
-// commonware union_unique(ns, msg): LEB128 varint of nslen, ns, msg.
-@trusted("writes the varint of nslen (at most 10 bytes) at h2c_buf + 512, hashes caller bytes, calls bls12381_pairing.tl's minsig_verify, still @legacy")
+@span(msg, mlen)
 @slots(fe, sig, pkey)
-@pre(sig < NSLOT && pkey < NSLOT)
+@pre(sig < NSLOT && pkey < BFP_NS2)
+fn minsig_verify_msg(sig: u64, pkey: u64, msg: u64, mlen: u64) -> u64 {
+    hash_to_g1(H_T + 32, msg, mlen, bls_dst_pop, 43);
+    return h2c_minsig_verify(sig, pkey);
+}
+
+// commonware union_unique(ns, msg): LEB128 varint of nslen, ns, msg.
+@span(ns, nslen, msg, mlen)
+@slots(fe, sig, pkey)
+@pre(sig < NSLOT && pkey < BFP_NS2)
 fn minsig_verify_ns(sig: u64, pkey: u64, ns: u64, nslen: u64, msg: u64, mlen: u64) -> u64 {
-    let vb = h2c_buf + 512;
+    h2c_ns_u(h2c_b, ns, nslen, msg, mlen);
+    h2c_field_u(H_T + 30, h2c_b, 256);
+    h2c_finish(H_T + 32, H_T + 30);
+    return h2c_minsig_verify(sig, pkey);
+}
+
+// The 128 uniform bytes of union_unique(ns, msg) into hb + 256 (hb:
+// h2c_b), the varint of nslen at hb + 512.
+@span(hb, 1024, ns, nslen, msg, mlen)
+fn h2c_ns_u(hb: u64, ns: u64, nslen: u64, msg: u64, mlen: u64) -> u64 {
+    let vb = hb + 512;
     let v = nslen;
     let k = 0;
-    while v >= 128 fuel 10 {
+    while v >= 128 && k < 9 fuel 9 {
         store8(vb + k, (v & 127) | 128);
         v = v >> 7;
         k = k + 1;
     }
-    store8(vb + k, v);
-    let ub = h2c_buf + 256;
-    xmd3(vb, k + 1, ns, nslen, msg, mlen, h2c_dstpop, 43, 128, ub);
-    h2c_field_from_uniform(H_T + 30, ub);
-    h2c_finish(H_T + 32, H_T + 30);
-    return minsig_verify(sig, pkey, H_T + 32);
+    store8(vb + k, v & 255);
+    return xmd3_h(hb, s2out, vb, k + 1, ns, nslen, msg, mlen, bls_dst_pop, 43, 128, hb + 256);
 }
 

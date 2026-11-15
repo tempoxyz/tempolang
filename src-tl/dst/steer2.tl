@@ -64,7 +64,13 @@ fn s2_at(s: u64, e: u64, o: u64, w: u64) -> u64 {
     if e < s || e > MAX_SRC {
         rt_fatal(2);
     }
+    if s > MAX_SRC {
+        rt_fatal(2);
+    }
     let wn = s2_wn[w];
+    if o > MAX_SRC {
+        return 0;
+    }
     if o > e - s || o + wn > e - s {
         return 0;
     }
@@ -145,7 +151,7 @@ fn s2_init() -> u64 {
         }
         c = c + 1;
     }
-    dst_cells = arena_alloc(n_states * dst_pool * dst_pool * 32);
+    dst_cells = dst_cells_fresh();
     s2_one_way_init();
     s2_n_trans = 0;
     let s = 0;
@@ -264,6 +270,14 @@ fn s2_genesis() -> u64 {
 // A key's pool index before the op (native_key without the exit), or
 // DST_POOL when its value is outside the pool.
 fn s2_key(k: u64) -> u64 {
+    return s2_key_d(ASM_MAX_DEPTH, k);
+}
+
+// s2_key with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn s2_key_d(dep: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k == NO_KEY {
         return 0;
     }
@@ -272,8 +286,8 @@ fn s2_key(k: u64) -> u64 {
         if n >= MAX_KNODES {
             rt_fatal(2);
         }
-        let a = s2_key(kn_k0[n]);
-        let b = s2_key(kn_k1[n]);
+        let a = s2_key_d(dep - 1, kn_k0[n]);
+        let b = s2_key_d(dep - 1, kn_k1[n]);
         if a == DST_POOL || b == DST_POOL {
             return DST_POOL;
         }
@@ -304,6 +318,14 @@ fn s2_key(k: u64) -> u64 {
 
 // force_verdicts over the requires of block s (and its ifs' branches).
 fn s2_force_block(s: u64) -> u64 {
+    return s2_force_block_d(ASM_MAX_DEPTH, s);
+}
+
+// s2_force_block with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn s2_force_block_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let sfu = 0;
     while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
         sfu = sfu + 1;
@@ -356,11 +378,11 @@ fn s2_force_block(s: u64) -> u64 {
             if s >= MAX_STMTS {
                 rt_fatal(2);
             }
-            s2_force_block(s_c[s]);
+            s2_force_block_d(dep - 1, s_c[s]);
             if s >= MAX_STMTS {
                 rt_fatal(2);
             }
-            s2_force_block(s_d[s]);
+            s2_force_block_d(dep - 1, s_d[s]);
         }
         if s >= MAX_STMTS {
             rt_fatal(2);
@@ -458,6 +480,14 @@ var s2_one_way: [u64; MAX_OPS];
 var s2_window: u64;
 
 fn s2_has_require(s: u64) -> u64 {
+    return s2_has_require_d(ASM_MAX_DEPTH, s);
+}
+
+// s2_has_require with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn s2_has_require_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let sfu = 0;
     while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
         sfu = sfu + 1;
@@ -470,7 +500,7 @@ fn s2_has_require(s: u64) -> u64 {
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
-        if sk[s] == 3 && (s2_has_require(s_c[s]) || s2_has_require(s_d[s])) {
+        if sk[s] == 3 && (s2_has_require_d(dep - 1, s_c[s]) || s2_has_require_d(dep - 1, s_d[s])) {
             return 1;
         }
         if s >= MAX_STMTS {
@@ -483,6 +513,14 @@ fn s2_has_require(s: u64) -> u64 {
 
 // Some require of block s says scalar x == 0.
 fn s2_req_zero(s: u64, x: u64) -> u64 {
+    return s2_req_zero_d(ASM_MAX_DEPTH, s, x);
+}
+
+// s2_req_zero with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn s2_req_zero_d(dep: u64, s: u64, x: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     let sfu = 0;
     while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
         sfu = sfu + 1;
@@ -519,7 +557,7 @@ fn s2_req_zero(s: u64, x: u64) -> u64 {
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
-        if sk[s] == 3 && (s2_req_zero(s_c[s], x) || s2_req_zero(s_d[s], x)) {
+        if sk[s] == 3 && (s2_req_zero_d(dep - 1, s_c[s], x) || s2_req_zero_d(dep - 1, s_d[s], x)) {
             return 1;
         }
         if s >= MAX_STMTS {

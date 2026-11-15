@@ -1120,7 +1120,7 @@ fn sf_mods() -> u64 {
                 }
                 if s == S_CALL2 {
                     sf_mall[i] = 1;
-                } else if sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && sf_gscalar(s) {
+                } else if sf_isp(t + 1, P_EQ) && !sf_isp(sf_csub(t, 1), P_DOT) && sf_gscalar(s) {
                     if sf_gix[s] == 0 {
                         if sf_ngi < SF_NG {
                             sf_ngi = sf_ngi + 1;
@@ -1355,7 +1355,7 @@ fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
         sf_ogv[i] = SF_NONE;
     } else if (sf_isp(t + 2, P_EQEQ) && v == 1) || (sf_isp(t + 2, P_NE) && v == 0) {
         // The guard block is one return statement.
-        if !sf_iskw(t + 5, S_RETURN) || sf_find_p(t + 5, P_SEMI) != m - 1 {
+        if !sf_iskw(t + 5, S_RETURN) || sf_find_p(t + 5, P_SEMI) != sf_csub(m, 1) {
             return sf_viol(73, line);
         }
         sf_ors[i] = m + 1;
@@ -1974,7 +1974,9 @@ fn sf_dfs() -> u64 {
             sf_stk[0] = r;
             sf_ste[0] = sf_ef[r];
             let sp = 1;
-            while sp > 0 fuel SF_DFS_FUEL {
+            let it = 0;
+            while sp > 0 && it < SF_DFS_FUEL fuel SF_DFS_FUEL {
+                it = it + 1;
                 let x = sf_stk[sp - 1];
                 let e = sf_ste[sp - 1];
                 if x >= SF_FN {
@@ -2013,6 +2015,9 @@ fn sf_dfs() -> u64 {
                     sf_nord = sf_nord + 1;
                     sp = sp - 1;
                 }
+            }
+            if sp > 0 {
+                fail_at(1, 0);
             }
         }
         r = r + 1;
@@ -2970,6 +2975,25 @@ fn sf_span(a: u64, b: u64) -> u64 {
     return ok;
 }
 
+// The interval of the one token at a (a name or a number), walked quietly;
+// 0 (and the full interval) when it is not one operand.
+fn sf_span1(a: u64) -> u64 {
+    let st = tp;
+    let q = sf_quiet;
+    let ec = sf_ecost;
+    sf_quiet = 1;
+    tp = a;
+    sf_val(sf_unary());
+    let ok = tp == sf_cadd(a, 1);
+    tp = st;
+    sf_quiet = q;
+    sf_ecost = ec;
+    if ok == 0 {
+        sf_top();
+    }
+    return ok;
+}
+
 // x + K op t, t in [tlo, thi], and x + K did not overflow.
 @total fn sf_cmp_off(x: u64, kk: u64, op: u64, tlo: u64, thi: u64) -> u64 {
     if kk == 0 {
@@ -3465,6 +3489,31 @@ fn sf_unary() -> u64 {
     return k;
 }
 
+// read or write(fd, b, off, len): gen traps unless off + len neither carries
+// nor passes b's bytes (asm_sys_rw), so the site is proven when the bounds
+// keep off + len within b. rwx, when not SF_NONE, bounds off + len itself
+// (len was x - off).
+@total fn sf_rw_ok(b: u64, base: u64, rwx: u64) -> u64 {
+    if b >= SYM_CAP || base >= SF_ARGS - 3 || sf_loc[b] != 0 || gv_def[b] == 0 {
+        return 0;
+    }
+    let t = gv_ty[b];
+    if t >= MAX_TY || ty_kind[t] != TYK_ARR {
+        return 0;
+    }
+    let a = ty_a[t];
+    if a >= MAX_TY || ty_kind[a] != TYK_U8 {
+        return 0;
+    }
+    let lim = ty_b[t];
+    if rwx != SF_NONE {
+        return rwx <= lim;
+    }
+    let oh = sf_ash[base + 2];
+    let lh = sf_ash[base + 3];
+    return oh <= lim && lh <= lim - oh;
+}
+
 // A call after "(": its arguments, cost and sites; rlo/rhi its result.
 fn sf_call(n: u64) -> u64 {
     let line = sf_tl(sf_csub(tp, 1));
@@ -3475,6 +3524,10 @@ fn sf_call(n: u64) -> u64 {
     let a2 = 0;
     let bufr = 0;
     let bsym = 0;
+    let rwb = SF_NONE;
+    let rwo = SF_NONE;
+    let rwx = SF_NONE;
+    let bab = SF_NONE;
     let steps = 0;
     while steps < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
         steps = steps + 1;
@@ -3486,13 +3539,19 @@ fn sf_call(n: u64) -> u64 {
             if s3 >= SYM_CAP {
                 fail_at(1, 0);
             }
+            if na == 1 && sf_loc[s3] == 0 {
+                rwb = s3;
+            }
+            if na == 0 && sf_loc[s3] == 0 {
+                bab = s3;
+            }
             if sf_loc[s3] != 0 {
                 bs = s3;
             } else if na == 1 && sf_vrng[s3] != 0 {
                 bufr = 1;
                 bsym = s3;
             }
-            if sf_loc[sf_rsym] == 0 && sf_vrng[sf_rsym] != 0 && sf_vinf[sf_rsym] == 0 && gv_def[sf_rsym] && ty_kind[gv_ty[sf_rsym]] == TYK_ARR {
+            if sf_loc[s3] == 0 && sf_vrng[s3] != 0 && sf_vinf[s3] == 0 && gv_def[s3] && ty_kind[gv_ty[s3]] == TYK_ARR {
                 // A @range array's address (an argument or bufaddr) lets
                 // raw stores break its promise: 71.
                 sf_viol(71, line);
@@ -3518,6 +3577,15 @@ fn sf_call(n: u64) -> u64 {
         sf_asp = sf_asp + 1;
         if na >= T0_U64_MAX {
             fail_at(1, 0);
+        }
+        if na == 2 && tp == sf_cadd(ast, 1) && sf_tk(ast) == TK_IDENT {
+            rwo = sf_tv(ast);
+        } else if na == 3 && rwo != SF_NONE && tp == sf_cadd(ast, 3) && sf_isp(sf_cadd(ast, 1), P_MINUS) && sf_tk(sf_cadd(ast, 2)) == TK_IDENT && sf_tv(sf_cadd(ast, 2)) == rwo {
+            // x - off as the length after off: the checked - traps unless
+            // off <= x, so off + len is exactly x.
+            if sf_span1(ast) {
+                rwx = sf_rhi;
+            }
         }
         na = na + 1;
         if eat_p(P_COMMA) == 0 {
@@ -3674,7 +3742,7 @@ fn sf_call(n: u64) -> u64 {
         }
         sf_raw(line);
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
-        sf_sitek(0, line, 12);
+        sf_sitek((n == S_READ || n == S_WRITE) && na == 4 && sf_rw_ok(rwb, base, rwx), line, 12);
     }
     if n == S_ARENA || n == S_MMAP {
         // The arena is one hint-less mmap and arena_alloc traps past its
@@ -3688,6 +3756,12 @@ fn sf_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         rg_arena(sf_asl[base], sf_ass[base]);
+    } else if n == S_BUFADDR && na == 1 && bab < SYM_CAP && gv_def[bab] && ty_kind[gv_ty[bab]] == TYK_ARR {
+        // bufaddr(g) of a global array: g's bytes, as g itself (rg_name).
+        rg_none();
+        rg_xk = RG_AVAIL;
+        rg_xv = ty_size(gv_ty[bab]);
+        rg_xl = 0;
     } else {
         rg_none();
     }
@@ -3803,6 +3877,9 @@ fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
     }
     while t <= e fuel MAX_TOK {
         if t == e || sf_isp(t, P_ANDAND) {
+            if t < a {
+                fail_at(1, 0);
+            }
             if t - a == 3 && sf_tk(a + 1) == TK_P && sf_cmp_op(sf_tv(a + 1)) && sf_pre_term(j, a, base, na) {
                 let alo = sf_rlo;
                 let ahi = sf_rhi;
@@ -3857,7 +3934,7 @@ fn sf_pre_ok(s: u64, e: u64) -> u64 {
     }
     while t <= e fuel MAX_TOK {
         if t == e || sf_isp(t, P_ANDAND) {
-            if !(t - a == 3 && sf_tk(a) == TK_IDENT && sf_loc[sf_ts(a)] != 0 && sf_tk(a + 1) == TK_P && sf_cmp_op(sf_tv(a + 1))) {
+            if !(sf_csub(t, a) == 3 && sf_tk(a) == TK_IDENT && sf_loc[sf_ts(a)] != 0 && sf_tk(a + 1) == TK_P && sf_cmp_op(sf_tv(a + 1))) {
                 return 0;
             }
             let b = a + 2;
@@ -4005,7 +4082,7 @@ fn sf_stmt() -> u64 {
             // return f(...) of a function that never returns leaves too.
             let s0 = tp;
             sf_val(sf_expr(1));
-            if sf_tk(s0) == TK_IDENT && sf_isp(sf_cadd(s0, 1), P_LP) && sf_match(sf_cadd(s0, 1)) == tp - 1 && sf_user(sf_tv(s0)) {
+            if sf_tk(s0) == TK_IDENT && sf_isp(sf_cadd(s0, 1), P_LP) && sf_match(sf_cadd(s0, 1)) == sf_csub(tp, 1) && sf_user(sf_tv(s0)) {
                 sf_dvx = sf_noret[sf_fn_of(sf_ts(s0))];
             }
             want_p(P_SEMI);
@@ -4127,7 +4204,7 @@ fn sf_stmt() -> u64 {
     }
     sf_val(k);
     sf_must_drop(s0, tp, line);
-    if sf_tk(s0) == TK_IDENT && sf_isp(sf_cadd(s0, 1), P_LP) && sf_match(sf_cadd(s0, 1)) == tp - 1 {
+    if sf_tk(s0) == TK_IDENT && sf_isp(sf_cadd(s0, 1), P_LP) && sf_match(sf_cadd(s0, 1)) == sf_csub(tp, 1) {
         let n = sf_ts(s0);
         if sf_user(n) {
             sf_lastx = sf_noret[sf_fn_of(n)];
@@ -4581,6 +4658,9 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
             }
             d = d - 1;
         } else if t == ce || (d == 0 && sf_isp(t, P_ANDAND)) {
+            if t < a {
+                fail_at(1, 0);
+            }
             if t - a == 3 && sf_tk(a + 1) == TK_P {
                 let op = tok_val[a + 1];
                 let xt = a;
@@ -4748,6 +4828,9 @@ fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64) -> u64 {
     while t < be fuel MAX_TOK {
         let v = 0;
         let has = 0;
+        if t == 0 {
+            fail_at(1, 0);
+        }
         let cmp = t < ce || sf_isp(t - 1, P_LT) || sf_isp(t - 1, P_LE) || sf_isp(t - 1, P_GT) || sf_isp(t - 1, P_GE) || sf_isp(t + 1, P_LT) || sf_isp(t + 1, P_LE) || sf_isp(t + 1, P_GT) || sf_isp(t + 1, P_GE);
         if cmp == 0 {
             // not a threshold
@@ -4999,7 +5082,7 @@ fn sf_while() -> u64 {
     }
     sf_havoc(st, be + 1);
     sf_gh_span(cs, be);
-    if sf_nwx > w0 && sf_invd < SF_INVD && be - bs < SF_INVT && sf_has_kw(bs, be, S_CONTINUE) == 0 {
+    if sf_nwx > w0 && sf_invd < SF_INVD && sf_csub(be, bs) < SF_INVT && sf_has_kw(bs, be, S_CONTINUE) == 0 {
         // One quiet walk of the body from any state gives an interval each
         // assigned local has after any iteration; with its entry interval
         // that is an invariant at the loop's head.
@@ -5408,7 +5491,7 @@ fn sf_rec_scc(id: u64) -> u64 {
         tot = 0;
         let term = b;
         let d = 0;
-        while d <= n && tot < SF_INF fuel 1048577 {
+        while d <= n && d < 1048577 && tot < SF_INF fuel 1048577 {
             tot = sf_sadd(tot, term);
             term = sf_smul(term, k);
             if term == 0 {
