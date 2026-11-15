@@ -702,6 +702,19 @@ fn bs_read(e: u64, dst: u64) -> u64 {
     return 1;
 }
 
+// bs_read into dst, a span of dn bytes: halts when entry e's record
+// (BS_HDR + its certificate and block lengths) does not fit.
+@span(dst, dn) fn bs_read_s(e: u64, dst: u64, dn: u64) -> u64 {
+    if e < bs_cap {
+        let w = bs_elw(e);
+        if BS_HDR + (w >> 32) + (w & 4294967295) > dn {
+            rt_fatal(70);
+            return 0;
+        }
+    }
+    return bs_read(e, dst);
+}
+
 @trusted("fdatasync(2) syscall") fn bs_sync() -> u64 {
     if bs_fd != 0 {
         syscall6(75, bs_fd, 0, 0, 0, 0, 0);
