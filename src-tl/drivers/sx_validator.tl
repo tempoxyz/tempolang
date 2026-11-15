@@ -183,6 +183,231 @@ const VD_BURST = 8;
 var vd_busy_max: u64;
 var vd_m_busy: [u8; 16] = " busy_max_ms ";
 
+// The stall watchdog: a forked process (vd_wd_run) reads, every
+// VD_WD_TICK_MS, a page the loop shares with it: when the current loop turn
+// started and the stage the thread is in, which the loop and the node's
+// hooks write with plain stores (vd_stage: no clock read, no syscall). A
+// turn longer than VD_WD_MS prints one line on stderr when it ends:
+//   stall ms=<turn> w=<unix ms at its start> top=<stage> <stage>=<ms>...
+// ms by stage: VD_WD_TICK_MS per sample taken past VD_WD_MS (the stage a
+// turn is in before then is not sampled), most first. A turn counts from the
+// end of the one before, so the network poll's wait is in it (at most 20 ms).
+const VD_WD_MS = 200;
+const VD_WD_TICK_MS = 5;
+const VD_WD_NS = 64;
+var vd_wd: u64;              // the page: 0 turn start (ms), 8 stage, 16 turn, 24 a long turn's ms, 32 its start
+var vd_wd_ts: u64;
+var vd_wd_cnt: [u64; VD_WD_NS];
+var vd_m_wd: [u8; 16] = "stall ms=";
+var vd_m_wdw: [u8; 8] = " w=";
+var vd_m_wdt: [u8; 8] = " top=";
+// stage names, by number, comma separated
+var vd_wd_nm: [u8; 640] = "?,poll,turn,intake,idle,vote,cert,ch2,block,ch4,dkg,gossip,flush,vq,cct,epoch,deal,dial,alone,rvtick,sync,srtick,local,timeout,compact,stats,verify,propose,final,commit,certify,nblock,spec,mpoll,rcw,precls,dw,stry,gbflush,iqpost,iqadmit,rpc,fstats,fpoll,fprecls,keep,vtfin,boundary,outcome,enter,transition,seed,vtblock,";
+const VS_POLL = 1;
+const VS_TURN = 2;
+const VS_INTAKE = 3;
+const VS_IDLE = 4;
+const VS_VOTE = 5;
+const VS_CERT = 6;
+const VS_CH2 = 7;
+const VS_BLOCK = 8;
+const VS_CH4 = 9;
+const VS_DKG = 10;
+const VS_GOSSIP = 11;
+const VS_FLUSH = 12;
+const VS_VQ = 13;
+const VS_CCT = 14;
+const VS_EPOCH = 15;
+const VS_DEAL = 16;
+const VS_DIAL = 17;
+const VS_ALONE = 18;
+const VS_RVTICK = 19;
+const VS_SYNC = 20;
+const VS_SRTICK = 21;
+const VS_LOCAL = 22;
+const VS_TIMEOUT = 23;
+const VS_COMPACT = 24;
+const VS_STATS = 25;
+const VS_VERIFY = 26;
+const VS_PROPOSE = 27;
+const VS_FINAL = 28;
+const VS_COMMIT = 29;
+const VS_CERTIFY = 30;
+const VS_NBLOCK = 31;
+const VS_SPEC = 32;
+const VS_MPOLL = 33;
+const VS_RCW = 34;
+const VS_PRECLS = 35;
+const VS_DW = 36;
+const VS_STRY = 37;
+const VS_GBFLUSH = 38;
+const VS_IQPOST = 39;
+const VS_IQADMIT = 40;
+const VS_RPC = 41;
+const VS_FSTATS = 42;
+const VS_FPOLL = 43;
+const VS_FPRECLS = 44;
+const VS_KEEP = 45;
+const VS_VTFIN = 46;
+const VS_BOUNDARY = 47;
+const VS_OUTCOME = 48;
+const VS_ENTER = 49;
+const VS_TRANSITION = 50;
+const VS_SEED = 51;
+const VS_VTBLOCK = 52;
+
+// The stage the thread enters; returns the one it was in, for a callee to
+// put back when it returns.
+fn vd_stage(st: u64) -> u64 {
+    let w = vd_wd;
+    if w == 0 {
+        return 0;
+    }
+    let o = load64(w + 8);
+    store64(w + 8, st);
+    return o;
+}
+
+fn vd_wd_turn(t: u64) -> u64 {
+    let w = vd_wd;
+    if w != 0 {
+        store64(w, t);
+        store64(w + 8, VS_POLL);
+        store64(w + 16, load64(w + 16) + 1);
+    }
+    return 0;
+}
+
+// a turn that took VD_WD_MS or more: its length and start, for the line
+fn vd_wd_long(ms: u64, t: u64) -> u64 {
+    let w = vd_wd;
+    if w != 0 {
+        store64(w + 32, t);
+        store64(w + 24, ms);
+    }
+    return 0;
+}
+
+fn vd_wd_name(st: u64) -> u64 {
+    let k = 0;
+    let i = 0;
+    while i < 640 fuel 640 {
+        let c = vd_wd_nm[i];
+        if c == 0 {
+            break;
+        }
+        if c == 44 {
+            k = k + 1;
+        } else if k == st {
+            na_eput(c);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn vd_wd_print(ms: u64, t: u64) -> u64 {
+    na_eputs(bufaddr(vd_m_wd));
+    na_enum(ms);
+    na_eputs(bufaddr(vd_m_wdw));
+    na_enum(t);
+    let first = 1;
+    let n = 0;
+    while n < VD_WD_NS fuel VD_WD_NS {
+        // the largest count left
+        let b = 0;
+        let bi = VD_WD_NS;
+        let i = 0;
+        while i < VD_WD_NS fuel VD_WD_NS {
+            if vd_wd_cnt[i] > b {
+                b = vd_wd_cnt[i];
+                bi = i;
+            }
+            i = i + 1;
+        }
+        if bi == VD_WD_NS {
+            break;
+        }
+        if first == 1 {
+            na_eputs(bufaddr(vd_m_wdt));
+            vd_wd_name(bi);
+            first = 0;
+        }
+        na_eput(32);
+        vd_wd_name(bi);
+        na_eput(61);
+        na_enum(b * VD_WD_TICK_MS);
+        vd_wd_cnt[bi] = 0;
+        n = n + 1;
+    }
+    na_eput(10);
+    na_eflush();
+    return 0;
+}
+
+fn vd_wd_run() -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);          // PR_SET_PDEATHSIG, SIGKILL
+    na_en = 0;                                // the parent's unflushed bytes
+    let w = vd_wd;
+    let ts = vd_wd_ts;
+    let seq = load64(w + 16);
+    let t0 = load64(w);
+    let hit = 0;
+    let last = 0;
+    while 1 fuel 1000000000000 {
+        store64(ts, 0);
+        store64(ts + 8, VD_WD_TICK_MS * 1000000);
+        syscall6(35, ts, 0, 0, 0, 0, 0);
+        let s2 = load64(w + 16);
+        let st = load64(w + 8);
+        let now = sk_now_ms();
+        if s2 != seq {
+            if hit == 1 {
+                // the loop's own count when it is this turn's, else the
+                // last sample's
+                let ms = last - t0;
+                if load64(w + 32) == t0 {
+                    ms = load64(w + 24);
+                }
+                vd_wd_print(ms, t0);
+            }
+            seq = s2;
+            t0 = load64(w);
+            hit = 0;
+        } else if now >= t0 + VD_WD_MS {
+            if st >= VD_WD_NS {
+                st = 0;
+            }
+            vd_wd_cnt[st] = vd_wd_cnt[st] + 1;
+            hit = 1;
+            last = now;
+        }
+    }
+    syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Starts the watchdog; without it (mmap or fork failed) vd_stage does nothing.
+fn vd_wd_start() -> u64 {
+    let b = syscall6(9, 0, 4096, 3, 0x21, 18446744073709551615, 0);
+    if b > 18446744073709547520 {
+        return 0;
+    }
+    vd_wd_ts = arena_alloc(16);
+    vd_wd = b;
+    store64(b, sk_now_ms());
+    na_eflush();
+    flush();
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 {
+        vd_wd_run();
+    }
+    if pid > 18446744073709547520 {
+        vd_wd = 0;
+    }
+    return 0;
+}
+
 // Epochs: the current epoch's outcome (participants, polynomial, the DKG
 // round it runs), the next one's once its boundary block arrived.
 const VD_OCAP = 32768;
@@ -2687,10 +2912,14 @@ fn main() -> u64 {
     let wait = 20;
     let burst = 0;
     let ihot = 0;
+    vd_wd_start();
+    let t_turn = now;
     while now < start + secs * 1000 fuel 4294967296 {
+        vd_wd_turn(t_turn);
         let got = np_poll(wait);
         now = sk_now_ms();
         let t_poll = now;
+        vd_stage(VS_TURN);
         // Consensus first: transaction intake (the queue of peers'
         // transactions and the RPC's requests, node/val_glue.tl
         // node_intake, about 2 ms a call) runs only when no message was
@@ -2699,12 +2928,14 @@ fn main() -> u64 {
         // behind the flood. Channel 6 below only queues.
         if got == 0 || burst >= VD_BURST {
             burst = 0;
+            vd_stage(VS_INTAKE);
             ihot = node_intake(now);
             now = sk_now_ms();
         } else {
             burst = burst + 1;
         }
         // a busy node (its intake, its RPC) waits less
+        vd_stage(VS_IDLE);
         let hot = node_idle(now);
         if ihot > hot {
             hot = ihot;
@@ -2717,10 +2948,13 @@ fn main() -> u64 {
         }
         if got == 1 {
             if np_ch == 0 {
+                vd_stage(VS_VOTE);
                 vd_on_vote(now);
             } else if np_ch == 1 {
+                vd_stage(VS_CERT);
                 vd_on_cert(now);
             } else if np_ch == 2 {
+                vd_stage(VS_CH2);
                 vd_ch2 = vd_ch2 + 1;
                 if sq_decode(np_msg, np_len) == 1 {
                     if sq_kind == 0 {
@@ -2731,11 +2965,13 @@ fn main() -> u64 {
                     }
                 }
             } else if np_ch == 3 {
+                vd_stage(VS_BLOCK);
                 vd_ch3 = vd_ch3 + 1;
                 if vd_drop3 == 0 {
                     vd_on_block(now, np_msg, np_len);
                 }
             } else if np_ch == 4 {
+                vd_stage(VS_CH4);
                 vd_ch4 = vd_ch4 + 1;
                 let rr = rv_on_msg(np_from, np_msg, np_len, now);
                 if rr == 2 {
@@ -2746,6 +2982,7 @@ fn main() -> u64 {
                     vd_on_bf(now, np_msg);
                 }
             } else if np_ch == 5 {
+                vd_stage(VS_DKG);
                 vd_ch5 = vd_ch5 + 1;
                 if vd_verbose >= 2 {
                     put('K');
@@ -2765,10 +3002,12 @@ fn main() -> u64 {
                     }
                 }
             } else if np_ch == 6 {
+                vd_stage(VS_GOSSIP);
                 node_tx_in(np_msg, np_len);
             } else {
                 vd_choth = vd_choth + 1;
             }
+            vd_stage(VS_FLUSH);
             vd_flush();
             vd_seed_drain(now);
             // BLS checks also run under steady traffic (one per four
@@ -2776,19 +3015,26 @@ fn main() -> u64 {
             // its bad partials would block certificate assembly unchecked
             vd_nmsg = vd_nmsg + 1;
             if (vd_nmsg & 3) == 0 {
+                vd_stage(VS_VQ);
                 vq_check();
             }
         } else {
+            vd_stage(VS_VQ);
             vq_check();
         }
+        vd_stage(VS_CCT);
         if cct_drain(now) > 0 {
             vd_flush();
         }
+        vd_stage(VS_EPOCH);
         if vd_epoch_tick(now) == 1 {
             vd_flush();
         }
+        vd_stage(VS_DEAL);
         vd_deal_tick(now);
+        vd_stage(VS_DIAL);
         vd_dial_tick(now);
+        vd_stage(VS_ALONE);
         vd_alone_tick(now);
         // Start voting at the first finalization or verified certificate
         // (either gives the current view), or, after a restart that
@@ -2808,9 +3054,13 @@ fn main() -> u64 {
             na_eput(10);
             na_eflush();
         }
+        vd_stage(VS_RVTICK);
         rv_tick(now);
+        vd_stage(VS_SYNC);
         vd_sync(now);
+        vd_stage(VS_SRTICK);
         vd_sr_tick(now);
+        vd_stage(VS_LOCAL);
         // blocks wanted that the store holds, at most RV_LOCAL_TICK per
         // turn: each one fed can want its parent from the store again (a
         // walk back while catching up), so the queue refills as it drains;
@@ -2825,19 +3075,27 @@ fn main() -> u64 {
         }
         if now >= last_tick + 50 {
             last_tick = now;
+            vd_stage(VS_TIMEOUT);
             sx_on_timeout(now);
             vd_flush();
             vd_seed_drain(now);
         }
         if jpath != 0 && sx_jlen[0] > SX_JCAP / 2 {
+            vd_stage(VS_COMPACT);
             jr_compact(vd_jcur);
         }
-        let busy = sk_now_ms() - t_poll;
+        let t_end = sk_now_ms();
+        let busy = t_end - t_poll;
         if busy > vd_busy_max {
             vd_busy_max = busy;
         }
+        if t_end - t_turn >= VD_WD_MS {
+            vd_wd_long(t_end - t_turn, t_turn);
+        }
+        t_turn = t_end;
         if now >= last_stat + 10000 {
             last_stat = now;
+            vd_stage(VS_STATS);
             vd_stats();
         }
     }

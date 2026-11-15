@@ -1326,19 +1326,26 @@ fn node_intake(now: u64) -> u64 {
     let t0 = imp_now_us();
     let end = t0 + VG_IN_US;
     if vg_iq_n > 0 {
+        vd_stage(VS_IQPOST);
         vg_iq_post();
+        vd_stage(VS_IQADMIT);
         vg_iq_admit(t0 + VG_IN_US / 2);
     }
     let t1 = imp_now_us();
+    vd_stage(VS_RPC);
     vg_in_hot = vr_poll_until(end);
     if imp_now_us() - t1 > vg_in_rpc_max {
         vg_in_rpc_max = imp_now_us() - t1;
     }
     if vg_iq_n > 0 && imp_now_us() < end {
+        vd_stage(VS_IQPOST);
         vg_iq_post();
+        vd_stage(VS_IQADMIT);
         vg_iq_admit(end);
     }
+    vd_stage(VS_IQPOST);
     vg_iq_post();
+    vd_stage(VS_INTAKE);
     let d = imp_now_us() - t0;
     if d > vg_in_max {
         vg_in_max = d;
@@ -1745,25 +1752,33 @@ fn node_dw_tx(p: u64, n: u64) -> u64 {
 fn node_idle(now: u64) -> u64 {
     if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t + VG_IDLE_MS {
         vg_idle_t = now;
+        vd_stage(VS_MPOLL);
         mp_poll(now);
+        vd_stage(VS_RCW);
         rcw_dispatch();
         if pr_ready == 1 {
+            vd_stage(VS_PRECLS);
             pr_preclassify(now, VG_IDLE_PRE_MS);
         }
     }
+    vd_stage(VS_SPEC);
     vg_spec_cut();
     if vg_sp_pend == 1 {
         vg_spec_run();
     }
     if dw_on == 1 {
+        vd_stage(VS_DW);
         dw_set_head(vt_tip, vt_tip_num);
         dw_poll(now);
     }
+    vd_stage(VS_STRY);
     vg_st_try();
     // the gossip batch going out, once it is VG_GB_MS old
     if vg_gbn > 2 && now >= vg_gbt + VG_GB_MS {
+        vd_stage(VS_GBFLUSH);
         vg_gb_flush();
     }
+    vd_stage(VS_IDLE);
     if vg_iq_n > 0 {
         return 2;
     }
@@ -1854,12 +1869,15 @@ fn vg_spec_run() -> u64 {
 }
 
 fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+    let o = vd_stage(VS_VTBLOCK);
     vt_node_block(digest, bytes, len);
+    vd_stage(VS_NBLOCK);
     let s = vt_find(digest);
     if s != VT_NONE {
         vg_want_missing(digest, sx_now[0]);
     }
     vg_try_fin();
+    vd_stage(o);
     return 0;
 }
 
@@ -1898,14 +1916,17 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('v', sx_hook_view, 0);
     }
+    let o = vd_stage(VS_VERIFY);
     let r = vt_node_verify(parent, digest);
     if vd_tr != 0 {
         vd_tr_ev('w', sx_hook_view, r);
     }
     vt_ctx_on = 0;
     if r == 1 {
+        vd_stage(VS_BOUNDARY);
         r = vg_check_boundary(parent, digest);
     }
+    vd_stage(o);
     if r == 1 {
         vg_ver_ok = vg_ver_ok + 1;
         vd_ver_ok = vd_ver_ok + 1;
@@ -1952,7 +1973,9 @@ fn node_certify(digest: u64) -> u64 {
             return 0;
         }
     }
+    let o = vd_stage(VS_CERTIFY);
     let r = vt_node_certify(digest);
+    vd_stage(o);
     if r == 2 {
         vg_want_missing(digest, sx_now[0] + vd_fetch);
     }
@@ -2026,6 +2049,13 @@ var vg_k_oc: [u8; 8] = "oc_us";
 var vg_k_pace: [u8; 8] = "pace_ms";
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    let o = vd_stage(VS_PROPOSE);
+    let r = vg_propose(parent, view, ts_ms, out);
+    vd_stage(o);
+    return r;
+}
+
+fn vg_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
@@ -2245,6 +2275,7 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     if vd_tr != 0 {
         vd_tr_ev('f', view, 0);
     }
+    let o = vd_stage(VS_FPOLL);
     mp_poll(sk_now_ms());
     let s = sx_slot(view);
     let mine = 0;
@@ -2254,7 +2285,9 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     }
     // committed before the line is printed, so nothing the commit prints
     // lands inside it
+    vd_stage(VS_COMMIT);
     vg_commit(digest, epoch, view, cert, certlen);
+    vd_stage(VS_FINAL);
     if vd_tr != 0 {
         vd_tr_ev('c', view, 0);
     }
@@ -2305,10 +2338,14 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     vg_wall();
     put(10);
     flush();
+    vd_stage(VS_FSTATS);
     vg_stats(0);
     // what arrived meanwhile, classified now rather than in our next build
+    vd_stage(VS_FPOLL);
     mp_poll(sk_now_ms());
+    vd_stage(VS_FPRECLS);
     pr_preclassify(sk_now_ms(), VG_PRECLASS_MS);
+    vd_stage(o);
     return 0;
 }
 
@@ -2535,7 +2572,9 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
         i = i + 1;
     }
     let tip0 = vt_tip_num;
+    vd_stage(VS_VTFIN);
     vt_node_finalized(digest, epoch, view, cert, certlen);
+    vd_stage(VS_KEEP);
     i = 0;
     while i < n fuel VT_DEPTH {
         if vt_have_tip == 1 && vg_ch[i] <= vt_tip_num && vg_ch[i] > tip0 {
