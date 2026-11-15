@@ -21,9 +21,11 @@
 #     robin, workers on the block's state only).
 #  3. tests/node/run.sh with TL_PAR=2 TL_PAR_MIN=1 (expected.txt unchanged).
 #  4. cross-block TL_PARX (exec/par_ahead.tl): the same blocks as a Y file
-#     with 1, 2 and 3 workers and windows of 16 and 1024 blocks: blk lines
-#     identical to the sequential Y import, all_ok=1201, parx_rep>0 with one
-#     worker; TL_PAR_CANARY=1 with 2 workers must break the chain.
+#     with 1, 2 and 3 workers and windows of 16 and 1024 blocks, the
+#     committer waiting for each record (TL_PARX_WAIT=1) and not: blk lines
+#     identical to the sequential Y import, all_ok=1201, the workers forked
+#     once (parx_forks=1, 75 windows at 16), parx_rep=728 with one worker
+#     waited for; TL_PAR_CANARY=1 with 2 workers must break the chain.
 #  5. building in parallel: the voter driver (node_propose builds every
 #     block from its mempool, tests/node/val_full) over tests/node/devnet's
 #     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
@@ -80,17 +82,19 @@ awk 'f && /^R / { print substr($2, 3) } /^B [1-9]/ { f = 1 }' "$OUT/mix.txt" | p
 "$OUT/nf" < "$OUT/y.txt" > "$OUT/yseq" 2> /dev/null
 blk "$OUT/yseq" > "$OUT/yseq.blk"
 [ "$(sum all_ok "$OUT/yseq")" = 1201 ] || { echo "Y seq: all_ok is not 1201"; fail=1; }
-for p in 1 2 3; do
-  for win in 16 1024; do
-    TL_PARX=$p TL_PARX_WIN=$win "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
-    ok=$(sum all_ok "$OUT/x"); rep=$(sum parx_rep "$OUT/x"); run=$(sum parx_run "$OUT/x")
-    echo "parx$p win=$win: all_ok=$ok parx_rep=$rep parx_run=$run"
-    blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx$p win=$win: blk lines differ from sequential"; fail=1; }
-    [ "$ok" = 1201 ] || { echo "parx$p win=$win: all_ok wrong"; fail=1; }
-    [ $p != 1 ] || [ "${rep:-0}" -gt 0 ] || { echo "parx1: no records replayed"; fail=1; }
+for wt in 1 0; do
+  for p in 1 2 3; do
+    for win in 16 1024; do
+      TL_PARX=$p TL_PARX_WIN=$win TL_PARX_WAIT=$wt "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+      ok=$(sum all_ok "$OUT/x"); rep=$(sum parx_rep "$OUT/x"); run=$(sum parx_run "$OUT/x"); fk=$(sum parx_forks "$OUT/x")
+      echo "parx$p win=$win wait=$wt: all_ok=$ok parx_rep=$rep parx_run=$run parx_forks=$fk"
+      blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx$p win=$win wait=$wt: blk lines differ from sequential"; fail=1; }
+      [ "$ok" = 1201 ] && [ "$fk" = 1 ] || { echo "parx$p win=$win wait=$wt: all_ok or parx_forks wrong"; fail=1; }
+      [ $p != 1 ] || [ $wt != 1 ] || [ "$rep" = 728 ] || { echo "parx1 wait=1: parx_rep is not 728"; fail=1; }
+    done
   done
 done
-TL_PARX=2 TL_PARX_WIN=64 TL_PAR_CANARY=1 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null

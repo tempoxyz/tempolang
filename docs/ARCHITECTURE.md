@@ -3090,23 +3090,38 @@ Across blocks (post-T8 mainnet averages under one transaction a block, so
 TL_PAR's per-block fork never pays there), a Y import with TL_PARX=<n>
 (1 to 64 workers) runs the transactions of the next TL_PARX_WIN blocks
 (default 1024) ahead of the importer, Block-STM style
-(src-tl/exec/par_ahead.tl). At each window the importer forks the workers
-over its state; in slices of 32 blocks, worker w first recovers the
-senders of the window's transactions g with g % n == w and names each
-one's owner by its sender (first 8 bytes mod n), then, once every worker
-finished the slice, opens each block over its own state (no root) with
-that block's env and runs the transactions it owns in order, recording
-their reads and writes as above and applying each record to its own state,
-so one sender's chain sees itself. The importer takes each window
-transaction through the same committer (import.tl imp_px_exec, headers
-tagged with the window's generation): a record whose reads still match is
-replayed, anything else runs there, so the roots, receipts and gas are the
-sequential ones. The summary gains parx_windows, parx_fork_us, parx_rep,
-parx_run, parx_wait_us, parx_commit_us and parx_local_us.
+(src-tl/exec/par_ahead.tl). The importer forks the workers once, at its
+first window, and copies each window's blocks into a shared staging
+buffer; in slices of 32 blocks, worker w recovers the senders of the
+window's transactions g with g % n == w and names each one's owner by its
+sender (first 8 bytes mod n), and, once every worker finished a slice,
+runs the slice before it: it opens each block over its own state (no
+root, stacked on the window's first) with that block's env and runs the
+transactions it owns in order, recording their reads and writes as above
+with the writes kept in its own state, so one sender's chain sees itself.
+A worker skips the blocks the importer is already past. The workers stay
+on the importer's state without forking again: node/rpc_trace_state.tl
+appends every node write the importer makes to the window's shared write
+log, published at each state_commit (an aborted block's writes are cut
+off); a worker done with window g drops its own writes (state_abort over
+the window's journal) and replays the log of g as it grows, and once the
+importer starts g + 1 it is on the importer's state after g, its tries
+left behind (state_full.tl state_par_settle). Staging buffers and logs
+alternate by window parity, and a log that cannot be followed (a block
+left open, a failed write, a dead worker, a window that ends early) forks
+the workers afresh. The importer takes each window transaction through
+the same committer (import.tl imp_px_exec, headers tagged with the
+window's generation): a record whose reads still match is replayed, a
+transaction whose sender is in but whose record is not runs there at once
+(TL_PARX_WAIT=1 waits for the record instead), anything else runs there,
+so the roots, receipts and gas are the sequential ones. The summary gains
+parx_windows, parx_fork_us (time starting windows), parx_rep, parx_run,
+parx_wait_us, parx_commit_us, parx_local_us and parx_forks.
 tests/node/par/run.sh imports the mixed devnet run as a Y file with 1 to 3
-workers and windows of 16 and 1024 blocks (blk lines identical, all_ok=1201;
-one worker replays all 728 transactions, more workers conflict on that
-run's shared accounts), and TL_PAR_CANARY=1 with two workers breaks it.
+workers and windows of 16 and 1024 blocks, waiting for records and not
+(blk lines identical, all_ok=1201, parx_forks=1; one worker waited for
+replays all 728 transactions, more workers conflict on that run's shared
+accounts), and TL_PAR_CANARY=1 with two workers breaks it.
 
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,

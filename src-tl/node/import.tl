@@ -1661,6 +1661,7 @@ var imp_pa_g: u64;
 var imp_pa_cap: u64;
 var imp_pa_gen: u64;
 var imp_pa_n: u64;
+var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose sender is in but record is not
 
 // The state of tx header h (0 pending).
 fn imp_px_state(h: u64) -> u64 {
@@ -2473,6 +2474,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         if w >= imp_px_nk {
             break;
         }
+        if imp_px_on == 2 && imp_pa_wait == 0 && load64(h + 64) == imp_pa_gen {
+            break;                       // the sender is in, the record is not: run it here
+        }
         i = i + 1;
         if (i & 255) == 0 && imp_px_on == 1 && imp_px_aff == 1 && imp_px_anydead() == 1 && imp_px_state(h) == 0 {
             imp_px_dall = 1;
@@ -2494,7 +2498,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         full = full | imp_px_div[w];
     }
     if load8(imp_px_need + k) == 1 {
-        if st != 0 && st != 3 && load64(h + 24) != 0 {
+        if (st != 0 || (imp_px_on == 2 && load64(h + 64) == imp_pa_gen)) && st != 3 && load64(h + 24) != 0 {
             mem_copy(imp_senders + k * 32, h + 32, 20);
         } else if recover_sender(t, imp_senders + k * 32) != IF_OK {
             return IF_UNAVAILABLE;       // imp_execute recovers it again and reports it
