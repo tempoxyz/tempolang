@@ -41,6 +41,7 @@ var lg_t20_op: u64;
 var lg_t20_pre: u64;        // transfer_from: the allowance was consumed at its load
 var lg_t20_v: u64;          // a word and its 32 bytes (the consumed allowance)
 var lg_t20_z: u64;          // a zero word (a scalar's keys)
+var lg_t20_inp: u64;        // permit: the call's argument words (v, r, s)
 
 // Cache entry i: s, fresh, k0 (word), k1 (word), value (word), value (BE).
 fn lg_t20_ent(i: u64) -> u64 {
@@ -99,7 +100,7 @@ fn lg_t20_find(s: u64, k0: u64, k1: u64) -> u64 {
 // The cells transfer and mint touch, which are the token's storage.
 fn lg_t20_cell(s: u64) -> u64 {
     return s == tlg_tip20_S_balance || s == tlg_tip20_S_paused || s == tlg_tip20_S_roles || s == tlg_tip20_S_allowance
-        || s == tlg_tip20_S_total_supply || s == tlg_tip20_S_supply_cap;
+        || s == tlg_tip20_S_total_supply || s == tlg_tip20_S_supply_cap || s == tlg_tip20_S_permit_nonces;
 }
 
 // The token's storage slot of cell (s, k0, k1) at k32 (tip20/mod.rs's
@@ -114,6 +115,8 @@ fn lg_t20_slot(k32: u64, s: u64, k0: u64, k1: u64) -> u64 {
         hd_map(lg_t20_b + 64, lg_t20_addr(lg_t20_b + 32, k0), 20, T20_ROLES);
         w_to_be(lg_t20_b + 96, 0, k1);
         hd_map2(k32, lg_t20_b + 96, 32, lg_t20_b + 64);
+    } else if s == tlg_tip20_S_permit_nonces {
+        hd_map(k32, lg_t20_addr(lg_t20_b + 32, k0), 20, T20_NONCES);
     } else if s == tlg_tip20_S_total_supply {
         np_slot(k32, T20_TOTAL);
     } else if s == tlg_tip20_S_supply_cap {
@@ -156,6 +159,18 @@ fn lg_t20_extern(s: u64, k0: u64) -> u64 {
             lg_t20_abort = r;
         }
         return 0;
+    } else if s == tlg_tip20_S_block_timestamp {
+        return load64(np_env + BE_TIMESTAMP);
+    } else if s == tlg_tip20_S_permit_signature_ok {
+        // the reference loads the owner's nonce for the digest here: the
+        // program's later reads of it are then free
+        let en = lg_t20_load(tlg_tip20_S_permit_nonces, lg_t20_a, lg_t20_z);
+        if lg_t20_abort != 0 {
+            return 0;
+        }
+        r = np_t20_permit_sig(lg_t20_tok, lg_t20_inp, en + 112);
+    } else if s == tlg_tip20_S_root_key_retired {
+        r = np_retired_root(lg_t20_from);
     } else if s == tlg_tip20_S_reserved_recipient {
         if lg_t20_op == tlg_tip20_O_transfer {
             r = np_kc_authorize(lg_t20_from, lg_t20_tok, lg_t20_amt);
@@ -249,6 +264,9 @@ fn lg_t20_load(s: u64, k0: u64, k1: u64) -> u64 {
             lg_t20_abort = ra;
             return 0;
         }
+        return lg_t20_store(s, k0, k1, v);
+    }
+    if lg_t20_op == tlg_tip20_O_permit && (s == tlg_tip20_S_allowance || s == tlg_tip20_S_permit_nonces) {
         return lg_t20_store(s, k0, k1, v);
     }
     if s == tlg_tip20_S_allowance {
@@ -606,5 +624,46 @@ fn np_t20_burn_blocked_lg(tok: u64, sender20: u64, from20: u64, amount: u64) -> 
     }
     np_out_len = 0;
     return np_t20_ev(tok, np_t_bblk, from20, 0, 1, amount);
+}
+
+// permit(owner, spender, value, deadline, v, r, s) (np_t20_permit), from T8:
+// the program's permit with the signature (np_t20_permit_sig over the
+// owner's cached nonce) and the retired root key as externs.
+fn np_t20_permit_lg(tok: u64, inp: u64) -> u64 {
+    let owner = np_arg_addr(inp, 0);
+    let spender = np_arg_addr(inp, 1);
+    lg_t20_init(tlg_tip20_O_permit, tok, owner, spender, lg_t20_z);
+    lg_t20_inp = inp;
+    let a = lg_t20_a;
+    let i = 0;
+    while i < 4 fuel 4 {
+        w_from_be(a + 32 * i, np_arg(inp, i), 0, 32);
+        i = i + 1;
+    }
+    let e = tlg_tip20_permit(a);
+    if lg_t20_abort != 0 {
+        return lg_t20_abort;
+    }
+    if e == tlg_tip20_E_PermitExpired {
+        return np_rev(E_PERMIT_EXPIRED);
+    }
+    if e == tlg_tip20_E_InvalidSignature {
+        return np_rev(E_INVALID_SIG);
+    }
+    if e == tlg_tip20_E_RootKeyRetired {
+        return np_rev_addr(E_ROOT_RETIRED, owner);
+    }
+    if e == tlg_tip20_E_UnderOverflow {
+        return np_t20_ovf();
+    }
+    if e != 0 {
+        return NP_OOG;               // permit has no other require: unreachable
+    }
+    let r = np_t20_ev(tok, np_t_approval, owner, spender, 2, a + 64);
+    if r != NP_OK {
+        return r;
+    }
+    np_out_len = 0;
+    return NP_OK;
 }
 @legacy;
