@@ -3324,7 +3324,11 @@ every root is still checked while block N+1 executes. At EOF the follower
 waits for it ("async_root checked=<n> bad=<m> first_bad=<block>", wall_ms
 to the last root checked) and counts its blocks as state_ok; a bad root
 exits 44 (in sync mode the replay stops at it; here the executor runs to
-the end of the file first). tests/node/snap section 11 checks the 420
+the end of the file first). The executor's own tries stay stale (its
+dirty marks went to the verifier), so EOF takes the verifier's verdict on
+the last block rather than a root of its own: no deferred_root line, and
+"deferred_root <n> bad" only when the last block's root was the bad one;
+a clean run still writes its end snapshot from the (verified) tables. tests/node/snap section 11 checks the 420
 mainnet blocks of section 8 (every root checked, a flipped header root
 found at 4260) and two canaries (a flipped record bit in the message, a
 flipped header root); the mixed devnet run (tests/node/val_full/mix.txt.gz)

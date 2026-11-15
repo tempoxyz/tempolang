@@ -635,6 +635,12 @@ fn root_settle(num: u64) -> u64 {
         ok = 1;
     }
     imp_root_deferred = 0;
+    root_say(num, ok);
+    return ok;
+}
+
+// "deferred_root <num> ok|bad"; a bad one stops snapshots.
+fn root_say(num: u64, ok: u64) -> u64 {
     w(63);
     put(' ');
     put_num(num);
@@ -644,7 +650,51 @@ fn root_settle(num: u64) -> u64 {
     if ok == 0 {
         snap_bad = 1;
     }
-    return ok;
+    return 0;
+}
+
+// EOF with the async root verifier (D line, or TL_PARX's): wait for it,
+// print "async_root checked=<n> bad=<m> first_bad=<block>" and move its
+// counts into the summary's, then settle the last block's root. The
+// executor's tries stayed stale while the verifier ran (store/
+// trie_async.tl ta_ship clears the dirty marks it ships), so its own root
+// of the state now is not the state's: the verifier's verdict on the last
+// block stands for it, and "deferred_root <num> bad" is printed only when
+// that block's state root was the verifier's bad one. Returns 1 when the
+// verifier found any bad block (exit 44).
+fn root_eof() -> u64 {
+    let ta_was = ta_on;
+    let rq_was = imp_rq;
+    if ta_finish() != 0 {
+        snap_bad = 1;
+    }
+    if ta_was == 1 {
+        // wall_ms runs to the last root checked, not the last block run
+        t_last = fol_now_us();
+        ta_say(0, ta_checked);
+        ta_say(1, ta_bad);
+        ta_say(2, ta_first_bad);
+        put('\n');
+        n_state_ok = n_state_ok + ta_checked;
+        n_state_def = n_state_def - ta_checked;
+        if rq_was == 1 {
+            n_rcpt_ok = n_rcpt_ok + ta_checked;
+            n_bloom_ok = n_bloom_ok + ta_checked;
+        }
+        // a block whose root was not checked is not all ok
+        n_all_ok = n_all_ok - (ta_shipped - ta_checked);
+        if imp_have_parent == 1 && imp_root_deferred == 1 && ta_bad == 1 && ta_first_bad == imp_p_number {
+            root_say(imp_p_number, 0);
+        }
+        imp_root_deferred = 0;
+    }
+    if imp_have_parent == 1 {
+        root_settle(imp_p_number);
+    }
+    if ta_was == 1 && ta_bad != 0 {
+        return 1;
+    }
+    return 0;
 }
 
 // "async_root checked=<n> bad=<m> first_bad=<block>", part k with value v
@@ -2289,11 +2339,12 @@ fn par_fork() -> u64 {
     if pend_n > 0 {
         pend_release(pend_n, 0, b_last, 10);
     }
-    if imp_have_parent == 1 {
-        root_settle(imp_p_number);
-    }
+    let ta_fail = root_eof();
     summary();
     flush();
+    if ta_fail == 1 {
+        exit(44);
+    }
     exit(0);
     return 0;
 }
@@ -2659,35 +2710,12 @@ fn main() -> u64 {
     if pend_n > 0 {
         pend_release(pend_n, 0, b_last, 10);
     }
-    let ta_was = ta_on;
-    let rq_was = imp_rq;
-    if ta_finish() != 0 {
-        snap_bad = 1;
-    }
-    if ta_was == 1 {
-        // wall_ms runs to the last root checked, not the last block run
-        t_last = fol_now_us();
-        ta_say(0, ta_checked);
-        ta_say(1, ta_bad);
-        ta_say(2, ta_first_bad);
-        put('\n');
-        n_state_ok = n_state_ok + ta_checked;
-        n_state_def = n_state_def - ta_checked;
-        if rq_was == 1 {
-            n_rcpt_ok = n_rcpt_ok + ta_checked;
-            n_bloom_ok = n_bloom_ok + ta_checked;
-        }
-        // a block whose root was not checked is not all ok
-        n_all_ok = n_all_ok - (ta_shipped - ta_checked);
-    }
-    if imp_have_parent == 1 {
-        root_settle(imp_p_number);
-    }
+    let ta_fail = root_eof();
     if snap_on == 1 && snap_bad == 0 && imp_have_parent == 1 && snap_last != imp_p_number && held_eof == 0 {
         snap_write(epoch_len);
     }
     summary();
-    if ta_was == 1 && ta_bad != 0 {
+    if ta_fail == 1 {
         flush();
         exit(44);
     }
