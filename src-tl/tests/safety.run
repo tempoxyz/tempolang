@@ -168,3 +168,5 @@ build0 < tests/safety/ok_span.tl
 check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
 build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
+!1 build0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.out
+!1 check0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.report

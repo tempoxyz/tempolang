@@ -64,6 +64,15 @@ var rg_req: [u64; 524288];
 // region, or as the same need on its own parameter.
 var rg_ovf: [u64; 524288];
 var rg_addr: [u8; SF_FN];
+// Per function: whether a caller the checker does not check (@trusted, a
+// @legacy file's) calls it, or nothing in the program does (an entry
+// point); then the sites it proved by a requirement on its own parameters
+// (rg_nd) and the first one's line (rg_dl). An open function's requirement
+// is never proven by its callers, so rg_close counts those sites unproven.
+var rg_open: [u8; SF_FN];
+var rg_inc: [u8; SF_FN];
+var rg_nd: [u64; SF_FN];
+var rg_dl: [u64; SF_FN];
 // Per function: the bytes every return value has mapped (0: unknown),
 // a summary its callers' results get; and, while walking one, the least
 // so far (rg_rmin) or that a return had no region (rg_rbad).
@@ -103,6 +112,55 @@ fn rg_scan_addr() -> u64 {
             }
         }
         t = t + 1;
+    }
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        let k = 0;
+        while k < sf_en[i] fuel SF_MAXE {
+            let j = sf_edge[sf_ef[i] + k];
+            rg_inc[j] = 1;
+            if sf_is_checked(i) == 0 {
+                rg_open[j] = 1;
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_fl fuel SF_FN {
+        if rg_inc[i] == 0 {
+            rg_open[i] = 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A site of function sf_cur just proven by a requirement on one of its
+// parameters (which its callers then prove).
+fn rg_defer() -> u64 {
+    if sf_quiet {
+        return 0;
+    }
+    if rg_nd[sf_cur] == 0 {
+        rg_dl[sf_cur] = tok_line[tp - 1];
+    }
+    rg_nd[sf_cur] = rg_nd[sf_cur] + 1;
+    return 0;
+}
+
+// After every walk: a checked open function's sites proven by requirements
+// are unproven (error 65 at the first), since some caller never proves
+// them. (Inference, sf_infer, keeps an unchecked function with such sites
+// only when every caller is itself inferred.)
+fn rg_close() -> u64 {
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        if rg_open[i] && rg_nd[i] != 0 && sf_is_checked(i) {
+            sf_nun[i] = sf_nun[i] + rg_nd[i];
+            sf_viol(65, rg_dl[i]);
+        }
+        i = i + 1;
     }
     return 0;
 }
@@ -224,6 +282,7 @@ fn rg_need(r: u64, n: u64) -> u64 {
     if rg_req[x] < n {
         rg_req[x] = n;
     }
+    rg_defer();
     return 0;
 }
 
@@ -297,6 +356,7 @@ fn rg_add_ok() -> u64 {
         if rg_ovf[x] < rg_xv {
             rg_ovf[x] = rg_xv;
         }
+        rg_defer();
     }
     if rg_xk != RG_NONE {
         rg_nadd = rg_nadd + 1;
@@ -334,6 +394,7 @@ fn rg_ovf_ok(a: u64, q: u64) -> u64 {
         if rg_ovf[x] < rg_av[a] + q {
             rg_ovf[x] = rg_av[a] + q;
         }
+        rg_defer();
         return 1;
     }
     return 0;

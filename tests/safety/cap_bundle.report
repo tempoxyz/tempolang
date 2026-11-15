@@ -22,8 +22,3 @@ fn test_admit line 514 cost 2064945 traps 12 unproven 10 raw 0
 fn main line 524 cost 6670874 traps 1 unproven 0 raw 0
 summary fns 22 bounded 22 recursive 0 unbounded 0 bound_attr 10 total_attr 8 traps 170 unproven 63 raw 3 alloc_fns 0 run_reach 16 alloc_in_run 0 violations 0
 region: 15 raw sites and 15 additions proven, 37 call sites checked, 6 functions with requirements
-infer ring_init line 76
-infer ring_pop line 103
-infer ring_len line 114
-infer ring_full line 118
-infer: 4 functions, 28 lines

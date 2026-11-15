@@ -2214,6 +2214,7 @@ fn sf_check() -> u64 {
         }
         k = k + 1;
     }
+    rg_close();
     // Each function's depth guard is a trap site, proven unless it is on
     // a cycle without a proven @rec depth (its callers' depth is their own
     // guards' business); a @total function on such a cycle is 67.
@@ -2262,6 +2263,9 @@ fn sf_infer() -> u64 {
         sf_inf[i] = sf_own_ok(i);
         if (sf_attr[fl_sym[i]] & SF_A_TRUSTED) != 0 {
             sf_inf[i] = 2;
+        } else if rg_nd[i] != 0 && rg_inc[i] == 0 && sf_is_checked(i) == 0 {
+            // Sites proven by requirements no caller proves.
+            sf_inf[i] = 0;
         }
         i = i + 1;
     }
@@ -2278,6 +2282,20 @@ fn sf_infer() -> u64 {
                         sf_inf[i] = 0;
                         ch = 1;
                         k = sf_en[i];
+                    }
+                    k = k + 1;
+                }
+            }
+            if sf_inf[i] != 1 {
+                // A function with sites proven by requirements stays
+                // inferred only while every caller is (so is checked once
+                // marked): not this one.
+                let k = 0;
+                while k < sf_en[i] fuel SF_MAXE {
+                    let j = sf_edge[sf_ef[i] + k];
+                    if sf_inf[j] == 1 && rg_nd[j] != 0 && sf_is_checked(j) == 0 {
+                        sf_inf[j] = 0;
+                        ch = 1;
                     }
                     k = k + 1;
                 }
