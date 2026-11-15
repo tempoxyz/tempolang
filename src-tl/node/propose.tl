@@ -2445,8 +2445,11 @@ fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // write set length, 32 view, 40 parent view, 48 epoch, 56 timestamp, 64
 // build ms, 72 selection ms, 80 execution ms, 88 transactions, 96 cap, 104
 // parent digest, 136 block digest, 168 blocks the child ran with TL_PAR
-// workers, 176 records it replayed, 184 txs it ran itself; the block at
-// PR_FX_HDR, the write set at PR_FX_HDR + PR_FX_RAW.
+// workers, 176 records it replayed, 184 txs it ran itself, 192 / 200 /
+// 208 its pr_xns / pr_zns / pr_mns after its build (the child's measures
+// would die with it: pr_fx_est keeps them, so the selection cap fits what
+// the children's parallel builds take, not the last inline build); the
+// block at PR_FX_HDR, the write set at PR_FX_HDR + PR_FX_RAW.
 const PR_FX_SZ = 134217728;
 const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
@@ -2460,8 +2463,26 @@ var vt_n_spec_forks: u64;          // children started
 var vt_n_spec_waits: u64;          // proposals that waited for their child
 var vt_n_spec_lost: u64;           // children that failed or were not waited for
 
+// The finished child's work estimates (state 2 or 3: it wrote them before
+// its state), each kept when it measured one.
+fn pr_fx_est() -> u64 {
+    let h = pr_fx;
+    if h == 0 || load64(h) != pr_fx_gen || load64(h + 8) == 1 {
+        return 0;
+    }
+    if load64(h + 192) > 0 {
+        pr_xns = load64(h + 192);
+        pr_zns = load64(h + 200);
+    }
+    if load64(h + 208) > 0 {
+        pr_mns = load64(h + 208);
+    }
+    return 1;
+}
+
 fn pr_fx_reap() -> u64 {
     if pr_fx_pid != 0 {
+        pr_fx_est();
         syscall6(62, pr_fx_pid, 9, 0, 0, 0, 0);    // kill, SIGKILL
         syscall6(61, pr_fx_pid, 0, 0, 0, 0, 0);    // wait4
         pr_fx_pid = 0;
@@ -2482,6 +2503,9 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     store64(h + 168, imp_px_blocks - pb);
     store64(h + 176, imp_px_rep - pp);
     store64(h + 184, imp_px_run - pn);
+    store64(h + 192, pr_xns);
+    store64(h + 200, pr_zns);
+    store64(h + 208, pr_mns);
     if r == 1 && vt_extra_n == 0 {
         let s = vt_find(h + 136);
         if s != VT_NONE && vt_st[s] == VT_VALID && vt_len[s] <= PR_FX_RAW {
