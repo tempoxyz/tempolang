@@ -419,7 +419,7 @@ fn nd_share(gpath: u64, spath: u64) -> u64 {
         i = i + 1;
     }
     cwv_init(nsb, 5);
-    cws_poly(poly, t);
+    cws_poly(poly, 96 * t, t);
     let a = arena_alloc(96);
     let b = arena_alloc(96);
     cws_share_pk(idx, a);
@@ -501,7 +501,7 @@ fn nd_replay(cap: u64, expf: u64) -> u64 {
         if t == 80 {
             nd_tok2();
             let pn = nd_unhex(nd_ts, nd_tl, poly);
-            cws_poly(poly, pn / 96);
+            cws_poly(poly, 96 * (pn / 96), pn / 96);
             have_poly = 1;
             continue;
         }

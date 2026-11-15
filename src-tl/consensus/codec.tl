@@ -48,6 +48,15 @@ var cw_sok: u64;
 // No buffer offset reaches 2^62: the guards below on it halt (rt_fatal 70).
 const CW_BIG = 4611686018427387904;
 
+// [b + off, b + off + len) of the m-byte b, as a span.
+@trusted("b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them") @span(b, m, return, len) fn cw_win(b: u64, m: u64, off: u64, len: u64) -> u64 {
+    if off > m || m - off < len {
+        rt_fatal(70);
+        return 0;
+    }
+    return b + off;
+}
+
 fn cw_init() -> u64 {
     if cw_zero == 0 {
         cw_zero = mem_alloc8(64);

@@ -243,6 +243,7 @@ var vd_nxt_dig: u64;
 var vd_bound: u64;
 var vd_t: u64;
 var vd_poly: u64;
+var vd_pcn: u64;
 var vd_hasshare: u64;
 var vd_pmap: [u64; 16];
 @capacity(NP_MAX, drop) var vd_npeer: u64;
@@ -1772,6 +1773,16 @@ fn vd_track(s: u64, n: u64) -> u64 {
 // certificate assembly, the DKG round, a fresh voter instance and its
 // journal. restoring = 1 at start-up (the passive start rules apply), 0 at
 // a boundary (vote from view 1 when we hold a share).
+// vd_poly as the n-byte span ep_outcome checked: vd_poly / vd_pcn are
+// ep_o_coef / ep_o_cn, copied together in vd_enter (their only assignment).
+@trusted("vd_poly / vd_pcn are ep_coef's ep_o_coef / ep_o_cn copied together in vd_enter (their only assignment), inside the outcome vd_cur keeps mapped for the epoch; halts unless n is vd_pcn and nonzero") @span(return, n) fn vd_poly_of(n: u64) -> u64 {
+    if n != vd_pcn || n == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return vd_poly;
+}
+
 fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64 {
     if ep_outcome(vd_cur, vd_curn) != 1 || ep_o_nplayers > NP_MAX {
         vd_die(30);
@@ -1795,6 +1806,7 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     node_floor(epoch);
     ep_cpy(vd_bound, bound, 32);
     vd_poly = ep_o_coef;
+    vd_pcn = ep_o_cn;
     vd_t = ep_o_t;
     vd_ident = vd_poly;
     let n = ep_o_nplayers;
@@ -1828,12 +1840,13 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
         i = i + 1;
     }
     // the DKG round of this epoch (dealers = its players)
-    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly, vd_t, pset, n, ep_o_next, ep_o_nnext, 1);
+    let vcn = vd_pcn;
+    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly_of(vcn), vcn, vd_t, pset, n, ep_o_next, ep_o_nnext, 1);
     vd_rescan_logs(epoch);
     if ep_outcome(vd_cur, vd_curn) != 1 {
         vd_die(30);
     }
-    cws_poly(vd_poly, vd_t);
+    cws_poly(vd_poly_of(vcn), vcn, vd_t);
     cws_have_sk = 0;
     vd_hasshare = 0;
     // members' share keys are computed when a vote of theirs is first
