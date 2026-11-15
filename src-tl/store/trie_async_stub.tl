@@ -1,0 +1,22 @@
+// Asynchronous state root stubs for follower builds without the full state
+// (store/trie_async.tl needs store/state.tl): an A line is refused (exit 8).
+
+var ta_on: u64;
+var ta_canary: u64;
+var ta_shipped: u64;
+var ta_checked: u64;
+var ta_bad: u64;
+var ta_first_bad: u64;
+
+fn ta_start() -> u64 {
+    exit(8);
+    return 1;
+}
+
+fn ta_ship(num: u64, root32: u64) -> u64 {
+    return 0;
+}
+
+fn ta_finish() -> u64 {
+    return 0;
+}

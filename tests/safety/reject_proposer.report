@@ -1,4 +1,4 @@
-fn propose line 13 cost 500006 traps 6 unproven 4 raw 0 run @run @bound=5000
-fn main line 27 cost 503012 traps 6 unproven 0 raw 0
+fn propose line 13 cost 5006 traps 6 unproven 2 raw 0 run @run @bound=5000
+fn main line 27 cost 8012 traps 6 unproven 0 raw 0
 violation 62 line 13
-summary fns 2 bounded 2 recursive 0 unbounded 0 bound_attr 1 total_attr 0 traps 12 unproven 4 raw 0 alloc_fns 0 run_reach 1 alloc_in_run 0 violations 1
+summary fns 2 bounded 2 recursive 0 unbounded 0 bound_attr 1 total_attr 0 traps 12 unproven 2 raw 0 alloc_fns 0 run_reach 1 alloc_in_run 0 violations 1
