@@ -55,7 +55,7 @@
 //                                "resolver: block store N/BYTES cut C ms
 //                                T" on stderr); without it only the ring
 //                                and notarizations serve
-//   rv_cert(m, n)                a verified channel-1 certificate (tag and
+//   rv_cert(ok, m, n)            a verified channel-1 certificate (tag and
 //                                body): notarizations are kept by view,
 //                                finalizations stored with their block
 //   rv_tick(now)                 time out requests (another peer is asked
@@ -532,7 +532,11 @@ fn rv_body_ok(b: u64, n: u64) -> BodyOk {
 
 // A checked block's finalization length (what rv_fin_split and
 // rv_split_notar hand on).
+// rv_fs_ok: the BodyOk of the last such split that returned non-zero.
+var rv_fs_ok: BodyOk;
+
 @total fn rv_ncl_ok(ok: BodyOk, ncl: u64) -> u64 {
+    rv_fs_ok = ok;
     return ncl;
 }
 
@@ -994,8 +998,9 @@ fn rv_persist(d: u64, b: u64, n: u64, c: u64, cl: u64) -> u64 {
     return 0;
 }
 
-// A verified certificate, as channel 1 carries it (tag, then the body).
-fn rv_cert(m: u64, n: u64) -> u64 {
+// A verified certificate, as channel 1 carries it (tag, then the body):
+// its CertOk comes only from consensus/verify.tl (cwv_cert, cwv_known).
+fn rv_cert(ok: CertOk, m: u64, n: u64) -> u64 {
     if n < 2 {
         return 0;
     }
@@ -1917,9 +1922,23 @@ fn rv_sy_fail(s: u64, now: u64) -> u64 {
         rv_sy_fail(s, now);
         return 1;
     }
-    rv_cpy(rv_sy_buf + RV_SY_SLOT * s, m + rv_off, rv_len);
+    let bok = rv_fs_ok;
+    if bok == 0 {
+        rv_sy_bad = rv_sy_bad + 1;
+        rv_sy_shun_peer(s);
+        rv_sy_fail(s, now);
+        return 1;
+    }
+    return rv_sy_keep_fin(bok, s, m + rv_off, ncl, rv_len, now);
+}
+
+// A finalization and its block (ncl and n - ncl bytes at m) for slot s,
+// the block checked against its header (rv_fin_split).
+fn rv_sy_keep_fin(ok: BodyOk, s: u64, m: u64, ncl: u64, n: u64, now: u64) -> u64 {
+    rv_cpy(rv_sy_buf + RV_SY_SLOT * s, m, n);
+    rv_sy_bok[s] = ok;
     rv_sy_scl[s] = ncl;
-    rv_sy_sbl[s] = rv_len - ncl;
+    rv_sy_sbl[s] = n - ncl;
     rv_sy_st[s] = 3;
     rv_sy_hat[s] = now;
     rv_sy_got = rv_sy_got + 1;
@@ -1927,8 +1946,13 @@ fn rv_sy_fail(s: u64, now: u64) -> u64 {
 }
 
 // A block by digest (slot s) that passed its checks, into its slot.
+// Each slot's BodyOk, written with its state 3 (a block that passed), so a
+// slot in state 3 holds the token of the block in it.
+var rv_sy_bok: [BodyOk; RV_SY_W];
+
 fn rv_sy_keep(ok: BodyOk, s: u64, b: u64, n: u64, now: u64) -> u64 {
     rv_cpy(rv_sy_buf + RV_SY_SLOT * s, b, n);
+    rv_sy_bok[s] = ok;
     rv_sy_scl[s] = 0;
     rv_sy_sbl[s] = n;
     rv_sy_st[s] = 3;
@@ -2044,6 +2068,14 @@ var rv_sy_rgap: u64;
     return 1;
 }
 
+// The block at base (slot s) into the store, with cl bytes of its
+// finalization (0: as an ancestor); only a block that passed its body
+// check (a BodyOk) is stored on the catch-up path.
+@run fn rv_sy_store(ok: BodyOk, s: u64, cl: u64) -> u64 {
+    let p = rv_sy_buf + RV_SY_SLOT * s;
+    return bs_put(rv_sy_base, rv_sy_dig + 32 * s, p, cl, p + rv_sy_scl[s], rv_sy_sbl[s]);
+}
+
 @run fn rv_sy_done(ok: u64, now: u64) -> u64 {
     let s = rv_sy_base % RV_SY_W;
     if rv_sy_on == 0 || rv_sy_st[s] != 3 {
@@ -2055,8 +2087,12 @@ var rv_sy_rgap: u64;
         rv_sy_fail(s, now);
         return 0;
     }
-    let p = rv_sy_buf + RV_SY_SLOT * s;
-    if bs_put(rv_sy_base, rv_sy_dig + 32 * s, p, rv_sy_scl[s], p + rv_sy_scl[s], rv_sy_sbl[s]) == 1 {
+    let bok = rv_sy_bok[s];
+    if bok == 0 {
+        rv_sy_fail(s, now);
+        return 0;
+    }
+    if rv_sy_store(bok, s, rv_sy_scl[s]) == 1 {
         rv_fstored = rv_fstored + 1;
     }
     rv_bf_stored(rv_sy_base);
@@ -2104,7 +2140,12 @@ fn rv_sy_done_anc(now: u64) -> u64 {
         return 0;
     }
     let p = rv_sy_buf + RV_SY_SLOT * s;
-    bs_put(rv_sy_base, rv_sy_dig + 32 * s, p, 0, p + rv_sy_scl[s], rv_sy_sbl[s]);
+    let bok = rv_sy_bok[s];
+    if bok == 0 {
+        rv_sy_fail(s, now);
+        return 0;
+    }
+    rv_sy_store(bok, s, 0);
     if rv_sy_scl[s] == 0 {
         // a gap block: no finalization to check later
     } else if rv_sy_scl[s] <= RV_DV_CL {
