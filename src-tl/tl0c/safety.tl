@@ -1486,6 +1486,25 @@ fn sf_guard_scan(i: u64, b: u64, e: u64) -> u64 {
 // Every assignment to a guarded block's var in a run-reachable function
 // (a local of its name, to its block's end, aside): in a guarded block on it or an @once
 // region (74).
+// A @rec function's depth is its first parameter as the caller passed it:
+// the body never declares a local of its name or assigns it (69), so the
+// `depth - 1` at each call around the cycle is the parameter's.
+fn sf_rec_p0_fixed(bs: u64, be: u64) -> u64 {
+    if bs == 0 || be >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let t = bs;
+    while t < be fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_val[t] == sf_p0 && !sf_isp(t - 1, P_DOT) {
+            if sf_iskw(t - 1, S_LET) || sf_isp(t + 1, P_EQ) {
+                sf_viol(69, tok_line[t]);
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
 fn sf_guard_assigns() -> u64 {
     let i = 0;
     while i < n_fl fuel SF_FN {
@@ -4269,6 +4288,9 @@ fn sf_walk(i: u64) -> u64 {
     let c = sf_sadd(sf_unit, sf_block());
     let bdv = sf_dvx;
     let be = tp;
+    if (sf_attr[s] & SF_A_REC) != 0 {
+        sf_rec_p0_fixed(bs, be);
+    }
     if sf_lastx == 0 {
         // Falling off the end.
         sf_crlo = 0;
