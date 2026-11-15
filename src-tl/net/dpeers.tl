@@ -325,6 +325,16 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     return 0;
 }
 
+// Word i of src into word i of dst, both n-byte spans.
+@trusted("halts unless word i (bytes 8i..8i+8) lies inside the n-byte spans dst and src") @span(dst, n, src, n) fn dw_cpw(dst: u64, src: u64, n: u64, i: u64) -> u64 {
+    if i >= n / 8 {
+        rt_fatal(70);
+        return 0;
+    }
+    store64(dst + i * 8, load64(src + i * 8));
+    return 0;
+}
+
 // dst = src[0..n] (dst <= src or apart: a forward copy).
 @span(dst, n, src, n) fn dw_mv(dst: u64, src: u64, n: u64) -> u64 {
     let w = n / 8;
@@ -335,7 +345,7 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     }
     let i = 0;
     while i < w fuel 1099511627776 {
-        mem_st64(dst, w, i, mem_ld64(src, w, i));
+        dw_cpw(dst, src, n, i);
         i = i + 1;
     }
     let r = n & 7;
