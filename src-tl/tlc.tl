@@ -199,7 +199,7 @@ var tlc_r: u64;
 
 @trusted("raw load of field off of the diagnostic record tlc_r points to") fn tlc_f(off: u64) -> u64 {
     let r = tlc_r;
-    if r > 140737488355328 || off > 4096 {
+    if r > 140737488355328 || off > CK_REC_WORDS * 8 - 8 {
         fail(K_LIMIT, 0);
     }
     return load64(r + off);
