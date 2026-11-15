@@ -122,6 +122,9 @@ var pax_sp: [u8; 32] = "/sys/devices/system/cpu/cpu";
 var pax_st: [u8; 32] = "/topology/thread_siblings_list";
 var pax_sc: [u8; 32] = "/topology/core_siblings_list";
 var pax_ts: [u8; 16];        // nanosleep
+var pax_k6: [u8; 16] = "TL_PARX_D=";
+var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers
+var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed
 
 // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write: 0 on failure.
 fn pax_shm(n: u64) -> u64 {
@@ -374,6 +377,7 @@ fn pax_init() -> u64 {
     imp_pa_wait = imp_px_getenv(b, n, bufaddr(pax_k3), 13, 0);
     let pin = imp_px_getenv(b, n, bufaddr(pax_k4), 12, 1);
     let smt = imp_px_getenv(b, n, bufaddr(pax_k5), 12, 0);
+    pax_d = imp_px_getenv(b, n, bufaddr(pax_k6), 10, 1);
     if pax_win == 0 {
         pax_win = 1;
     }
@@ -400,6 +404,44 @@ fn pax_init() -> u64 {
     pax_lgm = l;
     pax_w = w;
     return 0;
+}
+
+// 1 when TL_PARX runs with the state roots on another core (TL_PARX_D,
+// default 1): drivers/node_follow.tl then starts the D line's verifier
+// before the first window of a replay (Q line) unless a D line did. Only
+// while a core is left beside the committer's and the workers' (placed:
+// a CPU the committer may run on outside its own core; unplaced: two CPUs
+// more than workers), since a verifier that takes a worker's core costs
+// more than it saves.
+fn pax_droots() -> u64 {
+    if pax_w == 0 || pax_d == 0 {
+        return 0;
+    }
+    if pax_pin == 1 {
+        let c = 0;
+        while c < PAX_NCPU fuel PAX_NCPU {
+            if pax_bit(bufaddr(pax_cm), c) == 1 && pax_bit(bufaddr(pax_sm), c) == 0 {
+                return 1;
+            }
+            c = c + 1;
+        }
+        return 0;
+    }
+    let m = bufaddr(pax_dm);
+    pax_zero(m);
+    if slt(syscall6(204, 0, 128, m, 0, 0, 0), 1) == 1 {
+        return 0;
+    }
+    let na = 0;
+    let c = 0;
+    while c < PAX_NCPU fuel PAX_NCPU {
+        na = na + pax_bit(m, c);
+        c = c + 1;
+    }
+    if na < pax_w + 2 {
+        return 0;
+    }
+    return 1;
 }
 
 // Workers (0: off), the most blocks a window takes, the slots the driver

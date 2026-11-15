@@ -3574,6 +3574,18 @@ TL_PARX=12 (12 workers on 5 CPUs, the box's crowded cores in small) 1,222
 against 1,841 (4 workers placed), and 1,494 with TL_PARX_PIN=0 (12
 workers, the naps alone); TL_PARX=4 1,690 against 1,812.
 
+In a replay (a Q line), TL_PARX also takes the state roots off the
+committer: before the first window the follower starts the D line's
+verifier (store/trie_async.tl), as if a D line had come first, when a core
+is left beside the committer's and the workers' (placed: a CPU the
+committer may run on outside its own core; unplaced: two CPUs more than
+workers), unless a D line did or TL_PARX_D=0; a verifier that took a
+worker's core would cost more than it saves. Without it the committer
+computes every root itself (about 12 us of its 27 us per replayed
+transaction on Moderato) and stays the ceiling from 8 cores. Blk lines
+outside a replay keep their inline roots, so tests/node/par/run.sh is
+unchanged.
+
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,
 once all of them ran their transactions, lists the keys its records wrote

@@ -861,7 +861,7 @@ var yf_s: u64;              // yf_buf[yf_s..yf_e) holds unread file bytes
 var yf_e: u64;
 var yf_eof: u64;
 var yf_tail: u64;           // Y tail: idle microseconds before the end (0: none)
-var yf_ts: u64;             // arena 16: nanosleep
+var yf_ts: u64;             // arena 64: nanosleep, then a root
 
 // Tail mode: 1 while the file may still grow (it grew within tail of idle0,
 // the time it was first found not to have grown), after a 1 ms sleep; 0 at
@@ -1436,7 +1436,7 @@ fn ys_worker() -> u64 {
     ys_ts = arena_alloc(16);
     ys_st = arena_alloc(8);
     ys_tmp = arena_alloc(64);
-    yf_ts = arena_alloc(16);
+    yf_ts = arena_alloc(64);
     let m = syscall6(9, 0, ys_len, 3, 16385, ys_arg[0], 0);
     if m > 18446744073709547520 || ys_n == 0 || ys_ahead == 0 || ys_ffd == 0 {
         syscall6(231, 1, 0, 0, 0, 0, 0);
@@ -1679,7 +1679,7 @@ fn yf_import() -> u64 {
     // optional: tail seconds (the file may still be growing)
     yf_tail = get_dec() * 1000000;
     if yf_ts == 0 {
-        yf_ts = arena_alloc(16);
+        yf_ts = arena_alloc(64);
     }
     yf_fd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
     if slt(yf_fd, 0) == 1 {
@@ -1700,6 +1700,17 @@ fn yf_import() -> u64 {
         cnt = pe - imp_p_number % pe;
     }
     pax_init();
+    if pax_droots() == 1 && ta_on == 0 && quiet == 1 && pe == 0 && pipe_child == 0 {
+        // TL_PARX in replay mode (Q line: per-block verdicts only for bad
+        // blocks): the state roots on another core (the D line's verifier,
+        // store/trie_async.tl) unless TL_PARX_D=0 or a D line started it
+        prestate_reset();
+        state_root(yf_ts + 16);
+        flush();
+        if ta_start() == 0 {
+            imp_root_every = 4611686018427387904;
+        }
+    }
     ys_blocks = 0;
     ys_fall = 0;
     ys_wait = 0;
