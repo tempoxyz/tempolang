@@ -1853,6 +1853,7 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
 
 // Worker w: its txs, then exit without flushing anything.
 fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL: a killed committer takes its workers
     if_txquiet = 1;
     if imp_px_aff == 1 {
         return imp_px_child_aff(w, txs, n, env);
@@ -1899,6 +1900,31 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
 }
 
 // Forks the workers; 0 when none could start.
+// A forked process that executes blocks of its own (propose.tl's
+// speculative build child) takes a fresh shared mapping, so its workers'
+// records never meet those of the blocks its parent verifies meanwhile,
+// and forgets the parent's workers (never its to reap).
+fn imp_px_own() -> u64 {
+    if imp_px_w == 0 {
+        return 0;
+    }
+    let sz = PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG;
+    let m = syscall6(9, 0, sz, 3, 16417, 18446744073709551615, 0);
+    syscall6(11, imp_px_mem, sz, 0, 0, 0, 0);    // munmap the parent's
+    if m > 18446744073709547520 {
+        imp_px_w = 0;            // no mapping: this process runs blocks alone
+        return 0;
+    }
+    imp_px_mem = m;
+    let w = 0;
+    while w < PX_MAXW fuel PX_MAXW {
+        imp_px_pid[w] = 0;
+        w = w + 1;
+    }
+    imp_px_nk = 0;
+    return 0;
+}
+
 fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     let k = 0;
     while k < n fuel IMP_MAX_TX {

@@ -2444,8 +2444,9 @@ fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // generation, 8 state (1 building, 2 done, 3 failed), 16 block length, 24
 // write set length, 32 view, 40 parent view, 48 epoch, 56 timestamp, 64
 // build ms, 72 selection ms, 80 execution ms, 88 transactions, 96 cap, 104
-// parent digest, 136 block digest; the block at PR_FX_HDR, the write set
-// at PR_FX_HDR + PR_FX_RAW.
+// parent digest, 136 block digest, 168 blocks the child ran with TL_PAR
+// workers, 176 records it replayed, 184 txs it ran itself; the block at
+// PR_FX_HDR, the write set at PR_FX_HDR + PR_FX_RAW.
 const PR_FX_SZ = 134217728;
 const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
@@ -2471,9 +2472,16 @@ fn pr_fx_reap() -> u64 {
 // The child: builds and reports, then exits.
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);               // PR_SET_PDEATHSIG, SIGKILL
+    imp_px_own();                                  // TL_PAR: its own workers' mapping
     let h = pr_fx;
     let st = 3;
+    let pb = imp_px_blocks;
+    let pp = imp_px_rep;
+    let pn = imp_px_run;
     let r = pr_propose(parent, view, ts_ms, h + 136);
+    store64(h + 168, imp_px_blocks - pb);
+    store64(h + 176, imp_px_rep - pp);
+    store64(h + 184, imp_px_run - pn);
     if r == 1 && vt_extra_n == 0 {
         let s = vt_find(h + 136);
         if s != VT_NONE && vt_st[s] == VT_VALID && vt_len[s] <= PR_FX_RAW {
@@ -2560,6 +2568,9 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         vt_n_spec_lost = vt_n_spec_lost + 1;
         return 0;
     }
+    imp_px_blocks = imp_px_blocks + load64(h + 168);    // the child's TL_PAR counts
+    imp_px_rep = imp_px_rep + load64(h + 176);
+    imp_px_run = imp_px_run + load64(h + 184);
     let dig = h + 136;
     node_block(dig, h + PR_FX_HDR, load64(h + 16));
     let s = vt_find(dig);

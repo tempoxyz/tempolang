@@ -182,6 +182,7 @@ var vg_sp_pview: u64;
 var vg_sp_epoch: u64;
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
+var vg_m_px: [u8; 32] = " par blocks/rep/run ";      // with TL_PAR: verified, rebuilt and built (children's included)
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
 
@@ -359,6 +360,14 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vt_n_spec_waits);
         na_eput('/');
         na_enum(vt_n_spec_lost);
+    }
+    if imp_px_w != 0 {
+        na_eputs(bufaddr(vg_m_px));
+        na_enum(imp_px_blocks);
+        na_eput('/');
+        na_enum(imp_px_rep);
+        na_eput('/');
+        na_enum(imp_px_run);
     }
     na_eput(10);
     na_eflush();
