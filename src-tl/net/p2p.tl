@@ -28,43 +28,73 @@ var pp_sub: u64;
 var pp_pos: u64;
 var pp_err: u64;
 
+// Writes v at out (at most 10 bytes): its length.
 fn pp_put_varint(out: u64, v: u64) -> u64 {
     let k = 0;
     let x = v;
-    while x >= 128 fuel 10 {
-        store8(out + k, (x & 127) | 128);
+    // nine 7-bit groups leave x below 2: k < 9 never ends the loop early
+    while k < 9 && x >= 128 fuel 10 {
+        mem_st8(out, 10, k, (x & 127) | 128);
         x = x >> 7;
         k = k + 1;
     }
-    store8(out + k, x);
-    return k + 1;
+    if k < 10 && x < 128 {
+        mem_st8(out, 10, k, x);
+        return k + 1;
+    }
+    rt_fatal(70);
+    return 0;
 }
 
 fn pp_data(out: u64, ch: u64, msg: u64, n: u64) -> u64 {
-    store8(out, 0);
-    let k = 1 + pp_put_varint(out + 1, ch);
-    k = k + pp_put_varint(out + k, n);
+    if n > 4294967296 {
+        // the copy's fuel ran out
+        rt_fatal(70);
+        return 0;
+    }
+    mem_st8(out, 1, 0, 0);
+    let k1 = pp_put_varint(mem_at(out, 1, 1), ch);
+    if k1 > 10 {
+        rt_fatal(70);
+        return 0;
+    }
+    let k = 1 + k1;
+    let k2 = pp_put_varint(mem_at(out, 32, k), n);
+    if k2 > 10 {
+        rt_fatal(70);
+        return 0;
+    }
+    k = k + k2;
+    let dst = mem_at(out, 32, k);
     let i = 0;
     while i < n fuel 4294967296 {
-        store8(out + k + i, load8(msg + i));
+        mem_st8(dst, n, i, mem_ld8(msg, n, i) & 255);
         i = i + 1;
     }
     return k + n;
 }
 
 fn pp_ping(out: u64) -> u64 {
-    store8(out, 1);
+    mem_st8(out, 1, 0, 1);
     return 1;
 }
 
 // Canonical varint of at most bits bits at buf[pp_pos..n]; pp_err = 1 when bad.
-fn pp_varint(buf: u64, n: u64, bits: u64) -> u64 {
+@pre(bits <= 64) fn pp_varint(buf: u64, n: u64, bits: u64) -> u64 {
     pp_err = 1;
     let v = 0;
     let shift = 0;
-    while pp_pos < n fuel 10 {
-        let b = load8(buf + pp_pos);
-        pp_pos = pp_pos + 1;
+    let p = pp_pos;
+    let it = 0;
+    // shift grows by 7 up to bits: at most 10 bytes
+    while it < 10 && p < n fuel 10 {
+        if shift >= bits {
+            rt_fatal(70);
+            return 0;
+        }
+        let b = mem_ld8(buf, n, p);
+        p = p + 1;
+        pp_pos = p;
         if shift > 0 && b == 0 {
             return 0;
         }
@@ -81,6 +111,7 @@ fn pp_varint(buf: u64, n: u64, bits: u64) -> u64 {
         if shift >= bits {
             return 0;
         }
+        it = it + 1;
     }
     return 0;
 }
@@ -89,7 +120,7 @@ fn pp_decode(buf: u64, n: u64, max: u64) -> u64 {
     if n == 0 {
         return 0;
     }
-    let t = load8(buf);
+    let t = mem_ld8(buf, n, 0);
     if t == 1 {
         pp_kind = 1;
         return n == 1;
@@ -104,11 +135,16 @@ fn pp_decode(buf: u64, n: u64, max: u64) -> u64 {
         return 0;
     }
     let len = pp_varint(buf, n, 32);
-    if pp_err != 0 || len > max || n - pp_pos != len {
+    let p = pp_pos;
+    if p > n {
+        rt_fatal(70);
+        return 0;
+    }
+    if pp_err != 0 || len > max || n - p != len {
         return 0;
     }
     pp_ch = ch;
-    pp_off = pp_pos;
+    pp_off = p;
     pp_len = len;
     return 1;
 }
@@ -119,9 +155,13 @@ fn pp_mux(buf: u64, n: u64) -> u64 {
     if pp_err != 0 {
         return 0;
     }
+    let p = pp_pos;
+    if p > n {
+        rt_fatal(70);
+        return 0;
+    }
     pp_sub = s;
-    pp_off = pp_pos;
-    pp_len = n - pp_pos;
+    pp_off = p;
+    pp_len = n - p;
     return 1;
 }
-@legacy;
