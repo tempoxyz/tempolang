@@ -2478,6 +2478,25 @@ fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
     return U_CAP;
 }
 
+// The hashes of the block just sealed (digest d32: pr_block wrote the
+// pr_sel entries' bytes, in order) from its mempool entries (mp_h, each
+// keccak256 of the bytes it holds), so committing it hashes none again
+// (node/voter.tl vt_th_fill).
+fn pr_th_keep(d32: u64) -> u64 {
+    let e = vt_th_new(d32, pr_nsel);
+    if e == VT_THN {
+        return 0;
+    }
+    let m = vt_th_mem[e];
+    let k = 0;
+    while k < pr_nsel fuel PR_MAXTX {
+        mem_copy(m + k * 32, mp_h + pr_sel[k] * 32, 32);
+        k = k + 1;
+    }
+    vt_th_ok[e] = 1;
+    return 1;
+}
+
 // Seals the block built (pr_sel, roots in pr_*): 1 valid (digest at out),
 // else 0 with vt_propose_code set. An execution that struck no transaction
 // executed exactly the sealed block on the parent, so its roots are the
@@ -2508,6 +2527,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
                 if imp_exec_reached == 2 && imp_b_defer == 0 {
                     vt_rx_save(out, 3);
                 }
+                pr_th_keep(out);
                 vt_st[s] = VT_VALID;
                 vt_code[s] = 0;
                 vt_n_self = vt_n_self + 1;
@@ -3019,12 +3039,16 @@ fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // its pr_stg (PR_FX_STG), PR_FX_RX / PR_FX_RX + 8 the offset and length of
 // the block's receipts (node/voter.tl vt_rx_put, after the write set; 0
 // none), so the commit takes them instead of executing the block again;
-// the block at PR_FX_HDR, the write set at PR_FX_HDR + PR_FX_RAW.
+// PR_FX_TH / PR_FX_TH + 8 the offset and count of its transactions'
+// hashes (node/voter.tl vt_th_copy, after the receipts; 0 none), so neither
+// the commit nor the RPC's block store hashes them again; the block at
+// PR_FX_HDR, the write set at PR_FX_HDR + PR_FX_RAW.
 const PR_FX_SZ = 134217728;
 const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
 const PR_FX_WAIT_MS = 200;
 const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)
+const PR_FX_TH = 4064;             // header: the hashes' offset and count
 const PR_FX_RX = 4080;             // header: the receipts' offset and length         // past the build deadline, the child is not waited for
 var pr_fx: u64;                    // the shared mapping, 0 none
 var pr_fx_pid: u64;                // the building (or exited) child, 0 none
@@ -3089,8 +3113,14 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
                 store64(h + 24, w);
                 let ro = PR_FX_HDR + PR_FX_RAW + (w + 7) / 8 * 8;
                 if ro < PR_FX_SZ {
+                    let rl = vt_rx_put(h + 136, h + ro, PR_FX_SZ - ro);
                     store64(h + PR_FX_RX, ro);
-                    store64(h + PR_FX_RX + 8, vt_rx_put(h + 136, h + ro, PR_FX_SZ - ro));
+                    store64(h + PR_FX_RX + 8, rl);
+                    let to = ro + (rl + 7) / 8 * 8;
+                    if to < PR_FX_SZ {
+                        store64(h + PR_FX_TH, to);
+                        store64(h + PR_FX_TH + 8, vt_th_copy(h + 136, h + to, PR_FX_SZ - to));
+                    }
                 }
                 store64(h + 64, pr_ms);
                 store64(h + 72, pr_ms_sel);
@@ -3138,6 +3168,8 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     store64(h + 56, ts_ms);
     store64(h + PR_FX_RX, 0);
     store64(h + PR_FX_RX + 8, 0);
+    store64(h + PR_FX_TH, 0);
+    store64(h + PR_FX_TH + 8, 0);
     mem_copy(h + 104, parent, 32);
     pr_fx_t0 = imp_now_ms();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
@@ -3210,6 +3242,11 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let rl = load64(h + PR_FX_RX + 8);
     if rl > 0 && load64(h + PR_FX_RX) + rl <= PR_FX_SZ {
         vt_rx_take(dig, h + load64(h + PR_FX_RX), rl);
+    }
+    // and its transactions' hashes
+    let tn = load64(h + PR_FX_TH + 8);
+    if tn > 0 && tn <= IMP_MAX_TX && load64(h + PR_FX_TH) + tn * 32 <= PR_FX_SZ {
+        vt_th_put(dig, h + load64(h + PR_FX_TH), tn);
     }
     mem_copy(out, dig, 32);
     pr_ms = load64(h + 64);

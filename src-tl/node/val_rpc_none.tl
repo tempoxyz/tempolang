@@ -19,7 +19,7 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
     return 0;
 }
 
-@effect(final) fn vt_committed(s: u64) -> u64 {
+@effect(final) fn vt_committed(s: u64, th: u64) -> u64 {
     return 0;
 }
 @legacy;

@@ -317,7 +317,13 @@ fn vt_ctx_ok() -> u64 {
     if e != 0 {
         return e;
     }
-    vt_mempool_hints(hdr);
+    // its transactions' hashes, once (vt_th_fill): the hints look them up,
+    // and its commit takes them
+    let th = 0;
+    if mp_on == 1 || vt_wants_receipts() == 1 {
+        th = vt_th_fill(vt_dig + s * 32);
+    }
+    vt_mempool_hints(hdr, th);
     e = imp_execute(0);
     if e != 0 {
         return e;
@@ -331,8 +337,9 @@ fn vt_ctx_ok() -> u64 {
 // the block's fork (node/propose.tl pr_classify recovered its sender from
 // those same bytes) takes that sender as a hint (import.tl imp_hint), so
 // execution does not recover it again; any other is recovered as before.
+// th: the block's transaction hashes (vt_th_fill), 0 to hash them here.
 var vt_n_mphint: u64;              // senders taken from the mempool
-fn vt_mempool_hints(hdr: u64) -> u64 {
+fn vt_mempool_hints(hdr: u64, th: u64) -> u64 {
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
         return 0;
     }
@@ -346,9 +353,13 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         store8(imp_hint + k * 21, 1);
-        enc_init();
-        enc_tx_2718(pv[txs] + k);
-        keccak256(wb, wp, mp_hh);
+        if th != 0 {
+            mem_copy(mp_hh, th + k * 32, 32);
+        } else {
+            enc_init();
+            enc_tx_2718(pv[txs] + k);
+            keccak256(wb, wp, mp_hh);
+        }
         let s = mp_find(mp_hh);
         if s != MP_NONE && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             store8(imp_hint + k * 21, 0);
@@ -811,6 +822,102 @@ fn vt_rx_load(d32: u64) -> u64 {
     return 0;
 }
 
+// Transaction hashes of blocks, by digest (keccak256 of each one's
+// EIP-2718 bytes, in block order): computed once per block where it is
+// first decoded (vt_apply, before the mempool hints that look them up) or
+// taken from the mempool entries a build here selected (node/propose.tl
+// pr_seal, and its forked builds' hand-back), so committing it (mp_seen_h,
+// node/rpc.tl rpc_after_block through rs_txh) hashes nothing again. VT_THN
+// entries, round robin; a block found in none is hashed at its commit.
+const VT_THN = 8;
+var vt_th_dig: [u8; 256];
+var vt_th_ok: [u64; 8];
+var vt_th_mem: [u64; 8];
+var vt_th_n: [u64; 8];
+var vt_th_next: u64;
+var vt_n_thhash: u64;              // blocks hashed here
+
+// The entry holding block d32's hashes, VT_THN when none does.
+fn vt_th_find(d32: u64) -> u64 {
+    let e = 0;
+    while e < VT_THN fuel 8 {
+        if vt_th_ok[e] == 1 && mem_eq(bufaddr(vt_th_dig) + 32 * e, d32, 32) == 1 {
+            return e;
+        }
+        e = e + 1;
+    }
+    return VT_THN;
+}
+
+// A fresh entry for block d32's n hashes (its memory at vt_th_mem), VT_THN
+// when it could not be mapped or n is too large.
+fn vt_th_new(d32: u64, n: u64) -> u64 {
+    if n > IMP_MAX_TX {
+        return VT_THN;
+    }
+    let e = vt_th_next;
+    vt_th_ok[e] = 0;
+    if vt_th_mem[e] == 0 {
+        let m = mmap(IMP_MAX_TX * 32);
+        if m == 0 {
+            return VT_THN;
+        }
+        vt_th_mem[e] = m;
+    }
+    mem_copy(bufaddr(vt_th_dig) + 32 * e, d32, 32);
+    vt_th_n[e] = n;
+    vt_th_next = (e + 1) % VT_THN;
+    return e;
+}
+
+// The hashes of block d32, decoded in pool slot 0 (vt_decode): those kept,
+// else computed now and kept; their address, 0 when none could be kept.
+fn vt_th_fill(d32: u64) -> u64 {
+    let txs = fld(0, B_TXS);
+    let n = pl[txs];
+    let e = vt_th_find(d32);
+    if e != VT_THN && vt_th_n[e] == n {
+        return vt_th_mem[e];
+    }
+    e = vt_th_new(d32, n);
+    if e == VT_THN {
+        return 0;
+    }
+    let m = vt_th_mem[e];
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        enc_init();
+        enc_tx_2718(pv[txs] + k);
+        keccak256(wb, wp, m + k * 32);
+        k = k + 1;
+    }
+    vt_th_ok[e] = 1;
+    vt_n_thhash = vt_n_thhash + 1;
+    return m;
+}
+
+// Block d32's n hashes (32 bytes each at p) kept as known.
+fn vt_th_put(d32: u64, p: u64, n: u64) -> u64 {
+    let e = vt_th_new(d32, n);
+    if e == VT_THN {
+        return 0;
+    }
+    mem_copy(vt_th_mem[e], p, n * 32);
+    vt_th_ok[e] = 1;
+    return 1;
+}
+
+// For another process (node/propose.tl's forked build): block d32's hashes
+// at out (cap bytes); their count, 0 when none are kept or they do not fit.
+fn vt_th_copy(d32: u64, out: u64, cap: u64) -> u64 {
+    let e = vt_th_find(d32);
+    if e == VT_THN || vt_th_n[e] * 32 > cap {
+        return 0;
+    }
+    mem_copy(out, vt_th_mem[e], vt_th_n[e] * 32);
+    return vt_th_n[e];
+}
+
 // The last vt_fin_ovl's time in us, by part (node/val_glue.tl prints them
 // on a "TK" line under TL_TRACE): executions for receipts (vt_cm_rx, and
 // the blocks executed, vt_cm_nrx), ovl_commit (vt_cm_ovl), decode and
@@ -885,20 +992,30 @@ var vt_cm_rcok: u64;          // and those whose receipts the RPC takes (number,
         let t3 = imp_now_us();
         vt_cm_ovl = vt_cm_ovl + (t3 - t2);
         vt_code[c] = 0;
-        if mp_on == 1 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
-            vt_cm_ntx = vt_cm_ntx + pl[fld(0, B_TXS)];
-            if imp_kept_num == vt_num[c] + 1 && imp_kept_n == pl[fld(0, B_TXS)] && imp_kept_over == 0 && imp_exec_reached >= 2 {
+        // its transactions' hashes, once: the mempool's and the RPC's
+        let th = 0;
+        if (mp_on == 1 || rx == 1) && vt_decode(vt_raw[c], vt_len[c]) == 0 {
+            let ntx = pl[fld(0, B_TXS)];
+            vt_cm_ntx = vt_cm_ntx + ntx;
+            if imp_kept_num == vt_num[c] + 1 && imp_kept_n == ntx && imp_kept_over == 0 && imp_exec_reached >= 2 {
                 vt_cm_rcok = vt_cm_rcok + 1;
             }
-            mp_tr_num = vt_num[c];
-            mp_seen(0);
+            th = vt_th_fill(d);
+            if mp_on == 1 {
+                mp_tr_num = vt_num[c];
+                if th != 0 {
+                    mp_seen_h(th, ntx);
+                } else {
+                    mp_seen(0);
+                }
+            }
         }
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
         vt_n_final = vt_n_final + 1;
         let t4 = imp_now_us();
         vt_cm_mp = vt_cm_mp + (t4 - t3);
-        vt_committed(c);
+        vt_committed(c, th);
         t1 = imp_now_us();
         vt_cm_rpc = vt_cm_rpc + (t1 - t4);
         i = i + 1;
@@ -963,7 +1080,7 @@ var vt_cm_rcok: u64;          // and those whose receipts the RPC takes (number,
         vt_n_final = vt_n_final + 1;
         // committed: the JSON-RPC's head moves (node/val_rpc.tl; no-op in
         // node/val_rpc_none.tl)
-        vt_committed(c);
+        vt_committed(c, 0);
         i = i + 1;
     }
     // Free every slot at or below the new tip.

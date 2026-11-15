@@ -1729,7 +1729,11 @@ fn pl_admit(n: u64) -> u64 {
         return rpc_fail(1, 32602, pm_decode);
     }
     let h = pl_tw(14);
-    keccak256(pl_buf, n, h);
+    // the front worker that staged the call hashed these bytes already
+    // (node/val_rpc.tl pl_hash_take)
+    if pl_hash_take(n, h) == 0 {
+        keccak256(pl_buf, n, h);
+    }
     // a peer's copy of a pooled transaction (the RPC or another peer
     // brought it first) is known before any recovery or validation
     if pl_gadm == 1 && pl_find_hash(h) != PL_NONE {

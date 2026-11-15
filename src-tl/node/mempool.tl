@@ -285,6 +285,24 @@ fn mp_add(p: u64, n: u64) -> u64 {
         return 0;
     }
     keccak256(p, n, mp_hh);
+    return mp_add_hh(p, n);
+}
+
+// mp_add of bytes whose hash (keccak256 of the n bytes at p) the caller
+// already has at h32 (node/val_rpc.tl pl_sink_add: the RPC pool's), so it
+// is not hashed again.
+fn mp_add_h(p: u64, n: u64, h32: u64) -> u64 {
+    mp_init();
+    if n == 0 || n > MP_MAXTX {
+        mp_n_bad = mp_n_bad + 1;
+        return 0;
+    }
+    mem_copy(mp_hh, h32, 32);
+    return mp_add_hh(p, n);
+}
+
+// mp_add once its hash is at mp_hh.
+fn mp_add_hh(p: u64, n: u64) -> u64 {
     if mp_was_included(mp_hh) == 1 {
         mp_n_inc = mp_n_inc + 1;
         return 0;
@@ -496,6 +514,23 @@ fn mp_poll(now: u64) -> u64 {
             mp_tr_tx('C', mp_hh);
         }
         mp_include(mp_hh);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// mp_seen of a block whose n transactions' hashes are at th (32 bytes
+// each, in order: node/voter.tl vt_th_fill), so none is hashed again.
+@effect(final) fn mp_seen_h(th: u64, n: u64) -> u64 {
+    if mp_on == 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel 65536 {
+        if mp_tr != 0 {
+            mp_tr_tx('C', th + k * 32);
+        }
+        mp_include(th + k * 32);
         k = k + 1;
     }
     return 0;

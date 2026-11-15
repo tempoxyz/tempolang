@@ -15,9 +15,10 @@
 //                         RPC is busy, so the loop's next network wait is
 //                         0 or 1 ms instead of 20.
 //   vr_anchor(raw, n)     the anchor block (genesis): the RPC's first block.
-//   vt_committed(s)       node/voter.tl, for each block node_finalized
+//   vt_committed(s, th)   node/voter.tl, for each block node_finalized
 //                         commits (slot s, state committed, imp_kept its
-//                         receipts): the RPC's head moves to it, and its
+//                         receipts, th its transactions' hashes or 0:
+//                         node/rpc.tl rs_txh): the RPC's head moves to it, and its
 //                         pool drops what it included and offers the rest
 //                         again (rpool_on_block). So every RPC read is the
 //                         finalized tip's state, never a candidate overlay.
@@ -241,12 +242,15 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
     return vr_on;
 }
 
-@effect(final) fn vt_committed(s: u64) -> u64 {
+@effect(final) fn vt_committed(s: u64, th: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }
     vr_n_blk = vr_n_blk + 1;
-    return rpc_after_block(vt_raw[s], vt_len[s], 0, 0);
+    rs_txh = th;
+    let r = rpc_after_block(vt_raw[s], vt_len[s], 0, 0);
+    rs_txh = 0;
+    return r;
 }
 
 fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
@@ -263,7 +267,7 @@ fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
     if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 {
         return 0;
     }
-    if mp_add(p, n) == 1 {
+    if mp_add_h(p, n, h32) == 1 {
         vr_n_sink = vr_n_sink + 1;
         if pl_sink_new == 0 {
             vr_n_reoffer = vr_n_reoffer + 1;
@@ -376,6 +380,18 @@ fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
     vr_pf_hi = pos + 1;
     vt_n_rcw_post = vt_n_rcw_post + 1;
     return pos + 1;
+}
+
+// pl_admit of a front worker's call (vr_fr_one): the hash the worker took
+// of the n bytes it staged (node/rpc_workers.tl rfr_dispatch), which
+// vr_fr_one copied to pl_buf, into out32: 1, else 0 and pl_admit hashes
+// them itself.
+fn pl_hash_take(n: u64, out32: u64) -> u64 {
+    if vr_fr_e == 0 || load64(vr_fr_e) != n {
+        return 0;
+    }
+    mem_copy(out32, vr_fr_e + 16, 32);
+    return 1;
 }
 
 fn pl_rec_take(h32: u64, out20: u64) -> u64 {

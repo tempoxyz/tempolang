@@ -315,9 +315,20 @@ fn rs_tx_hash(t: u64, out32: u64) -> u64 {
     return 0;
 }
 
+// The block rpc_after_block stores next: its transactions' hashes, 32
+// bytes each in order, when the caller has them (node/val_rpc.tl
+// vt_committed: the validator hashed each once, node/voter.tl vt_th_fill),
+// else 0 and they are hashed here.
+var rs_txh: u64;
+var rpc_n_txh: u64;            // transactions stored with the caller's hash
+var rpc_n_sctake: u64;         // senders from the sender cache, not recovered
+
 // After the follower imported (or failed) a block from raw..raw+n, with its
 // finalization certificate (cert, certlen; 0 when it came without one):
-// store it.
+// store it. The senders and receipts are the import's (imp_senders,
+// imp_kept) when it kept this block's; else each sender comes from the
+// validator's sender cache (pl_sc_take: recovered from the same bytes) or
+// is recovered here.
 fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     if rpc_on == 0 {
         return 0;
@@ -390,11 +401,17 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     if certlen > 0 {
         mem_copy(lg + logs_n, cert, certlen);
     }
-    // decode again over the stored copy so spans point into the record
-    rs_pool_release();
-    rs_pool_mark();
-    root = rs_decode(raw2, n);
-    txs = fld(root, B_TXS);
+    // the decoded fields still point into p (never the store's memory),
+    // which the loop below only reads; decoded again over the stored copy
+    // only if p is in the store
+    if p + n > rs_mem && p < rs_mem + rs_cap {
+        rs_pool_release();
+        rs_pool_mark();
+        root = rs_decode(raw2, n);
+        txs = fld(root, B_TXS);
+    }
+    let th = rs_txh;
+    rs_txh = 0;
     let k = 0;
     while k < ntx fuel IMP_MAX_TX {
         let t = pv[txs] + k;
@@ -404,7 +421,12 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
             store8(e + i, 0);
             i = i + 1;
         }
-        rs_tx_hash(t, e + 32);
+        if th != 0 {
+            mem_copy(e + 32, th + k * 32, 32);
+            rpc_n_txh = rpc_n_txh + 1;
+        } else {
+            rs_tx_hash(t, e + 32);
+        }
         if rc != 0 {
             // the follower recovered the senders while executing
             mem_copy(e, imp_senders + k * 32, 20);
@@ -418,6 +440,8 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
                 le = load64(kr + 32 + 24);
             }
             store64(e + 120, le - load64(kr + 24));
+        } else if TxType(po[t]) != TxType.Tempo && pl_sc_take(e + 32, e) == IF_OK {
+            rpc_n_sctake = rpc_n_sctake + 1;
         } else {
             recover_sender(t, e);
         }
