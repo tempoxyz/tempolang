@@ -2147,6 +2147,30 @@ trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
 miss a witness node see empty state, and only a node the write-back needs makes
 the root unavailable; a wrong root is a reject.
 
+Loading a snapshot re-hashes every key and rebuilds every trie (about 8 s
+for mainnet's 736 MB on a box). A memory image skips both: the state's
+slabs, hash tables and trie node pool sit at fixed addresses
+(store/state.tl st_fmap, MAP_FIXED_NOREPLACE from 0x200000000000), so the
+pointers they hold mean the same thing in any process with the same
+layout, and the clean state is its own image. An `I <path>` line writes
+it (node/snap.tl: a 4096-byte header with the layout's fingerprint, the
+state's globals, each region's offset and the snapshot header, then each
+region's used bytes, all-zero 1 MiB runs left as holes), right after a
+`U` line or between blocks. `U <image>` reads the hash tables and small
+slabs back into the state's own huge-page memory (holes skipped,
+SEEK_DATA) and maps the slot slab and the trie node pool, the bulk of it,
+copy on write (pages fault in from the page cache as blocks touch them);
+`U <image> <workers> 1` reads every region. Neither parses,
+hashes or rebuilds anything: the root is the account trie's cached
+reference, checked against the header as for a snapshot. An image of
+another layout (ST_IMG_VER, record and table sizes, slab capacities,
+region addresses) is refused (`snapshot_root=bad`, exit 9), and every block
+after it is checked as after a snapshot. An image is several times the
+snapshot's size (the trie nodes are in it: about 5 GB for moderato's
+704 MB snapshot) and only for the same build's layout, so it caches one
+snapshot for repeated runs; tests/node/snap checks images written after a
+load and after blocks, both load modes, and the refusals.
+
 Every backend carries an account's TIP-1108 config commitment (T14+): Tempo
 stores it as alloy-trie's account extension, a fifth leaf item 0x00 || hash
 present only when non-zero, so leaves with one decode from witnesses and

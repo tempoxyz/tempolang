@@ -2522,7 +2522,10 @@ fn main() -> u64 {
             // R line is the snapshot block's child. workers > 1 builds the
             // storage tries in that many forked processes (store/state.tl
             // st_compact_par; an account with split slots or more, 65536 by
-            // default, as 16 subtries); the state is the same.
+            // default, as 16 subtries); the state is the same. A memory
+            // image (an I line's, node/snap.tl) loads instead of a snapshot
+            // in a few hundred milliseconds (split 1: every region read
+            // into memory instead of the slot slab and node pool mapped).
             if inited == 0 {
                 imp_init(chain);
                 inited = 1;
@@ -2539,6 +2542,17 @@ fn main() -> u64 {
             }
             snap_last = imp_p_number;
             fol_ring_save();
+        } else if tag == 'I' {
+            // I <path>: the state as a memory image (node/snap.tl) that a
+            // later U line maps instead of loading (a build of the same
+            // state layout); right after a U line, or between blocks.
+            // Prints image_fail and goes on when it cannot be written.
+            if inited == 0 {
+                imp_init(chain);
+                inited = 1;
+            }
+            snap_get_path(1);
+            snap_image_write(epoch_len);
         } else if tag == 'X' {
             // X <log> <delta|-> <file> [<offset> <count>]: a chunk in a
             // child forked from this process (sharing its loaded state,
