@@ -2399,6 +2399,7 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         k = k + 1;
     }
     imp_px_shard(w, n);
+    store64(imp_px_slots() + 8 * (PX_MAXW + w), pos);
     syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -2537,9 +2538,66 @@ fn imp_px_shard(w: u64, n: u64) -> u64 {
 }
 
 // Worker w: its txs, then exit without flushing anything.
+// Worker scratch at the start of a worker: exec's hash indexes fresh
+// (handler.tl exec_fork_fresh), and the shared pages it will write
+// faulted in by one MADV_POPULATE_WRITE each instead of one fault per
+// page: the headers of the block's txs, and the start of its record
+// region, sized by the record bytes per tx of the last parallel block
+// (imp_px_rate). A kernel without the advice faults them as before.
+var imp_px_bpt: u64;        // record bytes per tx (the last parallel block's, with slack; 0: 8192)
+var imp_px_lastn: u64;      // txs of the last parallel block
+
+fn imp_px_pop(a: u64, len: u64) -> u64 {
+    let lo = a & 18446744073709547520;
+    let hi = (a + len + 4095) & 18446744073709547520;
+    if hi > lo {
+        syscall6(28, lo, hi - lo, 23, 0, 0, 0);
+    }
+    return 0;
+}
+
+fn imp_px_fresh(w: u64, n: u64) -> u64 {
+    exec_fork_fresh();
+    imp_px_pop(imp_px_mem, PX_HDR * n);
+    let bpt = imp_px_bpt;
+    if bpt == 0 {
+        bpt = 8192;
+    }
+    let est = bpt * (n / imp_px_w + 1);
+    est = est + est / 4;
+    if est > PX_WREG {
+        est = PX_WREG;
+    }
+    imp_px_pop(imp_px_mem + PX_HDR * IMP_MAX_TX + w * PX_WREG, est);
+    return 0;
+}
+
+// Parent, before a parallel block's forks: the record bytes per tx its
+// workers wrote last time (each worker's total in its slot after the pid
+// slots), and those slots cleared.
+fn imp_px_rate(n: u64) -> u64 {
+    let sl = imp_px_slots() + 8 * PX_MAXW;
+    let sum = 0;
+    let w = 0;
+    while w < imp_px_w fuel PX_MAXW {
+        let v = load64(sl + 8 * w);
+        if v < PX_WREG {
+            sum = sum + v;
+        }
+        store64(sl + 8 * w, 0);
+        w = w + 1;
+    }
+    if imp_px_lastn > 0 && sum > 0 {
+        imp_px_bpt = sum / imp_px_lastn + 64;
+    }
+    imp_px_lastn = n;
+    return 0;
+}
+
 fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL: a killed committer takes its workers
     if_txquiet = 1;
+    imp_px_fresh(w, n);
     if imp_px_aff == 1 {
         return imp_px_child_aff(w, txs, n, env);
     }
@@ -2580,6 +2638,7 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         }
         k = k + imp_px_w;
     }
+    store64(imp_px_slots() + 8 * (PX_MAXW + w), pos);
     syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -2685,6 +2744,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     }
     flush();
     imp_px_nk = 0;
+    imp_px_rate(n);
     // the workers never touch the trie pool (store/state.tl state_fork_skip)
     let f0 = imp_px_us();
     let sl = imp_px_slots();
