@@ -1496,8 +1496,15 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_zone.tl` | `zc_wd` | word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
 | `src-tl/node/rpc.tl` | `rs_rec` | callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem |
-| `src-tl/node/rpc_json.tl` | `rj_b` | raw store into rj, guarded by rj_n < RJ_CAP - 16 |
+| `src-tl/node/rpc_json.tl` | `rj_mem` | rj is an RJ_CAP-byte mapping: rj_buf or rpc_ws.tl's rw_nb |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
+| `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
+| `src-tl/node/rpc_json.tl` | `rq_ws` | p..e is a span of the caller's request (e >= p checked here) |
+| `src-tl/node/rpc_json.tl` | `rq_str_end` | p..e is a span of the caller's request (e > p checked here) |
+| `src-tl/node/rpc_json.tl` | `rq_skip` | p..e is a span of the caller's request (e > p checked here) |
+| `src-tl/node/rpc_json.tl` | `rq_eq` | raw loads of a NUL-terminated literal s and of the caller's span a[0..n] |
+| `src-tl/node/rpc_json.tl` | `rq_get` | o..oe is a span of the caller's request (oe > o checked here) |
+| `src-tl/node/rpc_json.tl` | `rq_elems` | a..ae is a span of the caller's request (ae > a checked here) |
 | `src-tl/proto/mc_hc.tl` | `hc_ld48` | unaligned 6-byte slot load; @pre and a halting check keep the 8 bytes inside the table |
 | `src-tl/proto/mc_hc.tl` | `hc_st48` | unaligned 6-byte slot store; @pre and a halting check keep the 8 bytes inside the table |
 | `src-tl/proto/simplex_oracle.tl` | `or_exit` | exit(2) when the oracle pipe closes |
