@@ -19,7 +19,7 @@ var ne_echo: [u8; 8] = "echo:";
 var ne_bye: [u8; 8] = "bye";
 
 fn ne_die(code: u64) -> u64 {
-    na_eputs(bufaddr(ne_fail));
+    na_eputs(bufaddr(ne_fail), 32);
     na_enum(code);
     na_eput(10);
     na_eflush();
@@ -35,7 +35,7 @@ fn main() -> u64 {
         // pk SK: the ed25519 public key
         let s = arena_alloc(32);
         let p = arena_alloc(32);
-        na_hex(2, s);
+        na_hex_s(2, s, 32);
         ed25519_pubkey(s, p);
         let i = 0;
         while i < 32 fuel 32 {
@@ -55,9 +55,9 @@ fn main() -> u64 {
     let sk = arena_alloc(32);
     let peer = arena_alloc(32);
     let ns = arena_alloc(4096);
-    na_hex(6, sk);
-    na_hex(7, peer);
-    let nsn = na_hex(8, ns);
+    na_hex_s(6, sk, 32);
+    na_hex_s(7, peer, 32);
+    let nsn = na_hex_s(8, ns, 2048);
     let c = arena_alloc(NS_BYTES);
     let buf = arena_alloc(1 << 20);
     let msg = arena_alloc(1 << 20);
@@ -79,7 +79,7 @@ fn main() -> u64 {
         if r != 0 {
             ne_die(10 + r);
         }
-        na_eputs(bufaddr(ne_ok));
+        na_eputs(bufaddr(ne_ok), 32);
         na_eflush();
         let i = 0;
         while i < 5 fuel 5 {
@@ -122,7 +122,7 @@ fn main() -> u64 {
         if r != 0 {
             ne_die(10 + r);
         }
-        na_eputs(bufaddr(ne_ok));
+        na_eputs(bufaddr(ne_ok), 32);
         na_eflush();
         let k = 0;
         while k < 1000 fuel 1000 {
@@ -142,7 +142,7 @@ fn main() -> u64 {
             k = k + 1;
         }
     }
-    na_eputs(bufaddr(ne_done));
+    na_eputs(bufaddr(ne_done), 32);
     na_eflush();
     return 0;
 }

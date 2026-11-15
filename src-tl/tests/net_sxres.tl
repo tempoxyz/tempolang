@@ -351,7 +351,7 @@ var tl_mx: u64;
 fn tl_send(m: u64, n: u64) -> u64 {
     store8(tl_mx, 0);
     sq_cpy(tl_mx + 1, m, n);
-    let k = pp_data(tl_tx, 2, tl_mx, n + 1);
+    let k = pp_data_s(tl_tx, 1048576, 2, tl_mx, n + 1);
     return nc_send(tl_c, tl_fd, tl_tx, k);
 }
 
@@ -469,7 +469,7 @@ fn tr_loop(path: u64) -> u64 {
     }
     tr_check(tl_vn1 != 0 && tl_vn2 != 0 && tl_vz != 0 && tl_vf != 0, 100);
     let sks = arena_alloc(96);
-    let keys = arena_alloc(96);
+    let keys = arena_alloc(32 * NP_MAX);
     let j = 0;
     while j < 3 fuel 3 {
         tr_key(sks + 32 * j, j + 1);

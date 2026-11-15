@@ -229,26 +229,26 @@ fn pf_hex(a: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn pf_ekv(s: u64, v: u64) -> u64 {
+@span(s, sn) @pre(sn <= 4096) fn pf_ekv(s: u64, sn: u64, v: u64) -> u64 {
     na_eput(' ');
-    na_eputs(s);
+    na_eputs(s, sn);
     na_eput('=');
     na_enum(v);
     return 0;
 }
 
 fn pf_stat() -> u64 {
-    na_eputs(bufaddr(pf_s_stat));
+    na_eputs(bufaddr(pf_s_stat), 16);
     na_enum(pf_next);
-    pf_ekv(bufaddr(pf_k_tip), pf_tip_num);
-    pf_ekv(bufaddr(pf_k_blocks), pf_n_blocks);
-    pf_ekv(bufaddr(pf_k_certs), pf_n_certs);
-    pf_ekv(bufaddr(pf_k_z), pf_n_z);
-    pf_ekv(bufaddr(pf_k_dial), pf_n_dial);
-    pf_ekv(bufaddr(pf_k_drops), pf_n_drop);
-    pf_ekv(bufaddr(pf_k_req), pf_n_req);
-    pf_ekv(bufaddr(pf_k_kb), pf_n_bytes / 1000);
-    pf_ekv(bufaddr(pf_k_ms), pf_sub(sk_now_ms(), pf_t0));
+    pf_ekv(bufaddr(pf_k_tip), 8, pf_tip_num);
+    pf_ekv(bufaddr(pf_k_blocks), 8, pf_n_blocks);
+    pf_ekv(bufaddr(pf_k_certs), 8, pf_n_certs);
+    pf_ekv(bufaddr(pf_k_z), 8, pf_n_z);
+    pf_ekv(bufaddr(pf_k_dial), 8, pf_n_dial);
+    pf_ekv(bufaddr(pf_k_drops), 8, pf_n_drop);
+    pf_ekv(bufaddr(pf_k_req), 8, pf_n_req);
+    pf_ekv(bufaddr(pf_k_kb), 8, pf_n_bytes / 1000);
+    pf_ekv(bufaddr(pf_k_ms), 8, pf_sub(sk_now_ms(), pf_t0));
     na_eput(10);
     na_eflush();
     return 0;
@@ -453,9 +453,9 @@ fn pf_close() -> u64 {
 }
 
 fn pf_drop(why: u64) -> u64 {
-    na_eputs(bufaddr(pf_s_drop));
+    na_eputs(bufaddr(pf_s_drop), 16);
     na_enum(pf_cur);
-    pf_ekv(bufaddr(pf_k_why), why);
+    pf_ekv(bufaddr(pf_k_why), 8, why);
     na_eput(10);
     na_eflush();
     pf_n_drop = pf_inc(pf_n_drop);
@@ -660,9 +660,9 @@ fn pf_status_in() -> u64 {
         return 10;
     }
     pf_last_ping = now;
-    na_eputs(bufaddr(pf_s_up));
+    na_eputs(bufaddr(pf_s_up), 16);
     na_enum(i);
-    pf_ekv(bufaddr(pf_s_tempo), pf_tempo);
+    pf_ekv(bufaddr(pf_s_tempo), 8, pf_tempo);
     na_eput(10);
     na_eflush();
     return 0;
@@ -1017,7 +1017,7 @@ fn main() -> u64 {
     if gl == 1 && pf_fk[0] == '-' {
         pf_anygen = 1;
     } else {
-        na_hex(1, bufaddr(pf_gen));
+        na_hex_s(1, bufaddr(pf_gen), 32);
     }
     pf_net = na_num(2);
     pf_forks();

@@ -215,9 +215,9 @@ fn dl_txlist(off: u64) -> u64 {
 fn main() -> u64 {
     let ip = na_ip(1);
     let port = na_num(2);
-    na_hex(3, bufaddr(dl_rpub));
-    na_hex(4, bufaddr(dl_gen));
-    na_hex(5, bufaddr(dl_head));
+    na_hex_s(3, bufaddr(dl_rpub), 64);
+    na_hex_s(4, bufaddr(dl_gen), 32);
+    na_hex_s(5, bufaddr(dl_head), 32);
     let netid = na_num(6);
     let secs = na_num(7);
     dl_forks();
@@ -228,7 +228,7 @@ fn main() -> u64 {
         if mb == 3 && dl_fk[0] == 'a' {
             mode = 2;
         }
-        dl_txn = na_hex(10, bufaddr(dl_tx));
+        dl_txn = na_hex_s(10, bufaddr(dl_tx), 2048);
     }
     let keys = mem_alloc8(512);
     sk_random(keys, 512);

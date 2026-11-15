@@ -318,7 +318,7 @@ fn sq_reset(ep: u64) -> u64 {
 @span(out, SQ_TXN, c, cl) fn sq_resp(out: u64, id: u64, c: u64, cl: u64) -> u64 {
     sq_put64(out, id);
     mem_st8(out, SQ_TXN, 8, 1);
-    let k = cw_put_uint(out, 9, cl);
+    let k = cw_put_uint_s(out, SQ_TXN, 9, cl);
     // k <= 19: 9 and a LEB128 of at most 10 bytes; cl <= SQ_CMAX, so the
     // copy ends at most at 275 of the SQ_TXN bytes
     if k <= 19 && cl <= SQ_CMAX {
@@ -493,8 +493,12 @@ fn sq_held(ep: u64, v: u64) -> u64 {
     return sq_slot(sq_xb(), e);
 }
 
-// The certificate to serve for view v of epoch ep: its address (length in
-// sq_hlen), 0 none.
+// sq_produce's slot index: the instance (kind 1) or the ring entry (2, 3).
+var sq_pe: u64;
+
+// The certificate to serve for view v of epoch ep: the kind of slot that
+// holds it (length in sq_hlen, index in sq_pe): 1 the instance's finalization
+// (sq_fslot), 2 sq_zbuf, 3 sq_xbuf (sq_cslot rebuilds the slot); 0 none.
 fn sq_produce(ep: u64, v: u64) -> u64 {
     let i = sq_inst;
     if ep != sq_ep[i] || v == 0 {
@@ -502,16 +506,19 @@ fn sq_produce(ep: u64, v: u64) -> u64 {
     }
     if sq_fl[i] != 0 && v <= sq_fv[i] {
         sq_hlen = sq_fl[i];
-        return sq_fslot(i);
+        sq_pe = i;
+        return 1;
     }
     let e = i * SQ_N + v % SQ_N;
     if sq_zl[e] != 0 && sq_zv[e] == v {
         sq_hlen = sq_zl[e];
-        return sq_slot(sq_zb(), e);
+        sq_pe = e;
+        return 2;
     }
     if sq_xl[e] != 0 && sq_xv[e] == v {
         sq_hlen = sq_xl[e];
-        return sq_slot(sq_xb(), e);
+        sq_pe = e;
+        return 3;
     }
     let f = sq_floor[i];
     if f == 0 || v > f {
@@ -520,18 +527,26 @@ fn sq_produce(ep: u64, v: u64) -> u64 {
     e = i * SQ_N + f % SQ_N;
     if sq_zl[e] != 0 && sq_zv[e] == f {
         sq_hlen = sq_zl[e];
-        return sq_slot(sq_zb(), e);
+        sq_pe = e;
+        return 2;
     }
     return 0;
 }
 
-// A nonzero sq_produce result as the SQ_CMAX-byte slot it is.
-@trusted("c is a nonzero sq_produce result: sq_slot of sq_zbuf or sq_xbuf, or sq_fslot, each a SQ_CMAX-byte slot; halts on 0") @span(return, SQ_CMAX) fn sq_cslot(c: u64) -> u64 {
-    if c == 0 {
-        rt_fatal(70);
-        return 0;
+// The SQ_CMAX-byte slot a nonzero sq_produce result k names (sq_pe is its
+// index; halts on 0).
+@span(return, SQ_CMAX) fn sq_cslot(k: u64) -> u64 {
+    if k == 1 {
+        return sq_fslot(sq_pe);
     }
-    return c;
+    if k == 2 {
+        return sq_slot(sq_zb(), sq_pe);
+    }
+    if k == 3 {
+        return sq_slot(sq_xb(), sq_pe);
+    }
+    rt_fatal(70);
+    return sq_fslot(0);
 }
 
 fn sq_answer(ep: u64, m: u64) -> u64 {

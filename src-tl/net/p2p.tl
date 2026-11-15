@@ -15,7 +15,7 @@
 //   (consensus/codec.tl decodes the rest).
 // Varints are canonical LEB128 (commonware_codec::varint: no trailing zero
 // byte, no bits past the type).
-//   pp_data(out, ch, msg, n) -> length          pp_ping(out) -> 1
+//   pp_data_s(out, on, ch, msg, n) -> length; pp_ping(out) -> 1
 //   pp_decode(buf, n, max) -> 1 ok / 0 malformed; pp_kind (0 data, 1 ping),
 //     pp_ch, pp_off (payload offset in buf), pp_len
 //   pp_mux(buf, n) -> 1 ok; pp_sub (the subchannel), pp_off, pp_len
@@ -34,11 +34,19 @@ var pp_err: u64;
     let x = v;
     // nine 7-bit groups leave x below 2: k < 9 never ends the loop early
     while k < 9 && x >= 128 fuel 10 {
+        if k >= on {
+            rt_fatal(70);
+            return 0;
+        }
         mem_st8(out, on, k, (x & 127) | 128);
         x = x >> 7;
         k = k + 1;
     }
     if k < 10 && x < 128 {
+        if k >= on {
+            rt_fatal(70);
+            return 0;
+        }
         mem_st8(out, on, k, x);
         return k + 1;
     }
@@ -65,7 +73,7 @@ var pp_err: u64;
     return 0;
 }
 
-// pp_data into out, a span of on bytes (halts when the frame does not fit).
+// A data frame of the n bytes at msg on channel ch into out, a span of on bytes (halts when the frame does not fit).
 @span(out, on, msg, n) fn pp_data_s(out: u64, on: u64, ch: u64, msg: u64, n: u64) -> u64 {
     if n > 4294967296 || on == 0 {
         // the copy's fuel ran out
@@ -94,15 +102,6 @@ var pp_err: u64;
     }
     pp_cpy(out + kk, on - kk, msg, n);
     return kk + n;
-}
-
-@trusted("pp_data's contract: out holds the frame, a tag byte, two varints (at most 20 bytes) and the n bytes at msg") fn pp_data(out: u64, ch: u64, msg: u64, n: u64) -> u64 {
-    if n > 4294967296 {
-        // the copy's fuel ran out
-        rt_fatal(70);
-        return 0;
-    }
-    return pp_data_s(out, n + 21, ch, msg, n);
 }
 
 @span(out, 1) fn pp_ping(out: u64) -> u64 {

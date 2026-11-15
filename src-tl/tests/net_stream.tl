@@ -317,13 +317,13 @@ fn tn_part_b() -> u64 {
             let n = tn_hex(1, fr);
             if nd == 0 {
                 // prelude: the dialer's public key
-                let k = ns_frame(out, cd + NS_PK, 32);
+                let k = ns_frame_s(out, 8192, cd + NS_PK, 32);
                 tn_check(k == n && tn_eq(out, fr, n), 200 + cases);
                 ns_copy(dpre, fr, n);
             }
             if nd == 1 {
                 let k = ns_dial_start(cd, ns, nsn, cl + NS_PK, syn);
-                let m = ns_frame(fsyn, syn, k);
+                let m = ns_frame_s(fsyn, 256, syn, k);
                 tn_check(m == n && tn_eq(fsyn, fr, n), 210 + cases);
                 ns_copy(dsyn, fr, n);
             }
@@ -341,14 +341,14 @@ fn tn_part_b() -> u64 {
             tn_check(o == 1, 230 + cases);
             let r = ns_listen_start(cl, ns, nsn, dpre + 1, dsyn + 1, syn);
             tn_check(r == 0, 240 + cases);
-            let m = ns_frame(fsyn, syn, NS_SYNACK);
+            let m = ns_frame_s(fsyn, 256, syn, NS_SYNACK);
             tn_check(m == n && tn_eq(fsyn, fr, n), 250 + cases);
             // dialer: SynAck -> Ack
             o = ns_unframe(fr, n, NS_SYNACK);
             tn_check(o == 2, 260 + cases);
             r = ns_dial_end(cd, fr + o, ack);
             tn_check(r == 0, 270 + cases);
-            m = ns_frame(fsyn, ack, NS_ACK);
+            m = ns_frame_s(fsyn, 256, ack, NS_ACK);
             tn_check(m == 33 && tn_eq(fsyn, dack, 33), 280 + cases);
             // listener: Ack
             r = ns_listen_end(cl, dack + 1);
@@ -546,12 +546,12 @@ fn tn_part_c() -> u64 {
     store8(buf, 160);
     store8(buf + 1, 0);
     tn_check(ns_unframe(buf, 2, 32) == NS_FAIL, 640);
-    ns_frame(buf, tn_sa, 31);
+    ns_frame_s(buf, 4096, tn_sa, 31);
     tn_check(ns_unframe(buf, 32, 32) == NS_FAIL, 641);
-    ns_frame(buf, tn_sa, 32);
+    ns_frame_s(buf, 4096, tn_sa, 32);
     tn_check(ns_unframe(buf, 34, 32) == NS_FAIL, 642);
     tn_check(ns_unframe(buf, 33, 32) == 1, 643);
-    ns_frame(buf, tn_sa, 136);
+    ns_frame_s(buf, 4096, tn_sa, 136);
     tn_check(load8(buf) == 136 && load8(buf + 1) == 1 && ns_unframe(buf, 138, 136) == 2, 644);
     return 0;
 }

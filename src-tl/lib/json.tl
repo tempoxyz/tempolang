@@ -1349,8 +1349,8 @@ fn j_start(n: u64) -> u64 {
     }
     let p = j_sptr(s, 0, l);
     let i = 0;
-    while i < n fuel J_STEPS {
-        if j_inb(st, i) != span_ld8(buf, n, i) {
+    while i < l && i < n fuel J_STEPS {
+        if span_ld8(p, l, i) != span_ld8(buf, n, i) {
             return 0;
         }
         i = i + 1;
@@ -1425,7 +1425,6 @@ fn j_num(n: u64) -> u64 {
     }
     let v = 0;
     let k = 0;
-    let jin = j_g_in();
     while k < 32 && i < e fuel 32 {
         let c = span_ld8(j_ib(), JS_CAP, i);
         if c < '0' || c > '9' {
@@ -1475,7 +1474,7 @@ fn j_hex_digits(n: u64) -> u64 {
     }
     let i = 2;
     while i < l fuel J_STEPS {
-        if j_hexval(j_inb(s, i)) == 16 {
+        if j_hexval(span_ld8(p, l, i)) == 16 {
             j_fail(JE_HEX, s + i);
         }
         i = i + 1;
@@ -1516,7 +1515,7 @@ fn j_hex_u64(n: u64) -> u64 {
         if v >> 60 != 0 {
             j_fail(JE_LONG, s);
         }
-        v = (v << 4) | j_hexval(j_inb(s + 2, i));
+        v = (v << 4) | j_hexval(span_ld8(p, d, i));
         i = i + 1;
     }
     return v;
@@ -1561,7 +1560,7 @@ fn j_put_str(s: u64) -> u64 {
     let p = j_sptr(s, 0, l);
     let i = 0;
     while i < l fuel J_STEPS {
-        put(j_inb(st, i));
+        put(span_ld8(p, l, i));
         i = i + 1;
     }
     return 0;

@@ -23,6 +23,9 @@ const AL_AMAX = 16384;
 const AL_AHT = 32768;
 const AL_KMAX = 65536;
 const AL_KHT = 131072;
+const AL_AHT_BYTES = 262144;   // 8 * AL_AHT
+const AL_KA_BYTES = 524288;    // 8 * AL_KMAX
+const AL_KHT_BYTES = 1048576;  // 8 * AL_KHT
 const AL_XMAX = 128;
 const AL_XBYTES = 2560;   // 20 * AL_XMAX
 const AL_KBYTES = 2097152;   // 32 * AL_KMAX
@@ -62,7 +65,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     return al_a;
 }
 
-@trusted("al_aht is 0 or the 8 * AL_AHT-byte block al_init made (its only assignment); halts on 0") @span(return, AL_AHT) fn al_ahtp() -> u64 {
+@trusted("al_aht is 0 or the 8 * AL_AHT-byte block al_init made (its only assignment); halts on 0") @span(return, AL_AHT_BYTES) fn al_ahtp() -> u64 {
     if al_aht == 0 { rt_fatal(99); return 0; }
     return al_aht;
 }
@@ -72,12 +75,12 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     return al_k;
 }
 
-@trusted("al_ka is 0 or the 8 * AL_KMAX-byte block al_init made (its only assignment); halts on 0") @span(return, AL_KMAX) fn al_kap() -> u64 {
+@trusted("al_ka is 0 or the 8 * AL_KMAX-byte block al_init made (its only assignment); halts on 0") @span(return, AL_KA_BYTES) fn al_kap() -> u64 {
     if al_ka == 0 { rt_fatal(99); return 0; }
     return al_ka;
 }
 
-@trusted("al_kht is 0 or the 8 * AL_KHT-byte block al_init made (its only assignment); halts on 0") @span(return, AL_KHT) fn al_khtp() -> u64 {
+@trusted("al_kht is 0 or the 8 * AL_KHT-byte block al_init made (its only assignment); halts on 0") @span(return, AL_KHT_BYTES) fn al_khtp() -> u64 {
     if al_kht == 0 { rt_fatal(99); return 0; }
     return al_kht;
 }
