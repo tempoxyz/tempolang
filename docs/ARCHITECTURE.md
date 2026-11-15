@@ -1079,9 +1079,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bls12381_curve.tl` | `g2_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_g1_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_g2_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_take` | point and bucket slots decoded from the packed addition word op (em_naf) |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_den` | point slot decoded from the packed addition word op (em_naf) |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_apply` | point slots decoded from the packed addition word op (em_naf) |
+| `src-tl/crypto/bls12381_eip2537.tl` | `em_take` | point and bucket slots decoded from op, halted unless the bucket b < 704 with its 3g slots inside EM_BK's 2112 and xs, ys < BFP_NS2; em_bop holds only ops that passed |
+| `src-tl/crypto/bls12381_eip2537.tl` | `em_den` | point slot decoded from an em_bop op, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing it |
+| `src-tl/crypto/bls12381_eip2537.tl` | `em_apply` | point slots decoded from em_bop ops, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing them |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_batch` | products base em_abase is EM_A1 or EM_A2, set by em_pip at run time |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_reduce` | q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state |
 | `src-tl/crypto/bls12381_h2c.tl` | `h2c_init` | init: h2c_buf is h2c_b's address; one arena_alloc buffer (arena_alloc halts when the arena is full), 43 DST bytes into h2c_dstpop's 64 |
