@@ -157,6 +157,7 @@ document until it has them.
 | Scaled span lengths (`@span(p, n * 8)`, tlc check0): a word accessor's span is 8n bytes, not n; a caller passing n for a buffer of only n bytes is 65 (tests/safety reject_span_scaled) | checker only: tlc check0 over the statetest program prints the same 5,204 lines with main's seed and this tlc; GROUP=drivers ONLY=safety 447/447 | (this PR) | (next docs change) | Hand: scripts/bootstrap.sh fixed point (seed sha256 56a91c95); 5 mutants of ok_span_scaled (smaller scale, unscaled pass-through, n + 1 at two calls, 63-byte buffer) each 65 |
 | rpc_json.tl leaves `@legacy`: the JSON-RPC response writer and request reader check, behind small accessors whose reasons state the span (`rj_mem`, `rq_at`, `rq_ws`, `rq_str_end`, `rq_skip`, `rq_get`, `rq_elems`, `rq_eq`); `rj_b` takes a byte (`@pre(c <= 255)`), rpc_fee.tl's `rf_digit` stores `% 10` | node 4,966 -> 5,320 function lines checked (8.0% -> 8.6%), `@trusted` 189 -> 234; src-tl 77,110 -> 77,464 (28.2% -> 28.4%); rpc_json.tl 165 -> 519 checked, 299 -> 0 legacy (scripts/meter.sh) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; tests/node rpc_call, rpc_tx, paths, rpc, rpc_ws, rpc_filter, rpc_pool, rpc_intake and fin/follow.sh pass |
 | BLS scalar field and threshold checks: bls12381_fr.tl leaves `@legacy` (`@pre` slot bounds on every Fr slot argument through NSLOT, on G1 points through BFP_NS3 and on the window reader's position and width; g1_msm_pub sets its window count w with c from a table (51, 64, 85 or 128) instead of dividing, so the prover sees w <= 128, and masks each window digit with 31 so the bucket index is bounded; the share index plus one uses wadd) | src-tl/crypto 14,697 of 52,387 function lines checked (28.1%, from 14,208 of 52,369, 27.1%), `@trusted` unchanged (587 functions); src-tl 77,953 of 273,157 (28.5%, from 77,464 of 273,139, 28.4%); bls_test on tests/crypto/bls/frozen/threshold.txt x 60 (600 threshold vectors), 7 alternating runs on the shared Hand: median 1,079 ms before, 1,080 ms after (min 972 vs 1,027, within the Hand's noise); the crypto_bls ELF keeps its size (635,339 bytes) | (this PR) | (next docs change) | Hand: tlc check0 0 violations on crypto_bls, crypto_eip2537, cons_fuzz, cwv_batch, dkg_outcome, epoch_dkg, net_devnet, net_sxres, simplex_certs, simplex_codec_bls, simplex_devnet and sx_validator; tests/crypto/bls/run.sh; scripts/meter.sh --check |
+| The access-key keychain checks: handler_key.tl (hd_kload, hd_scopes, hd_kc_transient, hd_kc_row, hd_kc_validate, hd_kc_spend, hd_kc_refund) moves out of `@legacy` handler.tl behind getters that halt on an unset allocation (`hd_akc`, `hd_kidp`, `hd_bufp`, `hd_envp`, `hd_kct`, `hd_cto_at`, `hd_cdata_at`) and spanned `@trusted` state and log wrappers (`hd_ent`, `hd_sload`, `hd_sstore`, `hd_lg_add`); the 0x76 handler and key authorizations stay in handler.tl | node 5,320 -> 5,658 function lines checked (8.6% -> 9.1%), `@trusted` 226 -> 309; src-tl 78,086 -> 78,424; tlc check0 handler_key.tl 0 violations in the follower and validator programs (totals equal main's); tests/node keychain 18/18, fee 700/700 | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; tlc check0 over the follower and validator builds; tests/node/keychain and tests/node/fee |
 
 Unreferenced (no number here, or no run on record):
 
@@ -1480,11 +1481,22 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/stream.tl` | `ns_cp_open` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/node/handler.tl` | `hd_tw` | scratch word k of hd_w, arena_alloc(32 * 24) at init |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
+| `src-tl/node/handler.tl` | `hd_ent` | reads a20 (20 bytes) and k32 (32 bytes) through hd_acct and w_from_be into state.tl's tables; halts on an entry past SX_MAXS |
+| `src-tl/node/handler.tl` | `hd_sload` | hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); its 32-byte value goes to out32 |
+| `src-tl/node/handler.tl` | `hd_sstore` | hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); v32 is read as one 32-byte word |
 | `src-tl/node/handler.tl` | `hd_bp` | hd_b, nd_alloc(512) at init |
 | `src-tl/node/handler.tl` | `hd_mcp` | hd_mc, nd_mmap(2 * HD_MC_N * 128) at init |
+| `src-tl/node/handler.tl` | `hd_cto_at` | hd_cto[k] is 0 (a create) or po[tf], the decoded 20-byte to of call k (hd_calls_of, its only stores); halts on 0 |
+| `src-tl/node/handler.tl` | `hd_cdata_at` | hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts when n > hd_clen[k] |
 | `src-tl/node/handler.tl` | `hd_fpw` | scratch word k of hd_fp, arena_alloc(32 * 20) at init |
+| `src-tl/node/handler.tl` | `hd_envp` | hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0 |
 | `src-tl/node/handler.tl` | `hd_xw` | scratch word k of hd_x, arena_alloc(32 * 24) at init |
+| `src-tl/node/handler.tl` | `hd_akc` | hd_a_kc is 0 or the 32-byte nd_alloc of hd_aa_init (its only assignment); halts on 0 |
+| `src-tl/node/handler.tl` | `hd_kidp` | hd_kid is 0 or the 32-byte nd_alloc of hd_aa_init (its only assignment); halts on 0 |
+| `src-tl/node/handler.tl` | `hd_bufp` | hd_buf is 0 or the HD_BUFN-byte nd_mmap of hd_aa_init (its only assignment); halts on 0 |
+| `src-tl/node/handler.tl` | `hd_lg_add` | logs.tl's record layout: lg_init's heap and table, halts past LG_MAX logs; copies a20 (20 bytes), ntop topic words and n data bytes |
 | `src-tl/node/handler.tl` | `hd_kb` | word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/handler_key.tl` | `hd_kct` | hd_kc_topic is 0 or the 32-byte nd_alloc of hd_kc_init (its only assignment); halts on 0 |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
 | `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
