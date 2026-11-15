@@ -289,7 +289,8 @@ allocation), so a program without them compiles as before:
   by fuel or a proven iteration bound);
 - `@total`: every trap site in it is proven unreachable and it calls only
   `@total` functions; `@consensus` is `@run` and `@total`;
-- `@must`: its result is never dropped, overwritten unread or shadowed;
+- `@must`: its result is never dropped, overwritten unread or shadowed
+  on any path;
 - `@rec(N)`: recursion whose first parameter drops at every call, depth at
   most N, with a cost bound through it;
 - `@pre(...)`: preconditions assumed in the body and proven at each call;
@@ -4788,9 +4789,14 @@ state-gas reservoir.
   reject_pure_intrinsic (dropped wsub and wadd) and reject_pure_param (a
   function that assigns only its parameter is pure). Of the rest, 19 are
   equivalent (unread returns, a dead counter, scans with one result) and
-  2 are open: one needs a 65th parameter, and one shows that a pending
-  @must result reassigned inside an if branch is accepted though that
-  path drops it.
+  the last 2 now fail tests too: reject_slots_param65 (a @slots parameter
+  past the 64 a mask holds) and reject_full_branch. That one was a gap: a
+  pending @must result reassigned inside an if branch was accepted though
+  that path drops it, and one read in one branch only counted as read on
+  both. Pending results are now tracked per path (an if saves them, walks
+  each branch from the same state and joins: unread on either path is
+  still pending), with reject_full_onepath and ok_full_paths beside it.
+  Every build list and the node build compile unchanged under the rule.
   Main and the open seed-train branches (own-ab, onelang-cap, enum-fork,
   enum-types, spans if-join) each ran 2,000 programs of sound FEAT 0, 1, 2 and
   6 and caps FEAT 0 and 1: no unsound case, no over-strict one. CI runs

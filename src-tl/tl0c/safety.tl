@@ -110,6 +110,7 @@ const SF_MAXE = 1048576;
 const SF_LOG = 1048576;
 const SF_REL = 65536;
 const SF_PM = 65536;
+const SF_PMSV = 262144;
 const SF_VIO = 4096;
 const SF_FN = 65536;
 const SF_GB = 65536;
@@ -319,11 +320,10 @@ var sf_rls: [u64; SF_REL];
 @capacity(SF_REL, drop) var sf_nrl: u64;
 var sf_pms: [u64; SF_PM];
 @capacity(SF_PM, drop) var sf_npm: u64;
-// Blocks of the walked function: the next number, the current one, and
-// the block each pending result was bound in.
-var sf_nb: u64;
-var sf_bcur: u64;
-var sf_pmb: [u64; SYM_CAP];
+// Pending results saved by each enclosing if: at its start (for the else
+// path) and after its then block (to join with the else path).
+var sf_pmsv: [u64; SF_PMSV];
+@capacity(SF_PMSV, fatal) var sf_npv: u64;
 
 // An expression's lazy result (as gen.tl's): SFK_VAL with [sf_rlo, sf_rhi],
 // SFK_NAME sf_rsym, SFK_PLACE of type sf_rty.
@@ -3133,11 +3133,9 @@ fn sf_pre_ok(s: u64, e: u64) -> u64 {
         fail_at(1, 0);
     }
     if sf_pm[s] != 0 {
-        // Only a new value in the block that bound it: one in an if's
-        // branch or a loop's body leaves the old one live on other paths.
-        if sf_pmb[s] == sf_bcur {
-            sf_pm_viol(sf_pm[s]);
-        }
+        // Unread on this path: an if's branch or a loop's body drops it
+        // too (pending results are tracked per path, see sf_pm_join).
+        sf_pm_viol(sf_pm[s]);
         sf_pm[s] = 0;
     }
     return 0;
@@ -3173,7 +3171,6 @@ fn sf_pend(s: u64, line: u64) -> u64 {
         fail_at(1, 0);
     }
     sf_pm[s] = line + 1;
-    sf_pmb[s] = sf_bcur;
     if sf_npm < SF_PM {
         sf_pms[sf_npm] = s;
         sf_npm = sf_npm + 1;
@@ -3331,13 +3328,6 @@ fn sf_block() -> u64 {
     let lx = 0;
     let ended = 0;
     let dv = 0;
-    let outer = sf_bcur;
-    sf_bcur = sf_nb;
-    let ic1 = sf_nb;
-    if ic1 >= T0_U64_MAX {
-        fail_at(1, 0);
-    }
-    sf_nb = ic1 + 1;
     while eat_p(P_RB) == 0 fuel MAX_TOK {
         c = sf_sadd(c, sf_stmt());
         lx = sf_lastx;
@@ -3346,7 +3336,6 @@ fn sf_block() -> u64 {
             dv = sf_dvx;
         }
     }
-    sf_bcur = outer;
     sf_lastx = lx;
     sf_dvx = dv;
     return c;
@@ -3395,6 +3384,78 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
     return 0;
 }
 
+// Pending results are tracked per path: an if saves them at its start,
+// walks the then block, saves what it left, restores the start for the
+// else path (or the empty one) and joins: a result unread on either path
+// is still pending after the if.
+// Push the pending results of the list's first n entries; where they start.
+fn sf_pm_save(n: u64) -> u64 {
+    if n > SF_PM {
+        fail_at(1, 0);
+    }
+    let b = sf_npv;
+    let k = 0;
+    while k < n fuel SF_PM {
+        let x = sf_pms[k];
+        if x >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if sf_npv == SF_PMSV {
+            t0_lim(18);
+        }
+        sf_pmsv[sf_npv] = sf_pm[x];
+        sf_npv = sf_npv + 1;
+        k = k + 1;
+    }
+    return b;
+}
+
+// Back to the state saved at b for the first p0 entries; the later ones up
+// to n (bound since) were not pending. Later entries go first, so a symbol
+// listed twice ends with its saved state.
+fn sf_pm_restore(b: u64, p0: u64, n: u64) -> u64 {
+    if n > SF_PM || p0 > n {
+        fail_at(1, 0);
+    }
+    let k = n;
+    while k > 0 fuel SF_PM {
+        k = k - 1;
+        let x = sf_pms[k];
+        if x >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if k >= p0 {
+            sf_pm[x] = 0;
+        } else {
+            if b + k >= SF_PMSV {
+                fail_at(1, 0);
+            }
+            sf_pm[x] = sf_pmsv[b + k];
+        }
+    }
+    return 0;
+}
+
+// Join the then path's state saved at b (first n entries) into the
+// current one.
+fn sf_pm_join(b: u64, n: u64) -> u64 {
+    if n > SF_PM {
+        fail_at(1, 0);
+    }
+    let k = 0;
+    while k < n fuel SF_PM {
+        let x = sf_pms[k];
+        if x >= SYM_CAP || b + k >= SF_PMSV {
+            fail_at(1, 0);
+        }
+        if sf_pm[x] == 0 {
+            sf_pm[x] = sf_pmsv[b + k];
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 // After "if": the condition's facts hold in the then block and their
 // negation in the else block; after the if, locals either assigns lose
 // theirs, and the negation holds when the then block always leaves and
@@ -3414,11 +3475,17 @@ fn sf_if() -> u64 {
     let m = sf_nlg;
     let rm = sf_nrl;
     let nc = sf_ncall;
+    let pv = sf_npv;
+    let p0 = sf_npm;
+    let pb = sf_pm_save(p0);
     sf_assume(cs, ce, 1);
     let ct = sf_block();
     let tx = sf_lastx;
     let tdv = sf_dvx;
     let te = tp;
+    let p1 = sf_npm;
+    let pt = sf_pm_save(p1);
+    sf_pm_restore(pb, p0, p1);
     // A @capacity counter the then-block stores keeps the join of the
     // branches' intervals rather than [0, N] (an evicting ring insert).
     let jx = cy_first(ce, tp);
@@ -3467,6 +3534,8 @@ fn sf_if() -> u64 {
         sf_undo(m);
         sf_nrl = rm;
     }
+    sf_pm_join(pt, p1);
+    sf_npv = pv;
     sf_havoc(st, tp);
     if sf_ncall != nc {
         sf_gh();
@@ -3696,8 +3765,7 @@ fn sf_walk(i: u64) -> u64 {
     sf_nrl = 0;
     sf_npm = 0;
     sf_ngl = 0;
-    sf_nb = 1;
-    sf_bcur = 0;
+    sf_npv = 0;
     sf_p0 = SF_NONE;
     sf_unit = 1;
     if sf_kmode {
