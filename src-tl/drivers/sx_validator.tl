@@ -2013,7 +2013,8 @@ fn vd_transition(now: u64, c: u64) -> u64 {
         }
         dk_why = DK_W_ROUND;
     } else {
-        ok = dk_finish(ep_o_coef, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers);
+        let ocn = ep_o_cn;
+        ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers);
     }
     vd_put_epoch_end();
     let sh = 0;

@@ -105,6 +105,7 @@ var dk_on: u64;
 var dk_epoch: u64;
 var dk_full: u64;
 var dk_pcoef: u64;
+var dk_pcn: u64;
 var dk_pt: u64;
 var dk_dealers: u64;
 @range(DK_MAXD) var dk_nd: u64;
@@ -418,15 +419,15 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
 }
 
 // dk_g2_evaln over coefficients the caller knows by t alone.
-@trusted("coef holds t 96-byte coefficients (a public polynomial: dk_round's coef kept with its t as dk_pcoef and dk_pt, dk_finish's coef) and out has 96 bytes; halts past DK_TMAX") fn dk_g2_eval(coef: u64, t: u64, x: u64, out: u64) -> u64 {
+@span(coef, cn, out, 96) fn dk_g2_eval(coef: u64, cn: u64, t: u64, x: u64, out: u64) -> u64 {
     if t == 0 {
         return 0;
     }
-    if t > DK_TMAX {
+    if t > DK_TMAX || cn != 96 * t {
         rt_fatal(70);
         return 0;
     }
-    return dk_g2_evaln(coef, 96 * t, t, x, out);
+    return dk_g2_evaln(coef, cn, t, x, out);
 }
 
 // scalar (32 bytes BE at s) * G2, compressed into out.
@@ -461,10 +462,23 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
     return cw_uint_s(buf, end, 32);
 }
 
-@span(out, outn) fn dk_round(e: u64, full: u64, out: u64, outn: u64, coef: u64, t: u64, dealers: u64, nd: u64, players: u64, np: u64, v1: u64) -> u64 {
+// dk_pcoef as the n-byte span dk_round proved it (@span(coef, cn)).
+@trusted("dk_pcoef / dk_pcn are dk_round's coef and cn, set together from its @span(coef, cn) (their only assignment) and kept mapped by its caller for the round; halts unless n is dk_pcn and dk_pcoef is set") @span(return, n) fn dk_pcoef_of(n: u64) -> u64 {
+    if n != dk_pcn || dk_pcoef == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dk_pcoef;
+}
+
+@span(out, outn, coef, cn) fn dk_round(e: u64, full: u64, out: u64, outn: u64, coef: u64, cn: u64, t: u64, dealers: u64, nd: u64, players: u64, np: u64, v1: u64) -> u64 {
     dk_on = 0;
     // outn + 64 trapped past 2^64
     if outn > DK_OUTMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    if t > DK_TMAX || cn != 96 * t {
         rt_fatal(70);
         return 0;
     }
@@ -474,6 +488,7 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
     dk_epoch = e;
     dk_full = full;
     dk_pcoef = coef;
+    dk_pcn = cn;
     dk_pt = t;
     dk_dealers = dealers;
     dk_nd = nd;
@@ -543,7 +558,7 @@ fn dk_check_pub(d: u64, c: u64, n: u64) -> u64 {
         return 0;
     }
     if dk_full == 0 {
-        if dk_g2_eval(dk_pcoef, dk_pt, d + 1, dk_e1_m()) == 0 {
+        if dk_g2_eval(dk_pcoef_of(dk_pcn), dk_pcn, dk_pt, d + 1, dk_e1_m()) == 0 {
             return 0;
         }
         if ep_eq(dk_e1_m(), p, 96) == 0 {
@@ -922,7 +937,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     return 1;
 }
 
-fn dk_finish(coef: u64, t: u64, dealers: u64, nd: u64, players: u64, np: u64) -> u64 {
+@span(coef, cn) fn dk_finish(coef: u64, cn: u64, t: u64, dealers: u64, nd: u64, players: u64, np: u64) -> u64 {
     dk_why = 0;
     if dk_on == 0 {
         dk_why = DK_W_ROUND;
@@ -1007,7 +1022,7 @@ fn dk_finish(coef: u64, t: u64, dealers: u64, nd: u64, players: u64, np: u64) ->
     }
     dkx_fr_from_mont(DK_S, DK_SUM);
     cws_raw_bytes(DK_S, dk_share_m(), 32);
-    if dk_g2_eval(coef, t, me + 1, dk_e1_m()) == 0 {
+    if dk_g2_eval(coef, cn, t, me + 1, dk_e1_m()) == 0 {
         dk_why = DK_W_CHECK;
         return 0;
     }

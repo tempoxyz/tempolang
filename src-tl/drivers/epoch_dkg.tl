@@ -108,7 +108,8 @@ var xd_m_acks: [u8; 64] = "every log carries our ack byte for byte";
 // finish with the boundary's outcome; 1 when the share checks.
 fn xd_round(e: u64, quiet: u64) -> u64 {
     ep_outcome(xd_o, xd_on);
-    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_o_coef, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
+    let ocn = ep_o_cn;
+    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
     if quiet == 0 {
         xd_s(bufaddr(xd_l_round));
         put_num(dk_epoch);
@@ -206,7 +207,8 @@ fn xd_round(e: u64, quiet: u64) -> u64 {
         k = k + 1;
     }
     ep_outcome(xd_nb, xd_nbn);
-    return dk_finish(ep_o_coef, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers);
+    let ocn = ep_o_cn;
+    return dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers);
 }
 
 var xd_l_round: [u8; 8] = "round ";
@@ -348,21 +350,24 @@ fn main() -> u64 {
     store8(x0 + xd_xn[0] - 1, sb);
     // another round: the same logs under epoch e0 + 1's summary
     ep_outcome(xd_o, xd_on);
-    dk_round(e0 + 1, ep_o_full, ep_o_out, ep_o_outn, ep_o_coef, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
+    let ocn = ep_o_cn;
+    dk_round(e0 + 1, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
     xd_expect(1 - dk_on_log(x0, xd_xn[0]), bufaddr(xd_m_c4));
     // a selected dealer's dealing missing (no reveal for us in its log)
     xd_round(e0, 1);
     ep_outcome(xd_nb, xd_nbn);
     let s0 = ep_set_find(dk_dealers, dk_nd, ep_set_key(ep_o_dealers, 0));
     dk_got[s0] = 0;
-    xd_expect(1 - dk_finish(ep_o_coef, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers), bufaddr(xd_m_c5));
+    let ocn = ep_o_cn;
+    xd_expect(1 - dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers), bufaddr(xd_m_c5));
     let why5 = dk_why;
     // a wrong scalar kept for it (as if storage were corrupted)
     dk_got[s0] = 1;
     let pb = load8(dk_priv + 32 * s0 + 31);
     store8(dk_priv + 32 * s0 + 31, pb ^ 1);
     dk_logseen[s0] = 0;
-    xd_expect(1 - dk_finish(ep_o_coef, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers), bufaddr(xd_m_c6));
+    let ocn = ep_o_cn;
+    xd_expect(1 - dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers), bufaddr(xd_m_c6));
     put_num(why5);
     put(' ');
     put_num(dk_why);
@@ -383,7 +388,8 @@ var xd_m_d5: [u8; 64] = "dealer: the same polynomial after a restart";
 // The round of epoch e (previous = the boundary's outcome) dealt by us.
 fn xd_dealer(e: u64, share: u64) -> u64 {
     ep_outcome(xd_nb, xd_nbn);
-    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_o_coef, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
+    let ocn = ep_o_cn;
+    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
     let ok = dk_deal_start(share);
     let d = dk_d_me;
     let c1 = 0;

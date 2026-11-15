@@ -168,7 +168,8 @@ fn vc_sload(slot32: u64, out32: u64) -> u64 {
 // skip_d's logs (U64_ALL: none) and keeping at most maxlogs logs.
 fn od_round(e: u64, last: u64, skip_d: u64, maxlogs: u64) -> u64 {
     ep_outcome(od_cur, od_curn);
-    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_o_coef, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
+    let ocn = ep_o_cn;
+    dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
     oc_begin();
     let i = 0;
     while i < od_nl fuel 65536 {

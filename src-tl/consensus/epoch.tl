@@ -48,6 +48,7 @@ var ep_o_outn: u64;
 var ep_o_total: u64;
 var ep_o_t: u64;
 var ep_o_coef: u64;
+var ep_o_cn: u64;
 var ep_o_dealers: u64;  // a set's encoding (UInt n, keys), count, length
 var ep_o_ndealers: u64;
 var ep_o_dealersn: u64;
@@ -274,6 +275,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
+    ep_o_cn = 0;
     cw_pos = 0;
     cw_end = n;
     cw_err = 0;
@@ -321,6 +323,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
     if cw_take(96 * c) == 0 {
         return 0;
     }
+    ep_o_cn = 96 * c;
     q = cw_pos;
     if q > n {
         rt_fatal(70);
@@ -368,6 +371,16 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
     }
     ep_o_full = b;
     return 1;
+}
+
+// ep_o_coef as the n-byte span ep_outcome checked (cw_take(96 * ep_o_t)
+// inside its @span(a, n) buffer).
+@trusted("ep_o_coef / ep_o_cn are set by ep_outcome only (their only assignments), ep_o_cn = 96 * ep_o_t after cw_take checked those bytes inside its @span(a, n) outcome, which callers keep mapped while they use it; halts unless n is ep_o_cn and nonzero") @span(return, n) fn ep_coef(n: u64) -> u64 {
+    if n != ep_o_cn || n == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_o_coef;
 }
 
 // The RLP block at b: header fields (TempoHeader: three uints, the Ethereum

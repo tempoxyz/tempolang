@@ -113,6 +113,37 @@ fn cct_init(ident: u64, t: u64, epoch: u64) -> u64 {
     return 0;
 }
 
+// The mappings cct_init made (their only assignments, together, sizes fixed).
+@trusted("cct_buf is 0 or the CT_BUFN-byte mapping cct_init made (its only assignment); halts on 0") @span(return, CT_BUFN) fn cct_bufp() -> u64 {
+    if cct_buf == 0 { rt_fatal(70); return 0; }
+    return cct_buf;
+}
+@trusted("cct_seed is 0 or the CT_SEEDN-byte mapping cct_init made (its only assignment); halts on 0") @span(return, CT_SEEDN) fn cct_seedp() -> u64 {
+    if cct_seed == 0 { rt_fatal(70); return 0; }
+    return cct_seed;
+}
+@trusted("cct_out is 0 or the 256-byte mapping cct_init made (its only assignment); halts on 0") @span(return, 256) fn cct_outp() -> u64 {
+    if cct_out == 0 { rt_fatal(70); return 0; }
+    return cct_out;
+}
+@trusted("cct_sig is 0 or the 96-byte mapping cct_init made (its only assignment); halts on 0") @span(return, 96) fn cct_sigp() -> u64 {
+    if cct_sig == 0 { rt_fatal(70); return 0; }
+    return cct_sig;
+}
+@trusted("cct_qbuf is 0 or the CT_QBN-byte mapping cct_init made (its only assignment); halts on 0") @span(return, CT_QBN) fn cct_qbufp() -> u64 {
+    if cct_qbuf == 0 { rt_fatal(70); return 0; }
+    return cct_qbuf;
+}
+
+// [b + off, b + off + len) of the m-byte b, as a span.
+@trusted("b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them") @span(b, m, return, len) fn cct_win(b: u64, m: u64, off: u64, len: u64) -> u64 {
+    if off > m || m - off < len {
+        rt_fatal(70);
+        return 0;
+    }
+    return b + off;
+}
+
 // The entry of view v (resetting a slot of an older view), or U64_ALL for
 // a view older than its slot's. A vote's view comes off the wire before its
 // signature is checked, so with near = 1 (votes) only views within CT_W of
@@ -163,16 +194,16 @@ fn cct_entry(v: u64, near: u64) -> u64 {
 }
 
 // Signer s's record in entry i: payload 32, vote signature 48, seed 48.
-@pre(i < CT_E && s < CT_N) fn cct_rec(i: u64, s: u64) -> u64 {
-    return mem_at(cct_buf, CT_BUFN, (i * CT_N + s) * CT_REC);
+@span(return, CT_REC) @pre(i < CT_E && s < CT_N) fn cct_rec(i: u64, s: u64) -> u64 {
+    return cct_win(cct_bufp(), CT_BUFN, (i * CT_N + s) * CT_REC, CT_REC);
 }
 
 // Byte off of signer s's record in entry i.
-@pre(i < CT_E && s < CT_N && off <= 80) fn cct_at(i: u64, s: u64, off: u64) -> u64 {
-    return mem_at(cct_rec(i, s), CT_REC, off);
+@span(return, 48) @pre(i < CT_E && s < CT_N && off <= 80) fn cct_at(i: u64, s: u64, off: u64) -> u64 {
+    return cct_win(cct_rec(i, s), CT_REC, off, 48);
 }
 
-fn cct_same(a: u64, b: u64) -> u64 {
+@span(a, 32, b, 32) fn cct_same(a: u64, b: u64) -> u64 {
     let j = 0;
     while j < 32 fuel 32 {
         if mem_ld8(a, 32, j) != mem_ld8(b, 32, j) {
@@ -183,7 +214,7 @@ fn cct_same(a: u64, b: u64) -> u64 {
     return 1;
 }
 
-@pre(n <= 256) fn cct_cpy(d: u64, s: u64, n: u64) -> u64 {
+@span(d, n, s, n) @pre(n <= 256) fn cct_cpy(d: u64, s: u64, n: u64) -> u64 {
     let j = 0;
     while j < n fuel 256 {
         mem_st8(d, n, j, mem_ld8(s, n, j) & 255);
@@ -195,7 +226,7 @@ fn cct_same(a: u64, b: u64) -> u64 {
 // Recover from the signers of mask m (at most t) the partials at offset off
 // of entry i's records into raw slot slot, then 48 bytes at out; 1 ok.
 @slots(fe, slot)
-@pre(i < CT_E && off <= 80) fn cct_recover(i: u64, m: u64, off: u64, slot: u64, out: u64) -> u64 {
+@span(out, 48) @pre(i < CT_E && off <= 80) fn cct_recover(i: u64, m: u64, off: u64, slot: u64, out: u64) -> u64 {
     let t = cct_t;
     let k = 0;
     let s = 0;
@@ -245,12 +276,12 @@ fn cct_same(a: u64, b: u64) -> u64 {
         return 0;
     }
     cct_fail[i] = m;
-    if cct_recover(i, m, 32, CT_VS, cct_sig) == 0 {
+    if cct_recover(i, m, 32, CT_VS, cct_win(cct_sigp(), 96, 0, 48)) == 0 {
         cct_vbad = cct_inc(cct_vbad);
         return 0;
     }
     // one seed signature per view, whatever the kind
-    let seed = mem_at(cct_seed, CT_SEEDN, 48 * e);
+    let seed = cct_win(cct_seedp(), CT_SEEDN, 48 * e, 48);
     let fresh = cct_seedok[e] == 0;
     if fresh == 1 {
         if cct_recover(i, m, 80, CT_SS, seed) == 0 {
@@ -258,12 +289,13 @@ fn cct_same(a: u64, b: u64) -> u64 {
             return 0;
         }
     }
-    let sig2 = mem_at(cct_sig, 96, 48);
+    let sig2 = cct_win(cct_sigp(), 96, 48, 48);
     cct_cpy(sig2, seed, 48);
     let v = cct_view[e];
     let par = cct_par[i * CT_N + c];
-    let len = cw_encode_cert(cct_out, kind, cct_epoch, v, par, rc, cct_sig, sig2);
-    if cw_decode_cert(cct_out, len) == 1 {
+    let co = cct_outp();
+    let len = cw_encode_cert(cct_win(co, 256, 0, CW_VMAX), kind, cct_epoch, v, par, rc, cct_win(cct_sigp(), 96, 0, 48), sig2);
+    if cw_decode_cert(cct_win(co, 256, 0, len), len) == 1 {
         let ok = cwv_cert(cct_ident);
         if ok == 1 {
             return cct_keep(ok, i, e, m, fresh, kind, v, par, len);
@@ -295,7 +327,7 @@ fn cct_same(a: u64, b: u64) -> u64 {
         return 1;
     }
     if qn < CT_Q {
-        cct_cpy(mem_at(cct_qbuf, CT_QBN, 256 * qn), cct_out, len);
+        cct_cpy(cct_win(cct_qbufp(), CT_QBN, 256 * qn, len), cct_win(cct_outp(), 256, 0, len), len);
         cct_qkind[qn] = kind;
         cct_qview[qn] = v;
         cct_qpar[qn] = par;
@@ -305,7 +337,7 @@ fn cct_same(a: u64, b: u64) -> u64 {
     return 1;
 }
 
-fn cct_vote(msg: u64, len: u64) -> u64 {
+@span(msg, len) fn cct_vote(msg: u64, len: u64) -> u64 {
     if cct_t == 0 || cw_decode_vote(msg, len) == 0 {
         return 0;
     }
@@ -327,15 +359,15 @@ fn cct_vote(msg: u64, len: u64) -> u64 {
     if cct_done[i] == 1 || ((cct_mask[i] >> s) & 1) == 1 {
         return 0;
     }
-    cct_cpy(cct_at(i, s, 0), cw_payload, 32);
-    cct_cpy(cct_at(i, s, 32), cw_vsig, 48);
-    cct_cpy(cct_at(i, s, 80), cw_ssig, 48);
+    cct_cpy(cct_at(i, s, 0), cw_payload_s(), 32);
+    cct_cpy(cct_at(i, s, 32), cw_vsig_s(), 48);
+    cct_cpy(cct_at(i, s, 80), cw_ssig_s(), 48);
     cct_par[i * CT_N + s] = cw_parent;
     cct_mask[i] = cct_mask[i] | (1 << s);
     return cct_try(i, s);
 }
 
-@pre(n <= 48) fn cct_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) @pre(n <= 48) fn cct_eq(a: u64, b: u64, n: u64) -> u64 {
     let j = 0;
     while j < n fuel 48 {
         if mem_ld8(a, n, j) != mem_ld8(b, n, j) {
@@ -361,10 +393,10 @@ fn cct_proven() -> u64 {
         return 0;
     }
     let r = cct_rec(i, s);
-    if cct_par[i * CT_N + s] != cw_parent || cct_same(r, cw_payload) == 0 || cct_eq(cct_at(i, s, 32), cw_vsig, 48) == 0 {
+    if cct_par[i * CT_N + s] != cw_parent || cct_same(r, cw_payload_s()) == 0 || cct_eq(cct_at(i, s, 32), cw_vsig_s(), 48) == 0 {
         return 0;
     }
-    return cct_eq(cct_at(cct_si[e], s, 80), cw_ssig, 48);
+    return cct_eq(cct_at(cct_si[e], s, 80), cw_ssig_s(), 48);
 }
 
 fn cct_moot() -> u64 {
@@ -421,9 +453,10 @@ fn cct_drain(now: u64) -> u64 {
     cct_qn = 0;
     let q = 0;
     while q < n fuel CT_Q {
-        let b = mem_at(cct_qbuf, CT_QBN, 256 * q);
-        if cw_decode_cert(b, cct_qlen[q]) == 1 {
-            sx_on_cert(now, VoteKind(cct_qkind[q]), cct_epoch, cct_qview[q], cct_qpar[q], cw_payload, b, cct_qlen[q]);
+        let ql = cct_qlen[q];
+        let b = cct_win(cct_qbufp(), CT_QBN, 256 * q, ql);
+        if cw_decode_cert(b, ql) == 1 {
+            sx_on_cert(now, VoteKind(cct_qkind[q]), cct_epoch, cct_qview[q], cct_qpar[q], cw_payload_s(), b, ql);
         }
         q = q + 1;
     }
