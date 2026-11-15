@@ -204,7 +204,10 @@ fn u_put_dec(a: u64) -> u64 {
 }
 
 // I512::from_i64(-1).
-fn i_minus_one(d: u64) -> u64 {
+@total fn i_minus_one(d: u64) -> u64 {
+    if d >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     let i = 0;
     while i < 8 fuel 8 {
         w[d * 8 + i] = U64_MAX;
@@ -319,7 +322,10 @@ fn i_minus_one(d: u64) -> u64 {
 }
 
 // d = d + 1 mod 2^512.
-fn i_inc(d: u64) -> u64 {
+@total fn i_inc(d: u64) -> u64 {
+    if d >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     let c = 1;
     let i = 0;
     while i < 8 && c != 0 fuel 8 {

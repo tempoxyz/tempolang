@@ -2749,7 +2749,7 @@ var fl_words: [u8; 40] = "secretzonedeclassifierdeclassify";
 
 // Whether token t is the identifier fl word k (0 secret, 1 zone,
 // 2 declassifier, 3 declassify).
-fn fl_word(t: u64, k: u64) -> u64 {
+@total fn fl_word(t: u64, k: u64) -> u64 {
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -2768,12 +2768,24 @@ fn fl_word(t: u64, k: u64) -> u64 {
         o = 22;
         n = 10;
     }
-    if tk_e[t] - tk_s[t] != n {
+    if n > 16 || o > 24 {
+        fail(K_LIMIT, 0);
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if e < s || e > MAX_SRC || s > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
+    if e - s != n {
         return 0;
     }
     let i = 0;
     while i < n fuel 16 {
-        if src[tk_s[t] + i] != fl_words[o + i] {
+        let a = s + i;
+        if a >= MAX_SRC {
+            fail(K_LIMIT, 0);
+        }
+        if src[a] != fl_words[o + i] {
             return 0;
         }
         i = i + 1;
@@ -2805,7 +2817,7 @@ fn fl_word(t: u64, k: u64) -> u64 {
 
 // An optional "secret(ZONE)" after a state's or parameter's type: its zone
 // id, else 0 (public).
-fn fl_label() -> u64 {
+@total fn fl_label() -> u64 {
     if fl_word(pos, 0) {
         let p1 = peek_at(1);
         let p = pos;

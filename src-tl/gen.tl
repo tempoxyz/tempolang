@@ -137,7 +137,10 @@ fn g_errors(st: u64) -> u64 {
     return 0;
 }
 
-fn g_map_slot(st: u64, k0: u64, k1: u64) -> u64 {
+@total fn g_map_slot(st: u64, k0: u64, k1: u64) -> u64 {
+    if st >= 1048576 || k0 >= 1073741824 || k1 >= 1073741824 {
+        fail(K_LIMIT, 0);
+    }
     return G_MAP + (st << 20) + (k0 << 10) + k1;
 }
 
@@ -231,7 +234,7 @@ fn g_collect_cond(a0: u64, n: u64) -> u64 {
 }
 
 // The slot an assignment writes.
-fn g_target(st: u64) -> u64 {
+@total fn g_target(st: u64) -> u64 {
     if st >= MAX_STMTS {
         fail(K_LIMIT, 0);
     }
@@ -443,7 +446,10 @@ var g_frameless: u64;
     return ptr;
 }
 
-fn g_mdisp(o: u64, i: u64) -> u64 {
+@total fn g_mdisp(o: u64, i: u64) -> u64 {
+    if i >= 268435456 {
+        fail(K_LIMIT, 0);
+    }
     let kind = o / G_2_32;
     let v = o & ASM_M32;
     if kind == G_FRAME {
@@ -465,7 +471,7 @@ fn g_mdisp(o: u64, i: u64) -> u64 {
     return 0;
 }
 
-fn g_limb(reg: u64, o: u64, i: u64, ptr: u64) -> u64 {
+@total fn g_limb(reg: u64, o: u64, i: u64, ptr: u64) -> u64 {
     if o / G_2_32 == G_IMM {
         let s = o & ASM_M32;
         if s >= U_LIMBS / 4 || i >= 4 {
@@ -488,7 +494,7 @@ fn g_limb(reg: u64, o: u64, i: u64, ptr: u64) -> u64 {
 
 // dst = dst op limb i of o: the memory-source form, or through r8 for an
 // immediate.
-fn g_opr(opc: u64, dst: u64, o: u64, i: u64, ptr: u64) -> u64 {
+@total fn g_opr(opc: u64, dst: u64, o: u64, i: u64, ptr: u64) -> u64 {
     if o / G_2_32 == G_IMM {
         let s = o & ASM_M32;
         if s >= U_LIMBS / 4 || i >= 4 {
@@ -575,8 +581,11 @@ fn g_opr(opc: u64, dst: u64, o: u64, i: u64, ptr: u64) -> u64 {
 }
 
 // Remember that RES holds l op r, exact (no carry or borrow on this path).
-fn g_remember(add: u64, l: u64, r: u64) -> u64 {
+@total fn g_remember(add: u64, l: u64, r: u64) -> u64 {
     if l != G_RES && r != G_RES {
+        if add > 2 {
+            fail(K_LIMIT, 0);
+        }
         g_rd_op = 2 - add;
         g_rd_l = l;
         g_rd_r = r;
@@ -585,7 +594,7 @@ fn g_remember(add: u64, l: u64, r: u64) -> u64 {
 }
 
 // RES = l + r (or l - r); traps on carry or borrow.
-fn g_arith(add: u64, l: u64, r: u64) -> u64 {
+@total fn g_arith(add: u64, l: u64, r: u64) -> u64 {
     g_chain(add, l, r);
     asm_jcc(CC_B, g_trap);
     g_remember(add, l, r);
@@ -731,12 +740,18 @@ fn g_arith(add: u64, l: u64, r: u64) -> u64 {
 }
 
 // Frame temp t's limb i into or out of reg.
-fn g_tl(reg: u64, t: u64, i: u64) -> u64 {
+@total fn g_tl(reg: u64, t: u64, i: u64) -> u64 {
+    if i >= 268435456 {
+        fail(K_LIMIT, 0);
+    }
     asm_load(reg, RBP, asm_off32(t & ASM_M32, 8 * i));
     return 0;
 }
 
-fn g_ts(t: u64, i: u64, reg: u64) -> u64 {
+@total fn g_ts(t: u64, i: u64, reg: u64) -> u64 {
+    if i >= 268435456 {
+        fail(K_LIMIT, 0);
+    }
     asm_store(RBP, asm_off32(t & ASM_M32, 8 * i), reg);
     return 0;
 }
