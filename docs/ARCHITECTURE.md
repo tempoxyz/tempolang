@@ -347,6 +347,29 @@ checked file calling a `@legacy` one), `reject_trusted_noreason.tl` and
 `reject_legacy_item.tl` (60), and `ok_default_index.tl`, `ok_trusted.tl`,
 `ok_module_trusted.tl` pin the rest.
 
+Inference (`src-tl/tl0c/infer.tl`) supplies facts nobody wrote. tl0 has
+no function values, so every caller of a function is known: before the
+walks, a quiet prepass runs the interval prover over every function in
+reverse postorder (callers first) and joins each call's argument intervals
+per parameter, and every store's bound per var. A function off every cycle,
+called at least once and carrying no attribute (a written contract must hold
+for any caller) then starts with each parameter in that join, as if it had
+the `@pre`; a var without `@range` whose every store is bounded and whose
+address never reaches a call loads in that bound. After its walk, a function
+in a `@legacy;` file with every trap site proven, no raw sites, off every
+cycle and calling only checked functions is inferred checked, and checked
+code may call it without 66. It changes no code (the checks run after code
+generation: the follower and validator ELFs are byte-identical). `tlc
+infer0` prints each function's state (C checked, T trusted, I inferred, U
+unchecked) and the totals. On the follower build it cuts unproven trap sites
+from 21,637 to 15,748 and infers 205 functions (6,762 lines) checked; node/
+function lines checked go from 1.0% to 1.7% there. What blocks the rest is
+raw memory: load8/store8/load64/store64 on arena pointers (4,025 raw sites)
+need typed regions or `@trusted` accessors, which intervals cannot prove.
+The meter still counts files lexically, so inferred functions are not in its
+share yet. `check0` now runs the enum passes too, so it reads programs with
+enums (the node).
+
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file
 under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it
@@ -2099,6 +2122,25 @@ faults 353k to 173k); the trie build and its hashing (st_compact 62%) are
 the rest. Without the load, a profile of the one-core replay puts keccak
 first (19%), then the senders' secp256k1 recovery (about 17%) and EVM
 execution (ev_run 25% inclusive).
+
+State roots on a second core: a "D" line before the Y line
+(store/trie_async.tl) forks a root verifier from the state so far, copy
+on write, and the follower then executes with every root deferred. After
+each committed block it moves the block's dirty account and slot records
+(state.tl's dirty lists, as plain keys and values) into a buffer and
+clears them, writing the buffer down a pipe every 256 KiB, so the
+verifier takes a batch of blocks per wakeup; the verifier applies each
+block's records (st_delta_acct, st_delta_slot) and computes and compares
+that block's root with the same incremental root, one block at a time, so
+every root is still checked while block N+1 executes. At EOF the follower
+waits for it ("async_root checked=<n> bad=<m> first_bad=<block>", wall_ms
+to the last root checked) and counts its blocks as state_ok; a bad root
+exits 44 (in sync mode the replay stops at it; here the executor runs to
+the end of the file first). tests/node/snap section 11 checks the 420
+mainnet blocks of section 8 (every root checked, a flipped header root
+found at 4260) and two canaries (a flipped record bit in the message, a
+flipped header root); the mixed devnet run (tests/node/val_full/mix.txt.gz)
+gives all_ok=1201 with checked=1200.
 
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
