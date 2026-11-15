@@ -636,7 +636,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 10.6% of src-tl function lines.
+Ratchet: checked >= 12.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
