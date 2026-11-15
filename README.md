@@ -42,7 +42,9 @@ code is tested against it.
   by side from a seed, plus native fuzzing and checker fuzzing.
 - **Crypto in tl0**: keccak, SHA-256, secp256k1, P-256, WebAuthn and BLS12-381
   under [src-tl/crypto/](src-tl/crypto), with constant-time checks on the
-  source (ctlint) and on the machine code the compiler emits (ctx86).
+  source (ctlint) and on the machine code the compiler emits (ctx86); batched
+  sender recovery runs eight signatures at once on AVX-512 IFMA where the
+  CPU has it.
 - **Oracle**: every operation of tip20.tl, fees.tl and the TIP-403 registry,
   nonce and validator config programs runs, interpreted and native, against
   Tempo's own Rust precompiles ([oracle/](oracle) is the reference shim; the

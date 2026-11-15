@@ -3183,6 +3183,8 @@ var k6j_shamir: u64;
 var k6j_naf: u64;
 var k6j_vbase: u64;
 var k6j_nbase: u64;
+var k6j_ifma: u64;   // secp256k1_jit.tl's 8-lane IFMA engine (kv_build), 0: none
+var k6j_kv: u64;     // its buffer, KV_MAP bytes
 
 // d = a * b mod p (d may alias a or b).
 @slots(k6v, d, a, b)
@@ -6059,6 +6061,305 @@ fn ecb_mul(i: u64) -> u64 {
     return 1;
 }
 
+// ---- eight recoveries at once on secp256k1_jit.tl's IFMA engine ----
+//
+// When secp256k1_use_jit built it (k6j_ifma != 0: the CPU has AVX-512
+// IFMA), ec_recover_batch's pass 3 runs eight valid entries at a time
+// through it: ecv_lane puts entry i's R (5 x 52-bit limbs) and the odd
+// signed digits of its four GLV halves into lane l of kv (layout below,
+// shared with secp256k1_jit.tl), the engine computes every lane's
+// u1 G + u2 R Jacobian, and ecv_get reads lane l back into K6_BAT + 4 i.
+// A lane whose half does not fit the windows, or whose result has Z = 0
+// (an addition of equal or opposite points on the way, or infinity), goes
+// to ecb_mul instead, so results equal the scalar code's entry by entry.
+// Records (80 bytes at KV_REC + 80 r): lane l's table offset at 8 l, the
+// lanes to negate at 64, the lanes to merge at 72 (corrections only).
+// Record order: b1, b2 at position 25; then for positions 24..0: b1, b2,
+// and at even positions a1, a2 (G digit p / 2); then the corrections b1,
+// b2, a1, a2.
+const KV_SL = 320;
+const KV_AX = 0;        // accumulator X, Y, Z (slots 0..2)
+const KV_AY = 1;
+const KV_AZ = 2;
+const KV_PX = 3;        // the point to add, affine
+const KV_PY = 4;
+const KV_NX = 5;        // corrections' sums, 5..7
+const KV_T = 8;         // temporaries 8..23
+const KV_ONE = 24;
+const KV_BETA = 25;
+const KV_KP0 = 26;      // K p in rows, K = 0, 2, 6, 16
+const KV_KP2 = 27;
+const KV_KP6 = 28;
+const KV_KP16 = 29;
+const KV_RX = 30;       // R affine (filled per group)
+const KV_RY = 31;
+const KV_Z2 = 34;
+const KV_ZZ = 35;
+const KV_ZZZ = 36;
+const KV_S = 37;
+const KV_S2 = 38;
+const KV_S3 = 39;
+const KV_ZR = 40;
+const KV_ZR2 = 41;
+const KV_ZR3 = 42;
+const KV_OZ = 43;       // the result's true Z
+const KV_HS = 43;       // H of table step j at slot 43 + j, j = 1..15
+const KV_RT = 64;       // R table entry j: x, beta x, y at slots 64 + 3j ..
+const KV_CST = 35840;   // u64: 2^52 - 1, 2^48 - 1, 0x1000003D1, 0x1000003D10
+const KV_REC = 38400;   // 82 records of 80 bytes
+const KV_GT = 45056;    // G table: 512 entries of 15 u64 (x, beta x, y)
+const KV_MAP = 131072;
+
+const ECV_NREC = 82;
+const ECV_PAD = 4;          // fewer leftovers than this: scalar code
+
+var ecb_vidx: [u64; 8];
+var ecb_vok: [u64; 8];
+var ecb_dig: [u64; 104];    // lane's digit of stream s at position i: 26 s + i, magnitude | 65536 when negative
+var ecb_corr: [u64; 4];
+var ecb_flip: [u64; 4];
+var ecb_nvec: u64;          // lanes the engine recovered (tests)
+var ecb_nfb: u64;           // lanes it handed to ecb_mul
+var ecb_vec_off: u64;       // 1: pass 3 on ecb_mul only (tests)
+
+@trusted("raw 8-byte store into secp256k1_jit.tl's kv buffer, k6j_kv (KV_MAP bytes mmap'd by kv_build), off <= KV_MAP - 8")
+@pre(off <= 131064)
+fn ecv_st(off: u64, v: u64) -> u64 {
+    store64(k6j_kv + off, v);
+    return 0;
+}
+
+@trusted("raw 8-byte load from secp256k1_jit.tl's kv buffer, k6j_kv (KV_MAP bytes mmap'd by kv_build), off <= KV_MAP - 8")
+@pre(off <= 131064)
+fn ecv_ld(off: u64) -> u64 {
+    return load64(k6j_kv + off);
+}
+
+// k6v slot a (< p) into lane l of kv slot s (52-bit limbs).
+@trusted("k6v slot a and kv slot s below their tables' ends by the callers' constants, which no @pre states")
+fn ecv_put(s: u64, l: u64, a: u64) -> u64 {
+    let a0 = k6v[a * 4];
+    let a1 = k6v[a * 4 + 1];
+    let a2 = k6v[a * 4 + 2];
+    let a3 = k6v[a * 4 + 3];
+    let m = 4503599627370495;
+    let o = s * KV_SL + 8 * l;
+    ecv_st(o, a0 & m);
+    ecv_st(o + 64, ((a0 >> 52) | (a1 << 12)) & m);
+    ecv_st(o + 128, ((a1 >> 40) | (a2 << 24)) & m);
+    ecv_st(o + 192, ((a2 >> 28) | (a3 << 36)) & m);
+    ecv_st(o + 256, a3 >> 16);
+    return 0;
+}
+
+// Lane l of kv slot s (normalized: below 2p) -> k6v slot d, reduced below
+// p; 1 when it is not 0.
+@trusted("k6v slot d and kv slot s below their tables' ends by the callers' constants, which no @pre states")
+fn ecv_take(s: u64, l: u64, d: u64) -> u64 {
+    let o = s * KV_SL + 8 * l;
+    let l0 = ecv_ld(o);
+    let l1 = ecv_ld(o + 64);
+    let l2 = ecv_ld(o + 128);
+    let l3 = ecv_ld(o + 192);
+    let l4 = ecv_ld(o + 256);
+    let v0 = l0 | (l1 << 52);
+    let v1 = (l1 >> 12) | (l2 << 40);
+    let v2 = (l2 >> 24) | (l3 << 28);
+    let v3 = (l3 >> 36) | (l4 << 16);
+    let v4 = l4 >> 48;
+    let w0 = sbb(v0, 18446744069414583343, 0);
+    let w1 = sbb(v1, SK_ONES, carry());
+    let w2 = sbb(v2, SK_ONES, carry());
+    let w3 = sbb(v3, SK_ONES, carry());
+    let b = carry();
+    if v4 != 0 || b == 0 {
+        v0 = w0;
+        v1 = w1;
+        v2 = w2;
+        v3 = w3;
+    }
+    k6v[d * 4] = v0;
+    k6v[d * 4 + 1] = v1;
+    k6v[d * 4 + 2] = v2;
+    k6v[d * 4 + 3] = v3;
+    if (v0 | v1 | v2 | v3) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// The odd signed digits (window w, nd of them) of the GLV half at skf
+// slot a into ecb_dig[26 s ..]: an even half is taken plus 1 (ecb_corr[s]
+// = 1). 0 when the half is 2^128 or more, or its top digit does not fit.
+@trusted("128-bit digit recoding with carries between two u64 halves below 2^128, which no @range states")
+fn ecv_recode(s: u64, a: u64, w: u64, nd: u64) -> u64 {
+    if (skf[a * 8 + 4] | skf[a * 8 + 5] | skf[a * 8 + 6] | skf[a * 8 + 7]) != 0 {
+        return 0;
+    }
+    let lo = skf[a * 8] | (skf[a * 8 + 1] << 32);
+    let hi = skf[a * 8 + 2] | (skf[a * 8 + 3] << 32);
+    ecb_corr[s] = 1 - (lo & 1);
+    lo = lo | 1;
+    let mask = (2 << w) - 1;
+    let half = 1 << w;
+    let i = 0;
+    while i + 1 < nd fuel 26 {
+        let m = lo & mask;
+        if m >= half {
+            let d = m - half;
+            lo = lo - d;
+            ecb_dig[26 * s + i] = d;
+        } else {
+            let d = half - m;
+            let l2 = wadd(lo, d);
+            if l2 < lo {
+                if hi == SK_ONES {
+                    return 0;
+                }
+                hi = hi + 1;
+            }
+            lo = l2;
+            ecb_dig[26 * s + i] = d | 65536;
+        }
+        lo = (lo >> w) | (hi << (64 - w));
+        hi = hi >> w;
+        i = i + 1;
+    }
+    if hi != 0 || lo >= half {
+        return 0;
+    }
+    ecb_dig[26 * s + nd - 1] = lo;
+    return 1;
+}
+
+// Record of stream s (0 b1, 1 b2, 2 a1, 3 a2) at R position p.
+fn ecv_rec(s: u64, p: u64) -> u64 {
+    if p == 25 {
+        return s;
+    }
+    return 2 + 2 * (24 - p) + 2 * (12 - p / 2) + s;
+}
+
+// Lane l's offset, negation and merge bits in record r.
+@trusted("record offsets below KV_REC + 80 ECV_NREC from ecv_rec, which no @pre states")
+fn ecv_put_rec(r: u64, l: u64, idx: u64, neg: u64, merge: u64) -> u64 {
+    let o = KV_REC + 80 * r;
+    ecv_st(o + 8 * l, idx);
+    if neg == 1 {
+        ecv_st(o + 64, ecv_ld(o + 64) | (1 << l));
+    }
+    if merge == 1 {
+        ecv_st(o + 72, ecv_ld(o + 72) | (1 << l));
+    }
+    return 0;
+}
+
+// Entry i (valid after pass 2) into lane l: R, u1 and u2 as ecb_mul, the
+// four halves' digits as records. 1, or 0 when a half does not fit (the
+// lane then gets digits 1 and its result is not used).
+@trusted("ecb_dig digits below 2^w from ecv_recode, table offsets from them, which no @range states")
+fn ecv_lane(l: u64, i: u64) -> u64 {
+    let off = 97 * i;
+    let e = K6_BAT + 4 * i;
+    ecv_put(KV_RX, l, e);
+    ecv_put(KV_RY, l, e + 1);
+    let z = EC_V;
+    let rinv = EC_V + 1;
+    let u1 = EC_V + 2;
+    let u2 = EC_V + 3;
+    ecb_load(EC_Z, off);
+    ecb_load(EC_S, off + 64);
+    ecb_n_to(rinv, K6N_BAT + 2 * i);
+    ct_sc_reduce(z, EC_Z);
+    ct_sc_mul(u1, z, rinv);
+    ct_sc_sub(u1, SK_ZERO, u1);
+    ct_sc_mul(u2, EC_S, rinv);
+    let ng = ec_split(u1, EC_A1, EC_A2);
+    let nr = ec_split(u2, EC_B1, EC_B2);
+    ecb_flip[0] = nr & 1;
+    ecb_flip[1] = nr >> 1;
+    ecb_flip[2] = ng & 1;
+    ecb_flip[3] = ng >> 1;
+    let ok = ecv_recode(0, EC_B1, 5, 26) & ecv_recode(1, EC_B2, 5, 26) & ecv_recode(2, EC_A1, 10, 13) & ecv_recode(3, EC_A2, 10, 13);
+    let s = 0;
+    while s < 4 fuel 4 {
+        let nd = 26;
+        if s >= 2 {
+            nd = 13;
+        }
+        let k = 0;
+        while k < nd fuel 26 {
+            let d = ecb_dig[26 * s + k];
+            if ok == 0 {
+                d = 1;
+            }
+            let ent = ((d & 65535) - 1) / 2;
+            let neg = (d >> 16) ^ ecb_flip[s];
+            let idx = 960 * ent + 8 * l;
+            let p = k;
+            if s >= 2 {
+                idx = 120 * ent;
+                p = 2 * k;
+            }
+            ecv_put_rec(ecv_rec(s, p), l, idx, neg, 0);
+            k = k + 1;
+        }
+        let ci = 8 * l;
+        if s >= 2 {
+            ci = 0;
+        }
+        ecv_put_rec(78 + s, l, ci, 1 ^ ecb_flip[s], ecb_corr[s] & ok);
+        s = s + 1;
+    }
+    return ok;
+}
+
+// Lane l's result into K6_BAT + 4 i (X, Y, Z, Z first); 0 when its Z is 0
+// (X and Y slots left as they were).
+fn ecv_get(l: u64, i: u64) -> u64 {
+    let e = K6_BAT + 4 * i;
+    if ecv_take(KV_OZ, l, e + 2) == 0 {
+        return 0;
+    }
+    ecv_take(KV_AX, l, e);
+    ecv_take(KV_AY, l, e + 1);
+    return 1;
+}
+
+// Pass 3 for the cnt (1..8) entries in ecb_vidx on the engine; unused
+// lanes repeat the first entry.
+@trusted("runs the IFMA engine through call2 on k6j_kv and counts lanes in unbounded counters")
+fn ecv_run(cnt: u64) -> u64 {
+    let r = 0;
+    while r < ECV_NREC fuel ECV_NREC {
+        ecv_st(KV_REC + 80 * r + 64, 0);
+        ecv_st(KV_REC + 80 * r + 72, 0);
+        r = r + 1;
+    }
+    let l = 0;
+    while l < 8 fuel 8 {
+        let i = ecb_vidx[0];
+        if l < cnt {
+            i = ecb_vidx[l];
+        }
+        ecb_vok[l] = ecv_lane(l, i);
+        l = l + 1;
+    }
+    call2(k6j_ifma, k6j_kv, 0);
+    l = 0;
+    while l < cnt fuel 8 {
+        let i = ecb_vidx[l];
+        if ecb_vok[l] == 1 && ecv_get(l, i) == 1 {
+            ecb_nvec = ecb_nvec + 1;
+        } else {
+            ecb_nfb = ecb_nfb + 1;
+            ecb_ok[i] = ecb_mul(i);
+        }
+        l = l + 1;
+    }
+    return 0;
+}
+
 // Recovers ecb_in's n entries (n <= EB_MAX); returns how many recovered.
 @trusted("batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states")
 fn ec_recover_batch(n: u64) -> u64 {
@@ -6105,13 +6406,37 @@ fn ec_recover_batch(n: u64) -> u64 {
         }
         k = p;
     }
-    // 3: u1 G + u2 R per entry, Jacobian, and the running product of the Z
-    last = 0;
+    // 3: u1 G + u2 R per entry, Jacobian (eight at a time on the IFMA
+    // engine when there is one), then the running product of the Z
+    let nv = 0;
     i = 0;
     while i < n fuel EB_MAX {
         if ecb_ok[i] == 1 {
-            ecb_ok[i] = ecb_mul(i);
+            if k6j_ifma != 0 && ecb_vec_off == 0 {
+                ecb_vidx[nv] = i;
+                nv = nv + 1;
+                if nv == 8 {
+                    ecv_run(8);
+                    nv = 0;
+                }
+            } else {
+                ecb_ok[i] = ecb_mul(i);
+            }
         }
+        i = i + 1;
+    }
+    if nv >= ECV_PAD {
+        ecv_run(nv);
+    } else {
+        k = 0;
+        while k < nv fuel 8 {
+            ecb_ok[ecb_vidx[k]] = ecb_mul(ecb_vidx[k]);
+            k = k + 1;
+        }
+    }
+    last = 0;
+    i = 0;
+    while i < n fuel EB_MAX {
         if ecb_ok[i] == 1 {
             let e = K6_BAT + 4 * i;
             if last == 0 {

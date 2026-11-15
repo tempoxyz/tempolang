@@ -1680,6 +1680,688 @@ fn kj_have_adx() -> u64 {
     return 0;
 }
 
+// ---- 8-lane AVX-512 IFMA recovery engine ----
+//
+// kv_build() builds, when cpuid has AVX-512 F/BW/VL and IFMA and TL_IFMA
+// is not 0, one function f(kv) that runs u1 G + u2 R for eight signatures
+// at once (secp256k1.tl's ec_recover_batch fills kv and reads it back).
+// Field elements are 5 x 52-bit limbs, one zmm per limb, lane l of each
+// qword; a slot is 5 rows of 64 bytes (320 bytes). Every value is kept
+// normalized: limbs 0..3 below 2^52, limb 4 below 2^48 + 2^8 (value below
+// 2p), as vpmadd52luq/huq read only the low 52 bits of each operand.
+//   mul / sqr   [r8] = [r9] [r10] / [r9]^2: the 10 product columns in two
+//               accumulator sets (lo, hi), columns 5..9 folded by
+//               2^260 = 0x1000003D10 mod p (each split at bit 52 first, so
+//               no serial carry), then the bits from 2^256 up folded by
+//               0x1000003D1 into limbs 0 and 1 and one carry chain
+//   lc          d = sum c_i a_i + K p (small c_i, K = 2 x the negative
+//               coefficients so every limb stays positive), the top bits
+//               folded before one carry chain, all inline
+//   dbl         ACC = 2 ACC (a = 0: 3M + 4S)
+//   madd        [r14] = ACC + (PX, PY) affine (8M + 3S); H = U - X1 left
+//               in KV_T + 4. Z3 = Z1 H, so an addition with H = 0 (equal
+//               or opposite points) leaves Z = 0 from there on: the caller
+//               sends every lane whose final Z is 0 to the scalar code.
+// R's table: 2R = D, then R, 3R, ..., 31R by mixed additions of D on the
+// curve isomorphic by Z(D), every entry brought to the last entry's Z
+// (products of the H), so with ZR = Z15 Z(D) the 16 entries are affine on
+// the curve isomorphic by ZR (x, beta x, y each). G's table (512 odd
+// multiples, built once) is affine on the true curve; each G addition
+// multiplies its x by ZR^2 and y by ZR^3 first, and the result's Z is
+// multiplied by ZR at the end.
+// Scalars: the four GLV halves (below 2^128; odd, or plus 1 when even) in
+// odd signed digits, fixed windows: w = 5 for b1 R and b2 lambda R (26
+// digits, at bits 5i), w = 10 for a1 G and a2 lambda G (13 digits, at bits
+// 10i), so all eight lanes take the same steps: the top R digits, then 25
+// times 5 doublings, the two R additions, and at even positions the two G
+// additions. A half that was even is corrected by a masked addition of
+// minus its point at the end. A digit's table entry comes by vpgatherqq
+// from per-lane offsets in its record (80 bytes: 8 offsets, the lanes to
+// negate, the lanes to merge), negation by a masked 2p - y.
+// Layout of kv (KV_MAP bytes, mmap'd, so 64-byte aligned):
+
+// (the KV_* constants are in secp256k1.tl)
+
+var kv_page: u64;
+var kv_entry: u64;
+var kv_off_mul: u64;
+var kv_off_sqr: u64;
+var kv_off_dbl: u64;
+var kv_off_madd: u64;
+var kv_off_add: [u64; 4];   // R x, R beta x, G x, G beta x
+var kv_ok: u64;             // 0 unknown, 1 IFMA there, 2 not
+var kv_off: u64;            // 1: never build (TL_IFMA=0, or a test)
+var kv_envk: [u8; 16] = "TL_IFMA=0";
+var kv_envp: [u8; 24] = "/proc/self/environ";
+var kv_jm_names: [u8; 96] = "secp_v8_mul secp_v8_sqr secp_v8_dbl secp_v8_madd secp_v8_add secp_v8_main";
+
+fn kv_s(s: u64) -> u64 {
+    return (KJ_RDI << 32) | (s * KV_SL);
+}
+
+fn kv_ob(o: u64) -> u64 {
+    return o >> 32;
+}
+
+fn kv_od(o: u64, i: u64) -> u64 {
+    return (o & 4294967295) + 64 * i;
+}
+
+fn kv_ldz(z: u64, o: u64, i: u64) -> u64 {
+    return xjk_vmovdqu64_load(z, kv_ob(o), kv_od(o, i));
+}
+
+fn kv_stz(o: u64, i: u64, z: u64) -> u64 {
+    return xjk_vmovdqu64_store_k(kv_ob(o), kv_od(o, i), z, 0);
+}
+
+fn kv_copy(d: u64, s: u64) -> u64 {
+    let i = 0;
+    while i < 5 fuel 5 {
+        kv_ldz(i, s, i);
+        kv_stz(d, i, i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn kv_zero(z: u64) -> u64 {
+    return xjz_rrr(1, 0xef, z, z, z);
+}
+
+fn kv_m52(z: u64) -> u64 {
+    return xjz_vpandq_bc(z, z, KJ_RDI, KV_CST);
+}
+
+// The product column k's register: zmm10 + k, column 9 in zmm27.
+fn kv_t(k: u64) -> u64 {
+    if k == 9 {
+        return 27;
+    }
+    return 10 + k;
+}
+
+// zmm z..z+4 normalized: bits from 2^256 up folded into limb 0, one carry
+// chain.
+fn kv_norm(z: u64) -> u64 {
+    xjz_vpsrlq(28, z + 4, 48);
+    xjz_vpandq_bc(z + 4, z + 4, KJ_RDI, KV_CST + 8);
+    xjz_madd52lo_bc(z, 28, KJ_RDI, KV_CST + 16);
+    let i = 0;
+    while i < 4 fuel 4 {
+        xjz_vpsrlq(28, z + i, 52);
+        kv_m52(z + i);
+        xjz_vpaddq(z + i + 1, z + i + 1, 28);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// mul (sq 0) or sqr (sq 1): [r8] = [r9] [r10] (or [r9]^2).
+fn kv_gen_mul(sq: u64) -> u64 {
+    let off = xj_pos;
+    let i = 0;
+    while i < 5 fuel 5 {
+        xjk_vmovdqu64_load(i, 9, 64 * i);
+        i = i + 1;
+    }
+    let z = 10;
+    while z < 28 fuel 18 {
+        kv_zero(z);
+        z = z + 1;
+    }
+    if sq == 0 {
+        let j = 0;
+        while j < 5 fuel 5 {
+            i = 0;
+            while i < 5 fuel 5 {
+                xjz_madd52lo_m(10 + i + j, i, 10, 64 * j);
+                xjz_madd52hi_m(19 + i + j, i, 10, 64 * j);
+                i = i + 1;
+            }
+            j = j + 1;
+        }
+    } else {
+        i = 0;
+        while i < 5 fuel 5 {
+            let j = i + 1;
+            while j < 5 fuel 5 {
+                xjz_madd52lo(10 + i + j, i, j);
+                xjz_madd52hi(19 + i + j, i, j);
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+    }
+    let k = 1;
+    while k < 9 fuel 8 {
+        xjz_vpaddq(10 + k, 10 + k, 18 + k);
+        k = k + 1;
+    }
+    if sq == 1 {
+        k = 1;
+        while k < 9 fuel 8 {
+            xjz_vpaddq(10 + k, 10 + k, 10 + k);
+            k = k + 1;
+        }
+        i = 0;
+        while i < 5 fuel 5 {
+            xjz_madd52lo(kv_t(2 * i), i, i);
+            xjz_madd52hi(kv_t(2 * i + 1), i, i);
+            i = i + 1;
+        }
+    }
+    // columns 5..9: low 52 bits l and the rest h; l R into columns k - 5
+    // and k - 4, h R into k - 4 (column 5 anew in zmm29)
+    kv_zero(29);
+    k = 5;
+    while k < 10 fuel 5 {
+        let hi = 29;
+        if k < 9 {
+            hi = kv_t(k - 4);
+        }
+        xjz_vpsrlq(28, kv_t(k), 52);
+        kv_m52(kv_t(k));
+        xjz_madd52lo_bc(kv_t(k - 5), kv_t(k), KJ_RDI, KV_CST + 24);
+        xjz_madd52hi_bc(hi, kv_t(k), KJ_RDI, KV_CST + 24);
+        xjz_madd52lo_bc(hi, 28, KJ_RDI, KV_CST + 24);
+        k = k + 1;
+    }
+    // the bits from 2^256 up: t4 >> 48 and column 5 times 16
+    xjz_vpsrlq(28, 14, 48);
+    xjz_vpandq_bc(14, 14, KJ_RDI, KV_CST + 8);
+    xjz_vpsllq(29, 29, 4);
+    xjz_vpaddq(28, 28, 29);
+    xjz_madd52lo_bc(10, 28, KJ_RDI, KV_CST + 16);
+    xjz_madd52hi_bc(11, 28, KJ_RDI, KV_CST + 16);
+    i = 0;
+    while i < 4 fuel 4 {
+        xjz_vpsrlq(28, 10 + i, 52);
+        kv_m52(10 + i);
+        xjz_vpaddq(11 + i, 11 + i, 28);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 5 fuel 5 {
+        xjk_vmovdqu64_store_k(8, 64 * i, 10 + i, 0);
+        i = i + 1;
+    }
+    xj_asm_ret();
+    return off;
+}
+
+fn kv_args(d: u64, a: u64, b: u64) -> u64 {
+    kj_lea(8, kv_ob(d), kv_od(d, 0));
+    kj_lea(9, kv_ob(a), kv_od(a, 0));
+    return kj_lea(10, kv_ob(b), kv_od(b, 0));
+}
+
+fn kv_mul(d: u64, a: u64, b: u64) -> u64 {
+    kv_args(d, a, b);
+    return kj_call(kv_off_mul);
+}
+
+fn kv_sqr(d: u64, a: u64) -> u64 {
+    kv_args(d, a, a);
+    return kj_call(kv_off_sqr);
+}
+
+// One term c a of kv_lc into zmm0..4: c = magnitude | 256 when negative.
+fn kv_term(a: u64, c: u64) -> u64 {
+    if c == 0 {
+        return 0;
+    }
+    let m = c & 255;
+    let neg = c >> 8;
+    let i = 0;
+    while i < 5 fuel 5 {
+        if m == 1 {
+            if neg == 1 {
+                xjz_vpsubq_m(i, i, kv_ob(a), kv_od(a, i));
+            } else {
+                xjz_vpaddq_m(i, i, kv_ob(a), kv_od(a, i));
+            }
+        } else {
+            kv_ldz(28, a, i);
+            if m == 3 {
+                xjz_vpsllq(29, 28, 1);
+                xjz_vpaddq(28, 28, 29);
+            } else {
+                let s = 1;
+                if m == 4 {
+                    s = 2;
+                }
+                if m == 8 {
+                    s = 3;
+                }
+                xjz_vpsllq(28, 28, s);
+            }
+            if neg == 1 {
+                xjz_vpsubq(i, i, 28);
+            } else {
+                xjz_vpaddq(i, i, 28);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// d = c1 a1 + c2 a2 + c3 a3 + K p (slot kp holds K p), normalized.
+fn kv_lc(d: u64, a1: u64, c1: u64, a2: u64, c2: u64, a3: u64, c3: u64, kp: u64) -> u64 {
+    let i = 0;
+    while i < 5 fuel 5 {
+        kv_ldz(i, kv_s(kp), i);
+        i = i + 1;
+    }
+    kv_term(a1, c1);
+    kv_term(a2, c2);
+    kv_term(a3, c3);
+    kv_norm(0);
+    i = 0;
+    while i < 5 fuel 5 {
+        kv_stz(d, i, i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// dbl: ACC = 2 ACC in place. A = Y^2, B = X A, C = X^2, M = 3C,
+// X3 = M^2 - 8B, Y3 = M (4B - X3) - 8 A^2, Z3 = 2Y Z.
+fn kv_gen_dbl() -> u64 {
+    let off = xj_pos;
+    let a = kv_s(KV_T);
+    let b = kv_s(KV_T + 1);
+    let c = kv_s(KV_T + 2);
+    let y2 = kv_s(KV_T + 3);
+    let m = kv_s(KV_T + 4);
+    let d = kv_s(KV_T + 5);
+    let t = kv_s(KV_T + 6);
+    let f = kv_s(KV_T + 7);
+    let e = kv_s(KV_T + 8);
+    let x = kv_s(KV_AX);
+    let y = kv_s(KV_AY);
+    let z = kv_s(KV_AZ);
+    kv_sqr(a, y);
+    kv_mul(b, x, a);
+    kv_sqr(c, x);
+    kv_lc(y2, y, 2, 0, 0, 0, 0, KV_KP0);
+    kv_mul(z, y2, z);
+    kv_lc(m, c, 3, 0, 0, 0, 0, KV_KP0);
+    kv_sqr(d, m);
+    kv_lc(x, d, 1, b, 256 | 8, 0, 0, KV_KP16);
+    kv_lc(t, b, 4, x, 256 | 1, 0, 0, KV_KP2);
+    kv_mul(f, m, t);
+    kv_sqr(e, a);
+    kv_lc(y, f, 1, e, 256 | 8, 0, 0, KV_KP16);
+    xj_asm_ret();
+    return off;
+}
+
+// madd: [r14] = ACC + (PX, PY) (madd-2004-hmv): T1 = Z1^2, T2 = T1 Z1,
+// U = T1 x2, S = T2 y2, H = U - X1, R = S - Y1, Z3 = Z1 H, H2 = H^2,
+// H3 = H2 H, T = X1 H2, X3 = R^2 - H3 - 2T, Y3 = R (T - X3) - Y1 H3.
+// The output may be ACC itself.
+fn kv_gen_madd() -> u64 {
+    let off = xj_pos;
+    let t1 = kv_s(KV_T);
+    let t2 = kv_s(KV_T + 1);
+    let u = kv_s(KV_T + 2);
+    let s = kv_s(KV_T + 3);
+    let h = kv_s(KV_T + 4);
+    let r = kv_s(KV_T + 5);
+    let h2 = kv_s(KV_T + 6);
+    let h3 = kv_s(KV_T + 7);
+    let t = kv_s(KV_T + 8);
+    let r2 = kv_s(KV_T + 9);
+    let w = kv_s(KV_T + 10);
+    let ya = kv_s(KV_T + 11);
+    let yb = kv_s(KV_T + 12);
+    let x1 = kv_s(KV_AX);
+    let y1 = kv_s(KV_AY);
+    let z1 = kv_s(KV_AZ);
+    let ox = (KJ_R14 << 32);
+    let oy = (KJ_R14 << 32) | KV_SL;
+    let oz = (KJ_R14 << 32) | (2 * KV_SL);
+    kv_sqr(t1, z1);
+    kv_mul(t2, t1, z1);
+    kv_mul(u, t1, kv_s(KV_PX));
+    kv_mul(s, t2, kv_s(KV_PY));
+    kv_lc(h, u, 1, x1, 256 | 1, 0, 0, KV_KP2);
+    kv_lc(r, s, 1, y1, 256 | 1, 0, 0, KV_KP2);
+    kv_mul(oz, z1, h);
+    kv_sqr(h2, h);
+    kv_mul(h3, h2, h);
+    kv_mul(t, x1, h2);
+    kv_sqr(r2, r);
+    kv_lc(ox, r2, 1, h3, 256 | 1, t, 256 | 2, KV_KP6);
+    kv_lc(w, t, 1, ox, 256 | 1, 0, 0, KV_KP2);
+    kv_mul(ya, r, w);
+    kv_mul(yb, y1, h3);
+    kv_lc(oy, ya, 1, yb, 256 | 1, 0, 0, KV_KP2);
+    xj_asm_ret();
+    return off;
+}
+
+// The gathers of record [r12] into slots px, py: from R's table (g 0) or
+// G's (g 1), column col (0 x, 1 beta x); y negated in the lanes the
+// record's word 8 marks.
+fn kv_gather(g: u64, col: u64, px: u64, py: u64) -> u64 {
+    xjk_vmovdqu64_load(31, KJ_R12, 0);
+    xjk_kmovw_load(2, KJ_R12, 64);
+    let i = 0;
+    while i < 10 fuel 10 {
+        let k = 4 + i % 4;
+        if i % 5 == 4 {
+            k = 1;
+        }
+        let l = i % 5;
+        let disp = KV_RT * KV_SL + 64 * l;
+        if g == 1 {
+            disp = KV_GT + 8 * l;
+        }
+        if i < 5 {
+            if g == 1 {
+                disp = disp + 40 * col;
+            } else {
+                disp = disp + KV_SL * col;
+            }
+        } else if g == 1 {
+            disp = disp + 80;
+        } else {
+            disp = disp + 2 * KV_SL;
+        }
+        xjk_kxnorw(k, k, k);
+        xjk_vpgatherqq(i, k, KJ_RDI, 31, disp);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 5 fuel 5 {
+        kv_stz(px, i, i);
+        kv_stz(py, i, 5 + i);
+        kv_ldz(10 + i, kv_s(KV_KP2), i);
+        xjz_vpsubq(10 + i, 10 + i, 5 + i);
+        i = i + 1;
+    }
+    kv_norm(10);
+    i = 0;
+    while i < 5 fuel 5 {
+        xjk_vmovdqu64_store_k(kv_ob(py), kv_od(py, i), 10 + i, 2);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// An addition subroutine: gather (g, col) into PX, PY, for G scale by
+// ZR^2 and ZR^3, madd into [r14], next record.
+fn kv_gen_add(g: u64, col: u64) -> u64 {
+    let off = xj_pos;
+    kv_gather(g, col, kv_s(KV_PX), kv_s(KV_PY));
+    if g == 1 {
+        kv_mul(kv_s(KV_PX), kv_s(KV_PX), kv_s(KV_ZR2));
+        kv_mul(kv_s(KV_PY), kv_s(KV_PY), kv_s(KV_ZR3));
+    }
+    kj_call(kv_off_madd);
+    xj_asm_addi64(KJ_R12, 80);
+    xj_asm_ret();
+    return off;
+}
+
+fn kv_rt(j: u64, c: u64) -> u64 {
+    return kv_s(KV_RT + 3 * j + c);
+}
+
+// The entry f(kv).
+fn kv_gen_main() -> u64 {
+    let off = xj_pos;
+    let i = 0;
+    while i < 6 fuel 6 {
+        xj_asm_push(xj_hexv(kj_saved[i]));
+        i = i + 1;
+    }
+    kj_lea(KJ_R12, KJ_RDI, KV_REC);
+    kj_lea(KJ_R14, KJ_RDI, 0);
+    let ax = kv_s(KV_AX);
+    let ay = kv_s(KV_AY);
+    let az = kv_s(KV_AZ);
+    // D = 2R; R and D on the curve isomorphic by Z(D)
+    kv_copy(ax, kv_s(KV_RX));
+    kv_copy(ay, kv_s(KV_RY));
+    kv_copy(az, kv_s(KV_ONE));
+    kj_call(kv_off_dbl);
+    kv_copy(kv_s(KV_PX), ax);
+    kv_copy(kv_s(KV_PY), ay);
+    kv_copy(kv_s(KV_Z2), az);
+    kv_sqr(kv_s(KV_ZZ), kv_s(KV_Z2));
+    kv_mul(kv_s(KV_ZZZ), kv_s(KV_ZZ), kv_s(KV_Z2));
+    kv_mul(ax, kv_s(KV_RX), kv_s(KV_ZZ));
+    kv_mul(ay, kv_s(KV_RY), kv_s(KV_ZZZ));
+    kv_copy(az, kv_s(KV_ONE));
+    kv_copy(kv_rt(0, 0), ax);
+    kv_copy(kv_rt(0, 2), ay);
+    let j = 1;
+    while j < 16 fuel 15 {
+        kj_call(kv_off_madd);
+        kv_copy(kv_s(KV_HS + j), kv_s(KV_T + 4));
+        kv_copy(kv_rt(j, 0), ax);
+        kv_copy(kv_rt(j, 2), ay);
+        j = j + 1;
+    }
+    // every entry to Z15: entry j times s = H15 ... H(j+1)
+    let s = kv_s(KV_S);
+    kv_copy(s, kv_s(KV_HS + 15));
+    j = 15;
+    while j > 0 fuel 15 {
+        j = j - 1;
+        if j < 14 {
+            kv_mul(s, s, kv_s(KV_HS + j + 1));
+        }
+        kv_sqr(kv_s(KV_S2), s);
+        kv_mul(kv_s(KV_S3), kv_s(KV_S2), s);
+        kv_mul(kv_rt(j, 0), kv_rt(j, 0), kv_s(KV_S2));
+        kv_mul(kv_rt(j, 2), kv_rt(j, 2), kv_s(KV_S3));
+    }
+    kv_mul(kv_s(KV_ZR), az, kv_s(KV_Z2));
+    kv_sqr(kv_s(KV_ZR2), kv_s(KV_ZR));
+    kv_mul(kv_s(KV_ZR3), kv_s(KV_ZR2), kv_s(KV_ZR));
+    j = 0;
+    while j < 16 fuel 16 {
+        kv_mul(kv_rt(j, 1), kv_rt(j, 0), kv_s(KV_BETA));
+        j = j + 1;
+    }
+    // the top R digits
+    kv_gather(0, 0, ax, ay);
+    kv_copy(az, kv_s(KV_ONE));
+    xj_asm_addi64(KJ_R12, 80);
+    kj_call(kv_off_add[1]);
+    // 25 positions
+    kj_movi(KJ_R13, 24);
+    let top = xj_pos;
+    i = 0;
+    while i < 5 fuel 5 {
+        kj_call(kv_off_dbl);
+        i = i + 1;
+    }
+    kj_call(kv_off_add[0]);
+    kj_call(kv_off_add[1]);
+    kj_test(KJ_R13, 1);
+    let odd = kj_jcc_fwd(KJ_CC_NZ);
+    kj_call(kv_off_add[2]);
+    kj_call(kv_off_add[3]);
+    kj_patch(odd);
+    xj_asm_subi64(KJ_R13, 1);
+    kj_jcc(KJ_CC_NS, top);
+    // corrections of even halves: into NX.., merged where record word 9
+    kj_lea(KJ_R14, KJ_RDI, KV_NX * KV_SL);
+    i = 0;
+    while i < 4 fuel 4 {
+        xjk_kmovw_load(3, KJ_R12, 72);
+        kj_call(kv_off_add[i]);
+        j = 0;
+        while j < 15 fuel 15 {
+            xjk_vmovdqu64_load(j, KJ_RDI, KV_NX * KV_SL + 64 * j);
+            xjk_vmovdqu64_store_k(KJ_RDI, 64 * j, j, 3);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    kv_mul(kv_s(KV_OZ), az, kv_s(KV_ZR));
+    xjk_vzeroupper();
+    kj_epilogue_tail();
+    return off;
+}
+
+// 1 when cpuid leaf 7 has AVX512IFMA (ebx bit 21) besides xjk_have's
+// AVX-512 F, BW, VL and OS zmm state.
+fn kv_have() -> u64 {
+    if kv_ok != 0 {
+        return kv_ok;
+    }
+    kv_ok = 2;
+    if xjk_have() != 1 {
+        return kv_ok;
+    }
+    let f = xjn_probe_build();
+    let buf = arena_alloc(16);
+    call2(f, 7, buf);
+    if ((xjn_get32(buf + 4) >> 21) & 1) == 1 {
+        kv_ok = 1;
+    }
+    return kv_ok;
+}
+
+// 1 when the environment holds TL_IFMA=0.
+fn kv_env_off() -> u64 {
+    let cap = 262144;
+    let fd = syscall6(2, bufaddr(kv_envp), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let b = mmap(cap);
+    let n = 0;
+    while n < cap fuel 256 {
+        let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
+        if slt(r, 1) == 1 {
+            break;
+        }
+        n = n + r;
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    let p = 0;
+    while p + 9 <= n fuel 262144 {
+        if p == 0 || load8(b + p - 1) == 0 {
+            let k = 0;
+            while k < 9 && load8(b + p + k) == kv_envk[k] fuel 9 {
+                k = k + 1;
+            }
+            if k == 9 && (p + 9 == n || load8(b + p + 9) == 0) {
+                return 1;
+            }
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// k6v slot a (four 64-bit limbs, < p) -> five 52-bit limbs at
+// kv + off + stride i.
+fn kv_put52(off: u64, stride: u64, a: u64) -> u64 {
+    let a0 = k6v[a * 4];
+    let a1 = k6v[a * 4 + 1];
+    let a2 = k6v[a * 4 + 2];
+    let a3 = k6v[a * 4 + 3];
+    let m = 4503599627370495;
+    let p = k6j_kv + off;
+    store64(p, a0 & m);
+    store64(p + stride, ((a0 >> 52) | (a1 << 12)) & m);
+    store64(p + 2 * stride, ((a1 >> 40) | (a2 << 24)) & m);
+    store64(p + 3 * stride, ((a2 >> 28) | (a3 << 36)) & m);
+    return store64(p + 4 * stride, a3 >> 16);
+}
+
+// Slot s of kv = the value with 52-bit limbs l0..l4 in every lane.
+fn kv_fill(s: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64) -> u64 {
+    let l = 0;
+    while l < 8 fuel 8 {
+        let p = k6j_kv + s * KV_SL + 8 * l;
+        store64(p, l0);
+        store64(p + 64, l1);
+        store64(p + 128, l2);
+        store64(p + 192, l3);
+        store64(p + 256, l4);
+        l = l + 1;
+    }
+    return 0;
+}
+
+// The IFMA engine and kv's constants and G table (once); sets k6j_ifma
+// and k6j_kv, or leaves k6j_ifma 0 when the CPU lacks IFMA, TL_IFMA=0 or
+// kv_off is 1. Needs k6_gbig's table.
+fn kv_build() -> u64 {
+    k6j_ifma = 0;
+    if kv_off == 1 || kv_have() != 1 {
+        return 0;
+    }
+    if kv_page == 0 {
+        if kv_env_off() == 1 {
+            kv_off = 1;
+            return 0;
+        }
+        k6j_kv = mmap(KV_MAP);
+        let m = 4503599627370495;
+        store64(k6j_kv + KV_CST, m);
+        store64(k6j_kv + KV_CST + 8, 281474976710655);
+        store64(k6j_kv + KV_CST + 16, 4294968273);
+        store64(k6j_kv + KV_CST + 24, 68719492368);
+        kv_fill(KV_ONE, 1, 0, 0, 0, 0);
+        let l = 0;
+        while l < 8 fuel 8 {
+            kv_put52(KV_BETA * KV_SL + 8 * l, 64, K6_BETA);
+            l = l + 1;
+        }
+        kv_fill(KV_KP0, 0, 0, 0, 0, 0);
+        let p0 = 4503595332402223;
+        let p4 = 281474976710655;
+        kv_fill(KV_KP2, 2 * p0, 2 * m, 2 * m, 2 * m, 2 * p4);
+        kv_fill(KV_KP6, 6 * p0, 6 * m, 6 * m, 6 * m, 6 * p4);
+        kv_fill(KV_KP16, 16 * p0, 16 * m, 16 * m, 16 * m, 16 * p4);
+        let j = 0;
+        while j < 512 fuel 512 {
+            let e = K6_GTAB + 4 * j;
+            kv_put52(KV_GT + 120 * j, 8, e);
+            kv_put52(KV_GT + 120 * j + 40, 8, e + 1);
+            kv_put52(KV_GT + 120 * j + 80, 8, e + 2);
+            j = j + 1;
+        }
+        xj_begin();
+        kv_off_mul = kv_gen_mul(0);
+        kv_off_sqr = kv_gen_mul(1);
+        kv_off_dbl = kv_gen_dbl();
+        kv_off_madd = kv_gen_madd();
+        kv_off_add[0] = kv_gen_add(0, 0);
+        kv_off_add[1] = kv_gen_add(0, 1);
+        kv_off_add[2] = kv_gen_add(1, 0);
+        kv_off_add[3] = kv_gen_add(1, 1);
+        let o = kv_gen_main();
+        if xj_pos > XJ_PAGE {
+            exit(20);
+        }
+        kv_page = xj_end();
+        if jm_on() == 1 {
+            jm_mark(kv_off_mul);
+            jm_mark(kv_off_sqr);
+            jm_mark(kv_off_dbl);
+            jm_mark(kv_off_madd);
+            jm_mark(kv_off_add[0]);
+            jm_mark(o);
+            jm_page(kv_page, xj_len, bufaddr(kv_jm_names));
+        }
+        kv_entry = kv_page + o;
+    }
+    k6j_ifma = kv_entry;
+    return 1;
+}
+
 // The page's routines in the perf map (jit_map.tl), in jm_mark order.
 var kj_jm_names: [u8; 128] = "secp_sqr secp_mul secp_dbl secp_madd secp_jadd secp_mulentry secp_sqrn secp_binv secp_rtab secp_rtab2 secp_shamir";
 
@@ -1770,10 +2452,12 @@ fn secp256k1_use_jit() -> u64 {
         k6j_shamir = kj_e_shamir;
     }
     k6_gbig();
+    kv_build();
     return 1;
 }
 
 @total fn secp256k1_use_generic() -> u64 {
+    k6j_ifma = 0;
     k6j_dbl = 0;
     k6j_madd = 0;
     k6j_jadd = 0;

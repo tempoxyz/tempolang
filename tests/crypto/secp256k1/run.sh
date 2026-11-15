@@ -10,6 +10,13 @@
 #                                     edge keys and hashes, random cases equal
 #                                     to libsecp256k1's sign_recoverable)
 #   frozen/rt_in.txt, rt_exp.txt      every signature recovers its key
+#   frozen/ifma.txt                   ec_recover_batch on the 8-lane IFMA
+#                                     engine (when cpuid has it) equals the
+#                                     scalar batch byte for byte: random
+#                                     curve x, small u1 / u2, R = kG, results
+#                                     at infinity, bad r, s, v (drivers/
+#                                     ecrecover_batch_bench.tl cmp), and its
+#                                     batches equal one-at-a-time ec_recover
 # The recovery vectors run on the tl0 code and on secp256k1_jit.tl's
 # generated code, which drivers/secp256k1_jit_check.tl also compares with the
 # tl0 routines directly.
@@ -48,4 +55,7 @@ build "$OUT/sign" $(cat "$root/src-tl/tests/crypto_sign.files")
 fail=0
 (cd "$root" && "$OUT/rec") || fail=1
 (cd "$root" && "$OUT/sign") || fail=1
+build "$OUT/batch" $(cat "$root/src-tl/tests/crypto_secp256k1_batch.files")
+"$OUT/batch" 1 cmp < "$here/frozen/ifma.txt" || fail=1
+"$OUT/batch" 1 jit < "$here/frozen/bench.txt" | grep '^check' || fail=1
 exit $fail
