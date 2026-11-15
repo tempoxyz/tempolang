@@ -1532,7 +1532,7 @@ var vg_m_rpcw: [u8; 8] = " rpcw ";
 // entries (of which gossiped in), refusals for want of room and at the
 // sender's queued cap, entries evicted from pending and queued, pending
 // entries demoted by an eviction before them, and eviction scans.
-var vg_m_pool: [u8; 56] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim ";
+var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/shed ";
 @total fn vg_pool_stats() -> u64 {
     if vr_on == 0 || pl_ready == 0 {
         return 0;
@@ -1555,6 +1555,8 @@ var vg_m_pool: [u8; 56] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim 
     na_enum(pl_n_cut);
     na_eput(47);
     na_enum(pl_n_trim);
+    na_eput(47);
+    na_enum(pl_n_shed);
     return 0;
 }
 
