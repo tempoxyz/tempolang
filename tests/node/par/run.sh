@@ -24,6 +24,8 @@
 #     3 give the same blk lines with par_trust>0, round robin the same
 #     with par_trust=0, and TL_PAR_TRUST=2 (other workers' writes ignored)
 #     must break the chain.
+#     TL_PAR=8 TL_PAR_NOWAKE=1: no worker wakes the committer, so each of
+#     its sleeps on a pending record ends by its timeout; the same.
 #  2. canary TL_PAR_CANARY=1: the committer accepts every record without
 #     checking its reads; it must break the chain (all_ok < 1201), so the
 #     checks in 1 are what keeps the parallel import correct.
@@ -68,17 +70,17 @@ blk "$OUT/wbtx" | cmp -s "$OUT/seq.blk" - || { echo "wbtx: blk lines differ from
 TL_PAR=0 TL_WBCANARY=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/wbcan" 2> /dev/null || true
 c=$(sum state_ok "$OUT/wbcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "write-back canary: caught (state_ok=$c)"; else echo "write-back canary: NOT caught"; fail=1; fi
-for p in 2 3 r2 s3 t5 f5 g5 s8; do
-  a=1; sh=1; nf=0; nof=0
-  case $p in r*) p=2; a=0;; s8) p=8; sh=2; nf=1;; s*) p=4; sh=2; nf=1;; t*) p=5;; f*) p=6; nof=3;; g*) p=7; a=0; nof=4;; esac
-  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a TL_PAR_SHARD=$sh TL_PAR_NOFORK=$nof TL_PAR_TRUST=0 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
-  blk "$OUT/par$p" > "$OUT/par$p.blk"
-  ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p"); skip=$(sum par_skip "$OUT/par$p")
-  echo "par$p: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
-  cmp -s "$OUT/seq.blk" "$OUT/par$p.blk" || { echo "par$p: blk lines differ from sequential"; fail=1; }
-  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] && [ "${skip:-0}" -gt 0 ] || { echo "par$p: all_ok, par_rep or par_skip wrong"; fail=1; }
-  fast=$(sum par_fast "$OUT/par$p")
-  [ $nf = 0 ] || [ "${fast:-0}" -gt 0 ] || { echo "par$p: sharded commit took no record (par_fast=$fast)"; fail=1; }
+for p in 2 3 r2 s3 t5 f5 g5 s8 w8; do
+  l=$p; a=1; sh=1; nf=0; nof=0; nw=0
+  case $p in r*) p=2; a=0;; s8) p=8; sh=2; nf=1;; s*) p=4; sh=2; nf=1;; t*) p=5;; f*) p=6; nof=3;; g*) p=7; a=0; nof=4;; w*) p=8; nw=1;; esac
+  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a TL_PAR_SHARD=$sh TL_PAR_NOFORK=$nof TL_PAR_NOWAKE=$nw TL_PAR_TRUST=0 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$l" 2> /dev/null
+  blk "$OUT/par$l" > "$OUT/par$l.blk"
+  ok=$(sum all_ok "$OUT/par$l"); rep=$(sum par_rep "$OUT/par$l"); run=$(sum par_run "$OUT/par$l"); skip=$(sum par_skip "$OUT/par$l")
+  echo "par$l: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
+  cmp -s "$OUT/seq.blk" "$OUT/par$l.blk" || { echo "par$l: blk lines differ from sequential"; fail=1; }
+  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] && [ "${skip:-0}" -gt 0 ] || { echo "par$l: all_ok, par_rep or par_skip wrong"; fail=1; }
+  fast=$(sum par_fast "$OUT/par$l")
+  [ $nf = 0 ] || [ "${fast:-0}" -gt 0 ] || { echo "par$l: sharded commit took no record (par_fast=$fast)"; fail=1; }
 done
 # the trusted commit (the default)
 for p in 2 3 r3; do
