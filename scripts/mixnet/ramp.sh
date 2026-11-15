@@ -18,7 +18,11 @@
 #        the build's first selection, P s=> exec_us_tx=<the builds'
 #        execution ms (P x=) per transaction built, in us> tl_fail=<P fail
 #        lines> refusals=<tempo WARN/ERROR lines about invalid blocks or
-#        failed verification during the step>
+#        failed verification during the step> fail_codes=<code:count
+#        of those P fail lines, when any> heights=.. tl_txs=.. tempo_txs=..
+#        (mean transactions of a block by its proposer's kind)
+#        tl_gap_ms=.. tempo_gap_ms=.. (mean ms from the parent's timestamp
+#        to the block's, by its proposer's kind: each kind's cadence)
 # and per validator
 #   cpu rate=<offered> <name> <kind> cores=<CPU over the load's seconds>
 #       us_per_tx=<CPU us per transaction landed during the load>
@@ -152,8 +156,15 @@ EOF
   rf=0; i=0
   for l in $TEMPOS; do i=$((i + 1)); s=$(sed -n "${i}p" "$W/tlines")
     rf=$((rf + $(tail -n +"$((s + 1))" "$l" | grep -E 'WARN|ERROR' | grep -ciE 'invalid|refus|reject|verif[a-z]* fail|fail[a-z]* (to )?verif') )); done
+  # the proposers' cadence: each block's transactions and its timestamp's
+  # distance from its parent's, by who proposed it (tl or tempo), and the
+  # tl validators' P fail codes
+  kinds=$(awk -v t0="$t0" -v t1="$t1" -v kf="$W/tlkeys" 'BEGIN { while ((getline k < kf) > 0) tk[k] = 1 }
+    { if (pt != "" && $2 >= t0 && $2 <= t1) { g = $2 - pt; if ($7 in tk) { ln++; lx += $3; lg += g } else { mn++; mx += $3; mg += g } } pt = $2 }
+    END { printf "tl_txs=%.0f tl_gap_ms=%.0f tempo_txs=%.0f tempo_gap_ms=%.0f", (ln ? lx / ln : 0), (ln ? lg / ln : 0), (mn ? mx / mn : 0), (mn ? mg / mn : 0) }' "$W/blk.d")
+  fc=$(for l in $TLS; do awk -v t0="$t0" -v t1="$t1" '$1 == "P" && $3 == "fail" { for (i = 4; i <= NF; i++) if ($i ~ /^w=/ && substr($i, 3) >= t0 && substr($i, 3) <= t1) print $4 }' "$l"; done | sort | uniq -c | awk '{ printf "%s%s:%s", (NR > 1 ? "," : ""), $2, $1 }')
   [ "${KEEP_BLOCKS:-0}" = 1 ] && cp "$W/blk.d" "$W/blk-$R"
-  echo "ramp rate=$R offered=$off sent=$sent refused=$ref landed=$landed after=$after total=$tot blocks=$bps txs_mean=$mean txs_max=$txsmax gas_p50=$gas50 nullified=$nul tl_blocks=$tlb build_p50=$b50 build_p99=$b99 sel_p50=$s50 exec_us_tx=$xus tl_fail=$tf refusals=$rf heights=$((h0 + 1))..$h1"
+  echo "ramp rate=$R offered=$off sent=$sent refused=$ref landed=$landed after=$after total=$tot blocks=$bps txs_mean=$mean txs_max=$txsmax gas_p50=$gas50 nullified=$nul tl_blocks=$tlb build_p50=$b50 build_p99=$b99 sel_p50=$s50 exec_us_tx=$xus tl_fail=$tf${fc:+ fail_codes=$fc} refusals=$rf heights=$((h0 + 1))..$h1 $kinds"
   awk -v tck="$TCK" -v ns="$((c1 - c0))" -v r="$R" -v l="$landed" -v t0="$t0" -v t1="$t1" 'NR == FNR { a[$1 " " $3] = $4; next }
     ($1 " " $3) in a { s = ns / 1e9; c = ($4 - a[$1 " " $3]) / tck; n = l * (t1 - t0) / 1000
       printf "cpu rate=%s %s %s cores=%.3f us_per_tx=%.0f\n", r, $1, $2, c / s, (n > 0 ? c * 1e6 / n : 0) }' "$W/cpu0" "$W/cpu1"
