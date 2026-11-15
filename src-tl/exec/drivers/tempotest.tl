@@ -61,10 +61,10 @@ fn sender() -> u64 {
     return wl(0, 0x5e5e5e5e, 0, 1);
 }
 
-fn mk(addr: u64, code: u64, n: u64) -> u64 {
+@span(code, n) fn mk(addr: u64, code: u64, n: u64) -> u64 {
     let i = acct_get(addr);
     if n != 0 {
-        acct_set_code(i, code, 0, n);
+        acct_set_code(i, code, n);
     }
     return i;
 }
@@ -400,11 +400,7 @@ fn tn_vectors() -> u64 {
     return 0;
 }
 
-// forks.tl answers as regions: fk_addr's address and fk_runtime's code.
-@trusted("fk_addr returns fk_a, forks.tl's 32-byte address scratch (fk_alloc(32), its only assignment)") @span(return, 20) @pre(nb >= 1 && nb <= 8 && lastb <= 255) fn tt_fkaddr(pre: u64, nb: u64, lastb: u64) -> u64 {
-    return fk_addr(pre, nb, lastb);
-}
-
+// forks.tl answers as regions: fk_runtime's code.
 @trusted("fk_runtime(id) is runtime id's decoded code, fk_alloc(zr_len(id) + 8); halts unless n == zr_len(id)") @span(return, n) fn tt_rt(id: u64, n: u64) -> u64 {
     if id >= FK_NRT || n != zr_len(id) {
         rt_fatal(99); return 0;
@@ -418,7 +414,7 @@ fn tn_vectors() -> u64 {
 // the T13 set matches moderato's and mainnet's live code hashes.
 // First 8 code-hash bytes (big-endian) of the address forks.tl builds.
 fn tfv_hash(pre: u64, nb: u64, lastb: u64) -> u64 {
-    let a = tt_fkaddr(pre, nb, lastb);
+    let a = fk_addr(pre, nb, lastb);
     let b = tz_alloc(32);
     let ch = tz_alloc(32);
     state_account(a, b, ch);
@@ -433,7 +429,7 @@ fn tfv_hash(pre: u64, nb: u64, lastb: u64) -> u64 {
 
 // Low 8 bytes of slot 0 of the zone factory.
 fn tfv_slot0() -> u64 {
-    let a = tt_fkaddr(0x5af2, 2, 0);
+    let a = fk_addr(0x5af2, 2, 0);
     let k = tz_alloc(32);
     let v = tz_alloc(32);
     fk_zero(k, 32);
@@ -504,7 +500,7 @@ fn tf_vectors() -> u64 {
     tn_begin();
     fk_addr(0x5af2, 2, 0);
     let w = w_new();
-    w_from_be(w, fk_a, 0, 20);
+    w_from_be(w, fk_ap(), 0, 20);
     tn_put(w, 0, 0, bytes(1, 0x00, 0, 0, 0, 0), 1);
     tempo_fork_markers(Fork.T10, 0);
     chk(1450, tfv_hash(0x5af2, 2, 0), 0xbc36789e7a1e2814);   // keccak256(0x00)
@@ -513,7 +509,7 @@ fn tf_vectors() -> u64 {
     // A marker keeps nonce and balance.
     tn_begin();
     fk_addr(0xb10c, 2, 0);
-    w_from_be(w, fk_a, 0, 20);
+    w_from_be(w, fk_ap(), 0, 20);
     tn_put0(w, 3, 5);
     tempo_fork_markers(Fork.T6, 0);
     chk(1460, tfv_hash(0xb10c, 2, 0), ef);
