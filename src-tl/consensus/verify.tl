@@ -228,7 +228,7 @@ fn cwv_inc(x: u64) -> u64 {
     return x + 1;
 }
 
-fn cwv_init(ns: u64, nslen: u64) -> u64 {
+@span(ns, nslen) fn cwv_init(ns: u64, nslen: u64) -> u64 {
     // a namespace is at most 48 bytes (the old copy loop trapped past it)
     if nslen > 48 {
         rt_fatal(70);
@@ -251,11 +251,20 @@ fn cwv_init(ns: u64, nslen: u64) -> u64 {
     return 0;
 }
 
+// The four 64-byte namespaces (ns || suffix k at 64 k).
+@trusted("cwv_ns is 0 or the 256-byte mapping cwv_init made (its only assignment); halts on 0") @span(return, 256) fn cwv_nsp() -> u64 {
+    if cwv_ns == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return cwv_ns;
+}
+
 // The four namespaces from the nl bytes at ns.
-@pre(nl <= 48) fn cwv_ns_set(ns: u64, nl: u64) -> u64 {
+@span(ns, nl) @pre(nl <= 48) fn cwv_ns_set(ns: u64, nl: u64) -> u64 {
     let k = 0;
     while k < 4 fuel 4 {
-        let a = mem_at(cwv_ns, 256, 64 * k);
+        let a = cwv_nsp() + 64 * k;
         let i = 0;
         while i < nl fuel 48 {
             mem_st8(a, 64, i, mem_ld8(ns, nl, i) & 255);
@@ -277,7 +286,7 @@ fn cwv_init(ns: u64, nslen: u64) -> u64 {
 
 // Raw slot d from n big-endian bytes at a.
 @slots(fe, d)
-@total @pre(n <= 48) fn cwv_load(d: u64, a: u64, n: u64) -> u64 {
+@span(a, n) @total @pre(n <= 48) fn cwv_load(d: u64, a: u64, n: u64) -> u64 {
     cwx_fp_zero_raw(d);
     let i = 0;
     while i < n fuel 48 {
@@ -289,12 +298,12 @@ fn cwv_init(ns: u64, nslen: u64) -> u64 {
     return 0;
 }
 
-@pre(k <= 3) fn cwv_pair(sig: u64, pk: u64, k: u64, msg: u64, mlen: u64) -> u64 {
+@span(sig, 48, pk, 96) @pre(k <= 3) fn cwv_pair(sig: u64, pk: u64, k: u64, msg: u64, mlen: u64) -> u64 {
     cwv_load(CWV_SIG, sig, 48);
     cwv_load(CWV_PK, pk, 48);
-    cwv_load(CWV_PK + 1, mem_at(pk, 96, 48), 48);
+    cwv_load(CWV_PK + 1, pk + 48, 48);
     cwv_n = cwv_inc(cwv_n);
-    return cwx_minsig_verify_ns(CWV_SIG, CWV_PK, mem_at(cwv_ns, 256, 64 * k), cwv_nslen[k], msg, mlen);
+    return cwx_minsig_verify_ns(CWV_SIG, CWV_PK, cwv_nsp() + 64 * k, cwv_nslen[k], msg, mlen);
 }
 
 // H(union_unique(ns_k, msg)) into H_T + 32 (affine G1), as minsig_verify_ns.
@@ -309,11 +318,21 @@ fn cwv_init(ns: u64, nslen: u64) -> u64 {
 // 128 uniform bytes at 256.
 const CWV_H2CB = 1024;
 
+// h2c's scratch (crypto/bls12381_h2c.tl).
+@trusted("h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0") @span(return, CWV_H2CB) fn cwv_h2cb() -> u64 {
+    if h2c_buf == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return h2c_buf;
+}
+
 // The 128 uniform bytes of union_unique(ns_k, msg) (h2c_buf + 256).
 @total @pre(k <= 3) fn cwv_uniform(k: u64, msg: u64, mlen: u64) -> u64 {
-    let ns = mem_at(cwv_ns, 256, 64 * k);
+    let ns = cwv_nsp() + 64 * k;
     let nslen = cwv_nslen[k];
-    let vb = mem_at(h2c_buf, CWV_H2CB, 512);
+    let hb = cwv_h2cb();
+    let vb = hb + 512;
     // LEB128 of nslen: at most 10 bytes
     let v = nslen;
     let n = 0;
@@ -332,7 +351,7 @@ const CWV_H2CB = 1024;
         mem_st8(vb, 16, n, v & 255);
         vlen = n + 1;
     }
-    let ub = mem_at(h2c_buf, CWV_H2CB, 256);
+    let ub = hb + 256;
     cwx_xmd3(vb, vlen, ns, nslen, msg, mlen, h2c_dstpop, 43, 128, ub);
     return ub;
 }
@@ -360,6 +379,10 @@ var cwv_hcq: [u64; 288];
 var cwv_hchit: u64;
 var cwv_hcoff: u64;
 
+@trusted("cwv_hcm is a CWV_HCMN-byte global array") @span(return, CWV_HCMN) fn cwv_hcmp() -> u64 {
+    return bufaddr(cwv_hcm);
+}
+
 fn cwv_hcache_clear() -> u64 {
     let e = 0;
     while e < CWV_HCN fuel 16 {
@@ -369,11 +392,11 @@ fn cwv_hcache_clear() -> u64 {
     return 0;
 }
 
-@pre(n <= CWV_HCL) fn cwv_memeq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) @pre(n <= CWV_HCL) fn cwv_memeq(a: u64, b: u64, n: u64) -> u64 {
     let w = n / 8;
     let q = 0;
     while q < w fuel 16 {
-        if mem_ld64(a, w, q) != mem_ld64(b, w, q) {
+        if mem_ld64(a, n, q) != mem_ld64(b, n, q) {
             return 0;
         }
         q = q + 1;
@@ -394,12 +417,12 @@ fn cwv_hcache_clear() -> u64 {
 // The same hash before cofactor clearing, projective at d (3 slots):
 // map(u0) + map(u1), whose h_eff multiple is H.
 @slots(fe, d)
-@pre(k <= 3 && d < CWV_SMAX) fn cwv_hashq(k: u64, msg: u64, mlen: u64, d: u64) -> u64 {
+@span(msg, mlen) @pre(k <= 3 && d < CWV_SMAX) fn cwv_hashq(k: u64, msg: u64, mlen: u64, d: u64) -> u64 {
     let key = (1 << 40) | (k << 32) | mlen;
     if mlen <= CWV_HCL && cwv_hcoff == 0 {
         let e = 0;
         while e < CWV_HCN fuel 16 {
-            if cwv_hck[e] == key && cwv_memeq(mem_at(bufaddr(cwv_hcm), CWV_HCMN, CWV_HCL * e), msg, mlen) == 1 {
+            if cwv_hck[e] == key && cwv_memeq(cwv_hcmp() + CWV_HCL * e, msg, mlen) == 1 {
                 let i = 0;
                 while i < CWV_PW fuel 18 {
                     fe[d * NL + i] = cwv_hcq[e * CWV_PW + i];
@@ -418,7 +441,7 @@ fn cwv_hcache_clear() -> u64 {
         let e = cwv_hcnext;
         cwv_hck[e] = 0;
         let i = 0;
-        let me = mem_at(bufaddr(cwv_hcm), CWV_HCMN, CWV_HCL * e);
+        let me = cwv_hcmp() + CWV_HCL * e;
         while i < mlen fuel 128 {
             mem_st8(me, CWV_HCL, i, mem_ld8(msg, mlen, i) & 255);
             i = i + 1;
@@ -492,7 +515,7 @@ var cwv_rb: [u8; 96];
 // Decompress and subgroup-check the 48-byte signature at sig into affine a
 // and projective j; 1 ok.
 @slots(fe, a, j)
-@pre(a < CWV_DMAX) fn cwv_g1(sig: u64, a: u64, j: u64) -> u64 {
+@span(sig, 48) @pre(a < CWV_DMAX) fn cwv_g1(sig: u64, a: u64, j: u64) -> u64 {
     cwv_load(CWV_SIG, sig, 48);
     if cwx_g1_decompress(a, CWV_SIG) != 1 {
         return 0;
@@ -595,13 +618,15 @@ fn cwv_both_lt(lt: u64) -> u64 {
 // CWV_BH for the decoded vote or certificate (cwv_both_lt); 0 when a
 // signature does not decode or is not in the subgroup.
 fn cwv_both_pts() -> u64 {
-    if cwv_g1(cw_vsig, CWV_S1, CWV_J1) != 1 || cwv_g1(cw_ssig, CWV_S2, CWV_J2) != 1 {
+    let vs = cw_vsig_s();
+    let ss = cw_ssig_s();
+    if cwv_g1(vs, CWV_S1, CWV_J1) != 1 || cwv_g1(ss, CWV_S2, CWV_J2) != 1 {
         return 0;
     }
     let i = 0;
     while i < 48 fuel 48 {
-        cwv_rb[i] = mem_ld8(cw_vsig, 48, i) & 255;
-        cwv_rb[48 + i] = mem_ld8(cw_ssig, 48, i) & 255;
+        cwv_rb[i] = mem_ld8(vs, 48, i) & 255;
+        cwv_rb[48 + i] = mem_ld8(ss, 48, i) & 255;
         i = i + 1;
     }
     cwx_sha256_mem(bufaddr(cwv_rb), 96);
@@ -622,16 +647,18 @@ fn cwv_both_pts() -> u64 {
         rt_fatal(70);
         return 0;
     }
-    cwv_hashq(kind, cw_msg, cw_msglen, CWV_J3);
-    cwv_hashq(3, cw_round, cw_roundlen, CWV_Q2);
+    let ml = cw_msglen;
+    cwv_hashq(kind, cw_msg_of(ml), ml, CWV_J3);
+    let rl = cw_roundlen;
+    cwv_hashq(3, cw_round_of(rl), rl, CWV_Q2);
     cwv_glv(CWV_GA, CWV_Q2, b, c, CWV_GT);
     cwx_ct_g1_add(CWV_BH, CWV_J3, CWV_GA);
     return 1;
 }
 
-fn cwv_both(pk: u64) -> u64 {
+@span(pk, 96) fn cwv_both(pk: u64) -> u64 {
     cwv_load(CWV_PK, pk, 48);
-    cwv_load(CWV_PK + 1, mem_at(pk, 96, 48), 48);
+    cwv_load(CWV_PK + 1, pk + 48, 48);
     let lt = cwx_bls_pk_lines(CWV_PK);
     if lt == 0 {
         return 0;
@@ -639,7 +666,7 @@ fn cwv_both(pk: u64) -> u64 {
     return cwv_both_lt(lt);
 }
 
-fn cwv_vote(pk: u64) -> u64 {
+@span(pk, 96) fn cwv_vote(pk: u64) -> u64 {
     return cwv_both(pk);
 }
 
@@ -658,7 +685,7 @@ var cwv_kbuf: [u8; 16384];
 var cwv_klen: [u64; 64];
 var cwv_knext: u64;
 
-fn cwv_kkeep(m: u64, n: u64) -> u64 {
+@span(m, n) fn cwv_kkeep(m: u64, n: u64) -> u64 {
     if m == 0 || n == 0 || n > CWV_KCAP {
         return 0;
     }
@@ -683,17 +710,18 @@ fn cwv_kkeep(m: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn cwv_cert(identity: u64) -> CertOk {
+@span(identity, 96) fn cwv_cert(identity: u64) -> CertOk {
     let ok = cwv_both(identity);
     if ok == 1 {
-        cwv_kkeep(cw_cbuf, cw_clen);
+        let cl = cw_clen;
+        cwv_kkeep(cw_cbuf_of(cl), cl);
     }
     return ok;
 }
 
 // 1 when the n bytes at m are a certificate cwv_cert verified (one of the
 // last CWV_KN), else 0.
-fn cwv_known(m: u64, n: u64) -> CertOk {
+@span(m, n) fn cwv_known(m: u64, n: u64) -> CertOk {
     if n == 0 || n > CWV_KCAP {
         return 0;
     }
@@ -722,8 +750,8 @@ fn cwv_known(m: u64, n: u64) -> CertOk {
 // identity: 1 when it verifies. A seed recovered from votes whose partials
 // were not checked yet must pass this before it elects a leader.
 var cwv_rnd: [u8; 32];
-fn cwv_seed(identity: u64, epoch: u64, view: u64, seed: u64) -> u64 {
-    let n = cw_encode_round(bufaddr(cwv_rnd), 0, epoch, view);
+@span(identity, 96, seed, 48) fn cwv_seed(identity: u64, epoch: u64, view: u64, seed: u64) -> u64 {
+    let n = cw_encode_round(cwv_rnd, 32, 0, epoch, view);
     return cwv_pair(seed, identity, 3, bufaddr(cwv_rnd), n);
 }
 
@@ -774,13 +802,22 @@ fn cwv_batch_reset() -> u64 {
 var cwv_bptr: [u64; 64];
 var cwv_blen: [u64; 64];
 
+// Certificate k of the batch.
+@trusted("cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k]") @span(return, n) fn cwv_bptr_of(k: u64, n: u64) -> u64 {
+    if k >= 64 || n != cwv_blen[k] {
+        rt_fatal(70);
+        return 0;
+    }
+    return cwv_bptr[k];
+}
+
 @must
 fn cwv_batch_add() -> u64 {
     let bn = cwv_bn;
     if bn >= CWV_BMAX {
         return 0;
     }
-    if cwv_g1(cw_vsig, CWV_S1, CWV_J1) != 1 || cwv_g1(cw_ssig, CWV_S2, CWV_J2) != 1 {
+    if cwv_g1(cw_vsig_s(), CWV_S1, CWV_J1) != 1 || cwv_g1(cw_ssig_s(), CWV_S2, CWV_J2) != 1 {
         return 0;
     }
     let kind = cw_kind;
@@ -789,8 +826,10 @@ fn cwv_batch_add() -> u64 {
         rt_fatal(70);
         return 0;
     }
-    cwv_hashq(kind, cw_msg, cw_msglen, CWV_J3);
-    cwv_hashq(3, cw_round, cw_roundlen, CWV_Q2);
+    let ml = cw_msglen;
+    cwv_hashq(kind, cw_msg_of(ml), ml, CWV_J3);
+    let rl = cw_roundlen;
+    cwv_hashq(3, cw_round_of(rl), rl, CWV_Q2);
     let e = 4 * bn;
     cwv_put(e, CWV_J1);
     cwv_phi(CWV_BT, CWV_J1);
@@ -911,7 +950,6 @@ const CWV_DGN = 8192;
         it = it + 1;
     }
     // points 2i (b's digits) and 2i + 1 (c's) of signature i
-    let dg = bufaddr(cwv_dg);
     let p = 0;
     while p < n fuel 256 {
         let z = 1;
@@ -922,7 +960,7 @@ const CWV_DGN = 8192;
             // ix + 1 < bj n <= CWV_DGN (p + 1 < n)
             let ix1 = ix + 1;
             if ix1 < CWV_DGN {
-                if (mem_ld8(dg, CWV_DGN, ix) & mask) != (mask >> 1) || (mem_ld8(dg, CWV_DGN, ix1) & mask) != (mask >> 1) {
+                if (mem_ld8(cwv_dg, CWV_DGN, ix) & mask) != (mask >> 1) || (mem_ld8(cwv_dg, CWV_DGN, ix1) & mask) != (mask >> 1) {
                     z = 0;
                 }
             } else {
@@ -966,7 +1004,6 @@ const CWV_DGN = 8192;
 // 1..7 (cwv_windows): the halting check never fires.
 @pre(side <= 1 && d < CWV_SMAX) fn cwv_msm(side: u64, d: u64) -> u64 {
     let n = 4 * cwv_bn;
-    let dg = bufaddr(cwv_dg);
     let have = 0;
     let bj = cwv_bj;
     let q = 0;
@@ -993,7 +1030,7 @@ const CWV_DGN = 8192;
                 }
                 let p = 0;
                 while p < n fuel 256 {
-                    let v = mem_ld8(dg, CWV_DGN, j * n + p) & mask;
+                    let v = mem_ld8(cwv_dg, CWV_DGN, j * n + p) & mask;
                     let e = 256 * side + p;
                     // v <= mask = 2 nb - 1: 1 <= g <= nb
                     if v > half {
@@ -1062,13 +1099,13 @@ const CWV_DGN = 8192;
     return 0;
 }
 
-fn cwv_batch_check(identity: u64) -> u64 {
+@span(identity, 96) fn cwv_batch_check(identity: u64) -> u64 {
     let bn = cwv_bn;
     if bn == 0 {
         return 0;
     }
     cwv_load(CWV_PK, identity, 48);
-    cwv_load(CWV_PK + 1, mem_at(identity, 96, 48), 48);
+    cwv_load(CWV_PK + 1, identity + 48, 48);
     let lt = cwx_bls_pk_lines(CWV_PK);
     if lt == 0 {
         return 0;
@@ -1087,7 +1124,8 @@ fn cwv_batch_check(identity: u64) -> u64 {
     if ok == 1 {
         let k = 0;
         while k < cwv_bn && k < CWV_BMAX fuel CWV_BMAX {
-            cwv_kkeep(cwv_bptr[k], cwv_blen[k]);
+            let bl = cwv_blen[k];
+            cwv_kkeep(cwv_bptr_of(k, bl), bl);
             k = k + 1;
         }
     }
@@ -1170,13 +1208,13 @@ fn cwv_vb_reset() -> u64 {
     return 1;
 }
 
-fn cwv_vb_add(pk: u64) -> u64 {
+@span(pk, 96) fn cwv_vb_add(pk: u64) -> u64 {
     let n = cwv_vbn;
     if n >= CWV_VBMAX {
         return 0;
     }
     cwv_load(CWV_PK, pk, 48);
-    cwv_load(CWV_PK + 1, mem_at(pk, 96, 48), 48);
+    cwv_load(CWV_PK + 1, pk + 48, 48);
     if cwx_bls_pk_lines(CWV_PK) == 0 {
         return 0;
     }
@@ -1197,6 +1235,10 @@ fn cwv_vb_add(pk: u64) -> u64 {
 // The keys' line tables, all live at once: a key found in the cache may sit
 // in the entry a later key's miss replaces, so the tables are fetched until
 // one pass changes none (a pass of hits replaces nothing). 1 when stable.
+@trusted("cwv_vbk is a 288-byte global array") @span(return, 288) fn cwv_vbkp() -> u64 {
+    return bufaddr(cwv_vbk);
+}
+
 fn cwv_vb_lines() -> u64 {
     let pass = 0;
     while pass < 4 fuel 4 {
@@ -1204,8 +1246,8 @@ fn cwv_vb_lines() -> u64 {
         let i = 0;
         let n = cwv_vbn;
         while i < n fuel 3 {
-            cwv_load(CWV_PK, mem_at(bufaddr(cwv_vbk), 288, 96 * i), 48);
-            cwv_load(CWV_PK + 1, mem_at(bufaddr(cwv_vbk), 288, 96 * i + 48), 48);
+            cwv_load(CWV_PK, cwv_vbkp() + 96 * i, 48);
+            cwv_load(CWV_PK + 1, cwv_vbkp() + 96 * i + 48, 48);
             let lt = cwx_bls_pk_lines(CWV_PK);
             if lt == 0 {
                 return 0;
@@ -1225,8 +1267,7 @@ fn cwv_vb_lines() -> u64 {
 }
 
 @pre(o <= 20) fn cwv_vb_u32(o: u64) -> u64 {
-    let r = bufaddr(cwv_vbr);
-    return mem_ld8(r, 24, o) | (mem_ld8(r, 24, o + 1) << 8) | (mem_ld8(r, 24, o + 2) << 16) | (mem_ld8(r, 24, o + 3) << 24);
+    return mem_ld8(cwv_vbr, 24, o) | (mem_ld8(cwv_vbr, 24, o + 1) << 8) | (mem_ld8(cwv_vbr, 24, o + 2) << 16) | (mem_ld8(cwv_vbr, 24, o + 3) << 24);
 }
 
 // getrandom(2) of the 24 bytes of cwv_vbr; the bytes it wrote.
