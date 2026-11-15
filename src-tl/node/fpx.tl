@@ -266,6 +266,9 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
         return 0;
     }
+    if imp_px_hot(fld(0, B_TXS), n) == 1 {
+        return 0;                // one chain: run serially (node/import.tl)
+    }
     if fpx_on == 1 && ovl_mirror_bad() == 1 {
         fpx_stop();
         fpx_restarts = fpx_restarts + 1;

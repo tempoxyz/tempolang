@@ -241,6 +241,9 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
         return 0;
     }
+    if imp_px_hot(fld(0, B_TXS), n) == 1 {
+        return 0;                // one chain: run serially (node/import.tl)
+    }
     if vpx_on == 1 && ovl_mirror_bad() == 1 {
         vpx_stop();
         vpx_restarts = vpx_restarts + 1;

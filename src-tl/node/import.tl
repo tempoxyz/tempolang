@@ -1915,7 +1915,8 @@ var imp_px_wmax: u64;
 var imp_px_wmin: u64;
 var imp_px_nmax: u64;
 var imp_px_nmin: u64;
-var imp_px_lbl7: [u8; 64] = " par_wmax_us= par_wmin_us= par_wmax_n= par_wmin_n=";
+var imp_px_lbl7: [u8; 64] = " par_wmax_us= par_wmin_us= par_wmax_n= par_wmin_n= par_hot=";
+var imp_px_nhot: u64;        // blocks run serially: their expiring lane was hot
 
 // Adds the last block's busiest and least busy worker to the sums and
 // clears the block's counts.
@@ -2173,6 +2174,8 @@ fn imp_px_summary() -> u64 {
     put_num(imp_px_nmax);
     imp_px_put(bufaddr(imp_px_lbl7) + 38, 12);
     put_num(imp_px_nmin);
+    imp_px_put(bufaddr(imp_px_lbl7) + 50, 9);
+    put_num(imp_px_nhot);
     if imp_px_tim != 0 {
         imp_px_put(bufaddr(imp_px_lbl5), 13);
         put_num(imp_px_tm);
@@ -2481,6 +2484,33 @@ fn imp_px_ltag(t: u64) -> u64 {
         return PX_TEXP;
     }
     return x | 2;
+}
+
+// 1 when the block's expiring lane holds more than TL_PAR_HOT percent of
+// its (non-system) txs: one chain, so the block runs serially, never
+// handed to the workers (node/fpx.tl, node/vpx.tl) and with its senders
+// recovered in batches as without TL_PAR. Needs no sender.
+fn imp_px_hot(txs: u64, n: u64) -> u64 {
+    if imp_px_hotp == 0 || n > IMP_MAX_TX {
+        return 0;
+    }
+    let ne = 0;
+    let nx = 0;
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let t = pv[txs] + k;
+        if imp_is_system(t) == 0 {
+            ne = ne + 1;
+            if imp_px_ltag(t) == PX_TEXP {
+                nx = nx + 1;
+            }
+        }
+        k = k + 1;
+    }
+    if nx > 1 && nx * 100 > ne * imp_px_hotp {
+        return 1;
+    }
+    return 0;
 }
 
 // 1 when txs j and k are of one lane.
@@ -3659,6 +3689,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     imp_b_cut = n;
     if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1) && n >= imp_px_min && if_par_veto == 0 {
         imp_px_on = 1;
+        if imp_px_hot(txs, n) == 1 {
+            imp_px_on = 0;
+            imp_px_nhot = imp_px_nhot + 1;
+        }
     }
     if imp_pa_on == 1 {
         imp_pa_n = n;
