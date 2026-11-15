@@ -18,7 +18,7 @@
 //                call graph
 //
 //     RG_SPAN    value = parameter p of an @span(p, n) function plus an
-//                offset at most rg_xv, with [p, p + n) mapped and n the
+//                offset at most rg_xv and at least rg_xl, with [p, p + n) mapped and n the
 //                stable local rg_xr (typed spans, below)
 //
 // A + the interval prover cannot prove whose base is such a parameter
@@ -45,6 +45,9 @@ const RG_PLIST = 64;
 var rg_xk: u64;
 var rg_xv: u64;
 var rg_xr: u64;
+// RG_SPAN only: the offset is at least rg_xl (rg_xl <= rg_xv), so a - c
+// with c <= rg_xl stays at or above the span base.
+var rg_xl: u64;
 // Per symbol, valid while rg_sep[s] == rg_ep: assignments + lets in the
 // current function, parameter index + 1; a stable local's form while
 // rg_fep[s] == rg_ep.
@@ -56,6 +59,7 @@ var rg_fep: [u64; SYM_CAP];
 var rg_fk: [u8; SYM_CAP];
 var rg_fv: [u64; SYM_CAP];
 var rg_fr: [u64; SYM_CAP];
+var rg_fl: [u64; SYM_CAP];
 // Per function (fl_*): bytes each of its first RG_PMAX parameters must
 // have mapped (0: none), and whether its name is used as a value.
 var rg_req: [u64; 524288];
@@ -96,6 +100,7 @@ var rg_ncall: u64;
 @total fn rg_none() -> u64 {
     rg_xk = RG_NONE;
     rg_xv = 0;
+    rg_xl = 0;
     rg_xr = 0;
     return 0;
 }
@@ -267,6 +272,7 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
         rg_fep[p] = rg_ep;
         rg_fk[p] = RG_PARAM;
         rg_fv[p] = 0;
+        rg_fl[p] = 0;
         rg_fr[p] = k;
     }
     return 0;
@@ -286,6 +292,7 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
         rg_fk[n] = xk;
         rg_fv[n] = rg_xv;
         rg_fr[n] = rg_xr;
+        rg_fl[n] = rg_xl;
     }
     return 0;
 }
@@ -301,6 +308,7 @@ fn rg_name(n: u64) -> u64 {
             rg_xk = rg_fk[n];
             rg_xv = rg_fv[n];
             rg_xr = rg_fr[n];
+            rg_xl = rg_fl[n];
         }
         return 0;
     }
@@ -391,7 +399,7 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
 
 // a + b where a has form (lk, lv, lr) and b is at most bhi: sets rg_x*,
 // and returns whether a + b stays inside a's region (so cannot overflow).
-@total fn rg_add(lk: u64, lv: u64, lr: u64, bhi: u64, bs: u64) -> u64 {
+@total fn rg_add(lk: u64, lv: u64, ll: u64, lr: u64, blo: u64, bhi: u64, bs: u64) -> u64 {
     rg_none();
     if lk == RG_SPAN {
         // Off the span's base by a local b with b + d <= n known: d - lv
@@ -412,6 +420,10 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
         if lv <= SF_ADDR_TOP && bhi <= SF_ADDR_TOP {
             rg_xk = RG_SPAN;
             rg_xv = lv + bhi;
+            rg_xl = 0;
+            if ll <= lv && blo <= bhi && ll <= SF_ADDR_TOP && blo <= SF_ADDR_TOP {
+                rg_xl = ll + blo;
+            }
             rg_xr = lr;
             return 1;
         }
@@ -431,8 +443,36 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
     return 0;
 }
 
+// a - b where a has form (lk, lv, ll, lr) and b is in [blo, bhi]: sets rg_x*,
+// and returns whether a - b stays at or above the span base (so cannot
+// underflow): an RG_SPAN offset at least ll with bhi <= ll.
+@total fn rg_sub(lk: u64, lv: u64, ll: u64, lr: u64, blo: u64, bhi: u64) -> u64 {
+    rg_none();
+    if lk == RG_SPAN && ll <= lv && blo <= bhi && bhi <= ll && blo <= lv {
+        rg_xk = RG_SPAN;
+        rg_xv = lv - blo;
+        rg_xl = ll - bhi;
+        rg_xr = lr;
+        return 1;
+    }
+    return 0;
+}
+
 // After rg_add, for a + the interval prover could not prove: proven when
 // the sum stays in the region (a parameter's becomes a requirement).
+// After rg_sub returned 1, for a - the interval prover could not prove.
+@total fn rg_sub_ok() -> u64 {
+    if sf_quiet || sf_infer {
+        return 0;
+    }
+    let ic1 = rg_nadd;
+    if ic1 >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    rg_nadd = ic1 + 1;
+    return 1;
+}
+
 @total fn rg_add_ok() -> u64 {
     if sf_quiet || sf_infer {
         return 0;
@@ -756,6 +796,7 @@ var rg_sc: u64;
         }
         rg_fep[p] = rg_ep;
         rg_fv[p] = 0;
+        rg_fl[p] = 0;
         if lk == 1 {
             rg_fk[p] = RG_AVAIL;
             rg_fv[p] = rg_sc;
