@@ -532,6 +532,33 @@ The meter still counts files lexically, so inferred functions are not in its
 share yet. `check0` now runs the enum passes too, so it reads programs with
 enums (the node).
 
+Bounds by guess and check: one pass can bound a var or an array's elements
+only when every store's value is bounded with nothing assumed of loaded
+vars, so a table filled from another table (`slot[k] = sp - 1`, then
+`head = nx[head]`) stayed unbounded. The prepass now walks in rounds. Round
+1 assumes nothing (its joins hold, as before). Then every var, array and
+function return that round 1 left unbounded is guessed at most 0, each round
+walks assuming the guesses for loads (and for calls, the guessed return
+intervals) and joins what the stores (and returns) keep, and a guess its
+stores exceed is widened to the next threshold: the value of a const or
+that - 1 (a capacity N, or the last index below it), unbounded after 3
+widenings or past the largest. A round in which every store keeps within
+the guesses proves them all at once (each store keeps its bound when every
+load does, and a global starts at 0), and that round's joins, found under
+bounds that hold, are the result; with no such round within 12, round 1's
+joins are kept and walked again without guesses. Scalar globals tracked like
+locals start at their inferred bound too, so a guard `if g >= N` narrows a
+global with no `@capacity` or `@range`. `tlc infer0` ends with "bounds R P
+B": rounds walked, 1 when the guesses were proven, vars that take a bound.
+The compiler converges in 8 rounds with 330 vars bounded; unproven trap
+sites over src-tl/tlc.files fall from 3,576 to 3,485 (the rest are mostly
+parameters and loop vars of token positions that no code bounds, which need
+guards), and on the follower build from 19,479 to 19,217 (1,356 vars
+bounded, check0 30.0 s to 28.4 s). tests/safety/ok_infer_widen.tl is a
+linked list whose head and links only stay below a capacity (all checked,
+no `@legacy`); reject_infer_widen.tl stores one past it, and the guesses
+never hide that (65).
+
 #### Region facts and inference
 
 Raw memory sites (load64, store64, load8, store8) were never provable, so
