@@ -750,6 +750,28 @@ fn vd_seed_drain(now: u64) -> u64 {
     return 0;
 }
 
+// TL_TRACE (the node sets vd_tr; 0: off): "TB <event> <view> <unix us> <a>"
+// lines, the per-view stage times scripts/mixnet/trace.sh reads. Here the
+// votes we send: n (notarize, after our verify), u (nullify), k (finalize,
+// once we hold the view's notarization); val_glue adds the rest.
+var vd_tr: u64;
+var vd_trts: [u8; 16];
+fn vd_tr_ev(ev: u64, view: u64, a: u64) -> u64 {
+    syscall6(228, 0, bufaddr(vd_trts), 0, 0, 0, 0);
+    put('T');
+    put('B');
+    put(' ');
+    put(ev);
+    put(' ');
+    put_num(view);
+    put(' ');
+    put_num(load64(bufaddr(vd_trts)) * 1000000 + load64(bufaddr(vd_trts) + 8) / 1000);
+    put(' ');
+    put_num(a);
+    put(10);
+    return 0;
+}
+
 // Sign and send the voter's outbound queue.
 fn vd_flush() -> u64 {
     let o = 0;
@@ -771,6 +793,15 @@ fn vd_flush() -> u64 {
                 put('r');
             }
             put(10);
+            if vd_tr != 0 {
+                let ev = 'n';
+                if kind == 1 {
+                    ev = 'u';
+                } else if kind == 2 {
+                    ev = 'k';
+                }
+                vd_tr_ev(ev, sx_ob_view[o], 0);
+            }
         }
         o = o + 1;
     }
