@@ -1478,6 +1478,10 @@ const VD_CDN = 128;   // 32 * VD_NC
     if vd_cand_dig == 0 { rt_fatal(70); return 0; }
     return vd_cand_dig;
 }
+@trusted("vd_share is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_sharep() -> u64 {
+    if vd_share == 0 { rt_fatal(70); return 0; }
+    return vd_share;
+}
 @trusted("vd_bound is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_boundp() -> u64 {
     if vd_bound == 0 { rt_fatal(70); return 0; }
     return vd_bound;
@@ -2065,10 +2069,10 @@ fn vd_transition(now: u64, c: u64) -> u64 {
         ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers);
     }
     vd_put_epoch_end();
-    let sh = 0;
+    let hs = 0;
     if ok == 1 {
-        sh = vd_share;
-        ep_cpy(sh, dk_share, 32);
+        hs = 1;
+        ep_cpy(vd_sharep(), dk_share, 32);
     } else {
         na_eputs(bufaddr(vd_m_why));
         na_enum(dk_why);
@@ -2076,7 +2080,7 @@ fn vd_transition(now: u64, c: u64) -> u64 {
         na_eflush();
     }
     if vd_epath != 0 {
-        if ep_save(vd_epath, vd_epoch + 1, vd_nxt_dig, sh, vd_nxt, vd_nxtn) == 0 {
+        if ep_save(vd_epath, vd_epoch + 1, vd_nxt_dig, hs, vd_sharep(), vd_nxt, vd_nxtn) == 0 {
             vd_die(32);
         }
     }
@@ -2140,7 +2144,7 @@ fn vd_deal_tick(now: u64) -> u64 {
     if vd_deal_due != 0 && now >= vd_deal_due {
         vd_deal_due = 0;
         if vd_hasshare == 1 {
-            dk_deal_start(vd_share);
+            dk_deal_start(1, vd_sharep());
             vd_dack_n = dk_n_dacks;
             vd_dack_at = now;
         }

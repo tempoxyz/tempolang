@@ -29,7 +29,7 @@
 //                             (extra data)
 //   ep_of(h), ep_first(e), ep_last(e), ep_phase(h) (0 early, 1 midpoint,
 //                             2 late: commonware EpochPhase)
-//   ep_save(path, epoch, boundary, share, outcome, n) / ep_load(path)
+//   ep_save(path, epoch, boundary, hs, share, outcome, n) / ep_load(path)
 //                             the state file: epoch, the boundary digest,
 //                             the share for the epoch (or none) and the
 //                             outcome bytes, written to path.tmp and
@@ -226,7 +226,11 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 // Address of key i of the set encoding at s (count n < 128: one length byte).
 @span(s, sn, return, 32) fn ep_set_key(s: u64, sn: u64, i: u64) -> u64 {
     // the set encoding: one count byte (EP_MAXSET < 128), then the keys
-    if sn == 0 || i >= mem_ld8(s, sn, 0) {
+    if sn == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    if i >= mem_ld8(s, sn, 0) {
         rt_fatal(70);
         return 0;
     }
@@ -235,7 +239,11 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 
 // Address of keys k .. k + len / 32 of the set encoding at s.
 @span(s, sn, return, len) fn ep_set_kn(s: u64, sn: u64, k: u64, len: u64) -> u64 {
-    if sn == 0 || k > EP_MAXSET || len > 32 * EP_MAXSET || 32 * k + len > 32 * mem_ld8(s, sn, 0) {
+    if sn == 0 || k > EP_MAXSET || len > 32 * EP_MAXSET {
+        rt_fatal(70);
+        return 0;
+    }
+    if 32 * k + len > 32 * mem_ld8(s, sn, 0) {
         rt_fatal(70);
         return 0;
     }
@@ -486,8 +494,19 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
 }
 
 // Byte i of the 0-terminated string at s.
-@trusted("s is a 0-terminated string and every caller reads i at most its first 0's index (ep_strlen stops there; copies stop below ep_strlen), so the byte is mapped") fn ep_sbyte(s: u64, i: u64) -> u64 {
-    return load8(s + i);
+// Byte i of the n bytes at s.
+@total @span(s, n) @pre(i < n) fn ep_sbyte(s: u64, n: u64, i: u64) -> u64 {
+    return mem_ld8(s, n, i);
+}
+
+// s as the n-byte span of a 0-terminated string whose first 0 is at index n
+// or later; halts otherwise.
+@trusted("s is a 0-terminated string (callers pass path and tag strings); ep_strlen read every byte before its first 0, so when n <= ep_strlen(s) + 1 the n bytes at s are mapped") @span(return, n) fn ep_strw(s: u64, n: u64) -> u64 {
+    if n > ep_strlen(s) + 1 {
+        rt_fatal(70);
+        return 0;
+    }
+    return s;
 }
 
 // Byte i of the dn bytes at d; halts when i is out of range.
@@ -509,10 +528,10 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return 0;
 }
 
-@total fn ep_strlen(s: u64) -> u64 {
+@trusted("s is a 0-terminated string (callers pass path and tag strings), so each byte up to its first 0 is mapped and the loop stops there or halts at 4096") @total fn ep_strlen(s: u64) -> u64 {
     let n = 0;
     while n < 4096 fuel 4096 {
-        if ep_sbyte(s, n) == 0 {
+        if load8(s + n) == 0 {
             return n;
         }
         n = n + 1;
@@ -529,6 +548,8 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     if bn > 4096 || tn > 4096 {
         return 0;
     }
+    let bs = ep_strw(base, bn);
+    let ts = ep_strw(tag, tn);
     let pn = bn + tn + 32;
     let p = mem_alloc8(pn);
     if p >= EP_AMAX {
@@ -537,13 +558,13 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     }
     let i = 0;
     while i < bn fuel 4096 {
-        ep_put8(p, pn, i, ep_sbyte(base, i));
+        ep_put8(p, pn, i, ep_sbyte(bs, bn, i));
         i = i + 1;
     }
     ep_put8(p, pn, bn, 46);
     i = 0;
     while i < tn fuel 4096 {
-        ep_put8(p, pn, bn + 1 + i, ep_sbyte(tag, i));
+        ep_put8(p, pn, bn + 1 + i, ep_sbyte(ts, tn, i));
         i = i + 1;
     }
     let k = bn + 1 + tn;
@@ -628,7 +649,7 @@ fn ep_sinit() -> u64 {
 
 // State file: "TLEPOCH" 0, epoch, boundary 32, has share, share 32,
 // outcome length, outcome, sha256 of everything before it (32).
-@span(bound, 32, out, n) fn ep_save(path: u64, epoch: u64, bound: u64, share: u64, out: u64, n: u64) -> u64 {
+@span(bound, 32, share, 32, out, n) fn ep_save(path: u64, epoch: u64, bound: u64, hs: u64, share: u64, out: u64, n: u64) -> u64 {
     ep_sinit();
     if n > EP_SCAP {
         return 0;
@@ -647,7 +668,7 @@ fn ep_sinit() -> u64 {
         mem_st8(s, EP_SBUF, k + i, 0);
         i = i + 1;
     }
-    if share != 0 {
+    if hs != 0 {
         ep_put64(s + k, 1);
         ep_cpy(s + k + 8, share, 32);
     }
@@ -661,6 +682,7 @@ fn ep_sinit() -> u64 {
     if tl > 4096 {
         return 0;
     }
+    let ps = ep_strw(path, tl);
     let tn = tl + 8;
     let tmp = mem_alloc8(tn);
     if tmp >= EP_AMAX {
@@ -669,7 +691,7 @@ fn ep_sinit() -> u64 {
     }
     let j = 0;
     while j < tl fuel 4096 {
-        ep_put8(tmp, tn, j, ep_sbyte(path, j));
+        ep_put8(tmp, tn, j, ep_sbyte(ps, tl, j));
         j = j + 1;
     }
     ep_put8(tmp, tn, tl, 46);

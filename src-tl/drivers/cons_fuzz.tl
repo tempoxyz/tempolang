@@ -1396,7 +1396,7 @@ fn cf_part_c(seed: u64) -> u64 {
     ep_outcome(cf_dnb, cf_dnbn);
     let ocn = ep_o_cn;
     dk_round(cf_e0 + 1, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers, ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, 1);
-    if dk_deal_start(cf_dref) != 1 || dk_n_dacks != 1 {
+    if dk_deal_start(1, cf_dref) != 1 || dk_n_dacks != 1 {
         cf_bad(seed, 15);
         return 0;
     }

@@ -1095,7 +1095,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
 // past max_faults(players)). The coefficients come from sha256(secret key,
 // epoch, index) (512 bits reduced mod r), so a restarted dealer deals the
 // same polynomial again.
-//   dk_deal_start(share)        1 when we deal in this round (share: our
+//   dk_deal_start(hs, share)    1 when we deal in this round (share: our
 //                               previous share, 32 bytes BE, or 0)
 //   dk_deal_msg(j)              the Dealer message for player j at
 //                               dk_dmsg; its length
@@ -1203,7 +1203,7 @@ var dk_n_dackbad: u64;
     return 0;
 }
 
-fn dk_deal_start(share: u64) -> u64 {
+@span(share, 32) fn dk_deal_start(hs: u64, share: u64) -> u64 {
     dk_d_on = 0;
     let q = dk_q;
     if dk_on == 0 || q == 0 || q > DK_MAXD {
@@ -1211,7 +1211,7 @@ fn dk_deal_start(share: u64) -> u64 {
     }
     let dme = dk_dfind(dk_pk_m());
     dk_d_me = dme;
-    if dme == U64_ALL || (dk_full == 0 && share == 0) {
+    if dme == U64_ALL || (dk_full == 0 && hs == 0) {
         return 0;
     }
     // ep_set_find gives an index below dk_nd <= DK_MAXD

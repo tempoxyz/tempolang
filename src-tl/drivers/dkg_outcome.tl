@@ -246,7 +246,7 @@ fn od_checks() -> u64 {
     fr_from_u64(DK_A, 7);
     ct_fr_from_mont(DK_A, DK_A);
     cws_raw_bytes(DK_A, od_tmp + 60000, 32);
-    if dk_deal_start(od_tmp + 60000) == 1 {
+    if dk_deal_start(1, od_tmp + 60000) == 1 {
         let ln = dk_deal_log(od_tmp + 32768);
         if oc_parse(od_tmp + 32768, ln) == 1 && oc_p_d == dk_d_me && dk_on_log(od_tmp + 32768, ln) == 1 {
             ok = 1;

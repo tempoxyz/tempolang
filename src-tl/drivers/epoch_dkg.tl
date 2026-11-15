@@ -390,7 +390,7 @@ fn xd_dealer(e: u64, share: u64) -> u64 {
     ep_outcome(xd_nb, xd_nbn);
     let ocn = ep_o_cn;
     dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(ep_o_playersn), ep_o_playersn, ep_o_nplayers, ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, 1);
-    let ok = dk_deal_start(share);
+    let ok = dk_deal_start(1, share);
     let d = dk_d_me;
     let c1 = 0;
     if ok == 1 && dk_got[d] == 1 {
@@ -423,7 +423,7 @@ fn xd_dealer(e: u64, share: u64) -> u64 {
     xd_expect(1 - dk_on_ack(p0, fk, 65), bufaddr(xd_m_d4));
     let c0 = arena_alloc(96);
     ep_cpy(c0, dk_dcom + 1 + 96 * (dk_q - 1), 96);
-    dk_deal_start(share);
+    dk_deal_start(1, share);
     xd_expect(ep_eq(c0, dk_dcom + 1 + 96 * (dk_q - 1), 96), bufaddr(xd_m_d5));
     put('d');
     put(' ');
