@@ -76,34 +76,40 @@
 // change does not propagate the storage root into the account leaf, 4
 // state_destroy leaves the slots readable.
 
+// Field order follows the hot path: a read (state_account) touches the
+// key, existence, nonce, balance and code hash, all in the first 112 bytes.
 const ST_A_ADDR = 0;      // table key: the address, zero padded to 32
-const ST_A_HKEY = 32;     // 32: keccak(address), the account trie key
-const ST_A_EXISTS = 64;
-const ST_A_NONCE = 72;
-const ST_A_SNODE = 80;    // storage trie (mpt_mem node, memory mode)
-const ST_A_DIRTY = 88;
-const ST_A_SLOTS = 96;    // slot record list head
-const ST_A_BAL = 104;     // 32
-const ST_A_CH = 136;      // 32
-const ST_A_PSEQ = 168;    // persist pass that last listed it (state_kv.tl)
-const ST_A_WIPED = 176;   // destroyed this block (journaled)
-const ST_A_DSL = 184;     // persist pass: changed slot list head
-const ST_A_PRE = 192;     // address preimage persisted (state_kv.tl)
-const ST_A_SROOT = 200;   // 32: committed storage root (persisted mode)
-const ST_A_SRNEW = 232;   // 32: storage root as of the last persist pass
-const ST_A_CC = 264;      // 32: TIP-1108 config commitment, zero when none
-const ST_A_SIZE = 296;
+const ST_A_EXISTS = 32;
+const ST_A_NONCE = 40;
+const ST_A_BAL = 48;      // 32
+const ST_A_CH = 80;       // 32
+const ST_A_CC = 112;      // 32: TIP-1108 config commitment, zero when none
+const ST_A_HKEY = 144;    // 32: keccak(address), the account trie key
+const ST_A_SNODE = 176;   // storage trie (mpt_mem node, memory mode)
+const ST_A_DIRTY = 184;
+const ST_A_SLOTS = 192;   // slot record list head
+const ST_A_PSEQ = 200;    // persist pass that last listed it (state_kv.tl)
+const ST_A_WIPED = 208;   // destroyed this block (journaled)
+const ST_A_DSL = 216;     // persist pass: changed slot list head
+const ST_A_PRE = 224;     // address preimage persisted (state_kv.tl)
+const ST_A_JEP = 232;     // journal epoch of its last journal entry
+const ST_A_SROOT = 240;   // 32: committed storage root (persisted mode)
+const ST_A_SRNEW = 272;   // 32: storage root as of the last persist pass
+const ST_A_SIZE = 304;
 
+// The key and the value are adjacent (bytes 0..72), so a read touches two
+// cache lines at any of the record's alignments.
 const ST_S_ACCT = 0;      // table key (40 bytes): account record, slot
 const ST_S_RAW = 8;       // 32: the slot itself
-const ST_S_HSLOT = 40;    // 32: keccak(slot), the storage trie key
-const ST_S_VAL = 72;      // 32
+const ST_S_VAL = 40;      // 32
+const ST_S_HSLOT = 72;    // 32: keccak(slot), the storage trie key
 const ST_S_DIRTY = 104;
 const ST_S_NEXT = 112;
 const ST_S_PSEQ = 120;    // persist pass that last listed it (state_kv.tl)
 const ST_S_DNEXT = 128;   // persist pass: next on the account's DSL list
 const ST_S_PRE = 136;     // slot preimage persisted (state_kv.tl)
-const ST_S_SIZE = 144;
+const ST_S_JEP = 144;     // journal epoch of its last journal entry
+const ST_S_SIZE = 152;
 
 const ST_C_SIZE = 48;     // hash 32, addr, len
 
@@ -164,6 +170,17 @@ var st_trk: u64;
 var st_trk_a: u64;
 var st_trk_s: u64;
 var st_trk_cn: u64;
+// The journal holds one entry per record per epoch: the record as it was
+// when the epoch began. A checkpoint, a revert and a block's start or end
+// open a new epoch, so a block without checkpoints journals each record it
+// writes once, however many transactions write it.
+var st_jep: u64;
+// The last account record looked up (st_aget / st_amk) and its address
+// words: records never move and only st_reset removes them.
+var st_mem_a: u64;
+var st_mem_k0: u64;
+var st_mem_k1: u64;
+var st_mem_k2: u64;
 
 // Slab sizes for st_init (0 keeps the default); call before st_init.
 fn st_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64) -> u64 {
@@ -234,6 +251,8 @@ fn st_init() -> u64 {
     st_keccak256(st_tmp, 0, st_kempty);
     st_atrie = 0;
     st_root_ok = 0;
+    st_jep = 1;
+    st_mem_a = 0;
     st_ready = 1;
     return 0;
 }
@@ -325,15 +344,42 @@ fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
     return 0;
 }
 
+// The table key of addr20 at st_tmp: three words (the last from bytes
+// 12..20, shifted, so nothing past the address is read) and zeros.
 fn st_akey(addr20: u64) -> u64 {
-    st_zero32(st_tmp);
-    rlp_copy(st_tmp, addr20, 20);
+    store64(st_tmp, load64(addr20));
+    store64(st_tmp + 8, load64(addr20 + 8));
+    store64(st_tmp + 16, load64(addr20 + 12) >> 32);
+    store64(st_tmp + 24, 0);
+    return 0;
+}
+
+// 1 when addr20 is the last account looked up (st_mem_a).
+fn st_mem_hit(addr20: u64) -> u64 {
+    if st_mem_a != 0 && load64(addr20) == st_mem_k0 && load64(addr20 + 8) == st_mem_k1 && (load64(addr20 + 12) >> 32) == st_mem_k2 {
+        return 1;
+    }
+    return 0;
+}
+
+fn st_mem_set(a: u64) -> u64 {
+    st_mem_k0 = load64(st_tmp);
+    st_mem_k1 = load64(st_tmp + 8);
+    st_mem_k2 = load64(st_tmp + 16);
+    st_mem_a = a;
     return 0;
 }
 
 fn st_aget(addr20: u64) -> u64 {
+    if st_mem_hit(addr20) == 1 {
+        return st_mem_a;
+    }
     st_akey(addr20);
-    return load64(st_atab + 8 * st_probe(st_atab, st_acap, st_tmp, 32));
+    let e = load64(st_atab + 8 * st_probe(st_atab, st_acap, st_tmp, 32));
+    if e != 0 {
+        st_mem_set(e);
+    }
+    return e;
 }
 
 // A zeroed account record from the slab for the key at st_tmp, entered at
@@ -356,15 +402,20 @@ fn st_anew(h: u64) -> u64 {
 // The account record of addr20, created (not existing, defaults) if new;
 // ST_FULL when there is no room.
 fn st_amk(addr20: u64) -> u64 {
+    if st_mem_hit(addr20) == 1 {
+        return st_mem_a;
+    }
     st_akey(addr20);
     let h = st_probe(st_atab, st_acap, st_tmp, 32);
     let e = load64(st_atab + 8 * h);
     if e != 0 {
+        st_mem_set(e);
         return e;
     }
     e = st_anew(h);
     if e != ST_FULL {
         st_keccak256(addr20, 20, e + ST_A_HKEY);
+        st_mem_set(e);
     }
     return e;
 }
@@ -481,6 +532,10 @@ fn st_jrec() -> u64 {
 }
 
 fn st_jacct(a: u64) -> u64 {
+    if load64(a + ST_A_JEP) == st_jep {
+        return 0;
+    }
+    store64(a + ST_A_JEP, st_jep);
     let r = st_jrec();
     store64(r, 1);
     store64(r + 8, a);
@@ -493,6 +548,10 @@ fn st_jacct(a: u64) -> u64 {
 }
 
 fn st_jslot(s: u64) -> u64 {
+    if load64(s + ST_S_JEP) == st_jep {
+        return 0;
+    }
+    store64(s + ST_S_JEP, st_jep);
     let r = st_jrec();
     store64(r, 2);
     store64(r + 8, s);
@@ -550,6 +609,7 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     st_in_block = 1;
     st_number = number;
     st_jn = 0;
+    st_jep = st_jep + 1;
     st_nwiped = 0;
     return IF_OK;
 }
@@ -620,6 +680,11 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     let s = st_smk(a, slot32);
     if s == ST_FULL {
         return IF_UNAVAILABLE;
+    }
+    if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
+        // the value it holds (the write-back of a slot a tx wrote back):
+        // nothing changes, nothing to journal or rehash
+        return IF_OK;
     }
     st_touch(a);
     st_jslot(s);
@@ -804,6 +869,7 @@ fn state_delete_account(addr20: u64) -> u64 {
 }
 
 fn state_checkpoint() -> u64 {
+    st_jep = st_jep + 1;
     return st_jn;
 }
 
@@ -818,6 +884,7 @@ fn state_revert(cp: u64) -> u64 {
         st_jn = st_jn - 1;
         st_undo(st_j + ST_J_REC * st_jn);
     }
+    st_jep = st_jep + 1;
     return IF_OK;
 }
 
@@ -863,6 +930,7 @@ fn state_commit() -> u64 {
     st_nwiped = 0;
     st_cnewn = 0;
     st_jn = 0;
+    st_jep = st_jep + 1;
     st_in_block = 0;
     return IF_OK;
 }
@@ -1656,6 +1724,8 @@ fn st_reset() -> u64 {
     st_cn = 0;
     st_cbn = 0;
     st_jn = 0;
+    st_jep = st_jep + 1;
+    st_mem_a = 0;
     st_dan = 0;
     st_dsn = 0;
     st_cnewn = 0;
@@ -1733,6 +1803,7 @@ fn st_load_code(ch32: u64, len: u64) -> u64 {
 fn st_load_done(number: u64) -> u64 {
     st_number = number;
     st_jn = 0;
+    st_jep = st_jep + 1;
     st_in_block = 0;
     if st_pmode == 0 {
         st_compact();
