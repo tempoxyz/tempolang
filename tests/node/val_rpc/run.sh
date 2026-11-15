@@ -69,7 +69,7 @@ map pool
 "$OUT/vr" < "$OUT/pool.in" > "$OUT/s.log"
 S=$(grep '^valrpc ' "$OUT/s.log"); echo "$S"
 a=$(answers pool "$OUT/s.log"); echo "answers: $a"
-case "$S" in *" proposed=9 propose_ok=9 same_txs=9 same_receipts=9 same_state=9 txs_input=13 txs_built=13 committed=9 commit_fail=0 rpc_sink=13 "*" rx_kept=9 rx_again=0 "*) r=ok;; *) r=bad;; esac
+case "$S" in *" proposed=9 propose_ok=9 same_txs=9 same_receipts=9 same_state=9 txs_input=13 txs_built=13 committed=9 commit_fail=0 rpc_sink=13 "*" rx_kept=9 rx_again=0"*) r=ok;; *) r=bad;; esac
 [ "$a" = 70/70 ] || r=bad
 check "rpc_pool proposals match the Rust blocks" $r "($a)"
 # 2
@@ -77,7 +77,7 @@ check "rpc_pool proposals match the Rust blocks" $r "($a)"
 S=$(grep '^valrpc ' "$OUT/o.log"); echo "$S"
 a=$(answers pool "$OUT/o.log"); echo "answers: $a"
 F=$(follower "$OUT/o.log" pool.in); echo "$F" | cut -c1-200
-case "$S" in *" proposed=9 propose_ok=9 same_txs=9 same_receipts=9 "*" txs_built=13 committed=9 commit_fail=0 "*" own_blocks=9 "*" rx_kept=9 rx_again=0 "*) r=ok;; *) r=bad;; esac
+case "$S" in *" proposed=9 propose_ok=9 same_txs=9 same_receipts=9 "*" txs_built=13 committed=9 commit_fail=0 "*" own_blocks=9 "*" rx_kept=9 rx_again=0"*) r=ok;; *) r=bad;; esac
 [ "$a" = 70/70 ] || r=bad
 case "$F" in *" blocks=10 "*" state_ok=9 all_ok=10 "*) ;; *) r=bad;; esac
 check "tl-built chain from the RPC pool, imported by the follower" $r "($a)"
