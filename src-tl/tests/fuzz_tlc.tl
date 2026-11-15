@@ -74,6 +74,11 @@
 //       depth bound) exits 1 with error[limit], and a + b nested 255 deep
 //       with a and b bounded exits 0.
 //
+//   fuzz_tlc mutate DIR SEED N TLC BASE [BASE ...]
+//   fuzz_tlc t0lim DIR TLC
+//       Grammar-aware mutations of real sources and tl0c past each of its
+//       fixed tables: tests/fuzz_mut.tl.
+//
 // DIR holds the scratch files (p.tl, p0.bin, p1.bin, ..., p.out, p.err).
 
 var tf_buf: [u8; 4096];
@@ -1246,6 +1251,18 @@ fn main() -> u64 {
     }
     if c == 'r' && load8(m + 2) == 'd' {
         return tf_reduce();
+    }
+    if c == 't' && load8(m + 1) == '0' {
+        if argc() < 4 {
+            exit(2);
+        }
+        return ml_run();
+    }
+    if c == 'm' {
+        if argc() < 7 {
+            exit(2);
+        }
+        return mt_run();
     }
     if c == 'l' && load8(m + 1) == 'i' {
         if argc() < 4 {

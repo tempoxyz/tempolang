@@ -20,7 +20,7 @@ fn tl0c_main() -> u64 {
     // Units and sealed types (tl0c/units.tl).
     un_check();
     if asm_len > ELF_CODE_CAP {
-        t0_fail(45);
+        t0_lim(12);
     }
     let i = 0;
     while i < asm_len fuel ELF_CODE_CAP {
