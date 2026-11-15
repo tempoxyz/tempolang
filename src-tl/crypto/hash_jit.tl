@@ -18,7 +18,7 @@ fn hash_use_jit() -> u64 {
     return 1 + sha256_use_jit();
 }
 
-fn hash_use_generic() -> u64 {
+@total fn hash_use_generic() -> u64 {
     keccak_use_generic();
     sha256_use_generic();
     return 0;

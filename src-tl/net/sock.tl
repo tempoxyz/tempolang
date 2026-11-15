@@ -29,11 +29,11 @@ var sk_ts: [u8; 16];
 var sk_pfd: [u8; 8];
 var sk_one: [u8; 8];
 
-fn sk_bad(r: u64) -> u64 {
+@total fn sk_bad(r: u64) -> u64 {
     return r >= 0xfffffffffffff000;
 }
 
-fn sk_sockaddr(ip: u64, port: u64) -> u64 {
+@total fn sk_sockaddr(ip: u64, port: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
         sk_addr[i] = 0;

@@ -32,7 +32,7 @@ fn sp() -> u64 {
     return put(' ');
 }
 
-fn put_none() -> u64 {
+@total fn put_none() -> u64 {
     put('n');
     put('o');
     put('n');

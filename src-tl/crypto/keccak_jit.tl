@@ -69,7 +69,7 @@ fn keccak_use_jit() -> u64 {
     return 2;
 }
 
-fn keccak_use_generic() -> u64 {
+@total fn keccak_use_generic() -> u64 {
     k_jit_fn = 0;
     k_jit_avx = 0;
     k_jit8 = 0;

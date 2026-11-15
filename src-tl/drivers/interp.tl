@@ -48,7 +48,7 @@ fn get_num() -> u64 {
     return v;
 }
 
-fn put_str4(a: u64, b: u64, c: u64, d: u64) -> u64 {
+@total fn put_str4(a: u64, b: u64, c: u64, d: u64) -> u64 {
     put(a);
     put(b);
     put(c);
@@ -202,7 +202,7 @@ var g_nb32: u64;
 var rng: u64;
 
 // SplitMix64, as tests/common's Rng.
-fn rnext() -> u64 {
+@total fn rnext() -> u64 {
     rng = wadd(rng, 0x9e3779b97f4a7c15);
     let z = rng;
     z = wmul(z ^ (z >> 30), 0xbf58476d1ce4e5b9);
@@ -241,7 +241,7 @@ fn gen_init() -> u64 {
 
 // The size of key type t's domain (address: the six-address pool; u64: the
 // policy ids 0..3; bytes32: g_b32), and its i-th value's limb slot.
-fn dom_n(t: u64) -> u64 {
+@total fn dom_n(t: u64) -> u64 {
     if t == 0 {
         return 6;
     }

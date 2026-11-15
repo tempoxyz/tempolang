@@ -258,7 +258,7 @@ fn rx_read_auth(c: u64, pkt: u64, n: u64) -> u64 {
 }
 
 // keccak256 of rx_h[0..n] into dst.
-fn rx_kh(n: u64, dst: u64) -> u64 {
+@total fn rx_kh(n: u64, dst: u64) -> u64 {
     keccak256(bufaddr(rx_h), n, dst);
     return 0;
 }

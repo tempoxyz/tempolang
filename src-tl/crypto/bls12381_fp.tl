@@ -236,7 +236,7 @@ var bfi_m: [u64; 4];
 var bfi_acc: [u64; 4];
 
 // The high word of the signed product a b.
-fn ct_bfi_smulhi(a: u64, b: u64) -> u64 {
+@total fn ct_bfi_smulhi(a: u64, b: u64) -> u64 {
     let h = mulhi(a, b);
     h = wsub(h, b & wsub(0, a >> 63));
     h = wsub(h, a & wsub(0, b >> 63));
@@ -332,7 +332,7 @@ fn ct_bfi_load(a: u64) -> u64 {
 
 // BFI_NS divsteps on the low limbs of f and g (zeta = -(delta + 1/2),
 // -1 at the start): the matrix into bfi_m, returns the new zeta.
-fn ct_bfi_divsteps(zeta: u64) -> u64 {
+@total fn ct_bfi_divsteps(zeta: u64) -> u64 {
     let f = bfi_f[0];
     let g = bfi_g[0];
     let u = 8;
@@ -572,7 +572,7 @@ fn fp_raw_bit(a: u64, i: u64) -> u64 {
     return (fe[a * NL + i / 64] >> (i % 64)) & 1;
 }
 
-fn hexval(c: u64) -> u64 {
+@total fn hexval(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }

@@ -451,7 +451,7 @@ fn keccak_final(rem: u64, pad: u64) -> u64 {
 }
 
 // kh[j] = lane j of kout read big-endian (after keccak_jit_sponge).
-fn keccak_kh_from_kout() -> u64 {
+@total fn keccak_kh_from_kout() -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
         let be = 0;

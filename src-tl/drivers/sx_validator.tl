@@ -893,7 +893,7 @@ var vd_ch2: u64;
 var vd_srbuf: [u8; 256];
 
 // The peer index of participant p (U64_ALL none).
-fn vd_peer_of(p: u64) -> u64 {
+@total fn vd_peer_of(p: u64) -> u64 {
     let i = 0;
     while i < vd_npeer fuel 16 {
         if vd_pmap[i] == p {
@@ -1438,7 +1438,7 @@ var vd_auth_dig: u64;
 var vd_auth: u64;
 var vd_chase_ep: u64;
 
-fn vd_auth_find(ep: u64) -> u64 {
+@total fn vd_auth_find(ep: u64) -> u64 {
     let a = ep % VD_NA;
     if vd_auth_n[a] != 0 && vd_auth_ep[a] == ep {
         return a;

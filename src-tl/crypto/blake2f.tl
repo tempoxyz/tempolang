@@ -37,7 +37,7 @@ var b2f_sigma: [u8; 161] = "0123456789abcdefea489fd61c02b753b8c052fdae3671947931
 var b2f_sg: [u64; 160];
 var b2f_ready: u64;
 
-fn b2f_iv(i: u64) -> u64 {
+@total fn b2f_iv(i: u64) -> u64 {
     if i == 0 {
         return 0x6a09e667f3bcc908;
     }
