@@ -33,6 +33,11 @@
 #     These run unplaced (TL_PARX_PIN=0: the worker counts asked for);
 #     TL_PARX=64 placed (the default) must give the same blk lines with
 #     fewer workers than CPUs (parx_workers).
+#     With TL_PARX_K=1 and 3 (shards checking the records' plain reads by
+#     key hash) the same blk lines and all_ok=1201 with parx_kchk>0;
+#     TL_PARX_KCANARY=1 (shards that never apply the committer's log)
+#     must refuse records the committer replays otherwise (parx_kbad above
+#     the plain run's), so the shards check against the log they follow.
 #  5. building in parallel: the voter driver (node_propose builds every
 #     block from its mempool, tests/node/val_full) over tests/node/devnet's
 #     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
@@ -107,6 +112,16 @@ ok=$(sum all_ok "$OUT/x"); nw=$(sum parx_workers "$OUT/x"); nc=$(nproc)
 echo "parx placed: all_ok=$ok parx_workers=$nw cpus=$nc parx_rep=$(sum parx_rep "$OUT/x")"
 blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx placed: blk lines differ from sequential"; fail=1; }
 [ "$ok" = 1201 ] && [ "${nw:-0}" -ge 1 ] && { [ "$nc" -lt 2 ] || [ "$nw" -lt "$nc" ]; } || { echo "parx placed: all_ok or parx_workers wrong"; fail=1; }
+for k in 1 3; do
+  TL_PARX=2 TL_PARX_K=$k TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xk" 2> /dev/null
+  ok=$(sum all_ok "$OUT/xk"); kc=$(sum parx_kchk "$OUT/xk"); kb=$(sum parx_kbad "$OUT/xk")
+  echo "parx2 k=$k: all_ok=$ok parx_kchk=$kc parx_kbad=$kb"
+  blk "$OUT/xk" | cmp -s "$OUT/yseq.blk" - || { echo "parx2 k=$k: blk lines differ from sequential"; fail=1; }
+  [ "$ok" = 1201 ] && [ "${kc:-0}" -gt 0 ] || { echo "parx2 k=$k: all_ok or parx_kchk wrong"; fail=1; }
+done
+TL_PARX=2 TL_PARX_K=3 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_KCANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xkcan" 2> /dev/null || true
+c=$(sum parx_kbad "$OUT/xkcan")
+if [ "${c:-0}" -gt "${kb:-0}" ]; then echo "parx shard canary: caught (parx_kbad=$c, $kb following the log)"; else echo "parx shard canary: NOT caught (parx_kbad=$c)"; fail=1; fi
 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi

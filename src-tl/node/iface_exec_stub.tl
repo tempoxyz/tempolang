@@ -30,6 +30,18 @@ fn exec_par_sync() -> u64 {
     return 0;
 }
 
+fn exec_par_sh(k: u64, m: u64, fresh: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_own(a20: u64, s32: u64, n: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_scheck(rec: u64, k: u64, n: u64) -> u64 {
+    return 0;
+}
+
 @total fn exec_par_canary(on: u64) -> u64 {
     return 0;
 }

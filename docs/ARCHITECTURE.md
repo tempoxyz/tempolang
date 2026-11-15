@@ -3659,6 +3659,29 @@ root itself (about 12 us of its 27 us per replayed transaction on
 Moderato) and stays the ceiling from 8 cores. Blk lines outside a replay
 keep their inline roots, so tests/node/par/run.sh is unchanged.
 
+Sharded record checks (TL_PARX_K=<k>, 1 to 16) split the committer's
+read checks between k more processes forked with the workers. Each
+follows the committer's write log as it grows, applying every account
+entry and the slot entries of the keys it owns (node/handler.tl
+exec_par_own: a hash of address and slot, mod k), so its copy answers
+exactly like the committer's for those keys. For each record the
+committer posts it with the log's length in a control page; each shard
+applies the log to that length, checks the record's plain account and slot
+reads it owns (exec_par_scheck) and writes its verdict into its own cache
+line. The committer checks the rest (existence, storage, config
+commitments, delta-window slots, which it then writes at once rather than
+deferring them, so the log holds every write before the next record) and
+replays the record only when every shard accepted it. An aborted block or
+a log the workers could not follow turns the shards off until the next
+fork. A shard whose copy were stale could only refuse: on the mixed
+devnet run, shards that never apply the log (TL_PARX_KCANARY=1) refuse
+722 of 728 records and the chain stays all_ok. On Moderato 350001-352000
+on this 5-core Hand, waiting for records (TL_PARX_WAIT=1) the committer
+spends 10.4 us a record alone (7.8 checking reads, 2.4 writing), but 19.7
+with one shard and 20.4 with two: a shard is busy 9.2 and 7.0 us a record
+(the account entries every shard applies, its own cold copy of the state)
+and the hand-off adds the rest, so TL_PARX_K stays off by default.
+
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,
 once all of them ran their transactions, lists the keys its records wrote

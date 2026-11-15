@@ -128,6 +128,36 @@ var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed; pax_dpin: the veri
 var pax_co: [u8; 128];       // pax_dpin: the committer's (its core)
 var pax_dp: u64;             // 1: the verifier is pinned beside the committer's core
 var pax_dwant: u64;          // set before pax_init: 1 when a verifier runs or will (drivers/node_follow.tl)
+var pax_k7: [u8; 16] = "TL_PARX_K=";
+var pax_k8: [u8; 24] = "TL_PARX_KCANARY=";
+var pax_kcan: u64;           // TL_PARX_KCANARY=1 (tests): shards never apply the committer's log
+
+// Sharded record checks (TL_PARX_K=<k>, 1 to 16; node/handler.tl
+// exec_par_sh): k more processes, forked with the workers, follow the
+// committer's write log as it grows rather than once a block is in: every
+// account entry, and the slot entries of the keys each owns
+// (exec_par_own: a hash of the address and slot, mod k). For each record
+// the committer posts it with the log's length in the control page
+// (PAX_SSEQ, PAX_SREQ: window, length, record); each shard applies the log
+// to that length, checks the record's plain account and slot reads it
+// owns (exec_par_scheck) and writes its verdict (PAX_SVER, a cache line
+// per shard: sequence * 2 + 1 when it accepts, then its pid). The
+// committer replays the record when every shard accepts it and its own
+// checks (existence, storage, config commitments, delta-window slots)
+// pass. A shard acknowledges a window (PAX_SACK) once its log is final and
+// applied, like the workers. Anything that leaves the log short of the
+// committer's state (an aborted block, a log the workers cannot follow
+// either) turns the shards off until the next fork.
+const PAX_SKMAX = 16;
+const PAX_SSEQ = 1152;
+const PAX_SREQ = 1160;
+const PAX_SVER = 1280;
+const PAX_SACK = 2304;
+var pax_k: u64;              // shards (0: off)
+var pax_kl: u64;             // shards forked and running
+var pax_soff: u64;           // 1: the shards cannot follow this window
+var pax_lbl2: [u8; 48] = " parx_k= parx_kchk= parx_kbad= parx_kwait_us=";
+var pax_lbl3: [u8; 48] = " parx_kbusy_us= parx_cr_us= parx_cw_us=";
 
 // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write: 0 on failure.
 fn pax_shm(n: u64) -> u64 {
@@ -427,6 +457,11 @@ fn pax_init() -> u64 {
     let pin = imp_px_getenv(b, n, bufaddr(pax_k4), 12, 1);
     let smt = imp_px_getenv(b, n, bufaddr(pax_k5), 12, 0);
     pax_d = imp_px_getenv(b, n, bufaddr(pax_k6), 10, 1);
+    let k = imp_px_getenv(b, n, bufaddr(pax_k7), 10, 0);
+    pax_kcan = imp_px_getenv(b, n, bufaddr(pax_k8), 16, 0);
+    if k > PAX_SKMAX {
+        k = PAX_SKMAX;
+    }
     if pax_win == 0 {
         pax_win = 1;
     }
@@ -452,6 +487,7 @@ fn pax_init() -> u64 {
     pax_stg = s;
     pax_lgm = l;
     pax_w = w;
+    pax_k = k;
     return 0;
 }
 
@@ -480,7 +516,7 @@ fn pax_droots() -> u64 {
         na = na + pax_bit(m, c);
         c = c + 1;
     }
-    if na < pax_w + 2 {
+    if na < pax_w + pax_k + 2 {
         return 0;
     }
     return 1;
@@ -501,7 +537,7 @@ fn pax_slots() -> u64 {
     return pax_off;
 }
 
-// 1 when a worker exited (reaped).
+// 1 when a worker or a shard exited (reaped).
 fn pax_anydead() -> u64 {
     let w = 0;
     while w < pax_live fuel PAX_MAXW {
@@ -510,6 +546,23 @@ fn pax_anydead() -> u64 {
         }
         w = w + 1;
     }
+    w = 0;
+    while w < pax_kl fuel PAX_SKMAX {
+        let pid = load64(pax_tab + PAX_SVER + 64 * w + 8);
+        if pid == 0 || syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0) == pid {
+            store64(pax_tab + PAX_SVER + 64 * w + 8, 0);
+            return 1;
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+// The shards off for the rest of the window (the log no longer holds
+// every write since their fork).
+fn pax_soff_now() -> u64 {
+    pax_soff = 1;
+    exec_par_sh(0, pax_tab, 0);
     return 0;
 }
 
@@ -519,6 +572,18 @@ fn pax_await(g: u64) -> u64 {
     let i = 0;
     while w < pax_live fuel 18446744073709551615 {
         if load64(pax_tab + PAX_ACK + 8 * w) + 1 >= g + 1 {
+            w = w + 1;
+        } else {
+            i = i + 1;
+            if (i & 255) == 0 && pax_anydead() == 1 {
+                return 0;
+            }
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+    }
+    w = 0;
+    while w < pax_kl fuel 18446744073709551615 {
+        if load64(pax_tab + PAX_SACK + 64 * w) + 1 >= g + 1 {
             w = w + 1;
         } else {
             i = i + 1;
@@ -559,6 +624,8 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
     mem_copy(sb + PAX_STAGE, pax_off, 16 * cnt);
     store64(pax_tab + PAX_CNT + 8 * p, cnt);
     store64(pax_tab + PAX_LOGN + 8 * p, 0);
+    store64(pax_tab + PAX_SREQ, ng);
+    store64(pax_tab + PAX_SREQ + 8, 0);
     pax_gen = ng;
     // the committer's written-key notes stay off (they would miss the
     // block-level writes since the workers' state), so every read is checked
@@ -599,6 +666,28 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
             pax_stop();
             return 0;
         }
+        store64(pax_tab + PAX_SSEQ, 0);
+        exec_par_sh(0, pax_tab, 1);
+        let k = 0;
+        while k < pax_k fuel PAX_SKMAX {
+            store64(pax_tab + PAX_SVER + 64 * k, 0);
+            store64(pax_tab + PAX_SVER + 64 * k + 16, 0);
+            store64(pax_tab + PAX_SACK + 64 * k, ng - 1);
+            let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+            if pid == 0 {
+                pax_shard(k, ng);
+            }
+            if slt(pid, 0) == 1 {
+                break;
+            }
+            store64(pax_tab + PAX_SVER + 64 * k + 8, pid);
+            k = k + 1;
+        }
+        pax_kl = k;
+        if k < pax_k {
+            pax_stop();
+            return 0;
+        }
     } else {
         // the log of window ng - 1 was published at its last commit
         store64(pax_tab + PAX_FIN, ng - 1);
@@ -609,6 +698,7 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
     pax_ln = 0;
     pax_lb = PAX_NONE;
     pax_lbad = 0;
+    pax_soff = 0;
     pax_cnt = cnt;
     pax_fork_us = pax_fork_us + imp_px_us() - t0;
     return 0;
@@ -630,6 +720,19 @@ fn pax_stop() -> u64 {
         }
         w = w + 1;
     }
+    w = 0;
+    while w < pax_kl fuel PAX_SKMAX {
+        let pid = load64(pax_tab + PAX_SVER + 64 * w + 8);
+        if pid != 0 {
+            syscall6(62, pid, 9, 0, 0, 0, 0);
+            while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            }
+            store64(pax_tab + PAX_SVER + 64 * w + 8, 0);
+        }
+        w = w + 1;
+    }
+    pax_kl = 0;
+    exec_par_sh(0, pax_tab, 0);
     pax_live = 0;
     imp_px_nk = 0;
     pax_cnt = 0;
@@ -644,6 +747,11 @@ fn pax_before() -> u64 {
     imp_pa_on = 0;
     if pax_w == 0 || pax_i >= pax_cnt {
         return 0;
+    }
+    if pax_kl != 0 && pax_soff == 0 && pax_lbad == 0 && pax_wl == 1 {
+        exec_par_sh(pax_kl, pax_tab, 0);
+    } else {
+        exec_par_sh(0, pax_tab, 0);
     }
     imp_pa_on = 1;
     imp_pa_tab = pax_tab;
@@ -663,6 +771,7 @@ fn pax_before() -> u64 {
 fn pax_after() -> u64 {
     if imp_pa_on == 1 {
         imp_pa_on = 0;
+        exec_par_sh(0, pax_tab, 0);
         if imp_pa_n == 18446744073709551615 {
             pax_stop();
         } else {
@@ -681,22 +790,28 @@ fn pax_after() -> u64 {
 // balance, code hash; 2 slot: address, slot, value; 3 code: address, code
 // length, code; 4 config commitment: address, value; 5 destroyed: address.
 
+// The log's length for the shards: the request's PAX_SREQ + 8 (read by a
+// shard only between the committer's post and its verdict, when the
+// committer writes nothing).
 fn pax_lg_put(kind: u64, len: u64) -> u64 {
     if pax_ln + len > PAX_LOGCAP {
         pax_lbad = 1;
         pax_wl = 0;
+        pax_soff_now();
         return 0;
     }
     let e = pax_lgm + pax_lp * PAX_LOGCAP + pax_ln;
     store64(e, kind);
     store64(e + 8, len);
     pax_ln = pax_ln + len;
+    store64(pax_tab + PAX_SREQ + 8, pax_ln);
     return e;
 }
 
 fn pax_lg_begin(r: u64) -> u64 {
     if pax_lb != PAX_NONE || r != IF_OK {
         pax_lbad = 1;            // a block left open, or stacked
+        pax_soff_now();
     }
     pax_lb = pax_ln;
     return 0;
@@ -709,7 +824,14 @@ fn pax_lg_commit() -> u64 {
 }
 
 fn pax_lg_abort() -> u64 {
-    pax_ln = load64(pax_tab + PAX_LOGN + 8 * pax_lp);
+    let c = load64(pax_tab + PAX_LOGN + 8 * pax_lp);
+    if pax_kl != 0 && pax_ln != c {
+        // the shards may have applied the aborted block's writes
+        pax_lbad = 1;
+        pax_soff_now();
+    }
+    pax_ln = c;
+    store64(pax_tab + PAX_SREQ + 8, pax_ln);
     pax_lb = PAX_NONE;
     return 0;
 }
@@ -717,6 +839,7 @@ fn pax_lg_abort() -> u64 {
 fn pax_lg_failed(r: u64) -> u64 {
     if r != IF_OK {
         pax_lbad = 1;
+        pax_soff_now();
     }
     return 0;
 }
@@ -765,6 +888,109 @@ fn pax_lg_destroy(a20: u64) -> u64 {
     let e = pax_lg_put(5, 40);
     if e != 0 {
         mem_copy(e + 16, a20, 20);
+    }
+    return 0;
+}
+
+// ---- shards ----
+
+// Log entries [off, n) of log lb written to shard k's state: every account
+// entry, the slot entries of the keys it owns; n.
+fn pax_sapply(k: u64, lb: u64, off: u64, n: u64) -> u64 {
+    while off < n fuel 18446744073709551615 {
+        let e = lb + off;
+        let op = load64(e);
+        if op == 2 {
+            if exec_par_own(e + 16, e + 40, pax_k) == k {
+                state_sstore(e + 16, e + 40, e + 72);
+            }
+        } else if op == 1 {
+            state_set_account(e + 16, load64(e + 40), e + 48, e + 80);
+        } else if op == 3 {
+            state_set_code(e + 16, e + 48, load64(e + 40));
+        } else if op == 4 {
+            state_set_config_commitment(e + 16, e + 40);
+        } else if op == 5 {
+            state_destroy(e + 16);
+        }
+        off = off + load64(e + 8);
+    }
+    return off;
+}
+
+var pax_sbeg: u64;           // shard: a block is open over its state for the window's log
+
+// Shard k: window g's log from off to n.
+fn pax_sto(k: u64, g: u64, off: u64, n: u64) -> u64 {
+    if off >= n || pax_kcan == 1 {
+        return n;
+    }
+    if pax_sbeg == 0 {
+        state_begin_block(0, 0);
+        pax_sbeg = 1;
+    }
+    return pax_sapply(k, pax_lgm + (g % 2) * PAX_LOGCAP, off, n);
+}
+
+// Shard k: the rest of window g's log (final), then its acknowledgement.
+fn pax_sfin(k: u64, g: u64, off: u64) -> u64 {
+    pax_sto(k, g, off, load64(pax_tab + PAX_LOGN + 8 * (g % 2)));
+    state_par_settle();
+    pax_sbeg = 0;
+    store64(pax_tab + PAX_SACK + 64 * k, g);
+    return 0;
+}
+
+// Shard k (forked for window g0) until the committer ends it: answers each
+// record posted, following the log between them, and finishes each window
+// once its log is final.
+fn pax_shard(k: u64, g0: u64) -> u64 {
+    if_txquiet = 1;
+    pax_wl = 0;
+    n_out = 0;
+    exec_par_sh(0, 0, 1);
+    let cur = g0;
+    let off = 0;
+    let done = 0;
+    let i = 0;
+    pax_sbeg = 0;
+    let vw = pax_tab + PAX_SVER + 64 * k;
+    while 1 == 1 fuel 18446744073709551615 {
+        let s = load64(pax_tab + PAX_SSEQ);
+        if s > done {
+            let g = load64(pax_tab + PAX_SREQ);
+            let n = load64(pax_tab + PAX_SREQ + 8);
+            let rec = load64(pax_tab + PAX_SREQ + 16);
+            let t0 = 0;
+            if imp_px_tim != 0 {
+                t0 = imp_px_us();
+            }
+            while cur < g fuel 18446744073709551615 {
+                pax_sfin(k, cur, off);
+                off = 0;
+                cur = cur + 1;
+            }
+            off = pax_sto(k, cur, off, n);
+            let ok = exec_par_scheck(rec, k, pax_k);
+            if t0 != 0 {
+                store64(vw + 16, load64(vw + 16) + imp_px_us() - t0);
+            }
+            store64(vw, s * 2 + ok);
+            done = s;
+            i = 0;
+        } else if load64(pax_tab + PAX_FIN) + 1 >= cur + 1 {
+            pax_sfin(k, cur, off);
+            off = 0;
+            cur = cur + 1;
+        } else {
+            // spin: a record posted is answered on this core at once
+            // (a yield, then the quit word, only every 2^20 rounds)
+            i = i + 1;
+            if (i & 1048575) == 0 {
+                pax_quit();
+                syscall6(24, 0, 0, 0, 0, 0, 0);
+            }
+        }
     }
     return 0;
 }
@@ -1092,6 +1318,37 @@ fn pax_summary() -> u64 {
     put_num(pax_forks);
     imp_px_put(s + 105, 14);
     put_num(pax_w);
+    if pax_k != 0 {
+        let t = bufaddr(pax_lbl2);
+        imp_px_put(t, 8);
+        put_num(pax_k);
+        imp_px_put(t + 8, 11);
+        put_num(exec_par_stat(7));
+        imp_px_put(t + 19, 11);
+        put_num(exec_par_stat(8));
+        imp_px_put(t + 30, 15);
+        put_num(exec_par_stat(9));
+        // TL_PAR_TIME: the slowest shard's time applying and checking
+        let b = 0;
+        let j = 0;
+        while j < pax_k fuel PAX_SKMAX {
+            let x = load64(pax_tab + PAX_SVER + 64 * j + 16);
+            if x > b {
+                b = x;
+            }
+            j = j + 1;
+        }
+        let u = bufaddr(pax_lbl3);
+        imp_px_put(u, 15);
+        put_num(b);
+    }
+    if imp_px_tim != 0 {
+        let u = bufaddr(pax_lbl3);
+        imp_px_put(u + 15, 12);
+        put_num(exec_par_stat(0));
+        imp_px_put(u + 27, 12);
+        put_num(exec_par_stat(1));
+    }
     return 0;
 }
 

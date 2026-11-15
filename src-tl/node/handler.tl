@@ -1423,6 +1423,15 @@ fn px_now() -> u64 {
     if i == 6 {
         return px_nfast;         // reads the sharded commit left unchecked
     }
+    if i == 7 {
+        return px_shn;           // records the TL_PARX_K shards checked
+    }
+    if i == 8 {
+        return px_shx;           // refused by one
+    }
+    if i == 9 {
+        return px_shw;           // the committer waiting for their verdicts (us)
+    }
     return px_c2;
 }
 var px_skip: u64;
@@ -1871,6 +1880,130 @@ fn px_rslot(p: u64, t: u64, dk: u64) -> u64 {
     return 0;
 }
 
+// Sharded record checks (exec/par_ahead.tl TL_PARX_K): px_shk processes,
+// forked with the TL_PARX workers, follow the committer's write log as it
+// grows (every account write, and the slot writes of the keys each owns by
+// hash) and check a record's plain account and slot reads for the
+// committer. exec_par_commit posts the record with the log's length in
+// the control page px_shm, checks the rest of its reads itself (existence,
+// storage, config commitments, delta-window slots), then waits for every
+// shard's verdict; the record is replayed only when they all accept it.
+// The delta-window slots are written at once while shards run (no
+// px_fd), so the log holds every write before the record.
+// Control page (from exec/par_ahead.tl PAX_S*): 1152 the request's
+// sequence number (written last), 1160 the window and 1168 the log's
+// length (par_ahead keeps both current), 1176 the record; per shard k at
+// 1280 + 64 k its verdict (sequence * 2 + 1 when it accepts) and its pid.
+var px_shk: u64;      // shards (0: off)
+var px_shm: u64;      // their control page
+var px_shs: u64;      // requests posted
+var px_shn: u64;      // records the shards checked
+var px_shx: u64;      // refused by a shard
+var px_shw: u64;      // TL_PAR_TIME: the committer waiting for verdicts (us)
+var px_shst: [u8; 16];
+var px_sht: u64;      // shard: scratch (64 bytes)
+
+// The committer turns the shards on (k of them, control page m, requests
+// numbered from 0 again when fresh is 1) or off (k 0).
+fn exec_par_sh(k: u64, m: u64, fresh: u64) -> u64 {
+    px_shk = k;
+    px_shm = m;
+    if fresh == 1 {
+        px_shs = 0;
+    }
+    return 0;
+}
+
+// The shard of n owning a key: an account (s32 0) or a storage slot.
+fn exec_par_own(a20: u64, s32: u64, n: u64) -> u64 {
+    let h = load64(a20) ^ wmul(load64(a20 + 12), 7046029254386353131);
+    if s32 != 0 {
+        h = h ^ load64(s32) ^ load64(s32 + 8) ^ load64(s32 + 16) ^ load64(s32 + 24);
+    }
+    if n == 0 {
+        return 0;
+    }
+    return (wmul(h, 11400714819323198485) >> 32) % n;
+}
+
+// Shard k of n: 1 when every plain account and slot read of the record at
+// rec that k owns answers the same from this process's node state.
+fn exec_par_scheck(rec: u64, k: u64, n: u64) -> u64 {
+    if px_sht == 0 {
+        px_sht = arena_alloc(64);
+    }
+    let t = px_sht;
+    let p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        let op = load64(p);
+        if op == PX_R_ACCT {
+            if exec_par_own(p + 8, 0, n) == k {
+                tp_load_failed = 0;
+                tp_live_empty = 0;
+                let st = state_account(p + 8, t, t + 32);
+                if st != load64(p + 32) || tp_load_failed != load64(p + 112) || tp_live_empty != load64(p + 120) {
+                    return 0;
+                }
+                if st == IF_OK && (if_nonce != load64(p + 40) || hd_eq(t, p + 48, 32) == 0 || hd_eq(t + 32, p + 80, 32) == 0) {
+                    return 0;
+                }
+            }
+        } else if op == PX_R_SLOT && (load64(p + 112) & 1) == 0 {
+            if exec_par_own(p + 16, p + 40, n) == k {
+                let st = state_sload(p + 16, p + 40, t);
+                if st != load64(p + 72) || px_cmp_word(st == IF_OK, t, p + 80) == 0 {
+                    return 0;
+                }
+            }
+        }
+        p = p + px_oplen(p);
+    }
+    return 1;
+}
+
+fn px_sh_post(rec: u64) -> u64 {
+    store64(px_shm + 1176, rec);
+    px_shs = px_shs + 1;
+    store64(px_shm + 1152, px_shs);
+    return 0;
+}
+
+// Every shard's verdict on the last record posted: 1 when all accept it,
+// 0 when one refuses it or died (px_shk is then 0: the committer checks
+// every read from here).
+fn px_sh_wait() -> u64 {
+    let t0 = px_now();
+    let ok = 1;
+    let k = 0;
+    let i = 0;
+    while k < px_shk fuel 18446744073709551615 {
+        let v = load64(px_shm + 1280 + 64 * k);
+        if (v >> 1) == px_shs {
+            ok = ok & v;
+            k = k + 1;
+        } else {
+            i = i + 1;
+            if (i & 65535) == 0 {
+                let pid = load64(px_shm + 1288 + 64 * k);
+                if pid == 0 || syscall6(61, pid, bufaddr(px_shst), 1, 0, 0, 0) == pid {
+                    store64(px_shm + 1288 + 64 * k, 0);
+                    px_shk = 0;
+                    return 0;
+                }
+                syscall6(24, 0, 0, 0, 0, 0, 0);
+            }
+        }
+    }
+    px_shn = px_shn + 1;
+    if ok == 0 {
+        px_shx = px_shx + 1;
+    }
+    if t0 != 0 {
+        px_shw = px_shw + px_now() - t0;
+    }
+    return ok;
+}
+
 // exec_par_commit (committer): replays the record at rec when every read
 // still answers the same from the node state (an additive slot: any value
 // below 2^192): IF_OK with if_success, if_gas_used and if_logs set; else
@@ -1902,6 +2035,14 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     let fx = px_fidx;
     px_fidx = 0;
     let pw = rec + 32;
+    let sh = 0;
+    if px_shk != 0 && fast == 0 && px_canary == 0 {
+        px_sh_post(rec);
+        sh = px_sh_wait();
+        if sh == 0 && px_shk != 0 {
+            return IF_INVALID;   // a shard refused it
+        }
+    }
     if fast == 1 && fx != 0 && px_canary == 0 {
         // the worker's index (exec_par_index): only the delta-window slot
         // reads are checked, then straight to the writes
@@ -1917,6 +2058,9 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     }
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
+        if sh == 1 && (k == PX_R_ACCT || (k == PX_R_SLOT && (load64(p + 112) & 1) == 0)) {
+            k = 0;               // the shard owning the key checks it
+        }
         if fast == 1 && k < PX_W_DESTROY && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1 || px_canary == 4) {
             // sharded commit: no other worker wrote the key (exec_par_cls;
             // TL_PAR_CANARY=4: its delta-window slots unchecked too, their
@@ -2049,7 +2193,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 px_wnote(p + 8, p + 32, 0);
             }
             let e = px_fd_find(p + 8, p + 32);
-            if e == 0 && dl == 1 && px_fdn < PX_FDMAX {
+            if e == 0 && dl == 1 && px_fdn < PX_FDMAX && px_shk == 0 {
                 // a delta-window slot (fee accounting every tx adds to):
                 // kept here and written once, before exec next reads the
                 // node (exec_par_sync)
