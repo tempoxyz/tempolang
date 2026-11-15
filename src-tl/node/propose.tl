@@ -703,6 +703,9 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         return 1;
     }
     pr_unlink(s);
+    if rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK && load64(rcw_res + RCW_C_HF) == hf + 1 {
+        return rcw_take_cls(s, hf);
+    }
     // (pr_select is filling pr_sel: keep its first entry and count)
     let keep = pr_sel[0];
     let keepn = pr_nsel;
@@ -1578,13 +1581,24 @@ fn pr_try(s: u64) -> u64 {
 // pr_classify takes the result instead of recovering again when the job
 // holds the entry's hash. A job is reused only once its worker is done
 // with it; with no free job the entry is classified here as before.
+// A worker also classifies a transaction that is not a 0x76 one (rcw_cls):
+// what pr_classify takes from its bytes alone under the fork the
+// validator last posted (rcw_ctl), so pr_classify neither decodes it nor
+// encodes it again; under another fork it classifies it itself.
 // Job layout: 0 posted (position + 1), 8 done (position + 1), 16 length,
 // 24 recover_sender's code, 32 sender (20), 56 keychain user flag, 57
-// inner signature type, 64 access key id (20), 96 hash (32), 128 bytes.
+// inner signature type, 64 access key id (20), 96 hash (32), then
+// rcw_cls's: 128 the fork + 1 it classified under (0: not classified), 136
+// gas limit, 144 max fee per gas (saturated), 152 is_payment, 160 nonce,
+// 168 nonce check (PR_N_*), 176 fee check (PR_F_*), 184 its token (20),
+// 216 max fee (a word), then from 256 the bytes.
 const RCW_N = 65536;                // a ring of arrivals: over a second at 40,000 tx/s
-const RCW_SZ = 1024;
-const RCW_HDR = 128;
+const RCW_SZ = 1152;
+const RCW_HDR = 256;
 const RCW_PAY = 896;               // RCW_SZ - RCW_HDR
+const RCW_C_HF = 128;
+var rcw_ctl: u64;                  // the shared fork word (after the ring): fork + 1
+var vt_n_rcw_cls: u64;             // classifications that took a worker's
 const RCW_MAXW = 16;
 const RCW_WAIT_MS = 100;           // a job older than this is not waited for
 var rcw_n: u64;                    // workers (0: none)
@@ -1636,6 +1650,7 @@ fn rcw_worker(w: u64) -> u64 {
         let rc = 2;
         store8(j + 56, 0);
         store8(j + 57, 0);
+        store64(j + RCW_C_HF, 0);
         if vt_decode(pr_buf, bl) == 0 {
             let txs = fld(0, B_TXS);
             if pl[txs] == 1 {
@@ -1645,6 +1660,9 @@ fn rcw_worker(w: u64) -> u64 {
                     store8(j + 56, 1);
                     store8(j + 57, sg_prim);
                     mem_copy(j + 64, sh_buf + 64, 20);
+                }
+                if rc == IF_OK && TxType(po[t]) != TxType.Tempo {
+                    rcw_cls(t, j, len);
                 }
             }
         }
@@ -1656,6 +1674,82 @@ fn rcw_worker(w: u64) -> u64 {
     return 0;
 }
 
+// Worker: pr_classify's fields of decoded non-0x76 tx t (job j, len
+// bytes, its sender recovered into the job) under the fork in rcw_ctl, the
+// job's fork word last; nothing when the bytes are not canonical or a
+// system tx (pr_classify refuses those itself). Its own copies of slot 0's
+// pr_* entries are the scratch.
+fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
+    let hf1 = load64(rcw_ctl);
+    if hf1 == 0 {
+        return 0;
+    }
+    let hf = hf1 - 1;
+    enc_init();
+    enc_tx_2718(t);
+    if wp != len || mem_eq(wb, j + RCW_HDR, wp) == 0 || imp_is_system(t) == 1 {
+        return 0;
+    }
+    pr_g[0] = pr_tx_gas(t);
+    mem_copy(pr_from, j + 32, 20);
+    if pr_fee_class(t, 0, hf) != 1 {
+        return 0;
+    }
+    let ty = TxType(po[t]);
+    let nf = 1;
+    if ty == TxType.Legacy {
+        nf = 0;
+    }
+    let f = fld(pv[t], nf);
+    store64(j + 160, 0);
+    store64(j + 168, PR_N_NONE);
+    if pl[f] <= 8 {
+        store64(j + 160, pv[f]);
+        store64(j + 168, PR_N_ACCT);
+    }
+    store64(j + 136, pr_g[0]);
+    store64(j + 144, pr_tx_maxfee(t));
+    store64(j + 152, imp_is_payment(t, hf));
+    store64(j + 176, pr_fk[0]);
+    mem_copy(j + 184, pr_ftok, 20);
+    mem_copy(j + 216, pr_maxw, 32);
+    store64(j + RCW_C_HF, hf1);
+    return 0;
+}
+
+// pr_classify of entry s from its worker's classification (rcw_res, done
+// under fork hf: rcw_cls), the sender recovered: 1.
+fn rcw_take_cls(s: u64, hf: u64) -> u64 {
+    let j = rcw_res;
+    mem_copy(pr_from + s * 32, j + 32, 20);
+    pr_g[s] = load64(j + 136);
+    pr_mf[s] = load64(j + 144);
+    pr_bfc[s] = 0;
+    pr_pay[s] = load64(j + 152);
+    pr_hf[s] = hf + 1;
+    pr_hs[s] = 1;
+    pr_nchk[s] = load64(j + 168);
+    pr_non[s] = load64(j + 160);
+    pr_kc[s] = PR_K_NONE;
+    pr_va[s] = 0;
+    pr_vb[s] = 0;
+    pr_gapc[s] = 0;
+    pr_feec[s] = 0;
+    pr_timec[s] = 0;
+    mem_copy(pr_payer + s * 32, j + 32, 20);
+    pr_fk[s] = load64(j + 176);
+    mem_copy(pr_ftok + s * 32, j + 184, 20);
+    mem_copy(pr_maxw + s * 32, j + 216, 32);
+    rcw_jp[s] = 0;
+    vt_n_rcw_hit = vt_n_rcw_hit + 1;
+    vt_n_rcw_cls = vt_n_rcw_cls + 1;
+    mp_st[s] = MP_OK;
+    if pr_lhf == hf + 1 {
+        pr_link(s);
+    }
+    return 1;
+}
+
 // Forks n workers (at most RCW_MAXW) over a fresh shared ring: n started.
 fn rcw_start(n: u64) -> u64 {
     if n == 0 || rcw_n != 0 {
@@ -1665,11 +1759,12 @@ fn rcw_start(n: u64) -> u64 {
         n = RCW_MAXW;
     }
     pr_init();
-    let b = syscall6(9, 0, RCW_N * RCW_SZ, 3, 0x21, 18446744073709551615, 0);
+    let b = syscall6(9, 0, RCW_N * RCW_SZ + 4096, 3, 0x21, 18446744073709551615, 0);
     if b > 18446744073709547520 {
         return 0;                    // mmap failed: classify here
     }
     rcw_base = b;
+    rcw_ctl = b + RCW_N * RCW_SZ;
     rcw_ts = arena_alloc(16);
     rcw_n = n;
     let i = 0;
@@ -1697,6 +1792,10 @@ fn rcw_dispatch() -> u64 {
     if rcw_n == 0 {
         return 0;
     }
+    // the fork of a block on the tip, for rcw_cls (a block past a fork
+    // boundary classifies what was done under the old one itself)
+    let pms: u64 = imp_p_ms;
+    store64(rcw_ctl, imp_hf_at((pms + 1) / 1000) + 1);
     let q = rcw_q;
     if q < mp_head {
         q = mp_head;

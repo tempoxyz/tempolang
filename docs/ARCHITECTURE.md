@@ -86,6 +86,7 @@ document until it has them.
 | If and loop joins in the interval prover: a local an if's branches assign keeps the join of their intervals; a while loop's assigned locals keep the join of their entry and body-end intervals, widened to the loop condition's bounds (tlc check0) | follower build: unproven trap sites 19,479 to 18,839, fully proven functions 1,848 to 1,869; tests/safety: reject_bound_struct_log 5 to 2 unproven, reject_slots_follow 4 to 1, ok_pure_drop 10 to 8; follower and validator ELFs unchanged by design (checker only) | [#359](https://github.com/tempoxyz/tempolang/pull/359) | (next docs change) | Hand: tlc check0 over the captured scripts/node-follow/build.sh input; GROUP=drivers ONLY=safety 312/312, ONLY=fuzz_tlc 28/28, 4,000 extra fuzz_tlc sound programs |
 | Compiler checks: range facts, capacity guards and autototal over src-tl/tlc.files; x86.tl, u256.tl and tl0c/effects.tl fully checked (scripts/autototal.sh, scripts/meter.sh) | compiler trap sites proven 29.4% -> 71.8% (unproven 3,635 of 12,882); checked compiler functions 524 of 1,166 (523 @total, from 65); src-tl 27,584 of 250,740 function lines checked (11.0%, from 21,057, 8.5%); seed fixed point byte-identical | [#336](https://github.com/tempoxyz/tempolang/pull/336) | [302bf48f](https://github.com/tempoxyz/tempolang/commit/302bf48fdefb06e2720633ed544a41bd747f1852) | Hand: scripts/bootstrap.sh; scripts/meter.sh --check; scripts/autototal.sh src-tl/tlc.files |
 | Offline block builder (scripts/node-build/bench.sh: pre-signed TIP-20 transfers, 20,000 every 500 ms block, every state root checked by a follower import) | 4 cores (3 recovery workers) 14,200 -> 23,954 tx/s; 2 cores 12,980 -> 21,726; 1 core 8,085 -> 10,434 (shared Hand, nice 15, 6 blocks, medians of 3 interleaved rounds against main) | [#388](https://github.com/tempoxyz/tempolang/pull/388) | (next docs change) | Hand: scripts/node-build/bench.sh with TASKSET 0 / 0-1 / 0-3 and RCW 0 / 1 / 3, main and the branch interleaved |
+| Offline builder: the state root kept across a block's seal and commit, recovery workers classify non-0x76 arrivals, bench PAR (TL_PAR build execution) | 2 cores (1 recovery worker) 25,778 -> 31,583 tx/s (+23%, select 140k -> 206k tx/s); 4 cores (3 workers, PAR 3) 21,663 -> 22,754; 1 core 12,013 -> 12,482; projected about 53k tx/s at 16 cores, not 100k (Offline block builder bench) | [#418](https://github.com/tempoxyz/tempolang/pull/418) | (next docs change) | Hand: scripts/node-build/bench.sh stages, main and the branch interleaved (3 rounds, medians, load 4 to 9); CHECK=1 follower import all_ok=1 over 8 blocks with PAR 2 and 3, and main's validator imports the branch's chain |
 | Networking fully checked: no `@legacy;` file left in src-tl/net (dpeers, peers, devp2p, rlpx, rlpx_dial, ecies and snappy drop it; p2p_fetch calls sock, forkid, devp2p and rlpx without trusted wrappers) | net 9,136 of 9,574 function lines (95.4%, from 5,109, 59.7%), 438 `@trusted` (4.6%), 0 legacy; src-tl 40,479 of 255,112 (15.9%, from 36,452, 14.3%); tests/net/interop.sh against commonware 2026.10.0 all ok | [#404](https://github.com/tempoxyz/tempolang/pull/404) | [d565f675](https://github.com/tempoxyz/tempolang/commit/d565f67522e87750d516377025e9c5c28e5ae29c) | CI on that commit: core job, `scripts/meter.sh --check`; tests net_* (14), sx_validator, sync_bench, tests/node/check0 (validator violations 0); Hand: tests/net/interop.sh |
 | Node functions @total, third pass: per-site fixes in functions with one to three unproven sites (the arena and mmap first-use initializers call node/hex.tl two @trusted allocation helpers, stats counters use wadd, offset loops get fuel at their bound), then the infer0/@total fixpoint over the validator and follower builds | node 2,776 of 57,868 function lines checked (4.8%, from 2,363, 4.1%), 41 more @total functions, 74 @trusted (from 68) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass; check0 on the validator build alloc_in_run 0, violations unchanged (89) |
 
@@ -3387,6 +3388,50 @@ about 25 us a transfer on the validator's thread (exec 40k tx/s), with
 TL_PAR=2 or 3 no faster (33k to 36k), then the state root, computed
 twice a block (the parent's check when the build begins on the
 committed overlay, and the block's own).
+
+The root is now computed once. ovl_seal records where the tries are
+(node/state_full.tl sf_tpos: the sealed overlay, with store/state.tl's
+st_tgen, bumped whenever a trie changes); vt_rewind's ovl_home and
+node_finalized's ovl_commit write the block's records back and forth,
+marking each dirty, and when the state is positioned at sf_tpos again
+with no trie change since, every dirty record holds its trie leaf's value,
+so the marks go and the root stays (state_begin_block's parent check then
+costs nothing: state_root 5.2% -> 2.9% of the 1-core profile). The
+recovery workers also classify a transaction that is not a 0x76 one
+(propose.tl rcw_cls: the canonical re-encoding, gas limit, max fee,
+is_payment, nonce lane and fee class, all functions of its bytes and the
+fork the validator posts in rcw_ctl), so pr_classify copies those fields
+instead of decoding and encoding it again (select 140k -> 206k tx/s with
+one worker). PAR=n runs the build's execution on n TL_PAR workers
+(sender affinity, the fee pool and mint supply as delta windows, #383):
+every record replays at PAR 3 (par_run 0); at PAR 2 about 9,000 of
+120,000 run again on the committer. The mapping-slot digest cache
+(handler.tl hd_mc) was tried at 2^18 entries so the execution would find
+the selection's digests: keccak in hd_map fell from 2.5% to 0.8% of the
+profile but the lookups' cache misses took the same time, so it stays at
+4,096. The re-resolution in hd_resolve_token, hd_fee_check and
+hd_fee_pre (7.5% of the 1-core profile together) is mostly the first
+read of the payer's user-token and balance slots from the state tables,
+which the execution needs warm in its own journal.
+
+Measured on the shared 5-core Hand (3 interleaved rounds, medians, load
+4 to 9): 1 core 12,013 tx/s on main against 12,482; 2 cores with one
+recovery worker 25,778 against 31,583 (+23%); 4 cores with three workers
+21,663 against 22,754 with PAR 3 (per round +5%, +6%, +11%). On these
+cores TL_PAR does not raise the 4-core build's execution (36k to 53k tx/s
+either way): its workers spend 32 us of CPU a transfer (recording, the
+fork's copy-on-write faults, the sharded-commit lists) against 20 us on
+the validator thread, and they share the cores with the recovery workers
+and other jobs. Per transfer on the validator thread, from the 2-core
+runs: select 4.9 us, exec 18 us (sequential), root 2.5, seal 1.6, fin
+1.7, admit 0.9, the rest 1.0. With 15 TL_PAR workers keeping up, the
+committer's serial loop is 6.2 us a transfer (par_ser_us; 5.1 of it
+replaying records) and the workers' 32 us spread over 15 is 2.1, so the
+projection at 16 cores is about 19 us a transfer, 53k tx/s, about half of
+100k. Past parallel execution the serial stages are the selection, the
+committer's replay, the state root, seal and finalization, each 1.6 to
+6.2 us: 100k tx/s needs them under 10 us together, or the next block's
+selection and seal pipelined against this block's execution.
 
 ### In-block parallel execution
 
