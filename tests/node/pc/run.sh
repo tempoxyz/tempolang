@@ -54,6 +54,10 @@ echo "fork=$FORK seeds=$SEEDS ops_per_seed=$OPS diffs=$diffs"
 # Call context (STATICCALL / DELEGATECALL into a precompile): drivers/node_pc_ctx.tl.
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/drivers/node_pc_ctx.tl -o $TD/ctx > /dev/null
 $TD/ctx || diffs=$((diffs + 1))
+# The mapping-slot digest cache (handler.tl hd_map, hd_map2) against keccak256
+# of each preimage, entries replaced and preimages one word apart: drivers/node_hd_map.tl.
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/drivers/node_hd_map.tl -o $TD/hdm > /dev/null
+$TD/hdm || diffs=$((diffs + 1))
 # Differential regression vectors through the fee-mode statedump (handler.tl
 # and the precompiles here): tests/evm/diffvec_fee.txt (TIP-20 and system
 # precompile calls with too little gas, no selector or an unknown one,

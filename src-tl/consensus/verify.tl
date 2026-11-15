@@ -372,6 +372,20 @@ fn cwv_pcheck(lt: u64) -> u64 {
 // r != 0), S = s1 + r s2 = s1 + b s2 + c phi(s2) and H1 + r H2 = h_eff (Q1
 // + b Q2 + c phi(Q2)) (phi commutes with h_eff, and is lambda on G1).
 fn cwv_both_lt(lt: u64) -> u64 {
+    if cwv_both_pts() != 1 {
+        return 0;
+    }
+    g1_mul_u64_pub(CWV_BH, CWV_BH, H_EFF_G1);
+    if cwv_aff2(CWV_SA, CWV_BS, CWV_HA, CWV_BH) == 1 {
+        return 0;
+    }
+    return cwv_pcheck(lt);
+}
+
+// S = s1 + r s2 into CWV_BS and Q1 + r Q2 (before cofactor clearing) into
+// CWV_BH for the decoded vote or certificate (cwv_both_lt); 0 when a
+// signature does not decode or is not in the subgroup.
+fn cwv_both_pts() -> u64 {
     if cwv_g1(cw_vsig, CWV_S1, CWV_J1) != 1 || cwv_g1(cw_ssig, CWV_S2, CWV_J2) != 1 {
         return 0;
     }
@@ -397,11 +411,7 @@ fn cwv_both_lt(lt: u64) -> u64 {
     cwv_hashq(3, cw_round, cw_roundlen, CWV_Q2);
     cwv_glv(CWV_GA, CWV_Q2, b, c, CWV_GT);
     ct_g1_add(CWV_BH, CWV_J3, CWV_GA);
-    g1_mul_u64_pub(CWV_BH, CWV_BH, H_EFF_G1);
-    if cwv_aff2(CWV_SA, CWV_BS, CWV_HA, CWV_BH) == 1 {
-        return 0;
-    }
-    return cwv_pcheck(lt);
+    return 1;
 }
 
 fn cwv_both(pk: u64) -> u64 {
@@ -692,4 +702,191 @@ fn cwv_batch_check(identity: u64) -> u64 {
     }
     return cwv_pcheck(lt);
 }
+
+// --- vote batches ---------------------------------------------------------------
+
+// Up to CWV_VBMAX decoded votes of one epoch, each against its signer's
+// share key, as one product of pairings:
+//   e(-sum a_i S_i, g2) prod_i e(a_i h_eff H_i, pk_i) == 1
+// with S_i, H_i the vote's cwv_both_pts points (its two signatures, and
+// their hashes, joined by its own r), a_0 = 1 and a_i = b_i + c_i lambda
+// (b_i odd, b_i and c_i 32-bit, getrandom) for the others: one Miller loop
+// over n + 1 pairs (every G2 side from a line table: bl_gen_lines and the
+// keys' bls_pk_lines) and one final exponentiation, instead of a two-pair
+// loop and a final exponentiation per vote. A batch holding a bad vote
+// passes with probability about 2^-63 (as cwv_batch_check's); a failed
+// batch says only that some vote is bad, so the caller checks them one by
+// one (cwv_vote) and the verdict of every vote is the one-by-one verdict.
+// pairing_check_multi takes at most 4 pairs, so 3 votes.
+//   cwv_vb_reset()          an empty batch
+//   cwv_vb_add(pk) -> 1     adds the last cw_decode_vote'd vote against the
+//                           96-byte share key pk (0: full, a bad key, or a
+//                           signature that does not decode or is not in
+//                           the subgroup)
+//   cwv_vb_check() -> 1     every vote added verifies (0 for an empty one)
+const CWV_VBMAX = 3;
+var cwv_vbn: u64;
+var cwv_vbp: [u64; 108];
+var cwv_vba: [u64; 48];
+var cwv_vbk: [u8; 288];
+var cwv_vblt: [u64; 3];
+var cwv_vbr: [u8; 24];
+var cwv_vbat: u64;
+
+fn cwv_vb_reset() -> u64 {
+    cwv_vbn = 0;
+    return 0;
+}
+
+// Projective point slot s into element e of cwv_vbp (S_i at 2i, H_i at
+// 2i + 1), and back.
+fn cwv_vb_put(e: u64, s: u64) -> u64 {
+    let i = 0;
+    while i < CWV_PW fuel 18 {
+        cwv_vbp[e * CWV_PW + i] = fe[s * NL + i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn cwv_vb_get(s: u64, e: u64) -> u64 {
+    let i = 0;
+    while i < CWV_PW fuel 18 {
+        fe[s * NL + i] = cwv_vbp[e * CWV_PW + i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Affine of the projective point p into pair j of cwv_vba (2 slots), y
+// negated when neg is 1; 0 when p is infinity.
+fn cwv_vb_aff(j: u64, p: u64, neg: u64) -> u64 {
+    if ct_fp_is_zero(p + 2) == 1 {
+        return 0;
+    }
+    ct_fp_inv(CWV_BT, p + 2);
+    ct_fp_mul(CWV_BT + 1, p, CWV_BT);
+    ct_fp_mul(CWV_BT + 2, p + 1, CWV_BT);
+    if neg == 1 {
+        ct_fp_neg(CWV_BT + 2, CWV_BT + 2);
+    }
+    let i = 0;
+    while i < 2 * NL fuel 12 {
+        cwv_vba[j * 2 * NL + i] = fe[(CWV_BT + 1) * NL + i];
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn cwv_vb_add(pk: u64) -> u64 {
+    if cwv_vbn >= CWV_VBMAX {
+        return 0;
+    }
+    cwv_load(CWV_PK, pk, 48);
+    cwv_load(CWV_PK + 1, pk + 48, 48);
+    if bls_pk_lines(CWV_PK) == 0 {
+        return 0;
+    }
+    if cwv_both_pts() != 1 {
+        return 0;
+    }
+    let n = cwv_vbn;
+    cwv_vb_put(2 * n, CWV_BS);
+    cwv_vb_put(2 * n + 1, CWV_BH);
+    let i = 0;
+    while i < 96 fuel 96 {
+        cwv_vbk[96 * n + i] = load8(pk + i);
+        i = i + 1;
+    }
+    cwv_vbn = n + 1;
+    return 1;
+}
+
+// The keys' line tables, all live at once: a key found in the cache may sit
+// in the entry a later key's miss replaces, so the tables are fetched until
+// one pass changes none (a pass of hits replaces nothing). 1 when stable.
+fn cwv_vb_lines() -> u64 {
+    let pass = 0;
+    while pass < 4 fuel 4 {
+        let same = 1;
+        let i = 0;
+        while i < cwv_vbn fuel 3 {
+            cwv_load(CWV_PK, bufaddr(cwv_vbk) + 96 * i, 48);
+            cwv_load(CWV_PK + 1, bufaddr(cwv_vbk) + 96 * i + 48, 48);
+            let lt = bls_pk_lines(CWV_PK);
+            if lt == 0 {
+                return 0;
+            }
+            if pass == 0 || cwv_vblt[i] != lt {
+                same = 0;
+            }
+            cwv_vblt[i] = lt;
+            i = i + 1;
+        }
+        if same == 1 {
+            return 1;
+        }
+        pass = pass + 1;
+    }
+    return 0;
+}
+
+fn cwv_vb_u32(o: u64) -> u64 {
+    return load8(bufaddr(cwv_vbr) + o) | (load8(bufaddr(cwv_vbr) + o + 1) << 8) | (load8(bufaddr(cwv_vbr) + o + 2) << 16) | (load8(bufaddr(cwv_vbr) + o + 3) << 24);
+}
+
+fn cwv_vb_check() -> u64 {
+    let n = cwv_vbn;
+    if n == 0 {
+        return 0;
+    }
+    if syscall6(318, bufaddr(cwv_vbr), 24, 0, 0, 0, 0) != 24 {
+        return 0;
+    }
+    let gl = bl_gen_lines();
+    if cwv_vb_lines() != 1 {
+        return 0;
+    }
+    // sum a_i S_i into CWV_BS, a_i H_i back into element 2i + 1
+    cwv_vb_get(CWV_BS, 0);
+    let i = 1;
+    while i < n fuel 3 {
+        let b = cwv_vb_u32(8 * i) | 1;
+        let c = cwv_vb_u32(8 * i + 4);
+        cwv_vb_get(CWV_BU, 2 * i);
+        cwv_glv(CWV_GA, CWV_BU, b, c, CWV_GT);
+        ct_g1_add(CWV_BS, CWV_BS, CWV_GA);
+        cwv_vb_get(CWV_BU, 2 * i + 1);
+        cwv_glv(CWV_GA, CWV_BU, b, c, CWV_GT);
+        cwv_vb_put(2 * i + 1, CWV_GA);
+        i = i + 1;
+    }
+    if cwv_vb_aff(0, CWV_BS, 1) != 1 {
+        return 0;
+    }
+    i = 0;
+    while i < n fuel 3 {
+        cwv_vb_get(CWV_BH, 2 * i + 1);
+        g1_mul_u64_pub(CWV_BH, CWV_BH, H_EFF_G1);
+        if cwv_vb_aff(i + 1, CWV_BH, 0) != 1 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    let k = 0;
+    while k < 2 * NL * (n + 1) fuel 48 {
+        fe[PAIR_P * NL + k] = cwv_vba[k];
+        k = k + 1;
+    }
+    bl_lb[0] = gl;
+    i = 0;
+    while i < n fuel 3 {
+        bl_lb[i + 1] = cwv_vblt[i];
+        i = i + 1;
+    }
+    cwv_n = cwv_n + 1;
+    cwv_vbat = cwv_vbat + 1;
+    return pairing_check_multi(n + 1);
+}
+
 @legacy;

@@ -14,11 +14,13 @@
 #     the Rust node's pool picked) and give its transactions root, receipts
 #     root, logs bloom, gas used and state root (9 of 9, 13 txs); the Rust
 #     block is then committed, and all 70 answers must be Rust's byte for
-#     byte.
+#     byte. Every committed block takes the receipts its verification
+#     kept (rx_kept=9 rx_again=0: none executed a second time for them).
 #  2. mode o: the tl proposals are committed instead (a chain the tl builder
 #     made from its RPC pool): the same transactions and receipts at every
 #     height, the same 70 answers, and the full-state follower
-#     (drivers/node_follow.tl) imports the 9 blocks with every check ok.
+#     (drivers/node_follow.tl) imports the 9 blocks with every check ok; each
+#     takes the receipts its build kept.
 #  3. idle (a chain that mined nothing): its 33 answers are Rust's, then the
 #     tl validator builds block 1 from its pool: exactly the transactions
 #     Rust's pool reported pending (txpool_status 8, txpool_content's
@@ -67,7 +69,7 @@ map pool
 "$OUT/vr" < "$OUT/pool.in" > "$OUT/s.log"
 S=$(grep '^valrpc ' "$OUT/s.log"); echo "$S"
 a=$(answers pool "$OUT/s.log"); echo "answers: $a"
-case "$S" in *" proposed=9 propose_ok=9 same_txs=9 same_receipts=9 same_state=9 txs_input=13 txs_built=13 committed=9 commit_fail=0 rpc_sink=13 "*) r=ok;; *) r=bad;; esac
+case "$S" in *" proposed=9 propose_ok=9 same_txs=9 same_receipts=9 same_state=9 txs_input=13 txs_built=13 committed=9 commit_fail=0 rpc_sink=13 "*" rx_kept=9 rx_again=0"*) r=ok;; *) r=bad;; esac
 [ "$a" = 70/70 ] || r=bad
 check "rpc_pool proposals match the Rust blocks" $r "($a)"
 # 2
@@ -75,7 +77,7 @@ check "rpc_pool proposals match the Rust blocks" $r "($a)"
 S=$(grep '^valrpc ' "$OUT/o.log"); echo "$S"
 a=$(answers pool "$OUT/o.log"); echo "answers: $a"
 F=$(follower "$OUT/o.log" pool.in); echo "$F" | cut -c1-200
-case "$S" in *" proposed=9 propose_ok=9 same_txs=9 same_receipts=9 "*" txs_built=13 committed=9 commit_fail=0 "*" own_blocks=9 "*) r=ok;; *) r=bad;; esac
+case "$S" in *" proposed=9 propose_ok=9 same_txs=9 same_receipts=9 "*" txs_built=13 committed=9 commit_fail=0 "*" own_blocks=9 "*" rx_kept=9 rx_again=0"*) r=ok;; *) r=bad;; esac
 [ "$a" = 70/70 ] || r=bad
 case "$F" in *" blocks=10 "*" state_ok=9 all_ok=10 "*) ;; *) r=bad;; esac
 check "tl-built chain from the RPC pool, imported by the follower" $r "($a)"

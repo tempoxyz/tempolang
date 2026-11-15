@@ -1752,7 +1752,7 @@ fn imp_execute1(blk: u64) -> u64 {
         if e != 0 {
             return e;
         }
-        if imp_keep == 1 && imp_build == 0 {
+        if imp_keep == 1 {
             imp_keep_tx(k);
         }
         kk = kk + 1;
