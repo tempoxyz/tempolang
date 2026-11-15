@@ -1520,8 +1520,10 @@ fn px_hints(p: u64) -> u64 {
             store64(p + 128, state_hint_find(p + 8, 0));
         } else if k == PX_R_SLOT {
             store64(p + 152, state_hint_find(p + 16, p + 40));
-        } else if k >= PX_W_DESTROY {
-            return 0;
+        } else if k == PX_W_ACCT {
+            store64(p + 104, state_hint_find(p + 8, 0));
+        } else if k == PX_W_SLOT {
+            store64(p + 96, state_hint_find(p + 8, p + 32));
         }
         p = p + px_oplen(p);
     }
@@ -2402,6 +2404,10 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
             if note == 0 && px_bw_acct(p) == 1 {
                 px_bw_put(PX_W_ACCT, p + 8, 0, p + 32);
             } else {
+                if px_hon == 1 && load64(p + 104) != 0 {
+                    state_hint_set(load64(p + 104));
+                    px_hoff = px_hoff + 1;
+                }
                 state_set_account(p + 8, load64(p + 32), p + 40, p + 72);
             }
         } else if k == PX_W_CC {
@@ -2442,6 +2448,10 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
             } else if note == 0 {
                 px_bw_put(PX_W_SLOT, p + 8, p + 32, v);
             } else {
+                if px_hon == 1 && load64(p + 96) != 0 {
+                    state_hint_set(load64(p + 96));
+                    px_hoff = px_hoff + 1;
+                }
                 state_sstore(p + 8, p + 32, v);
             }
         }

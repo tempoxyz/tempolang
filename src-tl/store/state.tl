@@ -386,7 +386,8 @@ fn st_mem_set(a: u64) -> u64 {
 // address of the record its own tables gave for the key (state_hint_find).
 // Workers are forks of the committer, so a record that existed at the fork
 // sits at the same address in both; the committer offers that address
-// (state_hint_set) to its next state_account or state_sload, which takes it
+// (state_hint_set) to its next state_account, state_sload, state_set_account
+// or state_sstore, which takes it
 // when it is a record of its own slab holding that very key, without the
 // table probes. Records are never freed or moved (st_reset clears the
 // counts, so its old records fall outside the slab's range), and a key has
@@ -853,10 +854,19 @@ fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u6
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
+    let h = st_want;
+    st_want = 0;
     if st_eip161 == 1 && nonce == 0 && st_is_zero32(bal32) == 1 && st_eq(codehash32, st_kempty, 32) == 1 {
         return state_delete_account(addr20);
     }
-    let a = st_amk(addr20);
+    let a = 0;
+    if h != 0 && st_hint_acct(h, addr20) == 1 {
+        a = h;
+        st_mem_rec(a);
+        st_hint_n = st_hint_n + 1;
+    } else {
+        a = st_amk(addr20);
+    }
     if a == ST_FULL {
         return IF_UNAVAILABLE;
     }
@@ -900,13 +910,24 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
-    let a = st_amk(addr20);
-    if a == ST_FULL {
-        return IF_UNAVAILABLE;
-    }
-    let s = st_smk(a, slot32);
-    if s == ST_FULL {
-        return IF_UNAVAILABLE;
+    let h = st_want;
+    st_want = 0;
+    let a = 0;
+    let s = 0;
+    if h != 0 && st_hint_slot(h, addr20, slot32) == 1 {
+        s = h;
+        a = load64(s);
+        st_mem_rec(a);
+        st_hint_n = st_hint_n + 1;
+    } else {
+        a = st_amk(addr20);
+        if a == ST_FULL {
+            return IF_UNAVAILABLE;
+        }
+        s = st_smk(a, slot32);
+        if s == ST_FULL {
+            return IF_UNAVAILABLE;
+        }
     }
     if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
         return IF_OK;

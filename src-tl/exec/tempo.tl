@@ -1092,9 +1092,9 @@ const PX_R_HASST = 4;     // a20(24) answer
 const PX_R_CC = 5;        // a20(24) status commitment(32)
 const PX_W_DESTROY = 10;  // a20(24)
 const PX_W_CODE = 11;     // a20(24) length code (padded to 8)
-const PX_W_ACCT = 12;     // a20(24) nonce balance(32) codehash(32)
+const PX_W_ACCT = 12;     // a20(24) nonce balance(32) codehash(32) hint
 const PX_W_CC = 13;       // a20(24) commitment(32)
-const PX_W_SLOT = 14;     // a20(24) slot(32) value(32)
+const PX_W_SLOT = 14;     // a20(24) slot(32) value(32) hint
 const PX_END = 15;
 
 var px_rec: u64;          // recording this tx (worker)
@@ -1243,9 +1243,9 @@ const PX_SCAN = 1048576;     // entries a record scan visits at most
     if k == PX_R_CC { return 72; }
     if k == PX_W_DESTROY { return 32; }
     if k == PX_W_CODE { return tp_add(40, tp_add(w_ld(a + 32, 0), 7) & 18446744073709551608); }
-    if k == PX_W_ACCT { return 104; }
+    if k == PX_W_ACCT { return 112; }
     if k == PX_W_CC { return 64; }
-    if k == PX_W_SLOT { return 96; }
+    if k == PX_W_SLOT { return 104; }
     return 8;
 }
 
@@ -1704,10 +1704,11 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
 }
 
 @pre(a20 < TP_ADDR_MAX) fn px_set_account(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
-    if px_rec == 1 && px_whead(PX_W_ACCT, a20, 104) == 1 {
+    if px_rec == 1 && px_whead(PX_W_ACCT, a20, 112) == 1 {
         px_u(nonce);
         px_b(bal32, 32);
         px_b(ch32, 32);
+        px_u(0);                 // hint (node/handler.tl px_hints)
     }
     if px_div == 1 {
         return IF_OK;
@@ -1728,9 +1729,10 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
 }
 
 @pre(a20 < TP_ADDR_MAX) fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
-    if px_rec == 1 && px_whead(PX_W_SLOT, a20, 96) == 1 {
+    if px_rec == 1 && px_whead(PX_W_SLOT, a20, 104) == 1 {
         px_b(k32, 32);
         px_b(v32, 32);
+        px_u(0);                 // hint (node/handler.tl px_hints)
     }
     if px_div == 1 {
         return IF_OK;
