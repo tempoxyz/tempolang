@@ -8,7 +8,7 @@
 
 const SPAN_BAD = 70;
 
-@trusted("raw arena load; @pre and a halting check keep i inside the span") @span(base, n) @pre(i < n) fn span_ld64(base: u64, n: u64, i: u64) -> u64 {
+@trusted("raw arena load; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn span_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -16,7 +16,7 @@ const SPAN_BAD = 70;
     return load64(base + i * 8);
 }
 
-@trusted("raw arena store; @pre and a halting check keep i inside the span") @span(base, n) @pre(i < n) fn span_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@trusted("raw arena store; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn span_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n {
         rt_fatal(SPAN_BAD);
         return 0;
