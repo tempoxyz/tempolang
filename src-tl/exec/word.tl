@@ -248,16 +248,21 @@ const W_CDR = 93;
 
 // The product a * b into the scratch P: all 8 limbs when full is 1, else
 // only the low 4 (mod 2^256). Returns P's address.
-@trusted("raw limb loads of the WORDs at a and b and stores into the 8-limb scratch P inside w_scr") fn w_mulp(a: u64, b: u64, full: u64) -> u64 {
-    let p = w_scr + W_P;
+@trusted("passes w_scr (128 cells) and the caller's two WORDs (32 bytes each)") fn w_mulp(a: u64, b: u64, full: u64) -> u64 {
+    w_mulp_s(w_scr, a, b, full);
+    return w_scr + W_P;
+}
+
+// w_mulp over spans: the WORDs at a and b and the scratch cells at s.
+@span(s, 1024, a, 32, b, 32) fn w_mulp_s(s: u64, a: u64, b: u64, full: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
-        store64(p + 8 * i, 0);
+        store64(s + (i << 3) + W_P, 0);
         i = i + 1;
     }
     i = 0;
     while i < 4 fuel 4 {
-        let ai = load64(a + 8 * i);
+        let ai = load64(a + (i << 3));
         let lim = 4;
         if full == 0 {
             lim = 4 - i;
@@ -266,24 +271,24 @@ const W_CDR = 93;
             let carry = 0;
             let j = 0;
             while j < lim fuel 4 {
-                let lo = w_mul64(ai, load64(b + 8 * j));
+                let lo = w_mul64(ai, load64(b + (j << 3)));
                 let hi = w_c;
-                let q = p + 8 * (i + j);
+                let q = s + ((i + j) << 3) + W_P;
                 let s1 = wadd(load64(q), lo);
                 let c1 = s1 < lo;
                 let s2 = wadd(s1, carry);
                 let c2 = s2 < carry;
                 store64(q, s2);
-                carry = hi + c1 + c2;
+                carry = wadd(wadd(hi, c1), c2);
                 j = j + 1;
             }
             if full != 0 {
-                store64(p + 8 * (i + 4), carry);
+                store64(s + ((i + 4) << 3) + W_P, carry);
             }
         }
         i = i + 1;
     }
-    return p;
+    return 0;
 }
 
 // d = a * b mod 2^256, straight-line over 32-bit digits (generated): column
