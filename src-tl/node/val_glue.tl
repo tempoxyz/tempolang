@@ -1349,6 +1349,7 @@ fn node_intake(now: u64) -> u64 {
     return vg_in_hot;
 }
 
+var vg_m_rpcw: [u8; 8] = " rpcw ";
 @total fn vg_in_stats() -> u64 {
     if (vg_n_iq_in | vg_n_gbout | vr_n_req) == 0 {
         return 0;
@@ -1393,7 +1394,17 @@ fn node_intake(now: u64) -> u64 {
     na_enum(pl_n_glow);
     na_eput(47);
     na_enum(pl_n_gother);
-    vr_fr_stats();
+    // node/val_rpc.tl's front workers: " rpcw <workers>/<calls admitted
+    // from their rings>/<with their sender>/<ms vr_poll and vr_poll_until
+    // spent, front workers or not>"
+    na_eputs(bufaddr(vg_m_rpcw));
+    na_enum(vr_fr_n);
+    na_eput(47);
+    na_enum(vr_n_fr);
+    na_eput(47);
+    na_enum(vr_n_fr_rec);
+    na_eput(47);
+    na_enum(vr_rpc_us / 1000);
     vg_in_max = 0;
     vg_in_rpc_max = 0;
     vg_iq_hi = 0;

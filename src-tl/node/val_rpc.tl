@@ -499,19 +499,4 @@ fn pl_sink_del(h32: u64) -> u64 {
     return 0;
 }
 
-// The front workers' counters for node/val_glue.tl's stats line:
-// " rpcw <workers>/<calls admitted from their rings>/<with their sender>/
-// <ms vr_poll and vr_poll_until spent, front workers or not>".
-var vr_m_rpcw: [u8; 8] = " rpcw ";
-@total fn vr_fr_stats() -> u64 {
-    na_eputs(bufaddr(vr_m_rpcw));
-    na_enum(vr_fr_n);
-    na_eput(47);
-    na_enum(vr_n_fr);
-    na_eput(47);
-    na_enum(vr_n_fr_rec);
-    na_eput(47);
-    na_enum(vr_rpc_us / 1000);
-    return 0;
-}
 @legacy;
