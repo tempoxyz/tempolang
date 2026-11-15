@@ -3068,6 +3068,9 @@ workflow.
 | nightly heavy arm (GitHub runner, before the wider generator) | 48 | 1968 | 59157 | 0 | 10605 |
 | wider generator, Hand, all modes | 30 | 930 | 24421 | 0 | 5552 |
 | wider generator, EXTRA and EXTRA_VR at TL_PAR 0 and 4: #320, the tp-parbuild trie-insert branches, ct_exec/r6, lane/r4-flatstate, lane/o2pp | 12 | 252 | 5457 | 0 | 1224 |
+| fork streams (odd seeds cross T8, T11 and T14 with the committee call), Hand, all modes | 32 | 800 | 16828 | 0 | 3340 |
+| fork streams, EXTRA followers: speed6 per-block write-back (serial, TL_PAR=4), speed6 hd_aa hints (Y file, 2 sender workers), root-walk (serial, TL_PAR=4), tp-parbuild floor (TL_PAR=4, shard 1 and 2), pipelined build (TL_PAR=4), ct_exec r6b and r7b | 12 | 252 | 5337 | 0 | 1771 |
+| EXTRA_VR builders of the same seven branches, pbfloor and pipe also at TL_PAR=4 (no forks: those builders predate "X") | 12 | 252 | 5567 | 0 | 1634 |
 
 ## Mixed devnet
 
