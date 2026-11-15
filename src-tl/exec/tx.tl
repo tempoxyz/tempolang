@@ -38,7 +38,7 @@ var tz_vonly: u64;
 
 const TZ_TOP = 140737488355328;   // 2^47: every arena block lies below it
 
-@trusted("arena_alloc halts when the arena is full") fn tz_alloc(n: u64) -> u64 {
+@trusted("arena_alloc halts when the arena is full") @span(return, n) fn tz_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 

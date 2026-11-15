@@ -1018,7 +1018,7 @@ fn j_fail(what: u64, at: u64) -> u64 {
     return rt_fatal(2);
 }
 
-@trusted("arena_alloc halts when the arena is full") fn j_alloc(n: u64) -> u64 {
+@trusted("arena_alloc halts when the arena is full") @span(return, n) fn j_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 
