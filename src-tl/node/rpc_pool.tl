@@ -107,6 +107,7 @@ var pl_capb_q: u64;
 var pl_slots: u64;
 var pl_aqmax: u64;
 var pl_gpct: u64;
+var pl_xmode: u64;                 // TL_POOL_EXEC=1: admission runs the whole transaction (pl_exec)
 var pk_cap_p: [u8; 24] = "TL_POOL_PENDING=";
 var pk_cap_q: [u8; 24] = "TL_POOL_QUEUED=";
 var pk_capb_p: [u8; 24] = "TL_POOL_PENDING_MB=";
@@ -114,6 +115,7 @@ var pk_capb_q: [u8; 24] = "TL_POOL_QUEUED_MB=";
 var pk_slots: [u8; 16] = "TL_POOL_SLOTS=";
 var pk_aqmax: [u8; 24] = "TL_POOL_ACCOUNT_QUEUED=";
 var pk_gpct: [u8; 24] = "TL_POOL_GOSSIP_PCT=";
+var pk_xmode: [u8; 16] = "TL_POOL_EXEC=";
 
 // the decoded transaction's fields (pl_fields)
 var plf_nonce: u64;
@@ -185,6 +187,7 @@ fn pl_init() -> u64 {
     pl_slots = imp_env(bufaddr(pk_slots), 14, PL_SLOTS);
     pl_aqmax = imp_env(bufaddr(pk_aqmax), 23, PL_AQMAX);
     pl_gpct = imp_env(bufaddr(pk_gpct), 19, PL_GPCT);
+    pl_xmode = imp_env(bufaddr(pk_xmode), 13, 0);
     // both subpools fit the store with room for a promotion's overflow
     if pl_cap_p < 1 {
         pl_cap_p = 1;
@@ -639,8 +642,13 @@ var pl_inv: u64;
 var pl_bal: u64;                   // 32
 var pl_ch: u64;                    // 32
 
-// Runs the decoded tx t from a20 on a block opened over the head state and
-// drops it; IF_OK, IF_INVALID (pl_txerr / pl_inv) or IF_UNAVAILABLE.
+// Checks the decoded tx t from a20 on a block opened over the head state
+// and drops it: handler.tl's checks before the calls (intrinsic gas, gas
+// limit, fees, fee token and the fee payer's balance, keychain, nonce
+// rules), then IF_OK without running the calls (hd_vonly / tz_vonly), as
+// the Rust pool validates with state reads and no EVM; TL_POOL_EXEC=1 runs
+// the whole transaction as before. IF_OK, IF_INVALID (pl_txerr / pl_inv) or
+// IF_UNAVAILABLE.
 fn pl_exec(t: u64, a20: u64) -> u64 {
     if pl_bal == 0 {
         pl_bal = arena_alloc(32);
@@ -684,6 +692,12 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     hd_inv_last = 0;
     let q = if_txquiet;
     if_txquiet = 1;
+    // validation only unless TL_POOL_EXEC=1: the checks up to the fee
+    // collection and the nonce, not the calls (the block builder runs them)
+    if pl_xmode == 0 {
+        hd_vonly = 1;
+        tz_vonly = 1;
+    }
     ev_halt_set = 0;
     ev_halt_create = 0;
     ev_r_out = 0;
@@ -691,6 +705,8 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     na_txerr = 0;
     hd_fc_last = 0;
     let r = exec_tx(t, a20, pl_xenv);
+    hd_vonly = 0;
+    tz_vonly = 0;
     if_txquiet = q;
     pl_txerr = na_txerr;
     pl_inv = hd_inv_last;
