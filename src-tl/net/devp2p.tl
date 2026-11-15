@@ -348,11 +348,16 @@ var dp_rkey: u64;
 // The byte at address a + k inside the n-byte message at msg (the RLP
 // readers keep every item inside it); halts outside.
 @span(msg, n) @pre(k < 8) fn dp_mb8(msg: u64, n: u64, a: u64, k: u64) -> u64 {
-    if a < msg || a - msg >= n {
+    if a < msg {
         rt_fatal(70);
         return 0;
     }
-    let j = (a - msg) + k;
+    let o = a - msg;
+    if o >= n {
+        rt_fatal(70);
+        return 0;
+    }
+    let j = o + k;
     if j >= n {
         rt_fatal(70);
         return 0;
