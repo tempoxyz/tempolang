@@ -402,6 +402,11 @@ fn oc_check(d: u64) -> u64 {
     if oc_p_tag != 0 || pcn > DK_PUBCAP {
         return 0;
     }
+    // oc_parse leaves its pointers inside x
+    if oc_p_c < x {
+        rt_fatal(70);
+        return 0;
+    }
     if dk_check_pub(d, ep_win(x, OC_LCAP, oc_p_c - x, pcn), pcn) == 0 {
         return 0;
     }
@@ -413,6 +418,10 @@ fn oc_check(d: u64) -> u64 {
     let c = oc_p_c;
     let v0 = oc_p_vals;
     if keys >= OC_AMAX || c >= OC_AMAX || v0 >= OC_AMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    if keys < x || c < x || v0 < x {
         rt_fatal(70);
         return 0;
     }
@@ -453,7 +462,7 @@ fn oc_check(d: u64) -> u64 {
             if ep_cmp(ep_win(x, OC_LCAP, qo + 1, 32), dk_r_m(), 32) != 0 {
                 return 0;
             }
-            let hl = dk_uint(c, 0, oc_p_cn);
+            let hl = dk_uint(ep_win(x, OC_LCAP, c - x, oc_p_cn), 0, oc_p_cn);
             let cp = cw_pos;
             if cp >= OC_AMAX {
                 rt_fatal(70);
@@ -559,7 +568,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         }
         oc_parse(xs, xn);
         let v0 = oc_p_vals;
-        if v0 >= OC_AMAX {
+        if v0 >= OC_AMAX || v0 < xs {
             rt_fatal(70);
             return 0;
         }
@@ -687,6 +696,10 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
     }
     let co = ep_o_out;
     let con = ep_o_outn;
+    if co < cur {
+        rt_fatal(70);
+        return 0;
+    }
     let ep = dk_epoch;
     if out >= OC_AMAX || con >= OC_AMAX || ep == U64_ALL {
         rt_fatal(70);

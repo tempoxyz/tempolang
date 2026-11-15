@@ -2088,6 +2088,10 @@ fn vd_transition(now: u64, c: u64) -> u64 {
     vd_curn = n;
     vd_epochs = vd_epochs + 1;
     let t1 = sk_now_ms();
+    let sh = 0;
+    if hs == 1 {
+        sh = vd_sharep();
+    }
     vd_enter(vd_epoch + 1, vd_nxt_dig, sh, now, 0);
     // the round's finish and the epoch's entry (dealing included): the
     // loop does nothing else meanwhile

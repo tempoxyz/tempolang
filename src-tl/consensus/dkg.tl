@@ -607,7 +607,8 @@ fn dk_check_pub(d: u64, c: u64, n: u64) -> u64 {
         return 0;
     }
     if dk_full == 0 {
-        if dk_g2_eval(dk_pcoef_of(dk_pcn), dk_pcn, dk_pt, d + 1, dk_e1_m()) == 0 {
+        let pcn0 = dk_pcn;
+        if dk_g2_eval(dk_pcoef_of(pcn0), pcn0, dk_pt, d + 1, dk_e1_m()) == 0 {
             return 0;
         }
         if ep_eq(dk_e1_m(), p, 96) == 0 {
