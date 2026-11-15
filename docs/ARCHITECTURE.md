@@ -3984,8 +3984,13 @@ state-gas reservoir.
   introduces it) with a counter that must never pass 1; on that branch it
   found regions that run twice (a guard set on only some paths, an early
   return or a re-entering call before the set, a reset behind a shadowing
-  let in a closed block), sent to that branch with repros. CI runs 300
-  caps programs, the heavy list 5,000.
+  let in a closed block), sent to that branch with repros. With `@once` on
+  main (#329, which rejects those with 73) the oracle expects 73 for them
+  too: a set on only some paths, an early return before the set, or a
+  call before the set that reaches the function again (a call after the
+  set returns at the guard and is fine). 6,000 FEAT 1 programs: 0 unsound,
+  0 run twice, 0 over-strict (221 per 1,000 before the oracle knew them).
+  CI runs 300 caps programs in each mode, the heavy list 5,000 in each.
 - **Store crash DST**: tests/store/state_kill.sh SIGKILLs a real process
   committing blocks to state_kv over kv.tl and restarts it on the same file,
   half the kills timed (0.01..1 s), half by the driver at a disk op drawn
