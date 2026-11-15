@@ -77,6 +77,7 @@ var rg_ar: [u64; SF_ARGS];
 // Counts for the report.
 var rg_nraw: u64;
 var rg_nspan: u64;
+var rg_nspc: u64;
 // @span(...)'s first token per function name (0: none), while parsing.
 var rg_spn: [u64; SYM_CAP];
 var rg_pspan: u64;
@@ -365,7 +366,7 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
     return 0;
 }
 
-var rg_txt: [u8; 160] = "region: \0 raw sites and \0 additions proven, \0 call sites checked, \0 functions with requirements\0, \0 span arguments proven\0\n\0";
+var rg_txt: [u8; 160] = "region: \0 raw sites and \0 additions proven, \0 call sites checked, \0 functions with requirements\0, \0 of \0 span arguments proven\0\n\0";
 
 fn rg_putw(w: u64) -> u64 {
     let i = 0;
@@ -410,12 +411,14 @@ fn rg_report() -> u64 {
     rg_putw(3);
     put_num(nf);
     rg_putw(4);
-    if rg_nspan != 0 {
+    if rg_nspc != 0 {
         rg_putw(5);
         put_num(rg_nspan);
         rg_putw(6);
+        put_num(rg_nspc);
+        rg_putw(7);
     }
-    rg_putw(7);
+    rg_putw(8);
     return 0;
 }
 
@@ -575,6 +578,7 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
         }
         if sf_quiet == 0 {
             rg_ncall = rg_ncall + 1;
+            rg_nspc = rg_nspc + 1;
             if ok {
                 rg_nspan = rg_nspan + 1;
             }

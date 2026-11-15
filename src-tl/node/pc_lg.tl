@@ -10,7 +10,7 @@ const LR_FAULT = 4294967295;
 
 var lr_k: u64;      // one scratch word (constant operands)
 
-fn lr_zero(d: u64) -> u64 {
+@total fn lr_zero(d: u64) -> u64 {
     store64(d, 0);
     store64(d + 8, 0);
     store64(d + 16, 0);
@@ -18,7 +18,7 @@ fn lr_zero(d: u64) -> u64 {
     return 0;
 }
 
-fn lr_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
+@total fn lr_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
     store64(d, l0);
     store64(d + 8, l1);
     store64(d + 16, l2);
@@ -26,7 +26,7 @@ fn lr_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
     return 0;
 }
 
-fn lr_copy(d: u64, a: u64) -> u64 {
+@total fn lr_copy(d: u64, a: u64) -> u64 {
     return lr_set(d, load64(a), load64(a + 8), load64(a + 16), load64(a + 24));
 }
 
@@ -47,17 +47,17 @@ fn lr_cmp(a: u64, b: u64) -> u64 {
     return 1;
 }
 
-fn lr_iszero(a: u64) -> u64 {
+@total fn lr_iszero(a: u64) -> u64 {
     return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
 }
 
 // 1 when a is past 2^128 - 1 (a u128 cell's bound).
-fn lr_hi128(a: u64) -> u64 {
+@total fn lr_hi128(a: u64) -> u64 {
     return (load64(a + 16) | load64(a + 24)) != 0;
 }
 
 // d = a + b; 1 on a carry out of 2^256.
-fn lr_add(d: u64, a: u64, b: u64) -> u64 {
+@total fn lr_add(d: u64, a: u64, b: u64) -> u64 {
     let r0 = adc(load64(a), load64(b), 0);
     let r1 = adc(load64(a + 8), load64(b + 8), carry());
     let r2 = adc(load64(a + 16), load64(b + 16), carry());
@@ -68,7 +68,7 @@ fn lr_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a - b; 1 when b > a.
-fn lr_sub(d: u64, a: u64, b: u64) -> u64 {
+@total fn lr_sub(d: u64, a: u64, b: u64) -> u64 {
     let r0 = sbb(load64(a), load64(b), 0);
     let r1 = sbb(load64(a + 8), load64(b + 8), carry());
     let r2 = sbb(load64(a + 16), load64(b + 16), carry());

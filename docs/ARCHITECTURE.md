@@ -427,6 +427,52 @@ block, exit 42), `reject_region.tl` (a 16-byte array passed where 32
 bytes are loaded, 65) and `ok_infer.tl` (the infer lines of a `@legacy`
 file) pin it.
 
+#### Typed spans
+
+Region facts know a parameter's size only as a constant, but node code
+passes (pointer, length) pairs whose length is known only at run time.
+`@span(p, n)` before a fn (several pairs: `@span(d, n, s, n)`; a length
+is a parameter, number or const) says parameter p has at least n bytes
+mapped. It is a checker fact like `@pre`, so the machine code is the same
+with or without it (`tests/safety/ok_span.tl` built as a `@legacy` file
+with its spans removed is byte-identical). In the body p gets the form
+RG_SPAN (`src-tl/tl0c/region.tl`): p plus an offset at most c, with n a
+local the body never assigns (a moved span or length is error 60), and n
+at most 2^47 (n mapped bytes lie below 2^47). `p + i` with `i + d <= n`
+known leaves d bytes mapped; an access of w bytes at offset at most c is
+proven when `c + w <= lo(n)` as the guards narrowed n. The relational
+facts are safety.tl's `a <= b` facts with an offset (`a + d <= b`), from
+the conditions `i < n`, `i + K < n`, `i + K <= n`, `n - i >= K` and their
+negations, dropped when either side is assigned. Every direct call proves
+the span from the argument's form: an arena block or global array at least
+the length argument's bound, a caller's own span passed with the same
+length (or a local known at most it), a span narrowed by guards, or an
+inferred requirement on the caller's parameter; otherwise the call is an
+unproven site in the caller (65 in checked code), as an unproven `@pre`.
+Being declared, a span holds on call cycles and address-taken functions,
+which inference skips. `tests/safety/ok_span.tl` (byte loops, a guarded
+word, an i < n loop over words, pass-through and a constant-length span,
+exit 42), `reject_span_past.tl` (`i <= n` reads p + n), `reject_span_short.tl`
+(an 8-byte array passed as 16), `reject_span_guard.tl` (`n >= 8` for a
+word at p + 4) and `reject_span_moved.tl` (60) pin it.
+
+In src-tl/node, 29 byte helpers (copy, zero, compare, big-endian, hex and
+JSON string writers, the DKG address parsers) carry `@span`, and a
+`@pre(n <= F)` where their loop's fuel F bounds the length (a loop over n
+bytes with fuel 64 does trap for n > 64, so that is the honest contract);
+with the closure of their callers that gives node 1,144 of 52,854 function
+lines (2.2%) checked, from 567 (1.1%): about 340 lines from region facts
+alone and the rest from spans. On the follower's sources check0 proves
+715 of 3,230 remaining raw sites and 488 of 3,188 span arguments: most
+callers are `@legacy` code passing computed pointers, so their call sites
+stay unproven. The remaining node blockers are mostly not memory: of
+24,671 unproven trap sites in the follower, 3,285 are raw accesses; the
+rest are arithmetic on globals with no interval (counters, cursors:
+rs_fifo_push, flt_alloc, imp_hf_at), loop fuel over unbounded lengths and
+calls into legacy callees. Next: global invariants (`@range` on node
+counters), return spans for allocators, sub-span calls `f(p + i, n - i)`
+and spans in place of the 32-byte-cell `@trusted` word primitives.
+
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file
 under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it

@@ -80,7 +80,7 @@ fn rpc_init() -> u64 {
     return 0;
 }
 
-fn rs_key(h32: u64) -> u64 {
+@total fn rs_key(h32: u64) -> u64 {
     return load64(h32) | 1;
 }
 
@@ -90,7 +90,7 @@ fn rs_rec(s: u64) -> u64 {
 }
 
 // Slot of block number n, or RS_NONE.
-fn rs_slot(n: u64) -> u64 {
+@total fn rs_slot(n: u64) -> u64 {
     let s = n % RS_SLOTS;
     if rs_have == 0 || n > rs_head || rs_num[s] != n + 1 {
         return RS_NONE;
@@ -1995,7 +1995,7 @@ var rf_gh: [u8; 32];
 var rf_b8: [u8; 8];
 var rf_crc: u64;
 
-fn rf_crc_bytes(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 64) fn rf_crc_bytes(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         rf_crc = rf_crc ^ load8(a + i);

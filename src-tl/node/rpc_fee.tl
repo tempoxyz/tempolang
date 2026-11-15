@@ -55,7 +55,7 @@ var rfb_mp: [u8; 40];
 var rfb_mm: [u8; 40];
 var rfb_t: [u8; 40];
 
-fn rfb_set(a: u64, v: u64) -> u64 {
+@total fn rfb_set(a: u64, v: u64) -> u64 {
     store64(a, v & 4294967295);
     store64(a + 8, v >> 32);
     let i = 2;
@@ -72,7 +72,7 @@ fn rfb_pow2(a: u64, k: u64) -> u64 {
     return 0;
 }
 
-fn rfb_copy(d: u64, a: u64) -> u64 {
+@total fn rfb_copy(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < RFB_L fuel 8 {
         store64(d + i * 8, load64(a + i * 8));

@@ -24,7 +24,7 @@ fn np_pb(k: u64) -> u64 {
 }
 
 // u64 v as a 32-byte big-endian word at p.
-fn np_u64_32(p: u64, v: u64) -> u64 {
+@total fn np_u64_32(p: u64, v: u64) -> u64 {
     hd_zero(p, 24);
     hd_put64be(p + 24, v);
     return 0;

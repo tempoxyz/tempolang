@@ -213,7 +213,7 @@ fn ro_member(p: u64, oe: u64) -> u64 {
     return p + 1;
 }
 
-fn ro_is_null(p: u64, n: u64) -> u64 {
+@total fn ro_is_null(p: u64, n: u64) -> u64 {
     return n == 4 && load8(p) == 'n';
 }
 

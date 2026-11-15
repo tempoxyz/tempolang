@@ -84,7 +84,7 @@ fn ca_w(k: u64) -> u64 {
 }
 
 // keccak_gas(len): 30 + 6 per word.
-fn ca_kgas(len: u64) -> u64 {
+@total fn ca_kgas(len: u64) -> u64 {
     return 30 + 6 * ((len + 31) / 32);
 }
 

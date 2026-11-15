@@ -226,7 +226,7 @@ fn rj_bool(v: u64) -> u64 {
 }
 
 // A string value of raw bytes (escaping '"', '\' and control bytes).
-fn rj_str(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 268435456) fn rj_str(a: u64, n: u64) -> u64 {
     rj_pre();
     rj_b('"');
     let i = 0;

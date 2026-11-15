@@ -244,7 +244,7 @@ fn dx_fget_id(v: u64, off: u64) -> u64 {
     return NP_OK;
 }
 
-fn dx_fits128(w: u64) -> u64 {
+@total fn dx_fits128(w: u64) -> u64 {
     return load64(w + 16) == 0 && load64(w + 24) == 0;
 }
 
@@ -398,7 +398,7 @@ fn dx_book_read(bk: u64) -> u64 {
     return NP_OK;
 }
 
-fn dx_book_init(bk: u64) -> u64 {
+@total fn dx_book_init(bk: u64) -> u64 {
     return hd_iszero(bk, 20) == 0;
 }
 
@@ -1336,7 +1336,7 @@ fn dx_cd_add(maker20: u64, slots: u64) -> u64 {
     return NP_OK;
 }
 
-fn dx_addr_lt(a: u64, b: u64) -> u64 {
+@total fn dx_addr_lt(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 20 fuel 20 {
         let x = load8(a + i);
@@ -1553,20 +1553,20 @@ fn dx_step_out(amount: u64, o: u64, is_bid: u64) -> u64 {
 
 // ---- events -------------------------------------------------------------------------
 
-fn dx_topic_id(p: u64, id: u64) -> u64 {
+@total fn dx_topic_id(p: u64, id: u64) -> u64 {
     hd_zero(p, 32);
     hd_put64be(p + 24, id);
     return 0;
 }
 
-fn dx_topic_addr(p: u64, a20: u64) -> u64 {
+@total fn dx_topic_addr(p: u64, a20: u64) -> u64 {
     hd_zero(p, 32);
     hd_copy(p + 12, a20, 20);
     return 0;
 }
 
 // int16 as a sign-extended ABI word.
-fn dx_word_tick(p: u64, tb: u64) -> u64 {
+@total fn dx_word_tick(p: u64, tb: u64) -> u64 {
     if tb < 32768 {
         let i = 0;
         while i < 30 fuel 30 {
@@ -1582,7 +1582,7 @@ fn dx_word_tick(p: u64, tb: u64) -> u64 {
     return 0;
 }
 
-fn dx_word_bool(p: u64, b: u64) -> u64 {
+@total fn dx_word_bool(p: u64, b: u64) -> u64 {
     hd_zero(p, 32);
     store8(p + 31, b != 0);
     return 0;

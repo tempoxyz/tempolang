@@ -139,7 +139,7 @@ fn trl_sm_begin(n: u64) -> u64 {
     return 0;
 }
 
-fn trl_sm_hash_a(a: u64) -> u64 {
+@total fn trl_sm_hash_a(a: u64) -> u64 {
     return sx_mix(load64(a) ^ wmul(load64(a + 8), SX_K1) ^ wmul(load64(a + 12), SX_K2));
 }
 

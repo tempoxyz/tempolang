@@ -385,12 +385,12 @@ fn kc_burn(caller20: u64, wit32: u64) -> u64 {
 }
 
 // A bool word: 1 when any byte is nonzero.
-fn kc_boolw(p: u64) -> u64 {
+@total fn kc_boolw(p: u64) -> u64 {
     return hd_iszero(p, 32) == 0;
 }
 
 // 1 when the bool word at p decodes (any word before T11, 0 or 1 from T11).
-fn kc_bool_ok(p: u64) -> u64 {
+@total fn kc_bool_ok(p: u64) -> u64 {
     return kc_strict() == 0 || (hd_iszero(p, 31) && load8(p + 31) <= 1);
 }
 
@@ -400,7 +400,7 @@ fn kc_val_ok(p: u64, n: u64) -> u64 {
 }
 
 // The u64 of word p, or ~0 when its upper 24 bytes are not zero.
-fn kc_u64w(p: u64) -> u64 {
+@total fn kc_u64w(p: u64) -> u64 {
     if hd_iszero(p, 24) == 0 {
         return 0xffffffffffffffff;
     }
@@ -1161,7 +1161,7 @@ fn kc_recips(ru: u64) -> u64 {
     return ru + kc_u64w(ru + 32);
 }
 
-fn kc_is_constrained(sel4: u64) -> u64 {
+@total fn kc_is_constrained(sel4: u64) -> u64 {
     let s = np_be(sel4, 4);
     return s == 0xa9059cbb || s == 0x095ea7b3 || s == 0x95777d59;
 }

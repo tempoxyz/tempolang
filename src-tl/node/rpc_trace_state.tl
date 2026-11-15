@@ -121,7 +121,7 @@ fn trs_init() -> u64 {
 }
 
 // The key of (kind, addr20, key32 or 0): a 64-bit hash.
-fn trs_hash(kind: u64, a20: u64, k32: u64) -> u64 {
+@total fn trs_hash(kind: u64, a20: u64, k32: u64) -> u64 {
     let h = wmul(0x9E3779B97F4A7C15, kind + 1);
     let i = 0;
     while i < 20 fuel 20 {

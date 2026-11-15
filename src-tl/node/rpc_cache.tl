@@ -341,7 +341,7 @@ fn rjc_receipts(s: u64) -> u64 {
 }
 
 // Whether every bit of bits (256 bytes) is set in bloom.
-fn rjc_has(bloom: u64, bits: u64) -> u64 {
+@total fn rjc_has(bloom: u64, bits: u64) -> u64 {
     let i = 0;
     while i < 256 fuel 32 {
         if (load64(bloom + i) & load64(bits + i)) != load64(bits + i) {
@@ -427,7 +427,7 @@ fn rjc_log_match(t: u64, ent: u64) -> u64 {
 }
 
 // eth_getLogs starts (node/rpc.tl m_logs): the filter changed.
-fn rjc_logs_begin() -> u64 {
+@total fn rjc_logs_begin() -> u64 {
     rjc_fb_ok = 0;
     return 0;
 }

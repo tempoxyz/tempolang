@@ -111,7 +111,7 @@ fn nfin_init() -> u64 {
     return 0;
 }
 
-fn nfin_eq(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) @pre(n <= 4096) fn nfin_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 4096 {
         if load8(a + i) != load8(b + i) {
@@ -123,7 +123,7 @@ fn nfin_eq(a: u64, b: u64, n: u64) -> u64 {
 }
 
 // -1 / 0 / 1 as 0 / 1 / 2: a < b, equal, a > b over n bytes.
-fn nfin_cmp(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) @pre(n <= 64) fn nfin_cmp(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         let x = load8(a + i);
