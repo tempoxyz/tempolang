@@ -673,8 +673,8 @@ fn enc_field2(i: u64) -> u64 {
     return enc_put(i);
 }
 
-// Child k of struct slot i.
-fn fld(i: u64, k: u64) -> u64 {
+// Child k of struct slot i (a constant-time read).
+@bound(2) fn fld(i: u64, k: u64) -> u64 {
     return pv[i] + k;
 }
 @legacy;

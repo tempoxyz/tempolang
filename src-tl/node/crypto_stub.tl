@@ -3,7 +3,7 @@
 // primitive answers 1, unavailable. The keccak stand-in is node/keccak.tl.
 
 // ecrecover: address of the key that signed hash32 with (r, s, recid).
-fn secp256k1_recover(hash32: u64, recid: u64, r32: u64, s32: u64, out20: u64) -> u64 {
+@total fn secp256k1_recover(hash32: u64, recid: u64, r32: u64, s32: u64, out20: u64) -> u64 {
     return 1;
 }
 

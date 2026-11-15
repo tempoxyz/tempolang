@@ -472,8 +472,10 @@ fn zpc_keychain_authorize(account_w: u64, gas_limit: u64) -> u64 {
     zc_gas_begin(gas_limit, 0);
     zc_credits = 0;
     zc_t1tab = gas_tempo >= TEMPO_T1;
-    zk_a_from_ztx();
-    let r = zk_authorize(account_w);
+    let r = zk_a_from_ztx();
+    if r == 0 {
+        r = zk_authorize(account_w);
+    }
     zc_t1tab = 0;
     zpc_kc_gas_used = zc_gas_used();
     return zk_code(r);
@@ -730,12 +732,12 @@ fn zk_a_from_ztx() -> u64 {
     zk_a_haslim = ztx_ka_has_limits;
     zk_a_nlim = ztx_ka_limits_n;
     zk_a_any_calls = ztx_ka_has_calls == 0;
-    zk_load_ztx_scopes();
+    let r = zk_load_ztx_scopes();
     zk_a_ncalls = zk_ns;
     zk_a_haswit = ztx_ka_has_witness;
     w_copy(zk_a_wit, ztx_ka_witness);
     zk_a_src = 0;
-    return 0;
+    return r;
 }
 
 // Limit i: token / amount words, returns the period.
@@ -1342,8 +1344,8 @@ var zk_sc: u64;      // scopes: 48 bytes each (target word, rule count, first ru
 var zk_ru: u64;      // rules: 24 bytes each (selector u32, recipient count, first recipient)
 var zk_rc: u64;      // recipient words
 var zk_ns: u64;
-var zk_nr: u64;
-var zk_np: u64;
+@capacity(ZK_RU_CAP, drop) var zk_nr: u64;
+@capacity(ZK_RC_CAP, drop) var zk_np: u64;
 var zk_q: u64;       // scratch words (64)
 var zk_dd: u64;      // dedup scratch: 40-byte (word, index) entries
 var zk_lv: u64;      // last zk_ld32 value
@@ -2511,7 +2513,7 @@ fn zk_dec_scopes(b: u64, h: u64, ex: u64) -> u64 {
         store64(zk_sc + 48 * i + 40, zk_nr);
         let rnext = re + 32 * m;
         let j = 0;
-        while j < m fuel 1048576 {
+        while j < m && zk_nr < ZK_RU_CAP fuel 1048576 {
             let ro = za_len_at(re + 32 * j);
             if ro == ZC_MAX || (za_strict && ro != rnext - re) || ro > za_n - re {
                 return 1;
@@ -2538,7 +2540,7 @@ fn zk_dec_scopes(b: u64, h: u64, ex: u64) -> u64 {
             store64(zk_ru + 24 * rj + 8, k);
             store64(zk_ru + 24 * rj + 16, zk_np);
             let q = 0;
-            while q < k fuel 1048576 {
+            while q < k && zk_np < ZK_RC_CAP fuel 1048576 {
                 if zk_dec_addr(zk_rc_w(zk_np), pe + 32 * q) != 0 {
                     return 1;
                 }
@@ -2566,15 +2568,24 @@ fn zk_load_ztx_scopes() -> u64 {
         return 0;
     }
     let n = ztx_ka_calls_n;
+    if n > ZK_SC_CAP {
+        return zq_fatal_set(82);
+    }
     let i = 0;
     while i < n && i < ZK_SC_CAP fuel 1048576 {
         let m = ztx_ka_call(i, zk_sc_t(i));
+        if zk_nr + m > ZK_RU_CAP {
+            return zq_fatal_set(82);
+        }
         store64(zk_sc + 48 * i + 32, m);
         store64(zk_sc + 48 * i + 40, zk_nr);
         let j = 0;
         while j < m && zk_nr < ZK_RU_CAP fuel 1048576 {
             let sel = ztx_ka_rule(i, j);
             let k = ztx_ka_rule_nrecip;
+            if zk_np + k > ZK_RC_CAP {
+                return zq_fatal_set(82);
+            }
             let rj = zk_nr;
             store64(zk_ru + 24 * rj, sel);
             store64(zk_ru + 24 * rj + 8, k);

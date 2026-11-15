@@ -55,7 +55,7 @@ var ld_fresh: [u64; LD_MAXK];
 var ld_akey: [u64; LD_MAXK];    // arena: access key (32 bytes), 0 = none
 var ld_aaddr: [u64; LD_MAXK];   // arena: its address (20 bytes)
 var ld_akst: [u64; LD_MAXK];    // 0 not authorized, 1 sent, 2 authorized
-var ld_n: u64;
+@capacity(LD_MAXK, fatal) var ld_n: u64;
 var ld_pos: u64;
 var ld_chain: u64;
 var ld_maxfee: u64;
@@ -78,7 +78,8 @@ var ld_rng: u64;
 // Encoder buffer (arena) and position; scratch for hashing and signing.
 const LD_CAP = 65536;
 var eb: u64;
-var ep: u64;
+// trusted: a byte cursor moved by variable lengths
+@capacity(LD_CAP, trusted) var ep: u64;
 var ld_hash: u64;
 var ld_sig: u64;
 var ld_data: u64;

@@ -29,7 +29,7 @@ var lg_nx: u64;
 var lg_drop: u64;
 // Effects go to lg_fx (appended after the op's checks); lg_ph selects.
 var lg_fx: [u8; LG_FCAP];
-var lg_fn: u64;
+@capacity(LG_FCAP, fatal) var lg_fn: u64;
 var lg_ph: u64;
 
 const L_HEAD = 0;

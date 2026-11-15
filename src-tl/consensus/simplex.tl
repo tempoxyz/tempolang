@@ -193,7 +193,7 @@ var sx_ob_parent: [u64; SX_OBMAX];
 var sx_ob_re: [u64; SX_OBMAX];
 var sx_ob_dig: u64;
 // Finalized log of the last handler (views; digests are in the slots).
-var sx_fin_n: u64;
+@capacity(SX_OBMAX, drop) var sx_fin_n: u64;
 var sx_fin_view: [u64; SX_OBMAX];
 var sx_fin_dig: u64;
 var sx_fin_total: [u64; SX_NI];
@@ -1122,16 +1122,17 @@ fn sx_report(v: u64) -> u64 {
         let ps = pi / SX_P;
         sv_rep[ps] = 1;
         if sx_fin_n < SX_OBMAX {
-            sx_fin_view[sx_fin_n] = sv_view[ps];
-            sx_copy(sx_fin_dig + sx_fin_n * 32, sx_dig + pi * 32, 32);
+            let fi = sx_fin_n;
+            sx_fin_view[fi] = sv_view[ps];
+            sx_copy(sx_fin_dig + fi * 32, sx_dig + pi * 32, 32);
             let ca = 0;
             let cl = 0;
             if ps == s && sv_certlen[s] != 0 {
                 ca = sx_cert + s * SX_CMAX;
                 cl = sv_certlen[s];
             }
-            node_finalized(sx_fin_dig + sx_fin_n * 32, sx_epoch[sx_inst], sv_view[ps], ca, cl);
-            sx_fin_n = sx_fin_n + 1;
+            node_finalized(sx_fin_dig + fi * 32, sx_epoch[sx_inst], sv_view[ps], ca, cl);
+            sx_fin_n = fi + 1;
         }
         sx_fin_total[sx_inst] = sx_fin_total[sx_inst] + 1;
     }

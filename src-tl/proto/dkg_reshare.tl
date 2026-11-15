@@ -143,7 +143,8 @@ var rs_cov_over: u64;
 var pk_a: u64;
 var pk_w: u64;
 var pk_b: u64;
-var pk_i: u64;
+// trusted: packed-word cursor; the packed state is sized by KW words for the DK_NMAX bound, pk_put/pk_get step it once per word
+@capacity(KW, trusted) var pk_i: u64;
 
 fn rs_pop(x: u64) -> u64 {
     let c = 0;

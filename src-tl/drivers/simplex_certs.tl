@@ -26,7 +26,7 @@ const TC_L = 256;
 var tc_ty: [u64; TC_L];
 var tc_off: [u64; TC_L];
 var tc_ml: [u64; TC_L];
-var tc_n: u64;
+@capacity(TC_L, drop) var tc_n: u64;
 var tc_mb: u64;
 var tc_mbn: u64;
 // emitted certificates

@@ -105,7 +105,7 @@ var dx_ncalls: [u64; 64];
 
 // Bump allocation of zeroed scratch for one call (dx_hp resets per call;
 // loops release with dx_hp = mark).
-fn dx_alloc(n: u64) -> u64 {
+@trusted("bump allocation inside dx_heap; halts (exit 93) past DX_HEAP") fn dx_alloc(n: u64) -> u64 {
     if dx_hp + n + 64 > DX_HEAP {
         exit(93);
     }
@@ -115,13 +115,13 @@ fn dx_alloc(n: u64) -> u64 {
     return p;
 }
 
-fn dx_w() -> u64 {
+@total fn dx_w() -> u64 {
     return dx_alloc(32);
 }
 
 // ---- results ----------------------------------------------------------------
 
-fn dx_rev(sel: u64) -> u64 {
+@total fn dx_rev(sel: u64) -> u64 {
     dx_panic = 0;
     return np_rev(sel);
 }
@@ -634,7 +634,7 @@ fn dx_next_tick(bk: u64, tb: u64, is_bid: u64) -> u64 {
 // +40 version, +48 book_index, +64 maker (20), +96 book_key (32), +128 amount
 // (word), +160 remaining (word), +192 prev, +200 next.
 
-fn dx_order_new() -> u64 {
+@total fn dx_order_new() -> u64 {
     return dx_alloc(224);
 }
 
@@ -1317,11 +1317,11 @@ fn dx_owrite_spending(o: u64, book_id: u64) -> u64 {
 // follows an order delete or unlink (cold reads, 2100+ gas each) under a
 // 30M per-tx cap, so a swap makes fewer than DX_CD_CAP adds.
 const DX_CD_CAP = 65536;
-var dx_cd_n: u64;
+@capacity(DX_CD_CAP, full) var dx_cd_n: u64;
 var dx_cd: u64;           // DX_CD_CAP entries of 40 bytes: maker (32), slots
 var dx_cd_ix: u64;        // 2 * DX_CD_CAP indices (merge sort)
 
-fn dx_cd_add(maker20: u64, slots: u64) -> u64 {
+@must fn dx_cd_add(maker20: u64, slots: u64) -> u64 {
     if slots == 0 {
         return NP_OK;
     }
@@ -1850,7 +1850,7 @@ fn dx_escrow(esc20: u64, esc: u64, non20: u64, is_bid: u64, amt: u64, tb: u64, b
     return NP_OK;
 }
 
-fn dx_min_order() -> u64 {
+@total fn dx_min_order() -> u64 {
     let m = dx_w();
     w_set64(m, 100000000);
     return m;

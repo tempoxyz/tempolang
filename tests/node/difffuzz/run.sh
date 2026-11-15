@@ -20,14 +20,19 @@
 #     lines (less timings) identical to the sequential import;
 #  4. the follower over the same blocks as a Y file under each TL_PARX
 #     worker count (cross-block execution, a window of 16 blocks) and with
-#     TL_EVPROF=1 (the per-contract EVM profile): the same;
+#     TL_EVPROF=1 (the per-contract EVM profile), and as a Y file with 2
+#     sender workers (senders, keychain key ids and fee payers from the
+#     workers' hints, handler.tl hd_hx): the same;
 #  5. each follower binary in EXTRA (space-separated paths, built from
 #     another branch, same input format) the same;
 #  6. each builder binary in EXTRA_VR (node_valrpc built from another
 #     branch, or a script running one with its own env): the same blocks.
 # Env: SEEDS (count, default 6; 48 with TL_HEAVY=1), SEED0 (first seed,
 # default 1), BLOCKS (12; 40 heavy), TXS per block (24; 40 heavy), MODES
-# (TL_PAR values, default "2 4 8"), PARX (TL_PARX values, "2 4"), JOBS (seeds run at once, 2), KEEP (dir:
+# (TL_PAR values, default "2 4 8"), PARX (TL_PARX values, "2 4"), FORKS
+# (1: every stream crosses T8, T11 and T14 with the CurrentCommittee
+# block-end call, gen.sh <forks>; 0: none; default every odd seed; an
+# EXTRA_VR builder from before "X" lines needs 0), JOBS (seeds run at once, 2), KEEP (dir:
 # the input of every diverging seed is kept there, shrunk to a minimal
 # repro: transactions dropped while the same mode still diverges).
 # A canary (TL_PAR_CANARY=1: the parallel committer takes every record
@@ -58,7 +63,8 @@ for e in ${EXTRA:-}; do EXTRA_X="$EXTRA_X x:$e"; done
 for e in ${EXTRA_VR:-}; do EXTRA_X="$EXTRA_X y:$e"; done
 KEEP=${KEEP:-}
 [ -z "$KEEP" ] || mkdir -p "$KEEP"
-export OUT MODES PARX EXTRA_X BLOCKS TXS KEEP
+FORKS=${FORKS:-2}
+export OUT MODES PARX EXTRA_X BLOCKS TXS KEEP FORKS
 cat > "$OUT/one.sh" <<'EOF'
 # one seed: "seed <n> blocks=<b> txs=<t> div=<d> [mode@block ...]"
 set -u
@@ -71,7 +77,7 @@ okc() { grep -o 'all_ok=[0-9]*' "$1" | tail -n 1 | cut -d= -f2; }
 # diverge <stream> <mode>: status 0 when the mode disagrees with sequential
 diverge() {
   build "$1" 0 > "$W/b0"
-  cat "$OUT/genesis" "$W/b0" > "$W/f0"
+  { cat "$OUT/genesis"; grep '^[VE] ' "$1"; cat "$W/b0"; } > "$W/f0"   # the stream's chain spec
   nb=$(( $(grep -c '^B ' "$W/b0") + 1 ))
   case $2 in
     vr*) build "$1" "${2#vr}" > "$W/bm"; : > "$W/l0"; : > "$W/lm"; cmp -s "$W/b0" "$W/bm" && return 1; return 0 ;;
@@ -80,6 +86,10 @@ diverge() {
       awk 'f && /^R / { print substr($2, 3) } /^B [1-9]/ { f = 1 }' "$W/f0" | perl -ne 'chomp; print pack("H*", $_)' > "$W/y.rlp"
       echo "Y $W/y.rlp" >> "$W/y"
       TL_PARX="${2#x}" TL_PARX_WIN=16 "$OUT/nf" < "$W/y" > "$W/nm" 2> /dev/null ;;
+    ys) awk '/^B [1-9]/ { exit } { print }' "$W/f0" > "$W/y"
+      awk 'f && /^R / { print substr($2, 3) } /^B [1-9]/ { f = 1 }' "$W/f0" | perl -ne 'chomp; print pack("H*", $_)' > "$W/y.rlp"
+      echo "Y $W/y.rlp 0 0 2" >> "$W/y"
+      TL_PAR=0 "$OUT/nf" < "$W/y" > "$W/nm" 2> /dev/null ;;
     evprof) (cd "$W" && TL_EVPROF=1 "$OUT/nf" < f0 > nm 2> /dev/null) ;;
     can) TL_PAR=2 TL_PAR_MIN=1 TL_PAR_CANARY=1 "$OUT/nf" < "$W/f0" > "$W/nm" 2> /dev/null ;;
     x:*) "${2#x:}" < "$W/f0" > "$W/nm" 2> /dev/null ;;
@@ -107,11 +117,12 @@ shrink() { # ddmin over the J lines of $1, keeping the P lines
   awk -v keep="$(awk '/^J /{l=NR} END{print l+1}' "$f")" 'NR <= keep' "$f" > "$f.try"
   mv "$f.try" "$f"
 }
-TMPDIR_DF=$W sh tests/node/difffuzz/gen.sh "$OUT/sign" "$s" "$BLOCKS" "$TXS" > "$W/in"
+fk=$FORKS; [ "$fk" != 2 ] || fk=$((s % 2))
+TMPDIR_DF=$W sh tests/node/difffuzz/gen.sh "$OUT/sign" "$s" "$BLOCKS" "$TXS" "$fk" > "$W/in"
 cat "$OUT/genesis" "$W/in" | "$OUT/vr" o > "$W/vr.log" 2> /dev/null
 nb=$(grep -c '^O B ' "$W/vr.log"); nt=$(grep -o 'txs_built=[0-9]*' "$W/vr.log" | cut -d= -f2)
 div=0; ds=
-for m in $(for p in $MODES; do echo "vr$p $p"; done) $(for p in $PARX; do echo "x$p"; done) evprof $EXTRA_X ${CANARY:+can}; do
+for m in $(for p in $MODES; do echo "vr$p $p"; done) $(for p in $PARX; do echo "x$p"; done) evprof ys $EXTRA_X ${CANARY:+can}; do
   if diverge "$W/in" "$m"; then
     fb=$(first); [ "$m" = can ] || div=$((div + 1))
     ds="$ds $m@${fb:-build}"
@@ -122,7 +133,7 @@ for m in $(for p in $MODES; do echo "vr$p $p"; done) $(for p in $PARX; do echo "
     fi
   fi
 done
-echo "seed $s blocks=$nb txs=${nt:-0} div=$div$ds"
+echo "seed $s forks=$fk blocks=$nb txs=${nt:-0} div=$div$ds"
 rm -rf "$W"
 EOF
 t0=$(date +%s)
@@ -137,5 +148,5 @@ case "$(cat "$OUT/canary")" in *" can@"*) echo "canary: caught";; *) echo "canar
 [ "$ns" = "$SEEDS" ] || { echo "only $ns of $SEEDS seeds finished"; fail=1; }
 [ "$nd" = 0 ] || fail=1
 el=$((t1 - t0)); [ "$el" -gt 0 ] || el=1
-echo "difffuzz: seeds=$ns blocks=$nb txs=$nt modes=seq,$(echo $MODES | tr ' ' ,),builder,parx$(echo $PARX | tr ' ' ,),evprof${EXTRA:+,extra}${EXTRA_VR:+,extra_vr} divergences=$nd wall_s=$el seed_blocks_per_h=$((nb * 3600 / el))"
+echo "difffuzz: seeds=$ns blocks=$nb txs=$nt modes=seq,$(echo $MODES | tr ' ' ,),builder,parx$(echo $PARX | tr ' ' ,),evprof,ysenders${EXTRA:+,extra}${EXTRA_VR:+,extra_vr} divergences=$nd wall_s=$el seed_blocks_per_h=$((nb * 3600 / el))"
 exit $fail

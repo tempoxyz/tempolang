@@ -30,7 +30,9 @@ var cap_full: u64;
 
 const ENC_CAP = 33554432;
 var wb: u64;    // arena address of the output buffer
-var wp: u64;    // bytes written
+// trusted: a byte cursor moved by variable lengths (each room check is
+// wp + n > ENC_CAP, which the interval prover does not relate)
+@capacity(ENC_CAP, trusted) var wp: u64;    // bytes written
 
 // Fault injection for the canonicality canaries: when enc_fault = k > 0,
 // the k-th header or integer the encoder writes is written in a
@@ -217,7 +219,7 @@ fn enc_wrap_end(s: u64, base: u64) -> u64 {
 }
 
 // Byte-compare n bytes at a and b: 1 if equal.
-fn mem_eq(a: u64, b: u64, n: u64) -> u64 {
+@trusted("raw word and byte compare: callers pass two n-byte buffers") fn mem_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i + 8 <= n fuel 67108864 {
         if load64(a + i) != load64(b + i) {

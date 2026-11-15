@@ -32,7 +32,9 @@
 //       that shadows G, a set on only some paths, an early return, a
 //       region that calls back into its function). The static oracle adds
 //       73 (74 allowed with it) for the shapes and assignments the rule
-//       names, and drops a region's calls and allocations from @run's
+//       names and for a well-shaped region that may run twice (a set on
+//       only some paths, an early return, or a call before the set that
+//       reaches the function again), and drops a region's calls and allocations from @run's
 //       reach. The rule's invariant is that a region runs at most once:
 //       every region counts its runs in oc[i] and main exits 3 when one
 //       ran twice, so an accepted program that exits 3 is UNSOUND too
@@ -47,7 +49,7 @@ const CZ_MS = 16;
 const CZ_NONE = 18446744073709551615;
 
 var cz_b: [u8; CZ_CAP];
-var cz_n: u64;
+@capacity(CZ_CAP, fatal) var cz_n: u64;
 // The text table, '|'-separated (the CT_ constants).
 var cz_txt: [u8; 1536] = "fn f|(a: u64, d: u64) -> u64 {\n|    acc = acc ^ |;\n|    if d < 3 {\n    |    }\n|(a, d + 1)|(a + 1, d + 1)|    if d < 3 && a != 5 {\n    |    if d < 3 && f|(a, d + 1) == 5 {\n        acc = acc ^ 1;\n    }\n|    if d > 1000000 {\n        acc = acc ^ call2(a, a, d);\n    }\n|    // f|(a, d + 1) is not called here\n|arena_alloc(8)|syscall6(|, 0, 0, 0, 0, 0, 0)|    if a == a {\n        let KN = 39;\n    |    if a == a {\n        let KN = 39;\n        acc = acc ^ KN;\n    }\n|    return acc;\n}\n|var acc: u64;\nconst KA = 12;\nconst KN = 39;\n|@effect(e|@grant(e|)\n|@run\n|@init\n|@once\n|@trusted(\"harness\")\n|fn main() -> u64 {\n|    acc = acc ^ f|, 0);\n|    return 0;\n}\n@legacy;\n|var oc: [u64; 8];\nvar G0: u64;\nvar G1: u64;\n|    if G| == 0 {\n| != 0 {\n        return a;\n    }\n| == 1 {\n        return a;\n    }\n|    oc[|] = oc[|] + 1;\n|    G| = |    if a == 3 {\n    |    if a == 2 {\n        return a;\n    }\n|    if a == a {\n        let G| = 1;\n        acc = acc ^ G|;\n    }\n|    if oc[|] > 1 {\n        return 3;\n    }\n|    acc = acc ^ 1;\n|    } else {\n        acc = acc ^ 2;\n    }\n|    if a == 0 {\n|@effect(e0)\n@effect(e1)\n|@grant(e0)\n@grant(e1)\n|@effect(7)\n|@grant()\n|, d + 1)|39|12|KN|KA|";
 var cz_ts: [u64; 64];
@@ -837,6 +839,14 @@ fn cz_expect() -> u64 {
         }
         i = i + 1;
     }
+    // tl0c rejects a well-shaped region that may run twice (a set on only
+    // some paths, an early return before the set, a call back in) with 73.
+    if cz_feat != 0 {
+        cz_why();
+        if (cz_tags & 7) != 0 {
+            m = m | CE_73;
+        }
+    }
     return m;
 }
 
@@ -891,7 +901,7 @@ fn cz_why() -> u64 {
             if cz_eret[i] != 0 {
                 cz_tags = cz_tags | 2;
             }
-            // Whether the region's callees reach i.
+            // Whether the region's callees before the set of G reach i.
             let d = 0;
             while d < cz_k fuel CZ_MF {
                 cz_rr[d] = 0;
@@ -901,7 +911,7 @@ fn cz_why() -> u64 {
             let s = 0;
             while s < cz_ns[i] fuel CZ_MS {
                 let j = i * CZ_MS + s;
-                if cz_inreg(i, j) {
+                if cz_inreg(i, j) && cz_sr[j] != 0 {
                     cz_push(cz_callee(j, 0));
                     cz_push(cz_callee(j, 1));
                 }

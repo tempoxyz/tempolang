@@ -27,7 +27,7 @@ var zv_sig: u64;
 var zv_ts: u64;
 var zv_cert: u64;
 var zv_cert_n: u64;
-var zv_ncab: u64;
+@capacity(ZV_MAX_CA, drop) var zv_ncab: u64;
 var zv_cab: [u64; 32];
 var zv_cabn: [u64; 32];
 var zv_ud: u64;
@@ -63,7 +63,7 @@ fn zv_c(k: u64) -> u64 {
     return zv_w + 64 * k;
 }
 
-fn zv_eqb(a: u64, an: u64, b: u64, bn: u64) -> u64 {
+@total fn zv_eqb(a: u64, an: u64, b: u64, bn: u64) -> u64 {
     if an != bn {
         return 0;
     }

@@ -7,7 +7,7 @@ const MAX_BLOCK_TXS = 500;
 var pool_fee: [u64; POOL_CAP];
 var pool_n: u64;
 var block: [u64; MAX_BLOCK_TXS];
-var block_n: u64;
+@capacity(MAX_BLOCK_TXS, drop) var block_n: u64;
 
 // Pick the transactions paying at least min_fee into the block.
 @run @bound(5000) fn propose(min_fee: u64) -> u64 { // <- error

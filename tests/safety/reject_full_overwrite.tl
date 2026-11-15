@@ -4,7 +4,7 @@
 // Expected: tl0c: error 64 line 19 (check0 also lists lines 21 and 23)
 const CAP_FULL = 18446744073709551615;
 const Q_CAP = 4;
-var q_len: u64;
+@capacity(Q_CAP, full) var q_len: u64;
 
 // Reserve a slot, or CAP_FULL (ring_push of src-tl/lib/cap.tl).
 @must fn q_push() -> u64 {

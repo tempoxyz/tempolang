@@ -156,7 +156,7 @@ fn ch_credit_balance(owner20: u64) -> u64 {
 
 // ---- descriptor (7 static words at argument 0) ------------------------------
 
-fn ch_d(inp: u64, i: u64) -> u64 {
+@total fn ch_d(inp: u64, i: u64) -> u64 {
     return np_arg(inp, i);
 }
 
