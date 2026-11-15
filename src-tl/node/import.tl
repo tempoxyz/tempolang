@@ -2299,8 +2299,8 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     }
     flush();
     imp_px_nk = 0;
-    // the workers never touch the trie pool (store/mpt_mem.tl mm_fork_skip)
-    mm_fork_skip(1);
+    // the workers never touch the trie pool (store/state.tl state_fork_skip)
+    state_fork_skip(1);
     let w = 0;
     while w < imp_px_w fuel PX_MAXW {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
@@ -2314,7 +2314,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
         imp_px_nk = w + 1;
         w = w + 1;
     }
-    mm_fork_skip(0);
+    state_fork_skip(0);
     imp_px_blocks = imp_px_blocks + 1;
     if imp_px_aff == 1 && imp_px_nk < imp_px_w {
         imp_px_stop();           // the assignment counts every worker

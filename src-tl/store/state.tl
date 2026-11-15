@@ -811,6 +811,13 @@ fn state_revert(cp: u64) -> u64 {
     return IF_OK;
 }
 
+// Around the forks of workers that never touch the tries (node/import.tl
+// imp_px_start): store/mpt_mem.tl mm_fork_skip. The other state backends
+// have no trie pool and do nothing.
+fn state_fork_skip(on: u64) -> u64 {
+    return mm_fork_skip(on);
+}
+
 fn state_root(out32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
