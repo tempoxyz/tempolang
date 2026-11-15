@@ -118,6 +118,11 @@ fn tn_a20(w: u64) -> u64 {
     return 0;
 }
 
+// tn_put with no code.
+fn tn_put0(w: u64, nonce: u64, bal: u64) -> u64 {
+    return tn_put(w, nonce, bal, tz_alloc(8), 0);
+}
+
 fn tn_sset(w: u64, key: u64, val: u64) -> u64 {
     let k = tz_alloc(32);
     let v = tz_alloc(32);
@@ -159,7 +164,7 @@ fn tn_begin() -> u64 {
     tp_init();
     tns_reset();
     tns_on = 1;
-    tn_put(sender(), 1, 1000000, 0, 0);
+    tn_put0(sender(), 1, 1000000);
     return 0;
 }
 
@@ -209,7 +214,7 @@ fn tn_vectors() -> u64 {
     // to X re-creates it with balance 3 only.
     tn_begin();
     let x = tn_caddr(sender(), 1);
-    tn_put(x, 0, 7, 0, 0);
+    tn_put0(x, 0, 7);
     tp_miss = 1;
     chk(1101, tn_tx(0, 1, bytes(3, 0x60, 0xbb, 0xff, 0, 0), 3, 0, 1), 0);
     chk(1102, tz_status, EV_OK);
@@ -230,7 +235,7 @@ fn tn_vectors() -> u64 {
     // E does not resurrect slot 5.
     tn_begin();
     let ea = wl(0, 0xe161e161, 0, 5);
-    tn_put(ea, 0, 1, 0, 0);
+    tn_put0(ea, 0, 1);
     tn_sset(ea, 5, 9);
     tp_miss = 1;
     sx_tx_begin();
@@ -354,7 +359,7 @@ fn tn_vectors() -> u64 {
     // what the earlier txs wrote is read back from the node state.
     tn_begin();
     let ca = wl(0, 0xcace0000, 0, 9);
-    tn_put(ca, 1, 0, 0, 0);
+    tn_put0(ca, 1, 0);
     tn_sset(ca, 5, 9);
     tp_miss = 1;
     sx_tx_begin();
@@ -509,7 +514,7 @@ fn tf_vectors() -> u64 {
     tn_begin();
     fk_addr(0xb10c, 2, 0);
     w_from_be(w, fk_a, 0, 20);
-    tn_put(w, 3, 5, 0, 0);
+    tn_put0(w, 3, 5);
     tempo_fork_markers(Fork.T6, 0);
     chk(1460, tfv_hash(0xb10c, 2, 0), ef);
     chk(1461, tn_acct(w), 1000 + 50 + 3);
@@ -519,14 +524,14 @@ fn tf_vectors() -> u64 {
     let id = 0;
     let fh = tz_alloc(32);
     while id < 8 fuel 8 {
-        let n = zr_len(id);
-        let c = tt_rt(id, n);
-        keccak256(c, n, fh);
+        let rn = zr_len(id);
+        let c = tt_rt(id, rn);
+        keccak256(c, rn, fh);
         chk(1470 + id, fk_eq32(fh, fk_rt_hash[id]), 1);
         let same = 1;
         let i = 0;
-        while i < n fuel ZR_MAX {
-            if span_ld8(c, n, i) != wadd(wmul(fk_hexval(zr_hex(id, wmul(2, i))), 16), fk_hexval(zr_hex(id, wadd(wmul(2, i), 1)))) {
+        while i < rn fuel ZR_MAX {
+            if span_ld8(c, rn, i) != wadd(wmul(fk_hexval(zr_hex(id, wmul(2, i))), 16), fk_hexval(zr_hex(id, wadd(wmul(2, i), 1)))) {
                 same = 0;
             }
             i = i + 1;
