@@ -205,7 +205,8 @@ fn ev_init_mem() -> u64 {
     return 0;
 }
 
-@total @pre(k < 16) fn ev_tw(k: u64) -> u64 {
+@trusted("ev_t is 0 or the 32 * 16-byte block ev_init_mem made (its only assignment); k < 16; halts on 0") @span(return, 32) @pre(k < 16) fn ev_tw(k: u64) -> u64 {
+    if ev_t == 0 { rt_fatal(99); return 0; }
     return ev_t + 32 * k;
 }
 
@@ -275,6 +276,17 @@ fn ev_pc_add(n: u64) -> u64 {
 @trusted("sx_code[i] holds sx_clen[i] bytes (acct_set_code, sx_halloc); n checked equal to sx_clen[i]; halts otherwise") @span(return, n) @pre(i < SX_MAXA) fn ev_sxcode(i: u64, n: u64) -> u64 {
     if sx_clen[i] != n { rt_fatal(99); return 0; }
     return sx_code[i];
+}
+
+@trusted("sx_addr is the 32 * SX_MAXA-byte block sx_init made; i < SX_MAXA") @span(return, 32) @pre(i < SX_MAXA) fn ev_addrp(i: u64) -> u64 {
+    return acct_addr(i);
+}
+
+// The JUMPDEST map of ev_an_build's layout: dst (ev_an_size(n) bytes, which
+// each of its callers allocates) holds the 8 + (n + 47) / 8 * 8-byte code
+// copy, then the map, of as many bytes again (at least n).
+@trusted("ev_an_build's dst has ev_an_size(n) bytes (its callers allocate them); pc is dst + 8") @span(return, n) fn ev_an_jdp(pc: u64, n: u64) -> u64 {
+    return ev_add(pc, (n + 47) / 8 * 8);
 }
 
 // ---- frame heap ----
@@ -652,7 +664,7 @@ fn ev_access(i: u64) -> u64 {
 // (on the caller's part of the frame heap). value is copied.
 // ev_exec_frame's set-up: saves the caller's frame and starts the new one;
 // returns the frame heap mark the frame releases.
-@pre(self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_frame_enter(code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
+@span(code, clen, value, 32) @pre(self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_frame_enter(code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
     let b = depth * EV_NF;
     ev_save_cf(b);
     let vw = ev_vals + 32 * depth;
@@ -736,7 +748,7 @@ fn ev_access(i: u64) -> u64 {
     return st;
 }
 
-@rec(EV_REC) @pre(r >= 4 && self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_exec_frame(r: u64, code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
+@span(code, clen, value, 32) @rec(EV_REC) @pre(r >= 4 && self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_exec_frame(r: u64, code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
     let mark = ev_frame_enter(code, clen, self, caller, value, data, dlen, stat, gas, depth);
     let st = ev_run(r - 1);
     return ev_frame_leave(st, mark, clen, gas, depth);
@@ -843,9 +855,9 @@ fn ev_an_size(n: u64) -> u64 {
 const EV_FJN = 4096;
 var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, checked after the walk
 
-@pre(n <= EV_CODEMAX) fn ev_an_build(dst: u64, code: u64, n: u64) -> u64 {
+@span(code, n) @pre(n <= EV_CODEMAX) fn ev_an_build(dst: u64, code: u64, n: u64) -> u64 {
     let pc = ev_add(dst, 8);
-    let jd = ev_add(pc, (n + 47) / 8 * 8);
+    let jd = ev_an_jdp(pc, n);
     ev_move(pc, code, n);
     let nj = 0;
     let i = 0;
@@ -916,7 +928,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 
 // Marks the PUSH0..PUSH4 at i before a JUMP or JUMPI when its value is a
 // JUMPDEST of code[0..n) (jd complete).
-@pre(n <= EV_CODEMAX) fn ev_fuse_jump(code: u64, jd: u64, n: u64, i: u64) -> u64 {
+@span(code, n, jd, n) @pre(n <= EV_CODEMAX) fn ev_fuse_jump(code: u64, jd: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         return 0;                    // callers pass a PUSH0..PUSH4 inside the code
     }
@@ -939,7 +951,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 
 // The padded code copy for code (n bytes) whose code hash is at h32,
 // analysed once and kept (see EV_PAC_BYTES); 0 when the cache is full.
-@trusted("first use maps the cache arena and key table; passes them and the caller's 32-byte code hash") fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+@trusted("first use maps the cache arena and key table; passes them, the caller's 32-byte code hash and its n-byte code") fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
     if ev_pac == 0 {
         ev_pac = arena_alloc(EV_PAC_BYTES);
         ev_pac_keys = arena_alloc(EV_PAC_KEYB);
@@ -948,7 +960,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
     return ev_pac_get_s(ev_pac, ev_pac_keys, h32, code, n);
 }
 
-@span(pac, EV_PAC_BYTES, keys, EV_PAC_KEYB, h32, 32) fn ev_pac_get_s(pac: u64, keys: u64, h32: u64, code: u64, n: u64) -> u64 {
+@span(pac, EV_PAC_BYTES, keys, EV_PAC_KEYB, h32, 32, code, n) fn ev_pac_get_s(pac: u64, keys: u64, h32: u64, code: u64, n: u64) -> u64 {
     let h = load64(h32) & (EV_PAC_N - 1);
     let k = 0;
     while k < 64 fuel 64 {
@@ -993,7 +1005,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
     return ev_pac != 0 && code >= ev_pac + 16 && code < ev_pac + EV_PAC_BYTES && load64(code - 16) == n;
 }
 
-fn ev_analyze(code: u64, n: u64) -> u64 {
+@span(code, n) fn ev_analyze(code: u64, n: u64) -> u64 {
     if n > EV_CODEMAX {
         rt_fatal(99); return 0;      // its analysis fails the frame-heap allocation anyway
     }
@@ -1725,7 +1737,8 @@ fn ev_op_logret(op: u64) -> u64 {
         if ev_use(ev_mul(gp(GP_LOG_DATA), n)) == 0 {
             return EV_ERR;
         }
-        lg_add(acct_addr(cf_self), op - 0xa0, ev_add(cf_mem, ev_moff), n);
+        let la = ev_addrp(cf_self);
+        lg_add(la, op - 0xa0, ev_mwin(ev_moff, n), n);
         ev_logs = ev_add(ev_logs, 1);
         ev_pop(op - 0xa0 + 2);
         ev_pc_add(1);
@@ -2318,7 +2331,7 @@ fn ev_drop_rd() -> u64 {
 }
 
 // Precompile n on in[0..len) with gas: status as a frame's; sets ev_r_*.
-@pre(i < SX_MAXA) fn ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
+@span(inp, n) @pre(i < SX_MAXA) fn ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     if gas_tempo != Fork.None && tp_is_precompile(acct_addr(i)) {
         return tp_precompile(i, inp, n, gas);   // tempo.tl
     }
@@ -2344,7 +2357,7 @@ fn ev_drop_rd() -> u64 {
 // running contract to the target for CALL / STATICCALL, from the running
 // contract to the code's address for DELEGATECALL / CALLCODE; a
 // DELEGATECALL carries the running frame's value.
-@pre(target < SX_MAXA) fn ev_tr_call(op: u64, target: u64, vw: u64, inp: u64, n: u64, gas: Gas) -> u64 {
+@span(inp, n) @pre(target < SX_MAXA) fn ev_tr_call(op: u64, target: u64, vw: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     let kind = TraceKind.Call;
     let v = vw;
     if op == 0xfa {
@@ -2482,7 +2495,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
     let target = ec_target;
     let codei = ec_codei;
     let send = ec_send;
-    let inp = ev_add(cf_mem, ioff);
+    let inp = ev_mwin(ioff, isz);
     if cf_depth >= EV_MAXDEPTH || r < 5 || (has_value && nz && ev_bal_lt(cf_self, vw)) {
         if tr_on == 1 {
             // revm's inspector sees the call, then its result without a frame
@@ -2547,7 +2560,8 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
         ev_r_out = 0;
         ev_r_len = 0;
     } else {
-        st = ev_exec_frame(r - 1, sx_code[codei], sx_clen[codei], self, caller, value, inp, isz, stat, send, depth);
+        let ccl = sx_clen[codei];
+        st = ev_exec_frame(r - 1, ev_sxcode(codei, ccl), ccl, self, caller, value, inp, isz, stat, send, depth);
     }
     if st != EV_OK {
         jr_revert(snap);
@@ -2780,7 +2794,7 @@ fn ev_create_pre(op: u64) -> u64 {
     let n = ecr_n;
     let vw = ev_tw(2);
     let salt = ev_tw(3);
-    let init = ev_add(cf_mem, off);
+    let init = ev_mwin(off, n);
     if cf_depth >= EV_MAXDEPTH || r < 7 || ev_bal_lt(cf_self, vw) {
         if tr_on == 1 {
             // the inspector sees the creation, then its result without a frame
