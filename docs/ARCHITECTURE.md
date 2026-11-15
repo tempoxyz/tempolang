@@ -4207,7 +4207,12 @@ transactions, 4 cores: 2 workers and the roots verifier, TL_PAR_TIME=2 so
 the committer's timers are its thread CPU on the shared Hand) the committer
 checks 1.66M reads instead of 4.37M (2.71M skipped), and a replayed record
 costs it 6.3 us of CPU against 7.4 with every read checked (7.1 on main);
-a transaction it runs itself costs 25.5 us. That is where the records stood
+a transaction it runs itself costs 25.5 us (25.0 on main: the notes). Its
+CPU over the run is the same either way (16.5 s), since only a quarter of
+the transactions are replayed at 4 cores, and replay Mgas/s on the shared
+Hand stays within its noise (interleaved, one session: 4 cores main 2,359
+and 1,860 against 2,085 and 1,535; 2 cores 1,766 against 1,798; every block
+all_ok). That is where the records stood
 at 4 cores, and why they barely helped: the two workers spend 76% of their
 window time recovering senders (wt0 26.4 of wt1 34.8 s, 32 us a sender) and
 3 s following the log, so only 27% of the transactions get a record before
