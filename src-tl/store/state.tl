@@ -289,12 +289,56 @@ fn st_hidx(key: u64, kl: u64) -> u64 {
 }
 
 // Index of key's record in tab, or of the empty cell where it belongs
-// (tables stay at most half full, so an empty cell always exists).
+// (tables stay at most half full, so an empty cell always exists). The
+// 32- and 40-byte keys (accounts, codes; slots) hash and compare as
+// unrolled words held in registers: st_hidx's hash, st_eq's test.
 fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
     let m = cap - 1;
-    let h = st_hidx(key, kl) & m;
+    if kl != 32 && kl != 40 {
+        return st_probe_n(tab, m, key, kl);
+    }
+    let k0 = load64(key);
+    let k1 = load64(key + 8);
+    let k2 = load64(key + 16);
+    let k3 = load64(key + 24);
+    let h = wmul(0x6A09E667F3BCC908 ^ k0, 0x9E3779B97F4A7C15);
+    h = h ^ (h >> 29);
+    h = wmul(h ^ k1, 0x9E3779B97F4A7C15);
+    h = h ^ (h >> 29);
+    h = wmul(h ^ k2, 0x9E3779B97F4A7C15);
+    h = h ^ (h >> 29);
+    h = wmul(h ^ k3, 0x9E3779B97F4A7C15);
+    h = h ^ (h >> 29);
+    let k4 = 0;
+    if kl == 40 {
+        k4 = load64(key + 32);
+        h = wmul(h ^ k4, 0x9E3779B97F4A7C15);
+        h = h ^ (h >> 29);
+    }
+    h = h & m;
     let n = 0;
     while n < cap fuel 1099511627776 {
+        let e = load64(tab + 8 * h);
+        if e == 0 {
+            return h;
+        }
+        if load64(e) == k0 && load64(e + 8) == k1 && load64(e + 16) == k2 && load64(e + 24) == k3 {
+            if kl == 32 || load64(e + 32) == k4 {
+                return h;
+            }
+        }
+        h = (h + 1) & m;
+        n = n + 1;
+    }
+    exit(81);
+    return 0;
+}
+
+// st_probe for other key lengths (a multiple of 8, at most 64).
+fn st_probe_n(tab: u64, m: u64, key: u64, kl: u64) -> u64 {
+    let h = st_hidx(key, kl) & m;
+    let n = 0;
+    while n <= m fuel 1099511627776 {
         let e = load64(tab + 8 * h);
         if e == 0 {
             return h;

@@ -88,7 +88,7 @@
 // !x, joined by &&, t one token), and relations x <= y between locals for
 // y - x. A while's fuel trap is proven when a conjunct x < T (or x <= T)
 // of its condition has the body's only assignment to x a top-level
-// "x = x + K;" (K >= 1), no continue in the body, and hi(T) - lo (that
+// "x = x + K;" (K >= 1), no continue in the body before that step, and hi(T) - lo (that
 // + 1) at most the fuel, lo x's lower bound on entry (the body only steps
 // x up, so it never drops below it). A depth guard counts as proven when the function is
 // not recursive (its callers' depth is the caller's guard's business).
@@ -2599,7 +2599,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         return 0;
     }
     if op == P_MINUS {
-        let ok = alo >= bhi;
+        let ok = alo >= bhi || sf_rgok;
         if ok == 0 && ls != SF_NONE && rs != SF_NONE && sf_rel(rs, ls) {
             ok = 1;
         }
@@ -2699,6 +2699,7 @@ fn sf_expr(min: u64) -> u64 {
     let k = sf_unary();
     let fk = rg_xk;
     let fv = rg_xv;
+    let fl = rg_xl;
     let fr = rg_xr;
     while 1 fuel MAX_TOK {
         let lv = gen_binop();
@@ -2741,9 +2742,14 @@ fn sf_expr(min: u64) -> u64 {
             // left operand is the base when both have a form).
             let rk = rg_xk;
             if op == P_PLUS && fk != RG_NONE {
-                rg_add(fk, fv, fr, sf_rhi, rs);
+                rg_add(fk, fv, fl, fr, sf_rlo, sf_rhi, rs);
             } else if op == P_PLUS && rk != RG_NONE {
-                rg_add(rk, rg_xv, rg_xr, ahi, ls);
+                rg_add(rk, rg_xv, rg_xl, rg_xr, alo, ahi, ls);
+            } else if op == P_MINUS && (fk == RG_SPAN || fk == RG_AVAIL) {
+                // A region address minus at most its offset's lower bound.
+                if rg_sub(fk, fv, fl, fr, sf_rlo, sf_rhi) && alo < sf_rhi {
+                    sf_rgok = rg_sub_ok();
+                }
             } else {
                 rg_none();
             }
@@ -2755,11 +2761,13 @@ fn sf_expr(min: u64) -> u64 {
         }
         fk = rg_xk;
         fv = rg_xv;
+        fl = rg_xl;
         fr = rg_xr;
         k = SFK_VAL;
     }
     rg_xk = fk;
     rg_xv = fv;
+    rg_xl = fl;
     rg_xr = fr;
     return k;
 }
@@ -3817,9 +3825,9 @@ fn sf_gkept(x: u64, bs: u64, be: u64) -> u64 {
 // body (bs..be) increments x by a literal K >= 1 once per iteration.
 fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
     let best = SF_NONE;
-    if sf_has_kw(bs, be, S_CONTINUE) {
-        return best;
-    }
+    // A continue skips the rest of the body, so the step counts only when it
+    // comes before the first continue (it is top-level, so it runs first).
+    let cpos = sf_find_kw(bs, S_CONTINUE);
     let d = 0;
     let t = cs;
     let a = cs;
@@ -3841,11 +3849,17 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                 let k = 0;
                 if (op == P_LT || op == P_LE) && tok_kind[xt] == TK_IDENT && sf_loc[tok_val[xt]] != 0 {
                     k = sf_inc_ok(tok_val[xt], bs, be, 0);
+                    if cpos < be && sf_inc_at >= cpos {
+                        k = 0;
+                    }
                 }
                 // A decreasing local: T < x (T <= x), flipped back to x > T.
                 let kd = 0;
                 if (op == P_LT || op == P_LE) && tok_kind[tt] == TK_IDENT && sf_loc[tok_val[tt]] != 0 {
                     kd = sf_inc_ok(tok_val[tt], bs, be, 1);
+                    if cpos < be && sf_inc_at >= cpos {
+                        kd = 0;
+                    }
                 }
                 if kd != 0 {
                     // x steps down by kd while x > T (x >= T): from at most
@@ -3898,9 +3912,12 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
     return best;
 }
 
+// The token of the step sf_inc_ok last accepted.
+var sf_inc_at: u64;
+
 // K when the body bs..be assigns x exactly once, as a top-level
 // "x = x + K;" ("x = x - K;" when dn) with K >= 1 a number or const, and
-// declares no x; else 0. A global the walk tracks (sf_loc 3) qualifies only
+// declares no x; else 0. Sets sf_inc_at to the step's token. A global the walk tracks (sf_loc 3) qualifies only
 // when no call in the body can store it (sf_gkept).
 fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
     if x >= SYM_CAP {
@@ -3937,6 +3954,7 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
                     }
                     if kv >= 1 {
                         ok = kv;
+                        sf_inc_at = t;
                     }
                 }
             }

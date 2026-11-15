@@ -243,12 +243,80 @@ var sx_nser: u64;
 // than the heap on so few.
 const SX_ISORT = 24;
 
+// Past SX_RSORT words below 2^20 (account and entry indices: the block's
+// write-back lists) two 10-bit counting passes through a scratch copy
+// replace the heap.
+const SX_RSORT = 128;
+var sx_rs_tmp: u64;      // 1048576 words
+var sx_rs_cnt: u64;      // 1024 words
+
+@trusted("raw loads and stores of p[0..n] and the scratch (n <= 1048576 words) and counts (1024 words, digits below 1024); the destination of each word is its digit's count, below n") fn sx_rsort(p: u64, n: u64) -> u64 {
+    if n > 1048576 {
+        rt_fatal(95); return 0;
+    }
+    let i = 0;
+    while i < n fuel 1048576 {
+        if load64(p + 8 * i) >= 1048576 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    if sx_rs_tmp == 0 {
+        sx_rs_tmp = arena_alloc(8 * 1048576);
+        sx_rs_cnt = arena_alloc(8 * 1024);
+    }
+    let src = p;
+    let dst = sx_rs_tmp;
+    let sh = 0;
+    while sh < 20 fuel 2 {
+        let d = 0;
+        while d < 1024 fuel 1024 {
+            store64(sx_rs_cnt + 8 * d, 0);
+            d = d + 1;
+        }
+        i = 0;
+        while i < n fuel 1048576 {
+            let c = sx_rs_cnt + 8 * ((load64(src + 8 * i) >> sh) & 1023);
+            store64(c, load64(c) + 1);
+            i = i + 1;
+        }
+        let t = 0;
+        d = 0;
+        while d < 1024 fuel 1024 {
+            let c = load64(sx_rs_cnt + 8 * d);
+            store64(sx_rs_cnt + 8 * d, t);
+            t = t + c;
+            d = d + 1;
+        }
+        i = 0;
+        while i < n fuel 1048576 {
+            let v = load64(src + 8 * i);
+            let c = sx_rs_cnt + 8 * ((v >> sh) & 1023);
+            let at = load64(c);
+            if at >= n {
+                rt_fatal(95); return 0;
+            }
+            store64(dst + 8 * at, v);
+            store64(c, at + 1);
+            i = i + 1;
+        }
+        let x = src;
+        src = dst;
+        dst = x;
+        sh = sh + 10;
+    }
+    return 1;
+}
+
 fn sx_sort(p: u64, n: u64) -> u64 {
     if n < 2 {
         return 0;
     }
     if n > 1048576 {
         rt_fatal(95); return 0;
+    }
+    if n > SX_RSORT && sx_rsort(p, n) == 1 {
+        return 0;
     }
     if n <= SX_ISORT {
         let i = 1;
