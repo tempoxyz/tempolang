@@ -90,6 +90,7 @@ const SF_REL = 65536;
 const SF_PM = 65536;
 const SF_VIO = 4096;
 const SF_FN = 65536;
+const SF_GB = 65536;
 const SF_DFS_FUEL = 1114112;
 const SFK_VAL = 0;
 const SFK_NAME = 1;
@@ -570,7 +571,45 @@ fn sf_alloc_at(t: u64) -> u64 {
             v = cn_val[v];
             lit = 1;
         }
+        if lit && v == 9 && sf_isp(t + 3, P_COMMA) && (sf_mmap_fixed(t) || sf_mmap_unmapped(t)) {
+            return 0;
+        }
         return !(lit && sf_isp(t + 3, P_COMMA) && v != 9 && v != 12 && v != 25);
+    }
+    return 0;
+}
+
+// Whether the syscall6(9, ...) at t is MAP_FIXED (flags, its fifth
+// argument, a literal with 0x10): it replaces pages of a mapping already
+// made, so the address space does not grow.
+fn sf_mmap_fixed(t: u64) -> u64 {
+    let j = t + 2;
+    let a = 0;
+    let e = sf_match(t + 1);
+    while j < e && a < 4 fuel MAX_TOK {
+        if sf_isp(j, P_LP) {
+            j = sf_match(j);
+        } else if sf_isp(j, P_COMMA) {
+            a = a + 1;
+        }
+        j = j + 1;
+    }
+    return a == 4 && tok_kind[j] == TK_NUM && sf_isp(j + 1, P_COMMA) && (tok_val[j] & 16) != 0;
+}
+
+// Whether the "x = syscall6(9, ...)" at t has its x unmapped
+// (syscall6(11, x, ...)) in the same function: a transient mapping.
+fn sf_mmap_unmapped(t: u64) -> u64 {
+    if !(sf_isp(t - 1, P_EQ) && tok_kind[t - 2] == TK_IDENT) {
+        return 0;
+    }
+    let x = tok_val[t - 2];
+    let j = sf_bs[sf_gi];
+    while j < sf_be[sf_gi] fuel MAX_TOK {
+        if tok_kind[j] == TK_IDENT && tok_val[j] == S_SYSCALL6 && sf_isp(j + 1, P_LP) && tok_kind[j + 2] == TK_NUM && tok_val[j + 2] == 11 && sf_isp(j + 3, P_COMMA) && tok_kind[j + 4] == TK_IDENT && tok_val[j + 4] == x && sf_isp(j + 5, P_COMMA) {
+            return 1;
+        }
+        j = j + 1;
     }
     return 0;
 }
@@ -593,6 +632,12 @@ fn sf_graph() -> u64 {
     }
     i = 0;
     while i < n_fl fuel SF_FN {
+        sf_bs[i] = sf_find_p(fl_tok[i], P_LB);
+        sf_be[i] = sf_match(sf_bs[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_fl fuel SF_FN {
         let t = sf_find_p(fl_tok[i], P_LB);
         sf_bs[i] = t;
         sf_ef[i] = sf_ne;
@@ -603,10 +648,11 @@ fn sf_graph() -> u64 {
         if sf_once[fl_sym[i]] != 0 {
             sf_once_region(i, t, e);
         }
+        sf_guard_scan(i, t, e);
         while t < e fuel MAX_TOK {
             if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
                 let s = tok_val[t];
-                let once = t >= sf_ors[i] && t < sf_ore[i];
+                let once = (t >= sf_ors[i] && t < sf_ore[i]) || sf_tgb[t] != 0;
                 if sf_user(s) {
                     if sf_ne == SF_MAXE {
                         t0_fail(45);
@@ -759,6 +805,255 @@ fn sf_once_assigns() -> u64 {
     while i < n_fl fuel SF_FN {
         if sf_ogs[i] != 0 && sf_oset[i] == 0 {
             sf_viol(73, tok_line[fl_tok[i]]);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+
+// ---- high-water and first-use blocks ----
+//
+// An allocation (or a call) inside "if T || T ... { ... }" where every
+// term T is "P == 0", "P < X" or "X > P", P a global var or a global
+// array's element (A[k], k one token), and the block assigns that P (an
+// allocation, a fresh function's result or a local
+// made by one for "== 0"; anything but the literal 0 for "<"), is not
+// run-phase allocation (61): it runs only on first use or when a request
+// outgrows the capacity it recorded. Every assignment to such a var in the
+// run phase reaches is then in such a block on it, or in an @once region
+// (74).
+
+// The place at token t: its var, else 0 (a global scalar g, or g[k]);
+// sf_plk its index token or SF_NONE, sf_ple the token after it.
+var sf_plk: u64;
+var sf_ple: u64;
+fn sf_place_at(t: u64) -> u64 {
+    if tok_kind[t] != TK_IDENT || gv_def[tok_val[t]] == 0 || sf_user(tok_val[t]) {
+        return 0;
+    }
+    if sf_isp(t + 1, P_LS) {
+        if !((tok_kind[t + 2] == TK_IDENT || tok_kind[t + 2] == TK_NUM) && sf_isp(t + 3, P_RS)) {
+            return 0;
+        }
+        sf_plk = t + 2;
+        sf_ple = t + 4;
+        return tok_val[t];
+    }
+    sf_plk = SF_NONE;
+    sf_ple = t + 1;
+    return tok_val[t];
+}
+
+// Whether the places at a (index token ka) and b (kb) are the same.
+fn sf_place_eq(a: u64, ka: u64, b: u64, kb: u64) -> u64 {
+    if tok_val[a] != tok_val[b] {
+        return 0;
+    }
+    if ka == SF_NONE || kb == SF_NONE {
+        return ka == kb;
+    }
+    return tok_kind[ka] == tok_kind[kb] && tok_val[ka] == tok_val[kb];
+}
+
+// Whether the RHS at r (ending at ";") is fresh: an allocation or fresh function's result, or a local "let x = A(...)" of
+// function i.
+fn sf_rhs_fresh(i: u64, r: u64) -> u64 {
+    if tok_kind[r] == TK_IDENT && sf_isp(r + 1, P_LP) {
+        return (sf_alloc_at(r) || sf_fresh(tok_val[r])) && sf_isp(sf_match(r + 1) + 1, P_SEMI);
+    }
+    if tok_kind[r] == TK_IDENT && sf_isp(r + 1, P_SEMI) {
+        let j = sf_bs[i];
+        while j < r fuel MAX_TOK {
+            if sf_iskw(j, S_LET) && tok_val[j + 1] == tok_val[r] && sf_isp(j + 2, P_EQ) {
+                return tok_kind[j + 3] == TK_IDENT && sf_isp(j + 4, P_LP) && (sf_alloc_at(j + 3) || sf_fresh(tok_val[j + 3])) && sf_isp(sf_match(j + 4) + 1, P_SEMI);
+            }
+            j = j + 1;
+        }
+    }
+    return 0;
+}
+
+// Whether block [b, e] of function i assigns the place at p (index kp):
+// fresh for a "== 0" term (z), not the literal 0 otherwise.
+fn sf_blk_sets(i: u64, b: u64, e: u64, p: u64, kp: u64, z: u64) -> u64 {
+    let j = b + 1;
+    while j < e fuel MAX_TOK {
+        if sf_place_at(j) == tok_val[p] && sf_isp(sf_ple, P_EQ) && sf_place_eq(j, sf_plk, p, kp) {
+            let r = sf_ple + 1;
+            if z {
+                if sf_rhs_fresh(i, r) {
+                    return 1;
+                }
+            } else if !(tok_kind[r] == TK_NUM && tok_val[r] == 0) {
+                return 1;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Whether condition term [s, e) is a guard that block [b, m] satisfies;
+// sf_gp its place token.
+var sf_gp: u64;
+fn sf_term_guard(i: u64, s: u64, e: u64, b: u64, m: u64) -> u64 {
+    if sf_place_at(s) != 0 {
+        let k = sf_plk;
+        let q = sf_ple;
+        if sf_isp(q, P_EQEQ) && tok_kind[q + 1] == TK_NUM && tok_val[q + 1] == 0 && q + 2 == e {
+            sf_gp = s;
+            return sf_blk_sets(i, b, m, s, k, 1);
+        }
+        if sf_isp(q, P_LT) && q + 1 < e {
+            sf_gp = s;
+            return sf_blk_sets(i, b, m, s, k, 0);
+        }
+    }
+    // X > P: P is the term's last place.
+    let j = e - 1;
+    if sf_isp(j, P_RS) && j >= s + 3 {
+        j = j - 3;
+    }
+    if j > s + 1 && sf_isp(j - 1, P_GT) && sf_place_at(j) != 0 && sf_ple == e {
+        sf_gp = j;
+        return sf_blk_sets(i, b, m, j, sf_plk, 0);
+    }
+    return 0;
+}
+
+// Guarded blocks: per token whether it is in one, and the list of them
+// (var, first token, last token).
+var sf_tgb: [u8; MAX_TOK];
+var sf_gbv: [u64; SF_GB];
+var sf_gbs: [u64; SF_GB];
+var sf_gbe: [u64; SF_GB];
+var sf_ngb: u64;
+var sf_gvar: [u8; SYM_CAP];
+
+// Whether block [b, m] calls an allocation or a user function that
+// allocates directly.
+fn sf_blk_allocs(i: u64, b: u64, m: u64) -> u64 {
+    let j = b;
+    while j < m fuel MAX_TOK {
+        if tok_kind[j] == TK_IDENT && sf_isp(j + 1, P_LP) {
+            if sf_user(tok_val[j]) {
+                if sf_fn_allocs(sf_fi[tok_val[j]] - 1) {
+                    return 1;
+                }
+            } else if sf_alloc_at_in(i, j) {
+                return 1;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Whether function f's own body calls an allocation (cached in sf_dalc:
+// 1 no, 2 yes).
+var sf_dalc: [u8; SF_FN];
+fn sf_fn_allocs(f: u64) -> u64 {
+    if sf_dalc[f] == 0 {
+        sf_dalc[f] = 1;
+        let j = sf_bs[f];
+        while j < sf_be[f] fuel MAX_TOK {
+            if tok_kind[j] == TK_IDENT && sf_isp(j + 1, P_LP) && !sf_user(tok_val[j]) && sf_alloc_at_in(f, j) {
+                sf_dalc[f] = 2;
+                j = sf_be[f];
+            }
+            j = j + 1;
+        }
+    }
+    return sf_dalc[f] == 2;
+}
+
+// Mark function i's guarded blocks (body [b, e]).
+fn sf_guard_scan(i: u64, b: u64, e: u64) -> u64 {
+    let t = b;
+    while t < e fuel MAX_TOK {
+        if sf_iskw(t, S_IF) {
+            let c = t + 1;
+            let lb = c;
+            while lb < e && !sf_isp(lb, P_LB) fuel MAX_TOK {
+                if sf_isp(lb, P_LP) || sf_isp(lb, P_LS) {
+                    lb = sf_match(lb);
+                }
+                lb = lb + 1;
+            }
+            let m = sf_match(lb);
+            if lb < e && sf_blk_allocs(i, lb, m) {
+                // Every || term a guard, on vars recorded at the end.
+                let ok = 1;
+                let s = c;
+                let n0 = sf_ngb;
+                let j = c;
+                while j <= lb && ok fuel MAX_TOK {
+                    if sf_isp(j, P_LP) || sf_isp(j, P_LS) {
+                        j = sf_match(j);
+                    } else if sf_isp(j, P_ANDAND) {
+                        ok = 0;
+                    } else if sf_isp(j, P_OROR) || j == lb {
+                        if sf_term_guard(i, s, j, lb, m) && sf_ngb < SF_GB {
+                            sf_gbv[sf_ngb] = tok_val[sf_gp];
+                            sf_ngb = sf_ngb + 1;
+                        } else {
+                            ok = 0;
+                        }
+                        s = j + 1;
+                    }
+                    j = j + 1;
+                }
+                if ok {
+                    let q = n0;
+                    while q < sf_ngb fuel SF_GB {
+                        sf_gbs[q] = lb;
+                        sf_gbe[q] = m;
+                        sf_gvar[sf_gbv[q]] = 1;
+                        q = q + 1;
+                    }
+                    let k = lb;
+                    while k < m fuel MAX_TOK {
+                        sf_tgb[k] = 1;
+                        k = k + 1;
+                    }
+                } else {
+                    sf_ngb = n0;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Every assignment to a guarded block's var in a run-reachable function
+// (a local of its name aside): in a guarded block on it or an @once
+// region (74).
+fn sf_guard_assigns() -> u64 {
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        let t = sf_bs[i];
+        let e = sf_be[i];
+        while t < e fuel MAX_TOK {
+            let g = tok_val[t];
+            if tok_kind[t] == TK_IDENT && sf_gvar[g] != 0 && sf_iskw(t - 1, S_LET) {
+                sf_shf[g] = i + 1;
+                sf_shp[g] = t;
+            } else if sf_rr[i] && tok_kind[t] == TK_IDENT && sf_gvar[g] != 0 && !(sf_shf[g] == i + 1 && t > sf_shp[g]) && sf_place_at(t) != 0 && sf_isp(sf_ple, P_EQ) {
+                let ok = t >= sf_ors[i] && t < sf_ore[i];
+                let q = 0;
+                while q < sf_ngb && ok == 0 fuel SF_GB {
+                    if sf_gbv[q] == tok_val[t] && t > sf_gbs[q] && t < sf_gbe[q] {
+                        ok = 1;
+                    }
+                    q = q + 1;
+                }
+                if ok == 0 {
+                    sf_viol(74, tok_line[t]);
+                }
+            }
+            t = t + 1;
         }
         i = i + 1;
     }
@@ -2288,6 +2583,7 @@ fn sf_check() -> u64 {
         i = i + 1;
     }
     sf_reach();
+    sf_guard_assigns();
     i = 0;
     while i < n_fl fuel SF_FN {
         if sf_rr[i] && sf_dal[i] != 0 {

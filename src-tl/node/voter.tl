@@ -190,15 +190,25 @@ fn vt_decode(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-// Copies n bytes at p into a buffer of capacity *cap at *raw (grown in the
-// arena when too small); returns the buffer.
-fn vt_keep(old: u64, cap: u64, p: u64, n: u64) -> u64 {
-    let b = old;
-    if n > cap || b == 0 {
-        b = arena_alloc(n + 64);
+// Copies n bytes at p into slot s's buffer (vt_raw, vt_cap), or the
+// finalized tip's (vt_tip_raw, vt_tip_cap), grown in the arena when too
+// small; returns the buffer.
+fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
+    if vt_cap[s] < n || vt_raw[s] == 0 {
+        vt_raw[s] = arena_alloc(n + 64);
+        vt_cap[s] = n + 64;
     }
-    mem_copy(b, p, n);
-    return b;
+    mem_copy(vt_raw[s], p, n);
+    return vt_raw[s];
+}
+
+fn vt_keep_tip(p: u64, n: u64) -> u64 {
+    if vt_tip_cap < n || vt_tip_raw == 0 {
+        vt_tip_raw = arena_alloc(n + 64);
+        vt_tip_cap = n + 64;
+    }
+    mem_copy(vt_tip_raw, p, n);
+    return vt_tip_raw;
 }
 
 // ---- hooks ----
@@ -226,11 +236,7 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
         vt_n_full = vt_n_full + 1;
         return 0;
     }
-    let b = vt_keep(vt_raw[s], vt_cap[s], bytes, len);
-    if b != vt_raw[s] {
-        vt_raw[s] = b;
-        vt_cap[s] = len + 64;
-    }
+    let b = vt_keep_slot(s, bytes, len);
     vt_len[s] = len;
     vt_num[s] = num;
     vt_ms[s] = imp_ms(hdr);
@@ -601,11 +607,7 @@ fn node_certify(digest: u64) -> u64 {
 
 // Makes the decoded block in slot s the finalized tip.
 @effect(final) fn vt_set_tip(s: u64) -> u64 {
-    let b = vt_keep(vt_tip_raw, vt_tip_cap, vt_raw[s], vt_len[s]);
-    if b != vt_tip_raw {
-        vt_tip_raw = b;
-        vt_tip_cap = vt_len[s] + 64;
-    }
+    let b = vt_keep_tip(vt_raw[s], vt_len[s]);
     vt_tip_len = vt_len[s];
     vt_tip_num = vt_num[s];
     mem_copy(vt_tip, vt_dig + s * 32, 32);
@@ -620,11 +622,7 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     if vt_decode(bytes, len) != 0 {
         return 1;
     }
-    let b = vt_keep(vt_tip_raw, vt_tip_cap, bytes, len);
-    if b != vt_tip_raw {
-        vt_tip_raw = b;
-        vt_tip_cap = len + 64;
-    }
+    let b = vt_keep_tip(bytes, len);
     vt_tip_len = len;
     vt_tip_num = imp_u(fld(0, 0), I_NUMBER);
     mem_copy(vt_tip, imp_hash, 32);
