@@ -51,6 +51,7 @@ document until it has them.
 | secp256k1 recovery scalars: safegcd inversion (1/Z mod p, 1/r mod n) and exact 64-bit GLV split | inversion 1.5 us vs 3.6-4.1 us, split 0.3-0.5 us vs 1.6-2.4 us (two of each per recovery); ecrecover A/B best 15.7k vs 14.8k /s (shared Hand, nice 15, noisy) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | [7da4e90](https://github.com/tempoxyz/tempolang/commit/7da4e90) | Hand: tests/node/par/run.sh |
+| Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
 
 Unreferenced (no number here, or no run on record):
 
@@ -2171,16 +2172,31 @@ src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
   fees into the same fee manager slot, or into the same recipient, do not
   conflict: the committer accepts the record while the current balance
   covers the need and adds the delta.
+- Only written keys are checked: from the fork on the committer notes, by
+  key hash, every node write it makes (replays, its own reruns, system
+  transactions: exec/tempo.tl px_wnote at the write-back seam and in the
+  replay), split into account fields, config commitment, any slot of the
+  account, one slot and destruction. A record's read of a key no note
+  covers still answers what the worker saw, so it is skipped; a hash
+  collision only adds a check. A worker writes an account back only when
+  the transaction changed it, so token contracts whose storage every
+  transfer touches are not "written" accounts.
+- Delta-window slots the committer replays (the fee manager's collected
+  fees, a shared recipient) stay in a 16-entry table and reach the node
+  once, before exec next runs on the committer or the block ends
+  (exec_par_sync), instead of a read and a write per record.
 - The summary gains par_blocks, par_rep (records replayed), par_run
   (transactions the committer ran itself), par_wait_us, par_commit_us and
-  par_local_us, and the split timers par_wr, par_wx, par_cr and par_cw
-  (below). TL_PAR_CANARY=1 replays every record without checking its
-  reads; TL_PAR_CANARY=2 prints why a record was refused.
+  par_local_us, the split timers par_wr, par_wx, par_cr and par_cw
+  (below), and par_skip / par_chk (record reads skipped / checked).
+  TL_PAR_CANARY=1 replays every record without checking its reads;
+  TL_PAR_CANARY=2 prints why a record was refused; TL_PAR_CANARY=3 checks
+  every read (no skipping).
 
 tests/node/par/run.sh (CI, node group) imports the mixed devnet run
 (tests/node/val_full/mix.txt.gz, 1201 blocks) sequentially and with TL_PAR=2
 and 3, TL_PAR_MIN=1: every blk line is identical and all_ok=1201
-(par_rep=515, par_run=213); the canary breaks the chain at block 87, so the
+(par_rep=515, par_run=213, par_skip>0); the canary breaks the chain at block 87, so the
 read checks are what keeps it correct; tests/node/run.sh passes under TL_PAR.
 
 Speed (4,096 TIP-20 transfers from distinct senders in one 127.9 Mgas block
@@ -2194,7 +2210,11 @@ timers (par_wr sender recovery, par_wx recorded execution, summed over the
 transactions) give 65 and 75 us per transaction on one worker, and the
 committer's (par_cr checking reads, par_cw applying writes) about 18 and 7
 us per record: with 8 or more workers the committer's ~100 ms is the
-limit. Chains of
+limit. Skipping unwritten keys and deferring the delta-window slots cut
+the reads checked per record on block 749 from 80 to 3 (par_skip 315,394,
+par_chk 12,286) and the committer's time at TL_PAR=4 from 238 ms to 102
+ms (same build, TL_PAR_CANARY=3 vs default, back to back on a Hand at
+load 11). Chains of
 transactions from one sender (a faucet) still rerun on the committer
 (30,741 of 38,967 in that capture), since every one after the first reads
 the nonce the previous one wrote.
