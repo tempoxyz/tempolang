@@ -1,50 +1,22 @@
-// Stand-in for word.tl, state.tl, evm.tl and tx.tl, only to test the
-// harness's loader and comparison (not part of the real build):
-//   tlc build0 src-tl/rt.tl src-tl/exec/abi.tl tests/evm/stub_evm.tl \
-//     src-tl/exec/json.tl src-tl/exec/statetest.tl src-tl/exec/drivers/statetest.tl
-// tx_run applies nothing and rejects every transaction, so exactly the
-// expectException cases (post state = pre) pass.
+// Stand-in for state.tl, logs.tl, root.tl, evm.tl and tx.tl, only to test
+// the harness's loader and comparison (not part of the real build):
+//   tlc build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/exec/abi.tl src-tl/exec/word.tl tests/evm/stub_evm.tl \
+//     src-tl/lib/json.tl src-tl/exec/statetest.tl src-tl/exec/drivers/statetest.tl
+// tx_run applies nothing and rejects every transaction, and the state root
+// and logs hash are zero, so every case reports a failure: the run shows the
+// loader reads every fixture and the comparison reports each case.
 
 var evm_unsupported: u64;
 
-fn exec_init() -> u64 { return 0; }
-fn er_init() -> u64 { return 0; }
-
-fn w_new() -> u64 {
-    return arena_alloc(32);
-}
-
-fn w_copy(d: u64, a: u64) -> u64 {
-    let k = 0;
-    while k < 4 fuel 4 {
-        store64(d + k * 8, load64(a + k * 8));
-        k = k + 1;
-    }
-    return 0;
-}
-
-fn w_set64(d: u64, v: u64) -> u64 {
-    store64(d, v);
-    store64(d + 8, 0);
-    store64(d + 16, 0);
-    store64(d + 24, 0);
-    return 0;
-}
-
-fn w_eq(a: u64, b: u64) -> u64 {
-    let k = 0;
-    while k < 4 fuel 4 {
-        if load64(a + k * 8) != load64(b + k * 8) {
-            return 0;
-        }
-        k = k + 1;
-    }
-    return 1;
-}
-
-fn w_is_zero(a: u64) -> u64 {
-    return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
-}
+const SX_MAXA = 65536;     // state.tl's account-table bound
+@trusted("test stand-in for the exec build: loader test only") fn exec_init() -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn er_init() -> u64 { return 0; }
+// logs.tl's logs hash: no tx runs, so no logs (the stub leaves zeros).
+@trusted("test stand-in for the exec build: loader test only") fn lg_hash(out32: u64) -> u64 { w_zero(out32); return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn lg_count() -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn lg_reset() -> u64 { return 0; }
+// root.tl's state root: not computed by the stub (zeros).
+@trusted("test stand-in for the exec build: loader test only") fn er_root(out32: u64) -> u64 { w_zero(out32); return 0; }
 
 // Accounts: 96-byte records: addr word, balance word, nonce, code, code len, live.
 const SB_ACCTS = 4096;
@@ -54,7 +26,7 @@ var sb_n: u64;
 var sb_sto: u64;   // 72-byte records: account, key word, value word
 var sb_ns: u64;
 
-fn sx_reset() -> u64 {
+@trusted("test stand-in for the exec build: loader test only") fn sx_reset() -> u64 {
     if sb_acc == 0 {
         sb_acc = arena_alloc(SB_ACCTS * 96);
         sb_sto = arena_alloc(SB_SLOTS * 72);
@@ -64,11 +36,11 @@ fn sx_reset() -> u64 {
     return 0;
 }
 
-fn sb_rec(i: u64) -> u64 {
+@trusted("test stand-in for the exec build: loader test only") fn sb_rec(i: u64) -> u64 {
     return sb_acc + i * 96;
 }
 
-fn acct_find(a: u64) -> u64 {
+@trusted("test stand-in for the exec build: loader test only") fn acct_find(a: u64) -> u64 {
     let i = 0;
     while i < sb_n fuel SB_ACCTS {
         if w_eq(sb_rec(i), a) && load64(sb_rec(i) + 88) {
@@ -79,7 +51,7 @@ fn acct_find(a: u64) -> u64 {
     return 0;
 }
 
-fn acct_get(a: u64) -> u64 {
+@trusted("test stand-in for the exec build: loader test only") fn acct_get(a: u64) -> u64 {
     let f = acct_find(a);
     if f != 0 {
         return f - 1;
@@ -96,16 +68,16 @@ fn acct_get(a: u64) -> u64 {
     return i;
 }
 
-fn acct_addr(i: u64) -> u64 { return sb_rec(i); }
-fn acct_balance(i: u64) -> u64 { return sb_rec(i) + 32; }
-fn acct_nonce(i: u64) -> u64 { return load64(sb_rec(i) + 64); }
-fn acct_set_nonce(i: u64, n: u64) -> u64 { store64(sb_rec(i) + 64, n); return 0; }
-fn acct_code(i: u64) -> u64 { return load64(sb_rec(i) + 72); }
-fn acct_code_len(i: u64) -> u64 { return load64(sb_rec(i) + 80); }
-fn acct_count() -> u64 { return sb_n; }
-fn acct_live(i: u64) -> u64 { return load64(sb_rec(i) + 88); }
+@trusted("test stand-in for the exec build: loader test only") fn acct_addr(i: u64) -> u64 { return sb_rec(i); }
+@trusted("test stand-in for the exec build: loader test only") fn acct_balance(i: u64) -> u64 { return sb_rec(i) + 32; }
+@trusted("test stand-in for the exec build: loader test only") fn acct_nonce(i: u64) -> u64 { return load64(sb_rec(i) + 64); }
+@trusted("test stand-in for the exec build: loader test only") fn acct_set_nonce(i: u64, n: u64) -> u64 { store64(sb_rec(i) + 64, n); return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn acct_code(i: u64) -> u64 { return load64(sb_rec(i) + 72); }
+@trusted("test stand-in for the exec build: loader test only") fn acct_code_len(i: u64) -> u64 { return load64(sb_rec(i) + 80); }
+@trusted("test stand-in for the exec build: loader test only") fn acct_count() -> u64 { return sb_n; }
+@trusted("test stand-in for the exec build: loader test only") fn acct_live(i: u64) -> u64 { return load64(sb_rec(i) + 88); }
 
-fn acct_set_code(i: u64, buf: u64, off: u64, n: u64) -> u64 {
+@trusted("test stand-in for the exec build: loader test only") fn acct_set_code(i: u64, buf: u64, off: u64, n: u64) -> u64 {
     let b = arena_alloc(n + 8);
     let k = 0;
     while k < n fuel 268435456 {
@@ -117,7 +89,7 @@ fn acct_set_code(i: u64, buf: u64, off: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn sb_slot(i: u64, key: u64) -> u64 {
+@trusted("test stand-in for the exec build: loader test only") fn sb_slot(i: u64, key: u64) -> u64 {
     let s = 0;
     while s < sb_ns fuel SB_SLOTS {
         let p = sb_sto + s * 72;
@@ -129,7 +101,7 @@ fn sb_slot(i: u64, key: u64) -> u64 {
     return 0;
 }
 
-fn sto_set(i: u64, key: u64, val: u64) -> u64 {
+@trusted("test stand-in for the exec build: loader test only") fn sto_set(i: u64, key: u64, val: u64) -> u64 {
     let s = sb_slot(i, key);
     if s == 0 {
         s = sb_ns + 1;
@@ -142,7 +114,7 @@ fn sto_set(i: u64, key: u64, val: u64) -> u64 {
     return 0;
 }
 
-fn sto_get(i: u64, key: u64, out: u64) -> u64 {
+@trusted("test stand-in for the exec build: loader test only") fn sto_get(i: u64, key: u64, out: u64) -> u64 {
     let s = sb_slot(i, key);
     if s == 0 {
         w_set64(out, 0);
@@ -152,7 +124,7 @@ fn sto_get(i: u64, key: u64, out: u64) -> u64 {
     return 0;
 }
 
-fn sto_count_nonzero(i: u64) -> u64 {
+@trusted("test stand-in for the exec build: loader test only") fn sto_count_nonzero(i: u64) -> u64 {
     let c = 0;
     let s = 0;
     while s < sb_ns fuel SB_SLOTS {
@@ -165,7 +137,7 @@ fn sto_count_nonzero(i: u64) -> u64 {
     return c;
 }
 
-fn sto_slot(i: u64, k: u64, ko: u64, vo: u64) -> u64 {
+@trusted("test stand-in for the exec build: loader test only") fn sto_slot(i: u64, k: u64, ko: u64, vo: u64) -> u64 {
     let c = 0;
     let s = 0;
     while s < sb_ns fuel SB_SLOTS {
@@ -183,13 +155,14 @@ fn sto_slot(i: u64, k: u64, ko: u64, vo: u64) -> u64 {
     return 0;
 }
 
-fn env_set(e: u64, w: u64) -> u64 { return 0; }
-fn tx_reset() -> u64 { return 0; }
-fn tx_set(t: u64, w: u64) -> u64 { return 0; }
-fn tx_set_data(buf: u64, off: u64, n: u64) -> u64 { return 0; }
-fn tx_add_access(a: u64) -> u64 { return 0; }
-fn tx_add_access_key(j: u64, k: u64) -> u64 { return 0; }
-fn tx_add_blob_hash(w: u64) -> u64 { return 0; }
-fn tx_set_fork(f: u64) -> u64 { return 0; }
-fn tx_run() -> u64 { return TXERR_OTHER; }
+@trusted("test stand-in for the exec build: loader test only") fn env_set(e: u64, w: u64) -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn tx_reset() -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn tx_set(t: u64, w: u64) -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn tx_set_data(buf: u64, off: u64, n: u64) -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn tx_add_access(a: u64) -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn tx_add_access_key(j: u64, k: u64) -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn tx_add_auth(chain: u64, addr: u64, nonce: u64, y: u64, r: u64, s: u64) -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn tx_add_blob_hash(w: u64) -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn tx_set_fork(f: u64) -> u64 { return 0; }
+@trusted("test stand-in for the exec build: loader test only") fn tx_run() -> u64 { return TXERR_OTHER; }
 @legacy;
