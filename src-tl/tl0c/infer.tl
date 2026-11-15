@@ -49,7 +49,7 @@ var in_vtop: [u8; SYM_CAP];
 var in_vr: u64;
 
 // Parameter k (from 0) of function i, symbol p: its interval on entry.
-fn in_param(i: u64, k: u64, p: u64) -> u64 {
+@total fn in_param(i: u64, k: u64, p: u64) -> u64 {
     let lo = 0;
     let hi = T0_U64_MAX;
     if i < SF_FN && k < IN_NP && sf_cyc[i] == 0 && in_nc[i] != 0 && in_open(i) {

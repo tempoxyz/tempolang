@@ -358,7 +358,7 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
 
 // a + b where a has form (lk, lv, lr) and b is at most bhi: sets rg_x*,
 // and returns whether a + b stays inside a's region (so cannot overflow).
-fn rg_add(lk: u64, lv: u64, lr: u64, bhi: u64, bs: u64) -> u64 {
+@total fn rg_add(lk: u64, lv: u64, lr: u64, bhi: u64, bs: u64) -> u64 {
     rg_none();
     if lk == RG_SPAN {
         // Off the span's base by a local b with b + d <= n known: d - lv

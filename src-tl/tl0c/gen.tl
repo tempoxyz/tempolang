@@ -75,12 +75,29 @@ fn gen_local(s: u64) -> u64 {
     return 0;
 }
 
-fn gen_slot() -> u64 {
-    n_slots = n_slots + 1;
-    if n_slots > max_slots {
-        max_slots = n_slots;
+// rt_vars + k (the runtime's words lie in the data segment).
+@total fn t0_rt_at(k: u64) -> u64 {
+    let r = rt_vars;
+    if r >= T0_DATA_BASE + T0_MAX_DATA || k > 4096 {
+        fail_at(1, 0);
     }
-    return asm_neg32(8 * n_slots);
+    return r + k;
+}
+
+// x86-64 frame slots are 8 bytes: past this count 8 * n would wrap.
+const T0_SLOT_MAX = 2305843009213693951;
+
+@total fn gen_slot() -> u64 {
+    let ns = n_slots;
+    if ns >= T0_SLOT_MAX {
+        fail_at(1, 0);
+    }
+    let n1 = ns + 1;
+    n_slots = n1;
+    if n1 > max_slots {
+        max_slots = n1;
+    }
+    return asm_neg32(8 * n1);
 }
 
 // ---- locals in registers ----
@@ -109,13 +126,19 @@ var rc_used: [u64; 16];
 var rc_save_base: u64;
 
 // The counter index of displacement d (slots 1.., then parameters), or RC_N.
-fn rc_key(d: u64) -> u64 {
+@total fn rc_key(d: u64) -> u64 {
     if d >= 0x80000000 {
+        if d > 0x100000000 {
+            fail_at(1, 0);
+        }
         let k = (0x100000000 - d) / 8;
         if k < RC_SLOTS {
             return k;
         }
         return RC_N;
+    }
+    if d < 16 {
+        fail_at(1, 0);
     }
     let k = (d - 16) / 8;
     if k < RC_N - RC_SLOTS {
@@ -414,14 +437,18 @@ fn rc_clear() -> u64 {
 
 // For a name that is not a local or const: 1 a global u64, 2 a global u8,
 // at an address below 2^31; else 0.
-fn t0_gscalar(s: u64) -> u64 {
-    if s <= S_CONTINUE || gv_def[s] == 0 || gv_addr[s] >= 0x7ffffff0 {
-        return 0;
-    }
+@total fn t0_gscalar(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    let k = ty_kind[gv_ty[s]];
+    if s <= S_CONTINUE || gv_def[s] == 0 || gv_addr[s] >= 0x7ffffff0 {
+        return 0;
+    }
+    let gt = gv_ty[s];
+    if gt >= MAX_TY {
+        fail_at(1, 0);
+    }
+    let k = ty_kind[gt];
     if k == TYK_U64 {
         return 1;
     }
@@ -743,12 +770,14 @@ fn t0_cval(t: u64) -> u64 {
         return tok_val[t];
     }
     let s = tok_val[t];
-    if tok_kind[t] == TK_IDENT && s > S_CONTINUE && gen_local(s) == 0 && cn_def[s] {
-        t0_cv_ok = 1;
+    if tok_kind[t] == TK_IDENT && s > S_CONTINUE && gen_local(s) == 0 {
         if s >= SYM_CAP {
             fail_at(1, 0);
         }
-        return cn_val[s];
+        if cn_def[s] {
+            t0_cv_ok = 1;
+            return cn_val[s];
+        }
     }
     return 0;
 }
@@ -985,10 +1014,17 @@ fn t0_ub_bound(d: u64, m: u64, c: u64) -> u64 {
 
 // After a passed check that x * m + c < n (x the local d - 1): x's bound.
 fn t0_bm_learn(d: u64, m: u64, c: u64, n: u64) -> u64 {
-    if d == 0 || n == 0 || c > n - 1 {
+    if d == 0 || n == 0 {
         return 0;
     }
-    let u = (n - 1 - c) / m;
+    let n1 = n - 1;
+    if c > n1 {
+        return 0;
+    }
+    if m == 0 {
+        fail_at(1, 0);
+    }
+    let u = (n1 - c) / m;
     let old = t0_bm_get(d - 1);
     if u < old {
         t0_bm_set(d - 1, u);
@@ -1027,7 +1063,11 @@ fn t0_store(tk: u64) -> u64 {
             t0_ea_end = 0;
         }
         t0_load_simple(tp, P_SEMI, 2);
-        tp = tp + 2;
+        let t2 = tp;
+        if t2 >= MAX_TOK - 1 {
+            fail_at(1, 0);
+        }
+        tp = t2 + 2;
     } else if fold && b == 16 && ix != 0 && ix != 1 {
         asm_len = t0_ea_at;
         t0_ea_end = 0;
@@ -1328,7 +1368,10 @@ fn t0_index(gb0: u64, n: u64, sz: u64) -> u64 {
 // ---- expressions ----
 
 // The binary operator at tp: its precedence level + 1, or 0.
-fn gen_binop() -> u64 {
+@total fn gen_binop() -> u64 {
+    if tp >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if tok_kind[tp] != TK_P {
         return 0;
     }
@@ -1528,9 +1571,13 @@ fn t0_simple_rhs(lv: u64) -> u64 {
 // Jump to l when rax is false. Right after a comparison's setcc; movzx
 // (nothing bound or emitted since) those 6 bytes are dropped and the
 // comparison's flags jump directly: jcc (not cc), l.
-fn t0_jfalse(l: u64) -> u64 {
+@total fn t0_jfalse(l: u64) -> u64 {
     if t0_cc_end != 0 && t0_cc_end == asm_len {
-        asm_len = asm_len - 6;
+        let al = asm_len;
+        if al < 6 {
+            fail_at(1, 0);
+        }
+        asm_len = al - 6;
         t0_cc_end = 0;
         asm_jcc(t0_cc ^ 1, l);
         return 0;
@@ -1572,9 +1619,13 @@ fn t0_cmp_loc(d: u64, sk: u64, v: u64, cc: u64) -> u64 {
 }
 
 // Jump to l when rax is true (t0_jfalse's twin).
-fn t0_jtrue(l: u64) -> u64 {
+@total fn t0_jtrue(l: u64) -> u64 {
     if t0_cc_end != 0 && t0_cc_end == asm_len {
-        asm_len = asm_len - 6;
+        let al = asm_len;
+        if al < 6 {
+            fail_at(1, 0);
+        }
+        asm_len = al - 6;
         t0_cc_end = 0;
         asm_jcc(t0_cc, l);
         return 0;
@@ -1773,16 +1824,20 @@ fn t0_simple_tok(t: u64) -> u64 {
         sa_v = d - 1;
         return 1;
     }
-    if cn_def[tok_val[t]] {
+    let v = tok_val[t];
+    if v >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if cn_def[v] {
         sa_k = 1;
-        sa_v = cn_val[tok_val[t]];
+        sa_v = cn_val[v];
         return 1;
     }
     return 0;
 }
 
 // The binary operator level at token t (gen_binop's), or 0.
-fn t0_level_at(t: u64) -> u64 {
+@total fn t0_level_at(t: u64) -> u64 {
     let save = tp;
     tp = t;
     let l = gen_binop();
@@ -2265,7 +2320,7 @@ fn gen_unary() -> u64 {
 }
 
 // A global [u8; N] named by a buffer argument (Gen::byte_buf): its type.
-fn gen_byte_buf(buf: u64) -> u64 {
+@total fn gen_byte_buf(buf: u64) -> u64 {
     if buf >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -2276,7 +2331,14 @@ fn gen_byte_buf(buf: u64) -> u64 {
     if t >= MAX_TY {
         fail_at(1, 0);
     }
-    if ty_kind[t] != TYK_ARR || ty_kind[ty_a[t]] != TYK_U8 {
+    if ty_kind[t] != TYK_ARR {
+        t0_fail(42);
+    }
+    let a = ty_a[t];
+    if a >= MAX_TY {
+        fail_at(1, 0);
+    }
+    if ty_kind[a] != TYK_U8 {
         t0_fail(42);
     }
     return t;
@@ -2288,10 +2350,10 @@ fn gen_byte_buf(buf: u64) -> u64 {
 fn gen_arg(k: u64) -> u64 {
     if k == T0_K_NAME {
         let s = r_sym;
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if gen_local(s) == 0 && cn_def[s] == 0 && gv_def[s] != 0 {
-            if s >= SYM_CAP {
-                fail_at(1, 0);
-            }
             if ty_aggregate(gv_ty[s]) {
                 asm_movabs_rax(gv_addr[s]);
                 return 0;
@@ -2374,9 +2436,13 @@ fn t0_simple_at(t: u64, end: u64) -> u64 {
         sa_v = d - 1;
         return 1;
     }
-    if cn_def[tok_val[t]] {
+    let v = tok_val[t];
+    if v >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if cn_def[v] {
         sa_k = 1;
-        sa_v = cn_val[tok_val[t]];
+        sa_v = cn_val[v];
         return 1;
     }
     return 0;
@@ -2593,10 +2659,13 @@ fn il_can(n: u64) -> u64 {
 
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
 // (cmp qword [addr], MAX_DEPTH - lv + 1; jae trap).
-fn il_guard(lv: u64) -> u64 {
+@total fn il_guard(lv: u64) -> u64 {
     asm_b2(0x48, 0x81);
     asm_b2(0x3c, 0x25);
     asm_u32(ASM_DEPTH_ADDR);
+    if lv > ASM_MAX_DEPTH {
+        fail_at(1, 0);
+    }
     asm_u32(ASM_MAX_DEPTH - lv + 1);
     asm_jcc(CC_AE, t0_g_trap);
     return 0;
@@ -2714,7 +2783,11 @@ fn il_call(n: u64) -> u64 {
             fell = 0;
             if tk_is_p(P_RB) == 0 {
                 asm_jmp(g_ret);
-                t0_nret = t0_nret + 1;
+                let ic1 = t0_nret;
+                if ic1 >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                t0_nret = ic1 + 1;
             }
         } else {
             gen_stmt();
@@ -3084,7 +3157,7 @@ fn gen_call(n: u64) -> u64 {
             // mov rax, r11
             asm_b3(0x4c, 0x89, 0xd8);
         } else {
-            asm_movabs_rcx(rt_vars + 16);
+            asm_movabs_rcx(t0_rt_at(16));
             asm_b3(0x48, 0x8b, 0x01);
             asm_load_rax_mrax();
         }
@@ -3118,6 +3191,9 @@ fn gen_block() -> u64 {
     let ns = n_slots;
     t0_exit = 0;
     while eat_p(P_RB) == 0 fuel MAX_TOK {
+        if tp >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if tok_kind[tp] == TK_EOF {
             t0_fail(16);
         }
@@ -3136,6 +3212,9 @@ fn gen_if() -> u64 {
     let f = asm_label();
     let end = asm_label();
     let c0 = tp;
+    if c0 >= MAX_TOK {
+        fail_at(1, 0);
+    }
     t0_stmt_tp = tp;
     t0_cond(f);
     let c1 = tp;
@@ -3281,7 +3360,11 @@ fn gen_stmt() -> u64 {
             want_p(P_SEMI);
         }
         asm_jmp(g_ret);
-        t0_nret = t0_nret + 1;
+        let ic2 = t0_nret;
+        if ic2 >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        t0_nret = ic2 + 1;
         return 0;
     }
     if eat_kw(S_BREAK) {
@@ -3322,7 +3405,11 @@ fn gen_stmt() -> u64 {
             let g = t0_gscalar(r_sym);
             if g != 0 {
                 // [disp32] = rax (a u8 above 255 traps)
-                let a = gv_addr[r_sym];
+                let rs = r_sym;
+                if rs >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                let a = gv_addr[rs];
                 gen_value(gen_expr(1));
                 want_p(P_SEMI);
                 if g == 1 {
@@ -3651,7 +3738,7 @@ fn gen_func_body(i: u64) -> u64 {
 
 // The shared routines the intrinsics call (Gen::runtime): mmap,
 // arena_alloc and argv.
-fn gen_runtime() -> u64 {
+@total fn gen_runtime() -> u64 {
     // mmap: rax = len -> rax = a fresh zeroed private mapping.
     asm_bind(l_mmap);
     asm_b3(0x48, 0x89, 0xc6);
@@ -3730,7 +3817,7 @@ fn gen_runtime() -> u64 {
     let top = asm_label();
     let done = asm_label();
     asm_bind(l_argv);
-    asm_movabs_rcx(rt_vars + 16);
+    asm_movabs_rcx(t0_rt_at(16));
     asm_b3(0x48, 0x8b, 0x09);
     asm_b3(0x48, 0x8b, 0x01);
     asm_b3(0x48, 0x39, 0xc7);
@@ -3764,7 +3851,7 @@ fn gen_program() -> u64 {
     // _start: save the initial rsp (only with the runtime); rax = main();
     // exit(rax); then the trap and the runtime routines.
     if rt_used {
-        asm_movabs_rcx(rt_vars + 16);
+        asm_movabs_rcx(t0_rt_at(16));
         asm_b3(0x48, 0x89, 0x21);
     }
     if cy_used {
