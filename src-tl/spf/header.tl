@@ -280,49 +280,50 @@ fn sh_decode(addr: u64, n: u64, rec: u64) -> u64 {
 
 // ---- encode ----
 
-// The inner Header payload written at out; returns its length.
-fn sh_enc_inner_payload(rec: u64, out: u64) -> u64 {
-    let o = out;
-    o = o + rlp_put_bytes(o, rec + SH_PARENT_HASH, 32);
-    o = o + rlp_put_bytes(o, rec + SH_OMMERS_HASH, 32);
-    o = o + rlp_put_bytes(o, rec + SH_BENEFICIARY, 20);
-    o = o + rlp_put_bytes(o, rec + SH_STATE_ROOT, 32);
-    o = o + rlp_put_bytes(o, rec + SH_TX_ROOT, 32);
-    o = o + rlp_put_bytes(o, rec + SH_RECEIPTS_ROOT, 32);
-    o = o + rlp_put_bytes(o, rec + SH_BLOOM, 256);
-    o = o + srlp_put_u256(o, rec + SH_DIFFICULTY);
-    o = o + rlp_put_u64(o, load64(rec + SH_NUMBER));
-    o = o + rlp_put_u64(o, load64(rec + SH_GAS_LIMIT));
-    o = o + rlp_put_u64(o, load64(rec + SH_GAS_USED));
-    o = o + rlp_put_u64(o, load64(rec + SH_TIMESTAMP));
-    o = o + rlp_put_bytes(o, load64(rec + SH_EXTRA), load64(rec + SH_EXTRA_LEN));
-    o = o + rlp_put_bytes(o, rec + SH_MIX_HASH, 32);
-    o = o + rlp_put_bytes(o, rec + SH_NONCE, 8);
+// The inner Header payload written at buf[off..] (buf[0..cap) the span); returns
+// its length.
+fn sh_enc_inner_payload(rec: u64, buf: u64, cap: u64, off: u64) -> u64 {
+    let o = off;
+    o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_PARENT_HASH, 32);
+    o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_OMMERS_HASH, 32);
+    o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_BENEFICIARY, 20);
+    o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_STATE_ROOT, 32);
+    o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_TX_ROOT, 32);
+    o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_RECEIPTS_ROOT, 32);
+    o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_BLOOM, 256);
+    o = o + srlp_put_u256(buf, cap, o, rec + SH_DIFFICULTY);
+    o = o + rlp_put_u64_s(buf, cap, o, load64(rec + SH_NUMBER));
+    o = o + rlp_put_u64_s(buf, cap, o, load64(rec + SH_GAS_LIMIT));
+    o = o + rlp_put_u64_s(buf, cap, o, load64(rec + SH_GAS_USED));
+    o = o + rlp_put_u64_s(buf, cap, o, load64(rec + SH_TIMESTAMP));
+    o = o + rlp_put_bytes_s(buf, cap, o, load64(rec + SH_EXTRA), load64(rec + SH_EXTRA_LEN));
+    o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_MIX_HASH, 32);
+    o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_NONCE, 8);
     if sh_has(rec, SH_HAS_BASE_FEE) == 1 {
-        o = o + rlp_put_u64(o, load64(rec + SH_BASE_FEE));
+        o = o + rlp_put_u64_s(buf, cap, o, load64(rec + SH_BASE_FEE));
     }
     if sh_has(rec, SH_HAS_WITHDRAWALS_ROOT) == 1 {
-        o = o + rlp_put_bytes(o, rec + SH_WITHDRAWALS_ROOT, 32);
+        o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_WITHDRAWALS_ROOT, 32);
     }
     if sh_has(rec, SH_HAS_BLOB_GAS_USED) == 1 {
-        o = o + rlp_put_u64(o, load64(rec + SH_BLOB_GAS_USED));
+        o = o + rlp_put_u64_s(buf, cap, o, load64(rec + SH_BLOB_GAS_USED));
     }
     if sh_has(rec, SH_HAS_EXCESS_BLOB_GAS) == 1 {
-        o = o + rlp_put_u64(o, load64(rec + SH_EXCESS_BLOB_GAS));
+        o = o + rlp_put_u64_s(buf, cap, o, load64(rec + SH_EXCESS_BLOB_GAS));
     }
     if sh_has(rec, SH_HAS_PARENT_BEACON_ROOT) == 1 {
-        o = o + rlp_put_bytes(o, rec + SH_PARENT_BEACON_ROOT, 32);
+        o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_PARENT_BEACON_ROOT, 32);
     }
     if sh_has(rec, SH_HAS_REQUESTS_HASH) == 1 {
-        o = o + rlp_put_bytes(o, rec + SH_REQUESTS_HASH, 32);
+        o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_REQUESTS_HASH, 32);
     }
     if sh_has(rec, SH_HAS_BAL_HASH) == 1 {
-        o = o + rlp_put_bytes(o, rec + SH_BAL_HASH, 32);
+        o = o + rlp_put_bytes_s(buf, cap, o, rec + SH_BAL_HASH, 32);
     }
     if sh_has(rec, SH_HAS_SLOT_NUMBER) == 1 {
-        o = o + rlp_put_u64(o, load64(rec + SH_SLOT_NUMBER));
+        o = o + rlp_put_u64_s(buf, cap, o, load64(rec + SH_SLOT_NUMBER));
     }
-    return o - out;
+    return o - off;
 }
 
 // Upper bound of the encoding's size.
@@ -341,40 +342,41 @@ fn sh_scratch(n: u64) -> u64 {
 // alloy_rlp::encode(header) written at out (room for sh_max_len(rec) bytes);
 // returns its length.
 fn sh_encode(rec: u64, out: u64) -> u64 {
-    let s = sh_scratch(sh_max_len(rec));
+    let cap = sh_max_len(rec);
+    let s = sh_scratch(cap);
     // inner list at s + 16 (payload), outer fields assembled after it
-    let ip = s + 16;
-    let il = sh_enc_inner_payload(rec, ip);
+    let ip = 16;
+    let il = sh_enc_inner_payload(rec, s, cap, ip);
     let ihl = rlp_put_hdr_len(il);
     // outer payload into q
     let q = ip + il;
     let o = q;
-    o = o + rlp_put_u64(o, load64(rec + SH_GENERAL_GAS_LIMIT));
-    o = o + rlp_put_u64(o, load64(rec + SH_SHARED_GAS_LIMIT));
-    o = o + rlp_put_u64(o, load64(rec + SH_MILLIS));
+    o = o + rlp_put_u64_s(s, cap, o, load64(rec + SH_GENERAL_GAS_LIMIT));
+    o = o + rlp_put_u64_s(s, cap, o, load64(rec + SH_SHARED_GAS_LIMIT));
+    o = o + rlp_put_u64_s(s, cap, o, load64(rec + SH_MILLIS));
     let pre = o - q;
     let cl = 0;
     let cp = o;
     if sh_has(rec, SH_HAS_CONSENSUS_CONTEXT) == 1 {
         let cq = cp + 9;
         let c = cq;
-        c = c + rlp_put_u64(c, load64(rec + SH_CC_EPOCH));
-        c = c + rlp_put_u64(c, load64(rec + SH_CC_VIEW));
-        c = c + rlp_put_u64(c, load64(rec + SH_CC_PARENT_VIEW));
-        c = c + rlp_put_bytes(c, rec + SH_CC_PROPOSER, 32);
+        c = c + rlp_put_u64_s(s, cap, c, load64(rec + SH_CC_EPOCH));
+        c = c + rlp_put_u64_s(s, cap, c, load64(rec + SH_CC_VIEW));
+        c = c + rlp_put_u64_s(s, cap, c, load64(rec + SH_CC_PARENT_VIEW));
+        c = c + rlp_put_bytes_s(s, cap, c, rec + SH_CC_PROPOSER, 32);
         let cpl = c - cq;
-        let h = rlp_put_hdr(cp, 0xc0, cpl);
-        srlp_cpy(cp + h, cq, cpl);
+        let h = rlp_put_hdr_s(s, cap, cp, 0xc0, cpl);
+        srlp_cpy(s + cp + h, s + cq, cpl);
         cl = h + cpl;
     }
     let total = pre + ihl + il + cl;
-    let w = out;
-    w = w + rlp_put_hdr(w, 0xc0, total);
-    w = w + srlp_cpy(w, q, pre);
-    w = w + rlp_put_hdr(w, 0xc0, il);
-    w = w + srlp_cpy(w, ip, il);
-    w = w + srlp_cpy(w, cp, cl);
-    return w - out;
+    let w = 0;
+    w = w + rlp_put_hdr_s(out, cap, w, 0xc0, total);
+    w = w + srlp_cpy(out + w, s + q, pre);
+    w = w + rlp_put_hdr_s(out, cap, w, 0xc0, il);
+    w = w + srlp_cpy(out + w, s + ip, il);
+    w = w + srlp_cpy(out + w, s + cp, cl);
+    return w;
 }
 
 // hash_slow: keccak256 of the encoding, 32 bytes at out32.
