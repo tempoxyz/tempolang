@@ -66,7 +66,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return fp_raw_byte(a, j);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_g2_decompress(d: u64, s: u64) -> u64 {
+@trusted("call into crypto (bls12381): d and s are fe slot indices, which its @slots checks, not addresses") fn cwx_g2_decompress(d: u64, s: u64) -> u64 {
     return g2_decompress(d, s);
 }
 
@@ -110,7 +110,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return ct_g1_to_affine(d, p);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_xmd3(a1: u64, l1: u64, a2: u64, l2: u64, a3: u64, l3: u64, dst: u64, dlen: u64, n: u64, out: u64) -> u64 {
+@trusted("call into crypto (bls12381)") @span(a1, l1, a2, l2, a3, l3, dst, dlen, out, n) fn cwx_xmd3(a1: u64, l1: u64, a2: u64, l2: u64, a3: u64, l3: u64, dst: u64, dlen: u64, n: u64, out: u64) -> u64 {
     return xmd3(a1, l1, a2, l2, a3, l3, dst, dlen, n, out);
 }
 
@@ -182,7 +182,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return curve_init();
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_g1_decompress(d: u64, s: u64) -> u64 {
+@trusted("call into crypto (bls12381): d and s are fe slot indices, which its @slots checks, not addresses") fn cwx_g1_decompress(d: u64, s: u64) -> u64 {
     return g1_decompress(d, s);
 }
 
@@ -202,7 +202,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return h2c_q(d, u);
 }
 
-@trusted("call into crypto (bls12381)") fn cwx_minsig_verify_ns(sig: u64, pk: u64, ns: u64, nslen: u64, msg: u64, mlen: u64) -> u64 {
+@trusted("call into crypto (bls12381): sig and pk are fe slot indices, which its @slots checks, not addresses") @span(ns, nslen, msg, mlen) fn cwx_minsig_verify_ns(sig: u64, pk: u64, ns: u64, nslen: u64, msg: u64, mlen: u64) -> u64 {
     return minsig_verify_ns(sig, pk, ns, nslen, msg, mlen);
 }
 
@@ -214,7 +214,7 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
     return pairing_init();
 }
 
-@trusted("call into crypto (sha256)") fn cwx_sha256_mem(addr: u64, len: u64) -> u64 {
+@trusted("call into crypto (sha256)") @span(addr, len) fn cwx_sha256_mem(addr: u64, len: u64) -> u64 {
     return sha256_mem(addr, len);
 }
 
@@ -260,6 +260,15 @@ fn cwv_inc(x: u64) -> u64 {
     return cwv_ns;
 }
 
+// Namespace k: the cwv_nslen[k] bytes at cwv_nsp() + 64 k.
+@trusted("namespace k is inside the 256-byte cwv_nsp mapping at 64 k (k <= 3); halts unless n == cwv_nslen[k] and n <= 64") @span(return, n) @pre(k <= 3) fn cwv_nsk(k: u64, n: u64) -> u64 {
+    if n != cwv_nslen[k] || n > 64 {
+        rt_fatal(70);
+        return 0;
+    }
+    return cwv_nsp() + 64 * k;
+}
+
 // The four namespaces from the nl bytes at ns.
 @span(ns, nl) @pre(nl <= 48) fn cwv_ns_set(ns: u64, nl: u64) -> u64 {
     let k = 0;
@@ -298,16 +307,17 @@ fn cwv_inc(x: u64) -> u64 {
     return 0;
 }
 
-@span(sig, 48, pk, 96) @pre(k <= 3) fn cwv_pair(sig: u64, pk: u64, k: u64, msg: u64, mlen: u64) -> u64 {
+@span(sig, 48, pk, 96, msg, mlen) @pre(k <= 3) fn cwv_pair(sig: u64, pk: u64, k: u64, msg: u64, mlen: u64) -> u64 {
     cwv_load(CWV_SIG, sig, 48);
     cwv_load(CWV_PK, pk, 48);
     cwv_load(CWV_PK + 1, pk + 48, 48);
     cwv_n = cwv_inc(cwv_n);
-    return cwx_minsig_verify_ns(CWV_SIG, CWV_PK, cwv_nsp() + 64 * k, cwv_nslen[k], msg, mlen);
+    let nslen = cwv_nslen[k];
+    return cwx_minsig_verify_ns(CWV_SIG, CWV_PK, cwv_nsk(k, nslen), nslen, msg, mlen);
 }
 
 // H(union_unique(ns_k, msg)) into H_T + 32 (affine G1), as minsig_verify_ns.
-@total @pre(k <= 3) fn cwv_hash(k: u64, msg: u64, mlen: u64) -> u64 {
+@total @span(msg, mlen) @pre(k <= 3) fn cwv_hash(k: u64, msg: u64, mlen: u64) -> u64 {
     let ub = cwv_uniform(k, msg, mlen);
     cwx_h2c_field_from_uniform(H_T + 30, ub);
     cwx_h2c_finish(H_T + 32, H_T + 30);
@@ -317,6 +327,15 @@ fn cwv_inc(x: u64) -> u64 {
 // h2c's buffer (1024 bytes): the namespace length's varint at 512, the
 // 128 uniform bytes at 256.
 const CWV_H2CB = 1024;
+
+// The 43-byte proof-of-possession DST (crypto/bls12381_h2c.tl).
+@trusted("h2c_dstpop is 0 or the 64-byte arena_alloc of h2c init (its only assignment), which holds the 43-byte DST; halts on 0") @span(return, 43) fn cwv_dstp() -> u64 {
+    if h2c_dstpop == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return h2c_dstpop;
+}
 
 // h2c's scratch (crypto/bls12381_h2c.tl).
 @trusted("h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0") @span(return, CWV_H2CB) fn cwv_h2cb() -> u64 {
@@ -328,9 +347,9 @@ const CWV_H2CB = 1024;
 }
 
 // The 128 uniform bytes of union_unique(ns_k, msg) (h2c_buf + 256).
-@total @pre(k <= 3) fn cwv_uniform(k: u64, msg: u64, mlen: u64) -> u64 {
-    let ns = cwv_nsp() + 64 * k;
+@total @span(msg, mlen) @pre(k <= 3) fn cwv_uniform(k: u64, msg: u64, mlen: u64) -> u64 {
     let nslen = cwv_nslen[k];
+    let ns = cwv_nsk(k, nslen);
     let hb = cwv_h2cb();
     let vb = hb + 512;
     // LEB128 of nslen: at most 10 bytes
@@ -352,7 +371,7 @@ const CWV_H2CB = 1024;
         vlen = n + 1;
     }
     let ub = hb + 256;
-    cwx_xmd3(vb, vlen, ns, nslen, msg, mlen, h2c_dstpop, 43, 128, ub);
+    cwx_xmd3(vb, vlen, ns, nslen, msg, mlen, cwv_dstp(), 43, 128, ub);
     return ub;
 }
 
@@ -620,7 +639,7 @@ fn cwv_both_pts() -> u64 {
         cwv_rb[48 + i] = mem_ld8(ss, 48, i) & 255;
         i = i + 1;
     }
-    cwx_sha256_mem(bufaddr(cwv_rb), 96);
+    cwx_sha256_mem(cwv_rb, 96);
     let b = 0;
     let c = 0;
     i = 0;
@@ -743,7 +762,11 @@ var cwv_knext: u64;
 var cwv_rnd: [u8; 32];
 @span(identity, 96, seed, 48) fn cwv_seed(identity: u64, epoch: u64, view: u64, seed: u64) -> u64 {
     let n = cw_encode_round(cwv_rnd, 32, 0, epoch, view);
-    return cwv_pair(seed, identity, 3, bufaddr(cwv_rnd), n);
+    if n > 32 {
+        rt_fatal(70);
+        return 0;
+    }
+    return cwv_pair(seed, identity, 3, cwv_rnd, n);
 }
 
 
