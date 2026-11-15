@@ -15,7 +15,8 @@ set -eu
 RPC=$1; FIRST=$2; LAST=$3
 JOBS=${JOBS:-8}; CHUNK=${CHUNK:-1000}; REQ=${REQ:-50}; CACHE=${CACHE:-}; CACHE_MIN_GB=${CACHE_MIN_GB:-12}
 W=$(mktemp -d); PIDS=""
-trap 'kill $PIDS 2>/dev/null; rm -rf "$W"' EXIT INT TERM
+# workers that already finished make kill fail: that must not become the exit status
+trap 'kill $PIDS 2>/dev/null || :; rm -rf "$W"' EXIT INT TERM
 [ -z "$CACHE" ] || mkdir -p "$CACHE"
 # one chunk [a, b] into $W/<a>.txt
 chunk() {
