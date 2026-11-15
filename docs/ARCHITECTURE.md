@@ -278,8 +278,10 @@ allocation), so a program without them compiles as before:
   most N, with a cost bound through it;
 - `@pre(...)`: preconditions assumed in the body and proven at each call;
   `@range(N)` on a var: every store is proven to keep it at most N
-  (an `arena_alloc` result is known below 2^47, so `@range(140737488355328)`
-  holds an arena pointer and `base + 32 * i` proves for a bounded `i`);
+  (an `arena_alloc` or `mmap` result is known below 2^47: both are
+  hint-less mappings whose runtime traps on failure, so
+  `@range(140737488355328)` holds such a pointer and `base + 32 * i`
+  proves for a bounded `i`; tests/safety ok_arena_range and ok_mmap_range);
 - `@trusted("reason")`: audited primitives (`src-tl/lib/mem.tl`'s typed
   arena accessors) that `@total` and checked code may call; the reason is
   required (bare `@trusted` is error 60).
