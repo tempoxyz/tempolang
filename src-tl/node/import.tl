@@ -1801,7 +1801,8 @@ fn imp_execute(blk: u64) -> u64 {
 }
 
 // ---- in-block parallel execution --------------------------------------------
-// With TL_PAR=<n> in the environment (1 to 16, read at imp_init; TL_PAR_MIN
+// With TL_PAR=<n> in the environment (1 to 16, read at imp_init; without it
+// imp_px_dflt, which only the validator sets, a quarter of its CPUs; TL_PAR_MIN
 // the smallest block, default 128 txs), a verified block of that many txs
 // runs them speculatively in n worker processes forked after the block's
 // pre-execution, which see its state before its first tx: worker w takes
@@ -1884,6 +1885,7 @@ var imp_px_inv: u64;         // TL_PARX: records whose reads no longer matched
 // (exec_par_full). TL_PAR_BUILD (default 1): built blocks run in parallel
 // too, the committer skipping what sequential building skips.
 var imp_px_aff: u64;
+var imp_px_dflt: u64;       // TL_PAR's workers when the environment has no TL_PAR= (the validator sets it: val_glue vg_par_default)
 var imp_px_bld: u64;
 var imp_px_div: [u64; 16];  // committer: worker w left the committer's state
 var imp_px_dall: u64;       // committer: every worker did (a dead worker)
@@ -2319,7 +2321,7 @@ fn imp_px_init() -> u64 {
         }
         syscall6(3, fd, 0, 0, 0, 0, 0);
     }
-    let w = imp_px_getenv(b, n, bufaddr(imp_px_k1), 7, 0);
+    let w = imp_px_getenv(b, n, bufaddr(imp_px_k1), 7, imp_px_dflt);
     imp_px_min = imp_px_getenv(b, n, bufaddr(imp_px_k2), 11, 128);
     exec_par_canary(imp_px_getenv(b, n, bufaddr(imp_px_k3), 14, 0));
     imp_px_aff = imp_px_getenv(b, n, bufaddr(imp_px_k4), 11, 1);

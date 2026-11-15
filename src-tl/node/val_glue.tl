@@ -856,8 +856,35 @@ fn vg_vx_line(num: u64) -> u64 {
     return 0;
 }
 
+// TL_PAR's default in the validator (node/import.tl imp_px_dflt): a quarter
+// of the CPUs this process may run on (sched_getaffinity), so four
+// validators on one box split it, and none below eight CPUs, where two
+// workers lose to sequential verification. Built and verified blocks then
+// run on persistent TL_PAR workers (node/vpx.tl) without anyone setting
+// TL_PAR; TL_PAR=<n> in the environment still wins, TL_PAR=0 turns them off.
+var vg_cpu: [u8; 128];
+fn vg_par_default() -> u64 {
+    let nb = syscall6(204, 0, 128, bufaddr(vg_cpu), 0, 0, 0);
+    if slt(nb, 1) == 1 || nb > 128 {
+        return 0;
+    }
+    let nc = 0;
+    let i = 0;
+    while i < nb * 8 fuel 1024 {
+        nc = nc + ((load8(bufaddr(vg_cpu) + i / 8) >> (i % 8)) & 1);
+        i = i + 1;
+    }
+    let w = nc / 4;
+    if w < 2 {
+        w = 0;
+    }
+    imp_px_dflt = w;
+    return 0;
+}
+
 fn node_start(gen: u64) -> u64 {
     vg_tr_init();
+    vg_par_default();
     tempo_schemas();
     // the transport's ChaCha20-Poly1305 on generated code (crypto/chacha_jit.tl)
     cp_use_jit();
