@@ -224,6 +224,108 @@ fn sx_mem_init() -> u64 {
     return 0;
 }
 
+// Byte sizes of sx_mem_init's mappings (SX_NI * ..., as literals).
+const SX_DIGN = 262144;    // SX_NI * SX_W * SX_P * 32
+const SX_IDN = 128;        // SX_NI * 32
+const SX_JBN = 4194304;    // SX_NI * SX_JCAP
+const SX_TMPN = 256;
+const SX_OBN = 2048;       // SX_OBMAX * 32
+const SX_SAN = 1024;       // SX_NI * SX_ALT * 32
+const SX_CERTN = 65536;    // SX_NI * SX_W * SX_CMAX
+const SX_PKSN = 2048;      // SX_NI * SX_NMAX * 32
+
+// The mappings by their sizes (load and test; a use before sx_mem_init halts).
+@trusted("sx_dig is 0 or the SX_DIGN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_DIGN) fn sx_dig_m() -> u64 {
+    if sx_dig == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_dig;
+}
+
+@trusted("sx_findig is 0 or the SX_IDN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_IDN) fn sx_findig_m() -> u64 {
+    if sx_findig == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_findig;
+}
+
+@trusted("sx_jbuf is 0 or the SX_JBN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_JBN) fn sx_jbuf_m() -> u64 {
+    if sx_jbuf == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_jbuf;
+}
+
+@trusted("sx_tmp is 0 or the SX_TMPN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_TMPN) fn sx_tmp_m() -> u64 {
+    if sx_tmp == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_tmp;
+}
+
+@trusted("sx_ob_dig is 0 or the SX_OBN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_OBN) fn sx_ob_dig_m() -> u64 {
+    if sx_ob_dig == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_ob_dig;
+}
+
+@trusted("sx_fin_dig is 0 or the SX_OBN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_OBN) fn sx_fin_dig_m() -> u64 {
+    if sx_fin_dig == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_fin_dig;
+}
+
+@trusted("sx_mem is 0 or the SX_IDN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_IDN) fn sx_mem_m() -> u64 {
+    if sx_mem == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_mem;
+}
+
+@trusted("sx_anc_dig is 0 or the SX_IDN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_IDN) fn sx_anc_dig_m() -> u64 {
+    if sx_anc_dig == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_anc_dig;
+}
+
+@trusted("sa_dig is 0 or the SX_SAN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_SAN) fn sa_dig_m() -> u64 {
+    if sa_dig == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sa_dig;
+}
+
+@trusted("sx_cert is 0 or the SX_CERTN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_CERTN) fn sx_cert_m() -> u64 {
+    if sx_cert == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_cert;
+}
+
+@trusted("sx_pks is 0 or the SX_PKSN-byte mapping sx_mem_init made (its only assignment); halts on 0") @span(return, SX_PKSN) fn sx_pks_m() -> u64 {
+    if sx_pks == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return sx_pks;
+}
+
+// A digest of zeros for votes that carry none (nullify).
+var sx_zdig: [u8; 32];
+
 fn sx_select(i: u64) -> u64 {
     if i < SX_NI {
         sx_inst = i;
@@ -234,7 +336,7 @@ fn sx_select(i: u64) -> u64 {
     return 0;
 }
 
-@pre(n <= 4096) fn sx_copy(d: u64, s: u64, n: u64) -> u64 {
+@span(d, n, s, n) @pre(n <= 4096) fn sx_copy(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 4096 {
         mem_st8(d, n, i, mem_ld8(s, n, i) & 255);
@@ -243,7 +345,7 @@ fn sx_select(i: u64) -> u64 {
     return 0;
 }
 
-@pre(n <= 4096) fn sx_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) @pre(n <= 4096) fn sx_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 4096 {
         if mem_ld8(a, n, i) != mem_ld8(b, n, i) {
@@ -252,6 +354,15 @@ fn sx_select(i: u64) -> u64 {
         i = i + 1;
     }
     return 1;
+}
+
+// The len bytes at off inside b's m bytes.
+@trusted("b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them") @span(b, m, return, len) fn sx_win(b: u64, m: u64, off: u64, len: u64) -> u64 {
+    if off > m || len > m - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return b + off;
 }
 
 fn sx_f() -> u64 {
@@ -281,7 +392,7 @@ fn sx_quorum() -> u64 {
 }
 
 // commonware_utils::modulo: the bytes as a big-endian integer, mod n.
-@pre(len <= 64 && n != 0) fn sx_modulo(a: u64, len: u64, n: u64) -> u64 {
+@span(a, len) @pre(len <= 64 && n != 0) fn sx_modulo(a: u64, len: u64, n: u64) -> u64 {
     let r = 0;
     let i = 0;
     while i < len fuel 64 {
@@ -293,12 +404,13 @@ fn sx_quorum() -> u64 {
 
 // elector::Random::select_leader for a 48-byte seed signature, n < 2^32
 // (version SX_EL_V0 or SX_EL_V1).
-@pre(n != 0) fn sx_elect_seed(mode: u64, seed: u64, n: u64) -> u64 {
+@span(seed, SX_SEEDLEN) @pre(n != 0) fn sx_elect_seed(mode: u64, seed: u64, n: u64) -> u64 {
     if mode == SX_EL_V0 {
         return sx_modulo(seed, SX_SEEDLEN, n);
     }
-    sx_sha256(seed, SX_SEEDLEN, wadd(sx_tmp, 128));
-    return sx_modulo(wadd(sx_tmp, 128), 32, n);
+    let t = sx_tmp_m() + 128;
+    sx_sha256(seed, SX_SEEDLEN, t);
+    return sx_modulo(t, 32, n);
 }
 
 // crypto/sha256.tl is not checked yet.
@@ -346,8 +458,8 @@ fn sx_leader(v: u64) -> u64 {
     return 0;
 }
 
-fn sx_genesis() -> u64 {
-    return wadd(sx_mem, sx_inst * 32);
+@span(return, 32) fn sx_genesis() -> u64 {
+    return sx_mem_m() + sx_inst * 32;
 }
 
 // Slot of view v if it is in the window and holds v, else SX_W * SX_NI.
@@ -437,13 +549,13 @@ fn sx_claim(v: u64) -> u64 {
     return s;
 }
 
-@pre(s < 256 && k < SX_P) fn sx_pdig(s: u64, k: u64) -> u64 {
-    return wadd(sx_dig, (s * SX_P + k) * 32);
+@span(return, 32) @pre(s < 256 && k < SX_P) fn sx_pdig(s: u64, k: u64) -> u64 {
+    return sx_dig_m() + (s * SX_P + k) * 32;
 }
 
 // Proposal index (+1) of (parent, digest) in slot s, adding it if new;
 // 0 when the slot is full.
-@pre(s < SX_NS) fn sx_find_prop(s: u64, parent: u64, dig: u64, add: u64) -> u64 {
+@span(dig, 32) @pre(s < SX_NS) fn sx_find_prop(s: u64, parent: u64, dig: u64, add: u64) -> u64 {
     let k = 0;
     let np = sv_np[s];
     while k < np fuel SX_P {
@@ -553,7 +665,7 @@ fn sx_anc_journal() -> u64 {
     if n != sx_anc_jn[sx_inst] || a != sx_anc_ja[sx_inst] {
         sx_anc_jn[sx_inst] = n;
         sx_anc_ja[sx_inst] = a;
-        sx_journal(SX_ANCHOR, n, a, wadd(sx_anc_dig, sx_inst * 32));
+        sx_journal(SX_ANCHOR, n, a, sx_anc_dig_m() + sx_inst * 32);
     }
     return 0;
 }
@@ -563,7 +675,7 @@ fn sx_anc_reset() -> u64 {
     sx_anc_ja[sx_inst] = 0;
     sx_anc_v[sx_inst] = 0;
     sx_null_to[sx_inst] = 0;
-    sx_copy(wadd(sx_anc_dig, sx_inst * 32), sx_genesis(), 32);
+    sx_copy(sx_anc_dig_m() + sx_inst * 32, sx_genesis(), 32);
     let a = 0;
     while a < SX_ALT fuel SX_ALT {
         sa_ok[sx_inst * SX_ALT + a] = 0;
@@ -628,7 +740,7 @@ fn sx_alt_extend() -> u64 {
             }
             if sa_to[x] != sa_jto[x] && sa_jto[x] < sx_anc_v[sx_inst] {
                 sa_jto[x] = sa_to[x];
-                sx_journal(SX_ALTANC, sa_to[x], sa_v[x], wadd(sa_dig, x * 32));
+                sx_journal(SX_ALTANC, sa_to[x], sa_v[x], sa_dig_m() + x * 32);
             }
         }
         a = a + 1;
@@ -638,7 +750,7 @@ fn sx_alt_extend() -> u64 {
 
 // Add (or widen) the older anchor v (below the anchor) with digest dig and
 // run to; jto: its run as journaled already. 1 when held.
-@pre(v <= SX_VLIM && to <= SX_VLIM) fn sx_alt_add(v: u64, dig: u64, to: u64, jto: u64) -> u64 {
+@span(dig, 32) @pre(v <= SX_VLIM && to <= SX_VLIM) fn sx_alt_add(v: u64, dig: u64, to: u64, jto: u64) -> u64 {
     if v >= sx_anc_v[sx_inst] || v < sx_finv[sx_inst] {
         return 0;
     }
@@ -675,21 +787,21 @@ fn sx_alt_extend() -> u64 {
     sa_v[lo] = v;
     sa_to[lo] = to;
     sa_jto[lo] = jto;
-    sx_copy(wadd(sa_dig, lo * 32), dig, 32);
+    sx_copy(sa_dig_m() + lo * 32, dig, 32);
     return 1;
 }
 
 // The anchor moves to the notarized view v (above it): the previous anchor
 // and its run (journaled as the anchor) become an older anchor.
-@pre(v <= SX_VLIM) fn sx_anc_move(v: u64, dig: u64) -> u64 {
+@span(dig, 32) @pre(v <= SX_VLIM) fn sx_anc_move(v: u64, dig: u64) -> u64 {
     let a = sx_anc_v[sx_inst];
     let n = sx_null_to[sx_inst];
     sx_anc_v[sx_inst] = v;
     if v > n {
         sx_null_to[sx_inst] = v;
     }
-    sx_alt_add(a, wadd(sx_anc_dig, sx_inst * 32), n, sx_anc_jn[sx_inst]);
-    sx_copy(wadd(sx_anc_dig, sx_inst * 32), dig, 32);
+    sx_alt_add(a, sx_anc_dig_m() + sx_inst * 32, n, sx_anc_jn[sx_inst]);
+    sx_copy(sx_anc_dig_m() + sx_inst * 32, dig, 32);
     // runs that already reach the new anchor are journaled again so a
     // restart can join them to its run
     let i = 0;
@@ -697,7 +809,7 @@ fn sx_alt_extend() -> u64 {
         let x = sx_inst * SX_ALT + i;
         if sa_ok[x] == 1 && sa_to[x] >= v && sa_jto[x] < v {
             sa_jto[x] = sa_to[x];
-            sx_journal(SX_ALTANC, sa_to[x], sa_v[x], wadd(sa_dig, x * 32));
+            sx_journal(SX_ALTANC, sa_to[x], sa_v[x], sa_dig_m() + x * 32);
         }
         i = i + 1;
     }
@@ -705,7 +817,7 @@ fn sx_alt_extend() -> u64 {
 }
 
 // A notarized view below the anchor: an older anchor, journaled.
-@pre(v <= SX_VLIM) fn sx_anc_older(v: u64, dig: u64) -> u64 {
+@span(dig, 32) @pre(v <= SX_VLIM) fn sx_anc_older(v: u64, dig: u64) -> u64 {
     if v >= sx_anc_v[sx_inst] || sx_alt_find(v) < SX_NA {
         return 0;
     }
@@ -754,7 +866,7 @@ fn sx_anc_extend() -> u64 {
 // A verified certificate moves the anchor even when its view is out of the
 // window (a node catching up fetches the nullifications it missed); a
 // notarization below the anchor adds an older anchor at any distance.
-@pre(v <= SX_VLIM) fn sx_anc_cert(kind: VoteKind, v: u64, dig: u64) -> u64 {
+@span(dig, 32) @pre(v <= SX_VLIM) fn sx_anc_cert(kind: VoteKind, v: u64, dig: u64) -> u64 {
     if kind == VoteKind.Nullify {
         if v == sx_null_to[sx_inst] + 1 {
             sx_null_to[sx_inst] = v;
@@ -940,34 +1052,36 @@ fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
 
 // The epoch's participants of instance i: n 32-byte ed25519 public keys at
 // pks, in commonware's participant order (sorted keys: the elector's index).
-fn sx_participants(i: u64, pks: u64, n: u64) -> u64 {
+// nb = 32 * n: the keys' bytes.
+@span(pks, nb) fn sx_participants(i: u64, pks: u64, nb: u64) -> u64 {
     sx_mem_init();
     if i >= SX_NI {
         rt_fatal(70);
         return 0;
     }
-    if n > SX_NMAX {
+    let n = nb / 32;
+    if n > SX_NMAX || nb != n * 32 {
         return 0;
     }
-    sx_copy(wadd(sx_pks, i * SX_NMAX * 32), pks, n * 32);
+    sx_copy(sx_pks_m() + i * SX_NMAX * 32, pks, nb);
     sx_npks[i] = n;
     return 1;
 }
 
 // Participant i's key (32 bytes) of the selected instance at out: 1, or 0
 // when i is not in the table.
-fn sx_participant_pk(i: u64, out: u64) -> u64 {
+@span(out, 32) fn sx_participant_pk(i: u64, out: u64) -> u64 {
     let np = sx_npks[sx_inst];
     if i >= np {
         return 0;
     }
-    sx_copy(out, wadd(sx_pks, (sx_inst * SX_NMAX + i) * 32), 32);
+    sx_copy(out, sx_pks_m() + (sx_inst * SX_NMAX + i) * 32, 32);
     return 1;
 }
 
 // --- journal and outbound -------------------------------------------------
 
-fn sx_put64(a: u64, v: u64) -> u64 {
+@span(a, 8) fn sx_put64(a: u64, v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         mem_st8(a, 8, i, (v >> (8 * i)) & 255);
@@ -976,7 +1090,7 @@ fn sx_put64(a: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn sx_get64(a: u64) -> u64 {
+@span(a, 8) fn sx_get64(a: u64) -> u64 {
     let v = 0;
     let j = 0;
     while j < 8 fuel 8 {
@@ -1017,7 +1131,7 @@ fn sx_get64(a: u64) -> u64 {
 var sx_quiet: u64;
 
 // Journal record (SX_JREC bytes): kind, epoch, view, parent, digest.
-fn sx_journal(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
+@span(dig, 32) fn sx_journal(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
     if sx_quiet == 1 {
         return 1;
     }
@@ -1026,7 +1140,7 @@ fn sx_journal(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
         sx_fault(SX_F_FULL);
         return 0;
     }
-    let a = wadd(sx_jbuf, sx_inst * SX_JCAP + j);
+    let a = sx_jbuf_m() + sx_inst * SX_JCAP + j;
     sx_jrec(a, kind, v, parent, dig);
     if sx_mutant != SXM_NO_JOURNAL {
         sx_jlen[sx_inst] = j + SX_JREC;
@@ -1035,24 +1149,17 @@ fn sx_journal(kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
     return 1;
 }
 
-fn sx_jrec(a: u64, kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
+// dig: 32 bytes (sx_zdig for a vote without a digest).
+@span(a, SX_JREC, dig, 32) fn sx_jrec(a: u64, kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
     sx_put64(a, kind);
-    sx_put64(wadd(a, 8), sx_epoch[sx_inst]);
-    sx_put64(wadd(a, 16), v);
-    sx_put64(wadd(a, 24), parent);
-    if dig != 0 {
-        sx_copy(wadd(a, 32), dig, 32);
-    } else {
-        let i = 0;
-        while i < 32 fuel 32 {
-            mem_st8(wadd(a, 32), 32, i, 0);
-            i = i + 1;
-        }
-    }
+    sx_put64(a + 8, sx_epoch[sx_inst]);
+    sx_put64(a + 16, v);
+    sx_put64(a + 24, parent);
+    sx_copy(a + 32, dig, 32);
     return 0;
 }
 
-fn sx_emit(kind: VoteKind, v: u64, parent: u64, dig: u64) -> u64 {
+@span(dig, 32) fn sx_emit(kind: VoteKind, v: u64, parent: u64, dig: u64) -> u64 {
     if sx_journal(kind, v, parent, dig) == 0 {
         return 0;
     }
@@ -1063,7 +1170,8 @@ fn sx_emit(kind: VoteKind, v: u64, parent: u64, dig: u64) -> u64 {
 }
 
 // Outbound only (re = 1: a retransmission of a journaled vote).
-fn sx_queue(kind: VoteKind, v: u64, parent: u64, dig: u64, re: u64) -> u64 {
+// dig: 32 bytes, kept unless kind is VoteKind.Nullify (which passes sx_zdig).
+@span(dig, 32) fn sx_queue(kind: VoteKind, v: u64, parent: u64, dig: u64, re: u64) -> u64 {
     let o = sx_ob_n;
     if o >= SX_OBMAX {
         return 0;
@@ -1072,8 +1180,8 @@ fn sx_queue(kind: VoteKind, v: u64, parent: u64, dig: u64, re: u64) -> u64 {
     sx_ob_kind[o] = kind;
     sx_ob_view[o] = v;
     sx_ob_parent[o] = parent;
-    if dig != 0 {
-        sx_copy(wadd(sx_ob_dig, o * 32), dig, 32);
+    if kind != VoteKind.Nullify {
+        sx_copy(sx_ob_dig_m() + o * 32, dig, 32);
     }
     sx_ob_n = o + 1;
     return 1;
@@ -1124,7 +1232,7 @@ fn sx_enter(v: u64) -> u64 {
     } else {
         rt_fatal(70);
     }
-    sx_emit(VoteKind.Nullify, sv_view[s], 0, 0);
+    sx_emit(VoteKind.Nullify, sv_view[s], 0, sx_zdig);
     return 1;
 }
 
@@ -1219,11 +1327,12 @@ fn sx_enter(v: u64) -> u64 {
         return 0;
     }
     sx_set_hook(v, pv, sx_me[sx_inst]);
-    if sx_node_propose(pd, v, sx_now[sx_inst], sx_tmp) != 1 {
+    let t = sx_tmp_m();
+    if sx_node_propose(pd, v, sx_now[sx_inst], t) != 1 {
         return 0;
     }
     sx_proposed[sx_inst] = v;
-    let k1 = sx_find_prop(s, pv, sx_tmp, 1);
+    let k1 = sx_find_prop(s, pv, t, 1);
     if k1 > SX_P {
         return 0;
     }
@@ -1280,7 +1389,7 @@ fn sx_report(v: u64) -> u64 {
         let fi = sx_fin_n;
         if fi < SX_OBMAX {
             sx_fin_view[fi] = sv_view[ps];
-            sx_copy(wadd(sx_fin_dig, fi * 32), wadd(sx_dig, pi * 32), 32);
+            sx_copy(sx_fin_dig_m() + fi * 32, sx_dig_m() + pi * 32, 32);
             let ca = 0;
             let cl = 0;
             if ps == s && sv_certlen[s] != 0 {
@@ -1298,7 +1407,7 @@ fn sx_report(v: u64) -> u64 {
     sx_reported[sx_inst] = v;
     let cf = sv_cfin[s];
     if cf != 0 {
-        sx_copy(wadd(sx_findig, sx_inst * 32), sx_pdig(s, cf - 1), 32);
+        sx_copy(sx_findig_m() + sx_inst * 32, sx_pdig(s, cf - 1), 32);
     }
     if vs > sx_finv[sx_inst] {
         sx_finv[sx_inst] = vs;
@@ -1439,7 +1548,7 @@ fn sx_begin(now: u64) -> u64 {
 // A vote that already passed signature verification. kind is VoteKind.Notarize,
 // VoteKind.Nullify or VoteKind.Finalize; parent and dig are ignored for nullify.
 // Returns the number of outbound votes (in sx_ob_*).
-@run fn sx_on_vote(now: u64, kind: VoteKind, signer: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
+@span(dig, 32) @run fn sx_on_vote(now: u64, kind: VoteKind, signer: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1504,7 +1613,7 @@ fn sx_begin(now: u64) -> u64 {
 
 // The leader of view v + 1 from view v's seed signature (48 bytes at seed),
 // for the Random electors; the first seed of a view wins (they are equal).
-fn sx_seed(v: u64, seed: u64) -> u64 {
+@span(seed, SX_SEEDLEN) fn sx_seed(v: u64, seed: u64) -> u64 {
     if sx_elect[sx_inst] == SX_EL_RR {
         return 0;
     }
@@ -1533,7 +1642,7 @@ fn sx_seed(v: u64, seed: u64) -> u64 {
 // with its commonware-encoded bytes (cert, certlen; cert = 0 when the caller
 // has none). The bytes end with the seed signature, which sets the leader
 // of view v + 1; a finalization's bytes are kept for node_finalized.
-@run fn sx_on_cert(now: u64, kind: VoteKind, epoch: u64, v: u64, parent: u64, dig: u64, cert: u64, certlen: u64) -> u64 {
+@span(dig, 32, cert, certlen) @run fn sx_on_cert(now: u64, kind: VoteKind, epoch: u64, v: u64, parent: u64, dig: u64, cert: u64, certlen: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1580,7 +1689,7 @@ fn sx_seed(v: u64, seed: u64) -> u64 {
             sv_cfin[s] = k1;
         }
         if kind == VoteKind.Finalize && cert != 0 && certlen <= SX_CMAX && sv_certlen[s] == 0 && sv_cfin[s] == k1 {
-            sx_copy(wadd(sx_cert, s * SX_CMAX), cert, certlen);
+            sx_copy(sx_cert_m() + s * SX_CMAX, cert, certlen);
             sv_certlen[s] = certlen;
         }
     }
@@ -1588,7 +1697,7 @@ fn sx_seed(v: u64, seed: u64) -> u64 {
         sx_anc_update(s);
     }
     if cert != 0 && certlen >= SX_SEED2 {
-        sx_seed(v, wadd(cert, certlen - SX_SEEDLEN));
+        sx_seed(v, sx_win(cert, certlen, certlen - SX_SEEDLEN, SX_SEEDLEN));
     }
     sx_step();
     return sx_ob_n;
@@ -1597,7 +1706,7 @@ fn sx_seed(v: u64, seed: u64) -> u64 {
 // A seed signature of view v (48 bytes) the node recovered from 2f+1 votes'
 // partial seed signatures (commonware's batcher does this when it builds a
 // certificate): sets the leader of view v + 1.
-@run fn sx_on_seed(now: u64, v: u64, seed: u64) -> u64 {
+@span(seed, SX_SEEDLEN) @run fn sx_on_seed(now: u64, v: u64, seed: u64) -> u64 {
     sx_begin(now);
     sx_seed(v, seed);
     sx_step();
@@ -1619,7 +1728,7 @@ fn sx_seed(v: u64, seed: u64) -> u64 {
         sx_queue(VoteKind.Notarize, sv_view[s], sp_parent[s * SX_P + k1 - 1], sx_pdig(s, k1 - 1), 1);
     }
     if sv_mynull[s] != 0 {
-        sx_queue(VoteKind.Nullify, sv_view[s], 0, 0, 1);
+        sx_queue(VoteKind.Nullify, sv_view[s], 0, sx_zdig, 1);
     }
     k1 = sv_myfin[s];
     if k1 != 0 {
@@ -1693,7 +1802,7 @@ fn sx_reset_state() -> u64 {
 
 // Configure instance i: n validators, own index me (n for an observer),
 // passive (1 = never vote), epoch, leader offset, timeout, 32-byte genesis.
-fn sx_init(i: u64, n: u64, me: u64, passive: u64, epoch: u64, loff: u64, tmo: u64, genesis: u64) -> u64 {
+@span(genesis, 32) fn sx_init(i: u64, n: u64, me: u64, passive: u64, epoch: u64, loff: u64, tmo: u64, genesis: u64) -> u64 {
     sx_mem_init();
     if i >= SX_NI || n > SX_NMAX {
         rt_fatal(70);
@@ -1711,7 +1820,7 @@ fn sx_init(i: u64, n: u64, me: u64, passive: u64, epoch: u64, loff: u64, tmo: u6
     sx_jlen[i] = 0;
     sx_fin_total[i] = 0;
     sx_copy(sx_genesis(), genesis, 32);
-    sx_copy(wadd(sx_findig, i * 32), genesis, 32);
+    sx_copy(sx_findig_m() + i * 32, genesis, 32);
     sx_reset_state();
     sx_ob_n = 0;
     sx_fin_n = 0;
@@ -1748,7 +1857,7 @@ fn sx_restore(now: u64) -> u64 {
     let r = 1;
     let j = 0;
     let jq = 0;
-    let base = wadd(sx_jbuf, sx_inst * SX_JCAP);
+    let base = sx_jbuf_m() + sx_inst * SX_JCAP;
     let jl = sx_jlen[sx_inst];
     // The journal holds at most SX_JCAP bytes: past it the old loops ran
     // out of fuel (trapped).
@@ -1759,10 +1868,15 @@ fn sx_restore(now: u64) -> u64 {
     let ep = sx_epoch[sx_inst];
     jq = 0;
     while j < jl && jq < SX_JNREC fuel 16384 {
-        let a = wadd(base, j);
-        let kind = sx_get64(a);
-        let v = sx_get64(wadd(a, 16));
-        if sx_get64(wadd(a, 8)) != ep {
+        // Records lie at multiples of SX_JREC below jl <= SX_JCAP.
+        if j > SX_JLAST {
+            rt_fatal(70);
+            return 0;
+        }
+        let ra = base + j;
+        let kind = sx_get64(ra);
+        let v = sx_get64(ra + 16);
+        if sx_get64(ra + 8) != ep {
             kind = SX_ANCHOR + 1;
             v = 0;
         }
@@ -1780,14 +1894,14 @@ fn sx_restore(now: u64) -> u64 {
             c = 0;
             if v >= sx_null_to[sx_inst] && v < SX_VLIM {
                 sx_null_to[sx_inst] = v;
-                let av = sx_get64(wadd(a, 24));
+                let av = sx_get64(ra + 24);
                 // Never clamped: the journal holds anchors below SX_VLIM.
                 if av <= SX_VLIM {
                     sx_anc_v[sx_inst] = av;
                 } else {
                     rt_fatal(70);
                 }
-                sx_copy(wadd(sx_anc_dig, sx_inst * 32), wadd(a, 32), 32);
+                sx_copy(sx_anc_dig_m() + sx_inst * 32, ra + 32, 32);
                 sx_anc_jn[sx_inst] = v;
                 sx_anc_ja[sx_inst] = sx_anc_v[sx_inst];
             }
@@ -1807,14 +1921,19 @@ fn sx_restore(now: u64) -> u64 {
     j = 0;
     jq = 0;
     while j < jl && jq < SX_JNREC fuel 16384 {
-        let a = wadd(base, j);
-        let kind = sx_get64(a);
-        let v = sx_get64(wadd(a, 16));
-        if sx_get64(wadd(a, 8)) == ep && (kind == SX_ANCHOR || kind == SX_ALTANC) && v < SX_VLIM {
-            let av = sx_get64(wadd(a, 24));
+        // Records lie at multiples of SX_JREC below jl <= SX_JCAP.
+        if j > SX_JLAST {
+            rt_fatal(70);
+            return 0;
+        }
+        let rb = base + j;
+        let kind = sx_get64(rb);
+        let v = sx_get64(rb + 16);
+        if sx_get64(rb + 8) == ep && (kind == SX_ANCHOR || kind == SX_ALTANC) && v < SX_VLIM {
+            let av = sx_get64(rb + 24);
             // av > SX_VLIM: sx_alt_add returned 0 (av >= the anchor's view)
             if av <= SX_VLIM {
-                sx_alt_add(av, wadd(a, 32), v, v);
+                sx_alt_add(av, rb + 32, v, v);
             }
         }
         j = j + SX_JREC;
@@ -1838,12 +1957,17 @@ fn sx_restore(now: u64) -> u64 {
     j = 0;
     jq = 0;
     while j < jl && jq < SX_JNREC fuel 16384 {
-        let a = wadd(base, j);
-        let kind = sx_get64(a);
-        let v = sx_get64(wadd(a, 16));
-        let parent = sx_get64(wadd(a, 24));
+        // Records lie at multiples of SX_JREC below jl <= SX_JCAP.
+        if j > SX_JLAST {
+            rt_fatal(70);
+            return 0;
+        }
+        let rc = base + j;
+        let kind = sx_get64(rc);
+        let v = sx_get64(rc + 16);
+        let parent = sx_get64(rc + 24);
         let s = SX_W * SX_NI;
-        if sx_get64(wadd(a, 8)) != ep {
+        if sx_get64(rc + 8) != ep {
             kind = SX_ANCHOR;
         } else {
             s = sx_claim(v);
@@ -1860,7 +1984,7 @@ fn sx_restore(now: u64) -> u64 {
                     rt_fatal(70);
                 }
             } else {
-                let k1 = sx_find_prop(s, parent, wadd(a, 32), 1);
+                let k1 = sx_find_prop(s, parent, rc + 32, 1);
                 if k1 != 0 && k1 <= SX_P {
                     if kind == VoteKind.Notarize {
                         sv_mynotar[s] = k1;
@@ -1900,7 +2024,7 @@ fn sx_compact(i: u64, v0: u64) -> u64 {
         return 0;
     }
     sx_select(i);
-    let base = wadd(sx_jbuf, i * SX_JCAP);
+    let base = sx_jbuf_m() + i * SX_JCAP;
     let jl = sx_jlen[i];
     // The journal holds at most SX_JCAP bytes: past it the old loops ran
     // out of fuel (trapped).
@@ -1912,12 +2036,18 @@ fn sx_compact(i: u64, v0: u64) -> u64 {
     let j = 0;
     let jq = 0;
     while j < jl && jq < SX_JNREC fuel 16384 {
-        let kind = sx_get64(wadd(base, j));
-        if kind != SX_ANCHOR && kind != SX_ALTANC && sx_get64(wadd(base, j + 16)) >= v0 {
+        // Records lie at multiples of SX_JREC below jl <= SX_JCAP.
+        if j > SX_JLAST {
+            rt_fatal(70);
+            return 0;
+        }
+        let ja = base + j;
+        let kind = sx_get64(ja);
+        if kind != SX_ANCHOR && kind != SX_ALTANC && sx_get64(ja + 16) >= v0 {
             // Always taken: w <= j < jl.
             if w <= SX_JLAST {
                 if w != j {
-                    sx_copy(wadd(base, w), wadd(base, j), SX_JREC);
+                    sx_copy(base + w, ja, SX_JREC);
                 }
                 w = w + SX_JREC;
             }
@@ -1927,7 +2057,7 @@ fn sx_compact(i: u64, v0: u64) -> u64 {
     }
     // The journal has room for the anchor records (never full here).
     if w <= SX_JLAST {
-        sx_jrec(wadd(base, w), SX_ANCHOR, sx_null_to[i], sx_anc_v[i], wadd(sx_anc_dig, i * 32));
+        sx_jrec(base + w, SX_ANCHOR, sx_null_to[i], sx_anc_v[i], sx_anc_dig_m() + i * 32);
         w = w + SX_JREC;
     } else {
         rt_fatal(70);
@@ -1939,7 +2069,7 @@ fn sx_compact(i: u64, v0: u64) -> u64 {
         let x = i * SX_ALT + a;
         if sa_ok[x] == 1 && sa_v[x] >= sx_finv[i] {
             if w <= SX_JLAST {
-                sx_jrec(wadd(base, w), SX_ALTANC, sa_to[x], sa_v[x], wadd(sa_dig, x * 32));
+                sx_jrec(base + w, SX_ALTANC, sa_to[x], sa_v[x], sa_dig_m() + x * 32);
                 sa_jto[x] = sa_to[x];
                 w = w + SX_JREC;
             } else {
