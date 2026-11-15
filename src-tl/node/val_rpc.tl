@@ -305,6 +305,27 @@ fn pl_rec_take(h32: u64, out20: u64) -> u64 {
     return load64(j + 24);
 }
 
+// The builder's sender cache (node/mempool.tl sc_*) for pl_admit: the
+// sender it holds for hash h32 into out20 (IF_OK), else 99; and a sender
+// pl_admit found for decoded tx t (with the keychain fields recover_sender
+// left, for a 0x76 one), kept for the mempool entry's classification.
+fn pl_sc_take(h32: u64, out20: u64) -> u64 {
+    let e = sc_get(h32);
+    if e == 0 {
+        return 99;
+    }
+    mem_copy(out20, e + 32, 20);
+    return IF_OK;
+}
+
+fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
+    let kc = 0;
+    if TxType(po[t]) == TxType.Tempo && sg_user != 0 {
+        kc = 1;
+    }
+    return sc_put(h32, from20, kc, sg_prim, sh_buf + 64);
+}
+
 // 1 when the mempool dropped or refused a transaction since the last call
 // (strikes, time to live, a full ring, one it could not decode): node/
 // rpc_pool.tl then offers its pending entries again after the block.

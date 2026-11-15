@@ -34,6 +34,33 @@ fn ecrecover_address(v: u64) -> u64 {
     return 1;
 }
 
+// ecrecover_address over secp256k1.tl's batch: ecb_in's n entries (hash ||
+// r || s || recid) recovered at once (ec_recover_batch), each recovered
+// key's address at ecb_addr + 20 i. Returns how many recovered (ecb_ok).
+var ecb_addr: [u8; 5120];
+
+fn ecrecover_address_batch(n: u64) -> u64 {
+    let got = ec_recover_batch(n);
+    let i = 0;
+    while i < n && i < EB_MAX fuel EB_MAX {
+        if ecb_ok[i] == 1 {
+            let k = 0;
+            while k < 64 fuel 64 {
+                kmsg[k] = ecb_out[64 * i + k];
+                k = k + 1;
+            }
+            keccak256_buf(0, 64);
+            k = 0;
+            while k < 20 fuel 20 {
+                ecb_addr[20 * i + k] = kout[12 + k];
+                k = k + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return got;
+}
+
 // ---- the ecrecover precompile (address 0x01) ----
 //
 // Input: up to 128 bytes hash || v || r || s, right-padded with zeros

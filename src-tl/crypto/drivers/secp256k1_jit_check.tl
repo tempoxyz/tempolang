@@ -387,9 +387,11 @@ fn sjc_recover(n: u64) -> u64 {
 
 // ecrecover where the generated shamir loop meets an addition with h = 0
 // below its first digit position and hands it back: R = +-32 G (r = x(32 G),
-// whose y is odd: v 28 is 32 G, v 27 is -32 G), u1 = 2^10 (+ 1), u2 = 2^5, so
+// whose y is odd: v 28 is 32 G, v 27 is -32 G), u1 = 2^10, u2 = 2^5 (+ 1), so
 // the accumulator is 32 G at position 5 when R is added: a doubling (Q =
-// 2048 G) and infinity (Q = G). Each must reach the hand-back.
+// 2048 G) and infinity (Q = -32 G, R's low digit added after it). u1 has
+// one digit whatever the G window (8, or 12 with the large table). Each
+// must reach the hand-back.
 fn sjc_bail() -> u64 {
     sk_init();
     skf[EC_R * 8 + 0] = 0x07143e65;
@@ -410,10 +412,10 @@ fn sjc_bail() -> u64 {
             skf[t * 8 + j] = 0;
             j = j + 1;
         }
-        skf[t * 8] = 1024 + c;
+        skf[t * 8] = 1024;
         ct_sc_mul(zs, t, EC_R);
         ct_sc_sub(zs, SK_ZERO, zs);
-        skf[t * 8] = 32;
+        skf[t * 8] = 32 + c;
         ct_sc_mul(ss, t, EC_R);
         sjc_store_in(zs, 0);
         sjc_store_in(EC_R, 32);
