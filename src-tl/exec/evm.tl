@@ -210,12 +210,12 @@ fn ev_pc_add(n: u64) -> u64 {
 
 // Byte i of the n-byte buffer at p (code, a JUMPDEST map, memory,
 // scratch), halting past n as an array index would.
-@trusted("raw load of byte i of the n-byte buffer at p; halts past n") fn ev_ld8(p: u64, n: u64, i: u64) -> u64 {
+@trusted("raw load of byte i of the n-byte buffer at p; halts past n") @span(p, n) fn ev_ld8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); }
     return load8(p + i);
 }
 
-@trusted("raw store of byte i of the n-byte buffer at p; halts past n or for v > 255") fn ev_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@trusted("raw store of byte i of the n-byte buffer at p; halts past n or for v > 255") @span(p, n) fn ev_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 { rt_fatal(99); }
     store8(p + i, v);
     return 0;
