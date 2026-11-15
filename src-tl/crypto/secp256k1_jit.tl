@@ -239,8 +239,15 @@ fn kj_copym(dbase: u64, ddisp: u64, abase: u64, adisp: u64) -> u64 {
     return kj_copym(KJ_RBX, kj_ds(d), KJ_RBX, kj_ds(a));
 }
 
-// d = a + b mod p: s = a + b (carry c); s + 2^32 + 977 when c or that sum
-// carries (s + 2^256 c >= p).
+// Operands and results inside the generated entries are lazy: below 2^256
+// and congruent mod p, not necessarily below p (the products skip their
+// final subtraction of p). kj_canon reduces a slot fully; every entry
+// reduces what it leaves for the tl0 code, and kj_bail tests h = 0 as h = 0
+// or h = p.
+
+// d = a + b mod p (lazy): s = a + b, a carry out adds 2^32 + 977 (2^256 mod
+// p); a second carry leaves s below 2^32 + 977, which takes it once more
+// without a carry.
 @slots(k6v, d, a, b) fn kj_add(d: u64, a: u64, b: u64) -> u64 {
     kj_load4(a);
     kj_m(KJ_OADD + 2, KJ_R8, KJ_RBX, kj_ds(b));
@@ -248,24 +255,20 @@ fn kj_copym(dbase: u64, ddisp: u64, abase: u64, adisp: u64) -> u64 {
     kj_m(KJ_OADC + 2, KJ_R8 + 2, KJ_RBX, kj_ds(b) + 16);
     kj_m(KJ_OADC + 2, KJ_R8 + 3, KJ_RBX, kj_ds(b) + 24);
     kj_rr(KJ_OSBB, KJ_RAX, KJ_RAX);
-    kj_rr(KJ_OMOV, KJ_R12, KJ_R8);
-    kj_rr(KJ_OADD, KJ_R12, KJ_RBP);
-    kj_rr(KJ_OMOV, KJ_R13, KJ_R8 + 1);
-    kj_i8(2, KJ_R13, 0);
-    kj_rr(KJ_OMOV, KJ_R14, KJ_R8 + 2);
-    kj_i8(2, KJ_R14, 0);
-    kj_rr(KJ_OMOV, KJ_R15, KJ_R8 + 3);
-    kj_i8(2, KJ_R15, 0);
-    kj_rr(KJ_OSBB, KJ_RDX, KJ_RDX);
-    kj_rr(KJ_OOR, KJ_RAX, KJ_RDX);
-    kj_cmov(KJ_CC_NZ, KJ_R8, KJ_R12);
-    kj_cmov(KJ_CC_NZ, KJ_R8 + 1, KJ_R13);
-    kj_cmov(KJ_CC_NZ, KJ_R8 + 2, KJ_R14);
-    kj_cmov(KJ_CC_NZ, KJ_R8 + 3, KJ_R15);
+    kj_rr(KJ_OAND, KJ_RAX, KJ_RBP);
+    kj_rr(KJ_OADD, KJ_R8, KJ_RAX);
+    kj_i8(2, KJ_R8 + 1, 0);
+    kj_i8(2, KJ_R8 + 2, 0);
+    kj_i8(2, KJ_R8 + 3, 0);
+    kj_rr(KJ_OSBB, KJ_RAX, KJ_RAX);
+    kj_rr(KJ_OAND, KJ_RAX, KJ_RBP);
+    kj_rr(KJ_OADD, KJ_R8, KJ_RAX);
     return kj_store4(d);
 }
 
-// d = a - b mod p: a borrow subtracts 2^32 + 977 (adds p mod 2^256).
+// d = a - b mod p (lazy): a borrow subtracts 2^32 + 977 (adds p mod 2^256);
+// a second borrow leaves at least 2^256 - 2^32 - 977, which takes it once
+// more without a borrow.
 @slots(k6v, d, a, b) fn kj_sub(d: u64, a: u64, b: u64) -> u64 {
     kj_load4(a);
     kj_m(KJ_OSUB + 2, KJ_R8, KJ_RBX, kj_ds(b));
@@ -278,6 +281,9 @@ fn kj_copym(dbase: u64, ddisp: u64, abase: u64, adisp: u64) -> u64 {
     kj_i8(3, KJ_R8 + 1, 0);
     kj_i8(3, KJ_R8 + 2, 0);
     kj_i8(3, KJ_R8 + 3, 0);
+    kj_rr(KJ_OSBB, KJ_RAX, KJ_RAX);
+    kj_rr(KJ_OAND, KJ_RAX, KJ_RBP);
+    kj_rr(KJ_OSUB, KJ_R8, KJ_RAX);
     return kj_store4(d);
 }
 
@@ -309,8 +315,9 @@ fn kj_acc(c: u64, k: u64) -> u64 {
     return 0;
 }
 
-// The 512-bit product in r8..r15 -> fully reduced at [rdi] (rcx scratch).
-fn kj_reduce() -> u64 {
+// The 512-bit product in r8..r15 -> [rdi], below 2^256 (fully reduced when
+// canon) (rcx scratch).
+fn kj_reduce(canon: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
         kj_rr(KJ_OMOV, KJ_RAX, KJ_RBP);
@@ -331,12 +338,13 @@ fn kj_reduce() -> u64 {
     kj_rr(KJ_OADC, KJ_R8 + 1, KJ_RDX);
     kj_i8(2, KJ_R8 + 2, 0);
     kj_i8(2, KJ_R8 + 3, 0);
-    return kj_reduce_tail();
+    return kj_reduce_tail(canon);
 }
 
-// After the second fold (carry out in CF): to the fully reduced value at
-// [rdi], then ret.
-fn kj_reduce_tail() -> u64 {
+// After the second fold (carry out in CF): to a value below 2^256 at [rdi]
+// (lazy, canon 0: congruent mod p, maybe in [p, 2^256)) or the fully
+// reduced one (canon 1), then ret.
+fn kj_reduce_tail(canon: u64) -> u64 {
     // a carry out leaves a small value: add 2^32 + 977 once more
     kj_rr(KJ_OSBB, KJ_RAX, KJ_RAX);
     kj_rr(KJ_OAND, KJ_RAX, KJ_RBP);
@@ -344,7 +352,20 @@ fn kj_reduce_tail() -> u64 {
     kj_i8(2, KJ_R8 + 1, 0);
     kj_i8(2, KJ_R8 + 2, 0);
     kj_i8(2, KJ_R8 + 3, 0);
-    // >= p: take value + 2^32 + 977 mod 2^256
+    if canon == 1 {
+        kj_canon_r();
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        kj_m(KJ_OMOV, KJ_R8 + i, KJ_RDI, 8 * i);
+        i = i + 1;
+    }
+    return xj_asm_ret();
+}
+
+// r8..r11 (below 2^256) -> fully reduced: >= p takes value + 2^32 + 977
+// mod 2^256 (r12..r15 scratch, rbp = 2^32 + 977).
+fn kj_canon_r() -> u64 {
     kj_rr(KJ_OMOV, KJ_R12, KJ_R8);
     kj_rr(KJ_OADD, KJ_R12, KJ_RBP);
     kj_rr(KJ_OMOV, KJ_R13, KJ_R8 + 1);
@@ -356,17 +377,42 @@ fn kj_reduce_tail() -> u64 {
     kj_cmov(KJ_CC_C, KJ_R8, KJ_R12);
     kj_cmov(KJ_CC_C, KJ_R8 + 1, KJ_R13);
     kj_cmov(KJ_CC_C, KJ_R8 + 2, KJ_R14);
-    kj_cmov(KJ_CC_C, KJ_R8 + 3, KJ_R15);
+    return kj_cmov(KJ_CC_C, KJ_R8 + 3, KJ_R15);
+}
+
+// The value at [base + disp] (below 2^256) fully reduced in place (r8..r15
+// scratch, rbp = 2^32 + 977).
+fn kj_canon_m(base: u64, disp: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
-        kj_m(KJ_OMOV, KJ_R8 + i, KJ_RDI, 8 * i);
+        kj_m(KJ_OMOV + 2, KJ_R8 + i, base, disp + 8 * i);
         i = i + 1;
     }
-    return xj_asm_ret();
+    kj_canon_r();
+    i = 0;
+    while i < 4 fuel 4 {
+        kj_m(KJ_OMOV, KJ_R8 + i, base, disp + 8 * i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@slots(k6v, a) fn kj_canon(a: u64) -> u64 {
+    return kj_canon_m(KJ_RBX, kj_ds(a));
+}
+
+// Slots a..a+n-1 fully reduced.
+@slots(k6v, a) fn kj_canon_n(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 64 {
+        kj_canon(a + i);
+        i = i + 1;
+    }
+    return 0;
 }
 
 // KJ_MUL (sq 0) and KJ_SQR (sq 1, cross products added twice).
-fn kj_gen_mul(sq: u64) -> u64 {
+fn kj_gen_mul(sq: u64, canon: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         kj_zero(KJ_R8 + i);
@@ -397,7 +443,7 @@ fn kj_gen_mul(sq: u64) -> u64 {
         }
         c = c + 1;
     }
-    return kj_reduce();
+    return kj_reduce(canon);
 }
 
 // ---- BMI2 / ADX forms (mulx, adcx, adox), used when cpuid has both ----
@@ -439,10 +485,10 @@ fn kj_adox(dst: u64, src: u64) -> u64 {
     return kj_adx(0xf3, dst, src);
 }
 
-// The 512-bit product in r8..r15 -> fully reduced at [rdi], with mulx and
+// The 512-bit product in r8..r15 -> [rdi] as kj_reduce, with mulx and
 // two carry chains (rbp is reloaded with 2^32 + 977; rax, rcx, rdx and
 // r12..r15 are scratch).
-fn kj_reducex() -> u64 {
+fn kj_reducex(canon: u64) -> u64 {
     kj_movi(KJ_RBP, K6_C);
     kj_rr(KJ_OMOV, KJ_RDX, KJ_RBP);
     kj_zero(KJ_RAX);
@@ -464,12 +510,12 @@ fn kj_reducex() -> u64 {
     kj_rr(KJ_OADC, KJ_R8 + 1, KJ_RCX);
     kj_i8(2, KJ_R8 + 2, 0);
     kj_i8(2, KJ_R8 + 3, 0);
-    return kj_reduce_tail();
+    return kj_reduce_tail(canon);
 }
 
 // KJ_MUL (sq 0: four mulx rows, adcx / adox chains) and KJ_SQR (sq 1: the
 // six cross products, doubled, plus the four squares) on BMI2 / ADX.
-fn kj_gen_mulx(sq: u64) -> u64 {
+fn kj_gen_mulx(sq: u64, canon: u64) -> u64 {
     let i = 0;
     if sq == 0 {
         kj_m(KJ_OMOV + 2, KJ_RDX, KJ_RCX, 0);
@@ -499,7 +545,7 @@ fn kj_gen_mulx(sq: u64) -> u64 {
             kj_i8(2, KJ_R12 + i, 0);
             i = i + 1;
         }
-        return kj_reducex();
+        return kj_reducex(canon);
     }
     // a0 * (a1, a2, a3) at 1..4
     kj_m(KJ_OMOV + 2, KJ_RDX, KJ_RSI, 0);
@@ -546,7 +592,7 @@ fn kj_gen_mulx(sq: u64) -> u64 {
         kj_rr(KJ_OADC, KJ_R8 + 2 * i + 1, KJ_RBP);
         i = i + 1;
     }
-    return kj_reducex();
+    return kj_reducex(canon);
 }
 
 // ---- entry points ----
@@ -563,17 +609,29 @@ fn kj_prologue(base: u64) -> u64 {
     return 0;
 }
 
-// Returns 1 from the entry when slot h is zero.
+// Returns 1 from the entry when slot h is 0 mod p: a lazy difference of
+// equal residues is 0 or p (kj_sub).
 @slots(k6v, h) fn kj_bail(h: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(h));
     kj_m(KJ_OOR + 2, KJ_RAX, KJ_RBX, kj_ds(h) + 8);
     kj_m(KJ_OOR + 2, KJ_RAX, KJ_RBX, kj_ds(h) + 16);
     kj_m(KJ_OOR + 2, KJ_RAX, KJ_RBX, kj_ds(h) + 24);
+    let zero = kj_jcc_fwd(KJ_CC_Z);
+    // h = p: limbs 1..3 all ones (their and, plus 1, is 0) and limb 0 p's
+    kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(h) + 8);
+    kj_m(KJ_OAND + 2, KJ_RAX, KJ_RBX, kj_ds(h) + 16);
+    kj_m(KJ_OAND + 2, KJ_RAX, KJ_RBX, kj_ds(h) + 24);
+    xj_asm_addi64(KJ_RAX, 1);
     let skip = kj_jcc_fwd(KJ_CC_NZ);
+    kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(h));
+    kj_m(KJ_OCMP + 2, KJ_RAX, KJ_RBX, kj_ds(KJ_PSL));
+    let skip2 = kj_jcc_fwd(KJ_CC_NZ);
+    kj_patch(zero);
     kj_movi(KJ_RAX, 1);
     kj_epi[kj_nepi] = kj_jmp_fwd();
     kj_nepi = kj_nepi + 1;
-    return kj_patch(skip);
+    kj_patch(skip);
+    return kj_patch(skip2);
 }
 
 // rax = 0, then the epilogue: restores the saved registers and returns
@@ -598,7 +656,8 @@ fn kj_epilogue_tail() -> u64 {
     return xj_asm_ret();
 }
 
-// dbl(&p, &q): q = 2p (libsecp256k1's gej_double, 3M + 4S): L = 3 X^2 / 2,
+// dbl(&p, &q): q = 2p (libsecp256k1's gej_double, 3M + 4S): L = 3 X^2 / 2
+// (X^2 plus its half),
 // S = Y^2, T = X S, X3 = L^2 - 2T, Y3 = L (T - X3) - S^2, Z3 = Y Z.
 fn kj_gen_dbl(base: u64) -> u64 {
     let at = xj_pos;
@@ -619,10 +678,9 @@ fn kj_gen_dbl(base: u64) -> u64 {
     kj_mul(z3, py, pz);
     kj_sqr(s, py);
     kj_sqr(l, px);
-    kj_add(t, l, l);
-    kj_add(l, t, l);
-    kj_halve(l, KJ_PSL);
+    kj_halve(t, l, KJ_PSL);
     kj_movi(KJ_RBP, K6_C);
+    kj_add(l, l, t);
     kj_mul(t, px, s);
     kj_sqr(x3, l);
     kj_sub(x3, x3, t);
@@ -631,6 +689,9 @@ fn kj_gen_dbl(base: u64) -> u64 {
     kj_sub(t, t, x3);
     kj_mul(y3, l, t);
     kj_sub(y3, y3, s);
+    kj_canon(x3);
+    kj_canon(y3);
+    kj_canon(z3);
     xj_asm_pop(KJ_RSI);
     kj_copym(KJ_RSI, 0, KJ_RBX, kj_ds(x3));
     kj_copym(KJ_RSI, 32, KJ_RBX, kj_ds(y3));
@@ -648,6 +709,7 @@ fn kj_gen_madd(base: u64) -> u64 {
     kj_copym(KJ_RBX, kj_ds(x), KJ_RDI, 0);
     kj_copym(KJ_RBX, kj_ds(y), KJ_RSI, 0);
     kj_madd_zp(K6_ACC + 2);
+    kj_canon_n(K6_ACC, 3);
     kj_epilogue_bail();
     return at;
 }
@@ -712,6 +774,7 @@ fn kj_gen_jadd(base: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RDX, KJ_RBX, kj_ds(KJ_W));
     kj_copym(KJ_RBX, kj_ds(z), KJ_RDX, 0);
     kj_jadd_body();
+    kj_canon_n(K6_ACC, 3);
     kj_epilogue_bail();
     return at;
 }
@@ -810,8 +873,9 @@ fn kj_jmp(target: u64) -> u64 {
     return kj_rr(KJ_OAND, KJ_RSI, KJ_RBP);
 }
 
-// slot x = x / 2 mod m (x < m, m odd at slot m): (x + (m if x odd)) >> 1.
-@slots(k6v, x, m) fn kj_halve(x: u64, m: u64) -> u64 {
+// slot d = x / 2 mod m (x < 2^256, m odd at slot m): (x + (m if x odd))
+// >> 1, the carry out of the sum shifted back in as bit 255.
+@slots(k6v, d, x, m) fn kj_halve(d: u64, x: u64, m: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RBP, KJ_RBX, kj_ds(x));
     kj_i8(4, KJ_RBP, 1);
     kj_neg(KJ_RBP);
@@ -824,10 +888,10 @@ fn kj_jmp(target: u64) -> u64 {
     kj_rcr1(KJ_RDX);
     kj_rcr1(KJ_RCX);
     kj_rcr1(KJ_RAX);
-    kj_m(KJ_OMOV, KJ_RAX, KJ_RBX, kj_ds(x));
-    kj_m(KJ_OMOV, KJ_RCX, KJ_RBX, kj_ds(x) + 8);
-    kj_m(KJ_OMOV, KJ_RDX, KJ_RBX, kj_ds(x) + 16);
-    return kj_m(KJ_OMOV, KJ_RSI, KJ_RBX, kj_ds(x) + 24);
+    kj_m(KJ_OMOV, KJ_RAX, KJ_RBX, kj_ds(d));
+    kj_m(KJ_OMOV, KJ_RCX, KJ_RBX, kj_ds(d) + 8);
+    kj_m(KJ_OMOV, KJ_RDX, KJ_RBX, kj_ds(d) + 16);
+    return kj_m(KJ_OMOV, KJ_RSI, KJ_RBX, kj_ds(d) + 24);
 }
 
 // ---- inversion by safegcd, variable time (public data only) ----
@@ -1266,6 +1330,7 @@ fn kj_gen_rtab(base: u64) -> u64 {
     kj_prologue(base);
     xj_asm_push(KJ_RDI);
     kj_mul(KJ_T, K6_ACC, K6_BETA);
+    kj_canon(KJ_T);
     kj_sub(KJ_T + 1, K6_ZERO, K6_ACC + 1);
     xj_asm_pop(KJ_RDI);
     kj_copym(KJ_RDI, 0, KJ_RBX, kj_ds(K6_ACC));
@@ -1321,6 +1386,7 @@ fn kj_gen_rtab2(base: u64) -> u64 {
         i = i + 1;
     }
     kj_mul(zg, K6_RD + 2, az);
+    kj_canon(zg);
     i = 0;
     while i < 7 fuel 7 {
         let e = K6_RTAB + 5 * (6 - i);
@@ -1338,11 +1404,16 @@ fn kj_gen_rtab2(base: u64) -> u64 {
     i = 0;
     while i < 8 fuel 8 {
         let e = K6_RTAB + 5 * i;
+        kj_canon(e);
+        kj_canon(e + 2);
         kj_mul(e + 1, e, K6_BETA);
+        kj_canon(e + 1);
         kj_sub(e + 3, K6_ZERO, e + 2);
         kj_copy(e + 4, zg);
         i = i + 1;
     }
+    kj_canon_n(K6_RD, 3);
+    kj_canon_n(K6_ACC, 3);
     kj_epilogue_bail();
     return at;
 }
@@ -1359,10 +1430,9 @@ fn kj_dbl_acc() -> u64 {
     kj_mul(pz, py, pz);
     kj_sqr(s, py);
     kj_sqr(l, px);
-    kj_add(t, l, l);
-    kj_add(l, t, l);
-    kj_halve(l, KJ_PSL);
+    kj_halve(t, l, KJ_PSL);
     kj_movi(KJ_RBP, K6_C);
+    kj_add(l, l, t);
     kj_mul(t, px, s);
     kj_sqr(px, l);
     kj_sub(px, px, t);
@@ -1454,6 +1524,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
     // affine: zi = 1/Z (the binv entry), x = X zi^2, y = Y zi^3
     kj_patch(done);
     kj_mul(K6_ACC + 2, K6_ACC + 2, zgs);
+    kj_canon_n(K6_ACC, 3);
     // K6_JF set: K6_ACC stays Jacobian, no inversion here
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(K6_JF));
     kj_rr(KJ_OTEST, KJ_RAX, KJ_RAX);
@@ -1469,6 +1540,8 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
     kj_mul(K6_AX, K6_ACC, zi2);
     kj_mul(zi2, zi2, zi);
     kj_mul(K6_AY, K6_ACC + 1, zi2);
+    kj_canon(K6_AX);
+    kj_canon(K6_AY);
     kj_zero(KJ_RAX);
     let out = kj_jmp_fwd();
     kj_patch(jac);
@@ -1481,6 +1554,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
     }
     kj_nepi = 0;
     kj_mul(K6_ACC + 2, K6_ACC + 2, zgs);
+    kj_canon_n(K6_ACC, 3);
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, sk);
     xj_asm_sh64(XJ_SHL, KJ_RAX, 2);
     kj_m(KJ_OOR + 2, KJ_RAX, KJ_RBX, sj);
@@ -1515,6 +1589,7 @@ fn kj_gen_sqrn(base: u64) -> u64 {
     xj_asm_dec64_m(KJ_RBX, kj_ds(KJ_W) + 8);
     kj_jcc(KJ_CC_NZ, top);
     kj_patch(done);
+    kj_canon_m(KJ_RDI, 0);
     kj_epilogue_bail();
     return at;
 }
@@ -1629,20 +1704,26 @@ fn secp256k1_use_jit() -> u64 {
         xj_begin();
         kj_off_sqr = xj_pos;
         if kj_adx_ok == 1 {
-            kj_gen_mulx(1);
+            kj_gen_mulx(1, 0);
         } else {
-            kj_gen_mul(1);
+            kj_gen_mul(1, 0);
         }
         kj_off_mul = xj_pos;
         if kj_adx_ok == 1 {
-            kj_gen_mulx(0);
+            kj_gen_mulx(0, 0);
         } else {
-            kj_gen_mul(0);
+            kj_gen_mul(0, 0);
+        }
+        let o_mulc = xj_pos;
+        if kj_adx_ok == 1 {
+            kj_gen_mulx(0, 1);
+        } else {
+            kj_gen_mul(0, 1);
         }
         let o_dbl = kj_gen_dbl(base);
         let o_madd = kj_gen_madd(base);
         let o_jadd = kj_gen_jadd(base);
-        let o_mul = kj_gen_mulentry(base, kj_off_mul);
+        let o_mul = kj_gen_mulentry(base, o_mulc);
         let o_sqrn = kj_gen_sqrn(base);
         let o_binv = kj_gen_binv(base);
         let o_rtab = kj_gen_rtab(base);
