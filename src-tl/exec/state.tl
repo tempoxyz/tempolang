@@ -436,11 +436,11 @@ var sx_rs_cnt: u64;      // 1024 words
     let t = sx_htop;
     let room = SX_HEAP - t;
     if n > room {
-        rt_fatal(97); return 0;
+        rt_fatal(97);                // halts
     }
     let m = (n + 7) / 8 * 8;
     if m > room {
-        rt_fatal(97); return 0;
+        rt_fatal(97);
     }
     let a = span_sl(sx_heapb(), SX_HEAP, t, n);
     sx_htop = SX_HEAP - (room - m);
