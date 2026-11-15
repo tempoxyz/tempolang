@@ -1116,9 +1116,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_now` | clock_gettime(CLOCK_MONOTONIC) into a scratch word pair |
 | `src-tl/store/trie_async.tl` | `pv_wait` | raw loads of shared progress words, sched_yield, nanosleep, wait4 WNOHANG on helpers |
 | `src-tl/store/trie_async.tl` | `pv_wait_all` | raw loads of the shared progress words of every process |
+| `src-tl/store/trie_async.tl` | `pv_own_acct` | modulo by ta_nw, at least 2 once the helpers run (pv_setup) |
+| `src-tl/store/trie_async.tl` | `pv_own_big` | modulo by ta_nw, at least 2 once the helpers run (pv_setup) |
 | `src-tl/store/trie_async.tl` | `pv_big` | raw load of the per-record big index table |
 | `src-tl/store/trie_async.tl` | `pv_pub` | raw stores of a cached node reference into a shared table entry |
 | `src-tl/store/trie_async.tl` | `pv_branch` | raw loads of shared references, encoding into pv_scr |
+| `src-tl/store/trie_async.tl` | `pv_slot_val` | rlp encoding of a slot record value into a caller buffer of 33 bytes |
+| `src-tl/store/trie_async.tl` | `pv_put_child` | mpt_mem insert or delete under child g of branch b, a node of the pool |
 | `src-tl/store/trie_async.tl` | `pv_touch` | raw byte flags and list entries of this process's touched children |
 | `src-tl/store/trie_async.tl` | `pv_flush_touched` | raw loads of the touched list; shared reference stores |
 | `src-tl/store/trie_async.tl` | `pv_phase_s` | raw loads of the dirty slot list and records |

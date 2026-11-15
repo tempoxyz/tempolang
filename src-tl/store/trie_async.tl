@@ -553,11 +553,11 @@ var pv_ts: u64;
     return 0;
 }
 
-fn pv_own_acct(g: u64) -> u64 {
+@trusted("modulo by ta_nw, at least 2 once the helpers run (pv_setup)") fn pv_own_acct(g: u64) -> u64 {
     return g % ta_nw;
 }
 
-fn pv_own_big(b: u64, g: u64) -> u64 {
+@trusted("modulo by ta_nw, at least 2 once the helpers run (pv_setup)") fn pv_own_big(b: u64, g: u64) -> u64 {
     return (g + 16 * b) % ta_nw;
 }
 
@@ -609,7 +609,7 @@ fn pv_own_big(b: u64, g: u64) -> u64 {
 }
 
 // The value encoding of slot record s at v; its length (0: deleted).
-fn pv_slot_val(s: u64, v: u64) -> u64 {
+@trusted("rlp encoding of a slot record value into a caller buffer of 33 bytes") fn pv_slot_val(s: u64, v: u64) -> u64 {
     let w = rlp_put_uint_be(v, s + ST_S_VAL, 32);
     if w == 1 && load8(v) == 0x80 {
         w = 0;
@@ -619,7 +619,7 @@ fn pv_slot_val(s: u64, v: u64) -> u64 {
 
 // Key nibbles k (64) of value v[0..vl) into child g of branch b (vl 0
 // deletes); the child's new subtrie replaces it in b.
-fn pv_put_child(b: u64, g: u64, k: u64, v: u64, vl: u64) -> u64 {
+@trusted("mpt_mem insert or delete under child g of branch b, a node of the pool") fn pv_put_child(b: u64, g: u64, k: u64, v: u64, vl: u64) -> u64 {
     let c = mm_w(b, MM_CH + g);
     if vl == 0 {
         c = mm_del(c, k, 64, 1);
