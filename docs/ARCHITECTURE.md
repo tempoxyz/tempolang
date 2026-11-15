@@ -80,6 +80,7 @@ document until it has them.
 | Committer serial floor (block 749, 4,096 transfers; sharded commit, fast-commit index, bulk write-apply, 64-bit delta window, prebuilt receipts) | par_ser_us 10.2-13.2 -> 6.0-6.9 us per transaction (thread CPU, medians of 5, TL_PAR=2 TL_PAR_SHARD=3 TL_PAR_TIME=3); blk lines identical, canaries caught | [#320](https://github.com/tempoxyz/tempolang/pull/320) | [08aa50c87e](https://github.com/tempoxyz/tempolang/commit/08aa50c87e48be5cf9478a329d887b6d689a6d90) | Hand: tests/node/par/run.sh and block 749 as in "In-block parallel execution" |
 | TL_PAR workers fork as a tree (block 749, 4,096 transfers, TL_PAR=8) | committer fork time 145 -> 6.6 ms, block 526 -> 450 ms (medians of 5); TL_PAR=4 559 -> 516 ms; blk lines identical, all_ok=751; failed forks (TL_PAR_NOFORK) give identical blocks | [#407](https://github.com/tempoxyz/tempolang/pull/407) | [71182ef](https://github.com/tempoxyz/tempolang/commit/71182effaef300a3d1a2fb1d7c42784aafcb80f9) | Hand: TL_PAR_TIME=1 par_fork_us, tests/node/par/run.sh |
 | Prefetch walk starts two trie levels deep, not three (block 749, TL_PAR=2) | state_root 2,636 -> 2,371 perf samples (-10%, medians of 7 alternating runs); all_ok=751 | [#415](https://github.com/tempoxyz/tempolang/pull/415) | squash of #415 | Hand: perf on block 749 as in "State root" |
+| Trie paths and clean child references encoded in place (block 749, TL_PAR=2) | state_root 2,797 -> 2,424 perf samples (-13%), receipts root 757 -> 679 (medians of 5 alternating runs); all_ok=751 | [#439](https://github.com/tempoxyz/tempolang/pull/439) | squash of #439 | Hand: perf on block 749 as in "State root" |
 | w_from_be loads 20- and 16-byte words (hd_ent, hd_warm); dense-range stage split (TL_STAGES=1) | dev chain 750 blocks, 39,110 txs: 31.11G -> 27.89G user instructions (-10.3%), txs 4.6-5.7 s -> 3.7-4.3 s; serial split senders 40%, txs 44%, state root 7%, commit 2-3%, snapshots/decode/roots ~1% each; outputs and snapshot byte-identical | [#331](https://github.com/tempoxyz/tempolang/pull/331) | 938b1d4d0a | Hand: follower on the evm2 dev chain capture (Y file, P 100), perf stat -e instructions:u, interleaved runs |
 | Catch-up model check over the real resolver code | 2,048 gap x failing-finalization cases, 0 stalls; with the stall fix reverted 992 of 2,048 stall | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
 | Voter bounded exhaustive check (real sx_on_* vs proto/simplex.tl) | depth 8: 2,048 runs, 0 honest failures, 5 of 5 mutants caught; depth 10: 13,056 runs, same | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
@@ -3287,6 +3288,17 @@ samples (medians of five alternating runs, block 749, TL_PAR=2,
 all_ok=751): state_root 2,329 -> 2,161 (-7%), the receipts root 675 ->
 608. tests/store/canaries.sh's mutant value_reuse_overflow writes a
 longer value over the buffer's end, and root_dst catches it.
+
+mm_enc_in still copied in two places it did not need to. mm_hp built a
+path's hex-prefix bytes in scratch and rlp_put_bytes copied them out; a
+state trie path is at most 64 nibbles (33 bytes, a one-byte header), so
+mm_hp now writes the bytes at out + 1 and the header before them (paths
+past 108 nibbles still go through scratch). A branch called mm_ref and
+rlp_copy for each child; a clean child with a 33-byte reference, nearly
+every one, is now copied inline as four words and a byte. The bytes
+written are the same, so no root changes. Hand perf samples (medians of
+five alternating runs, block 749, TL_PAR=2, all_ok=751): state_root 2,797
+-> 2,424 (-13%), the receipts root 757 -> 679 (-10%).
 
 The pages new leaves take still faulted in one at a time. st_sync now
 asks for them first (store/mpt_mem.tl mm_prefault): one

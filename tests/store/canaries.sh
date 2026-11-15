@@ -93,6 +93,10 @@ mutant sort_one_run mpt.tl 's/if mpt_cmp\(load64\(a \+ 8 \* \(i - 1\)\), load64\
 # An in-place encoding's list header is written where the encoding does
 # not start (the reference hashes from the payload's first bytes).
 mutant enc_in_offset mpt_mem.tl 's/    mm_eo = 3 - h;/    mm_eo = 3 - h;\n    rlp_put_hdr(out, 0xc0, pl);\n    mm_eo = 0;/'
+# A clean child's inline reference loses its last byte.
+mutant inline_ref_short mpt_mem.tl 's/                store8\(p \+ 32, load8\(r \+ 32\)\);\n//'
+# An in-place path's string header counts one byte too many.
+mutant hp_inplace_len mpt_mem.tl 's/    store8\(out, 0x80 \+ o\);/    store8(out, 0x81 + o);/'
 # RLP: the declared length is not checked against the bytes present.
 mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_E_SHORT;\n    \}\n//'
 # (A bound computed as off + len cannot wrap here: rlp.tl rejects length
