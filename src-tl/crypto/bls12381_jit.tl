@@ -63,7 +63,7 @@ const BJ_E12 = 576;
 var bj_on: u64;
 var bj_tried: u64;
 var bj_code: u64;
-var bj_pos: u64;
+@capacity(BJ_PAGE, trusted) var bj_pos: u64;
 // Entry points (code addresses), one per dispatching function.
 // ct-public: kernel address
 var bj_f_mul: u64;

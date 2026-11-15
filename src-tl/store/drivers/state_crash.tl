@@ -140,10 +140,10 @@ var sc_codeh: u64;
 var sc_mc: u64;          // committed (acknowledged) model
 var sc_mw: u64;          // working model
 var sc_ops: u64;
-var sc_on: u64;
+@capacity(SC_OCAP, fatal) var sc_on: u64;
 var sc_cps: [u64; SC_DEPTH];
 var sc_cpm: [u64; SC_DEPTH];
-var sc_depth: u64;
+@capacity(SC_DEPTH, drop) var sc_depth: u64;
 var sc_bad: u64;
 var sc_sbad: u64;
 var sc_t: u64;

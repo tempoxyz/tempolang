@@ -6,7 +6,7 @@ const CAP_FULL = 18446744073709551615;
 const Q_CAP = 4;
 var q_ids: [u64; Q_CAP];
 var q_head: u64;
-var q_len: u64;
+@capacity(Q_CAP, full) var q_len: u64;
 var shed: u64;
 
 // Reserve the queue's next slot, or CAP_FULL (ring_push of src-tl/lib/cap.tl).

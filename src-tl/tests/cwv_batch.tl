@@ -34,7 +34,7 @@ var cb_len: u64;
 var cb_pos: u64;
 var cb_certs: u64;
 var cb_clen: [u64; CB_MAX];
-var cb_n: u64;
+@capacity(CB_MAX, drop) var cb_n: u64;
 var cb_fail: u64;
 var cb_ident: u64;
 var cb_ns: [u8; 5] = "TEMPO";

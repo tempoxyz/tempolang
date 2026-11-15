@@ -163,7 +163,7 @@ var tg_d: [u64; TG_NCAP];
 var tg_e: [u64; TG_NCAP];
 var tg_x: [u64; TG_NCAP];
 var tg_par: [u8; TG_NCAP];
-var tg_n: u64;
+@capacity(TG_NCAP, fatal) var tg_n: u64;
 
 // Functions: parameters, locals (parameters first, then lets, then loop
 // counters), let initializers, body, return value, whether it writes
@@ -187,7 +187,7 @@ var tg_marg: [u64; 64];
 var tg_rs: u64;
 var tg_cf: u64;
 var tg_cl: u64;
-var tg_ncnt: u64;
+@capacity(TG_MAXL, drop) var tg_ncnt: u64;
 var tg_loopd: u64;
 var tg_imp: u64;
 var tg_size: u64;
@@ -201,7 +201,7 @@ var tg_sdeep: u64;
 var tg_vis: [u64; 64];
 var tg_nvis: u64;
 var tg_slcnt: [u64; 64];
-var tg_nbl: u64;
+@capacity(TG_FRAME, drop) var tg_nbl: u64;
 var tg_nw: u64;
 var tg_pf: u64;
 // The program's consts K0.. and the deepest expression it draws.
@@ -219,9 +219,10 @@ var tg_maxd: u64;
 
 // Output: the program and what it prints.
 var tg_p: [u8; TG_PCAP];
-var tg_pn: u64;
+// trusted: a byte cursor moved by variable lengths (fuzz_tlc.tl splices)
+@capacity(TG_PCAP, trusted) var tg_pn: u64;
 var tg_o: [u8; TG_OCAP];
-var tg_on: u64;
+@capacity(TG_OCAP, drop) var tg_on: u64;
 var tg_exit: u64;
 
 // Counts over a run.
@@ -698,7 +699,7 @@ fn tg_stmt(d: u64) -> u64 {
         }
         return n;
     }
-    if r < 16 && (d < 3 || (tg_stress != 0 && tg_loopd < 2)) && tg_cl + tg_ncnt < TG_MAXL {
+    if r < 16 && (d < 3 || (tg_stress != 0 && tg_loopd < 2)) && tg_cl + tg_ncnt < TG_MAXL && tg_ncnt < TG_MAXL {
         let c = tg_cl + tg_ncnt;
         tg_ncnt = tg_ncnt + 1;
         tg_push(c, ('v' << 16) | c, 1);
@@ -763,7 +764,7 @@ fn tg_stmt(d: u64) -> u64 {
         }
         return tg_set_global(call);
     }
-    if r < 23 && tg_nbl < TG_FRAME - 1 {
+    if r < 23 && tg_nbl < TG_FRAME - 1 && tg_nbl < TG_FRAME {
         let init = tg_expr(1);
         let slot = tg_nbl;
         tg_nbl = tg_nbl + 1;
@@ -1344,7 +1345,8 @@ var tv_arr: [u64; 48];
 var tv_trap: u64;
 var tv_why: u64;
 var tv_ctl: u64;
-var tv_steps: u64;
+const TV_STEPS_CAP = TG_STEPS + 1;
+@capacity(TV_STEPS_CAP, drop) var tv_steps: u64;
 
 fn tv_trapat(n: u64, why: u64) -> u64 {
     if tv_trap == 0 {
@@ -1456,10 +1458,11 @@ fn tv_expr(n: u64) -> u64 {
     if tv_trap != 0 {
         return 0;
     }
-    tv_steps = tv_steps + 1;
-    if tv_steps > TG_STEPS {
+    if tv_steps >= TG_STEPS {
+        tv_steps = TG_STEPS + 1;
         return tv_trapat(n, 9);
     }
+    tv_steps = tv_steps + 1;
     let k = tg_k[n];
     if k == E_NUM {
         return tg_a[n];
@@ -1608,7 +1611,10 @@ fn tv_block(s: u64) -> u64 {
 }
 
 fn tv_stmt(s: u64) -> u64 {
-    tv_steps = tv_steps + 1;
+    // saturates past the budget: only tv_steps > TG_STEPS is ever asked
+    if tv_steps < TV_STEPS_CAP {
+        tv_steps = tv_steps + 1;
+    }
     let k = tg_k[s];
     if k == S_SET {
         let lk = tg_a[s];

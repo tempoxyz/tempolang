@@ -5,7 +5,7 @@
 const INV_CAP = 64;
 var inv_buf: u64;
 var inv_head: u64;
-var inv_n: u64;
+@capacity(INV_CAP, drop) var inv_n: u64;
 
 @init fn setup() -> u64 {
     inv_buf = arena_alloc(8 * INV_CAP);

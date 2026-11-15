@@ -81,7 +81,7 @@ var oc_tmp: u64;
 var oc_e1: u64;
 var oc_e2: u64;
 var oc_last_d: u64;
-var oc_nsel: u64;
+@capacity(DK_MAXD, drop) var oc_nsel: u64;
 var oc_sel: [u64; DK_MAXD];
 var oc_nrev: [u64; DK_MAXD];
 
@@ -379,7 +379,7 @@ fn oc_observe(out: u64) -> u64 {
     }
     let req = oc_required();
     let d = 0;
-    while d < dk_nd && oc_nsel < req fuel DK_MAXD {
+    while d < dk_nd && oc_nsel < req && oc_nsel < DK_MAXD fuel DK_MAXD {
         if oc_dln[d] != 0 && oc_check(d) == 1 {
             oc_sel[oc_nsel] = d;
             oc_nsel = oc_nsel + 1;

@@ -168,7 +168,7 @@ var pd_valid: u64;
 var pd_bad: u64;
 var pd_w: u64;      // 240-byte work input
 var pd_keep: u64;   // PD_NC kept inputs, 240 bytes each
-var pd_nkeep: u64;
+@capacity(PD_NC, drop) var pd_nkeep: u64;
 
 fn pd_rand() -> u64 {
     let x = pd_rng;

@@ -34,10 +34,10 @@ var ow_rs: [u64; OW_CAP];
 var ow_rl: [u64; OW_CAP];
 var ow_rp: [u64; OW_CAP];
 var ow_rt: [u64; OW_CAP];
-var ow_nr: u64;
+@capacity(OW_CAP, fatal) var ow_nr: u64;
 var ow_fs: [u64; OW_CAP];
 var ow_ft: [u64; OW_CAP];
-var ow_nf: u64;
+@capacity(OW_CAP, fatal) var ow_nf: u64;
 // Per symbol: its region + 1, its function's slot array + 1, and the slot
 // parameter mask.
 var ow_ri: [u64; SYM_CAP];

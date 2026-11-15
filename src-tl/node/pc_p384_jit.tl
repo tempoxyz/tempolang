@@ -78,7 +78,7 @@ const P384J_NOB = 0xffffffff;   // no b operand
 
 var p384j_tried: u64;
 var p384j_code: u64;
-var p384j_pos: u64;
+@capacity(P384J_PAGE, trusted) var p384j_pos: u64;
 var p384j_base: u64;
 var p384j_cpu: [u8; 16];
 var p384j_t: [u64; 8];
