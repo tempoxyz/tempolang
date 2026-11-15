@@ -41,6 +41,9 @@ var cw_zero: u64;
 var cw_pos: u64;
 var cw_end: u64;
 var cw_err: u64;
+// Which decoded slices are whole: bit 0 cw_payload (32 bytes), bit 1 cw_vsig
+// and bit 2 cw_ssig (48 bytes each).
+var cw_sok: u64;
 
 // No buffer offset reaches 2^62: the guards below on it halt (rt_fatal 70).
 const CW_BIG = 4611686018427387904;
@@ -73,18 +76,19 @@ fn cw_since(p0: u64) -> u64 {
     return 0;
 }
 
-// Canonical LEB128 of at most bits (64 or 32) bits at cw_pos.
-fn cw_uint(buf: u64, bits: u64) -> u64 {
+// Canonical LEB128 of at most bits (64 or 32) bits at cw_pos of the n-byte
+// buf (n is cw_end for every decoder; reading stops at the smaller).
+@span(buf, n) fn cw_uint_s(buf: u64, n: u64, bits: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 10 fuel 10 {
         let p = cw_pos;
         let e = cw_end;
-        if p >= e {
+        if p >= e || p >= n {
             cw_err = 1;
             return 0;
         }
-        let b = mem_ld8(buf, e, p);
+        let b = mem_ld8(buf, n, p);
         cw_pos = p + 1;
         if b == 0 && i > 0 {
             cw_err = 1;
@@ -112,6 +116,13 @@ fn cw_uint(buf: u64, bits: u64) -> u64 {
     return 0;
 }
 
+// cw_uint_s for callers that set cw_end to buf's length themselves (dkg.tl,
+// epoch.tl, node/fin.tl): their buffers are unproven here until they pass
+// their span to cw_uint_s.
+fn cw_uint(buf: u64, bits: u64) -> u64 {
+    return cw_uint_s(buf, cw_end, bits);
+}
+
 fn cw_take(n: u64) -> u64 {
     let p = cw_pos;
     let e = cw_end;
@@ -125,21 +136,24 @@ fn cw_take(n: u64) -> u64 {
     return 0;
 }
 
-fn cw_read_round(buf: u64) -> u64 {
+@span(buf, n) fn cw_read_round(buf: u64, n: u64) -> u64 {
     cw_round = cw_addr(buf, cw_pos);
     let p0 = cw_pos;
-    cw_epoch = cw_uint(buf, 64);
-    cw_view = cw_uint(buf, 64);
+    cw_epoch = cw_uint_s(buf, n, 64);
+    cw_view = cw_uint_s(buf, n, 64);
     cw_roundlen = cw_since(p0);
     return 0;
 }
 
-fn cw_read_proposal(buf: u64) -> u64 {
+@span(buf, n) fn cw_read_proposal(buf: u64, n: u64) -> u64 {
     let p0 = cw_pos;
-    cw_read_round(buf);
-    cw_parent = cw_uint(buf, 64);
+    cw_read_round(buf, n);
+    cw_parent = cw_uint_s(buf, n, 64);
     cw_payload = cw_addr(buf, cw_pos);
-    cw_take(32);
+    cw_sok = cw_sok & 6;
+    if cw_take(32) == 1 {
+        cw_sok = cw_sok | 1;
+    }
     cw_msg = cw_addr(buf, p0);
     cw_msglen = cw_since(p0);
     return 0;
@@ -147,13 +161,18 @@ fn cw_read_proposal(buf: u64) -> u64 {
 
 fn cw_read_sigs(buf: u64) -> u64 {
     cw_vsig = cw_addr(buf, cw_pos);
-    cw_take(48);
+    cw_sok = cw_sok & 1;
+    if cw_take(48) == 1 {
+        cw_sok = cw_sok | 2;
+    }
     cw_ssig = cw_addr(buf, cw_pos);
-    cw_take(48);
+    if cw_take(48) == 1 {
+        cw_sok = cw_sok | 4;
+    }
     return 0;
 }
 
-fn cw_begin(buf: u64, len: u64) -> u64 {
+@span(buf, len) fn cw_begin(buf: u64, len: u64) -> u64 {
     cw_init();
     cw_pos = 0;
     cw_end = len;
@@ -161,6 +180,10 @@ fn cw_begin(buf: u64, len: u64) -> u64 {
     cw_parent = 0;
     cw_signer = 0;
     cw_payload = cw_zero;
+    cw_sok = 0;
+    if cw_zero != 0 {
+        cw_sok = 1;
+    }
     if len == 0 {
         cw_err = 1;
         return 0;
@@ -180,20 +203,20 @@ fn cw_finish() -> u64 {
     return 1;
 }
 
-fn cw_decode_vote(buf: u64, len: u64) -> u64 {
+@span(buf, len) fn cw_decode_vote(buf: u64, len: u64) -> u64 {
     cw_begin(buf, len);
     cw_cert = 0;
     if cw_err != 0 {
         return 0;
     }
     if cw_kind == VoteKind.Nullify {
-        cw_read_round(buf);
+        cw_read_round(buf, len);
         cw_msg = cw_round;
         cw_msglen = cw_roundlen;
     } else {
-        cw_read_proposal(buf);
+        cw_read_proposal(buf, len);
     }
-    cw_signer = cw_uint(buf, 32);
+    cw_signer = cw_uint_s(buf, len, 32);
     cw_read_sigs(buf);
     return cw_finish();
 }
@@ -203,7 +226,7 @@ fn cw_decode_vote(buf: u64, len: u64) -> u64 {
 var cw_cbuf: u64;
 var cw_clen: u64;
 
-fn cw_decode_cert(buf: u64, len: u64) -> u64 {
+@span(buf, len) fn cw_decode_cert(buf: u64, len: u64) -> u64 {
     cw_cbuf = buf;
     cw_clen = len;
     cw_begin(buf, len);
@@ -212,96 +235,160 @@ fn cw_decode_cert(buf: u64, len: u64) -> u64 {
         return 0;
     }
     if cw_kind == VoteKind.Nullify {
-        cw_read_round(buf);
+        cw_read_round(buf, len);
         cw_msg = cw_round;
         cw_msglen = cw_roundlen;
     } else {
-        cw_read_proposal(buf);
+        cw_read_proposal(buf, len);
     }
     cw_read_sigs(buf);
     return cw_finish();
 }
 
+// The decoded slices as spans. Each decoder (cw_decode_vote, cw_decode_cert)
+// takes its buffer with @span(buf, len) and cw_end = len; cw_addr and
+// cw_since keep every slice inside [buf, buf + cw_pos) with cw_pos <= cw_end.
+@trusted("cw_payload is cw_zero (64 bytes) or the 32 bytes cw_take(32) checked inside the decoded buffer; cw_sok bit 0 says it is whole, halts otherwise") @span(return, 32) fn cw_payload_s() -> u64 {
+    if (cw_sok & 1) == 0 || cw_payload == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return cw_payload;
+}
+
+@trusted("cw_vsig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 1 is set; halts otherwise") @span(return, 48) fn cw_vsig_s() -> u64 {
+    if (cw_sok & 2) == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return cw_vsig;
+}
+
+@trusted("cw_ssig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 2 is set; halts otherwise") @span(return, 48) fn cw_ssig_s() -> u64 {
+    if (cw_sok & 4) == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return cw_ssig;
+}
+
+@trusted("cw_msg and cw_msglen are set together to bytes [p0, cw_pos) of the decoded buffer (cw_addr, cw_since); halts unless n is cw_msglen") @span(return, n) fn cw_msg_of(n: u64) -> u64 {
+    if n != cw_msglen {
+        rt_fatal(70);
+        return 0;
+    }
+    return cw_msg;
+}
+
+@trusted("cw_round and cw_roundlen are set together to bytes [p0, cw_pos) of the decoded buffer (cw_addr, cw_since); halts unless n is cw_roundlen") @span(return, n) fn cw_round_of(n: u64) -> u64 {
+    if n != cw_roundlen {
+        rt_fatal(70);
+        return 0;
+    }
+    return cw_round;
+}
+
+@trusted("cw_cbuf and cw_clen are set together by cw_decode_cert from its @span(buf, len); halts unless n is cw_clen") @span(return, n) fn cw_cbuf_of(n: u64) -> u64 {
+    if n != cw_clen {
+        rt_fatal(70);
+        return 0;
+    }
+    return cw_cbuf;
+}
+
 // --- encoding --------------------------------------------------------------
 
-// v's LEB128 at out + pos (at most 10 bytes); the position after it.
-fn cw_put_uint(out: u64, pos: u64, v: u64) -> u64 {
-    if pos >= CW_BIG {
+// The longest vote or certificate encoding: tag, three 10-byte UInts
+// (epoch, view, parent), the 32-byte payload, a 10-byte signer and two
+// 48-byte signatures (a certificate needs 10 bytes less).
+const CW_VMAX = 169;
+
+// v's LEB128 at out + pos of the n-byte out (at most 10 bytes, with 10 left);
+// the position after it.
+@span(out, n) fn cw_put_uint_s(out: u64, n: u64, pos: u64, v: u64) -> u64 {
+    if pos > n || n - pos < 10 {
         rt_fatal(70);
         return pos;
     }
-    // the 10 bytes at out + pos
-    let q = mem_at(out, CW_BIG, pos);
     let x = v;
     let i = 0;
     while i < 9 && x >= 128 fuel 9 {
-        mem_st8(q, 10, i, (x & 127) | 128);
+        mem_st8(out + pos, 10, i, (x & 127) | 128);
         x = x >> 7;
         i = i + 1;
     }
     // x < 128 now: a u64 needs at most 9 continuation bytes
     if i < 10 {
-        mem_st8(q, 10, i, x & 127);
+        mem_st8(out + pos, 10, i, x & 127);
         return pos + i + 1;
     }
     return pos;
 }
 
-// n bytes from src at out + pos; the position after them.
-fn cw_put_bytes(out: u64, pos: u64, src: u64, n: u64) -> u64 {
-    if pos >= CW_BIG || n > 4096 {
-        // n > 4096: the old loop ran out of fuel (trapped)
+// cw_put_uint_s for callers outside this file (outcome.tl) that do not pass
+// out's length yet: unproven until they call cw_put_uint_s.
+fn cw_put_uint(out: u64, pos: u64, v: u64) -> u64 {
+    return cw_put_uint_s(out, CW_BIG, pos, v);
+}
+
+// The k bytes of src at out + pos of the n-byte out; the position after them.
+@span(out, n, src, k) fn cw_put_bytes(out: u64, n: u64, pos: u64, src: u64, k: u64) -> u64 {
+    if pos > n || n - pos < k || k > 4096 {
+        // k > 4096: the old loop ran out of fuel (trapped)
         rt_fatal(70);
         return pos;
     }
-    let q = mem_at(out, CW_BIG, pos);
     let i = 0;
-    while i < n fuel 4096 {
-        mem_st8(q, n, i, mem_ld8(src, n, i) & 255);
+    while i < k fuel 4096 {
+        mem_st8(out + pos, k, i, mem_ld8(src, k, i) & 255);
         i = i + 1;
     }
-    return pos + n;
+    return pos + k;
 }
 
-fn cw_encode_round(out: u64, pos: u64, epoch: u64, view: u64) -> u64 {
-    let p = cw_put_uint(out, pos, epoch);
-    return cw_put_uint(out, p, view);
+@span(out, n) fn cw_encode_round(out: u64, n: u64, pos: u64, epoch: u64, view: u64) -> u64 {
+    let p = cw_put_uint_s(out, n, pos, epoch);
+    return cw_put_uint_s(out, n, p, view);
 }
 
-fn cw_encode_proposal(out: u64, pos: u64, epoch: u64, view: u64, parent: u64, payload: u64) -> u64 {
-    let p = cw_encode_round(out, pos, epoch, view);
-    p = cw_put_uint(out, p, parent);
-    return cw_put_bytes(out, p, payload, 32);
+@span(out, n, payload, 32) fn cw_encode_proposal(out: u64, n: u64, pos: u64, epoch: u64, view: u64, parent: u64, payload: u64) -> u64 {
+    let p = cw_encode_round(out, n, pos, epoch, view);
+    p = cw_put_uint_s(out, n, p, parent);
+    return cw_put_bytes(out, n, p, payload, 32);
 }
 
-// Vote bytes into out; returns the length. parent/payload unused for nullify.
+// Vote bytes into out (CW_VMAX bytes); returns the length. parent/payload
+// unused for nullify.
+@span(out, CW_VMAX, payload, 32, vsig, 48, ssig, 48)
 fn cw_encode_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, payload: u64, signer: u64, vsig: u64, ssig: u64) -> u64 {
     if kind > 255 {
         rt_fatal(70);
     }
-    mem_st8(out, 1, 0, kind & 255);
+    mem_st8(out, CW_VMAX, 0, kind & 255);
     let p = 1;
     if kind == VoteKind.Nullify {
-        p = cw_encode_round(out, p, epoch, view);
+        p = cw_encode_round(out, CW_VMAX, p, epoch, view);
     } else {
-        p = cw_encode_proposal(out, p, epoch, view, parent, payload);
+        p = cw_encode_proposal(out, CW_VMAX, p, epoch, view, parent, payload);
     }
-    p = cw_put_uint(out, p, signer);
-    p = cw_put_bytes(out, p, vsig, 48);
-    return cw_put_bytes(out, p, ssig, 48);
+    p = cw_put_uint_s(out, CW_VMAX, p, signer);
+    p = cw_put_bytes(out, CW_VMAX, p, vsig, 48);
+    return cw_put_bytes(out, CW_VMAX, p, ssig, 48);
 }
 
+// Certificate bytes into out (CW_VMAX bytes); returns the length.
+@span(out, CW_VMAX, payload, 32, vsig, 48, ssig, 48)
 fn cw_encode_cert(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, payload: u64, vsig: u64, ssig: u64) -> u64 {
     if kind > 255 {
         rt_fatal(70);
     }
-    mem_st8(out, 1, 0, kind & 255);
+    mem_st8(out, CW_VMAX, 0, kind & 255);
     let p = 1;
     if kind == VoteKind.Nullify {
-        p = cw_encode_round(out, p, epoch, view);
+        p = cw_encode_round(out, CW_VMAX, p, epoch, view);
     } else {
-        p = cw_encode_proposal(out, p, epoch, view, parent, payload);
+        p = cw_encode_proposal(out, CW_VMAX, p, epoch, view, parent, payload);
     }
-    p = cw_put_bytes(out, p, vsig, 48);
-    return cw_put_bytes(out, p, ssig, 48);
+    p = cw_put_bytes(out, CW_VMAX, p, vsig, 48);
+    return cw_put_bytes(out, CW_VMAX, p, ssig, 48);
 }
