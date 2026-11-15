@@ -54,6 +54,12 @@
 //                     fuelled by such a const), so a nested loop over the
 //                     same dimension costs MAX_TXS^2 and is 62.
 //
+//     @slots(A, ...) before a const or fn: slot regions of a shared
+//                     array A (tl0c/own.tl, 96..100)
+//
+// Without attributes, every function's dropped pure results are 95
+// (tl0c/pure.tl).
+//
 // An attribute that is not one of these, repeated, after priv or not before
 // a fn is 60 (one inside a body is pass 2's syntax error 12).
 //
@@ -120,7 +126,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 128] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once ";
+var sf_words: [u8; 128] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots ";
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).
@@ -136,8 +142,10 @@ var sf_vrng: [u64; SYM_CAP];
 var sf_prr: u64;
 var sf_ppre: u64;
 var sf_pr: u64;
+// @slots's "(" + 1 (tl0c/own.tl), while pass 1 reads it.
+var sf_psl: u64;
 var sf_cmd: [u8; 8] = "check0";
-var sf_txt: [u8; 512] = "fn \0 line \0 cost \0inf\0 traps \0 unproven \0 raw \0 alloc\0 run\0 @init\0 @run\0 @bound\0 @total\0 @must\0violation \0summary fns \0 bounded \0 recursive \0 bound_attr \0 total_attr \0 alloc_fns \0 run_reach \0 alloc_in_run \0 violations \0\n\0_\0 recursive\0 unbounded\0 unbounded \0 @rec=\0 @pre\0 @trusted\0site \0 kind \0 inferred \0 dropped \0";
+var sf_txt: [u8; 512] = "fn \0 line \0 cost \0inf\0 traps \0 unproven \0 raw \0 alloc\0 run\0 @init\0 @run\0 @bound\0 @total\0 @must\0violation \0summary fns \0 bounded \0 recursive \0 bound_attr \0 total_attr \0 alloc_fns \0 run_reach \0 alloc_in_run \0 violations \0\n\0_\0 recursive\0 unbounded\0 unbounded \0 @rec=\0 @pre\0 @trusted\0site \0 kind \0 inferred \0 dropped \0 slot_args \0 slot_trusted \0";
 
 // The call graph: per function (source order, fl_*) its body's braces and
 // its edges; the first direct allocating call's line + 1.
@@ -311,6 +319,11 @@ var sf_rls: [u64; SF_REL];
 @capacity(SF_REL, drop) var sf_nrl: u64;
 var sf_pms: [u64; SF_PM];
 @capacity(SF_PM, drop) var sf_npm: u64;
+// Blocks of the walked function: the next number, the current one, and
+// the block each pending result was bound in.
+var sf_nb: u64;
+var sf_bcur: u64;
+var sf_pmb: [u64; SYM_CAP];
 
 // An expression's lazy result (as gen.tl's): SFK_VAL with [sf_rlo, sf_rhi],
 // SFK_NAME sf_rsym, SFK_PLACE of type sf_rty.
@@ -379,6 +392,7 @@ fn sf_attrs() -> u64 {
     sf_ppre = 0;
     ef_pc = 0;
     ef_pg = 0;
+    sf_psl = 0;
     sf_proot = 0;
     cy_pn = 0;
     let any = 0;
@@ -475,6 +489,13 @@ fn sf_attrs() -> u64 {
             tp = sf_match(tp) + 1;
         } else if w == 18 {
             sf_pon = 1;
+        } else if w == 19 {
+            // @slots(...): tl0c/own.tl.
+            if tk_is_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            sf_psl = tp + 1;
+            tp = sf_match(tp) + 1;
         } else if w == 12 || w == 13 {
             ef_attr(w - 12);
         }
@@ -502,9 +523,14 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
         }
-        if !(tok_kind[j] == TK_IDENT && tok_val[j] == want) {
+        // @slots alone may also come before a const (tl0c/own.tl).
+        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0;
+        if !(tok_kind[j] == TK_IDENT && tok_val[j] == want) && !(lone && sf_iskw(j, S_CONST)) {
             tp = j;
             t0_fail(60);
+        }
+        if sf_psl != 0 {
+            ow_note(j, sf_psl);
         }
     }
     return 0;
@@ -2743,11 +2769,21 @@ fn sf_must_at(t: u64) -> u64 {
     return sf_isp(sf_match(t + 1) + 1, P_SEMI);
 }
 
+// A pending @must result's violation, at its line.
+fn sf_pm_viol(v: u64) -> u64 {
+    sf_viol(64, v - 1);
+    return 0;
+}
+
 // Local s gets a new binding or value: an unread @must result it held is
 // dropped.
 fn sf_unpend(s: u64) -> u64 {
     if sf_pm[s] != 0 {
-        sf_viol(64, sf_pm[s] - 1);
+        // Only a new value in the block that bound it: one in an if's
+        // branch or a loop's body leaves the old one live on other paths.
+        if sf_pmb[s] == sf_bcur {
+            sf_pm_viol(sf_pm[s]);
+        }
         sf_pm[s] = 0;
     }
     return 0;
@@ -2763,6 +2799,8 @@ fn sf_must_drop(s: u64, e: u64, line: u64) -> u64 {
             let n = tok_val[t];
             if sf_user(n) && (sf_attr[n] & SF_A_MUST) != 0 {
                 sf_viol(64, line);
+            } else if pu_pure(n) {
+                sf_viol(95, line);
             }
             t = sf_match(t + 1);
         } else if sf_isp(t, P_LS) {
@@ -2778,6 +2816,7 @@ fn sf_pend(s: u64, line: u64) -> u64 {
         return 0;
     }
     sf_pm[s] = line + 1;
+    sf_pmb[s] = sf_bcur;
     if sf_npm < SF_PM {
         sf_pms[sf_npm] = s;
         sf_npm = sf_npm + 1;
@@ -2935,6 +2974,9 @@ fn sf_block() -> u64 {
     let lx = 0;
     let ended = 0;
     let dv = 0;
+    let outer = sf_bcur;
+    sf_bcur = sf_nb;
+    sf_nb = sf_nb + 1;
     while eat_p(P_RB) == 0 fuel MAX_TOK {
         c = sf_sadd(c, sf_stmt());
         lx = sf_lastx;
@@ -2943,6 +2985,7 @@ fn sf_block() -> u64 {
             dv = sf_dvx;
         }
     }
+    sf_bcur = outer;
     sf_lastx = lx;
     sf_dvx = dv;
     return c;
@@ -2962,6 +3005,28 @@ fn sf_clobbers(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
             }
         }
         t = t + 1;
+    }
+    return 0;
+}
+
+// A loop's next iteration reads what its condition or body (tokens s..e)
+// names other than as an assignment's target: results pending there are
+// read.
+fn sf_loop_reads(s: u64, e: u64) -> u64 {
+    let k = 0;
+    while k < sf_npm fuel SF_PM {
+        let x = sf_pms[k];
+        if sf_pm[x] != 0 {
+            let t = s;
+            while t < e fuel MAX_TOK {
+                if tok_kind[t] == TK_IDENT && tok_val[t] == x && !sf_isp(t + 1, P_EQ) && !sf_iskw(t - 1, S_LET) {
+                    sf_pm[x] = 0;
+                    break;
+                }
+                t = t + 1;
+            }
+        }
+        k = k + 1;
     }
     return 0;
 }
@@ -3222,6 +3287,7 @@ fn sf_while() -> u64 {
     let n = sf_min(fv, it);
     sf_assume(cs, ce, 1);
     let cb = sf_block();
+    sf_loop_reads(cs, be);
     sf_undo(m);
     sf_nrl = rm;
     if sf_has_call(cs, be) {
@@ -3247,6 +3313,8 @@ fn sf_walk(i: u64) -> u64 {
     sf_nrl = 0;
     sf_npm = 0;
     sf_ngl = 0;
+    sf_nb = 1;
+    sf_bcur = 0;
     sf_p0 = SF_NONE;
     sf_unit = 1;
     if sf_kmode {
@@ -3346,7 +3414,7 @@ fn sf_walk(i: u64) -> u64 {
     while k < sf_npm fuel SF_PM {
         let x = sf_pms[k];
         if sf_pm[x] != 0 {
-            sf_viol(64, sf_pm[x] - 1);
+            sf_pm_viol(sf_pm[x]);
             sf_pm[x] = 0;
         }
         k = k + 1;
@@ -3552,6 +3620,10 @@ fn sf_sccs() -> u64 {
 fn sf_check() -> u64 {
     sf_default_checks();
     sf_graph();
+    // Pure results (tl0c/pure.tl) before sf_func reads them (95), and the
+    // slot regions (tl0c/own.tl).
+    pu_compute();
+    ow_check();
     rg_scan_addr();
     ef_check();
     cy_check();
@@ -3967,6 +4039,10 @@ fn sf_report() -> u64 {
     sf_putn(20, na);
     sf_putn(21, nrr);
     sf_putn(22, nar);
+    if ow_nr + ow_nf != 0 {
+        sf_putn(36, ow_nck);
+        sf_putn(37, ow_nun);
+    }
     sf_putn(23, sf_nv);
     sf_putn(34, sf_ninf);
     sf_putn(35, sf_ndrop);

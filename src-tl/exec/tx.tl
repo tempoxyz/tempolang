@@ -13,17 +13,17 @@ const TZ_MAXAUTH = 16384;  // Tempo's 30M tx cap / 25000 per tuple = 1200; Ether
 var tz_inited: u64;
 @range(140737488355328) var tz_w: u64;          // TX_N words
 @range(140737488355328) var tz_data: u64;
-var tz_dlen: u64;
+@range(16777216) var tz_dlen: u64;       // at most TZ_DATACAP
 @range(140737488355328) var tz_al: u64;         // access list address words
-var tz_nal: u64;
+@range(65536) var tz_nal: u64;          // at most TZ_MAXAL
 @range(140737488355328) var tz_keys: u64;       // key words
-var tz_keyj: [u64; TZ_MAXKEYS];
-var tz_nkeys: u64;
+@range(65536) var tz_keyj: [u64; TZ_MAXKEYS];   // access list indexes, below TZ_MAXAL
+@range(65536) var tz_nkeys: u64;        // at most TZ_MAXKEYS
 var tz_fork: u64;
 @range(140737488355328) var tz_t: u64;          // scratch words
 var tz_tempo: u64;      // TEMPO_x (gas.tl); TEMPO_NONE for Ethereum
 @range(140737488355328) var tz_auth: u64;       // EIP-7702 authorizations: 6 words each (chain, address, nonce, y, r, s)
-var tz_nauth: u64;
+@range(16384) var tz_nauth: u64;        // at most TZ_MAXAUTH
 @range(140737488355328) var tz_ab: u64;         // 128 bytes: authorization signing message
 var tz_gas_used: Gas;   // of the last applied transaction
 var tz_status: u64;     // frame status of the last applied transaction
@@ -33,20 +33,44 @@ var tz_refund: Gas;     // gas refund applied to the last transaction (after the
 // EIP-3607 sender-code checks.
 var tz_rpc: u64;
 
+const TZ_TOP = 140737488355328;   // 2^47: every arena block lies below it
+
+@trusted("arena_alloc halts when the arena is full") fn tz_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
+@trusted("evm.tl's ev_init, not checked yet: allocates the EVM's tables once") fn tz_ev_init() -> u64 {
+    return ev_init();
+}
+
 fn tz_init() -> u64 {
     if tz_inited == 1 {
         return 0;
     }
     tz_inited = 1;
     sx_init();
-    ev_init();
-    tz_w = arena_alloc(32 * TX_N);
-    tz_data = arena_alloc(TZ_DATACAP);
-    tz_al = arena_alloc(32 * TZ_MAXAL);
-    tz_keys = arena_alloc(32 * TZ_MAXKEYS);
-    tz_t = arena_alloc(32 * 16);
-    tz_auth = arena_alloc(32 * 6 * TZ_MAXAUTH);
-    tz_ab = arena_alloc(128);
+    tz_ev_init();
+    let w = tz_alloc(32 * TX_N);
+    let d = tz_alloc(TZ_DATACAP);
+    let al = tz_alloc(32 * TZ_MAXAL);
+    let ks = tz_alloc(32 * TZ_MAXKEYS);
+    let t = tz_alloc(32 * 16);
+    let au = tz_alloc(32 * 6 * TZ_MAXAUTH);
+    let ab = tz_alloc(128);
+    if w >= TZ_TOP { rt_fatal(99); return 0; }
+    if d >= TZ_TOP { rt_fatal(99); return 0; }
+    if al >= TZ_TOP { rt_fatal(99); return 0; }
+    if ks >= TZ_TOP { rt_fatal(99); return 0; }
+    if t >= TZ_TOP { rt_fatal(99); return 0; }
+    if au >= TZ_TOP { rt_fatal(99); return 0; }
+    if ab >= TZ_TOP { rt_fatal(99); return 0; }
+    tz_w = w;
+    tz_data = d;
+    tz_al = al;
+    tz_keys = ks;
+    tz_t = t;
+    tz_auth = au;
+    tz_ab = ab;
     w_set64(ev_env + 32 * ENV_CHAINID, 1);
     return 0;
 }
@@ -153,51 +177,54 @@ fn tz_init() -> u64 {
     return j;
 }
 
-// RLP of word w as an integer at buf[p..]; returns the new end.
-fn tz_rlp_word(buf: u64, p: u64, w: u64) -> u64 {
+// RLP of word w as an integer at tz_ab[p..]; returns the new end (at most
+// p + 33).
+@pre(p <= 64) fn tz_rlp_word(p: u64, w: u64) -> u64 {
     let n = w_bytelen(w);
     if n == 0 {
-        store8(buf + p, 0x80);
+        span_st8(tz_ab, 128, p, 0x80);
         return p + 1;
     }
+    if n > 32 { rt_fatal(99); return 0; }
     let t = tz_tw(14);
     w_to_be(t, 0, w);
-    if n == 1 && load8(t + 31) < 0x80 {
-        store8(buf + p, load8(t + 31));
+    let last = span_ld8(t, 32, 31) & 255;
+    if n == 1 && last < 0x80 {
+        span_st8(tz_ab, 128, p, last);
         return p + 1;
     }
-    store8(buf + p, 0x80 + n);
-    ev_move(buf + p + 1, t + 32 - n, n);
+    span_st8(tz_ab, 128, p, 0x80 + n);
+    ev_move(tz_ab + p + 1, tz_t + 32 * 14 + 32 - n, n);
     return p + 1 + n;
 }
 
 // Signing hash keccak(0x05 || rlp([chain_id, address, nonce])) of
 // authorization j into ec_in[0..32] (EIP-7702 MAGIC = 0x05).
-fn tz_auth_hash(j: u64) -> u64 {
+@pre(j < TZ_MAXAUTH) fn tz_auth_hash(j: u64) -> u64 {
     let a = tz_auth + 192 * j;
-    let b = tz_ab;
-    let p = 3;                       // room for 0x05 and a long list header
-    p = tz_rlp_word(b, p, a);
-    store8(b + p, 0x94);
+    let p = tz_rlp_word(3, a);       // 3: room for 0x05 and a long list header
+    if p > 36 { rt_fatal(99); return 0; }
+    span_st8(tz_ab, 128, p, 0x94);
     w_to_be(tz_tw(15), 0, a + 32);
-    ev_move(b + p + 1, tz_tw(15) + 12, 20);
+    ev_move(tz_ab + p + 1, tz_t + 32 * 15 + 12, 20);
     p = p + 21;
-    p = tz_rlp_word(b, p, a + 64);
+    p = tz_rlp_word(p, a + 64);
+    if p < 3 || p > 90 { rt_fatal(99); return 0; }
     let len = p - 3;
-    let s = 1;
-    if len < 56 {
-        store8(b + 2, 0xc0 + len);
-        s = 2;
-    } else {
-        store8(b + 1, 0xf8);
-        store8(b + 2, len);
-    }
-    store8(b + s - 1, 0x05);
     let d = tz_tw(15);
-    keccak256(b + s - 1, p - s + 1, d);
+    if len < 56 {
+        span_st8(tz_ab, 128, 2, 0xc0 + len);
+        span_st8(tz_ab, 128, 1, 0x05);
+        keccak256(tz_ab + 1, p - 1, d);
+    } else {
+        span_st8(tz_ab, 128, 1, 0xf8);
+        span_st8(tz_ab, 128, 2, len);
+        span_st8(tz_ab, 128, 0, 0x05);
+        keccak256(tz_ab, p, d);
+    }
     let i = 0;
     while i < 32 fuel 32 {
-        ec_in[i] = load8(d + i);
+        ec_in[i] = span_ld8(d, 32, i) & 255;
         i = i + 1;
     }
     return 0;
@@ -211,12 +238,14 @@ fn tz_auth_hash(j: u64) -> u64 {
 fn tz_apply_auths() -> u64 {
     let applied = 0;
     let half = tz_tw(9);
-    store64(half, 0xDFE92F46681B20A0);
-    store64(half + 8, 0x5D576E7357A4501D);
-    store64(half + 16, 18446744073709551615);
-    store64(half + 24, 0x7FFFFFFFFFFFFFFF);
+    span_st64(half, 4, 0, 0xDFE92F46681B20A0);
+    span_st64(half, 4, 1, 0x5D576E7357A4501D);
+    span_st64(half, 4, 2, 18446744073709551615);
+    span_st64(half, 4, 3, 0x7FFFFFFFFFFFFFFF);
+    let na = tz_nauth;
+    if na > TZ_MAXAUTH { rt_fatal(99); return 0; }
     let j = 0;
-    while j < tz_nauth fuel TZ_MAXAUTH {
+    while j < na fuel TZ_MAXAUTH {
         let a = tz_auth + 192 * j;
         let ok = 1;
         if w_is_zero(a) == 0 && w_eq(a, ev_env + 32 * ENV_CHAINID) == 0 {
@@ -233,28 +262,31 @@ fn tz_apply_auths() -> u64 {
             tz_auth_hash(j);
             w_to_be(tz_tw(15), 0, a + 128);
             w_to_be(tz_tw(15), 32, a + 160);
+            // r || s: 64 bytes from scratch slot 15, the last 32 past tz_t's
+            // 512 (into the next arena block), as before.
             let i = 0;
             while i < 64 fuel 64 {
-                ec_in[32 + i] = load8(tz_tw(15) + i);
+                ec_in[32 + i] = span_ld8(tz_tw(15), 64, i) & 255;
                 i = i + 1;
             }
-            if ecrecover_address(w_low64(a + 96)) == 0 {
+            if tz_ecrecover_address(w_low64(a + 96)) == 0 {
                 ok = 0;
             } else {
                 let aw = tz_tw(8);
                 w_zero(aw);
                 let k = 0;
                 while k < 20 fuel 20 {
-                    store8(tz_ab + k, ec_addr[k]);
+                    span_st8(tz_ab, 128, k, ec_addr[k]);
                     k = k + 1;
                 }
                 w_from_be(aw, tz_ab, 0, 20);
                 auth = sx_slot(aw);
             }
         }
+        if auth >= SX_MAXA { rt_fatal(99); return 0; }
         if ok == 1 {
             sx_warm_acct(auth);
-            if sx_clen[auth] != 0 && ev_delegate(auth) == 0 {
+            if sx_clen[auth] != 0 && tz_ev_delegate(auth) == 0 {
                 ok = 0;
             } else if sx_nonce[auth] != w_low64(a + 64) {
                 ok = 0;
@@ -267,19 +299,21 @@ fn tz_apply_auths() -> u64 {
             if w_is_zero(a + 32) {
                 sx_set_code(auth, tz_ab, 0);
             } else {
-                store8(tz_ab, 0xef);
-                store8(tz_ab + 1, 0x01);
-                store8(tz_ab + 2, 0x00);
+                span_st8(tz_ab, 128, 0, 0xef);
+                span_st8(tz_ab, 128, 1, 0x01);
+                span_st8(tz_ab, 128, 2, 0x00);
                 w_to_be(tz_tw(15), 0, a + 32);
-                ev_move(tz_ab + 3, tz_tw(15) + 12, 20);
+                ev_move(tz_ab + 3, tz_t + 32 * 15 + 12, 20);
                 let cb = sx_halloc(23);      // sx_set_code keeps the pointer
                 ev_move(cb, tz_ab, 23);
                 sx_set_code(auth, cb, 23);
             }
             sx_make_live(auth);
             sx_touch_j(auth);
-            sx_set_nonce(auth, sx_nonce[auth] + 1);
-            applied = applied + 1;
+            let nn = sx_nonce[auth];
+            if nn >= 18446744073709551615 { rt_fatal(99); return 0; }
+            sx_set_nonce(auth, nn + 1);
+            applied = wadd(applied, 1);   // no wrap: at most na
         }
         j = j + 1;
     }
@@ -298,7 +332,9 @@ fn tz_next_excess_blob_gas(fork: u64, excess: u64, used: u64, basefee: u64) -> u
         target = 3 * 131072;
         frac = 3338477;
     }
-    if excess + used < target {
+    let s = wadd(excess, used);
+    if s < excess { rt_fatal(99); return 0; }   // excess + used overflows
+    if s < target {
         return 0;
     }
     if fork >= FORK_OSAKA {
@@ -310,10 +346,13 @@ fn tz_next_excess_blob_gas(fork: u64, excess: u64, used: u64, basefee: u64) -> u
         w_set64(l, 8192);            // BLOB_BASE_COST
         tz_mul64(l, l, basefee);
         if w_gt(l, rhs) {
-            return excess + used * (9 - 6) / 9;
+            if used > 6148914691236517205 { rt_fatal(99); return 0; }   // used * 3 overflows
+            let r = wadd(excess, used * (9 - 6) / 9);
+            if r < excess { rt_fatal(99); return 0; }
+            return r;
         }
     }
-    return excess + used - target;
+    return s - target;
 }
 
 @total @pre(k < TX_N) fn tz_f(k: u64) -> u64 {
@@ -327,7 +366,7 @@ fn tz_mul64(d: u64, a: u64, m: u64) -> u64 {
     let carry = 0;
     let k = 0;
     while k < 4 fuel 4 {
-        let x = load64(a + 8 * k);
+        let x = span_ld64(a, 4, k);
         let xl = x & TZ_M32;
         let xh = x >> 32;
         let ll = xl * ml;
@@ -339,9 +378,9 @@ fn tz_mul64(d: u64, a: u64, m: u64) -> u64 {
         let hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
         let lo2 = wadd(lo, carry);
         if lo2 < lo {
-            hi = hi + 1;
+            hi = wadd(hi, 1);    // no wrap: x * m + carry < 2^128
         }
-        store64(d + 8 * k, lo2);
+        span_st64(d, 4, k, lo2);
         carry = hi;
         k = k + 1;
     }
@@ -362,14 +401,20 @@ fn tz_blob_fee(d: u64, excess: u64, frac: u64) -> u64 {
     w_set64(acc, frac);
     w_zero(outw);
     w_set64(num, excess);
-    let i = 1;
-    while w_is_zero(acc) == 0 fuel 1000000 {
+    let c = 0;
+    while c < 1000000 fuel 1000000 {
+        if w_is_zero(acc) != 0 {
+            break;
+        }
+        let i = c + 1;
         w_add(outw, outw, acc);
         w_mul(acc, acc, num);
-        w_set64(den, frac * i);
+        if mulhi(frac, i) != 0 { rt_fatal(99); return 0; }   // frac * i overflows
+        w_set64(den, wmul(frac, i));
         w_div(acc, acc, den);
-        i = i + 1;
+        c = c + 1;
     }
+    if w_is_zero(acc) == 0 { rt_fatal(99); return 0; }   // out of fuel
     w_set64(den, frac);
     w_div(d, outw, den);
     return 0;
@@ -380,6 +425,65 @@ fn tz_blob_fee(d: u64, excess: u64, frac: u64) -> u64 {
         return 0;
     }
     return pc_is_precompile(w_low64(w), tp_pc_fork(tz_fork));
+}
+
+// a + g * n, halting where the trapping arithmetic it replaces would.
+fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
+    if mulhi(g, n) != 0 { rt_fatal(99); return 0; }
+    let s = wadd(a, wmul(g, n));
+    if s < a { rt_fatal(99); return 0; }
+    return s;
+}
+
+// Calls into files not checked yet, each forwarding as is.
+@trusted("crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in") fn tz_ecrecover_address(v: u64) -> u64 {
+    return ecrecover_address(v);
+}
+
+@trusted("evm.tl's ev_delegate, not checked yet: 1 + the EIP-7702 delegate's account index, or 0") fn tz_ev_delegate(i: u64) -> u64 {
+    return ev_delegate(i);
+}
+
+@trusted("tempo.tl's tp_warm_precompiles, not checked yet: warms the fork's precompiles") fn tz_tp_warm_precompiles(fork: u64) -> u64 {
+    return tp_warm_precompiles(fork);
+}
+
+@trusted("evm.tl's ev_create_addr, not checked yet: the CREATE address of sender and nonce into word d") fn tz_ev_create_addr(d: u64, sender: u64, nonce: u64) -> u64 {
+    return ev_create_addr(d, sender, nonce);
+}
+
+@trusted("evm.tl's ev_do_create, not checked yet: runs a create frame") fn tz_ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
+    return ev_do_create(sender, t, value, init, n, gas, depth);
+}
+
+@trusted("evm.tl's ev_transfer, not checked yet: moves value between two accounts") fn tz_ev_transfer(from: u64, to: u64, v: u64) -> u64 {
+    return ev_transfer(from, to, v);
+}
+
+@trusted("evm.tl's ev_precompile, not checked yet: runs a precompile frame") fn tz_ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
+    return ev_precompile(i, inp, n, gas);
+}
+
+@trusted("evm.tl's ev_exec_frame, not checked yet: runs a call frame") fn tz_ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
+    return ev_exec_frame(code, clen, self, caller, value, data, dlen, stat, gas, depth);
+}
+
+@trusted("tempo.tl's tp_is_precompile, not checked yet: 1 when the address word names a Tempo precompile") fn tz_tp_is_precompile(w: u64) -> u64 {
+    return tp_is_precompile(w);
+}
+
+// The embedder's fee hooks: node handler.tl, the SPF's zhandler.tl or
+// exec's tempo_iface_stub.tl.
+@trusted("the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes") fn tz_tempo_tx_pre(sender: u64, gl: Gas) -> u64 {
+    return tempo_tx_pre(sender, gl);
+}
+
+@trusted("the embedder's tempo_tx_post (node handler.tl, not checked yet): settles the fee after the refund") fn tz_tempo_tx_post(sender: u64, used: Gas, gl: Gas) -> u64 {
+    return tempo_tx_post(sender, used, gl);
+}
+
+@trusted("tempo.tl's tp_settle_credits, not checked yet: settles the transaction's fee credits") fn tz_tp_settle_credits(success: u64) -> u64 {
+    return tp_settle_credits(success);
 }
 
 // Type-state (tl0c/units.tl): a transaction is applied only with these.
@@ -397,7 +501,9 @@ sealed ChainOk = tz_chain_ok;
 }
 
 fn tx_run() -> u64 {
-    gas_set_fork(tz_fork, tz_tempo);
+    let fork = tz_fork;
+    if fork >= 4294967296 { rt_fatal(99); return 0; }
+    gas_set_fork(fork, tz_tempo);
     ev_fork = tz_fork;
     ev_logs = 0;
     let tempo = tz_tempo != TEMPO_NONE;
@@ -461,11 +567,12 @@ fn tx_run() -> u64 {
     }
     // sender and nonce
     let sender = sx_slot(tz_f(TX_SENDER));
+    if sender >= SX_MAXA { rt_fatal(99); return 0; }
     let nonce = sx_nonce[sender];
     if w_fits64(tz_f(TX_NONCE)) == 0 || w_low64(tz_f(TX_NONCE)) != nonce {
         return TXERR_NONCE;
     }
-    if nonce == 18446744073709551615 {
+    if nonce >= 18446744073709551615 {
         return TXERR_NONCE;
     }
     // T14+ root-key retirement (configurable_account/mod.rs:414 via
@@ -474,28 +581,30 @@ fn tx_run() -> u64 {
     if tempo && tp_root_key_retired(sender) {
         return TXERR_OTHER;
     }
-    if tz_rpc == 0 && sx_clen[sender] != 0 && ev_delegate(sender) == 0 {
+    if tz_rpc == 0 && sx_clen[sender] != 0 && tz_ev_delegate(sender) == 0 {
         return TXERR_SENDER_CODE;
     }
     // intrinsic gas
     if is_create && tz_dlen > gp(GP_MAX_INITCODE) {
         return TXERR_INITCODE;
     }
+    let dlen = tz_dlen;
     let zeros = 0;
     let i = 0;
-    while i < tz_dlen fuel TZ_DATACAP {
-        if load8(tz_data + i) == 0 {
-            zeros = zeros + 1;
+    while i < dlen fuel TZ_DATACAP {
+        if span_ld8(tz_data, TZ_DATACAP, i) == 0 {
+            zeros = wadd(zeros, 1);      // no wrap: at most dlen
         }
         i = i + 1;
     }
-    let nonzero = tz_dlen - zeros;
-    let intr = gp(GP_TX) + gp(GP_TX_DATA_ZERO) * zeros + gp(GP_TX_DATA_NONZERO) * nonzero;
+    if zeros > dlen { rt_fatal(99); return 0; }
+    let nonzero = dlen - zeros;
+    let intr = tz_madd(tz_madd(gp(GP_TX), gp(GP_TX_DATA_ZERO), zeros), gp(GP_TX_DATA_NONZERO), nonzero);
     if is_create {
-        intr = intr + gp(GP_TX_CREATE) + gp(GP_INITCODE_WORD) * ev_words(tz_dlen);
+        intr = tz_madd(tz_madd(intr, gp(GP_TX_CREATE), 1), gp(GP_INITCODE_WORD), ev_words(dlen));
     }
-    intr = intr + gp(GP_TX_ACCESS_ADDR) * tz_nal + gp(GP_TX_ACCESS_KEY) * tz_nkeys;
-    intr = intr + gp(GP_AUTH_EMPTY) * tz_nauth;
+    intr = tz_madd(tz_madd(intr, gp(GP_TX_ACCESS_ADDR), tz_nal), gp(GP_TX_ACCESS_KEY), tz_nkeys);
+    intr = tz_madd(intr, gp(GP_AUTH_EMPTY), tz_nauth);
     // TIP-1000 (T1+, non-AA txs): NEW_ACCOUNT_COST per would-be new account:
     // the sender when its nonce is 0, and each authorization with nonce 0
     // (tempo crates/evm/src/handler/config.rs adjust_intrinsic_gas). The T14
@@ -508,18 +617,20 @@ fn tx_run() -> u64 {
         if nonce == 0 {
             newacc = 1;
         }
+        let na = tz_nauth;
+        if na > TZ_MAXAUTH { rt_fatal(99); return 0; }
         let ja = 0;
-        while ja < tz_nauth fuel TZ_MAXAUTH {
+        while ja < na fuel TZ_MAXAUTH {
             if w_is_zero(tz_auth + 192 * ja + 64) {
-                newacc = newacc + 1;
+                newacc = wadd(newacc, 1);    // no wrap: at most na + 1
             }
             ja = ja + 1;
         }
-        intr = intr + gp(GP_NEW_ACCOUNT) * newacc;
+        intr = tz_madd(intr, gp(GP_NEW_ACCOUNT), newacc);
     }
     let floor = 0;
     if gp(GP_TX_FLOOR_PER_TOKEN) != 0 {
-        floor = gp(GP_TX) + gp(GP_TX_FLOOR_PER_TOKEN) * (zeros + 4 * nonzero);
+        floor = tz_madd(gp(GP_TX), gp(GP_TX_FLOOR_PER_TOKEN), zeros + 4 * nonzero);
     }
     if gl < intr || gl < floor {
         return TXERR_INTRINSIC_GAS;
@@ -544,13 +655,14 @@ fn tx_run() -> u64 {
     } else if w_fits64(ex) {
         tz_blob_fee(ev_blobfee, w_low64(ex), frac);
     }
+    let nb = ev_nblobs;
     if ty == 3 {
-        if is_create || ev_nblobs == 0 || ev_nblobs > maxblobs {
+        if is_create || nb == 0 || nb > maxblobs {
             return TXERR_BLOB;
         }
         let b = 0;
-        while b < ev_nblobs fuel 64 {
-            if (load64(ev_blobs + 32 * b + 24) >> 56) != 1 {
+        while b < nb fuel 64 {
+            if (span_ld64(ev_blobs, 256, 4 * b + 3) >> 56) != 1 {
                 return TXERR_BLOB;
             }
             b = b + 1;
@@ -558,9 +670,9 @@ fn tx_run() -> u64 {
         if w_lt(tz_f(TX_MAX_BLOB_FEE), ev_blobfee) {
             return TXERR_BLOB;
         }
-        blobgas = gp(GP_BLOB_GAS_PER_BLOB) * ev_nblobs;
+        blobgas = tz_madd(0, gp(GP_BLOB_GAS_PER_BLOB), nb);
     }
-    if ty != 3 && ev_nblobs != 0 {
+    if ty != 3 && nb != 0 {
         return TXERR_BLOB;
     }
     // funds: gl * maxfee + value + blobgas * maxblobfee
@@ -592,7 +704,7 @@ fn tx_run() -> u64 {
 // The validity checks tx_run made (tx_run alone makes a TxValid; a
 // ChainOk comes only from tz_chain_ok), so no path applies a transaction
 // that skipped them (tl0c/units.tl).
-fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> u64 {
+@pre(sender < SX_MAXA && nonce < 18446744073709551615 && intr <= gl && floor <= gl) fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> u64 {
     let tempo = tz_tempo != TEMPO_NONE;
     let basefee = ev_env + 32 * ENV_BASEFEE;
     let t2 = tz_tw(3);
@@ -615,17 +727,29 @@ fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr
     // EIP-2929 / 3651 warm set
     sx_warm_acct(sender);
     tp_warming = 1;                  // warm-only: no lazy-load retry (tempo.tl)
-    sx_warm_acct(sx_slot(ev_env + 32 * ENV_COINBASE));
-    tp_warm_precompiles(tz_fork);    // Tempo: Prague's set before T1C (tempo.tl tp_pc_fork)
+    let cb0 = sx_slot(ev_env + 32 * ENV_COINBASE);
+    if cb0 >= SX_MAXA { rt_fatal(99); return 0; }
+    sx_warm_acct(cb0);
+    tz_tp_warm_precompiles(tz_fork);    // Tempo: Prague's set before T1C (tempo.tl tp_pc_fork)
+    let nal = tz_nal;
+    if nal > TZ_MAXAL { rt_fatal(99); return 0; }
     let j = 0;
-    while j < tz_nal fuel TZ_MAXAL {
-        sx_warm_acct(sx_slot(tz_al + 32 * j));
+    while j < nal fuel TZ_MAXAL {
+        let aj = sx_slot(tz_al + 32 * j);
+        if aj >= SX_MAXA { rt_fatal(99); return 0; }
+        sx_warm_acct(aj);
         j = j + 1;
     }
+    let nk = tz_nkeys;
+    if nk > TZ_MAXKEYS { rt_fatal(99); return 0; }
     let k = 0;
-    while k < tz_nkeys fuel TZ_MAXKEYS {
-        let ai = sx_slot(tz_al + 32 * tz_keyj[k]);
-        sx_warm_slot(sx_sfind(0, ai, tz_keys + 32 * k, 1) - 1);
+    while k < nk fuel TZ_MAXKEYS {
+        let kj = tz_keyj[k];
+        if kj >= TZ_MAXAL { rt_fatal(99); return 0; }
+        let ai = sx_slot(tz_al + 32 * kj);
+        let e = sx_sfind(0, ai, tz_keys + 32 * k, 1);
+        if e == 0 || e > SX_MAXS { rt_fatal(99); return 0; }
+        sx_warm_slot(e - 1);
         k = k + 1;
     }
     tp_warming = 0;
@@ -634,7 +758,7 @@ fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr
     // journal. tempo_tx_pre may fail only before it writes; on failure the
     // tx is invalid and every write since sx_tx_begin is undone.
     if tempo {
-        if tempo_tx_pre(sender, gl) != 0 {
+        if tz_tempo_tx_pre(sender, gl) != 0 {
             jr_revert(0);
             lg_sync();
             sx_tx_end();
@@ -650,22 +774,25 @@ fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr
     let value = tz_f(TX_VALUE);
     if is_create {
         let aw = tz_tw(6);
-        ev_create_addr(aw, sender, nonce);
+        tz_ev_create_addr(aw, sender, nonce);
         let t = sx_slot(aw);
+        if t >= SX_MAXA { rt_fatal(99); return 0; }
         sx_warm_acct(t);
-        st = ev_do_create(sender, t, value, tz_data, tz_dlen, gas, 0);
+        st = tz_ev_do_create(sender, t, value, tz_data, tz_dlen, gas, 0);
         left = ev_r_gas;
     } else {
         let t = sx_slot(tz_f(TX_TO));
+        if t >= SX_MAXA { rt_fatal(99); return 0; }
         sx_warm_acct(t);
         let codei = t;
-        let dl = ev_delegate(t);
+        let dl = tz_ev_delegate(t);
         if dl != 0 {
+            if dl > SX_MAXA { rt_fatal(99); return 0; }
             codei = dl - 1;
             sx_warm_acct(codei);
         }
         let snap = jr_n;
-        let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tp_is_precompile(tz_f(TX_TO)));
+        let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tz_tp_is_precompile(tz_f(TX_TO)));
         if tr_on == 1 {
             tr_enter(TraceKind.Call, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
             if pre {
@@ -678,15 +805,16 @@ fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr
         } else {
             sx_make_live(t);
             sx_touch_j(t);
-            ev_transfer(sender, t, value);
+            tz_ev_transfer(sender, t, value);
+            if codei >= SX_MAXA { rt_fatal(99); return 0; }
             if pre {
                 tp_caller = sender + 1;
-                st = ev_precompile(t, tz_data, tz_dlen, gas);
+                st = tz_ev_precompile(t, tz_data, tz_dlen, gas);
                 tp_caller = 0;
             } else if sx_clen[codei] == 0 {
                 ev_r_gas = gas;
             } else {
-                st = ev_exec_frame(sx_code[codei], sx_clen[codei], t, sender, value, tz_data, tz_dlen, 0, gas, 0);
+                st = tz_ev_exec_frame(sx_code[codei], sx_clen[codei], t, sender, value, tz_data, tz_dlen, 0, gas, 0);
             }
             left = ev_r_gas;
             if st != EV_OK {
@@ -698,17 +826,21 @@ fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr
         }
     }
     tz_status = st;
-    tp_settle_credits(st == EV_OK);
+    tz_tp_settle_credits(st == EV_OK);
+    if left > gl { rt_fatal(99); return 0; }
     let used = gl - left;
     let rf = sx_refund;
     if slt(rf, 0) {
         rf = 0;
     }
-    let cap = used / gp(GP_MAX_REFUND_QUOTIENT);
+    let q = gp(GP_MAX_REFUND_QUOTIENT);
+    if q == 0 { rt_fatal(99); return 0; }
+    let cap = used / q;
     if rf > cap {
         rf = cap;
     }
     tz_refund = rf;
+    if rf > used { rt_fatal(99); return 0; }
     used = used - rf;
     if used < floor {
         used = floor;
@@ -716,17 +848,19 @@ fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr
     tz_gas_used = used;
     if tempo {
         lg_sync();
-        tempo_tx_post(sender, used, gl);   // fee settlement (post-refund), node handler.tl
+        tz_tempo_tx_post(sender, used, gl);   // fee settlement (post-refund), node handler.tl
         lg_sync();
         sx_tx_end();
         return 0;
     }
     // refund unused gas to the sender
+    if used > gl { rt_fatal(99); return 0; }
     tz_mul64(t2, ev_price, gl - used);
     w_add(t2, acct_balance(sender), t2);
     sx_set_bal(sender, t2);
     // priority fee to the coinbase
     let cb = sx_slot(ev_env + 32 * ENV_COINBASE);
+    if cb >= SX_MAXA { rt_fatal(99); return 0; }
     let tip = tz_tw(7);
     w_sub(tip, ev_price, basefee);
     tz_mul64(tip, tip, used);
@@ -738,4 +872,3 @@ fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr
     sx_tx_end();
     return 0;
 }
-@legacy;

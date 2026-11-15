@@ -510,9 +510,9 @@ fn witness_node(p: u64, n: u64) -> u64 {
 
 // No candidate overlays on this state (node/state_full.tl keeps them):
 // node/voter.tl applies a candidate's ancestors again instead.
-fn ovl_on() -> u64 { return 0; }
+@total fn ovl_on() -> u64 { return 0; }
 fn ovl_has(d32: u64) -> u64 { return 0; }
-fn ovl_max() -> u64 { return 0; }
+@total fn ovl_max() -> u64 { return 0; }
 fn ovl_nth(i: u64) -> u64 { return 0; }
 fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 { return 18446744073709551615; }
 fn ovl_load(p: u64, n: u64) -> u64 { return IF_INVALID; }

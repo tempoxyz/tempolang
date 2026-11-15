@@ -48,7 +48,7 @@
 
 const NFIN_SLOTS = 8;
 const NFIN_MAXSET = 65535;
-const NFIN_PK = 8104;    // fe slots: identity raw (2)
+@slots(fe, 2) const NFIN_PK = 8104;    // fe slots: identity raw (2)
 const NFIN_ANCHOR_EPOCH = 2042;
 
 var nfin_ready: u64;
@@ -256,7 +256,7 @@ fn nfin_learn(a: u64, n: u64) -> u64 {
 }
 
 // Address of epoch's identity, or 0.
-fn nfin_identity(epoch: u64) -> u64 {
+@total fn nfin_identity(epoch: u64) -> u64 {
     let s = nfin_find(epoch);
     if s < NFIN_SLOTS {
         return nfin_ids + 96 * s;

@@ -972,7 +972,7 @@ fn vg_st_try() -> u64 {
     return v;
 }
 
-fn vg_st_rebuilt(d: u64) -> u64 {
+@total fn vg_st_rebuilt(d: u64) -> u64 {
     if vg_st_ring == 0 {
         return 0;
     }

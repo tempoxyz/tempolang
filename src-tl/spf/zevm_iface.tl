@@ -61,6 +61,7 @@ var zx_in_pc: u64;        // inside precompile storage code: a database error th
 var zx_soft: u64;
 var zx_t: u64;            // scratch words zx_t + 32k, k < 16
 var zx_b: u64;            // 256 scratch bytes
+var zx_ovk: u64;          // zx_overlay_read's copy of its key: account 20, slot 32
 var zx_empty_ch: u64;     // keccak256("") as 32 bytes
 var zx_ph: u64;           // placeholder code [0xfe] for code missing from the bytecode pool
 var zx_codeerr: u64;      // zone_db code of the last missing bytecode
@@ -90,6 +91,7 @@ fn zx_init() -> u64 {
     zx_inited = 1;
     zx_t = arena_alloc(32 * 16);
     zx_b = arena_alloc(256);
+    zx_ovk = arena_alloc(64);
     zx_empty_ch = arena_alloc(32);
     zx_ph = arena_alloc(8);
     store8(zx_ph, 0xfe);
@@ -439,6 +441,8 @@ fn zx_sfind_tempo(ti: u64, k: u64) -> u64 {
 // L1OverlayDB::storage for the TIP-403 registry: the anchor is the L1
 // state's (set by this tx's advanceTempo), else TempoState's block number
 // in the committed zone state; a failing read is a non-database EVMError.
+// addr20 and slot32 are tempo.tl's scratch (tp_miss_slot), which loading
+// TempoState's slot here reuses: the key is kept aside and put back.
 fn zx_overlay_read(addr20: u64, slot32: u64, out32: u64) -> u64 {
     zx_zero32(out32);
     let anchor = 0;
@@ -450,7 +454,13 @@ fn zx_overlay_read(addr20: u64, slot32: u64, out32: u64) -> u64 {
         let ti = sx_slot(ts);
         let k = zx_tw(3);
         w_set64(k, 1);              // TempoState.tempo_block_number (slot 1)
+        zx_cp(zx_ovk, addr20, 20);
+        zx_cp(zx_ovk + 20, slot32, 32);
+        let cur = tp_cur;
         let te = zx_sfind_tempo(ti, k);
+        tp_cur = cur;               // a failed TempoState load stays this read's (tp_load_failed)
+        zx_cp(addr20, zx_ovk, 20);
+        zx_cp(slot32, zx_ovk + 20, 32);
         let ow = sx_ent(te) + 72;   // value at the start of this tx (State, not the journal)
         if w_fits64(ow) == 0 {
             zx_tx_fail();           // ZoneDbError::AnchorOverflow

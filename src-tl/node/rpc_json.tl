@@ -236,7 +236,7 @@ var rj_lfalse: [u8; 8] = "false";
 }
 
 // A string value of raw bytes (escaping '"', '\' and control bytes).
-@span(a, n) @pre(n <= 268435456) fn rj_str(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 268435456) fn rj_str(a: u64, n: u64) -> u64 {
     rj_pre();
     rj_b('"');
     let i = 0;

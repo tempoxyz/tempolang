@@ -27,12 +27,13 @@ fn rt_call2(f: u64, a: u64, b: u64) -> u64 {
     return rt_fatal(98);
 }
 
+// put and put_num: hook stubs ("return K;"), no output in the SPF core.
 fn put(c: u64) -> u64 {
-    return c & 0;
+    return 0;
 }
 
 fn put_num(v: u64) -> u64 {
-    return v & 0;
+    return 0;
 }
 
 fn flush() -> u64 {

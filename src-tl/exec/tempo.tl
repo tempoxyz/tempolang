@@ -1749,12 +1749,51 @@ fn tp_write_back() -> u64 {
     if lists == 1 {
         na = tp_wln;
     }
+    if tp_bat == 1 {
+        if lists == 1 && px_rec == 0 && px_div == 0 && tp_wb_gone(na) == 0 {
+            tp_bat_add(na, ne);
+            return tp_bat_bound();
+        }
+        // a tx that deleted an account (or a full scan): the block's
+        // earlier writes go first, then this tx's as without batching
+        if tp_bat_flush() == IF_UNAVAILABLE {
+            return IF_UNAVAILABLE;
+        }
+    }
+    let nsto = sx_sn;
+    if lists == 1 {
+        nsto = ne;
+    }
+    if tp_wb_run(lists, na, tp_wl, nsto, tp_el, 0, 1) == IF_UNAVAILABLE {
+        return IF_UNAVAILABLE;
+    }
+    tp_cache_bound();
+    return IF_OK;
+}
+
+// Whether an account of the tx's list (tp_wl, n) was deleted.
+fn tp_wb_gone(n: u64) -> u64 {
+    let q = 0;
+    while q < n fuel 65536 {
+        if acct_gone(load64(tp_wl + 8 * q)) == 1 {
+            return 1;
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// The writes: with lists, the na accounts at al and nsto entries at el
+// (else every account and entry); destroys first when destroys is 1. An
+// entry is written when its value differs from its original: state.tl's
+// (+72, the tx's start) when origp is 0, else origp + 32 * entry.
+fn tp_wb_run(lists: u64, na: u64, al: u64, nsto: u64, el: u64, origp: u64, destroys: u64) -> u64 {
     let q = 0;
     let i = 0;
-    while q < na fuel SX_MAXA {
+    while destroys == 1 && q < na fuel SX_MAXA {
         i = q;
         if lists == 1 {
-            i = load64(tp_wl + 8 * q);
+            i = load64(al + 8 * q);
         }
         q = q + 1;
         if acct_gone(i) == 1 {
@@ -1775,7 +1814,7 @@ fn tp_write_back() -> u64 {
     while q < na fuel SX_MAXA {
         i = q;
         if lists == 1 {
-            i = load64(tp_wl + 8 * q);
+            i = load64(al + 8 * q);
         }
         q = q + 1;
         if acct_live(i) == 0 {
@@ -1818,7 +1857,7 @@ fn tp_write_back() -> u64 {
     while q < na fuel SX_MAXA {
         i = q;
         if lists == 1 {
-            i = load64(tp_wl + 8 * q);
+            i = load64(al + 8 * q);
         }
         q = q + 1;
         if tp_ccd[i] == 1 {
@@ -1838,22 +1877,150 @@ fn tp_write_back() -> u64 {
     }
     let k32 = tp_mb + 64;
     let v32 = tp_mb + 96;
-    let nsto = sx_sn;
-    if lists == 1 {
-        nsto = ne;
-    }
     q = 0;
     while q < nsto fuel SX_MAXS {
         let e = q;
         if lists == 1 {
-            e = load64(tp_el + 8 * q);
+            e = load64(el + 8 * q);
         }
         q = q + 1;
         let a = sx_ent(e);
-        if w_eq(a + 40, a + 72) == 0 {
+        let o = a + 72;
+        if origp != 0 {
+            o = origp + 32 * e;
+        }
+        if w_eq(a + 40, o) == 0 {
             w_to_be(k32, 0, a + 8);
             w_to_be(v32, 0, a + 40);
             px_sstore(tp_addr20(acct_addr(load64(a)), 0), k32, v32);
+        }
+    }
+    return IF_OK;
+}
+
+// ---- per-block write-back (import.tl, a follower's sequential import) ----
+// With tp_bat on, tp_write_back only adds the tx's accounts and written
+// entries to block lists (each once; an entry with its value at the
+// block's start, state.tl's +72 when it first joins, since every earlier
+// change in the block put it on a list), and tp_bat_flush writes them once:
+// each live account as the per-tx path would, each entry whose value
+// differs from the block's start, so a slot k txs write costs one node
+// write. The node state stays at the block's start until a flush, which
+// runs before anything reads it past state.tl's cache: a system tx
+// (import.tl imp_exec_system_tx) and the block's end (node_adapter.tl
+// exec_block_end), state.tl's cache reset (tp_bat_bound), and a
+// tx that deleted an account (its destroy must follow the earlier txs'
+// writes). Reads of keys the block wrote hit the cache; EIP-7610's storage
+// check (tp_miss_has_storage) asks the node only for an account whose
+// cached slots are all zero, and only code at that address changes its
+// storage, so it has code (a collision either way) unless it was deleted,
+// which flushed. Off under
+// TL_PAR (px_rec, px_div: the committer checks records against the node
+// state), building, and TL_WBTX=1 (the per-tx path, for A/B runs).
+// TL_WBCANARY=1 skips one changed entry in the first flush that has one, so
+// the state root must break (tests/node/par).
+var tp_bat: u64;
+var tp_bser: u64;        // the lists' serial: marks equal to it are listed
+var tp_ba: u64;          // accounts (SX_MAXA words)
+var tp_bam: u64;
+var tp_ban: u64;
+var tp_be: u64;          // entries (SX_MAXS words)
+var tp_bem: u64;
+var tp_ben: u64;
+var tp_beo: u64;         // 32 per entry: its value at the block's start
+var tp_bat_cn: u64;      // canary: 1 armed, 2 spent
+var tp_n_flush: u64;     // flushes (a count)
+
+@bound(64) fn tp_bat_begin(on: u64) -> u64 {
+    tp_bat_reset();
+    tp_bat = 0;
+    if on == 0 {
+        return 0;
+    }
+    if tp_ba == 0 {
+        tp_ba = arena_alloc(8 * SX_MAXA);
+        tp_bam = arena_alloc(8 * SX_MAXA);
+        tp_be = arena_alloc(8 * SX_MAXS);
+        tp_bem = arena_alloc(8 * SX_MAXS);
+        tp_beo = arena_alloc(32 * SX_MAXS);
+    }
+    tp_bat = 1;
+    return 0;
+}
+
+// Drops the lists (a new serial).
+fn tp_bat_reset() -> u64 {
+    tp_bser = tp_bser + 1;
+    tp_ban = 0;
+    tp_ben = 0;
+    return 0;
+}
+
+// The block's last flush; later write-backs (exec_block_end's) run per tx.
+fn tp_bat_end() -> u64 {
+    if tp_bat == 0 {
+        return IF_OK;
+    }
+    let r = tp_bat_flush();
+    tp_bat = 0;
+    return r;
+}
+
+fn tp_bat_add(na: u64, ne: u64) -> u64 {
+    let q = 0;
+    while q < na fuel 65536 {
+        let i = load64(tp_wl + 8 * q);
+        if load64(tp_bam + 8 * i) != tp_bser {
+            store64(tp_bam + 8 * i, tp_bser);
+            store64(tp_ba + 8 * tp_ban, i);
+            tp_ban = tp_ban + 1;
+        }
+        q = q + 1;
+    }
+    q = 0;
+    while q < ne fuel 524288 {
+        let e = load64(tp_el + 8 * q);
+        if load64(tp_bem + 8 * e) != tp_bser {
+            store64(tp_bem + 8 * e, tp_bser);
+            store64(tp_be + 8 * tp_ben, e);
+            tp_ben = tp_ben + 1;
+            w_copy(tp_beo + 32 * e, sx_ent(e) + 72);
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+fn tp_bat_flush() -> u64 {
+    if tp_bat == 0 || (tp_ban == 0 && tp_ben == 0) {
+        return IF_OK;
+    }
+    sx_sort(tp_ba, tp_ban);
+    sx_sort(tp_be, tp_ben);
+    if tp_bat_cn == 1 {
+        let q = 0;
+        while q < tp_ben fuel 524288 {
+            let e = load64(tp_be + 8 * q);
+            if w_eq(sx_ent(e) + 40, tp_beo + 32 * e) == 0 {
+                w_copy(tp_beo + 32 * e, sx_ent(e) + 40);
+                tp_bat_cn = 2;
+                q = tp_ben;
+            } else {
+                q = q + 1;
+            }
+        }
+    }
+    tp_n_flush = tp_n_flush + 1;
+    let r = tp_wb_run(1, tp_ban, tp_ba, tp_ben, tp_be, tp_beo, 0);
+    tp_bat_reset();
+    return r;
+}
+
+// tp_cache_bound, with the block's writes flushed before a cache reset.
+fn tp_bat_bound() -> u64 {
+    if sx_over_half() == 1 {
+        if tp_bat_flush() == IF_UNAVAILABLE {
+            return IF_UNAVAILABLE;
         }
     }
     tp_cache_bound();

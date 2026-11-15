@@ -4,7 +4,7 @@ fn rpc_acct_known(a20: u64) -> u64 {
     return 1;
 }
 
-fn rpc_sim_missed() -> u64 {
+@total fn rpc_sim_missed() -> u64 {
     return 0;
 }
 

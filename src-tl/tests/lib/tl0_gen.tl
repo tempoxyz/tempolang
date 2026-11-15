@@ -752,6 +752,10 @@ fn tg_stmt(d: u64) -> u64 {
         }
         let call = tg_call(f, 1);
         let k = tg_below(3);
+        // A pure function's result may not be dropped (tl0c/pure.tl).
+        if tg_fnimp[f] == 0 {
+            k = 2;
+        }
         if k == 0 {
             return tg_node(S_CALLS, call, 0, 0, 0);
         }

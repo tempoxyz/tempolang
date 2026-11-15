@@ -16,7 +16,7 @@ const RPC_E_CAP = 65536;
 
 // node/rpc_state_*.tl's seam for rpc_call.tl (this build runs on the full
 // state, which holds every read).
-fn rpc_sim_missed() -> u64 {
+@total fn rpc_sim_missed() -> u64 {
     return 0;
 }
 const RPC_E_DCAP = 16777216;

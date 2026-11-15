@@ -2238,6 +2238,7 @@ fn bj_jm() -> u64 {
 // bls12381_fpmul.tl and bls12381_tower.tl) ----
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2253,6 +2254,7 @@ fn ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp_sqr(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2268,6 +2270,7 @@ fn ct_fp_sqr(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a b c e
+@slots(fe, d, a, b, c, e)
 fn ct_fp_mul2(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2283,6 +2286,7 @@ fn ct_fp_mul2(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp_add(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2298,6 +2302,7 @@ fn ct_fp_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp_sub(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2313,6 +2318,7 @@ fn ct_fp_sub(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp_addnr(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2328,6 +2334,7 @@ fn ct_fp_addnr(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp2_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2343,6 +2350,7 @@ fn ct_fp2_mul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp2_sqr(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2358,6 +2366,7 @@ fn ct_fp2_sqr(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp6_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2373,6 +2382,7 @@ fn ct_fp6_mul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(fe, d, a, b)
 fn ct_fp12_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2388,6 +2398,7 @@ fn ct_fp12_mul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp12_sqr(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2404,6 +2415,7 @@ fn ct_fp12_sqr(d: u64, a: u64) -> u64 {
 
 // The pairing's cyclotomic squaring and Miller line product
 // (bls12381_pairing.tl's bp_cyc_sqr_tl, bp_fp12_mul_line_tl).
+@slots(fe, d, a)
 fn bp_cyc_sqr(d: u64, a: u64) -> u64 {
     if bj_on == 1 {
         call2(bj_f_cycsqr, d, a);
@@ -2412,6 +2424,7 @@ fn bp_cyc_sqr(d: u64, a: u64) -> u64 {
     return bp_cyc_sqr_tl(d, a);
 }
 
+@slots(fe, f, l)
 fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
     if bj_on == 1 {
         call2(bj_f_mulline, f, l);
@@ -2421,6 +2434,7 @@ fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
 }
 
 // ct-public: d p q
+@slots(fe, d, p, q)
 fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2436,6 +2450,7 @@ fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
 }
 
 // ct-public: d p
+@slots(fe, d, p)
 fn ct_g1_dbl(d: u64, p: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2451,6 +2466,7 @@ fn ct_g1_dbl(d: u64, p: u64) -> u64 {
 }
 
 // ct-public: d p q
+@slots(fe, d, p, q)
 fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2466,6 +2482,7 @@ fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
 }
 
 // ct-public: d p
+@slots(fe, d, p)
 fn ct_g2_dbl(d: u64, p: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2481,6 +2498,7 @@ fn ct_g2_dbl(d: u64, p: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp_inv(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2496,6 +2514,7 @@ fn ct_fp_inv(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(fe, d, a)
 fn ct_fp_sqrt_cand(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2512,6 +2531,7 @@ fn ct_fp_sqrt_cand(d: u64, a: u64) -> u64 {
 
 // fp_pow_pub (bls12381_fp.tl's fp_pow_pub_tl) for the three exponents with
 // generated chains: p - 2, (p + 1) / 4 and (p - 3) / 4.
+@slots(fe, d, a, e)
 fn fp_pow_pub(d: u64, a: u64, e: u64) -> u64 {
     if bj_on == 1 {
         if e == K_PM2 {
@@ -2535,6 +2555,7 @@ fn fp_pow_pub(d: u64, a: u64, e: u64) -> u64 {
 // a, by one double-and-add chain over x^2 (128 bits) adding a in mixed
 // form; returns 0 when an addition met acc = +-a (x_a Z^2 == X), else 1.
 // Temps t..t+6 for the tl0 body. Public inputs.
+@slots(fe, d, a, t)
 fn g1_mul_x2_jac(d: u64, a: u64, t: u64) -> u64 {
     if bj_on == 1 {
         call2(bj_f_x2, d, a);
@@ -2546,6 +2567,7 @@ fn g1_mul_x2_jac(d: u64, a: u64, t: u64) -> u64 {
 
 // The Miller loop's steps with the line at P (bls12381_pairing.tl's
 // ml_dbl_tl, ml_add_tl).
+@slots(fe, t, l, p)
 fn ml_dbl(t: u64, l: u64, p: u64) -> u64 {
     if bj_on == 1 {
         call2(bj_f_mldbl, t, l | (p << 16));
@@ -2554,6 +2576,7 @@ fn ml_dbl(t: u64, l: u64, p: u64) -> u64 {
     return ml_dbl_tl(t, l, p);
 }
 
+@slots(fe, t, l, q, p)
 fn ml_add(t: u64, l: u64, q: u64, p: u64) -> u64 {
     if bj_on == 1 {
         call2(bj_f_mladd, t, l | (q << 16) | (p << 32));
@@ -2707,6 +2730,7 @@ fn bj_gen_g2sg() -> u64 {
 // mixed form; returns 0 when an addition met acc = +-a (x_a Z^2 == X), else
 // 1. Temps t..t+13 for the tl0 body; slot d + 6 holds the kernel's counter.
 // Public inputs.
+@slots(fe, d, a, t)
 fn g2_mul_absx_jac(d: u64, a: u64, t: u64) -> u64 {
     if bj_on == 1 {
         call2(bj_f_xq, d, a);
@@ -2923,6 +2947,7 @@ fn bj_init_h2c() -> u64 {
 // (lvl 2), Jacobian, for the Jacobian point b (d must not alias b), the
 // count of exceptional additions in limb 0 of slot d + 3 lvl; returns 1
 // when there were none (bls12381_h2c.tl's h2c_mul_jac_tl). Public inputs.
+@slots(fe, d, b)
 fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
     if bj_on == 1 {
         if lvl == 1 {
@@ -3026,6 +3051,7 @@ fn bj_gen_sm() -> u64 {
 // d = (-1)^s entry e of the G1 table t (16 points; e, s in limbs 0, 1 of
 // slot b), every entry read.
 // ct-public: d t b
+@slots(fe, d, t, b)
 fn ct_g1_lookup(d: u64, t: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -3042,6 +3068,7 @@ fn ct_g1_lookup(d: u64, t: u64, b: u64) -> u64 {
 
 // The same for the G2 table t (8 points).
 // ct-public: d t b
+@slots(fe, d, t, b)
 fn ct_g2_lookup(d: u64, t: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {

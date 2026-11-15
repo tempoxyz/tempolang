@@ -12,8 +12,9 @@ fn f(p1: u64) -> u64 {
 
 fn main() -> u64 {
     g0 = 4;
-    f(1);
+    if f(1) == 9 {
+        return 1;
+    }
     g0 = 8;
-    f(2);
-    return 0;
+    return f(2);
 }

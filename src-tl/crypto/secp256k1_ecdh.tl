@@ -24,22 +24,23 @@
 // p would turn into an endless inversion.
 // skf slots 505..507 (secp256k1_sign.tl stops at 504).
 
-const EH_R0 = 16;     // ladder point R0: X, Y, Z
-const EH_R1 = 19;     // R1
-const EH_P = 22;      // the input point P: x, y
-const EH_B3 = 25;     // 3 b = 21
-const EH_T = 26;      // t0 .. t4 at 26 .. 30
-const EH_O = 31;      // a formula's X3, Y3, Z3 at 31 .. 33
-const EH_K = 34;      // the scalar (four 64-bit limbs, little-endian)
-const EH_ZI = 35;
-const EH_X = 36;
-const EH_Y = 34;      // the scalar's slot, once the ladder is done
-const EH_SK = 505;    // skf: the scalar, then the affine x and y
-const EH_SX = 506;
-const EH_SY = 507;
+@slots(k6v, 3, K6_T) const EH_R0 = 16;     // ladder point R0: X, Y, Z
+@slots(k6v, 3, K6_T) const EH_R1 = 19;     // R1
+@slots(k6v, 2, K6_T) const EH_P = 22;      // the input point P: x, y
+@slots(k6v, 1, K6_T) const EH_B3 = 25;     // 3 b = 21
+@slots(k6v, 5, K6_T) const EH_T = 26;      // t0 .. t4 at 26 .. 30
+@slots(k6v, 3, K6_T) const EH_O = 31;      // a formula's X3, Y3, Z3 at 31 .. 33
+@slots(k6v, 1, K6_T) const EH_K = 34;      // the scalar (four 64-bit limbs, little-endian)
+@slots(k6v, 1, K6_T) const EH_ZI = 35;
+@slots(k6v, 1, K6_T) const EH_X = 36;
+@slots(k6v, 1, K6_T) const EH_Y = 34;      // the scalar's slot, once the ladder is done
+@slots(skf, 1) const EH_SK = 505;    // skf: the scalar, then the affine x and y
+@slots(skf, 1) const EH_SX = 506;
+@slots(skf, 1) const EH_SY = 507;
 
 // Big-endian 32 bytes at arena address a -> skf slot d.
 // ct-public: d a
+@slots(skf, d)
 fn ct_ecdh_load_be(d: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -52,6 +53,7 @@ fn ct_ecdh_load_be(d: u64, a: u64) -> u64 {
 
 // skf slot s -> big-endian 32 bytes at arena address a.
 // ct-public: s a
+@slots(skf, s)
 fn ct_ecdh_store_be(s: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -68,6 +70,7 @@ fn ct_ecdh_store_be(s: u64, a: u64) -> u64 {
 
 // Swap the points at k6 slots a and b (three coordinates each) when
 // flag is 1, by mask.
+@slots(k6v, a, b)
 // ct-public: a b
 fn ct_ecdh_cswap(a: u64, b: u64, flag: u64) -> u64 {
     let m = wsub(0, flag);
@@ -85,6 +88,7 @@ fn ct_ecdh_cswap(a: u64, b: u64, flag: u64) -> u64 {
 
 // d = a + b (complete; RCB algorithm 7, a = 0): 12M + 2 m3b; d may be a
 // or b.
+@slots(k6v, d, a, b)
 // ct-public: d a b
 fn ct_ecdh_add(d: u64, a: u64, b: u64) -> u64 {
     let t0 = EH_T;
@@ -135,6 +139,7 @@ fn ct_ecdh_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = 2a (complete; RCB algorithm 9, a = 0): 6M + 2S + 1 m3b; d may be a.
+@slots(k6v, d, a)
 // ct-public: d a
 fn ct_ecdh_dbl(d: u64, a: u64) -> u64 {
     let t0 = EH_T;

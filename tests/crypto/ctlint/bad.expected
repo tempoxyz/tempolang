@@ -17,4 +17,4 @@ ctlint: entry_bad line 136: call
 ctlint: entry_pubvar line 149: taint
 ctlint: require helper: not a ct_ or ct-entry function
 ctlint: require missing_fn: not a ct_ or ct-entry function
-ctlint: 18 fn 1 trusted 3 entry 19 v
+ctlint: 19 fn 1 trusted 3 entry 19 v
