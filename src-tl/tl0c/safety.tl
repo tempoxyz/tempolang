@@ -2993,6 +2993,13 @@ fn sf_call(n: u64) -> u64 {
     sf_top();
     if n == S_SLT || n == S_CARRY {
         sf_rhi = 1;
+    } else if n == S_MULHI && na == 2 {
+        // The high word of a * b, floor(a * b / 2^64), is monotone in
+        // both factors, so the bounds' own high words bound it exactly
+        // (an unknown factor is [0, 2^64 - 1]). wmul, the low word, stays
+        // the full range.
+        sf_rlo = mulhi(sf_asl[base], sf_asl[base + 1]);
+        sf_rhi = mulhi(sf_ash[base], sf_ash[base + 1]);
     } else if n == S_SAR || n == S_ROTL || n == S_ROTR {
         sf_sitek(a1 <= 63, line, 9);
     } else if n == S_ADC || n == S_SBB {

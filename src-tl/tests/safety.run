@@ -396,3 +396,9 @@ build0 < tests/safety/ok_cap_join_ijfull.tl
 check0 < tests/safety/ok_cap_join_ijfull.tl => tests/safety/ok_cap_join_ijfull.report
 !1 build0 < tests/safety/reject_paren_assign.tl => tests/safety/reject_paren_assign.out
 !1 build0 < tests/safety/reject_paren_place.tl => tests/safety/reject_paren_place.out
+build0 < tests/safety/ok_mulhi_range.tl
+check0 < tests/safety/ok_mulhi_range.tl => tests/safety/ok_mulhi_range.report
+!1 build0 < tests/safety/reject_mulhi_range.tl => tests/safety/reject_mulhi_range.out
+!1 check0 < tests/safety/reject_mulhi_range.tl => tests/safety/reject_mulhi_range.report
+!1 build0 < tests/safety/reject_mulhi_index.tl => tests/safety/reject_mulhi_index.out
+!1 check0 < tests/safety/reject_mulhi_index.tl => tests/safety/reject_mulhi_index.report
