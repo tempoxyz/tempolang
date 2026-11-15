@@ -424,6 +424,21 @@ fn st_smk(a: u64, slot32: u64) -> u64 {
     return e;
 }
 
+// st_smk with the slot's trie key hslot32 given (not hashed again).
+fn st_smk_h(a: u64, slot32: u64, hslot32: u64) -> u64 {
+    let k = st_skey(a, slot32);
+    let h = st_probe(st_stab, st_scap, k, 40);
+    let e = load64(st_stab + 8 * h);
+    if e != 0 {
+        return e;
+    }
+    e = st_snew(a, slot32, h);
+    if e != ST_FULL {
+        st_cp32(e + ST_S_HSLOT, hslot32);
+    }
+    return e;
+}
+
 // A code entry for hash ch32 with room for len bytes, entered at cell h;
 // ST_FULL when the code slabs are used up.
 fn st_cnew_ent(ch32: u64, len: u64, h: u64) -> u64 {
@@ -2098,5 +2113,17 @@ fn st_img_take(w: u64) -> u64 {
     st_in_block = 0;
     st_root_ok = 0;
     return 0;
+}
+
+// st_delta_slot with the slot's trie key hslot32 given.
+fn st_delta_slot_h(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
+    let s = st_smk_h(a, slot32, hslot32);
+    if s == ST_FULL {
+        return 0;
+    }
+    st_cp32(s + ST_S_VAL, val32);
+    st_dirty_s(s);
+    st_dirty_a(a);
+    return s;
 }
 @legacy;

@@ -3234,9 +3234,11 @@ workers - 1 helpers (store/trie_async.tl pv_) from its clean tries, which
 share the block message, a page of progress words and a table of
 references. The account trie's root branch and the storage root branch of
 every "big" account (16 members when the verifier starts; <members> lowers
-it for tests) are split by the first nibble of the key: per block every
-process applies all of the block's records to its own tables, then inserts
-and hashes only its subtries (phase S: a big account's slots by their
+it for tests) are split by the first nibble of the key: per block each
+process applies only the records it needs to its own tables (its accounts
+and its subtries' slots, picked by the trie keys the executor ships with
+each record; any other slot of its account only marks the account), then
+inserts and hashes only its subtries (phase S: a big account's slots by their
 nibble, any other account's slots in the account's owner; phase A, after
 every process did S: its accounts, the big ones' storage roots hashed from
 the shared references), publishes its subtries' references, and the
@@ -3246,7 +3248,8 @@ Inserts walk their paths ahead in groups of 16 (mpt_mem.tl mm_pfw_go: up
 to 16 descents a level at a time, each node asked for a round before it is
 read, so the misses overlap), in state.tl's st_sync too, and the verifier
 asks for the table cells and records of 64 records at a time before
-applying them (ta_apply). EOF prints "root_par workers=<n> big=<split
+applying them (ta_apply). A process waiting on the others yields for up to
+300 us, then sleeps 20 us between looks. EOF prints "root_par workers=<n> big=<split
 storage tries> root_us=<verifier busy> idle_us=<waiting for blocks>
 max_us=<slowest block>". tests/node/snap section 11 runs the 420 mainnet
 blocks with 2 and 3 processes (four storage tries split with members 2),
