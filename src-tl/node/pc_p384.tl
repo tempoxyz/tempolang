@@ -1595,7 +1595,7 @@ fn p384_iszero(a: u64) -> u64 {
     return 0;
 }
 
-fn p384_eq(a: u64, b: u64) -> u64 {
+@total @pre(a <= 25 && b <= 60) fn p384_eq(a: u64, b: u64) -> u64 {
     let o = a * 6;
     let q = b * 6;
     let x = (p384v[o] ^ p384v[q]) | (p384v[o + 1] ^ p384v[q + 1]) | (p384v[o + 2] ^ p384v[q + 2]);
@@ -1624,7 +1624,7 @@ fn p384_lt(a: u64, b: u64) -> u64 {
 }
 
 // d = a - b as integers (a >= b).
-fn p384_subi(d: u64, a: u64, b: u64) -> u64 {
+@total @pre(d <= 16 && a <= 16 && b <= 1) fn p384_subi(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * 6;
     let a0 = p384v[ao];
     let a1 = p384v[ao + 1];
@@ -1656,7 +1656,7 @@ fn p384_subi(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a + b mod p (a, b < p); d may alias a or b.
-fn p384_fadd_tl(d: u64, a: u64, b: u64) -> u64 {
+@total @pre(d <= 37 && a <= 1937 && b <= 1938) fn p384_fadd_tl(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * 6;
     let a0 = p384v[ao];
     let a1 = p384v[ao + 1];

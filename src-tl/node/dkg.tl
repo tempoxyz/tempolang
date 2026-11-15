@@ -141,7 +141,7 @@ var dkg_set_at: u64;     // dkg_set: offset of the first key
     return 0;
 }
 
-fn dkg_w(k: u64) -> u64 {
+@total @pre(k <= 6) fn dkg_w(k: u64) -> u64 {
     return dkg_b + 32 * k;
 }
 

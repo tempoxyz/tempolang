@@ -59,7 +59,7 @@ var zv_xn: [u64; 32];
     return 0;
 }
 
-fn zv_c(k: u64) -> u64 {
+@total @pre(k <= 4) fn zv_c(k: u64) -> u64 {
     return zv_w + 64 * k;
 }
 

@@ -32,7 +32,7 @@ var cc_b: u64;           // scratch words cc_b + 32k, k < 8
     return 0;
 }
 
-fn cc_w(k: u64) -> u64 {
+@total @pre(k <= 7) fn cc_w(k: u64) -> u64 {
     return cc_b + 32 * k;
 }
 

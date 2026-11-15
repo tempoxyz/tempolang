@@ -19,7 +19,7 @@ const NP_ROLE_RECIPIENT = 2;
 const NP_ROLE_MINT = 3;
 const NP_ROLE_TRANSFER = 4;
 
-fn np_pb(k: u64) -> u64 {
+@total @pre(k <= 63) fn np_pb(k: u64) -> u64 {
     return np_b + 32 * k;
 }
 
@@ -1855,7 +1855,7 @@ var tf_a: u64;           // factory address
     return 0;
 }
 
-fn tf_w(k: u64) -> u64 {
+@total @pre(k <= 30) fn tf_w(k: u64) -> u64 {
     return tf_b + 32 * k;
 }
 

@@ -246,7 +246,7 @@ fn sn_nslots(a: u64) -> u64 {
 }
 
 // "TLSNAP01" (last 0) or "TLSNAPEN" (last 1) at p.
-fn sn_magic(p: u64, last: u64) -> u64 {
+@total @span(p, 8) fn sn_magic(p: u64, last: u64) -> u64 {
     store8(p, 'T');
     store8(p + 1, 'L');
     store8(p + 2, 'S');

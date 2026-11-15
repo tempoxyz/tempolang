@@ -79,7 +79,7 @@ var kc_ka_end: u64;      //   end of the calldata
     return 0;
 }
 
-fn kc_w(k: u64) -> u64 {
+@total @pre(k <= 23) fn kc_w(k: u64) -> u64 {
     return kc_b + 32 * k;
 }
 

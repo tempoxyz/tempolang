@@ -207,7 +207,7 @@ fn zc_scratch(nb: u64) -> u64 {
     return zc_scr;
 }
 
-fn zc_wd(k: u64) -> u64 {
+@total @pre(k <= 23) fn zc_wd(k: u64) -> u64 {
     return zc_w + 32 * k;
 }
 

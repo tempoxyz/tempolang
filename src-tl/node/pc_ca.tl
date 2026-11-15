@@ -79,7 +79,7 @@ var ca_top8: [u64; 8];
     return 0;
 }
 
-fn ca_w(k: u64) -> u64 {
+@total @pre(k <= 7) fn ca_w(k: u64) -> u64 {
     return ca_x + 32 * k;
 }
 
