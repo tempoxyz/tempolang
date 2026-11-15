@@ -60,7 +60,7 @@ document until it has them.
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | [7da4e90](https://github.com/tempoxyz/tempolang/commit/7da4e90) | Hand: tests/node/par/run.sh |
 | Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
-| Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 190 `@capacity` counters in 93 files under src-tl (73 fatal, 94 drop, 7 full, 2 evict, 14 trusted); 7 unchecked stores found and fixed; 1 unsound proof found by the soundness fuzzer's capacity draw and fixed (0 failures in 20,000 programs after); validator build: 12 dispatchers, 100 roots, 11 bound | [#296](https://github.com/tempoxyz/tempolang/pull/296) | (next docs change) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
+| Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 194 `@capacity` counters in 94 files under src-tl (74 fatal, 97 drop, 7 full, 2 evict, 14 trusted); 7 unchecked stores found and fixed; 1 unsound proof found by the soundness fuzzer's capacity draw and fixed (0 failures in 20,000 programs after); validator build: 12 dispatchers, 100 roots, 11 bound | [#296](https://github.com/tempoxyz/tempolang/pull/296) | [337e3d88](https://github.com/tempoxyz/tempolang/commit/337e3d8845265cfe351e7c35f0442d52cca6af3e) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
 | Committer serial floor (block 749, 4,096 transfers; sharded commit, fast-commit index, bulk write-apply, 64-bit delta window, prebuilt receipts) | par_ser_us 10.2-13.2 -> 6.0-6.9 us per transaction (thread CPU, medians of 5, TL_PAR=2 TL_PAR_SHARD=3 TL_PAR_TIME=3); blk lines identical, canaries caught | [#320](https://github.com/tempoxyz/tempolang/pull/320) | [08aa50c87e](https://github.com/tempoxyz/tempolang/commit/08aa50c87e48be5cf9478a329d887b6d689a6d90) | Hand: tests/node/par/run.sh and block 749 as in "In-block parallel execution" |
 | w_from_be loads 20- and 16-byte words (hd_ent, hd_warm); dense-range stage split (TL_STAGES=1) | dev chain 750 blocks, 39,110 txs: 31.11G -> 27.89G user instructions (-10.3%), txs 4.6-5.7 s -> 3.7-4.3 s; serial split senders 40%, txs 44%, state root 7%, commit 2-3%, snapshots/decode/roots ~1% each; outputs and snapshot byte-identical | [#331](https://github.com/tempoxyz/tempolang/pull/331) | 938b1d4d0a | Hand: follower on the evm2 dev chain capture (Y file, P 100), perf stat -e instructions:u, interleaved runs |
 | Catch-up model check over the real resolver code | 2,048 gap x failing-finalization cases, 0 stalls; with the stall fix reverted 992 of 2,048 stall | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
@@ -373,8 +373,8 @@ tests/safety (the buggy shape refused with its error, the fix accepted):
 | every block re-decoded and re-hashed ~26 KB of Zone runtime hex | #202 | 62 on the fork-marker stage, `@bound(MARKER_COST)`; the decode moves to `@init` | reject/ok_bound_fork_runtime |
 | an entry point added without a bound | (the class above) | 78 | reject_roots_unbound, ok_roots, ok_roots_report |
 
-Every program declares its fill counters: 190 `@capacity` counters in 93
-files under src-tl (73 fatal, 94 drop, 7 full, 2 evict, 14 trusted: byte
+Every program declares its fill counters: 194 `@capacity` counters in 94
+files under src-tl (74 fatal, 97 drop, 7 full, 2 evict, 14 trusted: byte
 cursors moved by variable lengths, whose room checks relate two variables
 the interval prover does not track, and the JIT code cursors), and 76 stops
 build0. Annotating them found seven unchecked stores, now checked: a log
@@ -4195,13 +4195,22 @@ state-gas reservoir.
   on h and has f pass pointers, and pointers plus offsets, near K bytes
   (R still checks every access against the allocated regions); bit 1 makes
   the global g0 a `@capacity(N, drop)` fill counter with inserts whose room
-  check is one off either way (R asserts g0 <= N after every store). On
+  check is one off either way (R asserts g0 <= N after every store); bit 2
+  adds a counter c0 over k0: [u64; N] with guarded and unguarded inserts
+  (the slot store k0[c0] before or after the increment, a block between
+  the check and the insert, a room check joined to another condition by
+  && or ||), evicts (c0 - 1), resets and stores of any expression (R
+  asserts c0 <= N after every store and checks every k0 index). On
   main with typed spans (#305): 1,000 programs each without and with
   `@span`, 0 unsound (45 accepted programs call h through a span; 5,000
   programs against the spans branch before it landed, 3,000 with FEAT 1,
   0 unsound). On the @capacity branch (ct/cap-land) 3,000 programs, 273
   of the accepted ones with an insert, 0 unsound. CI runs 200 programs
-  with `@span`, the heavy list 5,000.
+  with `@span`, the heavy list 5,000. With FEAT 6 (bits 1 and 2) on main
+  after #296: 2,000 programs, 507 accepted with a c0 insert, 0 unsound;
+  the checker before #296 fails it (2 unsound in 300 programs: a fact on c0
+  kept across a call in the same condition that stores c0). CI runs 200
+  programs with FEAT 6, the heavy list 5,000.
   `fuzz_tlc caps` (src-tl/tests/fuzz_caps.tl) checks the call-graph rules the
   same way: 2 to 7 functions with a random direct call graph, `@effect`,
   `@grant`, `@run` and `@init` drawn at random (near misses: one grant
