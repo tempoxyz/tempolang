@@ -2967,6 +2967,19 @@ all_ok=751): state_root 2,818 -> 2,661 with the walk, and 2,826 -> 2,655
 with the fork change on top (kernel samples under state_root 405 -> 182),
 about -11% together; the receipts root is unchanged.
 
+Most of a block's inserts give an existing slot or account a new value of
+the same length, and each took a fresh value buffer from the pool, so
+state_root's remaining kernel samples were first-touch faults on new pool
+pages. mm_ins now writes a leaf's new value into its old buffer when it
+fits there (mm_alloc rounds a buffer up to whole words, so a buffer of a
+value of length l holds (l + 8) / 8 * 8 bytes); only that leaf points at
+the buffer, and no trie keeps an older version of a node, so no root
+changes. The pool also grows more slowly between compactions. Hand perf
+samples (medians of five alternating runs, block 749, TL_PAR=2,
+all_ok=751): state_root 2,329 -> 2,161 (-7%), the receipts root 675 ->
+608. tests/store/canaries.sh's mutant value_reuse_overflow writes a
+longer value over the buffer's end, and root_dst catches it.
+
 Measured again after #228 (cache-line trie nodes, in-place splits, the
 faster snapshot load) on the next snapshot the API listed, mainnet
 48,901,292 (348,763 accounts, 9,824,587 slots, 8,896 codes; converted in
