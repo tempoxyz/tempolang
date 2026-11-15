@@ -12,6 +12,16 @@
 // With <dump> 1 (a fifth argument) it prints each response's body on a
 // line as it completes instead (in request order with one connection):
 // tests/node/rpc checks the read workers' answers this way.
+// rpc_bench ws <port> <seconds> measures newHeads delivery instead: it
+// upgrades a connection to 127.0.0.1:<port> to a WebSocket (RFC 6455: GET /
+// with a fixed Sec-WebSocket-Key), sends eth_subscribe newHeads in a masked
+// text frame and reads frames for <seconds> seconds (7-, 16- and 64-bit
+// payload lengths; a ping gets a masked pong; a close ends it; other frames
+// are skipped). Each eth_subscription notification prints
+// "N <block number> <recv unix ms> <block time ms>": recv from the realtime
+// clock when the read that completed the frame returned, block time the
+// header's timestampMillis, else its timestamp * 1000 (scripts/node-rpc/
+// bench.sh subtracts them). Exits 2 when it cannot connect or upgrade.
 // Build: rt.tl drivers/rpc_bench.tl. Names rb_.
 
 const RB_MAXL = 65536;       // request lines
@@ -355,7 +365,283 @@ fn rb_us(v: u64) -> u64 {
     return 0;
 }
 
+// ---- ws mode -----------------------------------------------------------------
+
+var rb_wsup: [u8; 192] = "GET / HTTP/1.1|Host: 127.0.0.1|Upgrade: websocket|Connection: Upgrade|Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==|Sec-WebSocket-Version: 13||";
+var rb_wssub: [u8; 96] = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_subscribe\",\"params\":[\"newHeads\"]}";
+var rb_kno: [u8; 24] = "\"eth_subscription\"";
+var rb_knum: [u8; 16] = "\"number\":\"0x";
+var rb_kms: [u8; 32] = "\"timestampMillis\":\"0x";
+var rb_kts: [u8; 24] = "\"timestamp\":\"0x";
+var rb_win: u64;             // socket bytes not yet parsed: rb_win..+rb_wn
+var rb_wn: u64;
+
+fn rb_wall() -> u64 {
+    // unix ms, CLOCK_REALTIME
+    syscall6(228, 0, bufaddr(rb_ts), 0, 0, 0, 0);
+    return load64(bufaddr(rb_ts)) * 1000 + load64(bufaddr(rb_ts) + 8) / 1000000;
+}
+
+fn rb_wr(fd: u64, p: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n fuel 1048576 {
+        let r = syscall6(1, fd, p + k, n - k, 0, 0, 0);
+        if rb_bad(r) || r == 0 {
+            exit(2);
+        }
+        k = k + r;
+    }
+    return 0;
+}
+
+// A masked frame of opcode op with the n bytes at p (rb_req holds it).
+fn rb_wsend(fd: u64, op: u64, p: u64, n: u64) -> u64 {
+    store8(rb_req, 128 | op);
+    let o = 2;
+    if n < 126 {
+        store8(rb_req + 1, 128 | n);
+    } else {
+        store8(rb_req + 1, 128 | 126);
+        store8(rb_req + 2, (n >> 8) & 255);
+        store8(rb_req + 3, n & 255);
+        o = 4;
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        store8(rb_req + o + i, 0x37 + i * 16);
+        i = i + 1;
+    }
+    i = 0;
+    while i < n && i < 65535 fuel 65536 {
+        store8(rb_req + o + 4 + i, load8(p + i) ^ (0x37 + (i % 4) * 16));
+        i = i + 1;
+    }
+    return rb_wr(fd, rb_req, o + 4 + i);
+}
+
+// The address just after literal s in p..e, or 0.
+fn rb_find(p: u64, e: u64, s: u64) -> u64 {
+    let n = 0;
+    while load8(s + n) != 0 fuel 64 {
+        n = n + 1;
+    }
+    while p + n <= e fuel RB_CAP {
+        let k = 0;
+        while k < n && load8(p + k) == load8(s + k) fuel 64 {
+            k = k + 1;
+        }
+        if k == n {
+            return p + n;
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+fn rb_hex(p: u64) -> u64 {
+    let v = 0;
+    while 1 == 1 fuel 17 {
+        let c = load8(p);
+        if c >= '0' && c <= '9' {
+            v = v * 16 + c - '0';
+        } else if c >= 'a' && c <= 'f' {
+            v = v * 16 + c - 'a' + 10;
+        } else if c >= 'A' && c <= 'F' {
+            v = v * 16 + c - 'A' + 10;
+        } else {
+            return v;
+        }
+        p = p + 1;
+    }
+    return v;
+}
+
+// One text message p..e received at unix ms t.
+fn rb_wnote(p: u64, e: u64, t: u64) -> u64 {
+    if rb_find(p, e, bufaddr(rb_kno)) == 0 {
+        return 0;
+    }
+    let a = rb_find(p, e, bufaddr(rb_knum));
+    if a == 0 {
+        return 0;
+    }
+    let bt = 0;
+    let m = rb_find(p, e, bufaddr(rb_kms));
+    if m != 0 {
+        bt = rb_hex(m);
+    } else {
+        let s = rb_find(p, e, bufaddr(rb_kts));
+        if s != 0 {
+            bt = rb_hex(s) * 1000;
+        }
+    }
+    put('N');
+    put(' ');
+    put_num(rb_hex(a));
+    put(' ');
+    put_num(t);
+    put(' ');
+    put_num(bt);
+    put(10);
+    flush();
+    return 0;
+}
+
+// Parses the whole frames in rb_win (received at unix ms t), keeping a
+// partial one; 1 after a close frame.
+fn rb_wframes(fd: u64, t: u64) -> u64 {
+    let o = 0;
+    while o + 2 <= rb_wn fuel 1073741824 {
+        let b = rb_win + o;
+        let op = load8(b) & 15;
+        let n = load8(b + 1) & 127;
+        let h = 2;
+        if n == 126 {
+            if o + 4 > rb_wn {
+                break;
+            }
+            n = (load8(b + 2) << 8) | load8(b + 3);
+            h = 4;
+        } else if n == 127 {
+            if o + 10 > rb_wn {
+                break;
+            }
+            n = 0;
+            let i = 0;
+            while i < 8 fuel 8 {
+                n = (n << 8) | load8(b + 2 + i);
+                i = i + 1;
+            }
+            h = 10;
+        }
+        let mk = 0;
+        if (load8(b + 1) & 128) != 0 {
+            mk = b + h;
+            h = h + 4;
+        }
+        if n > RB_CAP - 16 {
+            exit(3);
+        }
+        if o + h + n > rb_wn {
+            break;
+        }
+        if mk != 0 {
+            let i = 0;
+            while i < n fuel RB_CAP {
+                store8(b + h + i, load8(b + h + i) ^ load8(mk + i % 4));
+                i = i + 1;
+            }
+        }
+        if op == 1 {
+            rb_wnote(b + h, b + h + n, t);
+        } else if op == 9 {
+            rb_wsend(fd, 10, b + h, n);
+        } else if op == 8 {
+            return 1;
+        }
+        o = o + h + n;
+    }
+    let i = 0;
+    while o + i < rb_wn fuel RB_CAP {
+        store8(rb_win + i, load8(rb_win + o + i));
+        i = i + 1;
+    }
+    rb_wn = rb_wn - o;
+    return 0;
+}
+
+fn rb_ws() -> u64 {
+    let secs = rb_num(3);
+    rb_req = mmap(RB_CAP);
+    rb_win = mmap(RB_CAP);
+    let fd = rb_connect();
+    let o = rb_put_lit(0, bufaddr(rb_wsup));
+    rb_wr(fd, rb_req, o);
+    let end = rb_now() + secs * 1000000000;
+    // the 101 head
+    let he = 0;
+    while he == 0 fuel 1048576 {
+        store64(bufaddr(rb_ts), fd | (1 << 32));
+        let r = syscall6(7, bufaddr(rb_ts), 1, 20000, 0, 0, 0);
+        if rb_bad(r) || r == 0 {
+            exit(2);
+        }
+        let k = syscall6(0, fd, rb_win + rb_wn, RB_CAP - rb_wn, 0, 0, 0);
+        if rb_bad(k) || k == 0 {
+            exit(2);
+        }
+        rb_wn = rb_wn + k;
+        let i = 3;
+        while i < rb_wn fuel RB_CAP {
+            if load8(rb_win + i) == 10 && load8(rb_win + i - 1) == 13 && load8(rb_win + i - 2) == 10 && load8(rb_win + i - 3) == 13 {
+                he = i + 1;
+                break;
+            }
+            i = i + 1;
+        }
+    }
+    if rb_wn < 12 || load8(rb_win + 9) != '1' || load8(rb_win + 10) != '0' || load8(rb_win + 11) != '1' {
+        exit(2);
+    }
+    let i = 0;
+    while he + i < rb_wn fuel RB_CAP {
+        store8(rb_win + i, load8(rb_win + he + i));
+        i = i + 1;
+    }
+    rb_wn = rb_wn - he;
+    let n = 0;
+    while rb_wssub[n] != 0 fuel 96 {
+        n = n + 1;
+    }
+    rb_wsend(fd, 1, bufaddr(rb_wssub), n);
+    if rb_wframes(fd, rb_wall()) == 1 {
+        return 0;
+    }
+    while 1 == 1 fuel 1073741824 {
+        let now = rb_now();
+        if now >= end {
+            break;
+        }
+        let ms = (end - now) / 1000000 + 1;
+        store64(bufaddr(rb_ts), fd | (1 << 32));
+        let r = syscall6(7, bufaddr(rb_ts), 1, ms, 0, 0, 0);
+        if rb_bad(r) {
+            exit(3);
+        }
+        if r > 0 {
+            if rb_wn == RB_CAP {
+                exit(3);
+            }
+            let k = syscall6(0, fd, rb_win + rb_wn, RB_CAP - rb_wn, 0, 0, 0);
+            let t = rb_wall();
+            if rb_bad(k) || k == 0 {
+                break;
+            }
+            rb_wn = rb_wn + k;
+            if rb_wframes(fd, t) == 1 {
+                break;
+            }
+        }
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    flush();
+    return 0;
+}
+
 fn main() -> u64 {
+    argv(1, rb_arg, 0, 23);
+    if rb_arg[0] == 'w' && rb_arg[1] == 's' && rb_arg[2] == 0 {
+        rb_port = rb_num(2);
+        if rb_port == 0 {
+            exit(1);
+        }
+        rb_sa[0] = 2;
+        rb_sa[2] = (rb_port >> 8) & 255;
+        rb_sa[3] = rb_port & 255;
+        rb_sa[4] = 127;
+        rb_sa[7] = 1;
+        return rb_ws();
+    }
     rb_port = rb_num(1);
     let conns = rb_num(2);
     let total = rb_num(3);
