@@ -55,6 +55,26 @@ fn exec_par_begin(on: u64) -> u64 {
     return 0;
 }
 
+fn exec_par_note(a20: u64, k32: u64, what: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_vwin() -> u64 {
+    return 0;
+}
+
+fn exec_par_vpos(g: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_vrec(len: u64, g: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_sf(base: u64, tag: u64, worker: u64) -> u64 {
+    return 0;
+}
+
 @total fn exec_par_time(on: u64) -> u64 {
     return 0;
 }

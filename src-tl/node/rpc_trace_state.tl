@@ -770,6 +770,7 @@ fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u6
         pax_lg_failed(r);
         pax_lg_acct(addr20, nonce, bal32, codehash32);
     }
+    exec_par_note(addr20, 0, 0);
     return r;
 }
 
@@ -823,6 +824,7 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
         pax_lg_failed(r);
         pax_lg_slot(addr20, slot32, val32);
     }
+    exec_par_note(addr20, slot32, 0);
     return r;
 }
 
@@ -875,6 +877,7 @@ fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
         pax_lg_failed(r);
         pax_lg_code(addr20, code, code_len);
     }
+    exec_par_note(addr20, 0, 0);
     return r;
 }
 
@@ -927,6 +930,7 @@ fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
         pax_lg_failed(r);
         pax_lg_cc(addr20, h32);
     }
+    exec_par_note(addr20, 0, 2);
     return r;
 }
 
@@ -1038,6 +1042,7 @@ fn state_destroy(addr20: u64) -> u64 {
         pax_lg_failed(r);
         pax_lg_destroy(addr20);
     }
+    exec_par_note(addr20, 0, 1);
     return r;
 }
 @legacy;

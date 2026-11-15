@@ -1321,8 +1321,41 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     store64(rec + 24, lo);
     store64(rec + lo, if_logs_len);
     ev_move(rec + lo + 8, if_logs, if_logs_len);
-    return (lo + 15 + if_logs_len) & 18446744073709551608;
+    let ln = (lo + 15 + if_logs_len) & 18446744073709551608;
+    if px_von == 1 && px_vbad == 0 && px_vn == px_nr && ln + 8 + 8 * px_vn <= cap {
+        // TL_PARX: the reads' versions (exec/tempo.tl px_rver) after the logs
+        store64(rec + ln, px_vn);
+        ev_move(rec + ln + 8, px_vb, 8 * px_vn);
+        ln = ln + 8 + 8 * px_vn;
+    }
+    return ln;
 }
+
+// TL_PARX read versions (exec/tempo.tl px_rver). Worker: exec_par_vwin at
+// each window (versions on, its own notes emptied), exec_par_vpos(g)
+// before running window tx g; committer: exec_par_vrec(len, g) before
+// committing the record of window tx g, len bytes long.
+fn exec_par_vwin() -> u64 {
+    px_wbegin(0);
+    px_von = 1;
+    return 0;
+}
+
+fn exec_par_vpos(g: u64) -> u64 {
+    px_wcur = (g + 1) << 1;
+    return 0;
+}
+
+var px_vlen: u64;     // committer: the next record's length (0: no versions)
+var px_vpos: u64;     // its window position
+
+@total fn exec_par_vrec(len: u64, g: u64) -> u64 {
+    px_vlen = len;
+    px_vpos = g;
+    return 0;
+}
+
+var px_nver: u64;     // committer: reads skipped on their versions
 
 var px_t: u64;        // committer scratch: 4 words, 16 additive keys (a20, slot, gain)
 
@@ -1379,6 +1412,9 @@ fn px_now() -> u64 {
     }
     if i == 6 {
         return px_nfast;         // reads the sharded commit left unchecked
+    }
+    if i == 7 {
+        return px_nver;          // TL_PARX: reads skipped on their versions
     }
     return px_c2;
 }
@@ -1750,6 +1786,25 @@ var px_canary: u64;   // TL_PAR_CANARY: 1 replays every record unchecked, 2 prin
     return 0;
 }
 
+// TL_PARX (exec/par_ahead.tl): a node write made below exec's own hooks
+// (node/rpc_trace_state.tl), noted for the committer's checks or, in a
+// worker, marked in the window's filter (exec/tempo.tl px_wnote).
+fn exec_par_note(a20: u64, k32: u64, what: u64) -> u64 {
+    return px_wnote(a20, k32, what);
+}
+
+// The window's filter at base with tag (1 to 255); worker 1 marks this
+// process's writes there, 0 checks the committer's reads against it.
+@total fn exec_par_sf(base: u64, tag: u64, worker: u64) -> u64 {
+    px_sf = base;
+    px_sft = tag;
+    px_sfw = worker;
+    if base == 0 {
+        px_sfw = 0;
+    }
+    return 0;
+}
+
 var px_full: u64;
 
 // Committer: on 1 the next record has every read checked (its worker's
@@ -1834,6 +1889,7 @@ fn px_rslot(p: u64, t: u64, dk: u64) -> u64 {
 // IF_INVALID with nothing written (run the tx here); IF_UNAVAILABLE when a
 // write failed.
 fn exec_par_commit(rec: u64, env: u64) -> u64 {
+    px_wcur = 2;
     if px_t == 0 {
         px_t = arena_alloc(128 + 16 * 96);
     }
@@ -1859,6 +1915,20 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     let fx = px_fidx;
     px_fidx = 0;
     let pw = rec + 32;
+    // TL_PARX: the reads' versions after the logs, when the record has them
+    let vb = 0;
+    let nv = 0;
+    let ri = 0;
+    if px_vlen != 0 {
+        let l0 = (load64(rec + 24) + 15 + load64(rec + load64(rec + 24))) & 18446744073709551608;
+        if px_vlen >= l0 + 8 {
+            nv = load64(rec + l0);
+            if l0 + 8 + 8 * nv == px_vlen {
+                vb = rec + l0 + 8;
+            }
+        }
+    }
+    px_vlen = 0;
     if fast == 1 && fx != 0 && px_canary == 0 {
         // the worker's index (exec_par_index): only the delta-window slot
         // reads are checked, then straight to the writes
@@ -1880,6 +1950,24 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
             // writes taken as recorded)
             k = 0;
             px_nfast = px_nfast + 1;
+        } else if fast == 0 && k < PX_W_DESTROY && vb != 0 && ri < nv && px_canary != 3 && px_full == 0 && (k != PX_R_SLOT || load64(p + 112) == 0) {
+            // TL_PARX: the read's versions name the committer's last writes
+            let a = p + 8;
+            let s = 0;
+            if k == PX_R_SLOT {
+                a = p + 16;
+                s = p + 40;
+            }
+            let kind = k;
+            if k == PX_R_ACCT && load64(p + 32) != IF_OK {
+                kind = PX_R_EXISTS;
+            }
+            if px_vok(kind, a, s, load64(vb + 8 * ri)) == 1 {
+                k = 0;
+                px_nver = px_nver + 1;
+            } else {
+                px_nchk = px_nchk + 1;
+            }
         } else if fast == 0 && k < PX_W_DESTROY && px_canary != 3 && px_full == 0 {
             // a key no tx of this block wrote reads as the workers saw it
             // (a fast record's delta-window slots are always checked: the
@@ -1935,11 +2023,21 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 return px_why(p);
             }
         }
+        if load64(p) < PX_W_DESTROY {
+            ri = ri + 1;
+        }
         p = p + px_oplen(p);
     }
     let pt1 = px_now();
     px_c1 = px_c1 + pt1 - pt0;
     let note = 1;
+    // TL_PARX: this record's writes are noted as replayed at its position
+    // (a delta-window slot as adjusted, below)
+    let wrep = 2;
+    if vb != 0 {
+        wrep = ((px_vpos + 1) << 1) | 1;
+    }
+    px_wcur = wrep;
     if fast == 1 {
         // noted when a later record's reads are checked (px_pn_flush)
         if px_pnn == PX_PNMAX {
@@ -1964,6 +2062,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 px_fd_flush();
             }
             if state_destroy(p + 8) == IF_UNAVAILABLE {
+                px_wcur = 2;
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_CODE {
@@ -1971,6 +2070,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 px_wnote(p + 8, 0, 0);
             }
             if state_set_code(p + 8, p + 40, load64(p + 32)) == IF_UNAVAILABLE {
+                px_wcur = 2;
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_ACCT {
@@ -1987,6 +2087,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 px_wnote(p + 8, 0, 2);
             }
             if state_set_config_commitment(p + 8, p + 32) == IF_UNAVAILABLE {
+                px_wcur = 2;
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_SLOT {
@@ -2002,10 +2103,13 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 }
                 j = j + 1;
             }
+            let e = px_fd_find(p + 8, p + 32);
+            if dl == 1 || e != 0 {
+                px_wcur = 2;
+            }
             if note == 1 {
                 px_wnote(p + 8, p + 32, 0);
             }
-            let e = px_fd_find(p + 8, p + 32);
             if e == 0 && dl == 1 && px_fdn < PX_FDMAX {
                 // a delta-window slot (fee accounting every tx adds to):
                 // kept here and written once, before exec next reads the
@@ -2022,9 +2126,11 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
             } else {
                 state_sstore(p + 8, p + 32, v);
             }
+            px_wcur = wrep;
         }
         p = p + px_oplen(p);
     }
+    px_wcur = 2;
     px_dirty = 1;
     px_c2 = px_c2 + px_now() - pt1;
     if_success = load64(rec + 8);

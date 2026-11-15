@@ -87,7 +87,10 @@ var pax_ln: u64;             // its bytes, the open block's too
 var pax_lb: u64;             // the open block's first byte (PAX_NONE: none)
 var pax_lbad: u64;           // 1: the log missed something (fork afresh)
 var pax_open: u64;           // worker: a window block is open over its state
+var pax_sf: u64;             // the window filter (exec/tempo.tl px_sf), shared
+const PAX_SFN = 16777216;
 var pax_lbl: [u8; 120] = " parx_windows= parx_fork_us= parx_rep= parx_run= parx_wait_us= parx_commit_us= parx_local_us= parx_forks=";
+var pax_lb2: [u8; 56] = " parx_chk= parx_skip= parx_cr_us= parx_cw_us= parx_ver=";
 var pax_env: [u8; 24] = "/proc/self/environ";
 var pax_k1: [u8; 16] = "TL_PARX=";
 var pax_k2: [u8; 16] = "TL_PARX_WIN=";
@@ -142,9 +145,11 @@ fn pax_init() -> u64 {
     let m = pax_shm(PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG);
     let s = pax_shm(2 * PAX_SSZ);
     let l = pax_shm(2 * PAX_LOGCAP);
-    if m == 0 || s == 0 || l == 0 {
+    let f = pax_shm(PAX_SFN);
+    if m == 0 || s == 0 || l == 0 || f == 0 {
         return 0;
     }
+    pax_sf = f;
     pax_tab = m;
     pax_stg = s;
     pax_lgm = l;
@@ -226,9 +231,11 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
     store64(pax_tab + PAX_CNT + 8 * p, cnt);
     store64(pax_tab + PAX_LOGN + 8 * p, 0);
     pax_gen = ng;
-    // the committer's written-key notes stay off (they would miss the
-    // block-level writes since the workers' state), so every read is checked
-    exec_par_begin(0);
+    // the committer notes every node write of the window (from the state
+    // the workers start it on), and a record's read of a key neither a note
+    // nor the window filter (a worker's own writes) covers is not checked
+    exec_par_begin(1);
+    exec_par_sf(pax_sf, ng % 255 + 1, 0);
     if pax_live == 0 {
         store64(pax_tab + PAX_QUIT, 0);
         let i = 0;
@@ -294,6 +301,8 @@ fn pax_stop() -> u64 {
     imp_px_nk = 0;
     pax_cnt = 0;
     imp_pa_on = 0;
+    exec_par_begin(0);
+    exec_par_sf(0, 0, 0);
     pax_wl = 0;
     pax_lb = PAX_NONE;
     return 0;
@@ -468,7 +477,10 @@ fn pax_worker(w: u64, g0: u64) -> u64 {
             pax_base = pax_stg + p * PAX_SSZ;
             pax_off = pax_base + PAX_STAGE;
             pax_open = 0;
+            exec_par_sf(pax_sf, g % 255 + 1, 1);
+            exec_par_vwin();
             pax_child(w, load64(pax_tab + PAX_CNT + 8 * p));
+            exec_par_sf(0, 0, 0);
             if pax_open == 1 {
                 state_abort();
                 pax_open = 0;
@@ -700,6 +712,7 @@ fn pax_p2(w: u64, i: u64, e: u64, g: u64) -> u64 {
                 }
                 let len = 0;
                 exec_par_sync();
+                exec_par_vpos(gk);
                 if PAX_WREG - pax_pos > 65536 {
                     len = exec_par_run(pv[txs] + k, pax_snd, env, reg + pax_pos, PAX_WREG - pax_pos);
                 }
@@ -743,6 +756,19 @@ fn pax_summary() -> u64 {
     put_num(imp_px_tl);
     imp_px_put(s + 93, 12);
     put_num(pax_forks);
+    // the committer's checks (reads checked, skipped) and its read and
+    // write time (with TL_PAR_TIME)
+    let t = bufaddr(pax_lb2);
+    imp_px_put(t, 10);
+    put_num(exec_par_stat(3));
+    imp_px_put(t + 10, 11);
+    put_num(exec_par_stat(2));
+    imp_px_put(t + 21, 12);
+    put_num(exec_par_stat(0));
+    imp_px_put(t + 33, 12);
+    put_num(exec_par_stat(1));
+    imp_px_put(t + 45, 10);
+    put_num(exec_par_stat(7));
     return 0;
 }
 

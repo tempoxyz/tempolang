@@ -1013,6 +1013,12 @@ fn px_begin(buf: u64, cap: u64) -> u64 {
     }
     px_rec = 1;
     px_div = 1 - px_keep;
+    px_vn = 0;
+    px_vbad = 0;
+    px_nr = 0;
+    if px_von == 1 && px_vb == 0 {
+        px_vb = arena_alloc(8 * PX_VMAX);
+    }
     return 0;
 }
 
@@ -1034,6 +1040,9 @@ fn px_end() -> u64 {
         let k = load64(a);
         if k == PX_END {
             return px_pos;
+        }
+        if k < PX_W_DESTROY {
+            px_nr = px_nr + 1;
         }
         if k == PX_R_SLOT {
             let f = load64(px_ef + 8 * load64(a + 8));
@@ -1461,6 +1470,11 @@ fn px_rhead(k: u64, a20: u64, n: u64) -> u64 {
         px_b(ch32, 32);
         px_u(tp_load_failed);
         px_u(tp_live_empty);
+        if st == IF_OK {
+            px_rver(PX_R_ACCT, a20, 0);
+        } else {
+            px_rver(PX_R_EXISTS, a20, 0);
+        }
     }
     return 0;
 }
@@ -1479,6 +1493,7 @@ fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
         px_b(v32, 32);
         px_u(0);
         px_u(0); px_u(0); px_u(0); px_u(0);
+        px_rver(PX_R_SLOT, a20, k32);
     }
     return 0;
 }
@@ -1486,6 +1501,7 @@ fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
 @trusted("parallel-execution record: px_room keeps its writes inside px_buf") fn px_r_ans(k: u64, a20: u64, ans: u64) -> u64 {
     if px_rhead(k, a20, 40) == 1 {
         px_u(ans);
+        px_rver(k, a20, 0);
     }
     return 0;
 }
@@ -1494,6 +1510,7 @@ fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
     if px_rhead(PX_R_CC, a20, 72) == 1 {
         px_u(st);
         px_b(h32, 32);
+        px_rver(PX_R_CC, a20, 0);
     }
     return 0;
 }
@@ -1577,9 +1594,13 @@ fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
 // a key no note covers still answers the same and its check is skipped
 // (node/handler.tl exec_par_commit). A hash collision only adds a check; a
 // full table answers "written" for every key.
-const PX_WSN = 131072;        // entries (a power of 2), 8 bytes each
-const PX_WSMAX = 98304;       // 3/4: then every key counts as written
+// TL_PARX keeps the notes for a whole window (from the state its workers
+// started on), so the table is sized for one: 2^21 entries.
+const PX_WSN = 2097152;       // entries (a power of 2), 8 bytes each
+const PX_WSMAX = 1572864;     // 3/4: then every key counts as written
 var px_ws: u64;               // the table (0: empty)
+var px_wv: u64;               // per entry: the last write's version (px_wcur when it was noted)
+var px_wcur: u64;             // the version a note takes (TL_PARX: (position + 1) << 1 | replayed; 2 else)
 var px_wsl: u64;              // used entries' indices, to clear them
 @capacity(PX_WSMAX, drop) var px_wsu: u64;
 var px_wson: u64;             // 1: the committer notes its node writes
@@ -1596,18 +1617,37 @@ fn px_wh(a20: u64, k32: u64, tag: u64) -> u64 {
     return h;
 }
 
+// TL_PARX's window filter (exec/par_ahead.tl, shared by the importer and
+// its workers): a byte per key hash, set to the window's tag by a worker's
+// every node write (px_sfw 1), so a key a worker wrote in its own state,
+// recorded or not, counts as written for the committer's checks too (its
+// later records read that write, which the committer may not have taken).
+// A collision or a stale tag only adds a check.
+const PX_SFN = 16777216;
+var px_sf: u64;               // the filter (0: none)
+var px_sft: u64;              // the window's tag (1 to 255)
+var px_sfw: u64;              // 1: this process is a worker marking its writes
+
 fn px_wput(h: u64) -> u64 {
+    if px_sfw == 1 {
+        store8(px_sf + (h & (PX_SFN - 1)), px_sft);
+        if px_von == 0 {
+            return 0;
+        }
+    }
     if px_wsu >= PX_WSMAX {
         return 0;
     }
     let i = h & (PX_WSN - 1);
     while load64(px_ws + 8 * i) != 0 fuel PX_WSN {
         if load64(px_ws + 8 * i) == h {
+            store64(px_wv + 8 * i, px_wcur);
             return 0;
         }
         i = (i + 1) & (PX_WSN - 1);
     }
     store64(px_ws + 8 * i, h);
+    store64(px_wv + 8 * i, px_wcur);
     store64(px_wsl + 8 * px_wsu, i);
     px_wsu = px_wsu + 1;
     return 0;
@@ -1616,6 +1656,9 @@ fn px_wput(h: u64) -> u64 {
 // 1 when a note covers the key hash h
 fn px_whas(h: u64) -> u64 {
     if px_wsu >= PX_WSMAX {
+        return 1;
+    }
+    if px_sf != 0 && load8(px_sf + (h & (PX_SFN - 1))) == px_sft {
         return 1;
     }
     let i = h & (PX_WSN - 1);
@@ -1632,6 +1675,7 @@ fn px_whas(h: u64) -> u64 {
 fn px_wbegin(on: u64) -> u64 {
     if px_ws == 0 {
         px_ws = arena_alloc(8 * PX_WSN);
+        px_wv = arena_alloc(8 * PX_WSN);
         px_wsl = arena_alloc(8 * PX_WSMAX);
         let z = 0;
         while z < PX_WSN fuel PX_WSN {
@@ -1646,6 +1690,7 @@ fn px_wbegin(on: u64) -> u64 {
     }
     px_wsu = 0;
     px_wson = on;
+    px_wcur = 2;
     return 0;
 }
 
@@ -1654,7 +1699,7 @@ fn px_wbegin(on: u64) -> u64 {
 // commitment. Tags: 1 account fields, 2 destroyed, 3 the slot, 4 some slot
 // of the account, 5 the commitment.
 fn px_wnote(a20: u64, k32: u64, what: u64) -> u64 {
-    if px_wson == 0 {
+    if px_wson == 0 && px_sfw == 0 {
         return 0;
     }
     if k32 != 0 {
@@ -1694,6 +1739,114 @@ fn px_wread(kind: u64, a20: u64, k32: u64) -> u64 {
         return px_whas(px_wh(a20, 0, 1)) | px_whas(px_wh(a20, 0, 4));
     }
     return px_whas(px_wh(a20, 0, 1));
+}
+
+// ---- read versions (TL_PARX, exec/par_ahead.tl) -----------------------------
+// A worker notes each of its node writes with the window position of the
+// tx that made it (px_wcur = (position + 1) << 1, its own table), and each
+// read a record makes gets the version it saw: for the key's one or two
+// note hashes (as px_wread), the position + 1 of the worker's last write
+// there, or 0 (the window's starting state). The committer notes every
+// write with its position and 1 when it replayed it as the record wrote it
+// (no delta-window difference), 0 when it ran or adjusted it. A read whose
+// versions name the committer's last write of every hash, replayed (or
+// none on both sides), reads the value the committer's state holds, so its
+// check is skipped (node/handler.tl exec_par_commit); any other read is
+// checked by value as before.
+const PX_VMAX = 8192;
+var px_von: u64;              // worker: record read versions
+var px_vb: u64;               // worker: this tx's read versions
+@capacity(PX_VMAX, drop) var px_vn: u64;    // full: px_vbad, the record goes without versions
+var px_vbad: u64;
+var px_nr: u64;               // read ops px_end saw
+
+// The note value of hash h: 0 none, 1 unknown (the table is full).
+fn px_wget(h: u64) -> u64 {
+    if px_wsu >= PX_WSMAX {
+        return 1;
+    }
+    let i = h & (PX_WSN - 1);
+    while load64(px_ws + 8 * i) != 0 fuel PX_WSN {
+        if load64(px_ws + 8 * i) == h {
+            return load64(px_wv + 8 * i);
+        }
+        i = (i + 1) & (PX_WSN - 1);
+    }
+    return 0;
+}
+
+// A read's note hashes: which 0 the first, 1 the second (0: none).
+fn px_vh(kind: u64, a20: u64, k32: u64, which: u64) -> u64 {
+    if kind == PX_R_SLOT {
+        if which == 0 {
+            return px_wh(a20, k32, 3);
+        }
+        return px_wh(a20, 0, 2);
+    }
+    if which == 1 {
+        if kind == PX_R_EXISTS {
+            return px_wh(a20, 0, 4);
+        }
+        return 0;
+    }
+    if kind == PX_R_CC {
+        return px_wh(a20, 0, 5);
+    }
+    if kind == PX_R_HASST {
+        return px_wh(a20, 0, 4);
+    }
+    return px_wh(a20, 0, 1);
+}
+
+// Worker: the version of a read op just recorded.
+fn px_rver(kind: u64, a20: u64, k32: u64) -> u64 {
+    if px_von == 0 {
+        return 0;
+    }
+    if px_vn >= PX_VMAX {
+        px_vbad = 1;
+        return 0;
+    }
+    let v = 0;
+    let j = 0;
+    while j < 2 fuel 2 {
+        let h = px_vh(kind, a20, k32, j);
+        if h != 0 {
+            let e = px_wget(h);
+            if e == 1 {
+                px_vbad = 1;
+            }
+            v = v | ((e >> 1) << (32 * j));
+        }
+        j = j + 1;
+    }
+    store64(px_vb + 8 * px_vn, v);
+    px_vn = px_vn + 1;
+    return 0;
+}
+
+// Committer: 1 when a read of versions ver still answers as the worker saw.
+fn px_vok(kind: u64, a20: u64, k32: u64, ver: u64) -> u64 {
+    let j = 0;
+    while j < 2 fuel 2 {
+        let h = px_vh(kind, a20, k32, j);
+        if h != 0 {
+            let w = (ver >> (32 * j)) & 4294967295;
+            let e = px_wget(h);
+            if e == 1 {
+                return 0;
+            }
+            if w == 0 {
+                if e != 0 {
+                    return 0;
+                }
+            } else if e != ((w << 1) | 1) {
+                return 0;
+            }
+        }
+        j = j + 1;
+    }
+    return 1;
 }
 
 // ---- lazy state (node build) ---------------------------------------------
