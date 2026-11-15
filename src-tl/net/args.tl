@@ -47,7 +47,8 @@ fn na_dec(v: u64, c: u64) -> u64 {
     return 0;
 }
 
-fn na_hex(i: u64, dst: u64) -> u64 {
+// na_hex into dst, a span of dn bytes (an argument longer than it halts).
+@span(dst, dn) fn na_hex_s(i: u64, dst: u64, dn: u64) -> u64 {
     let n = na_arg(i);
     if n > 4095 {
         rt_fatal(70);
@@ -61,10 +62,14 @@ fn na_hex(i: u64, dst: u64) -> u64 {
     while k < h fuel 2048 {
         let hi = na_nib(na_a[2 * k]) & 255;
         let lo = na_nib(na_a[2 * k + 1]) & 255;
-        mem_st8(dst, h, k, (hi * 16 + lo) & 255);
+        mem_st8(dst, dn, k, (hi * 16 + lo) & 255);
         k = k + 1;
     }
     return h;
+}
+
+@trusted("na_hex's contract: dst holds the argument's bytes, half its hex digits (at most 2047; na_hex_s halts past them)") fn na_hex(i: u64, dst: u64) -> u64 {
+    return na_hex_s(i, dst, 2048);
 }
 
 fn na_num(i: u64) -> u64 {
@@ -139,7 +144,7 @@ fn na_eput(c: u64) -> u64 {
     return 0;
 }
 
-fn na_eputs(s: u64) -> u64 {
+@trusted("na_eputs's contract: s is a NUL-terminated string of at most 4096 bytes (the callers' global byte arrays)") fn na_eputs(s: u64) -> u64 {
     let i = 0;
     while i < 4096 fuel 4096 {
         let c = mem_ld8(s, 4096, i);

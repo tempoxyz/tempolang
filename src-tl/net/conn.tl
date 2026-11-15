@@ -32,14 +32,14 @@ var nc_esk: [u8; 32];
 var nc_buf: [u8; 512];
 var nc_msg: [u8; 512];
 
-fn nc_init(c: u64, sv: u64, cv: u64, sk: u64) -> u64 {
+@span(c, NS_BYTES, sk, 32) fn nc_init(c: u64, sv: u64, cv: u64, sk: u64) -> u64 {
     let now = sk_now_ms();
     let lo = 0;
     if now > NC_AGE {
         lo = now - NC_AGE;
     }
     sk_random(bufaddr(nc_esk), 32);
-    ns_init(c, sv, cv, sk, now, lo, nc_add(now, NC_BOUND), bufaddr(nc_esk));
+    ns_init(c, sv, cv, sk, now, lo, nc_add(now, NC_BOUND), nc_esk);
     return 0;
 }
 
@@ -53,8 +53,8 @@ fn nc_add(a: u64, b: u64) -> u64 {
     return a;
 }
 
-fn nc_send_frame(fd: u64, msg: u64, n: u64) -> u64 {
-    let k = ns_frame(bufaddr(nc_buf), msg, n);
+@span(msg, n) fn nc_send_frame(fd: u64, msg: u64, n: u64) -> u64 {
+    let k = ns_frame_s(nc_buf, 512, msg, n);
     return sk_write_all(fd, bufaddr(nc_buf), k);
 }
 
@@ -89,40 +89,37 @@ fn nc_recv_frame(fd: u64, want: u64) -> u64 {
 var nc_peer: [u8; 32];
 var nc_sa: [u8; 160];
 
-fn nc_dial(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, peer: u64) -> u64 {
+@span(c, NS_BYTES, sk, 32, peer, 32) fn nc_dial(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, peer: u64) -> u64 {
     nc_init(c, sv, cv, sk);
-    if nc_send_frame(fd, ns_at(c, NS_PK), 32) != 0 {
+    if nc_send_frame(fd, c + NS_PK, 32) != 0 {
         return NC_E_IO;
     }
-    let syn = bufaddr(nc_sa);
-    ns_dial_start(c, ns, nsn, peer, syn);
-    if nc_send_frame(fd, syn, NS_SYN) != 0 {
+    ns_dial_start(c, ns, nsn, peer, nc_sa);
+    if nc_send_frame(fd, nc_sa, NS_SYN) != 0 {
         return NC_E_IO;
     }
     let r = nc_recv_frame(fd, NS_SYNACK);
     if r != 0 {
         return r;
     }
-    let ack = bufaddr(nc_sa);
-    r = ns_dial_end(c, bufaddr(nc_msg), ack);
+    r = ns_dial_end(c, nc_msg, bufaddr(nc_sa));
     if r != 0 {
         return r;
     }
-    if nc_send_frame(fd, ack, NS_ACK) != 0 {
+    if nc_send_frame(fd, nc_sa, NS_ACK) != 0 {
         return NC_E_IO;
     }
     return 0;
 }
 
-fn nc_listen(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, want: u64) -> u64 {
+@span(c, NS_BYTES, sk, 32, want, 32) fn nc_listen(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, want: u64) -> u64 {
     let r = nc_recv_frame(fd, 32);
     if r != 0 {
         return r;
     }
-    let peer = bufaddr(nc_peer);
-    ns_copy(peer, bufaddr(nc_msg), 32);
+    ns_copy(nc_peer, nc_msg, 32);
     if want != 0 {
-        if ns_eq(peer, want, 32) == 0 {
+        if ns_eq(nc_peer, want, 32) == 0 {
             return NS_E_PEER;
         }
     }
@@ -132,19 +129,18 @@ fn nc_listen(c: u64, fd: u64, sv: u64, cv: u64, sk: u64, ns: u64, nsn: u64, want
     }
     // the clock is read after the Syn arrives, as commonware does
     nc_init(c, sv, cv, sk);
-    let sa = bufaddr(nc_sa);
-    r = ns_listen_start(c, ns, nsn, peer, bufaddr(nc_msg), sa);
+    r = ns_listen_start(c, ns, nsn, nc_peer, nc_msg, nc_sa);
     if r != 0 {
         return r;
     }
-    if nc_send_frame(fd, sa, NS_SYNACK) != 0 {
+    if nc_send_frame(fd, nc_sa, NS_SYNACK) != 0 {
         return NC_E_IO;
     }
     r = nc_recv_frame(fd, NS_ACK);
     if r != 0 {
         return r;
     }
-    return ns_listen_end(c, bufaddr(nc_msg));
+    return ns_listen_end(c, nc_msg);
 }
 
 var nc_out: u64;
@@ -183,9 +179,19 @@ fn nc_room(n: u64) -> u64 {
     return arena_alloc(n);
 }
 
-fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> u64 {
+// The record buffer: at least NC_OMIN bytes (nc_room's smallest cap).
+const NC_OMIN = 65536;
+@trusted("nc_out is 0 or the nc_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0") @span(return, NC_OMIN) fn nc_g_out() -> u64 {
+    if nc_out == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return nc_out;
+}
+
+@span(c, NS_BYTES) fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> u64 {
     nc_room(nc_add(n, 64));
-    let k = ns_seal(c, msg, n, nc_out);
+    let k = ns_seal(c, msg, n, nc_g_out());
     if sk_write_all(fd, nc_out, k) != 0 {
         return NC_E_IO;
     }
@@ -194,7 +200,7 @@ fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> u64 {
 
 // One record into out (cap bytes of plaintext at most); waits up to ms for
 // its first byte.
-fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: u64) -> u64 {
+@span(c, NS_BYTES) fn nc_recv(c: u64, fd: u64, out: u64, cap: u64, ms: u64) -> u64 {
     let w = sk_wait(fd, ms);
     if w == 0 {
         return NC_TIMEOUT;
