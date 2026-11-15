@@ -43,6 +43,9 @@ var lg_kc_tkd: u64;
 var lg_kc_org: u64;         // tx.origin (32 bytes), loaded once
 var lg_kc_orgd: u64;
 var lg_kc_ret: u64;         // retired_root[caller] when the key is the caller
+var lg_kc_hd: u64;          // 1: the fee path's unmetered reads and writes (handler.tl)
+var lg_kc_now: u64;         // block_timestamp
+var lg_kc_wa: u64;          // the op's next_end argument word, filled at the limit's load
 
 fn lg_kc_ent(i: u64) -> u64 {
     return lg_kc_b + 128 + LG_KC_ES * i;
@@ -62,6 +65,12 @@ fn lg_kc_init(caller20: u64) -> u64 {
     lg_kc_tkd = 0;
     lg_kc_orgd = 0;
     lg_kc_ret = 0;
+    lg_kc_hd = 0;
+    lg_kc_wa = 0;
+    lg_kc_now = 0;
+    if np_env != 0 {
+        lg_kc_now = kc_now();
+    }
     return 0;
 }
 
@@ -141,10 +150,14 @@ fn lg_kc_find(kind: u64, k0: u64, k1: u64) -> u64 {
 fn lg_kc_load(kind: u64, k0: u64, k1: u64) -> u64 {
     let e = lg_kc_find(kind, k0, k1);
     if load64(e + 8) == 0 {
-        let r = np_sload(np_a_kc, e + 120, e + 88);
-        if r != NP_OK {
-            lg_kc_abort = r;
-            return e;
+        if lg_kc_hd == 1 {
+            hd_sload(hd_a_kc, e + 120, e + 88);
+        } else {
+            let r = np_sload(np_a_kc, e + 120, e + 88);
+            if r != NP_OK {
+                lg_kc_abort = r;
+                return e;
+            }
         }
         if kind == LG_KC_ROW && gas_tempo >= TEMPO_T14 {
             store8(e + 88 + 20, 0);
@@ -219,7 +232,7 @@ fn lg_kc_extern(d: u64, s: u64, k0: u64) -> u64 {
         return w_from_be(d, lg_kc_org, 0, 32);
     }
     if s == tlg_account_keychain_S_block_timestamp {
-        return lr_set(d, kc_now(), 0, 0, 0);
+        return lr_set(d, lg_kc_now, 0, 0, 0);
     }
     if s == tlg_account_keychain_S_retired_root && lg_kc_tkd == 1 {
         // read only after transaction_key == sender, which is the caller
@@ -232,6 +245,60 @@ fn lg_kc_extern(d: u64, s: u64, k0: u64) -> u64 {
     return lr_zero(d);
 }
 
+// A limit field: the reference loads both words of the row (remaining,
+// then max | period | period_end) before it looks at either, so the first
+// read of either loads both, in that order. The second word's load also
+// fills the op's next_end witness (lg_kc_wa) with compute_next_period_end
+// (now): the module checks it lies in (now, now + period].
+fn lg_kc_limit(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    let e0 = lg_kc_load(LG_KC_L0, k0, k1);
+    if lg_kc_abort != 0 {
+        return lr_zero(d);
+    }
+    let e1 = lg_kc_find(LG_KC_L1, k0, k1);
+    if load64(e1 + 8) == 0 {
+        lg_kc_load(LG_KC_L1, k0, k1);
+        if lg_kc_abort != 0 {
+            return lr_zero(d);
+        }
+        if lg_kc_wa != 0 {
+            lr_set(lg_kc_wa, lg_kc_next_end(np_be(e1 + 88, 8), np_be(e1 + 96, 8)), 0, 0, 0);
+        }
+    }
+    if s == tlg_account_keychain_S_limit_remaining {
+        return w_from_be(d, e0 + 88, 0, 32);
+    }
+    if s == tlg_account_keychain_S_limit_max {
+        lr_zero(d);
+        return w_from_be(d, e1 + 88, 16, 16);
+    }
+    if s == tlg_account_keychain_S_limit_period {
+        return lr_set(d, np_be(e1 + 96, 8), 0, 0, 0);
+    }
+    return lr_set(d, np_be(e1 + 88, 8), 0, 0, 0);
+}
+
+// compute_next_period_end(now) of a period ending at pend (saturating), the
+// reference's rollover; 0 when there is no rollover to witness.
+fn lg_kc_next_end(pend: u64, period: u64) -> u64 {
+    let now = lg_kc_now;
+    if period == 0 || now < pend {
+        return 0;
+    }
+    let np = (now - pend) / period;
+    if np < TP_MAX {
+        np = np + 1;
+    }
+    let adv = TP_MAX;
+    if np <= TP_MAX / period {
+        adv = period * np;
+    }
+    if adv <= TP_MAX - pend {
+        return pend + adv;
+    }
+    return TP_MAX;
+}
+
 @trusted("hook: the keychain storage word or extern a checked account_keychain.tl module reads, with its gas (gen0 module)") fn tlg_account_keychain_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if lg_kc_abort != 0 {
         return lr_zero(d);
@@ -240,9 +307,8 @@ fn lg_kc_extern(d: u64, s: u64, k0: u64) -> u64 {
     if kind == 99 {
         return lg_kc_extern(d, s, k0);
     }
-    if kind != LG_KC_ROW && kind != LG_KC_WIT {
-        lg_kc_abort = NP_OOG;       // the linked ops read no limit word
-        return lr_zero(d);
+    if kind == LG_KC_L0 || kind == LG_KC_L1 {
+        return lg_kc_limit(d, s, k0, k1);
     }
     let e = lg_kc_load(kind, k0, k1);
     if lg_kc_abort != 0 {
@@ -291,6 +357,17 @@ fn lg_kc_extern(d: u64, s: u64, k0: u64) -> u64 {
         let e1 = lg_kc_find(kind, k0, k1);
         hd_copy(e1 + 88, t, 32);
         store64(e1 + 16, 1);
+        return 0;
+    }
+    if s == tlg_account_keychain_S_limit_period_end {
+        // the high 8 bytes of the loaded second word
+        let e2 = lg_kc_find(kind, k0, k1);
+        if load64(e2 + 8) == 0 || hd_iszero(t, 24) == 0 {
+            lg_kc_abort = NP_OOG;   // read before it is written, and a u64: unreachable
+            return 0;
+        }
+        hd_copy(e2 + 88, t + 24, 8);
+        store64(e2 + 16, 1);
         return 0;
     }
     lg_kc_abort = NP_OOG;           // the linked ops write no other word
@@ -414,6 +491,185 @@ fn np_kc_update_limit_lg(caller20: u64, key20: u64, tok20: u64, lim32: u64) -> u
     }
     hd_copy(l1 + 16, e1 + 88 + 16, 16);
     return kc_put_group(e1 + 120, l1);
+}
+
+// ---- the TIP-20 spending-limit path from T14 ------------------------------
+// authorize_transfer / authorize_approve (the precompiles' verify_and_update
+// spending, np_kc_authorize and np_kc_approve, metered) and the fee path's
+// spend and refund_spending_limit (handler.tl, unmetered) run the module's
+// ops; the caller has checked the transaction key is set and the account is
+// tx.origin, which the externs then read as given. The embedder stores what
+// the reference stores, in its order, and emits AccessKeySpend. Routed while
+// now < 2^62, where compute_next_period_end's witness always lies in
+// (now, now + period].
+
+// The loaded entry of kind, or 0.
+fn lg_kc_loaded(kind: u64) -> u64 {
+    let i = 0;
+    while i < lg_kc_n fuel 8 {
+        let e = lg_kc_ent(i);
+        if load64(e) == kind && load64(e + 8) == 1 {
+            return e;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn lg_kc_routed(now: u64) -> u64 {
+    return gas_tempo >= TEMPO_T14 && now < 4611686018427387904;
+}
+
+// Arguments account, limit_key, token for (acct20, key20, tok20), with the
+// transaction key and origin the caller found.
+fn lg_kc_spend_args(acct20: u64, key20: u64, tok20: u64, hd: u64, now: u64) -> u64 {
+    lg_kc_init(acct20);
+    lg_kc_hd = hd;
+    lg_kc_now = now;
+    hd_zero(lg_kc_tk, 12);
+    hd_copy(lg_kc_tk + 12, key20, 20);
+    lg_kc_tkd = 1;
+    hd_zero(lg_kc_org, 12);
+    hd_copy(lg_kc_org + 12, acct20, 20);
+    lg_kc_orgd = 1;
+    lg_kc_arga(0, acct20);
+    kc_ak(acct20, key20, lg_kc_b + 32);
+    w_from_be(lg_kc_a + 32, lg_kc_b + 32, 0, 32);
+    lg_kc_arga(2, tok20);
+    return 0;
+}
+
+// The spend op (approve: authorize_approve with old and new words, else
+// authorize_transfer of amt); 0, 1 = SpendingLimitExceeded, else the
+// module's other error or abort (+ 2).
+fn lg_kc_spend_op(approve: u64, amt: u64, old: u64) -> u64 {
+    let e = 0;
+    if approve == 1 {
+        w_copy(lg_kc_a + 96, old);
+        w_copy(lg_kc_a + 128, amt);
+        lr_zero(lg_kc_a + 160);
+        lg_kc_wa = lg_kc_a + 160;
+        e = tlg_account_keychain_authorize_approve(lg_kc_a);
+    } else {
+        w_copy(lg_kc_a + 96, amt);
+        lr_zero(lg_kc_a + 128);
+        lg_kc_wa = lg_kc_a + 128;
+        e = tlg_account_keychain_authorize_transfer(lg_kc_a);
+    }
+    lg_kc_wa = 0;
+    if lg_kc_abort != 0 {
+        return 2;
+    }
+    if e == tlg_account_keychain_E_SpendingLimitExceeded {
+        return 1;
+    }
+    if e != 0 {
+        return e + 2;
+    }
+    return 0;
+}
+
+// AccessKeySpend's data: amount, then the remaining limit as computed
+// (before the T7 sentinel of a periodic limit's empty remainder).
+fn lg_kc_ev_data(d: u64, amount: u64, e0: u64, e1: u64) -> u64 {
+    w_to_be(d, 0, amount);
+    hd_copy(d + 32, e0 + 88, 32);
+    if hd_iszero(e1 + 96, 8) == 0 && hd_is_max32(e0 + 88) {
+        hd_zero(d + 32, 32);
+    }
+    return 0;
+}
+
+// verify_and_update_spending through the module (np_kc_spend's I/O): the
+// remaining word's store, then for a periodic limit the second word's
+// (after the pre-T4 group load), then the event.
+fn np_kc_spend_lg(acct20: u64, key20: u64, tok20: u64, amt: u64, old: u64, approve: u64) -> u64 {
+    lg_kc_spend_args(acct20, key20, tok20, 0, kc_now());
+    let v = lg_kc_spend_op(approve, amt, old);
+    if v == 2 {
+        return lg_kc_abort;
+    }
+    if v == 1 {
+        return np_rev(0x8a9e71ea);           // SpendingLimitExceeded()
+    }
+    if v != 0 {
+        return lg_kc_result(v - 2);
+    }
+    let e0 = lg_kc_loaded(LG_KC_L0);
+    let e1 = lg_kc_loaded(LG_KC_L1);
+    if e1 == 0 {
+        return NP_OK;                        // no limit enforced
+    }
+    let r = np_sstore(np_a_kc, e0 + 120, e0 + 88);
+    if r != NP_OK {
+        return r;
+    }
+    if hd_iszero(e1 + 96, 8) == 0 {
+        r = np_group_load(np_a_kc, e1 + 120);
+        if r != NP_OK {
+            return r;
+        }
+        r = np_sstore(np_a_kc, e1 + 120, e1 + 88);
+        if r != NP_OK {
+            return r;
+        }
+    }
+    let spent = kc_w(10);
+    w_copy(spent, amt);
+    if approve == 1 {
+        w_sub(spent, amt, old);
+    }
+    lg_kc_ev_data(np_evd, spent, e0, e1);
+    let tp = np_ev;
+    hd_copy(tp, np_t_spend, 32);
+    hd_zero(tp + 32, 96);
+    hd_copy(tp + 44, acct20, 20);
+    hd_copy(tp + 76, key20, 20);
+    hd_copy(tp + 108, tok20, 20);
+    return np_emit(np_a_kc, 4, tp, np_evd, 64);
+}
+
+// The fee path's spend (hd_kc_spend) through the module: 0, or 1 when the
+// limit is exceeded. Stores the second word only when a rollover changed
+// it, then the remaining word; the event goes in hd's log.
+fn hd_kc_spend_lg(sender20: u64, key20: u64, tok20: u64, amount: u64, d: u64, tp: u64) -> u64 {
+    lg_kc_spend_args(sender20, key20, tok20, 1, load64(hd_env + BE_TIMESTAMP));
+    let v = lg_kc_spend_op(0, amount, 0);
+    if v != 0 {
+        return 1;                            // only SpendingLimitExceeded is reachable
+    }
+    let e0 = lg_kc_loaded(LG_KC_L0);
+    let e1 = lg_kc_loaded(LG_KC_L1);
+    if e1 == 0 {
+        return 0;
+    }
+    if load64(e1 + 16) == 1 {
+        hd_sstore(hd_a_kc, e1 + 120, e1 + 88);
+    }
+    hd_sstore(hd_a_kc, e0 + 120, e0 + 88);
+    lg_kc_ev_data(d, amount, e0, e1);
+    hd_zero(tp, 128);
+    hd_copy(tp, hd_kc_topic, 32);
+    hd_copy(tp + 44, sender20, 20);
+    hd_copy(tp + 76, key20, 20);
+    hd_copy(tp + 108, tok20, 20);
+    hd_lg_add(hd_a_kc, 4, tp, d, 64);
+    return 0;
+}
+
+// refund_spending_limit (hd_kc_refund, the fee path, unmetered) through the
+// module: the remaining word's store whenever the key enforces limits.
+fn hd_kc_refund_lg(sender20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
+    lg_kc_spend_args(sender20, key20, tok20, 1, load64(hd_env + BE_TIMESTAMP));
+    w_copy(lg_kc_a + 96, amount);
+    if tlg_account_keychain_refund_spending_limit(lg_kc_a) != 0 {
+        return 0;                            // unreachable: the op only skips
+    }
+    let e0 = lg_kc_loaded(LG_KC_L0);
+    if e0 != 0 && lg_kc_loaded(LG_KC_L1) != 0 {
+        hd_sstore(hd_a_kc, e0 + 120, e0 + 88);
+    }
+    return 0;
 }
 
 @legacy;

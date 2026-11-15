@@ -3103,6 +3103,9 @@ fn hd_is_max32(p: u64) -> u64 {
 // Spends amount (word) of token from the key's limit; 1 = SpendingLimitExceeded.
 fn hd_kc_spend(sender20: u64, token20: u64, amount: u64) -> u64 {
     hd_kc_init();
+    if lg_kc_routed(load64(hd_env + BE_TIMESTAMP)) {
+        return hd_kc_spend_lg(sender20, hd_kid, token20, amount, hd_b + 320, hd_buf);   // the checked module
+    }
     let st = hd_xw(8);
     if hd_kc_row(sender20, token20, st) == 0 {
         return 0;
@@ -3193,6 +3196,9 @@ fn hd_kc_spend(sender20: u64, token20: u64, amount: u64) -> u64 {
 fn hd_kc_refund(sender20: u64, token20: u64, amount: u64) -> u64 {
     if gas_tempo < TEMPO_T1C || w_is_zero(amount) {
         return 0;
+    }
+    if lg_kc_routed(load64(hd_env + BE_TIMESTAMP)) {
+        return hd_kc_refund_lg(sender20, hd_kid, token20, amount);          // the checked module
     }
     let st = hd_xw(8);
     if hd_kc_row(sender20, token20, st) == 0 {

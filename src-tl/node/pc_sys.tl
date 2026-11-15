@@ -289,6 +289,9 @@ fn np_kc_authorize(acct20: u64, tok20: u64, amount: u64) -> u64 {
     if hd_eq(acct20, org + 12, 20) == 0 {
         return NP_OK;
     }
+    if lg_kc_routed(load64(np_env + BE_TIMESTAMP)) {
+        return np_kc_spend_lg(acct20, key + 12, tok20, amount, amount, 0);   // the checked module
+    }
     return np_kc_spend(acct20, key + 12, tok20, amount);
 }
 
@@ -315,6 +318,9 @@ fn np_kc_approve(acct20: u64, tok20: u64, old: u64, new: u64) -> u64 {
     }
     if w_gt(new, old) == 0 {
         return NP_OK;
+    }
+    if lg_kc_routed(load64(np_env + BE_TIMESTAMP)) {
+        return np_kc_spend_lg(acct20, key + 12, tok20, new, old, 1);         // the checked module
     }
     let inc = np_tw(30);
     w_sub(inc, new, old);
