@@ -3459,7 +3459,7 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
 // else path (or the empty one) and joins: a result unread on either path
 // is still pending after the if.
 // Push the pending results of the list's first n entries; where they start.
-fn sf_pm_save(n: u64) -> u64 {
+@total fn sf_pm_save(n: u64) -> u64 {
     if n > SF_PM {
         fail_at(1, 0);
     }
