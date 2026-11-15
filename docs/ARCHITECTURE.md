@@ -54,6 +54,7 @@ document until it has them.
 | Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
 | Catch-up model check over the real resolver code | 2,048 gap x failing-finalization cases, 0 stalls; with the stall fix reverted 992 of 2,048 stall | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
 | Voter bounded exhaustive check (real sx_on_* vs proto/simplex.tl) | depth 8: 2,048 runs, 0 honest failures, 5 of 5 mutants caught; depth 10: 13,056 runs, same | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
+| Voter handlers @run: nothing sx_on_* reach allocates per message (@once initializers, first-use and high-water blocks; tlc check0 on the validator build) | 109 run-phase allocation sites to 0; 106 @once functions; checked lines 3,215 to 3,250 (10 node functions @total) | wip/ct_consensus5 | (next docs change) | Hand: scripts/node-devnet/build-validator.sh with tlc check0 as its compiler, alloc_in_run 0 violations 0 |
 
 Unreferenced (no number here, or no run on record):
 
@@ -231,6 +232,20 @@ Attributes on a function turn on checks that run after the program compiles
 allocation), so a program without them compiles as before:
 
 - `@run` (a run-phase entry: nothing it reaches allocates) and `@init`;
+- `@once`: a first-use initializer. Its body opens with a guard on a global
+  (`if G == 1 { return ...; }`, `if G != 0 { return ...; }`, or the body in
+  `if G == 0 { ... }`), and what follows the guard is not run-phase
+  allocation for `@run`. Error 73 when the shape is wrong, G is a local or
+  parameter, or an assignment to G anywhere is outside an `@once` region on
+  it or could leave it 0 (1 for an `== 1` guard; an allocation, a fresh
+  function's result or a nonzero literal otherwise). Without an attribute,
+  an allocation inside `if T || ... { ... }` whose every term is `P == 0`
+  (the block assigns P an allocation) or `P < X` / `X > P` (the block
+  records a new capacity in P), P a global or a global array's element, is
+  a first-use or high-water allocation, also not run-phase; every
+  assignment to such a P in a function `@run` reaches must then be in a
+  block guarded on it or an `@once` region (74). A `syscall6(9, ...)` with
+  MAP_FIXED, or whose result the same function unmaps, is not allocation;
 - `@bound(N)`: worst-case steps, callees included, at most N (loops count
   by fuel or a proven iteration bound);
 - `@total`: every trap site in it is proven unreachable and it calls only
@@ -524,12 +539,21 @@ reachable allocates) holds on dk_on_msg, dk_on_log, dk_on_ack, rv_on_msg,
 rv_sy_tick, rv_sy_resp, rv_sy_run, rv_sy_done, rv_sy_fail_at and rv_sy_trim
 (the last two also `@bound`): the resolver's send buffer (np_txbuf) and
 the trie its body check builds into (mpt_init) are made at init (np_init,
-rv_init), and rv_list_root refuses rather than allocate. Not yet: sx_on_*
-reach 102 allocation sites through the node hooks (execution's first-use
-initializers, about 55 of them, plus growth in mp_add, vt_keep, oc_keep and
-the RPC paths). In the full validator build check0 counts 4,127 functions,
-55,967 trap sites, 26,016 of them unproven: `@total` on the consensus
-handlers is far off.
+rv_init), and rv_list_root refuses rather than allocate. The voter's
+handlers (sx_on_vote, sx_on_cert, sx_on_seed, sx_on_block, sx_on_timeout)
+are `@run` too: their 109 allocation sites through the node hooks are
+first-use initializers (106 functions `@once`, 23 of them helpers that
+the inline first-use blocks moved into), high-water buffers (mp_add,
+vt_keep_slot, vt_keep_tip, oc_keep, vg_bd_keep, kc_dd_reserve, tf_dneed,
+tf_lossy, zc_scratch, fk_runtime's per-runtime copy) and two mappings that
+do not grow the address space (st_unshare_slab's MAP_FIXED, st_compact_par's
+unmapped scratch). tests/safety/reject_once_reset.tl (a reset flag lets an
+initializer allocate per message, 73) and reject_grow_reset.tl (a cleared
+capacity re-allocates per message, 74) pin the rules; ok_once_grow.tl is
+the voter's shape. `tlc check0` now reads enums (it had stopped at the
+first enum with error 15). In the full validator build check0 counts 4,298
+functions, 58,474 trap sites, 26,614 of them unproven: `@total` on the
+consensus handlers is far off.
 
 The catch-up stalls (#192, #211) are window logic no attribute expresses, so
 they are model-checked instead: cons_fuzz's part D runs the real resolver
