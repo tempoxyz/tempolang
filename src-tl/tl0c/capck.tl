@@ -537,7 +537,7 @@ fn cy_check() -> u64 {
     return 0;
 }
 
-fn cy_putw(w: u64) -> u64 {
+@total fn cy_putw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
     while k < w && i < 48 fuel 48 {
@@ -554,7 +554,7 @@ fn cy_putw(w: u64) -> u64 {
 }
 
 // check0's line after the summary.
-fn cy_report() -> u64 {
+@total fn cy_report() -> u64 {
     if cy_nv == 0 {
         return 0;
     }

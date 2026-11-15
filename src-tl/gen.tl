@@ -356,7 +356,7 @@ var g_frameless: u64;
     return 0;
 }
 
-fn g_bind(l: u64) -> u64 {
+@total fn g_bind(l: u64) -> u64 {
     asm_bind(l);
     g_forget();
     return 0;

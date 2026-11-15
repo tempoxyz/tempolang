@@ -543,7 +543,7 @@ fn sf_attrs() -> u64 {
 }
 
 // The var item name's @range.
-@total fn sf_attr_var(name: u64) -> u64 {
+fn sf_attr_var(name: u64) -> u64 {
     if name >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -1524,7 +1524,7 @@ fn sf_reach() -> u64 {
 
 // ---- violations and sites ----
 
-fn sf_viol(code: u64, line: u64) -> u64 {
+@total fn sf_viol(code: u64, line: u64) -> u64 {
     if sf_quiet || sf_infer {
         return 0;
     }
@@ -4000,7 +4000,7 @@ fn sf_roots() -> u64 {
     return 0;
 }
 
-fn sf_rputw(w: u64) -> u64 {
+@total fn sf_rputw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
     while k < w && i < 96 fuel 96 {
@@ -4017,7 +4017,7 @@ fn sf_rputw(w: u64) -> u64 {
 }
 
 // check0's line after the summary, when the program has a dispatcher.
-fn sf_roots_report() -> u64 {
+@total fn sf_roots_report() -> u64 {
     if sf_nrd == 0 {
         return 0;
     }

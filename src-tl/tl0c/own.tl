@@ -168,7 +168,7 @@ fn ow_regions() -> u64 {
     return 0;
 }
 
-fn ow_tight(t: u64) -> u64 {
+@total fn ow_tight(t: u64) -> u64 {
     return sf_isp(t, P_STAR) || sf_isp(t, P_SLASH) || sf_isp(t, P_PCT) || sf_isp(t, P_SHL) || sf_isp(t, P_SHR);
 }
 

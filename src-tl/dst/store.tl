@@ -142,7 +142,7 @@ fn key_get(d: u64, v: u64, a: u64, b: u64) -> u64 {
 }
 
 // Wide (384-bit) integers in dst_wide, allocated as a stack.
-fn w_new() -> u64 {
+@total fn w_new() -> u64 {
     if dst_wsp == DW_SLOTS {
         rt_fatal(70);
     }

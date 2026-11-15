@@ -146,7 +146,7 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
     return asm_n_labels - 1;
 }
 
-fn asm_bind(l: u64) -> u64 {
+@total fn asm_bind(l: u64) -> u64 {
     if l >= asm_n_labels {
         rt_fatal(19);
     }
@@ -706,7 +706,7 @@ fn asm_frame_size(n: u64) -> u64 {
 }
 
 // _start: call main, then exit with its result; trap: ud2.
-fn asm_start(main_label: u64, trap: u64) -> u64 {
+@total fn asm_start(main_label: u64, trap: u64) -> u64 {
     asm_call(main_label);
     asm_sys_exit();
     asm_bind(trap);
