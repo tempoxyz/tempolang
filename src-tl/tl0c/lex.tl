@@ -462,13 +462,15 @@ fn lx_number(s: u64, e: u64, line: u64) -> u64 {
     }
     let base = 10;
     let j = s;
-    if p1 < e && p0 >= MAX_SRC {
-        // p0 < p1 once p1 is set.
-        fail_at(1, 0);
-    }
-    if p1 < e && src[p0] == '0' && src[p1] == 'x' {
-        base = 16;
-        j = p1 + 1;
+    if p1 < e {
+        if p0 >= MAX_SRC || p1 >= MAX_SRC {
+            // p0 < p1 once p1 is set.
+            fail_at(1, 0);
+        }
+        if src[p0] == '0' && src[p1] == 'x' {
+            base = 16;
+            j = p1 + 1;
+        }
     }
     let v = 0;
     let nd = 0;
@@ -479,10 +481,15 @@ fn lx_number(s: u64, e: u64, line: u64) -> u64 {
             if d == P_NONE {
                 fail_at(2, line);
             }
-            if v > (T0_U64_MAX - d) / base {
+            // v * base + d past the u64 range is 2, checked as two steps.
+            if v > T0_U64_MAX / base {
                 fail_at(2, line);
             }
-            v = v * base + d;
+            let m = v * base;
+            if m > T0_U64_MAX - d {
+                fail_at(2, line);
+            }
+            v = m + d;
             if nd >= MAX_SRC {
                 fail_at(1, 0);
             }

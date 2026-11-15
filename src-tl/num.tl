@@ -45,6 +45,9 @@ const NUM_WLIMBS7 = W_LIMBS - 7;
 
 // d = a / k for 0 < k < 2^32; returns a % k (U256::divmod_small).
 fn u_divmod32(d: u64, a: u64, k: u64) -> u64 {
+    if k == 0 {
+        rt_fatal(1);
+    }
     let rem = 0;
     let i = 4;
     while i > 0 fuel 4 {
@@ -90,6 +93,9 @@ fn u_divmod32(d: u64, a: u64, k: u64) -> u64 {
 // U256::parse of src[s..e] into slot d: decimal, or 0x / 0X / 0o / 0b,
 // underscores anywhere (removed before the prefix is read). 1 if valid.
 fn u_parse(d: u64, s: u64, e: u64) -> u64 {
+    if e > MAX_SRC {
+        rt_fatal(1);
+    }
     u_zero(d);
     let i = n_skip_us(s, e);
     let radix = 10;
@@ -152,8 +158,12 @@ fn u_parse(d: u64, s: u64, e: u64) -> u64 {
 fn u_put_dec(a: u64) -> u64 {
     u_copy(U_TD, a);
     let n = 0;
-    while 1 fuel 80 {
-        n_digits[n] = '0' + u_divmod32(U_TD, U_TD, 10);
+    while n < 80 fuel 80 {
+        let dg = u_divmod32(U_TD, U_TD, 10);
+        if dg >= 10 {
+            rt_fatal(1);
+        }
+        n_digits[n] = '0' + dg;
         n = n + 1;
         if u_is_zero(U_TD) {
             break;
@@ -490,7 +500,15 @@ fn i_mul(d: u64, a: u64, b: u64) -> u64 {
                 let c1 = u_carry;
                 s = add64(s, carry, 0);
                 n_prod[i + j] = s;
-                carry = hi + c1 + u_carry;
+                let c2 = u_carry;
+                if c1 > 1 || c2 > 1 {
+                    rt_fatal(1);
+                }
+                let cc = c1 + c2;
+                if hi > U64_MAX - cc {
+                    rt_fatal(1);
+                }
+                carry = hi + cc;
                 j = j + 1;
             }
             let k = i + nb;
@@ -561,6 +579,9 @@ fn i_cmp(a: u64, b: u64) -> u64 {
 // (I512::divmod_mag). Half-limb long division when k < 2^32, else bit by
 // bit from the top nonzero limb.
 fn i_divmod(q: u64, m: u64, k: u64) -> u64 {
+    if k == 0 {
+        rt_fatal(1);
+    }
     let rem = 0;
     let i = 8;
     if k <= M32 {
@@ -591,7 +612,14 @@ fn i_divmod(q: u64, m: u64, k: u64) -> u64 {
                 rem = (rem << 1) | ((x >> b) & 1);
                 qv = qv << 1;
                 if top == 1 {
-                    rem = (U64_MAX - k) + rem + 1;
+                    if rem >= k {
+                        rt_fatal(1);
+                    }
+                    let dk = k - rem;
+                    if dk == 0 {
+                        rt_fatal(1);
+                    }
+                    rem = (U64_MAX - dk) + 1;
                     qv = qv | 1;
                 } else if rem >= k {
                     rem = rem - k;
@@ -666,8 +694,12 @@ fn i_put_dec(a: u64) -> u64 {
     }
     i_mag(I_T3, a);
     let n = 0;
-    while 1 fuel 200 {
-        n_digits[n] = '0' + i_divmod(I_T3, I_T3, 10);
+    while n < 200 fuel 200 {
+        let dg = i_divmod(I_T3, I_T3, 10);
+        if dg >= 10 {
+            rt_fatal(1);
+        }
+        n_digits[n] = '0' + dg;
         n = n + 1;
         if i_is_zero(I_T3) {
             break;

@@ -742,6 +742,9 @@ var pe_x: u64;
 
 // U256::parse of src[s..e] into pool slot d: 1 if it is a u256 literal.
 fn parse_lit(d: u64, s: u64, e: u64) -> u64 {
+    if e > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
     u_zero(d);
     let i = skip_us(s, e);
     let radix = 10;
@@ -825,7 +828,8 @@ fn program() -> u64 {
         pa_next();
     }
     expect(T_SEMI);
-    while tk_tag[pos] != T_EOF fuel MAX_TOKS {
+    let fk828 = 0;
+    while fk828 < MAX_TOKS && tk_tag[pos] != T_EOF fuel MAX_TOKS {
         if is_kw(pos, W_STATE) || is_kw(pos, W_EXTERN) {
             state();
         } else if is_kw(pos, W_CONST) {
@@ -838,6 +842,12 @@ fn program() -> u64 {
             op();
         } else {
             fail_m(K_SYNTAX, tk_line[pos], 5, pos, 0);
+        }
+        fk828 = fk828 + 1;
+    }
+    if fk828 >= MAX_TOKS {
+        if tk_tag[pos] != T_EOF {
+            fail(K_LIMIT, 0);
         }
     }
     resolve_guards();
@@ -1014,16 +1024,24 @@ fn pguard() -> u64 {
     expect(T_COLON);
     let at = pos;
     let start = tk_s[pos];
-    while !is_kw(pos, W_BEFORE) fuel MAX_TOKS {
+    let fk1017 = 0;
+    while fk1017 < MAX_TOKS && !is_kw(pos, W_BEFORE) fuel MAX_TOKS {
         if tk_tag[pos] == T_EOF || tk_tag[pos] == T_SEMI {
             fail_m(K_SYNTAX, tk_line[pos], 37, nt, 0);
         }
         pa_next();
+        fk1017 = fk1017 + 1;
+    }
+    if fk1017 >= MAX_TOKS {
+        if !is_kw(pos, W_BEFORE) {
+            fail(K_LIMIT, 0);
+        }
     }
     let te = trim_end(start, tk_s[pos]);
     pa_next();
     let mask = 0;
-    while 1 fuel MAX_TOKS {
+    let fk1026 = 0;
+    while fk1026 < MAX_TOKS fuel MAX_TOKS {
         let t = expect(T_IDENT);
         if t >= MAX_TOKS {
             fail(K_LIMIT, 0);
@@ -1043,6 +1061,10 @@ fn pguard() -> u64 {
             break;
         }
         pa_next();
+        fk1026 = fk1026 + 1;
+    }
+    if fk1026 >= MAX_TOKS {
+        fail(K_LIMIT, 0);
     }
     expect(T_SEMI);
     if n_guards >= MAX_GUARDS {
@@ -1071,7 +1093,8 @@ fn pguard() -> u64 {
 // The states a statement list may write (bit s).
 fn op_wmask(s: u64) -> u64 {
     let m = 0;
-    while s != NIL fuel MAX_STMTS {
+    let fk1074 = 0;
+    while fk1074 < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
         if s >= MAX_STMTS {
             fail(K_LIMIT, 0);
         }
@@ -1085,6 +1108,12 @@ fn op_wmask(s: u64) -> u64 {
             m = m | op_wmask(s_c[s]) | op_wmask(s_d[s]);
         }
         s = s_next[s];
+        fk1074 = fk1074 + 1;
+    }
+    if fk1074 >= MAX_STMTS {
+        if s < MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
     }
     return m;
 }
@@ -1175,13 +1204,20 @@ fn invariant() -> u64 {
     let b = 0;
     let exact_sum_first = is_kw(pos, W_SUM) && tk_tag[peek_at(4)] == T_EQ && tk_tag[peek_at(5)] == T_IDENT && tk_tag[peek_at(6)] == T_SEMI;
     if vtk != NIL {
+        if vtk >= MAX_TOKS {
+            fail(K_LIMIT, 0);
+        }
         kb_on = 1;
         kb_s = tk_s[vtk];
         kb_e = tk_e[vtk];
         kb_ty = vty;
         a = n_atoms;
         cond();
-        b = n_atoms - a;
+        let nab = n_atoms;
+        if nab < a {
+            fail(K_LIMIT, 0);
+        }
+        b = nab - a;
         kb_on = 0;
         kind = 2;
         let k = a;
@@ -1207,7 +1243,11 @@ fn invariant() -> u64 {
     } else {
         a = n_atoms;
         cond();
-        b = n_atoms - a;
+        let nab = n_atoms;
+        if nab < a {
+            fail(K_LIMIT, 0);
+        }
+        b = nab - a;
         let k = a;
         while k < n_atoms fuel MAX_ATOMS {
             if ak[k] == 0 && a_x[k] == 5 {
@@ -1248,6 +1288,9 @@ fn invariant() -> u64 {
     inv_b[n_invs] = b;
     inv_vty[n_invs] = vty;
     if vtk != NIL {
+        if vtk >= MAX_TOKS {
+            fail(K_LIMIT, 0);
+        }
         inv_vs[n_invs] = tk_s[vtk];
         inv_ve[n_invs] = tk_e[vtk];
     }
@@ -1335,7 +1378,8 @@ fn op() -> u64 {
     cur_nt = 0;
     in_op = 1;
     expect(T_LPAREN);
-    while tk_tag[pos] != T_RPAREN fuel MAX_TOKS {
+    let fk1338 = 0;
+    while fk1338 < MAX_TOKS && tk_tag[pos] != T_RPAREN fuel MAX_TOKS {
         if cur_np != 0 {
             expect(T_COMMA);
         }
@@ -1379,6 +1423,12 @@ fn op() -> u64 {
         pa_ty[n_pa] = ty;
         n_pa = n_pa + 1;
         cur_np = cur_np + 1;
+        fk1338 = fk1338 + 1;
+    }
+    if fk1338 >= MAX_TOKS {
+        if tk_tag[pos] != T_RPAREN {
+            fail(K_LIMIT, 0);
+        }
     }
     expect(T_RPAREN);
     fl_op_clauses();
@@ -1436,14 +1486,24 @@ fn block() -> u64 {
     expect(T_LBRACE);
     let first = NIL;
     let last = NIL;
-    while tk_tag[pos] != T_RBRACE fuel MAX_TOKS {
+    let fk1439 = 0;
+    while fk1439 < MAX_TOKS && tk_tag[pos] != T_RBRACE fuel MAX_TOKS {
         let s = stmt();
         if first == NIL {
             first = s;
         } else {
+            if last >= MAX_STMTS {
+                fail(K_LIMIT, 0);
+            }
             s_next[last] = s;
         }
         last = s;
+        fk1439 = fk1439 + 1;
+    }
+    if fk1439 >= MAX_TOKS {
+        if tk_tag[pos] != T_RBRACE {
+            fail(K_LIMIT, 0);
+        }
     }
     expect(T_RBRACE);
     return first;
@@ -1459,7 +1519,11 @@ fn stmt() -> u64 {
         pa_next();
         let a0 = n_atoms;
         cond();
-        let na = n_atoms - a0;
+        let na0 = n_atoms;
+        if na0 < a0 {
+            fail(K_LIMIT, 0);
+        }
+        let na = na0 - a0;
         expect_word(W_ELSE);
         let et = expect(T_IDENT);
         let semi = expect(T_SEMI);
@@ -1501,7 +1565,11 @@ fn stmt() -> u64 {
         pa_next();
         let a0 = n_atoms;
         cond();
-        let na = n_atoms - a0;
+        let na0 = n_atoms;
+        if na0 < a0 {
+            fail(K_LIMIT, 0);
+        }
+        let na = na0 - a0;
         let head_end = tk_s[pos];
         let th = block();
         let el = NIL;
@@ -1616,7 +1684,7 @@ fn add_lit_slot(d: u64) -> u64 {
 fn opaque_value(ty: u64, aop: u64) -> u64 {
     let vt = pos;
     if aop != 0 {
-        if vt >= MAX_TOKS {
+        if vt >= MAX_TOKS || vt == 0 {
             fail(K_LIMIT, 0);
         }
         fail_m(K_TYPE, tk_line[vt], 47, vt - 1, 0);
@@ -1631,7 +1699,15 @@ fn opaque_value(ty: u64, aop: u64) -> u64 {
     let e = tk_e[vt];
     let p = find_param(s, e);
     if p != NIL {
-        if pa_ty[cur_p0 + p] != ty {
+        let gb1677 = cur_p0;
+        if gb1677 >= MAX_ALL_PARAMS || p >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        let gx1677 = gb1677 + p;
+        if gx1677 >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        if pa_ty[gx1677] != ty {
             fail_m(K_TYPE, tk_line[vt], 48, vt, 0);
         }
         pa_next();
@@ -1688,17 +1764,41 @@ fn map_keys(st: u64) -> u64 {
 // Record a constant or cell key as one of the current op's terms.
 fn add_term(k: u64, line: u64) -> u64 {
     let i = 0;
-    while i < cur_nt fuel MAX_TERMS {
-        if tm_k[cur_t0 + i] == k {
+    let fk1691 = 0;
+    while fk1691 < MAX_TERMS && i < cur_nt fuel MAX_TERMS {
+        let gb1736 = cur_t0;
+        if gb1736 >= 65536 || i >= 65536 {
+            fail(K_LIMIT, 0);
+        }
+        let gx1736 = gb1736 + i;
+        if gx1736 >= 65536 {
+            fail(K_LIMIT, 0);
+        }
+        if tm_k[gx1736] == k {
             return 0;
         }
         i = i + 1;
+        fk1691 = fk1691 + 1;
+    }
+    if fk1691 >= MAX_TERMS {
+        if i < cur_nt {
+            fail(K_LIMIT, 0);
+        }
     }
     if cur_nt >= term_cap() {
         fail_m(K_LIMIT, line, 49, pos, 0);
     }
-    tm_k[cur_t0 + cur_nt] = k;
-    cur_nt = cur_nt + 1;
+    let t0 = cur_t0;
+    let nt = cur_nt;
+    if t0 >= 65536 || nt >= 65536 {
+        fail(K_LIMIT, 0);
+    }
+    let tx = t0 + nt;
+    if tx >= 65536 {
+        fail(K_LIMIT, 0);
+    }
+    tm_k[tx] = k;
+    cur_nt = nt + 1;
     return 0;
 }
 
@@ -1729,7 +1829,15 @@ fn key(ty: u64) -> u64 {
     } else {
         let p = find_param(s, e);
         if p != NIL {
-            if pa_ty[cur_p0 + p] != ty {
+            let gb1782 = cur_p0;
+            if gb1782 >= MAX_ALL_PARAMS || p >= MAX_ALL_PARAMS {
+                fail(K_LIMIT, 0);
+            }
+            let gx1782 = gb1782 + p;
+            if gx1782 >= MAX_ALL_PARAMS {
+                fail(K_LIMIT, 0);
+            }
+            if pa_ty[gx1782] != ty {
                 if t >= MAX_TOKS {
                     fail(K_LIMIT, 0);
                 }
@@ -1753,7 +1861,7 @@ fn key(ty: u64) -> u64 {
                 // A scalar cell read as a key: an address or bytes32 scalar
                 // of the key's type, or a u256 scalar keying a u64 map.
                 let st = find_state(s, e);
-                if st == NIL || st_kind[st] != 0 {
+                if st == NIL || st >= MAX_STATES || st_kind[st] != 0 {
                     if t >= MAX_TOKS {
                         fail(K_LIMIT, 0);
                     }
@@ -1862,12 +1970,17 @@ fn cell_key(t: u64, ty: u64) -> u64 {
 }
 
 fn cond() -> u64 {
-    while 1 fuel MAX_TOKS {
+    let fk1865 = 0;
+    while fk1865 < MAX_TOKS fuel MAX_TOKS {
         atom();
         if tk_tag[pos] != T_ANDAND {
             break;
         }
         pa_next();
+        fk1865 = fk1865 + 1;
+    }
+    if fk1865 >= MAX_TOKS {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -1959,7 +2072,15 @@ fn opaque_operand() -> u64 {
     }
     let p = find_param(s, e);
     if p != NIL {
-        let pt = pa_ty[cur_p0 + p];
+        let gb2017 = cur_p0;
+        if gb2017 >= MAX_ALL_PARAMS || p >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        let gx2017 = gb2017 + p;
+        if gx2017 >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        let pt = pa_ty[gx2017];
         if pt != 3 && pt != 0 {
             return NIL;
         }
@@ -2135,7 +2256,8 @@ fn atom() -> u64 {
 
 fn expr() -> u64 {
     let l = factor();
-    while tk_tag[pos] == T_PLUS || tk_tag[pos] == T_MINUS fuel MAX_TOKS {
+    let fk2138 = 0;
+    while fk2138 < MAX_TOKS && (tk_tag[pos] == T_PLUS || tk_tag[pos] == T_MINUS) fuel MAX_TOKS {
         let kind = 6;
         if tk_tag[pos] == T_PLUS {
             kind = 5;
@@ -2143,6 +2265,12 @@ fn expr() -> u64 {
         pa_next();
         let r = factor();
         l = add_bin(kind, l, r);
+        fk2138 = fk2138 + 1;
+    }
+    if fk2138 >= MAX_TOKS {
+        if tk_tag[pos] == T_PLUS || tk_tag[pos] == T_MINUS {
+            fail(K_LIMIT, 0);
+        }
     }
     return l;
 }
@@ -2155,7 +2283,8 @@ fn expr() -> u64 {
 // its overflow or nonzero-divisor obligation.
 fn factor() -> u64 {
     let l = term();
-    while tk_tag[pos] == T_STAR || tk_tag[pos] == T_SLASH fuel MAX_TOKS {
+    let fk2158 = 0;
+    while fk2158 < MAX_TOKS && (tk_tag[pos] == T_STAR || tk_tag[pos] == T_SLASH) fuel MAX_TOKS {
         let kind = 10;
         if tk_tag[pos] == T_STAR {
             kind = 9;
@@ -2167,6 +2296,12 @@ fn factor() -> u64 {
         } else {
             let r = scale_const();
             l = add_bin(kind, l, r);
+        }
+        fk2158 = fk2158 + 1;
+    }
+    if fk2158 >= MAX_TOKS {
+        if tk_tag[pos] == T_STAR || tk_tag[pos] == T_SLASH {
+            fail(K_LIMIT, 0);
         }
     }
     return l;
@@ -2357,7 +2492,15 @@ fn term() -> u64 {
         }
         i = find_param(s, e);
         if i != NIL {
-            let pt = pa_ty[cur_p0 + i];
+            let gb2429 = cur_p0;
+            if gb2429 >= MAX_ALL_PARAMS || i >= MAX_ALL_PARAMS {
+                fail(K_LIMIT, 0);
+            }
+            let gx2429 = gb2429 + i;
+            if gx2429 >= MAX_ALL_PARAMS {
+                fail(K_LIMIT, 0);
+            }
+            let pt = pa_ty[gx2429];
             if pt != 1 && pt != 2 && pt != 4 {
                 fail_m(K_TYPE, tk_line[t], 22, t, 0);
             }
@@ -2411,9 +2554,21 @@ fn put_keyref(op: u64, k: u64) -> u64 {
         if op >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        put_src(pa_s[op_p0[op] + k], pa_e[op_p0[op] + k]);
+        let gb2483 = op_p0[op];
+        if gb2483 >= MAX_ALL_PARAMS || k >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        let gx2483 = gb2483 + k;
+        if gx2483 >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        put_src(pa_s[gx2483], pa_e[gx2483]);
     } else if k < KEY_CELL {
-        put_src(cn_s[k - KEY_CONST], cn_e[k - KEY_CONST]);
+        let ci = k - KEY_CONST;
+        if ci >= MAX_CONSTS {
+            fail(K_LIMIT, 0);
+        }
+        put_src(cn_s[ci], cn_e[ci]);
     } else if k < KEY_SCALAR {
         let st = (k - KEY_CELL) >> 3;
         if op >= MAX_OPS {
@@ -2568,7 +2723,8 @@ fn dump_stmts(s: u64, depth: u64) -> u64 {
     if depth > MAX_STMTS {
         fail(K_LIMIT, 0);
     }
-    while s != NIL fuel MAX_STMTS {
+    let fk2571 = 0;
+    while fk2571 < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
         if s >= MAX_STMTS {
             fail(K_LIMIT, 0);
         }
@@ -2637,6 +2793,12 @@ fn dump_stmts(s: u64, depth: u64) -> u64 {
             nl();
         }
         s = s_next[s];
+        fk2571 = fk2571 + 1;
+    }
+    if fk2571 >= MAX_STMTS {
+        if s < MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -2720,24 +2882,62 @@ fn dump() -> u64 {
         }
         nl();
         let k = 0;
-        while k < op_np[i] fuel MAX_PARAMS {
+        let fk2723 = 0;
+        while fk2723 < MAX_PARAMS && k < op_np[i] fuel MAX_PARAMS {
             indent(1);
             put_word(W_PARAM);
             sp();
-            put_src(pa_s[op_p0[i] + k], pa_e[op_p0[i] + k]);
+            let gb2804 = op_p0[i];
+            if gb2804 >= MAX_ALL_PARAMS || k >= MAX_ALL_PARAMS {
+                fail(K_LIMIT, 0);
+            }
+            let gx2804 = gb2804 + k;
+            if gx2804 >= MAX_ALL_PARAMS {
+                fail(K_LIMIT, 0);
+            }
+            put_src(pa_s[gx2804], pa_e[gx2804]);
             sp();
-            put_num(pa_ty[op_p0[i] + k]);
+            let gb2806 = op_p0[i];
+            if gb2806 >= MAX_ALL_PARAMS || k >= MAX_ALL_PARAMS {
+                fail(K_LIMIT, 0);
+            }
+            let gx2806 = gb2806 + k;
+            if gx2806 >= MAX_ALL_PARAMS {
+                fail(K_LIMIT, 0);
+            }
+            put_num(pa_ty[gx2806]);
             nl();
             k = k + 1;
+            fk2723 = fk2723 + 1;
+        }
+        if fk2723 >= MAX_PARAMS {
+            if k < op_np[i] {
+                fail(K_LIMIT, 0);
+            }
         }
         k = 0;
-        while k < op_nl[i] fuel MAX_LOCALS {
+        let fk2734 = 0;
+        while fk2734 < MAX_LOCALS && k < op_nl[i] fuel MAX_LOCALS {
             indent(1);
             put_word(W_LOCAL);
             sp();
-            put_src(la_s[op_l0[i] + k], la_e[op_l0[i] + k]);
+            let gb2822 = op_l0[i];
+            if gb2822 >= MAX_ALL_LOCALS || k >= MAX_ALL_LOCALS {
+                fail(K_LIMIT, 0);
+            }
+            let gx2822 = gb2822 + k;
+            if gx2822 >= MAX_ALL_LOCALS {
+                fail(K_LIMIT, 0);
+            }
+            put_src(la_s[gx2822], la_e[gx2822]);
             nl();
             k = k + 1;
+            fk2734 = fk2734 + 1;
+        }
+        if fk2734 >= MAX_LOCALS {
+            if k < op_nl[i] {
+                fail(K_LIMIT, 0);
+            }
         }
         dump_stmts(op_body[i], 1);
         i = i + 1;
@@ -2915,7 +3115,8 @@ fn fl_op_clauses() -> u64 {
     }
     op_zone[n_ops] = 0;
     op_decl[n_ops] = 0;
-    while 1 fuel 8 {
+    let fk2918 = 0;
+    while fk2918 < 8 fuel 8 {
         let d = fl_word(pos, 2);
         if !(d || fl_word(pos, 1)) || tk_tag[peek_at(1)] != T_LPAREN {
             break;
@@ -2933,6 +3134,10 @@ fn fl_op_clauses() -> u64 {
         if d {
             op_decl[n_ops] = 1;
         }
+        fk2918 = fk2918 + 1;
+    }
+    if fk2918 >= 8 {
+        fail(K_LIMIT, 0);
     }
     op_bt[n_ops] = pos;
     return 0;

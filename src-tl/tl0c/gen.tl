@@ -1108,7 +1108,10 @@ fn t0_ub_bound(d: u64, m: u64, c: u64) -> u64 {
 // when the lea uses no rax or rcx (the value is computed first: the lea's
 // address is fixed and its index register is a local's, which the value
 // cannot change). 0 when neither applies (nothing emitted).
-fn t0_store(tk: u64) -> u64 {
+@rec(T0_DEPTH256) fn t0_store(dep: u64, tk: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     let fold = t0_ea_end != 0 && t0_ea_end == asm_len;
     let b = 0;
     let ix = 16;
@@ -1141,7 +1144,7 @@ fn t0_store(tk: u64) -> u64 {
     } else if fold && b == 16 && ix != 0 && ix != 1 {
         asm_len = t0_ea_at;
         t0_ea_end = 0;
-        gen_value(gen_expr(1));
+        gen_value(gen_expr(dep - 1, 1));
         u = t0_ub_get();
         want_p(P_SEMI);
         vr = 0;
@@ -1374,7 +1377,10 @@ var t0_open_at: u64;
 // After "[": the index through "]", its check and the element address, for
 // an array of n elements of sz bytes whose address is in rax, or (gb != 0)
 // is the global address gb - 1 not emitted yet.
-fn t0_index(gb0: u64, n: u64, sz: u64) -> u64 {
+@rec(T0_DEPTH256) fn t0_index(dep: u64, gb0: u64, n: u64, sz: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     let gb = gb0;
     let sc = 99;
     if sz == 1 {
@@ -1462,7 +1468,7 @@ fn t0_index(gb0: u64, n: u64, sz: u64) -> u64 {
         }
         t0_hoist(h, tok_val[h], ad, am, ac, n);
     }
-    gen_value(gen_expr(1));
+    gen_value(gen_expr(dep - 1, 1));
     want_p(P_RS);
     if t0_ub_get() >= n {
         // Past the check, x * m + c < n bounds x.
@@ -1769,7 +1775,10 @@ fn t0_index(gb0: u64, n: u64, sz: u64) -> u64 {
 // "{" or fuel) is false. A chain of && with no || (or of || with no &&)
 // outside parentheses jumps on each operand as it goes, in the same order
 // and with the same short circuit, instead of making its 0 or 1 first.
-fn t0_cond(f: u64) -> u64 {
+@rec(T0_DEPTH256) fn t0_cond(dep: u64, f: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     let t = tp;
     let depth = 0;
     let ands = 0;
@@ -1811,7 +1820,7 @@ fn t0_cond(f: u64) -> u64 {
         let cs = tp;
         let steps = 0;
         while steps < MAX_TOK fuel MAX_TOK {
-            gen_value(gen_expr(3));
+            gen_value(gen_expr(dep - 1, 3));
             t0_jfalse(f);
             let e = tp;
             if eat_p(P_ANDAND) == 0 {
@@ -1833,7 +1842,7 @@ fn t0_cond(f: u64) -> u64 {
         let tl = asm_label();
         let steps2 = 0;
         while steps2 < MAX_TOK fuel MAX_TOK {
-            gen_value(gen_expr(2));
+            gen_value(gen_expr(dep - 1, 2));
             if bm0 == T0_NOB {
                 bm0 = bm_n;
             } else {
@@ -1851,7 +1860,7 @@ fn t0_cond(f: u64) -> u64 {
         asm_bind(tl);
         return 0;
     }
-    gen_value(gen_expr(1));
+    gen_value(gen_expr(dep - 1, 1));
     t0_jfalse(f);
     return 0;
 }
@@ -2226,7 +2235,10 @@ var r2_end: u64;
 
 // Precedence climbing (levels shifted by one: gen_expr(1) is stage0's
 // expr(0)); a lazy result.
-fn gen_expr(min: u64) -> u64 {
+@rec(T0_DEPTH256) fn gen_expr(dep: u64, min: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     t0_deep();
     // The left of && holds while its right runs: the bounds its conjuncts
     // give (t0_cond_marks) last until a || or the end, and so do bounds
@@ -2246,7 +2258,7 @@ fn gen_expr(min: u64) -> u64 {
         }
         tp = rt + 11;
     } else {
-        k = gen_unary();
+        k = gen_unary(dep - 1);
     }
     let steps = 0;
     while steps < MAX_TOK fuel MAX_TOK {
@@ -2295,7 +2307,7 @@ fn gen_expr(min: u64) -> u64 {
                     asm_jcc(CC_NE, short);
                 }
             }
-            gen_value(gen_expr(lv + 1));
+            gen_value(gen_expr(dep - 1, lv + 1));
             // A comparison's result is already 0 or 1.
             if !(t0_cc_end != 0 && t0_cc_end == asm_len) {
                 asm_truthy();
@@ -2347,7 +2359,7 @@ fn gen_expr(min: u64) -> u64 {
             if sk == 3 {
                 t0_adv();
             } else if ld != 0 {
-                gen_value(gen_expr(lv + 1));
+                gen_value(gen_expr(dep - 1, lv + 1));
                 let ru = t0_ub_get();
                 let rm = t0_op_rm(op);
                 let cc = t0_op_cc(op);
@@ -2384,7 +2396,7 @@ fn gen_expr(min: u64) -> u64 {
                 }
             } else {
                 asm_push_rax();
-                gen_value(gen_expr(lv + 1));
+                gen_value(gen_expr(dep - 1, lv + 1));
                 let ru = t0_ub_get();
                 asm_bin_operands();
                 gen_op(op);
@@ -2401,10 +2413,13 @@ fn gen_expr(min: u64) -> u64 {
 }
 
 // "!" unary, a number, ( expr ), a call or a name, then postfix [i] and .f.
-fn gen_unary() -> u64 {
+@rec(T0_DEPTH256) fn gen_unary(dep: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     t0_deep();
     if eat_p(P_BANG) {
-        gen_value(gen_unary());
+        gen_value(gen_unary(dep - 1));
         asm_not();
         return K_VAL;
     }
@@ -2418,12 +2433,12 @@ fn gen_unary() -> u64 {
         t0_ub_set(tok_val[p]);
         tp = p + 1;
     } else if eat_p(P_LP) {
-        k = gen_expr(1);
+        k = gen_expr(dep - 1, 1);
         want_p(P_RP);
     } else {
         let n = p_ident();
         if eat_p(P_LP) {
-            gen_call(n);
+            gen_call(dep - 1, n);
             if n == S_LOAD8 {
                 t0_ub_set(255);
             }
@@ -2462,7 +2477,7 @@ fn gen_unary() -> u64 {
                 t0_fail(31);
             }
             let e = ty_a[t];
-            t0_index(gb, ty_b[t], ty_size(e));
+            t0_index(dep - 1, gb, ty_b[t], ty_size(e));
             k = K_PLACE;
             r_ty = e;
         } else if eat_p(P_DOT) {
@@ -2942,7 +2957,10 @@ var t0_nret: u64;
 }
 
 // The call of function n after its "(", compiled in place; rax = its result.
-fn il_call(n: u64) -> u64 {
+@rec(T0_DEPTH256) fn il_call(dep: u64, n: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -2989,7 +3007,7 @@ fn il_call(n: u64) -> u64 {
             }
         }
         if alias == 0 {
-            gen_arg(gen_expr(1));
+            gen_arg(gen_expr(dep - 1, 1));
             let u = t0_ub_get();
             if na + 1 == np && tk_is_p(P_RP) {
                 // The guard after the last argument's value, before its
@@ -3078,7 +3096,7 @@ fn il_call(n: u64) -> u64 {
             if eat_p(P_SEMI) {
                 asm_movabs_rax(0);
             } else {
-                gen_value(gen_expr(1));
+                gen_value(gen_expr(dep - 1, 1));
                 want_p(P_SEMI);
             }
             fell = 0;
@@ -3091,7 +3109,7 @@ fn il_call(n: u64) -> u64 {
                 t0_nret = ic1 + 1;
             }
         } else {
-            gen_stmt();
+            gen_stmt(dep - 1);
         }
         steps = steps + 1;
     }
@@ -3120,12 +3138,15 @@ fn il_call(n: u64) -> u64 {
 }
 
 // A call after "(": an intrinsic or a function; rax = its result.
-fn gen_call(n: u64) -> u64 {
+@rec(T0_DEPTH256) fn gen_call(dep: u64, n: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
     if il_can(n) {
-        return il_call(n);
+        return il_call(dep - 1, n);
     }
     // 0 a function, 1 one argument, 2 two (rax, rcx), 3 (x, buf, y, z), 4 argc,
     // 5 three pushed (mprotect, call2), 6 seven pushed (syscall6), 7 a buffer
@@ -3181,7 +3202,7 @@ fn gen_call(n: u64) -> u64 {
         if tok_kind[e0] == TK_P && tok_val[e0] == P_COMMA && e0 > tp {
             let a1 = e0 + 1;
             if kind == 2 && t0_simple_at(a1, P_RP) {
-                gen_value(gen_expr(1));
+                gen_value(gen_expr(dep - 1, 1));
                 want_p(P_COMMA);
                 t0_load_simple(a1, P_RP, 1);
                 if sa_k == 1 {
@@ -3206,7 +3227,7 @@ fn gen_call(n: u64) -> u64 {
                     fast = 3;
                 }
                 if fast != 0 {
-                    gen_value(gen_expr(1));
+                    gen_value(gen_expr(dep - 1, 1));
                     want_p(P_COMMA);
                     t0_load_simple(a1, P_COMMA, 1);
                     if fast == 2 {
@@ -3238,7 +3259,7 @@ fn gen_call(n: u64) -> u64 {
                 break;
             }
         } else {
-            let k = gen_expr(1);
+            let k = gen_expr(dep - 1, 1);
             if (kind == 3 && na == 1) || (kind == 7 && na == 0) {
                 if k != T0_K_NAME {
                     t0_fail(40);
@@ -3506,7 +3527,10 @@ fn gen_call(n: u64) -> u64 {
 
 // ---- statements ----
 
-fn gen_block() -> u64 {
+@rec(T0_DEPTH256) fn gen_block(dep: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     want_p(P_LB);
     let nl = n_loc;
     let ns = n_slots;
@@ -3520,7 +3544,7 @@ fn gen_block() -> u64 {
             t0_fail(16);
         }
         let ex = tk_is_kw(S_RETURN) || tk_is_kw(S_BREAK) || tk_is_kw(S_CONTINUE);
-        gen_stmt();
+        gen_stmt(dep - 1);
         t0_exit = ex;
         steps = steps + 1;
     }
@@ -3530,7 +3554,10 @@ fn gen_block() -> u64 {
 }
 
 // After "if": cond, block, then else block or else if.
-fn gen_if() -> u64 {
+@rec(T0_DEPTH256) fn gen_if(dep: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     t0_deep();
     let f = asm_label();
     let end = asm_label();
@@ -3539,14 +3566,14 @@ fn gen_if() -> u64 {
         fail_at(1, 0);
     }
     t0_stmt_tp = tp;
-    t0_cond(f);
+    t0_cond(dep - 1, f);
     let c1 = tp;
     // The then block runs with the condition's bounds; what it changes
     // loses its bound after it.
     let s0 = bm_n;
     t0_cond_marks(c0, c1);
     let s1 = bm_n;
-    gen_block();
+    gen_block(dep - 1);
     let ex = t0_exit;
     t0_bm_join(s0, s1);
     asm_jmp(end);
@@ -3556,11 +3583,11 @@ fn gen_if() -> u64 {
         if eat_kw(S_IF) {
             let nl = n_loc;
             let ns = n_slots;
-            gen_if();
+            gen_if(dep - 1);
             n_loc = nl;
             n_slots = ns;
         } else {
-            gen_block();
+            gen_block(dep - 1);
         }
         t0_bm_join(s2, s2);
     } else if ex && c1 == c0 + 3 {
@@ -3588,6 +3615,10 @@ fn gen_if() -> u64 {
 // out. 1 for such a loop; j is its fuel token, tp its condition.
 fn t0_counted(j: u64, fv: u64) -> u64 {
     let c = tp;
+    // The EOF token ends every token list well before MAX_TOK.
+    if c >= MAX_TOK - 4 || j >= MAX_TOK - 9 {
+        fail_at(1, 0);
+    }
     if !(tok_kind[c] == TK_IDENT && tok_kind[c + 1] == TK_P && tok_val[c + 1] == P_LT) {
         return 0;
     }
@@ -3617,6 +3648,9 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         if tok_kind[i] == TK_P {
             let v = tok_val[i];
             if v == P_LP || v == P_LS {
+                if d >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 d = d + 1;
             } else if (v == P_RP || v == P_RS) && d > 0 {
                 d = d - 1;
@@ -3640,6 +3674,9 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         return 0;
     }
     let e = t0_block_end(b);
+    if e >= MAX_TOK {
+        fail_at(1, 0);
+    }
     i = b + 7;
     while i < e fuel MAX_TOK {
         if tok_kind[i] == TK_IDENT && tok_val[i] == xs && tok_kind[i + 1] == TK_P && tok_val[i + 1] == P_EQ {
@@ -3651,7 +3688,10 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
 }
 
 // After "while": cond "fuel" (number | const) block.
-fn gen_while() -> u64 {
+@rec(T0_DEPTH256) fn gen_while(dep: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     t0_deep();
     let j = tp;
     while j < T0_TOK2 && !(tok_kind[j] == TK_IDENT && tok_val[j] == S_FUEL) fuel MAX_TOK {
@@ -3706,7 +3746,7 @@ fn gen_while() -> u64 {
         t0_fail(45);
     }
     n_loops = n_loops + 1;
-    t0_cond(end);
+    t0_cond(dep - 1, end);
     want_kw(S_FUEL);
     t0_adv();
     if counted == 0 {
@@ -3724,7 +3764,7 @@ fn gen_while() -> u64 {
     loop_head[n_loops] = head;
     loop_end[n_loops] = end;
     n_loops = n_loops + 1;
-    gen_block();
+    gen_block(dep - 1);
     let nl2 = n_loops;
     if nl2 == 0 {
         fail_at(1, 0);
@@ -3742,7 +3782,10 @@ fn gen_while() -> u64 {
     return 0;
 }
 
-fn gen_stmt() -> u64 {
+@rec(T0_DEPTH256) fn gen_stmt(dep: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     t0_stmt_tp = tp;
     if eat_kw(S_LET) {
         let n = p_ident();
@@ -3750,7 +3793,7 @@ fn gen_stmt() -> u64 {
             p_ty();
         }
         want_p(P_EQ);
-        gen_value(gen_expr(1));
+        gen_value(gen_expr(dep - 1, 1));
         let u = t0_ub_get();
         want_p(P_SEMI);
         let d = gen_slot();
@@ -3760,18 +3803,18 @@ fn gen_stmt() -> u64 {
         return 0;
     }
     if eat_kw(S_IF) {
-        gen_if();
+        gen_if(dep - 1);
         return 0;
     }
     if eat_kw(S_WHILE) {
-        gen_while();
+        gen_while(dep - 1);
         return 0;
     }
     if eat_kw(S_RETURN) {
         if eat_p(P_SEMI) {
             asm_movabs_rax(0);
         } else {
-            gen_value(gen_expr(1));
+            gen_value(gen_expr(dep - 1, 1));
             want_p(P_SEMI);
         }
         asm_jmp(g_ret);
@@ -3799,24 +3842,24 @@ fn gen_stmt() -> u64 {
         return 0;
     }
     let s0 = tp;
-    let k = gen_expr(1);
+    let k = gen_expr(dep - 1, 1);
     if eat_p(P_EQ) {
         // A target starts with its name: the checker finds assignments by
         // the tokens x = and g[k] =, so (x) = E or (g)[k] = E would change a
         // place where it does not look (a fuel or index proof would still
         // hold its old facts).
-        if tok_kind[s0] != TK_IDENT {
+        if s0 >= MAX_TOK || tok_kind[s0] != TK_IDENT {
             t0_fail(36);
         }
         if k == T0_K_NAME {
             let d = gen_local(r_sym);
             if d != 0 {
-                if t0_update(d - 1) {
+                if t0_update(dep - 1, d - 1) {
                     // x = x op E in place: x's bound is gone.
                     t0_bm_set(d - 1, T0_NOB);
                     return 0;
                 }
-                gen_value(gen_expr(1));
+                gen_value(gen_expr(dep - 1, 1));
                 let u = t0_ub_get();
                 want_p(P_SEMI);
                 t0_loc_store(d - 1);
@@ -3833,7 +3876,7 @@ fn gen_stmt() -> u64 {
                     fail_at(1, 0);
                 }
                 let a = gv_addr[rs];
-                gen_value(gen_expr(1));
+                gen_value(gen_expr(dep - 1, 1));
                 want_p(P_SEMI);
                 if g == 1 {
                     asm_b3(0x48, 0x89, 0x04);
@@ -3852,11 +3895,11 @@ fn gen_stmt() -> u64 {
             fail_at(1, 0);
         }
         let tk = ty_kind[t];
-        if (tk == TYK_U64 || tk == TYK_U8) && t0_store(tk) {
+        if (tk == TYK_U64 || tk == TYK_U8) && t0_store(dep - 1, tk) {
             return 0;
         }
         asm_push_rax();
-        gen_value(gen_expr(1));
+        gen_value(gen_expr(dep - 1, 1));
         let u = t0_ub_get();
         want_p(P_SEMI);
         asm_pop_rcx();
@@ -3921,7 +3964,10 @@ fn gen_stmt() -> u64 {
 
 // At tp after "x =" for the local x at d: x op E; compiled in place, or 0
 // (nothing consumed).
-fn t0_update(d: u64) -> u64 {
+@rec(T0_DEPTH256) fn t0_update(dep: u64, d: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     let p = tp;
     if p >= MAX_TOK - 4 {
         fail_at(1, 0);
@@ -4023,7 +4069,7 @@ fn t0_update(d: u64) -> u64 {
         }
     } else {
         tp = p + 2;
-        gen_value(gen_expr(lv + 1));
+        gen_value(gen_expr(dep - 1, lv + 1));
         want_p(P_SEMI);
         t0_loc_rmw(rmw, d, 0);
     }
@@ -4179,7 +4225,7 @@ fn gen_func_body(i: u64) -> u64 {
     }
     n_slots = 0;
     max_slots = 0;
-    gen_block();
+    gen_block(T0_DEPTH256);
     asm_movabs_rax(0);
     asm_bind(g_ret);
     j = 0;
@@ -4331,4 +4377,3 @@ fn gen_program() -> u64 {
     asm_finish();
     return 0;
 }
-@legacy;

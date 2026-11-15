@@ -109,23 +109,34 @@ var lex_pos: u64;
 fn lex() -> u64 {
     let i = 0;
     let line = 1;
-    while 1 fuel STEPS {
-        while i < len fuel STEPS {
+    let n = len;
+    if n > MAX_SRC {
+        rt_fatal(1);
+    }
+    // Each pass adds a token or returns, and the table holds MAX_TOKS.
+    let pass = 0;
+    while pass < MAX_TOKS fuel MAX_TOKS {
+        // One byte per step; a // comment runs to its newline.
+        let cmt = 0;
+        while i < n && i < MAX_SRC fuel MAX_SRC {
             let c = src[i];
             if c == '\n' {
-                line = line + 1;
-                i = i + 1;
-            } else if c == ' ' || c == '\t' || c == '\r' {
-                i = i + 1;
-            } else if c == '/' && at(i + 1) == '/' {
-                while i < len && src[i] != '\n' fuel STEPS {
-                    i = i + 1;
+                if line <= MAX_SRC {
+                    line = line + 1;
                 }
+                cmt = 0;
+            } else if cmt != 0 {
+                cmt = 1;
+            } else if c == ' ' || c == '\t' || c == '\r' {
+                cmt = 0;
+            } else if c == '/' && at(i + 1) == '/' {
+                cmt = 1;
             } else {
                 break;
             }
+            i = i + 1;
         }
-        if i >= len {
+        if i >= n || i >= MAX_SRC {
             add_tok(T_EOF, i, i, line);
             return 0;
         }
@@ -133,12 +144,12 @@ fn lex() -> u64 {
         let c = src[i];
         let tag = 99;
         if is_alpha(c) || c == '_' {
-            while i < len && is_word(src[i]) fuel STEPS {
+            while i < n && i < MAX_SRC && is_word(src[i]) fuel MAX_SRC {
                 i = i + 1;
             }
             tag = T_IDENT;
         } else if is_digit(c) {
-            while i < len && is_word(src[i]) fuel STEPS {
+            while i < n && i < MAX_SRC && is_word(src[i]) fuel MAX_SRC {
                 i = i + 1;
             }
             tag = T_NUMBER;
@@ -164,7 +175,9 @@ fn lex() -> u64 {
             return 1;
         }
         add_tok(tag, start, i, line);
+        pass = pass + 1;
     }
+    rt_fatal(1);
     return 0;
 }
 @legacy;

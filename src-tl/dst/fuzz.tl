@@ -178,8 +178,12 @@ fn parse_gen(all: u64) -> u64 {
             k = k + 1;
         }
         if keep {
-            src[len] = fz_gen[i];
-            len = len + 1;
+            let l = len;
+            if l >= MAX_SRC {
+                fail(K_LIMIT, 0);
+            }
+            src[l] = fz_gen[i];
+            len = l + 1;
         }
         i = i + 1;
     }

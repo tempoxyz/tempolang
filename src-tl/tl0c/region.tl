@@ -268,6 +268,9 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
         rg_sep[p] = rg_ep;
         rg_cnt[p] = 0;
     }
+    if k >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
     rg_par[p] = k + 1;
     if i >= SF_FN {
         fail_at(1, 0);
@@ -306,7 +309,7 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
 }
 
 // A name as an expression.
-fn rg_name(n: u64) -> u64 {
+@total fn rg_name(n: u64) -> u64 {
     rg_none();
     if n >= SYM_CAP {
         fail_at(1, 0);
@@ -438,7 +441,11 @@ fn rg_end(i: u64) -> u64 {
 
 // Function sf_cur needs parameter r to have n bytes mapped.
 fn rg_need(r: u64, n: u64) -> u64 {
-    let x = sf_cur * RG_PMAX + r;
+    let c = sf_cur;
+    if c >= SF_FN || r >= 524288 {
+        fail_at(1, 0);
+    }
+    let x = c * RG_PMAX + r;
     if x >= 524288 {
         fail_at(1, 0);
     }
@@ -467,7 +474,13 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
         if r >= SYM_CAP {
             fail_at(1, 0);
         }
-        return w <= SF_ADDR_TOP && v + w <= sf_vlo[r];
+        if w > SF_ADDR_TOP {
+            return 0;
+        }
+        if v > T0_U64_MAX - SF_ADDR_TOP {
+            fail_at(1, 0);
+        }
+        return v + w <= sf_vlo[r];
     }
     return 0;
 }
@@ -662,7 +675,7 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
             if a >= SF_ARGS {
                 fail_at(1, 0);
             }
-            sf_site(rg_has(rg_ak[a], rg_av[a], rg_ar[a], q), line);
+            sf_sitek(rg_has(rg_ak[a], rg_av[a], rg_ar[a], q), line, 17);
         }
         let o = rg_ovf[j * RG_PMAX + k];
         if o != 0 {
@@ -673,7 +686,7 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 }
                 rg_ncall = ic2 + 1;
             }
-            sf_site(rg_ovf_ok(base + k, o), line);
+            sf_sitek(rg_ovf_ok(base + k, o), line, 18);
         }
         k = k + 1;
     }
@@ -1139,7 +1152,7 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 rg_nspan = nk + 1;
             }
         }
-        sf_site(ok, line);
+        sf_sitek(ok, line, 19);
         t = t + 4;
     }
     return 0;

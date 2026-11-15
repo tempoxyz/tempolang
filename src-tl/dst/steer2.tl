@@ -30,8 +30,8 @@ var s2_now: u64;
 var s2_trans: [u64; MAX_STATES];
 var s2_n_trans: u64;
 var s2_words: [u8; 128] = "_this_tx misaligned short not_usd forbidden blocked unset zero above non_creditable paused exceeded now ";
-var s2_ws: [u64; 16];
-var s2_wn: [u64; 16];
+@range(128) var s2_ws: [u64; 16];
+@range(128) var s2_wn: [u64; 16];
 var s2_nw: u64;
 var s2_out: [u8; 64] = "v2 ops  never-ok  require-led-never-revert ";
 
@@ -42,14 +42,16 @@ fn s2_words_init() -> u64 {
     if i >= 128 {
         rt_fatal(2);
     }
-    while s2_words[i] != 0 fuel 128 {
+    let nw = 0;
+    while i < 128 && s2_words[i] != 0 fuel 128 {
         if i >= 128 {
             rt_fatal(2);
         }
-        if s2_words[i] == ' ' {
-            s2_ws[s2_nw] = s;
-            s2_wn[s2_nw] = i - s;
-            s2_nw = s2_nw + 1;
+        if s2_words[i] == ' ' && nw < 16 && s <= i {
+            s2_ws[nw] = s;
+            s2_wn[nw] = i - s;
+            nw = nw + 1;
+            s2_nw = nw;
             s = i + 1;
         }
         i = i + 1;
@@ -59,18 +61,26 @@ fn s2_words_init() -> u64 {
 
 // src[s..e] contains word w at offset o.
 fn s2_at(s: u64, e: u64, o: u64, w: u64) -> u64 {
-    if o + s2_wn[w] > e - s {
+    if e < s || e > MAX_SRC {
+        rt_fatal(2);
+    }
+    let wn = s2_wn[w];
+    if o > e - s || o + wn > e - s {
         return 0;
     }
     let k = 0;
-    while k < s2_wn[w] && k < 32 fuel 32 {
+    let p = s + o;
+    let q = s2_ws[w];
+    while k < wn && k < 32 && p < MAX_SRC && q < 128 fuel 32 {
         if w >= 16 {
             rt_fatal(2);
         }
-        if src[s + o + k] != s2_words[s2_ws[w] + k] {
+        if src[p] != s2_words[q] {
             return 0;
         }
         k = k + 1;
+        p = p + 1;
+        q = q + 1;
     }
     return 1;
 }
@@ -128,8 +138,9 @@ fn s2_init() -> u64 {
     while c < n_consts fuel MAX_CONSTS {
         let t = cn_ty[c];
         let u = CN_SLOT + c;
-        if (t == 1 || t == 2) && limb[u * 4 + 1] == 0 && limb[u * 4 + 2] == 0 && limb[u * 4 + 3] == 0 && limb[u * 4] != U64_MAX {
-            u_set(SL_T, limb[u * 4] + 1, 0, 0, 0);
+        let lo = limb[u * 4];
+        if (t == 1 || t == 2) && limb[u * 4 + 1] == 0 && limb[u * 4 + 2] == 0 && limb[u * 4 + 3] == 0 && lo != U64_MAX {
+            u_set(SL_T, lo + 1, 0, 0, 0);
             s2_extra(SL_T);
         }
         c = c + 1;
@@ -139,8 +150,13 @@ fn s2_init() -> u64 {
     s2_n_trans = 0;
     let s = 0;
     while s < n_states fuel MAX_STATES {
-        let n = st_e[s] - st_s[s];
-        if n >= 8 && s2_at(st_s[s], st_e[s], n - 8, 0) {
+        let ss = st_s[s];
+        let se = st_e[s];
+        if se < ss {
+            rt_fatal(2);
+        }
+        let n = se - ss;
+        if n >= 8 && s2_at(ss, se, n - 8, 0) && s2_n_trans <= s {
             s2_trans[s2_n_trans] = s;
             s2_n_trans = s2_n_trans + 1;
         }
@@ -268,7 +284,11 @@ fn s2_key(k: u64) -> u64 {
         let c = k - KEY_CELL;
         cell_get(SL_VAL, c / 8, dst_argi[c & 7], 0);
     } else if k >= KEY_CONST {
-        u_copy(SL_VAL, CN_SLOT + k - KEY_CONST);
+        let c = k - KEY_CONST;
+        if c >= KEY_CELL - KEY_CONST || c >= U_POOL - CN_SLOT {
+            rt_fatal(2);
+        }
+        u_copy(SL_VAL, CN_SLOT + c);
     } else {
         if k >= MAX_PARAMS {
             rt_fatal(2);
@@ -284,7 +304,9 @@ fn s2_key(k: u64) -> u64 {
 
 // force_verdicts over the requires of block s (and its ifs' branches).
 fn s2_force_block(s: u64) -> u64 {
-    while s != NIL fuel MAX_STMTS {
+    let sfu = 0;
+    while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
+        sfu = sfu + 1;
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
@@ -296,11 +318,18 @@ fn s2_force_block(s: u64) -> u64 {
             if s >= MAX_STMTS {
                 rt_fatal(2);
             }
-            while k < s_a[s] + s_b[s] && k < MAX_ATOMS fuel MAX_ATOMS {
+            let kb = s_b[s];
+            let ke = MAX_ATOMS;
+            if k < MAX_ATOMS && kb < MAX_ATOMS - k {
+                ke = k + kb;
+            }
+            while k < ke && k < MAX_ATOMS fuel MAX_ATOMS {
                 if k >= MAX_ATOMS {
                     rt_fatal(2);
                 }
-                if ak[k] == 0 && a_x[k] == 4 && ek[a_z[k]] == 0 && (ek[a_y[k]] == 3 || ek[a_y[k]] == 4) {
+                let az = a_z[k];
+                let ay = a_y[k];
+                if ak[k] == 0 && a_x[k] == 4 && az < MAX_EXPRS && ay < MAX_EXPRS && ek[az] == 0 && (ek[ay] == 3 || ek[ay] == 4) {
                     let l = a_y[k];
                     if l >= MAX_EXPRS {
                         rt_fatal(2);
@@ -372,11 +401,11 @@ fn s2_report() -> u64 {
         if i >= DST_MAX_OPS {
             rt_fatal(2);
         }
-        if dst_ok[i] == 0 {
+        if dst_ok[i] == 0 && never <= i {
             never = never + 1;
         }
         let s = op_body[i];
-        if s != NIL && sk[s] == 0 && dst_rev[i] == 0 {
+        if s != NIL && s < MAX_STMTS && sk[s] == 0 && dst_rev[i] == 0 && quiet <= i {
             quiet = quiet + 1;
         }
         i = i + 1;
@@ -394,7 +423,7 @@ fn s2_report() -> u64 {
         if i >= DST_MAX_OPS {
             rt_fatal(2);
         }
-        if dst_ok[i] == 0 || (s != NIL && sk[s] == 0 && dst_rev[i] == 0) {
+        if dst_ok[i] == 0 || (s != NIL && s < MAX_STMTS && sk[s] == 0 && dst_rev[i] == 0) {
             vacuous_op(i);
         }
         i = i + 1;
@@ -429,7 +458,9 @@ var s2_one_way: [u64; MAX_OPS];
 var s2_window: u64;
 
 fn s2_has_require(s: u64) -> u64 {
-    while s != NIL fuel MAX_STMTS {
+    let sfu = 0;
+    while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
+        sfu = sfu + 1;
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
@@ -452,7 +483,9 @@ fn s2_has_require(s: u64) -> u64 {
 
 // Some require of block s says scalar x == 0.
 fn s2_req_zero(s: u64, x: u64) -> u64 {
-    while s != NIL fuel MAX_STMTS {
+    let sfu = 0;
+    while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
+        sfu = sfu + 1;
         if s >= MAX_STMTS {
             rt_fatal(2);
         }
@@ -464,12 +497,21 @@ fn s2_req_zero(s: u64, x: u64) -> u64 {
             if s >= MAX_STMTS {
                 rt_fatal(2);
             }
-            while k < s_a[s] + s_b[s] && k < MAX_ATOMS fuel MAX_ATOMS {
+            let kb = s_b[s];
+            let ke = MAX_ATOMS;
+            if k < MAX_ATOMS && kb < MAX_ATOMS - k {
+                ke = k + kb;
+            }
+            while k < ke && k < MAX_ATOMS fuel MAX_ATOMS {
                 if k >= MAX_ATOMS {
                     rt_fatal(2);
                 }
-                if ak[k] == 0 && a_x[k] == 4 && ek[a_y[k]] == 3 && e_a[a_y[k]] == x && ek[a_z[k]] == 0 && u_is_zero(a_z[k]) {
-                    return 1;
+                if ak[k] == 0 && a_x[k] == 4 {
+                    let ay = a_y[k];
+                    let az = a_z[k];
+                    if ay < MAX_EXPRS && az < MAX_EXPRS && ek[ay] == 3 && e_a[ay] == x && ek[az] == 0 && u_is_zero(az) {
+                        return 1;
+                    }
                 }
                 k = k + 1;
             }
@@ -494,11 +536,15 @@ fn s2_one_way_init() -> u64 {
         s2_one_way[o] = 0;
         if !s2_has_require(op_body[o]) {
             let s = op_body[o];
-            while s != NIL fuel MAX_STMTS {
+            let sfu = 0;
+            while s < MAX_STMTS && sfu < MAX_STMTS fuel MAX_STMTS {
+                sfu = sfu + 1;
                 if s >= MAX_STMTS {
                     rt_fatal(2);
                 }
-                if sk[s] == 2 && s_a[s] == 0 && s_e[s] == 0 && st_bool[s_b[s]] && ek[s_f[s]] == 0 && limb[s_f[s] * 4] == 1 && limb[s_f[s] * 4 + 1] == 0 && limb[s_f[s] * 4 + 2] == 0 && limb[s_f[s] * 4 + 3] == 0 {
+                let sb = s_b[s];
+                let sf = s_f[s];
+                if sk[s] == 2 && s_a[s] == 0 && s_e[s] == 0 && sb < MAX_STATES && st_bool[sb] && sf < MAX_EXPRS && ek[sf] == 0 && limb[sf * 4] == 1 && limb[sf * 4 + 1] == 0 && limb[sf * 4 + 2] == 0 && limb[sf * 4 + 3] == 0 {
                     if s >= MAX_STMTS {
                         rt_fatal(2);
                     }
@@ -524,7 +570,7 @@ fn s2_one_way_init() -> u64 {
 
 // Op is one-way and op i is inside the window.
 fn s2_early(op: u64, i: u64) -> u64 {
-    return dst_mode == 5 && i < s2_window && s2_one_way[op];
+    return dst_mode == 5 && i < s2_window && op < MAX_OPS && s2_one_way[op];
 }
 
 @legacy;

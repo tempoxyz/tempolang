@@ -36,6 +36,8 @@ check0 < tests/safety/ok_must_loop.tl => tests/safety/ok_must_loop.report
 !1 check0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.report
 !1 build0 < tests/safety/reject_infer_widen.tl => tests/safety/reject_infer_widen.out
 !1 check0 < tests/safety/reject_infer_widen.tl => tests/safety/reject_infer_widen.report
+!1 build0 < tests/safety/reject_loop_continue.tl => tests/safety/reject_loop_continue.out
+!1 check0 < tests/safety/reject_loop_continue.tl => tests/safety/reject_loop_continue.report
 !1 build0 < tests/safety/reject_total_recursive.tl => tests/safety/reject_total_recursive.out
 !1 check0 < tests/safety/reject_total_recursive.tl => tests/safety/reject_total_recursive.report
 !1 build0 < tests/safety/reject_total_underflow.tl => tests/safety/reject_total_underflow.out
@@ -128,6 +130,8 @@ build0 < tests/safety/mem_bundle.tl
 check0 < tests/safety/mem_bundle.tl => tests/safety/mem_bundle.report
 build0 < tests/safety/ok_rec_depth.tl
 check0 < tests/safety/ok_rec_depth.tl => tests/safety/ok_rec_depth.report
+build0 < tests/safety/ok_fit_guard.tl
+check0 < tests/safety/ok_fit_guard.tl => tests/safety/ok_fit_guard.report
 build0 < tests/safety/ok_rec_loop.tl
 check0 < tests/safety/ok_rec_loop.tl => tests/safety/ok_rec_loop.report
 build0 < tests/safety/ok_range.tl
@@ -166,6 +170,8 @@ check0 < tests/safety/ok_pre.tl => tests/safety/ok_pre.report
 !1 check0 < tests/safety/reject_rec_nodec.tl => tests/safety/reject_rec_nodec.report
 !1 build0 < tests/safety/reject_rec_entry.tl => tests/safety/reject_rec_entry.out
 !1 check0 < tests/safety/reject_rec_entry.tl => tests/safety/reject_rec_entry.report
+!1 build0 < tests/safety/reject_fit_guard.tl => tests/safety/reject_fit_guard.out
+!1 check0 < tests/safety/reject_fit_guard.tl => tests/safety/reject_fit_guard.report
 !1 build0 < tests/safety/reject_rec_rebind.tl => tests/safety/reject_rec_rebind.out
 !1 check0 < tests/safety/reject_rec_rebind.tl => tests/safety/reject_rec_rebind.report
 !1 build0 < tests/safety/reject_rec_partial.tl => tests/safety/reject_rec_partial.out
@@ -320,6 +326,8 @@ build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
 build0 < tests/safety/ok_infer_widen.tl
 check0 < tests/safety/ok_infer_widen.tl => tests/safety/ok_infer_widen.report
+build0 < tests/safety/ok_loop_continue.tl
+check0 < tests/safety/ok_loop_continue.tl => tests/safety/ok_loop_continue.report
 build0 < tests/safety/ok_once_grow.tl
 check0 < tests/safety/ok_once_grow.tl => tests/safety/ok_once_grow.report
 !1 build0 < tests/safety/reject_once_reset.tl => tests/safety/reject_once_reset.out
@@ -430,5 +438,35 @@ build0 < tests/safety/ok_infer_ret_top.tl
 check0 < tests/safety/ok_infer_ret_top.tl => tests/safety/ok_infer_ret_top.report
 build0 < tests/safety/ok_cap_join_ijfull.tl
 check0 < tests/safety/ok_cap_join_ijfull.tl => tests/safety/ok_cap_join_ijfull.report
+!1 build0 < tests/safety/reject_fit_f7_lt.tl => tests/safety/reject_fit_f7_lt.out
+!1 check0 < tests/safety/reject_fit_f7_lt.tl => tests/safety/reject_fit_f7_lt.report
+!1 build0 < tests/safety/reject_fit_f18_neg.tl => tests/safety/reject_fit_f18_neg.out
+!1 check0 < tests/safety/reject_fit_f18_neg.tl => tests/safety/reject_fit_f18_neg.report
+!1 build0 < tests/safety/reject_fit_f2_xreassign.tl => tests/safety/reject_fit_f2_xreassign.out
+!1 check0 < tests/safety/reject_fit_f2_xreassign.tl => tests/safety/reject_fit_f2_xreassign.report
+!1 build0 < tests/safety/reject_fit_f3_yreassign.tl => tests/safety/reject_fit_f3_yreassign.out
+!1 check0 < tests/safety/reject_fit_f3_yreassign.tl => tests/safety/reject_fit_f3_yreassign.report
+!1 build0 < tests/safety/reject_fit_f12_loop.tl => tests/safety/reject_fit_f12_loop.out
+!1 check0 < tests/safety/reject_fit_f12_loop.tl => tests/safety/reject_fit_f12_loop.report
+!1 build0 < tests/safety/reject_fit_f13_shadow.tl => tests/safety/reject_fit_f13_shadow.out
+!1 check0 < tests/safety/reject_fit_f13_shadow.tl => tests/safety/reject_fit_f13_shadow.report
+!1 build0 < tests/safety/reject_fit_f29_andleak.tl => tests/safety/reject_fit_f29_andleak.out
+!1 check0 < tests/safety/reject_fit_f29_andleak.tl => tests/safety/reject_fit_f29_andleak.report
+build0 < tests/safety/ok_fit_f5_swap.tl
+check0 < tests/safety/ok_fit_f5_swap.tl => tests/safety/ok_fit_f5_swap.report
+build0 < tests/safety/ok_fit_f10b_mul.tl
+check0 < tests/safety/ok_fit_f10b_mul.tl => tests/safety/ok_fit_f10b_mul.report
 !1 build0 < tests/safety/reject_paren_assign.tl => tests/safety/reject_paren_assign.out
 !1 build0 < tests/safety/reject_paren_place.tl => tests/safety/reject_paren_place.out
+# fuel_cap.tl: loop fuel caps a top-level stepped local (sf_ijcap).
+!1 check0 < tests/safety/fuel_cap.tl => tests/safety/fuel_cap.report
+# global_mods.tl: a call havocs only the globals its callee may store (sf_mods).
+!1 check0 < tests/safety/global_mods.tl => tests/safety/global_mods.report
+# global_mods_span.tl: a call in an && / || right operand or an if havocs only its callee's globals.
+!1 check0 < tests/safety/global_mods_span.tl => tests/safety/global_mods_span.report
+build0 < tests/safety/ok_mulhi_range.tl
+check0 < tests/safety/ok_mulhi_range.tl => tests/safety/ok_mulhi_range.report
+!1 build0 < tests/safety/reject_mulhi_range.tl => tests/safety/reject_mulhi_range.out
+!1 check0 < tests/safety/reject_mulhi_range.tl => tests/safety/reject_mulhi_range.report
+!1 build0 < tests/safety/reject_mulhi_index.tl => tests/safety/reject_mulhi_index.out
+!1 check0 < tests/safety/reject_mulhi_index.tl => tests/safety/reject_mulhi_index.report

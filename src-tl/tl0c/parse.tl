@@ -141,8 +141,13 @@ var t0_at_line: u64;
 // of parentheses, ifs, loops, unary operators, nested calls or array types)
 // is an error, not a trap. Called first in a function of every recursive
 // cycle of the parser, the code generator and the safety checker.
-fn t0_deep() -> u64 {
-    if load64(ASM_DEPTH_ADDR) > T0_DEPTH256 {
+@trusted("the runtime's call-depth counter: a u64 at a fixed mapped address every prologue keeps")
+fn t0_depth_now() -> u64 {
+    return load64(ASM_DEPTH_ADDR);
+}
+
+@total fn t0_deep() -> u64 {
+    if t0_depth_now() > T0_DEPTH256 {
         t0_fail(48);
     }
     return 0;
@@ -241,7 +246,7 @@ fn t0_deep() -> u64 {
     return ce_v;
 }
 
-fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
+@total fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
     if op == P_PLUS {
         if a > T0_U64_MAX - b {
             t0_fail(47);
@@ -255,7 +260,10 @@ fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
         return a - b;
     }
     if op == P_STAR {
-        if b != 0 && a > T0_U64_MAX / b {
+        if b == 0 {
+            return 0;
+        }
+        if a > T0_U64_MAX / b {
             t0_fail(47);
         }
         return a * b;
@@ -295,7 +303,10 @@ fn ce_fold(op: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn ce_unary() -> u64 {
+@rec(T0_DEPTH256) @total fn ce_unary(dep: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     let t = tp;
     if t >= MAX_TOK {
         fail_at(1, 0);
@@ -307,7 +318,7 @@ fn ce_unary() -> u64 {
         return CE_VAL;
     }
     if eat_p(P_LP) {
-        let k = ce_expr(1);
+        let k = ce_expr_d(dep - 1, 1);
         want_p(P_RP);
         ce_no_postfix();
         return k;
@@ -327,9 +338,17 @@ fn ce_unary() -> u64 {
 
 // Precedence climbing as gen_expr, over gen_binop's levels; || && and the
 // comparisons are not constant operators.
-fn ce_expr(min: u64) -> u64 {
+@total fn ce_expr(min: u64) -> u64 {
+    return ce_expr_d(T0_DEPTH256, min);
+}
+
+// ce_expr at depth dep (the nesting of parentheses and operators left).
+@rec(T0_DEPTH256) @total fn ce_expr_d(dep: u64, min: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     t0_deep();
-    let k = ce_unary();
+    let k = ce_unary(dep - 1);
     // Each operator takes a token, so the tokens bound the loop.
     let it = 0;
     while it < MAX_TOK fuel MAX_TOK {
@@ -348,7 +367,7 @@ fn ce_expr(min: u64) -> u64 {
         let op = tok_val[t];
         tp = t + 1;
         let a = ce_value(k);
-        let b = ce_value(ce_expr(lv + 1));
+        let b = ce_value(ce_expr_d(dep - 1, lv + 1));
         ce_v = ce_fold(op, a, b);
         k = CE_VAL;
     }
@@ -360,9 +379,12 @@ fn ce_expr(min: u64) -> u64 {
 
 // ---- types ----
 
-fn ty_new(k: u64, a: u64, b: u64) -> u64 {
-    if n_ty == MAX_TY {
+@total fn ty_new(k: u64, a: u64, b: u64) -> u64 {
+    if n_ty >= MAX_TY {
         t0_lim(4);
+    }
+    if k > 255 {
+        fail_at(1, 0);
     }
     ty_kind[n_ty] = k;
     ty_a[n_ty] = a;
@@ -378,10 +400,18 @@ fn ty_new(k: u64, a: u64, b: u64) -> u64 {
 }
 
 // type := "u64" | "u8" | "[" type ";" cexpr "]" | ident
-fn p_ty() -> u64 {
+@total fn p_ty() -> u64 {
+    return p_ty_d(T0_DEPTH256);
+}
+
+// p_ty at depth dep (the array nesting left).
+@rec(T0_DEPTH256) @total fn p_ty_d(dep: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     t0_deep();
     if eat_p(P_LS) {
-        let e = p_ty();
+        let e = p_ty_d(dep - 1);
         want_p(P_SEMI);
         // A lone name that is not an earlier const is resolved later.
         let t = 0;
@@ -411,14 +441,21 @@ fn p_ty() -> u64 {
 }
 
 // Array lengths named by consts replaced by their values (Gen::resolve).
-fn ty_resolve(t: u64) -> u64 {
+@total fn ty_resolve(t: u64) -> u64 {
+    return ty_resolve_d(T0_DEPTH256, t);
+}
+
+@rec(T0_DEPTH256) @total fn ty_resolve_d(dep: u64, t: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     t0_deep();
     if t >= MAX_TY {
         fail_at(1, 0);
     }
     let k = ty_kind[t];
     if k == TYK_ARR {
-        let e = ty_resolve(ty_a[t]);
+        let e = ty_resolve_d(dep - 1, ty_a[t]);
         if e == ty_a[t] {
             return t;
         }
@@ -435,7 +472,7 @@ fn ty_resolve(t: u64) -> u64 {
         if c >= SYM_CAP || t >= MAX_TY {
             fail_at(1, 0);
         }
-        return ty_new(TYK_ARR, ty_resolve(ty_a[t]), cn_val[c]);
+        return ty_new(TYK_ARR, ty_resolve_d(dep - 1, ty_a[t]), cn_val[c]);
     }
     return t;
 }
@@ -445,7 +482,14 @@ fn ty_resolve(t: u64) -> u64 {
 // overflow further on.
 const T0_MAX_DATA = 1099511627776;
 
-fn ty_size(t: u64) -> u64 {
+@total fn ty_size(t: u64) -> u64 {
+    return ty_size_d(T0_DEPTH256, t);
+}
+
+@rec(T0_DEPTH256) @total fn ty_size_d(dep: u64, t: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
     t0_deep();
     if t >= MAX_TY {
         fail_at(1, 0);
@@ -458,17 +502,24 @@ fn ty_size(t: u64) -> u64 {
         return 8;
     }
     if k == TYK_ARR {
-        let s = ty_size(ty_a[t]);
+        let s = ty_size_d(dep - 1, ty_a[t]);
         let n = ty_b[t];
-        if n != 0 && s > T0_MAX_DATA / n {
+        if n == 0 {
+            return 0;
+        }
+        if s > T0_MAX_DATA / n {
             t0_fail(25);
         }
         return s * n;
     }
     if k == TYK_ARRN {
-        return ty_size(ty_resolve(t));
+        return ty_size_d(dep - 1, ty_resolve(t));
     }
-    let r = st_of[ty_a[t]];
+    let a = ty_a[t];
+    if a >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let r = st_of[a];
     if r == 0 {
         t0_fail(24);
     }
@@ -562,7 +613,7 @@ fn decl_struct() -> u64 {
     return 0;
 }
 
-fn decl_fn() -> u64 {
+@total fn decl_fn() -> u64 {
     let name = p_ident();
     // A duplicate is reported at its name, not where its body ends.
     let t0 = tp;
@@ -647,7 +698,7 @@ fn decl_fn() -> u64 {
 
 // Lay out the var items: initialized first (their bytes go to elf_data),
 // then the zeroed ones, then the hidden runtime words.
-fn layout_vars() -> u64 {
+@total fn layout_vars() -> u64 {
     let pass = 0;
     while pass < 2 fuel 2 {
         let i = 0;

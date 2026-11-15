@@ -55,8 +55,10 @@ var ph_live_rows: u64;
 // row's slots): p_cl lists the current rows' first slots, p_nl the next
 // round's; a kept row is not copied. Rows are listed in increasing slot
 // order, so sliding them down to the start (p_gc) is safe.
-var p_cl: [u64; MAX_ROWS];
-var p_nl: [u64; MAX_ROWS];
+@range(P_ROW) var p_cl: [u64; MAX_ROWS];
+@range(P_ROW) var p_nl: [u64; MAX_ROWS];
+
+
 // The duplicate filter's used slots, cleared after each round.
 var p_hu: [u64; MAX_ROWS];
 @capacity(MAX_ROWS, fatal) var p_nh: u64;
@@ -144,26 +146,43 @@ var p_over: u64;
 // u64, else binary gcd.
 fn p_gcd() -> u64 {
     if ga_hi == 0 && gb_hi == 0 {
-        while gb_lo != 0 fuel 200 {
+        let it = 0;
+        while gb_lo != 0 && it < 200 fuel 200 {
             let t = ga_lo % gb_lo;
             ga_lo = gb_lo;
             gb_lo = t;
+            it = it + 1;
+        }
+        if gb_lo != 0 {
+            rt_fatal(1);
         }
         return 0;
     }
     let shift = 0;
-    while ((ga_lo | gb_lo) & 1) == 0 fuel 128 {
+    while ((ga_lo | gb_lo) & 1) == 0 && shift < 128 fuel 128 {
         p_shr_a();
         p_shr_b();
         shift = shift + 1;
     }
-    while (ga_lo & 1) == 0 fuel 128 {
+    let sa = 0;
+    while (ga_lo & 1) == 0 && sa < 128 fuel 128 {
         p_shr_a();
+        sa = sa + 1;
     }
-    while gb_lo != 0 || gb_hi != 0 fuel 1000 {
-        while (gb_lo & 1) == 0 fuel 128 {
+    if (ga_lo & 1) == 0 {
+        rt_fatal(1);
+    }
+    let it = 0;
+    while (gb_lo != 0 || gb_hi != 0) && it < 1000 fuel 1000 {
+        let sb = 0;
+        while (gb_lo & 1) == 0 && sb < 128 fuel 128 {
             p_shr_b();
+            sb = sb + 1;
         }
+        if (gb_lo & 1) == 0 {
+            rt_fatal(1);
+        }
+        it = it + 1;
         if ga_hi > gb_hi || (ga_hi == gb_hi && ga_lo > gb_lo) {
             let t = ga_lo;
             ga_lo = gb_lo;
@@ -317,14 +336,26 @@ fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
 // new (HashSet::insert).
 fn p_insert(b: u64, n: u64) -> u64 {
     let h = p_hash(b);
-    while p_hs[h] != 0 fuel HS {
+    let probes = 0;
+    if h >= HS {
+        rt_fatal(1);
+    }
+    while probes < HS && p_hs[h] != 0 fuel HS {
         if h >= HS {
             rt_fatal(1);
         }
-        if p_row_eq(p_nl[p_hs[h] - 1], b) {
+        let hv = p_hs[h];
+        if hv == 0 || hv > MAX_ROWS {
+            rt_fatal(1);
+        }
+        if p_row_eq(p_nl[hv - 1], b) {
             return 0;
         }
         h = (h + 1) & HS_MASK;
+        probes = probes + 1;
+    }
+    if probes >= HS {
+        rt_fatal(1);
     }
     p_hs[h] = n + 1;
     if p_nh >= MAX_ROWS {
@@ -356,10 +387,13 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
         rt_fatal(1);
     }
     while k < onv fuel MAX_VARS {
-        if p_keep[k] == 1 {
+        if p_keep[k] == 1 && nw <= MAX_VARS {
             nw = nw + 1;
         }
         k = k + 1;
+    }
+    if nw > LW || nw < 1 {
+        rt_fatal(1);
     }
     let m = 0;
     let r = 0;
@@ -380,7 +414,7 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
             }
             k = k + 1;
         }
-        if !drop {
+        if !drop && m < MAX_ROWS {
             let d = m * nw;
             i_copy(d, a);
             let j = 1;
@@ -389,7 +423,7 @@ fn p_repack(n: u64, ow: u64, onv: u64) -> u64 {
                 rt_fatal(1);
             }
             while k < onv fuel MAX_VARS {
-                if p_keep[k] == 1 {
+                if p_keep[k] == 1 && j <= MAX_VARS {
                     i_copy(d + j, a + 1 + k);
                     j = j + 1;
                 }
@@ -459,7 +493,7 @@ fn p_set_aside(n: u64) -> u64 {
         if n > MAX_ROWS {
             rt_fatal(1);
         }
-        while r < n && ok fuel MAX_ROWS {
+        while r < n && r < MAX_ROWS && ok fuel MAX_ROWS {
             let b = p_row(0, r);
             if !i_is_zero(b + 1 + u) {
                 let k = 0;
@@ -471,8 +505,10 @@ fn p_set_aside(n: u64) -> u64 {
                     k = k + 1;
                 }
                 if i_is_neg(b + 1 + u) {
-                    neg = neg + 1;
-                } else {
+                    if neg <= r {
+                        neg = neg + 1;
+                    }
+                } else if pos <= r {
                     pos = pos + 1;
                 }
             }
@@ -516,7 +552,12 @@ fn p_set_aside(n: u64) -> u64 {
                 ph_col[n_ph] = p_col[u];
                 ph_rows[n_ph] = pos + neg;
                 ph_alive[n_ph] = 1;
-                ph_live_rows = ph_live_rows + pos + neg;
+                let pn = pos + neg;
+                let lr = ph_live_rows;
+                if lr > U64_MAX - pn {
+                    rt_fatal(1);
+                }
+                ph_live_rows = lr + pn;
                 n_ph = n_ph + 1;
                 any = 1;
             }
@@ -568,7 +609,7 @@ fn p_infeasible(n: u64) -> u64 {
     p_compact(n);
     let k = 0;
     let r = 0;
-    while r < n fuel MAX_ROWS {
+    while r < n && r < MAX_ROWS fuel MAX_ROWS {
         let b = p_row(0, r);
         p_tighten(b);
         if p_is_constant(b) {
@@ -579,11 +620,16 @@ fn p_infeasible(n: u64) -> u64 {
             if k != r {
                 p_copy_row(p_row(0, k), b);
             }
-            k = k + 1;
+            if k < MAX_ROWS {
+                k = k + 1;
+            }
         }
         r = r + 1;
     }
     let nr = p_set_aside(k);
+    if nr > MAX_ROWS {
+        rt_fatal(1);
+    }
     r = 0;
     while r < nr && r < MAX_ROWS fuel MAX_ROWS {
         p_cl[r] = r * p_lw;
@@ -595,6 +641,11 @@ fn p_infeasible(n: u64) -> u64 {
         if nr == 0 {
             return 0;
         }
+        if nr > MAX_ROWS || top > P_ROW + LW {
+            rt_fatal(1);
+        }
+
+
         // The variable whose elimination makes the fewest new rows.
         let best = MAX_VARS;
         let best_cost = U64_MAX;
@@ -606,8 +657,12 @@ fn p_infeasible(n: u64) -> u64 {
             while r < nr && r < MAX_ROWS fuel MAX_ROWS {
                 let s = p_cl[r] + 1 + v;
                 if i_is_neg(s) {
-                    neg = neg + 1;
-                } else if !i_is_zero(s) {
+                    if neg <= r {
+                        neg = neg + 1;
+                    }
+                } else if !i_is_zero(s) && pos <= r {
+
+
                     pos = pos + 1;
                 }
                 r = r + 1;
@@ -666,10 +721,14 @@ fn p_infeasible(n: u64) -> u64 {
                                 return 1;
                             }
                         } else if p_insert(top, nn) {
-                            if nn + ph_live_rows >= MAX_ROWS {
+                            let lr = ph_live_rows;
+                            if lr >= MAX_ROWS || nn >= MAX_ROWS - lr {
                                 return 0;
                             }
                             if nn >= MAX_ROWS {
+                                rt_fatal(1);
+                            }
+                            if top > P_ROW {
                                 rt_fatal(1);
                             }
                             p_nl[nn] = top;

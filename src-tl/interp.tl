@@ -46,13 +46,13 @@ const STOP_UNDERFLOW = 3;
 // lang3: a DivV by zero (a checked program never divides by zero).
 const STOP_DIVZERO = 4;
 
-var tab: u64;
-var tab_cap: u64;
-var tab_used: u64;
-var jr: u64;
-var jr_n: u64;
-var vs: u64;
-var vs_n: u64;
+@range(140737488355328) var tab: u64;
+@range(134217728) var tab_cap: u64;
+@range(134217728) var tab_used: u64;
+@range(140737488355328) var jr: u64;
+@range(65537) var jr_n: u64;
+@range(140737488355328) var vs: u64;
+@range(65537) var vs_n: u64;
 var stop: u64;
 var stop_s: u64;
 var stop_e: u64;
@@ -112,6 +112,9 @@ fn interp_reset() -> u64 {
 }
 
 fn ent(i: u64) -> u64 {
+    if i >= MAX_TAB * 2 {
+        fail(K_LIMIT, 0);
+    }
     return tab + i * ENT_WORDS * 8;
 }
 
@@ -127,7 +130,7 @@ fn ent_is(e: u64, s: u64, k0: u64, k1: u64) -> u64 {
         if k0 >= U_LIMBS / 4 {
             fail(K_LIMIT, 0);
         }
-        if i >= 4 {
+        if i >= 4 || k1 >= U_LIMBS / 4 || e >= 140737488355328 {
             fail(K_LIMIT, 0);
         }
         if load64(e + 16 + i * 8) != limb[k0 * 4 + i] || load64(e + 48 + i * 8) != limb[k1 * 4 + i] {
@@ -144,8 +147,13 @@ fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
     if ins && (tab_used + 1) * 2 > tab_cap {
         st_grow();
     }
-    let i = key_hash(s, k0, k1) & (tab_cap - 1);
-    while 1 fuel MAX_TAB {
+    if tab_cap == 0 {
+        fail(K_LIMIT, 0);
+    }
+    let mask = tab_cap - 1;
+    let i = key_hash(s, k0, k1) & mask;
+    let fk155 = 0;
+    while fk155 < MAX_TAB fuel MAX_TAB {
         let e = ent(i);
         if load64(e) == 0 {
             if !ins {
@@ -165,13 +173,21 @@ fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
                 store64(e + 48 + j * 8, limb[k1 * 4 + j]);
                 j = j + 1;
             }
-            tab_used = tab_used + 1;
+            let u = tab_used;
+            if u >= MAX_TAB * 2 {
+                fail(K_LIMIT, 0);
+            }
+            tab_used = u + 1;
             return e;
         }
         if ent_is(e, s, k0, k1) {
             return e;
         }
-        i = (i + 1) & (tab_cap - 1);
+        i = (i + 1) & mask;
+        fk155 = fk155 + 1;
+    }
+    if fk155 >= MAX_TAB {
+        fail(K_LIMIT, 0);
     }
     return 0;
 }
@@ -180,13 +196,13 @@ fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
 fn st_grow() -> u64 {
     let old = tab;
     let old_cap = tab_cap;
-    tab_cap = tab_cap * 2;
-    tab = arena_alloc(tab_cap * ENT_WORDS * 8);
-    tab_used = 0;
-    let i = 0;
     if old_cap > MAX_TAB {
         fail(K_LIMIT, 0);
     }
+    tab_cap = old_cap * 2;
+    tab = arena_alloc(old_cap * 2 * ENT_WORDS * 8);
+    tab_used = 0;
+    let i = 0;
     while i < old_cap fuel MAX_TAB {
         let e = old + i * ENT_WORDS * 8;
         if load64(e) != 0 && (load64(e + 80) | load64(e + 88) | load64(e + 96) | load64(e + 104)) != 0 {
@@ -197,6 +213,9 @@ fn st_grow() -> u64 {
                 j = j + 1;
             }
             let n = st_find(load64(e + 8), IS_T2, IS_CUR, 1);
+            if n >= 140737488355328 {
+                fail(K_LIMIT, 0);
+            }
             j = 0;
             while j < 4 fuel 4 {
                 store64(n + 80 + j * 8, load64(e + 80 + j * 8));
@@ -254,14 +273,24 @@ fn key_val(d: u64, k: u64) -> u64 {
 }
 
 fn key_val_at(d: u64, k: u64, lv: u64) -> u64 {
+    if d >= U_POOL {
+        fail(K_LIMIT, 0);
+    }
     if k == NO_KEY {
         u_zero(d);
     } else if k == KEY_BOUND {
         u_copy(d, IS_BOUND);
     } else if k < KEY_CONST {
+        if k >= U_POOL - IS_ARG {
+            fail(K_LIMIT, 0);
+        }
         u_copy(d, IS_ARG + k);
     } else if k < KEY_CELL {
-        u_copy(d, CN_SLOT + k - KEY_CONST);
+        let ci = k - KEY_CONST;
+        if ci >= U_POOL - CN_SLOT {
+            fail(K_LIMIT, 0);
+        }
+        u_copy(d, CN_SLOT + ci);
     } else if k < KEY_SCALAR {
         let c = k - KEY_CELL;
         st_get(d, c >> 3, IS_ARG + (c & 7), IS_ZERO);
@@ -454,19 +483,26 @@ fn map_key(k0: u64, k1: u64) -> u64 {
 // ---- the value stack (arena, 4 words a value) ----
 
 fn push(a: u64) -> u64 {
+    let n = vs_n;
+    if n > MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     let j = 0;
     while j < 4 fuel 4 {
         if a >= U_LIMBS / 4 {
             fail(K_LIMIT, 0);
         }
-        store64(vs + vs_n * 32 + j * 8, limb[a * 4 + j]);
+        store64(vs + n * 32 + j * 8, limb[a * 4 + j]);
         j = j + 1;
     }
-    vs_n = vs_n + 1;
+    vs_n = n + 1;
     return 0;
 }
 
 fn pop(d: u64) -> u64 {
+    if vs_n == 0 {
+        fail(K_LIMIT, 0);
+    }
     vs_n = vs_n - 1;
     let j = 0;
     while j < 4 fuel 4 {
@@ -490,11 +526,15 @@ fn it_eval(id: u64) -> u64 {
     if k == 0 {
         return push(id);
     }
-    if k == 1 {
-        return push(IS_ARG + e_a[id]);
-    }
-    if k == 2 {
-        return push(IS_LOC + e_a[id]);
+    if k == 1 || k == 2 {
+        let x = e_a[id];
+        if x >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
+        if k == 1 {
+            return push(IS_ARG + x);
+        }
+        return push(IS_LOC + x);
     }
     if k == 3 {
         scalar_key();
@@ -515,7 +555,11 @@ fn it_eval(id: u64) -> u64 {
         if id >= MAX_EXPRS {
             fail(K_LIMIT, 0);
         }
-        let c = limb[e_b[id] * 4];
+        let cb = e_b[id];
+        if cb >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
+        let c = limb[cb * 4];
         if k == 9 {
             if u_mul64(IS_T2, IS_T0, c) {
                 stop = STOP_OVERFLOW;
@@ -586,11 +630,19 @@ fn it_eval(id: u64) -> u64 {
 // The conjunction of atoms a0..a0+n, short-circuiting as the native code
 // does; 0 with stop set on a fault.
 fn it_eval_cond(a0: u64, n: u64) -> u64 {
+    if a0 > MAX_ATOMS || n > MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
     let k = a0;
     while k < a0 + n && k < MAX_ATOMS fuel MAX_ATOMS {
         let h = 0;
         if ak[k] == 1 {
-            h = (u_cmp(IS_ARG + a_y[k], IS_ARG + a_z[k]) == 1) == a_x[k];
+            let ay = a_y[k];
+            let az = a_z[k];
+            if ay >= U_POOL - IS_ARG || az >= U_POOL - IS_ARG {
+                fail(K_LIMIT, 0);
+            }
+            h = (u_cmp(IS_ARG + ay, IS_ARG + az) == 1) == a_x[k];
         } else {
             it_eval(a_y[k]);
             if stop != STOP_NONE {
@@ -613,7 +665,11 @@ fn it_eval_cond(a0: u64, n: u64) -> u64 {
 }
 
 fn journal(s: u64) -> u64 {
-    let e = jr + jr_n * JR_WORDS * 8;
+    let n = jr_n;
+    if n > MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    let e = jr + n * JR_WORDS * 8;
     store64(e, s);
     let j = 0;
     while j < 4 fuel 4 {
@@ -622,12 +678,13 @@ fn journal(s: u64) -> u64 {
         store64(e + 72 + j * 8, limb[IS_CUR * 4 + j]);
         j = j + 1;
     }
-    jr_n = jr_n + 1;
+    jr_n = n + 1;
     return 0;
 }
 
 fn rollback() -> u64 {
-    while jr_n > 0 fuel MAX_STMTS {
+    let fk681 = 0;
+    while fk681 < MAX_STMTS && jr_n > 0 fuel MAX_STMTS {
         jr_n = jr_n - 1;
         let e = jr + jr_n * JR_WORDS * 8;
         let j = 0;
@@ -638,12 +695,19 @@ fn rollback() -> u64 {
             j = j + 1;
         }
         st_put(load64(e), IS_K0, IS_K1, IS_V);
+        fk681 = fk681 + 1;
+    }
+    if fk681 >= MAX_STMTS {
+        if jr_n > 0 {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
 
 fn exec_block(s: u64) -> u64 {
-    while s != NIL fuel MAX_STMTS {
+    let fk697 = 0;
+    while fk697 < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
         if s >= MAX_STMTS {
             fail(K_LIMIT, 0);
         }
@@ -723,7 +787,11 @@ fn exec_block(s: u64) -> u64 {
             if s >= MAX_STMTS {
                 fail(K_LIMIT, 0);
             }
-            if st_u128[s_b[s]] && (limb[IS_V * 4 + 2] | limb[IS_V * 4 + 3]) != 0 {
+            let sb = s_b[s];
+            if sb >= MAX_STATES {
+                fail(K_LIMIT, 0);
+            }
+            if st_u128[sb] && (limb[IS_V * 4 + 2] | limb[IS_V * 4 + 3]) != 0 {
                 stop = STOP_OVERFLOW;
                 return 0;
             }
@@ -762,6 +830,12 @@ fn exec_block(s: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         s = s_next[s];
+        fk697 = fk697 + 1;
+    }
+    if fk697 >= MAX_STMTS {
+        if s < MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -817,7 +891,7 @@ fn it_args_ok(op: u64) -> u64 {
 
 // w slot d = the value of invariant expression id; 1 on overflow (None).
 fn eval_inv(id: u64, d: u64) -> u64 {
-    if id >= MAX_EXPRS {
+    if id >= MAX_EXPRS || d >= W_SLOTS {
         fail(K_LIMIT, 0);
     }
     let k = ek[id];
@@ -856,7 +930,11 @@ fn eval_inv(id: u64, d: u64) -> u64 {
         if id >= MAX_EXPRS {
             fail(K_LIMIT, 0);
         }
-        return i_div_floor(d, d, limb[e_b[id] * 4]);
+        let cb = e_b[id];
+        if cb >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
+        return i_div_floor(d, d, limb[cb * 4]);
     }
     if eval_inv(e_a[id], d) || eval_inv(e_b[id], d + 1) {
         return 1;
@@ -1025,7 +1103,7 @@ fn it_check_invariants() -> u64 {
 fn st_count() -> u64 {
     let n = 0;
     let i = 0;
-    while i < tab_cap && i < MAX_TAB fuel MAX_TAB {
+    while i < tab_cap && i < MAX_TAB && n < MAX_TAB fuel MAX_TAB {
         let e = ent(i);
         if load64(e) != 0 && (load64(e + 80) | load64(e + 88) | load64(e + 96) | load64(e + 104)) != 0 {
             n = n + 1;
