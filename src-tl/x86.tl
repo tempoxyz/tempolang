@@ -76,9 +76,31 @@ fn asm_off32(d: u64, k: u64) -> u64 {
     return (d + k) & ASM_M32;
 }
 
+// A program past the assembler's tables is a compile error that names
+// them (exit 1), not a bare exit status.
+var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error: more labels than ASM_MAX_LABELS\n\0error: more jumps than ASM_MAX_FIXUPS\n\0";
+
+fn asm_full(k: u64) -> u64 {
+    let i = 0;
+    let n = 0;
+    while n < k && i < 128 fuel 128 {
+        if asm_full_msg[i] == 0 {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    let e = i;
+    while e < 128 && asm_full_msg[e] != 0 fuel 128 {
+        e = e + 1;
+    }
+    write(2, asm_full_msg, i, e - i);
+    return 0;
+}
+
 fn asm_byte(b: u64) -> u64 {
     if asm_len == ASM_CAP {
-        exit(13);
+        asm_full(0);
+        exit(1);
     }
     asm_code[asm_len] = b;
     asm_len = asm_len + 1;
@@ -110,7 +132,8 @@ fn asm_u64(v: u64) -> u64 {
 
 fn asm_label() -> u64 {
     if asm_n_labels == ASM_MAX_LABELS {
-        exit(14);
+        asm_full(1);
+        exit(1);
     }
     asm_label_pos[asm_n_labels] = 0;
     asm_n_labels = asm_n_labels + 1;
@@ -219,7 +242,8 @@ fn asm_rel32(l: u64) -> u64 {
         exit(19);
     }
     if asm_n_fixups == ASM_MAX_FIXUPS {
-        exit(14);
+        asm_full(2);
+        exit(1);
     }
     asm_fix_at[asm_n_fixups] = asm_len;
     asm_fix_label[asm_n_fixups] = l;

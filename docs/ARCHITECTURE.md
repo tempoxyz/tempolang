@@ -3072,6 +3072,27 @@ state-gas reservoir.
   accepted operation the native code must match the interpreter from random
   and extreme states. Checker fuzzing and prover property tests cover the
   checker itself.
+- **Compiler mutation fuzzing**: `fuzz_tlc mutate` (src-tl/tests/fuzz_mut.tl)
+  edits real sources a token at a time (stray statements such as `1512;`,
+  tokens deleted, doubled, swapped or replaced by keywords, attributes, edge
+  numbers or other tokens of the file, runs of up to 40 tokens cut or copied)
+  over every tests/tl0 program and whole build lists, the compiler's own
+  among them; tlc build0 must exit 0 or 1 with `tl0c: error N line L`,
+  never a signal or a hang. Its first 5,000 runs found 48 compiler traps in
+  two classes and 20,000 more found a third, each now a tests/tl0 regression
+  (`tl0c_*.tl`): `priv enum` without a name, an array, struct or the
+  globals past 1 TiB (error 25, was an overflow trap laying out the data),
+  and a stray `}` at the top level of a program with an enum (enum.tl's
+  brace depth went below zero). After the fixes, 30,000 tl0 runs and 10,800
+  runs over 61 build lists were clean; CI runs 3,060 per push and the heavy
+  list 103,000. A bare expression statement compiles and drops its value
+  (tests/tl0/tl0c_stray_expr.tl). `fuzz_tlc t0lim` builds programs past
+  each of tl0c's fixed tables (functions, globals, structs, locals, tokens,
+  string bytes, files, enums, code bytes): each is
+  `tl0c: error 45 line L: more <table> than tl0c holds` with exit 1. All 26
+  table limits of tl0c name their table that way (they were error 45, 7 or
+  1 with no text), and the assembler's code, label and jump tables print
+  what overflowed and exit 1 (they were a bare exit 13 or 14).
 - **Store crash DST**: tests/store/state_kill.sh SIGKILLs a real process
   committing blocks to state_kv over kv.tl and restarts it on the same file,
   half the kills timed (0.01..1 s), half by the driver at a disk op drawn

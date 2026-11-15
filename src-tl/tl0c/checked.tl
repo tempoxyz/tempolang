@@ -217,7 +217,7 @@ fn tl0c_meter0() -> u64 {
             }
         } else if depth == 0 && tok_kind[t] == TK_IDENT && tok_val[t] == S_FN && tok_kind[t + 1] == TK_IDENT {
             if mt_n == SF_FN {
-                t0_fail(45);
+                t0_lim(7);
             }
             if pl == 0 {
                 pl = tok_line[t];
