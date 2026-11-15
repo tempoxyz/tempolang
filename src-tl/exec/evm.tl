@@ -678,6 +678,10 @@ const EV_SLO = 544;               // stack bytes below cf_stk: DUP16 / SWAP16 op
 const EV_STKB = 33344;            // EV_SLO + 32 * 1025: ev_loop's stack span
 var ev_tab: [u64; 256];
 var ev_tab_ver: u64;             // gas_ver + 1 of the tables ev_tab was built from
+// ev_loop's fused-pass limit by op: 16 for PUSH0..SWAP16 and JUMPDEST (a
+// step fuses at most 16), 17 for JUMP and JUMPI (they run only there), 0 for
+// the rest, so the pass condition is one load and one compare
+var ev_lim: [u64; 256];
 
 @total fn ev_tab_build() -> u64 {
     let op = 0;
@@ -694,6 +698,13 @@ var ev_tab_ver: u64;             // gas_ver + 1 of the tables ev_tab was built f
             t = t | (ni << 32) | (hi << 40);
         }
         ev_tab[op] = t;
+        let lim = 0;
+        if (op >= 0x5f && op < 0xa0) || op == 0x5b {
+            lim = 16;
+        } else if op == 0x56 || op == 0x57 {
+            lim = 17;
+        }
+        ev_lim[op] = lim;
         op = op + 1;
     }
     return 0;
@@ -994,10 +1005,10 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
         // not taken and a folded PUSH1 PUSH1 SHL, the op at the new pc runs
         // in this step too when its own static gas and stack checks pass
         // (o, tn below), up to 16 ops a step. JUMP and JUMPI run only here.
-        if (op >= 0x5f && op < 0xa0) || op == 0x5b || op == 0x56 || op == 0x57 {
+        if ev_lim[op] != 0 {
             let nf = 0;
             let ch = 0;
-            while ch < 17 && ((ch < 16 && ((op >= 0x5f && op < 0xa0) || op == 0x5b)) || op == 0x56 || op == 0x57) fuel 32 {
+            while ch < 17 && ch < ev_lim[op & 255] fuel 32 {
                 ch = ch + 1;
                 let ip = pc;
                 if ip >= cl || ip + 48 > cl || sp > 1024 {
