@@ -4043,6 +4043,16 @@ fn sf_while() -> u64 {
     }
     let bs = ce + 2;
     let be = sf_match(bs);
+    // Each condition local's lower bound on entry, before the havoc
+    // forgets it (sf_iters: a local the body only steps up keeps it).
+    let q = cs;
+    while q < ce && q - cs < SF_WLO fuel SF_WLO {
+        sf_wlo[q - cs] = 0;
+        if tok_kind[q] == TK_IDENT && sf_loc[tok_val[q]] != 0 {
+            sf_wlo[q - cs] = sf_vlo[tok_val[q]];
+        }
+        q = q + 1;
+    }
     let b = sf_ijn;
     let kj = 0;
     if sf_quiet == 0 && sf_has_kw(bs, be, S_BREAK) == 0 && sf_has_kw(bs, be, S_CONTINUE) == 0 {
@@ -4064,16 +4074,6 @@ fn sf_while() -> u64 {
             sf_nwx = sf_nwx + 1;
         }
         t = t + 1;
-    }
-    // Each condition local's lower bound on entry, before the havoc
-    // forgets it (sf_iters: a local the body only steps up keeps it).
-    let q = cs;
-    while q < ce && q - cs < SF_WLO fuel SF_WLO {
-        sf_wlo[q - cs] = 0;
-        if tok_kind[q] == TK_IDENT && sf_loc[tok_val[q]] != 0 {
-            sf_wlo[q - cs] = sf_vlo[tok_val[q]];
-        }
-        q = q + 1;
     }
     sf_havoc(st, be + 1);
     if sf_has_call(cs, be) {
