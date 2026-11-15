@@ -97,8 +97,8 @@ mutant enc_in_offset mpt_mem.tl 's/    mm_eo = 3 - h;/    mm_eo = 3 - h;\n    rl
 mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_E_SHORT;\n    \}\n//'
 # (A bound computed as off + len cannot wrap here: rlp.tl rejects length
 # fields over 7 bytes, so it would be an equivalent mutant.)
-# RLP: no nesting bound.
-mutant rlp_no_depth_bound rlp.tl 's/if depth > 1024 \{/if depth > 1048576 {/'
+# RLP: no nesting bound (the walk's stack and both depth checks raised).
+mutant rlp_no_depth_bound rlp.tl 's/\[u64; 1026\]/[u64; 2097154]/g; s/if d > 1024 \{/if d > 2097152 {/; s/d > 1025 \{/d > 2097153 {/'
 # KV: a key that is a prefix of another compares equal to it (seek and
 # insert match on a prefix instead of the exact key).
 mutant kv_prefix_equal kv.tl 's/    if la < lb \{\n        return 0;\n    \}\n    if la > lb \{\n        return 2;\n    \}\n    return 1;/    return 1;/'
