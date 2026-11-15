@@ -218,5 +218,7 @@ check0 < tests/safety/ok_pure_drop.tl => tests/safety/ok_pure_drop.report
 !1 check0 < tests/safety/reject_slots_overlap.tl => tests/safety/reject_slots_overlap.report
 !1 build0 < tests/safety/reject_slots_arg.tl => tests/safety/reject_slots_arg.out
 !1 check0 < tests/safety/reject_slots_arg.tl => tests/safety/reject_slots_arg.report
+!1 build0 < tests/safety/reject_slots_follow.tl => tests/safety/reject_slots_follow.out
+!1 check0 < tests/safety/reject_slots_follow.tl => tests/safety/reject_slots_follow.report
 build0 < tests/safety/ok_slots.tl
 check0 < tests/safety/ok_slots.tl => tests/safety/ok_slots.report

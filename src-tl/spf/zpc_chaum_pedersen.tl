@@ -22,12 +22,12 @@
 //       0x00), and c == c'.
 
 const ZPC_CP_VERIFY_GAS = 6000;
-const ZPV_S0 = 424;
-const ZPV_S1 = 425;
-const ZPV_S2 = 426;
-const ZPV_S3 = 427;
-const ZPV_SS = 428;
-const ZPV_SC = 429;
+@slots(skf, 1) const ZPV_S0 = 424;
+@slots(skf, 1) const ZPV_S1 = 425;
+@slots(skf, 1) const ZPV_S2 = 426;
+@slots(skf, 1) const ZPV_S3 = 427;
+@slots(skf, 1) const ZPV_SS = 428;
+@slots(skf, 1) const ZPV_SC = 429;
 
 var zpv_pts: [u64; 96];
 var zpv_hb: [u8; 400];
@@ -37,15 +37,19 @@ var zpv_hn: u64;
 // secp256k1.tl's ecrecover moved to its 64-bit limb engine (k6_shamir) and
 // dropped its 32-bit one. Points are three consecutive skf slots X, Y, Z
 // (Z = 0 is the point at infinity); the slots are free in secp256k1.tl
-// (its SK_*, EC_*, PT_T and SK_GTAB use 0..53, 90..133 and 256..383).
-const ZPV_PT_G = 60;
-const ZPV_PT_R = 63;
-const ZPV_PT_GR = 66;
-const ZPV_PT_ACC = 69;
-const ZPV_PT_NEG = 120;
+// (its SK_*, EC_*, PT_T, SK_TB and SK_GTAB use 0..53, 90..133 and
+// 256..383); this file uses 60..87 and 400..429.
+@slots(skf, 3) const ZPV_PT_G = 60;
+@slots(skf, 3) const ZPV_PT_R = 63;
+@slots(skf, 3) const ZPV_PT_GR = 66;
+@slots(skf, 3) const ZPV_PT_ACC = 69;
+@slots(skf, 3) const ZPV_PT_NEG = 72;
+// zpv_pt_add's field temporaries (13 slots).
+@slots(skf, 13) const ZPV_T = 75;
 // Jacobian R, 3R, ..., 15R (zpv_shamir's window-5 table).
-const ZPV_RTAB = 400;
+@slots(skf, 24) const ZPV_RTAB = 400;
 
+@slots(skf, q)
 fn zpv_pt_set_inf(q: u64) -> u64 {
     ct_sk_copy(q, SK_ONE);
     ct_sk_copy(q + 1, SK_ONE);
@@ -53,6 +57,7 @@ fn zpv_pt_set_inf(q: u64) -> u64 {
     return 0;
 }
 
+@slots(skf, q, p)
 fn zpv_pt_copy(q: u64, p: u64) -> u64 {
     ct_sk_copy(q, p);
     ct_sk_copy(q + 1, p + 1);
@@ -62,6 +67,7 @@ fn zpv_pt_copy(q: u64, p: u64) -> u64 {
 
 // q = p1 + p2 (add-1998-cmo-2), public data: branches on the special cases
 // and takes the mixed path (four multiplications fewer) when p2 has Z = 1.
+@slots(skf, q, p1, p2)
 fn zpv_pt_add(q: u64, p1: u64, p2: u64) -> u64 {
     if ct_sk_iszero(p1 + 2) == 1 {
         zpv_pt_copy(q, p2);
@@ -71,19 +77,19 @@ fn zpv_pt_add(q: u64, p1: u64, p2: u64) -> u64 {
         zpv_pt_copy(q, p1);
         return 0;
     }
-    let z1z1 = PT_T + 8;
-    let z2z2 = PT_T + 9;
-    let u1 = PT_T + 10;
-    let u2 = PT_T + 11;
-    let s1 = PT_T + 12;
-    let s2 = PT_T + 13;
-    let h = PT_T + 14;
-    let r = PT_T + 15;
-    let h2 = PT_T + 16;
-    let h3 = PT_T + 17;
-    let v = PT_T + 18;
-    let x3 = PT_T + 19;
-    let w = PT_T + 20;
+    let z1z1 = ZPV_T + 0;
+    let z2z2 = ZPV_T + 1;
+    let u1 = ZPV_T + 2;
+    let u2 = ZPV_T + 3;
+    let s1 = ZPV_T + 4;
+    let s2 = ZPV_T + 5;
+    let h = ZPV_T + 6;
+    let r = ZPV_T + 7;
+    let h2 = ZPV_T + 8;
+    let h3 = ZPV_T + 9;
+    let v = ZPV_T + 10;
+    let x3 = ZPV_T + 11;
+    let w = ZPV_T + 12;
     let mixed = ct_sk_eq(p2 + 2, SK_ONE);
     ct_fe_sqr(z1z1, p1 + 2);
     if mixed == 1 {
@@ -131,6 +137,7 @@ fn zpv_pt_add(q: u64, p1: u64, p2: u64) -> u64 {
 
 // ZPV_PT_ACC += (neg ? -1 : 1) * (lam ? lambda : 1) * the point (x, y, z);
 // z is SK_ONE for an affine table entry.
+@slots(skf, x, y, z)
 fn zpv_add_signed(x: u64, y: u64, z: u64, neg: u64, lam: u64) -> u64 {
     if lam == 1 {
         ct_fe_mul(ZPV_PT_NEG, x, SK_BETA);
@@ -153,6 +160,7 @@ fn zpv_add_signed(x: u64, y: u64, z: u64, neg: u64, lam: u64) -> u64 {
 // (ec_wnaf) a1 * G, a2 * (lambda G) over secp256k1.tl's affine SK_GTAB
 // (window 8) and b1 * R, b2 * (lambda R) over ZPV_RTAB (window 5);
 // lambda (x, y) = (beta x, y).
+@slots(skf, u1, u2)
 fn zpv_shamir(u1: u64, u2: u64) -> u64 {
     zpv_pt_copy(ZPV_RTAB, ZPV_PT_R);
     ct_pt_dbl(ZPV_PT_GR, ZPV_PT_R);
@@ -208,6 +216,7 @@ fn zpv_shamir(u1: u64, u2: u64) -> u64 {
 }
 
 // slot d = the 32 big-endian bytes at a (not reduced).
+@slots(skf, d)
 fn zpv_ld(d: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -239,6 +248,7 @@ fn zpv_st(a: u64, i: u64, from_slot: u64) -> u64 {
     return 0;
 }
 
+@slots(skf, slot)
 fn zpv_save(i: u64, slot: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -248,6 +258,7 @@ fn zpv_save(i: u64, slot: u64) -> u64 {
     return 0;
 }
 
+@slots(skf, slot)
 fn zpv_restore(slot: u64, i: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -309,6 +320,7 @@ fn zpv_hash_affine(xi: u64, yi: u64) -> u64 {
 
 // Append the SEC1 encoding of the Jacobian point in slots p, p+1, p+2:
 // the byte 0x00 for the identity, else 0x04 || x || y. Clobbers ZPV_S0..S3.
+@slots(skf, p)
 fn zpv_hash_jacobian(p: u64) -> u64 {
     let a = bufaddr(zpv_hb) + zpv_hn;
     if ct_sk_iszero(p + 2) == 1 {

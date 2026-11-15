@@ -45,64 +45,65 @@ const SK_NSLOT = 512;
 const SK_LIMBS = 4096;
 
 // Constant slots.
-const SK_P = 0;
-const SK_N = 1;
-const SK_ZERO = 2;
-const SK_ONE = 3;
-const SK_B7 = 4;
-const SK_NM2 = 5;
-const SK_CN = 6;
-const SK_NH = 7;
-const SK_GX = 8;
-const SK_GY = 9;
+@slots(skf, 1) const SK_P = 0;
+@slots(skf, 1) const SK_N = 1;
+@slots(skf, 1) const SK_ZERO = 2;
+@slots(skf, 1) const SK_ONE = 3;
+@slots(skf, 1) const SK_B7 = 4;
+@slots(skf, 1) const SK_NM2 = 5;
+@slots(skf, 1) const SK_CN = 6;
+@slots(skf, 1) const SK_NH = 7;
+@slots(skf, 1) const SK_GX = 8;
+@slots(skf, 1) const SK_GY = 9;
 // GLV endomorphism (lambda * (x, y) = (beta * x, y)) and libsecp256k1's
 // split constants: g1, g2 = round(2^384 * b / n), minus_b1, minus_b2.
-const SK_LAM = 10;
-const SK_BETA = 11;
-const SK_MB1 = 12;
-const SK_MB2 = 13;
-const SK_G1 = 14;
-const SK_G2 = 15;
-const SK_C1 = 16;
-const SK_C2 = 17;
+@slots(skf, 1) const SK_LAM = 10;
+@slots(skf, 1) const SK_BETA = 11;
+@slots(skf, 1) const SK_MB1 = 12;
+@slots(skf, 1) const SK_MB2 = 13;
+@slots(skf, 1) const SK_G1 = 14;
+@slots(skf, 1) const SK_G2 = 15;
+@slots(skf, 1) const SK_C1 = 16;
+@slots(skf, 1) const SK_C2 = 17;
 
 // Exponentiation chain temporaries (ct_fe_chain).
-const SK_X2 = 40;
-const SK_X3 = 41;
-const SK_X6 = 42;
-const SK_X9 = 43;
-const SK_X11 = 44;
-const SK_X22 = 45;
-const SK_X44 = 46;
-const SK_X88 = 47;
-const SK_X176 = 48;
-const SK_X220 = 49;
-const SK_X223 = 50;
-const SK_XT = 51;
-const SK_ST = 52;
-const SK_SR = 53;
-const SK_TB = 100;
+@slots(skf, 1) const SK_X2 = 40;
+@slots(skf, 1) const SK_X3 = 41;
+@slots(skf, 1) const SK_X6 = 42;
+@slots(skf, 1) const SK_X9 = 43;
+@slots(skf, 1) const SK_X11 = 44;
+@slots(skf, 1) const SK_X22 = 45;
+@slots(skf, 1) const SK_X44 = 46;
+@slots(skf, 1) const SK_X88 = 47;
+@slots(skf, 1) const SK_X176 = 48;
+@slots(skf, 1) const SK_X220 = 49;
+@slots(skf, 1) const SK_X223 = 50;
+@slots(skf, 1) const SK_XT = 51;
+@slots(skf, 1) const SK_ST = 52;
+@slots(skf, 1) const SK_SR = 53;
+@slots(skf, 30) const SK_TB = 100;
 
 // ct_pt_dbl temporaries (points are three consecutive slots X, Y, Z; Z = 0
 // is the point at infinity).
-const PT_T = 90;
+@slots(skf, 10) const PT_T = 90;
 
 // GLV halves of u1 (G) and u2 (R), and the wNAF scan.
-const EC_A1 = 130;
-const EC_A2 = 131;
-const EC_B1 = 132;
-const EC_B2 = 133;
+@slots(skf, 1) const EC_A1 = 130;
+@slots(skf, 1) const EC_A2 = 131;
+@slots(skf, 1) const EC_B1 = 132;
+@slots(skf, 1) const EC_B2 = 133;
 const EC_NBITS = 132;
 
 // The affine table G, 3G, ..., 127G (constants; k6_init copies it).
-const SK_GTAB = 256;
+@slots(skf, 128) const SK_GTAB = 256;
 
 // ecrecover slots: inputs hash, r, s (raw 256-bit), outputs QX, QY.
-const EC_Z = 20;
-const EC_R = 21;
-const EC_S = 22;
-const EC_QX = 32;
-const EC_QY = 33;
+@slots(skf, 1) const EC_Z = 20;
+@slots(skf, 1) const EC_R = 21;
+@slots(skf, 1) const EC_S = 22;
+@slots(skf, 1) const EC_QX = 32;
+@slots(skf, 1) const EC_QY = 33;
+@slots(skf, 4) const EC_V = 26;    // ecrecover locals z, 1/r, u1, u2
 
 var skf: [u64; SK_LIMBS];
 var sk_t: [u64; 18];
@@ -114,6 +115,7 @@ var ec_low_s: u64;
 var ec_in: [u8; 96];
 var ec_out: [u8; 64];
 
+@slots(skf, d)
 fn sk_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l6: u64, l7: u64) -> u64 {
     skf[d * 8] = l0;
     skf[d * 8 + 1] = l1;
@@ -289,6 +291,7 @@ fn sk_init_gtab() -> u64 {
 // ---- generic constant-time limb helpers ----
 
 // ct-public: d a
+@slots(skf, d, a)
 fn ct_sk_copy(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -300,6 +303,7 @@ fn ct_sk_copy(d: u64, a: u64) -> u64 {
 
 // d = flag ? a : d, for flag in {0, 1}.
 // ct-public: d a
+@slots(skf, d, a)
 fn ct_sk_cmov(d: u64, a: u64, flag: u64) -> u64 {
     let m = wsub(0, flag);
     let i = 0;
@@ -312,6 +316,7 @@ fn ct_sk_cmov(d: u64, a: u64, flag: u64) -> u64 {
 
 // 1 if a is zero, else 0.
 // ct-public: a
+@slots(skf, a)
 fn ct_sk_iszero(a: u64) -> u64 {
     let acc = 0;
     let i = 0;
@@ -324,6 +329,7 @@ fn ct_sk_iszero(a: u64) -> u64 {
 
 // 1 if a == b, else 0.
 // ct-public: a b
+@slots(skf, a, b)
 fn ct_sk_eq(a: u64, b: u64) -> u64 {
     let acc = 0;
     let i = 0;
@@ -336,6 +342,7 @@ fn ct_sk_eq(a: u64, b: u64) -> u64 {
 
 // 1 if a < b (as 256-bit integers), else 0.
 // ct-public: a b
+@slots(skf, a, b)
 fn ct_sk_lt(a: u64, b: u64) -> u64 {
     let w = 0;
     let i = 0;
@@ -349,6 +356,7 @@ fn ct_sk_lt(a: u64, b: u64) -> u64 {
 
 // d = sk_s (9 limbs, value < 2m) reduced once by modulus slot m.
 // ct-public: d m
+@slots(skf, d, m)
 fn ct_sk_csub(d: u64, m: u64) -> u64 {
     let w = 0;
     let i = 0;
@@ -370,6 +378,7 @@ fn ct_sk_csub(d: u64, m: u64) -> u64 {
 
 // d = a + b mod m (a, b < m).
 // ct-public: d a b m
+@slots(skf, d, a, b, m)
 fn ct_sk_add(d: u64, a: u64, b: u64, m: u64) -> u64 {
     let c = 0;
     let i = 0;
@@ -386,6 +395,7 @@ fn ct_sk_add(d: u64, a: u64, b: u64, m: u64) -> u64 {
 
 // d = a - b mod m (a, b < m).
 // ct-public: d a b m
+@slots(skf, d, a, b, m)
 fn ct_sk_sub(d: u64, a: u64, b: u64, m: u64) -> u64 {
     let w = 0;
     let i = 0;
@@ -409,6 +419,7 @@ fn ct_sk_sub(d: u64, a: u64, b: u64, m: u64) -> u64 {
 
 // sk_t[0..17] = a * b as normalized 32-bit limbs.
 // ct-public: a b
+@slots(skf, a, b)
 fn ct_sk_mulraw(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 18 fuel 18 {
@@ -462,6 +473,7 @@ fn ct_sk_foldp() -> u64 {
 
 // d = sk_t[0..16] mod p.
 // ct-public: d
+@slots(skf, d)
 fn ct_sk_redp(d: u64) -> u64 {
     let c = 0;
     let prev = 0;
@@ -485,6 +497,7 @@ fn ct_sk_redp(d: u64) -> u64 {
 
 // Straight-line limb code (once generated, now maintained as source).
 // ct-public: d a b
+@slots(skf, d, a, b)
 fn ct_fe_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -893,6 +906,7 @@ fn ct_fe_mul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(skf, d, a)
 fn ct_fe_sqr(d: u64, a: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -1211,6 +1225,7 @@ fn ct_fe_sqr(d: u64, a: u64) -> u64 {
 // d = a * b mod n: schoolbook product, folds by c = 2^256 - n until the
 // value is below 2^256, then one conditional subtraction.
 // ct-public: d a b
+@slots(skf, d, a, b)
 fn ct_sc_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -1784,6 +1799,7 @@ fn ct_sc_mul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a
+@slots(skf, d, a)
 fn ct_sc_sqr(d: u64, a: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2265,6 +2281,7 @@ fn ct_sc_sqr(d: u64, a: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(skf, d, a, b)
 fn ct_fe_add(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2347,6 +2364,7 @@ fn ct_fe_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(skf, d, a, b)
 fn ct_fe_sub(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2420,6 +2438,7 @@ fn ct_fe_sub(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(skf, d, a, b)
 fn ct_sc_add(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2502,6 +2521,7 @@ fn ct_sc_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // ct-public: d a b
+@slots(skf, d, a, b)
 fn ct_sc_sub(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2576,6 +2596,7 @@ fn ct_sc_sub(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a^(2^n), n public.
 // ct-public: d a n
+@slots(skf, d, a)
 fn ct_fe_sqn(d: u64, a: u64, n: u64) -> u64 {
     ct_sk_copy(d, a);
     let i = 0;
@@ -2589,6 +2610,7 @@ fn ct_fe_sqn(d: u64, a: u64, n: u64) -> u64 {
 // The shared head of libsecp256k1's inversion and square-root chains:
 // SK_Xk = a^(2^k - 1).
 // ct-public: a
+@slots(skf, a)
 fn ct_fe_chain(a: u64) -> u64 {
     ct_fe_sqr(SK_X2, a);
     ct_fe_mul(SK_X2, SK_X2, a);
@@ -2619,6 +2641,7 @@ fn ct_fe_chain(a: u64) -> u64 {
 
 // d = a^(p-2) = 1/a (0 for a = 0). a must not be a chain slot.
 // ct-public: d a
+@slots(skf, d, a)
 fn ct_fe_inv(d: u64, a: u64) -> u64 {
     ct_fe_chain(a);
     ct_fe_sqn(SK_XT, SK_XT, 5);
@@ -2632,6 +2655,7 @@ fn ct_fe_inv(d: u64, a: u64) -> u64 {
 
 // d = a^((p+1)/4), a square root of a when one exists (check d^2 == a).
 // ct-public: d a
+@slots(skf, d, a)
 fn ct_fe_sqrt(d: u64, a: u64) -> u64 {
     ct_fe_chain(a);
     ct_fe_sqn(SK_XT, SK_XT, 6);
@@ -2680,6 +2704,7 @@ fn ct_sk_foldn() -> u64 {
 // d = sk_t[0..16] mod n: 512 -> 386 -> 260 -> 257 -> 256 bits, then one
 // conditional subtraction.
 // ct-public: d
+@slots(skf, d)
 fn ct_sk_redn(d: u64) -> u64 {
     ct_sk_foldn();
     ct_sk_foldn();
@@ -2699,6 +2724,7 @@ fn ct_sk_redn(d: u64) -> u64 {
 
 // d = a mod n for any 256-bit a (one conditional subtraction).
 // ct-public: d a
+@slots(skf, d, a)
 fn ct_sc_reduce(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -2713,6 +2739,7 @@ fn ct_sc_reduce(d: u64, a: u64) -> u64 {
 // d = a^(n-2) = 1/a mod n, fixed 4-bit windows: a table of a^0..a^15 in
 // slots SK_TB.., each window's digit selected by a full masked scan.
 // ct-public: d a
+@slots(skf, d, a)
 fn ct_sc_inv(d: u64, a: u64) -> u64 {
     ct_sk_copy(SK_TB, SK_ONE);
     let j = 1;
@@ -2748,6 +2775,7 @@ fn ct_sc_inv(d: u64, a: u64) -> u64 {
 // q = 2p (dbl-2009-l). Branch-free; infinity (Z = 0) stays infinity, and
 // secp256k1 has no point with Y = 0.
 // ct-public: q p
+@slots(skf, q, p)
 fn ct_pt_dbl(q: u64, p: u64) -> u64 {
     let a = PT_T;
     let b = PT_T + 1;
@@ -2782,6 +2810,7 @@ fn ct_pt_dbl(q: u64, p: u64) -> u64 {
     return 0;
 }
 
+@slots(skf, a)
 fn sk_bit(a: u64, k: u64) -> u64 {
     return (skf[a * 8 + (k >> 5)] >> (k & 31)) & 1;
 }
@@ -2803,6 +2832,7 @@ var ec_naf: [u64; 1056];
 // The scalar is read as 64-bit words (ec_w64) with the bit tests inline.
 var ec_w64: [u64; 5];
 
+@slots(skf, a)
 fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
     let base = 264 * which;
     let i = 0;
@@ -2960,7 +2990,7 @@ fn ec_macc(o: u64, c: u64, x0: u64, x1: u64, x2: u64, sub: u64) -> u64 {
 }
 
 // skf slot d = |ec_sr[o..o + 3]|; 1 when it was negative.
-fn ec_sabs(d: u64, o: u64) -> u64 {
+@slots(skf, d) fn ec_sabs(d: u64, o: u64) -> u64 {
     let neg = ec_sr[o + 3] >> 63;
     if neg == 1 {
         let r0 = ec_sr[o];
@@ -2985,6 +3015,7 @@ fn ec_sabs(d: u64, o: u64) -> u64 {
     return neg;
 }
 
+@slots(skf, k, r1, r2)
 fn ec_split(k: u64, r1: u64, r2: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
@@ -3440,7 +3471,7 @@ fn ct_k6_neg(d: u64, a: u64) -> u64 {
 }
 
 // k6 slot d = skf slot s.
-@slots(k6v, d)
+@slots(k6v, d, skf, s)
 // ct-public: d s
 fn ct_k6_from32(d: u64, s: u64) -> u64 {
     k6v[d * 4 + 0] = skf[s * 8 + 0] | (skf[s * 8 + 1] << 32);
@@ -3451,7 +3482,7 @@ fn ct_k6_from32(d: u64, s: u64) -> u64 {
 }
 
 // skf slot s = k6 slot d.
-@slots(k6v, d)
+@slots(k6v, d, skf, s)
 // ct-public: s d
 fn ct_k6_to32(s: u64, d: u64) -> u64 {
     skf[s * 8 + 0] = k6v[d * 4 + 0] & SK_M32;
@@ -5377,6 +5408,7 @@ fn k6_nsqr(d: u64, a: u64) -> u64 {
 
 // skf slot d = 1/a mod n for public a in [1, n-1]: a^(n-2) with fixed 4-bit
 // windows over the public exponent, in Montgomery form.
+@slots(skf, d, a)
 fn k6_scinv(d: u64, a: u64) -> u64 {
     let i = 0;
     if k6j_binv != 0 {
@@ -5506,6 +5538,7 @@ fn k6_steps(k: u64, d: u64) -> u64 {
 // doublings adds the four wNAF streams a1 G, a2 (lambda G) (window 8 over
 // the constant table) and b1 R, b2 (lambda R) (window 5 over the per-call
 // table).
+@slots(skf, u1, u2)
 fn k6_shamir(u1: u64, u2: u64) -> u64 {
     // one Z for the whole table (the generated shamir loop needs it)
     let gz = 0;
@@ -5616,10 +5649,10 @@ fn ec_recover(recid: u64) -> u64 {
     ct_k6_copy(K6_RP, rx);
     ct_k6_copy(K6_RP + 1, y);
     ct_k6_copy(K6_RP + 2, K6_ONE);
-    let z = 26;
-    let rinv = 27;
-    let u1 = 28;
-    let u2 = 29;
+    let z = EC_V;
+    let rinv = EC_V + 1;
+    let u1 = EC_V + 2;
+    let u2 = EC_V + 3;
     ct_sc_reduce(z, EC_Z);
     k6_scinv(rinv, EC_R);
     ct_sc_mul(u1, z, rinv);
@@ -5647,6 +5680,7 @@ fn ec_recover(recid: u64) -> u64 {
 }
 
 // Big-endian 32 bytes of ec_in at off -> slot d.
+@slots(skf, d)
 fn sk_load_be(d: u64, off: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -5658,6 +5692,7 @@ fn sk_load_be(d: u64, off: u64) -> u64 {
 }
 
 // Slot a -> big-endian 32 bytes of ec_out at off.
+@slots(skf, a)
 fn sk_store_be(a: u64, off: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {

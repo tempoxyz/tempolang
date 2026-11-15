@@ -44,6 +44,7 @@ document until it has them.
 | Validator CPU per landed tx at 6,000 tx/s | tl 144 us (0.77 cores) vs tempo 162 us (0.87 cores) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
 | tl-majority soak under faults | 92 faults in 85 min, 170,997 (node, height) pairs to block 26,023 with 0 hash or root mismatches, 129,346 digests on a tempo node, no fork | [#257](https://github.com/tempoxyz/tempolang/pull/257) | [898020b9b5](https://github.com/tempoxyz/tempolang/commit/898020b9b5) | box: scripts/mixnet/soak.sh --cool, check.sh, tl-audit.sh; CI [43643657773](https://github.com/tempoxyz/tempolang/actions/runs/43643657773) |
 | Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | [522c703](https://github.com/tempoxyz/tempolang/commit/522c703) | CI on that commit: `tlc check0`'s units line, tests/units |
+| Slot arguments checked by ownership rules (`@slots` regions for fe, bnf, skf, k6v; dropped pure results and overlapping scratch slots are errors) | validator build: 6,399 slot arguments checked, 44 counted in 10 `@trusted` BLS functions, 0 violations | [#332](https://github.com/tempoxyz/tempolang/pull/332) | pending | CI on that commit: `tlc check0`'s slot_args, slot_trusted and violations on the validator build; tests/safety reject_slots_*, reject_pure_drop |
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
@@ -518,19 +519,19 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 1.9% of src-tl function lines.
+Ratchet: checked >= 2.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 4,882 | 2.0% |
-| `@trusted` | 1,055 | 0.4% |
-| legacy, unchecked (`@legacy;` files) | 233,422 | 97.5% |
-| total | 239,359 | |
+| checked (by default or `@total`) | 4,913 | 2.0% |
+| `@trusted` | 1,458 | 0.6% |
+| legacy, unchecked (`@legacy;` files) | 234,677 | 97.4% |
+| total | 241,048 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
 names and types at compile time and trap at run time. In src-tl/node/,
-567 of 53,563 function lines (1.1%) are checked: `@total` on the 58
+567 of 54,458 function lines (1.0%) are checked: `@total` on the 58
 functions whose every trap site the checker proves and whose callees are
 all checked, in both the follower and the validator builds (from 0).
 
@@ -539,6 +540,16 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 <!-- trusted:begin -->
 | file | function | reason |
 |---|---|---|
+| `src-tl/crypto/bls12381_curve.tl` | `g1_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
+| `src-tl/crypto/bls12381_curve.tl` | `g2_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
+| `src-tl/crypto/bls12381_eip2537.tl` | `em_g1_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
+| `src-tl/crypto/bls12381_eip2537.tl` | `em_g2_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
+| `src-tl/crypto/bls12381_eip2537.tl` | `em_take` | point and bucket slots decoded from the packed addition word op (em_naf) |
+| `src-tl/crypto/bls12381_eip2537.tl` | `em_den` | point slot decoded from the packed addition word op (em_naf) |
+| `src-tl/crypto/bls12381_eip2537.tl` | `em_apply` | point slots decoded from the packed addition word op (em_naf) |
+| `src-tl/crypto/bls12381_eip2537.tl` | `em_batch` | products base em_abase is EM_A1 or EM_A2, set by em_pip at run time |
+| `src-tl/crypto/bls12381_eip2537.tl` | `em_reduce` | q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state |
+| `src-tl/crypto/bls12381_pairing.tl` | `miller_multi` | a pair's line table tb comes from bl_lb (BL_GEN or a BL_CACHE entry), set at run time |
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
 | `src-tl/exec/alist.tl` | `al_init` | arena allocation of the tables, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
@@ -787,8 +798,20 @@ Two checks need no attribute and run on every program tl0c builds:
   scratch as a part of them and 37..39 as its own, the ECDH ladder's
   slots as parts of the temporaries) and the 38 functions taking k6v slots
   (ct_k6_*, k6_*, kj_* and the ladder's) carry `@slots`: the validator
-  build checks 285 slot arguments; 581 that are locals or computed are not
-  checked. skf and the other JIT arenas are not declared yet.
+  build checks every slot argument it can follow: a region, `R + K`,
+  `R + ` any expression, the caller's own slot parameter, or a local let
+  once from one of these; any other is 100 outside `@trusted` functions,
+  where it is counted (`tests/safety/reject_slots_follow.tl`).
+  `@slots(A, p, B, q) fn` takes slots of two arrays. Declared arrays:
+  k6v and skf (secp256k1, ECDSA signing SG_* 430..504, ECDH EH_SK
+  505..507), bn254's bnf and bls12381's fe, with their callers in
+  consensus/, node/ and exec/pc_kzg.tl. The validator build checks 6,399
+  slot arguments and counts 44 in 10 `@trusted` BLS functions that pick a
+  slot at run time (subgroup checks, Miller-loop line tables, EIP-2537
+  Straus and Pippenger tables); `check0`'s summary reports both as
+  slot_args and slot_trusted. Declaring fe moved one transient: pc_kzg's
+  G2 affine temporary sat inside fr.tl's threshold-signature region
+  (2048..2559) and now has its own slots. x86_jit.tl has no slot arrays.
 
 ### Consensus (src-tl/consensus, src-tl/proto)
 

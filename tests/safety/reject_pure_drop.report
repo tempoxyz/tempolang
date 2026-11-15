@@ -1,7 +1,7 @@
-fn imp_zero line 11 cost 324 traps 4 unproven 2 raw 1
-fn hd_zero line 23 cost 260 traps 5 unproven 2 raw 1
-fn read_wiped line 32 cost 328 traps 1 unproven 0 raw 0
-fn main line 37 cost 598 traps 4 unproven 2 raw 2
+fn imp_zero line 11 cost 164 traps 4 unproven 1 raw 1
+fn hd_zero line 23 cost 132 traps 5 unproven 1 raw 1
+fn read_wiped line 32 cost 168 traps 1 unproven 0 raw 0
+fn main line 37 cost 310 traps 4 unproven 2 raw 2
 violation 95 line 33
 violation 95 line 40
-summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 14 unproven 6 raw 4 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 2
+summary fns 4 bounded 4 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 14 unproven 4 raw 4 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 2
