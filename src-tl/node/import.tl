@@ -1915,6 +1915,7 @@ var imp_px_lbl3: [u8; 16] = " par_fast=";
 const PX_KLN = 1048576;
 const PX_KTB = 33558528;     // 64 + 16 * 2^21, page-rounded
 var imp_px_kmem: u64;
+var imp_px_ep: u64;          // the barrier's epoch when not 0 (node/fpx.tl's workers, which count no blocks)
 var imp_px_run0: u64;
 var imp_px_ndiv0: u64;
 var imp_px_nfast: u64;      // records replayed by the sharded commit
@@ -2644,6 +2645,9 @@ fn imp_px_shard(w: u64, n: u64) -> u64 {
     }
     let nw = imp_px_w;
     let ep = imp_px_blocks + 1;          // the committer counts this block after the forks
+    if imp_px_ep != 0 {
+        ep = imp_px_ep;
+    }
     let lists = km + 4096;
     let tabs = lists + nw * 8 * PX_KLN;
     let lst = lists + w * 8 * PX_KLN;
