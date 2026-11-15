@@ -45,17 +45,25 @@ fn ef_attr(g: u64) -> u64 {
 }
 
 // decl_fn: function name's @effect and @grant.
-fn ef_attr_fn(name: u64) -> u64 {
+@total fn ef_attr_fn(name: u64) -> u64 {
     if name >= SYM_CAP {
         fail_at(1, 0);
     }
     ef_cap[name] = ef_pc;
     ef_grant[name] = ef_pg;
     if ef_pc != 0 {
-        ef_ncap = ef_ncap + 1;
+        let c = ef_ncap;
+        if c >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        ef_ncap = c + 1;
     }
     if ef_pg != 0 {
-        ef_ngrant = ef_ngrant + 1;
+        let g = ef_ngrant;
+        if g >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        ef_ngrant = g + 1;
     }
     ef_pc = 0;
     ef_pg = 0;
@@ -64,7 +72,7 @@ fn ef_attr_fn(name: u64) -> u64 {
 
 // After sf_graph: every call to a @effect(c) function is in a function with
 // @effect(c) or @grant(c), else 90 at the call's line.
-fn ef_check() -> u64 {
+@total fn ef_check() -> u64 {
     if ef_ncap == 0 {
         return 0;
     }
@@ -76,9 +84,16 @@ fn ef_check() -> u64 {
         while t < e fuel MAX_TOK {
             if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
                 let s = tok_val[t];
+                if s >= SYM_CAP {
+                    fail_at(1, 0);
+                }
                 if sf_user(s) && ef_cap[s] != 0 {
-                    ef_nsite = ef_nsite + 1;
-                    if me >= SYM_CAP || s >= SYM_CAP {
+                    let ns = ef_nsite;
+                    if ns >= T0_U64_MAX {
+                        fail_at(1, 0);
+                    }
+                    ef_nsite = ns + 1;
+                    if me >= SYM_CAP {
                         fail_at(1, 0);
                     }
                     if ef_cap[me] != ef_cap[s] && ef_grant[me] != ef_cap[s] {

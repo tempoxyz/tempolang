@@ -55,16 +55,23 @@ var priv_text: [u8; 8] = "priv";
 }
 
 // Whether token t is a priv that starts an item (priv then an item word).
-fn scope_priv_at(t: u64) -> u64 {
+@total fn scope_priv_at(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
     return priv_sym != 0 && tok_kind[t] == TK_IDENT && tok_val[t] == priv_sym - 1 && scope_item_kw(t + 1);
 }
 
-fn scope_find_priv() -> u64 {
+@total fn scope_find_priv() -> u64 {
     let y = 0;
     while y < n_sym fuel SYM_CAP {
         if sym_len[y] == 4 {
+            let b = sym_start[y];
+            if b > POOL_CAP - 4 {
+                fail_at(1, 0);
+            }
             let k = 0;
-            while k < 4 && sym_pool[sym_start[y] + k] == priv_text[k] fuel 4 {
+            while k < 4 && sym_pool[b + k] == priv_text[k] fuel 4 {
                 k = k + 1;
             }
             if k == 4 {

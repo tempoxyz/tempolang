@@ -385,9 +385,12 @@ fn lx_push(kind: u64, val: u64, n: u64, line: u64) -> u64 {
     return 0;
 }
 
-fn str_push(c: u64, line: u64) -> u64 {
+@total fn str_push(c: u64, line: u64) -> u64 {
     if n_str == STR_CAP {
         fail_lim(2, line);
+    }
+    if c > 255 {
+        fail_at(1, 0);
     }
     str_pool[n_str] = c;
     n_str = n_str + 1;
