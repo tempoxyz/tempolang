@@ -338,9 +338,13 @@ fn ev_copy_pad(dst: u64, src: u64, slen: u64, off_w: u64, n: u64) -> u64 {
         avail = n;
     }
     if avail > 0 {
-        ev_move(dst, src + off, avail);
+        ev_move(dst, wadd(src, off), avail);
     }
-    ev_zero(dst + avail, n - avail);
+    let rest = 0;
+    if n > avail {
+        rest = n - avail;
+    }
+    ev_zero(wadd(dst, avail), rest);
     return 0;
 }
 
@@ -545,6 +549,9 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
     cf_depth = depth;
     cf_oaddr = 0;
     cf_olen = 0;
+    if ap_state != 1 {
+        ap_enter(depth);             // aot_prof.tl: TL_EVPROF
+    }
     let st = ev_run();
     if ev_trace == 3 {
         tr_frame_end(st);            // trace.tl: the frame's last step's gas cost
@@ -564,6 +571,9 @@ fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data:
         }
         left = 0;
         ol = 0;
+    }
+    if ap_state == 2 {
+        ap_leave(depth, cf_code, clen, gas, left);
     }
     ev_ftop = mark;
     let out = ev_alloc_nz(ol);

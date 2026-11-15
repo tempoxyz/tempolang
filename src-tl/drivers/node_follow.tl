@@ -59,11 +59,15 @@
 // learned outcome prints
 //   fin_identity <at block|0 for K> epoch=<e> kind=<new|reshare|full|bad>
 // (reshare: same identity as epoch e - 1; full: a new one).
-// "Y <path> [<offset> <count>]" imports every block of a file of
+// "Y <path> [<offset> <count> [<senders> [<ahead> [<tail>]]]]" imports every
+// block of a file of
 // concatenated block RLPs (the file tempo import takes) as R lines alone
 // would bring them, or count blocks from byte offset (exit 42 when the file
 // cannot be opened, ends inside a block or before count blocks, or holds a
-// non-list). A snapshot written while a Y file imports gives yoff=, the
+// non-list; senders: "Y senders" below; tail > 0: the file may still be
+// growing, as when a fetch appends to it while this imports: at its end
+// the reader and the sender workers wait for more bytes, and the file ends
+// once it has not grown for tail seconds). A snapshot written while a Y file imports gives yoff=, the
 // offset of the next block: scripts/node-replay/bench-par.sh runs one
 // follower per chunk of the file, each from the snapshot before it.
 // Snapshots (node/snap.tl, full-state builds): "P <every> <path> [keep]"
@@ -97,7 +101,7 @@ const PEND_BYTES = 536870912;  // their blk lines (pages touched as used)
 var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
 var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok gas_used mgas_per_s_x100 deferred_root state_deferred root_every ";
-var fw2: [u8; 256] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n senders hinted rpc_oldest trace_oldest trace_blocks trace_bytes trace_code_bytes rpc_blocks rpc_bytes rwp_gens rwp_warm_us rwp_fork_us rwp_fork_max_us ";
+var fw2: [u8; 512] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n senders hinted rpc_oldest trace_oldest trace_blocks trace_bytes trace_code_bytes rpc_blocks rpc_bytes rwp_gens rwp_warm_us rwp_fork_us rwp_fork_max_us memo_hits memo_puts ";
 
 var n_blocks: u64;
 var n_hash_ok: u64;
@@ -204,7 +208,7 @@ fn pw_len(which: u64) -> u64 {
         return 128;
     }
     if which == 3 {
-        return 256;
+        return 512;
     }
     return 512;
 }
@@ -387,9 +391,16 @@ fn summary() -> u64 {
             kv2(24, rwp_warm_ns / rwp_gens / 1000);
             kv2(25, rwp_fork_ns / rwp_gens / 1000);
             kv2(26, rwp_fork_max / 1000);
+            if rjm_mem != 0 {
+                // answers the workers shared (node/rpc_memo.tl): found, kept
+                kv2(27, rjm_sum(8));
+                kv2(28, rjm_sum(16));
+            }
         }
     }
     imp_px_summary();
+    pax_summary();
+    imp_st_summary();
     put('\n');
     flush();
     return 0;
@@ -612,6 +623,10 @@ fn line_head(num: u64) -> u64 {
 // prints "deferred_root <num> ok|bad"; a bad one stops snapshots. Returns 1
 // when the state's root is checked (also when nothing was deferred).
 fn root_settle(num: u64) -> u64 {
+    if ta_on == 1 {
+        // the executor's tries are stale (D line): its verifier has the roots
+        return 0;
+    }
     if imp_root_deferred == 0 {
         return 1;
     }
@@ -630,6 +645,29 @@ fn root_settle(num: u64) -> u64 {
         snap_bad = 1;
     }
     return ok;
+}
+
+// "async_root checked=<n> bad=<m> first_bad=<block>", part k with value v
+var ta_w: [u8; 48] = "async_root checked= bad= first_bad= ";
+fn ta_say(k: u64, v: u64) -> u64 {
+    let i = 0;
+    let lo = 0;
+    let n = 0;
+    while n < k fuel 48 {
+        if ta_w[i] == '=' {
+            n = n + 1;
+            lo = i + 1;
+        }
+        i = i + 1;
+    }
+    i = lo;
+    while ta_w[i] != '=' fuel 48 {
+        put(ta_w[i]);
+        i = i + 1;
+    }
+    put('=');
+    put_num(v);
+    return 0;
 }
 
 // ---- O: pipelined verification (a replay from the genesis or a snapshot) ----
@@ -822,6 +860,21 @@ var yf_fd: u64;
 var yf_s: u64;              // yf_buf[yf_s..yf_e) holds unread file bytes
 var yf_e: u64;
 var yf_eof: u64;
+var yf_tail: u64;           // Y tail: idle microseconds before the end (0: none)
+var yf_ts: u64;             // arena 16: nanosleep
+
+// Tail mode: 1 while the file may still grow (it grew within tail of idle0,
+// the time it was first found not to have grown), after a 1 ms sleep; 0 at
+// its end.
+fn yf_wait(idle0: u64) -> u64 {
+    if yf_tail == 0 || fol_now_us() - idle0 > yf_tail {
+        return 0;
+    }
+    store64(yf_ts, 0);
+    store64(yf_ts + 8, 1000000);
+    syscall6(35, yf_ts, 0, 0, 0, 0, 0);
+    return 1;
+}
 var yf_base: u64;           // the file offset of yf_buf[0]
 
 // Until yf_buf holds n unread bytes (moving them to its start first when
@@ -833,18 +886,762 @@ fn yf_need(n: u64) -> u64 {
         yf_e = yf_e - yf_s;
         yf_s = 0;
     }
+    let idle0 = 0;
     while yf_e - yf_s < n fuel 1099511627776 {
         if yf_eof == 1 {
             return 0;
         }
         let r = syscall6(0, yf_fd, yf_buf + yf_e, YF_CAP - yf_e, 0, 0, 0);
-        if r == 0 || slt(r, 0) == 1 {
+        if r == 0 && yf_tail != 0 {
+            if idle0 == 0 {
+                idle0 = fol_now_us();
+            }
+            if yf_wait(idle0) == 0 {
+                yf_eof = 1;
+            }
+        } else if r == 0 || slt(r, 0) == 1 {
             yf_eof = 1;
         } else {
             yf_e = yf_e + r;
+            idle0 = 0;
         }
     }
     return 1;
+}
+
+// TL_PARX (exec/par_ahead.tl): the next window's blocks, buffered whole,
+// to the workers before the first of them imports (at most the blocks the
+// Y line has left).
+fn yf_window(cnt: u64, done: u64) -> u64 {
+    let m = pax_max();
+    if cnt != 0 && cnt - done < m {
+        m = cnt - done;
+    }
+    let sl = pax_slots();
+    let p = 0;
+    let i = 0;
+    while i < m && yf_need(p + 1) == 1 fuel 65536 {
+        let b = load8(yf_buf + yf_s + p);
+        let total = 0;
+        if b >= 0xf8 {
+            let ll = b - 0xf7;
+            if yf_need(p + 1 + ll) == 0 {
+                break;
+            }
+            let len = 0;
+            let k = 0;
+            while k < ll fuel 8 {
+                len = (len << 8) | load8(yf_buf + yf_s + p + 1 + k);
+                k = k + 1;
+            }
+            total = 1 + ll + len;
+        } else if b >= 0xc0 {
+            total = 1 + b - 0xc0;
+        } else {
+            break;
+        }
+        if total > RAW_CAP || yf_s + p + total > YF_CAP || yf_need(p + total) == 0 {
+            break;
+        }
+        store64(sl + 16 * i, p);
+        store64(sl + 16 * i + 8, total);
+        p = p + total;
+        i = i + 1;
+    }
+    pax_start(yf_buf + yf_s, i);
+    return 0;
+}
+
+// ---- Y senders: recovered across blocks in forked workers ----
+// "Y <path> <offset> <count> <senders> [<ahead>]": senders > 0 forks that
+// many workers (at most YS_MAXW) before the first block; worker w walks the
+// same file region (mmap) and, for every block k with k mod senders == w,
+// recovers its txs' senders as drivers/node_senders.tl does (recover_sender;
+// per tx a status byte, 0 recovered, and the 20-byte sender) into a shared
+// mapping: a ring of ahead slots (default YS_AHEAD blocks past the one being
+// imported) and a hint region per worker. The import takes block k's hints
+// from its slot as an N line's (import.tl imp_hint: a tx whose status is not
+// 0, or a block a worker could not decode, is recovered here), so every
+// verdict and count is the inline one. After the file:
+//   ysenders workers=<n> blocks=<hinted blocks> txs=<hinted txs>
+//            fallback=<blocks recovered here> wait_ms=<import waiting>
+//            exec=<workers re-executed: "re-executed workers" below; 0
+//            under TL_YSFORK=1, when they stay plain forks>
+// Off (inline) under pipelined verification (O lines).
+const YS_MAXW = 16;
+const YS_AHEAD = 4096;
+const YS_HREG = 67108864;   // hint bytes per worker
+var ys_n: u64;              // workers (0: inline)
+var ys_ahead: u64;
+var ys_mem: u64;            // header page, slots, hint regions
+var ys_len: u64;
+var ys_hb: u64;             // first hint region
+var ys_pid: [u64; 16];
+var ys_ppid: u64;
+var ys_ts: u64;             // arena 16: nanosleep
+var ys_st: u64;             // arena 8: wait4 status
+var ys_tmp: u64;            // arena 32: one sender
+var ys_blocks: u64;
+var ys_fall: u64;
+var ys_wait: u64;
+var ys_w: [u8; 64] = "ysenders workers blocks txs fallback wait_ms exec ";
+var ys_execd: u64;          // workers started re-executed (the last Y line)
+
+fn ys_word(k: u64) -> u64 {
+    let i = 0;
+    while k > 0 fuel 64 {
+        if ys_w[i] == ' ' {
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    while ys_w[i] != ' ' fuel 64 {
+        put(ys_w[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A short wait: yields first, then sleeps 50 us a time.
+fn ys_pause(k: u64) -> u64 {
+    if k < 64 {
+        syscall6(24, 0, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    store64(ys_ts, 0);
+    store64(ys_ts + 8, 50000);
+    syscall6(35, ys_ts, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// The byte length of the block RLP at p with avail bytes after it (header
+// and payload), 0 when it is not a list or does not fit.
+fn ys_blen(p: u64, avail: u64) -> u64 {
+    if avail < 1 {
+        return 0;
+    }
+    let b = load8(p);
+    let total = 0;
+    if b >= 0xf8 {
+        let ll = b - 0xf7;
+        if avail < 1 + ll {
+            return 0;
+        }
+        let len = 0;
+        let k = 0;
+        while k < ll fuel 8 {
+            len = (len << 8) | load8(p + 1 + k);
+            k = k + 1;
+        }
+        if len > RAW_CAP {
+            return 0;
+        }
+        total = 1 + ll + len;
+    } else if b >= 0xc0 {
+        total = 1 + b - 0xc0;
+    } else {
+        return 0;
+    }
+    if total > RAW_CAP || total > avail {
+        return 0;
+    }
+    return total;
+}
+
+// Worker w: from byte off of yf_path, cnt blocks (0: to the end); exits
+// without flushing anything.
+fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);        // PR_SET_PDEATHSIG SIGKILL
+    if syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
+    if_txquiet = 1;
+    let fd = ys_ffd;
+    if fd == 0 {
+        fd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
+    }
+    if slt(fd, 0) == 1 {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
+    let size = syscall6(8, fd, 0, 2, 0, 0, 0);
+    if slt(size, 0) == 1 || (size <= off && yf_tail == 0) {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
+    // PROT_READ, MAP_PRIVATE; in tail mode 1 TiB, so the bytes appended
+    // later are in the mapping too (a page is read at its first fault, and
+    // only up to the size last seen)
+    let mlen = size;
+    if yf_tail != 0 {
+        mlen = 1099511627776;
+    }
+    let m = syscall6(9, 0, mlen, 1, 2, fd, 0);
+    if m > 18446744073709547520 {
+        syscall6(231, 0, 0, 0, 0, 0, 0);
+    }
+    let reg = ys_hb + w * YS_HREG;
+    let cons = ys_mem + 64 + w * 64;
+    let p = off;
+    let i = 0;
+    let wp = 0;
+    let idle0 = 0;
+    while cnt == 0 || i < cnt fuel 1099511627776 {
+        let total = 0;
+        if p < size {
+            total = ys_blen(m + p, size - p);
+        }
+        if total == 0 {
+            let ns = syscall6(8, fd, 0, 2, 0, 0, 0);
+            if yf_tail != 0 && slt(ns, 0) == 0 && ns > size {
+                size = ns;
+                idle0 = 0;
+                continue;
+            }
+            if idle0 == 0 {
+                idle0 = fol_now_us();
+            }
+            if yf_wait(idle0) == 0 || syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
+                break;
+            }
+            continue;
+        }
+        idle0 = 0;
+        if i % ys_n == w {
+            let q = 0;
+            while i >= load64(ys_mem) + ys_ahead fuel 1099511627776 {
+                ys_pause(q);
+                q = q + 1;
+                if q % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
+                    syscall6(231, 0, 0, 0, 0, 0, 0);
+                }
+            }
+            let s = ys_mem + 4096 + (i % ys_ahead) * 32;
+            mem_copy(raw, m + p, total);
+            pn = 1;
+            codec_err = 0;
+            let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + total);
+            let nt = 0;
+            let bad = 1;
+            if e == 0 && rd_end == raw + total {
+                nt = pl[fld(0, B_TXS)];
+                bad = 0;
+            }
+            if nt > IMP_MAX_TX || nt * 21 > YS_HREG {
+                nt = 0;
+                bad = 1;
+            }
+            let len = nt * 21;
+            let at = wp;
+            if nt > 0 {
+                let empty = 0;
+                if load64(cons) == wp {
+                    empty = 1;
+                }
+                if (at % YS_HREG) + len > YS_HREG {
+                    at = at + YS_HREG - at % YS_HREG;
+                }
+                q = 0;
+                while empty == 0 && at + len - load64(cons) > YS_HREG fuel 1099511627776 {
+                    ys_pause(q);
+                    q = q + 1;
+                    if load64(cons) == wp {
+                        empty = 1;
+                    }
+                    if q % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
+                        syscall6(231, 0, 0, 0, 0, 0, 0);
+                    }
+                }
+                let txs = fld(0, B_TXS);
+                let o = reg + at % YS_HREG;
+                let k = 0;
+                while k < nt fuel IMP_MAX_TX {
+                    let h = o + k * 21;
+                    if recover_sender(pv[txs] + k, ys_tmp) == IF_OK {
+                        store8(h, 0);
+                        mem_copy(h + 1, ys_tmp, 20);
+                    } else {
+                        let z = 0;
+                        while z < 21 fuel 21 {
+                            store8(h + z, 0);
+                            z = z + 1;
+                        }
+                        store8(h, 1);
+                    }
+                    k = k + 1;
+                }
+                wp = at + len;
+            }
+            store64(s + 8, at);
+            store64(s + 16, nt);
+            store64(s + 24, bad);
+            store64(s, i + 1);
+        }
+        p = p + total;
+        i = i + 1;
+    }
+    syscall6(231, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// ---- re-executed workers ----
+// The workers are forked and at once re-execute the follower
+// (/proc/self/exe) with TL_YSW=<ring memfd> <file fd> <worker> <workers>
+// <ahead> <offset> <count> <tail us> <parent pid> <ring bytes> in their
+// environment (main: ys_worker), so a worker shares no page with the
+// importer: a fork that kept a large state's mappings would make every
+// page the importer writes later a copy-on-write fault (and a copy while
+// the worker lives). Around the forks, the parent's large anonymous
+// writable mappings are MADV_DONTFORK, so the fork copies no page table
+// of them either and leaves them writable in the parent.
+var ys_mfd: u64;
+var ys_ffd: u64;            // a re-executed worker's file
+var ys_mname: [u8; 8] = "ysring";
+var ys_exe: [u8; 16] = "/proc/self/exe";
+var ys_envp: [u8; 24] = "/proc/self/environ";
+var ys_mapsp: [u8; 16] = "/proc/self/maps";
+var ys_key: [u8; 8] = "TL_YSW=";
+var ys_kfork: [u8; 16] = "TL_YSFORK=";
+var ys_arg: [u64; 10];
+var ys_dfa: [u64; 64];      // the ranges made MADV_DONTFORK
+var ys_dfl: [u64; 64];
+var ys_dfn: u64;
+
+// v in decimal at p; the byte after it.
+fn ys_putd(p: u64, v: u64) -> u64 {
+    let n = 1;
+    let t = v;
+    while t >= 10 fuel 20 {
+        t = t / 10;
+        n = n + 1;
+    }
+    let i = n;
+    while i > 0 fuel 20 {
+        i = i - 1;
+        store8(p + i, '0' + v % 10);
+        v = v / 10;
+    }
+    return p + n;
+}
+
+// Worker w's exec block at s: argv at s, envp at s + 16, the path at
+// s + 64, its one environment string at s + 128.
+fn ys_execblk(s: u64, ffd: u64, w: u64, off: u64, cnt: u64) -> u64 {
+    let i = 0;
+    while i < 16 fuel 16 {
+        store8(s + 64 + i, ys_exe[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 7 fuel 8 {
+        store8(s + 128 + i, ys_key[i]);
+        i = i + 1;
+    }
+    let p = s + 135;
+    ys_arg[0] = ys_mfd;
+    ys_arg[1] = ffd;
+    ys_arg[2] = w;
+    ys_arg[3] = ys_n;
+    ys_arg[4] = ys_ahead;
+    ys_arg[5] = off;
+    ys_arg[6] = cnt;
+    ys_arg[7] = yf_tail;
+    ys_arg[8] = ys_ppid;
+    ys_arg[9] = ys_len;
+    i = 0;
+    while i < 10 fuel 10 {
+        if i > 0 {
+            store8(p, ' ');
+            p = p + 1;
+        }
+        p = ys_putd(p, ys_arg[i]);
+        i = i + 1;
+    }
+    store8(p, 0);
+    store64(s, s + 64);
+    store64(s + 8, 0);
+    store64(s + 16, s + 128);
+    store64(s + 24, 0);
+    return 0;
+}
+
+// The environment (at most 64 KiB) into b; its length.
+fn ys_environ(b: u64) -> u64 {
+    let n = 0;
+    let fd = syscall6(2, bufaddr(ys_envp), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 0 {
+        while n < 65536 fuel 1024 {
+            let r = syscall6(0, fd, b + n, 65536 - n, 0, 0, 0);
+            if slt(r, 1) == 1 {
+                break;
+            }
+            n = n + r;
+        }
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+    }
+    return n;
+}
+
+// The number after the environment's variable key (klen bytes with its
+// "="), 0 when it is not set.
+fn ys_envnum(key: u64, klen: u64) -> u64 {
+    let b = mmap(65536);
+    let n = ys_environ(b);
+    let v = imp_px_getenv(b, n, key, klen, 0);
+    syscall6(11, b, 65536, 0, 0, 0, 0);
+    return v;
+}
+
+// A hex number at b[i..n) into ys_arg[0]; the index after it.
+fn ys_hex(b: u64, i: u64, n: u64) -> u64 {
+    let v = 0;
+    while i < n fuel 20 {
+        let c = load8(b + i);
+        if c >= '0' && c <= '9' {
+            v = v * 16 + c - '0';
+        } else if c >= 'a' && c <= 'f' {
+            v = v * 16 + c - 87;
+        } else {
+            break;
+        }
+        i = i + 1;
+    }
+    ys_arg[0] = v;
+    return i;
+}
+
+// on 1: every anonymous writable mapping of at least 1 MiB (not the one
+// holding keep) MADV_DONTFORK, remembered; on 0: those back to MADV_DOFORK.
+fn ys_dontfork(keep: u64, on: u64) -> u64 {
+    if on == 0 {
+        let k = 0;
+        while k < ys_dfn fuel 64 {
+            syscall6(28, ys_dfa[k], ys_dfl[k], 11, 0, 0, 0);
+            k = k + 1;
+        }
+        ys_dfn = 0;
+        return 0;
+    }
+    ys_dfn = 0;
+    let cap = 4194304;
+    let b = mmap(cap);
+    let n = 0;
+    let fd = syscall6(2, bufaddr(ys_mapsp), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        syscall6(11, b, cap, 0, 0, 0, 0);
+        return 0;
+    }
+    while n < cap fuel 65536 {
+        let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
+        if slt(r, 1) == 1 {
+            break;
+        }
+        n = n + r;
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    // "start-end perms offset dev inode [path]" per line
+    let i = 0;
+    while i < n fuel 1048576 {
+        i = ys_hex(b, i, n);
+        let a = ys_arg[0];
+        i = ys_hex(b, i + 1, n);
+        let e = ys_arg[0];
+        let wr = 0;
+        if i + 2 < n && load8(b + i + 2) == 'w' {
+            wr = 1;
+        }
+        // the sixth field: a path, or none
+        let f = 0;
+        let anon = 1;
+        let sp = 1;
+        while i < n && load8(b + i) != '\n' fuel 8192 {
+            let c = load8(b + i);
+            if c == ' ' {
+                sp = 1;
+            } else {
+                if sp == 1 {
+                    f = f + 1;
+                }
+                sp = 0;
+                if f == 4 && c != '0' {
+                    anon = 0;
+                }
+                if f >= 5 {
+                    anon = 0;
+                }
+            }
+            i = i + 1;
+        }
+        i = i + 1;
+        if wr == 1 && anon == 1 && e > a && e - a >= 1048576 && (keep < a || keep >= e) && ys_dfn < 64 {
+            if syscall6(28, a, e - a, 10, 0, 0, 0) == 0 {
+                ys_dfa[ys_dfn] = a;
+                ys_dfl[ys_dfn] = e - a;
+                ys_dfn = ys_dfn + 1;
+            }
+        }
+    }
+    syscall6(11, b, cap, 0, 0, 0, 0);
+    return 0;
+}
+
+// A re-executed worker (TL_YSW in its environment): maps the ring, runs
+// ys_child and exits; 0 in any other process.
+fn ys_worker() -> u64 {
+    let b = mmap(65536);
+    let n = ys_environ(b);
+    // find TL_YSW= at the start of an entry
+    let i = 0;
+    let at = n;
+    while i + 7 <= n && at == n fuel 1048576 {
+        let j = 0;
+        while j < 7 && load8(b + i + j) == ys_key[j] fuel 8 {
+            j = j + 1;
+        }
+        if j == 7 {
+            at = i + 7;
+        } else {
+            while i < n && load8(b + i) != 0 fuel 1048576 {
+                i = i + 1;
+            }
+            i = i + 1;
+        }
+    }
+    if at == n {
+        syscall6(11, b, 65536, 0, 0, 0, 0);
+        return 0;
+    }
+    let k = 0;
+    let p = at;
+    while k < 10 fuel 10 {
+        let x = 0;
+        while p < n && load8(b + p) >= '0' && load8(b + p) <= '9' fuel 20 {
+            x = x * 10 + load8(b + p) - '0';
+            p = p + 1;
+        }
+        ys_arg[k] = x;
+        p = p + 1;
+        k = k + 1;
+    }
+    syscall6(11, b, 65536, 0, 0, 0, 0);
+    ys_ffd = ys_arg[1];
+    ys_n = ys_arg[3];
+    ys_ahead = ys_arg[4];
+    yf_tail = ys_arg[7];
+    ys_ppid = ys_arg[8];
+    ys_len = ys_arg[9];
+    ys_ts = arena_alloc(16);
+    ys_st = arena_alloc(8);
+    ys_tmp = arena_alloc(64);
+    yf_ts = arena_alloc(16);
+    let m = syscall6(9, 0, ys_len, 3, 16385, ys_arg[0], 0);
+    if m > 18446744073709547520 || ys_n == 0 || ys_ahead == 0 || ys_ffd == 0 {
+        syscall6(231, 1, 0, 0, 0, 0, 0);
+    }
+    ys_mem = m;
+    ys_hb = m + (4096 + ys_ahead * 32 + 4095) / 4096 * 4096;
+    ys_child(ys_arg[2], ys_arg[5], ys_arg[6]);
+    return 0;
+}
+
+// Forks the workers over the Y region; ys_n stays 0 when none start.
+fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
+    ys_n = 0;
+    if want == 0 || pipe_every != 0 || pipe_child == 1 {
+        return 0;
+    }
+    if want > YS_MAXW {
+        want = YS_MAXW;
+    }
+    if ahead == 0 {
+        ahead = YS_AHEAD;
+    }
+    if ahead > 1048576 {
+        ahead = 1048576;
+    }
+    if ys_ts == 0 {
+        ys_ts = arena_alloc(16);
+        ys_st = arena_alloc(8);
+        ys_tmp = arena_alloc(64);
+    }
+    let sl = (4096 + ahead * 32 + 4095) / 4096 * 4096;
+    ys_len = sl + want * YS_HREG;
+    // a memfd the re-executed workers map too (MAP_SHARED |
+    // MAP_NORESERVE); TL_YSFORK=1, or no memfd: MAP_SHARED | MAP_ANONYMOUS |
+    // MAP_NORESERVE and forked workers that keep the parent's mappings
+    ys_mfd = 0;
+    let m = 18446744073709551615;
+    if ys_envnum(bufaddr(ys_kfork), 10) != 1 {
+        let mfd = syscall6(319, bufaddr(ys_mname), 0, 0, 0, 0, 0);
+        if slt(mfd, 0) == 0 && syscall6(77, mfd, ys_len, 0, 0, 0, 0) == 0 {
+            m = syscall6(9, 0, ys_len, 3, 16385, mfd, 0);
+            ys_mfd = mfd;
+        }
+        if m > 18446744073709547520 && slt(mfd, 0) == 0 {
+            syscall6(3, mfd, 0, 0, 0, 0, 0);
+            ys_mfd = 0;
+        }
+    }
+    if ys_mfd == 0 {
+        m = syscall6(9, 0, ys_len, 3, 16417, 18446744073709551615, 0);
+    }
+    if m > 18446744073709547520 {
+        return 0;
+    }
+    ys_mem = m;
+    ys_hb = m + sl;
+    ys_ahead = ahead;
+    ys_n = want;
+    ys_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    flush();
+    let w = 0;
+    let eb = 0;
+    let ffd = 0;
+    ys_execd = 0;
+    if ys_mfd != 0 {
+        ffd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
+        // MAP_SHARED | MAP_ANONYMOUS: one 512-byte exec block per worker
+        eb = syscall6(9, 0, YS_MAXW * 512, 3, 33, 18446744073709551615, 0);
+        if slt(ffd, 0) == 1 || eb > 18446744073709547520 {
+            eb = 0;
+        }
+    }
+    if eb != 0 {
+        ys_dontfork(eb, 1);
+    }
+    while w < want fuel YS_MAXW {
+        let s = eb + w * 512;
+        if eb != 0 {
+            ys_execblk(s, ffd, w, off, cnt);
+            ys_execd = w + 1;
+        }
+        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            if eb != 0 {
+                // re-exec at once: no page of the parent's state is ever
+                // shared (its large mappings are not even in this child)
+                syscall6(59, s + 64, s, s + 16, 0, 0, 0);
+                syscall6(231, 127, 0, 0, 0, 0, 0);
+            }
+            ys_child(w, off, cnt);
+        }
+        if slt(pid, 0) == 1 {
+            break;
+        }
+        ys_pid[w] = pid;
+        w = w + 1;
+    }
+    if eb != 0 {
+        ys_dontfork(eb, 0);
+        syscall6(11, eb, YS_MAXW * 512, 0, 0, 0, 0);
+    }
+    if slt(ffd, 1) == 0 {
+        syscall6(3, ffd, 0, 0, 0, 0, 0);
+    }
+    if ys_mfd != 0 {
+        syscall6(3, ys_mfd, 0, 0, 0, 0, 0);
+    }
+    if w < want {
+        // fewer than asked: the ones forked take blocks no one else would
+        ys_n = want;
+        ys_stop();
+        return 0;
+    }
+    return 0;
+}
+
+// Block k's hints into imp_hint (imp_hint_n), from its worker; inline (no
+// hints) when the workers are off or the block's worker is gone.
+fn ys_take(k: u64) -> u64 {
+    if ys_n == 0 {
+        return 0;
+    }
+    let s = ys_mem + 4096 + (k % ys_ahead) * 32;
+    let w = k % ys_n;
+    if load64(s) != k + 1 {
+        let t0 = fol_now_us();
+        let q = 0;
+        while load64(s) != k + 1 fuel 1099511627776 {
+            ys_pause(q);
+            q = q + 1;
+            if q % 1024 == 0 && load64(s) != k + 1 {
+                store64(ys_st, 0);
+                if syscall6(61, ys_pid[w], ys_st, 1, 0, 0, 0) == ys_pid[w] {
+                    ys_pid[w] = 0;
+                    if load64(s) != k + 1 {
+                        ys_wait = ys_wait + fol_now_us() - t0;
+                        ys_stop();
+                        ys_fall = ys_fall + 1;
+                        return 0;
+                    }
+                }
+            }
+        }
+        ys_wait = ys_wait + fol_now_us() - t0;
+    }
+    let at = load64(s + 8);
+    let nt = load64(s + 16);
+    if load64(s + 24) != 0 {
+        ys_fall = ys_fall + 1;
+    }
+    if nt > 0 {
+        mem_copy(imp_hint, ys_hb + w * YS_HREG + at % YS_HREG, nt * 21);
+        imp_hint_n = nt;
+        ys_blocks = ys_blocks + 1;
+        store64(ys_mem + 64 + w * 64, at + nt * 21);
+    }
+    store64(ys_mem, k + 1);
+    return 0;
+}
+
+// Stops and reaps the workers, unmaps the ring.
+fn ys_stop() -> u64 {
+    if ys_n == 0 {
+        return 0;
+    }
+    let w = 0;
+    while w < ys_n fuel YS_MAXW {
+        let pid = ys_pid[w];
+        if pid != 0 {
+            syscall6(62, pid, 9, 0, 0, 0, 0);
+            while syscall6(61, pid, ys_st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            }
+            ys_pid[w] = 0;
+        }
+        w = w + 1;
+    }
+    syscall6(11, ys_mem, ys_len, 0, 0, 0, 0);
+    ys_n = 0;
+    return 0;
+}
+
+fn ys_report(n: u64, h0: u64) -> u64 {
+    ys_word(0);
+    put(' ');
+    ys_word(1);
+    put('=');
+    put_num(n);
+    put(' ');
+    ys_word(2);
+    put('=');
+    put_num(ys_blocks);
+    put(' ');
+    ys_word(3);
+    put('=');
+    put_num(imp_hinted - h0);
+    put(' ');
+    ys_word(4);
+    put('=');
+    put_num(ys_fall);
+    put(' ');
+    ys_word(5);
+    put('=');
+    put_num(ys_wait / 1000);
+    put(' ');
+    ys_word(6);
+    put('=');
+    put_num(ys_execd);
+    put('\n');
+    flush();
+    return 0;
 }
 
 // The Y line: opens the path after the tag and imports each block in turn
@@ -868,6 +1665,14 @@ fn yf_import() -> u64 {
     // line's yoff=) and how many blocks to import (0: to the end)
     let off = get_dec();
     let cnt = get_dec();
+    // optional: sender recovery workers and how far ahead they may run
+    let ysw = get_dec();
+    let ysa = get_dec();
+    // optional: tail seconds (the file may still be growing)
+    yf_tail = get_dec() * 1000000;
+    if yf_ts == 0 {
+        yf_ts = arena_alloc(16);
+    }
     yf_fd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
     if slt(yf_fd, 0) == 1 {
         return 1;
@@ -886,13 +1691,25 @@ fn yf_import() -> u64 {
     if pe != 0 && imp_have_parent == 1 && pipe_fork(imp_p_number) == 1 {
         cnt = pe - imp_p_number % pe;
     }
+    pax_init();
+    ys_blocks = 0;
+    ys_fall = 0;
+    ys_wait = 0;
+    let h0 = imp_hinted;
+    ys_start(ysw, ysa, off, cnt);
+    let ysn = ys_n;
+    let bad = 0;
     while (cnt == 0 || done < cnt) && yf_need(1) == 1 fuel 1099511627776 {
+        if pax_on() != 0 && pe == 0 && pipe_child == 0 && pax_after() == 1 {
+            yf_window(cnt, done);
+        }
         let b = load8(yf_buf + yf_s);
         let total = 0;
         if b >= 0xf8 {
             let ll = b - 0xf7;
             if yf_need(1 + ll) == 0 {
-                return 1;
+                bad = 1;
+                break;
             }
             let len = 0;
             let k = 0;
@@ -901,16 +1718,19 @@ fn yf_import() -> u64 {
                 k = k + 1;
             }
             if len > RAW_CAP {
-                return 1;
+                bad = 1;
+                break;
             }
             total = 1 + ll + len;
         } else if b >= 0xc0 {
             total = 1 + b - 0xc0;
         } else {
-            return 1;
+            bad = 1;
+            break;
         }
         if total > RAW_CAP || yf_need(total) == 0 {
-            return 1;
+            bad = 1;
+            break;
         }
         mem_copy(raw, yf_buf + yf_s, total);
         yf_s = yf_s + total;
@@ -918,13 +1738,25 @@ fn yf_import() -> u64 {
         prestate_reset();
         have_b = 0;
         let okb = n_all_ok;
+        ys_take(done);
+        pax_before();
         do_block(0, total);
+        imp_hint_n = 0;
         flush();
         done = done + 1;
         if pe != 0 && pipe_child == 0 && n_all_ok == okb + 1 && imp_root_deferred == 0 && imp_p_number % pe == 0 && pipe_fork(imp_p_number) == 1 {
             cnt = done + pe;
         }
     }
+    ys_stop();
+    if ysn > 0 {
+        ys_report(ysn, h0);
+    }
+    if bad == 1 {
+        return 1;
+    }
+    pax_after();
+    pax_stop();
     syscall6(3, yf_fd, 0, 0, 0, 0, 0);
     sn_yoff = 0;
     if pipe_child == 1 || pipe_every != 0 {
@@ -949,7 +1781,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
+    imp_st_mark(ST_IO);
     let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + rawlen);
+    imp_st_mark(ST_DEC);
     if have_b == 0 {
         // An R line alone: the number is the header's (the previous block's
         // + 1 when it does not decode) and the hash the sealed header's, so
@@ -1072,7 +1906,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         n_linked = n_linked + linked;
     }
     let hdr_v = b2v(e != 0);
+    imp_st_mark(ST_HDR);
     e = imp_body(0);
+    imp_st_mark(ST_BODY);
     if first == 0 {
         first = e;
     }
@@ -1170,6 +2006,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if e == 0 || e == U_STATE_ROOT {
         state_commit();
         committed = 1;
+        if ta_on == 1 {
+            ta_ship(num, po[fld(inner, I_STATE_ROOT)]);
+        }
     } else if e > 100 && e < 107 {
         e = e;
     } else {
@@ -1177,6 +2016,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     imp_advance(0);
     fol_ring_save();
+    imp_st_mark(ST_COMMIT);
     let t1 = 0;
     let lag = 0;
     if timed {
@@ -1489,6 +2329,7 @@ fn main() -> u64 {
     epoch_len = 21600;
     if_epoch_len = epoch_len;
     fol_init();
+    ys_worker();
     let chain = 4217;
     let inited = 0;
     let num = 0;
@@ -1499,6 +2340,9 @@ fn main() -> u64 {
             break;
         }
         let tag = get_tag();
+        if tag != 'J' {
+            rjm_tick = rjm_tick + 1;    // node/rpc_memo.tl: every input but J moves the head tag
+        }
         if tag == 'V' {
             // V <fork ordinal> <activation timestamp | n>: the chain spec
             if imp_v_line() != 0 {
@@ -1572,6 +2416,22 @@ fn main() -> u64 {
             imp_genesis_header(pa, gts, ggl, gbf, g_extra, gxl, pb, tmp);
         } else if tag == 'O' {
             pipe_line();
+        } else if tag == 'D' {
+            // D [canary]: state roots on a second core (store/trie_async.tl):
+            // a verifier forked here from the state so far checks every
+            // later block's root while this process executes the next ones
+            // with its roots deferred; at EOF "async_root checked=<n>
+            // bad=<m> first_bad=<block>" before the summary, which then
+            // counts the checked blocks as state_ok; exit 44 on a bad root.
+            ta_canary = get_dec();
+            // seal a genesis load and sync the tries, so both copies
+            // start from clean tries
+            prestate_reset();
+            state_root(tmp);
+            flush();
+            if ta_start() == 0 {
+                imp_root_every = 4611686018427387904;
+            }
         } else if tag == 'Q' {
             // Q <summary every> <stop at the first bad block: 0|1> [<root
             // every>]: replay mode, a blk line only for a block that is not
@@ -1707,6 +2567,7 @@ fn main() -> u64 {
             let codeb = get_dec();
             let nwk = get_dec();
             rjc_no = get_dec();
+            rjm_on = 1;
             if nwk <= 64 {
                 rwp_n = nwk;
             }
@@ -1738,6 +2599,22 @@ fn main() -> u64 {
     if pend_n > 0 {
         pend_release(pend_n, 0, b_last, 10);
     }
+    let ta_was = ta_on;
+    if ta_finish() != 0 {
+        snap_bad = 1;
+    }
+    if ta_was == 1 {
+        // wall_ms runs to the last root checked, not the last block run
+        t_last = fol_now_us();
+        ta_say(0, ta_checked);
+        ta_say(1, ta_bad);
+        ta_say(2, ta_first_bad);
+        put('\n');
+        n_state_ok = n_state_ok + ta_checked;
+        n_state_def = n_state_def - ta_checked;
+        // a block whose root was not checked is not all ok
+        n_all_ok = n_all_ok - (ta_shipped - ta_checked);
+    }
     if imp_have_parent == 1 {
         root_settle(imp_p_number);
     }
@@ -1745,6 +2622,10 @@ fn main() -> u64 {
         snap_write(epoch_len);
     }
     summary();
+    if ta_was == 1 && ta_bad != 0 {
+        flush();
+        exit(44);
+    }
     if imp_hinted > 0 {
         // senders taken from N lines instead of recovered here
         w2(14);

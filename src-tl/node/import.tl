@@ -381,7 +381,7 @@ fn imp_ms(hdr: u64) -> Millis {
     return imp_u(hdr, I_TIMESTAMP) * 1000 + pv[fld(hdr, H_MILLIS)];
 }
 
-fn imp_zero(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 65536) fn imp_zero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 65536 {
         if load8(a + i) != 0 {
@@ -732,12 +732,46 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
         if_logs_len = 1;
     }
     let i = 0;
-    while i < 256 fuel 32 {
-        store64(imp_rbloom + i, 0);
-        i = i + 8;
+    if imp_px_rt != 0 {
+        // the worker's bloom and RLP after the cumulative gas (imp_px_bloom)
+        let rt = imp_px_rt;
+        imp_px_rt = 0;
+        imp_px_rb = 0;
+        while i < 256 fuel 32 {
+            store64(imp_bloom + i, load64(imp_bloom + i) | load64(rt + 11 + i));
+            i = i + 8;
+        }
+        enc_init();
+        enc_u64(k);
+        let kl0 = wp;
+        if po[t] != TX_LEGACY {
+            enc_byte(po[t]);
+        }
+        let s0 = wp;
+        enc_u64(if_success);
+        enc_u64(cum);
+        let sc = wp - s0;
+        mem_copy(bufaddr(imp_rsc), wb + s0, sc);
+        wp = s0;
+        enc_hdr(0xc0, sc + load64(rt));
+        enc_copy(bufaddr(imp_rsc), sc);
+        enc_copy(rt + 8, load64(rt));
+        if trie_put(wb, kl0, wb + kl0, wp - kl0) != IF_OK {
+            return U_TRIE;
+        }
+        return 0;
     }
-    if imp_logs_bloom(imp_rbloom, if_logs, if_logs + if_logs_len) != 0 {
-        return E_BLOOM;
+    if imp_px_rb != 0 {
+        mem_copy(imp_rbloom, imp_px_rb, 256);    // the worker's (imp_px_bloom)
+        imp_px_rb = 0;
+    } else {
+        while i < 256 fuel 32 {
+            store64(imp_rbloom + i, 0);
+            i = i + 8;
+        }
+        if imp_logs_bloom(imp_rbloom, if_logs, if_logs + if_logs_len) != 0 {
+            return E_BLOOM;
+        }
     }
     i = 0;
     while i < 256 fuel 32 {
@@ -1033,7 +1067,7 @@ var imp_lane_incentive: u64;  // blocks that used the incentive section
 var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
 
 // 20 bytes at a start with the TIP-20 prefix 0x20c0 || 10 zero bytes.
-fn imp_is_tip20(a: u64) -> u64 {
+@total @span(a, 12) fn imp_is_tip20(a: u64) -> u64 {
     if load8(a) != 0x20 || load8(a + 1) != 0xc0 {
         return 0;
     }
@@ -1041,14 +1075,14 @@ fn imp_is_tip20(a: u64) -> u64 {
 }
 
 // TIP20_CHANNEL_RESERVE_ADDRESS 0x4d50500000000000000000000000000000000000.
-fn imp_is_chan(a: u64) -> u64 {
+@total @span(a, 20) fn imp_is_chan(a: u64) -> u64 {
     if load8(a) != 0x4d || load8(a + 1) != 0x50 || load8(a + 2) != 0x50 {
         return 0;
     }
     return imp_zero(a + 3, 17);
 }
 
-fn imp_sel(p: u64) -> u64 {
+@total @span(p, 4) fn imp_sel(p: u64) -> u64 {
     return (load8(p) << 24) | (load8(p + 1) << 16) | (load8(p + 2) << 8) | load8(p + 3);
 }
 
@@ -1142,7 +1176,7 @@ fn imp_chan_dynamic(p: u64, n: u64, namt: u64) -> u64 {
 }
 
 // PrimitiveSignature::from_bytes(sig).is_ok(), keeping sig.tl's globals.
-fn sig_prim_ok(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn sig_prim_ok(a: u64, n: u64) -> u64 {
     let t0 = sg_prim; let t1 = sg_r; let t2 = sg_s; let t3 = sg_v; let t4 = sg_par;
     let t5 = sg_x; let t6 = sg_y; let t7 = sg_pre; let t8 = sg_wa; let t9 = sg_wa_len;
     let e = sig_prim(a, n);
@@ -1155,7 +1189,7 @@ fn sig_prim_ok(a: u64, n: u64) -> u64 {
 }
 
 // Big-endian integer of n <= 8 bytes at a.
-fn imp_be(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 8) fn imp_be(a: u64, n: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < n fuel 8 {
@@ -1539,8 +1573,10 @@ fn imp_execute(blk: u64) -> u64 {
     imp_n_skip = 0;
     imp_px_on = 0;
     let e = imp_execute1(blk);
-    if imp_px_on == 1 {
-        imp_px_stop();
+    if imp_px_on != 0 {
+        if imp_px_on == 1 {
+            imp_px_stop();
+        }
         imp_px_on = 0;
         if e != 0 {
             // a sender the workers had not recovered yet was due before
@@ -1574,13 +1610,14 @@ fn imp_execute(blk: u64) -> u64 {
 // senders the workers had not, in order, before giving the failure.
 // Per tx header (PX_HDR bytes): state (0 pending, 1 record, 2 run here,
 // 3 sender failed), record offset, record length, sender recovered, sender.
-const PX_HDR = 64;
+const PX_HDR = 72;
 const PX_WREG = 67108864;
 const PX_MAXW = 16;
+const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
 var imp_px_w: u64;          // workers (0: off)
 var imp_px_min: u64;
 var imp_px_mem: u64;        // shared mapping: headers, then a region per worker
-var imp_px_pid: [u64; 16];  // live workers (0: reaped)
+var imp_px_pid: [u64; 64];  // live workers (0: reaped; exec/par_ahead.tl's too)
 var imp_px_nk: u64;         // workers forked for this block
 var imp_px_on: u64;         // this block runs with workers
 var imp_px_need: u64;       // per tx: 1 while its sender is not recovered
@@ -1588,16 +1625,166 @@ var imp_px_st: [u8; 16];    // wait4 status word
 var imp_px_rep: u64;        // records replayed
 var imp_px_run: u64;        // txs run on the committer in a parallel block
 var imp_px_blocks: u64;
-var imp_px_lbl: [u8; 112] = " par_blocks= par_rep= par_run= par_wait_us= par_commit_us= par_local_us= par_wr= par_wx= par_cr= par_cw=";
+var imp_px_lbl: [u8; 128] = " par_blocks= par_rep= par_run= par_wait_us= par_commit_us= par_local_us= par_wr= par_wx= par_cr= par_cw= par_skip= par_chk=";
 var imp_px_tw: u64;         // committer time waiting for records (us)
 var imp_px_tc: u64;         // checking and replaying records
 var imp_px_tl: u64;         // running txs itself
 var imp_px_wr: u64;         // workers' sender recovery (us, summed over txs)
 var imp_px_wx: u64;         // workers' recorded execution (us, summed over txs)
+// exec/par_ahead.tl (TL_PARX): this block's txs have headers ahead
+// (imp_px_on 2), from header imp_pa_g of the table at imp_pa_hdr, records
+// in imp_pa_tab, of generation imp_pa_gen; imp_pa_n gets the block's txs.
+var imp_pa_on: u64;
+var imp_pa_tab: u64;
+var imp_pa_hdr: u64;
+var imp_pa_g: u64;
+var imp_pa_cap: u64;
+var imp_pa_gen: u64;
+var imp_pa_n: u64;
 
-fn imp_px_us() -> u64 {
+// The state of tx header h (0 pending).
+fn imp_px_state(h: u64) -> u64 {
+    let s = load64(h);
+    if imp_px_on == 2 {
+        if (s >> 8) != imp_pa_gen {
+            return 0;
+        }
+        return s & 255;
+    }
+    return s;
+}
+
+// Sender affinity (TL_PAR_AFF, default 1): the workers first recover the
+// senders still due (worker w: txs w, w + n, ...), wait for all of them,
+// then each computes the same assignment (a sender's txs go to the worker
+// its first tx went to; a new sender to the worker with the fewest txs so
+// far) and runs its txs in order keeping its own writes (exec_par_keep),
+// so a sender's nonce chain replays from one worker. A worker whose write
+// the committer did not take as recorded (a rerun, a skipped tx) has left
+// the committer's state: its later records get every read checked
+// (exec_par_full). TL_PAR_BUILD (default 1): built blocks run in parallel
+// too, the committer skipping what sequential building skips.
+var imp_px_aff: u64;
+var imp_px_bld: u64;
+var imp_px_div: [u64; 16];  // committer: worker w left the committer's state
+var imp_px_dall: u64;       // committer: every worker did (a dead worker)
+var imp_px_bad: u64;        // committer: a worker of this block stopped short
+var imp_px_ndiv: u64;       // workers that left (summed over blocks)
+var imp_px_ht: u64;         // worker: sender table of the assignment
+var imp_px_cnt: [u64; 16];  // worker: txs assigned per worker
+var imp_px_lbl2: [u8; 16] = " par_div=";
+var imp_px_lbl3: [u8; 16] = " par_fast=";
+// Sharded commit (imp_px_shard): once every worker ran its txs, each lists
+// its records' written keys in its part of imp_px_kmem, builds its part of
+// the owner table from every list, and marks each record of its own (header
+// byte 53: 1 when no other worker wrote a key it reads, 2 when one did).
+// The committer replays a record marked 1 checking only its delta-window
+// slots (exec_par_fast) while it has taken every earlier record of the
+// block as recorded: no tx run here, no worker left (imp_px_run0,
+// imp_px_ndiv0, imp_px_dall). imp_px_kmem: per worker its list's length
+// (word w), barrier words at 256 and 512, then the lists (PX_KLN words
+// each), then the table parts (PX_KTB bytes each).
+const PX_KLN = 1048576;
+const PX_KTB = 33558528;     // 64 + 16 * 2^21, page-rounded
+var imp_px_kmem: u64;
+var imp_px_run0: u64;
+var imp_px_ndiv0: u64;
+var imp_px_nfast: u64;      // records replayed by the sharded commit
+var imp_px_shd: u64;        // TL_PAR_SHARD: 0 off, 1 (default) on, 2 the committer waits for each mark (tests), 3 for every record and mark of the block before it starts (the serial floor, par_ser_us)
+var imp_px_k6: [u8; 16] = "TL_PAR_SHARD=";
+var imp_px_k7: [u8; 16] = "TL_PAR_TIME=";
+var imp_px_tim: u64;        // TL_PAR_TIME=1: the per-tx timers (a clock call each, so off by default); 2: on thread CPU time
+var imp_px_troot: u64;      // parallel blocks: receipts and state roots (us)
+var imp_px_lbl4: [u8; 16] = " par_root_us=";
+var imp_px_tm: u64;         // TL_PAR_TIME: committer waiting for sharded-commit marks (us)
+var imp_px_ts: u64;         // TL_PAR_TIME: the committer's serial tx loop less its waits (us)
+var imp_px_lbl5: [u8; 48] = " par_mark_us= par_ser_us= par_rcpt_us=";
+var imp_px_trc: u64;        // TL_PAR_TIME: the committer's receipts (us)
+var imp_px_rt: u64;         // and its RLP after the cumulative gas (0: encode it)
+var imp_rsc: [u8; 32];      // imp_receipt_put: the status and cumulative gas
+var imp_px_rb: u64;         // the committer's next receipt: its bloom from the worker (0: compute it)
+
+fn imp_px_clk() -> u64 {
     syscall6(228, 1, imp_clk, 0, 0, 0, 0);
     return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
+}
+
+fn imp_px_us() -> u64 {
+    if imp_px_tim == 0 || imp_px_tim == 3 {
+        return 0;
+    }
+    return imp_px_clkc();
+}
+
+// TL_PAR_TIME's clock (us): 1 monotonic, 2 and 3 the thread's CPU time
+fn imp_px_clkc() -> u64 {
+    let c = 1;
+    if imp_px_tim >= 2 {
+        c = 3;                   // CLOCK_THREAD_CPUTIME_ID
+    }
+    syscall6(228, c, imp_clk, 0, 0, 0, 0);
+    return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
+}
+
+// ---- stage timers (TL_STAGES=1, read at imp_init) ---------------------------
+// imp_st_mark(i) adds the time since the previous mark to stage i (us); the
+// follower marks decode, header and body around imp_execute1's own marks
+// (senders, pre-execution, txs, block end, receipts root, state root) and
+// commit and snapshot after, and its summary gives each stage's total in ms
+// (imp_st_summary: st_<stage>_ms=). Off, a mark is one load and a branch.
+const ST_IO = 0;      // between blocks: the Y file read, sender hints, blk line
+const ST_DEC = 1;     // block RLP decode
+const ST_HDR = 2;     // header seal and checks
+const ST_BODY = 3;    // body checks (transactions root)
+const ST_SND = 4;     // sender recovery (or hints)
+const ST_PRE = 5;     // pre-execution, payment lanes, state and trie begin
+const ST_EXEC = 6;    // the txs: execution and receipts
+const ST_END = 7;     // lanes end, exec_block_end
+const ST_RROOT = 8;   // receipts root
+const ST_SROOT = 9;   // state root
+const ST_COMMIT = 10; // state commit, advance, ring
+const ST_SNAP = 11;   // snapshot write (P lines)
+const ST_N = 12;
+var imp_st_on: u64;
+var imp_st_t: u64;
+var imp_st: [u64; 12];
+var imp_st_k: [u8; 16] = "TL_STAGES=";
+var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec st_end st_rroot st_sroot st_commit st_snap";
+
+fn imp_st_mark(i: u64) -> u64 {
+    if imp_st_on == 0 {
+        return 0;
+    }
+    let t = imp_px_clk();
+    if imp_st_t != 0 && i < ST_N {
+        imp_st[i] = imp_st[i] + t - imp_st_t;
+    }
+    imp_st_t = t;
+    return 0;
+}
+
+fn imp_st_summary() -> u64 {
+    if imp_st_on == 0 {
+        return 0;
+    }
+    let s = bufaddr(imp_st_lbl);
+    let i = 0;
+    let q = 0;
+    while i < ST_N fuel 16 {
+        let e = q + 1;
+        while load8(s + e) != ' ' && load8(s + e) != 0 fuel 32 {
+            e = e + 1;
+        }
+        imp_px_put(s + q, e - q);
+        put('_');
+        put('m');
+        put('s');
+        put('=');
+        put_num(imp_st[i] / 1000);
+        q = e;
+        i = i + 1;
+    }
+    return 0;
 }
 
 // The summary's parallel fields (with TL_PAR only): blocks run in parallel,
@@ -1627,6 +1814,24 @@ fn imp_px_summary() -> u64 {
     put_num(exec_par_stat(0));
     imp_px_put(s + 96, 8);
     put_num(exec_par_stat(1));
+    imp_px_put(s + 104, 10);
+    put_num(exec_par_stat(2));
+    imp_px_put(s + 114, 9);
+    put_num(exec_par_stat(3));
+    imp_px_put(bufaddr(imp_px_lbl2), 9);
+    put_num(imp_px_ndiv);
+    imp_px_put(bufaddr(imp_px_lbl3), 10);
+    put_num(imp_px_nfast);
+    imp_px_put(bufaddr(imp_px_lbl4), 13);
+    put_num(imp_px_troot);
+    if imp_px_tim != 0 {
+        imp_px_put(bufaddr(imp_px_lbl5), 13);
+        put_num(imp_px_tm);
+        imp_px_put(bufaddr(imp_px_lbl5) + 13, 12);
+        put_num(imp_px_ts);
+        imp_px_put(bufaddr(imp_px_lbl5) + 25, 13);
+        put_num(imp_px_trc);
+    }
     return 0;
 }
 
@@ -1642,6 +1847,8 @@ var imp_px_env: [u8; 24] = "/proc/self/environ";
 var imp_px_k1: [u8; 8] = "TL_PAR=";
 var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
 var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
+var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
+var imp_px_k5: [u8; 16] = "TL_PAR_BUILD=";
 
 // The decimal value of environment entry key (klen bytes with its '=') in
 // e[0..n), or def.
@@ -1690,6 +1897,14 @@ fn imp_px_init() -> u64 {
     let w = imp_px_getenv(b, n, bufaddr(imp_px_k1), 7, 0);
     imp_px_min = imp_px_getenv(b, n, bufaddr(imp_px_k2), 11, 128);
     exec_par_canary(imp_px_getenv(b, n, bufaddr(imp_px_k3), 14, 0));
+    imp_px_aff = imp_px_getenv(b, n, bufaddr(imp_px_k4), 11, 1);
+    imp_px_bld = imp_px_getenv(b, n, bufaddr(imp_px_k5), 13, 1);
+    imp_px_shd = imp_px_getenv(b, n, bufaddr(imp_px_k6), 13, 1);
+    imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
+    if imp_px_tim < 3 {
+        exec_par_time(imp_px_tim);
+    }
+    imp_st_on = imp_px_getenv(b, n, bufaddr(imp_st_k), 10, 0);
     if w > PX_MAXW {
         w = PX_MAXW;
     }
@@ -1704,6 +1919,258 @@ fn imp_px_init() -> u64 {
     }
     imp_px_mem = m;
     imp_px_w = w;
+    // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE: zero in the committer,
+    // so each worker forks a clear table
+    let ht = syscall6(9, 0, 8 * PX_HTN, 3, 16418, 18446744073709551615, 0);
+    if ht > 18446744073709547520 {
+        imp_px_aff = 0;
+    } else {
+        imp_px_ht = ht;
+    }
+    let km = syscall6(9, 0, 4096 + w * (8 * PX_KLN + PX_KTB), 3, 16417, 18446744073709551615, 0);
+    if imp_px_shd != 0 && km <= 18446744073709547520 {
+        imp_px_kmem = km;
+    }
+    return 0;
+}
+
+// The worker of tx k under sender affinity (txs 0..k-1 assigned before
+// it, in order): the worker of the sender's first tx, else the one with
+// the fewest txs so far (the lowest index among equals).
+fn imp_px_assign(k: u64) -> u64 {
+    let s = imp_senders + k * 32;
+    let x = wmul(load64(s) ^ load64(s + 8) ^ load64(s + 12), 11400714819323198485);
+    let i = x >> 47;
+    while 1 fuel PX_HTN {
+        let e = load64(imp_px_ht + 8 * i);
+        if e == 0 {
+            break;
+        }
+        let o = imp_senders + ((e & 4294967295) - 1) * 32;
+        if load64(o) == load64(s) && load64(o + 8) == load64(s + 8) && load64(o + 12) == load64(s + 12) {
+            let w = e >> 32;
+            imp_px_cnt[w] = imp_px_cnt[w] + 1;
+            return w;
+        }
+        i = (i + 1) & (PX_HTN - 1);
+    }
+    let b = 0;
+    let w = 1;
+    while w < imp_px_w fuel PX_MAXW {
+        if imp_px_cnt[w] < imp_px_cnt[b] {
+            b = w;
+        }
+        w = w + 1;
+    }
+    store64(imp_px_ht + 8 * i, (k + 1) | (b << 32));
+    imp_px_cnt[b] = imp_px_cnt[b] + 1;
+    return b;
+}
+
+// Worker w under sender affinity: the senders due among txs w, w + n, ...,
+// then, once every tx's sender is known (byte 52 of its header), its own
+// txs in order, keeping their writes. Header word 64: w + 1, and 256 when
+// the tx wrote to this worker's node state.
+fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+    let reg = imp_px_mem + PX_HDR * IMP_MAX_TX + w * PX_WREG;
+    let k = w;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        if load8(imp_sys + k) == 0 && load8(imp_px_need + k) == 1 {
+            let c0 = imp_px_us();
+            if recover_sender(pv[txs] + k, imp_senders + k * 32) != IF_OK {
+                store64(h, 3);
+            } else {
+                mem_copy(h + 32, imp_senders + k * 32, 20);
+                store64(h + 24, 1);
+            }
+            store64(h + 56, imp_px_us() - c0);
+        }
+        store8(h + 52, 1);
+        k = k + imp_px_w;
+    }
+    exec_par_keep(1);
+    let pos = 0;
+    k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        while load8(h + 52) == 0 fuel 18446744073709551615 {
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        let mine = 0;
+        if load8(imp_sys + k) == 0 && load64(h) != 3 {
+            if load8(imp_px_need + k) == 1 {
+                mem_copy(imp_senders + k * 32, h + 32, 20);
+            }
+            if imp_px_assign(k) == w {
+                mine = 1;
+            }
+        } else if k % imp_px_w == w && load64(h) == 0 {
+            store64(h, 2);
+        }
+        if mine == 1 && load8(imp_skip + k) == 1 {
+            store64(h + 64, w + 1);
+            store64(h, 2);
+            mine = 0;
+        }
+        if mine == 1 {
+            let t = pv[txs] + k;
+            let c1 = imp_px_us();
+            let len = exec_par_run(t, imp_senders + k * 32, env, reg + pos, PX_WREG - pos);
+            let tag = w + 1;
+            if exec_par_stat(5) != 0 {
+                tag = tag | 256;
+            }
+            store64(h + 64, tag);
+            if len != 0 {
+                store64(h + 8, reg + pos - imp_px_mem);
+                store64(h + 16, len);
+                pos = pos + len + imp_px_bloom(h, reg + pos, len, PX_WREG - pos - len);
+            }
+            store64(h + 56, load64(h + 56) | ((imp_px_us() - c1) << 32));
+            if len != 0 {
+                store64(h, 1);
+            } else {
+                store64(h, 2);
+            }
+        }
+        k = k + 1;
+    }
+    imp_px_shard(w, n);
+    syscall6(231, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Worker: the logs bloom of the record at rec (len bytes) right after it
+// (header h byte 54 set), so the committer's receipt copies it: the bytes
+// used (0 when there is no room or the logs do not parse).
+fn imp_px_bloom(h: u64, rec: u64, len: u64, room: u64) -> u64 {
+    if room < 256 {
+        return 0;
+    }
+    let b = rec + len;
+    let i = 0;
+    while i < 256 fuel 32 {
+        store64(b + i, 0);
+        i = i + 8;
+    }
+    let lo = load64(rec + 24);
+    let ll = load64(rec + lo);
+    if ll != 0 && imp_logs_bloom(b, rec + lo + 8, rec + lo + 8 + ll) != 0 {
+        return 0;
+    }
+    store8(h + 54, 1);
+    // the receipt's RLP after its status and cumulative gas (the bloom as a
+    // string, then the log list), 8-byte length first, so the committer
+    // writes only those two (imp_receipt_put)
+    let used = 256;
+    let tl = 260;
+    if ll != 0 {
+        tl = 259 + ll;
+    }
+    let f = 0;
+    if room >= used + 8 + tl + 8 {
+        let q = b + used;
+        store64(q, tl);
+        store8(q + 8, 0xb9);
+        store8(q + 9, 1);
+        store8(q + 10, 0);
+        mem_copy(q + 11, b, 256);
+        if ll == 0 {
+            store8(q + 267, 0xc0);
+        } else {
+            mem_copy(q + 267, rec + lo + 8, ll);
+        }
+        used = used + 8 + (tl + 7) / 8 * 8;
+        f = 2;
+    }
+    let x = exec_par_index(rec, b + used, room - used);
+    if x != 0 {
+        f = f | 1;               // its fast-commit index after them
+    }
+    store8(h + 55, f);
+    return used + x;
+}
+
+// Worker w waits until every worker set its word at km + off to ep.
+fn imp_px_bar(km: u64, off: u64, w: u64, ep: u64) -> u64 {
+    store64(km + off + 8 * w, ep);
+    let v = 0;
+    while v < imp_px_w fuel PX_MAXW {
+        while load64(km + off + 8 * v) != ep fuel 18446744073709551615 {
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        v = v + 1;
+    }
+    return 0;
+}
+
+// Worker w of the sharded commit (see imp_px_kmem), after its n txs.
+fn imp_px_shard(w: u64, n: u64) -> u64 {
+    let km = imp_px_kmem;
+    if km == 0 {
+        return 0;
+    }
+    let nw = imp_px_w;
+    let ep = imp_px_blocks + 1;          // the committer counts this block after the forks
+    let lists = km + 4096;
+    let tabs = lists + nw * 8 * PX_KLN;
+    let lst = lists + w * 8 * PX_KLN;
+    let c = 0;
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        if c <= PX_KLN && load64(h) == 1 && (load64(h + 64) & 255) == w + 1 {
+            c = c + exec_par_wkeys(imp_px_mem + load64(h + 8), lst + 8 * c, PX_KLN - c);
+        }
+        k = k + 1;
+    }
+    store64(km + 8 * w, c);
+    imp_px_bar(km, 256, w, ep);
+    let v = 0;
+    let cnt = 0;
+    while v < nw fuel PX_MAXW {
+        if load64(km + 8 * v) > PX_KLN {
+            return 0;                    // a list overflowed: nothing is marked
+        }
+        let l = lists + v * 8 * PX_KLN;
+        let i = 0;
+        while i < load64(km + 8 * v) fuel PX_KLN {
+            if (load64(l + 8 * i) >> 40) % nw == w {
+                cnt = cnt + 1;
+            }
+            i = i + 1;
+        }
+        v = v + 1;
+    }
+    let cap = 64;
+    while cap < 2 * cnt fuel 64 {
+        cap = cap * 2;
+    }
+    let tab = tabs + w * PX_KTB;
+    exec_par_kinit(tab, cap);
+    v = 0;
+    while v < nw fuel PX_MAXW {
+        let l = lists + v * 8 * PX_KLN;
+        let i = 0;
+        while i < load64(km + 8 * v) fuel PX_KLN {
+            let x = load64(l + 8 * i);
+            if (x >> 40) % nw == w {
+                exec_par_kput(tab, x, v);
+            }
+            i = i + 1;
+        }
+        v = v + 1;
+    }
+    imp_px_bar(km, 512, w, ep);
+    k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        if load64(h) == 1 && (load64(h + 64) & 255) == w + 1 {
+            store8(h + 53, exec_par_cls(imp_px_mem + load64(h + 8), tabs, PX_KTB, nw, w));
+        }
+        k = k + 1;
+    }
     return 0;
 }
 
@@ -1711,6 +2178,9 @@ fn imp_px_init() -> u64 {
 fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL: a killed committer takes its workers
     if_txquiet = 1;
+    if imp_px_aff == 1 {
+        return imp_px_child_aff(w, txs, n, env);
+    }
     let reg = imp_px_mem + PX_HDR * IMP_MAX_TX + w * PX_WREG;
     let pos = 0;
     let k = w;
@@ -1739,7 +2209,7 @@ fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
             } else {
                 store64(h + 8, reg + pos - imp_px_mem);
                 store64(h + 16, len);
-                pos = pos + len;
+                pos = pos + len + imp_px_bloom(h, reg + pos, len, PX_WREG - pos - len);
             }
             store64(h + 56, (c1 - c0) | ((imp_px_us() - c1) << 32));
             if len != 0 {
@@ -1784,6 +2254,9 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
         let h = imp_px_mem + PX_HDR * k;
         store64(h, 0);
         store64(h + 24, 0);
+        store64(h + 48, 0);
+        store64(h + 56, 0);
+        store64(h + 64, 0);
         k = k + 1;
     }
     flush();
@@ -1802,6 +2275,22 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
         w = w + 1;
     }
     imp_px_blocks = imp_px_blocks + 1;
+    if imp_px_aff == 1 && imp_px_nk < imp_px_w {
+        imp_px_stop();           // the assignment counts every worker
+        return 0;
+    }
+    imp_px_dall = 0;
+    imp_px_bad = 0;
+    let j = 0;
+    while j < PX_MAXW fuel PX_MAXW {
+        imp_px_div[j] = 0;
+        j = j + 1;
+    }
+    imp_px_run0 = imp_px_run;
+    imp_px_ndiv0 = imp_px_ndiv;
+    if imp_px_nk > 0 {
+        exec_par_begin(1);
+    }
     return imp_px_nk;
 }
 
@@ -1812,6 +2301,9 @@ fn imp_px_dead(w: u64) -> u64 {
         return 1;
     }
     if syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0) == pid {
+        if (load64(bufaddr(imp_px_st)) & 65535) != 0 {
+            imp_px_bad = 1;      // a signal or an exit code: it stopped short
+        }
         imp_px_pid[w] = 0;
         return 1;
     }
@@ -1831,6 +2323,57 @@ fn imp_px_stop() -> u64 {
         w = w + 1;
     }
     imp_px_nk = 0;
+    exec_par_begin(0);
+    return 0;
+}
+
+// 1 when a worker stopped short (under sender affinity a worker that
+// finished its own txs exits while others still run), or every worker
+// exited.
+fn imp_px_anydead() -> u64 {
+    let w = 0;
+    let live = 0;
+    while w < imp_px_nk fuel PX_MAXW {
+        if imp_px_dead(w) == 0 {
+            live = live + 1;
+        }
+        w = w + 1;
+    }
+    if imp_px_bad == 1 || live == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Worker w kept writes the committer did not take as recorded.
+fn imp_px_leave(w: u64) -> u64 {
+    if imp_px_div[w] == 0 {
+        imp_px_div[w] = 1;
+        imp_px_ndiv = imp_px_ndiv + 1;
+    }
+    return 0;
+}
+
+// The committer leaves out tx k (building): a worker that ran it and kept
+// its writes has left the committer's state.
+fn imp_px_drop(k: u64) -> u64 {
+    if imp_px_aff == 0 {
+        return 0;
+    }
+    let h = imp_px_mem + PX_HDR * k;
+    let i = 0;
+    while load64(h) == 0 fuel 18446744073709551615 {
+        i = i + 1;
+        if (i & 255) == 0 && imp_px_anydead() == 1 && load64(h) == 0 {
+            imp_px_dall = 1;
+            return 0;
+        }
+        syscall6(24, 0, 0, 0, 0, 0, 0);
+    }
+    let tag = load64(h + 64);
+    if tag >= 256 {
+        imp_px_leave((tag & 255) - 1);
+    }
     return 0;
 }
 
@@ -1857,24 +2400,70 @@ fn imp_px_senders(blk: u64) -> u64 {
 }
 
 // Tx k (t) on the committer: its record replayed, else run here.
+// TL_PAR_SHARD=3 (with TL_PAR_TIME): before the committer starts, every
+// record of the block and its sharded-commit mark are in, so par_ser_us is
+// its serial work alone (block import only).
+fn imp_px_waitall(n: u64) -> u64 {
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        let i = 0;
+        while (k % imp_px_w) < imp_px_nk && (load64(h) == 0 || (load64(h) == 1 && imp_px_kmem != 0 && imp_px_aff == 1 && load8(h + 53) == 0)) fuel 18446744073709551615 {
+            i = i + 1;
+            if (i & 255) == 0 && imp_px_anydead() == 1 {
+                return 0;
+            }
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_mem + PX_HDR * k;
-    let w = k % imp_px_w;
+    let mb = imp_px_mem;
+    let w = 0;
+    if imp_px_on == 2 {
+        h = imp_pa_hdr + PX_HDR * (imp_pa_g + k);
+        mb = imp_pa_tab;
+        if imp_px_nk > 0 {
+            w = (imp_pa_g + k) % imp_px_nk;
+        }
+        if load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
+            w = load64(h + 24) - 1;
+        }
+    } else {
+        w = k % imp_px_w;
+    }
     let i = 0;
     let t0 = imp_px_us();
-    while load64(h) == 0 fuel 18446744073709551615 {
+    while imp_px_state(h) == 0 fuel 18446744073709551615 {
         if w >= imp_px_nk {
             break;
         }
         i = i + 1;
-        if (i & 255) == 0 && imp_px_dead(w) == 1 && load64(h) == 0 {
+        if (i & 255) == 0 && imp_px_on == 1 && imp_px_aff == 1 && imp_px_anydead() == 1 && imp_px_state(h) == 0 {
+            imp_px_dall = 1;
+            break;
+        }
+        if (i & 255) == 0 && (imp_px_on != 1 || imp_px_aff == 0) && imp_px_dead(w) == 1 && imp_px_state(h) == 0 {
             break;
         }
         syscall6(24, 0, 0, 0, 0, 0, 0);
     }
-    let st = load64(h);
+    let st = imp_px_state(h);
+    let tag = 0;
+    if imp_px_on == 1 {
+        tag = load64(h + 64);
+    }
+    let full = imp_px_dall;
+    if imp_px_aff == 1 && (tag & 255) != 0 {
+        w = (tag & 255) - 1;
+        full = full | imp_px_div[w];
+    }
     if load8(imp_px_need + k) == 1 {
-        if st != 3 && load64(h + 24) == 1 {
+        if st != 0 && st != 3 && load64(h + 24) != 0 {
             mem_copy(imp_senders + k * 32, h + 32, 20);
         } else if recover_sender(t, imp_senders + k * 32) != IF_OK {
             return IF_UNAVAILABLE;       // imp_execute recovers it again and reports it
@@ -1886,17 +2475,52 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     imp_px_wr = imp_px_wr + (load64(h + 56) & 4294967295);
     imp_px_wx = imp_px_wx + (load64(h + 56) >> 32);
     if st == 1 {
-        let r = exec_par_commit(imp_px_mem + load64(h + 8), env);
+        exec_par_full(full);
+        let j = 0;
+        let tm0 = imp_px_us();
+        while imp_px_on == 1 && imp_px_shd >= 2 && imp_px_kmem != 0 && imp_px_aff == 1 && load8(h + 53) == 0 fuel 18446744073709551615 {
+            j = j + 1;
+            if (j & 255) == 0 && imp_px_anydead() == 1 && load8(h + 53) == 0 {
+                break;
+            }
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        if tm0 != 0 {
+            let tm1 = imp_px_us();
+            imp_px_tm = imp_px_tm + tm1 - tm0;
+            t1 = tm1;
+        }
+        if imp_px_on == 1 && full == 0 && imp_px_aff == 1 && load8(h + 53) == 1 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 {
+            exec_par_fast(1);            // sharded commit: no other worker wrote its reads
+            if (load8(h + 55) & 1) == 1 {
+                let fx = imp_px_mem + load64(h + 8) + load64(h + 16) + 256;
+                if (load8(h + 55) & 2) != 0 {
+                    fx = fx + 8 + (load64(fx) + 7) / 8 * 8;
+                }
+                exec_par_fidx(fx);
+            }
+            imp_px_nfast = imp_px_nfast + 1;
+        }
+        let r = exec_par_commit(mb + load64(h + 8), env);
         let t2 = imp_px_us();
         imp_px_tc = imp_px_tc + t2 - t1;
         t1 = t2;
         if r == IF_OK {
             imp_px_rep = imp_px_rep + 1;
+            if imp_px_on == 1 && load8(h + 54) == 1 {
+                imp_px_rb = imp_px_mem + load64(h + 8) + load64(h + 16);
+                if (load8(h + 55) & 2) != 0 {
+                    imp_px_rt = imp_px_rb + 256;
+                }
+            }
             return IF_OK;
         }
         if r == IF_UNAVAILABLE {
             return r;
         }
+    }
+    if tag >= 256 {
+        imp_px_leave(w);
     }
     exec_par_sync();
     imp_px_run = imp_px_run + 1;
@@ -1935,8 +2559,15 @@ fn imp_execute1(blk: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && imp_build == 0 && n >= imp_px_min && if_par_veto == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1) && n >= imp_px_min && if_par_veto == 0 {
         imp_px_on = 1;
+    }
+    if imp_pa_on == 1 {
+        imp_pa_n = n;
+        imp_px_on = 0;
+        if imp_build == 0 && if_par_veto == 0 && imp_pa_g + n <= imp_pa_cap {
+            imp_px_on = 2;
+        }
     }
     let k = 0;
     while k < n fuel IMP_MAX_TX {
@@ -1948,7 +2579,7 @@ fn imp_execute1(blk: u64) -> u64 {
         if hinted == 1 && load8(imp_hint + k * 21) == 0 {
             mem_copy(imp_senders + k * 32, imp_hint + k * 21 + 1, 20);
             imp_hinted = imp_hinted + 1;
-        } else if imp_px_on == 1 && load8(imp_sys + k) == 0 {
+        } else if imp_px_on != 0 && load8(imp_sys + k) == 0 {
             store8(imp_px_need + k, 1);  // a worker recovers it
         } else {
             s = recover_sender(t0, imp_senders + k * 32);
@@ -1965,6 +2596,7 @@ fn imp_execute1(blk: u64) -> u64 {
         }
         k = k + 1;
     }
+    imp_st_mark(ST_SND);
     imp_exec_reached = 1;
     let pe = imp_pre_execution(blk);
     if pe != 0 {
@@ -2035,9 +2667,18 @@ fn imp_execute1(blk: u64) -> u64 {
             return se;
         }
     }
+    imp_st_mark(ST_PRE);
     let seen_sys = 0;
     let kk = 0;                  // the receipt's index (k less the skipped)
     let ran = 0;
+    let lt0 = 0;
+    let lw0 = imp_px_tw + imp_px_tm;
+    if imp_px_on == 1 && imp_px_tim != 0 {
+        if imp_px_shd == 3 {
+            imp_px_waitall(n);
+        }
+        lt0 = imp_px_clkc();
+    }
     k = 0;
     while k < n fuel IMP_MAX_TX {
         let t = pv[txs] + k;
@@ -2084,6 +2725,9 @@ fn imp_execute1(blk: u64) -> u64 {
                 let nk = fld(pv[t], T_NONCE_KEY);
                 if pl[nk] == 32 && load8(po[nk]) == SUBBLOCK_NONCE_PREFIX {
                     if skipping == 1 {
+                        if imp_px_on == 1 {
+                            imp_px_drop(k);
+                        }
                         imp_skip_tx(k);
                         k = k + 1;
                         continue;
@@ -2107,7 +2751,7 @@ fn imp_execute1(blk: u64) -> u64 {
                 k = k + 1;
                 continue;
             }
-            if imp_px_on == 1 {
+            if imp_px_on != 0 {
                 s = imp_px_exec(k, t, env);
             } else {
                 s = exec_tx(t, imp_senders + k * 32, env);
@@ -2130,7 +2774,14 @@ fn imp_execute1(blk: u64) -> u64 {
             imp_lanes_tx(load8(imp_pay + k), if_gas_used);
         }
         imp_gas_sum = imp_gas_sum + if_gas_used;
+        let rt0 = 0;
+        if lt0 != 0 {
+            rt0 = imp_px_us();
+        }
         let e = imp_receipt_put(t, kk, imp_gas_sum);
+        if rt0 != 0 {
+            imp_px_trc = imp_px_trc + imp_px_us() - rt0;
+        }
         if e != 0 {
             return e;
         }
@@ -2140,6 +2791,10 @@ fn imp_execute1(blk: u64) -> u64 {
         kk = kk + 1;
         k = k + 1;
     }
+    if lt0 != 0 {
+        imp_px_ts = imp_px_ts + imp_px_clkc() - lt0 - (imp_px_tw + imp_px_tm - lw0);
+    }
+    imp_st_mark(ST_EXEC);
     let le = imp_lanes_end(hf, seen_sys);
     if le != 0 {
         return le;
@@ -2155,6 +2810,11 @@ fn imp_execute1(blk: u64) -> u64 {
         return U_EXEC;           // BLOCKHASH of a block the ring lacks
     }
     imp_exec_reached = 2;
+    let r0 = 0;
+    if imp_px_on == 1 {
+        r0 = imp_px_clk();
+    }
+    imp_st_mark(ST_END);
     if imp_build == 1 {
         imp_b_gas = imp_gas_sum;
         imp_trie_open = 0;
@@ -2163,6 +2823,9 @@ fn imp_execute1(blk: u64) -> u64 {
         }
         if state_root(imp_root) != IF_OK {
             return U_STATE_ROOT;
+        }
+        if r0 != 0 {
+            imp_px_troot = imp_px_troot + imp_px_clk() - r0;
         }
         return 0;
     }
@@ -2185,9 +2848,14 @@ fn imp_execute1(blk: u64) -> u64 {
         return 0;
     }
     imp_root_deferred = 0;
+    imp_st_mark(ST_RROOT);
     if state_root(imp_root) != IF_OK {
         return U_STATE_ROOT;
     }
+    if r0 != 0 {
+        imp_px_troot = imp_px_troot + imp_px_clk() - r0;
+    }
+    imp_st_mark(ST_SROOT);
     if mem_eq(imp_root, po[fld(inner, I_STATE_ROOT)], 32) == 0 {
         return E_STATE_ROOT;
     }
@@ -2289,7 +2957,7 @@ fn imp_genesis_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
 }
 
 // Leading zero bytes of a 32-byte word dropped (an RLP integer's bytes).
-fn imp_trim32(a: u64) -> u64 {
+@total @span(a, 32) fn imp_trim32(a: u64) -> u64 {
     let i = 0;
     while i < 32 && load8(a + i) == 0 fuel 32 {
         i = i + 1;

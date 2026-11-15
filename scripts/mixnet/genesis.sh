@@ -23,12 +23,18 @@
 #                 written to genesis config.epochLength
 #   ACCOUNTS=10   funded mnemonic accounts (validator i's onchain address
 #                 is account i, i >= 1; account 0 is the validator admin)
+#   GAS_LIMIT=    genesis block gas limit (empty: xtask default
+#                 500000000); every later block keeps its parent's, in
+#                 tempo (no --builder.gaslimit) and tl alike. The general
+#                 (non-payment) limit stays 30M from T1; payments get the
+#                 rest. scripts/mixnet/profile.sh sets it on an existing
+#                 localnet
 #   TAG=tempo/v1.18.3   tempoxyz/tempo tag to build xtask from (box)
 #   CACHE=~/xtask-cache       where box keeps the source and build
 set -eu
 NV=${NV:-5}; BASE=${BASE:-8000}; SEED=${SEED:-1}; HF=${HF:-T13}
 EPOCH=${EPOCH:-}; ACCOUNTS=${ACCOUNTS:-10}; TAG=${TAG:-tempo/v1.18.3}
-CACHE=${CACHE:-${HOME:-/tmp}/xtask-cache}
+GAS_LIMIT=${GAS_LIMIT:-}; CACHE=${CACHE:-${HOME:-/tmp}/xtask-cache}
 
 validators() {
   v=""; i=0
@@ -40,8 +46,9 @@ gen() { # gen XTASK DIR
   set -- "$1" "$2" --accounts "$ACCOUNTS" --validators "$(validators)" --seed "$SEED" --hardfork "$HF" --force
   x=$1; o=$2; shift 2
   [ -n "$EPOCH" ] && set -- "$@" --epoch-length "$EPOCH"
+  [ -n "$GAS_LIMIT" ] && set -- "$@" --gas-limit "$GAS_LIMIT"
   "$x" generate-localnet -o "$o" "$@" > "$o.cmds" 2>&1 || { cat "$o.cmds" >&2; return 1; }
-  if command -v jq > /dev/null; then jq -c "{chainId: .config.chainId, epochLength: .config.epochLength, extraDataBytes: ((.extraData | length) / 2 - 1)}" "$o/genesis.json"; else grep -m2 -e '"chainId"' -e '"epochLength"' "$o/genesis.json"; fi
+  if command -v jq > /dev/null; then jq -c "{chainId: .config.chainId, epochLength: .config.epochLength, gasLimit: .gasLimit, extraDataBytes: ((.extraData | length) / 2 - 1)}" "$o/genesis.json"; else grep -m2 -e '"chainId"' -e '"epochLength"' "$o/genesis.json"; fi
 }
 
 case ${1:-} in
@@ -59,7 +66,7 @@ box)
       VERGEN_GIT_DIRTY=false VERGEN_IDEMPOTENT=1 cargo build --release -q -p tempo-xtask)
   fi
   W=$(mktemp -d)
-  echo "PARAMS TAG=$TAG NV=$NV BASE=$BASE SEED=$SEED HF=$HF EPOCH=${EPOCH:-default} ACCOUNTS=$ACCOUNTS"
+  echo "PARAMS TAG=$TAG NV=$NV BASE=$BASE SEED=$SEED HF=$HF EPOCH=${EPOCH:-default} ACCOUNTS=$ACCOUNTS GAS_LIMIT=${GAS_LIMIT:-default}"
   gen "$S/target/release/tempo-xtask" "$W/localnet"
   tar -C "$W" -czf "$W/l.tgz" localnet
   echo "SIZE $(wc -c < "$W/l.tgz") SHA $(sha256sum "$W/l.tgz" | cut -c1-64)"
@@ -80,7 +87,7 @@ decode)
   tar -xz -C "$T" -f "$T/l.tgz"
   rm -rf "$3"; mkdir -p "$(dirname "$3")"; mv "$T/localnet" "$3"; rm -rf "$T"
   ls "$3"
-  jq -c '{chainId: .config.chainId, epochLength: .config.epochLength}' "$3/genesis.json"
+  jq -c '{chainId: .config.chainId, epochLength: .config.epochLength, gasLimit: .gasLimit}' "$3/genesis.json"
   ;;
-*) sed -n '2,30p' "$0" >&2; exit 2 ;;
+*) sed -n '2,36p' "$0" >&2; exit 2 ;;
 esac

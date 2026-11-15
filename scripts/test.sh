@@ -73,7 +73,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl gen.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/units.tl tl0c/effects.tl tl0c/checked.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/effects.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -572,8 +572,10 @@ fi
 # replaying pinned blocks against a stand-in RPC (replaybox); soak.sh's
 # fault scheduler on a virtual clock and fault.sh's connection matcher
 # (mixnet); the validator mempool's hash tables against a scan (mempool);
-# in-block parallel execution (TL_PAR) against the sequential import (par).
-for g in ca chan devnet dkg fee fin keychain mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_pool rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
+# in-block parallel execution (TL_PAR) against the sequential import (par);
+# random transaction streams built by the tl builder and imported
+# sequentially and under TL_PAR (difffuzz: 6 seeds, 48 with TL_HEAVY=1).
+for g in ca chan devnet difffuzz dkg fee fin keychain mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_pool rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;

@@ -35,7 +35,7 @@ var ra_has_first: u64;
 var ra_ai: u64;              // AL_AMAX u64: address indices, sorted
 var ra_ki: u64;              // AL_KMAX u64: key indices, sorted by (address, key)
 
-fn ra_cmp(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) @pre(n <= 32) fn ra_cmp(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
         let x = load8(a + i);

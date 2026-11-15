@@ -75,7 +75,7 @@ fn dp_fee_before() -> u64 {
     return 0;
 }
 
-fn w_le64(a: u64, v: u64) -> u64 {
+@total fn w_le64(a: u64, v: u64) -> u64 {
     return w_fits64(a) && w_low64(a) <= v;
 }
 
@@ -146,7 +146,7 @@ fn df_resolve(maxw: u64) -> u64 {
 
 // The fee Transfer(payer, fee manager, actual) log handler.tl appends to
 // the receipt (hd_logs_build) after the tx's own logs.
-fn dp_fee_logs() -> u64 {
+@total fn dp_fee_logs() -> u64 {
     if dp_tempo == TEMPO_NONE {
         return 0;
     }

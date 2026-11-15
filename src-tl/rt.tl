@@ -3,7 +3,7 @@
 // files it is given (tlc build0 rt.tl lex.tl ... -o out), so this file is
 // the first of each build.
 
-const MAX_SRC = 4194304;
+const MAX_SRC = 16777216;
 const OUT_CAP = 65536;
 const STEPS = 4194304;
 
@@ -17,7 +17,7 @@ var n_out: u64;
 // non-blocking (a shared pipe or terminal), after poll waits until fd is
 // ready (events 1 for reading, 4 for writing).
 var rt_pfd: [u8; 8];
-fn rt_retry(r: u64, fd: u64, events: u64) -> u64 {
+@trusted("raw poll(2) on an 8-byte pollfd buffer this function owns") fn rt_retry(r: u64, fd: u64, events: u64) -> u64 {
     if r == wsub(0, 4) {
         return 1;
     }
@@ -31,7 +31,7 @@ fn rt_retry(r: u64, fd: u64, events: u64) -> u64 {
 
 // Write out[0..n_out] to stdout, looping on short writes, EINTR and EAGAIN;
 // exits 2 on any other error.
-fn flush() -> u64 {
+@trusted("raw write(2) of out[0..n_out], n_out <= OUT_CAP") fn flush() -> u64 {
     let k = 0;
     while k < n_out fuel 1073741824 {
         let r = write(1, out, k, n_out - k);
@@ -47,25 +47,40 @@ fn flush() -> u64 {
     return 0;
 }
 
-fn put(c: u64) -> u64 {
-    if n_out == OUT_CAP {
+@total fn put(c: u64) -> u64 {
+    let i = n_out;
+    if i >= OUT_CAP {
         flush();
+        out[0] = c & 255;
+        n_out = 1;
+        return 0;
     }
-    out[n_out] = c;
-    n_out = n_out + 1;
+    out[i] = c & 255;
+    n_out = i + 1;
     return 0;
 }
 
 // v in decimal; a loop rather than recursion, so callers keep a finite
 // cost bound (tl0c/safety.tl).
-fn put_num(v: u64) -> u64 {
-    let p = 1;
-    while v / p >= 10 fuel 19 {
-        p = p * 10;
+var rt_nd: [u8; 20];
+@total fn put_num(v: u64) -> u64 {
+    let n = 0;
+    let x = v;
+    while n < 20 fuel 20 {
+        rt_nd[19 - n] = '0' + x % 10;
+        n = n + 1;
+        x = x / 10;
+        if x == 0 {
+            break;
+        }
     }
-    while p > 0 fuel 20 {
-        put('0' + v / p % 10);
-        p = p / 10;
+    if n > 20 {
+        return 0;
+    }
+    let i = 20 - n;
+    while i < 20 fuel 20 {
+        put(rt_nd[i]);
+        i = i + 1;
     }
     return 0;
 }

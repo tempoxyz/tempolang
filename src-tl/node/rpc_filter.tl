@@ -113,7 +113,7 @@ fn flt_rand() -> u64 {
     return rs_head;
 }
 
-fn flt_nibc(d: u64) -> u64 {
+@total @pre(d <= 15) fn flt_nibc(d: u64) -> u64 {
     if d < 10 {
         return '0' + d;
     }

@@ -142,7 +142,7 @@ fn put_word(w: u64) -> u64 {
     return 0;
 }
 
-fn put_s(a: u64, b: u64, c: u64, d: u64) -> u64 {
+@total fn put_s(a: u64, b: u64, c: u64, d: u64) -> u64 {
     // up to 4 bytes, 0 ends early
     if a != 0 { put(a); }
     if b != 0 { put(b); }
@@ -168,7 +168,7 @@ const SM_AUTHS = 12;
 const SM_ROOT = 13;
 const SM_LOGS = 14;
 
-fn st_msg(k: u64) -> u64 {
+@total fn st_msg(k: u64) -> u64 {
     let i = 0;
     let n = 0;
     while i < 512 fuel 600 {
@@ -177,7 +177,7 @@ fn st_msg(k: u64) -> u64 {
             break;
         }
         if c == '|' {
-            n = n + 1;
+            n = wadd(n, 1);
         } else if n == k {
             put(c);
         }
@@ -241,7 +241,7 @@ fn st_head(kind: u64) -> u64 {
     return 0;
 }
 
-fn st_end() -> u64 {
+@total fn st_end() -> u64 {
     put('\n');
     flush();
     return 0;
@@ -259,7 +259,7 @@ fn st_fail_at(a: u64, m: u64) -> u64 {
     return 1;
 }
 
-fn st_got_want_num(got: u64, want: u64) -> u64 {
+@total fn st_got_want_num(got: u64, want: u64) -> u64 {
     put_s(' ', 'g', 'o', 't');
     put(' ');
     put_num(got);

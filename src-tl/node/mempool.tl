@@ -63,6 +63,14 @@ var mp_skip: u64;                 // dropping the rest of an overlong line
 var mp_tx: u64;                   // MP_MAXTX scratch
 var mp_hh: u64;                   // 32 scratch
 var mp_now: u64;
+// TL_TRACE (val_glue sets mp_tr from the environment; 0: off, one compare
+// per transaction): of the transactions whose hash's first byte has its low
+// mp_tr bits clear, "TA <hash's first 8 bytes> <unix us>" when admitted and
+// "TC <hash> <block number (mp_tr_num)> <unix us>" when a committed block
+// includes it (scripts/mixnet/trace.sh joins them).
+var mp_tr: u64;
+var mp_tr_num: u64;
+var mp_trts: [u8; 16];
 
 // Counters (val_glue's stats line, the drivers' summaries).
 var mp_n_in: u64;                 // added
@@ -312,7 +320,37 @@ fn mp_add(p: u64, n: u64) -> u64 {
     mp_ix_put(s);
     mp_live = mp_live + 1;
     mp_n_in = mp_n_in + 1;
+    if mp_tr != 0 {
+        mp_tr_tx('A', mp_hh);
+    }
     return 1;
+}
+
+fn mp_tr_us() -> u64 {
+    syscall6(228, 0, bufaddr(mp_trts), 0, 0, 0, 0);
+    return load64(bufaddr(mp_trts)) * 1000000 + load64(bufaddr(mp_trts) + 8) / 1000;
+}
+
+fn mp_tr_tx(tag: u64, h32: u64) -> u64 {
+    if (load8(h32) & ((1 << mp_tr) - 1)) != 0 {
+        return 0;
+    }
+    put('T');
+    put(tag);
+    put(' ');
+    let i = 0;
+    while i < 8 fuel 8 {
+        put_hex_byte(load8(h32 + i));
+        i = i + 1;
+    }
+    if tag == 'C' {
+        put(' ');
+        put_num(mp_tr_num);
+    }
+    put(' ');
+    put_num(mp_tr_us());
+    put(10);
+    return 0;
 }
 
 @total fn mp_hexv(c: u64) -> u64 {
@@ -386,11 +424,13 @@ fn mp_expire(now: u64) -> u64 {
 }
 
 // Reads what the source has (never blocks); returns the entries added.
+// The clock moves without a source too: gossip, devp2p and RPC entries
+// take their arrival time from it (mp_t).
 fn mp_poll(now: u64) -> u64 {
+    mp_now = now;
     if mp_fd == 0 {
         return 0;
     }
-    mp_now = now;
     let added = 0;
     while 1 fuel 4096 {
         let r = syscall6(0, mp_fd, mp_lb + mp_ll, MP_LB - mp_ll, 0, 0, 0);
@@ -442,6 +482,9 @@ fn mp_poll(now: u64) -> u64 {
         enc_init();
         enc_tx_2718(pv[txs] + k);
         keccak256(wb, wp, mp_hh);
+        if mp_tr != 0 {
+            mp_tr_tx('C', mp_hh);
+        }
         mp_include(mp_hh);
         k = k + 1;
     }

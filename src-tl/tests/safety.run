@@ -28,6 +28,8 @@
 !1 check0 < tests/safety/reject_total_div.tl => tests/safety/reject_total_div.report
 !1 build0 < tests/safety/reject_total_index.tl => tests/safety/reject_total_index.out
 !1 check0 < tests/safety/reject_total_index.tl => tests/safety/reject_total_index.report
+!1 build0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.out
+!1 check0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.report
 !1 build0 < tests/safety/reject_total_recursive.tl => tests/safety/reject_total_recursive.out
 !1 check0 < tests/safety/reject_total_recursive.tl => tests/safety/reject_total_recursive.report
 !1 build0 < tests/safety/reject_total_underflow.tl => tests/safety/reject_total_underflow.out
@@ -38,6 +40,34 @@ build0 < tests/safety/ok_attr.tl
 check0 < tests/safety/ok_attr.tl => tests/safety/ok_attr.report
 build0 < tests/safety/ok_bound_iterative.tl
 check0 < tests/safety/ok_bound_iterative.tl => tests/safety/ok_bound_iterative.report
+build0 < tests/safety/ok_ne_exact.tl
+check0 < tests/safety/ok_ne_exact.tl => tests/safety/ok_ne_exact.report
+!1 build0 < tests/safety/reject_rel_assigned.tl => tests/safety/reject_rel_assigned.out
+!1 check0 < tests/safety/reject_rel_assigned.tl => tests/safety/reject_rel_assigned.report
+!1 build0 < tests/safety/reject_not_ident.tl => tests/safety/reject_not_ident.out
+!1 check0 < tests/safety/reject_not_ident.tl => tests/safety/reject_not_ident.report
+!1 build0 < tests/safety/reject_rel_strict.tl => tests/safety/reject_rel_strict.out
+!1 check0 < tests/safety/reject_rel_strict.tl => tests/safety/reject_rel_strict.report
+!1 build0 < tests/safety/reject_flip_le.tl => tests/safety/reject_flip_le.out
+!1 check0 < tests/safety/reject_flip_le.tl => tests/safety/reject_flip_le.report
+!1 build0 < tests/safety/reject_flip_le_index.tl => tests/safety/reject_flip_le_index.out
+!1 check0 < tests/safety/reject_flip_le_index.tl => tests/safety/reject_flip_le_index.report
+build0 < tests/safety/ok_cond_shapes.tl
+check0 < tests/safety/ok_cond_shapes.tl => tests/safety/ok_cond_shapes.report
+!1 build0 < tests/safety/reject_pre_lt.tl => tests/safety/reject_pre_lt.out
+!1 check0 < tests/safety/reject_pre_lt.tl => tests/safety/reject_pre_lt.report
+!1 build0 < tests/safety/reject_pre_gt.tl => tests/safety/reject_pre_gt.out
+!1 check0 < tests/safety/reject_pre_gt.tl => tests/safety/reject_pre_gt.report
+!1 build0 < tests/safety/reject_pre_eq.tl => tests/safety/reject_pre_eq.out
+!1 check0 < tests/safety/reject_pre_eq.tl => tests/safety/reject_pre_eq.report
+!1 build0 < tests/safety/reject_pre_ne.tl => tests/safety/reject_pre_ne.out
+!1 check0 < tests/safety/reject_pre_ne.tl => tests/safety/reject_pre_ne.report
+!1 build0 < tests/safety/reject_pre_rel.tl => tests/safety/reject_pre_rel.out
+!1 check0 < tests/safety/reject_pre_rel.tl => tests/safety/reject_pre_rel.report
+!1 build0 < tests/safety/reject_mod_equal.tl => tests/safety/reject_mod_equal.out
+!1 check0 < tests/safety/reject_mod_equal.tl => tests/safety/reject_mod_equal.report
+build0 < tests/safety/ok_pre_shapes.tl
+check0 < tests/safety/ok_pre_shapes.tl => tests/safety/ok_pre_shapes.report
 build0 < tests/safety/ok_full.tl
 check0 < tests/safety/ok_full.tl => tests/safety/ok_full.report
 build0 < tests/safety/ok_proposer.tl
@@ -116,3 +146,25 @@ check0 < tests/safety/ok_cap_mempool_final.tl => tests/safety/ok_cap_mempool_fin
 check0 < tests/safety/ok_cap_reack.tl => tests/safety/ok_cap_reack.report
 build0 < tests/safety/ok_cap_mempool_final.tl
 build0 < tests/safety/ok_cap_reack.tl
+# Region facts (tl0c/region.tl): raw sites through parameters, global
+# arrays and arena blocks proven with no attribute; a call passing a short
+# region is 65. Inference: check0 reports a @legacy file's provable functions.
+!1 build0 < tests/safety/reject_region.tl => tests/safety/reject_region.out
+!1 check0 < tests/safety/reject_region.tl => tests/safety/reject_region.report
+build0 < tests/safety/ok_region.tl
+check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
+# Typed spans (@span(p, n), tl0c/region.tl): an access past the span, a
+# caller's too-short buffer and a too-weak guard are 65, a moved span
+# parameter 60.
+!1 build0 < tests/safety/reject_span_past.tl => tests/safety/reject_span_past.out
+!1 check0 < tests/safety/reject_span_past.tl => tests/safety/reject_span_past.report
+!1 build0 < tests/safety/reject_span_short.tl => tests/safety/reject_span_short.out
+!1 check0 < tests/safety/reject_span_short.tl => tests/safety/reject_span_short.report
+!1 build0 < tests/safety/reject_span_guard.tl => tests/safety/reject_span_guard.out
+!1 check0 < tests/safety/reject_span_guard.tl => tests/safety/reject_span_guard.report
+!1 build0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.out
+!1 check0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.report
+build0 < tests/safety/ok_span.tl
+check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
+build0 < tests/safety/ok_infer.tl
+check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report

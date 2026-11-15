@@ -624,7 +624,7 @@ fn witness_node(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn ws_is_zero(p: u64, n: u64) -> u64 {
+@total @span(p, n) @pre(n <= 64) fn ws_is_zero(p: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         if load8(p + i) != 0 {
@@ -1046,7 +1046,7 @@ fn ws_root(out32: u64) -> u64 {
 }
 
 
-fn ws_hex(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 64) fn ws_hex(p: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         let b = load8(p + i);

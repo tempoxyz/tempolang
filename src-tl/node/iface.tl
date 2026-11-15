@@ -64,7 +64,20 @@ var if_logs_len: u64;
 // exec_par_commit(rec, env) -> IF_OK after replaying a record whose reads
 // still hold (if_success, if_gas_used and if_logs set as exec_tx would),
 // IF_INVALID when one does not (nothing written), IF_UNAVAILABLE when a
-// write failed; and exec_par_sync() before it runs exec itself.
+// write failed; exec_par_sync() before it runs exec itself; and
+// exec_par_begin(1) once the workers forked, exec_par_begin(0) after the
+// block (from then to there it notes every node write, so a record's read
+// of a key no tx of the block wrote needs no check). Sender affinity:
+// exec_par_keep(1) in a worker keeps its txs' writes in its own state;
+// exec_par_full(1) before a commit checks every read of that record.
+// Sharded commit: exec_par_wkeys(rec, out, cap) lists a record's written
+// keys, exec_par_kinit(tab, cap) / exec_par_kput(tab, key, w) build an
+// owner table part, exec_par_cls(rec, tabs, stride, n, w) -> 1 when no other
+// worker wrote a key the record reads (2 else), and exec_par_fast(1) before
+// a commit checks only that record's delta-window slots;
+// exec_par_index(rec, out, room) in the worker writes the record's
+// fast-commit index (its delta-window reads' and first write's offsets),
+// exec_par_fidx(index) hands it to the committer with exec_par_fast(1).
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture): no workers
 
 

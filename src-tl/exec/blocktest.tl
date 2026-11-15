@@ -210,7 +210,7 @@ fn bt_names_init() -> u64 {
     return 0;
 }
 
-fn bt_msg(k: u64) -> u64 {
+@total fn bt_msg(k: u64) -> u64 {
     let i = 0;
     let n = 0;
     while i < 640 fuel 700 {
@@ -219,7 +219,7 @@ fn bt_msg(k: u64) -> u64 {
             break;
         }
         if c == '|' {
-            n = n + 1;
+            n = wadd(n, 1);
         } else if n == k {
             put(c);
         }
@@ -1485,7 +1485,7 @@ fn bt_fail_line(blk: u64, e: u64) -> u64 {
         put_num(bt_errn);
     }
     st_end();
-    bt_fail = bt_fail + 1;
+    bt_fail = wadd(bt_fail, 1);
     return 0;
 }
 

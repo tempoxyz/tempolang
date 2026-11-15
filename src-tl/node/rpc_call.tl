@@ -134,7 +134,7 @@ fn rc_tw(k: u64) -> u64 {
     return rc_w + 32 * k;
 }
 
-fn rc_zero(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 1048576) fn rc_zero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
         store8(a + i, 0);
@@ -174,7 +174,7 @@ fn rc_m_lit(s: u64) -> u64 {
     return 0;
 }
 
-fn rc_m_bytes(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 16777216) fn rc_m_bytes(p: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 16777216 {
         rc_m_b(load8(p + i));
@@ -243,7 +243,7 @@ fn rc_m_nib(d: u64) -> u64 {
     return rc_m_b('a' + d - 10);
 }
 
-fn rc_m_hex(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 65536) fn rc_m_hex(p: u64, n: u64) -> u64 {
     rc_m_b('0');
     rc_m_b('x');
     let i = 0;
@@ -1484,7 +1484,7 @@ fn rc_m_item(p: u64, k: u64) -> u64 {
 }
 
 // Rust Debug of a str.
-fn rc_m_dbg_str(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 65536) fn rc_m_dbg_str(p: u64, n: u64) -> u64 {
     rc_m_b('"');
     let i = 0;
     while i < n fuel 65536 {

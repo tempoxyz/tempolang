@@ -9,3 +9,4 @@ deep $B 0xdee80000 2000 $B/tlc
 lgarble $B 0x16a10000 20000 $B/tlc
 mutate $B 0x3a7c0000 100000 $B/tlc tests/tl0/*.tl
 mutate $B 0x3a7d0000 3000 $B/tlc src-tl/tlc.files src-tl/tests/fuzz_tlc.files src-tl/tests/dst.files
+sound $B 0x50d10000 10000 $B/tlc

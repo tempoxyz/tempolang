@@ -79,8 +79,10 @@ while read -r i k s; do
 done < $D/slots.txt
 # tx NAME: txs.txt's transaction NAME into every validator's mempool
 tx() { x=$(awk -v n="$1" '$1 == n { print $2 }' $D/txs.txt); for i in $ALL; do echo "T $x" >> "$OUT/m$i"; done; }
+# slot 2 runs with TL_TRACE=1 (scripts/mixnet/trace.sh's stage lines), the rest without
 start() {
-  "$V" "8${1}00" "$(cat "$OUT/key$1")" "$(cat "$OUT/sharearg$1")" "$OUT/genesis.json" 1000 "$OUT/j$1" 2000 0 < "$OUT/in$1" >> "$OUT/o$1" 2>> "$OUT/e$1" &
+  tr=0; [ "$1" != 2 ] || tr=1
+  TL_TRACE=$tr "$V" "8${1}00" "$(cat "$OUT/key$1")" "$(cat "$OUT/sharearg$1")" "$OUT/genesis.json" 1000 "$OUT/j$1" 2000 0 < "$OUT/in$1" >> "$OUT/o$1" 2>> "$OUT/e$1" &
   eval "P$1=$!"; PIDS="$PIDS $!"
 }
 # the highest finalized height of slot $1 (F <view> <digest>[ *] n=<height> w=<ms>;
@@ -147,6 +149,10 @@ bad=$(disagree); [ "$bad" = 0 ] && echo "digests agree: ok" || { echo "digests a
 # every F line whole: nothing printed while a block commits lands in it
 nf=$(cat "$OUT"/o* | grep '^F' | grep -cvE '^F [0-9]+ [0-9a-f]{64}( \*)?( n=[0-9]+| pend| fail=[0-9]+) w=[0-9]{13}$' || :)
 [ "$nf" = 0 ] && echo "F lines whole: ok" || { echo "F lines whole: FAIL ($nf)"; fail=1; }
+# TL_TRACE: slot 2 logged every stage (build, proposal, verify, votes,
+# finalization, commit) and its committed transactions; slot 3 nothing
+tb=$(awk '$1 == "TB" && length($4) == 16 { e[$2] = 1 } END { print e["b"] + e["p"] + e["v"] + e["w"] + e["n"] + e["k"] + e["f"] + e["c"] }' "$OUT/o2")
+[ "$tb" = 8 ] && ! grep -q '^T[ABC] ' "$OUT/o3" && echo "TL_TRACE stage lines: ok" || { echo "TL_TRACE stage lines: FAIL ($tb of 8 kinds)"; fail=1; }
 echo "tlnet: finalized $(low)..$(high), disagreements $bad" >&2
 [ $fail = 0 ] && echo "tlnet: ok" || { echo "tlnet: FAIL"; [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o* "$OUT"/e? "$OUT"/j? "$OUT"/j?.blocks "$OUT"/m? "$KEEP"/ 2> /dev/null || :; }; }
 exit $fail

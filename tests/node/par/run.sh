@@ -8,11 +8,28 @@
 #     and TL_PAR=3, TL_PAR_MIN=1 (every block with transactions goes
 #     through the forked workers and the in-order committer): every blk
 #     line (less its timings) identical, all_ok=1201, and par_rep>0
-#     (records committed from the workers, not only reruns).
+#     (records committed from the workers, not only reruns) and
+#     par_skip>0 (reads of keys no tx of the block wrote went unchecked).
+#     With TL_PAR=4 TL_PAR_SHARD=2 (sharded commit, the committer waiting
+#     for the workers' marks) the same, with par_fast>0; TL_PAR_CANARY=4
+#     (every record marked as reading only its worker's keys) must break
+#     the chain.
 #  2. canary TL_PAR_CANARY=1: the committer accepts every record without
 #     checking its reads; it must break the chain (all_ok < 1201), so the
 #     checks in 1 are what keeps the parallel import correct.
+#     Under sender affinity (the default) and with TL_PAR_AFF=0 (round
+#     robin, workers on the block's state only).
 #  3. tests/node/run.sh with TL_PAR=2 TL_PAR_MIN=1 (expected.txt unchanged).
+#  4. cross-block TL_PARX (exec/par_ahead.tl): the same blocks as a Y file
+#     with 1, 2 and 3 workers and windows of 16 and 1024 blocks: blk lines
+#     identical to the sequential Y import, all_ok=1201, parx_rep>0 with one
+#     worker; TL_PAR_CANARY=1 with 2 workers must break the chain.
+#  5. building in parallel: the voter driver (node_propose builds every
+#     block from its mempool, tests/node/val_full) over tests/node/devnet's
+#     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
+#     every proposal the same block byte for byte as built sequentially
+#     (propose_match=285 txblock_match=216, propose_match=900
+#     txblock_match=383) with par_rep>0.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -27,17 +44,59 @@ TL_PAR=0 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/seq" 2> /dev/null
 blk "$OUT/seq" > "$OUT/seq.blk"
 echo "seq: all_ok=$(sum all_ok "$OUT/seq") blk_lines=$(wc -l < "$OUT/seq.blk")"
 [ "$(sum all_ok "$OUT/seq")" = 1201 ] || { echo "seq: all_ok is not 1201"; fail=1; }
-for p in 2 3; do
-  TL_PAR=$p TL_PAR_MIN=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
+for p in 2 3 r2 s3; do
+  a=1; sh=1; nf=0
+  case $p in r*) p=2; a=0;; s*) p=4; sh=2; nf=1;; esac
+  TL_PAR=$p TL_PAR_MIN=1 TL_PAR_AFF=$a TL_PAR_SHARD=$sh "$OUT/nf" < "$OUT/mix.txt" > "$OUT/par$p" 2> /dev/null
   blk "$OUT/par$p" > "$OUT/par$p.blk"
-  ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p")
-  echo "par$p: all_ok=$ok par_rep=$rep par_run=$run"
+  ok=$(sum all_ok "$OUT/par$p"); rep=$(sum par_rep "$OUT/par$p"); run=$(sum par_run "$OUT/par$p"); skip=$(sum par_skip "$OUT/par$p")
+  echo "par$p: all_ok=$ok par_rep=$rep par_run=$run par_skip=$skip"
   cmp -s "$OUT/seq.blk" "$OUT/par$p.blk" || { echo "par$p: blk lines differ from sequential"; fail=1; }
-  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] || { echo "par$p: all_ok or par_rep wrong"; fail=1; }
+  [ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] && [ "${skip:-0}" -gt 0 ] || { echo "par$p: all_ok, par_rep or par_skip wrong"; fail=1; }
+  fast=$(sum par_fast "$OUT/par$p")
+  [ $nf = 0 ] || [ "${fast:-0}" -gt 0 ] || { echo "par$p: sharded commit took no record (par_fast=$fast)"; fail=1; }
 done
+# sharded commit's canary: every record marked as reading only its own
+# worker's keys (TL_PAR_CANARY=4), the committer waiting for the marks
+TL_PAR=4 TL_PAR_MIN=1 TL_PAR_SHARD=2 TL_PAR_CANARY=4 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/can4" 2> /dev/null || true
+c=$(sum all_ok "$OUT/can4")
+if [ "${c:-0}" -lt 1201 ]; then echo "shard canary: caught (all_ok=$c)"; else echo "shard canary: NOT caught"; fail=1; fi
 TL_PAR=2 TL_PAR_MIN=1 TL_PAR_CANARY=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/can" 2> /dev/null || true
 c=$(sum all_ok "$OUT/can")
 if [ "${c:-0}" -lt 1201 ]; then echo "canary: caught (all_ok=$c)"; else echo "canary: NOT caught"; fail=1; fi
 if TL_PAR=2 TL_PAR_MIN=1 TL0C="${TL0C:-$TLC}" sh tests/node/run.sh tests/crypto/tlc.sh > "$OUT/node" 2>&1; then echo "node vectors under TL_PAR: $(tail -n 1 "$OUT/node")"; else echo "node vectors under TL_PAR: FAIL"; tail -n 3 "$OUT/node"; fail=1; fi
+awk '/^B [1-9]/ { exit } { print }' "$OUT/mix.txt" > "$OUT/gen.txt"
+awk 'f && /^R / { print substr($2, 3) } /^B [1-9]/ { f = 1 }' "$OUT/mix.txt" | perl -ne 'chomp; print pack("H*", $_)' > "$OUT/mix.rlp"
+{ cat "$OUT/gen.txt"; echo "Y $OUT/mix.rlp"; } > "$OUT/y.txt"
+"$OUT/nf" < "$OUT/y.txt" > "$OUT/yseq" 2> /dev/null
+blk "$OUT/yseq" > "$OUT/yseq.blk"
+[ "$(sum all_ok "$OUT/yseq")" = 1201 ] || { echo "Y seq: all_ok is not 1201"; fail=1; }
+for p in 1 2 3; do
+  for win in 16 1024; do
+    TL_PARX=$p TL_PARX_WIN=$win "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+    ok=$(sum all_ok "$OUT/x"); rep=$(sum parx_rep "$OUT/x"); run=$(sum parx_run "$OUT/x")
+    echo "parx$p win=$win: all_ok=$ok parx_rep=$rep parx_run=$run"
+    blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx$p win=$win: blk lines differ from sequential"; fail=1; }
+    [ "$ok" = 1201 ] || { echo "parx$p win=$win: all_ok wrong"; fail=1; }
+    [ $p != 1 ] || [ "${rep:-0}" -gt 0 ] || { echo "parx1: no records replayed"; fail=1; }
+  done
+done
+TL_PARX=2 TL_PARX_WIN=64 TL_PAR_CANARY=1 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
+STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
+gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
+for p in 2 3 s4; do
+  sh=1
+  case $p in s*) p=4; sh=2;; esac
+  for run in t15.txt:285:216 mix.txt:900:383; do
+    f=${run%%:*}; m=${run#*:}
+    TL_PAR=$p TL_PAR_MIN=1 TL_PAR_SHARD=$sh "$OUT/voter" < "$OUT/$f" 2> /dev/null | grep '^voter ' > "$OUT/v"
+    rep=$(sum par_rep "$OUT/v")
+    echo "build $f par$p: $(grep -o 'propose_match=[0-9]*\|txblock_match=[0-9]*\|par_rep=[0-9]*\|par_run=[0-9]*' "$OUT/v" | tr '\n' ' ')"
+    grep -q " finfail=0 .* propose_match=${m%:*} .* txblock_match=${m#*:} " "$OUT/v" && [ "${rep:-0}" -gt 0 ] || { echo "build $f par$p: FAIL"; fail=1; }
+    [ $sh = 1 ] || [ "$(sum par_fast "$OUT/v")" -gt 0 ] || { echo "build $f par$p: sharded commit took no record"; fail=1; }
+  done
+done
 [ $fail = 0 ] && echo "par: ok"
 exit $fail

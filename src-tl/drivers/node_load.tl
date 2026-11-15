@@ -13,6 +13,7 @@
 // and for each of the <count> transactions it prints
 //
 //   X <sender index> <kind> 0x<signed EIP-2718 bytes>
+//   H <its hash's first 8 bytes, hex>   (TL_TRACE joins: scripts/mixnet/trace.sh)
 //
 // then "S <sender index> <nonce> <n1> <n2> <n3> <n4> <fresh>[ <access key
 // state>]" per sender (the state only for a sender with an access key): the
@@ -306,9 +307,14 @@ fn ld_calldata(to: u64, amount: u64) -> u64 {
     return 0;
 }
 
+var ld_th: [u8; 32];
 fn ld_put_tx() -> u64 {
     put('0'); put('x');
     put_hex(eb, ep);
+    put('\n');
+    keccak256(eb, ep, bufaddr(ld_th));
+    put('H'); put(' ');
+    put_hex(bufaddr(ld_th), 8);
     put('\n');
     return 0;
 }

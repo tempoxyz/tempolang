@@ -80,7 +80,7 @@ fn rpc_init() -> u64 {
     return 0;
 }
 
-fn rs_key(h32: u64) -> u64 {
+@total @span(h32, 8) fn rs_key(h32: u64) -> u64 {
     return load64(h32) | 1;
 }
 
@@ -350,6 +350,7 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     // a reorg or a re-sent block: drop it and everything above it
     if rs_have == 1 && num <= rs_head {
         rws_on_reorg(num, rs_head);
+        rjm_reorgs = rjm_reorgs + 1;
         let m = num;
         while m <= rs_head fuel RS_SLOTS {
             let ds = m % RS_SLOTS;
@@ -1994,7 +1995,7 @@ var rf_gh: [u8; 32];
 var rf_b8: [u8; 8];
 var rf_crc: u64;
 
-fn rf_crc_bytes(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 64) fn rf_crc_bytes(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         rf_crc = rf_crc ^ load8(a + i);
@@ -2369,7 +2370,11 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
         let mn = rq_vn - 2;
         rpc_np = 0;
         let pok = 1;
+        let mpp = 0;
+        let mpn = 0;
         if rq_get(a, ae, rk_params) == 1 {
+            mpp = rq_vo;
+            mpn = rq_vn;
             // serde error columns count from the byte after the params' '['
             rpc_req_base = rq_vo + 1;
             if load8(rq_vo) == '[' {
@@ -2394,7 +2399,17 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
         } else {
             rj_key(rk_result);
             ro_reset();
-            r = rpc_dispatch(mo, mn);
+            // node/rpc_memo.tl: a kept answer, else dispatch and keep it
+            if rjm_try(mo, mn, mpp, mpn) == 1 {
+                r = 0;
+            } else {
+                let p0 = rj_n;
+                r = rpc_dispatch(mo, mn);
+                if r == 0 {
+                    rjm_put(p0);
+                }
+            }
+            rjm_kc = 0;
             rh_home();
         }
     }

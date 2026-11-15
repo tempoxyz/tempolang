@@ -52,7 +52,7 @@ fn na_span(d: u64, f: u64) -> u64 {
 }
 
 // Address word d from 20 bytes at a.
-fn na_addr(d: u64, a: u64) -> u64 {
+@total fn na_addr(d: u64, a: u64) -> u64 {
     w_from_be(d, a, 0, 20);
     return d;
 }

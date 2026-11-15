@@ -1002,9 +1002,19 @@ fn w_push_be(d: u64, e: u64, n: u64) -> u64 {
 }
 
 // d = the n (<= 32) big-endian bytes buf[off..off+n].
-fn w_from_be(d: u64, buf: u64, off: u64, n: u64) -> u64 {
+@trusted("raw byte loads of buf[off..off+n], n <= 32") fn w_from_be(d: u64, buf: u64, off: u64, n: u64) -> u64 {
     if n == 32 {
         return w_load_be32(d, buf + off);
+    }
+    // an address (20 bytes: hd_ent, hd_warm, every storage access) and 16
+    // bytes in three and two big-endian loads, within buf[off..off+n]
+    if n == 20 {
+        let p = buf + off;
+        return w_store4(d, w_bswap(load64(p + 12)), w_bswap(load64(p + 4)), w_bswap(load64(p)) >> 32, 0);
+    }
+    if n == 16 {
+        let p = buf + off;
+        return w_store4(d, w_bswap(load64(p + 8)), w_bswap(load64(p)), 0, 0);
     }
     let l0 = 0;
     let l1 = 0;
@@ -1030,8 +1040,8 @@ fn w_from_be(d: u64, buf: u64, off: u64, n: u64) -> u64 {
 }
 
 // a as 32 big-endian bytes at buf[off..].
-fn w_to_be(buf: u64, off: u64, a: u64) -> u64 {
-    return w_store_be32(buf + off, a);
+@total fn w_to_be(buf: u64, off: u64, a: u64) -> u64 {
+    return w_store_be32(wadd(buf, off), a);
 }
 
 // Number of significant bytes of a.

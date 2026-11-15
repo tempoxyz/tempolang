@@ -553,7 +553,7 @@ fn keccak256_buf(off: u64, len: u64) -> u64 {
 // most of their time in keccak_reset's 200 byte stores, keccak_final's
 // byte-wise word assembly and the byte-wise squeeze. Leaves kout/kh as they
 // were (callers wanting them use keccak256_mem). src may equal dst.
-fn keccak256(src: u64, n: u64, dst: u64) -> u64 {
+@trusted("hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers") fn keccak256(src: u64, n: u64, dst: u64) -> u64 {
     if k_ready == 0 {
         keccak_init();
     }

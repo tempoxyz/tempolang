@@ -38,7 +38,7 @@ fn np_tb(k: u64) -> u64 {
 }
 
 // Slot of a plain field (u64 index) into k32.
-fn np_slot(k32: u64, s: u64) -> u64 {
+@total @span(k32, 32) fn np_slot(k32: u64, s: u64) -> u64 {
     return np_u64_32(k32, s);
 }
 
@@ -350,21 +350,274 @@ fn np_t20_move(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
     if gas_tempo < TEMPO_T8 {
         return np_t20_move_pre_t8(tok, from20, to20, amount);
     }
+    if hd_iszero(to20, 20) == 0 {
+        return np_lg_transfer(tok, from20, to20, amount);
+    }
     let r = np_t20_debit(tok, from20, amount);
     if r != NP_OK {
         return r;
     }
-    if hd_iszero(to20, 20) == 0 {
-        r = np_t20_credit(tok, to20, amount);
-        if r != NP_OK {
-            return r;
-        }
-    }
-    return np_t20_ev(tok, np_t_transfer, from20, np_t20_evto(to20), 2, amount);
+    return np_t20_ev(tok, np_t_transfer, from20, to20, 2, amount);
 }
 
 fn np_ret_true() -> u64 {
     return np_ret64(1);
+}
+
+// ---- the checked ledger (examples/tip20_core.tl, node/pc_lg_tip20_core.tl)
+// From T8, _transfer to a nonzero address, mint and burn run gen0's module
+// of tip20_core.tl after the metered checks above; its balance, supply and
+// cap cells are metered SLOADs/SSTOREs (balances in a fee window with delta
+// values), kept from a read until written; invalid_recipient reads passed.
+// np_lg_err keeps a failed step (out of gas); later steps do nothing.
+const NP_LG_N = 4;
+var np_lg_tok: u64;
+var np_lg_err: u64;
+var np_lg_b: u64;        // 4 key and value buffers, then NP_LG_N cache rows
+var np_lg_c: [u64; 4];   // cache row states (+1), 0 free
+var np_lg_bv: u64;       // the last balance or supply word loaded (BE, 32 bytes)
+
+fn np_lg_init(tok: u64) -> u64 {
+    if np_lg_b == 0 {
+        np_lg_b = arena_alloc(32 * 4 + 96 * NP_LG_N + 32);
+    }
+    np_lg_bv = np_lg_b + 128 + 96 * NP_LG_N;
+    np_lg_tok = tok;
+    np_lg_err = NP_OK;
+    let i = 0;
+    while i < NP_LG_N fuel 4 {
+        np_lg_c[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn np_lg_row(i: u64) -> u64 {
+    return np_lg_b + 128 + 96 * i;
+}
+
+// The cache row of cell (s, k0) (k1 is unused by the cells kept), or NP_LG_N.
+fn np_lg_find(s: u64, k0: u64) -> u64 {
+    let i = 0;
+    while i < NP_LG_N fuel 4 {
+        if np_lg_c[i] == s + 1 && lr_cmp(np_lg_row(i), k0) == 1 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return NP_LG_N;
+}
+
+// The slot of cell (s, k0) into k32: balances[k0], total_supply, supply_cap.
+fn np_lg_slot(k32: u64, s: u64, k0: u64) -> u64 {
+    if s == tlg_tip20_core_S_balance {
+        let ks = np_lg_b + 64;
+        w_to_be(ks, 0, k0);
+        return np_bal_slot(k32, ks + 12);
+    }
+    if s == tlg_tip20_core_S_total_supply {
+        return np_slot(k32, T20_TOTAL);
+    }
+    return np_slot(k32, T20_CAP);
+}
+
+fn np_lg_kept(s: u64) -> u64 {
+    return s == tlg_tip20_core_S_balance || s == tlg_tip20_core_S_total_supply || s == tlg_tip20_core_S_supply_cap;
+}
+
+// Seed the cache with a cell the hand-written checks already loaded.
+fn np_lg_seed(s: u64, k0: u64, v: u64) -> u64 {
+    let i = 0;
+    while i < NP_LG_N fuel 4 {
+        if np_lg_c[i] == 0 {
+            np_lg_c[i] = s + 1;
+            lr_copy(np_lg_row(i), k0);
+            lr_copy(np_lg_row(i) + 32, v);
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tlg_tip20_core_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if np_lg_kept(s) == 0 {
+        return lr_zero(d);
+    }
+    let i = np_lg_find(s, k0);
+    if i < NP_LG_N {
+        return lr_copy(d, np_lg_row(i) + 32);
+    }
+    lr_zero(d);
+    if np_lg_err != NP_OK {
+        return 0;
+    }
+    let k = np_lg_b;
+    np_lg_slot(k, s, k0);
+    let pf = px_fee;
+    if s == tlg_tip20_core_S_balance {
+        px_fee = 2;
+    }
+    let r = np_sload(np_lg_tok, k, np_lg_bv);
+    if r != NP_OK {
+        px_fee = pf;
+        np_lg_err = r;
+        return 0;
+    }
+    w_from_be(d, np_lg_bv, 0, 32);
+    if s == tlg_tip20_core_S_balance {
+        px_dval(np_lg_tok, k, d);
+    }
+    px_fee = pf;
+    np_lg_seed(s, k0, d);
+    return 0;
+}
+
+fn tlg_tip20_core_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    let i = np_lg_find(s, k0);
+    if i < NP_LG_N {
+        np_lg_c[i] = 0;
+    }
+    if np_lg_err != NP_OK || np_lg_kept(s) == 0 {
+        return 0;
+    }
+    let k = np_lg_b;
+    np_lg_slot(k, s, k0);
+    let pf = px_fee;
+    if s == tlg_tip20_core_S_balance {
+        px_fee = 2;
+        px_dval(np_lg_tok, k, v);
+    }
+    let vb = np_lg_b + 32;
+    w_to_be(vb, 0, v);
+    let r = np_sstore(np_lg_tok, k, vb);
+    px_fee = pf;
+    if r != NP_OK {
+        np_lg_err = r;
+    }
+    return 0;
+}
+
+// InsufficientBalance(current, amount, token): current the BE word at v32.
+fn np_lg_insufficient(tok: u64, v32: u64, amount: u64) -> u64 {
+    np_rev(E_INSUFFICIENT_BALANCE);
+    hd_copy(np_out + 4, v32, 32);
+    w_to_be(np_out, 36, amount);
+    hd_zero(np_out + 68, 12);
+    hd_copy(np_out + 80, tok, 20);
+    np_out_len = 100;
+    return NP_REV;
+}
+
+// The module's argument words: up to 3.
+var np_lg_a: u64;
+
+fn np_lg_args() -> u64 {
+    if np_lg_a == 0 {
+        np_lg_a = arena_alloc(32 * 3);
+    }
+    return np_lg_a;
+}
+
+fn np_lg_addr(d: u64, a20: u64) -> u64 {
+    let ks = np_lg_b + 96;
+    hd_zero(ks, 12);
+    hd_copy(ks + 12, a20, 20);
+    return w_from_be(d, ks, 0, 32);
+}
+
+// _transfer(from, to, amount) from T8, to nonzero: the module's transfer.
+fn np_lg_transfer(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+    px_fee_amt(amount);
+    np_lg_init(tok);
+    let a = np_lg_args();
+    np_lg_addr(a, from20);
+    np_lg_addr(a + 32, to20);
+    w_copy(a + 64, amount);
+    let e = tlg_tip20_core_transfer(a);
+    if np_lg_err != NP_OK {
+        return np_lg_err;
+    }
+    if e == tlg_tip20_core_E_InsufficientBalance {
+        let k = np_lg_b;
+        np_lg_slot(k, tlg_tip20_core_S_balance, a);
+        px_dfail(tok, k);
+        return np_lg_insufficient(tok, np_lg_bv, amount);
+    }
+    if e == LR_FAULT {
+        // the credit's overflow (a valid chain's supply is at most u128)
+        let k = np_lg_b;
+        np_lg_slot(k, tlg_tip20_core_S_balance, a + 32);
+        px_dfail(tok, k);
+        return np_rev(E_SUPPLY_CAP);
+    }
+    if e != 0 {
+        return NP_UNS;
+    }
+    return np_t20_ev(tok, np_t_transfer, from20, np_t20_evto(to20), 2, amount);
+}
+
+// _mint's checks and writes from T8 after validate_mint: total_supply (ts,
+// loaded by validate_mint) seeds the cache; the module checks the overflow,
+// loads supply_cap, writes total_supply and credits to.
+fn np_lg_mint(tok: u64, to20: u64, amount: u64, ts: u64) -> u64 {
+    px_fee_amt(amount);
+    np_lg_init(tok);
+    let a = np_lg_args();
+    lr_zero(a);
+    np_lg_seed(tlg_tip20_core_S_total_supply, a, ts);
+    np_lg_addr(a, to20);
+    w_copy(a + 32, amount);
+    let e = tlg_tip20_core_mint(a);
+    if np_lg_err != NP_OK {
+        return np_lg_err;
+    }
+    if e == tlg_tip20_core_E_UnderOverflow {
+        return np_t20_ovf();
+    }
+    if e == tlg_tip20_core_E_SupplyCapExceeded {
+        return np_rev(E_SUPPLY_CAP);
+    }
+    if e == LR_FAULT {
+        let k = np_lg_b;
+        np_lg_slot(k, tlg_tip20_core_S_balance, a);
+        px_dfail(tok, k);
+        return np_rev(E_SUPPLY_CAP);
+    }
+    if e != 0 {
+        return NP_UNS;
+    }
+    return NP_OK;
+}
+
+// burn from T8 after its paused and ISSUER_ROLE checks: the module's burn
+// (debit, then total_supply -= amount), then Transfer(sender, 0).
+fn np_lg_burn(tok: u64, sender20: u64, amount: u64) -> u64 {
+    px_fee_amt(amount);
+    np_lg_init(tok);
+    let a = np_lg_args();
+    np_lg_addr(a, sender20);
+    w_copy(a + 32, amount);
+    let e = tlg_tip20_core_burn(a);
+    if np_lg_err != NP_OK {
+        return np_lg_err;
+    }
+    if e == tlg_tip20_core_E_InsufficientBalance {
+        let k = np_lg_b;
+        np_lg_slot(k, tlg_tip20_core_S_balance, a);
+        px_dfail(tok, k);
+        return np_lg_insufficient(tok, np_lg_bv, amount);
+    }
+    if e == LR_FAULT {
+        // total_supply below the burn (sum(balance) == total_supply holds on a valid chain)
+        return np_lg_insufficient(tok, np_lg_bv, amount);
+    }
+    if e != 0 {
+        return NP_UNS;
+    }
+    let z = np_tb(16);
+    hd_zero(z, 32);
+    return np_t20_ev(tok, np_t_transfer, sender20, z, 2, amount);
 }
 
 // ---- ops ---------------------------------------------------------------------
@@ -493,6 +746,12 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
         mmemo = 0;
     }
     // _mint
+    if gas_tempo >= TEMPO_T8 {
+        r = np_lg_mint(tok, mto, amount, ts);
+        if r != NP_OK {
+            return r;
+        }
+    } else {
     let ns = np_tw(6);
     w_add(ns, ts, amount);
     if w_lt(ns, ts) {
@@ -509,11 +768,9 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
     if w_gt(ns, cw) {
         return np_rev(E_SUPPLY_CAP);
     }
-    if gas_tempo < TEMPO_T8 {
-        r = np_t20_rewards_mint(tok, mto, amount);
-        if r != NP_OK {
-            return r;
-        }
+    r = np_t20_rewards_mint(tok, mto, amount);
+    if r != NP_OK {
+        return r;
     }
     np_slot(k, T20_TOTAL);
     w_to_be(v, 0, ns);
@@ -524,6 +781,7 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
     r = np_t20_credit(tok, mto, amount);
     if r != NP_OK {
         return r;
+    }
     }
     let z = np_tb(16);
     hd_zero(z, 32);
@@ -578,6 +836,13 @@ fn np_t20_burn(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
     }
     let z = np_tb(16);
     hd_zero(z, 32);
+    if gas_tempo >= TEMPO_T8 {
+        r = np_lg_burn(tok, sender20, amount);
+        if r != NP_OK {
+            return r;
+        }
+        return np_t20_burn_evs(tok, sender20, amount, memo32);
+    }
     r = np_t20_move(tok, sender20, z, amount);
     if r != NP_OK {
         return r;
@@ -606,15 +871,22 @@ fn np_t20_burn(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
+    return np_t20_burn_evs(tok, sender20, amount, memo32);
+}
+
+// burn's TransferWithMemo (with a memo) and Burn events.
+fn np_t20_burn_evs(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
+    let z = np_tb(16);
+    hd_zero(z, 32);
     if memo32 != 0 {
-        r = np_t20_ev_memo(tok, sender20, z, amount, memo32);
+        let r = np_t20_ev_memo(tok, sender20, z, amount, memo32);
         if r != NP_OK {
             return r;
         }
     }
-    r = np_t20_ev(tok, np_t_burn, sender20, 0, 1, amount);
-    if r != NP_OK {
-        return r;
+    let r2 = np_t20_ev(tok, np_t_burn, sender20, 0, 1, amount);
+    if r2 != NP_OK {
+        return r2;
     }
     np_out_len = 0;
     return NP_OK;

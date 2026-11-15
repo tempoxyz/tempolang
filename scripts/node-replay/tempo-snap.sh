@@ -3,8 +3,11 @@
 # path of scripts/node-replay/bench-later.sh): tempo download
 # --with-state-history fetches the snapshot of block B with every changeset
 # (about 40 GB), and drivers/node_snapconv.tl turns its hashed state plus the
-# changesets' preimages (scripts/node-replay/state-lines.sh) into a TLSNAP02
-# snapshot of B whose state root must match B's header; the follower then
+# changesets' preimages into a TLSNAP02 snapshot of B whose state root must
+# match B's header: the converter reads the hashed tables straight from the
+# datadir's MDBX file ("T", with CONVW workers) and the changeset static
+# files scripts/node-replay/state-lines.sh -s lists (TEXT=1: the older path,
+# "tempo db list --json" through state-lines.sh as text lines); the follower then
 # resumes from it (scripts/node-replay/run.sh SNAP=<out>). Prints B.
 # usage: scripts/node-replay/tempo-snap.sh <tempo> <converter> <out snapshot>   (from the repository root)
 # env: W     work directory (default <out>.d: the datadir, conv.log)
@@ -12,6 +15,8 @@
 #      RPC   for block B (default https://rpc.tempo.xyz)
 #      M     the converter's slab sizes (default: 5/4 of the datadir's counts)
 #      KEEP=1 keeps the datadir afterwards (default: removed once converted)
+#      CONVW  converter workers for the preimages and storage tries
+#             (default: nproc); TEXT=1 the text-line path
 set -eu
 TEMPO=$1; CONV=$2; OUT=$3
 W=${W:-$OUT.d}; RPC=${RPC:-https://rpc.tempo.xyz}
@@ -40,7 +45,9 @@ if [ -z "${M:-}" ]; then
 fi
 t0=$(date +%s)
 { echo "C 4217"; echo "M $M"; echo "P 67108864"; sh scripts/node-replay/fetch.sh "$RPC" "$B" "$B"
-  sh scripts/node-replay/state-lines.sh "$TEMPO" "$DD" mainnet; echo "W $OUT"; } | "$CONV" > "$W/conv.log" 2>&1 \
+  if [ "${TEXT:-0}" = 1 ]; then sh scripts/node-replay/state-lines.sh "$TEMPO" "$DD" mainnet
+  else echo "T $DD/db/mdbx.dat ${CONVW:-$(nproc)}"; sh scripts/node-replay/state-lines.sh -s "$DD"; fi
+  echo "W $OUT"; } | "$CONV" > "$W/conv.log" 2>&1 \
   || { echo "tempo-snap: converter exit $?" >&2; tail -3 "$W/conv.log" >&2; exit 1; }
 grep -q 'root_ok=ok' "$W/conv.log" || { echo "tempo-snap: root mismatch" >&2; tail -3 "$W/conv.log" >&2; exit 1; }
 echo "tempo-snap: converted in $(( $(date +%s) - t0 )) s: $(grep '^snapconv ' "$W/conv.log")" >&2

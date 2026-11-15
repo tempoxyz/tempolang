@@ -40,6 +40,19 @@
 #     [split]"): the same states and roots.
 # 10. Pipelined verification ("O <every> <prefix> [jobs]"): verifiers
 #     forked every <every> blocks check every block once.
+# 11. Asynchronous state roots ("D [canary]", store/trie_async.tl): a
+#     verifier forked after the load checks every block's root from the
+#     records each block wrote while the executor runs ahead.
+# 12. Senders recovered across blocks in re-executed workers ("Y <file> 0 0 2",
+#     and "0 0 3 5": three workers at most 5 blocks ahead): 3841..4260 all
+#     ok with the same summary counts as "Y <file> 0 0 0" and every tx's
+#     sender from a worker (ysenders ... fallback=0 ... exec=<workers>);
+#     TL_YSFORK=1 (plain forked workers, exec=0) the same.
+# 13. A growing Y file ("Y <file> 0 420 2 0 20": tail mode): the file starts
+#     with a third of 3841..4260 and the rest is appended in pieces that cut
+#     blocks in two while it imports; the same summary counts as the whole
+#     file, every sender from a worker; a file that stops growing short of
+#     its count ends after the tail (exit 42, "Y <file> 0 421 0 0 1").
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -184,4 +197,45 @@ printf '' | dd of="$OUT/pbad.rlp" bs=1 seek=$((o / 2 + 31)) conv=notrunc 2> /de
 rm -rf "$OUT/pv"; mkdir -p "$OUT/pv"
 if { mb; echo "O 50 $OUT/pv/v 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/p.log" 2>&1; then st=0; else st=$?; fi
 [ "$st" = 44 ] && grep -q '^pipe verifiers=10 failed=1 ' "$OUT/p.log" && grep -q '^blk 4260 .* state=bad' "$OUT/pv/v.4250"   && ok 1 "pipelined verification: a flipped root fails its verifier (exit 44)" || ok 0 "pipelined verification: a flipped root (exit $st)"
+# 11. Asynchronous state roots ("D"): 3841..4260 from the load with every
+#     root checked by the verifier (async_root checked=420 bad=0,
+#     state_ok=420, all_ok); the last block's flipped header root
+#     (pbad.rlp above) is first_bad=4260, exit 44; canary 1 flips a bit
+#     of a written record in the message, canary 2 a header root, both
+#     caught (exit 44, all_ok short of 420).
+if { mb; echo "D"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+[ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0$' "$OUT/a.log" && allok "$OUT/a.log" 420 \
+  && tail -1 "$OUT/a.log" | grep -q ' state_ok=420 ' \
+  && ok 1 "async roots: 3841..4260 every root checked by the verifier" || ok 0 "async roots ($st)"
+if { mb; echo "D"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+[ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260$' "$OUT/a.log" \
+  && ok 1 "async roots: a flipped root is first_bad=4260 (exit 44)" || ok 0 "async roots: a flipped root (exit $st)"
+for c in 1 2; do
+  if { mb; echo "D $c"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 44 ] && grep -q '^async_root checked=[0-9]* bad=1 ' "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
+    && ok 1 "async roots: canary $c caught (exit 44)" || ok 0 "async roots: canary $c NOT caught (exit $st)"
+done
+# 12: sender workers
+sumc() { grep '^summary' "$1" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g'; }
+{ mb; echo "Y $MF 0 0 0"; } | "$OUT/nf" > "$OUT/s0.log"
+for sw in "2" "3 5"; do
+  { mb; echo "Y $MF 0 0 $sw"; } | "$OUT/nf" > "$OUT/s1.log"
+  allok "$OUT/s0.log" 420 && [ -n "$(sumc "$OUT/s0.log")" ] && [ "$(sumc "$OUT/s0.log")" = "$(sumc "$OUT/s1.log")" ] \
+    && grep -q "^ysenders workers=${sw%% *} blocks=420 txs=486 fallback=0 wait_ms=[0-9]* exec=${sw%% *}$" "$OUT/s1.log" && ! grep -q '^ysenders' "$OUT/s0.log" \
+    && ok 1 "sender workers ($sw): 3841..4260 the inline counts, 486 senders from re-executed workers" || ok 0 "sender workers ($sw)"
+done
+# forked workers that keep the parent's mappings (TL_YSFORK=1): the same
+{ mb; echo "Y $MF 0 0 2"; } | TL_YSFORK=1 "$OUT/nf" > "$OUT/s1.log"
+[ "$(sumc "$OUT/s0.log")" = "$(sumc "$OUT/s1.log")" ] && grep -q "^ysenders workers=2 blocks=420 txs=486 fallback=0 wait_ms=[0-9]* exec=0$" "$OUT/s1.log" \
+  && ok 1 "sender workers forked (TL_YSFORK=1): the inline counts" || ok 0 "sender workers forked (TL_YSFORK=1)"
+# 13: a growing Y file
+sz=$(wc -c < "$MF"); third=$((sz / 3)); : > "$OUT/g.rlp"; head -c "$third" "$MF" > "$OUT/g.rlp"
+( p=$third; while [ "$p" -lt "$sz" ]; do sleep 0.1; tail -c +$((p + 1)) "$MF" | head -c 17777 >> "$OUT/g.rlp"; p=$((p + 17777)); done ) &
+gp=$!
+{ mb; echo "Y $OUT/g.rlp 0 420 2 0 20"; } | "$OUT/nf" > "$OUT/s2.log"
+wait "$gp"
+allok "$OUT/s0.log" 420 && [ "$(sumc "$OUT/s0.log")" = "$(sumc "$OUT/s2.log")" ] && grep -q "^ysenders workers=2 blocks=420 txs=486 fallback=0 " "$OUT/s2.log" \
+  && ok 1 "growing Y file: 3841..4260 the whole file's counts, 486 senders from workers" || ok 0 "growing Y file"
+if { mb; echo "Y $MF 0 421 0 0 1"; } | "$OUT/nf" > "$OUT/s3.log" 2>&1; then st=0; else st=$?; fi
+[ "$st" = 42 ] && ok 1 "growing Y file: short of its count after the tail (exit 42)" || ok 0 "growing Y file: short of its count (exit $st)"
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }

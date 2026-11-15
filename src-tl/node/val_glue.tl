@@ -263,6 +263,10 @@ fn vg_stats(force: u64) -> u64 {
         na_enum(vg_n_st_hit);
         na_eput(47);
         na_enum(vg_n_st_ms);
+        na_eputs(bufaddr(vg_m_st2));
+        na_enum(vg_n_st_carry);
+        na_eput(47);
+        na_enum(vg_n_st_add);
     }
     if dw_on == 1 {
         na_eputs(bufaddr(vg_m_dw));
@@ -485,7 +489,38 @@ fn vg_rpc_anchor() -> u64 {
     return vr_anchor(vt_tip_raw, vt_tip_len);
 }
 
+// TL_TRACE=<n> (1..8) in the environment: trace lines on stdout, off by
+// default (node/mempool.tl mp_tr: sampled transactions; drivers/
+// sx_validator.tl vd_tr: "TB" stage lines, here b (build start), p
+// (proposal sent, a = its transactions), v/w (verify start/end, a = the
+// result), f (finalization seen), c (committed)).
+var vg_tr_k: [u8; 16] = "TL_TRACE=";
+fn vg_tr_init() -> u64 {
+    let cap = 65536;
+    let b = arena_alloc(cap);
+    let n = 0;
+    let fd = syscall6(2, bufaddr(imp_px_env), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 0 {
+        while n < cap fuel 64 {
+            let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
+            if slt(r, 1) == 1 {
+                break;
+            }
+            n = n + r;
+        }
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+    }
+    let t = imp_px_getenv(b, n, bufaddr(vg_tr_k), 9, 0);
+    if t > 8 {
+        t = 8;
+    }
+    mp_tr = t;
+    vd_tr = t;
+    return 0;
+}
+
 fn node_start(gen: u64) -> u64 {
+    vg_tr_init();
     tempo_schemas();
     // the transport's ChaCha20-Poly1305 on generated code (crypto/chacha_jit.tl)
     cp_use_jit();
@@ -701,7 +736,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 }
 
 fn node_tx_in(p: u64, n: u64) -> u64 {
-    if n >= 2 && load8(p) == VG_ST_TAG && load8(p + 1) == 1 {
+    if n >= 2 && load8(p) == VG_ST_TAG && (load8(p + 1) == 1 || load8(p + 1) == 2) {
         return vg_st_in(p, n);
     }
     vg_n_gin = vg_n_gin + 1;
@@ -724,8 +759,12 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 // gossip peers (the "G" lines) the selection: tag VG_ST_TAG, version 1,
 // epoch, view, parent view, timestamp (ms) as u64 LE, the parent digest,
 // our key, the fee recipient (20), the extra data's length (u64) and bytes,
-// the transaction count (u64) and each transaction's hash (32). A peer that
-// holds every transaction rebuilds the block from it (pr_spec) while we
+// the transaction count (u64) and per transaction its hash (32), a length
+// (u64) and that many bytes: the raw transaction when it reached our pool
+// less than VG_ST_FRESH_MS ago (one gossip may not have reached the peer
+// yet; the peer adds it to its pool, mp_add hashing it, so a lacking peer
+// still rebuilds), else none (0). A peer that holds or now has every
+// transaction rebuilds the block from it (pr_spec) while we
 // build: the same parent, header and transactions give the same digest,
 // and the block is kept verified with its overlay, so our proposal verifies
 // at once (a "hit"). Any difference (a transaction it lacks, a cut, a
@@ -737,6 +776,8 @@ const VG_ST_CAP = 1048576;
 const VG_ST_HDR = 134;          // 2 + 4 * 8 + 32 + 32 + 20 + 8 + 8 (+ extra, hashes)
 const VG_ST_RING = 8;
 const VG_ST_WAIT_MS = 2000;     // a selection whose parent we lack waits this long
+const VG_ST_FRESH_MS = 2000;    // a transaction this young goes with its bytes
+const VG_ST_REC = 40;           // per transaction: hash, length (+ bytes)
 var vg_st_on: u64;
 var vg_st_ms: u64;
 var vg_st_tx: u64;              // VG_ST_CAP: the selection we send
@@ -756,7 +797,10 @@ var vg_n_st_miss: u64;          // a transaction not in our pool
 var vg_n_st_late: u64;          // its parent never came
 var vg_n_st_hit: u64;           // a proposal we had rebuilt
 var vg_n_st_ms: u64;            // the rebuilds' time (ms)
+var vg_n_st_carry: u64;         // transactions sent with their bytes
+var vg_n_st_add: u64;           // received ones our pool lacked, added
 var vg_m_st: [u8; 48] = " stream sent/in/built/fail/miss/late/hit/ms ";
+var vg_m_st2: [u8; 24] = " stream carried/added ";
 
 fn vg_st_init() -> u64 {
     if vg_st_tx == 0 {
@@ -769,13 +813,13 @@ fn vg_st_init() -> u64 {
 
 // Sends the selection pr_begin made (pr_sel, pr_b_ts) for view.
 fn vg_st_send(view: u64) -> u64 {
-    if pr_nsel == 0 || VG_ST_HDR + vt_extra_n + 32 * pr_nsel > VG_ST_CAP {
+    if pr_nsel == 0 || VG_ST_HDR + vt_extra_n + VG_ST_REC * pr_nsel > VG_ST_CAP {
         return 0;
     }
     vg_st_init();
     let b = vg_st_tx;
     store8(b, VG_ST_TAG);
-    store8(b + 1, 1);
+    store8(b + 1, 2);
     store64(b + 2, vt_ctx_epoch);
     store64(b + 10, view);
     store64(b + 18, vt_ctx_pview);
@@ -791,10 +835,22 @@ fn vg_st_send(view: u64) -> u64 {
     }
     store64(p, pr_nsel);
     p = p + 8;
+    // the bytes of young transactions while the hash-only rest still fits
+    let room = VG_ST_CAP - (p - b) - VG_ST_REC * pr_nsel;
+    let now = sk_now_ms();
     let i = 0;
     while i < pr_nsel fuel PR_MAXTX {
-        mem_copy(p, mp_h + pr_sel[i] * 32, 32);
-        p = p + 32;
+        let s = pr_sel[i];
+        mem_copy(p, mp_h + s * 32, 32);
+        store64(p + 32, 0);
+        p = p + VG_ST_REC;
+        if now <= mp_t[s] + VG_ST_FRESH_MS && mp_len[s] <= room {
+            store64(p - 8, mp_len[s]);
+            mem_copy(p, mp_raw[s], mp_len[s]);
+            p = p + mp_len[s];
+            room = room - mp_len[s];
+            vg_n_st_carry = vg_n_st_carry + 1;
+        }
         i = i + 1;
     }
     vg_n_st_sent = vg_n_st_sent + 1;
@@ -830,7 +886,12 @@ fn vg_st_try() -> u64 {
     let q = b + 126 + xn;
     let k = load64(q);
     q = q + 8;
-    if k == 0 || k > PR_MAXTX || (q - b) + 32 * k > n {
+    let ver = load8(b + 1);
+    let rec = 32;
+    if ver == 2 {
+        rec = VG_ST_REC;
+    }
+    if k == 0 || k > PR_MAXTX || (q - b) + rec * k > n {
         vg_st_have = 0;
         return 0;
     }
@@ -846,14 +907,36 @@ fn vg_st_try() -> u64 {
         }
     }
     vg_st_have = 0;
+    // first the young transactions our pool lacks (an add may drop the
+    // pool's oldest entry), then every hash to its pool slot
     let i = 0;
+    let h = q;
+    while ver == 2 && i < k fuel PR_MAXTX {
+        let m = load64(h + 32);
+        if m > n || (h - b) + VG_ST_REC + m > n {
+            vg_n_st_fail = vg_n_st_fail + 1;
+            return 0;
+        }
+        if m > 0 && mp_find(h) == MP_NONE && mp_add(h + VG_ST_REC, m) == 1 {
+            vg_n_st_add = vg_n_st_add + 1;
+        }
+        h = h + VG_ST_REC + m;
+        i = i + 1;
+    }
+    i = 0;
+    h = q;
     while i < k fuel PR_MAXTX {
-        let s = mp_find(q + 32 * i);
+        let s = mp_find(h);
         if s == MP_NONE {
             vg_n_st_miss = vg_n_st_miss + 1;
             return 0;
         }
         pr_sel[i] = s;
+        if ver == 2 {
+            h = h + VG_ST_REC + load64(h + 32);
+        } else {
+            h = h + 32;
+        }
         i = i + 1;
     }
     pr_nsel = k;
@@ -1143,7 +1226,13 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     if vg_st_rebuilt(digest) == 1 {
         vg_n_st_hit = vg_n_st_hit + 1;
     }
+    if vd_tr != 0 {
+        vd_tr_ev('v', sx_hook_view, 0);
+    }
     let r = vt_node_verify(parent, digest);
+    if vd_tr != 0 {
+        vd_tr_ev('w', sx_hook_view, r);
+    }
     vt_ctx_on = 0;
     if r == 1 {
         r = vg_check_boundary(parent, digest);
@@ -1212,6 +1301,9 @@ fn vg_wall() -> u64 {
 }
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if vd_tr != 0 {
+        vd_tr_ev('b', view, 0);
+    }
     vt_extra_n = 0;
     let what = 0;
     mp_poll(sk_now_ms());
@@ -1364,6 +1456,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     put(10);
     flush();
     np_bcast(3, 0, vt_raw[s], vt_len[s]);
+    if vd_tr != 0 {
+        vd_tr_ev('p', view, pr_nsel);
+    }
     rv_store(out, vt_raw[s], vt_len[s]);
     rv_have(out);
     vg_spec_want(out, view);
@@ -1381,6 +1476,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 
 fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vd_fin = vd_fin + 1;
+    if vd_tr != 0 {
+        vd_tr_ev('f', view, 0);
+    }
     mp_poll(sk_now_ms());
     let s = sx_slot(view);
     let mine = 0;
@@ -1391,6 +1489,9 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
     // committed before the line is printed, so nothing the commit prints
     // lands inside it
     vg_commit(digest, epoch, view, cert, certlen);
+    if vd_tr != 0 {
+        vd_tr_ev('c', view, 0);
+    }
     put('F');
     put(' ');
     put_num(view);
