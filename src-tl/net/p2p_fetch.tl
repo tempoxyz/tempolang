@@ -195,34 +195,6 @@ fn pf_mul(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-@trusted("call into net/sock.tl: a TCP connection, its fd or U64_ALL") fn pf_connect(ip: u64, port: u64) -> u64 {
-    return sk_connect(ip, port);
-}
-
-@trusted("call into net/sock.tl: n random bytes at b") fn pf_random(b: u64, n: u64) -> u64 {
-    return sk_random(b, n);
-}
-
-@trusted("call into net/sock.tl: sleeps ms") fn pf_sleep(ms: u64) -> u64 {
-    return sk_sleep_ms(ms);
-}
-
-@trusted("call into net/forkid.tl: a fork at time v") fn pf_fork_time(v: u64) -> u64 {
-    return fi_add_time(v);
-}
-
-@trusted("call into net/forkid.tl: a fork at block v") fn pf_fork_block(v: u64) -> u64 {
-    return fi_add_block(v);
-}
-
-@trusted("call into net/forkid.tl: our fork hash at time secs (fi_next its next fork)") fn pf_fork_hash(secs: u64) -> u64 {
-    return fi_compute(bufaddr(pf_gen), 0, 0, secs);
-}
-
-@trusted("call into net/forkid.tl: checks the peer's fork id") fn pf_fork_check(secs: u64) -> u64 {
-    return fi_validate(bufaddr(pf_gen), 0, 0, secs, dp_fhash, dp_fnext);
-}
-
 @trusted("call into rlp.tl's writer: v at out, its length") fn pf_put_u64(out: u64, v: u64) -> u64 {
     return rlp_put_u64(out, v);
 }
@@ -468,9 +440,9 @@ fn pf_forks() -> u64 {
         }
         i = pf_inc(i);
         if kind == 't' {
-            pf_fork_time(v);
+            fi_add_time(v);
         } else {
-            pf_fork_block(v);
+            fi_add_block(v);
         }
         c = c + 1;
     }
@@ -649,11 +621,11 @@ fn pf_status_in() -> u64 {
 // Dial peer i: handshake, Hello, Status. 0 when live.
 @pre(i < PF_MAXP) fn pf_dial(i: u64, keys: u64) -> u64 {
     pf_n_dial = pf_inc(pf_n_dial);
-    pf_fd = pf_connect(pf_pip[i], pf_pport[i]);
+    pf_fd = sk_connect(pf_pip[i], pf_pport[i]);
     if pf_fd == U64_ALL {
         return 1;
     }
-    pf_random(keys, 512);
+    sk_random(keys, 512);
     mem_st8(keys, 512, 0, mem_ld8(keys, 512, 0) & 127);
     mem_st8(keys, 512, 32, mem_ld8(keys, 512, 32) & 127);
     mem_st8(keys, 512, 96, mem_ld8(keys, 512, 96) & 127);
@@ -687,7 +659,7 @@ fn pf_status_in() -> u64 {
         pf_cp(bufaddr(pf_gen), dp_sgen, 32);
         pf_anygen = 0;
     }
-    let fh = pf_fork_hash(now / 1000);
+    let fh = fi_compute(bufaddr(pf_gen), 0, 0, now / 1000);
     let fnx = fi_next;
     n = pf_status_msg(b, fh, fnx);
     if pf_send(0x10, b, n) != 0 {
@@ -700,7 +672,7 @@ fn pf_status_in() -> u64 {
     if (early == 0 && pf_eq(dp_sgen, bufaddr(pf_gen)) == 0) || dp_snet != pf_net {
         return 9;
     }
-    if pf_fork_check(now / 1000) != 0 {
+    if fi_validate(bufaddr(pf_gen), 0, 0, now / 1000, dp_fhash, dp_fnext) != 0 {
         return 10;
     }
     pf_last_ping = now;
@@ -1115,7 +1087,7 @@ fn main() -> u64 {
             let r = pf_dial(pf_cur, keys);
             if r != 0 {
                 pf_drop(pf_add(100, r));
-                pf_sleep(500);
+                sk_sleep_ms(500);
             }
         } else if pf_have_tip == 1 && pf_tip_asked == 0 {
             let r = pf_tip_number();

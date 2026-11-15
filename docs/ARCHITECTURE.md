@@ -1035,13 +1035,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/p2p_fetch.tl` | `pf_read_status` | call into net/devp2p.tl: reads the received Status |
 | `src-tl/net/p2p_fetch.tl` | `pf_session` | call into net/rlpx.tl: a session from our keys (512 bytes at keys) to the peer's 64-byte key at rpub |
 | `src-tl/net/p2p_fetch.tl` | `pf_snappy_on` | raw store of the rlpx session's snappy flag |
-| `src-tl/net/p2p_fetch.tl` | `pf_connect` | call into net/sock.tl: a TCP connection, its fd or U64_ALL |
-| `src-tl/net/p2p_fetch.tl` | `pf_random` | call into net/sock.tl: n random bytes at b |
-| `src-tl/net/p2p_fetch.tl` | `pf_sleep` | call into net/sock.tl: sleeps ms |
-| `src-tl/net/p2p_fetch.tl` | `pf_fork_time` | call into net/forkid.tl: a fork at time v |
-| `src-tl/net/p2p_fetch.tl` | `pf_fork_block` | call into net/forkid.tl: a fork at block v |
-| `src-tl/net/p2p_fetch.tl` | `pf_fork_hash` | call into net/forkid.tl: our fork hash at time secs (fi_next its next fork) |
-| `src-tl/net/p2p_fetch.tl` | `pf_fork_check` | call into net/forkid.tl: checks the peer's fork id |
 | `src-tl/net/p2p_fetch.tl` | `pf_put_u64` | call into rlp.tl's writer: v at out, its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_put_bytes` | call into rlp.tl's writer: the string of n bytes at src at out, its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_put_hdr` | call into rlp.tl's writer: a header for len bytes at out, its length |
