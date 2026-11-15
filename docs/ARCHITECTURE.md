@@ -4565,6 +4565,33 @@ quorum run one after the other on one core each, about 75 us a
 transaction each (exec_us_tx), and the child's head start is only the gap
 between this validator's verification of the parent and its notarization.
 
+Block cadence. A tl leader proposed as soon as the parent was notarized,
+so its blocks held what had arrived in the 50-150 ms since the parent.
+On a local 4-slot devnet (tempo x1 + tl x3, 2,000 tx/s into every RPC)
+the tl proposals carried 59 transactions each and nine of ten of them
+none while transactions flowed (the tempo leader's, built for its 550 ms
+target block time, carried 2,400); on tl x4 the chain made 18 blocks a
+second, each one verified, committed and served by every validator, and
+an epoch of 120 blocks lasted 7 s. node_propose (node/val_glue.tl
+vg_pace_wait) now waits until the parent's timestamp plus VG_BLOCK_MS
+(550 ms, tempo's default; the node input's "T <ms>", scripts/mixnet/up.sh
+TL_BLOCK_MS, which follows TEMPO_BLOCK_MS and profile.sh's BLOCK_MS; 0
+proposes at once) less the last build's time, returning 0 so the voter
+asks again on its next 50 ms step, and the forked speculative build starts
+no earlier, so the block it leaves holds the pool of the whole interval.
+The re-proposal of an epoch's last block does not wait. The selection
+also took gas limits up to only 4 blocks' worth, 6,666 of the load's
+300,000-limit transfers (33,000 gas used) where 15,100 fit a 500M block,
+so even full tl blocks held 44% of tempo's; it now takes up to 16, the
+build execution still ending the block at the real gas limit. With both,
+at 2,000 and 5,000 tx/s no tl proposal was empty and tl blocks held as
+many transactions as tempo's (2,160 and 2,333 a block at 5,000 on the
+mixed devnet, 2,577 on tl x4 at 1.95 blocks/s). At 10,000 tx/s that
+5-core Hand (four validators that each admit every transaction and
+execute every block, and the loader) saturates either way: the
+validators' threads stall for tens of seconds admitting the flood (RPC,
+channel 6 and devp2p intake), views time out and the epoch boundary stalls.
+
 Transaction gossip between tempolang validators. Each transaction a tl
 validator's RPC pool turns pending (pl_sink_add, as it enters the mempool)
 is sent on commonware channel 6 to the peers its node input names ("G *"

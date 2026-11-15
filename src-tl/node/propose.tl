@@ -117,7 +117,7 @@ const PR_FUEL = 26;
 var pr_sel: [u64; PR_MAXTX];       // the block's mempool slots, in order
 var pr_sel2: [u64; PR_MAXTX];      // the last build's, to compare
 const PR_ROUNDS = 3;               // builds again after struck txs
-const PR_GAS_OVER = 4;             // selection: gas limits up to 4 blocks' worth
+const PR_GAS_OVER = 16;            // selection: gas limits up to 16 blocks' worth
 var pr_strict: u64;                // 1: select by gas limits exactly (fallback)
 var pr_nsel: u64;
 var pr_g: [u64; MP_N];             // per mempool slot: gas limit,
@@ -1538,9 +1538,10 @@ fn pr_try(s: u64) -> u64 {
         return 0;
     }
     let g = pr_g[s];
-    // gas limits overstate the gas a tx uses (the load's transfers use a
-    // few tenths of theirs), so the selection takes up to PR_GAS_OVER
-    // blocks' worth of them and the build execution ends the block when
+    // gas limits overstate the gas a tx uses (the load's transfers use
+    // 33,000 of their 300,000), so the selection takes up to PR_GAS_OVER
+    // blocks' worth of them (at 4, 6,666 such transfers a 500M block, 44%
+    // of the 15,100 that fit, while tempo's builder filled its blocks) and the build execution ends the block when
     // the next tx's limit no longer fits the gas left (import.tl); the
     // fallback, which executes without leaving any out, selects exactly
     let over = PR_GAS_OVER;
