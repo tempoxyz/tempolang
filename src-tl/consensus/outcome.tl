@@ -128,6 +128,11 @@ fn oc_begin() -> u64 {
     return 0;
 }
 
+// The identity of G2 into slot d (crypto/bls12381_curve.tl, legacy).
+@trusted("call into crypto (bls12381)") fn ocx_g2_set_inf(d: u64) -> u64 {
+    return ct_g2_set_inf(d);
+}
+
 // The signed log at x (n bytes) against the round: fills oc_p_*; 1 when it
 // decodes and its signature verifies.
 fn oc_parse(x: u64, n: u64) -> u64 {
@@ -214,11 +219,11 @@ fn oc_parse(x: u64, n: u64) -> u64 {
     if p + 64 != n || p < 32 {
         return 0;
     }
-    tr_resume(dk_tr, dk_sum, TR_V0);
-    tr_fork(dk_tr, bufaddr(dk_llog), 3, dk_tr);
-    tr_commit(dk_tr, x + 32, p - 32);
-    tr_summarize(dk_tr, oc_tmp);
-    if ed25519_verify_ns(x, oc_tmp, 0, oc_tmp, 32, x + p) != 0 {
+    dkx_tr_resume(dk_tr, dk_sum, TR_V0);
+    dkx_tr_fork(dk_tr, bufaddr(dk_llog), 3, dk_tr);
+    dkx_tr_commit(dk_tr, x + 32, p - 32);
+    dkx_tr_summarize(dk_tr, oc_tmp);
+    if dkx_verify_ns(x, oc_tmp, 0, oc_tmp, 32, x + p) != 0 {
         return 0;
     }
     oc_p_d = d;
@@ -359,7 +364,12 @@ fn oc_check(d: u64) -> u64 {
     if oc_parse(x, oc_dln[d]) == 0 || oc_p_d != d {
         return 0;
     }
-    if oc_p_tag != 0 || dk_check_pub(d, oc_p_c, oc_p_cn) == 0 {
+    // a commitment past DK_PUBCAP bytes never passed dk_check_pub
+    let pcn = oc_p_cn;
+    if oc_p_tag != 0 || pcn > DK_PUBCAP {
+        return 0;
+    }
+    if dk_check_pub(d, oc_p_c, pcn) == 0 {
         return 0;
     }
     let np = dk_np;
@@ -381,11 +391,11 @@ fn oc_check(d: u64) -> u64 {
         j = j + 1;
     }
     // the summary each player's ack signs
-    tr_resume(dk_tr, dk_sum, TR_V0);
-    tr_fork(dk_tr, bufaddr(dk_lack), 3, dk_tr);
-    tr_commit(dk_tr, x, 32);
-    tr_commit(dk_tr, oc_p_c, oc_p_cn);
-    tr_summarize(dk_tr, tmp + 32);
+    dkx_tr_resume(dk_tr, dk_sum, TR_V0);
+    dkx_tr_fork(dk_tr, bufaddr(dk_lack), 3, dk_tr);
+    dkx_tr_commit(dk_tr, x, 32);
+    dkx_tr_commit(dk_tr, oc_p_c, oc_p_cn);
+    dkx_tr_summarize(dk_tr, tmp + 32);
     let reveals = 0;
     let o = 0;
     j = 0;
@@ -395,7 +405,7 @@ fn oc_check(d: u64) -> u64 {
         }
         let q = v0 + o;
         if mem_ld8(q, 1, 0) == 0 {
-            if ed25519_verify_ns(keys + 32 * j, tmp, 0, tmp + 32, 32, q + 1) != 0 {
+            if dkx_verify_ns(keys + 32 * j, tmp, 0, tmp + 32, 32, q + 1) != 0 {
                 return 0;
             }
             o = o + 65;
@@ -445,7 +455,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
     if dk_g2_in(DK_TMP, a) == 0 {
         return 0;
     }
-    ct_g2_copy(d, DK_TMP);
+    cwx_ct_g2_copy(d, DK_TMP);
     return 1;
 }
 
@@ -540,7 +550,7 @@ fn oc_observe(out: u64) -> u64 {
             th_x[i] = oc_sel[i] + 1;
             i = i + 1;
         }
-        if th_lagrange0(ns) == 0 {
+        if dkx_lagrange0(ns) == 0 {
             return 0;
         }
     }
@@ -550,7 +560,7 @@ fn oc_observe(out: u64) -> u64 {
             rt_fatal(70);
             return 0;
         }
-        ct_g2_set_inf(OC_ACC);
+        ocx_g2_set_inf(OC_ACC);
         i = 0;
         while i < ns fuel DK_MAXD {
             let x = dl + OC_LCAP * oc_sel[i];
@@ -567,13 +577,13 @@ fn oc_observe(out: u64) -> u64 {
                 return 0;
             }
             if dk_full == 0 {
-                ct_fr_from_mont(OC_S, TH_LAM + i);
-                ct_g2_mul(OC_Q, OC_P, OC_S);
-                ct_g2_add(OC_T, OC_ACC, OC_Q);
+                dkx_fr_from_mont(OC_S, TH_LAM + i);
+                cwx_ct_g2_mul(OC_Q, OC_P, OC_S);
+                cwx_ct_g2_add(OC_T, OC_ACC, OC_Q);
             } else {
-                ct_g2_add(OC_T, OC_ACC, OC_P);
+                cwx_ct_g2_add(OC_T, OC_ACC, OC_P);
             }
-            ct_g2_copy(OC_ACC, OC_T);
+            cwx_ct_g2_copy(OC_ACC, OC_T);
             i = i + 1;
         }
         dk_g2_out(OC_ACC, out + p);
@@ -658,4 +668,3 @@ fn oc_outcome(out: u64, cur: u64, curn: u64, next: u64, nn: u64, full: u64) -> u
     mem_st8(out + p, 1, 0, full);
     return p + 1;
 }
-@legacy;
