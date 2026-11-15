@@ -197,7 +197,7 @@ var rd_val: u64;
 }
 
 // Bytes needed for v big-endian with no leading zeros (0 for v == 0).
-fn rlp_be_len(v: u64) -> u64 {
+@trusted("loop of at most 8: v >> 8 reaches 0") fn rlp_be_len(v: u64) -> u64 {
     let n = 0;
     while v > 0 fuel 9 {
         n = n + 1;
@@ -206,7 +206,7 @@ fn rlp_be_len(v: u64) -> u64 {
     return n;
 }
 
-fn rlp_wr_be(out: u64, v: u64, n: u64) -> u64 {
+@trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_wr_be(out: u64, v: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 8 {
         store8(out + i, (v >> (8 * (n - 1 - i))) & 0xff);
@@ -216,7 +216,7 @@ fn rlp_wr_be(out: u64, v: u64, n: u64) -> u64 {
 }
 
 // Header for a payload of len bytes; base is 0x80 (string) or 0xc0 (list).
-fn rlp_put_hdr(out: u64, base: u64, len: u64) -> u64 {
+@trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_put_hdr(out: u64, base: u64, len: u64) -> u64 {
     if len <= 55 {
         store8(out, base + len);
         return 1;
@@ -227,7 +227,7 @@ fn rlp_put_hdr(out: u64, base: u64, len: u64) -> u64 {
     return 1 + ll;
 }
 
-fn rlp_put_hdr_len(len: u64) -> u64 {
+@trusted("rlp_be_len is at most 8") fn rlp_put_hdr_len(len: u64) -> u64 {
     if len <= 55 {
         return 1;
     }
@@ -235,9 +235,9 @@ fn rlp_put_hdr_len(len: u64) -> u64 {
 }
 
 // The string src[0..n].
-fn rlp_put_bytes(out: u64, src: u64, n: u64) -> u64 {
+@trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_put_bytes(out: u64, src: u64, n: u64) -> u64 {
     if n == 1 {
-        let b = load8(src);
+        let b = rlp_src8(src, 0);
         if b < 0x80 {
             store8(out, b);
             return 1;
@@ -250,10 +250,10 @@ fn rlp_put_bytes(out: u64, src: u64, n: u64) -> u64 {
 
 // A big-endian unsigned integer src[0..n]: leading zero bytes are dropped
 // (zero encodes as the empty string 0x80).
-fn rlp_put_uint_be(out: u64, src: u64, n: u64) -> u64 {
+@trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_put_uint_be(out: u64, src: u64, n: u64) -> u64 {
     let s = 0;
     while s < n fuel 1099511627776 {
-        if load8(src + s) != 0 {
+        if rlp_src8(src, s) != 0 {
             break;
         }
         s = s + 1;
@@ -261,7 +261,7 @@ fn rlp_put_uint_be(out: u64, src: u64, n: u64) -> u64 {
     return rlp_put_bytes(out, src + s, n - s);
 }
 
-fn rlp_put_u64(out: u64, v: u64) -> u64 {
+@trusted("raw writer for callers without a span (rlp_*_s are the checked ones; tests/rlp_enc compares their bytes)") fn rlp_put_u64(out: u64, v: u64) -> u64 {
     if v == 0 {
         store8(out, 0x80);
         return 1;
@@ -276,15 +276,198 @@ fn rlp_put_u64(out: u64, v: u64) -> u64 {
     return 1 + n;
 }
 
+// ---- checked encoders over spans ----
+//
+// buf[0..cap) is the caller's output span. Each writer puts its item at
+// buf[off..] and returns the bytes written, the same bytes as the raw writer
+// of the same name without _s (tests/rlp_enc compares them); an item that
+// would end past cap halts with RLP_BAD (70, lib/mem.tl's MEM_BAD) before
+// it writes. src[0..n] is the caller's input, read through rlp_src8 and
+// rlp_copy.
+
+const RLP_BAD = 70;
+
+@trusted("halts the process with RLP_BAD") fn rlp_bad() -> u64 {
+    exit(RLP_BAD);
+    return 0;
+}
+
+// Byte i of a caller's input: src[0..n] is the caller's claim, as rlp_copy
+// takes it.
+@trusted("a byte of the caller's input span src[0..n], which rlp_copy copies too") fn rlp_src8(src: u64, i: u64) -> u64 {
+    return load8(src + i);
+}
+
+// src[i..i + n] to dst, as rlp_copy.
+@trusted("raw copy of the caller's input src[i..i + n], as rlp_copy") fn rlp_copy_from(dst: u64, src: u64, i: u64, n: u64) -> u64 {
+    return rlp_copy(dst, src + i, n);
+}
+
+// rlp_be_len for checked callers: at most 8.
+fn rlp_blen(v: u64) -> u64 {
+    let n = 0;
+    while n < 8 fuel 9 {
+        if v == 0 {
+            break;
+        }
+        n = n + 1;
+        v = v >> 8;
+    }
+    return n;
+}
+
+// rlp_put_hdr_len for checked callers: at most 9.
+fn rlp_hlen(len: u64) -> u64 {
+    if len <= 55 {
+        return 1;
+    }
+    return 1 + rlp_blen(len);
+}
+
+// v as n big-endian bytes at buf[off..].
+@span(buf, cap) @pre(n <= 8) fn rlp_wr_be_s(buf: u64, cap: u64, off: u64, v: u64, n: u64) -> u64 {
+    if off > cap {
+        return rlp_bad();
+    }
+    if cap - off < n {
+        return rlp_bad();
+    }
+    let i = n;
+    while i > 0 fuel 9 {
+        i = i - 1;
+        let j = off + i;
+        if j >= cap {
+            return rlp_bad();
+        }
+        store8(buf + j, v & 0xff);
+        v = v >> 8;
+    }
+    return n;
+}
+
+// Header for a payload of len bytes; base is 0x80 (string) or 0xc0 (list).
+@span(buf, cap) @pre(base <= 0xc0) fn rlp_put_hdr_s(buf: u64, cap: u64, off: u64, base: u64, len: u64) -> u64 {
+    if off >= cap {
+        return rlp_bad();
+    }
+    if len <= 55 {
+        store8(buf + off, base + len);
+        return 1;
+    }
+    let ll = rlp_blen(len);
+    if cap - off < 1 + ll {
+        return rlp_bad();
+    }
+    store8(buf + off, base + 55 + ll);
+    rlp_wr_be_s(buf, cap, off + 1, len, ll);
+    return 1 + ll;
+}
+
+// The string src[0..n].
+@span(buf, cap) fn rlp_put_bytes_s(buf: u64, cap: u64, off: u64, src: u64, n: u64) -> u64 {
+    if off >= cap {
+        return rlp_bad();
+    }
+    if n > cap {
+        return rlp_bad();
+    }
+    if n == 1 {
+        let b = rlp_src8(src, 0);
+        if b < 0x80 {
+            store8(buf + off, b);
+            return 1;
+        }
+    }
+    let h = rlp_hlen(n);
+    if cap - off < h + n {
+        return rlp_bad();
+    }
+    let o2 = off + h;
+    if o2 > cap {
+        return rlp_bad();
+    }
+    rlp_put_hdr_s(buf, cap, off, 0x80, n);
+    rlp_copy(buf + o2, src, n);
+    return h + n;
+}
+
+// A big-endian unsigned integer src[0..n]: leading zero bytes are dropped
+// (zero encodes as the empty string 0x80).
+@span(buf, cap) fn rlp_put_uint_be_s(buf: u64, cap: u64, off: u64, src: u64, n: u64) -> u64 {
+    if off >= cap {
+        return rlp_bad();
+    }
+    if n > 140737488355328 {
+        return rlp_bad();
+    }
+    let s = 0;
+    while s < n fuel 140737488355328 {
+        if rlp_src8(src, s) != 0 {
+            break;
+        }
+        s = s + 1;
+    }
+    if s > n {
+        return rlp_bad();
+    }
+    let m = n - s;
+    if m == 1 {
+        if s < n {
+            let b = rlp_src8(src, s);
+            if b < 0x80 {
+                store8(buf + off, b);
+                return 1;
+            }
+        }
+    }
+    let h = rlp_hlen(m);
+    if cap - off < h + m {
+        return rlp_bad();
+    }
+    let o2 = off + h;
+    if o2 > cap {
+        return rlp_bad();
+    }
+    rlp_put_hdr_s(buf, cap, off, 0x80, m);
+    rlp_copy_from(buf + o2, src, s, m);
+    return h + m;
+}
+
+// The integer v (zero is 0x80).
+@span(buf, cap) fn rlp_put_u64_s(buf: u64, cap: u64, off: u64, v: u64) -> u64 {
+    if off >= cap {
+        return rlp_bad();
+    }
+    if v == 0 {
+        store8(buf + off, 0x80);
+        return 1;
+    }
+    if v < 0x80 {
+        store8(buf + off, v);
+        return 1;
+    }
+    let n = rlp_blen(v);
+    if cap - off < 1 + n {
+        return rlp_bad();
+    }
+    store8(buf + off, 0x80 + n);
+    rlp_wr_be_s(buf, cap, off + 1, v, n);
+    return 1 + n;
+}
+
 // ---- whole-item validation ----
 
 const RLP_E_TRAILING = 11;  // bytes after the item
 const RLP_E_DEPTH = 12;     // lists nested deeper than 1024
 
-fn rlp_check_at(p: u64, lim: u64, depth: u64) -> u64 {
-    if depth > 1024 {
-        return RLP_E_DEPTH;
-    }
+// The walk's stack: at depth d (1..1025), the next item rlp_ck_q[d] of the
+// list ending at rlp_ck_e[d].
+var rlp_ck_q: [u64; 1026];
+var rlp_ck_e: [u64; 1026];
+
+// p[0..lim) is exactly one item, every nested item too; an item 1025 lists
+// deep is RLP_E_DEPTH (the nesting depth 1024 at most).
+fn rlp_check_at(p: u64, lim: u64) -> u64 {
     let e = rlp_hdr(p, lim);
     if e != 0 {
         return e;
@@ -292,26 +475,44 @@ fn rlp_check_at(p: u64, lim: u64, depth: u64) -> u64 {
     if rd_end != lim {
         return RLP_E_TRAILING;
     }
-    if rd_list == 1 {
-        let q = rd_off;
-        let qe = rd_end;
-        while q < qe fuel 1099511627776 {
+    if rd_list == 0 {
+        return 0;
+    }
+    let d = 1;
+    rlp_ck_q[1] = rd_off;
+    rlp_ck_e[1] = rd_end;
+    let k = 0;
+    while k < 4398046511104 fuel 4398046511104 {
+        k = k + 1;
+        if d == 0 || d > 1025 {
+            return RLP_E_DEPTH;
+        }
+        let q = rlp_ck_q[d];
+        let qe = rlp_ck_e[d];
+        if q >= qe {
+            d = d - 1;
+            if d == 0 {
+                return 0;
+            }
+        } else {
             let e2 = rlp_hdr(q, qe);
             if e2 != 0 {
                 return e2;
             }
-            let nx = rd_end;
-            let e3 = rlp_check_at(q, nx, depth + 1);
-            if e3 != 0 {
-                return e3;
+            rlp_ck_q[d] = rd_end;
+            if d > 1024 {
+                return RLP_E_DEPTH;
             }
-            q = nx;
+            if rd_list == 1 {
+                d = d + 1;
+                rlp_ck_q[d] = rd_off;
+                rlp_ck_e[d] = rd_end;
+            }
         }
     }
-    return 0;
+    return RLP_E_DEPTH;
 }
 
-fn rlp_check(buf: u64, off: u64, end: u64) -> u64 {
-    return rlp_check_at(buf + off, buf + end, 0);
+@trusted("buf + off and buf + end are addresses in the caller's buffer") fn rlp_check(buf: u64, off: u64, end: u64) -> u64 {
+    return rlp_check_at(buf + off, buf + end);
 }
-@legacy;

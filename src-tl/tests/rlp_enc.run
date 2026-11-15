@@ -1,0 +1,7 @@
+# rlp.tl: raw and span writers write the same bytes; a span writer one
+# byte short halts with 70.
+=> tests/golden-tl/rlp_enc.out
+!70 over1
+!70 over2
+!70 over3
+!70 over4
