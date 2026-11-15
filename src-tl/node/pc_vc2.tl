@@ -108,7 +108,7 @@ var v2_deact: u64;
 var v2_sl: u64;          // v2_load_str: length
 var v2_ip: u64;          // ingress_key preimage (at most 22)
 
-fn v2_init() -> u64 {
+@once fn v2_init() -> u64 {
     if v2_inited == 1 {
         return 0;
     }

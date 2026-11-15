@@ -12,7 +12,7 @@ var sh_s: u64;
 var sh_buf: u64;      // arena scratch (64 bytes)
 var sh_h2: u64;       // arena: effective keychain hash
 
-fn sh_init() -> u64 {
+@once fn sh_init() -> u64 {
     if sh_r == 0 {
         sh_r = arena_alloc(32);
         sh_s = arena_alloc(32);
@@ -298,14 +298,20 @@ fn ca_verify_in(c: u64, inner32: u64) -> u64 {
 
 var sh_hash: u64;
 
+// sh_hash and the buffers made with it, on first use.
+@once fn sh_hash_once() -> u64 {
+    if sh_hash == 0 {
+        sh_hash = arena_alloc(32);
+    }
+    return 0;
+}
+
 // Sender of tx slot t into out20. For a keychain signature the sender is its
 // user_address (written even while verification is unavailable); the access
 // key signs the hash itself (V1) or keccak256(0x04 || hash || user) (V2).
 fn recover_sender(t: u64, out20: u64) -> u64 {
     sh_init();
-    if sh_hash == 0 {
-        sh_hash = arena_alloc(32);
-    }
+    sh_hash_once();
     if po[t] == TX_LEGACY && pl[fld(pv[t], 7)] == 0 && pl[fld(pv[t], 8)] == 0 {
         // The system signature (below) recovers without its signing hash:
         // only v's parity matters, as tx_sighash derives it.

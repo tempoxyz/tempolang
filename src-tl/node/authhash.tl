@@ -14,7 +14,7 @@ var ah_prev: u64;     // 32: previous owner
 // secp256k1n / 2 (EIP-2 / EIP-7702 low-s bound)
 var ah_half: [u8; 64] = "7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0";
 
-fn ah_init() -> u64 {
+@once fn ah_init() -> u64 {
     if ah_buf == 0 {
         ah_buf = arena_alloc(256);
         ah_h = arena_alloc(32);

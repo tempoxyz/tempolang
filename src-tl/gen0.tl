@@ -541,12 +541,19 @@ fn gen0(px: u64, path: u64) -> u64 {
         g0_nl();
         o = o + 1;
     }
-    // var P_w: u64;  fn P_ws() -> u64 { if P_w == 0 { P_w = arena_alloc(N); lr_zero(P_w); } return P_w; }
+    // var P_w: u64;  @once fn P_ws() -> u64 { if P_w == 0 { P_w = arena_alloc(N); lr_zero(P_w); } return P_w; }
+    // (@once: a first-use initializer, so @run code may reach it)
     g0_f(33);
     g0_pre();
     g0_f(34);
     g0_nl();
     g0_nl();
+    put('@');
+    put('o');
+    put('n');
+    put('c');
+    put('e');
+    put(' ');
     g0_f(0);
     g0_pre();
     g0_f(35);

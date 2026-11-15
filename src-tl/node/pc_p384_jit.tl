@@ -1086,7 +1086,7 @@ fn p384j_cpuid7_ebx() -> u64 {
 }
 
 // Writes the code once (see the header); returns 1 when it is on.
-fn p384_jit_init() -> u64 {
+@once fn p384_jit_init() -> u64 {
     if p384j_tried != 0 {
         return p384j_mul != 0;
     }

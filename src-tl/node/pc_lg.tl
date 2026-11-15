@@ -102,7 +102,7 @@ fn lr_mulc(d: u64, a: u64, c: u64) -> u64 {
 }
 
 // d = floor(a / b), b != 0 (the module checks it).
-fn lr_div(d: u64, a: u64, b: u64) -> u64 {
+@total fn lr_div(d: u64, a: u64, b: u64) -> u64 {
     w_div(d, a, b);
     return 0;
 }
