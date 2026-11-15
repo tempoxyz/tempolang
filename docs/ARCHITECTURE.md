@@ -5513,6 +5513,16 @@ state-gas reservoir.
   body's entry facts fails FEAT 16 (60 unsound in 1,000), one that skips the
   havoc when the join entries overflow fails FEAT 32 (22 in 1,000). CI runs
   200, 100 and 200 programs, the heavy list 3,000, 1,000 and 3,000.
+  `fuzz_tlc rec` (src-tl/tests/fuzz_rec.tl) checks the `@rec` rule: 1 to 5
+  functions in one cycle, each `@rec(N) @pre(r >= 1)`, every call passing
+  r - 1 under `r >= 2`, some calls inside a loop of up to 2^40 rounds (the
+  cost saturates) and some to a `@trusted` walk with no depth (the cost is
+  unbounded); half are near misses (r passed whole, a member without
+  `@rec`, a `@bound` on a cycle of unbounded cost, a call without its
+  guard, an entry past N). A whole program must build and exit 0, a near
+  miss must be rejected. 20,000 programs: 10,204 accepted, 0 unsound, 0
+  over-strict; the checker before the depth-whatever-the-cost rule rejects
+  116 of 300 whole programs (67). CI runs 300.
   `fuzz_tlc caps` (src-tl/tests/fuzz_caps.tl) checks the call-graph rules the
   same way: 2 to 7 functions with a random direct call graph, `@effect`,
   `@grant`, `@run` and `@init` drawn at random (near misses: one grant
