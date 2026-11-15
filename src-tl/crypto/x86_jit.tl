@@ -1644,6 +1644,15 @@ fn xjk8_build() -> u64 {
 //   xjz_vpaddq / vpsubq (d, a, b) and _m        EVEX.66.0F.W1 D4 / FB
 //   xjz_vpandq_bc(d, a, base, disp)              EVEX.66.0F.W1 DB {1to8}
 //   xjz_vpsrlq / vpsllq (d, s, n)               EVEX.66.0F.W1 73 /2 / 6 ib
+//   xjz_vpsraq(d, s, n)                          EVEX.66.0F.W1 72 /4 ib
+//   xjz_vporq / vpandq (d, a, b)                 EVEX.66.0F.W1 EB / DB
+//   xjz_bc(op, d, a, base, disp)                 op {1to8}: vpaddq D4,
+//                                                vpsubq FB, vporq EB,
+//                                                vpxorq EF
+//   xjz_vptestmq(k, a, base, disp)               EVEX.66.0F38.W1 27 {1to8}
+//   xjz_mov(d, s) / xjz_movk(d, s, k)            vmovdqa64 zmm d{k}, zmm s
+//   xjz_vpternlogq(d, a, b, imm)                 EVEX.66.0F3A.W1 25 ib
+//   xjk_kmovw_store(base, disp, k)               VEX.L0.0F.W0 91
 // Check with tests/crypto/x86/run.sh (the xjz forms there).
 
 fn xjz_rrr(mm: u64, op: u64, d: u64, a: u64, b: u64) -> u64 {
@@ -1724,6 +1733,74 @@ fn xjz_vpsrlq(d: u64, s: u64, n: u64) -> u64 {
 
 fn xjz_vpsllq(d: u64, s: u64, n: u64) -> u64 {
     return xjz_shimm(6, d, s, n);
+}
+
+fn xjz_vpsraq(d: u64, s: u64, n: u64) -> u64 {
+    let ll = xjk_ll;
+    xjk_ll = 2;
+    xjk_evex(4, d, s, 0, 1, 1, 0);
+    xjk_ll = ll;
+    xj_b(0x72);
+    xj_modrm_rr(4, s);
+    return xj_b(n);
+}
+
+fn xjz_vporq(d: u64, a: u64, b: u64) -> u64 {
+    return xjz_rrr(1, 0xeb, d, a, b);
+}
+
+fn xjz_vpandq(d: u64, a: u64, b: u64) -> u64 {
+    return xjz_rrr(1, 0xdb, d, a, b);
+}
+
+// d = a op [base + disp]{1to8} for a 0F op (vpaddq, vpsubq, vporq, vpxorq).
+fn xjz_bc(op: u64, d: u64, a: u64, base: u64, disp: u64) -> u64 {
+    return xjz_rrm(1, op, d, a, base, disp, 1);
+}
+
+// k = lanes where a & [base + disp]{1to8} is not 0.
+fn xjz_vptestmq(k: u64, a: u64, base: u64, disp: u64) -> u64 {
+    return xjz_rrm(2, 0x27, k, a, base, disp, 1);
+}
+
+// vmovdqa64 zmm d{k}, zmm s (k 0: all lanes).
+fn xjz_movk(d: u64, s: u64, k: u64) -> u64 {
+    let ll = xjk_ll;
+    xjk_ll = 2;
+    xjk_aaa = k;
+    xjk_evex(d, 0, s, 0, 1, 1, 0);
+    xjk_aaa = 0;
+    xjk_ll = ll;
+    xj_b(0x6f);
+    return xj_modrm_rr(d, s);
+}
+
+fn xjz_mov(d: u64, s: u64) -> u64 {
+    return xjz_movk(d, s, 0);
+}
+
+fn xjz_vpternlogq(d: u64, a: u64, b: u64, imm: u64) -> u64 {
+    let ll = xjk_ll;
+    xjk_ll = 2;
+    xjk_evex(d, a, b, 0, 3, 1, 0);
+    xjk_ll = ll;
+    xj_b(0x25);
+    xj_modrm_rr(d, b);
+    return xj_b(imm);
+}
+
+// kmovw [base + disp32], k (VEX.L0.0F.W0 91).
+fn xjk_kmovw_store(base: u64, disp: u64, k: u64) -> u64 {
+    if base < 8 {
+        xj_b(0xc5);
+        xj_b(0xf8);
+    } else {
+        xj_b(0xc4);
+        xj_b(0xc1);
+        xj_b(0x78);
+    }
+    xj_b(0x91);
+    return xj_modrm_m(k, base, disp);
 }
 
 @legacy;
