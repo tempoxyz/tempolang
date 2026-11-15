@@ -363,15 +363,15 @@ fn g2_in_g2(p: u64) -> u64 {
     return g2_in_subgroup(p);
 }
 
+@span(msg, mlen, dst, dlen)
 @slots(fe, d)
-@pre(d < BFP_NS4)
+@pre(d < BFP_NS4 && dlen <= 255)
 fn hash_to_g2(d: u64, msg: u64, mlen: u64, dst: u64, dlen: u64) -> u64 {
-    let ub = h2c_buf + 256;
     let u = H2G_T + 40;
     let q = H2G_P + 36;
-    expand_message_xmd(msg, mlen, dst, dlen, 256, ub);
-    h2c_field_from_uniform(u, ub);
-    h2c_field_from_uniform(u + 2, ub + 128);
+    h2c_expand_u(h2c_b, msg, mlen, dst, dlen, 256);
+    h2c_field_u(u, h2c_b, 256);
+    h2c_field_u(u + 2, h2c_b, 384);
     h2g_map_proj(q, u);
     h2g_map_proj(q + 6, u + 2);
     ct_g2_add(q, q, q + 6);

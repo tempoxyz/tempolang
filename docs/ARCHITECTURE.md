@@ -1067,12 +1067,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_apply` | point slots decoded from the packed addition word op (em_naf) |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_batch` | products base em_abase is EM_A1 or EM_A2, set by em_pip at run time |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_reduce` | q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state |
-| `src-tl/crypto/bls12381_h2c.tl` | `h2c_init` | init: two arena_alloc buffers (arena_alloc halts when the arena is full), 43 DST bytes into h2c_dstpop's 64 |
-| `src-tl/crypto/bls12381_h2c.tl` | `xmd3` | hashes caller bytes (a1, a2, a3, dst) and writes ceil(n/32)*32 bytes at the caller's out, through h2c_buf's 1024 bytes |
-| `src-tl/crypto/bls12381_h2c.tl` | `fp_raw_from_bytes` | reads the nb <= 48 caller bytes at addr |
-| `src-tl/crypto/bls12381_h2c.tl` | `fp_raw_from_be32` | reads the 32 caller bytes at addr |
-| `src-tl/crypto/bls12381_h2c.tl` | `minsig_verify_msg` | calls bls12381_pairing.tl's minsig_verify, still @legacy |
-| `src-tl/crypto/bls12381_h2c.tl` | `minsig_verify_ns` | writes the varint of nslen (at most 10 bytes) at h2c_buf + 512, hashes caller bytes, calls bls12381_pairing.tl's minsig_verify, still @legacy |
+| `src-tl/crypto/bls12381_h2c.tl` | `h2c_init` | init: h2c_buf is h2c_b's address; one arena_alloc buffer (arena_alloc halts when the arena is full), 43 DST bytes into h2c_dstpop's 64 |
+| `src-tl/crypto/bls12381_h2c.tl` | `h2c_minsig_verify` | calls bls12381_pairing.tl's minsig_verify, still @legacy, on slots only |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_fp_sqr` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul2` | dispatches to JIT-generated code through call2 on fe slots |
