@@ -25,12 +25,18 @@ const PCK = 2000;          // fe slots 2000.. are this file's
 var pck_ready: u64;
 @range(140737488355328) var pck_tmp: u64;          // arena, 64 bytes
 
+// pck_tmp, the 64-byte scratch pck_x_setup allocates.
+@trusted("pck_tmp is 0 or the 64-byte block pck_x_setup made (its only assignment); halts on 0") @span(return, 64) fn pck_tmpp() -> u64 {
+    if pck_tmp == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return pck_tmp;
+}
+
 // The 48 bytes of the [tau]G2 hex constant from hex digit o, into pck_tmp.
 @pre(o <= 96)
 fn pck_hex_tau(o: u64) -> u64 {
     let i = 0;
     while i < 48 fuel 48 {
-        span_st8(pck_tmp, 64, i, (hexval(pck_tau_hex[o + 2 * i]) * 16 + hexval(pck_tau_hex[o + 2 * i + 1])) & 255);
+        span_st8(pck_tmpp(), 64, i, (hexval(pck_tau_hex[o + 2 * i]) * 16 + hexval(pck_tau_hex[o + 2 * i + 1])) & 255);
         i = i + 1;
     }
     return 0;
@@ -62,7 +68,7 @@ fn pck_init() -> u64 {
     pck_x_setup();
     let i = 0;
     while i < 48 fuel 48 {
-        span_st8(pck_tmp, 64, i, (hexval(pck_g1_hex[2 * i]) * 16 + hexval(pck_g1_hex[2 * i + 1])) & 255);
+        span_st8(pck_tmpp(), 64, i, (hexval(pck_g1_hex[2 * i]) * 16 + hexval(pck_g1_hex[2 * i + 1])) & 255);
         i = i + 1;
     }
     pck_x_g1gen();
@@ -80,13 +86,13 @@ fn pck_init() -> u64 {
     }
     let p = pc_inp(buf, off, len);
     // versioned hash
-    pc_sha256(buf, wadd(off, 96), 48, pck_tmp);
+    pc_sha256(pc_sub(pc_inp(buf, off, len), len, 96, 48), 0, 48, pck_tmpp());
     if span_ld8(p, 192, 0) != 1 {
         return 1;
     }
     let i = 0;
     while i < 31 fuel 31 {
-        if span_ld8(p, 192, 1 + i) != span_ld8(pck_tmp, 64, 1 + i) {
+        if span_ld8(pc_inp(buf, off, len), 192, 1 + i) != span_ld8(pck_tmpp(), 64, 1 + i) {
             return 1;
         }
         i = i + 1;
