@@ -32,6 +32,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| tl validator intake off the consensus path: channel 6 gossip in batches, peers' transactions through a bounded queue drained between network polls under a 2 ms budget with senders from the recovery workers, consensus messages first (node/val_glue.tl, drivers/sx_validator.tl) | tl x4, blast.sh 45 s into every RPC, base vs head: 5,000 tx/s landed 389-2,428 vs 4,483-4,944 tx/s, longest finalization gap 6.5-42.6 s vs 0.8-2.8 s, all 224,800 accepted; 10,000 tx/s 827-2,172 vs 3,478-8,513, gap 25-49 s vs 4.0-10.9 s; 15,000 tx/s 1,141-1,816 vs 1,865-3,346, gap 33-36 s vs 9.9-11.6 s (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh TL_HTTP=1, scripts/mixnet/blast.sh |
 | tl validator RPC intake: keep-alive and pipelined HTTP, a hash-indexed 131,072-entry pool, senders from the recovery workers (node/rpc_http.tl, node/rpc_pool.tl, node/val_rpc.tl) | blast.sh into one tl validator of 4 (gossip off): 60,000 accepted in 2.3 s, 25,800 tx/s; into all four with gossip: 20,000 of 20,000 accepted and landed; at 50 tx/s 1,600 of 1,600 vs 400 (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh VALS="tl tl tl tl" TL_HTTP=1, scripts/mixnet/blast.sh; tests/node/rpc_intake |
 | Snapshot conversion reads tempo's MDBX file directly (snapconv T: own b-tree walk, preimages in forked workers, byte-identical snapshot) | 10.9-15.7 s end to end vs 70.1-112.8 s through tempo db list --json, awk and text lines; converter alone 6.2-9.2 s vs 12.9-15.9 s (35,014 accounts, 1,224,765 slots, 1,259,784 changeset rows; shared Hand, nice 15, two workers) | [#335](https://github.com/tempoxyz/tempolang/pull/335) | [ca855d2c91](https://github.com/tempoxyz/tempolang/commit/ca855d2c91) | Hand: tempo init of a generated genesis, state-lines.sh vs T into node_snapconv, two end-to-end runs and three converter runs; mainnet box job pending |
 | RPC shared answers across read workers (node/rpc_memo.tl: call, proof and trace results in MAP_SHARED memory) | 16,510 call, proof and trace answers byte-identical with and without the shared cache (tests/node/rpc fixtures) | [#304](https://github.com/tempoxyz/tempolang/pull/304) | [fcc1b6bc2a](https://github.com/tempoxyz/tempolang/commit/fcc1b6bc2a481fca2d7cc266177cd358915cbb30) | [test](https://github.com/tempoxyz/tempolang/actions/runs/43666183742) |
@@ -91,7 +92,8 @@ document until it has them.
 | Offline builder: the state root kept across a block's seal and commit, recovery workers classify non-0x76 arrivals, bench PAR (TL_PAR build execution) | 2 cores (1 recovery worker) 25,778 -> 31,583 tx/s (+23%, select 140k -> 206k tx/s); 4 cores (3 workers, PAR 3) 21,663 -> 22,754; 1 core 12,013 -> 12,482; projected about 53k tx/s at 16 cores, not 100k (Offline block builder bench) | [#418](https://github.com/tempoxyz/tempolang/pull/418) | (next docs change) | Hand: scripts/node-build/bench.sh stages, main and the branch interleaved (3 rounds, medians, load 4 to 9); CHECK=1 follower import all_ok=1 over 8 blocks with PAR 2 and 3, and main's validator imports the branch's chain |
 | Networking fully checked: no `@legacy;` file left in src-tl/net (dpeers, peers, devp2p, rlpx, rlpx_dial, ecies and snappy drop it; p2p_fetch calls sock, forkid, devp2p and rlpx without trusted wrappers) | net 9,136 of 9,574 function lines (95.4%, from 5,109, 59.7%), 438 `@trusted` (4.6%), 0 legacy; src-tl 40,479 of 255,112 (15.9%, from 36,452, 14.3%); tests/net/interop.sh against commonware 2026.10.0 all ok | [#404](https://github.com/tempoxyz/tempolang/pull/404) | [d565f675](https://github.com/tempoxyz/tempolang/commit/d565f67522e87750d516377025e9c5c28e5ae29c) | CI on that commit: core job, `scripts/meter.sh --check`; tests net_* (14), sx_validator, sync_bench, tests/node/check0 (validator violations 0); Hand: tests/net/interop.sh |
 | Node functions @total, third pass: per-site fixes in functions with one to three unproven sites (the arena and mmap first-use initializers call node/hex.tl two @trusted allocation helpers, stats counters use wadd, offset loops get fuel at their bound), then the infer0/@total fixpoint over the validator and follower builds | node 2,776 of 57,868 function lines checked (4.8%, from 2,363, 4.1%), 41 more @total functions, 74 @trusted (from 68) | [#401](https://github.com/tempoxyz/tempolang/pull/401) | [bd94e1c4](https://github.com/tempoxyz/tempolang/commit/bd94e1c46f471b5369834509fb03f64265c70f7e) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass; check0 on the validator build alloc_in_run 0, violations unchanged (89) |
-| Node functions @total, fourth pass: one-site arithmetic rewritten to the same values in forms the checker proves (guard splits for `n - 4 - size` and the input-cost rounding, `wsub`/`wadd` where the guards already rule out a wrap in px_dsub, px_dadd and hex4, a masked `store8`, parity by equality), px_dsub and px_dadd declare their 32-byte operand and 64-byte scratch spans | node 2,937 of 57,881 function lines checked (5.1%, from 2,776, 4.8%), 10 more @total functions (zv_bhead, imp_lg_parity, imp_static_call, imp_tip20_payment, np_input_cost, px_dsub, px_dadd, hex4, hex16, vg_wall), 74 @trusted (unchanged) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass with the seed |
+| Node functions @total, fourth pass: one-site arithmetic rewritten to the same values in forms the checker proves (guard splits for `n - 4 - size` and the input-cost rounding, `wsub`/`wadd` where the guards already rule out a wrap in px_dsub, px_dadd and hex4, a masked `store8`, parity by equality), px_dsub and px_dadd declare their 32-byte operand and 64-byte scratch spans | node 2,937 of 57,881 function lines checked (5.1%, from 2,776, 4.8%), 10 more @total functions (zv_bhead, imp_lg_parity, imp_static_call, imp_tip20_payment, np_input_cost, px_dsub, px_dadd, hex4, hex16, vg_wall), 74 @trusted (unchanged) | [#419](https://github.com/tempoxyz/tempolang/pull/419) | [fd1d17a2](https://github.com/tempoxyz/tempolang/commit/fd1d17a273f70e642b6f9d1ae501b83ebb6ab2e0) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass with the seed |
+| Node functions @total, fifth pass: a `while` whose counter only steps up gets fuel for the steps from the counter's lower bound on entry, not from 0 (each loop keeps its own entry bounds while the body pass walks loops nested in it: reject_fuel_offset, reject_fuel_nested), and @total on the node functions that rule proves (hd_warm, np_warm, s384_block, p384j_gen_sqr, p384j_gen_addsub, flt_alloc, pl_tab) | node 3,189 of 58,144 function lines checked (5.5%, from 2,937, 5.1%), 7 more @total functions, 74 @trusted (unchanged) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; src-tl/tests/safety.run 356 of 356; validator and follower (lite and full state) builds pass with the seed |
 | Compiler checks: bounds by guess and check (vars, array elements and returns, threshold widening), bounded token scans and guards over src-tl/tlc.files | compiler trap sites proven 71.8% -> 88.5% (unproven 3,576 -> 1,489 of 12,927); checked compiler functions 524 -> 677 of 1,201; src-tl 53,763 of 260,201 function lines checked (20.7%); follower unproven 19,479 -> 19,217 from inference alone; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
 
 Unreferenced (no number here, or no run on record):
@@ -754,6 +756,13 @@ from 44.1% to 66.1% (unproven 6,837 of 12,225 to 4,329 of 12,755; the guards
 add 530 proven sites of their own, 64.6% on the old count), compiler
 `@total` functions from 75 to 288 (x86.tl 90 of 101), bounded functions from
 751 to 821, and src-tl from 5,894 to 7,829 checked lines (3.2%).
+
+A loop counter need not start at 0: for `while x < T fuel F` (or `<=`) where
+the body only steps x up by k, the checker counts at most
+ceil((hi(T) - lo) / k) iterations, lo being x's lower bound when the loop
+is entered, before the havoc of the body's assignments forgets it. Each
+loop records those bounds on a stack, so a loop nested in the body (walked
+first, to find the body's fixed point) does not overwrite the outer loop's.
 
 The next pass did the same by hand, function by function, where the
 report lists a function one or two sites short: guards at a function's entry
@@ -2665,7 +2674,8 @@ tables by transaction hash, by sender, nonce key and nonce, and by sender,
 and each entry keeps whether its nonce chain is complete, set as it is
 admitted from the entry before it and carried to the ones after it, so
 admission costs the same with 100,000 entries pooled as with ten; a full
-pool refuses a newcomer ("txpool is full", -32003). Before, it held 1,024
+pool refuses a newcomer ("txpool is full", -32003) before recovering its
+sender (a replacement waits until an entry leaves). Before, it held 1,024
 entries, classified the whole pool on every admission (a scan per nonce
 of every entry: at 1,000 entries a blast batch of 100 took over a second
 on the validator's thread, and the chain stalled) and dropped its oldest
@@ -4789,6 +4799,62 @@ mixed devnet, 2,577 on tl x4 at 1.95 blocks/s). At 10,000 tx/s that
 execute every block, and the loader) saturates either way: the
 validators' threads stall for tens of seconds admitting the flood (RPC,
 channel 6 and devp2p intake), views time out and the epoch boundary stalls.
+
+Intake off the consensus path. At 10,000 tx/s into four tl validators on
+that Hand the chain stopped for 25-49 s at a time: each validator's one
+thread took in every transaction where it was read (the RPC's 16 requests
+of 100 transactions between two network polls, one sealed channel 6
+message per transaction per peer, devp2p's PooledTransactions), recovered
+each peer's sender itself (some 55 us), and its votes, blocks and
+certificates waited behind that in the same loop. Now (node/val_glue.tl):
+a transaction the RPC pool turns pending joins a gossip batch (tag 0xf6,
+then a u64 length and the bytes per transaction) that goes out 5 ms after
+its first transaction, at 256 KB, or before a streamed selection; a
+transaction from a peer (a batch's, an older peer's single one, devp2p's)
+is copied to an intake queue of 16 MB, dropped when it is full (a peer's
+copy: the validator it was sent to holds it) and queued once when both
+channel 6 and devp2p bring it (devp2p does not ask for one queued lately);
+queued transactions are posted to the sender recovery workers up to 4,096
+ahead and admitted by the RPC pool's rules once their worker is done (a job
+not done 50 ms after it was posted is recovered on the thread).
+drivers/sx_validator.tl calls node_intake (the queue, then the RPC's
+requests one at a time) only when its network poll found no message, or
+after 8 messages in a row, for about 2 ms a call, so a consensus message
+waits behind one intake slice at most; the stats lines carry the queue
+(" intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us")
+and the longest loop turn (" busy_max_ms"). The forked speculative builder
+also posted sender recovery jobs into the ring at positions the validator
+then posted again: the workers had done the child's job there, so the
+validator's job never ran and the slot's done word, the child's, passed for
+its own with the child's transaction's sender. The child posts none now,
+and every post clears the done word. Measured on a 4-slot localnet with
+four tl validators (up.sh TL_HTTP=1, blast.sh for 45 s into every RPC,
+base and head interleaved on the shared 5-core Hand, two runs each):
+
+| offered | landed tx/s base / head | accepted base / head | longest finalization gap base / head | finalize latency p50 / p99 (ms) base / head |
+|---|---|---|---|---|
+| 5,000 | 389-2,428 / 4,483-4,944 | 149,500-205,800 / 224,800 of 224,800 | 6.5-42.6 s / 0.8-2.8 s | 567-1,039 / 1,505-39,294 vs 191-970 / 380-3,766 |
+| 10,000 | 827-2,172 / 3,478-8,513 | 189,937-266,147 / 397,430-449,200 of 450,000 | 25.3-49.4 s / 4.0-10.9 s | 778-2,082 / 6,336-26,728 vs 1,244-1,889 / 3,687-12,137 |
+| 15,000 | 1,141-1,816 / 1,865-3,346 | 276,364-292,501 / 479,068-508,080 of 674,800 | 32.8-35.9 s / 9.9-11.6 s | 2,701-4,386 / 32,356-35,548 vs 3,078-3,591 / 10,661-15,976 |
+
+At 5,000 tx/s the head finalized every block within 0.8 s of the last
+(p50 191 ms, no view skipped in the quieter run); at 10,000 three of four
+head runs kept the gap at 4.0-4.6 s. At 15,000 the Hand is out of cores
+(each of the four validators recovers 15,000 senders a second and executes
+every block; sampled, the validators were runnable in 82% of samples) and
+gaps of about 10 s remain, now with the pool full and refusing (one RPC
+request's admission there took up to 0.6 s on the starved thread).
+On the mixed devnet (tempo x1 + tl x3, the tl validators also taking the
+tempo node's transactions over devp2p) at 10,000 tx/s: base 1,453 and
+4,559 tx/s landed, 303,382 and 351,119 of 450,000 accepted, 10 and 12
+views skipped, longest gap 9.0 and 20.3 s; head 4,694 and 7,385 tx/s,
+441,092 of 442,400 and 443,000 of 443,200 accepted, 1 and 6 views skipped,
+gap 6.3 and 10.2 s (the second run before the recovery ring fix). At
+5,000 tx/s both land everything, the head with a p99 finalize latency of
+498 ms against 1,778 ms.
+A box job (the same up.sh and blast.sh steps on a larger host) runs tl x4
+and tempo x1 + tl x3 at 15,000, 30,000 and 60,000 tx/s with these
+counters.
 
 Transaction gossip between tempolang validators. Each transaction a tl
 validator's RPC pool turns pending (pl_sink_add, as it enters the mempool)

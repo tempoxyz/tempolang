@@ -212,7 +212,7 @@ fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
 // Storage reads and writes through the EVM storage provider warm the slot
 // and its account (storage/evm.rs sload_journal: account.warm()). e is
 // hd_ent's entry for a20, which holds a20's account index (field 0).
-fn hd_warm(a20: u64, e: u64) -> u64 {
+@total fn hd_warm(a20: u64, e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
