@@ -1349,7 +1349,7 @@ fn j_start(n: u64) -> u64 {
     }
     let p = j_sptr(s, 0, l);
     let i = 0;
-    while i < n fuel J_STEPS {
+    while i < l && i < n fuel J_STEPS {
         if span_ld8(p, l, i) != span_ld8(buf, n, i) {
             return 0;
         }
