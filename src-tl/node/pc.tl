@@ -109,7 +109,7 @@ var np_v: u64;            // 32-byte value scratch
 
 // 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
 fn np_c20(hi32: u64) -> u64 {
-    let a = nd_alloc(32);
+    let a = arena_alloc(32);
     hd_zero(a, 32);
     store8(a, (hi32 >> 24) & 255);
     store8(a + 1, (hi32 >> 16) & 255);
@@ -119,7 +119,7 @@ fn np_c20(hi32: u64) -> u64 {
 }
 
 fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    let p = nd_alloc(32);
+    let p = arena_alloc(32);
     hd_put64be(p, a);
     hd_put64be(p + 8, b);
     hd_put64be(p + 16, c);
@@ -148,7 +148,7 @@ fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
 
 // ---- metered storage context (storage/evm.rs) ------------------------------
 
-fn np_use(g: u64) -> u64 {
+@total fn np_use(g: u64) -> u64 {
     if ev_use(g) == 0 {
         return NP_OOG;
     }
@@ -406,7 +406,7 @@ fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
 // (TIP-20 UserRewardInfo, FeeAMM Pool, TIP-403 PolicyData).
 var np_gl: u64;
 // np_gl and the buffers made with it, on first use.
-@once fn np_gl_once() -> u64 {
+@total @once fn np_gl_once() -> u64 {
     if np_gl == 0 {
         np_gl = nd_alloc(32);
     }

@@ -101,7 +101,7 @@ var rx_v2: [u8; 4] = "v2";
 var rx_buf: u64;      // arena 160: hashes and keyId scratch
 var rx_kid_ok: u64;   // the keyId of the tx signature in rx_buf + 128 is known
 
-@once fn rx_init() -> u64 {
+@total @once fn rx_init() -> u64 {
     if rx_buf == 0 {
         rx_buf = nd_alloc(160);
     }

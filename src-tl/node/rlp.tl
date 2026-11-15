@@ -41,7 +41,7 @@ var wb: u64;    // arena address of the output buffer
 var enc_fault: u64;
 var enc_nh: u64;
 
-fn fault_now() -> u64 {
+@total fn fault_now() -> u64 {
     enc_nh = wadd(enc_nh, 1);
     if enc_nh == enc_fault {
         return 1;
@@ -49,7 +49,7 @@ fn fault_now() -> u64 {
     return 0;
 }
 
-@once fn enc_init() -> u64 {
+@total @once fn enc_init() -> u64 {
     if wb == 0 {
         wb = nd_alloc(ENC_CAP);
     }
@@ -85,7 +85,7 @@ fn enc_copy(a: u64, n: u64) -> u64 {
 }
 
 // Bytes needed for v in big-endian without leading zeros (0 for 0).
-fn be_len(v: u64) -> u64 {
+@total fn be_len(v: u64) -> u64 {
     let n = 0;
     while n < 8 && v > 0 fuel 8 {
         n = n + 1;
@@ -118,7 +118,7 @@ fn enc_hdr(base: u64, len: u64) -> u64 {
     return enc_be(len, nl);
 }
 
-fn hdr_size(len: u64) -> u64 {
+@total fn hdr_size(len: u64) -> u64 {
     if len <= 55 {
         return 1;
     }

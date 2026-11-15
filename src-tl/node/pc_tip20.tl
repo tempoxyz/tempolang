@@ -43,7 +43,7 @@ var np_t20_ops: [u64; 64];   // executed op counts by np_t20_opi
 }
 
 // TIP-1022 virtual address: bytes 4..14 are 0xfd.
-fn np_is_virtual(a20: u64) -> u64 {
+@total @span(a20, 14) fn np_is_virtual(a20: u64) -> u64 {
     let i = 4;
     while i < 14 fuel 14 {
         if load8(a20 + i) != 0xfd {
@@ -128,7 +128,7 @@ var np_rv_m: u64;
 var np_rv_v: u64;
 
 // np_rv_m and the buffers made with it, on first use.
-@once fn np_rv_m_once() -> u64 {
+@total @once fn np_rv_m_once() -> u64 {
     if np_rv_m == 0 {
         np_rv_m = nd_alloc(32);
         np_rv_v = nd_alloc(32);
@@ -383,7 +383,7 @@ var np_lg_b: u64;        // 4 key and value buffers, then NP_LG_N cache rows
 var np_lg_c: [u64; 4];   // cache row states (+1), 0 free
 var np_lg_bv: u64;       // the last balance or supply word loaded (BE, 32 bytes)
 
-fn np_lg_init(tok: u64) -> u64 {
+@total fn np_lg_init(tok: u64) -> u64 {
     if np_lg_b == 0 {
         np_lg_b = nd_alloc(32 * 4 + 96 * NP_LG_N + 32);
     }
@@ -520,7 +520,7 @@ fn np_lg_insufficient(tok: u64, v32: u64, amount: u64) -> u64 {
 // The module's argument words: up to 3.
 var np_lg_a: u64;
 
-fn np_lg_args() -> u64 {
+@total fn np_lg_args() -> u64 {
     if np_lg_a == 0 {
         np_lg_a = nd_alloc(32 * 3);
     }

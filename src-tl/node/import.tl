@@ -317,7 +317,7 @@ fn imp_cfg_fork(f: u64, ts: Timestamp) -> u64 {
 // Schedules fork ordinal f at timestamp ts (seconds) over the chain's
 // schedule (K lines, tests only): test vectors run a rule of an unscheduled
 // fork (such as T15's boundary check) on real blocks.
-fn imp_set_fork(f: u64, ts: Timestamp) -> u64 {
+@total fn imp_set_fork(f: u64, ts: Timestamp) -> u64 {
     if f > 0 && f < HF_N {
         imp_hf_ts[f] = ts;
         imp_hf_gen = wadd(imp_hf_gen, 1);
@@ -1583,7 +1583,7 @@ var imp_clk: u64;         // 16
 }
 
 // Build mode with skipping: leaves out tx k.
-@bound(IMP_STEP_COST) fn imp_skip_tx(k: u64) -> u64 {
+@total @span(k, 140737488355329) @bound(IMP_STEP_COST) fn imp_skip_tx(k: u64) -> u64 {
     if imp_bad_tx == 18446744073709551615 {
         imp_bad_tx = k;
     }
@@ -3091,7 +3091,7 @@ fn imp_genesis_state_root(out32: u64) -> u64 {
 var imp_gh_presto: [u8; 64] = "49d7ec7085e77bf5a403d0fcb4cfc42a4084a89dfff60477579c5e09c9e03c54";
 var imp_gh_moderato: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115cf0527cada0b78e9e";
 
-fn imp_gh_eq(h: u64, chain: u64) -> u64 {
+@total @span(h, 32) fn imp_gh_eq(h: u64, chain: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         let b = hex_val(imp_gh_presto[2 * i]) * 16 + hex_val(imp_gh_presto[2 * i + 1]);

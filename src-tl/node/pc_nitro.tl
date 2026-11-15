@@ -49,7 +49,7 @@ var zv_nver: u64;         // attestations fully verified
 var zv_xo: [u64; 32];     // extension OIDs seen in the current certificate
 var zv_xn: [u64; 32];
 
-@once fn zv_init() -> u64 {
+@total @once fn zv_init() -> u64 {
     if zv_inited == 1 {
         return 0;
     }

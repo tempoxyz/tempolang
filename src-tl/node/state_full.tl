@@ -644,7 +644,7 @@ fn sfh_rec(i: u64) -> u64 {
     return sfh_pool + SF_REC * (i % sfh_cap);
 }
 
-@once fn sfh_init() -> u64 {
+@total @once fn sfh_init() -> u64 {
     if sfh_pool == 0 {
         sfh_pool = nd_mmap(SFH_POOL);
         sfh_cap = SFH_POOL / SF_REC;

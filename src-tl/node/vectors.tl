@@ -61,7 +61,7 @@ fn get_dec() -> u64 {
 var hexv_t: [u8; 256];
 var hexv_ready: u64;
 
-fn hexv_init() -> u64 {
+@total fn hexv_init() -> u64 {
     let c = 0;
     while c < 256 fuel 256 {
         hexv_t[c] = hex_val(c);

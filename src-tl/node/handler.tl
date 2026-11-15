@@ -226,7 +226,7 @@ var hd_mc_miss: u64;
 // s0..s3 are the entry's second four words, and the second half is
 // pad32(s0) when m is 1 (hd_map), else s0..s3 as they are; it is written to
 // b[32..64] only on a miss.
-fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
+@total @span(out32, 32, b, 64, c, 524264) fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
     let w0 = load64(b);
     let w1 = load64(b + 8);
     let w2 = load64(b + 16);
@@ -1454,7 +1454,7 @@ fn px_pn_flush() -> u64 {
 }
 
 // 1 when the 16 big-endian bytes at a are below those at b
-fn px_lt16(a: u64, b: u64) -> u64 {
+@total @span(a, 16, b, 16) fn px_lt16(a: u64, b: u64) -> u64 {
     let x = w_bswap(load64(a));
     let y = w_bswap(load64(b));
     if x != y {
@@ -2296,7 +2296,7 @@ fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
 }
 
 // hd_rpc_mw and the buffers made with it, on first use.
-@once fn hd_rpc_mw_once() -> u64 {
+@total @once fn hd_rpc_mw_once() -> u64 {
     if hd_rpc_mw == 0 {
         hd_rpc_mw = nd_alloc(32);
     }
@@ -2544,7 +2544,7 @@ var hd_ln: u64;          // 4 scratch words: key bytes, value, slot, map base
 var hd_la: u64;          // 3 argument words
 var hd_lnow: u64;
 
-@once fn hd_ln_init() -> u64 {
+@total @once fn hd_ln_init() -> u64 {
     if hd_ln == 0 {
         hd_ln = nd_alloc(32 * 4);
         hd_la = nd_alloc(32 * 3);
@@ -2651,7 +2651,7 @@ fn hd_expiring(hash32: u64, vb: u64, now: u64) -> u64 {
 }
 
 // Low 64 bits of a 32-byte big-endian value.
-fn hd_be64(p: u64) -> u64 {
+@total @span(p, 32) fn hd_be64(p: u64) -> u64 {
     let v = 0;
     let i = 24;
     while i < 32 fuel 32 {
@@ -3626,7 +3626,7 @@ var hd_cr_c: [u64; 2];   // the configurable roles (S_CA_SIG slots) for register
 var hd_cr_s: [u64; 2];   //   and their account slots
 var hd_cr_n: u64;
 
-@once fn hd_rk_init() -> u64 {
+@total @once fn hd_rk_init() -> u64 {
     if hd_rk_w == 0 {
         hd_rk_w = nd_alloc(32 * 8);
     }
@@ -4164,7 +4164,7 @@ var hd_rw: u64;          // 16 scratch words
 }
 
 // k32 = base32 + i
-fn hd_rw_add(k32: u64, base32: u64, i: u64) -> u64 {
+@total fn hd_rw_add(k32: u64, base32: u64, i: u64) -> u64 {
     let w = hd_rww(14);
     w_from_be(w, base32, 0, 32);
     let a = hd_rww(15);

@@ -196,7 +196,7 @@ fn zc_region(nb: u64) -> u64 {
     while c < nb fuel 64 {
         c = c * 2;
     }
-    return nd_mmap(c);
+    return mmap(c);
 }
 
 fn zc_scratch(nb: u64) -> u64 {
