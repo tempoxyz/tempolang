@@ -31,8 +31,13 @@ var m_hi: u64;
 
 // ---- U256 ----
 
+// NUM_WWORDS, NUM_UWORDS, NUM_WLIMBS7: guard bounds as named consts (check0 reads a const, not an expression, in a condition).
+const NUM_WWORDS = W_LIMBS / 8;
+const NUM_UWORDS = U_LIMBS / 4;
+const NUM_WLIMBS7 = W_LIMBS - 7;
+
 @total fn u_is_zero(a: u64) -> u64 {
-    if a >= U_LIMBS / 4 {
+    if a >= NUM_UWORDS {
         rt_fatal(1);
     }
     return (limb[a * 4] | limb[a * 4 + 1] | limb[a * 4 + 2] | limb[a * 4 + 3]) == 0;
@@ -162,7 +167,7 @@ fn u_put_dec(a: u64) -> u64 {
 @total fn i_zero(d: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
-        if d >= W_LIMBS / 8 {
+        if d >= NUM_WWORDS {
             rt_fatal(1);
         }
         w[d * 8 + i] = 0;
@@ -174,7 +179,7 @@ fn u_put_dec(a: u64) -> u64 {
 @total fn i_copy(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
-        if a >= W_LIMBS / 8 || d >= W_LIMBS / 8 {
+        if a >= NUM_WWORDS || d >= NUM_WWORDS {
             rt_fatal(1);
         }
         w[d * 8 + i] = w[a * 8 + i];
@@ -189,12 +194,12 @@ fn u_put_dec(a: u64) -> u64 {
     while i < 8 fuel 8 {
         let v = 0;
         if i < 4 {
-            if u >= U_LIMBS / 4 {
+            if u >= NUM_UWORDS {
                 rt_fatal(1);
             }
             v = limb[u * 4 + i];
         }
-        if d >= W_LIMBS / 8 {
+        if d >= NUM_WWORDS {
             rt_fatal(1);
         }
         w[d * 8 + i] = v;
@@ -205,7 +210,7 @@ fn u_put_dec(a: u64) -> u64 {
 
 // I512::from_i64(-1).
 @total fn i_minus_one(d: u64) -> u64 {
-    if d >= W_LIMBS / 8 {
+    if d >= NUM_WWORDS {
         rt_fatal(1);
     }
     let i = 0;
@@ -217,18 +222,18 @@ fn u_put_dec(a: u64) -> u64 {
 }
 
 @total fn i_is_neg(a: u64) -> u64 {
-    if a >= W_LIMBS / 8 {
+    if a >= NUM_WWORDS {
         rt_fatal(1);
     }
     return w[a * 8 + 7] >> 63;
 }
 
 @total fn i_is_zero(a: u64) -> u64 {
-    if a >= W_LIMBS / 8 {
+    if a >= NUM_WWORDS {
         rt_fatal(1);
     }
     let o = a * 8;
-    if o >= W_LIMBS - 7 {
+    if o >= NUM_WLIMBS7 {
         rt_fatal(1);
     }
     return (w[o] | w[o + 1] | w[o + 2] | w[o + 3] | w[o + 4] | w[o + 5] | w[o + 6] | w[o + 7]) == 0;
@@ -241,7 +246,7 @@ fn u_put_dec(a: u64) -> u64 {
 @total fn i_is_min(a: u64) -> u64 {
     let i = 0;
     while i < 7 fuel 7 {
-        if a >= W_LIMBS / 8 {
+        if a >= NUM_WWORDS {
             rt_fatal(1);
         }
         if w[a * 8 + i] != 0 {
@@ -249,7 +254,7 @@ fn u_put_dec(a: u64) -> u64 {
         }
         i = i + 1;
     }
-    if a >= W_LIMBS / 8 {
+    if a >= NUM_WWORDS {
         rt_fatal(1);
     }
     return w[a * 8 + 7] == TOP_BIT;
@@ -260,17 +265,17 @@ fn u_put_dec(a: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        if a >= W_LIMBS / 8 {
+        if a >= NUM_WWORDS {
             rt_fatal(1);
         }
         let x = w[a * 8 + i];
-        if b >= W_LIMBS / 8 {
+        if b >= NUM_WWORDS {
             rt_fatal(1);
         }
         let s = wadd(x, w[b * 8 + i]);
         let c1 = s < x;
         let t = wadd(s, c);
-        if d >= W_LIMBS / 8 {
+        if d >= NUM_WWORDS {
             rt_fatal(1);
         }
         w[d * 8 + i] = t;
@@ -285,18 +290,18 @@ fn u_put_dec(a: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        if a >= W_LIMBS / 8 {
+        if a >= NUM_WWORDS {
             rt_fatal(1);
         }
         let x = w[a * 8 + i];
-        if b >= W_LIMBS / 8 {
+        if b >= NUM_WWORDS {
             rt_fatal(1);
         }
         let y = w[b * 8 + i];
         let s = wsub(x, y);
         let c1 = x < y;
         let t = wsub(s, c);
-        if d >= W_LIMBS / 8 {
+        if d >= NUM_WWORDS {
             rt_fatal(1);
         }
         w[d * 8 + i] = t;
@@ -311,7 +316,7 @@ fn u_put_dec(a: u64) -> u64 {
     let c = 0;
     let i = 0;
     while i < 8 fuel 8 {
-        if a >= W_LIMBS / 8 || d >= W_LIMBS / 8 {
+        if a >= NUM_WWORDS || d >= NUM_WWORDS {
             rt_fatal(1);
         }
         w[d * 8 + i] = sub64(0, w[a * 8 + i], c);
@@ -323,7 +328,7 @@ fn u_put_dec(a: u64) -> u64 {
 
 // d = d + 1 mod 2^512.
 @total fn i_inc(d: u64) -> u64 {
-    if d >= W_LIMBS / 8 {
+    if d >= NUM_WWORDS {
         rt_fatal(1);
     }
     let c = 1;
@@ -395,7 +400,7 @@ fn i_len(a: u64) -> u64 {
 // 1 if a fits an i64 (limbs 1..7 sign-extend limb 0).
 @total fn i_fits64(a: u64) -> u64 {
     let fill = 0;
-    if a >= W_LIMBS / 8 {
+    if a >= NUM_WWORDS {
         rt_fatal(1);
     }
     if w[a * 8] >> 63 {
@@ -413,11 +418,11 @@ fn i_len(a: u64) -> u64 {
 
 // d = a * b for a, b fitting an i64: the product fits 127 bits.
 @total fn i_mul_small(d: u64, a: u64, b: u64) -> u64 {
-    if a >= W_LIMBS / 8 {
+    if a >= NUM_WWORDS {
         rt_fatal(1);
     }
     let x = w[a * 8];
-    if b >= W_LIMBS / 8 {
+    if b >= NUM_WWORDS {
         rt_fatal(1);
     }
     let y = w[b * 8];
@@ -438,7 +443,7 @@ fn i_len(a: u64) -> u64 {
         hi = wsub(wsub(0, hi), nz);
         fill = U64_MAX;
     }
-    if d >= W_LIMBS / 8 {
+    if d >= NUM_WWORDS {
         rt_fatal(1);
     }
     w[d * 8] = lo;
@@ -617,7 +622,7 @@ fn i_div_floor(d: u64, a: u64, k: u64) -> u64 {
 // w[a*8+1].
 @total fn i_fits128(a: u64) -> u64 {
     let fill = 0;
-    if a >= W_LIMBS / 8 {
+    if a >= NUM_WWORDS {
         rt_fatal(1);
     }
     if w[a * 8 + 1] >> 63 {
@@ -645,7 +650,7 @@ fn i_div_floor(d: u64, a: u64, k: u64) -> u64 {
     }
     i = 0;
     while i < 4 fuel 4 {
-        if u >= U_LIMBS / 4 {
+        if u >= NUM_UWORDS {
             rt_fatal(1);
         }
         limb[u * 4 + i] = w[I_T3 * 8 + i];

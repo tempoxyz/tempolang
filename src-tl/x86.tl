@@ -49,6 +49,9 @@ const ASM_M32 = 4294967295;
 const ASM_2_32 = 4294967296;
 
 var asm_code: [u8; ASM_CAP];
+// ASM_CAP3: guard bounds as named consts (check0 reads a const, not an expression, in a condition).
+const ASM_CAP3 = ASM_CAP - 3;
+
 @capacity(ASM_CAP, fatal) var asm_len: u64;
 // A label's bound position plus one; 0 while unbound.
 var asm_label_pos: [u64; ASM_MAX_LABELS];
@@ -112,7 +115,7 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
 
 // The low 32 bits of v at pos, little-endian.
 @total fn asm_set32(pos: u64, v: u64) -> u64 {
-    if pos >= ASM_CAP - 3 {
+    if pos >= ASM_CAP3 {
         rt_fatal(1);
     }
     asm_code[pos] = v & 255;

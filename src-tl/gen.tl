@@ -54,6 +54,9 @@ var g_req_k: [u64; MAX_STMTS];
 
 // The current op's slots.
 var g_slot: [u64; G_SLOT_CAP];
+// G_UWORDS: guard bounds as named consts (check0 reads a const, not an expression, in a condition).
+const G_UWORDS = U_LIMBS / 4;
+
 @capacity(G_SLOT_CAP, fatal) var g_n_slots: u64;
 
 // Every compiled op's offset, length and slots.
@@ -474,7 +477,7 @@ var g_frameless: u64;
 @total fn g_limb(reg: u64, o: u64, i: u64, ptr: u64) -> u64 {
     if o / G_2_32 == G_IMM {
         let s = o & ASM_M32;
-        if s >= U_LIMBS / 4 || i >= 4 {
+        if s >= G_UWORDS || i >= 4 {
             fail(K_LIMIT, 0);
         }
         let v = limb[s * 4 + i];
@@ -497,7 +500,7 @@ var g_frameless: u64;
 @total fn g_opr(opc: u64, dst: u64, o: u64, i: u64, ptr: u64) -> u64 {
     if o / G_2_32 == G_IMM {
         let s = o & ASM_M32;
-        if s >= U_LIMBS / 4 || i >= 4 {
+        if s >= G_UWORDS || i >= 4 {
             fail(K_LIMIT, 0);
         }
         g_scr(limb[s * 4 + i]);

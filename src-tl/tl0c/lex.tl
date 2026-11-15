@@ -272,7 +272,7 @@ fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
     }
     let n = e - s;
     let idx = h & (SYM_HCAP - 1);
-    while sym_slot[idx] != 0 fuel SYM_HCAP {
+    while idx < SYM_HCAP && sym_slot[idx] != 0 fuel SYM_HCAP {
         let y = sym_slot[idx] - 1;
         if sym_len[y] == n {
             let k = 0;
@@ -317,9 +317,9 @@ fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
 // Intern kw_text's words, so the S_* constants are their symbols.
 fn lx_init() -> u64 {
     let i = 0;
-    while kw_text[i] != 0 fuel 512 {
+    while i < 512 && kw_text[i] != 0 fuel 512 {
         let s = i;
-        while kw_text[i] != ' ' fuel 512 {
+        while i < 512 && kw_text[i] != ' ' fuel 512 {
             i = i + 1;
         }
         sym_intern(1, s, i);
