@@ -387,8 +387,8 @@ var pe_x: u64;
 }
 
 // Whether src[s..e] spells word w.
-fn src_is(s: u64, e: u64, w: u64) -> u64 {
-    if w >= N_WORDS || e < s || e > MAX_SRC {
+@total fn src_is(s: u64, e: u64, w: u64) -> u64 {
+    if w >= N_WORDS || e < s || e > MAX_SRC || s > MAX_SRC {
         fail(K_LIMIT, 0);
     }
     let n = wl[w];
@@ -413,8 +413,8 @@ fn src_is(s: u64, e: u64, w: u64) -> u64 {
     return 1;
 }
 
-fn src_eq(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
-    if e1 < s1 || e2 < s2 || e1 > MAX_SRC || e2 > MAX_SRC {
+@total fn src_eq(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
+    if e1 < s1 || e2 < s2 || e1 > MAX_SRC || e2 > MAX_SRC || s1 > MAX_SRC || s2 > MAX_SRC {
         fail(K_LIMIT, 0);
     }
     let n = e1 - s1;
@@ -436,7 +436,7 @@ fn src_eq(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
     return 1;
 }
 
-fn is_kw(t: u64, w: u64) -> u64 {
+@total fn is_kw(t: u64, w: u64) -> u64 {
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -466,7 +466,7 @@ fn is_kw(t: u64, w: u64) -> u64 {
     return p;
 }
 
-fn expect_word(w: u64) -> u64 {
+@total fn expect_word(w: u64) -> u64 {
     let p = pos;
     if p >= MAX_TOKS {
         fail(K_LIMIT, 0);
@@ -478,7 +478,7 @@ fn expect_word(w: u64) -> u64 {
     return p;
 }
 
-fn find_state(s: u64, e: u64) -> u64 {
+@total fn find_state(s: u64, e: u64) -> u64 {
     let i = 0;
     while i < n_states fuel MAX_STATES {
         if src_eq(st_s[i], st_e[i], s, e) {
@@ -489,7 +489,7 @@ fn find_state(s: u64, e: u64) -> u64 {
     return NIL;
 }
 
-fn find_param(s: u64, e: u64) -> u64 {
+@total fn find_param(s: u64, e: u64) -> u64 {
     if !in_op {
         return NIL;
     }
@@ -510,7 +510,7 @@ fn find_param(s: u64, e: u64) -> u64 {
     return NIL;
 }
 
-fn find_local(s: u64, e: u64) -> u64 {
+@total fn find_local(s: u64, e: u64) -> u64 {
     if !in_op {
         return NIL;
     }
@@ -531,7 +531,7 @@ fn find_local(s: u64, e: u64) -> u64 {
     return NIL;
 }
 
-fn find_op(s: u64, e: u64) -> u64 {
+@total fn find_op(s: u64, e: u64) -> u64 {
     let i = 0;
     while i < n_ops fuel MAX_OPS {
         if src_eq(op_s[i], op_e[i], s, e) {
@@ -542,7 +542,7 @@ fn find_op(s: u64, e: u64) -> u64 {
     return NIL;
 }
 
-fn find_const(s: u64, e: u64) -> u64 {
+@total fn find_const(s: u64, e: u64) -> u64 {
     let i = 0;
     while i < n_consts fuel MAX_CONSTS {
         if src_eq(cn_s[i], cn_e[i], s, e) {
@@ -553,7 +553,7 @@ fn find_const(s: u64, e: u64) -> u64 {
     return NIL;
 }
 
-fn find_guard(s: u64, e: u64) -> u64 {
+@total fn find_guard(s: u64, e: u64) -> u64 {
     let i = 0;
     while i < n_guards fuel MAX_GUARDS {
         if src_eq(gd_s[i], gd_e[i], s, e) {
@@ -564,7 +564,7 @@ fn find_guard(s: u64, e: u64) -> u64 {
     return NIL;
 }
 
-fn find_inv(s: u64, e: u64) -> u64 {
+@total fn find_inv(s: u64, e: u64) -> u64 {
     let i = 0;
     while i < n_invs fuel MAX_INVS {
         if src_eq(inv_s[i], inv_e[i], s, e) {
@@ -576,7 +576,7 @@ fn find_inv(s: u64, e: u64) -> u64 {
 }
 
 // A fresh, unreserved, undeclared identifier: its token.
-fn new_name() -> u64 {
+@total fn new_name() -> u64 {
     let t = expect(T_IDENT);
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
@@ -881,7 +881,7 @@ fn state() -> u64 {
 }
 
 // "[" keyty "]": 0 address, 3 bytes32, 2 u64.
-fn key_type() -> u64 {
+@total fn key_type() -> u64 {
     expect(T_LBRACKET);
     let t = expect(T_IDENT);
     let ty = 0;
@@ -1199,7 +1199,7 @@ fn invariant() -> u64 {
     return 0;
 }
 
-fn sum() -> u64 {
+@total fn sum() -> u64 {
     expect_word(W_SUM);
     expect(T_LPAREN);
     let t = expect(T_IDENT);
@@ -1223,7 +1223,7 @@ fn sum() -> u64 {
     return idx;
 }
 
-fn scalar_name() -> u64 {
+@total fn scalar_name() -> u64 {
     let t = expect(T_IDENT);
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
@@ -1813,7 +1813,7 @@ fn cond() -> u64 {
     return 0;
 }
 
-fn address_param(t: u64) -> u64 {
+@total fn address_param(t: u64) -> u64 {
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -2049,7 +2049,7 @@ fn atom() -> u64 {
     return add_atom(0, cop, l, r);
 }
 
-fn bool_state(t: u64) -> u64 {
+@total fn bool_state(t: u64) -> u64 {
     if t >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -2782,7 +2782,7 @@ fn fl_word(t: u64, k: u64) -> u64 {
 }
 
 // "(" ZONE ")": the zone's id (1 + its index), interned on first use.
-fn fl_zone_ref() -> u64 {
+@total fn fl_zone_ref() -> u64 {
     expect(T_LPAREN);
     let nt = expect(T_IDENT);
     expect(T_RPAREN);
