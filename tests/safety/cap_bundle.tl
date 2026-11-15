@@ -17,9 +17,10 @@
 //
 // Inserts are @must: dropping their result is error 64, so a full queue can
 // never be ignored silently. Aggregates pass by address (a Ring global or
-// struct field, a key array), read with load64/store64, so those functions
-// are @run @bound but not @total; the arithmetic they rely on lives in
-// @total helpers.
+// struct field, a key array), read with load64/store64: a Ring's 24 bytes
+// are a declared @span, and a key array's n words go through the two
+// @trusted accessors cap_key_ld / cap_key_st, whose @pre keeps the slot
+// below n. Every function here is checked.
 
 const CAP_FULL = 18446744073709551615;
 const CAP_EMPTY = 18446744073709551614;
@@ -28,8 +29,8 @@ const CAP_BAD = 18446744073709551613;
 const CAP_MAX = 4294967296;
 // The largest map index (slots): its probe loop's fuel.
 const MAP_MAX = 4096;
-// map_insert and map_find's step bound: MAP_MAX probes of under 30 steps.
-const MAP_STEPS = 120000;
+// map_insert and map_find's step bound: MAP_MAX probes of under 40 steps.
+const MAP_STEPS = 160000;
 
 // ---- ring: a bounded FIFO over the caller's [T; cap] array ----
 
@@ -73,7 +74,7 @@ struct Ring { head: u64, len: u64, cap: u64, }
 }
 
 // Empty ring r of capacity cap: 0, or CAP_BAD when cap is 0 or > CAP_MAX.
-@run @bound(16) fn ring_init(r: u64, cap: u64) -> u64 {
+@span(r, 24) @run @bound(16) fn ring_init(r: u64, cap: u64) -> u64 {
     if cap < 1 {
         return CAP_BAD;
     }
@@ -88,8 +89,12 @@ struct Ring { head: u64, len: u64, cap: u64, }
 
 // Reserve the slot after the last item: its index, for the caller to write
 // its array at, or CAP_FULL (nothing changes).
-@run @bound(32) @must fn ring_push(r: u64) -> u64 {
+@span(r, 24) @run @bound(32) @must fn ring_push(r: u64) -> u64 {
     let len = load64(r + 8);
+    // cap_ring_tail is CAP_FULL here too (cap <= CAP_MAX): bounds len + 1
+    if len >= CAP_MAX {
+        return CAP_FULL;
+    }
     let s = cap_ring_tail(load64(r), len, load64(r + 16));
     if s == CAP_FULL {
         return CAP_FULL;
@@ -100,7 +105,7 @@ struct Ring { head: u64, len: u64, cap: u64, }
 
 // Take the first item: its slot index (valid until the next push), or
 // CAP_EMPTY.
-@run @bound(32) @must fn ring_pop(r: u64) -> u64 {
+@span(r, 24) @run @bound(32) @must fn ring_pop(r: u64) -> u64 {
     let len = load64(r + 8);
     if len == 0 {
         return CAP_EMPTY;
@@ -111,11 +116,11 @@ struct Ring { head: u64, len: u64, cap: u64, }
     return s;
 }
 
-@run @bound(8) fn ring_len(r: u64) -> u64 {
+@span(r, 24) @run @bound(8) fn ring_len(r: u64) -> u64 {
     return load64(r + 8);
 }
 
-@run @bound(8) fn ring_full(r: u64) -> u64 {
+@span(r, 24) @run @bound(8) fn ring_full(r: u64) -> u64 {
     return load64(r + 8) >= load64(r + 16);
 }
 
@@ -149,6 +154,18 @@ struct Ring { head: u64, len: u64, cap: u64, }
     return t % n;
 }
 
+// Slot s of the caller's key array of n words (map_insert's contract).
+@trusted("raw load of the caller's n-word key array; @pre keeps s below n") @pre(s < n)
+priv fn cap_key_ld(keys: u64, n: u64, s: u64) -> u64 {
+    return load64(keys + 8 * s);
+}
+
+@trusted("raw store into the caller's n-word key array; @pre keeps s below n") @pre(s < n)
+priv fn cap_key_st(keys: u64, n: u64, s: u64, key: u64) -> u64 {
+    store64(keys + 8 * s, key);
+    return 0;
+}
+
 // Insert key: its slot (new or existing), CAP_FULL when all n slots hold
 // other keys, CAP_BAD for key 0 or n out of range.
 @run @bound(MAP_STEPS) @must fn map_insert(keys: u64, n: u64, key: u64) -> u64 {
@@ -164,12 +181,16 @@ struct Ring { head: u64, len: u64, cap: u64, }
     let i = 0;
     while i < n fuel MAP_MAX {
         let s = cap_probe(key, i, n);
-        let k = load64(keys + 8 * s);
+        // cap_probe is below n for 1 <= n <= MAP_MAX: never taken
+        if s >= n {
+            return CAP_BAD;
+        }
+        let k = cap_key_ld(keys, n, s);
         if k == key {
             return s;
         }
         if k == 0 {
-            store64(keys + 8 * s, key);
+            cap_key_st(keys, n, s, key);
             return s;
         }
         i = i + 1;
@@ -191,7 +212,11 @@ struct Ring { head: u64, len: u64, cap: u64, }
     let i = 0;
     while i < n fuel MAP_MAX {
         let s = cap_probe(key, i, n);
-        let k = load64(keys + 8 * s);
+        // cap_probe is below n for 1 <= n <= MAP_MAX: never taken
+        if s >= n {
+            return CAP_BAD;
+        }
+        let k = cap_key_ld(keys, n, s);
         if k == key {
             return s;
         }
@@ -356,7 +381,6 @@ var rlp_plen: u64;
     }
     return RLP_ERR;
 }
-@legacy;
 
 
 // Functional test of src-tl/lib/cap.tl. tests/safety/cap_bundle.tl is

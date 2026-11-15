@@ -11,6 +11,7 @@
 var ec_addr: [u8; 20];
 
 // ec_addr = keccak256(ec_out[0..64])[12..32].
+@trusted("call into crypto (keccak.tl's keccak256_buf over kmsg)")
 fn ec_hash_address() -> u64 {
     let i = 0;
     while i < 64 fuel 64 {
@@ -26,6 +27,7 @@ fn ec_hash_address() -> u64 {
     return 0;
 }
 
+@trusted("call into crypto (secp256k1.tl's ecrecover_bytes)")
 fn ecrecover_address(v: u64) -> u64 {
     if ecrecover_bytes(v) == 0 {
         return 0;
@@ -39,6 +41,7 @@ fn ecrecover_address(v: u64) -> u64 {
 // key's address at ecb_addr + 20 i. Returns how many recovered (ecb_ok).
 var ecb_addr: [u8; 5120];
 
+@trusted("call into crypto (secp256k1.tl's ec_recover_batch, keccak.tl's keccak256_buf over kmsg)")
 fn ecrecover_address_batch(n: u64) -> u64 {
     let got = ec_recover_batch(n);
     let i = 0;
@@ -108,6 +111,7 @@ fn ecrecover_precompile() -> u64 {
 }
 
 // The precompile on n bytes of memory at addr (load8); returns 32 or 0.
+@span(addr, n)
 fn ecrecover_precompile_mem(addr: u64, n: u64) -> u64 {
     let i = 0;
     while i < 128 fuel 128 {
@@ -121,4 +125,3 @@ fn ecrecover_precompile_mem(addr: u64, n: u64) -> u64 {
     return ecrecover_precompile();
 }
 
-@legacy;

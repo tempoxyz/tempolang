@@ -12,6 +12,7 @@
 // Tempo's secp256k1 sender recovery: alloy_consensus::crypto::secp256k1::
 // recover_signer (tt_signature.rs), which recovers keccak256(pub)[12..32]
 // and rejects s > n/2 (EIP-2). recid is the y parity, 0 or 1.
+@span(hash32, 32, r32, 32, s32, 32, out20, 20)
 fn secp256k1_recover(hash32: u64, recid: u64, r32: u64, s32: u64, out20: u64) -> u64 {
     if recid > 1 {
         return 2;
@@ -68,13 +69,13 @@ var srq_out: [u64; 256];
 var srq_rc: [u64; 256];
 
 // Arms the queue for dst; returns the position the call would take.
-fn srq_arm(dst: u64) -> u64 {
+@bound(8) fn srq_arm(dst: u64) -> u64 {
     srq_on = 1;
     srq_dst = dst;
     return srq_n;
 }
 
-fn srq_disarm() -> u64 {
+@bound(8) fn srq_disarm() -> u64 {
     srq_on = 0;
     srq_dst = 0;
     return 0;
@@ -89,6 +90,7 @@ fn srq_full() -> u64 {
 }
 
 // Recovers the queued signatures; returns how many there were.
+@trusted("raw stores of each 20-byte address to the destination secp256k1_recover queued (its out20, a 20-byte @span there); i < srq_n <= EB_MAX")
 fn srq_flush() -> u64 {
     let n = srq_n;
     srq_n = 0;
@@ -114,6 +116,7 @@ fn srq_flush() -> u64 {
 }
 
 // sha256 of n bytes at src into the 32 bytes at out32.
+@trusted("call into crypto (sha256.tl)")
 fn sha256(src: u64, n: u64, out32: u64) -> u64 {
     return sha256_to(src, n, out32);
 }
@@ -122,4 +125,3 @@ fn sha256(src: u64, n: u64, out32: u64) -> u64 {
 fn config_verify(ca_slot: u64, hash32: u64) -> u64 {
     return 1;
 }
-@legacy;

@@ -3453,7 +3453,7 @@ var imp_g_extra: u64;     // arena
 var imp_g_extra_len: u64;
 var imp_g_mix: u64;       // 32
 var imp_g_cb: u64;        // 20 (32)
-const IMP_G_ACCTS = 65536;
+const IMP_G_ACCTS = 1048576;      // synthetic genesis allocs too (scripts/node-replay/synth.sh)
 const IMP_G_SLOTS = 1048576;
 var imp_g_acct: u64;      // per account: addr 32 | bal 32 | codehash 32 | nonce 8 | first slot 8 | slots 8
 var imp_g_slot: u64;      // per slot: key 32 | value 32

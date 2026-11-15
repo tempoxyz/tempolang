@@ -644,6 +644,14 @@ if [ -f tests/node/build_bench/run.sh ] && grp val_full && want build_bench; the
   took build_bench
 fi
 
+# The synthetic replay chain (tests/node/synth/run.sh): scripts/node-replay/
+# synth.sh's payments mix at 6 blocks of 1,000 transactions, replayed from
+# its snapshot of block 0 with every root checked, and built twice the same.
+if [ -f tests/node/synth/run.sh ] && grp val_full && want synth; then
+  if sh tests/node/synth/run.sh "$TL0C" > "$T/synth.log" 2>&1; then ok "synth"; else bad synth "$(tail -n 3 "$T/synth.log" | tr '\n' ' ')"; fi
+  took synth
+fi
+
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7
 # from genesis on loopback stall with 4 and resume when the fifth comes
 # back, then a reshare adds a sixth and removes one of the five. Then

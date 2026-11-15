@@ -141,23 +141,6 @@ fn dl_ms(secs: u64) -> u64 {
     return argv(i, dl_fk, 0, max);
 }
 
-// rlp.tl is not checked.
-@trusted("call into rlp.tl") fn dl_put_hdr(out: u64, base: u64, len: u64) -> u64 {
-    return rlp_put_hdr(out, base, len);
-}
-
-@trusted("call into rlp.tl") fn dl_put_hdr_len(len: u64) -> u64 {
-    return rlp_put_hdr_len(len);
-}
-
-@trusted("call into rlp.tl") fn dl_put_bytes(out: u64, src: u64, n: u64) -> u64 {
-    return rlp_put_bytes(out, src, n);
-}
-
-@trusted("call into rlp.tl") fn dl_put_u64(out: u64, v: u64) -> u64 {
-    return rlp_put_u64(out, v);
-}
-
 // FORKS argument -> fi_add_block / fi_add_time.
 fn dl_forks() -> u64 {
     fi_reset();
@@ -210,20 +193,22 @@ fn dl_forks() -> u64 {
 }
 
 var dl_body: [u8; 4096];
+// The message buffer.
+var dl_b: [u8; 8192];
 
 // Transactions: [tx] (a typed transaction is an RLP string of its bytes,
-// a legacy one its own list).
-fn dl_txlist(out: u64) -> u64 {
+// a legacy one its own list) at dl_b[off..].
+fn dl_txlist(off: u64) -> u64 {
     let b = bufaddr(dl_body);
     let k = 0;
     if dl_tx[0] >= 0xc0 {
         rx_cp(b, bufaddr(dl_tx), dl_txn);
         k = dl_txn;
     } else {
-        k = dl_put_bytes(b, bufaddr(dl_tx), dl_txn);
+        k = rlp_put_bytes_s(dl_body, 4096, 0, bufaddr(dl_tx), dl_txn);
     }
-    let h = dl_put_hdr(out, 0xc0, k);
-    rx_cp(dl_add(out, h), b, k);
+    let h = rlp_put_hdr_s(dl_b, 8192, off, 0xc0, k);
+    rx_cp(dl_add(bufaddr(dl_b), dl_add(off, h)), b, k);
     return dl_add(h, k);
 }
 
@@ -264,7 +249,7 @@ fn main() -> u64 {
     }
     let t1 = sk_now_ms();
     dl_puts(bufaddr(dl_s_hs), 32);
-    let b = mem_alloc8(8192);
+    let b = bufaddr(dl_b);
     let n = dp_hello(b, mem_at(c, RX_SIZE, RX_PUB));
     if dp_send(c, fd, 0, b, n) != 0 {
         dl_fail(101);
@@ -402,7 +387,7 @@ fn main() -> u64 {
     if mode != 0 {
         keccak256(bufaddr(dl_tx), dl_txn, bufaddr(dl_txh));
         if mode == 1 {
-            n = dl_txlist(b);
+            n = dl_txlist(0);
             if dp_send(c, fd, 0x12, b, n) != 0 {
                 dl_fail(107);
             }
@@ -415,7 +400,7 @@ fn main() -> u64 {
             } else {
                 mem_st8(b, 8192, 4, 0);
             }
-            let sz = dl_put_u64(mem_at(b, 8192, 6), dl_txn);
+            let sz = rlp_put_u64_s(dl_b, 8192, 6, dl_txn);
             if sz > 63 {
                 // never: a u64 is at most 9 bytes of RLP
                 rt_fatal(70);
@@ -423,19 +408,19 @@ fn main() -> u64 {
             mem_st8(b, 8192, 5, 0xc0 + sz);
             let p = 6 + sz;
             mem_st8(b, 8192, p, 0xe1);
-            let q = dl_put_bytes(mem_at(b, 8192, p + 1), bufaddr(dl_txh), 32);
+            let q = rlp_put_bytes_s(dl_b, 8192, p + 1, bufaddr(dl_txh), 32);
             if q > 64 {
                 // never: 32 bytes take 33
                 rt_fatal(70);
             }
             p = p + 1 + q;
             let ln = p - 4;
-            let h = dl_put_hdr_len(ln);
+            let h = rlp_hlen(ln);
             if h > 4 {
                 // never: a list this short has a 1-byte header
                 rt_fatal(70);
             }
-            dl_put_hdr(mem_at(b, 8192, 4 - h), 0xc0, ln);
+            rlp_put_hdr_s(dl_b, 8192, 4 - h, 0xc0, ln);
             if dp_send(c, fd, 0x18, mem_at(b, 8192, 4 - h), ln + h) != 0 {
                 dl_fail(108);
             }
@@ -480,25 +465,25 @@ fn main() -> u64 {
                 // [request-id, [hashes]] -> [request-id, [tx]] at byte 8 of b
                 if rlp_list(dp_msg, dl_add(dp_msg, dp_n)) == 0 && rlp_u64(rd_off, rd_end) == 0 {
                     let rid = rd_val;
-                    let q = dl_put_u64(mem_at(b, 8192, 8), rid);
+                    let q = rlp_put_u64_s(dl_b, 8192, 8, rid);
                     if q > 64 {
                         // never: a u64 is at most 9 bytes of RLP
                         rt_fatal(70);
                     }
                     let p = 8 + q;
-                    q = dl_txlist(mem_at(b, 8192, p));
+                    q = dl_txlist(p);
                     if q > 8192 - p {
                         // never: a transaction is at most 2048 bytes
                         rt_fatal(70);
                     }
                     p = p + q;
                     let ln = p - 8;
-                    let h = dl_put_hdr_len(ln);
+                    let h = rlp_hlen(ln);
                     if h > 8 {
                         // never: a length takes at most 8 bytes
                         rt_fatal(70);
                     }
-                    dl_put_hdr(mem_at(b, 8192, 8 - h), 0xc0, ln);
+                    rlp_put_hdr_s(dl_b, 8192, 8 - h, 0xc0, ln);
                     dp_send(c, fd, 0x1a, mem_at(b, 8192, 8 - h), ln + h);
                     dl_puts(bufaddr(dl_s_get), 32);
                 }
