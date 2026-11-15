@@ -80,7 +80,7 @@ fn rpc_init() -> u64 {
     return 0;
 }
 
-fn rs_key(h32: u64) -> u64 {
+@total @span(h32, 8) fn rs_key(h32: u64) -> u64 {
     return load64(h32) | 1;
 }
 
@@ -1995,7 +1995,7 @@ var rf_gh: [u8; 32];
 var rf_b8: [u8; 8];
 var rf_crc: u64;
 
-fn rf_crc_bytes(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 64) fn rf_crc_bytes(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         rf_crc = rf_crc ^ load8(a + i);

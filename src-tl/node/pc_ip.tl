@@ -94,7 +94,7 @@ fn ip_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, allow0: u64, max: u64) 
 }
 
 // Parser::read_given_char: the index past c at p[i], or IP_FAIL.
-fn ip_char(p: u64, i: u64, l: u64, c: u64) -> u64 {
+@total @span(p, l) fn ip_char(p: u64, i: u64, l: u64, c: u64) -> u64 {
     if i == IP_FAIL {
         return IP_FAIL;
     }

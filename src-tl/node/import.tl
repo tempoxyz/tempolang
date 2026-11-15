@@ -381,7 +381,7 @@ fn imp_ms(hdr: u64) -> Millis {
     return imp_u(hdr, I_TIMESTAMP) * 1000 + pv[fld(hdr, H_MILLIS)];
 }
 
-fn imp_zero(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 65536) fn imp_zero(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 65536 {
         if load8(a + i) != 0 {
@@ -1033,7 +1033,7 @@ var imp_lane_incentive: u64;  // blocks that used the incentive section
 var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
 
 // 20 bytes at a start with the TIP-20 prefix 0x20c0 || 10 zero bytes.
-fn imp_is_tip20(a: u64) -> u64 {
+@total @span(a, 12) fn imp_is_tip20(a: u64) -> u64 {
     if load8(a) != 0x20 || load8(a + 1) != 0xc0 {
         return 0;
     }
@@ -1041,14 +1041,14 @@ fn imp_is_tip20(a: u64) -> u64 {
 }
 
 // TIP20_CHANNEL_RESERVE_ADDRESS 0x4d50500000000000000000000000000000000000.
-fn imp_is_chan(a: u64) -> u64 {
+@total @span(a, 20) fn imp_is_chan(a: u64) -> u64 {
     if load8(a) != 0x4d || load8(a + 1) != 0x50 || load8(a + 2) != 0x50 {
         return 0;
     }
     return imp_zero(a + 3, 17);
 }
 
-fn imp_sel(p: u64) -> u64 {
+@total @span(p, 4) fn imp_sel(p: u64) -> u64 {
     return (load8(p) << 24) | (load8(p + 1) << 16) | (load8(p + 2) << 8) | load8(p + 3);
 }
 
@@ -1142,7 +1142,7 @@ fn imp_chan_dynamic(p: u64, n: u64, namt: u64) -> u64 {
 }
 
 // PrimitiveSignature::from_bytes(sig).is_ok(), keeping sig.tl's globals.
-fn sig_prim_ok(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn sig_prim_ok(a: u64, n: u64) -> u64 {
     let t0 = sg_prim; let t1 = sg_r; let t2 = sg_s; let t3 = sg_v; let t4 = sg_par;
     let t5 = sg_x; let t6 = sg_y; let t7 = sg_pre; let t8 = sg_wa; let t9 = sg_wa_len;
     let e = sig_prim(a, n);
@@ -1155,7 +1155,7 @@ fn sig_prim_ok(a: u64, n: u64) -> u64 {
 }
 
 // Big-endian integer of n <= 8 bytes at a.
-fn imp_be(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 8) fn imp_be(a: u64, n: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < n fuel 8 {
@@ -2383,7 +2383,7 @@ fn imp_genesis_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
 }
 
 // Leading zero bytes of a 32-byte word dropped (an RLP integer's bytes).
-fn imp_trim32(a: u64) -> u64 {
+@total @span(a, 32) fn imp_trim32(a: u64) -> u64 {
     let i = 0;
     while i < 32 && load8(a + i) == 0 fuel 32 {
         i = i + 1;

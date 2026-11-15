@@ -45,6 +45,7 @@ document until it has them.
 | Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | [522c703](https://github.com/tempoxyz/tempolang/commit/522c703) | CI on that commit: `tlc check0`'s units line, tests/units |
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
+| Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -390,6 +391,101 @@ The meter still counts files lexically, so inferred functions are not in its
 share yet. `check0` now runs the enum passes too, so it reads programs with
 enums (the node).
 
+#### Region facts and inference
+
+Raw memory sites (load64, store64, load8, store8) were never provable, so
+no function touching arena or global memory could be checked.
+`src-tl/tl0c/region.tl` gives every address expression a form next to its
+interval: bytes known mapped from it (an `arena_alloc(n)` result, a global
+array's address, or one of those plus a proven offset), or a parameter
+plus an offset at most K. A raw access of W bytes is proven when the form
+covers it; through a parameter it becomes a requirement (that parameter
+has K + W bytes mapped), a summary every call proves from its own region
+or passes on as a requirement on its own parameter, bottom-up over the
+call graph. A `+` the interval prover cannot prove is proven inside a
+region (mapped memory lies below 2^47), and on a parameter becomes an
+overflow need its callers prove by the argument's interval, its region
+or their own parameter. Return values carry the least region of their
+`return`s. Forms live only on stable locals (a parameter never assigned,
+a let declared once and never assigned); parameters get none in a
+function on a call cycle, used as a value (call2 targets), or
+`@trusted`. A requirement holds only where every call is checked: a
+function some unchecked caller calls (`@trusted`, a `@legacy` file's)
+or nothing in the program calls (an entry point) counts each site it
+proved through a requirement as unproven, and in checked code that is
+error 65 at the first (`rg_close`); a checker soundness fuzzer
+found a checked callee whose `p + 8` was taken as proven while a
+`@trusted` harness passed 2^64 - 1 (`reject_infer_trusted_caller.tl`).
+The contract such a function needs is declared instead (`@span`,
+`@pre`), whose call sites in unchecked callers are their unproven
+sites. A function with no requirement gains none, so no `@total`
+function or checked file changes; the generated code is unchanged (the
+node follower's ELF and the bootstrap fixed point are byte-identical).
+
+`tlc check0` then reports the inference: the greatest set of functions
+whose every trap and raw site is proven, that are not on an unproven
+cycle and call only such functions or `@trusted` ones (and, when a site
+rests on a requirement, are called and only by such functions), as `infer NAME line
+L` for each not already marked `@total` and `infer: N functions, L
+lines` (and `region: R raw sites and A additions proven, C call sites
+checked, F functions with requirements`). It also runs the enum passes
+now, which it skipped (any program declaring an enum stopped with error
+15). On the node follower's sources (scripts/node-follow/build.sh, one
+check0 over the concatenated build list): 654 of 3,906 raw sites and 1,712
+additions proven, 993 functions with requirements, and 170 functions (2,144
+lines) in `@legacy` files proven total without an attribute. `tests/safety/ok_region.tl` (parameter, global array and arena
+block, exit 42), `reject_region.tl` (a 16-byte array passed where 32
+bytes are loaded, 65) and `ok_infer.tl` (the infer lines of a `@legacy`
+file) pin it.
+
+#### Typed spans
+
+Region facts know a parameter's size only as a constant, but node code
+passes (pointer, length) pairs whose length is known only at run time.
+`@span(p, n)` before a fn (several pairs: `@span(d, n, s, n)`; a length
+is a parameter, number or const) says parameter p has at least n bytes
+mapped. It is a checker fact like `@pre`, so the machine code is the same
+with or without it (`tests/safety/ok_span.tl` built as a `@legacy` file
+with its spans removed is byte-identical). In the body p gets the form
+RG_SPAN (`src-tl/tl0c/region.tl`): p plus an offset at most c, with n a
+local the body never assigns (a moved span or length is error 60), and n
+at most 2^47 (n mapped bytes lie below 2^47). `p + i` with `i + d <= n`
+known leaves d bytes mapped; an access of w bytes at offset at most c is
+proven when `c + w <= lo(n)` as the guards narrowed n. The relational
+facts are safety.tl's `a <= b` facts with an offset (`a + d <= b`), from
+the conditions `i < n`, `i + K < n`, `i + K <= n`, `n - i >= K` and their
+negations, dropped when either side is assigned. Every direct call proves
+the span from the argument's form: an arena block or global array at least
+the length argument's bound, a caller's own span passed with the same
+length (or a local known at most it), a span narrowed by guards, or an
+inferred requirement on the caller's parameter; otherwise the call is an
+unproven site in the caller (65 in checked code), as an unproven `@pre`.
+Being declared, a span holds on call cycles and address-taken functions,
+which inference skips. `tests/safety/ok_span.tl` (byte loops, a guarded
+word, an i < n loop over words, pass-through and a constant-length span,
+exit 42), `reject_span_past.tl` (`i <= n` reads p + n), `reject_span_short.tl`
+(an 8-byte array passed as 16), `reject_span_guard.tl` (`n >= 8` for a
+word at p + 4) and `reject_span_moved.tl` (60) pin it.
+
+In src-tl/node, 29 byte helpers (copy, zero, compare, big-endian, hex and
+JSON string writers, the DKG address parsers) carry `@span`, and a
+`@pre(n <= F)` where their loop's fuel F bounds the length (a loop over n
+bytes with fuel 64 does trap for n > 64, so that is the honest contract);
+with the closure of their callers that gives node 1,119 of 54,458 function
+lines (2.1%) checked (52 of those closure helpers called from `@legacy`
+code declare their sizes, `@span(d, 32)` or `@pre(d <= 15)`, since an
+inferred requirement holds only under checked callers), from 567 (1.1%): about 340 lines from region facts
+alone and the rest from spans. On the follower's sources check0 proves
+715 of 3,230 remaining raw sites and 488 of 3,188 span arguments: most
+callers are `@legacy` code passing computed pointers, so their call sites
+stay unproven. The remaining node blockers are mostly not memory: of
+24,671 unproven trap sites in the follower, 3,285 are raw accesses; the
+rest are arithmetic on globals with no interval (counters, cursors:
+rs_fifo_push, flt_alloc, imp_hf_at), loop fuel over unbounded lengths and
+calls into legacy callees. Next: global invariants (`@range` on node
+counters), return spans for allocators, sub-span calls `f(p + i, n - i)`
+and spans in place of the 32-byte-cell `@trusted` word primitives.
+
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file
 under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it
@@ -397,14 +493,19 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 1.5% of src-tl function lines.
+Ratchet: checked >= 1.9% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 4,079 | 1.7% |
+| checked (by default or `@total`) | 4,631 | 2.0% |
 | `@trusted` | 937 | 0.4% |
-| legacy, unchecked (`@legacy;` files) | 230,071 | 97.9% |
-| total | 235,087 | |
+| legacy, unchecked (`@legacy;` files) | 231,034 | 97.6% |
+| total | 236,602 | |
+| checked (by default or `@total`) | 3,897 | 1.7% |
+| checked (by default or `@total`) | 4,125 | 1.7% |
+| `@trusted` | 608 | 0.3% |
+| legacy, unchecked (`@legacy;` files) | 231,465 | 98.0% |
+| total | 236,198 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check

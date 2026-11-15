@@ -58,7 +58,8 @@
 // << >> sar rotl rotr counts above 63, a[i] out of bounds, a u8 store above
 // 255, a while's fuel running out, adc/sbb carries above 1, read, write,
 // argv, mprotect, arena_alloc, arena_reserve, mmap, and each function's
-// depth guard. Raw sites (not traps, but a crash or halt all the same):
+// depth guard. Raw sites (not traps, but a crash or halt all the same;
+// tl0c/region.tl proves memory ones inside a mapped region):
 // load64, load8, store64, store8, call2, syscall6 and exit. The prover
 // keeps an interval [lo, hi] per local, from literals, consts, u8 loads,
 // & % >> and the conditions of enclosing if/while and && / || operands
@@ -103,7 +104,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy effect grant ";
+var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy effect grant span ";
 // @rec(N) per function, @pre's "(" token + 1, @range(N) + 1 per var, and
 // the pending ones while pass 1 reads them.
 var sf_rbnd: [u64; SYM_CAP];
@@ -161,6 +162,8 @@ var sf_lastx: u64;
 // sf_inscc (an SCC id + 1) costs calls inside it as 1, and sf_kmode counts
 // only those calls (the fan-out), so sf_unit, a statement's own step, is 0.
 var sf_quiet: u64;
+// The + being checked stays inside a region (tl0c/region.tl).
+var sf_rgok: u64;
 var sf_inscc: u64;
 var sf_kmode: u64;
 var sf_unit: u64;
@@ -193,7 +196,7 @@ var sf_rla: [u64; SF_REL];
 var sf_rlb: [u64; SF_REL];
 var sf_rlva: [u64; SF_REL];
 var sf_rlvb: [u64; SF_REL];
-var sf_rls: [u8; SF_REL];
+var sf_rls: [u64; SF_REL];
 var sf_nrl: u64;
 var sf_pms: [u64; SF_PM];
 var sf_npm: u64;
@@ -329,6 +332,13 @@ fn sf_attrs() -> u64 {
             sf_pa = sf_pa | SF_A_TRUSTED;
         } else if w == 11 {
             sf_plg = 1;
+        } else if w == 14 {
+            // @span(p, n, ...): tl0c/region.tl.
+            if tk_is_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            rg_pspan = tp + 1;
+            tp = sf_match(tp) + 1;
         } else {
             ef_attr(w - 12);
         }
@@ -374,6 +384,8 @@ fn sf_attr_fn(name: u64) -> u64 {
     sf_bnd[name] = sf_pb;
     sf_rbnd[name] = sf_prr;
     sf_pret[name] = sf_ppre;
+    rg_spn[name] = rg_pspan;
+    rg_pspan = 0;
     sf_trs[name] = sf_ptr;
     sf_ptr = 0;
     ef_attr_fn(name);
@@ -752,6 +764,28 @@ fn sf_rel_add(a: u64, b: u64, strict: u64) -> u64 {
     return 0;
 }
 
+// a + d <= b (a, b locals; region.tl's span facts use d > 1).
+fn sf_rel_d(a: u64, b: u64, d: u64) -> u64 {
+    sf_rel_add(a, b, 0);
+    if sf_nrl != 0 && sf_rla[sf_nrl - 1] == a && sf_rlb[sf_nrl - 1] == b {
+        sf_rls[sf_nrl - 1] = d;
+    }
+    return 0;
+}
+
+// The largest d with a + d <= b known, plus one (0: none).
+fn sf_rel_max(a: u64, b: u64) -> u64 {
+    let best = 0;
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        if sf_rla[i] == a && sf_rlb[i] == b && sf_rlva[i] == sf_ver[a] && sf_rlvb[i] == sf_ver[b] && sf_rls[i] + 1 > best {
+            best = sf_rls[i] + 1;
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
 // Whether a <= b is known (both locals, neither assigned since).
 fn sf_rel(a: u64, b: u64) -> u64 {
     return sf_rel2(a, b, 0);
@@ -953,6 +987,9 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
     if e - s == 3 && tok_kind[s + 1] == TK_P && sf_cmp_op(tok_val[s + 1]) {
         sf_cmp_fact(s, tok_val[s + 1], s + 2, pos);
     }
+    if e - s == 5 {
+        rg_atom5(s, pos);
+    }
     return 0;
 }
 
@@ -1062,7 +1099,7 @@ fn sf_place_ty(k: u64) -> u64 {
 // symbols or SF_NONE.
 fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, line: u64) -> u64 {
     if op == P_PLUS {
-        sf_site(ahi <= T0_U64_MAX - bhi, line);
+        sf_site(ahi <= T0_U64_MAX - bhi || sf_rgok, line);
         sf_rlo = sf_add64(alo, blo);
         sf_rhi = sf_add64(ahi, bhi);
         return 0;
@@ -1162,6 +1199,9 @@ fn sf_expr(min: u64) -> u64 {
     t0_deep();
     let s0 = tp;
     let k = sf_unary();
+    let fk = rg_xk;
+    let fv = rg_xv;
+    let fr = rg_xr;
     while 1 fuel MAX_TOK {
         let lv = gen_binop();
         if lv == 0 || lv < min {
@@ -1187,6 +1227,7 @@ fn sf_expr(min: u64) -> u64 {
             sf_nrl = rm;
             sf_rlo = 0;
             sf_rhi = 1;
+            rg_none();
         } else {
             let k2 = sf_expr(lv + 1);
             let rs = SF_NONE;
@@ -1194,10 +1235,30 @@ fn sf_expr(min: u64) -> u64 {
                 rs = sf_rsym;
             }
             sf_val(k2);
+            // Region facts (tl0c/region.tl): an address plus an offset (the
+            // left operand is the base when both have a form).
+            let rk = rg_xk;
+            if op == P_PLUS && fk != RG_NONE {
+                rg_add(fk, fv, fr, sf_rhi, rs);
+            } else if op == P_PLUS && rk != RG_NONE {
+                rg_add(rk, rg_xv, rg_xr, ahi, ls);
+            } else {
+                rg_none();
+            }
+            if op == P_PLUS && ahi > T0_U64_MAX - sf_rhi {
+                sf_rgok = rg_add_ok();
+            }
             sf_binop(op, alo, ahi, sf_rlo, sf_rhi, ls, rs, line);
+            sf_rgok = 0;
         }
+        fk = rg_xk;
+        fv = rg_xv;
+        fr = rg_xr;
         k = SFK_VAL;
     }
+    rg_xk = fk;
+    rg_xv = fv;
+    rg_xr = fr;
     return k;
 }
 
@@ -1207,12 +1268,14 @@ fn sf_unary() -> u64 {
         sf_val(sf_unary());
         sf_rlo = 0;
         sf_rhi = 1;
+        rg_none();
         return SFK_VAL;
     }
     let k = SFK_VAL;
     if tok_kind[tp] == TK_NUM {
         sf_rlo = tok_val[tp];
         sf_rhi = sf_rlo;
+        rg_none();
         tp = tp + 1;
     } else if eat_p(P_LP) {
         k = sf_expr(1);
@@ -1224,6 +1287,7 @@ fn sf_unary() -> u64 {
         } else {
             k = SFK_NAME;
             sf_rsym = n;
+            rg_name(n);
         }
     }
     while 1 fuel MAX_TOK {
@@ -1273,6 +1337,9 @@ fn sf_unary() -> u64 {
             sf_rty = ft;
             sf_prng = 0;
         } else {
+            if k == SFK_PLACE {
+                rg_none();
+            }
             return k;
         }
     }
@@ -1311,6 +1378,9 @@ fn sf_call(n: u64) -> u64 {
         sf_asl[sf_asp] = sf_rlo;
         sf_ash[sf_asp] = sf_rhi;
         sf_ass[sf_asp] = bs;
+        rg_ak[sf_asp] = rg_xk;
+        rg_av[sf_asp] = rg_xv;
+        rg_ar[sf_asp] = rg_xr;
         sf_asp = sf_asp + 1;
         na = na + 1;
         if eat_p(P_COMMA) == 0 {
@@ -1360,8 +1430,10 @@ fn sf_call(n: u64) -> u64 {
         if (a & SF_A_PRE) != 0 {
             sf_pre_site(j, base, na, line);
         }
+        rg_call(j, base, na, line);
         sf_asp = base;
         sf_top();
+        rg_result(j);
         return 0;
     }
     sf_asp = base;
@@ -1380,11 +1452,17 @@ fn sf_call(n: u64) -> u64 {
     } else if n == S_ADC || n == S_SBB {
         sf_site(a2 <= 1, line);
     } else if n == S_LOAD8 {
-        sf_raw(line);
+        if rg_raw(base, 1) == 0 {
+            sf_raw(line);
+        }
         sf_rhi = 255;
     } else if n == S_STORE8 {
         sf_site(a1 <= 255, line);
-        sf_raw(line);
+        if rg_raw(base, 1) == 0 {
+            sf_raw(line);
+        }
+    } else if (n == S_LOAD64 || n == S_STORE64) && rg_raw(base, 8) {
+        // Inside a region (tl0c/region.tl).
     } else if n == S_LOAD64 || n == S_STORE64 || n == S_CALL2 || n == S_SYSCALL6 || n == S_EXIT {
         sf_raw(line);
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
@@ -1395,6 +1473,11 @@ fn sf_call(n: u64) -> u64 {
         // end, so an arena address is below SF_ADDR_TOP (2^47): a var with
         // @range(140737488355328) can hold one, and base + k * i proves.
         sf_rhi = SF_ADDR_TOP;
+    }
+    if n == S_ARENA {
+        rg_arena(sf_asl[base]);
+    } else {
+        rg_none();
     }
     return 0;
 }
@@ -1601,6 +1684,7 @@ fn sf_stmt() -> u64 {
         want_p(P_SEMI);
         sf_unpend(n);
         sf_assign(n, sf_rlo, sf_rhi);
+        rg_let(n);
         if must {
             sf_pend(n, line);
         }
@@ -1622,6 +1706,9 @@ fn sf_stmt() -> u64 {
         if eat_p(P_SEMI) == 0 {
             sf_val(sf_expr(1));
             want_p(P_SEMI);
+            rg_return();
+        } else {
+            rg_rbad = 1;
         }
         sf_lastx = 1;
         return sf_sadd(sf_unit, sf_ecost);
@@ -1861,6 +1948,7 @@ fn sf_walk(i: u64) -> u64 {
         sf_unit = 0;
     }
     tp = fl_tok[i];
+    rg_begin(i);
     want_p(P_LP);
     let pk = 0;
     while eat_p(P_RP) == 0 fuel MAX_TOK {
@@ -1872,6 +1960,7 @@ fn sf_walk(i: u64) -> u64 {
         sf_skip_ty();
         // Any u64, or what every caller passes (tl0c/infer.tl).
         in_param(i, pk, p);
+        rg_param(i, p, pk);
         pk = pk + 1;
         if eat_p(P_COMMA) == 0 {
             want_p(P_RP);
@@ -1881,6 +1970,7 @@ fn sf_walk(i: u64) -> u64 {
     if eat_p(P_ARROW) {
         sf_skip_ty();
     }
+    rg_spans(i, s, line);
     if sf_pret[s] != 0 {
         // @pre holds on entry (each caller proves it, or counts the site).
         let ps = sf_pret[s];
@@ -1894,6 +1984,7 @@ fn sf_walk(i: u64) -> u64 {
         sf_viol(69, line);
     }
     let c = sf_sadd(sf_unit, sf_block());
+    rg_end(i);
     let k = 0;
     while k < sf_npm fuel SF_PM {
         let x = sf_pms[k];
@@ -2104,6 +2195,7 @@ fn sf_sccs() -> u64 {
 fn sf_check() -> u64 {
     sf_default_checks();
     sf_graph();
+    rg_scan_addr();
     ef_check();
     sf_dfs();
     sf_sccs();
@@ -2122,6 +2214,7 @@ fn sf_check() -> u64 {
         }
         k = k + 1;
     }
+    rg_close();
     // Each function's depth guard is a trap site, proven unless it is on
     // a cycle without a proven @rec depth (its callers' depth is their own
     // guards' business); a @total function on such a cycle is 67.
@@ -2145,6 +2238,121 @@ fn sf_check() -> u64 {
         i = i + 1;
     }
     sf_passes();
+    return 0;
+}
+
+// ---- inference (tlc check0): the functions the checker proves total
+// without an attribute: every trap and raw site proven, not on an unproven
+// cycle, and calling only such functions or @trusted ones (the greatest
+// fixed point over the call graph).
+var sf_inf: [u8; SF_FN];
+
+fn sf_own_ok(i: u64) -> u64 {
+    if sf_nun[i] != 0 || sf_nraw[i] != 0 {
+        return 0;
+    }
+    if sf_cyc[i] && sf_recok[i] == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+fn sf_infer() -> u64 {
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        sf_inf[i] = sf_own_ok(i);
+        if (sf_attr[fl_sym[i]] & SF_A_TRUSTED) != 0 {
+            sf_inf[i] = 2;
+        } else if rg_nd[i] != 0 && rg_inc[i] == 0 && sf_is_checked(i) == 0 {
+            // Sites proven by requirements no caller proves.
+            sf_inf[i] = 0;
+        }
+        i = i + 1;
+    }
+    let ch = 1;
+    let r = 0;
+    while ch && r < SF_FN fuel SF_FN {
+        ch = 0;
+        i = 0;
+        while i < n_fl fuel SF_FN {
+            if sf_inf[i] == 1 {
+                let k = 0;
+                while k < sf_en[i] fuel SF_MAXE {
+                    if sf_inf[sf_edge[sf_ef[i] + k]] == 0 {
+                        sf_inf[i] = 0;
+                        ch = 1;
+                        k = sf_en[i];
+                    }
+                    k = k + 1;
+                }
+            }
+            if sf_inf[i] != 1 {
+                // A function with sites proven by requirements stays
+                // inferred only while every caller is (so is checked once
+                // marked): not this one.
+                let k = 0;
+                while k < sf_en[i] fuel SF_MAXE {
+                    let j = sf_edge[sf_ef[i] + k];
+                    if sf_inf[j] == 1 && rg_nd[j] != 0 && sf_is_checked(j) == 0 {
+                        sf_inf[j] = 0;
+                        ch = 1;
+                    }
+                    k = k + 1;
+                }
+            }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+// tlc check0: "infer NAME line L" for each function proven total that is
+// not marked so (a @legacy file's), then "infer: N functions, L lines"
+// when there is any.
+var sf_inftx: [u8; 48] = "infer \0 line \0infer: \0 functions, \0 lines\n\0";
+
+fn sf_infw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 48 fuel 48 {
+        if sf_inftx[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 48 && sf_inftx[i] != 0 fuel 48 {
+        put(sf_inftx[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sf_infer_report() -> u64 {
+    sf_infer();
+    let nf = 0;
+    let nl = 0;
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        if sf_inf[i] == 1 && (sf_attr[fl_sym[i]] & SF_A_TOTAL) == 0 {
+            sf_infw(0);
+            sf_put_name(fl_sym[i]);
+            sf_infw(1);
+            put_num(tok_line[fl_tok[i]]);
+            put(10);
+            nf = nf + 1;
+            nl = nl + tok_line[sf_be[i]] - tok_line[fl_tok[i]] + 1;
+        }
+        i = i + 1;
+    }
+    if nf != 0 {
+        sf_infw(2);
+        put_num(nf);
+        sf_infw(3);
+        put_num(nl);
+        sf_infw(4);
+    }
+    flush();
     return 0;
 }
 
@@ -2311,6 +2519,8 @@ fn tl0c_check0() -> u64 {
     gen_program();
     sf_check();
     sf_report();
+    rg_report();
+    sf_infer_report();
     // Units and sealed types (tl0c/units.tl).
     un_check();
     un_report();

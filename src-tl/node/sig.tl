@@ -47,7 +47,7 @@ var sg_len: u64;
 var sg_depth: u64;
 
 // alloy normalize_v: 0, 1, 27, 28 or EIP-155 v >= 35.
-fn sig_secp(a: u64) -> u64 {
+@total fn sig_secp(a: u64) -> u64 {
     let v = load8(a + 64);
     sg_prim = SG_SECP;
     sg_r = a;
@@ -66,7 +66,7 @@ fn sig_secp(a: u64) -> u64 {
 }
 
 // PrimitiveSignature::from_bytes
-fn sig_prim(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn sig_prim(a: u64, n: u64) -> u64 {
     if n == 0 {
         return SIG_E_EMPTY;
     }
@@ -78,7 +78,7 @@ fn sig_prim(a: u64, n: u64) -> u64 {
     }
     let t = load8(a);
     if t == SG_P256 {
-        if n - 1 != 129 {
+        if n != 130 {
             return SIG_E_P256LEN;
         }
         sg_prim = SG_P256;
@@ -108,7 +108,7 @@ fn sig_prim(a: u64, n: u64) -> u64 {
 }
 
 // type_identifier: the first byte unless the input is 65 bytes or shorter than 2.
-fn sig_type_id(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn sig_type_id(a: u64, n: u64) -> u64 {
     if n == 65 || n < 2 {
         return 256;
     }
@@ -144,7 +144,7 @@ fn is_zero(a: u64, n: u64) -> u64 {
 }
 
 // <0 / 0 / >0 as 0 / 1 / 2.
-fn mem_cmp(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) @pre(n <= 64) fn mem_cmp(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         let x = load8(a + i);
