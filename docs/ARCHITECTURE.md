@@ -3524,7 +3524,8 @@ TL_PAR's per-block fork never pays there), a Y import with TL_PARX=<n>
 first window, and copies each window's blocks into a shared staging
 buffer; in slices of 32 blocks, worker w recovers the senders of the
 window's transactions g with g % n == w and names each one's owner by its
-sender (first 8 bytes mod n), and, once every worker finished a slice,
+sender (first 8 bytes mod n; a 2D-nonce 0x76 transaction as below), and,
+once every worker finished a slice,
 runs the slice before it: it opens each block over its own state (no
 root, stacked on the window's first) with that block's env and runs the
 transactions it owns in order, recording their reads and writes as above
@@ -3562,6 +3563,27 @@ one too; waiting for records (TL_PARX_WAIT=1) it replays 234,519 of the
 interleaved, median of 3 rounds on a loaded 5-core Hand (load 16 to 52):
 sequential 648 and 603 (282 to 658, noise), 2 cores 855 and 932, 4 cores
 802 and 952 (954 waiting for records); every block all_ok.
+
+A sender's chain stays on one worker so its later transactions see its
+earlier ones (the account nonce above all), but two 0x76 transactions of
+one sender on different 2D nonce keys share no nonce (par_ahead.tl
+pax_owner). One whose only call is a TIP-20 transfer or mint (with or
+without a memo) goes to its recipient's owner, so the recipient's balance
+and reward state stay with the recipient's own transactions; any other
+goes by its sender and nonce key. Key 0 and the expiring nonces (one ring
+for every sender) stay by sender. On Moderato 350001-355000 one sender,
+the faucet, sends 338,338 of the 408,432 user transactions (83%), each a
+mint on a nonce key of its own; owned by sender, one worker ran all of
+them while the others idled (the busiest worker's share 85% at 7 workers,
+84% at 15). Owned as above the largest owner is 8.9% (one account's own
+transfers and the mints to it), and the busiest worker's share 22% at 7
+workers and 15% at 15. Keyed by nonce key alone, the mints to one
+recipient spread over the workers and conflict on its reward state
+(TIP-20 slot 17): waiting for records with three workers over 2000
+blocks, the committer reran 56,885 transactions, against 1,430 owned by
+recipient and 2,860 by sender. Mainnet blocks 48,874,500-48,894,499
+(12,246 transactions, mostly expiring nonces) have no such sender: the
+busiest worker's share at 15 workers is 17% either way.
 
 Placement (par_ahead.tl pax_place; TL_PARX_PIN=0 turns it off). Past about
 8 cores every transaction is a replayed record, so the committer alone sets

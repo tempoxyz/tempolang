@@ -919,6 +919,56 @@ fn pax_bar(s: u64) -> u64 {
     return 1;
 }
 
+// The word a transaction's owner is taken from: its sender's first 8 bytes
+// (s), except for a 0x76 transaction on a 2D nonce. Two of those from one
+// sender share no nonce, so they need not run on one worker: one whose only
+// call is a TIP-20 transfer or mint (with or without a memo) goes to the
+// recipient's owner, so the recipient's balance and reward state stay on
+// the worker that runs the recipient's own transactions; any other goes by
+// its sender and nonce key. On Moderato 350001-355000 one sender (the
+// faucet) sends 82% of the transactions, each a mint on a nonce key of its
+// own, and keyed by sender alone one worker ran all of them. The account
+// nonce (key 0) and the expiring nonces (key 2^256-1, one ring for every
+// sender) stay by sender.
+fn pax_owner(t: u64, s: u64) -> u64 {
+    if TxType(po[t]) != TxType.Tempo {
+        return s;
+    }
+    let c = pv[t];
+    let nk = fld(c, T_NONCE_KEY);
+    let n = pl[nk];
+    if n == 0 || n > 32 {
+        return s;
+    }
+    let x = 0;
+    let ff = 1;
+    let i = 0;
+    while i < n fuel 32 {
+        let b = load8(po[nk] + i);
+        if b != 255 {
+            ff = 0;
+        }
+        x = x ^ (b << (8 * (i % 8)));
+        i = i + 1;
+    }
+    if ff == 1 && n == 32 {
+        return s;
+    }
+    let cs = fld(c, 4);
+    if pl[cs] == 1 {
+        let call = pv[cs];
+        let inp = fld(call, 2);
+        if imp_to_tip20(fld(call, 0)) == 1 && pl[inp] >= 68 {
+            let q = po[inp];
+            let sel = (load8(q) << 24) | (load8(q + 1) << 16) | (load8(q + 2) << 8) | load8(q + 3);
+            if sel == 0x40c10f19 || sel == 0xa9059cbb || sel == 0x95777d59 || sel == 0xe44f0b12 {
+                return load64(q + 16);
+            }
+        }
+    }
+    return s ^ x;
+}
+
 // Phase 1 of blocks [i, e) (transactions from g): the senders and owners of
 // g % pax_w == w; the window transactions after block e - 1.
 fn pax_p1(w: u64, i: u64, e: u64, g: u64) -> u64 {
@@ -946,7 +996,7 @@ fn pax_p1(w: u64, i: u64, e: u64, g: u64) -> u64 {
                     store64(h + 24, 0);
                     store64(h, gen | 3);
                 } else {
-                    store64(h + 24, 1 + load64(h + 32) % pax_w);
+                    store64(h + 24, 1 + pax_owner(t, load64(h + 32)) % pax_w);
                 }
                 store64(h + 64, pax_gen);    // the sender is in: import.tl runs the tx without its record
             }
