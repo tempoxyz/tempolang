@@ -1830,7 +1830,7 @@ var dw_fcn: u64;
         dw_in[i] = dw_add(inn, r);
         k = k + 1;
     }
-    let c = dw_c[i];
+    let c = rx_conn(dw_c[i]);
     let pos = 0;
     let it = 0;
     while it < DW_LOOP fuel 1048576 {
@@ -1844,7 +1844,9 @@ var dw_fcn: u64;
             if have < 2 {
                 break;
             }
-            let sz = ((mem_ld8(p, 2, 0) & 255) << 8) | (mem_ld8(p, 2, 1) & 255);
+            let p2 = dw_in_at(i, pos, 2);
+            let sz = ((mem_ld8(p2, 2, 0) & 255) << 8) | (mem_ld8(p2, 2, 1) & 255);
+            let pn = sz + 2;
             if sz + 2 > RX_PKT {
                 dw_n_bad = dw_inc(dw_n_bad);
                 dw_close(i);
@@ -1854,21 +1856,27 @@ var dw_fcn: u64;
                 break;
             }
             if st == DW_ACKW {
-                if rx_read_ack(c, p, sz + 2) != 0 {
+                if rx_read_ack(c, dw_in_at(i, pos, pn), pn) != 0 {
                     dw_n_bad = dw_inc(dw_n_bad);
                     dw_close(i);
                     return 1;
                 }
             } else {
-                if rx_read_auth(c, p, sz + 2) != 0 {
+                if rx_read_auth(c, dw_in_at(i, pos, pn), pn) != 0 {
                     dw_n_bad = dw_inc(dw_n_bad);
                     dw_close(i);
                     return 1;
                 }
-                rx_cp(mem_at(bufaddr(dw_keys), 1024, 64 * i), rx_at(c, RX_RPUB), 64);
+                dw_cp2(dw_keys, 1024, 64 * i, c, RX_SIZE, RX_RPUB, 64);
                 dw_hask[i] = 1;
-                let an = rx_ack(c, dw_ecies_rnd(), 100);
-                if an == 0 || dw_queue(i, rx_at(c, RX_ACK), an) == 0 {
+                dw_ecies_rnd();
+                let an = rx_ack(c, dw_rnd, 100);
+                if an > RX_PKT {
+                    // rx_wrap_s keeps a packet inside its slot
+                    rt_fatal(70);
+                    return 1;
+                }
+                if an == 0 || dw_queue(i, c + RX_ACK, an) == 0 {
                     dw_n_bad = dw_inc(dw_n_bad);
                     dw_close(i);
                     return 1;
@@ -1882,7 +1890,7 @@ var dw_fcn: u64;
                 if have < 32 {
                     break;
                 }
-                let f = rx_open_hdr(c, p);
+                let f = rx_open_hdr(c, dw_in_at(i, pos, 32));
                 if f == U64_ALL || f > DP_CAP {
                     dw_n_bad = dw_inc(dw_n_bad);
                     dw_close(i);
@@ -1900,7 +1908,7 @@ var dw_fcn: u64;
             if have < need {
                 break;
             }
-            if rx_open_body(c, dw_add(p, 32), fs) != 0 || dp_take(c, dw_add(p, 32), fs) != 0 {
+            if rx_open_body(c, dw_add(p, 32), fs) != 0 || dp_take(c, dw_in_at(i, dw_add(pos, 32), fs), fs) != 0 {
                 dw_n_bad = dw_inc(dw_n_bad);
                 dw_close(i);
                 return 1;
@@ -1928,7 +1936,8 @@ var dw_fcn: u64;
             rt_fatal(70);
             return 1;
         }
-        dw_mv(ib, mem_at(ib, DW_IN, pos), inn - pos);
+        let mv = inn - pos;
+        dw_mv(dw_in_at(i, 0, mv), dw_in_at(i, pos, mv), mv);
         dw_in[i] = inn - pos;
     }
     return 0;
@@ -1936,7 +1945,7 @@ var dw_fcn: u64;
 
 // --- the announcements ------------------------------------------------------
 
-fn dw_announce(raw: u64, n: u64, h32: u64) -> u64 {
+@span(raw, n, h32, 32) fn dw_announce(raw: u64, n: u64, h32: u64) -> u64 {
     if dw_on == 0 || dw_n_live == 0 || n == 0 {
         return 0;
     }
@@ -1947,14 +1956,19 @@ fn dw_announce(raw: u64, n: u64, h32: u64) -> u64 {
     return dw_ann_q(raw, n, h32);
 }
 
-fn dw_ann_q(raw: u64, n: u64, h32: u64) -> u64 {
+@span(raw, n, h32, 32) fn dw_ann_q(raw: u64, n: u64, h32: u64) -> u64 {
     let an = dw_an;
     if an >= DW_ANN {
         dw_n_adrop = dw_inc(dw_n_adrop);
         return 0;
     }
-    rx_cp(mem_at(dw_ah, 32 * DW_ANN, 32 * an), h32, 32);
-    let t = mem_ld8(raw, 1, 0);
+    if n == 0 {
+        // the callers queue only n > 0
+        rt_fatal(70);
+        return 0;
+    }
+    dw_cp2(dw_ahb(), DW_AHB, 32 * an, h32, 32, 0, 32);
+    let t = mem_ld8(raw, n, 0);
     if t >= 0x80 {
         dw_aty[an] = 0;
     } else {
@@ -1968,7 +1982,7 @@ fn dw_ann_q(raw: u64, n: u64, h32: u64) -> u64 {
 // node_dw_live's pool announcement: transaction raw (n bytes, hash h32)
 // for the peer dw_ann_to names; a full queue goes to it at once.
 var dw_apeer: u64;
-fn dw_ann_add(i: u64, raw: u64, n: u64, h32: u64) -> u64 {
+@span(raw, n, h32, 32) fn dw_ann_add(i: u64, raw: u64, n: u64, h32: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -2005,11 +2019,9 @@ fn dw_flush_ann() -> u64 {
     }
     let m = dw_an;
     dw_an = 0;
-    let b = mem_at(bufaddr(dw_bld), DW_BLDN, 16);
     let k = rlp_put_bytes_s(dw_bld, DW_BLDN, 16, bufaddr(dw_aty), m);
     // sizes into a scratch area after the hashes' room
     let so = 16 + 8 + DW_ANN + 9 * DW_ANN + 33 * DW_ANN + 64;
-    let sz = mem_at(bufaddr(dw_bld), DW_BLDN, so);
     let sk = 0;
     let j = 0;
     while j < m fuel DW_ANN {
@@ -2017,14 +2029,18 @@ fn dw_flush_ann() -> u64 {
         j = j + 1;
     }
     k = dw_add(k, rlp_put_hdr_s(dw_bld, DW_BLDN, dw_add(16, k), 0xc0, sk));
-    rx_cp(dw_add(b, k), sz, sk);
+    dw_cp2(dw_bld, DW_BLDN, dw_add(16, k), dw_bld, DW_BLDN, so, sk);
     k = dw_add(k, sk);
     k = dw_add(k, rlp_put_hdr_s(dw_bld, DW_BLDN, dw_add(16, k), 0xc0, 33 * m));
     j = 0;
     while j < m fuel DW_ANN {
-        let o = dw_add(b, k);
-        mem_st8(o, 1, 0, 0xa0);
-        rx_cp(dw_add(o, 1), mem_at(dw_ah, 32 * DW_ANN, 32 * j), 32);
+        let ok = dw_add(16, k);
+        if ok >= DW_BLDN {
+            rt_fatal(70);
+            return 0;
+        }
+        mem_st8(dw_bld, DW_BLDN, ok, 0xa0);
+        dw_cp2(dw_bld, DW_BLDN, dw_add(ok, 1), dw_ahb(), DW_AHB, 32 * j, 32);
         k = dw_add(k, 33);
         j = j + 1;
     }
@@ -2035,7 +2051,8 @@ fn dw_flush_ann() -> u64 {
         if dw_st[i] == DW_LIVE && dw_apeer == 0 && dw_skip_tl == 1 && dw_tl[i] == 1 {
             dw_n_askip = dw_add(dw_n_askip, m);
         } else if dw_st[i] == DW_LIVE && (dw_apeer == 0 || dw_apeer == i + 1) {
-            if dw_send(i, 0x18, dw_sub(b, h), dw_add(k, h)) == 1 {
+            let sn = dw_add(k, h);
+            if dw_send(i, 0x18, dw_bld_at(dw_sub(16, h), sn), sn) == 1 {
                 dw_n_aout = dw_add(dw_n_aout, m);
             }
         }
