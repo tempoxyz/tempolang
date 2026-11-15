@@ -462,7 +462,10 @@ fn oc_check(d: u64) -> u64 {
             if ep_cmp(ep_win(x, OC_LCAP, qo + 1, 32), dk_r_m(), 32) != 0 {
                 return 0;
             }
-            let hl = dk_uint(ep_win(x, OC_LCAP, c - x, oc_p_cn), 0, oc_p_cn);
+            // one read of oc_p_cn, so the window and its length agree
+            let ccn = oc_p_cn;
+            let cwin = ep_win(x, OC_LCAP, c - x, ccn);
+            let hl = dk_uint(cwin, 0, ccn);
             let cp = cw_pos;
             if cp >= OC_AMAX {
                 rt_fatal(70);

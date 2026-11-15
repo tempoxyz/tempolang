@@ -63,7 +63,9 @@ fn hs_add(a: u64, b: u64) -> u64 {
         if sb_epoch[e] != sx_hook_epoch || sb_view[e] != sx_hook_view || sb_pview[e] != sx_hook_parent_view {
             ok = 0;
         }
-        if sx_participant_pk(sx_hook_leader, bufaddr(vd_lpk)) != 1 || ns_eq(bufaddr(vd_lpk), cw_win(sb_propp(), VD_SBN, 32 * e, 32), 32) == 0 {
+        let lok = sx_participant_pk(sx_hook_leader, vd_lpk);
+        let pw = cw_win(sb_propp(), VD_SBN, 32 * e, 32);
+        if lok != 1 || ns_eq(vd_lpk, pw, 32) == 0 {
             ok = 0;
         }
     }
