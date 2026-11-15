@@ -1,1 +1,1 @@
-rt.tl crypto/sha256.tl consensus/simplex.tl drivers/simplex_regress.tl
+rt.tl lib/mem.tl crypto/sha256.tl consensus/simplex.tl drivers/simplex_regress.tl

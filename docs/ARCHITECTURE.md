@@ -47,6 +47,7 @@ document until it has them.
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
+| Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,694 of 5,081 lines (72.7%, from 0), proto 5,990 of 6,029 (99.4%, from 0); src-tl 15,879 of 243,302 (6.5%, from 5,438, 2.3%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec files that check whole (word, state, alist, hash, diff_nofee), heapsort proven | src-tl/exec 3,183 of 18,050 lines checked (17.6%, from 2,932, 16.3%), 711 `@trusted` (3.9%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders, and the SPF's state_sload looks entries up with the hook-free sx_slookup, so the lazy load never re-enters sx_sfind (the SPF build rejects a re-entry with error 67); sx_sift/sx_sort check over span.tl's bounded accessors | [#344](https://github.com/tempoxyz/tempolang/pull/344) | [2557f05de0](https://github.com/tempoxyz/tempolang/commit/2557f05de076ca08d2f415fa7d9e9299a752997d) | Hand: scripts/meter.sh; SPF 342/342, purity ok; drivers 504/0 |
 | forks.tl checks (fork-boundary state changes) | src-tl/exec 3,343 of 18,108 lines checked (18.5%, from 3,183, 17.6%), 736 `@trusted` (4.1%); forks.tl reaches the embedder's state calls through `@trusted` forwarders and stores bytes through span.tl's bounded accessors | ct_exec/r7c | (next docs change) | Hand: scripts/meter.sh; drivers 558/0; SPF build ok |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -606,14 +607,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 2.4% of src-tl function lines.
+Ratchet: checked >= 6.5% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 5,846 | 2.4% |
-| `@trusted` | 1,356 | 0.6% |
-| legacy, unchecked (`@legacy;` files) | 234,480 | 97.0% |
-| total | 241,682 | |
+| checked (by default or `@total`) | 16,495 | 6.8% |
+| `@trusted` | 1,635 | 0.7% |
+| legacy, unchecked (`@legacy;` files) | 225,916 | 92.6% |
+| total | 244,046 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -659,12 +660,97 @@ names and types at compile time and trap at run time. In src-tl/node/,
 functions whose every trap site the checker proves and whose callees are
 all checked, in both the follower and the validator builds (from 0).
 
+Consensus and the protocol models are checked by default: src-tl/consensus/
+3,694 of 5,081 function lines (72.7%, from 0) and src-tl/proto/ 5,990 of
+6,029 (99.4%, from 0), with 204 and 39 lines `@trusted`. Every file there
+but consensus/dkg.tl and outcome.tl (which calls dkg.tl; its functions are
+proven, the calls into dkg.tl keep the marker) has no `@legacy;` marker:
+codec, sign, vcfg, certs, verify (vote batches too), epoch, simplex,
+hooks_stub and the fixtures, the model checker (mc.tl, mc_hc.tl) and every
+protocol model with its DST and oracle (drivers/proto_ext_dst.tl too).
+How: `@range` on tables and counters, `@pre` on internal helpers, globals
+copied to locals before they bound a loop, counted loops in place of
+`while x != 0`, raw memory through lib/mem.tl's accessors (`mem_at` for
+computed addresses), and every case that used to trap halting through
+rt.tl's `rt_fatal` in an if/else: fail-stop where it trapped, identical
+otherwise, never a silent fallback. Lengths and indexes a peer controls
+are rejected rather than halted on (`cw_take`, tests/wire_fuzz.run `0 1`).
+The trusted rows are syscall leaves (rt.tl, sys.tl, the oracle pipe,
+getrandom), one wrapper per crypto entry point the consensus code calls
+(verify.tl's `cwx_*`: BLS12-381 and SHA-256 stay `@legacy;`), and node
+hooks the node or a driver defines (`sx_node_*`, `vc_sload_h`,
+`cct_send_h`, `hs_rv_want`). The RLP decoders they call are rlp.tl's
+`@trusted` leaves; sys_write_file is `@total`; net/stream.tl's
+constant-time ns_eq is `@trusted`.
+
 Trusted functions (`scripts/meter.sh --rows` prints these rows):
 
 <!-- trusted:begin -->
 | file | function | reason |
 |---|---|---|
+| `src-tl/consensus/certs.tl` | `cct_send_h` | node hook: defined by the node or driver |
+| `src-tl/consensus/certs.tl` | `cct_recover_x` | call into crypto (bls12381_fr.tl) |
+| `src-tl/consensus/cw_elect_fixtures.tl` | `cwe_load` | fixture file read: raw file I/O in sys_read_file |
+| `src-tl/consensus/cw_fixtures.tl` | `cwf_load` | fixture file read: raw file I/O in sys_read_file |
+| `src-tl/consensus/devnet_fixtures.tl` | `dvf_load` | fixture file read: raw file I/O in sys_read_file |
+| `src-tl/consensus/epoch.tl` | `ep_rename` | rename(2) syscall |
+| `src-tl/consensus/epoch.tl` | `ep_readall` | open(2)/read(2) syscalls into the caller's buffer s..s+cap |
+| `src-tl/consensus/epoch.tl` | `ep_sha256` | call into crypto (sha256) |
+| `src-tl/consensus/hooks_stub.tl` | `hs_rv_want` | node hook: the resolver fetch request |
+| `src-tl/consensus/simplex.tl` | `sx_sha256` | call into crypto/sha256.tl |
+| `src-tl/consensus/simplex.tl` | `sx_node_verify` | node hook: defined by the node or driver |
+| `src-tl/consensus/simplex.tl` | `sx_node_certify` | node hook: defined by the node or driver |
+| `src-tl/consensus/simplex.tl` | `sx_node_propose` | node hook: defined by the node or driver |
+| `src-tl/consensus/simplex.tl` | `sx_node_block` | node hook: defined by the node or driver |
+| `src-tl/consensus/simplex.tl` | `sx_node_finalized` | node hook: defined by the node or driver |
+| `src-tl/consensus/simplex.tl` | `sx_journal_persist` | node hook: defined by the node or driver |
+| `src-tl/consensus/vcfg.tl` | `vc_keccak` | call into crypto/keccak.tl |
+| `src-tl/consensus/vcfg.tl` | `vc_sload_h` | node hook: defined by the node or driver |
+| `src-tl/consensus/verify.tl` | `cwx_fp_zero_raw` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_fp_push_hex` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_fp_raw_byte` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_g2_decompress` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_g2_compress` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_g1_compress` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g2_to_affine` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g2_from_affine` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g2_mul` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g2_add` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g2_copy` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g1_from_affine` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g1_mul` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g1_to_affine` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_xmd3` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_h2c_field_from_uniform` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_h2c_finish` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_bl_gen_lines` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_bls_init` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_bls_pk_lines` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_fp_copy` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_fp_eq` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_fp_inv` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_fp_is_zero` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_fp_mul` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_fp_neg` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_fp_sqr` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g1_add` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g1_copy` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g1_dbl` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_ct_g1_set_inf` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_curve_init` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_g1_decompress` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_g1_mul_u64_pub` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_g1_mul_x2_jac` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_h2c_init` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_h2c_q` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_minsig_verify_ns` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_pairing_check_multi` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_pairing_init` | call into crypto (bls12381) |
+| `src-tl/consensus/verify.tl` | `cwx_sha256_mem` | call into crypto (sha256) |
+| `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
+| `src-tl/consensus/verify.tl` | `cwv_vb_rand` | getrandom(2) into cwv_vbr, a fixed 24-byte buffer |
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
+| `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
 | `src-tl/exec/alist.tl` | `al_init` | arena allocation of the tables, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
 | `src-tl/exec/evm.tl` | `ev_a` | stack slot address of the k-th item from the top; callers check cf_sp > k |
@@ -771,6 +857,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/mem.tl` | `mem_st64` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
+| `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
+| `src-tl/net/stream.tl` | `ns_eq` | raw memory compare: load8 of a[0..n) and b[0..n), constant time |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
 | `src-tl/node/pc.tl` | `np_rev` | raw store of the 4-byte selector into np_out, NP_OUTCAP bytes |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers pass the input buffer and an argument index |
@@ -779,12 +867,19 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
 | `src-tl/node/rpc_json.tl` | `rj_b` | raw store into rj, guarded by rj_n < RJ_CAP - 16 |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
+| `src-tl/proto/mc_hc.tl` | `hc_ld48` | unaligned 6-byte slot load; @pre and a halting check keep the 8 bytes inside the table |
+| `src-tl/proto/mc_hc.tl` | `hc_st48` | unaligned 6-byte slot store; @pre and a halting check keep the 8 bytes inside the table |
+| `src-tl/proto/simplex_oracle.tl` | `or_exit` | exit(2) when the oracle pipe closes |
+| `src-tl/proto/simplex_oracle.tl` | `ob_flush` | write(2) of the oracle pipe buffer |
+| `src-tl/proto/simplex_oracle.tl` | `e_flush` | write(2) of the stderr report buffer |
+| `src-tl/proto/simplex_oracle.tl` | `ib_fill` | read(2) of the oracle pipe |
 | `src-tl/rlp.tl` | `rlp_hdr` | raw byte loads in [p, lim): each is checked against lim first |
 | `src-tl/rlp.tl` | `rlp_uint` | raw byte loads of rd_off..rd_off+rd_len, which rlp_str checked against lim |
 | `src-tl/rlp.tl` | `rlp_copy` | raw copy of n bytes between caller buffers |
 | `src-tl/rt.tl` | `rt_retry` | raw poll(2) on an 8-byte pollfd buffer this function owns |
 | `src-tl/rt.tl` | `flush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/rt.tl` | `rt_fatal` | exits the process with code: it never returns |
+| `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
@@ -793,6 +888,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP |
 | `src-tl/store/trie_async.tl` | `ta_finish` | close and wait4 on the verifier, raw loads of the shared page |
 | `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
+| `src-tl/sys.tl` | `sys_close` | syscall: close(2) |
+| `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
+| `src-tl/sys.tl` | `sys_write_part` | syscall: write(2) |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables

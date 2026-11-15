@@ -45,39 +45,70 @@ var cw_pos: u64;
 var cw_end: u64;
 var cw_err: u64;
 
+// No buffer offset reaches 2^62: the guards below on it halt (rt_fatal 70).
+const CW_BIG = 4611686018427387904;
+
 fn cw_init() -> u64 {
     if cw_zero == 0 {
-        cw_zero = arena_alloc(64);
+        cw_zero = mem_alloc8(64);
     }
+    return 0;
+}
+
+// buf + p for an offset p <= cw_end (buf on the impossible p > cw_end).
+fn cw_addr(buf: u64, p: u64) -> u64 {
+    let e = cw_end;
+    if p <= e {
+        return mem_at(buf, e, p);
+    }
+    rt_fatal(70);
+    return buf;
+}
+
+// cw_pos - p0 for an earlier position p0.
+fn cw_since(p0: u64) -> u64 {
+    let p = cw_pos;
+    if p0 <= p {
+        return p - p0;
+    }
+    // cw_pos - p0 trapped
+    rt_fatal(70);
     return 0;
 }
 
 // Canonical LEB128 of at most bits (64 or 32) bits at cw_pos.
 fn cw_uint(buf: u64, bits: u64) -> u64 {
     let v = 0;
-    let sh = 0;
     let i = 0;
     while i < 10 fuel 10 {
-        if cw_pos >= cw_end {
+        let p = cw_pos;
+        let e = cw_end;
+        if p >= e {
             cw_err = 1;
             return 0;
         }
-        let b = load8(buf + cw_pos);
-        cw_pos = cw_pos + 1;
+        let b = mem_ld8(buf, e, p);
+        cw_pos = p + 1;
         if b == 0 && i > 0 {
             cw_err = 1;
             return 0;
         }
-        let rem = bits - sh;
-        if rem <= 7 && (b >> rem) != 0 {
-            cw_err = 1;
-            return 0;
+        let sh = 7 * i;
+        // sh < bits here: a 32-bit value ends by its fifth byte
+        let rem = 0;
+        if sh < bits {
+            rem = bits - sh;
+        }
+        if rem <= 7 {
+            if (b >> rem) != 0 {
+                cw_err = 1;
+                return 0;
+            }
         }
         v = v | ((b & 127) << sh);
         if (b & 128) == 0 {
             return v;
         }
-        sh = sh + 7;
         i = i + 1;
     }
     cw_err = 1;
@@ -86,9 +117,10 @@ fn cw_uint(buf: u64, bits: u64) -> u64 {
 
 fn cw_take(n: u64) -> u64 {
     let p = cw_pos;
+    let e = cw_end;
     // n past the end, or cw_pos + n past 2^64, is a malformed message
     let x = wadd(p, n);
-    if x >= p && x <= cw_end {
+    if x >= p && x <= e {
         cw_pos = x;
         return 1;
     }
@@ -97,11 +129,11 @@ fn cw_take(n: u64) -> u64 {
 }
 
 fn cw_read_round(buf: u64) -> u64 {
-    cw_round = buf + cw_pos;
+    cw_round = cw_addr(buf, cw_pos);
     let p0 = cw_pos;
     cw_epoch = cw_uint(buf, 64);
     cw_view = cw_uint(buf, 64);
-    cw_roundlen = cw_pos - p0;
+    cw_roundlen = cw_since(p0);
     return 0;
 }
 
@@ -109,17 +141,17 @@ fn cw_read_proposal(buf: u64) -> u64 {
     let p0 = cw_pos;
     cw_read_round(buf);
     cw_parent = cw_uint(buf, 64);
-    cw_payload = buf + cw_pos;
+    cw_payload = cw_addr(buf, cw_pos);
     cw_take(32);
-    cw_msg = buf + p0;
-    cw_msglen = cw_pos - p0;
+    cw_msg = cw_addr(buf, p0);
+    cw_msglen = cw_since(p0);
     return 0;
 }
 
 fn cw_read_sigs(buf: u64) -> u64 {
-    cw_vsig = buf + cw_pos;
+    cw_vsig = cw_addr(buf, cw_pos);
     cw_take(48);
-    cw_ssig = buf + cw_pos;
+    cw_ssig = cw_addr(buf, cw_pos);
     cw_take(48);
     return 0;
 }
@@ -136,7 +168,7 @@ fn cw_begin(buf: u64, len: u64) -> u64 {
         cw_err = 1;
         return 0;
     }
-    cw_kind = load8(buf);
+    cw_kind = mem_ld8(buf, len, 0);
     cw_pos = 1;
     if cw_kind > 2 {
         cw_err = 1;
@@ -188,22 +220,40 @@ fn cw_decode_cert(buf: u64, len: u64) -> u64 {
 
 // --- encoding --------------------------------------------------------------
 
+// v's LEB128 at out + pos (at most 10 bytes); the position after it.
 fn cw_put_uint(out: u64, pos: u64, v: u64) -> u64 {
-    let p = pos;
-    let x = v;
-    while x >= 128 fuel 10 {
-        store8(out + p, (x & 127) | 128);
-        x = x >> 7;
-        p = p + 1;
+    if pos >= CW_BIG {
+        rt_fatal(70);
+        return pos;
     }
-    store8(out + p, x);
-    return p + 1;
+    // the 10 bytes at out + pos
+    let q = mem_at(out, CW_BIG, pos);
+    let x = v;
+    let i = 0;
+    while i < 9 && x >= 128 fuel 9 {
+        mem_st8(q, 10, i, (x & 127) | 128);
+        x = x >> 7;
+        i = i + 1;
+    }
+    // x < 128 now: a u64 needs at most 9 continuation bytes
+    if i < 10 {
+        mem_st8(q, 10, i, x & 127);
+        return pos + i + 1;
+    }
+    return pos;
 }
 
+// n bytes from src at out + pos; the position after them.
 fn cw_put_bytes(out: u64, pos: u64, src: u64, n: u64) -> u64 {
+    if pos >= CW_BIG || n > 4096 {
+        // n > 4096: the old loop ran out of fuel (trapped)
+        rt_fatal(70);
+        return pos;
+    }
+    let q = mem_at(out, CW_BIG, pos);
     let i = 0;
     while i < n fuel 4096 {
-        store8(out + pos + i, load8(src + i));
+        mem_st8(q, n, i, mem_ld8(src, n, i) & 255);
         i = i + 1;
     }
     return pos + n;
@@ -222,7 +272,10 @@ fn cw_encode_proposal(out: u64, pos: u64, epoch: u64, view: u64, parent: u64, pa
 
 // Vote bytes into out; returns the length. parent/payload unused for nullify.
 fn cw_encode_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, payload: u64, signer: u64, vsig: u64, ssig: u64) -> u64 {
-    store8(out, kind);
+    if kind > 255 {
+        rt_fatal(70);
+    }
+    mem_st8(out, 1, 0, kind & 255);
     let p = 1;
     if kind == CW_NULLIFY {
         p = cw_encode_round(out, p, epoch, view);
@@ -235,7 +288,10 @@ fn cw_encode_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, paylo
 }
 
 fn cw_encode_cert(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, payload: u64, vsig: u64, ssig: u64) -> u64 {
-    store8(out, kind);
+    if kind > 255 {
+        rt_fatal(70);
+    }
+    mem_st8(out, 1, 0, kind & 255);
     let p = 1;
     if kind == CW_NULLIFY {
         p = cw_encode_round(out, p, epoch, view);
@@ -245,4 +301,3 @@ fn cw_encode_cert(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, paylo
     p = cw_put_bytes(out, p, vsig, 48);
     return cw_put_bytes(out, p, ssig, 48);
 }
-@legacy;

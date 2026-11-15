@@ -2,8 +2,9 @@
 # tlc check0 over the node builds: the follower (with the state stubs and
 # with STATE_FILES=full) and the validator. Each build script runs with this
 # file as its compiler, so check0 reads exactly the build's program; every
-# build must end with "violations 0" (a checked function that does what only
-# @trusted may, such as exit(8) in a stub, is a violation).
+# build must report no violation (a checked function that does what only
+# @trusted may, such as exit(8) in a stub, is a violation) but 78, which
+# @roots(report) dispatchers list in check0 without stopping build0.
 # usage: tests/node/check0/run.sh <tlc>    (repository root; $TL0C is the
 # compiler check0 runs on, default seed/tlc). Prints one line per build and
 # "check0 builds=<n> fail=<f>"; exits 1 on any violation.
@@ -29,9 +30,10 @@ for b in follow follow_full validator; do
     validator) sh scripts/node-devnet/build-validator.sh "$SELF" "$T/$b.bin" > /dev/null 2>&1 || : ;;
   esac
   n=$((n + 1))
-  v=$(sed -n 's/^summary .* violations \([0-9]*\)$/\1/p' "$T/$b.out" 2>/dev/null | tail -n 1)
-  if [ "${v:-x}" = 0 ]; then echo "$b violations 0"; else
-    f=$((f + 1)); echo "$b FAIL violations ${v:-none}"; grep '^violation' "$T/$b.out" 2>/dev/null | head -n 5 || :
+  r=$(grep -c '^violation 78 ' "$T/$b.out" 2>/dev/null || :)
+  v=$(grep '^violation ' "$T/$b.out" 2>/dev/null | grep -c -v '^violation 78 ' || :)
+  if grep -q '^summary ' "$T/$b.out" 2>/dev/null && [ "$v" = 0 ]; then echo "$b violations 0 (roots report $r)"; else
+    f=$((f + 1)); echo "$b FAIL violations $v"; grep '^violation ' "$T/$b.out" 2>/dev/null | grep -v '^violation 78 ' | head -n 5 || :
   fi
 done
 echo "check0 builds=$n fail=$f"

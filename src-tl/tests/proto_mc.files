@@ -1,1 +1,1 @@
-rt.tl proto/simplex.tl proto/mc.tl proto/mc_hooks.tl drivers/proto_mc.tl
+rt.tl lib/mem.tl proto/simplex.tl proto/mc.tl proto/mc_hooks.tl drivers/proto_mc.tl

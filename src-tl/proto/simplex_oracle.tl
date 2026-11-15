@@ -40,24 +40,42 @@ var or_arg: u64;
 var t_seen: [u8; 2400];
 var c_seen: [u8; 2400];
 var t_new: [u64; 256];
-var t_nn: u64;
+@range(256) var t_nn: u64;
 var c_new: [u64; 256];
-var c_nn: u64;
+@range(256) var c_nn: u64;
 var ob: [u8; 65536];
-var ob_n: u64;
+@range(65536) var ob_n: u64;
 var eb: [u8; 4096];
-var eb_n: u64;
+@range(4096) var eb_n: u64;
 var ib: [u8; 65536];
-var ib_pos: u64;
-var ib_len: u64;
+@range(65536) var ib_pos: u64;
+@range(65536) var ib_len: u64;
 var lb: [u8; 512];
-var lb_n: u64;
+@range(512) var lb_n: u64;
 var or_sum_t: u64;
 var or_sum_c: u64;
 var or_only_t: u64;
 var or_only_c: u64;
+// ob_num/e_num digits, least significant first.
+@range(9) var or_dig: [u8; 20];
 
-fn ob_flush() -> u64 {
+// Counters halt past 2^62 instead of overflowing (never reached).
+const OR_CAP = 4611686018427387904;
+
+@trusted("exit(2) when the oracle pipe closes") fn or_exit(code: u64) -> u64 {
+    exit(code);
+    return 0;
+}
+
+fn or_add(a: u64, b: u64) -> u64 {
+    if a < OR_CAP && b < OR_CAP {
+        return a + b;
+    }
+    rt_fatal(70);
+    return OR_CAP;
+}
+
+@trusted("write(2) of the oracle pipe buffer") fn ob_flush() -> u64 {
     if ob_n > 0 {
         write(1, ob, 0, ob_n);
     }
@@ -65,24 +83,43 @@ fn ob_flush() -> u64 {
     return 0;
 }
 
-fn ob_put(c: u64) -> u64 {
-    if ob_n == 65536 {
+@pre(c <= 255) fn ob_put(c: u64) -> u64 {
+    if ob_n >= 65536 {
         ob_flush();
     }
-    ob[ob_n] = c;
-    ob_n = ob_n + 1;
+    let n = ob_n;
+    if n < 65536 {
+        ob[n] = c;
+        ob_n = n + 1;
+    }
     return 0;
 }
 
 fn ob_num(v: u64) -> u64 {
-    if v >= 10 {
-        ob_num(v / 10);
+    let n = 0;
+    let x = v;
+    while n < 20 fuel 20 {
+        or_dig[n] = x % 10;
+        x = x / 10;
+        n = n + 1;
+        if x == 0 {
+            break;
+        }
     }
-    ob_put('0' + v % 10);
+    let j = 0;
+    while j < 20 fuel 20 {
+        if n > 0 && n <= 20 {
+            n = n - 1;
+            ob_put('0' + or_dig[n]);
+        } else {
+            break;
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
-fn e_flush() -> u64 {
+@trusted("write(2) of the stderr report buffer") fn e_flush() -> u64 {
     if eb_n > 0 {
         write(2, eb, 0, eb_n);
     }
@@ -90,68 +127,119 @@ fn e_flush() -> u64 {
     return 0;
 }
 
-fn e_put(c: u64) -> u64 {
-    if eb_n == 4096 {
+@pre(c <= 255) fn e_put(c: u64) -> u64 {
+    if eb_n >= 4096 {
         e_flush();
     }
-    eb[eb_n] = c;
-    eb_n = eb_n + 1;
+    let n = eb_n;
+    if n < 4096 {
+        eb[n] = c;
+        eb_n = n + 1;
+    }
     return 0;
 }
 
 fn e_num(v: u64) -> u64 {
-    if v >= 10 {
-        e_num(v / 10);
+    let n = 0;
+    let x = v;
+    while n < 20 fuel 20 {
+        or_dig[n] = x % 10;
+        x = x / 10;
+        n = n + 1;
+        if x == 0 {
+            break;
+        }
     }
-    e_put('0' + v % 10);
+    let j = 0;
+    while j < 20 fuel 20 {
+        if n > 0 && n <= 20 {
+            n = n - 1;
+            e_put('0' + or_dig[n]);
+        } else {
+            break;
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
 fn e_word(w: u64) -> u64 {
     let x = w;
-    while x != 0 fuel 8 {
+    let n = 0;
+    while n < 8 fuel 8 {
+        if x == 0 {
+            break;
+        }
         e_put(x & 255);
         x = x >> 8;
+        n = n + 1;
     }
     return 0;
 }
 
 // Read one line from stdin into lb; returns 0 at end of input.
+// read(2) into ib; a read error counts as end of input.
+@trusted("read(2) of the oracle pipe") fn ib_fill() -> u64 {
+    let r = read(0, ib, 0, 65536);
+    if r > 65536 {
+        return 0;
+    }
+    return r;
+}
+
 fn read_line() -> u64 {
     lb_n = 0;
-    while 1 fuel 1048576 {
-        if ib_pos == ib_len {
-            ib_len = read(0, ib, 0, 65536);
+    let it = 0;
+    while it < 1048576 fuel 1048576 {
+        if ib_pos >= ib_len {
+            let r = ib_fill();
+            if r <= 65536 {
+                ib_len = r;
+            } else {
+                ib_len = 0;
+            }
             ib_pos = 0;
             if ib_len == 0 {
                 return lb_n;
             }
         }
-        let c = ib[ib_pos];
-        ib_pos = ib_pos + 1;
-        if c == '\n' {
-            return lb_n + 1;
+        let pos = ib_pos;
+        let len = ib_len;
+        if pos < len && pos < 65536 {
+            let c = ib[pos];
+            ib_pos = pos + 1;
+            if c == '\n' {
+                return lb_n + 1;
+            }
+            let n = lb_n;
+            if n < 512 {
+                lb[n] = c;
+                lb_n = n + 1;
+            }
         }
-        if lb_n < 512 {
-            lb[lb_n] = c;
-            lb_n = lb_n + 1;
-        }
+        it = it + 1;
     }
+    // a line longer than the read budget: halt, as the old fuel trap did
+    rt_fatal(70);
     return 0;
 }
 
 fn lb_num(at: u64) -> u64 {
     let v = 0;
     let k = at;
-    while k < lb_n && lb[k] >= '0' && lb[k] <= '9' fuel 512 {
-        v = v * 10 + lb[k] - '0';
+    let n = lb_n;
+    while k < 512 && k < n && lb[k] >= '0' && lb[k] <= '9' fuel 512 {
+        let d = lb[k];
+        if v < 100000000000000000 && d >= '0' {
+            v = v * 10 + (d - '0');
+        }
         k = k + 1;
     }
     return v;
 }
 
 // A vote as one number: kind * MAXB + arg (arg a block id or a view).
-fn vote_code(kind: u64, arg: u64) -> u64 {
+@pre(kind <= 2 && arg < MAXB) fn vote_code(kind: u64, arg: u64) -> u64 {
     return kind * MAXB + arg;
 }
 
@@ -177,13 +265,16 @@ fn or_emit(j: u64, kind: u64, arg: u64) -> u64 {
     if or_on == 0 || j != 0 {
         return 0;
     }
-    let c = vote_code(kind, arg);
-    if t_seen[c] == 0 {
-        t_seen[c] = 1;
-        or_sum_t = or_sum_t + 1;
-        if t_nn < 256 {
-            t_new[t_nn] = c;
-            t_nn = t_nn + 1;
+    if kind <= 2 && arg < MAXB {
+        let c = vote_code(kind, arg);
+        if c < 2400 && t_seen[c] == 0 {
+            t_seen[c] = 1;
+            or_sum_t = or_add(or_sum_t, 1);
+            let n = t_nn;
+            if n < 256 {
+                t_new[n] = c;
+                t_nn = n + 1;
+            }
         }
     }
     return 0;
@@ -241,7 +332,7 @@ fn or_begin_timer() -> u64 {
 fn in_list(c: u64, which: u64) -> u64 {
     let k = 0;
     if which == 0 {
-        while k < t_nn fuel 256 {
+        while k < 256 && k < t_nn fuel 256 {
             if t_new[k] == c {
                 return 1;
             }
@@ -249,7 +340,7 @@ fn in_list(c: u64, which: u64) -> u64 {
         }
         return 0;
     }
-    while k < c_nn fuel 256 {
+    while k < 256 && k < c_nn fuel 256 {
         if c_new[k] == c {
             return 1;
         }
@@ -265,7 +356,10 @@ fn put_event() -> u64 {
         e_word(0x74756f656d6974);
     } else {
         e_word(0x20726576696c6564);
-        put_vote(vote_code(or_kind, or_arg % MAXB));
+        let kd = or_kind;
+        if kd <= 2 {
+            put_vote(vote_code(kd, or_arg % MAXB));
+        }
         e_word(0x2079622820);
         e_num(or_src);
         e_put(')');
@@ -280,14 +374,18 @@ fn or_end() -> u64 {
     }
     ob_flush();
     c_nn = 0;
-    while 1 fuel 1048576 {
+    let it = 0;
+    let got_end = 0;
+    while it < 1048576 fuel 1048576 {
+        it = it + 1;
         if read_line() == 0 {
             e_word(0x2065706970206f6e);
             e_put('\n');
             e_flush();
-            exit(4);
+            or_exit(4);
         }
         if lb_n >= 1 && lb[0] == '.' {
+            got_end = 1;
             break;
         }
         if lb_n >= 5 && lb[0] == 'o' {
@@ -299,30 +397,34 @@ fn or_end() -> u64 {
             }
             let arg = lb_num(4);
             let vw = arg;
-            if kind != K_NULL && arg < nblocks {
+            let nb = nblocks;
+            let mv = nv;
+            if kind != K_NULL && arg < nb && arg < MAXB {
                 vw = b_view[arg];
             }
-            if arg >= nblocks || vw > nv {
-                or_beyond = or_beyond + 1;
-            } else {
+            if kind <= 2 && arg < nb && arg < MAXB && vw <= mv {
                 let c = vote_code(kind, arg);
-                if c_seen[c] == 0 {
+                if c < 2400 && c_seen[c] == 0 {
                     c_seen[c] = 1;
-                    or_sum_c = or_sum_c + 1;
-                    if c_nn < 256 {
-                        c_new[c_nn] = c;
-                        c_nn = c_nn + 1;
+                    or_sum_c = or_add(or_sum_c, 1);
+                    let n = c_nn;
+                    if n < 256 {
+                        c_new[n] = c;
+                        c_nn = n + 1;
                     }
                 }
+            } else {
+                or_beyond = or_add(or_beyond, 1);
             }
         } else if lb_n >= 1 && lb[0] == 'F' {
-            or_cw_fin = or_cw_fin + 1;
+            or_cw_fin = or_add(or_cw_fin, 1);
         } else if lb_n >= 1 && lb[0] == '#' {
-            or_notes = or_notes + 1;
+            or_notes = or_add(or_notes, 1);
             if or_notes <= 8 {
                 e_word(0x2065746f6e2020);
                 let k = 0;
-                while k < lb_n fuel 512 {
+                let n = lb_n;
+                while k < n fuel 512 {
                     e_put(lb[k]);
                     k = k + 1;
                 }
@@ -330,24 +432,30 @@ fn or_end() -> u64 {
             }
         }
     }
-    or_ev = or_ev + 1;
+    if got_end == 0 {
+        // no end marker within the read budget: halt, as the old fuel trap did
+        rt_fatal(70);
+    }
+    or_ev = or_add(or_ev, 1);
+    let tn = t_nn;
+    let cn = c_nn;
     let same = 1;
     let k = 0;
-    while k < t_nn fuel 256 {
+    while k < 256 && k < tn fuel 256 {
         if in_list(t_new[k], 1) == 0 {
             same = 0;
         }
         k = k + 1;
     }
     k = 0;
-    while k < c_nn fuel 256 {
+    while k < 256 && k < cn fuel 256 {
         if in_list(c_new[k], 0) == 0 {
             same = 0;
         }
         k = k + 1;
     }
     if same == 0 {
-        or_div = or_div + 1;
+        or_div = or_add(or_div, 1);
         if or_div <= 6 {
             e_word(0x6465657320766964);
             e_put(' ');
@@ -358,14 +466,14 @@ fn or_end() -> u64 {
             put_event();
             e_word(0x205b6c7420);
             k = 0;
-            while k < t_nn fuel 256 {
+            while k < 256 && k < tn fuel 256 {
                 put_vote(t_new[k]);
                 e_put(' ');
                 k = k + 1;
             }
             e_word(0x5b776320205d);
             k = 0;
-            while k < c_nn fuel 256 {
+            while k < 256 && k < cn fuel 256 {
                 put_vote(c_new[k]);
                 e_put(' ');
                 k = k + 1;
@@ -393,7 +501,8 @@ fn or_run_begin(seed: u64) -> u64 {
         x = x + 1;
     }
     let b = 0;
-    while b < nblocks fuel MAXB {
+    let nb = nblocks;
+    while b < MAXB && b < nb fuel MAXB {
         ob_word(0x206b6c62);
         ob_num(b);
         ob_put(' ');
@@ -417,9 +526,14 @@ fn or_run_begin(seed: u64) -> u64 {
 
 fn ob_word(w: u64) -> u64 {
     let x = w;
-    while x != 0 fuel 8 {
+    let n = 0;
+    while n < 8 fuel 8 {
+        if x == 0 {
+            break;
+        }
         ob_put(x & 255);
         x = x >> 8;
+        n = n + 1;
     }
     return 0;
 }
@@ -433,25 +547,26 @@ fn or_run_end() -> u64 {
     let x = 0;
     while x < 2400 fuel 2400 {
         if t_seen[x] == 1 && c_seen[x] == 0 {
-            only_t = only_t + 1;
+            only_t = or_add(only_t, 1);
         }
         if c_seen[x] == 1 && t_seen[x] == 0 {
-            only_c = only_c + 1;
+            only_c = or_add(only_c, 1);
         }
         x = x + 1;
     }
     let tfin = 0;
     let b = 0;
-    while b < nblocks fuel MAXB {
-        tfin = tfin + dfin[b];
+    let nb = nblocks;
+    while b < MAXB && b < nb fuel MAXB {
+        tfin = or_add(tfin, dfin[b]);
         b = b + 1;
     }
-    or_only_t = or_only_t + only_t;
-    or_only_c = or_only_c + only_c;
-    or_total_ev = or_total_ev + or_ev;
-    or_total_div = or_total_div + or_div;
+    or_only_t = or_add(or_only_t, only_t);
+    or_only_c = or_add(or_only_c, only_c);
+    or_total_ev = or_add(or_total_ev, or_ev);
+    or_total_div = or_add(or_total_div, or_div);
     if or_div > 0 {
-        or_runs_div = or_runs_div + 1;
+        or_runs_div = or_add(or_runs_div, 1);
     }
     e_word(0x64656573206e7572);
     e_put(' ');
@@ -486,9 +601,13 @@ fn or_main(seeds: u64, views: u64, base: u64, cfg: u64) -> u64 {
         ext_config(1, 1, 0, 1);
     }
     or_on = 1;
+    if seeds > 1048576 {
+        // more seeds than the loop's fuel: halt, as the old fuel trap did
+        rt_fatal(70);
+    }
     let s = 0;
-    while s < seeds fuel 1048576 {
-        dst_run(base + s, views, 0, 20000);
+    while s < 1048576 && s < seeds fuel 1048576 {
+        dst_run(or_add(base, s), views, 0, 20000);
         s = s + 1;
     }
     e_word(0x20656c6361726f);
@@ -511,4 +630,4 @@ fn or_main(seeds: u64, views: u64, base: u64, cfg: u64) -> u64 {
     }
     return 0;
 }
-@legacy;
+

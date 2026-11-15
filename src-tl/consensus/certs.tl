@@ -69,18 +69,40 @@ var cct_vbad: u64;
 // partials built slot e's seed signature, and the entry holding those.
 var cct_ok: [u64; CT_E];
 var cct_sok: [u64; CT_W];
-var cct_si: [u64; CT_W];
+@range(191) var cct_si: [u64; CT_W];
+
+// Sizes of the arena buffers below.
+const CT_BUFN = 393216;
+const CT_SEEDN = 3072;
+const CT_QBN = 2048;
+
+@trusted("node hook: defined by the node or driver") fn cct_send_h(buf: u64, len: u64) -> u64 {
+    return cert_send(buf, len);
+}
+
+@trusted("call into crypto (bls12381_fr.tl)") fn cct_recover_x(slot: u64, k: u64) -> u64 {
+    return threshold_recover_bytes(slot, k);
+}
+
+// x + 1 for a counter (halts at U64_ALL, as the old overflow trap did).
+fn cct_inc(x: u64) -> u64 {
+    if x == U64_ALL {
+        rt_fatal(70);
+        return x;
+    }
+    return x + 1;
+}
 
 fn cct_init(ident: u64, t: u64, epoch: u64) -> u64 {
     cct_ident = ident;
     cct_t = t;
     cct_epoch = epoch;
     if cct_buf == 0 {
-        cct_buf = arena_alloc(CT_E * CT_N * CT_REC);
-        cct_seed = arena_alloc(CT_W * 48);
-        cct_out = arena_alloc(256);
-        cct_sig = arena_alloc(96);
-        cct_qbuf = arena_alloc(CT_Q * 256);
+        cct_buf = mem_alloc8(CT_BUFN);
+        cct_seed = mem_alloc8(CT_SEEDN);
+        cct_out = mem_alloc8(256);
+        cct_sig = mem_alloc8(96);
+        cct_qbuf = mem_alloc8(CT_QBN);
     }
     let e = 0;
     while e < CT_W fuel CT_W {
@@ -101,7 +123,21 @@ fn cct_init(ident: u64, t: u64, epoch: u64) -> u64 {
 fn cct_entry(v: u64, near: u64) -> u64 {
     if near == 1 {
         let cur = sx_view[sx_inst];
-        if v == 0 || (v > cur && v - cur >= CT_W) || (v < cur && cur - v >= CT_W) {
+        let far = 0;
+        if v == 0 {
+            far = 1;
+        }
+        if v > cur {
+            if v - cur >= CT_W {
+                far = 1;
+            }
+        }
+        if v < cur {
+            if cur - v >= CT_W {
+                far = 1;
+            }
+        }
+        if far == 1 {
             return U64_ALL;
         }
     }
@@ -127,14 +163,19 @@ fn cct_entry(v: u64, near: u64) -> u64 {
 }
 
 // Signer s's record in entry i: payload 32, vote signature 48, seed 48.
-fn cct_rec(i: u64, s: u64) -> u64 {
-    return cct_buf + (i * CT_N + s) * CT_REC;
+@pre(i < CT_E && s < CT_N) fn cct_rec(i: u64, s: u64) -> u64 {
+    return mem_at(cct_buf, CT_BUFN, (i * CT_N + s) * CT_REC);
+}
+
+// Byte off of signer s's record in entry i.
+@pre(i < CT_E && s < CT_N && off <= 80) fn cct_at(i: u64, s: u64, off: u64) -> u64 {
+    return mem_at(cct_rec(i, s), CT_REC, off);
 }
 
 fn cct_same(a: u64, b: u64) -> u64 {
     let j = 0;
     while j < 32 fuel 32 {
-        if load8(a + j) != load8(b + j) {
+        if mem_ld8(a, 32, j) != mem_ld8(b, 32, j) {
             return 0;
         }
         j = j + 1;
@@ -142,10 +183,10 @@ fn cct_same(a: u64, b: u64) -> u64 {
     return 1;
 }
 
-fn cct_cpy(d: u64, s: u64, n: u64) -> u64 {
+@pre(n <= 256) fn cct_cpy(d: u64, s: u64, n: u64) -> u64 {
     let j = 0;
     while j < n fuel 256 {
-        store8(d + j, load8(s + j));
+        mem_st8(d, n, j, mem_ld8(s, n, j) & 255);
         j = j + 1;
     }
     return 0;
@@ -153,18 +194,20 @@ fn cct_cpy(d: u64, s: u64, n: u64) -> u64 {
 
 // Recover from the signers of mask m (at most t) the partials at offset off
 // of entry i's records into raw slot slot, then 48 bytes at out; 1 ok.
-fn cct_recover(i: u64, m: u64, off: u64, slot: u64, out: u64) -> u64 {
+@pre(i < CT_E && off <= 80) fn cct_recover(i: u64, m: u64, off: u64, slot: u64, out: u64) -> u64 {
+    let t = cct_t;
     let k = 0;
     let s = 0;
-    while s < CT_N && k < cct_t fuel CT_N {
-        if ((m >> s) & 1) == 1 {
-            cwv_load(TH_CSIG + k, cct_rec(i, s) + off, 48);
+    while s < CT_N && k < t fuel CT_N {
+        // k <= s < CT_N: the guard never fires
+        if ((m >> s) & 1) == 1 && k < CT_N {
+            cwv_load(TH_CSIG + k, cct_at(i, s, off), 48);
             th_idx[k] = s;
             k = k + 1;
         }
         s = s + 1;
     }
-    if threshold_recover_bytes(slot, k) != 1 {
+    if cct_recover_x(slot, k) != 1 {
         return 0;
     }
     cws_raw_bytes(slot, out, 48);
@@ -172,10 +215,11 @@ fn cct_recover(i: u64, m: u64, off: u64, slot: u64, out: u64) -> u64 {
 }
 
 // Try entry i with the proposal of signer c; 1 when a certificate was made.
-fn cct_try(i: u64, c: u64) -> u64 {
+@pre(i < CT_E && c < CT_N) fn cct_try(i: u64, c: u64) -> u64 {
     if cct_done[i] == 1 || ((cct_mask[i] >> c) & 1) == 0 {
         return 0;
     }
+    let t = cct_t;
     let e = i / 3;
     let kind = i % 3;
     let rc = cct_rec(i, c);
@@ -185,34 +229,39 @@ fn cct_try(i: u64, c: u64) -> u64 {
     while s < CT_N fuel CT_N {
         if ((cct_mask[i] >> s) & 1) == 1 {
             if kind == CW_NULLIFY || (cct_par[i * CT_N + s] == cct_par[i * CT_N + c] && cct_same(cct_rec(i, s), rc) == 1) {
-                if n < cct_t {
+                if n < t {
                     m = m | (1 << s);
                 }
-                n = n + 1;
+                // n <= s < CT_N
+                if n < CT_N {
+                    n = n + 1;
+                }
             }
         }
         s = s + 1;
     }
-    if n < cct_t || m == cct_fail[i] {
+    if n < t || m == cct_fail[i] {
         return 0;
     }
     cct_fail[i] = m;
     if cct_recover(i, m, 32, CT_VS, cct_sig) == 0 {
-        cct_vbad = cct_vbad + 1;
+        cct_vbad = cct_inc(cct_vbad);
         return 0;
     }
     // one seed signature per view, whatever the kind
+    let seed = mem_at(cct_seed, CT_SEEDN, 48 * e);
     let fresh = cct_seedok[e] == 0;
     if fresh == 1 {
-        if cct_recover(i, m, 80, CT_SS, cct_seed + 48 * e) == 0 {
-            cct_vbad = cct_vbad + 1;
+        if cct_recover(i, m, 80, CT_SS, seed) == 0 {
+            cct_vbad = cct_inc(cct_vbad);
             return 0;
         }
     }
-    cct_cpy(cct_sig + 48, cct_seed + 48 * e, 48);
+    let sig2 = mem_at(cct_sig, 96, 48);
+    cct_cpy(sig2, seed, 48);
     let v = cct_view[e];
     let par = cct_par[i * CT_N + c];
-    let len = cw_encode_cert(cct_out, kind, cct_epoch, v, par, rc, cct_sig, cct_sig + 48);
+    let len = cw_encode_cert(cct_out, kind, cct_epoch, v, par, rc, cct_sig, sig2);
     if cw_decode_cert(cct_out, len) == 1 {
         let ok = cwv_cert(cct_ident);
         if ok == 1 {
@@ -220,31 +269,37 @@ fn cct_try(i: u64, c: u64) -> u64 {
         }
     }
     cct_seedok[e] = 0;
-    cct_vbad = cct_vbad + 1;
+    cct_vbad = cct_inc(cct_vbad);
     return 0;
 }
 
 // Certificate i (made from signers m, the round's entry e, its seed new
 // when fresh) verified (a CertOk comes only from cwv_cert, tl0c/units.tl):
 // record it and send it, so no path sends an unverified certificate.
-fn cct_keep(ok: CertOk, i: u64, e: u64, m: u64, fresh: u64, kind: u64, v: u64, par: u64, len: u64) -> u64 {
+@pre(i < CT_E && e < CT_W && kind <= 2) fn cct_keep(ok: CertOk, i: u64, e: u64, m: u64, fresh: u64, kind: u64, v: u64, par: u64, len: u64) -> u64 {
     cct_seedok[e] = 1;
     cct_ok[i] = m;
     if fresh == 1 {
         cct_sok[e] = m;
         cct_si[e] = i;
     }
-    cct_vok = cct_vok + 1;
+    cct_vok = cct_inc(cct_vok);
     cct_done[i] = 1;
-    cct_made[kind] = cct_made[kind] + 1;
-    cert_send(cct_out, len);
-    if cct_qn < CT_Q {
-        cct_cpy(cct_qbuf + 256 * cct_qn, cct_out, len);
-        cct_qkind[cct_qn] = kind;
-        cct_qview[cct_qn] = v;
-        cct_qpar[cct_qn] = par;
-        cct_qlen[cct_qn] = len;
-        cct_qn = cct_qn + 1;
+    cct_made[kind] = cct_inc(cct_made[kind]);
+    cct_send_h(cct_out, len);
+    let qn = cct_qn;
+    // can't happen: a certificate fits cct_out's 256 bytes
+    if len > 256 {
+        rt_fatal(70);
+        return 1;
+    }
+    if qn < CT_Q {
+        cct_cpy(mem_at(cct_qbuf, CT_QBN, 256 * qn), cct_out, len);
+        cct_qkind[qn] = kind;
+        cct_qview[qn] = v;
+        cct_qpar[qn] = par;
+        cct_qlen[qn] = len;
+        cct_qn = qn + 1;
     }
     return 1;
 }
@@ -253,31 +308,36 @@ fn cct_vote(msg: u64, len: u64) -> u64 {
     if cct_t == 0 || cw_decode_vote(msg, len) == 0 {
         return 0;
     }
-    if cw_epoch != cct_epoch || cw_signer >= CT_N {
+    let s = cw_signer;
+    let kind = cw_kind;
+    if cw_epoch != cct_epoch || s >= CT_N {
+        return 0;
+    }
+    // can't happen: a decoded vote's kind is at most 2
+    if kind > 2 {
+        rt_fatal(70);
         return 0;
     }
     let e = cct_entry(cw_view, 1);
-    if e == U64_ALL {
+    if e >= CT_W {
         return 0;
     }
-    let i = e * 3 + cw_kind;
-    let s = cw_signer;
+    let i = e * 3 + kind;
     if cct_done[i] == 1 || ((cct_mask[i] >> s) & 1) == 1 {
         return 0;
     }
-    let r = cct_rec(i, s);
-    cct_cpy(r, cw_payload, 32);
-    cct_cpy(r + 32, cw_vsig, 48);
-    cct_cpy(r + 80, cw_ssig, 48);
+    cct_cpy(cct_at(i, s, 0), cw_payload, 32);
+    cct_cpy(cct_at(i, s, 32), cw_vsig, 48);
+    cct_cpy(cct_at(i, s, 80), cw_ssig, 48);
     cct_par[i * CT_N + s] = cw_parent;
     cct_mask[i] = cct_mask[i] | (1 << s);
     return cct_try(i, s);
 }
 
-fn cct_eq(a: u64, b: u64, n: u64) -> u64 {
+@pre(n <= 48) fn cct_eq(a: u64, b: u64, n: u64) -> u64 {
     let j = 0;
     while j < n fuel 48 {
-        if load8(a + j) != load8(b + j) {
+        if mem_ld8(a, n, j) != mem_ld8(b, n, j) {
             return 0;
         }
         j = j + 1;
@@ -286,34 +346,36 @@ fn cct_eq(a: u64, b: u64, n: u64) -> u64 {
 }
 
 fn cct_proven() -> u64 {
-    if cct_t == 0 || cw_epoch != cct_epoch || cw_signer >= CT_N || cw_kind > 2 {
+    let s = cw_signer;
+    let kind = cw_kind;
+    if cct_t == 0 || cw_epoch != cct_epoch || s >= CT_N || kind > 2 {
         return 0;
     }
     let e = cw_view % CT_W;
     if cct_view[e] != cw_view {
         return 0;
     }
-    let i = e * 3 + cw_kind;
-    let s = cw_signer;
+    let i = e * 3 + kind;
     if ((cct_ok[i] >> s) & 1) == 0 || ((cct_sok[e] >> s) & 1) == 0 {
         return 0;
     }
     let r = cct_rec(i, s);
-    if cct_par[i * CT_N + s] != cw_parent || cct_same(r, cw_payload) == 0 || cct_eq(r + 32, cw_vsig, 48) == 0 {
+    if cct_par[i * CT_N + s] != cw_parent || cct_same(r, cw_payload) == 0 || cct_eq(cct_at(i, s, 32), cw_vsig, 48) == 0 {
         return 0;
     }
-    return cct_eq(cct_rec(cct_si[e], s) + 80, cw_ssig, 48);
+    return cct_eq(cct_at(cct_si[e], s, 80), cw_ssig, 48);
 }
 
 fn cct_moot() -> u64 {
-    if cct_t == 0 || cw_epoch != cct_epoch || cw_kind > 2 {
+    let kind = cw_kind;
+    if cct_t == 0 || cw_epoch != cct_epoch || kind > 2 {
         return 0;
     }
     let e = cw_view % CT_W;
     if cct_view[e] != cw_view {
         return 0;
     }
-    return cct_done[e * 3 + cw_kind];
+    return cct_done[e * 3 + kind];
 }
 
 fn cct_got(kind: u64, view: u64, msg: u64, len: u64) -> u64 {
@@ -321,7 +383,7 @@ fn cct_got(kind: u64, view: u64, msg: u64, len: u64) -> u64 {
         return 0;
     }
     let e = cct_entry(view, 0);
-    if e == U64_ALL {
+    if e >= CT_W {
         return 0;
     }
     let i = e * 3 + kind;
@@ -329,8 +391,8 @@ fn cct_got(kind: u64, view: u64, msg: u64, len: u64) -> u64 {
         return 0;
     }
     cct_done[i] = 1;
-    cct_fwd[kind] = cct_fwd[kind] + 1;
-    cert_send(msg, len);
+    cct_fwd[kind] = cct_inc(cct_fwd[kind]);
+    cct_send_h(msg, len);
     return 1;
 }
 
@@ -358,7 +420,7 @@ fn cct_drain(now: u64) -> u64 {
     cct_qn = 0;
     let q = 0;
     while q < n fuel CT_Q {
-        let b = cct_qbuf + 256 * q;
+        let b = mem_at(cct_qbuf, CT_QBN, 256 * q);
         if cw_decode_cert(b, cct_qlen[q]) == 1 {
             sx_on_cert(now, cct_qkind[q], cct_epoch, cct_qview[q], cct_qpar[q], cw_payload, b, cct_qlen[q]);
         }
@@ -366,4 +428,3 @@ fn cct_drain(now: u64) -> u64 {
     }
     return n;
 }
-@legacy;
