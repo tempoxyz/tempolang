@@ -34,6 +34,7 @@ document until it has them.
 |---|---|---|---|---|
 | Validator vote BLS checks batched three at a time (cwv_vb_*) | 1.6-2.1 ms a vote vs 2.4-4.7 ms one by one (shared Hand, nice 15, 600 votes a run) | [#290](https://github.com/tempoxyz/tempolang/pull/290) | [0dbba8d87d](https://github.com/tempoxyz/tempolang/commit/0dbba8d87d) | Hand: scratch cons_fuzz-linked bench, three runs |
 | Precompile mapping-slot hashes cached by preimage (hd_map, hd_map2) | 65-106 ns a cached slot vs 453-667 ns (88% hits over 1,024 holders); misses 578-811 vs 711-913 ns (shared Hand, nice 15, five interleaved runs) | [#290](https://github.com/tempoxyz/tempolang/pull/290) | [0dbba8d87d](https://github.com/tempoxyz/tempolang/commit/0dbba8d87d) | Hand: scratch hd_map bench, 200,000 calls a run |
+| Transport ChaCha20-Poly1305 on generated code (crypto/chacha_jit.tl: ChaCha20 four blocks per zmm pass, Poly1305 radix 2^64) | a 1 KiB seal 1.27-1.30 us vs 25.6-30.9 us; 256 B 0.62-0.78 vs 6.8-8.8 us; 16 KiB 14.0-15.8 vs 504-592 us (shared Hand, nice 15, three interleaved runs) | [#298](https://github.com/tempoxyz/tempolang/pull/298) | (next docs change) | Hand: scratch cp_seal bench, 300-20,000 seals a size |
 | Mainnet full-state replay from genesis | every block through 48,997,119 matched (state root, receipts root, bloom, gas), 1,817 epoch boundaries after 9.75M ok, ~35.4M txs, 50 min | [#219](https://github.com/tempoxyz/tempolang/pull/219) | [4982ef97e4](https://github.com/tempoxyz/tempolang/commit/4982ef97e4) | box: scripts/node-replay/box-setup, box-run; CI [43606106452](https://github.com/tempoxyz/tempolang/actions/runs/43606106452) |
 | Live follow of mainnet | 93 min, 10,421 blocks all ok, 10,393 with their own certificate verified, 28 through a descendant's | [#219](https://github.com/tempoxyz/tempolang/pull/219) | [4982ef97e4](https://github.com/tempoxyz/tempolang/commit/4982ef97e4) | box: box-run; CI [43606106452](https://github.com/tempoxyz/tempolang/actions/runs/43606106452) |
 | Single core, 100,000 post-T8 blocks 48,901,293..49,001,292 (EPYC 4245P) | tl 8.35 s, all roots checked (3 runs 8.354-8.369 s) vs tempo v1.18.3 Execution 10.0 s (no roots), MerkleExecute 3.77 s, import 28.7 s: 1.20x / 1.65x / 3.44x | [#256](https://github.com/tempoxyz/tempolang/pull/256) | [4cd78fccbe](https://github.com/tempoxyz/tempolang/commit/4cd78fccbe) | box: node-replay bench (Node, "Measured again after #228"); CI [43639643861](https://github.com/tempoxyz/tempolang/actions/runs/43639643861) |
@@ -3200,6 +3201,30 @@ state-gas reservoir.
   | keccak256, before | 4.82 M | 1.80 M | 1.09 M | 1.36 M |
   | keccak256 | 5.10 M | 2.58 M | 1.34 M | 1.74 M |
   | keccak256_many (256 per call) | 23.3 M | 10.8 M | 6.8 M | 8.4 M |
+
+  The transport's ChaCha20-Poly1305 (cp_seal, cp_open) also runs on
+  generated code once `cp_use_jit` (crypto/chacha_jit.tl) is called, as
+  the validator's node_start does. ChaCha20 runs four blocks at a time on
+  AVX-512: one block per 128-bit lane of zmm0..3 (columns, then diagonals
+  by vpshufd, rotations by vprold), and a 4x4 transpose of 128-bit lanes
+  (vshufi64x2) turns the rows into 256 bytes of keystream, XORed with the
+  data in place. A seal or open takes the one-time key and the first 192
+  bytes from one such group (blocks 0..3) and the rest in groups from
+  block 4; a partial group is XORed from keystream in a buffer. Poly1305
+  runs in radix 2^64 on plain x86-64 (mul and adc: h0 r0 + h1 s1, h0 r1 +
+  h1 r0 + h2 s1, h2 r0 with s1 = 5 r1 / 4, then the partial reduction by
+  2^130 = 5), so a CPU without AVX-512 keeps the tl0 ChaCha20 rounds and
+  still gets it; the tag is finished by the tl0 code from the same value in
+  26-bit limbs. `tests/crypto/chacha20poly1305/run.sh` runs every vector on
+  both builds and seals and opens every length 0..1,100 with four aad
+  lengths on the generated code, with and without the generated ChaCha20,
+  against the tl0 rounds (in place too, and with a flipped tag bit).
+  A seal on the hosted EPYC (shared Hand, nice 15, three interleaved runs):
+
+  | seal | 64 B | 256 B | 1 KiB | 16 KiB |
+  |---|---|---|---|---|
+  | tl0 | 2.3-3.6 us | 6.8-8.8 us | 25.6-30.9 us | 504-592 us |
+  | generated | 0.36-1.4 us | 0.62-0.78 us | 1.27-1.30 us | 14.0-15.8 us |
 
   `tests/crypto/bench.sh` prints hash rates in CPU time. Constant time is
   checked twice. `ctlint.tl` checks the source: `ct_` functions have no
