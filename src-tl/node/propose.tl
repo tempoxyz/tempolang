@@ -1803,6 +1803,7 @@ fn rcw_worker(w: u64) -> u64 {
 fn rcw_one(j: u64) -> u64 {
     let len = load64(j + 16);
     mp_raw[0] = j + RCW_HDR;
+    mp_cap[0] = len;                 // the job holds len bytes there (mp_raw_of)
     mp_len[0] = len;
     let keep = pr_sel[0];
     let keepn = pr_nsel;

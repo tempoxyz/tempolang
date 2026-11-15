@@ -211,7 +211,8 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
         i = i + 1;
     }
     if tr_on == 1 && keep == 0 {
-        tr_log(ln, lg_rp(hp, 44 + 32 * ntop + n), 44 + 32 * ntop + n);    // trace.tl
+        let rl = 44 + 32 * ntop + n;
+        tr_log(ln, lg_rp(hp, rl), rl);    // trace.tl
     }
     let e = (d + n + 7) / 8 * 8;
     if lg_n >= LG_MAX { rt_fatal(93); return 0; }

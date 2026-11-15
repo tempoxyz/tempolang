@@ -134,6 +134,12 @@ var vd_nsp: [u8; 32];
 var vd_me: u64;
 var vd_n: u64;
 var vd_keys: u64;
+
+// Peer i's 32-byte key.
+@trusted("vd_keys is 0 or the 32 * NP_MAX-byte arena block main allocated (its only assignment; the arena never frees); halts on 0 and on i >= NP_MAX") @span(return, 32) fn vd_keyp(i: u64) -> u64 {
+    if vd_keys == 0 || i >= NP_MAX { rt_fatal(99); return 0; }
+    return vd_keys + 32 * i;
+}
 var vd_spk: u64;
 var vd_ident: u64;
 var vd_faulty: [u64; 16];
@@ -2300,14 +2306,14 @@ fn vd_dial_tick(now: u64) -> u64 {
         if vd_act == 0 {
             vd_act = arena_alloc(VD_ACTN);
         }
-        let na = node_active(vd_act);
+        let na = node_active(vd_actp());
         if na > 0 {
             vd_track(vd_actp(), VD_ACTN, na);
         }
     }
     let i = 0;
     while i < vd_npeer fuel 16 {
-        let k = vd_keys + 32 * i;
+        let k = vd_keyp(i);
         if i != np_me && np_fd[i] == U64_ALL && now >= vd_dial_at[i] && (vd_me == U64_ALL || vd_klt(vd_mypk, k) == 1) {
             let a = node_peer_addr(k);
             if a != U64_ALL {

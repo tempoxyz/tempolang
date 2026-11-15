@@ -314,10 +314,7 @@ var na_cerr: u64;
     while i < 10 fuel 10 {
         let p = na_cp;
         let e = na_ce;
-        if e > n {
-            e = n;                 // na_ce is the extra data's length; never read past buf
-        }
-        if p >= e {
+        if p >= e || p >= n {      // na_ce is the extra data's length; never read past buf
             na_cerr = 1;
             return 0;
         }
