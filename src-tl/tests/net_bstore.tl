@@ -113,6 +113,18 @@ fn tb_give_cert(m: u64, n: u64) -> u64 {
     return 0;
 }
 
+// The length of the NUL-terminated path at p (at most 4096).
+fn tb_slen(p: u64) -> u64 {
+    let n = 0;
+    while n < 4096 fuel 4096 {
+        if load8(p + n) == 0 {
+            return n;
+        }
+        n = n + 1;
+    }
+    return n;
+}
+
 fn tb_check(ok: u64, id: u64) -> u64 {
     if ok != 0 {
         tb_pass = tb_pass + 1;
@@ -674,7 +686,7 @@ fn tb_backfill(dir: u64, dl: u64) -> u64 {
     rv_bf_cur = 0;
     rv_bf_phi = 0;
     rv_bf_st = 0;
-    tb_check(rv_open(p), 70);
+    tb_check(rv_open(p, tb_slen(p)), 70);
     let h = 1;
     while h <= 1200 fuel 1200 {
         if h <= 1000 || h > 1100 {
@@ -830,7 +842,7 @@ fn tb_hex(a: u64, n: u64) -> u64 {
 fn tb_dump(j: u64) -> u64 {
     rv_init(0);
     tb_req = arena_alloc(64);
-    if rv_open(j) == 0 {
+    if rv_open(j, tb_slen(j)) == 0 {
         return 1;
     }
     let top = 0;
@@ -893,7 +905,7 @@ fn main() -> u64 {
     tb_req = arena_alloc(64);
     tb_dec = arena_alloc(256);
     rv_init(0);
-    tb_check(rv_open(tb_path), 2);
+    tb_check(rv_open(tb_path, tb_slen(tb_path)), 2);
     let bytes = tb_build();
     tb_deliver();
     // every height stored once; with its finalization unless it had none
@@ -987,11 +999,11 @@ fn main() -> u64 {
     let t0 = sk_now_ms();
     tb_check(tb_reopen(), 9);
     let ms = sk_now_ms() - t0;
-    na_eputs(bufaddr(tb_m_ms));
+    na_eputs(bufaddr(tb_m_ms), 32);
     na_enum(ms);
-    na_eputs(bufaddr(tb_m_rec));
+    na_eputs(bufaddr(tb_m_rec), 16);
     na_enum(bs_n);
-    na_eputs(bufaddr(tb_m_size));
+    na_eputs(bufaddr(tb_m_size), 16);
     na_enum(bs_size);
     na_eput(10);
     na_eflush();

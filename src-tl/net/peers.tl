@@ -48,6 +48,8 @@
 // used), never per connection or per message.
 
 const NP_MAX = 16;
+// NP_MAX member keys of 32 bytes: np_init's keys span
+const NP_KEYB = 512;
 const NP_PEND = 8;
 const NP_PING = 5000;
 const NP_CAP = 16777216;
@@ -115,7 +117,9 @@ var np_bad: u64;
 var np_sent: u64;
 var np_qdrops: u64;
 
-fn np_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
+// keys maps NP_KEYB bytes (NP_MAX member keys; the caller may append keys
+// past n later, np_grow).
+@span(sk, 32, keys, NP_KEYB) fn np_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
     np_sk = sk;
     np_ns = ns;
     np_nsn = nsn;
@@ -218,7 +222,7 @@ const NP_HBB = 1280;
     return np_out;
 }
 
-@trusted("np_sk is np_init's sk: the node's 32-byte ed25519 secret key (np_init's contract); halts on 0") @span(return, 32) fn np_g_sk() -> u64 {
+@trusted("np_sk is 0 or np_init's sk, which np_init's @span(sk, 32) proves maps 32 bytes (its only assignment); halts on 0") @span(return, 32) fn np_g_sk() -> u64 {
     if np_sk == 0 {
         rt_fatal(70);
         return 0;
@@ -278,8 +282,12 @@ fn np_add(a: u64, b: u64) -> u64 {
 }
 
 // Member i's ed25519 key (keys holds at least np_n of them).
-@trusted("np_keys holds the member keys np_init was given, 32 bytes each, NP_MAX at most (np_init's contract); mem_at halts past them") @span(return, 32) @pre(i < NP_MAX) fn np_key(i: u64) -> u64 {
-    return mem_at(np_keys, 32 * NP_MAX, 32 * i);
+@trusted("np_keys is 0 or np_init's keys, which np_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise") @span(return, 32) @pre(i < NP_MAX) fn np_key(i: u64) -> u64 {
+    if np_keys == 0 || i >= np_n || i >= NP_MAX {
+        rt_fatal(70);
+        return 0;
+    }
+    return mem_at(np_keys, NP_KEYB, 32 * i);
 }
 
 // Member i now speaks over connection state c on fd.

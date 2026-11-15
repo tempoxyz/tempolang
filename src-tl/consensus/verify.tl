@@ -394,9 +394,12 @@ fn cwv_hcache_clear() -> u64 {
 
 @span(a, n, b, n) @pre(n <= CWV_HCL) fn cwv_memeq(a: u64, b: u64, n: u64) -> u64 {
     let w = n / 8;
+    // the first w words of a and b (8 * w <= n)
+    let aw = cw_win(a, n, 0, w * 8);
+    let bw = cw_win(b, n, 0, w * 8);
     let q = 0;
     while q < w fuel 16 {
-        if mem_ld64(a, n, q) != mem_ld64(b, n, q) {
+        if mem_ld64(aw, w, q) != mem_ld64(bw, w, q) {
             return 0;
         }
         q = q + 1;

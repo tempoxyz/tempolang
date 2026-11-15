@@ -29,7 +29,7 @@
 //                                  certificate when this one has one) or
 //                                  refused
 //   bs_by_height(h) / bs_by_dig(d) entry index or U64_ALL
-//   bs_read(e, dst) -> 1 ok        the entry's record at dst (header, then
+//   bs_read(e, dst, dn) -> 1 ok    the entry's record at dst (header, then
 //                                  the body at dst + BS_HDR), checksum
 //                                  verified; bs_cl, bs_bl its lengths
 //   bs_ecl(e) / bs_ebl(e) / bs_eh(e)  an entry's certificate and block
@@ -189,6 +189,14 @@ var bs_wbuf: u64;
         i = i + 1;
     }
     return x;
+}
+
+@trusted("p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes") @span(p, n, return, k) fn bs_sl(p: u64, n: u64, off: u64, k: u64) -> u64 {
+    if off > n || k > n - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return p + off;
 }
 
 // Checksum of a record at r (header, then body bytes of body).
@@ -430,7 +438,7 @@ fn bs_prune() -> u64 {
 
 // --- file ------------------------------------------------------------------------
 
-@trusted("pread(2) loop into the caller's buffer dst..dst+n") fn bs_pread(dst: u64, n: u64, off: u64) -> u64 {
+@trusted("pread(2) loop into the caller's buffer dst..dst+n") @span(dst, n) fn bs_pread(dst: u64, n: u64, off: u64) -> u64 {
     let k = 0;
     while k < n fuel 1048576 {
         let r = syscall6(17, bs_fd, dst + k, n - k, off + k, 0, 0);
@@ -655,40 +663,14 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     return 1;
 }
 
-// bs_read's dst: the caller's buffer for entry e's whole record (BS_HDR +
-// certlen + blocklen bytes), which bs_pread fills; its header and checksum.
-@trusted("bs_read's contract: dst maps the entry's record of len = BS_HDR + cl + bl bytes, which bs_pread just filled; halts unless BS_HDR <= len") @span(return, BS_HDR) fn bs_rhdr(dst: u64, len: u64) -> u64 {
-    if len < BS_HDR {
-        rt_fatal(70);
-        return 0;
-    }
-    return dst;
-}
-
-@trusted("bs_read's contract: dst maps the entry's record of BS_HDR + body bytes; halts unless body <= BS_BODYMAX") fn bs_rsum(dst: u64, body: u64) -> u64 {
-    if body > BS_BODYMAX {
-        rt_fatal(70);
-        return 0;
-    }
-    return bs_fnv(bs_fnv(BS_FNV0, dst, 56), dst + BS_HDR, body);
-}
-
-fn bs_read(e: u64, dst: u64) -> u64 {
+// Entry e's record (BS_HDR + certlen + blocklen bytes) into dst, a span of
+// dn bytes; 1 ok. Halts when the record does not fit in dn.
+@span(dst, dn) fn bs_read(e: u64, dst: u64, dn: u64) -> u64 {
     let w = bs_elw(e);
     let cl = w >> 32;
     let bl = w & 4294967295;
-    let len = BS_HDR + cl + bl;
     let c = bs_cap;
     if e >= c {
-        return 0;
-    }
-    if bs_pread(dst, len, mem_ld64(bs_g_eoff(c), c, e)) == 0 {
-        return 0;
-    }
-    let hd = bs_rhdr(dst, len);
-    bs_cl = bs_get32(hd + 4);
-    bs_bl = bs_get32(hd + 8);
-    if bs_get32(hd) != BS_MAGIC || bs_cl != cl || bs_bl != bl {
         return 0;
     }
     if cl > BS_CMAX || bl > BS_BMAX {
@@ -696,23 +678,28 @@ fn bs_read(e: u64, dst: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if bs_rsum(dst, cl + bl) != bs_get64(hd + 56) {
+    let body = cl + bl;
+    if body + BS_HDR > dn {
+        rt_fatal(70);
+        return 0;
+    }
+    let len = BS_HDR + body;
+    if len > dn {
+        rt_fatal(70);
+        return 0;
+    }
+    if bs_pread(dst, len, mem_ld64(bs_g_eoff(c), c, e)) == 0 {
+        return 0;
+    }
+    bs_cl = bs_get32(dst + 4);
+    bs_bl = bs_get32(dst + 8);
+    if bs_get32(dst) != BS_MAGIC || bs_cl != cl || bs_bl != bl {
+        return 0;
+    }
+    if bs_fnv(bs_fnv(BS_FNV0, dst, 56), bs_sl(dst, dn, BS_HDR, body), body) != bs_get64(dst + 56) {
         return 0;
     }
     return 1;
-}
-
-// bs_read into dst, a span of dn bytes: halts when entry e's record
-// (BS_HDR + its certificate and block lengths) does not fit.
-@span(dst, dn) fn bs_read_s(e: u64, dst: u64, dn: u64) -> u64 {
-    if e < bs_cap {
-        let w = bs_elw(e);
-        if BS_HDR + (w >> 32) + (w & 4294967295) > dn {
-            rt_fatal(70);
-            return 0;
-        }
-    }
-    return bs_read(e, dst);
 }
 
 @trusted("fdatasync(2) syscall") fn bs_sync() -> u64 {

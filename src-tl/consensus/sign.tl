@@ -35,6 +35,7 @@
 @slots(fe, 1) const CWS_G1R = 8140;
 
 var cws_coef: u64;
+var cws_cn: u64;
 var cws_t: u64;
 var cws_msg: u64;
 var cws_have_sk: u64;
@@ -42,16 +43,21 @@ var cws_have_sk: u64;
 // cws_share_pk's Horner loop runs t - 1 <= 64 steps.
 const CWS_MAXT = 65;
 
-fn cws_poly(coef: u64, t: u64) -> u64 {
+@span(coef, n) fn cws_poly(coef: u64, n: u64, t: u64) -> u64 {
+    if t > CWS_MAXT || n != 96 * t {
+        rt_fatal(70);
+        return 0;
+    }
     cws_coef = coef;
+    cws_cn = n;
     cws_t = t;
     return 0;
 }
 
 // cws_coef as the n-byte span it is.
-@trusted("cws_poly's callers hand it the 96 * t-byte commitment table with t, set together; halts unless n is 96 * cws_t (t <= CWS_MAXT)") @span(return, n) fn cws_coef_of(n: u64) -> u64 {
+@trusted("cws_coef / cws_cn are set only by cws_poly from its @span(coef, n) with n == 96 * t (callers keep it mapped); halts unless n is cws_cn and 96 * cws_t") @span(return, n) fn cws_coef_of(n: u64) -> u64 {
     let t = cws_t;
-    if t > CWS_MAXT || n != 96 * t || cws_coef == 0 {
+    if t > CWS_MAXT || n != 96 * t || n != cws_cn || cws_coef == 0 {
         rt_fatal(70);
         return 0;
     }
@@ -82,8 +88,8 @@ fn cws_coef_load(j: u64) -> u64 {
         let o2 = o + 48;
         if o <= n && o2 <= n {
             let c = cws_coef_of(n);
-            cwv_load(CWS_RAW, c + o, 48);
-            cwv_load(CWS_RAW + 1, c + o2, 48);
+            cwv_load(CWS_RAW, cw_win(c, n, o, 48), 48);
+            cwv_load(CWS_RAW + 1, cw_win(c, n, o2, 48), 48);
             if cwx_g2_decompress(CWS_AFF, CWS_RAW) != 1 {
                 return 0;
             }
