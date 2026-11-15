@@ -96,6 +96,22 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return 0;
 }
 
+// Getters of hd_init's fixed allocations for checked callers (node/handler_fee.tl).
+@trusted("hd_a_fm is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0") @span(return, 32) fn hd_afm() -> u64 {
+    if hd_a_fm == 0 { rt_fatal(99); return 0; }
+    return hd_a_fm;
+}
+
+@trusted("hd_fee_token is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0") @span(return, 32) fn hd_ftok() -> Addr20 {
+    if hd_fee_token == 0 { rt_fatal(99); return 0; }
+    return hd_fee_token;
+}
+
+@trusted("hd_val_tok is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0") @span(return, 32) fn hd_vtok() -> Addr20 {
+    if hd_val_tok == 0 { rt_fatal(99); return 0; }
+    return hd_val_tok;
+}
+
 @trusted("scratch word k of hd_w, arena_alloc(32 * 24) at init") @span(return, 32) @pre(k < 24) fn hd_tw(k: u64) -> u64 {
     return hd_w + 32 * k;
 }
@@ -127,6 +143,10 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
         i = i + 1;
     }
     return 1;
+}
+
+@trusted("hd_eq on two n-byte buffers its checked callers prove") @span(a, n, b, n) fn hd_eqs(a: u64, b: u64, n: u64) -> u64 {
+    return hd_eq(a, b, n);
 }
 
 @total @span(a, n) @pre(n <= 1048576) fn hd_iszero(a: u64, n: u64) -> u64 {
@@ -620,19 +640,6 @@ fn hd_sel(k: u64) -> u64 {
 }
 
 
-// resolve_fee_token's call-named tokens (evm/src/fee_manager.rs), for the
-// first call (to20, data, n bytes; to20 0 for a create). The calls are
-// decoded with alloy's default abi_decode on every fork: no validation, so
-// an address is the low 20 bytes of its word and trailing bytes are fine.
-// setUserToken(token) to the fee manager: token into hd_fee_token, 1.
-fn hd_fee_set_user(to20: u64, data: u64, n: u64) -> u64 {
-    if to20 == 0 || hd_eq(to20, hd_a_fm, 20) == 0 || n < 36 || hd_get32be(data) != 0xe7897444 {
-        return 0;
-    }
-    hd_copy(hd_fee_token, data + 16, 20);
-    return 1;
-}
-
 // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, uint128,
 // uint128) to the DEX with a valid fee token tokenIn: into hd_fee_token, 1;
 // 2 when tokenIn's currency check is Fatal (the tx is invalid).
@@ -668,7 +675,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     }
     let self_pay = hd_eq(hd_fee_payer, sender20, 20);
     // setUserToken(address) to the fee manager by the payer itself (non-AA)
-    if aa == 0 && self_pay && hd_ncalls > 0 && hd_fee_set_user(hd_cto[0], hd_cdata[0], hd_clen[0]) {
+    if aa == 0 && self_pay && hd_ncalls > 0 && hd_fee_set_user(hd_cto[0], hd_cto[0], hd_cdata[0], hd_clen[0]) {
         return IF_OK;
     }
     // stored user preference
@@ -1034,6 +1041,16 @@ var hd_fp_b: u64;     // 64 bytes scratch
     return hd_fp + 32 * k;
 }
 
+@trusted("hd_fp_hop is 0 or the nd_alloc(32) hd_fp_init made (its only assignment); halts on 0") @span(return, 32) fn hd_fhop() -> Addr20 {
+    if hd_fp_hop == 0 { rt_fatal(99); return 0; }
+    return hd_fp_hop;
+}
+
+@trusted("hd_fp_b is 0 or the nd_alloc(64) hd_fp_init made (its only assignment); halts on 0") @span(return, 64) fn hd_fpb() -> u64 {
+    if hd_fp_b == 0 { rt_fatal(99); return 0; }
+    return hd_fp_b;
+}
+
 // out = amount_in * 9970 / 10000 (compute_amount_out)
 @total fn hd_amm_out(out: u64, a: u64) -> u64 {
     let g = hd_fpw(15);
@@ -1115,57 +1132,6 @@ fn hd_fee_route(user20: Addr20, val20: Addr20, max: AmountW) -> u64 {
     return 1;
 }
 
-// reserve_fee_liquidity (tip_fee_manager/mod.rs:190) after hd_fee_route:
-// T1C+, a direct route writes pending_fee_swap_reservation[pool_id(user,
-// validator)] = compute_amount_out(max) (hd_fpw(8)); a two-hop route (T5+)
-// writes out1 for pool (user, mid), out2 (hd_fpw(11)) for pool (mid,
-// validator) and two_hop_intermediate = mid. Unmetered journaled transient
-// writes. Returns 1 when an amount does not fit u128 (under_overflow: the
-// transaction is invalid).
-const HD_FM_RESV = 6;
-const HD_FM_HOP = 7;
-
-fn hd_fee_reserve() -> u64 {
-    if gas_tempo < Fork.T1C || hd_eq(hd_fee_token, hd_val_tok, 20) {
-        return 0;
-    }
-    if hd_iszero(hd_fp_hop, 20) {
-        return hd_fee_resv(hd_fee_token, hd_val_tok, hd_fpw(8));
-    }
-    let t = hd_fpw(12);
-    w_to_be(t, 0, hd_fpw(8));
-    if hd_iszero(t, 16) == 0 {
-        return 1;
-    }
-    let mid = hd_fpw(14);
-    hd_zero(mid, 32);
-    hd_copy(mid + 12, hd_fp_hop, 20);
-    hd_fee_resv(hd_fee_token, mid + 12, hd_fpw(8));
-    hd_fee_resv(mid + 12, hd_val_tok, hd_fpw(11));
-    let k = hd_fpw(13);
-    hd_zero(k, 32);
-    store8(k + 31, HD_FM_HOP);
-    return hd_fm_twrite(k, mid);
-}
-
-// pending_fee_swap_reservation[pool_id(user20, val20)] = amt (word, u128).
-fn hd_fee_resv(user20: Addr20, val20: Addr20, amt: AmountW) -> u64 {
-    let t = hd_fpw(12);
-    w_to_be(t, 0, amt);
-    if hd_iszero(t, 16) == 0 {
-        return 1;
-    }
-    let b = hd_fp_b;
-    hd_zero(b, 64);
-    hd_copy(b + 12, user20, 20);
-    hd_copy(b + 44, val20, 20);
-    let k = hd_fpw(13);
-    keccak256(b, 64, k);
-    hd_map(k, k, 32, HD_FM_RESV);
-    return hd_fm_twrite(k, t);
-}
-
-// Fee manager transient slot k32 = v32 (both big-endian), journaled, unmetered.
 @total fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
     let aw = hd_fpw(15);
     w_from_be(aw, hd_a_fm, 0, 20);
