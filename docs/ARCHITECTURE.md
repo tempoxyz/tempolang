@@ -182,17 +182,28 @@ replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
 nonce module diverges on 502 of its 4,000 ops).
 
-The node links one so far: `src-tl/node/pc_lg_nonce.tl`, gen0's module of
+The node links two. `src-tl/node/pc_lg_nonce.tl`, gen0's module of
 examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
-the committed file is not gen0's output for the program as it stands).
+the committed file is not gen0's output for the program as it stands):
 handler.tl maps its cells onto the Nonce precompile's storage slots and
 runs the 0x76 handler's 2D nonce increment (increment_nonce, every fork)
 and, from T11 (the fork nonce.tl models), the expiring-nonce check and ring
 update (check_and_mark_expiring_nonce, its witness the ring pointer)
 through it; the pre-T11 expiring path (30 s window, 300,000-entry ring)
-stays hand-written. Every other precompile is still the hand-written
-`src-tl/node/pc_*.tl`, checked against the reference only by the pcvec
-vectors, the oracle traces of its program and replay.
+stays hand-written. `src-tl/node/pc_lg_tip20_core.tl`, the module of
+examples/tip20_core.tl: from T8 every TIP-20 `_transfer` to a nonzero
+address (transfer, transferFrom and their memo forms, and the other
+precompiles' pulls through np_t20_move), mint and burn run its transfer,
+mint and burn ops. pc_tip20.tl first runs, metered and in the reference's
+order, the checks the core program leaves out (pause, roles, TIP-403,
+recipient, keychain limits, receive policy); the module then checks and
+moves balances, supply and cap, its cells metered SLOADs and SSTOREs (a
+cell read once is kept until written, so repeated reads load it once and
+a self-transfer's credit loads it again, as the reference does). Before
+T8 (reward accrual) the hand-written path stays. Every other precompile
+path is still the hand-written `src-tl/node/pc_*.tl`, checked against the
+reference only by the pcvec vectors, the oracle traces of its program and
+replay.
 
 ### tl0
 
@@ -1428,6 +1439,16 @@ order), each block arriving as `N <hints> <raw block>` (per tx a status byte
 and the sender; import.tl `imp_hint`), and the follower recovers only the
 txs whose hint failed. `tests/node/senders` checks equal verdicts with and
 without hints and that a flipped hint changes the block's verdict.
+A block file gets the same from the follower itself: `Y <path> <offset>
+<count> <senders> [<ahead>]` forks that many workers before the first block,
+each mapping the file and recovering the senders of blocks k mod n into a
+shared ring (at most `ahead` blocks, default 4096, past the import) that the
+import reads in order as hints, recovering itself any tx or block a worker
+could not; it prints `ysenders workers= blocks= txs= fallback= wait_ms=`.
+Mainnet 30,000,000..30,002,999 (3,000 blocks, 1,551 txs, imported stateless
+so every block stops at `u_state` after its senders) took 587-629 ms with
+senders 0 and 303-367 ms with senders 2 (`nice -n 15`, 5 cores), the same
+summary; `tests/node/snap` checks the inline counts with 2 and 3 workers.
 `scripts/node-replay/sample.sh` checks a chain ahead of such a replay: every
 STRIDE-th block and the first blocks of each fork, each imported alone with
 its prestate (`fetch.sh` PRE=1), gas, receipts and bloom compared, and its
@@ -2034,6 +2055,88 @@ real exec and `dkg_stub.tl` (unavailable) otherwise. Set
 `WS_DEBUG = 1` in `state_store.tl` to print a block's write set and witness
 misses when a root differs.
 
+### State tables (store/state.tl)
+
+Hashed state in memory, like reth's HashedAccounts / HashedStorages:
+  accounts: open addressing on the address -> account record
+  slots:    open addressing on (account record, slot) -> slot record
+  code:     open addressing on code hash -> (arena addr, len)
+Records also hold keccak(address) / keccak(slot), the trie keys of
+reth's HashedAccounts / HashedStorages, computed once when a record is
+created, so reads and repeat writes never hash (keccak is the dominant
+cost in tl0). Raw keys are as attacker-chosen as hashed ones (grinding
+either to collide in the low bits costs the same), so nothing is lost.
+Writes push undo records on one journal; state_checkpoint() is the
+journal length and state_revert(cp) undoes back to it (nested freely).
+A block's journal starts empty at state_begin_block, so state_abort() is
+state_revert(0) and state_commit() just forgets the journal.
+
+Memory: st_config(accounts, slots, codes, code_bytes) (before st_init;
+0 keeps a default) sizes fixed slabs that st_init() reserves once (mmap,
+touched lazily): record slabs, hash tables at twice the record count
+(never rehashed), the code byte slab, the journal and dirty lists.
+Nothing is allocated after st_init: a write that needs a record, code
+entry or code bytes past its slab gets IF_UNAVAILABLE (FULL) and changes
+nothing. st_init must be called once before any state_* call (state_open
+calls it); until then every state_* returns IF_UNAVAILABLE.
+
+State root. Memory mode (drivers/state_kv_stub.tl, or before
+state_open): an account trie and one storage trie per account
+(mpt_mem.tl nodes, kept across blocks; mm_root_node is swapped to the
+trie being edited). Every written or reverted record goes on a dirty
+list; state_root() replays only dirty slots into their storage tries,
+then dirty accounts (their storage root recomputed from cached child
+references) into the account trie. A revert or abort marks the restored
+records dirty, so the tries converge back without any trie undo: tries
+are canonical, so the root depends only on the current key/value set.
+Persisted mode (st_pmode = 1, set by state_kv.tl's state_open): no
+in-memory tries; state_root() is st_persist_root(), trie_db.tl's
+incremental root over the stored trie and this block's journal, and
+state_commit stages that walk's leaves and branch nodes in the block's
+one kv commit. state_root_full() recomputes the same root from scratch
+(state_root.tl) over the tables, as a cross-check, in either mode.
+
+Semantics:
+  - an account exists once state_set_account, state_set_code or
+    state_sstore touches it, and stays (also when nonce 0, balance 0,
+    empty code: it is in the trie) until state_destroy /
+    state_delete_account, or a revert/abort of its creation.
+  - state_destroy(addr) (SELFDESTRUCT) removes the account and every
+    slot (journaled: a revert restores all of it). The account is marked
+    wiped for the rest of the block: re-created in the same block, it
+    starts with empty storage, no old slot readable or in its storage
+    root; at commit the persisted path deletes its stored storage
+    (trie_db's td_wipe) before writing the new slots.
+  - EIP-161: state_delete_account(addr) is state_destroy for a touched
+    empty account; with st_eip161 = 1, state_set_account writing nonce 0,
+    balance 0 and the empty code hash deletes the account instead (the
+    executor writes back every touched account at the end of each tx, so
+    that is the per-tx rule). st_eip161 = 0 (default): empty accounts
+    are kept (pre-Spurious Dragon, and genesis loading).
+  - state_sstore and state_set_code on a missing account create it
+    (nonce 0, balance 0); state_set_code also sets the code hash to
+    keccak(code) and keeps nonce and balance.
+  - zero slots are kept as records but left out of the storage trie.
+  - code is content addressed and never undone (an aborted block's code
+    stays readable by hash; harmless, it is not in the root).
+  - state_begin_block checks parent_root32 against the current root
+    unless parent_root32 is 0 (genesis); IF_INVALID on mismatch or when a
+    block is already open.
+st_canary (DST only, 0 in production) injects bugs the DST must catch:
+1 revert forgets slot records, 2 abort keeps the newest write, 3 a slot
+change does not propagate the storage root into the account leaf, 4
+state_destroy leaves the slots readable.
+
+Record layout and the hot path: an account record keeps its key,
+existence, nonce, balance, code hash and commitment in its first 112 bytes
+and a slot record its key and value adjacent (bytes 0..72), so a read
+touches two cache lines. The journal keeps one entry per record per epoch
+(the record as the epoch began; a checkpoint, a revert and a block's start
+or end open a new one), so a block without checkpoints journals each record
+once however many transactions write it back. The last account looked up
+is memoized by its address words (records never move; st_reset clears it),
+and an sstore of the value a slot already holds changes nothing.
+
 ### Replay speed and profiling
 
 The follower's summary carries gas_used (header gas of the executed
@@ -2071,6 +2174,12 @@ transactions root of each block's one system tx), so store/trie_iface.tl
 keeps the roots of the last four one-entry tries by their bytes: a
 receipts root of one receipt without logs repeats block after block
 (src-tl/tests/store_trie_memo.tl checks it against mpt_root).
+For a large ordered trie (64 entries or more: a block's transactions and
+receipts) mpt_root encodes every leaf first, its depth one below the
+longest nibble prefix it shares with a sorted neighbour, and hashes them
+in keccak256_many batches before building the branches from the cached
+references: the receipts root of block 749 (4,096 transfers) takes 6.5-7.5
+ms of CPU instead of 8-11 ms on the hosted Hand, with the same roots.
 scripts/node-replay/bench-later.sh <tlc> [N] runs the comparison on a
 later stretch of mainnet, started from a snapshot instead of the genesis:
 tempo download fetches tempo's snapshot of mainnet at block B (the oldest
@@ -3419,6 +3528,35 @@ state-gas reservoir.
   table limits of tl0c name their table that way (they were error 45, 7 or
   1 with no text), and the assembler's code, label and jump tables print
   what overflowed and exit 1 (they were a bare exit 13 or 14).
+- **Checker soundness fuzzing**: with checks on by default a false proof is
+  the worst bug, so `fuzz_tlc sound` (src-tl/tests/fuzz_sound.tl) writes
+  each random program three ways: P as drawn (a helper h and a function f,
+  checked by default, with `@pre`, `@range` globals, guarded indexes,
+  counted loops, `||` and `!`, off-by-one bounds, and in half the
+  programs raw `load64`/`store64`/`load8`/`store8` through a global
+  array, arena blocks from a `@trusted` helper and a pointer parameter);
+  T, the same without attributes but with h's `@pre` and every `@range`
+  store asserted by a trap; and R, T with every read passed through an
+  identity call (so neither gen.tl's elision nor the checker knows a bound
+  and every check stays) and every raw access checked against the regions
+  the program allocated (padded so blocks are never adjacent). A rejected
+  line of P is patched in all three (a statement blanked, a condition or
+  value made 0, a loop bound made 0) until P builds; then a `@trusted`
+  main runs f on 48 argument tuples that satisfy its `@pre`. R must not
+  trap where the checker accepted P, P must print what R prints, and T must
+  match R (an elided check that was needed). On main 6,000 programs (3,578
+  of the first 5,000 accepted) found no unsound proof and no elision bug.
+  Against the open checker branches (1,000 to 2,000 programs each) it found
+  one class, in region inference: a parameter's `+` overflow need is
+  proven only at checked call sites, so a function called from a
+  `@trusted` caller counted as proven and trapped
+  (tests/safety/reject_infer_trusted_caller.tl pins main's error 65).
+  Mutating safety.tl's rules one operator at a time (rule mutation test,
+  run by hand) found mutants the regression suite missed:
+  tests/safety/reject_rel_assigned.tl (a relation `x <= y` kept after `y`
+  is assigned) and ok_ne_exact.tl (`x != 0` with `x` known to be 0 made
+  the checker trap) now kill them. CI runs 300 programs per push, the heavy
+  list 10,000.
 - **Store crash DST**: tests/store/state_kill.sh SIGKILLs a real process
   committing blocks to state_kv over kv.tl and restarts it on the same file,
   half the kills timed (0.01..1 s), half by the driver at a disk op drawn

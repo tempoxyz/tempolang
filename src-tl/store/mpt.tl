@@ -96,6 +96,11 @@ var mpt_sp: u64;
 var mpt_srt: u64;
 var mpt_node_max: u64;
 var mpt_eroot: u64;
+// mpt_root's leaf references, hashed together (mpt_leaves): per sorted
+// entry its leaf's depth (0: none) and its reference (length, then up to
+// 33 bytes); 0 when the trie is too small or the scratch too full.
+var mpt_lc: u64;
+var mpt_ld: u64;
 
 fn mpt_init() -> u64 {
     if mpt_ready == 1 {
@@ -384,6 +389,10 @@ fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
         if j == i {
             store8(p, 0x80);
             p = p + 1;
+        } else if j - i == 1 && mpt_lc != 0 && load64(mpt_ld + 8 * i) == d + 1 {
+            // its reference from mpt_leaves
+            let r = mpt_lc + 40 * i;
+            p = p + rlp_copy(p, r + 1, load8(r));
         } else {
             let cl = mpt_build(i, j, d + 1, child);
             p = p + mpt_ref(p, child, cl);
@@ -403,6 +412,96 @@ fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
     let w = mpt_wrap(out, pay, p - pay);
     mpt_sp = save;
     return w;
+}
+
+// The nibbles sorted entries i and j have in common.
+fn mpt_lcp(i: u64, j: u64) -> u64 {
+    let a = mpt_e(i);
+    let b = mpt_e(j);
+    let ka = load64(mpt_key + 8 * a);
+    let kb = load64(mpt_key + 8 * b);
+    let la = load64(mpt_klen + 8 * a);
+    let lb = load64(mpt_klen + 8 * b);
+    let c = 0;
+    while c < la && c < lb fuel 1099511627776 {
+        let x = load8(ka + c);
+        let y = load8(kb + c);
+        if x != y {
+            if (x >> 4) == (y >> 4) {
+                return 2 * c + 1;
+            }
+            return 2 * c;
+        }
+        c = c + 1;
+    }
+    return 2 * c;
+}
+
+// mpt_root of k >= MPT_LEAVES_MIN sorted entries: every leaf (an entry
+// whose key is no prefix of a neighbour's, one below its branch at the
+// longest prefix it shares with a neighbour) is encoded as mpt_build would
+// and the long ones hashed together (keccak256_many: 8 at a time on
+// AVX-512), so mpt_build copies their references. Sets mpt_lc / mpt_ld in
+// scratch the caller frees; leaves them 0 without room.
+const MPT_LEAVES_MIN = 64;
+fn mpt_leaves(k: u64) -> u64 {
+    mpt_lc = 0;
+    let need = 64 * k + 64;
+    let i = 0;
+    while i < k fuel 1099511627776 {
+        let e = mpt_e(i);
+        need = need + load64(mpt_vlen + 8 * e) + load64(mpt_klen + 8 * e) + 48;
+        i = i + 1;
+    }
+    if mpt_sp + need + 2 * mpt_node_max + 65536 > mpt_scr + MPT_SCRATCH {
+        return 0;
+    }
+    let ld = mpt_alloc(8 * k);
+    let lc = mpt_alloc(40 * k);
+    let src = mpt_alloc(8 * k);
+    let len = mpt_alloc(8 * k);
+    let dst = mpt_alloc(8 * k);
+    let q = 0;
+    let prev = 0;
+    i = 0;
+    while i < k fuel 1099511627776 {
+        let e = mpt_e(i);
+        let next = 0;
+        if i + 1 < k {
+            next = mpt_lcp(i, i + 1);
+        }
+        let c = prev;
+        if next > c {
+            c = next;
+        }
+        prev = next;
+        store64(ld + 8 * i, 0);
+        if c < mpt_kn(e) {
+            let d = c + 1;
+            let enc = mpt_alloc(load64(mpt_vlen + 8 * e) + load64(mpt_klen + 8 * e) + 48);
+            let w = mpt_build(i, i + 1, d, enc);
+            let r = lc + 40 * i;
+            if w < 32 {
+                store8(r, w);
+                rlp_copy(r + 1, enc, w);
+            } else {
+                store8(r, 33);
+                store8(r + 1, 0xa0);
+                store64(src + 8 * q, enc);
+                store64(len + 8 * q, w);
+                store64(dst + 8 * q, r + 2);
+                q = q + 1;
+            }
+            store64(ld + 8 * i, d);
+        }
+        i = i + 1;
+    }
+    if q > 0 {
+        keccak256_many(q, src, len, dst);
+    }
+    mpt_ld = ld;
+    mpt_lc = lc;
+    return 0;
 }
 
 // Root of the entries [m, mpt_n) into out[0..32).
@@ -454,9 +553,17 @@ fn mpt_root(m: u64, out: u64) -> u64 {
         return 0;
     }
     mpt_node_max = 640 + vmax + kmax + 64;
+    let saved_lc = mpt_lc;
+    let saved_ld = mpt_ld;
+    mpt_lc = 0;
+    if k >= MPT_LEAVES_MIN {
+        mpt_leaves(k);
+    }
     let node = mpt_alloc(mpt_node_max);
     let nl = mpt_build(0, k, 0, node);
     st_keccak256(node, nl, out);
+    mpt_lc = saved_lc;
+    mpt_ld = saved_ld;
     mpt_srt = saved_srt;
     mpt_node_max = saved_max;
     mpt_sp = save;
