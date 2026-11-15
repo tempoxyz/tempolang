@@ -324,20 +324,20 @@ fn rf_shortest() -> u64 {
         if ok == 1 { lo = c <= 1; } else { lo = c == 0; }
         rfb_add(rfb_t, rfb_r, rfb_mp);
         let hi = rf_high(rfb_t, ok);
-        if lo == 0 && hi == 0 {
-            rf_dig[nd] = dg;
-            nd = nd + 1;
-        } else {
+        // the last digit, rounded, when either end is within reach
+        let stop = 0;
+        if lo == 1 || hi == 1 {
             if lo == 1 && hi == 1 {
                 rfb_add(rfb_t, rfb_r, rfb_r);
                 if rfb_cmp(rfb_t, rfb_s) >= 1 { dg = dg + 1; }
             } else if hi == 1 {
                 dg = dg + 1;
             }
-            rf_dig[nd] = dg;
-            nd = nd + 1;
-            break;
+            stop = 1;
         }
+        rf_dig[nd] = dg;
+        nd = nd + 1;
+        if stop == 1 { break; }
     }
     rf_nd = nd;
     rf_k = k;
@@ -697,7 +697,9 @@ fn rf_rewards(bf: u64) -> u64 {
             rfb_set(rfb_t, total);
             rfb_mul(rfb_t, rf_pct[i]);
             let th = rfb_div_u64(rfb_t, 100 * RF_PSCALE);
-            while ti < IMP_MAX_TX - 1 && acc < th && ti + 1 < n fuel IMP_MAX_TX {
+            let it = 0;
+            while it < IMP_MAX_TX && acc < th && ti + 1 < n fuel IMP_MAX_TX {
+                it = it + 1;
                 ti = ti + 1;
                 let g = rf_tg[ti];
                 if acc > RF_U64_MAX - g {
