@@ -204,7 +204,26 @@ fn tp_wbb_alloc() -> u64 {
 // tempo_iface_stub.tl in exec builds, the node's state in node builds.
 // It is outside this build's checked code; these are its only callers
 // in the lazy-load hooks.
+// The pipelined builder's executor with deferred sealing (node/import.tl
+// imp_b_defer) builds a block before its parent's real hash is known: while
+// tp_bh_guard is 1, a load of the EIP-2935 history contract's account
+// (0x0000F90827F1C53a10cb7A02335B175320002935, whose newest slot holds
+// the provisional parent hash) sets tp_bh_hit, and the node treats the
+// block as unavailable (built again once the hash is known).
+var tp_bh_guard: u64;
+var tp_bh_hit: u64;
+
+@trusted("raw loads of the caller's 20-byte address") fn tp_bh_acct(a20: u64) -> u64 {
+    if load64(a20) == 0x3ac5f12708f90000 && load64(a20 + 8) == 0x53175b33027acb10 && load64(a20 + 12) == 0x3529002053175b33 {
+        tp_bh_hit = 1;
+    }
+    return 0;
+}
+
 @trusted("node state interface: the embedder's state_account") fn tp_if_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+    if tp_bh_guard == 1 {
+        tp_bh_acct(addr20);
+    }
     return state_account(addr20, bal32, codehash32);
 }
 @trusted("node state interface: the embedder's state_sload") fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
@@ -797,11 +816,53 @@ fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
 // Warms the built-in precompiles of the tx (fork = the EVM fork, Osaka on
 // Tempo): 1..pc_count, plus 0x100 when the base set has it. For the node
 // handler's 0x76 path (warm_aa_accounts, handler.rs:1644) too.
+// A TL_PAR worker (px_rec 1) warms the precompiles without loading them:
+// each is marked warm the first time the transaction loads it
+// (tp_miss_acct, tp_pcw_*), and the ones already loaded are marked here.
+// Loading all of them recorded as many account reads a transaction (a
+// third of a transfer's record) and cost a worker as much again as the
+// transfer, since every recorded transaction starts on emptied caches.
+var tp_pcw_on: u64;
+var tp_pcw_n: u64;                   // precompiles 1 ..= n
+var tp_pcw_hi: u64;                  // and 0x100
+
+@trusted("raw limb loads of state.tl's 32-byte address cell i (i < SX_MAXA)") @pre(i < SX_MAXA) fn tp_pcw_is(i: u64) -> u64 {
+    let w = sx_addr + 32 * i;
+    if load64(w + 8) != 0 || load64(w + 16) != 0 || load64(w + 24) != 0 {
+        return 0;
+    }
+    let a = load64(w);
+    if a >= 1 && a <= tp_pcw_n {
+        return 1;
+    }
+    if a == 256 && tp_pcw_hi == 1 {
+        return 1;
+    }
+    return 0;
+}
+
 fn tp_warm_precompiles(fork: u64) -> u64 {
     let f = tp_pc_fork(fork);
     let pw = tp_tw(14);
     let p = 1;
     let pn = pc_count(f);            // pc_count sets pc_fork: the same each call
+    if px_rec == 1 {
+        tp_pcw_n = pn;
+        tp_pcw_hi = 0;
+        if pc_is_precompile(256, f) {
+            tp_pcw_hi = 1;
+        }
+        tp_pcw_on = 1;
+        let i = 0;
+        while i < sx_n && i < SX_MAXA fuel SX_MAXA {
+            if tp_pcw_is(i) == 1 {
+                sx_warm_acct(i);
+            }
+            i = i + 1;
+        }
+        pc_count(f);
+        return 0;
+    }
     while p <= pn fuel 64 {
         w_set64(pw, p);
         sx_warm_acct(sx_slot(pw));
@@ -1121,6 +1182,7 @@ fn px_begin(buf: u64, cap: u64) -> u64 {
         px_ut = tp_alloc(PX_UROW * PX_UMAX + 32);
     }
     tp_wbb_alloc();
+    tp_pcw_on = 0;
     px_rec = 1;
     if px_keep > 1 {
         rt_fatal(99); return 0;
@@ -1133,6 +1195,7 @@ fn px_begin(buf: u64, cap: u64) -> u64 {
 // additive storage reads.
 fn px_end() -> u64 {
     px_rec = 0;
+    tp_pcw_on = 0;
     px_div = 0;
     if px_room(8) == 0 {
         return 0;
@@ -1836,6 +1899,9 @@ fn px_wbegin(on: u64) -> u64 {
     }
     tp_chv[i] = 0;
     tp_wbv[i] = 0;
+    if tp_pcw_on == 1 && tp_pcw_is(i) == 1 {
+        sx_warm[i] = 1;              // a precompile, warm since the tx began (tp_warm_precompiles)
+    }
     if tp_miss == 0 {
         tp_cc_fresh(i);
         return 0;
