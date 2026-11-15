@@ -536,7 +536,7 @@ fn fl_op(o: u64) -> u64 {
         if o >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        let g = og_g[op_g0[o] + k];
+        let g = fl_og_g_at(o, k);
         let b = gd_at[g];
         while !is_kw(b, W_BEFORE) && b < n_tok fuel MAX_TOKS {
             b = b + 1;
@@ -584,6 +584,22 @@ fn flow_check(path: u64) -> u64 {
         o = o + 1;
     }
     return fl_nd;
+}
+
+// og_g[op_g0[op] + k], with the checks' bounds on both indexes.
+fn fl_og_g_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= MAX_OGS {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_g0[op];
+    if b >= MAX_OGS {
+        fail(K_LIMIT, 0);
+    }
+    let j = b + k;
+    if j >= MAX_OGS {
+        fail(K_LIMIT, 0);
+    }
+    return og_g[j];
 }
 
 @legacy;

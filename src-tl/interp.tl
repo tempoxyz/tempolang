@@ -797,7 +797,7 @@ fn it_args_ok(op: u64) -> u64 {
         if op >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        let t = pa_ty[op_p0[op] + p];
+        let t = it_pa_ty_at(op, p);
         let a = (IS_ARG + p) * 4;
         if t == 0 && (limb[a + 3] != 0 || limb[a + 2] > 4294967295) {
             return 0;
@@ -914,7 +914,7 @@ fn inv_atoms_hold(i: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     let k = inv_a[i];
-    while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
+    while k < it_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
         if eval_inv(a_y[k], 0) || eval_inv(a_z[k], 1) {
             return 0;
         }
@@ -986,7 +986,7 @@ fn inv_keyed_hold(i: u64) -> u64 {
         return 0;
     }
     let k = inv_a[i];
-    while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
+    while k < it_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
         if !inv_keyed_sites(i, a_y[k]) || !inv_keyed_sites(i, a_z[k]) {
             return 0;
         }
@@ -1055,4 +1055,35 @@ fn st_hash() -> u64 {
     }
     return total;
 }
+
+// inv_a[i] + inv_b[i], the end of invariant i's atoms (both at most
+// MAX_ATOMS on any parse), in a form the checks bound.
+fn it_inv_end(i: u64) -> u64 {
+    if i >= MAX_INVS {
+        fail(K_LIMIT, 0);
+    }
+    let a = inv_a[i];
+    let b = inv_b[i];
+    if a > MAX_ATOMS || b > MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    return a + b;
+}
+
+// pa_ty[op_p0[op] + k], with the checks' bounds on both indexes.
+fn it_pa_ty_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_p0[op];
+    if b >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let j = b + k;
+    if j >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_ty[j];
+}
+
 @legacy;

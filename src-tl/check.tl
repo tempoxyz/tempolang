@@ -1091,7 +1091,7 @@ fn check_genesis() -> u64 {
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 0 || inv_kind[i] == 2 {
             let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
+            while k < ck_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
                 if ak[k] == 0 {
                     ck_lim = 0;
                     let l = ck_push();
@@ -1185,7 +1185,7 @@ fn new_atom(d: u64, k: u64, x: u64) -> u64 {
         }
         ck_lw[tp * CK_LW] = 1;
         top = tp;
-    } else if k == 0 && pa_ty[op_p0[ck_op] + x] == 2 {
+    } else if k == 0 && ck_pa_ty_at(ck_op, x) == 2 {
         l_zero(tp);
         if tp >= CK_WORDS / CK_LW {
             fail(K_LIMIT, 0);
@@ -1200,7 +1200,7 @@ fn new_atom(d: u64, k: u64, x: u64) -> u64 {
         }
         ck_lw[tp * CK_LW] = U64_MAX;
         top = tp;
-    } else if ((k == 1 || k == 2) && st_u128[x]) || (k == 0 && pa_ty[op_p0[ck_op] + x] == 4) {
+    } else if ((k == 1 || k == 2) && st_u128[x]) || (k == 0 && ck_pa_ty_at(ck_op, x) == 4) {
         // lang2 (e): a u128 cell or parameter is at most max_u128.
         l_zero(tp);
         if tp >= CK_WORDS / CK_LW {
@@ -1242,7 +1242,7 @@ fn key_rep(k: u64) -> u64 {
         if ck_op >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        if tm_k[op_t0[ck_op] + i] == k {
+        if ck_tm_k_at(ck_op, i) == k {
             return ck_rep[MAX_PARAMS + i];
         }
         i = i + 1;
@@ -1258,7 +1258,7 @@ fn key_ty(k: u64) -> u64 {
         if ck_op >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        return pa_ty[op_p0[ck_op] + k];
+        return ck_pa_ty_at(ck_op, k);
     }
     if k < KEY_CELL {
         return cn_ty[k - KEY_CONST];
@@ -1780,7 +1780,7 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
         if ck_op >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        let pt = pa_ty[op_p0[ck_op] + p];
+        let pt = ck_pa_ty_at(ck_op, p);
         if pt != 1 && pt != 4 {
             if p >= CK_NTERMS {
                 fail(K_LIMIT, 0);
@@ -3772,7 +3772,7 @@ fn ck_invariants(d: u64) -> u64 {
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 0 {
             let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
+            while k < ck_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
                 if ak[k] == 0 {
                     if check_scalar_atom(d, i, k) {
                         return 1;
@@ -3989,7 +3989,7 @@ fn kinst_assume(d: u64, inv: u64, r: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
+    while k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             let l = ck_push();
             let rr = ck_push();
@@ -4020,7 +4020,7 @@ fn kinst_on_entry(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
         if inv_kind[i] == 2 && !kinv_simple(i, st) {
             let rd = 0;
             let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
+            while k < ck_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
                 if ak[k] == 0 && (kinst_reads(a_y[k], st) || kinst_reads(a_z[k], st)) {
                     rd = 1;
                 }
@@ -4064,7 +4064,7 @@ fn kref_rep(d: u64, st: u64, k: u64, r: u64) -> u64 {
         if ck_op >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        if tm_k[op_t0[ck_op] + i] == k {
+        if ck_tm_k_at(ck_op, i) == k {
             return ck_rep[MAX_PARAMS + i];
         }
         i = i + 1;
@@ -4324,7 +4324,7 @@ fn check_kinst(d: u64, inv: u64, r: u64) -> u64 {
         return 1;
     }
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
+    while k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             let l = ck_push();
             let rr = ck_push();
@@ -4379,7 +4379,7 @@ fn kpos(id: u64, st: u64) -> u64 {
 fn kinv_pos(inv: u64, st: u64) -> u64 {
     let m = 0;
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
+    while k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             m = m | kpos(a_y[k], st) | kpos(a_z[k], st);
         }
@@ -4410,7 +4410,7 @@ fn kdiv(id: u64) -> u64 {
 // instances are checked in delta form.
 fn kinv_eqs(inv: u64) -> u64 {
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
+    while k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] != 0 || a_x[k] != 4 || kdiv(a_y[k]) || kdiv(a_z[k]) {
             return 0;
         }
@@ -4536,7 +4536,7 @@ fn eval_kdelta(d: u64, id: u64, r: u64, dst: u64) -> u64 {
 // holds after iff each comparison's two sides change by the same amount.
 fn check_kinst_delta(d: u64, inv: u64, r: u64) -> u64 {
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
+    while k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
         let l = ck_push();
         let rr = ck_push();
         let res = 0;
@@ -4609,7 +4609,7 @@ fn check_keyed(d: u64, inv: u64) -> u64 {
     let glob = 0;
     let reads_written = 0;
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
+    while k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             if kinst_global(a_y[k]) || kinst_global(a_z[k]) {
                 glob = 1;
@@ -4630,7 +4630,7 @@ fn check_keyed(d: u64, inv: u64) -> u64 {
         let st = c_est[b];
         let rd = 0;
         k = inv_a[inv];
-        while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
+        while k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
             if ak[k] == 0 && (kinst_reads(a_y[k], st) || kinst_reads(a_z[k], st)) {
                 rd = 1;
             }
@@ -4690,7 +4690,7 @@ fn check_keyed(d: u64, inv: u64) -> u64 {
 }
 
 // The key type (pa_ty codes) of key term representative r.
-fn rep_ty(r: u64) -> u64 {
+@total fn rep_ty(r: u64) -> u64 {
     let j = 0;
     while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
         if ck_tid[j] == r {
@@ -4714,7 +4714,7 @@ fn entry_bounds(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
             }
             if r0 == r1 || r1 == NO_KEY {
                             let k = inv_a[i];
-                while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
+                while k < ck_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
                     if ak[k] == 0 {
                         let l = ck_push();
                         let rr = ck_push();
@@ -4752,7 +4752,7 @@ fn kinv_simple(inv: u64, st: u64) -> u64 {
     }
     let any = 0;
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
+    while k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] != 0 {
             return 0;
         }
@@ -4831,7 +4831,7 @@ fn run_case() -> u64 {
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 0 || inv_kind[i] == 2 {
             let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
+            while k < ck_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
                 if ak[k] == 0 {
                     if sum_atoms(a_y[k]) {
                         return 1;
@@ -4849,7 +4849,7 @@ fn run_case() -> u64 {
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 0 {
             let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
+            while k < ck_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
                 if ak[k] == 0 {
                     let l = ck_push();
                     let r = ck_push();
@@ -5019,7 +5019,7 @@ fn check_op(o: u64) -> u64 {
         if o >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        let ty = pa_ty[op_p0[o] + i];
+        let ty = ck_pa_ty_at(o, i);
         if ty != 1 && ty != 4 {
             ck_tid[ck_nt] = i;
             ck_tty[ck_nt] = ty;
@@ -5033,7 +5033,7 @@ fn check_op(o: u64) -> u64 {
         if o >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        let k = tm_k[op_t0[o] + i];
+        let k = ck_tm_k_at(o, i);
         ck_tid[ck_nt] = MAX_PARAMS + i;
         ck_tty[ck_nt] = key_ty(k);
         ck_tcv[ck_nt] = NIL;
@@ -5077,4 +5077,51 @@ fn check() -> u64 {
     put('\n');
     return 0;
 }
+
+// inv_a[i] + inv_b[i], the end of invariant i's atoms (both at most
+// MAX_ATOMS on any parse), in a form the checks bound.
+fn ck_inv_end(i: u64) -> u64 {
+    if i >= MAX_INVS {
+        fail(K_LIMIT, 0);
+    }
+    let a = inv_a[i];
+    let b = inv_b[i];
+    if a > MAX_ATOMS || b > MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    return a + b;
+}
+
+// pa_ty[op_p0[op] + k], with the checks' bounds on both indexes.
+fn ck_pa_ty_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_p0[op];
+    if b >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let j = b + k;
+    if j >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_ty[j];
+}
+
+// tm_k[op_t0[op] + k], with the checks' bounds on both indexes.
+fn ck_tm_k_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= 65536 {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_t0[op];
+    if b >= 65536 {
+        fail(K_LIMIT, 0);
+    }
+    let j = b + k;
+    if j >= 65536 {
+        fail(K_LIMIT, 0);
+    }
+    return tm_k[j];
+}
+
 @legacy;

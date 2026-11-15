@@ -608,7 +608,7 @@ fn rewind_scalar_keys() -> u64 {
             if o >= MAX_OPS {
                 rt_fatal(2);
             }
-            let k = tm_k[op_t0[o] + j];
+            let k = dm_tm_k_at(o, j);
             j = j + 1;
             if k < KEY_SCALAR || k >= KEY_NODE {
                 continue;
@@ -656,7 +656,7 @@ fn keyed_by_stuck(o: u64, stuck: u64) -> u64 {
         if o >= MAX_OPS {
             rt_fatal(2);
         }
-        let k = tm_k[op_t0[o] + j];
+        let k = dm_tm_k_at(o, j);
         if k >= KEY_SCALAR && k < KEY_NODE && ((stuck >> (k - KEY_SCALAR)) & 1) != 0 {
             return 1;
         }
@@ -1270,7 +1270,7 @@ fn not_vacuous() -> u64 {
             if i >= MAX_OPS {
                 rt_fatal(2);
             }
-            if pa_ty[op_p0[i] + j] == 0 {
+            if dm_pa_ty_at(i, j) == 0 {
                 na = na + 1;
             }
             j = j + 1;
@@ -1291,4 +1291,37 @@ fn not_vacuous() -> u64 {
     }
     return 0;
 }
+
+// pa_ty[op_p0[op] + k], with the checks' bounds on both indexes.
+fn dm_pa_ty_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
+        rt_fatal(2);
+    }
+    let b = op_p0[op];
+    if b >= MAX_ALL_PARAMS {
+        rt_fatal(2);
+    }
+    let j = b + k;
+    if j >= MAX_ALL_PARAMS {
+        rt_fatal(2);
+    }
+    return pa_ty[j];
+}
+
+// tm_k[op_t0[op] + k], with the checks' bounds on both indexes.
+fn dm_tm_k_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= 65536 {
+        rt_fatal(2);
+    }
+    let b = op_t0[op];
+    if b >= 65536 {
+        rt_fatal(2);
+    }
+    let j = b + k;
+    if j >= 65536 {
+        rt_fatal(2);
+    }
+    return tm_k[j];
+}
+
 @legacy;

@@ -421,7 +421,7 @@ fn cmd_gen() -> u64 {
             if op >= MAX_OPS {
                 fail(K_LIMIT, 0);
             }
-            let t = pa_ty[op_p0[op] + p];
+            let t = di_pa_ty_at(op, p);
             if t == 0 {
                 if rnext() >> 63 == 1 {
                     u_copy(IS_ARG + p, G_POOL + below(3));
@@ -491,4 +491,21 @@ fn ir_go() -> u64 {
     flush();
     return 0;
 }
+
+// pa_ty[op_p0[op] + k], with the checks' bounds on both indexes.
+fn di_pa_ty_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_p0[op];
+    if b >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let j = b + k;
+    if j >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_ty[j];
+}
+
 @legacy;

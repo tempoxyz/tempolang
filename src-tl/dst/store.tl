@@ -479,7 +479,7 @@ fn w_eval(e: u64, w: u64) -> u64 {
 fn ds_atoms_hold(i: u64) -> u64 {
     let holds = 1;
     let k = inv_a[i];
-    while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
+    while k < ds_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
         let l = w_new();
         let r = w_new();
         w_eval(a_y[k], l);
@@ -538,6 +538,20 @@ fn store_invariants() -> u64 {
         i = i + 1;
     }
     return NIL;
+}
+
+// inv_a[i] + inv_b[i], the end of invariant i's atoms (both at most
+// MAX_ATOMS on any parse), in a form the checks bound.
+fn ds_inv_end(i: u64) -> u64 {
+    if i >= MAX_INVS {
+        rt_fatal(2);
+    }
+    let a = inv_a[i];
+    let b = inv_b[i];
+    if a > MAX_ATOMS || b > MAX_ATOMS {
+        rt_fatal(2);
+    }
+    return a + b;
 }
 
 @legacy;
