@@ -178,7 +178,7 @@ fn run_op(op: u64) -> u64 {
 
 fn cmd_dump() -> u64 {
     let i = 0;
-    while i < tab_cap fuel MAX_TAB {
+    while i < tab_cap && i < MAX_TAB fuel MAX_TAB {
         let e = ent(i);
         if load64(e) != 0 && (load64(e + 80) | load64(e + 88) | load64(e + 96) | load64(e + 104)) != 0 {
             put_str4('c', 'e', 'l', 'l');
@@ -304,9 +304,9 @@ fn gen_env() -> u64 {
         }
         if st_ext[s] {
             let a = 0;
-            while a < na fuel 64 {
+            while a < na && a < 64 fuel 64 {
                 let b = 0;
-                while b < nb fuel 64 {
+                while b < nb && b < 64 fuel 64 {
                     let k0 = IS_ZERO;
                     let k1 = IS_ZERO;
                     if k >= 1 {
@@ -417,7 +417,10 @@ fn cmd_gen() -> u64 {
         if op >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        while p < op_np[op] fuel MAX_PARAMS {
+        while p < op_np[op] && p < MAX_PARAMS fuel MAX_PARAMS {
+            if op >= MAX_OPS {
+                fail(K_LIMIT, 0);
+            }
             let t = pa_ty[op_p0[op] + p];
             if t == 0 {
                 if rnext() >> 63 == 1 {

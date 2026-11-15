@@ -570,18 +570,21 @@ fn put_alias() -> u64 {
         let nm = 0;
         let nseen = 0;
         let j = 0;
-        while j < ck_nt fuel CK_NTERMS {
+        while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
             if ck_tty[j] == ty {
                 nm = nm + 1;
                 let f = 0;
                 let q = 0;
-                while q < nseen fuel CK_NTERMS {
+                while q < nseen && q < CK_NTERMS fuel CK_NTERMS {
                     if ck_seen[q] == ck_cls[j] {
                         f = 1;
                     }
                     q = q + 1;
                 }
                 if !f {
+                    if j >= CK_NTERMS || nseen >= CK_NTERMS {
+                        fail(K_LIMIT, 0);
+                    }
                     ck_seen[nseen] = ck_cls[j];
                     nseen = nseen + 1;
                 }
@@ -595,7 +598,7 @@ fn put_alias() -> u64 {
             }
             ng = ng + 1;
             let q = 0;
-            while q < nseen fuel CK_NTERMS {
+            while q < nseen && q < CK_NTERMS fuel CK_NTERMS {
                 if q > 0 {
                     put(' ');
                     put('!');
@@ -604,7 +607,7 @@ fn put_alias() -> u64 {
                 }
                 let first = 1;
                 j = 0;
-                while j < ck_nt fuel CK_NTERMS {
+                while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
                     if ck_tty[j] == ty && ck_cls[j] == ck_seen[q] {
                         if !first {
                             put(' ');
@@ -637,7 +640,7 @@ fn ck_alias_any() -> u64 {
     while t < 4 fuel 4 {
         let n = 0;
         let j = 0;
-        while j < ck_nt fuel CK_NTERMS {
+        while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
             if ck_tty[j] == t {
                 n = n + 1;
             }
@@ -658,6 +661,9 @@ fn ck_put_key(op: u64, k: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         let p = op_p0[op] + k;
+        if p >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
         put_name(pa_s[p], pa_e[p]);
         return 0;
     }
@@ -667,6 +673,9 @@ fn ck_put_key(op: u64, k: u64) -> u64 {
     }
     if k >= KEY_NODE {
         let n = k - KEY_NODE;
+        if n >= MAX_KNODES {
+            fail(K_LIMIT, 0);
+        }
         if n >= MAX_KNODES {
             fail(K_LIMIT, 0);
         }
@@ -692,6 +701,9 @@ fn ck_put_key(op: u64, k: u64) -> u64 {
     let p = op_p0[op] + ((k - KEY_CELL) & 7);
     put_name(st_s[st], st_e[st]);
     put('[');
+    if p >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
     put_name(pa_s[p], pa_e[p]);
     put(']');
     return 0;
@@ -960,7 +972,7 @@ fn ck_fail(kind: u64, inv: u64, d: u64) -> u64 {
         if d >= CK_DEPTHS {
             fail(K_LIMIT, 0);
         }
-        while i < c_npath[d] fuel CK_MAX_PATH {
+        while i < c_npath[d] && i < CK_MAX_PATH fuel CK_MAX_PATH {
             if i > 0 {
                 put(';');
                 put(' ');
@@ -1013,8 +1025,14 @@ fn eval_const(id: u64, d: u64) -> u64 {
         if !r9 {
             l_zero(d);
             if k == 9 {
+                if id >= MAX_EXPRS {
+                    fail(K_LIMIT, 0);
+                }
                 r9 = v_mul64(d * CK_LS, t9 * CK_LS, limb[e_b[id] * 4]);
             } else {
+                if id >= MAX_EXPRS {
+                    fail(K_LIMIT, 0);
+                }
                 if id >= MAX_EXPRS {
                     fail(K_LIMIT, 0);
                 }
@@ -1070,7 +1088,7 @@ fn check_genesis() -> u64 {
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 0 || inv_kind[i] == 2 {
             let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+            while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
                 if ak[k] == 0 {
                     ck_lim = 0;
                     let l = ck_push();
@@ -1159,32 +1177,20 @@ fn new_atom(d: u64, k: u64, x: u64) -> u64 {
     let top = CK_MAXL;
     if (k == 1 || k == 2) && st_bool[x] {
         l_zero(tp);
-        if tp >= CK_WORDS / CK_LW {
-            fail(K_LIMIT, 0);
-        }
         ck_lw[tp * CK_LW] = 1;
         top = tp;
     } else if k == 0 && pa_ty[op_p0[ck_op] + x] == 2 {
         l_zero(tp);
-        if tp >= CK_WORDS / CK_LW {
-            fail(K_LIMIT, 0);
-        }
         ck_lw[tp * CK_LW] = U64_MAX;
         top = tp;
     } else if (k == 1 || k == 2) && st_u128[x] == 2 {
         // lang2: a u64 extern cell is at most max_u64.
         l_zero(tp);
-        if tp >= CK_WORDS / CK_LW {
-            fail(K_LIMIT, 0);
-        }
         ck_lw[tp * CK_LW] = U64_MAX;
         top = tp;
     } else if ((k == 1 || k == 2) && st_u128[x]) || (k == 0 && pa_ty[op_p0[ck_op] + x] == 4) {
         // lang2 (e): a u128 cell or parameter is at most max_u128.
         l_zero(tp);
-        if tp >= CK_WORDS / CK_LW {
-            fail(K_LIMIT, 0);
-        }
         ck_lw[tp * CK_LW] = U64_MAX;
         ck_lw[tp * CK_LW + 1] = U64_MAX;
         top = tp;
@@ -1214,7 +1220,13 @@ fn key_rep(k: u64) -> u64 {
         return ck_rep[k];
     }
     let i = 0;
+    if ck_op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     while i < op_nt[ck_op] && i < CK_KEYS fuel MAX_TERMS {
+        if ck_op >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
         if tm_k[op_t0[ck_op] + i] == k {
             return ck_rep[MAX_PARAMS + i];
         }
@@ -1228,6 +1240,9 @@ fn key_rep(k: u64) -> u64 {
 // else u64 (Program::key_ty).
 fn key_ty(k: u64) -> u64 {
     if k < KEY_CONST {
+        if ck_op >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
         return pa_ty[op_p0[ck_op] + k];
     }
     if k < KEY_CELL {
@@ -1350,7 +1365,7 @@ fn entry_r(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
-    while i < c_nent[d] fuel CK_MAX_ENTRIES {
+    while i < c_nent[d] && i < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
         let b = d * CK_MAX_ENTRIES + i;
         if c_est[b] == st && c_ek0[b] == r0 && c_ek1[b] == r1 {
             ck_out = i;
@@ -1368,9 +1383,21 @@ fn entry_r(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
     let a = ck_out;
     let n = c_nent[d];
     let b = d * CK_MAX_ENTRIES + n;
+    if b >= 576 {
+        fail(K_LIMIT, 0);
+    }
     c_est[b] = st;
+    if b >= 576 {
+        fail(K_LIMIT, 0);
+    }
     c_ek0[b] = r0;
+    if b >= 576 {
+        fail(K_LIMIT, 0);
+    }
     c_ek1[b] = r1;
+    if b >= 576 {
+        fail(K_LIMIT, 0);
+    }
     c_eat[b] = a;
     l_var(d * CK_PER + CK_EN + n, a);
     c_nent[d] = n + 1;
@@ -1441,6 +1468,9 @@ fn copy_to_row(r: u64, l: u64) -> u64 {
         if l >= CK_WORDS / CK_LW {
             fail(K_LIMIT, 0);
         }
+        if l >= CK_WORDS / CK_LW {
+            fail(K_LIMIT, 0);
+        }
         w[b + i] = ck_lw[l * CK_LW + i];
         i = i + 1;
     }
@@ -1471,7 +1501,7 @@ fn ck_rows(d: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
-    while i < c_nfacts[d] fuel CK_MAX_FACTS {
+    while i < c_nfacts[d] && i < CK_MAX_FACTS fuel CK_MAX_FACTS {
         copy_to_row(n, fact(d, i));
         n = n + 1;
         i = i + 1;
@@ -1489,10 +1519,13 @@ fn ck_rows(d: u64) -> u64 {
             if d >= 576 / 32 {
                 fail(K_LIMIT, 0);
             }
+            if d >= 576 / 32 || i >= MAX_INVS {
+                fail(K_LIMIT, 0);
+            }
             l_var(t, c_satom[d * 32 + inv_b[i]]);
             let ok = 1;
             let e = 0;
-            while e < c_nent[d] fuel CK_MAX_ENTRIES {
+            while e < c_nent[d] && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
                 let b = d * CK_MAX_ENTRIES + e;
                 if c_est[b] == inv_a[i] {
                     let s = t * CK_LS + 1 + c_eat[b];
@@ -1516,13 +1549,13 @@ fn ck_rows(d: u64) -> u64 {
     // Keyed sums (lang2 d): the distinct entries of m with first key r add
     // up to at most sum(m[r])'s pre-state value.
     i = 0;
-    while i < c_ksn[d] fuel 16 {
+    while i < c_ksn[d] && i < 16 fuel 16 {
         if d >= 288 / 16 {
             fail(K_LIMIT, 0);
         }
         l_var(t, c_ksa[d * 16 + i]);
         let e = 0;
-        while e < c_nent[d] fuel CK_MAX_ENTRIES {
+        while e < c_nent[d] && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
             let b = d * CK_MAX_ENTRIES + e;
             if c_est[b] == c_kss[d * 16 + i] && c_ek0[b] == c_ksr[d * 16 + i] {
                 let s = t * CK_LS + 1 + c_eat[b];
@@ -1549,7 +1582,7 @@ fn ck_rows(d: u64) -> u64 {
             l_var(t, c_sumat[d * 32 + i]);
             let ok = 1;
             let e = 0;
-            while e < c_nent[d] fuel CK_MAX_ENTRIES {
+            while e < c_nent[d] && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
                 let b = d * CK_MAX_ENTRIES + e;
                 if c_est[b] == i {
                     let s = t * CK_LS + 1 + c_eat[b];
@@ -1585,6 +1618,9 @@ fn expr_opaque(id: u64) -> u64 {
     }
     let k = ek[id];
     if k == 1 {
+        if ck_op >= MAX_OPS || id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         let t = pa_ty[op_p0[ck_op] + e_a[id]];
         return t == 0 || t == 3;
     }
@@ -1627,7 +1663,7 @@ fn ne_known(d: u64, l: u64, r: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
-    while i < c_nne[d] fuel CK_MAX_NE {
+    while i < c_nne[d] && i < CK_MAX_NE fuel CK_MAX_NE {
         let a = d * CK_PER + CK_NE + 2 * i;
         if proves_eq(d, l, a) && proves_eq(d, r, a + 1) {
             return 1;
@@ -1646,6 +1682,9 @@ fn assume_c(d: u64, src: u64, c: u64, op: u64) -> u64 {
     let l = src * CK_PER + CK_CM + 2 * c;
     if assume_cmp(d, op, l, l + 1) {
         return 1;
+    }
+    if src >= 144 / 8 {
+        fail(K_LIMIT, 0);
     }
     if src >= 144 / 8 {
         fail(K_LIMIT, 0);
@@ -1677,7 +1716,7 @@ fn assume_c(d: u64, src: u64, c: u64, op: u64) -> u64 {
         if d >= CK_DEPTHS {
             fail(K_LIMIT, 0);
         }
-        while i < c_nne[d] fuel CK_MAX_NE {
+        while i < c_nne[d] && i < CK_MAX_NE fuel CK_MAX_NE {
             let a = d * CK_PER + CK_NE + 2 * i;
             if proves_eq(d, a, a + 1) {
                 c_dead[d] = 1;
@@ -1705,10 +1744,22 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
         // A key-typed parameter is a key term: equal ones share one value,
         // and one equal to a constant is that constant.
         let p = e_a[id];
+        if ck_op >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
         let pt = pa_ty[op_p0[ck_op] + p];
         if pt != 1 && pt != 4 {
+            if p >= CK_NTERMS {
+                fail(K_LIMIT, 0);
+            }
             p = ck_rep[p];
+            if p >= CK_NTERMS {
+                fail(K_LIMIT, 0);
+            }
             if ck_cval[p] != NIL {
+                if p >= CK_NTERMS {
+                    fail(K_LIMIT, 0);
+                }
                 l_lit(dst, CN_SLOT + ck_cval[p]);
                 return 0;
             }
@@ -1993,6 +2044,9 @@ fn v_div256(d: u64, a: u64, b: u64, t: u64) -> u64 {
         if a >= CK_WORDS / 8 {
             fail(K_LIMIT, 0);
         }
+        if a >= CK_WORDS / 8 {
+            fail(K_LIMIT, 0);
+        }
         let c = (ck_lw[a * 8 + (bit >> 6)] >> (bit & 63)) & 1;
         let k = 0;
         while k < 8 fuel 8 {
@@ -2003,6 +2057,9 @@ fn v_div256(d: u64, a: u64, b: u64, t: u64) -> u64 {
         }
         if v_cmp(t, b) != 0 {
             v_sub(t, t, b);
+            if d >= CK_WORDS / 8 {
+                fail(K_LIMIT, 0);
+            }
             if d >= CK_WORDS / 8 {
                 fail(K_LIMIT, 0);
             }
@@ -2159,6 +2216,9 @@ fn quot_guard(d: u64, x: u64, y: u64, o: u64) -> u64 {
         if !l_is_constant(d * CK_PER + CK_QN + i) {
             // Not a guard: its numerator is not a constant.
         } else if l_eq(dv, y) || proves_eq(d, dv, y) {
+            if d >= 72 / CK_NQ {
+                fail(K_LIMIT, 0);
+            }
             if d >= 72 / CK_NQ {
                 fail(K_LIMIT, 0);
             }
@@ -2320,6 +2380,9 @@ fn mul_requot(d: u64, l: u64, r: u64, dst: u64) -> u64 {
     }
     while i < c_nqd[d] && hit == NIL fuel CK_NQ {
         let dv = d * CK_PER + CK_QD + i;
+        if d >= 72 / CK_NQ {
+            fail(K_LIMIT, 0);
+        }
         if d >= 72 / CK_NQ {
             fail(K_LIMIT, 0);
         }
@@ -2573,6 +2636,9 @@ fn eval_divv(d: u64, id: u64, dst: u64) -> u64 {
                 if d >= 72 / CK_NQ {
                     fail(K_LIMIT, 0);
                 }
+                if d >= 72 / CK_NQ {
+                    fail(K_LIMIT, 0);
+                }
                 c_qda[d * CK_NQ + i] = q;
                 l_copy(d * CK_PER + CK_QD + i, r);
                 l_copy(d * CK_PER + CK_QN + i, l);
@@ -2616,6 +2682,9 @@ fn cost_key(k: u64) -> u64 {
     if n >= MAX_KNODES {
         fail(K_LIMIT, 0);
     }
+    if n >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
     return !st_ext[kn_st[n]] + cost_key(kn_k0[n]) + cost_key(kn_k1[n]);
 }
 
@@ -2626,9 +2695,15 @@ fn cost_expr(id: u64) -> u64 {
     }
     let k = ek[id];
     if k == 3 {
+        if id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         return !st_ext[e_a[id]];
     }
     if k == 4 {
+        if id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         return !st_ext[e_a[id]] + cost_key(e_b[id]) + cost_key(e_c[id]);
     }
     if k == 5 || k == 6 || k == 11 || k == 12 {
@@ -2645,7 +2720,7 @@ fn cost_expr(id: u64) -> u64 {
 fn cost_atoms(a0: u64, n: u64) -> u64 {
     let c = 0;
     let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
+    while k < a0 + n && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             c = c + cost_expr(a_y[k]) + cost_expr(a_z[k]);
         }
@@ -2739,6 +2814,9 @@ fn sum_now(d: u64, m: u64, dst: u64) -> u64 {
     if d >= 576 / 32 {
         fail(K_LIMIT, 0);
     }
+    if d >= 576 / 32 {
+        fail(K_LIMIT, 0);
+    }
     l_var(dst, c_sumat[d * 32 + m]);
     let t = ck_push();
     let dd = ck_push();
@@ -2747,7 +2825,7 @@ fn sum_now(d: u64, m: u64, dst: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
-    while e < c_nent[d] fuel CK_MAX_ENTRIES {
+    while e < c_nent[d] && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
         let b = d * CK_MAX_ENTRIES + e;
         if b >= 576 {
             fail(K_LIMIT, 0);
@@ -2962,6 +3040,9 @@ fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
         let m = ck_push();
         let res10 = eval_pure(d, e_a[id], m);
         if !res10 {
+            if id >= MAX_EXPRS {
+                fail(K_LIMIT, 0);
+            }
             res10 = quotient(d, m, limb[e_b[id] * 4], id, dst);
         }
         ck_pop();
@@ -3014,8 +3095,11 @@ fn eval_cond(d: u64, a0: u64, n: u64) -> u64 {
     let nsc = 0;
     let res = 0;
     let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
+    while k < a0 + n && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 1 {
+            if k >= MAX_ATOMS {
+                fail(K_LIMIT, 0);
+            }
             let same = ck_rep[a_y[k]] == ck_rep[a_z[k]];
             if same != a_x[k] {
                 c_sfalse[d] = 1;
@@ -3051,7 +3135,13 @@ fn eval_cond(d: u64, a0: u64, n: u64) -> u64 {
                 res = 1;
                 break;
             }
+            if nsc >= 8 {
+                fail(K_LIMIT, 0);
+            }
             ck_scs[nsc] = start;
+            if nsc >= 8 {
+                fail(K_LIMIT, 0);
+            }
             ck_sce[nsc] = c_nfacts[d];
             nsc = nsc + 1;
         }
@@ -3059,6 +3149,9 @@ fn eval_cond(d: u64, a0: u64, n: u64) -> u64 {
     }
     while nsc > 0 fuel 8 {
         nsc = nsc - 1;
+        if nsc >= 8 {
+            fail(K_LIMIT, 0);
+        }
         drop_facts(d, ck_scs[nsc], ck_sce[nsc]);
     }
     return res;
@@ -3098,7 +3191,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     }
     c_natoms[e] = c_natoms[d];
     let i = 0;
-    while i < c_natoms[d] fuel CK_MAX_ATOMS {
+    while i < c_natoms[d] && i < CK_MAX_ATOMS fuel CK_MAX_ATOMS {
         if d >= 1152 / CK_MAX_ATOMS || e >= 1152 / CK_MAX_ATOMS {
             fail(K_LIMIT, 0);
         }
@@ -3108,7 +3201,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     }
     c_nfacts[e] = c_nfacts[d];
     i = 0;
-    while i < c_nfacts[d] fuel CK_MAX_FACTS {
+    while i < c_nfacts[d] && i < CK_MAX_FACTS fuel CK_MAX_FACTS {
         l_copy(fact(e, i), fact(d, i));
         i = i + 1;
     }
@@ -3132,7 +3225,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     }
     c_nent[e] = c_nent[d];
     i = 0;
-    while i < c_nent[d] fuel CK_MAX_ENTRIES {
+    while i < c_nent[d] && i < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
         if d >= 576 / CK_MAX_ENTRIES || e >= 576 / CK_MAX_ENTRIES {
             fail(K_LIMIT, 0);
         }
@@ -3154,7 +3247,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     c_cwr[e] = c_cwr[d];
     c_nqd[e] = c_nqd[d];
     i = 0;
-    while i < c_nqd[d] fuel CK_NQ {
+    while i < c_nqd[d] && i < CK_NQ fuel CK_NQ {
         if d >= 72 / CK_NQ || e >= 72 / CK_NQ {
             fail(K_LIMIT, 0);
         }
@@ -3167,7 +3260,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     c_nne[e] = c_nne[d];
     c_ksn[e] = c_ksn[d];
     i = 0;
-    while i < c_ksn[d] fuel 16 {
+    while i < c_ksn[d] && i < 16 fuel 16 {
         if d >= 288 / 16 || e >= 288 / 16 {
             fail(K_LIMIT, 0);
         }
@@ -3178,7 +3271,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     }
     c_kin[e] = c_kin[d];
     i = 0;
-    while i < c_kin[d] fuel 32 {
+    while i < c_kin[d] && i < 32 fuel 32 {
         if d >= 576 / 32 || e >= 576 / 32 {
             fail(K_LIMIT, 0);
         }
@@ -3187,12 +3280,12 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < 2 * c_nne[d] fuel 16 {
+    while i < 2 * c_nne[d] && i < 16 fuel 16 {
         l_copy(e * CK_PER + CK_NE + i, d * CK_PER + CK_NE + i);
         i = i + 1;
     }
     i = 0;
-    while i < c_npath[d] fuel CK_MAX_PATH {
+    while i < c_npath[d] && i < CK_MAX_PATH fuel CK_MAX_PATH {
         if d >= 288 / 16 || e >= 288 / 16 {
             fail(K_LIMIT, 0);
         }
@@ -3203,7 +3296,13 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     if e >= 288 / 16 {
         fail(K_LIMIT, 0);
     }
+    if e >= 288 / 16 {
+        fail(K_LIMIT, 0);
+    }
     c_pst[e * 16 + i] = s;
+    if e >= 288 / 16 {
+        fail(K_LIMIT, 0);
+    }
     c_ptk[e * 16 + i] = taken;
     if e >= CK_DEPTHS {
         fail(K_LIMIT, 0);
@@ -3215,8 +3314,14 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
 // Before a write to state st: every guard instance of the op on st must be
 // implied by the path's facts (Checker::check_guards).
 fn check_guards(d: u64, st: u64) -> u64 {
+    if ck_op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     let i = op_g0[ck_op];
-    while i < op_g0[ck_op] + op_ng[ck_op] fuel MAX_GUARDS {
+    if ck_op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    while i < op_g0[ck_op] + op_ng[ck_op] && i < MAX_GUARDS fuel MAX_GUARDS {
         let g = og_g[i];
         if (gd_mask[g] >> st) & 1 {
             if eval_cond(d, og_a0[i], og_n[i]) {
@@ -3443,13 +3548,22 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
     while k < kn fuel CK_KST {
         let s = ck_kst[kb + k];
         while s != NIL fuel MAX_STMTS {
+            if s >= MAX_STMTS {
+                fail(K_LIMIT, 0);
+            }
             ck_line = s_line[s];
             ck_mstmt = s;
+            if s >= MAX_STMTS {
+                fail(K_LIMIT, 0);
+            }
             let t = sk[s];
             cost_stmt(d, s);
             if t == 0 {
                 if c_eff[d] {
                     return ck_fail(DK_RAE, NIL, d);
+                }
+                if s >= MAX_STMTS {
+                    fail(K_LIMIT, 0);
                 }
                 if eval_cond(d, s_a[s], s_b[s]) {
                     return 1;
@@ -3459,7 +3573,7 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     return ck_cost_end(d);
                 }
                 let i = 0;
-                while i < c_ncmp[d] fuel CK_MAX_CMPS {
+                while i < c_ncmp[d] && i < CK_MAX_CMPS fuel CK_MAX_CMPS {
                     if d >= 144 / 8 {
                         fail(K_LIMIT, 0);
                     }
@@ -3472,6 +3586,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     return 0;
                 }
             } else if t == 1 {
+                if s >= MAX_STMTS {
+                    fail(K_LIMIT, 0);
+                }
                 if eval(d, s_b[s], d * CK_PER + CK_LO + s_a[s]) {
                     return 1;
                 }
@@ -3480,8 +3597,14 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     return 1;
                 }
             } else {
+                if s >= MAX_STMTS {
+                    fail(K_LIMIT, 0);
+                }
                 if eval_cond(d, s_a[s], s_b[s]) {
                     return 1;
+                }
+                if s >= MAX_STMTS {
+                    fail(K_LIMIT, 0);
                 }
                 let rest = s_next[s];
                 if d >= CK_DEPTHS {
@@ -3504,6 +3627,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                         i = i + 1;
                     }
                     let top = ck_ktop;
+                    if s >= MAX_STMTS {
+                        fail(K_LIMIT, 0);
+                    }
                     let nb = ck_join(s_c[s], rest, kb, k + 1, kn);
                     if nb == NIL {
                         return ck_limit(d);
@@ -3527,6 +3653,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                         }
                     }
                     let top = ck_ktop;
+                    if s >= MAX_STMTS {
+                        fail(K_LIMIT, 0);
+                    }
                     let nb = ck_join(s_d[s], rest, kb, k + 1, kn);
                     if nb == NIL {
                         return ck_limit(d);
@@ -3538,6 +3667,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     }
                 }
                 return 0;
+            }
+            if s >= MAX_STMTS {
+                fail(K_LIMIT, 0);
             }
             s = s_next[s];
         }
@@ -3551,12 +3683,15 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
 }
 
 fn ck_invariants(d: u64) -> u64 {
+    if ck_op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     ck_line = op_line[ck_op];
     let i = 0;
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 0 {
             let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+            while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
                 if ak[k] == 0 {
                     if check_scalar_atom(d, i, k) {
                         return 1;
@@ -3650,7 +3785,7 @@ fn check_conserve(d: u64, inv: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
-    while e < c_nent[d] fuel CK_MAX_ENTRIES {
+    while e < c_nent[d] && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
         let b = d * CK_MAX_ENTRIES + e;
         if b >= 576 || inv >= MAX_INVS {
             fail(K_LIMIT, 0);
@@ -3670,6 +3805,9 @@ fn check_conserve(d: u64, inv: u64) -> u64 {
     }
     if !res {
         let s = inv_b[inv];
+        if d >= 576 / 32 {
+            fail(K_LIMIT, 0);
+        }
         if d >= 576 / 32 {
             fail(K_LIMIT, 0);
         }
@@ -3725,7 +3863,7 @@ fn kinst_mark(d: u64, inv: u64, r: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
-    while i < c_kin[d] fuel 32 {
+    while i < c_kin[d] && i < 32 fuel 32 {
         if d >= 576 / 32 {
             fail(K_LIMIT, 0);
         }
@@ -3740,7 +3878,13 @@ fn kinst_mark(d: u64, inv: u64, r: u64) -> u64 {
     if d >= 576 / 32 {
         fail(K_LIMIT, 0);
     }
+    if d >= 576 / 32 {
+        fail(K_LIMIT, 0);
+    }
     c_kii[d * 32 + c_kin[d]] = inv;
+    if d >= 576 / 32 {
+        fail(K_LIMIT, 0);
+    }
     c_kir[d * 32 + c_kin[d]] = r;
     c_kin[d] = c_kin[d] + 1;
     return 0;
@@ -3755,7 +3899,7 @@ fn kinst_assume(d: u64, inv: u64, r: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] fuel MAX_ATOMS {
+    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             let l = ck_push();
             let rr = ck_push();
@@ -3786,7 +3930,7 @@ fn kinst_on_entry(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
         if inv_kind[i] == 2 && !kinv_simple(i, st) {
             let rd = 0;
             let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+            while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
                 if ak[k] == 0 && (kinst_reads(a_y[k], st) || kinst_reads(a_z[k], st)) {
                     rd = 1;
                 }
@@ -3820,7 +3964,13 @@ fn kref_rep(d: u64, st: u64, k: u64, r: u64) -> u64 {
         return r;
     }
     let i = 0;
-    while i < op_nt[ck_op] fuel MAX_TERMS {
+    if ck_op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    while i < op_nt[ck_op] && i < MAX_TERMS fuel MAX_TERMS {
+        if ck_op >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
         if tm_k[op_t0[ck_op] + i] == k {
             return ck_rep[MAX_PARAMS + i];
         }
@@ -3857,6 +4007,9 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
             if d >= 576 / 32 || id >= MAX_EXPRS {
                 fail(K_LIMIT, 0);
             }
+            if d >= 576 / 32 || id >= MAX_EXPRS {
+                fail(K_LIMIT, 0);
+            }
             l_var(dst, c_satom[d * 32 + e_a[id]]);
         }
         return 0;
@@ -3864,6 +4017,9 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
     if k == 7 {
         if post {
             return sum_now(d, e_a[id], dst);
+        }
+        if d >= 576 / 32 || id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
         }
         if d >= 576 / 32 || id >= MAX_EXPRS {
             fail(K_LIMIT, 0);
@@ -3885,6 +4041,9 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
         if post {
             l_copy(dst, d * CK_PER + CK_EN + ck_out);
         } else {
+            if b >= 576 {
+                fail(K_LIMIT, 0);
+            }
             l_var(dst, c_eat[b]);
         }
         return 0;
@@ -3900,7 +4059,7 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
         if d >= CK_DEPTHS {
             fail(K_LIMIT, 0);
         }
-        while i < c_ksn[d] fuel 16 {
+        while i < c_ksn[d] && i < 16 fuel 16 {
             if d >= 288 / 16 {
                 fail(K_LIMIT, 0);
             }
@@ -3922,8 +4081,17 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
             if d >= 288 / 16 {
                 fail(K_LIMIT, 0);
             }
+            if d >= 288 / 16 {
+                fail(K_LIMIT, 0);
+            }
             c_kss[d * 16 + n] = st;
+            if d >= 288 / 16 {
+                fail(K_LIMIT, 0);
+            }
             c_ksr[d * 16 + n] = rr;
+            if d >= 288 / 16 {
+                fail(K_LIMIT, 0);
+            }
             c_ksa[d * 16 + n] = a;
             c_ksn[d] = n + 1;
         }
@@ -3935,7 +4103,7 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
         let dd = ck_push();
         let res = 0;
         let e = 0;
-        while e < c_nent[d] fuel CK_MAX_ENTRIES {
+        while e < c_nent[d] && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
             let b = d * CK_MAX_ENTRIES + e;
             if c_est[b] == st && c_ek0[b] == rr && !res {
                 l_var(t, c_eat[b]);
@@ -3956,10 +4124,16 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
         let res9 = eval_kinst(d, e_a[id], r, post, m);
         if !res9 {
             if k == 9 {
+                if id >= MAX_EXPRS {
+                    fail(K_LIMIT, 0);
+                }
                 if l_scale(dst, m, limb[e_b[id] * 4]) {
                     res9 = ck_limit(d);
                 }
             } else {
+                if id >= MAX_EXPRS {
+                    fail(K_LIMIT, 0);
+                }
                 if id >= MAX_EXPRS {
                     fail(K_LIMIT, 0);
                 }
@@ -4045,7 +4219,7 @@ fn check_kinst(d: u64, inv: u64, r: u64) -> u64 {
         return 1;
     }
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] fuel MAX_ATOMS {
+    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             let l = ck_push();
             let rr = ck_push();
@@ -4100,7 +4274,7 @@ fn kpos(id: u64, st: u64) -> u64 {
 fn kinv_pos(inv: u64, st: u64) -> u64 {
     let m = 0;
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] fuel MAX_ATOMS {
+    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             m = m | kpos(a_y[k], st) | kpos(a_z[k], st);
         }
@@ -4131,7 +4305,7 @@ fn kdiv(id: u64) -> u64 {
 // instances are checked in delta form.
 fn kinv_eqs(inv: u64) -> u64 {
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] fuel MAX_ATOMS {
+    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] != 0 || a_x[k] != 4 || kdiv(a_y[k]) || kdiv(a_z[k]) {
             return 0;
         }
@@ -4159,6 +4333,9 @@ fn eval_kdelta(d: u64, id: u64, r: u64, dst: u64) -> u64 {
         if d >= 576 / 32 || id >= MAX_EXPRS {
             fail(K_LIMIT, 0);
         }
+        if d >= 576 / 32 || id >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         l_var(t, c_satom[d * 32 + e_a[id]]);
         if l_sub(dst, d * CK_PER + CK_SC + e_a[id], t) {
             res = ck_limit(d);
@@ -4170,6 +4347,9 @@ fn eval_kdelta(d: u64, id: u64, r: u64, dst: u64) -> u64 {
         if sum_now(d, e_a[id], dd) {
             res = 1;
         } else {
+            if d >= 576 / 32 || id >= MAX_EXPRS {
+                fail(K_LIMIT, 0);
+            }
             if d >= 576 / 32 || id >= MAX_EXPRS {
                 fail(K_LIMIT, 0);
             }
@@ -4195,7 +4375,7 @@ fn eval_kdelta(d: u64, id: u64, r: u64, dst: u64) -> u64 {
             if d >= CK_DEPTHS {
                 fail(K_LIMIT, 0);
             }
-            while e < c_nent[d] fuel CK_MAX_ENTRIES {
+            while e < c_nent[d] && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
                 let b = d * CK_MAX_ENTRIES + e;
                 if b >= 576 {
                     fail(K_LIMIT, 0);
@@ -4248,7 +4428,7 @@ fn eval_kdelta(d: u64, id: u64, r: u64, dst: u64) -> u64 {
 // holds after iff each comparison's two sides change by the same amount.
 fn check_kinst_delta(d: u64, inv: u64, r: u64) -> u64 {
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] fuel MAX_ATOMS {
+    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
         let l = ck_push();
         let rr = ck_push();
         let res = 0;
@@ -4321,7 +4501,7 @@ fn check_keyed(d: u64, inv: u64) -> u64 {
     let glob = 0;
     let reads_written = 0;
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] fuel MAX_ATOMS {
+    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             if kinst_global(a_y[k]) || kinst_global(a_z[k]) {
                 glob = 1;
@@ -4334,7 +4514,7 @@ fn check_keyed(d: u64, inv: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     let ne = c_nent[d];
-    while e < ne fuel CK_MAX_ENTRIES {
+    while e < ne && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
         let b = d * CK_MAX_ENTRIES + e;
         if b >= 576 {
             fail(K_LIMIT, 0);
@@ -4342,7 +4522,7 @@ fn check_keyed(d: u64, inv: u64) -> u64 {
         let st = c_est[b];
         let rd = 0;
         k = inv_a[inv];
-        while k < inv_a[inv] + inv_b[inv] fuel MAX_ATOMS {
+        while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
             if ak[k] == 0 && (kinst_reads(a_y[k], st) || kinst_reads(a_z[k], st)) {
                 rd = 1;
             }
@@ -4371,7 +4551,7 @@ fn check_keyed(d: u64, inv: u64) -> u64 {
                     if ((pm >> j) & 1) && r != NO_KEY && r < CK_NTERMS && rep_ty(r) == inv_vty[inv] {
                         let f = 0;
                         let q = 0;
-                        while q < n fuel 64 {
+                        while q < n && q < 64 fuel 64 {
                             if ck_kreps[q] == r {
                                 f = 1;
                             }
@@ -4389,7 +4569,7 @@ fn check_keyed(d: u64, inv: u64) -> u64 {
         e = e + 1;
     }
     let i = 0;
-    while i < n fuel 64 {
+    while i < n && i < 64 fuel 64 {
         if check_kinst(d, inv, ck_kreps[i]) {
             return 1;
         }
@@ -4404,7 +4584,7 @@ fn check_keyed(d: u64, inv: u64) -> u64 {
 // The key type (pa_ty codes) of key term representative r.
 fn rep_ty(r: u64) -> u64 {
     let j = 0;
-    while j < ck_nt fuel CK_NTERMS {
+    while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
         if ck_tid[j] == r {
             return ck_tty[j];
         }
@@ -4426,7 +4606,7 @@ fn entry_bounds(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
             }
             if r0 == r1 || r1 == NO_KEY {
                             let k = inv_a[i];
-                while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+                while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
                     if ak[k] == 0 {
                         let l = ck_push();
                         let rr = ck_push();
@@ -4464,7 +4644,7 @@ fn kinv_simple(inv: u64, st: u64) -> u64 {
     }
     let any = 0;
     let k = inv_a[inv];
-    while k < inv_a[inv] + inv_b[inv] fuel MAX_ATOMS {
+    while k < inv_a[inv] + inv_b[inv] && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] != 0 {
             return 0;
         }
@@ -4474,7 +4654,13 @@ fn kinv_simple(inv: u64, st: u64) -> u64 {
             if j == 1 {
                 id = a_z[k];
             }
+            if id >= MAX_EXPRS {
+                fail(K_LIMIT, 0);
+            }
             if ek[id] == 4 {
+                if id >= MAX_EXPRS {
+                    fail(K_LIMIT, 0);
+                }
                 if e_a[id] != st || e_b[id] != KEY_BOUND {
                     return 0;
                 }
@@ -4537,7 +4723,7 @@ fn run_case() -> u64 {
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 0 || inv_kind[i] == 2 {
             let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+            while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
                 if ak[k] == 0 {
                     if sum_atoms(a_y[k]) {
                         return 1;
@@ -4555,7 +4741,7 @@ fn run_case() -> u64 {
     while i < n_invs fuel MAX_INVS {
         if inv_kind[i] == 0 {
             let k = inv_a[i];
-            while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+            while k < inv_a[i] + inv_b[i] && k < MAX_ATOMS fuel MAX_ATOMS {
                 if ak[k] == 0 {
                     let l = ck_push();
                     let r = ck_push();
@@ -4579,6 +4765,9 @@ fn run_case() -> u64 {
         i = i + 1;
     }
     ck_ktop = 1;
+    if ck_op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     ck_kst[0] = op_body[ck_op];
     return exec_seq(0, 0, 1);
 }
@@ -4602,9 +4791,9 @@ fn ck_cn_eq(a: u64, b: u64) -> u64 {
 fn partitions(i: u64, used: u64) -> u64 {
     if i == ck_nt {
         let a = 0;
-        while a < ck_nt fuel CK_NTERMS {
+        while a < ck_nt && a < CK_NTERMS fuel CK_NTERMS {
             let b = a + 1;
-            while b < ck_nt fuel CK_NTERMS {
+            while b < ck_nt && b < CK_NTERMS fuel CK_NTERMS {
                 if ck_tcv[a] != NIL && ck_tcv[b] != NIL && ck_cls[a] != ck_cls[b] {
                     if ck_cn_eq(ck_tcv[a], ck_tcv[b]) {
                         return 0;
@@ -4615,21 +4804,27 @@ fn partitions(i: u64, used: u64) -> u64 {
             a = a + 1;
         }
         let j = 0;
-        while j < ck_nt fuel CK_NTERMS {
+        while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
             let first = j;
             let m = 0;
-            while m < j fuel CK_NTERMS {
+            while m < j && m < CK_NTERMS fuel CK_NTERMS {
                 if ck_cls[m] == ck_cls[j] && first == j {
                     first = m;
                 }
                 m = m + 1;
             }
+            if first >= CK_NTERMS || j >= CK_NTERMS {
+                fail(K_LIMIT, 0);
+            }
             ck_rep[ck_tid[j]] = ck_tid[first];
             j = j + 1;
         }
         j = 0;
-        while j < ck_nt fuel CK_NTERMS {
+        while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
             if ck_tcv[j] != NIL {
+                if j >= CK_NTERMS {
+                    fail(K_LIMIT, 0);
+                }
                 ck_cval[ck_rep[ck_tid[j]]] = ck_tcv[j];
             }
             j = j + 1;
@@ -4637,7 +4832,10 @@ fn partitions(i: u64, used: u64) -> u64 {
         st_cases = ck_inc(st_cases);
         let r = run_case();
         j = 0;
-        while j < ck_nt fuel CK_NTERMS {
+        while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
+            if j >= CK_NTERMS {
+                fail(K_LIMIT, 0);
+            }
             ck_cval[ck_tid[j]] = NIL;
             j = j + 1;
         }
@@ -4670,6 +4868,9 @@ fn partitions(i: u64, used: u64) -> u64 {
                 k = k + 1;
             }
             if i >= CK_NTERMS {
+                fail(K_LIMIT, 0);
+            }
+            if first >= CK_NTERMS || i >= CK_NTERMS {
                 fail(K_LIMIT, 0);
             }
             if ck_tty[first] != ck_tty[i] {
@@ -4706,7 +4907,10 @@ fn check_op(o: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < op_np[o] fuel MAX_PARAMS {
+    while i < op_np[o] && i < MAX_PARAMS fuel MAX_PARAMS {
+        if o >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
         let ty = pa_ty[op_p0[o] + i];
         if ty != 1 && ty != 4 {
             ck_tid[ck_nt] = i;
@@ -4717,7 +4921,10 @@ fn check_op(o: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < op_nt[o] fuel MAX_TERMS {
+    while i < op_nt[o] && i < MAX_TERMS fuel MAX_TERMS {
+        if o >= MAX_OPS {
+            fail(K_LIMIT, 0);
+        }
         let k = tm_k[op_t0[o] + i];
         ck_tid[ck_nt] = MAX_PARAMS + i;
         ck_tty[ck_nt] = key_ty(k);

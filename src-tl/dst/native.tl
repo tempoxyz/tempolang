@@ -30,7 +30,7 @@ fn bytes_eq(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
         return 0;
     }
     let i = 0;
-    while i < e1 - s1 fuel 1048576 {
+    while i < e1 - s1 && i < 1048576 fuel 1048576 {
         if src[s1 + i] != src[s2 + i] {
             return 0;
         }
@@ -56,8 +56,11 @@ fn load_gen() -> u64 {
         dst_op_ns[op] = g_op_ns[op];
         dst_op_boff[op] = g_op_boff[op];
         let i = 0;
-        while i < g_op_ns[op] fuel DST_MAX_SLOTS {
+        while i < g_op_ns[op] && i < DST_MAX_SLOTS fuel DST_MAX_SLOTS {
             let k = op * DST_MAX_SLOTS + i;
+            if op >= MAX_OPS {
+                rt_fatal(2);
+            }
             let sl = g_all_slot[g_op_s0[op] + i];
             if k >= 4096 {
                 rt_fatal(2);
@@ -71,7 +74,7 @@ fn load_gen() -> u64 {
     }
     dst_n_lops = n_ops;
     let e = 0;
-    while e < g_n_errs fuel DST_MAX_ERRS {
+    while e < g_n_errs && e < DST_MAX_ERRS fuel DST_MAX_ERRS {
         dst_err_s[e] = g_err_s[e];
         dst_err_e[e] = g_err_e[e];
         e = e + 1;
@@ -152,7 +155,7 @@ fn native_run(op: u64) -> u64 {
     if op >= DST_MAX_OPS {
         rt_fatal(2);
     }
-    while i < dst_op_ns[op] fuel DST_MAX_SLOTS {
+    while i < dst_op_ns[op] && i < DST_MAX_SLOTS fuel DST_MAX_SLOTS {
         let k = op * DST_MAX_SLOTS + i;
         if k >= 4096 {
             rt_fatal(2);
@@ -166,7 +169,7 @@ fn native_run(op: u64) -> u64 {
     if op >= MAX_OPS {
         rt_fatal(2);
     }
-    while j < op_np[op] * 4 fuel 48 {
+    while j < op_np[op] * 4 && j < 48 fuel 48 {
         store64(dst_args + j * 8, limb[SL_ARG0 * 4 + j]);
         j = j + 1;
     }
@@ -192,7 +195,7 @@ fn native_fill(op: u64, rec: u64) -> u64 {
     if op >= DST_MAX_OPS {
         rt_fatal(2);
     }
-    while i < dst_op_ns[op] fuel DST_MAX_SLOTS {
+    while i < dst_op_ns[op] && i < DST_MAX_SLOTS fuel DST_MAX_SLOTS {
         let k = op * DST_MAX_SLOTS + i;
         if k >= 4096 {
             rt_fatal(2);
@@ -207,7 +210,7 @@ fn native_fill(op: u64, rec: u64) -> u64 {
     if op >= MAX_OPS {
         rt_fatal(2);
     }
-    while j < op_np[op] * 4 fuel 32 {
+    while j < op_np[op] * 4 && j < 32 fuel 32 {
         store64(ap + j * 8, limb[SL_ARG0 * 4 + j]);
         j = j + 1;
     }

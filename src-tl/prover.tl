@@ -318,6 +318,9 @@ fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
 fn p_insert(b: u64, n: u64) -> u64 {
     let h = p_hash(b);
     while p_hs[h] != 0 fuel HS {
+        if h >= HS {
+            rt_fatal(1);
+        }
         if p_row_eq(p_nl[p_hs[h] - 1], b) {
             return 0;
         }
@@ -527,6 +530,9 @@ fn p_set_aside(n: u64) -> u64 {
     u = 0;
     while u < p_nv fuel MAX_VARS {
         if p_keep[u] == 1 {
+            if j >= MAX_VARS || u >= MAX_VARS {
+                rt_fatal(1);
+            }
             p_col[j] = p_col[u];
             j = j + 1;
         }
@@ -579,7 +585,7 @@ fn p_infeasible(n: u64) -> u64 {
     }
     let nr = p_set_aside(k);
     r = 0;
-    while r < nr fuel MAX_ROWS {
+    while r < nr && r < MAX_ROWS fuel MAX_ROWS {
         p_cl[r] = r * p_lw;
         r = r + 1;
     }
@@ -597,7 +603,7 @@ fn p_infeasible(n: u64) -> u64 {
             let pos = 0;
             let neg = 0;
             r = 0;
-            while r < nr fuel MAX_ROWS {
+            while r < nr && r < MAX_ROWS fuel MAX_ROWS {
                 let s = p_cl[r] + 1 + v;
                 if i_is_neg(s) {
                     neg = neg + 1;
@@ -621,7 +627,7 @@ fn p_infeasible(n: u64) -> u64 {
         // current rows down.
         if top + (MAX_ROWS + 1) * p_lw > P_ROW + LW {
             r = 0;
-            while r < nr fuel MAX_ROWS {
+            while r < nr && r < MAX_ROWS fuel MAX_ROWS {
                 let d = r * p_lw;
                 if d != p_cl[r] {
                     p_copy_row(d, p_cl[r]);
@@ -633,19 +639,22 @@ fn p_infeasible(n: u64) -> u64 {
         }
         let nn = 0;
         r = 0;
-        while r < nr fuel MAX_ROWS {
+        while r < nr && r < MAX_ROWS fuel MAX_ROWS {
             if i_is_zero(p_cl[r] + 1 + v) {
+                if nn >= MAX_ROWS || r >= MAX_ROWS {
+                    rt_fatal(1);
+                }
                 p_nl[nn] = p_cl[r];
                 nn = nn + 1;
             }
             r = r + 1;
         }
         let p = 0;
-        while p < nr fuel MAX_ROWS {
+        while p < nr && p < MAX_ROWS fuel MAX_ROWS {
             let pb = p_cl[p];
             if i_is_pos(pb + 1 + v) {
                 let q = 0;
-                while q < nr fuel MAX_ROWS {
+                while q < nr && q < MAX_ROWS fuel MAX_ROWS {
                     let nb = p_cl[q];
                     if i_is_neg(nb + 1 + v) {
                         if p_combine(top, pb, nb, v) {
@@ -660,6 +669,9 @@ fn p_infeasible(n: u64) -> u64 {
                             if nn + ph_live_rows >= MAX_ROWS {
                                 return 0;
                             }
+                            if nn >= MAX_ROWS {
+                                rt_fatal(1);
+                            }
                             p_nl[nn] = top;
                             nn = nn + 1;
                             top = top + p_lw;
@@ -672,7 +684,7 @@ fn p_infeasible(n: u64) -> u64 {
         }
         p_clear_hs();
         r = 0;
-        while r < nn fuel MAX_ROWS {
+        while r < nn && r < MAX_ROWS fuel MAX_ROWS {
             p_cl[r] = p_nl[r];
             r = r + 1;
         }
