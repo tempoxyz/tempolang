@@ -302,7 +302,7 @@ fn rf_shortest() -> u64 {
 }
 
 @total fn rf_digit(i: u64) -> u64 {
-    return rj_b('0' + rf_dig[i & 31]);
+    return rj_b('0' + rf_dig[i & 31] % 10);
 }
 
 // The JSON number of u / d as serde_json writes the f64 (ryu's format64).
