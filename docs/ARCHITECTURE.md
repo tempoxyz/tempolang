@@ -1071,11 +1071,18 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `k6_adds` | table offsets from ec_naf digits, which ec_wnaf keeps below 2^(w+1) but no @range states |
 | `src-tl/crypto/secp256k1.tl` | `k6_shamir` | runs the JIT-generated Shamir loop through call2 and counts bails in an unbounded counter |
 | `src-tl/crypto/secp256k1.tl` | `ecb_ninv` | dispatches to JIT-generated code through call2 on k6n addresses |
+| `src-tl/crypto/secp256k1.tl` | `ecb_range` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecb_root` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecb_point` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecb_mul` | IFMA engine path: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecv_rec` | IFMA lane buffers and digit recoding: offsets and digit positions stay inside the ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 
 | `src-tl/crypto/secp256k1.tl` | `ecv_fill` | 8-byte stores at k6j_kv + KV_IZ..KV_IY rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8, entry i < EB_MAX from ec_recover_batch |
+| `src-tl/crypto/secp256k1.tl` | `ecv_gaddr` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_lane_put` | 8-byte stores into kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lane l < 8, slot j < 8; k6v slot a from ec_recover_batch's entries |
 | `src-tl/crypto/secp256k1.tl` | `ecv_lane_copy` | 8-byte loads and stores in kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lanes l, k < 8 |
-| `src-tl/crypto/secp256k1.tl` | `ecv_got` | 8-byte loads at k6j_kv + KV_BAD and KV_OW rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_lane_mul` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecv_got` | 8-byte loads at k6j_kv + KV_BADH and KV_OW rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8 |
 | `src-tl/crypto/secp256k1.tl` | `ecv_run` | runs the IFMA engine through call2 on k6j_kv and a group's address, counts lanes in unbounded counters |
 | `src-tl/crypto/secp256k1.tl` | `ecv_inv8n` | 8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8 |
 | `src-tl/crypto/secp256k1.tl` | `ecv_inv8p` | 8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8 |

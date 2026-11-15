@@ -2449,7 +2449,7 @@ fn kv_pmul3(d: u64, c: u64, k: u64) -> u64 {
 // zmm10..12 (a value below 2^155 in size, mod 2^156: limbs 0, 1 and a
 // signed top) -> its absolute value in rows 0..2 of [r8 + disp], all ones
 // in row 3's lanes where it was negative; lanes of 2^129 or more into the
-// KV_BAD row.
+// KV_BADH row.
 fn kv_split_out(disp: u64) -> u64 {
     xjz_vpsraq(20, 10, 52);
     kv_m52(10);
@@ -2481,9 +2481,9 @@ fn kv_split_out(disp: u64) -> u64 {
     }
     xjk_vmovdqu64_store_k(8, disp + 192, 29, 0);
     xjz_vpsrlq(20, 18, 25);
-    xjk_vmovdqu64_load(21, KJ_RDI, KV_BAD * KV_SL);
+    xjk_vmovdqu64_load(21, KJ_RDI, KV_BADH * KV_SL);
     xjz_vporq(21, 21, 20);
-    return xjk_vmovdqu64_store_k(KJ_RDI, KV_BAD * KV_SL, 21, 0);
+    return xjk_vmovdqu64_store_k(KJ_RDI, KV_BADH * KV_SL, 21, 0);
 }
 
 // split: the scalar k at [r9] (5 limbs, below 2^257) as r1 + r2 lambda
@@ -2658,7 +2658,7 @@ fn kv_recode(s: u64) -> u64 {
 // (u1 = -u1') by three Montgomery products, w = (1/r) 2^520 2^-260 first;
 // their halves (kv_gen_split; u1's negated by flipping their signs) and
 // every record (kv_recode). Lanes with a half of 2^129 or more are not 0
-// in the KV_BAD row (the caller sends them to the scalar code; never seen).
+// in the KV_BADH row (the caller sends them to the scalar code; never seen).
 fn kv_gen_prep() -> u64 {
     let off = xj_pos;
     kv_to52(kv_s(KV_RX), kv_s(KV_IX));
@@ -2667,7 +2667,7 @@ fn kv_gen_prep() -> u64 {
     kv_to52(kv_s(KV_SN), kv_s(KV_IS));
     kv_to52(kv_s(KV_RN), kv_s(KV_IR));
     kv_zero(0);
-    xjk_vmovdqu64_store_k(KJ_RDI, KV_BAD * KV_SL, 0, 0);
+    xjk_vmovdqu64_store_k(KJ_RDI, KV_BADH * KV_SL, 0, 0);
     kv_args(kv_s(KV_W), kv_s(KV_RN), kv_s(KV_R2S));
     kj_call(kv_off_nmul);
     kv_args(kv_s(KV_U2), kv_s(KV_SN), kv_s(KV_W));
@@ -2772,7 +2772,7 @@ fn kv_grp(s: u64) -> u64 {
     return kv_gd(KJ_RSI, s * KV_SL);
 }
 
-fn kv_prev(s: u64) -> u64 {
+fn kv_prevg(s: u64) -> u64 {
     return kv_gd(KJ_RSI, wsub(s * KV_SL, 8 * KV_SL));
 }
 
@@ -2807,10 +2807,10 @@ fn kv_gen_ninv_pre() -> u64 {
     let off = xj_pos;
     let top = kv_loop_up();
     kv_to52(kv_grp(1), kv_grp(0));
-    kv_args(kv_grp(2), kv_prev(2), kv_grp(1));
+    kv_args(kv_grp(2), kv_prevg(2), kv_grp(1));
     kj_call(kv_off_nmul);
     kv_next_up(top);
-    kv_outn(kv_s(KV_NI), kv_prev(2));
+    kv_outn(kv_s(KV_NI), kv_prevg(2));
     xjk_vzeroupper();
     xj_asm_ret();
     return off;
@@ -2825,7 +2825,7 @@ fn kv_gen_ninv_post() -> u64 {
     let t = kv_s(KV_T);
     kv_to52(u, kv_s(KV_NI));
     let top = kv_loop_down();
-    kv_args(t, u, kv_prev(2));
+    kv_args(t, u, kv_prevg(2));
     kj_call(kv_off_nmul);
     kv_outn(kv_grp(0), t);
     kv_args(u, u, kv_grp(1));
@@ -2840,9 +2840,9 @@ fn kv_gen_ninv_post() -> u64 {
 fn kv_gen_zinv_pre() -> u64 {
     let off = xj_pos;
     let top = kv_loop_up();
-    kv_mul(kv_grp(4), kv_prev(4), kv_grp(3));
+    kv_mul(kv_grp(4), kv_prevg(4), kv_grp(3));
     kv_next_up(top);
-    kv_out64(kv_s(KV_NI), kv_prev(4));
+    kv_out64(kv_s(KV_NI), kv_prevg(4));
     xjk_vzeroupper();
     xj_asm_ret();
     return off;
@@ -2860,7 +2860,7 @@ fn kv_gen_zinv_post() -> u64 {
     let t = kv_s(KV_T + 3);
     kv_to52(u, kv_s(KV_NI));
     let top = kv_loop_down();
-    kv_mul(zi, u, kv_prev(4));
+    kv_mul(zi, u, kv_prevg(4));
     kv_mul(u, u, kv_grp(3));
     kv_sqr(z2, zi);
     kv_mul(z3, z2, zi);

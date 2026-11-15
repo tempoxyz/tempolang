@@ -6142,7 +6142,7 @@ const KV_W = 341;       // (1/r) 2^260 mod n
 const KV_U2 = 342;      // s / r and z / r mod n (below 2n)
 const KV_U1 = 343;
 const KV_H = 344;       // stream s's half |h| at 344 + s (rows 0..2), row 3 its sign
-const KV_BAD = 348;     // row 0: lanes with a half of 2^129 or more
+const KV_BADH = 348;     // row 0: lanes with a half of 2^129 or more
 const KV_OW = 351;      // the result's Z as 64-bit words below p
 const KV_QX = 352;      // square root: x, then y and y^2 - x^3 - 7 (64-bit words)
 const KV_QY = 353;
@@ -6283,10 +6283,10 @@ fn ecv_lane_mul(g: u64, l: u64, i: u64) -> u64 {
 
 // 1 when lane l of the engine's last group is usable: its halves fit and
 // its Z is not 0.
-@trusted("8-byte loads at k6j_kv + KV_BAD and KV_OW rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8")
+@trusted("8-byte loads at k6j_kv + KV_BADH and KV_OW rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8")
 fn ecv_got(l: u64) -> u64 {
     let p = k6j_kv + 8 * l;
-    if load64(p + KV_BAD * KV_SL) != 0 {
+    if load64(p + KV_BADH * KV_SL) != 0 {
         return 0;
     }
     let z = 0;
