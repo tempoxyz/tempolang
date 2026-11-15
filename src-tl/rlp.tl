@@ -20,8 +20,8 @@
 // bytes written: rlp_put_hdr, rlp_put_bytes, rlp_put_uint_be, rlp_put_u64,
 // with helpers rlp_copy, rlp_be_len, rlp_wr_be, rlp_put_hdr_len; they are
 // @trusted, for callers without a span. Checked callers use the span writers
-// rlp_put_*_s(buf, cap, off, ...), which write the same bytes and halt with
-// 70 past cap (see "checked encoders over spans"). The node's
+// rlp_put_*_s(buf, cap, off, ...), which write the same bytes and halt (a trap) past
+// cap (see "checked encoders over spans"). The node's
 // stream encoder (enc_*, with fault injection) stays in src-tl/node/rlp.tl.
 
 const RLP_E_SHORT = 1;      // input too short
@@ -284,15 +284,21 @@ var rd_val: u64;
 // buf[0..cap) is the caller's output span. Each writer puts its item at
 // buf[off..] and returns the bytes written, the same bytes as the raw writer
 // of the same name without _s (tests/rlp_enc compares them); an item that
-// would end past cap halts with RLP_BAD (70, lib/mem.tl's MEM_BAD) before
+// would end past cap halts (rlp_bad: a trap, with rlp_bad_code RLP_BAD) before
 // it writes. src[0..n] is the caller's input, read through rlp_src8 and
 // rlp_copy.
 
 const RLP_BAD = 70;
 
-@trusted("halts the process with RLP_BAD") fn rlp_bad() -> u64 {
-    exit(RLP_BAD);
-    return 0;
+// The halt: records RLP_BAD and traps, as src-tl/spf/rt_core.tl's rt_fatal
+// does (the SPF core links this file and may not call exit, and the store
+// builds link no runtime).
+var rlp_bad_code: u64;
+
+@trusted("traps: it never returns") fn rlp_bad() -> u64 {
+    rlp_bad_code = RLP_BAD;
+    let z = 0;
+    return RLP_BAD / z;
 }
 
 // Byte i of a caller's input: src[0..n] is the caller's claim, as rlp_copy

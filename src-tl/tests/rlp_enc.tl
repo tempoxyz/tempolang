@@ -6,7 +6,7 @@
 // integers) and on random ones, each span writer given exactly the room its
 // item needs. Random nested lists are built both ways and must agree and
 // pass rlp_check. With an argument, a span writer given one byte too few
-// must halt with 70 (over1: an integer, over2: a string, over3: a header,
+// must halt: rlp_bad traps, 132 (over1: an integer, over2: a string, over3: a header,
 // over4: an integer at off == cap).
 // Prints "rlp_enc ok cases=N"; exit 1 on the first mismatch.
 
@@ -212,7 +212,7 @@ fn re_tree(seed: u64) -> u64 {
     return 0;
 }
 
-// A span writer given one byte too few: must halt with 70.
+// A span writer given one byte too few: must halt (rlp_bad traps).
 fn re_over(w: u64) -> u64 {
     let b = bufaddr(re_tb);
     if w == 1 {
