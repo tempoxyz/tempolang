@@ -24,14 +24,14 @@ var pc_fork: u64;
 var pc_h: [u64; 8];
 @range(140737488355328) var pc_blk: u64;
 
-@trusted("arena allocation of pc_out, pc_blk and the memo, once at exec_init; arena_alloc halts when the arena is full") fn pc_init() -> u64 {
+fn pc_init() -> u64 {
     if pc_ready == 1 {
         return 0;
     }
     pc_ready = 1;
-    pc_out = arena_alloc(PC_OUT_CAP);
-    pc_blk = arena_alloc(256);
-    pc_memo_buf = arena_alloc(PC_MEMO_CAP + 8);
+    pc_out = ex_alloc(PC_OUT_CAP);
+    pc_blk = ex_alloc(256);
+    pc_memo_buf = ex_alloc(PC_MEMO_CAP + 8);
     return 0;
 }
 
