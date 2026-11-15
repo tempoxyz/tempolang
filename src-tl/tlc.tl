@@ -164,7 +164,7 @@ fn tlc_is(a: u64, o: u64) -> u64 {
     return 0;
 }
 
-fn tlc_param(op: u64, k: u64) -> u64 {
+@total fn tlc_param(op: u64, k: u64) -> u64 {
     if op >= MAX_OPS {
         fail(K_LIMIT, 0);
     }
@@ -310,7 +310,7 @@ fn tlc_render(op: u64, id: u64) -> u64 {
     return 0;
 }
 
-fn tlc_stmt_text(s: u64) -> u64 {
+@total fn tlc_stmt_text(s: u64) -> u64 {
     if s >= MAX_STMTS {
         fail(K_LIMIT, 0);
     }
@@ -318,7 +318,7 @@ fn tlc_stmt_text(s: u64) -> u64 {
     return 0;
 }
 
-fn tlc_inv_text(i: u64) -> u64 {
+@total fn tlc_inv_text(i: u64) -> u64 {
     if i >= MAX_INVS {
         fail(K_LIMIT, 0);
     }
@@ -462,7 +462,7 @@ fn tlc_g(n: u64) -> u64 {
     return 0;
 }
 
-fn tlc_opq(op: u64) -> u64 {
+@total fn tlc_opq(op: u64) -> u64 {
     tlc_s(TS_OPQ);
     if op >= MAX_OPS {
         fail(K_LIMIT, 0);
@@ -471,7 +471,7 @@ fn tlc_opq(op: u64) -> u64 {
     return 0;
 }
 
-fn tlc_inv_named(inv: u64) -> u64 {
+@total fn tlc_inv_named(inv: u64) -> u64 {
     if inv >= MAX_INVS {
         fail(K_LIMIT, 0);
     }
@@ -846,7 +846,7 @@ fn tlc_listing() -> u64 {
 }
 
 // compile()'s refusal, as tempolang::x86::compile's Err.
-fn tlc_gen_refusal() -> u64 {
+@total fn tlc_gen_refusal() -> u64 {
     tlc_opq(g_fail_op);
     if g_fail == 1 {
         tlc_s(TS_GLINE);

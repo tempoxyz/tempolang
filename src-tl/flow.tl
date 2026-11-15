@@ -115,7 +115,7 @@ fn fl_eflush() -> u64 {
     return 0;
 }
 
-fn fl_zname(z: u64) -> u64 {
+@total fn fl_zname(z: u64) -> u64 {
     if z < 1 || z > MAX_ZONES {
         fail(K_LIMIT, 0);
     }
@@ -168,7 +168,7 @@ fn fl_end() -> u64 {
 }
 
 // The source of tokens a..b, in backquotes.
-fn fl_toks(a: u64, b: u64) -> u64 {
+@total fn fl_toks(a: u64, b: u64) -> u64 {
     put('`');
     if a >= MAX_TOKS || b >= MAX_TOKS {
         fail(K_LIMIT, 0);

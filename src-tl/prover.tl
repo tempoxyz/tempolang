@@ -114,7 +114,7 @@ var p_over: u64;
     return 0;
 }
 
-fn p_is_constant(b: u64) -> u64 {
+@total fn p_is_constant(b: u64) -> u64 {
     if b >= W_LIMBS / 8 {
         rt_fatal(1);
     }

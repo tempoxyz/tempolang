@@ -526,7 +526,7 @@ fn l_dec(d: u64, a: u64) -> u64 {
 
 // ---- diagnostics ----
 
-fn put_name(s: u64, e: u64) -> u64 {
+@total fn put_name(s: u64, e: u64) -> u64 {
     put_src(s, e);
     return 0;
 }
