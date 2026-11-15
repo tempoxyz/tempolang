@@ -47,6 +47,7 @@ document until it has them.
 | EEST v5.4.0 state tests in full (tests/evm/eest.sh, every state test at Cancun, Prague and Osaka) | 55,233/55,233: Cancun 16,847, Prague 18,869, Osaka 19,517 (the 60,309 once quoted has no run behind it) | [#274](https://github.com/tempoxyz/tempolang/pull/274) | (next docs change) | CI eest workflow: [43649009818](https://github.com/tempoxyz/tempolang/actions/runs/43649009818) |
 | secp256k1 recovery scalars: safegcd inversion (1/Z mod p, 1/r mod n) and exact 64-bit GLV split | inversion 1.5 us vs 3.6-4.1 us, split 0.3-0.5 us vs 1.6-2.4 us (two of each per recovery); ecrecover A/B best 15.7k vs 14.8k /s (shared Hand, nice 15, noisy) | #283 | (next docs change) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | #283 | (next docs change) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
+| In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | (next docs change) | Hand: tests/node/par/run.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -2073,6 +2074,108 @@ map; scripts/prof.sh attach <pid> <perf.data> <s> samples a running one).
 The BLS and secp256k1 kernels use rbp as a register, so their samples carry
 no callers (keccak's and sha256's do); tests/crypto/x86/run.sh
 checks that a built function's map line covers its address.
+
+### In-block parallel execution
+
+With TL_PAR=<n> (1 to 16 workers) the node's import (node/import.tl)
+run a block of at least TL_PAR_MIN transactions (default 128) through
+speculative workers and an in-order committer (src-tl/node/import.tl
+imp_px_*, src-tl/node/handler.tl exec_par_*, the recorder in
+src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
+
+- After the block's pre-execution the import forks n workers, which see the
+  state before the first transaction. Worker w takes transactions w, w + n,
+  ..., recovers each sender and executes it, recording every node read
+  (account fields, storage slots, code) with the value it saw and every
+  write into its region of a shared mapping, then marks the transaction's
+  header.
+- The committer takes the transactions in order. A record whose reads all
+  still equal the committer's node state is replayed: its writes, receipt
+  and gas applied as if executed. Anything else (a read that changed, a
+  worker that died, a record that ran out of room) is executed again on the
+  committer exactly as the sequential import does. The node state, receipts,
+  state roots and the order of writes are therefore the sequential ones.
+- Commutative balance updates: fee-token debits and credits, the fee
+  manager's collected fees and TIP-20 transfer balances are recorded as
+  deltas with the smallest balance the transaction needed (a delta window)
+  rather than as a read of the exact balance, so many transactions paying
+  fees into the same fee manager slot, or into the same recipient, do not
+  conflict: the committer accepts the record while the current balance
+  covers the need and adds the delta.
+- Only written keys are checked: from the fork on the committer notes, by
+  key hash, every node write it makes (replays, its own reruns, system
+  transactions: exec/tempo.tl px_wnote at the write-back seam and in the
+  replay), split into account fields, config commitment, any slot of the
+  account, one slot and destruction. A record's read of a key no note
+  covers still answers what the worker saw, so it is skipped; a hash
+  collision only adds a check. A worker writes an account back only when
+  the transaction changed it, so token contracts whose storage every
+  transfer touches are not "written" accounts.
+- Delta-window slots the committer replays (the fee manager's collected
+  fees, a shared recipient) stay in a 16-entry table and reach the node
+  once, before exec next runs on the committer or the block ends
+  (exec_par_sync), instead of a read and a write per record.
+- The summary gains par_blocks, par_rep (records replayed), par_run
+  (transactions the committer ran itself), par_wait_us, par_commit_us and
+  par_local_us, the split timers par_wr, par_wx, par_cr and par_cw
+  (below), and par_skip / par_chk (record reads skipped / checked).
+  TL_PAR_CANARY=1 replays every record without checking its reads;
+  TL_PAR_CANARY=2 prints why a record was refused; TL_PAR_CANARY=3 checks
+  every read (no skipping).
+
+tests/node/par/run.sh (CI, node group) imports the mixed devnet run
+(tests/node/val_full/mix.txt.gz, 1201 blocks) sequentially and with TL_PAR=2
+and 3, TL_PAR_MIN=1: every blk line is identical and all_ok=1201
+(par_rep=515, par_run=213, par_skip>0); the canary breaks the chain at block 87, so the
+read checks are what keeps it correct; tests/node/run.sh passes under TL_PAR.
+
+Speed (4,096 TIP-20 transfers from distinct senders in one 127.9 Mgas block
+of a tempo v1.18.3 dev chain, block 749 of a 750-block capture, timed by the
+follower including sender recovery and the state root; loaded 5-core Hand,
+noisy): sequential 660-715 ms, TL_PAR=3 359 ms with every record replayed
+(par_run=0; 1,560 were rerun before the fee check window); a quieter
+rerun gave sequential 444-477 ms, TL_PAR=2 353, 3 295-339, 4 234-260 ms.
+With only that block in parallel (TL_PAR_MIN=4000) the summary's worker
+timers (par_wr sender recovery, par_wx recorded execution, summed over the
+transactions) give 65 and 75 us per transaction on one worker, and the
+committer's (par_cr checking reads, par_cw applying writes) about 18 and 7
+us per record: with 8 or more workers the committer's ~100 ms is the
+limit. Skipping unwritten keys and deferring the delta-window slots cut
+the reads checked per record on block 749 from 80 to 3 (par_skip 315,394,
+par_chk 12,286) and the committer's time at TL_PAR=4 from 238 ms to 102
+ms (same build, TL_PAR_CANARY=3 vs default, back to back on a Hand at
+load 11).
+
+Sender affinity (TL_PAR_AFF=1, the default) keeps a sender's chain of
+transactions in one worker. The workers first recover the senders still
+due (worker w takes txs w, w + n, ...; a built block's senders come
+hinted from the selection), wait until every tx's sender is known, then
+each computes the same assignment: a sender's txs go to the worker its
+first tx went to, and a new sender goes to the worker with the fewest txs
+so far. Each worker runs its own txs in order and keeps their writes in its
+own state (exec_par_keep), so the second tx of a sender reads the nonce
+and balance the first one wrote. The committer still takes every record
+in block order and checks it, so the block is the sequential one. A
+worker whose write the committer did not take as recorded (a rerun, or a
+tx the builder left out) no longer matches the committer's state, so its
+later records get every read checked (exec_par_full, counted in par_div).
+A worker that finished its own txs exits; only a worker that stops short
+(a signal or an exit code), or all of them exiting, sends the remaining
+txs to the committer. On the 750-block capture at TL_PAR=2, the
+transactions the committer ran itself went from 30,741 (round robin,
+TL_PAR_AFF=0) to 8,043, and the records replayed from 8,226 to 30,924,
+with every blk line identical to the sequential run (all_ok=751; loaded
+Hand, no timings claimed).
+
+Building runs in parallel too (TL_PAR_BUILD=1, the default with TL_PAR).
+node_propose's build (imp_build) uses the same workers and committer. The
+committer leaves out exactly what sequential building leaves out: a tx
+that fails, the cut at the deadline or the gas limit, and subblock txs.
+tests/node/par/run.sh also runs the voter driver (tests/node/val_full)
+with TL_PAR=2 and 3: every proposal over the t15 run and the mixed devnet
+run is the same block byte for byte as built sequentially
+(propose_match=285 txblock_match=216, propose_match=900
+txblock_match=383), with par_rep>0.
 
 ## Mixed devnet
 

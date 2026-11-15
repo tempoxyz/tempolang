@@ -660,6 +660,7 @@ fn main() -> u64 {
     kv(51, vt_n_build_basefee);
     kv(52, st_jmax);
     kv(53, vt_n_rcw_hit);
+    imp_px_summary();            // with TL_PAR only
     put('\n');
     put('b'); put('e'); put('n'); put('c'); put('h'); put(' '); put('l'); put('a'); put('g'); put('=');
     put_num(lag);

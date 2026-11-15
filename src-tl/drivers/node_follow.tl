@@ -389,6 +389,7 @@ fn summary() -> u64 {
             kv2(26, rwp_fork_max / 1000);
         }
     }
+    imp_px_summary();
     put('\n');
     flush();
     return 0;
