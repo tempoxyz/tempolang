@@ -111,7 +111,7 @@ var sx_nser: u64;
     return 0;
 }
 
-@trusted("arena allocation of the six dirty lists on first use; arena_alloc traps when full") fn sx_dl_on() -> u64 {
+fn sx_dl_on() -> u64 {
     if sx_lists == 1 {
         return 0;
     }
@@ -204,7 +204,7 @@ var sx_nser: u64;
 }
 
 // In-place heapsort of n u64 at p (ascending).
-@trusted("raw heap sift over the n u64 cells at p, indices below n") fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
+fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
     let r = s;
     while 2 * r + 1 < n fuel 64 {
         let c = 2 * r + 1;
@@ -223,7 +223,7 @@ var sx_nser: u64;
     return 0;
 }
 
-@trusted("raw in-place heap sort of the n u64 cells at p") fn sx_sort(p: u64, n: u64) -> u64 {
+fn sx_sort(p: u64, n: u64) -> u64 {
     if n < 2 {
         return 0;
     }
@@ -526,25 +526,6 @@ fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
     return sx_sfind_s(i, k, create);
 }
 
-// Hooks out of state.tl: the node's lazy loads (tempo.tl) and the state
-// trace (trace.tl) are not checked yet, so checked code reaches them only
-// through these @trusted forwarders.
-@trusted("hook: tempo.tl lazy-loads slot entry e from the node state") fn sx_h_miss_slot(e: u64) -> u64 {
-    return tp_miss_slot(e);
-}
-
-@trusted("hook: tempo.tl retries a failed soft load of slot entry e") fn sx_h_hit_slot(e: u64) -> u64 {
-    return tp_hit_slot(e);
-}
-
-@trusted("hook: trace.tl snapshots the state before a tx") fn sx_h_tr_pre() -> u64 {
-    return tr_state_pre();
-}
-
-@trusted("hook: trace.tl reports the state after a tx") fn sx_h_tr_post() -> u64 {
-    return tr_state_post();
-}
-
 fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
     let h0 = sx_shash_of(i, k) & SX_SMASK;
     let p = 0;
@@ -569,7 +550,7 @@ fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
             sx_ef_set(n, 14, h);
             sx_ef_set(n, 15, 0);
             sx_sh_set(h, n + 1);
-            sx_h_miss_slot(n);   // tempo.tl: lazy load from the node state
+            tp_miss_slot(n);     // tempo.tl: lazy load from the node state
             if i < SX_MAXA && sx_cmask[i] == 1 {
                 sx_mask_ent(n);
             }
@@ -579,7 +560,7 @@ fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
             rt_fatal(95); return 0;
         }
         if sx_ef(e - 1, 0) == i && sx_weq((sx_sto + SX_SE * (e - 1)) + 8, k) {
-            sx_h_hit_slot(e - 1); // tempo.tl: retry a failed soft load
+            tp_hit_slot(e - 1);  // tempo.tl: retry a failed soft load
             return e;
         }
         p = p + 1;
@@ -1100,19 +1081,15 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
 }
 
 // End of a transaction: self-destructed accounts and touched empty ones go.
-@trusted("raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates") @pre(q < SX_MAXA) fn sx_dla_at(q: u64) -> u64 {
-    return load64(sx_dla + 8 * q);
-}
-
 fn sx_tx_end() -> u64 {
     if tr_on == 1 {
-        sx_h_tr_pre();               // trace.tl
+        tr_state_pre();              // trace.tl
     }
     if sx_lists == 1 && sx_dfull == 0 {
         let q = 0;
-        while q < sx_dln && q < SX_MAXA fuel SX_MAXA {
-            let x = sx_dla_at(q);
-            if x < SX_MAXA && sx_live[x] == 1 {
+        while q < sx_dln fuel SX_MAXA {
+            let x = load64(sx_dla + 8 * q);
+            if sx_live[x] == 1 {
                 if sx_dead[x] == 1 {
                     sx_delete(x);
                 } else if sx_touch[x] == 1 && sx_empty(x) {
@@ -1124,7 +1101,7 @@ fn sx_tx_end() -> u64 {
         sx_tclear();
         jr_n = 0;
         if tr_on == 1 {
-            sx_h_tr_post();
+            tr_state_post();
         }
         return 0;
     }
@@ -1155,7 +1132,8 @@ fn sx_tx_end() -> u64 {
     sx_tclear();
     jr_n = 0;
     if tr_on == 1 {
-        sx_h_tr_post();
+        tr_state_post();
     }
     return 0;
 }
+@legacy;
