@@ -910,6 +910,9 @@ fn sfh_oldest() -> u64 {
 const SF_WS_A = 144;
 const SF_WS_S = 96;
 const SF_WS_NONE = 18446744073709551615;
+// 1: ovl_dump carries a changed code hash without its code, for a reader
+// that never runs code (drivers/node_build.tl's pipelined selector).
+var sf_ws_code: u64;
 
 // Overlay d32's write set at out (cap bytes): its length, SF_WS_NONE when it
 // does not fit or carries a code change.
@@ -925,7 +928,7 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
         let r = sf_pool + SF_REC * (sf_ov_rs[i] + k);
         let e = load64(r + 8);
         if load64(r) == 1 {
-            if w + SF_WS_A > cap || st_eq(r + 64, r + 176, 32) == 0 {
+            if w + SF_WS_A > cap || (sf_ws_code == 0 && st_eq(r + 64, r + 176, 32) == 0) {
                 return SF_WS_NONE;
             }
             let p = out + w;

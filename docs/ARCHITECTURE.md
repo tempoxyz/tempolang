@@ -90,6 +90,7 @@ document until it has them.
 | Compiler checks: range facts, capacity guards and autototal over src-tl/tlc.files; x86.tl, u256.tl and tl0c/effects.tl fully checked (scripts/autototal.sh, scripts/meter.sh) | compiler trap sites proven 29.4% -> 71.8% (unproven 3,635 of 12,882); checked compiler functions 524 of 1,166 (523 @total, from 65); src-tl 27,584 of 250,740 function lines checked (11.0%, from 21,057, 8.5%); seed fixed point byte-identical | [#336](https://github.com/tempoxyz/tempolang/pull/336) | [302bf48f](https://github.com/tempoxyz/tempolang/commit/302bf48fdefb06e2720633ed544a41bd747f1852) | Hand: scripts/bootstrap.sh; scripts/meter.sh --check; scripts/autototal.sh src-tl/tlc.files |
 | Offline block builder (scripts/node-build/bench.sh: pre-signed TIP-20 transfers, 20,000 every 500 ms block, every state root checked by a follower import) | 4 cores (3 recovery workers) 14,200 -> 23,954 tx/s; 2 cores 12,980 -> 21,726; 1 core 8,085 -> 10,434 (shared Hand, nice 15, 6 blocks, medians of 3 interleaved rounds against main) | [#388](https://github.com/tempoxyz/tempolang/pull/388) | (next docs change) | Hand: scripts/node-build/bench.sh with TASKSET 0 / 0-1 / 0-3 and RCW 0 / 1 / 3, main and the branch interleaved |
 | Offline builder: the state root kept across a block's seal and commit, recovery workers classify non-0x76 arrivals, bench PAR (TL_PAR build execution) | 2 cores (1 recovery worker) 25,778 -> 31,583 tx/s (+23%, select 140k -> 206k tx/s); 4 cores (3 workers, PAR 3) 21,663 -> 22,754; 1 core 12,013 -> 12,482; projected about 53k tx/s at 16 cores, not 100k (Offline block builder bench) | [#418](https://github.com/tempoxyz/tempolang/pull/418) | (next docs change) | Hand: scripts/node-build/bench.sh stages, main and the branch interleaved (3 rounds, medians, load 4 to 9); CHECK=1 follower import all_ok=1 over 8 blocks with PAR 2 and 3, and main's validator imports the branch's chain |
+| Pipelined offline builder (bench.sh PIPE=1/2): the selection in its own process while the executor builds, conflict groups for the TL_PAR workers; the sharded commit's write buffer emptied correctly; 256 MB TL_PAR record regions | 4 cores 31,625 -> 36,710 tx/s (+16%; main sequential with 3 recovery workers, main PAR 3 30,370; the branch PIPE=1 with 2); 1 core 16,436 -> 16,866 (PIPE=0); 2 cores pipelined 24,003 against 32,946 (three processes on two cores); projected about 75k tx/s at 16 cores, executor-bound at 13 us a transfer (Pipelined building) | [#432](https://github.com/tempoxyz/tempolang/pull/432) | (next docs change) | Hand: bench.sh, main and the branch interleaved (3 rounds, medians, load 2 to 3.7); CHECK=1 all_ok=1 over 8 blocks of 160,000 transfers pipelined with PAR 2 (4 cores), PIPE=1 (2 cores) and sequential |
 | Networking fully checked: no `@legacy;` file left in src-tl/net (dpeers, peers, devp2p, rlpx, rlpx_dial, ecies and snappy drop it; p2p_fetch calls sock, forkid, devp2p and rlpx without trusted wrappers) | net 9,136 of 9,574 function lines (95.4%, from 5,109, 59.7%), 438 `@trusted` (4.6%), 0 legacy; src-tl 40,479 of 255,112 (15.9%, from 36,452, 14.3%); tests/net/interop.sh against commonware 2026.10.0 all ok | [#404](https://github.com/tempoxyz/tempolang/pull/404) | [d565f675](https://github.com/tempoxyz/tempolang/commit/d565f67522e87750d516377025e9c5c28e5ae29c) | CI on that commit: core job, `scripts/meter.sh --check`; tests net_* (14), sx_validator, sync_bench, tests/node/check0 (validator violations 0); Hand: tests/net/interop.sh |
 | Node functions @total, third pass: per-site fixes in functions with one to three unproven sites (the arena and mmap first-use initializers call node/hex.tl two @trusted allocation helpers, stats counters use wadd, offset loops get fuel at their bound), then the infer0/@total fixpoint over the validator and follower builds | node 2,776 of 57,868 function lines checked (4.8%, from 2,363, 4.1%), 41 more @total functions, 74 @trusted (from 68) | [#401](https://github.com/tempoxyz/tempolang/pull/401) | [bd94e1c4](https://github.com/tempoxyz/tempolang/commit/bd94e1c46f471b5369834509fb03f64265c70f7e) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass; check0 on the validator build alloc_in_run 0, violations unchanged (89) |
 | Node functions @total, fourth pass: one-site arithmetic rewritten to the same values in forms the checker proves (guard splits for `n - 4 - size` and the input-cost rounding, `wsub`/`wadd` where the guards already rule out a wrap in px_dsub, px_dadd and hex4, a masked `store8`, parity by equality), px_dsub and px_dadd declare their 32-byte operand and 64-byte scratch spans | node 2,937 of 57,881 function lines checked (5.1%, from 2,776, 4.8%), 10 more @total functions (zv_bhead, imp_lg_parity, imp_static_call, imp_tip20_payment, np_input_cost, px_dsub, px_dadd, hex4, hex16, vg_wall), 74 @trusted (unchanged) | [#419](https://github.com/tempoxyz/tempolang/pull/419) | [fd1d17a2](https://github.com/tempoxyz/tempolang/commit/fd1d17a273f70e642b6f9d1ae501b83ebb6ab2e0) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass with the seed |
@@ -3497,6 +3498,87 @@ projection at 16 cores is about 19 us a transfer, 53k tx/s, about half of
 committer's replay, the state root, seal and finalization, each 1.6 to
 6.2 us: 100k tx/s needs them under 10 us together, or the next block's
 selection and seal pipelined against this block's execution.
+
+#### Pipelined building
+
+PIPE=1 runs the selection in its own process (drivers/node_build.tl
+nbp_selector, forked once the input is read) while the driver's process,
+the executor, builds. The selector owns the mempool, the recovery workers,
+the classification and the selection (propose.tl pr_pipe_select); the
+executor owns the state, the chain and the build (pr_pipe_build: the
+execution, the roots and the seal of a given selection, as pr_spec builds a
+streamed one, then node_finalized). They share one mapping with two rings
+of four slots. The selector writes each selection (every transaction's
+bytes, sender and conflict group) to a selection slot and runs at most two
+blocks ahead; the executor fills those bytes and senders straight into its
+own mempool slots (no hashing, no recovery) and builds, then writes to a
+result slot what the block included and the block's write set
+(state_full.tl ovl_dump, with sf_ws_code: code hashes carried without
+code, since the selector never runs code). The selector applies the write
+set to its copy of the state (ovl_load, then state_par_settle: no tries,
+no roots) before the lane nonces it reads next. Meanwhile it selects the
+next block on the state it has: the entries of blocks not confirmed yet
+stay in its mempool marked in flight (pr_fly), a lane's nonce is read past
+its entries in flight (pr_lres), they are never taken again or dropped as
+stale, and a result clears the marks (included entries dropped, struck
+ones struck, cut ones back). The arrivals of the block after the next are
+fed right after each selection is sent, so the recovery workers recover
+them while the executor builds, as in the sequential loop. total_us is the
+executor's time from the selector's first selection to the last block's
+finalization; the RESULT line adds the executor's wait for selections
+(e_wait_us), the selector's idle and busy time and its stages (admit,
+select, apply_tx_s for the write sets).
+
+PIPE=2 also chooses conflict groups at selection (nbp_groups): each
+transaction's sender and, for a type-2 transfer(address,uint256) call, its
+recipient are nodes of a union-find, a transaction joins its sender's and
+recipient's groups unless the group would pass 1/64 of the block (a
+recipient is a TIP-20 balance the workers already treat as a delta
+window, #383, so a giant group of a dense block is never needed), and the
+executor's TL_PAR workers assign each group whole (import.tl imp_px_gid,
+taken by imp_execute1 for the hinted block only) instead of each sender.
+
+Two TL_PAR faults showed on the 20,000-transfer builds. The sharded
+commit's write buffer (handler.tl px_bw, TL_PAR_SHARD=2 and 3) emptied its
+hash table through its entries in insertion order, and a cleared slot
+ended the probe of a later entry, which stayed: past 32,768 buffered writes
+in a block the table filled and the probe trapped (the 4th block of the
+bench); it now clears the last entry first. And a worker's record region
+(PX_WREG, 64 MB) held about 10,000 transfer records (6 KB each, every read
+recorded), so at PAR 2 the last 3,000 or so of each worker's 10,000 ran
+again on the committer (par_run 9,727 over 6 blocks); the regions are 256
+MB (MAP_NORESERVE: only what is written is backed), and par_run is 0.
+
+On the shared 5-core Hand (main and the branch interleaved, 3 rounds,
+medians, load 2 to 3.7, 6 blocks of 20,000 to 22,199 transfers): 4 cores
+pipelined (executor, selector, 2 recovery workers) 36,710 tx/s against
+main's 31,625 (3 recovery workers; with PAR 3, 30,370): +16%, per round
+41,766 / 35,267 / 36,710 against 36,181 / 31,625 / 31,115. 1 core
+(PIPE=0) 16,866 against 16,436. Pipelined on 2 cores the three processes
+share two cores: 24,003 against 32,946, so it stays off by default.
+Pipelined with TL_PAR on these cores (executor, selector, 2 recovery
+workers and 2 TL_PAR workers on 4 cores: 26,487; on 5: 24,988) loses to
+the pipeline alone: six processes on four or five cores, each worker
+spending 39 us of CPU a transfer (perf, uncontended; 48 to 64 us of wall
+time a transfer under this load) against the executor's 18 us.
+
+Per transfer on the executor, pipelined and sequential (4 cores): exec
+18 to 20 us, root 2.3, seal 1.4, fin 0.8 (no mempool hashing there: the
+selector drops what a block included by slot), the write set 0.2, filling
+the selection 0.02, the rest 1.1; the selector: select 3.5 to 6 us (more
+when the recovery workers fall behind and it recovers senders itself:
+40,000 tx/s of recovery is 2.2 cores of secp256k1), applying the write set
+1.1 to 1.4, admit 0.7, the groups 0.3. With TL_PAR the executor's serial
+part is the committer (par_ser_us 5.5 us a transfer with the sharded
+commit, 6.0 without), root 2.7, seal 2.3, fin 0.9, the write set 0.2 and
+the rest 1.4: 13 us, about 75k tx/s at 16 cores provided the other cores
+keep up (at 75k tx/s: recovery 4.1 cores, TL_PAR workers 2.9, the
+selector 0.5). That is 40% past #418's 53k projection and still short of
+100k: the next steps are the committer at 2 to 3 us (records of
+conflict-free groups trusted without the read pass) and the root and seal
+of block n run while block n + 1 executes, which takes the executor to
+about 8 us. The projection wants a box: 1, 8, 16 and 48 cores, main
+against the branch.
 
 ### In-block parallel execution
 

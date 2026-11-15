@@ -1800,7 +1800,7 @@ fn imp_execute(blk: u64) -> u64 {
 // Per tx header (PX_HDR bytes): state (0 pending, 1 record, 2 run here,
 // 3 sender failed), record offset, record length, sender recovered, sender.
 const PX_HDR = 72;
-const PX_WREG = 67108864;
+const PX_WREG = 268435456;
 const PX_MAXW = 16;
 const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
 var imp_px_w: u64;          // workers (0: off)
@@ -1865,6 +1865,15 @@ var imp_px_bad: u64;        // committer: a worker of this block stopped short
 var imp_px_ndiv: u64;       // workers that left (summed over blocks)
 var imp_px_ht: u64;         // worker: sender table of the assignment
 var imp_px_cnt: [u64; 16];  // worker: txs assigned per worker
+// Conflict groups a pipelined selector chose (drivers/node_build.tl): the
+// caller sets imp_px_gid (per tx of the next block, the index of its
+// group's first tx) and imp_px_gn to the block's length; imp_execute1
+// takes them for that block only (imp_px_gok), and the workers' assignment
+// then sends each group whole to one worker instead of each sender.
+var imp_px_gid: u64;        // IMP_MAX_TX x 8
+var imp_px_gn: u64;
+var imp_px_gok: u64;
+var imp_px_wk: u64;         // worker: each tx's worker (IMP_MAX_TX x 8)
 var imp_px_lbl2: [u8; 16] = " par_div=";
 var imp_px_lbl3: [u8; 16] = " par_fast=";
 // Sharded commit (imp_px_shard): once every worker ran its txs, each lists
@@ -2120,6 +2129,8 @@ fn imp_px_init() -> u64 {
         w = PX_MAXW;
     }
     imp_px_need = arena_alloc(IMP_MAX_TX);
+    imp_px_gid = arena_alloc(8 * IMP_MAX_TX);
+    imp_px_wk = arena_alloc(8 * IMP_MAX_TX);
     if w == 0 {
         return 0;
     }
@@ -2149,6 +2160,24 @@ fn imp_px_init() -> u64 {
 // it, in order): the worker of the sender's first tx, else the one with
 // the fewest txs so far (the lowest index among equals).
 fn imp_px_assign(k: u64) -> u64 {
+    if imp_px_gok == 1 {
+        let g = load64(imp_px_gid + 8 * k);
+        let gw = 0;
+        if g < k {
+            gw = load64(imp_px_wk + 8 * g);
+        } else {
+            let v = 1;
+            while v < imp_px_w fuel PX_MAXW {
+                if imp_px_cnt[v] < imp_px_cnt[gw] {
+                    gw = v;
+                }
+                v = v + 1;
+            }
+        }
+        store64(imp_px_wk + 8 * k, gw);
+        imp_px_cnt[gw] = imp_px_cnt[gw] + 1;
+        return gw;
+    }
     let s = imp_senders + k * 32;
     let x = wmul(load64(s) ^ load64(s + 8) ^ load64(s + 12), 11400714819323198485);
     let i = x >> 47;
@@ -2904,6 +2933,11 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if hinted == 1 && imp_hx_n == n {
         hx = 1;
     }
+    imp_px_gok = 0;
+    if hinted == 1 && imp_px_gn == n && imp_px_gid != 0 {
+        imp_px_gok = 1;
+    }
+    imp_px_gn = 0;
     imp_hint_n = 0;
     imp_hx_n = 0;
     imp_kept_n = 0;
