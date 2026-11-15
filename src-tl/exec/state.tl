@@ -92,35 +92,35 @@ var sx_nlm: u64;
 @range(65536) var sx_nln: u64;
 var sx_nser: u64;
 
-@trusted("allocates the state tables from the arena, once") fn sx_init() -> u64 {
+fn sx_init() -> u64 {
     if sx_inited == 1 {
         return 0;
     }
     sx_inited = 1;
-    sx_addr = arena_alloc(32 * SX_MAXA);
-    sx_bal = arena_alloc(32 * SX_MAXA);
-    sx_ahash = arena_alloc(8 * (SX_AMASK + 1));
-    sx_sto = arena_alloc(SX_SE * SX_MAXS);
-    sx_shash = arena_alloc(8 * (SX_SMASK + 1));
-    sx_ts = arena_alloc(SX_TE * SX_MAXT);
-    sx_thash = arena_alloc(8 * (SX_TMASK + 1));
-    jr_w = arena_alloc(32 * SX_JMAX);
-    sx_heap = arena_alloc(SX_HEAP);
+    sx_addr = ex_alloc(32 * SX_MAXA);
+    sx_bal = ex_alloc(32 * SX_MAXA);
+    sx_ahash = ex_alloc(8 * (SX_AMASK + 1));
+    sx_sto = ex_alloc(SX_SE * SX_MAXS);
+    sx_shash = ex_alloc(8 * (SX_SMASK + 1));
+    sx_ts = ex_alloc(SX_TE * SX_MAXT);
+    sx_thash = ex_alloc(8 * (SX_TMASK + 1));
+    jr_w = ex_alloc(32 * SX_JMAX);
+    sx_heap = ex_alloc(SX_HEAP);
     sx_htop = 0;
-    sx_zero = arena_alloc(32);
+    sx_zero = ex_alloc(32);
     return 0;
 }
 
-@trusted("arena allocation of the six dirty lists on first use; arena_alloc traps when full") fn sx_dl_on() -> u64 {
+fn sx_dl_on() -> u64 {
     if sx_lists == 1 {
         return 0;
     }
-    sx_dla = arena_alloc(8 * SX_MAXA);
-    sx_dlam = arena_alloc(8 * SX_MAXA);
-    sx_dle = arena_alloc(8 * SX_MAXS);
-    sx_dlem = arena_alloc(8 * SX_MAXS);
-    sx_nl = arena_alloc(8 * SX_MAXA);
-    sx_nlm = arena_alloc(8 * SX_MAXA);
+    sx_dla = ex_alloc(8 * SX_MAXA);
+    sx_dlam = ex_alloc(8 * SX_MAXA);
+    sx_dle = ex_alloc(8 * SX_MAXS);
+    sx_dlem = ex_alloc(8 * SX_MAXS);
+    sx_nl = ex_alloc(8 * SX_MAXA);
+    sx_nlm = ex_alloc(8 * SX_MAXA);
     sx_dser = 1;
     sx_nser = 1;
     sx_dln = 0;
@@ -250,62 +250,68 @@ const SX_RSORT = 128;
 var sx_rs_tmp: u64;      // 1048576 words
 var sx_rs_cnt: u64;      // 1024 words
 
-@trusted("raw loads and stores of p[0..n] and the scratch (n <= 1048576 words) and counts (1024 words, digits below 1024); the destination of each word is its digit's count, below n") fn sx_rsort(p: u64, n: u64) -> u64 {
+@trusted("allocates the 1048576-word scratch and 1024-word counts once, then passes them with p[0..n], n <= 1048576") fn sx_rsort(p: u64, n: u64) -> u64 {
     if n > 1048576 {
         rt_fatal(95); return 0;
-    }
-    let i = 0;
-    while i < n fuel 1048576 {
-        if load64(p + 8 * i) >= 1048576 {
-            return 0;
-        }
-        i = i + 1;
     }
     if sx_rs_tmp == 0 {
         sx_rs_tmp = arena_alloc(8 * 1048576);
         sx_rs_cnt = arena_alloc(8 * 1024);
     }
-    let src = p;
-    let dst = sx_rs_tmp;
-    let sh = 0;
-    while sh < 20 fuel 2 {
-        let d = 0;
-        while d < 1024 fuel 1024 {
-            store64(sx_rs_cnt + 8 * d, 0);
-            d = d + 1;
-        }
-        i = 0;
-        while i < n fuel 1048576 {
-            let c = sx_rs_cnt + 8 * ((load64(src + 8 * i) >> sh) & 1023);
-            store64(c, load64(c) + 1);
-            i = i + 1;
-        }
-        let t = 0;
-        d = 0;
-        while d < 1024 fuel 1024 {
-            let c = load64(sx_rs_cnt + 8 * d);
-            store64(sx_rs_cnt + 8 * d, t);
-            t = t + c;
-            d = d + 1;
-        }
-        i = 0;
-        while i < n fuel 1048576 {
-            let v = load64(src + 8 * i);
-            let c = sx_rs_cnt + 8 * ((v >> sh) & 1023);
-            let at = load64(c);
-            if at >= n {
-                rt_fatal(95); return 0;
-            }
-            store64(dst + 8 * at, v);
-            store64(c, at + 1);
-            i = i + 1;
-        }
-        let x = src;
-        src = dst;
-        dst = x;
-        sh = sh + 10;
+    if sx_rs_pass(p, sx_rs_tmp, sx_rs_cnt, 8 * n, 0) != 0 {
+        return 0;
     }
+    sx_rs_pass(sx_rs_tmp, p, sx_rs_cnt, 8 * n, 10);
     return 1;
+}
+
+// One stable counting pass of the nb/8 words at src into dst on the 10-bit
+// digit at sh; the counts hold byte offsets, and each word's is below nb.
+// Returns 1, with dst untouched, when a word is 2^20 or more (more than two
+// 10-bit digits), else 0.
+@span(src, nb, dst, nb, cnt, 8192) @pre(nb <= 8388608 && sh <= 10) fn sx_rs_pass(src: u64, dst: u64, cnt: u64, nb: u64, sh: u64) -> u64 {
+    let d = 0;
+    while d < 1024 fuel 1024 {
+        store64(cnt + 8 * d, 0);
+        d = d + 1;
+    }
+    let o = 0;
+    while o < nb fuel 1048576 {
+        if nb - o < 8 {
+            break;
+        }
+        let w = load64(src + o);
+        if w >= 1048576 {
+            return 1;
+        }
+        let k = (w >> sh) & 1023;
+        store64(cnt + 8 * k, wadd(load64(cnt + 8 * k), 8));
+        o = o + 8;
+    }
+    let t = 0;
+    d = 0;
+    while d < 1024 fuel 1024 {
+        let c = load64(cnt + 8 * d);
+        store64(cnt + 8 * d, t);
+        t = wadd(t, c);
+        d = d + 1;
+    }
+    o = 0;
+    while o < nb fuel 1048576 {
+        if nb - o < 8 {
+            break;
+        }
+        let v = load64(src + o);
+        let k = (v >> sh) & 1023;
+        let at = load64(cnt + 8 * k);
+        if at >= nb || nb - at < 8 {
+            rt_fatal(95); return 0;
+        }
+        store64(dst + at, v);
+        store64(cnt + 8 * k, at + 8);
+        o = o + 8;
+    }
+    return 0;
 }
 
 fn sx_sort(p: u64, n: u64) -> u64 {
@@ -435,17 +441,8 @@ fn sx_sort(p: u64, n: u64) -> u64 {
     return a;
 }
 
-@trusted("raw byte copy: callers pass an n-byte source and destination") fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
-    let i = 0;
-    while i + 8 <= n fuel 1073741824 {
-        store64(d + i, load64(s + i));
-        i = i + 8;
-    }
-    while i < n fuel 8 {
-        store8(d + i, load8(s + i));
-        i = i + 1;
-    }
-    return 0;
+@trusted("passes its n-byte destination and source") fn sx_bytes_copy(d: u64, s: u64, n: u64) -> u64 {
+    return ex_copy_s(d, s, n);
 }
 
 // ---- accounts ----

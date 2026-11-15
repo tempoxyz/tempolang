@@ -801,6 +801,9 @@ fn pg_emit(h: u64) -> u64 {
     let n = load64(h);
     let i = 0;
     while i < n fuel 1048576 {
+        if len >= MAX_SRC {
+            rt_fatal(30);
+        }
         src[len] = load8(h + 8 + i);
         len = len + 1;
         i = i + 1;

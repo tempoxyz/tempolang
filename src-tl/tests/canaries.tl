@@ -151,7 +151,11 @@ fn cn_mutate(rec: u64) -> u64 {
     cn_to_src(0, cn_base, at);
     cn_to_src(at, rep, rl);
     cn_to_src(at + rl, cn_base + at + fl, cn_nbase - at - fl);
-    len = cn_nbase - fl + rl;
+    let nl = cn_nbase - fl + rl;
+    if nl > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
+    len = nl;
     return 0;
 }
 
@@ -364,7 +368,11 @@ fn cn_count(label: u64, caught: u64, total: u64, tail: u64) -> u64 {
 // tests/canaries.rs prints them.
 fn cn_base_check() -> u64 {
     cn_to_src(0, cn_base, cn_nbase);
-    len = cn_nbase;
+    let nb = cn_nbase;
+    if nb > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
+    len = nb;
     cn_run();
     let ok = cn_parse_out();
     if ok == 1 && cn_ndiag != 0 {
@@ -513,6 +521,9 @@ fn cn_ill_formed() -> u64 {
         let kind = cn_field(rec, 1);
         let kl = cn_strlen(kind);
         cn_to_src(0, s, sl);
+        if sl > MAX_SRC {
+            fail(K_LIMIT, 0);
+        }
         len = sl;
         cn_run();
         let good = 0;

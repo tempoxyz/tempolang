@@ -31,6 +31,6 @@ done
 HOOKS=$NH
 RPC="$RPC $S/node/rpc_trace_state.tl $S/node/rpc_trace.tl $S/node/rpc_trace_struct.tl $S/node/rpc_trace_parity.tl $S/node/rpc_trace_call.tl"
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
-  $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl $S/exec/par_ahead.tl \
+  $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl $S/exec/par_ahead.tl $S/node/fpx.tl \
   $S/node/follow.tl $SNAP $RPC ${DRIVER:-$S/drivers/node_follow.tl} -o "$OUTB" > /dev/null
 echo "built $OUTB"

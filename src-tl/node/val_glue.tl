@@ -1120,7 +1120,7 @@ fn vg_gossip_line() -> u64 {
 
 // Sends one channel 6 message to the gossip peers (the "G" lines): the
 // number of peers it was queued for.
-fn vg_gossip_send(p: u64, n: u64) -> u64 {
+@total fn vg_gossip_send(p: u64, n: u64) -> u64 {
     let k = 0;
     if vg_g_all == 1 {
         k = np_bcast(6, 0, p, n);

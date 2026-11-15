@@ -63,27 +63,30 @@ var ip_bad: u64;     // ip_utf8_seq: length of the maximal invalid prefix
 // 0 is None (checked arithmetic against max as it reads), else at most maxd
 // digits and then try_from (value <= max). The index past the number with
 // the value in ip_nv, or IP_FAIL.
-fn ip_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, allow0: u64, max: u64) -> u64 {
+// v never wraps: maxd caps the digits at 4, or v <= max <= 2^32 before each step.
+@span(p, l) fn ip_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, allow0: u64, max: u64) -> u64 {
     let st = i;
+    let nd = 0;                         // digits read: i - st
     let v = 0;
     while i < l fuel 16777216 {
         let d = ip_digit(load8(p + i), radix);
         if d == IP_FAIL {
             break;
         }
-        v = v * radix + d;
+        v = wadd(wmul(v, radix), d);
         i = i + 1;
-        if maxd != 0 && i - st > maxd {
+        nd = nd + 1;
+        if maxd != 0 && nd > maxd {
             return IP_FAIL;
         }
         if maxd == 0 && v > max {
             return IP_FAIL;
         }
     }
-    if i == st {
+    if nd == 0 {
         return IP_FAIL;
     }
-    if allow0 == 0 && i - st > 1 && load8(p + st) == 48 {
+    if allow0 == 0 && nd > 1 && st < l && load8(p + st) == 48 {
         return IP_FAIL;
     }
     if v > max {
@@ -419,7 +422,7 @@ fn ip_key_pre(dst: u64, kind: u64) -> u64 {
 // The length of the valid UTF-8 sequence at p[j] (j < l), or 0 when it is
 // invalid, with ip_bad the length of its maximal invalid prefix (Utf8Chunks:
 // the lead byte and the continuation bytes accepted before the failure).
-fn ip_utf8_seq(p: u64, j: u64, l: u64) -> u64 {
+@span(p, l) @pre(j < l) fn ip_utf8_seq(p: u64, j: u64, l: u64) -> u64 {
     let c = load8(p + j);
     if c < 0x80 {
         return 1;
@@ -449,9 +452,10 @@ fn ip_utf8_seq(p: u64, j: u64, l: u64) -> u64 {
         ip_bad = 1;
         return 0;
     }
+    let m = l - j;
     let i = 1;
     while i <= k fuel 3 {
-        if j + i >= l {
+        if i >= m {                     // j + i >= l
             ip_bad = i;
             return 0;
         }
@@ -459,7 +463,7 @@ fn ip_utf8_seq(p: u64, j: u64, l: u64) -> u64 {
             lo = 0x80;
             hi = 0xbf;
         }
-        let d = load8(p + j + i);
+        let d = load8(p + (j + i));
         if d < lo || d > hi {
             ip_bad = i;
             return 0;

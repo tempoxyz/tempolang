@@ -676,7 +676,7 @@ fn rfr_flush() -> u64 {
 // the request body p..p+n staged; 1 when the validator serves it instead.
 fn rfr_stage(p: u64, n: u64) -> u64 {
     if rfr_stg == 0 {
-        rfr_stg = mmap(RFR_MAXB * RFR_ES);
+        rfr_stg = nd_mmap(RFR_MAXB * RFR_ES);
     }
     rfr_ph = 1;
     rfr_ns = 0;

@@ -2239,6 +2239,8 @@ fn bj_jm() -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2255,6 +2257,8 @@ fn ct_fp_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_sqr(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2271,6 +2275,8 @@ fn ct_fp_sqr(d: u64, a: u64) -> u64 {
 
 // ct-public: d a b c e
 @slots(fe, d, a, b, c, e)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < NSLOT && a < NSLOT && b < NSLOT && c < NSLOT && e < NSLOT)
 fn ct_fp_mul2(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2287,6 +2293,8 @@ fn ct_fp_mul2(d: u64, a: u64, b: u64, c: u64, e: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_add(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2303,6 +2311,8 @@ fn ct_fp_add(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_sub(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2319,6 +2329,8 @@ fn ct_fp_sub(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fp_addnr(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2335,6 +2347,8 @@ fn ct_fp_addnr(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS2 && a < BFP_NS2 && b < BFP_NS2)
 fn ct_fp2_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2351,6 +2365,8 @@ fn ct_fp2_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS2 && a < BFP_NS2)
 fn ct_fp2_sqr(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2367,6 +2383,8 @@ fn ct_fp2_sqr(d: u64, a: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS6 && a < BFP_NS6 && b < BFP_NS6)
 fn ct_fp6_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2435,6 +2453,8 @@ fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
 
 // ct-public: d p q
 @slots(fe, d, p, q)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS3 && p < BFP_NS3 && q < BFP_NS3)
 fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2451,6 +2471,8 @@ fn ct_g1_add(d: u64, p: u64, q: u64) -> u64 {
 
 // ct-public: d p
 @slots(fe, d, p)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS3 && p < BFP_NS3)
 fn ct_g1_dbl(d: u64, p: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2467,6 +2489,8 @@ fn ct_g1_dbl(d: u64, p: u64) -> u64 {
 
 // ct-public: d p q
 @slots(fe, d, p, q)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS6 && p < BFP_NS6 && q < BFP_NS6)
 fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2483,6 +2507,8 @@ fn ct_g2_add(d: u64, p: u64, q: u64) -> u64 {
 
 // ct-public: d p
 @slots(fe, d, p)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS6 && p < BFP_NS6)
 fn ct_g2_dbl(d: u64, p: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2499,6 +2525,8 @@ fn ct_g2_dbl(d: u64, p: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_inv(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2532,6 +2560,8 @@ fn ct_fp_sqrt_cand(d: u64, a: u64) -> u64 {
 // fp_pow_pub (bls12381_fp.tl's fp_pow_pub_tl) for the three exponents with
 // generated chains: p - 2, (p + 1) / 4 and (p - 3) / 4.
 @slots(fe, d, a, e)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < NSLOT && a < NSLOT && e < NSLOT)
 fn fp_pow_pub(d: u64, a: u64, e: u64) -> u64 {
     if bj_on == 1 {
         if e == K_PM2 {
@@ -3052,6 +3082,8 @@ fn bj_gen_sm() -> u64 {
 // slot b), every entry read.
 // ct-public: d t b
 @slots(fe, d, t, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS3 && t < BFP_NS96 && b < NSLOT)
 fn ct_g1_lookup(d: u64, t: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -3069,6 +3101,8 @@ fn ct_g1_lookup(d: u64, t: u64, b: u64) -> u64 {
 // The same for the G2 table t (8 points).
 // ct-public: d t b
 @slots(fe, d, t, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS6 && t < BFP_NS96 && b < NSLOT)
 fn ct_g2_lookup(d: u64, t: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {

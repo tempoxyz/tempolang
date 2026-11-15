@@ -85,7 +85,7 @@ var mp_n_refuse: u64;             // refused: the ring was full of entries young
 
 // The table index a key starts its probe at (keys are hash bytes: their
 // low bits are as good as any).
-@pre(n >= 1) fn mp_home(k: u64, n: u64) -> u64 {
+@pre(n >= 1) @total fn mp_home(k: u64, n: u64) -> u64 {
     return (k ^ (k >> 29)) & (n - 1);
 }
 

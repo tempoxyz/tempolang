@@ -1919,6 +1919,7 @@ var imp_px_lbl3: [u8; 16] = " par_fast=";
 const PX_KLN = 1048576;
 const PX_KTB = 33558528;     // 64 + 16 * 2^21, page-rounded
 var imp_px_kmem: u64;
+var imp_px_ep: u64;          // the barrier's epoch when not 0 (node/fpx.tl's workers, which count no blocks)
 var imp_px_run0: u64;
 var imp_px_ndiv0: u64;
 var imp_px_nfast: u64;      // records replayed by the sharded commit
@@ -2237,7 +2238,7 @@ var imp_sq_k: [u64; 256];
 var imp_sq_p: [u64; 256];
 @capacity(256, drop) var imp_sqn: u64;
 
-fn imp_sq_resolve() -> u64 {
+@total fn imp_sq_resolve() -> u64 {
     if imp_sqn == 0 {
         return 0;
     }
@@ -2662,6 +2663,9 @@ fn imp_px_shard(w: u64, n: u64) -> u64 {
     }
     let nw = imp_px_w;
     let ep = imp_px_blocks + 1;          // the committer counts this block after the forks
+    if imp_px_ep != 0 {
+        ep = imp_px_ep;
+    }
     let lists = km + 4096;
     let tabs = lists + nw * 8 * PX_KLN;
     let lst = lists + w * 8 * PX_KLN;
@@ -2984,12 +2988,14 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     }
     st_q_turn();                 // the block's new slot entries go in a small table
     state_fork_skip(1);
+    exec_fork_wipe(1);
     imp_px_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         imp_pdeath(imp_px_ppid);
         imp_px_spawn(txs, n, env);
     }
+    exec_fork_wipe(0);
     if slt(pid, 0) == 0 {
         syscall6(109, pid, pid, 0, 0, 0, 0);    // setpgid, also done by worker 0 itself
         imp_px_pg = pid;

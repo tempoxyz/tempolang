@@ -12,6 +12,7 @@ const FLAGS = 16140901064495857664;
 
 // Sign of an Fp slot (Montgomery): 1 if its value > (p - 1) / 2.
 @slots(fe, a)
+@pre(a < NSLOT)
 fn fp_sign(a: u64) -> u64 {
     let t = T_CODEC + 15;
     ct_fp_from_mont(t, a);
@@ -19,6 +20,7 @@ fn fp_sign(a: u64) -> u64 {
 }
 
 @slots(fe, a)
+@pre(a < BFP_NS2)
 fn fp2_sign(a: u64) -> u64 {
     if ct_fp_is_zero(a + 1) == 1 {
         return fp_sign(a);
@@ -28,6 +30,7 @@ fn fp2_sign(a: u64) -> u64 {
 
 // Compress affine G1 point a (inf = 1 for infinity) into raw slot d.
 @slots(fe, d, a)
+@pre(d < NSLOT && a < BFP_NS2)
 fn g1_compress(d: u64, a: u64, inf: u64) -> u64 {
     if inf == 1 {
         fp_zero_raw(d);
@@ -43,6 +46,7 @@ fn g1_compress(d: u64, a: u64, inf: u64) -> u64 {
 }
 
 @slots(fe, d, a)
+@pre(d < BFP_NS2 && a < BFP_NS4)
 fn g2_compress(d: u64, a: u64, inf: u64) -> u64 {
     if inf == 1 {
         fp_zero_raw(d);
@@ -61,6 +65,7 @@ fn g2_compress(d: u64, a: u64, inf: u64) -> u64 {
 
 // Raw slot s with flags cleared into t; returns the flags; checks t < p.
 @slots(fe, t, s)
+@pre(t < NSLOT && s < NSLOT)
 fn codec_strip(t: u64, s: u64) -> u64 {
     ct_fp_copy(t, s);
     let f = fe[s * NL + 5] & FLAGS;
@@ -69,6 +74,7 @@ fn codec_strip(t: u64, s: u64) -> u64 {
 }
 
 @slots(fe, t)
+@pre(t < NSLOT)
 fn raw_is_zero(t: u64) -> u64 {
     let i = 0;
     while i < NL fuel 6 {
@@ -84,6 +90,7 @@ fn raw_is_zero(t: u64) -> u64 {
 // point on the curve, 2 for infinity, 0 for an invalid encoding. Does not
 // check the subgroup.
 @slots(fe, d, s)
+@pre(d < BFP_NS2 && s < NSLOT)
 fn g1_decompress(d: u64, s: u64) -> u64 {
     let t = T_CODEC;
     let f = codec_strip(t, s);
@@ -123,6 +130,7 @@ fn g1_decompress(d: u64, s: u64) -> u64 {
 
 // d = a^e over Fp2 (public exponent e, raw slot).
 @slots(fe, d, a, e)
+@pre(d < BFP_NS2 && a < BFP_NS2 && e < NSLOT)
 fn fp2_pow(d: u64, a: u64, e: u64) -> u64 {
     let r = T_CODEC + 10;
     ct_fp2_copy(r, S_ONE2);
@@ -151,6 +159,7 @@ fn fp2_pow(d: u64, a: u64, e: u64) -> u64 {
 // fp2_sqrt_gen. Returns 1 and d = sqrt(a) if a is a square, else 0.
 // Temps T_CODEC + 16 .. + 23.
 @slots(fe, d, a)
+@pre(d < BFP_NS2 && a < BFP_NS2)
 fn fp2_sqrt(d: u64, a: u64) -> u64 {
     if ct_fp_is_zero(a + 1) == 1 {
         return fp2_sqrt_gen(d, a);
@@ -195,6 +204,7 @@ fn fp2_sqrt(d: u64, a: u64) -> u64 {
 // Square root in Fp2 (p = 3 mod 4; Adj and Rodriguez-Henriquez, alg. 9).
 // Returns 1 and d = sqrt(a) if a is a square, else 0.
 @slots(fe, d, a)
+@pre(d < BFP_NS2 && a < BFP_NS2)
 fn fp2_sqrt_gen(d: u64, a: u64) -> u64 {
     let a1 = T_CODEC + 4;
     let x0 = T_CODEC + 6;
@@ -218,6 +228,7 @@ fn fp2_sqrt_gen(d: u64, a: u64) -> u64 {
 
 // Decode raw slots s (x.c1 with flags), s+1 (x.c0) into affine G2 point d.
 @slots(fe, d, s)
+@pre(d < BFP_NS4 && s < BFP_NS2)
 fn g2_decompress(d: u64, s: u64) -> u64 {
     let t = T_CODEC;
     let f = codec_strip(t + 1, s);
@@ -253,4 +264,3 @@ fn g2_decompress(d: u64, s: u64) -> u64 {
     }
     return 1;
 }
-@legacy;

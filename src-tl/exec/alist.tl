@@ -39,17 +39,17 @@ var al_full: u64;
 var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 @range(140737488355328) var al_t: u64;          // 64 scratch
 
-@once @trusted("arena allocation of the tables, once at first use; arena_alloc halts when the arena is full") fn al_init() -> u64 {
+@once @total fn al_init() -> u64 {
     if al_ready == 1 {
         return 0;
     }
-    al_a = arena_alloc(20 * AL_AMAX);
-    al_aht = arena_alloc(8 * AL_AHT);
-    al_k = arena_alloc(32 * AL_KMAX);
-    al_ka = arena_alloc(8 * AL_KMAX);
-    al_kht = arena_alloc(8 * AL_KHT);
-    al_x = arena_alloc(20 * AL_XMAX);
-    al_t = arena_alloc(64);
+    al_a = ex_alloc(20 * AL_AMAX);
+    al_aht = ex_alloc(8 * AL_AHT);
+    al_k = ex_alloc(32 * AL_KMAX);
+    al_ka = ex_alloc(8 * AL_KMAX);
+    al_kht = ex_alloc(8 * AL_KHT);
+    al_x = ex_alloc(20 * AL_XMAX);
+    al_t = ex_alloc(64);
     al_ready = 1;
     return 0;
 }

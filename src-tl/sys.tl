@@ -26,7 +26,9 @@ var sys_rfd: u64;
 // open(2), retried while it fails with EINTR (a concurrent signal); the raw
 // result otherwise.
 @trusted("syscall: open(2), retried on EINTR") fn sys_open(path: u64, flags: u64, mode: u64) -> u64 {
-    while 1 fuel 1048576 {
+    let it = 0;
+    while it < 1048576 fuel 1048576 {
+        it = it + 1;
         let fd = syscall6(SYS_OPEN, path, flags, mode, 0, 0, 0);
         if fd != wsub(0, 4) {
             return fd;
@@ -39,7 +41,7 @@ var sys_rfd: u64;
 var sys_n: u64;
 fn sys_argv(i: u64) -> u64 {
     let n = argv(i, sys_arg, 0, 4095);
-    let p = arena_alloc(n + 1);
+    let p = arena_alloc(4097);
     let k = 0;
     if n > 4096 {
         rt_fatal(1);
@@ -62,8 +64,16 @@ fn sys_read_file(path: u64, dst: u64, cap: u64) -> u64 {
     if slt(fd, 0) == 1 {
         return U64_ALL;
     }
+    if cap > 1099511627776 || dst > 140737488355328 {
+        rt_fatal(3);
+    }
     let n = 0;
-    while 1 fuel 1073741824 {
+    let it = 0;
+    while it < 1073741824 fuel 1073741824 {
+        it = it + 1;
+        if n > cap {
+            rt_fatal(3);
+        }
         let r = syscall6(SYS_READ, fd, dst + n, cap - n, 0, 0, 0);
         if r == 0 {
             break;
@@ -75,10 +85,16 @@ fn sys_read_file(path: u64, dst: u64, cap: u64) -> u64 {
             }
             continue;
         }
+        if r > cap - n {
+            rt_fatal(3);
+        }
         n = n + r;
         if n == cap {
             rt_fatal(3);
         }
+    }
+    if it >= 1073741824 {
+        rt_fatal(3);
     }
     sys_close(fd);
     return n;
@@ -92,6 +108,9 @@ fn sys_load_src(path: u64) -> u64 {
     if n == U64_ALL {
         return 1;
     }
+    if n > MAX_SRC {
+        rt_fatal(3);
+    }
     len = n;
     return 0;
 }
@@ -100,6 +119,15 @@ fn sys_load_src(path: u64) -> u64 {
 // 1 on failure.
 // write(2) of addr[k..n) to fd (k < n): the raw result.
 @trusted("syscall: write(2)") fn sys_write_part(fd: u64, addr: u64, k: u64, n: u64) -> u64 {
+    if n > 1099511627776 {
+        return wsub(0, 22);
+    }
+    if k >= n {
+        return wsub(0, 22);
+    }
+    if addr > 140737488355328 {
+        return wsub(0, 22);
+    }
     return syscall6(SYS_WRITE, fd, addr + k, n - k, 0, 0, 0);
 }
 
@@ -172,7 +200,12 @@ fn sys_fork_capture() -> u64 {
 fn sys_collect(dst: u64, cap: u64) -> u64 {
     let n = 0;
     let junk = arena_alloc(4096);
-    while 1 fuel 1073741824 {
+    if cap > 1099511627776 || dst > 140737488355328 {
+        rt_fatal(3);
+    }
+    let it = 0;
+    while it < 1073741824 fuel 1073741824 {
+        it = it + 1;
         let r = 0;
         if n < cap {
             r = syscall6(SYS_READ, sys_rfd, dst + n, cap - n, 0, 0, 0);
@@ -188,7 +221,13 @@ fn sys_collect(dst: u64, cap: u64) -> u64 {
         if r == 0 || slt(r, 0) == 1 {
             break;
         }
+        if n > cap || r > cap - n {
+            rt_fatal(3);
+        }
         n = n + r;
+    }
+    if it >= 1073741824 {
+        rt_fatal(3);
     }
     sys_close(sys_rfd);
     return n;
@@ -197,7 +236,9 @@ fn sys_collect(dst: u64, cap: u64) -> u64 {
 // Wait for pid: its exit code, or 128 + the signal that killed it.
 fn sys_wait(pid: u64) -> u64 {
     let st = arena_alloc(8);
-    while syscall6(SYS_WAIT4, pid, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+    let it = 0;
+    while it < 1048576 && syscall6(SYS_WAIT4, pid, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+        it = it + 1;
     }
     let s = load64(st) & 65535;
     if (s & 127) == 0 {
@@ -268,12 +309,17 @@ fn sys_write_all(fd: u64, addr: u64, n: u64) -> u64 {
     if n > 1073741824 {
         rt_fatal(1);
     }
-    while k < n fuel 1073741824 {
+    let it = 0;
+    while k < n && it < 1073741824 fuel 1073741824 {
+        it = it + 1;
         let r = syscall6(SYS_WRITE, fd, addr + k, n - k, 0, 0, 0);
-        if slt(r, 0) == 1 || r == 0 {
+        if slt(r, 0) == 1 || r == 0 || r > n - k {
             return 1;
         }
         k = k + r;
+    }
+    if k < n {
+        return 1;
     }
     return 0;
 }

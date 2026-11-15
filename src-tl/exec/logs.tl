@@ -96,21 +96,10 @@ const LG_TOP = 140737488355328;   // 2^47: every mapping lies below it
 
 // out[off..off + n] = the heap's bytes [h..h + n], 8 at a time: one bounds
 // check for the whole run instead of one per byte (lg_w8 / lg_hb).
-@trusted("raw 8-byte loads and stores inside the checked ranges: off + n <= cap and h + n <= LG_HEAP") fn lg_cp(out: u64, cap: u64, off: u64, h: u64, n: u64) -> u64 {
+@trusted("passes out + off and lg_heap + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP") fn lg_cp(out: u64, cap: u64, off: u64, h: u64, n: u64) -> u64 {
     if n > cap || off > cap - n { rt_fatal(93); return 0; }
     if n > LG_HEAP || h > LG_HEAP - n { rt_fatal(93); return 0; }
-    let d = out + off;
-    let src = lg_heap + h;
-    let i = 0;
-    while i + 8 <= n fuel 4294967296 {
-        store64(d + i, load64(src + i));
-        i = i + 8;
-    }
-    while i < n fuel 8 {
-        store8(d + i, load8(src + i));
-        i = i + 1;
-    }
-    return 0;
+    return ex_copy_s(out + off, lg_heap + h, n);
 }
 
 @total fn lg_reset() -> u64 {

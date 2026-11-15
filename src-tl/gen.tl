@@ -49,7 +49,7 @@ const G_SCR = 8;
 // as source ranges, and each require statement's 1-based error index.
 var g_err_s: [u64; MAX_STMTS];
 var g_err_e: [u64; MAX_STMTS];
-var g_n_errs: u64;
+@capacity(MAX_STMTS, fatal) var g_n_errs: u64;
 var g_req_k: [u64; MAX_STMTS];
 
 // The current op's slots.
@@ -69,7 +69,7 @@ var g_all_slot: [u64; G_ALL_SLOTS];
 // one batch entry per op at g_op_boff (see g_batch_op).
 var g_batch: u64;
 var g_op_boff: [u64; MAX_OPS];
-var g_n_all: u64;
+@capacity(G_ALL_SLOTS, fatal) var g_n_all: u64;
 
 var g_n_locals: u64;
 var g_temps: u64;
@@ -77,7 +77,7 @@ var g_max_temps: u64;
 var g_trap: u64;
 var g_rev_label: [u64; MAX_STMTS];
 var g_rev_k: [u64; MAX_STMTS];
-var g_n_revs: u64;
+@capacity(MAX_STMTS, fatal) var g_n_revs: u64;
 
 // Why compile failed: 1 a require after a write (g_fail_stmt), 2 more than
 // 64 cells; g_fail_op is the op.
@@ -101,15 +101,19 @@ var g_fail_stmt: u64;
 // --- Program::errors ---
 
 fn g_errors(st: u64) -> u64 {
-    while st != NIL fuel MAX_STMTS {
+    let fk104 = 0;
+    while fk104 < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
         if sk[st] == 0 {
             let k = 0;
             while k < g_n_errs && !src_eq(g_err_s[k], g_err_e[k], s_c[st], s_d[st]) fuel MAX_STMTS {
                 k = k + 1;
             }
             if k == g_n_errs {
-                g_err_s[k] = s_c[st];
-                g_err_e[k] = s_d[st];
+                if g_n_errs == MAX_STMTS {
+                    rt_fatal(30);
+                }
+                g_err_s[g_n_errs] = s_c[st];
+                g_err_e[g_n_errs] = s_d[st];
                 g_n_errs = g_n_errs + 1;
             }
             g_req_k[st] = k + 1;
@@ -118,6 +122,12 @@ fn g_errors(st: u64) -> u64 {
             g_errors(s_d[st]);
         }
         st = s_next[st];
+        fk104 = fk104 + 1;
+    }
+    if fk104 >= MAX_STMTS {
+        if st < MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -226,7 +236,11 @@ fn g_collect_expr(id: u64) -> u64 {
 
 fn g_collect_cond(a0: u64, n: u64) -> u64 {
     let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
+    let ke = MAX_ATOMS;
+    if a0 <= MAX_ATOMS && n <= MAX_ATOMS {
+        ke = a0 + n;
+    }
+    while k < ke && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             g_collect_expr(a_y[k]);
             g_collect_expr(a_z[k]);
@@ -248,7 +262,8 @@ fn g_collect_cond(a0: u64, n: u64) -> u64 {
 }
 
 fn g_collect(st: u64) -> u64 {
-    while st != NIL fuel MAX_STMTS {
+    let fk254 = 0;
+    while fk254 < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
         let k = sk[st];
         if k == 0 {
             g_collect_cond(s_a[st], s_b[st]);
@@ -263,6 +278,12 @@ fn g_collect(st: u64) -> u64 {
             g_collect(s_d[st]);
         }
         st = s_next[st];
+        fk254 = fk254 + 1;
+    }
+    if fk254 >= MAX_STMTS {
+        if st < MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -271,7 +292,8 @@ fn g_collect(st: u64) -> u64 {
 
 // Whether the block may write, or 2 when a require follows a write.
 fn g_effects(st: u64, written: u64) -> u64 {
-    while st != NIL fuel MAX_STMTS {
+    let fk277 = 0;
+    while fk277 < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
         let k = sk[st];
         if k == 0 && written {
             g_fail = 1;
@@ -292,6 +314,12 @@ fn g_effects(st: u64, written: u64) -> u64 {
             written = t || e2;
         }
         st = s_next[st];
+        fk277 = fk277 + 1;
+    }
+    if fk277 >= MAX_STMTS {
+        if st < MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
     }
     return written;
 }
@@ -929,10 +957,18 @@ fn g_eval(id: u64) -> u64 {
         return g_opnd(G_CELL, g_slot_of(g_map_slot(e_a[id], e_b[id], e_c[id])));
     }
     if k == 9 {
-        return g_mul_imm(g_eval(e_a[id]), limb[e_b[id] * 4]);
+        let lb = e_b[id];
+        if lb >= PA_UWORDS {
+            fail(K_LIMIT, 0);
+        }
+        return g_mul_imm(g_eval(e_a[id]), limb[lb * 4]);
     }
     if k == 10 {
-        return g_div_imm(g_eval(e_a[id]), limb[e_b[id] * 4]);
+        let lb = e_b[id];
+        if lb >= PA_UWORDS {
+            fail(K_LIMIT, 0);
+        }
+        return g_div_imm(g_eval(e_a[id]), limb[lb * 4]);
     }
     if k == 11 || k == 12 {
         // a leaves RES before b is evaluated.
@@ -952,7 +988,11 @@ fn g_eval(id: u64) -> u64 {
 // Fall through when every atom holds, else jump to f.
 fn g_cond(a0: u64, n: u64, f: u64) -> u64 {
     let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
+    let ke = MAX_ATOMS;
+    if a0 <= MAX_ATOMS && n <= MAX_ATOMS {
+        ke = a0 + n;
+    }
+    while k < ke && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 1 {
             g_eq_chain(g_opnd(G_ARG, a_y[k]), g_opnd(G_ARG, a_z[k]));
             if a_x[k] {
@@ -992,12 +1032,16 @@ fn g_cond(a0: u64, n: u64, f: u64) -> u64 {
 }
 
 fn g_stmts(st: u64) -> u64 {
-    while st != NIL fuel MAX_STMTS {
+    let fk998 = 0;
+    while fk998 < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
         g_temps = 0;
         let k = sk[st];
         if k == 0 {
             let f = asm_label();
             g_cond(s_a[st], s_b[st], f);
+            if g_n_revs == MAX_STMTS {
+                rt_fatal(30);
+            }
             g_rev_label[g_n_revs] = f;
             g_rev_k[g_n_revs] = g_req_k[st];
             g_n_revs = g_n_revs + 1;
@@ -1018,7 +1062,11 @@ fn g_stmts(st: u64) -> u64 {
                 }
             }
             // A u128 cell: trap when limb 2 or 3 of the value is nonzero.
-            if st_u128[s_b[st]] {
+            let sb = s_b[st];
+            if sb >= MAX_STATES {
+                fail(K_LIMIT, 0);
+            }
+            if st_u128[sb] {
                 asm_alu(ALU_MOV, G_SCR, R10);
                 asm_alu(ALU_OR, G_SCR, R11);
                 asm_jcc(CC_NE, g_trap);
@@ -1039,6 +1087,12 @@ fn g_stmts(st: u64) -> u64 {
             }
         }
         st = s_next[st];
+        fk998 = fk998 + 1;
+    }
+    if fk998 >= MAX_STMTS {
+        if st < MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
     }
     return 0;
 }
@@ -1065,13 +1119,20 @@ fn g_op(o: u64) -> u64 {
     if op_nl[o] != 0 {
         asm_xor_eax_eax();
         let l = 0;
-        while l < op_nl[o] fuel MAX_LOCALS {
+        let fk1074 = 0;
+        while fk1074 < MAX_LOCALS && l < op_nl[o] fuel MAX_LOCALS {
             let limb = 0;
             while limb < 4 fuel 4 {
                 asm_store(RBP, asm_neg32(32 * (l + 1) - 8 * limb), RAX);
                 limb = limb + 1;
             }
             l = l + 1;
+            fk1074 = fk1074 + 1;
+        }
+        if fk1074 >= MAX_LOCALS {
+            if l < op_nl[o] {
+                fail(K_LIMIT, 0);
+            }
         }
     }
     g_trap = asm_label();
@@ -1124,7 +1185,12 @@ fn g_batch_op(o: u64) -> u64 {
     asm_b3(0x48, 0x8d, 0xb3);
     asm_u32(8 * g_op_ns[o]);
     asm_byte(0xe8);
-    asm_u32(asm_neg32(asm_len + 4 - g_op_off[o]));
+    let ga = asm_len + 4;
+    let go = g_op_off[o];
+    if ga < go {
+        fail(K_LIMIT, 0);
+    }
+    asm_u32(asm_neg32(ga - go));
     // mov rdx, rax; test rax, rax; jnz out
     asm_b3(0x48, 0x89, 0xc2);
     asm_b3(0x48, 0x85, 0xc0);
@@ -1136,12 +1202,26 @@ fn g_batch_op(o: u64) -> u64 {
     asm_u32(stride);
     asm_b3(0x49, 0xff, 0xc5);
     asm_byte(0xe9);
-    asm_u32(asm_neg32(asm_len + 4 - top));
+    let gt = asm_len + 4;
+    if gt < top {
+        fail(K_LIMIT, 0);
+    }
+    asm_u32(asm_neg32(gt - top));
     // done: xor edx, edx
-    asm_set32(jdone, asm_len - (jdone + 4));
+    let g_jdone = asm_len;
+    let g_jdone4 = jdone + 4;
+    if g_jdone < g_jdone4 {
+        fail(K_LIMIT, 0);
+    }
+    asm_set32(jdone, g_jdone - g_jdone4);
     asm_b2(0x31, 0xd2);
     // out: mov rax, r13; pop r13; pop r12; pop rbx; ret
-    asm_set32(jout, asm_len - (jout + 4));
+    let g_jout = asm_len;
+    let g_jout4 = jout + 4;
+    if g_jout < g_jout4 {
+        fail(K_LIMIT, 0);
+    }
+    asm_set32(jout, g_jout - g_jout4);
     asm_b3(0x4c, 0x89, 0xe8);
     asm_b2(0x41, 0x5d);
     asm_b2(0x41, 0x5c);
@@ -1188,11 +1268,18 @@ fn compile() -> u64 {
             g_op(o);
         }
         g_op_off[o] = off;
-        g_op_len[o] = asm_len - off;
+        let gl = asm_len;
+        if gl < off {
+            fail(K_LIMIT, 0);
+        }
+        g_op_len[o] = gl - off;
         g_op_s0[o] = g_n_all;
         g_op_ns[o] = g_n_slots;
         let i = 0;
         while i < g_n_slots fuel G_MAX_SLOTS {
+            if g_n_all == G_ALL_SLOTS {
+                rt_fatal(30);
+            }
             g_all_slot[g_n_all] = g_slot[i];
             g_n_all = g_n_all + 1;
             i = i + 1;

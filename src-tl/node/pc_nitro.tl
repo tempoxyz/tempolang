@@ -59,7 +59,7 @@ var zv_xn: [u64; 32];
     return 0;
 }
 
-@total @pre(k <= 4) fn zv_c(k: u64) -> u64 {
+@trusted("word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults") @span(return, 64) @pre(k <= 4) fn zv_c(k: u64) -> u64 {
     return zv_w + 64 * k;
 }
 
@@ -80,11 +80,14 @@ var cb_indef: u64;
 
 // One item head at cb_p: sets cb_major, cb_val, cb_indef; 0 on error.
 fn cb_head() -> u64 {
-    if cb_p >= cb_e {
+    let p = cb_p;
+    let e = cb_e;
+    if p >= e {
         return 0;
     }
-    let b = load8(cb_p);
-    cb_p = cb_p + 1;
+    let b = load8(p);
+    p = p + 1;
+    cb_p = p;
     cb_major = b >> 5;
     let ai = b & 31;
     cb_indef = 0;
@@ -105,11 +108,14 @@ fn cb_head() -> u64 {
     if ai == 25 { nb = 2; }
     if ai == 26 { nb = 4; }
     if ai == 27 { nb = 8; }
-    if nb == 0 || cb_p + nb > cb_e {
+    if nb == 0 {
         return 0;
     }
-    cb_val = np_be(cb_p, nb);
-    cb_p = cb_p + nb;
+    if nb > e - p {                     // cb_p + nb > cb_e
+        return 0;
+    }
+    cb_val = np_be(p, nb);
+    cb_p = p + nb;
     return 1;
 }
 
@@ -120,11 +126,17 @@ fn cb_str(major: u64) -> u64 {
     if cb_head() == 0 || cb_major != major || cb_indef == 1 {
         return 0;
     }
-    if cb_val > cb_e - cb_p {
+    let p = cb_p;
+    let e = cb_e;
+    let v = cb_val;
+    if p > e {
+        return 0;                       // never: cb_head keeps cb_p <= cb_e
+    }
+    if v > e - p {
         return 0;
     }
-    cb_sp = cb_p;
-    cb_p = cb_p + cb_val;
+    cb_sp = p;
+    cb_p = p + v;
     return 1;
 }
 
@@ -414,21 +426,29 @@ var dr_tag: u64;
 // Next element at dr_p (single-byte tag, minimal definite length): sets
 // dr_tag, dr_cp, dr_cn and advances dr_p past it; 0 on error.
 fn dr_next() -> u64 {
-    if dr_p + 2 > dr_e {
+    let q = dr_p;
+    let e = dr_e;
+    if q > e {                          // dr_p + 2 > dr_e
         return 0;
     }
-    dr_tag = load8(dr_p);
+    if 2 > e - q {
+        return 0;
+    }
+    dr_tag = load8(q);
     if (dr_tag & 31) == 31 {
         return 0;
     }
-    let l = load8(dr_p + 1);
-    let p = dr_p + 2;
+    let l = load8(q + 1);
+    let p = q + 2;
     let n = 0;
     if l < 128 {
         n = l;
     } else {
         let nb = l & 127;
-        if nb == 0 || nb > 2 || p + nb > dr_e {
+        if nb == 0 || nb > 2 {
+            return 0;
+        }
+        if nb > e - p {                 // p + nb > dr_e
             return 0;
         }
         n = np_be(p, nb);
@@ -440,7 +460,7 @@ fn dr_next() -> u64 {
         }
         p = p + nb;
     }
-    if n > dr_e - p {
+    if n > e - p {
         return 0;
     }
     dr_cp = p;
@@ -555,7 +575,7 @@ fn zv_alg_ok(p: u64, n: u64) -> u64 {
     let sp = dr_p;
     let se = dr_e;
     dr_p = p;
-    dr_e = p + n;
+    dr_e = wadd(p, n);
     let ok = dr_expect(6) && zv_oid_is(dr_cp, dr_cn, 0) && dr_p == dr_e;
     dr_p = sp;
     dr_e = se;

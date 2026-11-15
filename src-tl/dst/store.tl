@@ -101,12 +101,20 @@ fn store_clear() -> u64 {
 }
 
 fn cell_addr(v: u64, a: u64, b: u64) -> u64 {
-    return dst_cells + ((v * dst_pool + a) * dst_pool + b) * 32;
+    let pl = dst_pool;
+    let base = dst_cells;
+    if v >= MAX_STATES || a >= DST_POOL || b >= DST_POOL || pl > DST_POOL || base > 140737488355328 {
+        rt_fatal(2);
+    }
+    return base + ((v * pl + a) * pl + b) * 32;
 }
 
 // Limb slot d = cell (v, a, b).
 fn cell_get(d: u64, v: u64, a: u64, b: u64) -> u64 {
     let p = cell_addr(v, a, b);
+    if p > 140737488355328 || d >= U_POOL {
+        rt_fatal(2);
+    }
     u_set(d, load64(p), load64(p + 8), load64(p + 16), load64(p + 24));
     return 0;
 }
@@ -114,6 +122,9 @@ fn cell_get(d: u64, v: u64, a: u64, b: u64) -> u64 {
 // Cell (v, a, b) = limb slot s.
 fn cell_set(v: u64, a: u64, b: u64, s: u64) -> u64 {
     let p = cell_addr(v, a, b);
+    if p > 140737488355328 {
+        rt_fatal(2);
+    }
     let j = 0;
     while j < 4 fuel 4 {
         if s >= U_LIMBS / 4 {
@@ -133,6 +144,9 @@ fn key_get(d: u64, v: u64, a: u64, b: u64) -> u64 {
         rt_fatal(2);
     }
     let k = st_kind[v];
+    if d >= U_POOL {
+        rt_fatal(2);
+    }
     if (k == 0 && (a != 0 || b != 0)) || (k == 1 && b != 0) {
         u_zero(d);
         return 0;
@@ -169,7 +183,11 @@ fn key_get(d: u64, v: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn w_set_mem(w: u64, p: u64) -> u64 {
+fn w_set_cell(w: u64, v: u64, a: u64, b: u64) -> u64 {
+    let p = cell_addr(v, a, b);
+    if p > 140737488355328 {
+        rt_fatal(2);
+    }
     let i = 0;
     while i < DW_LIMBS fuel DW_LIMBS {
         if i < 4 {
@@ -268,8 +286,16 @@ fn ds_inv_key(k: u64) -> u64 {
     }
     if k >= KEY_CONST && k < KEY_CELL {
         let i = 0;
-        while i < dst_pool fuel 64 {
-            if u_cmp(CN_SLOT + k - KEY_CONST, SL_POOL + i) == 1 {
+        let pl = dst_pool;
+        if pl > DST_POOL {
+            rt_fatal(2);
+        }
+        let cs = CN_SLOT + k - KEY_CONST;
+        if cs >= U_POOL {
+            rt_fatal(2);
+        }
+        while i < pl fuel 64 {
+            if u_cmp(cs, SL_POOL + i) == 1 {
                 return i;
             }
             i = i + 1;
@@ -339,7 +365,7 @@ fn w_div_floor(w: u64, d: u64) -> u64 {
             rem = (rem << 1) | ((x >> b) & 1);
             qv = qv << 1;
             if top == 1 {
-                rem = (U64_MAX - d) + rem + 1;
+                rem = wsub(rem, d);
                 qv = qv | 1;
             } else if rem >= d {
                 rem = rem - d;
@@ -382,12 +408,12 @@ fn w_eval(e: u64, w: u64) -> u64 {
         if e >= MAX_EXPRS {
             rt_fatal(2);
         }
-        w_set_mem(w, cell_addr(e_a[e], 0, 0));
+        w_set_cell(w, e_a[e], 0, 0);
     } else if k == 4 {
         if e >= MAX_EXPRS {
             rt_fatal(2);
         }
-        w_set_mem(w, cell_addr(e_a[e], ds_inv_key(e_b[e]), ds_inv_key(e_c[e])));
+        w_set_cell(w, e_a[e], ds_inv_key(e_b[e]), ds_inv_key(e_c[e]));
     } else if k == 7 {
         // sum(m): every cell of m.
         let x = w_new();
@@ -400,13 +426,17 @@ fn w_eval(e: u64, w: u64) -> u64 {
                 if e >= MAX_EXPRS {
                     rt_fatal(2);
                 }
-                w_set_mem(x, cell_addr(e_a[e], a, b));
+                w_set_cell(x, e_a[e], a, b);
                 w_addsub(w, w, x, 0);
                 b = b + 1;
             }
             a = a + 1;
         }
-        dst_wsp = dst_wsp - 1;
+        let sp = dst_wsp;
+        if sp < 1 {
+            rt_fatal(2);
+        }
+        dst_wsp = sp - 1;
     } else if k == 8 {
         let x = w_new();
         u_zero(SL_VAL);
@@ -417,11 +447,15 @@ fn w_eval(e: u64, w: u64) -> u64 {
         let a = ds_inv_key(e_b[e]);
         let b = 0;
         while b < dst_pool fuel DST_POOL {
-            w_set_mem(x, cell_addr(e_a[e], a, b));
+            w_set_cell(x, e_a[e], a, b);
             w_addsub(w, w, x, 0);
             b = b + 1;
         }
-        dst_wsp = dst_wsp - 1;
+        let sp = dst_wsp;
+        if sp < 1 {
+            rt_fatal(2);
+        }
+        dst_wsp = sp - 1;
     } else if k == 9 {
         if e >= MAX_EXPRS {
             rt_fatal(2);
@@ -430,7 +464,11 @@ fn w_eval(e: u64, w: u64) -> u64 {
         if e >= MAX_EXPRS {
             rt_fatal(2);
         }
-        w_mul64(w, limb[e_b[e] * 4]);
+        let bi = e_b[e];
+        if bi >= U_LIMBS / 4 {
+            rt_fatal(2);
+        }
+        w_mul64(w, limb[bi * 4]);
     } else if k == 10 {
         if e >= MAX_EXPRS {
             rt_fatal(2);
@@ -439,7 +477,11 @@ fn w_eval(e: u64, w: u64) -> u64 {
         if e >= MAX_EXPRS {
             rt_fatal(2);
         }
-        w_div_floor(w, limb[e_b[e] * 4]);
+        let bi = e_b[e];
+        if bi >= U_LIMBS / 4 {
+            rt_fatal(2);
+        }
+        w_div_floor(w, limb[bi * 4]);
     } else if k == 5 || k == 6 {
         let l = w_new();
         let r = w_new();
@@ -449,7 +491,11 @@ fn w_eval(e: u64, w: u64) -> u64 {
         w_eval(e_a[e], l);
         w_eval(e_b[e], r);
         w_addsub(w, l, r, k == 6);
-        dst_wsp = dst_wsp - 2;
+        let sp = dst_wsp;
+        if sp < 2 {
+            rt_fatal(2);
+        }
+        dst_wsp = sp - 2;
     } else {
         rt_fatal(71);
     }
@@ -509,13 +555,13 @@ fn store_invariants() -> u64 {
             while a < dst_pool fuel DST_POOL {
                 let b = 0;
                 while b < dst_pool fuel DST_POOL {
-                    w_set_mem(x, cell_addr(inv_a[i], a, b));
+                    w_set_cell(x, inv_a[i], a, b);
                     w_addsub(s, s, x, 0);
                     b = b + 1;
                 }
                 a = a + 1;
             }
-            w_set_mem(t, cell_addr(inv_b[i], 0, 0));
+            w_set_cell(t, inv_b[i], 0, 0);
             holds = w_cmp(s, t) == 1;
             dst_wsp = 0;
         } else if inv_kind[i] == 2 {

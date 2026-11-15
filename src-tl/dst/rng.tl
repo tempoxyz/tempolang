@@ -75,12 +75,17 @@ fn rng_u128(d: u64) -> u64 {
 // The bytes src[s..e].
 fn tr_src(s: u64, e: u64) -> u64 {
     let i = s;
-    while i < e fuel 1048576 {
+    let it = 0;
+    while i < e && it < 1048576 fuel 1048576 {
+        it = it + 1;
         if i >= MAX_SRC {
             rt_fatal(2);
         }
         tr_byte(src[i]);
         i = i + 1;
+    }
+    if i < e {
+        rt_fatal(2);
     }
     return 0;
 }

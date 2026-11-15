@@ -124,7 +124,7 @@ var ow_nun: u64;
 }
 
 // Read the regions' and the functions' attributes.
-fn ow_read() -> u64 {
+@total fn ow_read() -> u64 {
     let i = 0;
     while i < ow_nr fuel OW_CAP {
         // ow_note's token: the array's name, then "," and more before EOF.
@@ -219,7 +219,7 @@ fn ow_read() -> u64 {
     return 0;
 }
 
-fn ow_regions() -> u64 {
+@total fn ow_regions() -> u64 {
     let i = 0;
     while i < ow_nr fuel OW_CAP {
         let t = ow_rt[i];
@@ -531,7 +531,7 @@ fn ow_regions() -> u64 {
     return 0;
 }
 
-fn ow_check() -> u64 {
+@total fn ow_check() -> u64 {
     if ow_nr == 0 && ow_nf == 0 {
         return 0;
     }
