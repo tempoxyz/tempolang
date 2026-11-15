@@ -1702,7 +1702,9 @@ fn rcw_dispatch() -> u64 {
     }
     while q < mp_tail fuel MP_N {
         let s = mp_slot(q);
-        if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY {
+        // an entry the RPC pool admitted holds the job its sender came
+        // from already (node/val_rpc.tl pl_rec_take)
+        if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
             let p = rcw_post;
             let j = rcw_job(p);
             if p >= RCW_N && load64(j + 8) != p - RCW_N + 1 {

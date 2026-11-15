@@ -156,42 +156,42 @@ fn pf_mul(a: u64, b: u64) -> u64 {
 // Calls into files the checker does not prove yet (net/devp2p.tl,
 // net/rlpx.tl, net/sock.tl, net/forkid.tl, rlp.tl's writers) and the raw
 // leaves of this tool (argv, exit, arena allocation): each is one call.
-@trusted("call into net/devp2p.tl: frames and sends message id (n bytes at m) on the session") fn pf_send(id: u64, m: u64, n: u64) -> u64 {
+fn pf_send(id: u64, m: u64, n: u64) -> u64 {
     return dp_send(pf_c, pf_fd, id, m, n);
 }
 
-@trusted("call into net/devp2p.tl: the next message of the session into dp_id/dp_msg/dp_n, waiting up to ms") fn pf_recv(ms: u64) -> u64 {
+fn pf_recv(ms: u64) -> u64 {
     return dp_recv(pf_c, pf_fd, ms);
 }
 
-@trusted("call into net/devp2p.tl: the RLPx handshake of the session, its nonce at rnd") fn pf_handshake(rnd: u64) -> u64 {
+fn pf_handshake(rnd: u64) -> u64 {
     return dp_dial(pf_c, pf_fd, rnd);
 }
 
-@trusted("call into net/devp2p.tl: our Hello into b, its length") fn pf_hello(b: u64) -> u64 {
+fn pf_hello(b: u64) -> u64 {
     return dp_hello_tempo(b, pf_c + RX_PUB);
 }
 
-@trusted("call into net/devp2p.tl: reads the received Hello") fn pf_read_hello() -> u64 {
+fn pf_read_hello() -> u64 {
     return dp_read_hello(dp_msg, dp_n);
 }
 
-@trusted("call into net/devp2p.tl: our Status into b, its length") fn pf_status_msg(b: u64, fh: u64, fnx: u64) -> u64 {
+fn pf_status_msg(b: u64, fh: u64, fnx: u64) -> u64 {
     return dp_status(b, pf_net, bufaddr(pf_gen), bufaddr(pf_gen), fh, fnx);
 }
 
-@trusted("call into net/devp2p.tl: reads the received Status") fn pf_read_status() -> u64 {
+fn pf_read_status() -> u64 {
     return dp_read_status(dp_msg, dp_n);
 }
 
-@trusted("call into net/rlpx.tl: a session from our keys (512 bytes at keys) to the peer's 64-byte key at rpub") fn pf_session(keys: u64, rpub: u64) -> u64 {
+fn pf_session(keys: u64, rpub: u64) -> u64 {
     let c = rx_new(keys, rpub);
     rx_set_eph(c, keys + 32, keys + 64);
     return c;
 }
 
-@trusted("raw store of the rlpx session's snappy flag") fn pf_snappy_on() -> u64 {
-    store64(pf_c + RX_SNAPPY, 1);
+fn pf_snappy_on() -> u64 {
+    rx_st(pf_c, RX_SNAPPY, 1);
     return 0;
 }
 

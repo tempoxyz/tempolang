@@ -17,26 +17,22 @@ var ap_tot: [u64; 4];
 var ap_ln: [u8; 256];
 var ap_ll: u64;
 var ap_pk: [u64; 64];
+@range(140737488355328) var ap_eb: u64;   // the environment's bytes (1 MiB mmap)
 
 // The first call reads the environment once (TL_EVPROF on or off).
 @once fn ap_init() -> u64 {
     if ap_state == 0 {
         ap_state = 1;
-        let b = mmap(1048576);
-        let fd = syscall6(2, bufaddr(ap_envp), 0, 0, 0, 0, 0);
-        let n = 0;
-        if slt(fd, 0) == 0 {
-            n = syscall6(0, fd, b, 1048000, 0, 0, 0);
-            syscall6(3, fd, 0, 0, 0, 0, 0);
-        }
+        let n = ap_env_read();
         let i = 0;
         let m = 0;
-        while i < n && slt(n, 0) == 0 fuel 1048576 {
-            if load8(b + i) == 0 {
+        // read(2) returns at most 1048000 bytes, so i < 1048000 cuts nothing
+        while i < n && i < 1048000 && slt(n, 0) == 0 fuel 1048576 {
+            if span_ld8(ap_eb, 1048576, i) == 0 {
                 m = 0;
-            } else if m >= 0 && m < 11 && load8(b + i) == ap_key[m] {
+            } else if m >= 0 && m < 11 && span_ld8(ap_eb, 1048576, i) == ap_key[m] {
                 m = m + 1;
-                if m == 11 && (i + 1 == n || load8(b + i + 1) == 0) {
+                if m == 11 && (i + 1 == n || span_ld8(ap_eb, 1048576, i + 1) == 0) {
                     ap_state = 2;
                 }
             } else {
@@ -57,7 +53,7 @@ fn ap_enter(depth: u64) -> u64 {
     return 0;
 }
 
-fn ap_now() -> u64 {
+@trusted("clock_gettime(2) into the 16-byte ap_ts, read as seconds and nanoseconds") fn ap_now() -> u64 {
     syscall6(228, 1, bufaddr(ap_ts), 0, 0, 0, 0);
     return load64(bufaddr(ap_ts)) * 1000000000 + load64(bufaddr(ap_ts) + 8);
 }
@@ -66,21 +62,22 @@ fn ap_leave(depth: u64, code: u64, clen: u64, gin: Gas, left: Gas) -> u64 {
     if depth > 1024 {
         return 0;
     }
-    let dt = ap_now() - ap_t0[depth];
+    let dt = wsub(ap_now(), ap_t0[depth]);
     let me = 0;
-    if dt > ap_ch[depth] {
-        me = dt - ap_ch[depth];
+    let ch = ap_ch[depth];
+    if dt > ch {
+        me = dt - ch;
     }
     if depth > 0 {
-        ap_ch[depth - 1] = ap_ch[depth - 1] + dt;
+        ap_ch[depth - 1] = wadd(ap_ch[depth - 1], dt);
     }
     let used = 0;
     if gin > left {
         used = gin - left;
     }
-    ap_tot[0] = ap_tot[0] + 1;
-    ap_tot[1] = ap_tot[1] + used;
-    ap_tot[2] = ap_tot[2] + me;
+    ap_tot[0] = wadd(ap_tot[0], 1);
+    ap_tot[1] = wadd(ap_tot[1], used);
+    ap_tot[2] = wadd(ap_tot[2], me);
     let e = (wmul(code >> 3, 2654435761) >> 7) & (AP_N - 1);
     let k = 0;
     while k < 64 && ap_k[e] != 0 && ap_k[e] != code fuel 64 {
@@ -91,15 +88,15 @@ fn ap_leave(depth: u64, code: u64, clen: u64, gin: Gas, left: Gas) -> u64 {
         ap_k[e] = code;
         let r = 5 * (e & 8191);
         ap_v[r] = clen;
-        ap_v[r + 1] = ap_v[r + 1] + 1;
-        ap_v[r + 2] = ap_v[r + 2] + used;
-        ap_v[r + 3] = ap_v[r + 3] + me;
-        ap_v[r + 4] = ap_v[r + 4] + dt;
+        ap_v[r + 1] = wadd(ap_v[r + 1], 1);
+        ap_v[r + 2] = wadd(ap_v[r + 2], used);
+        ap_v[r + 3] = wadd(ap_v[r + 3], me);
+        ap_v[r + 4] = wadd(ap_v[r + 4], dt);
     }
     if depth == 0 {
-        let t = ap_tot[3] + 1;
+        let t = wadd(ap_tot[3], 1);
         ap_tot[3] = t;
-        if (t & (t - 1)) == 0 || (t & 4095) == 0 {
+        if (t & wsub(t, 1)) == 0 || (t & 4095) == 0 {
             ap_dump();
         }
     }
@@ -108,7 +105,7 @@ fn ap_leave(depth: u64, code: u64, clen: u64, gin: Gas, left: Gas) -> u64 {
 
 fn ap_c(c: u64) -> u64 {
     if ap_ll < 255 {
-        ap_ln[ap_ll] = c;
+        ap_ln[ap_ll] = c & 255;
         ap_ll = ap_ll + 1;
     }
     return 0;
@@ -117,18 +114,22 @@ fn ap_c(c: u64) -> u64 {
 fn ap_num(v: u64) -> u64 {
     ap_c(' ');
     let p = 1;
-    while p <= v / 10 fuel 20 {
-        p = p * 10;
+    let d = 0;
+    while d < 19 && p <= v / 10 fuel 19 {     // p <= 10^19 after at most 19
+        p = wmul(p, 10);
+        d = d + 1;
     }
-    while p > 0 fuel 20 {
+    d = 0;
+    while d < 20 && p > 0 fuel 20 {           // at most 20 digits
         ap_c('0' + v / p % 10);
         p = p / 10;
+        d = d + 1;
     }
     return 0;
 }
 
 fn ap_dump() -> u64 {
-    let fd = syscall6(2, bufaddr(ap_outp), 577, 420, 0, 0, 0);
+    let fd = ap_sys(0, 0);
     if slt(fd, 0) == 1 {
         return 0;
     }
@@ -140,7 +141,7 @@ fn ap_dump() -> u64 {
     let np = 0;
     while np <= 64 fuel 65 {
         ap_c(10);
-        syscall6(1, fd, bufaddr(ap_ln), ap_ll, 0, 0, 0);
+        ap_sys(1, fd);
         ap_ll = 0;
         let best = AP_N;
         let e = 0;
@@ -162,14 +163,15 @@ fn ap_dump() -> u64 {
         ap_pk[np & 63] = best;
         np = np + 1;
         let r = 5 * (best & 8191);
-        keccak256_mem(ap_k[best & 8191], ap_v[r]);
+        ap_hash(ap_k[best & 8191], ap_v[r]);
         let j = 0;
         while j < 64 fuel 64 {
             let h = (kout[j / 2] >> (4 - 4 * (j % 2))) & 15;
+            let c = h + 48;
             if h > 9 {
-                h = h + 39;
+                c = h + 87;
             }
-            ap_c(h + 48);
+            ap_c(c);
             j = j + 1;
         }
         let f = 0;
@@ -178,7 +180,37 @@ fn ap_dump() -> u64 {
             f = f + 1;
         }
     }
-    syscall6(3, fd, 0, 0, 0, 0, 0);
+    ap_sys(2, fd);
     return 0;
 }
-@legacy;
+
+// ---- system calls and crypto (not checked yet) ----
+
+// mmap ap_eb once and read /proc/self/environ into it: read(2)'s result
+// (at most 1048000 bytes), or the negative error.
+@trusted("open, read and close of /proc/self/environ into the 1 MiB ap_eb, at most 1048000 bytes") fn ap_env_read() -> u64 {
+    ap_eb = mmap(1048576);
+    let fd = syscall6(2, bufaddr(ap_envp), 0, 0, 0, 0, 0);
+    let n = 0;
+    if slt(fd, 0) == 0 {
+        n = syscall6(0, fd, ap_eb, 1048000, 0, 0, 0);
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+    }
+    return n;
+}
+
+// op 0 opens ./tl-evprof.txt (O_WRONLY|O_CREAT|O_TRUNC, 0644), 1 writes
+// ap_ln[0..ap_ll) to fd, 2 closes fd.
+@trusted("open, write of ap_ln[0..ap_ll) (ap_ll <= 255) and close of the profile file") fn ap_sys(op: u64, fd: u64) -> u64 {
+    if op == 0 {
+        return syscall6(2, bufaddr(ap_outp), 577, 420, 0, 0, 0);
+    }
+    if op == 1 {
+        return syscall6(1, fd, bufaddr(ap_ln), ap_ll, 0, 0, 0);
+    }
+    return syscall6(3, fd, 0, 0, 0, 0, 0);
+}
+
+@trusted("crypto/keccak.tl's keccak256_mem, not checked yet: the analysed code's len bytes at code into kout") fn ap_hash(code: u64, len: u64) -> u64 {
+    return keccak256_mem(code, len);
+}

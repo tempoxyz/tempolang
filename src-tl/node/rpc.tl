@@ -2463,6 +2463,9 @@ fn rpc_handle(a: u64, n: u64) -> u64 {
             rpc_one(p, p);
             return 0;
         }
+        // a batch's raw transactions go to the sender recovery workers
+        // first (node/rpc_pool.tl rpool_prefetch)
+        rpool_prefetch(p, ae);
         // rq_elems' arrays are reused by every request: walk the batch by
         // skipping value by value instead
         rj_arr();

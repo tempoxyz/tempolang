@@ -28,9 +28,9 @@ fail=0
 part() { case ${SHARD:-} in */*) [ $(( ($1 - 1) % ${SHARD#*/} + 1 )) = "${SHARD%/*}" ] ;; esac; }
 if part 1; then
 build() { out=$1; shift; "$TLC" build0 "$@" -o "$T/$out" >/dev/null || { echo "store build $out FAILED"; exit 1; }; }
-build trie_vec src-tl/rt.tl src-tl/lib/json.tl $S/drivers/trie_vec.tl
-build genesis_vec src-tl/rt.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl
-build rlp_vec src-tl/rt.tl src-tl/lib/json.tl $S/drivers/rlp_vec.tl
+build trie_vec src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/trie_vec.tl
+build genesis_vec src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl
+build rlp_vec src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/rlp_vec.tl
 build trie src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/state_root.tl $S/lines.tl $S/drivers/trie.tl
 build rlp src-tl/rlp.tl $S/lines.tl $S/drivers/rlp.tl
 build trie_dst src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/lines.tl $S/drivers/trie_dst.tl

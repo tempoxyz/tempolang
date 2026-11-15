@@ -12,7 +12,7 @@ TLC=${TLC:-tests/store/tlc}
 T=${TMPDIR:-/tmp}/tl-store-json.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
-"$TLC" build0 src-tl/rt.tl src-tl/lib/json.tl src-tl/store/drivers/json_test.tl -o "$T/jt" >/dev/null || exit 1
+"$TLC" build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl src-tl/store/drivers/json_test.tl -o "$T/jt" >/dev/null || exit 1
 cat > "$T/oracle.py" <<'EOF'
 import json, sys
 class Pairs(dict):

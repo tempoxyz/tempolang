@@ -10,8 +10,11 @@ var bn_ops: u64;
 var bn_X: [u8; 66] = "7fe5d6c7b8a9f0e1d2c3b4a5968778695a4b3c2d1e0ffedcba98765432100f1e2d";
 
 fn bn_put(h: u64) -> u64 {
-    bn_hex[bn_n] = h;
-    bn_n = bn_n + 1;
+    let n = bn_n;
+    if n < 512 && h <= 255 {
+        bn_hex[n] = h;
+    }
+    bn_n = wadd(n, 1);
     return 0;
 }
 
@@ -47,17 +50,23 @@ fn bn_unhex(c: u64) -> u64 {
     if c >= 'a' {
         return c - 'a' + 10;
     }
-    return c - '0';
+    return wsub(c, '0');
 }
 
 fn main() -> u64 {
     exec_init();
-    let n = argv(1, bn_arg, 0, 64);
-    let ln = argv(2, bn_arg, 32, 32);
-    let iters = 0;
+    // argv[1] (the name) into bn_arg, argv[2] (ITERS) read in st_arg
+    let n = st_argv_raw(1);
     let i = 0;
-    while i < ln fuel 32 {
-        iters = iters * 10 + bn_arg[32 + i] - '0';
+    while i < n && i < 64 fuel 64 {
+        bn_arg[i] = st_arg[i];
+        i = i + 1;
+    }
+    let ln = st_argv_raw(2);
+    let iters = 0;
+    i = 0;
+    while i < ln && i < 32 fuel 32 {
+        iters = wadd(wmul(iters, 10), wsub(st_arg[i], '0'));
         i = i + 1;
     }
     let nm = 0;
@@ -151,7 +160,7 @@ fn main() -> u64 {
         put('?');
         put('\n');
         flush();
-        exit(2);
+        return 2;
     }
     bn_b(0x60);
     bn_b(1);
@@ -162,11 +171,12 @@ fn main() -> u64 {
     bn_b(5);
     bn_b(0x57);
     bn_b(0x00);
-    let code = arena_alloc(256);
+    let code = tz_alloc(256);
     let clen = bn_n / 2;
     i = 0;
-    while i < clen fuel 256 {
-        store8(code + i, bn_unhex(bn_hex[2 * i]) * 16 + bn_unhex(bn_hex[2 * i + 1]));
+    while i < clen && i < 256 fuel 256 {
+        let v = wadd(wmul(bn_unhex(bn_hex[2 * i]), 16), bn_unhex(bn_hex[2 * i + 1]));
+        span_st8(code, 256, i, v & 255);
         i = i + 1;
     }
     sx_reset();
@@ -178,7 +188,7 @@ fn main() -> u64 {
     w_set64(a, 0xaaaa);
     let s = acct_get(a);
     w_zero(w);
-    store64(w + 16, 1);
+    w_st(w, 2, 1);
     w_copy(acct_balance(s), w);
     w_set64(w, 0xba);
     env_set(ENV_COINBASE, w);
@@ -204,15 +214,12 @@ fn main() -> u64 {
         i = i + 1;
     }
     bn_label(0, 5);
-    put_num(1 + iters * (bn_ops + 7) + 1);
+    put_num(wadd(wadd(1, wmul(iters, wadd(bn_ops, 7))), 1));
     bn_label(5, 5);
     put_num(tz_gas_used);
     bn_label(10, 8);
-    put_num(r * 100 + tz_status);
+    put_num(wadd(wmul(r, 100), tz_status));
     put('\n');
     flush();
     return 0;
 }
-
-
-@legacy;

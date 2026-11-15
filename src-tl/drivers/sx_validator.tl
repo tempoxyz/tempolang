@@ -2675,10 +2675,18 @@ fn main() -> u64 {
     let start = now;
     let last_stat = now;
     let last_tick = now;
+    let wait = 20;
     while now < start + secs * 1000 fuel 4294967296 {
-        let got = np_poll(20);
+        let got = np_poll(wait);
         now = sk_now_ms();
-        node_idle(now);
+        // a busy node (its RPC, node/val_rpc.tl vr_poll) waits less
+        let hot = node_idle(now);
+        wait = 20;
+        if hot == 2 {
+            wait = 0;
+        } else if hot == 1 {
+            wait = 1;
+        }
         if got == 1 {
             if np_ch == 0 {
                 vd_on_vote(now);

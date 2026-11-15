@@ -72,7 +72,7 @@ var np_oh: [u64; NP_MAX];
 var np_ot: [u64; NP_MAX];
 var np_oprog: [u64; NP_MAX];
 var np_keys: u64;
-var np_n: u64;
+@range(16) var np_n: u64;
 var np_me: u64;
 var np_sk: u64;
 var np_ns: u64;
@@ -84,7 +84,7 @@ var np_pidx: [u64; 25];
 var np_buf: u64;
 var np_out: u64;
 var np_lping: u64;
-var np_rr: u64;
+@range(16) var np_rr: u64;
 
 // Pending handshakes (listener side): fd (U64_ALL: free), stage (0 the
 // dialer's key, 1 Syn, 2 Ack), bytes of the current frame buffered, the
@@ -118,20 +118,21 @@ fn np_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
     np_ns = ns;
     np_nsn = nsn;
     np_keys = keys;
-    np_n = n;
-    if np_n > NP_MAX {
+    if n > NP_MAX {
         np_n = NP_MAX;
+    } else {
+        np_n = n;
     }
     np_me = me;
     np_lfd = U64_ALL;
     if np_tx == 0 {
-        np_tx = arena_alloc(NP_CAP + 64);
+        np_tx = mem_alloc8(NP_CAP + 64);
     }
     let i = 0;
     while i < NP_MAX fuel NP_MAX {
         np_fd[i] = U64_ALL;
         if np_c[i] == 0 {
-            np_c[i] = arena_alloc(NS_BYTES);
+            np_c[i] = mem_alloc8(NS_BYTES);
         }
         np_rn[i] = 0;
         np_oh[i] = 0;
@@ -144,10 +145,10 @@ fn np_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
         i = i + 1;
     }
     if np_hc == 0 {
-        np_hc = arena_alloc(NP_PEND * NS_BYTES);
-        np_hb = arena_alloc(NP_PEND * 160);
-        np_buf = arena_alloc(NP_CAP + 64);
-        np_out = arena_alloc(NP_CAP + 64);
+        np_hc = mem_alloc8(NP_PEND * NS_BYTES);
+        np_hb = mem_alloc8(NP_PEND * 160);
+        np_buf = mem_alloc8(NP_CAP + 64);
+        np_out = mem_alloc8(NP_CAP + 64);
     }
     return 0;
 }
@@ -165,43 +166,87 @@ var np_tv: [u8; 16];
 var np_dials: u64;
 var np_dfails: u64;
 
-fn np_dial(i: u64, ip: u64, port: u64) -> u64 {
-    if i >= np_n || i == np_me || np_fd[i] != U64_ALL {
-        return 0;
-    }
+// socket(2), SO_SNDTIMEO (it bounds the connect; sends are MSG_DONTWAIT)
+// and connect(2): the fd, U64_ALL when socket failed, NP_NOCONN when the
+// connect failed (the socket closed).
+const NP_NOCONN = 18446744073709551614;
+@trusted("socket(2), setsockopt(2) and connect(2) syscalls; np_tv is 16 bytes") fn np_connect(ip: u64, port: u64) -> u64 {
     let fd = syscall6(SK_SOCKET, 2, 1, 0, 0, 0, 0);
     if sk_bad(fd) {
-        return 0;
+        return U64_ALL;
     }
-    // SO_SNDTIMEO bounds the connect (sends are MSG_DONTWAIT)
     store64(bufaddr(np_tv), NP_CONN_MS / 1000);
     store64(bufaddr(np_tv) + 8, 0);
     syscall6(54, fd, 1, 21, bufaddr(np_tv), 16, 0);
     if sk_bad(syscall6(SK_CONNECT, fd, sk_sockaddr(ip, port), 16, 0, 0, 0)) {
         sys_close(fd);
-        np_dfails = np_dfails + 1;
+        return NP_NOCONN;
+    }
+    return fd;
+}
+
+// x + 1 for a counter (halts at 2^64 - 1, as the old overflow trap did).
+fn np_inc(x: u64) -> u64 {
+    if x == 18446744073709551615 {
+        rt_fatal(70);
+        return x;
+    }
+    return x + 1;
+}
+
+// a + b for times (halts on overflow, as the old trap did).
+fn np_add(a: u64, b: u64) -> u64 {
+    let s = wadd(a, b);
+    if s >= a {
+        return s;
+    }
+    rt_fatal(70);
+    return a;
+}
+
+// Member i's ed25519 key (keys holds at least np_n of them).
+@pre(i < NP_MAX) fn np_key(i: u64) -> u64 {
+    return mem_at(np_keys, 32 * NP_MAX, 32 * i);
+}
+
+// Member i now speaks over connection state c on fd.
+@pre(i < NP_MAX) fn np_take(i: u64, c: u64, fd: u64) -> u64 {
+    np_drop(i);
+    ns_copy(np_c[i], c, NS_BYTES);
+    np_fd[i] = fd;
+    np_oprog[i] = sk_now_ms();
+    if np_rb[i] == 0 {
+        np_rb[i] = mem_alloc8(NP_RCAP);
+        np_ob[i] = mem_alloc8(NP_OCAP);
+    }
+    return 0;
+}
+
+fn np_dial(i: u64, ip: u64, port: u64) -> u64 {
+    if i >= np_n || i == np_me || np_fd[i] != U64_ALL {
+        return 0;
+    }
+    let fd = np_connect(ip, port);
+    if fd == U64_ALL {
+        return 0;
+    }
+    if fd == NP_NOCONN {
+        np_dfails = np_inc(np_dfails);
         return 0;
     }
     let c = np_hc;
     // a peer that accepted but is stopped (SIGSTOP) never answers: the
     // handshake reads give up after NP_CONN_MS rather than conn.tl's 10 s
     nc_hs_ms = NP_CONN_MS;
-    let hr = nc_dial(c, fd, 0, 0, np_sk, np_ns, np_nsn, np_keys + 32 * i);
+    let hr = nc_dial(c, fd, 0, 0, np_sk, np_ns, np_nsn, np_key(i));
     nc_hs_ms = 0;
     if hr != 0 {
         sys_close(fd);
-        np_dfails = np_dfails + 1;
+        np_dfails = np_inc(np_dfails);
         return 0;
     }
-    np_drop(i);
-    ns_copy(np_c[i], c, NS_BYTES);
-    np_fd[i] = fd;
-    np_oprog[i] = sk_now_ms();
-    if np_rb[i] == 0 {
-        np_rb[i] = arena_alloc(NP_RCAP);
-        np_ob[i] = arena_alloc(NP_OCAP);
-    }
-    np_dials = np_dials + 1;
+    np_take(i, c, fd);
+    np_dials = np_inc(np_dials);
     return 1;
 }
 
@@ -213,7 +258,7 @@ fn np_listen(port: u64) -> u64 {
 fn np_index(pk: u64) -> u64 {
     let i = 0;
     while i < np_n fuel NP_MAX {
-        if ns_eq(np_keys + 32 * i, pk, 32) == 1 {
+        if ns_eq(np_key(i), pk, 32) == 1 {
             return i;
         }
         i = i + 1;
@@ -221,11 +266,11 @@ fn np_index(pk: u64) -> u64 {
     return U64_ALL;
 }
 
-fn np_drop(i: u64) -> u64 {
+@pre(i < NP_MAX) fn np_drop(i: u64) -> u64 {
     if np_fd[i] != U64_ALL {
         sys_close(np_fd[i]);
         np_fd[i] = U64_ALL;
-        np_drops = np_drops + 1;
+        np_drops = np_inc(np_drops);
     }
     np_rn[i] = 0;
     np_oh[i] = 0;
@@ -235,8 +280,16 @@ fn np_drop(i: u64) -> u64 {
 
 // recv / send without blocking: the bytes moved, 0 when the socket has
 // none / takes none now, U64_ALL when the peer closed or failed.
+@trusted("recvfrom(2) MSG_DONTWAIT into the caller's buffer buf..buf+n") fn np_recv(fd: u64, buf: u64, n: u64) -> u64 {
+    return syscall6(45, fd, buf, n, NP_DW, 0, 0);
+}
+
+@trusted("sendto(2) MSG_DONTWAIT | MSG_NOSIGNAL from the caller's buffer buf..buf+n") fn np_sendto(fd: u64, buf: u64, n: u64) -> u64 {
+    return syscall6(44, fd, buf, n, NP_DWNS, 0, 0);
+}
+
 fn np_rd(fd: u64, buf: u64, n: u64) -> u64 {
-    let r = syscall6(45, fd, buf, n, NP_DW, 0, 0);
+    let r = np_recv(fd, buf, n);
     if r == NP_EAGAIN || r == NP_EINTR {
         return 0;
     }
@@ -247,7 +300,7 @@ fn np_rd(fd: u64, buf: u64, n: u64) -> u64 {
 }
 
 fn np_wr(fd: u64, buf: u64, n: u64) -> u64 {
-    let r = syscall6(44, fd, buf, n, NP_DWNS, 0, 0);
+    let r = np_sendto(fd, buf, n);
     if r == NP_EAGAIN || r == NP_EINTR {
         return 0;
     }
@@ -259,7 +312,7 @@ fn np_wr(fd: u64, buf: u64, n: u64) -> u64 {
 
 // --- pending handshakes -----------------------------------------------------
 
-fn np_hfree(p: u64) -> u64 {
+@pre(p < NP_PEND) fn np_hfree(p: u64) -> u64 {
     if np_hfd[p] != U64_ALL {
         sys_close(np_hfd[p]);
         np_hfd[p] = U64_ALL;
@@ -267,9 +320,9 @@ fn np_hfree(p: u64) -> u64 {
     return 0;
 }
 
-fn np_hreject(p: u64) -> u64 {
+@pre(p < NP_PEND) fn np_hreject(p: u64) -> u64 {
     np_hfree(p);
-    np_rejects = np_rejects + 1;
+    np_rejects = np_inc(np_rejects);
     return 0;
 }
 
@@ -283,16 +336,20 @@ const NP_IPN = 64;
 const NP_IPBURST = 16;
 const NP_IPRATE = 4;
 var np_ipkey: [u64; NP_IPN];
-var np_iptok: [u64; NP_IPN];
+@range(16000) var np_iptok: [u64; NP_IPN];
 var np_ipt: [u64; NP_IPN];
 var np_sa: [u8; 16];
 var np_salen: [u8; 8];
 var np_ratelim: u64;
 
+@trusted("getpeername(2) into np_sa (16 bytes, length in np_salen)") fn np_peername(fd: u64) -> u64 {
+    store64(bufaddr(np_salen), 16);
+    return syscall6(52, fd, bufaddr(np_sa), bufaddr(np_salen), 0, 0, 0);
+}
+
 // 1 when a handshake from fd's peer address may start now.
 fn np_ip_ok(fd: u64, now: u64) -> u64 {
-    store64(bufaddr(np_salen), 16);
-    if sk_bad(syscall6(52, fd, bufaddr(np_sa), bufaddr(np_salen), 0, 0, 0)) {
+    if sk_bad(np_peername(fd)) {
         return 1;
     }
     let ip = (np_sa[4] << 24) | (np_sa[5] << 16) | (np_sa[6] << 8) | np_sa[7];
@@ -303,27 +360,46 @@ fn np_ip_ok(fd: u64, now: u64) -> u64 {
         np_iptok[e] = NP_IPBURST * 1000;
         np_ipt[e] = now;
     }
-    if now > np_ipt[e] {
-        let add = (now - np_ipt[e]) * NP_IPRATE;
-        np_iptok[e] = np_iptok[e] + add;
-        if np_iptok[e] > NP_IPBURST * 1000 {
+    let t0 = np_ipt[e];
+    if now > t0 {
+        let d = now - t0;
+        let tok = np_iptok[e];
+        if d > (U64_ALL - tok) / NP_IPRATE {
+            // the old tok + d * NP_IPRATE overflowed (trapped)
+            rt_fatal(70);
+            return 0;
+        }
+        // tok + d * NP_IPRATE, at most NP_IPBURST * 1000
+        if d >= NP_IPBURST * 1000 / NP_IPRATE {
             np_iptok[e] = NP_IPBURST * 1000;
+        } else {
+            let s = tok + d * NP_IPRATE;
+            if s > NP_IPBURST * 1000 {
+                np_iptok[e] = NP_IPBURST * 1000;
+            } else {
+                np_iptok[e] = s;
+            }
         }
         np_ipt[e] = now;
     }
-    if np_iptok[e] < 1000 {
+    let tk = np_iptok[e];
+    if tk < 1000 {
         return 0;
     }
-    np_iptok[e] = np_iptok[e] - 1000;
+    np_iptok[e] = tk - 1000;
     return 1;
 }
 
 // Accept one connection into a pending slot (evicting the oldest pending
 // one when all are taken); 1 when one was accepted.
+@trusted("fcntl(2) F_SETFL O_NONBLOCK") fn np_nonblock(fd: u64) -> u64 {
+    return syscall6(72, fd, 4, 2048, 0, 0, 0);
+}
+
 fn np_accept() -> u64 {
     // O_NONBLOCK on the listener: a connection gone between poll and
     // accept must not leave accept waiting for the next one
-    syscall6(72, np_lfd, 4, 2048, 0, 0, 0);
+    np_nonblock(np_lfd);
     let fd = sk_accept(np_lfd);
     if fd == U64_ALL {
         return 0;
@@ -331,34 +407,45 @@ fn np_accept() -> u64 {
     let now = sk_now_ms();
     if np_ip_ok(fd, now) == 0 {
         sys_close(fd);
-        np_ratelim = np_ratelim + 1;
-        np_rejects = np_rejects + 1;
+        np_ratelim = np_inc(np_ratelim);
+        np_rejects = np_inc(np_rejects);
         return 0;
     }
-    let p = U64_ALL;
+    // NP_PEND: no free slot
+    let p = NP_PEND;
     let q = 0;
-    while q < NP_PEND && p == U64_ALL fuel NP_PEND {
+    while q < NP_PEND && p == NP_PEND fuel NP_PEND {
         if np_hfd[q] == U64_ALL {
             p = q;
         }
         q = q + 1;
     }
-    if p == U64_ALL {
+    if p == NP_PEND {
         p = 0;
         q = 1;
         while q < NP_PEND fuel NP_PEND {
-            if np_hdl[q] < np_hdl[p] {
+            if p < NP_PEND && np_hdl[q] < np_hdl[p] {
                 p = q;
             }
             q = q + 1;
         }
+        if p >= NP_PEND {
+            // never: p is a slot index here
+            rt_fatal(70);
+            return 0;
+        }
         np_hreject(p);
-        np_evicts = np_evicts + 1;
+        np_evicts = np_inc(np_evicts);
+    }
+    if p >= NP_PEND {
+        // never: p is a slot index here
+        rt_fatal(70);
+        return 0;
     }
     np_hfd[p] = fd;
     np_hst[p] = 0;
     np_hn[p] = 0;
-    np_hdl[p] = now + NP_HS_MS;
+    np_hdl[p] = np_add(now, NP_HS_MS);
     return 1;
 }
 
@@ -370,70 +457,82 @@ fn np_accept() -> u64 {
     return 32;
 }
 
+// Byte off of pending slot p's frame buffer.
+@pre(p < NP_PEND && off <= 160) fn np_hbuf(p: u64, off: u64) -> u64 {
+    return mem_at(np_hb, NP_PEND * 160, 160 * p + off);
+}
+
 // Bytes for pending slot p: the next handshake step once its frame is
 // complete; 1 when the connection became a member's.
-fn np_hstep(p: u64) -> u64 {
+@pre(p < NP_PEND) fn np_hstep(p: u64) -> u64 {
     let fd = np_hfd[p];
     let want = np_hwant(np_hst[p]);
-    let b = np_hb + 160 * p;
-    let r = np_rd(fd, b + np_hn[p], want + 1 - np_hn[p]);
+    let w1 = want + 1;
+    let h = np_hn[p];
+    if h > w1 {
+        // the old want + 1 - np_hn[p] underflowed (trapped)
+        rt_fatal(70);
+        return 0;
+    }
+    let r = np_rd(fd, np_hbuf(p, h), w1 - h);
     if r == U64_ALL {
         return np_hreject(p);
     }
-    np_hn[p] = np_hn[p] + r;
-    if np_hn[p] < want + 1 {
+    if r > w1 - h {
+        // recv never returns more than it was asked for
+        rt_fatal(70);
+        return 0;
+    }
+    np_hn[p] = h + r;
+    if h + r < w1 {
         return 0;
     }
     np_hn[p] = 0;
+    let b = np_hbuf(p, 0);
     if ns_unframe(b, want + 1, want) != 1 {
         return np_hreject(p);
     }
-    let c = np_hc + NS_BYTES * p;
+    let c = mem_at(np_hc, NP_PEND * NS_BYTES, NS_BYTES * p);
     if np_hst[p] == 0 {
         // the bouncer: only committee members other than us go further
-        let i = np_index(b + 1);
-        if i == U64_ALL || i == np_me {
+        let i = np_index(np_hbuf(p, 1));
+        // np_index gives a member index (< np_n <= NP_MAX) or U64_ALL
+        if i >= NP_MAX || i == np_me {
             return np_hreject(p);
         }
-        ns_copy(c + NS_PEER, b + 1, 32);
+        ns_copy(ns_at(c, NS_PEER), np_hbuf(p, 1), 32);
         np_hst[p] = 1;
         return 0;
     }
     if np_hst[p] == 1 {
         // nc_init reads the clock after the Syn arrived, as commonware does
         // (it rewrites NS_PEER only in ns_listen_start, from the copy)
-        let peer = np_hb + 160 * p + 128;
-        ns_copy(peer, c + NS_PEER, 32);
+        let peer = np_hbuf(p, 128);
+        ns_copy(peer, ns_at(c, NS_PEER), 32);
         nc_init(c, 0, 0, np_sk);
         let sa = bufaddr(np_hsa);
-        if ns_listen_start(c, np_ns, np_nsn, peer, b + 1, sa) != 0 {
+        if ns_listen_start(c, np_ns, np_nsn, peer, np_hbuf(p, 1), sa) != 0 {
             return np_hreject(p);
         }
-        let k = ns_frame(sa + NS_SYNACK, sa, NS_SYNACK);
+        let sb = mem_at(sa, 320, NS_SYNACK);
+        let k = ns_frame(sb, sa, NS_SYNACK);
         // a fresh socket's buffer takes the 138 bytes at once
-        if np_wr(fd, sa + NS_SYNACK, k) != k {
+        if np_wr(fd, sb, k) != k {
             return np_hreject(p);
         }
         np_hst[p] = 2;
         return 0;
     }
-    if ns_listen_end(c, b + 1) != 0 {
+    if ns_listen_end(c, np_hbuf(p, 1)) != 0 {
         return np_hreject(p);
     }
-    let i = np_index(c + NS_PEER);
-    if i == U64_ALL || i == np_me {
+    let i = np_index(ns_at(c, NS_PEER));
+    if i >= NP_MAX || i == np_me {
         return np_hreject(p);
     }
-    np_drop(i);
-    ns_copy(np_c[i], c, NS_BYTES);
-    np_fd[i] = fd;
+    np_take(i, c, fd);
     np_hfd[p] = U64_ALL;
-    np_oprog[i] = sk_now_ms();
-    if np_rb[i] == 0 {
-        np_rb[i] = arena_alloc(NP_RCAP);
-        np_ob[i] = arena_alloc(NP_OCAP);
-    }
-    np_accepts = np_accepts + 1;
+    np_accepts = np_inc(np_accepts);
     return 1;
 }
 
@@ -451,12 +550,23 @@ fn np_hexpire(now: u64) -> u64 {
 // --- outbound ---------------------------------------------------------------
 
 // Write what member i's socket takes now.
-fn np_flush(i: u64, now: u64) -> u64 {
+@pre(i < NP_MAX) fn np_flush(i: u64, now: u64) -> u64 {
     if np_fd[i] == U64_ALL {
         return 0;
     }
-    while np_oh[i] < np_ot[i] fuel 64 {
-        let r = np_wr(np_fd[i], np_ob[i] + np_oh[i], np_ot[i] - np_oh[i]);
+    let s = 0;
+    while s < 64 fuel 64 {
+        // np_oh[i] <= np_ot[i] <= NP_OCAP always
+        let t = np_ot[i];
+        let h = np_oh[i];
+        if t > NP_OCAP {
+            rt_fatal(70);
+            return 0;
+        }
+        if h >= t {
+            break;
+        }
+        let r = np_wr(np_fd[i], mem_at(np_ob[i], NP_OCAP, h), t - h);
         if r == U64_ALL {
             np_drop(i);
             return 0;
@@ -464,8 +574,19 @@ fn np_flush(i: u64, now: u64) -> u64 {
         if r == 0 {
             return 0;
         }
-        np_oh[i] = np_oh[i] + r;
+        if r > t - h {
+            // send never takes more than it was given
+            rt_fatal(70);
+            return 0;
+        }
+        np_oh[i] = h + r;
         np_oprog[i] = now;
+        s = s + 1;
+    }
+    if s == 64 && np_oh[i] < np_ot[i] {
+        // the old loop's fuel ran out
+        rt_fatal(70);
+        return 0;
     }
     if np_oh[i] == np_ot[i] {
         np_oh[i] = 0;
@@ -480,37 +601,71 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
         return 0;
     }
     let now = sk_now_ms();
-    let need = mn + 32;
-    if np_ot[i] - np_oh[i] + need > NP_OCAP {
-        np_qdrops = np_qdrops + 1;
-        if now > np_oprog[i] + NP_STUCK_MS {
+    let need = np_add(mn, 32);
+    // np_oh[i] <= np_ot[i] <= NP_OCAP always
+    let t = np_ot[i];
+    let h = np_oh[i];
+    if t > NP_OCAP || h > t {
+        rt_fatal(70);
+        return 0;
+    }
+    let used = t - h;
+    // used + need > NP_OCAP (halting where that sum overflowed)
+    np_add(used, need);
+    if need > NP_OCAP - used {
+        np_qdrops = np_inc(np_qdrops);
+        if now > np_add(np_oprog[i], NP_STUCK_MS) {
             np_drop(i);
         }
         return 0;
     }
-    if np_oh[i] == np_ot[i] {
+    if h == t {
         np_oh[i] = 0;
         np_ot[i] = 0;
         np_oprog[i] = now;
+        return np_enqueue(i, m, mn, need, 0, 0, now);
     }
-    if np_ot[i] + need > NP_OCAP {
-        let k = np_ot[i] - np_oh[i];
+    return np_enqueue(i, m, mn, need, h, t, now);
+}
+
+// np_send_framed with member i's queued bytes at h..t: moves them to the
+// buffer's start when need bytes do not fit after them, then seals.
+@pre(i < NP_MAX && h <= t && t <= NP_OCAP) fn np_enqueue(i: u64, m: u64, mn: u64, need: u64, h: u64, t: u64, now: u64) -> u64 {
+    if need > NP_OCAP - t {
+        let ob = np_ob[i];
+        let k = t - h;
         let j = 0;
         while j < k fuel NP_OCAP {
-            store8(np_ob[i] + j, load8(np_ob[i] + np_oh[i] + j));
+            let s = h + j;
+            if s >= NP_OCAP {
+                rt_fatal(70);
+                return 0;
+            }
+            mem_st8(ob, NP_OCAP, j, mem_ld8(ob, NP_OCAP, s) & 255);
             j = j + 1;
         }
         np_oh[i] = 0;
         np_ot[i] = k;
+        return np_seal_at(i, m, mn, k, now);
     }
-    np_ot[i] = np_ot[i] + ns_seal(np_c[i], m, mn, np_ob[i] + np_ot[i]);
-    np_sent = np_sent + 1;
+    return np_seal_at(i, m, mn, t, now);
+}
+
+@pre(i < NP_MAX && t <= NP_OCAP) fn np_seal_at(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
+    let z = ns_seal(np_c[i], m, mn, mem_at(np_ob[i], NP_OCAP, t));
+    if z > NP_OCAP - t {
+        // never: need (mn + 32) bytes were free
+        rt_fatal(70);
+        return 0;
+    }
+    np_ot[i] = t + z;
+    np_sent = np_inc(np_sent);
     np_flush(i, now);
     return 1;
 }
 
 fn np_ping_all(now: u64) -> u64 {
-    if now < np_lping + NP_PING {
+    if now < np_add(np_lping, NP_PING) {
         return 0;
     }
     np_lping = now;
@@ -524,7 +679,7 @@ fn np_ping_all(now: u64) -> u64 {
     return 0;
 }
 
-fn np_put_pfd(k: u64, fd: u64, ev: u64) -> u64 {
+@pre(k < 25 && ev < 256) fn np_put_pfd(k: u64, fd: u64, ev: u64) -> u64 {
     let a = 8 * k;
     np_pfd[a] = fd & 255;
     np_pfd[a + 1] = (fd >> 8) & 255;
@@ -542,7 +697,7 @@ fn np_put_pfd(k: u64, fd: u64, ev: u64) -> u64 {
 // The frame length (body + tag) of member i's buffered record once its
 // header is complete, NS_FAIL while incomplete; drops the member and
 // returns 0 on a header no record can have.
-fn np_rlen(i: u64) -> u64 {
+@pre(i < NP_MAX) fn np_rlen(i: u64) -> u64 {
     let fl = ns_v0_len(np_rb[i], np_rn[i]);
     if fl == NS_FAIL {
         if np_rn[i] < 5 {
@@ -551,16 +706,26 @@ fn np_rlen(i: u64) -> u64 {
         fl = 0;
     }
     if fl < 16 || fl > NP_CAP + 16 {
-        np_bad = np_bad + 1;
+        np_bad = np_inc(np_bad);
         np_drop(i);
         return 0;
     }
     return fl;
 }
 
+// The bytes of a record whose frame is fl (np_rlen's, 16..NP_CAP + 16).
+fn np_total(fl: u64) -> u64 {
+    if fl > NP_CAP + 16 {
+        // never: np_rlen dropped such a header
+        rt_fatal(70);
+        return 0;
+    }
+    return ns_vlen + fl;
+}
+
 // Bytes from member i: 1 when a whole record made a data message (np_*),
 // 0 otherwise (more to come, a ping, or nothing usable).
-fn np_read(i: u64) -> u64 {
+@pre(i < NP_MAX) fn np_read(i: u64) -> u64 {
     let b = np_rb[i];
     // the V0 header is a varint of at most 5 bytes and a record has at
     // least 17, so 5 bytes never reach into the next record
@@ -570,55 +735,71 @@ fn np_read(i: u64) -> u64 {
         return 0;
     }
     if fl != NS_FAIL {
-        total = ns_vlen + fl;
+        total = np_total(fl);
     }
-    let r = np_rd(np_fd[i], b + np_rn[i], total - np_rn[i]);
+    let rn = np_rn[i];
+    if rn > total || total > NP_RCAP || rn > NP_RCAP {
+        // the old total - np_rn[i] underflowed (trapped); total is at
+        // most 5 + NP_CAP + 16 < NP_RCAP
+        rt_fatal(70);
+        return 0;
+    }
+    let r = np_rd(np_fd[i], mem_at(b, NP_RCAP, rn), total - rn);
     if r == U64_ALL {
         np_drop(i);
         return 0;
     }
-    np_rn[i] = np_rn[i] + r;
+    if r > total - rn {
+        // recv never returns more than it was asked for
+        rt_fatal(70);
+        return 0;
+    }
+    np_rn[i] = rn + r;
     if fl == NS_FAIL {
         fl = np_rlen(i);
         if fl == 0 || fl == NS_FAIL {
             return 0;
         }
-        total = ns_vlen + fl;
+        total = np_total(fl);
     }
     if np_rn[i] < total {
         return 0;
     }
     np_rn[i] = 0;
-    let n = ns_open1(np_c[i], b + ns_vlen, fl, np_buf);
+    let n = ns_open1(np_c[i], mem_at(b, NP_RCAP, ns_vlen), fl, np_buf);
     if n == NS_FAIL {
-        np_bad = np_bad + 1;
+        np_bad = np_inc(np_bad);
         np_drop(i);
         return 0;
     }
     if pp_decode(np_buf, n, NP_CAP) == 0 {
-        np_bad = np_bad + 1;
+        np_bad = np_inc(np_bad);
         return 0;
     }
     if pp_kind == 1 {
-        np_pings = np_pings + 1;
+        np_pings = np_inc(np_pings);
         return 0;
     }
     np_from = i;
     np_ch = pp_ch;
-    np_msg = np_buf + pp_off;
+    np_msg = np_add(np_buf, pp_off);
     np_len = pp_len;
     np_epoch = 0;
     if np_ch <= 2 || np_ch == 5 {
         if pp_mux(np_msg, np_len) == 0 {
-            np_bad = np_bad + 1;
+            np_bad = np_inc(np_bad);
             return 0;
         }
         np_epoch = pp_sub;
-        np_msg = np_msg + pp_off;
+        np_msg = np_add(np_msg, pp_off);
         np_len = pp_len;
     }
-    np_msgs = np_msgs + 1;
+    np_msgs = np_inc(np_msgs);
     return 1;
+}
+
+@trusted("poll(2) on np_pfd's first k entries") fn np_pollfds(k: u64, wait: u64) -> u64 {
+    return syscall6(SK_POLL, bufaddr(np_pfd), k, wait, 0, 0, 0);
 }
 
 fn np_poll(ms: u64) -> u64 {
@@ -635,11 +816,17 @@ fn np_poll(ms: u64) -> u64 {
     while j < np_n fuel NP_MAX {
         let i = (np_rr + j) % np_n;
         if np_fd[i] != U64_ALL {
-            let ev = 1;
-            if np_ot[i] > np_oh[i] {
-                ev = 5;
+            if k >= 25 {
+                // the old np_pidx[k] was out of bounds (trapped)
+                rt_fatal(70);
+                return 0;
             }
-            np_put_pfd(k, np_fd[i], ev);
+            // POLLIN, and POLLOUT while bytes wait to go out
+            if np_ot[i] > np_oh[i] {
+                np_put_pfd(k, np_fd[i], 5);
+            } else {
+                np_put_pfd(k, np_fd[i], 1);
+            }
             np_pidx[k] = i;
             k = k + 1;
         }
@@ -653,13 +840,19 @@ fn np_poll(ms: u64) -> u64 {
     let p = 0;
     while p < NP_PEND fuel NP_PEND {
         if np_hfd[p] != U64_ALL {
+            if k >= 25 {
+                // the old np_pidx[k] was out of bounds (trapped)
+                rt_fatal(70);
+                return 0;
+            }
             np_put_pfd(k, np_hfd[p], 1);
             np_pidx[k] = NP_MAX + p;
             k = k + 1;
-            if np_hdl[p] <= now {
+            let dl = np_hdl[p];
+            if dl <= now {
                 wait = 0;
-            } else if np_hdl[p] - now < wait {
-                wait = np_hdl[p] - now;
+            } else if dl - now < wait {
+                wait = dl - now;
             }
         }
         p = p + 1;
@@ -668,11 +861,16 @@ fn np_poll(ms: u64) -> u64 {
         sk_sleep_ms(ms);
         return 0;
     }
-    let r = syscall6(SK_POLL, bufaddr(np_pfd), k, wait, 0, 0, 0);
+    let r = np_pollfds(k, wait);
     if sk_bad(r) || r == 0 {
         return 0;
     }
     now = sk_now_ms();
+    if k > 25 {
+        // never: every entry was checked against np_pidx's 25
+        rt_fatal(70);
+        return 0;
+    }
     let q = 0;
     while q < k fuel 25 {
         let rev = np_pfd[8 * q + 6];
@@ -681,8 +879,14 @@ fn np_poll(ms: u64) -> u64 {
             if x == U64_ALL {
                 np_accept();
             } else if x >= NP_MAX {
-                if np_hfd[x - NP_MAX] != U64_ALL {
-                    np_hstep(x - NP_MAX);
+                let hp = x - NP_MAX;
+                if hp >= NP_PEND {
+                    // never: np_pidx holds members and pending slots
+                    rt_fatal(70);
+                    return 0;
+                }
+                if np_hfd[hp] != U64_ALL {
+                    np_hstep(hp);
                 }
             } else {
                 if np_fd[x] != U64_ALL && (rev & 4) != 0 {
@@ -718,9 +922,14 @@ fn np_build(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
     if ch <= 2 || ch == 5 {
         k = pp_put_varint(p, epoch);
     }
+    if k > 10 {
+        // never: a u64 varint is at most 10 bytes
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel 4294967296 {
-        store8(p + k + i, load8(msg + i));
+        mem_st8(p, NP_CAP + 64, k + i, mem_ld8(msg, n, i) & 255);
         i = i + 1;
     }
     return pp_data(np_txbuf(), ch, p, k + n);
@@ -748,7 +957,7 @@ fn np_bcast_skip(ch: u64, epoch: u64, msg: u64, n: u64, skip: u64) -> u64 {
     let i = 0;
     while i < np_n fuel NP_MAX {
         if i != np_me && (i >= 64 || ((skip >> i) & 1) == 0) {
-            c = c + np_send_framed(i, np_txbuf(), mn);
+            c = np_add(c, np_send_framed(i, np_txbuf(), mn));
         }
         i = i + 1;
     }
@@ -760,10 +969,10 @@ fn np_connected() -> u64 {
     let i = 0;
     while i < np_n fuel NP_MAX {
         if np_fd[i] != U64_ALL {
-            c = c + 1;
+            c = np_inc(c);
         }
         i = i + 1;
     }
     return c;
 }
-@legacy;
+

@@ -107,24 +107,8 @@ fn pc_in(buf: u64, off: u64, len: u64, i: u64) -> u64 {
     return blake2f_precompile(p, len, out);
 }
 
-@trusted("precompile: pc_bn.tl's ecrecover on the input") fn pc_x_ecrecover(buf: u64, off: u64, len: u64) -> u64 {
-    return pc_ecrecover(buf, off, len);
-}
-
-@trusted("precompile: pc_kzg.tl's point evaluation on the input") fn pc_x_kzg(buf: u64, off: u64, len: u64) -> u64 {
-    return pc_kzg(buf, off, len);
-}
-
-@trusted("precompile: pc_bls.tl's BLS12-381 call on the input") fn pc_x_bls(n: u64, buf: u64, off: u64, len: u64) -> u64 {
-    return pc_bls(n, buf, off, len);
-}
-
 @trusted("precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic)") fn pc_x_bls_gas(n: u64, len: u64) -> u64 {
     return pc_bls_gas(n, len);
-}
-
-@trusted("precompile: pc_p256.tl's P256VERIFY on the input") fn pc_x_p256(buf: u64, off: u64, len: u64) -> u64 {
-    return pc_p256(buf, off, len);
 }
 
 // --- sha256 (pc_jit.tl: SHA-NI, else crypto/x86_jit.tl generated code, else crypto/sha256.tl) ---
@@ -355,7 +339,7 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
         pc_gas = cost;
         let st = 0;
         if n == 1 {
-            st = pc_x_ecrecover(buf, off, len);
+            st = pc_ecrecover(buf, off, len);
         } else {
             if n == 6 {
                 pc_out_len = pc_x_bn254_add(pc_inp(buf, off), len, pc_out);
@@ -387,7 +371,7 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
             return 1;
         }
         pc_gas = 50000;
-        let st = pc_x_kzg(buf, off, len);
+        let st = pc_kzg(buf, off, len);
         if st != 0 {
             pc_gas = gas;
             pc_out_len = 0;
@@ -401,7 +385,7 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
             return 1;
         }
         pc_gas = cost;
-        let st = pc_x_bls(n, buf, off, len);
+        let st = pc_bls(n, buf, off, len);
         if st == 1 {
             pc_gas = gas;
             pc_out_len = 0;
@@ -414,7 +398,7 @@ fn pc_call(n: u64, buf: u64, off: u64, len: u64, gas: Gas) -> u64 {
             return 1;
         }
         pc_gas = 6900;
-        return pc_x_p256(buf, off, len);
+        return pc_p256(buf, off, len);
     }
     if n == 9 {
         // EIP-152: gas = rounds (the BE u32 at in[0..4]), charged only for

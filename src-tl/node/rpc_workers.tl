@@ -14,7 +14,7 @@
 // handing it back, so the connection stays on one warm worker and core and
 // its requests touch no shared epoll state. WebSocket upgrades and requests on the follower's own state
 // (rwp_main_only) go to it over the worker's socket (SCM_RIGHTS) with the
-// bytes read. Call, proof and trace answers are shared through memory
+// bytes read; it answers them and puts a kept connection back in the set. Call, proof and trace answers are shared through memory
 // mapped MAP_SHARED before the first clone (node/rpc_memo.tl; a worker
 // writes the partition of its slot). Workers die with the follower (PR_SET_PDEATHSIG). Raw
 // syscalls: socketpair 53, clone 56, wait4 61, fcntl 72, sendmsg 46,
@@ -207,7 +207,13 @@ fn rwp_recv(s: u64) -> u64 {
         k = k + q;
     }
     rh_pre = n;
-    if rh_serve(fd) != 2 {
+    // a kept connection goes back to the workers' set for its next request
+    rh_keep_ok = 1;
+    let r = rh_serve_all(fd);
+    rh_keep_ok = 0;
+    if r == 4 {
+        rwp_ctl(1, fd, RWP_ONESHOT);
+    } else if r != 2 {
         syscall6(3, fd, 0, 0, 0, 0, 0);
     }
     return 1;
@@ -315,13 +321,13 @@ fn rwp_idle() -> u64 {
 // set already holds) while it is held; a kept one then goes back to the
 // set for any worker.
 fn rwp_one(c: u64, armed: u64) -> u64 {
-    let r = rh_serve(c);
+    let r = rh_serve_all(c);
     while r == 4 && rwp_hold == 1 && rwp_old() == 0 && rwp_idle() == 1 fuel 1000000000000 {
         store64(bufaddr(rwp_pf), c | (1 << 32));
         if syscall6(7, bufaddr(rwp_pf), 1, RWP_HOLD, 0, 0, 0) != 1 || rwp_old() == 1 {
             break;
         }
-        r = rh_serve(c);
+        r = rh_serve_all(c);
     }
     if r == 4 {
         if armed == 1 {

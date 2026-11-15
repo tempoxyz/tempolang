@@ -14,8 +14,25 @@ fn exec_init() -> u64 {
         return 0;
     }
     ei_ready = 1;
-    // crypto lanes' tables (their own first-call checks stay, now dead on
-    // run paths)
+    ei_crypto_init();
+    // tl-exec
+    w_init();
+    sx_init();
+    ei_evm_init();
+    fk_init();       // forks.tl scratch and the Zone runtime decode buffer
+    lg_init();
+    pc_init();       // pc_out, pc_blk, the hash memo
+    pcm_init();
+    pck_init();
+    ei_jit_init();   // b2f_jit, xj_sha256, the SHA-NI path and its cpuid probe
+    return 0;
+}
+
+// ---- calls into files not checked yet ----
+
+// The crypto lanes' tables (their own first-call checks stay, now dead on
+// run paths).
+@trusted("crypto's *_init, not checked yet: one-time table setup") fn ei_crypto_init() -> u64 {
     if k_ready == 0 {
         keccak_init();
     }
@@ -24,19 +41,20 @@ fn exec_init() -> u64 {
     bn_init();
     p2_init();
     bls2537_init();
-    // tl-exec
-    w_init();
-    sx_init();
-    ev_init();       // frame heap mmap, ev_* scratch, code-analysis cache
-    tz_init();
-    tp_init();
-    fk_init();       // forks.tl scratch and the Zone runtime decode buffer
-    lg_init();
-    pc_init();       // pc_out, pc_blk, the hash memo
-    pcb_alloc();
-    pcm_init();
-    pck_init();
-    pc_jit_init();   // b2f_jit, xj_sha256, the SHA-NI path and its cpuid probe
     return 0;
 }
-@legacy;
+
+// evm.tl's ev_init (frame heap mmap, ev_* scratch, code-analysis cache),
+// tz_init, and tempo.tl's tp_init, in this order.
+@trusted("evm.tl's ev_init and tempo.tl's tp_init, not checked yet: one-time allocation") fn ei_evm_init() -> u64 {
+    ev_init();
+    tz_init();
+    tp_init();
+    return 0;
+}
+
+// pc_jit.tl's pc_jit_init, or the Zone SPF core's src-tl/spf/pc_nojit.tl
+// (not checked yet) in its place.
+@trusted("pc_jit_init of pc_jit.tl or, in the SPF core, of spf/pc_nojit.tl (not checked yet): one-time setup") fn ei_jit_init() -> u64 {
+    return pc_jit_init();
+}
