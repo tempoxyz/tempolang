@@ -2837,14 +2837,22 @@ var ec_naf: [u64; 1056];
 // The scalar is read as 64-bit words (ec_w64) with the bit tests inline.
 var ec_w64: [u64; 5];
 
+// The positions each stream's last wNAF wrote (ec_naf_np[which] of them
+// at ec_naf_pos[264 * which ..]): only those go back to zero, not all
+// nb + 1 (the stream was all zero before its first wNAF).
+var ec_naf_pos: [u64; 1056];
+var ec_naf_np: [u64; 4];
+
 @slots(skf, a)
 fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
     let base = 264 * which;
     let i = 0;
-    while i <= nb fuel 264 {
-        ec_naf[base + i] = 0;
+    let np = ec_naf_np[which];
+    while i < np fuel 264 {
+        ec_naf[base + ec_naf_pos[base + i]] = 0;
         i = i + 1;
     }
+    np = 0;
     i = 0;
     while i < 4 fuel 4 {
         ec_w64[i] = skf[a * 8 + 2 * i] | (skf[a * 8 + 2 * i + 1] << 32);
@@ -2886,11 +2894,16 @@ fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
             code = ((1 << w) - word) * 2 + 1;
         }
         ec_naf[base + bit] = code;
+        ec_naf_pos[base + np] = bit;
+        np = np + 1;
         bit = bit + now;
     }
     if carry == 1 {
         ec_naf[base + nb] = 2;
+        ec_naf_pos[base + np] = nb;
+        np = np + 1;
     }
+    ec_naf_np[which] = np;
     return 0;
 }
 
