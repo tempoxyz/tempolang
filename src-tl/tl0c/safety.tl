@@ -286,6 +286,8 @@ var sf_ifdv: u64;
 var sf_quiet: u64;
 // Tokens the current function's loop joins may still walk quietly.
 var sf_lwb: u64;
+// The pending @must results, kept across a loop join's quiet walks.
+var sf_lwpm: [u64; SF_PM];
 // The + being checked stays inside a region (tl0c/region.tl).
 var sf_rgok: u64;
 var sf_inscc: u64;
@@ -3748,6 +3750,12 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64) -> u64
         let lx = sf_lastx;
         let ec = sf_ecost;
         let ijn = sf_ijn;
+        let npm = sf_npm;
+        let q = 0;
+        while q < npm fuel SF_PM {
+            sf_lwpm[q] = sf_pm[sf_pms[q]];
+            q = q + 1;
+        }
         sf_quiet = 1;
         sf_havoc(st, be + 1);
         if sf_has_call(cs, be) {
@@ -3791,6 +3799,11 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64) -> u64
         sf_lastx = lx;
         sf_ecost = ec;
         sf_ijn = ijn;
+        q = 0;
+        while q < npm fuel SF_PM {
+            sf_pm[sf_pms[q]] = sf_lwpm[q];
+            q = q + 1;
+        }
         tp = t0;
         sf_quiet = 0;
         if moved == 0 {
