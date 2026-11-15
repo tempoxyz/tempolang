@@ -1014,7 +1014,7 @@ var vg_in_rpc_max: u64;        // the longest RPC part of a node_intake call (us
 var vg_n_in_slow: u64;         // node_intake calls over twice their budget
 var vg_in_max: u64;            // the longest node_intake call (us, since the last stats line)
 var vg_in_hot: u64;            // the RPC's busy level at the last node_intake
-var vg_m_in: [u8; 128] = " intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us/known/reoffer/qfull/claim/full/low/other ";
+var vg_m_in: [u8; 128] = " intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us/known/reoffer/claim/full/low/other ";
 
 // Appends transaction p (n bytes) to the batch going out; 1 queued.
 fn node_gossip_tx(p: u64, n: u64) -> u64 {
@@ -1365,8 +1365,6 @@ fn vg_in_stats() -> u64 {
     na_enum(vg_n_iq_known);
     na_eput(47);
     na_enum(vr_n_reoffer);
-    na_eput(47);
-    na_enum(pl_n_qfull);
     na_eput(47);
     na_enum(vg_n_iq_claim);
     na_eput(47);

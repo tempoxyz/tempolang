@@ -1057,16 +1057,9 @@ var pl_nl: [u64; PL_N];            // entries that turned pending, to announce
 var pl_nln: u64;
 var pl_n_full: u64;                // refused: no free slot
 var pl_gsp: [u64; PL_N];           // 1: handed to pl_sink_add as new once
-// Queued entries (a nonce gap, a fee cap under the base fee) take at most
-// PL_QCAP slots: a newcomer that would wait queued past that is refused
-// ("txpool is full"), so the pool cannot fill with gaps that never close
-// while the pending transactions the builder takes are refused.
-const PL_QCAP = 32768;
-var pl_nq: u64;                    // entries queued
-var pl_n_qfull: u64;               // refused: queued entries at PL_QCAP
 var pl_gadm: u64;                  // 1 while a peer's transaction is admitted (rpool_gossip_in)
 var pl_n_gknown: u64;              // a peer's transaction the pool held: refused before its sender's recovery
-var pl_n_gfull: u64;               // peers' transactions refused: the pool full (or its queued entries)
+var pl_n_gfull: u64;               // peers' transactions refused: the pool full
 var pl_n_glow: u64;                // ... nonce too low (a block took it first)
 var pl_n_gother: u64;              // ... anything else (already known among them)
 var pl_sink_new: u64;              // 1 while pl_sink_add gets an entry that first turned pending
@@ -1338,10 +1331,6 @@ fn pl_remove(i: u64) -> u64 {
             }
         }
     }
-    if pl_sub[i] == PL_QUEUED {
-        pl_nq = pl_nq - 1;
-    }
-    pl_sub[i] = 0;
     pl_used[i] = 0;
     pl_new[i] = 0;
     pl_count = pl_count - 1;
@@ -1365,12 +1354,6 @@ fn pl_resub(i: u64) -> u64 {
     }
     if sub != PL_PENDING {
         pl_new[i] = 0;
-    }
-    if pl_sub[i] == PL_QUEUED && sub != PL_QUEUED {
-        pl_nq = pl_nq - 1;
-    }
-    if pl_sub[i] != PL_QUEUED && sub == PL_QUEUED {
-        pl_nq = pl_nq + 1;
     }
     pl_sub[i] = sub;
     return 0;
@@ -1723,22 +1706,6 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     return 1;
 }
 
-// 1 when the transaction just decoded and validated (pl_from20, plf_*,
-// pl_vsn) would wait queued: a nonce past the state's whose entry before
-// it is not pooled with a complete chain, or a fee cap under the base fee.
-fn pl_would_queue() -> u64 {
-    if plf_mf < pl_bf {
-        return 1;
-    }
-    if plf_kind == PL_KEXP || plf_nonce <= pl_vsn {
-        return 0;
-    }
-    let p = pl_at(bufaddr(pl_from20), plf_kind, plf_nk, plf_nonce - 1);
-    if p != PL_NONE && pl_cc[p] == 1 {
-        return 0;
-    }
-    return 1;
-}
 
 // Admits the n bytes at pl_buf (their hash at pl_tw(14)): 0, else 1 with
 // the error set (rpc_fail).
@@ -1821,13 +1788,6 @@ fn pl_admit(n: u64) -> u64 {
         // the replaced transaction leaves the block builder too
         pl_sink_del(pl_hash + i * 32);
         pl_remove(i);
-    } else if pl_nq >= PL_QCAP {
-        pl_head_bf();
-        if pl_would_queue() == 1 {
-            rs_pool_release();
-            pl_n_qfull = pl_n_qfull + 1;
-            return rpc_fail(1, 32003, pm_full);
-        }
     }
     i = pl_free_slot();
     if i == PL_NONE {
