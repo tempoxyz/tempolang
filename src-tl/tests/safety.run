@@ -280,6 +280,8 @@ check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
 # up stays in the span; past the bound it is a 65.
 !1 build0 < tests/safety/reject_span_down.tl => tests/safety/reject_span_down.out
 !1 check0 < tests/safety/reject_span_down.tl => tests/safety/reject_span_down.report
+!1 build0 < tests/safety/reject_avail_down.tl => tests/safety/reject_avail_down.out
+!1 check0 < tests/safety/reject_avail_down.tl => tests/safety/reject_avail_down.report
 build0 < tests/safety/ok_span_down.tl
 check0 < tests/safety/ok_span_down.tl => tests/safety/ok_span_down.report
 build0 < tests/safety/ok_infer.tl
