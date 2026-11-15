@@ -1833,7 +1833,10 @@ var imp_pa_g: u64;
 var imp_pa_cap: u64;
 var imp_pa_gen: u64;
 var imp_pa_n: u64;
-var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose sender is in but record is not
+var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose record is not in (recovering its sender when that is not in either)
+var imp_px_late: u64;        // TL_PARX: txs run here with their sender in but no record yet
+var imp_px_self: u64;        // TL_PARX: txs whose sender the committer recovered (no worker had yet)
+var imp_px_inv: u64;         // TL_PARX: records whose reads no longer matched
 
 // The state of tx header h (0 pending).
 @total @span(h, 8) fn imp_px_state(h: u64) -> u64 {
@@ -3030,6 +3033,8 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if imp_px_on == 2 {
         h = imp_pa_hdr + PX_HDR * (imp_pa_g + k);
         mb = imp_pa_tab;
+        // exec/par_ahead.tl PAX_POS: the workers skip what is behind this
+        store64(imp_pa_tab + 1080, (imp_pa_gen << 32) | (imp_pa_g + k));
         if imp_px_nk > 0 {
             w = (imp_pa_g + k) % imp_px_nk;
         }
@@ -3045,8 +3050,15 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         if w >= imp_px_nk {
             break;
         }
-        if imp_px_on == 2 && imp_pa_wait == 0 && load64(h + 64) == imp_pa_gen {
-            break;                       // the sender is in, the record is not: run it here
+        if imp_px_on == 2 && imp_pa_wait == 0 {
+            // the record is not in: run it here (recovering the sender too
+            // when no worker has yet), never waiting for a worker
+            if load64(h + 64) == imp_pa_gen {
+                imp_px_late = imp_px_late + 1;
+            } else {
+                imp_px_self = imp_px_self + 1;
+            }
+            break;
         }
         i = i + 1;
         if (i & 255) == 0 && imp_px_on == 1 && imp_px_aff == 1 && imp_px_anydead() == 1 && imp_px_state(h) == 0 {
@@ -3123,6 +3135,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         if r == IF_UNAVAILABLE {
             return r;
+        }
+        if imp_px_on == 2 {
+            imp_px_inv = imp_px_inv + 1;
         }
     }
     if tag >= 256 {
