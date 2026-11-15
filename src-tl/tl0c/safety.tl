@@ -104,7 +104,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy effect grant ";
+var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy effect grant span ";
 // @rec(N) per function, @pre's "(" token + 1, @range(N) + 1 per var, and
 // the pending ones while pass 1 reads them.
 var sf_rbnd: [u64; SYM_CAP];
@@ -196,7 +196,7 @@ var sf_rla: [u64; SF_REL];
 var sf_rlb: [u64; SF_REL];
 var sf_rlva: [u64; SF_REL];
 var sf_rlvb: [u64; SF_REL];
-var sf_rls: [u8; SF_REL];
+var sf_rls: [u64; SF_REL];
 var sf_nrl: u64;
 var sf_pms: [u64; SF_PM];
 var sf_npm: u64;
@@ -332,6 +332,13 @@ fn sf_attrs() -> u64 {
             sf_pa = sf_pa | SF_A_TRUSTED;
         } else if w == 11 {
             sf_plg = 1;
+        } else if w == 14 {
+            // @span(p, n, ...): tl0c/region.tl.
+            if tk_is_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            rg_pspan = tp + 1;
+            tp = sf_match(tp) + 1;
         } else {
             ef_attr(w - 12);
         }
@@ -377,6 +384,8 @@ fn sf_attr_fn(name: u64) -> u64 {
     sf_bnd[name] = sf_pb;
     sf_rbnd[name] = sf_prr;
     sf_pret[name] = sf_ppre;
+    rg_spn[name] = rg_pspan;
+    rg_pspan = 0;
     sf_trs[name] = sf_ptr;
     sf_ptr = 0;
     ef_attr_fn(name);
@@ -755,6 +764,28 @@ fn sf_rel_add(a: u64, b: u64, strict: u64) -> u64 {
     return 0;
 }
 
+// a + d <= b (a, b locals; region.tl's span facts use d > 1).
+fn sf_rel_d(a: u64, b: u64, d: u64) -> u64 {
+    sf_rel_add(a, b, 0);
+    if sf_nrl != 0 && sf_rla[sf_nrl - 1] == a && sf_rlb[sf_nrl - 1] == b {
+        sf_rls[sf_nrl - 1] = d;
+    }
+    return 0;
+}
+
+// The largest d with a + d <= b known, plus one (0: none).
+fn sf_rel_max(a: u64, b: u64) -> u64 {
+    let best = 0;
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        if sf_rla[i] == a && sf_rlb[i] == b && sf_rlva[i] == sf_ver[a] && sf_rlvb[i] == sf_ver[b] && sf_rls[i] + 1 > best {
+            best = sf_rls[i] + 1;
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
 // Whether a <= b is known (both locals, neither assigned since).
 fn sf_rel(a: u64, b: u64) -> u64 {
     return sf_rel2(a, b, 0);
@@ -955,6 +986,9 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
     }
     if e - s == 3 && tok_kind[s + 1] == TK_P && sf_cmp_op(tok_val[s + 1]) {
         sf_cmp_fact(s, tok_val[s + 1], s + 2, pos);
+    }
+    if e - s == 5 {
+        rg_atom5(s, pos);
     }
     return 0;
 }
@@ -1205,9 +1239,9 @@ fn sf_expr(min: u64) -> u64 {
             // left operand is the base when both have a form).
             let rk = rg_xk;
             if op == P_PLUS && fk != RG_NONE {
-                rg_add(fk, fv, fr, sf_rhi);
+                rg_add(fk, fv, fr, sf_rhi, rs);
             } else if op == P_PLUS && rk != RG_NONE {
-                rg_add(rk, rg_xv, rg_xr, ahi);
+                rg_add(rk, rg_xv, rg_xr, ahi, ls);
             } else {
                 rg_none();
             }
@@ -1936,6 +1970,7 @@ fn sf_walk(i: u64) -> u64 {
     if eat_p(P_ARROW) {
         sf_skip_ty();
     }
+    rg_spans(i, s, line);
     if sf_pret[s] != 0 {
         // @pre holds on entry (each caller proves it, or counts the site).
         let ps = sf_pret[s];

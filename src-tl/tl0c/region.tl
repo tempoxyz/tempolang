@@ -17,6 +17,10 @@
 //                requirement on its own parameter), bottom-up over the
 //                call graph
 //
+//     RG_SPAN    value = parameter p of an @span(p, n) function plus an
+//                offset at most rg_xv, with [p, p + n) mapped and n the
+//                stable local rg_xr (typed spans, below)
+//
 // A + the interval prover cannot prove whose base is such a parameter
 // becomes an overflow need instead (rg_ovf): each call proves it by the
 // argument's interval (p <= 2^64 - 1 - k), its region, or as the same need
@@ -34,7 +38,9 @@
 const RG_NONE = 0;
 const RG_AVAIL = 1;
 const RG_PARAM = 2;
+const RG_SPAN = 3;
 const RG_PMAX = 8;
+const RG_PLIST = 64;
 // The expression form of the last sf_expr / sf_unary result.
 var rg_xk: u64;
 var rg_xv: u64;
@@ -70,6 +76,10 @@ var rg_av: [u64; SF_ARGS];
 var rg_ar: [u64; SF_ARGS];
 // Counts for the report.
 var rg_nraw: u64;
+var rg_nspan: u64;
+// @span(...)'s first token per function name (0: none), while parsing.
+var rg_spn: [u64; SYM_CAP];
+var rg_pspan: u64;
 var rg_nadd: u64;
 var rg_ncall: u64;
 
@@ -229,13 +239,38 @@ fn rg_has(k: u64, v: u64, r: u64, w: u64) -> u64 {
         rg_need(r, v + w);
         return 1;
     }
+    if k == RG_SPAN {
+        // The span's length here, as its guards narrowed it.
+        return w <= SF_ADDR_TOP && v + w <= sf_vlo[r];
+    }
     return 0;
 }
 
 // a + b where a has form (lk, lv, lr) and b is at most bhi: sets rg_x*,
 // and returns whether a + b stays inside a's region (so cannot overflow).
-fn rg_add(lk: u64, lv: u64, lr: u64, bhi: u64) -> u64 {
+fn rg_add(lk: u64, lv: u64, lr: u64, bhi: u64, bs: u64) -> u64 {
     rg_none();
+    if lk == RG_SPAN {
+        // Off the span's base by a local b with b + d <= n known: d - lv
+        // bytes are left.
+        if bs != SF_NONE {
+            let d = sf_rel_max(bs, lr);
+            if d > lv + 1 {
+                rg_xk = RG_AVAIL;
+                rg_xv = d - 1 - lv;
+                return 1;
+            }
+        }
+        // The span's base is below 2^47, so a bounded offset cannot
+        // overflow.
+        if lv <= SF_ADDR_TOP && bhi <= SF_ADDR_TOP {
+            rg_xk = RG_SPAN;
+            rg_xv = lv + bhi;
+            rg_xr = lr;
+            return 1;
+        }
+        return 0;
+    }
     if lk == RG_AVAIL && bhi <= lv {
         rg_xk = RG_AVAIL;
         rg_xv = lv - bhi;
@@ -290,6 +325,9 @@ fn rg_ovf_ok(a: u64, q: u64) -> u64 {
         // Mapped memory lies below 2^47.
         return q <= T0_U64_MAX - SF_ADDR_TOP;
     }
+    if rg_ak[a] == RG_SPAN && rg_av[a] <= SF_ADDR_TOP {
+        return q <= T0_U64_MAX - 2 * SF_ADDR_TOP;
+    }
     if rg_ak[a] == RG_PARAM && rg_av[a] <= SF_ADDR_TOP && q <= SF_ADDR_TOP {
         let x = sf_cur * RG_PMAX + rg_ar[a];
         if rg_ovf[x] < rg_av[a] + q {
@@ -323,21 +361,22 @@ fn rg_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
         }
         k = k + 1;
     }
+    rg_span_call(j, base, na, line);
     return 0;
 }
 
-var rg_txt: [u8; 128] = "region: \0 raw sites and \0 additions proven, \0 call sites checked, \0 functions with requirements\n\0";
+var rg_txt: [u8; 160] = "region: \0 raw sites and \0 additions proven, \0 call sites checked, \0 functions with requirements\0, \0 span arguments proven\0\n\0";
 
 fn rg_putw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 128 fuel 128 {
+    while k < w && i < 160 fuel 160 {
         if rg_txt[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 128 && rg_txt[i] != 0 fuel 128 {
+    while i < 160 && rg_txt[i] != 0 fuel 160 {
         put(rg_txt[i]);
         i = i + 1;
     }
@@ -371,6 +410,239 @@ fn rg_report() -> u64 {
     rg_putw(3);
     put_num(nf);
     rg_putw(4);
+    if rg_nspan != 0 {
+        rg_putw(5);
+        put_num(rg_nspan);
+        rg_putw(6);
+    }
+    rg_putw(7);
+    return 0;
+}
+
+// ---- typed spans ----
+//
+// @span(p, n) before a fn: parameter p has at least n bytes mapped, n a
+// parameter, number or const (several pairs: @span(p, n, q, 32)). A checker
+// fact only, like @pre: codegen is unchanged. In the body p gets form
+// RG_SPAN (length the local n) or RG_AVAIL (a constant length); neither may
+// be assigned (60). Every direct call proves the span from the argument's
+// form (rg_span_call), or the call is an unproven site. Unlike inferred
+// requirements, a span is declared, so it holds on call cycles too.
+
+// The k-th (from 0) parameter symbol of function i, or SF_NONE.
+fn rg_pnth(i: u64, k: u64) -> u64 {
+    let t = fl_tok[i] + 1;
+    let n = 0;
+    let d = 0;
+    while tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if sf_isp(t, P_RP) && d == 0 {
+            return SF_NONE;
+        }
+        if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
+            d = d + 1;
+        } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
+            d = d - 1;
+        } else if d == 0 && tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_COLON) {
+            if n == k {
+                return tok_val[t];
+            }
+            n = n + 1;
+        }
+        t = t + 1;
+    }
+    return SF_NONE;
+}
+
+// The index of function i's parameter s, or SF_NONE.
+fn rg_pof(i: u64, s: u64) -> u64 {
+    let k = 0;
+    while k < RG_PLIST fuel RG_PLIST {
+        let p = rg_pnth(i, k);
+        if p == SF_NONE {
+            return SF_NONE;
+        }
+        if p == s {
+            return k;
+        }
+        k = k + 1;
+    }
+    return SF_NONE;
+}
+
+// A span length token t: 1 with the constant in rg_sc, 2 with a
+// parameter's index in rg_sc, 0 malformed.
+var rg_sc: u64;
+fn rg_slen(i: u64, t: u64) -> u64 {
+    if tok_kind[t] == TK_NUM {
+        rg_sc = tok_val[t];
+        return 1;
+    }
+    if tok_kind[t] == TK_IDENT && cn_def[tok_val[t]] {
+        rg_sc = cn_val[tok_val[t]];
+        return 1;
+    }
+    if tok_kind[t] == TK_IDENT {
+        rg_sc = rg_pof(i, tok_val[t]);
+        if rg_sc != SF_NONE {
+            return 2;
+        }
+    }
+    return 0;
+}
+
+// After function i's (name s) parameters: its spans' forms.
+fn rg_spans(i: u64, s: u64, line: u64) -> u64 {
+    let t = rg_spn[s];
+    if t == 0 {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    while t < e fuel MAX_TOK {
+        let p = tok_val[t];
+        let pk = SF_NONE;
+        if tok_kind[t] == TK_IDENT {
+            pk = rg_pof(i, p);
+        }
+        if pk == SF_NONE || sf_isp(t + 1, P_COMMA) == 0 || rg_cnt[p] != 0 {
+            sf_viol(60, line);
+            return 0;
+        }
+        let lk = rg_slen(i, t + 2);
+        if lk == 0 || !(sf_isp(t + 3, P_COMMA) || t + 3 == e) {
+            sf_viol(60, line);
+            return 0;
+        }
+        rg_fep[p] = rg_ep;
+        rg_fv[p] = 0;
+        if lk == 1 {
+            rg_fk[p] = RG_AVAIL;
+            rg_fv[p] = rg_sc;
+        } else {
+            let n = tok_val[t + 2];
+            if rg_cnt[n] != 0 {
+                sf_viol(60, line);
+                return 0;
+            }
+            rg_fk[p] = RG_SPAN;
+            rg_fr[p] = n;
+            // n bytes mapped below 2^47: n is at most 2^47.
+            sf_constrain(n, P_LE, 0, SF_ADDR_TOP);
+        }
+        t = t + 4;
+    }
+    return 0;
+}
+
+// Whether the argument at stack index a has as many bytes mapped as the
+// argument at b says (b SF_NONE: q bytes).
+fn rg_span_ok(a: u64, b: u64, q0: u64) -> u64 {
+    let q = q0;
+    let bs = SF_NONE;
+    if b != SF_NONE {
+        q = sf_ash[b];
+        bs = sf_ass[b];
+    }
+    let k = rg_ak[a];
+    if k == RG_SPAN && rg_av[a] == 0 && bs != SF_NONE {
+        // The same length, or a local known at most it.
+        if bs == rg_ar[a] || sf_rel(bs, rg_ar[a]) {
+            return 1;
+        }
+    }
+    if q > SF_ADDR_TOP {
+        return 0;
+    }
+    return rg_has(k, rg_av[a], rg_ar[a], q);
+}
+
+// A call of function j: each @span its declaration names.
+fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
+    let t = rg_spn[fl_sym[j]];
+    if t == 0 {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    while t + 2 < e fuel MAX_TOK {
+        let pk = rg_pof(j, tok_val[t]);
+        let lk = rg_slen(j, t + 2);
+        let ok = 0;
+        if pk != SF_NONE && pk < na {
+            if lk == 1 {
+                ok = rg_span_ok(base + pk, SF_NONE, rg_sc);
+            } else if lk == 2 && rg_sc < na {
+                ok = rg_span_ok(base + pk, base + rg_sc, 0);
+            }
+        }
+        if sf_quiet == 0 {
+            rg_ncall = rg_ncall + 1;
+            if ok {
+                rg_nspan = rg_nspan + 1;
+            }
+        }
+        sf_site(ok, line);
+        t = t + 4;
+    }
+    return 0;
+}
+
+// The atom "x + K op y" (or "y op x + K"), tokens s..s+5, holding (pos) or
+// not: the fact x + d <= y it gives.
+fn rg_atom5(s: u64, pos: u64) -> u64 {
+    let x = SF_NONE;
+    let y = SF_NONE;
+    let kk = 0;
+    let op = 0;
+    if tok_kind[s + 1] == TK_P && tok_val[s + 1] == P_PLUS && tok_kind[s + 3] == TK_P && sf_cmp_op(tok_val[s + 3]) {
+        // x + K op y
+        x = s;
+        kk = s + 2;
+        op = tok_val[s + 3];
+        y = s + 4;
+    } else if tok_kind[s + 1] == TK_P && sf_cmp_op(tok_val[s + 1]) && tok_kind[s + 3] == TK_P && tok_val[s + 3] == P_PLUS {
+        // y op x + K, as x + K op' y
+        y = s;
+        op = sf_flip(tok_val[s + 1]);
+        x = s + 2;
+        kk = s + 4;
+    } else if tok_kind[s + 1] == TK_P && tok_val[s + 1] == P_MINUS && tok_kind[s + 3] == TK_P && sf_cmp_op(tok_val[s + 3]) {
+        // y - x op K (the - is checked, so y >= x), as x + K op' y
+        y = s;
+        x = s + 2;
+        op = sf_flip(tok_val[s + 3]);
+        kk = s + 4;
+    } else {
+        return 0;
+    }
+    if pos == 0 {
+        op = sf_negate(op);
+    }
+    if tok_kind[x] != TK_IDENT || tok_kind[y] != TK_IDENT || sf_loc[tok_val[x]] == 0 || sf_loc[tok_val[y]] == 0 {
+        return 0;
+    }
+    let k = 0;
+    if tok_kind[kk] == TK_NUM {
+        k = tok_val[kk];
+    } else if tok_kind[kk] == TK_IDENT && cn_def[tok_val[kk]] {
+        k = cn_val[tok_val[kk]];
+    } else {
+        return 0;
+    }
+    if k > SF_ADDR_TOP {
+        return 0;
+    }
+    // The sum is computed without wrapping (its + site is checked), so
+    // x + K < y gives x + K + 1 <= y.
+    let d = k;
+    if op == P_LT {
+        d = k + 1;
+    } else if op != P_LE && op != P_EQEQ {
+        return 0;
+    }
+    sf_rel_d(tok_val[x], tok_val[y], d);
+    let yhi = sf_vhi[tok_val[y]];
+    if yhi >= d {
+        sf_constrain(tok_val[x], P_LE, 0, yhi - d);
+    }
     return 0;
 }
 
