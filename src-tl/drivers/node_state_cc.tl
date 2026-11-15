@@ -137,7 +137,7 @@ fn cc_dump(id: u64) -> u64 {
 
 fn cc_slot(slot: u64, v: u64) -> u64 {
     wt_hkey(cc_word(10, slot), 32, cc_key);
-    let n = rlp_put_uint_be(cc_buf, cc_word(11, v), 32);
+    let n = rlp_put_uint_be_s(cc_buf, 8192, 0, cc_word(11, v), 32);
     cc_strie = wt_put(cc_strie, cc_key, 64, 0, cc_buf, n);
     return 0;
 }
@@ -152,13 +152,13 @@ fn cc_leaf(k: u64, nonce: u64, bal: u64, ef: u64, ext: u64, elen: u64) -> u64 {
     cc_dump(cc_strie);
     let pay = cc_buf + 2048;
     let p = pay;
-    p = p + rlp_put_uint_be(p, cc_word(10, nonce), 32);
-    p = p + rlp_put_uint_be(p, cc_word(11, bal), 32);
-    p = p + rlp_put_bytes(p, sroot, 32);
+    p = p + rlp_put_uint_be_s(pay, 1024, p - pay, cc_word(10, nonce), 32);
+    p = p + rlp_put_uint_be_s(pay, 1024, p - pay, cc_word(11, bal), 32);
+    p = p + rlp_put_bytes_s(pay, 1024, p - pay, sroot, 32);
     if ef == 1 {
-        p = p + rlp_put_bytes(p, cc_ef, 32);
+        p = p + rlp_put_bytes_s(pay, 1024, p - pay, cc_ef, 32);
     } else {
-        p = p + rlp_put_bytes(p, cc_ech, 32);
+        p = p + rlp_put_bytes_s(pay, 1024, p - pay, cc_ech, 32);
     }
     mem_copy(p, ext, elen);
     p = p + elen;

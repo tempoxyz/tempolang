@@ -139,7 +139,7 @@ var sd_strie: u64;
 
 fn sd_slot(slot: u64, v: u64) -> u64 {
     wt_hkey(sd_word(10, slot), 32, sd_key);
-    let n = rlp_put_uint_be(sd_buf, sd_word(11, v), 32);
+    let n = rlp_put_uint_be_s(sd_buf, 8192, 0, sd_word(11, v), 32);
     sd_strie = wt_put(sd_strie, sd_key, 64, 0, sd_buf, n);
     return 0;
 }
@@ -151,13 +151,13 @@ fn sd_leaf(k: u64, nonce: u64, bal: u64, code: u64) -> u64 {
     sd_dump(sd_strie);
     let pay = sd_buf + 2048;
     let p = pay;
-    p = p + rlp_put_uint_be(p, sd_word(10, nonce), 32);
-    p = p + rlp_put_uint_be(p, sd_word(11, bal), 32);
-    p = p + rlp_put_bytes(p, sroot, 32);
+    p = p + rlp_put_uint_be_s(pay, 1024, p - pay, sd_word(10, nonce), 32);
+    p = p + rlp_put_uint_be_s(pay, 1024, p - pay, sd_word(11, bal), 32);
+    p = p + rlp_put_bytes_s(pay, 1024, p - pay, sroot, 32);
     if code == 1 {
-        p = p + rlp_put_bytes(p, sd_ch, 32);
+        p = p + rlp_put_bytes_s(pay, 1024, p - pay, sd_ch, 32);
     } else {
-        p = p + rlp_put_bytes(p, sd_ech, 32);
+        p = p + rlp_put_bytes_s(pay, 1024, p - pay, sd_ech, 32);
     }
     let v = sd_buf + 3072;
     let l = mpt_wrap(v, pay, p - pay);

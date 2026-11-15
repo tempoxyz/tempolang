@@ -160,7 +160,7 @@ fn tb_mkblock(h: u64, at: u64) -> u64 {
         }
         k = 33;
     } else {
-        k = rlp_put_bytes(p, tb_dig + 32 * (h - 1), 32);
+        k = rlp_put_bytes_s(p, 32 + 9, 0, tb_dig + 32 * (h - 1), 32);
     }
     // ommers hash, beneficiary, state, transactions, receipts roots
     let f = 0;
@@ -195,9 +195,9 @@ fn tb_mkblock(h: u64, at: u64) -> u64 {
     k = k + 259;
     store8(p + k, 0x80);
     k = k + 1;
-    k = k + rlp_put_u64(p + k, h);
+    k = k + rlp_put_u64_s(p + k, 9, 0, h);
     // gas limit, then extra data of varying length
-    k = k + rlp_put_u64(p + k, 30000000);
+    k = k + rlp_put_u64_s(p + k, 9, 0, 30000000);
     let pad = 20 + (h * 37) % 600;
     let q = tb_tmp2;
     i = 0;
@@ -205,22 +205,22 @@ fn tb_mkblock(h: u64, at: u64) -> u64 {
         store8(q + i, (h + i) & 255);
         i = i + 1;
     }
-    k = k + rlp_put_bytes(p + k, q, pad);
+    k = k + rlp_put_bytes_s(p + k, pad + 9, 0, q, pad);
     // inner header list, then TempoHeader [gas, gas, millis, inner]
     let o = tb_tmp2;
     let j = 0;
-    j = j + rlp_put_u64(o + j, 500000000);
-    j = j + rlp_put_u64(o + j, 50000000);
-    j = j + rlp_put_u64(o + j, h % 1000);
-    j = j + rlp_put_hdr(o + j, 0xc0, k);
+    j = j + rlp_put_u64_s(o + j, 9, 0, 500000000);
+    j = j + rlp_put_u64_s(o + j, 9, 0, 50000000);
+    j = j + rlp_put_u64_s(o + j, 9, 0, h % 1000);
+    j = j + rlp_put_hdr_s(o + j, 9, 0, 0xc0, k);
     rlp_copy(o + j, p, k);
     j = j + k;
     // block [header, [], []]
     let hl = rlp_put_hdr_len(j);
     let total = hl + j + 2;
     let b = at;
-    let m = rlp_put_hdr(b, 0xc0, total);
-    m = m + rlp_put_hdr(b + m, 0xc0, j);
+    let m = rlp_put_hdr_s(b, 9, 0, 0xc0, total);
+    m = m + rlp_put_hdr_s(b + m, 9, 0, 0xc0, j);
     rlp_copy(b + m, o, j);
     m = m + j;
     store8(b + m, 0xc0);
