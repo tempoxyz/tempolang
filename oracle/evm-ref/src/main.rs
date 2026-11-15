@@ -13,6 +13,8 @@
 //!       chainid: the tx's chain id, by default 1 for typed txs and none for
 //!       legacy, against the chain's 1)
 //!   tx auth <chain> <addr> <nonce> <y> <r> <s>   one EIP-7702 tuple (type 4 txs)
+//!   revert                       pins the revert data: "revert 0x<hex>" after a
+//!                                status 1 (src-tl/exec/dump.tl prints the same)
 //!   run                          executes and prints the dump
 //! Output per case:
 //!   case <label...>
@@ -78,6 +80,7 @@ struct Case {
     accts: BTreeMap<Address, (u64, U256, Bytes)>,
     slots: Vec<(Address, U256, U256)>,
     tx: Tx,
+    pin_revert: bool,
 }
 
 /// (status, gas used, logs), or None when the transaction is invalid.
@@ -152,7 +155,7 @@ macro_rules! execute {
             Ok(pending) => {
                 let Ok(r) = pending.commit_with($post);
                 let status = if r.status { 0 } else if matches!(r.stop, InstrStop::Revert) { 1 } else { 2 };
-                Some((status, r.tx_gas_used(), r.logs.clone()))
+                Some((status, r.tx_gas_used(), r.logs.clone(), r.output.clone()))
             }
             Err(e) => {
                 eprintln!("invalid: {e}");
@@ -206,8 +209,12 @@ fn run(c: &Case, out: &mut impl Write) -> io::Result<()> {
     writeln!(out, "case {}", c.label)?;
     match outcome {
         None => writeln!(out, "invalid")?,
-        Some((status, gas, logs)) => {
-            writeln!(out, "status {status}\ngas {gas}\nlogs {}", logs.len())?;
+        Some((status, gas, logs, output)) => {
+            writeln!(out, "status {status}")?;
+            if c.pin_revert && status == 1 {
+                writeln!(out, "revert 0x{}", hex::encode(&output))?;
+            }
+            writeln!(out, "gas {gas}\nlogs {}", logs.len())?;
             for l in &logs {
                 write!(out, "log {}", hex::encode(l.address))?;
                 for t in l.topics() {
@@ -244,6 +251,7 @@ fn main() -> io::Result<()> {
         match cmd {
             "case" => c = Case { label: w[1..].join(" "), ..Case::default() },
             "fork" => c.fork = arg(1).to_string(),
+            "revert" => c.pin_revert = true,
             "env" => {
                 let v = num(arg(2));
                 let b = &mut c.block;

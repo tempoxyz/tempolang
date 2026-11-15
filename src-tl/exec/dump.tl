@@ -19,7 +19,7 @@
 // node handler.tl (drivers/diff_fee.tl) instead of drivers/diff_nofee.tl.
 // EIP-7702: "tx auth <chain> <addr> <nonce> <y> <r> <s>" per tuple (type 4).
 
-var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|chainid|";
+var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|chainid|revert|";
 const DP_CASE = 0;
 const DP_FORK = 1;
 const DP_ENV = 2;
@@ -47,6 +47,7 @@ const DP_PRAGUE = 30;
 const DP_OSAKA = 31;
 const DP_AUTH = 32;
 const DP_CHAINID = 33;    // "tx chainid <v>": the tx names chain v (the case's chain is 1)
+const DP_REVERT = 34;     // "revert": the dump pins the tx's revert data ("revert <hex>|-" after status 1)
 const DP_MAXTOK = 8;
 const DP_SORT = 1048576;
 
@@ -60,6 +61,7 @@ var dp_fork: u64;
 var dp_tempo: u64;        // TEMPO_x of the case (TEMPO_NONE on Ethereum forks)
 var dp_ls: u64;           // label bytes of the current case
 var dp_ll: u64;
+var dp_pinrev: u64;       // the case pins its revert data (DP_REVERT)
 var dp_kw: u64;           // scratch words for dumps
 var dp_vw: u64;
 @range(140737488355328) var dp_hash: u64;         // 32-byte digest buffer
@@ -568,6 +570,7 @@ fn dp_bytes(t: u64) -> u64 {
 }
 
 fn dp_case_start(ls: u64, le: u64) -> u64 {
+    dp_pinrev = 0;
     sx_reset();
     tx_reset();
     let i = 0;
@@ -792,6 +795,8 @@ fn dp_run() -> u64 {
     tx_set_fork(dp_fork);
     tx_set_tempo(dp_tempo);
     evm_unsupported = 0;
+    ev_r_out = 0;
+    ev_r_len = 0;
     // fee hook (drivers/diff_fee.tl: node handler.tl's fee payer and token;
     // drivers/diff_nofee.tl: nothing); non-zero = the tx is invalid
     let r = dp_fee_before();
@@ -820,6 +825,12 @@ fn dp_run() -> u64 {
         put_s('u', 's', ' ', 0);
         put_num(tz_status);
         put('\n');
+        if dp_pinrev != 0 && tz_status == EV_REVERT {
+            dp_puts(DP_REVERT);
+            put(' ');
+            dp_put_bytes(ev_r_out, ev_r_len);
+            put('\n');
+        }
         dp_puts(DP_GAS);
         put(' ');
         put_num(tz_gas_used);
@@ -867,6 +878,8 @@ fn dp_exec(p: u64, n: u64) -> u64 {
             }
         } else if id == DP_TX + 1 {
             dp_tx_field();
+        } else if id == DP_REVERT + 1 {
+            dp_pinrev = 1;
         } else if id == DP_RUN + 1 {
             dp_run();
             cases = cases + 1;
