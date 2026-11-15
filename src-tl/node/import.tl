@@ -1967,7 +1967,11 @@ fn imp_px_bloom(h: u64, rec: u64, len: u64, room: u64) -> u64 {
         return 0;
     }
     store8(h + 54, 1);
-    return 256;
+    let x = exec_par_index(rec, b + 256, room - 256);
+    if x != 0 {
+        store8(h + 55, 1);       // its fast-commit index after the bloom
+    }
+    return 256 + x;
 }
 
 // Worker w waits until every worker set its word at km + off to ep.
@@ -2344,6 +2348,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         if imp_px_on == 1 && full == 0 && imp_px_aff == 1 && load8(h + 53) == 1 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 {
             exec_par_fast(1);            // sharded commit: no other worker wrote its reads
+            if load8(h + 55) == 1 {
+                exec_par_fidx(imp_px_mem + load64(h + 8) + load64(h + 16) + 256);
+            }
             imp_px_nfast = imp_px_nfast + 1;
         }
         let r = exec_par_commit(mb + load64(h + 8), env);

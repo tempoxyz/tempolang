@@ -1372,7 +1372,146 @@ fn exec_par_begin(on: u64) -> u64 {
         px_fd = arena_alloc(96 * PX_FDMAX);
     }
     px_fdn = 0;
+    if px_pn == 0 {
+        px_pn = arena_alloc(8 * PX_PNMAX);
+    }
+    px_pnn = 0;
     return px_wbegin(on);
+}
+
+// Sharded commit: the node writes of a record replayed with its reads
+// unchecked (exec_par_fast) are noted in the committer's written-key table
+// (px_wnote) only once a later record's reads are checked against it, so
+// a block whose every record is fast notes nothing.
+const PX_PNMAX = 65536;
+var px_pn: u64;       // the records whose writes are not noted yet
+var px_pnn: u64;
+
+fn px_pn_flush() -> u64 {
+    let j = 0;
+    while j < px_pnn fuel PX_PNMAX {
+        let p = load64(px_pn + 8 * j) + 32;
+        while load64(p) != PX_END fuel 1048576 {
+            let k = load64(p);
+            if k == PX_W_DESTROY {
+                px_wnote(p + 8, 0, 1);
+            } else if k == PX_W_CODE || k == PX_W_ACCT {
+                px_wnote(p + 8, 0, 0);
+            } else if k == PX_W_CC {
+                px_wnote(p + 8, 0, 2);
+            } else if k == PX_W_SLOT {
+                px_wnote(p + 8, p + 32, 0);
+            }
+            p = p + px_oplen(p);
+        }
+        j = j + 1;
+    }
+    px_pnn = 0;
+    return 0;
+}
+
+// 32-byte words compared and tested a u64 at a time (big-endian values)
+fn px_eq32(a: u64, b: u64) -> u64 {
+    if load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24) {
+        return 1;
+    }
+    return 0;
+}
+
+fn px_eq20(a: u64, b: u64) -> u64 {
+    if load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 12) == load64(b + 12) {
+        return 1;
+    }
+    return 0;
+}
+
+fn px_z32(a: u64) -> u64 {
+    if (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when the big-endian a < b
+fn px_lt32(a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 4 {
+        let x = w_bswap(load64(a + i));
+        let y = w_bswap(load64(b + i));
+        if x != y {
+            if x < y {
+                return 1;
+            }
+            return 0;
+        }
+        i = i + 8;
+    }
+    return 0;
+}
+
+const PX_ONES = 18446744073709551615;
+
+// Delta-window arithmetic on 32-byte big-endian words, mod 2^256: out =
+// a - b (px_dsub) and out = a + d (px_dadd), in 64 bits when the values
+// fit (a fee slot's), else through exec/word.tl with the 64-byte scratch w.
+fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
+    if (load64(a) | load64(a + 8) | load64(a + 16) | load64(b) | load64(b + 8) | load64(b + 16)) == 0 {
+        let x = w_bswap(load64(a + 24));
+        let y = w_bswap(load64(b + 24));
+        let hi = 0;
+        let lo = 0;
+        if x >= y {
+            lo = x - y;
+        } else {
+            hi = PX_ONES;
+            lo = (PX_ONES - (y - x)) + 1;
+        }
+        store64(out, hi);
+        store64(out + 8, hi);
+        store64(out + 16, hi);
+        store64(out + 24, w_bswap(lo));
+        return 0;
+    }
+    w_from_be(w, a, 0, 32);
+    w_from_be(w + 32, b, 0, 32);
+    w_sub(w, w, w + 32);
+    w_to_be(out, 0, w);
+    return 0;
+}
+
+fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
+    let dh = load64(d);
+    if (load64(a) | load64(a + 8) | load64(a + 16)) == 0 && load64(d + 8) == dh && load64(d + 16) == dh && (dh == 0 || dh == PX_ONES) {
+        let x = w_bswap(load64(a + 24));
+        let y = w_bswap(load64(d + 24));
+        if dh == 0 && x <= PX_ONES - y {
+            store64(out, 0);
+            store64(out + 8, 0);
+            store64(out + 16, 0);
+            store64(out + 24, w_bswap(x + y));
+            return 0;
+        }
+        if dh == PX_ONES && y != 0 {
+            let neg = (PX_ONES - y) + 1;     // a + d = a - neg
+            if x >= neg {
+                store64(out, 0);
+                store64(out + 8, 0);
+                store64(out + 16, 0);
+                store64(out + 24, w_bswap(x - neg));
+            } else {
+                store64(out, PX_ONES);
+                store64(out + 8, PX_ONES);
+                store64(out + 16, PX_ONES);
+                store64(out + 24, w_bswap(x + y));
+            }
+            return 0;
+        }
+    }
+    w_from_be(w, a, 0, 32);
+    w_from_be(w + 32, d, 0, 32);
+    w_add(w, w, w + 32);
+    w_to_be(out, 0, w);
+    return 0;
 }
 
 // Deferred delta-window slots (exec_par_commit): a20 (24), slot (32),
@@ -1464,6 +1603,39 @@ fn px_cmp_word(st_ok: u64, a: u64, b: u64) -> u64 {
     return hd_eq(a, b, 32);
 }
 
+// A record's storage-slot read at p checked against the node state (t: 128
+// bytes of scratch): 0 when it still answers the same, a delta-window slot
+// (an additive one) noted in dk with its difference; else IF_INVALID.
+fn px_rslot(p: u64, t: u64, dk: u64) -> u64 {
+    let st = IF_OK;
+    let e = px_fd_find(p + 16, p + 40);
+    if e != 0 {
+        ev_move(t, e + 56, 32);
+    } else {
+        st = state_sload(p + 16, p + 40, t);
+    }
+    if st != load64(p + 72) {
+        return px_why(p);
+    }
+    if load64(p + 112) == 1 {
+        if load64(t) != 0 || px_dn == 16 {
+            return px_why(p);
+        }
+        // a delta-window slot: at least the value its checks need
+        if px_z32(p + 120) == 0 && px_lt32(t, p + 120) == 1 {
+            return px_why(p);
+        }
+        let d = dk + 96 * px_dn;
+        ev_move(d, p + 16, 24);
+        ev_move(d + 32, p + 40, 32);
+        px_dsub(d + 64, t, p + 80, t + 64);
+        px_dn = px_dn + 1;
+    } else if px_cmp_word(st == IF_OK, t, p + 80) == 0 {
+        return px_why(p);
+    }
+    return 0;
+}
+
 // exec_par_commit (committer): replays the record at rec when every read
 // still answers the same from the node state (an additive slot: any value
 // below 2^192): IF_OK with if_success, if_gas_used and if_logs set; else
@@ -1486,14 +1658,35 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     if px_canary == 3 {
         fast = 0;                // every read checked
     }
+    if fast == 0 && px_pnn != 0 {
+        px_pn_flush();
+    }
+    let fx = px_fidx;
+    px_fidx = 0;
+    let pw = rec + 32;
+    if fast == 1 && fx != 0 && (px_canary == 0 || px_canary == 4) {
+        // the worker's index (exec_par_index): only the delta-window slot
+        // reads are checked, then straight to the writes
+        let j = 0;
+        while j < load64(fx) fuel 16 {
+            if px_rslot(rec + load64(fx + 16 + 8 * j), t, dk) != 0 {
+                return IF_INVALID;
+            }
+            j = j + 1;
+        }
+        pw = rec + load64(fx + 8);
+        p = pw;
+    }
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
         if fast == 1 && k < PX_W_DESTROY && (k != PX_R_SLOT || load64(p + 112) != 1) {
             // sharded commit: no other worker wrote the key (exec_par_cls)
             k = 0;
             px_nfast = px_nfast + 1;
-        } else if k < PX_W_DESTROY && px_canary != 3 && px_full == 0 {
+        } else if fast == 0 && k < PX_W_DESTROY && px_canary != 3 && px_full == 0 {
             // a key no tx of this block wrote reads as the workers saw it
+            // (a fast record's delta-window slots are always checked: the
+            // writes of the fast records before it are not noted yet)
             let a = p + 8;
             let s = 0;
             if k == PX_R_SLOT {
@@ -1522,34 +1715,8 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 return px_why(p);
             }
         } else if k == PX_R_SLOT {
-            let st = IF_OK;
-            let e = px_fd_find(p + 16, p + 40);
-            if e != 0 {
-                ev_move(t, e + 56, 32);
-            } else {
-                st = state_sload(p + 16, p + 40, t);
-            }
-            if st != load64(p + 72) {
-                return px_why(p);
-            }
-            if load64(p + 112) == 1 {
-                if load64(t) != 0 || px_dn == 16 {
-                    return px_why(p);
-                }
-                // a delta-window slot: at least the value its checks need
-                if hd_iszero(p + 120, 32) == 0 && hd_be_lt(t, p + 120) == 1 {
-                    return px_why(p);
-                }
-                let d = dk + 96 * px_dn;
-                ev_move(d, p + 16, 24);
-                ev_move(d + 32, p + 40, 32);
-                w_from_be(t + 64, t, 0, 32);
-                w_from_be(t + 96, p + 80, 0, 32);
-                w_sub(t + 64, t + 64, t + 96);
-                w_to_be(d + 64, 0, t + 64);
-                px_dn = px_dn + 1;
-            } else if px_cmp_word(st == IF_OK, t, p + 80) == 0 {
-                return px_why(p);
+            if px_rslot(p, t, dk) != 0 {
+                return IF_INVALID;
             }
         } else if k == PX_R_EXISTS {
             if px_fdn != 0 && px_fd_on(p + 8) == 1 {
@@ -1575,11 +1742,23 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     }
     let pt1 = px_now();
     px_c1 = px_c1 + pt1 - pt0;
-    p = rec + 32;
+    let note = 1;
+    if fast == 1 {
+        // noted when a later record's reads are checked (px_pn_flush)
+        if px_pnn == PX_PNMAX {
+            px_pn_flush();
+        }
+        store64(px_pn + 8 * px_pnn, rec);
+        px_pnn = px_pnn + 1;
+        note = 0;
+    }
+    p = pw;
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
         if k == PX_W_DESTROY {
-            px_wnote(p + 8, 0, 1);
+            if note == 1 {
+                px_wnote(p + 8, 0, 1);
+            }
             if px_fdn != 0 {
                 px_fd_flush();
             }
@@ -1587,15 +1766,21 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_CODE {
-            px_wnote(p + 8, 0, 0);
+            if note == 1 {
+                px_wnote(p + 8, 0, 0);
+            }
             if state_set_code(p + 8, p + 40, load64(p + 32)) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_ACCT {
-            px_wnote(p + 8, 0, 0);
+            if note == 1 {
+                px_wnote(p + 8, 0, 0);
+            }
             state_set_account(p + 8, load64(p + 32), p + 40, p + 72);
         } else if k == PX_W_CC {
-            px_wnote(p + 8, 0, 2);
+            if note == 1 {
+                px_wnote(p + 8, 0, 2);
+            }
             if state_set_config_commitment(p + 8, p + 32) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
@@ -1605,17 +1790,16 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
             let j = 0;
             while j < px_dn fuel 16 {
                 let d = dk + 96 * j;
-                if hd_eq(d, p + 8, 20) && hd_eq(d + 32, p + 32, 32) {
-                    w_from_be(t + 64, p + 64, 0, 32);
-                    w_from_be(t + 96, d + 64, 0, 32);
-                    w_add(t + 64, t + 64, t + 96);
-                    w_to_be(t, 0, t + 64);
+                if px_eq20(d, p + 8) == 1 && px_eq32(d + 32, p + 32) == 1 {
+                    px_dadd(t, p + 64, d + 64, t + 64);
                     v = t;
                     dl = 1;
                 }
                 j = j + 1;
             }
-            px_wnote(p + 8, p + 32, 0);
+            if note == 1 {
+                px_wnote(p + 8, p + 32, 0);
+            }
             let e = px_fd_find(p + 8, p + 32);
             if e == 0 && dl == 1 && px_fdn < PX_FDMAX {
                 // a delta-window slot (fee accounting every tx adds to):
@@ -1855,6 +2039,49 @@ fn exec_par_cls(rec: u64, tabs: u64, stride: u64, n: u64, w: u64) -> u64 {
 fn exec_par_fast(on: u64) -> u64 {
     px_fast = on;
     return 0;
+}
+
+// Committer: the next record's fast-commit index (exec_par_index; 0 none),
+// used with exec_par_fast(1).
+var px_fidx: u64;
+
+fn exec_par_fidx(x: u64) -> u64 {
+    px_fidx = x;
+    return 0;
+}
+
+// Worker: the fast-commit index of the record at rec, written at out (room
+// bytes): the count of its delta-window slot reads, the offset of its first
+// write, then the reads' offsets, so a fast commit goes straight to them;
+// its size, 0 when it does not fit (the committer walks the record).
+fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
+    let n = 0;
+    let w = 0;
+    let p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        if k == PX_R_SLOT && load64(p + 112) == 1 {
+            if n == 16 || 8 * (n + 3) > room {
+                return 0;
+            }
+            store64(out + 16 + 8 * n, p - rec);
+            n = n + 1;
+        } else if k >= PX_W_DESTROY && w == 0 {
+            w = p - rec;
+        } else if k < PX_W_DESTROY && w != 0 {
+            return 0;                // a read after a write
+        }
+        p = p + px_oplen(p);
+    }
+    if room < 16 {
+        return 0;
+    }
+    if w == 0 {
+        w = p - rec;
+    }
+    store64(out, n);
+    store64(out + 8, w);
+    return 16 + 8 * n;
 }
 
 fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {

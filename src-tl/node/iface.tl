@@ -74,7 +74,10 @@ var if_logs_len: u64;
 // keys, exec_par_kinit(tab, cap) / exec_par_kput(tab, key, w) build an
 // owner table part, exec_par_cls(rec, tabs, stride, n, w) -> 1 when no other
 // worker wrote a key the record reads (2 else), and exec_par_fast(1) before
-// a commit checks only that record's delta-window slots.
+// a commit checks only that record's delta-window slots;
+// exec_par_index(rec, out, room) in the worker writes the record's
+// fast-commit index (its delta-window reads' and first write's offsets),
+// exec_par_fidx(index) hands it to the committer with exec_par_fast(1).
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture): no workers
 
 
