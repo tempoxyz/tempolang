@@ -89,8 +89,17 @@ fn hc_mix(x: u64) -> u64 {
     return 0;
 }
 
+// hc_table is 0 or a mapping of hc_talloc bytes: hc_init assigns both together.
+@trusted("hc_table maps hc_talloc bytes (hc_init sets both together, its only assignments); halts unless n <= hc_talloc and the table is mapped") @span(return, n) fn hc_tab(n: u64) -> u64 {
+    if n > hc_talloc || hc_table == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return hc_table;
+}
+
 // The address of frontier ring entry t (KW words).
-fn hc_qat(t: u64) -> u64 {
+@trusted("hc_q maps hc_qalloc * KW words (hc_init sets both together); off + KW * 8 <= hc_qalloc * KW * 8 is checked, else it halts") @span(return, KW) fn hc_qat(t: u64) -> u64 {
     if t < HC_QMAX {
         let qb = hc_qalloc * KW * 8;
         let off = t * KW * 8;
@@ -104,7 +113,7 @@ fn hc_qat(t: u64) -> u64 {
 }
 
 // The address of trace chain entry k (KW words).
-fn hc_chat(k: u64) -> u64 {
+@trusted("hc_chain is the KW * 8 * HC_CHAIN-byte mapping hc_init made before any trace (its only assignment); k < HC_CHAIN is checked, else it halts") @span(return, KW) fn hc_chat(k: u64) -> u64 {
     if k < HC_CHAIN {
         return mem_at(hc_chain, HC_CHAIN * KW * 8, k * KW * 8);
     }
@@ -144,8 +153,9 @@ fn hc_init(lg: u64, qcap: u64) -> u64 {
         hc_table = mem_alloc8(tbytes);
         hc_talloc = tbytes;
     } else {
-        let tab = hc_table;
-        let tw = hc_talloc / 8;
+        let tb = hc_talloc;
+        let tw = tb / 8;
+        let tab = hc_tab(tw);
         let k = 0;
         let nw = tbytes / 8 + 1;
         while k < nw fuel HC_FUEL {
@@ -172,6 +182,27 @@ fn hc_init(lg: u64, qcap: u64) -> u64 {
     mc_depth_max = 0;
     hc_viol_depth = 0;
     return 0;
+}
+
+// The regions hc_init maps, through halting getters the checker trusts.
+@trusted("hc_tmp, hc_cur, hc_viol_state, hc_target and hc_pred are 0 or the KW * 8 + 8-byte mappings hc_init made (their only assignments); halts on 0 or k past 5") @span(return, KW) fn hc_sp(k: u64) -> u64 {
+    let p = 0;
+    if k == 1 {
+        p = hc_tmp;
+    } else if k == 2 {
+        p = hc_cur;
+    } else if k == 3 {
+        p = hc_viol_state;
+    } else if k == 4 {
+        p = hc_target;
+    } else if k == 5 {
+        p = hc_pred;
+    }
+    if p == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return p;
 }
 
 // Canonicalize the packed state at addr and look it up: 1 if new (its
@@ -271,15 +302,15 @@ fn hc_push(addr: u64) -> u64 {
 fn hc_bfs(lg: u64, qcap: u64, stop: u64) -> u64 {
     hc_init(lg, qcap);
     proto_reset();
-    proto_pack(hc_tmp);
-    hc_visit(hc_tmp);
-    hc_push(hc_tmp);
+    proto_pack(hc_sp(1));
+    hc_visit(hc_sp(1));
+    hc_push(hc_sp(1));
     if stop == 0 {
         let c0 = proto_check();
         if c0 != 0 {
             mc_violation = 1;
             mc_code = c0;
-            hc_copy(hc_viol_state, hc_tmp);
+            hc_copy(hc_sp(3), hc_sp(1));
             return 1;
         }
     }
@@ -333,7 +364,7 @@ fn hc_bfs(lg: u64, qcap: u64, stop: u64) -> u64 {
                     if me < HC_U64MAX {
                         mc_edges = me + 1;
                     }
-                    proto_pack(hc_tmp);
+                    proto_pack(hc_sp(1));
                     let last = 0;
                     if stop != 0 {
                         if depth == stop - 1 {
@@ -341,12 +372,12 @@ fn hc_bfs(lg: u64, qcap: u64, stop: u64) -> u64 {
                         }
                     }
                     if last == 1 {
-                        proto_canon(hc_tmp);
-                        if mc_eq(hc_tmp, hc_target) == 1 {
-                            hc_copy(hc_pred, src);
+                        proto_canon(hc_sp(1));
+                        if mc_eq(hc_sp(1), hc_sp(4)) == 1 {
+                            hc_copy(hc_sp(5), src);
                             return 2;
                         }
-                    } else if hc_visit(hc_tmp) == 1 {
+                    } else if hc_visit(hc_sp(1)) == 1 {
                         if depth < HC_FUEL {
                             if depth + 1 > mc_depth_max {
                                 mc_depth_max = depth + 1;
@@ -356,13 +387,13 @@ fn hc_bfs(lg: u64, qcap: u64, stop: u64) -> u64 {
                                 if c != 0 {
                                     mc_violation = mc_n;
                                     mc_code = c;
-                                    hc_copy(hc_viol_state, hc_tmp);
+                                    hc_copy(hc_sp(3), hc_sp(1));
                                     hc_viol_depth = depth + 1;
                                     return 1;
                                 }
                             }
                         }
-                        if hc_push(hc_tmp) == 1 && pushed < HC_U64MAX {
+                        if hc_push(hc_sp(1)) == 1 && pushed < HC_U64MAX {
                             pushed = pushed + 1;
                         }
                     }
@@ -408,18 +439,18 @@ fn mc_hc_put_trace(lg: u64, qcap: u64) -> u64 {
         return 0;
     }
     hc_chain_n = d;
-    hc_copy(hc_chat(d), hc_viol_state);
+    hc_copy(hc_chat(d), hc_sp(3));
     let j = 0;
     while j < d fuel HC_CHAIN {
         let k = d - j;
         if k != 0 {
-            hc_copy(hc_target, hc_chat(k));
+            hc_copy(hc_sp(4), hc_chat(k));
             if hc_bfs(lg, qcap, k) != 2 {
                 put_word(0x6563617274206f6e);
                 put('\n');
                 return 0;
             }
-            hc_copy(hc_chat(k - 1), hc_pred);
+            hc_copy(hc_chat(k - 1), hc_sp(5));
         }
         j = j + 1;
     }
@@ -427,7 +458,7 @@ fn mc_hc_put_trace(lg: u64, qcap: u64) -> u64 {
     proto_reset();
     let k = 1;
     while k <= d fuel HC_CHAIN {
-        proto_pack(hc_cur);
+        proto_pack(hc_sp(2));
         let a = proto_next_action(0);
         let found = 0;
         let it = 0;
@@ -435,15 +466,15 @@ fn mc_hc_put_trace(lg: u64, qcap: u64) -> u64 {
             if a < na && found == 0 {
                 if proto_enabled(a) == 1 {
                     proto_apply(a);
-                    proto_pack(hc_tmp);
-                    proto_canon(hc_tmp);
-                    if mc_eq(hc_tmp, hc_chat(k)) == 1 {
+                    proto_pack(hc_sp(1));
+                    proto_canon(hc_sp(1));
+                    if mc_eq(hc_sp(1), hc_chat(k)) == 1 {
                         found = 1;
                         put_word(0x20706574732020);
                         proto_put_action(a);
                         put('\n');
                     } else {
-                        proto_unpack(hc_cur);
+                        proto_unpack(hc_sp(2));
                     }
                 }
                 if found == 0 {
