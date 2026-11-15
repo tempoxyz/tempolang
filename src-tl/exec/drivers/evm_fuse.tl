@@ -120,11 +120,16 @@ fn fz_same(r: u64) -> u64 {
     return 1;
 }
 
+// fz_run on a kept copy p of n bytes (fz_kept), unfused.
+fn fz_runk(p: u64, n: u64, g: u64, tr: u64) -> u64 {
+    return fz_run(fz_pacp(p, n), n, n, g, tr);
+}
+
 // One gas limit, both ways, from code (the frame heap) and from p (kept).
 @span(code, cap) fn fz_pair(code: u64, cap: u64, p: u64, n: u64, g: u64) -> u64 {
     fz_keep(fz_run(code, cap, n, g, 4));
     fz_check(fz_same(fz_run(code, cap, n, g, 0)), 1);
-    fz_check(fz_same(fz_run(fz_pacp(p, n), n, n, g, 0)), 2);
+    fz_check(fz_same(fz_runk(p, n, g, 0)), 2);
     return 0;
 }
 
@@ -356,7 +361,7 @@ fn main() -> u64 {
     let n = fz_hex(code, 0);
     fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56, 10);
     let p = fz_kept(code, FZ_CODE, n);
-    fz_check(fz_run(fz_pacp(p, n), n, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56, 11);
+    fz_check(fz_runk(p, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56, 11);
     // PUSH1 1 PUSH1 5 JUMPI | DUP1 DUP1 ADD STOP: 5 is a DUP marked as a pair
     n = fz_hex(code, 1);
     fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EV_ERR && ev_halt_op == 0x57, 12);
