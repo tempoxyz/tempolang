@@ -41,6 +41,10 @@
 #     These run unplaced (TL_PARX_PIN=0: the worker counts asked for);
 #     TL_PARX=64 placed (the default) must give the same blk lines with
 #     fewer workers than CPUs (parx_workers).
+#     The slots overlay for long-lived forks (TL_NOCOW, store/state.tl
+#     st_x_on) takes new entries by default (parx_xn>0) and none with
+#     TL_NOCOW=0, the same blk lines; TL_NOCOW=2 (overlay entries never
+#     found again) must break the chain.
 #  5. building in parallel: the voter driver (node_propose builds every
 #     block from its mempool, tests/node/val_full) over tests/node/devnet's
 #     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
@@ -159,6 +163,21 @@ blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx placed: blk lines differ
 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
+# the slots overlay under the long-lived workers (TL_NOCOW, store/state.tl
+# st_x_on): on by default (new entries in it, parx_xn>0), off with
+# TL_NOCOW=0, the same blk lines either way; TL_NOCOW=2 (its entries never
+# found again) must break the chain
+for nc in 1 0; do
+  TL_NOCOW=$nc TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+  ok=$(sum all_ok "$OUT/x"); xn=$(sum parx_xn "$OUT/x")
+  echo "parx nocow=$nc: all_ok=$ok parx_xn=$xn parx_rep=$(sum parx_rep "$OUT/x")"
+  blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx nocow=$nc: blk lines differ from sequential"; fail=1; }
+  if [ $nc = 1 ]; then want="${xn:-0}"; [ "$want" -gt 0 ] || want=bad; else want=0; fi
+  [ "$ok" = 1201 ] && [ "${xn:-0}" = "$want" ] || { echo "parx nocow=$nc: all_ok or parx_xn wrong"; fail=1; }
+done
+TL_NOCOW=2 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "nocow canary: caught (all_ok=$c)"; else echo "nocow canary: NOT caught"; fail=1; fi
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
 for p in 2 3 s4; do

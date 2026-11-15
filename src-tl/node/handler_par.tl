@@ -23,6 +23,9 @@ var px_tim: u64;       // TL_PAR_TIME (exec_par_time): the split timers
     if i == 0 {
         return px_c1;
     }
+    if i == 8 {
+        return px_hoff;          // record hints the committer offered (state_hint_set)
+    }
     if i == 2 {
         return px_skip;
     }
@@ -41,6 +44,9 @@ var px_tim: u64;       // TL_PAR_TIME (exec_par_time): the split timers
     return px_c2;
 }
 var px_skip: u64;
+var px_hoff: u64;     // record hints offered to the node state
+var px_hon: u64;      // 1: workers note record hints, the committer prefetches and offers them
+
 var px_nchk: u64;     // reads checked
 
 
