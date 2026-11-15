@@ -1286,20 +1286,20 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_fits64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_is_zero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_eq` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/word.tl` | `w_lt` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_lt` | passes its two 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_slt` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_add_c` | passes its three 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_sub` | passes its three 32-byte word cells |
-| `src-tl/exec/word.tl` | `w_neg` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_neg` | passes its two 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_and` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_or` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_xor` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_not` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_mulp` | passes w_scr (128 cells) and the caller's two WORDs (32 bytes each) |
 | `src-tl/exec/word.tl` | `w_divcore` | w_init allocates w_scr with 128 cells (1024 bytes) |
-| `src-tl/exec/word.tl` | `w_push_be` | raw loads of the 4 limbs ending at e, which callers pad, and stores of the 4 limbs at d |
-| `src-tl/exec/word.tl` | `w_load_be32` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/word.tl` | `w_store_be32` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_push_be` | passes the 32 bytes ending at e, which callers pad, and the 32-byte cell d |
+| `src-tl/exec/word.tl` | `w_load_be32` | passes the 32-byte cell d and the 32 bytes at p |
+| `src-tl/exec/word.tl` | `w_store_be32` | passes the 32 bytes at p and the 32-byte cell a |
 | `src-tl/exec/word.tl` | `w_from_be` | passes buf[off..off+n], n <= 32, and the 32-byte cell d |
 | `src-tl/lib/cap.tl` | `cap_key_ld` | raw load of the caller's n-word key array; @pre keeps s below n |
 | `src-tl/lib/cap.tl` | `cap_key_st` | raw store into the caller's n-word key array; @pre keeps s below n |
