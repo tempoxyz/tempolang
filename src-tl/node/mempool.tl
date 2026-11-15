@@ -495,6 +495,7 @@ fn mp_poll(now: u64) -> u64 {
         if mp_tr != 0 {
             mp_tr_tx('C', mp_hh);
         }
+        sc_del(mp_hh);
         mp_include(mp_hh);
         k = k + 1;
     }
@@ -542,23 +543,41 @@ fn mp_reject(s: u64) -> u64 {
 }
 // ---- sender cache (TL_SIGCACHE, default 1; 0 off) ----
 // A transaction's sender keyed by its hash (keccak256 of its EIP-2718
-// bytes): recover_sender's result is a function of the bytes alone, so once
-// the validator recovered one anywhere (RPC admission, a gossiped
-// transaction, a recovery worker, pr_classify, a batched classification
-// pass) the others take it instead of recovering it again: rcw_dispatch
-// hands it to the worker with the job (which then only classifies) or
-// posts none for a 0x76 one, pr_classify takes it, and vt_mempool_hints
-// hints a block's import with it. Direct-mapped, SC_N entries of SC_SZ
-// bytes: hash (32), sender (20) at 32, keychain user flag at 52, inner
-// signature type at 53, access key id (20) at 56. Only recovered senders
-// are kept; a newer hash replaces an older one in its entry.
-const SC_N = 131072;              // a power of two
-const SC_SZ = 80;
+// bytes, the full 32 bytes): recover_sender's result is a function of the
+// bytes alone, so once the validator recovered one anywhere (RPC admission,
+// a gossiped transaction, a recovery worker, pr_classify, a batched
+// classification pass) the others take it instead of recovering it again:
+// rcw_dispatch hands it to the worker with the job (which then only
+// classifies) or posts none for a 0x76 one, pr_classify takes it, and
+// vt_mempool_hints hints a block's import with it (sc_hint). Only senders
+// the validator recovered itself are kept (a peer's claimed sender never
+// is: val_rpc.tl pl_claim_take).
+//
+// SC_SETS sets of SC_WAYS entries of SC_SZ bytes (SC_SETS * SC_WAYS *
+// SC_SZ bytes, allocated once: 23 MB): hash (32), sender (20) at 32,
+// keychain user flag at 52, inner signature type at 53, access key id (20)
+// at 56, the put's stamp (u64) at 80. A put fills an empty way of the
+// hash's set, else replaces its oldest (the lowest stamp). A finalized
+// block's transactions leave it (mp_seen: sc_del), since no later block can
+// include the same bytes again, so the cache holds what is still pending
+// rather than what blocks already took. Before, one direct-mapped entry per
+// hash's low bits (131,072): with the pool's 131,072 entries live at 30,000
+// tx/s offered, a pending transaction's entry was replaced by a newer
+// one's before its block came (some 1 - e^-1 of the deepest) and committed
+// ones stayed in the way. An entry whose hash starts with 8 zero bytes is
+// empty (such a hash is never kept: a miss).
+const SC_WAYS = 4;
+const SC_SETS = 65536;            // a power of two
+const SC_SZ = 88;
 var sc_k: [u8; 16] = "TL_SIGCACHE=";
 var sc_on: u64;                   // 0 not read yet, 1 off, 2 on
 var sc_tab: u64;
+var sc_stamp: u64;
 var vt_n_sc_put: u64;
 var vt_n_sc_hit: u64;
+var vt_n_sc_miss: u64;
+var vt_n_sc_del: u64;             // entries a finalized block removed
+var vt_n_sc_repl: u64;            // entries a put replaced while still live
 
 var sc_envp: [u8; 24] = "/proc/self/environ";
 var sc_envb: [u8; 65536];
@@ -606,43 +625,214 @@ fn sc_enabled() -> u64 {
         return 0;
     }
     if sc_tab == 0 {
-        sc_tab = arena_alloc(SC_N * SC_SZ);
+        sc_tab = arena_alloc(SC_SETS * SC_WAYS * SC_SZ);
+        let i = 0;
+        while i < SC_SETS * SC_WAYS fuel 1048576 {
+            store64(sc_tab + i * SC_SZ, 0);
+            i = i + 1;
+        }
     }
     return 1;
 }
 
-fn sc_slot(h32: u64) -> u64 {
-    return sc_tab + (load64(h32) & (SC_N - 1)) * SC_SZ;
+// The first entry of hash h32's set.
+fn sc_set(h32: u64) -> u64 {
+    return sc_tab + ((load64(h32) >> 7) & (SC_SETS - 1)) * (SC_WAYS * SC_SZ);
+}
+
+// The entry of set e0 holding hash h32, or 0.
+fn sc_way(e0: u64, h32: u64) -> u64 {
+    let w = 0;
+    while w < SC_WAYS fuel SC_WAYS {
+        let e = e0 + w * SC_SZ;
+        if load64(e) == load64(h32) && mem_eq(e, h32, 32) == 1 {
+            return e;
+        }
+        w = w + 1;
+    }
+    return 0;
 }
 
 // Keeps hash h32's sender (and, kc 1, its keychain access key id kid20 and
 // inner signature type ot).
 fn sc_put(h32: u64, sender20: u64, kc: u64, ot: u64, kid20: u64) -> u64 {
-    if sc_enabled() == 0 {
+    if sc_enabled() == 0 || load64(h32) == 0 {
         return 0;
     }
-    let e = sc_slot(h32);
-    mem_copy(e, h32, 32);
+    let e0 = sc_set(h32);
+    let e = sc_way(e0, h32);
+    if e == 0 {
+        // an empty way, else the oldest
+        e = e0;
+        let w = 0;
+        while w < SC_WAYS fuel SC_WAYS {
+            let x = e0 + w * SC_SZ;
+            if load64(x) == 0 {
+                e = x;
+                break;
+            }
+            if load64(x + 80) < load64(e + 80) {
+                e = x;
+            }
+            w = w + 1;
+        }
+        if load64(e) != 0 {
+            vt_n_sc_repl = vt_n_sc_repl + 1;
+        }
+    }
+    store64(e, 0);
     mem_copy(e + 32, sender20, 20);
     store8(e + 52, kc);
     store8(e + 53, ot);
     if kc == 1 {
         mem_copy(e + 56, kid20, 20);
     }
+    sc_stamp = sc_stamp + 1;
+    store64(e + 80, sc_stamp);
+    mem_copy(e + 8, h32 + 8, 24);
+    store64(e, load64(h32));
     vt_n_sc_put = vt_n_sc_put + 1;
     return 0;
 }
 
 // The entry holding hash h32's sender, or 0.
 fn sc_get(h32: u64) -> u64 {
-    if sc_enabled() == 0 {
+    if sc_enabled() == 0 || load64(h32) == 0 {
         return 0;
     }
-    let e = sc_slot(h32);
-    if mem_eq(e, h32, 32) == 0 {
+    let e = sc_way(sc_set(h32), h32);
+    if e == 0 {
+        vt_n_sc_miss = vt_n_sc_miss + 1;
         return 0;
     }
     vt_n_sc_hit = vt_n_sc_hit + 1;
     return e;
+}
+
+// Hash h32's transaction was finalized: its entry, if any, is emptied.
+fn sc_del(h32: u64) -> u64 {
+    if sc_on != 2 || sc_tab == 0 || load64(h32) == 0 {
+        return 0;
+    }
+    let e = sc_way(sc_set(h32), h32);
+    if e != 0 {
+        store64(e, 0);
+        vt_n_sc_del = vt_n_sc_del + 1;
+    }
+    return 0;
+}
+
+// A block's sender hint (import.tl imp_hint's 21 bytes at out21) for hash
+// h32 from the cache: 1 with status 0 and the sender, else 0 and out21
+// untouched. The hash is the full transaction's, so a transaction differing
+// in any byte (another signature, a tampered field) misses and is
+// recovered from its own bytes.
+fn sc_hint(h32: u64, out21: u64) -> u64 {
+    let e = sc_get(h32);
+    if e == 0 {
+        return 0;
+    }
+    store8(out21, 0);
+    mem_copy(out21 + 1, e + 32, 20);
+    return 1;
+}
+
+// The hash of decoded transaction t (keccak256 of its EIP-2718 bytes) into
+// mp_hh.
+fn mp_tx_hash(t: u64) -> u64 {
+    enc_init();
+    enc_tx_2718(t);
+    keccak256(wb, wp, mp_hh);
+    return 0;
+}
+
+// ---- block transaction hashes ----
+// vt_mempool_hints hashes every transaction of a peer's block it verifies;
+// the block's hashes are kept here (MH_N blocks, by block hash) so that
+// node_finalized's mp_seen takes them (mp_seen_hashes) instead of decoding
+// the block again and encoding and hashing each transaction once more.
+const MH_N = 4;
+var mh_dig: [u8; 128];            // MH_N * 32
+var mh_n: [u64; MH_N];            // 0: empty
+var mh_buf: [u64; MH_N];          // MH_CAP * 32 bytes each, allocated when first used
+var mh_next: u64;
+const MH_CAP = 65536;
+var mh_cur: u64;                  // the buffer being filled (mh_begin), 0 none
+var mh_cn: u64;
+var vt_n_mh_hit: u64;             // finalized blocks whose hashes were kept
+
+// Starts keeping n hashes for block d32 (replacing the oldest kept block).
+fn mh_begin(d32: u64, n: u64) -> u64 {
+    mh_cur = 0;
+    if n == 0 || n > MH_CAP {
+        return 0;
+    }
+    let i = mh_next % MH_N;
+    mh_next = mh_next + 1;
+    if mh_buf[i] == 0 {
+        mh_buf[i] = arena_alloc(MH_CAP * 32);
+    }
+    mh_n[i] = 0;
+    mem_copy(bufaddr(mh_dig) + i * 32, d32, 32);
+    mh_cur = i + 1;
+    mh_cn = n;
+    return 0;
+}
+
+// Hash k (of mh_begin's n) is h32.
+fn mh_put(k: u64, h32: u64) -> u64 {
+    if mh_cur == 0 || k >= mh_cn {
+        return 0;
+    }
+    mem_copy(mh_buf[mh_cur - 1] + k * 32, h32, 32);
+    return 0;
+}
+
+// All n hashes are in.
+fn mh_end() -> u64 {
+    if mh_cur != 0 {
+        mh_n[mh_cur - 1] = mh_cn;
+    }
+    mh_cur = 0;
+    return 0;
+}
+
+// Kept block d32's slot + 1, or 0.
+fn mh_find(d32: u64) -> u64 {
+    let i = 0;
+    while i < MH_N fuel MH_N {
+        if mh_n[i] != 0 && mem_eq(bufaddr(mh_dig) + i * 32, d32, 32) == 1 {
+            return i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// node_finalized: block d32's transactions were included, from its kept
+// hashes; 1 done, 0 not kept (the caller decodes it for mp_seen).
+@effect(final) fn mp_seen_hashes(d32: u64) -> u64 {
+    if mp_on == 0 {
+        return 1;
+    }
+    let s = mh_find(d32);
+    if s == 0 {
+        return 0;
+    }
+    let b = mh_buf[s - 1];
+    let n = mh_n[s - 1];
+    let k = 0;
+    while k < n fuel MH_CAP {
+        mem_copy(mp_hh, b + k * 32, 32);
+        if mp_tr != 0 {
+            mp_tr_tx('C', mp_hh);
+        }
+        sc_del(mp_hh);
+        mp_include(mp_hh);
+        k = k + 1;
+    }
+    mh_n[s - 1] = 0;
+    vt_n_mh_hit = vt_n_mh_hit + 1;
+    return 1;
 }
 @legacy;

@@ -353,6 +353,8 @@ fn vt_ctx_ok() -> u64 {
 // its workers) are kept.
 var vt_n_mphint: u64;              // senders taken from the mempool
 var vt_n_rwhint: u64;              // of those, from a recovery worker's job
+var vt_n_schint: u64;              // of those, from the sender cache
+var vt_n_mpmiss: u64;              // a block's txs none of them gave (recovered in the import)
 var vt_hint_d: [u8; 32];           // the block the hints were made for
 fn vt_mempool_hints(hdr: u64) -> u64 {
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
@@ -367,35 +369,46 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
         return 0;
     }
     let hf1 = imp_hf_at(imp_u(hdr, I_TIMESTAMP)) + 1;
+    // the block's transaction hashes: kept from an earlier pass over it,
+    // else computed here and kept (mempool.tl mh_*: node_finalized's
+    // mp_seen takes them)
+    let mh = mh_find(imp_hash);
+    if mh == 0 {
+        mh_begin(imp_hash, n);
+    }
     let got = 0;
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         store8(imp_hint + k * 21, 1);
-        enc_init();
-        enc_tx_2718(pv[txs] + k);
-        keccak256(wb, wp, mp_hh);
+        if mh != 0 {
+            mem_copy(mp_hh, mh_buf[mh - 1] + k * 32, 32);
+        } else {
+            mp_tx_hash(pv[txs] + k);
+            mh_put(k, mp_hh);
+        }
         let s = mp_find(mp_hh);
         if s != MP_NONE && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             store8(imp_hint + k * 21, 0);
             mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
             got = got + 1;
-        } else {
-            // not classified (yet): the sender cache's (mempool.tl sc_get),
+        } else if sc_hint(mp_hh, imp_hint + k * 21) == 1 {
+            // not classified (yet): the sender cache's (mempool.tl sc_hint,
+            // by the transaction's full hash)
+            got = got + 1;
+            vt_n_schint = vt_n_schint + 1;
+        } else if s != MP_NONE && rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK {
             // else the recovery worker's job for the entry
-            let e = sc_get(mp_hh);
-            if e != 0 {
-                store8(imp_hint + k * 21, 0);
-                mem_copy(imp_hint + k * 21 + 1, e + 32, 20);
-                got = got + 1;
-            } else if s != MP_NONE && rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK {
-                store8(imp_hint + k * 21, 0);
-                mem_copy(imp_hint + k * 21 + 1, rcw_res + 32, 20);
-                got = got + 1;
-                vt_n_rwhint = vt_n_rwhint + 1;
-            }
+            store8(imp_hint + k * 21, 0);
+            mem_copy(imp_hint + k * 21 + 1, rcw_res + 32, 20);
+            got = got + 1;
+            vt_n_rwhint = vt_n_rwhint + 1;
         }
         k = k + 1;
     }
+    if mh == 0 {
+        mh_end();
+    }
+    vt_n_mpmiss = vt_n_mpmiss + n - got;
     if got > 0 {
         imp_hint_n = n;
         mem_copy(bufaddr(vt_hint_d), imp_hash, 32);
@@ -835,9 +848,12 @@ fn vt_rx_load(d32: u64) -> u64 {
             break;
         }
         vt_code[c] = 0;
-        if mp_on == 1 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
+        if mp_on == 1 {
             mp_tr_num = vt_num[c];
-            mp_seen(0);
+            // the hashes vt_mempool_hints kept, else the block decoded again
+            if mp_seen_hashes(vt_dig + c * 32) == 0 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
+                mp_seen(0);
+            }
         }
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
@@ -897,7 +913,9 @@ fn vt_rx_load(d32: u64) -> u64 {
         // verified or proposed may still be nullified, and its
         // transactions must stay to be proposed again)
         mp_tr_num = vt_num[c];
-        mp_seen(0);
+        if mp_seen_hashes(vt_dig + c * 32) == 0 {
+            mp_seen(0);
+        }
         state_commit();
         vt_set_tip(c);
         vt_st[c] = VT_VALID;

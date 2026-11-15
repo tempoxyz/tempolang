@@ -206,6 +206,10 @@ var vg_recw: u64;
 var vg_m_rw: [u8; 24] = "recovery workers ";
 var vg_m_rws: [u8; 48] = " workers posted/taken/full/waits ";
 var vg_m_cc: [u8; 16] = " bal_cached ";
+// the sender cache: block hints from it, block txs no source gave, its
+// lookups hit/missed, entries finalized blocks removed, entries replaced
+// live, finalized blocks whose tx hashes the hints kept (mempool.tl sc_*, mh_*)
+var vg_m_sc: [u8; 64] = " schint/hintmiss/sc_hit/sc_miss/sc_del/sc_repl/mh_fin ";
 // Speculative builds (node/propose.tl pr_sp_build): after a verified block of
 // view v, between messages, the block this validator would propose at
 // v + 1, in a forked child (propose.tl pr_fork; the node input's "P 1"
@@ -397,6 +401,20 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vt_n_rcw_full);
         na_eput(47);
         na_enum(vt_n_sel_wait);
+        na_eputs(bufaddr(vg_m_sc));
+        na_enum(vt_n_schint);
+        na_eput(47);
+        na_enum(vt_n_mpmiss);
+        na_eput(47);
+        na_enum(vt_n_sc_hit);
+        na_eput(47);
+        na_enum(vt_n_sc_miss);
+        na_eput(47);
+        na_enum(vt_n_sc_del);
+        na_eput(47);
+        na_enum(vt_n_sc_repl);
+        na_eput(47);
+        na_enum(vt_n_mh_hit);
         na_eputs(bufaddr(vg_m_cc));
         na_enum(vt_n_sel_cc);
         na_eputs(bufaddr(vg_m_sp));
