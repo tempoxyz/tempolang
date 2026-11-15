@@ -587,7 +587,7 @@ fn flow_check(path: u64) -> u64 {
 }
 
 // og_g[op_g0[op] + k], with the checks' bounds on both indexes.
-fn fl_og_g_at(op: u64, k: u64) -> u64 {
+@total fn fl_og_g_at(op: u64, k: u64) -> u64 {
     if op >= MAX_OPS || k >= MAX_OGS {
         fail(K_LIMIT, 0);
     }

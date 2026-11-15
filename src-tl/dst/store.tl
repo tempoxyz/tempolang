@@ -542,7 +542,7 @@ fn store_invariants() -> u64 {
 
 // inv_a[i] + inv_b[i], the end of invariant i's atoms (both at most
 // MAX_ATOMS on any parse), in a form the checks bound.
-fn ds_inv_end(i: u64) -> u64 {
+@total fn ds_inv_end(i: u64) -> u64 {
     if i >= MAX_INVS {
         rt_fatal(2);
     }

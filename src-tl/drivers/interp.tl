@@ -493,7 +493,7 @@ fn ir_go() -> u64 {
 }
 
 // pa_ty[op_p0[op] + k], with the checks' bounds on both indexes.
-fn di_pa_ty_at(op: u64, k: u64) -> u64 {
+@total fn di_pa_ty_at(op: u64, k: u64) -> u64 {
     if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
         fail(K_LIMIT, 0);
     }

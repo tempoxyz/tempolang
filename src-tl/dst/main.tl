@@ -644,7 +644,7 @@ fn rewind_scalar_keys() -> u64 {
 }
 
 // Whether op o has a scalar key term whose bit is set in stuck.
-fn keyed_by_stuck(o: u64, stuck: u64) -> u64 {
+@total fn keyed_by_stuck(o: u64, stuck: u64) -> u64 {
     if stuck == 0 {
         return 0;
     }
@@ -1293,7 +1293,7 @@ fn not_vacuous() -> u64 {
 }
 
 // pa_ty[op_p0[op] + k], with the checks' bounds on both indexes.
-fn dm_pa_ty_at(op: u64, k: u64) -> u64 {
+@total fn dm_pa_ty_at(op: u64, k: u64) -> u64 {
     if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
         rt_fatal(2);
     }
@@ -1309,7 +1309,7 @@ fn dm_pa_ty_at(op: u64, k: u64) -> u64 {
 }
 
 // tm_k[op_t0[op] + k], with the checks' bounds on both indexes.
-fn dm_tm_k_at(op: u64, k: u64) -> u64 {
+@total fn dm_tm_k_at(op: u64, k: u64) -> u64 {
     if op >= MAX_OPS || k >= 65536 {
         rt_fatal(2);
     }

@@ -1058,7 +1058,7 @@ fn st_hash() -> u64 {
 
 // inv_a[i] + inv_b[i], the end of invariant i's atoms (both at most
 // MAX_ATOMS on any parse), in a form the checks bound.
-fn it_inv_end(i: u64) -> u64 {
+@total fn it_inv_end(i: u64) -> u64 {
     if i >= MAX_INVS {
         fail(K_LIMIT, 0);
     }
@@ -1071,7 +1071,7 @@ fn it_inv_end(i: u64) -> u64 {
 }
 
 // pa_ty[op_p0[op] + k], with the checks' bounds on both indexes.
-fn it_pa_ty_at(op: u64, k: u64) -> u64 {
+@total fn it_pa_ty_at(op: u64, k: u64) -> u64 {
     if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
         fail(K_LIMIT, 0);
     }
