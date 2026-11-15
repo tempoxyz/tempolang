@@ -62,7 +62,8 @@ document until it has them.
 | w_from_be loads 20- and 16-byte words (hd_ent, hd_warm); dense-range stage split (TL_STAGES=1) | dev chain 750 blocks, 39,110 txs: 31.11G -> 27.89G user instructions (-10.3%), txs 4.6-5.7 s -> 3.7-4.3 s; serial split senders 40%, txs 44%, state root 7%, commit 2-3%, snapshots/decode/roots ~1% each; outputs and snapshot byte-identical | [#331](https://github.com/tempoxyz/tempolang/pull/331) | squash merge of #331 | Hand: follower on the evm2 dev chain capture (Y file, P 100), perf stat -e instructions:u, interleaved runs |
 | Catch-up model check over the real resolver code | 2,048 gap x failing-finalization cases, 0 stalls; with the stall fix reverted 992 of 2,048 stall | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
 | Voter bounded exhaustive check (real sx_on_* vs proto/simplex.tl) | depth 8: 2,048 runs, 0 honest failures, 5 of 5 mutants caught; depth 10: 13,056 runs, same | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
-| Voter handlers @run: nothing sx_on_* reach allocates per message (@once initializers, first-use and high-water blocks; tlc check0 on the validator build) | 109 run-phase allocation sites to 0; 106 @once functions; checked lines 3,215 to 3,250 (10 node functions @total) | [#329](https://github.com/tempoxyz/tempolang/pull/329) | (next docs change) | Hand: scripts/node-devnet/build-validator.sh with tlc check0 as its compiler, alloc_in_run 0 violations 0 |
+| Voter handlers @run: nothing sx_on_* reach allocates per message (@once initializers, first-use and high-water blocks; tlc check0 on the validator build) | 109 run-phase allocation sites to 0; 106 @once functions; checked lines 3,215 to 3,250 (10 node functions @total) | [#329](https://github.com/tempoxyz/tempolang/pull/329) | [d3e1544b](https://github.com/tempoxyz/tempolang/commit/d3e1544b3af2e35b6cd59cbd796497a5ed5d7b48) | Hand: scripts/node-devnet/build-validator.sh with tlc check0 as its compiler, alloc_in_run 0 violations 0 |
+| Node leaf helpers: @total over the validator build, byte loops @trusted with reasons (scripts/meter.sh) | node 1,515 of 56,296 function lines checked (2.7%, from 1,150, 2.0%), 68 @trusted in 8 functions; src-tl 5,278 of 239,928 (2.2%, from 2.0%) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; scripts/node-devnet/build-validator.sh builds, tlc check0 violations 0 |
 
 Unreferenced (no number here, or no run on record):
 
@@ -518,7 +519,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 1.9% of src-tl function lines.
+Ratchet: checked >= 2.1% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
