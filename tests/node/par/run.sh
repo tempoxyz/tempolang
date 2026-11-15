@@ -30,6 +30,10 @@
 #     every proposal the same block byte for byte as built sequentially
 #     (propose_match=285 txblock_match=216, propose_match=900
 #     txblock_match=383) with par_rep>0.
+#  6. per-block write-back (exec/tempo.tl tp_bat, on in the sequential
+#     import): TL_WBTX=1 (per tx) gives blk lines identical to it, and
+#     TL_WBCANARY=1 (one changed slot left out of a flush) must break the
+#     chain (state_ok < 1201).
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -44,6 +48,11 @@ TL_PAR=0 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/seq" 2> /dev/null
 blk "$OUT/seq" > "$OUT/seq.blk"
 echo "seq: all_ok=$(sum all_ok "$OUT/seq") blk_lines=$(wc -l < "$OUT/seq.blk")"
 [ "$(sum all_ok "$OUT/seq")" = 1201 ] || { echo "seq: all_ok is not 1201"; fail=1; }
+TL_PAR=0 TL_WBTX=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/wbtx" 2> /dev/null
+blk "$OUT/wbtx" | cmp -s "$OUT/seq.blk" - || { echo "wbtx: blk lines differ from the per-block write-back"; fail=1; }
+TL_PAR=0 TL_WBCANARY=1 "$OUT/nf" < "$OUT/mix.txt" > "$OUT/wbcan" 2> /dev/null || true
+c=$(sum state_ok "$OUT/wbcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "write-back canary: caught (state_ok=$c)"; else echo "write-back canary: NOT caught"; fail=1; fi
 for p in 2 3 r2 s3; do
   a=1; sh=1; nf=0
   case $p in r*) p=2; a=0;; s*) p=4; sh=2; nf=1;; esac

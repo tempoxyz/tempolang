@@ -1028,6 +1028,10 @@ fn imp_validate_system_tx(t: u64, hdr: u64) -> u64 {
 // state (the zero address has no code and no balance on Tempo). A target
 // with code needs the EVM's system call: U_EXEC until the exec lane has one.
 fn imp_exec_system_tx(t: u64) -> u64 {
+    // it reads the node state: the block's batched writes go first
+    if tp_bat_flush() != IF_OK {
+        return U_EXEC;
+    }
     if imp_is_create(t) == 1 {
         return E_SYSTEM_TX;   // SystemTransactionMustBeCall
     }
@@ -1588,6 +1592,7 @@ fn imp_execute(blk: u64) -> u64 {
     imp_px_on = 0;
     let e = imp_execute1(blk);
     hd_hx_n = 0;
+    tp_bat_begin(0);         // off; a failed block's pending writes go
     if imp_px_on != 0 {
         if imp_px_on == 1 {
             imp_px_stop();
@@ -1765,6 +1770,9 @@ var imp_st_t: u64;
 var imp_st: [u64; 12];
 var imp_st_k: [u8; 16] = "TL_STAGES=";
 var imp_st_hx: [u8; 8] = " st_hx=";
+var imp_wb_tx: u64;      // TL_WBTX=1: write back per tx (tempo.tl tp_bat off)
+var imp_wb_k1: [u8; 8] = "TL_WBTX=";
+var imp_wb_k2: [u8; 16] = "TL_WBCANARY=";
 var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec st_end st_rroot st_sroot st_commit st_snap";
 
 fn imp_st_mark(i: u64) -> u64 {
@@ -1924,6 +1932,10 @@ fn imp_px_init() -> u64 {
         exec_par_time(imp_px_tim);
     }
     imp_st_on = imp_px_getenv(b, n, bufaddr(imp_st_k), 10, 0);
+    imp_wb_tx = imp_px_getenv(b, n, bufaddr(imp_wb_k1), 8, 0);
+    if imp_px_getenv(b, n, bufaddr(imp_wb_k2), 12, 0) != 0 {
+        tp_bat_cn = 1;
+    }
     if w > PX_MAXW {
         w = PX_MAXW;
     }
@@ -2594,6 +2606,12 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             imp_px_on = 2;
         }
     }
+    // per-block write-back (exec/tempo.tl tp_bat): sequential import only
+    let wb = 0;
+    if imp_build == 0 && imp_px_on == 0 && imp_wb_tx == 0 {
+        wb = 1;
+    }
+    tp_bat_begin(wb);
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let t0 = pv[txs] + k;

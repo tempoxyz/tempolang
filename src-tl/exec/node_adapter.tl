@@ -230,6 +230,10 @@ fn na_fork_markers() -> u64 {
 // (block.rs apply_current_committee_system_call): setCommitteeMembers(epoch,
 // players) from the OnchainDkgOutcome in the header's extra data.
 fn exec_block_end(env: u64) -> u64 {
+    // the block's batched write-back first (tempo.tl tp_bat_end)
+    if tp_bat_end() != IF_OK {
+        return IF_UNAVAILABLE;
+    }
     return na_committee(env);
 }
 
