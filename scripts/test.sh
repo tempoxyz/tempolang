@@ -564,7 +564,9 @@ fi
 # against chain receipts (pc/dex), P-384 vectors (pc/p384.sh) and
 # eth_call / eth_estimateGas, polling filters, the transaction pool and
 # WebSocket subscriptions against the Rust node's answers (rpc_call,
-# rpc_filter, rpc_pool, rpc_ws), the follower's snapshots, block files
+# rpc_filter, rpc_pool, rpc_ws), a blast's keep-alive, pipelined batches
+# over HTTP all taken into the pool (rpc_intake), the follower's
+# snapshots, block files
 # and chunks (snap), a state dump (plain, or tempo's hashed state with
 # changeset preimages) to a follower snapshot (snapconv), and raw
 # transactions sent to a validator's RPC built into its proposals
@@ -577,7 +579,7 @@ fi
 # in-block parallel execution (TL_PAR) against the sequential import (par);
 # random transaction streams built by the tl builder and imported
 # sequentially and under TL_PAR (difffuzz: 6 seeds, 48 with TL_HEAVY=1).
-for g in ca chan check0 devnet difffuzz dkg fee fin keychain mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_pool rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
+for g in ca chan check0 devnet difffuzz dkg fee fin keychain mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_intake rpc_pool rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
