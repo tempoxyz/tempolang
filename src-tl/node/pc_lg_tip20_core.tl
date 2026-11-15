@@ -210,7 +210,7 @@ var tlg_tip20_core_w: u64;
 
 @once fn tlg_tip20_core_ws() -> u64 {
     if tlg_tip20_core_w == 0 {
-        tlg_tip20_core_w = arena_alloc(1152);
+        tlg_tip20_core_w = nd_alloc(1152);
         lr_zero(tlg_tip20_core_w);
     }
     return tlg_tip20_core_w;

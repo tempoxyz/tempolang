@@ -646,7 +646,7 @@ fn sfh_rec(i: u64) -> u64 {
 
 @once fn sfh_init() -> u64 {
     if sfh_pool == 0 {
-        sfh_pool = mmap(SFH_POOL);
+        sfh_pool = nd_mmap(SFH_POOL);
         sfh_cap = SFH_POOL / SF_REC;
     }
     return 0;
@@ -679,7 +679,7 @@ fn sfh_open(first: u64, n: u64) -> u64 {
 fn sfh_close(c: u64, n: u64) -> u64 {
     sfh_num[c] = n + 1;
     sfh_top = n + 1;
-    sfh_blocks = sfh_blocks + 1;
+    sfh_blocks = wadd(sfh_blocks, 1);
     return 0;
 }
 

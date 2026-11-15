@@ -241,7 +241,7 @@ fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: 
         store64(out32 + 8, load64(e + 72));
         store64(out32 + 16, load64(e + 80));
         store64(out32 + 24, load64(e + 88));
-        hd_mc_hit = hd_mc_hit + 1;
+        hd_mc_hit = wadd(hd_mc_hit, 1);
         return 0;
     }
     if m == 1 {
@@ -269,7 +269,7 @@ fn hd_mc_get(out32: u64, b: u64, c: u64, m: u64, s0: u64, s1: u64, s2: u64, s3: 
     store64(e + 80, load64(out32 + 16));
     store64(e + 88, load64(out32 + 24));
     store64(e + 96, 1);
-    hd_mc_miss = hd_mc_miss + 1;
+    hd_mc_miss = wadd(hd_mc_miss, 1);
     return 0;
 }
 
@@ -2298,7 +2298,7 @@ fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
 // hd_rpc_mw and the buffers made with it, on first use.
 @once fn hd_rpc_mw_once() -> u64 {
     if hd_rpc_mw == 0 {
-        hd_rpc_mw = arena_alloc(32);
+        hd_rpc_mw = nd_alloc(32);
     }
     return 0;
 }
@@ -2546,8 +2546,8 @@ var hd_lnow: u64;
 
 @once fn hd_ln_init() -> u64 {
     if hd_ln == 0 {
-        hd_ln = arena_alloc(32 * 4);
-        hd_la = arena_alloc(32 * 3);
+        hd_ln = nd_alloc(32 * 4);
+        hd_la = nd_alloc(32 * 3);
     }
     return 0;
 }
@@ -2654,7 +2654,7 @@ fn hd_expiring(hash32: u64, vb: u64, now: u64) -> u64 {
 fn hd_be64(p: u64) -> u64 {
     let v = 0;
     let i = 24;
-    while i < 32 fuel 8 {
+    while i < 32 fuel 32 {
         v = (v << 8) | load8(p + i);
         i = i + 1;
     }
@@ -3628,7 +3628,7 @@ var hd_cr_n: u64;
 
 @once fn hd_rk_init() -> u64 {
     if hd_rk_w == 0 {
-        hd_rk_w = arena_alloc(32 * 8);
+        hd_rk_w = nd_alloc(32 * 8);
     }
     hd_rk_n = 0;
     hd_cr_n = 0;
@@ -3737,7 +3737,7 @@ fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
 fn hd_inv(k: u64) -> u64 {
     hd_inv_last = k;
     if HD_DEBUG == 1 && hd_dbg < 40 {
-        hd_dbg = hd_dbg + 1;
+        hd_dbg = wadd(hd_dbg, 1);
         put(73); put(78); put(86); put(32); put_num(k); put(32);
         hd_phex(hd_fee_payer, 20); put(32); hd_phex(hd_fee_token, 20); put(10);
     }
@@ -4158,7 +4158,7 @@ var hd_rw: u64;          // 16 scratch words
 
 @once fn hd_rww(k: u64) -> u64 {
     if hd_rw == 0 {
-        hd_rw = arena_alloc(32 * 16);
+        hd_rw = nd_alloc(32 * 16);
     }
     return hd_rw + 32 * k;
 }
@@ -4585,7 +4585,7 @@ var hd_sn: u64;          // length of the last hd_set_len
 
 @once fn hd_sw(k: u64) -> u64 {
     if hd_sb == 0 {
-        hd_sb = arena_alloc(32 * 12);
+        hd_sb = nd_alloc(32 * 12);
     }
     return hd_sb + 32 * k;
 }

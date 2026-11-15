@@ -308,7 +308,7 @@ fn imp_cfg_fork(f: u64, ts: Timestamp) -> u64 {
     imp_cfg_any = 1;
     if imp_inited == 1 {
         imp_hf_ts[f] = ts;
-        imp_hf_gen = imp_hf_gen + 1;
+        imp_hf_gen = wadd(imp_hf_gen, 1);
         exec_genesis_fork(imp_hf_at(0));
     }
     return 0;
@@ -320,7 +320,7 @@ fn imp_cfg_fork(f: u64, ts: Timestamp) -> u64 {
 fn imp_set_fork(f: u64, ts: Timestamp) -> u64 {
     if f > 0 && f < HF_N {
         imp_hf_ts[f] = ts;
-        imp_hf_gen = imp_hf_gen + 1;
+        imp_hf_gen = wadd(imp_hf_gen, 1);
     }
     return 0;
 }
@@ -732,7 +732,7 @@ var imp_nologs: u64;
 // imp_nologs and the buffers made with it, on first use.
 @once fn imp_nologs_once() -> u64 {
     if imp_nologs == 0 {
-        imp_nologs = arena_alloc(8);
+        imp_nologs = nd_alloc(8);
         store8(imp_nologs, 0xc0);
     }
     return 0;
@@ -1588,7 +1588,7 @@ var imp_clk: u64;         // 16
         imp_bad_tx = k;
     }
     store8(imp_skip + k, 1);
-    imp_n_skip = imp_n_skip + 1;
+    imp_n_skip = wadd(imp_n_skip, 1);
     return 0;
 }
 
@@ -2390,7 +2390,7 @@ fn imp_px_anydead() -> u64 {
 fn imp_px_leave(w: u64) -> u64 {
     if imp_px_div[w] == 0 {
         imp_px_div[w] = 1;
-        imp_px_ndiv = imp_px_ndiv + 1;
+        imp_px_ndiv = wadd(imp_px_ndiv, 1);
     }
     return 0;
 }

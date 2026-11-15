@@ -1133,7 +1133,7 @@ fn pr_hpop() -> u64 {
 fn pr_gap(s: u64) -> u64 {
     if pr_gapc[s] == 0 {
         pr_gapc[s] = 1;
-        vt_n_build_gap = vt_n_build_gap + 1;
+        vt_n_build_gap = wadd(vt_n_build_gap, 1);
     }
     return 0;
 }

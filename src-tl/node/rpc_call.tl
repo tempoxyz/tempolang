@@ -1533,7 +1533,7 @@ fn rc_w_small(w: u64, lim: u64) -> u64 {
     }
     let v = 0;
     i = 24;
-    while i < 32 fuel 8 {
+    while i < 32 fuel 32 {
         v = (v << 8) | load8(w + i);
         i = i + 1;
     }

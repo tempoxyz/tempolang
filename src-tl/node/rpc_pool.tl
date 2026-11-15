@@ -530,7 +530,7 @@ fn pl_nonce_addr() -> u64 {
 fn pl_be64(p: u64) -> u64 {
     let v = 0;
     let i = 24;
-    while i < 32 fuel 8 {
+    while i < 32 fuel 32 {
         v = (v << 8) | load8(p + i);
         i = i + 1;
     }
@@ -1407,9 +1407,9 @@ var pl_direct: u64;                // the entry m_send_raw just added + 1
 // pla_ring and the buffers made with it, on first use.
 @once fn pla_ring_once() -> u64 {
     if pla_ring == 0 {
-        pla_ring = mmap(PL_ABYTES);
-        pla_hash = mmap(PL_AN * 32);
-        pla_from = mmap(PL_AN * 32);
+        pla_ring = nd_mmap(PL_ABYTES);
+        pla_hash = nd_mmap(PL_AN * 32);
+        pla_from = nd_mmap(PL_AN * 32);
     }
     return 0;
 }

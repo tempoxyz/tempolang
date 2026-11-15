@@ -69,7 +69,7 @@ var kc_ka_end: u64;      //   end of the calldata
         return 0;
     }
     kc_inited = 1;
-    kc_b = arena_alloc(32 * 24);
+    kc_b = nd_alloc(32 * 24);
     kc_t_revoked = np_c32(0x14ce4f0c8c129364, 0x36b733974fb13d10, 0xfc13e8c41c06dc8e, 0x19d82001c93d7989);
     kc_t_auth = np_c32(0x7c46af0758d3eca5, 0xe8195833bff1e515, 0x3f6249fc0f2968a8, 0x78fd28544315a03c);
     kc_t_admin = np_c32(0x493bc0240c1da6c7, 0x92754dc5247d39ed, 0x76c71c99a43e1677, 0x7538687f8d05e88e);
@@ -470,7 +470,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
 // kc_efh and the buffers made with it, on first use.
 @once fn kc_efh_once() -> u64 {
     if kc_efh == 0 {
-        kc_efh = arena_alloc(33);
+        kc_efh = nd_alloc(33);
         store8(kc_efh + 32, 0xef);
         keccak256(kc_efh + 32, 1, kc_efh);
     }
@@ -1099,8 +1099,8 @@ var kc_sbase: u64;       // key_scopes[ak] base slot (32 bytes)
 
 @once fn kc_sw(k: u64) -> u64 {
     if kc_s == 0 {
-        kc_s = arena_alloc(32 * 16);
-        kc_sbase = arena_alloc(32);
+        kc_s = nd_alloc(32 * 16);
+        kc_sbase = nd_alloc(32);
     }
     return kc_s + 32 * k;
 }
@@ -1664,7 +1664,7 @@ const KC_FUEL = 0xffffffff;
 
 @once fn kc_rw(k: u64) -> u64 {
     if kc_r == 0 {
-        kc_r = arena_alloc(32 * 20);
+        kc_r = nd_alloc(32 * 20);
     }
     return kc_r + 32 * k;
 }

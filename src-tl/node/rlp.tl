@@ -42,7 +42,7 @@ var enc_fault: u64;
 var enc_nh: u64;
 
 fn fault_now() -> u64 {
-    enc_nh = enc_nh + 1;
+    enc_nh = wadd(enc_nh, 1);
     if enc_nh == enc_fault {
         return 1;
     }
@@ -51,7 +51,7 @@ fn fault_now() -> u64 {
 
 @once fn enc_init() -> u64 {
     if wb == 0 {
-        wb = arena_alloc(ENC_CAP);
+        wb = nd_alloc(ENC_CAP);
     }
     wp = 0;
     return 0;
@@ -87,7 +87,7 @@ fn enc_copy(a: u64, n: u64) -> u64 {
 // Bytes needed for v in big-endian without leading zeros (0 for 0).
 fn be_len(v: u64) -> u64 {
     let n = 0;
-    while v > 0 fuel 8 {
+    while n < 8 && v > 0 fuel 8 {
         n = n + 1;
         v = v >> 8;
     }

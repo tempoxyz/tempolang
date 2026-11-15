@@ -209,7 +209,7 @@ fn pa_fork(k: u64) -> u64 {
     if k == 13 { return Fork.T13; }
     if k == 14 { return Fork.T14; }
     if k == 15 { return Fork.T15; }
-    pa_err = pa_err + 1;
+    pa_err = wadd(pa_err, 1);
     return 0;
 }
 
@@ -233,7 +233,7 @@ fn pa_num(t: u64, p: u64) -> u64 {
 
 fn pa_emit(b: u64) -> u64 {
     if pa_nc >= PA_NCODE {
-        pa_err = pa_err + 1;
+        pa_err = wadd(pa_err, 1);
         return 0;
     }
     pa_code[pa_nc] = b;

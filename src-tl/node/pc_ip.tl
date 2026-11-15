@@ -37,9 +37,9 @@ var ip_bad: u64;     // ip_utf8_seq: length of the maximal invalid prefix
         return 0;
     }
     ip_inited = 1;
-    ip_o = arena_alloc(32);
-    ip_seg = arena_alloc(64);
-    ip_tl = arena_alloc(64);
+    ip_o = nd_alloc(32);
+    ip_seg = nd_alloc(64);
+    ip_tl = nd_alloc(64);
     return 0;
 }
 

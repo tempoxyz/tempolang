@@ -253,7 +253,7 @@ fn ro_low64(w: u64) -> u64 {
     }
     let v = 0;
     j = 24;
-    while j < 32 fuel 8 {
+    while j < 32 fuel 32 {
         v = (v << 8) | load8(w + j);
         j = j + 1;
     }

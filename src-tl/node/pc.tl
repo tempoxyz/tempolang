@@ -109,7 +109,7 @@ var np_v: u64;            // 32-byte value scratch
 
 // 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
 fn np_c20(hi32: u64) -> u64 {
-    let a = arena_alloc(32);
+    let a = nd_alloc(32);
     hd_zero(a, 32);
     store8(a, (hi32 >> 24) & 255);
     store8(a + 1, (hi32 >> 16) & 255);
@@ -119,7 +119,7 @@ fn np_c20(hi32: u64) -> u64 {
 }
 
 fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    let p = arena_alloc(32);
+    let p = nd_alloc(32);
     hd_put64be(p, a);
     hd_put64be(p + 8, b);
     hd_put64be(p + 16, c);
@@ -408,7 +408,7 @@ var np_gl: u64;
 // np_gl and the buffers made with it, on first use.
 @once fn np_gl_once() -> u64 {
     if np_gl == 0 {
-        np_gl = arena_alloc(32);
+        np_gl = nd_alloc(32);
     }
     return 0;
 }

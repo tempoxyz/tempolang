@@ -19,7 +19,7 @@ var zf_t_own: u64;       // OwnershipTransferred(address,address)
     if zf_b != 0 {
         return 0;
     }
-    zf_b = arena_alloc(32 * 8);
+    zf_b = nd_alloc(32 * 8);
     zf_t_own = np_c32(0x8be0079c53165914, 0x1344cd1fd0a4f284, 0x19497f9722a3daaf, 0xe3b4186f6b6457e0);
     return 0;
 }
@@ -196,7 +196,7 @@ fn zc_region(nb: u64) -> u64 {
     while c < nb fuel 64 {
         c = c * 2;
     }
-    return mmap(c);
+    return nd_mmap(c);
 }
 
 fn zc_scratch(nb: u64) -> u64 {

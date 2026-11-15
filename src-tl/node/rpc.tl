@@ -449,8 +449,8 @@ const RPC_EDATA_CAP = 16777216;
 
 fn rpc_err_init() -> u64 {
     if rpc_emsg == 0 {
-        rpc_emsg = arena_alloc(4096);
-        rpc_edata = mmap(RPC_EDATA_CAP);
+        rpc_emsg = nd_alloc(4096);
+        rpc_edata = nd_mmap(RPC_EDATA_CAP);
     }
     return 0;
 }

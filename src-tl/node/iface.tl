@@ -126,7 +126,7 @@ var if_bh_miss: u64;
 // The BLOCKHASH ring, made on first use.
 @once fn if_bh_init() -> u64 {
     if if_bh == 0 {
-        if_bh = arena_alloc(256 * 32);
+        if_bh = nd_alloc(256 * 32);
     }
     return if_bh;
 }
