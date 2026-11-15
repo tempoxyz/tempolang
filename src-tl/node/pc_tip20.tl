@@ -2294,6 +2294,9 @@ fn np_t20_domain(tok: u64, out32: u64) -> u64 {
 
 // permit(owner, spender, value, deadline, v, r, s).
 fn np_t20_permit(tok: u64, inp: u64) -> u64 {
+    if gas_tempo >= TEMPO_T8 {
+        return np_t20_permit_lg(tok, inp);   // pc_t20lg.tl
+    }
     let owner = np_arg_addr(inp, 0);
     let spender = np_arg_addr(inp, 1);
     let dl = np_rx(25);
@@ -2308,56 +2311,9 @@ fn np_t20_permit(tok: u64, inp: u64) -> u64 {
     let nv = np_rx(28);
     let r = np_sload(tok, nk, nv);
     if r != NP_OK { return r; }
-    let b = np_tb(16);                       // scratch 16..21 (192 bytes)
-    hd_put64be(b, 0x6e71edae12b1b97f);
-    hd_put64be(b + 8, 0x4d1f60370fef1010);
-    hd_put64be(b + 16, 0x5fa2faae0126114a);
-    hd_put64be(b + 24, 0x169c64845d6126c9);
-    hd_zero(b + 32, 12);
-    hd_copy(b + 44, owner, 20);
-    hd_zero(b + 64, 12);
-    hd_copy(b + 76, spender, 20);
-    hd_copy(b + 96, np_arg(inp, 2), 32);
-    hd_copy(b + 128, nv, 32);
-    hd_copy(b + 160, np_arg(inp, 3), 32);
-    let sh = np_rx(29);
-    r = np_t20_keccak(b, 192, sh);
+    r = np_t20_permit_sig(tok, inp, nv);
     if r != NP_OK { return r; }
-    let d = np_tb(22);                       // 22..24 (66 bytes)
-    store8(d, 0x19);
-    store8(d + 1, 0x01);
-    r = np_t20_domain(tok, d + 2);
-    if r != NP_OK { return r; }
-    hd_copy(d + 34, sh, 32);
-    let dg = np_rx(30);
-    r = np_t20_keccak(d, 66, dg);
-    if r != NP_OK { return r; }
-    r = np_use(3000);
-    if r != NP_OK { return r; }
-    let vv = load8(np_arg(inp, 4) + 31);
-    if vv != 27 && vv != 28 {
-        return np_rev(E_INVALID_SIG);
-    }
-    let sp = np_arg(inp, 6);
-    // low s: s <= n/2
-    let sw = np_rx(25);
-    w_from_be(sw, sp, 0, 32);
-    let hn = np_rx(26);
-    let hb = np_rx(31);
-    hd_put64be(hb, 0x7fffffffffffffff);
-    hd_put64be(hb + 8, 0xffffffffffffffff);
-    hd_put64be(hb + 16, 0x5d576e7357a4501d);
-    hd_put64be(hb + 24, 0xdfe92f46681b20a0);
-    w_from_be(hn, hb, 0, 32);
-    if w_gt(sw, hn) {
-        return np_rev(E_INVALID_SIG);
-    }
-    let rec = np_rx(31);
-    hd_zero(rec, 32);
-    if secp256k1_recover(dg, vv - 27, np_arg(inp, 5), sp, rec) != 0 {
-        return np_rev(E_INVALID_SIG);
-    }
-    if hd_iszero(rec, 20) || hd_eq(rec, owner, 20) == 0 {
+    if np_flag == 0 {
         return np_rev(E_INVALID_SIG);
     }
     // the signature proves the owner's root key: from T14 it must not be retired
@@ -2387,6 +2343,71 @@ fn np_t20_permit(tok: u64, inp: u64) -> u64 {
     r = np_t20_ev(tok, np_t_approval, owner, spender, 2, am);
     if r != NP_OK { return r; }
     np_out_len = 0;
+    return NP_OK;
+}
+
+// permit's signature over the owner's nonce nv (32 bytes BE): np_flag 1
+// when (v, r, s) is a low-s 27/28 signature by the owner of the EIP-712
+// digest, with the keccak and ecrecover gas charged. Uses np_rx 20..26,
+// 29..31 and np_tb 16..24.
+fn np_t20_permit_sig(tok: u64, inp: u64, nv: u64) -> u64 {
+    np_flag = 0;
+    let owner = np_arg_addr(inp, 0);
+    let spender = np_arg_addr(inp, 1);
+    let r = NP_OK;
+    let b = np_tb(16);                       // scratch 16..21 (192 bytes)
+    hd_put64be(b, 0x6e71edae12b1b97f);
+    hd_put64be(b + 8, 0x4d1f60370fef1010);
+    hd_put64be(b + 16, 0x5fa2faae0126114a);
+    hd_put64be(b + 24, 0x169c64845d6126c9);
+    hd_zero(b + 32, 12);
+    hd_copy(b + 44, owner, 20);
+    hd_zero(b + 64, 12);
+    hd_copy(b + 76, spender, 20);
+    hd_copy(b + 96, np_arg(inp, 2), 32);
+    hd_copy(b + 128, nv, 32);
+    hd_copy(b + 160, np_arg(inp, 3), 32);
+    let sh = np_rx(29);
+    r = np_t20_keccak(b, 192, sh);
+    if r != NP_OK { return r; }
+    let d = np_tb(22);                       // 22..24 (66 bytes)
+    store8(d, 0x19);
+    store8(d + 1, 0x01);
+    r = np_t20_domain(tok, d + 2);
+    if r != NP_OK { return r; }
+    hd_copy(d + 34, sh, 32);
+    let dg = np_rx(30);
+    r = np_t20_keccak(d, 66, dg);
+    if r != NP_OK { return r; }
+    r = np_use(3000);
+    if r != NP_OK { return r; }
+    let vv = load8(np_arg(inp, 4) + 31);
+    if vv != 27 && vv != 28 {
+        return NP_OK;
+    }
+    let sp = np_arg(inp, 6);
+    // low s: s <= n/2
+    let sw = np_rx(25);
+    w_from_be(sw, sp, 0, 32);
+    let hn = np_rx(26);
+    let hb = np_rx(31);
+    hd_put64be(hb, 0x7fffffffffffffff);
+    hd_put64be(hb + 8, 0xffffffffffffffff);
+    hd_put64be(hb + 16, 0x5d576e7357a4501d);
+    hd_put64be(hb + 24, 0xdfe92f46681b20a0);
+    w_from_be(hn, hb, 0, 32);
+    if w_gt(sw, hn) {
+        return NP_OK;
+    }
+    let rec = np_rx(31);
+    hd_zero(rec, 32);
+    if secp256k1_recover(dg, vv - 27, np_arg(inp, 5), sp, rec) != 0 {
+        return NP_OK;
+    }
+    if hd_iszero(rec, 20) || hd_eq(rec, owner, 20) == 0 {
+        return NP_OK;
+    }
+    np_flag = 1;
     return NP_OK;
 }
 
