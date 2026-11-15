@@ -250,6 +250,12 @@ fn cf_chain(n: u64) -> u64 {
             store8(e + p + i, cf_below(256));
             i = i + 1;
         }
+        // one byte below 0x80 is its own encoding: as 0x81 b it is not
+        // canonical and rv_body_ok refuses the block (the same draws, so
+        // every other chain stays as it was)
+        if pad == 1 {
+            store8(e + p, load8(e + p) | 128);
+        }
         p = p + pad;
         // [0, 0, 0, [inner]] then the block [that, txs, []]
         let b = cf_bbuf + off;
@@ -1433,7 +1439,7 @@ fn main() -> u64 {
     keccak_init();
     rv_init(0);
     cf_rng = base;
-    if n == 0 || n >= CF_MAXB || cf_chain(n) == 0 {
+    if n < CF_DN || n >= CF_MAXB || cf_chain(n) == 0 {
         return 3;
     }
     if cf_sign() != 1 {
