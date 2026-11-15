@@ -254,6 +254,29 @@ fn ev_pc_add(n: u64) -> u64 {
     return 0;
 }
 
+// Trusted windows onto the running frame's code, JUMPDEST map and memory,
+// and an account's code: each checks the length its caller binds against
+// the frame register and returns the base as a span of that length.
+@trusted("cf_code has (cf_clen + 47) / 8 * 8 >= cf_clen + 40 bytes (ev_analyze lays it out); n checked equal to cf_clen + 40; halts otherwise") @span(return, n) fn ev_cwin(n: u64) -> u64 {
+    if n != wadd(cf_clen, 40) { rt_fatal(99); return 0; }
+    return cf_code;
+}
+
+@trusted("cf_jd has (cf_clen + 47) / 8 * 8 >= cf_clen bytes (ev_analyze lays it out); n checked equal to cf_clen; halts otherwise") @span(return, n) fn ev_jdwin(n: u64) -> u64 {
+    if n != cf_clen { rt_fatal(99); return 0; }
+    return cf_jd;
+}
+
+@trusted("cf_mem has cf_mwords * 32 bytes (ev_mem grows it); off + n checked against it, n == 0 passes; halts otherwise") @span(return, n) fn ev_mwin(off: u64, n: u64) -> u64 {
+    if n != 0 && (wadd(off, n) < off || wadd(off, n) > wmul(cf_mwords, 32) || mulhi(cf_mwords, 32) != 0) { rt_fatal(99); return 0; }
+    return ev_add(cf_mem, off);
+}
+
+@trusted("sx_code[i] holds sx_clen[i] bytes (acct_set_code, sx_halloc); n checked equal to sx_clen[i]; halts otherwise") @span(return, n) @pre(i < SX_MAXA) fn ev_sxcode(i: u64, n: u64) -> u64 {
+    if sx_clen[i] != n { rt_fatal(99); return 0; }
+    return sx_code[i];
+}
+
 // ---- frame heap ----
 
 fn ev_alloc_nz(n: u64) -> u64 {
@@ -540,7 +563,7 @@ fn ev_access(i: u64) -> u64 {
     if ev_fork < FORK_PRAGUE || n != 23 {
         return 0;
     }
-    let c = sx_code[i];
+    let c = ev_sxcode(i, n);
     if ev_ld8(c, n, 0) != 0xef || ev_ld8(c, n, 1) != 0x01 || ev_ld8(c, n, 2) != 0x00 {
         return 0;
     }
@@ -683,7 +706,8 @@ fn ev_access(i: u64) -> u64 {
     if st == EV_ERR {
         if depth == 0 {
             ev_halt_set = 1;
-            ev_halt_op = ev_ld8(cf_code, ev_add(cf_clen, 40), cf_pc);
+            let cn = ev_add(cf_clen, 40);
+            ev_halt_op = ev_ld8(ev_cwin(cn), cn, cf_pc);
             ev_halt_gas = cf_gas;
             ev_halt_sp = cf_sp;
         }
@@ -693,7 +717,8 @@ fn ev_access(i: u64) -> u64 {
             if h > 1024 || stk >= 140737488355328 {
                 rt_fatal(99); return 0;      // a frame's stack: at most 1024 items, on the frame heap
             }
-            tr_halt(ev_ld8(cf_code, ev_add(cf_clen, 40), cf_pc) & 255, cf_gas, h, cf_static, stk, cf_rdlen);   // trace.tl
+            let cn2 = ev_add(cf_clen, 40);
+            tr_halt(ev_ld8(ev_cwin(cn2), cn2, cf_pc) & 255, cf_gas, h, cf_static, stk, cf_rdlen);   // trace.tl
         }
         left = 0;
         ol = 0;
@@ -2059,7 +2084,8 @@ fn ev_jump_ok(d: u64) -> u64 {
     if x >= cf_clen {
         return 0;
     }
-    if ev_ld8(cf_jd, cf_clen, x) != 1 {
+    let jn = cf_clen;
+    if ev_ld8(ev_jdwin(jn), jn, x) != 1 {
         return 0;
     }
     cf_pc = x;
@@ -2116,7 +2142,8 @@ fn ev_flow(op: u64) -> u64 {
         if ev_mem_u(ev_a(0), 1) == 0 {
             return EV_ERR;
         }
-        ev_st8(cf_mem, ev_mul(cf_mwords, 32), ev_moff, w_ld(ev_a(1), 0) & 255);
+        let mn = ev_mul(cf_mwords, 32);
+        ev_st8(ev_mwin(0, mn), mn, ev_moff, w_ld(ev_a(1), 0) & 255);
         ev_pop(2);
         return EV_CONT;
     }
@@ -2533,7 +2560,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
 
 // Address of CREATE: keccak(rlp([sender, nonce]))[12:] into d.
 @pre(sender < SX_MAXA) fn ev_create_addr(d: u64, sender: u64, nonce: u64) -> u64 {
-    let b = ev_buf;
+    let b = ev_bufp();
     w_to_be(b, 128, acct_addr(sender));
     ev_st8(b, 256, 1, 0x94);
     let i = 0;
