@@ -104,6 +104,11 @@ const TP_ENVB = 288;        // 32 * ENV_N: evm.tl ev_env
     return ev_env;
 }
 
+@trusted("tp_t is 0 or the 512-byte block (32 * 16) tp_init allocated (its only assignment); halts on 0") @span(return, 512) fn tp_tg() -> u64 {
+    if tp_t == 0 { rt_fatal(93); return 0; }
+    return tp_t;
+}
+
 fn tp_init() -> u64 {
     if tp_inited == 1 {
         return 0;
@@ -121,7 +126,7 @@ fn tp_init() -> u64 {
 }
 
 @total @pre(k < 16) fn tp_tw(k: u64) -> u64 {
-    return tp_t + 32 * k;
+    return tp_tg() + 32 * k;
 }
 
 // Gas sums: a + b and a * b, halting where the sum would wrap (as an
@@ -537,6 +542,22 @@ fn tp_settle_credits(success: u64) -> u64 {
     return g;
 }
 
+// The running frame's code (cf_code, cf_clen bytes: the interpreter's copy)
+// and account s's code (sx_code[s], sx_clen[s] bytes), as n-byte regions.
+@trusted("cf_code maps cf_clen bytes (the frame's code copy); halts unless n == cf_clen") @span(return, n) fn tp_cfcode(n: u64) -> u64 {
+    if n != cf_clen {
+        rt_fatal(99); return 0;
+    }
+    return cf_code;
+}
+
+@trusted("sx_code[s] maps sx_clen[s] bytes (account s's code); halts unless n == sx_clen[s]") @span(return, n) fn tp_sxcode(s: u64, n: u64) -> u64 {
+    if s >= SX_MAXA || n != sx_clen[s] {
+        rt_fatal(99); return 0;
+    }
+    return sx_code[s];
+}
+
 // ---- 0xef configurable account (T14+; TIP-1114) --------------------------
 // crates/evm/src/instructions.rs:140 configurable_account: only when the
 // running code is exactly [0xef] and its code address is registered; else
@@ -548,7 +569,7 @@ fn tp_op_ef() -> u64 {
     if gas_tempo < Fork.T14 || cl != 1 {
         return EV_ERR;
     }
-    if span_ld8(cf_code, cl, 0) != 0xef {
+    if span_ld8(tp_cfcode(cl), cl, 0) != 0xef {
         return EV_ERR;
     }
     // cf_code is the interpreter's padded copy (perf lane), so match on the
@@ -562,7 +583,7 @@ fn tp_op_ef() -> u64 {
     if tp_reg[s] == 0 || sl != 1 {
         return EV_ERR;
     }
-    if span_ld8(sx_code[s], sl, 0) != 0xef {
+    if span_ld8(tp_sxcode(s, sl), sl, 0) != 0xef {
         return EV_ERR;
     }
     let a20 = tp_addr20(acct_addr(s), 0);
@@ -716,7 +737,7 @@ fn tp_zone_reads_gas(sender_w: u64, to_w: u64, has_to: u64) -> u64 {
 
 // 20 big-endian bytes of address word w in tp scratch k (0 or 1).
 @total @pre(k <= 1) fn tp_addr20(w: u64, k: u64) -> u64 {
-    let b = tp_t + 32 * (8 + 2 * k);
+    let b = tp_tg() + 32 * (8 + 2 * k);
     w_store_be32(b, w);
     return b + 12;
 }
@@ -1044,19 +1065,25 @@ fn tp_pw_has(t: u64) -> u64 {
     return g;
 }
 
+// Call k's calldata pointer datas[k] as the dlens[k]-byte region it is
+// (tp_aa_intrinsic's contract with its caller, handler.tl).
+@trusted("datas[k] maps dlens[k] bytes: the AA tx's decoded calldata slices (tp_aa_intrinsic's contract)") @span(return, n) fn tp_cdata(p: u64, n: u64) -> u64 {
+    return p;
+}
+
 // Remaining AA intrinsic terms (handler.rs:304 steps 1, 2, 4, 6, 5-6):
 // base + signature gas + access + calldata tokens * 4 + creates (CREATE +
 // initcode words) + access list + EIP-7702 per-auth (+ NEW_ACCOUNT for
 // nonce 0 from T1). Calldata of call k is datas[k] (addr) / dlens[k] bytes.
 // Value must be zero (caller checks). Returns the regular gas.
 // datas and dlens hold ncalls words each (calldata pointer, length).
-@span(creates, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
+@span(creates, ncalls, datas, ncalls, dlens, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
     let g = tp_add(tp_add(gp(GP_TX), sig_gas), tp_aa_access_gas(targets, creates, ncalls));
     let tokens = 0;
     let k = 0;
     while k < ncalls fuel 65536 {
-        let d = span_ld64(datas, ncalls, k);
         let n = span_ld64(dlens, ncalls, k);
+        let d = tp_cdata(span_ld64(datas, ncalls, k), n);
         if n > 16777216 {
             rt_fatal(99); return 0;      // as the loop below runs out of fuel
         }
@@ -1159,6 +1186,14 @@ fn px_room(n: u64) -> u64 {
     return px_buf + off;
 }
 
+// px_at of a PX_R_SLOT entry (152 bytes: 19 words), written below px_pos.
+@trusted("a PX_R_SLOT entry at px_buf + off is 152 bytes below px_pos (px_room kept it inside px_buf); halts past px_pos") @span(return, 152) fn px_slot_at(off: u64) -> u64 {
+    if off >= TP_PTR_MAX || off + 152 > px_pos {
+        rt_fatal(99); return 0;
+    }
+    return px_buf + off;
+}
+
 // n bytes at p, zero-padded to a multiple of 8
 @trusted("parallel-execution record: px_room keeps its writes inside px_buf") fn px_b(p: u64, n: u64) -> u64 {
     let m = (n + 7) & 18446744073709551608;
@@ -1233,7 +1268,7 @@ fn px_end() -> u64 {
             let f = span_ld64(px_efg(), SX_MAXS, se);
             if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && w_ld(a + 64, 1) == IF_OK {
                 if px_np != 0 && px_prow(a + 16, a + 40) != 0 {
-                    if (f & 4) != 0 && px_pneed(a + 16, a + 40, a + 80, a + 120) == 1 {
+                    if (f & 4) != 0 && px_pneed(a + 16, a + 40, a + 80, px_slot_at(p) + 120) == 1 {
                         w_st(a + 96, 2, 3);
                     }
                 } else if px_nu != 0 && px_urow(a + 16, a + 40) != 0 {

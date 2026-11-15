@@ -105,7 +105,7 @@ fn tn_a20(w: u64) -> u64 {
     return b + 12;
 }
 
-fn tn_put(w: u64, nonce: u64, bal: u64, code: u64, n: u64) -> u64 {
+@span(code, n) fn tn_put(w: u64, nonce: u64, bal: u64, code: u64, n: u64) -> u64 {
     let a = tn_a20(w);
     let b = tz_alloc(32);
     w_to_be(b, 0, w64(bal));
@@ -150,7 +150,7 @@ fn tn_acct(w: u64) -> u64 {
     let o = w_new();
     w_from_be(o, wadd(r, 32), 0, 32);
     let q = (TNS_AE / 8) * (e - 1);
-    return wadd(wadd(wmul(span_ld64(tns_a, TNS_MAXA * (TNS_AE / 8), q + 13), 1000), wmul(w_low64(o), 10)), span_ld64(tns_a, TNS_MAXA * (TNS_AE / 8), q + 12));
+    return wadd(wadd(wmul(span_ld64(tns_ag(), TNS_MAXA * (TNS_AE / 8), q + 13), 1000), wmul(w_low64(o), 10)), span_ld64(tns_ag(), TNS_MAXA * (TNS_AE / 8), q + 12));
 }
 
 fn tn_begin() -> u64 {
@@ -218,11 +218,11 @@ fn tn_vectors() -> u64 {
     // Two destroys: X, then the coinbase (fee 0 at price 0: touched and
     // empty, EIP-161), a no-op in the node state where it never existed.
     chk(1105, tns_destroys, 2);
-    chk(1115, tns_eq(tns_dl, tn_a20(tt_cb), 20) + tns_eq(tns_dl, tn_a20(x), 20), 1);
+    chk(1115, tns_eq(tns_dlg(), tn_a20(tt_cb), 20) + tns_eq(tns_dlg(), tn_a20(x), 20), 1);
     chk(1106, tn_tx(x, 0, 0, 0, 3, 2), 0);
     chk(1107, tn_acct(x), 1030);
     chk(1108, tns_destroys, 3);
-    chk(1118, tns_eq(tns_dl, tn_a20(tt_cb), 20), 1);
+    chk(1118, tns_eq(tns_dlg(), tn_a20(tt_cb), 20), 1);
 
     // (12) EIP-161: E (balance 1, nonce 0, no code; node slot 5 = 9 never
     // loaded by exec) touched and emptied in a tx is deleted by sx_tx_end;
@@ -256,7 +256,7 @@ fn tn_vectors() -> u64 {
     chk(1211, tn_tx(z, 0, 0, 0, 0, 2), 0);
     chk(1212, tn_acct(z), 0);
     chk(1213, wsub(tns_destroys, d0), 1);
-    chk(1214, tns_eq(tns_dl, tn_a20(tt_cb), 20), 1);
+    chk(1214, tns_eq(tns_dlg(), tn_a20(tt_cb), 20), 1);
 
     // (13) EIP-7610 through the node state: factory F runs CREATE2(value 0,
     // init = one zero byte, salt 0) and stores the result at slot 0
@@ -395,6 +395,17 @@ fn tn_vectors() -> u64 {
     return 0;
 }
 
+// forks.tl answers as regions: fk_addr's address and fk_runtime's code.
+@trusted("fk_addr returns fk_a, forks.tl's 32-byte address scratch (fk_alloc(32), its only assignment)") @span(return, 20) @pre(nb >= 1 && nb <= 8 && lastb <= 255) fn tt_fkaddr(pre: u64, nb: u64, lastb: u64) -> u64 {
+    return fk_addr(pre, nb, lastb);
+}
+
+@trusted("fk_runtime(id) is runtime id's decoded code, fk_alloc(zr_len(id) + 8); halts unless n == zr_len(id)") @span(return, n) fn tt_rt(id: u64, n: u64) -> u64 {
+    if id >= FK_NRT || n != zr_len(id) {
+        rt_fatal(99); return 0;
+    }
+    return fk_runtime(id);
+}
 
 // ---- fork-boundary writes (forks.tl tempo_fork_markers; tempo
 // crates/evm/src/block.rs f8b31d6 apply_pre_execution_changes). Code hash
@@ -402,7 +413,7 @@ fn tn_vectors() -> u64 {
 // the T13 set matches moderato's and mainnet's live code hashes.
 // First 8 code-hash bytes (big-endian) of the address forks.tl builds.
 fn tfv_hash(pre: u64, nb: u64, lastb: u64) -> u64 {
-    let a = fk_addr(pre, nb, lastb);
+    let a = tt_fkaddr(pre, nb, lastb);
     let b = tz_alloc(32);
     let ch = tz_alloc(32);
     state_account(a, b, ch);
@@ -417,7 +428,7 @@ fn tfv_hash(pre: u64, nb: u64, lastb: u64) -> u64 {
 
 // Low 8 bytes of slot 0 of the zone factory.
 fn tfv_slot0() -> u64 {
-    let a = fk_addr(0x5af2, 2, 0);
+    let a = tt_fkaddr(0x5af2, 2, 0);
     let k = tz_alloc(32);
     let v = tz_alloc(32);
     fk_zero(k, 32);
@@ -508,8 +519,8 @@ fn tf_vectors() -> u64 {
     let id = 0;
     let fh = tz_alloc(32);
     while id < 8 fuel 8 {
-        let c = fk_runtime(id);
         let n = zr_len(id);
+        let c = tt_rt(id, n);
         keccak256(c, n, fh);
         chk(1470 + id, fk_eq32(fh, fk_rt_hash[id]), 1);
         let same = 1;
@@ -925,7 +936,7 @@ fn main() -> u64 {
     return 0;
 }
 // Byte v at a[i] of the n-byte buffer a (the vectors stay inside it).
-fn tt_b(a: u64, n: u64, i: u64, v: u64) -> u64 {
+@span(a, n) fn tt_b(a: u64, n: u64, i: u64, v: u64) -> u64 {
     if i < n && v <= 255 {
         span_st8(a, n, i, v);
     }
@@ -933,7 +944,7 @@ fn tt_b(a: u64, n: u64, i: u64, v: u64) -> u64 {
 }
 
 // Four code bytes at a[i..i + 4] of the n-byte buffer a.
-fn tt_code(a: u64, n: u64, i: u64, b0: u64, b1: u64, b2: u64, b3: u64) -> u64 {
+@span(a, n) fn tt_code(a: u64, n: u64, i: u64, b0: u64, b1: u64, b2: u64, b3: u64) -> u64 {
     tt_b(a, n, i, b0);
     tt_b(a, n, wadd(i, 1), b1);
     tt_b(a, n, wadd(i, 2), b2);

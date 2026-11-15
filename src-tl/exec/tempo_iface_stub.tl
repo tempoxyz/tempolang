@@ -85,6 +85,11 @@ const TNS_TOP = 140737488355328;   // 2^47: every arena block lies below it
     return arena_alloc(n);
 }
 
+// n bytes of code and 8 zero-pad bytes after them (n <= 2^20).
+@trusted("arena_alloc(n + 8) maps n + 8 >= n bytes and halts when the arena is full") @span(return, n) @pre(n <= 1048576) fn tns_alloc_pad(n: u64) -> u64 {
+    return arena_alloc(n + 8);
+}
+
 fn tns_reset() -> u64 {
     if tns_a == 0 {
         let a = tns_alloc(TNS_AE * TNS_MAXA);
@@ -129,7 +134,7 @@ fn tns_reset() -> u64 {
 }
 
 // a[0..n] == b[0..n] (n-byte buffers).
-@pre(n <= 32) fn tns_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) @pre(n <= 32) fn tns_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
         if span_ld8(a, n, i) != span_ld8(b, n, i) {
@@ -140,7 +145,7 @@ fn tns_reset() -> u64 {
     return 1;
 }
 
-@pre(n <= 32) fn tns_cp(d: u64, s: u64, n: u64) -> u64 {
+@span(d, n, s, n) @pre(n <= 32) fn tns_cp(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
         span_st8(d, n, i, span_ld8(s, n, i) & 255);
@@ -149,7 +154,7 @@ fn tns_reset() -> u64 {
     return 0;
 }
 
-@pre(n <= TNS_AE) fn tns_zero(d: u64, n: u64) -> u64 {
+@span(d, n) @pre(n <= TNS_AE) fn tns_zero(d: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel TNS_AE {
         span_st8(d, n, i, 0);
@@ -306,7 +311,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
         rt_fatal(99);
         return 0;
     }
-    let c = tns_alloc(code_len + 8);
+    let c = tns_alloc_pad(code_len);
     let i = 0;
     while i < code_len fuel 1048576 {
         span_st8(c, code_len, i, span_ld8(code, code_len, i) & 255);
