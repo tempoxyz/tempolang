@@ -249,6 +249,23 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
     return rpc_after_block(vt_raw[s], vt_len[s], 0, 0);
 }
 
+// A committed block's indexing that node/voter.tl's asynchronous commit
+// deferred (vt_af_part): its bytes, copied when it was committed.
+@effect(final) fn vt_committed_raw(p: u64, n: u64) -> u64 {
+    if vr_on == 0 {
+        return 0;
+    }
+    vr_n_blk = vr_n_blk + 1;
+    return rpc_after_block(p, n, 0, 0);
+}
+
+// The committed state is ahead of the RPC's head by n blocks (their
+// indexing deferred): node/rpc.tl positions head reads at its head.
+fn vt_rpc_lag(n: u64) -> u64 {
+    rs_lag = n;
+    return 0;
+}
+
 fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
     if vr_on == 0 {
         return 0;

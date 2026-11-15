@@ -55,6 +55,12 @@ var rs_tx_num: u64;          // rs_txht u64: block number
 var rs_tx_idx: u64;          // rs_txht u64: index in block
 var rs_have: u64;            // a block is stored
 var rs_head: u64;            // head (latest) block number
+// Blocks the state is ahead of rs_head: a validator whose commit indexes
+// blocks for the RPC after it commits their state (node/voter.tl's
+// asynchronous commit, through node/val_rpc.tl vt_rpc_lag). Reads at the
+// head then run on the state positioned at rs_head (rh_goto through the
+// history ring), so a block and the state it names agree.
+var rs_lag: u64;
 var rs_tmp: u64;             // 256 scratch
 var rs_bloom: u64;           // 256 scratch
 var rpc_on: u64;
@@ -1719,7 +1725,7 @@ fn rpc_head_state(i: u64) -> u64 {
             return rh_goto(s, rpc_sel_num);
         }
     }
-    return 0;
+    return rh_head();
 }
 
 // A block id (reth's BlockId): a tag, number or {"blockHash"|"blockNumber"}
@@ -1769,7 +1775,7 @@ var rpc_n_hist: u64;            // requests answered at an older block (stats)
 
 // Positions the state at block b (slot s): 0 done, else 1 with the error set.
 fn rh_goto(s: u64, b: u64) -> u64 {
-    if b == rs_head {
+    if b == rs_head && rs_lag == 0 {
         return 0;
     }
     if rh_on == 1 || s == RS_NONE || b > rs_head || rs_head - b > PF_WINDOW {
@@ -1802,6 +1808,15 @@ fn rh_home() -> u64 {
         rh_on = 0;
     }
     return pf_home();
+}
+
+// Positions head reads at rs_head while the state is ahead of it (rs_lag):
+// 0 done or nothing to do, else 1 with the error set.
+fn rh_head() -> u64 {
+    if rs_lag == 0 || rh_on == 1 {
+        return 0;
+    }
+    return rh_goto(rs_slot(rs_head), rs_head);
 }
 
 var rpc_a20: [u8; 32];

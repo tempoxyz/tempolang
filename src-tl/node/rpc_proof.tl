@@ -305,7 +305,7 @@ fn pf_block() -> u64 {
 // Positions the seam at pf_at when it is older than the head: 0 done, 1
 // unavailable.
 fn pf_seek() -> u64 {
-    if pf_at == rs_head {
+    if pf_at == rs_head && rs_lag == 0 {
         return 0;
     }
     let s = rs_slot(pf_at);

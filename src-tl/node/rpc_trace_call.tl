@@ -56,7 +56,7 @@ fn trc_block(i: u64, nf: u64) -> u64 {
         return rpc_fail(1, 32000, rm_nostate);
     }
     if i >= rpc_np || (rpc_pl[i] == 4 && load8(rpc_pa[i]) == 'n') {
-        return 0;
+        return rh_head();
     }
     let s = rpc_sel_id(rpc_pa[i], rpc_pl[i]);
     if rpc_bad == 1 {
@@ -71,7 +71,7 @@ fn trc_block(i: u64, nf: u64) -> u64 {
     if rpc_sel_num != rs_head {
         return rh_goto(s, rpc_sel_num);       // node/rpc.tl's historical state
     }
-    return 0;
+    return rh_head();
 }
 
 // reth's not-found error of the block rpc_sel_tag selected: debug's

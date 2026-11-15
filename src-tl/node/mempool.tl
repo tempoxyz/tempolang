@@ -752,8 +752,10 @@ fn mp_tx_hash(t: u64) -> u64 {
 // the block's hashes are kept here (MH_N blocks, by block hash) so that
 // node_finalized's mp_seen takes them (mp_seen_hashes) instead of decoding
 // the block again and encoding and hashing each transaction once more.
-const MH_N = 4;
-var mh_dig: [u8; 128];            // MH_N * 32
+// Six: node/voter.tl's asynchronous commit takes a block's hashes up to two
+// blocks after it is finalized, while the next ones are verified.
+const MH_N = 6;
+var mh_dig: [u8; 192];            // MH_N * 32
 var mh_n: [u64; MH_N];            // 0: empty
 var mh_buf: [u64; MH_N];          // MH_CAP * 32 bytes each, allocated when first used
 var mh_next: u64;

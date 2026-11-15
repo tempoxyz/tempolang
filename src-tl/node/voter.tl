@@ -727,16 +727,20 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
 // for its receipts. Execution is a function of the parent state and the
 // block, so they are the receipts that execution would give. VT_RXN
 // entries, round robin; VT_RX 0 executes again as before.
+// An entry the asynchronous commit (vt_af_*) holds for a committed block
+// whose RPC indexing it deferred is pinned: a save takes the next entry
+// that is not.
 const VT_RX = 1;
-const VT_RXN = 4;
-var vt_rx_dig: [u8; 128];
-var vt_rx_ok: [u64; 4];
-var vt_rx_mem: [u64; 4];
-var vt_rx_cap: [u64; 4];
-var vt_rx_num: [u64; 4];
-var vt_rx_n: [u64; 4];
-var vt_rx_used: [u64; 4];
-var vt_rx_reached: [u64; 4];
+const VT_RXN = 8;
+var vt_rx_dig: [u8; 256];
+var vt_rx_ok: [u64; 8];
+var vt_rx_mem: [u64; 8];
+var vt_rx_cap: [u64; 8];
+var vt_rx_num: [u64; 8];
+var vt_rx_n: [u64; 8];
+var vt_rx_used: [u64; 8];
+var vt_rx_reached: [u64; 8];
+var vt_rx_pin: [u64; 8];
 var vt_rx_next: u64;
 var vt_n_rxsave: u64;
 var vt_n_rxhit: u64;
@@ -748,6 +752,14 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     let n = imp_kept_n;
     let need = n * 64 + imp_kept_used + 8;
     let e = vt_rx_next;
+    let k = 0;
+    while vt_rx_pin[e] == 1 && k < VT_RXN fuel 8 {
+        e = (e + 1) % VT_RXN;
+        k = k + 1;
+    }
+    if vt_rx_pin[e] == 1 {
+        return 0;
+    }
     vt_rx_ok[e] = 0;
     if need > vt_rx_cap[e] {
         if vt_rx_cap[e] > 0 {
@@ -780,6 +792,21 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     return 1;
 }
 
+// The entry holding block d32's kept receipts, else VT_NONE.
+fn vt_rx_find(d32: u64) -> u64 {
+    if VT_RX == 0 {
+        return VT_NONE;
+    }
+    let e = 0;
+    while e < VT_RXN fuel 8 {
+        if vt_rx_ok[e] == 1 && mem_eq(bufaddr(vt_rx_dig) + 32 * e, d32, 32) == 1 {
+            return e;
+        }
+        e = e + 1;
+    }
+    return VT_NONE;
+}
+
 // The kept receipts of block d32 back where rpc_after_block reads them;
 // 1 found.
 fn vt_rx_load(d32: u64) -> u64 {
@@ -787,7 +814,7 @@ fn vt_rx_load(d32: u64) -> u64 {
         return 0;
     }
     let e = 0;
-    while e < VT_RXN fuel 4 {
+    while e < VT_RXN fuel 8 {
         if vt_rx_ok[e] == 1 && mem_eq(bufaddr(vt_rx_dig) + 32 * e, d32, 32) == 1 {
             let n = vt_rx_n[e];
             let m = vt_rx_mem[e];
@@ -807,20 +834,208 @@ fn vt_rx_load(d32: u64) -> u64 {
     return 0;
 }
 
+// Asynchronous finalization (TL_ASYNCFIN, read by node/val_glue.tl into
+// vt_af). Committing a finalized block on the full state is cheap for the
+// state itself (ovl_commit marks its overlay committed: the state lives in
+// memory) and costly for what follows it: the mempool dropping the block's
+// transactions (mp_seen, a few us each) and the JSON-RPC indexing the block
+// and its receipts (vt_committed: hashes, the transaction index, the pool),
+// some 100 ms on the validator's thread for a 12,000-transaction block,
+// right when the next view's block and votes arrive. With vt_af on,
+// node_finalized still commits the state, moves the tip and stores the
+// block as before (so verification, building, the epoch logic and a
+// restart see exactly what they saw), and queues those two parts: the
+// block's bytes are copied and its kept receipts pinned (vt_rx_pin), at
+// most vt_af_depth blocks. The validator's loop runs them when no message
+// waits (vt_af_part from node_intake: one part a call, oldest block
+// first); vt_af 2 (tests) runs them only past the depth, so blocks are
+// always pending. A chain to commit that cannot be deferred whole (a block
+// without an overlay or without kept receipts) or does not fit runs the
+// queue first, so the RPC indexes blocks in order. Until the RPC indexed a
+// block, the state it reads is ahead of its head: vt_rpc_lag tells it by
+// how many blocks, and node/rpc.tl positions its head reads at its head
+// through the state's history ring, so a block and its state stay
+// consistent. Nothing queued is persistent: a restart commits the blocks
+// again from the block store, these parts with them.
+const VT_AF_N = 8;
+var vt_af: u64;              // 0 off, 1 on (parts run when idle), 2 parts run only past the depth
+var vt_af_depth: u64;        // blocks the queue holds (1 .. VT_AF_N - 1)
+var vt_af_h: u64;            // the oldest entry
+var vt_af_n: u64;            // entries
+var vt_af_ph: u64;           // the oldest entry's next part: 0 mempool, 1 RPC
+var vt_af_dig: [u8; 256];    // VT_AF_N * 32
+var vt_af_num: [u64; 8];
+var vt_af_raw: [u64; 8];     // the block's bytes (mmap, grown as needed)
+var vt_af_cap: [u64; 8];
+var vt_af_len: [u64; 8];
+var vt_af_rx: [u64; 8];      // its pinned vt_rx entry + 1 (0: none, the RPC is off)
+var vt_af_t: [u64; 8];       // when it was queued (us)
+var vt_n_af_q: u64;          // blocks queued
+var vt_n_af_sync: u64;       // blocks committed whole (not deferrable)
+var vt_n_af_full: u64;       // entries run at once for room
+var vt_n_af_idle: u64;       // parts run when idle
+var vt_af_us: u64;           // time in queued parts
+var vt_af_lag_max: u64;      // the longest a block waited for its RPC part (us)
+
+// 1 when the n blocks of vt_chain can all be deferred.
+fn vt_af_able(n: u64, rx: u64) -> u64 {
+    if vt_af == 0 || n == 0 || n > vt_af_depth {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel VT_DEPTH {
+        let d = vt_dig + vt_chain[i] * 32;
+        if ovl_has(d) == 0 {
+            return 0;
+        }
+        if rx == 1 && vt_rx_find(d) == VT_NONE {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Queues committed block c (its state committed, the tip moved).
+fn vt_af_push(c: u64) -> u64 {
+    let i = (vt_af_h + vt_af_n) % VT_AF_N;
+    let len = vt_len[c];
+    if len > vt_af_cap[i] {
+        if vt_af_cap[i] > 0 {
+            syscall6(11, vt_af_raw[i], vt_af_cap[i], 0, 0, 0, 0);
+            vt_af_cap[i] = 0;
+        }
+        let cap = 1048576;
+        while cap < len fuel 40 {
+            cap = cap * 2;
+        }
+        let m = mmap(cap);
+        if m == 0 {
+            return 1;
+        }
+        vt_af_raw[i] = m;
+        vt_af_cap[i] = cap;
+    }
+    mem_copy(vt_af_raw[i], vt_raw[c], len);
+    vt_af_len[i] = len;
+    vt_af_num[i] = vt_num[c];
+    mem_copy(bufaddr(vt_af_dig) + 32 * i, vt_dig + c * 32, 32);
+    vt_af_rx[i] = 0;
+    let e = vt_rx_find(vt_dig + c * 32);
+    if e != VT_NONE {
+        vt_rx_pin[e] = 1;
+        vt_af_rx[i] = e + 1;
+    }
+    vt_af_t[i] = imp_now_us();
+    vt_af_n = vt_af_n + 1;
+    vt_n_af_q = vt_n_af_q + 1;
+    vt_rpc_lag(vt_af_n);
+    return 0;
+}
+
+// The oldest entry's next part. Its blocks are finalized and committed
+// (node_finalized queued them after ovl_commit and vt_set_tip), which is
+// what dropping their transactions from the mempool and indexing them for
+// the RPC need.
+@grant(final) fn vt_af_part() -> u64 {
+    if vt_af_n == 0 {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let i = vt_af_h;
+    let d = bufaddr(vt_af_dig) + 32 * i;
+    if vt_af_ph == 0 {
+        vt_af_ph = 1;
+        if mp_on == 1 {
+            mp_tr_num = vt_af_num[i];
+            // the hashes vt_mempool_hints kept, else the block decoded
+            // again (then the tip decoded back: vt_rewind)
+            if mp_seen_hashes(d) == 0 {
+                if vt_decode(vt_af_raw[i], vt_af_len[i]) == 0 {
+                    mp_seen(0);
+                }
+                vt_rewind();
+            }
+        }
+    } else {
+        if vt_af_rx[i] != 0 {
+            let e = vt_af_rx[i] - 1;
+            vt_rx_pin[e] = 0;
+            vt_rx_load(d);
+        }
+        vt_committed_raw(vt_af_raw[i], vt_af_len[i]);
+        let w = t0 - vt_af_t[i];
+        if w > vt_af_lag_max {
+            vt_af_lag_max = w;
+        }
+        vt_af_h = (vt_af_h + 1) % VT_AF_N;
+        vt_af_n = vt_af_n - 1;
+        vt_af_ph = 0;
+        vt_rpc_lag(vt_af_n);
+    }
+    vt_af_us = vt_af_us + (imp_now_us() - t0);
+    return 1;
+}
+
+// Runs the oldest entry whole.
+fn vt_af_one() -> u64 {
+    if vt_af_n == 0 {
+        return 0;
+    }
+    let n = vt_af_n;
+    while vt_af_n == n fuel 2 {
+        vt_af_part();
+    }
+    return 1;
+}
+
+// Runs every entry.
+fn vt_af_drain() -> u64 {
+    while vt_af_n > 0 fuel VT_AF_N {
+        vt_af_one();
+    }
+    return 0;
+}
+
+// From the validator's loop when no message waits: one part.
+fn vt_af_idle() -> u64 {
+    if vt_af != 1 || vt_af_n == 0 {
+        return 0;
+    }
+    vt_n_af_idle = vt_n_af_idle + 1;
+    return vt_af_part();
+}
+
 // node_finalized on the full state: the n blocks of vt_chain are committed
 // from their overlays (executing those that have none), each executed once
 // more on the committed state when the RPC wants its receipts and its own
 // execution's were not kept (vt_rx_load).
 @effect(final) fn vt_fin_ovl(n: u64) -> u64 {
-    let e = vt_at(n, 0, 0);
     let rx = vt_wants_receipts();
+    // deferred whole (room made by running the oldest entries) or not at
+    // all (everything queued runs first: the RPC indexes in order)
+    let af = vt_af_able(n, rx);
+    if af == 1 {
+        while vt_af_n + n > vt_af_depth fuel VT_AF_N {
+            vt_af_one();
+            vt_n_af_full = vt_n_af_full + 1;
+        }
+    } else if vt_af_n > 0 {
+        vt_af_drain();
+    }
+    if af == 0 && vt_af != 0 {
+        vt_n_af_sync = vt_n_af_sync + n;
+    }
+    let e = vt_at(n, 0, 0);
     let i = 0;
     while e == 0 && i < n fuel VT_DEPTH {
         let c = vt_chain[i];
         let d = vt_dig + c * 32;
         // receipts from the execution that made its overlay, if kept
         let kept = 0;
-        if rx == 1 && ovl_has(d) == 1 {
+        if af == 1 {
+            kept = 1;
+        } else if rx == 1 && ovl_has(d) == 1 {
             kept = vt_rx_load(d);
         }
         if kept == 0 && (rx == 1 || ovl_has(d) == 0) {
@@ -848,7 +1063,7 @@ fn vt_rx_load(d32: u64) -> u64 {
             break;
         }
         vt_code[c] = 0;
-        if mp_on == 1 {
+        if mp_on == 1 && af == 0 {
             mp_tr_num = vt_num[c];
             // the hashes vt_mempool_hints kept, else the block decoded again
             if mp_seen_hashes(vt_dig + c * 32) == 0 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
@@ -858,7 +1073,19 @@ fn vt_rx_load(d32: u64) -> u64 {
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
         vt_n_final = vt_n_final + 1;
-        vt_committed(c);
+        if af == 1 {
+            if vt_af_push(c) != 0 {
+                // no memory for its copy: now, after whatever is queued
+                vt_af_drain();
+                if mp_on == 1 && mp_seen_hashes(vt_dig + c * 32) == 0 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
+                    mp_seen(0);
+                }
+                vt_rx_load(vt_dig + c * 32);
+                vt_committed(c);
+            }
+        } else {
+            vt_committed(c);
+        }
         i = i + 1;
     }
     if e != 0 {
@@ -895,6 +1122,7 @@ fn vt_rx_load(d32: u64) -> u64 {
     if ovl_on() == 1 {
         return vt_fin_ovl(n);
     }
+    vt_af_drain();
     vt_rewind();
     let i = 0;
     while i < n fuel VT_DEPTH {

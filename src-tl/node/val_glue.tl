@@ -256,6 +256,12 @@ var vg_n_ws_in: u64;
 var vg_n_pb_start: u64;
 var vg_n_pb_nopar: u64;         // its parent not verified here yet
 var vg_n_pb_fail: u64;
+// TL_ASYNCFIN=<0|1|2> (node/voter.tl vt_af: 1 defers a finalized block's
+// mempool and RPC parts to the loop's idle steps, 2 to past the depth
+// only, tests) and TL_ASYNCFIN_DEPTH=<blocks> (default 2).
+var vg_af_k: [u8; 16] = "TL_ASYNCFIN=";
+var vg_afd_k: [u8; 24] = "TL_ASYNCFIN_DEPTH=";
+var vg_m_af: [u8; 48] = " asyncfin q/sync/full/idle/ms/lagmax_ms ";
 var vg_pb_k: [u8; 16] = "TL_PREBUILD=";
 var vg_pbn_k: [u8; 24] = "TL_PREBUILD_NICE=";
 var vg_m_pb: [u8; 64] = " prebuild ws_out/big/in/started/nopar/fail/used/late/ahead_ms ";
@@ -485,6 +491,20 @@ fn vg_puts(s: u64) -> u64 {
         na_eput('/');
         na_enum(vt_n_pb_ahead_ms);
     }
+    if vt_af != 0 {
+        na_eputs(bufaddr(vg_m_af));
+        na_enum(vt_n_af_q);
+        na_eput('/');
+        na_enum(vt_n_af_sync);
+        na_eput('/');
+        na_enum(vt_n_af_full);
+        na_eput('/');
+        na_enum(vt_n_af_idle);
+        na_eput('/');
+        na_enum(vt_af_us / 1000);
+        na_eput('/');
+        na_enum(vt_af_lag_max / 1000);
+    }
     if imp_px_w != 0 {
         na_eputs(bufaddr(vg_m_px));
         na_enum(imp_px_blocks);
@@ -631,6 +651,17 @@ fn vg_tr_init() -> u64 {
     vg_pb_nice = imp_px_getenv(b, n, bufaddr(vg_pbn_k), 17, 5);
     if vg_pb_nice > 19 {
         vg_pb_nice = 19;
+    }
+    vt_af = imp_px_getenv(b, n, bufaddr(vg_af_k), 12, 0);
+    if vt_af > 2 {
+        vt_af = 1;
+    }
+    vt_af_depth = imp_px_getenv(b, n, bufaddr(vg_afd_k), 18, 2);
+    if vt_af_depth < 1 {
+        vt_af_depth = 1;
+    }
+    if vt_af_depth > VT_AF_N - 1 {
+        vt_af_depth = VT_AF_N - 1;
     }
     let t = imp_px_getenv(b, n, bufaddr(vg_tr_k), 9, 0);
     if t > 8 {
@@ -1580,6 +1611,9 @@ fn vg_iq_admit(end: u64) -> u64 {
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
 fn node_intake(now: u64) -> u64 {
+    // a finalized block's deferred commit part first (node/voter.tl
+    // vt_af_idle), outside the intake's slice
+    vt_af_idle();
     let t0 = imp_now_us();
     let end = t0 + VG_IN_US;
     if vg_iq_n > 0 {

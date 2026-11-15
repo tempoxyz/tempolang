@@ -1538,7 +1538,7 @@ checks (the validator build must stop with error 90) and pinned by
 
 | bug | runtime fix | rule | checked |
 |---|---|---|---|
-| a verified block's transactions left the mempool; a nullified block lost them | #177 | `@effect(final)` on mp_seen, vt_set_tip, vt_fin_ovl, vt_committed; `@grant(final)` only on the finalization hook (node/voter.tl node_finalized) | 9 call sites in the validator |
+| a verified block's transactions left the mempool; a nullified block lost them | #177 | `@effect(final)` on mp_seen, vt_set_tip, vt_fin_ovl, vt_committed, vt_committed_raw; `@grant(final)` on the finalization hook (node/voter.tl node_finalized) and the asynchronous commit's deferred part (vt_af_part: blocks node_finalized committed) | 13 call sites in the validator |
 | a dealer's message got our ack again without matching the held dealing | #227 | `@effect(ack)` on dk_put_ack; `@grant(ack)` on dk_reack (match check) and dk_fresh (dealing checked and kept) | 2 call sites |
 | a run's top finalization failed above a gap block: the base was asked again and the bad top held forever (catch-up stalled) | #192, #211 | model check, not an attribute: cons_fuzz part D over the real rv_sy_* code, every gap and failing-answer pattern; bugrev/sync_stall | 2,048 cases (992 stall with the fix reverted) |
 
@@ -5624,6 +5624,43 @@ verification here ended: the build time saved) and ws_us= (the child's
 write-set seal), which scripts/mixnet/trace.sh reports as the stages
 ahead and ws; the stats line adds " prebuild
 ws_out/big/in/started/nopar/fail/used/late/ahead_ms".
+
+Asynchronous commit. Committing a finalized block on the full state costs
+little for the state itself (ovl_commit marks its overlay committed: the
+state lives in memory) and much for what follows it on the validator's
+thread: the mempool dropping the block's transactions (mp_seen) and the
+JSON-RPC indexing the block and its receipts (vt_committed: transaction
+hashes, the hash index, the pool). On the Hand, TB f -> c measured 20 to 25
+us a transaction at 30,000 tx/s offered (p50 46 ms, mean 100 ms for 4,700
+transactions; the tl-commit lane's split: mempool 3.3 us and RPC 6.3 us a
+transaction, the overlay 0.1 ms a block), so about 120 ms for the 12,700
+transactions of a box block, run when the finalization arrives, which with
+pre-built blocks is when the next view's block and votes do. TL_ASYNCFIN=1
+(node/voter.tl vt_af) keeps what the voter, the builder, the epoch logic
+and a restart read synchronous (the state commit, the tip, the block
+store, the F line) and queues the rest: vt_fin_ovl copies the block's
+bytes, pins its kept receipts (vt_rx_pin; the receipt ring is 8 entries,
+the mempool's hash buffers 6) and leaves its mp_seen and vt_committed to
+vt_af_part, which node_intake runs when no message waits, one part a call,
+oldest block first. At most TL_ASYNCFIN_DEPTH blocks (default 2) wait: a
+chain that does not fit runs the oldest first, and one that cannot be
+deferred whole (a block without an overlay or kept receipts, the
+non-overlay state) runs the queue first, so the RPC indexes blocks in
+order. vt_af_part is the second function granted final: its blocks are
+finalized and committed. Meanwhile the state is ahead of the RPC's head by
+the queue's length (vt_rpc_lag into rpc.tl's rs_lag), so the head reads
+(rpc_head_state, debug and trace's block argument, eth_getProof's pf_seek)
+position the state at rs_head through the history ring (rh_head, rh_goto)
+and a block and the state it names agree. Nothing queued is persistent: a
+restarted validator commits again from its block store. TL_ASYNCFIN=2
+(tests) runs the parts only past the depth, so blocks are always pending;
+the stats line adds " asyncfin q/sync/full/idle/ms/lagmax_ms" (blocks
+queued, committed whole, run for room, parts run when idle, ms in parts,
+the longest a block waited for its index). tests/node/asyncfin/run.sh
+checks, on a local devnet under load, that eth_getProof at "latest" hashes
+to the latest block's state root, that a validator SIGKILLed with blocks
+pending catches up after a restart, and that tl validators agree with each
+other and with tempo (tempo tempo tl tl).
 
 Block cadence. A tl leader proposed as soon as the parent was notarized,
 so its blocks held what had arrived in the 50-150 ms since the parent.
