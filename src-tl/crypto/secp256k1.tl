@@ -3017,35 +3017,35 @@ fn ec_split(k: u64, r1: u64, r2: u64) -> u64 {
 // (Jacobian, per call) X, beta X, Y, -Y and Z. lambda (x, y) = (beta x, y).
 
 const K6_C = 4294968273;
-const K6_ZERO = 0;
-const K6_ONE = 1;
-const K6_B7 = 2;
-const K6_BETA = 3;
+@slots(k6v, 1) const K6_ZERO = 0;
+@slots(k6v, 1) const K6_ONE = 1;
+@slots(k6v, 1) const K6_B7 = 2;
+@slots(k6v, 1) const K6_BETA = 3;
 // Exponentiation chain temporaries (k6_chain): a^(2^k - 1).
-const K6_X2 = 4;
-const K6_X3 = 5;
-const K6_X6 = 6;
-const K6_X9 = 7;
-const K6_X11 = 8;
-const K6_X22 = 9;
-const K6_X44 = 10;
-const K6_X88 = 11;
-const K6_X176 = 12;
-const K6_X220 = 13;
-const K6_X223 = 14;
-const K6_XT = 15;
-const K6_T = 16;      // point temporaries, 16..39
-const K6_V = 40;      // ecrecover locals, 40..55
-const K6_AX = 47;     // k6_shamir's result in affine x, y (generated code)
-const K6_AY = 48;
+@slots(k6v, 1) const K6_X2 = 4;
+@slots(k6v, 1) const K6_X3 = 5;
+@slots(k6v, 1) const K6_X6 = 6;
+@slots(k6v, 1) const K6_X9 = 7;
+@slots(k6v, 1) const K6_X11 = 8;
+@slots(k6v, 1) const K6_X22 = 9;
+@slots(k6v, 1) const K6_X44 = 10;
+@slots(k6v, 1) const K6_X88 = 11;
+@slots(k6v, 1) const K6_X176 = 12;
+@slots(k6v, 1) const K6_X220 = 13;
+@slots(k6v, 1) const K6_X223 = 14;
+@slots(k6v, 1) const K6_XT = 15;
+@slots(k6v, 21) const K6_T = 16;      // point temporaries, 16..36 (37..39 are secp256k1_jit.tl's)
+@slots(k6v, 16) const K6_V = 40;      // ecrecover locals, 40..55
+@slots(k6v, 1, K6_V) const K6_AX = 47;     // k6_shamir's result in affine x, y (generated code)
+@slots(k6v, 1, K6_V) const K6_AY = 48;
 // the shamir entry's loop state, 32, and sign flips, 33 (K6_T's tl0
 // temporaries, unused during the call)
-const K6_SH = 32;
-const K6_ACC = 56;    // accumulator X, Y, Z
-const K6_RP = 60;     // R: x, y, 1
-const K6_RD = 64;     // 2R
-const K6_RTAB = 68;   // (2j + 1) R at K6_RTAB + 5 j: X, beta X, Y, -Y, Z (j < 8)
-const K6_GTAB = 128;  // (2j + 1) G at K6_GTAB + 4 j: x, beta x, y, -y (j < 64)
+@slots(k6v, 2, K6_T) const K6_SH = 32;
+@slots(k6v, 3) const K6_ACC = 56;    // accumulator X, Y, Z
+@slots(k6v, 3) const K6_RP = 60;     // R: x, y, 1
+@slots(k6v, 3) const K6_RD = 64;     // 2R
+@slots(k6v, 40) const K6_RTAB = 68;   // (2j + 1) R at K6_RTAB + 5 j: X, beta X, Y, -Y, Z (j < 8)
+@slots(k6v, 256) const K6_GTAB = 128;  // (2j + 1) G at K6_GTAB + 4 j: x, beta x, y, -y (j < 64)
 const K6_NSLOT = 384;
 
 // k6v_at / k6n_at sit just before k6v / k6n (tl0c lays globals out in
@@ -3071,6 +3071,7 @@ var k6j_vbase: u64;
 var k6j_nbase: u64;
 
 // d = a * b mod p (d may alias a or b).
+@slots(k6v, d, a, b)
 // ct-public: d a b
 fn ct_k6_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
@@ -3233,6 +3234,7 @@ fn ct_k6_mul(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a^2 mod p.
+@slots(k6v, d, a)
 // ct-public: d a
 fn ct_k6_sqr(d: u64, a: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
@@ -3357,6 +3359,7 @@ fn ct_k6_sqr(d: u64, a: u64) -> u64 {
 }
 
 // d = a + b mod p (a, b < p).
+@slots(k6v, d, a, b)
 // ct-public: d a b
 fn ct_k6_add(d: u64, a: u64, b: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
@@ -3386,6 +3389,7 @@ fn ct_k6_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a - b mod p (a, b < p).
+@slots(k6v, d, a, b)
 // ct-public: d a b
 fn ct_k6_sub(d: u64, a: u64, b: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
@@ -3413,6 +3417,7 @@ fn ct_k6_sub(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a.
+@slots(k6v, d, a)
 // ct-public: d a
 fn ct_k6_copy(d: u64, a: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
@@ -3427,6 +3432,7 @@ fn ct_k6_copy(d: u64, a: u64) -> u64 {
 }
 
 // d = -a mod p.
+@slots(k6v, d, a)
 // ct-public: d a
 fn ct_k6_neg(d: u64, a: u64) -> u64 {
     ct_k6_sub(d, K6_ZERO, a);
@@ -3434,6 +3440,7 @@ fn ct_k6_neg(d: u64, a: u64) -> u64 {
 }
 
 // k6 slot d = skf slot s.
+@slots(k6v, d)
 // ct-public: d s
 fn ct_k6_from32(d: u64, s: u64) -> u64 {
     k6v[d * 4 + 0] = skf[s * 8 + 0] | (skf[s * 8 + 1] << 32);
@@ -3444,6 +3451,7 @@ fn ct_k6_from32(d: u64, s: u64) -> u64 {
 }
 
 // skf slot s = k6 slot d.
+@slots(k6v, d)
 // ct-public: s d
 fn ct_k6_to32(s: u64, d: u64) -> u64 {
     skf[s * 8 + 0] = k6v[d * 4 + 0] & SK_M32;
@@ -3458,6 +3466,7 @@ fn ct_k6_to32(s: u64, d: u64) -> u64 {
 }
 
 // d = a^(2^n), n public.
+@slots(k6v, d, a)
 // ct-public: d a n
 fn ct_k6_sqn(d: u64, a: u64, n: u64) -> u64 {
     ct_k6_sqr(d, a);
@@ -3470,6 +3479,7 @@ fn ct_k6_sqn(d: u64, a: u64, n: u64) -> u64 {
 }
 
 // libsecp256k1's inversion / square-root chain head: K6_Xk = a^(2^k - 1).
+@slots(k6v, a)
 // ct-public: a
 fn ct_k6_chain(a: u64) -> u64 {
     ct_k6_sqr(K6_X2, a);
@@ -3500,6 +3510,7 @@ fn ct_k6_chain(a: u64) -> u64 {
 }
 
 // d = a^(p-2) = 1/a (0 for a = 0); a is not a chain slot.
+@slots(k6v, d, a)
 // ct-public: d a
 fn ct_k6_inv(d: u64, a: u64) -> u64 {
     ct_k6_chain(a);
@@ -3513,6 +3524,7 @@ fn ct_k6_inv(d: u64, a: u64) -> u64 {
 }
 
 // d = a^((p+1)/4), a square root of a when one exists (check d^2 == a).
+@slots(k6v, d, a)
 // ct-public: d a
 fn ct_k6_sqrt(d: u64, a: u64) -> u64 {
     ct_k6_chain(a);
@@ -3522,15 +3534,15 @@ fn ct_k6_sqrt(d: u64, a: u64) -> u64 {
     return 0;
 }
 
-fn k6_iszero(a: u64) -> u64 {
+@slots(k6v, a) fn k6_iszero(a: u64) -> u64 {
     return (k6v[a * 4] | k6v[a * 4 + 1] | k6v[a * 4 + 2] | k6v[a * 4 + 3]) == 0;
 }
 
-fn k6_eq(a: u64, b: u64) -> u64 {
+@slots(k6v, a, b) fn k6_eq(a: u64, b: u64) -> u64 {
     return ((k6v[a * 4] ^ k6v[b * 4]) | (k6v[a * 4 + 1] ^ k6v[b * 4 + 1]) | (k6v[a * 4 + 2] ^ k6v[b * 4 + 2]) | (k6v[a * 4 + 3] ^ k6v[b * 4 + 3])) == 0;
 }
 
-fn k6_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
+@slots(k6v, d) fn k6_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
     k6v[d * 4] = l0;
     k6v[d * 4 + 1] = l1;
     k6v[d * 4 + 2] = l2;
@@ -3563,7 +3575,7 @@ fn k6_init() -> u64 {
 // q = 2p (dbl-2009-l, 2M + 5S), straight-line with the field elements in
 // locals; q may be p. Infinity (Z = 0) stays infinity, and secp256k1 has no
 // point with Y = 0.
-fn k6_dbl(q: u64, p: u64) -> u64 {
+@slots(k6v, q, p) fn k6_dbl(q: u64, p: u64) -> u64 {
     let c0 = 0;
     let c1 = 0;
     let c2 = 0;
@@ -4777,7 +4789,7 @@ fn k6_addtail() -> u64 {
 }
 
 // K6_ACC += the affine point (x, y) (add-1998-cmo-2 with Z2 = 1, 8M + 3S).
-fn k6_madd(x: u64, y: u64) -> u64 {
+@slots(k6v, x, y) fn k6_madd(x: u64, y: u64) -> u64 {
     if k6_inf == 1 {
         ct_k6_copy(K6_ACC, x);
         ct_k6_copy(K6_ACC + 1, y);
@@ -4805,7 +4817,7 @@ fn k6_madd(x: u64, y: u64) -> u64 {
 }
 
 // K6_ACC += the Jacobian point (x, y, z) (add-1998-cmo-2, 12M + 4S).
-fn k6_jadd(x: u64, y: u64, z: u64) -> u64 {
+@slots(k6v, x, y, z) fn k6_jadd(x: u64, y: u64, z: u64) -> u64 {
     if k6_inf == 1 {
         ct_k6_copy(K6_ACC, x);
         ct_k6_copy(K6_ACC + 1, y);
@@ -4846,7 +4858,7 @@ fn k6_jadd(x: u64, y: u64, z: u64) -> u64 {
 // accumulator at infinity always take the tl0 path. Argument words: k6v
 // slot 39 (secp256k1_jit.tl's KJ_W).
 
-fn k6_pdbl(q: u64, p: u64) -> u64 {
+@slots(k6v, q, p) fn k6_pdbl(q: u64, p: u64) -> u64 {
     if k6j_dbl != 0 {
         call2(k6j_dbl, k6j_vbase + 32 * p, k6j_vbase + 32 * q);
         return 0;
@@ -4854,7 +4866,7 @@ fn k6_pdbl(q: u64, p: u64) -> u64 {
     return k6_dbl(q, p);
 }
 
-fn k6_pmadd(x: u64, y: u64) -> u64 {
+@slots(k6v, x, y) fn k6_pmadd(x: u64, y: u64) -> u64 {
     if k6j_madd != 0 && k6_inf == 0 {
         if call2(k6j_madd, k6j_vbase + 32 * x, k6j_vbase + 32 * y) == 0 {
             return 0;
@@ -4863,7 +4875,7 @@ fn k6_pmadd(x: u64, y: u64) -> u64 {
     return k6_madd(x, y);
 }
 
-fn k6_pjadd(x: u64, y: u64, z: u64) -> u64 {
+@slots(k6v, x, y, z) fn k6_pjadd(x: u64, y: u64, z: u64) -> u64 {
     if k6j_jadd != 0 && k6_inf == 0 {
         k6v[156] = k6j_vbase + 32 * z;
         if call2(k6j_jadd, k6j_vbase + 32 * x, k6j_vbase + 32 * y) == 0 {
@@ -4873,7 +4885,7 @@ fn k6_pjadd(x: u64, y: u64, z: u64) -> u64 {
     return k6_jadd(x, y, z);
 }
 
-fn k6_vmul(d: u64, a: u64, b: u64) -> u64 {
+@slots(k6v, d, a, b) fn k6_vmul(d: u64, a: u64, b: u64) -> u64 {
     if k6j_mul != 0 {
         k6v[156] = k6j_vbase + 32 * b;
         call2(k6j_mul, k6j_vbase + 32 * d, k6j_vbase + 32 * a);
@@ -4882,7 +4894,7 @@ fn k6_vmul(d: u64, a: u64, b: u64) -> u64 {
     return ct_k6_mul(d, a, b);
 }
 
-fn k6_vsqn(d: u64, a: u64, n: u64) -> u64 {
+@slots(k6v, d, a) fn k6_vsqn(d: u64, a: u64, n: u64) -> u64 {
     if k6j_sqrn != 0 {
         k6v[157] = n;
         call2(k6j_sqrn, k6j_vbase + 32 * d, k6j_vbase + 32 * a);
@@ -4892,7 +4904,7 @@ fn k6_vsqn(d: u64, a: u64, n: u64) -> u64 {
 }
 
 // ct_k6_chain / ct_k6_inv / ct_k6_sqrt on k6_vmul and k6_vsqn.
-fn k6_vchain(a: u64) -> u64 {
+@slots(k6v, a) fn k6_vchain(a: u64) -> u64 {
     k6_vsqn(K6_X2, a, 1);
     k6_vmul(K6_X2, K6_X2, a);
     k6_vsqn(K6_X3, K6_X2, 1);
@@ -4921,7 +4933,7 @@ fn k6_vchain(a: u64) -> u64 {
 }
 
 // Binary inversion when the generated code is on (k6v slot 37 holds p).
-fn k6_vinv(d: u64, a: u64) -> u64 {
+@slots(k6v, d, a) fn k6_vinv(d: u64, a: u64) -> u64 {
     if k6j_binv != 0 && k6_iszero(a) == 0 {
         k6v[156] = k6j_vbase + 32 * 37;
         call2(k6j_binv, k6j_vbase + 32 * d, k6j_vbase + 32 * a);
@@ -4937,7 +4949,7 @@ fn k6_vinv(d: u64, a: u64) -> u64 {
     return 0;
 }
 
-fn k6_vsqrt(d: u64, a: u64) -> u64 {
+@slots(k6v, d, a) fn k6_vsqrt(d: u64, a: u64) -> u64 {
     k6_vchain(a);
     k6_vsqn(K6_XT, K6_XT, 6);
     k6_vmul(K6_XT, K6_XT, K6_X2);
@@ -5435,7 +5447,7 @@ fn k6_scinv(d: u64, a: u64) -> u64 {
 // ---- u1 G + u2 R ----
 
 // The R-table entry at slots e..e+4 from K6_ACC: X, beta X, Y, -Y, Z.
-fn k6_rtab(e: u64) -> u64 {
+@slots(k6v, e) fn k6_rtab(e: u64) -> u64 {
     if k6j_rtab != 0 {
         call2(k6j_rtab, k6j_vbase + 32 * e, 0);
         return 0;
