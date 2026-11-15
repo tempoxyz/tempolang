@@ -737,6 +737,35 @@ fn sf_mul64(a: u64, b: u64) -> u64 {
     return tok_val[t];
 }
 
+// b + k for an if-join span, checked against SF_IJ.
+@total fn sf_ijend(b: u64, k: u64) -> u64 {
+    if b > SF_IJ || k > SF_IJ - b {
+        fail_at(1, 0);
+    }
+    let e = b + k;
+    if e > SF_IJ {
+        fail_at(1, 0);
+    }
+    return e;
+}
+
+// The end of function x's out-edges in sf_edge, checked against SF_MAXE.
+@total fn sf_eend(x: u64) -> u64 {
+    if x >= SF_FN {
+        fail_at(1, 0);
+    }
+    let b = sf_ef[x];
+    let n = sf_en[x];
+    if b > SF_MAXE || n > SF_MAXE - b {
+        fail_at(1, 0);
+    }
+    let e = b + n;
+    if e > SF_MAXE {
+        fail_at(1, 0);
+    }
+    return e;
+}
+
 // Function i's name symbol and its first token, checked.
 @total fn sf_fs(i: u64) -> u64 {
     if i >= MAX_FN {
@@ -881,6 +910,9 @@ fn sf_const_at(s: u64, u: u64) -> u64 {
     }
     let t = fl_tok[sf_gi];
     let b = sf_bs[sf_gi];
+    if b > MAX_TOK {
+        fail_at(1, 0);
+    }
     while t < b fuel MAX_TOK {
         if sf_tk(t) == TK_IDENT && sf_tv(t) == s && sf_isp(t + 1, P_COLON) {
             return 0;
@@ -957,7 +989,12 @@ fn sf_mmap_fixed(t: u64) -> u64 {
     let j = t + 2;
     let a = 0;
     let e = sf_match(t + 1);
-    while j < e && a < 4 fuel MAX_TOK {
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let steps = 0;
+    while steps < MAX_TOK && j < e && a < 4 fuel MAX_TOK {
+        steps = steps + 1;
         if sf_isp(j, P_LP) {
             j = sf_match(j);
         } else if sf_isp(j, P_COMMA) {
@@ -976,7 +1013,11 @@ fn sf_mmap_unmapped(t: u64) -> u64 {
     }
     let x = sf_tv(t - 2);
     let j = sf_bs[sf_gi];
-    while j < sf_be[sf_gi] fuel MAX_TOK {
+    let je = sf_be[sf_gi];
+    if je > MAX_TOK {
+        fail_at(1, 0);
+    }
+    while j < je fuel MAX_TOK {
         if sf_tk(j) == TK_IDENT && sf_tv(j) == S_SYSCALL6 && sf_isp(j + 1, P_LP) && sf_tk(j + 2) == TK_NUM && sf_tv(j + 2) == 11 && sf_isp(j + 3, P_COMMA) && sf_tk(j + 4) == TK_IDENT && sf_tv(j + 4) == x && sf_isp(j + 5, P_COMMA) {
             return 1;
         }
@@ -1116,7 +1157,11 @@ fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
     let d = 0;
     let sp = SF_NONE;
     j = rs;
-    while j < sf_ore[i] && sp == SF_NONE fuel MAX_TOK {
+    let jo = sf_ore[i];
+    if jo > MAX_TOK {
+        fail_at(1, 0);
+    }
+    while j < jo && sp == SF_NONE fuel MAX_TOK {
         if sf_isp(j, P_LB) {
             if d >= T0_U64_MAX {
                 fail_at(1, 0);
@@ -1161,7 +1206,7 @@ fn sf_reaches(a: u64, f: u64) -> u64 {
     sf_oq[0] = a;
     let n = 1;
     let h = 0;
-    while h < n fuel SF_FN {
+    while h < n && h < SF_FN fuel SF_FN {
         let x = sf_oq[h];
         if x == f {
             return 1;
@@ -1170,7 +1215,8 @@ fn sf_reaches(a: u64, f: u64) -> u64 {
             fail_at(1, 0);
         }
         let k = sf_ef[x];
-        while k < sf_ef[x] + sf_en[x] fuel SF_MAXE {
+        let k_end = sf_eend(x);
+        while k < k_end fuel SF_MAXE {
             let y = sf_edge[k];
             if y >= SF_FN {
                 fail_at(1, 0);
@@ -1197,7 +1243,11 @@ fn sf_once_reach() -> u64 {
     while i < n_fl fuel SF_FN {
         if sf_ogs[i] != 0 {
             let t = sf_ors[i];
-            while t < sf_osp[i] fuel MAX_TOK {
+            let te = sf_osp[i];
+            if te > MAX_TOK {
+                fail_at(1, 0);
+            }
+            while t < te fuel MAX_TOK {
                 if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) && sf_user(sf_tv(t)) && sf_reaches(sf_fi[sf_ts(t)] - 1, i) {
                     sf_viol(73, sf_tl(t));
                 }
@@ -1218,7 +1268,11 @@ fn sf_scope_end(i: u64, t: u64) -> u64 {
     }
     let d = 0;
     let j = t;
-    while j > sf_bs[i] fuel MAX_TOK {
+    if j > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let jb = sf_bs[i];
+    while j > jb fuel MAX_TOK {
         j = j - 1;
         if sf_isp(j, P_RB) {
             if d >= T0_U64_MAX {
@@ -1553,7 +1607,12 @@ fn sf_guard_scan(i: u64, b: u64, e: u64) -> u64 {
         if sf_iskw(t, S_IF) {
             let c = t + 1;
             let lb = c;
-            while lb < e && !sf_isp(lb, P_LB) fuel MAX_TOK {
+            if e > MAX_TOK {
+                fail_at(1, 0);
+            }
+            let steps = 0;
+            while steps < MAX_TOK && lb < e && !sf_isp(lb, P_LB) fuel MAX_TOK {
+                steps = steps + 1;
                 if sf_isp(lb, P_LP) || sf_isp(lb, P_LS) {
                     lb = sf_match(lb);
                 }
@@ -1566,7 +1625,12 @@ fn sf_guard_scan(i: u64, b: u64, e: u64) -> u64 {
                 let s = c;
                 let n0 = sf_ngb;
                 let j = c;
-                while j <= lb && ok fuel MAX_TOK {
+                if lb >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                let steps = 0;
+                while steps < MAX_TOK && j <= lb && ok fuel MAX_TOK {
+                    steps = steps + 1;
                     if sf_isp(j, P_LP) || sf_isp(j, P_LS) {
                         j = sf_match(j);
                     } else if sf_isp(j, P_ANDAND) {
@@ -1732,14 +1796,15 @@ fn sf_reach() -> u64 {
         i = i + 1;
     }
     let h = 0;
-    while h < nq fuel SF_FN {
+    while h < nq && h < SF_FN fuel SF_FN {
         let x = sf_stk[h];
         h = h + 1;
         if x >= SF_FN {
             fail_at(1, 0);
         }
         let e = sf_ef[x];
-        while e < sf_ef[x] + sf_en[x] fuel SF_MAXE {
+        let e_end = sf_eend(x);
+        while e < e_end fuel SF_MAXE {
             let y = sf_edge[e];
             if y >= SF_FN {
                 fail_at(1, 0);
@@ -2027,7 +2092,7 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
 // global array), for globals without an initializer or a @range.
 fn sf_cands() -> u64 {
     let t = 0;
-    while t + 3 < t0_n_tok fuel MAX_TOK {
+    while t < MAX_TOK && t + 3 < t0_n_tok fuel MAX_TOK {
         if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LS) && gv_def[sf_ts(t)] && ty_kind[gv_ty[sf_ts(t)]] == TYK_ARR && sf_tk(t + 2) == TK_IDENT && t > 0 && !sf_isp(t - 1, P_DOT) {
             let l = ty_b[gv_ty[sf_ts(t)]];
             let x = sf_ts(t + 2);
@@ -2045,7 +2110,7 @@ fn sf_cands() -> u64 {
     }
     // Globals with an initializer keep no candidate.
     t = 0;
-    while t + 3 < t0_n_tok fuel MAX_TOK {
+    while t < MAX_TOK && t + 3 < t0_n_tok fuel MAX_TOK {
         if sf_iskw(t, S_VAR) && sf_tk(t + 1) == TK_IDENT && sf_vinf[sf_ts(t + 1)] {
             let e = t + 3;
             if sf_isp(e, P_LS) {
@@ -2568,6 +2633,9 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
     let d = 0;
     let t = s;
     let k = 0;
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
     while t < e && k == 0 fuel MAX_TOK {
         if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
             if d >= T0_U64_MAX {
@@ -2693,6 +2761,9 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     let d = 0;
     let t = s;
     let has_or = 0;
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
     while t < e fuel MAX_TOK {
         if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
             if d >= T0_U64_MAX {
@@ -2725,6 +2796,9 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     d = 0;
     t = s;
     let a = s;
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
     while t < e fuel MAX_TOK {
         if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
             if d >= T0_U64_MAX {
@@ -2935,7 +3009,9 @@ fn sf_expr(min: u64) -> u64 {
     let fk = rg_xk;
     let fv = rg_xv;
     let fr = rg_xr;
-    while 1 fuel MAX_TOK {
+    let steps = 0;
+    while steps < MAX_TOK fuel MAX_TOK {
+        steps = steps + 1;
         let lv = gen_binop();
         if lv == 0 || lv < min {
             break;
@@ -3035,7 +3111,9 @@ fn sf_unary() -> u64 {
             rg_name(n);
         }
     }
-    while 1 fuel MAX_TOK {
+    let steps = 0;
+    while steps < MAX_TOK fuel MAX_TOK {
+        steps = steps + 1;
         if tk_is_p(P_LS) {
             let line = sf_tl(tp);
             let c_tp = tp;
@@ -3077,6 +3155,9 @@ fn sf_unary() -> u64 {
                 if r != 0 {
                     let i = st_first[r - 1];
                     let e = i + st_nf[r - 1];
+                    if e > MAX_FD {
+                        fail_at(1, 0);
+                    }
                     while i < e && fd_sym[i] != f fuel MAX_FD {
                         i = i + 1;
                     }
@@ -3110,7 +3191,9 @@ fn sf_call(n: u64) -> u64 {
     let a2 = 0;
     let bufr = 0;
     let bsym = 0;
-    while eat_p(P_RP) == 0 fuel MAX_TOK {
+    let steps = 0;
+    while steps < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
+        steps = steps + 1;
         let k = sf_expr(1);
         let bs = SF_NONE;
         if k == SFK_NAME {
@@ -3298,7 +3381,9 @@ fn sf_pidx(j: u64, s: u64) -> u64 {
     }
     let t = fl_tok[j] + 1;
     let k = 0;
-    while !sf_isp(t, P_RP) fuel MAX_TOK {
+    let steps = 0;
+    while steps < MAX_TOK && !sf_isp(t, P_RP) fuel MAX_TOK {
+        steps = steps + 1;
         if sf_tk(t) == TK_IDENT && sf_tv(t) == s && sf_isp(t + 1, P_COLON) {
             return k;
         }
@@ -3382,6 +3467,9 @@ fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
     let ok = 1;
     let a = s;
     let t = s;
+    if e >= MAX_TOK {
+        fail_at(1, 0);
+    }
     while t <= e fuel MAX_TOK {
         if t == e || sf_isp(t, P_ANDAND) {
             if t - a == 3 && sf_tk(a + 1) == TK_P && sf_cmp_op(sf_tv(a + 1)) && sf_pre_term(j, a, base, na) {
@@ -3433,6 +3521,9 @@ fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
 fn sf_pre_ok(s: u64, e: u64) -> u64 {
     let a = s;
     let t = s;
+    if e >= MAX_TOK {
+        fail_at(1, 0);
+    }
     while t <= e fuel MAX_TOK {
         if t == e || sf_isp(t, P_ANDAND) {
             if !(t - a == 3 && sf_tk(a) == TK_IDENT && sf_loc[sf_ts(a)] != 0 && sf_tk(a + 1) == TK_P && sf_cmp_op(sf_tv(a + 1))) {
@@ -3501,7 +3592,12 @@ fn sf_pre_ok(s: u64, e: u64) -> u64 {
 // or an index is dropped.
 fn sf_must_drop(s: u64, e: u64, line: u64) -> u64 {
     let t = s;
-    while t < e fuel MAX_TOK {
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let steps = 0;
+    while steps < MAX_TOK && t < e fuel MAX_TOK {
+        steps = steps + 1;
         if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) {
             let n = sf_ts(t);
             if sf_user(n) && (sf_attr[n] & SF_A_MUST) != 0 {
@@ -3689,7 +3785,9 @@ fn sf_block() -> u64 {
     let lx = 0;
     let ended = 0;
     let dv = 0;
-    while eat_p(P_RB) == 0 fuel MAX_TOK {
+    let steps = 0;
+    while steps < MAX_TOK && eat_p(P_RB) == 0 fuel MAX_TOK {
+        steps = steps + 1;
         c = sf_sadd(c, sf_stmt());
         lx = sf_lastx;
         if sf_lastx && ended == 0 {
@@ -3705,9 +3803,15 @@ fn sf_block() -> u64 {
 // Whether tokens bs..be assign or declare a local named in cs..ce.
 fn sf_clobbers(cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
     let t = bs;
+    if be > MAX_TOK {
+        fail_at(1, 0);
+    }
     while t < be fuel MAX_TOK {
         if sf_tk(t) == TK_IDENT && t > 0 && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
             let u = cs;
+            if ce > MAX_TOK {
+                fail_at(1, 0);
+            }
             while u < ce fuel MAX_TOK {
                 if sf_tk(u) == TK_IDENT && sf_tv(u) == sf_tv(t) {
                     return 1;
@@ -3801,7 +3905,9 @@ fn sf_pm_restore(b: u64, p0: u64, n: u64) -> u64 {
 // its else if / else chain.
 fn sf_if_end(ce: u64) -> u64 {
     let e = sf_match(ce) + 1;
-    while sf_iskw(e, S_ELSE) fuel MAX_TOK {
+    let steps = 0;
+    while steps < MAX_TOK && sf_iskw(e, S_ELSE) fuel MAX_TOK {
+        steps = steps + 1;
         if sf_iskw(e + 1, S_IF) {
             e = sf_match(sf_find_p(e + 2, P_LB)) + 1;
         } else {
@@ -3818,6 +3924,9 @@ fn sf_if_end(ce: u64) -> u64 {
 fn sf_ij_push(s: u64, e: u64) -> u64 {
     let b = sf_ijn;
     let t = s;
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
     while t < e fuel MAX_TOK {
         if sf_tk(t) == TK_IDENT && t > 0 {
             let x = sf_ts(t);
@@ -3842,6 +3951,9 @@ fn sf_ij_push(s: u64, e: u64) -> u64 {
     let i = b;
     while i < sf_ijn fuel SF_IJ {
         let t2 = s;
+        if e > MAX_TOK {
+            fail_at(1, 0);
+        }
         while t2 < e fuel MAX_TOK {
             if sf_iskw(t2, S_LET) && sf_tk(t2 + 1) == TK_IDENT && sf_tv(t2 + 1) == sf_ijx[i] {
                 sf_ijx[i] = 0;
@@ -3856,7 +3968,8 @@ fn sf_ij_push(s: u64, e: u64) -> u64 {
 // A branch reaches the end of the if: join its intervals in.
 fn sf_ij_take(b: u64, k: u64) -> u64 {
     let i = b;
-    while i < b + k fuel SF_IJ {
+    let ie = sf_ijend(b, k);
+    while i < ie fuel SF_IJ {
         let x = sf_ijx[i];
         if x != 0 {
             let lo = 0;
@@ -3904,7 +4017,8 @@ fn sf_pm_join(b: u64, n: u64) -> u64 {
 // After the havoc: each joined local is in its join.
 fn sf_ij_put(b: u64, k: u64) -> u64 {
     let i = b;
-    while i < b + k fuel SF_IJ {
+    let ie = sf_ijend(b, k);
+    while i < ie fuel SF_IJ {
         let x = sf_ijx[i];
         if x != 0 && sf_ijany[i] != 0 && sf_loc[x] != 0 {
             sf_constrain(x, P_GE, sf_ijlo[i], sf_ijlo[i]);
@@ -4060,7 +4174,9 @@ fn sf_gkept(x: u64, bs: u64, be: u64) -> u64 {
         fe = sf_be[i];
     }
     let t = 1;
-    while t + 1 < t0_n_tok && t + 1 < MAX_TOK fuel MAX_TOK {
+    let steps = 0;
+    while steps < MAX_TOK && t < MAX_TOK - 1 && t + 1 < t0_n_tok fuel MAX_TOK {
+        steps = steps + 1;
         if tok_kind[t] == TK_IDENT && tok_val[t] == x && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && (t < fs || t > fe) {
             return 0;
         }
@@ -4233,6 +4349,9 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
 fn sf_lw_up(hi: u64, cs: u64, ce: u64) -> u64 {
     let best = T0_U64_MAX;
     let t = cs;
+    if ce > MAX_TOK {
+        fail_at(1, 0);
+    }
     while t < ce fuel MAX_TOK {
         let v = 0;
         let has = 0;
@@ -4298,7 +4417,8 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64) -> u64
         let moved = 0;
         if sf_lastx == 0 {
             let i = b;
-            while i < b + k fuel SF_IJ {
+            let ie = sf_ijend(b, k);
+            while i < ie fuel SF_IJ {
                 let x = sf_ijx[i];
                 if x != 0 && sf_ijany[i] != 0 {
                     let lo = 0;
@@ -4531,7 +4651,9 @@ fn sf_walk(i: u64) -> u64 {
     rg_begin(i);
     want_p(P_LP);
     let pk = 0;
-    while eat_p(P_RP) == 0 fuel MAX_TOK {
+    let steps = 0;
+    while steps < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
+        steps = steps + 1;
         let p = p_ident();
         if sf_p0 == SF_NONE {
             sf_p0 = p;
@@ -5062,7 +5184,8 @@ fn sf_roots() -> u64 {
             }
             sf_nrd = c_nrd + 1;
             let e = sf_ef[i];
-            while e < sf_ef[i] + sf_en[i] fuel SF_MAXE {
+            let e_end = sf_eend(i);
+            while e < e_end fuel SF_MAXE {
                 let y = sf_edge[e];
                 if sf_rmk[y] == 0 || m < sf_rmk[y] {
                     sf_rmk[y] = m;
@@ -5189,11 +5312,15 @@ fn sf_infer() -> u64 {
         while i < n_fl fuel SF_FN {
             if sf_inf[i] == 1 {
                 let k = 0;
-                while k < sf_en[i] fuel SF_MAXE {
+                let kn = sf_en[i];
+                if kn > SF_MAXE {
+                    fail_at(1, 0);
+                }
+                while k < kn fuel SF_MAXE {
                     if sf_inf[sf_edge[sf_ef[i] + k]] == 0 {
                         sf_inf[i] = 0;
                         ch = 1;
-                        k = sf_en[i];
+                        break;
                     }
                     k = k + 1;
                 }
@@ -5203,7 +5330,11 @@ fn sf_infer() -> u64 {
                 // inferred only while every caller is (so is checked once
                 // marked): not this one.
                 let k = 0;
-                while k < sf_en[i] fuel SF_MAXE {
+                let kn = sf_en[i];
+                if kn > SF_MAXE {
+                    fail_at(1, 0);
+                }
+                while k < kn fuel SF_MAXE {
                     let j = sf_edge[sf_ef[i] + k];
                     if j >= SF_FN {
                         fail_at(1, 0);
@@ -5308,7 +5439,11 @@ fn sf_put_name(s0: u64) -> u64 {
         return 0;
     }
     let k = 0;
-    while k < sym_len[s] fuel POOL_CAP {
+    let kl = sym_len[s];
+    if kl > POOL_CAP {
+        fail_at(1, 0);
+    }
+    while k < kl fuel POOL_CAP {
         put(sym_pool[sym_start[s] + k]);
         k = k + 1;
     }
