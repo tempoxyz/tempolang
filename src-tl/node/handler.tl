@@ -204,7 +204,7 @@ var hd_mc_hit: u64;     // lookups that found their digest (stats)
 var hd_mc_miss: u64;
 
 // b[0..32] = pad32(key[0..klen]) for klen 20 or 32 (returns 1), else 0.
-fn hd_mkey(b: u64, key: u64, klen: u64) -> u64 {
+@total @span(b, 32, key, 32) fn hd_mkey(b: u64, key: u64, klen: u64) -> u64 {
     if klen == 20 {
         store64(b, 0);
         store64(b + 8, load64(key) << 32);
@@ -1258,7 +1258,7 @@ fn exec_start() -> u64 {
     return r;
 }
 
-fn hd_txg(env: u64, r: u64) -> u64 {
+@total @span(env, 8) fn hd_txg(env: u64, r: u64) -> u64 {
     if HD_TXDEBUG == 1 && if_txquiet == 0 {
         put(84); put(88); put(71); put(32); put_num(load64(env + BE_NUMBER)); put(32); put_num(if_gas_used); put(32); put_num(r);
         if r == IF_UNAVAILABLE { put(32); put(85); put(32); put_num(hd_aa_unsup); put(32); put_num(evm_unsupported); }
@@ -1307,7 +1307,7 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
 var px_t: u64;        // committer scratch: 4 words, 16 additive keys (a20, slot, gain)
 
 // 1 when the 32-byte big-endian a is below b
-fn hd_be_lt(a: u64, b: u64) -> u64 {
+@total @span(a, 32, b, 32) fn hd_be_lt(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         let x = load8(a + i);
@@ -1412,21 +1412,21 @@ fn px_pn_flush() -> u64 {
 }
 
 // 32-byte words compared and tested a u64 at a time (big-endian values)
-fn px_eq32(a: u64, b: u64) -> u64 {
+@total @span(a, 32, b, 32) fn px_eq32(a: u64, b: u64) -> u64 {
     if load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24) {
         return 1;
     }
     return 0;
 }
 
-fn px_eq20(a: u64, b: u64) -> u64 {
+@total @span(a, 20, b, 20) fn px_eq20(a: u64, b: u64) -> u64 {
     if load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 12) == load64(b + 12) {
         return 1;
     }
     return 0;
 }
 
-fn px_z32(a: u64) -> u64 {
+@total @span(a, 32) fn px_z32(a: u64) -> u64 {
     if (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0 {
         return 1;
     }
@@ -1434,7 +1434,7 @@ fn px_z32(a: u64) -> u64 {
 }
 
 // 1 when the big-endian a < b
-fn px_lt32(a: u64, b: u64) -> u64 {
+@total @span(a, 39, b, 39) fn px_lt32(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 4 {
         let x = w_bswap(load64(a + i));
@@ -1561,7 +1561,7 @@ fn px_bw_hash(kind: u64, a20: u64, k32: u64) -> u64 {
     return px_wh(a20, 0, 1);
 }
 
-fn px_bw_same(e: u64, kind: u64, a20: u64, k32: u64) -> u64 {
+@total @span(e, 64, a20, 20, k32, 32) fn px_bw_same(e: u64, kind: u64, a20: u64, k32: u64) -> u64 {
     if load64(e) != kind || load64(e + 8) != load64(a20) || load64(e + 16) != load64(a20 + 8) || load64(e + 20) != load64(a20 + 12) {
         return 0;
     }
@@ -1629,7 +1629,7 @@ fn px_bw_put(kind: u64, a20: u64, k32: u64, v: u64) -> u64 {
 
 // 1 when the account write at p keeps the account (state_set_account
 // deletes an emptied one, EIP-161): only those are kept back.
-fn px_bw_acct(p: u64) -> u64 {
+@total @span(p, 72) fn px_bw_acct(p: u64) -> u64 {
     if load64(p + 32) == 0 && px_z32(p + 40) == 1 {
         return 0;
     }
@@ -1726,7 +1726,7 @@ var px_full: u64;
 
 // TL_PAR_CANARY=2 (diagnostics): the read that sent a record back, as
 // "PXI <kind> <address word> <slot word>".
-fn px_why(p: u64) -> u64 {
+@total @span(p, 120) fn px_why(p: u64) -> u64 {
     if px_canary == 2 {
         put(80); put(88); put(73); put(32); put_num(load64(p)); put(32);
         put_num(load64(p + 16)); put(32); put_num(load64(p + 40)); put(32); put_num(load64(p + 112)); put(10);
@@ -2405,7 +2405,7 @@ var hd_aa_unsup: u64;    // reason of the last IF_UNAVAILABLE from hd_aa
 var hd_aa_out: u64;      // the output of the batch's last call (frame heap)
 var hd_aa_outn: u64;
 
-fn hd_xw(k: u64) -> u64 {
+@total @pre(k <= 23) fn hd_xw(k: u64) -> u64 {
     return hd_x + 32 * k;
 }
 
@@ -2788,7 +2788,7 @@ fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
     return 0;
 }
 
-fn hd_hx_none(rec: u64) -> u64 {
+@total @span(rec, 22) fn hd_hx_none(rec: u64) -> u64 {
     store8(rec, 1);
     store8(rec + 21, 1);
     return 0;
@@ -4262,7 +4262,7 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
     return 0;
 }
 
-fn hd_kb(k: u64) -> u64 {
+@total @pre(k <= 39) fn hd_kb(k: u64) -> u64 {
     return hd_kab + 32 * k;
 }
 

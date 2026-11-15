@@ -66,7 +66,7 @@ var rfb_t: [u8; 40];
     return 0;
 }
 
-fn rfb_pow2(a: u64, k: u64) -> u64 {
+@total @span(a, 520) @pre(k <= 2050) fn rfb_pow2(a: u64, k: u64) -> u64 {
     rfb_set(a, 0);
     store64(a + (k / 32) * 8, 1 << (k % 32));
     return 0;

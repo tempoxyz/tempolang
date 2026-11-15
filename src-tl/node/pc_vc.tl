@@ -68,7 +68,7 @@ var vc_lz1: u64;
     return 0;
 }
 
-fn vc_w(k: u64) -> u64 {
+@total @pre(k <= 26) fn vc_w(k: u64) -> u64 {
     return vc_b + 32 * k;
 }
 

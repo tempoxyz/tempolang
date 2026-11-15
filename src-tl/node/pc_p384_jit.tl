@@ -393,7 +393,7 @@ fn p384j_patch(at: u64) -> u64 {
 // t0..t7 += rdx [base + disp .. + 40] (t < 2^512 after): mulx into rdi
 // (hi) : rax (lo), lows on adox, highs on adcx (xor clears both flags),
 // both carries then folded into t6 / t7.
-fn p384j_chain(base: u64, disp: u64) -> u64 {
+@total @pre(base <= 16 && disp <= 48) fn p384j_chain(base: u64, disp: u64) -> u64 {
     p384j_alu(P384J_XOR, P384J_RAX, P384J_RAX);
     let j = 0;
     while j < 6 fuel 6 {
@@ -409,7 +409,7 @@ fn p384j_chain(base: u64, disp: u64) -> u64 {
 
 // One Montgomery round: m = t0 n0, t += m (modulus), then t0..t7 <- t1..t7,
 // t0 (t0 is 0).
-fn p384j_redc_round(m: u64, n0: u64) -> u64 {
+@total @pre(m <= 48 && n0 <= 112) fn p384j_redc_round(m: u64, n0: u64) -> u64 {
     p384j_mov(P384J_RDX, p384j_t[0]);
     p384j_imulm(P384J_RDX, P384J_RIP, n0);
     p384j_chain(P384J_RIP, m);
@@ -858,7 +858,7 @@ fn p384j_gen_add(jac: u64, neg: u64) -> u64 {
 // p384j_q[6 + k]); rbx = p384v's address, rdi scratch.
 
 // Registers r..r + 5 of p384j_q (from index qi) shifted right by one.
-fn p384j_shr6(qi: u64) -> u64 {
+@total @pre(qi <= 6) fn p384j_shr6(qi: u64) -> u64 {
     let k = 0;
     while k < 5 fuel 5 {
         p384j_shrd1(p384j_q[qi + k], p384j_q[qi + k + 1]);

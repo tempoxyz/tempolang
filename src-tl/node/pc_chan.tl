@@ -82,7 +82,7 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     return 0;
 }
 
-fn ch_bw(k: u64) -> u64 {
+@total @pre(k <= 31) fn ch_bw(k: u64) -> u64 {
     return ch_b + 32 * k;      // k < 32
 }
 
@@ -295,7 +295,7 @@ fn ch_preserve() -> u64 {
 }
 
 // TIP20Token::from_address prefix check.
-fn ch_tok_ok(tok: u64) -> u64 {
+@total @span(tok, 12) fn ch_tok_ok(tok: u64) -> u64 {
     if np_is_tip20(tok) == 0 {
         return np_rev(CH_E_INVALID_TOKEN);
     }

@@ -58,6 +58,11 @@ fn state_revert(cp: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
+// No trie pool to keep out of worker forks (store/state.tl state_fork_skip).
+fn state_fork_skip(on: u64) -> u64 {
+    return 0;
+}
+
 fn state_root(out32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }

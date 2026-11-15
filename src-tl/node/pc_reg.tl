@@ -32,7 +32,7 @@ var rg_t: u64;           // MasterRegistered topic
     return 0;
 }
 
-fn rg_w(k: u64) -> u64 {
+@total @pre(k <= 5) fn rg_w(k: u64) -> u64 {
     return rg_b + 32 * k;
 }
 

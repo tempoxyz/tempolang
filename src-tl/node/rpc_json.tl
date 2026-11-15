@@ -116,7 +116,7 @@ fn rj_raw(a: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn rj_nib(d: u64) -> u64 {
+@total @pre(d <= 15) fn rj_nib(d: u64) -> u64 {
     if d < 10 {
         return rj_b('0' + d);
     }

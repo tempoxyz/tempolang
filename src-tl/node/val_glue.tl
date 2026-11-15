@@ -208,7 +208,7 @@ fn vg_puts(s: u64) -> u64 {
     return 0;
 }
 
-fn vg_hex32(a: u64) -> u64 {
+@total fn vg_hex32(a: u64) -> u64 {
     vd_puthex(a, 32);
     return 0;
 }
@@ -1293,7 +1293,7 @@ fn node_idle(now: u64) -> u64 {
 // round robin) and is another validator: a speculative build for v is
 // wasted work that competes with verification for the cores.
 var vg_n_sp_skip: u64;             // speculative builds not started or cut short for that
-fn vg_other_leads(v: u64) -> u64 {
+@total fn vg_other_leads(v: u64) -> u64 {
     let l = sx_leader(v);
     if l == SX_NOLEADER || l >= SX_NMAX || l == sx_me[sx_inst] {
         return 0;
@@ -1890,13 +1890,13 @@ fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
 
 // A peer's ingress address from the validator config at the committed
 // state ((ip << 16) | port, U64_ALL when unknown).
-fn node_peer_addr(key: u64) -> u64 {
+@total fn node_peer_addr(key: u64) -> u64 {
     return vc_ingress(key);
 }
 
 // The active validators at the committed state as a set encoding at out
 // (consensus/vcfg.tl vc_players); their number, 0 when unknown.
-fn node_active(out: u64) -> u64 {
+@total fn node_active(out: u64) -> u64 {
     return vc_players(out);
 }
 

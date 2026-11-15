@@ -1138,7 +1138,7 @@ fn imp_tip20_payment(p: u64, n: u64, maxtr: u64) -> u64 {
 }
 
 // Word w of the arguments at q (after the selector) has its first z bytes zero.
-fn imp_word_ok(q: u64, w: u64, z: u64) -> u64 {
+@total @span(q, 312) @pre(w <= 9 && z <= 24) fn imp_word_ok(q: u64, w: u64, z: u64) -> u64 {
     return imp_zero(q + 32 * w, z);
 }
 
@@ -1670,7 +1670,7 @@ var imp_pa_n: u64;
 var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose sender is in but record is not
 
 // The state of tx header h (0 pending).
-fn imp_px_state(h: u64) -> u64 {
+@total @span(h, 8) fn imp_px_state(h: u64) -> u64 {
     let s = load64(h);
     if imp_px_on == 2 {
         if (s >> 8) != imp_pa_gen {
@@ -2299,6 +2299,8 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     }
     flush();
     imp_px_nk = 0;
+    // the workers never touch the trie pool (store/state.tl state_fork_skip)
+    state_fork_skip(1);
     let w = 0;
     while w < imp_px_w fuel PX_MAXW {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
@@ -2312,6 +2314,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
         imp_px_nk = w + 1;
         w = w + 1;
     }
+    state_fork_skip(0);
     imp_px_blocks = imp_px_blocks + 1;
     if imp_px_aff == 1 && imp_px_nk < imp_px_w {
         imp_px_stop();           // the assignment counts every worker

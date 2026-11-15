@@ -33,7 +33,7 @@ const E_ADDRESS_RESERVED = 0x98387502;
 
 var np_t20_ops: [u64; 64];   // executed op counts by np_t20_opi
 
-fn np_tb(k: u64) -> u64 {
+@total @pre(k <= 31) fn np_tb(k: u64) -> u64 {
     return np_b + 2048 + 32 * k;   // k < 32 (np_pb is np_sys.tl's)
 }
 
@@ -178,7 +178,7 @@ fn np_t20_hop(tok: u64, amount: u64) -> u64 {
     return np_t20_ev(tok, np_t_transfer, np_rv_v, np_rv_m, 2, amount);
 }
 
-fn np_t20_valid_to(to20: u64) -> u64 {
+@total @span(to20, 20) fn np_t20_valid_to(to20: u64) -> u64 {
     if hd_iszero(to20, 20) || np_is_tip20(to20) {
         return np_rev(E_INVALID_RECIPIENT);
     }
@@ -398,7 +398,7 @@ fn np_lg_init(tok: u64) -> u64 {
     return 0;
 }
 
-fn np_lg_row(i: u64) -> u64 {
+@total @pre(i <= 3) fn np_lg_row(i: u64) -> u64 {
     return np_lg_b + 128 + 96 * i;
 }
 
@@ -1985,7 +1985,7 @@ var np_t_bblk: u64;                       // BurnBlocked(address,uint256)
 
 // check_burn_address: PROTECTED (fee manager, DEX; T5 the channel reserve;
 // T6 the receive-policy guard), T5 the token itself, T12 a zone portal.
-fn np_t20_burn_addr(tok: u64, from20: u64) -> u64 {
+@total @span(from20, 20) fn np_t20_burn_addr(tok: u64, from20: u64) -> u64 {
     let hi = np_be(from20, 4);
     let low0 = hd_iszero(from20 + 4, 16);
     let prot = 0;
