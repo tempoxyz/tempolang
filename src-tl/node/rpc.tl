@@ -667,7 +667,7 @@ fn rpc_sel_tag(a: u64, n: u64) -> u64 {
         return rs_slot(0);
     }
     if n > 0 && load8(a) == '{' {
-        if rq_get(a, a + n, rk_blockHash) == 1 {
+        if rq_get(a, n, rk_blockHash) == 1 {
             if rq_hex(rq_vo, rq_vn, rs_tmp, 32) != 32 {
                 rpc_bad = 1;
                 return RS_NONE;
@@ -679,7 +679,7 @@ fn rpc_sel_tag(a: u64, n: u64) -> u64 {
             }
             return s;
         }
-        if rq_get(a, a + n, rk_blockNumber) == 1 {
+        if rq_get(a, n, rk_blockNumber) == 1 {
             return rpc_sel_tag(rq_vo, rq_vn);
         }
         rpc_bad = 1;
@@ -770,17 +770,17 @@ var rsb_tmp: u64;
     let o = 0;
     store8(rsb_tmp, '{');
     o = 1;
-    let q = rq_ws(p + 1, e);
+    let q = rq_ws(p + 1, e - (p + 1));
     let first = 1;
     while q < e && load8(q) == '"' fuel 4096 {
-        let ke = rq_str_end(q, e);
+        let ke = rq_str_end(q, e - q);
         if ke == 0 {
             return 0;
         }
         let kn = ke - q - 2;
-        let c = rq_ws(ke, e);
-        let vs = rq_ws(c + 1, e);
-        let ve = rq_skip(vs, e);
+        let c = rq_ws(ke, e - ke);
+        let vs = rq_ws(c + 1, e - (c + 1));
+        let ve = rq_skip(vs, e - vs);
         if ve == 0 {
             return 0;
         }
@@ -794,9 +794,9 @@ var rsb_tmp: u64;
             o = o + (ve - q);
             first = 0;
         }
-        q = rq_ws(ve, e);
+        q = rq_ws(ve, e - ve);
         if q < e && load8(q) == ',' {
-            q = rq_ws(q + 1, e);
+            q = rq_ws(q + 1, e - (q + 1));
         }
     }
     store8(rsb_tmp + o, '}');
@@ -1390,7 +1390,7 @@ fn rpc_topic_pos(j: u64, a: u64, n: u64) -> u64 {
         return 0;
     }
     if load8(a) == '[' {
-        let c = rq_elems(a, a + n);
+        let c = rq_elems(a, n);
         if c == 4294967295 || c > 16 {
             return 1;
         }
@@ -1433,11 +1433,11 @@ var rpc_tp_n: [u64; 4];
     }
     rpc_fa_n = 0;
     rpc_ft_k = 0;
-    if rq_get(o, oe, rk_address) == 1 {
+    if rq_get(o, oe - o, rk_address) == 1 {
         let a = rq_vo;
         let n = rq_vn;
         if load8(a) == '[' {
-            let c = rq_elems(a, a + n);
+            let c = rq_elems(a, n);
             if c == 4294967295 || c > RPC_FA {
                 return 1;
             }
@@ -1458,13 +1458,13 @@ var rpc_tp_n: [u64; 4];
             rpc_fa_n = 1;
         }
     }
-    if rq_get(o, oe, rk_topics) == 1 {
+    if rq_get(o, oe - o, rk_topics) == 1 {
         let a2 = rq_vo;
         let n2 = rq_vn;
         if n2 == 4 && load8(a2) == 'n' {
             return 0;
         }
-        let c2 = rq_elems(a2, a2 + n2);
+        let c2 = rq_elems(a2, n2);
         if c2 == 4294967295 || c2 > 4 {
             return 1;
         }
@@ -1589,7 +1589,7 @@ fn m_logs() -> u64 {
         return rpc_inv();
     }
     rjc_logs_begin();
-    if rq_get(o, oe, rk_blockHash) == 1 {
+    if rq_get(o, oe - o, rk_blockHash) == 1 {
         let s = rpc_sel_hashv(rq_vo, rq_vn);
         if rpc_bad == 1 {
             return rpc_inv();
@@ -1611,14 +1611,14 @@ fn m_logs() -> u64 {
     }
     let from = rs_head;
     let to = rs_head;
-    if rq_get(o, oe, rk_fromBlock) == 1 {
+    if rq_get(o, oe - o, rk_fromBlock) == 1 {
         rpc_sel_tag(rq_vo, rq_vn);
         if rpc_bad == 1 {
             return rpc_inv();
         }
         from = rpc_sel_num;
     }
-    if rq_get(o, oe, rk_toBlock) == 1 {
+    if rq_get(o, oe - o, rk_toBlock) == 1 {
         rpc_sel_tag(rq_vo, rq_vn);
         if rpc_bad == 1 {
             return rpc_inv();
@@ -2253,7 +2253,7 @@ fn m_get_finalization() -> u64 {
     let s = RS_NONE;
     if rq_is_str(a, n, rt_latest) == 1 {
         s = rpc_latest_cert();
-    } else if load8(a) == '{' && rq_get(a, a + n, rk_height) == 1 {
+    } else if load8(a) == '{' && rq_get(a, n, rk_height) == 1 {
         let v = 0;
         let i = 0;
         while i < rq_vn fuel 24 {
@@ -2357,11 +2357,11 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
     rpc_n_req = rpc_n_req + 1;
     let ido = bufaddr(rpc_null_id);
     let idn = 4;
-    let p = rq_ws(a, ae);
+    let p = rq_ws(a, ae - a);
     let ok = 0;
     if p < ae && load8(p) == '{' {
         ok = 1;
-        if rq_get(a, ae, rk_id) == 1 {
+        if rq_get(a, ae - a, rk_id) == 1 {
             ido = rq_vo;
             idn = rq_vn;
         }
@@ -2376,7 +2376,7 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
     let r = 1;
     if ok == 0 {
         rpc_fail(1, 32600, rm_invreq);
-    } else if rq_get(a, ae, rk_method) == 0 {
+    } else if rq_get(a, ae - a, rk_method) == 0 {
         rpc_fail(1, 32600, rm_invreq);
     } else if load8(rq_vo) != '"' {
         rpc_fail(1, 32600, rm_invreq);
@@ -2387,13 +2387,13 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
         let pok = 1;
         let mpp = 0;
         let mpn = 0;
-        if rq_get(a, ae, rk_params) == 1 {
+        if rq_get(a, ae - a, rk_params) == 1 {
             mpp = rq_vo;
             mpn = rq_vn;
             // serde error columns count from the byte after the params' '['
             rpc_req_base = rq_vo + 1;
             if load8(rq_vo) == '[' {
-                let c = rq_elems(rq_vo, rq_vo + rq_vn);
+                let c = rq_elems(rq_vo, rq_vn);
                 if c == 4294967295 || c > 64 {
                     pok = 0;
                 } else {
@@ -2471,9 +2471,9 @@ fn rpc_handle(a: u64, n: u64) -> u64 {
     rj_init();
     rpc_req_base = 0;
     let ae = a + n;
-    let p = rq_ws(a, ae);
+    let p = rq_ws(a, ae - a);
     if p < ae && load8(p) == '[' {
-        let c = rq_elems(p, ae);
+        let c = rq_elems(p, ae - p);
         if c == 4294967295 || c == 0 {
             rpc_one(p, p);
             return 0;
@@ -2484,14 +2484,14 @@ fn rpc_handle(a: u64, n: u64) -> u64 {
         // rq_elems' arrays are reused by every request: walk the batch by
         // skipping value by value instead
         rj_arr();
-        let q = rq_ws(p + 1, ae);
+        let q = rq_ws(p + 1, ae - (p + 1));
         let i = 0;
         while i < c fuel 1048576 {
-            let ve = rq_skip(q, ae);
+            let ve = rq_skip(q, ae - q);
             rpc_one(q, ve);
-            q = rq_ws(ve, ae);
+            q = rq_ws(ve, ae - ve);
             if q < ae && load8(q) == ',' {
-                q = rq_ws(q + 1, ae);
+                q = rq_ws(q + 1, ae - (q + 1));
             }
             i = i + 1;
         }

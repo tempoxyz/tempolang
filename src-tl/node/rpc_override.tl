@@ -172,7 +172,7 @@ var ro_mend: u64;               // 1: the object ended
 // its '}' with ro_kn = 0xffffffff.
 fn ro_member(p: u64, oe: u64) -> u64 {
     ro_mend = 0;
-    p = rq_ws(p, oe);
+    p = rq_ws(p, oe - p);
     if p < oe && load8(p) == '}' {
         ro_mend = 1;
         ro_kn = 4294967295;
@@ -181,25 +181,25 @@ fn ro_member(p: u64, oe: u64) -> u64 {
     if p >= oe || load8(p) != '"' {
         return 0;
     }
-    let ke = rq_str_end(p, oe);
+    let ke = rq_str_end(p, oe - p);
     if ke == 0 {
         return 0;
     }
     ro_ko = p + 1;
     ro_kn = ke - p - 2;
     ro_ke = ke;
-    p = rq_ws(ke, oe);
+    p = rq_ws(ke, oe - ke);
     if p >= oe || load8(p) != ':' {
         return 0;
     }
-    let vs = rq_ws(p + 1, oe);
-    let ve = rq_skip(vs, oe);
+    let vs = rq_ws(p + 1, oe - (p + 1));
+    let ve = rq_skip(vs, oe - vs);
     if ve == 0 {
         return 0;
     }
     ro_vo = vs;
     ro_vn = ve - vs;
-    p = rq_ws(ve, oe);
+    p = rq_ws(ve, oe - ve);
     if p >= oe {
         return 0;
     }

@@ -35,7 +35,11 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
 
 // The response buffer: rj_buf, or rpc_ws.tl's notification buffer while a
 // notification is written (both RJ_CAP-byte mappings).
-@trusted("rj is an RJ_CAP-byte mapping: rj_buf or rpc_ws.tl's rw_nb") @span(return, RJ_CAP) fn rj_mem() -> u64 {
+@trusted("rj is 0 or an RJ_CAP-byte mapping: rj_buf (rj_init) or rpc_ws.tl's rw_nb, restored from rw_sv_rj; halts on 0") @span(return, RJ_CAP) fn rj_mem() -> u64 {
+    if rj == 0 {
+        rt_fatal(92);
+        return 0;
+    }
     return rj;
 }
 
@@ -420,47 +424,69 @@ var rj_lfalse: [u8; 8] = "false";
     return b + i;
 }
 
-@trusted("p..e is a span of the caller's request (e >= p checked here)") fn rq_ws(p: u64, e: u64) -> u64 {
-    if p >= e {
+// rq_ws(p, n) -> p past the whitespace at the start of p[0..n]. An n of 0 or
+// past 256 MiB (an end before p) is an empty span.
+@span(p, n) fn rq_ws(p: u64, n: u64) -> u64 {
+    if n == 0 {
         return p;
     }
-    return p + rq_ws_i(p, e - p, 0);
+    if n > 268435456 {
+        return p;
+    }
+    return rq_at(p, rq_ws_i(p, n, 0));
 }
 
-@trusted("p..e is a span of the caller's request (e > p checked here)") fn rq_str_end(p: u64, e: u64) -> u64 {
-    if p >= e {
+// rq_str_end(p, n) -> the end of the JSON string at p in p[0..n], or 0.
+@span(p, n) fn rq_str_end(p: u64, n: u64) -> u64 {
+    if n == 0 {
         return 0;
     }
-    let r = rq_str_end_i(p, e - p, 0);
+    if n > 268435456 {
+        return 0;
+    }
+    let r = rq_str_end_i(p, n, 0);
     if r == 0 {
         return 0;
     }
-    return p + r;
+    return rq_at(p, r);
 }
 
-// rq_skip(p, e) -> the end of the JSON value at p (after whitespace), or 0
-// when it is malformed or runs past e.
-@trusted("p..e is a span of the caller's request (e > p checked here)") fn rq_skip(p: u64, e: u64) -> u64 {
-    if p >= e {
+// rq_skip(p, n) -> the end of the JSON value at p (after whitespace), or 0
+// when it is malformed or runs past p + n.
+@span(p, n) fn rq_skip(p: u64, n: u64) -> u64 {
+    if n == 0 {
         return 0;
     }
-    let r = rq_skip_i(p, e - p, 0);
+    if n > 268435456 {
+        return 0;
+    }
+    let r = rq_skip_i(p, n, 0);
     if r == 0 {
         return 0;
     }
-    return p + r;
+    return rq_at(p, r);
 }
 
-// Whether the span a..a+n equals the NUL-terminated literal s.
-@trusted("raw loads of a NUL-terminated literal s and of the caller's span a[0..n]") fn rq_eq(a: u64, n: u64, s: u64) -> u64 {
+// Whether b[o..o+l] equals the NUL-terminated literal s (0 when o..o+l is
+// not inside b[0..n] or l > 65536).
+@trusted("raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here)") @span(b, n) fn rq_eq_at(b: u64, n: u64, o: u64, l: u64, s: u64) -> u64 {
+    if o > n || l > n - o || l > 65536 {
+        return 0;
+    }
     let i = 0;
-    while i < n fuel 65536 {
-        if load8(s + i) != load8(a + i) {
+    while i < l fuel 65536 {
+        let c = load8(s + i);
+        if c == 0 || c != load8(b + o + i) {
             return 0;
         }
         i = i + 1;
     }
-    return load8(s + n) == 0;
+    return load8(s + l) == 0;
+}
+
+// Whether the span a..a+n equals the NUL-terminated literal s.
+@span(a, n) @pre(n <= 65536) fn rq_eq(a: u64, n: u64, s: u64) -> u64 {
+    return rq_eq_at(a, n, 0, n, s);
 }
 
 // In the object spanning o..oe, the value of key k (a literal): sets
@@ -492,7 +518,7 @@ var rq_vn: u64;
         if kl < 2 {
             return 0;
         }
-        let hit = rq_eq(rq_at(b, p + 1), kl - 2, k);
+        let hit = rq_eq_at(b, n, p + 1, kl - 2, k);
         p = rq_ws_i(b, n, ke);
         if p >= n || load8(b + p) != ':' {
             return 0;
@@ -516,11 +542,15 @@ var rq_vn: u64;
     return 0;
 }
 
-@trusted("o..oe is a span of the caller's request (oe > o checked here)") fn rq_get(o: u64, oe: u64, k: u64) -> u64 {
-    if o >= oe {
+// rq_get(o, n, k): rq_get_i over the object at o[0..n].
+@span(o, n) fn rq_get(o: u64, n: u64, k: u64) -> u64 {
+    if n == 0 {
         return 0;
     }
-    return rq_get_i(o, oe - o, k);
+    if n > 268435456 {
+        return 0;
+    }
+    return rq_get_i(o, n, k);
 }
 
 // The elements of the array spanning a..ae into rq_eo/rq_en (the first 64);
@@ -563,11 +593,15 @@ var rq_en: [u64; 64];
     return 4294967295;
 }
 
-@trusted("a..ae is a span of the caller's request (ae > a checked here)") fn rq_elems(a: u64, ae: u64) -> u64 {
-    if a >= ae {
+// rq_elems(a, n): rq_elems_i over the array at a[0..n].
+@span(a, n) fn rq_elems(a: u64, n: u64) -> u64 {
+    if n == 0 {
         return 4294967295;
     }
-    return rq_elems_i(a, ae - a);
+    if n > 268435456 {
+        return 4294967295;
+    }
+    return rq_elems_i(a, n);
 }
 
 // A JSON string "0x<hex>" at a..a+n as bytes into dst (at most max bytes,
@@ -685,5 +719,5 @@ var rq_qb: [u8; 40];
     if load8(a) != '"' || load8(a + last) != '"' {
         return 0;
     }
-    return rq_eq(a + 1, n - 2, s);
+    return rq_eq_at(a, n, 1, n - 2, s);
 }
