@@ -3327,6 +3327,7 @@ fn sf_expr(min: u64) -> u64 {
             sf_rhi = 1;
             rg_none();
         } else {
+            let rt0 = tp;
             let k2 = sf_expr(lv + 1);
             let rs = SF_NONE;
             if k2 == SFK_NAME {
@@ -3338,14 +3339,25 @@ fn sf_expr(min: u64) -> u64 {
                     rs = s2;
                 }
             }
+            // A span offset "x * K" (a word index): x and K (rg_mul).
+            let ms = SF_NONE;
+            let mk = 1;
+            if op == P_PLUS && fk == RG_SPAN {
+                ms = rg_mul(rt0, tp);
+                mk = rg_mk;
+            }
             sf_val(k2);
             // Region facts (tl0c/region.tl): an address plus an offset (the
             // left operand is the base when both have a form).
             let rk = rg_xk;
             if op == P_PLUS && fk != RG_NONE {
-                rg_add(fk, fv, fl, fr, sf_rlo, sf_rhi, rs);
+                if ms != SF_NONE {
+                    rg_add(fk, fv, fl, fr, sf_rlo, sf_rhi, ms, mk);
+                } else {
+                    rg_add(fk, fv, fl, fr, sf_rlo, sf_rhi, rs, 1);
+                }
             } else if op == P_PLUS && rk != RG_NONE {
-                rg_add(rk, rg_xv, rg_xl, rg_xr, alo, ahi, ls);
+                rg_add(rk, rg_xv, rg_xl, rg_xr, alo, ahi, ls, 1);
             } else if op == P_MINUS && (fk == RG_SPAN || fk == RG_AVAIL) {
                 // A region address minus at most its offset's lower bound.
                 if rg_sub(fk, fv, fl, fr, sf_rlo, sf_rhi) && alo < sf_rhi {
