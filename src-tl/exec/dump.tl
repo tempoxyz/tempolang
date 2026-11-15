@@ -82,7 +82,7 @@ fn dp_init() -> u64 {
 
 // ---- output helpers ----
 
-fn dp_puts(k: u64) -> u64 {
+@total fn dp_puts(k: u64) -> u64 {
     // the k-th pool word
     let i = 0;
     let n = 0;
@@ -92,7 +92,7 @@ fn dp_puts(k: u64) -> u64 {
             break;
         }
         if c == '|' {
-            n = n + 1;
+            n = wadd(n, 1);
         } else if n == k {
             put(c);
         }
@@ -128,7 +128,7 @@ fn dp_put_bytes(buf: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn dp_kv(k: u64, sub: u64) -> u64 {
+@total fn dp_kv(k: u64, sub: u64) -> u64 {
     dp_puts(k);
     put(' ');
     if sub != 1000 {
@@ -567,7 +567,7 @@ fn dp_bytes(t: u64) -> u64 {
     return b;
 }
 
-fn dp_case_start(ls: u64, le: u64) -> u64 {
+@total fn dp_case_start(ls: u64, le: u64) -> u64 {
     sx_reset();
     tx_reset();
     let i = 0;
@@ -588,7 +588,7 @@ fn dp_case_start(ls: u64, le: u64) -> u64 {
     dp_ll = 0;
     if dp_nt > 1 {
         dp_ls = dp_ts[1];
-        dp_ll = le - dp_ls;
+        dp_ll = wsub(le, dp_ls);
     }
     return 0;
 }

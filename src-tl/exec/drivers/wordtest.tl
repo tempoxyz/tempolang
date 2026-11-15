@@ -11,11 +11,11 @@ var wt_by: u64;
 var wt_by2: u64;
 var wt_nb: u64;
 
-fn wt_pack(c0: u64, c1: u64, c2: u64, c3: u64, c4: u64, c5: u64, c6: u64) -> u64 {
+@total fn wt_pack(c0: u64, c1: u64, c2: u64, c3: u64, c4: u64, c5: u64, c6: u64) -> u64 {
     return c0 | (c1 << 8) | (c2 << 16) | (c3 << 24) | (c4 << 32) | (c5 << 40) | (c6 << 48);
 }
 
-fn wt_hexval(c: u64) -> u64 {
+@total fn wt_hexval(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
     }
@@ -35,7 +35,7 @@ fn wt_digit(v: u64) -> u64 {
     return 'a' + v - 10;
 }
 
-fn wt_opcode(h: u64) -> u64 {
+@total fn wt_opcode(h: u64) -> u64 {
     if h == wt_pack('a', 'd', 'd', 0, 0, 0, 0) { return 1; }
     if h == wt_pack('s', 'u', 'b', 0, 0, 0, 0) { return 2; }
     if h == wt_pack('m', 'u', 'l', 0, 0, 0, 0) { return 3; }

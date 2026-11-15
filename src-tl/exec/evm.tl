@@ -338,9 +338,13 @@ fn ev_copy_pad(dst: u64, src: u64, slen: u64, off_w: u64, n: u64) -> u64 {
         avail = n;
     }
     if avail > 0 {
-        ev_move(dst, src + off, avail);
+        ev_move(dst, wadd(src, off), avail);
     }
-    ev_zero(dst + avail, n - avail);
+    let rest = 0;
+    if n > avail {
+        rest = n - avail;
+    }
+    ev_zero(wadd(dst, avail), rest);
     return 0;
 }
 

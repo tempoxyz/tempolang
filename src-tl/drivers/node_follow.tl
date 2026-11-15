@@ -59,12 +59,15 @@
 // learned outcome prints
 //   fin_identity <at block|0 for K> epoch=<e> kind=<new|reshare|full|bad>
 // (reshare: same identity as epoch e - 1; full: a new one).
-// "Y <path> [<offset> <count> [<senders> [<ahead>]]]" imports every block of
-// a file of
+// "Y <path> [<offset> <count> [<senders> [<ahead> [<tail>]]]]" imports every
+// block of a file of
 // concatenated block RLPs (the file tempo import takes) as R lines alone
 // would bring them, or count blocks from byte offset (exit 42 when the file
 // cannot be opened, ends inside a block or before count blocks, or holds a
-// non-list; senders: "Y senders" below). A snapshot written while a Y file imports gives yoff=, the
+// non-list; senders: "Y senders" below; tail > 0: the file may still be
+// growing, as when a fetch appends to it while this imports: at its end
+// the reader and the sender workers wait for more bytes, and the file ends
+// once it has not grown for tail seconds). A snapshot written while a Y file imports gives yoff=, the
 // offset of the next block: scripts/node-replay/bench-par.sh runs one
 // follower per chunk of the file, each from the snapshot before it.
 // Snapshots (node/snap.tl, full-state builds): "P <every> <path> [keep]"
@@ -856,6 +859,21 @@ var yf_fd: u64;
 var yf_s: u64;              // yf_buf[yf_s..yf_e) holds unread file bytes
 var yf_e: u64;
 var yf_eof: u64;
+var yf_tail: u64;           // Y tail: idle microseconds before the end (0: none)
+var yf_ts: u64;             // arena 16: nanosleep
+
+// Tail mode: 1 while the file may still grow (it grew within tail of idle0,
+// the time it was first found not to have grown), after a 1 ms sleep; 0 at
+// its end.
+fn yf_wait(idle0: u64) -> u64 {
+    if yf_tail == 0 || fol_now_us() - idle0 > yf_tail {
+        return 0;
+    }
+    store64(yf_ts, 0);
+    store64(yf_ts + 8, 1000000);
+    syscall6(35, yf_ts, 0, 0, 0, 0, 0);
+    return 1;
+}
 var yf_base: u64;           // the file offset of yf_buf[0]
 
 // Until yf_buf holds n unread bytes (moving them to its start first when
@@ -867,15 +885,24 @@ fn yf_need(n: u64) -> u64 {
         yf_e = yf_e - yf_s;
         yf_s = 0;
     }
+    let idle0 = 0;
     while yf_e - yf_s < n fuel 1099511627776 {
         if yf_eof == 1 {
             return 0;
         }
         let r = syscall6(0, yf_fd, yf_buf + yf_e, YF_CAP - yf_e, 0, 0, 0);
-        if r == 0 || slt(r, 0) == 1 {
+        if r == 0 && yf_tail != 0 {
+            if idle0 == 0 {
+                idle0 = fol_now_us();
+            }
+            if yf_wait(idle0) == 0 {
+                yf_eof = 1;
+            }
+        } else if r == 0 || slt(r, 0) == 1 {
             yf_eof = 1;
         } else {
             yf_e = yf_e + r;
+            idle0 = 0;
         }
     }
     return 1;
@@ -1030,11 +1057,17 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
         syscall6(231, 0, 0, 0, 0, 0, 0);
     }
     let size = syscall6(8, fd, 0, 2, 0, 0, 0);
-    if slt(size, 0) == 1 || size <= off {
+    if slt(size, 0) == 1 || (size <= off && yf_tail == 0) {
         syscall6(231, 0, 0, 0, 0, 0, 0);
     }
-    // PROT_READ, MAP_PRIVATE
-    let m = syscall6(9, 0, size, 1, 2, fd, 0);
+    // PROT_READ, MAP_PRIVATE; in tail mode 1 TiB, so the bytes appended
+    // later are in the mapping too (a page is read at its first fault, and
+    // only up to the size last seen)
+    let mlen = size;
+    if yf_tail != 0 {
+        mlen = 1099511627776;
+    }
+    let m = syscall6(9, 0, mlen, 1, 2, fd, 0);
     if m > 18446744073709547520 {
         syscall6(231, 0, 0, 0, 0, 0, 0);
     }
@@ -1043,11 +1076,28 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
     let p = off;
     let i = 0;
     let wp = 0;
-    while (cnt == 0 || i < cnt) && p < size fuel 1099511627776 {
-        let total = ys_blen(m + p, size - p);
-        if total == 0 {
-            break;
+    let idle0 = 0;
+    while cnt == 0 || i < cnt fuel 1099511627776 {
+        let total = 0;
+        if p < size {
+            total = ys_blen(m + p, size - p);
         }
+        if total == 0 {
+            let ns = syscall6(8, fd, 0, 2, 0, 0, 0);
+            if yf_tail != 0 && slt(ns, 0) == 0 && ns > size {
+                size = ns;
+                idle0 = 0;
+                continue;
+            }
+            if idle0 == 0 {
+                idle0 = fol_now_us();
+            }
+            if yf_wait(idle0) == 0 || syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
+                break;
+            }
+            continue;
+        }
+        idle0 = 0;
         if i % ys_n == w {
             let q = 0;
             while i >= load64(ys_mem) + ys_ahead fuel 1099511627776 {
@@ -1295,6 +1345,11 @@ fn yf_import() -> u64 {
     // optional: sender recovery workers and how far ahead they may run
     let ysw = get_dec();
     let ysa = get_dec();
+    // optional: tail seconds (the file may still be growing)
+    yf_tail = get_dec() * 1000000;
+    if yf_ts == 0 {
+        yf_ts = arena_alloc(16);
+    }
     yf_fd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
     if slt(yf_fd, 0) == 1 {
         return 1;

@@ -485,7 +485,7 @@ fn tp_op_ef() -> u64 {
 // bytes 12..19.
 fn tp_is_precompile(a: u64) -> u64 {
     let t = gas_tempo;
-    if t == TEMPO_NONE || load64(a + 24) != 0 {
+    if t == TEMPO_NONE || w_ld(a, 3) != 0 {
         return 0;
     }
     let ext = tempo_precompile_set(a);   // seam: 0 / 1 decided by the build (zone EVM), 2 the L1 list below
@@ -497,13 +497,13 @@ fn tp_is_precompile(a: u64) -> u64 {
 
 // Tempo L1's is_precompile(spec) for address word a at Tempo fork t,
 // whatever the build's precompile set (zones use it for account namespaces).
-fn tp_l1_precompile(a: u64, t: u64) -> u64 {
-    if load64(a + 24) != 0 {
+@total fn tp_l1_precompile(a: u64, t: u64) -> u64 {
+    if w_ld(a, 3) != 0 {
         return 0;
     }
-    let hi = load64(a + 16);
-    let mid = load64(a + 8);
-    let lo = load64(a);
+    let hi = w_ld(a, 2);
+    let mid = w_ld(a, 1);
+    let lo = w_ld(a, 0);
     if hi == 0x20C00000 && mid == 0 {
         return 1;                    // TIP-20 token
     }

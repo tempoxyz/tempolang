@@ -166,9 +166,9 @@ fn tr_bytes(p: u64, n: u64) -> u64 {
 }
 
 // The 20-byte address of word w at d.
-fn tr_addr(d: u64, w: u64) -> u64 {
+@total fn tr_addr(d: u64, w: u64) -> u64 {
     w_to_be(tr_tw, 0, w);
-    ev_move(d, tr_tw + 12, 20);
+    ev_move(d, wadd(tr_tw, 12), 20);
     return 0;
 }
 
