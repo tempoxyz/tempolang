@@ -1602,7 +1602,7 @@ fn rcw_worker(w: u64) -> u64 {
             if pl[txs] == 1 {
                 let t = pv[txs];
                 rc = recover_sender(t, j + 32);
-                if po[t] == TX_TEMPO && rc == IF_OK && sg_user != 0 {
+                if TxType(po[t]) == TxType.Tempo && rc == IF_OK && sg_user != 0 {
                     store8(j + 56, 1);
                     store8(j + 57, sg_prim);
                     mem_copy(j + 64, sh_buf + 64, 20);
