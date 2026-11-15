@@ -51,9 +51,8 @@ fn bls2537_init() -> u64 {
 }
 
 // 64-byte Fp at addr into Montgomery slot d; 0 on a bad encoding.
-@trusted("reads the 64 caller bytes at addr")
 @slots(fe, d)
-@pre(d < NSLOT)
+@span(addr, 64) @pre(d < NSLOT)
 fn ep_fp_in(d: u64, addr: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
@@ -71,9 +70,8 @@ fn ep_fp_in(d: u64, addr: u64) -> u64 {
 }
 
 // Montgomery slot a as a 64-byte Fp at addr.
-@trusted("writes the 64 caller bytes at addr")
 @slots(fe, a)
-@pre(a < NSLOT)
+@span(addr, 64) @pre(a < NSLOT)
 fn ep_fp_out(addr: u64, a: u64) -> u64 {
     ct_fp_from_mont(E_T, a);
     let i = 0;
@@ -89,7 +87,7 @@ fn ep_fp_out(addr: u64, a: u64) -> u64 {
     return 0;
 }
 
-@trusted("writes the n caller bytes at addr")
+@span(addr, n) @pre(n <= 256)
 fn ep_zero(addr: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 256 {
@@ -101,9 +99,8 @@ fn ep_zero(addr: u64, n: u64) -> u64 {
 
 // 128-byte G1 point at addr into projective d (3 slots); 0 with ep_err set
 // on a bad element or a point off the curve.
-@trusted("reads the 128 caller bytes at addr")
 @slots(fe, d)
-@pre(d < BFP_NS3)
+@span(addr, 128) @pre(d < BFP_NS3)
 fn ep_g1_in(d: u64, addr: u64) -> u64 {
     let a = E_T + 1;
     if ep_fp_in(a, addr) == 0 || ep_fp_in(a + 1, addr + 64) == 0 {
@@ -123,6 +120,7 @@ fn ep_g1_in(d: u64, addr: u64) -> u64 {
 }
 
 @slots(fe, p)
+@span(addr, 128) @pre(p < BFP_NS3)
 fn ep_g1_out(addr: u64, p: u64) -> u64 {
     let a = E_T + 3;
     if ct_g1_to_affine(a, p) == 1 {
@@ -134,9 +132,8 @@ fn ep_g1_out(addr: u64, p: u64) -> u64 {
 }
 
 // 256-byte G2 point at addr into projective d (6 slots).
-@trusted("reads the 256 caller bytes at addr")
 @slots(fe, d)
-@pre(d < BFP_NS6)
+@span(addr, 256) @pre(d < BFP_NS6)
 fn ep_g2_in(d: u64, addr: u64) -> u64 {
     let a = E_T + 5;
     let i = 0;
@@ -160,6 +157,7 @@ fn ep_g2_in(d: u64, addr: u64) -> u64 {
 }
 
 @slots(fe, p)
+@span(addr, 256) @pre(p < BFP_NS6)
 fn ep_g2_out(addr: u64, p: u64) -> u64 {
     let a = E_T + 9;
     if ct_g2_to_affine(a, p) == 1 {
@@ -173,6 +171,7 @@ fn ep_g2_out(addr: u64, p: u64) -> u64 {
     return 0;
 }
 
+@span(inp, n, out, 128)
 fn ep_g1add(inp: u64, n: u64, out: u64) -> u64 {
     if n != 256 {
         ep_err = 1;
@@ -186,6 +185,7 @@ fn ep_g1add(inp: u64, n: u64, out: u64) -> u64 {
     return 128;
 }
 
+@span(inp, n, out, 256)
 fn ep_g2add(inp: u64, n: u64, out: u64) -> u64 {
     if n != 512 {
         ep_err = 1;
@@ -201,7 +201,7 @@ fn ep_g2add(inp: u64, n: u64, out: u64) -> u64 {
 
 // E_TMP = k p for the public 32-byte big-endian scalar at s; p projective
 // G1 at E_PT. 4-bit fixed window over E_WIN + 3 j = j p.
-@trusted("reads the 32 caller scalar bytes at s")
+@span(s, 32)
 fn ep_g1_mul(s: u64) -> u64 {
     ct_g1_set_inf(E_WIN);
     ct_g1_copy(E_WIN + 3, E_PT);
@@ -235,7 +235,7 @@ fn ep_g1_mul(s: u64) -> u64 {
     return 0;
 }
 
-@trusted("reads the 32 caller scalar bytes at s")
+@span(s, 32)
 fn ep_g2_mul(s: u64) -> u64 {
     ct_g2_set_inf(E_WIN);
     ct_g2_copy(E_WIN + 6, E_PT);
@@ -404,7 +404,7 @@ fn em_cp(d: u64, s: u64, n: u64) -> u64 {
 }
 
 // K = the 32-byte big-endian scalar at s, mod r.
-@trusted("reads the 32 caller scalar bytes at s")
+@span(s, 32)
 fn em_load(s: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -413,8 +413,11 @@ fn em_load(s: u64) -> u64 {
         i = i + 1;
     }
     em_w[EM_K + 8] = 0;
-    while em_ge(EM_K, EM_R, 9) == 1 fuel 3 {
+    // K < 2^256 < 3 r: c < 3 never stops the loop early
+    let c = 0;
+    while c < 3 && em_ge(EM_K, EM_R, 9) == 1 fuel 3 {
         em_sub(EM_K, EM_R, 9);
+        c = c + 1;
     }
     return 0;
 }
@@ -720,6 +723,7 @@ fn em_g2_flush() -> u64 {
 
 // Terms for the subgroup-checked projective G1 point at E_PT (Z = 1) and
 // the scalar at s.
+@span(s, 32)
 fn em_g1_terms(s: u64) -> u64 {
     em_load(s);
     if em_is_zero(EM_K, 9) == 1 {
@@ -748,6 +752,7 @@ fn em_g1_terms(s: u64) -> u64 {
     return 0;
 }
 
+@span(s, 32)
 fn em_g2_terms(s: u64) -> u64 {
     em_load(s);
     if em_is_zero(EM_K, 9) == 1 {
@@ -1333,9 +1338,8 @@ fn em_reduce(g: u64) -> u64 {
 
 // EM_TOT = the MSM of the k pairs at inp (g 1: G1, 160 bytes each; 2: G2,
 // 288) by buckets; 0 with ep_err set on a bad point (checked in order).
-@trusted("reads the k caller (point, scalar) pairs at inp, 160 or 288 bytes each")
-fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
-    let sz = 160;
+@span(inp, n) @pre(k <= 1000000 && g >= 1 && g <= 2)
+fn em_pip(inp: u64, n: u64, k: u64, g: u64) -> u64 {
     let cap = EM_C1;
     let bits = 128;
     let nt = 2 * k;
@@ -1343,7 +1347,6 @@ fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
     em_abase = EM_A1;
     em_nmin = EM_NMIN1;
     if g == 2 {
-        sz = 288;
         cap = EM_C2;
         bits = 64;
         nt = 4 * k;
@@ -1357,21 +1360,35 @@ fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
     em_nw = (bits + c) / c;
     let nb = em_nw * em_h;
     let b = 0;
-    while b < nb fuel 704 {
+    // nb = em_nw em_h <= 704
+    while b < nb && b < 704 fuel 704 {
         em_bst[b] = 0;
         em_bhead[b] = 0;
         b = b + 1;
     }
     em_na = 0;
     let i = 0;
-    while i < k fuel 1000000 {
+    // each round reads at least one pair: it < 10^6 never stops it early
+    let it = 0;
+    while i < k && it < 1000000 fuel 1000000 {
+        it = it + 1;
         em_nq = 0;
         let np = 0;
         while np < cap && i < k fuel 1000000 {
-            let a = inp + sz * i;
+            // i < k = n / 160 or n / 288: the pair at off is inside n, so the
+            // off tests never fail (a1 and a2 have their own names: the
+            // checker's span facts are per name)
+            let off = 160 * i;
+            if g == 2 {
+                off = 288 * i;
+            }
             i = i + 1;
             if g == 1 {
-                if ep_g1_in(E_PT, a) == 0 {
+                if off + 160 > n {
+                    return 0;
+                }
+                let a1 = inp + off;
+                if ep_g1_in(E_PT, a1) == 0 {
                     return 0;
                 }
                 if g1_is_inf(E_PT) == 0 {
@@ -1379,7 +1396,7 @@ fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
                         ep_err = 4;
                         return 0;
                     }
-                    em_load(a + 128);
+                    em_load(a1 + 128);
                     if em_is_zero(EM_K, 9) == 0 {
                         let ps = EM_PT1 + 3 * np;
                         ct_fp_copy(ps, E_PT);
@@ -1394,7 +1411,11 @@ fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
                     }
                 }
             } else {
-                if ep_g2_in(E_PT, a) == 0 {
+                if off + 288 > n {
+                    return 0;
+                }
+                let a2 = inp + off;
+                if ep_g2_in(E_PT, a2) == 0 {
                     return 0;
                 }
                 if g2_is_inf(E_PT) == 0 {
@@ -1402,7 +1423,7 @@ fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
                         ep_err = 4;
                         return 0;
                     }
-                    em_load(a + 256);
+                    em_load(a2 + 256);
                     if em_is_zero(EM_K, 9) == 0 {
                         let ps = EM_PT2 + 16 * np;
                         ct_fp2_copy(ps, E_PT);
@@ -1434,6 +1455,7 @@ fn em_pip(inp: u64, k: u64, g: u64) -> u64 {
     return 1;
 }
 
+@span(inp, n, out, 128) @pre(n <= 160000000)
 fn ep_g1msm(inp: u64, n: u64, out: u64) -> u64 {
     if n == 0 || n % 160 != 0 {
         ep_err = 1;
@@ -1442,7 +1464,7 @@ fn ep_g1msm(inp: u64, n: u64, out: u64) -> u64 {
     em_setup();
     let k = n / 160;
     if k >= EM_PK1 {
-        if em_pip(inp, k, 1) == 0 {
+        if em_pip(inp, n, k, 1) == 0 {
             return 0;
         }
         ep_g1_out(out, EM_TOT);
@@ -1453,7 +1475,12 @@ fn ep_g1msm(inp: u64, n: u64, out: u64) -> u64 {
     em_top = 0;
     let i = 0;
     while i < k fuel 1000000 {
-        let a = inp + 160 * i;
+        // i < k = n / 160: the off test never fails
+        let off = 160 * i;
+        if off + 160 > n {
+            return 0;
+        }
+        let a = inp + off;
         if ep_g1_in(E_PT, a) == 0 {
             return 0;
         }
@@ -1471,6 +1498,7 @@ fn ep_g1msm(inp: u64, n: u64, out: u64) -> u64 {
     return 128;
 }
 
+@span(inp, n, out, 256) @pre(n <= 288000000)
 fn ep_g2msm(inp: u64, n: u64, out: u64) -> u64 {
     if n == 0 || n % 288 != 0 {
         ep_err = 1;
@@ -1479,7 +1507,7 @@ fn ep_g2msm(inp: u64, n: u64, out: u64) -> u64 {
     em_setup();
     let k = n / 288;
     if k >= EM_PK2 {
-        if em_pip(inp, k, 2) == 0 {
+        if em_pip(inp, n, k, 2) == 0 {
             return 0;
         }
         ep_g2_out(out, EM_TOT);
@@ -1490,7 +1518,12 @@ fn ep_g2msm(inp: u64, n: u64, out: u64) -> u64 {
     em_top = 0;
     let i = 0;
     while i < k fuel 1000000 {
-        let a = inp + 288 * i;
+        // i < k = n / 288: the off test never fails
+        let off = 288 * i;
+        if off + 288 > n {
+            return 0;
+        }
+        let a = inp + off;
         if ep_g2_in(E_PT, a) == 0 {
             return 0;
         }
@@ -1512,7 +1545,7 @@ fn ep_g2msm(inp: u64, n: u64, out: u64) -> u64 {
 // Pairs are checked and collected 4 at a time into PAIR_P / PAIR_Q (the
 // Miller loop's capacity); f accumulates the Miller values, then one final
 // exponentiation. Pairs with an infinity point contribute 1.
-@trusted("reads the n caller bytes at inp (n / 384 pairs) and writes 32 bytes at out")
+@span(inp, n, out, 32) @pre(n <= 384000000)
 fn ep_pairing(inp: u64, n: u64, out: u64) -> u64 {
     if n == 0 || n % 384 != 0 {
         ep_err = 1;
@@ -1523,7 +1556,12 @@ fn ep_pairing(inp: u64, n: u64, out: u64) -> u64 {
     let cnt = 0;
     let i = 0;
     while i < k fuel 1000000 {
-        let a = inp + 384 * i;
+        // i < k = n / 384: the off test never fails
+        let off = 384 * i;
+        if off + 384 > n {
+            return 0;
+        }
+        let a = inp + off;
         if ep_g1_in(E_A, a) == 0 {
             return 0;
         }
@@ -1546,7 +1584,8 @@ fn ep_pairing(inp: u64, n: u64, out: u64) -> u64 {
             ct_fp2_copy(PAIR_Q + 4 * cnt, E_T + 5);
             ct_fp2_copy(PAIR_Q + 4 * cnt + 2, E_T + 7);
             cnt = cnt + 1;
-            if cnt == 4 {
+            // cnt <= 4: >= is ==
+            if cnt >= 4 {
                 miller_multi(E_F2, 4);
                 ct_fp12_mul(E_F, E_F, E_F2);
                 cnt = 0;
@@ -1564,6 +1603,7 @@ fn ep_pairing(inp: u64, n: u64, out: u64) -> u64 {
     return 32;
 }
 
+@span(inp, n, out, 128)
 fn ep_map_g1(inp: u64, n: u64, out: u64) -> u64 {
     if n != 64 {
         ep_err = 1;
@@ -1583,6 +1623,7 @@ fn ep_map_g1(inp: u64, n: u64, out: u64) -> u64 {
     return 128;
 }
 
+@span(inp, n, out, 256)
 fn ep_map_g2(inp: u64, n: u64, out: u64) -> u64 {
     if n != 128 {
         ep_err = 1;
@@ -1611,6 +1652,8 @@ fn ep_map_g2(inp: u64, n: u64, out: u64) -> u64 {
     return 1;
 }
 
+// n <= 160000000 (10^6 G1 MSM pairs, the loops' fuel)
+@span(inp, n, out, 256) @pre(n <= 160000000)
 fn bls2537_call(op: u64, inp: u64, n: u64, out: u64) -> u64 {
     ep_err = 0;
     if op == 11 {
