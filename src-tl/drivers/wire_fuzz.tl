@@ -286,6 +286,51 @@ fn wf_count(tag: u64, i: u64) -> u64 {
     return 0;
 }
 
+// A length field (kind byte, LEB128 n, then four bytes) read the way the
+// length-prefixed decoders read one: cw_uint, then cw_take(n). Returns
+// cw_take's result; cw_err and cw_finish say whether it was rejected.
+fn wf_len_case(n: u64) -> u64 {
+    store8(wf_tmp, 0);
+    let p = cw_put_uint(wf_tmp, 1, n);
+    let k = 0;
+    while k < 4 fuel 4 {
+        store8(wf_tmp + p + k, 7);
+        k = k + 1;
+    }
+    cw_begin(wf_tmp, p + 4);
+    let m = cw_uint(wf_tmp, 64);
+    if m != n || cw_err != 0 {
+        return 2;
+    }
+    return cw_take(m);
+}
+
+// Fixed cases before the random ones: a length that makes cw_pos + n wrap
+// past 2^64 (to below cw_pos, and to inside the buffer) and one a byte past
+// the buffer's end are rejected; the exact length is accepted; a valid vote
+// still decodes afterwards.
+fn wf_lenfields() -> u64 {
+    let wrap1 = 18446744073709551615;
+    let wrap2 = 18446744073709551608;
+    if wf_len_case(wrap1) != 0 || cw_err == 0 || cw_finish() != 0 {
+        wf_fail(0, 101);
+    }
+    if wf_len_case(wrap2) != 0 || cw_err == 0 || cw_finish() != 0 {
+        wf_fail(0, 102);
+    }
+    if wf_len_case(5) != 0 || cw_err == 0 || cw_finish() != 0 {
+        wf_fail(0, 103);
+    }
+    if wf_len_case(4) != 1 || cw_err != 0 || cw_finish() != 1 {
+        wf_fail(0, 104);
+    }
+    let n = cw_encode_vote(wf_enc, 0, 1, 2, 1, wf_gen, 1, wf_sig, wf_sig);
+    if cw_decode_vote(wf_enc, n) != 1 || cw_view != 2 || cw_signer != 1 {
+        wf_fail(0, 105);
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     let cases = wf_arg(1, 100000);
     wf_rng = wf_arg(2, 1592590336);
@@ -295,6 +340,7 @@ fn main() -> u64 {
     wf_sig = arena_alloc(128);
     wf_gen = arena_alloc(64);
     sx_init(0, 4, 0, 0, 0, 0, 100, wf_gen);
+    wf_lenfields();
     let c = 0;
     while c < cases fuel 4294967296 {
         let w = wf_below(3);

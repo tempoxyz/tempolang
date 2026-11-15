@@ -85,12 +85,15 @@ fn cw_uint(buf: u64, bits: u64) -> u64 {
 }
 
 fn cw_take(n: u64) -> u64 {
-    if cw_pos + n > cw_end {
-        cw_err = 1;
-        return 0;
+    let p = cw_pos;
+    // n past the end, or cw_pos + n past 2^64, is a malformed message
+    let x = wadd(p, n);
+    if x >= p && x <= cw_end {
+        cw_pos = x;
+        return 1;
     }
-    cw_pos = cw_pos + n;
-    return 1;
+    cw_err = 1;
+    return 0;
 }
 
 fn cw_read_round(buf: u64) -> u64 {
