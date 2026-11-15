@@ -10,7 +10,9 @@
 // connection goes to an idle worker and none waits behind a busy one or for
 // a hand-over. WebSocket upgrades and requests on the follower's own state
 // (rwp_main_only) go to it over the worker's socket (SCM_RIGHTS) with the
-// bytes read. Workers die with the follower (PR_SET_PDEATHSIG). Raw
+// bytes read. Call, proof and trace answers are shared through memory
+// mapped MAP_SHARED before the first clone (node/rpc_memo.tl; a worker
+// writes the partition of its slot). Workers die with the follower (PR_SET_PDEATHSIG). Raw
 // syscalls: socketpair 53, clone 56, wait4 61, fcntl 72, sendmsg 46,
 // recvmsg 47, epoll_wait 232, epoll_ctl 233, epoll_create1 291, prctl 157,
 // getppid 110. Names rwp_.
@@ -348,6 +350,9 @@ fn rwp_fresh() -> u64 {
     if rwp_ep == 0 {
         // non-blocking: a worker that loses an accept goes back to the set
         syscall6(72, rh_lfd - 1, 4, 2048, 0, 0, 0);
+        // the answers the workers share (node/rpc_memo.tl), mapped before
+        // any clone
+        rjm_init();
         let e = syscall6(291, 0, 0, 0, 0, 0, 0);
         if rh_bad(e) {
             return 1;
@@ -378,6 +383,7 @@ fn rwp_fresh() -> u64 {
         if pid == 0 {
             rwp_wsock = b;
             rwp_ppid = me;
+            rjm_me = s;    // node/rpc_memo.tl: the slot's partition
             rwp_child();
         }
         if rh_bad(pid) {

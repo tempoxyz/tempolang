@@ -1594,6 +1594,23 @@ without (import included). With workers the summary line adds rwp_gens,
 rwp_warm_us, rwp_fork_us and rwp_fork_max_us (per generation: the warm-up,
 the forks, the worst forks).
 
+Shared answers (`node/rpc_memo.tl`): the result bytes of eth_call,
+eth_estimateGas, eth_getProof, eth_createAccessList, debug_traceCall,
+trace_call(Many) and the transaction and block traces are kept in memory the
+follower maps MAP_SHARED before it clones the first workers (the one memory
+they share: CLONE_FILES shares only the file table), so the same request on
+any worker, of any generation alive, copies bytes instead of executing. A result is found again only by its
+exact method and params bytes and a tag: for answers that read the head, the
+follower's input count and stored-block count as the image saw them (one
+generation); for traces that name their transaction or block (no block tag
+word), the reorg count, so they outlive generations. Only successes are kept,
+never a null trace or params naming `pending`. Each worker writes the
+partition of its slot (a slot is reused only once its worker is reaped) (a direct-mapped table and a 32 MiB ring) under a seqlock; a reader
+copies the bytes, then checks the entry and the ring unchanged, else computes
+the answer. `tests/node/rpc` asks each fixture's call, proof and trace
+requests twice with and without it and requires identical bytes (16510
+answers); with workers the summary line adds memo_hits and memo_puts.
+
 eth_getProof (`node/rpc_proof.tl`) answers up to 5000 blocks below the
 head, as rpc.tempo.xyz runs reth (`--rpc.eth-proof-window 5000`; reth's
 default is 0): an older block is error 4444, a later one, an unknown hash
