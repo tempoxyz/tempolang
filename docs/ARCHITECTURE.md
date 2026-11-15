@@ -46,6 +46,7 @@ document until it has them.
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,144 of 53,565 (2.1%, from 567); src-tl 3,912 of 233,380 (1.7%, from 3,335); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | pending | pending | pending |
+| Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 53,755 (2.1%, from 567); src-tl 3,897 of 234,095 (1.7%, from 3,335); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -409,13 +410,23 @@ or their own parameter. Return values carry the least region of their
 `return`s. Forms live only on stable locals (a parameter never assigned,
 a let declared once and never assigned); parameters get none in a
 function on a call cycle, used as a value (call2 targets), or
-`@trusted`. A function with no requirement gains none, so no `@total`
+`@trusted`. A requirement holds only where every call is checked: a
+function some unchecked caller calls (`@trusted`, a `@legacy` file's)
+or nothing in the program calls (an entry point) counts each site it
+proved through a requirement as unproven, and in checked code that is
+error 65 at the first (`rg_close`); a checker soundness fuzzer
+found a checked callee whose `p + 8` was taken as proven while a
+`@trusted` harness passed 2^64 - 1 (`reject_infer_trusted_caller.tl`).
+The contract such a function needs is declared instead (`@span`,
+`@pre`), whose call sites in unchecked callers are their unproven
+sites. A function with no requirement gains none, so no `@total`
 function or checked file changes; the generated code is unchanged (the
 node follower's ELF and the bootstrap fixed point are byte-identical).
 
 `tlc check0` then reports the inference: the greatest set of functions
 whose every trap and raw site is proven, that are not on an unproven
-cycle and call only such functions or `@trusted` ones, as `infer NAME line
+cycle and call only such functions or `@trusted` ones (and, when a site
+rests on a requirement, are called and only by such functions), as `infer NAME line
 L` for each not already marked `@total` and `infer: N functions, L
 lines` (and `region: R raw sites and A additions proven, C call sites
 checked, F functions with requirements`). It also runs the enum passes
@@ -461,8 +472,10 @@ In src-tl/node, 29 byte helpers (copy, zero, compare, big-endian, hex and
 JSON string writers, the DKG address parsers) carry `@span`, and a
 `@pre(n <= F)` where their loop's fuel F bounds the length (a loop over n
 bytes with fuel 64 does trap for n > 64, so that is the honest contract);
-with the closure of their callers that gives node 1,144 of 53,565 function
-lines (2.1%) checked, from 567 (1.1%): about 340 lines from region facts
+with the closure of their callers that gives node 1,119 of 53,755 function
+lines (2.1%) checked (52 of those closure helpers called from `@legacy`
+code declare their sizes, `@span(d, 32)` or `@pre(d <= 15)`, since an
+inferred requirement holds only under checked callers), from 567 (1.1%): about 340 lines from region facts
 alone and the rest from spans. On the follower's sources check0 proves
 715 of 3,230 remaining raw sites and 488 of 3,188 span arguments: most
 callers are `@legacy` code passing computed pointers, so their call sites
@@ -489,6 +502,10 @@ Ratchet: checked >= 1.6% of src-tl function lines.
 | `@trusted` | 937 | 0.4% |
 | legacy, unchecked (`@legacy;` files) | 230,071 | 97.9% |
 | total | 235,087 | |
+| checked (by default or `@total`) | 3,897 | 1.7% |
+| `@trusted` | 608 | 0.3% |
+| legacy, unchecked (`@legacy;` files) | 229,590 | 98.1% |
+| total | 234,095 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
