@@ -330,7 +330,10 @@ fn ce_unary() -> u64 {
 fn ce_expr(min: u64) -> u64 {
     t0_deep();
     let k = ce_unary();
-    while 1 fuel MAX_TOK {
+    // Each operator takes a token, so the tokens bound the loop.
+    let it = 0;
+    while it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
         let lv = gen_binop();
         if lv == 0 || lv < min {
             break;
@@ -338,12 +341,19 @@ fn ce_expr(min: u64) -> u64 {
         if lv <= 3 {
             t0_fail(46);
         }
-        let op = tok_val[tp];
-        tp = tp + 1;
+        let t = tp;
+        if t >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        let op = tok_val[t];
+        tp = t + 1;
         let a = ce_value(k);
         let b = ce_value(ce_expr(lv + 1));
         ce_v = ce_fold(op, a, b);
         k = CE_VAL;
+    }
+    if it >= MAX_TOK {
+        fail_at(1, 0);
     }
     return k;
 }
@@ -480,7 +490,12 @@ fn ty_align(t: u64) -> u64 {
     return 8;
 }
 
+// Every caller's x is a data offset (at most T0_MAX_DATA) and its m an
+// alignment (1 or 8).
 fn round_up(x: u64, m: u64) -> u64 {
+    if m == 0 || m > 8 || x > T0_MAX_DATA {
+        fail_at(1, 0);
+    }
     return (x + m - 1) / m * m;
 }
 
@@ -494,7 +509,10 @@ fn decl_struct() -> u64 {
     }
     let first = n_fd;
     let off = 0;
-    while eat_p(P_RB) == 0 fuel MAX_TOK {
+    // Each field takes a token, so the tokens bound the loop.
+    let it = 0;
+    while it < MAX_TOK && eat_p(P_RB) == 0 fuel MAX_TOK {
+        it = it + 1;
         let f = p_ident();
         want_p(P_COLON);
         let t = p_ty();
@@ -507,6 +525,9 @@ fn decl_struct() -> u64 {
         fd_ty[n_fd] = t;
         fd_off[n_fd] = off;
         n_fd = n_fd + 1;
+        if sz > T0_MAX_DATA {
+            t0_fail(25);
+        }
         off = off + sz;
         if off > T0_MAX_DATA {
             t0_fail(25);
@@ -516,6 +537,9 @@ fn decl_struct() -> u64 {
             break;
         }
     }
+    if it >= MAX_TOK {
+        fail_at(1, 0);
+    }
     let size = round_up(off, 8);
     if size < 8 {
         size = 8;
@@ -523,8 +547,12 @@ fn decl_struct() -> u64 {
     if n_st >= MAX_ST {
         t0_lim(5);
     }
+    let nf = n_fd;
+    if nf < first {
+        fail_at(1, 0);
+    }
     st_first[n_st] = first;
-    st_nf[n_st] = n_fd - first;
+    st_nf[n_st] = nf - first;
     st_size[n_st] = size;
     n_st = n_st + 1;
     if n >= SYM_CAP {
@@ -537,7 +565,11 @@ fn decl_struct() -> u64 {
 fn decl_fn() -> u64 {
     let name = p_ident();
     // A duplicate is reported at its name, not where its body ends.
-    let nline = tok_line[tp - 1];
+    let t0 = tp;
+    if t0 == 0 || t0 > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let nline = tok_line[t0 - 1];
     // Intrinsic names are reserved: a function of that name would silently
     // replace the intrinsic for the whole build (error 19).
     if name >= S_EXIT && name <= S_NW_LAST {
@@ -551,8 +583,9 @@ fn decl_fn() -> u64 {
     fl_tok[n_fl] = tp;
     n_fl = n_fl + 1;
     want_p(P_LP);
+    // Each parameter takes a token, so the tokens bound the loop.
     let np = 0;
-    while eat_p(P_RP) == 0 fuel MAX_TOK {
+    while np < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
         p_ident();
         want_p(P_COLON);
         p_ty();
@@ -562,23 +595,31 @@ fn decl_fn() -> u64 {
             break;
         }
     }
+    if np >= MAX_TOK {
+        fail_at(1, 0);
+    }
     if eat_p(P_ARROW) {
         p_ty();
     }
     // The body, by brace matching; pass 2 parses it.
     want_p(P_LB);
     let depth = 1;
-    while depth > 0 fuel MAX_TOK {
-        if tok_kind[tp] == TK_EOF {
+    let t = tp;
+    // The tokens end at EOF (error 16), so t stays below MAX_TOK.
+    while depth > 0 && t < MAX_TOK fuel MAX_TOK {
+        if tok_kind[t] == TK_EOF {
             t0_fail(16);
         }
-        if tk_is_p(P_LB) {
+        if sf_isp(t, P_LB) {
+            if depth >= MAX_TOK {
+                fail_at(1, 0);
+            }
             depth = depth + 1;
-        } else if tk_is_p(P_RB) {
+        } else if sf_isp(t, P_RB) {
             depth = depth - 1;
-        } else if tok_kind[tp] == TK_IDENT && tok_kind[tp + 1] == TK_P && tok_val[tp + 1] == P_LP {
+        } else if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
             // In a body an identifier before "(" is a call.
-            let s = tok_val[tp];
+            let s = tok_val[t];
             if s == S_ARENA || s == S_MMAP || s == S_ARGC || s == S_ARGV {
                 rt_used = 1;
             }
@@ -586,8 +627,12 @@ fn decl_fn() -> u64 {
                 nw_seen = nw_seen | (1 << (s - S_ARENA_RESERVE));
             }
         }
-        tp = tp + 1;
+        t = t + 1;
     }
+    if depth > 0 {
+        fail_at(1, 0);
+    }
+    tp = t;
     if name >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -613,7 +658,14 @@ fn layout_vars() -> u64 {
                 t0_at_line = vr_line[i];
                 let t = ty_resolve(vr_ty[i]);
                 let sz = ty_size(t);
+                if sz > T0_MAX_DATA {
+                    t0_fail(25);
+                }
                 let addr = round_up(data_size, 8);
+                // A rounded data offset (data_size is at most T0_MAX_DATA).
+                if addr > T0_MAX_DATA + 8 {
+                    fail_at(1, 0);
+                }
                 let end = addr + sz;
                 if end > T0_MAX_DATA {
                     t0_fail(25);
@@ -621,24 +673,33 @@ fn layout_vars() -> u64 {
                 data_size = end;
                 t0_at_line = 0;
                 if init != 0 {
+                    // init is a string token's index + 1.
+                    if init > MAX_TOK {
+                        fail_at(1, 0);
+                    }
                     let s = tok_val[init - 1];
                     let bl = tok_len[init - 1];
                     if bl > sz {
                         t0_fail(26);
                     }
+                    // A string's bytes are in str_pool.
+                    if bl > STR_CAP || s > STR_CAP {
+                        fail_at(1, 0);
+                    }
                     if addr + bl > ELF_DATA_CAP {
                         t0_lim(8);
                     }
-                    elf_data_len = addr;
                     let k = 0;
-                    if bl > STR_CAP {
-                        fail_at(1, 0);
-                    }
                     while k < bl fuel STR_CAP {
-                        elf_data[elf_data_len] = str_pool[s + k];
-                        elf_data_len = elf_data_len + 1;
+                        let e = addr + k;
+                        let q = s + k;
+                        if e >= ELF_DATA_CAP || q >= STR_CAP {
+                            fail_at(1, 0);
+                        }
+                        elf_data[e] = str_pool[q];
                         k = k + 1;
                     }
+                    elf_data_len = addr + bl;
                 }
                 if n >= SYM_CAP {
                     fail_at(1, 0);
@@ -663,6 +724,9 @@ fn layout_vars() -> u64 {
     }
     if rt_used {
         let at = round_up(data_size, 8);
+        if at > T0_MAX_DATA + 8 {
+            fail_at(1, 0);
+        }
         rt_vars = T0_DATA_BASE + at;
         let end = at + 24;
         if rs_used {
@@ -675,6 +739,9 @@ fn layout_vars() -> u64 {
     }
     if cy_used {
         let at = round_up(data_size, 8);
+        if at > T0_MAX_DATA + 8 {
+            fail_at(1, 0);
+        }
         cy_addr = T0_DATA_BASE + at;
         let end = at + 8;
         if end > T0_MAX_DATA {
@@ -699,66 +766,92 @@ fn decls() -> u64 {
     data_size = 8;
     un_scan();
     tp = 0;
-    while tok_kind[tp] != TK_EOF fuel MAX_TOK {
+    // Each item takes a token, so the tokens bound the loop.
+    let it = 0;
+    while it < MAX_TOK && un_tk(tp) != TK_EOF fuel MAX_TOK {
+        it = it + 1;
+        let t = tp;
+        if t >= MAX_TOK {
+            fail_at(1, 0);
+        }
         // unit and sealed items (tl0c/units.tl).
-        if un_item_at(tp) != 0 {
-            tp = tp + un_item_at(tp);
-            continue;
-        }
-        // @attributes before a fn (tl0c/safety.tl), or a module attribute
-        // (tl0c/checked.tl).
-        if sf_attrs() {
-            continue;
-        }
-        // priv: the item is file-private (tl0c/scope.tl renamed it).
-        if scope_priv_at(tp) {
-            tp = tp + 1;
-        }
-        if eat_kw(S_CONST) {
-            let n = p_ident();
-            want_p(P_EQ);
-            let v = ce_value(ce_expr(1));
-            want_p(P_SEMI);
-            if pc_def[n] == 0 {
-                pc_def[n] = 1;
-                pc_val[n] = v;
-                pc_tok[n] = tp;
+        let len = un_item_at(t);
+        if len != 0 {
+            if len > 7 {
+                fail_at(1, 0);
             }
-            if cn_def[n] {
-                t0_fail(20);
-            }
-            cn_def[n] = 1;
-            cn_val[n] = v;
-        } else if eat_kw(S_STRUCT) {
-            decl_struct();
-        } else if eat_kw(S_VAR) {
-            let n = p_ident();
-            let nl = tok_line[tp - 1];
-            sf_attr_var(n);
-            want_p(P_COLON);
-            let t = p_ty();
-            let init = 0;
-            if eat_p(P_EQ) {
-                if tok_kind[tp] != TK_STR {
-                    t0_fail(14);
+            tp = t + len;
+        } else if sf_attrs() == 0 {
+            // (Else sf_attrs took @attributes before a fn, tl0c/safety.tl,
+            // or a module attribute, tl0c/checked.tl.)
+            // priv: the item is file-private (tl0c/scope.tl renamed it).
+            if scope_priv_at(tp) {
+                let t = tp;
+                if t >= MAX_TOK {
+                    fail_at(1, 0);
                 }
-                init = tp + 1;
-                tp = tp + 1;
+                tp = t + 1;
             }
-            want_p(P_SEMI);
-            if n_vr == MAX_VR {
-                t0_lim(9);
+            if eat_kw(S_CONST) {
+                let n = p_ident();
+                if n >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                want_p(P_EQ);
+                let v = ce_value(ce_expr(1));
+                want_p(P_SEMI);
+                if pc_def[n] == 0 {
+                    pc_def[n] = 1;
+                    pc_val[n] = v;
+                    pc_tok[n] = tp;
+                }
+                if cn_def[n] {
+                    t0_fail(20);
+                }
+                cn_def[n] = 1;
+                cn_val[n] = v;
+            } else if eat_kw(S_STRUCT) {
+                decl_struct();
+            } else if eat_kw(S_VAR) {
+                let n = p_ident();
+                let t = tp;
+                if t == 0 || t > MAX_TOK {
+                    fail_at(1, 0);
+                }
+                let nl = tok_line[t - 1];
+                sf_attr_var(n);
+                want_p(P_COLON);
+                let t = p_ty();
+                let init = 0;
+                if eat_p(P_EQ) {
+                    let t = tp;
+                    if t >= MAX_TOK {
+                        fail_at(1, 0);
+                    }
+                    if tok_kind[t] != TK_STR {
+                        t0_fail(14);
+                    }
+                    init = t + 1;
+                    tp = t + 1;
+                }
+                want_p(P_SEMI);
+                if n_vr == MAX_VR {
+                    t0_lim(9);
+                }
+                vr_sym[n_vr] = n;
+                vr_ty[n_vr] = t;
+                vr_init[n_vr] = init;
+                vr_line[n_vr] = nl;
+                n_vr = n_vr + 1;
+            } else if eat_kw(S_FN) {
+                decl_fn();
+            } else {
+                t0_fail(15);
             }
-            vr_sym[n_vr] = n;
-            vr_ty[n_vr] = t;
-            vr_init[n_vr] = init;
-            vr_line[n_vr] = nl;
-            n_vr = n_vr + 1;
-        } else if eat_kw(S_FN) {
-            decl_fn();
-        } else {
-            t0_fail(15);
         }
+    }
+    if un_tk(tp) != TK_EOF {
+        fail_at(1, 0);
     }
     layout_vars();
     if fn_def[S_MAIN] == 0 {
