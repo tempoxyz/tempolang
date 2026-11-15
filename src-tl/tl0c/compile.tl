@@ -75,8 +75,11 @@ fn t0_sym_line(pos: u64, s: u64) -> u64 {
     if pos > 0 {
         a = a + pos - 1;
     }
+    // 16 hex digits: sh is 64, 60, .., 4 at the top of the loop.
     let sh = 64;
-    while sh > 0 fuel 16 {
+    let i = 0;
+    while i < 16 && sh >= 4 fuel 16 {
+        i = i + 1;
         sh = sh - 4;
         let d = (a >> sh) & 15;
         if d < 10 {
@@ -94,9 +97,22 @@ fn t0_sym_line(pos: u64, s: u64) -> u64 {
         put('r');
         put('t');
     } else {
+        // A symbol's spelling is in sym_pool.
+        if s > SYM_CAP {
+            fail_at(1, 0);
+        }
+        let n = sym_len[s - 1];
+        let b = sym_start[s - 1];
+        if n > MAX_SRC || b > POOL_CAP {
+            fail_at(1, 0);
+        }
         let k = 0;
-        while k < sym_len[s - 1] fuel MAX_SRC {
-            put(sym_pool[sym_start[s - 1] + k]);
+        while k < n fuel MAX_SRC {
+            let q = b + k;
+            if q >= POOL_CAP {
+                fail_at(1, 0);
+            }
+            put(sym_pool[q]);
             k = k + 1;
         }
     }

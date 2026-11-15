@@ -127,55 +127,66 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
 // The length in tokens of the item at t if it is "unit NAME;",
 // "unit NAME = A * B;", "sealed NAME;" or "sealed NAME = f;" (at the top
 // level), else 0.
-fn un_item_at(t: u64) -> u64 {
+@total fn un_item_at(t: u64) -> u64 {
     if un_wunit == 0 && un_wseal == 0 {
         return 0;
     }
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
-    if tok_kind[t] != TK_IDENT || tok_kind[t + 1] != TK_IDENT {
+    if un_tk(t) != TK_IDENT || un_tk(t + 1) != TK_IDENT {
         return 0;
     }
-    if tok_val[t] + 1 != un_wunit && tok_val[t] + 1 != un_wseal {
+    let w = un_tv(t);
+    let isu = un_wunit != 0 && w == un_wunit - 1;
+    let iss = un_wseal != 0 && w == un_wseal - 1;
+    if isu == 0 && iss == 0 {
         return 0;
     }
-    if t >= MAX_TOK - 2 {
-        fail_at(1, 0);
-    }
-    if tok_kind[t + 2] == TK_P && tok_val[t + 2] == P_SEMI {
+    if un_tp(t + 2, P_SEMI) {
         return 3;
     }
-    if tok_kind[t + 2] != TK_P || tok_val[t + 2] != P_EQ || tok_kind[t + 3] != TK_IDENT {
+    if un_tp(t + 2, P_EQ) == 0 || un_tk(t + 3) != TK_IDENT {
         return 0;
     }
-    if tok_val[t] + 1 == un_wseal {
-        if t >= MAX_TOK - 4 {
-            fail_at(1, 0);
-        }
-        if tok_kind[t + 4] == TK_P && tok_val[t + 4] == P_SEMI {
+    if iss {
+        if un_tp(t + 4, P_SEMI) {
             return 5;
         }
         return 0;
     }
-    if t >= MAX_TOK - 4 {
-        fail_at(1, 0);
-    }
-    if tok_kind[t + 4] != TK_P || tok_val[t + 4] != P_STAR {
+    if un_tp(t + 4, P_STAR) == 0 {
         return 0;
     }
-    if t >= MAX_TOK - 5 {
-        fail_at(1, 0);
-    }
-    if tok_kind[t + 5] != TK_IDENT || tok_kind[t + 6] != TK_P || tok_val[t + 6] != P_SEMI {
+    if un_tk(t + 5) != TK_IDENT || un_tp(t + 6, P_SEMI) == 0 {
         return 0;
     }
     return 7;
 }
 
+// Token t's kind, value, and whether it is punctuation p (past the
+// tokens: EOF; the scans stop at EOF, so they never look there).
+@total fn un_tk(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        return TK_EOF;
+    }
+    return tok_kind[t];
+}
+
+@total fn un_tv(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        return 0;
+    }
+    return tok_val[t];
+}
+
+@total fn un_tp(t: u64, p: u64) -> u64 {
+    return un_tk(t) == TK_P && un_tv(t) == p;
+}
+
 // Before pass 1: find the unit and sealed items so p_ty knows their names
 // wherever they are used.
-fn un_scan() -> u64 {
+@total fn un_scan() -> u64 {
     let y = S_NW_LAST + 1;
     while y < n_sym fuel SYM_CAP {
         if un_word(y, 0, 4) {
@@ -190,41 +201,68 @@ fn un_scan() -> u64 {
     }
     let d = 0;
     let t = 0;
-    while tok_kind[t] != TK_EOF fuel MAX_TOK {
-        if tok_kind[t] == TK_P && tok_val[t] == P_LB {
-            d = d + 1;
-        } else if tok_kind[t] == TK_P && tok_val[t] == P_RB && d > 0 {
-            d = d - 1;
-        } else if d == 0 && un_item_at(t) != 0 {
-            let len = un_item_at(t);
-            let n = tok_val[t + 1];
-            if n <= S_NW_LAST || un_kind[n] != 0 {
-                fail_at(114, tok_line[t]);
-            }
-            if n >= SYM_CAP {
+    let skip = 0;
+    while t < MAX_TOK && tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if skip != 0 {
+            skip = skip - 1;
+        } else if un_tp(t, P_LB) {
+            if d >= MAX_TOK {
                 fail_at(1, 0);
             }
-            un_kind[n] = 1;
-            if tok_val[t] + 1 == un_wseal {
-                un_kind[n] = 2;
-                if len == 5 {
-                    un_mint[n] = tok_val[t + 3] + 1;
+            d = d + 1;
+        } else if un_tp(t, P_RB) && d > 0 {
+            d = d - 1;
+        } else if d == 0 {
+            let len = un_item_at(t);
+            if len > 0 {
+                let n = un_tv(t + 1);
+                if n >= SYM_CAP {
+                    fail_at(1, 0);
                 }
-            }
-            un_dtok[n] = t;
-            un_any = 1;
-            un_ndecl = un_ndecl + 1;
-            un_nseal = un_nseal + (un_kind[n] == 2);
-            if len == 7 {
-                if un_npr == UN_PR {
-                    t0_lim(19);
+                if n <= S_NW_LAST || un_kind[n] != 0 {
+                    fail_at(114, tok_line[t]);
                 }
-                un_px[un_npr] = n + 1;
-                un_py[un_npr] = tok_val[t + 3] + 1;
-                un_pz[un_npr] = tok_val[t + 5] + 1;
-                un_npr = un_npr + 1;
+                un_kind[n] = 1;
+                let ws = un_wseal;
+                if ws != 0 && un_tv(t) == ws - 1 {
+                    un_kind[n] = 2;
+                    if len == 5 {
+                        let m = un_tv(t + 3);
+                        if m >= SYM_CAP {
+                            fail_at(1, 0);
+                        }
+                        un_mint[n] = m + 1;
+                    }
+                }
+                un_dtok[n] = t;
+                un_any = 1;
+                // Each declares a new symbol (else 114 above).
+                let nd = un_ndecl;
+                let ns = un_nseal;
+                if nd >= SYM_CAP || ns >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                un_ndecl = nd + 1;
+                if un_kind[n] == 2 {
+                    un_nseal = ns + 1;
+                }
+                if len == 7 {
+                    let k = un_npr;
+                    if k >= UN_PR {
+                        t0_lim(19);
+                    }
+                    let a = un_tv(t + 3);
+                    let b = un_tv(t + 5);
+                    if a >= SYM_CAP || b >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
+                    un_px[k] = n + 1;
+                    un_py[k] = a + 1;
+                    un_pz[k] = b + 1;
+                    un_npr = k + 1;
+                }
+                skip = len - 1;
             }
-            t = t + len - 1;
         }
         t = t + 1;
     }
@@ -242,46 +280,66 @@ fn un_scan() -> u64 {
 
 // The unit a type at tp names (a scalar one), skipping the type: 0 for
 // u64, u8, arrays and structs.
-fn un_ty() -> u64 {
-    if tk_is_p(P_LS) {
+@total fn un_ty() -> u64 {
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if un_tp(t, P_LS) {
         let d = 0;
-        while 1 fuel MAX_TOK {
-            if tk_is_p(P_LS) {
+        while t < MAX_TOK fuel MAX_TOK {
+            if un_tp(t, P_LS) {
+                if d >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 d = d + 1;
-            } else if tk_is_p(P_RS) {
+            } else if un_tp(t, P_RS) {
+                if d == 0 {
+                    fail_at(1, 0);
+                }
                 d = d - 1;
                 if d == 0 {
-                    tp = tp + 1;
+                    tp = t + 1;
                     return 0;
                 }
             }
-            tp = tp + 1;
+            t = t + 1;
         }
+        fail_at(1, 0);
+        return 0;
     }
-    let n = tok_val[tp];
-    tp = tp + 1;
-    if tok_kind[tp - 1] == TK_IDENT && un_kind[n] != 0 {
+    let n = tok_val[t];
+    tp = t + 1;
+    if tok_kind[t] == TK_IDENT && n < SYM_CAP && un_kind[n] != 0 {
         return n + 1;
     }
     return 0;
 }
 
 // The unit of the elements of an array type at token t ("[" Unit ";" ...).
-fn un_elem_at(t: u64) -> u64 {
+@total fn un_elem_at(t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
-    if tok_kind[t] == TK_P && tok_val[t] == P_LS && tok_kind[t + 1] == TK_IDENT && un_kind[tok_val[t + 1]] != 0 {
-        if t >= MAX_TOK - 1 {
-            fail_at(1, 0);
-        }
-        return tok_val[t + 1] + 1;
+    let n = un_tv(t + 1);
+    if un_tp(t, P_LS) && un_tk(t + 1) == TK_IDENT && n < SYM_CAP && un_kind[n] != 0 {
+        return n + 1;
     }
     return 0;
 }
 
+// Count one more annotation.
+@total fn un_ann(c: u64) -> u64 {
+    let n = un_nann;
+    if n >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    un_nann = n + (c != 0);
+    return 0;
+}
+
 // Signatures' and global vars' units.
-fn un_sigs() -> u64 {
+@total fn un_sigs() -> u64 {
     let i = 0;
     while i < n_fl fuel MAX_FN {
         let s = fl_sym[i];
@@ -292,44 +350,57 @@ fn un_sigs() -> u64 {
         }
         un_isfn[s] = 1;
         un_pb[s] = un_npu;
-        while eat_p(P_RP) == 0 fuel MAX_TOK {
+        // Each parameter takes a token, so the tokens bound the loop.
+        let k = 0;
+        while k < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
+            k = k + 1;
             p_ident();
             want_p(P_COLON);
             let u = un_ty();
-            if un_npu >= UN_PU {
+            let np = un_npu;
+            if np >= UN_PU {
                 t0_lim(20);
             }
-            un_pu[un_npu] = u;
-            un_nann = un_nann + (un_pu[un_npu] != 0);
-            un_npu = un_npu + 1;
+            un_pu[np] = u;
+            un_ann(u);
+            un_npu = np + 1;
             if eat_p(P_COMMA) == 0 {
                 want_p(P_RP);
                 break;
             }
         }
+        if k >= MAX_TOK {
+            fail_at(1, 0);
+        }
         un_ret[s] = 0;
         if eat_p(P_ARROW) {
-            un_ret[s] = un_ty();
-            un_nann = un_nann + (un_ret[s] != 0);
+            let u = un_ty();
+            un_ret[s] = u;
+            un_ann(u);
         }
         i = i + 1;
     }
     let d = 0;
     let t = 0;
-    while tok_kind[t] != TK_EOF fuel MAX_TOK {
-        if tok_kind[t] == TK_P && tok_val[t] == P_LB {
+    while t < MAX_TOK && tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if un_tp(t, P_LB) {
+            if d >= MAX_TOK {
+                fail_at(1, 0);
+            }
             d = d + 1;
-        } else if tok_kind[t] == TK_P && tok_val[t] == P_RB && d > 0 {
+        } else if un_tp(t, P_RB) && d > 0 {
             d = d - 1;
         } else if d == 0 && tok_kind[t] == TK_IDENT && tok_val[t] == S_VAR {
-            let n = tok_val[t + 1];
+            let n = un_tv(t + 1);
             tp = t + 3;
             if n >= SYM_CAP {
                 fail_at(1, 0);
             }
-            un_gve[n] = un_elem_at(tp);
-            un_gv[n] = un_ty();
-            un_nann = un_nann + (un_gv[n] != 0 || un_gve[n] != 0);
+            let e = un_elem_at(tp);
+            let g = un_ty();
+            un_gve[n] = e;
+            un_gv[n] = g;
+            un_ann(g != 0 || e != 0);
         }
         t = t + 1;
     }
@@ -337,26 +408,40 @@ fn un_sigs() -> u64 {
 }
 
 // A value of unit src goes where unit dst is expected (else error code).
-fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
+@total fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
     if dst == 0 && src == 0 {
         return 0;
     }
-    un_sites = un_sites + 1;
+    let ns = un_sites;
+    let nc = un_csites;
+    if ns >= T0_U64_MAX || nc >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    un_sites = ns + 1;
     if un_inck {
-        un_csites = un_csites + 1;
+        un_csites = nc + 1;
     }
     if dst == src || dst == 0 {
         return 0;
     }
     if src == 0 {
-        if un_kind[dst - 1] == 1 {
+        // A unit is a symbol + 1.
+        if dst > SYM_CAP {
+            fail_at(1, 0);
+        }
+        let u = dst - 1;
+        if un_kind[u] == 1 {
             return 0;
         }
-        let m = un_mint[dst - 1];
-        if m != 0 && m == un_cfn + 1 {
+        let m = un_mint[u];
+        let f = un_cfn;
+        if f >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if m != 0 && m == f + 1 {
             return 0;
         }
-        if m == 0 && un_file_of(un_dtok[dst - 1]) == un_cf {
+        if m == 0 && un_file_of(un_dtok[u]) == un_cf {
             return 0;
         }
         un_fail(115, line);
@@ -453,24 +538,38 @@ fn un_into(dst: u64, src: u64, code: u64, line: u64) -> u64 {
 fn un_expr(min: u64) -> u64 {
     t0_deep();
     let s0 = tp;
+    if s0 >= MAX_TOK {
+        fail_at(1, 0);
+    }
     let u = un_unary();
-    while 1 fuel MAX_TOK {
+    // Each operator takes a token, so the tokens bound the loop.
+    let it = 0;
+    while it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
         let lv = gen_binop();
         if lv == 0 || lv < min {
             break;
         }
-        let op = tok_val[tp];
-        let line = tok_line[tp];
-        tp = tp + 1;
+        let t = tp;
+        if t >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        let op = tok_val[t];
+        let line = tok_line[t];
+        tp = t + 1;
         let v = un_expr(lv + 1);
         u = un_binop(op, u, v, line);
     }
+    if it >= MAX_TOK {
+        fail_at(1, 0);
+    }
     un_rname = 0;
     if tp == s0 + 1 && tok_kind[s0] == TK_IDENT {
-        if s0 >= MAX_TOK {
+        let n = tok_val[s0];
+        if n >= SYM_CAP {
             fail_at(1, 0);
         }
-        un_rname = tok_val[s0] + 1;
+        un_rname = n + 1;
     }
     return u;
 }
@@ -483,29 +582,33 @@ fn un_unary() -> u64 {
     }
     let u = 0;
     let b = SYM_CAP;
-    if tok_kind[tp] == TK_NUM || tok_kind[tp] == TK_STR {
-        tp = tp + 1;
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_NUM || tok_kind[t] == TK_STR {
+        tp = t + 1;
     } else if eat_p(P_LP) {
         u = un_expr(1);
         want_p(P_RP);
     } else {
         let n = p_ident();
+        if n >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if eat_p(P_LP) {
             u = un_call(n);
         } else if un_isl[n] {
-            if n >= SYM_CAP {
-                fail_at(1, 0);
-            }
             u = un_lu[n];
         } else {
-            if n >= SYM_CAP {
-                fail_at(1, 0);
-            }
             u = un_gv[n];
             b = n;
         }
     }
-    while 1 fuel MAX_TOK {
+    // Each suffix takes a token, so the tokens bound the loop.
+    let it = 0;
+    while it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
         if eat_p(P_LS) {
             un_expr(1);
             want_p(P_RS);
@@ -522,24 +625,41 @@ fn un_unary() -> u64 {
             return u;
         }
     }
+    fail_at(1, 0);
     return u;
 }
 
 // A call after "(": each argument against its parameter's unit.
 fn un_call(n: u64) -> u64 {
-    let line = tok_line[tp - 1];
+    let t = tp;
+    if t == 0 || t > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let line = tok_line[t - 1];
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
     let user = un_isfn[n] != 0 && (n < S_EXIT || n > S_NW_LAST);
+    // Each argument takes a token, so the tokens bound the loop.
     let k = 0;
-    while eat_p(P_RP) == 0 fuel MAX_TOK {
+    while k < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
         let a = un_expr(1);
         if user && k < fn_np[n] {
-            let d = un_pu[un_pb[n] + k];
+            let q = un_pb[n] + k;
+            if q >= UN_PU {
+                fail_at(1, 0);
+            }
+            let d = un_pu[q];
             un_into(d, a, 112, line);
-            if un_sealed(d) && un_mint[d - 1] != un_cfn + 1 && (un_rname == 0 || un_chk[un_rname - 1] == 0) {
-                un_fail(116, line);
+            if un_sealed(d) {
+                let f = un_cfn;
+                let r = un_rname;
+                if d == 0 || d > SYM_CAP || f >= SYM_CAP || r > SYM_CAP {
+                    fail_at(1, 0);
+                }
+                if un_mint[d - 1] != f + 1 && (r == 0 || un_chk[r - 1] == 0) {
+                    un_fail(116, line);
+                }
             }
         }
         k = k + 1;
@@ -547,6 +667,9 @@ fn un_call(n: u64) -> u64 {
             want_p(P_RP);
             break;
         }
+    }
+    if k >= MAX_TOK {
+        fail_at(1, 0);
     }
     if user {
         return un_ret[n];
@@ -607,7 +730,11 @@ fn un_set_chk(n: u64, c: u64) -> u64 {
 }
 
 fn un_stmt() -> u64 {
-    let line = tok_line[tp];
+    let t = tp;
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let line = tok_line[t];
     un_lastx = 0;
     if eat_kw(S_LET) {
         let n = p_ident();
@@ -621,7 +748,7 @@ fn un_stmt() -> u64 {
         let u = un_expr(1);
         want_p(P_SEMI);
         if has {
-            un_nann = un_nann + (d != 0);
+            un_ann(d);
             un_into(d, u, 110, line);
             u = d;
         }
@@ -636,7 +763,11 @@ fn un_stmt() -> u64 {
     if eat_kw(S_WHILE) {
         un_expr(1);
         want_kw(S_FUEL);
-        tp = tp + 1;
+        let f = tp;
+        if f >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        tp = f + 1;
         un_block();
         un_lastx = 0;
         return 0;
@@ -645,7 +776,11 @@ fn un_stmt() -> u64 {
         if eat_p(P_SEMI) == 0 {
             let u = un_expr(1);
             want_p(P_SEMI);
-            un_into(un_ret[un_cfn], u, 113, line);
+            let f = un_cfn;
+            if f >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            un_into(un_ret[f], u, 113, line);
         }
         un_lastx = 1;
         return 0;
@@ -658,6 +793,9 @@ fn un_stmt() -> u64 {
     let l = un_expr(1);
     if eat_p(P_EQ) {
         let x = un_rname;
+        if x > SYM_CAP {
+            fail_at(1, 0);
+        }
         let u = un_expr(1);
         un_into(l, u, 110, line);
         if x != 0 && un_chk[x - 1] != 0 {
@@ -673,9 +811,15 @@ fn un_block() -> u64 {
     let m = un_nlog;
     want_p(P_LB);
     let lx = 0;
-    while eat_p(P_RB) == 0 fuel MAX_TOK {
+    // Each statement takes a token, so the tokens bound the loop.
+    let k = 0;
+    while k < MAX_TOK && eat_p(P_RB) == 0 fuel MAX_TOK {
+        k = k + 1;
         un_stmt();
         lx = un_lastx;
+    }
+    if k >= MAX_TOK {
+        fail_at(1, 0);
     }
     un_undo(m);
     un_lastx = lx;
@@ -746,19 +890,26 @@ fn un_func(i: u64) -> u64 {
     tp = fl_tok[i];
     want_p(P_LP);
     let k = 0;
-    while eat_p(P_RP) == 0 fuel MAX_TOK {
+    while k < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
         let p = p_ident();
         want_p(P_COLON);
         un_ty();
         if s >= SYM_CAP {
             fail_at(1, 0);
         }
-        un_bind(p, un_pu[un_pb[s] + k]);
+        let q = un_pb[s] + k;
+        if q >= UN_PU {
+            fail_at(1, 0);
+        }
+        un_bind(p, un_pu[q]);
         k = k + 1;
         if eat_p(P_COMMA) == 0 {
             want_p(P_RP);
             break;
         }
+    }
+    if k >= MAX_TOK {
+        fail_at(1, 0);
     }
     if eat_p(P_ARROW) {
         un_ty();

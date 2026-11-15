@@ -100,6 +100,10 @@ var priv_text: [u8; 8] = "priv";
 
 // File f is tokens s..e: give its priv names their own symbols.
 fn scope_file(f: u64, s: u64, e: u64) -> u64 {
+    // t0_scope passes a file index and a range of the tokens.
+    if f > MAX_FILES || e > MAX_TOK {
+        fail_at(1, 0);
+    }
     // Collect the priv items' names: at brace depth 0, priv, an item word,
     // then the name.
     let depth = 0;
@@ -108,25 +112,33 @@ fn scope_file(f: u64, s: u64, e: u64) -> u64 {
     while t < e fuel MAX_TOK {
         if tok_kind[t] == TK_P {
             if tok_val[t] == P_LB {
+                if depth >= MAX_TOK {
+                    fail_at(1, 0);
+                }
                 depth = depth + 1;
             } else if tok_val[t] == P_RB && depth > 0 {
                 depth = depth - 1;
             }
-        } else if depth == 0 && scope_priv_at(t) && t + 2 < e && tok_kind[t + 2] == TK_IDENT {
-            let y = tok_val[t + 2];
+        } else if depth == 0 && scope_priv_at(t) && t + 2 < e && un_tk(t + 2) == TK_IDENT {
+            let y = un_tv(t + 2);
             if y == S_MAIN {
                 fail_at(17, tok_line[t]);
             }
-            if y >= S_EXIT && y <= S_NW_LAST && tok_val[t + 1] == S_FN {
+            if y >= S_EXIT && y <= S_NW_LAST && un_tv(t + 1) == S_FN {
                 fail_at(19, tok_line[t]);
             }
+            // An identifier's value is a symbol.
+            if y >= SYM_CAP {
+                fail_at(1, 0);
+            }
             if y > S_CONTINUE && sc_file[y] != f + 1 {
-                if y >= SYM_CAP {
+                sc_file[y] = f + 1;
+                let ny = scope_new_sym();
+                if ny >= SYM_CAP || n >= MAX_TOK {
                     fail_at(1, 0);
                 }
-                sc_file[y] = f + 1;
-                sc_new[y] = scope_new_sym();
-                sf_orig[sc_new[y]] = y + 1;
+                sc_new[y] = ny;
+                sf_orig[ny] = y + 1;
                 n = n + 1;
             }
         }
@@ -145,16 +157,23 @@ fn scope_file(f: u64, s: u64, e: u64) -> u64 {
             in_struct = 1;
         } else if k == TK_P && tok_val[t] == P_RB && in_struct {
             in_struct = 0;
-        } else if k == TK_IDENT && sc_file[tok_val[t]] == f + 1 {
-            let field = 0;
-            if t > s && tok_kind[t - 1] == TK_P && (tok_val[t - 1] == P_DOT || tok_val[t - 1] == P_AT) {
-                field = 1;
+        } else if k == TK_IDENT {
+            // An identifier's value is a symbol.
+            let y = tok_val[t];
+            if y >= SYM_CAP {
+                fail_at(1, 0);
             }
-            if in_struct && t > s && tok_kind[t - 1] == TK_P && (tok_val[t - 1] == P_LB || tok_val[t - 1] == P_COMMA) && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_COLON {
-                field = 1;
-            }
-            if field == 0 {
-                tok_val[t] = sc_new[tok_val[t]];
+            if sc_file[y] == f + 1 {
+                let field = 0;
+                if t > s && (un_tp(t - 1, P_DOT) || un_tp(t - 1, P_AT)) {
+                    field = 1;
+                }
+                if in_struct && t > s && (un_tp(t - 1, P_LB) || un_tp(t - 1, P_COMMA)) && un_tp(t + 1, P_COLON) {
+                    field = 1;
+                }
+                if field == 0 {
+                    tok_val[t] = sc_new[y];
+                }
             }
         }
         t = t + 1;
@@ -181,4 +200,3 @@ fn t0_scope() -> u64 {
     }
     return 0;
 }
-@legacy;

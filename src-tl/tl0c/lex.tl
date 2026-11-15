@@ -264,6 +264,10 @@ var lim_tail: [u8; 32] = " than tl0c holds\n";
 
 // The symbol of the bytes s..e (of the source, kw_text or en_nbuf), interned.
 fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
+    // All three texts lie within MAX_SRC bytes (lx_byte).
+    if s > e || e > MAX_SRC {
+        fail_at(1, 0);
+    }
     let h = 14695981039346656037;
     let i = s;
     while i < e fuel MAX_SRC {
@@ -272,13 +276,28 @@ fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
     }
     let n = e - s;
     let idx = h & (SYM_HCAP - 1);
-    while idx < SYM_HCAP && sym_slot[idx] != 0 fuel SYM_HCAP {
-        let y = sym_slot[idx] - 1;
+    // At most SYM_CAP slots are taken, so a free one is in reach.
+    let probe = 0;
+    while probe < SYM_HCAP && sym_slot[idx] != 0 fuel SYM_HCAP {
+        probe = probe + 1;
+        let sl = sym_slot[idx];
+        if sl == 0 || sl > SYM_CAP {
+            fail_at(1, 0);
+        }
+        let y = sl - 1;
         if sym_len[y] == n {
+            let st = sym_start[y];
+            if st > POOL_CAP {
+                fail_at(1, 0);
+            }
             let k = 0;
             let same = 1;
             while k < n fuel MAX_SRC {
-                if sym_pool[sym_start[y] + k] != lx_byte(which, s + k) {
+                let q = st + k;
+                if q >= POOL_CAP {
+                    fail_at(1, 0);
+                }
+                if sym_pool[q] != lx_byte(which, s + k) {
                     same = 0;
                     break;
                 }
@@ -290,8 +309,14 @@ fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
         }
         idx = (idx + 1) & (SYM_HCAP - 1);
     }
+    if probe >= SYM_HCAP {
+        fail_at(1, 0);
+    }
     if n_sym == SYM_CAP || n_pool + n > POOL_CAP {
         fail_lim(1, 0);
+    }
+    if idx >= SYM_HCAP {
+        fail_at(1, 0);
     }
     let y = n_sym;
     sym_start[y] = n_pool;
@@ -315,9 +340,12 @@ fn sym_intern(which: u64, s: u64, e: u64) -> u64 {
 }
 
 // Intern kw_text's words, so the S_* constants are their symbols.
-fn lx_init() -> u64 {
+@total fn lx_init() -> u64 {
     let i = 0;
-    while i < 512 && kw_text[i] != 0 fuel 512 {
+    // Each word takes a byte at least, so w <= i.
+    let w = 0;
+    while w < 512 && i < 512 && kw_text[i] != 0 fuel 512 {
+        w = w + 1;
         let s = i;
         while i < 512 && kw_text[i] != ' ' fuel 512 {
             i = i + 1;
@@ -414,6 +442,10 @@ fn lx_push(kind: u64, val: u64, n: u64, line: u64) -> u64 {
 // The number src[s..e]: underscores dropped, then 0x hex or decimal, as
 // stage0 parses it (an overflow or a stray letter is an error).
 fn lx_number(s: u64, e: u64, line: u64) -> u64 {
+    // A token of src.
+    if s > e || e > MAX_SRC {
+        fail_at(1, 0);
+    }
     let p0 = e;
     let p1 = e;
     let i = s;
@@ -430,6 +462,10 @@ fn lx_number(s: u64, e: u64, line: u64) -> u64 {
     }
     let base = 10;
     let j = s;
+    if p1 < e && p0 >= MAX_SRC {
+        // p0 < p1 once p1 is set.
+        fail_at(1, 0);
+    }
     if p1 < e && src[p0] == '0' && src[p1] == 'x' {
         base = 16;
         j = p1 + 1;
@@ -447,6 +483,9 @@ fn lx_number(s: u64, e: u64, line: u64) -> u64 {
                 fail_at(2, line);
             }
             v = v * base + d;
+            if nd >= MAX_SRC {
+                fail_at(1, 0);
+            }
             nd = nd + 1;
         }
         j = j + 1;
@@ -565,10 +604,24 @@ fn lx_number(s: u64, e: u64, line: u64) -> u64 {
 fn t0_lex() -> u64 {
     let i = 0;
     let line = 1;
-    while 1 fuel MAX_SRC {
-        while i < len fuel MAX_SRC {
+    // src holds the source.
+    let n = len;
+    if n > MAX_SRC {
+        fail_at(1, 0);
+    }
+    // Each token takes a byte, and lx_push stops at MAX_TOK tokens.
+    let it = 0;
+    while it < MAX_SRC fuel MAX_SRC {
+        it = it + 1;
+        // Each step takes a byte at least, so w stays below n.
+        let w = 0;
+        while w < MAX_SRC && i < n fuel MAX_SRC {
+            w = w + 1;
             let c = src[i];
             if c == '\n' {
+                if line > MAX_SRC {
+                    fail_at(1, 0);
+                }
                 line = line + 1;
                 i = i + 1;
             } else if c == ' ' || c == '\t' || c == '\r' {
@@ -579,26 +632,26 @@ fn t0_lex() -> u64 {
                 scope_file_break();
                 i = i + 1;
             } else if c == '/' && lx_get(i + 1) == '/' {
-                while i < len && src[i] != '\n' fuel MAX_SRC {
+                while i < n && src[i] != '\n' fuel MAX_SRC {
                     i = i + 1;
                 }
             } else {
                 break;
             }
         }
-        if i >= len {
+        if i >= n {
             lx_push(TK_EOF, 0, 0, line);
             return 0;
         }
         let c = src[i];
         let start = i;
         if t0_is_alpha(c) || c == '_' {
-            while i < len && t0_is_word(src[i]) fuel MAX_SRC {
+            while i < n && t0_is_word(src[i]) fuel MAX_SRC {
                 i = i + 1;
             }
             lx_push(TK_IDENT, sym_intern(0, start, i), 0, line);
         } else if t0_is_digit(c) {
-            while i < len && t0_is_word(src[i]) fuel MAX_SRC {
+            while i < n && t0_is_word(src[i]) fuel MAX_SRC {
                 i = i + 1;
             }
             lx_push(TK_NUM, lx_number(start, i, line), 0, line);
@@ -618,12 +671,21 @@ fn t0_lex() -> u64 {
         } else if c == '"' {
             i = i + 1;
             let s0 = n_str;
-            while 1 fuel MAX_SRC {
+            // Each byte of the string takes a step.
+            let k = 0;
+            let done = 0;
+            while k < MAX_SRC fuel MAX_SRC {
+                k = k + 1;
                 let b = lx_get(i);
                 if b == 256 || b == '\n' {
                     fail_at(5, line);
                 }
+                // b is src[i], so i < n.
+                if i >= MAX_SRC {
+                    fail_at(1, 0);
+                }
                 if b == '"' {
+                    done = 1;
                     break;
                 }
                 if b == '\\' {
@@ -638,8 +700,15 @@ fn t0_lex() -> u64 {
                     i = i + 1;
                 }
             }
+            if done == 0 || i >= MAX_SRC {
+                fail_at(1, 0);
+            }
             i = i + 1;
-            lx_push(TK_STR, s0, n_str - s0, line);
+            let ns = n_str;
+            if ns < s0 {
+                fail_at(1, 0);
+            }
+            lx_push(TK_STR, s0, ns - s0, line);
         } else {
             let p = lx_punct2(c, lx_get(i + 1));
             if p != P_NONE {
@@ -654,6 +723,7 @@ fn t0_lex() -> u64 {
             lx_push(TK_P, p, 0, line);
         }
     }
+    fail_at(1, 0);
     return 0;
 }
 @legacy;
