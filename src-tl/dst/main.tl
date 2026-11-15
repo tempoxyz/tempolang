@@ -1136,6 +1136,9 @@ fn put_w(s: u64, e: u64) -> u64 {
 // after argv[ab] (dst/stdin.tl reads all three from stdin, tlc dst makes
 // the listing and code with gen.tl).
 fn dst_main(z1: u64, z2: u64, total: u64, ab: u64) -> u64 {
+    if z1 > MAX_SRC {
+        fail(K_LIMIT, 0);
+    }
     len = z1;
     if lex() != 0 {
         fail(K_SYNTAX, lex_line);
