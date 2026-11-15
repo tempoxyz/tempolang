@@ -471,6 +471,11 @@ fn rv_sub(a: u64, b: u64) -> u64 {
     return p;
 }
 
+// Byte i of a NUL-terminated string whose first i bytes are not NUL.
+@trusted("p is a NUL-terminated string and its first i bytes are not NUL (the caller scanned them), so byte i is mapped") fn rv_cs8(p: u64, i: u64) -> u64 {
+    return mem_ld8(p, i + 1, i);
+}
+
 @span(a, 32, b, 32) fn rv_eq(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
@@ -962,8 +967,7 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
 fn rv_open(path: u64) -> u64 {
     let n = 0;
     while n < 4096 fuel 4096 {
-        let k = n + 1;
-        if mem_ld8(rv_cs(path, k), k, n) == 0 {
+        if rv_cs8(path, n) == 0 {
             break;
         }
         n = n + 1;
@@ -1863,7 +1867,8 @@ fn rv_resp_hdr(len: u64) -> u64 {
     // the record lands so that its block is at rv_tx + at; header and
     // certificate before it are overwritten once checked
     let ro = RV_HEAD + at - BS_HDR - cl;
-    if rv_bs_read(e, rv_txbg() + ro, RV_TXBN - ro) == 0 {
+    let rn = RV_TXBN - ro;
+    if rv_bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 0 {
         return 0;
     }
     let k = rv_resp_hdr(pl + bl);
@@ -1912,7 +1917,8 @@ fn rv_answer(m: u64) -> u64 {
             }
             let at = 9 + vl;
             let ro = RV_HEAD + at - BS_HDR;
-            if rv_bs_read(e, rv_txbg() + ro, RV_TXBN - ro) == 1 {
+            let rn = RV_TXBN - ro;
+            if rv_bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 1 {
                 let h = rv_resp_hdr(len);
                 if h > 74 {
                     rt_fatal(70);
