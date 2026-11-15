@@ -39,7 +39,7 @@ var gd_hasv: u64;
 var gd_recv: u64;        // 32, the receipt's receiver after resolve_recipient
 var gd_reason: u64;
 
-fn gd_init() -> u64 {
+@once fn gd_init() -> u64 {
     if gd_inited == 1 {
         return 0;
     }

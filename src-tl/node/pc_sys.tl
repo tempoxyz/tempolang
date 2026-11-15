@@ -1296,7 +1296,7 @@ fn np_p256_addr(xy: u64, out20: u64) -> u64 {
 // np_sv_delegate.
 var np_sv_b: u64;
 
-fn np_sv_keychain(acct20: u64, hash32: u64, sig: u64, len: u64, admin: u64) -> u64 {
+@once fn np_sv_keychain(acct20: u64, hash32: u64, sig: u64, len: u64, admin: u64) -> u64 {
     if np_sv_b == 0 {
         np_sv_b = arena_alloc(192);
     }
@@ -1834,7 +1834,7 @@ var tf_t_created: u64;
 var tf_t_role: u64;
 var tf_a: u64;           // factory address
 
-fn tf_init() -> u64 {
+@once fn tf_init() -> u64 {
     if tf_inited == 1 {
         return 0;
     }
