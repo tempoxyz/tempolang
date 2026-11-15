@@ -347,6 +347,29 @@ checked file calling a `@legacy` one), `reject_trusted_noreason.tl` and
 `reject_legacy_item.tl` (60), and `ok_default_index.tl`, `ok_trusted.tl`,
 `ok_module_trusted.tl` pin the rest.
 
+Inference (`src-tl/tl0c/infer.tl`) supplies facts nobody wrote. tl0 has
+no function values, so every caller of a function is known: before the
+walks, a quiet prepass runs the interval prover over every function in
+reverse postorder (callers first) and joins each call's argument intervals
+per parameter, and every store's bound per var. A function off every cycle,
+called at least once and carrying no attribute (a written contract must hold
+for any caller) then starts with each parameter in that join, as if it had
+the `@pre`; a var without `@range` whose every store is bounded and whose
+address never reaches a call loads in that bound. After its walk, a function
+in a `@legacy;` file with every trap site proven, no raw sites, off every
+cycle and calling only checked functions is inferred checked, and checked
+code may call it without 66. It changes no code (the checks run after code
+generation: the follower and validator ELFs are byte-identical). `tlc
+infer0` prints each function's state (C checked, T trusted, I inferred, U
+unchecked) and the totals. On the follower build it cuts unproven trap sites
+from 21,637 to 15,748 and infers 205 functions (6,762 lines) checked; node/
+function lines checked go from 1.0% to 1.7% there. What blocks the rest is
+raw memory: load8/store8/load64/store64 on arena pointers (4,025 raw sites)
+need typed regions or `@trusted` accessors, which intervals cannot prove.
+The meter still counts files lexically, so inferred functions are not in its
+share yet. `check0` now runs the enum passes too, so it reads programs with
+enums (the node).
+
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file
 under src-tl/ but src-tl/tests/ and src-tl/bench*/. CI's core job runs it
@@ -1498,25 +1521,38 @@ of capture. On the shared hosted Hand the follower trailed by 5 blocks
 (median; p95 8) and 2.8 s (p95 4.4 s), importing a block in 62 us (median;
 p95 1 ms).
 
-Read workers (`node/rpc_workers.tl`): `H <port> <ring> <code> <k>` forks k
-worker processes that accept and answer HTTP requests in parallel, each from a
-copy-on-write image of the follower at its newest block. Before the follower
-next waits for input after a block it forks a fresh generation and only then
-retires the old one (closing the pipe its workers watch: each finishes its
-request and exits), so the listener is never without a worker during the
-forks, every answer reads one committed head and none waits on an import. A
-worker keeps HTTP/1.1 connections open (head and body in one writev); a
-retiring worker hands its idle ones to the follower over a Unix socket
-(SCM_RIGHTS), which passes each to a worker of the new generation. WebSocket
-upgrades and requests that touch the follower's own changing state (filters,
-the pool, subscriptions, `pending`) go to the follower the same way, with the
-bytes read, and it answers them as before. `tests/node/rpc` asks devnet_dev's
+Read workers (`node/rpc_workers.tl`): `H <port> <ring> <code> <k>` runs k
+worker processes that answer HTTP requests in parallel, each from a
+copy-on-write image of the follower at its newest block, a read snapshot no
+import touches. A snapshot is published per head: before the follower next
+waits for input after a block it forks the fresh generation first and only
+then retires the live one (a message on each old worker's socket: it
+finishes its request and exits), so a generation is always answering and no
+request waits on the forks or the import. Workers are cloned with
+CLONE_FILES, sharing the follower's file table but not its memory, and take
+connections from one shared epoll set (the listener, and each kept HTTP/1.1
+connection with EPOLLONESHOT), so a ready connection goes to whichever
+worker is idle and none queues behind a busy worker or is handed over when
+a generation retires; a retired worker that wakes with an event re-arms it.
+Before, the follower closed the old generation first and handed every kept
+connection back through itself while it forked, so every client waited for
+all k forks: with a 3 GiB follower (4 forks of about 45 ms each) and 4
+workers, `head reads` (block number, latest block, receipts, logs, nonce)
+while a block imported every 200 ms had a 490-730 ms worst case at 8
+connections and p99 138 ms, max 4.2 s and 157 dropped at 64; now max 44-65
+ms at 8 and p99 26 ms, max 76 ms, none dropped at 64, at 3-4 times the
+requests per second (on the 5-core hosted Hand at load 28). WebSocket
+upgrades and requests that touch the follower's own changing state
+(filters, the pool, subscriptions, `pending`) go to the follower over the
+worker's socket (SCM_RIGHTS) with the bytes read, and it answers them as
+before. Workers die with the follower (PR_SET_PDEATHSIG). `tests/node/rpc` asks devnet_dev's
 11969 requests over HTTP of a follower with 4 workers (`drivers/rpc_bench.tl`
 dump mode; 11969 of 11969 Rust answers), then keeps 8 connections of head
 reads busy while a fresh follower imports the chain a generation per block.
 `scripts/node-rpc/bench.sh` measures latency under load against a tempo node
 on the same machine: a request mix from the newest blocks (full blocks,
-receipts, eth_getLogs over 10, 100 and 1000 blocks and by address, eth_call,
+receipts, eth_getLogs over 10, 100 and 1000 blocks and by address, eth_call
+(each tx's first call, and balanceOf of its sender on its fee token),
 debug_traceTransaction with callTracer, eth_getProof, eth_sendRawTransaction
 of included txs) driven by `drivers/rpc_bench.tl` (a closed loop of C
 kept-alive connections), p50 / p99 per method, mixed and alone.
@@ -1540,14 +1576,15 @@ the forks, the worst forks).
 Shared answers (`node/rpc_memo.tl`): the result bytes of eth_call,
 eth_estimateGas, eth_getProof, eth_createAccessList, debug_traceCall,
 trace_call(Many) and the transaction and block traces are kept in memory the
-follower maps MAP_SHARED before its first fork, so the same request on any
-worker copies bytes instead of executing. A result is found again only by its
+follower maps MAP_SHARED before it clones the first workers (the one memory
+they share: CLONE_FILES shares only the file table), so the same request on
+any worker, of any generation alive, copies bytes instead of executing. A result is found again only by its
 exact method and params bytes and a tag: for answers that read the head, the
 follower's input count and stored-block count as the image saw them (one
 generation); for traces that name their transaction or block (no block tag
 word), the reorg count, so they outlive generations. Only successes are kept,
-never a null trace or params naming `pending`. Each worker writes its own
-partition (a direct-mapped table and a 32 MiB ring) under a seqlock; a reader
+never a null trace or params naming `pending`. Each worker writes the
+partition of its slot (a slot is reused only once its worker is reaped) (a direct-mapped table and a 32 MiB ring) under a seqlock; a reader
 copies the bytes, then checks the entry and the ring unchanged, else computes
 the answer. `tests/node/rpc` asks each fixture's call, proof and trace
 requests twice with and without it and requires identical bytes (16510
@@ -2102,6 +2139,25 @@ faults 353k to 173k); the trie build and its hashing (st_compact 62%) are
 the rest. Without the load, a profile of the one-core replay puts keccak
 first (19%), then the senders' secp256k1 recovery (about 17%) and EVM
 execution (ev_run 25% inclusive).
+
+State roots on a second core: a "D" line before the Y line
+(store/trie_async.tl) forks a root verifier from the state so far, copy
+on write, and the follower then executes with every root deferred. After
+each committed block it moves the block's dirty account and slot records
+(state.tl's dirty lists, as plain keys and values) into a buffer and
+clears them, writing the buffer down a pipe every 256 KiB, so the
+verifier takes a batch of blocks per wakeup; the verifier applies each
+block's records (st_delta_acct, st_delta_slot) and computes and compares
+that block's root with the same incremental root, one block at a time, so
+every root is still checked while block N+1 executes. At EOF the follower
+waits for it ("async_root checked=<n> bad=<m> first_bad=<block>", wall_ms
+to the last root checked) and counts its blocks as state_ok; a bad root
+exits 44 (in sync mode the replay stops at it; here the executor runs to
+the end of the file first). tests/node/snap section 11 checks the 420
+mainnet blocks of section 8 (every root checked, a flipped header root
+found at 4260) and two canaries (a flipped record bit in the message, a
+flipped header root); the mixed devnet run (tests/node/val_full/mix.txt.gz)
+gives all_ok=1201 with checked=1200.
 
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
