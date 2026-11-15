@@ -450,6 +450,27 @@ fn rv_sub(a: u64, b: u64) -> u64 {
     return bs_ed(e);
 }
 
+// bs_put and bs_read of net/bstore.tl (which declares no spans yet) with
+// the spans they use.
+@trusted("bs_put reads d[0..32), c[0..cl) and b[0..bl), the spans declared here") @span(d, 32, c, cl, b, bl) fn rv_bs_put(h: u64, d: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
+    return bs_put(h, d, c, cl, b, bl);
+}
+
+@trusted("bs_read writes entry e's record, BS_HDR + its cl + bl bytes (checked against n, halts otherwise), at dst") @span(dst, n) fn rv_bs_read(e: u64, dst: u64, n: u64) -> u64 {
+    if e < bs_cap {
+        if BS_HDR + bs_ecl(e) + bs_ebl(e) > n {
+            rt_fatal(70);
+            return 0;
+        }
+    }
+    return bs_read(e, dst);
+}
+
+// A NUL-terminated string (a path) as a span of its first n bytes.
+@trusted("p is a NUL-terminated string and its first n - 1 bytes are not NUL (the caller scanned them), so its first n bytes are mapped") @span(return, n) fn rv_cs(p: u64, n: u64) -> u64 {
+    return p;
+}
+
 @span(a, 32, b, 32) fn rv_eq(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
@@ -934,20 +955,21 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
 
 // --- the persistent store: finalized blocks ---------------------------------------
 
-@trusted("arena allocation of the store's path (n + 8 bytes) at open") fn rv_path_alloc(n: u64) -> u64 {
-    return arena_alloc(n + 8);
+@trusted("arena allocation of the store's path (n bytes: its name and the extension) at open") @span(return, n) fn rv_path_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
 }
 
 fn rv_open(path: u64) -> u64 {
     let n = 0;
     while n < 4096 fuel 4096 {
-        if mem_ld8(path, 4096, n) == 0 {
+        let k = n + 1;
+        if mem_ld8(rv_cs(path, k), k, n) == 0 {
             break;
         }
         n = n + 1;
     }
     if n > 4095 {
-        if mem_ld8(path, 4097, 4096) != 0 {
+        if mem_ld8(rv_cs(path, 4097), 4097, 4096) != 0 {
             // the old loop's fuel ran out
             rt_fatal(70);
         }
@@ -958,9 +980,10 @@ fn rv_open(path: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let p = rv_path_alloc(ln);
-    rv_cpy(p, path, ln);
-    rv_cpy(mem_at(p, 4104, ln), bufaddr(rv_m_ext), 8);
+    let pn = ln + 8;
+    let p = rv_path_alloc(pn);
+    rv_cpy(rv_sl(p, pn, 0, ln), rv_cs(path, ln), ln);
+    rv_cpy(rv_sl(p, pn, ln, 8), rv_m_ext, 8);
     let t0 = sk_now_ms();
     let ok = bs_open(p, RV_SCAP);
     rv_open_ms = rv_sub(sk_now_ms(), t0);
@@ -1285,7 +1308,9 @@ fn rv_bf_store(m: u64) -> u64 {
     if ncl <= RV_MMAX {
         let bo = off + ncl;
         if off <= mn && bo <= mn && ncl <= len {
-            ok = bs_put(rv_bf_h, rv_bf_digg(), mem_at(m, mn, off), ncl, mem_at(m, mn, bo), len - ncl);
+            let bl = len - ncl;
+            let mm = rv_msgs(m, mn);
+            ok = rv_bs_put(rv_bf_h, rv_bf_digg(), rv_sl(mm, mn, off, ncl), ncl, rv_sl(mm, mn, bo, bl), bl);
         }
     }
     rv_bf_st = 0;
@@ -1324,7 +1349,8 @@ fn rv_local() -> u64 {
             rv_lblk = rv_rec_blk(rv_lbuf);
             rv_llen = bs_bl;
             rv_cpy(rv_got_digg(), rv_lbufg() + 24, 32);
-            rv_store(rv_got_digg(), rv_lblk, rv_llen);
+            let bl = rv_llen;
+            rv_store(rv_got_digg(), rv_sl(rv_lbufg(), RV_LBUFN, BS_HDR + bs_cl, bl), bl);
             return 1;
         }
         it = it + 1;
@@ -1394,7 +1420,7 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
     if rv_binfo(b, n) == 0 {
         return 0;
     }
-    if bs_put(rv_bh, d, c, cl, b, n) == 1 && cl != 0 {
+    if rv_bs_put(rv_bh, d, c, cl, b, n) == 1 && cl != 0 {
         rv_fstored = rv_inc(rv_fstored);
     }
     rv_bf_stored(rv_bh);
@@ -1412,7 +1438,7 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
         if rv_binfo(rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 0 {
             return 0;
         }
-        if bs_put(rv_bh, rv_aparg(), 0, 0, rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 1 {
+        if rv_bs_put(rv_bh, rv_aparg(), rv_broot, 0, rv_sbufg() + RV_BMAX * s, rv_slen[s]) == 1 {
             rv_astored = rv_inc(rv_astored);
         }
         rv_cpy(rv_aparg(), rv_bparg(), 32);
@@ -1491,9 +1517,10 @@ fn rv_binfo(b: u64, n: u64) -> u64 {
     }
     if e != U64_ALL {
         // stored without its certificate (an ancestor): add it
-        let r = rv_txbg() + RV_HEAD + RV_CMAX;
-        if bs_read(e, r) == 1 {
-            bs_put(bs_eh(e), d, c, cl, rv_rec_blk(r), bs_bl);
+        let ro = RV_HEAD + RV_CMAX;
+        if rv_bs_read(e, rv_txbg() + ro, RV_TXBN - ro) == 1 {
+            let bl = bs_bl;
+            rv_bs_put(bs_eh(e), d, c, cl, rv_sl(rv_txbg(), RV_TXBN, ro + BS_HDR + bs_cl, bl), bl);
             rv_fstored = rv_inc(rv_fstored);
         }
         return 1;
@@ -1835,7 +1862,8 @@ fn rv_resp_hdr(len: u64) -> u64 {
     let at = 9 + vl + pl;
     // the record lands so that its block is at rv_tx + at; header and
     // certificate before it are overwritten once checked
-    if bs_read(e, rv_txbg() + (RV_HEAD + at - BS_HDR - cl)) == 0 {
+    let ro = RV_HEAD + at - BS_HDR - cl;
+    if rv_bs_read(e, rv_txbg() + ro, RV_TXBN - ro) == 0 {
         return 0;
     }
     let k = rv_resp_hdr(pl + bl);
@@ -1883,7 +1911,8 @@ fn rv_answer(m: u64) -> u64 {
                 return 0;
             }
             let at = 9 + vl;
-            if bs_read(e, rv_txbg() + (RV_HEAD + at - BS_HDR)) == 1 {
+            let ro = RV_HEAD + at - BS_HDR;
+            if rv_bs_read(e, rv_txbg() + ro, RV_TXBN - ro) == 1 {
                 let h = rv_resp_hdr(len);
                 if h > 74 {
                     rt_fatal(70);
@@ -2847,7 +2876,7 @@ var rv_sy_rgap: u64;
         return 0;
     }
     let p = rv_sy_bufg() + RV_SY_SLOT * s;
-    return bs_put(rv_sy_base, rv_sy_digg() + 32 * s, p, cl, p + rv_sy_scl[s], rv_sy_sbl[s]);
+    return rv_bs_put(rv_sy_base, rv_sy_digg() + 32 * s, rv_sl(p, RV_SY_SLOT, 0, cl), cl, p + rv_sy_scl[s], rv_sy_sbl[s]);
 }
 
 @run fn rv_sy_done(ok: u64, now: u64) -> u64 {
@@ -2987,7 +3016,16 @@ fn rv_dv_store(i: u64) -> u64 {
     if bs_read(e, rv_lbufg()) == 0 {
         return 0;
     }
-    if bs_put(rv_dv_hh, rv_lbufg() + 24, rv_dv_c, rv_dv_ccl, rv_rec_blk(rv_lbufg()), bs_bl) == 1 {
+    let cl = rv_dv_ccl;
+    let bl = bs_bl;
+    let dv = rv_dv_bufg();
+    if rv_dv_c < dv {
+        // rv_dv_at set it inside rv_dv_buf
+        rt_fatal(70);
+        return 0;
+    }
+    let c = rv_sl(dv, RV_DV_BUFN, rv_dv_c - dv, cl);
+    if rv_bs_put(rv_dv_hh, rv_lbufg() + 24, c, cl, rv_sl(rv_lbufg(), RV_LBUFN, BS_HDR + bs_cl, bl), bl) == 1 {
         rv_fstored = rv_inc(rv_fstored);
         return 1;
     }
