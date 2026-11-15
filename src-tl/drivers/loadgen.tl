@@ -1,33 +1,41 @@
 // A pre-signed transaction blaster (scripts/mixnet/blast.sh): it signs
-// nothing. loadgen <a.b.c.d:port> <file> <connections> <batch> <rate>
-// [<seconds>] reads <file> (any size: mapped, not stdin), one signed
-// transaction per line (the last word of the line, from 0x, so
-// drivers/node_load.tl's "X <sender> <kind> 0x.." lines serve as they
-// are), renders every request before the first is sent (HTTP/1.1 POST /
-// with a JSON batch of <batch> eth_sendRawTransaction calls) and then only
-// writes them: each of <connections> keep-alive connections holds one
-// request in flight, and a new one starts while the transactions sent stay
-// under <rate> per second since the first (0: as fast as the connections
-// answer). It stops when the file is sent or after <seconds>. Each second
-// it prints "B <unix> sent=<tx> ok=<tx> err=<tx>" (the second's
-// transactions written and answered with a result or an error), and at the
-// end "T sent=<n> ok=<n> err=<n> batches=<n> ms=<first write to last
-// answer> offered=<tx/s written> acked=<tx/s answered>". The first error
-// answer's first 300 bytes (from its first "error" key) go to stderr. A response is read whole (by its
-// Content-Length) and its "result" and "error" keys counted; a non-200
-// status or a closed connection counts every transaction of the batch as
-// an error (the connection is opened again for the next request).
-// Build: rt.tl drivers/loadgen.tl. Names lg_.
+// nothing. loadgen <a.b.c.d:port>[,<a.b.c.d:port>..] <file> <connections>
+// <batch> <rate> [<seconds>] [<depth>] reads <file> (any size: mapped, not
+// stdin), one signed transaction per line (the last word of the line, from
+// 0x, so drivers/node_load.tl's "X <sender> <kind> 0x.." lines serve as
+// they are), renders every request before the first is sent (HTTP/1.1
+// POST / with a JSON batch of <batch> eth_sendRawTransaction calls) and
+// then only writes them. Connection c goes to address c mod the number of
+// addresses; each keeps up to <depth> requests in flight (HTTP/1.1
+// pipelining, default 1: answers come back in order), and a new one starts
+// while the transactions sent stay under <rate> per second since the first
+// (0: as fast as the connections answer). It stops when the file is sent
+// or after <seconds> (0: no limit). Each second it prints "B <unix>
+// sent=<tx> ok=<tx> err=<tx>" (the second's transactions written and
+// answered with a result or an error), and at the end "T sent=<n> ok=<n>
+// err=<n> batches=<n> ms=<first write to last answer> offered=<tx/s
+// written, over the first to the last write> acked=<tx/s answered>". The
+// first error answer's first 300 bytes (from its first "error" key) go to
+// stderr. A response is read whole (by its Content-Length) and its
+// "result" and "error" keys counted; a non-200 status counts every
+// transaction of its batch as an error, and a closed connection every
+// transaction of the batches in flight on it (the connection is opened
+// again for the next request). Build: rt.tl drivers/loadgen.tl. Names lg_.
 
 const LG_MAXC = 512;
+const LG_MAXT = 64;          // addresses
+const LG_QD = 16;            // requests in flight per connection at most
 const LG_RCAP = 8388608;     // response bytes per connection
-var lg_arg: [u8; 256];
-var lg_sa: [u8; 16];
+var lg_arg: [u8; 1024];
+var lg_sa: [u8; 1024];       // per address: a sockaddr_in (16 bytes)
+@capacity(LG_MAXT, drop) var lg_nt: u64;   // addresses parsed (more are left out)
 var lg_ts: [u8; 16];
-var lg_fd: [u64; 512];       // per connection: fd + 1, busy, batch, bytes read, buffer
-var lg_busy: [u64; 512];
-var lg_bt: [u64; 512];
-var lg_n: [u64; 512];
+var lg_fd: [u64; 512];       // per connection: fd + 1 (0: closed)
+var lg_q: [u64; 512];        // requests in flight
+var lg_qh: [u64; 512];       // the oldest's slot in lg_fifo
+var lg_fifo: [u64; 8192];    // [c * LG_QD + slot]: the batch of each request in flight
+var lg_n: [u64; 512];        // response bytes buffered
+var lg_off: [u64; 512];      // the next response's offset in them
 var lg_buf: [u64; 512];
 var lg_pfd: u64;
 var lg_req: u64;             // every request, rendered
@@ -37,6 +45,7 @@ var lg_rk: u64;
 var lg_nb: u64;
 var lg_ok: u64;
 var lg_err: u64;
+var lg_cer: u64;             // lg_count's "error" keys
 var lg_sok: u64;             // this second's
 var lg_serr: u64;
 var lg_ssent: u64;
@@ -63,7 +72,7 @@ fn lg_unix() -> u64 {
 
 fn lg_clear() -> u64 {
     let k = 0;
-    while k < 256 fuel 256 {
+    while k < 1024 fuel 1024 {
         lg_arg[k] = 0;
         k = k + 1;
     }
@@ -72,7 +81,7 @@ fn lg_clear() -> u64 {
 
 fn lg_num(i: u64) -> u64 {
     lg_clear();
-    argv(i, lg_arg, 0, 255);
+    argv(i, lg_arg, 0, 1023);
     let v = 0;
     let k = 0;
     while k < 24 && lg_arg[k] >= '0' && lg_arg[k] <= '9' fuel 24 {
@@ -82,47 +91,56 @@ fn lg_num(i: u64) -> u64 {
     return v;
 }
 
-// "a.b.c.d:port" into lg_sa.
+// "a.b.c.d:port[,a.b.c.d:port..]" into lg_sa, their count into lg_nt.
 fn lg_addr() -> u64 {
     lg_clear();
-    argv(1, lg_arg, 0, 255);
-    lg_sa[0] = 2;
+    argv(1, lg_arg, 0, 1023);
     let k = 0;
     let part = 0;
     let v = 0;
-    while k < 32 fuel 32 {
+    lg_nt = 0;
+    while k < 1024 && lg_nt < LG_MAXT fuel 1024 {
         let c = lg_arg[k];
+        let a = lg_nt * 16;
         if c >= '0' && c <= '9' {
             v = v * 10 + c - '0';
         } else {
             if part < 4 {
-                lg_sa[4 + part] = v & 255;
+                lg_sa[a + 4 + part] = v & 255;
             } else {
-                lg_sa[2] = (v >> 8) & 255;
-                lg_sa[3] = v & 255;
+                lg_sa[a + 2] = (v >> 8) & 255;
+                lg_sa[a + 3] = v & 255;
             }
             part = part + 1;
             v = 0;
+            if c == ',' || c == 0 {
+                if part != 5 {
+                    exit(1);
+                }
+                lg_sa[a] = 2;
+                lg_nt = lg_nt + 1;
+                part = 0;
+            }
             if c == 0 {
                 break;
             }
         }
         k = k + 1;
     }
-    if part != 5 {
+    if lg_nt == 0 {
         exit(1);
     }
     return 0;
 }
 
-fn lg_connect() -> u64 {
+fn lg_connect(c: u64) -> u64 {
     let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
     if lg_bad(fd) {
         exit(2);
     }
     store64(bufaddr(lg_ts), 1);
     syscall6(54, fd, 6, 1, bufaddr(lg_ts), 4, 0);
-    if lg_bad(syscall6(42, fd, bufaddr(lg_sa), 16, 0, 0, 0)) {
+    if lg_bad(syscall6(42, fd, bufaddr(lg_sa) + (c % lg_nt) * 16, 16, 0, 0, 0)) {
         exit(2);
     }
     return fd;
@@ -132,7 +150,7 @@ fn lg_connect() -> u64 {
 // (scratch until the batches exist).
 fn lg_map() -> u64 {
     lg_clear();
-    argv(2, lg_arg, 0, 255);
+    argv(2, lg_arg, 0, 1023);
     let fd = syscall6(2, bufaddr(lg_arg), 0, 0, 0, 0, 0);
     if lg_bad(fd) {
         exit(1);
@@ -244,7 +262,12 @@ fn lg_render(f: u64, size: u64, batch: u64) -> u64 {
             id = id + 1;
             o = lg_lit(o, bufaddr(lg_mid));
             let k = s;
-            while k < w fuel 1048576 {
+            while k + 8 <= w fuel 1048576 {
+                store64(lg_req + o, load64(f + k));
+                o = o + 8;
+                k = k + 8;
+            }
+            while k < w fuel 8 {
                 store8(lg_req + o, load8(f + k));
                 o = o + 1;
                 k = k + 1;
@@ -267,64 +290,6 @@ fn lg_render(f: u64, size: u64, batch: u64) -> u64 {
     return lg_nb;
 }
 
-fn lg_write(c: u64, b: u64) -> u64 {
-    if lg_fd[c] == 0 {
-        lg_fd[c] = lg_connect() + 1;
-    }
-    let p = lg_req + load64(lg_ro + b * 8);
-    let n = load64(lg_rl + b * 8);
-    let k = 0;
-    while k < n fuel 1073741824 {
-        let r = syscall6(1, lg_fd[c] - 1, p + k, n - k, 0, 0, 0);
-        if lg_bad(r) || r == 0 {
-            // a kept connection the server closed: once more on a new one
-            syscall6(3, lg_fd[c] - 1, 0, 0, 0, 0, 0);
-            lg_fd[c] = lg_connect() + 1;
-            k = 0;
-        } else {
-            k = k + r;
-        }
-    }
-    lg_busy[c] = 1;
-    lg_bt[c] = b;
-    lg_n[c] = 0;
-    lg_ssent = lg_ssent + load64(lg_rk + b * 8);
-    return 0;
-}
-
-fn lg_ieq(p: u64, s: u64) -> u64 {
-    let i = 0;
-    while load8(s + i) != 0 fuel 64 {
-        let c = load8(p + i);
-        if c >= 'A' && c <= 'Z' {
-            c = c + 32;
-        }
-        if c != load8(s + i) {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
-}
-
-// The keys "result": (r 1) or "error": (r 0) in b..b+n.
-fn lg_count(b: u64, n: u64, r: u64) -> u64 {
-    let m = 0;
-    let i = 0;
-    while i + 9 <= n fuel 1073741824 {
-        if load8(b + i) == '"' {
-            if r == 1 && load8(b + i + 1) == 'r' && load8(b + i + 2) == 'e' && load8(b + i + 3) == 's' && load8(b + i + 7) == '"' && load8(b + i + 8) == ':' {
-                m = m + 1;
-            }
-            if r == 0 && load8(b + i + 1) == 'e' && load8(b + i + 2) == 'r' && load8(b + i + 3) == 'r' && load8(b + i + 6) == '"' && load8(b + i + 7) == ':' {
-                m = m + 1;
-            }
-        }
-        i = i + 1;
-    }
-    return m;
-}
-
 fn lg_show(b: u64, n: u64) -> u64 {
     if lg_shown == 0 {
         lg_shown = 1;
@@ -345,12 +310,129 @@ fn lg_fail(b: u64, n: u64, txs: u64) -> u64 {
     return 1;
 }
 
-// Whether connection c's response is whole (1) or not yet (0); eof: the
-// server closed it. Counts its transactions when whole.
-fn lg_done(c: u64, eof: u64) -> u64 {
-    let b = lg_buf[c];
-    let n = lg_n[c];
-    let txs = load64(lg_rk + lg_bt[c] * 8);
+fn lg_pop(c: u64) -> u64 {
+    let b = lg_fifo[c * LG_QD + lg_qh[c]];
+    lg_qh[c] = (lg_qh[c] + 1) % LG_QD;
+    lg_q[c] = lg_q[c] - 1;
+    return b;
+}
+
+// Connection c is lost: every request in flight on it failed; closed, its
+// buffer emptied. Returns the requests it had in flight.
+fn lg_lose(c: u64) -> u64 {
+    let m = lg_q[c];
+    while lg_q[c] > 0 fuel LG_QD {
+        lg_fail(lg_buf[c] + lg_off[c], lg_n[c] - lg_off[c], load64(lg_rk + lg_pop(c) * 8));
+    }
+    if lg_fd[c] != 0 {
+        syscall6(3, lg_fd[c] - 1, 0, 0, 0, 0, 0);
+    }
+    lg_fd[c] = 0;
+    lg_n[c] = 0;
+    lg_off[c] = 0;
+    lg_qh[c] = 0;
+    return m;
+}
+
+// Writes batch b's request on connection c (opened if closed). A write
+// that fails loses the connection (and what was in flight on it) and goes
+// once more on a new one. Returns the requests lost.
+fn lg_write(c: u64, b: u64) -> u64 {
+    let lost = 0;
+    if lg_fd[c] == 0 {
+        lg_fd[c] = lg_connect(c) + 1;
+    }
+    let p = lg_req + load64(lg_ro + b * 8);
+    let n = load64(lg_rl + b * 8);
+    let k = 0;
+    while k < n fuel 1073741824 {
+        let r = syscall6(1, lg_fd[c] - 1, p + k, n - k, 0, 0, 0);
+        if lg_bad(r) || r == 0 {
+            lost = lost + lg_lose(c);
+            lg_fd[c] = lg_connect(c) + 1;
+            k = 0;
+        } else {
+            k = k + r;
+        }
+    }
+    lg_fifo[c * LG_QD + (lg_qh[c] + lg_q[c]) % LG_QD] = b;
+    lg_q[c] = lg_q[c] + 1;
+    lg_ssent = lg_ssent + load64(lg_rk + b * 8);
+    return lost;
+}
+
+fn lg_ieq(p: u64, s: u64) -> u64 {
+    let i = 0;
+    while load8(s + i) != 0 fuel 64 {
+        let c = load8(p + i);
+        if c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        }
+        if c != load8(s + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// 1 for "result": at p, 2 for "error":, else 0 (p .. e readable).
+fn lg_key(p: u64, e: u64) -> u64 {
+    if p + 9 <= e && load8(p + 1) == 'r' && load8(p + 2) == 'e' && load8(p + 3) == 's' && load8(p + 7) == '"' && load8(p + 8) == ':' {
+        return 1;
+    }
+    if p + 8 <= e && load8(p + 1) == 'e' && load8(p + 2) == 'r' && load8(p + 3) == 'r' && load8(p + 6) == '"' && load8(p + 7) == ':' {
+        return 2;
+    }
+    return 0;
+}
+
+// The "result": keys in b..b+n; the "error": keys into lg_cer. Eight
+// bytes a step: only words holding a '"' are looked at byte by byte.
+fn lg_count(b: u64, n: u64) -> u64 {
+    let ok = 0;
+    let er = 0;
+    let e = b + n;
+    let i = 0;
+    while i + 8 <= n fuel 1073741824 {
+        let v = load64(b + i) ^ 0x2222222222222222;
+        if (wsub(v, 0x0101010101010101) & (v ^ 0xffffffffffffffff) & 0x8080808080808080) != 0 {
+            let j = 0;
+            while j < 8 fuel 8 {
+                if load8(b + i + j) == '"' {
+                    let x = lg_key(b + i + j, e);
+                    if x == 1 {
+                        ok = ok + 1;
+                    } else if x == 2 {
+                        er = er + 1;
+                    }
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 8;
+    }
+    while i < n fuel 8 {
+        if load8(b + i) == '"' {
+            let x = lg_key(b + i, e);
+            if x == 1 {
+                ok = ok + 1;
+            } else if x == 2 {
+                er = er + 1;
+            }
+        }
+        i = i + 1;
+    }
+    lg_cer = er;
+    return ok;
+}
+
+// The next response on connection c, when it is whole: counted against
+// the oldest request in flight, which it ends; returns 1. 0: not whole
+// yet.
+fn lg_take(c: u64) -> u64 {
+    let b = lg_buf[c] + lg_off[c];
+    let n = lg_n[c] - lg_off[c];
     let he = 0;
     let i = 3;
     while i < n fuel LG_RCAP {
@@ -360,42 +442,43 @@ fn lg_done(c: u64, eof: u64) -> u64 {
         }
         i = i + 1;
     }
+    if he == 0 {
+        return 0;
+    }
     let cl = 0xffffffffffffffff;
-    if he > 0 {
-        i = 0;
-        while i < he fuel 65536 {
-            if load8(b + i) == 10 && lg_ieq(b + i + 1, bufaddr(lg_cl)) == 1 {
-                let j = i + 16;
-                while load8(b + j) == ' ' fuel 16 {
-                    j = j + 1;
-                }
-                cl = 0;
-                while load8(b + j) >= '0' && load8(b + j) <= '9' fuel 20 {
-                    cl = cl * 10 + load8(b + j) - '0';
-                    j = j + 1;
-                }
+    i = 0;
+    while i < he fuel 65536 {
+        if load8(b + i) == 10 && lg_ieq(b + i + 1, bufaddr(lg_cl)) == 1 {
+            let j = i + 16;
+            while load8(b + j) == ' ' fuel 16 {
+                j = j + 1;
             }
-            i = i + 1;
+            cl = 0;
+            while load8(b + j) >= '0' && load8(b + j) <= '9' fuel 20 {
+                cl = cl * 10 + load8(b + j) - '0';
+                j = j + 1;
+            }
         }
+        i = i + 1;
     }
-    if he == 0 || cl == 0xffffffffffffffff || n < he + cl {
-        if eof == 0 && n < LG_RCAP {
-            return 0;
-        }
-        return lg_fail(b, n, txs);
+    if cl == 0xffffffffffffffff || n < he + cl {
+        return 0;
     }
+    let txs = load64(lg_rk + lg_pop(c) * 8);
+    lg_off[c] = lg_off[c] + he + cl;
     if load8(b + 9) != '2' || load8(b + 10) != '0' || load8(b + 11) != '0' {
-        return lg_fail(b, n, txs);
+        lg_fail(b, he + cl, txs);
+        return 1;
     }
-    let ok = lg_count(b + he, cl, 1);
-    let er = lg_count(b + he, cl, 0);
+    let ok = lg_count(b + he, cl);
+    let er = lg_cer;
     if ok + er < txs {
         er = txs - ok;
     }
     if er > 0 {
         // from the first error's object
         let x = he;
-        while x + 9 <= he + cl && lg_count(b + x, 9, 0) == 0 fuel LG_RCAP {
+        while x + 8 <= he + cl && lg_key(b + x, b + he + cl) != 2 fuel LG_RCAP {
             x = x + 1;
         }
         lg_show(b + x, he + cl - x);
@@ -405,6 +488,36 @@ fn lg_done(c: u64, eof: u64) -> u64 {
     lg_serr = lg_serr + er;
     lg_err = lg_err + er;
     return 1;
+}
+
+// Reads what connection c has; returns the requests it ended (answered or
+// lost).
+fn lg_read(c: u64) -> u64 {
+    if lg_off[c] > 0 && lg_n[c] + 1048576 > LG_RCAP {
+        let m = lg_n[c] - lg_off[c];
+        let s = lg_buf[c] + lg_off[c];
+        let i = 0;
+        while i < m fuel LG_RCAP {
+            store64(lg_buf[c] + i, load64(s + i));
+            i = i + 8;
+        }
+        lg_n[c] = m;
+        lg_off[c] = 0;
+    }
+    let k = syscall6(0, lg_fd[c] - 1, lg_buf[c] + lg_n[c], LG_RCAP - lg_n[c], 0, 0, 0);
+    if lg_bad(k) || k == 0 || lg_n[c] == LG_RCAP {
+        return lg_lose(c);
+    }
+    lg_n[c] = lg_n[c] + k;
+    let ended = 0;
+    while lg_q[c] > 0 && lg_take(c) == 1 fuel LG_QD {
+        ended = ended + 1;
+    }
+    if lg_off[c] == lg_n[c] {
+        lg_off[c] = 0;
+        lg_n[c] = 0;
+    }
+    return ended;
 }
 
 fn lg_kv(k: u64, v: u64) -> u64 {
@@ -447,7 +560,11 @@ fn main() -> u64 {
     if argc() > 6 {
         secs = lg_num(6);
     }
-    if conns == 0 || conns > LG_MAXC || batch == 0 {
+    let depth = 1;
+    if argc() > 7 {
+        depth = lg_num(7);
+    }
+    if conns == 0 || conns > LG_MAXC || batch == 0 || depth == 0 || depth > LG_QD {
         exit(1);
     }
     let f = lg_map();
@@ -458,42 +575,45 @@ fn main() -> u64 {
     lg_pfd = mmap(LG_MAXC * 8);
     let c = 0;
     while c < conns fuel LG_MAXC {
-        lg_buf[c] = mmap(LG_RCAP);
-        lg_fd[c] = lg_connect() + 1;
+        lg_buf[c] = mmap(LG_RCAP + 8);
+        lg_fd[c] = lg_connect(c) + 1;
         c = c + 1;
     }
     let t0 = lg_now();
+    let u0 = lg_unix();
     let tw = t0;          // the last write's
     let next = 0;         // the next batch
     let sent = 0;         // transactions written
     let live = 0;         // requests in flight
-    let sec = lg_unix();
+    let sec = u0;
     let stop = 0;
     while (next < nb && stop == 0) || live > 0 fuel 1073741824 {
         let now = lg_now();
         if secs > 0 && now - t0 >= secs * 1000000000 {
             stop = 1;
         }
-        // start what the rate allows on idle connections
+        // start what the rate allows on connections with room
         let wait = 0;
+        let wrote = next;
         c = 0;
-        while c < conns && next < nb && stop == 0 fuel LG_MAXC {
-            if lg_busy[c] == 0 {
+        while c < conns && next < nb && stop == 0 && wait == 0 fuel LG_MAXC {
+            while lg_q[c] < depth && next < nb fuel LG_QD {
                 if rate > 0 && (sent + load64(lg_rk + next * 8)) * 1000 > rate * ((now - t0) / 1000000 + 1) {
                     wait = 1;
                     break;
                 }
                 sent = sent + load64(lg_rk + next * 8);
-                lg_write(c, next);
-                tw = lg_now();
+                live = live + 1 - lg_write(c, next);
                 next = next + 1;
-                live = live + 1;
             }
             c = c + 1;
         }
+        if next > wrote {
+            tw = lg_now();
+        }
         c = 0;
         while c < conns fuel LG_MAXC {
-            if lg_busy[c] == 1 {
+            if lg_q[c] > 0 {
                 store64(lg_pfd + c * 8, (lg_fd[c] - 1) | (1 << 32));
             } else {
                 store64(lg_pfd + c * 8, 0xffffffff);
@@ -510,26 +630,12 @@ fn main() -> u64 {
         }
         c = 0;
         while c < conns && r > 0 fuel LG_MAXC {
-            if ((load64(lg_pfd + c * 8) >> 48) & 65535) != 0 && lg_busy[c] == 1 {
-                let k = syscall6(0, lg_fd[c] - 1, lg_buf[c] + lg_n[c], LG_RCAP - lg_n[c], 0, 0, 0);
-                let eof = 0;
-                if lg_bad(k) || k == 0 {
-                    eof = 1;
-                } else {
-                    lg_n[c] = lg_n[c] + k;
-                }
-                if lg_done(c, eof) == 1 {
-                    lg_busy[c] = 0;
-                    live = live - 1;
-                    if eof == 1 {
-                        syscall6(3, lg_fd[c] - 1, 0, 0, 0, 0, 0);
-                        lg_fd[c] = 0;
-                    }
-                }
+            if ((load64(lg_pfd + c * 8) >> 48) & 65535) != 0 && lg_q[c] > 0 {
+                live = live - lg_read(c);
             }
             c = c + 1;
         }
-        let u = lg_unix();
+        let u = u0 + (lg_now() - t0) / 1000000000;
         if u != sec {
             lg_line(sec);
             sec = u;
