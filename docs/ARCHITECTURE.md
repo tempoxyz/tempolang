@@ -1495,9 +1495,10 @@ p95 1 ms).
 Read workers (`node/rpc_workers.tl`): `H <port> <ring> <code> <k>` forks k
 worker processes that accept and answer HTTP requests in parallel, each from a
 copy-on-write image of the follower at its newest block. Before the follower
-next waits for input after a block it retires that generation (closing the
-pipe its workers watch: each finishes its request and exits) and forks a fresh
-one, so every answer reads one committed head and none waits on an import. A
+next waits for input after a block it forks a fresh generation and only then
+retires the old one (closing the pipe its workers watch: each finishes its
+request and exits), so the listener is never without a worker during the
+forks, every answer reads one committed head and none waits on an import. A
 worker keeps HTTP/1.1 connections open (head and body in one writev); a
 retiring worker hands its idle ones to the follower over a Unix socket
 (SCM_RIGHTS), which passes each to a worker of the new generation. WebSocket
@@ -1529,6 +1530,22 @@ devnet_dev's 1092 such requests 30 times takes 4.1 s with it and 9.8 s
 without (import included). With workers the summary line adds rwp_gens,
 rwp_warm_us, rwp_fork_us and rwp_fork_max_us (per generation: the warm-up,
 the forks, the worst forks).
+
+Shared answers (`node/rpc_memo.tl`): the result bytes of eth_call,
+eth_estimateGas, eth_getProof, eth_createAccessList, debug_traceCall,
+trace_call(Many) and the transaction and block traces are kept in memory the
+follower maps MAP_SHARED before its first fork, so the same request on any
+worker copies bytes instead of executing. A result is found again only by its
+exact method and params bytes and a tag: for answers that read the head, the
+follower's input count and stored-block count as the image saw them (one
+generation); for traces that name their transaction or block (no block tag
+word), the reorg count, so they outlive generations. Only successes are kept,
+never a null trace or params naming `pending`. Each worker writes its own
+partition (a direct-mapped table and a 32 MiB ring) under a seqlock; a reader
+copies the bytes, then checks the entry and the ring unchanged, else computes
+the answer. `tests/node/rpc` asks each fixture's call, proof and trace
+requests twice with and without it and requires identical bytes (16510
+answers); with workers the summary line adds memo_hits and memo_puts.
 
 eth_getProof (`node/rpc_proof.tl`) answers up to 5000 blocks below the
 head, as rpc.tempo.xyz runs reth (`--rpc.eth-proof-window 5000`; reth's
