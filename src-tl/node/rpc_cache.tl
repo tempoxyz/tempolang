@@ -341,7 +341,7 @@ fn rjc_receipts(s: u64) -> u64 {
 }
 
 // Whether every bit of bits (256 bytes) is set in bloom.
-@total fn rjc_has(bloom: u64, bits: u64) -> u64 {
+@total @span(bloom, 263, bits, 263) fn rjc_has(bloom: u64, bits: u64) -> u64 {
     let i = 0;
     while i < 256 fuel 32 {
         if (load64(bloom + i) & load64(bits + i)) != load64(bits + i) {

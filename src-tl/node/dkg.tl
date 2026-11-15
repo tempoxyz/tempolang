@@ -205,7 +205,7 @@ fn dkg_add(out32: u64, base32: u64, k: u64) -> u64 {
 }
 
 // Byte order of two 32-byte keys: 0 a < b, 1 equal, 2 a > b.
-@total fn dkg_cmp(a: u64, b: u64) -> u64 {
+@total @span(a, 32, b, 32) fn dkg_cmp(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         let x = load8(a + i);

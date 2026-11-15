@@ -8,7 +8,7 @@ var rws_b64: [u8; 72] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 var rws_kb: [u8; 128];
 var rws_dg: [u8; 32];
 
-@total fn rws_nib(d: u64) -> u64 {
+@total @pre(d <= 15) fn rws_nib(d: u64) -> u64 {
     if d < 10 {
         return '0' + d;
     }

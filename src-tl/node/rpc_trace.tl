@@ -150,7 +150,7 @@ fn trs_nth(tab: u64, k: u64) -> u64 {
     return 10;
 }
 
-@total fn rq_true(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn rq_true(a: u64, n: u64) -> u64 {
     return n == 4 && load8(a) == 't';
 }
 
@@ -158,7 +158,7 @@ fn trs_nth(tab: u64, k: u64) -> u64 {
 // makes the config invalid (trq_cfg_bad, reth's "invalid tracer config").
 var trq_cfg_bad: u64;
 var rm_tracer_cfg: [u8; 24] = "invalid tracer config";
-@total fn trq_flag(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn trq_flag(a: u64, n: u64) -> u64 {
     let b = (n == 4 && load8(a) == 't') || (n == 5 && load8(a) == 'f') || (n == 4 && load8(a) == 'n');
     if b == 0 {
         trq_cfg_bad = 1;
@@ -551,7 +551,7 @@ fn trf_revert_reason(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-@total fn trf_nib(d: u64) -> u64 {
+@total @pre(d <= 15) fn trf_nib(d: u64) -> u64 {
     if d < 10 {
         return '0' + d;
     }

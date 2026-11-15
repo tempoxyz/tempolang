@@ -140,7 +140,7 @@ fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-@total fn hd_put64be(p: u64, v: u64) -> u64 {
+@total @span(p, 8) fn hd_put64be(p: u64, v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         store8(p + i, (v >> (8 * (7 - i))) & 255);
@@ -149,7 +149,7 @@ fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
     return 0;
 }
 
-@total fn hd_get32be(p: u64) -> u64 {
+@total @span(p, 4) fn hd_get32be(p: u64) -> u64 {
     return (load8(p) << 24) | (load8(p + 1) << 16) | (load8(p + 2) << 8) | load8(p + 3);
 }
 
@@ -314,7 +314,7 @@ const HD_FM_VALIDATOR = 0;
 const HD_FM_USER = 1;
 const HD_FM_COLLECTED = 2;
 
-@total fn hd_is_tip20(a20: u64) -> u64 {
+@total @span(a20, 12) fn hd_is_tip20(a20: u64) -> u64 {
     return load8(a20) == 0x20 && load8(a20 + 1) == 0xc0 && hd_iszero(a20 + 2, 10);
 }
 
@@ -1842,7 +1842,7 @@ fn hd_lg_add(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
     return 0;
 }
 
-@total fn hd_u64_32(out32: u64, v: u64) -> u64 {
+@total @span(out32, 32) fn hd_u64_32(out32: u64, v: u64) -> u64 {
     hd_zero(out32, 24);
     hd_put64be(out32 + 24, v);
     return 0;
@@ -3252,7 +3252,7 @@ fn hd_kc_validate(sender20: u64, now: u64, otype: u64, has_ka: u64) -> u64 {
     return 0;
 }
 
-@total fn hd_is_max32(p: u64) -> u64 {
+@total @span(p, 32) fn hd_is_max32(p: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         if load8(p + i) != 255 {

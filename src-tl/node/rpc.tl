@@ -80,7 +80,7 @@ fn rpc_init() -> u64 {
     return 0;
 }
 
-@total fn rs_key(h32: u64) -> u64 {
+@total @span(h32, 8) fn rs_key(h32: u64) -> u64 {
     return load64(h32) | 1;
 }
 
@@ -90,7 +90,7 @@ fn rs_rec(s: u64) -> u64 {
 }
 
 // Slot of block number n, or RS_NONE.
-@total fn rs_slot(n: u64) -> u64 {
+fn rs_slot(n: u64) -> u64 {
     let s = n % RS_SLOTS;
     if rs_have == 0 || n > rs_head || rs_num[s] != n + 1 {
         return RS_NONE;

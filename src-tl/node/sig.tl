@@ -66,7 +66,7 @@ var sg_depth: u64;
 }
 
 // PrimitiveSignature::from_bytes
-@total fn sig_prim(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn sig_prim(a: u64, n: u64) -> u64 {
     if n == 0 {
         return SIG_E_EMPTY;
     }
@@ -78,7 +78,7 @@ var sg_depth: u64;
     }
     let t = load8(a);
     if t == SG_P256 {
-        if n - 1 != 129 {
+        if n != 130 {
             return SIG_E_P256LEN;
         }
         sg_prim = SG_P256;
@@ -108,7 +108,7 @@ var sg_depth: u64;
 }
 
 // type_identifier: the first byte unless the input is 65 bytes or shorter than 2.
-@total fn sig_type_id(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn sig_type_id(a: u64, n: u64) -> u64 {
     if n == 65 || n < 2 {
         return 256;
     }

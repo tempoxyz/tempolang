@@ -104,7 +104,7 @@ fn pf_cat_dec(n: u64, v: u64) -> u64 {
     return n;
 }
 
-@total fn pf_nibc(d: u64) -> u64 {
+@total @pre(d <= 15) fn pf_nibc(d: u64) -> u64 {
     if d < 10 {
         return '0' + d;
     }
