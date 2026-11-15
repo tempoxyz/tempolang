@@ -16,10 +16,11 @@ const EV_FH = 8589934592;      // frame heap bytes (own MAP_NORESERVE mapping: 1
 const EV_MEMCAP = 67108864;    // EVM memory above this is treated as out of gas
 const EV_NF = 22;
 const EV_MAXDEPTH = 1024;
-// The call cycle's @rec budget (ev_exec_frame, ev_run, ev_step, ev_call or
-// ev_create, ev_do_create, ev_do_create1): at most 6 calls a frame, so
-// EV_MAXDEPTH + 1 frames fit with room, and cf_depth stops a call first.
-const EV_REC = 6200;
+// The call cycle's @rec budget (ev_exec_frame, ev_run, ev_loop, ev_step,
+// ev_call or ev_create, ev_do_create, ev_do_create1): at most 7 calls a
+// frame, so EV_MAXDEPTH + 1 frames fit with room, and cf_depth stops a call
+// first.
+const EV_REC = 7200;
 const EV_FUEL = 1099511627776;
 
 var evm_unsupported: u64;
@@ -594,7 +595,7 @@ fn ev_access(i: u64) -> u64 {
     cf_code = ev_an_code;
     cf_clen = clen;
     cf_jd = ev_an_jd;
-    cf_stk = ev_alloc_nz(32 * 1025);
+    cf_stk = ev_add(ev_alloc_nz(EV_STKB), EV_SLO);
     cf_sp = 0;
     cf_mem = 0;
     cf_mcap = 0;
@@ -659,7 +660,7 @@ fn ev_access(i: u64) -> u64 {
     return st;
 }
 
-@rec(EV_REC) @pre(r >= 3 && self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_exec_frame(r: u64, code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
+@rec(EV_REC) @pre(r >= 4 && self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_exec_frame(r: u64, code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
     let mark = ev_frame_enter(code, clen, self, caller, value, data, dlen, stat, gas, depth);
     let st = ev_run(r - 1);
     return ev_frame_leave(st, mark, clen, gas, depth);
@@ -669,12 +670,20 @@ fn ev_access(i: u64) -> u64 {
 // op_valid / op_dyn and ev_in / ev_out at a top-level frame after
 // gas_set_fork changed them (gas_ver; ev_in / ev_out never change): static gas
 // in bits 0..31, items popped in bits 32..39, the highest stack height the
-// op may start at (1024 + in - out) in bits 40..51; EV_TBAD marks opcodes
+// op may start at (1024 + in - out, at most 1024) in bits 40..51; EV_TBAD marks opcodes
 // that halt exceptionally (undefined, INVALID).
-const EV_TBAD = 4611686018427387904;
+const EV_TBAD = 1126999418470400;   // 1025 << 40: above every valid entry, so t < EV_TBAD bounds t >> 40 by 1024
 const EV_M32 = 4294967295;
+const EV_SLO = 544;               // stack bytes below cf_stk: DUP16 / SWAP16 operands at height 0 (ev_loop)
+const EV_STKB = 66080;            // EV_SLO + 32 * 2048: ev_loop's stack span (heights masked by EV_SPM)
+const EV_SPM = 2047;              // ev_loop's height mask: changes no height a frame reaches (at most 1024)
+const EV_PCM = 2147483647;        // ev_loop's pc mask: changes no pc a frame reaches (below EV_CODEMAX + 64)
 var ev_tab: [u64; 256];
 var ev_tab_ver: u64;             // gas_ver + 1 of the tables ev_tab was built from
+// ev_loop's fused-pass limit by op: 16 for PUSH0..SWAP16 and JUMPDEST (a
+// step fuses at most 16), 17 for JUMP and JUMPI (they run only there), 0 for
+// the rest, so the pass condition is one load and one compare
+var ev_lim: [u64; 256];
 
 @total fn ev_tab_build() -> u64 {
     let op = 0;
@@ -684,9 +693,20 @@ var ev_tab_ver: u64;             // gas_ver + 1 of the tables ev_tab was built f
             t = EV_TBAD;
         } else {
             let ni = ev_in[op];
-            t = t | (ni << 32) | ((1024 + ni - ev_out[op]) << 40);
+            let hi = 1024 + ni - ev_out[op];
+            if hi > 1024 {
+                hi = 1024;           // no frame's stack holds more
+            }
+            t = t | (ni << 32) | (hi << 40);
         }
         ev_tab[op] = t;
+        let lim = 0;
+        if (op >= 0x5f && op < 0xa0) || op == 0x5b {
+            lim = 16;
+        } else if op == 0x56 || op == 0x57 {
+            lim = 17;
+        }
+        ev_lim[op] = lim;
         op = op + 1;
     }
     return 0;
@@ -729,7 +749,7 @@ const EV_CODEMAX = 1073741824;   // longer code would run out of the analysis lo
 
 fn ev_an_size(n: u64) -> u64 {
     if n > EV_CODEMAX { rt_fatal(99); return 0; }
-    return 8 + (n + 47) / 8 * 8 + (n + 8) / 8 * 8;
+    return 2 * (8 + (n + 47) / 8 * 8);   // the code copy and the JUMPDEST map, ev_loop's cl bytes each
 }
 
 // Lays out the analysis of code[0..n) at dst (ev_an_size(n) zeroed bytes);
@@ -932,10 +952,31 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
 // The dispatch loop. Static gas and stack bounds come from ev_tab; the
 // hottest opcodes run inline here, the rest through ev_step (whose handler
 // boundaries stay stable for hooks). Stack item k is at top - 32 (k + 1).
-@trusted("dispatch loop: raw code and stack access bounded by ev_tab stack heights and the padded code copy; loop-carried sp in the fused inner loop is widened by the checker") @rec(EV_REC) @pre(r >= 2) fn ev_run(r: u64) -> u64 {
-    let code = cf_code;
-    while 1 fuel EV_FUEL {
-        let pc = cf_pc;
+// ev_run hands ev_loop the frame as spans: the padded code copy from its 8
+// zero bytes (cb; code byte i at cb + 8 + i) and the JUMPDEST map jd, cl
+// bytes each (ev_an_size), and the stack from EV_SLO bytes below cf_stk,
+// so DUP16 and SWAP16 operands of any height stay in the span (ev_tab
+// rejects an underflow before they are read).
+@trusted("dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter)") @rec(EV_REC) @pre(r >= 3) fn ev_run(r: u64) -> u64 {
+    return ev_loop(r - 1, cf_code - 8, 8 + (cf_clen + 47) / 8 * 8, cf_jd, cf_stk - EV_SLO);
+}
+
+// The guards marked "never" cost a compare each and fail on no state the
+// frame reaches: pc is at most cf_clen + 32 (after a PUSH32 at the end) and
+// cl at least cf_clen + 48; an op other than STOP sits below cf_clen; the
+// height is at most 1024. A mask (EV_PCM, EV_SPM) bounds pc and the height
+// where a compare would otherwise: it costs one instruction and changes no
+// value a frame reaches.
+@span(cb, cl, jd, cl, stk, EV_STKB) @rec(EV_REC) @pre(r >= 2 && cl >= 48) fn ev_loop(r: u64, cb: u64, cl: u64, jd: u64, stk: u64) -> u64 {
+    let code = cb + 8;
+    let sbase = stk + EV_SLO;
+    let nst = 0;
+    while nst < EV_FUEL fuel EV_FUEL {
+        nst = nst + 1;
+        let pc = cf_pc & EV_PCM;
+        if pc + 16 > cl {
+            return EV_ERR;           // never
+        }
         let op = load8(code + pc);
         let t = ev_tab[op];
         if t >= EV_TBAD {
@@ -956,12 +997,11 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
         if ev_trace != 0 {
             ev_trace_step(pc, op);
         }
-        cf_gas = cf_gas - g;
+        cf_gas = wsub(cf_gas, g);
         let sp = cf_sp;
         if sp < ((t >> 32) & 255) || sp > (t >> 40) {
             return EV_ERR;
         }
-        let top = cf_stk + 32 * sp;
         // A fused PUSH, DUP or SWAP whose next op is itself a PUSH, DUP or
         // SWAP goes round again, so a run of them (PUSH1 PUSH1 SHL, SWAP1
         // DUP2 ...) is one step, each op checked as its pair checks it; nf: the
@@ -970,222 +1010,243 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
         // not taken and a folded PUSH1 PUSH1 SHL, the op at the new pc runs
         // in this step too when its own static gas and stack checks pass
         // (o, tn below), up to 16 ops a step. JUMP and JUMPI run only here.
-        let nf = 0;
-        let ch = 0;
-        while (ch < 16 && ((op >= 0x5f && op < 0xa0) || op == 0x5b)) || op == 0x56 || op == 0x57 fuel 32 {
-            ch = ch + 1;
-            if op == 0x5b {
-                pc = pc + 1;
-                cf_pc = pc;
-                let o = load8(code + pc);
-                let tn = ev_tab[o];
-                if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
-                    cf_gas = cf_gas - (tn & EV_M32);
-                    op = o;
-                    continue;
+        if ev_lim[op] != 0 {
+            let nf = 0;
+            let ch = 0;
+            while ch < 17 && ch < ev_lim[op & 255] fuel 32 {
+                ch = ch + 1;
+                let ip = pc & EV_PCM;
+                sp = sp & EV_SPM;
+                if ip + 48 > cl {
+                    return EV_ERR;       // never
                 }
-                nf = 1;
-                break;
-            }
-            if op == 0x56 || op == 0x57 {
-                let d = top - 32;
-                if op == 0x57 {
-                    cf_sp = sp - 2;
-                    let c = top - 64;
-                    if (load64(c) | load64(c + 8) | load64(c + 16) | load64(c + 24)) == 0 {
-                        pc = pc + 1;
-                        cf_pc = pc;
-                        sp = sp - 2;
-                        top = c;
-                        let o = load8(code + pc);
-                        let tn = ev_tab[o];
-                        if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
-                            cf_gas = cf_gas - (tn & EV_M32);
-                            op = o;
-                            continue;
+                let itop = sbase + (sp << 5);
+                if op == 0x5b {
+                    let pj = ip + 1;
+                    cf_pc = pj;
+                    let oj = load8(code + ip + 1);
+                    let tj = ev_tab[oj];
+                    if ch < 16 && ev_trace == 0 && tj < EV_TBAD && cf_gas >= (tj & EV_M32) && sp >= ((tj >> 32) & 255) && sp <= (tj >> 40) {
+                        cf_gas = wsub(cf_gas, tj & EV_M32);
+                        pc = pj;
+                        op = oj;
+                        continue;
+                    }
+                    nf = 1;
+                    break;
+                }
+                if op == 0x56 || op == 0x57 {
+                    let dj = itop - 32;
+                    if op == 0x57 {
+                        cf_sp = wsub(sp, 2);
+                        let cj1 = itop - 64;
+                        if (load64(cj1) | load64(cj1 + 8) | load64(cj1 + 16) | load64(cj1 + 24)) == 0 {
+                            let pn = ip + 1;
+                            cf_pc = pn;
+                            let sn = wsub(sp, 2);
+                            let on = load8(code + ip + 1);
+                            let tnn = ev_tab[on];
+                            if ch < 16 && ev_trace == 0 && tnn < EV_TBAD && cf_gas >= (tnn & EV_M32) && sn >= ((tnn >> 32) & 255) && sn <= (tnn >> 40) {
+                                cf_gas = wsub(cf_gas, tnn & EV_M32);
+                                pc = pn;
+                                sp = sn;
+                                op = on;
+                                continue;
+                            }
+                            nf = 1;
+                            break;
                         }
+                    } else {
+                        cf_sp = wsub(sp, 1);
+                    }
+                    // a bad destination halts with the stack as it was, so the
+                    // halt reads as InvalidJump, not a stack underflow
+                    if (load64(dj + 8) | load64(dj + 16) | load64(dj + 24)) != 0 {
+                        cf_sp = sp;
+                        return EV_ERR;
+                    }
+                    let xj1 = load64(dj);
+                    if xj1 >= cf_clen || xj1 >= cl || xj1 + 16 > cl {
+                        cf_sp = sp;
+                        return EV_ERR;       // the last two never
+                    }
+                    if load8(jd + xj1) != 1 {
+                        cf_sp = sp;
+                        return EV_ERR;
+                    }
+                    let jgj1 = ev_tab[0x5b] & EV_M32;
+                    if ev_trace != 0 || cf_gas < jgj1 {
+                        cf_pc = xj1;
                         nf = 1;
                         break;
                     }
-                } else {
-                    cf_sp = sp - 1;
-                }
-                // a bad destination halts with the stack as it was, so the
-                // halt reads as InvalidJump, not a stack underflow
-                if (load64(d + 8) | load64(d + 16) | load64(d + 24)) != 0 {
-                    cf_sp = sp;
-                    return EV_ERR;
-                }
-                let x = load64(d);
-                if x >= cf_clen {
-                    cf_sp = sp;
-                    return EV_ERR;
-                }
-                if load8(cf_jd + x) != 1 {
-                    cf_sp = sp;
-                    return EV_ERR;
-                }
-                let gj = ev_tab[0x5b] & EV_M32;
-                if ev_trace != 0 || cf_gas < gj {
-                    cf_pc = x;
+                    cf_gas = wsub(cf_gas, jgj1);    // the JUMPDEST landed on, as its own step would
+                    let px = xj1 + 1;
+                    cf_pc = px;
+                    let sx = cf_sp;
+                    let ox = load8(code + xj1 + 1);
+                    let tx = ev_tab[ox];
+                    if ch < 16 && ev_trace == 0 && tx < EV_TBAD && cf_gas >= (tx & EV_M32) && sx >= ((tx >> 32) & 255) && sx <= (tx >> 40) {
+                        cf_gas = wsub(cf_gas, tx & EV_M32);
+                        pc = px;
+                        sp = sx;
+                        op = ox;
+                        continue;
+                    }
                     nf = 1;
                     break;
                 }
-                cf_gas = cf_gas - gj;    // the JUMPDEST landed on, as its own step would
-                pc = x + 1;
-                cf_pc = pc;
-                sp = cf_sp;
-                top = cf_stk + 32 * sp;
-                let o = load8(code + pc);
-                let tn = ev_tab[o];
-                if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
-                    cf_gas = cf_gas - (tn & EV_M32);
-                    op = o;
+                if op >= 0x80 && op < 0xa0 {
+                    // DUP1..DUP16 and SWAP1..SWAP16, fused with the next op like a
+                    // PUSH (below); the fused op runs in the next pass
+                    let sd = sp;
+                    if op < 0x90 {
+                        let sdu = itop - ((op - 0x7f) << 5);
+                        store64(itop, load64(sdu));
+                        store64(itop + 8, load64(sdu + 8));
+                        store64(itop + 16, load64(sdu + 16));
+                        store64(itop + 24, load64(sdu + 24));
+                        sd = sp + 1;
+                        cf_sp = sd;
+                    } else {
+                        let wa = itop - 32;
+                        let wb = itop - ((op - 0x8e) << 5);
+                        let x0 = load64(wa);
+                        let x1 = load64(wa + 8);
+                        let x2 = load64(wa + 16);
+                        let x3 = load64(wa + 24);
+                        store64(wa, load64(wb));
+                        store64(wa + 8, load64(wb + 8));
+                        store64(wa + 16, load64(wb + 16));
+                        store64(wa + 24, load64(wb + 24));
+                        store64(wb, x0);
+                        store64(wb + 8, x1);
+                        store64(wb + 16, x2);
+                        store64(wb + 24, x3);
+                    }
+                    cf_pc = ip + 1;
+                    let fd = load8(jd + ip);
+                    if fd == 0 || ev_trace != 0 {
+                        nf = 1;
+                        break;
+                    }
+                    let td2 = ev_tab[255 - fd];
+                    if td2 >= EV_TBAD || cf_gas < (td2 & EV_M32) || sd < ((td2 >> 32) & 255) || sd > (td2 >> 40) {
+                        nf = 1;
+                        break;
+                    }
+                    cf_gas = wsub(cf_gas, td2 & EV_M32);
+                    op = 255 - fd;
+                    pc = ip + 1;
+                    sp = sd;
                     continue;
                 }
-                nf = 1;
-                break;
-            }
-            if op >= 0x80 && op < 0xa0 {
-                // DUP1..DUP16 and SWAP1..SWAP16, fused with the next op like a
-                // PUSH (below)
-                if op < 0x90 {
-                    let s = top - 32 * (op - 0x7f);
-                    store64(top, load64(s));
-                    store64(top + 8, load64(s + 8));
-                    store64(top + 16, load64(s + 16));
-                    store64(top + 24, load64(s + 24));
-                    sp = sp + 1;
-                    top = top + 32;
-                    cf_sp = sp;
-                } else {
-                    let a = top - 32;
-                    let b = top - 32 * (op - 0x8e);
-                    let x0 = load64(a);
-                    let x1 = load64(a + 8);
-                    let x2 = load64(a + 16);
-                    let x3 = load64(a + 24);
-                    store64(a, load64(b));
-                    store64(a + 8, load64(b + 8));
-                    store64(a + 16, load64(b + 16));
-                    store64(a + 24, load64(b + 24));
-                    store64(b, x0);
-                    store64(b + 8, x1);
-                    store64(b + 16, x2);
-                    store64(b + 24, x3);
-                }
-                cf_pc = pc + 1;
-                let f = load8(cf_jd + pc);
-                if f == 0 || ev_trace != 0 {
-                    nf = 1;
-                    break;
-                }
-                let t2 = ev_tab[255 - f];
-                if t2 >= EV_TBAD || cf_gas < (t2 & EV_M32) || sp < ((t2 >> 32) & 255) || sp > (t2 >> 40) {
-                    nf = 1;
-                    break;
-                }
-                cf_gas = cf_gas - (t2 & EV_M32);
-                op = 255 - f;
-                pc = pc + 1;
-            }
-            if op >= 0x5f && op < 0x80 {
                 // PUSH0..PUSH32, fused with the next op o2 when the analysis
                 // marked it (ev_an_build) and o2's own static checks pass here;
                 // otherwise o2 runs as its own step. Tracing sees every step.
-                let n = op - 0x5f;
-                let p2 = pc + 1 + n;
-                let f = load8(cf_jd + pc);
+                if op < 0x5f || op >= 0x80 {
+                    return EV_ERR;       // never: the loop runs only these ops
+                }
+                let nb = op - 0x5f;
+                let p2 = ip + 1 + nb;
+                let fp = load8(jd + ip);
                 let fused = 0;
-                if f == 255 - 0x60 && n == 1 && load8(code + pc + 4) == 0x1b && ev_trace == 0 {
+                if fp == 255 - 0x60 && nb == 1 && load8(code + ip + 4) == 0x1b && ev_trace == 0 {
                     // PUSH1 a PUSH1 b SHL: pushes a << b when both ops'
                     // static checks pass, then the op after it runs in this
                     // step when its own checks pass
-                    let t2 = ev_tab[0x60];
-                    let t3 = ev_tab[0x1b];
-                    let gf = (t2 & EV_M32) + (t3 & EV_M32);
-                    if cf_gas >= gf && sp + 1 <= (t2 >> 40) && sp + 2 >= ((t3 >> 32) & 255) && sp + 2 <= (t3 >> 40) {
-                        cf_gas = cf_gas - gf;
-                        let a = load8(code + pc + 1);
-                        let b = load8(code + pc + 3);
-                        store64(top, 0);
-                        store64(top + 8, 0);
-                        store64(top + 16, 0);
-                        store64(top + 24, 0);
-                        let k = b & 63;
-                        store64(top + 8 * (b >> 6), a << k);
-                        if k != 0 && b < 192 {
-                            store64(top + 8 * (b >> 6) + 8, a >> (64 - k));
+                    let ts2 = ev_tab[0x60];
+                    let ts3 = ev_tab[0x1b];
+                    let gf = (ts2 & EV_M32) + (ts3 & EV_M32);
+                    if cf_gas >= gf && sp + 1 <= (ts2 >> 40) && sp + 2 >= ((ts3 >> 32) & 255) && sp + 2 <= (ts3 >> 40) {
+                        cf_gas = wsub(cf_gas, gf);
+                        let sa = load8(code + ip + 1);
+                        let sb = load8(code + ip + 3);
+                        store64(itop, 0);
+                        store64(itop + 8, 0);
+                        store64(itop + 16, 0);
+                        store64(itop + 24, 0);
+                        let ks = sb & 63;
+                        store64(itop + 8 * (sb >> 6), sa << ks);
+                        if ks != 0 && sb < 192 {
+                            store64(itop + 8 * (sb >> 6) + 8, sa >> (64 - ks));
                         }
-                        sp = sp + 1;
-                        top = top + 32;
-                        pc = pc + 5;
-                        cf_sp = sp;
-                        cf_pc = pc;
-                        let o = load8(code + pc);
-                        let tn = ev_tab[o];
-                        if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
-                            cf_gas = cf_gas - (tn & EV_M32);
-                            op = o;
+                        let ss = sp + 1;
+                        let ps5 = ip + 5;
+                        cf_sp = ss;
+                        cf_pc = ps5;
+                        let o5 = load8(code + ip + 5);
+                        let t5 = ev_tab[o5];
+                        if ch < 16 && ev_trace == 0 && t5 < EV_TBAD && cf_gas >= (t5 & EV_M32) && ss >= ((t5 >> 32) & 255) && ss <= (t5 >> 40) {
+                            cf_gas = wsub(cf_gas, t5 & EV_M32);
+                            pc = ps5;
+                            sp = ss;
+                            op = o5;
                             continue;
                         }
                         nf = 1;
                         break;
                     }
                 }
-                if f != 0 && ev_trace == 0 {
-                    let o2 = 255 - f;
-                    let t2 = ev_tab[o2];
+                if fp != 0 && ev_trace == 0 {
+                    let o2 = 255 - fp;
+                    let tf2 = ev_tab[o2];
                     let s2 = sp + 1;
-                    if t2 < EV_TBAD && cf_gas >= (t2 & EV_M32) && s2 >= ((t2 >> 32) & 255) && s2 <= (t2 >> 40) {
-                        cf_gas = cf_gas - (t2 & EV_M32);
+                    if tf2 < EV_TBAD && cf_gas >= (tf2 & EV_M32) && s2 >= ((tf2 >> 32) & 255) && s2 <= (tf2 >> 40) {
+                        cf_gas = wsub(cf_gas, tf2 & EV_M32);
                         if o2 == 0x56 || o2 == 0x57 {
-                            // the destination is a JUMPDEST (ev_an_build); the
-                            // pushed word is popped at once, so it is not stored
-                            let x = 0;
-                            if n == 1 {
-                                x = load8(code + pc + 1);
-                            } else if n == 2 {
-                                x = (load8(code + pc + 1) << 8) | load8(code + pc + 2);
-                            } else if n > 2 {
-                                x = w_lowbytes(w_bswap(load64(code + p2 - 8)), n);
+                            // the destination sp a JUMPDEST (ev_an_build: only
+                            // PUSH0..PUSH4 keep the mark); the pushed word sp
+                            // popped at once, so it sp not stored
+                            let xj2 = 0;
+                            if nb == 1 {
+                                xj2 = load8(code + ip + 1);
+                            } else if nb == 2 {
+                                xj2 = (load8(code + ip + 1) << 8) | load8(code + ip + 2);
+                            } else if nb > 2 && nb <= 8 {
+                                xj2 = w_bswap(load64(code + ip + 1)) >> (64 - 8 * nb);
                             }
                             if o2 == 0x57 {
-                                cf_sp = sp - 1;
-                                let c = top - 32;
-                                if (load64(c) | load64(c + 8) | load64(c + 16) | load64(c + 24)) == 0 {
-                                    // not taken (code is padded with STOP)
-                                    pc = p2 + 1;
-                                    cf_pc = pc;
-                                    sp = sp - 1;
-                                    top = c;
-                                    let o = load8(code + pc);
-                                    let tn = ev_tab[o];
-                                    if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
-                                        cf_gas = cf_gas - (tn & EV_M32);
-                                        op = o;
+                                cf_sp = wsub(sp, 1);
+                                let cj2 = itop - 32;
+                                if (load64(cj2) | load64(cj2 + 8) | load64(cj2 + 16) | load64(cj2 + 24)) == 0 {
+                                    // not taken (code sp padded with STOP)
+                                    let pq = p2 + 1;
+                                    cf_pc = pq;
+                                    let sq = wsub(sp, 1);
+                                    let oq = load8(code + ip + 2 + nb);
+                                    let tq = ev_tab[oq];
+                                    if ch < 16 && ev_trace == 0 && tq < EV_TBAD && cf_gas >= (tq & EV_M32) && sq >= ((tq >> 32) & 255) && sq <= (tq >> 40) {
+                                        cf_gas = wsub(cf_gas, tq & EV_M32);
+                                        pc = pq;
+                                        sp = sq;
+                                        op = oq;
                                         continue;
                                     }
                                     nf = 1;
                                     break;
                                 }
                             }
-                            let gj = ev_tab[0x5b] & EV_M32;
-                            if cf_gas < gj {
-                                cf_pc = x;
+                            let jgj2 = ev_tab[0x5b] & EV_M32;
+                            if cf_gas < jgj2 {
+                                cf_pc = xj2;
                                 nf = 1;
                                 break;
                             }
-                            cf_gas = cf_gas - gj;    // the JUMPDEST landed on, as its own step would
-                            pc = x + 1;
-                            cf_pc = pc;
-                            sp = cf_sp;
-                            top = cf_stk + 32 * sp;
-                            let o = load8(code + pc);
-                            let tn = ev_tab[o];
-                            if ch < 16 && ev_trace == 0 && tn < EV_TBAD && cf_gas >= (tn & EV_M32) && sp >= ((tn >> 32) & 255) && sp <= (tn >> 40) {
-                                cf_gas = cf_gas - (tn & EV_M32);
-                                op = o;
+                            if xj2 >= cl || xj2 + 16 > cl {
+                                return EV_ERR;       // never
+                            }
+                            cf_gas = wsub(cf_gas, jgj2);    // the JUMPDEST landed on, as its own step would
+                            let py = xj2 + 1;
+                            cf_pc = py;
+                            let sy = cf_sp;
+                            let oy = load8(code + xj2 + 1);
+                            let ty = ev_tab[oy];
+                            if ch < 16 && ev_trace == 0 && ty < EV_TBAD && cf_gas >= (ty & EV_M32) && sy >= ((ty >> 32) & 255) && sy <= (ty >> 40) {
+                                cf_gas = wsub(cf_gas, ty & EV_M32);
+                                pc = py;
+                                sp = sy;
+                                op = oy;
                                 continue;
                             }
                             nf = 1;
@@ -1194,27 +1255,24 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                         fused = 1;
                     }
                 }
-                if n == 0 {
-                    store64(top, 0);
-                    store64(top + 8, 0);
-                    store64(top + 16, 0);
-                    store64(top + 24, 0);
-                } else if n == 1 {
-                    store64(top, load8(code + pc + 1));
-                    store64(top + 8, 0);
-                    store64(top + 16, 0);
-                    store64(top + 24, 0);
-                } else if n <= 8 {
-                    let v = w_bswap(load64(code + p2 - 8));
-                    if n < 8 {
-                        v = w_lowbytes(v, n);
-                    }
-                    store64(top, v);
-                    store64(top + 8, 0);
-                    store64(top + 16, 0);
-                    store64(top + 24, 0);
+                if nb == 0 {
+                    store64(itop, 0);
+                    store64(itop + 8, 0);
+                    store64(itop + 16, 0);
+                    store64(itop + 24, 0);
+                } else if nb == 1 {
+                    store64(itop, load8(code + ip + 1));
+                    store64(itop + 8, 0);
+                    store64(itop + 16, 0);
+                    store64(itop + 24, 0);
+                } else if nb <= 8 {
+                    // the immediate's bytes are the top nb of the 8 after the op
+                    store64(itop, w_bswap(load64(code + ip + 1)) >> (64 - 8 * nb));
+                    store64(itop + 8, 0);
+                    store64(itop + 16, 0);
+                    store64(itop + 24, 0);
                 } else {
-                    w_push_be(top, code + p2, n);
+                    w_push_be(itop, code + p2, nb);
                 }
                 cf_sp = sp + 1;
                 cf_pc = p2;
@@ -1222,66 +1280,69 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                     nf = 1;
                     break;
                 }
-                op = 255 - f;
+                op = 255 - fp;
                 pc = p2;
                 sp = sp + 1;
-                top = top + 32;
+            }
+            if nf == 1 {
+                continue;
+            }
+            sp = sp & EV_SPM;
+            if pc >= cl {
+                return EV_ERR;           // never
             }
         }
-        if nf == 1 {
-            continue;
-        }
+        let top = sbase + (sp << 5);
         if op >= 0x60 {
             if op < 0x80 {
                 // PUSH1..PUSH32: the immediate ends at e (code is padded)
-                let n = op - 0x5f;
-                let e = code + pc + 1 + n;
-                if n == 1 {
+                if pc + 48 > cl {
+                    return EV_ERR;       // never
+                }
+                let nq = op - 0x5f;
+                let e = code + pc + 1 + nq;
+                if nq == 1 {
                     store64(top, load8(code + pc + 1));
                     store64(top + 8, 0);
                     store64(top + 16, 0);
                     store64(top + 24, 0);
-                } else if n <= 8 {
-                    let v = w_bswap(load64(e - 8));
-                    if n < 8 {
-                        v = w_lowbytes(v, n);
-                    }
-                    store64(top, v);
+                } else if nq <= 8 {
+                    store64(top, w_bswap(load64(code + pc + 1)) >> (64 - 8 * nq));
                     store64(top + 8, 0);
                     store64(top + 16, 0);
                     store64(top + 24, 0);
                 } else {
-                    w_push_be(top, e, n);
+                    w_push_be(top, e, nq);
                 }
                 cf_sp = sp + 1;
-                cf_pc = pc + 1 + n;
+                cf_pc = pc + 1 + nq;
                 continue;
             }
             if op < 0x90 {
-                let s = top - 32 * (op - 0x7f);
-                store64(top, load64(s));
-                store64(top + 8, load64(s + 8));
-                store64(top + 16, load64(s + 16));
-                store64(top + 24, load64(s + 24));
+                let sdo = top - ((op - 0x7f) << 5);
+                store64(top, load64(sdo));
+                store64(top + 8, load64(sdo + 8));
+                store64(top + 16, load64(sdo + 16));
+                store64(top + 24, load64(sdo + 24));
                 cf_sp = sp + 1;
                 cf_pc = pc + 1;
                 continue;
             }
             if op < 0xa0 {
-                let a = top - 32;
-                let b = top - 32 * (op - 0x8e);
-                let x0 = load64(a);
-                let x1 = load64(a + 8);
-                let x2 = load64(a + 16);
-                let x3 = load64(a + 24);
-                store64(a, load64(b));
-                store64(a + 8, load64(b + 8));
-                store64(a + 16, load64(b + 16));
-                store64(a + 24, load64(b + 24));
-                store64(b, x0);
-                store64(b + 8, x1);
-                store64(b + 16, x2);
-                store64(b + 24, x3);
+                let oa = top - 32;
+                let ob = top - ((op - 0x8e) << 5);
+                let y0 = load64(oa);
+                let y1 = load64(oa + 8);
+                let y2 = load64(oa + 16);
+                let y3 = load64(oa + 24);
+                store64(oa, load64(ob));
+                store64(oa + 8, load64(ob + 8));
+                store64(oa + 16, load64(ob + 16));
+                store64(oa + 24, load64(ob + 24));
+                store64(ob, y0);
+                store64(ob + 8, y1);
+                store64(ob + 16, y2);
+                store64(ob + 24, y3);
                 cf_pc = pc + 1;
                 continue;
             }
@@ -1291,23 +1352,23 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 continue;
             }
             if op == 0x50 {
-                cf_sp = sp - 1;
+                cf_sp = wsub(sp, 1);
                 cf_pc = pc + 1;
                 continue;
             }
             if op == 0x51 || op == 0x52 {
                 // in-bounds MLOAD / MSTORE: no expansion, no dynamic gas
-                let o = top - 32;
-                let m = cf_mwords * 32;
-                if (load64(o + 8) | load64(o + 16) | load64(o + 24)) == 0 && m >= 32 && load64(o) <= m - 32 {
-                    let p = cf_mem + load64(o);
+                let om = top - 32;
+                let mm = wmul(cf_mwords, 32);
+                if (load64(om + 8) | load64(om + 16) | load64(om + 24)) == 0 && mm >= 32 && load64(om) <= mm - 32 {
+                    let pm = wadd(cf_mem, load64(om));
                     if op == 0x51 {
-                        w_load_be32(o, p);
+                        w_load_be32(om, pm);
                         cf_pc = pc + 1;
                         continue;
                     }
-                    w_store_be32(p, top - 64);
-                    cf_sp = sp - 2;
+                    w_store_be32(pm, top - 64);
+                    cf_sp = wsub(sp, 2);
                     cf_pc = pc + 1;
                     continue;
                 }
@@ -1336,79 +1397,80 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 let s1 = wadd(a1, b1);
                 let r1 = wadd(s1, c);
                 c = (s1 < a1) | (r1 < s1);
-                let s2 = wadd(a2, b2);
-                let r2 = wadd(s2, c);
-                c = (s2 < a2) | (r2 < s2);
+                let s3 = wadd(a2, b2);
+                let r2 = wadd(s3, c);
+                c = (s3 < a2) | (r2 < s3);
                 store64(b + 24, wadd(wadd(load64(a + 24), load64(b + 24)), c));
                 store64(b, r0);
                 store64(b + 8, r1);
                 store64(b + 16, r2);
-                cf_sp = sp - 1;
+                cf_sp = wsub(sp, 1);
                 cf_pc = pc + 1;
                 continue;
             }
             if op == 0x03 {
                 w_sub(b, a, b);
-                cf_sp = sp - 1;
+                cf_sp = wsub(sp, 1);
                 cf_pc = pc + 1;
                 continue;
             }
             if op == 0x02 {
                 w_mul(b, a, b);
-                cf_sp = sp - 1;
+                cf_sp = wsub(sp, 1);
                 cf_pc = pc + 1;
                 continue;
             }
+            let q = pc + 1;
             if op >= 0x10 && op <= 0x14 {
-                let v = 0;
+                let vc = 0;
                 if op == 0x14 {
-                    v = ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8))
+                    vc = ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8))
                         | (load64(a + 16) ^ load64(b + 16)) | (load64(a + 24) ^ load64(b + 24))) == 0;
                 } else if op == 0x10 {
-                    v = w_lt(a, b);
+                    vc = w_lt(a, b);
                 } else if op == 0x11 {
-                    v = w_lt(b, a);
+                    vc = w_lt(b, a);
                 } else if op == 0x12 {
-                    v = w_slt(a, b);
+                    vc = w_slt(a, b);
                 } else {
-                    v = w_slt(b, a);
+                    vc = w_slt(b, a);
                 }
-                if load8(cf_jd + pc + 1) == 168 && ev_fcj(code, pc + 1, v, sp - 1) == 1 {
+                if q < cl && load8(jd + q) == 168 && ev_fcj(cb, cl, jd, q, vc, wsub(sp, 1)) == 1 {
                     continue;
                 }
-                store64(b, v);
+                store64(b, vc);
                 store64(b + 8, 0);
                 store64(b + 16, 0);
                 store64(b + 24, 0);
-                cf_sp = sp - 1;
-                cf_pc = pc + 1;
+                cf_sp = wsub(sp, 1);
+                cf_pc = q;
                 continue;
             }
             if op == 0x15 {
-                let v = (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
-                if load8(cf_jd + pc + 1) == 168 && ev_fcj(code, pc + 1, v, sp) == 1 {
+                let vz = (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
+                if q < cl && load8(jd + q) == 168 && ev_fcj(cb, cl, jd, q, vz, sp) == 1 {
                     continue;
                 }
-                store64(a, v);
+                store64(a, vz);
                 store64(a + 8, 0);
                 store64(a + 16, 0);
                 store64(a + 24, 0);
-                cf_pc = pc + 1;
+                cf_pc = q;
                 continue;
             }
             if op >= 0x16 && op <= 0x18 {
-                if op <= 0x17 && load8(cf_jd + pc + 1) == 168 {
+                if op <= 0x17 && q < cl && load8(jd + q) == 168 {
                     // AND or OR straight into a fused PUSH + JUMPI: only
                     // whether the result is zero matters
-                    let v = 0;
+                    let vl = 0;
                     if op == 0x16 {
-                        v = ((load64(a) & load64(b)) | (load64(a + 8) & load64(b + 8))
+                        vl = ((load64(a) & load64(b)) | (load64(a + 8) & load64(b + 8))
                             | (load64(a + 16) & load64(b + 16)) | (load64(a + 24) & load64(b + 24))) != 0;
                     } else {
-                        v = (load64(a) | load64(b) | load64(a + 8) | load64(b + 8)
+                        vl = (load64(a) | load64(b) | load64(a + 8) | load64(b + 8)
                             | load64(a + 16) | load64(b + 16) | load64(a + 24) | load64(b + 24)) != 0;
                     }
-                    if ev_fcj(code, pc + 1, v, sp - 1) == 1 {
+                    if ev_fcj(cb, cl, jd, q, vl, wsub(sp, 1)) == 1 {
                         continue;
                     }
                 }
@@ -1428,8 +1490,8 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                     store64(b + 16, load64(a + 16) ^ load64(b + 16));
                     store64(b + 24, load64(a + 24) ^ load64(b + 24));
                 }
-                cf_sp = sp - 1;
-                cf_pc = pc + 1;
+                cf_sp = wsub(sp, 1);
+                cf_pc = q;
                 continue;
             }
         }
@@ -1453,34 +1515,37 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
 // ops' static gas is taken only when there is enough for both, and the
 // JUMPDEST landed on as in the PUSH + JUMPI pair; otherwise returns 0 and
 // the comparison stores v and the PUSH runs as its own step.
-@trusted("ev_run's fused compare + PUSH + JUMPI: raw code and JUMPDEST-map bytes at q inside the padded code copy, sp checked by ev_run") fn ev_fcj(code: u64, q: u64, v: u64, sp: u64) -> u64 {
-    if load8(cf_jd + q) != 168 || ev_trace != 0 {
+@span(cb, cl, jd, cl) fn ev_fcj(cb: u64, cl: u64, jd: u64, q: u64, v: u64, sp: u64) -> u64 {
+    if q >= cl || q + 24 > cl {
+        return 0;                    // never: q is the op after a comparison in the code
+    }
+    if load8(jd + q) != 168 || ev_trace != 0 {
         return 0;
     }
-    let o1 = load8(code + q);
+    let o1 = load8(cb + 8 + q);
     if o1 < 0x5f || o1 > 0x63 {
         return 0;                    // a DUP or SWAP before the JUMPI
     }
     let g = (ev_tab[o1] & EV_M32) + (ev_tab[0x57] & EV_M32);
-    if cf_gas < g || sp > (ev_tab[o1] >> 40) {
+    let gas = cf_gas;
+    if gas < g || sp > (ev_tab[o1] >> 40) {
         return 0;
     }
-    cf_gas = cf_gas - g;
+    cf_gas = gas - g;
     let n = o1 - 0x5f;
-    cf_sp = sp - 1;
+    cf_sp = wsub(sp, 1);
     if v == 0 {
         cf_pc = q + n + 2;
         return 1;
     }
     let x = 0;
-    let k = 0;
-    while k < n fuel 4 {
-        x = (x << 8) | load8(code + q + 1 + k);
-        k = k + 1;
+    if n > 0 {
+        x = w_bswap(load64(cb + 8 + q + 1)) >> (64 - 8 * n);   // the n immediate bytes, big-endian
     }
     let gj = ev_tab[0x5b] & EV_M32;
-    if cf_gas >= gj {
-        cf_gas = cf_gas - gj;        // the JUMPDEST landed on, as its own step would
+    let gas2 = cf_gas;
+    if gas2 >= gj {
+        cf_gas = gas2 - gj;          // the JUMPDEST landed on, as its own step would
         cf_pc = x + 1;
     } else {
         cf_pc = x;
@@ -2325,11 +2390,11 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
     let codei = ec_codei;
     let send = ec_send;
     let inp = ev_add(cf_mem, ioff);
-    if cf_depth >= EV_MAXDEPTH || r < 4 || (has_value && nz && ev_bal_lt(cf_self, vw)) {
+    if cf_depth >= EV_MAXDEPTH || r < 5 || (has_value && nz && ev_bal_lt(cf_self, vw)) {
         if tr_on == 1 {
             // revm's inspector sees the call, then its result without a frame
             ev_tr_call(op, target, vw, inp, isz, send);
-            if cf_depth >= EV_MAXDEPTH || r < 4 {
+            if cf_depth >= EV_MAXDEPTH || r < 5 {
                 tr_fail(Halt.CallTooDeep);
             } else {
                 tr_fail(Halt.OutOfFunds);
@@ -2505,7 +2570,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     return EV_OK;
 }
 
-@rec(EV_REC) @pre(r >= 5 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
+@rec(EV_REC) @pre(r >= 6 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
     if tr_on == 1 {
         tr_enter(TraceKind(TraceKind.Create + ev_tr_c2), acct_addr(sender), acct_addr(t), value, init, n, gas);
         let st = ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
@@ -2519,7 +2584,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     return ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
 }
 
-@rec(EV_REC) @pre(r >= 4 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create1(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
+@rec(EV_REC) @pre(r >= 5 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create1(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
     // EIP-7610 storage collision: Ethereum forks only. Tempo's EVM (evm2,
     // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
     // and code hash, never storage, and the chain follows it.
@@ -2623,14 +2688,14 @@ fn ev_create_pre(op: u64) -> u64 {
     let vw = ev_tw(2);
     let salt = ev_tw(3);
     let init = ev_add(cf_mem, off);
-    if cf_depth >= EV_MAXDEPTH || r < 6 || ev_bal_lt(cf_self, vw) {
+    if cf_depth >= EV_MAXDEPTH || r < 7 || ev_bal_lt(cf_self, vw) {
         if tr_on == 1 {
             // the inspector sees the creation, then its result without a frame
             let g0 = ev_sub(cf_gas, cf_gas / 64);
             let z = ev_tw(5);
             w_zero(z);
             tr_enter(TraceKind(TraceKind.Create + (op == 0xf5)), acct_addr(cf_self), z, vw, init, n, g0);
-            if cf_depth >= EV_MAXDEPTH || r < 6 {
+            if cf_depth >= EV_MAXDEPTH || r < 7 {
                 tr_fail(Halt.CallTooDeep);
             } else {
                 tr_fail(Halt.OutOfFunds);
