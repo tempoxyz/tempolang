@@ -1014,7 +1014,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 if ip >= cl || ip + 48 > cl || sp > 1024 {
                     return EV_ERR;       // never
                 }
-                let itop = stk + EV_SLO + 32 * sp;
+                let itop = stk + EV_SLO + (sp << 5);
                 if op == 0x5b {
                     let pj = ip + 1;
                     cf_pc = pj;
@@ -1095,7 +1095,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                     // PUSH (below); the fused op runs in the next pass
                     let sd = sp;
                     if op < 0x90 {
-                        let sdu = itop - 32 * (op - 0x7f);
+                        let sdu = itop - ((op - 0x7f) << 5);
                         store64(itop, load64(sdu));
                         store64(itop + 8, load64(sdu + 8));
                         store64(itop + 16, load64(sdu + 16));
@@ -1104,7 +1104,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                         cf_sp = sd;
                     } else {
                         let wa = itop - 32;
-                        let wb = itop - 32 * (op - 0x8e);
+                        let wb = itop - ((op - 0x8e) << 5);
                         let x0 = load64(wa);
                         let x1 = load64(wa + 8);
                         let x2 = load64(wa + 16);
@@ -1285,7 +1285,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 return EV_ERR;           // never
             }
         }
-        let top = stk + EV_SLO + 32 * sp;
+        let top = stk + EV_SLO + (sp << 5);
         if op >= 0x60 {
             if op < 0x80 {
                 // PUSH1..PUSH32: the immediate ends at e (code is padded)
@@ -1312,7 +1312,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 continue;
             }
             if op < 0x90 {
-                let sdo = top - 32 * (op - 0x7f);
+                let sdo = top - ((op - 0x7f) << 5);
                 store64(top, load64(sdo));
                 store64(top + 8, load64(sdo + 8));
                 store64(top + 16, load64(sdo + 16));
@@ -1323,7 +1323,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
             }
             if op < 0xa0 {
                 let oa = top - 32;
-                let ob = top - 32 * (op - 0x8e);
+                let ob = top - ((op - 0x8e) << 5);
                 let y0 = load64(oa);
                 let y1 = load64(oa + 8);
                 let y2 = load64(oa + 16);
