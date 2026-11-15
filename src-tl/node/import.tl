@@ -1892,6 +1892,21 @@ var imp_px_bad: u64;        // committer: a worker of this block stopped short
 var imp_px_ndiv: u64;       // workers that left (summed over blocks)
 var imp_px_ht: u64;         // worker: sender table of the assignment
 var imp_px_cnt: [u64; 16];  // worker: txs assigned per worker
+// Nonce lanes (worker, with the assignment): a tx's lane is its sender
+// and nonce key. A 2D nonce key (nonzero, not all ones) has its own nonce
+// slot, so each (sender, key) is a lane of its own; every expiring nonce
+// tx (key all ones) shares the Nonce precompile's ring pointer, whatever
+// its sender, so they are all one lane. A lane holding more than
+// TL_PAR_HOT percent of the block's txs (default 50, 0: off) is one
+// chain no worker can split: the block runs on the committer (state 2),
+// not on one worker the committer then waits on.
+const PX_TEXP = 1;          // the expiring lane's tag
+var imp_px_hc: u64;         // worker: lane counts (PX_HTN slots: first tx + 1 | count << 32)
+var imp_px_tg: u64;         // worker: per tx, its lane tag (0: protocol nonce)
+var imp_px_hk: u64;         // worker: per tx, 1 when its lane runs on the committer
+var imp_px_hu: u64;         // worker: the lane slots used (cleared after the block)
+var imp_px_hotp: u64;
+var imp_px_kh: [u8; 16] = "TL_PAR_HOT=";
 // Load balance (committer, summed over blocks): per block, the busiest
 // and the least busy worker's recorded execution (us) and txs.
 var imp_px_bwt: [u64; 16];  // this block's execution per worker (us)
@@ -2377,6 +2392,7 @@ fn imp_px_init() -> u64 {
     imp_px_min = imp_px_getenv(b, n, bufaddr(imp_px_k2), 11, 128);
     exec_par_canary(imp_px_getenv(b, n, bufaddr(imp_px_k3), 14, 0));
     imp_px_aff = imp_px_getenv(b, n, bufaddr(imp_px_k4), 11, 1);
+    imp_px_hotp = imp_px_getenv(b, n, bufaddr(imp_px_kh), 11, 50);
     imp_px_bld = imp_px_getenv(b, n, bufaddr(imp_px_k5), 13, 1);
     imp_px_shd = imp_px_getenv(b, n, bufaddr(imp_px_k6), 13, 1);
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
@@ -2422,9 +2438,147 @@ fn imp_px_init() -> u64 {
     } else {
         imp_px_ht = ht;
     }
+    let hc = syscall6(9, 0, 8 * PX_HTN + 17 * IMP_MAX_TX, 3, 16418, 18446744073709551615, 0);
+    if hc > 18446744073709547520 {
+        imp_px_aff = 0;
+    } else {
+        imp_px_hc = hc;
+        imp_px_tg = hc + 8 * PX_HTN;
+        imp_px_hu = imp_px_tg + 8 * IMP_MAX_TX;
+        imp_px_hk = imp_px_hu + 8 * IMP_MAX_TX;
+    }
     let km = syscall6(9, 0, 4096 + w * (8 * PX_KLN + PX_KTB), 3, 16417, 18446744073709551615, 0);
     if imp_px_shd != 0 && km <= 18446744073709547520 {
         imp_px_kmem = km;
+    }
+    return 0;
+}
+
+// The lane tag of tx t: PX_TEXP for an expiring nonce key, a mix of a
+// 2D nonce key's bytes (never 0 or PX_TEXP), else 0.
+fn imp_px_ltag(t: u64) -> u64 {
+    if TxType(po[t]) != TxType.Tempo {
+        return 0;
+    }
+    let f = fld(pv[t], 6);
+    let l = na_l(f);
+    if l == 0 || l > 32 {
+        return 0;
+    }
+    let o = na_o(f);
+    let x = 0;
+    let ones = 1;
+    let i = 0;
+    while i < l fuel 32 {
+        let c = load8(o + i);
+        if c != 255 {
+            ones = 0;
+        }
+        x = wmul(x ^ c, 1099511628211);
+        i = i + 1;
+    }
+    if ones == 1 && l == 32 {
+        return PX_TEXP;
+    }
+    return x | 2;
+}
+
+// 1 when txs j and k are of one lane.
+fn imp_px_leq(j: u64, k: u64) -> u64 {
+    let g = load64(imp_px_tg + 8 * k);
+    if load64(imp_px_tg + 8 * j) != g {
+        return 0;
+    }
+    if g == PX_TEXP {
+        return 1;
+    }
+    let o = imp_senders + j * 32;
+    let s = imp_senders + k * 32;
+    if load64(o) == load64(s) && load64(o + 8) == load64(s + 8) && load64(o + 12) == load64(s + 12) {
+        return 1;
+    }
+    return 0;
+}
+
+// The first slot of tx k's lane in a PX_HTN table.
+fn imp_px_lh(k: u64) -> u64 {
+    let g = load64(imp_px_tg + 8 * k);
+    let x = g;
+    if g != PX_TEXP {
+        let s = imp_senders + k * 32;
+        x = x ^ load64(s) ^ load64(s + 8) ^ load64(s + 12);
+    }
+    return wmul(x, 11400714819323198485) >> 47;
+}
+
+// Worker w, once every sender of the block is in: each tx's lane, the
+// lanes' counts, and the txs of a lane past TL_PAR_HOT percent of the
+// block marked to run on the committer (imp_px_hk), worker w publishing
+// state 2 for its own (txs w, w + n, ...) at once.
+fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
+    let nu = 0;
+    let ne = 0;
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        while load8(h + 52) == 0 fuel 18446744073709551615 {
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        store8(imp_px_hk + k, 0);
+        store64(imp_px_tg + 8 * k, 0);
+        if load8(imp_sys + k) == 0 && load64(h) != 3 {
+            if load8(imp_px_need + k) == 1 {
+                mem_copy(imp_senders + k * 32, h + 32, 20);
+            }
+            store64(imp_px_tg + 8 * k, imp_px_ltag(pv[txs] + k));
+            ne = ne + 1;
+            let i = imp_px_lh(k);
+            while 1 fuel PX_HTN {
+                let e = load64(imp_px_hc + 8 * i);
+                if e == 0 {
+                    store64(imp_px_hc + 8 * i, (k + 1) | 4294967296);
+                    store64(imp_px_hu + 8 * nu, i);
+                    nu = nu + 1;
+                    break;
+                }
+                if imp_px_leq((e & 4294967295) - 1, k) == 1 {
+                    store64(imp_px_hc + 8 * i, e + 4294967296);
+                    break;
+                }
+                i = (i + 1) & (PX_HTN - 1);
+            }
+        }
+        k = k + 1;
+    }
+    // a lane past the bound: its first tx's mark, then each tx takes its
+    // first tx's
+    // A block with such a lane runs all of it on the committer: records
+    // between the lane's txs would drop exec's caches at each one
+    // (exec_par_sync), so the workers only recover its senders.
+    let hot = 0;
+    let j = 0;
+    while j < nu && imp_px_hotp != 0 fuel IMP_MAX_TX {
+        let e = load64(imp_px_hc + 8 * load64(imp_px_hu + 8 * j));
+        if (e >> 32) * 100 > ne * imp_px_hotp && (e >> 32) > 1 {
+            hot = 1;
+        }
+        j = j + 1;
+    }
+    k = 0;
+    while k < n && hot == 1 fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        if load8(imp_sys + k) == 0 && load64(h) != 3 {
+            store8(imp_px_hk + k, 1);
+            if k % imp_px_w == w && load64(h) == 0 {
+                imp_px_pub(h, 2);
+            }
+        }
+        k = k + 1;
+    }
+    j = 0;
+    while j < nu fuel IMP_MAX_TX {
+        store64(imp_px_hc + 8 * load64(imp_px_hu + 8 * j), 0);
+        j = j + 1;
     }
     return 0;
 }
@@ -2451,16 +2605,16 @@ fn imp_px_assign(k: u64) -> u64 {
         imp_px_cnt[gw] = imp_px_cnt[gw] + 1;
         return gw;
     }
-    let s = imp_senders + k * 32;
-    let x = wmul(load64(s) ^ load64(s + 8) ^ load64(s + 12), 11400714819323198485);
-    let i = x >> 47;
+    if load8(imp_px_hk + k) == 1 {
+        return PX_MAXW;          // its lane runs on the committer
+    }
+    let i = imp_px_lh(k);
     while 1 fuel PX_HTN {
         let e = load64(imp_px_ht + 8 * i);
         if e == 0 {
             break;
         }
-        let o = imp_senders + ((e & 4294967295) - 1) * 32;
-        if load64(o) == load64(s) && load64(o + 8) == load64(s + 8) && load64(o + 12) == load64(s + 12) {
+        if imp_px_leq((e & 4294967295) - 1, k) == 1 {
             let w = e >> 32;
             imp_px_cnt[w] = imp_px_cnt[w] + 1;
             return w;
@@ -2525,6 +2679,7 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     }
     imp_px_sq_resolve();
     exec_par_keep(1);
+    imp_px_lanes(w, txs, n);
     let pos = 0;
     k = 0;
     while k < n fuel IMP_MAX_TX {
