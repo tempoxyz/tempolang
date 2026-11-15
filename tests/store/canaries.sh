@@ -70,6 +70,9 @@ mutant ext_prefix_descend mpt_mem.tl 's/if t == MM_EXT && c == pl \{/if t == MM_
 # An insert does not invalidate the cached references on its path, so the
 # root keeps reflecting the pre-insert trie.
 mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = mm_w\(n, 0\);\n)    mm_set\(n, MM_DIRTY, 1\);\n(    if t == MM_BRANCH \{)/$1$2/'
+# A leaf's new value goes in its old buffer even when it is longer than
+# the buffer, over whatever the pool holds after it.
+mutant value_reuse_overflow mpt_mem.tl 's/if \(vl \+ 8\) \/ 8 > \(mm_w\(n, MM_VL\) \+ 8\) \/ 8 \{/if vl > 1048576 {/'
 # The batched flush encodes a height's nodes before the hashes of the
 # height below are written (parents embed stale child references).
 # A rebuild's grouped insert loses slots (every one lands on the first).

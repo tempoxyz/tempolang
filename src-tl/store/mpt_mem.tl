@@ -210,7 +210,13 @@ fn mm_ins(n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
     let pl = mm_w(n, MM_PL);
     let c = mm_common(p, pl, k + d, kl - d);
     if t == MM_LEAF && c == pl && c == kl - d {
-        let vp = mm_alloc(vl + 1);
+        // a new value of an existing leaf goes in its old buffer when it
+        // fits there (mm_alloc rounded that to whole words): only this
+        // leaf points at it, so updates take no fresh pool memory
+        let vp = mm_w(n, MM_VA);
+        if (vl + 8) / 8 > (mm_w(n, MM_VL) + 8) / 8 {
+            vp = mm_alloc(vl + 1);
+        }
         rlp_copy(vp, v, vl);
         mm_set(n, MM_VA, vp);
         mm_set(n, MM_VL, vl);
