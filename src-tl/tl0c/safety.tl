@@ -1962,7 +1962,7 @@ fn sf_term(t: u64) -> u64 {
 }
 
 // x op t, t in [tlo, thi].
-fn sf_constrain(x: u64, op: u64, tlo: u64, thi: u64) -> u64 {
+@total fn sf_constrain(x: u64, op: u64, tlo: u64, thi: u64) -> u64 {
     if x >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -2217,7 +2217,7 @@ fn sf_span(a: u64, b: u64) -> u64 {
 }
 
 // x + K op t, t in [tlo, thi], and x + K did not overflow.
-fn sf_cmp_off(x: u64, kk: u64, op: u64, tlo: u64, thi: u64) -> u64 {
+@total fn sf_cmp_off(x: u64, kk: u64, op: u64, tlo: u64, thi: u64) -> u64 {
     if kk == 0 {
         return sf_constrain(x, op, tlo, thi);
     }

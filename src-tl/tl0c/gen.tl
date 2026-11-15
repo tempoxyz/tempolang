@@ -65,7 +65,7 @@ fn gen_local(s: u64) -> u64 {
     return 0;
 }
 
-fn gen_push_local(s: u64, d: u64) -> u64 {
+@total fn gen_push_local(s: u64, d: u64) -> u64 {
     if n_loc == MAX_LOC {
         t0_lim(10);
     }
@@ -360,7 +360,7 @@ fn rc_clear() -> u64 {
 }
 
 // rax = the address of global s (Gen::place on a name); its type.
-fn gen_place_global(s: u64) -> u64 {
+@total fn gen_place_global(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -379,7 +379,7 @@ fn gen_place_global(s: u64) -> u64 {
     return gv_ty[s];
 }
 
-fn gen_load(t: u64) -> u64 {
+@total fn gen_load(t: u64) -> u64 {
     if t >= MAX_TY {
         fail_at(1, 0);
     }
@@ -479,7 +479,7 @@ fn gen_value(k: u64) -> u64 {
 }
 
 // Finish a lazy result as a place: rax = its address; its type.
-fn gen_to_place(k: u64) -> u64 {
+@total fn gen_to_place(k: u64) -> u64 {
     if k == T0_K_NAME {
         return gen_place_global(r_sym);
     }
