@@ -47,7 +47,7 @@ document until it has them.
 | Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Typed spans (`@span(p, n)`): node function lines checked | node 1,119 of 54,458 (2.1%, from 567); src-tl 4,631 of 236,602 (2.0%, from 4,079); 4 out-of-span bug shapes (tests/safety reject_span_*) are compile errors | [#305](https://github.com/tempoxyz/tempolang/pull/305) | pending | CI on that commit: `scripts/meter.sh --check`, tests/safety |
-| Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,693 of 5,080 lines (72.7%, from 0), proto 5,986 of 6,025 (99.4%, from 0); src-tl 15,719 of 243,248 (6.5%, from 4,882, 2.0%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
+| Consensus and protocol models checked by default (no `@legacy;` but dkg.tl, outcome.tl) | consensus 3,694 of 5,081 lines (72.7%, from 0), proto 5,990 of 6,029 (99.4%, from 0); src-tl 15,719 of 243,248 (6.5%, from 4,882, 2.0%) | [#330](https://github.com/tempoxyz/tempolang/pull/330) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | Exec files that check whole (word, state, alist, hash, diff_nofee), heapsort proven | src-tl/exec 3,183 of 18,050 lines checked (17.6%, from 2,932, 16.3%), 711 `@trusted` (3.9%); state.tl reaches tempo.tl/trace.tl only through `@trusted` hook forwarders, and the SPF's state_sload looks entries up with the hook-free sx_slookup, so the lazy load never re-enters sx_sfind (the SPF build rejects a re-entry with error 67); sx_sift/sx_sort check over span.tl's bounded accessors | [#344](https://github.com/tempoxyz/tempolang/pull/344) | [2557f05de0](https://github.com/tempoxyz/tempolang/commit/2557f05de076ca08d2f415fa7d9e9299a752997d) | Hand: scripts/meter.sh; SPF 342/342, purity ok; drivers 504/0 |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -623,8 +623,8 @@ functions whose every trap site the checker proves and whose callees are
 all checked, in both the follower and the validator builds (from 0).
 
 Consensus and the protocol models are checked by default: src-tl/consensus/
-3,693 of 5,080 function lines (72.7%, from 0) and src-tl/proto/ 5,986 of
-6,025 (99.4%, from 0), with 204 and 39 lines `@trusted`. Every file there
+3,694 of 5,081 function lines (72.7%, from 0) and src-tl/proto/ 5,990 of
+6,029 (99.4%, from 0), with 204 and 39 lines `@trusted`. Every file there
 but consensus/dkg.tl and outcome.tl (which calls dkg.tl; its functions are
 proven, the calls into dkg.tl keep the marker) has no `@legacy;` marker:
 codec, sign, vcfg, certs, verify (vote batches too), epoch, simplex,
