@@ -972,7 +972,7 @@ const J_NAMES = 256;
 @capacity(J_NODE_CAP, fatal) var j_count: u64;
 @range(140737488355328) var j_stk: u64;     // pending child ids (address)
 @range(140737488355328) var j_kids: u64;    // containers' child id arrays (address)
-@range(J_STK_BYTES) var j_kpos: u64;        // bytes of j_kids used
+var j_kpos: u64;                            // bytes of j_kids used (j_pop_to keeps it at most J_STK_BYTES)
 @capacity(J_STACK_CAP, fatal) var j_sp: u64;
 var j_kaddr: [u64; J_NAMES];
 var j_klen: [u64; J_NAMES];

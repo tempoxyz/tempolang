@@ -1776,7 +1776,7 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     return tp_if_destroy(a20);
 }
 
-@pre(a20 < TP_ADDR_MAX) fn px_set_code(a20: u64, code: u64, n: u64) -> u64 {
+@span(code, n) @pre(a20 < TP_ADDR_MAX) fn px_set_code(a20: u64, code: u64, n: u64) -> u64 {
     if px_rec == 1 && px_whead(PX_W_CODE, a20, tp_add(48, n)) == 1 {
         px_u(n);
         px_b(code, n);
@@ -2514,7 +2514,8 @@ fn tp_write_back() -> u64 {
                 ev_move(ch, tp_chh + 32 * i, 32);
             } else {
                 keccak256(acct_code(i), acct_code_len(i), ch);
-                if px_set_code(a20, acct_code(i), acct_code_len(i)) == IF_UNAVAILABLE {
+                let cl = acct_code_len(i);
+                if px_set_code(a20, tp_sxcode(i, cl), cl) == IF_UNAVAILABLE {
                     return IF_UNAVAILABLE;
                 }
                 tp_chh_alloc();

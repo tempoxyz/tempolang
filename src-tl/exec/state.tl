@@ -372,7 +372,7 @@ var sx_rs_cnt: u64;      // 1024 words
         let e = n - k;      // n - 1 down to 1
         k = k + 1;
         if e < n {
-            if e > 0 {
+            if e > 0 && e <= nb {
                 let t = span_ld64(p, n, 0);
                 span_st64(p, n, 0, span_ld64(p, n, e));
                 span_st64(p, n, e, t);
