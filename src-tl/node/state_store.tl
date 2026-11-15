@@ -620,7 +620,7 @@ fn ws_init() -> u64 {
 }
 
 // A W vector line: one RLP trie node of the parent state.
-@total fn witness_node(p: u64, n: u64) -> u64 {
+fn witness_node(p: u64, n: u64) -> u64 {
     ws_init();
     let h = wt_add(p, n);
     if ws_first == 1 {

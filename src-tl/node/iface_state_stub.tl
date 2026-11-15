@@ -84,7 +84,7 @@ fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
 }
 
 // Witness trie node line (W): only node/witness.tl + state_store.tl use it.
-@total fn witness_node(p: u64, n: u64) -> u64 {
+fn witness_node(p: u64, n: u64) -> u64 {
     return 0;
 }
 

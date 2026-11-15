@@ -18,7 +18,7 @@ var rn_dtCall: [u8; 16] = "debug_traceCall";
 var rn_trCall: [u8; 16] = "trace_call";
 
 // node/rpc_call.tl's hooks around a traced run.
-@total fn rc_tr_begin() -> u64 {
+fn rc_tr_begin() -> u64 {
     trp_init();
     let tm = tp_miss;
     tp_miss = 0;
@@ -42,7 +42,7 @@ var rn_trCall: [u8; 16] = "trace_call";
     return 0;
 }
 
-@total fn rc_tr_done(t: u64) -> u64 {
+fn rc_tr_done(t: u64) -> u64 {
     trp_t = t;
     trp_e = 0;
     return trf_result();

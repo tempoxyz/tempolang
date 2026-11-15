@@ -6,11 +6,11 @@
     return 0;
 }
 
-@total fn rc_tr_begin() -> u64 {
+fn rc_tr_begin() -> u64 {
     return 0;
 }
 
-@total fn rc_tr_done(t: u64) -> u64 {
+fn rc_tr_done(t: u64) -> u64 {
     return 0;
 }
 @legacy;
