@@ -28,7 +28,9 @@
 #      "tempo tempo tempo tl tl zempo zempo"), FOLS (default "tempo tl zempo"),
 #      FBASE (default 11000), TEMPO_BIN (default ~/devnet/bin/tempo),
 #      TEMPO_BLOCK_MS (tempo validators' --consensus.target-block-time in
-#      ms; default tempo's own, 550), RECW, SPEC, BUILD_MS (each full-state
+#      ms; default tempo's own, 550), TEMPO_ARGS (more flags for every
+#      tempo validator, such as its txpool's limits; ramp.sh sets them
+#      for loads past reth's 10,000 pending), RECW, SPEC, BUILD_MS (each full-state
 #      tl validator's, scripts/node-devnet/tl-validator-full.sh),
 #      TL_VAL (full or stub; default full when this tree has
 #      scripts/node-devnet/tl-validator-full.sh), TL_VAL_BIN (a prebuilt
@@ -99,7 +101,7 @@ for d in $SLOTS; do
  --port $((p + 1)) --discovery.port $((p + 1)) --discovery.v5.port $((p + 4)) --p2p-secret-key $d/enode.key --authrpc.port $((p + 3)) \
  --http --http.addr 127.0.0.1 --http.port $((p + 5)) --http.api admin,eth,net,web3,debug,txpool,consensus \
  --ws --ws.addr 127.0.0.1 --ws.port $((p + 6)) --ws.api eth,net,web3,consensus --rpc.eth-proof-window 1000000 \
- --consensus.use-local-defaults --consensus.bypass-ip-check --tempo.bootnodes-endpoint none${TEMPO_BLOCK_MS:+ --consensus.target-block-time ${TEMPO_BLOCK_MS}ms}"
+ --consensus.use-local-defaults --consensus.bypass-ip-check --tempo.bootnodes-endpoint none${TEMPO_BLOCK_MS:+ --consensus.target-block-time ${TEMPO_BLOCK_MS}ms}${TEMPO_ARGS:+ $TEMPO_ARGS}"
     "$N" add "$nm" tempo validator "http://127.0.0.1:$((p + 5))" "$p,$((p + 1)),$((p + 4))" - "$cmd" > /dev/null
     RPCS="$RPCS${RPCS:+,}http://127.0.0.1:$((p + 5))"
     [ -n "$RPC0" ] || { RPC0=http://127.0.0.1:$((p + 5)); WS0=ws://127.0.0.1:$((p + 6)); };;

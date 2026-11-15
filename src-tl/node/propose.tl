@@ -105,8 +105,8 @@ var pr_eomm: u64;           // 32: keccak(0xc0)
 var vt_n_propose: u64;
 var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
-const PR_CAP = 4194304;            // block bytes (reth's MAX_RLP_BLOCK_SIZE is larger)
-const PR_MAXTX = 16384;              // selected txs a block (the 300 ms build deadline ends it sooner)
+const PR_CAP = 8388608;            // block bytes: reth's MAX_RLP_BLOCK_SIZE, tempo's consensus message cap
+const PR_MAXTX = 65536;              // selected txs a block (IMP_MAX_TX; the build deadline ends it sooner)
 const PR_TRIES = 24;
 const PR_CC = 4096;                 // selection balance cache entries (power of 2)
 const PR_CC_W = 48;                 // entry: token 20, holder 20, generation 8
@@ -225,9 +225,9 @@ var pr_pid: u64;                   // proposals built
 // (pr_lcompact). An entry freed in the mempool stays linked until a
 // selection passes it or its slot is classified again (pr_unlink).
 const PR_LOOSE = 0;
-const PR_LMAX = 131073;            // MP_N + 1: every live entry its own lane
-const PR_LT = 262144;              // 2 * MP_N
-const PR_STEPS = 524288;           // 4 * MP_N: heap steps a selection
+const PR_LMAX = 262145;            // MP_N + 1: every live entry its own lane
+const PR_LT = 524288;              // 2 * MP_N
+const PR_STEPS = 1048576;          // 4 * MP_N: heap steps a selection
 var pr_lt: [u64; PR_LT];
 var pr_lkey: u64;                  // PR_LMAX * 64: sender (20), kind (at 24), nonce key (at 32)
 var pr_lhd: [u64; PR_LMAX];        // first entry (MP_NONE: empty)

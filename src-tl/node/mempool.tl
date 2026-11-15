@@ -25,7 +25,7 @@
 // slot, mp_incx holds the included ring's keys. Before, each lookup walked
 // the whole ring (6% of a validator's samples at 800 tx/s).
 
-const MP_N = 131072;              // a power of two (mp_slot); 18 s of a 7,000 tx/s feed
+const MP_N = 262144;              // a power of two (mp_slot); 9 s of a 30,000 tx/s feed
 const MP_NONE = 18446744073709551615;
 const MP_MAXTX = 131072;          // a larger transaction is refused
 const MP_LB = 1048576;            // line buffer (a longer line is dropped)
@@ -33,7 +33,7 @@ const MP_STRIKES = 3;
 const MP_TTL_MS = 120000;
 const MP_HOLD_MS = 10000;         // a full ring drops its oldest entry only past this age
 const MP_INC = 65536;
-const MP_IXN = 262144;           // mp_ix: 2 * MP_N
+const MP_IXN = 524288;           // mp_ix: 2 * MP_N
 const MP_INCXN = 131072;          // mp_incx: 2 * MP_INC
 const MP_FREE = 0;
 const MP_NEW = 1;                 // not decoded yet

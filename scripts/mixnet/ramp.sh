@@ -43,7 +43,16 @@
 #      default 20 gwei here: load.sh's twice eth_gasPrice falls below the
 #      base fee within a minute at 1,000 tx/s and more, and every validator
 #      then holds the transactions),
-#      MIXNET (default a fresh directory under /tmp), TEMPO_BIN, TL_VAL_BIN
+#      MIXNET (default a fresh directory under /tmp), TEMPO_BIN, TL_VAL_BIN,
+#      BLOCK_MS (the block time: tempo validators' target block time,
+#      TEMPO_BLOCK_MS, and the tl validators' build deadline, BUILD_MS,
+#      at tempo's ratio 300/550 of it unless BUILD_MS is set; default
+#      tempo's 550 and tl's 300), POOL (tempo validators' txpool: pending,
+#      base-fee and queued counts of POOL, POOL/1000 MB pending and 256
+#      slots a sender, appended to TEMPO_ARGS; default reth's 10,000 and
+#      16, which refuse a backlog of more than about a second at 10,000
+#      tx/s). The block gas limit is the genesis one (genesis.sh
+#      GAS_LIMIT); the header line prints it.
 set -u
 D=$(cd "$(dirname "$0")" && pwd)
 L=${1:?usage: ramp.sh <localnet dir> [rates] [seconds]}; RATES=${2:-50 100 200 400}; SECS=${3:-120}
@@ -51,6 +60,13 @@ export MIXNET=${MIXNET:-$(mktemp -d /tmp/ramp.XXXXXX)}
 export VALS=${VALS:-tempo tempo tempo tempo tl tl tl} FOLS=${FOLS-}
 ACCOUNTS=${ACCOUNTS:-200}; FIRST=${FIRST:-10}; MP=${MP:-1}; SETTLE=${SETTLE:-20}; LOADERS=${LOADERS:-1}
 export RESYNC=${RESYNC:-60} MAXFEE=${MAXFEE:-20000000000}
+if [ -n "${BLOCK_MS:-}" ]; then
+  export TEMPO_BLOCK_MS=$BLOCK_MS BUILD_MS=${BUILD_MS:-$((BLOCK_MS * 300 / 550))}
+fi
+if [ -n "${POOL:-}" ]; then
+  export TEMPO_ARGS="${TEMPO_ARGS:+$TEMPO_ARGS }--txpool.pending-max-count $POOL --txpool.basefee-max-count $POOL --txpool.queued-max-count $POOL --txpool.pending-max-size $((POOL / 1000 + 20)) --txpool.max-account-slots 256"
+fi
+GL=$(jq -r '.gasLimit // empty' "$L/genesis.json" 2> /dev/null); GL=$(printf '%d' "${GL:-0}" 2> /dev/null || echo 0)
 W=$MIXNET/ramp; mkdir -p "$W"
 sh "$D/../run-id.sh" "$W/runs.txt"
 cleanup() { [ "${KEEP_NET:-0}" = 1 ] || RESET=1 sh "$D/down.sh" > /dev/null 2>&1; }
@@ -106,7 +122,7 @@ cpus() {
 }
 TCK=$(getconf CLK_TCK 2> /dev/null || echo 100)
 pct() { sort -n | awk -v f="$1" '{ v[NR] = $1 } END { if (NR == 0) { print "-"; exit } i = int(NR * f); if (i < NR * f) i++; if (i < 1) i = 1; print v[i] }'; }
-echo "ramp: vals=[$VALS] accounts=$ACCOUNTS secs=$SECS rpc=$RPC tl=$(echo $TLS | wc -w) up after ${t}s, finalized $(fin)"
+echo "ramp: vals=[$VALS] gas_limit=$GL block_ms=${TEMPO_BLOCK_MS:-550} build_ms=${BUILD_MS:-300} pool=${POOL:-default} accounts=$ACCOUNTS secs=$SECS rpc=$RPC tl=$(echo $TLS | wc -w) up after ${t}s, finalized $(fin)"
 for R in $RATES; do
   h0=$(fin)
   for l in $TEMPOS; do wc -l < "$l"; done > "$W/tlines"
