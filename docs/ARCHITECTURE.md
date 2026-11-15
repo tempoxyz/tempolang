@@ -151,6 +151,7 @@ document until it has them.
 | span.tl's copy and zero loops check, and four word and address helpers: `ex_copy_s` over `@span(d, n, s, n)` and `ex_zero_s` over `@span(a, n)` (both `@pre(n <= 2^33)`), so `ev_zero`, `sx_bytes_copy` and `lg_cp` keep only a one-line `@trusted` pass; `w_slt_s`, `w_store4_s` and `tp_pcw_is_s` over 32-byte `@span`s | src-tl/exec 20,618 -> 20,708 checked function lines (95.2% -> 95.4%), `@trusted` 926 -> 877 (scripts/meter.sh); bench.tl user instructions arith +0.5%, stack +0.2%, mem +0.2%, mul +0.6%, div +0.4%, kecc +0.1%, sload +0.5% (perf stat, 1M iterations); drivers/evm_pac.tl 4,008 checks ok (pc_copy_check: every length 0..40, bytes past n untouched) | [#514](https://github.com/tempoxyz/tempolang/pull/514) | [773394f48](https://github.com/tempoxyz/tempolang/commit/773394f48b60885f1db3d854d44024bb86a28604) | local: scripts/meter.sh --check, tests/evm/fuse.sh, tests/spf/run.sh (342/342), perf stat on drivers/bench.tl |
 | Precompile return data through `np_o`: the pc_* entries and handler.tl read np_out by a `@trusted` accessor initialised once per block (`hd_kb`, `nd_mmap` rows), so their bodies check | scripts/meter.sh: checked 75,240 -> 75,195 lines (27.6%), @trusted 6,617 -> 6,711 (the accessors are counted; the gain is proven sites, not meter lines); check0 on the follower: unproven 15,223, raw 2,757, 2,546 fully proven functions; pc fuzz 8 x 2,000 ok | (this PR) | (next docs change) | local: scripts/meter.sh --check, tests/node/check0/run.sh, tests/node/pc/run.sh 8 2000 |
 | Node functions @total, eighth pass: checker-friendly sites in the handler, the core, dex, keychain and validator-config precompiles and rpc (index bounds, the sx entry from sx_sfind/hd_ent guarded, ABI arguments as 32-byte spans of the call input after np_need), then scripts/autototal.sh --apply over the node builds marking every function check0 proves | node 4,978 of 61,825 function lines checked (8.1%, from 4,628, 7.5%), 141 `@trusted` (from 74: arena scratch words and buffers such as hd_tw, hd_bp, hd_mcp, with np_arg as `@span(return, 32)`); check0 violations on the validator and follower builds unchanged (93 / 85); ratchet 13.0% -> 27.0% | (this PR) | (next docs change) | Hand: scripts/meter.sh --check 27.2%; seed/tlc check0 over cap of follow and validator; CI test suite |
+| Scaled span lengths (`@span(p, n * 8)`, tlc check0): a word accessor's span is 8n bytes, not n; a caller passing n for a buffer of only n bytes is 65 (tests/safety reject_span_scaled) | checker only: tlc check0 over the statetest program prints the same 5,204 lines with main's seed and this tlc; GROUP=drivers ONLY=safety 447/447 | (this PR) | (next docs change) | Hand: scripts/bootstrap.sh fixed point (seed sha256 56a91c95); 5 mutants of ok_span_scaled (smaller scale, unscaled pass-through, n + 1 at two calls, 63-byte buffer) each 65 |
 
 Unreferenced (no number here, or no run on record):
 
@@ -767,6 +768,21 @@ below the stack top, with no per-operand `stk + 32 * (sp - k)`.
 with q only 8 bytes in, 65) pin it, with reject_span_sub_lo, reject_span_sub_twice,
 reject_span_sub_hi, reject_avail_sub_hi and reject_span_stale_lo (each kills a mutant of
 the bound arithmetic or a call result's stale lower bound).
+
+Scaled span lengths. A length may be scaled by a number or const K from
+1 to 2^16: `@span(p, n * 8)` says p has 8n bytes, the contract of a word
+accessor whose `@pre(i < n)` indexes 8-byte words (a single-token length
+proves only n bytes, an eighth of what `load64(p + 8 * i)` reaches). A
+constant times K is folded (`@span(p, 4 * W)`). A call proves the scaled
+span from the length argument's upper bound times K against the argument's
+region, or from a bare scaled span parameter of the caller passed on with
+the same length (or a local known at most it) and a scale of at least K.
+In the body a scaled span is the weaker RG_SPAN of n bytes, and
+`@span(return, n * K)` is proven from n's upper bound times K; both are
+sound and only conservative. `tests/safety/reject_span_scaled.tl` (a
+16-byte array passed with n = 16 to an n * 8 accessor: past 16 bytes,
+within 8 * 16, 65) and `ok_span_scaled.tl` (an 8n-byte array, a const
+scale, a pass-through) pin it.
 
 In src-tl/node, 29 byte helpers (copy, zero, compare, big-endian, hex and
 JSON string writers, the DKG address parsers) carry `@span`, and a
