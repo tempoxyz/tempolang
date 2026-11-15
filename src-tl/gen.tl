@@ -49,7 +49,7 @@ const G_SCR = 8;
 // as source ranges, and each require statement's 1-based error index.
 var g_err_s: [u64; MAX_STMTS];
 var g_err_e: [u64; MAX_STMTS];
-var g_n_errs: u64;
+@capacity(MAX_STMTS, fatal) var g_n_errs: u64;
 var g_req_k: [u64; MAX_STMTS];
 
 // The current op's slots.
@@ -69,7 +69,7 @@ var g_all_slot: [u64; G_ALL_SLOTS];
 // one batch entry per op at g_op_boff (see g_batch_op).
 var g_batch: u64;
 var g_op_boff: [u64; MAX_OPS];
-var g_n_all: u64;
+@capacity(G_ALL_SLOTS, fatal) var g_n_all: u64;
 
 var g_n_locals: u64;
 var g_temps: u64;
@@ -77,7 +77,7 @@ var g_max_temps: u64;
 var g_trap: u64;
 var g_rev_label: [u64; MAX_STMTS];
 var g_rev_k: [u64; MAX_STMTS];
-var g_n_revs: u64;
+@capacity(MAX_STMTS, fatal) var g_n_revs: u64;
 
 // Why compile failed: 1 a require after a write (g_fail_stmt), 2 more than
 // 64 cells; g_fail_op is the op.
@@ -108,8 +108,11 @@ fn g_errors(st: u64) -> u64 {
                 k = k + 1;
             }
             if k == g_n_errs {
-                g_err_s[k] = s_c[st];
-                g_err_e[k] = s_d[st];
+                if g_n_errs == MAX_STMTS {
+                    rt_fatal(30);
+                }
+                g_err_s[g_n_errs] = s_c[st];
+                g_err_e[g_n_errs] = s_d[st];
                 g_n_errs = g_n_errs + 1;
             }
             g_req_k[st] = k + 1;
@@ -226,7 +229,7 @@ fn g_collect_expr(id: u64) -> u64 {
 
 fn g_collect_cond(a0: u64, n: u64) -> u64 {
     let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
+    while k < a0 + n && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             g_collect_expr(a_y[k]);
             g_collect_expr(a_z[k]);
@@ -952,7 +955,7 @@ fn g_eval(id: u64) -> u64 {
 // Fall through when every atom holds, else jump to f.
 fn g_cond(a0: u64, n: u64, f: u64) -> u64 {
     let k = a0;
-    while k < a0 + n fuel MAX_ATOMS {
+    while k < a0 + n && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 1 {
             g_eq_chain(g_opnd(G_ARG, a_y[k]), g_opnd(G_ARG, a_z[k]));
             if a_x[k] {
@@ -998,6 +1001,9 @@ fn g_stmts(st: u64) -> u64 {
         if k == 0 {
             let f = asm_label();
             g_cond(s_a[st], s_b[st], f);
+            if g_n_revs == MAX_STMTS {
+                rt_fatal(30);
+            }
             g_rev_label[g_n_revs] = f;
             g_rev_k[g_n_revs] = g_req_k[st];
             g_n_revs = g_n_revs + 1;
@@ -1193,6 +1199,9 @@ fn compile() -> u64 {
         g_op_ns[o] = g_n_slots;
         let i = 0;
         while i < g_n_slots fuel G_MAX_SLOTS {
+            if g_n_all == G_ALL_SLOTS {
+                rt_fatal(30);
+            }
             g_all_slot[g_n_all] = g_slot[i];
             g_n_all = g_n_all + 1;
             i = i + 1;
