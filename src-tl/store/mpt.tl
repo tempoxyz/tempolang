@@ -309,8 +309,9 @@ fn mpt_nib(e: u64, i: u64) -> u64 {
     return b & 15;
 }
 
-// RLP string of the hex-prefix encoding of e's nibbles [s, t).
-fn mpt_hp(out: u64, e: u64, s: u64, t: u64, leaf: u64) -> u64 {
+// RLP string of the hex-prefix encoding of e's nibbles [s, t), at
+// buf[off..] of the span buf[0..cap).
+fn mpt_hp(buf: u64, cap: u64, off: u64, e: u64, s: u64, t: u64, leaf: u64) -> u64 {
     let save = mpt_sp;
     let n = t - s;
     let hp = mpt_alloc(n / 2 + 1);
@@ -331,7 +332,7 @@ fn mpt_hp(out: u64, e: u64, s: u64, t: u64, leaf: u64) -> u64 {
         o = o + 1;
         i = i + 2;
     }
-    let w = rlp_put_bytes(out, hp, o);
+    let w = rlp_put_bytes_s(buf, cap, off, hp, o);
     mpt_sp = save;
     return w;
 }
@@ -347,16 +348,23 @@ fn mpt_ref(out: u64, c: u64, cl: u64) -> u64 {
     return 33;
 }
 
-// Wrap payload p[0..pl) as an RLP list at out.
-fn mpt_wrap(out: u64, p: u64, pl: u64) -> u64 {
-    let h = rlp_put_hdr(out, 0xc0, pl);
-    rlp_copy(out + h, p, pl);
+// Wrap payload p[0..pl) as an RLP list at buf[off..] of the span
+// buf[0..cap).
+fn mpt_wrap_s(buf: u64, cap: u64, off: u64, p: u64, pl: u64) -> u64 {
+    let h = rlp_put_hdr_s(buf, cap, off, 0xc0, pl);
+    rlp_copy(buf + off + h, p, pl);
     return h + pl;
 }
 
+// mpt_wrap_s for callers that pass a bare out: out holds the list (its
+// header and pl bytes), so that is its span.
+fn mpt_wrap(out: u64, p: u64, pl: u64) -> u64 {
+    return mpt_wrap_s(out, rlp_hlen(pl) + pl, 0, p, pl);
+}
+
 // The node for sorted entries [lo, hi), which share their first d nibbles,
-// encoded at out; returns its length.
-fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
+// encoded at out[0..cap); returns its length.
+fn mpt_build(lo: u64, hi: u64, d: u64, out: u64, cap: u64) -> u64 {
     let save = mpt_sp;
     let pay = mpt_alloc(mpt_node_max);
     let p = pay;
@@ -366,12 +374,12 @@ fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
         // header, those and the value written once at out
         let v = load64(mpt_val + 8 * first);
         let vl = load64(mpt_vlen + 8 * first);
-        let hw = mpt_hp(pay, first, d, mpt_kn(first), 1);
+        let hw = mpt_hp(pay, mpt_node_max, 0, first, d, mpt_kn(first), 1);
         let vh = 0;
         if vl != 1 || load8(v) >= 0x80 {
-            vh = rlp_put_hdr(pay + hw, 0x80, vl);
+            vh = rlp_put_hdr_s(pay, mpt_node_max, hw, 0x80, vl);
         }
-        let h = rlp_put_hdr(out, 0xc0, hw + vh + vl);
+        let h = rlp_put_hdr_s(out, cap, 0, 0xc0, hw + vh + vl);
         rlp_copy(out + h, pay, hw + vh);
         rlp_copy(out + h + hw + vh, v, vl);
         mpt_sp = save;
@@ -389,10 +397,10 @@ fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
     }
     if c > d {
         let child = mpt_alloc(mpt_node_max);
-        let cl = mpt_build(lo, hi, c, child);
-        p = p + mpt_hp(p, first, d, c, 0);
+        let cl = mpt_build(lo, hi, c, child, mpt_node_max);
+        p = p + mpt_hp(pay, mpt_node_max, p - pay, first, d, c, 0);
         p = p + mpt_ref(p, child, cl);
-        let w = mpt_wrap(out, pay, p - pay);
+        let w = mpt_wrap_s(out, cap, 0, pay, p - pay);
         mpt_sp = save;
         return w;
     }
@@ -429,7 +437,7 @@ fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
             p = p + rlp_copy(p, r + 1, load8(r));
         } else {
             let child = mpt_alloc(mpt_node_max);
-            let cl = mpt_build(i, j, d + 1, child);
+            let cl = mpt_build(i, j, d + 1, child, mpt_node_max);
             mpt_sp = child + (cl + 7) / 8 * 8;
             if cl < 32 {
                 p = p + rlp_copy(p, child, cl);
@@ -454,12 +462,12 @@ fn mpt_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
         exit(73);
     }
     if has_value == 1 {
-        p = p + rlp_put_bytes(p, load64(mpt_val + 8 * value), load64(mpt_vlen + 8 * value));
+        p = p + rlp_put_bytes_s(pay, mpt_node_max, p - pay, load64(mpt_val + 8 * value), load64(mpt_vlen + 8 * value));
     } else {
         store8(p, 0x80);
         p = p + 1;
     }
-    let w = mpt_wrap(out, pay, p - pay);
+    let w = mpt_wrap_s(out, cap, 0, pay, p - pay);
     mpt_sp = save;
     return w;
 }
@@ -528,8 +536,9 @@ fn mpt_leaves(k: u64) -> u64 {
         store64(ld + 8 * i, 0);
         if c < mpt_kn(e) {
             let d = c + 1;
-            let enc = mpt_alloc(load64(mpt_vlen + 8 * e) + load64(mpt_klen + 8 * e) + 48);
-            let w = mpt_build(i, i + 1, d, enc);
+            let ecap = load64(mpt_vlen + 8 * e) + load64(mpt_klen + 8 * e) + 48;
+            let enc = mpt_alloc(ecap);
+            let w = mpt_build(i, i + 1, d, enc, ecap);
             let r = lc + 40 * i;
             if w < 32 {
                 store8(r, w);
@@ -610,7 +619,7 @@ fn mpt_root(m: u64, out: u64) -> u64 {
         mpt_leaves(k);
     }
     let node = mpt_alloc(mpt_node_max);
-    let nl = mpt_build(0, k, 0, node);
+    let nl = mpt_build(0, k, 0, node, mpt_node_max);
     st_keccak256(node, nl, out);
     mpt_lc = saved_lc;
     mpt_ld = saved_ld;

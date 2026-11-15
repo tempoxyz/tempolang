@@ -45,7 +45,7 @@ var wf_mut: [u8; 17] = "AB{}[],: u0CDEFG";
 var wf_flg: [u8; 8];
 var wf_s: u64;
 var wf_b: u64;
-var wf_n: u64;
+@capacity(WF_CAP, drop) var wf_n: u64;
 var wf_arg: [u8; 24];
 
 fn wf_rnd() -> u64 {
@@ -263,7 +263,7 @@ fn wf_mutate() -> u64 {
     } else if op == 2 {
         store8(wf_b + p, c);
     } else {
-        wf_n = p;
+        if p < wf_n { wf_n = p; }
     }
     return 0;
 }

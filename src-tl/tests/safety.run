@@ -130,6 +130,8 @@ build0 < tests/safety/ok_rec_depth.tl
 check0 < tests/safety/ok_rec_depth.tl => tests/safety/ok_rec_depth.report
 build0 < tests/safety/ok_fit_guard.tl
 check0 < tests/safety/ok_fit_guard.tl => tests/safety/ok_fit_guard.report
+build0 < tests/safety/ok_rec_loop.tl
+check0 < tests/safety/ok_rec_loop.tl => tests/safety/ok_rec_loop.report
 build0 < tests/safety/ok_range.tl
 check0 < tests/safety/ok_range.tl => tests/safety/ok_range.report
 build0 < tests/safety/ok_arena_range.tl
@@ -172,6 +174,10 @@ check0 < tests/safety/ok_pre.tl => tests/safety/ok_pre.report
 !1 check0 < tests/safety/reject_rec_rebind.tl => tests/safety/reject_rec_rebind.report
 !1 build0 < tests/safety/reject_rec_partial.tl => tests/safety/reject_rec_partial.out
 !1 check0 < tests/safety/reject_rec_partial.tl => tests/safety/reject_rec_partial.report
+!1 build0 < tests/safety/reject_rec_loop_walk.tl => tests/safety/reject_rec_loop_walk.out
+!1 check0 < tests/safety/reject_rec_loop_walk.tl => tests/safety/reject_rec_loop_walk.report
+!1 build0 < tests/safety/reject_rec_bound_loop.tl => tests/safety/reject_rec_bound_loop.out
+!1 check0 < tests/safety/reject_rec_bound_loop.tl => tests/safety/reject_rec_bound_loop.report
 !1 build0 < tests/safety/reject_range_store.tl => tests/safety/reject_range_store.out
 !1 check0 < tests/safety/reject_range_store.tl => tests/safety/reject_range_store.report
 !1 build0 < tests/safety/reject_range_read.tl => tests/safety/reject_range_read.out
