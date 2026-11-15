@@ -73,11 +73,15 @@ fn lit_eq(s1: u64, e1: u64, s: u64, n: u64) -> u64 {
         return 0;
     }
     let i = 0;
-    while i < n fuel 16 {
-        if src[s1 + i] != dst_lit2[s + i] {
+    let p = s1;
+    let q = s;
+    while i < n && i < 16 && p < MAX_SRC && q < 16 fuel 16 {
+        if src[p] != dst_lit2[q] {
             return 0;
         }
         i = i + 1;
+        p = p + 1;
+        q = q + 1;
     }
     return 1;
 }
@@ -96,7 +100,12 @@ fn find_names() -> u64 {
     }
     i = 0;
     while i < n_states fuel MAX_STATES {
-        let n = st_e[i] - st_s[i];
+        let ss = st_s[i];
+        let se = st_e[i];
+        if se < ss {
+            rt_fatal(2);
+        }
+        let n = se - ss;
         if n == 9 {
             let same = 1;
             let k = 0;
@@ -104,7 +113,14 @@ fn find_names() -> u64 {
                 if i >= MAX_STATES || k >= 16 {
                     rt_fatal(2);
                 }
-                if src[st_s[i] + k] != dst_lit3[k] {
+                if ss >= MAX_SRC {
+                    rt_fatal(2);
+                }
+                let p = ss + k;
+                if p >= MAX_SRC {
+                    rt_fatal(2);
+                }
+                if src[p] != dst_lit3[k] {
                     same = 0;
                 }
                 k = k + 1;
@@ -245,8 +261,8 @@ fn interesting(d: u64) -> u64 {
 // ---- the TIP-20 environment of tests/dst.rs (mode 0) ----
 
 var dst_names: [u8; 320] = "pause renounce_role set_role_admin revoke_role set_supply_cap roles role_admins supply_cap reward_balance balance total_supply TOKEN SELF invalid_recipient invalid protected retired reserved cycles too_long timestamp transfer_from allowance paused fails no_hop exceeded ";
-var dst_nm_s: [u64; 32];
-var dst_nm_n: [u64; 32];
+@range(320) var dst_nm_s: [u64; 32];
+@range(320) var dst_nm_n: [u64; 32];
 var dst_w: [u64; DST_MAX_OPS];
 var dst_wtotal: u64;
 var dst_xc: [u64; MAX_STATES];
@@ -265,11 +281,11 @@ fn names_init() -> u64 {
     if i >= 320 {
         rt_fatal(2);
     }
-    while dst_names[i] != 0 fuel 320 {
+    while i < 320 && dst_names[i] != 0 fuel 320 {
         if i >= 320 {
             rt_fatal(2);
         }
-        if dst_names[i] == ' ' {
+        if dst_names[i] == ' ' && s <= i {
             if w >= 32 {
                 rt_fatal(2);
             }
@@ -292,14 +308,18 @@ fn nm_at(s: u64, w: u64) -> u64 {
     if w >= 32 {
         rt_fatal(2);
     }
-    while k < dst_nm_n[w] && k < 32 fuel 32 {
+    let p = s;
+    let q = dst_nm_s[w];
+    while k < dst_nm_n[w] && k < 32 && p < MAX_SRC && q < 320 fuel 32 {
         if w >= 32 {
             rt_fatal(2);
         }
-        if src[s + k] != dst_names[dst_nm_s[w] + k] {
+        if src[p] != dst_names[q] {
             return 0;
         }
         k = k + 1;
+        p = p + 1;
+        q = q + 1;
     }
     return 1;
 }
@@ -320,7 +340,7 @@ fn nm_eq(s: u64, e: u64, w: u64) -> u64 {
 fn nm_has(s: u64, e: u64, w: u64) -> u64 {
     let n = dst_nm_n[w];
     let i = s;
-    while i + n <= e fuel 1024 {
+    while i < MAX_SRC && i + n <= e fuel 1024 {
         if nm_at(i, w) {
             return 1;
         }
@@ -626,6 +646,9 @@ fn rewind_scalar_keys() -> u64 {
             let tries = 0;
             while tries < 16 fuel 16 {
                 let cand = rng_below(n);
+                if cand >= n {
+                    rt_fatal(2);
+                }
                 put_at(s, 0, 0, SL_POOL + cand);
                 if it_check_invariants() == NIL {
                     ok = 1;
@@ -704,7 +727,7 @@ var dst_msgs: [u8; 192] = "interpreter fault in op |invariant | fails in the int
 fn put_msg(m: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < m && k < 192 fuel 192 {
+    while k < m && k < 192 && i < 192 fuel 192 {
         if i >= 192 {
             rt_fatal(2);
         }
@@ -716,7 +739,7 @@ fn put_msg(m: u64) -> u64 {
     if i >= 192 {
         rt_fatal(2);
     }
-    while dst_msgs[i] != '|' fuel 192 {
+    while i < 192 && dst_msgs[i] != '|' fuel 192 {
         if i >= 192 {
             rt_fatal(2);
         }
@@ -870,7 +893,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
                 rt_fatal(2);
             }
             while j < np fuel MAX_PARAMS {
-                let ty = pa_ty[p0 + j];
+                let ty = dst_pa_ty(p0, j);
                 if ty == 0 {
                     md_set_addr(op, j, address());
                 } else if ty == 3 {
@@ -895,7 +918,12 @@ fn run_seed(seed: u64, n: u64) -> u64 {
         }
         u_zero(SL_PRE);
         if op == dst_tf && dst_allow != NIL {
-            st_get(SL_PRE, dst_allow, SL_POOL + dst_argi[1], SL_POOL + dst_argi[0]);
+            let g0 = dst_argi[0];
+            let g1 = dst_argi[1];
+            if g0 >= DST_POOL || g1 >= DST_POOL {
+                rt_fatal(2);
+            }
+            st_get(SL_PRE, dst_allow, SL_POOL + g1, SL_POOL + g0);
         }
         let j2 = 0;
         if np > MAX_PARAMS {
@@ -944,7 +972,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
         if got > dst_n_err || (want == 0 && got != 0) || (want == 1 && got == 0) {
             dst_fail_outcome(i, op, want, got);
         }
-        if want == 1 && !bytes_eq(stop_s, stop_e, dst_err_s[got - 1], dst_err_e[got - 1]) {
+        if want == 1 && got >= 1 && got <= DST_MAX_ERRS && !bytes_eq(stop_s, stop_e, dst_err_s[got - 1], dst_err_e[got - 1]) {
             dst_fail_outcome(i, op, want, got);
         }
         compare_cells(i, op);
@@ -992,7 +1020,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             while x < np fuel MAX_PARAMS {
                 let y = x + 1;
                 while y < np fuel MAX_PARAMS {
-                    if pa_ty[p0 + x] == 0 && pa_ty[p0 + y] == 0 && dst_argi[x] == dst_argi[y] {
+                    if dst_pa_ty(p0, x) == 0 && dst_pa_ty(p0, y) == 0 && dst_argi[x] == dst_argi[y] {
                         alias = 1;
                     }
                     y = y + 1;
@@ -1000,7 +1028,7 @@ fn run_seed(seed: u64, n: u64) -> u64 {
                 x = x + 1;
             }
             dst_alias = dst_alias + alias;
-            if np > 0 && pa_ty[p0 + np - 1] == 1 && is_zero(SL_ARG0 + np - 1) {
+            if np > 0 && dst_pa_ty(p0, np - 1) == 1 && is_zero(SL_ARG0 + np - 1) {
                 dst_zero = dst_zero + 1;
             }
             if op == dst_tf && is_max(SL_PRE) {
@@ -1013,6 +1041,9 @@ fn run_seed(seed: u64, n: u64) -> u64 {
             }
             dst_rev[op] = dst_rev[op] + 1;
             md_note(op, got);
+            if got == 0 || got > DST_MAX_ERRS {
+                rt_fatal(2);
+            }
             tr_src(dst_err_s[got - 1], dst_err_e[got - 1]);
         }
         i = i + 1;
@@ -1178,11 +1209,15 @@ fn sup_eq(s1: u64, e1: u64, s: u64, n: u64) -> u64 {
         return 0;
     }
     let i = 0;
-    while i < n fuel 16 {
-        if src[s1 + i] != dst_sup[s + i] {
+    let p = s1;
+    let q = s;
+    while i < n && i < 16 && p < MAX_SRC && q < 48 fuel 16 {
+        if src[p] != dst_sup[q] {
             return 0;
         }
         i = i + 1;
+        p = p + 1;
+        q = q + 1;
     }
     return 1;
 }
@@ -1252,7 +1287,8 @@ fn not_vacuous() -> u64 {
         if i >= MAX_OPS {
             rt_fatal(2);
         }
-        if op_body[i] != NIL && sk[op_body[i]] == 0 && dst_rev[i] == 0 {
+        let ob = op_body[i];
+        if ob != NIL && ob < MAX_STMTS && sk[ob] == 0 && dst_rev[i] == 0 {
             vacuous(29, 43, i);
         }
         i = i + 1;
@@ -1270,7 +1306,7 @@ fn not_vacuous() -> u64 {
             if i >= MAX_OPS {
                 rt_fatal(2);
             }
-            if dm_pa_ty_at(i, j) == 0 {
+            if dm_pa_ty_at(i, j) == 0 && na <= j {
                 na = na + 1;
             }
             j = j + 1;

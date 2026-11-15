@@ -33,7 +33,7 @@ const M_R = 65596;
 
 var dst_mode: u64;
 var md_pool_n: u64;
-var md_seen: [u64; 16384];
+@range(1) var md_seen: [u64; 16384];
 var md_keep: [u64; MAX_PARAMS];
 var md_good: [u64; DST_POOL];
 var md_op: u64;
@@ -73,12 +73,27 @@ fn mode_seed(s: u64) -> u64 {
     return s;
 }
 
+// The type of parameter j of the op whose parameters start at p0.
+fn dst_pa_ty(p0: u64, j: u64) -> u64 {
+    if p0 >= MAX_ALL_PARAMS || j >= MAX_ALL_PARAMS {
+        rt_fatal(2);
+    }
+    let q = p0 + j;
+    if q >= MAX_ALL_PARAMS {
+        rt_fatal(2);
+    }
+    return pa_ty[q];
+}
+
 // A revert of op with 1-based error index got.
 fn md_note(op: u64, got: u64) -> u64 {
     if op >= 16384 / DST_MAX_ERRS {
         rt_fatal(2);
     }
     if op >= 16384 / DST_MAX_ERRS {
+        rt_fatal(2);
+    }
+    if got == 0 || got > DST_MAX_ERRS {
         rt_fatal(2);
     }
     md_seen[op * DST_MAX_ERRS + got - 1] = 1;
@@ -124,6 +139,9 @@ fn md_extreme(d: u64) -> u64 {
         u_set(d, U64_MAX - 1, U64_MAX, 0, 0);
     } else if c == 5 {
         let k = rng_below(3);
+        if k >= 3 {
+            rt_fatal(2);
+        }
         u_zero(d);
         if d >= U_LIMBS / 4 {
             rt_fatal(2);
@@ -150,6 +168,9 @@ fn md_extreme(d: u64) -> u64 {
         // Limb boundaries: a carry or borrow across limbs 0/1, 1/2, 2/3.
         let k = rng_below(3);
         let s = rng_below(64);
+        if k >= 3 || s >= 64 {
+            rt_fatal(2);
+        }
         u_zero(d);
         if d >= U_LIMBS / 4 {
             rt_fatal(2);
@@ -209,9 +230,17 @@ fn md_cover_value(d: u64) -> u64 {
     } else if c == 3 {
         u_set(d, rng_below(6000), 0, 0, 0);
     } else if c == 4 {
-        u_set(d, 995 + rng_below(10), 0, 0, 0);
+        let r = rng_below(10);
+        if r >= 10 {
+            rt_fatal(2);
+        }
+        u_set(d, 995 + r, 0, 0, 0);
     } else if c == 5 {
-        u_set(d, 4995 + rng_below(10), 0, 0, 0);
+        let r = rng_below(10);
+        if r >= 10 {
+            rt_fatal(2);
+        }
+        u_set(d, 4995 + r, 0, 0, 0);
     } else if c == 6 {
         u_copy(d, M_LO);
     } else if c == 7 {
@@ -228,7 +257,11 @@ fn md_cover_value(d: u64) -> u64 {
     } else if c == 12 {
         rng_u128(d);
     } else {
-        u_set(d, 1000000 + rng_below(5) - 2, 0, 0, 0);
+        let r = rng_below(5);
+        if r >= 5 {
+            rt_fatal(2);
+        }
+        u_set(d, 1000000 + r - 2, 0, 0, 0);
     }
     return 0;
 }
@@ -389,11 +422,12 @@ fn md_bound(a: u64) -> u64 {
     if a >= MAX_ATOMS {
         rt_fatal(2);
     }
-    if ek[a_y[a]] == 1 && pa_ty[op_p0[md_op] + e_a[a_y[a]]] == 1 {
+    let ay = a_y[a];
+    if ay < MAX_EXPRS && ek[ay] == 1 && dst_pa_ty(op_p0[md_op], e_a[ay]) == 1 {
         if a >= MAX_ATOMS {
             rt_fatal(2);
         }
-        md_bq = e_a[a_y[a]];
+        md_bq = e_a[ay];
         md_be = a_z[a];
         md_bup = c <= 1;
         md_bstrict = c == 1 || c == 3;
@@ -402,11 +436,12 @@ fn md_bound(a: u64) -> u64 {
     if a >= MAX_ATOMS {
         rt_fatal(2);
     }
-    if ek[a_z[a]] == 1 && pa_ty[op_p0[md_op] + e_a[a_z[a]]] == 1 {
+    let az = a_z[a];
+    if az < MAX_EXPRS && ek[az] == 1 && dst_pa_ty(op_p0[md_op], e_a[az]) == 1 {
         if a >= MAX_ATOMS {
             rt_fatal(2);
         }
-        md_bq = e_a[a_z[a]];
+        md_bq = e_a[az];
         md_be = a_y[a];
         md_bup = c >= 2;
         md_bstrict = c == 1 || c == 3;
@@ -551,7 +586,12 @@ fn md_steer_amount(op: u64, q: u64) -> u64 {
             if s >= MAX_STMTS {
                 rt_fatal(2);
             }
-            while k < s_a[s] + s_b[s] && k < MAX_ATOMS fuel MAX_ATOMS {
+            let kb = s_b[s];
+            let ke = MAX_ATOMS;
+            if k < MAX_ATOMS && kb < MAX_ATOMS - k {
+                ke = k + kb;
+            }
+            while k < ke && k < MAX_ATOMS fuel MAX_ATOMS {
                 if md_bound(k) && md_bq == q && md_eval(md_be, M_V) {
                     u_set(M_T, 1, 0, 0, 0);
                     if md_bup {
@@ -677,7 +717,7 @@ fn md_steer(op: u64) -> u64 {
             rt_fatal(2);
         }
         while p < np fuel MAX_PARAMS {
-            let ty = pa_ty[p0 + p];
+            let ty = dst_pa_ty(p0, p);
             if ty != 1 && !md_keep[p] {
                 let orig = dst_argi[p];
                 let ng = 0;
@@ -700,7 +740,11 @@ fn md_steer(op: u64) -> u64 {
                     i = i + 1;
                 }
                 if named && ng > 0 {
-                    md_set_addr(op, p, md_good[rng_below(ng)]);
+                    let r = rng_below(ng);
+                    if r >= ng {
+                        rt_fatal(2);
+                    }
+                    md_set_addr(op, p, md_good[r]);
                 } else {
                     md_set_addr(op, p, orig);
                 }
@@ -714,7 +758,7 @@ fn md_steer(op: u64) -> u64 {
         rt_fatal(2);
     }
     while q < np fuel MAX_PARAMS {
-        if pa_ty[p0 + q] == 1 {
+        if dst_pa_ty(p0, q) == 1 {
             if rng_below(8) < 5 {
                 md_steer_amount(op, q);
             }
@@ -736,7 +780,7 @@ fn mode_args(op: u64) -> u64 {
         rt_fatal(2);
     }
     while j < np fuel MAX_PARAMS {
-        if pa_ty[p0 + j] == 0 {
+        if dst_pa_ty(p0, j) == 0 {
             let a = 0;
             if dst_mode == 4 {
                 a = rng_below(4);
@@ -745,14 +789,14 @@ fn mode_args(op: u64) -> u64 {
             }
             dst_argi[j] = a;
             u_copy(SL_ARG0 + j, SL_POOL + a);
-        } else if pa_ty[p0 + j] == 2 {
+        } else if dst_pa_ty(p0, j) == 2 {
             // A u64 is a pool entry; mode 4's pool entry 3 is 160 bits wide.
             let nu = DST_U64S;
             if dst_mode == 4 {
                 nu = 3;
             }
             md_set_addr(op, j, rng_below(nu));
-        } else if pa_ty[p0 + j] == 3 {
+        } else if dst_pa_ty(p0, j) == 3 {
             md_set_addr(op, j, role());
         } else {
             md_value(SL_ARG0 + j);
@@ -779,13 +823,13 @@ fn md_fit_args(op: u64) -> u64 {
     let j = 0;
     while j < op_np[op] && j < MAX_PARAMS fuel MAX_PARAMS {
         let d = SL_ARG0 + j;
-        if pa_ty[p0 + j] == 4 {
+        if dst_pa_ty(p0, j) == 4 {
             if d >= U_LIMBS / 4 {
                 rt_fatal(2);
             }
             limb[d * 4 + 2] = 0;
             limb[d * 4 + 3] = 0;
-        } else if pa_ty[p0 + j] == 2 && (limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0) {
+        } else if dst_pa_ty(p0, j) == 2 && (limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0) {
             md_set_addr(op, j, dst_argi[j]);
         }
         j = j + 1;
@@ -815,7 +859,9 @@ fn mode_report() -> u64 {
     let nrev = 0;
     let i = 0;
     while i < DST_MAX_OPS * DST_MAX_ERRS && i < 16384 fuel 16384 {
-        nrev = nrev + md_seen[i];
+        if nrev <= i {
+            nrev = nrev + md_seen[i];
+        }
         i = i + 1;
     }
     let never = 0;
@@ -824,7 +870,7 @@ fn mode_report() -> u64 {
         if i >= DST_MAX_OPS {
             rt_fatal(2);
         }
-        if dst_ok[i] == 0 {
+        if dst_ok[i] == 0 && never <= i {
             never = never + 1;
         }
         i = i + 1;

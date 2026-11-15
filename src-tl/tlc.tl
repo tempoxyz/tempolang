@@ -191,6 +191,15 @@ var tlc_r: u64;
     return load64(tlc_r + off);
 }
 
+// The name of state st.
+fn tlc_put_st(st: u64) -> u64 {
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    put_src(st_s[st], st_e[st]);
+    return 0;
+}
+
 // Program::render of expression id in op.
 fn tlc_render(op: u64, id: u64) -> u64 {
     if id >= MAX_EXPRS {
@@ -216,15 +225,24 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         if id >= MAX_EXPRS || op >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        put_src(la_s[op_l0[op] + e_a[id]], la_e[op_l0[op] + e_a[id]]);
+        let lb = op_l0[op];
+        let lk = e_a[id];
+        if lb >= MAX_ALL_LOCALS || lk >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        let lq = lb + lk;
+        if lq >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        put_src(la_s[lq], la_e[lq]);
         return 0;
     }
     if k == 3 {
-        put_src(st_s[e_a[id]], st_e[e_a[id]]);
+        tlc_put_st(e_a[id]);
         return 0;
     }
     if k == 4 {
-        put_src(st_s[e_a[id]], st_e[e_a[id]]);
+        tlc_put_st(e_a[id]);
         put('[');
         put_keyref(op, e_b[id]);
         put(']');
@@ -241,7 +259,7 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         put('u');
         put('m');
         put('(');
-        put_src(st_s[e_a[id]], st_e[e_a[id]]);
+        tlc_put_st(e_a[id]);
         if k == 8 {
             put('[');
             put_keyref(op, e_b[id]);
@@ -254,6 +272,9 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         // lang3 a * b, a / b: either side in parentheses when it is an
         // operation (the left only for + and -, as left-associative).
         let l = e_a[id];
+        if l >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         if ek[l] == 5 || ek[l] == 6 {
             put('(');
             tlc_render(op, l);
@@ -269,6 +290,9 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         }
         put(' ');
         let r = e_b[id];
+        if r >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         if ek[r] == 5 || ek[r] == 6 || ek[r] >= 9 {
             put('(');
             tlc_render(op, r);
@@ -280,6 +304,9 @@ fn tlc_render(op: u64, id: u64) -> u64 {
     if k == 9 || k == 10 {
         // a * C, a / D: the left side in parentheses when it is a + or -.
         let l = e_a[id];
+        if l >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
         if ek[l] == 5 || ek[l] == 6 {
             put('(');
             tlc_render(op, l);
@@ -303,6 +330,9 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         tlc_s(TS_MINUS);
     }
     let r = e_b[id];
+    if r >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
     if ek[r] == 5 || ek[r] == 6 {
         put('(');
         tlc_render(op, r);
@@ -361,7 +391,7 @@ fn tlc_atom(op: u64, a: u64) -> u64 {
         return 0;
     }
     let e = 0;
-    while e < tlc_f(216) fuel CK_MAX_ENTRIES {
+    while e < tlc_f(216) && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
         if tlc_f(CK_R_AT + 8 * e) == a {
             put('[');
             put_term(op, tlc_f(CK_R_K0 + 8 * e));
@@ -638,7 +668,9 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         while names < 1496 && tlc_strs[names] != 0 fuel 1496 {
             names = names + 1;
         }
-        names = names + 1;
+        if names < 1496 {
+            names = names + 1;
+        }
         k = k + 1;
     }
     if kind == DK_GUARD {
@@ -691,11 +723,11 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         if inv >= MAX_INVS {
             fail(K_LIMIT, 0);
         }
-        put_src(st_s[inv_a[inv]], st_e[inv_a[inv]]);
+        tlc_put_st(inv_a[inv]);
         tlc_s(TS_CHG);
         tlc_lin(op, CK_R_ML1);
         tlc_s(TS_BUT);
-        put_src(st_s[inv_b[inv]], st_e[inv_b[inv]]);
+        tlc_put_st(inv_b[inv]);
         tlc_s(TS_CHG2);
         tlc_lin(op, CK_R_ML2);
     } else if kind == DK_GUARD {
@@ -703,7 +735,7 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         if s >= MAX_STMTS {
             fail(K_LIMIT, 0);
         }
-        put_src(st_s[s_b[s]], st_e[s_b[s]]);
+        tlc_put_st(s_b[s]);
         tlc_g(2);
         tlc_stmt_text(s);
         tlc_g(3);
@@ -761,7 +793,9 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
             while wo < 1496 && tlc_strs[wo] != 0 fuel 1496 {
                 wo = wo + 1;
             }
-            wo = wo + 1;
+            if wo < 1496 {
+                wo = wo + 1;
+            }
             k = k + 1;
         }
         tlc_s(wo);
@@ -973,7 +1007,7 @@ fn tlc_pmsg(msg: u64, t: u64, x: u64) -> u64 {
                 fail(K_LIMIT, 0);
             }
             let j = tk_s[t];
-            while j < tk_e[t] fuel MAX_SRC {
+            while j < tk_e[t] && j < MAX_SRC fuel MAX_SRC {
                 put(src[j]);
                 j = j + 1;
             }
@@ -997,7 +1031,11 @@ fn tlc_pmsg(msg: u64, t: u64, x: u64) -> u64 {
             }
             let j = 0;
             while j < k && t + j < len fuel 4 {
-                put(src[t + j]);
+                let p = t + j;
+                if p >= MAX_SRC {
+                    fail(K_LIMIT, 0);
+                }
+                put(src[p]);
                 j = j + 1;
             }
         } else {
@@ -1073,20 +1111,20 @@ fn tlc_load(path: u64) -> u64 {
     if st != 0 {
         // "error <kind> <line>": the kind and line, with no message text.
         let i = 6;
-        while i < n && load8(buf + i) != ' ' fuel 256 {
+        while i < n && i < 256 && load8(buf + i) != ' ' fuel 256 {
             i = i + 1;
         }
         tlc_z(path);
         put(':');
         let j = i + 1;
-        while j < n && load8(buf + j) != '\n' && load8(buf + j) != ' ' fuel 256 {
+        while j < n && j < 256 && load8(buf + j) != '\n' && load8(buf + j) != ' ' fuel 256 {
             put(load8(buf + j));
             j = j + 1;
         }
         tlc_ni = j;
         tlc_s(TS_ERR);
         j = 6;
-        while j < i fuel 256 {
+        while j < i && j < 256 fuel 256 {
             put(load8(buf + j));
             j = j + 1;
         }
