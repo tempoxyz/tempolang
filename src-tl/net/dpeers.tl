@@ -1367,6 +1367,10 @@ fn dw_announce(raw: u64, n: u64, h32: u64) -> u64 {
 }
 
 fn dw_ann_q(raw: u64, n: u64, h32: u64) -> u64 {
+    if dw_an >= DW_ANN {
+        dw_n_adrop = dw_n_adrop + 1;
+        return 0;
+    }
     rx_cp(dw_ah + 32 * dw_an, h32, 32);
     let t = load8(raw);
     if t >= 0x80 {
