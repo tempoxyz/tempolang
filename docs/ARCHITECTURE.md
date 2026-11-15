@@ -5953,6 +5953,14 @@ state-gas reservoir.
   of them storing a number past every bound: 2,000 programs on the
   assignment-target rule (#458), 264 rejected with error 36, 0 unsound; the
   checker before it fails 10 in 2,000. CI runs 200, the heavy list 2,000.
+  FEAT 256 declares `@range(K) var wk: [u8; 16]` (or `[u64; 4]`) and lets
+  its address escape to a writer `wp` that stores at most K or past it at
+  one element: `wk` passed by name to a `@span(p, n)` fn, or `bufaddr(wk)`
+  inside or as the argument of a `@trusted("raw")` one (one draw in 8 hands
+  `wp` a plain array instead); then `wq[wk[i]]` with `wq` of K + 1
+  elements. 1,000 programs on the @range address rule: 673 rejected with
+  error 71, 0 unsound; the checker before it fails 140 in 1,000 (R traps on
+  the read). CI runs 200, the heavy list 2,000.
   `fuzz_tlc caps` (src-tl/tests/fuzz_caps.tl) checks the call-graph rules the
   same way: 2 to 7 functions with a random direct call graph, `@effect`,
   `@grant`, `@run` and `@init` drawn at random (near misses: one grant
