@@ -100,6 +100,8 @@ build0 < tests/safety/ok_pre_shapes.tl
 check0 < tests/safety/ok_pre_shapes.tl => tests/safety/ok_pre_shapes.report
 build0 < tests/safety/ok_full.tl
 check0 < tests/safety/ok_full.tl => tests/safety/ok_full.report
+build0 < tests/safety/ok_full_paths.tl
+check0 < tests/safety/ok_full_paths.tl => tests/safety/ok_full_paths.report
 build0 < tests/safety/ok_proposer.tl
 check0 < tests/safety/ok_proposer.tl => tests/safety/ok_proposer.report
 build0 < tests/safety/ok_rlp_bounded.tl
@@ -114,6 +116,10 @@ build0 < tests/safety/cap_bundle.tl
 check0 < tests/safety/cap_bundle.tl => tests/safety/cap_bundle.report
 !1 build0 < tests/safety/reject_full_overwrite.tl => tests/safety/reject_full_overwrite.out
 !1 check0 < tests/safety/reject_full_overwrite.tl => tests/safety/reject_full_overwrite.report
+!1 build0 < tests/safety/reject_full_branch.tl => tests/safety/reject_full_branch.out
+!1 check0 < tests/safety/reject_full_branch.tl => tests/safety/reject_full_branch.report
+!1 build0 < tests/safety/reject_full_onepath.tl => tests/safety/reject_full_onepath.out
+!1 check0 < tests/safety/reject_full_onepath.tl => tests/safety/reject_full_onepath.report
 !1 build0 < tests/safety/reject_attr_dup.tl => tests/safety/reject_attr_dup.out
 !1 check0 < tests/safety/reject_attr_dup.tl => tests/safety/reject_attr_dup.report
 build0 < tests/safety/ok_slot_guard.tl
@@ -328,6 +334,8 @@ check0 < tests/safety/ok_slots.tl => tests/safety/ok_slots.report
 !1 check0 < tests/safety/reject_slots_attr.tl => tests/safety/reject_slots_attr.report
 !1 build0 < tests/safety/reject_slots_fnattr.tl => tests/safety/reject_slots_fnattr.out
 !1 check0 < tests/safety/reject_slots_fnattr.tl => tests/safety/reject_slots_fnattr.report
+!1 build0 < tests/safety/reject_slots_param65.tl => tests/safety/reject_slots_param65.out
+!1 check0 < tests/safety/reject_slots_param65.tl => tests/safety/reject_slots_param65.report
 build0 < tests/safety/ok_slots_more.tl
 check0 < tests/safety/ok_slots_more.tl => tests/safety/ok_slots_more.report
 !1 build0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.out
