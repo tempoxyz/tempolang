@@ -3791,7 +3791,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         let s = ck_kst[ki];
-        while s < MAX_STMTS fuel MAX_STMTS {
+        let ns = 0;
+        while s < MAX_STMTS && ns < MAX_STMTS fuel MAX_STMTS {
+            ns = ns + 1;
             if s >= MAX_STMTS {
                 fail(K_LIMIT, 0);
             }
@@ -4257,6 +4259,9 @@ fn kref_rep(d: u64, st: u64, k: u64, r: u64) -> u64 {
         ck_mwhat = 3;
         ck_limit(d);
         return NIL;
+    }
+    if k > U64_MAX - 1000 {
+        fail(K_LIMIT, 0);
     }
     return 1000 + k;
 }
