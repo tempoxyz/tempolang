@@ -728,7 +728,7 @@ fn sq_on_resp(from: u64, now: u64) -> u64 {
     return 3;
 }
 
-fn sq_check(c: u64, cl: u64, ep: u64, v: u64) -> u64 {
+@span(c, cl) fn sq_check(c: u64, cl: u64, ep: u64, v: u64) -> u64 {
     if cw_decode_cert(c, cl) == 0 || cw_epoch != ep {
         return 0;
     }
