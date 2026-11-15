@@ -2255,6 +2255,13 @@ var vg_k_wait: [u8; 8] = "wait_us";
 var vg_k_send: [u8; 8] = "send_us";
 var vg_k_oc: [u8; 8] = "oc_us";
 var vg_k_pace: [u8; 8] = "pace_ms";
+var vg_k_why: [u8; 8] = "why";
+var vg_k_unc: [u8; 8] = "unc";
+var vg_k_cut: [u8; 8] = "cut";
+var vg_k_capd: [u8; 8] = "capd";
+var vg_k_gend: [u8; 8] = "gend";
+var vg_k_gap: [u8; 8] = "gap";
+var vg_k_fit: [u8; 8] = "fit";
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
@@ -2433,6 +2440,21 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vg_kv(bufaddr(vg_k_root), pr_stg[PR_G_ROOT]);
     vg_kv(bufaddr(vg_k_seal), pr_stg[PR_G_SEAL]);
     vg_kv(bufaddr(vg_k_lanes), pr_stg[PR_G_LANES]);
+    // why the selection stopped (propose.tl PR_W_*, + 8 / 16 when the
+    // classification stopped early), what it left unclassified, what the
+    // execution left at the deadline or the gas (gend 1), the entries
+    // parked behind a missing nonce and the time fit before its slack
+    vg_kv(bufaddr(vg_k_why), pr_stg[PR_G_WHY]);
+    let capd = 0;
+    if (pr_stg[PR_G_WHY] & 7) == PR_W_CAP {
+        capd = 1;
+    }
+    vg_kv(bufaddr(vg_k_capd), capd);
+    vg_kv(bufaddr(vg_k_unc), pr_stg[PR_G_UNC]);
+    vg_kv(bufaddr(vg_k_cut), pr_stg[PR_G_CUT]);
+    vg_kv(bufaddr(vg_k_gend), pr_stg[PR_G_GASEND]);
+    vg_kv(bufaddr(vg_k_gap), pr_stg[PR_G_GAP]);
+    vg_kv(bufaddr(vg_k_fit), pr_stg[PR_G_FIT]);
     if vg_pace_ms > 0 {
         vg_kv(bufaddr(vg_k_pace), vg_pace_ms);
     }

@@ -145,7 +145,25 @@ const PR_G_MERGE = 2;
 const PR_G_ROOT = 3;
 const PR_G_SEAL = 4;
 const PR_G_LANES = 5;
-const PR_G_N = 6;
+// Why the selection stopped (PR_G_WHY: PR_W_*, plus 8 when the
+// classification stopped at a recovery still running and 16 when at half
+// the selection budget), the entries it left unclassified (PR_G_UNC), the
+// transactions the execution left for a later block at the deadline or the
+// block's gas (PR_G_CUT), 1 when the gas ended it (PR_G_GASEND), the
+// entries parked behind a missing nonce (PR_G_GAP) and the count the
+// time fit gave before its slack (PR_G_FIT). The glue prints them as
+// why= unc= cut= gend= gap= fit= on its P lines.
+const PR_G_WHY = 6;
+const PR_G_UNC = 7;
+const PR_G_CUT = 8;
+const PR_G_GASEND = 9;
+const PR_G_GAP = 10;
+const PR_G_FIT = 11;
+const PR_G_N = 12;
+const PR_W_EMPTY = 0;              // no lane had a transaction left to take
+const PR_W_FULL = 1;               // gas limits or bytes full
+const PR_W_CAP = 2;                // the time-fitted cap
+const PR_W_SLOW = 3;               // the merge reached vt_sel_ms
 var pr_stg: [u64; PR_G_N];
 var pr_sp_stg: [u64; PR_G_N];
 var pr_pre: u64;                   // the last proposal: 0 built in node_propose, 1 by a forked child, 2 between messages
@@ -172,6 +190,25 @@ var vt_build_ms_max: u64;          // the slowest build (ms)
 // only as many transactions as these say fit in what is left of
 // vt_build_ms, and the execution stops early enough to seal in time.
 const PR_EST_MIN = 256;
+// The cap fits the measured work per transaction to what is left of the
+// deadline, then takes pr_slack eighths of that (TL_SEL_SLACK, default
+// 12: half again; it was 9/8): the execution's own deadline cuts what does
+// not fit, and a cap at the fit itself stopped the selection short of a
+// full block whenever one slow build raised the estimate. The estimate
+// moves only on builds of PR_EST_STEADY transactions and more (a block of
+// a few hundred charges its fixed costs per transaction), each one
+// bounded to half or twice the estimate (TL_SEL_EST 0: the old moving
+// average over every build of PR_EST_MIN). pr_fitn is the count the fit
+// gave without the slack, which the build's sealing reserve is sized by.
+const PR_EST_STEADY = 2048;
+var pr_slack: u64;
+var pr_estm: u64;
+var pr_fitn: u64;
+var pr_knobs: u64;                 // 1: TL_SEL_* read
+var pr_k_slack: [u8; 16] = "TL_SEL_SLACK=";
+var pr_k_est: [u8; 16] = "TL_SEL_EST=";
+const PR_ENVB = 65536;
+var pr_envb: [u8; PR_ENVB];        // /proc/self/environ, read once
 var pr_xns: u64;
 var pr_zns: u64;
 var pr_mns: u64;                   // the selection's merge per transaction taken (ns)
@@ -2121,8 +2158,40 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
     return n;
 }
 
+// TL_SEL_SLACK and TL_SEL_EST from the environment, once.
+fn pr_knob_init() -> u64 {
+    if pr_knobs == 1 {
+        return 0;
+    }
+    pr_knobs = 1;
+    let cap = PR_ENVB;
+    let b = bufaddr(pr_envb);
+    let n = 0;
+    let fd = syscall6(2, bufaddr(imp_px_env), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 0 {
+        while n < cap fuel 1024 {
+            let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
+            if slt(r, 1) == 1 {
+                break;
+            }
+            n = n + r;
+        }
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+    }
+    pr_slack = imp_px_getenv(b, n, bufaddr(pr_k_slack), 13, 12);
+    if pr_slack < 8 {
+        pr_slack = 8;
+    }
+    pr_estm = imp_px_getenv(b, n, bufaddr(pr_k_est), 11, 1);
+    return 0;
+}
+
 fn pr_select(ts_ms: u64, view: u64) -> u64 {
     pr_nsel = 0;
+    pr_knob_init();
+    pr_fitn = 0;
+    let why = PR_W_EMPTY;
+    let gap0 = vt_n_build_gap;
     pr_ccgen = pr_ccgen + 1;            // a new parent: no cached balance holds
     if mp_live == 0 {
         return 0;
@@ -2161,8 +2230,9 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             left = vt_build_ms - el;
         }
         let c = left * 1000000 / (pr_xns + pr_zns);
+        pr_fitn = c;
         if vt_stream == 0 {
-            c = c * 9 / 8 + 64;
+            c = c * pr_slack / 8 + 64;
         }
         if c < maxn {
             maxn = c;
@@ -2185,6 +2255,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         q = mp_head;
     }
     let nc = 0;
+    let cbrk = 0;
     rcw_dispatch();
     let nb = imp_sigbatch();
     pr_dfr_on = 0;
@@ -2197,6 +2268,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             // arrived in the last RCW_WAIT_MS and its worker is on it: it
             // and what arrived after it wait for the next block
             vt_n_sel_wait = vt_n_sel_wait + 1;
+            cbrk = 8;
             break;
         }
         q = q + 1;
@@ -2212,6 +2284,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             // it, and builds of a few dozen at 6,000 tx/s)
             if vt_sel_ms > 0 && nc % 32 == 0 && imp_now_ms() >= st0 + vt_sel_ms / 2 {
                 vt_n_sel_slow = vt_n_sel_slow + 1;
+                cbrk = 16;
                 break;
             }
         } else if mp_st[s] == MP_OK && pr_eln[s] == 0 {
@@ -2221,6 +2294,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     pr_dresolve(hf);
     pr_dfr_on = 0;
     pr_pcq = q;
+    pr_stg[PR_G_UNC] = mp_tail - q;
     let su1 = imp_now_us();
     pr_stg[PR_G_CLS] = pr_stg[PR_G_CLS] + su1 - su0;
     // Every lane on the heap unresolved, keyed by its earliest live entry
@@ -2261,7 +2335,14 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         if vt_build_ms > el2 {
             left2 = vt_build_ms - el2;
         }
-        let c2 = left2 * 1000000 / (pr_xns + pr_zns + pr_mns) * 9 / 8 + 64;
+        let f2 = left2 * 1000000 / (pr_xns + pr_zns + pr_mns);
+        if f2 < pr_fitn || pr_fitn == 0 {
+            pr_fitn = f2;
+        }
+        let c2 = f2 * 9 / 8 + 64;
+        if vt_stream == 0 {
+            c2 = f2 * pr_slack / 8 + 64;
+        }
         if c2 < maxn {
             maxn = c2;
             pr_selcap = c2;
@@ -2273,11 +2354,13 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         // full: no transaction's gas or bytes fit any more
         if pr_sum + 21000 > pr_glim * over || pr_bytes + 128 > pr_budget {
             vt_n_sel_full = vt_n_sel_full + 1;
+            why = PR_W_FULL;
             break;
         }
         it = it + 1;
         if vt_sel_ms > 0 && it % 64 == 0 && imp_now_ms() >= sd {
             vt_n_sel_slow = vt_n_sel_slow + 1;
+            why = PR_W_SLOW;
             break;
         }
         let l = pr_hpop();
@@ -2297,7 +2380,11 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     }
     if pr_nsel >= maxn && maxn < PR_MAXTX {
         vt_n_sel_cap = vt_n_sel_cap + 1;
+        why = PR_W_CAP;
     }
+    pr_stg[PR_G_WHY] = why + cbrk;
+    pr_stg[PR_G_GAP] = vt_n_build_gap - gap0;
+    pr_stg[PR_G_FIT] = pr_fitn;
     // the merge's own time: its lane nonce reads are PR_G_LRES's
     pr_stg[PR_G_MERGE] = pr_stg[PR_G_MERGE] + imp_now_us() - su2 - (pr_stg[PR_G_LRES] - lr0);
     if pr_nsel >= PR_EST_MIN {
@@ -2372,8 +2459,13 @@ fn pr_root(ts: u64, view: u64) -> u64 {
         // the deadline (then they verify our block as usual)
         imp_b_deadline = pr_t0 + 2 * vt_build_ms;
     } else if vt_build_ms > 0 {
-        // leave the measured time sealing takes (at most a third)
-        let z = pr_nsel * pr_zns / 1000000;
+        // leave the measured time sealing takes (at most a third) for
+        // the transactions the fit expects to execute, not the slack
+        let ns = pr_nsel;
+        if pr_fitn > 0 && pr_fitn < ns {
+            ns = pr_fitn;
+        }
+        let z = ns * pr_zns / 1000000;
         if z > vt_build_ms / 3 {
             z = vt_build_ms / 3;
         }
@@ -2396,6 +2488,11 @@ fn pr_root(ts: u64, view: u64) -> u64 {
     mem_copy(pr_rr, imp_b_rroot, 32);
     mem_copy(pr_bl, imp_bloom, 256);
     pr_gas = imp_b_gas;
+    pr_stg[PR_G_CUT] = 0;
+    pr_stg[PR_G_GASEND] = 0;
+    if imp_b_cut < pr_nsel && pr_g[pr_sel[imp_b_cut]] > imp_nonshared_left {
+        pr_stg[PR_G_GASEND] = 1;
+    }
     if imp_n_skip > 0 {
         let j = 0;
         let k = 0;
@@ -2409,6 +2506,7 @@ fn pr_root(ts: u64, view: u64) -> u64 {
                     vt_n_build_skip = vt_n_build_skip + 1;
                 } else {
                     vt_n_build_cut = vt_n_build_cut + 1;
+                    pr_stg[PR_G_CUT] = pr_stg[PR_G_CUT] + 1;
                 }
             } else {
                 pr_sel[j] = s;
@@ -2929,12 +3027,27 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
         if pr_xns == 0 {
             pr_xns = xs;
             pr_zns = zs;
-        } else {
+        } else if pr_estm == 0 {
             pr_xns = (pr_xns * 3 + xs) / 4;
             pr_zns = (pr_zns * 3 + zs) / 4;
+        } else if pr_nsel >= PR_EST_STEADY {
+            pr_xns = (pr_xns * 3 + pr_bound(xs, pr_xns)) / 4;
+            pr_zns = (pr_zns * 3 + pr_bound(zs, pr_zns + 500)) / 4;
         }
     }
     return 1;
+}
+
+// Sample x bounded to [e / 2, 2 e] (the steady estimate e moves by at
+// most a quarter of that on one build).
+fn pr_bound(x: u64, e: u64) -> u64 {
+    if x > e * 2 {
+        return e * 2;
+    }
+    if x < e / 2 {
+        return e / 2;
+    }
+    return x;
 }
 
 // Speculative build (pr_sp_build): the leader of a view is known only once the

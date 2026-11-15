@@ -5683,6 +5683,19 @@ age-encrypted keys (genesis.sh, fund.sh 1,100 accounts). Three changes:
   instead of stranding every later nonce of that sender. The ring holds
   131,072 entries (18 s of a 7,000 tx/s feed; 32,768 before). tests/node/mempool
   checks the refusal and the straggler eviction.
+- Later (lane/tl-fullblk), the cap takes TL_SEL_SLACK eighths of the fit
+  (default 12: half again, where it was an eighth more), since the
+  execution's own deadline cuts what does not fit and seals what ran; the
+  sealing reserve is sized by the fit, not by the slack. The estimate moves
+  only on builds of 2,048 transactions and more, each sample bounded to half
+  or twice the estimate, so one slow or small build no longer shrinks the
+  next cap (TL_SEL_EST=0: the old average over every build of 256). P lines
+  say why the selection stopped (why=: 0 no lane had more, 1 gas limits or
+  bytes full, 2 the cap, 3 the merge budget; plus 8 or 16 when the
+  classification stopped at a running recovery or half its budget; capd=1
+  at the cap), what it left unclassified (unc=), what the execution left at
+  the deadline or the gas (cut=, gend=1 for the gas), the entries parked
+  behind a missing nonce (gap=) and the fit before its slack (fit=).
 
 | offered tx/s | mixed: landed (ring 32,768) | ring 65,536 | ring 131,072 | build p50/p99 ms (selection p50) | before, same box |
 |---|---|---|---|---|---|
