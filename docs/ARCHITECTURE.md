@@ -49,6 +49,7 @@ document until it has them.
 | EEST v5.4.0 state tests in full (tests/evm/eest.sh, every state test at Cancun, Prague and Osaka) | 55,233/55,233: Cancun 16,847, Prague 18,869, Osaka 19,517 (the 60,309 once quoted has no run behind it) | [#274](https://github.com/tempoxyz/tempolang/pull/274) | [0dbf00c](https://github.com/tempoxyz/tempolang/commit/0dbf00c) | CI eest workflow: [43649009818](https://github.com/tempoxyz/tempolang/actions/runs/43649009818) |
 | secp256k1 recovery scalars: safegcd inversion (1/Z mod p, 1/r mod n) and exact 64-bit GLV split | inversion 1.5 us vs 3.6-4.1 us, split 0.3-0.5 us vs 1.6-2.4 us (two of each per recovery); ecrecover A/B best 15.7k vs 14.8k /s (shared Hand, nice 15, noisy) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
+| In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | (next docs change) | Hand: tests/node/par/run.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -242,7 +243,7 @@ allocation), so a program without them compiles as before:
   required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-2,397 of 16,799 (14.3%) of function lines are checked and 529 are `@trusted`:
+2,517 of 17,394 (14.5%) of function lines are checked and 567 are `@trusted`:
 gas.tl, zone_runtimes.tl, abi.tl and span.tl carry no `@legacy;` marker,
 and the other files check function by function with `@total`. The pattern
 that makes a raw-memory file check is a few tiny `@trusted` accessors whose
@@ -355,15 +356,15 @@ Ratchet: checked >= 1.2% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 3,215 | 1.4% |
-| `@trusted` | 570 | 0.2% |
-| legacy, unchecked (`@legacy;` files) | 226,624 | 98.4% |
-| total | 230,409 | |
+| checked (by default or `@total`) | 3,335 | 1.4% |
+| `@trusted` | 608 | 0.3% |
+| legacy, unchecked (`@legacy;` files) | 228,126 | 98.3% |
+| total | 232,069 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
 names and types at compile time and trap at run time. In src-tl/node/,
-567 of 52,172 function lines (1.1%) are checked: `@total` on the 58
+567 of 53,563 function lines (1.1%) are checked: `@total` on the 58
 functions whose every trap site the checker proves and whose callees are
 all checked, in both the follower and the validator builds (from 0).
 
@@ -380,6 +381,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/span.tl` | `span_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st8` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/state.tl` | `sx_init` | allocates the state tables from the arena, once |
+| `src-tl/exec/state.tl` | `sx_al` | raw load: the account lists hold SX_MAXA words |
+| `src-tl/exec/state.tl` | `sx_al_set` | raw store: the account lists hold SX_MAXA words |
+| `src-tl/exec/state.tl` | `sx_el` | raw load: the entry lists hold SX_MAXS words |
+| `src-tl/exec/state.tl` | `sx_el_set` | raw store: the entry lists hold SX_MAXS words |
 | `src-tl/exec/state.tl` | `sx_wcopy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wzero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wiszero` | raw limb access: its word arguments are 32-byte cells |
@@ -412,6 +417,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `tp_if_cc` | node state interface: the embedder's state_config_commitment |
 | `src-tl/exec/tempo.tl` | `tp_if_exists` | node state interface: the embedder's state_exists |
 | `src-tl/exec/tempo.tl` | `tp_if_has_storage` | node state interface: the embedder's state_has_storage |
+| `src-tl/exec/tempo.tl` | `px_r_acct` | parallel-execution record: px_room keeps its writes inside px_buf |
+| `src-tl/exec/tempo.tl` | `px_r_ans` | parallel-execution record: px_room keeps its writes inside px_buf |
+| `src-tl/exec/tempo.tl` | `px_r_cc` | parallel-execution record: px_room keeps its writes inside px_buf |
 | `src-tl/exec/tempo.tl` | `tp_empty_hash_at` | raw limb access: its argument is a 32-byte cell |
 | `src-tl/exec/word.tl` | `w_ld` | raw limb access: its word argument is a 32-byte cell |
 | `src-tl/exec/word.tl` | `w_st` | raw limb access: its word argument is a 32-byte cell |
@@ -2129,6 +2137,61 @@ map; scripts/prof.sh attach <pid> <perf.data> <s> samples a running one).
 The BLS and secp256k1 kernels use rbp as a register, so their samples carry
 no callers (keccak's and sha256's do); tests/crypto/x86/run.sh
 checks that a built function's map line covers its address.
+
+### In-block parallel execution
+
+With TL_PAR=<n> (1 to 16 workers) the node's import (node/import.tl)
+run a block of at least TL_PAR_MIN transactions (default 128) through
+speculative workers and an in-order committer (src-tl/node/import.tl
+imp_px_*, src-tl/node/handler.tl exec_par_*, the recorder in
+src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
+
+- After the block's pre-execution the import forks n workers, which see the
+  state before the first transaction. Worker w takes transactions w, w + n,
+  ..., recovers each sender and executes it, recording every node read
+  (account fields, storage slots, code) with the value it saw and every
+  write into its region of a shared mapping, then marks the transaction's
+  header.
+- The committer takes the transactions in order. A record whose reads all
+  still equal the committer's node state is replayed: its writes, receipt
+  and gas applied as if executed. Anything else (a read that changed, a
+  worker that died, a record that ran out of room) is executed again on the
+  committer exactly as the sequential import does. The node state, receipts,
+  state roots and the order of writes are therefore the sequential ones.
+- Commutative balance updates: fee-token debits and credits, the fee
+  manager's collected fees and TIP-20 transfer balances are recorded as
+  deltas with the smallest balance the transaction needed (a delta window)
+  rather than as a read of the exact balance, so many transactions paying
+  fees into the same fee manager slot, or into the same recipient, do not
+  conflict: the committer accepts the record while the current balance
+  covers the need and adds the delta.
+- The summary gains par_blocks, par_rep (records replayed), par_run
+  (transactions the committer ran itself), par_wait_us, par_commit_us and
+  par_local_us, and the split timers par_wr, par_wx, par_cr and par_cw
+  (below). TL_PAR_CANARY=1 replays every record without checking its
+  reads; TL_PAR_CANARY=2 prints why a record was refused.
+
+tests/node/par/run.sh (CI, node group) imports the mixed devnet run
+(tests/node/val_full/mix.txt.gz, 1201 blocks) sequentially and with TL_PAR=2
+and 3, TL_PAR_MIN=1: every blk line is identical and all_ok=1201
+(par_rep=515, par_run=213); the canary breaks the chain at block 87, so the
+read checks are what keeps it correct; tests/node/run.sh passes under TL_PAR.
+
+Speed (4,096 TIP-20 transfers from distinct senders in one 127.9 Mgas block
+of a tempo v1.18.3 dev chain, block 749 of a 750-block capture, timed by the
+follower including sender recovery and the state root; loaded 5-core Hand,
+noisy): sequential 660-715 ms, TL_PAR=3 359 ms with every record replayed
+(par_run=0; 1,560 were rerun before the fee check window); a quieter
+rerun gave sequential 444-477 ms, TL_PAR=2 353, 3 295-339, 4 234-260 ms.
+With only that block in parallel (TL_PAR_MIN=4000) the summary's worker
+timers (par_wr sender recovery, par_wx recorded execution, summed over the
+transactions) give 65 and 75 us per transaction on one worker, and the
+committer's (par_cr checking reads, par_cw applying writes) about 18 and 7
+us per record: with 8 or more workers the committer's ~100 ms is the
+limit. Chains of
+transactions from one sender (a faucet) still rerun on the committer
+(30,741 of 38,967 in that capture), since every one after the first reads
+the nonce the previous one wrote.
 
 ## Mixed devnet
 

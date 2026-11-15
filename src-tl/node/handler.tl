@@ -349,12 +349,17 @@ fn hd_fsload(a20: u64, k32: u64, out32: u64) -> u64 {
     return 0;
 }
 
+// The values are not used: a delta window (exec/tempo.tl px_dval) that
+// names no slot.
 fn hd_fr_replay() -> u64 {
+    let pf = px_fee;
+    px_fee = 2;
     let i = 0;
     while i < hd_fr_n fuel HD_FR_MAX {
         hd_sload(hd_fr_a + 20 * i, hd_fr_k + 32 * i, hd_uk);
         i = i + 1;
     }
+    px_fee = pf;
     return 0;
 }
 
@@ -448,23 +453,34 @@ fn hd_balance(token20: u64, holder20: u64, out32: u64) -> u64 {
 }
 
 // balances[holder] += d (add = 1) or -= d, d a word; returns 1 on underflow.
+// A delta window (exec/tempo.tl px_dval) unless the caller opened a fee window.
 fn hd_bal_add(token20: u64, holder20: u64, d: u64, add: u64) -> u64 {
+    let pf = px_fee;
+    if pf == 0 {
+        px_fee = 2;
+        px_fee_amt(d);
+    }
     let k = hd_tw(10);
     hd_map(k, holder20, 20, HD_T20_BALANCES);
     let v = hd_tw(11);
     hd_sload(token20, k, v);
     let w = hd_tw(12);
     w_from_be(w, v, 0, 32);
+    px_dval(token20, k, w);
     if add == 1 {
         w_add(w, w, d);
     } else {
         if w_lt(w, d) {
+            px_dfail(token20, k);
+            px_fee = pf;
             return 1;
         }
         w_sub(w, w, d);
     }
+    px_dval(token20, k, w);
     w_to_be(v, 0, w);
     hd_sstore(token20, k, v);
+    px_fee = pf;
     return 0;
 }
 
@@ -687,9 +703,13 @@ fn hd_fee_check(maxw: u64) -> u64 {
     let k = hd_tw(17);
     hd_map(k, hd_fee_payer, 20, HD_T20_BALANCES);
     let v = hd_tw(18);
+    let pf = px_fee;
+    px_fee = 2;
     hd_fsload(hd_fee_token, k, v);
+    px_fee = pf;
     let bw = hd_tw(19);
     w_from_be(bw, v, 0, 32);
+    px_dcheck(hd_fee_token, k, bw, maxw);
     if HD_FCDEBUG == 1 {
         // "FC <block> <payer> <token> <balance> <slot> <type> <sponsored> <max_fee>" (tests/node/fee)
         put(70); put(67); put(32); put_num(load64(hd_env + BE_NUMBER)); put(32);
@@ -785,7 +805,10 @@ fn hd_fee_pre(coll: u64) -> u64 {
     if hd_bal_add(hd_fee_token, hd_fee_payer, coll, 0) != 0 {
         return 1;
     }
+    px_fee = 1;
+    px_fee_amt(coll);
     hd_bal_add(hd_fee_token, hd_a_fm, coll, 1);
+    px_fee = 0;
     // plan_fee_route + reserve_fee_liquidity (amm.rs:587, mod.rs:190): the
     // route is fixed here from max_amount = coll; no route is invalid.
     hd_validator_token(hd_env);
@@ -839,7 +862,10 @@ fn hd_fee_post(actual_in: u64, coll: u64, env: u64) -> u64 {
             hd_kc_refund(hd_sender, hd_fee_token, refund);
         }
         hd_rw_fee(hd_fee_token, hd_fee_payer, refund, 1);
+        px_fee = 1;
+        px_fee_amt(refund);
         hd_bal_add(hd_fee_token, hd_a_fm, refund, 0);
+        px_fee = 0;
         hd_bal_add(hd_fee_token, hd_fee_payer, refund, 1);
     }
     if w_is_zero(actual) {
@@ -875,12 +901,15 @@ fn hd_fee_post(actual_in: u64, coll: u64, env: u64) -> u64 {
     let k = hd_tw(18);
     hd_map2(k, hd_val_tok, 20, base);
     let v = hd_tw(19);
+    px_fee = 1;
+    px_fee_amt(amount);
     hd_sload(hd_a_fm, k, v);
     let w = hd_fpw(4);
     w_from_be(w, v, 0, 32);
     w_add(w, w, amount);
     w_to_be(v, 0, w);
     hd_sstore(hd_a_fm, k, v);
+    px_fee = 0;
     return 0;
 }
 
@@ -1225,12 +1254,254 @@ fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         hd_aa_unsup = 90;
         r = IF_UNAVAILABLE;
     }
+    hd_txg(env, r);
+    return r;
+}
+
+fn hd_txg(env: u64, r: u64) -> u64 {
     if HD_TXDEBUG == 1 && if_txquiet == 0 {
         put(84); put(88); put(71); put(32); put_num(load64(env + BE_NUMBER)); put(32); put_num(if_gas_used); put(32); put_num(r);
         if r == IF_UNAVAILABLE { put(32); put(85); put(32); put_num(hd_aa_unsup); put(32); put_num(evm_unsupported); }
         put(10);
     }
-    return r;
+    return 0;
+}
+
+// ---- in-block parallel execution (node/import.tl) ---------------------------
+// exec_par_run (worker): runs tx on exec's emptied caches, recording every
+// node read and write (exec/tempo.tl px_*) at rec, cap bytes: the record's
+// length, or 0 when the tx must run on the committer instead (not
+// recordable, not IF_OK, or it changed a block-wide flag). Record: status,
+// if_success, if_gas_used, the logs' offset, the ops to PX_END, the logs'
+// length and bytes.
+fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
+    if cap < 8192 {
+        return 0;
+    }
+    tp_miss = 0;
+    sx_reset();
+    tp_miss = 1;
+    let bh = if_bh_miss;
+    let nu = hd_nunsup;
+    if_txquiet = 1;
+    px_begin(rec + 32, cap - 4096);
+    let r = exec_tx(tx, sender, env);
+    let n = px_end();
+    if n == 0 || r != IF_OK || if_bh_miss != bh || hd_nunsup != nu || tp_cc_bad != 0 {
+        return 0;
+    }
+    let lo = 32 + n;
+    if lo + 16 + if_logs_len > cap {
+        return 0;
+    }
+    store64(rec, r);
+    store64(rec + 8, if_success);
+    store64(rec + 16, if_gas_used);
+    store64(rec + 24, lo);
+    store64(rec + lo, if_logs_len);
+    ev_move(rec + lo + 8, if_logs, if_logs_len);
+    return (lo + 15 + if_logs_len) & 18446744073709551608;
+}
+
+var px_t: u64;        // committer scratch: 4 words, 16 additive keys (a20, slot, gain)
+
+// 1 when the 32-byte big-endian a is below b
+fn hd_be_lt(a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        let x = load8(a + i);
+        let y = load8(b + i);
+        if x != y {
+            if x < y {
+                return 1;
+            }
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+var px_dn: u64;
+var px_c1: u64;      // committer: checking reads (us)
+var px_c2: u64;      // committer: applying writes (us)
+var px_clk: [u8; 16];
+
+fn px_now() -> u64 {
+    syscall6(228, 1, bufaddr(px_clk), 0, 0, 0, 0);
+    return load64(bufaddr(px_clk)) * 1000000 + load64(bufaddr(px_clk) + 8) / 1000;
+}
+
+// The committer's split timers for the summary: 0 reads, 1 writes.
+fn exec_par_stat(i: u64) -> u64 {
+    if i == 0 {
+        return px_c1;
+    }
+    return px_c2;
+}
+var px_dirty: u64;    // a replay wrote the node behind exec's caches
+
+var px_canary: u64;   // TL_PAR_CANARY: 1 replays every record unchecked, 2 prints why one is not
+
+// The canary for the differential tests (node/import.tl, TL_PAR_CANARY=1):
+// the committer replays records without checking their reads, so a block
+// with a conflict must give the wrong state.
+fn exec_par_canary(on: u64) -> u64 {
+    px_canary = on;
+    return 0;
+}
+
+// TL_PAR_CANARY=2 (diagnostics): the read that sent a record back, as
+// "PXI <kind> <address word> <slot word>".
+fn px_why(p: u64) -> u64 {
+    if px_canary == 2 {
+        put(80); put(88); put(73); put(32); put_num(load64(p)); put(32);
+        put_num(load64(p + 16)); put(32); put_num(load64(p + 40)); put(32); put_num(load64(p + 112)); put(10);
+    }
+    return IF_INVALID;
+}
+
+fn px_cmp_word(st_ok: u64, a: u64, b: u64) -> u64 {
+    if st_ok == 0 {
+        return 1;
+    }
+    return hd_eq(a, b, 32);
+}
+
+// exec_par_commit (committer): replays the record at rec when every read
+// still answers the same from the node state (an additive slot: any value
+// below 2^192): IF_OK with if_success, if_gas_used and if_logs set; else
+// IF_INVALID with nothing written (run the tx here); IF_UNAVAILABLE when a
+// write failed.
+fn exec_par_commit(rec: u64, env: u64) -> u64 {
+    if px_t == 0 {
+        px_t = arena_alloc(128 + 16 * 96);
+    }
+    let t = px_t;
+    let dk = px_t + 128;
+    let pt0 = px_now();
+    px_dn = 0;
+    let p = rec + 32;
+    if px_canary == 1 {
+        p = px_skip_reads(p);
+    }
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        if k == PX_R_ACCT {
+            tp_load_failed = 0;
+            tp_live_empty = 0;
+            let st = state_account(p + 8, t, t + 32);
+            if st != load64(p + 32) || tp_load_failed != load64(p + 112) || tp_live_empty != load64(p + 120) {
+                return px_why(p);
+            }
+            if st == IF_OK && (if_nonce != load64(p + 40) || hd_eq(t, p + 48, 32) == 0 || hd_eq(t + 32, p + 80, 32) == 0) {
+                return px_why(p);
+            }
+        } else if k == PX_R_SLOT {
+            let st = state_sload(p + 16, p + 40, t);
+            if st != load64(p + 72) {
+                return px_why(p);
+            }
+            if load64(p + 112) == 1 {
+                if load64(t) != 0 || px_dn == 16 {
+                    return px_why(p);
+                }
+                // a delta-window slot: at least the value its checks need
+                if hd_iszero(p + 120, 32) == 0 && hd_be_lt(t, p + 120) == 1 {
+                    return px_why(p);
+                }
+                let d = dk + 96 * px_dn;
+                ev_move(d, p + 16, 24);
+                ev_move(d + 32, p + 40, 32);
+                w_from_be(t + 64, t, 0, 32);
+                w_from_be(t + 96, p + 80, 0, 32);
+                w_sub(t + 64, t + 64, t + 96);
+                w_to_be(d + 64, 0, t + 64);
+                px_dn = px_dn + 1;
+            } else if px_cmp_word(st == IF_OK, t, p + 80) == 0 {
+                return px_why(p);
+            }
+        } else if k == PX_R_EXISTS {
+            if state_exists(p + 8) != load64(p + 32) {
+                return px_why(p);
+            }
+        } else if k == PX_R_HASST {
+            if state_has_storage(p + 8) != load64(p + 32) {
+                return px_why(p);
+            }
+        } else if k == PX_R_CC {
+            let st = state_config_commitment(p + 8, t);
+            if st != load64(p + 32) || px_cmp_word(st == IF_OK, t, p + 40) == 0 {
+                return px_why(p);
+            }
+        }
+        p = p + px_oplen(p);
+    }
+    let pt1 = px_now();
+    px_c1 = px_c1 + pt1 - pt0;
+    p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        if k == PX_W_DESTROY {
+            if state_destroy(p + 8) == IF_UNAVAILABLE {
+                return IF_UNAVAILABLE;
+            }
+        } else if k == PX_W_CODE {
+            if state_set_code(p + 8, p + 40, load64(p + 32)) == IF_UNAVAILABLE {
+                return IF_UNAVAILABLE;
+            }
+        } else if k == PX_W_ACCT {
+            state_set_account(p + 8, load64(p + 32), p + 40, p + 72);
+        } else if k == PX_W_CC {
+            if state_set_config_commitment(p + 8, p + 32) == IF_UNAVAILABLE {
+                return IF_UNAVAILABLE;
+            }
+        } else if k == PX_W_SLOT {
+            let v = p + 64;
+            let j = 0;
+            while j < px_dn fuel 16 {
+                let d = dk + 96 * j;
+                if hd_eq(d, p + 8, 20) && hd_eq(d + 32, p + 32, 32) {
+                    w_from_be(t + 64, p + 64, 0, 32);
+                    w_from_be(t + 96, d + 64, 0, 32);
+                    w_add(t + 64, t + 64, t + 96);
+                    w_to_be(t, 0, t + 64);
+                    v = t;
+                }
+                j = j + 1;
+            }
+            state_sstore(p + 8, p + 32, v);
+        }
+        p = p + px_oplen(p);
+    }
+    px_dirty = 1;
+    px_c2 = px_c2 + px_now() - pt1;
+    if_success = load64(rec + 8);
+    if_gas_used = load64(rec + 16);
+    let lo = load64(rec + 24);
+    if_logs_len = load64(rec + lo);
+    if_logs = rec + lo + 8;
+    hd_txg(env, IF_OK);
+    return IF_OK;
+}
+
+// The canary's record walk: past the reads to the first write.
+fn px_skip_reads(p: u64) -> u64 {
+    while load64(p) != PX_END && load64(p) < PX_W_DESTROY fuel 1048576 {
+        p = p + px_oplen(p);
+    }
+    return p;
+}
+
+// Before exec runs on the committer: drops exec's caches when a replay
+// wrote the node state behind them.
+fn exec_par_sync() -> u64 {
+    if px_dirty == 1 {
+        tp_miss = 0;
+        sx_reset();
+        tp_miss = 1;
+        px_dirty = 0;
+    }
+    return 0;
 }
 
 fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
