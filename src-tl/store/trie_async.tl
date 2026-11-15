@@ -60,18 +60,24 @@ var ta_checked: u64;
 var ta_bad: u64;
 var ta_first_bad: u64;
 var ta_tmp: u64;
+var ta_wr_us: u64;            // executor: wall time in the pipe's write(2) (the verifier behind)
+var ta_vbusy_us: u64;         // verifier: time applying records and checking roots (from its shared page)
+var ta_vidle_us: u64;         // verifier: time waiting for the next block's bytes
 
 @trusted("raw write(2) loop of n bytes from a caller buffer at p") fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
+    let t0 = imp_now_us();
     while n > 0 fuel 1099511627776 {
         let r = syscall6(1, fd, p, n, 0, 0, 0);
         if r == wsub(0, 4) {
             r = 0;
         } else if slt(r, 0) == 1 {
+            ta_wr_us = ta_wr_us + (imp_now_us() - t0);
             return 1;
         }
         p = p + r;
         n = n - r;
     }
+    ta_wr_us = ta_wr_us + (imp_now_us() - t0);
     return 0;
 }
 
@@ -94,6 +100,7 @@ var ta_tmp: u64;
 @trusted("verifier child: raw loads of records read into ta_buf, bounded by TA_CAP before the read; shared-page stores; exits") fn ta_verify() -> u64 {
     let root = ta_tmp;
     let want = ta_tmp + 64;
+    let t0 = imp_now_us();
     while ta_read_all(ta_fd, ta_buf, TA_HDR) == 0 fuel 1099511627776 {
         let num = load64(ta_buf);
         let na = load64(ta_buf + 8);
@@ -106,6 +113,8 @@ var ta_tmp: u64;
         if ta_read_all(ta_fd, ta_buf, TA_ACC * na + TA_SLOT * ns + rq) == 1 {
             exit(46);
         }
+        let t1 = imp_now_us();
+        store64(ta_shm + 32, load64(ta_shm + 32) + (t1 - t0));
         let p = ta_buf;
         let i = 0;
         while i < na fuel 1099511627776 {
@@ -148,6 +157,8 @@ var ta_tmp: u64;
                 exit(45);
             }
         }
+        t0 = imp_now_us();
+        store64(ta_shm + 24, load64(ta_shm + 24) + (t0 - t1));
         store64(ta_shm, load64(ta_shm) + 1);
     }
     exit(0);
@@ -173,6 +184,9 @@ var ta_tmp: u64;
     store64(ta_shm, 0);
     store64(ta_shm + 8, 0);
     store64(ta_shm + 16, 0);
+    store64(ta_shm + 24, 0);
+    store64(ta_shm + 32, 0);
+    ta_wr_us = 0;
     // SIGPIPE ignored: a verifier that stopped makes writes fail, not kill
     let act = ta_tmp;
     store64(act, 1);
@@ -321,6 +335,8 @@ var ta_tmp: u64;
     ta_checked = load64(ta_shm);
     ta_bad = load64(ta_shm + 8);
     ta_first_bad = load64(ta_shm + 16);
+    ta_vbusy_us = load64(ta_shm + 24);
+    ta_vidle_us = load64(ta_shm + 32);
     if ta_bad == 0 && (ta_checked != ta_shipped || (load64(st) & 65535) != 0) {
         ta_bad = 1;
     }

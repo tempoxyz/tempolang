@@ -216,18 +216,18 @@ if { mb; echo "O 50 $OUT/pv/v 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/
 #     starts itself (given 3 cores); the flipped last root prints
 #     "deferred_root 4260 bad" and writes none.
 if { mb; echo "P 0 $OUT/ad.snap"; echo "D"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
-[ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0$' "$OUT/a.log" && allok "$OUT/a.log" 420 \
+[ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0 ' "$OUT/a.log" && allok "$OUT/a.log" 420 \
   && tail -1 "$OUT/a.log" | grep -q ' rcpt_ok=420 bloom_ok=420 state_ok=420 ' \
   && ok 1 "async roots: 3841..4260 every root checked by the verifier" || ok 0 "async roots ($st)"
 ! grep -q '^deferred_root' "$OUT/a.log" && [ "$(root "$OUT/a.log" 4260)" = "$(root "$OUT/mfull.log" 4260)" ] \
   && ok 1 "async roots: no deferred_root line at EOF, end snapshot the full run's root" || ok 0 "async roots: EOF ($(grep '^deferred_root' "$OUT/a.log"))"
 if [ "$(nproc)" -ge 3 ]; then
   if { mb; echo "Y $MF"; } | TL_PARX=1 TL_PARX_PIN=0 "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
-  [ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0$' "$OUT/a.log" && allok "$OUT/a.log" 420 && ! grep -q '^deferred_root' "$OUT/a.log" \
+  [ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0 ' "$OUT/a.log" && allok "$OUT/a.log" 420 && ! grep -q '^deferred_root' "$OUT/a.log" \
     && ok 1 "async roots under TL_PARX: every root checked, no deferred_root line" || ok 0 "async roots under TL_PARX ($st)"
 fi
 if { mb; echo "P 0 $OUT/abad.snap"; echo "D"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
-[ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260$' "$OUT/a.log" \
+[ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260 ' "$OUT/a.log" \
   && grep -q '^deferred_root 4260 bad$' "$OUT/a.log" && [ ! -f "$OUT/abad.snap" ] \
   && ok 1 "async roots: a flipped last root is first_bad=4260, deferred_root 4260 bad, no snapshot (exit 44)" || ok 0 "async roots: a flipped root (exit $st)"
 for cb in 1:1 2:1 3:2 4:3; do

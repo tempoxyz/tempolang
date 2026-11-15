@@ -675,6 +675,9 @@ fn root_eof() -> u64 {
         ta_say(0, ta_checked);
         ta_say(1, ta_bad);
         ta_say(2, ta_first_bad);
+        ta_say(3, ta_wr_us);
+        ta_say(4, ta_vbusy_us);
+        ta_say(5, ta_vidle_us);
         put('\n');
         n_state_ok = n_state_ok + ta_checked;
         n_state_def = n_state_def - ta_checked;
@@ -699,12 +702,12 @@ fn root_eof() -> u64 {
 }
 
 // "async_root checked=<n> bad=<m> first_bad=<block>", part k with value v
-var ta_w: [u8; 48] = "async_root checked= bad= first_bad= ";
+var ta_w: [u8; 80] = "async_root checked= bad= first_bad= wr_us= vbusy_us= vidle_us= ";
 fn ta_say(k: u64, v: u64) -> u64 {
     let i = 0;
     let lo = 0;
     let n = 0;
-    while n < k fuel 48 {
+    while n < k fuel 80 {
         if ta_w[i] == '=' {
             n = n + 1;
             lo = i + 1;
@@ -712,7 +715,7 @@ fn ta_say(k: u64, v: u64) -> u64 {
         i = i + 1;
     }
     i = lo;
-    while ta_w[i] != '=' fuel 48 {
+    while ta_w[i] != '=' fuel 80 {
         put(ta_w[i]);
         i = i + 1;
     }
