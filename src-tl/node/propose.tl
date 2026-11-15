@@ -3063,6 +3063,7 @@ fn pr_fx_reap() -> u64 {
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);               // PR_SET_PDEATHSIG, SIGKILL
     imp_px_own();                                  // TL_PAR: its own workers' mapping
+    ovl_mirror(0, 0, 0, 0, 0);                     // its seals are not the verifier's (node/vpx.tl)
     rcw_ro = 1;                                    // the recovery ring's posts are the validator's
     let h = pr_fx;
     let st = 3;

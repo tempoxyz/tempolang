@@ -515,6 +515,18 @@ fn ovl_seal(d32: u64) -> u64 {
         sf_tpos = slot + 2;
         sf_tgen = st_tgen;
     }
+    if sf_ml != 0 {
+        let pd = sf_head;
+        if sf_open_par != SF_NONE {
+            pd = sf_ov_dig + 32 * sf_open_par;
+        }
+        let wn = ovl_dump(d32, sf_mlbuf, SF_MLBUF);
+        if wn == SF_WS_NONE {
+            sf_mlbad = 1;
+        } else {
+            sf_ml_op(1, d32, pd, st_number, sf_mlbuf, wn);
+        }
+    }
     return IF_OK;
 }
 
@@ -581,6 +593,9 @@ fn ovl_drop(d32: u64) -> u64 {
     }
     sf_gc();
     sf_tfreed();
+    if sf_ml != 0 {
+        sf_ml_op(3, d32, d32, 0, 0, 0);
+    }
     return IF_OK;
 }
 
@@ -637,6 +652,9 @@ fn ovl_commit(d32: u64) -> u64 {
     sf_tfreed();
     sf_gc();
     sf_compact();
+    if sf_ml != 0 {
+        sf_ml_op(2, d32, d32, 0, 0, 0);
+    }
     return IF_OK;
 }
 
@@ -1065,6 +1083,102 @@ fn state_dirty_drop() -> u64 {
     }
     st_dsn = 0;
     return 0;
+}
+
+// ---- mirror (node/vpx.tl) ----
+// While sf_ml is set (the validator's verifier, with persistent TL_PAR
+// workers), ovl_seal, ovl_commit and ovl_drop append what they did to a
+// shared ring the workers replay over their own copies of the state, so
+// each stays on the verifier's overlays and committed head without forking
+// again. Entry: its length u64, op u64 (1 seal, 2 commit, 3 drop), digest
+// 32, parent digest 32, number u64, then a seal's write set (ovl_dump's).
+// Byte p (a monotonic position) is at sf_ml + p % sf_mlcap; the shared
+// word at sf_mlw holds the length logged, worker w's at sf_mla + 8 w the
+// length it replayed. sf_mlbad = 1 once an operation could not be logged
+// (a code change, or no room left): the workers no longer follow.
+const SF_MLE = 88;
+const SF_MLBUF = 268435456;   // the write set's scratch (mmap, touched as used)
+var sf_ml: u64;
+var sf_mlcap: u64;
+var sf_mlw: u64;
+var sf_mla: u64;
+var sf_mln: u64;
+var sf_mlbad: u64;
+var sf_mlbuf: u64;
+var sf_mlh: u64;              // an entry's header (SF_MLE bytes)
+
+// The scratch logging needs (once, before ovl_mirror starts it).
+fn ovl_mirror_init() -> u64 {
+    sf_init();
+    if sf_mlbuf == 0 {
+        sf_mlbuf = mmap(SF_MLBUF);
+        sf_mlh = arena_alloc(SF_MLE);
+    }
+    return 0;
+}
+
+// Starts (base != 0, after ovl_mirror_init) or stops logging: ring base of
+// cap bytes, the shared length word w, the workers' words a, nw workers.
+fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 {
+    if base != 0 && sf_mlbuf == 0 {
+        return 0;
+    }
+    sf_ml = base;
+    sf_mlcap = cap;
+    sf_mlw = w;
+    sf_mla = a;
+    sf_mln = nw;
+    sf_mlbad = 0;
+    return 0;
+}
+
+@total fn ovl_mirror_bad() -> u64 { return sf_mlbad; }
+
+// n bytes at src into the ring at position p.
+fn sf_ml_put(p: u64, src: u64, n: u64) -> u64 {
+    let o = p % sf_mlcap;
+    let a = n;
+    if o + a > sf_mlcap {
+        a = sf_mlcap - o;
+    }
+    mem_copy(sf_ml + o, src, a);
+    if a < n {
+        mem_copy(sf_ml, src + a, n - a);
+    }
+    return 0;
+}
+
+// Logs an operation with wn payload bytes at src; 1 logged.
+fn sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+    if sf_mlbad == 1 {
+        return 0;
+    }
+    let w = load64(sf_mlw);
+    let lo = w;
+    let i = 0;
+    while i < sf_mln fuel 64 {
+        let x = load64(sf_mla + 8 * i);
+        if x < lo {
+            lo = x;
+        }
+        i = i + 1;
+    }
+    let len = SF_MLE + wn;
+    if w - lo + len > sf_mlcap {
+        sf_mlbad = 1;                // the workers are that far behind
+        return 0;
+    }
+    store64(sf_mlh, len);
+    store64(sf_mlh + 8, op);
+    st_cp32(sf_mlh + 16, d32);
+    st_cp32(sf_mlh + 48, par32);
+    store64(sf_mlh + 80, num);
+    sf_ml_put(w, sf_mlh, SF_MLE);
+    if wn > 0 {
+        sf_ml_put(w + SF_MLE, src, wn);
+    }
+    store64(sf_mlw, w + len);
+    return 1;
 }
 
 // Stats for reports.

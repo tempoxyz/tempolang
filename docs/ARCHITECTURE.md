@@ -70,6 +70,7 @@ document until it has them.
 | RLP callers all on the span writers; rlp.tl's raw writers deleted | rlp.tl `@trusted` 179 -> 125 function lines (rlp_put_hdr, rlp_put_bytes, rlp_put_uint_be, rlp_put_u64 and rlp_wr_be removed; their reference copies live in tests/rlp_enc), `@trusted` functions 453 -> 448; callers moved: store mpt, mpt_mem, state, state_kv and state_root (here), trie_db and the store drivers ([#456](https://github.com/tempoxyz/tempolang/pull/456)), spf header, mpt, ztx, zevm and rlp ([#455](https://github.com/tempoxyz/tempolang/pull/455)), node drivers and net tests ([#451](https://github.com/tempoxyz/tempolang/pull/451)); src-tl 52,971 function lines checked (20.3%), 3,352 `@trusted` (1.3%) | [#457](https://github.com/tempoxyz/tempolang/pull/457) | pending | Hand: scripts/meter.sh --check; tests/rlp_enc span writers byte-identical to the reference on 312,736 cases, over1/over2 trap; tests/store/run.sh all ok; store_canaries, store_trie_memo, net_rlpx, net_dpeers, sx_validator, cons_fuzz pass; spf 342/342; follower fdiff: 14 store functions change (mm_enc_in 2039 -> 2118 B, st_acct_enc 440 -> 576 B, mpt_build 3908 -> 4033 B, ...), replay A/B ~/lanes/boxq/cov_lib-2.md |
 | Exec forwarders into checked tempo.tl drop `@trusted` | src-tl/exec 17,191 of 20,962 lines checked (82.0%), 1,248 `@trusted` (from 1,250); node_adapter.tl na_bat_end and na_write_back call tempo.tl (checked since #422); the node-follow binary is byte-identical to main's | [#431](https://github.com/tempoxyz/tempolang/pull/431) | pending | Hand: scripts/meter.sh --check; scripts/node-follow/build.sh, cmp with main's build; tests/node/check0/run.sh (3 builds, 0 violations) |
 | evm.tl and the evm_pac driver check | src-tl/exec 18,188 of 20,845 lines checked (87.3%, from 78.4% with the tempo.tl and node_adapter.tl row), 1,689 `@trusted` (8.1%); evm.tl (2,482 lines) and drivers/evm_pac.tl leave `@legacy`: arithmetic the checker cannot bound goes through helpers that halt where the old operator trapped, @range/@pre on frame and hand-off state, word limbs through w_ld/w_st. New `@trusted`: ev_run (the dispatch loop: raw code and stack access, and the fused loop's loop-carried sp, which tl0c's loop widening keeps unproven) and ev_fcj, raw leaves (ev_zero, ev_push64, ev_pushw, ev_slot, ev_ld8, ev_st8, ev_pac_hit, ev_init_mem); 15 forwarders between tempo.tl, evm.tl, tx.tl and tempotest.tl dropped. The EVM call cycle (ev_exec_frame, ev_run, ev_step, ev_call or ev_create, ev_do_create, ev_do_create1) carries a `@rec(EV_REC)` budget, 6,200 = 6 calls a frame for EV_MAXDEPTH + 1 frames with room, as its first parameter; ev_call and ev_create stop a call when it runs short exactly as at cf_depth 1024 (CallTooDeep), which comes first. tl0c proves such a depth when the cycle's cost saturates (ev_run's fuel loop) or reaches an unbounded recursion (node precompile seams): only a `@bound` needs the cost (tests/safety/ok_rec_loop.tl). Opbench A/B pending | [#426](https://github.com/tempoxyz/tempolang/pull/426) | pending | Hand: scripts/meter.sh --check; tests/evm/run.sh Cancun 1219/1219; tests/evm/fuse.sh ok (evm_pac checks=3927, all mutants caught); tests/evm/tempo/run.sh 227/0; node-follow build; tests/node/run.sh ok (4732 lines); tests/node/par/run.sh ok |
+| Validator verification on persistent TL_PAR workers (node/vpx.tl: forked once, kept on the verifier's state by the overlay mirror, a proposal handed to them on arrival) | 15,000-transfer block, pool prewarmed, 4 cores: 310-321 ms vs main's 374-406 sequential and 340-399 with TL_PAR=3 forked per block (load 4-12, 1.06-1.21x the better); no pool no steady gain; below 3 cores sequential stays faster | [#442](https://github.com/tempoxyz/tempolang/pull/442) | pending | Hand: scripts/node-build/bench.sh CHECK=1 PREWARM=1, interleaved; tests/node/par/run.sh section 7 (canary caught) |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -4296,6 +4297,84 @@ medians of 5 runs alternating with the timers-only build) par_ser_us on
 block 749 goes from 10.2-13.2 to 6.0-6.9 us per transaction; par_root_us
 (receipts trie and state root, wall clock on the loaded Hand) is 13-19 us
 per transaction and is now most of the committer's time per block.
+
+Persistent workers for verification (node/vpx.tl; the validator only).
+TL_PAR forks its workers for each block: on a 15,000-transfer block (before
+#437's fresh scratch) the fork took 9 ms and three workers then took some
+100,000 page faults
+copying the pages they and the verifier wrote, so their recorded execution
+cost 34 us a transaction against 18 us run sequentially, and TL_PAR=3 on
+four cores verified such a block in 253-306 ms against 334-357 ms
+sequential. With TL_PAR set, the validator now forks its n workers once,
+at the first block they can take, and keeps them on its state:
+
+- **Mirror.** While they live, state_full.tl appends every overlay the
+  verifier seals (its write set, ovl_dump's records as keys and after
+  values), commits or drops to a shared ring (ovl_mirror). Each worker
+  replays the ring over its own copy (ovl_open the parent, ovl_load,
+  ovl_seal; ovl_commit; ovl_drop), so it holds the verifier's overlays and
+  committed head without executing anything, and its pages stay its own.
+- **Hand.** A block to verify whose parent is the committed head or a kept
+  overlay goes to the workers as soon as its bytes arrive (vpx_hand from
+  node_block; node_verify and a commit of a block not verified hand it if
+  it was not): the verifier clears the transaction headers, makes the
+  senders' hints and logs the block and its hints to the ring. A worker
+  positions its copy at the parent, runs import.tl's imp_execute1 with
+  imp_px_role set up to where the forked workers started (senders,
+  pre-execution, the block's env), does a forked worker's part
+  (imp_px_child), drops the open block and writes its done word. The
+  verifier imports the block as before: imp_px_start takes the handed block
+  instead of forking, imp_px_exec replays each record whose reads match its
+  own state and runs the rest, so roots, receipts and verdicts are the
+  sequential ones. The workers start while the validator still finalizes
+  the parent, votes or serves the RPC.
+- **Senders.** vt_mempool_hints also takes the sender a recovery worker
+  recovered at admission (rcw_worker, from the same bytes) for an entry not
+  classified yet, so a proposal of transactions this validator admitted
+  recovers none of them again.
+
+A worker's BLOCKHASH ring is emptied before each block, so every BLOCKHASH
+it records is a state read the verifier checks (the EIP-2935 slot), and the
+sharded commit stays off (its marks assume a forked worker's exact state).
+The workers are forked again when the mirror misses an operation (a code
+change, which a write set does not carry, or a full ring), a worker dies,
+or the block handed before is not done within 400 ms; a forked builder
+(pr_fx_child) leaves the mirror and the workers to its parent. TL_VPX=0
+keeps the per-block forks; TL_VPX_CANARY=1 (tests) has the workers skip
+the mirror. tests/node/par/run.sh section 7 has the validator catch up over
+the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1 (every block with
+transactions through the workers, forked once, every root matched) and the
+canary breaks the chain at block 80.
+
+Verify ms per block (scripts/node-build/bench.sh CHECK=1: the validator
+imports the built chain, its "node: vx" lines time each block; RESULT
+verify's ms_15k scales a block to 15,000 transfers, median of 6 blocks;
+PREWARM=1 fills the validator's pool with the transactions first, as a
+validator that held them before the proposal). Hosted Hand, 5 CPUs,
+interleaved, the PR's timing commit on main (with #435's sender cache,
+#437's fresh worker scratch, #449's trusted commit, #453's futex barrier and
+#463's capture set out of the forks) against the PR, 2 rounds at load 4-12
+(other benches beside it; the no-pool row 5 rounds):
+
+| cores | main sequential | main TL_PAR (forked per block) | persistent workers |
+|---|---|---|---|
+| 1 | 364-476 | - | 359-449 (the same path) |
+| 2 | 385-450 | 509-580 (TL_PAR=1) | 431-580 (TL_PAR=1) |
+| 4 | 374-406 | 340-399 (TL_PAR=3) | 310-321 (TL_PAR=3) |
+| 4, no pool | - | 575-739 (TL_PAR=3) | 481-1144 (TL_PAR=3) |
+
+With the pool (a validator that held the proposal's transactions), every
+four-core round's persistent run beat the better of main's (1.06-1.21x),
+and its spread was the narrowest. Without the pool the persistent workers
+are no steady gain over the forked ones on a loaded Hand (two rounds of
+five faster, three slower). Before #437/#449/#453/#463, at load 2-4, the
+four-core comparison gave 334-349 sequential, 268-306 forked and 183-199
+persistent. Below three cores the sequential import stays the faster
+(leave TL_PAR unset). Senders
+cached at admission are most of a pool's gain: without the pool,
+recovering them was 55% of a sequential import (st_snd 2,965 of 5,400 ms
+over 105,000 transfers, before #435). q/bj-34.sh measures 1/8/16/48 cores
+and a tl x4 devnet at a 2 Ggas limit on a box.
 
 ### Synthetic replay chain
 
