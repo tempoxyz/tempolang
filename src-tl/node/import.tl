@@ -1866,9 +1866,9 @@ var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run
 // resolved at the worker's next record: a record found has its writes noted
 // as the committer's, one run without a record taints the worker (every
 // read checked until the window ends), one skipped needs nothing.
-const IMP_PO_MAX = 1024;
-var imp_po: [u64; 1024];
-@capacity(1024, drop) var imp_pon: u64;
+const IMP_PO_MAX = 8192;
+var imp_po: [u64; 8192];
+@capacity(8192, drop) var imp_pon: u64;
 var imp_po_tn: [u64; 64];   // 1: worker w checks every read this window
 var imp_po_nt: u64;         // taints (summary parx_otaint)
 
@@ -1904,7 +1904,7 @@ fn imp_po_push(gk: u64) -> u64 {
 fn imp_po_resolve(w: u64) -> u64 {
     let i = 0;
     let m = 0;
-    while i < imp_pon && i < IMP_PO_MAX fuel 1024 {
+    while i < imp_pon && i < IMP_PO_MAX fuel 8192 {
         let gk = imp_po[i];
         let keep = 0;
         if gk < 1048576 {           // par_ahead.tl PAX_CAP
