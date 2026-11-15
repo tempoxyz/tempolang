@@ -943,7 +943,7 @@ fn st_nib4(out: u64, x: u64) -> u64 {
 fn st_put_slot(s: u64) -> u64 {
     let v = st_tmp + 512;
     let a = load64(s + ST_S_ACCT);
-    let w = rlp_put_uint_be(v, s + ST_S_VAL, 32);
+    let w = rlp_put_uint_be_s(st_tmp, 1024, 512, s + ST_S_VAL, 32);
     if w == 1 && load8(v) == 0x80 {
         w = 0;
     }
@@ -953,27 +953,29 @@ fn st_put_slot(s: u64) -> u64 {
     return 0;
 }
 
-// The account leaf of existing record a at acc; returns its length. Its
+// The account leaf of existing record a at buf[off..] of the span
+// buf[0..cap); returns its length. Its
 // storage root comes from the storage trie root's cached reference, so an
 // account whose storage did not change re-encodes nothing there.
-fn st_acct_enc(a: u64, acc: u64) -> u64 {
+fn st_acct_enc(a: u64, buf: u64, cap: u64, off: u64) -> u64 {
     let sroot = st_tmp + 1024;
     let pay = st_tmp + 1088;
     mm_root_at(load64(a + ST_A_SNODE), sroot);
+    // the payload in st_tmp[1088..1280)
     let p = pay;
-    p = p + rlp_put_u64(p, load64(a + ST_A_NONCE));
-    p = p + rlp_put_uint_be(p, a + ST_A_BAL, 32);
-    p = p + rlp_put_bytes(p, sroot, 32);
-    p = p + rlp_put_bytes(p, a + ST_A_CH, 32);
+    p = p + rlp_put_u64_s(st_tmp, 1280, p - st_tmp, load64(a + ST_A_NONCE));
+    p = p + rlp_put_uint_be_s(st_tmp, 1280, p - st_tmp, a + ST_A_BAL, 32);
+    p = p + rlp_put_bytes_s(st_tmp, 1280, p - st_tmp, sroot, 32);
+    p = p + rlp_put_bytes_s(st_tmp, 1280, p - st_tmp, a + ST_A_CH, 32);
     p = p + st_put_ext(p, a + ST_A_CC);
-    return mpt_wrap(acc, pay, p - pay);
+    return mpt_wrap_s(buf, cap, off, pay, p - pay);
 }
 
 // Account record a into the account trie (missing deletes).
 fn st_put_acct(a: u64) -> u64 {
     let acc = st_tmp + 1280;
     if load64(a + ST_A_EXISTS) == 1 {
-        let l = st_acct_enc(a, acc);
+        let l = st_acct_enc(a, st_tmp, 1536, 1280);
         mm_root_node = st_atrie;
         mm_put(st_nibbles(a + ST_A_HKEY), 64, acc, l);
     } else {
@@ -1406,7 +1408,7 @@ fn st_put_sub(a: u64, mask: u64, t0: u64) -> u64 {
             cur = g;
             mm_root_node = 0;
         }
-        let w = rlp_put_uint_be(v, s2 + ST_S_VAL, 32);
+        let w = rlp_put_uint_be_s(st_tmp, 1024, 512, s2 + ST_S_VAL, 32);
         if w == 1 && load8(v) == 0x80 {
             w = 0;
         }

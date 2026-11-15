@@ -1273,6 +1273,15 @@ fn main() -> u64 {
         flush();
         return 0;
     }
+    if c == 'r' && load8(m + 1) == 'e' && load8(m + 2) == 'c' {
+        if argc() < 6 {
+            exit(2);
+        }
+        return rz_run();
+    }
+    if c == 'r' && load8(m + 1) == 'p' {
+        return rz_print();
+    }
     if c == 'r' && load8(m + 2) == 'd' {
         return tf_reduce();
     }
