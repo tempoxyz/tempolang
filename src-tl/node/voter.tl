@@ -777,6 +777,7 @@ fn vt_rx_load(d32: u64) -> u64 {
         }
         vt_code[c] = 0;
         if vt_decode(vt_raw[c], vt_len[c]) == 0 {
+            mp_tr_num = vt_num[c];
             mp_seen(0);
         }
         vt_set_tip(c);
@@ -836,6 +837,7 @@ fn vt_rx_load(d32: u64) -> u64 {
         // finalized: its transactions leave the mempool (a block only
         // verified or proposed may still be nullified, and its
         // transactions must stay to be proposed again)
+        mp_tr_num = vt_num[c];
         mp_seen(0);
         state_commit();
         vt_set_tip(c);

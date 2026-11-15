@@ -18,6 +18,7 @@
 
 const B_TXS = 1;                  // node/import.tl's, for mp_seen (not linked here)
 var tm_m: [u8; 32] = "mempool adds=";
+var tm_kt: [u8; 32] = "mempool traced=";
 var tm_buf: u64;
 var tm_h: u64;
 var tm_bad: u64;
@@ -262,6 +263,24 @@ fn main() -> u64 {
     let refused = mp_n_refuse - r0;
     mp_expire(t5 + MP_HOLD_MS + MP_TTL_MS + 2);
     tm_fail(mp_live == 0);
+    // TL_TRACE: with mp_tr 2 each admitted transaction whose hash's first
+    // byte has its low 2 bits clear prints a TA line (none before: off)
+    mp_tr = 2;
+    let traced = 0;
+    i = 0;
+    while i < 256 fuel 256 {
+        tm_tx(i, 3);
+        keccak256(tm_buf, 100, tm_h);
+        if (load8(tm_h) & 3) == 0 {
+            traced = traced + 1;
+        }
+        tm_fail(mp_add(tm_buf, 100) == 1);
+        i = i + 1;
+    }
+    mp_tr = 0;
+    tm_puts(bufaddr(tm_kt));
+    put_num(traced);
+    put('\n');
     tm_puts(bufaddr(tm_m));
     put_num(n);
     tm_kv(bufaddr(tm_k1), full);

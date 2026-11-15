@@ -38,7 +38,10 @@
 #      MIXNET/data/<name>.journal.mempool; default none), MEMPOOL_ACCOUNTS
 #      (default ACCOUNTS / 2 with MEMPOOL_OUT), BURST_EVERY (default 0: none),
 #      BURST (default 300), REV_BURST (default 2), HOOK_BURST, HOOK, RESYNC
-#      (default 20), LOAD_DIR (default MIXNET/load), LOAD_BIN, MNEMONIC, KEEP
+#      (default 20), LOAD_DIR (default MIXNET/load), LOAD_BIN, MNEMONIC, KEEP,
+#      TL_TRACE (n > 0: LOAD_DIR/trace gets "L <hash's first 8 bytes>
+#      <unix us>" at the send of each transaction whose hash's first byte
+#      has its low n bits clear, as the tl validators' TL_TRACE samples)
 set -u
 D=$(cd "$(dirname "$0")" && pwd); R=$(cd "$D/../.." && pwd)
 MIXNET=${MIXNET:-$HOME/mixnet/net}
@@ -138,7 +141,10 @@ gen() { # gen <count> <reverse 0|1> [hook after half]
     head -n "$h" "$W/x" > "$W/x1"; tail -n +$((h + 1)) "$W/x" > "$W/x2"
     send "$W/x1"; echo "load $(date +%s) hook: $3"; (sh -c "$3" >> "$W/hook.out" 2>&1 &); send "$W/x2"
   else
+    [ "${TL_TRACE:-0}" != 0 ] && tt=$(date +%s%6N)
     send "$W/x"
+    [ "${TL_TRACE:-0}" != 0 ] && awk -v t="$tt" -v n="$TL_TRACE" 'function hv(c) { return index("0123456789abcdef", c) - 1 }
+      $1 == "H" && (hv(substr($2, 1, 1)) * 16 + hv(substr($2, 2, 1))) % (2 ^ n) == 0 { print "L", $2, t }' "$W/out" >> "$W/trace"
   fi
   [ "${KEEP:-0}" = 1 ] && awk -v t="$(date +%s)" -v nr="$NR" '{ print t, ($2 < nr ? "r" : "m"), $2, $3, $4 }' "$W/x" >> "$W/sent"
   TOT=$((TOT + $1))
