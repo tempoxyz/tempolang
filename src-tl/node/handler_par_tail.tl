@@ -630,6 +630,13 @@ fn exec_par_sync() -> u64 {
     return 0;
 }
 
+fn px_kemit(out: u64, n: u64, cap: u64, x: u64) -> u64 {
+    if n < cap {
+        store64(out + 8 * n, x);
+    }
+    return n + 1;
+}
+
 // The key words of the record's writes appended at out (cap words): their
 // count (above cap when they did not fit).
 fn exec_par_wkeys(rec: u64, out: u64, cap: u64) -> u64 {

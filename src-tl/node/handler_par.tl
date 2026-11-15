@@ -433,12 +433,6 @@ var px_nfast: u64;     // reads left unchecked by the sharded commit
     return x;
 }
 
-@span(out, cap * 8) @pre(n <= 4194304) fn px_kemit(out: u64, n: u64, cap: u64, x: u64) -> u64 {
-    if n < cap {
-        store64(out + 8 * n, x);
-    }
-    return n + 1;
-}
 
 
 
