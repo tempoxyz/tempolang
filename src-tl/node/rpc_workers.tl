@@ -582,6 +582,82 @@ fn rfr_wake(s: u64) -> u64 {
     return syscall6(202, rfr_hdr(s) + 64, 1, 1, 0, 0, 0);
 }
 
+// Holding under a backlog (node/val_rpc.tl vr_hold_tick): the validator
+// sets the hold word (the control line after the workers' headers,
+// rfr_hdr(RWP_MAX - 1); 16 workers at most) while its pool's pending
+// subpool is TL_RPC_HOLD deep or more. A front worker then takes no new
+// request with an eth_sendRawTransaction call: it waits on the word
+// (FUTEX_WAIT, 2 ms at a time; the validator wakes it as the word clears)
+// for up to rfr_hold_ms, so a client's requests wait at the RPC and its
+// connections fill, instead of filling a pool the chain cannot drain or
+// refusing a transaction and leaving its sender a nonce gap. A request
+// still held then has every call answered "txpool is full" (-32003)
+// before its hex is decoded or a sender recovered. Counted in the
+// worker's header (the line it writes): requests held at +8, calls
+// refused at +16, ms held at +24.
+var rfr_hold_ms: u64;        // the validator's TL_RPC_HOLD_MS, set before the fork
+var rfr_shed: u64;           // 1: the request's calls are refused
+var rfr_hnap: u64;
+fn rfr_hold_word() -> u64 {
+    return rfr_hdr(RWP_MAX - 1);
+}
+
+fn rfr_hold_wait(p: u64, n: u64) -> u64 {
+    rfr_shed = 0;
+    if rfr_ring == 0 || rwp_role != 1 {
+        return 0;
+    }
+    let w = rfr_hold_word();
+    if load64(w) == 0 || rwp_has(p, n, bufaddr(rwp_k2), 8) == 0 {
+        return 0;
+    }
+    let h = rfr_hdr(rwp_ms);
+    store64(h + 8, load64(h + 8) + 1);
+    let t0 = imp_now_us();
+    let t = t0;
+    while load64(w) != 0 && t - t0 < rfr_hold_ms * 1000 fuel 100000000 {
+        store64(bufaddr(rfr_ts), 0);
+        store64(bufaddr(rfr_ts) + 8, 2000000);
+        syscall6(202, w, 0, 1, bufaddr(rfr_ts), 0, 0);
+        rfr_hnap = rfr_hnap + 1;
+        if (rfr_hnap & 255) == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid {
+            exit(0);
+        }
+        t = imp_now_us();
+    }
+    store64(h + 24, load64(h + 24) + (t - t0) / 1000);
+    if load64(w) != 0 {
+        rfr_shed = 1;
+    }
+    return 0;
+}
+
+// The validator: the hold word set (1) or cleared (0, waking the workers).
+fn rfr_hold_set(v: u64) -> u64 {
+    if rfr_ring == 0 {
+        return 0;
+    }
+    store64(rfr_hold_word(), v);
+    if v == 0 {
+        syscall6(202, rfr_hold_word(), 1, 2147483647, 0, 0, 0);
+    }
+    return 0;
+}
+
+// The validator: worker header word off summed over the front workers.
+fn rfr_hold_sum(off: u64) -> u64 {
+    if rfr_ring == 0 {
+        return 0;
+    }
+    let s = 0;
+    let t = 0;
+    while s < rwp_n && s < 16 fuel 16 {
+        t = t + load64(rfr_hdr(s) + off);
+        s = s + 1;
+    }
+    return t;
+}
+
 // node/rpc.tl rpc_dispatch in a front worker: staging (rfr_ph 1), an
 // eth_sendRawTransaction call's checks as m_send_raw makes them before
 // admission, then its bytes, hash and sender staged; any other method
@@ -604,6 +680,11 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
         return rpc_fail(1, 32602, pm_empty);
     }
     if rfr_ph == 1 {
+        if rfr_shed == 1 {
+            let hs = rfr_hdr(rwp_ms);
+            store64(hs + 16, load64(hs + 16) + 1);
+            return rpc_fail(1, 32003, pm_full);
+        }
         if n > RFR_RAW {
             rfr_main = 1;
             return 1;
@@ -678,12 +759,14 @@ fn rfr_stage(p: u64, n: u64) -> u64 {
     if rfr_stg == 0 {
         rfr_stg = nd_mmap(RFR_MAXB * RFR_ES);
     }
+    rfr_hold_wait(p, n);
     rfr_ph = 1;
     rfr_ns = 0;
     rfr_main = 0;
     rpc_handle(p, n);
     rfr_flush();
     rfr_ph = 0;
+    rfr_shed = 0;
     if rfr_ns == 0 && rfr_main == 0 {
         // nothing to admit (malformed or every call refused before
         // admission): answered here all the same
