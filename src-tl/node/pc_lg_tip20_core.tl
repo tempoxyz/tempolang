@@ -217,7 +217,7 @@ var tlg_tip20_core_w: u64;
 }
 
 fn tlg_tip20_core_const(c: u64) -> u64 {
-    return wadd(wadd(wmul(32, c), 544), tlg_tip20_core_ws());
+    return 32 * c + 544 + tlg_tip20_core_ws();
 }
 
 fn tlg_tip20_core_call(op: u64, a: u64) -> u64 {

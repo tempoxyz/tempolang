@@ -90,7 +90,7 @@ fn lr_mul(d: u64, a: u64, b: u64) -> u64 {
 
 fn lr_kw(c: u64) -> u64 {
     if lr_k == 0 {
-        lr_k = nd_alloc(32);
+        lr_k = arena_alloc(32);
     }
     lr_set(lr_k, c, 0, 0, 0);
     return lr_k;
