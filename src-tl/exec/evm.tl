@@ -16,6 +16,10 @@ const EV_FH = 8589934592;      // frame heap bytes (own MAP_NORESERVE mapping: 1
 const EV_MEMCAP = 67108864;    // EVM memory above this is treated as out of gas
 const EV_NF = 22;
 const EV_MAXDEPTH = 1024;
+// The call cycle's @rec budget (ev_exec_frame, ev_run, ev_step, ev_call or
+// ev_create, ev_do_create, ev_do_create1): at most 6 calls a frame, so
+// EV_MAXDEPTH + 1 frames fit with room, and cf_depth stops a call first.
+const EV_REC = 6200;
 const EV_FUEL = 1099511627776;
 
 var evm_unsupported: u64;
@@ -655,9 +659,9 @@ fn ev_access(i: u64) -> u64 {
     return st;
 }
 
-@trusted("on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter") @pre(self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
+@rec(EV_REC) @pre(r >= 3 && self < SX_MAXA && caller < SX_MAXA && depth <= 1025) fn ev_exec_frame(r: u64, code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
     let mark = ev_frame_enter(code, clen, self, caller, value, data, dlen, stat, gas, depth);
-    let st = ev_run();
+    let st = ev_run(r - 1);
     return ev_frame_leave(st, mark, clen, gas, depth);
 }
 
@@ -928,7 +932,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
 // The dispatch loop. Static gas and stack bounds come from ev_tab; the
 // hottest opcodes run inline here, the rest through ev_step (whose handler
 // boundaries stay stable for hooks). Stack item k is at top - 32 (k + 1).
-@trusted("dispatch loop: raw code and stack access bounded by ev_tab stack heights and the padded code copy; loop-carried sp in the fused inner loop is widened by the checker") fn ev_run() -> u64 {
+@trusted("dispatch loop: raw code and stack access bounded by ev_tab stack heights and the padded code copy; loop-carried sp in the fused inner loop is widened by the checker") @rec(EV_REC) @pre(r >= 2) fn ev_run(r: u64) -> u64 {
     let code = cf_code;
     while 1 fuel EV_FUEL {
         let pc = cf_pc;
@@ -1429,12 +1433,12 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 continue;
             }
         }
-        let r = ev_step(op);
-        if r != EV_CONT {
-            if r == EV_ERR {
+        let rs = ev_step(r - 1, op);
+        if rs != EV_CONT {
+            if rs == EV_ERR {
                 cf_pc = pc;          // ev_step's handlers step pc first: a halt names its own op
             }
-            return r;
+            return rs;
         }
     }
     return EV_ERR;
@@ -1586,7 +1590,7 @@ fn ev_op_logret(op: u64) -> u64 {
     return EV_ERR;
 }
 
-@trusted("on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter") fn ev_step(op: u64) -> u64 {
+@rec(EV_REC) @pre(r >= 1) fn ev_step(r: u64, op: u64) -> u64 {
     if op < 0x20 {
         return ev_arith(op);
     }
@@ -1603,10 +1607,10 @@ fn ev_op_logret(op: u64) -> u64 {
         return ev_op_logret(op);
     }
     if op == 0xf1 || op == 0xf2 || op == 0xf4 || op == 0xfa {
-        return ev_call(op);
+        return ev_call(r - 1, op);
     }
     if op == 0xf0 || op == 0xf5 {
-        return ev_create(op);
+        return ev_create(r - 1, op);
     }
     if op == 0xff {
         return ev_selfdestruct();
@@ -2302,7 +2306,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
     return ev_push64(st == EV_OK) + EV_CONT;
 }
 
-@trusted("on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter") fn ev_call(op: u64) -> u64 {
+@rec(EV_REC) fn ev_call(r: u64, op: u64) -> u64 {
     if ev_call_pre(op) != EV_CONT {
         return EV_ERR;
     }
@@ -2316,20 +2320,22 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
     let target = ec_target;
     let codei = ec_codei;
     let send = ec_send;
-    if cf_depth >= EV_MAXDEPTH || (has_value && nz && ev_bal_lt(cf_self, vw)) {
+    let inp = ev_add(cf_mem, ioff);
+    if cf_depth >= EV_MAXDEPTH || r < 4 || (has_value && nz && ev_bal_lt(cf_self, vw)) {
         if tr_on == 1 {
             // revm's inspector sees the call, then its result without a frame
-            ev_tr_call(op, target, vw, cf_mem + ioff, isz, send);
-            if cf_depth >= EV_MAXDEPTH {
+            ev_tr_call(op, target, vw, inp, isz, send);
+            if cf_depth >= EV_MAXDEPTH || r < 4 {
                 tr_fail(Halt.CallTooDeep);
             } else {
                 tr_fail(Halt.OutOfFunds);
             }
             tr_exit(EV_ERR, send, 0, 0);
         }
-        cf_gas = cf_gas + send;
+        cf_gas = ev_add(cf_gas, send);
         return ev_push64(0) + EV_CONT;
     }
+    let depth = cf_depth + 1;
     let snap = jr_n;
     let self = target;
     let caller = cf_self;
@@ -2337,7 +2343,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
     let stat = cf_static;
     let pre = ev_is_precompile(target);
     if tr_on == 1 {
-        ev_tr_call(op, target, vw, cf_mem + ioff, isz, send);
+        ev_tr_call(op, target, vw, inp, isz, send);
         if pre {
             tr_mark_pre();
         }
@@ -2348,7 +2354,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
                 if tr_on == 1 {
                     tr_exit(EV_OK, send, 0, 0);
                 }
-                cf_gas = cf_gas + send;
+                cf_gas = ev_add(cf_gas, send);
                 return ev_push64(1) + EV_CONT;
             }
             sx_make_live(target);
@@ -2371,7 +2377,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
     if pre {
         ev_pc_static = stat | cf_static;           // tempo seam: TIP-20 mutate() under STATICCALL
         ev_pc_delegate = op == 0xf2 || op == 0xf4;  // tempo seam: DelegateCallNotAllowed
-        st = ev_precompile(target, cf_mem + ioff, isz, send);
+        st = ev_precompile(target, inp, isz, send);
         ev_pc_static = 0;
         ev_pc_delegate = 0;
     } else if sx_clen[codei] == 0 {
@@ -2379,7 +2385,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
         ev_r_out = 0;
         ev_r_len = 0;
     } else {
-        st = ev_exec_frame(sx_code[codei], sx_clen[codei], self, caller, value, cf_mem + ioff, isz, stat, send, cf_depth + 1);
+        st = ev_exec_frame(r - 1, sx_code[codei], sx_clen[codei], self, caller, value, inp, isz, stat, send, depth);
     }
     if st != EV_OK {
         jr_revert(snap);
@@ -2495,10 +2501,10 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     return EV_OK;
 }
 
-@trusted("on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter") fn ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
+@rec(EV_REC) @pre(r >= 5 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
     if tr_on == 1 {
         tr_enter(TraceKind(TraceKind.Create + ev_tr_c2), acct_addr(sender), acct_addr(t), value, init, n, gas);
-        let st = ev_do_create1(sender, t, value, init, n, gas, depth);
+        let st = ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
         if st == EV_OK {
             tr_exit(st, ev_r_gas, sx_code[t], sx_clen[t]);
         } else {
@@ -2506,10 +2512,10 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
         }
         return st;
     }
-    return ev_do_create1(sender, t, value, init, n, gas, depth);
+    return ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
 }
 
-@trusted("on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter") fn ev_do_create1(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
+@rec(EV_REC) @pre(r >= 4 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create1(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
     // EIP-7610 storage collision: Ethereum forks only. Tempo's EVM (evm2,
     // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
     // and code hash, never storage, and the chain follows it.
@@ -2532,7 +2538,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     ev_transfer(sender, t, value);
     let st = EV_OK;
     if n > 0 {
-        st = ev_exec_frame(init, n, t, sender, value, 0, 0, 0, gas, depth);
+        st = ev_exec_frame(r - 1, init, n, t, sender, value, 0, 0, 0, gas, depth);
     } else {
         ev_r_gas = gas;
         ev_r_out = 0;
@@ -2604,7 +2610,7 @@ fn ev_create_pre(op: u64) -> u64 {
     return ev_push64(0) + EV_CONT;
 }
 
-@trusted("on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter") fn ev_create(op: u64) -> u64 {
+@rec(EV_REC) fn ev_create(r: u64, op: u64) -> u64 {
     if ev_create_pre(op) != EV_CONT {
         return EV_ERR;
     }
@@ -2612,14 +2618,15 @@ fn ev_create_pre(op: u64) -> u64 {
     let n = ecr_n;
     let vw = ev_tw(2);
     let salt = ev_tw(3);
-    if cf_depth >= EV_MAXDEPTH || ev_bal_lt(cf_self, vw) {
+    let init = ev_add(cf_mem, off);
+    if cf_depth >= EV_MAXDEPTH || r < 6 || ev_bal_lt(cf_self, vw) {
         if tr_on == 1 {
             // the inspector sees the creation, then its result without a frame
-            let g0 = cf_gas - cf_gas / 64;
+            let g0 = ev_sub(cf_gas, cf_gas / 64);
             let z = ev_tw(5);
             w_zero(z);
-            tr_enter(TraceKind(TraceKind.Create + (op == 0xf5)), acct_addr(cf_self), z, vw, cf_mem + off, n, g0);
-            if cf_depth >= EV_MAXDEPTH {
+            tr_enter(TraceKind(TraceKind.Create + (op == 0xf5)), acct_addr(cf_self), z, vw, init, n, g0);
+            if cf_depth >= EV_MAXDEPTH || r < 6 {
                 tr_fail(Halt.CallTooDeep);
             } else {
                 tr_fail(Halt.OutOfFunds);
@@ -2628,29 +2635,30 @@ fn ev_create_pre(op: u64) -> u64 {
         }
         return ev_push64(0) + EV_CONT;
     }
+    let depth = cf_depth + 1;
     let nonce = sx_nonce[cf_self];
     if nonce == 18446744073709551615 {
         return ev_push64(0) + EV_CONT;
     }
     let aw = ev_tw(4);
     if op == 0xf5 {
-        ev_create2_addr(aw, cf_self, salt, cf_mem + off, n);
+        ev_create2_addr(aw, cf_self, salt, init, n);
     } else {
         ev_create_addr(aw, cf_self, nonce);
     }
     sx_set_nonce(cf_self, nonce + 1);
-    let gas = cf_gas - cf_gas / 64;
+    let gas = ev_sub(cf_gas, cf_gas / 64);
     if ev_trace == 3 {
         tr_step_cost();              // a create's step excludes the gas it forwards (a call's includes it)
     }
-    cf_gas = cf_gas - gas;
+    cf_gas = ev_sub(cf_gas, gas);
     let t = sx_slot(aw);
     sx_warm_acct(t);
     // value word must survive the child frame: keep it per depth
     let v2 = ev_vals + 32 * (EV_MAXDEPTH + 1);
     w_copy(v2, vw);
     ev_tr_c2 = op == 0xf5;
-    let st = ev_do_create(cf_self, t, v2, cf_mem + off, n, gas, cf_depth + 1);
+    let st = ev_do_create(r - 1, cf_self, t, v2, init, n, gas, depth);
     ev_tr_c2 = 0;
     return ev_create_out(st, t);
 }

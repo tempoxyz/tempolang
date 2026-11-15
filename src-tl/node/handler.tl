@@ -3564,7 +3564,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
                 ev_create_addr(aw, si, create_nonce);
                 let t = sx_slot(aw);
                 sx_warm_acct(t);
-                st = ev_do_create(si, t, zero, d, dl, remaining, 0);
+                st = ev_do_create(EV_REC, si, t, zero, d, dl, remaining, 0);
             }
         } else {
             let tw = hd_ctw + 32 * k;
@@ -3596,7 +3596,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
                 } else if sx_clen[codei] == 0 {
                     ev_r_gas = remaining;
                 } else {
-                    st = ev_exec_frame(sx_code[codei], sx_clen[codei], t, si, zero, d, dl, 0, remaining, 0);
+                    st = ev_exec_frame(EV_REC, sx_code[codei], sx_clen[codei], t, si, zero, d, dl, 0, remaining, 0);
                 }
             }
             if tr_on == 1 {
