@@ -39,7 +39,7 @@ var gd_hasv: u64;
 var gd_recv: u64;        // 32, the receipt's receiver after resolve_recipient
 var gd_reason: u64;
 
-fn gd_init() -> u64 {
+@once fn gd_init() -> u64 {
     if gd_inited == 1 {
         return 0;
     }
@@ -553,6 +553,15 @@ fn gd_recv_id(pid: u64) -> u64 {
     return NP_OK;
 }
 
+// gd_t_rpu and the constants made with it, on first use.
+@once fn gd_t_rpu_once() -> u64 {
+    if gd_t_rpu == 0 {
+        gd_t_rpu = np_c32(0xf0d46e7e04f2bf4c, 0xc56ea683299f4145, 0xc2650ef690e276e0, 0x69bc2b806d68b2ea);
+        
+    }
+    return 0;
+}
+
 // setReceivePolicy(senderPolicyId, tokenFilterId, recoveryAuthority).
 fn gd_set_recv(caller20: u64, inp: u64, n: u64) -> u64 {
     gd_init();
@@ -619,9 +628,7 @@ fn gd_set_recv(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if gd_t_rpu == 0 {
-        gd_t_rpu = np_c32(0xf0d46e7e04f2bf4c, 0xc56ea683299f4145, 0xc2650ef690e276e0, 0x69bc2b806d68b2ea);
-    }
+    gd_t_rpu_once();
     let tp = gd_bw(4);
     hd_copy(tp, gd_t_rpu, 32);
     hd_zero(tp + 32, 32);

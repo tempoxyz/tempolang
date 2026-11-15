@@ -1256,7 +1256,7 @@ fn sx_fault(r: u64) -> u64 {
 // A vote that already passed signature verification. kind is SX_NOTARIZE,
 // SX_NULLIFY or SX_FINALIZE; parent and dig are ignored for nullify.
 // Returns the number of outbound votes (in sx_ob_*).
-fn sx_on_vote(now: u64, kind: u64, signer: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
+@run fn sx_on_vote(now: u64, kind: u64, signer: u64, epoch: u64, v: u64, parent: u64, dig: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1337,7 +1337,7 @@ fn sx_seed(v: u64, seed: u64) -> u64 {
 // with its commonware-encoded bytes (cert, certlen; cert = 0 when the caller
 // has none). The bytes end with the seed signature, which sets the leader
 // of view v + 1; a finalization's bytes are kept for node_finalized.
-fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, cert: u64, certlen: u64) -> u64 {
+@run fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, cert: u64, certlen: u64) -> u64 {
     sx_begin(now);
     if epoch != sx_epoch[sx_inst] {
         sx_fault(SX_F_EPOCH);
@@ -1398,7 +1398,7 @@ fn sx_on_cert(now: u64, kind: u64, epoch: u64, v: u64, parent: u64, dig: u64, ce
 // A seed signature of view v (48 bytes) the node recovered from 2f+1 votes'
 // partial seed signatures (commonware's batcher does this when it builds a
 // certificate): sets the leader of view v + 1.
-fn sx_on_seed(now: u64, v: u64, seed: u64) -> u64 {
+@run fn sx_on_seed(now: u64, v: u64, seed: u64) -> u64 {
     sx_begin(now);
     sx_seed(v, seed);
     sx_step();
@@ -1407,7 +1407,7 @@ fn sx_on_seed(now: u64, v: u64, seed: u64) -> u64 {
 
 // Block bytes for digest arrived (from the network or the node's store):
 // handed to node_block, then pending verifications are asked again.
-fn sx_on_block(now: u64, digest: u64, bytes: u64, len: u64) -> u64 {
+@run fn sx_on_block(now: u64, digest: u64, bytes: u64, len: u64) -> u64 {
     sx_begin(now);
     node_block(digest, bytes, len);
     sx_step();
@@ -1431,7 +1431,7 @@ fn sx_rebroadcast(s: u64) -> u64 {
 
 // Timeout: nullify the current view once its deadline passed; on each
 // later deadline in the same view, retransmit its own votes.
-fn sx_on_timeout(now: u64) -> u64 {
+@run fn sx_on_timeout(now: u64) -> u64 {
     sx_begin(now);
     // Ask pending verifications and certifications again first: one that
     // resolved may move the view on before its deadline nullifies it.

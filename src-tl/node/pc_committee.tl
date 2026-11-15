@@ -22,7 +22,7 @@ var cc_inited: u64;
 var cc_a: u64;           // 0xc077e000..
 var cc_b: u64;           // scratch words cc_b + 32k, k < 8
 
-fn cc_init() -> u64 {
+@once fn cc_init() -> u64 {
     if cc_inited == 1 {
         return 0;
     }

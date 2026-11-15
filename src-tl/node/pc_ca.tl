@@ -59,7 +59,7 @@ var ca_dom_cfg: [u8; 33] = "tempo:configurable-account:config";
 var ca_dom_upg: [u8; 34] = "tempo:configurable-account:upgrade";
 var ca_top8: [u64; 8];
 
-fn ca_init() -> u64 {
+@once fn ca_init() -> u64 {
     if ca_inited == 1 {
         return 0;
     }
@@ -84,7 +84,7 @@ fn ca_w(k: u64) -> u64 {
 }
 
 // keccak_gas(len): 30 + 6 per word.
-fn ca_kgas(len: u64) -> u64 {
+@total @pre(len <= 140737488355328) fn ca_kgas(len: u64) -> u64 {
     return 30 + 6 * ((len + 31) / 32);
 }
 

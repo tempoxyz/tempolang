@@ -150,7 +150,7 @@ fn trs_nth(tab: u64, k: u64) -> u64 {
     return 10;
 }
 
-fn rq_true(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn rq_true(a: u64, n: u64) -> u64 {
     return n == 4 && load8(a) == 't';
 }
 
@@ -158,7 +158,7 @@ fn rq_true(a: u64, n: u64) -> u64 {
 // makes the config invalid (trq_cfg_bad, reth's "invalid tracer config").
 var trq_cfg_bad: u64;
 var rm_tracer_cfg: [u8; 24] = "invalid tracer config";
-fn trq_flag(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn trq_flag(a: u64, n: u64) -> u64 {
     let b = (n == 4 && load8(a) == 't') || (n == 5 && load8(a) == 'f') || (n == 4 && load8(a) == 'n');
     if b == 0 {
         trq_cfg_bad = 1;
@@ -229,9 +229,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     // put them back afterwards
     mem_copy(bufaddr(trp_env), imp_env, BE_SIZE);
     let hf_save = if_state_hf;
-    if if_bh == 0 {
-        if_bh = arena_alloc(256 * 32);
-    }
+    if_bh_init();
     mem_copy(trp_bh, if_bh, 256 * 32);
     let i = 0;
     while i < 256 fuel 256 {
@@ -551,7 +549,7 @@ fn trf_revert_reason(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn trf_nib(d: u64) -> u64 {
+@total @pre(d <= 15) fn trf_nib(d: u64) -> u64 {
     if d < 10 {
         return '0' + d;
     }
@@ -817,7 +815,7 @@ fn trs_cmp4(a: u64, b: u64) -> u64 {
 }
 
 // 0 when a < b, 1 equal, 2 greater (n bytes).
-fn trs_memcmp(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) @pre(n <= 268435456) fn trs_memcmp(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 268435456 {
         let x = load8(a + i);

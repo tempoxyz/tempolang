@@ -12,9 +12,19 @@ var rj_need: u64;               // the next element of the open container needs 
 var rj_afterkey: u64;           // a key was written; its value follows
 var rj_full: u64;               // the response outgrew RJ_CAP (dropped, error sent)
 
+var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
+
+@once fn rj_buf_once() -> u64 {
+    if rj_buf == 0 {
+        rj_buf = mmap(RJ_CAP);
+    }
+    return 0;
+}
+
 fn rj_init() -> u64 {
     if rj == 0 {
-        rj = mmap(RJ_CAP);
+        rj_buf_once();
+        rj = rj_buf;
     }
     rj_n = 0;
     rj_need = 0;
@@ -226,7 +236,7 @@ fn rj_bool(v: u64) -> u64 {
 }
 
 // A string value of raw bytes (escaping '"', '\' and control bytes).
-fn rj_str(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 268435456) fn rj_str(a: u64, n: u64) -> u64 {
     rj_pre();
     rj_b('"');
     let i = 0;

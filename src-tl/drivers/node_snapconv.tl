@@ -51,7 +51,12 @@
 // (raise M); 9 the root does not match (nothing
 // written); 10 the R line does not decode; 11 a write failed; 12 W before
 // R; 13 a static file that cannot be read or is not as described; 14 a
-// hashed key with no preimage (printed: "no_preimage 0x..").
+// hashed key with no preimage (printed: "no_preimage 0x.."); 15 an MDBX
+// file ("T") not as described.
+//
+// Or, instead of the H / s / K lines (and before X / Z):
+//   T <mdbx.dat> [workers]     the hashed tables read from tempo's MDBX
+//                              file itself (below, at tm_open)
 
 var cv_w: [u8; 128] = "snapconv accounts slots codes us root root_ok ok bad preimages files rows distinct no_preimage ";
 var cv_na: u64;
@@ -360,6 +365,606 @@ fn cv_account(addr20: u64, hk: u64, nonce: u64, bal: u64, ch: u64) -> u64 {
     return 0;
 }
 
+
+// --- T: tempo's MDBX read directly (no "db list", no text lines) ---
+// T <mdbx.dat> [workers] maps tempo's database file read-only and walks
+// its HashedAccounts, HashedStorages and Bytecodes b-trees (libmdbx's
+// on-disk format: 20-byte page headers, 8-byte nodes, DUPSORT values in
+// sub-pages or nested trees, large values on overflow pages; reth's
+// Compact encodings). Every hashed key goes into a table first; X / Z
+// lines after T only record their files, and at W workers hash the
+// changeset rows (a row range each) and write the preimage of each key
+// the table holds (a shared mapping: two rows of one key write the same
+// bytes). Then accounts, slots and codes load in table order, as the
+// H / s / K lines of the same tables would (state-lines.sh), so the
+// snapshot is byte for byte the same (tests/node/snapconv). Prints
+//   mdbx accounts=<n> slots=<n> codes=<n> keys=<n> us=<us>   (after T)
+//   preimages files=<n> rows=<n> found=<n> us=<us>           (at W)
+// Exit 15: the file is not as described (an unknown page or node, a
+// value that does not decode).
+
+var tm_w: [u8; 112] = "mdbx accounts slots codes keys us preimages files rows found HashedAccounts HashedStorages Bytecodes ";
+const TM_MAXF = 4096;
+const TM_MAXW = 64;
+const TM_B = 256;
+var tm_on: u64;
+var tm_b: u64;             // the file, mapped
+var tm_np: u64;            // its pages
+var tm_ps: u64;            // page size
+var tm_tr: u64;            // the trees (accounts, storages, codes): 64 bytes each
+var tm_nw: u64;
+var tm_mode: u64;
+var tm_cur: u64;           // the current account (mode 4)
+var tm_hk: u64;            // scratch
+var tm_code: u64;
+var tm_na: u64;
+var tm_ns: u64;
+var tk_tab: u64;           // hashed keys: 64-byte entries, hash 32 | preimage 32
+var tk_fl: u64;            // per entry: 0 empty, 1 a key, 2 its preimage written
+var tk_cap: u64;
+var tk_n: u64;
+var tm_nf: u64;            // the changeset files
+var tm_fb: [u64; 4096];
+var tm_fo: [u64; 4096];    // its .off mapping
+var tm_fw: [u64; 4096];    // offset width
+var tm_fr: [u64; 4096];    // rows
+var tm_fs: [u64; 4096];    // 0 accounts, 1 storages
+var tm_pid: [u64; 64];
+
+fn tm_word(k: u64) -> u64 {
+    let i = 0;
+    while k > 0 fuel 112 {
+        if tm_w[i] == ' ' {
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    while tm_w[i] != ' ' fuel 112 {
+        put(tm_w[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tm_kv(k: u64, v: u64) -> u64 {
+    put(' ');
+    tm_word(k);
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+fn tm_u16(p: u64) -> u64 {
+    return load8(p) | (load8(p + 1) << 8);
+}
+
+fn tm_u32(p: u64) -> u64 {
+    return tm_u16(p) | (tm_u16(p + 2) << 16);
+}
+
+fn tm_le64(p: u64) -> u64 {
+    return tm_u32(p) | (tm_u32(p + 4) << 32);
+}
+
+fn tm_be(p: u64, n: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    while i < n fuel 8 {
+        v = (v << 8) | load8(p + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+fn tm_page(pg: u64) -> u64 {
+    if pg >= tm_np {
+        exit(15);
+    }
+    return tm_b + tm_ps * pg;
+}
+
+// A read-only mapping of the NUL-terminated path p (its size in cv_fsz);
+// exits 13 when it cannot be read.
+fn tm_map(p: u64) -> u64 {
+    let fd = syscall6(2, p, 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        exit(13);
+    }
+    syscall6(5, fd, cv_stat, 0, 0, 0, 0);
+    let size = load64(cv_stat + 48);
+    cv_fsz = size;
+    let m = 0;
+    if size > 0 {
+        m = syscall6(9, 0, size, 1, 2, fd, 0);
+        if slt(m, 0) == 1 {
+            exit(13);
+        }
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    return m;
+}
+
+// The key table's entry of hash h32 (an empty one when absent).
+fn tk_find(h32: u64) -> u64 {
+    let m = tk_cap - 1;
+    let i = load64(h32) & m;
+    while 1 fuel 1099511627776 {
+        if load8(tk_fl + i) == 0 {
+            return i;
+        }
+        if st_eq(tk_tab + 64 * i, h32, 32) == 1 {
+            return i;
+        }
+        i = (i + 1) & m;
+    }
+    return 0;
+}
+
+fn tk_add(h32: u64) -> u64 {
+    let i = tk_find(h32);
+    if load8(tk_fl + i) == 0 {
+        if 4 * (tk_n + 1) > 3 * tk_cap {
+            exit(15);
+        }
+        st_cp32(tk_tab + 64 * i, h32);
+        store8(tk_fl + i, 1);
+        tk_n = tk_n + 1;
+    }
+    return 0;
+}
+
+// The preimage of h32; exits 14 when none (as cvp_get).
+fn tk_get(h32: u64) -> u64 {
+    let i = tk_find(h32);
+    if load8(tk_fl + i) != 2 {
+        flush();
+        cv_word(13);
+        sn_root(h32);
+        put('\n');
+        flush();
+        exit(14);
+    }
+    return tk_tab + 64 * i + 32;
+}
+
+// A leaf node's value: its address (its size in cv_osz); a large value
+// lives on overflow pages.
+fn tm_val(nd: u64) -> u64 {
+    let ks = tm_u16(nd + 6);
+    let d = nd + 8 + ks;
+    cv_osz = tm_u32(nd);
+    if (load8(nd + 4) & 1) == 1 {
+        let pg = tm_u32(d);
+        let p = tm_page(pg);
+        if (tm_u16(p + 10) & 4) == 0 || tm_ps * (tm_np - pg) < cv_osz + 20 {
+            exit(15);
+        }
+        return p + 20;
+    }
+    return d;
+}
+
+// One value of tm_mode's table (key k, 32 bytes; value v, n bytes).
+fn tm_item(k: u64, v: u64, n: u64) -> u64 {
+    let pb = tm_hk + 64;
+    let pc = tm_hk + 128;
+    if tm_mode == 1 {
+        tk_add(k);
+        tm_na = tm_na + 1;
+    } else if tm_mode == 3 {
+        // reth's Account: 2 flag bytes (nonce length 4 bits, balance
+        // length 6, code hash present 1), nonce, balance, code hash
+        if n < 2 {
+            exit(15);
+        }
+        let f = tm_u16(v);
+        let nl = f & 15;
+        let bl = (f >> 4) & 63;
+        let hc = (f >> 10) & 1;
+        if nl > 8 || bl > 32 || 2 + nl + bl + 32 * hc != n {
+            exit(15);
+        }
+        let nonce = tm_be(v + 2, nl);
+        st_zero32(pb);
+        rlp_copy(pb + 32 - bl, v + 2 + nl, bl);
+        if hc == 1 {
+            st_cp32(pc, v + 2 + nl + bl);
+        } else {
+            st_cp32(pc, st_kempty);
+        }
+        cv_account(tk_get(k), k, nonce, pb, pc);
+    } else if tm_mode == 5 {
+        // reth's Bytecode: u32 length, bytes, kind (2: analyzed, then
+        // the original length; 4: EIP-7702)
+        if n < 5 {
+            exit(15);
+        }
+        let l = tm_be(v, 4);
+        if 5 + l > n {
+            exit(15);
+        }
+        let id = load8(v + 4 + l);
+        let cl = l;
+        if id == 2 {
+            if 13 + l > n {
+                exit(15);
+            }
+            cl = tm_be(v + 5 + l, 8);
+            if cl > l {
+                exit(15);
+            }
+        } else if id != 4 {
+            exit(15);
+        }
+        if cl > 16777216 {
+            exit(8);
+        }
+        rlp_copy(tm_code, v + 4, cl);
+        st_keccak256(tm_code, cl, pc);
+        let d = st_load_code(pc, cl);
+        if d == 0 {
+            exit(8);
+        }
+        rlp_copy(d, tm_code, cl);
+    }
+    return 0;
+}
+
+// One storage entry (a DUPSORT value: hashed slot 32 | compact value).
+fn tm_dup(v: u64, n: u64) -> u64 {
+    if n < 32 || n > 64 {
+        exit(15);
+    }
+    if tm_mode == 2 {
+        tk_add(v);
+        tm_ns = tm_ns + 1;
+    } else {
+        let pc = tm_hk + 128;
+        st_zero32(pc);
+        rlp_copy(pc + 64 - n, v + 32, n - 32);
+        cv_slot(tm_cur, tk_get(v), v, pc);
+    }
+    return 0;
+}
+
+// The main tree's node of a table (name k, ks bytes; d its tree record).
+fn tm_name(k: u64, ks: u64, d: u64) -> u64 {
+    let t = 0;
+    while t < 3 fuel 3 {
+        let i = 0;
+        let w = t + 10;
+        while w > 0 fuel 112 {
+            if tm_w[i] == ' ' {
+                w = w - 1;
+            }
+            i = i + 1;
+        }
+        let j = 0;
+        while j < ks && tm_w[i + j] == load8(k + j) fuel 64 {
+            j = j + 1;
+        }
+        if j == ks && tm_w[i + j] == ' ' {
+            rlp_copy(tm_tr + 64 * t, d, 48);
+            store64(tm_tr + 64 * t + 56, 1);
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Every value under page p, in key order; dup: p is a duplicates tree or
+// sub-page (its keys are the values).
+fn tm_walk(p: u64, dup: u64, depth: u64) -> u64 {
+    if depth > 64 {
+        exit(15);
+    }
+    let fl = tm_u16(p + 10) & 0x67;
+    let nk = tm_u16(p + 12) >> 1;
+    let i = 0;
+    if (fl & 0x20) != 0 {
+        // DUPFIX: fixed-size values packed after the header
+        let ks = tm_u16(p + 8);
+        if dup == 0 {
+            exit(15);
+        }
+        while i < nk fuel 1099511627776 {
+            tm_dup(p + 20 + ks * i, ks);
+            i = i + 1;
+        }
+        return 0;
+    }
+    while i < nk fuel 1099511627776 {
+        let nd = p + 20 + tm_u16(p + 20 + 2 * i);
+        if (fl & 1) != 0 {
+            tm_walk(tm_page(tm_u32(nd)), dup, depth + 1);
+        } else if (fl & 2) == 0 {
+            exit(15);
+        } else if dup == 1 {
+            tm_dup(nd + 8, tm_u16(nd + 6));
+        } else {
+            let nf = load8(nd + 4);
+            let ks = tm_u16(nd + 6);
+            let k = nd + 8;
+            let d = nd + 8 + ks;
+            if tm_mode == 0 {
+                if (nf & 2) == 2 && tm_u32(nd) == 48 {
+                    tm_name(k, ks, d);
+                }
+            } else if ks != 32 {
+                exit(15);
+            } else if tm_mode == 2 || tm_mode == 4 {
+                let c0 = cv_ns;
+                if tm_mode == 4 {
+                    tm_cur = cv_acct(tk_get(k));
+                }
+                if (nf & 6) == 6 {
+                    let r = tm_u32(d + 8);
+                    if r != 4294967295 {
+                        tm_walk(tm_page(r), 1, depth + 1);
+                    }
+                } else if (nf & 4) == 4 {
+                    tm_walk(d, 1, depth + 1);
+                } else {
+                    let v = tm_val(nd);
+                    tm_dup(v, cv_osz);
+                }
+                // its slots, for st_compact_par's tasks
+                if tm_mode == 4 && tm_nw > 1 && cv_ns > c0 {
+                    st_load_count(tm_cur, cv_ns - c0);
+                }
+            } else {
+                let v = tm_val(nd);
+                tm_item(k, v, cv_osz);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn tm_tree(t: u64, dup: u64) -> u64 {
+    let r = tm_u32(tm_tr + 64 * t + 8);
+    if r != 4294967295 {
+        tm_walk(tm_page(r), dup, 0);
+    }
+    return 0;
+}
+
+fn tm_shared(n: u64) -> u64 {
+    return syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
+}
+
+// T <path> [workers]
+fn tm_open() -> u64 {
+    let t0 = fol_now_us();
+    cv_get_path();
+    tm_nw = get_dec();
+    if tm_nw > TM_MAXW {
+        tm_nw = TM_MAXW;
+    }
+    tm_b = tm_map(cv_path);
+    let size = cv_fsz;
+    if size < 3 * 4096 {
+        exit(15);
+    }
+    // the page size is the free tree's dupfix_size in the first meta
+    tm_ps = tm_u32(tm_b + 64);
+    if tm_ps < 256 || tm_ps > 65536 || (tm_ps & (tm_ps - 1)) != 0 {
+        exit(15);
+    }
+    tm_np = size / tm_ps;
+    // the newest of the three meta pages whose two txnids agree
+    let best = 3;
+    let bt = 0;
+    let m = 0;
+    while m < 3 fuel 3 {
+        let p = tm_b + tm_ps * m;
+        let a = tm_le64(p + 28);
+        if (tm_u16(p + 10) & 8) == 8 && a == tm_le64(p + 196) && (best == 3 || a > bt) {
+            best = m;
+            bt = a;
+        }
+        m = m + 1;
+    }
+    if best == 3 {
+        exit(15);
+    }
+    tm_tr = mmap(256);
+    tm_hk = mmap(256);
+    tm_code = mmap(16777216);
+    // the main tree (its record at 108 in the meta) names the tables
+    tm_mode = 0;
+    let r = tm_u32(tm_b + tm_ps * best + 116);
+    if r != 4294967295 {
+        tm_walk(tm_page(r), 0, 0);
+    }
+    if load64(tm_tr + 56) == 0 || load64(tm_tr + 120) == 0 || load64(tm_tr + 184) == 0 {
+        exit(15);
+    }
+    tk_cap = st_pow2(2 * (tm_le64(tm_tr + 32) + tm_le64(tm_tr + 96) + 1));
+    tk_tab = tm_shared(64 * tk_cap);
+    tk_fl = tm_shared(tk_cap);
+    tm_mode = 1;
+    tm_tree(0, 0);
+    tm_mode = 2;
+    tm_tree(1, 0);
+    tm_on = 1;
+    tm_word(0);
+    tm_kv(1, tm_na);
+    tm_kv(2, tm_ns);
+    tm_kv(3, tm_le64(tm_tr + 160));
+    tm_kv(4, tk_n);
+    tm_kv(5, fol_now_us() - t0);
+    put('\n');
+    flush();
+    return 0;
+}
+
+// X / Z after T: the file and its offsets mapped and checked, for tm_load.
+fn tm_file(slot: u64) -> u64 {
+    if tm_nf >= TM_MAXF {
+        exit(13);
+    }
+    let n = cv_get_path();
+    let b = tm_map(cv_path);
+    let dsz = cv_fsz;
+    store8(cv_path + n, '.');
+    store8(cv_path + n + 1, 'o');
+    store8(cv_path + n + 2, 'f');
+    store8(cv_path + n + 3, 'f');
+    store8(cv_path + n + 4, 0);
+    let ob = tm_map(cv_path);
+    let osz = cv_fsz;
+    let w = 8;
+    if osz > 0 {
+        w = load8(ob);
+    }
+    if w == 0 || w > 8 || (osz > 0 && (osz - 1) % w != 0) {
+        exit(13);
+    }
+    let no = 0;
+    if osz > 0 {
+        no = (osz - 1) / w;
+    }
+    let need = 20 + 32 * slot;
+    cv_ob = ob;
+    let i = 0;
+    while i + 1 < no fuel 1099511627776 {
+        let a = cv_off(w, i);
+        let e = cv_off(w, i + 1);
+        if e < a + need || e > dsz {
+            exit(13);
+        }
+        i = i + 1;
+    }
+    let f = tm_nf;
+    tm_fb[f] = b;
+    tm_fo[f] = ob;
+    tm_fw[f] = w;
+    tm_fr[f] = i;
+    tm_fs[f] = slot;
+    tm_nf = f + 1;
+    cv_nrows = cv_nrows + i;
+    cv_nfiles = cv_nfiles + 1;
+    return 0;
+}
+
+// Rows lo .. hi of all the files (counted across them, in order): hashed
+// in batches, each held key's preimage written.
+fn tm_rows(lo: u64, hi: u64) -> u64 {
+    let src = mmap(56 * TM_B);
+    let len = src + 8 * TM_B;
+    let dst = src + 16 * TM_B;
+    let hs = src + 24 * TM_B;
+    let base = 0;
+    let f = 0;
+    while f < tm_nf fuel 4096 {
+        let r0 = tm_fr[f];
+        let i = lo;
+        if i < base {
+            i = base;
+        }
+        let e = hi;
+        if e > base + r0 {
+            e = base + r0;
+        }
+        cv_ob = tm_fo[f];
+        let w = tm_fw[f];
+        let s = tm_fs[f];
+        let fb = tm_fb[f] + 20 * s;
+        let n = 20 + 12 * s;
+        let last = 0;
+        while i < e fuel 1099511627776 {
+            let m = 0;
+            while m < TM_B && i < e fuel 1099511627776 {
+                let p = fb + cv_off(w, i - base);
+                // a slot written in many blocks in a row is hashed once
+                if s == 0 || last == 0 || st_eq(last, p, 32) == 0 {
+                    store64(src + 8 * m, p);
+                    store64(len + 8 * m, n);
+                    store64(dst + 8 * m, hs + 32 * m);
+                    m = m + 1;
+                }
+                last = p;
+                i = i + 1;
+            }
+            keccak256_many(m, src, len, dst);
+            let j = 0;
+            while j < m fuel 256 {
+                let k = tk_find(hs + 32 * j);
+                if load8(tk_fl + k) == 1 {
+                    rlp_copy(tk_tab + 64 * k + 32, load64(src + 8 * j), n);
+                    store8(tk_fl + k, 2);
+                }
+                j = j + 1;
+            }
+        }
+        base = base + r0;
+        f = f + 1;
+    }
+    return 0;
+}
+
+// At W after T: the preimages (tm_nw workers), then every account, slot
+// and code into the slabs in table order.
+fn tm_load() -> u64 {
+    let t0 = fol_now_us();
+    flush();
+    let rows = cv_nrows;
+    let nw = tm_nw;
+    if nw < 2 {
+        tm_rows(0, rows);
+    } else {
+        let w = 0;
+        while w < nw fuel TM_MAXW {
+            let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+            if pid == 0 {
+                tm_rows(rows * w / nw, rows * (w + 1) / nw);
+                syscall6(231, 0, 0, 0, 0, 0, 0);
+            }
+            if slt(pid, 0) == 1 {
+                exit(13);
+            }
+            tm_pid[w] = pid;
+            w = w + 1;
+        }
+        let st = tm_hk + 192;
+        w = 0;
+        while w < nw fuel TM_MAXW {
+            store64(st, 0);
+            while syscall6(61, tm_pid[w], st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            }
+            if (load64(st) & 65535) != 0 {
+                exit(13);
+            }
+            w = w + 1;
+        }
+    }
+    let found = 0;
+    let i = 0;
+    while i < tk_cap fuel 1099511627776 {
+        if load8(tk_fl + i) == 2 {
+            found = found + 1;
+        }
+        i = i + 1;
+    }
+    cv_word(9);
+    tm_kv(7, tm_nf);
+    tm_kv(8, rows);
+    tm_kv(9, found);
+    tm_kv(5, fol_now_us() - t0);
+    put('\n');
+    flush();
+    tm_mode = 3;
+    tm_tree(0, 0);
+    tm_mode = 4;
+    tm_tree(1, 0);
+    tm_mode = 5;
+    tm_tree(2, 0);
+    tm_on = 2;
+    return 0;
+}
+
 fn main() -> u64 {
     hash_use_jit();
     tempo_schemas();
@@ -445,10 +1050,20 @@ fn main() -> u64 {
                 }
                 st_keccak256(pa, 20, hk);
                 cv_account(pa, hk, nonce, pb, pc);
+            } else if tag == 'T' {
+                tm_open();
             } else if tag == 'X' {
-                cv_changesets(0, hk);
+                if tm_on == 1 {
+                    tm_file(0);
+                } else {
+                    cv_changesets(0, hk);
+                }
             } else if tag == 'Z' {
-                cv_changesets(1, hk);
+                if tm_on == 1 {
+                    tm_file(1);
+                } else {
+                    cv_changesets(1, hk);
+                }
             } else if tag == 'H' {
                 if cv_said == 0 {
                     cv_said = 1;
@@ -482,9 +1097,19 @@ fn main() -> u64 {
                 if have_r == 0 {
                     exit(12);
                 }
+                if tm_on == 1 {
+                    tm_load();
+                }
                 snap_get_path(0);
                 sf_gen = 0;
+                // workers rebuild the storage tries (no output buffered
+                // across their fork)
+                flush();
+                if tm_nw > 1 {
+                    st_par_w = tm_nw;
+                }
                 st_load_done(imp_p_number);
+                st_par_w = 0;
                 let root = hk + 32;
                 state_root(root);
                 let ok = st_eq(root, imp_p_state_root, 32);

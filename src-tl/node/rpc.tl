@@ -80,7 +80,7 @@ fn rpc_init() -> u64 {
     return 0;
 }
 
-fn rs_key(h32: u64) -> u64 {
+@total @span(h32, 8) fn rs_key(h32: u64) -> u64 {
     return load64(h32) | 1;
 }
 
@@ -744,7 +744,7 @@ var rsb_k4: [u8; 24] = "transactionIndex";
 var rsb_k5: [u8; 8] = "from";
 var rsb_k6: [u8; 16] = "gasPrice";
 var rsb_tmp: u64;
-fn rpc_strip_block_fields(at: u64) -> u64 {
+@once fn rpc_strip_block_fields(at: u64) -> u64 {
     if rsb_tmp == 0 {
         rsb_tmp = mmap(RJ_CAP);
     }
@@ -1415,7 +1415,7 @@ fn rpc_topic_list(j: u64, c: u64) -> u64 {
 
 var rpc_tp_o: [u64; 4];
 var rpc_tp_n: [u64; 4];
-fn rpc_filter(o: u64, oe: u64) -> u64 {
+@once fn rpc_filter(o: u64, oe: u64) -> u64 {
     if rpc_fa == 0 {
         rpc_fa = arena_alloc(RPC_FA * 20);
         rpc_ft = arena_alloc(4 * 16 * 32);
@@ -1995,7 +1995,7 @@ var rf_gh: [u8; 32];
 var rf_b8: [u8; 8];
 var rf_crc: u64;
 
-fn rf_crc_bytes(a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(n <= 64) fn rf_crc_bytes(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         rf_crc = rf_crc ^ load8(a + i);

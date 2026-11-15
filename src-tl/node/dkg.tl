@@ -113,7 +113,7 @@ var dkg_ce: u64;         // decoder: end
 var dkg_cerr: u64;       // decoder: 1 after an error
 var dkg_set_at: u64;     // dkg_set: offset of the first key
 
-fn dkg_init() -> u64 {
+@once fn dkg_init() -> u64 {
     if dkg_inited == 1 {
         return 0;
     }
@@ -174,7 +174,7 @@ fn dkg_add(out32: u64, base32: u64, k: u64) -> u64 {
     return 0;
 }
 
-fn dkg_be(p: u64, n: u64) -> u64 {
+@total @span(p, n) @pre(n <= 8) fn dkg_be(p: u64, n: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < n fuel 8 {
@@ -184,7 +184,7 @@ fn dkg_be(p: u64, n: u64) -> u64 {
     return v;
 }
 
-fn dkg_zero(p: u64, n: u64) -> u64 {
+@total @span(p, n) @pre(n <= 32) fn dkg_zero(p: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
         if load8(p + i) != 0 {
@@ -195,7 +195,7 @@ fn dkg_zero(p: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn dkg_copy(d: u64, s: u64, n: u64) -> u64 {
+@total @span(d, n, s, n) @pre(n <= 16777216) fn dkg_copy(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 16777216 {
         store8(d + i, load8(s + i));
@@ -205,7 +205,7 @@ fn dkg_copy(d: u64, s: u64, n: u64) -> u64 {
 }
 
 // Byte order of two 32-byte keys: 0 a < b, 1 equal, 2 a > b.
-fn dkg_cmp(a: u64, b: u64) -> u64 {
+@total @span(a, 32, b, 32) fn dkg_cmp(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         let x = load8(a + i);
@@ -389,7 +389,7 @@ fn dkg_num(p: u64, i: u64, l: u64, radix: u64, maxd: u64, zero_ok: u64, maxv: u6
 
 // read_ipv4_addr at p[i..l]: four decimal octets (at most three digits, no
 // leading zero), dot separated.
-fn dkg_v4(p: u64, i: u64, l: u64) -> u64 {
+@span(p, l) fn dkg_v4(p: u64, i: u64, l: u64) -> u64 {
     let g = 0;
     while g < 4 fuel 4 {
         if g > 0 {
@@ -413,7 +413,7 @@ fn dkg_v4(p: u64, i: u64, l: u64) -> u64 {
 // read_ipv6_addr's read_groups at p[i..l] with room for limit groups: the
 // index past them, dkg_gn groups read, dkg_g4 = 1 when an embedded IPv4
 // (two groups, tried while at least two are left) ended them.
-fn dkg_groups(p: u64, i: u64, l: u64, limit: u64) -> u64 {
+@span(p, l) @pre(limit <= 8) fn dkg_groups(p: u64, i: u64, l: u64, limit: u64) -> u64 {
     dkg_g4 = 0;
     let n = 0;
     while n < limit fuel 8 {
@@ -484,7 +484,7 @@ fn dkg_ip_ok(p: u64, l: u64) -> u64 {
 }
 
 // ':' then a u16 port (any number of digits, leading zeros allowed).
-fn dkg_port(p: u64, i: u64, l: u64) -> u64 {
+@span(p, l) fn dkg_port(p: u64, i: u64, l: u64) -> u64 {
     if i >= l {
         return DKG_FAIL;
     }
@@ -496,7 +496,7 @@ fn dkg_port(p: u64, i: u64, l: u64) -> u64 {
 
 // SocketAddr::from_str: 1 when p[0..l] is <ipv4>:<port> or
 // [<ipv6>[%<u32 scope id>]]:<port>.
-fn dkg_sock_ok(p: u64, l: u64) -> u64 {
+@span(p, l) fn dkg_sock_ok(p: u64, l: u64) -> u64 {
     let k = dkg_v4(p, 0, l);
     if k != DKG_FAIL {
         k = dkg_port(p, k, l);

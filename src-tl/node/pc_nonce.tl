@@ -18,7 +18,7 @@ const NC_E_PROTOCOL = 0x1bc81ca9;   // ProtocolNonceNotSupported()
 var nc_a: u64;           // 0x4e4f4e4345 00.. (20 bytes, 32 allocated)
 var nc_b: u64;           // 4 scratch words
 
-fn nc_init() -> u64 {
+@once fn nc_init() -> u64 {
     if nc_a != 0 {
         return 0;
     }

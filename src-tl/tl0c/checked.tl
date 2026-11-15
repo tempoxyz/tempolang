@@ -95,8 +95,13 @@ fn sf_is_checked(i: u64) -> u64 {
     return (sf_attr[fl_sym[i]] & SF_A_TOTAL) != 0;
 }
 
-// The passes over checked functions after safety.tl's (one call each).
-@total fn sf_passes() -> u64 {
+// The passes after safety.tl's (one call each). Most run over checked
+// functions only; effects (tl0c/effects.tl, 90) runs over every function,
+// @legacy and @trusted ones too: an effect is a call-graph rule, never
+// trusted away, so an unchecked caller of an @effect function still needs
+// the @effect or the @grant.
+fn sf_passes() -> u64 {
+    ef_check();
     return 0;
 }
 
@@ -234,9 +239,6 @@ fn tl0c_meter0() -> u64 {
                 b = b + 1;
             }
             let e = sf_match(b);
-            if mt_n >= SF_FN {
-                t0_lim(7);
-            }
             mt_l1[mt_n] = tok_line[e];
             mt_n = mt_n + 1;
             pl = 0;

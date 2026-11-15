@@ -213,7 +213,7 @@ fn ro_member(p: u64, oe: u64) -> u64 {
     return p + 1;
 }
 
-fn ro_is_null(p: u64, n: u64) -> u64 {
+@total @span(p, n) fn ro_is_null(p: u64, n: u64) -> u64 {
     return n == 4 && load8(p) == 'n';
 }
 
@@ -799,9 +799,7 @@ fn ro_begin(num: u64) -> u64 {
         w_from_be(ev_blobfee, ro_b_blob, 0, 32);
     }
     if ro_bh_n != 0 {
-        if if_bh == 0 {
-            if_bh = arena_alloc(256 * 32);
-        }
+        if_bh_init();
         mem_copy(ro_bh_save, if_bh, 256 * 32);
         let i = 0;
         while i < 256 fuel 256 {

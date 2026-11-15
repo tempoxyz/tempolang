@@ -28,6 +28,9 @@
 #      CONV   a built converter (default: built here)
 #      M      the converter's slab sizes "<accounts> <slots> <codes> <code
 #             bytes>" (default: 5/4 of the datadir's counts)
+#      CONVW  converter workers (default nproc; it reads the datadir's
+#             MDBX file itself, "T"); TEXT=1 the text-line path
+#             (state-lines.sh through "tempo db list --json")
 #      TLSNAP a follower snapshot of block B already converted (a path, or
 #             an http(s) URL fetched once into $W/tl-$B.snap), with B=<its
 #             block>: tl runs alone (RUST=0), no tempo download, datadir or
@@ -119,7 +122,9 @@ if [ ! -s "$S" ]; then
   echo "converter slabs: $M"
   t0=$(ms)
   { echo "C 4217"; echo "M $M"; echo "P 67108864"; CACHE=$CACHE sh "$R/scripts/node-replay/fetch.sh" "$RPC" "$B" "$B"
-    SF="$D"h/static_files sh "$R/scripts/node-replay/state-lines.sh" "$TEMPO" "$D" mainnet; echo "W $S"; } | "$CONV" > "$W/conv.log" 2>&1 \
+    if [ "${TEXT:-0}" = 1 ]; then SF="$D"h/static_files sh "$R/scripts/node-replay/state-lines.sh" "$TEMPO" "$D" mainnet
+    else echo "T $D/db/mdbx.dat ${CONVW:-$(nproc)}"; SF="$D"h/static_files sh "$R/scripts/node-replay/state-lines.sh" -s "$D"; fi
+    echo "W $S"; } | "$CONV" > "$W/conv.log" 2>&1 \
     || { echo "bench: converter exit $?" >&2; tail -3 "$W/conv.log" >&2; exit 1; }
   echo "snapshot conversion: wall_ms=$(( $(ms) - t0 )) $(grep '^snapshot ' "$W/conv.log")"
 fi

@@ -15,7 +15,7 @@ const ZF_E_NOT_OWNER = 0x30cd7471;      // NotOwner()
 var zf_b: u64;
 var zf_t_own: u64;       // OwnershipTransferred(address,address)
 
-fn zf_init() -> u64 {
+@once fn zf_init() -> u64 {
     if zf_b != 0 {
         return 0;
     }
@@ -163,7 +163,7 @@ const ZC_T_ROLE = 3;
 const ZC_T_TOKEN = 4;
 const ZC_T_CREATED = 5;
 
-fn zc_init() -> u64 {
+@once fn zc_init() -> u64 {
     if zc_inited == 1 {
         return 0;
     }
@@ -516,7 +516,7 @@ fn zc_rec_lt(a: u64, b: u64) -> u64 {
     return load64(a + 8) < load64(b + 8);
 }
 
-fn zc_rec_swap(a: u64, b: u64) -> u64 {
+@total @span(a, 16, b, 16) fn zc_rec_swap(a: u64, b: u64) -> u64 {
     let t0 = load64(a);
     let t1 = load64(a + 8);
     store64(a, load64(b));

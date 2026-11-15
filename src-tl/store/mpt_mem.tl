@@ -11,9 +11,15 @@
 //   3..7 ref bytes (up to 33, the cached reference)
 //   8 path nibbles   9 path addr   10 value addr   11 value len
 //   12 ext child   13..28 branch children
+//   29 branch: a mask of the children that may be dirty (bit i for child i)
 // A leaf or extension takes 128 bytes, a branch 256.
 // Keys are nibble arrays (one nibble per byte). Every node on the path of
 // an insert or delete is marked dirty; mm_root re-encodes only dirty nodes.
+// A dirty child's bit is always set in its branch's mask (a set bit on a
+// clean child is harmless), so the flush walks only the changed paths and
+// never loads a clean child's line; encoding a branch clears its mask. The
+// mask only orders work: a dirty child it missed would still be encoded,
+// by mm_ref from its parent's encoding, so roots never depend on it.
 // Deletes keep the trie canonical: no branch with fewer than two members,
 // no extension pointing at a leaf or extension.
 
@@ -30,6 +36,7 @@ const MM_VA = 10;
 const MM_VL = 11;
 const MM_XC = 12;
 const MM_CH = 13;
+const MM_DM = 29;
 // 8 GiB reserved (only touched pages cost memory): mainnet's state outgrew
 // 256 MiB near block 9,897,000, where state_root's compaction stopped
 // freeing enough and mm_alloc ran out (exit 80).
@@ -61,7 +68,7 @@ fn mm_alloc(n: u64) -> u64 {
 }
 
 // Startup only: maps the node pool once (a second call is a no-op).
-fn mm_init() -> u64 {
+@once fn mm_init() -> u64 {
     if mm_pool == 0 {
         // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
         mm_pool = syscall6(9, 0, MM_MAP, 3, 0x4022, wsub(0, 1), 0);
@@ -159,8 +166,16 @@ fn mm_ext(pre: u64, a: u64, len: u64, child: u64) -> u64 {
     return n;
 }
 
+// Length of the common prefix of nibble arrays a[0..al) and b[0..bl):
+// eight nibbles a word while both have them, then nibble by nibble.
 fn mm_common(a: u64, al: u64, b: u64, bl: u64) -> u64 {
     let c = 0;
+    while c + 8 <= al && c + 8 <= bl fuel 1099511627776 {
+        if load64(a + c) != load64(b + c) {
+            break;
+        }
+        c = c + 8;
+    }
     while c < al && c < bl fuel 1099511627776 {
         if load8(a + c) != load8(b + c) {
             break;
@@ -187,6 +202,7 @@ fn mm_ins(n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
         }
         let nb = load8(k + d);
         mm_set(n, MM_CH + nb, mm_ins(mm_w(n, MM_CH + nb), k, kl, d + 1, v, vl));
+        mm_set(n, MM_DM, mm_w(n, MM_DM) | (1 << nb));
         return n;
     }
     let p = mm_w(n, MM_PA);
@@ -216,6 +232,7 @@ fn mm_ins(n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
             mm_set(n, MM_PL, pl - c - 1);
             mm_set(n, MM_PA, p + c + 1);
             mm_set(b, MM_CH + load8(p + c), n);
+            mm_set(b, MM_DM, 1 << load8(p + c));
         }
     } else {
         // extension: pl > c
@@ -226,6 +243,7 @@ fn mm_ins(n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
             mm_set(n, MM_PA, p + c + 1);
             mm_set(b, MM_CH + load8(p + c), n);
         }
+        mm_set(b, MM_DM, 1 << load8(p + c));
     }
     b = mm_ins(b, k, kl, d + c, v, vl);
     if c > 0 {
@@ -299,6 +317,7 @@ fn mm_del(n: u64, k: u64, kl: u64, d: u64) -> u64 {
     } else {
         let nb = load8(k + d);
         mm_set(n, MM_CH + nb, mm_del(mm_w(n, MM_CH + nb), k, kl, d + 1));
+        mm_set(n, MM_DM, mm_w(n, MM_DM) | (1 << nb));
     }
     let cnt = 0;
     let last = 0;
@@ -381,7 +400,18 @@ fn mm_enc(n: u64, out: u64) -> u64 {
         p = p + mm_hp(p, mm_w(n, MM_PA), mm_w(n, MM_PL), 0);
         p = p + mm_ref(p, mm_w(n, MM_XC));
     } else {
+        // the children's lines, loaded together first so their misses
+        // overlap
         let i = 0;
+        let touch = 0;
+        while i < 16 fuel 16 {
+            let c = mm_w(n, MM_CH + i);
+            if c != 0 {
+                touch = touch + load64(c + 8 * MM_RL);
+            }
+            i = i + 1;
+        }
+        i = touch & 0;
         while i < 16 fuel 16 {
             let c = mm_w(n, MM_CH + i);
             if c == 0 {
@@ -398,6 +428,7 @@ fn mm_enc(n: u64, out: u64) -> u64 {
             store8(p, 0x80);
             p = p + 1;
         }
+        mm_set(n, MM_DM, 0);
     }
     let w = mpt_wrap(out, pay, p - pay);
     mpt_sp = save;
@@ -475,7 +506,7 @@ var mm_hb_len: u64;
 var mm_hb_dst: u64;
 const MM_HB_CAP = 65536;
 
-fn mm_flush_begin() -> u64 {
+@once fn mm_flush_begin() -> u64 {
     if mm_fl_node == 0 {
         mm_fl_node = mmap(8 * MM_FL_CAP);
         mm_fl_ht = mmap(MM_FL_CAP);
@@ -519,9 +550,13 @@ fn mm_col(n: u64) -> u64 {
     if t == MM_EXT {
         h = mm_col(mm_w(n, MM_XC));
     } else if t == MM_BRANCH {
+        let m = mm_w(n, MM_DM);
         let i = 0;
-        while i < 16 fuel 16 {
-            let c = mm_w(n, MM_CH + i);
+        while m != 0 && i < 16 fuel 16 {
+            let c = 0;
+            if (m >> i) & 1 == 1 {
+                c = mm_w(n, MM_CH + i);
+            }
             if c != 0 {
                 let ch = mm_col(c);
                 if ch > h {

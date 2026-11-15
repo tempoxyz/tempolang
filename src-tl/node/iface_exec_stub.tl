@@ -13,7 +13,7 @@ fn exec_block_begin(env: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
-fn exec_block_end(env: u64) -> u64 {
+@total fn exec_block_end(env: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
@@ -45,5 +45,45 @@ fn exec_genesis_fork(hf: u64) -> u64 {
 
 fn exec_par_begin(on: u64) -> u64 {
     return 0;
+}
+
+fn exec_par_keep(on: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_full(on: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_time(on: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_fast(on: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_fidx(x: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_wkeys(rec: u64, out: u64, cap: u64) -> u64 {
+    return cap + 1;
+}
+
+fn exec_par_kinit(tab: u64, cap: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_kput(tab: u64, x: u64, w: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_cls(rec: u64, tabs: u64, stride: u64, n: u64, w: u64) -> u64 {
+    return 2;
 }
 @legacy;

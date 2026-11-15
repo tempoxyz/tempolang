@@ -39,7 +39,7 @@ var al_full: u64;
 var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 @range(140737488355328) var al_t: u64;          // 64 scratch
 
-@trusted("arena allocation of the tables, once at first use; arena_alloc halts when the arena is full") fn al_init() -> u64 {
+@once @trusted("arena allocation of the tables, once at first use; arena_alloc halts when the arena is full") fn al_init() -> u64 {
     if al_ready == 1 {
         return 0;
     }
@@ -250,7 +250,10 @@ fn ev_al_step(op: u64) -> u64 {
         if cf_sp >= 1 {
             // the key at al_t, the storage context's address word after it
             w_to_be(al_t, 0, ev_a(0));
-            w_to_be(al_t + 32, 0, acct_addr(cf_self));
+            let self_i = cf_self;
+            if self_i < SX_MAXA {
+                w_to_be(al_t + 32, 0, acct_addr(self_i));
+            }
             al_add_key(al_t + 44, al_t);
         }
         return 0;
@@ -274,4 +277,3 @@ fn ev_al_step(op: u64) -> u64 {
     }
     return 0;
 }
-@legacy;

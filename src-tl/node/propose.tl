@@ -108,6 +108,11 @@ var vt_propose_code: u64;
 const PR_CAP = 4194304;            // block bytes (reth's MAX_RLP_BLOCK_SIZE is larger)
 const PR_MAXTX = 16384;              // selected txs a block (the 300 ms build deadline ends it sooner)
 const PR_TRIES = 24;
+const PR_CC = 4096;                 // selection balance cache entries (power of 2)
+const PR_CC_W = 48;                 // entry: token 20, holder 20, generation 8
+var pr_cck: u64;
+var pr_ccv: u64;                    // PR_CC x 32: the balances
+var pr_ccgen: u64;                  // this selection's generation (0 never used)
 const PR_FUEL = 26;
 var pr_sel: [u64; PR_MAXTX];       // the block's mempool slots, in order
 var pr_sel2: [u64; PR_MAXTX];      // the last build's, to compare
@@ -152,10 +157,12 @@ var vt_build_ms_max: u64;          // the slowest build (ms)
 const PR_EST_MIN = 256;
 var pr_xns: u64;
 var pr_zns: u64;
+var pr_mns: u64;                   // the selection's merge per transaction taken (ns)
 var pr_selcap: u64;                // the last selection's cap (0: none)
 var vt_n_sel_full: u64;            // selections that stopped with the block full
 var vt_n_sel_cap: u64;             // selections that stopped at the time-fitted cap
 var vt_n_sel_slow: u64;            // selections that stopped at vt_sel_ms
+var vt_n_sel_cc: u64;              // balance reads the selection cache saved
 // Per mempool slot (pr_classify): its sender (pr_hs 1: recovered), its
 // nonce lane (pr_nchk PR_N_*, pr_non the nonce, pr_nkey a 2D key), the 0x76
 // validity window, an expiring nonce's replay hash and the fee check
@@ -269,7 +276,7 @@ const PR_NOPATH = 204;
 
 var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-fn pr_init() -> u64 {
+@once fn pr_init() -> u64 {
     if pr_ready == 1 {
         return 0;
     }
@@ -303,6 +310,9 @@ fn pr_init() -> u64 {
     pr_tok = arena_alloc(32);
     pr_w = arena_alloc(64);
     pr_bw = arena_alloc(64);
+    pr_cck = arena_alloc(PR_CC * PR_CC_W);
+    pr_ccv = arena_alloc(PR_CC * 32);
+    pr_ccgen = 1;
     hd_aa_init();
     mp_init();
     if vt_fee_recipient == 0 {
@@ -743,7 +753,18 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
             pr_va[s] = pv[fa];
         }
     }
-    let rs = recover_sender(t, pr_from + s * 32);
+    // the sender: a worker's (rcw_worker ran recover_sender on the same
+    // bytes), else recovered here
+    let rs = 0;
+    let wk = rcw_state(s) == 1;
+    if wk {
+        rs = load64(rcw_res + 24);
+        mem_copy(pr_from + s * 32, rcw_res + 32, 20);
+        vt_n_rcw_hit = vt_n_rcw_hit + 1;
+    } else {
+        rs = recover_sender(t, pr_from + s * 32);
+    }
+    rcw_jp[s] = 0;
     if rs != IF_OK && rs != IF_UNAVAILABLE {
         mp_reject(s);                // no valid signature: never imports
         return 0;
@@ -754,13 +775,19 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
         // sh_buf + 64) and its inner signature type
         let kc = 0;
         let ot = 0;
-        if ty == TX_TEMPO && sg_user != 0 {
+        if wk {
+            if load8(rcw_res + 56) == 1 {
+                mem_copy(pr_kid + s * 32, rcw_res + 64, 20);
+                kc = 1;
+                ot = load8(rcw_res + 57);
+            }
+        } else if ty == TX_TEMPO && sg_user != 0 {
             mem_copy(pr_kid + s * 32, sh_buf + 64, 20);
             kc = 1;
             ot = sg_prim;
-            if ot == SG_CONFIG {
-                ot = 3;
-            }
+        }
+        if kc == 1 && ot == SG_CONFIG {
+            ot = 3;
         }
         let nf = 1;
         if ty == TX_LEGACY {
@@ -1192,12 +1219,45 @@ fn pr_covers(tok20: u64, holder20: u64, w: u64) -> u64 {
     if hd_is_tip20(tok20) == 0 {
         return 1;                    // not a TIP-20: execution decides
     }
-    hd_map(pr_k, holder20, 20, HD_T20_BALANCES);
-    if state_sload(tok20, pr_k, pr_v) != IF_OK {
-        return 1;
+    // the parent's state does not change within a selection: each
+    // (token, holder) balance is read once (pr_cc_find)
+    let c = pr_cc_find(tok20, holder20);
+    if load64(pr_cck + c * PR_CC_W + 40) != pr_ccgen {
+        hd_map(pr_k, holder20, 20, HD_T20_BALANCES);
+        if state_sload(tok20, pr_k, pr_v) != IF_OK {
+            return 1;
+        }
+        mem_copy(pr_cck + c * PR_CC_W, tok20, 20);
+        mem_copy(pr_cck + c * PR_CC_W + 20, holder20, 20);
+        store64(pr_cck + c * PR_CC_W + 40, pr_ccgen);
+        mem_copy(pr_ccv + c * 32, pr_v, 32);
+    } else {
+        vt_n_sel_cc = vt_n_sel_cc + 1;
     }
-    w_from_be(pr_bw, pr_v, 0, 32);
+    w_from_be(pr_bw, pr_ccv + c * 32, 0, 32);
     return w_lt(pr_bw, w) == 0;
+}
+
+// The balance cache's slot for (tok20, holder20): the entry holding that
+// pair when it is of this selection (pr_ccgen), else the slot to fill (a
+// colliding older pair is overwritten: the cache only saves reads).
+fn pr_cc_find(tok20: u64, holder20: u64) -> u64 {
+    let h = wmul(load64(holder20) ^ load64(holder20 + 12) ^ load64(tok20 + 12), 0x9e3779b97f4a7c15);
+    let c = (h >> 40) & (PR_CC - 1);
+    let i = 0;
+    while i < 4 fuel 4 {
+        let e = pr_cck + c * PR_CC_W;
+        if load64(e + 40) != pr_ccgen {
+            return c;
+        }
+        if mem_eq(e, tok20, 20) == 1 && mem_eq(e + 20, holder20, 20) == 1 {
+            return c;
+        }
+        c = (c + 1) & (PR_CC - 1);
+        i = i + 1;
+    }
+    store64(pr_cck + c * PR_CC_W + 40, 0);
+    return c;
 }
 
 // 1 when TIP-20 tok20's currency at the parent is "USD" (hd_usd_peek).
@@ -1464,6 +1524,223 @@ fn pr_try(s: u64) -> u64 {
     return 1;
 }
 
+// --- sender recovery workers -------------------------------------------------
+// Classification's cost is the sender's recovery (secp256k1, 55 us a
+// transaction): on one core with the build, the verification of peers'
+// blocks and the network, a validator classified a few thousand arrivals a
+// second, so at 6,000 tx/s builds found their entries unclassified and the
+// selection spent its whole budget recovering senders. rcw_start forks
+// rcw_n worker processes that share one anonymous mapping with the
+// validator: a ring of RCW_N jobs of RCW_SZ bytes. rcw_dispatch copies each
+// new mempool entry (up to RCW_PAY bytes) into the next job; worker w takes
+// the jobs at positions w, w + rcw_n, ... in order, decodes the transaction
+// and recovers its sender with the same code pr_classify runs
+// (recover_sender: what it returns is a function of the bytes alone), and
+// pr_classify takes the result instead of recovering again when the job
+// holds the entry's hash. A job is reused only once its worker is done
+// with it; with no free job the entry is classified here as before.
+// Job layout: 0 posted (position + 1), 8 done (position + 1), 16 length,
+// 24 recover_sender's code, 32 sender (20), 56 keychain user flag, 57
+// inner signature type, 64 access key id (20), 96 hash (32), 128 bytes.
+const RCW_N = 16384;
+const RCW_SZ = 1024;
+const RCW_HDR = 128;
+const RCW_PAY = 896;               // RCW_SZ - RCW_HDR
+const RCW_MAXW = 16;
+const RCW_WAIT_MS = 100;           // a job older than this is not waited for
+var rcw_n: u64;                    // workers (0: none)
+var rcw_base: u64;                 // the shared ring
+var rcw_post: u64;                 // next position to post at
+var rcw_q: u64;                    // mempool ring position dispatched up to
+var rcw_jp: [u64; MP_N];           // entry: its job's position + 1, 0 none
+var rcw_ts: u64;                   // nanosleep's timespec
+var vt_n_rcw_post: u64;            // jobs posted
+var vt_n_rcw_hit: u64;             // classifications that took a worker's sender
+var vt_n_rcw_full: u64;            // entries not posted: no free job
+var vt_n_sel_wait: u64;           // selections that left recent arrivals to the workers
+
+fn rcw_job(p: u64) -> u64 {
+    return rcw_base + (p % RCW_N) * RCW_SZ;
+}
+
+// Worker w: runs the jobs of its positions until the validator exits.
+fn rcw_worker(w: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);          // PR_SET_PDEATHSIG, SIGKILL
+    if imp_p_hash == 0 {
+        imp_p_hash = arena_alloc(32);         // forked before imp_init
+    }
+    let p = w;
+    let idle = 0;
+    while 1 fuel 1000000000000 {
+        let j = rcw_job(p);
+        if load64(j) != p + 1 {
+            idle = idle + 1;
+            if idle % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) == 1 {
+                syscall6(60, 0, 0, 0, 0, 0, 0);
+            }
+            store64(rcw_ts, 0);
+            store64(rcw_ts + 8, 200000);       // 0.2 ms
+            syscall6(35, rcw_ts, 0, 0, 0, 0, 0);
+            continue;
+        }
+        idle = 0;
+        let len = load64(j + 16);
+        mp_raw[0] = j + RCW_HDR;
+        mp_len[0] = len;
+        let keep = pr_sel[0];
+        let keepn = pr_nsel;
+        pr_sel[0] = 0;
+        pr_nsel = 1;
+        let bl = pr_block(0, 0, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
+        pr_nsel = keepn;
+        pr_sel[0] = keep;
+        let rc = 2;
+        store8(j + 56, 0);
+        store8(j + 57, 0);
+        if vt_decode(pr_buf, bl) == 0 {
+            let txs = fld(0, B_TXS);
+            if pl[txs] == 1 {
+                let t = pv[txs];
+                rc = recover_sender(t, j + 32);
+                if po[t] == TX_TEMPO && rc == IF_OK && sg_user != 0 {
+                    store8(j + 56, 1);
+                    store8(j + 57, sg_prim);
+                    mem_copy(j + 64, sh_buf + 64, 20);
+                }
+            }
+        }
+        store64(j + 24, rc);
+        store64(j + 8, p + 1);
+        p = p + rcw_n;
+    }
+    syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Forks n workers (at most RCW_MAXW) over a fresh shared ring: n started.
+fn rcw_start(n: u64) -> u64 {
+    if n == 0 || rcw_n != 0 {
+        return 0;
+    }
+    if n > RCW_MAXW {
+        n = RCW_MAXW;
+    }
+    pr_init();
+    let b = syscall6(9, 0, RCW_N * RCW_SZ, 3, 0x21, 18446744073709551615, 0);
+    if b > 18446744073709547520 {
+        return 0;                    // mmap failed: classify here
+    }
+    rcw_base = b;
+    rcw_ts = arena_alloc(16);
+    rcw_n = n;
+    let i = 0;
+    while i < n fuel RCW_MAXW {
+        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            rcw_worker(i);
+        }
+        if pid > 18446744073709547520 {
+            // a worker that did not start leaves its positions unserved:
+            // the validator classifies them itself after RCW_WAIT_MS
+            rcw_n = i;
+            if i == 0 {
+                rcw_base = 0;
+            }
+            return i;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+// Posts the mempool's new entries to the workers.
+fn rcw_dispatch() -> u64 {
+    if rcw_n == 0 {
+        return 0;
+    }
+    let q = rcw_q;
+    if q < mp_head {
+        q = mp_head;
+    }
+    while q < mp_tail fuel MP_N {
+        let s = mp_slot(q);
+        if mp_st[s] == MP_NEW && mp_len[s] <= RCW_PAY {
+            let p = rcw_post;
+            let j = rcw_job(p);
+            if p >= RCW_N && load64(j + 8) != p - RCW_N + 1 {
+                vt_n_rcw_full = vt_n_rcw_full + 1;
+                break;                   // its worker is a ring behind
+            }
+            mem_copy(j + RCW_HDR, mp_raw[s], mp_len[s]);
+            store64(j + 16, mp_len[s]);
+            mem_copy(j + 96, mp_h + s * 32, 32);
+            store64(j, p + 1);
+            rcw_jp[s] = p + 1;
+            rcw_post = p + 1;
+            vt_n_rcw_post = vt_n_rcw_post + 1;
+        }
+        q = q + 1;
+    }
+    rcw_q = q;
+    return 0;
+}
+
+// Waits (at most 5 s) until the workers finished every job posted: for
+// drivers whose proposals must come out the same with workers.
+fn rcw_drain() -> u64 {
+    if rcw_n == 0 || rcw_post == 0 {
+        return 1;
+    }
+    let t0 = imp_now_ms();
+    let w = 0;
+    while w < rcw_n && w < rcw_post fuel RCW_MAXW {
+        let p = rcw_post - 1 - w;
+        while load64(rcw_job(p) + 8) != p + 1 fuel 100000000 {
+            if imp_now_ms() > t0 + 5000 {
+                return 0;
+            }
+            store64(rcw_ts, 0);
+            store64(rcw_ts + 8, 50000);
+            syscall6(35, rcw_ts, 0, 0, 0, 0, 0);
+        }
+        w = w + 1;
+    }
+    return 1;
+}
+
+// Entry s's job: 0 none (or another entry's by now), 1 done (rcw_res its
+// job), 2 still with its worker.
+var rcw_res: u64;
+fn rcw_state(s: u64) -> u64 {
+    let jp = rcw_jp[s];
+    if rcw_n == 0 || jp == 0 {
+        return 0;
+    }
+    let p = jp - 1;
+    if p + RCW_N < rcw_post {
+        return 0;
+    }
+    let j = rcw_job(p);
+    if load64(j) != jp || mem_eq(j + 96, mp_h + s * 32, 32) == 0 {
+        return 0;
+    }
+    if load64(j + 8) != jp {
+        return 2;
+    }
+    rcw_res = j;
+    return 1;
+}
+
+// 1 when entry s waits on a worker that should finish soon: the
+// classification passes stop there rather than recover it themselves.
+fn rcw_pending(s: u64, now: u64) -> u64 {
+    if mp_st[s] != MP_NEW || rcw_state(s) != 2 {
+        return 0;
+    }
+    return now < mp_t[s] + RCW_WAIT_MS;
+}
+
+
 // Picks the block's transactions from the mempool into pr_sel.
 // Classifies (decodes, recovers the sender of, pr_classify) the entries
 // that arrived since the last call, in arrival order, for up to max_ms: the
@@ -1488,8 +1765,12 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
         q = mp_head;
     }
     let n = 0;
+    rcw_dispatch();
     while q < mp_tail fuel MP_N {
         let s = mp_slot(q);
+        if rcw_pending(s, t0) == 1 {
+            break;                   // its worker is on it
+        }
         if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
             pr_classify(s, ts_ms, 0, hf);
             n = n + 1;
@@ -1509,6 +1790,7 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
 
 fn pr_select(ts_ms: u64, view: u64) -> u64 {
     pr_nsel = 0;
+    pr_ccgen = pr_ccgen + 1;            // a new parent: no cached balance holds
     if mp_live == 0 {
         return 0;
     }
@@ -1569,13 +1851,24 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         q = mp_head;
     }
     let nc = 0;
+    rcw_dispatch();
     while q < mp_tail fuel MP_N {
         let s = mp_slot(q);
+        if rcw_pending(s, st0) == 1 {
+            // arrived in the last RCW_WAIT_MS and its worker is on it: it
+            // and what arrived after it wait for the next block
+            vt_n_sel_wait = vt_n_sel_wait + 1;
+            break;
+        }
         q = q + 1;
         if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
             pr_classify(s, ts_ms, view, hf);
             nc = nc + 1;
-            if vt_sel_ms > 0 && nc % 32 == 0 && imp_now_ms() >= st0 + vt_sel_ms {
+            // at most half the selection's budget: the rest is the
+            // merge's, which takes the transactions (a backlog of
+            // arrivals the idle classification did not reach took all of
+            // it, and builds of a few dozen at 6,000 tx/s)
+            if vt_sel_ms > 0 && nc % 32 == 0 && imp_now_ms() >= st0 + vt_sel_ms / 2 {
                 vt_n_sel_slow = vt_n_sel_slow + 1;
                 break;
             }
@@ -1595,6 +1888,28 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         }
     }
     vt_n_lanes = pr_nact;
+    // the merge's deadline: the budget's end, and at least half of it
+    let sd = st0 + vt_sel_ms;
+    if imp_now_ms() + vt_sel_ms / 2 > sd {
+        sd = imp_now_ms() + vt_sel_ms / 2;
+    }
+    // The cap again with what the classification left of the deadline:
+    // each transaction the merge takes costs its own step, its execution
+    // and its share of the seal (a cap fitted before a classification of
+    // 60 ms selected what the execution's deadline then cut).
+    if vt_build_ms > 0 && pr_xns > 0 {
+        let el2 = imp_now_ms() - pr_t0;
+        let left2 = 0;
+        if vt_build_ms > el2 {
+            left2 = vt_build_ms - el2;
+        }
+        let c2 = left2 * 1000000 / (pr_xns + pr_zns + pr_mns) * 9 / 8 + 64;
+        if c2 < maxn {
+            maxn = c2;
+            pr_selcap = c2;
+        }
+    }
+    let tm0 = imp_now_ms();
     let it = 0;
     while pr_nh > 0 && pr_nsel < maxn fuel PR_STEPS {
         // full: no transaction's gas or bytes fit any more
@@ -1603,7 +1918,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             break;
         }
         it = it + 1;
-        if vt_sel_ms > 0 && it % 64 == 0 && imp_now_ms() >= st0 + vt_sel_ms {
+        if vt_sel_ms > 0 && it % 64 == 0 && imp_now_ms() >= sd {
             vt_n_sel_slow = vt_n_sel_slow + 1;
             break;
         }
@@ -1624,6 +1939,14 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     }
     if pr_nsel >= maxn && maxn < PR_MAXTX {
         vt_n_sel_cap = vt_n_sel_cap + 1;
+    }
+    if pr_nsel >= PR_EST_MIN {
+        let ms = (imp_now_ms() - tm0) * 1000000 / pr_nsel;
+        if pr_mns == 0 {
+            pr_mns = ms;
+        } else {
+            pr_mns = (pr_mns * 3 + ms) / 4;
+        }
     }
     return pr_nsel;
 }
@@ -1926,7 +2249,8 @@ fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> u64 {
     return 1;
 }
 
-fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+// A block built now (node_propose first takes a speculative one).
+fn pr_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pr_begin(parent, view, ts_ms) != 1 {
         return 0;
     }
@@ -2052,5 +2376,297 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
         }
     }
     return 1;
+}
+
+// Speculative build (pr_sp_build): the leader of a view is known only once the
+// previous view's notarization recovers its seed, and a build then takes
+// its selection and execution (230 ms at 6,000 tx/s) before the proposal
+// leaves. So once this validator has verified the block of view v, the
+// glue builds, between messages, the block it would propose at view v + 1
+// on it (consensus context: the same epoch, parent view v, this
+// validator's key); node_propose returns that block when asked for exactly
+// that parent, view and context, else builds as before. A block not
+// proposed stays an unreferenced verified candidate, dropped with its
+// view's siblings at finalization.
+const PR_SP_AGE_MS = 1500;         // a speculative block older than this is built again
+var pr_sp_ok: u64;                 // 1: pr_sp_dig holds a speculative block
+var pr_sp_par: [u8; 32];
+var pr_sp_dig: [u8; 32];
+var pr_sp_view: u64;
+var pr_sp_epoch: u64;
+var pr_sp_pview: u64;
+var pr_sp_ts: u64;
+var pr_sp_ms: u64;
+var pr_sp_sel: u64;
+var pr_sp_exec: u64;
+var pr_sp_nsel: u64;
+var pr_sp_cap: u64;
+var vt_n_spec_built: u64;          // speculative blocks built
+var vt_n_spec_used: u64;           // ... of them proposed
+
+// The block this validator would propose at view on parent (the glue set
+// the consensus context): kept for node_propose. 1 built, else 0.
+fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
+    pr_sp_ok = 0;
+    let r = pr_propose(parent, view, ts_ms, bufaddr(pr_sp_dig));
+    vt_n_propose = vt_n_propose - 1;     // counted when proposed
+    if r != 1 || vt_extra_n != 0 {
+        return 0;
+    }
+    mem_copy(bufaddr(pr_sp_par), parent, 32);
+    pr_sp_view = view;
+    pr_sp_epoch = vt_ctx_epoch;
+    pr_sp_pview = vt_ctx_pview;
+    pr_sp_ts = ts_ms;
+    pr_sp_ms = pr_ms;
+    pr_sp_sel = pr_ms_sel;
+    pr_sp_exec = pr_ms_exec;
+    pr_sp_nsel = pr_nsel;
+    pr_sp_cap = pr_selcap;
+    pr_sp_ok = 1;
+    vt_n_spec_built = vt_n_spec_built + 1;
+    // counted as proposed only once proposed
+    if pr_nsel > 0 {
+        vt_n_prop_tx = vt_n_prop_tx - pr_nsel;
+        vt_n_prop_txblk = vt_n_prop_txblk - 1;
+    }
+    return 1;
+}
+
+// Forked speculative build (pr_fork): pr_sp_build runs between messages on
+// the validator's one thread, so a 300 ms build there held back its votes
+// and the verification of the next block for as long, on every validator
+// and every view (the next view's leader is known only at notarization).
+// pr_fork runs pr_propose in a forked child instead: the child builds on
+// its copy of the state and leaves in a shared mapping the block's bytes
+// and its overlay's write set (state_full ovl_dump); the validator keeps
+// voting. node_propose, asked for that parent, view and context, waits
+// for the child if it is still building (it started at the parent's
+// verification, so less is left than a build), stores the block and seals
+// its overlay from the write set (ovl_load) without executing it. A new
+// verified parent kills the child of the previous one. Mapping header: 0
+// generation, 8 state (1 building, 2 done, 3 failed), 16 block length, 24
+// write set length, 32 view, 40 parent view, 48 epoch, 56 timestamp, 64
+// build ms, 72 selection ms, 80 execution ms, 88 transactions, 96 cap, 104
+// parent digest, 136 block digest, 168 blocks the child ran with TL_PAR
+// workers, 176 records it replayed, 184 txs it ran itself, 192 / 200 /
+// 208 its pr_xns / pr_zns / pr_mns after its build (the child's measures
+// would die with it: pr_fx_est keeps them, so the selection cap fits what
+// the children's parallel builds take, not the last inline build); the
+// block at PR_FX_HDR, the write set at PR_FX_HDR + PR_FX_RAW.
+const PR_FX_SZ = 134217728;
+const PR_FX_HDR = 4096;
+const PR_FX_RAW = 33554432;
+const PR_FX_WAIT_MS = 200;         // past the build deadline, the child is not waited for
+var pr_fx: u64;                    // the shared mapping, 0 none
+var pr_fx_pid: u64;                // the building (or exited) child, 0 none
+var pr_fx_gen: u64;
+var pr_fx_t0: u64;
+var pr_fx_ts: u64;                 // nanosleep's timespec
+var vt_n_spec_forks: u64;          // children started
+var vt_n_spec_waits: u64;          // proposals that waited for their child
+var vt_n_spec_lost: u64;           // children that failed or were not waited for
+
+// The finished child's work estimates (state 2 or 3: it wrote them before
+// its state), each kept when it measured one.
+fn pr_fx_est() -> u64 {
+    let h = pr_fx;
+    if h == 0 || load64(h) != pr_fx_gen || load64(h + 8) == 1 {
+        return 0;
+    }
+    if load64(h + 192) > 0 {
+        pr_xns = load64(h + 192);
+        pr_zns = load64(h + 200);
+    }
+    if load64(h + 208) > 0 {
+        pr_mns = load64(h + 208);
+    }
+    return 1;
+}
+
+fn pr_fx_reap() -> u64 {
+    if pr_fx_pid != 0 {
+        pr_fx_est();
+        syscall6(62, pr_fx_pid, 9, 0, 0, 0, 0);    // kill, SIGKILL
+        syscall6(61, pr_fx_pid, 0, 0, 0, 0, 0);    // wait4
+        pr_fx_pid = 0;
+    }
+    return 0;
+}
+
+// The child: builds and reports, then exits.
+fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);               // PR_SET_PDEATHSIG, SIGKILL
+    imp_px_own();                                  // TL_PAR: its own workers' mapping
+    let h = pr_fx;
+    let st = 3;
+    let pb = imp_px_blocks;
+    let pp = imp_px_rep;
+    let pn = imp_px_run;
+    let r = pr_propose(parent, view, ts_ms, h + 136);
+    store64(h + 168, imp_px_blocks - pb);
+    store64(h + 176, imp_px_rep - pp);
+    store64(h + 184, imp_px_run - pn);
+    store64(h + 192, pr_xns);
+    store64(h + 200, pr_zns);
+    store64(h + 208, pr_mns);
+    if r == 1 && vt_extra_n == 0 {
+        let s = vt_find(h + 136);
+        if s != VT_NONE && vt_st[s] == VT_VALID && vt_len[s] <= PR_FX_RAW {
+            let w = ovl_dump(h + 136, h + PR_FX_HDR + PR_FX_RAW, PR_FX_SZ - PR_FX_HDR - PR_FX_RAW);
+            if w != 18446744073709551615 {
+                mem_copy(h + PR_FX_HDR, vt_raw[s], vt_len[s]);
+                store64(h + 16, vt_len[s]);
+                store64(h + 24, w);
+                store64(h + 64, pr_ms);
+                store64(h + 72, pr_ms_sel);
+                store64(h + 80, pr_ms_exec);
+                store64(h + 88, pr_nsel);
+                store64(h + 96, pr_selcap);
+                st = 2;
+            }
+        }
+    }
+    store64(h + 8, st);
+    syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Starts the child building the block this validator would propose at
+// view on parent (the glue set the consensus context): 1 started; else
+// the build runs here (pr_sp_build).
+fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
+    pr_fx_reap();
+    pr_sp_ok = 0;
+    if ovl_on() == 0 || vt_self_check != 0 {
+        return pr_sp_build(parent, view, ts_ms);
+    }
+    if pr_fx == 0 {
+        let b = syscall6(9, 0, PR_FX_SZ, 3, 0x21, 18446744073709551615, 0);
+        if b > 18446744073709547520 {
+            return pr_sp_build(parent, view, ts_ms);
+        }
+        pr_fx = b;
+        pr_fx_ts = arena_alloc(16);
+    }
+    let h = pr_fx;
+    pr_fx_gen = pr_fx_gen + 1;
+    store64(h, pr_fx_gen);
+    store64(h + 8, 1);
+    store64(h + 32, view);
+    store64(h + 40, vt_ctx_pview);
+    store64(h + 48, vt_ctx_epoch);
+    store64(h + 56, ts_ms);
+    mem_copy(h + 104, parent, 32);
+    pr_fx_t0 = imp_now_ms();
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 {
+        pr_fx_child(parent, view, ts_ms);
+    }
+    if pid > 18446744073709547520 {
+        return pr_sp_build(parent, view, ts_ms);
+    }
+    pr_fx_pid = pid;
+    vt_n_spec_forks = vt_n_spec_forks + 1;
+    vt_n_spec_built = vt_n_spec_built + 1;
+    return 1;
+}
+
+// The child's block for node_propose's arguments, its digest at out: 1
+// when it was built and is now a verified candidate, else 0.
+fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if pr_fx_pid == 0 {
+        return 0;
+    }
+    let h = pr_fx;
+    if load64(h) != pr_fx_gen || load64(h + 32) != view || load64(h + 40) != vt_ctx_pview || load64(h + 48) != vt_ctx_epoch || vt_extra_n != 0 || mem_eq(h + 104, parent, 32) == 0 || ts_ms > load64(h + 56) + PR_SP_AGE_MS {
+        return 0;
+    }
+    if load64(h + 8) == 1 {
+        vt_n_spec_waits = vt_n_spec_waits + 1;
+        while load64(h + 8) == 1 && imp_now_ms() < pr_fx_t0 + vt_build_ms + PR_FX_WAIT_MS fuel 100000000 {
+            store64(pr_fx_ts, 0);
+            store64(pr_fx_ts + 8, 200000);         // 0.2 ms
+            syscall6(35, pr_fx_ts, 0, 0, 0, 0, 0);
+        }
+    }
+    let st = load64(h + 8);
+    pr_fx_reap();
+    if st != 2 {
+        vt_n_spec_lost = vt_n_spec_lost + 1;
+        return 0;
+    }
+    imp_px_blocks = imp_px_blocks + load64(h + 168);    // the child's TL_PAR counts
+    imp_px_rep = imp_px_rep + load64(h + 176);
+    imp_px_run = imp_px_run + load64(h + 184);
+    let dig = h + 136;
+    node_block(dig, h + PR_FX_HDR, load64(h + 16));
+    let s = vt_find(dig);
+    if s == VT_NONE || mem_eq(vt_par + s * 32, parent, 32) == 0 {
+        vt_n_spec_lost = vt_n_spec_lost + 1;
+        return 0;
+    }
+    if vt_st[s] != VT_VALID {
+        state_abort();
+        let at = parent;
+        if vt_have_tip == 1 && mem_eq(parent, vt_tip, 32) == 1 {
+            at = vt_tip;
+        }
+        let ok = 0;
+        if ovl_open(at) == IF_OK && state_begin_block(vt_num[s], 0) == IF_OK && ovl_load(h + PR_FX_HDR + PR_FX_RAW, load64(h + 24)) == IF_OK && ovl_seal(dig) == IF_OK {
+            ok = 1;
+        }
+        vt_rewind();
+        if ok == 0 {
+            vt_n_spec_lost = vt_n_spec_lost + 1;
+            return 0;
+        }
+        vt_st[s] = VT_VALID;
+        vt_code[s] = 0;
+        vt_n_self = vt_n_self + 1;
+    }
+    mem_copy(out, dig, 32);
+    pr_ms = load64(h + 64);
+    pr_ms_sel = load64(h + 72);
+    pr_ms_exec = load64(h + 80);
+    pr_nsel = load64(h + 88);
+    pr_selcap = load64(h + 96);
+    vt_propose_code = 0;
+    vt_n_spec_used = vt_n_spec_used + 1;
+    if pr_nsel > 0 {
+        vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
+        vt_n_prop_txblk = vt_n_prop_txblk + 1;
+    }
+    return 1;
+}
+
+fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if pr_fx_take(parent, view, ts_ms, out) == 1 {
+        pr_sp_ok = 0;
+        vt_n_propose = vt_n_propose + 1;
+        return 1;
+    }
+    if pr_sp_ok == 1 && view == pr_sp_view && vt_extra_n == 0 && vt_ctx_epoch == pr_sp_epoch && vt_ctx_pview == pr_sp_pview && ts_ms <= pr_sp_ts + PR_SP_AGE_MS && mem_eq(parent, bufaddr(pr_sp_par), 32) == 1 {
+        pr_sp_ok = 0;
+        let s = vt_find(bufaddr(pr_sp_dig));
+        if s != VT_NONE && vt_st[s] == VT_VALID && mem_eq(vt_par + s * 32, parent, 32) == 1 {
+            mem_copy(out, bufaddr(pr_sp_dig), 32);
+            pr_ms = pr_sp_ms;
+            pr_ms_sel = pr_sp_sel;
+            pr_ms_exec = pr_sp_exec;
+            pr_nsel = pr_sp_nsel;
+            pr_selcap = pr_sp_cap;
+            vt_propose_code = 0;
+            vt_n_spec_used = vt_n_spec_used + 1;
+            vt_n_propose = vt_n_propose + 1;
+            if pr_nsel > 0 {
+                vt_n_prop_tx = vt_n_prop_tx + pr_nsel;
+                vt_n_prop_txblk = vt_n_prop_txblk + 1;
+            }
+            return 1;
+        }
+    }
+    pr_sp_ok = 0;
+    return pr_propose(parent, view, ts_ms, out);
 }
 @legacy;

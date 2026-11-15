@@ -208,7 +208,7 @@ fn tlg_tip20_core_set_supply_cap(a: u64) -> u64 {
 
 var tlg_tip20_core_w: u64;
 
-fn tlg_tip20_core_ws() -> u64 {
+@once fn tlg_tip20_core_ws() -> u64 {
     if tlg_tip20_core_w == 0 {
         tlg_tip20_core_w = arena_alloc(1152);
         lr_zero(tlg_tip20_core_w);

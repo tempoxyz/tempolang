@@ -64,7 +64,7 @@ var kc_ka_wit: u64;      //   witness (32 bytes) or 0
 var kc_ka_cptr: u64;     //   allowedCalls (length word)
 var kc_ka_end: u64;      //   end of the calldata
 
-fn kc_init() -> u64 {
+@once fn kc_init() -> u64 {
     if kc_inited == 1 {
         return 0;
     }
@@ -385,12 +385,12 @@ fn kc_burn(caller20: u64, wit32: u64) -> u64 {
 }
 
 // A bool word: 1 when any byte is nonzero.
-fn kc_boolw(p: u64) -> u64 {
+@total @span(p, 32) fn kc_boolw(p: u64) -> u64 {
     return hd_iszero(p, 32) == 0;
 }
 
 // 1 when the bool word at p decodes (any word before T11, 0 or 1 from T11).
-fn kc_bool_ok(p: u64) -> u64 {
+@total @span(p, 32) fn kc_bool_ok(p: u64) -> u64 {
     return kc_strict() == 0 || (hd_iszero(p, 31) && load8(p + 31) <= 1);
 }
 
@@ -400,7 +400,7 @@ fn kc_val_ok(p: u64, n: u64) -> u64 {
 }
 
 // The u64 of word p, or ~0 when its upper 24 bytes are not zero.
-fn kc_u64w(p: u64) -> u64 {
+@total @span(p, 32) fn kc_u64w(p: u64) -> u64 {
     if hd_iszero(p, 24) == 0 {
         return 0xffffffffffffffff;
     }
@@ -467,6 +467,16 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
 
 var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
 
+// kc_efh and the buffers made with it, on first use.
+@once fn kc_efh_once() -> u64 {
+    if kc_efh == 0 {
+        kc_efh = arena_alloc(33);
+        store8(kc_efh + 32, 0xef);
+        keccak256(kc_efh + 32, 1, kc_efh);
+    }
+    return 0;
+}
+
 // valid_account_code(code_hash, commitment) of slot i: no code without a
 // commitment, else exactly [0xef]; for code the witness left out (its code
 // hash is never the empty one), that hash against keccak256([0xef]). Shared
@@ -476,11 +486,7 @@ fn kc_code_ok(i: u64) -> u64 {
         if hd_iszero(tp_cc_ptr(i), 32) {
             return 0;
         }
-        if kc_efh == 0 {
-            kc_efh = arena_alloc(33);
-            store8(kc_efh + 32, 0xef);
-            keccak256(kc_efh + 32, 1, kc_efh);
-        }
+        kc_efh_once();
         return hd_eq(kc_efh, tp_cmiss_h + 32 * i, 32);
     }
     if hd_iszero(tp_cc_ptr(i), 32) {
@@ -1091,7 +1097,7 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
 var kc_s: u64;           // 16 scratch words for the scope tree
 var kc_sbase: u64;       // key_scopes[ak] base slot (32 bytes)
 
-fn kc_sw(k: u64) -> u64 {
+@once fn kc_sw(k: u64) -> u64 {
     if kc_s == 0 {
         kc_s = arena_alloc(32 * 16);
         kc_sbase = arena_alloc(32);
@@ -1161,7 +1167,7 @@ fn kc_recips(ru: u64) -> u64 {
     return ru + kc_u64w(ru + 32);
 }
 
-fn kc_is_constrained(sel4: u64) -> u64 {
+@total @span(sel4, 4) fn kc_is_constrained(sel4: u64) -> u64 {
     let s = np_be(sel4, 4);
     return s == 0xa9059cbb || s == 0x095ea7b3 || s == 0x95777d59;
 }
@@ -1656,7 +1662,7 @@ var kc_n: u64;           // length of the last kc_vlen
 // Calldata and set loops: bounded by the calldata's length or by gas.
 const KC_FUEL = 0xffffffff;
 
-fn kc_rw(k: u64) -> u64 {
+@once fn kc_rw(k: u64) -> u64 {
     if kc_r == 0 {
         kc_r = arena_alloc(32 * 20);
     }

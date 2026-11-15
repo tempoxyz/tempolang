@@ -80,7 +80,7 @@ var np_evd: u64;          // event data buffer (256)
 var np_k: u64;            // 32-byte key scratch
 var np_v: u64;            // 32-byte value scratch
 
-fn np_init() -> u64 {
+@once fn np_init() -> u64 {
     if np_inited == 1 {
         return 0;
     }
@@ -132,7 +132,7 @@ fn np_tw(k: u64) -> u64 {
 }
 
 // Big-endian u64 of n bytes at p.
-fn np_be(p: u64, n: u64) -> u64 {
+@total @span(p, n) @pre(n <= 8) fn np_be(p: u64, n: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < n fuel 8 {
@@ -142,7 +142,7 @@ fn np_be(p: u64, n: u64) -> u64 {
     return v;
 }
 
-fn np_is_tip20(a20: u64) -> u64 {
+@total @span(a20, 12) fn np_is_tip20(a20: u64) -> u64 {
     return load8(a20) == 0x20 && load8(a20 + 1) == 0xc0 && hd_iszero(a20 + 2, 10);
 }
 
@@ -305,7 +305,7 @@ var np_nc_kc: u64;       // 20 bytes: the keychain address
 var np_nc_s1: u64;       // 32 bytes
 var np_nc_s2: u64;       // 32 bytes
 
-fn np_noncred_init() -> u64 {
+@once fn np_noncred_init() -> u64 {
     if np_nc_tok == 0 {
         np_nc_tok = arena_alloc(20);
         np_nc_kc = arena_alloc(20);
@@ -405,13 +405,19 @@ fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
 // zero): one more SLOAD of the group's slot k32 right before its SSTORE
 // (TIP-20 UserRewardInfo, FeeAMM Pool, TIP-403 PolicyData).
 var np_gl: u64;
+// np_gl and the buffers made with it, on first use.
+@once fn np_gl_once() -> u64 {
+    if np_gl == 0 {
+        np_gl = arena_alloc(32);
+    }
+    return 0;
+}
+
 fn np_group_load(a20: u64, k32: u64) -> u64 {
     if gas_tempo >= TEMPO_T4 {
         return NP_OK;
     }
-    if np_gl == 0 {
-        np_gl = arena_alloc(32);
-    }
+    np_gl_once();
     return np_sload(a20, k32, np_gl);
 }
 

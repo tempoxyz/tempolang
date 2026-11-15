@@ -49,7 +49,7 @@ var zv_nver: u64;         // attestations fully verified
 var zv_xo: [u64; 32];     // extension OIDs seen in the current certificate
 var zv_xn: [u64; 32];
 
-fn zv_init() -> u64 {
+@once fn zv_init() -> u64 {
     if zv_inited == 1 {
         return 0;
     }
@@ -145,7 +145,7 @@ fn cb_is_null() -> u64 {
     return 0;
 }
 
-fn zv_name(p: u64, n: u64, c0: u64, c1: u64, len: u64) -> u64 {
+@total @span(p, n) @pre(len >= 2) fn zv_name(p: u64, n: u64, c0: u64, c1: u64, len: u64) -> u64 {
     if n != len {
         return 0;
     }
@@ -378,7 +378,7 @@ fn zv_parse(doc: u64, n: u64) -> u64 {
 
 // ASCII field names and constants as byte strings (zv_lit(k)).
 var zv_lits: u64;
-fn zv_lit(k: u64) -> u64 {
+@once fn zv_lit(k: u64) -> u64 {
     if zv_lits == 0 {
         zv_lits = arena_alloc(16 * 12);
         zv_put_s(0, 0x6d6f64756c655f69, 0x6400000000000000);  // module_id
@@ -515,7 +515,7 @@ fn zv_time(tag: u64, p: u64, n: u64) -> u64 {
     return days * 86400 + h * 3600 + mi * 60 + s;
 }
 
-fn zv_dd(p: u64) -> u64 {
+@total @span(p, 2) fn zv_dd(p: u64) -> u64 {
     let a = load8(p);
     let b = load8(p + 1);
     if a < 48 || a > 57 || b < 48 || b > 57 {
@@ -526,7 +526,7 @@ fn zv_dd(p: u64) -> u64 {
 
 // OID content equality against a constant (zv_oid(k)).
 var zv_oids: u64;
-fn zv_oid(k: u64) -> u64 {
+@once fn zv_oid(k: u64) -> u64 {
     if zv_oids == 0 {
         zv_oids = arena_alloc(16 * 5);
         // 0 ecdsa-with-SHA384 2a8648ce3d040303 (8)
@@ -940,7 +940,7 @@ fn zv_bhead(p: u64, n: u64) -> u64 {
 
 // APPROVED_PCRS at T13 (pcrs.json): PCR0, PCR1, PCR2.
 var zv_pcrs: u64;
-fn zv_pcr_ok() -> u64 {
+@once fn zv_pcr_ok() -> u64 {
     if zv_pcrs == 0 {
         zv_pcrs = arena_alloc(144);
         let q = zv_pcrs;

@@ -67,7 +67,17 @@ var if_logs_len: u64;
 // write failed; exec_par_sync() before it runs exec itself; and
 // exec_par_begin(1) once the workers forked, exec_par_begin(0) after the
 // block (from then to there it notes every node write, so a record's read
-// of a key no tx of the block wrote needs no check).
+// of a key no tx of the block wrote needs no check). Sender affinity:
+// exec_par_keep(1) in a worker keeps its txs' writes in its own state;
+// exec_par_full(1) before a commit checks every read of that record.
+// Sharded commit: exec_par_wkeys(rec, out, cap) lists a record's written
+// keys, exec_par_kinit(tab, cap) / exec_par_kput(tab, key, w) build an
+// owner table part, exec_par_cls(rec, tabs, stride, n, w) -> 1 when no other
+// worker wrote a key the record reads (2 else), and exec_par_fast(1) before
+// a commit checks only that record's delta-window slots;
+// exec_par_index(rec, out, room) in the worker writes the record's
+// fast-commit index (its delta-window reads' and first write's offsets),
+// exec_par_fidx(index) hands it to the committer with exec_par_fast(1).
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture): no workers
 
 
@@ -113,10 +123,16 @@ var if_bh: u64;               // 256 x 32 bytes
 var if_bh_num: [u64; 256];    // number + 1 of the hash in each slot, 0 empty
 var if_bh_miss: u64;
 
-fn if_bh_put(n: u64, h32: u64) -> u64 {
+// The BLOCKHASH ring, made on first use.
+@once fn if_bh_init() -> u64 {
     if if_bh == 0 {
         if_bh = arena_alloc(256 * 32);
     }
+    return if_bh;
+}
+
+fn if_bh_put(n: u64, h32: u64) -> u64 {
+    if_bh_init();
     let s = n % 256;
     let d = if_bh + 32 * s;
     store64(d, load64(h32));
