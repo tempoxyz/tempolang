@@ -1386,7 +1386,7 @@ fn exec_par_begin(on: u64) -> u64 {
 // a block whose every record is fast notes nothing.
 const PX_PNMAX = 65536;
 var px_pn: u64;       // the records whose writes are not noted yet
-var px_pnn: u64;
+@capacity(PX_PNMAX, drop) var px_pnn: u64;    // full: px_pn_flush notes the pending records and empties it
 
 fn px_pn_flush() -> u64 {
     let j = 0;
@@ -1530,7 +1530,7 @@ const PX_BWMAX = 32768;
 const PX_BWTAB = 65536;      // a power of 2, twice PX_BWMAX
 var px_bw: u64;
 var px_bwt: u64;             // the hash table: entry index + 1 (0 empty)
-var px_bwn: u64;
+@capacity(PX_BWMAX, drop) var px_bwn: u64;    // full: px_bw_flush writes the buffer to the node and empties it
 
 fn px_bw_clear() -> u64 {
     if px_bw == 0 {
@@ -1600,6 +1600,7 @@ fn px_bw_find(kind: u64, a20: u64, k32: u64) -> u64 {
 fn px_bw_put(kind: u64, a20: u64, k32: u64, v: u64) -> u64 {
     if px_bwn == PX_BWMAX {
         px_bw_flush();
+        px_bwn = 0;
     }
     let i = px_bw_slot(kind, a20, k32);
     let x = load64(px_bwt + 8 * i);
@@ -1892,6 +1893,7 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
         // noted when a later record's reads are checked (px_pn_flush)
         if px_pnn == PX_PNMAX {
             px_pn_flush();
+            px_pnn = 0;
         }
         store64(px_pn + 8 * px_pnn, rec);
         px_pnn = px_pnn + 1;
