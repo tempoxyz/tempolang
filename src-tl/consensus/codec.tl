@@ -48,6 +48,15 @@ var cw_sok: u64;
 // No buffer offset reaches 2^62: the guards below on it halt (rt_fatal 70).
 const CW_BIG = 4611686018427387904;
 
+// [b + off, b + off + len) of the m-byte b, as a span.
+@trusted("b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them") @span(b, m, return, len) fn cw_win(b: u64, m: u64, off: u64, len: u64) -> u64 {
+    if off > m || m - off < len {
+        rt_fatal(70);
+        return 0;
+    }
+    return b + off;
+}
+
 fn cw_init() -> u64 {
     if cw_zero == 0 {
         cw_zero = mem_alloc8(64);
@@ -114,13 +123,6 @@ fn cw_since(p0: u64) -> u64 {
     }
     cw_err = 1;
     return 0;
-}
-
-// cw_uint_s for callers that set cw_end to buf's length themselves (dkg.tl,
-// epoch.tl, node/fin.tl): their buffers are unproven here until they pass
-// their span to cw_uint_s.
-fn cw_uint(buf: u64, bits: u64) -> u64 {
-    return cw_uint_s(buf, cw_end, bits);
 }
 
 fn cw_take(n: u64) -> u64 {
@@ -325,12 +327,6 @@ const CW_VMAX = 169;
     return pos;
 }
 
-// cw_put_uint_s for callers outside this file (outcome.tl) that do not pass
-// out's length yet: unproven until they call cw_put_uint_s.
-fn cw_put_uint(out: u64, pos: u64, v: u64) -> u64 {
-    return cw_put_uint_s(out, CW_BIG, pos, v);
-}
-
 // The k bytes of src at out + pos of the n-byte out; the position after them.
 @span(out, n, src, k) fn cw_put_bytes(out: u64, n: u64, pos: u64, src: u64, k: u64) -> u64 {
     if pos > n || n - pos < k || k > 4096 {
@@ -338,9 +334,10 @@ fn cw_put_uint(out: u64, pos: u64, v: u64) -> u64 {
         rt_fatal(70);
         return pos;
     }
+    let d = cw_win(out, n, pos, k);
     let i = 0;
     while i < k fuel 4096 {
-        mem_st8(out + pos, k, i, mem_ld8(src, k, i) & 255);
+        mem_st8(d, k, i, mem_ld8(src, k, i) & 255);
         i = i + 1;
     }
     return pos + k;

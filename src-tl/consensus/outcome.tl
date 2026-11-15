@@ -170,7 +170,7 @@ fn oc_begin() -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let d = ep_set_find(dk_dealers, dk_nd, ep_win(x, n, 0, 32));
+    let d = dk_dfind(ep_win(x, n, 0, 32));
     if d >= DK_MAXD {
         // ep_set_find: an index < dk_nd <= DK_MAXD or U64_ALL (not found)
         if d != U64_ALL {
@@ -402,6 +402,11 @@ fn oc_check(d: u64) -> u64 {
     if oc_p_tag != 0 || pcn > DK_PUBCAP {
         return 0;
     }
+    // oc_parse leaves its pointers inside x
+    if oc_p_c < x {
+        rt_fatal(70);
+        return 0;
+    }
     if dk_check_pub(d, ep_win(x, OC_LCAP, oc_p_c - x, pcn), pcn) == 0 {
         return 0;
     }
@@ -416,9 +421,13 @@ fn oc_check(d: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
+    if keys < x || c < x || v0 < x {
+        rt_fatal(70);
+        return 0;
+    }
     let j = 0;
     while j < np fuel DK_MAXD {
-        if ep_eq(ep_win(x, OC_LCAP, keys - x + 32 * j, 32), ep_set_key(dk_players, j), 32) == 0 {
+        if ep_eq(ep_win(x, OC_LCAP, keys - x + 32 * j, 32), dk_pkey(j), 32) == 0 {
             return 0;
         }
         j = j + 1;
@@ -453,7 +462,7 @@ fn oc_check(d: u64) -> u64 {
             if ep_cmp(ep_win(x, OC_LCAP, qo + 1, 32), dk_r_m(), 32) != 0 {
                 return 0;
             }
-            let hl = dk_uint(c, 0, oc_p_cn);
+            let hl = dk_uint(ep_win(x, OC_LCAP, c - x, oc_p_cn), 0, oc_p_cn);
             let cp = cw_pos;
             if cp >= OC_AMAX {
                 rt_fatal(70);
@@ -510,11 +519,10 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
     let nd = dk_nd;
     let np = dk_np;
     let dl = oc_dl_m();
-    let pl = dk_players;
     if nd == 0 {
         return 0;
     }
-    if nd > DK_MAXD || np > DK_MAXD || out >= OC_AMAX || dl >= OC_AMAX || pl >= OC_AMAX {
+    if nd > DK_MAXD || np > DK_MAXD || out >= OC_AMAX || dl >= OC_AMAX {
         rt_fatal(70);
         return 0;
     }
@@ -560,7 +568,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         }
         oc_parse(xs, xn);
         let v0 = oc_p_vals;
-        if v0 >= OC_AMAX {
+        if v0 >= OC_AMAX || v0 < xs {
             rt_fatal(70);
             return 0;
         }
@@ -591,7 +599,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
     ep_put8(out, on, p + 2, (np >> 16) & 255);
     ep_put8(out, on, p + 3, (np >> 8) & 255);
     ep_put8(out, on, p + 4, np & 255);
-    p = cw_put_uint(out, p + 5, t);
+    p = cw_put_uint_s(out, on, p + 5, t);
     if dk_full == 0 {
         i = 0;
         while i < ns fuel DK_MAXD {
@@ -639,24 +647,24 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         k = k + 1;
     }
     // selected dealers, players, revealed
-    p = cw_put_uint(out, p, ns);
+    p = cw_put_uint_s(out, on, p, ns);
     i = 0;
     while i < ns fuel DK_MAXD {
         if p >= OC_AMAX {
             rt_fatal(70);
             return 0;
         }
-        ep_cpy(ep_win(out, on, p, 32), ep_set_key(dk_dealers, oc_sel[i]), 32);
+        ep_cpy(ep_win(out, on, p, 32), dk_dkey(oc_sel[i]), 32);
         p = p + 32;
         i = i + 1;
     }
-    p = cw_put_uint(out, p, np);
+    p = cw_put_uint_s(out, on, p, np);
     if p >= OC_AMAX {
         rt_fatal(70);
         return 0;
     }
     let kn = 32 * np;
-    ep_cpy(ep_win(out, on, p, kn), ep_set_kn(pl, 0, kn), kn);
+    ep_cpy(ep_win(out, on, p, kn), dk_pkn(kn), kn);
     p = p + 32 * np;
     let nr = 0;
     j = 0;
@@ -666,7 +674,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         }
         j = j + 1;
     }
-    p = cw_put_uint(out, p, nr);
+    p = cw_put_uint_s(out, on, p, nr);
     j = 0;
     while j < np fuel DK_MAXD {
         if p >= OC_AMAX {
@@ -674,7 +682,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
             return 0;
         }
         if oc_nrev[j] >= thr {
-            ep_cpy(ep_win(out, on, p, 32), ep_set_key(dk_players, j), 32);
+            ep_cpy(ep_win(out, on, p, 32), dk_pkey(j), 32);
             p = p + 32;
         }
         j = j + 1;
@@ -688,12 +696,16 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
     }
     let co = ep_o_out;
     let con = ep_o_outn;
+    if co < cur {
+        rt_fatal(70);
+        return 0;
+    }
     let ep = dk_epoch;
     if out >= OC_AMAX || con >= OC_AMAX || ep == U64_ALL {
         rt_fatal(70);
         return 0;
     }
-    let p = cw_put_uint(out, 0, ep + 1);
+    let p = cw_put_uint_s(out, EP_SCAP, 0, ep + 1);
     if p >= OC_AMAX {
         rt_fatal(70);
         return 0;

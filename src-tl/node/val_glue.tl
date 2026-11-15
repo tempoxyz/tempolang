@@ -714,7 +714,7 @@ fn vg_anchor0(gen: u64, n: u64) -> u64 {
     vg_anchored = 1;
     // epoch 0's identity, from the genesis outcome
     if ep_hdr(raw, n) == 1 && ep_h_xn != 0 {
-        nfin_learn(ep_h_x, ep_h_xn);
+        nfin_learn(ep_hx(ep_h_xn), ep_h_xn);
     }
     mem_copy(gen, vt_tip, 32);
     // block 0 for the devp2p peers (node_dw_block)
@@ -2611,17 +2611,17 @@ fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
     if h == ep_last(ep_of(h)) {
         vg_bd_keep(ep_of(h), d, ep_h_x, ep_h_xn);
         // the next epoch's identity, for the snapshot (node_stop)
-        nfin_learn(ep_h_x, ep_h_xn);
+        nfin_learn(ep_hx(ep_h_xn), ep_h_xn);
         return 0;
     }
     vg_ep_init();
-    vg_n_kept = vg_n_kept + oc_keep(h, ep_h_x, ep_h_xn);
+    vg_n_kept = vg_n_kept + oc_keep(h, ep_hx(ep_h_xn), ep_h_xn);
     // a log of the round the voter runs, committed after it entered the
     // epoch (the node commits catch-up blocks itself, not through the
     // voter's block path): the round needs it now (a reveal for a round we
     // missed); node_logs only feeds what was held at entry
     if dk_on == 1 && ep_of(h) == dk_epoch {
-        vg_n_fed = vg_n_fed + dk_on_log(ep_h_x, ep_h_xn);
+        vg_n_fed = vg_n_fed + dk_on_log(ep_hx(ep_h_xn), ep_h_xn);
     }
     if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_h_x, vd_mypk, 32) == 1 {
         vg_mylog_fin = dk_epoch + 1;
@@ -2845,7 +2845,7 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
     while i < n fuel VT_DEPTH {
         let c = vt_chain[i];
         if ep_hdr(vt_raw[c], vt_len[c]) == 1 && ep_h_xn > 0 && ep_of(ep_h_num) == e && ep_h_num < h {
-            oc_add(ep_h_x, ep_h_xn);
+            oc_add(ep_hx(ep_h_xn), ep_h_xn);
         }
         i = i + 1;
     }

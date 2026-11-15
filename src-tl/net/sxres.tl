@@ -318,7 +318,7 @@ fn sq_reset(ep: u64) -> u64 {
 @span(out, SQ_TXN, c, cl) fn sq_resp(out: u64, id: u64, c: u64, cl: u64) -> u64 {
     sq_put64(out, id);
     mem_st8(out, SQ_TXN, 8, 1);
-    let k = cw_put_uint(out, 9, cl);
+    let k = cw_put_uint_s(out, SQ_TXN, 9, cl);
     // k <= 19: 9 and a LEB128 of at most 10 bytes; cl <= SQ_CMAX, so the
     // copy ends at most at 275 of the SQ_TXN bytes
     if k <= 19 && cl <= SQ_CMAX {
