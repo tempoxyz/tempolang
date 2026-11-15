@@ -204,3 +204,9 @@ check0 < tests/safety/ok_once_grow.tl => tests/safety/ok_once_grow.report
 !1 check0 < tests/safety/reject_once_early.tl => tests/safety/reject_once_early.report
 !1 build0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.out
 !1 check0 < tests/safety/reject_grow_reset.tl => tests/safety/reject_grow_reset.report
+!1 build0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.out
+!1 check0 < tests/safety/reject_run_const_shadow.tl => tests/safety/reject_run_const_shadow.report
+!1 build0 < tests/safety/reject_run_const_param.tl => tests/safety/reject_run_const_param.out
+!1 check0 < tests/safety/reject_run_const_param.tl => tests/safety/reject_run_const_param.report
+build0 < tests/safety/ok_run_const_scope.tl
+check0 < tests/safety/ok_run_const_scope.tl => tests/safety/ok_run_const_scope.report
