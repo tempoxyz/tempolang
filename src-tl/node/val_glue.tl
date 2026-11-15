@@ -66,8 +66,17 @@
 //                   ms, our dealer log or the outcome), "P <view>
 //                   <number> <digest> r" (a re-proposal) or "P <view>
 //                   fail <code>", each ending " w=<unix ms>" (the wall
-//                   clock, vg_wall; F lines too). The build seals what
-//                   executed by VG_BUILD_MS.
+//                   clock, vg_wall; F lines too). A built block's line
+//                   also carries s=, x= (the selection's and execution's
+//                   ms), c= (the selection cap) and its stages in us:
+//                   pre= (0 built here, 1 by a forked child, 2 between
+//                   messages), cls_us= lres_us= merge_us= (the selection's
+//                   classification, lane nonce reads and merge), root_us=
+//                   (receipts and state roots), seal_us=, lanes= (lanes
+//                   read), wait_us= (node_propose on this thread: the
+//                   critical path), send_us= (the broadcast, done before
+//                   the line), oc_us= (an outcome's computation). The
+//                   build seals what executed by VG_BUILD_MS.
 //                   The extra data is the epoch section's (vt_extra).
 //   node_finalized  "F <view> <digest>[ *]" as the stub prints, then
 //                   vt_node_finalized commits every block up to it (each
@@ -1300,10 +1309,32 @@ fn vg_wall() -> u64 {
     return 0;
 }
 
+// " <key>=<value>" on a P line.
+fn vg_kv(k: u64, v: u64) -> u64 {
+    put(' ');
+    vg_puts(k);
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+var vg_k_pre: [u8; 8] = "pre";
+var vg_k_cls: [u8; 8] = "cls_us";
+var vg_k_lres: [u8; 8] = "lres_us";
+var vg_k_mrg: [u8; 16] = "merge_us";
+var vg_k_root: [u8; 8] = "root_us";
+var vg_k_seal: [u8; 8] = "seal_us";
+var vg_k_lanes: [u8; 8] = "lanes";
+var vg_k_wait: [u8; 8] = "wait_us";
+var vg_k_send: [u8; 8] = "send_us";
+var vg_k_oc: [u8; 8] = "oc_us";
+
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
+    let qu = imp_now_us();
+    let ocu = 0;
     vt_extra_n = 0;
     let what = 0;
     mp_poll(sk_now_ms());
@@ -1329,7 +1360,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             return 1;
         }
         if ph != U64_ALL && ph + 1 == ep_last(e) {
+            ocu = imp_now_us();
             let on = vg_outcome(parent, e, ph + 1);
+            ocu = imp_now_us() - ocu;
             if on == 0 {
                 vg_prop_fail = vg_prop_fail + 1;
                 vg_puts(bufaddr(vg_m_pnoout));
@@ -1404,15 +1437,20 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         }
         return 0;
     }
-    put('P');
-    put(' ');
-    put_num(view);
-    put(' ');
     let s = vt_find(out);
     if s == VT_NONE {
         vg_prop_fail = vg_prop_fail + 1;
         return 0;
     }
+    // sent before the line is printed, so the line carries the send's time
+    let wu = imp_now_us() - qu;
+    let su = imp_now_us();
+    np_bcast(3, 0, vt_raw[s], vt_len[s]);
+    su = imp_now_us() - su;
+    put('P');
+    put(' ');
+    put_num(view);
+    put(' ');
     vg_prop_ok = vg_prop_ok + 1;
     put_num(vt_num[s]);
     put(' ');
@@ -1443,6 +1481,24 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         put('=');
         put_num(pr_selcap);
     }
+    // the stages (us): how it was built (0 here, 1 a forked child, 2
+    // between messages), the selection's classification, lane nonce reads
+    // and merge, the roots, the seal, the lanes read; then the time
+    // node_propose took on this thread (the wait for a forked child and its
+    // overlay's seal, or the whole build), the broadcast's, and an
+    // outcome's computation at the epoch's last height
+    vg_kv(bufaddr(vg_k_pre), pr_pre);
+    vg_kv(bufaddr(vg_k_cls), pr_stg[PR_G_CLS]);
+    vg_kv(bufaddr(vg_k_lres), pr_stg[PR_G_LRES]);
+    vg_kv(bufaddr(vg_k_mrg), pr_stg[PR_G_MERGE]);
+    vg_kv(bufaddr(vg_k_root), pr_stg[PR_G_ROOT]);
+    vg_kv(bufaddr(vg_k_seal), pr_stg[PR_G_SEAL]);
+    vg_kv(bufaddr(vg_k_lanes), pr_stg[PR_G_LANES]);
+    vg_kv(bufaddr(vg_k_wait), wu);
+    vg_kv(bufaddr(vg_k_send), su);
+    if what == 1 {
+        vg_kv(bufaddr(vg_k_oc), ocu);
+    }
     if what == 1 {
         vg_n_out_prop = vg_n_out_prop + 1;
         put(' ');
@@ -1455,7 +1511,6 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vg_wall();
     put(10);
     flush();
-    np_bcast(3, 0, vt_raw[s], vt_len[s]);
     if vd_tr != 0 {
         vd_tr_ev('p', view, pr_nsel);
     }

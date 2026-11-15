@@ -1563,6 +1563,7 @@ var imp_build: u64;
 var imp_bad_tx: u64;
 var imp_b_gas: u64;
 var imp_b_rroot: u64;     // 32
+var imp_b_root_us: u64;   // the build's receipts and state roots (us)
 var imp_b_skip: u64;
 var imp_b_deadline: u64;
 var imp_b_maxtx: u64;
@@ -1574,6 +1575,11 @@ var imp_clk: u64;         // 16
 @bound(IMP_STEP_COST) fn imp_now_ms() -> Millis {
     syscall6(228, 1, imp_clk, 0, 0, 0, 0);
     return load64(imp_clk) * 1000 + load64(imp_clk + 8) / 1000000;
+}
+
+@bound(IMP_STEP_COST) fn imp_now_us() -> u64 {
+    syscall6(228, 1, imp_clk, 0, 0, 0, 0);
+    return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
 }
 
 // Build mode with skipping: leaves out tx k.
@@ -2874,12 +2880,14 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if imp_build == 1 {
         imp_b_gas = imp_gas_sum;
         imp_trie_open = 0;
+        let ru = imp_now_us();
         if trie_root(imp_b_rroot) != IF_OK {
             return U_TRIE;
         }
         if state_root(imp_root) != IF_OK {
             return U_STATE_ROOT;
         }
+        imp_b_root_us = imp_now_us() - ru;
         if r0 != 0 {
             imp_px_troot = imp_px_troot + imp_px_clk() - r0;
         }
