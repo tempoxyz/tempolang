@@ -532,128 +532,106 @@ fn w_mulp(a: u64, b: u64, full: u64) -> u64 {
 // quotient to DQ (17 digits) and the remainder to DR (8 digits). Digits are
 // below 2^32, so masking a loaded digit with W_M32 keeps its value (and
 // the carries below 2^32 and borrows of 0 or 1 likewise).
-@total @pre(m <= 18 && n >= 1 && n <= 8) fn w_divcore(m: u64, n: u64) -> u64 {
+@trusted("raw scratch digit access: Knuth division over w_scr's DU, DV, DUN, DVN, DQ and DR cells, kept raw for speed") @pre(m <= 18 && n >= 1 && n <= 8) fn w_divcore(m: u64, n: u64) -> u64 {
+    let s = w_scratch();
+    let u = s + W_DU;
+    let v = s + W_DV;
+    let un = s + W_DUN;
+    let vn = s + W_DVN;
+    let q = s + W_DQ;
+    let r = s + W_DR;
     w_zerodig(W_CDQ, 17);
     w_zerodig(W_CDR, 8);
     if n == 1 {
-        let v0 = w_sg(W_CDV) & W_M32;
-        if v0 == 0 {
-            rt_fatal(99); return 0;
-        }
+        let v0 = load64(v + 8 * 0);
         let k = 0;
-        let c = 0;
-        while c < m fuel 18 {
-            let j = m - c;
-            let num = (k << 32) | w_sg(W_CDU + j - 1);
-            w_ss(W_CDQ + j - 1, num / v0);
-            k = num % v0;
-            c = c + 1;
+        let jj = m;
+        while jj > 0 fuel 18 {
+            let j = jj - 1;
+            let num = (k << 32) | load64(u + 8 * j);
+            let qq = num / v0;
+            store64(q + 8 * j, qq);
+            k = num - qq * v0;
+            jj = j;
         }
-        w_ss(W_CDR, k);
+        store64(r + 8 * 0, k);
         return 0;
     }
-    if m < n {
-        rt_fatal(99); return 0;
-    }
-    let sh = w_nlz32(w_sg(W_CDV + n - 1)) & 31;
+    let sh = w_nlz32(load64(v + 8 * (n - 1)));
     let rs = 32 - sh;
-    let i = 1;
-    while i < n fuel 8 {
-        w_ss(W_CDVN + i, ((w_sg(W_CDV + i) << sh) & W_M32) | (w_sg(W_CDV + i - 1) >> rs));
-        i = i + 1;
+    let i = n - 1;
+    while i > 0 fuel 8 {
+        store64(vn + 8 * i, ((load64(v + 8 * i) << sh) & W_M32) | (load64(v + 8 * (i - 1)) >> rs));
+        i = i - 1;
     }
-    w_ss(W_CDVN, (w_sg(W_CDV) << sh) & W_M32);
-    w_ss(W_CDUN + m, w_sg(W_CDU + m - 1) >> rs);
-    let i2 = 1;
-    while i2 < m fuel 18 {
-        w_ss(W_CDUN + i2, ((w_sg(W_CDU + i2) << sh) & W_M32) | (w_sg(W_CDU + i2 - 1) >> rs));
-        i2 = i2 + 1;
+    store64(vn + 8 * 0, (load64(v + 8 * 0) << sh) & W_M32);
+    store64(un + 8 * m, load64(u + 8 * (m - 1)) >> rs);
+    i = m - 1;
+    while i > 0 fuel 18 {
+        store64(un + 8 * i, ((load64(u + 8 * i) << sh) & W_M32) | (load64(u + 8 * (i - 1)) >> rs));
+        i = i - 1;
     }
-    w_ss(W_CDUN, (w_sg(W_CDU) << sh) & W_M32);
-    let vtop = w_sg(W_CDVN + n - 1) & W_M32;
-    let vsec = w_sg(W_CDVN + n - 2) & W_M32;
-    if vtop == 0 {
-        rt_fatal(99); return 0;
-    }
-    let top = m - n;
-    let c = 0;
-    while c <= top fuel 18 {
-        let j = top - c;
-        let num = (w_sg(W_CDUN + j + n) << 32) | w_sg(W_CDUN + j + n - 1);
+    store64(un + 8 * 0, (load64(u + 8 * 0) << sh) & W_M32);
+    let vtop = load64(vn + 8 * (n - 1));
+    let vsec = load64(vn + 8 * (n - 2));
+    let jj = m - n + 1;
+    while jj > 0 fuel 18 {
+        let j = jj - 1;
+        let num = (load64(un + 8 * (j + n)) << 32) | load64(un + 8 * (j + n - 1));
         let qhat = num / vtop;
-        let rhat = num % vtop;
-        let t = 0;
-        while t < 4 fuel 4 {
-            if qhat <= W_M32 {
-                let rr = (rhat << 32) | w_sg(W_CDUN + j + n - 2);
-                if qhat * vsec <= rr {
-                    break;
-                }
-            }
-            if qhat == 0 || rhat > W_M32 {
-                rt_fatal(99); return 0;
-            }
+        let rhat = num - qhat * vtop;
+        while qhat > W_M32 || qhat * vsec > ((rhat << 32) | load64(un + 8 * (j + n - 2))) fuel 4 {
             qhat = qhat - 1;
             rhat = rhat + vtop;
             if rhat > W_M32 {
                 break;
             }
-            t = t + 1;
-        }
-        if qhat > W_M32 {
-            rt_fatal(99); return 0;
         }
         let carry = 0;
         let bw = 0;
-        let i3 = 0;
-        while i3 < n fuel 8 {
-            let p = qhat * (w_sg(W_CDVN + i3) & W_M32) + (carry & W_M32);
+        i = 0;
+        while i < n fuel 8 {
+            let p = qhat * load64(vn + 8 * i) + carry;
             carry = p >> 32;
-            let sub = (p & W_M32) + (bw & 1);
-            let ui = W_CDUN + i3 + j;
-            let x = w_sg(ui) & W_M32;
+            let sub = (p & W_M32) + bw;
+            let x = load64(un + 8 * (i + j));
             if x >= sub {
-                w_ss(ui, x - sub);
+                store64(un + 8 * (i + j), x - sub);
                 bw = 0;
             } else {
-                w_ss(ui, x + W_B32 - sub);
+                store64(un + 8 * (i + j), x + W_B32 - sub);
                 bw = 1;
             }
-            i3 = i3 + 1;
+            i = i + 1;
         }
-        let sub2 = (carry & W_M32) + (bw & 1);
-        let utop = W_CDUN + j + n;
-        let x2 = w_sg(utop) & W_M32;
+        let sub2 = carry + bw;
+        let x2 = load64(un + 8 * (j + n));
         let negf = 0;
         if x2 >= sub2 {
-            w_ss(utop, x2 - sub2);
+            store64(un + 8 * (j + n), x2 - sub2);
         } else {
-            w_ss(utop, (x2 + W_B32 - sub2) & W_M32);
+            store64(un + 8 * (j + n), (x2 + W_B32 - sub2) & W_M32);
             negf = 1;
         }
         if negf != 0 {
-            if qhat == 0 {
-                rt_fatal(99); return 0;
-            }
             qhat = qhat - 1;
-            let cc = 0;
-            let i4 = 0;
-            while i4 < n fuel 8 {
-                let ui = W_CDUN + i4 + j;
-                let t2 = (w_sg(ui) & W_M32) + (w_sg(W_CDVN + i4) & W_M32) + (cc & 1);
-                w_ss(ui, t2 & W_M32);
-                cc = t2 >> 32;
-                i4 = i4 + 1;
+            let c = 0;
+            i = 0;
+            while i < n fuel 8 {
+                let t = load64(un + 8 * (i + j)) + load64(vn + 8 * i) + c;
+                store64(un + 8 * (i + j), t & W_M32);
+                c = t >> 32;
+                i = i + 1;
             }
-            w_ss(utop, ((w_sg(utop) & W_M32) + (cc & 1)) & W_M32);
+            store64(un + 8 * (j + n), (load64(un + 8 * (j + n)) + c) & W_M32);
         }
-        w_ss(W_CDQ + j, qhat);
-        c = c + 1;
+        store64(q + 8 * j, qhat);
+        jj = j;
     }
-    let i5 = 0;
-    while i5 < n fuel 8 {
-        w_ss(W_CDR + i5, (w_sg(W_CDUN + i5) >> sh) | ((w_sg(W_CDUN + i5 + 1) << rs) & W_M32));
-        i5 = i5 + 1;
+    i = 0;
+    while i < n fuel 8 {
+        store64(r + 8 * i, (load64(un + 8 * i) >> sh) | ((load64(un + 8 * (i + 1)) << rs) & W_M32));
+        i = i + 1;
     }
     return 0;
 }
