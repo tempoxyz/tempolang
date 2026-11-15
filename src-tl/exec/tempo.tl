@@ -2327,7 +2327,7 @@ fn tp_wb_lists() -> u64 {
         n = n + 1;
         q = q + 1;
     }
-    sx_sort(tp_wlg(), 8 * n);
+    sx_sort(tp_wlg(), n);
     let m = 0;
     q = 0;
     while q < n fuel 131072 {
@@ -2347,7 +2347,7 @@ fn tp_wb_lists() -> u64 {
         span_st64(tp_elg(), SX_MAXS, q, sx_el(sx_dle, q));
         q = q + 1;
     }
-    sx_sort(tp_elg(), 8 * sx_dlen);
+    sx_sort(tp_elg(), sx_dlen);
     tp_eln = sx_dlen;
     return sx_dlen;
 }
@@ -2402,8 +2402,8 @@ fn tp_wb_sort() -> u64 {
         if tp_wln > TP_WLN || tp_eln > SX_MAXS {
             rt_fatal(99); return 0;
         }
-        sx_sort(tp_wlg(), 8 * tp_wln);
-        sx_sort(tp_elg(), 8 * tp_eln);
+        sx_sort(tp_wlg(), tp_wln);
+        sx_sort(tp_elg(), tp_eln);
     }
     return 0;
 }
@@ -2730,8 +2730,8 @@ fn tp_bat_flush() -> u64 {
     if tp_bat == 0 || (tp_ban == 0 && tp_ben == 0) {
         return IF_OK;
     }
-    sx_sort(tp_bag(), 8 * tp_ban);
-    sx_sort(tp_beg(), 8 * tp_ben);
+    sx_sort(tp_bag(), tp_ban);
+    sx_sort(tp_beg(), tp_ben);
     if tp_bat_cn == 1 {
         let q = 0;
         let nb = tp_ben;

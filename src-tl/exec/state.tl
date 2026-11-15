@@ -206,7 +206,7 @@ fn sx_dl_on() -> u64 {
 // In-place heapsort of n u64 at p (ascending).
 // In-place heapsort of n u64 at p (ascending), through span.tl's bounded
 // accessors: every index is proven below n.
-@span(p, n) @pre(s < n) fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
+@span(p, n * 8) @pre(s < n) fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
     let r = s;
     let d = 0;
     while d < 64 fuel 64 {
@@ -314,18 +314,14 @@ var sx_rs_cnt: u64;      // 1024 words
     return 0;
 }
 
-@span(p, nb) fn sx_sort(p: u64, nb: u64) -> u64 {
-    let n = nb / 8;
-    if n > nb || nb % 8 != 0 {
-        rt_fatal(95); return 0;      // nb is a whole number of words
-    }
+@span(p, n * 8) fn sx_sort(p: u64, n: u64) -> u64 {
     if n < 2 {
         return 0;
     }
     if n > 1048576 {
         rt_fatal(95); return 0;
     }
-    if n > SX_RSORT && sx_rsort(p, nb) == 1 {
+    if n > SX_RSORT && sx_rsort(p, n * 8) == 1 {
         return 0;
     }
     if n <= SX_ISORT {
@@ -372,7 +368,7 @@ var sx_rs_cnt: u64;      // 1024 words
         let e = n - k;      // n - 1 down to 1
         k = k + 1;
         if e < n {
-            if e > 0 && e <= nb {
+            if e > 0 && e < n {
                 let t = span_ld64(p, n, 0);
                 span_st64(p, n, 0, span_ld64(p, n, e));
                 span_st64(p, n, e, t);

@@ -26,6 +26,7 @@ const TR_MAXF = 262144;
 const TR_FS = 328;           // frame record bytes
 const TR_FSW = 41;           // TR_FS / 8 words
 const TR_FW = 10747904;      // TR_MAXF * TR_FSW: frame table words
+const TR_FB = 85983232;    // TR_FW * 8: bytes
 const TRF_PARENT = 0;        // parent frame + 1, 0 for a root
 const TRF_KIND = 8;          // TraceKind
 const TRF_DEPTH = 16;
@@ -94,14 +95,17 @@ const TR_MAXL = 262144;
 const TR_LS = 64;            // log record: frame, position, index, next + 1, heap offset, ntop, dlen
 const TR_LSW = 8;            // TR_LS / 8 words
 const TR_LW = 2097152;       // TR_MAXL * TR_LSW
+const TR_LB = 16777216;    // TR_LW * 8: bytes
 const TR_MAXA = 65536;
 const TR_AS = 160;           // account: addr 32 | pre bal 32 | post bal 32 | pre nonce @96 | post nonce @104 | pre code @112, len @120 | post code @128, len @136 | post flags @144 | pre live @152
 const TR_ASW = 20;           // TR_AS / 8 words
 const TR_AW = 1310720;       // TR_MAXA * TR_ASW
+const TR_AB = 10485760;    // TR_AW * 8: bytes
 const TR_MAXS = 524288;
 const TR_SS = 104;           // slot: account index | key 32 @8 | pre 32 @40 | post 32 @72
 const TR_SSW = 13;           // TR_SS / 8 words
 const TR_SW = 6815744;       // TR_MAXS * TR_SSW
+const TR_SB = 54525952;    // TR_SW * 8: bytes
 const TR_TOP = 140737488355328;   // 2^47: every mapping lies below it
 const TR_PIDX = 1125899906842624; // 2^50: no record index the node passes comes near it
 const TR_MAXK = 4294967296;  // logs of one transaction: far more than memory holds
@@ -160,24 +164,25 @@ fn tr_init() -> u64 {
     return 0;
 }
 
-@trusted("tr_f is 0 or the TR_FS * TR_MAXF-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_FW) fn tr_fm() -> u64 {
+@trusted("tr_f is 0 or the TR_FS * TR_MAXF-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_FB) fn tr_fm() -> u64 {
     if tr_f == 0 { rt_fatal(99); return 0; }
     return tr_f;
 }
 
-@trusted("tr_l is 0 or the TR_LS * TR_MAXL-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_LW) fn tr_lm() -> u64 {
+@trusted("tr_l is 0 or the TR_LS * TR_MAXL-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_LB) fn tr_lm() -> u64 {
     if tr_l == 0 { rt_fatal(99); return 0; }
     return tr_l;
 }
 
-@trusted("tr_a is 0 or the TR_AS * TR_MAXA-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_AW) fn tr_am() -> u64 {
+@trusted("tr_a is 0 or the TR_AS * TR_MAXA-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_AB) fn tr_am() -> u64 {
     if tr_a == 0 { rt_fatal(99); return 0; }
     return tr_a;
 }
 
 const TR_SEW = 24;   // SX_SE / 8: a storage entry in words
+const TR_SEB = 192;        // TR_SEW * 8: bytes
 
-@trusted("tr_s is 0 or the TR_SS * TR_MAXS-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_SW) fn tr_sm() -> u64 {
+@trusted("tr_s is 0 or the TR_SS * TR_MAXS-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_SB) fn tr_sm() -> u64 {
     if tr_s == 0 { rt_fatal(99); return 0; }
     return tr_s;
 }
@@ -509,11 +514,11 @@ fn tr_log(k0: u64, rec: u64) -> u64 {
 
 // Byte off of state.tl's storage entry e (SX_SE bytes), with 32 bytes from
 // there inside it.
-@trusted("tr_ep(e, 0) is sx_ent(e), the SX_SE-byte entry e < SX_MAXS of the SX_SE * SX_MAXS-byte sx_sto; it halts otherwise") @span(return, TR_SEW) fn tr_ent(e: u64) -> u64 {
+@trusted("tr_ep(e, 0) is sx_ent(e), the SX_SE-byte entry e < SX_MAXS of the SX_SE * SX_MAXS-byte sx_sto; it halts otherwise") @span(return, TR_SEB) fn tr_ent(e: u64) -> u64 {
     return tr_ep(e, 0);
 }
 
-@trusted("jr_w is 0 or the 32 * SX_JMAX-byte block sx_init made (its only assignment); halts on 0 or j >= SX_JMAX") @span(return, 4) fn tr_jw(j: u64) -> u64 {
+@trusted("jr_w is 0 or the 32 * SX_JMAX-byte block sx_init made (its only assignment); halts on 0 or j >= SX_JMAX") @span(return, 32) fn tr_jw(j: u64) -> u64 {
     if jr_w == 0 || j >= SX_JMAX { rt_fatal(99); return 0; }
     return jr_w + 32 * j;
 }
@@ -623,8 +628,10 @@ const TR_MAXST = 2097152;
 const TR_STS = 96;           // step: pc | op | gas | cost | depth | refund | stack off | stack words | mem off | mem len | rd off | rd len (each u64, @0..88)
 const TR_STSW = 12;          // TR_STS / 8 words
 const TR_STW = 25165824;     // TR_MAXST * TR_STSW
+const TR_STB = 201326592;  // TR_STW * 8: bytes
 const TR_STS2W = 21;         // TR_STS2 / 8 words
 const TR_ST2W = 44040192;    // TR_MAXST * TR_STS2W
+const TR_ST2B = 352321536; // TR_ST2W * 8: bytes
 const TR_STS2 = 168;         // second record: flags | key 32 @8 | value 32 @40 | address 20 @72 | halted @96 | frame + 1 @104 | memory written: offset @112, length @120 (RS_NONE: none) | pushed words: heap offset @128, count @136 | gas after @144 | memory written: heap offset @152, length @160
 const TRS_NONE = 18446744073709551615;
 const TRSF_COST = 1;         // cost set
@@ -661,12 +668,12 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
     return 0;
 }
 
-@trusted("tr_st is 0 or the TR_STS * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0") @span(return, TR_STW) fn tr_stm() -> u64 {
+@trusted("tr_st is 0 or the TR_STS * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0") @span(return, TR_STB) fn tr_stm() -> u64 {
     if tr_st == 0 { rt_fatal(99); return 0; }
     return tr_st;
 }
 
-@trusted("tr_st2 is 0 or the TR_STS2 * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0") @span(return, TR_ST2W) fn tr_st2m() -> u64 {
+@trusted("tr_st2 is 0 or the TR_STS2 * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0") @span(return, TR_ST2B) fn tr_st2m() -> u64 {
     if tr_st2 == 0 { rt_fatal(99); return 0; }
     return tr_st2;
 }

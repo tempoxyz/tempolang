@@ -233,7 +233,7 @@ var pc_memo_out: [u64; 4];
 }
 
 // p, a span of len bytes, as a span of its nw = len / 8 whole words.
-@trusted("nw * 8 <= len, checked: the nw words lie inside the len bytes; halts otherwise") @span(p, len, return, nw) fn pc_wspan(p: u64, len: u64, nw: u64) -> u64 {
+@trusted("nw * 8 <= len, checked: the nw words lie inside the len bytes; halts otherwise") @span(p, len, return, nw * 8) fn pc_wspan(p: u64, len: u64, nw: u64) -> u64 {
     if nw > len / 8 { rt_fatal(SPAN_BAD); return 0; }
     return p;
 }

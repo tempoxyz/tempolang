@@ -56,14 +56,14 @@ fn pcm_init() -> u64 {
     if pcm_vn == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_vn;
 }
-@trusted("pcm_p is 0 or the 8 * PCM_PL-byte block pcm_init made; halts on 0") @span(return, PCM_PL) fn pcm_pp() -> u64 {
+@trusted("pcm_p is 0 or the 8 * PCM_PL-byte block pcm_init made; halts on 0") @span(return, PCM_PL * 8) fn pcm_pp() -> u64 {
     if pcm_p == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_p;
 }
 
 // Limb i of a PCM_LIMBS-limb buffer (pcm_m, pcm_b, pcm_r, pcm_vn); an
 // index past it halts.
-@span(a, PCM_LIMBS) fn pcm_ld(a: u64, i: u64) -> u64 {
+@span(a, PCM_LIMBS * 8) fn pcm_ld(a: u64, i: u64) -> u64 {
     if i >= PCM_LIMBS {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -71,7 +71,7 @@ fn pcm_init() -> u64 {
     return span_ld64(a, PCM_LIMBS, i);
 }
 
-@span(a, PCM_LIMBS) fn pcm_st(a: u64, i: u64, v: u64) -> u64 {
+@span(a, PCM_LIMBS * 8) fn pcm_st(a: u64, i: u64, v: u64) -> u64 {
     if i >= PCM_LIMBS {
         rt_fatal(SPAN_BAD);
         return 0;
