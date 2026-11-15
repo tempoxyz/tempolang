@@ -2086,6 +2086,25 @@ the rest. Without the load, a profile of the one-core replay puts keccak
 first (19%), then the senders' secp256k1 recovery (about 17%) and EVM
 execution (ev_run 25% inclusive).
 
+State roots on a second core: a "D" line before the Y line
+(store/trie_async.tl) forks a root verifier from the state so far, copy
+on write, and the follower then executes with every root deferred. After
+each committed block it moves the block's dirty account and slot records
+(state.tl's dirty lists, as plain keys and values) into a buffer and
+clears them, writing the buffer down a pipe every 256 KiB, so the
+verifier takes a batch of blocks per wakeup; the verifier applies each
+block's records (st_delta_acct, st_delta_slot) and computes and compares
+that block's root with the same incremental root, one block at a time, so
+every root is still checked while block N+1 executes. At EOF the follower
+waits for it ("async_root checked=<n> bad=<m> first_bad=<block>", wall_ms
+to the last root checked) and counts its blocks as state_ok; a bad root
+exits 44 (in sync mode the replay stops at it; here the executor runs to
+the end of the file first). tests/node/snap section 11 checks the 420
+mainnet blocks of section 8 (every root checked, a flipped header root
+found at 4260) and two canaries (a flipped record bit in the message, a
+flipped header root); the mixed devnet run (tests/node/val_full/mix.txt.gz)
+gives all_ok=1201 with checked=1200.
+
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83
 Mgas, every state root matched): 1,009 frames, 999 of them on a copy
