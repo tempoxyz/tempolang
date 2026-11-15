@@ -3288,6 +3288,35 @@ state-gas reservoir.
   table limits of tl0c name their table that way (they were error 45, 7 or
   1 with no text), and the assembler's code, label and jump tables print
   what overflowed and exit 1 (they were a bare exit 13 or 14).
+- **Checker soundness fuzzing**: with checks on by default a false proof is
+  the worst bug, so `fuzz_tlc sound` (src-tl/tests/fuzz_sound.tl) writes
+  each random program three ways: P as drawn (a helper h and a function f,
+  checked by default, with `@pre`, `@range` globals, guarded indexes,
+  counted loops, `||` and `!`, off-by-one bounds, and in half the
+  programs raw `load64`/`store64`/`load8`/`store8` through a global
+  array, arena blocks from a `@trusted` helper and a pointer parameter);
+  T, the same without attributes but with h's `@pre` and every `@range`
+  store asserted by a trap; and R, T with every read passed through an
+  identity call (so neither gen.tl's elision nor the checker knows a bound
+  and every check stays) and every raw access checked against the regions
+  the program allocated (padded so blocks are never adjacent). A rejected
+  line of P is patched in all three (a statement blanked, a condition or
+  value made 0, a loop bound made 0) until P builds; then a `@trusted`
+  main runs f on 48 argument tuples that satisfy its `@pre`. R must not
+  trap where the checker accepted P, P must print what R prints, and T must
+  match R (an elided check that was needed). On main 6,000 programs (3,578
+  of the first 5,000 accepted) found no unsound proof and no elision bug.
+  Against the open checker branches (1,000 to 2,000 programs each) it found
+  one class, in region inference: a parameter's `+` overflow need is
+  proven only at checked call sites, so a function called from a
+  `@trusted` caller counted as proven and trapped
+  (tests/safety/reject_infer_trusted_caller.tl pins main's error 65).
+  Mutating safety.tl's rules one operator at a time (rule mutation test,
+  run by hand) found mutants the regression suite missed:
+  tests/safety/reject_rel_assigned.tl (a relation `x <= y` kept after `y`
+  is assigned) and ok_ne_exact.tl (`x != 0` with `x` known to be 0 made
+  the checker trap) now kill them. CI runs 300 programs per push, the heavy
+  list 10,000.
 - **Store crash DST**: tests/store/state_kill.sh SIGKILLs a real process
   committing blocks to state_kv over kv.tl and restarts it on the same file,
   half the kills timed (0.01..1 s), half by the driver at a disk op drawn
