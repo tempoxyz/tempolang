@@ -1621,13 +1621,16 @@ fn px_bw_clear() -> u64 {
             z = z + 1;
         }
     }
-    // empty the table through its entries
-    let j = 0;
-    while j < px_bwn fuel PX_BWMAX {
+    // empty the table through its entries, the last added first: each
+    // one's probe still passes only the entries added before it (emptied
+    // first, an earlier one would end a later one's probe at its slot and
+    // leave the later one in the table, which then filled up)
+    let j = px_bwn;
+    while j > 0 fuel PX_BWMAX {
+        j = j - 1;
         let e = px_bw + 128 * j;
         let i = px_bw_slot(load64(e), e + 8, e + 32);
         store64(px_bwt + 8 * i, 0);
-        j = j + 1;
     }
     px_bwn = 0;
     return 0;
