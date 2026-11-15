@@ -1489,7 +1489,7 @@ fn sf_guard_scan(i: u64, b: u64, e: u64) -> u64 {
 // A @rec function's depth is its first parameter as the caller passed it:
 // the body never declares a local of its name or assigns it (69), so the
 // `depth - 1` at each call around the cycle is the parameter's.
-fn sf_rec_p0_fixed(bs: u64, be: u64) -> u64 {
+@total fn sf_rec_p0_fixed(bs: u64, be: u64) -> u64 {
     if bs == 0 || be >= MAX_TOK {
         fail_at(1, 0);
     }
