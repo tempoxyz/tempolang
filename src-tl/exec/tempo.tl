@@ -999,6 +999,9 @@ fn px_begin(buf: u64, cap: u64) -> u64 {
     if px_dt == 0 {
         px_dt = arena_alloc(PX_DROW * PX_DMAX + 64);
     }
+    if tp_wbb == 0 {
+        tp_wbb = arena_alloc(32 * 65536);
+    }
     px_rec = 1;
     px_div = 1;
     return 0;
@@ -1270,6 +1273,7 @@ fn px_destroy(a20: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
+    px_wnote(a20, 0, 1);
     return state_destroy(a20);
 }
 
@@ -1281,6 +1285,7 @@ fn px_set_code(a20: u64, code: u64, n: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
+    px_wnote(a20, 0, 0);
     return state_set_code(a20, code, n);
 }
 
@@ -1293,6 +1298,7 @@ fn px_set_account(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
+    px_wnote(a20, 0, 0);
     return state_set_account(a20, nonce, bal32, ch32);
 }
 
@@ -1303,6 +1309,7 @@ fn px_set_cc(a20: u64, h32: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
+    px_wnote(a20, 0, 2);
     return state_set_config_commitment(a20, h32);
 }
 
@@ -1314,7 +1321,136 @@ fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
+    px_wnote(a20, k32, 0);
     return state_sstore(a20, k32, v32);
+}
+
+// ---- committer written-key table (node build) ------------------------------
+// While a block runs in parallel (node/import.tl imp_px_*) the committer
+// notes every node write it makes (replayed records, its own reruns, system
+// txs) by key hash: an account (tag 1: any account field, code, commitment
+// or storage slot), a destroyed account (tag 2) or a storage slot (tag 3).
+// Workers read the state as it was when they forked, so a record's read of
+// a key no note covers still answers the same and its check is skipped
+// (node/handler.tl exec_par_commit). A hash collision only adds a check; a
+// full table answers "written" for every key.
+const PX_WSN = 131072;        // entries (a power of 2), 8 bytes each
+const PX_WSMAX = 98304;       // 3/4: then every key counts as written
+var px_ws: u64;               // the table (0: empty)
+var px_wsl: u64;              // used entries' indices, to clear them
+var px_wsu: u64;
+var px_wson: u64;             // 1: the committer notes its node writes
+
+fn px_wh(a20: u64, k32: u64, tag: u64) -> u64 {
+    let h = load64(a20) ^ wmul(load64(a20 + 8), SX_K3) ^ wmul(load64(a20 + 12) ^ tag, SX_K2);
+    if k32 != 0 {
+        h = sx_mix(h) ^ wmul(load64(k32), SX_K1) ^ wmul(load64(k32 + 8), SX_K3) ^ wmul(load64(k32 + 16), SX_K2) ^ wmul(load64(k32 + 24), 0x2545F4914F6CDD1D);
+    }
+    h = sx_mix(h);
+    if h == 0 {
+        return 1;
+    }
+    return h;
+}
+
+fn px_wput(h: u64) -> u64 {
+    if px_wsu >= PX_WSMAX {
+        return 0;
+    }
+    let i = h & (PX_WSN - 1);
+    while load64(px_ws + 8 * i) != 0 fuel PX_WSN {
+        if load64(px_ws + 8 * i) == h {
+            return 0;
+        }
+        i = (i + 1) & (PX_WSN - 1);
+    }
+    store64(px_ws + 8 * i, h);
+    store64(px_wsl + 8 * px_wsu, i);
+    px_wsu = px_wsu + 1;
+    return 0;
+}
+
+// 1 when a note covers the key hash h
+fn px_whas(h: u64) -> u64 {
+    if px_wsu >= PX_WSMAX {
+        return 1;
+    }
+    let i = h & (PX_WSN - 1);
+    while load64(px_ws + 8 * i) != 0 fuel PX_WSN {
+        if load64(px_ws + 8 * i) == h {
+            return 1;
+        }
+        i = (i + 1) & (PX_WSN - 1);
+    }
+    return 0;
+}
+
+// Starts (on 1) or ends (0) the committer's notes for one block.
+fn px_wbegin(on: u64) -> u64 {
+    if px_ws == 0 {
+        px_ws = arena_alloc(8 * PX_WSN);
+        px_wsl = arena_alloc(8 * PX_WSMAX);
+        let z = 0;
+        while z < PX_WSN fuel PX_WSN {
+            store64(px_ws + 8 * z, 0);
+            z = z + 1;
+        }
+    }
+    let j = 0;
+    while j < px_wsu fuel PX_WSMAX {
+        store64(px_ws + 8 * load64(px_wsl + 8 * j), 0);
+        j = j + 1;
+    }
+    px_wsu = 0;
+    px_wson = on;
+    return 0;
+}
+
+// The committer's node write: a storage slot (k32 nonzero), else what 0
+// the account's nonce, balance or code, 1 its destruction, 2 its config
+// commitment. Tags: 1 account fields, 2 destroyed, 3 the slot, 4 some slot
+// of the account, 5 the commitment.
+fn px_wnote(a20: u64, k32: u64, what: u64) -> u64 {
+    if px_wson == 0 {
+        return 0;
+    }
+    if k32 != 0 {
+        px_wput(px_wh(a20, k32, 3));
+        px_wput(px_wh(a20, 0, 4));
+        return 0;
+    }
+    if what == 2 {
+        px_wput(px_wh(a20, 0, 5));
+        return 0;
+    }
+    px_wput(px_wh(a20, 0, 1));
+    if what == 1 {
+        px_wput(px_wh(a20, 0, 2));
+        px_wput(px_wh(a20, 0, 4));
+        px_wput(px_wh(a20, 0, 5));
+    }
+    return 0;
+}
+
+// 1 when a record's read must be checked: kind PX_R_ACCT, PX_R_EXISTS,
+// PX_R_HASST, PX_R_CC of the account, PX_R_SLOT of slot k32.
+fn px_wread(kind: u64, a20: u64, k32: u64) -> u64 {
+    if px_wson == 0 {
+        return 1;
+    }
+    if kind == PX_R_SLOT {
+        return px_whas(px_wh(a20, k32, 3)) | px_whas(px_wh(a20, 0, 2));
+    }
+    if kind == PX_R_CC {
+        return px_whas(px_wh(a20, 0, 5));
+    }
+    if kind == PX_R_HASST {
+        return px_whas(px_wh(a20, 0, 4));
+    }
+    if kind == PX_R_EXISTS {
+        return px_whas(px_wh(a20, 0, 1)) | px_whas(px_wh(a20, 0, 4));
+    }
+    return px_whas(px_wh(a20, 0, 1));
 }
 
 // ---- lazy state (node build) ---------------------------------------------
@@ -1369,6 +1505,16 @@ fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
         tp_chp[i] = sx_code[i];
         tp_chl[i] = sx_clen[i];
         tp_chv[i] = 1;
+        if px_rec == 1 && tp_wbb != 0 {
+            // a worker's record writes the account back only when the tx
+            // changed it (the committer checks this read, so the node
+            // still holds these fields when the record replays)
+            w_copy(tp_wbb + 32 * i, bw);
+            tp_wbn[i] = sx_nonce[i];
+            tp_wbc[i] = sx_code[i];
+            tp_wbl[i] = sx_clen[i];
+            tp_wbv[i] = 1;
+        }
     }
     if tp_load_failed == 1 {
         tp_cmiss_alloc();

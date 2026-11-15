@@ -390,6 +390,7 @@ fn summary() -> u64 {
         }
     }
     imp_px_summary();
+    pax_summary();
     put('\n');
     flush();
     return 0;
@@ -847,6 +848,49 @@ fn yf_need(n: u64) -> u64 {
     return 1;
 }
 
+// TL_PARX (exec/par_ahead.tl): the next window's blocks, buffered whole,
+// to the workers before the first of them imports (at most the blocks the
+// Y line has left).
+fn yf_window(cnt: u64, done: u64) -> u64 {
+    let m = pax_max();
+    if cnt != 0 && cnt - done < m {
+        m = cnt - done;
+    }
+    let sl = pax_slots();
+    let p = 0;
+    let i = 0;
+    while i < m && yf_need(p + 1) == 1 fuel 65536 {
+        let b = load8(yf_buf + yf_s + p);
+        let total = 0;
+        if b >= 0xf8 {
+            let ll = b - 0xf7;
+            if yf_need(p + 1 + ll) == 0 {
+                break;
+            }
+            let len = 0;
+            let k = 0;
+            while k < ll fuel 8 {
+                len = (len << 8) | load8(yf_buf + yf_s + p + 1 + k);
+                k = k + 1;
+            }
+            total = 1 + ll + len;
+        } else if b >= 0xc0 {
+            total = 1 + b - 0xc0;
+        } else {
+            break;
+        }
+        if total > RAW_CAP || yf_s + p + total > YF_CAP || yf_need(p + total) == 0 {
+            break;
+        }
+        store64(sl + 16 * i, p);
+        store64(sl + 16 * i + 8, total);
+        p = p + total;
+        i = i + 1;
+    }
+    pax_start(yf_buf + yf_s, i);
+    return 0;
+}
+
 // The Y line: opens the path after the tag and imports each block in turn
 // (do_block, no B line: the number and hash come from the header). 0 at the
 // end of the file; 1 when it cannot be opened, ends inside a block or holds
@@ -886,7 +930,11 @@ fn yf_import() -> u64 {
     if pe != 0 && imp_have_parent == 1 && pipe_fork(imp_p_number) == 1 {
         cnt = pe - imp_p_number % pe;
     }
+    pax_init();
     while (cnt == 0 || done < cnt) && yf_need(1) == 1 fuel 1099511627776 {
+        if pax_on() != 0 && pe == 0 && pipe_child == 0 && pax_after() == 1 {
+            yf_window(cnt, done);
+        }
         let b = load8(yf_buf + yf_s);
         let total = 0;
         if b >= 0xf8 {
@@ -918,6 +966,7 @@ fn yf_import() -> u64 {
         prestate_reset();
         have_b = 0;
         let okb = n_all_ok;
+        pax_before();
         do_block(0, total);
         flush();
         done = done + 1;
@@ -925,6 +974,8 @@ fn yf_import() -> u64 {
             cnt = done + pe;
         }
     }
+    pax_after();
+    pax_stop();
     syscall6(3, yf_fd, 0, 0, 0, 0, 0);
     sn_yoff = 0;
     if pipe_child == 1 || pipe_every != 0 {
