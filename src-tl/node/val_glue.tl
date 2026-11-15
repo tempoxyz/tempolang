@@ -289,6 +289,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vg_n_gnew);
     }
     vg_in_stats();
+    vg_pool_stats();
     if (vg_n_st_sent | vg_n_st_in) != 0 {
         na_eputs(bufaddr(vg_m_st));
         na_enum(vg_n_st_sent);
@@ -1350,6 +1351,36 @@ fn node_intake(now: u64) -> u64 {
 }
 
 var vg_m_rpcw: [u8; 8] = " rpcw ";
+// The RPC pool (node/rpc_pool.tl) on the stats line: its pending and queued
+// entries (of which gossiped in), refusals for want of room and at the
+// sender's queued cap, entries evicted from pending and queued, pending
+// entries demoted by an eviction before them, and eviction scans.
+var vg_m_pool: [u8; 56] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim ";
+@total fn vg_pool_stats() -> u64 {
+    if vr_on == 0 || pl_ready == 0 {
+        return 0;
+    }
+    na_eputs(bufaddr(vg_m_pool));
+    na_enum(wadd(pl_cn[2], pl_cn[3]));
+    na_eput(47);
+    na_enum(wadd(pl_cn[4], pl_cn[5]));
+    na_eput(47);
+    na_enum(wadd(pl_cn[2], pl_cn[4]));
+    na_eput(47);
+    na_enum(pl_n_full);
+    na_eput(47);
+    na_enum(pl_n_acct);
+    na_eput(47);
+    na_enum(pl_n_evp);
+    na_eput(47);
+    na_enum(pl_n_evq);
+    na_eput(47);
+    na_enum(pl_n_cut);
+    na_eput(47);
+    na_enum(pl_n_trim);
+    return 0;
+}
+
 @total fn vg_in_stats() -> u64 {
     if (vg_n_iq_in | vg_n_gbout | vr_n_req) == 0 {
         return 0;
