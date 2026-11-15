@@ -5,3 +5,7 @@
 # Error refused), wanted blocks served from the store, and certificates
 # fetched for heights stored as ancestors
 "$B" tests/net/resolver_p2p.txt => tests/golden-tl/net_bstore.out
+# blocks past the old 128 KiB ring and store limit (tl proposals of ~1,300
+# load transactions, up to the proposer's 4 MiB cap): every key served
+# exactly from the ring, then from the store alone
+big "$B" => tests/golden-tl/net_bstore_big.out

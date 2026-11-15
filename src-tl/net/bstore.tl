@@ -41,11 +41,14 @@
 const BS_HDR = 64;
 const BS_MAGIC = 1396855892;
 const BS_CMAX = 1024;
-const BS_BMAX = 131072;
+// The largest block: tempo's MAX_RLP_BLOCK_SIZE (EIP-7934's 10 MiB less its
+// 2 MiB margin), above the 4 MiB a tl proposer builds. A smaller limit left
+// every larger finalized block out of the store, so no peer could backfill it.
+const BS_BMAX = 8388608;
 // BS_HDR + BS_CMAX + BS_BMAX: the largest record, the size of bs_wbuf
-const BS_RMAX = 132160;
+const BS_RMAX = 8389696;
 // BS_CMAX + BS_BMAX: the largest body
-const BS_BODYMAX = 132096;
+const BS_BODYMAX = 8389632;
 const BS_FNV0 = 14695981039346656037;
 const BS_FNVP = 1099511628211;
 const BS_GOLD = 11400714819323198485;
@@ -81,7 +84,7 @@ var bs_td: u64;
 var bs_hdr: u64;
 var bs_wbuf: u64;
 
-@pre(n <= 132096) fn bs_cpy(dst: u64, src: u64, n: u64) -> u64 {
+@pre(n <= 8389632) fn bs_cpy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 4294967296 {
         mem_st8(dst, n, i, mem_ld8(src, n, i) & 255);
@@ -123,7 +126,7 @@ fn bs_get64(a: u64) -> u64 {
     return bs_get32(a) | (bs_get32(mem_at(a, 8, 4)) << 32);
 }
 
-@pre(n <= 132096) fn bs_fnv(h: u64, a: u64, n: u64) -> u64 {
+@pre(n <= 8389632) fn bs_fnv(h: u64, a: u64, n: u64) -> u64 {
     let x = h;
     let i = 0;
     while i < n fuel 4294967296 {
@@ -134,7 +137,7 @@ fn bs_get64(a: u64) -> u64 {
 }
 
 // Checksum of a record at r (header, then body bytes of body).
-@pre(body <= 132096) fn bs_sum(r: u64, body: u64) -> u64 {
+@pre(body <= 8389632) fn bs_sum(r: u64, body: u64) -> u64 {
     return bs_fnv(bs_fnv(BS_FNV0, r, 56), mem_at(r, BS_HDR + body, BS_HDR), body);
 }
 

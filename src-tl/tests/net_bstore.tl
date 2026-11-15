@@ -42,6 +42,18 @@
 //     heights chain by parent hash.
 // Counts on stdout; the reopen times on stderr.
 //
+//   net_bstore big DIR
+//     blocks past the old 128 KiB limit (a tl proposer's block of some 1,300
+//     load transactions, one near its 4 MiB cap): heights 1..TB_BIG, 2 and 5
+//     over 128 KiB and 4 of 4,000,000 bytes, delivered block then
+//     finalization (4: finalization first; 5: none, an ancestor 6
+//     finalizes), 2 and 4 notarized; every Block(d), Finalized{h} (Error
+//     for 5) and Notarized answered with the exact bytes, from the ring and
+//     again from the store after a reopen with the ring emptied. Before the
+//     limits rose, the ring and the store refused them and every key of
+//     such a block answered Error (tempo's marshal could never backfill
+//     it).
+//
 //   net_bstore dump JOURNAL
 //     opens a validator's store (JOURNAL.blocks) and answers Finalized{h}
 //     for every height from 0 up to the highest indexed: prints "h CERT
@@ -73,6 +85,7 @@ var tb_pass: u64;
 var tb_fail: u64;
 var tb_rng: u64;
 var tb_name: [u8; 32] = "/bstore-test";
+var tb_m_big: [u8; 8] = "big";
 var tb_ext: [u8; 16] = ".blocks";
 
 var tb_m_fin: [u8; 32] = "finalized answered";
@@ -146,6 +159,9 @@ fn tb_next() -> u64 {
 
 // --- the chain ------------------------------------------------------------------
 
+// The extra data's length when not 0 (net_bstore big), else 20..619.
+var tb_padover: u64;
+
 // Block h (parent: block h - 1's digest, zero for 1) at tb_blk + tb_off[h].
 fn tb_mkblock(h: u64, at: u64) -> u64 {
     let p = tb_tmp;
@@ -199,9 +215,12 @@ fn tb_mkblock(h: u64, at: u64) -> u64 {
     // gas limit, then extra data of varying length
     k = k + rlp_put_u64_s(p + k, 9, 0, 30000000);
     let pad = 20 + (h * 37) % 600;
+    if tb_padover != 0 {
+        pad = tb_padover;
+    }
     let q = tb_tmp2;
     i = 0;
-    while i < pad fuel 1024 {
+    while i < pad fuel 8388608 {
         store8(q + i, (h + i) & 255);
         i = i + 1;
     }
@@ -863,6 +882,127 @@ fn tb_dump(j: u64) -> u64 {
     return 0;
 }
 
+// --- blocks past the old 128 KiB limit (net_bstore big) ----------------------------
+
+const TB_BIG = 6;
+const TB_BIG_CAP = 12582912;
+const TB_BIG_TMP = 4202496;
+var tb_m_bstored: [u8; 32] = "big stored records";
+var tb_m_bover: [u8; 32] = "big blocks over 128 KiB";
+var tb_m_bans: [u8; 32] = "big answered exact";
+var tb_m_brest: [u8; 32] = "big restart answered exact";
+
+// Every key of heights 1..TB_BIG: Block(d) and Finalized{h} exact (Error
+// for a height without a certificate), Notarized exact for 2 and 4; the
+// count of right answers (14).
+fn tb_big_ask(base: u64) -> u64 {
+    let n = 0;
+    let h = 1;
+    while h <= TB_BIG fuel TB_BIG {
+        if tb_ask(tb_req_block(base + h, h), base + h) == 1 && tb_exact_block(h) == 1 {
+            n = n + 1;
+        }
+        let r = tb_ask(tb_req_fin(base + 100 + h, h), base + 100 + h);
+        if tb_has[h] == 1 {
+            if r == 1 && tb_exact_pair(h, tb_cert + TB_CCAP * h, tb_clen[h], VoteKind.Finalize) == 1 {
+                n = n + 1;
+            }
+        } else if r == 2 {
+            n = n + 1;
+        }
+        h = h + 1;
+    }
+    if tb_ask(tb_req_not(base + 200, 0, 12), base + 200) == 1 && tb_exact_pair(2, tb_ncert + TB_CCAP * 2, tb_nclen[2], VoteKind.Notarize) == 1 {
+        n = n + 1;
+    }
+    if tb_ask(tb_req_not(base + 201, 0, 14), base + 201) == 1 && tb_exact_pair(4, tb_ncert + TB_CCAP * 4, tb_nclen[4], VoteKind.Notarize) == 1 {
+        n = n + 1;
+    }
+    return n;
+}
+
+fn tb_big() -> u64 {
+    tb_blk = arena_alloc(TB_BIG_CAP);
+    tb_tmp = arena_alloc(TB_BIG_TMP);
+    tb_tmp2 = arena_alloc(TB_BIG_TMP);
+    tb_check(rv_open(tb_path), 30);
+    let s = arena_alloc(96);
+    let off = 0;
+    let over = 0;
+    let h = 1;
+    while h <= TB_BIG fuel TB_BIG {
+        tb_padover = 0;
+        if h == 2 {
+            tb_padover = 200000;
+        } else if h == 4 {
+            tb_padover = 4000000;
+        } else if h == 5 {
+            tb_padover = 140000;
+        }
+        tb_off[h] = off;
+        tb_len[h] = tb_mkblock(h, tb_blk + off);
+        tb_check(rv_block_hash(tb_blk + off, tb_len[h], tb_dig + 32 * h), 31);
+        if tb_len[h] > 131072 {
+            over = over + 1;
+        }
+        off = off + tb_len[h];
+        tb_sig(h, 2, s);
+        tb_clen[h] = cw_encode_cert(tb_cert + TB_CCAP * h, VoteKind.Finalize, 0, h + 10, h + 9, tb_dig + 32 * h, s, s + 48);
+        tb_sig(h, 0, s);
+        tb_nclen[h] = cw_encode_cert(tb_ncert + TB_CCAP * h, VoteKind.Notarize, 0, h + 10, h + 9, tb_dig + 32 * h, s, s + 48);
+        h = h + 1;
+    }
+    tb_padover = 0;
+    h = 1;
+    while h <= TB_BIG fuel TB_BIG {
+        let b = tb_blk + tb_off[h];
+        let d = tb_dig + 32 * h;
+        tb_has[h] = 1;
+        if h == 4 {
+            tb_give_cert(tb_cert + TB_CCAP * h, tb_clen[h]);
+            rv_store(d, b, tb_len[h]);
+        } else {
+            rv_store(d, b, tb_len[h]);
+            if h == 5 {
+                tb_has[h] = 0;
+            } else {
+                tb_give_cert(tb_cert + TB_CCAP * h, tb_clen[h]);
+            }
+        }
+        if h == 2 || h == 4 {
+            tb_give_cert(tb_ncert + TB_CCAP * h, tb_nclen[h]);
+        }
+        h = h + 1;
+    }
+    tb_word(bufaddr(tb_m_bstored), bs_n);
+    tb_word(bufaddr(tb_m_bover), over);
+    tb_word(bufaddr(tb_m_fstored), rv_fstored);
+    tb_word(bufaddr(tb_m_anc), rv_astored);
+    tb_check(bs_n == TB_BIG && over == 3 && rv_fstored == 5 && rv_astored == 1, 32);
+    let a = tb_big_ask(1000);
+    tb_word(bufaddr(tb_m_bans), a);
+    tb_check(a == 14, 33);
+    // from the store alone: reopened, the ring emptied
+    tb_check(tb_reopen(), 34);
+    tb_check(bs_n == TB_BIG && bs_trunc == 0, 35);
+    let i = 0;
+    while i < RV_NS fuel RV_NS {
+        rv_slen[i] = 0;
+        i = i + 1;
+    }
+    a = tb_big_ask(2000);
+    tb_word(bufaddr(tb_m_brest), a);
+    tb_check(a == 14, 36);
+    put('n'); put('e'); put('t'); put('_'); put('b'); put('s'); put('t'); put('o'); put('r'); put('e'); put(' ');
+    put_num(tb_pass);
+    put('/');
+    put_num(tb_pass + tb_fail);
+    put(10);
+    flush();
+    syscall6(87, tb_full, 0, 0, 0, 0, 0);
+    return tb_fail != 0;
+}
+
 fn main() -> u64 {
     if argc() < 2 {
         return 2;
@@ -872,7 +1012,11 @@ fn main() -> u64 {
     if argc() > 2 && ns_eq(sys_argv(1), bufaddr(tb_m_dump), 5) == 1 {
         return tb_dump(sys_argv(2));
     }
+    let bigrun = argc() > 2 && ns_eq(sys_argv(1), bufaddr(tb_m_big), 4) == 1;
     let dir = sys_argv(1);
+    if bigrun {
+        dir = sys_argv(2);
+    }
     let dl = sys_n;
     tb_path = arena_alloc(dl + 64);
     rv_cpy(tb_path, dir, dl);
@@ -893,6 +1037,9 @@ fn main() -> u64 {
     tb_req = arena_alloc(64);
     tb_dec = arena_alloc(256);
     rv_init(0);
+    if bigrun {
+        return tb_big();
+    }
     tb_check(rv_open(tb_path), 2);
     let bytes = tb_build();
     tb_deliver();
