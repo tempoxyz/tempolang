@@ -190,7 +190,7 @@ var ep_magic: [u8; 8] = "TLEPOCH";
 // increasing 32-byte keys); n, cw_err on a violation.
 @total @pre(buf < EP_AMAX) @span(buf, bn)
 fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
-    let n = cw_uint(buf, 32);
+    let n = cw_uint_s(buf, bn, 32);
     if cw_err != 0 || n < lo || n > EP_MAXSET {
         cw_err = 1;
         return 0;
@@ -277,7 +277,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
     cw_pos = 0;
     cw_end = n;
     cw_err = 0;
-    ep_o_epoch = cw_uint(a, 64);
+    ep_o_epoch = cw_uint_s(a, n, 64);
     let p0 = cw_pos;
     if cw_err != 0 {
         return 0;
@@ -307,7 +307,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
         return 0;
     }
     ep_o_total = t;
-    let c = cw_uint(a, 32);
+    let c = cw_uint_s(a, n, 32);
     if cw_err != 0 || c == 0 || c > t || c > EP_MAXSET {
         return 0;
     }
@@ -432,6 +432,17 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
         f = f + 1;
     }
     return 1;
+}
+
+// The extra data ep_hdr last found, as a span of n bytes: ep_h_x / ep_h_xn
+// are rlp_hdr's rd_off / rd_len of field 12 inside the header ep_hdr parsed,
+// which its callers keep mapped while they use them.
+@trusted("ep_h_x is rlp_hdr's rd_off of field 12 with rd_len ep_h_xn inside the header ep_hdr parsed (its only assignment), still mapped by that caller; halts unless n is ep_h_xn and ep_h_x is set") @span(return, n) fn ep_hx(n: u64) -> u64 {
+    if n != ep_h_xn || ep_h_x == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_h_x;
 }
 
 // Byte i of the 0-terminated string at s.

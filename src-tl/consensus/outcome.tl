@@ -591,7 +591,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
     ep_put8(out, on, p + 2, (np >> 16) & 255);
     ep_put8(out, on, p + 3, (np >> 8) & 255);
     ep_put8(out, on, p + 4, np & 255);
-    p = cw_put_uint(out, p + 5, t);
+    p = cw_put_uint_s(out, on, p + 5, t);
     if dk_full == 0 {
         i = 0;
         while i < ns fuel DK_MAXD {
@@ -639,7 +639,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         k = k + 1;
     }
     // selected dealers, players, revealed
-    p = cw_put_uint(out, p, ns);
+    p = cw_put_uint_s(out, on, p, ns);
     i = 0;
     while i < ns fuel DK_MAXD {
         if p >= OC_AMAX {
@@ -650,7 +650,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         p = p + 32;
         i = i + 1;
     }
-    p = cw_put_uint(out, p, np);
+    p = cw_put_uint_s(out, on, p, np);
     if p >= OC_AMAX {
         rt_fatal(70);
         return 0;
@@ -666,7 +666,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         }
         j = j + 1;
     }
-    p = cw_put_uint(out, p, nr);
+    p = cw_put_uint_s(out, on, p, nr);
     j = 0;
     while j < np fuel DK_MAXD {
         if p >= OC_AMAX {
@@ -693,7 +693,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let p = cw_put_uint(out, 0, ep + 1);
+    let p = cw_put_uint_s(out, EP_SCAP, 0, ep + 1);
     if p >= OC_AMAX {
         rt_fatal(70);
         return 0;

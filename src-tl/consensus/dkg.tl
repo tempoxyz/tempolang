@@ -453,12 +453,12 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
     return 0;
 }
 
-// UInt at buf + pos (canonical, 32 bits); sets cw_pos past it.
-fn dk_uint(buf: u64, pos: u64, end: u64) -> u64 {
+// UInt at buf + pos of the end-byte buf (canonical, 32 bits); sets cw_pos past it.
+@span(buf, end) fn dk_uint(buf: u64, pos: u64, end: u64) -> u64 {
     cw_pos = pos;
     cw_end = end;
     cw_err = 0;
-    return cw_uint(buf, 32);
+    return cw_uint_s(buf, end, 32);
 }
 
 @span(out, outn) fn dk_round(e: u64, full: u64, out: u64, outn: u64, coef: u64, t: u64, dealers: u64, nd: u64, players: u64, np: u64, v1: u64) -> u64 {

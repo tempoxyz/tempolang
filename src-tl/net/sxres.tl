@@ -283,7 +283,7 @@ fn sq_req(out: u64, id: u64, view: u64) -> u64 {
 fn sq_resp(out: u64, id: u64, c: u64, cl: u64) -> u64 {
     sq_put64(out, id);
     mem_st8(out, 9, 8, 1);
-    let k = cw_put_uint(out, 9, cl);
+    let k = cw_put_uint_s(out, 19, 9, cl);
     // k <= 19: 9 and a LEB128 of at most 10 bytes
     if k <= 19 && cl <= SQ_CPMAX {
         sq_cpy(mem_at(out, 19, k), c, cl);

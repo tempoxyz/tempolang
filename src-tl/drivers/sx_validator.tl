@@ -1667,7 +1667,7 @@ fn vd_rescan_logs(epoch: u64) -> u64 {
     while s < RV_NS fuel RV_NS {
         if rv_slen[s] != 0 && ep_hdr(rv_sbuf + RV_BMAX * s, rv_slen[s]) == 1 {
             if ep_h_xn > 0 && ep_of(ep_h_num) == epoch && ep_h_num < ep_last(epoch) {
-                dk_on_log(ep_h_x, ep_h_xn);
+                dk_on_log(ep_hx(ep_h_xn), ep_h_xn);
             }
         }
         s = s + 1;

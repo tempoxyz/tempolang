@@ -116,13 +116,6 @@ fn cw_since(p0: u64) -> u64 {
     return 0;
 }
 
-// cw_uint_s for callers that set cw_end to buf's length themselves (dkg.tl,
-// epoch.tl, node/fin.tl): their buffers are unproven here until they pass
-// their span to cw_uint_s.
-fn cw_uint(buf: u64, bits: u64) -> u64 {
-    return cw_uint_s(buf, cw_end, bits);
-}
-
 fn cw_take(n: u64) -> u64 {
     let p = cw_pos;
     let e = cw_end;
@@ -325,12 +318,6 @@ const CW_VMAX = 169;
     return pos;
 }
 
-// cw_put_uint_s for callers outside this file (outcome.tl) that do not pass
-// out's length yet: unproven until they call cw_put_uint_s.
-fn cw_put_uint(out: u64, pos: u64, v: u64) -> u64 {
-    return cw_put_uint_s(out, CW_BIG, pos, v);
-}
-
 // The k bytes of src at out + pos of the n-byte out; the position after them.
 @span(out, n, src, k) fn cw_put_bytes(out: u64, n: u64, pos: u64, src: u64, k: u64) -> u64 {
     if pos > n || n - pos < k || k > 4096 {
@@ -340,7 +327,7 @@ fn cw_put_uint(out: u64, pos: u64, v: u64) -> u64 {
     }
     let i = 0;
     while i < k fuel 4096 {
-        mem_st8(out + pos, k, i, mem_ld8(src, k, i) & 255);
+        mem_st8(out, n, pos + i, mem_ld8(src, k, i) & 255);
         i = i + 1;
     }
     return pos + k;

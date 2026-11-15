@@ -291,14 +291,14 @@ fn wf_count(tag: u64, i: u64) -> u64 {
 // cw_take's result; cw_err and cw_finish say whether it was rejected.
 fn wf_len_case(n: u64) -> u64 {
     store8(wf_tmp, 0);
-    let p = cw_put_uint(wf_tmp, 1, n);
+    let p = cw_put_uint_s(wf_tmp, WF_CAP, 1, n);
     let k = 0;
     while k < 4 fuel 4 {
         store8(wf_tmp + p + k, 7);
         k = k + 1;
     }
     cw_begin(wf_tmp, p + 4);
-    let m = cw_uint(wf_tmp, 64);
+    let m = cw_uint_s(wf_tmp, p + 4, 64);
     if m != n || cw_err != 0 {
         return 2;
     }
