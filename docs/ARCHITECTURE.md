@@ -415,6 +415,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/node/handler.tl` | `tlg_nonce_get` | hook: the node state cell a checked nonce.tl module reads (gen0 module) |
 | `src-tl/node/handler.tl` | `tlg_nonce_put` | hook: the node state cell a checked nonce.tl module writes (gen0 module) |
+| `src-tl/node/pc_felg.tl` | `tlg_fees_get` | hook: the fee manager storage cell or extern a checked fees.tl module reads, with its gas (gen0 module) |
+| `src-tl/node/pc_felg.tl` | `tlg_fees_put` | hook: the fee manager storage cell a checked fees.tl module writes, with its gas (gen0 module) |
 | `src-tl/node/pc_lg.tl` | `lr_ld` | raw limb load of a 32-byte word; @pre and a halting check keep i inside the word |
 | `src-tl/node/pc_lg.tl` | `lr_st` | raw limb store of a 32-byte word; @pre and a halting check keep i inside the word |
 | `src-tl/node/pc_lg.tl` | `lr_alloc` | arena allocation of a module's workspace at its first op |
