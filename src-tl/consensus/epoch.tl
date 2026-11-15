@@ -224,32 +224,33 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 }
 
 // Address of key i of the set encoding at s (count n < 128: one length byte).
-@trusted("s is a set encoding (one count byte, then that many 32-byte keys, all mapped) and every caller passes i below its count") @span(return, 32) fn ep_set_key(s: u64, i: u64) -> u64 {
-    if s < EP_AMAX && i < 0x100000000 {
-        return s + 1 + 32 * i;
+@span(s, sn, return, 32) fn ep_set_key(s: u64, sn: u64, i: u64) -> u64 {
+    // the set encoding: one count byte (EP_MAXSET < 128), then the keys
+    if sn == 0 || i >= mem_ld8(s, sn, 0) {
+        rt_fatal(70);
+        return 0;
     }
-    rt_fatal(70);
-    return U64_ALL;
+    return ep_win(s, sn, 1 + 32 * i, 32);
 }
 
 // Address of keys k .. k + len / 32 of the set encoding at s.
-@trusted("s is a set encoding (one count byte, then that many 32-byte keys, all mapped) and every caller passes k + len / 32 at most its count") @span(return, len) fn ep_set_kn(s: u64, k: u64, len: u64) -> u64 {
-    if s < EP_AMAX && k < 0x100000000 {
-        return s + 1 + 32 * k;
+@span(s, sn, return, len) fn ep_set_kn(s: u64, sn: u64, k: u64, len: u64) -> u64 {
+    if sn == 0 || k > EP_MAXSET || len > 32 * EP_MAXSET || 32 * k + len > 32 * mem_ld8(s, sn, 0) {
+        rt_fatal(70);
+        return 0;
     }
-    rt_fatal(70);
-    return U64_ALL;
+    return ep_win(s, sn, 1 + 32 * k, len);
 }
 
 // Index of the 32-byte key k in the set encoding at s (count n), or U64_ALL.
-@total @span(k, 32) fn ep_set_find(s: u64, n: u64, k: u64) -> u64 {
+@total @span(s, sn, k, 32) fn ep_set_find(s: u64, sn: u64, n: u64, k: u64) -> u64 {
     if n > EP_MAXSET {
         rt_fatal(70);
         return U64_ALL;
     }
     let i = 0;
     while i < n fuel EP_MAXSET {
-        if ep_eq(ep_set_key(s, i), k, 32) == 1 {
+        if ep_eq(ep_set_key(s, sn, i), k, 32) == 1 {
             return i;
         }
         i = i + 1;
