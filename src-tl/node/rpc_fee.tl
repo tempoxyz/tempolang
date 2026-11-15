@@ -574,18 +574,60 @@ const RF_U64_MAX = 18446744073709551615;
 // ---- calls into node/rpc.tl, import.tl, follow.tl (still @legacy) ----------
 // One-line accessors, each with what it relies on.
 @trusted("rpc.tl rpc_inv: writes the -32602 invalid-params error") fn rf_inv() -> u64 { return rpc_inv(); }
-@trusted("rpc.tl rpc_fail: lit is a NUL-terminated message array of rpc.tl or this file") fn rf_fail(code: u64, lit: u64) -> u64 { return rpc_fail(1, code, lit); }
+// rf_fail's messages, by id (no raw pointer crosses the accessor)
+const RF_M_BADPCT = 1;
+const RF_M_BEYOND = 2;
+const RF_M_NOHDR = 3;
+const RF_M_BADRANGE = 4;
+const RF_M_BLOCKNF = 5;
+@trusted("rpc.tl rpc_fail with one of the NUL-terminated message arrays named here (rm_badpct, rm_beyond, rm_nohdr, rm_blocknf of this file, rpc.tl's rm_badrange); any other id halts") fn rf_fail(code: u64, id: u64) -> u64 {
+    if id == RF_M_BADPCT { return rpc_fail(1, code, rm_badpct); }
+    if id == RF_M_BEYOND { return rpc_fail(1, code, rm_beyond); }
+    if id == RF_M_NOHDR { return rpc_fail(1, code, rm_nohdr); }
+    if id == RF_M_BADRANGE { return rpc_fail(1, code, rm_badrange); }
+    if id == RF_M_BLOCKNF { return rpc_fail(1, code, rm_blocknf); }
+    rt_fatal(99);
+    return 0;
+}
 @trusted("rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; 0 past them (checked here)") fn rf_pbyte(i: u64, o: u64) -> u64 {
     if i >= 64 || i >= rpc_np || o >= rpc_pl[i] { return 0; }
     return load8(rpc_pa[i] + o);
 }
-@trusted("rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request") fn rf_p_u64(i: u64) -> u64 { return rf_u64_param(rpc_pa[i & 63], rpc_pl[i & 63]); }
-@trusted("rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request") fn rf_p_qty(i: u64) -> u64 { return rq_qty(rpc_pa[i & 63], rpc_pl[i & 63]); }
-@trusted("rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] bytes of the request") fn rf_p_elems(i: u64) -> u64 { return rq_elems(rpc_pa[i & 63], rpc_pl[i & 63]); }
-@trusted("rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] bytes of the request") fn rf_p_tag(i: u64) -> u64 { return rpc_sel_tag(rpc_pa[i & 63], rpc_pl[i & 63]); }
-@trusted("rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] bytes of the request") fn rf_p_hash(i: u64) -> u64 { return rpc_sel_hashv(rpc_pa[i & 63], rpc_pl[i & 63]); }
-@trusted("rq_elems' element i < 64 of the request: rq_eo[i] holds rq_en[i] bytes") fn rf_e_pct(i: u64) -> u64 { return rf_pct_num(rq_eo[i & 63], rq_en[i & 63]); }
-@trusted("rpc.tl rpc_sel0: reads param 0 (rpc_np >= 1, callers check)") fn rf_sel0(by_hash: u64) -> u64 { return rpc_sel0(by_hash); }
+@trusted("rpc.tl's params: rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request for i < rpc_np; i >= rpc_np halts (checked here)") fn rf_p_u64(i: u64) -> u64 {
+    if i >= 64 || i >= rpc_np { rt_fatal(99); return 0; }
+    return rf_u64_param(rpc_pa[i], rpc_pl[i]);
+}
+@trusted("rpc.tl's params: rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request for i < rpc_np; i >= rpc_np halts (checked here)") fn rf_p_qty(i: u64) -> u64 {
+    if i >= 64 || i >= rpc_np { rt_fatal(99); return 0; }
+    return rq_qty(rpc_pa[i], rpc_pl[i]);
+}
+var rf_nel: u64;               // rf_p_elems: the element count rq_eo/rq_en hold (at most 64), 0 on error
+@trusted("rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; i >= rpc_np halts (checked here); rf_nel keeps how many elements rq_elems stored") fn rf_p_elems(i: u64) -> u64 {
+    rf_nel = 0;
+    if i >= 64 || i >= rpc_np { rt_fatal(99); return 0; }
+    let c = rq_elems(rpc_pa[i], rpc_pl[i]);
+    if c != 4294967295 {
+        rf_nel = c;
+        if c > 64 { rf_nel = 64; }
+    }
+    return c;
+}
+@trusted("rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; i >= rpc_np halts (checked here)") fn rf_p_tag(i: u64) -> u64 {
+    if i >= 64 || i >= rpc_np { rt_fatal(99); return 0; }
+    return rpc_sel_tag(rpc_pa[i], rpc_pl[i]);
+}
+@trusted("rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; i >= rpc_np halts (checked here)") fn rf_p_hash(i: u64) -> u64 {
+    if i >= 64 || i >= rpc_np { rt_fatal(99); return 0; }
+    return rpc_sel_hashv(rpc_pa[i], rpc_pl[i]);
+}
+@trusted("rq_elems' element i of the last rf_p_elems: rq_eo[i] holds rq_en[i] bytes for i < rf_nel <= 64; past it halts (checked here)") fn rf_e_pct(i: u64) -> u64 {
+    if i >= rf_nel || i >= 64 { rt_fatal(99); return 0; }
+    return rf_pct_num(rq_eo[i], rq_en[i]);
+}
+@trusted("rpc.tl rpc_sel0: reads param 0; rpc_np == 0 halts (checked here)") fn rf_sel0(by_hash: u64) -> u64 {
+    if rpc_np < 1 { rt_fatal(99); return 0; }
+    return rpc_sel0(by_hash);
+}
 @trusted("rpc.tl rs_slot: the ring slot of block n or RS_NONE") fn rf_slot(n: u64) -> u64 { return rs_slot(n); }
 @trusted("rpc.tl rpc_open: decodes slot s's block (RS_NONE answers 0) into rpc_rec/rpc_root") fn rf_open(s: u64) -> u64 {
     if s == RS_NONE { return 0; }
@@ -594,20 +636,26 @@ const RF_U64_MAX = 18446744073709551615;
 @trusted("rpc.tl rpc_basefee: the open block's base fee") fn rf_basefee() -> u64 { return rpc_basefee(); }
 @trusted("rpc.tl rpc_ts: the open block's timestamp") fn rf_ts_now() -> u64 { return rpc_ts(); }
 @trusted("rpc.tl rpc_block_json: the open block as JSON") fn rf_block_json(full: u64) -> u64 { return rpc_block_json(full); }
-@trusted("rpc.tl rpc_eff_price of tx k < ntx (callers check) of the open block") fn rf_eff_price(k: u64, bf: u64) -> u64 { return rpc_eff_price(rpc_tx_slot(k), bf); }
+@trusted("rpc.tl rpc_eff_price of tx k of the open block (rf_open); no open record or k >= ntx halts (checked here)") fn rf_eff_price(k: u64, bf: u64) -> u64 {
+    if rpc_rec == 0 || k >= load64(rpc_rec + 8) { rt_fatal(99); return 0; }
+    return rpc_eff_price(rpc_tx_slot(k), bf);
+}
 @trusted("import.tl imp_t7_base_fee: split so it cannot overflow") fn rf_t7_fee(base: u64, used: u64) -> u64 { return imp_t7_base_fee(base, used); }
 @trusted("follow.tl fol_now_us: the wall clock (clock_gettime)") fn rf_now_s() -> u64 { return fol_now_us() / 1000000; }
-@trusted("rpc_rec is the open block's record (rpc_open): RS_HDR header bytes, the tx count at 8") fn rf_ntx() -> u64 { return load64(rpc_rec + 8); }
-@trusted("rpc_rec is the open block's record (rpc_open): RS_HDR bytes then ntx entries of RS_TX bytes; k < ntx and off <= RS_TX - 8 checked here") fn rf_txw(k: u64, off: u64) -> u64 {
-    if k >= load64(rpc_rec + 8) || off > RS_TX - 8 {
+@trusted("rpc_rec is the open block's record (rf_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here)") fn rf_ntx() -> u64 {
+    if rpc_rec == 0 { rt_fatal(99); return 0; }
+    return load64(rpc_rec + 8);
+}
+@trusted("rpc_rec is the open block's record (rpc_open): RS_HDR bytes then ntx entries of RS_TX bytes; rpc_rec != 0, k < ntx and off <= RS_TX - 8 checked here") fn rf_txw(k: u64, off: u64) -> u64 {
+    if rpc_rec == 0 || k >= load64(rpc_rec + 8) || off > RS_TX - 8 {
         rt_fatal(99);
         return 0;
     }
     return load64(rpc_rec + RS_HDR + k * RS_TX + off);
 }
 // Receipt k < ntx (checked) of the open block as its EIP-2718 hex string.
-@trusted("rlp.tl/import.tl glue: rs_bloom is rpc.tl's 256-byte scratch, the logs lie in the record at their relative offset, wb..wp is rlp.tl's output; k < ntx checked here") fn rf_rcpt_hex(k: u64) -> u64 {
-    if k >= load64(rpc_rec + 8) {
+@trusted("rlp.tl/import.tl glue: rs_bloom is rpc.tl's 256-byte scratch, the logs lie in the record at their relative offset, wb..wp is rlp.tl's output; rpc_rec != 0 and k < ntx checked here") fn rf_rcpt_hex(k: u64) -> u64 {
+    if rpc_rec == 0 || k >= load64(rpc_rec + 8) {
         rt_fatal(99);
         return 0;
     }
@@ -770,7 +818,7 @@ fn m_fee_history() -> u64 {
             bad = 1;
         }
         if cnt != 0 && (c > RF_MAXP || bad == 1) {
-            return rf_fail(32602, rm_badpct);
+            return rf_fail(32602, RF_M_BADPCT);
         }
         // c <= RF_MAXP whenever cnt != 0; with cnt 0 rf_np is not read
         if c <= RF_MAXP {
@@ -788,10 +836,10 @@ fn m_fee_history() -> u64 {
     }
     let tagged = rf_pbyte(1, 1) != '0';
     if tagged == 0 && (rs_have == 0 || rpc_sel_num > rs_head) {
-        return rf_fail(32602, rm_beyond);
+        return rf_fail(32602, RF_M_BEYOND);
     }
     if s0 == RS_NONE {
-        return rf_fail(32001, rm_nohdr);
+        return rf_fail(32001, RF_M_NOHDR);
     }
     let end = rpc_sel_num;
     // a held block's number (a tag reads the head or below it)
@@ -813,12 +861,12 @@ fn m_fee_history() -> u64 {
     while i < cnt fuel RF_MAXB {
         let s = rf_slot(start + i);
         if s == RS_NONE {
-            return rf_fail(32602, rm_badrange);
+            return rf_fail(32602, RF_M_BADRANGE);
         }
         rs_pool_mark();
         if rf_open(s) == 0 {
             rs_pool_release();
-            return rf_fail(32602, rm_badrange);
+            return rf_fail(32602, RF_M_BADRANGE);
         }
         let inner = rf_inner();
         rf_bf[i] = rf_basefee();
@@ -998,17 +1046,17 @@ fn m_raw_receipts() -> u64 {
     }
     // reth: receipts_by_block_id(..).ok_or(HeaderNotFound)
     if s == RS_NONE {
-        return rf_fail(32001, rm_blocknf);
+        return rf_fail(32001, RF_M_BLOCKNF);
     }
     // a block without txs (genesis among them) has no receipts to keep
     let rec = rs_rec(s);
     if (load64(rec + 24) & RS_F_RCPT) == 0 && load64(rec + 8) != 0 {
-        return rf_fail(32001, rm_blocknf);
+        return rf_fail(32001, RF_M_BLOCKNF);
     }
     rs_pool_mark();
     if rf_open(s) == 0 {
         rs_pool_release();
-        return rf_fail(32001, rm_blocknf);
+        return rf_fail(32001, RF_M_BLOCKNF);
     }
     rj_arr();
     let ntx = rf_ntx();
