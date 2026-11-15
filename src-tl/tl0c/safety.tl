@@ -2975,6 +2975,25 @@ fn sf_span(a: u64, b: u64) -> u64 {
     return ok;
 }
 
+// The interval of the one token at a (a name or a number), walked quietly;
+// 0 (and the full interval) when it is not one operand.
+fn sf_span1(a: u64) -> u64 {
+    let st = tp;
+    let q = sf_quiet;
+    let ec = sf_ecost;
+    sf_quiet = 1;
+    tp = a;
+    sf_val(sf_unary());
+    let ok = tp == sf_cadd(a, 1);
+    tp = st;
+    sf_quiet = q;
+    sf_ecost = ec;
+    if ok == 0 {
+        sf_top();
+    }
+    return ok;
+}
+
 // x + K op t, t in [tlo, thi], and x + K did not overflow.
 @total fn sf_cmp_off(x: u64, kk: u64, op: u64, tlo: u64, thi: u64) -> u64 {
     if kk == 0 {
@@ -3470,6 +3489,31 @@ fn sf_unary() -> u64 {
     return k;
 }
 
+// read or write(fd, b, off, len): gen traps unless off + len neither carries
+// nor passes b's bytes (asm_sys_rw), so the site is proven when the bounds
+// keep off + len within b. rwx, when not SF_NONE, bounds off + len itself
+// (len was x - off).
+@total fn sf_rw_ok(b: u64, base: u64, rwx: u64) -> u64 {
+    if b >= SYM_CAP || base >= SF_ARGS - 3 || sf_loc[b] != 0 || gv_def[b] == 0 {
+        return 0;
+    }
+    let t = gv_ty[b];
+    if t >= MAX_TY || ty_kind[t] != TYK_ARR {
+        return 0;
+    }
+    let a = ty_a[t];
+    if a >= MAX_TY || ty_kind[a] != TYK_U8 {
+        return 0;
+    }
+    let lim = ty_b[t];
+    if rwx != SF_NONE {
+        return rwx <= lim;
+    }
+    let oh = sf_ash[base + 2];
+    let lh = sf_ash[base + 3];
+    return oh <= lim && lh <= lim - oh;
+}
+
 // A call after "(": its arguments, cost and sites; rlo/rhi its result.
 fn sf_call(n: u64) -> u64 {
     let line = sf_tl(sf_csub(tp, 1));
@@ -3480,6 +3524,10 @@ fn sf_call(n: u64) -> u64 {
     let a2 = 0;
     let bufr = 0;
     let bsym = 0;
+    let rwb = SF_NONE;
+    let rwo = SF_NONE;
+    let rwx = SF_NONE;
+    let bab = SF_NONE;
     let steps = 0;
     while steps < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
         steps = steps + 1;
@@ -3490,6 +3538,12 @@ fn sf_call(n: u64) -> u64 {
             let s3 = sf_rsym;
             if s3 >= SYM_CAP {
                 fail_at(1, 0);
+            }
+            if na == 1 && sf_loc[s3] == 0 {
+                rwb = s3;
+            }
+            if na == 0 && sf_loc[s3] == 0 {
+                bab = s3;
             }
             if sf_loc[s3] != 0 {
                 bs = s3;
@@ -3523,6 +3577,15 @@ fn sf_call(n: u64) -> u64 {
         sf_asp = sf_asp + 1;
         if na >= T0_U64_MAX {
             fail_at(1, 0);
+        }
+        if na == 2 && tp == sf_cadd(ast, 1) && sf_tk(ast) == TK_IDENT {
+            rwo = sf_tv(ast);
+        } else if na == 3 && rwo != SF_NONE && tp == sf_cadd(ast, 3) && sf_isp(sf_cadd(ast, 1), P_MINUS) && sf_tk(sf_cadd(ast, 2)) == TK_IDENT && sf_tv(sf_cadd(ast, 2)) == rwo {
+            // x - off as the length after off: the checked - traps unless
+            // off <= x, so off + len is exactly x.
+            if sf_span1(ast) {
+                rwx = sf_rhi;
+            }
         }
         na = na + 1;
         if eat_p(P_COMMA) == 0 {
@@ -3679,7 +3742,7 @@ fn sf_call(n: u64) -> u64 {
         }
         sf_raw(line);
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
-        sf_sitek(0, line, 12);
+        sf_sitek((n == S_READ || n == S_WRITE) && na == 4 && sf_rw_ok(rwb, base, rwx), line, 12);
     }
     if n == S_ARENA || n == S_MMAP {
         // The arena is one hint-less mmap and arena_alloc traps past its
@@ -3693,6 +3756,12 @@ fn sf_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         rg_arena(sf_asl[base], sf_ass[base]);
+    } else if n == S_BUFADDR && na == 1 && bab < SYM_CAP && gv_def[bab] && ty_kind[gv_ty[bab]] == TYK_ARR {
+        // bufaddr(g) of a global array: g's bytes, as g itself (rg_name).
+        rg_none();
+        rg_xk = RG_AVAIL;
+        rg_xv = ty_size(gv_ty[bab]);
+        rg_xl = 0;
     } else {
         rg_none();
     }
