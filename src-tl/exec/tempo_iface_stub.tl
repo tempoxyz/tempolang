@@ -19,8 +19,8 @@ var tps_gas: u64;
 var tps_calls: u64;
 var tps_pre_fail: u64;    // nonzero: tempo_tx_pre rejects the tx (fee collection failed)
 
-fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
-    tps_calls = tps_calls + 1;
+@total fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
+    tps_calls = wadd(tps_calls, 1);
     if tps_mode == 0 {
         return IF_UNAVAILABLE;
     }
@@ -52,7 +52,7 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
 
 // 0xef configurable-account shim (TIP-1114) on account20 with the frame's
 // input: same if_pc_* answers.
-fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
+@total fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
     return tempo_precompile_call(account20, account20, 0, inp, in_len, gas, env);
 }
 

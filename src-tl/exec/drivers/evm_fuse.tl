@@ -29,7 +29,7 @@ var fz_hsp: u64;
 var fz_fix: [u64; 64];
 var fz_vec: [u8; 128] = "600356600560060100|6001600557808001005b00|6005565b0000|600160020100|610004565b00|600160075700005b00|80600100|";
 
-fn fz_next() -> u64 {
+@total fn fz_next() -> u64 {
     fz_rng = wadd(wmul(fz_rng, 6364136223846793005), 1442695040888963407);
     return fz_rng >> 33;
 }
@@ -63,7 +63,7 @@ fn fz_run(code: u64, n: u64, g: u64, tr: u64) -> u64 {
     return r;
 }
 
-fn fz_keep(r: u64) -> u64 {
+@total fn fz_keep(r: u64) -> u64 {
     fz_r = r;
     fz_gas = ev_r_gas;
     fz_len = ev_r_len;

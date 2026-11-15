@@ -41,7 +41,7 @@ var rd_end: u64;
 var rd_val: u64;
 
 // Reads the item header at p (items must end by lim).
-fn rlp_hdr(p: u64, lim: u64) -> u64 {
+@trusted("raw byte loads in [p, lim): each is checked against lim first") fn rlp_hdr(p: u64, lim: u64) -> u64 {
     if p >= lim {
         return RLP_E_SHORT;
     }
@@ -106,7 +106,7 @@ fn rlp_hdr(p: u64, lim: u64) -> u64 {
     return 0;
 }
 
-fn rlp_list(p: u64, lim: u64) -> u64 {
+@total fn rlp_list(p: u64, lim: u64) -> u64 {
     let e = rlp_hdr(p, lim);
     if e != 0 {
         return e;
@@ -117,7 +117,7 @@ fn rlp_list(p: u64, lim: u64) -> u64 {
     return 0;
 }
 
-fn rlp_str(p: u64, lim: u64) -> u64 {
+@total fn rlp_str(p: u64, lim: u64) -> u64 {
     let e = rlp_hdr(p, lim);
     if e != 0 {
         return e;
@@ -129,7 +129,7 @@ fn rlp_str(p: u64, lim: u64) -> u64 {
 }
 
 // A string of exactly n bytes (an address, a hash, a bloom).
-fn rlp_fixed(p: u64, lim: u64, n: u64) -> u64 {
+@total fn rlp_fixed(p: u64, lim: u64, n: u64) -> u64 {
     let e = rlp_str(p, lim);
     if e != 0 {
         return e;
@@ -142,7 +142,7 @@ fn rlp_fixed(p: u64, lim: u64, n: u64) -> u64 {
 
 // A canonical unsigned integer of at most maxb bytes; the span stays in
 // rd_off/rd_len (empty for zero), and rd_val holds it when it fits in u64.
-fn rlp_uint(p: u64, lim: u64, maxb: u64) -> u64 {
+@trusted("raw byte loads of rd_off..rd_off+rd_len, which rlp_str checked against lim") fn rlp_uint(p: u64, lim: u64, maxb: u64) -> u64 {
     let e = rlp_str(p, lim);
     if e != 0 {
         return e;
@@ -164,12 +164,12 @@ fn rlp_uint(p: u64, lim: u64, maxb: u64) -> u64 {
     return 0;
 }
 
-fn rlp_u64(p: u64, lim: u64) -> u64 {
+@total fn rlp_u64(p: u64, lim: u64) -> u64 {
     return rlp_uint(p, lim, 8);
 }
 
 // A bool as alloy encodes it: 0x80 (false) or 0x01 (true).
-fn rlp_bool(p: u64, lim: u64) -> u64 {
+@total fn rlp_bool(p: u64, lim: u64) -> u64 {
     let e = rlp_uint(p, lim, 1);
     if e != 0 {
         return e;
@@ -183,7 +183,7 @@ fn rlp_bool(p: u64, lim: u64) -> u64 {
 // ---- in-place encoders ----
 
 // Copy n bytes (word at a time; regions must not overlap).
-fn rlp_copy(dst: u64, src: u64, n: u64) -> u64 {
+@trusted("raw copy of n bytes between caller buffers") fn rlp_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     while i + 8 <= n fuel 1099511627776 {
         store64(dst + i, load64(src + i));

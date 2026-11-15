@@ -2,7 +2,7 @@
 var sm_buf: [u8; 4096];
 var sm_bad: u64;
 
-fn sm_hex(s: u64, n: u64, dst: u64) -> u64 {
+@total fn sm_hex(s: u64, n: u64, dst: u64) -> u64 {
     return 0;
 }
 
