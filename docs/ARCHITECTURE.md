@@ -32,7 +32,8 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
-| Precompile mapping-slot hashes cached by preimage (hd_map, hd_map2) | 65-106 ns a cached slot vs 453-667 ns (88% hits over 1,024 holders); misses 578-811 vs 711-913 ns (shared Hand, nice 15, five interleaved runs) | perf/slot-keccak | (next docs change) | Hand: scratch hd_map bench, 200,000 calls a run |
+| Validator vote BLS checks batched three at a time (cwv_vb_*) | 1.6-2.1 ms a vote vs 2.4-4.7 ms one by one (shared Hand, nice 15, 600 votes a run) | perf/tput-r5 | (next docs change) | Hand: scratch cons_fuzz-linked bench, three runs |
+| Precompile mapping-slot hashes cached by preimage (hd_map, hd_map2) | 65-106 ns a cached slot vs 453-667 ns (88% hits over 1,024 holders); misses 578-811 vs 711-913 ns (shared Hand, nice 15, five interleaved runs) | perf/tput-r5 | (next docs change) | Hand: scratch hd_map bench, 200,000 calls a run |
 | Mainnet full-state replay from genesis | every block through 48,997,119 matched (state root, receipts root, bloom, gas), 1,817 epoch boundaries after 9.75M ok, ~35.4M txs, 50 min | [#219](https://github.com/tempoxyz/tempolang/pull/219) | [4982ef97e4](https://github.com/tempoxyz/tempolang/commit/4982ef97e4) | box: scripts/node-replay/box-setup, box-run; CI [43606106452](https://github.com/tempoxyz/tempolang/actions/runs/43606106452) |
 | Live follow of mainnet | 93 min, 10,421 blocks all ok, 10,393 with their own certificate verified, 28 through a descendant's | [#219](https://github.com/tempoxyz/tempolang/pull/219) | [4982ef97e4](https://github.com/tempoxyz/tempolang/commit/4982ef97e4) | box: box-run; CI [43606106452](https://github.com/tempoxyz/tempolang/actions/runs/43606106452) |
 | Single core, 100,000 post-T8 blocks 48,901,293..49,001,292 (EPYC 4245P) | tl 8.35 s, all roots checked (3 runs 8.354-8.369 s) vs tempo v1.18.3 Execution 10.0 s (no roots), MerkleExecute 3.77 s, import 28.7 s: 1.20x / 1.65x / 3.44x | [#256](https://github.com/tempoxyz/tempolang/pull/256) | [4cd78fccbe](https://github.com/tempoxyz/tempolang/commit/4cd78fccbe) | box: node-replay bench (Node, "Measured again after #228"); CI [43639643861](https://github.com/tempoxyz/tempolang/actions/runs/43639643861) |
@@ -2811,6 +2812,27 @@ minsig_verify: the Miller loop 0.22 ms, the final exponentiation 0.26 ms),
 the BLS share falls from 15.3% to 9.9% of samples and
 the validators from 0.258 to 0.245 cores (every transaction landed, no
 view nullified, no bad vote).
+The votes still left to check go up to three at a time as one batch
+(consensus/verify.tl cwv_vb_*, drivers/sx_validator.tl vq_check, flag
+VD_VBATCH): e(-sum a_i S_i, g2) prod_i e(a_i h_eff H_i, pk_i) == 1, with
+S_i and H_i each vote's two signatures and hashes already joined by its
+own coefficient (as cwv_both), a_0 = 1 and the others 64-bit (b + c lambda,
+getrandom): one Miller loop over four pairs, every G2 side from a line
+table, and one final exponentiation instead of a two-pair loop and a final
+exponentiation per vote. A failed batch is checked one by one, so each
+vote's verdict, and the sender marked faulty, are the one-by-one ones;
+cons_fuzz checks batches of originals and mutants against them. On the
+shared Hand three votes take 1.6-2.1 ms a vote batched against 2.4-4.7 ms
+one by one (decompression, subgroup checks and hashing are per vote in
+both).
+With its JSON-RPC on, a validator executed every finalized block once more
+on the committed state for the receipts the RPC stores. Now the receipts
+of each block it executes while verifying it, and of each block it builds
+(node/import.tl keeps them in builds too), are kept by digest (node/
+voter.tl vt_rx_save, four entries, flag VT_RX), and vt_fin_ovl commits a
+block from its overlay with them (vt_rx_load) instead of executing it
+again; tests/node/val_rpc's chains take all 9 blocks' receipts that way in
+both modes with every answer Rust's byte for byte.
 The third ramp, on a fresh box of the same plan: ramp.sh with LOADERS=8
 and 960 senders, 60 s steps, a 7-slot localnet whose slots all hold
 age-encrypted keys (genesis.sh, fund.sh 1,100 accounts). Three changes:
