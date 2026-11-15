@@ -981,6 +981,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/evm.tl` | `ev_run` | dispatch loop: raw code and stack access bounded by ev_tab stack heights and the padded code copy; loop-carried sp in the fused inner loop is widened by the checker |
 | `src-tl/exec/evm.tl` | `ev_fcj` | ev_run's fused compare + PUSH + JUMPI: raw code and JUMPDEST-map bytes at q inside the padded code copy, sp checked by ev_run |
 | `src-tl/exec/evm.tl` | `ev_slot` | stack slot address at cf_sp: ev_run checked the stack height against ev_tab, so cf_sp < 1024 |
+| `src-tl/exec/evm.tl` | `ev_if_blockhash` | build seam: the embedder's tempo_blockhash (the zone EVM's is not checked yet) |
 | `src-tl/exec/forks.tl` | `fk_init` | arena allocation of fk_'s cells, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/forks.tl` | `fk_if_account` | node state interface: the embedder's state_account |
 | `src-tl/exec/forks.tl` | `fk_if_set_code` | node state interface: the embedder's state_set_code |

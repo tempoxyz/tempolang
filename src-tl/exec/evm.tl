@@ -1712,13 +1712,17 @@ fn ev_copy_cost(dst_w: u64, size_w: u64) -> u64 {
     return ev_use(ev_mul(gp(GP_COPY), ev_words(n)));
 }
 
+@trusted("build seam: the embedder's tempo_blockhash (the zone EVM's is not checked yet)") fn ev_if_blockhash(d: u64, n: u64) -> u64 {
+    return tempo_blockhash(d, n);
+}
+
 // keccak256 of the decimal digits of n (state tests' BLOCKHASH).
 fn ev_blockhash(d: u64, n: u64) -> u64 {
     if ev_bh != 0 {
         w_from_be(d, ev_bh, 32 * (n % 256), 32);
         return 0;                    // blocktest.tl: the chain's own hashes
     }
-    if tempo_blockhash(d, n) == 1 {
+    if ev_if_blockhash(d, n) == 1 {
         return 0;                    // seam: the build's block hash source (zone EVM: EIP-2935 / State)
     }
     // the digits, last first, end at ev_buf + 64 (at most 20 of them);
