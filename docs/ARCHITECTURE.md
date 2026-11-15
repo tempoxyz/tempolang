@@ -2150,6 +2150,30 @@ trie of its `W` lines (eth_getProof nodes at N-1, `witness.tl`), reads that
 miss a witness node see empty state, and only a node the write-back needs makes
 the root unavailable; a wrong root is a reject.
 
+Loading a snapshot re-hashes every key and rebuilds every trie (about 8 s
+for mainnet's 736 MB on a box). A memory image skips both: the state's
+slabs, hash tables and trie node pool sit at fixed addresses
+(store/state.tl st_fmap, MAP_FIXED_NOREPLACE from 0x200000000000), so the
+pointers they hold mean the same thing in any process with the same
+layout, and the clean state is its own image. An `I <path>` line writes
+it (node/snap.tl: a 4096-byte header with the layout's fingerprint, the
+state's globals, each region's offset and the snapshot header, then each
+region's used bytes, all-zero 1 MiB runs left as holes), right after a
+`U` line or between blocks. `U <image>` reads the hash tables and small
+slabs back into the state's own huge-page memory (holes skipped,
+SEEK_DATA) and maps the slot slab and the trie node pool, the bulk of it,
+copy on write (pages fault in from the page cache as blocks touch them);
+`U <image> <workers> 1` reads every region. Neither parses,
+hashes or rebuilds anything: the root is the account trie's cached
+reference, checked against the header as for a snapshot. An image of
+another layout (ST_IMG_VER, record and table sizes, slab capacities,
+region addresses) is refused (`snapshot_root=bad`, exit 9), and every block
+after it is checked as after a snapshot. An image is several times the
+snapshot's size (the trie nodes are in it: about 5 GB for moderato's
+704 MB snapshot) and only for the same build's layout, so it caches one
+snapshot for repeated runs; tests/node/snap checks images written after a
+load and after blocks, both load modes, and the refusals.
+
 Every backend carries an account's TIP-1108 config commitment (T14+): Tempo
 stores it as alloy-trie's account extension, a fifth leaf item 0x00 || hash
 present only when non-zero, so leaves with one decode from witnesses and
@@ -3121,6 +3145,17 @@ samples (medians of five alternating runs, block 749, TL_PAR=2,
 all_ok=751): state_root 2,329 -> 2,161 (-7%), the receipts root 675 ->
 608. tests/store/canaries.sh's mutant value_reuse_overflow writes a
 longer value over the buffer's end, and root_dst catches it.
+
+The pages new leaves take still faulted in one at a time. st_sync now
+asks for them first (store/mpt_mem.tl mm_prefault): one
+MADV_POPULATE_WRITE from the pool's high-water mark to 256 bytes a
+changed record past it, at least 2 MiB at a time, so later syncs find
+their pages present; the pages stay zero, as mm_node expects above the
+high-water mark, and a kernel without the advice faults them as before.
+Hand perf samples (medians of twelve alternating runs, block 749,
+TL_PAR=2, all_ok=751): state_root 2,160 -> 2,040 (-6%), kernel samples
+under it 225 -> 90. canaries.sh's mutant prefault_frees_live frees the
+pool from its start instead, and the root canary catches it.
 
 Measured again after #228 (cache-line trie nodes, in-place splits, the
 faster snapshot load) on the next snapshot the API listed, mainnet
@@ -4703,8 +4738,25 @@ state-gas reservoir.
   ok_roots_unbounded (an unbounded root counted as finite on the roots
   line) and reject_range_fn_attr (`@range` beside a function attribute);
   the other 5 are equivalent (unread return values, an error's token).
+  A fifth pass took one mutant per new line of safety.tl, own.tl and
+  pure.tl (the @must loop reads, slot regions and pure results: 137
+  mutants): 96 failed the build or the suite and 41 survived. Nine tests
+  kill the 20 that change a result: reject_must_loop / ok_must_loop (a
+  loop that names other locals reads no pending result; one read past
+  its assignment in the next iteration is read), reject_slots_more /
+  ok_slots_more (R + a const past R, a literal passed on by a slot
+  function, a shadowed local, a let chain past the followed depth; a
+  let before a nested block, R + any expression, plain arguments beside
+  slot ones, a call with commas, R + K / 2), reject_slots_attr and
+  reject_slots_fnattr (a @slots array that is no global),
+  reject_pure_intrinsic (dropped wsub and wadd) and reject_pure_param (a
+  function that assigns only its parameter is pure). Of the rest, 19 are
+  equivalent (unread returns, a dead counter, scans with one result) and
+  2 are open: one needs a 65th parameter, and one shows that a pending
+  @must result reassigned inside an if branch is accepted though that
+  path drops it.
   Main and the open seed-train branches (own-ab, onelang-cap, enum-fork,
-  enum-types on main) each ran 2,000 programs of sound FEAT 0, 1, 2 and
+  enum-types, spans if-join) each ran 2,000 programs of sound FEAT 0, 1, 2 and
   6 and caps FEAT 0 and 1: no unsound case, no over-strict one. CI runs
   300 fuzz programs per push, the heavy list 10,000.
   `fuzz_tlc sound ... FEAT` covers the newer facts: bit 0 puts `@span(z0, K)`

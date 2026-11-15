@@ -53,6 +53,7 @@ var mm_hw: u64;        // the highest pool address ever allocated (zero above)
 const MM_MAP = 17179869184;
 var mm_lim: u64;       // allocations stop here (a worker: its region's end)
 var mm_gap: u64;       // unused bytes below mm_pp (a parallel build's gaps)
+var mm_fix_at: u64;    // mm_init maps the pool here when it can (0: anywhere)
 
 fn mm_alloc(n: u64) -> u64 {
     let p = mm_pp;
@@ -70,8 +71,16 @@ fn mm_alloc(n: u64) -> u64 {
 // Startup only: maps the node pool once (a second call is a no-op).
 @once fn mm_init() -> u64 {
     if mm_pool == 0 {
-        // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE
-        mm_pool = syscall6(9, 0, MM_MAP, 3, 0x4022, wsub(0, 1), 0);
+        // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, at mm_fix_at when
+        // given (MAP_FIXED_NOREPLACE), else (or refused there) anywhere
+        let fl = 0x4022;
+        if mm_fix_at != 0 {
+            fl = 0x104022;
+        }
+        mm_pool = syscall6(9, mm_fix_at, MM_MAP, 3, fl, wsub(0, 1), 0);
+        if slt(mm_pool, 0) == 1 && mm_fix_at != 0 {
+            mm_pool = syscall6(9, 0, MM_MAP, 3, 0x4022, wsub(0, 1), 0);
+        }
         if slt(mm_pool, 0) == 1 {
             exit(80);
         }
@@ -709,6 +718,39 @@ fn mm_fork_skip(on: u64) -> u64 {
     }
     return 0;
 }
+
+// Before a batch of inserts that may allocate up to n bytes: the pool
+// pages from the high-water mark to n past it are faulted in by one
+// MADV_POPULATE_WRITE, at least MM_POP_MIN at a time, instead of one
+// fault for each page that an insert first touches. They stay zero, as
+// mm_node expects above mm_hw; a kernel without the advice leaves them
+// to fault one by one as before.
+const MM_POP_MIN = 2097152;
+var mm_popd: u64;      // pool pages below this one are populated
+fn mm_prefault(n: u64) -> u64 {
+    if mm_pool == 0 || mm_lim != mm_pool + MM_MAP {
+        return 0;
+    }
+    let want = mm_hw + n;
+    if want <= mm_popd {
+        return 0;
+    }
+    let lo = (mm_hw + 4095) / 4096 * 4096;
+    if mm_popd > lo {
+        lo = mm_popd;
+    }
+    let hi = (want + MM_POP_MIN + 4095) / 4096 * 4096;
+    if hi > mm_lim {
+        hi = mm_lim;
+    }
+    if hi <= lo {
+        return 0;
+    }
+    syscall6(28, lo, hi - lo, 23, 0, 0, 0);
+    mm_popd = hi;
+    return 0;
+}
+
 
 fn mm_pf_w(at: u64, w: u64) -> u64 {
     store64(mm_pf_code + at, w);
