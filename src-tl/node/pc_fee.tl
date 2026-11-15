@@ -560,7 +560,7 @@ fn fe_fits128(w: u64) -> u64 {
 }
 
 // d = a * b, checked: 1 when it did not overflow.
-fn fe_mul_ok(d: u64, a: u64, b: u64) -> u64 {
+@total fn fe_mul_ok(d: u64, a: u64, b: u64) -> u64 {
     w_mul(d, a, b);
     if w_is_zero(a) {
         return 1;
