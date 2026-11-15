@@ -7,9 +7,17 @@
 // source and round-trips the result through w_to_be/w_from_be; a mismatch
 // appends " ALIAS", " TOBE" or " WK" to the line. Unknown ops print "?".
 
+const WT_BY = 1048576;     // wt_by's size: byte strings up to 1 MiB
+const WT_LINES = 1048576;  // cases per run
+
 var wt_by: u64;
-var wt_by2: u64;
+var wt_by2: u64;           // 64 bytes
 var wt_nb: u64;
+var wt_a: u64;             // the case's words: sources a, b, n, result d, scratch t
+var wt_b: u64;
+var wt_n: u64;
+var wt_d: u64;
+var wt_t: u64;
 
 @total fn wt_pack(c0: u64, c1: u64, c2: u64, c3: u64, c4: u64, c5: u64, c6: u64) -> u64 {
     return c0 | (c1 << 8) | (c2 << 16) | (c3 << 24) | (c4 << 32) | (c5 << 40) | (c6 << 48);
@@ -108,32 +116,38 @@ fn wt_run(op: u64, d: u64, a: u64, b: u64, n: u64) -> u64 {
     return 0;
 }
 
-// Parses the hex token src[s..e] into word w; when bytes is 1 also into
-// wt_by (wt_nb bytes).
+// Parses the hex token in[s..e] into word w; when bytes is 1 also into
+// wt_by (wt_nb bytes, at most WT_BY).
 fn wt_parse(s: u64, e: u64, w: u64, bytes: u64) -> u64 {
     w_zero(w);
-    if e - s == 1 && src[s] == '-' {
+    let nd = wsub(e, s);
+    if nd == 1 && js_at(s) == '-' {
         if bytes != 0 {
             wt_nb = 0;
         }
         return 0;
     }
-    let nd = e - s;
     let i = 0;
-    while i < nd fuel 2000000 {
-        let v = wt_hexval(src[s + i]);
-        let p = nd - 1 - i;
+    while i < nd && i < 2000000 fuel 2000000 {
+        let v = wt_hexval(js_at(wadd(s, i)));
+        let p = wsub(wsub(nd, 1), i);
         if p < 64 {
-            let k = p / 16;
-            store64(w + 8 * k, load64(w + 8 * k) | (v << ((p % 16) * 4)));
+            let k = p >> 4;
+            w_st(w, k, w_ld(w, k) | (v << ((p & 15) * 4)));
         }
         i = i + 1;
     }
     if bytes != 0 {
-        wt_nb = nd / 2;
+        let nb = nd >> 1;
+        if nb > WT_BY {
+            nb = WT_BY;
+        }
+        wt_nb = nb;
         i = 0;
-        while i < wt_nb fuel 1000000 {
-            store8(wt_by + i, wt_hexval(src[s + 2 * i]) * 16 + wt_hexval(src[s + 2 * i + 1]));
+        while i < nb && i < WT_BY fuel WT_BY {
+            let hi = wt_hexval(js_at(wadd(s, wmul(2, i))));
+            let lo = wt_hexval(js_at(wadd(s, wadd(wmul(2, i), 1))));
+            span_st8(wt_by, WT_BY, i, (hi & 15) * 16 + (lo & 15));
             i = i + 1;
         }
     }
@@ -141,136 +155,159 @@ fn wt_parse(s: u64, e: u64, w: u64, bytes: u64) -> u64 {
 }
 
 fn wt_put_word(w: u64) -> u64 {
-    let k = 4;
-    while k > 0 fuel 4 {
-        k = k - 1;
-        let l = load64(w + 8 * k);
-        let j = 16;
-        while j > 0 fuel 16 {
-            j = j - 1;
-            put(wt_digit((l >> (4 * j)) & 15));
+    let k = 0;
+    while k < 4 fuel 4 {
+        let l = w_ld(w, 3 - k);
+        let j = 0;
+        while j < 16 fuel 16 {
+            put(wt_digit((l >> (4 * (15 - j))) & 15));
+            j = j + 1;
         }
+        k = k + 1;
     }
     return 0;
+}
+
+// One case: the line starting at s (s < len). Returns where the next starts.
+fn wt_case(s: u64, len: u64) -> u64 {
+    let a = wt_a;
+    let b = wt_b;
+    let n = wt_n;
+    let d = wt_d;
+    let t = wt_t;
+    let pos = s;
+    let c = 0;
+    while pos < len && js_at(pos) != ' ' && js_at(pos) != '\n' && c < 64 fuel 64 {
+        pos = pos + 1;
+        c = c + 1;
+    }
+    let h = 0;
+    let i = 0;
+    while i < c && i < 7 fuel 7 {
+        h = h | (js_at(s + i) << (8 * i));
+        i = i + 1;
+    }
+    let op = wt_opcode(h);
+    let nargs = 0;
+    w_zero(a);
+    w_zero(b);
+    w_zero(n);
+    wt_nb = 0;
+    let arg = 0;
+    while pos < len && js_at(pos) == ' ' && arg < 8 fuel 8 {
+        arg = arg + 1;
+        let sp = 0;
+        while pos < len && js_at(pos) == ' ' && sp < 1000 fuel 1000 {
+            pos = pos + 1;
+            sp = sp + 1;
+        }
+        let ts = pos;
+        let tn = 0;
+        while pos < len && js_at(pos) != ' ' && js_at(pos) != '\n' && tn < 2000000 fuel 2000000 {
+            pos = pos + 1;
+            tn = tn + 1;
+        }
+        if pos > ts {
+            if nargs == 0 {
+                wt_parse(ts, pos, a, 1);
+            } else if nargs == 1 {
+                wt_parse(ts, pos, b, 0);
+            } else {
+                wt_parse(ts, pos, n, 0);
+            }
+            nargs = wadd(nargs, 1);
+        }
+    }
+    if pos < len {
+        pos = pos + 1;
+    }
+    if wsub(pos, s) <= 1 {
+        return pos;
+    }
+    if op == 0 {
+        put('?');
+        put('\n');
+        return pos;
+    }
+    if op == 80 {
+        keccak256(wt_by, wt_nb, wt_by2);
+        i = 0;
+        while i < 32 fuel 32 {
+            put(wt_digit(span_ld8(wt_by2, 64, i) >> 4));
+            put(wt_digit(span_ld8(wt_by2, 64, i) & 15));
+            i = i + 1;
+        }
+        w_keccak(d, wt_by, 0, wt_nb);
+        w_from_be(t, wt_by2, 0, 32);
+        if w_eq(d, t) == 0 {
+            put(' ');
+            put('W');
+            put('K');
+        }
+        put('\n');
+        return pos;
+    }
+    let bad = 0;
+    if op == 81 {
+        w_from_be(d, wt_by, 0, wt_nb);
+    } else {
+        wt_run(op, d, a, b, n);
+        w_copy(t, a);
+        wt_run(op, t, t, b, n);
+        bad = bad | (w_eq(t, d) == 0);
+        if op < 40 || op >= 60 {
+            w_copy(t, b);
+            wt_run(op, t, a, t, n);
+            bad = bad | (w_eq(t, d) == 0);
+        }
+        if op >= 60 {
+            w_copy(t, n);
+            wt_run(op, t, a, b, t);
+            bad = bad | (w_eq(t, d) == 0);
+        }
+    }
+    wt_put_word(d);
+    if bad != 0 {
+        put(' ');
+        put('A');
+        put('L');
+        put('I');
+        put('A');
+        put('S');
+    }
+    w_to_be(wt_by2, 3, d);
+    w_from_be(t, wt_by2, 3, 32);
+    if w_eq(t, d) == 0 {
+        put(' ');
+        put('T');
+        put('O');
+        put('B');
+        put('E');
+    }
+    put('\n');
+    return pos;
 }
 
 fn main() -> u64 {
     exec_init();
-    read_all();
-    wt_by = arena_alloc(1048576);
-    wt_by2 = arena_alloc(64);
-    let a = w_new();
-    let b = w_new();
-    let n = w_new();
-    let d = w_new();
-    let t = w_new();
+    js_read_all();
+    if js_len >= MAX_SRC {
+        return 3;                    // rt.tl's read_all limit
+    }
+    wt_by = tz_alloc(WT_BY);
+    wt_by2 = tz_alloc(64);
+    wt_a = w_new();
+    wt_b = w_new();
+    wt_n = w_new();
+    wt_d = w_new();
+    wt_t = w_new();
+    let len = js_len;
     let pos = 0;
-    while pos < len fuel 1048576 {
-        let s = pos;
-        while pos < len && src[pos] != ' ' && src[pos] != '\n' fuel 64 {
-            pos = pos + 1;
-        }
-        let h = 0;
-        let i = 0;
-        while i < pos - s && i < 7 fuel 7 {
-            h = h | (src[s + i] << (8 * i));
-            i = i + 1;
-        }
-        let op = wt_opcode(h);
-        let nargs = 0;
-        w_zero(a);
-        w_zero(b);
-        w_zero(n);
-        wt_nb = 0;
-        while pos < len && src[pos] == ' ' fuel 8 {
-            while pos < len && src[pos] == ' ' fuel 1000 {
-                pos = pos + 1;
-            }
-            let ts = pos;
-            while pos < len && src[pos] != ' ' && src[pos] != '\n' fuel 2000000 {
-                pos = pos + 1;
-            }
-            if pos > ts {
-                if nargs == 0 {
-                    wt_parse(ts, pos, a, 1);
-                } else if nargs == 1 {
-                    wt_parse(ts, pos, b, 0);
-                } else {
-                    wt_parse(ts, pos, n, 0);
-                }
-                nargs = nargs + 1;
-            }
-        }
-        if pos < len {
-            pos = pos + 1;
-        }
-        if pos - s <= 1 {
-            continue;
-        }
-        if op == 0 {
-            put('?');
-            put('\n');
-            continue;
-        }
-        if op == 80 {
-            keccak256(wt_by, wt_nb, wt_by2);
-            i = 0;
-            while i < 32 fuel 32 {
-                put(wt_digit(load8(wt_by2 + i) >> 4));
-                put(wt_digit(load8(wt_by2 + i) & 15));
-                i = i + 1;
-            }
-            w_keccak(d, wt_by, 0, wt_nb);
-            w_from_be(t, wt_by2, 0, 32);
-            if w_eq(d, t) == 0 {
-                put(' ');
-                put('W');
-                put('K');
-            }
-            put('\n');
-            continue;
-        }
-        let bad = 0;
-        if op == 81 {
-            w_from_be(d, wt_by, 0, wt_nb);
-        } else {
-            wt_run(op, d, a, b, n);
-            w_copy(t, a);
-            wt_run(op, t, t, b, n);
-            bad = bad | (w_eq(t, d) == 0);
-            if op < 40 || op >= 60 {
-                w_copy(t, b);
-                wt_run(op, t, a, t, n);
-                bad = bad | (w_eq(t, d) == 0);
-            }
-            if op >= 60 {
-                w_copy(t, n);
-                wt_run(op, t, a, b, t);
-                bad = bad | (w_eq(t, d) == 0);
-            }
-        }
-        wt_put_word(d);
-        if bad != 0 {
-            put(' ');
-            put('A');
-            put('L');
-            put('I');
-            put('A');
-            put('S');
-        }
-        w_to_be(wt_by2, 3, d);
-        w_from_be(t, wt_by2, 3, 32);
-        if w_eq(t, d) == 0 {
-            put(' ');
-            put('T');
-            put('O');
-            put('B');
-            put('E');
-        }
-        put('\n');
+    let line = 0;
+    while pos < len && line < WT_LINES fuel WT_LINES {
+        line = line + 1;
+        pos = wt_case(pos, len);
     }
     flush();
     return 0;
 }
-
-@legacy;
