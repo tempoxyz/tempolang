@@ -470,7 +470,11 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     bs_th = mem_alloc64(hs);
     bs_td = mem_alloc64(hs);
     bs_hdr = mem_alloc8(BS_HDR);
-    bs_wbuf = mem_alloc8(BS_RMAX);
+    // the record buffer (BS_RMAX: a largest block) once, kept across
+    // reopens: a driver that opens many stores must not spend it each time
+    if bs_wbuf == 0 {
+        bs_wbuf = mem_alloc8(BS_RMAX);
+    }
     bs_clear_tables();
     let fd = bs_sys_open(path);
     if sk_bad(fd) {
