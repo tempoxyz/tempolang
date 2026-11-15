@@ -84,7 +84,7 @@ document until it has them.
 | Compiler checks: range facts, capacity guards and autototal over src-tl/tlc.files; x86.tl, u256.tl and tl0c/effects.tl fully checked (scripts/autototal.sh, scripts/meter.sh) | compiler trap sites proven 29.4% -> 71.8% (unproven 3,635 of 12,882); checked compiler functions 524 of 1,166 (523 @total, from 65); src-tl 27,584 of 250,740 function lines checked (11.0%, from 21,057, 8.5%); seed fixed point byte-identical | [#336](https://github.com/tempoxyz/tempolang/pull/336) | [302bf48f](https://github.com/tempoxyz/tempolang/commit/302bf48fdefb06e2720633ed544a41bd747f1852) | Hand: scripts/bootstrap.sh; scripts/meter.sh --check; scripts/autototal.sh src-tl/tlc.files |
 | Offline block builder (scripts/node-build/bench.sh: pre-signed TIP-20 transfers, 20,000 every 500 ms block, every state root checked by a follower import) | 4 cores (3 recovery workers) 14,200 -> 23,954 tx/s; 2 cores 12,980 -> 21,726; 1 core 8,085 -> 10,434 (shared Hand, nice 15, 6 blocks, medians of 3 interleaved rounds against main) | [#388](https://github.com/tempoxyz/tempolang/pull/388) | (next docs change) | Hand: scripts/node-build/bench.sh with TASKSET 0 / 0-1 / 0-3 and RCW 0 / 1 / 3, main and the branch interleaved |
 | Networking fully checked: no `@legacy;` file left in src-tl/net (dpeers, peers, devp2p, rlpx, rlpx_dial, ecies and snappy drop it; p2p_fetch calls sock, forkid, devp2p and rlpx without trusted wrappers) | net 9,136 of 9,574 function lines (95.4%, from 5,109, 59.7%), 438 `@trusted` (4.6%), 0 legacy; src-tl 40,479 of 255,112 (15.9%, from 36,452, 14.3%); tests/net/interop.sh against commonware 2026.10.0 all ok | [#404](https://github.com/tempoxyz/tempolang/pull/404) | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check`; tests net_* (14), sx_validator, sync_bench, tests/node/check0 (validator violations 0); Hand: tests/net/interop.sh |
-| Compiler checks: bounds by guess and check (vars, array elements and returns, threshold widening) and guards over src-tl/tlc.files | compiler trap sites proven 71.8% -> 82.3% (unproven 3,576 -> 2,293 of 12,974); checked compiler functions 524 -> 605 of 1,187; src-tl 33,226 of 253,204 function lines checked (13.1%); follower unproven 19,479 -> 19,217 from inference alone; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
+| Compiler checks: bounds by guess and check (vars, array elements and returns, threshold widening) and guards over src-tl/tlc.files | compiler trap sites proven 71.8% -> 82.4% (unproven 3,576 -> 2,299 of 13,026); checked compiler functions 524 -> 603 of 1,190; src-tl 45,777 of 257,609 function lines checked (17.8%); follower unproven 19,479 -> 19,217 from inference alone; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -572,8 +572,10 @@ keep the head's invariant there, which proved `arr[x]` after `if c { x =
 1000; break; }`). With guards at the remaining near misses (capacity checks
 before index sites, `while i < n && i < C fuel C` loop shapes, depth checks
 at the top of check.tl's walkers) and autototal, the compiler's proven trap
-sites rise from 71.8% to 82.3% (2,293 of 12,974 unproven) and its checked
-functions from 524 to 605 of 1,187. tl0c/gen.tl is at 80.3% and 74 of 102
+sites rise from 71.8% to 82.4% (2,299 of 13,026 unproven) and its checked
+functions from 524 to 603 of 1,190. About 120 loops take the
+`i < n && i < C` shape, so when n > C they now stop early at C instead
+of trapping on fuel. tl0c/gen.tl is at 80.3% and 74 of 102
 functions checked, tl0c/safety.tl at 76.6% and 58 of 124; both keep
 `@legacy;` until the rest check.
 
