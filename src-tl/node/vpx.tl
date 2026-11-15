@@ -224,6 +224,11 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     if vpx_on == 1 && imp_px_pub == 1 && mem_eq(d, bufaddr(vpx_hd), 32) == 1 {
         return 1;
     }
+    // a child verifying the block handed before (node/avf.tl) replays the
+    // workers' records: nothing else is handed until it is done
+    if avf_busy() == 1 {
+        return 0;
+    }
     if vt_st[s] != VT_HAVE || ovl_has(d) == 1 {
         return 0;
     }
