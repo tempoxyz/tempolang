@@ -36,17 +36,20 @@ fn df_init() -> u64 {
 }
 
 @trusted("handler.tl's hd_init and hd_fee_init, not checked yet: one-time allocation") fn df_hd_init() -> u64 { hd_init(); return hd_fp_init(); }
-@trusted("handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w") fn df_hd_tx(e: u64, w: u64) -> u64 { hd_env = e; hd_fee_log = 0; hd_kc_on = 0; hd_nunsup = 0; df_addr20(hd_fee_payer, w); hd_sender = hd_fee_payer; return 0; }
-@trusted("handler.tl's hd_spend, not checked yet: d = gas * the price WORD p") fn df_hd_spend(d: u64, gas: u64, p: u64) -> u64 { return hd_spend(d, gas, p); }
-@trusted("handler.tl's hd_fee_check, not checked yet: TIP-20 USD fee token and balance >= the max fee WORD") fn df_hd_fee_check(maxw: u64) -> u64 { return hd_fee_check(maxw); }
+@trusted("handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w") @span(e, BE_SIZE, w, 32) fn df_hd_tx(e: u64, w: u64) -> u64 { hd_env = e; hd_fee_log = 0; hd_kc_on = 0; hd_nunsup = 0; df_addr20(hd_fee_payer, w); hd_sender = hd_fee_payer; return 0; }
+@trusted("handler.tl's hd_spend, not checked yet: d = gas * the price WORD p") @span(d, 32, p, 32) fn df_hd_spend(d: u64, gas: u64, p: u64) -> u64 { return hd_spend(d, gas, p); }
+@trusted("handler.tl's hd_fee_check, not checked yet: TIP-20 USD fee token and balance >= the max fee WORD") @span(maxw, 32) fn df_hd_fee_check(maxw: u64) -> u64 { return hd_fee_check(maxw); }
 @trusted("handler.tl's hd_fr_n, not checked yet: no fee route yet") fn df_hd_fr0() -> u64 { hd_fr_n = 0; return 0; }
-@trusted("handler.tl's hd_fee_set_user, not checked yet: the 32-byte to (or 0) and n calldata bytes at data") fn df_hd_set_user(to: u64, data: u64, n: u64) -> u64 { return hd_fee_set_user(to, data, n); }
-@trusted("handler.tl's hd_fee_dex_in, not checked yet: the 32-byte to (or 0) and n calldata bytes at data") fn df_hd_dex_in(to: u64, data: u64, n: u64) -> u64 { return hd_fee_dex_in(to, data, n); }
-@trusted("handler.tl's hd_tw, not checked yet: scratch word k < 24 of hd_w") @span(return, 32) fn df_hd_tw(k: u64) -> u64 { return hd_tw(k); }
-@trusted("handler.tl's hd_map, not checked yet: mapping slot of the 20-byte fee payer at base slot into the 32 bytes at k") fn df_hd_map_payer(k: u64, slot: u64) -> u64 { return hd_map(k, hd_fee_payer, 20, slot); }
-@trusted("handler.tl's hd_fsload, not checked yet: slot k of fee contract t (0 fee manager, 1 pathUSD, 2 OUSD) into the 32 bytes at v") fn df_hd_fsload(t: u64, k: u64, v: u64) -> u64 { if t == 0 { return hd_fsload(hd_a_fm, k, v); } if t == 1 { return hd_fsload(hd_a_path, k, v); } return hd_fsload(hd_a_ousd, k, v); }
-@trusted("handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20, or fee contract t (1 pathUSD, 2 OUSD) when a20 is 0") fn df_hd_set_token(a20: u64, t: u64) -> u64 { if a20 != 0 { return hd_copy(hd_fee_token, a20, 20); } if t == 1 { return hd_copy(hd_fee_token, hd_a_path, 20); } return hd_copy(hd_fee_token, hd_a_ousd, 20); }
-@trusted("handler.tl's hd_valid_fee_token, not checked yet: the 32-byte address cell a") fn df_hd_valid(a: u64) -> u64 { return hd_valid_fee_token(a); }
+@trusted("handler.tl's hd_fee_set_user, not checked yet: the 32-byte to and n calldata bytes at data") @span(to, 32, data, n) fn df_hd_set_user(to: u64, data: u64, n: u64) -> u64 { return hd_fee_set_user(to, data, n); }
+@trusted("handler.tl's hd_fee_set_user, not checked yet: no to (a create) and n calldata bytes at data") @span(data, n) fn df_hd_set_user0(data: u64, n: u64) -> u64 { return hd_fee_set_user(0, data, n); }
+@trusted("handler.tl's hd_fee_dex_in, not checked yet: the 32-byte to and n calldata bytes at data") @span(to, 32, data, n) fn df_hd_dex_in(to: u64, data: u64, n: u64) -> u64 { return hd_fee_dex_in(to, data, n); }
+@trusted("handler.tl's hd_fee_dex_in, not checked yet: no to (a create) and n calldata bytes at data") @span(data, n) fn df_hd_dex_in0(data: u64, n: u64) -> u64 { return hd_fee_dex_in(0, data, n); }
+@trusted("handler.tl's hd_tw, not checked yet: scratch word k < 24 of hd_w") @pre(k < 24) @span(return, 32) fn df_hd_tw(k: u64) -> u64 { return hd_tw(k); }
+@trusted("handler.tl's hd_map, not checked yet: mapping slot of the 20-byte fee payer at base slot into the 32 bytes at k") @span(k, 32) fn df_hd_map_payer(k: u64, slot: u64) -> u64 { return hd_map(k, hd_fee_payer, 20, slot); }
+@trusted("handler.tl's hd_fsload, not checked yet: slot k of fee contract t (0 fee manager, 1 pathUSD, 2 OUSD) into the 32 bytes at v") @span(k, 32, v, 32) fn df_hd_fsload(t: u64, k: u64, v: u64) -> u64 { if t == 0 { return hd_fsload(hd_a_fm, k, v); } if t == 1 { return hd_fsload(hd_a_path, k, v); } return hd_fsload(hd_a_ousd, k, v); }
+@trusted("handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20") @span(a20, 20) fn df_hd_set_token(a20: u64) -> u64 { return hd_copy(hd_fee_token, a20, 20); }
+@trusted("handler.tl's hd_fee_token, not checked yet: fee contract t (1 pathUSD, else OUSD)") fn df_hd_set_token_t(t: u64) -> u64 { if t == 1 { return hd_copy(hd_fee_token, hd_a_path, 20); } return hd_copy(hd_fee_token, hd_a_ousd, 20); }
+@trusted("handler.tl's hd_valid_fee_token, not checked yet: the 32-byte address cell a") @span(a, 32) fn df_hd_valid(a: u64) -> u64 { return hd_valid_fee_token(a); }
 @trusted("handler.tl's hd_fee_log, not checked yet: 1 when the fee Transfer log is appended") fn df_hd_fee_log() -> u64 { return hd_fee_log; }
 
 // 20 big-endian bytes of address WORD w at dst.
@@ -122,13 +125,18 @@ fn dp_fee_before() -> u64 {
 
 fn df_resolve(maxw: u64) -> u64 {
     df_hd_fr0();
-    let to = 0;
-    if w_is_zero(dp_txw + 32 * TX_IS_CREATE) {
-        let t32 = ex_alloc(32);
-        df_addr20(t32, dp_txw + 32 * TX_TO);
-        to = t32;
+    let to = ex_alloc(32);
+    let hasto = w_is_zero(dp_txw + 32 * TX_IS_CREATE);
+    if hasto {
+        df_addr20(to, dp_txw + 32 * TX_TO);
     }
-    if df_hd_set_user(to, tz_data, tz_dlen) {
+    let su = 0;
+    if hasto {
+        su = df_hd_set_user(to, tz_data, tz_dlen);
+    } else {
+        su = df_hd_set_user0(tz_data, tz_dlen);
+    }
+    if su {
         return 0;
     }
     // stored user preference
@@ -137,11 +145,11 @@ fn df_resolve(maxw: u64) -> u64 {
     let v = df_hd_tw(14);
     df_hd_fsload(0, k, v);        // tempo_tx_pre reads it again in the journal
     if df_zero32(v) == 0 {
-        df_hd_set_token(v + 12, 0);
+        df_hd_set_token(v + 12);
         return 0;
     }
     // a TIP-20 transfer / transferWithMemo (pre-T7 also 0x940a4e45) call
-    if to != 0 {
+    if hasto {
         let s = df_sel(tz_data, tz_dlen);
         let ok = s == 0xa9059cbb || s == 0x95777d59;
         if gas_tempo < Fork.T7 && s == 0x940a4e45 {
@@ -153,12 +161,17 @@ fn df_resolve(maxw: u64) -> u64 {
                 return TXERR_FUNDS;
             }
             if vt == 1 {
-                df_hd_set_token(to, 0);
+                df_hd_set_token(to);
                 return 0;
             }
         }
     }
-    let dx = df_hd_dex_in(to, tz_data, tz_dlen);
+    let dx = 0;
+    if hasto {
+        dx = df_hd_dex_in(to, tz_data, tz_dlen);
+    } else {
+        dx = df_hd_dex_in0(tz_data, tz_dlen);
+    }
     if dx == 2 {
         return TXERR_FUNDS;
     }
@@ -166,7 +179,7 @@ fn df_resolve(maxw: u64) -> u64 {
         return 0;
     }
     if gas_tempo < Fork.T13 || w_is_zero(maxw) {
-        df_hd_set_token(0, 1);
+        df_hd_set_token_t(1);
         return 0;
     }
     let bw = df_hd_tw(15);
@@ -174,13 +187,13 @@ fn df_resolve(maxw: u64) -> u64 {
     df_hd_fsload(1, k, v);
     w_from_be(bw, v, 0, 32);
     if w_lt(bw, maxw) == 0 {
-        df_hd_set_token(0, 1);
+        df_hd_set_token_t(1);
         return 0;
     }
     df_hd_fsload(2, k, v);
     w_from_be(bw, v, 0, 32);
     if w_lt(bw, maxw) == 0 {
-        df_hd_set_token(0, 2);
+        df_hd_set_token_t(2);
         return 0;
     }
     return TXERR_FUNDS;
