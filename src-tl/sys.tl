@@ -19,13 +19,13 @@ const O_WRONLY_CREAT_TRUNC = 577;
 var sys_arg: [u8; 4096];
 var sys_rfd: u64;
 
-fn sys_close(fd: u64) -> u64 {
+@trusted("syscall: close(2)") fn sys_close(fd: u64) -> u64 {
     return syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0);
 }
 
 // open(2), retried while it fails with EINTR (a concurrent signal); the raw
 // result otherwise.
-fn sys_open(path: u64, flags: u64, mode: u64) -> u64 {
+@trusted("syscall: open(2), retried on EINTR") fn sys_open(path: u64, flags: u64, mode: u64) -> u64 {
     while 1 fuel 1048576 {
         let fd = syscall6(SYS_OPEN, path, flags, mode, 0, 0, 0);
         if fd != wsub(0, 4) {
@@ -95,22 +95,44 @@ fn sys_load_src(path: u64) -> u64 {
 
 // Write n bytes at addr to the file at path (created or truncated, 0644);
 // 1 on failure.
-fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
+// write(2) of addr[k..n) to fd (k < n): the raw result.
+@trusted("syscall: write(2)") fn sys_write_part(fd: u64, addr: u64, k: u64, n: u64) -> u64 {
+    return syscall6(SYS_WRITE, fd, addr + k, n - k, 0, 0, 0);
+}
+
+// Write n bytes at addr to the file path (created or truncated); 1 on failure.
+// Halts (70) on more than 2^40 bytes, if write(2) reports more bytes than
+// asked, or after 2^30 rounds without finishing (the old fuel trap).
+@total fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
+    if n > 1099511627776 {
+        rt_fatal(70);
+        return 1;
+    }
     let fd = sys_open(path, O_WRONLY_CREAT_TRUNC, 420);
     if slt(fd, 0) == 1 {
         return 1;
     }
     let k = 0;
-    while k < n fuel 1073741824 {
-        let r = syscall6(SYS_WRITE, fd, addr + k, n - k, 0, 0, 0);
+    let it = 0;
+    while k < n && it < 1073741824 fuel 1073741824 {
+        let r = sys_write_part(fd, addr, k, n);
         if slt(r, 0) == 1 || r == 0 {
             if rt_retry(r, fd, 4) == 0 {
                 sys_close(fd);
                 return 1;
             }
         } else {
-            k = k + r;
+            let room = n - k;
+            if r > room {
+                rt_fatal(70);
+            } else {
+                k = k + r;
+            }
         }
+        it = it + 1;
+    }
+    if k < n {
+        rt_fatal(70);
     }
     sys_close(fd);
     return 0;

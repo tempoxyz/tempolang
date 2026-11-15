@@ -89,10 +89,10 @@ const RS_NMAX = 7;
 const RS_NN = 49;
 
 var rs_mutant: u64;
-var rs_no: u64;
-var rs_fo: u64;
-var rs_nn: u64;
-var rs_fn: u64;
+@range(7) var rs_no: u64;
+@range(7) var rs_fo: u64;
+@range(7) var rs_nn: u64;
+@range(7) var rs_fn: u64;
 var rs_byzd: u64;
 var rs_byzp: u64;
 var rs_prevrev: u64;
@@ -100,18 +100,18 @@ var rs_leakchk: u64;
 var rs_no5: u64;
 var rs_carry: u64;
 var rs_skip7: u64;
-var rs_t: u64;
+@range(7) var rs_t: u64;
 var rs_qo: u64;
 var rs_req: u64;
 var rs_thr: u64;
 var rs_maxrev: u64;
-var rs_mn: u64;
+@range(128) var rs_mn: u64;
 var rs_hp: u64;
 
-var rs_o_bsend: u64;
-var rs_o_post: u64;
-var rs_o_bpost: u64;
-var rs_o_close: u64;
+@range(4096) var rs_o_bsend: u64;
+@range(4096) var rs_o_post: u64;
+@range(4096) var rs_o_bpost: u64;
+@range(4096) var rs_o_close: u64;
 
 var rs_rcv: [u64; 49];
 var rs_posted: [u64; 7];
@@ -142,20 +142,41 @@ var rs_cov_over: u64;
 
 var pk_a: u64;
 var pk_w: u64;
-var pk_b: u64;
-var pk_i: u64;
+@range(64) var pk_b: u64;
+@range(8) var pk_i: u64;
 
 fn rs_pop(x: u64) -> u64 {
-    let c = 0;
-    let i = 0;
-    while i < 8 fuel 8 {
-        c = c + ((x >> i) & 1);
-        i = i + 1;
+    return (x & 1) + ((x >> 1) & 1) + ((x >> 2) & 1) + ((x >> 3) & 1)
+        + ((x >> 4) & 1) + ((x >> 5) & 1) + ((x >> 6) & 1) + ((x >> 7) & 1);
+}
+
+// x + 1 for a counter (halts at the maximum, as the old overflow trap did).
+fn rs_inc(x: u64) -> u64 {
+    if x == 0xffffffffffffffff {
+        rt_fatal(70);
+        return x;
     }
-    return c;
+    return x + 1;
 }
 
 fn rs_setup(mutant: u64, no: u64, fo: u64, nn: u64, fnn: u64, byzd: u64, byzp: u64, prevrev: u64, flags: u64) -> u64 {
+    // Valid configurations only: no, nn <= RS_NMAX, fo < no, fnn < nn.
+    if no > RS_NMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    if nn > RS_NMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    if fo >= no {
+        rt_fatal(70);
+        return 0;
+    }
+    if fnn >= nn {
+        rt_fatal(70);
+        return 0;
+    }
     rs_mutant = mutant;
     rs_no = no;
     rs_fo = fo;
@@ -169,25 +190,36 @@ fn rs_setup(mutant: u64, no: u64, fo: u64, nn: u64, fnn: u64, byzd: u64, byzp: u
     rs_carry = (flags >> 2) & 1;
     rs_skip7 = (flags >> 3) & 1;
     rs_t = nn - fnn;
-    rs_qo = no - fo;
-    rs_req = rs_qo;
-    if mutant == 2 {
-        rs_req = rs_qo - 1;
+    let qo = no - fo;
+    rs_qo = qo;
+    let req = qo;
+    if mutant == 2 && qo != 0 {
+        req = qo - 1;
     }
-    rs_thr = rs_req - fo;
-    if mutant == 4 {
-        rs_thr = rs_thr + 1;
+    rs_req = req;
+    if fo > req {
+        rt_fatal(70);
+        return 0;
     }
+    let thr = req - fo;
+    if mutant == 4 && thr < RS_NN {
+        thr = thr + 1;
+    }
+    rs_thr = thr;
     rs_maxrev = fnn;
     if mutant == 5 {
         rs_maxrev = fnn + 1;
     }
-    rs_mn = 1 << nn;
-    rs_hp = (rs_mn - 1) & ((rs_mn - 1) ^ byzp);
-    rs_o_bsend = no * nn;
-    rs_o_post = rs_o_bsend + no * nn * 3;
-    rs_o_bpost = rs_o_post + no * rs_mn;
-    rs_o_close = rs_o_bpost + no * 3 * rs_mn;
+    let mn = 1 << nn;
+    rs_mn = mn;
+    rs_hp = (mn - 1) & ((mn - 1) ^ byzp);
+    let ob = no * nn;
+    let op = ob + no * nn * 3;
+    let obp = op + no * mn;
+    rs_o_bsend = ob;
+    rs_o_post = op;
+    rs_o_bpost = obp;
+    rs_o_close = obp + no * 3 * mn;
     rs_cov_ok = 0;
     rs_cov_fail = 0;
     rs_cov_byzsel = 0;
@@ -200,15 +232,17 @@ fn rs_setup(mutant: u64, no: u64, fo: u64, nn: u64, fnn: u64, byzd: u64, byzp: u
     return 0;
 }
 
-fn rs_bd(d: u64) -> u64 {
+@pre(d < 64) fn rs_bd(d: u64) -> u64 {
     return (rs_byzd >> d) & 1;
 }
 
-fn rs_bp(p: u64) -> u64 {
+@pre(p < 64) fn rs_bp(p: u64) -> u64 {
     return (rs_byzp >> p) & 1;
 }
 
 fn proto_reset() -> u64 {
+    let no = rs_no;
+    let nn = rs_nn;
     let i = 0;
     while i < RS_NN fuel RS_NN {
         rs_rcv[i] = 0;
@@ -233,7 +267,7 @@ fn proto_reset() -> u64 {
     // honest dealer's own player takes its share and acks it locally (tempo
     // "stored our own ACK and share"), so it is never lost.
     i = 0;
-    while i < rs_no fuel RS_NMAX {
+    while i < no fuel RS_NMAX {
         if i < rs_nn && rs_bd(i) == 0 && rs_bp(i) == 0 {
             rs_rcv[i * RS_NMAX + i] = 1;
         }
@@ -243,38 +277,68 @@ fn proto_reset() -> u64 {
 }
 
 // Bit packing: fields never straddle a word.
-fn pk_put(v: u64, w: u64) -> u64 {
-    if pk_b + w > 64 {
-        store64(pk_a + pk_i * 8, pk_w);
-        pk_i = pk_i + 1;
+@pre(w <= 63) fn pk_put(v: u64, w: u64) -> u64 {
+    let b = pk_b;
+    let e = b + w;
+    if e > 64 {
+        let i = pk_i;
+        if i >= KW {
+            rt_fatal(70);
+            return 0;
+        }
+        mem_st64(pk_a, KW, i, pk_w);
+        pk_i = i + 1;
         pk_w = 0;
-        pk_b = 0;
+        b = 0;
+        e = w;
     }
-    pk_w = pk_w | (v << pk_b);
-    pk_b = pk_b + w;
+    if b >= 64 {
+        rt_fatal(70);
+        return 0;
+    }
+    pk_w = pk_w | (v << b);
+    if e <= 64 {
+        pk_b = e;
+    }
     return 0;
 }
 
-fn pk_get(w: u64) -> u64 {
-    if pk_b + w > 64 {
-        pk_i = pk_i + 1;
-        pk_w = load64(pk_a + pk_i * 8);
-        pk_b = 0;
+@pre(w <= 63) fn pk_get(w: u64) -> u64 {
+    let b = pk_b;
+    let e = b + w;
+    if e > 64 {
+        let j = pk_i + 1;
+        if j >= KW {
+            rt_fatal(70);
+            return 0;
+        }
+        pk_i = j;
+        pk_w = mem_ld64(pk_a, KW, j);
+        b = 0;
+        e = w;
     }
-    let v = (pk_w >> pk_b) & ((1 << w) - 1);
-    pk_b = pk_b + w;
+    if b >= 64 {
+        rt_fatal(70);
+        return 0;
+    }
+    let v = (pk_w >> b) & ((1 << w) - 1);
+    if e <= 64 {
+        pk_b = e;
+    }
     return v;
 }
 
 fn proto_pack(addr: u64) -> u64 {
+    let no = rs_no;
+    let nn = rs_nn;
     pk_a = addr;
     pk_w = 0;
     pk_b = 0;
     pk_i = 0;
     let d = 0;
-    while d < rs_no fuel RS_NMAX {
+    while d < no fuel RS_NMAX {
         let p = 0;
-        while p < rs_nn fuel RS_NMAX {
+        while p < nn fuel RS_NMAX {
             pk_put(rs_rcv[d * RS_NMAX + p], 2);
             p = p + 1;
         }
@@ -284,7 +348,7 @@ fn proto_pack(addr: u64) -> u64 {
         d = d + 1;
     }
     let p = 0;
-    while p < rs_nn fuel RS_NMAX {
+    while p < nn fuel RS_NMAX {
         pk_put(rs_fdone[p] | (rs_fok[p] << 1), 2);
         pk_put(rs_fsel[p], rs_no);
         p = p + 1;
@@ -292,24 +356,29 @@ fn proto_pack(addr: u64) -> u64 {
     pk_put(rs_closed | (rs_out_ok << 1), 2);
     pk_put(rs_out_sel, rs_no);
     pk_put(rs_out_rev, rs_nn);
-    store64(pk_a + pk_i * 8, pk_w);
-    pk_i = pk_i + 1;
-    while pk_i < KW fuel KW {
-        store64(pk_a + pk_i * 8, 0);
-        pk_i = pk_i + 1;
+    let i = pk_i;
+    if i < KW {
+        mem_st64(pk_a, KW, i, pk_w);
+    }
+    i = i + 1;
+    while i < KW fuel KW {
+        mem_st64(pk_a, KW, i, 0);
+        i = i + 1;
     }
     return 0;
 }
 
 fn proto_unpack(addr: u64) -> u64 {
+    let no = rs_no;
+    let nn = rs_nn;
     pk_a = addr;
-    pk_w = load64(addr);
+    pk_w = mem_ld64(addr, KW, 0);
     pk_b = 0;
     pk_i = 0;
     let d = 0;
-    while d < rs_no fuel RS_NMAX {
+    while d < no fuel RS_NMAX {
         let p = 0;
-        while p < rs_nn fuel RS_NMAX {
+        while p < nn fuel RS_NMAX {
             rs_rcv[d * RS_NMAX + p] = pk_get(2);
             p = p + 1;
         }
@@ -321,7 +390,7 @@ fn proto_unpack(addr: u64) -> u64 {
         d = d + 1;
     }
     let p = 0;
-    while p < rs_nn fuel RS_NMAX {
+    while p < nn fuel RS_NMAX {
         let y = pk_get(2);
         rs_fdone[p] = y & 1;
         rs_fok[p] = y >> 1;
@@ -342,7 +411,7 @@ fn proto_n_actions() -> u64 {
 
 // Does commitment c of dealer d carry d's old share as its constant?
 // Honest dealers deal commitment 0; mutant 1 deals a fresh secret.
-fn rs_const_ok(d: u64, c: u64) -> u64 {
+@pre(d < 64) fn rs_const_ok(d: u64, c: u64) -> u64 {
     if rs_bd(d) == 0 && rs_mutant == 1 {
         return 0;
     }
@@ -360,7 +429,7 @@ fn rs_checks_const() -> u64 {
     return 1;
 }
 
-fn rs_ack_ok(d: u64, p: u64, c: u64) -> u64 {
+@pre(d < 7 && p < 7 && c < 3) fn rs_ack_ok(d: u64, p: u64, c: u64) -> u64 {
     if rs_bp(p) == 1 {
         return 1;
     }
@@ -373,9 +442,11 @@ fn rs_ack_ok(d: u64, p: u64, c: u64) -> u64 {
     return 0;
 }
 
-fn rs_mask_ok(d: u64, c: u64, mask: u64) -> u64 {
+@pre(d < 7 && c < 3) fn rs_mask_ok(d: u64, c: u64, mask: u64) -> u64 {
+    let no = rs_no;
+    let nn = rs_nn;
     let p = 0;
-    while p < rs_nn fuel RS_NMAX {
+    while p < nn fuel RS_NMAX {
         if (mask >> p) & 1 == 1 {
             if rs_ack_ok(d, p, c) == 0 {
                 return 0;
@@ -390,9 +461,28 @@ fn proto_enabled(a: u64) -> u64 {
     if rs_closed == 1 {
         return 0;
     }
-    if a < rs_o_bsend {
-        let d = a / rs_nn;
-        let p = a % rs_nn;
+    let no = rs_no;
+    let nn = rs_nn;
+    let mn = rs_mn;
+    if nn == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    if mn == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    let ob = rs_o_bsend;
+    let op = rs_o_post;
+    let obp = rs_o_bpost;
+    let oc = rs_o_close;
+    if a < ob {
+        let d = a / nn;
+        let p = a % nn;
+        if d >= no {
+            rt_fatal(70);
+            return 0;
+        }
         if rs_bd(d) == 1 || rs_bp(p) == 1 || rs_posted[d] == 1 {
             return 0;
         }
@@ -401,10 +491,14 @@ fn proto_enabled(a: u64) -> u64 {
         }
         return 0;
     }
-    if a < rs_o_post {
-        let k = (a - rs_o_bsend) / 3;
-        let d = k / rs_nn;
-        let p = k % rs_nn;
+    if a < op {
+        let k = (a - ob) / 3;
+        let d = k / nn;
+        let p = k % nn;
+        if d >= no {
+            rt_fatal(70);
+            return 0;
+        }
         if rs_bd(d) == 0 || rs_bp(p) == 1 || rs_posted[d] == 1 {
             return 0;
         }
@@ -413,31 +507,39 @@ fn proto_enabled(a: u64) -> u64 {
         }
         return 0;
     }
-    if a < rs_o_bpost {
-        let d = (a - rs_o_post) / rs_mn;
-        let mask = (a - rs_o_post) % rs_mn;
+    if a < obp {
+        let d = (a - op) / mn;
+        let mask = (a - op) % mn;
+        if d >= no {
+            rt_fatal(70);
+            return 0;
+        }
         if rs_bd(d) == 1 || rs_posted[d] == 1 {
             return 0;
         }
-        if d < rs_nn && rs_bp(d) == 0 && (mask >> d) & 1 == 0 {
+        if d < nn && rs_bp(d) == 0 && (mask >> d) & 1 == 0 {
             return 0;
         }
         return rs_mask_ok(d, 0, mask);
     }
-    if a < rs_o_close {
-        let k = (a - rs_o_bpost) / rs_mn;
+    if a < oc {
+        let k = (a - obp) / mn;
         let d = k / 3;
+        if d >= no {
+            rt_fatal(70);
+            return 0;
+        }
         if rs_bd(d) == 0 || rs_posted[d] == 1 {
             return 0;
         }
-        return rs_mask_ok(d, k % 3, (a - rs_o_bpost) % rs_mn);
+        return rs_mask_ok(d, k % 3, (a - obp) % mn);
     }
     return 1;
 }
 
 // Usable: posted, at most max_reveals reveals (else commonware's dealer
 // omits its results), and the constant matches the previous public share.
-fn rs_usable(d: u64) -> u64 {
+@pre(d < 7) fn rs_usable(d: u64) -> u64 {
     if rs_posted[d] == 0 {
         return 0;
     }
@@ -450,15 +552,22 @@ fn rs_usable(d: u64) -> u64 {
     return 1;
 }
 
-fn rs_shares_ok(p: u64, sel: u64) -> u64 {
+@pre(p < 7) fn rs_shares_ok(p: u64, sel: u64) -> u64 {
+    let no = rs_no;
+    let nn = rs_nn;
     let d = 0;
-    while d < rs_no fuel RS_NMAX {
+    while d < no fuel RS_NMAX {
         if (sel >> d) & 1 == 1 {
             if rs_posted[d] == 0 {
                 return 0;
             }
             if (rs_rmask[d] >> p) & 1 == 0 {
-                if rs_rcv[d * RS_NMAX + p] != rs_com[d] + 1 {
+                // rs_rcv is at most 3, so a rs_com of 3 or more never matches.
+                let cm = rs_com[d];
+                if cm >= 3 {
+                    return 0;
+                }
+                if rs_rcv[d * RS_NMAX + p] != cm + 1 {
                     return 0;
                 }
             }
@@ -468,14 +577,21 @@ fn rs_shares_ok(p: u64, sel: u64) -> u64 {
     return 1;
 }
 
-fn rs_post(d: u64, c: u64, mask: u64) -> u64 {
+@pre(d < 7) fn rs_post(d: u64, c: u64, mask: u64) -> u64 {
+    let no = rs_no;
+    let nn = rs_nn;
     rs_posted[d] = 1;
     rs_com[d] = c;
     rs_amask[d] = mask;
-    rs_rmask[d] = (rs_mn - 1) & ((rs_mn - 1) ^ mask);
+    let mn = rs_mn;
+    if mn == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    rs_rmask[d] = (mn - 1) & ((mn - 1) ^ mask);
     // Canonical form: a share outside the ack mask is never read again.
     let p = 0;
-    while p < rs_nn fuel RS_NMAX {
+    while p < nn fuel RS_NMAX {
         if (mask >> p) & 1 == 0 {
             rs_rcv[d * RS_NMAX + p] = 0;
         }
@@ -486,11 +602,14 @@ fn rs_post(d: u64, c: u64, mask: u64) -> u64 {
 
 fn rs_close() -> u64 {
     rs_closed = 1;
+    let no = rs_no;
+    let nn = rs_nn;
+    let req = rs_req;
     let sel = 0;
     let n = 0;
     let d = 0;
-    while d < rs_no fuel RS_NMAX {
-        if n < rs_req && rs_usable(d) == 1 {
+    while d < no fuel RS_NMAX {
+        if n < req && rs_usable(d) == 1 {
             sel = sel | (1 << d);
             n = n + 1;
         }
@@ -502,12 +621,14 @@ fn rs_close() -> u64 {
         // Observe::reckon: count each player's reveals across the selected logs.
         let rev = 0;
         let p = 0;
-        while p < rs_nn fuel RS_NMAX {
+        while p < nn fuel RS_NMAX {
             let cnt = 0;
             let e = 0;
-            while e < rs_no fuel RS_NMAX {
+            while e < no fuel RS_NMAX {
                 if (sel >> e) & 1 == 1 && (rs_rmask[e] >> p) & 1 == 1 {
-                    cnt = cnt + 1;
+                    if cnt < RS_NMAX {
+                        cnt = cnt + 1;
+                    }
                 }
                 e = e + 1;
             }
@@ -522,7 +643,7 @@ fn rs_close() -> u64 {
         rs_out_rev = rev;
     }
     let q = 0;
-    while q < rs_nn fuel RS_NMAX {
+    while q < nn fuel RS_NMAX {
         if rs_bp(q) == 0 && rs_out_ok == 1 {
             rs_fdone[q] = 1;
             rs_fsel[q] = sel;
@@ -534,22 +655,57 @@ fn rs_close() -> u64 {
 }
 
 fn proto_apply(a: u64) -> u64 {
-    if a < rs_o_bsend {
-        rs_rcv[(a / rs_nn) * RS_NMAX + a % rs_nn] = 1;
+    let no = rs_no;
+    let nn = rs_nn;
+    let mn = rs_mn;
+    if nn == 0 {
+        rt_fatal(70);
         return 0;
     }
-    if a < rs_o_post {
-        let k = (a - rs_o_bsend) / 3;
-        rs_rcv[(k / rs_nn) * RS_NMAX + k % rs_nn] = (a - rs_o_bsend) % 3 + 1;
+    if mn == 0 {
+        rt_fatal(70);
         return 0;
     }
-    if a < rs_o_bpost {
-        rs_post((a - rs_o_post) / rs_mn, 0, (a - rs_o_post) % rs_mn);
+    let ob = rs_o_bsend;
+    let op = rs_o_post;
+    let obp = rs_o_bpost;
+    let oc = rs_o_close;
+    if a < ob {
+        let d = a / nn;
+        if d >= no {
+            rt_fatal(70);
+            return 0;
+        }
+        rs_rcv[d * RS_NMAX + a % nn] = 1;
         return 0;
     }
-    if a < rs_o_close {
-        let k = (a - rs_o_bpost) / rs_mn;
-        rs_post(k / 3, k % 3, (a - rs_o_bpost) % rs_mn);
+    if a < op {
+        let k = (a - ob) / 3;
+        let d = k / nn;
+        if d >= no {
+            rt_fatal(70);
+            return 0;
+        }
+        rs_rcv[d * RS_NMAX + k % nn] = (a - ob) % 3 + 1;
+        return 0;
+    }
+    if a < obp {
+        let d = (a - op) / mn;
+        if d >= no {
+            rt_fatal(70);
+            return 0;
+        }
+        rs_post(d, 0, (a - op) % mn);
+        return 0;
+    }
+    if a < oc {
+        let k = (a - obp) / mn;
+        let d = k / 3;
+        if d >= no {
+            rt_fatal(70);
+            return 0;
+        }
+        rs_post(d, k % 3, (a - obp) % mn);
         return 0;
     }
     rs_close();
@@ -560,13 +716,12 @@ fn proto_apply(a: u64) -> u64 {
 // the byzantine players' sub-shares, the revealed honest sub-shares, the
 // constant when d's old share is public; under mutant 7 also the failed
 // round's reveals of the same polynomial.
-fn rs_points(d: u64) -> u64 {
-    let k = rs_pop(rs_byzp) + rs_pop(rs_rmask[d] & rs_hp);
-    if (rs_prevrev >> d) & 1 == 1 {
-        k = k + 1;
-    }
+// (rs_pop is at most 8: the & 15 only bounds it for the checker.)
+@pre(d < 7) fn rs_points(d: u64) -> u64 {
+    let k = (rs_pop(rs_byzp) & 15) + (rs_pop(rs_rmask[d] & rs_hp) & 15) + ((rs_prevrev >> d) & 1);
     if rs_carry == 1 && rs_mutant == 7 {
-        k = k + rs_fn;
+        let f = rs_fn;
+        return k + f;
     }
     return k;
 }
@@ -574,12 +729,14 @@ fn rs_points(d: u64) -> u64 {
 // Can the adversary compute new player p's aggregate share (every selected
 // dealer's component)? leak = 1 also counts dealers whose polynomial is
 // exposed (rs_points >= t).
-fn rs_agg_known(p: u64, leak: u64) -> u64 {
+@pre(p < 64) fn rs_agg_known(p: u64, leak: u64) -> u64 {
+    let no = rs_no;
+    let nn = rs_nn;
     if rs_bp(p) == 1 {
         return 1;
     }
     let d = 0;
-    while d < rs_no fuel RS_NMAX {
+    while d < no fuel RS_NMAX {
         if (rs_out_sel >> d) & 1 == 1 && rs_bd(d) == 0 {
             if (rs_rmask[d] >> p) & 1 == 0 {
                 if leak == 0 || rs_points(d) < rs_t {
@@ -596,15 +753,21 @@ fn rs_agg_known(p: u64, leak: u64) -> u64 {
 // old share is in previous.revealed() counts as revealing every player once
 // its public constant, fn assumed-byzantine sub-shares and its reveals reach
 // t points (the observer does not know which players are byzantine).
-fn rs_revealed2(p: u64) -> u64 {
+@pre(p < 64) fn rs_revealed2(p: u64) -> u64 {
+    let no = rs_no;
+    let nn = rs_nn;
     let cnt = 0;
     let d = 0;
-    while d < rs_no fuel RS_NMAX {
+    while d < no fuel RS_NMAX {
         if (rs_out_sel >> d) & 1 == 1 {
             if (rs_rmask[d] >> p) & 1 == 1 {
-                cnt = cnt + 1;
-            } else if (rs_prevrev >> d) & 1 == 1 && 1 + rs_fn + rs_pop(rs_rmask[d]) >= rs_t {
-                cnt = cnt + 1;
+                if cnt < RS_NMAX {
+                    cnt = cnt + 1;
+                }
+            } else if (rs_prevrev >> d) & 1 == 1 && 1 + rs_fn + (rs_pop(rs_rmask[d]) & 15) >= rs_t {
+                if cnt < RS_NMAX {
+                    cnt = cnt + 1;
+                }
             }
         }
         d = d + 1;
@@ -620,22 +783,24 @@ fn proto_check() -> u64 {
         return 0;
     }
     let h = rs_hp;
+    let no = rs_no;
+    let nn = rs_nn;
     if rs_out_ok == 0 {
-        rs_cov_fail = rs_cov_fail + 1;
+        rs_cov_fail = rs_inc(rs_cov_fail);
     } else {
-        rs_cov_ok = rs_cov_ok + 1;
+        rs_cov_ok = rs_inc(rs_cov_ok);
         if rs_out_sel & rs_byzd != 0 {
-            rs_cov_byzsel = rs_cov_byzsel + 1;
+            rs_cov_byzsel = rs_inc(rs_cov_byzsel);
         }
         if rs_out_rev != 0 {
-            rs_cov_rev = rs_cov_rev + 1;
+            rs_cov_rev = rs_inc(rs_cov_rev);
         }
         if rs_pop(rs_out_rev) > rs_cov_maxrev {
             rs_cov_maxrev = rs_pop(rs_out_rev);
         }
     }
     let p = 0;
-    while p < rs_nn fuel RS_NMAX {
+    while p < nn fuel RS_NMAX {
         if (h >> p) & 1 == 1 && rs_fdone[p] == 1 {
             if rs_out_ok == 0 || rs_fsel[p] != rs_out_sel {
                 return 1;
@@ -647,7 +812,7 @@ fn proto_check() -> u64 {
         return 0;
     }
     let d = 0;
-    while d < rs_no fuel RS_NMAX {
+    while d < no fuel RS_NMAX {
         if rs_bd(d) == 0 && (rs_out_sel >> d) & 1 == 1 && (rs_prevrev >> d) & 1 == 0 {
             if rs_points(d) >= rs_t {
                 return 2;
@@ -655,7 +820,9 @@ fn proto_check() -> u64 {
             // Carried-forward failed round with an independent polynomial of
             // the same constant: 2t - 1 unknowns, k1 + k2 known points.
             if rs_carry == 1 && rs_mutant != 7 {
-                if rs_pop(rs_byzp) + rs_fn + rs_points(d) >= 2 * rs_t - 1 {
+                // (rs_pop <= 8 and rs_points <= 24: the masks only bound them; x >= 2t - 1 as x + 1 >= 2t.)
+                let f = rs_fn;
+                if (rs_pop(rs_byzp) & 15) + f + (rs_points(d) & 63) + 1 >= 2 * rs_t {
                     return 2;
                 }
             }
@@ -663,7 +830,7 @@ fn proto_check() -> u64 {
         d = d + 1;
     }
     p = 0;
-    while p < rs_nn fuel RS_NMAX {
+    while p < nn fuel RS_NMAX {
         if (h >> p) & 1 == 1 && rs_fdone[p] == 1 && rs_fok[p] == 0 {
             return 3;
         }
@@ -675,11 +842,18 @@ fn proto_check() -> u64 {
     if rs_pop(rs_out_sel) < rs_qo {
         return 4;
     }
-    if rs_mutant == 8 && rs_out_sel != (1 << rs_req) - 1 {
-        return 4;
+    if rs_mutant == 8 {
+        let req = rs_req;
+        if req >= 64 {
+            rt_fatal(70);
+            return 0;
+        }
+        if rs_out_sel != (1 << req) - 1 {
+            return 4;
+        }
     }
     d = 0;
-    while d < rs_no fuel RS_NMAX {
+    while d < no fuel RS_NMAX {
         if (rs_out_sel >> d) & 1 == 1 && rs_const_ok(d, rs_com[d]) == 0 {
             return 4;
         }
@@ -689,15 +863,17 @@ fn proto_check() -> u64 {
     let anyh = 0;
     let leak = 0;
     p = 0;
-    while p < rs_nn fuel RS_NMAX {
+    while p < nn fuel RS_NMAX {
         if rs_agg_known(p, 1) == 1 {
-            known = known + 1;
+            if known < RS_NMAX {
+                known = known + 1;
+            }
             if rs_bp(p) == 0 {
                 anyh = 1;
                 if (rs_out_rev >> p) & 1 == 0 {
                     if rs_agg_known(p, 0) == 1 {
                         if rs_no5 == 0 {
-                            rs_cov_known = rs_cov_known + 1;
+                            rs_cov_known = rs_inc(rs_cov_known);
                             return 5;
                         }
                     } else {
@@ -708,8 +884,12 @@ fn proto_check() -> u64 {
         }
         p = p + 1;
     }
-    rs_cov_known = rs_cov_known + anyh;
-    rs_cov_leak = rs_cov_leak + leak;
+    if anyh == 1 {
+        rs_cov_known = rs_inc(rs_cov_known);
+    }
+    if leak == 1 {
+        rs_cov_leak = rs_inc(rs_cov_leak);
+    }
     if known > rs_cov_maxknown {
         rs_cov_maxknown = known;
     }
@@ -717,7 +897,7 @@ fn proto_check() -> u64 {
         return 8;
     }
     p = 0;
-    while p < rs_nn fuel RS_NMAX {
+    while p < nn fuel RS_NMAX {
         if rs_bp(p) == 0 && rs_agg_known(p, 1) == 1 && rs_revealed2(p) == 0 {
             return 9;
         }
@@ -727,44 +907,58 @@ fn proto_check() -> u64 {
         return 6;
     }
     if rs_pop(rs_out_rev) > rs_fn {
-        rs_cov_over = rs_cov_over + 1;
+        rs_cov_over = rs_inc(rs_cov_over);
     }
     return 0;
 }
 
 fn proto_put_action(a: u64) -> u64 {
-    if a < rs_o_bsend {
+    let nn = rs_nn;
+    let mn = rs_mn;
+    if nn == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    if mn == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    let ob = rs_o_bsend;
+    let op = rs_o_post;
+    let obp = rs_o_bpost;
+    let oc = rs_o_close;
+    if a < ob {
         put_word(0x20726576696c6564);
-        put_num(a / rs_nn);
+        put_num(a / nn);
         put(' ');
-        put_num(a % rs_nn);
+        put_num(a % nn);
         return 0;
     }
-    if a < rs_o_post {
-        let k = (a - rs_o_bsend) / 3;
+    if a < op {
+        let k = (a - ob) / 3;
         put_word(0x20646e657362);
-        put_num(k / rs_nn);
+        put_num(k / nn);
         put(' ');
-        put_num(k % rs_nn);
+        put_num(k % nn);
         put(' ');
-        put_num((a - rs_o_bsend) % 3 + 1);
+        put_num((a - ob) % 3 + 1);
         return 0;
     }
-    if a < rs_o_bpost {
+    if a < obp {
         put_word(0x2074736f70);
-        put_num((a - rs_o_post) / rs_mn);
+        put_num((a - op) / mn);
         put(' ');
-        put_num((a - rs_o_post) % rs_mn);
+        put_num((a - op) % mn);
         return 0;
     }
-    if a < rs_o_close {
-        let k = (a - rs_o_bpost) / rs_mn;
+    if a < oc {
+        let k = (a - obp) / mn;
         put_word(0x2074736f7062);
         put_num(k / 3);
         put(' ');
         put_num(k % 3);
         put(' ');
-        put_num((a - rs_o_bpost) % rs_mn);
+        put_num((a - obp) % mn);
         return 0;
     }
     put_word(0x65736f6c63);
@@ -776,4 +970,3 @@ fn proto_put_action(a: u64) -> u64 {
     put_num(rs_out_rev);
     return 0;
 }
-@legacy;

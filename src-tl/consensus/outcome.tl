@@ -56,6 +56,8 @@
 //                               malformed input
 
 const OC_LCAP = 16384;
+const OC_AMAX = 0x800000000000;    // addresses (user space) are below 2^47
+const OC_VMAX = 4160;              // 65 DK_MAXD: a log's values
 const OC_NK = 4096;
 const OC_NK1 = 4097;
 const OC_ACC = 8650;
@@ -82,11 +84,11 @@ var oc_e1: u64;
 var oc_e2: u64;
 var oc_last_d: u64;
 var oc_nsel: u64;
-var oc_sel: [u64; DK_MAXD];
+@range(63) var oc_sel: [u64; DK_MAXD];
 var oc_nrev: [u64; DK_MAXD];
 
 // the parsed log (oc_parse)
-var oc_p_d: u64;
+@range(63) var oc_p_d: u64;
 var oc_p_c: u64;
 var oc_p_cn: u64;
 var oc_p_t: u64;
@@ -103,10 +105,10 @@ var oc_n_dup: u64;
     if oc_ready == 1 {
         return 0;
     }
-    oc_dl = arena_alloc(DK_MAXD * OC_LCAP);
-    oc_tmp = arena_alloc(64);
-    oc_e1 = arena_alloc(96);
-    oc_e2 = arena_alloc(96);
+    oc_dl = mem_alloc8(DK_MAXD * OC_LCAP);
+    oc_tmp = mem_alloc8(64);
+    oc_e1 = mem_alloc8(96);
+    oc_e2 = mem_alloc8(96);
     oc_ready = 1;
     return 0;
 }
@@ -132,20 +134,36 @@ fn oc_parse(x: u64, n: u64) -> u64 {
     if dk_on == 0 || n < 32 + 1 + 96 + 1 + 64 {
         return 0;
     }
+    if x >= OC_AMAX || n >= OC_AMAX {
+        rt_fatal(70);
+        return 0;
+    }
     let d = ep_set_find(dk_dealers, dk_nd, x);
-    if d == U64_ALL {
+    if d >= DK_MAXD {
+        // ep_set_find: an index < dk_nd <= DK_MAXD or U64_ALL (not found)
+        if d != U64_ALL {
+            rt_fatal(70);
+        }
         return 0;
     }
     let t = dk_uint(x, 32, n);
     if cw_err != 0 || t == 0 || t > DK_MAXD {
         return 0;
     }
-    let cn = cw_pos - 32 + 96 * t;
-    if 32 + cn >= n {
+    let c0 = cw_pos;
+    if c0 < 32 {
+        rt_fatal(70);
         return 0;
     }
+    if c0 > n {
+        return 0;
+    }
+    let cn = c0 - 32 + 96 * t;
     let p = 32 + cn;
-    let tag = load8(x + p);
+    if p >= n {
+        return 0;
+    }
+    let tag = mem_ld8(x, n, p);
     p = p + 1;
     oc_p_nk = 0;
     if tag == 0 {
@@ -153,8 +171,12 @@ fn oc_parse(x: u64, n: u64) -> u64 {
         if cw_err != 0 || nk > DK_MAXD {
             return 0;
         }
-        oc_p_keys = x + cw_pos;
-        p = cw_pos + 32 * nk;
+        let c1 = cw_pos;
+        if c1 > n {
+            return 0;
+        }
+        oc_p_keys = x + c1;
+        p = c1 + 32 * nk;
         if p > n {
             return 0;
         }
@@ -163,13 +185,16 @@ fn oc_parse(x: u64, n: u64) -> u64 {
             return 0;
         }
         p = cw_pos;
+        if p > n {
+            return 0;
+        }
         oc_p_vals = x + p;
         let i = 0;
         while i < nk fuel DK_MAXD {
             if p >= n {
                 return 0;
             }
-            let vt = load8(x + p);
+            let vt = mem_ld8(x, n, p);
             if vt == 0 {
                 p = p + 65;
             } else if vt == 1 {
@@ -183,7 +208,10 @@ fn oc_parse(x: u64, n: u64) -> u64 {
     } else if tag != 1 {
         return 0;
     }
-    if p + 64 != n {
+    if p > n {
+        return 0;
+    }
+    if p + 64 != n || p < 32 {
         return 0;
     }
     tr_resume(dk_tr, dk_sum, TR_V0);
@@ -201,22 +229,37 @@ fn oc_parse(x: u64, n: u64) -> u64 {
     return 1;
 }
 
+// v + 1 for a counter; halts (rt_fatal 70) where + 1 overflowed (trapped).
+fn oc_inc(v: u64) -> u64 {
+    if v < U64_ALL {
+        return v + 1;
+    }
+    rt_fatal(70);
+    return v;
+}
+
 fn oc_add(x: u64, n: u64) -> u64 {
     oc_init();
     oc_last_d = U64_ALL;
     if n > OC_LCAP || oc_parse(x, n) == 0 {
-        oc_n_bad = oc_n_bad + 1;
+        oc_n_bad = oc_inc(oc_n_bad);
         return 0;
     }
-    oc_last_d = oc_p_d;
-    if oc_dln[oc_p_d] != 0 {
-        oc_n_dup = oc_n_dup + 1;
+    let d = oc_p_d;
+    oc_last_d = d;
+    if oc_dln[d] != 0 {
+        oc_n_dup = oc_inc(oc_n_dup);
         return 0;
     }
-    ep_cpy(oc_dl + OC_LCAP * oc_p_d, x, n);
-    oc_dln[oc_p_d] = n;
-    oc_dok[oc_p_d] = 0;
-    oc_n_logs = oc_n_logs + 1;
+    let dl = oc_dl;
+    if dl >= OC_AMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    ep_cpy(dl + OC_LCAP * d, x, n);
+    oc_dln[d] = n;
+    oc_dok[d] = 0;
+    oc_n_logs = oc_inc(oc_n_logs);
     return 1;
 }
 
@@ -233,7 +276,11 @@ fn oc_keep(h: u64, x: u64, n: u64) -> u64 {
             if oc_kh[i] == h {
                 return 0;
             }
-            if ep_of(oc_kh[i]) + 1 < e && ep_of(oc_kh[i]) < oc_floor {
+            let ke = ep_of(oc_kh[i]);
+            if ke == U64_ALL {
+                rt_fatal(70);
+            }
+            if ke < e && e - ke > 1 && ke < oc_floor {
                 oc_kn[i] = 0;
             }
         }
@@ -242,12 +289,12 @@ fn oc_keep(h: u64, x: u64, n: u64) -> u64 {
         }
         i = i + 1;
     }
-    if free == U64_ALL {
+    if free >= OC_NK {
         return 0;
     }
     if oc_kc[free] < n {
         let c = (n + 2047) & 0xfffffffffffff800;
-        oc_kp[free] = arena_alloc(c);
+        oc_kp[free] = mem_alloc8(c);
         oc_kc[free] = c;
     }
     ep_cpy(oc_kp[free], x, n);
@@ -264,30 +311,35 @@ fn oc_add_kept(e: u64, below: u64) -> u64 {
     // oldest first: each round the lowest height above the last one taken
     let last = 0;
     let first = 1;
-    while done == 0 fuel OC_NK1 {
+    let r = 0;
+    while done == 0 && r < OC_NK1 fuel OC_NK1 {
         let best = U64_ALL;
         let i = 0;
         while i < OC_NK fuel OC_NK {
             let h = oc_kh[i];
             if oc_kn[i] != 0 && h >= lo && h < below && (first == 1 || h > last) {
-                if best == U64_ALL || h < oc_kh[best] {
+                if best >= OC_NK || h < oc_kh[best] {
                     best = i;
                 }
             }
             i = i + 1;
         }
-        if best == U64_ALL {
+        if best >= OC_NK {
             done = 1;
         } else {
             last = oc_kh[best];
             first = 0;
-            got = got + oc_add(oc_kp[best], oc_kn[best]);
+            if oc_add(oc_kp[best], oc_kn[best]) == 1 && got < OC_NK1 {
+                got = got + 1;
+            }
         }
+        r = r + 1;
     }
     return got;
 }
 
 // Dealer d's log: 1 usable (Available), 0 not.
+@pre(d < DK_MAXD)
 fn oc_check(d: u64) -> u64 {
     if oc_dok[d] != 0 {
         if oc_dok[d] == 1 {
@@ -296,19 +348,34 @@ fn oc_check(d: u64) -> u64 {
         return 0;
     }
     oc_dok[d] = 2;
-    let x = oc_dl + OC_LCAP * d;
+    let dl = oc_dl;
+    let keys = oc_p_keys;
+    let tmp = oc_tmp;
+    if dl >= OC_AMAX || keys >= OC_AMAX || tmp >= OC_AMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let x = dl + OC_LCAP * d;
     if oc_parse(x, oc_dln[d]) == 0 || oc_p_d != d {
         return 0;
     }
     if oc_p_tag != 0 || dk_check_pub(d, oc_p_c, oc_p_cn) == 0 {
         return 0;
     }
-    if oc_p_nk != dk_np {
+    let np = dk_np;
+    if oc_p_nk != np || np > DK_MAXD {
+        return 0;
+    }
+    keys = oc_p_keys;
+    let c = oc_p_c;
+    let v0 = oc_p_vals;
+    if keys >= OC_AMAX || c >= OC_AMAX || v0 >= OC_AMAX {
+        rt_fatal(70);
         return 0;
     }
     let j = 0;
-    while j < dk_np fuel DK_MAXD {
-        if ep_eq(oc_p_keys + 32 * j, ep_set_key(dk_players, j), 32) == 0 {
+    while j < np fuel DK_MAXD {
+        if ep_eq(keys + 32 * j, ep_set_key(dk_players, j), 32) == 0 {
             return 0;
         }
         j = j + 1;
@@ -318,33 +385,44 @@ fn oc_check(d: u64) -> u64 {
     tr_fork(dk_tr, bufaddr(dk_lack), 3, dk_tr);
     tr_commit(dk_tr, x, 32);
     tr_commit(dk_tr, oc_p_c, oc_p_cn);
-    tr_summarize(dk_tr, oc_tmp + 32);
+    tr_summarize(dk_tr, tmp + 32);
     let reveals = 0;
-    let q = oc_p_vals;
+    let o = 0;
     j = 0;
-    while j < dk_np fuel DK_MAXD {
-        if load8(q) == 0 {
-            if ed25519_verify_ns(oc_p_keys + 32 * j, oc_tmp, 0, oc_tmp + 32, 32, q + 1) != 0 {
+    while j < np fuel DK_MAXD {
+        if o > OC_VMAX {
+            return 0;
+        }
+        let q = v0 + o;
+        if mem_ld8(q, 1, 0) == 0 {
+            if ed25519_verify_ns(keys + 32 * j, tmp, 0, tmp + 32, 32, q + 1) != 0 {
                 return 0;
             }
-            q = q + 65;
+            o = o + 65;
         } else {
-            reveals = reveals + 1;
-            if reveals > (dk_np - 1) / 3 {
+            if reveals < DK_MAXD {
+                reveals = reveals + 1;
+            }
+            if reveals > (np - 1) / 3 {
                 return 0;
             }
             if ep_cmp(q + 1, dk_r, 32) != 0 {
                 return 0;
             }
-            let hl = dk_uint(oc_p_c, 0, oc_p_cn);
-            if dk_g2_eval(oc_p_c + cw_pos, hl, j + 1, oc_e1) == 0 {
+            let hl = dk_uint(c, 0, oc_p_cn);
+            let cp = cw_pos;
+            if cp >= OC_AMAX {
+                rt_fatal(70);
+                return 0;
+            }
+            if dk_g2_eval(c + cp, hl, j + 1, oc_e1) == 0 {
                 return 0;
             }
             dk_g2_base(q + 1, oc_e2);
             if ep_eq(oc_e1, oc_e2, 96) == 0 {
                 return 0;
             }
-            q = q + 33;
+            o = o + 33;
         }
         j = j + 1;
     }
@@ -376,38 +454,70 @@ fn oc_observe(out: u64) -> u64 {
     if dk_on == 0 || dk_np == 0 {
         return 0;
     }
+    let nd = dk_nd;
+    let np = dk_np;
+    let dl = oc_dl;
+    let pl = dk_players;
+    if nd == 0 {
+        return 0;
+    }
+    if nd > DK_MAXD || np > DK_MAXD || out >= OC_AMAX || dl >= OC_AMAX || pl >= OC_AMAX {
+        rt_fatal(70);
+        return 0;
+    }
     let req = oc_required();
+    let ns = 0;
     let d = 0;
-    while d < dk_nd && oc_nsel < req fuel DK_MAXD {
+    while d < nd && ns < req && ns < DK_MAXD fuel DK_MAXD {
         if oc_dln[d] != 0 && oc_check(d) == 1 {
-            oc_sel[oc_nsel] = d;
-            oc_nsel = oc_nsel + 1;
+            oc_sel[ns] = d;
+            ns = ns + 1;
+            oc_nsel = ns;
         }
         d = d + 1;
     }
-    if oc_nsel < req || oc_nsel == 0 || oc_nsel > TH_MAX {
+    if ns < req || ns == 0 || ns > TH_MAX || ns > DK_MAXD {
         return 0;
     }
     let t = dk_q;
+    if t > DK_MAXD {
+        rt_fatal(70);
+        return 0;
+    }
     // revealed: players revealed in at least reveal_threshold selected logs
-    let mf = (dk_nd - 1) / 3;
+    let mf = (nd - 1) / 3;
+    if req < mf {
+        rt_fatal(70);
+        return 0;
+    }
     let thr = req - mf;
     let j = 0;
-    while j < dk_np fuel DK_MAXD {
+    while j < np fuel DK_MAXD {
         oc_nrev[j] = 0;
         j = j + 1;
     }
     let i = 0;
-    while i < oc_nsel fuel DK_MAXD {
-        oc_parse(oc_dl + OC_LCAP * oc_sel[i], oc_dln[oc_sel[i]]);
-        let q = oc_p_vals;
+    while i < ns fuel DK_MAXD {
+        oc_parse(dl + OC_LCAP * oc_sel[i], oc_dln[oc_sel[i]]);
+        let v0 = oc_p_vals;
+        if v0 >= OC_AMAX {
+            rt_fatal(70);
+            return 0;
+        }
+        let o = 0;
         j = 0;
-        while j < dk_np fuel DK_MAXD {
-            if load8(q) == 0 {
-                q = q + 65;
+        while j < np fuel DK_MAXD {
+            if o > OC_VMAX {
+                return 0;
+            }
+            if mem_ld8(v0 + o, 1, 0) == 0 {
+                o = o + 65;
             } else {
-                oc_nrev[j] = oc_nrev[j] + 1;
-                q = q + 33;
+                let c = oc_nrev[j];
+                if c < OC_NK {
+                    oc_nrev[j] = c + 1;
+                }
+                o = o + 33;
             }
             j = j + 1;
         }
@@ -416,33 +526,43 @@ fn oc_observe(out: u64) -> u64 {
     // summary, Sharing (mode, total, polynomial)
     ep_cpy(out, dk_sum, 32);
     let p = 32;
-    store8(out + p, 0);
-    store8(out + p + 1, (dk_np >> 24) & 255);
-    store8(out + p + 2, (dk_np >> 16) & 255);
-    store8(out + p + 3, (dk_np >> 8) & 255);
-    store8(out + p + 4, dk_np & 255);
+    let g = out + p;
+    mem_st8(g, 5, 0, 0);
+    mem_st8(g, 5, 1, (np >> 24) & 255);
+    mem_st8(g, 5, 2, (np >> 16) & 255);
+    mem_st8(g, 5, 3, (np >> 8) & 255);
+    mem_st8(g, 5, 4, np & 255);
     p = cw_put_uint(out, p + 5, t);
     if dk_full == 0 {
         i = 0;
-        while i < oc_nsel fuel DK_MAXD {
+        while i < ns fuel DK_MAXD {
             th_x[i] = oc_sel[i] + 1;
             i = i + 1;
         }
-        if th_lagrange0(oc_nsel) == 0 {
+        if th_lagrange0(ns) == 0 {
             return 0;
         }
     }
     let k = 0;
     while k < t fuel DK_MAXD {
+        if p >= OC_AMAX {
+            rt_fatal(70);
+            return 0;
+        }
         ct_g2_set_inf(OC_ACC);
         i = 0;
-        while i < oc_nsel fuel DK_MAXD {
-            let x = oc_dl + OC_LCAP * oc_sel[i];
+        while i < ns fuel DK_MAXD {
+            let x = dl + OC_LCAP * oc_sel[i];
             let hl = dk_uint(x, 32, oc_dln[oc_sel[i]]);
             if hl != t {
                 return 0;
             }
-            if oc_g2_in(OC_P, x + cw_pos + 96 * k) == 0 {
+            let cp = cw_pos;
+            if cp >= OC_AMAX {
+                rt_fatal(70);
+                return 0;
+            }
+            if oc_g2_in(OC_P, x + cp + 96 * k) == 0 {
                 return 0;
             }
             if dk_full == 0 {
@@ -460,27 +580,39 @@ fn oc_observe(out: u64) -> u64 {
         k = k + 1;
     }
     // selected dealers, players, revealed
-    p = cw_put_uint(out, p, oc_nsel);
+    p = cw_put_uint(out, p, ns);
     i = 0;
-    while i < oc_nsel fuel DK_MAXD {
+    while i < ns fuel DK_MAXD {
+        if p >= OC_AMAX {
+            rt_fatal(70);
+            return 0;
+        }
         ep_cpy(out + p, ep_set_key(dk_dealers, oc_sel[i]), 32);
         p = p + 32;
         i = i + 1;
     }
-    p = cw_put_uint(out, p, dk_np);
-    ep_cpy(out + p, dk_players + 1, 32 * dk_np);
-    p = p + 32 * dk_np;
+    p = cw_put_uint(out, p, np);
+    if p >= OC_AMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    ep_cpy(out + p, pl + 1, 32 * np);
+    p = p + 32 * np;
     let nr = 0;
     j = 0;
-    while j < dk_np fuel DK_MAXD {
-        if oc_nrev[j] >= thr {
+    while j < np fuel DK_MAXD {
+        if oc_nrev[j] >= thr && nr < OC_NK {
             nr = nr + 1;
         }
         j = j + 1;
     }
     p = cw_put_uint(out, p, nr);
     j = 0;
-    while j < dk_np fuel DK_MAXD {
+    while j < np fuel DK_MAXD {
+        if p >= OC_AMAX {
+            rt_fatal(70);
+            return 0;
+        }
         if oc_nrev[j] >= thr {
             ep_cpy(out + p, ep_set_key(dk_players, j), 32);
             p = p + 32;
@@ -496,16 +628,33 @@ fn oc_outcome(out: u64, cur: u64, curn: u64, next: u64, nn: u64, full: u64) -> u
     }
     let co = ep_o_out;
     let con = ep_o_outn;
-    let p = cw_put_uint(out, 0, dk_epoch + 1);
+    let ep = dk_epoch;
+    if out >= OC_AMAX || con >= OC_AMAX || ep == U64_ALL {
+        rt_fatal(70);
+        return 0;
+    }
+    let p = cw_put_uint(out, 0, ep + 1);
+    if p >= OC_AMAX {
+        rt_fatal(70);
+        return 0;
+    }
     let n = oc_observe(out + p);
     if n == 0 {
         ep_cpy(out + p, co, con);
         n = con;
     }
+    if n >= OC_AMAX {
+        rt_fatal(70);
+        return 0;
+    }
     p = p + n;
     ep_cpy(out + p, next, 1 + 32 * nn);
     p = p + 1 + 32 * nn;
-    store8(out + p, full);
+    if full > 255 {
+        rt_fatal(70);
+        return 0;
+    }
+    mem_st8(out + p, 1, 0, full);
     return p + 1;
 }
 @legacy;

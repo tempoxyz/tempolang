@@ -286,11 +286,18 @@ fn vd_die(code: u64) -> u64 {
     return 0;
 }
 
-fn vd_puthex(a: u64, n: u64) -> u64 {
+// The n bytes at a as lowercase hex on stdout (n at most 2^20: halts beyond,
+// where the old loop ran out of fuel).
+@total fn vd_puthex(a: u64, n: u64) -> u64 {
+    if n > 1048576 {
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel 1048576 {
-        put(vd_hexd[load8(a + i) >> 4]);
-        put(vd_hexd[load8(a + i) & 15]);
+        let b = mem_ld8(a, n, i);
+        put(vd_hexd[(b >> 4) & 15]);
+        put(vd_hexd[b & 15]);
         i = i + 1;
     }
     return 0;
@@ -400,10 +407,10 @@ fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn sb_find(d: u64) -> u64 {
+@total fn sb_find(d: u64) -> u64 {
     let e = 0;
     while e < VD_NB fuel VD_NB {
-        if sb_len[e] != 0 && ns_eq(sb_dig + 32 * e, d, 32) == 1 {
+        if sb_len[e] != 0 && ns_eq(mem_at(sb_dig, 32 * VD_NB, 32 * e), d, 32) == 1 {
             return e;
         }
         e = e + 1;

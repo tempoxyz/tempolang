@@ -39,6 +39,9 @@ var cws_t: u64;
 var cws_msg: u64;
 var cws_have_sk: u64;
 
+// cws_share_pk's Horner loop runs t - 1 <= 64 steps.
+const CWS_MAXT = 65;
+
 fn cws_poly(coef: u64, t: u64) -> u64 {
     cws_coef = coef;
     cws_t = t;
@@ -46,55 +49,80 @@ fn cws_poly(coef: u64, t: u64) -> u64 {
 }
 
 // Big-endian bytes of raw slot s (nb bytes, nb <= 48) into out.
-fn cws_raw_bytes(s: u64, out: u64, nb: u64) -> u64 {
+@pre(nb <= 48) fn cws_raw_bytes(s: u64, out: u64, nb: u64) -> u64 {
     let b = 0;
     while b < nb fuel 48 {
-        store8(out + b, fp_raw_byte(s, nb - 1 - b));
+        let b1 = b + 1;
+        if b1 <= nb {
+            mem_st8(out, nb, b, cwx_fp_raw_byte(s, nb - b1) & 255);
+        }
         b = b + 1;
     }
     return 0;
 }
 
-// Decompress coefficient j into affine CWS_AFF; 1 ok.
+// Decompress coefficient j (j < cws_t) into affine CWS_AFF; 1 ok.
 fn cws_coef_load(j: u64) -> u64 {
-    let a = cws_coef + 96 * j;
-    cwv_load(CWS_RAW, a, 48);
-    cwv_load(CWS_RAW + 1, a + 48, 48);
-    if g2_decompress(CWS_AFF, CWS_RAW) != 1 {
-        return 0;
+    let t = cws_t;
+    if t <= CWS_MAXT && j < t {
+        // the coefficients: 96 t bytes at cws_coef
+        let n = 96 * t;
+        let o = 96 * j;
+        let o2 = o + 48;
+        if o <= n && o2 <= n {
+            cwv_load(CWS_RAW, mem_at(cws_coef, n, o), 48);
+            cwv_load(CWS_RAW + 1, mem_at(cws_coef, n, o2), 48);
+            if cwx_g2_decompress(CWS_AFF, CWS_RAW) != 1 {
+                return 0;
+            }
+            return 1;
+        }
     }
-    return 1;
+    // can't happen: j < cws_t <= CWS_MAXT at every call
+    rt_fatal(70);
+    return 0;
 }
 
 // Projective G2 point p compressed into 96 bytes at out.
 fn cws_g2_out(p: u64, out: u64) -> u64 {
-    let inf = ct_g2_to_affine(CWS_AFF, p);
-    g2_compress(CWS_RAW, CWS_AFF, inf);
+    let inf = cwx_ct_g2_to_affine(CWS_AFF, p);
+    cwx_g2_compress(CWS_RAW, CWS_AFF, inf);
     cws_raw_bytes(CWS_RAW, out, 48);
-    cws_raw_bytes(CWS_RAW + 1, out + 48, 48);
+    cws_raw_bytes(CWS_RAW + 1, mem_at(out, 96, 48), 48);
     return 0;
 }
 
 fn cws_share_pk(i: u64, out: u64) -> u64 {
-    if cws_t == 0 {
+    let t = cws_t;
+    if t == 0 {
         return 0;
     }
-    fp_zero_raw(CWS_X);
+    // can't happen (the old code trapped: loop fuel, i + 1 overflow)
+    if t > CWS_MAXT || i == U64_ALL {
+        rt_fatal(70);
+        return 0;
+    }
+    cwx_fp_zero_raw(CWS_X);
     fe[CWS_X * NL] = i + 1;
-    if cws_coef_load(cws_t - 1) == 0 {
+    let t1 = t - 1;
+    if cws_coef_load(t1) == 0 {
         return 0;
     }
-    ct_g2_from_affine(CWS_ACC, CWS_AFF);
-    let j = cws_t - 1;
-    while j > 0 fuel 64 {
-        j = j - 1;
-        ct_g2_mul(CWS_ACC, CWS_ACC, CWS_X);
-        if cws_coef_load(j) == 0 {
-            return 0;
+    cwx_ct_g2_from_affine(CWS_ACC, CWS_AFF);
+    let b = 0;
+    while b < t1 fuel 64 {
+        let b1 = b + 1;
+        if b1 <= t1 {
+            let j = t1 - b1;
+            cwx_ct_g2_mul(CWS_ACC, CWS_ACC, CWS_X);
+            if cws_coef_load(j) == 0 {
+                return 0;
+            }
+            cwx_ct_g2_from_affine(CWS_TMP, CWS_AFF);
+            cwx_ct_g2_add(CWS_TMP, CWS_ACC, CWS_TMP);
+            cwx_ct_g2_copy(CWS_ACC, CWS_TMP);
         }
-        ct_g2_from_affine(CWS_TMP, CWS_AFF);
-        ct_g2_add(CWS_TMP, CWS_ACC, CWS_TMP);
-        ct_g2_copy(CWS_ACC, CWS_TMP);
+        b = b + 1;
     }
     cws_g2_out(CWS_ACC, out);
     return 1;
@@ -108,8 +136,8 @@ fn cws_set_share(sk: u64) -> u64 {
 
 // Our share's public key sk * G2 into out (96 bytes).
 fn cws_my_pk(out: u64) -> u64 {
-    ct_g2_from_affine(CWS_TMP, S_G2GEN);
-    ct_g2_mul(CWS_ACC, CWS_TMP, CWS_SK);
+    cwx_ct_g2_from_affine(CWS_TMP, S_G2GEN);
+    cwx_ct_g2_mul(CWS_ACC, CWS_TMP, CWS_SK);
     cws_g2_out(CWS_ACC, out);
     return 0;
 }
@@ -118,21 +146,26 @@ fn cws_sign(k: u64, msg: u64, mlen: u64, out: u64) -> u64 {
     if cws_have_sk == 0 {
         return 0;
     }
+    // can't happen: k is a vote kind (0..2) or 3
+    if k > 3 {
+        rt_fatal(70);
+        return 0;
+    }
     cwv_hash(k, msg, mlen);
-    ct_g1_from_affine(CWS_G1, H_T + 32);
-    ct_g1_mul(CWS_G1B, CWS_G1, CWS_SK);
-    let inf = ct_g1_to_affine(CWS_G1A, CWS_G1B);
-    g1_compress(CWS_G1R, CWS_G1A, inf);
+    cwx_ct_g1_from_affine(CWS_G1, H_T + 32);
+    cwx_ct_g1_mul(CWS_G1B, CWS_G1, CWS_SK);
+    let inf = cwx_ct_g1_to_affine(CWS_G1A, CWS_G1B);
+    cwx_g1_compress(CWS_G1R, CWS_G1A, inf);
     cws_raw_bytes(CWS_G1R, out, 48);
     return 1;
 }
 
 fn cws_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, dig: u64, me: u64) -> u64 {
     if cws_msg == 0 {
-        cws_msg = arena_alloc(256);
+        cws_msg = mem_alloc8(256);
     }
-    let vs = cws_msg + 128;
-    let ss = cws_msg + 176;
+    let vs = mem_at(cws_msg, 256, 128);
+    let ss = mem_at(cws_msg, 256, 176);
     let mlen = 0;
     if kind == CW_NULLIFY {
         mlen = cw_encode_round(cws_msg, 0, epoch, view);
@@ -142,8 +175,8 @@ fn cws_vote(out: u64, kind: u64, epoch: u64, view: u64, parent: u64, dig: u64, m
     if cws_sign(kind, cws_msg, mlen, vs) == 0 {
         return 0;
     }
-    let rl = cw_encode_round(cws_msg + 64, 0, epoch, view);
-    cws_sign(3, cws_msg + 64, rl, ss);
+    let rm = mem_at(cws_msg, 256, 64);
+    let rl = cw_encode_round(rm, 0, epoch, view);
+    cws_sign(3, rm, rl, ss);
     return cw_encode_vote(out, kind, epoch, view, parent, dig, me, vs, ss);
 }
-@legacy;

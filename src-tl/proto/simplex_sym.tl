@@ -85,19 +85,19 @@
 // lexicographically, gives soundness.
 
 var sy_enc: [u64; MAXB];
-var sy_map: [u64; MAXB];
-var sy_free: [u64; 4];
-var sy_nfree: u64;
+@range(MAXB) var sy_map: [u64; MAXB];
+@range(H) var sy_free: [u64; 4];
+@range(H) var sy_nfree: u64;
 var sy_view: [u64; 4];
 var sy_notar: [u64; 32];
-var sy_null: [u64; 32];
+@range(1) var sy_null: [u64; 32];
 var sy_fin: [u64; 32];
 var sy_orig: u64;
 var sy_cand: u64;
 var sy_best: u64;
 var sy_save: u64;
 // Permutations of 3 elements, 3 entries each; the first two fix element 2.
-var sy_perm: [u64; 18];
+@range(2) var sy_perm: [u64; 18];
 
 fn sy_mix(h: u64) -> u64 {
     let x = wmul(h ^ (h >> 31), 0x9e3779b97f4a7c15);
@@ -105,8 +105,9 @@ fn sy_mix(h: u64) -> u64 {
 }
 
 fn sy_byz_view() -> u64 {
+    let n = nv;
     let w = 1;
-    while w <= nv fuel VMAX {
+    while w <= n fuel VS {
         if leader(w) == BYZ {
             return 1;
         }
@@ -121,9 +122,13 @@ fn sy_tree() -> u64 {
     if sy_byz_view() == 0 {
         return 0;
     }
-    let b = nblocks;
-    while b > 0 fuel MAXB {
-        b = b - 1;
+    let nb = nblocks;
+    let n = nv;
+    let j = 0;
+    while j < nb fuel MAXB {
+      let t = nb - j;
+      if t > 0 {
+        let b = t - 1;
         let lab = 1;
         if b != 0 {
             let bv = b_view[b];
@@ -137,65 +142,88 @@ fn sy_tree() -> u64 {
                 }
                 i = i + 1;
             }
-            if x_node != 0 && x_view == bv {
+            let xn = x_node;
+            if xn != 0 && xn < N && x_view == bv {
                 if x_notar == b {
-                    lab = lab | (128 << x_node);
+                    lab = lab | (128 << xn);
                 }
                 if x_fin == b {
-                    lab = lab | (1024 << x_node);
+                    lab = lab | (1024 << xn);
                 }
             }
         }
         let h = sy_mix(lab);
         let u = b_view[b] + 1;
-        while u <= nv fuel VMAX {
+        while u <= n fuel VS {
             let c0 = v_first[u] + 2 * b;
-            let e0 = sy_enc[c0];
-            let e1 = sy_enc[c0 + 1];
-            if leader(u) == BYZ && e0 > e1 {
-                let t = e0;
-                e0 = e1;
-                e1 = t;
+            let c1 = c0 + 1;
+            if c0 < MAXB && c1 < MAXB {
+                let e0 = sy_enc[c0];
+                let e1 = sy_enc[c1];
+                if leader(u) == BYZ && e0 > e1 {
+                    let t = e0;
+                    e0 = e1;
+                    e1 = t;
+                }
+                h = sy_mix(h ^ e0);
+                h = sy_mix(h ^ e1);
             }
-            h = sy_mix(h ^ e0);
-            h = sy_mix(h ^ e1);
             u = u + 1;
         }
         sy_enc[b] = h;
+      }
+        j = j + 1;
     }
     sy_map[0] = 0;
-    b = 1;
-    while b < nblocks fuel MAXB {
+    let b = 1;
+    while b < nb fuel MAXB {
         let u = b_view[b];
         let y = b_parent[b];
         let c0 = v_first[u] + 2 * y;
+        let c1 = c0 + 1;
         let pay = b_payload[b];
-        if leader(u) == BYZ && sy_enc[c0] > sy_enc[c0 + 1] {
-            pay = 1 - pay;
+        let m = v_first[u] + 2 * sy_map[y] + pay;
+        if c0 < MAXB && c1 < MAXB && leader(u) == BYZ && sy_enc[c0] > sy_enc[c1] {
+            let flip = 1 - pay;
+            m = v_first[u] + 2 * sy_map[y] + flip;
         }
-        sy_map[b] = v_first[u] + 2 * sy_map[y] + pay;
+        if m < MAXB {
+            sy_map[b] = m;
+        }
         b = b + 1;
     }
     let i = 0;
     while i < H fuel H {
         let v = 1;
-        while v <= nv fuel VMAX {
-            s_notar[i * VS + v] = sy_map[s_notar[i * VS + v]];
-            s_fin[i * VS + v] = sy_map[s_fin[i * VS + v]];
+        while v <= n fuel VS {
+            let a0 = s_notar[i * VS + v];
+            if a0 < MAXB {
+                s_notar[i * VS + v] = sy_map[a0];
+            }
+            let a1 = s_fin[i * VS + v];
+            if a1 < MAXB {
+                s_fin[i * VS + v] = sy_map[a1];
+            }
             v = v + 1;
         }
         i = i + 1;
     }
-    x_notar = sy_map[x_notar];
-    x_fin = sy_map[x_fin];
+    let xa = x_notar;
+    if xa < MAXB {
+        x_notar = sy_map[xa];
+    }
+    let xf = x_fin;
+    if xf < MAXB {
+        x_fin = sy_map[xf];
+    }
     return 0;
 }
 
 fn sy_init() -> u64 {
     if sy_orig == 0 {
-        sy_orig = arena_alloc(KW * 8 + 8);
-        sy_cand = arena_alloc(KW * 8 + 8);
-        sy_best = arena_alloc(KW * 8 + 8);
+        sy_orig = mem_alloc8(KW * 8 + 8);
+        sy_cand = mem_alloc8(KW * 8 + 8);
+        sy_best = mem_alloc8(KW * 8 + 8);
         // 012 102 | 021 120 201 210
         let k = 0;
         while k < 18 fuel 18 {
@@ -229,16 +257,20 @@ fn sy_find_free() -> u64 {
     let i = 0;
     while i < H fuel H {
         let leads = 0;
+        let n = nv;
         let v = 1;
-        while v <= nv fuel VMAX {
+        while v <= n fuel VS {
             if leader(v) == i {
                 leads = 1;
             }
             v = v + 1;
         }
         if leads == 0 && i != BYZ {
-            sy_free[sy_nfree] = i;
-            sy_nfree = sy_nfree + 1;
+            let c = sy_nfree;
+            if c < H {
+                sy_free[c] = i;
+                sy_nfree = c + 1;
+            }
         }
         i = i + 1;
     }
@@ -246,10 +278,11 @@ fn sy_find_free() -> u64 {
 }
 
 // Move free node sy_free[k]'s state to free node sy_free[perm[k]].
-fn sy_permute(pi: u64) -> u64 {
+@pre(pi < 6) fn sy_permute(pi: u64) -> u64 {
+    let nf = sy_nfree;
     let xn = x_node;
     let k = 0;
-    while k < sy_nfree fuel 4 {
+    while k < nf fuel 4 {
         if x_node == sy_free[k] + 1 {
             xn = sy_free[sy_perm[pi * 3 + k]] + 1;
         }
@@ -257,7 +290,7 @@ fn sy_permute(pi: u64) -> u64 {
     }
     x_node = xn;
     k = 0;
-    while k < sy_nfree fuel 4 {
+    while k < nf fuel 4 {
         let from = sy_free[k];
         sy_view[k] = s_view[from];
         let v = 0;
@@ -270,7 +303,7 @@ fn sy_permute(pi: u64) -> u64 {
         k = k + 1;
     }
     k = 0;
-    while k < sy_nfree fuel 4 {
+    while k < nf fuel 4 {
         let to = sy_free[sy_perm[pi * 3 + k]];
         s_view[to] = sy_view[k];
         let v = 0;
@@ -286,17 +319,18 @@ fn sy_permute(pi: u64) -> u64 {
 }
 
 fn sy_less(a: u64, b: u64) -> u64 {
-    let i = KW;
-    while i > 0 fuel 64 {
-        i = i - 1;
-        let x = load64(a + i * 8);
-        let y = load64(b + i * 8);
+    let j = 0;
+    while j < KW fuel KW {
+        let i = KW - 1 - j;
+        let x = mem_ld64(a, KW, i);
+        let y = mem_ld64(b, KW, i);
         if x != y {
             if x < y {
                 return 1;
             }
             return 0;
         }
+        j = j + 1;
     }
     return 0;
 }
@@ -312,7 +346,7 @@ fn sy_canon() -> u64 {
         np = 6;
     }
     let pi = 0;
-    while pi < np fuel 6 {
+    while pi < np && pi < 6 fuel 6 {
         proto_unpack(sy_orig);
         sy_permute(pi);
         sy_tree();
@@ -320,7 +354,7 @@ fn sy_canon() -> u64 {
         if pi == 0 || sy_less(sy_cand, sy_best) == 1 {
             let i = 0;
             while i < KW fuel 64 {
-                store64(sy_best + i * 8, load64(sy_cand + i * 8));
+                mem_st64(sy_best, KW, i, mem_ld64(sy_cand, KW, i));
                 i = i + 1;
             }
         }
@@ -335,7 +369,7 @@ fn sy_canon() -> u64 {
 fn proto_canon(addr: u64) -> u64 {
     sy_init();
     if sy_save == 0 {
-        sy_save = arena_alloc(KW * 8 + 8);
+        sy_save = mem_alloc8(KW * 8 + 8);
     }
     proto_pack(sy_save);
     proto_unpack(addr);
@@ -351,47 +385,61 @@ fn proto_canon(addr: u64) -> u64 {
 // (arg 0, at any view). Every other id fails node_enabled's first tests, so
 // skipping it is sound.
 fn proto_next_action(a: u64) -> u64 {
-    let per = NK * nblocks;
+    let nb = nblocks;
+    let n = nv;
+    let per = NK * nb;
     let na = H * per;
-    let x = a;
-    while x < na fuel 64 {
-        let i = x / per;
-        let r = x % per;
-        let kind = r / nblocks;
-        let arg = r % nblocks;
-        let base = x - arg;
-        let v = s_view[i];
-        let lo = 0;
-        let hi = 0;
-        if kind == K_CRASH {
-            hi = 1;
-        } else if v <= nv {
-            if kind == K_NOTAR {
-                lo = v_first[v];
-                if mutant == M_STALE_VOTE {
-                    lo = 1;
-                }
-                hi = v_end[v];
-            } else if kind == K_NULL {
-                lo = v;
-                hi = v + 1;
-            } else if kind == K_FIN {
-                lo = v_first[v];
-                hi = v_end[v];
-            } else if kind == K_ADV {
-                hi = 1;
-            } else if kind == K_JUMP {
-                lo = v + 1;
-                hi = nv + 1;
+    if nb != 0 {
+        let pr = NK * nb;
+        let x = a;
+        let it = 0;
+        while it < 64 fuel 64 {
+            if x >= na {
+                break;
             }
+            let i = x / pr;
+            let r = x % pr;
+            let kind = r / nb;
+            let arg = r % nb;
+            if i < H && kind < NK {
+                let base = i * pr + kind * nb;
+                let v = s_view[i];
+                let lo = 0;
+                let hi = 0;
+                if kind == K_CRASH {
+                    hi = 1;
+                } else if v <= n {
+                    if kind == K_NOTAR {
+                        lo = v_first[v];
+                        if mutant == M_STALE_VOTE {
+                            lo = 1;
+                        }
+                        hi = v_end[v];
+                    } else if kind == K_NULL {
+                        lo = v;
+                        hi = v + 1;
+                    } else if kind == K_FIN {
+                        lo = v_first[v];
+                        hi = v_end[v];
+                    } else if kind == K_ADV {
+                        hi = 1;
+                    } else if kind == K_JUMP {
+                        lo = v + 1;
+                        hi = n + 1;
+                    }
+                }
+                if arg < lo {
+                    arg = lo;
+                }
+                if arg < hi {
+                    return wadd(base, arg);
+                }
+                x = base + nb;
+            } else {
+                break;
+            }
+            it = it + 1;
         }
-        if arg < lo {
-            arg = lo;
-        }
-        if arg < hi {
-            return base + arg;
-        }
-        x = base + nblocks;
     }
     return na;
 }
@@ -403,19 +451,21 @@ fn proto_ample() -> u64 {
     let i = 0;
     while i < H fuel H {
         let v = s_view[i];
-        if v <= nv && s_null[i * VS + v] == 1 && s_notar[i * VS + v] != 0 {
+        let n = nv;
+        if v <= n && s_null[i * VS + v] == 1 && s_notar[i * VS + v] != 0 {
             let p3 = 1;
-            if v < nv {
+            if v < n {
                 p3 = nullified(v + 1);
             }
             if p3 == 1 {
                 if node_enabled(i, K_ADV, 0) == 1 {
-                    return act_id(i, K_ADV, 0) + 1;
+                    return wadd(act_id(i, K_ADV, 0), 1);
                 }
                 let b = v_first[v];
-                while b < v_end[v] fuel MAXB {
+                let e = v_end[v];
+                while b < e fuel MAXB {
                     if node_enabled(i, K_FIN, b) == 1 {
-                        return act_id(i, K_FIN, b) + 1;
+                        return wadd(act_id(i, K_FIN, b), 1);
                     }
                     b = b + 1;
                 }
@@ -425,4 +475,3 @@ fn proto_ample() -> u64 {
     }
     return 0;
 }
-@legacy;
