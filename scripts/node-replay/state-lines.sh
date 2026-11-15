@@ -9,6 +9,9 @@
 # usage: scripts/node-replay/state-lines.sh <tempo> <datadir> [chain]
 #        scripts/node-replay/state-lines.sh -j accounts|storages|codes
 #          (the JSON of one "db list --json" on stdin to lines; for tests)
+#        scripts/node-replay/state-lines.sh -s <datadir>
+#          (only the X / Z lines: the converter's "T" line reads the hashed
+#          tables from the datadir's db/mdbx.dat itself)
 # env: PAGE (default 4000000)
 #      SF   the static files to read the changesets from (default
 #           <datadir>/static_files; a --minimal download keeps only the
@@ -32,12 +35,15 @@ lines() {
   esac
 }
 if [ "$1" = -j ]; then lines "$2"; exit 0; fi
+ONLY_SF=0
+if [ "$1" = -s ]; then ONLY_SF=1; set -- - "$2"; fi
 TEMPO=$1; D=$2; CHAIN=${3:-mainnet}; PAGE=${PAGE:-4000000}; SF=${SF:-$D/static_files}
 # static files sort by their first block: static_file_<segment>_<first>_<last>
 for seg in account-change-sets:X storage-change-sets:Z; do
   ls "$SF" | grep "^static_file_${seg%:*}_[0-9]*_[0-9]*$" | sort -t_ -k4,4n \
     | while read -r f; do echo "${seg#*:} $SF/$f"; done
 done
+[ "$ONLY_SF" = 0 ] || exit 0
 for t in HashedAccounts:accounts HashedStorages:storages Bytecodes:codes; do
   skip=0
   while :; do
