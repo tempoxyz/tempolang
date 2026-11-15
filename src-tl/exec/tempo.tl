@@ -1825,8 +1825,12 @@ fn px_rver(kind: u64, a20: u64, k32: u64) -> u64 {
     return 0;
 }
 
-// Committer: 1 when a read of versions ver still answers as the worker saw.
+// Committer: 1 when a read of versions ver still answers as the worker saw
+// (TL_PAR_CANARY=5: every read that has versions, unchecked).
 fn px_vok(kind: u64, a20: u64, k32: u64, ver: u64) -> u64 {
+    if px_canary == 5 {
+        return 1;
+    }
     let j = 0;
     while j < 2 fuel 2 {
         let h = px_vh(kind, a20, k32, j);

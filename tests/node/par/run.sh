@@ -97,6 +97,13 @@ done
 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
+# read versions (exec/tempo.tl px_rver): waiting for every record, the
+# committer skips reads on their versions (parx_ver > 0), blk lines as above
+TL_PARX=2 TL_PARX_WIN=1024 TL_PARX_WAIT=1 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xv" 2> /dev/null
+v=$(sum parx_ver "$OUT/xv")
+echo "parx versions: all_ok=$(sum all_ok "$OUT/xv") parx_ver=$v parx_chk=$(sum parx_chk "$OUT/xv")"
+blk "$OUT/xv" | cmp -s "$OUT/yseq.blk" - || { echo "parx versions: blk lines differ from sequential"; fail=1; }
+[ "$(sum all_ok "$OUT/xv")" = 1201 ] && [ "${v:-0}" -gt 0 ] || { echo "parx versions: all_ok or parx_ver wrong"; fail=1; }
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
 for p in 2 3 s4; do
