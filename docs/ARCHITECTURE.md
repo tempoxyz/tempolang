@@ -886,6 +886,31 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/init.tl` | `ei_evm_init` | evm.tl's ev_init and tempo.tl's tp_init, not checked yet: one-time allocation |
 | `src-tl/exec/init.tl` | `ei_jit_init` | pc_jit_init of pc_jit.tl or, in the SPF core, of spf/pc_nojit.tl (not checked yet): one-time setup |
 | `src-tl/exec/logs.tl` | `lg_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
+| `src-tl/exec/node_adapter.tl` | `na_bh_put` | node/iface.tl's if_bh_put: block n's 32-byte hash at h32 into the ring |
+| `src-tl/exec/node_adapter.tl` | `na_bh_get` | node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32 |
+| `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and np_committee_set: the np 32-byte keys at a + off of the header's extra data |
+| `src-tl/exec/node_adapter.tl` | `na_bat_end` | tempo.tl's tp_bat_end: the block's batched write-back to the node state |
+| `src-tl/exec/node_adapter.tl` | `na_write_back` | tempo.tl's tp_write_back: the tx's state changes back to the node state |
+| `src-tl/exec/par_ahead.tl` | `pax_shm` | mmap(2) of n bytes, shared and anonymous; 0 on failure |
+| `src-tl/exec/par_ahead.tl` | `pax_env_read` | open, read and close of /proc/self/environ into the caller's cap bytes at b |
+| `src-tl/exec/par_ahead.tl` | `pax_getenv` | import.tl's imp_px_getenv: the decimal value of variable key (klen bytes) in the n environment bytes at e, else def |
+| `src-tl/exec/par_ahead.tl` | `pax_yield` | sched_yield(2) |
+| `src-tl/exec/par_ahead.tl` | `pax_fork` | fork(2): the child's pid, 0 in the child |
+| `src-tl/exec/par_ahead.tl` | `pax_reap` | kill(2) SIGKILL of pid, then wait4(2) into import.tl's imp_px_st, retried on EINTR |
+| `src-tl/exec/par_ahead.tl` | `pax_dead` | import.tl's imp_px_dead: wait4(2) WNOHANG on worker w |
+| `src-tl/exec/par_ahead.tl` | `pax_us` | import.tl's imp_px_us: the monotonic clock in microseconds |
+| `src-tl/exec/par_ahead.tl` | `pax_settle` | node state interface: the backend's state_par_settle |
+| `src-tl/exec/par_ahead.tl` | `pax_abort` | node state interface: the backend's state_abort |
+| `src-tl/exec/par_ahead.tl` | `pax_sbegin0` | node state interface: state_begin_block without a number or root (a worker's log replay) |
+| `src-tl/exec/par_ahead.tl` | `pax_set_cc` | node state interface: the backend's state_set_config_commitment |
+| `src-tl/exec/par_ahead.tl` | `pax_destroy` | node state interface: the backend's state_destroy |
+| `src-tl/exec/par_ahead.tl` | `pax_blk_open` | import.tl's imp_block_env and imp_u, the state's state_begin_block, then exec_block_begin on the env |
+| `src-tl/exec/par_ahead.tl` | `pax_dec` | node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole |
+| `src-tl/exec/par_ahead.tl` | `pax_is_system` | import.tl's imp_is_system on parse slot t |
+| `src-tl/exec/par_ahead.tl` | `pax_recover` | sighash.tl's recover_sender of parse slot t into the 20 bytes at out20 |
+| `src-tl/exec/par_ahead.tl` | `pax_par_begin` | handler.tl's exec_par_begin |
+| `src-tl/exec/par_ahead.tl` | `pax_par_sync` | handler.tl's exec_par_sync |
+| `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
 | `src-tl/exec/pc_bls.tl` | `pc_bls_call` | crypto/bls12381_eip2537.tl's bls2537_call, not checked yet: operation n on the len input bytes at p into pc_out |
 | `src-tl/exec/pc_bn.tl` | `pcb_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid |
 | `src-tl/exec/pc_jit.tl` | `pcj_setup` | arena allocation of pcx_st (512 bytes), and crypto's b2f_init and bnp_setup, once |
