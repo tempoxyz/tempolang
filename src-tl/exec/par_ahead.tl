@@ -79,6 +79,7 @@ const PAX_LOGN = 1048;       // committed log bytes of window g, at PAX_LOGN + 8
 const PAX_FIN = 1064;        // the last window whose log is final
 const PAX_QUIT = 1072;       // 1: workers exit
 const PAX_POS = 1080;        // the committer's window << 32 | the window transaction it is at (import.tl imp_px_exec)
+const PAX_RUNNING = 2147483648;  // header word 7 (low half): its worker runs it now, with the window's generation (import.tl imp_px_running)
 const PAX_POSB = 1088;       // the committer's window << 32 | its block in the window
 const PAX_TXN = 1096;        // transactions of window g, at PAX_TXN + 8 * (g % 2)
 const PAX_RMAX = 1536;       // per worker: the most record bytes it used in a window
@@ -139,6 +140,7 @@ var pax_env: [u8; 24] = "/proc/self/environ";
 var pax_k1: [u8; 16] = "TL_PARX=";
 var pax_k2: [u8; 16] = "TL_PARX_WIN=";
 var pax_k3: [u8; 16] = "TL_PARX_WAIT=";
+var pax_kls: [u8; 16] = "TL_PARX_LSPIN=";
 var pax_k4: [u8; 16] = "TL_PARX_PIN=";
 var pax_k5: [u8; 16] = "TL_PARX_SMT=";
 const PAX_NCPU = 1024;       // CPUs a mask holds
@@ -546,6 +548,7 @@ fn pax_init() -> u64 {
     let w = pax_getenv(b, n, bufaddr(pax_k1), 8, 0);
     let win = pax_getenv(b, n, bufaddr(pax_k2), 12, 1024);
     imp_pa_wait = pax_getenv(b, n, bufaddr(pax_k3), 13, 0);
+    imp_pa_lspin = pax_getenv(b, n, bufaddr(pax_kls), 14, 60);
     let pin = pax_getenv(b, n, bufaddr(pax_k4), 12, 1);
     let smt = pax_getenv(b, n, bufaddr(pax_k5), 12, 0);
     pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1099511627776);
@@ -1583,12 +1586,15 @@ fn pax_sq_resolve() -> u64 {
             }
             let len = 0;
             pax_par_sync();
+            // in flight: the committer may wait for it (import.tl imp_px_exec, TL_PARX_LSPIN)
+            pax_hst(gk, 7, PAX_RUNNING | (pax_gen & 2147483647));
             let pos = pax_pos;
             if PAX_WREG - pos > 65536 {
                 len = pax_par_run(pax_fld(txs, k), pax_snd, env, pax_tab + ro + pos, PAX_WREG - pos);
             }
             if len == 0 {
                 pax_hst(gk, 2, exec_par_rok() | (exec_par_fwhy() << 8));   // low byte 1: ran with its writes kept (window owners); then why no record
+                pax_hst(gk, 7, 0);
                 pax_hst(gk, 0, gen | 2);
             } else {
                 if len > PAX_WREG - pos {

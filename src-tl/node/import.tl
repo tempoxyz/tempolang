@@ -1861,6 +1861,9 @@ var imp_pa_cap: u64;
 var imp_pa_gen: u64;
 var imp_pa_n: u64;
 var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose record is not in (recovering its sender when that is not in either)
+var imp_pa_lspin: u64;       // TL_PARX_LSPIN (default 60): microseconds the committer waits for a record its worker is running now (0: never)
+var imp_px_lsw: u64;         // records that came in while the committer waited for them so
+var imp_px_lsx: u64;         // waits that ran out (the committer ran the tx)
 // Window owners (TL_PARX_OWN; node/handler.tl exec_par_own): window
 // transactions the committer ran itself before their worker did (late or
 // self), which that worker may still run with its writes kept in its state;
@@ -1939,6 +1942,9 @@ var imp_px_nr: [u64; 256];    // TL_PARX: txs a worker ran without a record, by 
 
 // The summary's " parx_nr=<why>:<count>,..." (imp_px_nr).
 fn imp_px_nrput() -> u64 {
+    // " parx_lsw=<n> parx_lsx=<n>" (TL_PARX_LSPIN waits that got their record, that ran out)
+    put(32); put(112); put(97); put(114); put(120); put(95); put(108); put(115); put(119); put(61); put_num(imp_px_lsw);
+    put(32); put(112); put(97); put(114); put(120); put(95); put(108); put(115); put(120); put(61); put_num(imp_px_lsx);
     put(32); put(112); put(97); put(114); put(120); put(95); put(110); put(114); put(61);
     let i = 0;
     while i < 256 fuel 256 {
@@ -1951,6 +1957,38 @@ fn imp_px_nrput() -> u64 {
         i = i + 1;
     }
     return 0;
+}
+
+// 1 when tx header h's worker is running it now (exec/par_ahead.tl
+// PAX_RUNNING in word 7, with the window's generation).
+@total @span(h, 72) fn imp_px_running(h: u64) -> u64 {
+    let w7 = load64(h + 56) & 4294967295;
+    return w7 == (2147483648 | (imp_pa_gen & 2147483647));
+}
+
+// Waits up to TL_PARX_LSPIN microseconds for tx header h's record while
+// its worker runs it: 1 when its state came in.
+fn imp_px_spin(h: u64) -> u64 {
+    let t0 = imp_px_mono();
+    let i = 0;
+    while imp_px_state(h) == 0 fuel 18446744073709551615 {
+        i = i + 1;
+        if (i & 63) == 0 {
+            if imp_px_running(h) == 0 && imp_px_state(h) == 0 {
+                return 0;
+            }
+            if imp_px_mono() - t0 >= imp_pa_lspin {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+// CLOCK_MONOTONIC in microseconds.
+fn imp_px_mono() -> u64 {
+    syscall6(228, 1, imp_clk, 0, 0, 0, 0);
+    return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
 }
 
 // The state of tx header h (0 pending).
@@ -2457,7 +2495,22 @@ fn imp_pxs_call(to: u64, inp: u64, e: u64, nk: u64) -> u64 {
         }
         return nk | 16;
     }
+    if imp_pxs_sys(po[to]) == 1 {
+        return nk | 16;
+    }
     return imp_pxs_put(e, nk, po[to], PXS_E) | 16;
+}
+
+// The fee manager 0xfeec00.. and the stablecoin DEX 0xdec000..: precompiles
+// whose storage is per user and per pool (their pools packed delta windows),
+// so a call to one keys nothing by the contract (a key on it joined every
+// transaction calling it into one group, past the cap, splitting senders'
+// chains across workers).
+@total @span(a, 20) fn imp_pxs_sys(a: u64) -> u64 {
+    if (load8(a) == 0xfe && load8(a + 1) == 0xec) || (load8(a) == 0xde && load8(a + 1) == 0xc0) {
+        return imp_zero(a + 2, 18);
+    }
+    return 0;
 }
 
 // Phase 1 (exec/par_ahead.tl pax_keys): the predicted keys of parse slot t
@@ -4051,7 +4104,18 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         if w >= imp_px_nk {
             break;
         }
-        if imp_px_on == 2 && imp_pa_wait == 0 {
+        if imp_px_on == 2 && imp_pa_wait == 0 && imp_pa_lspin != 0 && imp_px_running(h) == 1 {
+            // its worker is running it: a late run here costs about as
+            // much as the rest of its run there and leaves that worker's
+            // state behind, so wait a bounded time for the record
+            let sp = imp_px_spin(h);
+            if sp == 1 {
+                imp_px_lsw = imp_px_lsw + 1;
+                break;
+            }
+            imp_px_lsx = imp_px_lsx + 1;
+        }
+        if imp_px_on == 2 && imp_pa_wait == 0 && imp_px_state(h) == 0 {
             // the record is not in: run it here (recovering the sender too
             // when no worker has yet), never waiting for a worker
             if load64(h + 64) == imp_pa_gen {
@@ -4113,8 +4177,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     let t1 = imp_px_us();
     imp_px_tw = imp_px_tw + t1 - t0;
-    imp_px_wr = imp_px_wr + (load64(h + 56) & 4294967295);
-    imp_px_wx = imp_px_wx + (load64(h + 56) >> 32);
+    if (load64(h + 56) & 2147483648) == 0 {
+        imp_px_wr = imp_px_wr + (load64(h + 56) & 4294967295);
+        imp_px_wx = imp_px_wx + (load64(h + 56) >> 32);
+    }
     let own = 0;                 // the record's worker + 1 (window owners)
     if imp_px_on == 2 && load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
         own = load64(h + 24);
@@ -4201,6 +4267,8 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             imp_px_inv = imp_px_inv + 1;
             if (imp_pxs_sx() & 2) != 0 {
                 imp_pxs_why(t, imp_senders + k * 32);
+                // "PXB <block> <index in block>"
+                put(80); put(88); put(66); put(32); put_num(load64(env + BE_NUMBER)); put(32); put_num(k); put(10);
             }
         }
     }

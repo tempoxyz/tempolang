@@ -1409,7 +1409,9 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     let r = 0;
     let n = 0;
     let att = 0;
-    while att < 2 fuel 2 {
+    let ns = 0;
+    let bs = 0;
+    while att < 3 fuel 3 {
         att = att + 1;
         px_nw = 0;
         tp_miss = 0;
@@ -1421,8 +1423,15 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
         na_txerr = 0;
         r = exec_tx(tx, sender, env);
         n = px_end();
-        if att == 1 && r == IF_INVALID && px_spec_on == 1 && na_txerr == TXERR_NONCE && TxType(po[tx]) != TxType.Tempo && px_nonce_set(sender) == 1 {
+        if r != IF_INVALID || px_spec_on == 0 {
+            break;
+        }
+        if ns == 0 && bs == 0 && na_txerr == TXERR_NONCE && TxType(po[tx]) != TxType.Tempo && px_nonce_set(sender) == 1 {
             sp = 1;
+            ns = 1;
+        } else if bs == 0 && na_txerr == 0 && hd_inv_last == 0 && hd_fc_last == 3 && px_bal_set() == 1 {
+            sp = 1;
+            bs = 1;
         } else {
             break;
         }
@@ -2366,6 +2375,36 @@ var px_nsb: u64;              // px_nonce_set's scratch: balance 32, code hash 3
         px_spec_nochk = 1;
     }
     return 0;
+}
+
+// Speculated fee balances (TL_PARX_SPEC): the fee payer's balance of the
+// fee token did not cover max_fee in this worker's state (a credit of an
+// earlier tx that ran on another worker or on the committer is missing).
+// The balance is raised by 2^128 in this worker's state, journaled like
+// px_nonce_set's nonce, and the tx runs again: the fee check and the fee's
+// debit and refund are delta windows (hd_fee_check px_dcheck, hd_bal_add),
+// so the record replays on any committer balance that covers what they
+// need (px_need), and every exact read of the raised value (no real
+// balance reaches 2^128: TIP-20 supply caps are u128) is refused. 1 when
+// raised.
+fn px_bal_set() -> u64 {
+    if px_nsb == 0 {
+        px_nsb = nd_alloc(64);
+    }
+    let k = px_nsb;
+    let v = px_nsb + 32;
+    hd_map(k, hd_fee_payer, 20, HD_T20_BALANCES);
+    if state_sload(hd_fee_token, k, v) != IF_OK {
+        return 0;
+    }
+    if hd_iszero(v, 16) == 0 {
+        return 0;
+    }
+    store8(v + 15, 1);
+    if state_sstore(hd_fee_token, k, v) != IF_OK {
+        return 0;
+    }
+    return 1;
 }
 
 // The sender's nonce in this worker's state set to the failed tx's (exec

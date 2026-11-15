@@ -4700,6 +4700,51 @@ behind too); every block all_ok. TL_PARX_SPEC=0 turns it off; 2
 the reads that refused them are keys the block wrote). The summary gains
 parx_spec and parx_specbad (speculated records offered, refused).
 
+Committer-local runs (lane/commit-wall2). On Moderato 350001-355000
+(413,432 transactions) with 11 workers on the Hand waiting for every
+record (TL_PARX_WAIT=1, TL_PARX_PIN=0: deterministic counts), the
+committer ran 23,868 transactions itself (5.8%): 19,320 refused records
+and 4,553 without one, 4,307 of those failing the fee-token balance check
+on their worker (parx_nr=43). TL_PAR_CANARY=2 with TL_PX_SDUMP=2 prints,
+per refused record, its PXA / PXI lines, PXT (flags, sender) and "PXB
+<block> <index>", the transaction to decode. Three changes:
+- Phase 1 keys no contract key for a call to the fee manager 0xfeec.. or
+  the stablecoin DEX 0xdec0.. (import.tl imp_pxs_sys): their storage is per
+  user and per pool, and the exact key on the contract joined every
+  transaction calling it into one group, pinned to one worker, so the
+  senders it joined lost their earlier transactions' worker. Their next
+  transactions then ran on a speculated nonce over a state without them:
+  6,342 refusals read a token created by the sender's own earlier
+  createToken (code [0xef] on the committer, none on the worker), the rest
+  that sender's balances. Refused records 19,320 -> 13,526.
+- Speculated fee balances (node/handler.tl px_bal_set, TL_PARX_SPEC): a
+  transaction whose fee payer's fee-token balance did not cover max_fee
+  on its worker (a credit that ran elsewhere is missing) runs again with
+  that balance raised by 2^128 in the worker's state (journaled, as the
+  speculated nonce). The fee check, debit and refund are delta windows, so
+  the record replays on any committer balance that covers what they need;
+  an exact read of the raised value never matches (no real balance
+  reaches 2^128); the record has status 1 (every read checked).
+  parx_nr=43 4,307 -> 0.
+- Records in flight (TL_PARX_LSPIN, default 60 us; 0 off): a worker marks
+  a transaction's header word 7 as running (par_ahead.tl PAX_RUNNING with
+  the window's generation) before it runs it; without TL_PARX_WAIT the
+  committer, finding no record but that mark, waits up to TL_PARX_LSPIN
+  for it instead of running the transaction late (a late run costs about
+  the rest of the worker's run and leaves the worker's state behind for
+  the sender's next transactions). The summary gains parx_lsw (waits that
+  got their record) and parx_lsx (waits that ran out).
+Waiting for records, the committer's runs drop 23,868 -> 13,797 (5.8% ->
+3.3%; parx_spec 11,758 -> 5,004). Not waiting, with 3 placed workers on
+the Hand (which cannot keep up with the committer, so most late runs are
+of transactions no worker has started): 63,007 / 79,894 (base / without
+the wait) -> 53,143 and 62,437 (late 23,375 / 37,395 -> 19,047 and
+23,028; parx_lsw 3,274 and 6,058, parx_lsx 98 and 135), Mgas/s 3,723 ->
+4,230 and 4,014; every block all_ok. What remains are refusals on values
+two transactions really share: the fee AMM's burns and mints (pool
+reserves and the fee manager's token balance, read as values), DEX swaps
+(order book slots) and approvals.
+
 Placement (par_ahead.tl pax_place; TL_PARX_PIN=0 turns it off). Past about
 8 cores every transaction is a replayed record, so the committer alone sets
 the pace, and on a 48-thread box (24 cores, two SMT threads each) 47 workers
