@@ -123,9 +123,9 @@ var rpt_zero: u64;              // 32 zero bytes
 
 fn rpt_init() -> u64 {
     if rpt_fa == 0 {
-        rpt_zero = arena_alloc(32);
-        rpt_fa = arena_alloc(20 * 256);
-        rpt_ta = arena_alloc(20 * 256);
+        rpt_zero = nd_alloc(32);
+        rpt_fa = nd_alloc(20 * 256);
+        rpt_ta = nd_alloc(20 * 256);
     }
     return 0;
 }
@@ -570,10 +570,10 @@ var rpt_vm_last: u64;           // per frame: its last step + 1
 
 fn rpt_vm_index() -> u64 {
     if rpt_vm_next == 0 {
-        rpt_vm_next = mmap(8 * TR_MAXST);
-        rpt_vm_kid = mmap(8 * TR_MAXST);
-        rpt_vm_first = mmap(8 * TR_MAXF);
-        rpt_vm_last = mmap(8 * TR_MAXF);
+        rpt_vm_next = nd_mmap(8 * TR_MAXST);
+        rpt_vm_kid = nd_mmap(8 * TR_MAXST);
+        rpt_vm_first = nd_mmap(8 * TR_MAXF);
+        rpt_vm_last = nd_mmap(8 * TR_MAXF);
     }
     let f = 0;
     while f < tr_nf fuel TR_MAXF {

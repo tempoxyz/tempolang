@@ -49,25 +49,48 @@ var codec_err_at: u64;
 
 fn sch_new(min: u64) -> u64 {
     let id = n_sch;
+    if id >= MAX_SCH {
+        return MAX_SCH;                 // never: the schemas are fixed at init
+    }
     sch_start[id] = n_se;
     sch_n[id] = 0;
     sch_min[id] = min;
-    n_sch = n_sch + 1;
+    n_sch = id + 1;
     return id;
 }
 
 // Adds a field to the schema created last.
 fn sch_f(kind: u64, arg: u64) -> u64 {
-    se_kind[n_se] = kind;
-    se_arg[n_se] = arg;
-    n_se = n_se + 1;
-    sch_n[n_sch - 1] = sch_n[n_sch - 1] + 1;
+    let s = n_se;
+    if s >= MAX_SE {
+        return 0;                       // never: the schemas are fixed at init
+    }
+    se_kind[s] = kind;
+    se_arg[s] = arg;
+    n_se = s + 1;
+    let h = n_sch;
+    if h == 0 {
+        return 0;
+    }
+    if h > MAX_SCH {
+        return 0;
+    }
+    let j = h - 1;
+    sch_n[j] = wadd(sch_n[j], 1);
     return 0;
 }
 
 // Makes a schema required = all fields (call after its fields).
 fn sch_all() -> u64 {
-    sch_min[n_sch - 1] = sch_n[n_sch - 1];
+    let h = n_sch;
+    if h == 0 {
+        return 0;
+    }
+    if h > MAX_SCH {
+        return 0;
+    }
+    let j = h - 1;
+    sch_min[j] = sch_n[j];
     return 0;
 }
 
@@ -338,26 +361,45 @@ fn dec_struct(sc: u64, i: u64, p: u64, lim: u64) -> u64 {
     }
     let end = rd_end;
     let q = rd_off;
+    if sc >= MAX_SCH {
+        return fail(RLP_E_CUSTOM, p);   // never: schema ids come from sch_new
+    }
+    if i >= POOL {
+        return fail(RLP_E_CAP, p);      // never: slots come from pool_alloc
+    }
     let n = sch_n[sc];
+    if n > 256 {
+        return fail(RLP_E_CUSTOM, p);   // never: no schema has 256 fields
+    }
     let c = pool_alloc(n);
-    if c == POOL {
+    if c >= POOL {
         return fail(RLP_E_CAP, p);
     }
     pk[i] = K_STRUCT;
     pv[i] = c;
     po[i] = sc;
     let base = sch_start[sc];
+    if base >= MAX_SE {
+        return fail(RLP_E_CUSTOM, p);
+    }
     let min = sch_min[sc];
     let k = 0;
     while k < n fuel 256 {
         if q == end && k >= min {
             break;
         }
-        let kind = se_kind[base + k];
-        let arg = se_arg[base + k];
+        let bk = base + k;
+        if bk >= MAX_SE {
+            return fail(RLP_E_CUSTOM, p);
+        }
+        let kind = se_kind[bk];
+        let arg = se_arg[bk];
         let s = c + k;
+        if s >= POOL {
+            return fail(RLP_E_CAP, p);  // never: pool_alloc(n) reserved c .. c + n
+        }
         // dec_field's K_FIX fast path, inline (hashes, addresses)
-        if kind == K_FIX && q < end && load8(q) == 0x80 + arg && arg >= 2 && arg <= 55 && q + 1 + arg <= end {
+        if kind == K_FIX && arg >= 2 && arg <= 55 && q < end && arg < end - q && load8(q) == 0x80 + arg {
             pk[s] = K_FIX;
             pp[s] = 1;
             po[s] = q + 1;
@@ -508,11 +550,11 @@ fn tree_len(p: u64, lim: u64) -> u64 {
     let end = rd_end;
     let s = 0;
     while q < end fuel 67108864 {
-        s = s + tree_len(q, end);
+        s = wadd(s, tree_len(q, end));
         q = rd_end;
     }
     rd_end = end;
-    return hdr_size(s) + s;
+    return wadd(hdr_size(s), s);
 }
 
 // Encoded size of slot i (what enc_field writes); a list's payload length
@@ -672,7 +714,7 @@ fn enc_field2(i: u64) -> u64 {
     if enc_fault != 0 {
         return enc_field(i);
     }
-    if wp + enc_len(i) > ENC_CAP {
+    if enc_len(i) > ENC_CAP - wp {
         return enc_field(i);   // the checked writers mark the buffer full
     }
     return enc_put(i);

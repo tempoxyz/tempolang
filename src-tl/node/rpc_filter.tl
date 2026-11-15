@@ -76,10 +76,10 @@ var rk_pending_flt: [u8; 8] = "pending";
     if flt_id != 0 {
         return 0;
     }
-    flt_id = mmap(FLT_MAX * 16);
-    flt_json = mmap(FLT_MAX * FLT_JCAP);
-    fltq_ring = mmap(FLTQ_CAP * 32);
-    fltq_tx = mmap(FLTQ_CAP * 8);
+    flt_id = nd_mmap(FLT_MAX * 16);
+    flt_json = nd_mmap(FLT_MAX * FLT_JCAP);
+    fltq_ring = nd_mmap(FLTQ_CAP * 32);
+    fltq_tx = nd_mmap(FLTQ_CAP * 8);
     return 0;
 }
 
@@ -389,13 +389,14 @@ fn flt_logs_range(from: u64, to: u64) -> u64 {
         return rpc_fail(1, 32602, rm_maxrange);
     }
     rj_arr();
-    let b = from;
-    while b <= to fuel 100001 {
-        let s = rs_slot(b);
+    let span = to - from;
+    let k = 0;
+    while k <= span fuel 100001 {
+        let s = rs_slot(from + k);
         if s != RS_NONE {
             rpc_logs_block(s);
         }
-        b = b + 1;
+        k = k + 1;
     }
     rj_end_arr();
     return 0;
@@ -592,8 +593,8 @@ fn m_uninstall_filter() -> u64 {
         return flt_no_more();
     }
     let i = flt_find(rpc_pa[0], rpc_pl[0]);
-    if i == FLT_NONE {
-        return rj_bool(0);
+    if i >= FLT_MAX {
+        return rj_bool(0); // FLT_NONE
     }
     flt_kind[i] = 0;
     return rj_bool(1);

@@ -293,13 +293,13 @@ fn rx_keyid(t: u64) -> u64 {
 }
 
 // Big-endian integer span (at most 32 bytes) left-padded into dst32.
-fn rx_pad(a: u64, n: u64, dst: u64) -> u64 {
+@span(a, n, dst, 32) @pre(n <= 32) fn rx_pad(a: u64, n: u64, dst: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         store8(dst + i, 0);
         i = i + 1;
     }
-    mem_copy(dst + 32 - n, a, n);
+    mem_copy(dst + (32 - n), a, n);
     return 0;
 }
 

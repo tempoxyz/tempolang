@@ -159,7 +159,7 @@ fn rj_hex(a: u64, n: u64) -> u64 {
 
 // A quantity from big-endian bytes: "0x" + hex without leading zeros, "0x0"
 // for zero.
-fn rj_qty_be(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 4096) fn rj_qty_be(a: u64, n: u64) -> u64 {
     rj_pre();
     rj_b('"');
     rj_b('0');
@@ -168,8 +168,8 @@ fn rj_qty_be(a: u64, n: u64) -> u64 {
     while i < n && load8(a + i) == 0 fuel 4096 {
         i = i + 1;
     }
-    if i == n {
-        rj_b('0');
+    if i >= n {
+        rj_b('0'); // i == n
     } else {
         let b = load8(a + i);
         if b >= 16 {
@@ -206,14 +206,16 @@ fn rj_num(v: u64) -> u64 {
     if v == 0 {
         return rj_b('0');
     }
-    while v > 0 fuel 24 {
+    while v > 0 && k < 24 fuel 24 {
         rj_dd[k] = '0' + v % 10;
         v = v / 10;
         k = k + 1;
     }
     while k > 0 fuel 24 {
         k = k - 1;
-        rj_b(rj_dd[k]);
+        if k < 24 {
+            rj_b(rj_dd[k]);
+        }
     }
     return 0;
 }
@@ -467,11 +469,11 @@ fn rq_elems(a: u64, ae: u64) -> u64 {
 // an odd digit count left-padded); returns the byte count, or 0xffffffff
 // when it is not such a string or too long. rq_hex_digits: its digit count.
 var rq_hex_digits: u64;
-fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
+@span(a, n, dst, max) @pre(n <= 268435456) fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
     if n < 4 {
         return 4294967295;
     }
-    if load8(a) != '"' || load8(a + n - 1) != '"' || load8(a + 1) != '0' {
+    if load8(a) != '"' || load8(a + (n - 1)) != '"' || load8(a + 1) != '0' {
         return 4294967295;
     }
     if load8(a + 2) != 'x' && load8(a + 2) != 'X' {
@@ -488,7 +490,7 @@ fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
     let o = 0;
     if d % 2 == 1 {
         let v = hex_val(load8(p));
-        if v > 15 {
+        if v > 15 || max == 0 {
             return 4294967295;
         }
         store8(dst, v);
@@ -496,8 +498,15 @@ fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
         o = 1;
     }
     while i < d fuel 268435456 {
-        let h = hex_val(load8(p + i));
-        let l = hex_val(load8(p + i + 1));
+        // never taken: i and d have the same parity, and o < nb <= max
+        if i + 5 >= n {
+            return 4294967295; // i + 1 >= d
+        }
+        if o >= max {
+            return 4294967295;
+        }
+        let h = hex_val(load8(a + (i + 3)));
+        let l = hex_val(load8(a + (i + 4)));
         if h > 15 || l > 15 {
             return 4294967295;
         }
@@ -511,7 +520,7 @@ fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
 // A quantity "0x.." into a u64; rq_bad = 1 when malformed or above 2^64-1.
 var rq_bad: u64;
 var rq_qb: [u8; 40];
-fn rq_qty(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 268435456) fn rq_qty(a: u64, n: u64) -> u64 {
     rq_bad = 0;
     let nb = rq_hex(a, n, bufaddr(rq_qb), 32);
     if nb == 4294967295 || rq_hex_digits == 0 {
@@ -520,7 +529,7 @@ fn rq_qty(a: u64, n: u64) -> u64 {
     }
     let v = 0;
     let i = 0;
-    while i < nb fuel 32 {
+    while i < nb && i < 32 fuel 32 {
         if nb - i > 8 && rq_qb[i] != 0 {
             rq_bad = 1;
             return 0;
@@ -532,17 +541,20 @@ fn rq_qty(a: u64, n: u64) -> u64 {
 }
 
 // A quantity "0x.." as a 32-byte big-endian word at dst; 1 when malformed.
-fn rq_word(a: u64, n: u64, dst: u64) -> u64 {
+@span(a, n, dst, 32) @pre(n <= 268435456) fn rq_word(a: u64, n: u64, dst: u64) -> u64 {
     let nb = rq_hex(a, n, bufaddr(rq_qb), 32);
     if nb == 4294967295 || rq_hex_digits == 0 || rq_hex_digits > 64 {
         return 1;
+    }
+    if nb > 32 {
+        return 1; // never: rq_hex returns at most its max
     }
     let i = 0;
     while i < 32 fuel 32 {
         store8(dst + i, 0);
         i = i + 1;
     }
-    mem_copy(dst + 32 - nb, bufaddr(rq_qb), nb);
+    mem_copy(dst + (32 - nb), bufaddr(rq_qb), nb);
     return 0;
 }
 

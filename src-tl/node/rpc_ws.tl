@@ -92,12 +92,12 @@ fn rw_init() -> u64 {
     if rw_buf != 0 {
         return 0;
     }
-    rw_buf = mmap(RW_N * RW_IN);
-    rw_asm = mmap(RW_N * RW_IN);
-    rw_id = mmap(RW_SUBS * 16);
-    rw_json = mmap(RW_SUBS * RW_JCAP);
-    rw_nb = mmap(RW_NB);
-    rw_hd = arena_alloc(512);
+    rw_buf = nd_mmap(RW_N * RW_IN);
+    rw_asm = nd_mmap(RW_N * RW_IN);
+    rw_id = nd_mmap(RW_SUBS * 16);
+    rw_json = nd_mmap(RW_SUBS * RW_JCAP);
+    rw_nb = nd_mmap(RW_NB);
+    rw_hd = nd_alloc(512);
     return 0;
 }
 
