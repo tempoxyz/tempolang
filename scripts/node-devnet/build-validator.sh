@@ -6,7 +6,9 @@
 # propose.tl's hooks are linked from staged copies renamed vt_node_* (the
 # glue's node_* wrap them with the fetching, broadcasting and printing the
 # validator needs). node/fin.tl, node/follow.tl and node/snap.tl give the
-# glue's node_stop the follower's snapshot format and network identities.
+# glue's node_stop the follower's snapshot format and network identities;
+# node/vpx.tl and node/avf.tl its verification on persistent TL_PAR workers
+# and in a forked child.
 # usage: scripts/node-devnet/build-validator.sh <tlc build0 reading stdin, e.g. seed/tlc> <out bin>   (from the repository root)
 # env: as src-tl/node/sources.sh (CRYPTO_DIR, STORE_DIR, EXEC_DIR, ...)
 set -eu
@@ -53,7 +55,7 @@ REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; 
 NC='s|^[[:space:]]*//.*$||'
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC; $REN" "$x"; printf '\n\034'; done
-  for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl $S/node/vpx.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
+  for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl $S/node/vpx.tl $S/node/avf.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
   sed "$NC; $REN" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 # comment-only lines go blank (line numbers kept) to stay under MAX_SRC

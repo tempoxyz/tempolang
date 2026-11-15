@@ -57,6 +57,13 @@
 #     1200), the workers forked once and handed every block with
 #     transactions; TL_VPX_CANARY=1 (the workers skip the overlay mirror)
 #     must break the chain.
+#  8. asynchronous verification (node/avf.tl): the same catch-up with
+#     TL_AVF_CU=1 TL_AVF_MIN=1 verifies each of the 515 blocks with
+#     transactions in a forked child first (with TL_PAR=2 on the persistent
+#     workers, and sequentially), the validator sealing its overlay from
+#     the child's write set and committing it: caught up to 1200, every
+#     child's verdict taken (avf took=515, lost=0); TL_AVF_CANARY=1 (the
+#     write set left out) must break the chain.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -169,6 +176,17 @@ for c in 2:0 3:0 2:1; do
   if [ "$cn" = 0 ]; then
     grep -q "^node: caught up to 1200 $H\$" "$OUT/vo" && [ "${vp%%/*}" = 1 ] && [ "$(echo "$vp" | cut -d/ -f2)" -gt 300 ] && [ "$(sum par_rep "$OUT/vo")" -gt 0 ] || { echo "validator par$p: FAIL"; fail=1; }
   elif grep -q "^node: caught up to 1200 " "$OUT/vo"; then echo "validator mirror canary: NOT caught"; fail=1; else echo "validator mirror canary: caught"; fi
+done
+# 8: asynchronous verification (node/avf.tl): each block with transactions
+# verified in a forked child, its overlay sealed from the child's write set
+for c in 2:0 0:0 2:1; do
+  p=${c%:*}; cn=${c#*:}; PORT=$((PORT + 1))
+  TL_PAR=$p TL_PAR_MIN=1 TL_AVF_CU=1 TL_AVF_MIN=1 TL_AVF_CANARY=$cn "$OUT/val" $PORT 1111111111111111111111111111111111111111111111111111111111111111 - "$OUT/genesis.json" 0 < "$OUT/vmix.txt" > "$OUT/vo" 2> /dev/null || true
+  av=$(grep -o 'avf forks/took/bad/lost/busy/settle/wake/max_ms [0-9/]*' "$OUT/vo" | cut -d' ' -f3)
+  echo "validator avf par$p canary=$cn: $(grep '^node: caught up\|^node: catch-up failed' "$OUT/vo" | tr '\n' ' ')avf=$av"
+  if [ "$cn" = 0 ]; then
+    grep -q "^node: caught up to 1200 $H\$" "$OUT/vo" && [ "$(echo "$av" | cut -d/ -f2)" = 515 ] && [ "$(echo "$av" | cut -d/ -f4)" = 0 ] || { echo "validator avf par$p: FAIL"; fail=1; }
+  elif grep -q "^node: caught up to 1200 " "$OUT/vo"; then echo "validator avf canary: NOT caught"; fail=1; else echo "validator avf canary: caught"; fi
 done
 [ $fail = 0 ] && echo "par: ok"
 exit $fail

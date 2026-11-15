@@ -420,6 +420,24 @@ fn vg_puts(s: u64) -> u64 {
         na_eput('/');
         na_enum(imp_px_run);
     }
+    if avf_m != 0 {
+        na_eputs(bufaddr(vg_m_avf));
+        na_enum(avf_n_fork);
+        na_eput('/');
+        na_enum(avf_n_took);
+        na_eput('/');
+        na_enum(avf_n_bad);
+        na_eput('/');
+        na_enum(avf_n_lost);
+        na_eput('/');
+        na_enum(avf_n_busy);
+        na_eput('/');
+        na_enum(avf_n_settle);
+        na_eput('/');
+        na_enum(vg_n_avf_wake);
+        na_eput('/');
+        na_enum(avf_ms_max);
+    }
     na_eput(10);
     na_eflush();
     return 0;
@@ -763,6 +781,32 @@ fn vg_vpx_put() -> u64 {
     put_num(vpx_r_bad);
     return 0;
 }
+// node/avf.tl's counts
+var vg_m_avf: [u8; 64] = " avf forks/took/bad/lost/busy/settle/wake/max_ms ";
+var vg_ver_async: u64;             // node_verify answers pending while a child verifies
+var vg_n_avf_wake: u64;            // node_idle asked the voter again at a child's end
+fn vg_avf_put() -> u64 {
+    if avf_m == 0 {
+        return 0;
+    }
+    vg_puts(bufaddr(vg_m_avf));
+    put_num(avf_n_fork);
+    put(47);
+    put_num(avf_n_took);
+    put(47);
+    put_num(avf_n_bad);
+    put(47);
+    put_num(avf_n_lost);
+    put(47);
+    put_num(avf_n_busy);
+    put(47);
+    put_num(avf_n_settle);
+    put(47);
+    put_num(vg_n_avf_wake);
+    put(47);
+    put_num(avf_ms_max);
+    return 0;
+}
 // "U 2" also fills the mempool before the catch-up's first block: the
 // whole source (an "M" line before the blocks) is read, the recovery
 // workers recover its senders and the entries are classified for the next
@@ -938,6 +982,7 @@ fn node_start(gen: u64) -> u64 {
                 imp_init(chain);
                 vt_init();
                 vpx_init();
+                avf_init();
                 nfin_chain = chain;
                 inited = 1;
             }
@@ -955,6 +1000,7 @@ fn node_start(gen: u64) -> u64 {
                 imp_init(chain);
                 vt_init();
                 vpx_init();
+                avf_init();
                 nfin_chain = chain;
                 inited = 1;
             }
@@ -984,6 +1030,7 @@ fn node_start(gen: u64) -> u64 {
                     vg_vx_prewarm();
                 }
                 vt_node_block(bh, raw, n);
+                avf_catchup(bh);
                 vg_commit(bh, 0, num, 0, 0);
                 if mem_eq(vt_tip, bh, 32) == 0 {
                     vg_puts(bufaddr(vg_m_node));
@@ -1034,6 +1081,7 @@ fn node_start(gen: u64) -> u64 {
         vg_puts(bufaddr(vg_m_vxr));
         put_num(vt_n_rwhint);
         vg_vpx_put();
+        vg_avf_put();
         imp_px_summary();
         put(10);
     }
@@ -1063,6 +1111,9 @@ fn node_start(gen: u64) -> u64 {
     }
     flush();
     vg_inrun = 1;
+    if avf_m != 0 {
+        avf_on = 1;                  // the run's proposals verify in children (node/avf.tl)
+    }
     return 0;
 }
 
@@ -1934,6 +1985,14 @@ fn node_dw_tx(p: u64, n: u64) -> u64 {
 // --- hooks ------------------------------------------------------------------------
 
 fn node_idle(now: u64) -> u64 {
+    // a child's verdict in (node/avf.tl): the voter asks for it again now,
+    // and casts its vote, rather than at its next 50 ms tick
+    if avf_ready() == 1 {
+        vg_n_avf_wake = vg_n_avf_wake + 1;
+        sx_on_timeout(now);
+        vd_flush();
+        vd_seed_drain(now);
+    }
     if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t + VG_IDLE_MS {
         vg_idle_t = now;
         mp_poll(now);
@@ -1960,6 +2019,9 @@ fn node_idle(now: u64) -> u64 {
     }
     if vg_gbn > 2 && vg_in_hot == 0 {
         return 1;
+    }
+    if avf_busy() == 1 && vg_in_hot == 0 {
+        return 1;                    // the child's verdict is looked for every ms
     }
     return vg_in_hot;
 }
@@ -2097,7 +2159,16 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     }
     vpx_want(digest, 0);
     let vx0 = vt_vx_n;
-    let r = vt_node_verify(parent, digest);
+    // a child verifies it while the validator goes on (node/avf.tl)
+    let r = avf_verify(parent, digest);
+    if r == 2 {
+        vg_ver_async = vg_ver_async + 1;
+        vt_ctx_on = 0;
+        return 2;
+    }
+    if r == 3 {
+        r = vt_node_verify(parent, digest);
+    }
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
     }
@@ -2153,6 +2224,10 @@ fn node_certify(digest: u64) -> u64 {
         if node_verify(bufaddr(vg_cpar), digest) == 0 {
             return 0;
         }
+    }
+    // a child still verifying it (node/avf.tl): asked again when it is done
+    if vt_st[s] == VT_HAVE && avf_has(digest) == 1 {
+        return 2;
     }
     let r = vt_node_certify(digest);
     if r == 2 {
@@ -2231,6 +2306,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
+    avf_settle(parent);              // a child verifying the parent (node/avf.tl)
     let qu = imp_now_us();
     let ocu = 0;
     vt_extra_n = 0;
@@ -2722,6 +2798,7 @@ fn vg_store_replay() -> u64 {
 var vg_n_cert_unk: u64;
 
 fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    avf_settle(digest);              // a child verifying it or an ancestor (node/avf.tl)
     let n = 0;
     let s = vt_find(digest);
     if s != VT_NONE {
