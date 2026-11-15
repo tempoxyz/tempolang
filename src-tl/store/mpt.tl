@@ -83,7 +83,7 @@ const MPT_DATA = 134217728;
 const MPT_SCRATCH = 134217728;
 
 var mpt_ready: u64;
-var mpt_n: u64;
+@capacity(MPT_CAP, fatal) var mpt_n: u64;
 var mpt_key: u64;
 var mpt_klen: u64;
 var mpt_val: u64;
@@ -131,6 +131,9 @@ fn mpt_mark() -> u64 {
 }
 
 fn mpt_truncate(m: u64) -> u64 {
+    if m > MPT_CAP {
+        exit(70);
+    }
     mpt_dp = load64(mpt_dmark + 8 * m);
     mpt_n = m;
     return 0;

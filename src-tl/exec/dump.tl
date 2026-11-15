@@ -52,7 +52,7 @@ const DP_SORT = 1048576;
 
 var dp_ts: [u64; DP_MAXTOK];
 var dp_tl: [u64; DP_MAXTOK];
-var dp_nt: u64;
+@capacity(DP_MAXTOK, drop) var dp_nt: u64;
 var dp_blen: u64;
 @range(140737488355328) var dp_env: u64;          // ENV_N words
 var dp_lastj: u64;

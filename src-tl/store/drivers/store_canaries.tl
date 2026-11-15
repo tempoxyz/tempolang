@@ -346,7 +346,7 @@ const SC_VMAX = 48;
 var sc_keys: u64;     // SC_MAXK x 32
 var sc_vals: u64;     // SC_MAXK x SC_VMAX
 var sc_vlen: u64;     // SC_MAXK words, 0 = deleted
-var sc_nk: u64;
+@capacity(SC_MAXK, drop) var sc_nk: u64;
 
 fn sc_below(n: u64) -> u64 {
     return kvr_below(sc_rng, n);

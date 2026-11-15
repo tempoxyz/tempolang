@@ -58,6 +58,7 @@ document until it has them.
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | [7da4e90](https://github.com/tempoxyz/tempolang/commit/7da4e90) | Hand: tests/node/par/run.sh |
 | Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
+| Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 190 `@capacity` counters in 93 files under src-tl (73 fatal, 94 drop, 7 full, 2 evict, 14 trusted); 7 unchecked stores found and fixed; 1 unsound proof found by the soundness fuzzer's capacity draw and fixed (0 failures in 20,000 programs after); validator build: 12 dispatchers, 100 roots, 11 bound | [#296](https://github.com/tempoxyz/tempolang/pull/296) | (next docs change) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
 | Committer serial floor (block 749, 4,096 transfers; sharded commit, fast-commit index, bulk write-apply, 64-bit delta window, prebuilt receipts) | par_ser_us 10.2-13.2 -> 6.0-6.9 us per transaction (thread CPU, medians of 5, TL_PAR=2 TL_PAR_SHARD=3 TL_PAR_TIME=3); blk lines identical, canaries caught | [#320](https://github.com/tempoxyz/tempolang/pull/320) | [08aa50c87e](https://github.com/tempoxyz/tempolang/commit/08aa50c87e48be5cf9478a329d887b6d689a6d90) | Hand: tests/node/par/run.sh and block 749 as in "In-block parallel execution" |
 | w_from_be loads 20- and 16-byte words (hd_ent, hd_warm); dense-range stage split (TL_STAGES=1) | dev chain 750 blocks, 39,110 txs: 31.11G -> 27.89G user instructions (-10.3%), txs 4.6-5.7 s -> 3.7-4.3 s; serial split senders 40%, txs 44%, state root 7%, commit 2-3%, snapshots/decode/roots ~1% each; outputs and snapshot byte-identical | [#331](https://github.com/tempoxyz/tempolang/pull/331) | 938b1d4d0a | Hand: follower on the evm2 dev chain capture (Y file, P 100), perf stat -e instructions:u, interleaved runs |
 | Catch-up model check over the real resolver code | 2,048 gap x failing-finalization cases, 0 stalls; with the stall fix reverted 992 of 2,048 stall | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
@@ -286,6 +287,38 @@ allocation), so a program without them compiles as before:
 - `@trusted("reason")`: audited primitives (`src-tl/lib/mem.tl`'s typed
   arena accessors) that `@total` and checked code may call; the reason is
   required (bare `@trusted` is error 60).
+- `@capacity(N, policy)` on a global u64 (`src-tl/tl0c/capck.tl`): the fill
+  counter of a fixed-capacity buffer carries its bound. The prover tracks it
+  like a local in every function (in [0, N] on entry and after a call to a
+  function that may store it, from per-function write summaries), so every
+  store must be proven to keep it at most N (73): an insert needs the room
+  check the code already writes (`if n == CAP { ... }` that exits or
+  returns, or `if n < CAP { ... }`; a call to a function that never returns
+  leaves like a return). Each increment's function must carry out the
+  declared policy for a full buffer (74): `full`, it is `@must`, so the
+  caller has to handle the full answer (64); `fatal`, it calls exit or a
+  function that never returns (one whose body exits, or traps by dividing
+  by a divisor that is always 0, as spf's `rt_fatal` does); `drop`, the insert is shed on purpose;
+  `trusted`, stores are not proven (counted; two: tl0c's block marks
+  restored from saved copies and the safety checker's own violation count).
+  `evict`, a ring: the function also drops the oldest record (stores
+  `n = n - ...`), so 73 proves the slot it writes is dead rather than a live
+  record it would overwrite (the RPC block ring's FIFO). A counter's
+  interval is joined across an if's branches. Every global u64 that a
+  function increments by a literal and compares with a bare const but that
+  has no `@capacity` is error 76, in build0 and check0: every program
+  declares its fill counters.
+- `@roots` on a dispatcher (an RPC method switch, a block pipeline driver):
+  every function it calls directly is a root, found from the call graph, and
+  a root must carry `@bound` or be `@roots` itself (a nested dispatcher),
+  else 78. A handler or stage added to a dispatcher therefore needs a bound
+  or the build stops; nobody has to remember to mark it. `@roots(report)`
+  lists the missing bounds in `tlc check0` (78, and a line `roots
+  dispatchers D roots R bound B nested N unbound U finite F`) without
+  stopping build0. Bounds are written in the program's real limits
+  (`@bound(TX_COST * MAX_TXS)`, each loop on the path fuelled by such a
+  const), so a loop over the block nested in the transaction loop costs
+  MAX_TXS^2 and is 62; a giant fuel on the path blows the bound the same way.
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
 3,183 of 18,050 (17.6%) of function lines are checked and 711 are `@trusted`:
@@ -315,6 +348,57 @@ checked form ran 30% slower on 256-bit DIV). What still traps at run time
 is the interpreter (evm.tl, raw `cf_stk` stack access), json/rlp/keccak
 callees and the `rt_mmap`'d trace tables. `sx_sfind` and `sto_get`/`sto_set`
 stay unchecked: in the SPF build they recurse through `state_sload`.
+
+Capacity counters (`@capacity`) are declared and proven in tlc itself (45
+counters: every parser, prover, checker, assembler and tl0c table, with
+their limit errors as the fatal policy), rt.tl's output buffer and
+tl-store's journal, dirty lists and new-code list: 51 counters, 53
+increments and every other store to them checked at compile time (24
+fatal, 25 drop, 2 trusted). Proving tlc's tables found one unchecked
+insert: tl0c bumped its loop depth for a while's condition before the
+MAX_LOOPS check (now checked first). Each past bug has a regression in
+tests/safety (the buggy shape refused with its error, the fix accepted):
+
+| bug | fixed at runtime by | compile-time rule | regression |
+|-----|---------------------|-------------------|------------|
+| journal cap exit(82) killed every tl validator at 400 tx/s | #214 (caps raised) | 74: a full journal's insert must be `@must` (shed the tx), not halt | reject/ok_cap_journal |
+| trace code table silently stopped once full | #230 | 76: an undeclared fill counter is listed; 74: a full table's insert must report it | reject_cap_silent, reject_cap_full_silent, ok_cap_silent |
+| tlc's fixed tables overflowing or failing with the wrong exit | #175, #184, #194 | 73: an insert without a proven room check | reject/ok_cap_limit |
+| the RPC block ring wrapped over records it still indexed | #226 | 73/74 on an `evict` ring: an insert into a full ring that did not drop its oldest record writes a live slot | reject_ring_overwrite, ok_ring_evict |
+| tl0c loop depth bumped before its MAX_LOOPS check | (found by 73) | 73 | reject/ok_cap_unchecked |
+| tp_write_back rewrote every cached account after every tx (journal quadratic in txs) | #214 | 62 on the pipeline's execution root, `@bound(TX_COST * MAX_TXS)` | reject/ok_bound_write_back |
+| struct logger rescanned every earlier step at each SLOAD/SSTORE (O(steps^2)) | #183 | 62 on the RPC method root, `@bound(STEP_COST * MAX_STEPS)` | reject/ok_bound_struct_log |
+| every block re-decoded and re-hashed ~26 KB of Zone runtime hex | #202 | 62 on the fork-marker stage, `@bound(MARKER_COST)`; the decode moves to `@init` | reject/ok_bound_fork_runtime |
+| an entry point added without a bound | (the class above) | 78 | reject_roots_unbound, ok_roots, ok_roots_report |
+
+Every program declares its fill counters: 190 `@capacity` counters in 93
+files under src-tl (73 fatal, 94 drop, 7 full, 2 evict, 14 trusted: byte
+cursors moved by variable lengths, whose room checks relate two variables
+the interval prover does not track, and the JIT code cursors), and 76 stops
+build0. Annotating them found seven unchecked stores, now checked: a log
+table in the transaction handler written past its capacity, the JSON
+reader's pop with an unchecked base, the trie's truncate to an unchecked
+mark, a test generator's take, the trie generator's address table and the
+mutation fuzzer's pool and edit lists; and one silent drop on a state
+path, now an error: a key authorization's scopes past the decoder's
+tables were truncated (zpc_keychain), and now fail the transaction as the
+loaded-scopes path does. A counter fact does not outlive a call later in
+the same condition: in `if n != N && take(v) == v` the checker kept
+n != N across take(), which may fill the buffer (found by the capacity
+draw of fuzz_tlc sound; tests/safety/reject_cap_call_cond.tl).
+Not covered yet: the mempool ring's nonce chains (a policy says a ring
+evicts, not that what it evicts is dead); counters bounded by a runtime
+size (rs_cap, tc_code_cap) rather than a const. The node's dispatchers
+are `@roots(report)`: rpc_dispatch and its seven nested method switches,
+voter.tl vt_apply (verify and import), propose.tl pr_build (build),
+import.tl imp_execute1 (a block's stages) and handler.tl exec_tx (a
+transaction's). In the validator build check0 counts 12 dispatchers, 100
+roots: 11 bound (import.tl's constant-time stages, `IMP_STEP_COST`), 8
+nested, 81 not yet (31 with a finite cost, held up by generic helpers whose
+fuel is the largest input any caller passes, such as mem_eq's 67108864: a
+cost is per function, not per call; 50 unbounded because they reach the
+build's recursive functions: the EVM's frames, the RLP codec, the trie and
+the JSON reader).
 
 #### Units and sealed types
 

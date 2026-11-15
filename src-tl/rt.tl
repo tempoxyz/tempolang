@@ -10,7 +10,7 @@ const STEPS = 4194304;
 var src: [u8; MAX_SRC];
 var len: u64;
 var out: [u8; OUT_CAP];
-var n_out: u64;
+@capacity(OUT_CAP, drop) var n_out: u64;
 
 // Whether a raw read or write result r on fd should be retried: EINTR
 // (-4), or EAGAIN (-11) from a descriptor some other process made

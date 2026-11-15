@@ -64,7 +64,7 @@ const TD_XS = 640;
 
 var td_ready: u64;
 var td_items: u64;
-var td_ni: u64;
+@capacity(TD_ICAP, fatal) var td_ni: u64;
 var td_scr: u64;
 var td_sp: u64;
 var td_path: u64;

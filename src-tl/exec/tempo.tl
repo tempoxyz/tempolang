@@ -773,7 +773,7 @@ fn tp_root_key_gas(i: u64, caller: u64, charged: u64) -> u64 {
 // the journal's warm set; unarmed, tp_aa_access_gas reads sx_warm.
 const TP_PW_MAX = 8194;          // caller, first target, access list (TZ_MAXAL)
 @range(140737488355328) var tp_pw: u64;                  // TP_PW_MAX words
-var tp_pw_n: u64;
+@capacity(TP_PW_MAX, drop) var tp_pw_n: u64;
 var tp_pw_on: u64;
 
 fn tp_pw_reset() -> u64 {
@@ -957,7 +957,7 @@ var px_famt: u64;         // a fee window amount was 2^192 or more
 var px_ser: u64;          // this tx's serial for px_ef
 var px_ef: u64;           // per storage entry: px_ser << 3 | 1 touched in a fee or delta window | 2 outside | 4 in a delta window
 var px_dt: u64;           // delta-window slots (px_drow), then two scratch words
-var px_nd: u64;
+@capacity(PX_DMAX, drop) var px_nd: u64;   // full: no gains replayed in the tx (px_famt)
 
 fn px_room(n: u64) -> u64 {
     if px_pos + n > px_cap {
@@ -1339,7 +1339,7 @@ const PX_WSN = 131072;        // entries (a power of 2), 8 bytes each
 const PX_WSMAX = 98304;       // 3/4: then every key counts as written
 var px_ws: u64;               // the table (0: empty)
 var px_wsl: u64;              // used entries' indices, to clear them
-var px_wsu: u64;
+@capacity(PX_WSMAX, drop) var px_wsu: u64;
 var px_wson: u64;             // 1: the committer notes its node writes
 
 fn px_wh(a20: u64, k32: u64, tag: u64) -> u64 {
@@ -1703,13 +1703,13 @@ fn tp_wb_lists() -> u64 {
     }
     let n = 0;
     let q = 0;
-    while q < sx_dln fuel 65536 {
+    while q < sx_dln fuel SX_MAXA {
         store64(tp_wl + 8 * n, load64(sx_dla + 8 * q));
         n = n + 1;
         q = q + 1;
     }
     q = 0;
-    while q < sx_nln fuel 65536 {
+    while q < sx_nln fuel SX_MAXA {
         store64(tp_wl + 8 * n, load64(sx_nl + 8 * q));
         n = n + 1;
         q = q + 1;
@@ -1727,7 +1727,7 @@ fn tp_wb_lists() -> u64 {
     }
     tp_wln = m;
     q = 0;
-    while q < sx_dlen fuel 524288 {
+    while q < sx_dlen fuel SX_MAXS {
         store64(tp_el + 8 * q, load64(sx_dle + 8 * q));
         q = q + 1;
     }
@@ -1751,7 +1751,7 @@ fn tp_write_back() -> u64 {
     }
     let q = 0;
     let i = 0;
-    while q < na fuel 65536 {
+    while q < na fuel SX_MAXA {
         i = q;
         if lists == 1 {
             i = load64(tp_wl + 8 * q);
@@ -1772,7 +1772,7 @@ fn tp_write_back() -> u64 {
         tp_wbb = arena_alloc(32 * 65536);
     }
     q = 0;
-    while q < na fuel 65536 {
+    while q < na fuel SX_MAXA {
         i = q;
         if lists == 1 {
             i = load64(tp_wl + 8 * q);
@@ -1815,7 +1815,7 @@ fn tp_write_back() -> u64 {
     // first); a write the journal undid back to the node's value is not
     // written again.
     q = 0;
-    while q < na fuel 65536 {
+    while q < na fuel SX_MAXA {
         i = q;
         if lists == 1 {
             i = load64(tp_wl + 8 * q);
@@ -1843,7 +1843,7 @@ fn tp_write_back() -> u64 {
         nsto = ne;
     }
     q = 0;
-    while q < nsto fuel 524288 {
+    while q < nsto fuel SX_MAXS {
         let e = q;
         if lists == 1 {
             e = load64(tp_el + 8 * q);

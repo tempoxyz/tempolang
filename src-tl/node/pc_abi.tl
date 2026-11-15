@@ -128,7 +128,7 @@ var pa_err: u64;          // descriptor table errors (bad text, duplicate select
 var pa_nsel: u64;         // selectors filed
 var pa_ndesc: u64;        // type nodes
 var pa_code: [u8; 4096];  // type trees, preorder (position 0 unused: desc 0 = none)
-var pa_nc: u64;
+@capacity(PA_NCODE, drop) var pa_nc: u64;
 var pa_dyn: [u8; 4096];   // per node: Token::DYNAMIC
 var pa_minw: [u64; 4096]; // Token::MINIMUM_WORDS
 var pa_hw: [u64; 4096];   // tuple / fixed array: the head words its decode_sequence sets
