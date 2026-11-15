@@ -44,7 +44,7 @@ mutant() {  # mutant NAME K FROM TO: FROM's K-th occurrence (one line each) beco
 mutant dup_gas 1 'cf_gas = cf_gas - (t2 & EV_M32);' ''
 mutant push_gas 2 'cf_gas = cf_gas - (t2 & EV_M32);' ''
 mutant mark_as_dest 1 'if load8(cf_jd + x) != 1 {' 'if load8(cf_jd + x) == 0 {'
-mutant fused_dest 1 'if d < n && load8(jd + d) == 1 {' 'if d < n {'
+mutant fused_dest 1 'if d < n && ev_ld8(jd, n, d) == 1 {' 'if d < n {'
 mutant fused_landing_gas 1 'cf_gas = cf_gas - gj;' ''
 mutant jump_landing_gas 2 'cf_gas = cf_gas - gj;' ''
 mutant push_bound 1 's2 <= (t2 >> 40)' '1 == 1'
@@ -64,7 +64,7 @@ mutant fused_jump_next_gas 6 'cf_gas = cf_gas - (tn & EV_M32);' ''
 mutant jumpdest_next_bound 1 'sp >= ((tn >> 32) & 255)' '1 == 1'
 mutant jumpi_next_bound 2 'sp >= ((tn >> 32) & 255)' '1 == 1'
 mutant fused_jumpi_next_bound 5 'sp >= ((tn >> 32) & 255)' '1 == 1'
-mutant jump_next_sp 1 'sp = cf_sp;' 'sp = cf_sp + 1;'
+mutant jump_next_sp 2 ' sp = cf_sp;' ' sp = cf_sp + 1;'   # the first landing's sp (K 1 is the step's own)
 mutant shl_fold_gas 1 'cf_gas = cf_gas - gf;' ''
 mutant shl_fold_carry 1 'a >> (64 - k)' 'a >> (63 - k)'
 exit $fail

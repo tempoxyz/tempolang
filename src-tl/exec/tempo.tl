@@ -338,15 +338,7 @@ fn tp_op_millis() -> u64 {
     if ovf != 0 {
         w_store4(d, TP_MAX, TP_MAX, TP_MAX, TP_MAX);
     }
-    return tp_ev_pushw(d) + EV_CONT;
-}
-
-// evm.tl is not checked yet: its helpers this file calls, as forwarders.
-@trusted("forwarder: evm.tl's ev_pushw, not checked yet") fn tp_ev_pushw(w: u64) -> u64 {
-    return ev_pushw(w);
-}
-@trusted("forwarder: evm.tl's ev_alloc_nz, not checked yet") fn tp_ev_alloc_nz(n: u64) -> u64 {
-    return ev_alloc_nz(n);
+    return ev_pushw(d) + EV_CONT;
 }
 
 // ---- TIP-1060 storage credits (T7+) --------------------------------------
@@ -770,7 +762,7 @@ fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     }
     ev_r_gas = gas - if_pc_gas;
     ev_r_len = if_pc_out_len;
-    ev_r_out = tp_ev_alloc_nz(if_pc_out_len);
+    ev_r_out = ev_alloc_nz(if_pc_out_len);
     ev_move(ev_r_out, if_pc_out, if_pc_out_len);
     if if_pc_success == 1 {
         return EV_OK;
