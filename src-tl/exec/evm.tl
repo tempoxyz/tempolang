@@ -1435,7 +1435,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                 } else {
                     vc = w_slt(b, a);
                 }
-                if q < cl && load8(jd + q) == 168 && ev_fcj(code, q, vc, wsub(sp, 1)) == 1 {
+                if q < cl && load8(jd + q) == 168 && ev_fcj(cb, cl, jd, q, vc, wsub(sp, 1)) == 1 {
                     continue;
                 }
                 store64(b, vc);
@@ -1448,7 +1448,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
             }
             if op == 0x15 {
                 let vz = (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
-                if q < cl && load8(jd + q) == 168 && ev_fcj(code, q, vz, sp) == 1 {
+                if q < cl && load8(jd + q) == 168 && ev_fcj(cb, cl, jd, q, vz, sp) == 1 {
                     continue;
                 }
                 store64(a, vz);
@@ -1470,7 +1470,7 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
                         vl = (load64(a) | load64(b) | load64(a + 8) | load64(b + 8)
                             | load64(a + 16) | load64(b + 16) | load64(a + 24) | load64(b + 24)) != 0;
                     }
-                    if ev_fcj(code, q, vl, wsub(sp, 1)) == 1 {
+                    if ev_fcj(cb, cl, jd, q, vl, wsub(sp, 1)) == 1 {
                         continue;
                     }
                 }
@@ -1515,34 +1515,37 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
 // ops' static gas is taken only when there is enough for both, and the
 // JUMPDEST landed on as in the PUSH + JUMPI pair; otherwise returns 0 and
 // the comparison stores v and the PUSH runs as its own step.
-@trusted("ev_run's fused compare + PUSH + JUMPI: raw code and JUMPDEST-map bytes at q inside the padded code copy, sp checked by ev_run") fn ev_fcj(code: u64, q: u64, v: u64, sp: u64) -> u64 {
-    if load8(cf_jd + q) != 168 || ev_trace != 0 {
+@span(cb, cl, jd, cl) fn ev_fcj(cb: u64, cl: u64, jd: u64, q: u64, v: u64, sp: u64) -> u64 {
+    if q >= cl || q + 24 > cl {
+        return 0;                    // never: q is the op after a comparison in the code
+    }
+    if load8(jd + q) != 168 || ev_trace != 0 {
         return 0;
     }
-    let o1 = load8(code + q);
+    let o1 = load8(cb + 8 + q);
     if o1 < 0x5f || o1 > 0x63 {
         return 0;                    // a DUP or SWAP before the JUMPI
     }
     let g = (ev_tab[o1] & EV_M32) + (ev_tab[0x57] & EV_M32);
-    if cf_gas < g || sp > (ev_tab[o1] >> 40) {
+    let gas = cf_gas;
+    if gas < g || sp > (ev_tab[o1] >> 40) {
         return 0;
     }
-    cf_gas = cf_gas - g;
+    cf_gas = gas - g;
     let n = o1 - 0x5f;
-    cf_sp = sp - 1;
+    cf_sp = wsub(sp, 1);
     if v == 0 {
         cf_pc = q + n + 2;
         return 1;
     }
     let x = 0;
-    let k = 0;
-    while k < n fuel 4 {
-        x = (x << 8) | load8(code + q + 1 + k);
-        k = k + 1;
+    if n > 0 {
+        x = w_bswap(load64(cb + 8 + q + 1)) >> (64 - 8 * n);   // the n immediate bytes, big-endian
     }
     let gj = ev_tab[0x5b] & EV_M32;
-    if cf_gas >= gj {
-        cf_gas = cf_gas - gj;        // the JUMPDEST landed on, as its own step would
+    let gas2 = cf_gas;
+    if gas2 >= gj {
+        cf_gas = gas2 - gj;          // the JUMPDEST landed on, as its own step would
         cf_pc = x + 1;
     } else {
         cf_pc = x;
