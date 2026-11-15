@@ -2064,6 +2064,49 @@ var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
 var imp_px_k5: [u8; 16] = "TL_PAR_BUILD=";
 
+// par_ahead.tl pax_owner: the word a TL_PARX transaction's owner is taken
+// from (s, its sender's first 8 bytes, but for a 0x76 transaction on a
+// 2D nonce: a lone TIP-20 transfer or mint's recipient, else s xor its
+// nonce key).
+fn imp_px_owner(t: u64, s: u64) -> u64 {
+    if TxType(po[t]) != TxType.Tempo {
+        return s;
+    }
+    let c = pv[t];
+    let nk = fld(c, T_NONCE_KEY);
+    let n = pl[nk];
+    if n == 0 || n > 32 {
+        return s;
+    }
+    let x = 0;
+    let ff = 1;
+    let i = 0;
+    while i < n fuel 32 {
+        let b = load8(po[nk] + i);
+        if b != 255 {
+            ff = 0;
+        }
+        x = x ^ (b << (8 * (i % 8)));
+        i = i + 1;
+    }
+    if ff == 1 && n == 32 {
+        return s;
+    }
+    let cs = fld(c, 4);
+    if pl[cs] == 1 {
+        let call = pv[cs];
+        let inp = fld(call, 2);
+        if imp_to_tip20(fld(call, 0)) == 1 && pl[inp] >= 68 {
+            let q = po[inp];
+            let sel = (load8(q) << 24) | (load8(q + 1) << 16) | (load8(q + 2) << 8) | load8(q + 3);
+            if sel == 0x40c10f19 || sel == 0xa9059cbb || sel == 0x95777d59 || sel == 0xe44f0b12 {
+                return load64(q + 16);
+            }
+        }
+    }
+    return s ^ x;
+}
+
 // The decimal value of environment entry key (klen bytes with its '=') in
 // e[0..n), or def.
 fn imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 {
