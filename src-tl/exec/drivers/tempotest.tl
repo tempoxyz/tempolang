@@ -529,7 +529,7 @@ fn tf_vectors() -> u64 {
 }
 
 fn main() -> u64 {
-    tt_exec_init();
+    exec_init();
     let c = wl(0, 0xc0de0000, 0, 0);
 
     // (1) 0x4f MILLIS_TIMESTAMP: instructions.rs:24 (gas 2, push
@@ -956,10 +956,6 @@ fn tt_swrite(se: u64, w: u64) -> u64 {
         return 0;
     }
     return sx_sto_write(se - 1, w);
-}
-
-@trusted("init.tl's exec_init, not checked yet: sets up the executor once") fn tt_exec_init() -> u64 {
-    return exec_init();
 }
 
 @trusted("tempo.tl's tp_init, not checked yet: sets up its tables once") fn tt_tp_init() -> u64 {

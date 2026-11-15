@@ -24,7 +24,6 @@
 // address sometimes (nonce, code, storage only, balance only); gas at the
 // intrinsic / EIP-7623 floor edge, the Osaka cap 2^24 and the block limit;
 // sometimes a wrong nonce or too little balance.
-var dg_arg: [u8; 64];
 var dg_s: u64;
 var dg_fork: [u8; 64];
 var dg_fl: u64;
@@ -65,11 +64,38 @@ var dg_cb: [u8; DG_CAPN];
 var dg_nc: u64;          // contracts in this case
 var dg_aun: [u64; 8];    // authority k: 0 absent, else 1 + nonce
 var dg_auc: [u64; 8];    // authority k has real (non-delegation) code
-var dg_kb: u64;          // keccak / signing scratch (arena)
-var dg_kd: u64;
-var dg_key: u64;
-var dg_sig: u64;
+var dg_kb: u64;          // keccak / signing scratch (arena, DG_KB bytes)
+var dg_kd: u64;          // 32 bytes
+var dg_key: u64;         // 32 bytes
+var dg_sig: u64;         // 72 bytes
 var dg_ca: [u8; 20];     // a computed CREATE address
+const DG_KB = 256;
+
+// Byte i of arena buffer b of cap bytes (0 past it), and a byte store that
+// sheds what falls outside it: span.tl's accessors behind the bound.
+fn dg_ld(b: u64, cap: u64, i: u64) -> u64 {
+    if i < cap {
+        return span_ld8(b, cap, i);
+    }
+    return 0;
+}
+
+fn dg_st(b: u64, cap: u64, i: u64, v: u64) -> u64 {
+    if i < cap && v <= 255 {
+        span_st8(b, cap, i, v);
+    }
+    return 0;
+}
+
+fn dg_kld(i: u64) -> u64 {
+    return dg_ld(dg_kb, DG_KB, i);
+}
+
+fn dg_kst(i: u64, v: u64) -> u64 {
+    return dg_st(dg_kb, DG_KB, i, v);
+}
+
+@trusted("secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig") fn dg_sign_hash(h: u64, k: u64, sig: u64) -> u64 { return sign_hash(h, k, sig); }
 
 @total fn dg_next() -> u64 {
     let x = dg_s;
@@ -80,8 +106,14 @@ var dg_ca: [u8; 20];     // a computed CREATE address
     return wmul(x, 0x2545F4914F6CDD1D) >> 11;
 }
 
+// A draw below n. Callers that index a table with one reduce it again
+// (% the table's entries), which changes nothing but shows the bound.
 fn dg_r(n: u64) -> u64 {
-    return dg_next() % n;
+    let x = dg_next();
+    if n == 0 {
+        return 0;
+    }
+    return x % n;
 }
 
 fn dg_byte(b: u64) -> u64 {
@@ -117,19 +149,21 @@ fn dg_pushv(v: u64) -> u64 {
         n = n + 1;
     }
     dg_byte(0x5f + n);
-    while n > 0 fuel 8 {
-        n = n - 1;
-        dg_byte((v >> (8 * n)) & 255);
+    let k = 0;
+    while k < n && k < 8 fuel 8 {
+        k = k + 1;
+        dg_byte((v >> (8 * (wsub(n, k) & 7))) & 255);
     }
-    return n + 2;
+    return 2;
 }
 
 // PUSH32 of edge word i (dg_hx).
 fn dg_push_hx(i: u64) -> u64 {
     dg_byte(0x7f);
+    let b = 64 * (i % DG_NHX);
     let k = 0;
     while k < 32 fuel 32 {
-        dg_byte(dp_hexv(dg_hx[64 * i + 2 * k]) * 16 + dp_hexv(dg_hx[64 * i + 2 * k + 1]));
+        dg_byte(dp_hexv(dg_hx[b + 2 * k]) * 16 + dp_hexv(dg_hx[b + 2 * k + 1]));
         k = k + 1;
     }
     return 33;
@@ -238,7 +272,7 @@ fn dg_push_memv(small: u64) -> u64 {
 // PUSH of an address argument (DG_AUTH + k: authority k as PUSH20).
 fn dg_push_addr(v: u64) -> u64 {
     if v >= DG_SYS {
-        let k = v - DG_SYS;
+        let k = (v - DG_SYS) % 6;
         dg_byte(0x73);
         let i = 0;
         while i < 20 fuel 20 {
@@ -248,7 +282,7 @@ fn dg_push_addr(v: u64) -> u64 {
         return 21;
     }
     if v >= DG_AUTH {
-        let k = v - DG_AUTH - 1;
+        let k = wsub(v, DG_AUTH + 1) % 4;
         dg_byte(0x73);
         let i = 0;
         while i < 20 fuel 20 {
@@ -408,9 +442,10 @@ fn dg_pc_frag() -> u64 {
         dg_mw_modlen(32);
         dg_mw_modlen(64);
         let w = dg_r(4);
-        while w > 0 fuel 4 {
-            dg_mw_edge(96 + 32 * (w - 1));
-            w = w - 1;
+        let k = 0;
+        while k < w && k < 4 fuel 4 {
+            k = k + 1;
+            dg_mw_edge(96 + 32 * (wsub(w, k) & 3));
         }
         n = 96 + dg_r(130);
     } else if a == 6 {
@@ -427,7 +462,7 @@ fn dg_pc_frag() -> u64 {
     } else if a == 8 {
         let p = dg_r(3);
         let w = 0;
-        while w < 6 * p fuel 12 {
+        while w < 6 * p && w < 12 fuel 12 {
             if dg_r(3) == 0 {
                 dg_mw_bn(32 * w);
             }
@@ -485,7 +520,7 @@ fn dg_pc_frag() -> u64 {
         if a == 0x0c || a == 0x0e || a == 0x0f {
             cnt = dg_r(3);
         }
-        n = unit * cnt;
+        n = wmul(unit, cnt);
         if dg_r(2) == 0 && n > 0 {
             let off = 32 * dg_r(n / 32);
             if dg_r(2) == 0 {
@@ -515,9 +550,10 @@ fn dg_pc_frag() -> u64 {
         n = 160;
     } else {
         let w = dg_r(4);
-        while w > 0 fuel 4 {
-            dg_mw_rand(32 * (w - 1));
-            w = w - 1;
+        let k = 0;
+        while k < w && k < 4 fuel 4 {
+            k = k + 1;
+            dg_mw_rand(32 * (wsub(w, k) & 3));
         }
         n = dg_r(100);
     }
@@ -526,7 +562,7 @@ fn dg_pc_frag() -> u64 {
     if le == 0 && n > 0 {
         n = n - 1;
     } else if le == 1 {
-        n = n + 1;
+        n = wadd(n, 1);
     } else if le == 2 {
         n = 0;
     }
@@ -632,7 +668,7 @@ fn dg_mem_frag(nc: u64) -> u64 {
 
 // A word op on edge operands, result into slot 0x58.. .
 fn dg_word_frag() -> u64 {
-    let o = dg_r(DG_NWOPS);
+    let o = dg_r(DG_NWOPS) % DG_NWOPS;
     let op = dp_hexv(dg_wops[2 * o]) * 16 + dp_hexv(dg_wops[2 * o + 1]);
     if op == 0x08 || op == 0x09 {
         dg_push_edge();
@@ -671,28 +707,28 @@ fn dg_depth_frag() -> u64 {
 // salt; results land in slots 0x70.. .
 fn dg_create_frag() -> u64 {
     let i = dg_r(DG_NIC);
+    // p: just past the '.' that opens initcode i, q: the '.' that ends it
     let p = 0;
     let c = 0;
-    while c < i fuel 256 {
-        p = p + 1;
-        while dg_ic[p] != '.' fuel 64 {
-            p = p + 1;
+    while p < 256 && c <= i fuel 256 {
+        if dg_ic[p] == '.' {
+            c = c + 1;
         }
-        c = c + 1;
+        p = p + 1;
     }
-    p = p + 1;
     let q = p;
-    while dg_ic[q] != '.' fuel 64 {
+    while q < 256 && dg_ic[q] != '.' fuel 256 {
         q = q + 1;
     }
-    let n = (q - p) / 2;
+    let n = wsub(q, p) / 2;
     // PUSH32 of the initcode left-aligned, MSTORE at 0
     if n > 0 {
         dg_byte(0x7f);
         let k = 0;
         while k < 32 fuel 32 {
-            if k < n {
-                dg_byte(dp_hexv(dg_ic[p + 2 * k]) * 16 + dp_hexv(dg_ic[p + 2 * k + 1]));
+            let x = p + 2 * k;
+            if k < n && x < 255 {
+                dg_byte(dp_hexv(dg_ic[x]) * 16 + dp_hexv(dg_ic[x + 1]));
             } else {
                 dg_byte(0);
             }
@@ -706,7 +742,7 @@ fn dg_create_frag() -> u64 {
     let reps = 1 + dg_r(2);
     let value = dg_r(4) / 3;
     let r = 0;
-    while r < reps fuel 2 {
+    while r < reps && r < 2 fuel 2 {
         if two == 1 {
             dg_pushv(salt);
         }
@@ -771,7 +807,7 @@ fn dg_tip20_frag(nc: u64) -> u64 {
     dg_push2(0x200);
     dg_byte(0x52);
     let j = 0;
-    while j < na fuel 3 {
+    while j < na && j < 3 fuel 3 {
         // amount: the second argument of transfer/approve/allowance-less
         // calls, the third of transferFrom; memo: the third of
         // transferWithMemo; everything else an address
@@ -817,7 +853,7 @@ fn dg_tip20_frag(nc: u64) -> u64 {
         dg_byte(0x52);
         j = j + 1;
     }
-    let n = 4 + 32 * na;
+    let n = 4 + 32 * (na % 4);
     let le = dg_r(12);
     if le == 0 {
         n = n - 1;
@@ -940,7 +976,7 @@ fn dg_frag(nc: u64) -> u64 {
         // LOGn
         let n = dg_r(3);
         let t = 0;
-        while t < n fuel 4 {
+        while t < n && t < 4 fuel 4 {
             dg_push1(dg_r(256));
             t = t + 1;
         }
@@ -989,7 +1025,7 @@ fn dg_frag(nc: u64) -> u64 {
         return 2;
     }
     if k < 19 {
-        let o = dg_r(DG_NOPS);
+        let o = dg_r(DG_NOPS) % DG_NOPS;
         dg_byte(dp_hexv(dg_ops[2 * o]) * 16 + dp_hexv(dg_ops[2 * o + 1]));
         return 1;
     }
@@ -1095,8 +1131,10 @@ fn dg_code(nc: u64, len: u64) -> u64 {
         put('x');
     }
     let n = 0;
-    while n < len fuel 4096 {
-        n = n + dg_frag(nc);
+    let it = 0;
+    while n < len && it < 4096 fuel 4096 {
+        it = it + 1;
+        n = wadd(n, dg_frag(nc));
     }
     // end by storing GAS and returning a little memory, so effects show up
     if dg_r(2) == 0 {
@@ -1118,9 +1156,10 @@ fn dg_hexnum(v: u64) -> u64 {
     put('0');
     put('x');
     let started = 0;
-    let k = 16;
-    while k > 0 fuel 16 {
-        k = k - 1;
+    let i = 0;
+    while i < 16 fuel 16 {
+        i = i + 1;
+        let k = 16 - i;
         let d = (v >> (k * 4)) & 15;
         if d != 0 || started || k == 0 {
             put_hex_digit(d);
@@ -1130,19 +1169,21 @@ fn dg_hexnum(v: u64) -> u64 {
     return 0;
 }
 
-// 20 address bytes of v (DG_AUTH + k: authority k) at buf.
-fn dg_addr20(v: u64, buf: u64) -> u64 {
+// 20 address bytes of v (DG_AUTH + k: authority k) at dg_kb + off.
+fn dg_addr20(v: u64, off: u64) -> u64 {
     let i = 0;
     while i < 20 fuel 20 {
+        let o = wadd(off, i);
         if v >= DG_SYS {
-            store8(buf + i, dp_hexv(dg_sys[40 * (v - DG_SYS) + 2 * i]) * 16 + dp_hexv(dg_sys[40 * (v - DG_SYS) + 2 * i + 1]));
+            let k = (v - DG_SYS) % 6;
+            dg_kst(o, dp_hexv(dg_sys[40 * k + 2 * i]) * 16 + dp_hexv(dg_sys[40 * k + 2 * i + 1]));
         } else if v >= DG_AUTH {
-            let k = v - DG_AUTH - 1;
-            store8(buf + i, dp_hexv(dg_au[40 * k + 2 * i]) * 16 + dp_hexv(dg_au[40 * k + 2 * i + 1]));
+            let k = wsub(v, DG_AUTH + 1) % 4;
+            dg_kst(o, dp_hexv(dg_au[40 * k + 2 * i]) * 16 + dp_hexv(dg_au[40 * k + 2 * i + 1]));
         } else if i < 12 {
-            store8(buf + i, 0);
+            dg_kst(o, 0);
         } else {
-            store8(buf + i, (v >> (8 * (19 - i))) & 255);
+            dg_kst(o, (v >> (8 * (19 - i))) & 255);
         }
         i = i + 1;
     }
@@ -1154,14 +1195,15 @@ fn dg_addr(v: u64) -> u64 {
     put('x');
     if v >= DG_SYS {
         let i = 0;
+        let k = (v - DG_SYS) % 6;
         while i < 40 fuel 40 {
-            put(dg_sys[40 * (v - DG_SYS) + i]);
+            put(dg_sys[40 * k + i]);
             i = i + 1;
         }
         return 0;
     }
     if v >= DG_AUTH {
-        let k = v - DG_AUTH - 1;
+        let k = wsub(v, DG_AUTH + 1) % 4;
         let i = 0;
         while i < 40 fuel 40 {
             put(dg_au[40 * k + i]);
@@ -1169,9 +1211,10 @@ fn dg_addr(v: u64) -> u64 {
         }
         return 0;
     }
-    let k = 40;
-    while k > 0 fuel 40 {
-        k = k - 1;
+    let i = 0;
+    while i < 40 fuel 40 {
+        i = i + 1;
+        let k = 40 - i;
         if k < 16 {
             put_hex_digit((v >> (k * 4)) & 15);
         } else {
@@ -1181,52 +1224,66 @@ fn dg_addr(v: u64) -> u64 {
     return 0;
 }
 
-fn dg_put_bytes(b: u64, n: u64) -> u64 {
+// Bytes off..off + n of arena buffer b (cap bytes) in hex.
+fn dg_put_bytes(b: u64, cap: u64, off: u64, n: u64) -> u64 {
     put('0');
     put('x');
     let i = 0;
-    while i < n fuel 65536 {
-        put_hex_digit(load8(b + i) >> 4);
-        put_hex_digit(load8(b + i) & 15);
+    while i < n && i < 65536 fuel 65536 {
+        let c = dg_ld(b, cap, wadd(off, i));
+        put_hex_digit(c >> 4);
+        put_hex_digit(c & 15);
         i = i + 1;
     }
     return 0;
 }
 
-// RLP of integer v at buf + p; returns the new end.
-fn dg_rlp_u64(buf: u64, p: u64, v: u64) -> u64 {
+// The captured tx data in hex.
+fn dg_put_cb() -> u64 {
+    put('0');
+    put('x');
+    let i = 0;
+    while i < dg_cn && i < DG_CAPN fuel DG_CAPN {
+        put_hex_digit(dg_cb[i] >> 4);
+        put_hex_digit(dg_cb[i] & 15);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// RLP of integer v at dg_kb + p; returns the new end.
+fn dg_rlp_u64(p: u64, v: u64) -> u64 {
     if v == 0 {
-        store8(buf + p, 0x80);
-        return p + 1;
+        dg_kst(p, 0x80);
+        return wadd(p, 1);
     }
     if v < 0x80 {
-        store8(buf + p, v);
-        return p + 1;
+        dg_kst(p, v);
+        return wadd(p, 1);
     }
     let n = 1;
     while n < 8 && (v >> (8 * n)) != 0 fuel 8 {
         n = n + 1;
     }
-    store8(buf + p, 0x80 + n);
+    dg_kst(p, 0x80 + n);
     let i = 0;
-    while i < n fuel 8 {
-        store8(buf + p + 1 + i, (v >> (8 * (n - 1 - i))) & 255);
+    while i < n && i < 8 fuel 8 {
+        dg_kst(wadd(wadd(p, 1), i), (v >> (8 * (wsub(wsub(n, 1), i) & 7))) & 255);
         i = i + 1;
     }
-    return p + 1 + n;
+    return wadd(wadd(p, 1), n);
 }
 
 // dg_ca = the CREATE address of (sender v, nonce).
 fn dg_create_addr(v: u64, nonce: u64) -> u64 {
-    let b = dg_kb;
-    store8(b + 1, 0x94);
-    dg_addr20(v, b + 2);
-    let p = dg_rlp_u64(b, 22, nonce);
-    store8(b, 0xc0 + p - 1);
-    keccak256(b, p, dg_kd);
+    dg_kst(1, 0x94);
+    dg_addr20(v, 2);
+    let p = dg_rlp_u64(22, nonce);
+    dg_kst(0, wsub(wadd(0xc0, p), 1));
+    keccak256(dg_kb, p, dg_kd);
     let i = 0;
     while i < 20 fuel 20 {
-        dg_ca[i] = load8(dg_kd + 12 + i);
+        dg_ca[i] = dg_ld(dg_kd, 32, 12 + i) & 255;
         i = i + 1;
     }
     return 0;
@@ -1254,11 +1311,11 @@ fn dg_put_deleg(v: u64) -> u64 {
     put('1');
     put('0');
     put('0');
-    dg_addr20(v, dg_kb);
+    dg_addr20(v, 0);
     let i = 0;
     while i < 20 fuel 20 {
-        put_hex_digit(load8(dg_kb + i) >> 4);
-        put_hex_digit(load8(dg_kb + i) & 15);
+        put_hex_digit(dg_kld(i) >> 4);
+        put_hex_digit(dg_kld(i) & 15);
         i = i + 1;
     }
     return 0;
@@ -1296,7 +1353,7 @@ fn dg_fee() -> u64 {
 
 fn dg_fork_put() -> u64 {
     let i = 0;
-    while i < dg_fl fuel 64 {
+    while i < dg_fl && i < 64 fuel 64 {
         put(dg_fork[i]);
         i = i + 1;
     }
@@ -1324,35 +1381,34 @@ fn dg_auth(k: u64, sender_is: u64) -> u64 {
         target = 0xdead;
     }
     let nonce = 0;
-    if dg_aun[k] > 0 {
-        nonce = dg_aun[k] - 1;
+    if k < 8 && dg_aun[k] > 0 {
+        nonce = wsub(dg_aun[k], 1);
     }
-    nonce = nonce + sender_is;
+    nonce = wadd(nonce, sender_is);
     let nt = dg_r(12);
     if nt == 0 {
-        nonce = nonce + 1;
+        nonce = wadd(nonce, 1);
     } else if nt == 1 && nonce > 0 {
         nonce = nonce - 1;
     } else if nt == 2 {
         nonce = 0xffffffffffffffff;
     }
     // keccak(0x05 || rlp([chain, address, nonce]))
-    let b = dg_kb;
-    store8(b, 0x05);
-    let p = dg_rlp_u64(b, 2, chain);
-    store8(b + p, 0x94);
-    dg_addr20(target, b + p + 1);
-    p = dg_rlp_u64(b, p + 21, nonce);
-    store8(b + 1, 0xc0 + p - 2);
-    keccak256(b, p, dg_kd);
+    dg_kst(0, 0x05);
+    let p = dg_rlp_u64(2, chain);
+    dg_kst(p, 0x94);
+    dg_addr20(target, wadd(p, 1));
+    p = dg_rlp_u64(wadd(p, 21), nonce);
+    dg_kst(1, wsub(wadd(0xc0, p), 2));
+    keccak256(dg_kb, p, dg_kd);
     let i = 0;
     while i < 32 fuel 32 {
-        store8(dg_key + i, 0);
+        dg_st(dg_key, 32, i, 0);
         i = i + 1;
     }
-    store8(dg_key + 31, k);
-    sign_hash(dg_kd, dg_key, dg_sig);
-    let y = load8(dg_sig + 64) & 1;
+    dg_st(dg_key, 32, 31, k);
+    dg_sign_hash(dg_kd, dg_key, dg_sig);
+    let y = dg_ld(dg_sig, 72, 64) & 1;
     let yt = dg_r(14);
     if yt == 0 {
         y = y ^ 1;
@@ -1362,16 +1418,17 @@ fn dg_auth(k: u64, sender_is: u64) -> u64 {
     if dg_r(14) == 0 {
         // high s: n - s
         let borrow = 0;
-        let j = 32;
-        while j > 0 fuel 32 {
-            j = j - 1;
+        let jj = 0;
+        while jj < 32 fuel 32 {
+            jj = jj + 1;
+            let j = 32 - jj;
             let nb = dp_hexv(dg_hx[2 * j]) * 16 + dp_hexv(dg_hx[2 * j + 1]);
-            let sb = load8(dg_sig + 32 + j) + borrow;
+            let sb = wadd(dg_ld(dg_sig, 72, 32 + j), borrow);
             if nb >= sb {
-                store8(dg_sig + 32 + j, nb - sb);
+                dg_st(dg_sig, 72, 32 + j, nb - sb);
                 borrow = 0;
             } else {
-                store8(dg_sig + 32 + j, nb + 256 - sb);
+                dg_st(dg_sig, 72, 32 + j, wsub(wadd(nb, 256), sb));
                 borrow = 1;
             }
         }
@@ -1387,9 +1444,9 @@ fn dg_auth(k: u64, sender_is: u64) -> u64 {
     put(' ');
     dg_hexnum(y);
     put(' ');
-    dg_put_bytes(dg_sig, 32);
+    dg_put_bytes(dg_sig, 72, 0, 32);
     put(' ');
-    dg_put_bytes(dg_sig + 32, 32);
+    dg_put_bytes(dg_sig, 72, 32, 32);
     put('\n');
     return 0;
 }
@@ -1421,7 +1478,7 @@ fn dg_t20_data(nc: u64) -> u64 {
     } else if t == 2 {
         to = DG_AUTH + 1 + dg_r(4);
     }
-    dg_addr20(to, dg_kb);
+    dg_addr20(to, 0);
     let i = 0;
     while i < 12 fuel 12 {
         dg_byte(0);
@@ -1429,7 +1486,7 @@ fn dg_t20_data(nc: u64) -> u64 {
     }
     i = 0;
     while i < 20 fuel 20 {
-        dg_byte(load8(dg_kb + i));
+        dg_byte(dg_kld(i));
         i = i + 1;
     }
     if s == 3 {
@@ -1525,7 +1582,7 @@ fn dg_case(id: u64) -> u64 {
     }
     put('\n');
     let k = 1;
-    while k <= 4 fuel 4 {
+    while k <= 4 fuel 5 {
         dg_aun[k] = 0;
         dg_auc[k] = 0;
         k = k + 1;
@@ -1536,7 +1593,7 @@ fn dg_case(id: u64) -> u64 {
     // authorities 2..4 (1 when not the sender): absent, or with a nonce
     // and no code, delegation code or real code
     k = 1;
-    while k <= 4 fuel 4 {
+    while k <= 4 fuel 5 {
         if (k > 1 || sender == 0xa0) && dg_r(2) == 0 {
             let an = dg_r(3);
             dg_aun[k] = 1 + an;
@@ -1546,7 +1603,7 @@ fn dg_case(id: u64) -> u64 {
             put(' ');
             dg_hexnum(an);
             put(' ');
-            dg_hexnum(dg_r(3) * dg_r(1000));
+            dg_hexnum(wmul(dg_r(3), dg_r(1000)));
             put(' ');
             let ck = dg_r(4);
             if ck == 0 {
@@ -1563,7 +1620,7 @@ fn dg_case(id: u64) -> u64 {
     }
     let c = 0;
     let cn0 = 0;
-    while c < nc fuel 8 {
+    while c < nc && c < 8 fuel 8 {
         dg_str('a', 'c', 'c', 't');
         put(' ');
         dg_addr(0x1000 + c);
@@ -1574,7 +1631,7 @@ fn dg_case(id: u64) -> u64 {
         }
         dg_hexnum(cn);
         put(' ');
-        dg_hexnum(dg_r(3) * dg_r(1000));
+        dg_hexnum(wmul(dg_r(3), dg_r(1000)));
         put(' ');
         if c > 0 && dg_r(6) == 0 {
             put('-');
@@ -1585,9 +1642,10 @@ fn dg_case(id: u64) -> u64 {
         c = c + 1;
     }
     c = 0;
-    while c < nc fuel 8 {
+    while c < nc && c < 8 fuel 8 {
         let s = dg_r(3);
-        while s > 0 fuel 4 {
+        let si = 0;
+        while si < s && si < 4 fuel 4 {
             dg_str('s', 'l', 'o', 't');
             put(' ');
             dg_addr(0x1000 + c);
@@ -1596,7 +1654,7 @@ fn dg_case(id: u64) -> u64 {
             put(' ');
             dg_hexnum(dg_r(3));
             put('\n');
-            s = s - 1;
+            si = si + 1;
         }
         c = c + 1;
     }
@@ -1685,7 +1743,7 @@ fn dg_case(id: u64) -> u64 {
         dg_str('s', ' ', 0, 0);
         let e = dg_r(4);
         if e == 0 {
-            dg_hexnum(0x60000 * dg_r(40));
+            dg_hexnum(wmul(0x60000, dg_r(40)));
         } else if e == 1 {
             dg_hexnum(dg_r(0x1000000));
         } else if e == 2 {
@@ -1737,7 +1795,7 @@ fn dg_case(id: u64) -> u64 {
     if tempo {
         dg_hexnum(0);          // Tempo rejects native value transfers
     } else {
-        dg_hexnum(dg_r(3) * dg_r(100000));
+        dg_hexnum(wmul(dg_r(3), dg_r(100000)));
     }
     put('\n');
     // data, captured for the intrinsic gas
@@ -1749,7 +1807,9 @@ fn dg_case(id: u64) -> u64 {
         if dg_r(40) == 0 {
             // initcode at the EIP-3860 limit or one past it
             let lim = 49152 + dg_r(2);
-            while dg_cn < lim fuel 65536 {
+            let it = 0;
+            while dg_cn < lim && it < 65536 fuel 65536 {
+                it = it + 1;
                 dg_byte(0);
             }
         }
@@ -1759,13 +1819,14 @@ fn dg_case(id: u64) -> u64 {
         empty = 1;
     } else {
         let n = dg_r(70);
-        while n > 0 fuel 128 {
+        let k = 0;
+        while k < n && k < 128 fuel 128 {
             if dg_r(3) == 0 {
                 dg_byte(0);
             } else {
                 dg_byte(dg_r(256));
             }
-            n = n - 1;
+            k = k + 1;
         }
     }
     dg_cap = 0;
@@ -1774,21 +1835,21 @@ fn dg_case(id: u64) -> u64 {
     if empty {
         put('-');
     } else {
-        dg_put_bytes(bufaddr(dg_cb), dg_cn);
+        dg_put_cb();
     }
     put('\n');
     let z = 0;
     let i = 0;
     while i < dg_cn fuel DG_CAPN {
         if dg_cb[i] == 0 {
-            z = z + 1;
+            z = wadd(z, 1);
         }
         i = i + 1;
     }
-    let nz = dg_cn - z;
-    let ig = 21000 + 4 * z + 16 * nz;
+    let nz = wsub(dg_cn, z);
+    let ig = wadd(wadd(21000, wmul(4, z)), wmul(16, nz));
     if create {
-        ig = ig + 32000 + 2 * ((dg_cn + 31) / 32);
+        ig = wadd(ig, 32000 + 2 * ((dg_cn + 31) / 32));
     }
     if ty >= 1 && dg_r(2) == 0 {
         dg_str('t', 'x', ' ', 'a');
@@ -1800,13 +1861,13 @@ fn dg_case(id: u64) -> u64 {
             dg_addr(0x1000 + dg_r(nc));
         }
         put('\n');
-        ig = ig + 2400;
+        ig = wadd(ig, 2400);
         if dg_r(2) == 0 {
             dg_str('t', 'x', ' ', 'k');
             dg_str('e', 'y', ' ', 0);
             dg_hexnum(dg_r(4));
             put('\n');
-            ig = ig + 1900;
+            ig = wadd(ig, 1900);
         }
     }
     if ty == 4 {
@@ -1815,14 +1876,14 @@ fn dg_case(id: u64) -> u64 {
             na = 1;
         }
         let a = 0;
-        while a < na fuel 4 {
+        while a < na && a < 4 fuel 4 {
             let ak = 1 + dg_r(4);
             let si = 0;
             if sender != 0xa0 && ak == 1 {
                 si = 1;
             }
             dg_auth(ak, si);
-            ig = ig + 25000;
+            ig = wadd(ig, 25000);
             a = a + 1;
         }
     }
@@ -1832,7 +1893,7 @@ fn dg_case(id: u64) -> u64 {
             nb = 1;
         }
         let bi = 0;
-        while bi < nb fuel 9 {
+        while bi < nb && bi < 9 fuel 9 {
             dg_str('t', 'x', ' ', 'b');
             dg_str('l', 'o', 'b', ' ');
             put('0');
@@ -1865,7 +1926,7 @@ fn dg_case(id: u64) -> u64 {
         }
         put('\n');
     }
-    let floor = 21000 + 10 * (z + 4 * nz);
+    let floor = wadd(21000, wmul(10, wadd(z, wmul(4, nz))));
     let need = ig;
     if dg_floor_fork() && floor > need {
         need = floor;
@@ -1880,11 +1941,11 @@ fn dg_case(id: u64) -> u64 {
     } else if g < 11 {
         dg_hexnum(100000 + dg_r(900000));
     } else if g == 11 {
-        dg_hexnum(need - 1);
+        dg_hexnum(wsub(need, 1));
     } else if g == 12 {
         dg_hexnum(need);
     } else if g == 13 {
-        dg_hexnum(need + dg_r(3000));
+        dg_hexnum(wadd(need, dg_r(3000)));
     } else if g == 14 {
         dg_hexnum(16777215 + dg_r(3));     // around the Osaka cap 2^24
     } else {
@@ -1916,7 +1977,7 @@ fn dg_case(id: u64) -> u64 {
         if dg_free() {
             dg_hexnum(0);
         } else if tempo {
-            dg_hexnum(dg_r(3) * dg_r(1000000000));
+            dg_hexnum(wmul(dg_r(3), dg_r(1000000000)));
         } else {
             dg_hexnum(dg_r(4));
         }
@@ -1927,15 +1988,15 @@ fn dg_case(id: u64) -> u64 {
         if sender == 0xa0 {
             w_set64(aw, sender);
         } else {
-            dg_addr20(sender, dg_kb);
+            dg_addr20(sender, 0);
             let j = 0;
             while j < 20 fuel 20 {
-                store8(dg_kd + 12 + j, load8(dg_kb + j));
+                dg_st(dg_kd, 32, 12 + j, dg_kld(j));
                 j = j + 1;
             }
             j = 0;
             while j < 12 fuel 12 {
-                store8(dg_kd + j, 0);
+                dg_st(dg_kd, 32, j, 0);
                 j = j + 1;
             }
             w_from_be(aw, dg_kd, 0, 32);
@@ -1950,7 +2011,7 @@ fn dg_case(id: u64) -> u64 {
         // pathUSD balances for some contracts, so their TIP-20 calls move
         // tokens too
         let c = 0;
-        while c < nc fuel 8 {
+        while c < nc && c < 8 fuel 8 {
             let b = dg_r(4);
             if b != 0 {
                 w_set64(aw, 0x1000 + c);
@@ -1968,12 +2029,13 @@ fn dg_case(id: u64) -> u64 {
     return 0;
 }
 
+// argv[i] as a decimal (read into statetest.tl's st_arg).
 fn dg_num_arg(i: u64) -> u64 {
-    let n = argv(i, dg_arg, 0, 64);
+    let n = st_argv_raw(i);
     let v = 0;
     let k = 0;
-    while k < n fuel 64 {
-        v = wadd(wmul(v, 10), dg_arg[k] - '0');
+    while k < n && k < 64 fuel 64 {
+        v = wadd(wmul(v, 10), wsub(st_arg[k], '0'));
         k = k + 1;
     }
     return v;
@@ -1982,10 +2044,10 @@ fn dg_num_arg(i: u64) -> u64 {
 fn main() -> u64 {
     exec_init();
     dp_init();
-    dg_kb = arena_alloc(256);
-    dg_kd = arena_alloc(32);
-    dg_key = arena_alloc(32);
-    dg_sig = arena_alloc(72);
+    dg_kb = tz_alloc(DG_KB);
+    dg_kd = tz_alloc(32);
+    dg_key = tz_alloc(32);
+    dg_sig = tz_alloc(72);
     if argc() < 4 {
         dg_str('u', 's', 'a', 'g');
         dg_str('e', ':', ' ', 'd');
@@ -2000,8 +2062,13 @@ fn main() -> u64 {
     }
     let seed = dg_num_arg(1);
     let count = dg_num_arg(2);
-    dg_fl = argv(3, dg_fork, 0, 64);
-    if argc() >= 5 && argv(4, dg_arg, 0, 64) == 3 && dg_arg[0] == 'f' {
+    dg_fl = st_argv_raw(3);
+    let k = 0;
+    while k < dg_fl && k < 64 fuel 64 {
+        dg_fork[k] = st_arg[k];
+        k = k + 1;
+    }
+    if argc() >= 5 && st_argv_raw(4) == 3 && st_arg[0] == 'f' {
         dg_feem = 1;
     }
     dg_s = wadd(wmul(seed, 0x9E3779B97F4A7C15), 0x632BE59BD9B4E019);
@@ -2009,11 +2076,10 @@ fn main() -> u64 {
         dg_s = 1;
     }
     let i = 0;
-    while i < count fuel 100000000 {
+    while i < count && i < 100000000 fuel 100000000 {
         dg_case(wadd(wmul(seed, 1000000), i));
         i = i + 1;
     }
     flush();
     return 0;
 }
-@legacy;
