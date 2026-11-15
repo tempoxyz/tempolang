@@ -66,7 +66,7 @@ var rfb_t: [u8; 40];
     return 0;
 }
 
-@total @span(a, 520) @pre(k <= 2050) fn rfb_pow2(a: u64, k: u64) -> u64 {
+@total @span(a, 40) @pre(k < 160) fn rfb_pow2(a: u64, k: u64) -> u64 {
     rfb_set(a, 0);
     store64(a + (k / 32) * 8, 1 << (k % 32));
     return 0;
@@ -380,7 +380,7 @@ var rf_tg: u64;
 // A JSON number (non-negative, at most 6 fraction digits) as an integer
 // * RF_PSCALE; rpc_bad on anything else, rf_neg when it is negative.
 var rf_neg: u64;
-@span(a, n) fn rf_pct_num(a: u64, n: u64) -> u64 {
+@span(a, n) @total fn rf_pct_num(a: u64, n: u64) -> u64 {
     rpc_bad = 0;
     rf_neg = 0;
     let p = 0;

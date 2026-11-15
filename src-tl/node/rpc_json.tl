@@ -159,7 +159,7 @@ fn rj_hex(a: u64, n: u64) -> u64 {
 
 // A quantity from big-endian bytes: "0x" + hex without leading zeros, "0x0"
 // for zero.
-@span(a, n) @pre(n <= 4096) fn rj_qty_be(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 4096) @total fn rj_qty_be(a: u64, n: u64) -> u64 {
     rj_pre();
     rj_b('"');
     rj_b('0');
@@ -189,7 +189,7 @@ fn rj_hex(a: u64, n: u64) -> u64 {
 }
 
 var rj_w8: [u8; 8];
-fn rj_qty(v: u64) -> u64 {
+@total fn rj_qty(v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         rj_w8[i] = (v >> (56 - 8 * i)) & 255;
@@ -200,7 +200,7 @@ fn rj_qty(v: u64) -> u64 {
 
 // A decimal number (unquoted).
 var rj_dd: [u8; 24];
-fn rj_num(v: u64) -> u64 {
+@total fn rj_num(v: u64) -> u64 {
     rj_pre();
     let k = 0;
     if v == 0 {

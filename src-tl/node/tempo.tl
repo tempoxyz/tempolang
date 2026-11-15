@@ -74,7 +74,7 @@ const I_GAS_USED = 10;
 const I_TIMESTAMP = 11;
 const I_BASE_FEE = 15;
 
-fn tempo_schemas() -> u64 {
+@total fn tempo_schemas() -> u64 {
     // TempoConsensusContext { epoch, view, parent_view, proposer: ed25519 key }
     S_CTX = sch_new(0);
     sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_U64, 0); sch_f(K_FIX, 32);

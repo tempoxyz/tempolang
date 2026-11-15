@@ -72,7 +72,7 @@ var rm_expbool: [u8; 48] = "\", expected a boolean at line 1 column ";
 var rm_invstr: [u8; 32] = "invalid type: string \"";
 var rk_pending_flt: [u8; 8] = "pending";
 
-@once fn flt_init() -> u64 {
+@once @total fn flt_init() -> u64 {
     if flt_id != 0 {
         return 0;
     }

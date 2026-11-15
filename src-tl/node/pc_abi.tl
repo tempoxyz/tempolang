@@ -921,7 +921,7 @@ fn np_abi_bool(inp: u64, i: u64) -> u64 {
 // maximal invalid subsequence starting at i.
 // A missing continuation byte reads as 0, which no lead byte accepts, so
 // each "i >= len" exit below returns what the byte checks would.
-@span(p, len) @pre(i < len) fn pa_utf8_step(p: u64, i: u64, len: u64) -> u64 {
+@span(p, len) @pre(i < len) @total fn pa_utf8_step(p: u64, i: u64, len: u64) -> u64 {
     let b = load8(p + i);
     i = i + 1;
     if b < 128 {

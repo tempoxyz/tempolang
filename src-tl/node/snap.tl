@@ -92,7 +92,7 @@ fn sn_init() -> u64 {
     return 0;
 }
 
-fn sn_word(k: u64) -> u64 {
+@total fn sn_word(k: u64) -> u64 {
     let i = 0;
     while k > 0 && i < 160 fuel 160 {   // k is always below the word count
         if sn_w[i] == ' ' {
@@ -134,7 +134,7 @@ fn sn_root(p: u64) -> u64 {
     return 0;
 }
 
-fn sn_kv(k: u64, v: u64) -> u64 {
+@total fn sn_kv(k: u64, v: u64) -> u64 {
     put(' ');
     sn_word(k);
     put('=');
@@ -460,7 +460,7 @@ fn snap_write(epoch_len: u64) -> u64 {
 
 // ---- load ----
 
-fn sn_bad(at: u64) -> u64 {
+@total fn sn_bad(at: u64) -> u64 {
     sn_word(1);
     put(' ');
     put_num(at);
@@ -957,7 +957,7 @@ const SN_IMG_RUN = 1048576;
 var sn_imagic: [u8; 8] = "TLIMG001";
 var sn_itmp: u64;      // arena 4096: the image's path.tmp
 
-fn sn_img_fail() -> u64 {
+@total fn sn_img_fail() -> u64 {
     sn_word(17);
     put('\n');
     flush();

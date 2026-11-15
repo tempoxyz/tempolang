@@ -51,7 +51,7 @@ var rjc_meta: u64;               // scratch: log addresses and topics
 var rjc_meta_n: u64;
 var rjc_fills: u64;
 
-fn rjc_init() -> u64 {
+@total fn rjc_init() -> u64 {
     if rjc_mem != 0 {
         return 0;
     }

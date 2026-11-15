@@ -367,7 +367,7 @@ fn sf_tclean() -> u64 {
 }
 
 // After overlay slots were freed: a freed sf_tpos is unknown again.
-fn sf_tfreed() -> u64 {
+@total fn sf_tfreed() -> u64 {
     if sf_tpos >= 2 && sf_ov_live[sf_tpos - 2] != 1 {
         sf_tpos = 0;
     }

@@ -121,7 +121,7 @@ fn rq_num_or(a: u64, n: u64) -> u64 {
 
 var rpt_zero: u64;              // 32 zero bytes
 
-fn rpt_init() -> u64 {
+@total fn rpt_init() -> u64 {
     if rpt_fa == 0 {
         rpt_zero = nd_alloc(32);
         rpt_fa = nd_alloc(20 * 256);
@@ -781,7 +781,7 @@ fn rpt_types_parse(i: u64) -> u64 {
     return 0;
 }
 
-fn rpt_reset() -> u64 {
+@total fn rpt_reset() -> u64 {
     rpt_init();
     rpt_mode = RPT_LOCAL;
     rpt_get = 0;

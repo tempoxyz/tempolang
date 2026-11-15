@@ -78,7 +78,7 @@ var ro_saved: u64;
 var ro_blob_save: u64;
 var ro_blobw_save: u64;         // 32: ev_blobfee
 
-fn ro_init() -> u64 {
+@total fn ro_init() -> u64 {
     if ro_inited == 1 {
         return 0;
     }
@@ -112,7 +112,7 @@ fn ro_init() -> u64 {
     return 0;
 }
 
-fn ro_reset() -> u64 {
+@total fn ro_reset() -> u64 {
     ro_init();
     ro_n = 0;
     ro_ns = 0;

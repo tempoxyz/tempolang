@@ -47,7 +47,7 @@ var pn: u64;
 var codec_err: u64;
 var codec_err_at: u64;
 
-fn sch_new(min: u64) -> u64 {
+@total fn sch_new(min: u64) -> u64 {
     let id = n_sch;
     if id >= MAX_SCH {
         return MAX_SCH;                 // never: the schemas are fixed at init
@@ -60,7 +60,7 @@ fn sch_new(min: u64) -> u64 {
 }
 
 // Adds a field to the schema created last.
-fn sch_f(kind: u64, arg: u64) -> u64 {
+@total fn sch_f(kind: u64, arg: u64) -> u64 {
     let s = n_se;
     if s >= MAX_SE {
         return 0;                       // never: the schemas are fixed at init
@@ -81,7 +81,7 @@ fn sch_f(kind: u64, arg: u64) -> u64 {
 }
 
 // Makes a schema required = all fields (call after its fields).
-fn sch_all() -> u64 {
+@total fn sch_all() -> u64 {
     let h = n_sch;
     if h == 0 {
         return 0;

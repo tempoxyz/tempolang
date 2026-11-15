@@ -107,7 +107,7 @@ var trp_idx: u64;               // scratch index arrays
 var trp_idx2: u64;
 var trp_w: u64;                 // scratch
 
-fn trp_init() -> u64 {
+@total fn trp_init() -> u64 {
     if trp_bh == 0 {
         trp_bh = nd_alloc(256 * 32);
         trp_idx = nd_mmap(8 * 524288);

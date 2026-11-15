@@ -1171,7 +1171,7 @@ var pl_n_trim: u64;                // pl_trim scans
 }
 
 // The key table w (0 pl_hx, 1 pl_sx, 2 pl_ax) files slot s under.
-fn pl_skey(w: u64, s: u64) -> u64 {
+@total fn pl_skey(w: u64, s: u64) -> u64 {
     if s >= PL_N {
         return 0; // never: slots are below PL_N
     }
@@ -1314,7 +1314,7 @@ fn pl_afirst(a20: u64) -> u64 {
     return wadd(old, inc);
 }
 
-fn pl_underpriced(i: u64) -> u64 {
+@total fn pl_underpriced(i: u64) -> u64 {
     if i >= PL_N {
         return 1; // never: slots are below PL_N
     }
@@ -1328,7 +1328,7 @@ fn pl_underpriced(i: u64) -> u64 {
 }
 
 // A free slot, PL_NONE when the pool is full.
-fn pl_free_slot() -> u64 {
+@total fn pl_free_slot() -> u64 {
     // pl_nfr > PL_N never happens (it trapped before)
     if pl_nfr == 0 || pl_nfr > PL_N {
         return PL_NONE;
@@ -1644,7 +1644,7 @@ fn pl_announce_new() -> u64 {
 // needs, so the scan it costs (the store, PL_N entries) is shared by the
 // admissions after it.
 
-fn pl_mkkey(loc: u64, dep: u64, mf: u64, sub: u64, seq: u64) -> u64 {
+@total fn pl_mkkey(loc: u64, dep: u64, mf: u64, sub: u64, seq: u64) -> u64 {
     let k = (loc & 1) << 63;
     if dep < pl_slots {
         k = k | 4611686018427387904;
