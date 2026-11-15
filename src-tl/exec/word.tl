@@ -1038,14 +1038,18 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
 }
 
 // d = the n (<= 32) big-endian bytes buf[off..off+n].
-@trusted("raw byte loads of buf[off..off+n], n <= 32") fn w_from_be(d: u64, buf: u64, off: u64, n: u64) -> u64 {
+@trusted("passes buf[off..off+n], n <= 32, and the 32-byte cell d") fn w_from_be(d: u64, buf: u64, off: u64, n: u64) -> u64 {
+    return w_from_be_s(d, buf + off, n);
+}
+
+// d = the n big-endian bytes p[0..n].
+@span(d, 32, p, n) @pre(n <= 32) fn w_from_be_s(d: u64, p: u64, n: u64) -> u64 {
     if n == 32 {
-        return w_load_be32(d, buf + off);
+        return w_load_be32(d, p);
     }
     // an address (20 bytes: hd_ent, hd_warm, every storage access) and 16
-    // bytes in three and two big-endian loads, within buf[off..off+n]
+    // bytes in three and two big-endian loads, within p[0..n]
     if n == 20 {
-        let p = buf + off;
         let x0 = load64(p + 12);
         let x1 = load64(p + 4);
         let x2 = load64(p);
@@ -1062,7 +1066,6 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
         return 0;
     }
     if n == 16 {
-        let p = buf + off;
         return w_store4(d, w_bswap(load64(p + 8)), w_bswap(load64(p)), 0, 0);
     }
     let l0 = 0;
@@ -1071,9 +1074,9 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
     let l3 = 0;
     let i = 0;
     while i < n fuel 32 {
-        let p = n - 1 - i;
-        let x = load8(buf + off + i) << ((p % 8) * 8);
-        let k = p / 8;
+        let q = wsub(wsub(n, 1), i);
+        let x = load8(p + i) << ((q % 8) * 8);
+        let k = q / 8;
         if k == 0 {
             l0 = l0 | x;
         } else if k == 1 {
