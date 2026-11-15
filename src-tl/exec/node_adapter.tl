@@ -38,13 +38,14 @@ fn na_init() -> u64 {
     return 0;
 }
 
-@pre(k <= 15) fn na_tw(k: u64) -> u64 {
+@trusted("na_w is 0 or the 32 * 16-byte block na_init allocated (its only assignment); halts on 0, and k <= 15 keeps the word inside") @span(return, 32) @pre(k <= 15) fn na_tw(k: u64) -> u64 {
+    if na_w == 0 { rt_fatal(99); return 0; }
     return na_w + 32 * k;
 }
 
 // The EIP-2935 history contract 0x0000F90827F1C53a10cb7A02335B175320002935
 // as a 20-byte address zero padded to 32 bytes at a.
-fn na_hist_addr(a: u64) -> u64 {
+@span(a, 32, return, 32) fn na_hist_addr(a: u64) -> u64 {
     na_zero32(a);
     span_st8(a, 32, 2, 0xf9); span_st8(a, 32, 3, 0x08); span_st8(a, 32, 4, 0x27); span_st8(a, 32, 5, 0xf1);
     span_st8(a, 32, 6, 0xc5); span_st8(a, 32, 7, 0x3a); span_st8(a, 32, 8, 0x10); span_st8(a, 32, 9, 0xcb);
@@ -55,7 +56,7 @@ fn na_hist_addr(a: u64) -> u64 {
 }
 
 // Its storage slot n % 8191 as a 32-byte big-endian key at k.
-fn na_hist_key(k: u64, n: u64) -> u64 {
+@span(k, 32, return, 32) fn na_hist_key(k: u64, n: u64) -> u64 {
     na_zero32(k);
     let slot = n % 8191;
     let i = 0;
@@ -67,7 +68,7 @@ fn na_hist_key(k: u64, n: u64) -> u64 {
 }
 
 // Zeroes the 32 bytes at d.
-fn na_zero32(d: u64) -> u64 {
+@span(d, 32) fn na_zero32(d: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
         span_st64(d, 4, i, 0);
@@ -77,7 +78,7 @@ fn na_zero32(d: u64) -> u64 {
 }
 
 // 1 when the 32 bytes at d are zero.
-fn na_iszero32(d: u64) -> u64 {
+@span(d, 32) fn na_iszero32(d: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
         if span_ld64(d, 4, i) != 0 {
@@ -305,19 +306,19 @@ var na_cp: u64;                    // na_leb: read position
 var na_ce: u64;                    // na_leb: end
 var na_cerr: u64;
 
-// Commonware UInt (LEB128) at na_cp of buf, below 2^bits.
-@pre(bits <= 64) fn na_leb(buf: u64, bits: u64) -> u64 {
+// Commonware UInt (LEB128) at na_cp of the n-byte buf, below 2^bits.
+@span(buf, n) @pre(bits <= 64) fn na_leb(buf: u64, n: u64, bits: u64) -> u64 {
     let v = 0;
     let sh = 0;
     let i = 0;
     while i < 10 fuel 10 {
         let p = na_cp;
         let e = na_ce;
-        if p >= e {
+        if p >= e || p >= n {      // na_ce is the extra data's length; never read past buf
             na_cerr = 1;
             return 0;
         }
-        let b = span_ld8(buf, e, p);
+        let b = span_ld8(buf, n, p);
         na_cp = p + 1;
         if sh >= bits {
             return na_bad();       // a byte past bits returned above (sh stays below bits)
@@ -341,11 +342,11 @@ var na_cerr: u64;
 }
 
 // Skips an ordered set of 32-byte keys; returns its length.
-fn na_keyset(buf: u64) -> u64 {
-    let n = na_leb(buf, 32);
+@span(buf, l) fn na_keyset(buf: u64, l: u64) -> u64 {
+    let n = na_leb(buf, l, 32);
     let p = na_cp;
     if n >= 4294967296 || p >= 281474976710656 {
-        return na_bad();           // na_leb(_, 32) is below 2^32; na_cp stays near the extra data
+        return na_bad();           // na_leb(_, _, 32) is below 2^32; na_cp stays near the extra data
     }
     if na_cerr == 0 && p + 32 * n <= na_ce {
         na_cp = p + 32 * n;
@@ -353,6 +354,14 @@ fn na_keyset(buf: u64) -> u64 {
     }
     na_cerr = 1;
     return 0;
+}
+
+// The header's extra data: l is if_extra_len, which import.tl sets with
+// if_extra from the decoded header's extra-data field before exec_block_end.
+@trusted("if_extra..+if_extra_len is the extra-data field of the header import.tl decoded (both set together, before exec_block_end); halts unless l is that length and a non-empty field has a pointer") @span(return, l) fn na_extra(l: u64) -> u64 {
+    if l != if_extra_len { rt_fatal(99); return 0; }
+    if l != 0 && if_extra == 0 { rt_fatal(99); return 0; }
+    return if_extra;
 }
 
 @span(env, TPE_SIZE) fn na_committee(env: u64) -> u64 {
@@ -373,21 +382,21 @@ fn na_keyset(buf: u64) -> u64 {
     // OnchainDkgOutcome: UInt epoch, Output (32-byte summary, sharing: mode
     // byte (v0), u32 total, UInt coefficient count, 96 bytes each; then the
     // dealers, players and revealed sets), next players, full-DKG bool.
-    let a = if_extra;
     let len = if_extra_len;
     if len >= 140737488355328 {
         return na_bad();           // the extra data is mapped memory, below 2^47
     }
+    let a = na_extra(len);
     na_cp = 0;
     na_ce = len;
     na_cerr = 0;
-    let epoch = na_leb(a, 64);
+    let epoch = na_leb(a, len, 64);
     let p = na_cp;
     if p > len {
         return na_bad();           // na_leb stops at na_ce
     }
     na_cp = p + 32 + 5;
-    let c = na_leb(a, 32);
+    let c = na_leb(a, len, 32);
     let q = na_cp;
     if c >= 4294967296 || q >= 281474976710656 {
         return na_bad();
@@ -396,8 +405,8 @@ fn na_keyset(buf: u64) -> u64 {
     if na_cerr != 0 || na_cp > na_ce {
         return IF_UNAVAILABLE;
     }
-    na_keyset(a);
-    let np = na_keyset(a);
+    na_keyset(a, len);
+    let np = na_keyset(a, len);
     if na_cerr != 0 {
         return IF_UNAVAILABLE;
     }

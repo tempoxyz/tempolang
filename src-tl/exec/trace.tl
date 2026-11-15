@@ -424,7 +424,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 
 // A log the open frame emitted (logs.tl lg_put): k is its index among the
 // transaction's logs so far; the record at rec (logs.tl layout) is copied.
-fn tr_log(k0: u64, rec: u64) -> u64 {
+@span(rec, rl) fn tr_log(k0: u64, rec: u64, rl: u64) -> u64 {
     let k = tr_logk;                 // the inspector's count: logs of frames that failed are taken back
     if k >= TR_MAXK { rt_fatal(99); return 0; }
     tr_logk = k + 1;
@@ -440,10 +440,12 @@ fn tr_log(k0: u64, rec: u64) -> u64 {
     // the record's header: journal position, ntop, data length (logs.tl
     // lg_put keeps ntop at most 4 and the data inside its heap)
     if rec >= TR_TOP { rt_fatal(99); return 0; }
-    let ntop = span_ld64(rec, 3, 1);
-    let n = span_ld64(rec, 3, 2);
+    let hdr = span_sl(rec, rl, 0, 24);   // halts on a record shorter than its header
+    let ntop = span_ld64(hdr, 3, 1);
+    let n = span_ld64(hdr, 3, 2);
     if ntop > 4 { rt_fatal(99); return 0; }
     if n > TR_HEAP { rt_fatal(99); return 0; }
+    if 44 + 32 * ntop + n > rl { rt_fatal(99); return 0; }   // the address, topics and data lie inside the record
     let f = cur - 1;
     tr_lsw(nl, 0, f);
     tr_lsw(nl, 1, tr_fw(f, TRF_NCH / 8));

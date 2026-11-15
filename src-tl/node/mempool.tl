@@ -221,6 +221,18 @@ fn mp_enable() -> u64 {
     return 0;
 }
 
+// Slot s's raw transaction (its first n bytes) and its 32-byte hash.
+@trusted("mp_raw[s] is 0 or an mp_cap[s]-byte arena block (mp_add and rcw_one set the two together; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s]") @span(return, n) fn mp_raw_of(s: u64, n: u64) -> u64 {
+    if s >= MP_N { rt_fatal(99); return 0; }
+    if mp_raw[s] == 0 || n > mp_cap[s] { rt_fatal(99); return 0; }
+    return mp_raw[s];
+}
+
+@trusted("mp_h is 0 or the MP_N * 32-byte arena block mp_init allocated (its only assignment); halts on 0 and on s >= MP_N") @span(return, 32) fn mp_hash_of(s: u64) -> u64 {
+    if mp_h == 0 || s >= MP_N { rt_fatal(99); return 0; }
+    return mp_h + s * 32;
+}
+
 @total fn mp_slot(q: u64) -> u64 {
     return q & (MP_N - 1);
 }

@@ -233,7 +233,7 @@ fn vg_puts(s: u64) -> u64 {
     return 0;
 }
 
-@total fn vg_hex32(a: u64) -> u64 {
+@total @span(a, 32) fn vg_hex32(a: u64) -> u64 {
     vd_puthex(a, 32);
     return 0;
 }
@@ -249,39 +249,39 @@ fn vg_puts(s: u64) -> u64 {
         }
     }
     vg_last_stat = now;
-    na_eputs(bufaddr(vg_m_node), 16);
-    na_eputs(bufaddr(vg_m_tip), 8);
+    na_eputs(vg_m_node, 16);
+    na_eputs(vg_m_tip, 8);
     na_enum(vt_tip_num);
-    na_eputs(bufaddr(vg_m_ver), 32);
+    na_eputs(vg_m_ver, 32);
     na_enum(vg_ver_ok);
     na_eput(47);
     na_enum(vg_ver_bad);
     na_eput(47);
     na_enum(vg_ver_pend);
-    na_eputs(bufaddr(vg_m_prop), 32);
+    na_eputs(vg_m_prop, 32);
     na_enum(vg_prop_ok);
     na_eput(47);
     na_enum(vg_prop_fail);
     na_eput(47);
     na_enum(vg_prop_wait);
-    na_eputs(bufaddr(vg_m_fin), 32);
+    na_eputs(vg_m_fin, 32);
     na_enum(vg_fin_ok);
     na_eput(47);
     na_enum(vg_fin_pend);
     na_eput(47);
     na_enum(vg_fin_bad);
-    na_eputs(bufaddr(vg_m_blk), 32);
+    na_eputs(vg_m_blk, 32);
     na_enum(vt_n_final);
-    na_eputs(bufaddr(vg_m_back), 16);
+    na_eputs(vg_m_back, 16);
     na_enum(vg_back);
-    na_eputs(bufaddr(vg_m_code), 16);
+    na_eputs(vg_m_code, 16);
     na_enum(vt_last_code);
-    na_eputs(bufaddr(vg_m_slots), 32);
+    na_eputs(vg_m_slots, 32);
     na_enum(vt_n_full);
     na_eput(47);
     na_enum(vt_n_evict);
     if (vg_n_gout | vg_n_gin) != 0 {
-        na_eputs(bufaddr(vg_m_gos), 32);
+        na_eputs(vg_m_gos, 32);
         na_enum(vg_n_gout);
         na_eput(47);
         na_enum(vg_n_gin);
@@ -291,7 +291,7 @@ fn vg_puts(s: u64) -> u64 {
     vg_in_stats();
     vg_pool_stats();
     if (vg_n_st_sent | vg_n_st_in) != 0 {
-        na_eputs(bufaddr(vg_m_st), 48);
+        na_eputs(vg_m_st, 48);
         na_enum(vg_n_st_sent);
         na_eput(47);
         na_enum(vg_n_st_in);
@@ -307,13 +307,13 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vg_n_st_hit);
         na_eput(47);
         na_enum(vg_n_st_ms);
-        na_eputs(bufaddr(vg_m_st2), 24);
+        na_eputs(vg_m_st2, 24);
         na_enum(vg_n_st_carry);
         na_eput(47);
         na_enum(vg_n_st_add);
     }
     if dw_on == 1 {
-        na_eputs(bufaddr(vg_m_dw), 64);
+        na_eputs(vg_m_dw, 64);
         na_enum(dw_n_live);
         na_eput(47);
         na_enum(dw_n_lived);
@@ -327,7 +327,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(dw_n_dfail);
         na_eput(47);
         na_enum(dw_n_rate);
-        na_eputs(bufaddr(vg_m_dw2), 48);
+        na_eputs(vg_m_dw2, 48);
         na_enum(dw_n_aout);
         na_eput(47);
         na_enum(dw_n_ain);
@@ -341,7 +341,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(dw_n_served);
     }
     if mp_on == 1 {
-        na_eputs(bufaddr(vg_m_mp), 56);
+        na_eputs(vg_m_mp, 56);
         na_enum(mp_live);
         na_eput(47);
         na_enum(mp_n_in);
@@ -357,7 +357,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(mp_n_full);
         na_eput(47);
         na_enum(mp_n_refuse);
-        na_eputs(bufaddr(vg_m_bt), 80);
+        na_eputs(vg_m_bt, 80);
         na_enum(vt_n_prop_tx);
         na_eput(47);
         na_enum(vt_n_prop_txblk);
@@ -379,7 +379,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vt_build_ms_max);
         na_eput(47);
         na_enum(vt_n_build_basefee);
-        na_eputs(bufaddr(vg_m_pre), 80);
+        na_eputs(vg_m_pre, 80);
         na_enum(vt_n_preclass);
         na_eput(47);
         na_enum(vt_n_mphint);
@@ -389,7 +389,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vt_n_sel_cap);
         na_eput(47);
         na_enum(vt_n_sel_slow);
-        na_eputs(bufaddr(vg_m_rws), 48);
+        na_eputs(vg_m_rws, 48);
         na_enum(vt_n_rcw_post);
         na_eput(47);
         na_enum(vt_n_rcw_hit);
@@ -397,23 +397,23 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vt_n_rcw_full);
         na_eput(47);
         na_enum(vt_n_sel_wait);
-        na_eputs(bufaddr(vg_m_cc), 16);
+        na_eputs(vg_m_cc, 16);
         na_enum(vt_n_sel_cc);
-        na_eputs(bufaddr(vg_m_sp), 24);
+        na_eputs(vg_m_sp, 24);
         na_enum(vt_n_spec_built);
         na_eput('/');
         na_enum(vt_n_spec_used);
-        na_eputs(bufaddr(vg_m_fk), 32);
+        na_eputs(vg_m_fk, 32);
         na_enum(vt_n_spec_forks);
         na_eput('/');
         na_enum(vt_n_spec_waits);
         na_eput('/');
         na_enum(vt_n_spec_lost);
-        na_eputs(bufaddr(vg_m_skip), 32);
+        na_eputs(vg_m_skip, 32);
         na_enum(vg_n_sp_skip);
     }
     if imp_px_w != 0 {
-        na_eputs(bufaddr(vg_m_px), 32);
+        na_eputs(vg_m_px, 32);
         na_enum(imp_px_blocks);
         na_eput('/');
         na_enum(imp_px_rep);
@@ -1091,14 +1091,20 @@ fn vg_gossip_line() -> u64 {
 
 // Sends one channel 6 message to the gossip peers (the "G" lines): the
 // number of peers it was queued for.
-@total fn vg_gossip_send(p: u64, n: u64) -> u64 {
+// The "G <key>" peer j's 32-byte key.
+@trusted("vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX") @span(return, 32) fn vg_gkey(j: u64) -> u64 {
+    if vg_g_keys == 0 || j >= VG_GMAX { rt_fatal(99); return 0; }
+    return vg_g_keys + 32 * j;
+}
+
+@total @span(p, n) fn vg_gossip_send(p: u64, n: u64) -> u64 {
     let k = 0;
     if vg_g_all == 1 {
         k = np_bcast(6, 0, p, n);
     } else {
         let j = 0;
         while j < vg_g_n fuel VG_GMAX {
-            let i = np_index(vg_g_keys + 32 * j);
+            let i = np_index(vg_gkey(j));
             if i != U64_ALL && i != np_me {
                 k = wadd(k, np_send(i, 6, 0, p, n));
             }
@@ -1216,12 +1222,19 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
     return 1;
 }
 
+// The batch buffer's first n bytes.
+@trusted("vg_gb is 0 or the VG_GB_CAP-byte block node_gossip_tx allocated (its only assignment); halts on 0 and on n > VG_GB_CAP") @span(return, n) fn vg_gbp(n: u64) -> u64 {
+    if vg_gb == 0 || n > VG_GB_CAP { rt_fatal(99); return 0; }
+    return vg_gb;
+}
+
 // Sends the batch going out, if it holds a transaction.
 @total fn vg_gb_flush() -> u64 {
     if vg_gb == 0 || vg_gbn <= 2 {
         return 0;
     }
-    vg_gossip_send(vg_gb, vg_gbn);
+    let gn = vg_gbn;
+    vg_gossip_send(vg_gbp(gn), gn);
     vg_gbn = 2;
     vg_n_gbout = wadd(vg_n_gbout, 1);
     return 1;
@@ -1508,7 +1521,7 @@ var vg_m_pool: [u8; 56] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim 
     if vr_on == 0 || pl_ready == 0 {
         return 0;
     }
-    na_eputs(bufaddr(vg_m_pool), 56);
+    na_eputs(vg_m_pool, 56);
     na_enum(wadd(pl_cn[2], pl_cn[3]));
     na_eput(47);
     na_enum(wadd(pl_cn[4], pl_cn[5]));
@@ -1533,7 +1546,7 @@ var vg_m_pool: [u8; 56] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim 
     if (vg_n_iq_in | vg_n_gbout | vr_n_req) == 0 {
         return 0;
     }
-    na_eputs(bufaddr(vg_m_in), 128);
+    na_eputs(vg_m_in, 128);
     na_enum(vg_iq_n);
     na_eput(47);
     na_enum(vg_iq_hi);
@@ -1576,7 +1589,7 @@ var vg_m_pool: [u8; 56] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim 
     // node/val_rpc.tl's front workers: " rpcw <workers>/<calls admitted
     // from their rings>/<with their sender>/<ms vr_poll and vr_poll_until
     // spent, front workers or not>"
-    na_eputs(bufaddr(vg_m_rpcw), 8);
+    na_eputs(vg_m_rpcw, 8);
     na_enum(vr_fr_n);
     na_eput(47);
     na_enum(vr_n_fr);
@@ -1885,7 +1898,8 @@ const VG_DW_POOL = 16384;
         n = n + 1;
         let s = mp_slot(q);
         if mp_st[s] != MP_FREE {
-            dw_ann_add(i, mp_raw[s], mp_len[s], mp_h + s * 32);
+            let rn = mp_len[s];
+            dw_ann_add(i, mp_raw_of(s, rn), rn, mp_hash_of(s));
         }
         q = q + 1;
     }
@@ -1902,6 +1916,15 @@ const VG_GEN_MAX = 1048576;
 var vg_gen_raw: u64;    // block 0 (the store holds finalized blocks only)
 var vg_gen_n: u64;
 var vg_gen_h: [u8; 32];
+// The VG_DWB-byte block buffer, allocated on first use.
+@trusted("vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0") @span(return, VG_DWB) fn vg_dwbp() -> u64 {
+    if vg_dwb == 0 {
+        vg_dwb = nd_alloc(VG_DWB);
+    }
+    if vg_dwb == 0 { rt_fatal(99); return 0; }
+    return vg_dwb;
+}
+
 @total fn node_dw_block(h32: u64, num: u64) -> u64 {
     if vg_gen_n != 0 && ((h32 == 0 && num == 0) || (h32 != 0 && mem_eq(h32, bufaddr(vg_gen_h), 32) == 1)) {
         dw_gp = vg_gen_raw;
@@ -1916,10 +1939,7 @@ var vg_gen_h: [u8; 32];
     if e == U64_ALL || BS_HDR + bs_ecl(e) + bs_ebl(e) > VG_DWB {
         return 0;
     }
-    if vg_dwb == 0 {
-        vg_dwb = nd_alloc(VG_DWB);
-    }
-    if bs_read(e, vg_dwb, VG_DWB) != 1 {
+    if bs_read(e, vg_dwbp(), VG_DWB) != 1 {
         return 0;
     }
     dw_gp = vg_dwb + BS_HDR + bs_cl;
@@ -2631,13 +2651,13 @@ fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
 
 // A peer's ingress address from the validator config at the committed
 // state ((ip << 16) | port, U64_ALL when unknown).
-@total fn node_peer_addr(key: u64) -> u64 {
+@total @span(key, 32) fn node_peer_addr(key: u64) -> u64 {
     return vc_ingress(key);
 }
 
 // The active validators at the committed state as a set encoding at out
 // (consensus/vcfg.tl vc_players); their number, 0 when unknown.
-@total fn node_active(out: u64) -> u64 {
+@total @span(out, VC_PLEN) fn node_active(out: u64) -> u64 {
     return vc_players(out);
 }
 
@@ -2999,7 +3019,8 @@ fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
     while i < OC_NK fuel OC_NK {
         let h = oc_kh[i];
         if oc_kn[i] != 0 && ep_of(h) == e && h < ep_last(e) {
-            k = wadd(k, dk_on_log(oc_kp[i], oc_kn[i]));
+            let kn = oc_kn[i];
+            k = wadd(k, dk_on_log(oc_kp_of(i, kn), kn));
         }
         i = i + 1;
     }

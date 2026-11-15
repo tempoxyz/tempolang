@@ -1668,7 +1668,8 @@ var hd_aa_outn: u64;
     hd_copy(r + 44 + 32 * ntop, data, n);
     let p = r + 44 + 32 * ntop + n;
     if tr_on == 1 {
-        tr_log(lg_n, r);             // exec/trace.tl
+        let rl = 44 + 32 * ntop + n;
+        tr_log(lg_n, lg_rp(lg_hp, rl), rl);    // exec/trace.tl
     }
     if lg_n == LG_MAX {
         rt_fatal(93);
