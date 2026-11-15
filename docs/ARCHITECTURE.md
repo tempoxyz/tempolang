@@ -2802,9 +2802,14 @@ pending filters' announcements. A raw transaction must decode as exactly one
 transaction; then come Tempo's pool-only checks (no system transaction, 128
 KiB, the valid_before buffer of 3 s past the head), the chain id, the
 intrinsic gas (counted before the fee token, as the Rust pool's
-validate_tx does), and the transaction run by `exec_tx` in a block opened on
-the head state with the head's env and base fee 0, its sender's nonce (or 2D
-key) set to the transaction's, and dropped; an invalid run maps to tempo's
+validate_tx does), and the transaction checked by `exec_tx` in a block
+opened on the head state with the head's env and base fee 0, its sender's
+nonce (or 2D key) set to the transaction's, and dropped: every check before
+the calls (intrinsic gas, gas limit, fees, the fee token and the fee payer's
+balance, keychain and nonce rules), then not the calls nor the write-back
+(handler.tl hd_vonly, exec/tx.tl tz_vonly), as the Rust pool validates with
+state reads and no EVM; TL_POOL_EXEC=1 runs the whole transaction as
+before. An invalid check maps to tempo's
 errors (fee token -32003 with data, InsufficientFunds in fee token units,
 expiring nonce windows, the gas cap), then nonce too low against the head.
 A known hash is "already known"; a transaction at a pooled one's sender, key

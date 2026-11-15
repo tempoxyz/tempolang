@@ -558,6 +558,9 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     if r != 0 {
         return IF_INVALID;
     }
+    if tz_vonly == 1 {
+        return IF_OK;
+    }
     if_success = tz_status == EV_OK;
     if_gas_used = tz_gas_used;
     // Receipt-form RLP log list (logs.tl; tx_run already ran lg_sync).
