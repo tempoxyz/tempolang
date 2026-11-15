@@ -971,6 +971,8 @@ fn yf_window(cnt: u64, done: u64) -> u64 {
 const YS_MAXW = 16;
 const YS_AHEAD = 4096;
 const YS_HREG = 67108864;   // hint bytes per worker
+const YS_REC = 63;          // per tx: the 21-byte sender hint, then HD_HX
+                            // bytes of hd_aa's recovery hints (handler.tl)
 var ys_n: u64;              // workers (0: inline)
 var ys_ahead: u64;
 var ys_mem: u64;            // header page, slots, hint regions
@@ -1125,11 +1127,11 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
                 nt = pl[fld(0, B_TXS)];
                 bad = 0;
             }
-            if nt > IMP_MAX_TX || nt * 21 > YS_HREG {
+            if nt > IMP_MAX_TX || nt * YS_REC > YS_HREG {
                 nt = 0;
                 bad = 1;
             }
-            let len = nt * 21;
+            let len = nt * YS_REC;
             let at = wp;
             if nt > 0 {
                 let empty = 0;
@@ -1155,7 +1157,10 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
                 let k = 0;
                 while k < nt fuel IMP_MAX_TX {
                     let h = o + k * 21;
+                    let x = o + nt * 21 + k * HD_HX;
+                    hd_hx_none(x);
                     if recover_sender(pv[txs] + k, ys_tmp) == IF_OK {
+                        hd_hx_fill(pv[txs] + k, ys_tmp, x, 1);
                         store8(h, 0);
                         mem_copy(h + 1, ys_tmp, 20);
                     } else {
@@ -1583,10 +1588,13 @@ fn ys_take(k: u64) -> u64 {
         ys_fall = ys_fall + 1;
     }
     if nt > 0 {
-        mem_copy(imp_hint, ys_hb + w * YS_HREG + at % YS_HREG, nt * 21);
+        let o = ys_hb + w * YS_HREG + at % YS_HREG;
+        mem_copy(imp_hint, o, nt * 21);
+        mem_copy(imp_hx, o + nt * 21, nt * HD_HX);
         imp_hint_n = nt;
+        imp_hx_n = nt;
         ys_blocks = ys_blocks + 1;
-        store64(ys_mem + 64 + w * 64, at + nt * 21);
+        store64(ys_mem + 64 + w * 64, at + nt * YS_REC);
     }
     store64(ys_mem, k + 1);
     return 0;
