@@ -20,7 +20,7 @@
 #              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
-#              store, val_full, sync_bench, fin_follow, spf; tlnet and rpconly run only when named
+#              store, val_full (and par), sync_bench, fin_follow, spf; tlnet and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
@@ -73,7 +73,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl gen.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/units.tl tl0c/capck.tl tl0c/effects.tl tl0c/checked.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/units.tl tl0c/capck.tl tl0c/effects.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -571,8 +571,9 @@ fi
 # (val_rpc); the mainnet box scripts (scripts/node-replay/box-*.sh)
 # replaying pinned blocks against a stand-in RPC (replaybox); soak.sh's
 # fault scheduler on a virtual clock and fault.sh's connection matcher
-# (mixnet); the validator mempool's hash tables against a scan (mempool).
-for g in ca chan devnet dkg fee fin keychain mempool mixnet paths replaybox rpc rpc_call rpc_filter rpc_pool rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
+# (mixnet); the validator mempool's hash tables against a scan (mempool);
+# in-block parallel execution (TL_PAR) against the sequential import (par).
+for g in ca chan devnet dkg fee fin keychain mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_pool rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
@@ -619,6 +620,14 @@ fi
 if [ -f tests/node/val_full/run.sh ] && grp val_full && want val_full; then
   if TL0C="$TL0C" sh tests/node/val_full/run.sh "$TL0C" > "$T/val_full.log" 2>&1; then ok "val_full"; else bad val_full "$(tail -n 3 "$T/val_full.log" | tr '\n' ' ')"; fi
   took val_full
+fi
+
+# In-block parallel execution (tests/node/par/run.sh): TL_PAR=2 and 3 import
+# the mixed devnet run with the same blk lines as the sequential import, the
+# unchecked canary breaks the chain, and tests/node/run.sh passes under TL_PAR.
+if [ -f tests/node/par/run.sh ] && grp val_full && want par; then
+  if TL0C="$TL0C" sh tests/node/par/run.sh "$TL0C" > "$T/par.log" 2>&1; then ok "par"; else bad par "$(tail -n 3 "$T/par.log" | tr '\n' ' ')"; fi
+  took par
 fi
 
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7

@@ -609,7 +609,7 @@ fn sf_alloc_at_in(i: u64, t: u64) -> u64 {
 
 fn sf_graph() -> u64 {
     if n_fl > SF_FN {
-        t0_fail(45);
+        t0_lim(7);
     }
     let i = 0;
     while i < n_fl fuel SF_FN {
@@ -628,7 +628,7 @@ fn sf_graph() -> u64 {
                 let s = tok_val[t];
                 if sf_user(s) {
                     if sf_ne == SF_MAXE {
-                        t0_fail(45);
+                        t0_lim(16);
                     }
                     sf_edge[sf_ne] = sf_fi[s] - 1;
                     sf_ne = sf_ne + 1;
@@ -755,7 +755,7 @@ fn sf_raw(line: u64) -> u64 {
 
 fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
     if sf_nlg == SF_LOG {
-        t0_fail(45);
+        t0_lim(17);
     }
     sf_lgs[sf_nlg] = s;
     sf_lgl[sf_nlg] = sf_loc[s];
@@ -1074,6 +1074,7 @@ fn sf_val(k: u64) -> u64 {
         if sf_vrng[s] != 0 {
             sf_rhi = sf_min(sf_rhi, sf_vrng[s] - 1);
         }
+        sf_rhi = sf_min(sf_rhi, in_name_hi(s));
         return 0;
     }
     if k == SFK_PLACE {
@@ -1084,6 +1085,7 @@ fn sf_val(k: u64) -> u64 {
         if sf_prng != 0 {
             sf_rhi = sf_min(sf_rhi, sf_prng - 1);
         }
+        sf_rhi = sf_min(sf_rhi, in_place_hi());
     }
     return 0;
 }
@@ -1281,6 +1283,7 @@ fn sf_unary() -> u64 {
             } else if k == SFK_PLACE {
                 rg = sf_prng;
             }
+            let rt = in_root(k);
             let n = 0;
             let e = TY_U64;
             if ty_kind[t] == TYK_ARR {
@@ -1293,6 +1296,7 @@ fn sf_unary() -> u64 {
             k = SFK_PLACE;
             sf_rty = e;
             sf_prng = rg;
+            in_set_root(rt);
         } else if eat_p(P_DOT) {
             let t = sf_place_ty(k);
             let f = p_ident();
@@ -1310,6 +1314,7 @@ fn sf_unary() -> u64 {
                     }
                 }
             }
+            in_field(k);
             k = SFK_PLACE;
             sf_rty = ft;
             sf_prng = 0;
@@ -1338,6 +1343,7 @@ fn sf_call(n: u64) -> u64 {
             } else if na == 1 && sf_vrng[sf_rsym] != 0 {
                 bufr = 1;
             }
+            in_escape(sf_rsym);
         }
         sf_val(k);
         if na == 1 {
@@ -1346,7 +1352,7 @@ fn sf_call(n: u64) -> u64 {
             a2 = sf_rhi;
         }
         if sf_asp == SF_ARGS {
-            t0_fail(45);
+            t0_lim(18);
         }
         sf_asl[sf_asp] = sf_rlo;
         sf_ash[sf_asp] = sf_rhi;
@@ -1381,7 +1387,8 @@ fn sf_call(n: u64) -> u64 {
             sf_ecost = sf_sadd(sf_ecost, sf_sadd(1, c));
         }
         let a = sf_attr[n];
-        if sf_ctot && (a & (SF_A_TOTAL | SF_A_TRUSTED)) == 0 {
+        in_call(j, base, na);
+        if sf_ctot && (a & (SF_A_TOTAL | SF_A_TRUSTED)) == 0 && in_callee_ok(j) == 0 {
             sf_viol(66, line);
         }
         if (a & SF_A_REC) != 0 {
@@ -1695,6 +1702,7 @@ fn sf_stmt() -> u64 {
     if eat_p(P_EQ) {
         let t = TY_U64;
         let rg = 0;
+        let rt = in_root(k);
         if k == SFK_PLACE {
             t = sf_rty;
             rg = sf_prng;
@@ -1711,6 +1719,7 @@ fn sf_stmt() -> u64 {
             // A store must keep a @range var's promise, in every function.
             sf_viol(71, line);
         }
+        in_store(rt, sf_rhi);
         return sf_sadd(sf_unit, sf_ecost);
     }
     sf_val(k);
@@ -1937,6 +1946,7 @@ fn sf_walk(i: u64) -> u64 {
     }
     tp = fl_tok[i];
     want_p(P_LP);
+    let pk = 0;
     while eat_p(P_RP) == 0 fuel MAX_TOK {
         let p = p_ident();
         if sf_p0 == SF_NONE {
@@ -1944,7 +1954,9 @@ fn sf_walk(i: u64) -> u64 {
         }
         want_p(P_COLON);
         sf_skip_ty();
-        sf_assign(p, 0, T0_U64_MAX);
+        // Any u64, or what every caller passes (tl0c/infer.tl).
+        in_param(i, pk, p);
+        pk = pk + 1;
         if eat_p(P_COMMA) == 0 {
             want_p(P_RP);
             break;
@@ -1993,6 +2005,7 @@ fn sf_bound_check(i: u64) -> u64 {
 }
 
 fn sf_func(i: u64) -> u64 {
+    in_begin(i);
     let c = sf_walk(i);
     if sf_crec {
         c = SF_INF;
@@ -2003,6 +2016,7 @@ fn sf_func(i: u64) -> u64 {
     if sf_cyc[i] == 0 {
         sf_bound_check(i);
     }
+    in_done(i);
     return 0;
 }
 
@@ -2179,6 +2193,8 @@ fn sf_check() -> u64 {
     cy_check();
     sf_dfs();
     sf_sccs();
+    // Callers first: each parameter's join over its calls (tl0c/infer.tl).
+    in_prepass();
     let k = 0;
     while k < sf_nord fuel SF_FN {
         let x = sf_ord[k];
@@ -2476,8 +2492,10 @@ fn tl0c_check0() -> u64 {
     asm_reset();
     lx_init();
     t0_lex();
+    t0_enum();
     t0_scope();
     decls();
+    en_post();
     gen_program();
     sf_check();
     sf_report();

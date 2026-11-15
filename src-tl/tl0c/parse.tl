@@ -105,7 +105,23 @@ const CE_NAME = 1;
 var ce_v: u64;
 var ce_sym: u64;
 
+// The line t0_fail reports when not 0 (a pass after parsing, such as
+// layout_vars, names the declaration rather than the last token).
+var t0_at_line: u64;
+
+// Past fixed table k (lex.tl's lim_txt): error 45 naming it.
+fn t0_lim(k: u64) -> u64 {
+    if t0_at_line != 0 {
+        fail_lim(k, t0_at_line);
+    }
+    fail_lim(k, tok_line[tp]);
+    return 0;
+}
+
 fn t0_fail(code: u64) -> u64 {
+    if t0_at_line != 0 {
+        fail_at(code, t0_at_line);
+    }
     fail_at(code, tok_line[tp]);
     return 0;
 }
@@ -298,7 +314,7 @@ fn ce_expr(min: u64) -> u64 {
 
 fn ty_new(k: u64, a: u64, b: u64) -> u64 {
     if n_ty == MAX_TY {
-        t0_fail(45);
+        t0_lim(4);
     }
     ty_kind[n_ty] = k;
     ty_a[n_ty] = a;
@@ -364,6 +380,11 @@ fn ty_resolve(t: u64) -> u64 {
     return t;
 }
 
+// The most bytes a type, a struct or all the globals together take (1 TiB,
+// far below the address space): a larger array is error 25, not an
+// overflow further on.
+const T0_MAX_DATA = 1099511627776;
+
 fn ty_size(t: u64) -> u64 {
     t0_deep();
     let k = ty_kind[t];
@@ -376,7 +397,7 @@ fn ty_size(t: u64) -> u64 {
     if k == TYK_ARR {
         let s = ty_size(ty_a[t]);
         let n = ty_b[t];
-        if n != 0 && s > T0_U64_MAX / n {
+        if n != 0 && s > T0_MAX_DATA / n {
             t0_fail(25);
         }
         return s * n;
@@ -413,7 +434,7 @@ fn decl_struct() -> u64 {
     let n = p_ident();
     want_p(P_LB);
     if n_st == MAX_ST {
-        t0_fail(45);
+        t0_lim(5);
     }
     let first = n_fd;
     let off = 0;
@@ -424,13 +445,16 @@ fn decl_struct() -> u64 {
         let sz = ty_size(t);
         off = round_up(off, ty_align(t));
         if n_fd == MAX_FD {
-            t0_fail(45);
+            t0_lim(6);
         }
         fd_sym[n_fd] = f;
         fd_ty[n_fd] = t;
         fd_off[n_fd] = off;
         n_fd = n_fd + 1;
         off = off + sz;
+        if off > T0_MAX_DATA {
+            t0_fail(25);
+        }
         if eat_p(P_COMMA) == 0 {
             want_p(P_RB);
             break;
@@ -459,7 +483,7 @@ fn decl_fn() -> u64 {
     }
     sf_attr_fn(name);
     if n_fl == MAX_FN {
-        t0_fail(45);
+        t0_lim(7);
     }
     fl_sym[n_fl] = name;
     fl_tok[n_fl] = tp;
@@ -521,10 +545,15 @@ fn layout_vars() -> u64 {
             let init = vr_init[i];
             if (init != 0) == (pass == 0) {
                 let n = vr_sym[i];
+                t0_at_line = vr_line[i];
                 let t = ty_resolve(vr_ty[i]);
                 let sz = ty_size(t);
                 let addr = round_up(data_size, 8);
                 data_size = addr + sz;
+                if data_size > T0_MAX_DATA {
+                    t0_fail(25);
+                }
+                t0_at_line = 0;
                 if init != 0 {
                     let s = tok_val[init - 1];
                     let bl = tok_len[init - 1];
@@ -532,7 +561,7 @@ fn layout_vars() -> u64 {
                         t0_fail(26);
                     }
                     if addr + bl > ELF_DATA_CAP {
-                        t0_fail(45);
+                        t0_lim(8);
                     }
                     elf_data_len = addr;
                     let k = 0;
@@ -565,7 +594,7 @@ fn layout_vars() -> u64 {
         rt_vars = T0_DATA_BASE + at;
         data_size = at + 24;
         if rs_used {
-            data_size = data_size + 8;
+            data_size = at + 32;
         }
     }
     if cy_used {
@@ -638,7 +667,7 @@ fn decls() -> u64 {
             }
             want_p(P_SEMI);
             if n_vr == MAX_VR {
-                t0_fail(45);
+                t0_lim(9);
             }
             vr_sym[n_vr] = n;
             vr_ty[n_vr] = t;

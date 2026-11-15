@@ -19,6 +19,8 @@
 //                          cost bounds, trap sites, allocation in run)
 //   tlc meter0             one tl0 file's function lines checked, @trusted
 //                          and @legacy (tl0c/checked.tl, scripts/meter.sh)
+//   tlc infer0             the same program's functions: checked, @trusted,
+//                          inferred checked or not (tl0c/infer.tl)
 //   tlc bench              not yet (exit 2)
 //
 // check and gen print what src/main.rs prints, byte for byte. A parse
@@ -1151,6 +1153,9 @@ fn main() -> u64 {
     }
     if mt_is_meter0(cmd) && argc() == 2 {
         return tl0c_meter0();
+    }
+    if in_is_infer0(cmd) && argc() == 2 {
+        return tl0c_infer0();
     }
     if tlc_is(cmd, TS_C_BENCH) {
         tlc_s(TS_BENCH);

@@ -1,42 +1,42 @@
 // Read workers for the follower's JSON-RPC (node/rpc_http.tl): with
-// "H <port> <ring> <code> <k>" (k > 0) the follower forks k worker
-// processes that accept and answer HTTP requests in parallel, each from a
-// copy-on-write image of the follower's memory at its newest block. Before
-// it next waits for input after a block (rh_wait), the follower retires
-// the generation (closing the pipe its workers watch: each finishes the
-// request it is on and exits) and forks a fresh one, so an answer always
-// reads one committed head, the newest or (for a request already running)
-// the one before it. A worker hands the follower, with the connection's fd
-// over a Unix socket (SCM_RIGHTS) and the bytes it read, every WebSocket
-// upgrade and every request that touches the follower's own changing state
-// (rwp_main_only: filters, the pool, subscriptions, "pending"); the
-// follower answers those itself, as without workers. Workers never read
-// stdin or write stdout. A worker keeps HTTP/1.1 connections open between
-// requests (up to RWP_KA per worker); a retiring worker hands its idle ones
-// to the follower, which passes each to a worker of the new generation, so
-// a client's kept connection outlives the generations. Raw syscalls (pipe2 293, socketpair 53, fork 57,
-// wait4 61, fcntl 72, sendmsg 46, recvmsg 47); names rwp_.
+// "H <port> <ring> <code> <k>" (k > 0) k worker processes answer HTTP in
+// parallel, each from a copy-on-write image of the follower at its newest
+// block (a read snapshot no import touches). Per head (rh_wait) the
+// follower forks the fresh generation first, then retires the live one (a
+// message on each old worker's socket: it finishes its request and exits),
+// so no request waits on the forks. Workers are cloned with CLONE_FILES
+// (one file table, not memory) and take connections from one shared epoll
+// set: the listener and each kept connection (EPOLLONESHOT), so a ready
+// connection goes to an idle worker and none waits behind a busy one or for
+// a hand-over. WebSocket upgrades and requests on the follower's own state
+// (rwp_main_only) go to it over the worker's socket (SCM_RIGHTS) with the
+// bytes read. Workers die with the follower (PR_SET_PDEATHSIG). Raw
+// syscalls: socketpair 53, clone 56, wait4 61, fcntl 72, sendmsg 46,
+// recvmsg 47, epoll_wait 232, epoll_ctl 233, epoll_create1 291, prctl 157,
+// getppid 110. Names rwp_.
 
 const RWP_MAX = 64;
-const RWP_KA = 120;           // kept connections per worker
+const RWP_ONESHOT = 1073741825;  // EPOLLIN | EPOLLONESHOT
 var rwp_n: u64;              // workers per generation, 0: none
 var rwp_role: u64;           // 1 in a worker
 var rwp_gen: u64;            // rpc_n_blocks + 1 of the live generation, 0 none
-var rwp_ctl_w: u64;          // the live generation's pipe (write end) + 1
+var rwp_ep: u64;             // the shared epoll set + 1
 var rwp_sock: [u64; 64];     // follower ends of the workers' sockets + 1
+var rwp_wsk: [u64; 64];      // worker ends + 1 (the file table is shared)
 var rwp_pid: [u64; 64];      // their pids (0: reaped)
+var rwp_ret: [u64; 64];      // 1: told to retire
 var rwp_wsock: u64;          // in a worker: its socket
+var rwp_ppid: u64;           // in a worker: the follower's pid
 var rwp_fds: [u8; 8];
 var rwp_msg: [u8; 64];
 var rwp_iov: [u8; 16];
 var rwp_cm: [u8; 24];
 var rwp_len: [u8; 8];
 var rwp_st: [u8; 8];
+var rwp_ev: [u8; 16];
+var rwp_pf: [u8; 8];
 var rwp_npoll: u64;
 var rwp_sgen: [u64; 64];     // the generation of each socket's worker
-var rwp_rr: u64;
-var rwp_ka: [u64; 120];      // in a worker: kept connections + 1
-@capacity(RWP_KA, drop) var rwp_nka: u64;
 var rwp_conn: [u8; 24] = "connection:";
 var rwp_close: [u8; 8] = "close";
 var rwp_h11: [u8; 16] = "HTTP/1.1";
@@ -88,12 +88,8 @@ fn rwp_upgrade(hlen: u64) -> u64 {
 }
 
 // In a worker: whether to keep the connection after this request (an
-// HTTP/1.1 request line, no Connection: close among the hlen head bytes,
-// room in rwp_ka).
+// HTTP/1.1 request line, no Connection: close among the hlen head bytes).
 fn rwp_keep(hlen: u64) -> u64 {
-    if rwp_nka >= RWP_KA {
-        return 0;
-    }
     let i = 0;
     while i + 10 < hlen && load8(rh_buf + i) != 13 fuel 65536 {
         i = i + 1;
@@ -140,8 +136,8 @@ fn rwp_sendfd(sock: u64, fd: u64, n: u64) -> u64 {
     return 0;
 }
 
-// recvmsg of 8 bytes and an fd on sock: the fd + 1 (0: none, the peer
-// gone), the 8 bytes in rwp_len.
+// recvmsg of 8 bytes and an fd on sock: the fd + 1 (0: none), the 8 bytes
+// in rwp_len.
 fn rwp_recvfd(sock: u64) -> u64 {
     store64(bufaddr(rwp_iov), bufaddr(rwp_len));
     store64(bufaddr(rwp_iov) + 8, 8);
@@ -166,8 +162,7 @@ fn rwp_recvfd(sock: u64) -> u64 {
     return (load64(bufaddr(rwp_cm) + 16) & 4294967295) + 1;
 }
 
-// In a worker: the connection fd and its n bytes read to the follower.
-// 3: handed off (the caller closes its copy).
+// In a worker: fd and its n bytes read to the follower. 3: handed off.
 fn rwp_handoff(fd: u64, n: u64) -> u64 {
     if rwp_sendfd(rwp_wsock, fd, n) != 0 {
         return 1;
@@ -176,34 +171,16 @@ fn rwp_handoff(fd: u64, n: u64) -> u64 {
     return 3;
 }
 
-// The follower: a worker's socket is readable: a handed-off request
-// (served here), an idle kept connection (passed to a live worker) or the
-// worker gone.
+// The follower: a handed-off request on a worker's socket, served here.
 fn rwp_recv(s: u64) -> u64 {
     let sock = rwp_sock[s] - 1;
     let fd1 = rwp_recvfd(sock);
     if fd1 == 0 {
-        syscall6(3, sock, 0, 0, 0, 0, 0);
-        rwp_sock[s] = 0;
         return 0;
     }
     let fd = fd1 - 1;
     let n = load64(bufaddr(rwp_len));
-    if n == 0 {
-        // round robin over the live generation's workers
-        let k = 0;
-        while k < RWP_MAX fuel RWP_MAX {
-            rwp_rr = (rwp_rr + 1) % RWP_MAX;
-            if rwp_sock[rwp_rr] != 0 && rwp_sgen[rwp_rr] == rwp_gen && rwp_pid[rwp_rr] != 0 {
-                rwp_sendfd(rwp_sock[rwp_rr] - 1, fd, 0);
-                break;
-            }
-            k = k + 1;
-        }
-        syscall6(3, fd, 0, 0, 0, 0, 0);
-        return 1;
-    }
-    if n > RH_BUF {
+    if n == 0 || n > RH_BUF {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 0;
     }
@@ -250,6 +227,18 @@ fn rwp_poll_done(p: u64) -> u64 {
     return 0;
 }
 
+// Whether fd is readable now.
+fn rwp_ready(fd: u64) -> u64 {
+    store64(bufaddr(rwp_pf), fd | (1 << 32));
+    let r = syscall6(7, bufaddr(rwp_pf), 1, 0, 0, 0, 0);
+    if rh_bad(r) || r == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// The follower: workers that exited, their sockets closed (a hand-off
+// they sent before exiting is served first).
 fn rwp_reap() -> u64 {
     let s = 0;
     while s < RWP_MAX fuel RWP_MAX {
@@ -257,6 +246,22 @@ fn rwp_reap() -> u64 {
             let r = syscall6(61, rwp_pid[s], bufaddr(rwp_st), 1, 0, 0, 0);
             if r == rwp_pid[s] || (rh_bad(r) && r != wsub(0, 4)) {
                 rwp_pid[s] = 0;
+                let k = 0;
+                while rwp_sock[s] != 0 && k < 64 && rwp_ready(rwp_sock[s] - 1) == 1 fuel 64 {
+                    if rwp_recv(s) == 0 {
+                        break;
+                    }
+                    k = k + 1;
+                }
+                if rwp_sock[s] != 0 {
+                    syscall6(3, rwp_sock[s] - 1, 0, 0, 0, 0, 0);
+                }
+                if rwp_wsk[s] != 0 {
+                    syscall6(3, rwp_wsk[s] - 1, 0, 0, 0, 0, 0);
+                }
+                rwp_sock[s] = 0;
+                rwp_wsk[s] = 0;
+                rwp_ret[s] = 0;
             }
         }
         s = s + 1;
@@ -264,87 +269,62 @@ fn rwp_reap() -> u64 {
     return 0;
 }
 
-// In a worker: one request on a kept connection (slot i) or a new one.
-fn rwp_one(c: u64, i: u64) -> u64 {
+// epoll_ctl(op) of fd in the shared set with events ev (data: the fd).
+fn rwp_ctl(op: u64, fd: u64, ev: u64) -> u64 {
+    // struct epoll_event { u32 events; u64 data; } (packed)
+    store64(bufaddr(rwp_ev), ev | (fd << 32));
+    store64(bufaddr(rwp_ev) + 8, 0);
+    return syscall6(233, rwp_ep - 1, op, fd, bufaddr(rwp_ev), 0, 0);
+}
+
+// In a worker: one request on connection c (armed 1: a kept connection
+// the set already holds); a kept one goes back to the set for any worker.
+fn rwp_one(c: u64, armed: u64) -> u64 {
     if rh_serve(c) == 4 {
-        if i == RWP_KA {
-            if rwp_nka < RWP_KA {
-                rwp_ka[rwp_nka] = c + 1;
-                rwp_nka = rwp_nka + 1;
-            } else {
-                syscall6(3, c, 0, 0, 0, 0, 0);
-            }
+        if armed == 1 {
+            rwp_ctl(3, c, RWP_ONESHOT);
+        } else {
+            rwp_ctl(1, c, RWP_ONESHOT);
         }
         return 0;
     }
-    syscall6(3, c, 0, 0, 0, 0, 0);
-    if i < RWP_KA {
-        rwp_nka = rwp_nka - 1;
-        rwp_ka[i] = rwp_ka[rwp_nka];
+    if armed == 1 {
+        rwp_ctl(2, c, 0);
     }
+    syscall6(3, c, 0, 0, 0, 0, 0);
     return 0;
 }
 
-// In a worker: accept and answer until the generation's pipe closes, then
-// hand the kept connections back.
-fn rwp_child(ctl: u64) -> u64 {
+// In a worker: take ready connections from the shared set and answer them
+// until told to retire.
+fn rwp_child() -> u64 {
     n_out = 0;
     rwp_role = 1;
-    rwp_nka = 0;
-    let fd = 3;
-    while fd < 1024 fuel 1024 {
-        if fd != rh_lfd - 1 && fd != ctl && fd != rwp_wsock {
-            syscall6(3, fd, 0, 0, 0, 0, 0);
-        }
-        fd = fd + 1;
-    }
-    let pfd = arena_alloc(8 * (RWP_KA + 3));
+    // die with the follower (PR_SET_PDEATHSIG SIGKILL)
+    syscall6(157, 1, 9, 0, 0, 0, 0);
+    let lfd = rh_lfd - 1;
+    let ev = arena_alloc(16);
     while 1 fuel 1000000000000 {
-        store64(pfd, (rh_lfd - 1) | (1 << 32));
-        store64(pfd + 8, ctl | (1 << 32));
-        store64(pfd + 16, rwp_wsock | (1 << 32));
-        let n = rwp_nka;
-        let i = 0;
-        while i < n fuel RWP_KA {
-            store64(pfd + 24 + 8 * i, (rwp_ka[i] - 1) | (1 << 32));
-            i = i + 1;
+        let r = syscall6(232, rwp_ep - 1, ev, 1, 50, 0, 0);
+        let fd = 0;
+        if r == 1 {
+            fd = load64(ev + 4) & 4294967295;
         }
-        let r = syscall6(7, pfd, n + 3, 4294967295, 0, 0, 0);
-        if rh_bad(r) == 0 && r != 0 {
-            if ((load64(pfd + 8) >> 48) & 65535) != 0 {
-                // retired: the kept connections to the follower
-                i = 0;
-                while i < rwp_nka fuel RWP_KA {
-                    rwp_sendfd(rwp_wsock, rwp_ka[i] - 1, 0);
-                    i = i + 1;
-                }
-                exit(0);
+        if rwp_ready(rwp_wsock) == 1 || syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid {
+            // retired: an event taken goes back for the next generation
+            if r == 1 && fd != lfd {
+                rwp_ctl(3, fd, RWP_ONESHOT);
             }
-            if ((load64(pfd + 16) >> 48) & 65535) != 0 {
-                let g = rwp_recvfd(rwp_wsock);
-                if g == 0 {
-                    exit(0);
-                }
-                if rwp_nka < RWP_KA {
-                    rwp_ka[rwp_nka] = g;
-                    rwp_nka = rwp_nka + 1;
-                } else {
-                    syscall6(3, g - 1, 0, 0, 0, 0, 0);
-                }
-            }
-            // kept connections, from the last so removals keep the rest in place
-            i = n;
-            while i > 0 fuel RWP_KA {
-                i = i - 1;
-                if ((load64(pfd + 24 + 8 * i) >> 48) & 65535) != 0 {
-                    rwp_one(rwp_ka[i] - 1, i);
-                }
-            }
-            if ((load64(pfd) >> 48) & 65535) != 0 {
-                let c = syscall6(43, rh_lfd - 1, 0, 0, 0, 0, 0);
+            exit(0);
+        }
+        if r == 1 {
+            if fd == lfd {
+                let c = syscall6(43, lfd, 0, 0, 0, 0, 0);
                 if rh_bad(c) == 0 {
-                    rwp_one(c, RWP_KA);
+                    rwp_one(c, 0);
                 }
+            } else {
+                rwp_one(fd, 1);
             }
         }
     }
@@ -352,8 +332,7 @@ fn rwp_child(ctl: u64) -> u64 {
 }
 
 // The follower, about to wait for input: a fresh generation when the head
-// moved since the live one was forked. Times its parts
-// (node/rpc_cache.tl rjc_warm, then the forks) for the summary line.
+// moved, then the live one retired; timed for the summary line.
 var rwp_gens: u64;
 var rwp_warm_ns: u64;
 var rwp_fork_ns: u64;
@@ -366,25 +345,24 @@ fn rwp_fresh() -> u64 {
     rjc_warm();
     let t1 = rjc_now();
     rwp_warm_ns = rwp_warm_ns + (t1 - t0);
-    if rwp_ctl_w == 0 {
-        // first generation: a non-blocking listener, so a worker that loses
-        // an accept to another goes back to poll
+    if rwp_ep == 0 {
+        // non-blocking: a worker that loses an accept goes back to the set
         syscall6(72, rh_lfd - 1, 4, 2048, 0, 0, 0);
-    } else {
-        syscall6(3, rwp_ctl_w - 1, 0, 0, 0, 0, 0);
-        rwp_ctl_w = 0;
+        let e = syscall6(291, 0, 0, 0, 0, 0, 0);
+        if rh_bad(e) {
+            return 1;
+        }
+        rwp_ep = e + 1;
+        rwp_ctl(1, rh_lfd - 1, 1);
     }
     rwp_reap();
-    if rh_bad(syscall6(293, bufaddr(rwp_fds), 0, 0, 0, 0, 0)) {
-        return 1;
-    }
-    let cr = load64(bufaddr(rwp_fds)) & 4294967295;
-    let cw = load64(bufaddr(rwp_fds)) >> 32;
     flush();
+    let me = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let g = rpc_n_blocks + 1;
     let k = 0;
     while k < rwp_n fuel RWP_MAX {
         let s = 0;
-        while s < RWP_MAX && (rwp_sock[s] != 0 || rwp_pid[s] != 0) fuel RWP_MAX {
+        while s < RWP_MAX && rwp_pid[s] != 0 fuel RWP_MAX {
             s = s + 1;
         }
         if s == RWP_MAX {
@@ -395,24 +373,38 @@ fn rwp_fresh() -> u64 {
         }
         let a = load64(bufaddr(rwp_fds)) & 4294967295;
         let b = load64(bufaddr(rwp_fds)) >> 32;
-        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        // clone(CLONE_FILES | SIGCHLD): copy-on-write memory, one file table
+        let pid = syscall6(56, 1024 | 17, 0, 0, 0, 0, 0);
         if pid == 0 {
             rwp_wsock = b;
-            rwp_child(cr);
+            rwp_ppid = me;
+            rwp_child();
         }
-        syscall6(3, b, 0, 0, 0, 0, 0);
         if rh_bad(pid) {
             syscall6(3, a, 0, 0, 0, 0, 0);
+            syscall6(3, b, 0, 0, 0, 0, 0);
             break;
         }
         rwp_sock[s] = a + 1;
+        rwp_wsk[s] = b + 1;
         rwp_pid[s] = pid;
-        rwp_sgen[s] = rpc_n_blocks + 1;
+        rwp_ret[s] = 0;
+        rwp_sgen[s] = g;
         k = k + 1;
     }
-    syscall6(3, cr, 0, 0, 0, 0, 0);
-    rwp_ctl_w = cw + 1;
-    rwp_gen = rpc_n_blocks + 1;
+    // the fresh generation answers from here on: retire the rest
+    if k > 0 {
+        let s2 = 0;
+        while s2 < RWP_MAX fuel RWP_MAX {
+            if rwp_pid[s2] != 0 && rwp_sgen[s2] != g && rwp_ret[s2] == 0 {
+                store64(bufaddr(rwp_len), 0);
+                syscall6(1, rwp_sock[s2] - 1, bufaddr(rwp_len), 8, 0, 0, 0);
+                rwp_ret[s2] = 1;
+            }
+            s2 = s2 + 1;
+        }
+    }
+    rwp_gen = g;
     let df = rjc_now() - t1;
     rwp_gens = rwp_gens + 1;
     rwp_fork_ns = rwp_fork_ns + df;

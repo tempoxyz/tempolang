@@ -31,6 +31,17 @@ var cp_pads: [u64; 4];
 var cp_pb: [u8; 17];
 var cp_tag: [u8; 16];
 var cp_otk: [u8; 32];
+// Generated code (crypto/chacha_jit.tl's cp_use_jit; 0: the tl0 rounds):
+// cp_jit_cc four ChaCha20 blocks at a time, cp_jit_py Poly1305 blocks.
+// ct-public: cp_jit_cc
+var cp_jit_cc: u64;
+// ct-public: cp_jit_py
+var cp_jit_py: u64;
+var cp_jctl: [u8; 256];
+var cp_jks: [u8; 256];
+var cp_jz: [u8; 256];
+var cp_jpc: [u8; 64];
+var cp_jpb: [u8; 16];
 
 // ChaCha20 state from key (32 bytes), counter and nonce (12 bytes).
 // ct-public: key nonce ctr
@@ -128,6 +139,9 @@ fn ct_cp_xor(src: u64, dst: u64, k: u64) -> u64 {
 // ct-entry
 // ct-public: ctr src n dst
 fn cp_stream(ctr: u64, src: u64, n: u64, dst: u64) -> u64 {
+    if cp_jit_cc != 0 {
+        return cp_jstream(ctr, src, n, dst);
+    }
     let p = 0;
     let c = ctr;
     while p < n fuel 1099511627776 {
@@ -140,6 +154,99 @@ fn cp_stream(ctr: u64, src: u64, n: u64, dst: u64) -> u64 {
         ct_cp_xor(src + p, dst + p, k);
         p = p + k;
         c = c + 1;
+    }
+    return 0;
+}
+
+// The lane counter offsets and step cj_cc_build's code reads from cp_jctl.
+fn cp_jinit() -> u64 {
+    let c = bufaddr(cp_jctl);
+    let i = 0;
+    while i < 4 fuel 4 {
+        store64(c + 128 + 16 * i, i);
+        store64(c + 136 + 16 * i, 0);
+        store64(c + 192 + 16 * i, 4);
+        store64(c + 200 + 16 * i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// ng >= 1 groups of four blocks from block counter ctr (state in cp_in):
+// dst[0..256 ng] = src[0..256 ng] ^ keystream.
+// ct-public: ctr src dst ng
+fn ct_cp_jrun(ctr: u64, src: u64, dst: u64, ng: u64) -> u64 {
+    let c = bufaddr(cp_jctl);
+    let i = 0;
+    while i < 8 fuel 8 {
+        store64(c + 8 * i, cp_in[2 * i] | (cp_in[2 * i + 1] << 32));
+        i = i + 1;
+    }
+    store64(c + 48, (ctr & CP_M32) | (cp_in[13] << 32));
+    store64(c + 64, src);
+    store64(c + 72, dst);
+    // ct-trusted: generated code (chacha_jit.tl), constant time by construction
+    call2(cp_jit_cc, c, ng);
+    return 0;
+}
+
+// dst[0..k] = src[0..k] ^ ks[0..k], eight bytes at a time.
+// ct-public: src ks dst k
+fn ct_cp_jxor(src: u64, ks: u64, dst: u64, k: u64) -> u64 {
+    let w = k / 8;
+    let j = 0;
+    while j < w fuel 137438953472 {
+        store64(dst + 8 * j, load64(src + 8 * j) ^ load64(ks + 8 * j));
+        j = j + 1;
+    }
+    let i = 8 * w;
+    while i < k fuel 8 {
+        store8(dst + i, load8(src + i) ^ load8(ks + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// cp_stream on the generated code: whole 256-byte groups in place, the
+// rest against one group of keystream in cp_jks.
+// ct-entry
+// ct-public: ctr src n dst
+fn cp_jstream(ctr: u64, src: u64, n: u64, dst: u64) -> u64 {
+    let g = n / 256;
+    if g > 0 {
+        ct_cp_jrun(ctr, src, dst, g);
+    }
+    let p = g * 256;
+    if p < n {
+        ct_cp_jrun(ctr + 4 * g, bufaddr(cp_jz), bufaddr(cp_jks), 1);
+        ct_cp_jxor(src + p, bufaddr(cp_jks), dst + p, n - p);
+    }
+    return 0;
+}
+
+// Blocks 0..3 into cp_jks and the one-time key (block 0) into cp_otk.
+fn ct_cp_jhead() -> u64 {
+    ct_cp_jrun(0, bufaddr(cp_jz), bufaddr(cp_jks), 1);
+    let i = 0;
+    while i < 32 fuel 32 {
+        cp_otk[i] = cp_jks[i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The AEAD's stream from block 1 after ct_cp_jhead: blocks 1..3 from
+// cp_jks, the rest from block 4 on.
+// ct-entry
+// ct-public: src n dst
+fn cp_jbody(src: u64, n: u64, dst: u64) -> u64 {
+    let k = n;
+    if k > 192 {
+        k = 192;
+    }
+    ct_cp_jxor(src, bufaddr(cp_jks) + 64, dst, k);
+    if n > 192 {
+        cp_jstream(4, src + 192, n - 192, dst + 192);
     }
     return 0;
 }
@@ -389,6 +496,9 @@ fn ct_cp_otk() -> u64 {
 // ct-entry
 // ct-public: aad aad_n ct n
 fn cp_aead_tag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
+    if cp_jit_py != 0 {
+        return cp_jtag(aad, aad_n, ct, n);
+    }
     ct_cp_poly_init(bufaddr(cp_otk));
     cp_poly_feed(aad, aad_n, 0);
     cp_poly_feed(ct, n, 0);
@@ -402,12 +512,81 @@ fn cp_aead_tag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
     return ct_cp_poly_finish();
 }
 
+// n bytes at a into the generated Poly1305 (cp_jpc), the last partial
+// block zero-padded.
+// ct-entry
+// ct-public: a n
+fn cp_jfeed(a: u64, n: u64) -> u64 {
+    let c = bufaddr(cp_jpc);
+    let nb = n / 16;
+    if nb > 0 {
+        store64(c + 48, a);
+        // ct-trusted: generated code (chacha_jit.tl), constant time by construction
+        call2(cp_jit_py, c, nb);
+    }
+    let r = n - 16 * nb;
+    if r > 0 {
+        let pb = bufaddr(cp_jpb);
+        store64(pb, 0);
+        store64(pb + 8, 0);
+        let i = 0;
+        while i < r fuel 16 {
+            store8(pb + i, load8(a + 16 * nb + i));
+            i = i + 1;
+        }
+        store64(c + 48, pb);
+        // ct-trusted: generated code (chacha_jit.tl), constant time by construction
+        call2(cp_jit_py, c, 1);
+    }
+    return 0;
+}
+
+// cp_aead_tag on the generated Poly1305 (radix 2^64), finished by
+// ct_cp_poly_finish from the same value in 26-bit limbs.
+// ct-entry
+// ct-public: aad aad_n ct n
+fn cp_jtag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
+    let k = bufaddr(cp_otk);
+    ct_cp_poly_init(k);
+    let c = bufaddr(cp_jpc);
+    store64(c, 0);
+    store64(c + 8, 0);
+    store64(c + 16, 0);
+    let r0 = load64(k) & 0x0ffffffc0fffffff;
+    let r1 = load64(k + 8) & 0x0ffffffc0ffffffc;
+    store64(c + 24, r0);
+    store64(c + 32, r1);
+    store64(c + 40, r1 + (r1 >> 2));
+    cp_jfeed(aad, aad_n);
+    cp_jfeed(ct, n);
+    let pb = bufaddr(cp_jpb);
+    store64(pb, aad_n);
+    store64(pb + 8, n);
+    store64(c + 48, pb);
+    // ct-trusted: generated code (chacha_jit.tl), constant time by construction
+    call2(cp_jit_py, c, 1);
+    let h0 = load64(c);
+    let h1 = load64(c + 8);
+    let h2 = load64(c + 16);
+    cp_h[0] = h0 & CP_M26;
+    cp_h[1] = (h0 >> 26) & CP_M26;
+    cp_h[2] = ((h0 >> 52) | (h1 << 12)) & CP_M26;
+    cp_h[3] = (h1 >> 14) & CP_M26;
+    cp_h[4] = (h1 >> 40) | (h2 << 24);
+    return ct_cp_poly_finish();
+}
+
 // ct-entry
 // ct-public: key nonce aad aad_n pt n out
 fn cp_seal(key: u64, nonce: u64, aad: u64, aad_n: u64, pt: u64, n: u64, out: u64) -> u64 {
     ct_cp_setup(key, nonce, 0);
-    ct_cp_otk();
-    cp_stream(1, pt, n, out);
+    if cp_jit_cc != 0 {
+        ct_cp_jhead();
+        cp_jbody(pt, n, out);
+    } else {
+        ct_cp_otk();
+        cp_stream(1, pt, n, out);
+    }
     cp_aead_tag(aad, aad_n, out, n);
     ct_cp_tagout(out + n);
     return n + 16;
@@ -443,7 +622,11 @@ fn cp_open(key: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, n: u64, out: u64
     }
     let m = n - 16;
     ct_cp_setup(key, nonce, 0);
-    ct_cp_otk();
+    if cp_jit_cc != 0 {
+        ct_cp_jhead();
+    } else {
+        ct_cp_otk();
+    }
     cp_aead_tag(aad, aad_n, ct, m);
     // ct-declassify: the tag check's verdict is the result
     let ok = ct_cp_tag_eq(ct + m);
@@ -451,7 +634,11 @@ fn cp_open(key: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, n: u64, out: u64
         ct_cp_zero(out, m);
         return CP_FAIL;
     }
-    cp_stream(1, ct, m, out);
+    if cp_jit_cc != 0 {
+        cp_jbody(ct, m, out);
+    } else {
+        cp_stream(1, ct, m, out);
+    }
     return m;
 }
 @legacy;

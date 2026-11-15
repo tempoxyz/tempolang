@@ -389,6 +389,8 @@ fn summary() -> u64 {
             kv2(26, rwp_fork_max / 1000);
         }
     }
+    imp_px_summary();
+    pax_summary();
     put('\n');
     flush();
     return 0;
@@ -611,6 +613,10 @@ fn line_head(num: u64) -> u64 {
 // prints "deferred_root <num> ok|bad"; a bad one stops snapshots. Returns 1
 // when the state's root is checked (also when nothing was deferred).
 fn root_settle(num: u64) -> u64 {
+    if ta_on == 1 {
+        // the executor's tries are stale (D line): its verifier has the roots
+        return 0;
+    }
     if imp_root_deferred == 0 {
         return 1;
     }
@@ -629,6 +635,29 @@ fn root_settle(num: u64) -> u64 {
         snap_bad = 1;
     }
     return ok;
+}
+
+// "async_root checked=<n> bad=<m> first_bad=<block>", part k with value v
+var ta_w: [u8; 48] = "async_root checked= bad= first_bad= ";
+fn ta_say(k: u64, v: u64) -> u64 {
+    let i = 0;
+    let lo = 0;
+    let n = 0;
+    while n < k fuel 48 {
+        if ta_w[i] == '=' {
+            n = n + 1;
+            lo = i + 1;
+        }
+        i = i + 1;
+    }
+    i = lo;
+    while ta_w[i] != '=' fuel 48 {
+        put(ta_w[i]);
+        i = i + 1;
+    }
+    put('=');
+    put_num(v);
+    return 0;
 }
 
 // ---- O: pipelined verification (a replay from the genesis or a snapshot) ----
@@ -846,6 +875,49 @@ fn yf_need(n: u64) -> u64 {
     return 1;
 }
 
+// TL_PARX (exec/par_ahead.tl): the next window's blocks, buffered whole,
+// to the workers before the first of them imports (at most the blocks the
+// Y line has left).
+fn yf_window(cnt: u64, done: u64) -> u64 {
+    let m = pax_max();
+    if cnt != 0 && cnt - done < m {
+        m = cnt - done;
+    }
+    let sl = pax_slots();
+    let p = 0;
+    let i = 0;
+    while i < m && yf_need(p + 1) == 1 fuel 65536 {
+        let b = load8(yf_buf + yf_s + p);
+        let total = 0;
+        if b >= 0xf8 {
+            let ll = b - 0xf7;
+            if yf_need(p + 1 + ll) == 0 {
+                break;
+            }
+            let len = 0;
+            let k = 0;
+            while k < ll fuel 8 {
+                len = (len << 8) | load8(yf_buf + yf_s + p + 1 + k);
+                k = k + 1;
+            }
+            total = 1 + ll + len;
+        } else if b >= 0xc0 {
+            total = 1 + b - 0xc0;
+        } else {
+            break;
+        }
+        if total > RAW_CAP || yf_s + p + total > YF_CAP || yf_need(p + total) == 0 {
+            break;
+        }
+        store64(sl + 16 * i, p);
+        store64(sl + 16 * i + 8, total);
+        p = p + total;
+        i = i + 1;
+    }
+    pax_start(yf_buf + yf_s, i);
+    return 0;
+}
+
 // The Y line: opens the path after the tag and imports each block in turn
 // (do_block, no B line: the number and hash come from the header). 0 at the
 // end of the file; 1 when it cannot be opened, ends inside a block or holds
@@ -885,7 +957,11 @@ fn yf_import() -> u64 {
     if pe != 0 && imp_have_parent == 1 && pipe_fork(imp_p_number) == 1 {
         cnt = pe - imp_p_number % pe;
     }
+    pax_init();
     while (cnt == 0 || done < cnt) && yf_need(1) == 1 fuel 1099511627776 {
+        if pax_on() != 0 && pe == 0 && pipe_child == 0 && pax_after() == 1 {
+            yf_window(cnt, done);
+        }
         let b = load8(yf_buf + yf_s);
         let total = 0;
         if b >= 0xf8 {
@@ -917,6 +993,7 @@ fn yf_import() -> u64 {
         prestate_reset();
         have_b = 0;
         let okb = n_all_ok;
+        pax_before();
         do_block(0, total);
         flush();
         done = done + 1;
@@ -924,6 +1001,8 @@ fn yf_import() -> u64 {
             cnt = done + pe;
         }
     }
+    pax_after();
+    pax_stop();
     syscall6(3, yf_fd, 0, 0, 0, 0, 0);
     sn_yoff = 0;
     if pipe_child == 1 || pipe_every != 0 {
@@ -1169,6 +1248,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if e == 0 || e == U_STATE_ROOT {
         state_commit();
         committed = 1;
+        if ta_on == 1 {
+            ta_ship(num, po[fld(inner, I_STATE_ROOT)]);
+        }
     } else if e > 100 && e < 107 {
         e = e;
     } else {
@@ -1574,6 +1656,22 @@ fn main() -> u64 {
             imp_genesis_header(pa, gts, ggl, gbf, g_extra, gxl, pb, tmp);
         } else if tag == 'O' {
             pipe_line();
+        } else if tag == 'D' {
+            // D [canary]: state roots on a second core (store/trie_async.tl):
+            // a verifier forked here from the state so far checks every
+            // later block's root while this process executes the next ones
+            // with its roots deferred; at EOF "async_root checked=<n>
+            // bad=<m> first_bad=<block>" before the summary, which then
+            // counts the checked blocks as state_ok; exit 44 on a bad root.
+            ta_canary = get_dec();
+            // seal a genesis load and sync the tries, so both copies
+            // start from clean tries
+            prestate_reset();
+            state_root(tmp);
+            flush();
+            if ta_start() == 0 {
+                imp_root_every = 4611686018427387904;
+            }
         } else if tag == 'Q' {
             // Q <summary every> <stop at the first bad block: 0|1> [<root
             // every>]: replay mode, a blk line only for a block that is not
@@ -1740,6 +1838,22 @@ fn main() -> u64 {
     if pend_n > 0 {
         pend_release(pend_n, 0, b_last, 10);
     }
+    let ta_was = ta_on;
+    if ta_finish() != 0 {
+        snap_bad = 1;
+    }
+    if ta_was == 1 {
+        // wall_ms runs to the last root checked, not the last block run
+        t_last = fol_now_us();
+        ta_say(0, ta_checked);
+        ta_say(1, ta_bad);
+        ta_say(2, ta_first_bad);
+        put('\n');
+        n_state_ok = n_state_ok + ta_checked;
+        n_state_def = n_state_def - ta_checked;
+        // a block whose root was not checked is not all ok
+        n_all_ok = n_all_ok - (ta_shipped - ta_checked);
+    }
     if imp_have_parent == 1 {
         root_settle(imp_p_number);
     }
@@ -1747,6 +1861,10 @@ fn main() -> u64 {
         snap_write(epoch_len);
     }
     summary();
+    if ta_was == 1 && ta_bad != 0 {
+        flush();
+        exit(44);
+    }
     if imp_hinted > 0 {
         // senders taken from N lines instead of recovered here
         w2(14);

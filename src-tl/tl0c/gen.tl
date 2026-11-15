@@ -67,7 +67,7 @@ fn gen_local(s: u64) -> u64 {
 
 fn gen_push_local(s: u64, d: u64) -> u64 {
     if n_loc == MAX_LOC {
-        t0_fail(45);
+        t0_lim(10);
     }
     loc_sym[n_loc] = s;
     loc_disp[n_loc] = d;
@@ -3101,7 +3101,7 @@ fn gen_while() -> u64 {
     n_loops = n_loops - 1;
     t0_cond_marks(c0, j);
     if n_loops == MAX_LOOPS {
-        t0_fail(45);
+        t0_lim(11);
     }
     loop_head[n_loops] = head;
     loop_end[n_loops] = end;

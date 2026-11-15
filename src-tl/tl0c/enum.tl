@@ -333,7 +333,7 @@ fn en_word(k: u64, always: u64) -> u64 {
 
 fn en_out(kind: u64, val: u64, n: u64, line: u64) -> u64 {
     if en_nout == MAX_TOK {
-        fail_at(7, line);
+        fail_lim(0, line);
     }
     en_ok[en_nout] = kind;
     en_ov[en_nout] = val;
@@ -498,7 +498,7 @@ fn en_scan_enum(i: u64) -> u64 {
         en_end();
     }
     if en_n == EN_MAXE {
-        fail_at(45, tok_line[i]);
+        fail_lim(13, tok_line[i]);
     }
     let id = en_n;
     en_n = en_n + 1;
@@ -528,7 +528,7 @@ fn en_scan_enum(i: u64) -> u64 {
             k = k + 1;
         }
         if en_nev == EN_MAXV {
-            fail_at(45, tok_line[j]);
+            fail_lim(14, tok_line[j]);
         }
         let m = en_dot(name, v);
         en_vs[en_nev] = v;
@@ -586,7 +586,7 @@ fn en_scan_fn(i: u64) -> u64 {
         // name : type
         let t = en_ty_at(j + 2);
         if en_npty == EN_MAXP {
-            fail_at(45, tok_line[j]);
+            fail_lim(15, tok_line[j]);
         }
         en_pty[en_npty] = t;
         en_npty = en_npty + 1;
@@ -620,7 +620,10 @@ fn en_pass1() -> u64 {
             depth = depth + 1;
             i = i + 1;
         } else if en_p(i, P_RB) {
-            depth = depth - 1;
+            // A stray } at the top level is the parser's error, not an underflow.
+            if depth > 0 {
+                depth = depth - 1;
+            }
             i = i + 1;
         } else if depth == 0 && en_isid(i, en_sym_enum) && tok_kind[i + 1] == TK_IDENT {
             i = en_scan_enum(i);
@@ -634,7 +637,9 @@ fn en_pass1() -> u64 {
         if en_p(i, P_LB) {
             depth = depth + 1;
         } else if en_p(i, P_RB) {
-            depth = depth - 1;
+            if depth > 0 {
+                depth = depth - 1;
+            }
         } else if depth == 0 && tok_kind[i] == TK_IDENT && tok_kind[i + 1] == TK_IDENT && tok_val[i] <= S_FN {
             let n = tok_val[i + 1];
             if en_ename[n] {
@@ -1267,7 +1272,7 @@ fn en_rewrite() -> u64 {
                 i = en_decl(i, 0);
                 continue;
             }
-            if en_isid(i, en_sym_priv) && en_isid(i + 1, en_sym_enum) {
+            if en_isid(i, en_sym_priv) && en_isid(i + 1, en_sym_enum) && tok_kind[i + 2] == TK_IDENT {
                 i = en_decl(i + 1, 1);
                 continue;
             }
@@ -1286,7 +1291,9 @@ fn en_rewrite() -> u64 {
             continue;
         }
         if en_p(i, P_RB) {
-            depth = depth - 1;
+            if depth > 0 {
+                depth = depth - 1;
+            }
             en_copy(i);
             i = i + 1;
             if depth == 0 {

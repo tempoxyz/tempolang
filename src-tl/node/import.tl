@@ -194,6 +194,7 @@ var imp_gas_sum: u64;
 fn imp_init(chain: u64) -> u64 {
     imp_chain = chain;
     exec_start();                // one-time exec start-up (idempotent)
+    imp_px_init();               // TL_PAR workers (in-block parallel execution)
     trie_init();                 // ordered-trie allocations (idempotent)
     imp_tmp = arena_alloc(64);
     imp_hash = arena_alloc(32);
@@ -1541,11 +1542,391 @@ var imp_clk: u64;         // 16
 fn imp_execute(blk: u64) -> u64 {
     imp_bad_tx = 18446744073709551615;
     imp_n_skip = 0;
+    imp_px_on = 0;
     let e = imp_execute1(blk);
+    if imp_px_on != 0 {
+        if imp_px_on == 1 {
+            imp_px_stop();
+        }
+        imp_px_on = 0;
+        if e != 0 {
+            // a sender the workers had not recovered yet was due before
+            // anything that failed after the sender loop
+            let se = imp_px_senders(blk);
+            if se != 0 {
+                imp_exec_reached = 0;
+                e = se;
+            }
+        }
+    }
     if cap_full != 0 {
         return U_CAP;
     }
     return e;
+}
+
+// ---- in-block parallel execution --------------------------------------------
+// With TL_PAR=<n> in the environment (1 to 16, read at imp_init; TL_PAR_MIN
+// the smallest block, default 128 txs), a verified block of that many txs
+// runs them speculatively in n worker processes forked after the block's
+// pre-execution, which see its state before its first tx: worker w takes
+// txs w, w + n, ..., recovers each one's sender (unless hinted) and runs it
+// recording its node reads and writes (node/iface.tl exec_par_run) into its
+// region of a shared mapping, then marks the tx's header. The committer (this
+// process) takes the txs in order: a record whose reads still match its node
+// state is replayed (exec_par_commit), anything else runs here as before
+// (exec_par_sync, exec_tx), so the node state, receipts and roots are the
+// sequential ones and the node's writes stream in tx order. A sender error
+// keeps its precedence: when the block fails, imp_execute recovers the
+// senders the workers had not, in order, before giving the failure.
+// Per tx header (PX_HDR bytes): state (0 pending, 1 record, 2 run here,
+// 3 sender failed), record offset, record length, sender recovered, sender.
+const PX_HDR = 64;
+const PX_WREG = 67108864;
+const PX_MAXW = 16;
+var imp_px_w: u64;          // workers (0: off)
+var imp_px_min: u64;
+var imp_px_mem: u64;        // shared mapping: headers, then a region per worker
+var imp_px_pid: [u64; 64];  // live workers (0: reaped; exec/par_ahead.tl's too)
+var imp_px_nk: u64;         // workers forked for this block
+var imp_px_on: u64;         // this block runs with workers
+var imp_px_need: u64;       // per tx: 1 while its sender is not recovered
+var imp_px_st: [u8; 16];    // wait4 status word
+var imp_px_rep: u64;        // records replayed
+var imp_px_run: u64;        // txs run on the committer in a parallel block
+var imp_px_blocks: u64;
+var imp_px_lbl: [u8; 128] = " par_blocks= par_rep= par_run= par_wait_us= par_commit_us= par_local_us= par_wr= par_wx= par_cr= par_cw= par_skip= par_chk=";
+var imp_px_tw: u64;         // committer time waiting for records (us)
+var imp_px_tc: u64;         // checking and replaying records
+var imp_px_tl: u64;         // running txs itself
+var imp_px_wr: u64;         // workers' sender recovery (us, summed over txs)
+var imp_px_wx: u64;         // workers' recorded execution (us, summed over txs)
+// exec/par_ahead.tl (TL_PARX): this block's txs have headers ahead
+// (imp_px_on 2), from header imp_pa_g of the table at imp_pa_hdr, records
+// in imp_pa_tab, of generation imp_pa_gen; imp_pa_n gets the block's txs.
+var imp_pa_on: u64;
+var imp_pa_tab: u64;
+var imp_pa_hdr: u64;
+var imp_pa_g: u64;
+var imp_pa_cap: u64;
+var imp_pa_gen: u64;
+var imp_pa_n: u64;
+
+// The state of tx header h (0 pending).
+fn imp_px_state(h: u64) -> u64 {
+    let s = load64(h);
+    if imp_px_on == 2 {
+        if (s >> 8) != imp_pa_gen {
+            return 0;
+        }
+        return s & 255;
+    }
+    return s;
+}
+
+fn imp_px_us() -> u64 {
+    syscall6(228, 1, imp_clk, 0, 0, 0, 0);
+    return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
+}
+
+// The summary's parallel fields (with TL_PAR only): blocks run in parallel,
+// records replayed, txs run on the committer.
+fn imp_px_summary() -> u64 {
+    if imp_px_w == 0 {
+        return 0;
+    }
+    let s = bufaddr(imp_px_lbl);
+    imp_px_put(s, 12);
+    put_num(imp_px_blocks);
+    imp_px_put(s + 12, 9);
+    put_num(imp_px_rep);
+    imp_px_put(s + 21, 9);
+    put_num(imp_px_run);
+    imp_px_put(s + 30, 13);
+    put_num(imp_px_tw);
+    imp_px_put(s + 43, 15);
+    put_num(imp_px_tc);
+    imp_px_put(s + 58, 14);
+    put_num(imp_px_tl);
+    imp_px_put(s + 72, 8);
+    put_num(imp_px_wr);
+    imp_px_put(s + 80, 8);
+    put_num(imp_px_wx);
+    imp_px_put(s + 88, 8);
+    put_num(exec_par_stat(0));
+    imp_px_put(s + 96, 8);
+    put_num(exec_par_stat(1));
+    imp_px_put(s + 104, 10);
+    put_num(exec_par_stat(2));
+    imp_px_put(s + 114, 9);
+    put_num(exec_par_stat(3));
+    return 0;
+}
+
+fn imp_px_put(p: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 64 {
+        put(load8(p + i));
+        i = i + 1;
+    }
+    return 0;
+}
+var imp_px_env: [u8; 24] = "/proc/self/environ";
+var imp_px_k1: [u8; 8] = "TL_PAR=";
+var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
+var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
+
+// The decimal value of environment entry key (klen bytes with its '=') in
+// e[0..n), or def.
+fn imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 1048576 {
+        let j = 0;
+        while j < klen && i + j < n && load8(e + i + j) == load8(key + j) fuel 64 {
+            j = j + 1;
+        }
+        if j == klen {
+            let v = 0;
+            let q = i + j;
+            while q < n && load8(e + q) >= '0' && load8(e + q) <= '9' fuel 20 {
+                v = v * 10 + load8(e + q) - '0';
+                q = q + 1;
+            }
+            return v;
+        }
+        while i < n && load8(e + i) != 0 fuel 1048576 {
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    return def;
+}
+
+fn imp_px_init() -> u64 {
+    if imp_px_need != 0 {
+        return 0;
+    }
+    let cap = 1048576;
+    let b = mmap(cap);
+    let n = 0;
+    let fd = syscall6(2, bufaddr(imp_px_env), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 0 {
+        while n < cap fuel 1024 {
+            let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
+            if slt(r, 1) == 1 {
+                break;
+            }
+            n = n + r;
+        }
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+    }
+    let w = imp_px_getenv(b, n, bufaddr(imp_px_k1), 7, 0);
+    imp_px_min = imp_px_getenv(b, n, bufaddr(imp_px_k2), 11, 128);
+    exec_par_canary(imp_px_getenv(b, n, bufaddr(imp_px_k3), 14, 0));
+    if w > PX_MAXW {
+        w = PX_MAXW;
+    }
+    imp_px_need = arena_alloc(IMP_MAX_TX);
+    if w == 0 {
+        return 0;
+    }
+    // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write
+    let m = syscall6(9, 0, PX_HDR * IMP_MAX_TX + w * PX_WREG, 3, 16417, 18446744073709551615, 0);
+    if m > 18446744073709547520 {
+        return 0;
+    }
+    imp_px_mem = m;
+    imp_px_w = w;
+    return 0;
+}
+
+// Worker w: its txs, then exit without flushing anything.
+fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+    if_txquiet = 1;
+    let reg = imp_px_mem + PX_HDR * IMP_MAX_TX + w * PX_WREG;
+    let pos = 0;
+    let k = w;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        let t = pv[txs] + k;
+        let ok = 1;
+        let c0 = imp_px_us();
+        if load8(imp_sys + k) == 1 {
+            ok = 0;
+            store64(h, 2);
+        } else if load8(imp_px_need + k) == 1 {
+            if recover_sender(t, imp_senders + k * 32) != IF_OK {
+                ok = 0;
+                store64(h, 3);
+            } else {
+                mem_copy(h + 32, imp_senders + k * 32, 20);
+                store64(h + 24, 1);
+            }
+        }
+        let c1 = imp_px_us();
+        if ok == 1 {
+            let len = exec_par_run(t, imp_senders + k * 32, env, reg + pos, PX_WREG - pos);
+            if len == 0 {
+                store64(h, 2);
+            } else {
+                store64(h + 8, reg + pos - imp_px_mem);
+                store64(h + 16, len);
+                pos = pos + len;
+            }
+            store64(h + 56, (c1 - c0) | ((imp_px_us() - c1) << 32));
+            if len != 0 {
+                store64(h, 1);
+            }
+        }
+        k = k + imp_px_w;
+    }
+    syscall6(231, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Forks the workers; 0 when none could start.
+fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        store64(h, 0);
+        store64(h + 24, 0);
+        k = k + 1;
+    }
+    flush();
+    imp_px_nk = 0;
+    let w = 0;
+    while w < imp_px_w fuel PX_MAXW {
+        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            imp_px_child(w, txs, n, env);
+        }
+        if slt(pid, 0) == 1 {
+            break;
+        }
+        imp_px_pid[w] = pid;
+        imp_px_nk = w + 1;
+        w = w + 1;
+    }
+    imp_px_blocks = imp_px_blocks + 1;
+    if imp_px_nk > 0 {
+        exec_par_begin(1);
+    }
+    return imp_px_nk;
+}
+
+// Worker w exited (reaped here).
+fn imp_px_dead(w: u64) -> u64 {
+    let pid = imp_px_pid[w];
+    if pid == 0 {
+        return 1;
+    }
+    if syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0) == pid {
+        imp_px_pid[w] = 0;
+        return 1;
+    }
+    return 0;
+}
+
+fn imp_px_stop() -> u64 {
+    let w = 0;
+    while w < imp_px_nk fuel PX_MAXW {
+        let pid = imp_px_pid[w];
+        if pid != 0 {
+            syscall6(62, pid, 9, 0, 0, 0, 0);
+            while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            }
+            imp_px_pid[w] = 0;
+        }
+        w = w + 1;
+    }
+    imp_px_nk = 0;
+    exec_par_begin(0);
+    return 0;
+}
+
+// Recovers, in order, the senders still due; 0, or the sender error.
+fn imp_px_senders(blk: u64) -> u64 {
+    let txs = fld(blk, B_TXS);
+    let n = pl[txs];
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        if load8(imp_px_need + k) == 1 {
+            let s = recover_sender(pv[txs] + k, imp_senders + k * 32);
+            store8(imp_px_need + k, 0);
+            if s == IF_UNAVAILABLE {
+                return U_SENDER;
+            }
+            if s != IF_OK {
+                imp_bad_tx = k;
+                return E_SENDER;
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Tx k (t) on the committer: its record replayed, else run here.
+fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
+    let h = imp_px_mem + PX_HDR * k;
+    let mb = imp_px_mem;
+    let w = 0;
+    if imp_px_on == 2 {
+        h = imp_pa_hdr + PX_HDR * (imp_pa_g + k);
+        mb = imp_pa_tab;
+        if imp_px_nk > 0 {
+            w = (imp_pa_g + k) % imp_px_nk;
+        }
+        if load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
+            w = load64(h + 24) - 1;
+        }
+    } else {
+        w = k % imp_px_w;
+    }
+    let i = 0;
+    let t0 = imp_px_us();
+    while imp_px_state(h) == 0 fuel 18446744073709551615 {
+        if w >= imp_px_nk {
+            break;
+        }
+        i = i + 1;
+        if (i & 255) == 0 && imp_px_dead(w) == 1 && imp_px_state(h) == 0 {
+            break;
+        }
+        syscall6(24, 0, 0, 0, 0, 0, 0);
+    }
+    let st = imp_px_state(h);
+    if load8(imp_px_need + k) == 1 {
+        if st != 0 && st != 3 && load64(h + 24) != 0 {
+            mem_copy(imp_senders + k * 32, h + 32, 20);
+        } else if recover_sender(t, imp_senders + k * 32) != IF_OK {
+            return IF_UNAVAILABLE;       // imp_execute recovers it again and reports it
+        }
+        store8(imp_px_need + k, 0);
+    }
+    let t1 = imp_px_us();
+    imp_px_tw = imp_px_tw + t1 - t0;
+    imp_px_wr = imp_px_wr + (load64(h + 56) & 4294967295);
+    imp_px_wx = imp_px_wx + (load64(h + 56) >> 32);
+    if st == 1 {
+        let r = exec_par_commit(mb + load64(h + 8), env);
+        let t2 = imp_px_us();
+        imp_px_tc = imp_px_tc + t2 - t1;
+        t1 = t2;
+        if r == IF_OK {
+            imp_px_rep = imp_px_rep + 1;
+            return IF_OK;
+        }
+        if r == IF_UNAVAILABLE {
+            return r;
+        }
+    }
+    exec_par_sync();
+    imp_px_run = imp_px_run + 1;
+    let rl = exec_tx(t, imp_senders + k * 32, env);
+    imp_px_tl = imp_px_tl + imp_px_us() - t1;
+    return rl;
 }
 
 @roots(report) fn imp_execute1(blk: u64) -> u64 {
@@ -1578,15 +1959,28 @@ fn imp_execute(blk: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
+    if imp_px_w > 0 && imp_build == 0 && n >= imp_px_min && if_par_veto == 0 {
+        imp_px_on = 1;
+    }
+    if imp_pa_on == 1 {
+        imp_pa_n = n;
+        imp_px_on = 0;
+        if imp_build == 0 && if_par_veto == 0 && imp_pa_g + n <= imp_pa_cap {
+            imp_px_on = 2;
+        }
+    }
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let t0 = pv[txs] + k;
         store8(imp_skip + k, 0);
         store8(imp_sys + k, imp_is_system(t0));
         let s = IF_OK;
+        store8(imp_px_need + k, 0);
         if hinted == 1 && load8(imp_hint + k * 21) == 0 {
             mem_copy(imp_senders + k * 32, imp_hint + k * 21 + 1, 20);
             imp_hinted = imp_hinted + 1;
+        } else if imp_px_on != 0 && load8(imp_sys + k) == 0 {
+            store8(imp_px_need + k, 1);  // a worker recovers it
         } else {
             s = recover_sender(t0, imp_senders + k * 32);
         }
@@ -1663,6 +2057,15 @@ fn imp_execute(blk: u64) -> u64 {
     }
     imp_trie_open = 1;
     imp_lanes_begin(hdr);
+    if imp_px_on == 1 && (if_par_veto == 1 || imp_px_start(txs, n, env) == 0) {
+        imp_px_stop();
+        imp_px_on = 0;
+        let se = imp_px_senders(blk);
+        if se != 0 {
+            imp_exec_reached = 0;
+            return se;
+        }
+    }
     let seen_sys = 0;
     let kk = 0;                  // the receipt's index (k less the skipped)
     let ran = 0;
@@ -1702,6 +2105,7 @@ fn imp_execute(blk: u64) -> u64 {
             }
             seen_sys = 1;
             imp_section = SEC_SYSTEM;
+            exec_par_sync();
             ve = imp_exec_system_tx(t);
             if ve != 0 {
                 return ve;
@@ -1734,7 +2138,11 @@ fn imp_execute(blk: u64) -> u64 {
                 k = k + 1;
                 continue;
             }
-            s = exec_tx(t, imp_senders + k * 32, env);
+            if imp_px_on != 0 {
+                s = imp_px_exec(k, t, env);
+            } else {
+                s = exec_tx(t, imp_senders + k * 32, env);
+            }
             ran = ran + 1;
         }
         if s == IF_UNAVAILABLE {
@@ -1770,6 +2178,7 @@ fn imp_execute(blk: u64) -> u64 {
     let xf = fld(inner, I_EXTRA);
     if_extra = po[xf];
     if_extra_len = pl[xf];
+    exec_par_sync();
     if exec_block_end(env) != IF_OK {
         return U_EXEC;
     }
