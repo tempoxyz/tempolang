@@ -45,6 +45,7 @@
 // this file can be concatenated with rt.tl, keccak.tl and others.
 
 const SK_M32 = 4294967295;
+const SK_M34 = 17179869183;
 const SK_ONES = 18446744073709551615;
 const SK_NSLOT = 512;
 const SK_LIMBS = 4096;
@@ -110,11 +111,13 @@ const EC_NBITS = 132;
 @slots(skf, 1) const EC_QY = 33;
 @slots(skf, 4) const EC_V = 26;    // ecrecover locals z, 1/r, u1, u2
 
-var skf: [u64; SK_LIMBS];
-var sk_t: [u64; 18];
+@range(SK_M32) var skf: [u64; SK_LIMBS];
+@range(SK_M32) var sk_t: [u64; 18];
 var sk_u: [u64; 18];
-var sk_s: [u64; 9];
-var sk_d: [u64; 9];
+// sk_s holds 32-bit limbs only; the top carry of a sum or fold is sk_sh.
+@range(SK_M32) var sk_s: [u64; 8];
+@range(SK_M34) var sk_sh: u64;
+@range(SK_M32) var sk_d: [u64; 9];
 var sk_ready: u64;
 var ec_low_s: u64;
 var ec_in: [u8; 96];
@@ -378,7 +381,7 @@ fn ct_sk_csub(d: u64, m: u64) -> u64 {
         w = t >> 63;
         i = i + 1;
     }
-    let bw = wsub(sk_s[8], w) >> 63;
+    let bw = wsub(sk_sh, w) >> 63;
     let mk = wsub(0, bw);
     i = 0;
     while i < 8 fuel 8 {
@@ -392,7 +395,6 @@ fn ct_sk_csub(d: u64, m: u64) -> u64 {
 // ct-public: d a b m
 @slots(skf, d, a, b, m)
 @pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT && m < SK_NSLOT)
-@trusted("limb sums of skf words below 2^32 each, with no @range on skf to prove it")
 fn ct_sk_add(d: u64, a: u64, b: u64, m: u64) -> u64 {
     let c = 0;
     let i = 0;
@@ -402,7 +404,7 @@ fn ct_sk_add(d: u64, a: u64, b: u64, m: u64) -> u64 {
         c = v >> 32;
         i = i + 1;
     }
-    sk_s[8] = c;
+    sk_sh = c;
     ct_sk_csub(d, m);
     return 0;
 }
@@ -411,7 +413,6 @@ fn ct_sk_add(d: u64, a: u64, b: u64, m: u64) -> u64 {
 // ct-public: d a b m
 @slots(skf, d, a, b, m)
 @pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT && m < SK_NSLOT)
-@trusted("limb sums of sk_s and skf words below 2^32 each, with no @range on either to prove it")
 fn ct_sk_sub(d: u64, a: u64, b: u64, m: u64) -> u64 {
     let w = 0;
     let i = 0;
@@ -437,11 +438,11 @@ fn ct_sk_sub(d: u64, a: u64, b: u64, m: u64) -> u64 {
 // ct-public: a b
 @slots(skf, a, b)
 @pre(a < SK_NSLOT && b < SK_NSLOT)
-@trusted("sk_t column accumulators below 2^40 across the product loops, a bound the interval prover does not keep")
+@trusted("sk_u column accumulators below 2^40 across the product loops, a bound the interval prover does not keep")
 fn ct_sk_mulraw(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 18 fuel 18 {
-        sk_t[i] = 0;
+        sk_u[i] = 0;
         i = i + 1;
     }
     i = 0;
@@ -450,8 +451,8 @@ fn ct_sk_mulraw(a: u64, b: u64) -> u64 {
         let j = 0;
         while j < 8 fuel 8 {
             let p = x * skf[b * 8 + j];
-            sk_t[i + j] = sk_t[i + j] + (p & SK_M32);
-            sk_t[i + j + 1] = sk_t[i + j + 1] + (p >> 32);
+            sk_u[i + j] = sk_u[i + j] + (p & SK_M32);
+            sk_u[i + j + 1] = sk_u[i + j + 1] + (p >> 32);
             j = j + 1;
         }
         i = i + 1;
@@ -459,20 +460,20 @@ fn ct_sk_mulraw(a: u64, b: u64) -> u64 {
     let c = 0;
     i = 0;
     while i < 17 fuel 17 {
-        let v = sk_t[i] + c;
+        let v = sk_u[i] + c;
         sk_t[i] = v & SK_M32;
         c = v >> 32;
         i = i + 1;
     }
+    sk_t[17] = 0;
     return 0;
 }
 
 // ---- Fp: special-form reduction, 2^256 = 2^32 + 977 (mod p) ----
 
-// Folds sk_s[8] back into sk_s[0..8].
-@trusted("sk_s limbs below 2^32 and a small top carry, which no @range states")
+// Folds sk_sh back into sk_s[0..8].
 fn ct_sk_foldp() -> u64 {
-    let h = sk_s[8];
+    let h = sk_sh;
     let v = sk_s[0] + h * 977;
     sk_s[0] = v & SK_M32;
     let c = v >> 32;
@@ -486,7 +487,7 @@ fn ct_sk_foldp() -> u64 {
         c = v >> 32;
         i = i + 1;
     }
-    sk_s[8] = c;
+    sk_sh = c;
     return 0;
 }
 
@@ -494,7 +495,6 @@ fn ct_sk_foldp() -> u64 {
 // ct-public: d
 @slots(skf, d)
 @pre(d < SK_NSLOT)
-@trusted("column sums of sk_t below 2^42: a bound across mulraw's accumulation that the interval prover does not keep")
 fn ct_sk_redp(d: u64) -> u64 {
     let c = 0;
     let prev = 0;
@@ -507,7 +507,7 @@ fn ct_sk_redp(d: u64) -> u64 {
         prev = h;
         i = i + 1;
     }
-    sk_s[8] = c + prev;
+    sk_sh = c + prev;
     ct_sk_foldp();
     ct_sk_foldp();
     ct_sk_csub(d, SK_P);
@@ -520,7 +520,6 @@ fn ct_sk_redp(d: u64) -> u64 {
 // ct-public: d a b
 @slots(skf, d, a, b)
 @pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT)
-@trusted("limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is")
 fn ct_fe_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -931,7 +930,6 @@ fn ct_fe_mul(d: u64, a: u64, b: u64) -> u64 {
 // ct-public: d a
 @slots(skf, d, a)
 @pre(d < SK_NSLOT && a < SK_NSLOT)
-@trusted("limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is")
 fn ct_fe_sqr(d: u64, a: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -1252,7 +1250,6 @@ fn ct_fe_sqr(d: u64, a: u64) -> u64 {
 // ct-public: d a b
 @slots(skf, d, a, b)
 @pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT)
-@trusted("limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is")
 fn ct_sc_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -1828,7 +1825,6 @@ fn ct_sc_mul(d: u64, a: u64, b: u64) -> u64 {
 // ct-public: d a
 @slots(skf, d, a)
 @pre(d < SK_NSLOT && a < SK_NSLOT)
-@trusted("limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is")
 fn ct_sc_sqr(d: u64, a: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2312,7 +2308,6 @@ fn ct_sc_sqr(d: u64, a: u64) -> u64 {
 // ct-public: d a b
 @slots(skf, d, a, b)
 @pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT)
-@trusted("limb sums of skf words below 2^32 each, with no @range on skf to prove it")
 fn ct_fe_add(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2472,7 +2467,6 @@ fn ct_fe_sub(d: u64, a: u64, b: u64) -> u64 {
 // ct-public: d a b
 @slots(skf, d, a, b)
 @pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT)
-@trusted("limb sums of skf words below 2^32 each, with no @range on skf to prove it")
 fn ct_sc_add(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2752,10 +2746,11 @@ fn ct_sk_redn(d: u64) -> u64 {
     ct_sk_foldn();
     ct_sk_foldn();
     let i = 0;
-    while i < 9 fuel 9 {
+    while i < 8 fuel 8 {
         sk_s[i] = sk_t[i];
         i = i + 1;
     }
+    sk_sh = sk_t[8];
     ct_sk_csub(d, SK_N);
     return 0;
 }
@@ -2773,7 +2768,7 @@ fn ct_sc_reduce(d: u64, a: u64) -> u64 {
         sk_s[i] = skf[a * 8 + i];
         i = i + 1;
     }
-    sk_s[8] = 0;
+    sk_sh = 0;
     ct_sk_csub(d, SK_N);
     return 0;
 }
