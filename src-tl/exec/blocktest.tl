@@ -1154,7 +1154,7 @@ fn bt_syscall(aw: u64, d: u64, n: u64, fork: u64, checked: u64) -> u64 {
     sx_warm_acct(t);
     let zero = bt_tw(17);
     w_zero(zero);
-    let st = bz_ev_exec_frame(sx_code[t], sx_clen[t], t, sys, zero, d, n, 0, BT_SYS_GAS, 0);
+    let st = ev_exec_frame(EV_REC, sx_code[t], sx_clen[t], t, sys, zero, d, n, 0, BT_SYS_GAS, 0);
     if st != EV_OK {
         jr_revert(0);
     }
@@ -2257,10 +2257,6 @@ fn bt_mutants() -> u64 {
 
 @trusted("crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid") fn bz_ecrecover_address(v: u64) -> u64 {
     return ecrecover_address(v);
-}
-
-@trusted("evm.tl's ev_exec_frame, not checked yet: runs a call frame") fn bz_ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
-    return ev_exec_frame(code, clen, self, caller, value, data, dlen, stat, gas, depth);
 }
 
 @trusted("store/mpt.tl's mpt_mark, not checked yet: the trie entry mark") fn bz_mpt_mark() -> u64 {
