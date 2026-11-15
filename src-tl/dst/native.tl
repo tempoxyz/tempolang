@@ -24,6 +24,10 @@ var dst_n_err: u64;
 var dst_argi: [u64; MAX_PARAMS];
 var dst_cellp: u64;
 var dst_args: u64;
+// Static homes of dst_cellp (DST_MAX_SLOTS pointers) and dst_args
+// (MAX_PARAMS U256s).
+var dst_cellb: [u8; 512];
+var dst_argb: [u8; 384];
 
 fn bytes_eq(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
     if e1 < s1 || e2 < s2 || s1 > MAX_SRC || s2 > MAX_SRC {
@@ -111,8 +115,11 @@ fn map_code() -> u64 {
         i = i + 1;
     }
     mprotect(dst_code, n, 5);
-    dst_cellp = arena_alloc(DST_MAX_SLOTS * 8);
-    dst_args = arena_alloc(MAX_PARAMS * 32);
+    if DST_MAX_SLOTS * 8 > 512 || MAX_PARAMS * 32 > 384 {
+        rt_fatal(2);
+    }
+    dst_cellp = bufaddr(dst_cellb);
+    dst_args = bufaddr(dst_argb);
     return 0;
 }
 
@@ -137,6 +144,14 @@ fn pool_index(u: u64) -> u64 {
 // PoolCells::key_index: an argument's (dst_argi), a constant's value's, or
 // a cell key's pre-state value's (cell (s, arg k, 0)).
 fn native_key(k: u64) -> u64 {
+    return native_key_d(ASM_MAX_DEPTH, k);
+}
+
+// native_key with a depth budget dep (above the call-depth trap's).
+@rec(ASM_MAX_DEPTH) fn native_key_d(dep: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if k == NO_KEY {
         return 0;
     }
@@ -145,8 +160,8 @@ fn native_key(k: u64) -> u64 {
         if n >= MAX_KNODES {
             rt_fatal(2);
         }
-        let a = native_key(kn_k0[n]);
-        let b = native_key(kn_k1[n]);
+        let a = native_key_d(dep - 1, kn_k0[n]);
+        let b = native_key_d(dep - 1, kn_k1[n]);
         cell_get(SL_VAL, kn_st[n], a, b);
         return pool_index(SL_VAL);
     }
@@ -182,7 +197,11 @@ fn native_run(op: u64) -> u64 {
         }
         let a = native_key(dst_sl_k0[k]);
         let b = native_key(dst_sl_k1[k]);
-        store64(dst_cellp + i * 8, cell_addr(dst_sl_st[k], a, b));
+        let cp = dst_cellp;
+        if cp > 140737488355328 {
+            rt_fatal(2);
+        }
+        store64(cp + i * 8, cell_addr(dst_sl_st[k], a, b));
         i = i + 1;
     }
     let j = 0;
@@ -190,7 +209,11 @@ fn native_run(op: u64) -> u64 {
         rt_fatal(2);
     }
     while j < op_np[op] * 4 && j < 48 fuel 48 {
-        store64(dst_args + j * 8, limb[SL_ARG0 * 4 + j]);
+        let ap = dst_args;
+        if ap > 140737488355328 {
+            rt_fatal(2);
+        }
+        store64(ap + j * 8, limb[SL_ARG0 * 4 + j]);
         j = j + 1;
     }
     return call2(dst_code + dst_op_off[op], dst_cellp, dst_args);
