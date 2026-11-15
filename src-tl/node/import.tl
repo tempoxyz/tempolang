@@ -1836,6 +1836,7 @@ var imp_px_pid: [u64; 64];  // live workers (0: reaped; exec/par_ahead.tl's too)
 var imp_px_nk: u64;         // workers forked for this block
 var imp_px_unk: [u64; 64];  // 1: worker w is still being forked (imp_px_spawn), its pid not read yet
 var imp_px_pg: u64;         // the workers' process group (worker 0's pid; 0: none)
+var imp_px_ppid: u64;       // the committer's pid: the block's workers die with it (imp_pdeath)
 var imp_px_ch: [u64; 8];    // imp_px_dead's chain of forkers
 var imp_px_on: u64;         // this block runs with workers
 var imp_px_need: u64;       // per tx: 1 while its sender is not recovered
@@ -1989,6 +1990,7 @@ var imp_px_lbl3: [u8; 16] = " par_fast=";
 const PX_KLN = 1048576;
 const PX_KTB = 33558528;     // 64 + 16 * 2^21, page-rounded
 var imp_px_kmem: u64;
+var imp_px_ep: u64;          // the barrier's epoch when not 0 (node/fpx.tl's workers, which count no blocks)
 var imp_px_run0: u64;
 var imp_px_ndiv0: u64;
 var imp_px_nfast: u64;      // records replayed by the sharded commit
@@ -3014,7 +3016,7 @@ var imp_sq_k: [u64; 256];
 var imp_sq_p: [u64; 256];
 @capacity(256, drop) var imp_sqn: u64;
 
-fn imp_sq_resolve() -> u64 {
+@total fn imp_sq_resolve() -> u64 {
     if imp_sqn == 0 {
         return 0;
     }
@@ -3427,6 +3429,9 @@ fn imp_px_shard(w: u64, n: u64) -> u64 {
     }
     let nw = imp_px_w;
     let ep = imp_px_blocks + 1;          // the committer counts this block after the forks
+    if imp_px_ep != 0 {
+        ep = imp_px_ep;
+    }
     let lists = km + 4096;
     let tabs = lists + nw * 8 * PX_KLN;
     let lst = lists + w * 8 * PX_KLN;
@@ -3652,6 +3657,19 @@ fn imp_px_forker(x: u64) -> u64 {
     return 0;
 }
 
+// In a forked child, first: SIGKILL when the process it works for (pp, its
+// parent) dies (PR_SET_PDEATHSIG), and exit at once when pp died before
+// the prctl (the child then belongs to init or a subreaper). Workers in a
+// process group of their own (imp_px_spawn) outlive a killed group
+// otherwise, holding the node's sockets (a devnet's next start fails).
+fn imp_pdeath(pp: u64) -> u64 {
+    syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL
+    if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
+        syscall6(231, 9, 0, 0, 0, 0, 0);
+    }
+    return 0;
+}
+
 // Worker 0 (forked by the committer): forks the other workers in a tree,
 // each a child of the committer (CLONE_PARENT) in worker 0's process
 // group, so the committer forks once per block and the page-table copies
@@ -3670,6 +3688,7 @@ fn imp_px_spawn(txs: u64, n: u64, env: u64) -> u64 {
             pid = syscall6(56, 32785, 0, 0, 0, 0, 0);   // clone(CLONE_PARENT | SIGCHLD)
         }
         if pid == 0 {
+            imp_pdeath(imp_px_ppid);                    // the committer's child too
             lo = mid;
         } else {
             if slt(pid, 0) == 1 {
@@ -3735,10 +3754,14 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     }
     st_q_turn();                 // the block's new slot entries go in a small table
     state_fork_skip(1);
+    exec_fork_wipe(1);
+    imp_px_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
+        imp_pdeath(imp_px_ppid);
         imp_px_spawn(txs, n, env);
     }
+    exec_fork_wipe(0);
     if slt(pid, 0) == 0 {
         syscall6(109, pid, pid, 0, 0, 0, 0);    // setpgid, also done by worker 0 itself
         imp_px_pg = pid;

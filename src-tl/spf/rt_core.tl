@@ -19,7 +19,7 @@ var rt_fatal_code: u64;
     return code / z;
 }
 
-fn rt_mmap(n: u64) -> u64 {
+@trusted("n fresh zeroed bytes from the bump arena; arena_alloc halts when the arena is full") fn rt_mmap(n: u64) -> u64 {
     return arena_alloc(n);
 }
 

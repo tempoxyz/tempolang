@@ -96,6 +96,9 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
     while e < 128 && asm_full_msg[e] != 0 fuel 128 {
         e = e + 1;
     }
+    if e < i {
+        rt_fatal(1);
+    }
     write(2, asm_full_msg, i, e - i);
     return 0;
 }

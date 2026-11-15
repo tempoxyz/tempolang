@@ -12,7 +12,8 @@
 // and nothing one byte off, and gas_set_fork keeps its tables when called
 // again with the same schedule while evm.tl's dispatch table follows every
 // change (CLZ undefined on Cancun, defined on Osaka, undefined again).
-// Prints 'evm_pac ok checks=N' or exits 1.
+// It also checks state.tl's sx_sort (pc_sort_check) and span.tl's copy and zero
+// loops (pc_copy_check). Prints 'evm_pac ok checks=N' or exits 1.
 var pc_bad: u64;
 var pc_n: u64;
 var pc_rng: u64;
@@ -135,6 +136,84 @@ fn pc_same(p: u64, code: u64, n: u64) -> u64 {
     pc_check(ok);
     pc_check(span_ld64(wsub(p, 8), 1, 0) == 0);
     pc_check(pc_ref_same(code, n, fj));
+    return 0;
+}
+
+// state.tl's sx_sort over its radix path (more than SX_RSORT words, all
+// below 2^20) and its fallback (a word at 2^20 or more): the result is in
+// order and keeps the sum and xor of the words.
+@span(p, 49600) fn pc_sort_check(p: u64) -> u64 {
+    let r = 0;
+    while r < 40 fuel 40 {
+        let n = 129 + pc_next() % 6000;
+        let big = r % 5 == 4;
+        let s = 0;
+        let x = 0;
+        let i = 0;
+        while i < n fuel 6200 {
+            let v = pc_next() % 1048576;
+            if r % 3 == 1 {
+                v = v % 64;
+            }
+            if big && i == n / 2 {
+                v = 1048576 + i;
+            }
+            store64(p + 8 * i, v);
+            s = wadd(s, v);
+            x = x ^ v;
+            i = i + 1;
+        }
+        sx_sort(p, n);
+        let s2 = 0;
+        let x2 = 0;
+        let ok = 1;
+        i = 0;
+        while i < n fuel 6200 {
+            let v = load64(p + 8 * i);
+            if i > 0 && load64(p + 8 * (i - 1)) > v {
+                ok = 0;
+            }
+            s2 = wadd(s2, v);
+            x2 = x2 ^ v;
+            i = i + 1;
+        }
+        pc_check(ok == 1 && s == s2 && x == x2);
+        r = r + 1;
+    }
+    return 0;
+}
+
+// span.tl's ex_copy_s and ex_zero_s through sx_bytes_copy and ev_zero: for
+// every n in 0 ..= 40, the first n bytes change and the rest of the 64 stay.
+@span(a, 64, b, 64) fn pc_copy_check(a: u64, b: u64) -> u64 {
+    let n = 0;
+    while n <= 40 fuel 41 {
+        let i = 0;
+        while i < 64 fuel 64 {
+            span_st8(a, 64, i, (i + n + 1) & 255);
+            span_st8(b, 64, i, 238);
+            i = i + 1;
+        }
+        sx_bytes_copy(b, a, n);
+        ev_zero(a, n);
+        let ok = 1;
+        let j = 0;
+        while j < 64 fuel 64 {
+            let pat = (j + n + 1) & 255;
+            let wb = 238;
+            let wa = pat;
+            if j < n {
+                wb = pat;
+                wa = 0;
+            }
+            if span_ld8(b, 64, j) != wb || span_ld8(a, 64, j) != wa {
+                ok = 0;
+            }
+            j = j + 1;
+        }
+        pc_check(ok);
+        n = n + 1;
+    }
     return 0;
 }
 
@@ -280,6 +359,8 @@ fn main() -> u64 {
         span_st8(eh, 32, q, (span_ld8(eh, 32, q) ^ 0x80) & 255);
         q = q + 1;
     }
+    pc_sort_check(tz_alloc(8 * 6200));
+    pc_copy_check(tz_alloc(64), tz_alloc(64));
     if pc_bad != 0 {
         put('F');
         put('A');

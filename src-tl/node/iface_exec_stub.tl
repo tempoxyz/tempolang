@@ -23,6 +23,10 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
 }
 
 // No exec hash indexes to refresh in a worker.
+fn exec_fork_wipe(on: u64) -> u64 {
+    return 0;
+}
+
 fn exec_fork_fresh() -> u64 {
     return 0;
 }

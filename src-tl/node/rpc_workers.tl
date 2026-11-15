@@ -379,8 +379,12 @@ fn rwp_one(c: u64, armed: u64) -> u64 {
 fn rwp_child() -> u64 {
     n_out = 0;
     rwp_role = 1;
-    // die with the follower (PR_SET_PDEATHSIG SIGKILL)
+    // die with the follower (PR_SET_PDEATHSIG SIGKILL), at once when it
+    // died before the prctl
     syscall6(157, 1, 9, 0, 0, 0, 0);
+    if syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid {
+        syscall6(231, 9, 0, 0, 0, 0, 0);
+    }
     let lfd = rh_lfd - 1;
     let ev = arena_alloc(16);
     let idle = rwp_live + 64 + 64 * rwp_ms;
@@ -672,7 +676,7 @@ fn rfr_flush() -> u64 {
 // the request body p..p+n staged; 1 when the validator serves it instead.
 fn rfr_stage(p: u64, n: u64) -> u64 {
     if rfr_stg == 0 {
-        rfr_stg = mmap(RFR_MAXB * RFR_ES);
+        rfr_stg = nd_mmap(RFR_MAXB * RFR_ES);
     }
     rfr_ph = 1;
     rfr_ns = 0;

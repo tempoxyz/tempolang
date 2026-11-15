@@ -103,29 +103,29 @@ fn rc_init() -> u64 {
         return 0;
     }
     rc_inited = 1;
-    rc_w = arena_alloc(32 * 16);
-    rc_from = arena_alloc(32);
-    rc_to = arena_alloc(32);
-    rc_data = mmap(RC_DCAP);
-    rc_gp = arena_alloc(32);
-    rc_mf = arena_alloc(32);
-    rc_mp = arena_alloc(32);
-    rc_value = arena_alloc(32);
-    rc_al_a = arena_alloc(32 * RC_ALMAX);
-    rc_ak = arena_alloc(32 * RC_AKMAX);
-    rc_env = arena_alloc(BE_SIZE);
-    rc_txb = mmap(RC_DCAP + 1048576);
-    rc_out = mmap(RC_OUTCAP);
-    rc_bal = arena_alloc(32);
-    rc_ch = arena_alloc(32);
-    rc_msg = arena_alloc(65536 + 256);
-    rc_ka = arena_alloc(32);
-    rc_freq = arena_alloc(32);
-    rc_ft = arena_alloc(32);
-    rc_nk = arena_alloc(32);
-    rc_c_to = arena_alloc(32 * RC_CMAX);
-    rc_c_val = arena_alloc(32 * RC_CMAX);
-    rc_fhave = arena_alloc(32);
+    rc_w = nd_alloc(32 * 16);
+    rc_from = nd_alloc(32);
+    rc_to = nd_alloc(32);
+    rc_data = nd_mmap(RC_DCAP);
+    rc_gp = nd_alloc(32);
+    rc_mf = nd_alloc(32);
+    rc_mp = nd_alloc(32);
+    rc_value = nd_alloc(32);
+    rc_al_a = nd_alloc(32 * RC_ALMAX);
+    rc_ak = nd_alloc(32 * RC_AKMAX);
+    rc_env = nd_alloc(BE_SIZE);
+    rc_txb = nd_mmap(RC_DCAP + 1048576);
+    rc_out = nd_mmap(RC_OUTCAP);
+    rc_bal = nd_alloc(32);
+    rc_ch = nd_alloc(32);
+    rc_msg = nd_alloc(65536 + 256);
+    rc_ka = nd_alloc(32);
+    rc_freq = nd_alloc(32);
+    rc_ft = nd_alloc(32);
+    rc_nk = nd_alloc(32);
+    rc_c_to = nd_alloc(32 * RC_CMAX);
+    rc_c_val = nd_alloc(32 * RC_CMAX);
+    rc_fhave = nd_alloc(32);
     rc_et_init();
     return 0;
 }
@@ -190,14 +190,16 @@ fn rc_m_dec(v: u64) -> u64 {
         return rc_m_b('0');
     }
     let k = 0;
-    while v > 0 fuel 24 {
+    while v > 0 && k < 24 fuel 24 {
         rc_dd[k] = '0' + v % 10;
         v = v / 10;
         k = k + 1;
     }
     while k > 0 fuel 24 {
         k = k - 1;
-        rc_m_b(rc_dd[k]);
+        if k < 24 {
+            rc_m_b(rc_dd[k]);
+        }
     }
     return 0;
 }

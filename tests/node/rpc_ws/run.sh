@@ -1,7 +1,8 @@
 #!/bin/sh
 # WebSocket subscriptions on the follower (src-tl/node/rpc_ws.tl over
 # rpc_http.tl) against the Rust tempo node, offline. First SHA-1 and the
-# Sec-WebSocket-Accept vectors (drivers/ws_sha1_check.tl). Then the follower
+# Sec-WebSocket-Accept vectors (drivers/ws_sha1_check.tl), and a notification
+# as large as one response (drivers/rpc_ws_big_check.tl). Then the follower
 # listens on a free port and imports the dev chain of input.txt.gz up to its
 # first transaction; drivers/ws_client.tl connects, runs client.txt
 # (newHeads twice, logs without a filter, by address and by topics,
@@ -24,6 +25,13 @@ FPID=; CPID=
 trap '[ -z "$FPID" ] || kill $FPID 2> /dev/null; [ -z "$CPID" ] || kill $CPID 2> /dev/null; rm -rf "$OUT"' EXIT
 "$TLC" build0 $S/rt.tl $S/node/rlp.tl $S/node/hex.tl $S/crypto/sha1.tl $S/node/ws.tl $S/drivers/ws_sha1_check.tl -o "$OUT/sha" > /dev/null
 "$OUT/sha"
+# a notification as large as one response (drivers/rpc_ws_big_check.tl):
+# one frame of its whole length, nothing written past the notification buffer
+STATE_FILES=full DRIVER=$S/drivers/rpc_ws_big_check.tl sh scripts/node-follow/build.sh "$TLC" "$OUT/big" > /dev/null
+n=$("$OUT/big" 2> "$OUT/bigf" | sed -n 's/^nb: ok //p')
+[ -n "$n" ] && [ "$(wc -c < "$OUT/bigf")" -eq $((n + 12)) ] || { echo "rpc_ws: large notification failed" >&2; exit 1; }
+rm -f "$OUT/big" "$OUT/bigf"
+echo "nb: ok $n"
 "$TLC" build0 $S/rt.tl $S/crypto/sha1.tl $S/node/rlp.tl $S/node/hex.tl $S/node/ws.tl $S/drivers/ws_client.tl -o "$OUT/wsc" > /dev/null
 STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow" > /dev/null
 gzip -dc "$D/input.txt.gz" > "$OUT/in"

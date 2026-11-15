@@ -3,6 +3,7 @@ fn tail line 16 cost 562949953421320 traps 4 unproven 3 raw 0 @total
 fn main line 18 cost 2 traps 1 unproven 0 raw 0 @total
 site 16 kind 1
 site 16 kind 2
+site 16 kind 19
 violation 65 line 16
 violation 65 line 16
 violation 65 line 16

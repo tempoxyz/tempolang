@@ -16,7 +16,7 @@ const SC_E_INVALID_MODE = 0xa0042b17;   // InvalidMode()
 var sc_b: u64;
 var sc_a: u64;
 
-@once fn sc_w(k: u64) -> u64 {
+@once @trusted("word k of sc_b, allocated here on first use (nd_alloc(32 * 4)); k <= 3") @span(return, 32) @pre(k <= 3) fn sc_w(k: u64) -> u64 {
     if sc_b == 0 {
         sc_b = nd_alloc(32 * 4);
         sc_a = np_c20(0x10600000);
@@ -57,7 +57,14 @@ fn sc_write(owner20: u64, mode: u64, budget: u64) -> u64 {
     w_from_be(aw, sc_a, 0, 20);
     let kw = np_tw(61);
     w_from_be(kw, sc_w(0), 0, 32);
-    let te = sx_sfind(1, sx_slot(aw), kw, 1) - 1;
+    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    if t1 == 0 {
+        rt_fatal(95); return NP_OOG;
+    }
+    if t1 > SX_MAXT {
+        rt_fatal(95); return NP_OOG;
+    }
+    let te = t1 - 1;
     let vw = np_tw(60);
     w_from_be(vw, v, 0, 32);
     sx_t_write(te, vw);

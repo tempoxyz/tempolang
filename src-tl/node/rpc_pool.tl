@@ -204,26 +204,26 @@ fn pl_init() -> u64 {
     if pl_gpct > 100 {
         pl_gpct = 100;
     }
-    pl_raw = mmap(PL_N * PL_SMALL);
-    pl_hx = mmap(PL_HN * 8);
-    pl_sx = mmap(PL_HN * 8);
-    pl_ax = mmap(PL_HN * 8);
+    pl_raw = nd_mmap(PL_N * PL_SMALL);
+    pl_hx = nd_mmap(PL_HN * 8);
+    pl_sx = nd_mmap(PL_HN * 8);
+    pl_ax = nd_mmap(PL_HN * 8);
     let f = 0;
     while f < PL_N fuel PL_N {
         pl_fr[f] = PL_N - 1 - f;
         f = f + 1;
     }
     pl_nfr = PL_N;
-    pl_hash = mmap(PL_N * 32);
-    pl_from = mmap(PL_N * 32);
-    pl_nk = mmap(PL_N * 32);
-    pl_buf = mmap(PL_BUFCAP);
-    pl_txb = mmap(PL_BUFCAP + 32);
-    pl_w = arena_alloc(32 * 16);
-    pl_env = arena_alloc(BE_SIZE);
-    pl_xenv = arena_alloc(BE_SIZE);
-    pl_msg = arena_alloc(4096);
-    plf_nk = arena_alloc(32);
+    pl_hash = nd_mmap(PL_N * 32);
+    pl_from = nd_mmap(PL_N * 32);
+    pl_nk = nd_mmap(PL_N * 32);
+    pl_buf = nd_mmap(PL_BUFCAP);
+    pl_txb = nd_mmap(PL_BUFCAP + 32);
+    pl_w = nd_alloc(32 * 16);
+    pl_env = nd_alloc(BE_SIZE);
+    pl_xenv = nd_alloc(BE_SIZE);
+    pl_msg = nd_alloc(4096);
+    plf_nk = nd_alloc(32);
     return 0;
 }
 
@@ -239,7 +239,7 @@ var pl_env_n: u64;                 // rpc_n_blocks + 1 and rs_head + 1 when pl_e
 var pl_env_h: u64;
 @once fn pl_head_env() -> u64 {
     if pl_envsave == 0 {
-        pl_envsave = arena_alloc(BE_SIZE);
+        pl_envsave = nd_alloc(BE_SIZE);
     }
     let s = rs_slot(rs_head);
     if rs_have == 0 || s == RS_NONE {
@@ -651,8 +651,8 @@ var pl_ch: u64;                    // 32
 // IF_UNAVAILABLE.
 fn pl_exec(t: u64, a20: u64) -> u64 {
     if pl_bal == 0 {
-        pl_bal = arena_alloc(32);
-        pl_ch = arena_alloc(32);
+        pl_bal = nd_alloc(32);
+        pl_ch = nd_alloc(32);
     }
     pl_txerr = 0;
     pl_inv = 0;
@@ -1171,7 +1171,10 @@ var pl_n_trim: u64;                // pl_trim scans
 }
 
 // The key table w (0 pl_hx, 1 pl_sx, 2 pl_ax) files slot s under.
-fn pl_skey(w: u64, s: u64) -> u64 {
+@total fn pl_skey(w: u64, s: u64) -> u64 {
+    if s >= PL_N {
+        return 0; // never: slots are below PL_N
+    }
     if w == 0 {
         return pl_h64[s];
     }
@@ -1311,7 +1314,10 @@ fn pl_afirst(a20: u64) -> u64 {
     return wadd(old, inc);
 }
 
-fn pl_underpriced(i: u64) -> u64 {
+@total fn pl_underpriced(i: u64) -> u64 {
+    if i >= PL_N {
+        return 1; // never: slots are below PL_N
+    }
     if plf_mf < pl_bump(pl_mf[i]) {
         return 1;
     }
@@ -1322,8 +1328,9 @@ fn pl_underpriced(i: u64) -> u64 {
 }
 
 // A free slot, PL_NONE when the pool is full.
-fn pl_free_slot() -> u64 {
-    if pl_nfr == 0 {
+@total fn pl_free_slot() -> u64 {
+    // pl_nfr > PL_N never happens (it trapped before)
+    if pl_nfr == 0 || pl_nfr > PL_N {
         return PL_NONE;
     }
     pl_nfr = pl_nfr - 1;
@@ -1637,7 +1644,7 @@ fn pl_announce_new() -> u64 {
 // needs, so the scan it costs (the store, PL_N entries) is shared by the
 // admissions after it.
 
-fn pl_mkkey(loc: u64, dep: u64, mf: u64, sub: u64, seq: u64) -> u64 {
+@total fn pl_mkkey(loc: u64, dep: u64, mf: u64, sub: u64, seq: u64) -> u64 {
     let k = (loc & 1) << 63;
     if dep < pl_slots {
         k = k | 4611686018427387904;
@@ -2091,7 +2098,7 @@ fn rpool_prefetch(a: u64, e: u64) -> u64 {
         return 0;                    // full: refused before recovery
     }
     if pl_pfb == 0 {
-        pl_pfb = mmap(PL_BUFCAP);
+        pl_pfb = nd_mmap(PL_BUFCAP);
     }
     pl_rec_batch();
     // count first: a short batch is not worth the workers' round trip
@@ -2313,7 +2320,7 @@ var pl_zero: [u8; 32];
 // types without one of their own (keep_gp 0).
 @once fn pl_pending_form(at: u64, keep_gp: u64) -> u64 {
     if pl_tmp == 0 {
-        pl_tmp = mmap(RJ_CAP);
+        pl_tmp = nd_mmap(RJ_CAP);
     }
     let p = rj + at;
     let e = rj + rj_n;
@@ -2491,8 +2498,8 @@ fn rpool_raw(h32: u64) -> u64 {
         return 0;
     }
     let i = pl_find_hash(h32);
-    if i == PL_NONE {
-        return 0;
+    if i >= PL_N {
+        return 0; // PL_NONE (a slot is always below PL_N)
     }
     rpool_rawp = pl_rawp(i);
     return pl_len[i];

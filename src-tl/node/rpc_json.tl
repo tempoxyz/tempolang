@@ -33,23 +33,53 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
     return 0;
 }
 
-@trusted("raw store into rj, guarded by rj_n < RJ_CAP - 16") fn rj_b(c: u64) -> u64 {
-    if rj_n >= RJ_CAP - 16 {
+// The response buffer: rj_buf, or rpc_ws.tl's notification buffer while a
+// notification is written (both RJ_CAP-byte mappings).
+@trusted("rj is an RJ_CAP-byte mapping: rj_buf or rpc_ws.tl's rw_nb") @span(return, RJ_CAP) fn rj_mem() -> u64 {
+    return rj;
+}
+
+@pre(c <= 255) fn rj_b(c: u64) -> u64 {
+    let o = rj_n;
+    if o >= RJ_CAP - 16 {
         rj_full = 1;
         return 0;
     }
-    store8(rj + rj_n, c);
-    rj_n = rj_n + 1;
+    let m = rj_mem();
+    store8(m + o, c);
+    rj_n = o + 1;
     return 0;
 }
 
-fn rj_raw(a: u64, n: u64) -> u64 {
-    if rj_n + n >= RJ_CAP - 16 {
+// a[0..n] raw: a forward copy (a at or above rj + rj_n when they overlap,
+// as rpc_ws.tl's tail copy), eight bytes at a time. The first guard keeps
+// o + n below RJ_CAP - 16; the ones in the loops never fire and state the
+// bound for the checker.
+@span(a, n) @pre(n <= 67108864) fn rj_raw(a: u64, n: u64) -> u64 {
+    let o = rj_n;
+    if o >= RJ_CAP - 16 || n >= RJ_CAP - 16 - o {
         rj_full = 1;
         return 0;
     }
-    mem_copy(rj + rj_n, a, n);
-    rj_n = rj_n + n;
+    let m = rj_mem();
+    let i = 0;
+    while i < n && n - i >= 8 fuel 67108864 {
+        let q = o + i;
+        if q >= RJ_CAP - 16 {
+            break;
+        }
+        store64(m + q, load64(a + i));
+        i = i + 8;
+    }
+    while i < n fuel 67108864 {
+        let q = o + i;
+        if q >= RJ_CAP - 16 {
+            break;
+        }
+        store8(m + q, load8(a + i));
+        i = i + 1;
+    }
+    rj_n = o + n;
     return 0;
 }
 
@@ -124,42 +154,53 @@ fn rj_raw(a: u64, n: u64) -> u64 {
 }
 
 // "0x" + the n bytes at a, as data (every byte, leading zeros kept).
-fn rj_hex(a: u64, n: u64) -> u64 {
+// The guard before the loop keeps q + 2 below RJ_CAP - 16 for every
+// digit pair; the one in the loop never fires and states it for the checker.
+@span(a, n) @pre(n <= 268435456) fn rj_hex(a: u64, n: u64) -> u64 {
     rj_pre();
-    if rj_n + 2 * n + 4 >= RJ_CAP - 16 {
+    let o = rj_n;
+    if o >= RJ_CAP - 16 || 2 * n + 4 >= RJ_CAP - 16 - o {
         rj_full = 1;
         return 0;
     }
-    store8(rj + rj_n, '"');
-    store8(rj + rj_n + 1, '0');
-    store8(rj + rj_n + 2, 'x');
-    let p = rj + rj_n + 3;
+    let m = rj_mem();
+    store8(m + o, '"');
+    store8(m + o + 1, '0');
+    store8(m + o + 2, 'x');
+    let q = o + 3;
     let i = 0;
     while i < n fuel 268435456 {
+        if q >= RJ_CAP - 16 {
+            break;
+        }
         let b = load8(a + i);
         let h = b >> 4;
         let l = b & 15;
         if h < 10 {
-            store8(p, '0' + h);
+            store8(m + q, '0' + h);
         } else {
-            store8(p, 'a' + h - 10);
+            store8(m + q, 'a' + h - 10);
         }
         if l < 10 {
-            store8(p + 1, '0' + l);
+            store8(m + q + 1, '0' + l);
         } else {
-            store8(p + 1, 'a' + l - 10);
+            store8(m + q + 1, 'a' + l - 10);
         }
-        p = p + 2;
+        q = q + 2;
         i = i + 1;
     }
-    store8(p, '"');
-    rj_n = rj_n + 2 * n + 4;
+    if q >= RJ_CAP - 16 {
+        rj_full = 1;
+        return 0;
+    }
+    store8(m + q, '"');
+    rj_n = o + 2 * n + 4;
     return 0;
 }
 
 // A quantity from big-endian bytes: "0x" + hex without leading zeros, "0x0"
 // for zero.
-fn rj_qty_be(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 4096) @total fn rj_qty_be(a: u64, n: u64) -> u64 {
     rj_pre();
     rj_b('"');
     rj_b('0');
@@ -168,8 +209,8 @@ fn rj_qty_be(a: u64, n: u64) -> u64 {
     while i < n && load8(a + i) == 0 fuel 4096 {
         i = i + 1;
     }
-    if i == n {
-        rj_b('0');
+    if i >= n {
+        rj_b('0'); // i == n
     } else {
         let b = load8(a + i);
         if b >= 16 {
@@ -189,7 +230,7 @@ fn rj_qty_be(a: u64, n: u64) -> u64 {
 }
 
 var rj_w8: [u8; 8];
-fn rj_qty(v: u64) -> u64 {
+@total fn rj_qty(v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         rj_w8[i] = (v >> (56 - 8 * i)) & 255;
@@ -200,20 +241,22 @@ fn rj_qty(v: u64) -> u64 {
 
 // A decimal number (unquoted).
 var rj_dd: [u8; 24];
-fn rj_num(v: u64) -> u64 {
+@total fn rj_num(v: u64) -> u64 {
     rj_pre();
     let k = 0;
     if v == 0 {
         return rj_b('0');
     }
-    while v > 0 fuel 24 {
+    while v > 0 && k < 24 fuel 24 {
         rj_dd[k] = '0' + v % 10;
         v = v / 10;
         k = k + 1;
     }
     while k > 0 fuel 24 {
         k = k - 1;
-        rj_b(rj_dd[k]);
+        if k < 24 {
+            rj_b(rj_dd[k]);
+        }
     }
     return 0;
 }
@@ -271,68 +314,76 @@ var rj_lfalse: [u8; 8] = "false";
 }
 
 // A raw JSON value copied as is (an id).
-fn rj_json(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 67108864) fn rj_json(a: u64, n: u64) -> u64 {
     rj_pre();
     return rj_raw(a, n);
 }
 
 // ---- request reader -------------------------------------------------------
-// rq_skip(p, e) -> the end of the JSON value at p (after whitespace), or 0
-// when it is malformed or runs past e. rq_ws skips whitespace.
+// The reader works on a span b[0..n] by index; the pointer forms the node
+// calls (rq_ws, rq_str_end, rq_skip, rq_get, rq_elems over p..e) are
+// one-line @trusted wrappers that pass p..e as the span p[0..e - p].
 
-fn rq_ws(p: u64, e: u64) -> u64 {
-    while p < e fuel 268435456 {
-        let c = load8(p);
+@span(b, n) @pre(n <= 268435456) fn rq_ws_i(b: u64, n: u64, i: u64) -> u64 {
+    while i < n fuel 268435456 {
+        let c = load8(b + i);
         if c != ' ' && c != 9 && c != 10 && c != 13 {
-            return p;
+            return i;
         }
-        p = p + 1;
+        i = i + 1;
     }
-    return p;
+    return i;
 }
 
-fn rq_str_end(p: u64, e: u64) -> u64 {
-    // p at the opening quote
-    p = p + 1;
-    while p < e fuel 268435456 {
-        let c = load8(p);
-        if c == '"' {
-            return p + 1;
+// i at the opening quote: the index after the closing one, or 0.
+@span(b, n) @pre(n <= 268435456 && i < n) fn rq_str_end_i(b: u64, n: u64, i: u64) -> u64 {
+    let j = i + 1;
+    let esc = 0;                 // the previous byte was an unescaped backslash
+    while j < n fuel 268435456 {
+        let c = load8(b + j);
+        if esc == 1 {
+            esc = 0;
+        } else if c == '"' {
+            return j + 1;
+        } else if c == 92 {
+            esc = 1;
         }
-        if c == 92 {
-            p = p + 1;
-        }
-        p = p + 1;
+        j = j + 1;
     }
     return 0;
 }
 
 // Containers by a depth counter over strings (no recursion).
-fn rq_skip(p: u64, e: u64) -> u64 {
-    p = rq_ws(p, e);
-    if p >= e {
+@span(b, n) @pre(n <= 268435456) fn rq_skip_i(b: u64, n: u64, i: u64) -> u64 {
+    let p = rq_ws_i(b, n, i);
+    if p >= n {
         return 0;
     }
-    let c = load8(p);
+    let c = load8(b + p);
     if c == '"' {
-        return rq_str_end(p, e);
+        return rq_str_end_i(b, n, p);
     }
     if c == '{' || c == '[' {
         let d = 0;
-        while p < e fuel 268435456 {
-            c = load8(p);
-            if c == '"' {
-                p = rq_str_end(p, e);
-                if p == 0 {
+        let s = 0;               // inside a string
+        let esc = 0;             // the previous string byte was an unescaped backslash
+        while p < n fuel 268435456 {
+            c = load8(b + p);
+            if s == 1 {
+                if esc == 1 {
+                    esc = 0;
+                } else if c == '"' {
+                    s = 0;
+                } else if c == 92 {
+                    esc = 1;
+                }
+            } else if c == '"' {
+                s = 1;
+            } else if c == '{' || c == '[' {
+                if d >= 64 {
                     return 0;
                 }
-                continue;
-            }
-            if c == '{' || c == '[' {
                 d = d + 1;
-                if d > 64 {
-                    return 0;
-                }
             } else if c == '}' || c == ']' {
                 if d == 0 {
                     return 0;
@@ -351,8 +402,8 @@ fn rq_skip(p: u64, e: u64) -> u64 {
     }
     // number, true, false, null
     let q = p;
-    while q < e fuel 268435456 {
-        c = load8(q);
+    while q < n fuel 268435456 {
+        c = load8(b + q);
         if c == ',' || c == '}' || c == ']' || c == ' ' || c == 9 || c == 10 || c == 13 {
             break;
         }
@@ -364,8 +415,44 @@ fn rq_skip(p: u64, e: u64) -> u64 {
     return q;
 }
 
+// The address of b[i]: the index readers hand out pointers into their span.
+@trusted("b + i for an index i of the caller's span b (no wrap)") fn rq_at(b: u64, i: u64) -> u64 {
+    return b + i;
+}
+
+@trusted("p..e is a span of the caller's request (e >= p checked here)") fn rq_ws(p: u64, e: u64) -> u64 {
+    if p >= e {
+        return p;
+    }
+    return p + rq_ws_i(p, e - p, 0);
+}
+
+@trusted("p..e is a span of the caller's request (e > p checked here)") fn rq_str_end(p: u64, e: u64) -> u64 {
+    if p >= e {
+        return 0;
+    }
+    let r = rq_str_end_i(p, e - p, 0);
+    if r == 0 {
+        return 0;
+    }
+    return p + r;
+}
+
+// rq_skip(p, e) -> the end of the JSON value at p (after whitespace), or 0
+// when it is malformed or runs past e.
+@trusted("p..e is a span of the caller's request (e > p checked here)") fn rq_skip(p: u64, e: u64) -> u64 {
+    if p >= e {
+        return 0;
+    }
+    let r = rq_skip_i(p, e - p, 0);
+    if r == 0 {
+        return 0;
+    }
+    return p + r;
+}
+
 // Whether the span a..a+n equals the NUL-terminated literal s.
-fn rq_eq(a: u64, n: u64, s: u64) -> u64 {
+@trusted("raw loads of a NUL-terminated literal s and of the caller's span a[0..n]") fn rq_eq(a: u64, n: u64, s: u64) -> u64 {
     let i = 0;
     while i < n fuel 65536 {
         if load8(s + i) != load8(a + i) {
@@ -381,41 +468,47 @@ fn rq_eq(a: u64, n: u64, s: u64) -> u64 {
 // returns 1, or 0 when absent or malformed.
 var rq_vo: u64;
 var rq_vn: u64;
-fn rq_get(o: u64, oe: u64, k: u64) -> u64 {
-    let p = rq_ws(o, oe);
-    if p >= oe || load8(p) != '{' {
+@span(b, n) @pre(n <= 268435456) fn rq_get_i(b: u64, n: u64, k: u64) -> u64 {
+    let p = rq_ws_i(b, n, 0);
+    if p >= n || load8(b + p) != '{' {
         return 0;
     }
-    p = rq_ws(p + 1, oe);
-    if p < oe && load8(p) == '}' {
+    p = rq_ws_i(b, n, p + 1);
+    if p < n && load8(b + p) == '}' {
         return 0;
     }
-    while p < oe fuel 65536 {
-        p = rq_ws(p, oe);
-        if p >= oe || load8(p) != '"' {
+    let it = 0;                  // iterations: each takes at least one byte of b
+    while it < n && p < n fuel 268435456 {
+        it = it + 1;
+        p = rq_ws_i(b, n, p);
+        if p >= n || load8(b + p) != '"' {
             return 0;
         }
-        let ke = rq_str_end(p, oe);
-        if ke == 0 {
+        let ke = rq_str_end_i(b, n, p);
+        if ke <= p || ke > n {
             return 0;
         }
-        let hit = rq_eq(p + 1, ke - p - 2, k);
-        p = rq_ws(ke, oe);
-        if p >= oe || load8(p) != ':' {
+        let kl = ke - p;         // the key with its quotes
+        if kl < 2 {
             return 0;
         }
-        let vs = rq_ws(p + 1, oe);
-        let ve = rq_skip(vs, oe);
-        if ve == 0 {
+        let hit = rq_eq(rq_at(b, p + 1), kl - 2, k);
+        p = rq_ws_i(b, n, ke);
+        if p >= n || load8(b + p) != ':' {
+            return 0;
+        }
+        let vs = rq_ws_i(b, n, p + 1);
+        let ve = rq_skip_i(b, n, vs);
+        if ve == 0 || ve < vs {
             return 0;
         }
         if hit == 1 {
-            rq_vo = vs;
+            rq_vo = rq_at(b, vs);
             rq_vn = ve - vs;
             return 1;
         }
-        p = rq_ws(ve, oe);
-        if p >= oe || load8(p) != ',' {
+        p = rq_ws_i(b, n, ve);
+        if p >= n || load8(b + p) != ',' {
             return 0;
         }
         p = p + 1;
@@ -423,39 +516,46 @@ fn rq_get(o: u64, oe: u64, k: u64) -> u64 {
     return 0;
 }
 
+@trusted("o..oe is a span of the caller's request (oe > o checked here)") fn rq_get(o: u64, oe: u64, k: u64) -> u64 {
+    if o >= oe {
+        return 0;
+    }
+    return rq_get_i(o, oe - o, k);
+}
+
 // The elements of the array spanning a..ae into rq_eo/rq_en (the first 64);
 // returns the count, or 0xffffffff when malformed.
 var rq_eo: [u64; 64];
 var rq_en: [u64; 64];
-fn rq_elems(a: u64, ae: u64) -> u64 {
-    let p = rq_ws(a, ae);
-    if p >= ae || load8(p) != '[' {
+@span(b, n) @pre(n <= 268435456) fn rq_elems_i(b: u64, n: u64) -> u64 {
+    let p = rq_ws_i(b, n, 0);
+    if p >= n || load8(b + p) != '[' {
         return 4294967295;
     }
-    p = rq_ws(p + 1, ae);
-    if p < ae && load8(p) == ']' {
+    p = rq_ws_i(b, n, p + 1);
+    if p < n && load8(b + p) == ']' {
         return 0;
     }
-    let n = 0;
-    while p < ae fuel 1048576 {
-        let vs = rq_ws(p, ae);
-        let ve = rq_skip(vs, ae);
-        if ve == 0 {
+    let k = 0;
+    while k < n && p < n fuel 268435456 {
+        let vs = rq_ws_i(b, n, p);
+        let ve = rq_skip_i(b, n, vs);
+        if ve == 0 || ve < vs {
             return 4294967295;
         }
-        if n < 64 {
-            rq_eo[n] = vs;
-            rq_en[n] = ve - vs;
+        if k < 64 {
+            rq_eo[k] = rq_at(b, vs);
+            rq_en[k] = ve - vs;
         }
-        n = n + 1;
-        p = rq_ws(ve, ae);
-        if p >= ae {
+        k = k + 1;
+        p = rq_ws_i(b, n, ve);
+        if p >= n {
             return 4294967295;
         }
-        if load8(p) == ']' {
-            return n;
+        if load8(b + p) == ']' {
+            return k;
         }
-        if load8(p) != ',' {
+        if load8(b + p) != ',' {
             return 4294967295;
         }
         p = p + 1;
@@ -463,15 +563,28 @@ fn rq_elems(a: u64, ae: u64) -> u64 {
     return 4294967295;
 }
 
+@trusted("a..ae is a span of the caller's request (ae > a checked here)") fn rq_elems(a: u64, ae: u64) -> u64 {
+    if a >= ae {
+        return 4294967295;
+    }
+    return rq_elems_i(a, ae - a);
+}
+
 // A JSON string "0x<hex>" at a..a+n as bytes into dst (at most max bytes,
 // an odd digit count left-padded); returns the byte count, or 0xffffffff
 // when it is not such a string or too long. rq_hex_digits: its digit count.
+// The guards inside the loop never fire (i + 1 < d = n - 4 and o < nb <= max)
+// and state those bounds for the checker.
 var rq_hex_digits: u64;
-fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
+@span(a, n, dst, max) @pre(n <= 268435456) fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
     if n < 4 {
         return 4294967295;
     }
-    if load8(a) != '"' || load8(a + n - 1) != '"' || load8(a + 1) != '0' {
+    let last = n - 1;
+    if last >= n {
+        return 4294967295; // never: n >= 4
+    }
+    if load8(a) != '"' || load8(a + last) != '"' || load8(a + 1) != '0' {
         return 4294967295;
     }
     if load8(a + 2) != 'x' && load8(a + 2) != 'X' {
@@ -488,7 +601,7 @@ fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
     let o = 0;
     if d % 2 == 1 {
         let v = hex_val(load8(p));
-        if v > 15 {
+        if v > 15 || max == 0 {
             return 4294967295;
         }
         store8(dst, v);
@@ -496,8 +609,15 @@ fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
         o = 1;
     }
     while i < d fuel 268435456 {
-        let h = hex_val(load8(p + i));
-        let l = hex_val(load8(p + i + 1));
+        // never taken: i and d have the same parity, and o < nb <= max
+        if i + 5 >= n {
+            return 4294967295; // i + 1 >= d
+        }
+        if o >= max {
+            return 4294967295;
+        }
+        let h = hex_val(load8(a + i + 3));
+        let l = hex_val(load8(a + i + 4));
         if h > 15 || l > 15 {
             return 4294967295;
         }
@@ -511,16 +631,16 @@ fn rq_hex(a: u64, n: u64, dst: u64, max: u64) -> u64 {
 // A quantity "0x.." into a u64; rq_bad = 1 when malformed or above 2^64-1.
 var rq_bad: u64;
 var rq_qb: [u8; 40];
-fn rq_qty(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 268435456) fn rq_qty(a: u64, n: u64) -> u64 {
     rq_bad = 0;
-    let nb = rq_hex(a, n, bufaddr(rq_qb), 32);
+    let nb = rq_hex(a, n, rq_qb, 32);
     if nb == 4294967295 || rq_hex_digits == 0 {
         rq_bad = 1;
         return 0;
     }
     let v = 0;
     let i = 0;
-    while i < nb fuel 32 {
+    while i < nb && i < 32 fuel 32 {
         if nb - i > 8 && rq_qb[i] != 0 {
             rq_bad = 1;
             return 0;
@@ -532,25 +652,38 @@ fn rq_qty(a: u64, n: u64) -> u64 {
 }
 
 // A quantity "0x.." as a 32-byte big-endian word at dst; 1 when malformed.
-fn rq_word(a: u64, n: u64, dst: u64) -> u64 {
-    let nb = rq_hex(a, n, bufaddr(rq_qb), 32);
+@span(a, n, dst, 32) @pre(n <= 268435456) fn rq_word(a: u64, n: u64, dst: u64) -> u64 {
+    let nb = rq_hex(a, n, rq_qb, 32);
     if nb == 4294967295 || rq_hex_digits == 0 || rq_hex_digits > 64 {
         return 1;
     }
-    let i = 0;
-    while i < 32 fuel 32 {
-        store8(dst + i, 0);
-        i = i + 1;
+    if nb > 32 {
+        return 1; // never: rq_hex returns at most its max
     }
-    mem_copy(dst + 32 - nb, bufaddr(rq_qb), nb);
+    let off = 32 - nb;
+    let k = 0;
+    while k < 32 fuel 32 {
+        if k >= off {
+            store8(dst + k, rq_qb[k - off]);
+        } else {
+            store8(dst + k, 0);
+        }
+        k = k + 1;
+    }
     return 0;
 }
 
 // Whether the raw value a..a+n is the JSON string of the literal s.
-fn rq_is_str(a: u64, n: u64, s: u64) -> u64 {
-    if n < 2 || load8(a) != '"' || load8(a + n - 1) != '"' {
+@span(a, n) @pre(n <= 268435456) fn rq_is_str(a: u64, n: u64, s: u64) -> u64 {
+    if n < 2 {
+        return 0;
+    }
+    let last = n - 1;
+    if last >= n {
+        return 0; // never: n >= 2
+    }
+    if load8(a) != '"' || load8(a + last) != '"' {
         return 0;
     }
     return rq_eq(a + 1, n - 2, s);
 }
-@legacy;

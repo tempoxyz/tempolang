@@ -17,6 +17,19 @@ const NL = 6;
 const BFP_LW = 64;
 const ALL1 = 18446744073709551615;
 const NSLOT = 16384;
+// Slot bounds of the @pre contracts: an Fp2 (Fp4, Fp6, 16-entry table) at
+// slot s takes s .. s + 1 (+ 3, + 5, + 15), all below NSLOT.
+const BFP_NS2 = NSLOT - 1;
+const BFP_NS4 = NSLOT - 3;
+const BFP_NS6 = NSLOT - 5;
+const BFP_NS16 = NSLOT - 15;
+// bls12381_curve.tl: a G1 Jacobian point at slot s takes s .. s + 2;
+// ladder temps take 7 and 14 slots; a lookup table of n <= 16 points of
+// m <= 6 slots stays below 96.
+const BFP_NS3 = NSLOT - 2;
+const BFP_NS7 = NSLOT - 6;
+const BFP_NS14 = NSLOT - 13;
+const BFP_NS96 = NSLOT - 95;
 
 @slots(fe, 1) const S_ONE = 52;
 @slots(fe, 1) const S_ZERO = 53;
@@ -58,6 +71,9 @@ const NSLOT = 16384;
 // Miller doubling step, 96..99 bls12381_fpmul.tl's temps.
 const BFW_LIMBS = 13;
 const BFW_NSLOT = 100;
+// Wide Fp2 and Fp6 slots w take w .. w + 1 and w .. w + 5.
+const BFW_NS2 = BFW_NSLOT - 1;
+const BFW_NS6 = BFW_NSLOT - 5;
 
 // bfp_fe_at: laid out right before fe (zeroed vars follow declaration
 // order, 8-aligned), so fe starts at bufaddr(bfp_fe_at) + 8 and bfw at
@@ -69,6 +85,7 @@ var bfw: [u64; 1300];
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_neg(d: u64, a: u64) -> u64 {
     ct_fp_sub(d, S_ZERO, a);
     return 0;
@@ -76,6 +93,7 @@ fn ct_fp_neg(d: u64, a: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_dbl(d: u64, a: u64) -> u64 {
     ct_fp_add(d, a, a);
     return 0;
@@ -87,6 +105,7 @@ fn ct_fp_dbl(d: u64, a: u64) -> u64 {
 // 1 if a == b (limbwise; both reduced).
 // ct-public: a b
 @slots(fe, a, b)
+@pre(a < NSLOT && b < NSLOT)
 fn ct_fp_eq(a: u64, b: u64) -> u64 {
     let x = 0;
     let i = 0;
@@ -100,6 +119,7 @@ fn ct_fp_eq(a: u64, b: u64) -> u64 {
 
 // ct-public: a
 @slots(fe, a)
+@pre(a < NSLOT)
 fn ct_fp_is_zero(a: u64) -> u64 {
     return ct_fp_eq(a, S_ZERO);
 }
@@ -108,6 +128,7 @@ fn ct_fp_is_zero(a: u64) -> u64 {
 // (masked), so the address pattern does not depend on idx.
 // ct-public: d table
 @slots(fe, d, table)
+@pre(d < NSLOT && table < BFP_NS16)
 fn ct_fp_lookup16(d: u64, table: u64, idx: u64) -> u64 {
     let r0 = 0;
     let r1 = 0;
@@ -142,6 +163,7 @@ fn ct_fp_lookup16(d: u64, table: u64, idx: u64) -> u64 {
 // multiplication each). Uses S_FPT, S_FPT+1 and BFP_TAB..BFP_TAB+15.
 // ct-public: d a e
 @slots(fe, d, a, e)
+@pre(d < NSLOT && a < NSLOT && e < NSLOT)
 fn ct_fp_pow(d: u64, a: u64, e: u64) -> u64 {
     ct_fp_copy(BFP_TAB, S_ONE);
     ct_fp_copy(BFP_TAB + 1, a);
@@ -175,6 +197,7 @@ fn ct_fp_pow(d: u64, a: u64, e: u64) -> u64 {
 // windows with a direct table index, skipping zero windows and the leading
 // squarings. Uses BFP_PT..BFP_PT+16; d may alias a.
 @slots(fe, d, a, e)
+@pre(d < NSLOT && a < NSLOT && e < NSLOT)
 fn fp_pow_pub_tl(d: u64, a: u64, e: u64) -> u64 {
     let acc = BFP_PT + 16;
     ct_fp_copy(BFP_PT + 1, a);
@@ -275,6 +298,7 @@ fn ct_bfi_shr(k: u64) -> u64 {
 // and bfi_p.
 // ct-public: a
 @slots(fe, a)
+@pre(a < NSLOT)
 fn ct_bfi_load(a: u64) -> u64 {
     let o = a * NL;
     let x0 = fe[o + 0];
@@ -435,6 +459,7 @@ fn ct_bfi_de() -> u64 {
 // if negative.
 // ct-public: s
 @slots(fe, s)
+@pre(s < NSLOT)
 fn ct_bfi_out(s: u64) -> u64 {
     let w0 = bfi_d[0] | (bfi_d[1] << 62);
     let w1 = (bfi_d[1] >> 2) | (bfi_d[2] << 60);
@@ -480,6 +505,7 @@ fn ct_bfi_out(s: u64) -> u64 {
 // by the raw R^2 make it a^-1 R); 0 for a = 0. a < 2p; d may alias a.
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_inv_tl(d: u64, a: u64) -> u64 {
     ct_bfi_load(a);
     let z = wsub(0, 1);
@@ -499,6 +525,7 @@ fn ct_fp_inv_tl(d: u64, a: u64) -> u64 {
 // a^((p+1)/4): the square root of a when a is a square.
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_sqrt_cand_tl(d: u64, a: u64) -> u64 {
     ct_fp_pow(d, a, K_SQ);
     return 0;
@@ -506,6 +533,7 @@ fn ct_fp_sqrt_cand_tl(d: u64, a: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_to_mont(d: u64, a: u64) -> u64 {
     ct_fp_mul(d, a, K_R2);
     return 0;
@@ -513,6 +541,7 @@ fn ct_fp_to_mont(d: u64, a: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_from_mont(d: u64, a: u64) -> u64 {
     ct_fp_mul(d, a, S_RAW1);
     return 0;
@@ -520,6 +549,7 @@ fn ct_fp_from_mont(d: u64, a: u64) -> u64 {
 
 // Raw slot compare: 1 if a > b (both raw or both Montgomery-decoded).
 @slots(fe, a, b)
+@pre(a < NSLOT && b < NSLOT)
 fn fp_raw_gt(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < NL fuel 6 {
@@ -537,6 +567,7 @@ fn fp_raw_gt(a: u64, b: u64) -> u64 {
 }
 
 @slots(fe, d)
+@pre(d < NSLOT)
 fn fp_zero_raw(d: u64) -> u64 {
     let i = 0;
     while i < NL fuel 6 {
@@ -548,6 +579,7 @@ fn fp_zero_raw(d: u64) -> u64 {
 
 // x = x * 16 + h on a raw slot (h < 16; the top 4 bits fall off).
 @slots(fe, d)
+@pre(d < NSLOT)
 fn fp_push_hex(d: u64, h: u64) -> u64 {
     let c = h;
     let i = 0;
@@ -562,12 +594,14 @@ fn fp_push_hex(d: u64, h: u64) -> u64 {
 
 // Byte j (little endian, j < 48) of raw slot a.
 @slots(fe, a)
+@pre(a < NSLOT && j < 48)
 fn fp_raw_byte(a: u64, j: u64) -> u64 {
     return (fe[a * NL + j / 8] >> (8 * (j % 8))) & 255;
 }
 
 // Bit i (i < 384) of raw slot a.
 @slots(fe, a)
+@pre(a < NSLOT && i < 384)
 fn fp_raw_bit(a: u64, i: u64) -> u64 {
     return (fe[a * NL + i / 64] >> (i % 64)) & 1;
 }
@@ -587,6 +621,7 @@ fn fp_raw_bit(a: u64, i: u64) -> u64 {
 
 // Raw value of constant K into slot d.
 @slots(fe, d)
+@pre(d < NSLOT && k < BFP_K_COUNT)
 fn fp_load_k(d: u64, k: u64) -> u64 {
     fp_zero_raw(d);
     let i = 0;
@@ -599,6 +634,7 @@ fn fp_load_k(d: u64, k: u64) -> u64 {
 
 // Print a raw slot as 96 hex chars (384 bits).
 @slots(fe, a)
+@pre(a < NSLOT)
 fn fp_put_hex_raw(a: u64) -> u64 {
     let i = 0;
     while i < 96 fuel 96 {
@@ -637,7 +673,7 @@ fn bls_init() -> u64 {
         i = i + 1;
     }
     ct_fp_copy(S_PM34, K_SQ);
-    fe[S_PM34 * NL] = fe[K_SQ * NL] - 1;
+    fe[S_PM34 * NL] = wsub(fe[K_SQ * NL], 1);
     ct_fp_add(S_HALFM, S_ONE, S_ONE);
     ct_fp_inv(S_HALFM, S_HALFM);
     ct_fp_copy(S_BETA, S_GAM + 16);
@@ -645,4 +681,3 @@ fn bls_init() -> u64 {
     ct_fp2_inv(S_PSIY, S_GAM + 6);
     return 0;
 }
-@legacy;

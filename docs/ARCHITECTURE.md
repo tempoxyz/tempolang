@@ -71,8 +71,8 @@ document until it has them.
 | Exec forwarders into checked tempo.tl drop `@trusted` | src-tl/exec 17,191 of 20,962 lines checked (82.0%), 1,248 `@trusted` (from 1,250); node_adapter.tl na_bat_end and na_write_back call tempo.tl (checked since #422); the node-follow binary is byte-identical to main's | [#431](https://github.com/tempoxyz/tempolang/pull/431) | pending | Hand: scripts/meter.sh --check; scripts/node-follow/build.sh, cmp with main's build; tests/node/check0/run.sh (3 builds, 0 violations) |
 | evm.tl and the evm_pac driver check | src-tl/exec 18,188 of 20,845 lines checked (87.3%, from 78.4% with the tempo.tl and node_adapter.tl row), 1,689 `@trusted` (8.1%); evm.tl (2,482 lines) and drivers/evm_pac.tl leave `@legacy`: arithmetic the checker cannot bound goes through helpers that halt where the old operator trapped, @range/@pre on frame and hand-off state, word limbs through w_ld/w_st. New `@trusted`: ev_run (the dispatch loop: raw code and stack access, and the fused loop's loop-carried sp, which tl0c's loop widening keeps unproven) and ev_fcj, raw leaves (ev_zero, ev_push64, ev_pushw, ev_slot, ev_ld8, ev_st8, ev_pac_hit, ev_init_mem); 15 forwarders between tempo.tl, evm.tl, tx.tl and tempotest.tl dropped. The EVM call cycle (ev_exec_frame, ev_run, ev_step, ev_call or ev_create, ev_do_create, ev_do_create1) carries a `@rec(EV_REC)` budget, 6,200 = 6 calls a frame for EV_MAXDEPTH + 1 frames with room, as its first parameter; ev_call and ev_create stop a call when it runs short exactly as at cf_depth 1024 (CallTooDeep), which comes first. tl0c proves such a depth when the cycle's cost saturates (ev_run's fuel loop) or reaches an unbounded recursion (node precompile seams): only a `@bound` needs the cost (tests/safety/ok_rec_loop.tl). Opbench A/B pending | [#426](https://github.com/tempoxyz/tempolang/pull/426) | pending | Hand: scripts/meter.sh --check; tests/evm/run.sh Cancun 1219/1219; tests/evm/fuse.sh ok (evm_pac checks=3927, all mutants caught); tests/evm/tempo/run.sh 227/0; node-follow build; tests/node/run.sh ok (4732 lines); tests/node/par/run.sh ok |
 | Validator verification on persistent TL_PAR workers (node/vpx.tl: forked once, kept on the verifier's state by the overlay mirror, a proposal handed to them on arrival) | 15,000-transfer block, pool prewarmed, 4 cores: 310-321 ms vs main's 374-406 sequential and 340-399 with TL_PAR=3 forked per block (load 4-12, 1.06-1.21x the better); no pool no steady gain; below 3 cores sequential stays faster | [#442](https://github.com/tempoxyz/tempolang/pull/442) | pending | Hand: scripts/node-build/bench.sh CHECK=1 PREWARM=1, interleaved; tests/node/par/run.sh section 7 (canary caught) |
-| ev_run's dispatch loop checked (ev_loop over typed spans) | src-tl/exec 20,021 of 21,546 lines checked (92.9%, from 90.4%), 1,403 `@trusted` (from 1,945); check0 over exec_smoke: 0 violations, unproven sites 4,138 -> 3,981, raw accesses 927 -> 721. ev_loop (the opcode loop) and ev_fcj (fused compare + PUSH + JUMPI) leave `@trusted`; ev_run is a 3-line entry that hands ev_loop the code, JUMPDEST-map and stack spans. pc is masked by EV_PCM and the stack height by EV_SPM (stack span 2,048 words) instead of compared, the stack base is hoisted and stack offsets scale by shifts. Instructions per op vs main (opbench, same compiler): stack -1.33%, arith -1.38%, mem -0.04%, mul -0.67%, div -0.29%, exp 0, mulmod -0.09%, kecc -0.26%, sload -0.50% | [#483](https://github.com/tempoxyz/tempolang/pull/483) | pending | Hand: scripts/meter.sh --check; tlc check0 over src-tl/tests/exec_smoke.files; perf stat -e instructions:u of the opbench binary per op (A = main, B = this branch) |
-| ev_a @total and the stack height `@range(2048)` | src-tl/exec 20,024 of 21,546 lines checked (92.9%), 1,400 `@trusted` (ev_a leaves it); check0 over exec_smoke: 0 violations, unproven sites 3,981 -> 3,972. cf_sp carries `@range(2048)` (every store masked by EV_SPM: ev_push64, ev_pushw, ev_save's restore, the pops, ev_add) and ev_a is a branch-free wsub over it. Instructions per op vs main (opbench, same compiler): stack -1.08%, arith -1.19%, mem +0.09%, mul -0.53%, div -0.48%, exp 0, mulmod -0.19%, kecc -0.61%, sload -1.08% | [#484](https://github.com/tempoxyz/tempolang/pull/484) | pending | Hand: scripts/meter.sh --check; tlc check0 over src-tl/tests/exec_smoke.files; perf stat -e instructions:u of the opbench binary per op |
+| ev_run's dispatch loop checked (ev_loop over typed spans) | src-tl/exec 20,021 of 21,546 lines checked (92.9%, from 90.4%), 1,403 `@trusted` (from 1,945); check0 over exec_smoke: 0 violations, unproven sites 4,138 -> 3,981, raw accesses 927 -> 721. ev_loop (the opcode loop) and ev_fcj (fused compare + PUSH + JUMPI) leave `@trusted`; ev_run is a 3-line entry that hands ev_loop the code, JUMPDEST-map and stack spans. pc is masked by EV_PCM and the stack height by EV_SPM (stack span 2,048 words) instead of compared, the stack base is hoisted and stack offsets scale by shifts. Instructions per op vs main (opbench, same compiler): stack -1.33%, arith -1.38%, mem -0.04%, mul -0.67%, div -0.29%, exp 0, mulmod -0.09%, kecc -0.26%, sload -0.50% | [#483](https://github.com/tempoxyz/tempolang/pull/483) | [721f71cbc](https://github.com/tempoxyz/tempolang/commit/721f71cbc3580d36626a340be780513e6230cede) | Hand: scripts/meter.sh --check; tlc check0 over src-tl/tests/exec_smoke.files; perf stat -e instructions:u of the opbench binary per op (A = main, B = this branch) |
+| ev_a @total and the stack height `@range(2048)` | src-tl/exec 20,024 of 21,546 lines checked (92.9%), 1,400 `@trusted` (ev_a leaves it); check0 over exec_smoke: 0 violations, unproven sites 3,981 -> 3,972. cf_sp carries `@range(2048)` (every store masked by EV_SPM: ev_push64, ev_pushw, ev_save's restore, the pops, ev_add) and ev_a is a branch-free wsub over it. Instructions per op vs main (opbench, same compiler): stack -1.08%, arith -1.19%, mem +0.09%, mul -0.53%, div -0.48%, exp 0, mulmod -0.19%, kecc -0.61%, sload -1.08% | [#484](https://github.com/tempoxyz/tempolang/pull/484) | [d3e8cf62e](https://github.com/tempoxyz/tempolang/commit/d3e8cf62ef17d2229f4ded09614357eb1972e846) | Hand: scripts/meter.sh --check; tlc check0 over src-tl/tests/exec_smoke.files; perf stat -e instructions:u of the opbench binary per op |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -82,6 +82,9 @@ document until it has them.
 | secp256k1 recovery scalars: safegcd inversion (1/Z mod p, 1/r mod n) and exact 64-bit GLV split | inversion 1.5 us vs 3.6-4.1 us, split 0.3-0.5 us vs 1.6-2.4 us (two of each per recovery); ecrecover A/B best 15.7k vs 14.8k /s (shared Hand, nice 15, noisy) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | secp256k1 batched recovery (ec_recover_batch: shared 1/r and 1/Z inversions, 1,024-entry G table), TL_SIGBATCH in the recovery workers, classification, import and replay workers, TL_SIGCACHE sender cache | per signature 25.4 us (main, one at a time) -> 24.2 us (one) / 22.3 us (batch 64-256); builder 1 core 16.9k -> 17.9-18.0k tx/s; 1-core replay +5-9% (paired runs) | (this PR) | (next docs change) | Hand: crypto/drivers/ecrecover_batch_bench.tl, scripts/node-build/bench.sh RCW 0 / 4 with CHECK import all_ok=1, moderato replay 350001-353000 all_ok=3000 |
+| secp256k1 recovery JIT: lazy field reduction (products and sums below 2^256 inside the generated entries, reduced on the way out; h = 0 tested as 0 or p) and 3X^2/2 as X^2 plus its half | per recovery 266.0k -> 243.9k user instructions (-8.3%), user cycles mean 95.6k -> 92.8k (-2.9%, about 23.6 -> 22.9 us at ~4 GHz; 5 interleaved runs, shared Hand); h200 replay of blocks 1-30 on one pinned core: 273.8G -> 262.1G user instructions, 1,041-1,082 -> 1,097-1,135 Mgas/s; TL_PARX=3 on 4 cores 2,207-2,347 -> 2,248-2,454 Mgas/s (3 interleaved rounds, all_ok=30 each) | (this PR) | (next docs change) | Hand: crypto/drivers/ecrecover_batch_bench.tl under perf stat; tests/crypto/secp256k1/run.sh (43,218 checks, sjc_lazy among them); 120,000 random (hash, r, s, v) recovered identically to main; scripts/node-follow/build.sh STATE_FILES=full on ~/lanes/r-bench-out/h200 |
+| secp256k1 recovery on an 8-lane AVX-512 IFMA engine (secp256k1_jit.tl kv_build: 5 x 52-bit limbs, odd signed fixed-window digits so eight signatures add in lockstep, gathers from per-lane offsets, Z = 0 lanes and halves of 2^128 or more back to the scalar code; EVEX IFMA forms in x86_jit.tl) | per recovery, batches of 8 / 64 / 256 on one core: 9.0 / 9.0 / 8.8 us against 23.0 / 23.6 / 21.5 us scalar (best of seven, three interleaved runs, busy Hand; 512 is two batches of EB_MAX 256); h200 replay of blocks 1-30 on one pinned core, TL_IFMA=0 vs on, same binary: 262.1G -> 192.7G user instructions, 100.3-102.5G -> 70.5-77.2G user cycles, 686-1,043 -> 1,253-1,385 Mgas/s; TL_PARX=3 on 4 cores 1,899-2,516 -> 2,064-3,013 Mgas/s (three interleaved rounds, all_ok=30 and state_ok=30 in every run) | (this PR) | (next docs change) | Hand (EPYC 9255): tests/crypto/secp256k1/run.sh (43,218 + 737 checks, 2,400-tuple IFMA cmp); 240,000 random and crafted (hash, r, s, v) identical to the scalar batch (drivers/ecrecover_batch_bench.tl cmp); tests/crypto/x86/run.sh 8,800 encodings match GNU as; scripts/meter.sh --check; scripts/node-follow/build.sh STATE_FILES=full on ~/lanes/r-bench-out/h200 |
+| secp256k1 batched recovery: R's square root, u1 / u2 (Montgomery mod n), the GLV split, the digit recoding and both batched inversions (1/r mod n, 1/Z mod p: one chain per lane across groups of eight) on the IFMA engine; 12 EVEX forms in x86_jit.tl | per recovery, batches of 8 / 64 / 256 on one core: 9.3-9.6 / 9.3-12.3 / 9.1-10.6 -> 5.9-6.1 / 5.6-5.8 / 5.4-5.5 us (best of seven, three interleaved runs, busy Hand, load ~8.7); user cycles 42.0-42.6k / 43.3-46.6k / 46.3-46.5k -> 25.6-26.9k / 25.0-25.6k / 24.3-24.9k, instructions 116.6k / 114.7k / 114.5k -> 62.2k / 56.4k / 55.8k; h200 replay of blocks 1-30 on one pinned core: 192.7G -> 164.6G user instructions, 79.5-84.7G -> 69.0-71.9G user cycles, 516-826 -> 829-934 Mgas/s (new ahead in every round); TL_PARX=3 on 4 cores 261.9-267.9G -> 239.9-250.3G user instructions, 115.0-120.5G -> 104.1-116.5G user cycles, 1,127-1,748 -> 1,166-2,011 Mgas/s in three further rounds (new ahead in each; the first three, at load 9-13, scattered 454-1,567 both ways) (interleaved against lane/r-ifma, all_ok=30 and state_ok=30 in every run, TL_IFMA=0 too) | (this PR) | (next docs change) | Hand (EPYC 9255): tests/crypto/secp256k1/run.sh (43,218 + 737 checks, 2,400-tuple IFMA cmp in eight batch sizes); 300,000 random and crafted (hash, r, s, v) identical to the scalar batch (drivers/ecrecover_batch_bench.tl cmp); tests/crypto/x86/run.sh 10,000 encodings match GNU as; scripts/meter.sh --check; scripts/node-follow/build.sh STATE_FILES=full on ~/lanes/r-bench-out/h200 |
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | [7da4e90](https://github.com/tempoxyz/tempolang/commit/7da4e90) | Hand: tests/node/par/run.sh |
 | Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
 | Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 194 `@capacity` counters in 94 files under src-tl (74 fatal, 97 drop, 7 full, 2 evict, 14 trusted); 7 unchecked stores found and fixed; 1 unsound proof found by the soundness fuzzer's capacity draw and fixed (0 failures in 20,000 programs after); validator build: 12 dispatchers, 100 roots, 11 bound | [#296](https://github.com/tempoxyz/tempolang/pull/296) | [337e3d88](https://github.com/tempoxyz/tempolang/commit/337e3d8845265cfe351e7c35f0442d52cca6af3e) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
@@ -93,7 +96,11 @@ document until it has them.
 | TL_PAR worker barrier sleeps on a futex instead of spinning on sched_yield (block 749, 4,096 transfers, TL_PAR=8, sharded commit) | block 366 -> 257 ms (-30%), worker CPU 4,042 -> 3,023 perf samples (-25%), on the loaded 5-core Hand (medians of 5 alternating runs); all_ok=751 | [#453](https://github.com/tempoxyz/tempolang/pull/453) | [e009321](https://github.com/tempoxyz/tempolang/commit/e00932137199efb622835b13f6b88b736d38dcd3) | Hand: perf, TL_PAR_TIME=1 |
 | TL_PAR workers' forks leave out the committer-only capture set of the full state (MADV_DONTFORK with the trie pool) (s749 replay, 39,110 transfers in 38 parallel blocks, TL_PAR=8) | replay 7,596 -> 6,508 ms (-14%), block 749 365 -> 340 ms (-7%), system CPU 7.7 -> 6.5 s (-16%), on the loaded 5-core Hand (medians of 7 alternating runs); all_ok=751 | [#463](https://github.com/tempoxyz/tempolang/pull/463) | [e5269ed](https://github.com/tempoxyz/tempolang/commit/e5269edd2f5554e54a05488b63a971ecdfca130e) | Hand: s749 replay, bash time |
 | TL_PAR committer sleeps on a futex while it waits for a worker's record instead of spinning on sched_yield (s749 replay, 39,110 transfers in 38 parallel blocks, TL_PAR=8) | replay 8,217 -> 7,326 ms (-11%), system CPU 7.5 -> 4.8 s (-37%), block 749 flat (407 -> 410 ms), on the loaded 5-core Hand (medians of 9 alternating runs); all_ok=751 | [#475](https://github.com/tempoxyz/tempolang/pull/475) | [1e3e302](https://github.com/tempoxyz/tempolang/commit/1e3e30214231c21c1b1023505da3f106c5c35396) | Hand: s749 replay, bash time |
-| TL_PAR blocks put new slot entries in a 512 KiB overlay table, moved into the slots table while the committer waits (s749 replay, 39,110 transfers in 38 parallel blocks, TL_PAR=8) | replay 12,404 -> 11,084 ms (-11%), committer commit time 1.10 -> 0.98 s (-11%), block 749 527 -> 592 ms within its noise (420-690 ms), on the loaded 5-core Hand (medians of 7 alternating runs); all_ok=751 | [#499](https://github.com/tempoxyz/tempolang/pull/499) | squash of #499 | Hand: s749 replay, TL_PAR_TIME=1 par_commit_us |
+| TL_PAR blocks put new slot entries in a 512 KiB overlay table, moved into the slots table while the committer waits (s749 replay, 39,110 transfers in 38 parallel blocks, TL_PAR=8) | replay 12,404 -> 11,084 ms (-11%), committer commit time 1.10 -> 0.98 s (-11%), block 749 527 -> 592 ms within its noise (420-690 ms), on the loaded 5-core Hand (medians of 7 alternating runs); all_ok=751 | [#499](https://github.com/tempoxyz/tempolang/pull/499) | a61fe67 | Hand: s749 replay, TL_PAR_TIME=1 par_commit_us |
+| The TL_PAR workers' fork skips exec's hash indexes (MADV_WIPEONFORK around the fork; s749 replay, 38 parallel blocks, TL_PAR=8) | fork time 508 -> 490 ms (-3.5%), replay 13,119 -> 13,094 ms (flat, within noise), on the loaded 5-core Hand (medians of 7 alternating runs); all_ok=751 | [#506](https://github.com/tempoxyz/tempolang/pull/506) | [6dc39cc](https://github.com/tempoxyz/tempolang/commit/6dc39cc5ed11d824442a068871f63061d2d12bf5) | Hand: s749 replay, TL_PAR_TIME=1 par_fork_us |
+| The follower's TL_PAR workers forked once and kept on the committer's state (node/fpx.tl: each commit's write set mirrored through a shared ring, blocks handed instead of forked; s749 replay, 38 parallel blocks, TL_PAR=8) | per-block forks 38 -> 1 (par_fork_us 593 ms -> 0), all 38,967 records replayed, replay 13.3 -> 7.1 s wall on the loaded 5-core Hand (one run each; box A/B queued); all_ok=751, mixed devnet blk lines identical, TL_VPX_CANARY=1 breaks the chain | [#509](https://github.com/tempoxyz/tempolang/pull/509) | 2cd5a55 | Hand: s749 replay, TL_PAR_TIME=1, fpx_forks=1 fpx_hands=38 |
+| The follower pool's idle workers sleep on a futex woken at each hand instead of 50 us naps, the sharded commit runs with the pool (barriers keyed by the hand's generation), and a deployed contract's code goes with the mirrored write set instead of reforking the workers (node/fpx.tl, state_full.tl sf_ml_code; s749 replay, TL_PAR=8, rusage of the whole process tree with the workers) | voluntary context switches 60K-142K -> 0.4K-3.2K, system time median 2.74 -> 1.96 s (3 runs each on the loaded Hand; user time and wall unchanged within noise); TL_PAR_SHARD=2 with the pool: par_fast=32,213 of 38,967 records, all_ok=751; difffuzz with the pool on: 6 seeds, 78 blocks, 1,343 transactions with contract creations, 0 divergences; pool reforks on difffuzz streams with deploys 5-7 -> 0 per seed (fpx_r_bad, now checked by tests/node/difffuzz/run.sh) | [#516](https://github.com/tempoxyz/tempolang/pull/516) | 334376d | Hand: s749 replay A/B against main, TL_PAR_TIME=1 |
+| The follower pool's workers fault in their hash tables once after the fork and every process the state slabs 2 MiB ahead (MADV_POPULATE_WRITE: store/state.tl st_pop_tabs, st_pop_ahead), instead of one fault per page for each insert the mirror replays (s749 replay, TL_PAR=8, perf page-faults and rusage of the whole process tree) | page-fault traps 1.06M -> 248K (each worker 114K -> 13K; rusage minflt 1.079M -> 0.945M, which counts the populated pages too), wall 8.53-10.87 -> 6.30-9.76 s (3 runs each on the loaded Hand, system time unchanged ~1.8 s; box A/B queued); all_ok=751 | [#522](https://github.com/tempoxyz/tempolang/pull/522) | squash of #522 | Hand: s749 replay A/B against main, perf record -e page-faults |
 | w_from_be loads 20- and 16-byte words (hd_ent, hd_warm); dense-range stage split (TL_STAGES=1) | dev chain 750 blocks, 39,110 txs: 31.11G -> 27.89G user instructions (-10.3%), txs 4.6-5.7 s -> 3.7-4.3 s; serial split senders 40%, txs 44%, state root 7%, commit 2-3%, snapshots/decode/roots ~1% each; outputs and snapshot byte-identical | [#331](https://github.com/tempoxyz/tempolang/pull/331) | 938b1d4d0a | Hand: follower on the evm2 dev chain capture (Y file, P 100), perf stat -e instructions:u, interleaved runs |
 | Catch-up model check over the real resolver code | 2,048 gap x failing-finalization cases, 0 stalls; with the stall fix reverted 992 of 2,048 stall | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
 | Voter bounded exhaustive check (real sx_on_* vs proto/simplex.tl) | depth 8: 2,048 runs, 0 honest failures, 5 of 5 mutants caught; depth 10: 13,056 runs, same | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
@@ -115,18 +122,39 @@ document until it has them.
 | Crypto start-up and recovery files checked: crypto/hash_jit, sha256_shani, hooks, keccak_jit and ecrecover and lib/cap.tl drop `@legacy;` (`@span` on secp256k1_recover, ecrecover_precompile_mem and the Ring functions, `@bound` on the srq_arm/srq_disarm roots; tiny `@trusted` leaves for JIT code emission, the arena blocks the JIT builders read, and calls into still-legacy keccak.tl, sha256.tl and secp256k1.tl (the batched recovery's ecrecover_address_batch, srq_flush's stores to queued destinations); cap.tl's key array through two `@pre(s < n)` accessors) | crypto 889 of 49,605 function lines checked (1.8%, from 757, 1.5%), 624 `@trusted` (from 462), legacy 48,092 (from 48,342); lib 1,427 of 1,551 (92.0%, from 1,329, 86.9%), 124 `@trusted` (from 115), 0 legacy (from 86); src-tl 50,943 of 260,109 (19.6%, from 50,713, 19.5%); follower ELF: every function identical but keccak_use_jit (start-up, 1,279 to 414 bytes) | [#441](https://github.com/tempoxyz/tempolang/pull/441) | [46f79baa04](https://github.com/tempoxyz/tempolang/commit/46f79baa04f0ad9c54551ece17f3718adaa34215) | Hand: scripts/meter.sh --check; check0 0 violations from these files on the follower, exec_smoke, spf and crypto_* lists; drivers crypto_hooks, crypto_sha256, crypto_keccak, crypto_keccak_many, crypto_secp256k1, crypto_secp256k1_batch, crypto_sign PASS; tests/crypto keccak (466 x3), sha256 (311 x2), secp256k1 (737) pass; src-tl/tests/safety.run 358 of 358 |
 | Legacy crypto leaves check: keccak_stream.tl, aes_ctr.tl, transcript.tl, hmac_sha256.tl, sha1.tl and aes.tl leave `@legacy` (spans on contexts and caller buffers, halting guards on stored positions; keccak.tl, sha256.tl and blake3.tl callees `@total` or `@span`) | src-tl/crypto 1,748 of 49,642 function lines checked (3.5%, from 757, 1.5%), `@trusted` 462 -> 604 lines (+8 functions: kx_new and ax_new arena allocations, ax_iv8 optional IV byte, keccak_permute_jit generated-code call, sha256_update/final and b3_update/finalize_seek streaming cores kept as they are on the hot path); src-tl 51,704 of 260,125 (19.9%, from 50,713, 19.5%); follower ELF: 4,023 functions identical, keccak_final smaller, keccak_init (run once), sha1_block, sha1_to changed | [#443](https://github.com/tempoxyz/tempolang/pull/443) | [5089de02e3](https://github.com/tempoxyz/tempolang/commit/5089de02e34dec7de21115bef1b6cb61b74a1424) | Hand: scripts/meter.sh --check; drivers net_rlpx, net_dpeers, crypto_keccak(_many), crypto_hmac, crypto_transcript, net_stream, dkg_outcome, epoch_dkg, net_sxres; tests/crypto keccak, hmac, transcript, sha256, blake3, ctlint; tests/spf/privacy; rpc_ws SHA-1 vectors; AES/keccak-stream and SHA-1 differential vs main and hashlib |
 | Node functions @total, fifth pass: a `while` whose counter only steps up gets fuel for the steps from the counter's lower bound on entry, not from 0 (each loop keeps its own entry bounds while the body pass walks loops nested in it: reject_fuel_offset, reject_fuel_nested), and @total on the node functions that rule proves (hd_warm, np_warm, s384_block, p384j_gen_sqr, p384j_gen_addsub, flt_alloc, pl_tab) | node 3,189 of 58,144 function lines checked (5.5%, from 2,937, 5.1%), 7 more @total functions, 74 @trusted (unchanged) | [#425](https://github.com/tempoxyz/tempolang/pull/425) | [57c05b25](https://github.com/tempoxyz/tempolang/commit/57c05b2527c4cb1aeb82894b109cc3229a288cb2) | Hand: scripts/meter.sh --check; src-tl/tests/safety.run 356 of 356; validator and follower (lite and full state) builds pass with the seed |
-| Node functions @total, sixth pass: one- to three-site functions rewritten in proven forms with the same results on every run that did not trap (telemetry counters and address sums with wadd, guards split so the subtraction sits under its compare, explicit loop bounds where the old loop could only end by its fuel, nd_alloc in first-use blocks), outside the hot handler.tl and pc.tl, and @total on the 45 functions infer0 then proves (vg_stats, imp_hf_at, kc_rules, pa_emit, rfb_add and others) | node 3,935 of 59,165 function lines checked (6.7%, from 3,207, 5.4% on main), 45 more @total functions, 74 @trusted (unchanged) | [#444](https://github.com/tempoxyz/tempolang/pull/444) | [65cf3a7b](https://github.com/tempoxyz/tempolang/commit/65cf3a7bc6bd9d788b370a85ae020cb37bc02d17) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass with the seed |
+| Crypto start-up and recovery files checked: crypto/hash_jit, sha256_shani, hooks, keccak_jit and ecrecover and lib/cap.tl drop `@legacy;` (`@span` on secp256k1_recover, ecrecover_precompile_mem and the Ring functions, `@bound` on the srq_arm/srq_disarm roots; tiny `@trusted` leaves for JIT code emission, the arena blocks the JIT builders read, and calls into still-legacy keccak.tl, sha256.tl and secp256k1.tl (the batched recovery's ecrecover_address_batch, srq_flush's stores to queued destinations); cap.tl's key array through two `@pre(s < n)` accessors) | crypto 889 of 49,605 function lines checked (1.8%, from 757, 1.5%), 624 `@trusted` (from 462), legacy 48,092 (from 48,342); lib 1,427 of 1,551 (92.0%, from 1,329, 86.9%), 124 `@trusted` (from 115), 0 legacy (from 86); src-tl 50,943 of 260,109 (19.6%, from 50,713, 19.5%); follower ELF: every function identical but keccak_use_jit (start-up, 1,279 to 414 bytes) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; check0 0 violations from these files on the follower, exec_smoke, spf and crypto_* lists; drivers crypto_hooks, crypto_sha256, crypto_keccak, crypto_keccak_many, crypto_secp256k1, crypto_secp256k1_batch, crypto_sign PASS; tests/crypto keccak (466 x3), sha256 (311 x2), secp256k1 (737) pass; src-tl/tests/safety.run 358 of 358 |
+| Legacy crypto leaves check: keccak_stream.tl, aes_ctr.tl, transcript.tl, hmac_sha256.tl, sha1.tl and aes.tl leave `@legacy` (spans on contexts and caller buffers, halting guards on stored positions; keccak.tl, sha256.tl and blake3.tl callees `@total` or `@span`) | src-tl/crypto 1,748 of 49,642 function lines checked (3.5%, from 757, 1.5%), `@trusted` 462 -> 604 lines (+8 functions: kx_new and ax_new arena allocations, ax_iv8 optional IV byte, keccak_permute_jit generated-code call, sha256_update/final and b3_update/finalize_seek streaming cores kept as they are on the hot path); src-tl 51,704 of 260,125 (19.9%, from 50,713, 19.5%); follower ELF: 4,023 functions identical, keccak_final smaller, keccak_init (run once), sha1_block, sha1_to changed | (this PR) | pending | Hand: scripts/meter.sh --check; drivers net_rlpx, net_dpeers, crypto_keccak(_many), crypto_hmac, crypto_transcript, net_stream, dkg_outcome, epoch_dkg, net_sxres; tests/crypto keccak, hmac, transcript, sha256, blake3, ctlint; tests/spf/privacy; rpc_ws SHA-1 vectors; AES/keccak-stream and SHA-1 differential vs main and hashlib |
+| Node functions @total, sixth pass: one- to three-site functions rewritten in proven forms with the same results on every run that did not trap (telemetry counters and address sums with wadd, guards split so the subtraction sits under its compare, explicit loop bounds where the old loop could only end by its fuel, nd_alloc in first-use blocks), outside the hot handler.tl and pc.tl, and @total on the 45 functions infer0 then proves (vg_stats, imp_hf_at, kc_rules, pa_emit, rfb_add and others) | node 3,935 of 59,165 function lines checked (6.7%, from 3,207, 5.4% on main), 45 more @total functions, 74 @trusted (unchanged) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass with the seed |
+| Compiler checks: gen.tl without `@legacy;` (a `@rec` depth on the 12-function code generator, error 48 at t0_deep's limit), parse.tl type and constant recursion by depth, sums and products bounded by their guards, and safety.tl's own sites in proven forms (checked token and symbol accessors, step-bounded SCC stack, guarded counters) | compiler trap sites proven 88.4% -> 91.6% (unproven 1,503 of 12,983 -> 1,084 of 12,886; safety.tl 502 -> 114); checked compiler functions 678 -> 731 of 1,224; src-tl 60,025 of 264,250 function lines checked (22.7%, from 21.5%); seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
+| Compiler checks: guards at the remaining near misses over src-tl/tlc.files (room checks before appends, loop bounds at the table size, checked local copies of globals) and `sf_gh_span`, so a guard on a global survives an `&&`, `||` or `if` whose calls never store it | compiler trap sites proven 91.6% -> 98.8% (unproven 1,084 of 12,886 -> 158 of 13,025), 0 violations; seed fixed point byte-identical | [#465](https://github.com/tempoxyz/tempolang/pull/465) | (on merge) | Hand: check0 by the branch's stage1 over src-tl/tlc.files (summary traps 13025 unproven 158); ONLY=safety bash scripts/test.sh (454 pass) |
 | tests/crypto/run.sh runs in CI (core): every crypto suite builds and passes again (webauthn_fuzz's fill counter declares `@capacity(WF_CAP, drop)`, broken by error 76; bls_bench's scratch consts are `@slots` regions of fe, broken by error 100), and it replaces the core group's crypto/x86 step, which it includes | 21 suites pass, 0 fail (fe64 skips without its mulhi compiler); WebAuthn fuzz corpus 1,500 of 1,500 reproduced byte for byte; core crypto step 68 s on the Hand | [#462](https://github.com/tempoxyz/tempolang/pull/462) | [4dda7d1789](https://github.com/tempoxyz/tempolang/commit/4dda7d17898cca2d88b4b13feb32e1d38a81abce) | Hand: GROUP=core ONLY=crypto bash scripts/test.sh (PASS crypto) |
+| Hot hash cores leave `@legacy`: crypto/keccak_f.tl, keccak.tl and sha256.tl are checked with their machine code unchanged (`@range(2^32 - 1)` on s2h proves the compression's word products, `@span(p, 64)` on ct_sha256_load; `@trusted` only for the functions on caller memory or JIT state: keccak256_jit, keccak_jit_sponge, keccak256_many, keccak8_group, keccak_sponge_mem, keccak_sponge_buf, sha256_copy, sha256_blocks, sha256_to) | src-tl 57,657 -> 58,175 checked function lines (21.8% -> 22.0%); src-tl/crypto 1,982 -> 2,500 checked (4.0% -> 5.0%), `@trusted` 766 -> 1,077 lines; node follower ELF byte-identical to main's (3,642,245 bytes) | [#468](https://github.com/tempoxyz/tempolang/pull/468) | merge commit in the next docs row update | Hand: scripts/meter.sh --check; check0 0 violations from these files on all 37 src-tl/tests lists that include them; tests/crypto keccak (466 x3: tl0, AVX-512, plain), sha256 (311 x2: tl0, SHA-NI), x86; drivers crypto_keccak, crypto_keccak_many, crypto_sha256, crypto_hmac PASS; cmp of follower builds |
+| The interval prover bounds `mulhi(a, b)` by its factors' bounds (floor(A * B / 2^64), src-tl/tl0c/safety.tl), so the k6 reductions' top words prove | with the three `@trusted` removed from `ct_k6_mul`, `ct_k6_sqr` and `k6_dbl`, check0 of every src-tl/tests list naming crypto/secp256k1.tl (8) reports 0 violations (from 18 with main's prover); secp256k1.tl `@trusted` lines 3,985 -> 2,521 (1,464 can leave, meter0); the secp256k1 test build and the follower are byte-identical | [#465](https://github.com/tempoxyz/tempolang/pull/465) | (next docs change) | check0 by a stage1 compiler built from the branch (scripts/bootstrap.sh's build); the `@trusted` removal lands with the next seed |
+| Node functions @total, sixth pass: one- to three-site functions rewritten in proven forms with the same results on every run that did not trap (telemetry counters and address sums with wadd, guards split so the subtraction sits under its compare, explicit loop bounds where the old loop could only end by its fuel, nd_alloc in first-use blocks), outside the hot handler.tl and pc.tl, and @total on the 45 functions infer0 then proves (vg_stats, imp_hf_at, kc_rules, pa_emit, rfb_add and others) | node 3,935 of 59,165 function lines checked (6.7%, from 3,207, 5.4% on main), 45 more @total functions, 74 @trusted (unchanged) | [#444](https://github.com/tempoxyz/tempolang/pull/444) | [65cf3a7b](https://github.com/tempoxyz/tempolang/commit/65cf3a7bc6bd9d788b370a85ae020cb37bc02d17) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass with the seed |
 | Hot hash cores leave `@legacy`: crypto/keccak_f.tl, keccak.tl and sha256.tl are checked with their machine code unchanged (`@range(2^32 - 1)` on s2h proves the compression's word products, `@span(p, 64)` on ct_sha256_load; `@trusted` only for the functions on caller memory or JIT state: keccak256_jit, keccak_jit_sponge, keccak256_many, keccak8_group, keccak_sponge_mem, keccak_sponge_buf, sha256_copy, sha256_blocks, sha256_to) | src-tl 57,657 -> 58,175 checked function lines (21.8% -> 22.0%); src-tl/crypto 1,982 -> 2,500 checked (4.0% -> 5.0%), `@trusted` 766 -> 1,077 lines; node follower ELF byte-identical to main's (3,642,245 bytes) | [#468](https://github.com/tempoxyz/tempolang/pull/468) | [ab39840500](https://github.com/tempoxyz/tempolang/commit/ab3984050007563b4ab33536d6907d4b3c9c939b) | Hand: scripts/meter.sh --check; check0 0 violations from these files on all 37 src-tl/tests lists that include them; tests/crypto keccak (466 x3: tl0, AVX-512, plain), sha256 (311 x2: tl0, SHA-NI), x86; drivers crypto_keccak, crypto_keccak_many, crypto_sha256, crypto_hmac PASS; cmp of follower builds |
 | crypto/secp256k1.tl leaves `@legacy` with its machine code unchanged: `@pre` slot bounds on every skf, k6v and k6n slot function (d < SK_NSLOT, points p < 510 or p < 5246, square counts n <= 256, the byte offsets of sk_load_be, sk_store_be, ecb_load and ecb_store), and `@trusted` (29) only where a proof needs code changes: limb products and sums of skf words (no `@range` on skf, since ct_sk_csub's masked select and drv_hex's nibble stores are not provable), the sk_t and sk_u column accumulators, the k6 top word s4 + h3 + carry (no interval for mulhi: ct_k6_mul, ct_k6_sqr, k6_dbl), the JIT dispatchers (call2), ec_wnaf, k6_adds, ec_recover_batch and ecrecover_bytes | secp256k1.tl 0 checked, 5,586 legacy to 1,699 checked, 3,985 trusted, 0 legacy; src-tl/crypto checked 2,500 (5.0%) to 4,199 (8.4%), trusted 1,077 to 5,062; src-tl checked 60,155 (22.7%) to 61,854 (23.4%); lib unchanged (1,427 checked); check0 0 violations on all 14 src-tl/tests lists holding the file; node follower ELF byte-identical to main (cmp) | [#477](https://github.com/tempoxyz/tempolang/pull/477) | merge commit in the next docs row update | Hand: drivers crypto_secp256k1, crypto_secp256k1_batch, crypto_sign, crypto_hooks PASS; tests/crypto/secp256k1/run.sh (737/737), tests/crypto/hooks/run.sh (303 vectors), GROUP=core ONLY=crypto PASS; scripts/node-follow/build.sh before and after, cmp identical |
 | Legacy crypto leaves check, second set: ripemd160.tl, blake2f.tl and sha512.tl leave `@legacy` (`@span` on caller buffers, a halting guard on rmd_compress's block offset, hex-digit tables decoded branch-free to < 16, wadd where 32-bit sums are masked, blake2f_precompile's copies in global arrays, s5_fill `@range(127)`) | src-tl/crypto 4,564 of 49,818 function lines checked (9.2%, from 4,199, 8.4%), `@trusted` 5,062 -> 5,088 lines (+2 functions: b2f_rounds, the 0x09 compression loop kept machine-code identical, and b2f_jit_run, the generated-code call); lib unchanged (1,427 of 1,551, 92.0%); src-tl 62,230 of 265,013 (23.5%, from 61,865, 23.3%); follower ELF: 4,064 functions identical (b2f_g and b2f_rounds among them), 14 changed: ripemd160_to, rmd_compress (+1 byte), sha512_to and ed_expand grew | [#469](https://github.com/tempoxyz/tempolang/pull/469) | merge commit in the next docs row update | Hand: scripts/meter.sh --check; tests/crypto/run.sh; drivers crypto_ripemd160, crypto_blake2f, crypto_sha512, crypto_ed25519; check0 clean on the exec, spf and every test list naming the three files |
 | Crypto glue files check: bn254_precompile.tl, jit_map.tl and aes_gcm.tl leave `@legacy` (`@span`/`@pre` on the precompile entries, the input loader, the perf-map writer and the AES-GCM API; GCM blocks loaded and XORed by block index under spans; tiny `@trusted` leaves for calls into still-legacy bn254.tl / bn254_jit.tl, raw syscalls and the caller's name list, and a halting `jm_halt`) | src-tl/crypto 5,044 of 49,929 function lines checked (10.1%, from 4,564, 9.2%), `@trusted` 5,095 -> 5,227 lines (+18 functions); src-tl 62,768 of 265,425 (23.6%, from 62,288, 23.5%); per file C/T/L: bn254_precompile 0/0/126 -> 80/94/0, jit_map 0/0/192 -> 209/38/0, aes_gcm 0/0/190 -> 191/0/0; follower ELF: 4,082 functions identical, 12 differ (bn254_add/mul_precompile +11 instructions each for the extra JIT-dispatch call, jm_fn/jm_page/jm_open/jm_putdec grow, only with TL_PERFMAP on; bn254_pairing_precompile, bnp_out_g1, bnp_setup, jm_on shrink) | [#476](https://github.com/tempoxyz/tempolang/pull/476) | merge commit in the next docs row update | Hand: scripts/meter.sh --check; check0 clean on every tests/*.files list with these files and the privacy build; tests/crypto/run.sh; tests/crypto bn254 (1,120 vectors, JIT and plain paths), ctlint; tests/spf/privacy (2,625 vectors); driver crypto_bn254; perf map with TL_PERFMAP=1 identical to main (57 lines) |
 | word.tl's Knuth division checks: `w_divcore_s` (and `w_div1_s` for one-digit divisors) over `@span(s, 1024)` of the w_scr cells, digit arithmetic with wadd/wsub/wmul, counted loops, Knuth's at most two qhat corrections unrolled; `@trusted` only for the one-line `w_divcore` that passes w_scr | src-tl/exec 19,435 -> 19,546 checked function lines (90.4% -> 90.9%), `@trusted` 1,945 -> 1,845; bench instructions vs main: div +0.76%, mulmod -1.40%; tests/evm/word_check.py 3 seeds x 76,319 cases, 0 fail | [#492](https://github.com/tempoxyz/tempolang/pull/492) | [845acd37d](https://github.com/tempoxyz/tempolang/commit/845acd37d604fb0e2e30336447e034da6b8d95cc) | local |
 | Legacy crypto leaves check, third set: secp256k1_ecdh.tl, ctx86.tl, x25519.tl and chacha_jit.tl leave `@legacy` (`@span` on the ECDH and X25519 caller buffers, `@pre` slot bounds on the x2_ field ops, ctx86's reads and counters guarded with halting checks; `@trusted` for ct_ecdh_load_pt (ecdh_mul's optional point, which a span cannot state), ctx86's open/read/close/argv syscalls and its call into tl0c's `@legacy` passes, X25519's six limb kernels (the 2^26 limb bound intervals cannot carry; machine code kept identical) and x25519_base (ctlint takes only bufaddr of a global as public, which carries no span) and chacha_jit's JIT emitters). bls12381_codec.tl stays `@legacy`: every site is a call into the `@legacy` BLS field layer (bls12381_fp, fpmul, jit, tower) | src-tl/crypto 5,726 of 50,082 function lines checked (11.4%, from 5,044 of 49,929, 10.1%), `@trusted` 5,227 -> 5,638 lines; per file checked/trusted lines: secp256k1_ecdh 207/6 (from 204 legacy), ctx86 311/38 (from 235), x25519 167/127 (from 3 checked, 273 legacy), chacha_jit 5/240 (from 5 checked, 228 legacy); lib unchanged (1,427 of 1,551, 92.0%); src-tl 63,628 of 266,768 (23.9%, from 62,946 of 266,615, 23.6%); validator ELF (scripts/node-devnet/build-validator.sh): 5,066 functions identical (every x2_ and cj_ function among them), 3 changed, none hot: ct_ecdh_load_be and ct_ecdh_store_be (+4 bytes each, `a + (28 - 4 k)`), ecdh_mul (+64 bytes, the call to ct_ecdh_load_pt); ctx86's output byte-identical on its planted bugs and the 19 programs of crypto_ctx86.run | PR | merge commit in the next docs row update | Hand: scripts/meter.sh --check; tests/crypto/run.sh; tests/crypto/x25519, chacha20poly1305, ctlint; driver net_rlpx; check0 clean on every test list and build script naming the four files |
-| word.tl's big-endian load checks: `w_from_be_s` over `@span(d, 32, p, n)` with `@pre(n <= 32)` (the 32-, 20- and 16-byte fast paths and the byte loop); `@trusted` only for the one-line `w_from_be` that passes buf + off | src-tl/exec 19,552 -> 19,599 checked function lines (90.9% -> 91.1%), `@trusted` 1,845 -> 1,799; bench instructions vs main: arith, mem, kecc, sload, stack, mul, div within 0.01%; tests/evm/word_check.py 3 seeds x 46,019 cases, 0 fail | [#497](https://github.com/tempoxyz/tempolang/pull/497) | PENDING | local |
+| word.tl's big-endian load checks: `w_from_be_s` over `@span(d, 32, p, n)` with `@pre(n <= 32)` (the 32-, 20- and 16-byte fast paths and the byte loop); `@trusted` only for the one-line `w_from_be` that passes buf + off | src-tl/exec 19,552 -> 19,599 checked function lines (90.9% -> 91.1%), `@trusted` 1,845 -> 1,799; bench instructions vs main: arith, mem, kecc, sload, stack, mul, div within 0.01%; tests/evm/word_check.py 3 seeds x 46,019 cases, 0 fail | [#497](https://github.com/tempoxyz/tempolang/pull/497) | [ddebc9197](https://github.com/tempoxyz/tempolang/commit/ddebc9197c437b408a55500808ba79b3e7b59dab) | local |
 | Return spans and sub-span calls: `@span(return, n)` proven at every return of a checked function (asserted by `@trusted` arena allocators), each callers result a span of its length argument, `arena_alloc(n)` a span of n, and `f(p + i, n - i)` passing the rest of ps span (tlc check0) | follower build: unproven trap sites 17,279 to 16,514, raw sites unproven 3,315 to 3,245, span arguments proven 538 of 2,988 to 626 of 2,861, fully proven functions 2,352 to 2,406, non-root violations 25 to 0; follower ELF built by this seed is byte-identical to main's (3,679,317 B; checker only) | (this PR) | (next docs change) | Hand: tlc check0 over the scripts/node-follow/build.sh input, main seed vs this tlc; GROUP=drivers ONLY=safety 386/386, ONLY=fuzz_tlc 33/33; scripts/meter.sh --check 23.4%; scripts/bootstrap.sh fixed point |
 | word.tl's big-endian load checks: `w_from_be_s` over `@span(d, 32, p, n)` with `@pre(n <= 32)` (the 32-, 20- and 16-byte fast paths and the byte loop); `@trusted` only for the one-line `w_from_be` that passes buf + off | src-tl/exec 19,552 -> 19,599 checked function lines (90.9% -> 91.1%), `@trusted` 1,845 -> 1,799; bench instructions vs main: arith, mem, kecc, sload, stack, mul, div within 0.01%; tests/evm/word_check.py 3 seeds x 46,019 cases, 0 fail | [#497](https://github.com/tempoxyz/tempolang/pull/497) | [ddebc9197](https://github.com/tempoxyz/tempolang/commit/ddebc9197c437b408a55500808ba79b3e7b59dab) | local |
-| word.tl's schoolbook product checks: `w_mulp_s` over `@span(s, 1024, a, 32, b, 32)` (the scratch cells and the two WORDs), its carry sum with wadd; `@trusted` only for the three-line `w_mulp` that passes w_scr and the caller's WORDs | src-tl/exec 19,599 -> 19,635 checked function lines (91.1% -> 91.2%), `@trusted` 1,799 -> 1,766; bench instructions vs main: mul, mulmod, div, arith within 0.02%; tests/evm/word_check.py 2 seeds x 76,319 cases, 0 fail | [#493](https://github.com/tempoxyz/tempolang/pull/493) | PENDING | local |
+| word.tl's schoolbook product checks: `w_mulp_s` over `@span(s, 1024, a, 32, b, 32)` (the scratch cells and the two WORDs), its carry sum with wadd; `@trusted` only for the three-line `w_mulp` that passes w_scr and the caller's WORDs | src-tl/exec 19,599 -> 19,635 checked function lines (91.1% -> 91.2%), `@trusted` 1,799 -> 1,766; bench instructions vs main: mul, mulmod, div, arith within 0.02%; tests/evm/word_check.py 2 seeds x 76,319 cases, 0 fail | [#493](https://github.com/tempoxyz/tempolang/pull/493) | [3ed418782](https://github.com/tempoxyz/tempolang/commit/3ed4187829787b59c73ce749d7301733d51af685) | local |
+| secp256k1.tl's 8 x 32 limb layer checks: `@range(SK_M32)` on skf, sk_s, sk_d and sk_t (the top carry of sk_s moves to sk_sh, `@range` below 2^34; ct_sk_mulraw accumulates in sk_u; the ecrecover drivers mask hex digits to 4 bits), so the limb products and sums of skf words (ct_fe_mul, ct_fe_sqr, ct_sc_mul, ct_sc_sqr, ct_fe_add, ct_sc_add, ct_sk_add, ct_sk_sub), ct_sk_foldp and ct_sk_redp lose `@trusted`; ct_sk_mulraw and ct_sk_foldn keep it for their sk_u column accumulators | secp256k1.tl `@trusted` 29 -> 19 functions, 3,992 -> 1,966 lines, checked 1,699 -> 3,717; src-tl/crypto checked 5,726 (11.4%) -> 7,744 (15.5%), trusted 5,638 -> 3,612; src-tl checked 64,354 (24.1%) -> 66,372 (24.8%), `@trusted` functions 533 -> 523; node follower: 5 functions change (ct_sc_reduce +5 bytes, ct_sk_mulraw +13, ct_sk_redn +16, ct_sk_add and ct_sk_foldp same size), ecrecover bench within noise | [#498](https://github.com/tempoxyz/tempolang/pull/498) | [72d9a630](https://github.com/tempoxyz/tempolang/commit/72d9a630078c51bdf7df83055e96ff78f1e6d59b) | Hand: scripts/meter.sh --check; check0 0 violations on the 8 src-tl/tests lists holding the files and tests/node/check0 (3 builds); tests/crypto/run.sh PASS; tests/crypto/secp256k1/run.sh 737/737; drivers crypto_secp256k1, crypto_secp256k1_batch, crypto_sign, crypto_hooks PASS; fdiff of follower builds |
+| word.tl's add/sub and evm.tl's move and code-cache lookup check: `w_add_c_s`/`w_sub_s` over `@span(d, 32, a, 32, b, 32)`, `ev_move_s` over `@span(d, n, s, n)` with `@pre(n <= 2^33)` (8-byte and byte loops guarded in both directions), `ev_pac_get_s` over `@span(pac, EV_PAC_BYTES, keys, EV_PAC_KEYB, h32, 32)` (probe slots masked, entry offsets guarded inside the arena); `@trusted` only for the one-line wrappers and ev_pac_get's first-use mapping | src-tl/exec 20,224 -> 20,351 checked function lines (93.8% -> 94.2%), `@trusted` 1,221 -> 1,128 (scripts/meter.sh); bench instructions vs main within +0.08..+0.26%; drivers/evm_pac.tl 3,927 checks ok, tests/evm/word_check.py 2 seeds 0 fail | [#504](https://github.com/tempoxyz/tempolang/pull/504) | [a11534db9](https://github.com/tempoxyz/tempolang/commit/a11534db9828970193a1047725bc735938cbd004) | local: scripts/meter.sh --check, tests/evm/fuse.sh's evm_pac build |
+| word.tl's compare, negate and big-endian load/store check: `w_lt_s`, `w_neg_s`, `w_load_be32_s`, `w_store_be32_s` and `w_push_be_s` over 32-byte `@span`s (the word cells and the 32 bytes at p, or ending at e for PUSH, which callers pad); `@trusted` only for the one-line wrappers that pass them | src-tl/exec 20,351 -> 20,437 checked function lines (94.2% -> 94.5%), `@trusted` 1,128 -> 1,062 (scripts/meter.sh); bench instructions vs the parent within +0.00..+0.67% (mul +0.67%, sload +0.16%), tests/evm/word_check.py 46,019 cases 0 fail | [#507](https://github.com/tempoxyz/tempolang/pull/507) | [33cb5aa2c](https://github.com/tempoxyz/tempolang/commit/33cb5aa2c60d1942da71a0e7ac3e4d92c1cb8ce6) | local: scripts/meter.sh --check, tests/evm/word_check.py, src-tl/exec/drivers/bench.tl under perf stat |
+| Node functions @total, seventh pass: rpc front ends (13 rpc_*), codec, snap and the pc_abi, pc_ca, pc_ip and pc_nitro precompiles rewritten in proven forms with the same results on every run that did not trap (wrapping telemetry counters, guarded subtractions, explicit loop bounds, `@span` on caller buffers), then the callee-closed fixpoint (scripts/autototal.sh --apply) | node 4,628 of 61,231 function lines checked (7.6%, from 4,011, 6.6%), 74 `@trusted`; tests/node/check0/run.sh 3 builds, 0 violations | (this PR) | (next docs change) | Hand: tests/node/check0/run.sh seed/tlc builds=3 fail=0; scripts/meter.sh --check 24.2%; CI test suite |
+| BLS field layer checks: bls12381_fp.tl and bls12381_fpmul.tl leave `@legacy` (`@pre` slot bounds on every Fp, Fp2, Fp4, Fp6 and 16-entry table slot argument and on the wide Fp2/Fp6 slots, through named bounds BFP_NS2/4/6/16 and BFW_NS2/6; the still-legacy tower's ct_fp2_inv and the no-JIT ct_fp_{mul,sqr,add,sub,addnr,inv} get `@pre` and check; `@trusted` for the six JIT ct_fp_{mul,sqr,add,sub,addnr,inv} dispatchers in bls12381_jit.tl, which call JIT-generated code through call2 on fe slots; bls_init's `- 1` on the low limb of (p-3)/4 becomes `wsub`, a trap that could never fire) | src-tl/crypto 11,427 of 52,285 function lines checked (21.9%, from 7,678 of 52,229, 14.7%), `@trusted` 4,086 -> 4,182 lines (+6 functions, 540 -> 546); per file C/T/L: bls12381_fp 49/0/429 -> 498/0/0, bls12381_fpmul 0/0/3,265 -> 3,287/0/0, bls12381_jit 43/0/2,456 -> 43/96/2,372, bls12381_tower 0/0/312 -> 13/0/301, spf/bls_nojit 0/0/114 -> 36/0/90; lib unchanged (1,427 of 1,551, 92.0%); src-tl 70,921 of 269,557 (26.3%, from 67,136 of 269,489, 24.9%); follower ELF and the crypto_bls / crypto_eip2537 drivers: every function identical but bls_init (1,256 -> 1,252 bytes, same 209 instructions: the dropped underflow trap, run once at startup) | [#505](https://github.com/tempoxyz/tempolang/pull/505) | [6a4b43c05](https://github.com/tempoxyz/tempolang/commit/6a4b43c0516b1a17130bb65420a7725602e6c6bc) | Hand: tests/crypto/bls/run.sh (bls 1,241/1,241, ctmul 232/232, jitdiff 4/4, subgroup 35/35); tests/crypto/eip2537/run.sh 1,413/1,413; tests/node/check0/run.sh (follow, follow_full, validator: 0 violations); check0 0 violations on all 12 src-tl/tests/*.files lists naming bls12381_fp; scripts/meter.sh --check |
+| BLS tower, curve and point codec checks: bls12381_tower.tl, bls12381_curve.tl and bls12381_codec.tl leave `@legacy` (`@pre` slot bounds on every Fp2, Fp6 and Fp12 argument through BFP_NS2/6/12, on G1 and G2 points through BFP_NS3/6, on ladder temps and the 16-entry lookup tables through BFP_NS7/14/96, the Frobenius power n in 1..3; codec compress/decompress slots bounded at their entry); the eleven JIT dispatchers they call (ct_fp_mul2, ct_fp2_mul, ct_fp2_sqr, ct_fp6_mul, fp_pow_pub, ct_g1/g2 add, dbl and lookup) join the other dispatchers as `@trusted` with `@pre`, and curve_init, which calls the run-once JIT emitter, is `@trusted` | src-tl/crypto 12,747 of 52,372 function lines checked (24.3%, from 11,427 of 52,285, 21.9%), `@trusted` 4,182 -> 4,371 lines (+12 functions, 542 -> 554); the SPF build's eleven nojit dispatchers check with the same `@pre` (spf 36 -> 103 checked); src-tl 75,150 of 272,499 (27.6%, from 73,763 of 272,389, 27.1%); annotations only: the crypto_bls, crypto_eip2537, cons_fuzz and sx_validator ELFs are byte-identical | [#510](https://github.com/tempoxyz/tempolang/pull/510) | [44715ad5e](https://github.com/tempoxyz/tempolang/commit/44715ad5e8b9c095f1f3c999ee6415b71f20a09c) | Hand: tlc check0 0 violations on all 12 test lists that include the BLS tower, curve, codec or JIT; tests/node/check0/run.sh (follow, follow_full, validator: 0 violations); tests/crypto/bls/run.sh (bls 1,241/1,241, ctmul 232/232, jitdiff 4/4); tests/crypto/eip2537/run.sh 1,413/1,413 |
+| secp256k1 k6 field checks with the mulhi interval: ct_k6_mul, ct_k6_sqr and the inlined-reduction doubling k6_dbl drop `@trusted` (the prover's mulhi interval bounds h3 = mulhi(r7, K6_C) < 2^33, so each top word s4 + h3 + carry < 2^34 is proven) | src-tl/crypto 14,208 of 52,369 function lines checked (27.1%, from 12,747 of 52,372, 24.3%), `@trusted` 4,371 -> 2,907 lines (-3 functions, 554 -> 551); src-tl 76,701 of 272,568 (28.1%, from 75,240 of 272,571, 27.6%); annotations only: the crypto_secp256k1 ELF is byte-identical | pending | pending | Hand: tlc check0 0 violations on crypto_hooks, crypto_secp256k1, crypto_secp256k1_batch, crypto_sign, net_dpeers and net_rlpx |
+| state.tl, precompile, fork-table and alist setup and the radix sort passes check: allocations go through `ex_alloc` (`@span(return, n)`, span.tl), so `sx_init`, `sx_dl_on`, `al_init`, `fk_init`, `pcm_init`, `pc_init` and `ev_init_mem` check; `sx_rsort` is `sx_rs_pass` over `@span(src, nb, dst, nb, cnt, 8192)`, its digit scan folded into the first counting pass | src-tl/exec 20,437 -> 20,618 checked function lines (94.5% -> 95.2%), `@trusted` 1,062 -> 926 (scripts/meter.sh); sx_sort on 200,000 and 3,000 words (radix path) 8.53G -> 8.36G user instructions (-2.0%, perf stat); drivers/evm_pac.tl 3,967 checks ok, pc_sort_check catches a mutant sort | [#508](https://github.com/tempoxyz/tempolang/pull/508) | [f801d06d7](https://github.com/tempoxyz/tempolang/commit/f801d06d70c8f0259f6d43e218496b76d2acacd4) | local: scripts/meter.sh --check, tests/evm/fuse.sh (evm_pac), perf stat on a sx_sort driver |
+| span.tl's copy and zero loops check, and four word and address helpers: `ex_copy_s` over `@span(d, n, s, n)` and `ex_zero_s` over `@span(a, n)` (both `@pre(n <= 2^33)`), so `ev_zero`, `sx_bytes_copy` and `lg_cp` keep only a one-line `@trusted` pass; `w_slt_s`, `w_store4_s` and `tp_pcw_is_s` over 32-byte `@span`s | src-tl/exec 20,618 -> 20,708 checked function lines (95.2% -> 95.4%), `@trusted` 926 -> 877 (scripts/meter.sh); bench.tl user instructions arith +0.5%, stack +0.2%, mem +0.2%, mul +0.6%, div +0.4%, kecc +0.1%, sload +0.5% (perf stat, 1M iterations); drivers/evm_pac.tl 4,008 checks ok (pc_copy_check: every length 0..40, bytes past n untouched) | [#514](https://github.com/tempoxyz/tempolang/pull/514) | [773394f48](https://github.com/tempoxyz/tempolang/commit/773394f48b60885f1db3d854d44024bb86a28604) | local: scripts/meter.sh --check, tests/evm/fuse.sh, tests/spf/run.sh (342/342), perf stat on drivers/bench.tl |
+| The fee-mode statedump driver checks: drivers/diff_fee.tl leaves `@legacy` (`df_init` allocates through `ex_alloc`, `df_e`/`df_bp` are `@span` getters, the fork is range-checked before `gas_set_fork`'s `@pre`), handler.tl reached through 14 one-line `@trusted` `df_hd_*` forwarders until it checks; dump.tl calls `dp_fee_before` directly (no `@trusted` hook) | src-tl/exec 20,708 -> 20,841 checked function lines (95.4% -> 95.9%), legacy 122 -> 0, `@trusted` 877 -> 895 (scripts/meter.sh); fee vectors tests/evm/diffvec_fee.txt 33/33 and tests/node/pcvec 15/15 files DIFF 0; the node and bench builds include neither file, so their binaries are unchanged | [#524](https://github.com/tempoxyz/tempolang/pull/524) | - | local: scripts/meter.sh --check, tests/node/pc/run.sh fee vectors, tests/node/pcvec/run.sh, tests/spf/run.sh (342/342) |
+| Precompile return data through `np_o`: the pc_* entries and handler.tl read np_out by a `@trusted` accessor initialised once per block (`hd_kb`, `nd_mmap` rows), so their bodies check | scripts/meter.sh: checked 75,240 -> 75,195 lines (27.6%), @trusted 6,617 -> 6,711 (the accessors are counted; the gain is proven sites, not meter lines); check0 on the follower: unproven 15,223, raw 2,757, 2,546 fully proven functions; pc fuzz 8 x 2,000 ok | (this PR) | (next docs change) | local: scripts/meter.sh --check, tests/node/check0/run.sh, tests/node/pc/run.sh 8 2000 |
+| Node functions @total, eighth pass: checker-friendly sites in the handler, the core, dex, keychain and validator-config precompiles and rpc (index bounds, the sx entry from sx_sfind/hd_ent guarded, ABI arguments as 32-byte spans of the call input after np_need), then scripts/autototal.sh --apply over the node builds marking every function check0 proves | node 4,978 of 61,825 function lines checked (8.1%, from 4,628, 7.5%), 141 `@trusted` (from 74: arena scratch words and buffers such as hd_tw, hd_bp, hd_mcp, with np_arg as `@span(return, 32)`); check0 violations on the validator and follower builds unchanged (93 / 85); ratchet 13.0% -> 27.0% | [#513](https://github.com/tempoxyz/tempolang/pull/513) | [14ec4e74d](https://github.com/tempoxyz/tempolang/commit/14ec4e74def032bcb73d091a7f16fdf3cacc5a0a) | Hand: scripts/meter.sh --check 27.2%; seed/tlc check0 over cap of follow and validator; CI test suite |
+| Scaled span lengths (`@span(p, n * 8)`, tlc check0): a word accessor's span is 8n bytes, not n; a caller passing n for a buffer of only n bytes is 65 (tests/safety reject_span_scaled) | checker only: tlc check0 over the statetest program prints the same 5,204 lines with main's seed and this tlc; GROUP=drivers ONLY=safety 447/447 | (this PR) | (next docs change) | Hand: scripts/bootstrap.sh fixed point (seed sha256 56a91c95); 5 mutants of ok_span_scaled (smaller scale, unscaled pass-through, n + 1 at two calls, 63-byte buffer) each 65 |
+| rpc_json.tl leaves `@legacy`: the JSON-RPC response writer and request reader check, behind small accessors whose reasons state the span (`rj_mem`, `rq_at`, `rq_ws`, `rq_str_end`, `rq_skip`, `rq_get`, `rq_elems`, `rq_eq`); `rj_b` takes a byte (`@pre(c <= 255)`), rpc_fee.tl's `rf_digit` stores `% 10` | node 4,966 -> 5,320 function lines checked (8.0% -> 8.6%), `@trusted` 189 -> 234; src-tl 77,110 -> 77,464 (28.2% -> 28.4%); rpc_json.tl 165 -> 519 checked, 299 -> 0 legacy (scripts/meter.sh) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; tests/node rpc_call, rpc_tx, paths, rpc, rpc_ws, rpc_filter, rpc_pool, rpc_intake and fin/follow.sh pass |
 
 Unreferenced (no number here, or no run on record):
 
@@ -360,7 +388,11 @@ allocation), so a program without them compiles as before:
 - `@capacity(N, policy)` on a global u64 (`src-tl/tl0c/capck.tl`): the fill
   counter of a fixed-capacity buffer carries its bound. The prover tracks it
   like a local in every function (in [0, N] on entry and after a call to a
-  function that may store it, from per-function write summaries), so every
+  function that may store it, from per-function write summaries; an `&&` or
+  `||` operand and an `if` statement's join put back only the globals their
+  span's calls may store, `sf_gh_span` in src-tl/tl0c/safety.tl, so a guard
+  on a global outlives calls that never write it, tests/safety
+  global_mods_span), so every
   store must be proven to keep it at most N (73): an insert needs the room
   check the code already writes (`if n == CAP { ... }` that exits or
   returns, or `if n < CAP { ... }`; a call to a function that never returns
@@ -630,9 +662,26 @@ of trapping on fuel. Token scans take the form
 index count their steps, and `continue` gives way to if/else, which the
 fuel proof needs. Every trap site of tl0c/gen.tl, units.tl, capck.tl,
 region.tl, checked.tl, enum.tl and compile.tl now proves; tl0c/pure.tl
-and scope.tl check without `@legacy;`. gen.tl keeps `@legacy;` for its
-recursive code generator (12 functions with no `@rec` depth) and its
-calls to parse.tl's t0_deep, p_ty and ty_size.
+and scope.tl check without `@legacy;`. tl0c/gen.tl checks without `@legacy;`
+too: its recursive code generator (12 functions, gen_expr to gen_stmt)
+takes a depth first parameter, `@rec(T0_DEPTH256)`, that every call around
+the cycle passes as `dep - 1` and that stops with error 48 at zero, the
+limit t0_deep already has (each level is at least one frame of the
+runtime's depth counter, so t0_deep reports 48 first and the set of
+rejected programs is unchanged). parse.tl's type and constant recursions
+(p_ty, ty_resolve, ty_size, ce_expr/ce_unary) take the same parameter
+behind wrappers of the old names, and t0_deep reads the depth counter
+through t0_depth_now, an `@trusted` accessor. A `@rec` cycle whose cost
+B (1 + K + ... + K^N) is past the u64 range keeps its proven depth (the
+recursion still stops within N + 1 activations) and is unbounded only for
+`@bound`.
+
+A guard that fails on `x > K - y` (or `x > K / y`), or holds on
+`x <= K - y`, bounds x + y (x * y) by K, which the condition computed
+without a trap: the checker keeps it as a fact on the two locals, dropped
+when either is assigned, and proves the sum or product after it
+(tl0c/parse.tl ce_fold and ty_size, lex.tl's lx_number as two guards,
+own.tl's region ends; tests/safety ok_fit_guard and reject_fit_guard).
 
 #### Region facts and inference
 
@@ -723,6 +772,21 @@ with q only 8 bytes in, 65) pin it, with reject_span_sub_lo, reject_span_sub_twi
 reject_span_sub_hi, reject_avail_sub_hi and reject_span_stale_lo (each kills a mutant of
 the bound arithmetic or a call result's stale lower bound).
 
+Scaled span lengths. A length may be scaled by a number or const K from
+1 to 2^16: `@span(p, n * 8)` says p has 8n bytes, the contract of a word
+accessor whose `@pre(i < n)` indexes 8-byte words (a single-token length
+proves only n bytes, an eighth of what `load64(p + 8 * i)` reaches). A
+constant times K is folded (`@span(p, 4 * W)`). A call proves the scaled
+span from the length argument's upper bound times K against the argument's
+region, or from a bare scaled span parameter of the caller passed on with
+the same length (or a local known at most it) and a scale of at least K.
+In the body a scaled span is the weaker RG_SPAN of n bytes, and
+`@span(return, n * K)` is proven from n's upper bound times K; both are
+sound and only conservative. `tests/safety/reject_span_scaled.tl` (a
+16-byte array passed with n = 16 to an n * 8 accessor: past 16 bytes,
+within 8 * 16, 65) and `ok_span_scaled.tl` (an 8n-byte array, a const
+scale, a pass-through) pin it.
+
 In src-tl/node, 29 byte helpers (copy, zero, compare, big-endian, hex and
 JSON string writers, the DKG address parsers) carry `@span`, and a
 `@pre(n <= F)` where their loop's fuel F bounds the length (a loop over n
@@ -769,14 +833,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 13.0% of src-tl function lines.
+Ratchet: checked >= 27.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 56,639 | 21.5% |
-| `@trusted` | 3,406 | 1.3% |
-| legacy, unchecked (`@legacy;` files) | 203,324 | 77.2% |
-| total | 263,369 | |
+| checked (by default or `@total`) | 60,025 | 22.7% |
+| `@trusted` | 3,410 | 1.3% |
+| legacy, unchecked (`@legacy;` files) | 200,815 | 76.0% |
+| total | 264,250 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -975,6 +1039,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/blake2f.tl` | `b2f_jit_run` | calls b2f_jit, the code of crypto/x86_jit.tl xj_blake2b_build, which reads and writes only the 33 words of b2f_st |
 | `src-tl/crypto/blake3.tl` | `b3_update` | absorbs n caller bytes at src; b3_cnb * 64 + b3_cblen <= 1024 and b3_sn < 54 hold between calls (b3_init, b3_init_keyed and every writer keep them) |
 | `src-tl/crypto/blake3.tl` | `b3_finalize_seek` | writes outn bytes at out from the hasher globals, whose bounds hold between calls (see b3_update) |
+| `src-tl/crypto/bls12381_curve.tl` | `curve_init` | calls bj_init, the run-once JIT emitter |
 | `src-tl/crypto/bls12381_curve.tl` | `g1_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
 | `src-tl/crypto/bls12381_curve.tl` | `g2_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_g1_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
@@ -984,6 +1049,23 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_apply` | point slots decoded from the packed addition word op (em_naf) |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_batch` | products base em_abase is EM_A1 or EM_A2, set by em_pip at run time |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_reduce` | q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_sqr` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_mul2` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_add` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_sub` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_addnr` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_fp2_mul` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_fp2_sqr` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_fp6_mul` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_g1_add` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_g1_dbl` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_g2_add` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_g2_dbl` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_fp_inv` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `fp_pow_pub` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_g1_lookup` | dispatches to JIT-generated code through call2 on fe slots |
+| `src-tl/crypto/bls12381_jit.tl` | `ct_g2_lookup` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_pairing.tl` | `miller_multi` | a pair's line table tb comes from bl_lb (BL_GEN or a BL_CACHE entry), set at run time |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_setup` | call into crypto (bn254.tl's bn_init and copies into its slots) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_g1` | call into crypto (bn254.tl's Fp decode of bnp_buf[o..o+64), o <= 128, slot copies and curve check) |
@@ -1043,22 +1125,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak_jit.tl` | `kj_build_avx` | JIT code emission: x86_jit.tl's xjk_build writes generated code into mapped pages |
 | `src-tl/crypto/keccak_jit.tl` | `kj_build8` | JIT code emission: x86_jit.tl's xjk8_build writes generated code into mapped pages |
 | `src-tl/crypto/keccak_stream.tl` | `kx_new` | a new KX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
-| `src-tl/crypto/secp256k1.tl` | `ct_sk_add` | limb sums of skf words below 2^32 each, with no @range on skf to prove it |
-| `src-tl/crypto/secp256k1.tl` | `ct_sk_sub` | limb sums of sk_s and skf words below 2^32 each, with no @range on either to prove it |
-| `src-tl/crypto/secp256k1.tl` | `ct_sk_mulraw` | sk_t column accumulators below 2^40 across the product loops, a bound the interval prover does not keep |
-| `src-tl/crypto/secp256k1.tl` | `ct_sk_foldp` | sk_s limbs below 2^32 and a small top carry, which no @range states |
-| `src-tl/crypto/secp256k1.tl` | `ct_sk_redp` | column sums of sk_t below 2^42: a bound across mulraw's accumulation that the interval prover does not keep |
-| `src-tl/crypto/secp256k1.tl` | `ct_fe_mul` | limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is |
-| `src-tl/crypto/secp256k1.tl` | `ct_fe_sqr` | limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is |
-| `src-tl/crypto/secp256k1.tl` | `ct_sc_mul` | limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is |
-| `src-tl/crypto/secp256k1.tl` | `ct_sc_sqr` | limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is |
-| `src-tl/crypto/secp256k1.tl` | `ct_fe_add` | limb sums of skf words below 2^32 each, with no @range on skf to prove it |
-| `src-tl/crypto/secp256k1.tl` | `ct_sc_add` | limb sums of skf words below 2^32 each, with no @range on skf to prove it |
+| `src-tl/crypto/secp256k1.tl` | `ct_sk_mulraw` | sk_u column accumulators below 2^40 across the product loops, a bound the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ct_sk_foldn` | sk_u column accumulators below 2^40 across the fold loops, a bound the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ec_wnaf` | wNAF digit loop: bit skips and window steps keep bit <= nb <= 263 and words below 2^w, which the fuel and interval proofs do not see |
-| `src-tl/crypto/secp256k1.tl` | `ct_k6_mul` | the top word s4 + h3 + carry stays below 2^34 (h3 = mulhi(r7, K6_C) < 2^33), but the prover has no interval for mulhi |
-| `src-tl/crypto/secp256k1.tl` | `ct_k6_sqr` | the top word s4 + h3 + carry stays below 2^34 (h3 = mulhi(r7, K6_C) < 2^33), but the prover has no interval for mulhi |
-| `src-tl/crypto/secp256k1.tl` | `k6_dbl` | straight-line doubling with inlined k6 reductions: each top word s4 + h3 + carry stays below 2^34, but the prover has no interval for mulhi |
 | `src-tl/crypto/secp256k1.tl` | `k6_pdbl` | dispatches to JIT-generated code through call2 on k6v addresses |
 | `src-tl/crypto/secp256k1.tl` | `k6_pmadd` | dispatches to JIT-generated code through call2 on k6v addresses |
 | `src-tl/crypto/secp256k1.tl` | `k6_pjadd` | dispatches to JIT-generated code through call2 on k6v addresses |
@@ -1070,6 +1139,23 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `k6_adds` | table offsets from ec_naf digits, which ec_wnaf keeps below 2^(w+1) but no @range states |
 | `src-tl/crypto/secp256k1.tl` | `k6_shamir` | runs the JIT-generated Shamir loop through call2 and counts bails in an unbounded counter |
 | `src-tl/crypto/secp256k1.tl` | `ecb_ninv` | dispatches to JIT-generated code through call2 on k6n addresses |
+| `src-tl/crypto/secp256k1.tl` | `ecb_range` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecb_root` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecb_point` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecb_mul` | IFMA engine path: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecv_rec` | IFMA lane buffers and digit recoding: offsets and digit positions stay inside the ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecv_fill` | 8-byte stores at k6j_kv + KV_IZ..KV_IY rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8, entry i < EB_MAX from ec_recover_batch |
+| `src-tl/crypto/secp256k1.tl` | `ecv_gaddr` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecv_lane_put` | 8-byte stores into kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lane l < 8, slot j < 8; k6v slot a from ec_recover_batch's entries |
+| `src-tl/crypto/secp256k1.tl` | `ecv_lane_copy` | 8-byte loads and stores in kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lanes l, k < 8 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_lane_mul` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
+| `src-tl/crypto/secp256k1.tl` | `ecv_got` | 8-byte loads at k6j_kv + KV_BADH and KV_OW rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_run` | runs the IFMA engine through call2 on k6j_kv and a group's address, counts lanes in unbounded counters |
+| `src-tl/crypto/secp256k1.tl` | `ecv_inv8n` | 8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_inv8p` | 8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_out32` | 8-byte loads in kv's group slots (KV_MAP bytes mmap'd by kv_build); off below 16352 from entry indices below EB_MAX |
+| `src-tl/crypto/secp256k1.tl` | `ecv_batch` | group and lane indices below EB_MAX / 8 and 8 from ecb_gidx, words at kv's group slots (KV_MAP bytes mmap'd by kv_build); runs the engine's inversions through call2 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_sqrt` | 8-byte loads and stores at k6j_kv + KV_QX..KV_QD rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8, entries below EB_MAX from ec_recover_batch; runs the engine's square root through call2 |
 | `src-tl/crypto/secp256k1.tl` | `ec_recover_batch` | batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states |
 | `src-tl/crypto/secp256k1.tl` | `ecrecover_bytes` | v - 27 under (v == 27 or v == 28), a disjunction the prover does not narrow |
 | `src-tl/crypto/secp256k1_ecdh.tl` | `ct_ecdh_load_pt` | p64 is ecdh_mul's nonzero point argument: 64 caller-owned bytes |
@@ -1088,7 +1174,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x25519.tl` | `ct_x2_tobytes` | limb carry and freeze; out is the caller's 32 bytes: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
 | `src-tl/crypto/x25519.tl` | `x25519_base` | passes bufaddr(x2_o), this file's 32-byte base point, as x25519's u: ctlint reads only bufaddr of a global as public |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
-| `src-tl/exec/alist.tl` | `al_init` | arena allocation of the tables, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/aot_prof.tl` | `ap_now` | clock_gettime(2) into the 16-byte ap_ts, read as seconds and nanoseconds |
 | `src-tl/exec/aot_prof.tl` | `ap_env_read` | open, read and close of /proc/self/environ into the 1 MiB ap_eb, at most 1048000 bytes |
 | `src-tl/exec/aot_prof.tl` | `ap_sys` | open, write of ap_ln[0..ap_ll) (ap_ll <= 255) and close of the profile file |
@@ -1100,22 +1185,34 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/blocktest.tl` | `bz_mpt_truncate` | store/mpt.tl's mpt_truncate, not checked yet: drops the entries since mark m |
 | `src-tl/exec/blocktest.tl` | `bz_sha256_to` | crypto/sha256.tl's sha256_to, not checked yet: sha256 of src[0..n] into dst |
 | `src-tl/exec/blocktest.tl` | `bz_arena_alloc` | arena_alloc halts when the arena is full |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_e` | df_env is 0 or the DF_ENV-byte mapping df_init made (its only assignment); halts on 0 |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_bp` | df_b is 0 or the 64-byte mapping df_init made (its only assignment); halts on 0 |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_init` | handler.tl's hd_init and hd_fee_init, not checked yet: one-time allocation |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tx` | handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_spend` | handler.tl's hd_spend, not checked yet: d = gas * the price WORD p |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fee_check` | handler.tl's hd_fee_check, not checked yet: TIP-20 USD fee token and balance >= the max fee WORD |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fr0` | handler.tl's hd_fr_n, not checked yet: no fee route yet |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_user` | handler.tl's hd_fee_set_user, not checked yet: the 32-byte to (or 0) and n calldata bytes at data |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_dex_in` | handler.tl's hd_fee_dex_in, not checked yet: the 32-byte to (or 0) and n calldata bytes at data |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tw` | handler.tl's hd_tw, not checked yet: scratch word k < 24 of hd_w |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_map_payer` | handler.tl's hd_map, not checked yet: mapping slot of the 20-byte fee payer at base slot into the 32 bytes at k |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fsload` | handler.tl's hd_fsload, not checked yet: slot k of fee contract t (0 fee manager, 1 pathUSD, 2 OUSD) into the 32 bytes at v |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_token` | handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20, or fee contract t (1 pathUSD, 2 OUSD) when a20 is 0 |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_valid` | handler.tl's hd_valid_fee_token, not checked yet: the 32-byte address cell a |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fee_log` | handler.tl's hd_fee_log, not checked yet: 1 when the fee Transfer log is appended |
 | `src-tl/exec/drivers/diffgen.tl` | `dg_sign_hash` | secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_aa_access_gas` | tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags |
-| `src-tl/exec/dump.tl` | `dp_fee_hook` | the fee build's hook: drivers/diff_fee.tl's dp_fee_before, not checked yet |
-| `src-tl/exec/evm.tl` | `ev_init_mem` | the frame heap mapping and the scratch words, allocated once; arena_alloc halts when the arena is full |
 | `src-tl/exec/evm.tl` | `ev_ld8` | raw load of byte i of the n-byte buffer at p; halts past n |
 | `src-tl/exec/evm.tl` | `ev_st8` | raw store of byte i of the n-byte buffer at p; halts past n or for v > 255 |
-| `src-tl/exec/evm.tl` | `ev_zero` | raw zero fill: callers pass an n-byte buffer |
-| `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
+| `src-tl/exec/evm.tl` | `ev_zero` | passes its n-byte buffer |
+| `src-tl/exec/evm.tl` | `ev_move` | passes the caller's n-byte destination and source buffers |
 | `src-tl/exec/evm.tl` | `ev_push64` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
 | `src-tl/exec/evm.tl` | `ev_pushw` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
-| `src-tl/exec/evm.tl` | `ev_pac_get` | code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N |
+| `src-tl/exec/evm.tl` | `ev_pac_get` | first use maps the cache arena and key table; passes them and the caller's 32-byte code hash |
 | `src-tl/exec/evm.tl` | `ev_pac_hit` | raw load of the length word 16 bytes before an EV_PAC entry, read only for an address inside ev_pac |
 | `src-tl/exec/evm.tl` | `ev_run` | dispatch entry: cf_code - 8 and cf_jd have 8 + (cf_clen + 47) / 8 * 8 bytes each (ev_an_size), cf_stk - EV_SLO has EV_STKB (ev_frame_enter) |
 | `src-tl/exec/evm.tl` | `ev_slot` | stack slot address at cf_sp: ev_run checked the stack height against ev_tab, so cf_sp < 1024 |
 | `src-tl/exec/evm.tl` | `ev_if_blockhash` | build seam: the embedder's tempo_blockhash (the zone EVM's is not checked yet) |
-| `src-tl/exec/forks.tl` | `fk_init` | arena allocation of fk_'s cells, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/forks.tl` | `fk_if_account` | node state interface: the embedder's state_account |
 | `src-tl/exec/forks.tl` | `fk_if_set_code` | node state interface: the embedder's state_set_code |
 | `src-tl/exec/forks.tl` | `fk_if_set_account` | node state interface: the embedder's state_set_account |
@@ -1126,7 +1223,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/init.tl` | `ei_evm_init` | evm.tl's ev_init and tempo.tl's tp_init, not checked yet: one-time allocation |
 | `src-tl/exec/init.tl` | `ei_jit_init` | pc_jit_init of pc_jit.tl or, in the SPF core, of spf/pc_nojit.tl (not checked yet): one-time setup |
 | `src-tl/exec/logs.tl` | `lg_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
-| `src-tl/exec/logs.tl` | `lg_cp` | raw 8-byte loads and stores inside the checked ranges: off + n <= cap and h + n <= LG_HEAP |
+| `src-tl/exec/logs.tl` | `lg_cp` | passes out + off and lg_heap + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP |
 | `src-tl/exec/node_adapter.tl` | `na_bh_put` | node/iface.tl's if_bh_put: block n's 32-byte hash at h32 into the ring |
 | `src-tl/exec/node_adapter.tl` | `na_bh_get` | node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32 |
 | `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and np_committee_set: the np 32-byte keys at a + off of the header's extra data |
@@ -1182,10 +1279,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/pc_kzg.tl` | `pck_x_tau` | crypto's g2_decompress and ct_g2_from_affine, not checked yet: fe slots of this file |
 | `src-tl/exec/pc_kzg.tl` | `pck_g1` | crypto's g1_decompress and g1_in_subgroup on the 48 bytes at addr (inside the 192-byte input) |
 | `src-tl/exec/pc_kzg.tl` | `pck_x_check` | crypto's G1, G2 and pairing arithmetic, not checked yet: fe slots of this file and 32-byte scalars inside the 192-byte input at p |
-| `src-tl/exec/pc_modexp.tl` | `pcm_init` | arena allocation of the modexp buffers, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/pc_modexp.tl` | `pcm_cost` | modexp gas: the caller checked iter <= PCM_HUGE / mc, so mc * iter fits |
 | `src-tl/exec/pc_p256.tl` | `pc_p256_verify` | crypto/p256.tl's p256_verify_precompile, not checked yet: the len input bytes at p, at most 32 bytes into pc_out |
-| `src-tl/exec/precompile.tl` | `pc_init` | arena allocation of pc_out, pc_blk and the memo, once at exec_init; arena_alloc halts when the arena is full |
 | `src-tl/exec/precompile.tl` | `pc_inp` | the input buf + off lies inside the caller's mapped memory, below 2^47 |
 | `src-tl/exec/precompile.tl` | `pc_x_sha256_to` | crypto: sha256 of the input span |
 | `src-tl/exec/precompile.tl` | `pc_x_sha_blocks` | crypto: sha256 compression of n 64-byte blocks at p into pc_h |
@@ -1204,20 +1299,19 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/span.tl` | `span_st64` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st8` | raw arena store; @pre and a halting check keep i inside the span |
-| `src-tl/exec/state.tl` | `sx_init` | allocates the state tables from the arena, once |
-| `src-tl/exec/state.tl` | `sx_dl_on` | arena allocation of the six dirty lists on first use; arena_alloc traps when full |
+| `src-tl/exec/span.tl` | `ex_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/state.tl` | `sx_al` | raw load: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_al_set` | raw store: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_el` | raw load: the entry lists hold SX_MAXS words |
 | `src-tl/exec/state.tl` | `sx_el_set` | raw store: the entry lists hold SX_MAXS words |
-| `src-tl/exec/state.tl` | `sx_rsort` | raw loads and stores of p[0..n] and the scratch (n <= 1048576 words) and counts (1024 words, digits below 1024); the destination of each word is its digit's count, below n |
+| `src-tl/exec/state.tl` | `sx_rsort` | allocates the 1048576-word scratch and 1024-word counts once, then passes them with p[0..n], n <= 1048576 |
 | `src-tl/exec/state.tl` | `sx_wcopy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wzero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wiszero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_weq` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wget64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/state.tl` | `sx_bytes_copy` | raw byte copy: callers pass an n-byte source and destination |
+| `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
 | `src-tl/exec/state.tl` | `sx_ahash_of` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_ah` | raw load: sx_ahash holds SX_AMASK + 1 words |
 | `src-tl/exec/state.tl` | `sx_ah_set` | raw store: sx_ahash holds SX_AMASK + 1 words |
@@ -1257,7 +1351,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `tp_if_precompile_call` | node seam: the embedder's tempo_precompile_call |
 | `src-tl/exec/tempo.tl` | `tp_if_precompile_set` | build seam: the embedder's tempo_precompile_set (the zone EVM's is not checked yet) |
 | `src-tl/exec/tempo.tl` | `tp_if_account_call` | node seam: the embedder's tempo_account_call |
-| `src-tl/exec/tempo.tl` | `tp_pcw_is` | raw limb loads of state.tl's 32-byte address cell i (i < SX_MAXA) |
+| `src-tl/exec/tempo.tl` | `tp_pcw_is` | passes state.tl's 32-byte address cell i (i < SX_MAXA) |
 | `src-tl/exec/tempo.tl` | `px_u` | parallel-execution record: px_room keeps its writes inside px_buf |
 | `src-tl/exec/tempo.tl` | `px_at` | parallel-execution record: px_end reads the entries written below px_pos |
 | `src-tl/exec/tempo.tl` | `px_b` | parallel-execution record: px_room keeps its writes inside px_buf |
@@ -1277,26 +1371,26 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_init` | arena allocation of the 1 KB scratch at init; arena_alloc traps when full |
 | `src-tl/exec/word.tl` | `w_new` | arena allocation of one 32-byte WORD; arena_alloc traps when full |
-| `src-tl/exec/word.tl` | `w_store4` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_store4` | passes its 32-byte word cell |
 | `src-tl/exec/word.tl` | `w_copy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_low64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_fits64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_is_zero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_eq` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/word.tl` | `w_lt` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/word.tl` | `w_slt` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/word.tl` | `w_add_c` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/word.tl` | `w_sub` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/word.tl` | `w_neg` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_lt` | passes its two 32-byte word cells |
+| `src-tl/exec/word.tl` | `w_slt` | passes its two 32-byte word cells |
+| `src-tl/exec/word.tl` | `w_add_c` | passes its three 32-byte word cells |
+| `src-tl/exec/word.tl` | `w_sub` | passes its three 32-byte word cells |
+| `src-tl/exec/word.tl` | `w_neg` | passes its two 32-byte word cells |
 | `src-tl/exec/word.tl` | `w_and` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_or` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_xor` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_not` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_mulp` | passes w_scr (128 cells) and the caller's two WORDs (32 bytes each) |
 | `src-tl/exec/word.tl` | `w_divcore` | w_init allocates w_scr with 128 cells (1024 bytes) |
-| `src-tl/exec/word.tl` | `w_push_be` | raw loads of the 4 limbs ending at e, which callers pad, and stores of the 4 limbs at d |
-| `src-tl/exec/word.tl` | `w_load_be32` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/word.tl` | `w_store_be32` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_push_be` | passes the 32 bytes ending at e, which callers pad, and the 32-byte cell d |
+| `src-tl/exec/word.tl` | `w_load_be32` | passes the 32-byte cell d and the 32 bytes at p |
+| `src-tl/exec/word.tl` | `w_store_be32` | passes the 32 bytes at p and the 32-byte cell a |
 | `src-tl/exec/word.tl` | `w_from_be` | passes buf[off..off+n], n <= 32, and the 32-byte cell d |
 | `src-tl/lib/cap.tl` | `cap_key_ld` | raw load of the caller's n-word key array; @pre keeps s below n |
 | `src-tl/lib/cap.tl` | `cap_key_st` | raw store into the caller's n-word key array; @pre keeps s below n |
@@ -1392,16 +1486,52 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/stream.tl` | `ns_x` | call into crypto (x25519.tl) |
 | `src-tl/net/stream.tl` | `ns_cp_seal` | call into crypto (chacha20poly1305.tl) |
 | `src-tl/net/stream.tl` | `ns_cp_open` | call into crypto (chacha20poly1305.tl) |
+| `src-tl/node/handler.tl` | `hd_tw` | scratch word k of hd_w, arena_alloc(32 * 24) at init |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
+| `src-tl/node/handler.tl` | `hd_bp` | hd_b, nd_alloc(512) at init |
+| `src-tl/node/handler.tl` | `hd_mcp` | hd_mc, nd_mmap(2 * HD_MC_N * 128) at init |
+| `src-tl/node/handler.tl` | `hd_fpw` | scratch word k of hd_fp, arena_alloc(32 * 20) at init |
+| `src-tl/node/handler.tl` | `hd_xw` | scratch word k of hd_x, arena_alloc(32 * 24) at init |
+| `src-tl/node/handler.tl` | `hd_kb` | word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
-| `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails |
+| `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
+| `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
+| `src-tl/node/pc.tl` | `np_tw` | scratch word k of np_w, arena_alloc(32 * 64) at np_init |
 | `src-tl/node/pc.tl` | `np_rev` | raw store of the 4-byte selector into np_out, NP_OUTCAP bytes |
-| `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers pass the input buffer and an argument index |
+| `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
+| `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_chan.tl` | `ch_bw` | word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_committee.tl` | `cc_w` | word k of cc_b, its init: nd_alloc(32 * 8); k <= 7; before the init cc_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_credits.tl` | `sc_w` | word k of sc_b, allocated here on first use (nd_alloc(32 * 4)); k <= 3 |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
+| `src-tl/node/pc_fee.tl` | `fe_bw` | word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_guard.tl` | `gd_bw` | word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_kc.tl` | `kc_w` | word k of kc_b, kc_init: nd_alloc(32 * 24); k <= 23; before the init kc_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_kc.tl` | `kc_sw` | word k of kc_s, allocated here on first use (nd_alloc(32 * 16)); k <= 15 |
+| `src-tl/node/pc_kc.tl` | `kc_rw` | word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19 |
+| `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_nitro.tl` | `zv_c` | word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_b` | raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE |
+| `src-tl/node/pc_reg.tl` | `rg_w` | word k of rg_b, its init: nd_alloc(32 * 8); k <= 5; before the init rg_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_sys.tl` | `np_pb` | word k of np_b, np_init: arena_alloc(4096); k <= 63 keeps the word in its first 2048 bytes; before the init np_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_sys.tl` | `tf_w` | word k of tf_b, its init: nd_alloc(1024); k <= 30; before the init tf_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_tip20.tl` | `np_tb` | word k of np_b, np_init: arena_alloc(4096); k <= 31 keeps the word in bytes 2048..3072; before the init np_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_tip20.tl` | `np_rx` | word k of np_rwa, allocated here on first use (nd_alloc(32 * 32)); k <= 31 |
+| `src-tl/node/pc_vc.tl` | `vc_w` | word k of vc_b, its init: arena_alloc(32 * 32); k <= 26; before the init vc_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_vc2.tl` | `v2_w` | word k of v2_b, its init: arena_alloc(32 * 40); k <= 38; before the init v2_b is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/pc_zone.tl` | `zc_wd` | word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
-| `src-tl/node/rpc_json.tl` | `rj_b` | raw store into rj, guarded by rj_n < RJ_CAP - 16 |
+| `src-tl/node/rpc.tl` | `rs_rec` | callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem |
+| `src-tl/node/rpc_json.tl` | `rj_mem` | rj is an RJ_CAP-byte mapping: rj_buf or rpc_ws.tl's rw_nb |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
+| `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
+| `src-tl/node/rpc_json.tl` | `rq_ws` | p..e is a span of the caller's request (e >= p checked here) |
+| `src-tl/node/rpc_json.tl` | `rq_str_end` | p..e is a span of the caller's request (e > p checked here) |
+| `src-tl/node/rpc_json.tl` | `rq_skip` | p..e is a span of the caller's request (e > p checked here) |
+| `src-tl/node/rpc_json.tl` | `rq_eq` | raw loads of a NUL-terminated literal s and of the caller's span a[0..n] |
+| `src-tl/node/rpc_json.tl` | `rq_get` | o..oe is a span of the caller's request (oe > o checked here) |
+| `src-tl/node/rpc_json.tl` | `rq_elems` | a..ae is a span of the caller's request (ae > a checked here) |
 | `src-tl/proto/mc_hc.tl` | `hc_ld48` | unaligned 6-byte slot load; @pre and a halting check keep the 8 bytes inside the table |
 | `src-tl/proto/mc_hc.tl` | `hc_st48` | unaligned 6-byte slot store; @pre and a halting check keep the 8 bytes inside the table |
 | `src-tl/proto/simplex_oracle.tl` | `or_exit` | exit(2) when the oracle pipe closes |
@@ -1422,6 +1552,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rt.tl` | `rt_fatal` | exits the process with code: it never returns |
 | `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
+| `src-tl/spf/rt_core.tl` | `rt_mmap` | n fresh zeroed bytes from the bump arena; arena_alloc halts when the arena is full |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_rq_check` | raw loads of the receipts section, bounded by the reader's TA_CAP check |
@@ -1464,6 +1595,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_write_part` | syscall: write(2) |
 | `src-tl/tl0c/lex.tl` | `err_flush` | raw write(2) of err_buf[0..n_err], n_err <= 128 |
+| `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: a u64 at a fixed mapped address every prologue keeps |
 | `src-tl/tlc.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
 | `src-tl/x86.tl` | `asm_full` | raw write(2) of asm_full_msg[i..e], e <= 128 |
@@ -2989,7 +3121,11 @@ batch is answered in the batch only, where jsonrpsee also sends that answer
 alone first); eth_unsubscribe drops the
 connection's own ids, and over HTTP both answer -32603 as jsonrpsee does.
 Notifications are written in their own buffer, so one raised while a request
-is answered (a sendRawTransaction's announcement) leaves its response intact.
+is answered (a sendRawTransaction's announcement) leaves its response intact;
+that buffer is RJ_CAP (64 MiB), the bound every write into the response
+checks, so a notification as large as one response goes out whole
+(`drivers/rpc_ws_big_check.tl`: a 20 MiB result in one frame, the mapping
+next to the buffer untouched).
 `tests/node/rpc_ws` drives the follower with `drivers/ws_client.tl` over
 a recorded dev chain (61 of 61 frames as tempo sent them, by subscription),
 plus fragmented requests of 1 to 40 fragments with a ping inside (11 of 11
@@ -3923,6 +4059,61 @@ posts no job for a 0x76 one, pr_classify and vt_mempool_hints take it, so
 a transaction recovered at admission is not recovered again at
 classification or at a peer block's import.
 
+On a CPU with AVX-512 IFMA (cpuid leaf 7 ebx bit 21, plus AVX-512 F, BW and
+VL and the OS's zmm state; TL_IFMA=0 turns it off) secp256k1_use_jit also
+builds an 8-lane engine (secp256k1_jit.tl kv_build) and ec_recover_batch
+runs every pass on it eight entries at a time. Field elements are 5 x
+52-bit limbs, one zmm per limb with lane l in qword l, kept normalized
+(limbs below 2^52, the top one below 2^48 + 2^8) because vpmadd52luq/huq
+read only 52 bits of each operand: a mul or sqr is the ten product columns
+in two accumulator sets, columns 5..9 split at bit 52 and folded by
+2^260 = 0x1000003D10 mod p without a serial carry, then the bits from 2^256
+folded by 0x1000003D1 and one carry chain; sums and differences are inline
+linear combinations plus K p with K twice the negative coefficients.
+
+Pass 1 checks r, s and the recovery id per entry and takes R's square root
+for every eight entries past them (two or more; one alone stays on the
+scalar code): y = (x^3 + 7)^((p+1)/4) on libsecp256k1's addition chain,
+253 squarings in a loop that keeps the value in registers and 13 products,
+then y and y^2 - x^3 - 7 reduced below p, so the entry is invalid where the
+second is not 0. With three or more valid entries ecv_batch puts them in
+groups of eight (the last padded with copies of its first entry), kept in
+kv's group slots. Pass 2: each lane's 1/r by Montgomery's trick down its
+own chain across the groups (radix-2^52 Montgomery products mod n, three
+per group) and one eight-value inversion on the scalar code. Pass 3: per
+group the engine's prep computes u2 = s/r and u1' = z/r as Montgomery
+products (w = (1/r) 2^260 first), splits both on libsecp256k1's lattice
+(c1 and c2 rounded from the full products, then r1 = k - c1 a1 - c2 a2 and
+r2 = c1 (-b1) - c2 b2 mod 2^156, both below 2^129 in size; u1 = -u1' by
+flipping its halves' signs) and writes the gather records from closed-form
+digits: for an odd half h the odd signed digits d_i of window w are
+2 e_i + 1 - 2^w, e_i the base-2^w digits of h / 2 + 2^129, so a digit's
+table entry and sign come from x = e_i - 2^(w-1) by a shift and an xor
+(w = 5 for b1 R and b2 lambda R, 26 digits; w = 10 for a1 G and a2 lambda G
+over a 512-entry G table, 13 digits). All lanes then take the same 125
+doublings and 78 mixed additions with no per-lane branch, table entries
+come by vpgatherqq from per-lane offsets and negation is a masked 2p - y;
+an even half is taken plus one and corrected by a masked addition at the
+end. R's table (R, 3R, ..., 31R) is built per group on the curve isomorphic
+under Z(2R) and brought to one Z, and each G addition scales G's x and y by
+that Z's square and cube (libsecp256k1's effective-affine trick). Pass 4:
+every 1/Z mod p the way pass 2 finds 1/r, then x = X / Z^2 and y = Y / Z^3
+per lane, reduced below p and written out as bytes. Additions are
+incomplete, but Z3 = Z1 H, so an addition of equal or opposite points
+leaves Z = 0 for good: every lane whose final Z is 0 (or whose half would
+reach 2^129, never seen), and every group of fewer than three entries, is
+recomputed by ecb_mul and its Jacobian result put back in its lane (Z = 1 at
+infinity), so results equal the scalar code's entry by entry
+(tests/crypto/secp256k1/run.sh compares 2,400 crafted and random tuples in
+batches of 256, 8, 13, 64, 1, 3, 10 and 27, drivers/ecrecover_batch_bench.tl
+cmp any number; 240,000 on the Hand, and 60,000 more from a fresh seed: 0
+mismatches, 211,911 lanes on the engine, 12,141 handed back, all from the
+crafted R = kG, infinity and small-scalar cases). Per recovery in batches of
+8 / 64 / 256 on one core of the Hand's EPYC 9255: 5.9-6.1 / 5.6-5.8 /
+5.4-5.5 us (24k-27k user cycles, 56k-62k instructions) against 9.1-12.3 us
+for the engine without them in the same runs (best of seven, three
+interleaved runs, busy Hand).
+
 Per signature (crypto/drivers/ecrecover_batch_bench.tl, public key only,
 EPYC 9255 Hand): one at a time 24.2 us, batches of 16 22.4 us, 64 22.3 us,
 256 22.3 us; ecrecover with the address 26.3 -> 25.1 us one at a time. The
@@ -4174,6 +4365,57 @@ src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
   worker CPU 8,648 -> 7,525 samples (-13%), worker kernel samples 2,297 ->
   2,079, block 541 -> 513 ms; the slot index's faults (sx_slookup) are gone
   from the workers' profile.
+- The committer's fork of the workers does not copy those indexes either.
+  Around that fork only, the committer marks their page-aligned interiors
+  MADV_WIPEONFORK (handler.tl exec_fork_wipe, import.tl imp_px_start), so
+  the fork neither copies their page table entries nor write-protects the
+  committer's pages under them, and marks them MADV_KEEPONFORK again right
+  after, so every other fork keeps them. A kernel without it leaves
+  exec_fork_fresh's MADV_DONTNEED to empty them. s749 replay at TL_PAR=8 on
+  the loaded Hand (medians of 7 alternating runs, all_ok=751): fork time
+  508 -> 490 ms, replay 13,119 -> 13,094 ms (within noise).
+- Where the parallel replay's time goes (s749, Hand, rusage of the whole
+  replay): TL_PAR unset takes 4.3 s user, 0.26 s system and 154K minor
+  faults; TL_PAR=8 takes 6.4 s user, 4.7 s system and 1.42M minor faults,
+  about 33K more per parallel block, the copy-on-write and zero-fill faults
+  of forking the committer's address space for every block. The commit
+  itself is 1.08 s (28 us per transaction); the committer spends 10.8 s
+  waiting for workers on the loaded Hand.
+- The follower forks its TL_PAR workers once (node/fpx.tl, unless
+  TL_VPX=0), as the validator does (node/vpx.tl), and keeps them on the
+  committer's committed state: every state_commit also logs the block's
+  write set (its journal's changed accounts and slots, after values;
+  state_full.tl sf_ml_commit) to a shared ring, and each worker applies it
+  to its own copy (ovl_ws_apply, state_par_settle). Before imp_execute the
+  committer logs the block's raw bytes and sender hints; each worker
+  decodes it, runs imp_execute up to where the per-block workers were
+  forked and records its transactions as a forked worker would, then
+  aborts the block. imp_px_start takes the handed block instead of
+  forking. The committer checks only the reads of keys the block wrote, so
+  the mirror must be exact: a block with a destroy (which a write set does
+  not carry) or a code hash whose code is not in the committer's table (a
+  deployed contract's code goes with the write set as a kind 3 record,
+  sf_ml_code), a full ring, or a worker that died, stopped
+  short or is still on the block before forks the workers afresh, and
+  TL_VPX_CANARY=1 (the workers skip the write sets) breaks the chain
+  (tests/node/par/run.sh step 8: mixed devnet all_ok 1201 -> 81; s749
+  751 -> 706). The sharded commit runs with the pool (TL_PAR_SHARD=2 and 3,
+  or TL_PAR_TRUST=0), its barriers keyed by the hand's generation
+  (imp_px_ep) rather than a block count the workers no longer keep. Idle
+  workers sleep on a futex on the ring's length, woken at each hand (or
+  when the unreplayed commits reach an eighth of the ring), instead of
+  50 us naps.
+  Each worker replays every insert of the committer, so it touched most
+  pages of the account and slot hash tables and of the slabs' new tail
+  again, a fault each (s749 at TL_PAR=8: 114K per worker, 0.92M of the
+  run's 1.06M). A worker now faults both hash tables in with one
+  MADV_POPULATE_WRITE each after its fork (state.tl st_pop_tabs), and
+  every process populates the slabs 2 MiB ahead of the next record
+  (st_pop_ahead); the advice leaves page contents as they are.
+  s749 at TL_PAR=8 on the loaded Hand: the workers forked once and handed
+  all 38 parallel blocks (par_rep=38,967, par_run=0, all_ok=751); replay
+  13.3 s -> 7.1 s wall, par_fork_us 593 ms -> 0; par_commit_us 0.86 ->
+  1.06 s without the sharded commit.
 - The committer takes the transactions in order. A record whose reads all
   still equal the committer's node state is replayed: its writes, receipt
   and gas applied as if executed. Anything else (a read that changed, a
@@ -6270,7 +6512,11 @@ state-gas reservoir.
   1,000 programs went from 93 over-strict to 0, and 5,000 more give 0
   over-strict and 0 unsound (`ok_run_const_scope.tl`,
   `reject_run_const_shadow.tl`, `reject_run_const_param.tl` kill the
-  scope rule's 7 non-equivalent mutants). FEAT 1 adds `@once` regions (for the consensus branch that
+  scope rule's 7 non-equivalent mutants). A let or parameter may no longer name a
+  const at all (117, in build0 and check0 alike), so a const's name always
+  means the const where a check reads it (fuel caps, guard bounds, loop
+  steps, syscall numbers): `reject_shadow_const_let.tl`, `_param`, `_loop`
+  and `_fuel`. FEAT 1 adds `@once` regions (for the consensus branch that
   introduces it) with a counter that must never pass 1; on that branch it
   found regions that run twice (a guard set on only some paths, an early
   return or a re-entering call before the set, a reset behind a shadowing
@@ -6440,6 +6686,12 @@ state-gas reservoir.
   against 14.95k; run-to-run spread about 0.5k. `sjc_rtab` compares the
   table with the one built an entry at a time. Signing stays constant time
   on the tl0 code.
+  Inside the generated entries field values are lazy: below 2^256 and
+  congruent mod p, the products skipping their final subtraction of p and the
+  sums folding a second carry or borrow; every entry reduces what it leaves for
+  the tl0 code (kj_canon), and an addition's h = 0 test also takes h = p
+  (sjc_lazy crafts one): 8% fewer instructions a recovery, about 3% fewer
+  cycles, since the doubling chain is bound by the products' latency.
 - **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),
   the commonware Vote/Certificate wire codec (`codec.tl`) and BLS
   verification of votes and certificates (`verify.tl`). `simplex_dst` runs

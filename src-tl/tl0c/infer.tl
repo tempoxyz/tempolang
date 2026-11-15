@@ -401,10 +401,12 @@ fn in_widen_all() -> u64 {
     let ok = 1;
     let s = 0;
     while s < SYM_CAP fuel SYM_CAP {
-        if in_vtop[s] == 0 && in_vhi[s] != 0 {
-            let g = in_vhi[s] - 1;
+        let vh = in_vhi[s];
+        let wn = in_wn[s];
+        if in_vtop[s] == 0 && vh != 0 {
+            let g = vh - 1;
             let j = in_jhi[s];
-            if in_jtop[s] != 0 || in_wn[s] >= IN_WIDEN {
+            if in_jtop[s] != 0 || wn >= IN_WIDEN {
                 if in_jtop[s] != 0 || (j != 0 && j - 1 > g) {
                     in_vtop[s] = 1;
                     ok = 0;
@@ -416,7 +418,7 @@ fn in_widen_all() -> u64 {
                 } else {
                     in_vhi[s] = w + 1;
                 }
-                in_wn[s] = in_wn[s] + 1;
+                in_wn[s] = wn + 1;
                 ok = 0;
             }
         }
@@ -432,11 +434,12 @@ fn in_widen_all() -> u64 {
             if sf_rthi[f] > in_rahi[f] {
                 ok = 0;
                 let w = in_widen(sf_rthi[f]);
-                if in_rwn[f] >= IN_WIDEN || w >= T0_U64_MAX {
+                let rwn = in_rwn[f];
+                if rwn >= IN_WIDEN || w >= T0_U64_MAX {
                     in_raok[f] = 0;
                 } else {
                     in_rahi[f] = w;
-                    in_rwn[f] = in_rwn[f] + 1;
+                    in_rwn[f] = rwn + 1;
                 }
             }
         }
@@ -558,9 +561,27 @@ fn tl0c_infer0() -> u64 {
             fail_at(1, 0);
         }
         let a = sf_attr[s];
-        let l0 = tok_line[fl_tok[i]];
-        let l1 = tok_line[sf_be[i]];
-        let n = l1 - l0 + 1;
+        let ft = fl_tok[i];
+        let bt = sf_be[i];
+        if ft >= MAX_TOK || bt >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        let l0 = tok_line[ft];
+        let l1 = tok_line[bt];
+        if l1 < l0 {
+            fail_at(1, 0);
+        }
+        let dl = l1 - l0;
+        if dl >= MAX_SRC {
+            fail_at(1, 0);
+        }
+        if nc >= SF_FN || nt >= SF_FN || ni >= SF_FN || nu >= SF_FN {
+            fail_at(1, 0);
+        }
+        if lc >= 0x4000000000000000 || lt >= 0x4000000000000000 || li >= 0x4000000000000000 || lu >= 0x4000000000000000 {
+            fail_at(1, 0);
+        }
+        let n = dl + 1;
         let c = 'U';
         if (a & SF_A_TOTAL) != 0 {
             c = 'C';
@@ -622,6 +643,9 @@ fn tl0c_infer0() -> u64 {
     let s = 0;
     while s < SYM_CAP fuel SYM_CAP {
         if in_vtop[s] == 0 && in_vhi[s] != 0 {
+            if nb >= SYM_CAP {
+                fail_at(1, 0);
+            }
             nb = nb + 1;
         }
         s = s + 1;

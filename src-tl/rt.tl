@@ -8,7 +8,7 @@ const OUT_CAP = 65536;
 const STEPS = 4194304;
 
 var src: [u8; MAX_SRC];
-var len: u64;
+@range(MAX_SRC) var len: u64;
 var out: [u8; OUT_CAP];
 @capacity(OUT_CAP, drop) var n_out: u64;
 
@@ -33,15 +33,27 @@ var rt_pfd: [u8; 8];
 // exits 2 on any other error.
 @trusted("raw write(2) of out[0..n_out], n_out <= OUT_CAP") fn flush() -> u64 {
     let k = 0;
-    while k < n_out fuel 1073741824 {
-        let r = write(1, out, k, n_out - k);
+    let n = n_out;
+    if n > OUT_CAP {
+        exit(2);
+    }
+    let it = 0;
+    while k < n && it < 1073741824 fuel 1073741824 {
+        it = it + 1;
+        let r = write(1, out, k, n - k);
         if slt(r, 0) == 1 || r == 0 {
             if rt_retry(r, 1, 4) == 0 {
                 exit(2);
             }
         } else {
+            if r > n - k {
+                exit(2);
+            }
             k = k + r;
         }
+    }
+    if k < n {
+        exit(2);
     }
     n_out = 0;
     return 0;
@@ -125,8 +137,14 @@ fn rt_die(code: u64) -> u64 {
 // Read stdin into src until end of file, looping on short reads, EINTR
 // and EAGAIN; exits 2 on any other read error and 3 when it fills src.
 fn read_all() -> u64 {
-    while 1 fuel 1073741824 {
-        let r = read(0, src, len, MAX_SRC - len);
+    let it = 0;
+    while it < 1073741824 fuel 1073741824 {
+        it = it + 1;
+        let l = len;
+        if l >= MAX_SRC {
+            rt_die(3);
+        }
+        let r = read(0, src, l, MAX_SRC - l);
         if r == 0 {
             break;
         }
@@ -135,11 +153,18 @@ fn read_all() -> u64 {
                 rt_die(2);
             }
         } else {
-            len = len + r;
-            if len == MAX_SRC {
+            if r > MAX_SRC - l {
                 rt_die(3);
             }
+            l = l + r;
+            if l >= MAX_SRC {
+                rt_die(3);
+            }
+            len = l;
         }
+    }
+    if it >= 1073741824 {
+        rt_die(3);
     }
     return 0;
 }

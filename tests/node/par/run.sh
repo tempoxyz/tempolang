@@ -61,9 +61,21 @@
 #     1200), the workers forked once and handed every block with
 #     transactions; TL_VPX_CANARY=1 (the workers skip the overlay mirror)
 #     must break the chain.
+#  8. the follower's persistent workers (node/fpx.tl, the default; 1 to 6
+#     run with TL_VPX=0, the per-block forks): with TL_PAR=2 and 3,
+#     TL_PAR_MIN=1 every blk line identical to the sequential import,
+#     all_ok=1201, the workers forked once and handed every block with
+#     transactions (fpx_hands=515), par_rep>0; TL_VPX_CANARY=1 (the workers
+#     skip the committed write sets) must break the chain.
+#  9. the workers die with the validator: started with TL_PAR=2 (persistent
+#     workers) and TL_PAR=3 TL_VPX=0 (worker trees forked per block, in a
+#     process group of their own, caught or not), each killed with SIGKILL
+#     once its workers run must leave no process of its binary within 2 s
+#     (PR_SET_PDEATHSIG in every forked child, node/import.tl imp_pdeath).
 # Exits 1 on any failure.
 set -eu
 TLC=$1
+export TL_VPX=0                  # 1 to 6: the per-block forks (8 the persistent workers)
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$OUT/nf" > /dev/null
@@ -182,12 +194,39 @@ H=$(awk '$1 == "B" { h = substr($3, 3) } END { print h }' "$OUT/mix.txt")
 PORT=$((20000 + $$ % 20000))
 for c in 2:0 3:0 2:1; do
   p=${c%:*}; cn=${c#*:}; PORT=$((PORT + 1))
-  TL_PAR=$p TL_PAR_MIN=1 TL_VPX_CANARY=$cn "$OUT/val" $PORT 1111111111111111111111111111111111111111111111111111111111111111 - "$OUT/genesis.json" 0 < "$OUT/vmix.txt" > "$OUT/vo" 2> /dev/null || true
+  TL_VPX=1 TL_PAR=$p TL_PAR_MIN=1 TL_VPX_CANARY=$cn "$OUT/val" $PORT 1111111111111111111111111111111111111111111111111111111111111111 - "$OUT/genesis.json" 0 < "$OUT/vmix.txt" > "$OUT/vo" 2> /dev/null || true
   vp=$(grep -o 'vpx forks/hands/early/waits/restarts/missed [0-9/]*' "$OUT/vo" | cut -d' ' -f3)
   echo "validator par$p canary=$cn: $(grep '^node: caught up\|^node: catch-up failed' "$OUT/vo" | tr '\n' ' ')vpx=$vp par_rep=$(sum par_rep "$OUT/vo")"
   if [ "$cn" = 0 ]; then
     grep -q "^node: caught up to 1200 $H\$" "$OUT/vo" && [ "${vp%%/*}" = 1 ] && [ "$(echo "$vp" | cut -d/ -f2)" -gt 300 ] && [ "$(sum par_rep "$OUT/vo")" -gt 0 ] || { echo "validator par$p: FAIL"; fail=1; }
   elif grep -q "^node: caught up to 1200 " "$OUT/vo"; then echo "validator mirror canary: NOT caught"; fail=1; else echo "validator mirror canary: caught"; fi
+done
+# 8: the follower's persistent workers (node/fpx.tl)
+for c in 2:0 3:0 2:1; do
+  p=${c%:*}; cn=${c#*:}
+  TL_VPX=1 TL_PAR=$p TL_PAR_MIN=1 TL_VPX_CANARY=$cn "$OUT/nf" < "$OUT/mix.txt" > "$OUT/fp" 2> /dev/null || true
+  ok=$(sum all_ok "$OUT/fp"); fk=$(sum fpx_forks "$OUT/fp"); hd=$(sum fpx_hands "$OUT/fp"); rep=$(sum par_rep "$OUT/fp")
+  echo "follower pool par$p canary=$cn: all_ok=$ok fpx_forks=$fk fpx_hands=$hd par_rep=$rep"
+  if [ "$cn" = 0 ]; then
+    blk "$OUT/fp" | cmp -s "$OUT/seq.blk" - && [ "$ok" = 1201 ] && [ "$fk" = 1 ] && [ "$hd" = 515 ] && [ "${rep:-0}" -gt 0 ] || { echo "follower pool par$p: FAIL"; fail=1; }
+  elif [ "${ok:-0}" -lt 1201 ]; then echo "follower pool canary: caught"; else echo "follower pool canary: NOT caught"; fail=1; fi
+done
+# 9: the workers die with the validator (a killed one's workers kept its
+# ports, so a devnet's next start failed)
+V=$(cd "$OUT" && pwd)/val
+procs() { for q in /proc/[0-9]*; do [ "$(readlink "$q/exe" 2> /dev/null)" = "$V" ] && echo "${q#/proc/}"; done; true; }
+for c in 2:1 3:0; do
+  p=${c%:*}; x=${c#*:}; PORT=$((PORT + 1))
+  TL_PAR=$p TL_PAR_MIN=1 TL_VPX=$x "$V" $PORT 1111111111111111111111111111111111111111111111111111111111111111 - "$OUT/genesis.json" 1000000 < "$OUT/vmix.txt" > /dev/null 2>&1 &
+  vp=$!
+  i=0; while [ "$(procs | wc -l)" -le 1 ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
+  nb=$(procs | wc -l)
+  kill -9 $vp; wait $vp 2> /dev/null || true
+  i=0; while [ -n "$(procs)" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  left=$(procs | tr '\n' ' ')
+  echo "pdeath par$p vpx=$x: processes before kill=$nb left=${left:-none}"
+  if [ "$x" = 1 ] && [ "$nb" -le 1 ]; then echo "pdeath par$p: no worker started"; fail=1; fi
+  if [ -n "$left" ]; then echo "pdeath par$p: FAIL, workers outlive the validator"; kill -9 $left 2> /dev/null; fail=1; fi
 done
 [ $fail = 0 ] && echo "par: ok"
 exit $fail

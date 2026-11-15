@@ -91,17 +91,17 @@ fn ev_io(lo: u64, hi: u64, i: u64, o: u64) -> u64 {
     return 0;
 }
 
-@trusted("the frame heap mapping and the scratch words, allocated once; arena_alloc halts when the arena is full") fn ev_init_mem() -> u64 {
+fn ev_init_mem() -> u64 {
     ev_fh = rt_mmap(EV_FH);
     ev_ftop = 0;
-    ev_vals = arena_alloc(32 * (EV_MAXDEPTH + 2));
-    ev_t = arena_alloc(32 * 16);
-    ev_buf = arena_alloc(256);
-    ev_env = arena_alloc(32 * ENV_N);
-    ev_price = arena_alloc(32);
-    ev_blobfee = arena_alloc(32);
-    ev_blobs = arena_alloc(32 * 64);
-    ev_ch = arena_alloc(EV_CHB);
+    ev_vals = ex_alloc(32 * (EV_MAXDEPTH + 2));
+    ev_t = ex_alloc(32 * 16);
+    ev_buf = ex_alloc(256);
+    ev_env = ex_alloc(32 * ENV_N);
+    ev_price = ex_alloc(32);
+    ev_blobfee = ex_alloc(32);
+    ev_blobs = ex_alloc(32 * 64);
+    ev_ch = ex_alloc(EV_CHB);
     return 0;
 }
 
@@ -237,17 +237,8 @@ fn ev_alloc_nz(n: u64) -> u64 {
     return a;
 }
 
-@trusted("raw zero fill: callers pass an n-byte buffer") fn ev_zero(a: u64, n: u64) -> u64 {
-    let i = 0;
-    while i + 8 <= n fuel 1073741824 {
-        store64(a + i, 0);
-        i = i + 8;
-    }
-    while i < n fuel 8 {
-        store8(a + i, 0);
-        i = i + 1;
-    }
-    return 0;
+@trusted("passes its n-byte buffer") fn ev_zero(a: u64, n: u64) -> u64 {
+    return ex_zero_s(a, n);
 }
 
 fn ev_alloc(n: u64) -> u64 {
@@ -260,17 +251,24 @@ fn ev_alloc(n: u64) -> u64 {
 }
 
 // Copy n bytes; safe for overlap in either direction.
-@trusted("raw byte move: callers pass n-byte source and destination buffers") fn ev_move(d: u64, s: u64, n: u64) -> u64 {
+@trusted("passes the caller's n-byte destination and source buffers") fn ev_move(d: u64, s: u64, n: u64) -> u64 {
+    return ev_move_s(d, s, n);
+}
+
+@span(d, n, s, n) @pre(n <= 8589934592) fn ev_move_s(d: u64, s: u64, n: u64) -> u64 {
     if d == s || n == 0 {
         return 0;
     }
-    if d < s || d >= s + n {
+    if d < s || d >= wadd(s, n) {
         let i = 0;
-        while i + 8 <= n fuel 1073741824 {
+        while i < n fuel 1073741824 {
+            if n - i < 8 {
+                break;
+            }
             store64(d + i, load64(s + i));
             i = i + 8;
         }
-        while i < n fuel 8 {
+        while i < n fuel 8589934592 {
             store8(d + i, load8(s + i));
             i = i + 1;
         }
@@ -279,10 +277,19 @@ fn ev_alloc(n: u64) -> u64 {
     let j = n;
     while j >= 8 fuel 1073741824 {
         j = j - 8;
+        if j >= n || n - j < 8 {
+            break;
+        }
         store64(d + j, load64(s + j));
     }
-    while j > 0 fuel 8 {
+    if j > n {
+        return 0;
+    }
+    while j > 0 fuel 8589934592 {
         j = j - 1;
+        if j >= n {
+            break;
+        }
         store8(d + j, load8(s + j));
     }
     return 0;
@@ -740,6 +747,7 @@ var ev_an_jd: u64;
 // code pointer is the padded copy itself, so ev_analyze needs no lookup. A
 // full region or table falls back to the per-transaction copy.
 const EV_PAC_BYTES = 134217728;
+const EV_PAC_KEYB = 1048576;   // 32 bytes per EV_PAC_N entry
 const EV_PAC_N = 32768;          // table entries (power of two)
 @range(140737488355328) var ev_pac: u64;
 var ev_pac_top: u64;
@@ -864,12 +872,16 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 
 // The padded code copy for code (n bytes) whose code hash is at h32,
 // analysed once and kept (see EV_PAC_BYTES); 0 when the cache is full.
-@trusted("code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N") fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+@trusted("first use maps the cache arena and key table; passes them and the caller's 32-byte code hash") fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
     if ev_pac == 0 {
         ev_pac = arena_alloc(EV_PAC_BYTES);
-        ev_pac_keys = arena_alloc(32 * EV_PAC_N);
+        ev_pac_keys = arena_alloc(EV_PAC_KEYB);
         ev_pac_top = 0;
     }
+    return ev_pac_get_s(ev_pac, ev_pac_keys, h32, code, n);
+}
+
+@span(pac, EV_PAC_BYTES, keys, EV_PAC_KEYB, h32, 32) fn ev_pac_get_s(pac: u64, keys: u64, h32: u64, code: u64, n: u64) -> u64 {
     let h = load64(h32) & (EV_PAC_N - 1);
     let k = 0;
     while k < 64 fuel 64 {
@@ -877,21 +889,31 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
         let v = ev_pac_val[e];
         if v == 0 {
             let sz = 8 + ev_an_size(n);
-            if ev_pac_top + sz > EV_PAC_BYTES || ev_pac_used * 2 > EV_PAC_N {
+            let t = ev_pac_top;
+            let u = ev_pac_used;
+            if n > EV_CODEMAX || sz > EV_PAC_BYTES || t > EV_PAC_BYTES - sz || u > EV_PAC_N / 2 {
                 return 0;
             }
-            let ent = ev_pac + ev_pac_top;
-            ev_pac_top = ev_pac_top + (sz + 7) / 8 * 8;
+            let ent = pac + t;
+            ev_pac_top = t + (sz + 7) / 8 * 8;
             ev_zero(ent, sz);
-            store64(ent, n);
+            store64(pac + t, n);
             ev_an_build(ent + 8, code, n);
-            ev_move(ev_pac_keys + 32 * e, h32, 32);
+            ev_move_s(keys + 32 * e, h32, 32);
             ev_pac_val[e] = ent + 16;
-            ev_pac_used = ev_pac_used + 1;
+            ev_pac_used = u + 1;
             return ent + 16;
         }
-        let kk = ev_pac_keys + 32 * e;
-        if load64(kk) == load64(h32) && load64(kk + 8) == load64(h32 + 8) && load64(kk + 16) == load64(h32 + 16) && load64(kk + 24) == load64(h32 + 24) && load64(v - 16) == n {
+        if v <= pac {
+            return 0;                    // every stored entry points into pac
+        }
+        let off = v - pac;
+        if off < 16 || off > EV_PAC_BYTES + 8 {
+            return 0;
+        }
+        off = off - 16;
+        let ke = 32 * e;
+        if load64(keys + ke) == load64(h32) && load64(keys + ke + 8) == load64(h32 + 8) && load64(keys + ke + 16) == load64(h32 + 16) && load64(keys + ke + 24) == load64(h32 + 24) && load64(pac + off) == n {
             return v;
         }
         k = k + 1;

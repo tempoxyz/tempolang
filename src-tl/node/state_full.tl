@@ -367,7 +367,7 @@ fn sf_tclean() -> u64 {
 }
 
 // After overlay slots were freed: a freed sf_tpos is unknown again.
-fn sf_tfreed() -> u64 {
+@total fn sf_tfreed() -> u64 {
     if sf_tpos >= 2 && sf_ov_live[sf_tpos - 2] != 1 {
         sf_tpos = 0;
     }
@@ -860,6 +860,9 @@ fn state_commit() -> u64 {
     if st_in_block == 1 && sf_gen == 0 {
         sfh_file_journal();
     }
+    if st_in_block == 1 && sf_ml != 0 && sf_mlc == 1 {
+        sf_ml_commit();
+    }
     sf_tpos = 0;
     return st_commit_one();
 }
@@ -950,6 +953,7 @@ fn sfh_oldest() -> u64 {
 // carried (the code itself would be): ovl_dump answers SF_WS_NONE for it.
 const SF_WS_A = 144;
 const SF_WS_S = 96;
+const SF_WS_C = 48;              // kind 3 (code; node/fpx.tl's mirror only): its header
 const SF_WS_NONE = 18446744073709551615;
 // 1: ovl_dump carries a changed code hash without its code, for a reader
 // that never runs code (drivers/node_build.tl's pipelined selector).
@@ -1004,7 +1008,17 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
 // full slab (the caller drops the open block).
 fn ovl_load(p: u64, n: u64) -> u64 {
     sf_init();
-    if sf_open == 0 || st_in_block == 0 {
+    if sf_open == 0 {
+        return IF_INVALID;
+    }
+    return ovl_ws_apply(p, n);
+}
+
+// A write set applied to the open block, positioned at the committed head
+// or an overlay (node/fpx.tl's workers replay the follower's commits so).
+fn ovl_ws_apply(p: u64, n: u64) -> u64 {
+    sf_init();
+    if st_in_block == 0 {
         return IF_INVALID;
     }
     let w = 0;
@@ -1037,6 +1051,17 @@ fn ovl_load(p: u64, n: u64) -> u64 {
             st_cp32(s + ST_S_VAL, q + 64);
             st_dirty_s(s);
             w = w + SF_WS_S;
+        } else if kind == 3 && w + SF_WS_C <= n && load64(q + 40) <= n && (load64(q + 40) + 7) / 8 * 8 <= n - w - SF_WS_C {
+            let len = load64(q + 40);
+            let h = st_probe(st_ctab, st_ccap, q + 8, 32);
+            if load64(st_ctab + 8 * h) == 0 {
+                let e = st_cnew_ent(q + 8, len, h);
+                if e == ST_FULL {
+                    return IF_INVALID;
+                }
+                rlp_copy(load64(e + 32), q + SF_WS_C, len);
+            }
+            w = w + SF_WS_C + (len + 7) / 8 * 8;
         } else {
             return IF_INVALID;
         }
@@ -1067,6 +1092,12 @@ fn state_par_settle() -> u64 {
     }
     st_dsn = 0;
     return 0;
+}
+
+// A node/fpx.tl pool worker, once after its fork (state.tl st_pop_tabs).
+fn state_pool_prefault() -> u64 {
+    sf_init();
+    return st_pop_tabs();
 }
 
 // The pipelined builder's executor under deferred sealing (node/import.tl
@@ -1132,10 +1163,128 @@ fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 {
     sf_mla = a;
     sf_mln = nw;
     sf_mlbad = 0;
+    if base == 0 {
+        sf_mlc = 0;
+    }
     return 0;
 }
 
 @total fn ovl_mirror_bad() -> u64 { return sf_mlbad; }
+
+// node/fpx.tl (the follower's persistent TL_PAR workers): on 1, every
+// state_commit of this process (never a child forked later) also logs the
+// block's write set as op 5, number and records as ovl_dump's; a code or
+// destroy in it cannot be carried (sf_mlbad).
+var sf_mlc: u64;
+var sf_mlpid: u64;
+fn ovl_mirror_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+    return sf_ml_op(op, d32, par32, num, src, wn);
+}
+fn ovl_mirror_commits(on: u64) -> u64 {
+    sf_mlc = on;
+    sf_mlpid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// A changed code hash's code as a write set record at sf_mlbuf + w (kind
+// 3: 8 kind, 32 code hash, 8 length, the code padded to 8), ahead of its
+// account's record, so a contract deployed in the block reaches the
+// workers' code tables (ovl_ws_apply); the new w, sf_mlbad when the code is
+// not in the table or does not fit. The empty code needs no record.
+fn sf_ml_code(ch32: u64, w: u64) -> u64 {
+    if st_eq(ch32, st_kempty, 32) == 1 {
+        return w;
+    }
+    let e = load64(st_ctab + 8 * st_probe(st_ctab, st_ccap, ch32, 32));
+    if e == 0 {
+        sf_mlbad = 1;
+        return w;
+    }
+    let len = load64(e + 40);
+    let n8 = (len + 7) / 8 * 8;
+    if len > SF_MLBUF || w + SF_WS_C + n8 > SF_MLBUF {
+        sf_mlbad = 1;
+        return w;
+    }
+    let p = sf_mlbuf + w;
+    store64(p, 3);
+    st_cp32(p + 8, ch32);
+    store64(p + 40, len);
+    if n8 > 0 {
+        store64(p + SF_WS_C + n8 - 8, 0);
+    }
+    rlp_copy(p + SF_WS_C, load64(e + 32), len);
+    return w + SF_WS_C + n8;
+}
+
+// The open block's write set from its journal (each record's first entry
+// holds its value before the block), changed values only, as op 5; a
+// changed code hash carries its code (sf_ml_code).
+fn sf_ml_commit() -> u64 {
+    if sf_mlbad == 1 || syscall6(39, 0, 0, 0, 0, 0, 0) != sf_mlpid {
+        return 0;
+    }
+    sf_set_epoch(st_jn);
+    let w = 0;
+    let j = 0;
+    while j < st_jn fuel 1099511627776 {
+        let jr = st_j + ST_J_REC * j;
+        let e = load64(jr + 8);
+        if sf_set_add(e) == 1 {
+            if load64(jr) == 1 {
+                if ((load64(jr + 24) >> 1) & 1) != (load64(e + ST_A_WIPED) & 1) {
+                    sf_mlbad = 1;
+                    return 0;
+                }
+                let chg = 0;
+                if st_eq(jr + 64, e + ST_A_CH, 32) == 0 {
+                    chg = 1;
+                    w = sf_ml_code(e + ST_A_CH, w);
+                    if sf_mlbad == 1 {
+                        return 0;
+                    }
+                }
+                let same = 0;
+                if chg == 0 && load64(jr + 16) == load64(e + ST_A_NONCE) && (load64(jr + 24) & 1) == load64(e + ST_A_EXISTS) {
+                    if st_eq(jr + 32, e + ST_A_BAL, 32) == 1 && st_eq(jr + 96, e + ST_A_CC, 32) == 1 {
+                        same = 1;
+                    }
+                }
+                if same == 0 {
+                    if w + SF_WS_A > SF_MLBUF {
+                        sf_mlbad = 1;
+                        return 0;
+                    }
+                    let p = sf_mlbuf + w;
+                    store64(p, 1);
+                    st_zero(p + 8, 24);
+                    rlp_copy(p + 8, e + ST_A_ADDR, 20);
+                    store64(p + 32, load64(e + ST_A_NONCE));
+                    store64(p + 40, load64(e + ST_A_EXISTS));
+                    st_cp32(p + 48, e + ST_A_BAL);
+                    st_cp32(p + 80, e + ST_A_CH);
+                    st_cp32(p + 112, e + ST_A_CC);
+                    w = w + SF_WS_A;
+                }
+            } else if st_eq(jr + 32, e + ST_S_VAL, 32) == 0 {
+                if w + SF_WS_S > SF_MLBUF {
+                    sf_mlbad = 1;
+                    return 0;
+                }
+                let p = sf_mlbuf + w;
+                store64(p, 2);
+                st_zero(p + 8, 24);
+                rlp_copy(p + 8, load64(e + ST_S_ACCT) + ST_A_ADDR, 20);
+                st_cp32(p + 32, e + ST_S_RAW);
+                st_cp32(p + 64, e + ST_S_VAL);
+                w = w + SF_WS_S;
+            }
+        }
+        j = j + 1;
+    }
+    sf_ml_op(5, sf_head, sf_head, st_number, sf_mlbuf, w);
+    return 0;
+}
 
 // n bytes at src into the ring at position p.
 fn sf_ml_put(p: u64, src: u64, n: u64) -> u64 {

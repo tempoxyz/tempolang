@@ -35,7 +35,7 @@ const RW_N = 64;
 const RW_IN = 1048576;
 const RW_SUBS = 256;
 const RW_JCAP = 16384;
-const RW_NB = 16777216;
+const RW_NB = RJ_CAP;            // notification buffer: rw_begin makes it rj, which rj_b bounds by RJ_CAP
 // A subscription slot's kind (rw_kind holds it; Free = an unused slot).
 enum SubKind {
     Free,
@@ -88,16 +88,16 @@ var rw_v_rcpt: [u8; 24] = "transactionReceipts";
 var rw_m_var1: [u8; 24] = "unknown variant `";
 var rw_m_var2: [u8; 128] = "`, expected one of `newHeads`, `logs`, `newPendingTransactions`, `syncing`, `transactionReceipts` at line 1 column ";
 
-fn rw_init() -> u64 {
+@total fn rw_init() -> u64 {
     if rw_buf != 0 {
         return 0;
     }
-    rw_buf = mmap(RW_N * RW_IN);
-    rw_asm = mmap(RW_N * RW_IN);
-    rw_id = mmap(RW_SUBS * 16);
-    rw_json = mmap(RW_SUBS * RW_JCAP);
-    rw_nb = mmap(RW_NB);
-    rw_hd = arena_alloc(512);
+    rw_buf = nd_mmap(RW_N * RW_IN);
+    rw_asm = nd_mmap(RW_N * RW_IN);
+    rw_id = nd_mmap(RW_SUBS * 16);
+    rw_json = nd_mmap(RW_SUBS * RW_JCAP);
+    rw_nb = nd_mmap(RW_NB);
+    rw_hd = nd_alloc(512);
     return 0;
 }
 

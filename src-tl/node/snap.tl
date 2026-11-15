@@ -92,15 +92,15 @@ fn sn_init() -> u64 {
     return 0;
 }
 
-fn sn_word(k: u64) -> u64 {
+@total fn sn_word(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 160 {
+    while k > 0 && i < 160 fuel 160 {   // k is always below the word count
         if sn_w[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while sn_w[i] != ' ' fuel 160 {
+    while i < 160 && sn_w[i] != ' ' fuel 160 {
         put(sn_w[i]);
         i = i + 1;
     }
@@ -134,7 +134,7 @@ fn sn_root(p: u64) -> u64 {
     return 0;
 }
 
-fn sn_kv(k: u64, v: u64) -> u64 {
+@total fn sn_kv(k: u64, v: u64) -> u64 {
     put(' ');
     sn_word(k);
     put('=');
@@ -193,7 +193,10 @@ fn sn_flush() -> u64 {
 }
 
 fn sn_room(n: u64) -> u64 {
-    if sn_n + n > SN_BUF {
+    let u = sn_n;
+    if u > SN_BUF {                     // sn_n + n > SN_BUF
+        sn_flush();
+    } else if n > SN_BUF - u {
         sn_flush();
     }
     return 0;
@@ -202,14 +205,14 @@ fn sn_room(n: u64) -> u64 {
 fn sn_u64(v: u64) -> u64 {
     sn_room(8);
     store64(sn_buf + sn_n, v);
-    sn_n = sn_n + 8;
+    sn_n = wadd(sn_n, 8);
     return 0;
 }
 
 fn sn_b32(p: u64) -> u64 {
     sn_room(32);
     st_cp32(sn_buf + sn_n, p);
-    sn_n = sn_n + 32;
+    sn_n = wadd(sn_n, 32);
     return 0;
 }
 
@@ -457,7 +460,7 @@ fn snap_write(epoch_len: u64) -> u64 {
 
 // ---- load ----
 
-fn sn_bad(at: u64) -> u64 {
+@total fn sn_bad(at: u64) -> u64 {
     sn_word(1);
     put(' ');
     put_num(at);
@@ -954,7 +957,7 @@ const SN_IMG_RUN = 1048576;
 var sn_imagic: [u8; 8] = "TLIMG001";
 var sn_itmp: u64;      // arena 4096: the image's path.tmp
 
-fn sn_img_fail() -> u64 {
+@total fn sn_img_fail() -> u64 {
     sn_word(17);
     put('\n');
     flush();

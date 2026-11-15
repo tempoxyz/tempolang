@@ -94,6 +94,13 @@ fn elf_write() -> u64 {
     }
     let code_end = ELF_HDR + elf_code_len;
     let data_off = elf_round(code_end, ELF_PAGE);
+    if data_off < code_end {
+        rt_fatal(1);
+    }
+    let dl = elf_data_len;
+    if dl > ELF_DATA_CAP {
+        rt_fatal(91);
+    }
     // e_ident: magic, ELFCLASS64, little-endian, version 1, SysV ABI, padding.
     elf_u8(0x7f);
     elf_u8('E');
@@ -128,7 +135,7 @@ fn elf_write() -> u64 {
     }
     elf_zeros(data_off - code_end);
     i = 0;
-    while i < elf_data_len fuel ELF_DATA_CAP {
+    while i < dl fuel ELF_DATA_CAP {
         put(elf_data[i]);
         i = i + 1;
     }

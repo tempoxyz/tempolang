@@ -20,14 +20,14 @@
 @range(140737488355328) var fk_v: u64;        // slot value, 32
 @range(140737488355328) var fk_code: u64;     // ZR_MAX bytes
 
-@trusted("arena allocation of fk_'s cells, once at first use; arena_alloc halts when the arena is full") fn fk_init() -> u64 {
-    fk_a = arena_alloc(32);
-    fk_bal = arena_alloc(32);
-    fk_ch = arena_alloc(32);
-    fk_h = arena_alloc(32);
-    fk_k = arena_alloc(32);
-    fk_v = arena_alloc(32);
-    fk_code = arena_alloc(ZR_MAX);
+fn fk_init() -> u64 {
+    fk_a = fk_alloc(32);
+    fk_bal = fk_alloc(32);
+    fk_ch = fk_alloc(32);
+    fk_h = fk_alloc(32);
+    fk_k = fk_alloc(32);
+    fk_v = fk_alloc(32);
+    fk_code = fk_alloc(ZR_MAX);
     return 0;
 }
 
