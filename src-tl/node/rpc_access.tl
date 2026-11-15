@@ -169,7 +169,7 @@ fn ra_write(used: u64, err: u64) -> u64 {
 }
 
 // Pruned seed: the sender, the destination or a precompile (none for 0x76).
-@total fn ra_pruned(a20: u64) -> u64 {
+@total @span(a20, 20) fn ra_pruned(a20: u64) -> u64 {
     if rc_aa == 1 {
         return 0;
     }
@@ -267,7 +267,7 @@ fn rpc_create_access_list(o: u64, oe: u64) -> u64 {
     // the request's own list seeds the inspector
     let i = 0;
     while i < rc_al_n fuel RC_ALMAX {
-        let a = rc_al_a + 32 * i;
+        let a = rc_al_at(i);
         if ra_pruned(a) == 0 {
             al_add_addr(a);
             let j = 0;

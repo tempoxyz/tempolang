@@ -2900,7 +2900,7 @@ fn hd_lg_add(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
     hd_copy(r + 44 + 32 * ntop, data, n);
     let p = r + 44 + 32 * ntop + n;
     if tr_on == 1 {
-        tr_log(lg_n, r);             // exec/trace.tl
+        tr_log(lg_n, lg_rp(lg_hp, 44 + 32 * ntop + n), 44 + 32 * ntop + n);    // exec/trace.tl
     }
     if lg_n == LG_MAX {
         rt_fatal(93);

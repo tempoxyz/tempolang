@@ -56,6 +56,12 @@ var rc_mp: u64;
 var rc_value: u64;
 var rc_al_n: u64;
 var rc_al_a: u64;               // 32 per address (20 used)
+
+// Address i of the request's access list (its 20 bytes).
+@trusted("rc_al_a is 0 or the 32 * RC_ALMAX-byte block rc init allocated (its only assignment); halts on 0 and on i >= RC_ALMAX") @span(return, 20) fn rc_al_at(i: u64) -> u64 {
+    if rc_al_a == 0 || i >= RC_ALMAX { rt_fatal(99); return 0; }
+    return rc_al_a + 32 * i;
+}
 var rc_al_k0: [u64; RC_ALMAX];  // first key index of each address
 var rc_al_kn: [u64; RC_ALMAX];
 var rc_ak: u64;                 // 32 per key
