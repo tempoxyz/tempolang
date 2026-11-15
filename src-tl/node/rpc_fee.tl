@@ -127,7 +127,7 @@ var rfb_t: [u8; 40];
 }
 
 // 0: a < b, 1: equal, 2: a > b
-fn rfb_cmp(a: u64, b: u64) -> u64 {
+@total @span(a, 40, b, 40) fn rfb_cmp(a: u64, b: u64) -> u64 {
     let i = RFB_L;
     while i > 0 fuel 8 {
         i = i - 1;
@@ -140,7 +140,7 @@ fn rfb_cmp(a: u64, b: u64) -> u64 {
 }
 
 // a / m (m < 2^32) as a u64 (the quotient must fit)
-fn rfb_div_u64(a: u64, m: u64) -> u64 {
+@total @span(a, 40) @pre(m > 0 && m < 4294967296) fn rfb_div_u64(a: u64, m: u64) -> u64 {
     let r = 0;
     let q = 0;
     let i = RFB_L;
@@ -154,7 +154,7 @@ fn rfb_div_u64(a: u64, m: u64) -> u64 {
 }
 
 // x (r + m+ for the high test) reaches s: x >= s when bounds are accepted
-fn rf_high(x: u64, ok: u64) -> u64 {
+@total @span(x, 40) fn rf_high(x: u64, ok: u64) -> u64 {
     let c = rfb_cmp(x, bufaddr(rfb_s));
     if ok == 1 { return c >= 1; }
     return c == 2;
@@ -166,20 +166,26 @@ var rf_k: u64;               // decimal point position + 64 (v = 0.d1d2.. * 10^(
 var rf_m: u64;               // the double's 53-bit mantissa
 var rf_e: u64;               // its binary exponent + 2048 (v = m * 2^(e-2048))
 
-// u / d (d > 0, u <= d * 2^52) to the nearest double, ties to even, as
-// rf_m * 2^(rf_e - 2048); 0 when u is 0.
-fn rf_to_double(u: u64, d: u64) -> u64 {
+// u / d (0 < d < 2^62, u <= d * 2^52) to the nearest double, ties to
+// even, as rf_m * 2^(rf_e - 2048); 0 when u is 0. The rt_fatal(99) checks
+// hold the invariants (r < d, m < 2^nb) the arithmetic relies on: they never
+// fire inside the contract, and u > d * 2^52 halts.
+@total @pre(d > 0 && d < 4611686018427387904) fn rf_to_double(u: u64, d: u64) -> u64 {
     if u == 0 {
         return 0;
     }
     let ip = u / d;
     let r = u % d;
+    if ip > 4503599627370496 || r >= d {
+        rt_fatal(99);
+        return 0;
+    }
     let m = 0;
     let e = 2048;
     let nb = 0;
     if ip > 0 {
         let x = ip;
-        while x > 0 fuel 64 {
+        while x > 0 && nb < 64 fuel 64 {
             nb = nb + 1;
             x = x >> 1;
         }
@@ -188,6 +194,10 @@ fn rf_to_double(u: u64, d: u64) -> u64 {
         // skip the fraction's leading zero bits
         let z = 0;
         while z < 1100 fuel 1100 {
+            if r >= d {
+                rt_fatal(99);
+                return 0;
+            }
             r = r * 2;
             if r >= d {
                 r = r - d;
@@ -199,7 +209,15 @@ fn rf_to_double(u: u64, d: u64) -> u64 {
         nb = 1;
         e = e - z - 1;
     }
+    // the loop below lowers e once per bit
+    if nb < 53 {
+        e = e - (53 - nb);
+    }
     while nb < 53 fuel 64 {
+        if r >= d || m >= 4503599627370496 {
+            rt_fatal(99);
+            return 0;
+        }
         r = r * 2;
         m = m * 2;
         if r >= d {
@@ -207,9 +225,12 @@ fn rf_to_double(u: u64, d: u64) -> u64 {
             m = m + 1;
         }
         nb = nb + 1;
-        e = e - 1;
     }
     // round bit, sticky
+    if r >= d || m >= 9007199254740992 {
+        rt_fatal(99);
+        return 0;
+    }
     r = r * 2;
     let g = 0;
     if r >= d {
@@ -233,49 +254,71 @@ fn rf_to_double(u: u64, d: u64) -> u64 {
 // free-format, accepting the interval's ends when the mantissa is even, as
 // ryu does): rf_dig[0..rf_nd], rf_k.
 fn rf_shortest() -> u64 {
-    let ne = 2048 - rf_e;
+    let m0 = rf_m;
+    let e0 = rf_e;
+    if m0 >= 9007199254740992 || e0 > 2048 || 2048 - e0 > 157 {
+        rt_fatal(99);
+        return 0;
+    }
+    let ne = 2048 - e0;
     let r = bufaddr(rfb_r);
     let s = bufaddr(rfb_s);
     let mp = bufaddr(rfb_mp);
     let mm = bufaddr(rfb_mm);
     let t = bufaddr(rfb_t);
-    if rf_m == 4503599627370496 {
-        rfb_set(r, rf_m * 4);
+    if m0 == 4503599627370496 {
+        rfb_set(r, m0 * 4);
         rfb_pow2(s, ne + 2);
         rfb_set(mp, 2);
         rfb_set(mm, 1);
     } else {
-        rfb_set(r, rf_m * 2);
+        rfb_set(r, m0 * 2);
         rfb_pow2(s, ne + 1);
         rfb_set(mp, 1);
         rfb_set(mm, 1);
     }
-    let ok = 1 - (rf_m & 1);
-    let k = 64;
+    let ok = 1 - (m0 & 1);
+    // k = 64 + up - dn; a scaling loop that would have run out of fuel halts
+    let up = 0;
     rfb_add(t, r, mp);
-    while rf_high(t, ok) == 1 fuel 400 {
+    while up < 400 && rf_high(t, ok) == 1 fuel 400 {
         rfb_mul(s, 10);
-        k = k + 1;
+        up = up + 1;
     }
+    if up >= 400 && rf_high(t, ok) == 1 {
+        rt_fatal(99);
+        return 0;
+    }
+    let dn = 0;
     rfb_add(t, r, mp);
     rfb_mul(t, 10);
-    while rf_high(t, ok) == 0 fuel 400 {
+    while dn < 400 && rf_high(t, ok) == 0 fuel 400 {
         rfb_mul(r, 10);
         rfb_mul(mp, 10);
         rfb_mul(mm, 10);
-        k = k - 1;
+        dn = dn + 1;
         rfb_add(t, r, mp);
         rfb_mul(t, 10);
     }
-    rf_nd = 0;
-    while rf_nd < 30 fuel 32 {
+    let k = 64 + up;
+    if (dn >= 400 && rf_high(t, ok) == 0) || dn > k {
+        rt_fatal(99);
+        return 0;
+    }
+    k = k - dn;
+    let nd = 0;
+    while nd < 30 fuel 32 {
         rfb_mul(r, 10);
         rfb_mul(mp, 10);
         rfb_mul(mm, 10);
         let dg = 0;
-        while rfb_cmp(r, s) >= 1 fuel 10 {
+        while dg < 10 && rfb_cmp(r, s) >= 1 fuel 10 {
             rfb_sub(r, s);
             dg = dg + 1;
+        }
+        if dg >= 10 && rfb_cmp(r, s) >= 1 {
+            rt_fatal(99);
+            return 0;
         }
         let c = rfb_cmp(r, mm);
         let lo = 0;
@@ -283,8 +326,8 @@ fn rf_shortest() -> u64 {
         rfb_add(t, r, mp);
         let hi = rf_high(t, ok);
         if lo == 0 && hi == 0 {
-            rf_dig[rf_nd] = dg;
-            rf_nd = rf_nd + 1;
+            rf_dig[nd] = dg;
+            nd = nd + 1;
         } else {
             if lo == 1 && hi == 1 {
                 rfb_add(t, r, r);
@@ -292,11 +335,12 @@ fn rf_shortest() -> u64 {
             } else if hi == 1 {
                 dg = dg + 1;
             }
-            rf_dig[rf_nd] = dg;
-            rf_nd = rf_nd + 1;
+            rf_dig[nd] = dg;
+            nd = nd + 1;
             break;
         }
     }
+    rf_nd = nd;
     rf_k = k;
     return 0;
 }
@@ -306,34 +350,48 @@ fn rf_shortest() -> u64 {
 }
 
 // The JSON number of u / d as serde_json writes the f64 (ryu's format64).
+// d < 2^62 (gas limits, Prague's max blob gas); a larger one halts.
 fn rf_ratio(u: u64, d: u64) -> u64 {
     rj_pre();
-    if u == 0 || d == 0 || rf_to_double(u, d) == 0 {
+    if u == 0 || d == 0 {
+        rj_b('0'); rj_b('.'); return rj_b('0');
+    }
+    if d >= 4611686018427387904 {
+        rt_fatal(99);
+        return 0;
+    }
+    if rf_to_double(u, d) == 0 {
         rj_b('0'); rj_b('.'); return rj_b('0');
     }
     rf_shortest();
     let n = rf_nd;
+    let kk = rf_k;
+    // rf_shortest leaves at most 30 digits and 64 + 400 for k
+    if n > 30 || kk > 464 {
+        rt_fatal(99);
+        return 0;
+    }
     // kk: 10^(kk-1) <= v < 10^kk, here kk = rf_k - 64 (signed)
     let i = 0;
-    if rf_k >= 64 + n && rf_k <= 64 + 16 {
+    if kk >= 64 + n && kk <= 64 + 16 {
         // 1234e7 -> 12340000000.0
         while i < n fuel 32 { rf_digit(i); i = i + 1; }
-        while i < rf_k - 64 fuel 32 { rj_b('0'); i = i + 1; }
+        while i < kk - 64 fuel 32 { rj_b('0'); i = i + 1; }
         rj_b('.'); return rj_b('0');
     }
-    if rf_k > 64 && rf_k <= 64 + 16 {
+    if kk > 64 && kk <= 64 + 16 {
         // 1234e-2 -> 12.34
         while i < n fuel 32 {
-            if i == rf_k - 64 { rj_b('.'); }
+            if i == kk - 64 { rj_b('.'); }
             rf_digit(i);
             i = i + 1;
         }
         return 0;
     }
-    if rf_k + 5 > 64 && rf_k <= 64 {
+    if kk + 5 > 64 && kk <= 64 {
         // 1234e-6 -> 0.001234
         rj_b('0'); rj_b('.');
-        while i < 64 - rf_k fuel 8 { rj_b('0'); i = i + 1; }
+        while i < 64 - kk fuel 8 { rj_b('0'); i = i + 1; }
         i = 0;
         while i < n fuel 32 { rf_digit(i); i = i + 1; }
         return 0;
@@ -345,13 +403,13 @@ fn rf_ratio(u: u64, d: u64) -> u64 {
         while i < n fuel 32 { rf_digit(i); i = i + 1; }
     }
     rj_b('e');
-    if rf_k >= 65 {
+    if kk >= 65 {
         rj_afterkey = 1;
-        return rj_num(rf_k - 65);
+        return rj_num(kk - 65);
     }
     rj_b('-');
     rj_afterkey = 1;
-    return rj_num(65 - rf_k);
+    return rj_num(65 - kk);
 }
 
 // ---- eth_feeHistory --------------------------------------------------------
@@ -374,8 +432,8 @@ var rf_gl: [u64; 1024];
 var rf_bu: [u64; 1024];
 var rf_bx: [u64; 1024];      // excess blob gas + 1, 0 when the header has none
 var rf_ts: u64;
-var rf_tip: u64;             // IMP_MAX_TX u64 (allocated on first use)
-var rf_tg: u64;
+var rf_tip: [u64; IMP_MAX_TX];  // rf_rewards: the block's tips, ascending
+var rf_tg: [u64; IMP_MAX_TX];   // and each one's gas
 
 // A JSON number (non-negative, at most 6 fraction digits) as an integer
 // * RF_PSCALE; rpc_bad on anything else, rf_neg when it is negative.
@@ -488,46 +546,140 @@ var rf_neg: u64;
     return v;
 }
 
-// fake_exponential(1, excess, RF_BLOB_FRAC) (EIP-4844)
-fn rf_blob_fee(excess: u64) -> u64 {
+// fake_exponential(1, excess, RF_BLOB_FRAC) (EIP-4844). An overflow or a
+// series past 4096 terms halts (rt_fatal(99)), where it trapped before.
+const RF_U64_MAX = 18446744073709551615;
+@total fn rf_blob_fee(excess: u64) -> u64 {
     if excess == 0 {
         return 1;
     }
     let i = 1;
     let out = 0;
     let acc = RF_BLOB_FRAC;
-    while acc > 0 fuel 4096 {
+    while acc > 0 && i <= 4096 fuel 4096 {
+        if out > RF_U64_MAX - acc || acc > RF_U64_MAX / excess {
+            rt_fatal(99);
+            return 0;
+        }
         out = out + acc;
         acc = acc * excess / (RF_BLOB_FRAC * i);
         i = i + 1;
     }
+    if acc > 0 {
+        rt_fatal(99);
+        return 0;
+    }
     return out / RF_BLOB_FRAC;
 }
 
-// The rewards row of the open block (rpc_root/rpc_rec) for rf_pct.
-fn rf_rewards(bf: u64) -> u64 {
-    if rf_tip == 0 {
-        rf_tip = nd_mmap(IMP_MAX_TX * 16);
-        rf_tg = rf_tip + IMP_MAX_TX * 8;
+// ---- calls into node/rpc.tl, import.tl, follow.tl (still @legacy) ----------
+// One-line accessors, each with what it relies on.
+@trusted("rpc.tl rpc_inv: writes the -32602 invalid-params error") fn rf_inv() -> u64 { return rpc_inv(); }
+@trusted("rpc.tl rpc_fail: lit is a NUL-terminated message array of rpc.tl or this file") fn rf_fail(code: u64, lit: u64) -> u64 { return rpc_fail(1, code, lit); }
+@trusted("rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; 0 past them (checked here)") fn rf_pbyte(i: u64, o: u64) -> u64 {
+    if i >= 64 || i >= rpc_np || o >= rpc_pl[i] { return 0; }
+    return load8(rpc_pa[i] + o);
+}
+@trusted("rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request") fn rf_p_u64(i: u64) -> u64 { return rf_u64_param(rpc_pa[i & 63], rpc_pl[i & 63]); }
+@trusted("rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request") fn rf_p_qty(i: u64) -> u64 { return rq_qty(rpc_pa[i & 63], rpc_pl[i & 63]); }
+@trusted("rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] bytes of the request") fn rf_p_elems(i: u64) -> u64 { return rq_elems(rpc_pa[i & 63], rpc_pl[i & 63]); }
+@trusted("rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] bytes of the request") fn rf_p_tag(i: u64) -> u64 { return rpc_sel_tag(rpc_pa[i & 63], rpc_pl[i & 63]); }
+@trusted("rpc.tl's param i < rpc_np (callers check): rpc_pa[i] holds rpc_pl[i] bytes of the request") fn rf_p_hash(i: u64) -> u64 { return rpc_sel_hashv(rpc_pa[i & 63], rpc_pl[i & 63]); }
+@trusted("rq_elems' element i < 64 of the request: rq_eo[i] holds rq_en[i] bytes") fn rf_e_pct(i: u64) -> u64 { return rf_pct_num(rq_eo[i & 63], rq_en[i & 63]); }
+@trusted("rpc.tl rpc_sel0: reads param 0 (rpc_np >= 1, callers check)") fn rf_sel0(by_hash: u64) -> u64 { return rpc_sel0(by_hash); }
+@trusted("rpc.tl rs_slot: the ring slot of block n or RS_NONE") fn rf_slot(n: u64) -> u64 { return rs_slot(n); }
+@trusted("rpc.tl rpc_open: decodes slot s's block (RS_NONE answers 0) into rpc_rec/rpc_root") fn rf_open(s: u64) -> u64 {
+    if s == RS_NONE { return 0; }
+    return rpc_open(s);
+}
+@trusted("rpc.tl rpc_basefee: the open block's base fee") fn rf_basefee() -> u64 { return rpc_basefee(); }
+@trusted("rpc.tl rpc_ts: the open block's timestamp") fn rf_ts_now() -> u64 { return rpc_ts(); }
+@trusted("rpc.tl rpc_block_json: the open block as JSON") fn rf_block_json(full: u64) -> u64 { return rpc_block_json(full); }
+@trusted("rpc.tl rpc_eff_price of tx k < ntx (callers check) of the open block") fn rf_eff_price(k: u64, bf: u64) -> u64 { return rpc_eff_price(rpc_tx_slot(k), bf); }
+@trusted("import.tl imp_t7_base_fee: split so it cannot overflow") fn rf_t7_fee(base: u64, used: u64) -> u64 { return imp_t7_base_fee(base, used); }
+@trusted("follow.tl fol_now_us: the wall clock (clock_gettime)") fn rf_now_s() -> u64 { return fol_now_us() / 1000000; }
+@trusted("rpc_rec is the open block's record (rpc_open): RS_HDR header bytes, the tx count at 8") fn rf_ntx() -> u64 { return load64(rpc_rec + 8); }
+@trusted("rpc_rec is the open block's record (rpc_open): RS_HDR bytes then ntx entries of RS_TX bytes; k < ntx and off <= RS_TX - 8 checked here") fn rf_txw(k: u64, off: u64) -> u64 {
+    if k >= load64(rpc_rec + 8) || off > RS_TX - 8 {
+        rt_fatal(99);
+        return 0;
     }
-    let n = load64(rpc_rec + 8);
+    return load64(rpc_rec + RS_HDR + k * RS_TX + off);
+}
+// Receipt k < ntx (checked) of the open block as its EIP-2718 hex string.
+@trusted("rlp.tl/import.tl glue: rs_bloom is rpc.tl's 256-byte scratch, the logs lie in the record at their relative offset, wb..wp is rlp.tl's output; k < ntx checked here") fn rf_rcpt_hex(k: u64) -> u64 {
+    if k >= load64(rpc_rec + 8) {
+        rt_fatal(99);
+        return 0;
+    }
+    let e = rpc_txe(k);
+    let i = 0;
+    while i < 256 fuel 256 {
+        store8(rs_bloom + i, 0);
+        i = i + 1;
+    }
+    let lp = rpc_rec + load64(e + 112);
+    let ln = load64(e + 120);
+    if ln > 0 {
+        imp_logs_bloom(rs_bloom, lp, lp + ln);
+    }
+    enc_init();
+    let ty = TxType(po[rpc_tx_slot(k)]);
+    if ty != TxType.Legacy {
+        enc_byte(ty);
+    }
+    let ls = enc_list_begin();
+    enc_u64(load64(e + 88));
+    enc_u64(load64(e + 96));
+    enc_str(rs_bloom, 256);
+    if ln > 0 {
+        enc_copy(lp, ln);
+    } else {
+        enc_byte(192);
+    }
+    enc_list_end(ls);
+    return rj_hex(wb, wp);
+}
+
+// A pool value pv[i], pl[i] (codec.tl); an index past POOL halts.
+fn rf_pv(i: u64) -> u64 {
+    if i >= POOL { rt_fatal(99); return 0; }
+    return pv[i];
+}
+fn rf_pl(i: u64) -> u64 {
+    if i >= POOL { rt_fatal(99); return 0; }
+    return pl[i];
+}
+
+// The rewards row of the open block (rf_open) for rf_pct. A block with
+// more than IMP_MAX_TX txs or a decreasing cumulative gas halts, where it
+// trapped before.
+fn rf_rewards(bf: u64) -> u64 {
+    let n = rf_ntx();
+    if n > IMP_MAX_TX {
+        rt_fatal(99);
+        return 0;
+    }
     let prev = 0;
     let k = 0;
     while k < n fuel IMP_MAX_TX {
-        let e = rpc_txe(k);
-        let cum = load64(e + 96);
-        let ep = rpc_eff_price(rpc_tx_slot(k), bf);
+        let cum = rf_txw(k, 96);
+        let ep = rf_eff_price(k, bf);
         let tip = 0;
         if ep > bf { tip = ep - bf; }
+        if cum < prev {
+            rt_fatal(99);
+            return 0;
+        }
         // insertion by tip, ascending
         let j = k;
-        while j > 0 && load64(rf_tip + (j - 1) * 8) > tip fuel IMP_MAX_TX {
-            store64(rf_tip + j * 8, load64(rf_tip + (j - 1) * 8));
-            store64(rf_tg + j * 8, load64(rf_tg + (j - 1) * 8));
+        while j > 0 && rf_tip[j - 1] > tip fuel IMP_MAX_TX {
+            rf_tip[j] = rf_tip[j - 1];
+            rf_tg[j] = rf_tg[j - 1];
             j = j - 1;
         }
-        store64(rf_tip + j * 8, tip);
-        store64(rf_tg + j * 8, cum - prev);
+        rf_tip[j] = tip;
+        rf_tg[j] = cum - prev;
         prev = cum;
         k = k + 1;
     }
@@ -535,9 +687,9 @@ fn rf_rewards(bf: u64) -> u64 {
     rj_arr();
     let ti = 0;
     let acc = 0;
-    if n > 0 { acc = load64(rf_tg); }
+    if n > 0 { acc = rf_tg[0]; }
     let i = 0;
-    while i < rf_np fuel RF_MAXP {
+    while i < rf_np && i < RF_MAXP fuel RF_MAXP {
         if n == 0 {
             rj_qty(0);
         } else {
@@ -545,11 +697,16 @@ fn rf_rewards(bf: u64) -> u64 {
             rfb_set(t, total);
             rfb_mul(t, rf_pct[i]);
             let th = rfb_div_u64(t, 100 * RF_PSCALE);
-            while acc < th && ti < n - 1 fuel IMP_MAX_TX {
+            while acc < th && ti + 1 < n fuel IMP_MAX_TX {
                 ti = ti + 1;
-                acc = acc + load64(rf_tg + ti * 8);
+                let g = rf_tg[ti];
+                if acc > RF_U64_MAX - g {
+                    rt_fatal(99);
+                    return 0;
+                }
+                acc = acc + g;
             }
-            rj_qty(load64(rf_tip + ti * 8));
+            rj_qty(rf_tip[ti]);
         }
         i = i + 1;
     }
@@ -559,44 +716,42 @@ fn rf_rewards(bf: u64) -> u64 {
 
 fn m_fee_history() -> u64 {
     if rpc_np < 2 {
-        return rpc_inv();
+        return rf_inv();
     }
-    let cnt = rf_u64_param(rpc_pa[0], rpc_pl[0]);
+    let cnt = rf_p_u64(0);
     if rpc_bad == 1 {
-        return rpc_inv();
+        return rf_inv();
     }
     // newest block: a tag or number (not a hash)
-    let na = rpc_pa[1];
-    let nn = rpc_pl[1];
-    if nn == 0 || load8(na) != '"' {
-        return rpc_inv();
+    if rpc_pl[1] == 0 || rf_pbyte(1, 0) != '"' {
+        return rf_inv();
     }
-    let s0 = rpc_sel_tag(na, nn);
+    let s0 = rf_p_tag(1);
     if rpc_bad == 1 {
-        return rpc_inv();
+        return rf_inv();
     }
     // pending reads as latest
     if rpc_sel_pend == 1 && rs_have == 1 {
-        s0 = rs_slot(rs_head);
+        s0 = rf_slot(rs_head);
     }
     let has_p = 0;
     rf_np = 0;
     let pnull = 1;
     if rpc_np > 2 {
-        pnull = rpc_pl[2] == 4 && load8(rpc_pa[2]) == 'n';
+        pnull = rpc_pl[2] == 4 && rf_pbyte(2, 0) == 'n';
     }
     if pnull == 0 {
-        let c = rq_elems(rpc_pa[2], rpc_pl[2]);
+        let c = rf_p_elems(2);
         if c == 4294967295 {
-            return rpc_inv();
+            return rf_inv();
         }
         has_p = 1;
         let i = 0;
         let bad = 0;
-        while i < c fuel 1048576 {
-            if i >= 64 { break; }
-            let v = rf_pct_num(rq_eo[i], rq_en[i]);
-            if rpc_bad == 1 { return rpc_inv(); }
+        // rq_elems keeps the first 64 elements only
+        while i < c && i < 64 fuel 64 {
+            let v = rf_e_pct(i);
+            if rpc_bad == 1 { return rf_inv(); }
             if rf_neg == 1 && v != 0 { bad = 1; }
             if v > 100 * RF_PSCALE { bad = 1; }
             if i < RF_MAXP {
@@ -606,13 +761,15 @@ fn m_fee_history() -> u64 {
             i = i + 1;
         }
         if c > 64 {
-            // rq_elems keeps the first 64 elements only
             bad = 1;
         }
         if cnt != 0 && (c > RF_MAXP || bad == 1) {
-            return rpc_fail(1, 32602, rm_badpct);
+            return rf_fail(32602, rm_badpct);
         }
-        rf_np = c;
+        // c <= RF_MAXP whenever cnt != 0; with cnt 0 rf_np is not read
+        if c <= RF_MAXP {
+            rf_np = c;
+        }
     }
     if cnt == 0 {
         rj_obj();
@@ -623,14 +780,19 @@ fn m_fee_history() -> u64 {
     if cnt > RF_MAXB {
         cnt = RF_MAXB;
     }
-    let tagged = load8(na + 1) != '0';
+    let tagged = rf_pbyte(1, 1) != '0';
     if tagged == 0 && (rs_have == 0 || rpc_sel_num > rs_head) {
-        return rpc_fail(1, 32602, rm_beyond);
+        return rf_fail(32602, rm_beyond);
     }
     if s0 == RS_NONE {
-        return rpc_fail(1, 32001, rm_nohdr);
+        return rf_fail(32001, rm_nohdr);
     }
     let end = rpc_sel_num;
+    // a held block's number (a tag reads the head or below it)
+    if end >= 4611686018427387904 {
+        rt_fatal(99);
+        return 0;
+    }
     if end + 1 < cnt {
         cnt = end + 1;
     }
@@ -638,27 +800,32 @@ fn m_fee_history() -> u64 {
     // the headers, all held
     let i = 0;
     while i < cnt fuel RF_MAXB {
-        let s = rs_slot(start + i);
+        let s = rf_slot(start + i);
         if s == RS_NONE {
-            return rpc_fail(1, 32602, rm_badrange);
+            return rf_fail(32602, rm_badrange);
         }
         rs_pool_mark();
-        if rpc_open(s) == 0 {
+        if rf_open(s) == 0 {
             rs_pool_release();
-            return rpc_fail(1, 32602, rm_badrange);
+            return rf_fail(32602, rm_badrange);
         }
         let hdr = fld(rpc_root, 0);
         let inner = imp_inner(hdr);
-        rf_bf[i] = rpc_basefee();
-        rf_gu[i] = pv[fld(inner, 10)];
-        rf_gl[i] = pv[fld(inner, 9)];
+        rf_bf[i] = rf_basefee();
+        rf_gu[i] = rf_pv(fld(inner, 10));
+        rf_gl[i] = rf_pv(fld(inner, 9));
         rf_bu[i] = 0;
         rf_bx[i] = 0;
-        if pl[inner] > 18 {
-            rf_bu[i] = pv[fld(inner, 17)];
-            rf_bx[i] = pv[fld(inner, 18)] + 1;
+        if rf_pl(inner) > 18 {
+            rf_bu[i] = rf_pv(fld(inner, 17));
+            let x = rf_pv(fld(inner, 18));
+            if x == RF_U64_MAX {
+                rt_fatal(99);
+                return 0;
+            }
+            rf_bx[i] = x + 1;
         }
-        rf_ts = rpc_ts();
+        rf_ts = rf_ts_now();
         rs_pool_release();
         i = i + 1;
     }
@@ -670,7 +837,7 @@ fn m_fee_history() -> u64 {
     while i < cnt fuel RF_MAXB { rj_qty(rf_bf[i]); i = i + 1; }
     let f = imp_hf_at(rf_ts);
     if f >= HF_T7 {
-        rj_qty(imp_t7_base_fee(rf_bf[last], rf_gu[last]));
+        rj_qty(rf_t7_fee(rf_bf[last], rf_gu[last]));
     } else if f >= HF_T1 {
         rj_qty(T1_BASE_FEE);
     } else {
@@ -692,7 +859,13 @@ fn m_fee_history() -> u64 {
     if rf_bx[last] == 0 {
         rj_qty(0);
     } else {
-        let x = rf_bx[last] - 1 + rf_bu[last];
+        let b = rf_bx[last] - 1;
+        let u = rf_bu[last];
+        if b > RF_U64_MAX - u {
+            rt_fatal(99);
+            return 0;
+        }
+        let x = b + u;
         if x < RF_BLOB_TARGET { x = 0; } else { x = x - RF_BLOB_TARGET; }
         rj_qty(rf_blob_fee(x));
     }
@@ -706,8 +879,14 @@ fn m_fee_history() -> u64 {
     let cached = 0;
     if rs_head < start + RF_CACHE {
         rs_pool_mark();
-        if rpc_open(rs_slot(rs_head)) == 1 {
-            if fol_now_us() / 1000000 < rpc_ts() + RF_LIVE_S {
+        if rf_open(rf_slot(rs_head)) == 1 {
+            let now = rf_now_s();
+            let ts = rf_ts_now();
+            if ts > RF_U64_MAX - RF_LIVE_S {
+                rt_fatal(99);
+                return 0;
+            }
+            if now < ts + RF_LIVE_S {
                 cached = 1;
             }
         }
@@ -716,8 +895,13 @@ fn m_fee_history() -> u64 {
     if cached == 1 {
         // approximate_percentile: round to the nearest 1 / RF_RES
         i = 0;
-        while i < rf_np fuel RF_MAXP {
-            let q = (rf_pct[i] * RF_RES + RF_PSCALE / 2) / RF_PSCALE;
+        while i < rf_np && i < RF_MAXP fuel RF_MAXP {
+            let p = rf_pct[i];
+            if p > 100 * RF_PSCALE {
+                rt_fatal(99);
+                return 0;
+            }
+            let q = (p * RF_RES + RF_PSCALE / 2) / RF_PSCALE;
             rf_pct[i] = q * (RF_PSCALE / RF_RES);
             i = i + 1;
         }
@@ -729,7 +913,7 @@ fn m_fee_history() -> u64 {
             i = 0;
             while i < cnt fuel RF_MAXB {
                 rs_pool_mark();
-                if rpc_open(rs_slot(start + i)) == 1 {
+                if rf_open(rf_slot(start + i)) == 1 {
                     rf_rewards(rf_bf[i]);
                 }
                 rs_pool_release();
@@ -749,21 +933,21 @@ var rn_uncleByHashIdx: [u8; 40] = "eth_getUncleByBlockHashAndIndex";
 
 fn m_header_by(by_hash: u64) -> u64 {
     if rpc_np < 1 {
-        return rpc_inv();
+        return rf_inv();
     }
-    let s = rpc_sel0(by_hash);
+    let s = rf_sel0(by_hash);
     if rpc_bad == 1 {
-        return rpc_inv();
+        return rf_inv();
     }
     if s == RS_NONE {
         return rj_null();
     }
     rs_pool_mark();
-    if rpc_open(s) == 0 {
+    if rf_open(s) == 0 {
         rs_pool_release();
         return rj_null();
     }
-    rpc_block_json(3);
+    rf_block_json(3);
     rs_pool_release();
     return 0;
 }
@@ -771,15 +955,15 @@ fn m_header_by(by_hash: u64) -> u64 {
 // Tempo blocks have no ommers: null for any block and index.
 fn m_uncle_by(by_hash: u64) -> u64 {
     if rpc_np < 2 {
-        return rpc_inv();
+        return rf_inv();
     }
-    rpc_sel0(by_hash);
+    rf_sel0(by_hash);
     if rpc_bad == 1 {
-        return rpc_inv();
+        return rf_inv();
     }
-    rq_qty(rpc_pa[1], rpc_pl[1]);
+    rf_p_qty(1);
     if rq_bad == 1 {
-        return rpc_inv();
+        return rf_inv();
     }
     return rj_null();
 }
@@ -789,62 +973,41 @@ var rm_blocknf: [u8; 16] = "block not found";
 // rlp([status, cumulative gas, bloom, logs])).
 fn m_raw_receipts() -> u64 {
     if rpc_np < 1 {
-        return rpc_inv();
+        return rf_inv();
     }
     let s = 0;
-    if rpc_pl[0] == 68 && load8(rpc_pa[0] + 1) == '0' {
-        s = rpc_sel_hashv(rpc_pa[0], rpc_pl[0]);
+    if rpc_pl[0] == 68 && rf_pbyte(0, 1) == '0' {
+        s = rf_p_hash(0);
     } else {
-        s = rpc_sel_tag(rpc_pa[0], rpc_pl[0]);
+        s = rf_p_tag(0);
     }
     if rpc_bad == 1 {
-        return rpc_inv();
+        return rf_inv();
     }
     // reth: receipts_by_block_id(..).ok_or(HeaderNotFound)
     if s == RS_NONE {
-        return rpc_fail(1, 32001, rm_blocknf);
+        return rf_fail(32001, rm_blocknf);
     }
     // a block without txs (genesis among them) has no receipts to keep
-    if (load64(rs_rec(s) + 24) & RS_F_RCPT) == 0 && load64(rs_rec(s) + 8) != 0 {
-        return rpc_fail(1, 32001, rm_blocknf);
+    let rec = rs_rec(s);
+    if (load64(rec + 24) & RS_F_RCPT) == 0 && load64(rec + 8) != 0 {
+        return rf_fail(32001, rm_blocknf);
     }
     rs_pool_mark();
-    if rpc_open(s) == 0 {
+    if rf_open(s) == 0 {
         rs_pool_release();
-        return rpc_fail(1, 32001, rm_blocknf);
+        return rf_fail(32001, rm_blocknf);
     }
     rj_arr();
-    let ntx = load64(rpc_rec + 8);
+    let ntx = rf_ntx();
     let k = 0;
-    while k < ntx fuel IMP_MAX_TX {
-        let e = rpc_txe(k);
-        let i = 0;
-        while i < 256 fuel 256 {
-            store8(rs_bloom + i, 0);
-            i = i + 1;
-        }
-        let lp = rpc_rec + load64(e + 112);
-        let ln = load64(e + 120);
-        if ln > 0 {
-            imp_logs_bloom(rs_bloom, lp, lp + ln);
-        }
-        enc_init();
-        let ty = TxType(po[rpc_tx_slot(k)]);
-        if ty != TxType.Legacy {
-            enc_byte(ty);
-        }
-        let ls = enc_list_begin();
-        enc_u64(load64(e + 88));
-        enc_u64(load64(e + 96));
-        enc_str(rs_bloom, 256);
-        if ln > 0 {
-            enc_copy(lp, ln);
-        } else {
-            enc_byte(192);
-        }
-        enc_list_end(ls);
-        rj_hex(wb, wp);
+    while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        rf_rcpt_hex(k);
         k = k + 1;
+    }
+    if k < ntx {
+        rt_fatal(99);
+        return 0;
     }
     rj_end_arr();
     rs_pool_release();
@@ -852,8 +1015,10 @@ fn m_raw_receipts() -> u64 {
 }
 
 // Called from rpc_extra (node/rpc.tl): 1 when m is one of these methods,
-// its answer's return in rpc_extra_ret.
-@roots(report) fn rpc_more(m: u64, mn: u64) -> u64 {
+// its answer's return in rpc_extra_ret. m holds the mn bytes of the
+// request's method name; a name past 65536 bytes is none of them.
+@roots(report) @span(m, mn) fn rpc_more(m: u64, mn: u64) -> u64 {
+    if mn > 65536 { return 0; }
     if rq_eq(m, mn, rn_feeHistory) == 1 { rpc_extra_ret = m_fee_history(); return 1; }
     if rq_eq(m, mn, rn_headerByNumber) == 1 { rpc_extra_ret = m_header_by(0); return 1; }
     if rq_eq(m, mn, rn_headerByHash) == 1 { rpc_extra_ret = m_header_by(1); return 1; }
