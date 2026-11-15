@@ -35,6 +35,16 @@ fn df_init() -> u64 {
     return df_b;
 }
 
+@trusted("dp_txw is the 32 * TX_N-byte block dp_init allocates (its only assignment); halts on 0") @span(return, 32 * TX_N) fn df_tx() -> u64 {
+    if dp_txw == 0 { rt_fatal(93); return 0; }
+    return dp_txw;
+}
+
+@trusted("tz_data is the TZ_DATACAP-byte buffer tz_init allocates (its only assignment); halts on 0") @span(return, TZ_DATACAP) fn df_data() -> u64 {
+    if tz_data == 0 { rt_fatal(93); return 0; }
+    return tz_data;
+}
+
 @trusted("handler.tl's hd_init and hd_fee_init, not checked yet: one-time allocation") fn df_hd_init() -> u64 { hd_init(); return hd_fp_init(); }
 @trusted("handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w") @span(e, BE_SIZE, w, 32) fn df_hd_tx(e: u64, w: u64) -> u64 { hd_env = e; hd_fee_log = 0; hd_kc_on = 0; hd_nunsup = 0; df_addr20(hd_fee_payer, w); hd_sender = hd_fee_payer; return 0; }
 @trusted("handler.tl's hd_spend, not checked yet: d = gas * the price WORD p") @span(d, 32, p, 32) fn df_hd_spend(d: u64, gas: u64, p: u64) -> u64 { return hd_spend(d, gas, p); }
@@ -87,11 +97,12 @@ fn dp_fee_before() -> u64 {
     store64(e + BE_GAS_LIMIT, w_low64(dp_env + 32 * ENV_GASLIMIT));
     store64(e + BE_BASE_FEE, w_low64(dp_env + 32 * ENV_BASEFEE));
     store64(e + BE_CHAIN_ID, 1);
-    df_hd_tx(e, dp_txw + 32 * TX_SENDER);
+    df_hd_tx(e, df_tx() + 32 * TX_SENDER);
     // max fee: gas limit * (max fee per gas, else gas price), scaled up
-    let maxp = dp_txw + 32 * TX_MAX_FEE;
-    if w_le64(dp_txw + 32 * TX_TYPE, 1) {
-        maxp = dp_txw + 32 * TX_GASPRICE;
+    let tw = df_tx();
+    let maxp = tw + 32 * TX_MAX_FEE;
+    if w_le64(tw + 32 * TX_TYPE, 1) {
+        maxp = tw + 32 * TX_GASPRICE;
     }
     let maxw = w_new();
     df_hd_spend(maxw, w_low64(dp_txw + 32 * TX_GASLIMIT), maxp);
@@ -132,9 +143,9 @@ fn df_resolve(maxw: u64) -> u64 {
     }
     let su = 0;
     if hasto {
-        su = df_hd_set_user(to, tz_data, tz_dlen);
+        su = df_hd_set_user(to, df_data(), tz_dlen);
     } else {
-        su = df_hd_set_user0(tz_data, tz_dlen);
+        su = df_hd_set_user0(df_data(), tz_dlen);
     }
     if su {
         return 0;
@@ -168,9 +179,9 @@ fn df_resolve(maxw: u64) -> u64 {
     }
     let dx = 0;
     if hasto {
-        dx = df_hd_dex_in(to, tz_data, tz_dlen);
+        dx = df_hd_dex_in(to, df_data(), tz_dlen);
     } else {
-        dx = df_hd_dex_in0(tz_data, tz_dlen);
+        dx = df_hd_dex_in0(df_data(), tz_dlen);
     }
     if dx == 2 {
         return TXERR_FUNDS;
