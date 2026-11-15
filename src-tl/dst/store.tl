@@ -93,7 +93,7 @@ fn pool_find(u: u64) -> u64 {
 
 fn store_clear() -> u64 {
     let i = 0;
-    while i < n_states * dst_pool * dst_pool * 4 fuel 131072 {
+    while i < n_states * dst_pool * dst_pool * 4 && i < 131072 fuel 131072 {
         store64(dst_cells + i * 8, 0);
         i = i + 1;
     }
@@ -226,8 +226,20 @@ fn w_cmp(a: u64, b: u64) -> u64 {
         if a >= 384 / DW_LIMBS {
             rt_fatal(2);
         }
+        if a >= 384 / DW_LIMBS {
+            rt_fatal(2);
+        }
+        if i >= DW_LIMBS {
+            rt_fatal(2);
+        }
         let x = dst_wide[a * DW_LIMBS + i];
         if b >= 384 / DW_LIMBS {
+            rt_fatal(2);
+        }
+        if b >= 384 / DW_LIMBS {
+            rt_fatal(2);
+        }
+        if i >= DW_LIMBS {
             rt_fatal(2);
         }
         let y = dst_wide[b * DW_LIMBS + i];
@@ -312,6 +324,12 @@ fn w_div_floor(w: u64, d: u64) -> u64 {
     let i = DW_LIMBS;
     while i > 0 fuel DW_LIMBS {
         i = i - 1;
+        if w >= 384 / DW_LIMBS {
+            rt_fatal(2);
+        }
+        if i >= DW_LIMBS {
+            rt_fatal(2);
+        }
         let x = dst_wide[w * DW_LIMBS + i];
         let qv = 0;
         let b = 64;
@@ -327,6 +345,12 @@ fn w_div_floor(w: u64, d: u64) -> u64 {
                 rem = rem - d;
                 qv = qv | 1;
             }
+        }
+        if w >= 384 / DW_LIMBS {
+            rt_fatal(2);
+        }
+        if i >= DW_LIMBS {
+            rt_fatal(2);
         }
         dst_wide[w * DW_LIMBS + i] = qv;
     }
@@ -403,12 +427,18 @@ fn w_eval(e: u64, w: u64) -> u64 {
             rt_fatal(2);
         }
         w_eval(e_a[e], w);
+        if e >= MAX_EXPRS {
+            rt_fatal(2);
+        }
         w_mul64(w, limb[e_b[e] * 4]);
     } else if k == 10 {
         if e >= MAX_EXPRS {
             rt_fatal(2);
         }
         w_eval(e_a[e], w);
+        if e >= MAX_EXPRS {
+            rt_fatal(2);
+        }
         w_div_floor(w, limb[e_b[e] * 4]);
     } else if k == 5 || k == 6 {
         let l = w_new();
@@ -449,7 +479,7 @@ fn w_eval(e: u64, w: u64) -> u64 {
 fn ds_atoms_hold(i: u64) -> u64 {
     let holds = 1;
     let k = inv_a[i];
-    while k < inv_a[i] + inv_b[i] fuel MAX_ATOMS {
+    while k < ds_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
         let l = w_new();
         let r = w_new();
         w_eval(a_y[k], l);
@@ -508,6 +538,20 @@ fn store_invariants() -> u64 {
         i = i + 1;
     }
     return NIL;
+}
+
+// inv_a[i] + inv_b[i], the end of invariant i's atoms (both at most
+// MAX_ATOMS on any parse), in a form the checks bound.
+@total fn ds_inv_end(i: u64) -> u64 {
+    if i >= MAX_INVS {
+        rt_fatal(2);
+    }
+    let a = inv_a[i];
+    let b = inv_b[i];
+    if a > MAX_ATOMS || b > MAX_ATOMS {
+        rt_fatal(2);
+    }
+    return a + b;
 }
 
 @legacy;
