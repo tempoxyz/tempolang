@@ -225,7 +225,7 @@ fn cf_chain(n: u64) -> u64 {
         store8(e + 66, 128);
         store8(e + 67, 128);
         store8(e + 68, 160);
-        if rv_list_root(tl0, tl0 + txl, 1, e + 69) != 1 {
+        if rv_list_root(tl0, txl, tl0, tl0 + txl, 1, e + 69) != 1 {
             return 0;
         }
         p = 101;

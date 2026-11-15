@@ -1880,8 +1880,7 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_gone = 0;
     if vd_me != U64_ALL {
         vd_was_player = 1;
-    let onn1881 = ep_o_nextn;
-    } else if vd_was_player == 1 && ep_set_find(ep_onextw(onn1881), onn1881, ep_o_nnext, vd_mypk) == U64_ALL {
+    } else if vd_was_player == 1 && ep_set_find(ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, vd_mypk) == U64_ALL {
         vd_gone = 1;
         vd_alone_t = now;
         vd_alone_p = vd_fin + vd_sync_ok;
