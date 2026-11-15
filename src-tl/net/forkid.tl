@@ -46,7 +46,7 @@ var fi_be: [u8; 8];
 }
 
 // CRC-32 of crc's message followed by addr[0..n] (crc 0 for a new one).
-fn fi_crc(addr: u64, n: u64, crc: u64) -> u64 {
+@span(addr, n) fn fi_crc(addr: u64, n: u64, crc: u64) -> u64 {
     fi_init();
     if n > 1099511627776 {
         // the loop's fuel ran out
@@ -157,10 +157,10 @@ fn fi_upd(crc: u64, v: u64) -> u64 {
         fi_be[k] = (v >> (56 - 8 * k)) & 255;
         k = k + 1;
     }
-    return fi_crc(bufaddr(fi_be), 8, crc);
+    return fi_crc(fi_be, 8, crc);
 }
 
-fn fi_compute(genesis: u64, gtime: u64, head: u64, htime: u64) -> u64 {
+@span(genesis, 32) fn fi_compute(genesis: u64, gtime: u64, head: u64, htime: u64) -> u64 {
     let h = fi_crc(genesis, 32, 0);
     fi_next = 0;
     let nb = fi_nb;
@@ -202,7 +202,7 @@ var fi_tm: [u64; 129];
 // fi_hs[0..=k] = the hash after each fork (fi_hs[0] the genesis'),
 // fi_fs[i] = fork i's activation (1-based), fi_tm[i] = 1 for a timestamp
 // fork; returns k.
-fn fi_all(genesis: u64, gtime: u64) -> u64 {
+@span(genesis, 32) fn fi_all(genesis: u64, gtime: u64) -> u64 {
     let h = fi_crc(genesis, 32, 0);
     fi_hs[0] = h;
     let nb = fi_nb;
@@ -251,7 +251,7 @@ fn fi_passed(i: u64, head: u64, htime: u64) -> u64 {
     return fi_fs[i] <= head;
 }
 
-fn fi_validate(genesis: u64, gtime: u64, head: u64, htime: u64, rhash: u64, rnext: u64) -> u64 {
+@span(genesis, 32) fn fi_validate(genesis: u64, gtime: u64, head: u64, htime: u64, rhash: u64, rnext: u64) -> u64 {
     let k = fi_all(genesis, gtime);
     if k > 128 {
         rt_fatal(70);
