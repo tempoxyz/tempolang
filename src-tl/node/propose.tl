@@ -1593,6 +1593,12 @@ var rcw_post: u64;                 // next position to post at
 var rcw_q: u64;                    // mempool ring position dispatched up to
 var rcw_jp: [u64; MP_N];           // entry: its job's position + 1, 0 none
 var rcw_ts: u64;                   // nanosleep's timespec
+// 1 in the forked speculative builder (pr_fx_child): it reads the jobs
+// but posts none. Its posts took ring positions the validator then posted
+// again: the workers had done the child's job at that position, so the
+// validator's job there never ran, and its done word (the child's) made
+// the slot look finished with the child's transaction's sender.
+var rcw_ro: u64;
 var vt_n_rcw_post: u64;            // jobs posted
 var vt_n_rcw_hit: u64;             // classifications that took a worker's sender
 var vt_n_rcw_full: u64;            // entries not posted: no free job
@@ -1694,7 +1700,7 @@ fn rcw_start(n: u64) -> u64 {
 
 // Posts the mempool's new entries to the workers.
 fn rcw_dispatch() -> u64 {
-    if rcw_n == 0 {
+    if rcw_n == 0 || rcw_ro == 1 {
         return 0;
     }
     let q = rcw_q;
@@ -1712,6 +1718,7 @@ fn rcw_dispatch() -> u64 {
                 vt_n_rcw_full = vt_n_rcw_full + 1;
                 break;                   // its worker is a ring behind
             }
+            store64(j + 8, 0);
             mem_copy(j + RCW_HDR, mp_raw[s], mp_len[s]);
             store64(j + 16, mp_len[s]);
             mem_copy(j + 96, mp_h + s * 32, 32);
@@ -2579,6 +2586,7 @@ fn pr_fx_reap() -> u64 {
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);               // PR_SET_PDEATHSIG, SIGKILL
     imp_px_own();                                  // TL_PAR: its own workers' mapping
+    rcw_ro = 1;                                    // the recovery ring's posts are the validator's
     let h = pr_fx;
     let st = 3;
     let pb = imp_px_blocks;
