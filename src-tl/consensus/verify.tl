@@ -662,14 +662,24 @@ fn cwv_kkeep(m: u64, n: u64) -> u64 {
     if m == 0 || n == 0 || n > CWV_KCAP {
         return 0;
     }
-    let d = bufaddr(cwv_kbuf) + CWV_KCAP * cwv_knext;
+    let k = cwv_knext;
+    // can't happen: cwv_knext is kept below CWV_KN
+    if k >= CWV_KN {
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel CWV_KCAP {
-        store8(d + i, load8(m + i));
+        let j = CWV_KCAP * k + i;
+        if j < 16384 {
+            cwv_kbuf[j] = mem_ld8(m, n, i) & 255;
+        } else {
+            rt_fatal(70);
+        }
         i = i + 1;
     }
-    cwv_klen[cwv_knext] = n;
-    cwv_knext = (cwv_knext + 1) % CWV_KN;
+    cwv_klen[k] = n;
+    cwv_knext = (k + 1) % CWV_KN;
     return 1;
 }
 
@@ -690,12 +700,16 @@ fn cwv_known(m: u64, n: u64) -> CertOk {
     let k = 0;
     while k < CWV_KN fuel CWV_KN {
         if cwv_klen[k] == n {
-            let d = bufaddr(cwv_kbuf) + CWV_KCAP * k;
             let i = 0;
-            while i < n && load8(d + i) == load8(m + i) fuel CWV_KCAP {
+            let same = 1;
+            while i < n && same == 1 fuel CWV_KCAP {
+                let j = CWV_KCAP * k + i;
+                if j >= 16384 || cwv_kbuf[j] != mem_ld8(m, n, i) {
+                    same = 0;
+                }
                 i = i + 1;
             }
-            if i == n {
+            if same == 1 {
                 return 1;
             }
         }
@@ -1072,7 +1086,7 @@ fn cwv_batch_check(identity: u64) -> u64 {
     let ok = cwv_pcheck(lt);
     if ok == 1 {
         let k = 0;
-        while k < cwv_bn fuel CWV_BMAX {
+        while k < cwv_bn && k < CWV_BMAX fuel CWV_BMAX {
             cwv_kkeep(cwv_bptr[k], cwv_blen[k]);
             k = k + 1;
         }
