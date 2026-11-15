@@ -40,30 +40,30 @@ fn pcm_init() -> u64 {
 }
 
 // The buffers pcm_init made (their only assignments); each halts on 0.
-@trusted("pcm_m is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS) fn pcm_mp() -> u64 {
+@trusted("pcm_m is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS * 8) fn pcm_mp() -> u64 {
     if pcm_m == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_m;
 }
-@trusted("pcm_b is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS) fn pcm_bp() -> u64 {
+@trusted("pcm_b is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS * 8) fn pcm_bp() -> u64 {
     if pcm_b == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_b;
 }
-@trusted("pcm_r is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS) fn pcm_rp() -> u64 {
+@trusted("pcm_r is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS * 8) fn pcm_rp() -> u64 {
     if pcm_r == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_r;
 }
-@trusted("pcm_vn is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS) fn pcm_vnp() -> u64 {
+@trusted("pcm_vn is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0") @span(return, PCM_LIMBS * 8) fn pcm_vnp() -> u64 {
     if pcm_vn == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_vn;
 }
-@trusted("pcm_p is 0 or the 8 * PCM_PL-byte block pcm_init made; halts on 0") @span(return, PCM_PL) fn pcm_pp() -> u64 {
+@trusted("pcm_p is 0 or the 8 * PCM_PL-byte block pcm_init made; halts on 0") @span(return, PCM_PL * 8) fn pcm_pp() -> u64 {
     if pcm_p == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pcm_p;
 }
 
 // Limb i of a PCM_LIMBS-limb buffer (pcm_m, pcm_b, pcm_r, pcm_vn); an
 // index past it halts.
-@span(a, PCM_LIMBS) fn pcm_ld(a: u64, i: u64) -> u64 {
+@span(a, PCM_LIMBS * 8) fn pcm_ld(a: u64, i: u64) -> u64 {
     if i >= PCM_LIMBS {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -71,7 +71,7 @@ fn pcm_init() -> u64 {
     return span_ld64(a, PCM_LIMBS, i);
 }
 
-@span(a, PCM_LIMBS) fn pcm_st(a: u64, i: u64, v: u64) -> u64 {
+@span(a, PCM_LIMBS * 8) fn pcm_st(a: u64, i: u64, v: u64) -> u64 {
     if i >= PCM_LIMBS {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -119,7 +119,7 @@ fn pcm_pst(i: u64, v: u64) -> u64 {
 
 // Big-endian bytes [s, s+n) into limbs of a; returns the limb count
 // (at least 1).
-@span(buf, len, a, PCM_LIMBS) fn pcm_load(a: u64, buf: u64, off: u64, len: u64, s: u64, n: u64) -> u64 {
+@span(buf, len, a, PCM_LIMBS * 8) fn pcm_load(a: u64, buf: u64, off: u64, len: u64, s: u64, n: u64) -> u64 {
     if n > PCM_NMAX4 {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -353,7 +353,7 @@ fn pcm_reduce(ul: u64) -> u64 {
 }
 
 // d = a * b mod m (a, b, d: n limbs; d may alias a or b).
-@span(d, PCM_LIMBS, a, PCM_LIMBS, b, PCM_LIMBS) fn pcm_mulmod(d: u64, a: u64, b: u64) -> u64 {
+@span(d, PCM_LIMBS * 8, a, PCM_LIMBS * 8, b, PCM_LIMBS * 8) fn pcm_mulmod(d: u64, a: u64, b: u64) -> u64 {
     let n = pcm_n;
     if n == 0 {
         rt_fatal(SPAN_BAD);

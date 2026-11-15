@@ -1080,7 +1080,7 @@ fn tp_pw_has(t: u64) -> u64 {
 // nonce 0 from T1). Calldata of call k is datas[k] (addr) / dlens[k] bytes.
 // Value must be zero (caller checks). Returns the regular gas.
 // datas and dlens hold ncalls words each (calldata pointer, length).
-@span(creates, ncalls, datas, ncalls, dlens, ncalls) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
+@span(creates, ncalls, datas, ncalls * 8, dlens, ncalls * 8) @pre(targets < TP_PTR_MAX && ncalls <= TP_MAXCALLS) fn tp_aa_intrinsic(sig_gas: u64, targets: u64, creates: u64, datas: u64, dlens: u64, ncalls: u64, nal: u64, nkeys: u64, nauth_gas: u64) -> u64 {
     let g = tp_add(tp_add(gp(GP_TX), sig_gas), tp_aa_access_gas(targets, creates, ncalls));
     let tokens = 0;
     let k = 0;
