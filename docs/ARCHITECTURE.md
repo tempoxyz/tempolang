@@ -32,6 +32,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| tl validators gossip each transaction once, on channel 6 only: no eth/68 announcements between tl validators, no re-gossip when the pool offers its entries again after a block, a peer's copy of a pooled or committed transaction dropped by hash before recovery, the sender in channel 6 batches for late recovery jobs (node/val_glue.tl, node/val_rpc.tl, node/rpc_pool.tl, net/dpeers.tl) | tl x4, blast.sh 45 s into every RPC, committed tx/s main vs head: 15,000 tx/s 792-2,678 (4 runs) vs 7,055, longest finalization gap 42.9 s vs 4.3 s; 5,000 tx/s 4,755 vs 4,980, p99 finalize 1,855 vs 890 ms; 10,000 tx/s 5,515 vs 3,123 (one pair); peers' duplicates 634,538-1,280,183 vs 0-10,723 (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh TL_HTTP=1, scripts/mixnet/blast.sh; box: ~/pyramid-workspace/q/bj-37.sh |
 | tl validator intake off the consensus path: channel 6 gossip in batches, peers' transactions through a bounded queue drained between network polls under a 2 ms budget with senders from the recovery workers, consensus messages first (node/val_glue.tl, drivers/sx_validator.tl) | tl x4, blast.sh 45 s into every RPC, base vs head: 5,000 tx/s landed 389-2,428 vs 4,483-4,944 tx/s, longest finalization gap 6.5-42.6 s vs 0.8-2.8 s, all 224,800 accepted; 10,000 tx/s 827-2,172 vs 3,478-8,513, gap 25-49 s vs 4.0-10.9 s; 15,000 tx/s 1,141-1,816 vs 1,865-3,346, gap 33-36 s vs 9.9-11.6 s (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh TL_HTTP=1, scripts/mixnet/blast.sh |
 | tl validator RPC intake: keep-alive and pipelined HTTP, a hash-indexed 131,072-entry pool, senders from the recovery workers (node/rpc_http.tl, node/rpc_pool.tl, node/val_rpc.tl) | blast.sh into one tl validator of 4 (gossip off): 60,000 accepted in 2.3 s, 25,800 tx/s; into all four with gossip: 20,000 of 20,000 accepted and landed; at 50 tx/s 1,600 of 1,600 vs 400 (shared 5-core Hand) | (this PR) | (next docs change) | Hand: 4-slot localnet, up.sh VALS="tl tl tl tl" TL_HTTP=1, scripts/mixnet/blast.sh; tests/node/rpc_intake |
 | Snapshot conversion reads tempo's MDBX file directly (snapconv T: own b-tree walk, preimages in forked workers, byte-identical snapshot) | 10.9-15.7 s end to end vs 70.1-112.8 s through tempo db list --json, awk and text lines; converter alone 6.2-9.2 s vs 12.9-15.9 s (35,014 accounts, 1,224,765 slots, 1,259,784 changeset rows; shared Hand, nice 15, two workers) | [#335](https://github.com/tempoxyz/tempolang/pull/335) | [ca855d2c91](https://github.com/tempoxyz/tempolang/commit/ca855d2c91) | Hand: tempo init of a generated genesis, state-lines.sh vs T into node_snapconv, two end-to-end runs and three converter runs; mainnet box job pending |
@@ -4957,9 +4958,72 @@ A box job (the same up.sh and blast.sh steps on a larger host) runs tl x4
 and tempo x1 + tl x3 at 15,000, 30,000 and 60,000 tx/s with these
 counters.
 
+Each transaction once, on one protocol. The counters showed every tl
+validator taking in each transaction several times: the box job's v0 at
+15,000 tx/s queued 2,427,580 peers' transactions, dropped 2,208,072 more
+as duplicates and 1,269,919 on a full queue, and admitted 411,841 of them
+as new. Two causes. The RPC pool handed each pending transaction to
+pl_sink_add, which gossiped it on channel 6 and also announced it over
+devp2p eth/68 to every live peer, the other tl validators among them
+(up.sh dials every slot's enode): devp2p's announcement went out before
+channel 6's 5 ms batch, so each peer fetched the body over RLPx
+(GetPooledTransactions, its AES and snappy) and then dropped channel 6's
+copy as a duplicate, or the other way round. And after every block in
+which the mempool dropped or refused anything (a full ring, strikes),
+rpool_on_block offered every pending entry to pl_sink_add again, which
+gossiped each one again. Now (node/rpc_pool.tl pl_announce, node/
+val_rpc.tl pl_sink_add, net/dpeers.tl dw_tl, node/val_glue.tl):
+- an entry is gossiped and announced once, when it first turns pending,
+  whether the mempool takes it or not; the offers after a block only refill
+  the mempool (counted as reoffer);
+- a node whose input names channel 6 peers ("G" lines) announces nothing
+  over eth/68 to a tempolang peer (its Hello's client id starts
+  "tempolang/"), nor its pool when one connects: channel 6 carries the
+  transaction between tl validators, and devp2p carries it to and from
+  tempo validators as before;
+- a peer's transaction whose hash the RPC pool holds or a committed block
+  included is not queued (known), so it costs a keccak and two table
+  lookups, not a recovery job and an admission; one that reaches admission
+  while the pool holds it (the RPC took it meanwhile) is refused by hash
+  before its sender is recovered or the transaction executed;
+- channel 6 batches are version 2: each transaction after the 20-byte
+  sender its pool recovered. The receiver still posts the transaction to its
+  recovery workers and waits for them as before; only when the job is late
+  (VG_IQ_WAIT_MS) it admits with the peer's sender instead of recovering on
+  the validator's thread (claim). That sender is the pool's alone: it never
+  reaches the builder's sender cache, and the job, linked to the mempool
+  entry, gives the builder the sender it recovered itself.
+The intake line adds " known/reoffer/claim/full/low/other" (the last three:
+peers' transactions the pool refused as full, nonce too low, or otherwise),
+and the local runs count committed transactions from the validators' own
+lines (each finalized digest's t= in its proposer's P line), since the tl
+RPC keeps only its last 256 MiB of blocks. Measured on the 4-slot localnet
+(up.sh TL_HTTP=1, blast.sh 45 s into every RPC, main and head interleaved
+on the shared 5-core Hand under one lock, with other lanes' benchmarks
+running beside them):
+
+| offered | committed tx/s main / head | longest finalization gap main / head | peers' duplicates, 4 validators, main / head | dropped on a full queue main / head | busy_max_ms main / head |
+|---|---|---|---|---|---|
+| 5,000 | 4,755 / 4,980 | 2.1 s / 1.0 s (p99 finalize latency 1,855 / 890 ms) | 672,595 / 0 | 0 / 0 | 662 / 391 |
+| 10,000 | 5,515 / 3,123 | 4.3 s / 13.5 s | 1,280,183 / 434 | 368,126 / 251,631 | 1,331 / 3,007 |
+| 15,000 | 792-2,678 (four runs: 2,323, 2,678, 792, 1,312) / 7,055 | 42.9 s / 4.3 s (the 1,312 run against head's) | 634,538 / 10,723 | 1,084,689 / 369,200 | 2,227 / 1,621 |
+
+Committed transactions are each finalized block's t= from its proposer's P
+line over the 45 s from the first block carrying one. Single runs on this
+Hand swing by 2-4x with the other lanes' load (main's four 15,000 tx/s runs
+span 792-2,678); the one 10,000 tx/s pair went to main, head's run with one
+validator stalled 3.0 s in a loop turn. Four 15,000 tx/s runs of the
+change's earlier step (no claim, a queued cap in the pool since removed)
+committed 1,965-8,229 tx/s (5,441, 8,229, 1,965, 4,259). In every head run
+the duplicates are gone (every transaction reached each peer twice before,
+once per protocol) and nothing is recovered on the validator's thread for
+a peer (self 0; a late job's transaction is admitted with the peer's sender,
+claim). The box job ~/pyramid-workspace/q/bj-37.sh runs bj-30's steps on
+main with these counters and a committed line.
+
 Transaction gossip between tempolang validators. Each transaction a tl
-validator's RPC pool turns pending (pl_sink_add, as it enters the mempool)
-is sent on commonware channel 6 to the peers its node input names ("G *"
+validator's RPC pool turns pending (pl_sink_add, once, as it first turns
+pending) is sent on commonware channel 6 to the peers its node input names ("G *"
 for every peer, "G <ed25519 key>" per peer; node/val_glue.tl
 node_gossip_tx), and one received there enters the receiver's RPC pool
 through eth_sendRawTransaction's admission (rpool_gossip_in) without being
@@ -6463,7 +6527,8 @@ mempool.
   refused (Disconnect 5), and so is a Status with another genesis,
   network or an incompatible fork id. Each transaction the RPC pool turns
   pending (pl_sink_add, not one a devp2p peer sent) is announced to every
-  live peer in the next poll's NewPooledTransactionHashes and served from
+  live peer (but tempolang peers, when channel 6 gossip carries the
+  transactions to them) in the next poll's NewPooledTransactionHashes and served from
   the mempool (else the RPC pool) for GetPooledTransactions (2 MiB a
   reply); the peers' Transactions and PooledTransactions enter the RPC
   pool through rpool_gossip_in, and their announcements are requested
