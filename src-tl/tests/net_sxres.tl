@@ -351,7 +351,7 @@ var tl_mx: u64;
 fn tl_send(m: u64, n: u64) -> u64 {
     store8(tl_mx, 0);
     sq_cpy(tl_mx + 1, m, n);
-    let k = pp_data(tl_tx, 2, tl_mx, n + 1);
+    let k = pp_data_s(tl_tx, 1048576, 2, tl_mx, n + 1);
     return nc_send(tl_c, tl_fd, tl_tx, k);
 }
 

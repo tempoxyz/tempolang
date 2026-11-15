@@ -147,7 +147,7 @@ fn main() -> u64 {
         // HELLO: announce ourselves on channel 0 (net-shim p2p starts
         // sending once it hears from us; a real validator would drop it)
         let hf = arena_alloc(64);
-        let hk = pp_data(hf, 0, bufaddr(no_hello), 5);
+        let hk = pp_data_s(hf, 64, 0, bufaddr(no_hello), 5);
         nc_send(c, fd, hf, hk);
     }
     let cap = 16777216;
@@ -221,7 +221,7 @@ fn main() -> u64 {
     }
     // tell the peer we are done (net-shim p2p stops on it)
     let fr = arena_alloc(64);
-    let k = pp_data(fr, 0, bufaddr(no_bye), 3);
+    let k = pp_data_s(fr, 64, 0, bufaddr(no_bye), 3);
     nc_send(c, fd, fr, k);
     na_eputs(bufaddr(no_sum), 32);
     na_enum(msgs);

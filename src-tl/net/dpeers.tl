@@ -998,9 +998,13 @@ fn dw_ecies_rnd() -> u64 {
     let c = rx_conn(dw_c[i]);
     let t = dp_tmpb();
     let k = rlp_put_u64_s(dp_ib, 16, 0, id);
+    if k > DP_TMP {
+        rt_fatal(70);
+        return 0;
+    }
     rx_cps(t, DP_TMP, dp_ib, 16, k);
     if rx_ld(c, RX_SNAPPY) == 1 {
-        k = dw_add(k, sn_encode(data, n, dw_add(t, k)));
+        k = dw_add(k, sn_encode_s(data, n, t + k, DP_TMP - k));
     } else {
         rx_cpd(t, DP_TMP, k, data, n);
         k = dw_add(k, n);

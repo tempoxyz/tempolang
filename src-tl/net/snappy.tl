@@ -9,7 +9,7 @@
 //       the output's start or past its end, a truncated element or a
 //       total that differs from the header is refused
 //   sn_len(src, n) -> the header's uncompressed length | U64_ALL
-//   sn_encode(src, n, dst) -> length      dst needs sn_max(n) bytes
+//   sn_encode_s(src, n, dst, m) -> length dst maps m bytes (sn_max(n) always fit; halts past m)
 //   sn_max(n) -> 32 + n + n / 6
 // The encoder is greedy over a 4-byte hash table (14 bits, positions of
 // the current call only): literals up to 2^32, copies of 4..64 bytes with a
@@ -266,17 +266,11 @@ fn sn_sub(a: u64, b: u64) -> u64 {
     return sn_byte(src, n, p) | (sn_byte(src, n, sn_add(p, 1)) << 8) | (sn_byte(src, n, sn_add(p, 2)) << 16) | (sn_byte(src, n, sn_add(p, 3)) << 24);
 }
 
-// dst maps sn_max(n) bytes: every caller sizes it so (DP_TMP and the
-// dw_ temp hold sn_max of their largest message).
-@trusted("dst maps sn_max(n) bytes, as every caller sizes it; src is checked at the callers") @span(src, n) fn sn_encode(src: u64, n: u64, dst: u64) -> u64 {
+@span(src, n, dst, m) fn sn_encode_s(src: u64, n: u64, dst: u64, m: u64) -> u64 {
     if n > SN_EMAX {
         rt_fatal(70);
         return 0;
     }
-    return sn_encode_s(src, n, dst, sn_max(n));
-}
-
-@span(src, n, dst, m) fn sn_encode_s(src: u64, n: u64, dst: u64, m: u64) -> u64 {
     let o = 0;
     let v = n;
     let k = 0;

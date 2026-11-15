@@ -404,7 +404,7 @@ fn sb_peer(port: u64, sk: u64, lpk: u64, delay: u64, limit: u64, bad: u64) -> u6
                 }
             }
             if send == 1 {
-                let k = pp_data(tx, RV_CH, q + SB_QSZ * e, sb_qlen[e]);
+                let k = pp_data_s(tx, 1048576, RV_CH, q + SB_QSZ * e, sb_qlen[e]);
                 if nc_send(c, fd, tx, k) != 0 {
                     exit(0);
                 }

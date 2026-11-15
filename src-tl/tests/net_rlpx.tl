@@ -300,7 +300,7 @@ fn tr_snappy() -> u64 {
     let src = arena_alloc(20000);
     let enc = arena_alloc(sn_max(20000));
     let dec = arena_alloc(20000);
-    tr_check(sn_encode(src, 0, enc) == 1 && load8(enc) == 0, 114);
+    tr_check(sn_encode_s(src, 0, enc, sn_max(20000)) == 1 && load8(enc) == 0, 114);
     let ok = 1;
     let kind = 0;
     while kind < 4 fuel 4 {
@@ -323,7 +323,7 @@ fn tr_snappy() -> u64 {
         }
         let n = 1;
         while n <= 20000 fuel 64 {
-            let m = sn_encode(src, n, enc);
+            let m = sn_encode_s(src, n, enc, sn_max(20000));
             if m > sn_max(n) || sn_len(enc, m) != n || sn_decode(enc, m, dec, 20000) != n || tr_eq(dec, src, n) == 0 {
                 ok = 0;
             }

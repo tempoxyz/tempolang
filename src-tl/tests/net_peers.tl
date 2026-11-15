@@ -91,10 +91,10 @@ fn tp_dial(sk: u64, lpk: u64) -> u64 {
     }
     nc_init(tp_c, 0, 0, sk);
     let b = bufaddr(tp_buf);
-    let k = ns_frame(b, tp_c + NS_PK, 32);
+    let k = ns_frame_s(b, 512, tp_c + NS_PK, 32);
     sk_write_all(tp_fd, b, k);
     ns_dial_start(tp_c, bufaddr(tp_ns), 8, lpk, b + 256);
-    k = ns_frame(b, b + 256, NS_SYN);
+    k = ns_frame_s(b, 512, b + 256, NS_SYN);
     sk_write_all(tp_fd, b, k);
     let t = 0;
     while sk_wait(tp_fd, 0) == 0 && t < 400 fuel 400 {
@@ -110,7 +110,7 @@ fn tp_dial(sk: u64, lpk: u64) -> u64 {
     if ns_dial_end(tp_c, b + 2, b + 256) != 0 {
         return 0;
     }
-    k = ns_frame(b, b + 256, NS_ACK);
+    k = ns_frame_s(b, 512, b + 256, NS_ACK);
     sk_write_all(tp_fd, b, k);
     t = 0;
     while np_accepts == n0 && t < 400 fuel 400 {
@@ -128,7 +128,7 @@ fn tp_seal(n: u64, tag: u64) -> u64 {
         store8(tp_msg + 8 + i, (i * 7 + tag) & 255);
         i = i + 1;
     }
-    let k = pp_data(tp_msg + n + 64, 3, tp_msg + 8, n);
+    let k = pp_data_s(tp_msg + n + 64, 8388608 - n - 64, 3, tp_msg + 8, n);
     return ns_seal(tp_c, tp_msg + n + 64, k, tp_rec);
 }
 

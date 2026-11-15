@@ -130,7 +130,7 @@ var dp_ib: [u8; 16];
     }
     rx_cps(t, DP_TMP, dp_ib, 16, k);
     if rx_ld(c, RX_SNAPPY) == 1 {
-        k = dp_tmp_adv(k, sn_encode(data, n, mem_at(t, DP_TMP, k)));
+        k = dp_tmp_adv(k, sn_encode_s(data, n, t + k, DP_TMP - k));
     } else {
         rx_cpd(t, DP_TMP, k, data, n);
         k = dp_tmp_adv(k, n);
