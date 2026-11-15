@@ -175,6 +175,8 @@ fn tr_init() -> u64 {
     return tr_a;
 }
 
+const TR_SEW = 24;   // SX_SE / 8: a storage entry in words
+
 @trusted("tr_s is 0 or the TR_SS * TR_MAXS-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_SW) fn tr_sm() -> u64 {
     if tr_s == 0 { rt_fatal(99); return 0; }
     return tr_s;
@@ -507,6 +509,15 @@ fn tr_log(k0: u64, rec: u64) -> u64 {
 
 // Byte off of state.tl's storage entry e (SX_SE bytes), with 32 bytes from
 // there inside it.
+@trusted("tr_ep(e, 0) is sx_ent(e), the SX_SE-byte entry e < SX_MAXS of the SX_SE * SX_MAXS-byte sx_sto; it halts otherwise") @span(return, TR_SEW) fn tr_ent(e: u64) -> u64 {
+    return tr_ep(e, 0);
+}
+
+@trusted("jr_w is 0 or the 32 * SX_JMAX-byte block sx_init made (its only assignment); halts on 0 or j >= SX_JMAX") @span(return, 4) fn tr_jw(j: u64) -> u64 {
+    if jr_w == 0 || j >= SX_JMAX { rt_fatal(99); return 0; }
+    return jr_w + 32 * j;
+}
+
 @total fn tr_ep(e: u64, off: u64) -> u64 {
     if e >= SX_MAXS { rt_fatal(99); return 0; }
     if off > TR_SE32 { rt_fatal(99); return 0; }
@@ -549,7 +560,7 @@ fn tr_state_pre() -> u64 {
             tr_asw(a, 96 / 8, jr_b[j]);
         } else if k == J_CODE {
             tr_asw(a, 112 / 8, jr_b[j]);
-            tr_asw(a, 120 / 8, span_ld64(w, 4, 0));    // the journal's 32-byte cell: the old length
+            tr_asw(a, 120 / 8, span_ld64(tr_jw(j), 4, 0));    // the journal's 32-byte cell: the old length
         } else if k == J_LIVE {
             tr_asw(a, 152 / 8, (tr_ar(a, 152 / 8) & 2) | (jr_b[j] & 1));
         }
@@ -562,10 +573,9 @@ fn tr_state_pre() -> u64 {
             tr_over = 1;
             break;
         }
-        let a = tr_ep(e, 0);
-        span_st64(tr_sm(), TR_SW, e * TR_SSW, span_ld64(a, SX_SE / 8, 0));
+        span_st64(tr_sm(), TR_SW, e * TR_SSW, span_ld64(tr_ent(e), TR_SEW, 0));
         sx_wcopy(tr_sp(e, 8), tr_ep(e, 8));
-        if span_ld64(a, SX_SE / 8, 120 / 8) == 1 {
+        if span_ld64(tr_ent(e), TR_SEW, 120 / 8) == 1 {
             sx_wcopy(tr_sp(e, 40), tr_ep(e, 160));       // masked (created over storage): the prior original
         } else {
             sx_wcopy(tr_sp(e, 40), tr_ep(e, 72));
