@@ -32,6 +32,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| RPC shared answers across read workers (node/rpc_memo.tl: call, proof and trace results in MAP_SHARED memory) | 16,510 call, proof and trace answers byte-identical with and without the shared cache (tests/node/rpc fixtures) | [#304](https://github.com/tempoxyz/tempolang/pull/304) | [fcc1b6bc2a](https://github.com/tempoxyz/tempolang/commit/fcc1b6bc2a481fca2d7cc266177cd358915cbb30) | [test](https://github.com/tempoxyz/tempolang/actions/runs/43666183742) |
 | Validator vote BLS checks batched three at a time (cwv_vb_*) | 1.6-2.1 ms a vote vs 2.4-4.7 ms one by one (shared Hand, nice 15, 600 votes a run) | [#290](https://github.com/tempoxyz/tempolang/pull/290) | [0dbba8d87d](https://github.com/tempoxyz/tempolang/commit/0dbba8d87d) | Hand: scratch cons_fuzz-linked bench, three runs |
 | Precompile mapping-slot hashes cached by preimage (hd_map, hd_map2) | 65-106 ns a cached slot vs 453-667 ns (88% hits over 1,024 holders); misses 578-811 vs 711-913 ns (shared Hand, nice 15, five interleaved runs) | [#290](https://github.com/tempoxyz/tempolang/pull/290) | [0dbba8d87d](https://github.com/tempoxyz/tempolang/commit/0dbba8d87d) | Hand: scratch hd_map bench, 200,000 calls a run |
 | Transport ChaCha20-Poly1305 on generated code (crypto/chacha_jit.tl: ChaCha20 four blocks per zmm pass, Poly1305 radix 2^64) | a 1 KiB seal 1.27-1.30 us vs 25.6-30.9 us; 256 B 0.62-0.78 vs 6.8-8.8 us; 16 KiB 14.0-15.8 vs 504-592 us (shared Hand, nice 15, three interleaved runs) | [#298](https://github.com/tempoxyz/tempolang/pull/298) | [54e847c](https://github.com/tempoxyz/tempolang/commit/54e847c) | Hand: scratch cp_seal bench, 300-20,000 seals a size |
@@ -388,7 +389,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 1.4% of src-tl function lines.
+Ratchet: checked >= 1.5% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
@@ -1605,7 +1606,8 @@ follower's input count and stored-block count as the image saw them (one
 generation); for traces that name their transaction or block (no block tag
 word), the reorg count, so they outlive generations. Only successes are kept,
 never a null trace or params naming `pending`. Each worker writes the
-partition of its slot (a slot is reused only once its worker is reaped) (a direct-mapped table and a 32 MiB ring) under a seqlock; a reader
+partition of its slot (a direct-mapped table and a 32 MiB ring; a slot is
+reused only once its worker is reaped) under a seqlock; a reader
 copies the bytes, then checks the entry and the ring unchanged, else computes
 the answer. `tests/node/rpc` asks each fixture's call, proof and trace
 requests twice with and without it and requires identical bytes (16510
