@@ -6,3 +6,4 @@ tests/fuzz_tlc.tl
 tests/fuzz_mut.tl
 tests/fuzz_sound.tl
 tests/fuzz_caps.tl
+tests/fuzz_rec.tl
