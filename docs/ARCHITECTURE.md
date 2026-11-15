@@ -2774,7 +2774,20 @@ with a junk signature, mint, burn), the stablecoin DEX (place, placeFlip,
 cancel, swaps, withdraw, createPair), the AccountKeychain and the
 FeeManager; contract creations whose init code is random SSTORE, SLOAD,
 LOG, CALL, CREATE and JUMP fragments and raw bytes; gas limits that run out
-midway for one call in five). drivers/tx_sign.tl signs it and the tl
+midway for one call in five). Block 1 deploys three storage contracts
+(read-modify-write of a slot, a log, a nested call to another contract, a
+TIP-20 or the DEX, and a revert on a flag) that later calls hit, creates
+the DEX pairs and authorizes three access keys with spending limits. The
+stream then mixes in transactions signed by those access keys (keychain V2,
+some V1, some for the wrong root or past the limit), key authorizations
+carried by a root's transaction, AccountKeychain calls on the access keys,
+DEX orders around tick 0 so swaps cross resting orders and cancels of
+recent order ids, EIP-2612 permits signed over each token's domain and
+next nonce (some by the wrong key, expired or stale) followed by the
+spender's transferFrom, and setUserToken followed by the same key's
+transactions without a fee token in the same block (tx_sign.tl's K, Z and
+Q lines sign the access-key, key-authorization and permit ones).
+drivers/tx_sign.tl signs it and the tl
 builder (drivers/node_valrpc.tl mode o, on tests/node/rpc_pool/idle's
 genesis) builds it into blocks, whose roots, bloom and gas are the
 builder's own execution. The full-state follower then imports them
@@ -2782,7 +2795,8 @@ sequentially, under TL_PAR=2/4/8 with TL_PAR_MIN=1, as a Y file under
 TL_PARX=2/4 and with TL_EVPROF=1, and the builder runs again under each
 TL_PAR: every block must be all_ok with the same blk line (less timings)
 as the sequential import. EXTRA adds follower binaries from other
-branches. A diverging seed's input is shrunk (ddmin over its transactions)
+branches and EXTRA_VR builder binaries, whose blocks must be byte-identical
+to the sequential builder's. A diverging seed's input is shrunk (ddmin over its transactions)
 into KEEP, and a TL_PAR_CANARY=1 run must diverge. The quick arm (6 seeds
 of 12 blocks of 24 transactions) runs in the node group; the heavy arm
 (TL_HEAVY=1: 48 seeds of 40 blocks of 40) in the nightly difffuzz
@@ -2792,6 +2806,9 @@ workflow.
 | --- | --- | --- | --- | --- | --- |
 | Hand, nice 15, JOBS=2, TL_PAR modes and builder | 60 | 2460 | 73717 | 0 | 8540 |
 | quick arm, all modes | 4 | 52 | 936 | 0 | 8139 |
+| nightly heavy arm (GitHub runner, before the wider generator) | 48 | 1968 | 59157 | 0 | 10605 |
+| wider generator, Hand, all modes | 30 | 930 | 24421 | 0 | 5552 |
+| wider generator, EXTRA and EXTRA_VR at TL_PAR 0 and 4: #320, the tp-parbuild trie-insert branches, ct_exec/r6, lane/r4-flatstate, lane/o2pp | 12 | 252 | 5457 | 0 | 1224 |
 
 ## Mixed devnet
 

@@ -22,7 +22,9 @@
 #     worker count (cross-block execution, a window of 16 blocks) and with
 #     TL_EVPROF=1 (the per-contract EVM profile): the same;
 #  5. each follower binary in EXTRA (space-separated paths, built from
-#     another branch, same input format) the same.
+#     another branch, same input format) the same;
+#  6. each builder binary in EXTRA_VR (node_valrpc built from another
+#     branch, or a script running one with its own env): the same blocks.
 # Env: SEEDS (count, default 6; 48 with TL_HEAVY=1), SEED0 (first seed,
 # default 1), BLOCKS (12; 40 heavy), TXS per block (24; 40 heavy), MODES
 # (TL_PAR values, default "2 4 8"), PARX (TL_PARX values, "2 4"), JOBS (seeds run at once, 2), KEEP (dir:
@@ -53,6 +55,7 @@ if [ -z "$OUT" ]; then
 fi
 EXTRA_X=
 for e in ${EXTRA:-}; do EXTRA_X="$EXTRA_X x:$e"; done
+for e in ${EXTRA_VR:-}; do EXTRA_X="$EXTRA_X y:$e"; done
 KEEP=${KEEP:-}
 [ -z "$KEEP" ] || mkdir -p "$KEEP"
 export OUT MODES PARX EXTRA_X BLOCKS TXS KEEP
@@ -72,6 +75,7 @@ diverge() {
   nb=$(( $(grep -c '^B ' "$W/b0") + 1 ))
   case $2 in
     vr*) build "$1" "${2#vr}" > "$W/bm"; : > "$W/l0"; : > "$W/lm"; cmp -s "$W/b0" "$W/bm" && return 1; return 0 ;;
+    y:*) cat "$OUT/genesis" "$1" | "${2#y:}" o 2> /dev/null | sed -n 's/^O //p' > "$W/bm"; : > "$W/l0"; : > "$W/lm"; cmp -s "$W/b0" "$W/bm" && return 1; return 0 ;;
     x*) awk '/^B [1-9]/ { exit } { print }' "$W/f0" > "$W/y"
       awk 'f && /^R / { print substr($2, 3) } /^B [1-9]/ { f = 1 }' "$W/f0" | perl -ne 'chomp; print pack("H*", $_)' > "$W/y.rlp"
       echo "Y $W/y.rlp" >> "$W/y"
@@ -133,5 +137,5 @@ case "$(cat "$OUT/canary")" in *" can@"*) echo "canary: caught";; *) echo "canar
 [ "$ns" = "$SEEDS" ] || { echo "only $ns of $SEEDS seeds finished"; fail=1; }
 [ "$nd" = 0 ] || fail=1
 el=$((t1 - t0)); [ "$el" -gt 0 ] || el=1
-echo "difffuzz: seeds=$ns blocks=$nb txs=$nt modes=seq,$(echo $MODES | tr ' ' ,),builder,parx$(echo $PARX | tr ' ' ,),evprof${EXTRA:+,extra} divergences=$nd wall_s=$el seed_blocks_per_h=$((nb * 3600 / el))"
+echo "difffuzz: seeds=$ns blocks=$nb txs=$nt modes=seq,$(echo $MODES | tr ' ' ,),builder,parx$(echo $PARX | tr ' ' ,),evprof${EXTRA:+,extra}${EXTRA_VR:+,extra_vr} divergences=$nd wall_s=$el seed_blocks_per_h=$((nb * 3600 / el))"
 exit $fail
