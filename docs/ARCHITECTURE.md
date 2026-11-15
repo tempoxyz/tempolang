@@ -1330,6 +1330,16 @@ order), each block arriving as `N <hints> <raw block>` (per tx a status byte
 and the sender; import.tl `imp_hint`), and the follower recovers only the
 txs whose hint failed. `tests/node/senders` checks equal verdicts with and
 without hints and that a flipped hint changes the block's verdict.
+A block file gets the same from the follower itself: `Y <path> <offset>
+<count> <senders> [<ahead>]` forks that many workers before the first block,
+each mapping the file and recovering the senders of blocks k mod n into a
+shared ring (at most `ahead` blocks, default 4096, past the import) that the
+import reads in order as hints, recovering itself any tx or block a worker
+could not; it prints `ysenders workers= blocks= txs= fallback= wait_ms=`.
+Mainnet 30,000,000..30,002,999 (3,000 blocks, 1,551 txs, imported stateless
+so every block stops at `u_state` after its senders) took 587-629 ms with
+senders 0 and 303-367 ms with senders 2 (`nice -n 15`, 5 cores), the same
+summary; `tests/node/snap` checks the inline counts with 2 and 3 workers.
 `scripts/node-replay/sample.sh` checks a chain ahead of such a replay: every
 STRIDE-th block and the first blocks of each fork, each imported alone with
 its prestate (`fetch.sh` PRE=1), gas, receipts and bloom compared, and its

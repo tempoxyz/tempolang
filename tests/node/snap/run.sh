@@ -43,6 +43,10 @@
 # 11. Asynchronous state roots ("D [canary]", store/trie_async.tl): a
 #     verifier forked after the load checks every block's root from the
 #     records each block wrote while the executor runs ahead.
+# 12. Senders recovered across blocks in forked workers ("Y <file> 0 0 2",
+#     and "0 0 3 5": three workers at most 5 blocks ahead): 3841..4260 all
+#     ok with the same summary counts as "Y <file> 0 0 0" and every tx's
+#     sender from a worker (ysenders ... fallback=0).
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -204,5 +208,14 @@ for c in 1 2; do
   if { mb; echo "D $c"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
   [ "$st" = 44 ] && grep -q '^async_root checked=[0-9]* bad=1 ' "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
     && ok 1 "async roots: canary $c caught (exit 44)" || ok 0 "async roots: canary $c NOT caught (exit $st)"
+done
+# 12: sender workers
+sumc() { grep '^summary' "$1" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g'; }
+{ mb; echo "Y $MF 0 0 0"; } | "$OUT/nf" > "$OUT/s0.log"
+for sw in "2" "3 5"; do
+  { mb; echo "Y $MF 0 0 $sw"; } | "$OUT/nf" > "$OUT/s1.log"
+  allok "$OUT/s0.log" 420 && [ -n "$(sumc "$OUT/s0.log")" ] && [ "$(sumc "$OUT/s0.log")" = "$(sumc "$OUT/s1.log")" ] \
+    && grep -q "^ysenders workers=${sw%% *} blocks=420 txs=486 fallback=0 " "$OUT/s1.log" && ! grep -q '^ysenders' "$OUT/s0.log" \
+    && ok 1 "sender workers ($sw): 3841..4260 the inline counts, 486 senders from workers" || ok 0 "sender workers ($sw)"
 done
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }
