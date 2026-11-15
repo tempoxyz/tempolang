@@ -421,6 +421,8 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
                 return ms;
             }
         }
+        if sel == 0xe7897444 && gas_tempo >= TEMPO_T8 { return fe_set_user_lg(caller20, a); }   // pc_felg.tl
+        if sel == 0xb60d2ddb && gas_tempo >= TEMPO_T8 { return fe_set_validator_lg(caller20, a); }   // pc_felg.tl
         if sel == 0xe7897444 { return fe_set_user(caller20, a); }
         if sel == 0xb60d2ddb { return fe_set_validator(caller20, a); }
         let slot = 1;
@@ -445,6 +447,9 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
             let ms = np_mut();
             if ms != NP_OK {
                 return ms;
+            }
+            if gas_tempo >= TEMPO_T8 {
+                return fe_distribute_lg(a0, a1);   // pc_felg.tl
             }
             return fe_distribute(a0, a1);
         }
