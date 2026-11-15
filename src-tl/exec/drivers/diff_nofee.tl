@@ -4,7 +4,7 @@ fn dp_fee_before() -> u64 {
     return 0;
 }
 
-fn dp_fee_logs() -> u64 {
+@total fn dp_fee_logs() -> u64 {
     return 0;
 }
 @legacy;

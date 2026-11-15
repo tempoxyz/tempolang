@@ -42,6 +42,8 @@ document until it has them.
 | Validator CPU per landed tx at 6,000 tx/s | tl 144 us (0.77 cores) vs tempo 162 us (0.87 cores) | [#251](https://github.com/tempoxyz/tempolang/pull/251) | [48c07fa3e7](https://github.com/tempoxyz/tempolang/commit/48c07fa3e7) | box: ramp.sh; CI [43636536842](https://github.com/tempoxyz/tempolang/actions/runs/43636536842) |
 | tl-majority soak under faults | 92 faults in 85 min, 170,997 (node, height) pairs to block 26,023 with 0 hash or root mismatches, 129,346 digests on a tempo node, no fork | [#257](https://github.com/tempoxyz/tempolang/pull/257) | [898020b9b5](https://github.com/tempoxyz/tempolang/commit/898020b9b5) | box: scripts/mixnet/soak.sh --cool, check.sh, tl-audit.sh; CI [43643657773](https://github.com/tempoxyz/tempolang/actions/runs/43643657773) |
 | Units and sealed types checked at compile time | follower 449 sites (from 211), validator 495 (from 235); 6 bug shapes (tests/units reject_*) are compile errors | [#277](https://github.com/tempoxyz/tempolang/pull/277) | [522c703](https://github.com/tempoxyz/tempolang/commit/522c703) | CI on that commit: `tlc check0`'s units line, tests/units |
+| Exec function lines checked by the compiler (scripts/meter.sh) | src-tl/exec 2,397 of 16,799 lines checked (14.3%, from 618, 3.8%), 529 `@trusted`; all src-tl 3,215 of 230,910 (1.4%) | [#292](https://github.com/tempoxyz/tempolang/pull/292) | [2dd2368](https://github.com/tempoxyz/tempolang/commit/2dd2368) | CI on that commit: core job, `scripts/meter.sh --check` |
+| Exec function lines checked, with print, rlp, json and keccak leaves | src-tl/exec 2,932 of 17,979 lines checked (16.3%, from 2,534, 14.1% on main), 593 `@trusted` (3.3%); rt.tl `put`/`put_num` and rlp/json accessors check | ct_exec/r6 | (next docs change) | CI on that commit: core job, `scripts/meter.sh --check` |
 | RPC answers byte for byte with tempo v1.18.3 | every recorded call of tests/node/rpc | [#91](https://github.com/tempoxyz/tempolang/pull/91) (gate) | [6650096ec2](https://github.com/tempoxyz/tempolang/commit/6650096ec2) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Oracle: tip20, fees, TIP-403, nonce, validator config vs Tempo's Rust precompiles | every trace op matched interpreted and native; every planted bug of tests/oracle/mutants.txt caught | (gate) | [fc88457764](https://github.com/tempoxyz/tempolang/commit/fc88457764) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
 | Self-hosted compiler | seed/tlc rebuilds itself byte for byte (fixed point); no Rust in the build | [#19](https://github.com/tempoxyz/tempolang/pull/19) | [98a2b24c3f](https://github.com/tempoxyz/tempolang/commit/98a2b24c3f) | CI on main 5806ffaa9d: [43645015712](https://github.com/tempoxyz/tempolang/actions/runs/43645015712) |
@@ -256,7 +258,7 @@ allocation), so a program without them compiles as before:
   required (bare `@trusted` is error 60).
 
 u256.tl's limb functions carry `@total`/`@bound` contracts. In src-tl/exec,
-2,517 of 17,394 (14.5%) of function lines are checked and 567 are `@trusted`:
+2,932 of 17,979 (16.3%) of function lines are checked and 593 are `@trusted`:
 gas.tl, zone_runtimes.tl, abi.tl and span.tl carry no `@legacy;` marker,
 and the other files check function by function with `@total`. The pattern
 that makes a raw-memory file check is a few tiny `@trusted` accessors whose
@@ -272,7 +274,12 @@ account tables, the journal (`jr_push`, `jr_revert`), the lazy state
 hooks in tempo.tl, the access list, logs, trace frames, word
 division/shifts/exp and the blocktest and fork helpers check; consensus
 output is unchanged (blocktest smoke, SPF fixtures and a word.tl
-differential fuzz identical). `w_divcore` stays raw and `@trusted` (its
+differential fuzz identical). rt.tl's `put` and `put_num` check (`flush`
+and `rt_retry` are the `@trusted` syscall leaves), so driver and report
+code that only prints checks too. The parsers exec calls check behind
+`@trusted` raw-byte leaves: rlp.tl's `rlp_list`/`rlp_str`/`rlp_fixed`/`rlp_u64`
+over `rlp_hdr` and `rlp_uint`, json.tl's `j_get`/`j_is`/`j_hex_len` over the
+node-table loads (`j_node` halts on a bad id), and `keccak256`. `w_divcore` stays raw and `@trusted` (its
 checked form ran 30% slower on 256-bit DIV). What still traps at run time
 is the interpreter (evm.tl, raw `cf_stk` stack access), json/rlp/keccak
 callees and the `rt_mmap`'d trace tables. `sx_sfind` and `sto_get`/`sto_set`
@@ -392,10 +399,10 @@ Ratchet: checked >= 1.4% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 3,335 | 1.4% |
-| `@trusted` | 608 | 0.3% |
-| legacy, unchecked (`@legacy;` files) | 228,126 | 98.3% |
-| total | 232,069 | |
+| checked (by default or `@total`) | 4,079 | 1.7% |
+| `@trusted` | 937 | 0.4% |
+| legacy, unchecked (`@legacy;` files) | 230,071 | 97.9% |
+| total | 235,087 | |
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
@@ -409,6 +416,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 <!-- trusted:begin -->
 | file | function | reason |
 |---|---|---|
+| `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
 | `src-tl/exec/alist.tl` | `al_init` | arena allocation of the tables, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
 | `src-tl/exec/evm.tl` | `ev_pac_get` | code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N |
@@ -479,12 +487,29 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_divcore` | raw scratch digit access: Knuth division over w_scr's DU, DV, DUN, DVN, DQ and DR cells, kept raw for speed |
 | `src-tl/exec/word.tl` | `w_load_be32` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/word.tl` | `w_store_be32` | raw limb access: its word arguments are 32-byte cells |
+| `src-tl/exec/word.tl` | `w_from_be` | raw byte loads of buf[off..off+n], n <= 32 |
+| `src-tl/lib/json.tl` | `j_node` | node-table address; halts through j_fail on an id outside the table |
+| `src-tl/lib/json.tl` | `j_kind` | raw node-table load of a node id j_node checks |
+| `src-tl/lib/json.tl` | `j_len` | raw node-table load of a node id j_node checks |
+| `src-tl/lib/json.tl` | `j_at` | raw node-table load of a node id j_node checks |
+| `src-tl/lib/json.tl` | `j_key` | raw node-table load of a node id j_node checks |
+| `src-tl/lib/json.tl` | `j_val` | raw node-table load of a node id j_node checks |
+| `src-tl/lib/json.tl` | `j_start` | raw node-table load of a node id j_node checks |
+| `src-tl/lib/json.tl` | `j_str_eq` | raw compare of a string node with buf[0..n] |
+| `src-tl/lib/json.tl` | `j_hex_digits` | raw loads of a string node's bytes, inside the input |
+| `src-tl/lib/json.tl` | `j_hex_word` | raw stores of a 32-byte word cell from at most 64 hex digits |
+| `src-tl/lib/json.tl` | `j_hex_bytes` | decodes into an arena buffer of j_hex_len bytes; raw loads of the node's digits |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_alloc8` | arena allocation at init |
 | `src-tl/lib/mem.tl` | `mem_ld64` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_st64` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
+| `src-tl/rlp.tl` | `rlp_hdr` | raw byte loads in [p, lim): each is checked against lim first |
+| `src-tl/rlp.tl` | `rlp_uint` | raw byte loads of rd_off..rd_off+rd_len, which rlp_str checked against lim |
+| `src-tl/rlp.tl` | `rlp_copy` | raw copy of n bytes between caller buffers |
+| `src-tl/rt.tl` | `rt_retry` | raw poll(2) on an 8-byte pollfd buffer this function owns |
+| `src-tl/rt.tl` | `flush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/rt.tl` | `rt_fatal` | exits the process with code: it never returns |
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
 <!-- trusted:end -->
