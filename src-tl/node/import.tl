@@ -1759,6 +1759,7 @@ var imp_st_on: u64;
 var imp_st_t: u64;
 var imp_st: [u64; 12];
 var imp_st_k: [u8; 16] = "TL_STAGES=";
+var imp_st_hx: [u8; 8] = " st_hx=";
 var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec st_end st_rroot st_sroot st_commit st_snap";
 
 fn imp_st_mark(i: u64) -> u64 {
@@ -1794,6 +1795,9 @@ fn imp_st_summary() -> u64 {
         q = e;
         i = i + 1;
     }
+    // recoveries hd_aa took from hints (handler.tl hd_hx)
+    imp_px_put(bufaddr(imp_st_hx), 7);
+    put_num(hd_hx_hit);
     return 0;
 }
 
