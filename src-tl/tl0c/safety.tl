@@ -696,6 +696,41 @@ fn sf_once_region(i: u64, b: u64, e: u64) -> u64 {
     return 0;
 }
 
+// Whether user function f returns fresh memory (never 0): its body is
+// "return A(...);" or opens with "let x = A(...);" and returns only x, x
+// never assigned again, A an allocation (arena_alloc traps rather than
+// return 0; mmap's error is a nonzero word too).
+fn sf_fresh(f: u64) -> u64 {
+    if !sf_user(f) {
+        return 0;
+    }
+    let i = sf_fi[f] - 1;
+    let t = sf_bs[i] + 1;
+    let e = sf_be[i];
+    if sf_iskw(t, S_RETURN) {
+        return tok_kind[t + 1] == TK_IDENT && sf_isp(t + 2, P_LP) && sf_alloc_at(t + 1) && sf_isp(sf_match(t + 2) + 1, P_SEMI) && sf_isp(sf_match(t + 2) + 2, P_RB) && sf_match(t + 2) + 2 == e;
+    }
+    if !(sf_iskw(t, S_LET) && tok_kind[t + 1] == TK_IDENT && sf_isp(t + 2, P_EQ) && tok_kind[t + 3] == TK_IDENT && sf_isp(t + 4, P_LP) && sf_alloc_at(t + 3)) {
+        return 0;
+    }
+    let x = tok_val[t + 1];
+    let j = sf_match(t + 4) + 2;
+    let rets = 0;
+    while j < e fuel MAX_TOK {
+        if sf_iskw(j, S_RETURN) {
+            if !(tok_kind[j + 1] == TK_IDENT && tok_val[j + 1] == x && sf_isp(j + 2, P_SEMI)) {
+                return 0;
+            }
+            rets = rets + 1;
+        }
+        if tok_kind[j] == TK_IDENT && tok_val[j] == x && sf_isp(j + 1, P_EQ) {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return rets > 0;
+}
+
 // Every assignment to an @once guard var G (a local or parameter of the
 // same name aside): inside the region of an @once function guarded on G,
 // and setting it nonzero, to 1 when some guard tests "G == 1" (73). Every
@@ -718,7 +753,7 @@ fn sf_once_assigns() -> u64 {
                         ok = ok && tok_kind[r] == TK_NUM && tok_val[r] == 1 && sf_isp(r + 1, P_SEMI);
                     } else {
                         let lit = tok_kind[r] == TK_NUM && tok_val[r] != 0 && sf_isp(r + 1, P_SEMI);
-                        let al = tok_kind[r] == TK_IDENT && sf_isp(r + 1, P_LP) && sf_alloc_at(r) && sf_isp(sf_match(r + 1) + 1, P_SEMI);
+                        let al = tok_kind[r] == TK_IDENT && sf_isp(r + 1, P_LP) && (sf_alloc_at(r) || sf_fresh(tok_val[r])) && sf_isp(sf_match(r + 1) + 1, P_SEMI);
                         ok = ok && (lit || al);
                     }
                     if ok {
