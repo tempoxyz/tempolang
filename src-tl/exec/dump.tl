@@ -850,6 +850,12 @@ fn dp_dump_state() -> u64 {
     return 0;
 }
 
+// The build's fee hook: drivers/diff_nofee.tl's (nothing) or
+// drivers/diff_fee.tl's (node handler.tl's fee payer and token, not checked).
+@trusted("the fee build's hook: drivers/diff_fee.tl's dp_fee_before, not checked yet") fn dp_fee_hook() -> u64 {
+    return dp_fee_before();
+}
+
 fn dp_run() -> u64 {
     let i = 0;
     while i < ENV_N fuel 64 {
@@ -864,7 +870,7 @@ fn dp_run() -> u64 {
     evm_unsupported = 0;
     // fee hook (drivers/diff_fee.tl: node handler.tl's fee payer and token;
     // drivers/diff_nofee.tl: nothing); non-zero = the tx is invalid
-    let r = dp_fee_before();
+    let r = dp_fee_hook();
     if r == 0 {
         r = tx_run();
     }
