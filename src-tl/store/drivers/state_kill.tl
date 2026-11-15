@@ -130,10 +130,10 @@ var sk_codeh: u64;
 var sk_mc: u64;          // model after the last committed block
 var sk_mw: u64;          // working model
 var sk_ops: u64;
-var sk_on: u64;
+@capacity(SK_OCAP, fatal) var sk_on: u64;
 var sk_cps: [u64; SK_DEPTH];
 var sk_cpm: [u64; SK_DEPTH];
-var sk_depth: u64;
+@capacity(SK_DEPTH, drop) var sk_depth: u64;
 var sk_bad: u64;
 var sk_t: u64;
 var sk_seed: u64;

@@ -660,7 +660,7 @@ fn cwv_seed(identity: u64, epoch: u64, view: u64, seed: u64) -> u64 {
 // phi(s) and phi(Q). Digits are drawn per window and point in
 // cwv_batch_check (cwv_dg, window j's at j n).
 const CWV_BMAX = 64;
-@range(64) var cwv_bn: u64;
+@capacity(CWV_BMAX, full) var cwv_bn: u64;
 var cwv_bp: [u64; 9216];
 var cwv_dg: [u8; 8192];
 @range(32) var cwv_bw: [u64; 32];
@@ -691,6 +691,7 @@ fn cwv_batch_reset() -> u64 {
     return 0;
 }
 
+@must
 fn cwv_batch_add() -> u64 {
     let bn = cwv_bn;
     if bn >= CWV_BMAX {

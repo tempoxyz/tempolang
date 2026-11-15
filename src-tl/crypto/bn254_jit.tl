@@ -119,7 +119,7 @@ var bnj_tried: u64;
 // 1: crypto/bn254_precompile.tl stays on crypto/bn254.tl (tests, no-JIT mode)
 var bnj_off: u64;
 var bnj_code: u64;
-var bnj_pos: u64;
+@capacity(BNJ_PAGE, trusted) var bnj_pos: u64;
 var bnj_mem: u64;
 var bnj_buf: u64;
 var bnj_cpu: [u8; 16];

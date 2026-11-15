@@ -30,7 +30,7 @@ var rng: u64;
 @range(2) var q_kind: [u64; QCAP];
 @range(MAXB - 1) var q_arg: [u64; QCAP];
 var q_time: [u64; QCAP];
-@range(QCAP) var q_n: u64;
+@capacity(QCAP, drop) var q_n: u64;
 var now: u64;
 var p_drop: u64;
 var p_dup: u64;

@@ -68,7 +68,7 @@ var nk: [u64; TV_NODES];
 var na: [u64; TV_NODES];
 var nb: [u64; TV_NODES];
 var nc: [u64; TV_NODES];
-var nn: u64;
+@capacity(TV_NODES, drop) var nn: u64;
 var ht: [u64; TV_HT];
 var ht_gen: [u64; TV_HT];
 var tv_gen: u64;
@@ -78,19 +78,19 @@ var ch_op: [u64; TV_CH];
 var ch_v: [u64; TV_CH * 8];
 var ch_n: [u64; TV_CH];
 var ch_t: [u64; TV_CH];
-var n_ch: u64;
+@capacity(TV_CH, drop) var n_ch: u64;
 var zc_v: [u64; TV_CH * 8];
 var zc_n: [u64; TV_CH];
 var zc_t: [u64; TV_CH];
-var n_zc: u64;
+@capacity(TV_CH, drop) var n_zc: u64;
 
 // The path's predicate decisions: predicate node, 1 false or 2 true.
 var lit_k: [u64; TV_LITS];
 var lit_v: [u64; TV_LITS];
-var n_lit: u64;
+@capacity(TV_LITS, drop) var n_lit: u64;
 // Fork decisions, for depth-first path enumeration.
 var dv: [u64; TV_DV];
-var n_dv: u64;
+@capacity(TV_DV, drop) var n_dv: u64;
 var fi: u64;
 
 // Alias case: a class per key element of the op. Elements 0..np are its
@@ -103,7 +103,7 @@ var el_kind: [u64; TV_ELS];
 var el_v: [u64; TV_ELS];
 var el_ty: [u64; TV_ELS];
 var el_part: [u64; TV_ELS];
-var n_el: u64;
+@capacity(TV_ELS, fatal) var n_el: u64;
 var tv_np: u64;
 var tv_p0: u64;
 // Cells of the case: object key per object, object per slot.
@@ -1282,7 +1282,12 @@ fn tv_key_el(k: u64) -> u64 {
 
 // The op's key elements, from its parameters and its slots' keys.
 fn tv_elements(o: u64) -> u64 {
-    n_el = tv_np;
+    let np = tv_np;
+    if np <= TV_ELS {
+        n_el = np;
+    } else {
+        exit(40);
+    }
     let i = 0;
     while i < tv_np fuel MAX_PARAMS {
         el_kind[i] = 0;

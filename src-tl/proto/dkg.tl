@@ -135,7 +135,8 @@ var dk_cov_maxrev: u64;
 var pk_a: u64;
 var pk_w: u64;
 @range(64) var pk_b: u64;
-@range(8) var pk_i: u64;
+// trusted: packed-word cursor; the packed state is sized by KW words for the DK_NMAX bound, pk_put/pk_get step it once per word
+@capacity(KW, trusted) var pk_i: u64;
 
 fn dk_pop(x: u64) -> u64 {
     return (x & 1) + ((x >> 1) & 1) + ((x >> 2) & 1) + ((x >> 3) & 1)

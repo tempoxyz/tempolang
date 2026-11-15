@@ -38,6 +38,21 @@
 //                     hint-less mmap, trapping past its end), so
 //                     @range(140737488355328) holds an arena pointer
 //     @effect(name) @grant(name)  effect capabilities (90), in effects.tl
+//     @roots          a dispatcher (an RPC method switch, a block pipeline
+//                     driver): every function it calls directly is a root,
+//                     and a root must carry @bound(N) or be @roots itself
+//                     (a nested dispatcher), else 78 at the root's line. The
+//                     roots come from the call graph, not from annotations on
+//                     them, so a handler or stage added to the dispatcher
+//                     needs a bound or the build stops. @roots(report) lists
+//                     its missing bounds in tlc check0 (78) without stopping
+//                     build0, for a dispatcher whose roots are not all
+//                     bounded yet; a root's @bound is checked either way.
+//                     Bounds are meant to be written in a program's real
+//                     limits (@bound(K * MAX_TXS), MAX_TXS the most
+//                     transactions a block can hold, every loop on the path
+//                     fuelled by such a const), so a nested loop over the
+//                     same dimension costs MAX_TXS^2 and is 62.
 //
 // An attribute that is not one of these, repeated, after priv or not before
 // a fn is 60 (one inside a body is pass 2's syntax error 12).
@@ -105,7 +120,14 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 96] = "init run bound total must consensus rec range pre trusted legacy effect grant span once ";
+var sf_words: [u8; 128] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once ";
+// @roots per function symbol (1, or 2 for @roots(report)), the pending one,
+// and per function the strictest dispatcher that calls it (1 strict, 2
+// report, 0 none: not a root).
+var sf_root: [u8; SYM_CAP];
+var sf_proot: u64;
+var sf_rmk: [u8; SF_FN];
+var sf_rtxt: [u8; 96] = " @roots\0 @roots(report)\0 root\0roots dispatchers \0 roots \0 bound \0 nested \0 unbound \0 finite \0";
 // @rec(N) per function, @pre's "(" token + 1, @range(N) + 1 per var, and
 // the pending ones while pass 1 reads them.
 var sf_rbnd: [u64; SYM_CAP];
@@ -148,7 +170,7 @@ var sf_osp: [u64; SF_FN];
 var sf_ovis: [u64; SF_FN];
 var sf_oq: [u64; SF_FN];
 var sf_oep: u64;
-var sf_ne: u64;
+@capacity(SF_MAXE, fatal) var sf_ne: u64;
 var sf_dal: [u64; SF_FN];
 var sf_st: [u8; SF_FN];
 var sf_stk: [u64; SF_FN];
@@ -200,7 +222,7 @@ var sf_prng: u64;
 var sf_asl: [u64; SF_ARGS];
 var sf_ash: [u64; SF_ARGS];
 var sf_ass: [u64; SF_ARGS];
-var sf_asp: u64;
+@capacity(SF_ARGS, fatal) var sf_asp: u64;
 
 // Facts per symbol: whether it is a local, its interval, a version bumped
 // on every assignment (relations name the versions they hold for), and a
@@ -215,15 +237,15 @@ var sf_lgs: [u64; SF_LOG];
 var sf_lgl: [u8; SF_LOG];
 var sf_lglo: [u64; SF_LOG];
 var sf_lghi: [u64; SF_LOG];
-var sf_nlg: u64;
+@capacity(SF_LOG, fatal) var sf_nlg: u64;
 var sf_rla: [u64; SF_REL];
 var sf_rlb: [u64; SF_REL];
 var sf_rlva: [u64; SF_REL];
 var sf_rlvb: [u64; SF_REL];
 var sf_rls: [u64; SF_REL];
-var sf_nrl: u64;
+@capacity(SF_REL, drop) var sf_nrl: u64;
 var sf_pms: [u64; SF_PM];
-var sf_npm: u64;
+@capacity(SF_PM, drop) var sf_npm: u64;
 
 // An expression's lazy result (as gen.tl's): SFK_VAL with [sf_rlo, sf_rhi],
 // SFK_NAME sf_rsym, SFK_PLACE of type sf_rty.
@@ -236,7 +258,8 @@ var sf_rty: u64;
 var sf_rep: u64;
 var sf_vc: [u64; SF_VIO];
 var sf_vl: [u64; SF_VIO];
-var sf_nv: u64;
+// trusted: counts every violation; only the first SF_VIO are kept.
+@capacity(SF_VIO, trusted) var sf_nv: u64;
 
 // ---- pass 1: attributes ----
 
@@ -256,7 +279,7 @@ fn sf_word_of(s: u64) -> u64 {
     let i = 0;
     let w = 1;
     let ws = 0;
-    while i < 96 fuel 96 {
+    while i < 128 fuel 128 {
         let c = sf_words[i];
         if c == 0 {
             return 0;
@@ -287,6 +310,8 @@ fn sf_attrs() -> u64 {
     sf_ppre = 0;
     ef_pc = 0;
     ef_pg = 0;
+    sf_proot = 0;
+    cy_pn = 0;
     let any = 0;
     let seen = 0;
     if priv_sym != 0 && tok_kind[tp] == TK_IDENT && tok_val[tp] == priv_sym - 1 && sf_isp(tp + 1, P_AT) {
@@ -336,6 +361,21 @@ fn sf_attrs() -> u64 {
                 }
                 sf_pr = v + 1;
             }
+        } else if w == 14 {
+            cy_attr();
+        } else if w == 15 {
+            sf_proot = 1;
+            if eat_p(P_LP) {
+                if tok_kind[tp] != TK_IDENT || sf_word_of(tok_val[tp]) != 16 {
+                    t0_fail(60);
+                }
+                tp = tp + 1;
+                want_p(P_RP);
+                sf_proot = 2;
+            }
+        } else if w == 16 {
+            tp = tp - 1;
+            t0_fail(60);
         } else if w == 9 {
             if tk_is_p(P_LP) == 0 {
                 t0_fail(60);
@@ -357,16 +397,16 @@ fn sf_attrs() -> u64 {
             sf_pa = sf_pa | SF_A_TRUSTED;
         } else if w == 11 {
             sf_plg = 1;
-        } else if w == 14 {
+        } else if w == 17 {
             // @span(p, n, ...): tl0c/region.tl.
             if tk_is_p(P_LP) == 0 {
                 t0_fail(60);
             }
             rg_pspan = tp + 1;
             tp = sf_match(tp) + 1;
-        } else if w == 15 {
+        } else if w == 18 {
             sf_pon = 1;
-        } else {
+        } else if w == 12 || w == 13 {
             ef_attr(w - 12);
         }
     }
@@ -383,9 +423,12 @@ fn sf_attrs() -> u64 {
         }
         // @range alone before a var; the others before a fn.
         let want = S_FN;
-        if sf_pr != 0 {
+        if sf_pr != 0 || cy_pn != 0 {
+            if sf_pr != 0 && cy_pn != 0 {
+                t0_fail(60);
+            }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || sf_proot != 0 {
                 tp = j;
                 t0_fail(60);
             }
@@ -402,6 +445,7 @@ fn sf_attrs() -> u64 {
 fn sf_attr_var(name: u64) -> u64 {
     sf_vrng[name] = sf_pr;
     sf_pr = 0;
+    cy_attr_var(name);
     return 0;
 }
 
@@ -418,6 +462,8 @@ fn sf_attr_fn(name: u64) -> u64 {
     sf_pon = 0;
     sf_ptr = 0;
     ef_attr_fn(name);
+    sf_root[name] = sf_proot;
+    sf_proot = 0;
     sf_pa = 0;
     sf_pb = 0;
     sf_prr = 0;
@@ -1042,7 +1088,7 @@ var sf_tgb: [u8; MAX_TOK];
 var sf_gbv: [u64; SF_GB];
 var sf_gbs: [u64; SF_GB];
 var sf_gbe: [u64; SF_GB];
-var sf_ngb: u64;
+@capacity(SF_GB, drop) var sf_ngb: u64;
 var sf_gvar: [u8; SYM_CAP];
 
 // Whether block [b, m] calls an allocation or a user function that
@@ -1375,7 +1421,7 @@ fn sf_havoc(s: u64, e: u64) -> u64 {
         if tok_kind[t] == TK_IDENT && t > 0 {
             let x = tok_val[t];
             if sf_loc[x] != 0 && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
-                sf_assign(x, 0, T0_U64_MAX);
+                sf_assign(x, 0, cy_hi(x));
             }
         }
         t = t + 1;
@@ -1501,6 +1547,13 @@ fn sf_cmp_fact(a: u64, op0: u64, b: u64, pos: u64) -> u64 {
     let bl = sf_term(b);
     let blo = sf_rlo;
     let bhi = sf_rhi;
+    // A @capacity counter a later call in the condition may store.
+    if al && cy_stale(tok_val[a]) {
+        al = 0;
+    }
+    if bl && cy_stale(tok_val[b]) {
+        bl = 0;
+    }
     if al {
         sf_constrain(tok_val[a], op, blo, bhi);
     }
@@ -1539,7 +1592,7 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
         return 0;
     }
     if e - s == 1 {
-        if tok_kind[s] == TK_IDENT && sf_loc[tok_val[s]] != 0 {
+        if tok_kind[s] == TK_IDENT && sf_loc[tok_val[s]] != 0 && !cy_stale(tok_val[s]) {
             let x = tok_val[s];
             if pos {
                 sf_constrain(x, P_NE, 0, 0);
@@ -1582,6 +1635,11 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     if pos == 0 {
         sep = P_OROR;
     }
+    // The outermost condition bounds the calls that can stale a fact.
+    let own = cy_cle == 0;
+    if own {
+        cy_cle = e;
+    }
     d = 0;
     t = s;
     let a = s;
@@ -1591,12 +1649,17 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
         } else if sf_isp(t, P_RP) {
             d = d - 1;
         } else if d == 0 && sf_isp(t, sep) {
+            cy_clb = a;
             sf_atom(a, t, pos);
             a = t + 1;
         }
         t = t + 1;
     }
+    cy_clb = a;
     sf_atom(a, e, pos);
+    if own {
+        cy_cle = 0;
+    }
     return 0;
 }
 
@@ -1996,6 +2059,7 @@ fn sf_call(n: u64) -> u64 {
             sf_pre_site(j, base, na, line);
         }
         rg_call(j, base, na, line);
+        cy_after(j);
         sf_asp = base;
         sf_top();
         rg_result(j);
@@ -2029,6 +2093,9 @@ fn sf_call(n: u64) -> u64 {
     } else if (n == S_LOAD64 || n == S_STORE64) && rg_raw(base, 8) {
         // Inside a region (tl0c/region.tl).
     } else if n == S_LOAD64 || n == S_STORE64 || n == S_CALL2 || n == S_SYSCALL6 || n == S_EXIT {
+        if n == S_CALL2 {
+            cy_reset();
+        }
         sf_raw(line);
     } else if n == S_READ || n == S_WRITE || n == S_ARGV || n == S_MPROTECT || n == S_ARENA || n == S_MMAP || n == S_ARENA_RESERVE {
         sf_site(0, line);
@@ -2287,12 +2354,14 @@ fn sf_stmt() -> u64 {
     sf_lastx = 0;
     if tok_kind[tp] == TK_IDENT && sf_isp(tp + 1, P_EQ) && sf_loc[tok_val[tp]] != 0 {
         let x = tok_val[tp];
+        let xt = tp;
         tp = tp + 2;
         let must = sf_must_at(tp);
         sf_val(sf_expr(1));
         want_p(P_SEMI);
         sf_unpend(x);
         sf_assign(x, sf_rlo, sf_rhi);
+        cy_store(x, xt, sf_rhi, line);
         if must {
             sf_pend(x, line);
         }
@@ -2326,6 +2395,8 @@ fn sf_stmt() -> u64 {
     sf_val(k);
     sf_must_drop(s0, tp, line);
     want_p(P_SEMI);
+    // A call to exit or to a function that never returns leaves too.
+    sf_lastx = cy_dies_at(s0);
     return sf_sadd(sf_unit, sf_ecost);
 }
 
@@ -2358,6 +2429,16 @@ fn sf_if() -> u64 {
     sf_assume(cs, ce, 1);
     let ct = sf_block();
     let tx = sf_lastx;
+    // A @capacity counter the then-block stores keeps the join of the
+    // branches' intervals rather than [0, N] (an evicting ring insert).
+    let jx = cy_first(ce, tp);
+    cy_jlo = T0_U64_MAX;
+    cy_jhi = 0;
+    if tx == 0 {
+        cy_join(jx);
+    }
+    let jlo = cy_jlo;
+    let jhi = cy_jhi;
     sf_undo(m);
     sf_nrl = rm;
     let ce2 = 0;
@@ -2367,15 +2448,35 @@ fn sf_if() -> u64 {
         sf_assume(cs, ce, 0);
         if eat_kw(S_IF) {
             ce2 = sf_if();
+            jx = 0;
         } else {
             ce2 = sf_block();
+            cy_jlo = jlo;
+            cy_jhi = jhi;
+            if sf_lastx == 0 {
+                cy_join(jx);
+            }
+            jlo = cy_jlo;
+            jhi = cy_jhi;
         }
+        sf_undo(m);
+        sf_nrl = rm;
+    } else if jx != 0 {
+        sf_assume(cs, ce, 0);
+        cy_jlo = jlo;
+        cy_jhi = jhi;
+        cy_join(jx);
+        jlo = cy_jlo;
+        jhi = cy_jhi;
         sf_undo(m);
         sf_nrl = rm;
     }
     sf_havoc(st, tp);
     if tx && has_else == 0 {
         sf_assume(cs, ce, 0);
+    }
+    if jx != 0 && jlo <= jhi && sf_loc[jx - 1] != 0 {
+        sf_set(jx - 1, 1, jlo, jhi);
     }
     return sf_sadd(c, sf_max(ct, ce2));
 }
@@ -2546,6 +2647,7 @@ fn sf_walk(i: u64) -> u64 {
         }
         sf_assume(ps, pe, 1);
     }
+    cy_reset();
     if (sf_attr[s] & SF_A_REC) != 0 && sf_p0 == SF_NONE {
         sf_viol(69, line);
     }
@@ -2762,6 +2864,8 @@ fn sf_check() -> u64 {
     sf_default_checks();
     sf_graph();
     rg_scan_addr();
+    ef_check();
+    cy_check();
     sf_once_reach();
     sf_once_assigns();
     sf_dfs();
@@ -2806,6 +2910,100 @@ fn sf_check() -> u64 {
         i = i + 1;
     }
     sf_passes();
+    return 0;
+}
+
+// ---- roots: what @roots dispatchers call needs a bound ----
+
+// Counts for check0's roots line: dispatchers, roots, roots with @bound,
+// roots that are dispatchers, roots with neither (78), and of those the
+// ones whose cost is finite (a bound could be written today).
+var sf_nrd: u64;
+var sf_nrt: u64;
+var sf_nrb: u64;
+var sf_nrn: u64;
+var sf_nru: u64;
+var sf_nrf: u64;
+
+// Marks every function a @roots dispatcher calls directly (sf_rmk: the
+// strictest such dispatcher's mode), then 78 for each root that has neither
+// @bound nor @roots: always in check0, in build0 when a strict dispatcher
+// calls it.
+fn sf_roots() -> u64 {
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        let m = sf_root[fl_sym[i]];
+        if m != 0 {
+            sf_nrd = sf_nrd + 1;
+            let e = sf_ef[i];
+            while e < sf_ef[i] + sf_en[i] fuel SF_MAXE {
+                let y = sf_edge[e];
+                if sf_rmk[y] == 0 || m < sf_rmk[y] {
+                    sf_rmk[y] = m;
+                }
+                e = e + 1;
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_fl fuel SF_FN {
+        let s = fl_sym[i];
+        if sf_rmk[i] != 0 {
+            sf_nrt = sf_nrt + 1;
+            if (sf_attr[s] & SF_A_BOUND) != 0 {
+                sf_nrb = sf_nrb + 1;
+            } else if sf_root[s] != 0 {
+                sf_nrn = sf_nrn + 1;
+            } else {
+                sf_nru = sf_nru + 1;
+                if sf_cost[i] < SF_INF {
+                    sf_nrf = sf_nrf + 1;
+                }
+                if sf_rmk[i] == 1 || sf_rep {
+                    sf_viol(78, tok_line[fl_tok[i]]);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sf_rputw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 96 fuel 96 {
+        if sf_rtxt[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 96 && sf_rtxt[i] != 0 fuel 96 {
+        put(sf_rtxt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// check0's line after the summary, when the program has a dispatcher.
+fn sf_roots_report() -> u64 {
+    if sf_nrd == 0 {
+        return 0;
+    }
+    sf_rputw(3);
+    put_num(sf_nrd);
+    sf_rputw(4);
+    put_num(sf_nrt);
+    sf_rputw(5);
+    put_num(sf_nrb);
+    sf_rputw(6);
+    put_num(sf_nrn);
+    sf_rputw(7);
+    put_num(sf_nru);
+    sf_rputw(8);
+    put_num(sf_nrf);
+    sf_putw(24);
     return 0;
 }
 
@@ -3040,6 +3238,12 @@ fn sf_report() -> u64 {
         if (a & SF_A_TRUSTED) != 0 {
             sf_putw(31);
         }
+        if sf_root[s] != 0 {
+            sf_rputw(sf_root[s] - 1);
+        }
+        if sf_rmk[i] != 0 {
+            sf_rputw(2);
+        }
         sf_putw(24);
         tr = tr + sf_ntr[i];
         un = un + sf_nun[i];
@@ -3068,6 +3272,8 @@ fn sf_report() -> u64 {
     sf_putn(23, sf_nv);
     sf_putw(24);
     ef_report();
+    sf_roots_report();
+    cy_report();
     flush();
     return 0;
 }

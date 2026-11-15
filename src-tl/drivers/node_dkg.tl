@@ -33,7 +33,7 @@ const ND_MAXS = 8192;
 var nd_arg: [u8; 64];
 var nd_need: u64;
 var nd_st: u64;          // stored slots: 32-byte slot, 32-byte value
-var nd_ns: u64;
+@capacity(ND_MAXS, fatal) var nd_ns: u64;
 var nd_extra: u64;
 var nd_xl: u64;
 var nd_tmp: u64;

@@ -489,7 +489,7 @@ const MM_FL_CAP = 33554432;      // nodes per flush (mmap, touched as used)
 const MM_FL_H = 256;             // heights (a 64-nibble key has at most 65 levels)
 const MM_FL_SCR = 67108864;      // encodings of one batch
 const MM_FL_ROOTS = 1048576;
-var mm_fl_n: u64;                // nodes collected
+@capacity(MM_FL_CAP, drop) var mm_fl_n: u64;                // nodes collected
 var mm_fl_node: u64;             // 8 per node, collection order
 var mm_fl_ht: u64;               // 1 per node: its height
 var mm_fl_sorted: u64;           // 8 per node, by height
@@ -498,9 +498,9 @@ var mm_fl_over: u64;             // collection overflowed MM_FL_CAP
 var mm_fl_maxh: u64;
 var mm_fl_scr: u64;
 var mm_fl_roots: u64;            // 8 per added root
-var mm_fl_nr: u64;
+@capacity(MM_FL_ROOTS, drop) var mm_fl_nr: u64;
 var mm_fl_sp: u64;               // next free byte of mm_fl_scr
-var mm_hb_n: u64;                // queued hashes: src, len, dst
+@capacity(MM_HB_CAP, fatal) var mm_hb_n: u64;                // queued hashes: src, len, dst
 var mm_hb_src: u64;
 var mm_hb_len: u64;
 var mm_hb_dst: u64;
@@ -626,6 +626,9 @@ fn mm_fl_queue(n: u64) -> u64 {
     } else {
         store8(n + 8 * MM_REF, 0xa0);
         mm_set(n, MM_RL, 33);
+        if mm_hb_n == MM_HB_CAP {
+            exit(89);
+        }
         store64(mm_hb_src + 8 * mm_hb_n, sp);
         store64(mm_hb_len + 8 * mm_hb_n, el);
         store64(mm_hb_dst + 8 * mm_hb_n, n + 8 * MM_REF + 1);

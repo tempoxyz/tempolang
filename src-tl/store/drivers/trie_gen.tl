@@ -48,7 +48,7 @@ const TG_MAXK = 160;
 const TG_KW = 48;
 var tg_keys: u64;
 var tg_klen: u64;
-var tg_nk: u64;
+@capacity(TG_MAXK, drop) var tg_nk: u64;
 var tg_buf: u64;
 
 // A byte from a small alphabet (so nibbles collide) or any byte.
@@ -160,7 +160,9 @@ fn tg_kv_ops(kind: u64) -> u64 {
                 continue;
             }
             ki = tg_nk;
-            tg_nk = tg_nk + 1;
+            if tg_nk < TG_MAXK {
+                tg_nk = tg_nk + 1;
+            }
         } else {
             ki = tg_below(tg_nk);
         }
@@ -207,7 +209,7 @@ fn tg_state() -> u64 {
     while i < na fuel 64 {
         // a repeated address now and then: the later listing wins
         let ka = tg_keys + TG_KW * tg_nk;
-        if tg_nk > 0 && tg_below(8) == 0 {
+        if tg_nk > 0 && (tg_nk == TG_MAXK || tg_below(8) == 0) {
             ka = tg_keys + TG_KW * tg_below(tg_nk);
         } else {
             let j = 0;
@@ -215,7 +217,9 @@ fn tg_state() -> u64 {
                 store8(ka + j, tg_byte());
                 j = j + 1;
             }
-            tg_nk = tg_nk + 1;
+            if tg_nk < TG_MAXK {
+                tg_nk = tg_nk + 1;
+            }
         }
         mv_put('A'); mv_put(' ');
         mv_hexout(ka, 20);

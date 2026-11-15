@@ -287,7 +287,7 @@ fn vt_ctx_ok() -> u64 {
 
 // Imports slot s's block on the current parent record and state (applied,
 // not committed). 0 when every check and root matches.
-fn vt_apply(s: u64, check_ctx: u64) -> u64 {
+@roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
     let e = vt_decode(vt_raw[s], vt_len[s]);
     if e == U_CAP {
         return U_CAP;

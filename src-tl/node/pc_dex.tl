@@ -1317,11 +1317,11 @@ fn dx_owrite_spending(o: u64, book_id: u64) -> u64 {
 // follows an order delete or unlink (cold reads, 2100+ gas each) under a
 // 30M per-tx cap, so a swap makes fewer than DX_CD_CAP adds.
 const DX_CD_CAP = 65536;
-var dx_cd_n: u64;
+@capacity(DX_CD_CAP, full) var dx_cd_n: u64;
 var dx_cd: u64;           // DX_CD_CAP entries of 40 bytes: maker (32), slots
 var dx_cd_ix: u64;        // 2 * DX_CD_CAP indices (merge sort)
 
-fn dx_cd_add(maker20: u64, slots: u64) -> u64 {
+@must fn dx_cd_add(maker20: u64, slots: u64) -> u64 {
     if slots == 0 {
         return NP_OK;
     }

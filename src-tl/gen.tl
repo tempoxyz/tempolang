@@ -54,7 +54,7 @@ var g_req_k: [u64; MAX_STMTS];
 
 // The current op's slots.
 var g_slot: [u64; G_SLOT_CAP];
-var g_n_slots: u64;
+@capacity(G_SLOT_CAP, fatal) var g_n_slots: u64;
 
 // Every compiled op's offset, length and slots.
 var g_op_off: [u64; MAX_OPS];

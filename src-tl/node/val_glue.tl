@@ -116,7 +116,7 @@ var vg_last_stat: u64;
 const VG_GMAX = 16;
 var vg_g_all: u64;           // "G *": gossip to every peer
 var vg_g_keys: u64;          // VG_GMAX x 32: the "G <key>" peers
-var vg_g_n: u64;
+@capacity(VG_GMAX, drop) var vg_g_n: u64;
 var vg_n_gout: u64;          // transactions gossiped (messages queued)
 var vg_n_gin: u64;           // gossiped to us
 var vg_n_gnew: u64;          // of those, admitted to the pool
