@@ -4636,8 +4636,25 @@ state-gas reservoir.
   ok_roots_unbounded (an unbounded root counted as finite on the roots
   line) and reject_range_fn_attr (`@range` beside a function attribute);
   the other 5 are equivalent (unread return values, an error's token).
+  A fifth pass took one mutant per new line of safety.tl, own.tl and
+  pure.tl (the @must loop reads, slot regions and pure results: 137
+  mutants): 96 failed the build or the suite and 41 survived. Nine tests
+  kill the 20 that change a result: reject_must_loop / ok_must_loop (a
+  loop that names other locals reads no pending result; one read past
+  its assignment in the next iteration is read), reject_slots_more /
+  ok_slots_more (R + a const past R, a literal passed on by a slot
+  function, a shadowed local, a let chain past the followed depth; a
+  let before a nested block, R + any expression, plain arguments beside
+  slot ones, a call with commas, R + K / 2), reject_slots_attr and
+  reject_slots_fnattr (a @slots array that is no global),
+  reject_pure_intrinsic (dropped wsub and wadd) and reject_pure_param (a
+  function that assigns only its parameter is pure). Of the rest, 19 are
+  equivalent (unread returns, a dead counter, scans with one result) and
+  2 are open: one needs a 65th parameter, and one shows that a pending
+  @must result reassigned inside an if branch is accepted though that
+  path drops it.
   Main and the open seed-train branches (own-ab, onelang-cap, enum-fork,
-  enum-types on main) each ran 2,000 programs of sound FEAT 0, 1, 2 and
+  enum-types, spans if-join) each ran 2,000 programs of sound FEAT 0, 1, 2 and
   6 and caps FEAT 0 and 1: no unsound case, no over-strict one. CI runs
   300 fuzz programs per push, the heavy list 10,000.
   `fuzz_tlc sound ... FEAT` covers the newer facts: bit 0 puts `@span(z0, K)`
