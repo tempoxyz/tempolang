@@ -214,6 +214,10 @@ fn st_fmap(n: u64) -> u64 {
     st_srt = mmap(8 * st_cfg_slots + 8);
     st_srt2 = mmap(8 * st_cfg_slots + 8);
     st_scnt = mmap(8 * 65536);
+    // state_hint_pf's stub: 0f 18 0f, 0f 18 4f 40, c3
+    st_pf_code = mmap(4096);
+    store64(st_pf_code, 0xc3404f180f0f180f);
+    mprotect(st_pf_code, 4096, 5);
     st_keccak256(st_tmp, 0, st_kempty);
     st_atrie = 0;
     st_root_ok = 0;
@@ -374,6 +378,95 @@ fn st_mem_set(a: u64) -> u64 {
     st_mem_k1 = load64(st_tmp + 8);
     st_mem_k2 = load64(st_tmp + 16);
     st_mem_a = a;
+    return 0;
+}
+
+// ---- record hints (node/handler.tl px_hints) -----------------------------
+// A parallel worker notes, in its record of each account or slot read, the
+// address of the record its own tables gave for the key (state_hint_find).
+// Workers are forks of the committer, so a record that existed at the fork
+// sits at the same address in both; the committer offers that address
+// (state_hint_set) to its next state_account or state_sload, which takes it
+// when it is a record of its own slab holding that very key, without the
+// table probes. Records are never freed or moved (st_reset clears the
+// counts, so its old records fall outside the slab's range), and a key has
+// one record, so a record holding the key is the one the probe would find;
+// any other address (a record made after the fork, at an address where the
+// committer keeps another key) is refused and the probe runs as before.
+var st_want: u64;     // the record offered to the next read (0: none)
+var st_hint_n: u64;   // offers taken
+var st_pf_code: u64;  // prefetcht0 [rdi], [rdi + 64]; ret (state_hint_pf)
+
+// 1 when a is an account record of the slab whose key is addr20.
+fn st_hint_acct(a: u64, addr20: u64) -> u64 {
+    if a < st_aslab || a >= st_aslab + ST_A_SIZE * st_an {
+        return 0;
+    }
+    if (a - st_aslab) % ST_A_SIZE != 0 {
+        return 0;
+    }
+    if load64(a) != load64(addr20) || load64(a + 8) != load64(addr20 + 8) || load64(a + 16) != (load64(addr20 + 12) >> 32) {
+        return 0;
+    }
+    return 1;
+}
+
+// 1 when s is a slot record of the slab whose key is (addr20's account, slot32).
+fn st_hint_slot(s: u64, addr20: u64, slot32: u64) -> u64 {
+    if s < st_sslab || s >= st_sslab + ST_S_SIZE * st_sn {
+        return 0;
+    }
+    if (s - st_sslab) % ST_S_SIZE != 0 {
+        return 0;
+    }
+    if load64(s + 8) != load64(slot32) || load64(s + 16) != load64(slot32 + 8) || load64(s + 24) != load64(slot32 + 16) || load64(s + 32) != load64(slot32 + 24) {
+        return 0;
+    }
+    return st_hint_acct(load64(s), addr20);
+}
+
+// The last account looked up is a (st_aget's cache), its key at a.
+fn st_mem_rec(a: u64) -> u64 {
+    st_mem_k0 = load64(a);
+    st_mem_k1 = load64(a + 8);
+    st_mem_k2 = load64(a + 16);
+    st_mem_a = a;
+    return 0;
+}
+
+// The record of addr20's account (slot32 0) or of its slot slot32; 0 when
+// there is none.
+fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
+    if st_ready == 0 {
+        return 0;
+    }
+    let a = st_aget(addr20);
+    if a == 0 || slot32 == 0 {
+        return a;
+    }
+    return st_sget(a, slot32);
+}
+
+// Offers record h to the next state_account / state_sload.
+fn state_hint_set(h: u64) -> u64 {
+    st_want = h;
+    return 0;
+}
+
+// The offers taken so far.
+fn state_hint_hits() -> u64 {
+    return st_hint_n;
+}
+
+// Brings record h's first two cache lines in (prefetcht0, which never
+// faults and writes nothing), when it lies in the account or slot slab.
+fn state_hint_pf(h: u64) -> u64 {
+    if st_ready == 0 || h == 0 || st_pf_code == 0 {
+        return 0;
+    }
+    if (h >= st_sslab && h < st_sslab + ST_S_SIZE * st_sn) || (h >= st_aslab && h < st_aslab + ST_A_SIZE * st_an) {
+        call2(st_pf_code, h, 0);
+    }
     return 0;
 }
 
@@ -735,7 +828,15 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
-    let a = st_aget(addr20);
+    let a = 0;
+    if st_want != 0 && st_hint_acct(st_want, addr20) == 1 {
+        a = st_want;
+        st_mem_rec(a);
+        st_hint_n = st_hint_n + 1;
+    } else {
+        a = st_aget(addr20);
+    }
+    st_want = 0;
     if a == 0 || load64(a + ST_A_EXISTS) == 0 {
         if_nonce = 0;
         st_zero32(bal32);
@@ -772,12 +873,21 @@ fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
-    let a = st_aget(addr20);
-    if a == 0 {
-        st_zero32(out32);
-        return IF_OK;
+    let s = 0;
+    if st_want != 0 && st_hint_slot(st_want, addr20, slot32) == 1 {
+        s = st_want;
+        st_mem_rec(load64(s));
+        st_hint_n = st_hint_n + 1;
+        st_want = 0;
+    } else {
+        st_want = 0;
+        let a = st_aget(addr20);
+        if a == 0 {
+            st_zero32(out32);
+            return IF_OK;
+        }
+        s = st_sget(a, slot32);
     }
-    let s = st_sget(a, slot32);
     if s == 0 {
         st_zero32(out32);
         return IF_OK;

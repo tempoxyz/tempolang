@@ -1957,6 +1957,8 @@ var imp_px_vpx: u64;         // TL_VPX (default 1): the validator's verification
 var imp_px_k12: [u8; 8] = "TL_VPX=";
 var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
 var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
+var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
+const PX_PF_D = 4;           // the committer prefetches the hinted records of the record this many ahead
 
 // Persistent worker w finished the block handed to it (or died): 1.
 fn imp_px_pdone(w: u64) -> u64 {
@@ -2337,6 +2339,7 @@ fn imp_px_init() -> u64 {
     imp_px_nowk = imp_px_getenv(b, n, bufaddr(imp_px_k10), 14, 0);
     imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k12), 7, 1);
     imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k13), 14, 0);
+    exec_par_hints(imp_px_getenv(b, n, bufaddr(imp_px_k14), 11, 1));
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     imp_rq_split = imp_px_getenv(b, n, bufaddr(imp_rq_sk), 15, 1);
     if imp_px_tim < 3 {
@@ -3188,6 +3191,24 @@ fn imp_px_waitall(n: u64) -> u64 {
     return 0;
 }
 
+// The hinted state records of the record PX_PF_D after tx k, when it is
+// in, into the cache (handler.tl exec_par_pf).
+// TL_PARX only (imp_px_on 2), whose headers carry their window's generation.
+fn imp_px_pf(k: u64) -> u64 {
+    if imp_px_on != 2 {
+        return 0;
+    }
+    let g = imp_pa_g + k + PX_PF_D;
+    if g >= imp_pa_cap {
+        return 0;
+    }
+    let h = imp_pa_hdr + PX_HDR * g;
+    if imp_px_state(h) == 1 {
+        exec_par_pf(imp_pa_tab + load64(h + 8));
+    }
+    return 0;
+}
+
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
@@ -3206,6 +3227,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     } else {
         w = k % imp_px_w;
     }
+    imp_px_pf(k);
     let i = 0;
     let t0 = imp_px_us();
     while imp_px_state(h) == 0 fuel 18446744073709551615 {

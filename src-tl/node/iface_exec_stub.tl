@@ -27,6 +27,14 @@ fn exec_fork_fresh() -> u64 {
     return 0;
 }
 
+@total fn exec_par_hints(on: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_pf(rec: u64) -> u64 {
+    return 0;
+}
+
 fn exec_par_commit(rec: u64, env: u64) -> u64 {
     return IF_INVALID;
 }

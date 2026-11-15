@@ -1362,6 +1362,9 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     if n == 0 || r != IF_OK || if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
         return 0;
     }
+    if px_hon == 1 {
+        px_hints(rec + 32);
+    }
     let lo = 32 + n;
     if lo + 16 + if_logs_len > cap {
         return 0;
@@ -1473,6 +1476,9 @@ fn px_now() -> u64 {
     if i == 0 {
         return px_c1;
     }
+    if i == 8 {
+        return px_hoff;          // record hints the committer offered (state_hint_set)
+    }
     if i == 2 {
         return px_skip;
     }
@@ -1491,6 +1497,65 @@ fn px_now() -> u64 {
     return px_c2;
 }
 var px_skip: u64;
+var px_hoff: u64;     // record hints offered to the node state
+var px_hon: u64;      // 1: workers note record hints, the committer prefetches and offers them
+
+// ---- record hints (store/state.tl state_hint_*) ----------------------------
+// After a worker's tx, px_hints notes in each account and slot read of its
+// record the address of the state record its own tables hold for the key
+// (0: none). The committer offers it to the node state with the read's check
+// (state_hint_set), which takes it only when it is the committer's own
+// record of that key, and, a few records ahead, brings those records into
+// the cache (exec_par_pf), so the check finds them without probing the
+// tables.
+@total fn exec_par_hints(on: u64) -> u64 {
+    px_hon = on;
+    return 0;
+}
+
+fn px_hints(p: u64) -> u64 {
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        if k == PX_R_ACCT {
+            store64(p + 128, state_hint_find(p + 8, 0));
+        } else if k == PX_R_SLOT {
+            store64(p + 152, state_hint_find(p + 16, p + 40));
+        } else if k >= PX_W_DESTROY {
+            return 0;
+        }
+        p = p + px_oplen(p);
+    }
+    return 0;
+}
+
+// The committer, a few records ahead of rec's replay: its reads' hinted
+// records into the cache. Reads come first in a record and have fixed
+// lengths, so the walk stops at the first write or after 64 reads.
+fn exec_par_pf(rec: u64) -> u64 {
+    if px_hon == 0 {
+        return 0;
+    }
+    let p = rec + 32;
+    let n = 0;
+    while n < 64 fuel 64 {
+        let k = load64(p);
+        if k == PX_R_ACCT {
+            state_hint_pf(load64(p + 128));
+            p = p + 136;
+        } else if k == PX_R_SLOT {
+            state_hint_pf(load64(p + 152));
+            p = p + 160;
+        } else if k == PX_R_EXISTS || k == PX_R_HASST {
+            p = p + 40;
+        } else if k == PX_R_CC {
+            p = p + 72;
+        } else {
+            return 0;
+        }
+        n = n + 1;
+    }
+    return 0;
+}
 var px_nchk: u64;     // reads checked
 
 // The committer starts (on 1) or ends (0) a block run in parallel: from
@@ -2134,6 +2199,10 @@ fn px_rslot(p: u64, t: u64, dk: u64) -> u64 {
         if e != 0 {
             ev_move(t, e + 64, 32);
         } else {
+            if px_hon == 1 && load64(p + 152) != 0 {
+                state_hint_set(load64(p + 152));
+                px_hoff = px_hoff + 1;
+            }
             st = state_sload(p + 16, p + 40, t);
         }
     }
@@ -2253,6 +2322,10 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
         if k == PX_R_ACCT {
             tp_load_failed = 0;
             tp_live_empty = 0;
+            if px_hon == 1 && load64(p + 128) != 0 {
+                state_hint_set(load64(p + 128));
+                px_hoff = px_hoff + 1;
+            }
             let st = state_account(p + 8, t, t + 32);
             if st != load64(p + 32) || tp_load_failed != load64(p + 112) || tp_live_empty != load64(p + 120) {
                 return px_why(p);

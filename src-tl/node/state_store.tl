@@ -526,6 +526,24 @@ fn state_fork_skip(on: u64) -> u64 {
     return 0;
 }
 
+// Record hints (store/state.tl state_hint_*): none here, so every read
+// probes as before.
+fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
+    return 0;
+}
+
+fn state_hint_set(h: u64) -> u64 {
+    return 0;
+}
+
+fn state_hint_hits() -> u64 {
+    return 0;
+}
+
+fn state_hint_pf(h: u64) -> u64 {
+    return 0;
+}
+
 fn state_root(out32: u64) -> u64 {
     if ws_sim == 1 {
         // the kept trie gives way to the simulated block's

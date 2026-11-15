@@ -113,6 +113,7 @@ var pax_lb: u64;             // the open block's first byte (PAX_NONE: none)
 var pax_lbad: u64;           // 1: the log missed something (fork afresh)
 var pax_open: u64;           // worker: a window block is open over its state
 var pax_lbl: [u8; 128] = " parx_windows= parx_fork_us= parx_rep= parx_run= parx_wait_us= parx_commit_us= parx_local_us= parx_forks= parx_workers=";
+var pax_lbl3: [u8; 32] = " parx_hint= parx_hoff=";
 var pax_lbl2: [u8; 128] = " parx_txs= parx_late= parx_self= parx_inv= parx_rec_max= parx_log_max= parx_win_txs= parx_wr_us= parx_wx_us=";
 var pax_k7: [u8; 16] = "TL_PARX_TXS=";
 var pax_k8: [u8; 16] = "TL_PARX_REC=";
@@ -1497,6 +1498,22 @@ fn pax_summary() -> u64 {
     put_num(imp_px_wr);
     pax_put2(96, 12);
     put_num(imp_px_wx);
+    pax_put3(0, 11);
+    put_num(pax_hint_hits());
+    pax_put3(11, 11);
+    put_num(pax_hint_offers());
+    return 0;
+}
+
+@pre(i <= 32 && n <= 32) fn pax_put3(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 32 {
+        let x = i + j;
+        if x < 32 {
+            put(pax_lbl3[x]);
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
@@ -1673,6 +1690,12 @@ fn pax_summary() -> u64 {
     return imp_sigbatch();
 }
 
+@trusted("the node state's state_hint_hits") fn pax_hint_hits() -> u64 {
+    return state_hint_hits();
+}
+@trusted("handler.tl's exec_par_stat") fn pax_hint_offers() -> u64 {
+    return exec_par_stat(8);
+}
 @trusted("handler.tl's exec_par_begin") fn pax_par_begin(on: u64) -> u64 {
     return exec_par_begin(on);
 }
