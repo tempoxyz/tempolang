@@ -55,7 +55,33 @@ var dp_hs: [u8; 1024];
     return 0;
 }
 
-fn dp_dial(c: u64, fd: u64, rnd: u64) -> u64 {
+// The buffers dp_bufs made (their only assignments: DP_IN, DP_OUT and
+// DP_TMP bytes); each halts on 0.
+@trusted("dp_in is 0 or the DP_IN-byte block dp_bufs made (its only assignment); halts on 0") @span(return, DP_IN) fn dp_inb() -> u64 {
+    if dp_in == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dp_in;
+}
+
+@trusted("dp_out is 0 or the DP_OUT-byte block dp_bufs made (its only assignment); halts on 0") @span(return, DP_OUT) fn dp_outb() -> u64 {
+    if dp_out == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dp_out;
+}
+
+@trusted("dp_tmp is 0 or the DP_TMP-byte block dp_bufs made (its only assignment); halts on 0") @span(return, DP_TMP) fn dp_tmpb() -> u64 {
+    if dp_tmp == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dp_tmp;
+}
+
+@span(c, RX_SIZE, rnd, RX_RND) fn dp_dial(c: u64, fd: u64, rnd: u64) -> u64 {
     let n = rx_auth(c, rnd, 200);
     if n == 0 {
         return DP_E_HS;
@@ -68,13 +94,14 @@ fn dp_dial(c: u64, fd: u64, rnd: u64) -> u64 {
         return DP_E_IO;
     }
     let sz = (dp_hs[0] << 8) | dp_hs[1];
-    if sz + 2 > RX_PKT {
+    let pn = sz + 2;
+    if pn > RX_PKT {
         return DP_E_HS;
     }
     if sk_read_exact(fd, mem_at(b, RX_PKT, 2), sz, DP_HS_MS) != 0 {
         return DP_E_IO;
     }
-    if rx_read_ack(c, b, sz + 2) != 0 {
+    if rx_read_ack(c, dp_hs, pn) != 0 {
         return DP_E_HS;
     }
     return 0;
@@ -93,21 +120,27 @@ fn dp_tmp_adv(k: u64, w: u64) -> u64 {
 // The message id's RLP, copied to the front of dp_tmp.
 var dp_ib: [u8; 16];
 
-fn dp_send(c: u64, fd: u64, id: u64, data: u64, n: u64) -> u64 {
+@span(c, RX_SIZE, data, n) fn dp_send(c: u64, fd: u64, id: u64, data: u64, n: u64) -> u64 {
     dp_bufs();
+    let t = dp_tmpb();
     let k = rlp_put_u64_s(dp_ib, 16, 0, id);
     if k > DP_TMP {
         rt_fatal(70);
         return 0;
     }
-    rx_cp(dp_tmp, bufaddr(dp_ib), k);
+    rx_cps(t, DP_TMP, dp_ib, 16, k);
     if rx_ld(c, RX_SNAPPY) == 1 {
-        k = dp_tmp_adv(k, sn_encode(data, n, mem_at(dp_tmp, DP_TMP, k)));
+        k = dp_tmp_adv(k, sn_encode(data, n, mem_at(t, DP_TMP, k)));
     } else {
-        rx_cp(mem_at(dp_tmp, DP_TMP, k), data, n);
+        rx_cpd(t, DP_TMP, k, data, n);
         k = dp_tmp_adv(k, n);
     }
-    let f = rx_seal(c, dp_tmp, k, dp_out);
+    if k > DP_TMP {
+        // dp_tmp_adv keeps it inside
+        rt_fatal(70);
+        return 0;
+    }
+    let f = rx_seal(c, t, k, dp_outb());
     if sk_write_all(fd, dp_out, f) != 0 {
         return DP_E_IO;
     }
@@ -116,7 +149,24 @@ fn dp_send(c: u64, fd: u64, id: u64, data: u64, n: u64) -> u64 {
 
 // Take the frame-data at base[0..size]: the id, then the payload
 // (decompressed into dp_tmp when snappy is on).
-fn dp_take(c: u64, base: u64, size: u64) -> u64 {
+// sn_decode of the m bytes at byte off of (base, size) into dp_tmp.
+@span(base, size) fn dp_unsnap(base: u64, size: u64, off: u64, m: u64) -> u64 {
+    if off > size {
+        rt_fatal(70);
+        return 0;
+    }
+    return dp_unsnap_s(base + off, size - off, m);
+}
+
+@span(p, pn) fn dp_unsnap_s(p: u64, pn: u64, m: u64) -> u64 {
+    if m > pn {
+        rt_fatal(70);
+        return 0;
+    }
+    return sn_decode(p, m, dp_tmpb(), DP_CAP);
+}
+
+@span(c, RX_SIZE, base, size) fn dp_take(c: u64, base: u64, size: u64) -> u64 {
     let e = dp_lim(base, size);
     if rlp_u64(base, e) != 0 {
         return DP_E_RLP;
@@ -130,7 +180,12 @@ fn dp_take(c: u64, base: u64, size: u64) -> u64 {
     }
     let m = e - p;
     if rx_ld(c, RX_SNAPPY) == 1 {
-        let u = sn_decode(p, m, dp_tmp, DP_CAP);
+        if p < base {
+            // rlp_u64 parsed inside [base, e)
+            rt_fatal(70);
+            return 0;
+        }
+        let u = dp_unsnap(base, size, p - base, m);
         if u == U64_ALL {
             return DP_E_SNAPPY;
         }
@@ -143,8 +198,9 @@ fn dp_take(c: u64, base: u64, size: u64) -> u64 {
     return 0;
 }
 
-fn dp_recv(c: u64, fd: u64, ms: u64) -> u64 {
+@span(c, RX_SIZE) fn dp_recv(c: u64, fd: u64, ms: u64) -> u64 {
     dp_bufs();
+    let ib = dp_inb();
     let w = sk_wait(fd, ms);
     if w == 0 {
         return DP_TIMEOUT;
@@ -155,7 +211,7 @@ fn dp_recv(c: u64, fd: u64, ms: u64) -> u64 {
     if sk_read_exact(fd, dp_in, 32, DP_HS_MS) != 0 {
         return DP_E_IO;
     }
-    let size = rx_open_hdr(c, dp_in);
+    let size = rx_open_hdr(c, ib);
     if size == U64_ALL {
         return DP_E_MAC;
     }
@@ -166,10 +222,10 @@ fn dp_recv(c: u64, fd: u64, ms: u64) -> u64 {
     if sk_read_exact(fd, dp_in, bl, DP_HS_MS) != 0 {
         return DP_E_IO;
     }
-    if rx_open_body(c, dp_in, size) != 0 {
+    if rx_open_body(c, ib, size) != 0 {
         return DP_E_MAC;
     }
-    return dp_take(c, dp_in, size);
+    return dp_take(c, ib, size);
 }
 
 var dp_name: [u8; 16] = "tempolang/v0.1";
@@ -220,7 +276,7 @@ fn dp_wbytes(src: u64, n: u64) -> u64 {
 
 // The list header in front of its payload in dp_mb, the whole list copied
 // to out; the length.
-fn dp_wend(out: u64) -> u64 {
+@span(out, DP_MSG) fn dp_wend(out: u64) -> u64 {
     if dp_p < 4 {
         rt_fatal(70);
         return 0;
@@ -232,11 +288,17 @@ fn dp_wend(out: u64) -> u64 {
         return 0;
     }
     rlp_put_hdr_s(dp_mb, DP_MSG, 4 - h, 0xc0, ln);
-    rx_cp(out, mem_at(bufaddr(dp_mb), DP_MSG, 4 - h), h + ln);
+    let wn = h + ln;
+    if wn > DP_MSG {
+        // dp_p <= DP_MSG keeps it inside
+        rt_fatal(70);
+        return 0;
+    }
+    rx_cpo(out, dp_mb, DP_MSG, 4 - h, wn);
     return h + ln;
 }
 
-fn dp_hello(out: u64, pub: u64) -> u64 {
+@span(out, DP_MSG) fn dp_hello(out: u64, pub: u64) -> u64 {
     dp_p = 4;
     dp_wu64(5);
     dp_wbytes(bufaddr(dp_name), 14);
@@ -256,7 +318,7 @@ fn dp_hello(out: u64, pub: u64) -> u64 {
 // shared (dp_has_tempo).
 var dp_tempo: [u8; 8] = "tempo";
 const DP_NEW_FIN = 0x21;
-fn dp_hello_tempo(out: u64, pub: u64) -> u64 {
+@span(out, DP_MSG) fn dp_hello_tempo(out: u64, pub: u64) -> u64 {
     dp_p = 4;
     dp_wu64(5);
     dp_wbytes(bufaddr(dp_name), 14);
@@ -283,7 +345,27 @@ var dp_has68: u64;
 var dp_has_tempo: u64;
 var dp_rkey: u64;
 
-fn dp_read_hello(msg: u64, n: u64) -> u64 {
+// The byte at address a + k inside the n-byte message at msg (the RLP
+// readers keep every item inside it); halts outside.
+@span(msg, n) @pre(k < 8) fn dp_mb8(msg: u64, n: u64, a: u64, k: u64) -> u64 {
+    if a < msg {
+        rt_fatal(70);
+        return 0;
+    }
+    let o = a - msg;
+    if o >= n {
+        rt_fatal(70);
+        return 0;
+    }
+    let j = o + k;
+    if j >= n {
+        rt_fatal(70);
+        return 0;
+    }
+    return mem_ld8(msg, n, j);
+}
+
+@span(msg, n) fn dp_read_hello(msg: u64, n: u64) -> u64 {
     let e = dp_lim(msg, n);
     if rlp_list(msg, e) != 0 {
         return DP_E_HELLO;
@@ -328,12 +410,12 @@ fn dp_read_hello(msg: u64, n: u64) -> u64 {
             return DP_E_HELLO;
         }
         if nml == 3 {
-            if mem_ld8(nm, 3, 0) == 'e' && mem_ld8(nm, 3, 1) == 't' && mem_ld8(nm, 3, 2) == 'h' && rd_val == 68 {
+            if dp_mb8(msg, n, nm, 0) == 'e' && dp_mb8(msg, n, nm, 1) == 't' && dp_mb8(msg, n, nm, 2) == 'h' && rd_val == 68 {
                 dp_has68 = 1;
             }
         }
         if nml == 5 {
-            if mem_ld8(nm, 5, 0) == 't' && mem_ld8(nm, 5, 1) == 'e' && mem_ld8(nm, 5, 2) == 'm' && mem_ld8(nm, 5, 3) == 'p' && mem_ld8(nm, 5, 4) == 'o' && rd_val == 1 {
+            if dp_mb8(msg, n, nm, 0) == 't' && dp_mb8(msg, n, nm, 1) == 'e' && dp_mb8(msg, n, nm, 2) == 'm' && dp_mb8(msg, n, nm, 3) == 'p' && dp_mb8(msg, n, nm, 4) == 'o' && rd_val == 1 {
                 dp_has_tempo = 1;
             }
         }
@@ -358,7 +440,7 @@ fn dp_read_hello(msg: u64, n: u64) -> u64 {
 // The fork id [hash as 4 bytes, next] at f (at most 15 bytes); next is
 // encoded in dp_fb and copied.
 var dp_fb: [u8; 16];
-fn dp_forkid(f: u64, fhash: u64, fnext: u64) -> u64 {
+@span(f, 16) fn dp_forkid(f: u64, fhash: u64, fnext: u64) -> u64 {
     mem_st8(f, 16, 1, 0x84);
     mem_st8(f, 16, 2, (fhash >> 24) & 255);
     mem_st8(f, 16, 3, (fhash >> 16) & 255);
@@ -369,13 +451,30 @@ fn dp_forkid(f: u64, fhash: u64, fnext: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    rx_cp(mem_at(f, 16, 6), bufaddr(dp_fb), w);
+    rx_cpd(f, 16, 6, dp_fb, w);
     let fl = 5 + w;
     mem_st8(f, 16, 0, 0xc0 + fl);
     return 1 + fl;
 }
 
-fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: u64, fnext: u64) -> u64 {
+// dp_forkid at byte off of (b, bl).
+@span(b, bl) fn dp_forkat(b: u64, bl: u64, off: u64, fhash: u64, fnext: u64) -> u64 {
+    if off > bl {
+        rt_fatal(70);
+        return 0;
+    }
+    return dp_forkat_s(b + off, bl - off, fhash, fnext);
+}
+
+@span(f, fl) fn dp_forkat_s(f: u64, fl: u64, fhash: u64, fnext: u64) -> u64 {
+    if fl < 16 {
+        rt_fatal(70);
+        return 0;
+    }
+    return dp_forkid(f, fhash, fnext);
+}
+
+@span(out, DP_MSG) fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: u64, fnext: u64) -> u64 {
     dp_p = 4;
     dp_wu64(68);
     dp_wu64(net);
@@ -386,7 +485,7 @@ fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: u64, fnext: u64
         rt_fatal(70);
         return 0;
     }
-    dp_adv(dp_forkid(mem_at(bufaddr(dp_mb), DP_MSG, dp_p), fhash, fnext));
+    dp_adv(dp_forkat(dp_mb, DP_MSG, dp_p, fhash, fnext));
     return dp_wend(out);
 }
 
@@ -399,7 +498,7 @@ var dp_sgen: u64;
 var dp_fhash: u64;
 var dp_fnext: u64;
 
-fn dp_read_status(msg: u64, n: u64) -> u64 {
+@span(msg, n) fn dp_read_status(msg: u64, n: u64) -> u64 {
     if rlp_list(msg, dp_lim(msg, n)) != 0 {
         return DP_E_STATUS;
     }
@@ -438,7 +537,7 @@ fn dp_read_status(msg: u64, n: u64) -> u64 {
         return DP_E_STATUS;
     }
     let fh = rd_off;
-    dp_fhash = ((mem_ld8(fh, 4, 0) & 255) << 24) | ((mem_ld8(fh, 4, 1) & 255) << 16) | ((mem_ld8(fh, 4, 2) & 255) << 8) | mem_ld8(fh, 4, 3);
+    dp_fhash = ((dp_mb8(msg, n, fh, 0) & 255) << 24) | ((dp_mb8(msg, n, fh, 1) & 255) << 16) | ((dp_mb8(msg, n, fh, 2) & 255) << 8) | dp_mb8(msg, n, fh, 3);
     q = rd_end;
     if rlp_u64(q, fe) != 0 {
         return DP_E_STATUS;
