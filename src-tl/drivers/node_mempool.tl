@@ -263,6 +263,23 @@ fn main() -> u64 {
     let refused = mp_n_refuse - r0;
     mp_expire(t5 + MP_HOLD_MS + MP_TTL_MS + 2);
     tm_fail(mp_live == 0);
+    tm_puts(bufaddr(tm_m));
+    put_num(n);
+    tm_kv(bufaddr(tm_k1), full);
+    tm_kv(bufaddr(tm_k2), found);
+    tm_kv(bufaddr(tm_k3), dropped);
+    tm_kv(bufaddr(tm_k4), dup);
+    tm_kv(bufaddr(tm_k5), readded);
+    tm_kv(bufaddr(tm_k6), inc);
+    tm_kv(bufaddr(tm_k7), forgotten);
+    tm_kv(bufaddr(tm_k8), mp_n_seen);
+    tm_kv(bufaddr(tm_k9), expired);
+    tm_kv(bufaddr(tm_kc), mp_live);
+    tm_kv(bufaddr(tm_kd), refused);
+    tm_kv(bufaddr(tm_ka), tm_checks);
+    tm_kv(bufaddr(tm_kb), tm_bad);
+    put('\n');
+    // (after the summary, whose live= is 0)
     // TL_TRACE: with mp_tr 2 each admitted transaction whose hash's first
     // byte has its low 2 bits clear prints a TA line (none before: off)
     mp_tr = 2;
@@ -280,22 +297,6 @@ fn main() -> u64 {
     mp_tr = 0;
     tm_puts(bufaddr(tm_kt));
     put_num(traced);
-    put('\n');
-    tm_puts(bufaddr(tm_m));
-    put_num(n);
-    tm_kv(bufaddr(tm_k1), full);
-    tm_kv(bufaddr(tm_k2), found);
-    tm_kv(bufaddr(tm_k3), dropped);
-    tm_kv(bufaddr(tm_k4), dup);
-    tm_kv(bufaddr(tm_k5), readded);
-    tm_kv(bufaddr(tm_k6), inc);
-    tm_kv(bufaddr(tm_k7), forgotten);
-    tm_kv(bufaddr(tm_k8), mp_n_seen);
-    tm_kv(bufaddr(tm_k9), expired);
-    tm_kv(bufaddr(tm_kc), mp_live);
-    tm_kv(bufaddr(tm_kd), refused);
-    tm_kv(bufaddr(tm_ka), tm_checks);
-    tm_kv(bufaddr(tm_kb), tm_bad);
     put('\n');
     flush();
     if tm_bad != 0 {
