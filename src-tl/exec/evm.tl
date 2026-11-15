@@ -595,7 +595,7 @@ fn ev_access(i: u64) -> u64 {
     cf_code = ev_an_code;
     cf_clen = clen;
     cf_jd = ev_an_jd;
-    cf_stk = ev_add(ev_alloc_nz(EV_SLO + 32 * 1025), EV_SLO);
+    cf_stk = ev_add(ev_alloc_nz(EV_STKB), EV_SLO);
     cf_sp = 0;
     cf_mem = 0;
     cf_mcap = 0;
@@ -675,7 +675,9 @@ fn ev_access(i: u64) -> u64 {
 const EV_TBAD = 1126999418470400;   // 1025 << 40: above every valid entry, so t < EV_TBAD bounds t >> 40 by 1024
 const EV_M32 = 4294967295;
 const EV_SLO = 544;               // stack bytes below cf_stk: DUP16 / SWAP16 operands at height 0 (ev_loop)
-const EV_STKB = 33344;            // EV_SLO + 32 * 1025: ev_loop's stack span
+const EV_STKB = 66080;            // EV_SLO + 32 * 2048: ev_loop's stack span (heights masked by EV_SPM)
+const EV_SPM = 2047;              // ev_loop's height mask: changes no height a frame reaches (at most 1024)
+const EV_PCM = 2147483647;        // ev_loop's pc mask: changes no pc a frame reaches (below EV_CODEMAX + 64)
 var ev_tab: [u64; 256];
 var ev_tab_ver: u64;             // gas_ver + 1 of the tables ev_tab was built from
 // ev_loop's fused-pass limit by op: 16 for PUSH0..SWAP16 and JUMPDEST (a
@@ -962,14 +964,17 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
 // The guards marked "never" cost a compare each and fail on no state the
 // frame reaches: pc is at most cf_clen + 32 (after a PUSH32 at the end) and
 // cl at least cf_clen + 48; an op other than STOP sits below cf_clen; the
-// height is at most 1024.
+// height is at most 1024. A mask (EV_PCM, EV_SPM) bounds pc and the height
+// where a compare would otherwise: it costs one instruction and changes no
+// value a frame reaches.
 @span(cb, cl, jd, cl, stk, EV_STKB) @rec(EV_REC) @pre(r >= 2 && cl >= 48) fn ev_loop(r: u64, cb: u64, cl: u64, jd: u64, stk: u64) -> u64 {
     let code = cb + 8;
+    let sbase = stk + EV_SLO;
     let nst = 0;
     while nst < EV_FUEL fuel EV_FUEL {
         nst = nst + 1;
-        let pc = cf_pc;
-        if pc >= cl || pc + 16 > cl {
+        let pc = cf_pc & EV_PCM;
+        if pc + 16 > cl {
             return EV_ERR;           // never
         }
         let op = load8(code + pc);
@@ -1010,11 +1015,12 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
             let ch = 0;
             while ch < 17 && ch < ev_lim[op & 255] fuel 32 {
                 ch = ch + 1;
-                let ip = pc;
-                if ip >= cl || ip + 48 > cl || sp > 1024 {
+                let ip = pc & EV_PCM;
+                sp = sp & EV_SPM;
+                if ip + 48 > cl {
                     return EV_ERR;       // never
                 }
-                let itop = stk + EV_SLO + (sp << 5);
+                let itop = sbase + (sp << 5);
                 if op == 0x5b {
                     let pj = ip + 1;
                     cf_pc = pj;
@@ -1281,11 +1287,12 @@ fn ev_analyze(code: u64, n: u64) -> u64 {
             if nf == 1 {
                 continue;
             }
-            if pc >= cl || sp > 1024 {
+            sp = sp & EV_SPM;
+            if pc >= cl {
                 return EV_ERR;           // never
             }
         }
-        let top = stk + EV_SLO + (sp << 5);
+        let top = sbase + (sp << 5);
         if op >= 0x60 {
             if op < 0x80 {
                 // PUSH1..PUSH32: the immediate ends at e (code is padded)
