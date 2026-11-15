@@ -91,12 +91,14 @@ var pl_save_pn: u64;
 // at most PL_GPCT percent of each, so the rest stays for the node's own
 // RPC clients, and a gossiped one never evicts one sent here. A sender's
 // first PL_SLOTS transactions of a nonce lane go last when a subpool must
-// make room, and it may hold at most PL_AQMAX queued ones.
+// make room, and it may hold at most PL_AQMAX queued ones: past what one
+// client's pipelined batches put out of order when the RPC front workers
+// (node/rpc_workers.tl) hand them over in another order than they were sent.
 const PL_CAP_P = 50000;            // TL_POOL_PENDING
 const PL_CAP_Q = 50000;            // TL_POOL_QUEUED
 const PL_CAPB_MB = 64;             // TL_POOL_PENDING_MB, TL_POOL_QUEUED_MB
 const PL_SLOTS = 16;               // TL_POOL_SLOTS
-const PL_AQMAX = 1024;             // TL_POOL_ACCOUNT_QUEUED
+const PL_AQMAX = 4096;             // TL_POOL_ACCOUNT_QUEUED
 const PL_GPCT = 75;                // TL_POOL_GOSSIP_PCT
 var pl_cap_p: u64;
 var pl_cap_q: u64;

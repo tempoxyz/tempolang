@@ -2749,7 +2749,9 @@ ones after it, so admission costs the same with 100,000 entries pooled as
 with ten. As in tempo's pool, pending and queued are subpools with caps of
 their own (50,000 entries and 64 MiB each by default; TL_POOL_PENDING,
 TL_POOL_QUEUED, TL_POOL_PENDING_MB, TL_POOL_QUEUED_MB), and a sender holds
-at most 1,024 queued entries (TL_POOL_ACCOUNT_QUEUED). Transactions a peer
+at most 4,096 queued entries (TL_POOL_ACCOUNT_QUEUED; the front workers hand
+one client's pipelined batches over out of order, so 1,024 refused part of
+rpc_intake's 1,500 a sender). Transactions a peer
 gossiped take at most 75% of each subpool (TL_POOL_GOSSIP_PCT) and never
 evict one sent to the node's own RPC. A subpool at its cap makes room by
 evicting worse entries before it refuses anything: the queued one its
