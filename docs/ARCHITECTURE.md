@@ -1498,24 +1498,38 @@ of capture. On the shared hosted Hand the follower trailed by 5 blocks
 (median; p95 8) and 2.8 s (p95 4.4 s), importing a block in 62 us (median;
 p95 1 ms).
 
-Read workers (`node/rpc_workers.tl`): `H <port> <ring> <code> <k>` forks k
-worker processes that accept and answer HTTP requests in parallel, each from a
-copy-on-write image of the follower at its newest block. Before the follower
-next waits for input after a block it retires that generation (closing the
-pipe its workers watch: each finishes its request and exits) and forks a fresh
-one, so every answer reads one committed head and none waits on an import. A
-worker keeps HTTP/1.1 connections open (head and body in one writev); a
-retiring worker hands its idle ones to the follower over a Unix socket
-(SCM_RIGHTS), which passes each to a worker of the new generation. WebSocket
-upgrades and requests that touch the follower's own changing state (filters,
-the pool, subscriptions, `pending`) go to the follower the same way, with the
-bytes read, and it answers them as before. `tests/node/rpc` asks devnet_dev's
+Read workers (`node/rpc_workers.tl`): `H <port> <ring> <code> <k>` runs k
+worker processes that answer HTTP requests in parallel, each from a
+copy-on-write image of the follower at its newest block, a read snapshot no
+import touches. A snapshot is published per head: before the follower next
+waits for input after a block it forks the fresh generation first and only
+then retires the live one (a message on each old worker's socket: it
+finishes its request and exits), so a generation is always answering and no
+request waits on the forks or the import. Workers are cloned with
+CLONE_FILES, sharing the follower's file table but not its memory, and take
+connections from one shared epoll set (the listener, and each kept HTTP/1.1
+connection with EPOLLONESHOT), so a ready connection goes to whichever
+worker is idle and none queues behind a busy worker or is handed over when
+a generation retires; a retired worker that wakes with an event re-arms it.
+Before, the follower closed the old generation first and handed every kept
+connection back through itself while it forked, so every client waited for
+all k forks: with a 3 GiB follower (4 forks of about 45 ms each) and 4
+workers, `head reads` (block number, latest block, receipts, logs, nonce)
+while a block imported every 200 ms had a 490-730 ms worst case at 8
+connections and p99 138 ms, max 4.2 s and 157 dropped at 64; now max 44-65
+ms at 8 and p99 26 ms, max 76 ms, none dropped at 64, at 3-4 times the
+requests per second (on the 5-core hosted Hand at load 28). WebSocket
+upgrades and requests that touch the follower's own changing state
+(filters, the pool, subscriptions, `pending`) go to the follower over the
+worker's socket (SCM_RIGHTS) with the bytes read, and it answers them as
+before. Workers die with the follower (PR_SET_PDEATHSIG). `tests/node/rpc` asks devnet_dev's
 11969 requests over HTTP of a follower with 4 workers (`drivers/rpc_bench.tl`
 dump mode; 11969 of 11969 Rust answers), then keeps 8 connections of head
 reads busy while a fresh follower imports the chain a generation per block.
 `scripts/node-rpc/bench.sh` measures latency under load against a tempo node
 on the same machine: a request mix from the newest blocks (full blocks,
-receipts, eth_getLogs over 10, 100 and 1000 blocks and by address, eth_call,
+receipts, eth_getLogs over 10, 100 and 1000 blocks and by address, eth_call
+(each tx's first call, and balanceOf of its sender on its fee token),
 debug_traceTransaction with callTracer, eth_getProof, eth_sendRawTransaction
 of included txs) driven by `drivers/rpc_bench.tl` (a closed loop of C
 kept-alive connections), p50 / p99 per method, mixed and alone.
