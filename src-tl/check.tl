@@ -1006,6 +1006,9 @@ fn ck_limit(d: u64) -> u64 {
 // An invariant expression in the all-zero state into Lin d's constant: 1
 // when Rust's eval_const is None.
 fn eval_const(id: u64, d: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -1177,20 +1180,32 @@ fn new_atom(d: u64, k: u64, x: u64) -> u64 {
     let top = CK_MAXL;
     if (k == 1 || k == 2) && st_bool[x] {
         l_zero(tp);
+        if tp >= CK_WORDS / CK_LW {
+            fail(K_LIMIT, 0);
+        }
         ck_lw[tp * CK_LW] = 1;
         top = tp;
     } else if k == 0 && pa_ty[op_p0[ck_op] + x] == 2 {
         l_zero(tp);
+        if tp >= CK_WORDS / CK_LW {
+            fail(K_LIMIT, 0);
+        }
         ck_lw[tp * CK_LW] = U64_MAX;
         top = tp;
     } else if (k == 1 || k == 2) && st_u128[x] == 2 {
         // lang2: a u64 extern cell is at most max_u64.
         l_zero(tp);
+        if tp >= CK_WORDS / CK_LW {
+            fail(K_LIMIT, 0);
+        }
         ck_lw[tp * CK_LW] = U64_MAX;
         top = tp;
     } else if ((k == 1 || k == 2) && st_u128[x]) || (k == 0 && pa_ty[op_p0[ck_op] + x] == 4) {
         // lang2 (e): a u128 cell or parameter is at most max_u128.
         l_zero(tp);
+        if tp >= CK_WORDS / CK_LW {
+            fail(K_LIMIT, 0);
+        }
         ck_lw[tp * CK_LW] = U64_MAX;
         ck_lw[tp * CK_LW + 1] = U64_MAX;
         top = tp;
@@ -1266,6 +1281,9 @@ fn key_ty(k: u64) -> u64 {
 // value <= max_u64 on Ctx d, else an overflow diagnostic (ck_mwhat 2000 +
 // the key, the map in ck_mst/ck_mk0/ck_mk1).
 fn ck_key_fits(d: u64, st: u64, k0: u64, k1: u64, k: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if k == NO_KEY || k < KEY_SCALAR || key_ty(k) != 2 {
         return 0;
     }
@@ -1361,6 +1379,9 @@ fn entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
 // a new entry's pre-state atom gets the per-entry bounds of the keyed
 // invariants (lang2 d).
 fn entry_r(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     let i = 0;
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
@@ -1471,6 +1492,9 @@ fn copy_to_row(r: u64, l: u64) -> u64 {
         if l >= CK_WORDS / CK_LW {
             fail(K_LIMIT, 0);
         }
+        if i >= CK_LW {
+            fail(K_LIMIT, 0);
+        }
         w[b + i] = ck_lw[l * CK_LW + i];
         i = i + 1;
     }
@@ -1496,6 +1520,9 @@ fn prove(d: u64, goal: u64) -> u64 {
 // The prover rows of Ctx d's facts (and the sum bounds) into table 0:
 // their count.
 fn ck_rows(d: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     let n = 0;
     let i = 0;
     if d >= CK_DEPTHS {
@@ -1679,6 +1706,9 @@ fn ne_known(d: u64, l: u64, r: u64) -> u64 {
 // Assume comparison c (an index into Ctx src's condition) on Ctx d with
 // op; an opaque one also updates the disequalities and the dead flag.
 fn assume_c(d: u64, src: u64, c: u64, op: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     let l = src * CK_PER + CK_CM + 2 * c;
     if assume_cmp(d, op, l, l + 1) {
         return 1;
@@ -1732,6 +1762,9 @@ fn assume_c(d: u64, src: u64, c: u64, op: u64) -> u64 {
 
 // A u256 expression into Lin dst, discharging an obligation per + and -.
 fn eval(d: u64, id: u64, dst: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -2035,6 +2068,9 @@ var ck_m8: [u64; 8];
 // d = floor(a / b) for 0 <= a <= max_u256 and 0 < b <= max_u256 (shift and
 // subtract over 256 bits; t is a scratch slot).
 fn v_div256(d: u64, a: u64, b: u64, t: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     v_set64(t, 0);
     v_set64(d, 0);
     let bit = 256;
@@ -2205,13 +2241,16 @@ fn ub_refine(d: u64, l: u64, o: u64) -> u64 {
 // A quotient guard for x * y: some q = floor(C / y') with y' == y and
 // x <= q provable, so x * y <= y * floor(C / y) <= C; C into slot o.
 fn quot_guard(d: u64, x: u64, y: u64, o: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     let t = ck_push();
     let res = 0;
     let i = 0;
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
-    while i < c_nqd[d] && !res fuel CK_NQ {
+    while i < c_nqd[d] && i < CK_NQ && !res fuel CK_NQ {
         let dv = d * CK_PER + CK_QD + i;
         if !l_is_constant(d * CK_PER + CK_QN + i) {
             // Not a guard: its numerator is not a constant.
@@ -2220,6 +2259,9 @@ fn quot_guard(d: u64, x: u64, y: u64, o: u64) -> u64 {
                 fail(K_LIMIT, 0);
             }
             if d >= 72 / CK_NQ {
+                fail(K_LIMIT, 0);
+            }
+            if i >= CK_NQ {
                 fail(K_LIMIT, 0);
             }
             l_var(t, c_qda[d * CK_NQ + i]);
@@ -2372,18 +2414,24 @@ fn eval_mulv(d: u64, id: u64, dst: u64) -> u64 {
 // is at most x (a u256), and above x - y: a product atom m with
 // x - m >= 0 and m - x + y - 1 >= 0 into dst. 2 when no quotient matches.
 fn mul_requot(d: u64, l: u64, r: u64, dst: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     let t = ck_push();
     let i = 0;
     let hit = NIL;
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
-    while i < c_nqd[d] && hit == NIL fuel CK_NQ {
+    while i < c_nqd[d] && i < CK_NQ && hit == NIL fuel CK_NQ {
         let dv = d * CK_PER + CK_QD + i;
         if d >= 72 / CK_NQ {
             fail(K_LIMIT, 0);
         }
         if d >= 72 / CK_NQ {
+            fail(K_LIMIT, 0);
+        }
+        if i >= CK_NQ {
             fail(K_LIMIT, 0);
         }
         l_var(t, c_qda[d * CK_NQ + i]);
@@ -2579,6 +2627,9 @@ fn mul_nonlinear(d: u64, id: u64, l: u64, r: u64, dst: u64) -> u64 {
 // 0 <= q <= x, recorded (the first two of a path) for q * y and, with a
 // constant C as x, as a quotient guard.
 fn eval_divv(d: u64, id: u64, dst: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     let l = ck_push();
     let r = ck_push();
     let t = ck_push();
@@ -2637,6 +2688,9 @@ fn eval_divv(d: u64, id: u64, dst: u64) -> u64 {
                     fail(K_LIMIT, 0);
                 }
                 if d >= 72 / CK_NQ {
+                    fail(K_LIMIT, 0);
+                }
+                if i >= CK_NQ {
                     fail(K_LIMIT, 0);
                 }
                 c_qda[d * CK_NQ + i] = q;
@@ -2733,6 +2787,9 @@ fn cost_atoms(a0: u64, n: u64) -> u64 {
 // its branches count as they run): an assignment writes once, and += or
 // -= also reads the cell.
 fn cost_stmt(d: u64, s: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if s >= MAX_STMTS {
         fail(K_LIMIT, 0);
     }
@@ -2811,10 +2868,16 @@ fn ck_cost_end(d: u64) -> u64 {
 // sum(m) now on Ctx d into dst: its pre-state atom plus the change of every
 // entry of m the path touched (other entries are unchanged).
 fn sum_now(d: u64, m: u64, dst: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if d >= 576 / 32 {
         fail(K_LIMIT, 0);
     }
     if d >= 576 / 32 {
+        fail(K_LIMIT, 0);
+    }
+    if m >= 32 {
         fail(K_LIMIT, 0);
     }
     l_var(dst, c_sumat[d * 32 + m]);
@@ -3015,6 +3078,9 @@ fn sum_atoms(id: u64) -> u64 {
 
 // An invariant expression (scalars and literals) of Ctx d into dst.
 fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -3072,6 +3138,9 @@ fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
 
 // Remove facts s..e of Ctx d.
 fn drop_facts(d: u64, s: u64, e: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     let n = c_nfacts[d];
     let i = e;
     while i < n fuel CK_MAX_FACTS {
@@ -3299,8 +3368,14 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     if e >= 288 / 16 {
         fail(K_LIMIT, 0);
     }
+    if i >= 16 {
+        fail(K_LIMIT, 0);
+    }
     c_pst[e * 16 + i] = s;
     if e >= 288 / 16 {
+        fail(K_LIMIT, 0);
+    }
+    if i >= 16 {
         fail(K_LIMIT, 0);
     }
     c_ptk[e * 16 + i] = taken;
@@ -3314,6 +3389,9 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
 // Before a write to state st: every guard instance of the op on st must be
 // implied by the path's facts (Checker::check_guards).
 fn check_guards(d: u64, st: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if ck_op >= MAX_OPS {
         fail(K_LIMIT, 0);
     }
@@ -3332,7 +3410,7 @@ fn check_guards(d: u64, st: u64) -> u64 {
             }
             let holds = !c_sfalse[d];
             let c = 0;
-            while c < c_ncmp[d] && holds fuel CK_MAX_CMPS {
+            while c < c_ncmp[d] && c < CK_MAX_CMPS && holds fuel CK_MAX_CMPS {
                 let l = d * CK_PER + CK_CM + 2 * c;
                 if d >= 144 / 8 {
                     fail(K_LIMIT, 0);
@@ -3424,6 +3502,9 @@ fn implied(d: u64, op: u64, l: u64, r: u64) -> u64 {
 }
 
 fn exec_assign(d: u64, s: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if s >= MAX_STMTS {
         fail(K_LIMIT, 0);
     }
@@ -3775,6 +3856,9 @@ fn check_scalar_atom(d: u64, inv: u64, k: u64) -> u64 {
 }
 
 fn check_conserve(d: u64, inv: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     let dmap = ck_push();
     let dd = ck_push();
     let t = ck_push();
@@ -3809,6 +3893,9 @@ fn check_conserve(d: u64, inv: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         if d >= 576 / 32 {
+            fail(K_LIMIT, 0);
+        }
+        if s >= 32 {
             fail(K_LIMIT, 0);
         }
         l_var(t, c_satom[d * 32 + s]);
@@ -3859,6 +3946,9 @@ const CK_GEN = 3000;
 // 1 if instance (inv, r) is already assumed on Ctx d, else mark it (0);
 // 2 when the table is full (then it is assumed again, harmlessly).
 fn kinst_mark(d: u64, inv: u64, r: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     let i = 0;
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
@@ -3957,6 +4047,9 @@ fn kinst_on_entry(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
 
 // The representative of an invariant's KeyRef k at instance r.
 fn kref_rep(d: u64, st: u64, k: u64, r: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if k == NO_KEY {
         return NO_KEY;
     }
@@ -3992,6 +4085,9 @@ fn kref_rep(d: u64, st: u64, k: u64, r: u64) -> u64 {
 // An invariant expression at instance r on Ctx d: the pre-state value
 // (post 0) or the post-state value (post 1) into dst.
 fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -4084,12 +4180,21 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
             if d >= 288 / 16 {
                 fail(K_LIMIT, 0);
             }
+            if n >= 16 {
+                fail(K_LIMIT, 0);
+            }
             c_kss[d * 16 + n] = st;
             if d >= 288 / 16 {
                 fail(K_LIMIT, 0);
             }
+            if n >= 16 {
+                fail(K_LIMIT, 0);
+            }
             c_ksr[d * 16 + n] = rr;
             if d >= 288 / 16 {
+                fail(K_LIMIT, 0);
+            }
+            if n >= 16 {
                 fail(K_LIMIT, 0);
             }
             c_ksa[d * 16 + n] = a;
@@ -4318,6 +4423,9 @@ fn kinv_eqs(inv: u64) -> u64 {
 // Ctx d into dst, creating no atoms: an untouched cell or keyed sum
 // changes by 0.
 fn eval_kdelta(d: u64, id: u64, r: u64, dst: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }

@@ -127,6 +127,9 @@ fn ent_is(e: u64, s: u64, k0: u64, k1: u64) -> u64 {
         if k0 >= U_LIMBS / 4 {
             fail(K_LIMIT, 0);
         }
+        if i >= 4 {
+            fail(K_LIMIT, 0);
+        }
         if load64(e + 16 + i * 8) != limb[k0 * 4 + i] || load64(e + 48 + i * 8) != limb[k1 * 4 + i] {
             return 0;
         }
@@ -405,6 +408,9 @@ fn u_div64(d: u64, a: u64, k: u64) -> u64 {
         if a >= U_LIMBS / 4 {
             fail(K_LIMIT, 0);
         }
+        if i >= 4 {
+            fail(K_LIMIT, 0);
+        }
         let x = limb[a * 4 + i];
         let qv = 0;
         let b = 64;
@@ -422,6 +428,9 @@ fn u_div64(d: u64, a: u64, k: u64) -> u64 {
             }
         }
         if d >= U_LIMBS / 4 {
+            fail(K_LIMIT, 0);
+        }
+        if i >= 4 {
             fail(K_LIMIT, 0);
         }
         limb[d * 4 + i] = qv;

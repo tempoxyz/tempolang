@@ -229,11 +229,17 @@ fn w_cmp(a: u64, b: u64) -> u64 {
         if a >= 384 / DW_LIMBS {
             rt_fatal(2);
         }
+        if i >= DW_LIMBS {
+            rt_fatal(2);
+        }
         let x = dst_wide[a * DW_LIMBS + i];
         if b >= 384 / DW_LIMBS {
             rt_fatal(2);
         }
         if b >= 384 / DW_LIMBS {
+            rt_fatal(2);
+        }
+        if i >= DW_LIMBS {
             rt_fatal(2);
         }
         let y = dst_wide[b * DW_LIMBS + i];
@@ -321,6 +327,9 @@ fn w_div_floor(w: u64, d: u64) -> u64 {
         if w >= 384 / DW_LIMBS {
             rt_fatal(2);
         }
+        if i >= DW_LIMBS {
+            rt_fatal(2);
+        }
         let x = dst_wide[w * DW_LIMBS + i];
         let qv = 0;
         let b = 64;
@@ -338,6 +347,9 @@ fn w_div_floor(w: u64, d: u64) -> u64 {
             }
         }
         if w >= 384 / DW_LIMBS {
+            rt_fatal(2);
+        }
+        if i >= DW_LIMBS {
             rt_fatal(2);
         }
         dst_wide[w * DW_LIMBS + i] = qv;
