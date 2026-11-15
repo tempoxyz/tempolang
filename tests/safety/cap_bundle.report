@@ -18,7 +18,7 @@ fn rlp_count line 362 cost 279561 traps 3 unproven 0 raw 0 run @run @bound=30000
 fn put4 line 397 cost 6 traps 13 unproven 4 raw 0
 fn test_ring line 405 cost 385 traps 23 unproven 13 raw 0
 fn test_map line 435 cost 4424150 traps 15 unproven 0 raw 0
-fn test_rlp line 461 cost 1123469 traps 21 unproven 6 raw 0
+fn test_rlp line 461 cost 1123469 traps 21 unproven 5 raw 0
 fn admit line 520 cost 286781 traps 5 unproven 4 raw 0 run @run @bound=320000
 fn test_admit line 538 cost 2581059 traps 11 unproven 1 raw 0
 fn main line 548 cost 8129078 traps 1 unproven 0 raw 0
@@ -33,12 +33,11 @@ site 401 kind 8
 site 428 kind 8
 site 465 kind 8
 site 466 kind 1
-site 485 kind 1
 site 495 kind 8
 site 526 kind 1
 site 531 kind 1
 site 534 kind 8
-summary fns 24 bounded 24 recursive 0 unbounded 0 bound_attr 10 total_attr 15 traps 159 unproven 30 raw 2 alloc_fns 0 run_reach 18 alloc_in_run 0 violations 0 inferred 0 dropped 0
+summary fns 24 bounded 24 recursive 0 unbounded 0 bound_attr 10 total_attr 15 traps 159 unproven 29 raw 2 alloc_fns 0 run_reach 18 alloc_in_run 0 violations 0 inferred 0 dropped 0
 region: 15 raw sites and 15 additions proven, 23 call sites checked, 1 functions with requirements, 0 of 14 span arguments proven
 infer test_map line 435
 infer: 1 functions, 25 lines

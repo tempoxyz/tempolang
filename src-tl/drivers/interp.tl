@@ -178,7 +178,7 @@ fn run_op(op: u64) -> u64 {
 
 fn cmd_dump() -> u64 {
     let i = 0;
-    while i < tab_cap fuel MAX_TAB {
+    while i < tab_cap && i < MAX_TAB fuel MAX_TAB {
         let e = ent(i);
         if load64(e) != 0 && (load64(e + 80) | load64(e + 88) | load64(e + 96) | load64(e + 104)) != 0 {
             put_str4('c', 'e', 'l', 'l');
@@ -304,9 +304,9 @@ fn gen_env() -> u64 {
         }
         if st_ext[s] {
             let a = 0;
-            while a < na fuel 64 {
+            while a < na && a < 64 fuel 64 {
                 let b = 0;
-                while b < nb fuel 64 {
+                while b < nb && b < 64 fuel 64 {
                     let k0 = IS_ZERO;
                     let k1 = IS_ZERO;
                     if k >= 1 {
@@ -417,8 +417,11 @@ fn cmd_gen() -> u64 {
         if op >= MAX_OPS {
             fail(K_LIMIT, 0);
         }
-        while p < op_np[op] fuel MAX_PARAMS {
-            let t = pa_ty[op_p0[op] + p];
+        while p < op_np[op] && p < MAX_PARAMS fuel MAX_PARAMS {
+            if op >= MAX_OPS {
+                fail(K_LIMIT, 0);
+            }
+            let t = di_pa_ty_at(op, p);
             if t == 0 {
                 if rnext() >> 63 == 1 {
                     u_copy(IS_ARG + p, G_POOL + below(3));
@@ -488,4 +491,21 @@ fn ir_go() -> u64 {
     flush();
     return 0;
 }
+
+// pa_ty[op_p0[op] + k], with the checks' bounds on both indexes.
+@total fn di_pa_ty_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_p0[op];
+    if b >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let j = b + k;
+    if j >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_ty[j];
+}
+
 @legacy;

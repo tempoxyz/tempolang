@@ -113,6 +113,9 @@ var tlc_strs: [u8; 1496] = ": ok: \0 ops, \0 alias cases, \0 paths, \0 proof obl
 
 // ---- output helpers ----
 
+// TLC_UWORDS: guard bounds as named consts (check0 reads a const, not an expression, in a condition).
+const TLC_UWORDS = U_LIMBS / 4;
+
 // String TS_x of tlc_strs (NUL-terminated).
 @total fn tlc_s(o: u64) -> u64 {
     let i = o;
@@ -195,7 +198,7 @@ fn tlc_render(op: u64, id: u64) -> u64 {
     }
     let k = ek[id];
     if k == 0 {
-        if id >= U_LIMBS / 4 {
+        if id >= TLC_UWORDS {
             fail(K_LIMIT, 0);
         }
         if limb[id * 4] == U64_ALL && limb[id * 4 + 1] == U64_ALL && limb[id * 4 + 2] == U64_ALL && limb[id * 4 + 3] == U64_ALL {
@@ -396,7 +399,11 @@ fn tlc_abs_dec() -> u64 {
 fn tlc_lin(op: u64, lo: u64) -> u64 {
     let any = 0;
     let i = 0;
-    while i < tlc_f(208) fuel CK_MAX_ATOMS {
+    let na = tlc_f(208);
+    if na > CK_MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    while i < na fuel CK_MAX_ATOMS {
         tlc_lv(lo, i + 1);
         if !i_is_zero(I_T4) {
             let neg = i_is_neg(I_T4);
@@ -449,13 +456,16 @@ fn tlc_g(n: u64) -> u64 {
     let i = 0;
     let k = 0;
     while k < n fuel 8 {
-        while tlc_gs[i] != 0 fuel 128 {
+        while i < 192 && tlc_gs[i] != 0 fuel 192 {
             i = i + 1;
+        }
+        if i >= 192 {
+            fail(K_LIMIT, 0);
         }
         i = i + 1;
         k = k + 1;
     }
-    while tlc_gs[i] != 0 fuel 128 {
+    while i < 192 && tlc_gs[i] != 0 fuel 192 {
         put(tlc_gs[i]);
         i = i + 1;
     }
@@ -491,20 +501,23 @@ var tlc_l3s: [u8; 320] = "division_by_zero\0cost\0` is nonzero in `\0`: the wors
 // lines, NUL-separated.
 var tlc_caps: [u8; 320] = "the depth of its expressions\0a key reference\0the number of prover rows\0the nesting of branches\0an expression kind\0the prover's row count\0: error[limit]: \0 more diagnostics exceed the tl checker's bounds\n\0parse error (the parser stopped on signal \0parse error (the parser exited with status \0";
 
-fn tlc_cap(n: u64) -> u64 {
+@total fn tlc_cap(n: u64) -> u64 {
     let i = 0;
     let k = 0;
     if n > 16 {
         fail(K_LIMIT, 0);
     }
     while k < n fuel 16 {
-        while tlc_caps[i] != 0 fuel 128 {
+        while i < 320 && tlc_caps[i] != 0 fuel 320 {
             i = i + 1;
+        }
+        if i >= 320 {
+            fail(K_LIMIT, 0);
         }
         i = i + 1;
         k = k + 1;
     }
-    while tlc_caps[i] != 0 fuel 128 {
+    while i < 320 && tlc_caps[i] != 0 fuel 320 {
         put(tlc_caps[i]);
         i = i + 1;
     }
@@ -525,20 +538,23 @@ fn tlc_lost(path: u64) -> u64 {
     return ck_nlost;
 }
 
-fn tlc_l3(n: u64) -> u64 {
+@total fn tlc_l3(n: u64) -> u64 {
     let i = 0;
     let k = 0;
     if n > 16 {
         fail(K_LIMIT, 0);
     }
     while k < n fuel 16 {
-        while tlc_l3s[i] != 0 fuel 128 {
+        while i < 320 && tlc_l3s[i] != 0 fuel 320 {
             i = i + 1;
+        }
+        if i >= 320 {
+            fail(K_LIMIT, 0);
         }
         i = i + 1;
         k = k + 1;
     }
-    while tlc_l3s[i] != 0 fuel 128 {
+    while i < 320 && tlc_l3s[i] != 0 fuel 320 {
         put(tlc_l3s[i]);
         i = i + 1;
     }
@@ -601,6 +617,8 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
     let op = tlc_f(16);
     let inv = tlc_f(24);
     let s = tlc_f(32);
+    let f48 = tlc_f(48);
+    let f200 = tlc_f(200);
     let ex = tlc_f(40);
     tlc_z(path);
     put(':');
@@ -613,8 +631,11 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
     }
     let names = TS_K0;
     let k = 0;
+    if kk > 8 {
+        fail(K_LIMIT, 0);
+    }
     while k < kk fuel 8 {
-        while tlc_strs[names] != 0 fuel 64 {
+        while names < 1496 && tlc_strs[names] != 0 fuel 1496 {
             names = names + 1;
         }
         names = names + 1;
@@ -636,9 +657,9 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         return tlc_eflush();
     }
     tlc_opq(op);
-    if kind == DK_OVERFLOW && tlc_f(48) == 3000 {
+    if kind == DK_OVERFLOW && f48 == 3000 {
         ck_put_u128(r);
-    } else if kind == DK_OVERFLOW && tlc_f(48) >= 2000 {
+    } else if kind == DK_OVERFLOW && f48 >= 2000 {
         ck_put_kfit(r);
     } else if kind == DK_UNDERFLOW || kind == DK_OVERFLOW {
         tlc_s(TS_CP);
@@ -693,12 +714,12 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         tlc_g(4);
         put_src(gd_ts[inv], gd_te[inv]);
         put(')');
-    } else if kind == DK_LIMIT && tlc_f(48) >= 1000 {
+    } else if kind == DK_LIMIT && f48 >= 1000 {
         tlc_s(TS_QC);
         tlc_g(5);
-        put_keyref(op, tlc_f(48) - 1000);
+        put_keyref(op, f48 - 1000);
         tlc_g(6);
-        let ks = keyref_state(tlc_f(48) - 1000);
+        let ks = keyref_state(f48 - 1000);
         if ks != NIL {
             if ks >= MAX_STATES {
                 fail(K_LIMIT, 0);
@@ -725,16 +746,19 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         put_num(tlc_f(CK_R_CX + 16));
         tlc_l3(6);
         put_num(tlc_f(CK_R_CX + 24));
-    } else if kind == DK_LIMIT && tlc_f(48) >= CK_LIM_STACK {
+    } else if kind == DK_LIMIT && f48 >= CK_LIM_STACK {
         tlc_s(TS_QC);
-        tlc_cap(tlc_f(48) - CK_LIM_STACK);
+        tlc_cap(f48 - CK_LIM_STACK);
         tlc_s(TS_LIM);
     } else {
         tlc_s(TS_QC);
         let wo = TS_W0;
         k = 0;
-        while k < tlc_f(48) fuel 8 {
-            while tlc_strs[wo] != 0 fuel 64 {
+        if f48 > 8 {
+            fail(K_LIMIT, 0);
+        }
+        while k < f48 fuel 8 {
+            while wo < 1496 && tlc_strs[wo] != 0 fuel 1496 {
                 wo = wo + 1;
             }
             wo = wo + 1;
@@ -748,10 +772,13 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         tlc_s(TS_ALI);
         tlc_alias(op);
     }
-    if tlc_f(56) != NIL && tlc_f(200) > 0 {
+    if tlc_f(56) != NIL && f200 > 0 {
         tlc_s(TS_PATH);
         let i = 0;
-        while i < tlc_f(200) fuel 16 {
+        if f200 > 16 {
+            fail(K_LIMIT, 0);
+        }
+        while i < f200 fuel 16 {
             if i > 0 {
                 put(';');
                 put(' ');
@@ -772,7 +799,7 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
 
 // ---- tlc gen's report (as drivers/gen.tl) ----
 
-fn tlc_hex(d: u64) -> u64 {
+@total fn tlc_hex(d: u64) -> u64 {
     if d < 10 {
         put('0' + d);
     } else {
@@ -781,11 +808,11 @@ fn tlc_hex(d: u64) -> u64 {
     return 0;
 }
 
-fn tlc_hex4(v: u64) -> u64 {
+@total fn tlc_hex4(v: u64) -> u64 {
     put('0');
     put('x');
     let n = 4;
-    while (v >> (4 * n)) != 0 && n < 16 fuel 16 {
+    while n < 16 && (v >> (4 * n)) != 0 fuel 16 {
         n = n + 1;
     }
     while n > 0 fuel 16 {
@@ -823,18 +850,31 @@ fn tlc_listing() -> u64 {
         put_src(op_s[o], op_e[o]);
         tlc_s(TS_GCELLS);
         let k = 0;
-        while k < g_op_ns[o] fuel G_MAX_SLOTS {
+        let ns = g_op_ns[o];
+        let s0 = g_op_s0[o];
+        if ns > G_MAX_SLOTS || s0 > G_ALL_SLOTS {
+            fail(K_LIMIT, 0);
+        }
+        while k < ns fuel G_MAX_SLOTS {
             if k != 0 {
                 tlc_s(TS_COMMA);
             }
-            g_put_slot(o, g_all_slot[g_op_s0[o] + k]);
+            let q = s0 + k;
+            if q >= G_ALL_SLOTS {
+                fail(K_LIMIT, 0);
+            }
+            g_put_slot(o, g_all_slot[q]);
             k = k + 1;
         }
         tlc_s(TS_GEND);
         o = o + 1;
     }
     let i = 0;
-    while i < g_n_errs fuel MAX_STMTS {
+    let ne = g_n_errs;
+    if ne > MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    while i < ne fuel MAX_STMTS {
         tlc_s(TS_GERR);
         put_num(i + 1);
         tlc_s(TS_COLON);
@@ -872,9 +912,9 @@ fn tlc_listing() -> u64 {
 // The usage line, with dst's [mode] (dst/main.tl reads it after n_ops).
 var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc dst <file.tl> [seed [n_seeds [n_ops [mode]]]] | tlc build0\n";
 
-fn tlc_usage() -> u64 {
+@total fn tlc_usage() -> u64 {
     let i = 0;
-    while tlc_usage_s[i] != 0 fuel 256 {
+    while i < 256 && tlc_usage_s[i] != 0 fuel 256 {
         put(tlc_usage_s[i]);
         i = i + 1;
     }
@@ -895,6 +935,9 @@ var tlc_tags: [u8; 121] = "identifier\0number\0'('\0')'\0'{'\0'}'\0'['\0']'\0':'
 fn tlc_nth(a: u64, k: u64) -> u64 {
     let i = 0;
     let n = 0;
+    if k > 4096 {
+        fail(K_LIMIT, 0);
+    }
     while n < k fuel 4096 {
         if load8(a + i) == 0 {
             n = n + 1;

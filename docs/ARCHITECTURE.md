@@ -102,6 +102,7 @@ document until it has them.
 | Node functions @total, third pass: per-site fixes in functions with one to three unproven sites (the arena and mmap first-use initializers call node/hex.tl two @trusted allocation helpers, stats counters use wadd, offset loops get fuel at their bound), then the infer0/@total fixpoint over the validator and follower builds | node 2,776 of 57,868 function lines checked (4.8%, from 2,363, 4.1%), 41 more @total functions, 74 @trusted (from 68) | [#401](https://github.com/tempoxyz/tempolang/pull/401) | [bd94e1c4](https://github.com/tempoxyz/tempolang/commit/bd94e1c46f471b5369834509fb03f64265c70f7e) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass; check0 on the validator build alloc_in_run 0, violations unchanged (89) |
 | Node functions @total, fourth pass: one-site arithmetic rewritten to the same values in forms the checker proves (guard splits for `n - 4 - size` and the input-cost rounding, `wsub`/`wadd` where the guards already rule out a wrap in px_dsub, px_dadd and hex4, a masked `store8`, parity by equality), px_dsub and px_dadd declare their 32-byte operand and 64-byte scratch spans | node 2,937 of 57,881 function lines checked (5.1%, from 2,776, 4.8%), 10 more @total functions (zv_bhead, imp_lg_parity, imp_static_call, imp_tip20_payment, np_input_cost, px_dsub, px_dadd, hex4, hex16, vg_wall), 74 @trusted (unchanged) | [#419](https://github.com/tempoxyz/tempolang/pull/419) | [fd1d17a2](https://github.com/tempoxyz/tempolang/commit/fd1d17a273f70e642b6f9d1ae501b83ebb6ab2e0) | Hand: scripts/meter.sh --check; validator and follower (lite and full state) builds pass with the seed |
 | Node functions @total, fifth pass: a `while` whose counter only steps up gets fuel for the steps from the counter's lower bound on entry, not from 0 (each loop keeps its own entry bounds while the body pass walks loops nested in it: reject_fuel_offset, reject_fuel_nested), and @total on the node functions that rule proves (hd_warm, np_warm, s384_block, p384j_gen_sqr, p384j_gen_addsub, flt_alloc, pl_tab) | node 3,189 of 58,144 function lines checked (5.5%, from 2,937, 5.1%), 7 more @total functions, 74 @trusted (unchanged) | (this PR) | (next docs change) | Hand: scripts/meter.sh --check; src-tl/tests/safety.run 356 of 356; validator and follower (lite and full state) builds pass with the seed |
+| Compiler checks: bounds by guess and check (vars, array elements and returns, threshold widening), bounded token scans and guards over src-tl/tlc.files | compiler trap sites proven 71.8% -> 88.4% (unproven 3,576 -> 1,503 of 12,983); checked compiler functions 524 -> 679 of 1,205; src-tl 56,639 of 263,369 function lines checked (21.5%); follower unproven 19,479 -> 19,217 from inference alone; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; scripts/autototal.sh src-tl/tlc.files; scripts/meter.sh |
 | Crypto start-up and recovery files checked: crypto/hash_jit, sha256_shani, hooks, keccak_jit and ecrecover and lib/cap.tl drop `@legacy;` (`@span` on secp256k1_recover, ecrecover_precompile_mem and the Ring functions, `@bound` on the srq_arm/srq_disarm roots; tiny `@trusted` leaves for JIT code emission, the arena blocks the JIT builders read, and calls into still-legacy keccak.tl, sha256.tl and secp256k1.tl (the batched recovery's ecrecover_address_batch, srq_flush's stores to queued destinations); cap.tl's key array through two `@pre(s < n)` accessors) | crypto 889 of 49,605 function lines checked (1.8%, from 757, 1.5%), 624 `@trusted` (from 462), legacy 48,092 (from 48,342); lib 1,427 of 1,551 (92.0%, from 1,329, 86.9%), 124 `@trusted` (from 115), 0 legacy (from 86); src-tl 50,943 of 260,109 (19.6%, from 50,713, 19.5%); follower ELF: every function identical but keccak_use_jit (start-up, 1,279 to 414 bytes) | [#441](https://github.com/tempoxyz/tempolang/pull/441) | [46f79baa04](https://github.com/tempoxyz/tempolang/commit/46f79baa04f0ad9c54551ece17f3718adaa34215) | Hand: scripts/meter.sh --check; check0 0 violations from these files on the follower, exec_smoke, spf and crypto_* lists; drivers crypto_hooks, crypto_sha256, crypto_keccak, crypto_keccak_many, crypto_secp256k1, crypto_secp256k1_batch, crypto_sign PASS; tests/crypto keccak (466 x3), sha256 (311 x2), secp256k1 (737) pass; src-tl/tests/safety.run 358 of 358 |
 | Legacy crypto leaves check: keccak_stream.tl, aes_ctr.tl, transcript.tl, hmac_sha256.tl, sha1.tl and aes.tl leave `@legacy` (spans on contexts and caller buffers, halting guards on stored positions; keccak.tl, sha256.tl and blake3.tl callees `@total` or `@span`) | src-tl/crypto 1,748 of 49,642 function lines checked (3.5%, from 757, 1.5%), `@trusted` 462 -> 604 lines (+8 functions: kx_new and ax_new arena allocations, ax_iv8 optional IV byte, keccak_permute_jit generated-code call, sha256_update/final and b3_update/finalize_seek streaming cores kept as they are on the hot path); src-tl 51,704 of 260,125 (19.9%, from 50,713, 19.5%); follower ELF: 4,023 functions identical, keccak_final smaller, keccak_init (run once), sha1_block, sha1_to changed | [#443](https://github.com/tempoxyz/tempolang/pull/443) | [5089de02e3](https://github.com/tempoxyz/tempolang/commit/5089de02e34dec7de21115bef1b6cb61b74a1424) | Hand: scripts/meter.sh --check; drivers net_rlpx, net_dpeers, crypto_keccak(_many), crypto_hmac, crypto_transcript, net_stream, dkg_outcome, epoch_dkg, net_sxres; tests/crypto keccak, hmac, transcript, sha256, blake3, ctlint; tests/spf/privacy; rpc_ws SHA-1 vectors; AES/keccak-stream and SHA-1 differential vs main and hashlib |
 | Node functions @total, fifth pass: a `while` whose counter only steps up gets fuel for the steps from the counter's lower bound on entry, not from 0 (each loop keeps its own entry bounds while the body pass walks loops nested in it: reject_fuel_offset, reject_fuel_nested), and @total on the node functions that rule proves (hd_warm, np_warm, s384_block, p384j_gen_sqr, p384j_gen_addsub, flt_alloc, pl_tab) | node 3,189 of 58,144 function lines checked (5.5%, from 2,937, 5.1%), 7 more @total functions, 74 @trusted (unchanged) | [#425](https://github.com/tempoxyz/tempolang/pull/425) | [57c05b25](https://github.com/tempoxyz/tempolang/commit/57c05b2527c4cb1aeb82894b109cc3229a288cb2) | Hand: scripts/meter.sh --check; src-tl/tests/safety.run 356 of 356; validator and follower (lite and full state) builds pass with the seed |
@@ -566,6 +567,50 @@ The meter still counts files lexically, so inferred functions are not in its
 share yet. `check0` now runs the enum passes too, so it reads programs with
 enums (the node).
 
+Bounds by guess and check: one pass can bound a var or an array's elements
+only when every store's value is bounded with nothing assumed of loaded
+vars, so a table filled from another table (`slot[k] = sp - 1`, then
+`head = nx[head]`) stayed unbounded. The prepass now walks in rounds. Round
+1 assumes nothing (its joins hold, as before). Then every var, array and
+function return that round 1 left unbounded is guessed at most 0, each round
+walks assuming the guesses for loads (and for calls, the guessed return
+intervals) and joins what the stores (and returns) keep, and a guess its
+stores exceed is widened to the next threshold: the value of a const or
+that - 1 (a capacity N, or the last index below it), unbounded after 3
+widenings or past the largest. A round in which every store keeps within
+the guesses proves them all at once (each store keeps its bound when every
+load does, and a global starts at 0), and that round's joins, found under
+bounds that hold, are the result; with no such round within 12, round 1's
+joins are kept and walked again without guesses. Scalar globals tracked like
+locals start at their inferred bound too, so a guard `if g >= N` narrows a
+global with no `@capacity` or `@range`. `tlc infer0` ends with "bounds R P
+B": rounds walked, 1 when the guesses were proven, vars that take a bound.
+The compiler converges in 8 rounds with 330 vars bounded; unproven trap
+sites over src-tl/tlc.files fall from 3,576 to 3,485 (the rest are mostly
+parameters and loop vars of token positions that no code bounds, which need
+guards), and on the follower build from 19,479 to 19,217 (1,356 vars
+bounded, check0 30.0 s to 28.4 s). tests/safety/ok_infer_widen.tl is a
+linked list whose head and links only stay below a capacity (all checked,
+no `@legacy`); reject_infer_widen.tl stores one past it, and the guesses
+never hide that (65). Two walk changes go with it: an `if` now joins the
+intervals of the locals its branches assign rather than dropping them, and
+a loop with a `break` havocs its body's locals after the loop (it used to
+keep the head's invariant there, which proved `arr[x]` after `if c { x =
+1000; break; }`). With guards at the remaining near misses (capacity checks
+before index sites, `while i < n && i < C fuel C` loop shapes, depth checks
+at the top of check.tl's walkers) and autototal, the compiler's proven trap
+sites rise from 71.8% to 88.4% (1,503 of 12,983 unproven) and its checked
+functions from 524 to 678 of 1,204. About 120 loops take the
+`i < n && i < C` shape, so when n > C they now stop early at C instead
+of trapping on fuel. Token scans take the form
+`while t < MAX_TOK && tok_kind[t] != TK_EOF`, parser loops without an
+index count their steps, and `continue` gives way to if/else, which the
+fuel proof needs. Every trap site of tl0c/gen.tl, units.tl, capck.tl,
+region.tl, checked.tl, enum.tl and compile.tl now proves; tl0c/pure.tl
+and scope.tl check without `@legacy;`. gen.tl keeps `@legacy;` for its
+recursive code generator (12 functions with no `@rec` depth) and its
+calls to parse.tl's t0_deep, p_ty and ty_size.
+
 #### Region facts and inference
 
 Raw memory sites (load64, store64, load8, store8) were never provable, so
@@ -668,14 +713,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 12.0% of src-tl function lines.
+Ratchet: checked >= 13.0% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 36,425 | 14.4% |
-| `@trusted` | 2,666 | 1.1% |
-| legacy, unchecked (`@legacy;` files) | 213,958 | 84.6% |
-| total | 253,049 | |
+| checked (by default or `@total`) | 56,639 | 21.5% |
+| `@trusted` | 3,406 | 1.3% |
+| legacy, unchecked (`@legacy;` files) | 203,324 | 77.2% |
+| total | 263,369 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
