@@ -1374,6 +1374,13 @@ Mainnet 30,000,000..30,002,999 (3,000 blocks, 1,551 txs, imported stateless
 so every block stops at `u_state` after its senders) took 587-629 ms with
 senders 0 and 303-367 ms with senders 2 (`nice -n 15`, 5 cores), the same
 summary; `tests/node/snap` checks the inline counts with 2 and 3 workers.
+A sixth field, `tail` (seconds), imports a file that is still growing, so
+the replay overlaps the fetch that appends to it in block order: at the end
+of the bytes the reader and the workers (which map 1 TiB of the file and
+re-read its size) wait in 1 ms sleeps, and the file ends once it has not
+grown for `tail` seconds (exit 42 when that is short of `count`).
+`tests/node/snap` appends 3841..4260 in 18 KB pieces that cut blocks in two
+while it imports, with the whole file's counts and every sender from a worker.
 `scripts/node-replay/sample.sh` checks a chain ahead of such a replay: every
 STRIDE-th block and the first blocks of each fork, each imported alone with
 its prestate (`fetch.sh` PRE=1), gas, receipts and bloom compared, and its

@@ -47,6 +47,11 @@
 #     and "0 0 3 5": three workers at most 5 blocks ahead): 3841..4260 all
 #     ok with the same summary counts as "Y <file> 0 0 0" and every tx's
 #     sender from a worker (ysenders ... fallback=0).
+# 13. A growing Y file ("Y <file> 0 420 2 0 20": tail mode): the file starts
+#     with a third of 3841..4260 and the rest is appended in pieces that cut
+#     blocks in two while it imports; the same summary counts as the whole
+#     file, every sender from a worker; a file that stops growing short of
+#     its count ends after the tail (exit 42, "Y <file> 0 421 0 0 1").
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -218,4 +223,14 @@ for sw in "2" "3 5"; do
     && grep -q "^ysenders workers=${sw%% *} blocks=420 txs=486 fallback=0 " "$OUT/s1.log" && ! grep -q '^ysenders' "$OUT/s0.log" \
     && ok 1 "sender workers ($sw): 3841..4260 the inline counts, 486 senders from workers" || ok 0 "sender workers ($sw)"
 done
+# 13: a growing Y file
+sz=$(wc -c < "$MF"); third=$((sz / 3)); : > "$OUT/g.rlp"; head -c "$third" "$MF" > "$OUT/g.rlp"
+( p=$third; while [ "$p" -lt "$sz" ]; do sleep 0.1; tail -c +$((p + 1)) "$MF" | head -c 17777 >> "$OUT/g.rlp"; p=$((p + 17777)); done ) &
+gp=$!
+{ mb; echo "Y $OUT/g.rlp 0 420 2 0 20"; } | "$OUT/nf" > "$OUT/s2.log"
+wait "$gp"
+allok "$OUT/s0.log" 420 && [ "$(sumc "$OUT/s0.log")" = "$(sumc "$OUT/s2.log")" ] && grep -q "^ysenders workers=2 blocks=420 txs=486 fallback=0 " "$OUT/s2.log" \
+  && ok 1 "growing Y file: 3841..4260 the whole file's counts, 486 senders from workers" || ok 0 "growing Y file"
+if { mb; echo "Y $MF 0 421 0 0 1"; } | "$OUT/nf" > "$OUT/s3.log" 2>&1; then st=0; else st=$?; fi
+[ "$st" = 42 ] && ok 1 "growing Y file: short of its count after the tail (exit 42)" || ok 0 "growing Y file: short of its count (exit $st)"
 [ "$fail" = 0 ] && echo "snap: all ok" || { echo "snap: FAILED"; exit 1; }
