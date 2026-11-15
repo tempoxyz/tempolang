@@ -1722,7 +1722,7 @@ fn sf_undo(m: u64) -> u64 {
     if vr != 0 {
         hi = sf_min(hi, vr - 1);
     }
-    return hi;
+    return sf_min(hi, in_var_hi(g));
 }
 
 // Track scalar global g as a local in this function.
