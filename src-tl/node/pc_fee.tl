@@ -555,7 +555,7 @@ fn fe_panic() -> u64 {
 }
 
 // 1 when word w fits in u128.
-fn fe_fits128(w: u64) -> u64 {
+@total fn fe_fits128(w: u64) -> u64 {
     let b = fe_bw(24);
     w_to_be(b, 0, w);
     return hd_iszero(b, 16);

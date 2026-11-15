@@ -57,10 +57,10 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     ch_inited = 1;
     ch_a = np_c20(0x4d505000);
     ch_cred = np_c20(0x10600000);
-    ch_b = arena_alloc(1024);
-    ch_id = arena_alloc(32);
-    ch_sk = arena_alloc(32);
-    ch_st = arena_alloc(32);
+    ch_b = nd_alloc(1024);
+    ch_id = nd_alloc(32);
+    ch_sk = nd_alloc(32);
+    ch_st = nd_alloc(32);
     ch_t_topup = np_c32(0x2a96f534665f3150, 0x977dd4c35d91373c, 0x74030288edbb3cf8, 0x3c527dd25012364f);
     ch_t_cancel = np_c32(0x6bbcbc59913c43e5, 0x67847487b95410b0, 0xb65cf253531b1c65, 0x05b21f8359c838fe);
     ch_t_closereq = np_c32(0xf5a36fc00a96cbb9, 0xcf1f8f59299165e1, 0xd8ffffe94396d829, 0x04b4da524d16bbce);
@@ -69,11 +69,11 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     ch_dom_main = np_c32(0x6465ffa0b0c1e7cf, 0xc1a894ba54d79615, 0xbc06fd7cc9cfec55, 0x8f3df82189d17367);
     ch_dom_test = np_c32(0xa3aa475070603a80, 0x823360e5a4a0d3b4, 0xfe2cd4e82a109ee3, 0xc21a4640a199688d);
     ch_t_opened = np_c32(0xdebaba36f0e9c797, 0x8f536fed432d9360, 0xb1f9646d7ca88531, 0xc34c3eae43f154a7);
-    ch_ow = arena_alloc(416);
+    ch_ow = nd_alloc(416);
     ch_vth = np_c32(0x4730b4b2fe8de522, 0x475e80e010877c5b, 0x58ad10eb07fd0436, 0x615ee123f743bbe8);
     // EIP712_DOMAIN_TYPEHASH, NAME_HASH ("TIP20 Channel Reserve"), VERSION_HASH ("1")
-    ch_pt = arena_alloc(32);
-    ch_dom_buf = arena_alloc(160);
+    ch_pt = nd_alloc(32);
+    ch_dom_buf = nd_alloc(160);
     hd_copy(ch_dom_buf, np_c32(0x8b73c3c69bb8fe3d, 0x512ecc4cf759cc79, 0x239f7b179b0ffaca, 0xa9a75d522b39400f), 32);
     hd_copy(ch_dom_buf + 32, np_c32(0x131992c67b15deae, 0x2fea2ee6e0448ff6, 0x217787c4722ce1b4, 0x6fba946132054433), 32);
     hd_copy(ch_dom_buf + 64, np_c32(0xc89efdaa54c0f20c, 0x7adf612882df0950, 0xf5a951637e0307cd, 0xcb4c672f298b8bc6), 32);
@@ -97,7 +97,7 @@ fn ch_keccak(p: u64, n: u64, out32: u64) -> u64 {
 }
 
 // TSTORE of v32 to a20 at k32 (100).
-fn ch_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@total fn ch_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }
@@ -108,7 +108,14 @@ fn ch_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
     w_from_be(aw, a20, 0, 20);
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
-    let te = sx_sfind(1, sx_slot(aw), kw, 1) - 1;
+    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    if t1 == 0 {
+        rt_fatal(95); return NP_OOG;
+    }
+    if t1 > SX_MAXT {
+        rt_fatal(95); return NP_OOG;
+    }
+    let te = t1 - 1;
     let vw = np_tw(60);
     w_from_be(vw, v32, 0, 32);
     sx_t_write(te, vw);
@@ -160,20 +167,20 @@ fn ch_credit_balance(owner20: u64) -> u64 {
     return np_arg(inp, i);
 }
 
-fn ch_payer(inp: u64) -> u64 { return np_arg_addr(inp, 0); }
-fn ch_payee(inp: u64) -> u64 { return np_arg_addr(inp, 1); }
-fn ch_oper(inp: u64) -> u64 { return np_arg_addr(inp, 2); }
-fn ch_token(inp: u64) -> u64 { return np_arg_addr(inp, 3); }
-fn ch_signer(inp: u64) -> u64 { return np_arg_addr(inp, 5); }
+@total fn ch_payer(inp: u64) -> u64 { return np_arg_addr(inp, 0); }
+@total fn ch_payee(inp: u64) -> u64 { return np_arg_addr(inp, 1); }
+@total fn ch_oper(inp: u64) -> u64 { return np_arg_addr(inp, 2); }
+@total fn ch_token(inp: u64) -> u64 { return np_arg_addr(inp, 3); }
+@total fn ch_signer(inp: u64) -> u64 { return np_arg_addr(inp, 5); }
 
 // ABI checks of the descriptor's address words.
-fn ch_desc_ok(inp: u64) -> u64 {
+@total fn ch_desc_ok(inp: u64) -> u64 {
     return np_arg_addr_ok(inp, 0) && np_arg_addr_ok(inp, 1) && np_arg_addr_ok(inp, 2) && np_arg_addr_ok(inp, 3) && np_arg_addr_ok(inp, 5);
 }
 
 // A uint96 argument word: upper 20 bytes zero (from T11; before it the
 // word was truncated by ch_canon).
-fn ch_u96_ok(inp: u64, i: u64) -> u64 {
+@total fn ch_u96_ok(inp: u64, i: u64) -> u64 {
     if gas_tempo < Fork.T11 {
         return 1;
     }
@@ -280,7 +287,7 @@ fn ch_put96(off: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn ch_fits96(w: u64) -> u64 {
+@total fn ch_fits96(w: u64) -> u64 {
     let t = ch_bw(24);
     w_to_be(t, 0, w);
     return hd_iszero(t, 20);
@@ -548,7 +555,7 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if before != after + 1 {
+    if before != wadd(after, 1) {      // after + 1 cannot wrap: the clear minted 1
         return np_uns(84);  // Fatal in the reference; unreachable: the clear minted 1, the write spends 1
     }
     return NP_OK;

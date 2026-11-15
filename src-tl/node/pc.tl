@@ -94,9 +94,9 @@ var np_v: u64;            // 32-byte value scratch
     }
     np_inited = 1;
     hd_init();
-    np_w = arena_alloc(32 * 64);
-    np_b = arena_alloc(4096);
-    np_out = mmap(NP_OUTCAP);
+    np_w = nd_alloc(32 * 64);
+    np_b = nd_alloc(4096);
+    np_out = nd_mmap(NP_OUTCAP);
     np_a_403 = np_c20(0x403c0000);
     np_a_kc = np_c20(0xaaaaaaaa);
     np_a_guard = np_c20(0xb10c0000);
@@ -108,15 +108,15 @@ var np_v: u64;            // 32-byte value scratch
     np_t_memo = np_c32(0x57bc7354aa85aed3, 0x39e000bccffabbc5, 0x29466af35f0772c8, 0xf8ee1145927de7f0);
     np_t_spend = np_c32(0xe0815e3aaadddf4d, 0xd75bde97fc060f0c, 0x38afe18e87a169be, 0x86a3f5c28247f192);
     np_r_issuer = np_c32(0x114e74f6ea3bd819, 0x998f78687bfcb11b, 0x140da08e9b7d222f, 0xa9c1f1ba1f2aa122);
-    np_ev = arena_alloc(160);
-    np_evd = arena_alloc(256);
-    np_k = arena_alloc(32);
-    np_v = arena_alloc(32);
+    np_ev = nd_alloc(160);
+    np_evd = nd_alloc(256);
+    np_k = nd_alloc(32);
+    np_v = nd_alloc(32);
     return 0;
 }
 
 // 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
-fn np_c20(hi32: u64) -> u64 {
+@span(return, 32) fn np_c20(hi32: u64) -> u64 {
     let a = arena_alloc(32);
     hd_zero(a, 32);
     store8(a, (hi32 >> 24) & 255);
@@ -126,7 +126,7 @@ fn np_c20(hi32: u64) -> u64 {
     return a;
 }
 
-fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
+@span(return, 32) fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
     let p = arena_alloc(32);
     hd_put64be(p, a);
     hd_put64be(p + 8, b);
@@ -135,7 +135,7 @@ fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
     return p;
 }
 
-@total @pre(k < 64) fn np_tw(k: u64) -> u64 {
+@trusted("scratch word k of np_w, arena_alloc(32 * 64) at np_init") @span(return, 32) @pre(k < 64) fn np_tw(k: u64) -> u64 {
     return np_w + 32 * k;
 }
 
@@ -167,8 +167,8 @@ fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
 // slot that is not warm while the frame has less gas than the cold
 // surcharge is not loaded at all and the access runs out of gas; its
 // account is still warmed. 1 when that happens to a20 / k32.
-fn np_cold_skip(a20: u64, k32: u64) -> u64 {
-    if gas_tempo < Fork.T4 || cf_gas >= gp(GP_COLD_SLOAD) - gp(GP_WARM) {
+@total fn np_cold_skip(a20: u64, k32: u64) -> u64 {
+    if gas_tempo < Fork.T4 || cf_gas >= wsub(gp(GP_COLD_SLOAD), gp(GP_WARM)) {
         return 0;
     }
     let aw = np_tw(60);
@@ -177,8 +177,13 @@ fn np_cold_skip(a20: u64, k32: u64) -> u64 {
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
     let e = sx_sfind(0, ai, kw, 0);
-    if e != 0 && load64(sx_ent(e - 1) + 104) == 1 {
-        return 0;
+    if e != 0 {
+        if e > SX_MAXS {
+            rt_fatal(95); return 0;
+        }
+        if sx_ef(e - 1, 13) == 1 {
+            return 0;
+        }
     }
     sx_warm_acct(ai);
     return 1;
@@ -193,12 +198,15 @@ fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
         return NP_OOG;
     }
     let e = hd_ent(a20, k32);
+    if e >= SX_MAXS {
+        rt_fatal(95); return NP_OOG;
+    }
     let cold = np_warm(a20, e);
     if NP_DEBUG == 2 {
         put(32); put(83); put(32); hd_phex(a20, 4); put(32); hd_phex(k32, 32); put(32); put_num(cold); put(10);
     }
     if cold {
-        if ev_use(gp(GP_COLD_SLOAD) - gp(GP_WARM)) == 0 {
+        if ev_use(wsub(gp(GP_COLD_SLOAD), gp(GP_WARM))) == 0 {
             return NP_OOG;
         }
     }
@@ -221,13 +229,16 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
             return NP_OOG;
         }
         let skip = np_cold_skip(a20, k32);
-        cf_gas = cf_gas + gp(GP_WARM);       // charged again below with the dynamic part
+        cf_gas = wadd(cf_gas, gp(GP_WARM));  // charged again below with the dynamic part
         if skip == 1 {
-            cf_gas = cf_gas - gp(GP_WARM);
+            cf_gas = wsub(cf_gas, gp(GP_WARM));
             return NP_OOG;
         }
     }
     let e = hd_ent(a20, k32);
+    if e >= SX_MAXS {
+        rt_fatal(95); return NP_OOG;
+    }
     let ea = sx_ent(e);
     let cur = ea + 40;
     let orig = ea + 72;
@@ -244,18 +255,18 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     let warm = gp(GP_WARM);
     let rf = 0;
     if w_eq(cur, val) {
-        g = g + warm;
+        g = wadd(g, warm);
     } else if w_eq(orig, cur) {
         if w_is_zero(orig) {
-            g = g + gp(GP_SSTORE_SET);
+            g = wadd(g, gp(GP_SSTORE_SET));
         } else {
-            g = g + gp(GP_SSTORE_RESET);
+            g = wadd(g, gp(GP_SSTORE_RESET));
             if w_is_zero(val) {
                 rf = gp(GP_SSTORE_CLEAR_REFUND);
             }
         }
     } else {
-        g = g + warm;
+        g = wadd(g, warm);
         if w_is_zero(orig) == 0 {
             if w_is_zero(cur) {
                 rf = neg(gp(GP_SSTORE_CLEAR_REFUND));
@@ -267,7 +278,7 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
             if w_is_zero(orig) {
                 rf = wadd(rf, gp(GP_SSTORE_SET_REFUND));
             } else {
-                rf = wadd(rf, gp(GP_SSTORE_RESET) - warm);
+                rf = wadd(rf, wsub(gp(GP_SSTORE_RESET), warm));
             }
         }
     }
@@ -276,7 +287,7 @@ fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     // write comes first (sstore_journal, then the charges), so a slot whose
     // charge runs out of gas is written anyway. Both show only where the
     // OOG is swallowed with no checkpoint revert: the DEX's pre-T1A flip.
-    if ev_use(warm) == 0 || ev_use(g - warm) == 0 {
+    if ev_use(warm) == 0 || ev_use(wsub(g, warm)) == 0 {
         if gas_tempo < Fork.T4 && w_eq(cur, val) == 0 {
             sx_sto_write(e, val);
         }
@@ -313,12 +324,12 @@ var np_nc_kc: u64;       // 20 bytes: the keychain address
 var np_nc_s1: u64;       // 32 bytes
 var np_nc_s2: u64;       // 32 bytes
 
-@once fn np_noncred_init() -> u64 {
+@once @total fn np_noncred_init() -> u64 {
     if np_nc_tok == 0 {
-        np_nc_tok = arena_alloc(20);
-        np_nc_kc = arena_alloc(20);
-        np_nc_s1 = arena_alloc(32);
-        np_nc_s2 = arena_alloc(32);
+        np_nc_tok = nd_alloc(20);
+        np_nc_kc = nd_alloc(20);
+        np_nc_s1 = nd_alloc(32);
+        np_nc_s2 = nd_alloc(32);
     }
     return 0;
 }
@@ -360,16 +371,23 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
 // sstore_storage_credits for an x -> 0 clear with minting off: the credit
 // balance of owner word aw is read (warm read, cold surcharge) and left as
 // is. 0 when out of gas.
-fn np_credit_read(aw: u64) -> u64 {
+@total fn np_credit_read(aw: u64) -> u64 {
     if w_eq(aw, tp_cred) {
         return 1;
     }
     if ev_use(gp(GP_WARM)) == 0 {
         return 0;
     }
-    let e = sx_sfind(0, sx_slot(tp_cred), aw, 1) - 1;
+    let e1 = sx_sfind(0, sx_slot(tp_cred), aw, 1);
+    if e1 == 0 {
+        rt_fatal(95); return 0;
+    }
+    if e1 > SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    let e = e1 - 1;
     if sx_warm_slot(e) {
-        if ev_use(gp(GP_COLD_SLOAD) - gp(GP_WARM)) == 0 {
+        if ev_use(wsub(gp(GP_COLD_SLOAD), gp(GP_WARM))) == 0 {
             return 0;
         }
     }
@@ -392,7 +410,7 @@ fn np_credit_read(aw: u64) -> u64 {
 }
 
 // TLOAD of a20 at k32 into out32.
-fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
+@total fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -400,7 +418,14 @@ fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
     w_from_be(aw, a20, 0, 20);
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
-    let te = sx_sfind(1, sx_slot(aw), kw, 1) - 1;
+    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    if t1 == 0 {
+        rt_fatal(95); return NP_OOG;
+    }
+    if t1 > SX_MAXT {
+        rt_fatal(95); return NP_OOG;
+    }
+    let te = t1 - 1;
     w_to_be(out32, 0, sx_tent(te) + 40);
     return NP_OK;
 }
@@ -437,7 +462,7 @@ fn np_group_load(a20: u64, k32: u64) -> u64 {
 
 // with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash;
 // code a lazy witness left out, tp_cmiss, has a non-empty hash).
-fn np_acct_code(a20: u64) -> u64 {
+@total fn np_acct_code(a20: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -445,7 +470,7 @@ fn np_acct_code(a20: u64) -> u64 {
     w_from_be(aw, a20, 0, 20);
     let i = sx_slot(aw);
     if sx_warm_acct(i) {
-        if ev_use(gp(GP_COLD_ACCOUNT) - gp(GP_WARM)) == 0 {
+        if ev_use(wsub(gp(GP_COLD_ACCOUNT), gp(GP_WARM))) == 0 {
             return NP_OOG;
         }
     }
@@ -460,7 +485,7 @@ fn np_acct_code(a20: u64) -> u64 {
 // T14, with_loaded_account's gas (np_acct_code's), then a nonzero
 // configuration commitment in the account extension (exec's tp_reg, set
 // through tempo_set_registered). Before T14: false, no read, no gas.
-fn np_retired_root(a20: u64) -> u64 {
+@total fn np_retired_root(a20: u64) -> u64 {
     np_flag = 0;
     if gas_tempo < Fork.T14 {
         return NP_OK;
@@ -574,7 +599,7 @@ fn np_ret_addr(a20: u64) -> u64 {
 // ---- ABI arguments ---------------------------------------------------------
 
 // Argument i (32 bytes) of calldata inp.
-@trusted("address of ABI word i of the call input: callers pass the input buffer and an argument index") fn np_arg(inp: u64, i: u64) -> u64 {
+@trusted("address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes") @span(return, 32) fn np_arg(inp: u64, i: u64) -> u64 {
     return inp + 4 + 32 * i;
 }
 
@@ -583,15 +608,15 @@ fn np_ret_addr(a20: u64) -> u64 {
 // precompile ABI decoding turns strict (dispatch.rs
 // abi_decoder_config_for_spec); before it alloy keeps the low 20 bytes.
 // Mainnet block 10,751,624 approves spender 0xaa..aa padded with 0xaa.
-fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
+@total fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
     if gas_tempo < Fork.T11 {
         return 1;
     }
     return hd_iszero(np_arg(inp, i), 12);
 }
 
-fn np_arg_addr(inp: u64, i: u64) -> u64 {
-    return np_arg(inp, i) + 12;
+@total fn np_arg_addr(inp: u64, i: u64) -> u64 {
+    return wadd(np_arg(inp, i), 12);
 }
 
 // ---- the seam --------------------------------------------------------------

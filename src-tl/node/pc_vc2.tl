@@ -151,7 +151,7 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
 // ---- slots ---------------------------------------------------------------
 
 // Base slot of validators[i]: keccak(pad(1)) + 6 i.
-fn v2_rec_base(i: u64, out32: u64) -> u64 {
+@total fn v2_rec_base(i: u64, out32: u64) -> u64 {
     let k = v2_w(0);
     let d = v2_w(1);
     np_u64_32(k, 1);
@@ -160,7 +160,7 @@ fn v2_rec_base(i: u64, out32: u64) -> u64 {
 }
 
 // Slot of active_indices element i into out32 (byte offset 8 (i % 4)).
-fn v2_ai_slot(i: u64, out32: u64) -> u64 {
+@total fn v2_ai_slot(i: u64, out32: u64) -> u64 {
     let k = v2_w(0);
     let d = v2_w(1);
     np_u64_32(k, 6);
@@ -247,9 +247,13 @@ fn v2_put_packed(s32: u64, off: u64, nb: u64, val: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
+    if off > 24 || nb > 8 {
+        return np_uns(122);     // unreachable: callers pass off <= 24, nb <= 8
+    }
     let i = 0;
     while i < nb fuel 32 {
-        store8(v + off + nb - 1 - i, (val >> (8 * i)) & 255);
+        let j = nb - i;                 // i < nb: j >= 1
+        store8(v + off + j - 1, (val >> (8 * i)) & 255);
         i = i + 1;
     }
     return np_sstore(v2_a, s32, v);
@@ -844,11 +848,11 @@ fn v2_append() -> u64 {
         let al = np_pid;
         let s = v2_w(25);
         v2_ai_slot(al, s);
-        r = v2_put_packed(s, v2_ai_off(al), 8, count + 1);
+        r = v2_put_packed(s, v2_ai_off(al), 8, wadd(count, 1));     // count < 2^32
         if r != NP_OK {
             return r;
         }
-        r = v2_set_len(6, al + 1);
+        r = v2_set_len(6, wadd(al, 1));     // al < 2^32
         if r != NP_OK {
             return r;
         }
@@ -869,15 +873,15 @@ fn v2_append() -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = v2_set_len(1, len + 1);
+    r = v2_set_len(1, wadd(len, 1));        // len < 2^32
     if r != NP_OK {
         return r;
     }
-    r = v2_map_put(v2_pk, 32, 3, count + 1);
+    r = v2_map_put(v2_pk, 32, 3, wadd(count, 1));
     if r != NP_OK {
         return r;
     }
-    r = v2_map_put(v2_ad, 20, 2, count + 1);
+    r = v2_map_put(v2_ad, 20, 2, wadd(count, 1));
     if r != NP_OK {
         return r;
     }
@@ -1475,7 +1479,7 @@ fn v2_idx_addr(sel: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = v2_map_put(na, 20, 2, idx + 1);
+    r = v2_map_put(na, 20, 2, wadd(idx, 1));     // idx < count (v2_get_active)
     if r != NP_OK {
         return r;
     }

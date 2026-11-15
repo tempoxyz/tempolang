@@ -226,7 +226,7 @@ fn vc_store_str(s32: u64, p: u64, l: u64) -> u64 {
             if pl == 0xffffffffffffffff {
                 return np_uns(122);             // unreachable: as above
             }
-            let pch = (pl + 31) / 32;
+            let pch = wadd(pl, 31) / 32;    // pl <= 0xffffffff: no wrap
             if pch > nch {
                 r = vc_clear_chunks(s32, nch, pch);
                 if r != NP_OK {
@@ -277,7 +277,7 @@ fn vc_delete_str(s32: u64) -> u64 {
         if pl == 0xffffffffffffffff {
             return np_uns(122);             // unreachable: as above
         }
-        r = vc_clear_chunks(s32, 0, (pl + 31) / 32);
+        r = vc_clear_chunks(s32, 0, wadd(pl, 31) / 32);     // pl <= 0xffffffff: no wrap
         if r != NP_OK {
             return r;
         }
@@ -373,7 +373,7 @@ fn vc_len() -> u64 {
 }
 
 // validators_array element i slot into out32.
-fn vc_elem_slot(i: u64, out32: u64) -> u64 {
+@total fn vc_elem_slot(i: u64, out32: u64) -> u64 {
     let k = vc_w(4);
     let d = vc_w(5);
     np_u64_32(k, 1);
@@ -412,7 +412,7 @@ fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
 // (detokenize keeps the low 8 bytes; a bool is word != 0), from T11 only a
 // canonical one (strict: upper 24 bytes zero; 0 or 1), which pc_abi.tl's
 // np_abi_ok has already required by then.
-fn vc_u64_ok(inp: u64, i: u64) -> u64 {
+@total fn vc_u64_ok(inp: u64, i: u64) -> u64 {
     return gas_tempo < Fork.T11 || hd_iszero(np_arg(inp, i), 24);
 }
 
@@ -420,7 +420,7 @@ fn vc_bool_ok(inp: u64, i: u64) -> u64 {
     return gas_tempo < Fork.T11 || np_arg_bool_ok(inp, i);
 }
 
-fn vc_bool(inp: u64, i: u64) -> u64 {
+@total fn vc_bool(inp: u64, i: u64) -> u64 {
     return hd_iszero(np_arg(inp, i), 32) == 0;
 }
 
@@ -591,7 +591,7 @@ fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     np_u64_32(es, 1);
-    np_u64_32(v, len + 1);
+    np_u64_32(v, wadd(len, 1));     // len < 2^32 (a Vec length)
     r = np_sstore(vc_a, es, v);
     np_out_len = 0;
     return r;

@@ -964,7 +964,7 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
 // NP_STR_MAXW chunk reads (52M gas at 100 each).
 @once fn np_t20_load_str(tok: u64, s: u64, dst: u64, cap: u64) -> u64 {
     if np_ls == 0 {
-        np_ls = arena_alloc(32 * 5);
+        np_ls = nd_alloc(32 * 5);
     }
     let k = np_ls;
     let v = np_ls + 32;
@@ -988,10 +988,10 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
     }
     let lw = np_ls + 64;
     w_from_be(lw, v, 0, 32);
-    if w_fits64(lw) == 0 || (w_low64(lw) - 1) / 2 > 0xffffffff {
+    if w_fits64(lw) == 0 || wsub(w_low64(lw), 1) / 2 > 0xffffffff {
         return np_t20_ovf();
     }
-    let n = (w_low64(lw) - 1) / 2;
+    let n = wsub(w_low64(lw), 1) / 2;
     if n > NP_STR_MAX {
         cap = 0;                             // metered until out of gas, kept nowhere
     }
@@ -1153,7 +1153,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     let sel = np_be(inp, 4);
     let op = np_t20_opi(sel);
-    np_t20_ops[op] = np_t20_ops[op] + 1;
+    np_t20_ops[op] = wadd(np_t20_ops[op], 1);
     if op == 63 || gas_tempo < np_t20_since(op) {
         return np_unknown_sel(sel);
     }
@@ -1358,7 +1358,7 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         if ms != NP_OK {
             return ms;
         }
-        return np_t20_set_policy(tok, caller20, np_be(np_arg(inp, 0) + 24, 8));
+        return np_t20_set_policy(tok, caller20, np_be(wadd(np_arg(inp, 0), 24), 8));
     }
     if op == 29 {
         // setSupplyCap(uint256)
@@ -2493,7 +2493,7 @@ var np_t_qtu: u64;                        // QuoteTokenUpdate(address,address)
 // the DEX's validate_usd_currency.
 @once fn np_t20_is_usd(tok: u64) -> u64 {
     if np_ls == 0 {
-        np_ls = arena_alloc(32 * 5);
+        np_ls = nd_alloc(32 * 5);
     }
     let c = np_ls + 128;
     let r = np_t20_load_str(tok, 4, c, 32);
@@ -2628,7 +2628,7 @@ fn np_t20_keccak(p: u64, n: u64, out32: u64) -> u64 {
 // the 5-word EIP-712 domain.
 @once fn np_t20_domain(tok: u64, out32: u64) -> u64 {
     if np_sbuf == 0 {
-        np_sbuf = mmap(NP_OUTCAP);
+        np_sbuf = nd_mmap(NP_OUTCAP);
     }
     let r = np_t20_load_str(tok, 2, np_sbuf, NP_OUTCAP);
     if r != NP_OK { return r; }
@@ -2691,7 +2691,7 @@ fn np_t20_permit(tok: u64, inp: u64) -> u64 {
     if r != NP_OK { return r; }
     r = np_use(3000);
     if r != NP_OK { return r; }
-    let vv = load8(np_arg(inp, 4) + 31);
+    let vv = load8(wadd(np_arg(inp, 4), 31));
     if vv != 27 && vv != 28 {
         return np_rev(E_INVALID_SIG);
     }
