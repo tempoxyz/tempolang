@@ -23,6 +23,13 @@ const BFP_NS2 = NSLOT - 1;
 const BFP_NS4 = NSLOT - 3;
 const BFP_NS6 = NSLOT - 5;
 const BFP_NS16 = NSLOT - 15;
+// bls12381_curve.tl: a G1 Jacobian point at slot s takes s .. s + 2;
+// ladder temps take 7 and 14 slots; a lookup table of n <= 16 points of
+// m <= 6 slots stays below 96.
+const BFP_NS3 = NSLOT - 2;
+const BFP_NS7 = NSLOT - 6;
+const BFP_NS14 = NSLOT - 13;
+const BFP_NS96 = NSLOT - 95;
 
 @slots(fe, 1) const S_ONE = 52;
 @slots(fe, 1) const S_ZERO = 53;

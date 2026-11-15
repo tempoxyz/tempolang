@@ -2,12 +2,6 @@
 // source: G1 and G2 have the same shape over Fp and Fp2).
 //   G1: y^2 = x^3 + 4 over Fp; G2: y^2 = x^3 + 4(u + 1) over Fp2 (M-twist).
 
-// A G1 Jacobian point at slot s takes s .. s + 2; ladder temps take 7 and 14
-// slots; a lookup table of n <= 16 points of m <= 6 slots stays below 96.
-const BFP_NS3 = NSLOT - 2;
-const BFP_NS7 = NSLOT - 6;
-const BFP_NS14 = NSLOT - 13;
-const BFP_NS96 = NSLOT - 95;
 @slots(fe, 12) const T_G1 = 288;
 @slots(fe, 20) const T_G1M = 300;
 @slots(fe, 20) const T_G2 = 320;
