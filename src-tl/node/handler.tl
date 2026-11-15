@@ -2307,7 +2307,7 @@ var px_rok: u64;              // worker: the last exec_par_run ran with writes a
 
 // The committer starts a window's notes (on 1 with TL_PARX_OWN) or keeps
 // none (0).
-fn exec_par_oclear(on: u64) -> u64 {
+@trusted("zeroes the PX_ON words of px_ot, allocated here at 8 * PX_ON bytes") fn exec_par_oclear(on: u64) -> u64 {
     if on == 1 && px_ot == 0 {
         px_ot = arena_alloc(8 * PX_ON);
         px_onn = 0;

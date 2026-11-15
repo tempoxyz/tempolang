@@ -162,6 +162,7 @@ var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
 var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers (k >= 2: on k)
+var pax_dauto: u64;          // set before pax_init: 1 lets an unset TL_PARX_D split each root over 4 when 16 or more CPUs are allowed (drivers/node_follow.tl, no D line)
 var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed; pax_dpin: the verifier's
 var pax_co: [u8; 128];       // pax_dpin: the committer's (its core)
 var pax_dp: u64;             // 1: the verifier is pinned beside the committer's core
@@ -352,6 +353,13 @@ fn pax_zero(m: u64) -> u64 {
     if w > wmax {
         w = wmax;
     }
+    // An unset TL_PARX_D on 16 or more allowed CPUs splits each root over
+    // 4 processes (Moderato 350001-355000 replay, median Mgas/s: 6,173
+    // against 5,184 with one root process at 16 cores, 6,051 against 5,458
+    // at 48).
+    if pax_dauto == 1 && na >= 16 {
+        pax_d = 4;
+    }
     let s = bufaddr(pax_sm);     // the committer's core
     pax_cpus(c0, bufaddr(pax_st), 30, s);
     pax_set(s, c0);
@@ -434,7 +442,7 @@ fn pax_nfree() -> u64 {
     let c = 0;
     let k = 0;
     while c < PAX_NCPU fuel PAX_NCPU {
-        if pax_bit(bufaddr(pax_cm), c) == 1 && pax_bit(bufaddr(pax_sm), c) == 0 {
+        if pax_bit(bufaddr(pax_cm), c) == 1 && pax_bit(bufaddr(pax_sm), c) == 0 && k < PAX_NCPU {
             k = k + 1;
         }
         c = c + 1;
@@ -537,7 +545,12 @@ fn pax_init() -> u64 {
     imp_pa_wait = pax_getenv(b, n, bufaddr(pax_k3), 13, 0);
     let pin = pax_getenv(b, n, bufaddr(pax_k4), 12, 1);
     let smt = pax_getenv(b, n, bufaddr(pax_k5), 12, 0);
-    pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1);
+    pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1099511627776);
+    if pax_d == 1099511627776 {
+        pax_d = 1;               // unset: pax_place may raise it to 4 (pax_dauto)
+    } else {
+        pax_dauto = 0;
+    }
     pax_txw = pax_getenv(b, n, bufaddr(pax_k7), 12, 0);
     pax_rec = pax_getenv(b, n, bufaddr(pax_k8), 12, 1);
     pax_sched = pax_getenv(b, n, bufaddr(pax_k9), 12, 1);
@@ -1281,7 +1294,9 @@ fn pax_sched_try() -> u64 {
     if sub > 65536 || cnt > 65536 {
         return pax_bad();        // pax_child keeps a window inside 65536 blocks
     }
-    while pax_sn < pax_cf fuel 65536 {
+    let it = 0;
+    while pax_sn < pax_cf && it < 65536 fuel 65536 {
+        it = it + 1;
         let sn = pax_sn;
         if sn >= 65536 {
             return pax_bad();    // a slice holds at least one block

@@ -1229,6 +1229,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and np_committee_set: the np 32-byte keys at a + off of the header's extra data |
 | `src-tl/exec/par_ahead.tl` | `pax_shm` | mmap(2) of n bytes, shared and anonymous; 0 on failure |
 | `src-tl/exec/par_ahead.tl` | `pax_env_read` | open, read and close of /proc/self/environ into the caller's cap bytes at b |
+| `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32, or 0) |
 | `src-tl/exec/par_ahead.tl` | `pax_getenv` | import.tl's imp_px_getenv: the decimal value of variable key (klen bytes) in the n environment bytes at e, else def |
 | `src-tl/exec/par_ahead.tl` | `pax_read` | open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable |
 | `src-tl/exec/par_ahead.tl` | `pax_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
@@ -1491,6 +1492,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler.tl` | `hd_bp` | hd_b, nd_alloc(512) at init |
 | `src-tl/node/handler.tl` | `hd_mcp` | hd_mc, nd_mmap(2 * HD_MC_N * 128) at init |
 | `src-tl/node/handler.tl` | `hd_fpw` | scratch word k of hd_fp, arena_alloc(32 * 20) at init |
+| `src-tl/node/handler.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, allocated here at 8 * PX_ON bytes |
 | `src-tl/node/handler.tl` | `hd_xw` | scratch word k of hd_x, arena_alloc(32 * 24) at init |
 | `src-tl/node/handler.tl` | `hd_kb` | word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
@@ -3909,7 +3911,10 @@ the flipped root and the four canaries. In a replay under TL_PARX,
 TL_PARX_D=k (k >= 2) starts the verifier with k processes: the placement
 gives the last workers' cores to it until k are free (or two workers are
 left), and the verifier forks its helpers once the first block is in the
-pipe, so they inherit the CPUs it was pinned to.
+pipe, so they inherit the CPUs it was pinned to. With TL_PARX_D unset and no D
+line, a replay on 16 or more allowed CPUs runs as TL_PARX_D=4 (Moderato
+350001-355000, median Mgas/s: 6,173 against 5,184 with one root process at
+16 cores, 6,051 against 5,458 at 48); below 16 the default stays 1.
 
 Where the EVM's code analyses come from, counted on the import driver over
 1,000 recent mainnet blocks (48,975,650..48,976,649, 380 transactions, 83

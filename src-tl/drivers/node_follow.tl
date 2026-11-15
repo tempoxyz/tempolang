@@ -1901,6 +1901,10 @@ fn yf_import() -> u64 {
     if ta_on == 1 || (quiet == 1 && pe == 0 && pipe_child == 0) {
         pax_dwant = 1;
     }
+    pax_dauto = 0;               // a D line set its own root processes
+    if ta_on == 0 {
+        pax_dauto = 1;
+    }
     pax_init();
     if ta_on == 1 {
         pax_dpin(ta_pid);
