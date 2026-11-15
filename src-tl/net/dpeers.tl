@@ -1700,6 +1700,19 @@ var dw_fcn: u64;
     return 0;
 }
 
+// dp_read_hello and dp_read_status of the received message.
+fn dw_read_hello() -> u64 {
+    let mn = dp_n;
+    let mp = dw_in_msg(dp_msg, mn);
+    return dp_read_hello(mp, mn);
+}
+
+fn dw_read_status() -> u64 {
+    let mn = dp_n;
+    let mp = dw_in_msg(dp_msg, mn);
+    return dp_read_status(mp, mn);
+}
+
 // One message (dp_id, dp_msg, dp_n) from slot i.
 @pre(i < DW_MAX) fn dw_msg(i: u64) -> u64 {
     let id = dp_id;
@@ -1717,9 +1730,7 @@ var dw_fcn: u64;
         return 0;
     }
     if dw_st[i] == DW_HELLO {
-        let mn = dp_n;
-        let mp = dw_in_msg(dp_msg, mn);
-        if id != 0 || dp_read_hello(mp, mn) != 0 {
+        if id != 0 || dw_read_hello() != 0 {
             dw_n_bad = dw_inc(dw_n_bad);
             dw_drop(i, 2);
             return 1;
@@ -1745,9 +1756,7 @@ var dw_fcn: u64;
         if id != 0x10 {
             return 0;
         }
-        let mn = dp_n;
-        let mp = dw_in_msg(dp_msg, mn);
-        if dp_read_status(mp, mn) != 0 || dp_snet != dw_net || dw_eq(dw_in_msg(dp_sgen, 32), dw_gen, 32) == 0 {
+        if dw_read_status() != 0 || dp_snet != dw_net || dw_eq(dw_in_msg(dp_sgen, 32), dw_gen, 32) == 0 {
             dw_n_bad = dw_inc(dw_n_bad);
             dw_drop(i, 0x10);
             return 1;
