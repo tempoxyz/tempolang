@@ -276,6 +276,12 @@ check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
 !1 check0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.report
 build0 < tests/safety/ok_span.tl
 check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
+# A span offset's lower bound: top - 32 * k below a stack top proven k slots
+# up stays in the span; past the bound it is a 65.
+!1 build0 < tests/safety/reject_span_down.tl => tests/safety/reject_span_down.out
+!1 check0 < tests/safety/reject_span_down.tl => tests/safety/reject_span_down.report
+build0 < tests/safety/ok_span_down.tl
+check0 < tests/safety/ok_span_down.tl => tests/safety/ok_span_down.report
 build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
 build0 < tests/safety/ok_once_grow.tl
