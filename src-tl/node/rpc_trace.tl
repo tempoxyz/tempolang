@@ -183,7 +183,7 @@ fn trq_parse(i: u64) -> u64 {
     if rpc_pl[i] == 0 || load8(o) != '{' {
         return 0;
     }
-    if rq_get(o, oe, rk_tracer) == 1 {
+    if rq_get(o, oe - o, rk_tracer) == 1 {
         if rq_is_str(rq_vo, rq_vn, rt_call) == 1 {
             trq_t = TRQ_CALL;
         } else if rq_is_str(rq_vo, rq_vn, rt_pre) == 1 {
@@ -196,16 +196,16 @@ fn trq_parse(i: u64) -> u64 {
             trq_t = TRQ_BAD;
         }
     }
-    if rq_get(o, oe, rk_tracerConfig) == 1 && rq_vn > 0 && load8(rq_vo) == '{' {
+    if rq_get(o, oe - o, rk_tracerConfig) == 1 && rq_vn > 0 && load8(rq_vo) == '{' {
         let c = rq_vo;
         let ce = rq_vo + rq_vn;
         let cl = trq_t == TRQ_CALL;
         let pr = trq_t == TRQ_PRE;
-        if cl && rq_get(c, ce, rk_withLog) == 1 { trq_log = trq_flag(rq_vo, rq_vn); }
-        if cl && rq_get(c, ce, rk_onlyTopCall) == 1 { trq_top = trq_flag(rq_vo, rq_vn); }
-        if pr && rq_get(c, ce, rk_diffMode) == 1 { trq_diff = trq_flag(rq_vo, rq_vn); }
-        if pr && rq_get(c, ce, rk_disableCode) == 1 { trq_nocode = trq_flag(rq_vo, rq_vn); }
-        if pr && rq_get(c, ce, rk_disableStorage) == 1 { trq_nost = trq_flag(rq_vo, rq_vn); }
+        if cl && rq_get(c, ce - c, rk_withLog) == 1 { trq_log = trq_flag(rq_vo, rq_vn); }
+        if cl && rq_get(c, ce - c, rk_onlyTopCall) == 1 { trq_top = trq_flag(rq_vo, rq_vn); }
+        if pr && rq_get(c, ce - c, rk_diffMode) == 1 { trq_diff = trq_flag(rq_vo, rq_vn); }
+        if pr && rq_get(c, ce - c, rk_disableCode) == 1 { trq_nocode = trq_flag(rq_vo, rq_vn); }
+        if pr && rq_get(c, ce - c, rk_disableStorage) == 1 { trq_nost = trq_flag(rq_vo, rq_vn); }
     }
     return 0;
 }
