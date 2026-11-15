@@ -327,7 +327,10 @@ allocation), so a program without them compiles as before:
 - `@bound(N)`: worst-case steps, callees included, at most N (loops count
   by fuel or a proven iteration bound);
 - `@total`: every trap site in it is proven unreachable and it calls only
-  `@total` functions; `@consensus` is `@run` and `@total`;
+  `@total` functions; `@consensus` is `@run` and `@total`; the checker
+  sees an assignment as the tokens `x =` or `g[k] =`, so a target starts
+  with its name and `(x) = E` or `(g)[k] = E` is error 36 (tests/safety
+  reject_paren_assign, reject_paren_place);
 - `@must`: its result is never dropped, overwritten unread or shadowed
   on any path;
 - `@rec(N)`: recursion whose first parameter drops at every call, depth at
