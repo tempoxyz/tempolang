@@ -47,7 +47,7 @@
 const PL_N = 131072;               // a power of two: the store, past both subpools' caps
 const PL_SMALL = 1024;             // raw bytes kept in an entry's own slot
 const PL_NONE = 18446744073709551615;
-const PL_LN = 16384;               // a power of two: dropped nonce lanes remembered (pl_lost_*)
+const PL_LN = 65536;               // a power of two: dropped nonce lanes remembered (pl_lost_*)
 const PL_SHEDK = 8589934592;       // pl_key: below it only entries of a dropped lane
 const PL_MAXIN = 131072;           // reth DEFAULT_MAX_TX_INPUT_BYTES
 const PL_BUFCAP = 1048576;
