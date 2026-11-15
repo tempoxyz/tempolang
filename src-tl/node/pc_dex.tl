@@ -2998,6 +2998,9 @@ fn dx_cancel(sender20: u64, id: u64) -> u64 {
 }
 
 fn dx_withdraw(user20: u64, tok20: u64, amt: u64) -> u64 {
+    if gas_tempo >= TEMPO_T8 {
+        return dx_withdraw_lg(user20, tok20, amt);   // pc_dexlg.tl: the checked module
+    }
     let cur = dx_w();
     let r = dx_bal_read(cur, user20, tok20);
     if r != NP_OK {
