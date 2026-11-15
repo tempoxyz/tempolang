@@ -431,7 +431,8 @@ fn rh_serve(fd: u64) -> u64 {
     if ka == 0 {
         rh_rest = 0;
     }
-    rpc_handle(rh_buf + body, clen);
+    // (a front worker's eth_sendRawTransaction calls: node/rpc_workers.tl)
+    rfr_handle(rh_buf + body, clen);
     let h = 0;
     if ka == 1 {
         h = rh_crlf(rh_hdr, bufaddr(rh_ok_ka));

@@ -412,3 +412,5 @@ build0 < tests/safety/ok_infer_ret_top.tl
 check0 < tests/safety/ok_infer_ret_top.tl => tests/safety/ok_infer_ret_top.report
 build0 < tests/safety/ok_cap_join_ijfull.tl
 check0 < tests/safety/ok_cap_join_ijfull.tl => tests/safety/ok_cap_join_ijfull.report
+!1 build0 < tests/safety/reject_paren_assign.tl => tests/safety/reject_paren_assign.out
+!1 build0 < tests/safety/reject_paren_place.tl => tests/safety/reject_paren_place.out

@@ -39,17 +39,13 @@ const TZ_TOP = 140737488355328;   // 2^47: every arena block lies below it
     return arena_alloc(n);
 }
 
-@trusted("evm.tl's ev_init, not checked yet: allocates the EVM's tables once") fn tz_ev_init() -> u64 {
-    return ev_init();
-}
-
 fn tz_init() -> u64 {
     if tz_inited == 1 {
         return 0;
     }
     tz_inited = 1;
     sx_init();
-    tz_ev_init();
+    ev_init();
     let w = tz_alloc(32 * TX_N);
     let d = tz_alloc(TZ_DATACAP);
     let al = tz_alloc(32 * TZ_MAXAL);
@@ -285,7 +281,7 @@ fn tz_apply_auths() -> u64 {
         if auth >= SX_MAXA { rt_fatal(99); return 0; }
         if ok == 1 {
             sx_warm_acct(auth);
-            if sx_clen[auth] != 0 && tz_ev_delegate(auth) == 0 {
+            if sx_clen[auth] != 0 && ev_delegate(auth) == 0 {
                 ok = 0;
             } else if sx_nonce[auth] != w_low64(a + 64) {
                 ok = 0;
@@ -439,30 +435,6 @@ fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
     return ecrecover_address(v);
 }
 
-@trusted("evm.tl's ev_delegate, not checked yet: 1 + the EIP-7702 delegate's account index, or 0") fn tz_ev_delegate(i: u64) -> u64 {
-    return ev_delegate(i);
-}
-
-@trusted("evm.tl's ev_create_addr, not checked yet: the CREATE address of sender and nonce into word d") fn tz_ev_create_addr(d: u64, sender: u64, nonce: u64) -> u64 {
-    return ev_create_addr(d, sender, nonce);
-}
-
-@trusted("evm.tl's ev_do_create, not checked yet: runs a create frame") fn tz_ev_do_create(sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> u64 {
-    return ev_do_create(sender, t, value, init, n, gas, depth);
-}
-
-@trusted("evm.tl's ev_transfer, not checked yet: moves value between two accounts") fn tz_ev_transfer(from: u64, to: u64, v: u64) -> u64 {
-    return ev_transfer(from, to, v);
-}
-
-@trusted("evm.tl's ev_precompile, not checked yet: runs a precompile frame") fn tz_ev_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
-    return ev_precompile(i, inp, n, gas);
-}
-
-@trusted("evm.tl's ev_exec_frame, not checked yet: runs a call frame") fn tz_ev_exec_frame(code: u64, clen: u64, self: u64, caller: u64, value: u64, data: u64, dlen: u64, stat: u64, gas: Gas, depth: u64) -> u64 {
-    return ev_exec_frame(code, clen, self, caller, value, data, dlen, stat, gas, depth);
-}
-
 // The embedder's fee hooks: node handler.tl, the SPF's zhandler.tl or
 // exec's tempo_iface_stub.tl.
 @trusted("the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes") fn tz_tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
@@ -571,7 +543,7 @@ fn tx_run() -> u64 {
     if tempo && tp_root_key_retired(sender) {
         return TXERR_OTHER;
     }
-    if tz_rpc == 0 && sx_clen[sender] != 0 && tz_ev_delegate(sender) == 0 {
+    if tz_rpc == 0 && sx_clen[sender] != 0 && ev_delegate(sender) == 0 {
         return TXERR_SENDER_CODE;
     }
     // intrinsic gas
@@ -767,18 +739,18 @@ fn tx_run() -> u64 {
     let value = tz_f(TX_VALUE);
     if is_create {
         let aw = tz_tw(6);
-        tz_ev_create_addr(aw, sender, nonce);
+        ev_create_addr(aw, sender, nonce);
         let t = sx_slot(aw);
         if t >= SX_MAXA { rt_fatal(99); return 0; }
         sx_warm_acct(t);
-        st = tz_ev_do_create(sender, t, value, tz_data, tz_dlen, gas, 0);
+        st = ev_do_create(EV_REC, sender, t, value, tz_data, tz_dlen, gas, 0);
         left = ev_r_gas;
     } else {
         let t = sx_slot(tz_f(TX_TO));
         if t >= SX_MAXA { rt_fatal(99); return 0; }
         sx_warm_acct(t);
         let codei = t;
-        let dl = tz_ev_delegate(t);
+        let dl = ev_delegate(t);
         if dl != 0 {
             if dl > SX_MAXA { rt_fatal(99); return 0; }
             codei = dl - 1;
@@ -798,16 +770,16 @@ fn tx_run() -> u64 {
         } else {
             sx_make_live(t);
             sx_touch_j(t);
-            tz_ev_transfer(sender, t, value);
+            ev_transfer(sender, t, value);
             if codei >= SX_MAXA { rt_fatal(99); return 0; }
             if pre {
                 tp_caller = sender + 1;
-                st = tz_ev_precompile(t, tz_data, tz_dlen, gas);
+                st = ev_precompile(t, tz_data, tz_dlen, gas);
                 tp_caller = 0;
             } else if sx_clen[codei] == 0 {
                 ev_r_gas = gas;
             } else {
-                st = tz_ev_exec_frame(sx_code[codei], sx_clen[codei], t, sender, value, tz_data, tz_dlen, 0, gas, 0);
+                st = ev_exec_frame(EV_REC, sx_code[codei], sx_clen[codei], t, sender, value, tz_data, tz_dlen, 0, gas, 0);
             }
             left = ev_r_gas;
             if st != EV_OK {

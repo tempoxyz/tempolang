@@ -2308,6 +2308,8 @@ var rpc_extra_ret: u64;
 
 // ---- dispatch -----------------------------------------------------------------
 @roots(report) fn rpc_dispatch(m: u64, mn: u64) -> u64 {
+    // a validator's front worker (node/rpc_workers.tl rfr_dispatch)
+    if rfr_ph != 0 { return rfr_dispatch(m, mn); }
     if rq_eq(m, mn, rn_chainId) == 1 { return rj_qty(imp_chain); }
     if rq_eq(m, mn, rn_blockNumber) == 1 {
         if rs_have == 0 { return rj_qty(0); }
