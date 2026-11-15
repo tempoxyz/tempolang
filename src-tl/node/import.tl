@@ -1642,6 +1642,9 @@ var imp_px_k7: [u8; 16] = "TL_PAR_TIME=";
 var imp_px_tim: u64;        // TL_PAR_TIME=1: the per-tx timers (a clock call each, so off by default)
 var imp_px_troot: u64;      // parallel blocks: receipts and state roots (us)
 var imp_px_lbl4: [u8; 16] = " par_root_us=";
+var imp_px_tm: u64;         // TL_PAR_TIME: committer waiting for sharded-commit marks (us)
+var imp_px_ts: u64;         // TL_PAR_TIME: the committer's serial tx loop less its waits (us)
+var imp_px_lbl5: [u8; 32] = " par_mark_us= par_ser_us=";
 var imp_px_rb: u64;         // the committer's next receipt: its bloom from the worker (0: compute it)
 
 fn imp_px_clk() -> u64 {
@@ -1694,6 +1697,12 @@ fn imp_px_summary() -> u64 {
     put_num(imp_px_nfast);
     imp_px_put(bufaddr(imp_px_lbl4), 13);
     put_num(imp_px_troot);
+    if imp_px_tim == 1 {
+        imp_px_put(bufaddr(imp_px_lbl5), 13);
+        put_num(imp_px_tm);
+        imp_px_put(bufaddr(imp_px_lbl5) + 13, 12);
+        put_num(imp_px_ts);
+    }
     return 0;
 }
 
@@ -2245,12 +2254,18 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if st == 1 {
         exec_par_full(full);
         let j = 0;
+        let tm0 = imp_px_us();
         while imp_px_shd == 2 && imp_px_kmem != 0 && imp_px_aff == 1 && load8(h + 53) == 0 fuel 18446744073709551615 {
             j = j + 1;
             if (j & 255) == 0 && imp_px_anydead() == 1 && load8(h + 53) == 0 {
                 break;
             }
             syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        if tm0 != 0 {
+            let tm1 = imp_px_us();
+            imp_px_tm = imp_px_tm + tm1 - tm0;
+            t1 = tm1;
         }
         if full == 0 && imp_px_aff == 1 && load8(h + 53) == 1 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 {
             exec_par_fast(1);            // sharded commit: no other worker wrote its reads
@@ -2414,6 +2429,11 @@ fn imp_execute1(blk: u64) -> u64 {
     let seen_sys = 0;
     let kk = 0;                  // the receipt's index (k less the skipped)
     let ran = 0;
+    let lt0 = 0;
+    let lw0 = imp_px_tw + imp_px_tm;
+    if imp_px_on == 1 {
+        lt0 = imp_px_us();
+    }
     k = 0;
     while k < n fuel IMP_MAX_TX {
         let t = pv[txs] + k;
@@ -2518,6 +2538,9 @@ fn imp_execute1(blk: u64) -> u64 {
         }
         kk = kk + 1;
         k = k + 1;
+    }
+    if lt0 != 0 {
+        imp_px_ts = imp_px_ts + imp_px_us() - lt0 - (imp_px_tw + imp_px_tm - lw0);
     }
     let le = imp_lanes_end(hf, seen_sys);
     if le != 0 {
