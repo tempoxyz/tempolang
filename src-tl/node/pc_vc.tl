@@ -226,7 +226,7 @@ fn vc_store_str(s32: u64, p: u64, l: u64) -> u64 {
             if pl == 0xffffffffffffffff {
                 return np_uns(122);             // unreachable: as above
             }
-            let pch = (pl + 31) / 32;
+            let pch = wadd(pl, 31) / 32;    // pl <= 0xffffffff: no wrap
             if pch > nch {
                 r = vc_clear_chunks(s32, nch, pch);
                 if r != NP_OK {
@@ -277,7 +277,7 @@ fn vc_delete_str(s32: u64) -> u64 {
         if pl == 0xffffffffffffffff {
             return np_uns(122);             // unreachable: as above
         }
-        r = vc_clear_chunks(s32, 0, (pl + 31) / 32);
+        r = vc_clear_chunks(s32, 0, wadd(pl, 31) / 32);     // pl <= 0xffffffff: no wrap
         if r != NP_OK {
             return r;
         }
@@ -591,7 +591,7 @@ fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     np_u64_32(es, 1);
-    np_u64_32(v, len + 1);
+    np_u64_32(v, wadd(len, 1));     // len < 2^32 (a Vec length)
     r = np_sstore(vc_a, es, v);
     np_out_len = 0;
     return r;

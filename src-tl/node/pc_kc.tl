@@ -825,11 +825,11 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
     }
     let adv = 0xffffffffffffffff;
     if pe <= 0xffffffffffffffff / period {
-        adv = period * pe;
+        adv = wmul(period, pe);       // no wrap: pe <= max / period
     }
     let next = 0xffffffffffffffff;
     if pend <= 0xffffffffffffffff - adv {
-        next = pend + adv;
+        next = wadd(pend, adv);       // no wrap: pend <= max - adv
     }
     r = np_sload(np_a_kc, ls1, l1);
     if r != NP_OK {
@@ -1296,6 +1296,9 @@ fn kc_first_dup(p: u64, n: u64, stride: u64, klen: u64) -> u64 {
 // among n items of klen bytes at p, p + stride, ...
 fn kc_dups(p: u64, n: u64, stride: u64, klen: u64) -> u64 {
     if gas_tempo >= Fork.T11 {
+        if n > KC_USE20_MAX {
+            return NP_OOG;              // 20 * n past u64: out of gas
+        }
         let r = np_use(20 * n);
         if r != NP_OK {
             return r;
@@ -1317,6 +1320,9 @@ fn kc_validate_scope(sc: u64) -> u64 {
     }
     let r = NP_OK;
     if gas_tempo >= Fork.T11 {
+        if nr > KC_USE20_MAX {
+            return NP_OOG;              // 20 * nr past u64: out of gas
+        }
         r = np_use(20 * nr);
         if r != NP_OK {
             return r;
@@ -1394,6 +1400,9 @@ fn kc_validate_scopes(l: u64, end: u64) -> u64 {
     let n = kc_u64w(l);
     let r = NP_OK;
     if gas_tempo >= Fork.T11 {
+        if n > KC_USE20_MAX {
+            return NP_OOG;              // 20 * n past u64: out of gas
+        }
         r = np_use(20 * n);
         if r != NP_OK {
             return r;
@@ -1445,10 +1454,10 @@ fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
         return r;
     }
     // load_checked_len past u32, then checked_position(len): UnderOverflow
-    if hd_iszero(v, 28) == 0 || np_be(v + 28, 4) == 0xffffffff {
-        return kc_panic11();
-    }
     let len = np_be(v + 28, 4);
+    if hd_iszero(v, 28) == 0 || len >= 0xffffffff {
+        return kc_panic11();                    // len is at most 0xffffffff
+    }
     let pv = kc_sw(13);
     np_u64_32(pv, len + 1);
     r = np_sstore(np_a_kc, ps, pv);
@@ -1476,7 +1485,11 @@ fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
             return r;
         }
         let off = (len % per) * klen;
-        hd_copy(v + 32 - off - klen, el, klen);
+        if off + klen > 32 {
+            return np_uns(97);                  // unreachable: off + klen <= per * klen <= 32
+        }
+        let at = 32 - (off + klen);
+        hd_copy(v + at, el, klen);
         r = np_sstore(np_a_kc, es, v);
     } else {
         kc_add(es, d, len);
@@ -1665,7 +1678,8 @@ var kc_r: u64;           // 20 scratch words
 var kc_n: u64;           // length of the last kc_vlen
 
 // Calldata and set loops: bounded by the calldata's length or by gas.
-const KC_FUEL = 0xffffffff;
+const KC_FUEL = 0xffffffffffffffff;
+const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 
 @once @trusted("word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19") @span(return, 32) @pre(k <= 19) fn kc_rw(k: u64) -> u64 {
     if kc_r == 0 {
@@ -1785,7 +1799,7 @@ fn kc_set_delete(len32: u64, klen: u64) -> u64 {
     }
     let slots = n2;
     if klen == 4 {
-        slots = (n2 + 7) / 8;
+        slots = wadd(n2, 7) / 8;      // n2 < 2^32: no wrap
     }
     let d = kc_rw(8);
     keccak256(len32, 32, d);
@@ -1929,6 +1943,9 @@ fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
         // a broken set invariant (Rust: a debug_assert); unreachable, only
         // this precompile writes these slots
         return np_uns(97);
+    }
+    if pos == 0 {
+        return np_uns(97);      // unreachable: pv is nonzero and its top 28 bytes are zero
     }
     let last = len - 1;
     let d = kc_w(19);

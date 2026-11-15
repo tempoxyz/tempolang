@@ -57,10 +57,10 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     ch_inited = 1;
     ch_a = np_c20(0x4d505000);
     ch_cred = np_c20(0x10600000);
-    ch_b = arena_alloc(1024);
-    ch_id = arena_alloc(32);
-    ch_sk = arena_alloc(32);
-    ch_st = arena_alloc(32);
+    ch_b = nd_alloc(1024);
+    ch_id = nd_alloc(32);
+    ch_sk = nd_alloc(32);
+    ch_st = nd_alloc(32);
     ch_t_topup = np_c32(0x2a96f534665f3150, 0x977dd4c35d91373c, 0x74030288edbb3cf8, 0x3c527dd25012364f);
     ch_t_cancel = np_c32(0x6bbcbc59913c43e5, 0x67847487b95410b0, 0xb65cf253531b1c65, 0x05b21f8359c838fe);
     ch_t_closereq = np_c32(0xf5a36fc00a96cbb9, 0xcf1f8f59299165e1, 0xd8ffffe94396d829, 0x04b4da524d16bbce);
@@ -69,11 +69,11 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     ch_dom_main = np_c32(0x6465ffa0b0c1e7cf, 0xc1a894ba54d79615, 0xbc06fd7cc9cfec55, 0x8f3df82189d17367);
     ch_dom_test = np_c32(0xa3aa475070603a80, 0x823360e5a4a0d3b4, 0xfe2cd4e82a109ee3, 0xc21a4640a199688d);
     ch_t_opened = np_c32(0xdebaba36f0e9c797, 0x8f536fed432d9360, 0xb1f9646d7ca88531, 0xc34c3eae43f154a7);
-    ch_ow = arena_alloc(416);
+    ch_ow = nd_alloc(416);
     ch_vth = np_c32(0x4730b4b2fe8de522, 0x475e80e010877c5b, 0x58ad10eb07fd0436, 0x615ee123f743bbe8);
     // EIP712_DOMAIN_TYPEHASH, NAME_HASH ("TIP20 Channel Reserve"), VERSION_HASH ("1")
-    ch_pt = arena_alloc(32);
-    ch_dom_buf = arena_alloc(160);
+    ch_pt = nd_alloc(32);
+    ch_dom_buf = nd_alloc(160);
     hd_copy(ch_dom_buf, np_c32(0x8b73c3c69bb8fe3d, 0x512ecc4cf759cc79, 0x239f7b179b0ffaca, 0xa9a75d522b39400f), 32);
     hd_copy(ch_dom_buf + 32, np_c32(0x131992c67b15deae, 0x2fea2ee6e0448ff6, 0x217787c4722ce1b4, 0x6fba946132054433), 32);
     hd_copy(ch_dom_buf + 64, np_c32(0xc89efdaa54c0f20c, 0x7adf612882df0950, 0xf5a951637e0307cd, 0xcb4c672f298b8bc6), 32);
@@ -548,7 +548,7 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if before != after + 1 {
+    if before != wadd(after, 1) {      // after + 1 cannot wrap: the clear minted 1
         return np_uns(84);  // Fatal in the reference; unreachable: the clear minted 1, the write spends 1
     }
     return NP_OK;
