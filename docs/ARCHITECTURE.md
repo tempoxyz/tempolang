@@ -82,6 +82,9 @@ document until it has them.
 | secp256k1 recovery scalars: safegcd inversion (1/Z mod p, 1/r mod n) and exact 64-bit GLV split | inversion 1.5 us vs 3.6-4.1 us, split 0.3-0.5 us vs 1.6-2.4 us (two of each per recovery); ecrecover A/B best 15.7k vs 14.8k /s (shared Hand, nice 15, noisy) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | secp256k1 batched recovery (ec_recover_batch: shared 1/r and 1/Z inversions, 1,024-entry G table), TL_SIGBATCH in the recovery workers, classification, import and replay workers, TL_SIGCACHE sender cache | per signature 25.4 us (main, one at a time) -> 24.2 us (one) / 22.3 us (batch 64-256); builder 1 core 16.9k -> 17.9-18.0k tx/s; 1-core replay +5-9% (paired runs) | (this PR) | (next docs change) | Hand: crypto/drivers/ecrecover_batch_bench.tl, scripts/node-build/bench.sh RCW 0 / 4 with CHECK import all_ok=1, moderato replay 350001-353000 all_ok=3000 |
+| secp256k1 recovery JIT: lazy field reduction (products and sums below 2^256 inside the generated entries, reduced on the way out; h = 0 tested as 0 or p) and 3X^2/2 as X^2 plus its half | per recovery 266.0k -> 243.9k user instructions (-8.3%), user cycles mean 95.6k -> 92.8k (-2.9%, about 23.6 -> 22.9 us at ~4 GHz; 5 interleaved runs, shared Hand); h200 replay of blocks 1-30 on one pinned core: 273.8G -> 262.1G user instructions, 1,041-1,082 -> 1,097-1,135 Mgas/s; TL_PARX=3 on 4 cores 2,207-2,347 -> 2,248-2,454 Mgas/s (3 interleaved rounds, all_ok=30 each) | (this PR) | (next docs change) | Hand: crypto/drivers/ecrecover_batch_bench.tl under perf stat; tests/crypto/secp256k1/run.sh (43,218 checks, sjc_lazy among them); 120,000 random (hash, r, s, v) recovered identically to main; scripts/node-follow/build.sh STATE_FILES=full on ~/lanes/r-bench-out/h200 |
+| secp256k1 recovery on an 8-lane AVX-512 IFMA engine (secp256k1_jit.tl kv_build: 5 x 52-bit limbs, odd signed fixed-window digits so eight signatures add in lockstep, gathers from per-lane offsets, Z = 0 lanes and halves of 2^128 or more back to the scalar code; EVEX IFMA forms in x86_jit.tl) | per recovery, batches of 8 / 64 / 256 on one core: 9.0 / 9.0 / 8.8 us against 23.0 / 23.6 / 21.5 us scalar (best of seven, three interleaved runs, busy Hand; 512 is two batches of EB_MAX 256); h200 replay of blocks 1-30 on one pinned core, TL_IFMA=0 vs on, same binary: 262.1G -> 192.7G user instructions, 100.3-102.5G -> 70.5-77.2G user cycles, 686-1,043 -> 1,253-1,385 Mgas/s; TL_PARX=3 on 4 cores 1,899-2,516 -> 2,064-3,013 Mgas/s (three interleaved rounds, all_ok=30 and state_ok=30 in every run) | (this PR) | (next docs change) | Hand (EPYC 9255): tests/crypto/secp256k1/run.sh (43,218 + 737 checks, 2,400-tuple IFMA cmp); 240,000 random and crafted (hash, r, s, v) identical to the scalar batch (drivers/ecrecover_batch_bench.tl cmp); tests/crypto/x86/run.sh 8,800 encodings match GNU as; scripts/meter.sh --check; scripts/node-follow/build.sh STATE_FILES=full on ~/lanes/r-bench-out/h200 |
+| secp256k1 batched recovery: R's square root, u1 / u2 (Montgomery mod n), the GLV split, the digit recoding and both batched inversions (1/r mod n, 1/Z mod p: one chain per lane across groups of eight) on the IFMA engine; 12 EVEX forms in x86_jit.tl | per recovery, batches of 8 / 64 / 256 on one core: 9.3-9.6 / 9.3-12.3 / 9.1-10.6 -> 5.9-6.1 / 5.6-5.8 / 5.4-5.5 us (best of seven, three interleaved runs, busy Hand, load ~8.7); user cycles 42.0-42.6k / 43.3-46.6k / 46.3-46.5k -> 25.6-26.9k / 25.0-25.6k / 24.3-24.9k, instructions 116.6k / 114.7k / 114.5k -> 62.2k / 56.4k / 55.8k; h200 replay of blocks 1-30 on one pinned core: 192.7G -> 164.6G user instructions, 79.5-84.7G -> 69.0-71.9G user cycles, 516-826 -> 829-934 Mgas/s (new ahead in every round); TL_PARX=3 on 4 cores 261.9-267.9G -> 239.9-250.3G user instructions, 115.0-120.5G -> 104.1-116.5G user cycles, 1,127-1,748 -> 1,166-2,011 Mgas/s in three further rounds (new ahead in each; the first three, at load 9-13, scattered 454-1,567 both ways) (interleaved against lane/r-ifma, all_ok=30 and state_ok=30 in every run, TL_IFMA=0 too) | (this PR) | (next docs change) | Hand (EPYC 9255): tests/crypto/secp256k1/run.sh (43,218 + 737 checks, 2,400-tuple IFMA cmp in eight batch sizes); 300,000 random and crafted (hash, r, s, v) identical to the scalar batch (drivers/ecrecover_batch_bench.tl cmp); tests/crypto/x86/run.sh 10,000 encodings match GNU as; scripts/meter.sh --check; scripts/node-follow/build.sh STATE_FILES=full on ~/lanes/r-bench-out/h200 |
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | [7da4e90](https://github.com/tempoxyz/tempolang/commit/7da4e90) | Hand: tests/node/par/run.sh |
 | Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
 | Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 194 `@capacity` counters in 94 files under src-tl (74 fatal, 97 drop, 7 full, 2 evict, 14 trusted); 7 unchecked stores found and fixed; 1 unsound proof found by the soundness fuzzer's capacity draw and fixed (0 failures in 20,000 programs after); validator build: 12 dispatchers, 100 roots, 11 bound | [#296](https://github.com/tempoxyz/tempolang/pull/296) | [337e3d88](https://github.com/tempoxyz/tempolang/commit/337e3d8845265cfe351e7c35f0442d52cca6af3e) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
@@ -1070,6 +1073,17 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `k6_adds` | table offsets from ec_naf digits, which ec_wnaf keeps below 2^(w+1) but no @range states |
 | `src-tl/crypto/secp256k1.tl` | `k6_shamir` | runs the JIT-generated Shamir loop through call2 and counts bails in an unbounded counter |
 | `src-tl/crypto/secp256k1.tl` | `ecb_ninv` | dispatches to JIT-generated code through call2 on k6n addresses |
+
+| `src-tl/crypto/secp256k1.tl` | `ecv_fill` | 8-byte stores at k6j_kv + KV_IZ..KV_IY rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8, entry i < EB_MAX from ec_recover_batch |
+| `src-tl/crypto/secp256k1.tl` | `ecv_lane_put` | 8-byte stores into kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lane l < 8, slot j < 8; k6v slot a from ec_recover_batch's entries |
+| `src-tl/crypto/secp256k1.tl` | `ecv_lane_copy` | 8-byte loads and stores in kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lanes l, k < 8 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_got` | 8-byte loads at k6j_kv + KV_BAD and KV_OW rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_run` | runs the IFMA engine through call2 on k6j_kv and a group's address, counts lanes in unbounded counters |
+| `src-tl/crypto/secp256k1.tl` | `ecv_inv8n` | 8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_inv8p` | 8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_out32` | 8-byte loads in kv's group slots (KV_MAP bytes mmap'd by kv_build); off below 16352 from entry indices below EB_MAX |
+| `src-tl/crypto/secp256k1.tl` | `ecv_batch` | group and lane indices below EB_MAX / 8 and 8 from ecb_gidx, words at kv's group slots (KV_MAP bytes mmap'd by kv_build); runs the engine's inversions through call2 |
+| `src-tl/crypto/secp256k1.tl` | `ecv_sqrt` | 8-byte loads and stores at k6j_kv + KV_QX..KV_QD rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8, entries below EB_MAX from ec_recover_batch; runs the engine's square root through call2 |
 | `src-tl/crypto/secp256k1.tl` | `ec_recover_batch` | batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states |
 | `src-tl/crypto/secp256k1.tl` | `ecrecover_bytes` | v - 27 under (v == 27 or v == 28), a disjunction the prover does not narrow |
 | `src-tl/crypto/secp256k1_ecdh.tl` | `ct_ecdh_load_pt` | p64 is ecdh_mul's nonzero point argument: 64 caller-owned bytes |
@@ -3809,6 +3823,61 @@ posts no job for a 0x76 one, pr_classify and vt_mempool_hints take it, so
 a transaction recovered at admission is not recovered again at
 classification or at a peer block's import.
 
+On a CPU with AVX-512 IFMA (cpuid leaf 7 ebx bit 21, plus AVX-512 F, BW and
+VL and the OS's zmm state; TL_IFMA=0 turns it off) secp256k1_use_jit also
+builds an 8-lane engine (secp256k1_jit.tl kv_build) and ec_recover_batch
+runs every pass on it eight entries at a time. Field elements are 5 x
+52-bit limbs, one zmm per limb with lane l in qword l, kept normalized
+(limbs below 2^52, the top one below 2^48 + 2^8) because vpmadd52luq/huq
+read only 52 bits of each operand: a mul or sqr is the ten product columns
+in two accumulator sets, columns 5..9 split at bit 52 and folded by
+2^260 = 0x1000003D10 mod p without a serial carry, then the bits from 2^256
+folded by 0x1000003D1 and one carry chain; sums and differences are inline
+linear combinations plus K p with K twice the negative coefficients.
+
+Pass 1 checks r, s and the recovery id per entry and takes R's square root
+for every eight entries past them (two or more; one alone stays on the
+scalar code): y = (x^3 + 7)^((p+1)/4) on libsecp256k1's addition chain,
+253 squarings in a loop that keeps the value in registers and 13 products,
+then y and y^2 - x^3 - 7 reduced below p, so the entry is invalid where the
+second is not 0. With three or more valid entries ecv_batch puts them in
+groups of eight (the last padded with copies of its first entry), kept in
+kv's group slots. Pass 2: each lane's 1/r by Montgomery's trick down its
+own chain across the groups (radix-2^52 Montgomery products mod n, three
+per group) and one eight-value inversion on the scalar code. Pass 3: per
+group the engine's prep computes u2 = s/r and u1' = z/r as Montgomery
+products (w = (1/r) 2^260 first), splits both on libsecp256k1's lattice
+(c1 and c2 rounded from the full products, then r1 = k - c1 a1 - c2 a2 and
+r2 = c1 (-b1) - c2 b2 mod 2^156, both below 2^129 in size; u1 = -u1' by
+flipping its halves' signs) and writes the gather records from closed-form
+digits: for an odd half h the odd signed digits d_i of window w are
+2 e_i + 1 - 2^w, e_i the base-2^w digits of h / 2 + 2^129, so a digit's
+table entry and sign come from x = e_i - 2^(w-1) by a shift and an xor
+(w = 5 for b1 R and b2 lambda R, 26 digits; w = 10 for a1 G and a2 lambda G
+over a 512-entry G table, 13 digits). All lanes then take the same 125
+doublings and 78 mixed additions with no per-lane branch, table entries
+come by vpgatherqq from per-lane offsets and negation is a masked 2p - y;
+an even half is taken plus one and corrected by a masked addition at the
+end. R's table (R, 3R, ..., 31R) is built per group on the curve isomorphic
+under Z(2R) and brought to one Z, and each G addition scales G's x and y by
+that Z's square and cube (libsecp256k1's effective-affine trick). Pass 4:
+every 1/Z mod p the way pass 2 finds 1/r, then x = X / Z^2 and y = Y / Z^3
+per lane, reduced below p and written out as bytes. Additions are
+incomplete, but Z3 = Z1 H, so an addition of equal or opposite points
+leaves Z = 0 for good: every lane whose final Z is 0 (or whose half would
+reach 2^129, never seen), and every group of fewer than three entries, is
+recomputed by ecb_mul and its Jacobian result put back in its lane (Z = 1 at
+infinity), so results equal the scalar code's entry by entry
+(tests/crypto/secp256k1/run.sh compares 2,400 crafted and random tuples in
+batches of 256, 8, 13, 64, 1, 3, 10 and 27, drivers/ecrecover_batch_bench.tl
+cmp any number; 240,000 on the Hand, and 60,000 more from a fresh seed: 0
+mismatches, 211,911 lanes on the engine, 12,141 handed back, all from the
+crafted R = kG, infinity and small-scalar cases). Per recovery in batches of
+8 / 64 / 256 on one core of the Hand's EPYC 9255: 5.9-6.1 / 5.6-5.8 /
+5.4-5.5 us (24k-27k user cycles, 56k-62k instructions) against 9.1-12.3 us
+for the engine without them in the same runs (best of seven, three
+interleaved runs, busy Hand).
+
 Per signature (crypto/drivers/ecrecover_batch_bench.tl, public key only,
 EPYC 9255 Hand): one at a time 24.2 us, batches of 16 22.4 us, 64 22.3 us,
 256 22.3 us; ecrecover with the address 26.3 -> 25.1 us one at a time. The
@@ -6244,6 +6313,12 @@ state-gas reservoir.
   against 14.95k; run-to-run spread about 0.5k. `sjc_rtab` compares the
   table with the one built an entry at a time. Signing stays constant time
   on the tl0 code.
+  Inside the generated entries field values are lazy: below 2^256 and
+  congruent mod p, the products skipping their final subtraction of p and the
+  sums folding a second carry or borrow; every entry reduces what it leaves for
+  the tl0 code (kj_canon), and an addition's h = 0 test also takes h = p
+  (sjc_lazy crafts one): 8% fewer instructions a recovery, about 3% fewer
+  cycles, since the doubling chain is bound by the products' latency.
 - **Consensus**: `src-tl/consensus/` holds a Simplex voter (`simplex.tl`),
   the commonware Vote/Certificate wire codec (`codec.tl`) and BLS
   verification of votes and certificates (`verify.tl`). `simplex_dst` runs

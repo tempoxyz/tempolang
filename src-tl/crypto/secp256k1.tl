@@ -3183,6 +3183,13 @@ var k6j_shamir: u64;
 var k6j_naf: u64;
 var k6j_vbase: u64;
 var k6j_nbase: u64;
+var k6j_ifma: u64;   // secp256k1_jit.tl's 8-lane IFMA engine (kv_build), 0: none
+var k6j_kv: u64;     // its buffer, KV_MAP bytes
+var k6j_vsqrt: u64;  // its 8-lane square root entry (kv_build), 0: none
+var k6j_vninv0: u64; // its batched inversions mod n and mod p (pre, post)
+var k6j_vninv1: u64;
+var k6j_vzinv0: u64;
+var k6j_vzinv1: u64;
 
 // d = a * b mod p (d may alias a or b).
 @slots(k6v, d, a, b)
@@ -5986,8 +5993,10 @@ fn ecb_ninv(d: u64, a: u64) -> u64 {
     return ecb_n_from(d, EC_V + 3);
 }
 
-// Pass 1 for entry i: 1 with R in K6_BAT + 4 i, r at K6N_BAT + 2 i.
-fn ecb_point(i: u64) -> u64 {
+// Pass 1's checks for entry i: 1 with r in K6_BAT + 4 i (R's x) and at
+// K6N_BAT + 2 i, 0 when r, s or recid is out of range.
+@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+fn ecb_range(i: u64) -> u64 {
     let off = 97 * i;
     let recid = ecb_in[off + 96];
     ecb_load(EC_R, off + 32);
@@ -6002,11 +6011,20 @@ fn ecb_point(i: u64) -> u64 {
     if ct_sk_iszero(EC_S) == 1 || ct_sk_lt(EC_S, SK_N) == 0 {
         return 0;
     }
+    ct_k6_from32(K6_BAT + 4 * i, EC_R);
+    ecb_n_from(K6N_BAT + 2 * i, EC_R);
+    return 1;
+}
+
+// Pass 1's square root for entry i past ecb_range: 1 with R's y in
+// K6_BAT + 4 i + 1, 0 when r is no curve point's x.
+@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+fn ecb_root(i: u64) -> u64 {
+    let recid = ecb_in[97 * i + 96];
     let rx = K6_BAT + 4 * i;
     let y = rx + 1;
     let rhs = K6_V + 1;
     let y2 = K6_V + 3;
-    ct_k6_from32(rx, EC_R);
     k6_vsqn(rhs, rx, 1);
     k6_vmul(rhs, rhs, rx);
     ct_k6_add(rhs, rhs, K6_B7);
@@ -6018,12 +6036,21 @@ fn ecb_point(i: u64) -> u64 {
     if (k6v[y * 4] & 1) != recid {
         ct_k6_neg(y, y);
     }
-    ecb_n_from(K6N_BAT + 2 * i, EC_R);
     return 1;
+}
+
+// Pass 1 for entry i: 1 with R in K6_BAT + 4 i, r at K6N_BAT + 2 i.
+@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+fn ecb_point(i: u64) -> u64 {
+    if ecb_range(i) == 0 {
+        return 0;
+    }
+    return ecb_root(i);
 }
 
 // Pass 3 for entry i (1/r at K6N_BAT + 2 i): 1 with u1 G + u2 R Jacobian
 // in K6_BAT + 4 i .. + 2, 0 at infinity.
+@trusted("IFMA engine path: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
 fn ecb_mul(i: u64) -> u64 {
     let off = 97 * i;
     let e = K6_BAT + 4 * i;
@@ -6059,6 +6086,505 @@ fn ecb_mul(i: u64) -> u64 {
     return 1;
 }
 
+// ---- eight recoveries at once on secp256k1_jit.tl's IFMA engine ----
+//
+// When secp256k1_use_jit built it (k6j_ifma != 0: the CPU has AVX-512
+// IFMA), ec_recover_batch's pass 3 runs eight valid entries at a time
+// through it: ecv_lane puts entry i's R (5 x 52-bit limbs) and the odd
+// signed digits of its four GLV halves into lane l of kv (layout below,
+// shared with secp256k1_jit.tl), the engine computes every lane's
+// u1 G + u2 R Jacobian, and ecv_get reads lane l back into K6_BAT + 4 i.
+// A lane whose half does not fit the windows, or whose result has Z = 0
+// (an addition of equal or opposite points on the way, or infinity), goes
+// to ecb_mul instead, so results equal the scalar code's entry by entry.
+// Records (80 bytes at KV_REC + 80 r): lane l's table offset at 8 l, the
+// lanes to negate at 64, the lanes to merge at 72 (corrections only).
+// Record order: b1, b2 at position 25; then for positions 24..0: b1, b2,
+// and at even positions a1, a2 (G digit p / 2); then the corrections b1,
+// b2, a1, a2.
+const KV_SL = 320;
+const KV_AX = 0;        // accumulator X, Y, Z (slots 0..2)
+const KV_AY = 1;
+const KV_AZ = 2;
+const KV_PX = 3;        // the point to add, affine
+const KV_PY = 4;
+const KV_NX = 5;        // corrections' sums, 5..7
+const KV_T = 8;         // temporaries 8..23
+const KV_ONE = 24;
+const KV_BETA = 25;
+const KV_KP0 = 26;      // K p in rows, K = 0, 2, 6, 16
+const KV_KP2 = 27;
+const KV_KP6 = 28;
+const KV_KP16 = 29;
+const KV_RX = 30;       // R affine (filled per group)
+const KV_RY = 31;
+const KV_Z2 = 34;
+const KV_ZZ = 35;
+const KV_ZZZ = 36;
+const KV_S = 37;
+const KV_S2 = 38;
+const KV_S3 = 39;
+const KV_ZR = 40;
+const KV_ZR2 = 41;
+const KV_ZR3 = 42;
+const KV_OZ = 43;       // the result's true Z
+const KV_HS = 43;       // H of table step j at slot 43 + j, j = 1..15
+const KV_RT = 64;       // R table entry j: x, beta x, y at slots 64 + 3j ..
+const KV_IZ = 333;      // inputs, 64-bit words in rows 0..3: z (the hash),
+const KV_IS = 334;      // s,
+const KV_IR = 335;      // 1/r mod n,
+const KV_IX = 336;      // R's x and y
+const KV_IY = 337;
+const KV_ZN = 338;      // z, s, 1/r in 52-bit limbs
+const KV_SN = 339;
+const KV_RN = 340;
+const KV_W = 341;       // (1/r) 2^260 mod n
+const KV_U2 = 342;      // s / r and z / r mod n (below 2n)
+const KV_U1 = 343;
+const KV_H = 344;       // stream s's half |h| at 344 + s (rows 0..2), row 3 its sign
+const KV_BAD = 348;     // row 0: lanes with a half of 2^129 or more
+const KV_OW = 351;      // the result's Z as 64-bit words below p
+const KV_QX = 352;      // square root: x, then y and y^2 - x^3 - 7 (64-bit words)
+const KV_QY = 353;
+const KV_QD = 354;
+const KV_QT = 355;      // its temporaries 355..370
+const KV_SEVEN = 371;
+const KV_R2S = 372;     // 2^520 mod n
+const KV_NI = 373;      // the batched inversions' eight values, 64-bit words
+const KV_UN = 374;      // their running inverse
+const KV_GA = 512;      // groups of eight: group g at 512 + 8 (g + 1) .. + 7
+const KV_CST = 35840;   // u64: 2^52 - 1, 2^48 - 1, 0x1000003D1, 0x1000003D10
+const KV_LANES = 36352; // u64 8 l for lanes l = 0..7
+const KC_M48 = 1;       // kv constant k at KV_CST + 8 k
+const KC_C = 2;
+const KC_N = 4;         // n, 52-bit limbs
+const KC_G1 = 9;        // g1, then g2
+const KC_A1 = 19;       // a1 = b2, three limbs
+const KC_R19 = 22;      // 2^19
+const KC_E129 = 23;     // 2^25
+const KC_A2 = 24;
+const KC_MB1 = 29;      // -b1
+const KC_NP = 34;       // -1/n mod 2^52
+const KC_ONE = 35;
+const KC_SIGN = 36;     // 2^63
+const KC_H5 = 37;       // 16
+const KC_H10 = 38;      // 512
+const KC_M5 = 39;       // 31
+const KC_M10 = 40;      // 1023
+const KC_X960 = 41;     // 960 (an R table entry's bytes)
+const KC_X120 = 42;     // 120 (a G table entry's bytes)
+const KV_REC = 38400;   // 82 records of 80 bytes
+const KV_GT = 45056;    // G table: 512 entries of 15 u64 (x, beta x, y)
+const KV_MAP = 262144;
+
+const ECV_NREC = 82;
+const ECV_PAD = 3;          // groups with fewer entries: on the scalar code
+const ECV_SPAD = 2;         // square roots: fewer than this, scalar code
+
+var ecb_vidx: [u64; 8];
+var ecb_nvec: u64;          // lanes the engine recovered (tests)
+var ecb_nfb: u64;           // lanes it handed to ecb_mul
+var ecb_vec_off: u64;       // 1: passes 1 and 3 on the scalar code only (tests)
+
+// Record of stream s (0 b1, 1 b2, 2 a1, 3 a2) at R position p.
+@trusted("IFMA lane buffers and digit recoding: offsets and digit positions stay inside the ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+fn ecv_rec(s: u64, p: u64) -> u64 {
+    if p == 25 {
+        return s;
+    }
+    return 2 + 2 * (24 - p) + 2 * (12 - p / 2) + s;
+}
+
+// Entry i (valid after pass 2) into lane l: z and s (from ecb_in), 1/r
+// and R as 64-bit words; the engine's prep does the rest.
+@trusted("8-byte stores at k6j_kv + KV_IZ..KV_IY rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8, entry i < EB_MAX from ec_recover_batch")
+fn ecv_fill(l: u64, i: u64) -> u64 {
+    let off = 97 * i;
+    let e = K6_BAT + 4 * i;
+    let nr = K6N_BAT + 2 * i;
+    ecb_load(EC_Z, off);
+    ecb_load(EC_S, off + 64);
+    let p = k6j_kv + 8 * l;
+    let j = 0;
+    while j < 4 fuel 4 {
+        let q = p + 64 * j;
+        store64(q + KV_IZ * KV_SL, skf[EC_Z * 8 + 2 * j] | (skf[EC_Z * 8 + 2 * j + 1] << 32));
+        store64(q + KV_IS * KV_SL, skf[EC_S * 8 + 2 * j] | (skf[EC_S * 8 + 2 * j + 1] << 32));
+        store64(q + KV_IR * KV_SL, k6n[nr * 4 + j]);
+        store64(q + KV_IX * KV_SL, k6v[e * 4 + j]);
+        store64(q + KV_IY * KV_SL, k6v[(e + 1) * 4 + j]);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// ---- the IFMA path past pass 1 (ecv_batch) ----
+//
+// Valid entries go in groups of eight (ecb_gidx[8 g + l]; the last group
+// padded with copies of its first entry), kept in kv's group slots
+// (secp256k1_jit.tl kv_grp). Pass 2: every 1/r mod n by one chain per lane
+// across the groups (vector Montgomery products, 3 per group) and one
+// eight-value inversion here (ecv_inv8n); pass 3: groups of ECV_PAD or
+// more entries on the engine, the rest and every lane it hands back on
+// ecb_mul, written into their lanes (ecv_lane_put); pass 4: every 1/Z mod p
+// the same way (ecv_inv8p), x = X / Z^2 and y = Y / Z^3 per lane in the
+// vector code, then the bytes.
+var ecb_gidx: [u64; 256];
+
+@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+fn ecv_gaddr(g: u64) -> u64 {
+    return k6j_kv + (KV_GA + 8 * (g + 1)) * KV_SL;
+}
+
+// Lane l of group g's slot j: the k6v slot a (below p) in 52-bit limbs.
+@trusted("8-byte stores into kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lane l < 8, slot j < 8; k6v slot a from ec_recover_batch's entries")
+fn ecv_lane_put(g: u64, j: u64, l: u64, a: u64) -> u64 {
+    let a0 = k6v[a * 4];
+    let a1 = k6v[a * 4 + 1];
+    let a2 = k6v[a * 4 + 2];
+    let a3 = k6v[a * 4 + 3];
+    let m = 4503599627370495;
+    let o = ecv_gaddr(g) + j * KV_SL + 8 * l;
+    store64(o, a0 & m);
+    store64(o + 64, ((a0 >> 52) | (a1 << 12)) & m);
+    store64(o + 128, ((a1 >> 40) | (a2 << 24)) & m);
+    store64(o + 192, ((a2 >> 28) | (a3 << 36)) & m);
+    store64(o + 256, a3 >> 16);
+    return 0;
+}
+
+// Lane l of group g's slots 1..3 = lane k's.
+@trusted("8-byte loads and stores in kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lanes l, k < 8")
+fn ecv_lane_copy(g: u64, l: u64, k: u64) -> u64 {
+    let o = ecv_gaddr(g) + KV_SL;
+    let r = 0;
+    while r < 15 fuel 15 {
+        store64(o + 64 * r + 8 * l, load64(o + 64 * r + 8 * k));
+        r = r + 1;
+    }
+    return 0;
+}
+
+// Entry i into lane l of group g on the scalar code: X, Y, Z (ecb_mul), or
+// (0, 0, 1) at infinity (ecb_ok[i] = 0).
+@trusted("IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+fn ecv_lane_mul(g: u64, l: u64, i: u64) -> u64 {
+    let e = K6_BAT + 4 * i;
+    ecb_ok[i] = ecb_mul(i);
+    if ecb_ok[i] == 0 {
+        ct_k6_copy(e, K6_ZERO);
+        ct_k6_copy(e + 1, K6_ZERO);
+        ct_k6_copy(e + 2, K6_ONE);
+    }
+    ecv_lane_put(g, 1, l, e);
+    ecv_lane_put(g, 2, l, e + 1);
+    return ecv_lane_put(g, 3, l, e + 2);
+}
+
+// 1 when lane l of the engine's last group is usable: its halves fit and
+// its Z is not 0.
+@trusted("8-byte loads at k6j_kv + KV_BAD and KV_OW rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8")
+fn ecv_got(l: u64) -> u64 {
+    let p = k6j_kv + 8 * l;
+    if load64(p + KV_BAD * KV_SL) != 0 {
+        return 0;
+    }
+    let z = 0;
+    let j = 0;
+    while j < 4 fuel 4 {
+        z = z | load64(p + KV_OW * KV_SL + 64 * j);
+        j = j + 1;
+    }
+    if z == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// Pass 3 for group g (cnt entries) on the engine; lanes past cnt copy lane
+// 0, lanes it hands back go to ecb_mul.
+@trusted("runs the IFMA engine through call2 on k6j_kv and a group's address, counts lanes in unbounded counters")
+fn ecv_run(g: u64, cnt: u64) -> u64 {
+    let l = 0;
+    while l < 8 fuel 8 {
+        ecv_fill(l, ecb_gidx[8 * g + l]);
+        l = l + 1;
+    }
+    call2(k6j_ifma, k6j_kv, ecv_gaddr(g));
+    l = 0;
+    while l < cnt fuel 8 {
+        if ecv_got(l) == 1 {
+            ecb_nvec = ecb_nvec + 1;
+        } else {
+            ecb_nfb = ecb_nfb + 1;
+            ecv_lane_mul(g, l, ecb_gidx[8 * g + l]);
+        }
+        l = l + 1;
+    }
+    return 0;
+}
+
+// The eight values (below n, not 0) in KV_NI's words -> their inverses
+// mod n there: Montgomery's trick on k6_nmul over k6n slots K6N_BAT .. +15
+// (free in this path: r and 1/r live in kv) and one ecb_ninv.
+@trusted("8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8")
+fn ecv_inv8n() -> u64 {
+    let q = k6j_kv + KV_NI * KV_SL;
+    let l = 0;
+    while l < 8 fuel 8 {
+        let a = K6N_BAT + 2 * l;
+        let j = 0;
+        while j < 4 fuel 4 {
+            k6n[a * 4 + j] = load64(q + 64 * j + 8 * l);
+            j = j + 1;
+        }
+        if l == 0 {
+            ecb_n_copy(a + 1, a);
+        } else {
+            k6_nmul(a + 1, a - 1, a);
+        }
+        l = l + 1;
+    }
+    let u = K6N_A;
+    let t = K6N_ACC;
+    ecb_ninv(u, K6N_BAT + 15);
+    l = 8;
+    while l != 0 fuel 8 {
+        l = l - 1;
+        let a = K6N_BAT + 2 * l;
+        if l != 0 {
+            k6_nmul(t, u, a - 1);
+            k6_nmul(u, u, a);
+        } else {
+            ecb_n_copy(t, u);
+        }
+        let j = 0;
+        while j < 4 fuel 4 {
+            store64(q + 64 * j + 8 * l, k6n[t * 4 + j]);
+            j = j + 1;
+        }
+    }
+    return 0;
+}
+
+// The same mod p on k6_vmul over k6v slots K6_BAT .. + 31 (free past pass
+// 3: the groups hold every entry) and one k6_vinv.
+@trusted("8-byte loads and stores at k6j_kv + KV_NI rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8")
+fn ecv_inv8p() -> u64 {
+    let q = k6j_kv + KV_NI * KV_SL;
+    let l = 0;
+    while l < 8 fuel 8 {
+        let a = K6_BAT + 4 * l;
+        let j = 0;
+        while j < 4 fuel 4 {
+            k6v[a * 4 + j] = load64(q + 64 * j + 8 * l);
+            j = j + 1;
+        }
+        if l == 0 {
+            ct_k6_copy(a + 1, a);
+        } else {
+            k6_vmul(a + 1, a - 3, a);
+        }
+        l = l + 1;
+    }
+    let u = K6_V + 4;
+    let t = K6_V + 5;
+    k6_vinv(u, K6_BAT + 29);
+    l = 8;
+    while l != 0 fuel 8 {
+        l = l - 1;
+        let a = K6_BAT + 4 * l;
+        if l != 0 {
+            k6_vmul(t, u, a - 3);
+            k6_vmul(u, u, a);
+        } else {
+            ct_k6_copy(t, u);
+        }
+        let j = 0;
+        while j < 4 fuel 4 {
+            store64(q + 64 * j + 8 * l, k6v[t * 4 + j]);
+            j = j + 1;
+        }
+    }
+    return 0;
+}
+
+// 32 big-endian bytes of ecb_out at off = the four 64-bit words at
+// p, p + 64, p + 128, p + 192 (least significant first).
+@trusted("8-byte loads in kv's group slots (KV_MAP bytes mmap'd by kv_build); off below 16352 from entry indices below EB_MAX")
+fn ecv_out32(off: u64, p: u64) -> u64 {
+    let j = 0;
+    while j < 4 fuel 4 {
+        let w = load64(p + 64 * j);
+        let o = off + 24 - 8 * j;
+        let k = 0;
+        while k < 8 fuel 8 {
+            ecb_out[o + 7 - k] = (w >> (8 * k)) & 255;
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Passes 2 to 4 for ecb_ok's valid entries (more than ECV_PAD - 1 of them)
+// on the engine; returns how many recovered.
+@trusted("group and lane indices below EB_MAX / 8 and 8 from ecb_gidx, words at kv's group slots (KV_MAP bytes mmap'd by kv_build); runs the engine's inversions through call2")
+fn ecv_batch(n: u64) -> u64 {
+    let ng = 0;
+    let nv = 0;
+    let i = 0;
+    while i < n fuel EB_MAX {
+        if ecb_ok[i] == 1 {
+            ecb_gidx[8 * ng + nv] = i;
+            nv = nv + 1;
+            if nv == 8 {
+                ng = ng + 1;
+                nv = 0;
+            }
+        }
+        i = i + 1;
+    }
+    let tail = 8;
+    if nv != 0 {
+        tail = nv;
+        while nv < 8 fuel 8 {
+            ecb_gidx[8 * ng + nv] = ecb_gidx[8 * ng];
+            nv = nv + 1;
+        }
+        ng = ng + 1;
+    }
+    // 2: every 1/r
+    let g = 0;
+    while g < ng fuel 32 {
+        let a = ecv_gaddr(g);
+        let l = 0;
+        while l < 8 fuel 8 {
+            let r = K6N_BAT + 2 * ecb_gidx[8 * g + l];
+            let j = 0;
+            while j < 4 fuel 4 {
+                store64(a + 64 * j + 8 * l, k6n[r * 4 + j]);
+                j = j + 1;
+            }
+            l = l + 1;
+        }
+        g = g + 1;
+    }
+    call2(k6j_vninv0, k6j_kv, ng);
+    ecv_inv8n();
+    call2(k6j_vninv1, k6j_kv, ecv_gaddr(ng - 1));
+    g = 0;
+    while g < ng fuel 32 {
+        let a = ecv_gaddr(g);
+        let l = 0;
+        while l < 8 fuel 8 {
+            let r = K6N_BAT + 2 * ecb_gidx[8 * g + l];
+            let j = 0;
+            while j < 4 fuel 4 {
+                k6n[r * 4 + j] = load64(a + 64 * j + 8 * l);
+                j = j + 1;
+            }
+            l = l + 1;
+        }
+        g = g + 1;
+    }
+    // 3: u1 G + u2 R, Jacobian, into the groups
+    g = 0;
+    while g < ng fuel 32 {
+        let cnt = 8;
+        if g + 1 == ng {
+            cnt = tail;
+        }
+        if cnt >= ECV_PAD {
+            ecv_run(g, cnt);
+        } else {
+            let l = 0;
+            while l < cnt fuel 8 {
+                ecv_lane_mul(g, l, ecb_gidx[8 * g + l]);
+                l = l + 1;
+            }
+        }
+        let l = cnt;
+        while l < 8 fuel 8 {
+            ecv_lane_copy(g, l, 0);
+            l = l + 1;
+        }
+        g = g + 1;
+    }
+    // 4: every 1/Z; x and y
+    call2(k6j_vzinv0, k6j_kv, ng);
+    ecv_inv8p();
+    call2(k6j_vzinv1, k6j_kv, ecv_gaddr(ng - 1));
+    let got = 0;
+    g = 0;
+    while g < ng fuel 32 {
+        let cnt = 8;
+        if g + 1 == ng {
+            cnt = tail;
+        }
+        let a = ecv_gaddr(g);
+        let l = 0;
+        while l < cnt fuel 8 {
+            i = ecb_gidx[8 * g + l];
+            if ecb_ok[i] == 1 {
+                ecv_out32(64 * i, a + 5 * KV_SL + 8 * l);
+                ecv_out32(64 * i + 32, a + 6 * KV_SL + 8 * l);
+                got = got + 1;
+            }
+            l = l + 1;
+        }
+        g = g + 1;
+    }
+    return got;
+}
+
+// Pass 1's square roots for the cnt (1..8) entries in ecb_vidx (past
+// ecb_range) on the engine's 8-lane chain: ecb_ok[i] as ecb_root would
+// set it, R's y in K6_BAT + 4 i + 1. Unused lanes repeat the first entry.
+@trusted("8-byte loads and stores at k6j_kv + KV_QX..KV_QD rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8, entries below EB_MAX from ec_recover_batch; runs the engine's square root through call2")
+fn ecv_sqrt(cnt: u64) -> u64 {
+    let l = 0;
+    while l < 8 fuel 8 {
+        let i = ecb_vidx[0];
+        if l < cnt {
+            i = ecb_vidx[l];
+        }
+        let rx = K6_BAT + 4 * i;
+        let j = 0;
+        while j < 4 fuel 4 {
+            store64(k6j_kv + KV_QX * KV_SL + 64 * j + 8 * l, k6v[rx * 4 + j]);
+            j = j + 1;
+        }
+        l = l + 1;
+    }
+    call2(k6j_vsqrt, k6j_kv, 0);
+    l = 0;
+    while l < cnt fuel 8 {
+        let i = ecb_vidx[l];
+        let y = K6_BAT + 4 * i + 1;
+        let d = 0;
+        let j = 0;
+        while j < 4 fuel 4 {
+            d = d | load64(k6j_kv + KV_QD * KV_SL + 64 * j + 8 * l);
+            j = j + 1;
+        }
+        ecb_ok[i] = 0;
+        if d == 0 {
+            j = 0;
+            while j < 4 fuel 4 {
+                k6v[y * 4 + j] = load64(k6j_kv + KV_QY * KV_SL + 64 * j + 8 * l);
+                j = j + 1;
+            }
+            if (k6v[y * 4] & 1) != ecb_in[97 * i + 96] {
+                ct_k6_neg(y, y);
+            }
+            ecb_ok[i] = 1;
+        }
+        l = l + 1;
+    }
+    return 0;
+}
+
 // Recovers ecb_in's n entries (n <= EB_MAX); returns how many recovered.
 @trusted("batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states")
 fn ec_recover_batch(n: u64) -> u64 {
@@ -6067,11 +6593,49 @@ fn ec_recover_batch(n: u64) -> u64 {
     if n > EB_MAX {
         n = EB_MAX;
     }
-    // 1: the points, and the running product of the r (Montgomery)
-    let last = 0;
+    // 1: the points (square roots eight at a time on the IFMA engine when
+    // there is one), then the running product of the r (Montgomery)
+    let vec = 0;
+    if k6j_ifma != 0 && ecb_vec_off == 0 {
+        vec = 1;
+    }
+    let nv = 0;
     let i = 0;
     while i < n fuel EB_MAX {
-        ecb_ok[i] = ecb_point(i);
+        if vec == 1 {
+            ecb_ok[i] = ecb_range(i);
+            if ecb_ok[i] == 1 {
+                ecb_vidx[nv] = i;
+                nv = nv + 1;
+                if nv == 8 {
+                    ecv_sqrt(8);
+                    nv = 0;
+                }
+            }
+        } else {
+            ecb_ok[i] = ecb_point(i);
+        }
+        i = i + 1;
+    }
+    if nv >= ECV_SPAD {
+        ecv_sqrt(nv);
+    } else if nv == 1 {
+        ecb_ok[ecb_vidx[0]] = ecb_root(ecb_vidx[0]);
+    }
+    if vec == 1 {
+        let cv = 0;
+        i = 0;
+        while i < n fuel EB_MAX {
+            cv = cv + ecb_ok[i];
+            i = i + 1;
+        }
+        if cv >= ECV_PAD {
+            return ecv_batch(n);
+        }
+    }
+    let last = 0;
+    i = 0;
+    while i < n fuel EB_MAX {
         if ecb_ok[i] == 1 {
             let c = K6N_BAT + 2 * i + 1;
             if last == 0 {
@@ -6105,13 +6669,17 @@ fn ec_recover_batch(n: u64) -> u64 {
         }
         k = p;
     }
-    // 3: u1 G + u2 R per entry, Jacobian, and the running product of the Z
-    last = 0;
+    // 3: u1 G + u2 R per entry, Jacobian, then the running product of the Z
     i = 0;
     while i < n fuel EB_MAX {
         if ecb_ok[i] == 1 {
             ecb_ok[i] = ecb_mul(i);
         }
+        i = i + 1;
+    }
+    last = 0;
+    i = 0;
+    while i < n fuel EB_MAX {
         if ecb_ok[i] == 1 {
             let e = K6_BAT + 4 * i;
             if last == 0 {
