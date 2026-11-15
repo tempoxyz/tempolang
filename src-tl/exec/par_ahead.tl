@@ -1094,6 +1094,44 @@ fn pax_bar(s: u64) -> u64 {
     return 1;
 }
 
+// Plain secp256k1 senders are queued (pax_recover_q: crypto/hooks.tl
+// srq_arm, into the header's sender) and recovered TL_SIGBATCH at a time
+// across the window's blocks (pax_sq_resolve), each header written as for
+// one recovered at once when its batch is in.
+var pax_sq_g: [u64; 256];
+var pax_sq_p: [u64; 256];
+@capacity(256, drop) var pax_sqn: u64;
+
+fn pax_sq_resolve() -> u64 {
+    let gen = pax_gen << 8;
+    let nw = pax_w;
+    let m = pax_sqn;
+    pax_sqn = 0;
+    if m == 0 {
+        return 0;
+    }
+    pax_sq_flush();
+    if nw == 0 {
+        return pax_bad();
+    }
+    let i = 0;
+    while i < m && i < 256 fuel 256 {
+        let gk = pax_sq_g[i];
+        if gk >= PAX_CAP {
+            return pax_bad();
+        }
+        if pax_sq_rc(pax_sq_p[i]) != IF_OK {
+            pax_hst(gk, 3, 0);
+            pax_hst(gk, 0, gen | 3);
+        } else {
+            pax_hst(gk, 3, 1 + pax_hld(gk, 4) % nw);
+        }
+        pax_hst(gk, 8, pax_gen);    // the sender is in
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Phase 1 of blocks [i, e) (transactions from g): the senders and owners of
 // g % pax_w == w; the window transactions after block e - 1.
 @pre(e <= 65536) fn pax_p1(w: u64, i: u64, e: u64, g: u64) -> u64 {
@@ -1102,10 +1140,13 @@ fn pax_bar(s: u64) -> u64 {
     if nw == 0 {
         return pax_bad();        // workers run only with pax_w workers
     }
+    let nb = pax_sigbatch();
+    pax_sqn = 0;
     while i < e fuel 65536 {
         let n = pax_decode(i);
         if n == 18446744073709551615 {
             pax_bad_blk = 1;
+            pax_sq_resolve();
             return g;
         }
         span_st64(pax_bn, 65536, i, n);
@@ -1119,22 +1160,41 @@ fn pax_bar(s: u64) -> u64 {
             if gk < PAX_CAP && gk % nw == w {
                 pax_hst(gk, 7, 0);
                 let t = pax_fld(txs, k);
+                let qd = 0;
                 if pax_is_system(t) == 1 {
                     pax_hst(gk, 3, 0);
                     pax_hst(gk, 0, gen | 2);
-                } else if pax_recover(t, pax_tab + PAX_HDR0 + PX_HDR * gk + 32) != IF_OK {
-                    pax_hst(gk, 3, 0);
-                    pax_hst(gk, 0, gen | 3);
                 } else {
-                    pax_hst(gk, 3, 1 + pax_hld(gk, 4) % nw);
+                    let arm = 0;
+                    if nb > 1 && pax_sqn < 256 {
+                        arm = 1;
+                    }
+                    let rq = pax_recover_q(t, pax_tab + PAX_HDR0 + PX_HDR * gk + 32, arm);
+                    if rq >= 256 && pax_sqn < 256 {
+                        pax_sq_g[pax_sqn] = gk;
+                        pax_sq_p[pax_sqn] = rq - 256;
+                        pax_sqn = pax_sqn + 1;
+                        qd = 1;
+                    } else if rq != IF_OK {
+                        pax_hst(gk, 3, 0);
+                        pax_hst(gk, 0, gen | 3);
+                    } else {
+                        pax_hst(gk, 3, 1 + pax_hld(gk, 4) % nw);
+                    }
                 }
-                pax_hst(gk, 8, pax_gen);    // the sender is in: import.tl runs the tx without its record
+                if qd == 0 {
+                    pax_hst(gk, 8, pax_gen);    // the sender is in: import.tl runs the tx without its record
+                }
+                if pax_sqn >= nb {
+                    pax_sq_resolve();
+                }
             }
             k = k + 1;
         }
         g = g + n;
         i = i + 1;
     }
+    pax_sq_resolve();
     return g;
 }
 
@@ -1384,6 +1444,34 @@ fn pax_summary() -> u64 {
 
 @trusted("sighash.tl's recover_sender of parse slot t into the 20 bytes at out20") fn pax_recover(t: u64, out20: u64) -> u64 {
     return recover_sender(t, out20);
+}
+
+@trusted("sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position") fn pax_recover_q(t: u64, out20: u64, arm: u64) -> u64 {
+    let pos = srq_n;
+    if arm == 1 {
+        pos = srq_arm(out20);
+    }
+    let rc = recover_sender(t, out20);
+    srq_disarm();
+    if arm == 1 && srq_n > pos {
+        return 256 + pos;
+    }
+    return rc;
+}
+
+@trusted("crypto/hooks.tl's srq_flush: the queued recoveries, at once") fn pax_sq_flush() -> u64 {
+    return srq_flush();
+}
+
+@trusted("crypto/hooks.tl's srq_rc: queued recovery p's code (2 past the queue)") fn pax_sq_rc(p: u64) -> u64 {
+    if p >= 256 {
+        return 2;
+    }
+    return srq_rc[p];
+}
+
+@trusted("import.tl's imp_sigbatch: TL_SIGBATCH, read once") fn pax_sigbatch() -> u64 {
+    return imp_sigbatch();
 }
 
 @trusted("handler.tl's exec_par_begin") fn pax_par_begin(on: u64) -> u64 {

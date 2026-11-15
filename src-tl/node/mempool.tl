@@ -530,4 +530,74 @@ fn mp_reject(s: u64) -> u64 {
     mp_drop(s);
     return 0;
 }
+// ---- sender cache (TL_SIGCACHE, default 1; 0 off) ----
+// A transaction's sender keyed by its hash (keccak256 of its EIP-2718
+// bytes): recover_sender's result is a function of the bytes alone, so once
+// the validator recovered one anywhere (RPC admission, a gossiped
+// transaction, a recovery worker, pr_classify, a batched classification
+// pass) the others take it instead of recovering it again: rcw_dispatch
+// hands it to the worker with the job (which then only classifies) or
+// posts none for a 0x76 one, pr_classify takes it, and vt_mempool_hints
+// hints a block's import with it. Direct-mapped, SC_N entries of SC_SZ
+// bytes: hash (32), sender (20) at 32, keychain user flag at 52, inner
+// signature type at 53, access key id (20) at 56. Only recovered senders
+// are kept; a newer hash replaces an older one in its entry.
+const SC_N = 131072;              // a power of two
+const SC_SZ = 80;
+var sc_k: [u8; 16] = "TL_SIGCACHE=";
+var sc_on: u64;                   // 0 not read yet, 1 off, 2 on
+var sc_tab: u64;
+var vt_n_sc_put: u64;
+var vt_n_sc_hit: u64;
+
+fn sc_enabled() -> u64 {
+    if sc_on == 0 {
+        sc_on = 1;
+        if imp_env(bufaddr(sc_k), 12, 1) != 0 {
+            sc_on = 2;
+        }
+    }
+    if sc_on != 2 {
+        return 0;
+    }
+    if sc_tab == 0 {
+        sc_tab = arena_alloc(SC_N * SC_SZ);
+    }
+    return 1;
+}
+
+fn sc_slot(h32: u64) -> u64 {
+    return sc_tab + (load64(h32) & (SC_N - 1)) * SC_SZ;
+}
+
+// Keeps hash h32's sender (and, kc 1, its keychain access key id kid20 and
+// inner signature type ot).
+fn sc_put(h32: u64, sender20: u64, kc: u64, ot: u64, kid20: u64) -> u64 {
+    if sc_enabled() == 0 {
+        return 0;
+    }
+    let e = sc_slot(h32);
+    mem_copy(e, h32, 32);
+    mem_copy(e + 32, sender20, 20);
+    store8(e + 52, kc);
+    store8(e + 53, ot);
+    if kc == 1 {
+        mem_copy(e + 56, kid20, 20);
+    }
+    vt_n_sc_put = vt_n_sc_put + 1;
+    return 0;
+}
+
+// The entry holding hash h32's sender, or 0.
+fn sc_get(h32: u64) -> u64 {
+    if sc_enabled() == 0 {
+        return 0;
+    }
+    let e = sc_slot(h32);
+    if mem_eq(e, h32, 32) == 0 {
+        return 0;
+    }
+    vt_n_sc_hit = vt_n_sc_hit + 1;
+    return e;
+}
 @legacy;

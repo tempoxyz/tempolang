@@ -71,6 +71,7 @@ document until it has them.
 | EEST v5.4.0 state tests in full (tests/evm/eest.sh, every state test at Cancun, Prague and Osaka) | 55,233/55,233: Cancun 16,847, Prague 18,869, Osaka 19,517 (the 60,309 once quoted has no run behind it) | [#274](https://github.com/tempoxyz/tempolang/pull/274) | [0dbf00c](https://github.com/tempoxyz/tempolang/commit/0dbf00c) | CI eest workflow: [43649009818](https://github.com/tempoxyz/tempolang/actions/runs/43649009818) |
 | secp256k1 recovery scalars: safegcd inversion (1/Z mod p, 1/r mod n) and exact 64-bit GLV split | inversion 1.5 us vs 3.6-4.1 us, split 0.3-0.5 us vs 1.6-2.4 us (two of each per recovery); ecrecover A/B best 15.7k vs 14.8k /s (shared Hand, nice 15, noisy) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
 | secp256k1 recovery: global-Z R table, R-stream madds and G-stream add_zinv in the generated loop | ecrecover A/B median best 17.2k vs 16.2k /s, about -3.6 us per recovery (shared Hand, nice 15, eight interleaved runs, spread ~0.5k) | [#283](https://github.com/tempoxyz/tempolang/pull/283) | [d57b6ff](https://github.com/tempoxyz/tempolang/commit/d57b6ff) | Hand: tests/crypto/secp256k1/run.sh bench 4000 |
+| secp256k1 batched recovery (ec_recover_batch: shared 1/r and 1/Z inversions, 1,024-entry G table), TL_SIGBATCH in the recovery workers, classification, import and replay workers, TL_SIGCACHE sender cache | per signature 25.4 us (main, one at a time) -> 24.2 us (one) / 22.3 us (batch 64-256); builder 1 core 16.9k -> 17.9-18.0k tx/s; 1-core replay +5-9% (paired runs) | (this PR) | (next docs change) | Hand: crypto/drivers/ecrecover_batch_bench.tl, scripts/node-build/bench.sh RCW 0 / 4 with CHECK import all_ok=1, moderato replay 350001-353000 all_ok=3000 |
 | In-block parallel execution (TL_PAR): one 127.9 Mgas block of 4,096 TIP-20 transfers (tempo v1.18.3 dev chain, follower incl. sender recovery and state root) | sequential 444-477 ms vs TL_PAR=4 234-260 ms (TL_PAR=2 353, 3 295-339); mixed devnet run 1201/1201 blocks identical under TL_PAR=2/3, canary breaks it | [#286](https://github.com/tempoxyz/tempolang/pull/286) | [7da4e90](https://github.com/tempoxyz/tempolang/commit/7da4e90) | Hand: tests/node/par/run.sh |
 | Parallel committer checks only written keys (block 749 above, TL_PAR=4) | reads checked per record 80 -> 3 (par_skip 315,394, par_chk 12,286); committer 206-238 ms -> 91-102 ms, blk lines identical, all_ok=751 | [#302](https://github.com/tempoxyz/tempolang/pull/302) | (next docs change) | Hand |
 | Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 194 `@capacity` counters in 94 files under src-tl (74 fatal, 97 drop, 7 full, 2 evict, 14 trusted); 7 unchecked stores found and fixed; 1 unsound proof found by the soundness fuzzer's capacity draw and fixed (0 failures in 20,000 programs after); validator build: 12 dispatchers, 100 roots, 11 bound | [#296](https://github.com/tempoxyz/tempolang/pull/296) | [337e3d88](https://github.com/tempoxyz/tempolang/commit/337e3d8845265cfe351e7c35f0442d52cca6af3e) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
@@ -3479,6 +3480,41 @@ profile but the lookups' cache misses took the same time, so it stays at
 hd_fee_pre (7.5% of the 1-core profile together) is mostly the first
 read of the payer's user-token and balance slots from the state tables,
 which the execution needs warm in its own journal.
+
+Sender recovery is batched (TL_SIGBATCH, default 16, at most 256; 0 off).
+crypto/secp256k1.tl ec_recover_batch recovers up to 256 signatures with
+one inversion mod n for every 1/r (Montgomery's trick on the Montgomery
+product: 1/r_i = M(u, c_(i-1)), then u = M(u, r_i), three products an
+entry) and one mod p for every result's 1/Z (the generated shamir loop
+leaves the point Jacobian when slot K6_JF is set), and u1 G runs over a
+1,024-entry G table (window 12, about 20 G additions instead of 28; built
+once, also for single recoveries). A recovery is a public-data product
+u1 G + u2 R per signature, so there is no sum to share across signatures:
+the G table is the shared part and the inversions are the batched part.
+crypto/hooks.tl queues a secp256k1_recover whose destination the caller
+armed (srq_arm) and srq_flush recovers the queue at once; the recovery
+workers (rcw_worker, whose batch starts at 1 after a wait and doubles while
+the backlog fills it, so pl_rec_take's in-order wait for an RPC batch's
+first senders is as short as before), pr_classify's passes (pr_dresolve
+links the queued entries once their senders are in), the import's sender
+loop, TL_PAR's affinity workers and TL_PARX's phase 1 use it. Keychain,
+P256, WebAuthn, configurable-account and fee payer recoveries are never
+queued. TL_SIGCACHE (default 1) keeps the validator's recovered senders by
+transaction hash (mempool.tl sc_*, 131,072 entries): pl_admit (RPC and
+gossiped transactions) and pr_classify fill it, rcw_dispatch hands a
+cached sender to the worker with the job (which only classifies it) or
+posts no job for a 0x76 one, pr_classify and vt_mempool_hints take it, so
+a transaction recovered at admission is not recovered again at
+classification or at a peer block's import.
+
+Per signature (crypto/drivers/ecrecover_batch_bench.tl, public key only,
+EPYC 9255 Hand): one at a time 24.2 us, batches of 16 22.4 us, 64 22.3 us,
+256 22.3 us; ecrecover with the address 26.3 -> 25.1 us one at a time. The
+offline builder on 1 core (RCW 0) 16,852-16,905 -> 17,858-18,036 tx/s
+(select 29.7k -> 32.5k tx/s), with 4 recovery workers unchanged (32.9k
+both: recovery is off the validator's thread there); the 1-core moderato
+replay (3,000 blocks, 242,253 transactions) 15,481-17,275 -> 16,835-18,246
+tx/s in paired runs.
 
 Measured on the shared 5-core Hand (3 interleaved rounds, medians, load
 4 to 9): 1 core 12,013 tx/s on main against 12,482; 2 cores with one
