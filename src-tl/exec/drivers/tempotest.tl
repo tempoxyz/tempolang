@@ -166,14 +166,14 @@ fn tn_begin() -> u64 {
 // CREATE address of (w, nonce), computed on a throwaway state.
 fn tn_caddr(w: u64, nonce: u64) -> u64 {
     let d = w_new();
-    tz_ev_create_addr(d, sx_slot(w), nonce);
+    ev_create_addr(d, sx_slot(w), nonce);
     sx_reset();
     return d;
 }
 
 fn tn_c2addr(w: u64, init: u64, n: u64) -> u64 {
     let d = w_new();
-    tt_ev_create2_addr(d, sx_slot(w), w64(0), init, n);
+    ev_create2_addr(d, sx_slot(w), w64(0), init, n);
     sx_reset();
     return d;
 }
@@ -962,6 +962,3 @@ fn tt_swrite(se: u64, w: u64) -> u64 {
     return tp_aa_access_gas(targets, creates, n);
 }
 
-@trusted("evm.tl's ev_create2_addr, not checked yet: the CREATE2 address of sender, salt and init[0..n] into word d") fn tt_ev_create2_addr(d: u64, sender: u64, salt: u64, init: u64, n: u64) -> u64 {
-    return ev_create2_addr(d, sender, salt, init, n);
-}

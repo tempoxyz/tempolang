@@ -60,7 +60,7 @@ fn fz_run(code: u64, n: u64, g: u64, tr: u64) -> u64 {
     ev_halt_gas = 0;
     ev_halt_sp = 0;
     w_zero(fz_w);
-    let r = tz_ev_exec_frame(code, n, fz_c, fz_s, fz_w, 0, 0, 0, g, 0);
+    let r = ev_exec_frame(code, n, fz_c, fz_s, fz_w, 0, 0, 0, g, 0);
     ev_trace = 0;
     return r;
 }

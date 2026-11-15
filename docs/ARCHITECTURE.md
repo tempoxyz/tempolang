@@ -856,7 +856,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/aot_prof.tl` | `ap_sys` | open, write of ap_ln[0..ap_ll) (ap_ll <= 255) and close of the profile file |
 | `src-tl/exec/aot_prof.tl` | `ap_hash` | crypto/keccak.tl's keccak256_mem, not checked yet: the analysed code's len bytes at code into kout |
 | `src-tl/exec/blocktest.tl` | `bz_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid |
-| `src-tl/exec/blocktest.tl` | `bz_ev_exec_frame` | evm.tl's ev_exec_frame, not checked yet: runs a call frame |
 | `src-tl/exec/blocktest.tl` | `bz_mpt_mark` | store/mpt.tl's mpt_mark, not checked yet: the trie entry mark |
 | `src-tl/exec/blocktest.tl` | `bz_mpt_put` | store/mpt.tl's mpt_put, not checked yet: adds a trie entry |
 | `src-tl/exec/blocktest.tl` | `bz_mpt_root` | store/mpt.tl's mpt_root, not checked yet: the root of the entries since mark m into out |
@@ -870,14 +869,28 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/blocktest.tl` | `bz_rlp_wr_be` | rlp.tl's rlp_wr_be, not checked yet: writes v as n big-endian bytes at out |
 | `src-tl/exec/blocktest.tl` | `bz_sha256_to` | crypto/sha256.tl's sha256_to, not checked yet: sha256 of src[0..n] into dst |
 | `src-tl/exec/blocktest.tl` | `bz_arena_alloc` | arena_alloc halts when the arena is full |
-| `src-tl/exec/drivers/canary.tl` | `cz_exec_frame` | evm.tl's ev_exec_frame, not checked yet: runs a depth-0 call frame of code[0..n] at t with no data |
 | `src-tl/exec/drivers/diffgen.tl` | `dg_sign_hash` | secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig |
 | `src-tl/exec/drivers/tempotest.tl` | `tt_aa_access_gas` | tempo.tl's tp_aa_access_gas, not checked yet: the per-call access gas of the n targets and create flags |
-| `src-tl/exec/drivers/tempotest.tl` | `tt_ev_create2_addr` | evm.tl's ev_create2_addr, not checked yet: the CREATE2 address of sender, salt and init[0..n] into word d |
 | `src-tl/exec/dump.tl` | `dp_fee_hook` | the fee build's hook: drivers/diff_fee.tl's dp_fee_before, not checked yet |
+| `src-tl/exec/evm.tl` | `ev_init_mem` | the frame heap mapping and the scratch words, allocated once; arena_alloc halts when the arena is full |
+| `src-tl/exec/evm.tl` | `ev_ld8` | raw load of byte i of the n-byte buffer at p; halts past n |
+| `src-tl/exec/evm.tl` | `ev_st8` | raw store of byte i of the n-byte buffer at p; halts past n or for v > 255 |
+| `src-tl/exec/evm.tl` | `ev_zero` | raw zero fill: callers pass an n-byte buffer |
 | `src-tl/exec/evm.tl` | `ev_move` | raw byte move: callers pass n-byte source and destination buffers |
 | `src-tl/exec/evm.tl` | `ev_a` | stack slot address of the k-th item from the top; callers check cf_sp > k |
+| `src-tl/exec/evm.tl` | `ev_push64` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
+| `src-tl/exec/evm.tl` | `ev_pushw` | stack push: ev_run checked the stack height against ev_tab, so cf_sp < 1024 and the slot is in the frame's stack |
+| `src-tl/exec/evm.tl` | `ev_exec_frame` | on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter |
 | `src-tl/exec/evm.tl` | `ev_pac_get` | code analysis cache: raw arena entries and keys, bounded by EV_PAC_BYTES and EV_PAC_N |
+| `src-tl/exec/evm.tl` | `ev_pac_hit` | raw load of the length word 16 bytes before an EV_PAC entry, read only for an address inside ev_pac |
+| `src-tl/exec/evm.tl` | `ev_run` | dispatch loop: raw code and stack access bounded by ev_tab stack heights and the padded code copy; loop-carried sp in the fused inner loop is widened by the checker |
+| `src-tl/exec/evm.tl` | `ev_fcj` | ev_run's fused compare + PUSH + JUMPI: raw code and JUMPDEST-map bytes at q inside the padded code copy, sp checked by ev_run |
+| `src-tl/exec/evm.tl` | `ev_slot` | stack slot address at cf_sp: ev_run checked the stack height against ev_tab, so cf_sp < 1024 |
+| `src-tl/exec/evm.tl` | `ev_step` | on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter |
+| `src-tl/exec/evm.tl` | `ev_call` | on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter |
+| `src-tl/exec/evm.tl` | `ev_do_create` | on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter |
+| `src-tl/exec/evm.tl` | `ev_do_create1` | on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter |
+| `src-tl/exec/evm.tl` | `ev_create` | on the EVM call cycle (ev_run, ev_step, ev_call or ev_create, ev_exec_frame): depth is bounded by EV_MAXDEPTH through cf_depth, not a @rec parameter |
 | `src-tl/exec/forks.tl` | `fk_init` | arena allocation of fk_'s cells, once at first use; arena_alloc halts when the arena is full |
 | `src-tl/exec/forks.tl` | `fk_if_account` | node state interface: the embedder's state_account |
 | `src-tl/exec/forks.tl` | `fk_if_set_code` | node state interface: the embedder's state_set_code |
@@ -979,8 +992,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `tp_if_precompile_call` | node seam: the embedder's tempo_precompile_call |
 | `src-tl/exec/tempo.tl` | `tp_if_precompile_set` | build seam: the embedder's tempo_precompile_set (the zone EVM's is not checked yet) |
 | `src-tl/exec/tempo.tl` | `tp_if_account_call` | node seam: the embedder's tempo_account_call |
-| `src-tl/exec/tempo.tl` | `tp_ev_pushw` | forwarder: evm.tl's ev_pushw, not checked yet |
-| `src-tl/exec/tempo.tl` | `tp_ev_alloc_nz` | forwarder: evm.tl's ev_alloc_nz, not checked yet |
 | `src-tl/exec/tempo.tl` | `px_u` | parallel-execution record: px_room keeps its writes inside px_buf |
 | `src-tl/exec/tempo.tl` | `px_at` | parallel-execution record: px_end reads the entries written below px_pos |
 | `src-tl/exec/tempo.tl` | `px_b` | parallel-execution record: px_room keeps its writes inside px_buf |
@@ -991,14 +1002,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/trace.tl` | `tr_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
 | `src-tl/exec/tx.tl` | `tz_alloc` | arena_alloc halts when the arena is full |
-| `src-tl/exec/tx.tl` | `tz_ev_init` | evm.tl's ev_init, not checked yet: allocates the EVM's tables once |
 | `src-tl/exec/tx.tl` | `tz_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in |
-| `src-tl/exec/tx.tl` | `tz_ev_delegate` | evm.tl's ev_delegate, not checked yet: 1 + the EIP-7702 delegate's account index, or 0 |
-| `src-tl/exec/tx.tl` | `tz_ev_create_addr` | evm.tl's ev_create_addr, not checked yet: the CREATE address of sender and nonce into word d |
-| `src-tl/exec/tx.tl` | `tz_ev_do_create` | evm.tl's ev_do_create, not checked yet: runs a create frame |
-| `src-tl/exec/tx.tl` | `tz_ev_transfer` | evm.tl's ev_transfer, not checked yet: moves value between two accounts |
-| `src-tl/exec/tx.tl` | `tz_ev_precompile` | evm.tl's ev_precompile, not checked yet: runs a precompile frame |
-| `src-tl/exec/tx.tl` | `tz_ev_exec_frame` | evm.tl's ev_exec_frame, not checked yet: runs a call frame |
 | `src-tl/exec/tx.tl` | `tz_tempo_tx_pre` | the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes |
 | `src-tl/exec/tx.tl` | `tz_tempo_tx_post` | the embedder's tempo_tx_post (node handler.tl, not checked yet): settles the fee after the refund |
 | `src-tl/exec/word.tl` | `w_ld` | raw limb access: its word argument is a 32-byte cell |
