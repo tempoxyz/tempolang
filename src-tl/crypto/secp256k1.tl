@@ -121,6 +121,7 @@ var ec_in: [u8; 96];
 var ec_out: [u8; 64];
 
 @slots(skf, d)
+@pre(d < SK_NSLOT && l0 <= SK_M32 && l1 <= SK_M32 && l2 <= SK_M32 && l3 <= SK_M32 && l4 <= SK_M32 && l5 <= SK_M32 && l6 <= SK_M32 && l7 <= SK_M32)
 fn sk_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64, l5: u64, l6: u64, l7: u64) -> u64 {
     skf[d * 8] = l0;
     skf[d * 8 + 1] = l1;
@@ -297,6 +298,7 @@ fn sk_init_gtab() -> u64 {
 
 // ct-public: d a
 @slots(skf, d, a)
+@pre(d < SK_NSLOT && a < SK_NSLOT)
 fn ct_sk_copy(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -309,6 +311,7 @@ fn ct_sk_copy(d: u64, a: u64) -> u64 {
 // d = flag ? a : d, for flag in {0, 1}.
 // ct-public: d a
 @slots(skf, d, a)
+@pre(d < SK_NSLOT && a < SK_NSLOT)
 fn ct_sk_cmov(d: u64, a: u64, flag: u64) -> u64 {
     let m = wsub(0, flag);
     let i = 0;
@@ -322,6 +325,7 @@ fn ct_sk_cmov(d: u64, a: u64, flag: u64) -> u64 {
 // 1 if a is zero, else 0.
 // ct-public: a
 @slots(skf, a)
+@pre(a < SK_NSLOT)
 fn ct_sk_iszero(a: u64) -> u64 {
     let acc = 0;
     let i = 0;
@@ -335,6 +339,7 @@ fn ct_sk_iszero(a: u64) -> u64 {
 // 1 if a == b, else 0.
 // ct-public: a b
 @slots(skf, a, b)
+@pre(a < SK_NSLOT && b < SK_NSLOT)
 fn ct_sk_eq(a: u64, b: u64) -> u64 {
     let acc = 0;
     let i = 0;
@@ -348,6 +353,7 @@ fn ct_sk_eq(a: u64, b: u64) -> u64 {
 // 1 if a < b (as 256-bit integers), else 0.
 // ct-public: a b
 @slots(skf, a, b)
+@pre(a < SK_NSLOT && b < SK_NSLOT)
 fn ct_sk_lt(a: u64, b: u64) -> u64 {
     let w = 0;
     let i = 0;
@@ -362,6 +368,7 @@ fn ct_sk_lt(a: u64, b: u64) -> u64 {
 // d = sk_s (9 limbs, value < 2m) reduced once by modulus slot m.
 // ct-public: d m
 @slots(skf, d, m)
+@pre(d < SK_NSLOT && m < SK_NSLOT)
 fn ct_sk_csub(d: u64, m: u64) -> u64 {
     let w = 0;
     let i = 0;
@@ -384,6 +391,8 @@ fn ct_sk_csub(d: u64, m: u64) -> u64 {
 // d = a + b mod m (a, b < m).
 // ct-public: d a b m
 @slots(skf, d, a, b, m)
+@pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT && m < SK_NSLOT)
+@trusted("limb sums of skf words below 2^32 each, with no @range on skf to prove it")
 fn ct_sk_add(d: u64, a: u64, b: u64, m: u64) -> u64 {
     let c = 0;
     let i = 0;
@@ -401,6 +410,8 @@ fn ct_sk_add(d: u64, a: u64, b: u64, m: u64) -> u64 {
 // d = a - b mod m (a, b < m).
 // ct-public: d a b m
 @slots(skf, d, a, b, m)
+@pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT && m < SK_NSLOT)
+@trusted("limb sums of sk_s and skf words below 2^32 each, with no @range on either to prove it")
 fn ct_sk_sub(d: u64, a: u64, b: u64, m: u64) -> u64 {
     let w = 0;
     let i = 0;
@@ -425,6 +436,8 @@ fn ct_sk_sub(d: u64, a: u64, b: u64, m: u64) -> u64 {
 // sk_t[0..17] = a * b as normalized 32-bit limbs.
 // ct-public: a b
 @slots(skf, a, b)
+@pre(a < SK_NSLOT && b < SK_NSLOT)
+@trusted("sk_t column accumulators below 2^40 across the product loops, a bound the interval prover does not keep")
 fn ct_sk_mulraw(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 18 fuel 18 {
@@ -457,6 +470,7 @@ fn ct_sk_mulraw(a: u64, b: u64) -> u64 {
 // ---- Fp: special-form reduction, 2^256 = 2^32 + 977 (mod p) ----
 
 // Folds sk_s[8] back into sk_s[0..8].
+@trusted("sk_s limbs below 2^32 and a small top carry, which no @range states")
 fn ct_sk_foldp() -> u64 {
     let h = sk_s[8];
     let v = sk_s[0] + h * 977;
@@ -479,6 +493,8 @@ fn ct_sk_foldp() -> u64 {
 // d = sk_t[0..16] mod p.
 // ct-public: d
 @slots(skf, d)
+@pre(d < SK_NSLOT)
+@trusted("column sums of sk_t below 2^42: a bound across mulraw's accumulation that the interval prover does not keep")
 fn ct_sk_redp(d: u64) -> u64 {
     let c = 0;
     let prev = 0;
@@ -503,6 +519,8 @@ fn ct_sk_redp(d: u64) -> u64 {
 // Straight-line limb code (once generated, now maintained as source).
 // ct-public: d a b
 @slots(skf, d, a, b)
+@pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT)
+@trusted("limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is")
 fn ct_fe_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -912,6 +930,8 @@ fn ct_fe_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(skf, d, a)
+@pre(d < SK_NSLOT && a < SK_NSLOT)
+@trusted("limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is")
 fn ct_fe_sqr(d: u64, a: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -1231,6 +1251,8 @@ fn ct_fe_sqr(d: u64, a: u64) -> u64 {
 // value is below 2^256, then one conditional subtraction.
 // ct-public: d a b
 @slots(skf, d, a, b)
+@pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT)
+@trusted("limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is")
 fn ct_sc_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -1805,6 +1827,8 @@ fn ct_sc_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(skf, d, a)
+@pre(d < SK_NSLOT && a < SK_NSLOT)
+@trusted("limb products of skf words: the 8 x 32 representation keeps each word below 2^32, but skf carries no @range (ct_sk_csub's masked select is not provable) and the code stays as it is")
 fn ct_sc_sqr(d: u64, a: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2287,6 +2311,8 @@ fn ct_sc_sqr(d: u64, a: u64) -> u64 {
 
 // ct-public: d a b
 @slots(skf, d, a, b)
+@pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT)
+@trusted("limb sums of skf words below 2^32 each, with no @range on skf to prove it")
 fn ct_fe_add(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2370,6 +2396,7 @@ fn ct_fe_add(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(skf, d, a, b)
+@pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT)
 fn ct_fe_sub(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2444,6 +2471,8 @@ fn ct_fe_sub(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(skf, d, a, b)
+@pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT)
+@trusted("limb sums of skf words below 2^32 each, with no @range on skf to prove it")
 fn ct_sc_add(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2527,6 +2556,7 @@ fn ct_sc_add(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(skf, d, a, b)
+@pre(d < SK_NSLOT && a < SK_NSLOT && b < SK_NSLOT)
 fn ct_sc_sub(d: u64, a: u64, b: u64) -> u64 {
     let a0 = skf[a * 8 + 0];
     let a1 = skf[a * 8 + 1];
@@ -2602,6 +2632,7 @@ fn ct_sc_sub(d: u64, a: u64, b: u64) -> u64 {
 // d = a^(2^n), n public.
 // ct-public: d a n
 @slots(skf, d, a)
+@pre(d < SK_NSLOT && a < SK_NSLOT && n <= 256)
 fn ct_fe_sqn(d: u64, a: u64, n: u64) -> u64 {
     ct_sk_copy(d, a);
     let i = 0;
@@ -2616,6 +2647,7 @@ fn ct_fe_sqn(d: u64, a: u64, n: u64) -> u64 {
 // SK_Xk = a^(2^k - 1).
 // ct-public: a
 @slots(skf, a)
+@pre(a < SK_NSLOT)
 fn ct_fe_chain(a: u64) -> u64 {
     ct_fe_sqr(SK_X2, a);
     ct_fe_mul(SK_X2, SK_X2, a);
@@ -2647,6 +2679,7 @@ fn ct_fe_chain(a: u64) -> u64 {
 // d = a^(p-2) = 1/a (0 for a = 0). a must not be a chain slot.
 // ct-public: d a
 @slots(skf, d, a)
+@pre(d < SK_NSLOT && a < SK_NSLOT)
 fn ct_fe_inv(d: u64, a: u64) -> u64 {
     ct_fe_chain(a);
     ct_fe_sqn(SK_XT, SK_XT, 5);
@@ -2661,6 +2694,7 @@ fn ct_fe_inv(d: u64, a: u64) -> u64 {
 // d = a^((p+1)/4), a square root of a when one exists (check d^2 == a).
 // ct-public: d a
 @slots(skf, d, a)
+@pre(d < SK_NSLOT && a < SK_NSLOT)
 fn ct_fe_sqrt(d: u64, a: u64) -> u64 {
     ct_fe_chain(a);
     ct_fe_sqn(SK_XT, SK_XT, 6);
@@ -2672,6 +2706,7 @@ fn ct_fe_sqrt(d: u64, a: u64) -> u64 {
 // ---- scalars mod n: fold by c = 2^256 - n (129 bits) ----
 
 // sk_t = sk_t[0..8] + sk_t[8..16] * c, normalized.
+@trusted("sk_u column accumulators below 2^40 across the fold loops, a bound the interval prover does not keep")
 fn ct_sk_foldn() -> u64 {
     let i = 0;
     while i < 18 fuel 18 {
@@ -2710,6 +2745,7 @@ fn ct_sk_foldn() -> u64 {
 // conditional subtraction.
 // ct-public: d
 @slots(skf, d)
+@pre(d < SK_NSLOT)
 fn ct_sk_redn(d: u64) -> u64 {
     ct_sk_foldn();
     ct_sk_foldn();
@@ -2730,6 +2766,7 @@ fn ct_sk_redn(d: u64) -> u64 {
 // d = a mod n for any 256-bit a (one conditional subtraction).
 // ct-public: d a
 @slots(skf, d, a)
+@pre(d < SK_NSLOT && a < SK_NSLOT)
 fn ct_sc_reduce(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -2745,6 +2782,7 @@ fn ct_sc_reduce(d: u64, a: u64) -> u64 {
 // slots SK_TB.., each window's digit selected by a full masked scan.
 // ct-public: d a
 @slots(skf, d, a)
+@pre(d < SK_NSLOT && a < SK_NSLOT)
 fn ct_sc_inv(d: u64, a: u64) -> u64 {
     ct_sk_copy(SK_TB, SK_ONE);
     let j = 1;
@@ -2781,6 +2819,7 @@ fn ct_sc_inv(d: u64, a: u64) -> u64 {
 // secp256k1 has no point with Y = 0.
 // ct-public: q p
 @slots(skf, q, p)
+@pre(q < 510 && p < 510)
 fn ct_pt_dbl(q: u64, p: u64) -> u64 {
     let a = PT_T;
     let b = PT_T + 1;
@@ -2816,6 +2855,7 @@ fn ct_pt_dbl(q: u64, p: u64) -> u64 {
 }
 
 @slots(skf, a)
+@pre(a < SK_NSLOT && k < 256)
 fn sk_bit(a: u64, k: u64) -> u64 {
     return (skf[a * 8 + (k >> 5)] >> (k & 31)) & 1;
 }
@@ -2837,14 +2877,24 @@ var ec_naf: [u64; 1056];
 // The scalar is read as 64-bit words (ec_w64) with the bit tests inline.
 var ec_w64: [u64; 5];
 
+// The positions each stream's last wNAF wrote (ec_naf_np[which] of them
+// at ec_naf_pos[264 * which ..]): only those go back to zero, not all
+// nb + 1 (the stream was all zero before its first wNAF).
+var ec_naf_pos: [u64; 1056];
+var ec_naf_np: [u64; 4];
+
 @slots(skf, a)
+@pre(a < SK_NSLOT)
+@trusted("wNAF digit loop: bit skips and window steps keep bit <= nb <= 263 and words below 2^w, which the fuel and interval proofs do not see")
 fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
     let base = 264 * which;
     let i = 0;
-    while i <= nb fuel 264 {
-        ec_naf[base + i] = 0;
+    let np = ec_naf_np[which];
+    while i < np fuel 264 {
+        ec_naf[base + ec_naf_pos[base + i]] = 0;
         i = i + 1;
     }
+    np = 0;
     i = 0;
     while i < 4 fuel 4 {
         ec_w64[i] = skf[a * 8 + 2 * i] | (skf[a * 8 + 2 * i + 1] << 32);
@@ -2886,11 +2936,16 @@ fn ec_wnaf(which: u64, a: u64, w: u64, nb: u64) -> u64 {
             code = ((1 << w) - word) * 2 + 1;
         }
         ec_naf[base + bit] = code;
+        ec_naf_pos[base + np] = bit;
+        np = np + 1;
         bit = bit + now;
     }
     if carry == 1 {
         ec_naf[base + nb] = 2;
+        ec_naf_pos[base + np] = nb;
+        np = np + 1;
     }
+    ec_naf_np[which] = np;
     return 0;
 }
 
@@ -3007,6 +3062,7 @@ fn ec_macc(o: u64, c: u64, x0: u64, x1: u64, x2: u64, sub: u64) -> u64 {
 }
 
 // skf slot d = |ec_sr[o..o + 3]|; 1 when it was negative.
+@pre(d < SK_NSLOT && o <= 4)
 @slots(skf, d) fn ec_sabs(d: u64, o: u64) -> u64 {
     let neg = ec_sr[o + 3] >> 63;
     if neg == 1 {
@@ -3033,6 +3089,7 @@ fn ec_macc(o: u64, c: u64, x0: u64, x1: u64, x2: u64, sub: u64) -> u64 {
 }
 
 @slots(skf, k, r1, r2)
+@pre(k < SK_NSLOT && r1 < SK_NSLOT && r2 < SK_NSLOT)
 fn ec_split(k: u64, r1: u64, r2: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
@@ -3130,6 +3187,8 @@ var k6j_nbase: u64;
 // d = a * b mod p (d may alias a or b).
 @slots(k6v, d, a, b)
 // ct-public: d a b
+@pre(d < K6_NSLOT && a < K6_NSLOT && b < K6_NSLOT)
+@trusted("the top word s4 + h3 + carry stays below 2^34 (h3 = mulhi(r7, K6_C) < 2^33), but the prover has no interval for mulhi")
 fn ct_k6_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
     let a1 = k6v[a * 4 + 1];
@@ -3293,6 +3352,8 @@ fn ct_k6_mul(d: u64, a: u64, b: u64) -> u64 {
 // d = a^2 mod p.
 @slots(k6v, d, a)
 // ct-public: d a
+@pre(d < K6_NSLOT && a < K6_NSLOT)
+@trusted("the top word s4 + h3 + carry stays below 2^34 (h3 = mulhi(r7, K6_C) < 2^33), but the prover has no interval for mulhi")
 fn ct_k6_sqr(d: u64, a: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
     let a1 = k6v[a * 4 + 1];
@@ -3418,6 +3479,7 @@ fn ct_k6_sqr(d: u64, a: u64) -> u64 {
 // d = a + b mod p (a, b < p).
 @slots(k6v, d, a, b)
 // ct-public: d a b
+@pre(d < K6_NSLOT && a < K6_NSLOT && b < K6_NSLOT)
 fn ct_k6_add(d: u64, a: u64, b: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
     let a1 = k6v[a * 4 + 1];
@@ -3448,6 +3510,7 @@ fn ct_k6_add(d: u64, a: u64, b: u64) -> u64 {
 // d = a - b mod p (a, b < p).
 @slots(k6v, d, a, b)
 // ct-public: d a b
+@pre(d < K6_NSLOT && a < K6_NSLOT && b < K6_NSLOT)
 fn ct_k6_sub(d: u64, a: u64, b: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
     let a1 = k6v[a * 4 + 1];
@@ -3476,6 +3539,7 @@ fn ct_k6_sub(d: u64, a: u64, b: u64) -> u64 {
 // d = a.
 @slots(k6v, d, a)
 // ct-public: d a
+@pre(d < K6_NSLOT && a < K6_NSLOT)
 fn ct_k6_copy(d: u64, a: u64) -> u64 {
     let a0 = k6v[a * 4 + 0];
     let a1 = k6v[a * 4 + 1];
@@ -3491,6 +3555,7 @@ fn ct_k6_copy(d: u64, a: u64) -> u64 {
 // d = -a mod p.
 @slots(k6v, d, a)
 // ct-public: d a
+@pre(d < K6_NSLOT && a < K6_NSLOT)
 fn ct_k6_neg(d: u64, a: u64) -> u64 {
     ct_k6_sub(d, K6_ZERO, a);
     return 0;
@@ -3499,6 +3564,7 @@ fn ct_k6_neg(d: u64, a: u64) -> u64 {
 // k6 slot d = skf slot s.
 @slots(k6v, d, skf, s)
 // ct-public: d s
+@pre(d < K6_NSLOT && s < SK_NSLOT)
 fn ct_k6_from32(d: u64, s: u64) -> u64 {
     k6v[d * 4 + 0] = skf[s * 8 + 0] | (skf[s * 8 + 1] << 32);
     k6v[d * 4 + 1] = skf[s * 8 + 2] | (skf[s * 8 + 3] << 32);
@@ -3510,6 +3576,7 @@ fn ct_k6_from32(d: u64, s: u64) -> u64 {
 // skf slot s = k6 slot d.
 @slots(k6v, d, skf, s)
 // ct-public: s d
+@pre(d < K6_NSLOT && s < SK_NSLOT)
 fn ct_k6_to32(s: u64, d: u64) -> u64 {
     skf[s * 8 + 0] = k6v[d * 4 + 0] & SK_M32;
     skf[s * 8 + 1] = k6v[d * 4 + 0] >> 32;
@@ -3525,6 +3592,7 @@ fn ct_k6_to32(s: u64, d: u64) -> u64 {
 // d = a^(2^n), n public.
 @slots(k6v, d, a)
 // ct-public: d a n
+@pre(d < K6_NSLOT && a < K6_NSLOT && n <= 256)
 fn ct_k6_sqn(d: u64, a: u64, n: u64) -> u64 {
     ct_k6_sqr(d, a);
     let i = 1;
@@ -3538,6 +3606,7 @@ fn ct_k6_sqn(d: u64, a: u64, n: u64) -> u64 {
 // libsecp256k1's inversion / square-root chain head: K6_Xk = a^(2^k - 1).
 @slots(k6v, a)
 // ct-public: a
+@pre(a < K6_NSLOT)
 fn ct_k6_chain(a: u64) -> u64 {
     ct_k6_sqr(K6_X2, a);
     ct_k6_mul(K6_X2, K6_X2, a);
@@ -3569,6 +3638,7 @@ fn ct_k6_chain(a: u64) -> u64 {
 // d = a^(p-2) = 1/a (0 for a = 0); a is not a chain slot.
 @slots(k6v, d, a)
 // ct-public: d a
+@pre(d < K6_NSLOT && a < K6_NSLOT)
 fn ct_k6_inv(d: u64, a: u64) -> u64 {
     ct_k6_chain(a);
     ct_k6_sqn(K6_XT, K6_XT, 5);
@@ -3583,6 +3653,7 @@ fn ct_k6_inv(d: u64, a: u64) -> u64 {
 // d = a^((p+1)/4), a square root of a when one exists (check d^2 == a).
 @slots(k6v, d, a)
 // ct-public: d a
+@pre(d < K6_NSLOT && a < K6_NSLOT)
 fn ct_k6_sqrt(d: u64, a: u64) -> u64 {
     ct_k6_chain(a);
     ct_k6_sqn(K6_XT, K6_XT, 6);
@@ -3591,14 +3662,17 @@ fn ct_k6_sqrt(d: u64, a: u64) -> u64 {
     return 0;
 }
 
+@pre(a < K6_NSLOT)
 @slots(k6v, a) fn k6_iszero(a: u64) -> u64 {
     return (k6v[a * 4] | k6v[a * 4 + 1] | k6v[a * 4 + 2] | k6v[a * 4 + 3]) == 0;
 }
 
+@pre(a < K6_NSLOT && b < K6_NSLOT)
 @slots(k6v, a, b) fn k6_eq(a: u64, b: u64) -> u64 {
     return ((k6v[a * 4] ^ k6v[b * 4]) | (k6v[a * 4 + 1] ^ k6v[b * 4 + 1]) | (k6v[a * 4 + 2] ^ k6v[b * 4 + 2]) | (k6v[a * 4 + 3] ^ k6v[b * 4 + 3])) == 0;
 }
 
+@pre(d < K6_NSLOT)
 @slots(k6v, d) fn k6_set(d: u64, l0: u64, l1: u64, l2: u64, l3: u64) -> u64 {
     k6v[d * 4] = l0;
     k6v[d * 4 + 1] = l1;
@@ -3633,6 +3707,8 @@ fn k6_init() -> u64 {
 // q = 2p (dbl-2009-l, 2M + 5S), straight-line with the field elements in
 // locals; q may be p. Infinity (Z = 0) stays infinity, and secp256k1 has no
 // point with Y = 0.
+@pre(q < 5246 && p < 5246)
+@trusted("straight-line doubling with inlined k6 reductions: each top word s4 + h3 + carry stays below 2^34, but the prover has no interval for mulhi")
 @slots(k6v, q, p) fn k6_dbl(q: u64, p: u64) -> u64 {
     let c0 = 0;
     let c1 = 0;
@@ -4847,6 +4923,7 @@ fn k6_addtail() -> u64 {
 }
 
 // K6_ACC += the affine point (x, y) (add-1998-cmo-2 with Z2 = 1, 8M + 3S).
+@pre(x < K6_NSLOT && y < K6_NSLOT)
 @slots(k6v, x, y) fn k6_madd(x: u64, y: u64) -> u64 {
     if k6_inf == 1 {
         ct_k6_copy(K6_ACC, x);
@@ -4875,6 +4952,7 @@ fn k6_addtail() -> u64 {
 }
 
 // K6_ACC += the Jacobian point (x, y, z) (add-1998-cmo-2, 12M + 4S).
+@pre(x < K6_NSLOT && y < K6_NSLOT && z < K6_NSLOT)
 @slots(k6v, x, y, z) fn k6_jadd(x: u64, y: u64, z: u64) -> u64 {
     if k6_inf == 1 {
         ct_k6_copy(K6_ACC, x);
@@ -4916,6 +4994,8 @@ fn k6_addtail() -> u64 {
 // accumulator at infinity always take the tl0 path. Argument words: k6v
 // slot 39 (secp256k1_jit.tl's KJ_W).
 
+@pre(q < K6_NSLOT && p < K6_NSLOT)
+@trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, q, p) fn k6_pdbl(q: u64, p: u64) -> u64 {
     if k6j_dbl != 0 {
         call2(k6j_dbl, k6j_vbase + 32 * p, k6j_vbase + 32 * q);
@@ -4924,6 +5004,8 @@ fn k6_addtail() -> u64 {
     return k6_dbl(q, p);
 }
 
+@pre(x < K6_NSLOT && y < K6_NSLOT)
+@trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, x, y) fn k6_pmadd(x: u64, y: u64) -> u64 {
     if k6j_madd != 0 && k6_inf == 0 {
         if call2(k6j_madd, k6j_vbase + 32 * x, k6j_vbase + 32 * y) == 0 {
@@ -4933,6 +5015,8 @@ fn k6_addtail() -> u64 {
     return k6_madd(x, y);
 }
 
+@pre(x < K6_NSLOT && y < K6_NSLOT && z < K6_NSLOT)
+@trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, x, y, z) fn k6_pjadd(x: u64, y: u64, z: u64) -> u64 {
     if k6j_jadd != 0 && k6_inf == 0 {
         k6v[156] = k6j_vbase + 32 * z;
@@ -4943,6 +5027,8 @@ fn k6_addtail() -> u64 {
     return k6_jadd(x, y, z);
 }
 
+@pre(d < K6_NSLOT && a < K6_NSLOT && b < K6_NSLOT)
+@trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, d, a, b) fn k6_vmul(d: u64, a: u64, b: u64) -> u64 {
     if k6j_mul != 0 {
         k6v[156] = k6j_vbase + 32 * b;
@@ -4952,6 +5038,8 @@ fn k6_addtail() -> u64 {
     return ct_k6_mul(d, a, b);
 }
 
+@pre(d < K6_NSLOT && a < K6_NSLOT)
+@trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, d, a) fn k6_vsqn(d: u64, a: u64, n: u64) -> u64 {
     if k6j_sqrn != 0 {
         k6v[157] = n;
@@ -4962,6 +5050,7 @@ fn k6_addtail() -> u64 {
 }
 
 // ct_k6_chain / ct_k6_inv / ct_k6_sqrt on k6_vmul and k6_vsqn.
+@pre(a < K6_NSLOT)
 @slots(k6v, a) fn k6_vchain(a: u64) -> u64 {
     k6_vsqn(K6_X2, a, 1);
     k6_vmul(K6_X2, K6_X2, a);
@@ -4991,6 +5080,8 @@ fn k6_addtail() -> u64 {
 }
 
 // Binary inversion when the generated code is on (k6v slot 37 holds p).
+@pre(d < K6_NSLOT && a < K6_NSLOT)
+@trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, d, a) fn k6_vinv(d: u64, a: u64) -> u64 {
     if k6j_binv != 0 && k6_iszero(a) == 0 {
         k6v[156] = k6j_vbase + 32 * 37;
@@ -5007,6 +5098,7 @@ fn k6_addtail() -> u64 {
     return 0;
 }
 
+@pre(d < K6_NSLOT && a < K6_NSLOT)
 @slots(k6v, d, a) fn k6_vsqrt(d: u64, a: u64) -> u64 {
     k6_vchain(a);
     k6_vsqn(K6_XT, K6_XT, 6);
@@ -5034,6 +5126,7 @@ var k6n_at: [u8; 8];
 var k6n: [u64; K6N_WORDS];
 
 // d = a b 2^-256 mod n (Montgomery; a, b < n; d may alias a or b).
+@pre(d < 532 && a < 532 && b < 532)
 fn k6_nmul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = k6n[a * 4 + 0];
     let a1 = k6n[a * 4 + 1];
@@ -5438,6 +5531,8 @@ fn k6_nsqr(d: u64, a: u64) -> u64 {
 // skf slot d = 1/a mod n for public a in [1, n-1]: a^(n-2) with fixed 4-bit
 // windows over the public exponent, in Montgomery form.
 @slots(skf, d, a)
+@pre(d < SK_NSLOT && a < SK_NSLOT)
+@trusted("dispatches to JIT-generated code through call2 on k6n addresses")
 fn k6_scinv(d: u64, a: u64) -> u64 {
     let i = 0;
     if k6j_binv != 0 {
@@ -5583,6 +5678,8 @@ fn k6_gbig() -> u64 {
 // ---- u1 G + u2 R ----
 
 // The R-table entry at slots e..e+4 from K6_ACC: X, beta X, Y, -Y, Z.
+@pre(e < K6_NSLOT)
+@trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, e) fn k6_rtab(e: u64) -> u64 {
     if k6j_rtab != 0 {
         call2(k6j_rtab, k6j_vbase + 32 * e, 0);
@@ -5606,6 +5703,7 @@ var k6_nbail: u64;
 var k6_flip: [u64; 4];
 
 // The additions of k6_shamir's loop at digit position k, streams j0..3.
+@trusted("table offsets from ec_naf digits, which ec_wnaf keeps below 2^(w+1) but no @range states")
 fn k6_adds(k: u64, j0: u64) -> u64 {
     let j = j0;
     while j < 4 fuel 4 {
@@ -5626,6 +5724,7 @@ fn k6_adds(k: u64, j0: u64) -> u64 {
 }
 
 // k6_shamir's loop from digit position k down (doubling first when d).
+@pre(k <= 132)
 fn k6_steps(k: u64, d: u64) -> u64 {
     let i = 0;
     while i <= k fuel 133 {
@@ -5645,6 +5744,8 @@ fn k6_steps(k: u64, d: u64) -> u64 {
 // the constant table) and b1 R, b2 (lambda R) (window 5 over the per-call
 // table).
 @slots(skf, u1, u2)
+@pre(u1 < SK_NSLOT && u2 < SK_NSLOT)
+@trusted("runs the JIT-generated Shamir loop through call2 and counts bails in an unbounded counter")
 fn k6_shamir(u1: u64, u2: u64) -> u64 {
     // one Z for the whole table (the generated shamir loop needs it)
     let gz = 0;
@@ -5812,6 +5913,7 @@ var ecb_prev: [u64; 256];   // the previous valid entry + 1 (0: none)
 
 // Big-endian 32 bytes of ecb_in at off -> skf slot d.
 @slots(skf, d)
+@pre(d < SK_NSLOT && off <= 24800)
 fn ecb_load(d: u64, off: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -5824,6 +5926,7 @@ fn ecb_load(d: u64, off: u64) -> u64 {
 
 // skf slot a -> big-endian 32 bytes of ecb_out at off.
 @slots(skf, a)
+@pre(a < SK_NSLOT && off <= 16352)
 fn ecb_store(a: u64, off: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -5839,6 +5942,7 @@ fn ecb_store(a: u64, off: u64) -> u64 {
 }
 
 // k6n slot d = skf slot s (64-bit limbs), and back.
+@pre(d < 532 && s < SK_NSLOT)
 fn ecb_n_from(d: u64, s: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
@@ -5848,6 +5952,7 @@ fn ecb_n_from(d: u64, s: u64) -> u64 {
     return 0;
 }
 
+@pre(s < SK_NSLOT && d < 532)
 fn ecb_n_to(s: u64, d: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
@@ -5858,6 +5963,7 @@ fn ecb_n_to(s: u64, d: u64) -> u64 {
     return 0;
 }
 
+@pre(d < 532 && a < 532)
 fn ecb_n_copy(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
@@ -5868,6 +5974,7 @@ fn ecb_n_copy(d: u64, a: u64) -> u64 {
 }
 
 // k6n slot d = 1/a mod n (public a in [1, n-1]; d != a).
+@trusted("dispatches to JIT-generated code through call2 on k6n addresses")
 fn ecb_ninv(d: u64, a: u64) -> u64 {
     if k6j_binv != 0 {
         k6v[156] = k6j_vbase + 32 * 38;
@@ -5953,6 +6060,7 @@ fn ecb_mul(i: u64) -> u64 {
 }
 
 // Recovers ecb_in's n entries (n <= EB_MAX); returns how many recovered.
+@trusted("batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states")
 fn ec_recover_batch(n: u64) -> u64 {
     sk_init();
     k6_gbig();
@@ -6053,6 +6161,7 @@ fn ec_recover_batch(n: u64) -> u64 {
 
 // Big-endian 32 bytes of ec_in at off -> slot d.
 @slots(skf, d)
+@pre(d < SK_NSLOT && off <= 64)
 fn sk_load_be(d: u64, off: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -6065,6 +6174,7 @@ fn sk_load_be(d: u64, off: u64) -> u64 {
 
 // Slot a -> big-endian 32 bytes of ec_out at off.
 @slots(skf, a)
+@pre(a < SK_NSLOT && off <= 32)
 fn sk_store_be(a: u64, off: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -6082,6 +6192,7 @@ fn sk_store_be(a: u64, off: u64) -> u64 {
 // Byte interface: ec_in = hash || r || s (32 bytes each, big-endian), v as
 // in the precompile (27 or 28; 0 and 1 are accepted as recovery ids).
 // Returns 1 with ec_out = X || Y (64 bytes), or 0 on failure.
+@trusted("v - 27 under (v == 27 or v == 28), a disjunction the prover does not narrow")
 fn ecrecover_bytes(v: u64) -> u64 {
     sk_init();
     let recid = v;
@@ -6098,4 +6209,3 @@ fn ecrecover_bytes(v: u64) -> u64 {
     sk_store_be(EC_QY, 32);
     return 1;
 }
-@legacy;

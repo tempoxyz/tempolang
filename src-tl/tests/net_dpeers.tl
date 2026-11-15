@@ -492,6 +492,31 @@ fn tc_silent() -> u64 {
     return 0;
 }
 
+// Two free loopback ports p, p + 1 (the listener's and tc_outbound's),
+// below Linux's ephemeral range (32768..60999 by default), where a busy
+// host's outgoing connections took the port a pid-derived pick landed on:
+// from 24000 + 2 (pid mod 3500), each pair tried with a bind, the next pair
+// when either is taken.
+fn tc_free_ports(pid: u64) -> u64 {
+    let k = 0;
+    while k < 3500 fuel 3500 {
+        let p = 24000 + ((pid + k) % 3500) * 2;
+        let a = sk_listen(0x7f000001, p);
+        let b = sk_listen(0x7f000001, p + 1);
+        if a != U64_ALL {
+            sys_close(a);
+        }
+        if b != U64_ALL {
+            sys_close(b);
+        }
+        if a != U64_ALL && b != U64_ALL {
+            return p;
+        }
+        k = k + 1;
+    }
+    return 24000;
+}
+
 fn tc_outbound() -> u64 {
     // a listener here, named by a "peer" line
     let port = tc_port + 1;
@@ -525,6 +550,13 @@ fn tc_outbound() -> u64 {
     let out0 = dw_n_out;
     dw_poll(sk_now_ms());
     tc_check(dw_n_out == out0 + 1, 42);
+    // the dial arrives within 5 s, or the check fails (never a blocking
+    // accept that no dial will end)
+    if sk_wait(lfd, 5000) != 1 {
+        tc_check(0, 43);
+        sys_close(lfd);
+        return 0;
+    }
     let fd = sk_accept(lfd);
     tc_check(fd != U64_ALL, 43);
     let c = rx_new(bufaddr(tc_priv), 0);
@@ -610,7 +642,7 @@ fn main() -> u64 {
     tc_gen[31] = 0x24;
     tc_keys();
     let pid = syscall6(39, 0, 0, 0, 0, 0, 0);
-    tc_port = 40000 + (pid % 10000) * 2;
+    tc_port = tc_free_ports(pid);
     tc_cfg_num('p', 'o', 'r', 't', tc_port);
     tc_line(bufaddr(tc_fk));
     tc_check(dw_start(bufaddr(tc_gen), 4217) == 0 && dw_on == 1 && dw_net == 4217, 7);

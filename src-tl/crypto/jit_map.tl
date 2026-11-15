@@ -24,28 +24,53 @@ var jm_at: [u64; 128];
 var jm_ix: [u64; 128];
 var jm_n: u64;
 
-fn jm_env_on(e: u64, n: u64) -> u64 {
-    if n < 12 {
-        return 0;
-    }
+var jm_dig: [u8; 20];
+
+// 1 when one of the n bytes of NUL-separated environment strings at b
+// turns the map on: a string TL_PERFMAP=V with V neither empty nor "0".
+// pos is the length of the current string so far, capped at 13; ok that
+// its first min(pos, 11) bytes match jm_key, zero that its byte 11 is '0'.
+@span(b, n) @pre(n < 1048576)
+fn jm_env_scan(b: u64, n: u64) -> u64 {
+    let on = 0;
+    let pos = 0;
+    let ok = 1;
+    let zero = 0;
     let i = 0;
-    while i < 11 fuel 11 {
-        if load8(e + i) != jm_key[i] {
-            return 0;
+    while i < n fuel 1048576 {
+        let c = load8(b + i);
+        if c == 0 {
+            if ok == 1 && pos >= 12 && (pos > 12 || zero == 0) {
+                on = 1;
+            }
+            pos = 0;
+            ok = 1;
+            zero = 0;
+        } else {
+            if pos < 11 {
+                if c != jm_key[pos] {
+                    ok = 0;
+                }
+            }
+            if pos == 11 && c == '0' {
+                zero = 1;
+            }
+            if pos < 13 {
+                pos = pos + 1;
+            }
         }
         i = i + 1;
     }
-    if n == 12 && load8(e + 11) == '0' {
-        return 0;
+    if ok == 1 && pos >= 12 && (pos > 12 || zero == 0) {
+        on = 1;
     }
-    return 1;
+    return on;
 }
 
-fn jm_on() -> u64 {
-    if jm_state != 0 {
-        return jm_state == 2;
-    }
-    jm_state = 1;
+// Reads /proc/self/environ (at most 1 MiB - 1 bytes) into a fresh mapping,
+// scans it and unmaps it.
+@trusted("raw mmap, open, read, close and munmap (2) of /proc/self/environ into its own 1 MiB mapping; n < cap holds for the scan")
+fn jm_env_read() -> u64 {
     let cap = 1048576;
     let b = mmap(cap);
     let n = 0;
@@ -62,22 +87,23 @@ fn jm_on() -> u64 {
         }
         syscall6(3, fd, 0, 0, 0, 0, 0);
     }
-    let i = 0;
-    while i < n fuel 1048576 {
-        let e = i;
-        while e < n && load8(b + e) != 0 fuel 1048576 {
-            e = e + 1;
-        }
-        if jm_env_on(b + i, e - i) == 1 {
-            jm_state = 2;
-        }
-        i = e + 1;
-    }
+    let on = jm_env_scan(b, n);
     syscall6(11, b, cap, 0, 0, 0, 0);
+    return on;
+}
+
+fn jm_on() -> u64 {
+    if jm_state != 0 {
+        return jm_state == 2;
+    }
+    jm_state = 1;
+    if jm_env_read() == 1 {
+        jm_state = 2;
+    }
     return jm_state == 2;
 }
 
-fn jm_putc(c: u64) -> u64 {
+@pre(c < 256) fn jm_putc(c: u64) -> u64 {
     if jm_len < 255 {
         jm_line[jm_len] = c;
         jm_len = jm_len + 1;
@@ -103,16 +129,60 @@ fn jm_puthex(v: u64) -> u64 {
     return 0;
 }
 
+// v in decimal: its digits low first at jm_dig[19], jm_dig[18], ... (a
+// u64 has at most 20).
 fn jm_putdec(v: u64) -> u64 {
-    let p = 1;
-    while p <= v / 10 fuel 20 {
-        p = p * 10;
+    let x = v;
+    let n = 0;
+    let lo = 19;
+    while n < 20 fuel 20 {
+        lo = 19 - n;
+        jm_dig[lo] = '0' + x % 10;
+        n = n + 1;
+        x = x / 10;
+        if x == 0 {
+            break;
+        }
     }
-    while p > 0 fuel 20 {
-        jm_putc('0' + (v / p) % 10);
-        p = p / 10;
+    let j = lo;
+    while j < 20 fuel 20 {
+        jm_putc(jm_dig[j]);
+        j = j + 1;
     }
     return 0;
+}
+
+@trusted("halts: exit(70), it never returns") fn jm_halt() -> u64 {
+    exit(70);
+}
+
+// jm_ix[j]: a mark's index, below 128 (jm_page stores only i < jm_n <= 128).
+@pre(j < 128) fn jm_ixat(j: u64) -> u64 {
+    let x = jm_ix[j];
+    if x >= 128 {
+        jm_halt();
+    }
+    return x;
+}
+
+@trusted("raw getpid(2)") fn jm_getpid() -> u64 {
+    return syscall6(39, 0, 0, 0, 0, 0, 0);
+}
+
+// O_WRONLY | O_CREAT | O_APPEND, mode 0644
+@trusted("raw open(2) of the NUL-terminated path jm_open wrote into jm_line") fn jm_open_line() -> u64 {
+    return syscall6(2, bufaddr(jm_line), 1089, 420, 0, 0, 0);
+}
+
+@trusted("raw write(2) of jm_line[0..jm_len) to the map, jm_len <= 255 (jm_putc)") fn jm_write_line() -> u64 {
+    syscall6(1, jm_fd, bufaddr(jm_line), jm_len, 0, 0, 0);
+    return 0;
+}
+
+// Byte i of the caller's NUL-terminated name list; jm_fn reads only up to
+// its NUL.
+@trusted("raw load of byte i of the caller's NUL-terminated names, i at most its NUL") fn jm_nb(names: u64, i: u64) -> u64 {
+    return load8(names + i);
 }
 
 // Opens the map for appending once; 0 when it can't be opened (then off).
@@ -122,19 +192,18 @@ fn jm_open() -> u64 {
     }
     jm_len = 0;
     let i = 0;
-    while jm_tmp[i] != 0 fuel 15 {
+    while i < 15 && jm_tmp[i] != 0 fuel 15 {
         jm_putc(jm_tmp[i]);
         i = i + 1;
     }
-    jm_putdec(syscall6(39, 0, 0, 0, 0, 0, 0));
+    jm_putdec(jm_getpid());
     i = 0;
-    while jm_ext[i] != 0 fuel 7 {
+    while i < 7 && jm_ext[i] != 0 fuel 7 {
         jm_putc(jm_ext[i]);
         i = i + 1;
     }
     jm_putc(0);
-    // O_WRONLY | O_CREAT | O_APPEND, mode 0644
-    let fd = syscall6(2, bufaddr(jm_line), 1089, 420, 0, 0, 0);
+    let fd = jm_open_line();
     if slt(fd, 0) == 1 {
         jm_state = 1;
         return 0;
@@ -157,27 +226,30 @@ fn jm_fn(addr: u64, size: u64, names: u64, k: u64) -> u64 {
     jm_putc(' ');
     jm_puthex(size);
     jm_putc(' ');
-    let p = names;
+    let q = 0;
     let w = 0;
-    while w < k && load8(p) != 0 fuel 4096 {
-        if load8(p) == ' ' {
+    while q < 4096 && w < k && jm_nb(names, q) != 0 fuel 4096 {
+        if jm_nb(names, q) == ' ' {
             w = w + 1;
         }
-        p = p + 1;
+        q = q + 1;
     }
-    if load8(p) == 0 || load8(p) == ' ' {
+    let c = jm_nb(names, q);
+    if c == 0 || c == ' ' {
         jm_putc('j');
         jm_putc('i');
         jm_putc('t');
         jm_putdec(k);
     } else {
-        while load8(p) != 0 && load8(p) != ' ' fuel 200 {
-            jm_putc(load8(p));
-            p = p + 1;
+        let m = 0;
+        while m < 200 && c != 0 && c != ' ' fuel 200 {
+            jm_putc(c);
+            m = m + 1;
+            c = jm_nb(names, q + m);
         }
     }
     jm_putc(10);
-    syscall6(1, jm_fd, bufaddr(jm_line), jm_len, 0, 0, 0);
+    jm_write_line();
     return 0;
 }
 
@@ -191,7 +263,10 @@ fn jm_mark(off: u64) -> u64 {
 }
 
 // The marked routines of the page at base whose code ends at offset end:
-// each runs to the next mark above it (or end). Clears the marks.
+// each runs to the next mark above it (or end). Clears the marks. A page
+// lies below 2^47 and its code is shorter than 4 GiB; a mark at or past end
+// names nothing.
+@pre(base < 0x800000000000 && end <= 0xffffffff)
 fn jm_page(base: u64, end: u64, names: u64) -> u64 {
     let n = jm_n;
     jm_n = 0;
@@ -199,10 +274,12 @@ fn jm_page(base: u64, end: u64, names: u64) -> u64 {
     while i < n fuel 128 {
         let j = i;
         let go = 1;
-        while go == 1 fuel 128 {
+        let t = 0;
+        while t < i && go == 1 fuel 128 {
             go = 0;
+            t = t + 1;
             if j > 0 {
-                if jm_at[jm_ix[j - 1]] > jm_at[i] {
+                if jm_at[jm_ixat(j - 1)] > jm_at[i] {
                     jm_ix[j] = jm_ix[j - 1];
                     j = j - 1;
                     go = 1;
@@ -214,20 +291,20 @@ fn jm_page(base: u64, end: u64, names: u64) -> u64 {
     }
     i = 0;
     while i < n fuel 128 {
-        let k = jm_ix[i];
+        let k = jm_ixat(i);
         let next = end;
         let j = i + 1;
         while j < n && next == end fuel 128 {
-            if jm_at[jm_ix[j]] > jm_at[k] {
-                next = jm_at[jm_ix[j]];
+            if jm_at[jm_ixat(j)] > jm_at[k] {
+                next = jm_at[jm_ixat(j)];
             }
             j = j + 1;
         }
-        if next > jm_at[k] {
-            jm_fn(base + jm_at[k], next - jm_at[k], names, k);
+        let a = jm_at[k];
+        if next > a && a < end {
+            jm_fn(base + a, next - a, names, k);
         }
         i = i + 1;
     }
     return 0;
 }
-@legacy;

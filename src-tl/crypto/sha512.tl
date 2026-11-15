@@ -19,7 +19,7 @@ var s5w: [u64; 80];
 var s5blk: [u8; 128];
 var s5out: [u8; 64];
 // ct-public: buffer fill, length and setup flag
-var s5_fill: u64;
+@range(127) var s5_fill: u64;
 // ct-public: total
 var s5_total: u64;
 // ct-public: ready
@@ -149,52 +149,60 @@ fn ct_s5_block() -> u64 {
 }
 
 // ct-entry
+@pre(b <= 255)
 fn sha512_byte(b: u64) -> u64 {
     s5blk[s5_fill] = b;
-    s5_fill = s5_fill + 1;
-    if s5_fill == 128 {
+    if s5_fill == 127 {
         ct_s5_block();
         s5_fill = 0;
+    } else {
+        s5_fill = s5_fill + 1;
     }
-    s5_total = s5_total + 1;
+    // ct-declassify: the total length is public (wadd: under 2^61 bytes, no wrap)
+    s5_total = wadd(s5_total, 1);
     return 0;
 }
 
 // ct-entry
 // ct-public: addr len
+@span(addr, len) @pre(len <= 1099511627776)
 fn sha512_update(addr: u64, len: u64) -> u64 {
     let i = 0;
     while i < len fuel 1099511627776 {
         s5blk[s5_fill] = load8(addr + i);
-        s5_fill = s5_fill + 1;
-        if s5_fill == 128 {
+        if s5_fill == 127 {
             ct_s5_block();
             s5_fill = 0;
+        } else {
+            s5_fill = s5_fill + 1;
         }
         i = i + 1;
     }
-    s5_total = s5_total + len;
+    // ct-declassify: the total length is public (wadd: under 2^61 bytes, no wrap)
+    s5_total = wadd(s5_total, len);
     return 0;
 }
 
 // Messages are below 2^61 bytes, so the 128-bit length's top 64 bits are 0.
 // ct-entry
 fn sha512_final() -> u64 {
-    let bits = s5_total * 8;
-    s5blk[s5_fill] = 0x80;
-    s5_fill = s5_fill + 1;
-    if s5_fill > 112 {
-        while s5_fill < 128 fuel 128 {
-            s5blk[s5_fill] = 0;
-            s5_fill = s5_fill + 1;
+    let bits = wmul(s5_total, 8);
+    let p = s5_fill;
+    s5blk[p] = 0x80;
+    p = p + 1;
+    if p > 112 {
+        while p < 128 fuel 128 {
+            s5blk[p] = 0;
+            p = p + 1;
         }
         ct_s5_block();
-        s5_fill = 0;
+        p = 0;
     }
-    while s5_fill < 120 fuel 128 {
-        s5blk[s5_fill] = 0;
-        s5_fill = s5_fill + 1;
+    while p < 120 fuel 128 {
+        s5blk[p] = 0;
+        p = p + 1;
     }
+    s5_fill = 0;
     let k = 0;
     while k < 8 fuel 8 {
         s5blk[120 + k] = (bits >> (56 - 8 * k)) & 255;
@@ -211,12 +219,14 @@ fn sha512_final() -> u64 {
 
 // ct-entry
 // ct-public: addr len
+@span(addr, len) @pre(len <= 1099511627776)
 fn sha512_mem(addr: u64, len: u64) -> u64 {
     sha512_init();
     sha512_update(addr, len);
     return sha512_final();
 }
 
+@span(src, n, dst, 64) @pre(n <= 1099511627776)
 fn sha512_to(src: u64, n: u64, dst: u64) -> u64 {
     sha512_mem(src, n);
     let i = 0;
@@ -226,4 +236,3 @@ fn sha512_to(src: u64, n: u64, dst: u64) -> u64 {
     }
     return 0;
 }
-@legacy;

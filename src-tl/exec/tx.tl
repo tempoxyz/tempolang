@@ -32,6 +32,9 @@ var tz_refund: Gas;     // gas refund applied to the last transaction (after the
 // node/rpc_call.tl): no block gas limit, transaction gas cap, base fee or
 // EIP-3607 sender-code checks.
 var tz_rpc: u64;
+// 1: validation only (node/rpc_pool.tl's admission): tx_run returns once
+// every check before the apply passed, without running the transaction.
+var tz_vonly: u64;
 
 const TZ_TOP = 140737488355328;   // 2^47: every arena block lies below it
 
@@ -659,6 +662,9 @@ fn tx_run() -> u64 {
     }
 
     // ---- apply ----
+    if tz_vonly == 1 {
+        return 0;
+    }
     let v: TxValid = 1;
     return tz_apply(v, chain, sender, nonce, gl, intr, floor, blobgas, is_create);
 }

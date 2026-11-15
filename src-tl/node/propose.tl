@@ -2719,6 +2719,24 @@ var pr_body_ok: u64;               // the sealer: pr_root just computed the tran
 var pr_dk_bh: u64;                 // the last block whose real hash is in the ring
 var pr_dk_wus: u64;                // time spent waiting for the sealer (us)
 var pr_dk_buf: u64;                // 112: history address, slot, value, a timespec
+var pr_dk_pid: u64;                // the sealer's process (0: not a child of this one)
+var pr_dk_gone: u64;               // 1: the sealer exited before the run ended (a crash)
+const PR_E_SEALER = 99;            // vt_propose_code: the sealer is gone or could not seal a block
+
+// 1 when the sealer cannot give the parent's real hash: it failed to seal a
+// block (word 4, offset 32), or it exited before the executor was done
+// (wait4 WNOHANG; a clean exit sets word 3 first).
+fn pr_dk_dead() -> u64 {
+    if load64(pr_dk + 32) != 0 {
+        return 1;
+    }
+    if pr_dk_gone == 0 && pr_dk_pid != 0 && load64(pr_dk + 24) == 0 {
+        if syscall6(61, pr_dk_pid, 0, 1, 0, 0, 0) == pr_dk_pid {
+            pr_dk_gone = 1;
+        }
+    }
+    return pr_dk_gone;
+}
 
 fn pr_dk_sync() -> u64 {
     let s = load64(pr_dk + 8);
@@ -2735,6 +2753,9 @@ fn pr_dk_sync() -> u64 {
 }
 
 fn pr_dk_fix() -> u64 {
+    if load64(pr_dk + 32) != 0 {
+        return 1;
+    }
     if imp_b_preal != 0 {
         return 0;
     }
@@ -2747,6 +2768,10 @@ fn pr_dk_fix() -> u64 {
     let v = pr_dk_buf + 64;
     let t0 = imp_now_us();
     while load64(pr_dk + 8) + 1 < num fuel 18446744073709551615 {
+        if pr_dk_dead() == 1 {
+            pr_dk_wus = pr_dk_wus + imp_now_us() - t0;
+            return 1;
+        }
         store64(pr_dk_buf + 96, 0);
         store64(pr_dk_buf + 104, 20000);
         syscall6(35, pr_dk_buf + 96, 0, 0, 0, 0, 0);
@@ -2807,8 +2832,8 @@ fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if e != 0 {
         return pr_fail(e);
     }
-    if pr_dk != 0 {
-        pr_dk_fix();
+    if pr_dk != 0 && pr_dk_fix() != 0 {
+        return pr_fail(PR_E_SEALER);
     }
     if pr_seal_t(parent, ts, view, out) != 1 {
         return pr_fail(vt_propose_code);
@@ -3038,6 +3063,7 @@ fn pr_fx_reap() -> u64 {
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);               // PR_SET_PDEATHSIG, SIGKILL
     imp_px_own();                                  // TL_PAR: its own workers' mapping
+    ovl_mirror(0, 0, 0, 0, 0);                     // its seals are not the verifier's (node/vpx.tl)
     rcw_ro = 1;                                    // the recovery ring's posts are the validator's
     let h = pr_fx;
     let st = 3;
