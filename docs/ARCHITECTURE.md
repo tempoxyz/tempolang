@@ -3319,6 +3319,36 @@ interleaved, median of 3 rounds on a loaded 5-core Hand (load 16 to 52):
 sequential 648 and 603 (282 to 658, noise), 2 cores 855 and 932, 4 cores
 802 and 952 (954 waiting for records); every block all_ok.
 
+Read versions (Block-STM's validation by version instead of by value).
+The committer keeps its written-key notes (exec/tempo.tl px_wnote, a
+2^21-entry table) for the whole window, from the state the workers start
+it on, and notes every node write below exec's hooks too
+(node/rpc_trace_state.tl: the EIP-2935 slot, fork and committee writes).
+Each note carries a version: the window position of the transaction that
+wrote the key and whether the committer replayed it as recorded (no
+delta-window difference) or ran or adjusted it. A worker notes its own
+writes the same way in its own table (and in a shared byte-per-hash
+filter, so a write it kept but the committer did not take still counts
+as written), and each read a record makes gets the version it saw: per
+note hash (the slot and the account's destruction for a slot, the
+account's fields, slots or commitment as px_wread), the position of the
+worker's own last write there or none. The versions follow the record's
+logs (exec_par_run). The committer skips a read whose versions name its
+own last write of each hash, replayed (or none on either side): the
+worker then read the value the committer's state holds, since its state
+is the window's start plus its own records, and a replayed record writes
+what the worker wrote. Any other read is checked by value as before, and
+delta-window reads always are. parx_ver counts the reads skipped on their
+versions, parx_chk and parx_skip the reads checked and skipped otherwise
+(parx_cr_us, parx_cw_us their time with TL_PAR_TIME). On Moderato
+350001-351000 with three workers waiting for records: 13.6 reads checked
+per record with the window notes alone, 10.1 with versions (4,225,590
+reads skipped on them, 51 per record; the rest are reads of keys another
+worker's transaction wrote, which a worker never sees). TL_PAR_CANARY=5
+takes every read that has versions unchecked (diagnostics only: on the
+mixed devnet run the refused records differ only in reads their writes do
+not depend on, so it does not break that chain).
+
 Sharded commit (TL_PAR_SHARD, default 1) takes the read checks off the
 committer for records that need none. Under sender affinity each worker,
 once all of them ran their transactions, lists the keys its records wrote
