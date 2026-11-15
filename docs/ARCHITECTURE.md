@@ -79,8 +79,9 @@ document until it has them.
 | Fill counters declare their capacity (`@capacity`, 76 stops build0) and dispatchers bound their roots (`@roots`, `@bound`) | 194 `@capacity` counters in 94 files under src-tl (74 fatal, 97 drop, 7 full, 2 evict, 14 trusted); 7 unchecked stores found and fixed; 1 unsound proof found by the soundness fuzzer's capacity draw and fixed (0 failures in 20,000 programs after); validator build: 12 dispatchers, 100 roots, 11 bound | [#296](https://github.com/tempoxyz/tempolang/pull/296) | [337e3d88](https://github.com/tempoxyz/tempolang/commit/337e3d8845265cfe351e7c35f0442d52cca6af3e) | CI: scripts/test.sh (tests/safety cap/roots/bound programs); check0 on the validator build |
 | Committer serial floor (block 749, 4,096 transfers; sharded commit, fast-commit index, bulk write-apply, 64-bit delta window, prebuilt receipts) | par_ser_us 10.2-13.2 -> 6.0-6.9 us per transaction (thread CPU, medians of 5, TL_PAR=2 TL_PAR_SHARD=3 TL_PAR_TIME=3); blk lines identical, canaries caught | [#320](https://github.com/tempoxyz/tempolang/pull/320) | [08aa50c87e](https://github.com/tempoxyz/tempolang/commit/08aa50c87e48be5cf9478a329d887b6d689a6d90) | Hand: tests/node/par/run.sh and block 749 as in "In-block parallel execution" |
 | TL_PAR workers fork as a tree (block 749, 4,096 transfers, TL_PAR=8) | committer fork time 145 -> 6.6 ms, block 526 -> 450 ms (medians of 5); TL_PAR=4 559 -> 516 ms; blk lines identical, all_ok=751; failed forks (TL_PAR_NOFORK) give identical blocks | [#407](https://github.com/tempoxyz/tempolang/pull/407) | [71182ef](https://github.com/tempoxyz/tempolang/commit/71182effaef300a3d1a2fb1d7c42784aafcb80f9) | Hand: TL_PAR_TIME=1 par_fork_us, tests/node/par/run.sh |
-| Prefetch walk starts two trie levels deep, not three (block 749, TL_PAR=2) | state_root 2,636 -> 2,371 perf samples (-10%, medians of 7 alternating runs); all_ok=751 | [#415](https://github.com/tempoxyz/tempolang/pull/415) | squash of #415 | Hand: perf on block 749 as in "State root" |
-| Trie paths and clean child references encoded in place (block 749, TL_PAR=2) | state_root 2,797 -> 2,424 perf samples (-13%), receipts root 757 -> 679 (medians of 5 alternating runs); all_ok=751 | [#439](https://github.com/tempoxyz/tempolang/pull/439) | squash of #439 | Hand: perf on block 749 as in "State root" |
+| Prefetch walk starts two trie levels deep, not three (block 749, TL_PAR=2) | state_root 2,636 -> 2,371 perf samples (-10%, medians of 7 alternating runs); all_ok=751 | [#415](https://github.com/tempoxyz/tempolang/pull/415) | [a5207f4](https://github.com/tempoxyz/tempolang/commit/a5207f4f38ffdcf31503ce210c6be3a64ed3fade) | Hand: perf on block 749 as in "State root" |
+| Trie paths and clean child references encoded in place (block 749, TL_PAR=2) | state_root 2,797 -> 2,424 perf samples (-13%), receipts root 757 -> 679 (medians of 5 alternating runs); all_ok=751 | [#439](https://github.com/tempoxyz/tempolang/pull/439) | [5d8122e](https://github.com/tempoxyz/tempolang/commit/5d8122e73a9c7582cb31aa1392127ee21b6538af) | Hand: perf on block 749 as in "State root" |
+| TL_PAR workers get fresh scratch instead of copy-on-write pages (block 749, TL_PAR=8) | worker CPU 8,648 -> 7,525 perf samples (-13%), block 541 -> 513 ms (medians of 5 alternating runs); all_ok=751 | [#437](https://github.com/tempoxyz/tempolang/pull/437) | squash of #437 | Hand: perf, TL_PAR_TIME=1 |
 | w_from_be loads 20- and 16-byte words (hd_ent, hd_warm); dense-range stage split (TL_STAGES=1) | dev chain 750 blocks, 39,110 txs: 31.11G -> 27.89G user instructions (-10.3%), txs 4.6-5.7 s -> 3.7-4.3 s; serial split senders 40%, txs 44%, state root 7%, commit 2-3%, snapshots/decode/roots ~1% each; outputs and snapshot byte-identical | [#331](https://github.com/tempoxyz/tempolang/pull/331) | 938b1d4d0a | Hand: follower on the evm2 dev chain capture (Y file, P 100), perf stat -e instructions:u, interleaved runs |
 | Catch-up model check over the real resolver code | 2,048 gap x failing-finalization cases, 0 stalls; with the stall fix reverted 992 of 2,048 stall | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
 | Voter bounded exhaustive check (real sx_on_* vs proto/simplex.tl) | depth 8: 2,048 runs, 0 honest failures, 5 of 5 mutants caught; depth 10: 13,056 runs, same | [#281](https://github.com/tempoxyz/tempolang/pull/281) | [9745d35bc2](https://github.com/tempoxyz/tempolang/commit/9745d35bc24f62cb80fb1adad6c27d99267e08b3) | CI [43655408919](https://github.com/tempoxyz/tempolang/actions/runs/43655408919) (tests/cons_fuzz, tests/simplex_dst, bugrev/sync_stall) |
@@ -3681,6 +3682,27 @@ src-tl/exec/tempo.tl px_*); without TL_PAR nothing changes.
   costs it 6-45 ms (TL_PAR_TIME=1 par_fork_us, median 145 -> 6.6 ms over
   5 runs), and the block median went 526 -> 450 ms at TL_PAR=8 and
   559 -> 516 ms at TL_PAR=4, with identical blk lines.
+- Each worker's scratch is fresh rather than copy-on-write. Every write a
+  worker makes to a page it shares with the committer copies that page
+  first; on block 749 the workers spent about a quarter of their kernel
+  time in such faults, most of them on exec's slot hash index (8 MiB,
+  written at random). exec's account, slot and transient indexes hold
+  nothing a worker needs (exec_par_run empties the caches before each
+  transaction, and an all-zero index is empty), so each worker drops its
+  copy-on-write view of their page-aligned interiors (MADV_DONTNEED, so
+  they read as zero) and faults the account and slot indexes back in as
+  zeroed pages with one MADV_POPULATE_WRITE each (handler.tl
+  exec_fork_fresh). The worker maps nothing new: a @run path may not reach
+  mmap (tl0 safety error 61), so the indexes stay in the fork rather than
+  being MADV_DONTFORK and mapped again. A worker also populates the shared
+  headers of the block's transactions and the start of its record region,
+  sized from the record bytes per transaction of the last parallel block
+  (each worker leaves its total in a slot after the pid slots; 8,192 bytes
+  before the first, a transfer's record is about 9.2 KB). Hand perf on
+  block 749 at TL_PAR=8 (medians of five alternating runs, all_ok=751):
+  worker CPU 8,648 -> 7,525 samples (-13%), worker kernel samples 2,297 ->
+  2,079, block 541 -> 513 ms; the slot index's faults (sx_slookup) are gone
+  from the workers' profile.
 - The committer takes the transactions in order. A record whose reads all
   still equal the committer's node state is replayed: its writes, receipt
   and gas applied as if executed. Anything else (a read that changed, a

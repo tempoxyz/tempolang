@@ -1367,6 +1367,60 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     return (lo + 15 + if_logs_len) & 18446744073709551608;
 }
 
+
+// In-block workers (node/import.tl imp_px_start): exec's hash indexes
+// (sx_ahash, sx_shash, sx_thash) hold nothing a worker needs, since
+// exec_par_run starts every tx from emptied caches and an all-zero index
+// is an empty one. exec_fork_fresh (in each worker, after the fork)
+// drops its copy-on-write view of their page-aligned interiors
+// (MADV_DONTNEED: they read as zero again) and faults the account and
+// slot indexes back in as zeroed pages in one batch
+// (MADV_POPULATE_WRITE), since a worker writes most of their pages at
+// random and a zeroed page costs less than a copy-on-write fault; the
+// transient index is left to fault as used. madvise only: the worker
+// maps nothing (a @run path may not reach mmap).
+var hd_fk_a: [u64; 4];
+var hd_fk_l: [u64; 4];
+
+fn hd_fk_set() -> u64 {
+    hd_fk_a[0] = sx_ahash;
+    hd_fk_l[0] = 8 * (SX_AMASK + 1);
+    hd_fk_a[1] = sx_shash;
+    hd_fk_l[1] = 8 * (SX_SMASK + 1);
+    hd_fk_a[2] = sx_thash;
+    hd_fk_l[2] = 8 * (SX_TMASK + 1);
+    let i = 0;
+    while i < 3 fuel 3 {
+        let a = hd_fk_a[i];
+        let lo = (a + 4095) & 18446744073709547520;
+        let hi = (a + hd_fk_l[i]) & 18446744073709547520;
+        if a == 0 || hi <= lo {
+            hd_fk_a[i] = 0;
+            hd_fk_l[i] = 0;
+        } else {
+            hd_fk_a[i] = lo;
+            hd_fk_l[i] = hi - lo;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn exec_fork_fresh() -> u64 {
+    hd_fk_set();
+    let i = 0;
+    while i < 3 fuel 3 {
+        if hd_fk_l[i] != 0 {
+            syscall6(28, hd_fk_a[i], hd_fk_l[i], 4, 0, 0, 0);       // MADV_DONTNEED
+            if i < 2 {
+                syscall6(28, hd_fk_a[i], hd_fk_l[i], 23, 0, 0, 0);  // MADV_POPULATE_WRITE
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 var px_t: u64;        // committer scratch: 4 words, 16 additive keys (a20, slot, gain)
 
 // 1 when the 32-byte big-endian a is below b
