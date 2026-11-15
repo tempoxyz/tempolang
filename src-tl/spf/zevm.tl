@@ -395,30 +395,15 @@ fn zevm_add_request(ty: u64, out: u64, n: u64) -> u64 {
 
 // ---- system tx envelope ----
 
-fn zv_rlp_uint(p: u64, v: u64) -> u64 {
-    if v == 0 {
-        store8(p, 0x80);
-        return p + 1;
-    }
-    if v < 128 {
-        store8(p, v);
-        return p + 1;
-    }
-    let n = rlp_be_len(v);
-    store8(p, 0x80 + n);
-    rlp_wr_be(p + 1, v, n);
-    return p + 1 + n;
+// The integer v at p in the span a[0..cap); returns the address after it.
+fn zv_rlp_uint(a: u64, cap: u64, p: u64, v: u64) -> u64 {
+    return p + rlp_put_u64_s(a, cap, p - a, v);
 }
 
-fn zv_rlp_hdr(p: u64, base: u64, n: u64) -> u64 {
-    if n < 56 {
-        store8(p, base + n);
-        return p + 1;
-    }
-    let k = rlp_be_len(n);
-    store8(p, base + 55 + k);
-    rlp_wr_be(p + 1, n, k);
-    return p + 1 + k;
+// A header (base 0x80 or 0xc0) for n bytes at p in the span a[0..cap); returns
+// the address after it.
+fn zv_rlp_hdr(a: u64, cap: u64, p: u64, base: u64, n: u64) -> u64 {
+    return p + rlp_put_hdr_s(a, cap, p - a, base, n);
 }
 
 fn zv_rlp_hdr_len(n: u64) -> u64 {
@@ -446,7 +431,7 @@ fn zevm_encode_system_tx(to_w: u64, data: u64, n: u64) -> u64 {
     }
     let total = zv_rlp_hdr_len(payload) + payload;
     let a = zv_alloc(total);
-    let p = zv_rlp_hdr(a, 0xc0, payload);
+    let p = zv_rlp_hdr(a, total, a, 0xc0, payload);
     store8(p, 0x80);
     store8(p + 1, 0x80);
     store8(p + 2, 0x80);
@@ -460,11 +445,11 @@ fn zevm_encode_system_tx(to_w: u64, data: u64, n: u64) -> u64 {
         store8(p, load8(data));
         p = p + 1;
     } else {
-        p = zv_rlp_hdr(p, 0x80, n);
+        p = zv_rlp_hdr(a, total, p, 0x80, n);
         zx_cp(p, data, n);
         p = p + n;
     }
-    p = zv_rlp_uint(p, v);
+    p = zv_rlp_uint(a, total, p, v);
     store8(p, 0x80);
     store8(p + 1, 0x80);
     p = p + 2;
