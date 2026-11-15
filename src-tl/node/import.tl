@@ -1826,6 +1826,7 @@ const PX_MAXW = 16;
 const PX_BAR_SPIN = 8;            // sched_yield looks before imp_px_bar sleeps on a futex
 const PX_NAP_SPIN = 8;            // sched_yield looks before the committer sleeps on a record (imp_px_nap)
 const PX_NAP_NS = 500000;         // the longest such sleep (a missed wake)
+const PX_DONE_OFF = 512;          // node/vpx.tl done words at imp_px_slots() + PX_DONE_OFF + 8 w (past imp_px_nap's wake word at 16 * PX_MAXW)
 var imp_px_nts: [u8; 16];          // imp_px_nap's timespec
 const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
 var imp_px_w: u64;          // workers (0: off)
@@ -1946,7 +1947,7 @@ var imp_px_rb: u64;         // the committer's next receipt: its bloom from the 
 // hands them a block (imp_px_pub, its digest imp_px_pdig, generation
 // imp_px_pgen) instead of forking; a worker runs imp_execute1 with
 // imp_px_role = its index + 1 up to the forks, does its part and returns.
-// Its done word (imp_px_slots() + 256 + 8 w) holds 2 * the generation it
+// Its done word (imp_px_slots() + PX_DONE_OFF + 8 w) holds 2 * the generation it
 // finished + 1 when it stopped short.
 var imp_px_pool: u64;
 var imp_px_pub: u64;
@@ -1960,7 +1961,7 @@ var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
 
 // Persistent worker w finished the block handed to it (or died): 1.
 fn imp_px_pdone(w: u64) -> u64 {
-    let d = load64(imp_px_slots() + 256 + 8 * w);
+    let d = load64(imp_px_slots() + PX_DONE_OFF + 8 * w);
     if (d >> 1) == imp_px_pgen {
         if (d & 1) == 1 {
             imp_px_bad = 1;

@@ -47,7 +47,7 @@
 //
 // Control page (shared): 0 the ring's logged length (state_full.tl writes
 // it), 64 + 8 w worker w's replayed length; done words in import.tl's
-// mapping (imp_px_slots() + 256 + 8 w: 2 * generation + 1 when it stopped
+// mapping (imp_px_slots() + PX_DONE_OFF + 8 w: 2 * generation + 1 when it stopped
 // short). Ring entry 4 (a block): generation u64, raw length u64, hints
 // u64 (0 or the block's transaction count), the raw block padded to 8, the
 // hints (21 bytes a transaction).
@@ -92,7 +92,7 @@ fn vpx_nap(us: u64) -> u64 {
 }
 
 fn vpx_done_w(w: u64) -> u64 {
-    return imp_px_slots() + 256 + 8 * w;
+    return imp_px_slots() + PX_DONE_OFF + 8 * w;
 }
 
 // The mappings, once at start-up (with TL_PAR, unless TL_VPX=0): nothing
