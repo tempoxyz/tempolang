@@ -233,7 +233,7 @@ fn ns_inc(x: u64) -> u64 {
 }
 
 @span(c, NS_BYTES) fn ns_commit_u64(c: u64, v: u64) -> u64 {
-    ns_put_be64(bufaddr(ns_be), v);
+    ns_put_be64(ns_be, v);
     return ns_tr_commit(ns_tr(c), bufaddr(ns_be), 8);
 }
 
@@ -355,7 +355,7 @@ fn ns_inc(x: u64) -> u64 {
         return NS_E_EPK;
     }
     ns_ks_secret(c, ns_at(c, NS_SS), bufaddr(ns_sum2), out);
-    if ns_eq(bufaddr(ns_sum2), m + 104, 32) == 0 {
+    if ns_eq(ns_sum2, m + 104, 32) == 0 {
         return NS_E_CONF;
     }
     // dialer: receives l2d, sends d2l
@@ -427,9 +427,13 @@ fn ns_inc(x: u64) -> u64 {
         return 0;
     }
     let i = 0;
-    while i < n fuel 4294967296 {
+    while i < n && i < dn fuel 4294967296 {
         mem_st8(d, dn, i, mem_ld8(s, n, i) & 255);
         i = i + 1;
+    }
+    if i < n {
+        // the n bytes do not fit in d
+        rt_fatal(70);
     }
     return 0;
 }
@@ -562,7 +566,7 @@ fn ns_vfeed(b: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    ns_put_be64(bufaddr(ns_be), n);
+    ns_put_be64(ns_be, n);
     ns_seal1(c, mem_at(bufaddr(ns_be), 8, 4), 4, out);
     let s = ns_seal1(c, pt, n, mem_at(out, 20, 20));
     if s <= 4294967295 {
