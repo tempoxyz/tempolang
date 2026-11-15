@@ -1110,6 +1110,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_sq_rc` | crypto/hooks.tl's srq_rc: queued recovery p's code (2 past the queue) |
 | `src-tl/exec/par_ahead.tl` | `pax_sigbatch` | import.tl's imp_sigbatch: TL_SIGBATCH, read once |
 | `src-tl/exec/par_ahead.tl` | `pax_par_begin` | handler.tl's exec_par_begin |
+| `src-tl/exec/par_ahead.tl` | `pax_notes` | handler.tl's exec_par_notes: the committer's notes for a window of about n transactions (on 1), or none |
+| `src-tl/exec/par_ahead.tl` | `pax_wlog` | handler.tl's exec_par_wlog: the committer's node write noted (a20 its address, k32 its slot or 0) |
+| `src-tl/exec/par_ahead.tl` | `pax_stat` | handler.tl's exec_par_stat |
+| `src-tl/exec/par_ahead.tl` | `pax_miss` | handler.tl's exec_par_miss |
 | `src-tl/exec/par_ahead.tl` | `pax_par_sync` | handler.tl's exec_par_sync |
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
 | `src-tl/exec/pc_bls.tl` | `pc_bls_call` | crypto/bls12381_eip2537.tl's bls2537_call, not checked yet: operation n on the len input bytes at p into pc_out |

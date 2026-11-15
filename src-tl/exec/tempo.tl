@@ -1886,7 +1886,9 @@ fn px_wbegin_n(on: u64, n: u64) -> u64 {
     }
     px_wsu = 0;
     let sz = 1024;
-    while sz < n && sz < PX_WSN fuel 32 {
+    let k = 0;          // 1,024 doubled 12 times is PX_WSN
+    while k < 12 && sz < n && sz < PX_WSN fuel 12 {
+        k = k + 1;
         sz = sz * 2;
     }
     if sz > PX_WSN {
