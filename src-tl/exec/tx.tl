@@ -476,6 +476,10 @@ fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
     return tr_exit(st, left, out, outn);
 }
 
+@trusted("tempo.tl's tp_is_precompile, not checked yet: 1 when the address word names a Tempo precompile") fn tz_tp_is_precompile(w: u64) -> u64 {
+    return tp_is_precompile(w);
+}
+
 // The embedder's fee hooks: node handler.tl, the SPF's zhandler.tl or
 // exec's tempo_iface_stub.tl.
 @trusted("the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes") fn tz_tempo_tx_pre(sender: u64, gl: Gas) -> u64 {
@@ -796,7 +800,7 @@ fn tx_run() -> u64 {
             sx_warm_acct(codei);
         }
         let snap = jr_n;
-        let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tp_is_precompile(tz_f(TX_TO)));
+        let pre = tz_is_precompile_addr(tz_f(TX_TO)) || (tempo && tz_tp_is_precompile(tz_f(TX_TO)));
         if tr_on == 1 {
             tz_tr_enter(TraceKind.Call, acct_addr(sender), acct_addr(t), value, tz_data, tz_dlen, gas);   // trace.tl
             if pre {
