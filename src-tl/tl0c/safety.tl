@@ -2599,7 +2599,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
         return 0;
     }
     if op == P_MINUS {
-        let ok = alo >= bhi;
+        let ok = alo >= bhi || sf_rgok;
         if ok == 0 && ls != SF_NONE && rs != SF_NONE && sf_rel(rs, ls) {
             ok = 1;
         }
@@ -2699,6 +2699,7 @@ fn sf_expr(min: u64) -> u64 {
     let k = sf_unary();
     let fk = rg_xk;
     let fv = rg_xv;
+    let fl = rg_xl;
     let fr = rg_xr;
     while 1 fuel MAX_TOK {
         let lv = gen_binop();
@@ -2741,9 +2742,14 @@ fn sf_expr(min: u64) -> u64 {
             // left operand is the base when both have a form).
             let rk = rg_xk;
             if op == P_PLUS && fk != RG_NONE {
-                rg_add(fk, fv, fr, sf_rhi, rs);
+                rg_add(fk, fv, fl, fr, sf_rlo, sf_rhi, rs);
             } else if op == P_PLUS && rk != RG_NONE {
-                rg_add(rk, rg_xv, rg_xr, ahi, ls);
+                rg_add(rk, rg_xv, rg_xl, rg_xr, alo, ahi, ls);
+            } else if op == P_MINUS && fk == RG_SPAN {
+                // A span address minus at most its offset's lower bound.
+                if rg_sub(fk, fv, fl, fr, sf_rlo, sf_rhi) && alo < sf_rhi {
+                    sf_rgok = rg_sub_ok();
+                }
             } else {
                 rg_none();
             }
@@ -2755,11 +2761,13 @@ fn sf_expr(min: u64) -> u64 {
         }
         fk = rg_xk;
         fv = rg_xv;
+        fl = rg_xl;
         fr = rg_xr;
         k = SFK_VAL;
     }
     rg_xk = fk;
     rg_xv = fv;
+    rg_xl = fl;
     rg_xr = fr;
     return k;
 }
