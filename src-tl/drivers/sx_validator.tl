@@ -2691,30 +2691,6 @@ fn main() -> u64 {
         let got = np_poll(wait);
         now = sk_now_ms();
         let t_poll = now;
-        // Consensus first: transaction intake (the queue of peers'
-        // transactions and the RPC's requests, node/val_glue.tl
-        // node_intake, about 2 ms a call) runs only when no message was
-        // waiting, or after VD_BURST messages in a row, so a vote, block
-        // or certificate waits behind at most one intake slice, never
-        // behind the flood. Channel 6 below only queues.
-        if got == 0 || burst >= VD_BURST {
-            burst = 0;
-            ihot = node_intake(now);
-            now = sk_now_ms();
-        } else {
-            burst = burst + 1;
-        }
-        // a busy node (its intake, its RPC) waits less
-        let hot = node_idle(now);
-        if ihot > hot {
-            hot = ihot;
-        }
-        wait = 20;
-        if hot == 2 {
-            wait = 0;
-        } else if hot == 1 {
-            wait = 1;
-        }
         if got == 1 {
             if np_ch == 0 {
                 vd_on_vote(now);
@@ -2780,6 +2756,32 @@ fn main() -> u64 {
             }
         } else {
             vq_check();
+        }
+        // Consensus first: the message is handled (and the votes it leads
+        // to sent) before the node's work; transaction intake (the queue of
+        // peers' transactions and the RPC's requests, node/val_glue.tl
+        // node_intake, about 2 ms a call) runs only when no message was
+        // waiting, or after VD_BURST messages in a row, so a vote, block
+        // or certificate waits behind at most one intake slice, never
+        // behind the flood. Channel 6 above only queues. The idle work
+        // (devp2p, the pool, speculative builds) still runs every turn.
+        if got == 0 || burst >= VD_BURST {
+            burst = 0;
+            ihot = node_intake(now);
+            now = sk_now_ms();
+        } else {
+            burst = burst + 1;
+        }
+        // a busy node (its intake, its RPC) waits less
+        let hot = node_idle(now);
+        if ihot > hot {
+            hot = ihot;
+        }
+        wait = 20;
+        if hot == 2 {
+            wait = 0;
+        } else if hot == 1 {
+            wait = 1;
         }
         if cct_drain(now) > 0 {
             vd_flush();
