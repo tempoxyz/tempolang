@@ -53,7 +53,7 @@ const E_STATIC_CALL = 0xbeaba5b7;     // StaticCallNotAllowed()
 const E_DELEGATE_CALL = 0x0d89438e;   // DelegateCallNotAllowed()
 
 var np_inited: u64;
-var np_w: u64;            // scratch words np_w + 32k, k < 64
+@range(140737488355328) var np_w: u64;            // scratch words np_w + 32k, k < 64
 var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
 var np_out: u64;          // return / revert data
 var np_out_len: u64;
@@ -127,7 +127,7 @@ fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
     return p;
 }
 
-fn np_tw(k: u64) -> u64 {
+@total @pre(k < 64) fn np_tw(k: u64) -> u64 {
     return np_w + 32 * k;
 }
 
@@ -473,7 +473,7 @@ fn np_input_cost(n: u64) -> u64 {
 // dispatch.rs mutate: NP_OK outside a static context; inside one, revert
 // StaticCallNotAllowed() before T12 and halt from T12. Each mutating entry
 // point calls it once its arguments decoded.
-fn np_mut() -> u64 {
+@total fn np_mut() -> u64 {
     if tp_pc_is_static() == 0 {
         return NP_OK;
     }
@@ -485,7 +485,7 @@ fn np_mut() -> u64 {
 
 // ---- results ---------------------------------------------------------------
 
-fn np_rev(sel: u64) -> u64 {
+@trusted("raw store of the 4-byte selector into np_out, NP_OUTCAP bytes") fn np_rev(sel: u64) -> u64 {
     np_out_len = 4;
     store8(np_out, (sel >> 24) & 255);
     store8(np_out + 1, (sel >> 16) & 255);
@@ -559,7 +559,7 @@ fn np_ret_addr(a20: u64) -> u64 {
 // ---- ABI arguments ---------------------------------------------------------
 
 // Argument i (32 bytes) of calldata inp.
-fn np_arg(inp: u64, i: u64) -> u64 {
+@trusted("address of ABI word i of the call input: callers pass the input buffer and an argument index") fn np_arg(inp: u64, i: u64) -> u64 {
     return inp + 4 + 32 * i;
 }
 
