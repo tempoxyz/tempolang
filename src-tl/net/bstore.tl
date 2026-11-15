@@ -81,46 +81,31 @@ var bs_td: u64;
 var bs_hdr: u64;
 var bs_wbuf: u64;
 
-// Getters for the spans bs_open maps (each global's only assignment is that
-// mapping); a word-table getter halts unless n is the table's current length.
-@trusted("bs_eht is the bs_cap-word mem_alloc64(cap) span bs_open made when it set bs_cap = cap (its only assignment); halts unless n == bs_cap and it is mapped") @span(return, n) fn bs_g_eht(n: u64) -> u64 {
-    if n != bs_cap || bs_eht == 0 {
+// The word tables bs_open maps with mem_alloc64 (each global's only
+// assignment): k 0 bs_eht, 1 bs_eoff, 2 bs_elen (bs_cap words), 3 bs_th,
+// 4 bs_td (bs_hs words). Halts unless table k is mapped and i is a word in it.
+fn bs_tab(k: u64, i: u64) -> u64 {
+    let b = 0;
+    let n = 0;
+    if k == 0 { b = bs_eht; n = bs_cap; }
+    if k == 1 { b = bs_eoff; n = bs_cap; }
+    if k == 2 { b = bs_elen; n = bs_cap; }
+    if k == 3 { b = bs_th; n = bs_hs; }
+    if k == 4 { b = bs_td; n = bs_hs; }
+    if b == 0 || i >= n {
         rt_fatal(70);
         return 0;
     }
-    return bs_eht;
+    return b;
 }
 
-@trusted("bs_eoff is the bs_cap-word mem_alloc64(cap) span bs_open made when it set bs_cap = cap (its only assignment); halts unless n == bs_cap and it is mapped") @span(return, n) fn bs_g_eoff(n: u64) -> u64 {
-    if n != bs_cap || bs_eoff == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return bs_eoff;
+@trusted("bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length)") fn bs_tld(k: u64, i: u64) -> u64 {
+    return load64(bs_tab(k, i) + i * 8);
 }
 
-@trusted("bs_elen is the bs_cap-word mem_alloc64(cap) span bs_open made when it set bs_cap = cap (its only assignment); halts unless n == bs_cap and it is mapped") @span(return, n) fn bs_g_elen(n: u64) -> u64 {
-    if n != bs_cap || bs_elen == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return bs_elen;
-}
-
-@trusted("bs_th is the bs_hs-word mem_alloc64(hs) span bs_open made when it set bs_hs = hs (its only assignment); halts unless n == bs_hs and it is mapped") @span(return, n) fn bs_g_th(n: u64) -> u64 {
-    if n != bs_hs || bs_th == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return bs_th;
-}
-
-@trusted("bs_td is the bs_hs-word mem_alloc64(hs) span bs_open made when it set bs_hs = hs (its only assignment); halts unless n == bs_hs and it is mapped") @span(return, n) fn bs_g_td(n: u64) -> u64 {
-    if n != bs_hs || bs_td == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return bs_td;
+@trusted("bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length)") fn bs_tst(k: u64, i: u64, v: u64) -> u64 {
+    store64(bs_tab(k, i) + i * 8, v);
+    return 0;
 }
 
 @trusted("bs_hdr is 0 or the BS_HDR-byte mem_alloc8 span bs_open made (its only assignment); halts on 0") @span(return, BS_HDR) fn bs_g_hdr() -> u64 {
@@ -218,27 +203,10 @@ fn bs_next(s: u64) -> u64 {
     return ((s & m) + 1) & m;
 }
 
-// Slot s of hash table t.
-@span(t, n) fn bs_slot(t: u64, n: u64, s: u64) -> u64 {
-    if s < n {
-        return mem_ld64(t, n, s);
-    }
-    rt_fatal(70);
-    return 0;
-}
-
-@span(t, n) fn bs_set_slot(t: u64, n: u64, s: u64, v: u64) -> u64 {
-    if s < n {
-        return mem_st64(t, n, s, v);
-    }
-    rt_fatal(70);
-    return 0;
-}
-
 fn bs_eh(e: u64) -> u64 {
     let c = bs_cap;
     if e < c {
-        return mem_ld64(bs_g_eht(c), c, e);
+        return bs_tld(0, e);
     }
     rt_fatal(70);
     return 0;
@@ -248,7 +216,7 @@ fn bs_eh(e: u64) -> u64 {
 fn bs_elw(e: u64) -> u64 {
     let c = bs_cap;
     if e < c {
-        return mem_ld64(bs_g_elen(c), c, e);
+        return bs_tld(2, e);
     }
     rt_fatal(70);
     return 0;
@@ -281,11 +249,9 @@ fn bs_ebl(e: u64) -> u64 {
 // ends within bs_hs slots.
 fn bs_hslot(h: u64) -> u64 {
     let s = bs_hh(h);
-    let n = bs_hs;
-    let t = bs_g_th(n);
     let k = 0;
     while k < BS_HSMAX fuel 1099511627776 {
-        let v = bs_slot(t, n, s);
+        let v = bs_tld(3, s);
         if v == 0 {
             return s;
         }
@@ -302,11 +268,9 @@ fn bs_hslot(h: u64) -> u64 {
 // The slot of digest d in bs_td, as bs_hslot.
 @span(d, 32) fn bs_dslot(d: u64) -> u64 {
     let s = bs_hd(d);
-    let n = bs_hs;
-    let t = bs_g_td(n);
     let k = 0;
     while k < BS_HSMAX fuel 1099511627776 {
-        let v = bs_slot(t, n, s);
+        let v = bs_tld(4, s);
         if v == 0 {
             return s;
         }
@@ -325,7 +289,7 @@ fn bs_by_height(h: u64) -> u64 {
         return U64_ALL;
     }
     let n = bs_hs;
-    let v = bs_slot(bs_g_th(n), n, bs_hslot(h));
+    let v = bs_tld(3, bs_hslot(h));
     if v == 0 {
         return U64_ALL;
     }
@@ -337,7 +301,7 @@ fn bs_by_height(h: u64) -> u64 {
         return U64_ALL;
     }
     let n = bs_hs;
-    let v = bs_slot(bs_g_td(n), n, bs_dslot(d));
+    let v = bs_tld(4, bs_dslot(d));
     if v == 0 {
         return U64_ALL;
     }
@@ -350,8 +314,8 @@ fn bs_link(e: u64) -> u64 {
     let c = bs_cap;
     if e < c {
         let n = bs_hs;
-        bs_set_slot(bs_g_th(n), n, bs_hslot(bs_eh(e)), e + 1);
-        bs_set_slot(bs_g_td(n), n, bs_dslot(bs_ed(e)), e + 1);
+        bs_tst(3, bs_hslot(bs_eh(e)), e + 1);
+        bs_tst(4, bs_dslot(bs_ed(e)), e + 1);
         return 0;
     }
     rt_fatal(70);
@@ -360,12 +324,10 @@ fn bs_link(e: u64) -> u64 {
 
 fn bs_clear_tables() -> u64 {
     let n = bs_hs;
-    let th = bs_g_th(n);
-    let td = bs_g_td(n);
     let i = 0;
     while i < n fuel 1099511627776 {
-        mem_st64(th, n, i, 0);
-        mem_st64(td, n, i, 0);
+        bs_tst(3, i, 0);
+        bs_tst(4, i, 0);
         i = i + 1;
     }
     return 0;
@@ -382,16 +344,13 @@ fn bs_prune() -> u64 {
         return 0;
     }
     let from = n - keep;
-    let eht = bs_g_eht(c);
-    let eoff = bs_g_eoff(c);
-    let elen = bs_g_elen(c);
     let i = 0;
     while i < keep fuel 4294967296 {
         let j = from + i;
         if j < c && i < c {
-            mem_st64(eht, c, i, mem_ld64(eht, c, j));
-            mem_st64(eoff, c, i, mem_ld64(eoff, c, j));
-            mem_st64(elen, c, i, mem_ld64(elen, c, j));
+            bs_tst(0, i, bs_tld(0, j));
+            bs_tst(1, i, bs_tld(1, j));
+            bs_tst(2, i, bs_tld(2, j));
             bs_cpy(bs_ed(i), bs_ed(j), 32);
         } else {
             rt_fatal(70);
@@ -417,9 +376,9 @@ fn bs_prune() -> u64 {
     let e = bs_n;
     if e < c {
         bs_n = e + 1;
-        mem_st64(bs_g_eht(c), c, e, bs_get64(hdr + 16));
-        mem_st64(bs_g_eoff(c), c, e, off);
-        mem_st64(bs_g_elen(c), c, e, (bs_get32(hdr + 4) << 32) | bs_get32(hdr + 8));
+        bs_tst(0, e, bs_get64(hdr + 16));
+        bs_tst(1, e, off);
+        bs_tst(2, e, (bs_get32(hdr + 4) << 32) | bs_get32(hdr + 8));
         bs_cpy(bs_ed(e), hdr + 24, 32);
         bs_link(e);
         return e;
@@ -682,7 +641,7 @@ fn bs_read(e: u64, dst: u64) -> u64 {
     if e >= c {
         return 0;
     }
-    if bs_pread(dst, len, mem_ld64(bs_g_eoff(c), c, e)) == 0 {
+    if bs_pread(dst, len, bs_tld(1, e)) == 0 {
         return 0;
     }
     let hd = bs_rhdr(dst, len);
