@@ -434,7 +434,8 @@ fn mm_hp_long(out: u64, a: u64, n: u64, leaf: u64) -> u64 {
         o = o + 1;
         i = i + 2;
     }
-    let w = rlp_put_bytes(out, hp, o);
+    // out holds the string (mm_hp's contract): its header and o bytes
+    let w = rlp_put_bytes_s(out, rlp_hlen(o) + o, 0, hp, o);
     mpt_sp = save;
     return w;
 }
@@ -461,12 +462,13 @@ var mm_eo: u64;
 // at out + 3 and its list header just before it, so the encoding starts at
 // out + mm_eo; returns its length. Nothing is copied.
 fn mm_enc_in(n: u64, out: u64) -> u64 {
+    let cap = mm_bound(n);
     let pay = out + 3;
     let p = pay;
     let t = mm_w(n, 0);
     if t == MM_LEAF {
         p = p + mm_hp(p, mm_w(n, MM_PA), mm_w(n, MM_PL), 1);
-        p = p + rlp_put_bytes(p, mm_w(n, MM_VA), mm_w(n, MM_VL));
+        p = p + rlp_put_bytes_s(out, cap, p - out, mm_w(n, MM_VA), mm_w(n, MM_VL));
     } else if t == MM_EXT {
         p = p + mm_hp(p, mm_w(n, MM_PA), mm_w(n, MM_PL), 0);
         p = p + mm_ref(p, mm_w(n, MM_XC));
@@ -503,7 +505,7 @@ fn mm_enc_in(n: u64, out: u64) -> u64 {
             i = i + 1;
         }
         if mm_w(n, MM_VL) > 0 {
-            p = p + rlp_put_bytes(p, mm_w(n, MM_VA), mm_w(n, MM_VL));
+            p = p + rlp_put_bytes_s(out, cap, p - out, mm_w(n, MM_VA), mm_w(n, MM_VL));
         } else {
             store8(p, 0x80);
             p = p + 1;
@@ -513,7 +515,7 @@ fn mm_enc_in(n: u64, out: u64) -> u64 {
     let pl = p - pay;
     let h = rlp_put_hdr_len(pl);
     mm_eo = 3 - h;
-    rlp_put_hdr(out + mm_eo, 0xc0, pl);
+    rlp_put_hdr_s(out, cap, mm_eo, 0xc0, pl);
     return h + pl;
 }
 
