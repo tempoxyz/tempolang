@@ -576,7 +576,7 @@ fn p384j_gen_mul(m: u64, n0: u64) -> u64 {
 }
 
 // d = a + b mod p (sub = 0) or a - b mod p (sub = 1).
-fn p384j_gen_addsub(sub: u64) -> u64 {
+@total fn p384j_gen_addsub(sub: u64) -> u64 {
     let f = p384j_entry();
     let i = 0;
     while i < 8 fuel 8 {
