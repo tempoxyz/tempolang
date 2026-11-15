@@ -757,7 +757,9 @@ Being declared, a span holds on call cycles and address-taken functions,
 which inference skips. `tests/safety/ok_span.tl` (byte loops, a guarded
 word, an i < n loop over words, pass-through and a constant-length span,
 exit 42), `reject_span_past.tl` (`i <= n` reads p + n), `reject_span_short.tl`
-(an 8-byte array passed as 16), `reject_span_guard.tl` (`n >= 8` for a
+(an 8-byte array passed as 16), `reject_span_trusted_fwd.tl` (a 20-byte
+array passed to a `@trusted` forwarder's 32-byte span: a trusted body
+still binds its callers), `reject_span_guard.tl` (`n >= 8` for a
 word at p + 4) and `reject_span_moved.tl` (60) pin it.
 
 A region offset also carries a lower bound (RG_SPAN and RG_AVAIL, so a
@@ -1188,17 +1190,19 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/blocktest.tl` | `bz_arena_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_e` | df_env is 0 or the DF_ENV-byte mapping df_init made (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_bp` | df_b is 0 or the 64-byte mapping df_init made (its only assignment); halts on 0 |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_tx` | dp_txw is the 32 * TX_N-byte block dp_init allocates (its only assignment); halts on 0 |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_data` | tz_data is the TZ_DATACAP-byte buffer tz_init allocates (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_init` | handler.tl's hd_init and hd_fee_init, not checked yet: one-time allocation |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tx` | handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_spend` | handler.tl's hd_spend, not checked yet: d = gas * the price WORD p |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fee_check` | handler.tl's hd_fee_check, not checked yet: TIP-20 USD fee token and balance >= the max fee WORD |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fr0` | handler.tl's hd_fr_n, not checked yet: no fee route yet |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_user` | handler.tl's hd_fee_set_user, not checked yet: the 32-byte to (or 0) and n calldata bytes at data |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_dex_in` | handler.tl's hd_fee_dex_in, not checked yet: the 32-byte to (or 0) and n calldata bytes at data |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_user` | handler.tl's hd_fee_set_user, not checked yet: the 32-byte to (none when h is 0, a create) and n calldata bytes at data |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_dex_in` | handler.tl's hd_fee_dex_in, not checked yet: the 32-byte to (none when h is 0, a create) and n calldata bytes at data |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tw` | handler.tl's hd_tw, not checked yet: scratch word k < 24 of hd_w |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_map_payer` | handler.tl's hd_map, not checked yet: mapping slot of the 20-byte fee payer at base slot into the 32 bytes at k |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fsload` | handler.tl's hd_fsload, not checked yet: slot k of fee contract t (0 fee manager, 1 pathUSD, 2 OUSD) into the 32 bytes at v |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_token` | handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20, or fee contract t (1 pathUSD, 2 OUSD) when a20 is 0 |
+| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_token` | handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20 when t is 0, else fee contract t (1 pathUSD, else OUSD) |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_valid` | handler.tl's hd_valid_fee_token, not checked yet: the 32-byte address cell a |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fee_log` | handler.tl's hd_fee_log, not checked yet: 1 when the fee Transfer log is appended |
 | `src-tl/exec/drivers/diffgen.tl` | `dg_sign_hash` | secp256k1_sign.tl's sign_hash, not checked yet: signs the 32-byte hash h with the 32-byte key k into the 65-byte sig |
