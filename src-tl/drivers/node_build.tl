@@ -366,7 +366,7 @@ fn nb_feed(k: u64) -> u64 {
 // executor stopped, 40 the selector's figures are in, 48 the clock's start
 // (the selector's first selection), then its figures from 64.
 // Selection slot: 0 transactions, then from 64 per transaction 8 length,
-// 24 sender (20), 8 its conflict group (nbp_gid), its bytes padded to 8. Result slot: 0 built (1), 8
+// 24 sender (20), 8 its conflict group (propose.tl prg_gid), its bytes padded to 8. Result slot: 0 built (1), 8
 // transactions selected, 16 write set length, then from 64 a byte per
 // transaction (1 included, 2 cut, 0 struck), the write set at
 // 64 + PR_MAXTX.
@@ -420,189 +420,6 @@ fn nbp_apply(k: u64) -> u64 {
     return 0;
 }
 
-// Selector: conflict groups of the selection. Each transaction's sender,
-// and the recipient of a pathUSD-style transfer (a type-2 call of
-// transfer(address,uint256): nbp_rcp), are nodes; a transaction joins its
-// sender's and recipient's groups (union-find) unless the group would
-// pass NBP_GCAP of the block, past which a recipient (a TIP-20 balance the
-// workers already treat as a delta window, #383) stays apart. nbp_gid[i]:
-// the index of the first transaction of i's group, which the executor's
-// TL_PAR workers keep on one worker (import.tl imp_px_gid).
-const NBP_HT = 131072;
-const NBP_GDIV = 64;
-var nbp_hk: u64;                // NBP_HT x 24: address
-var nbp_hg: u64;                // NBP_HT x 8: generation
-var nbp_hn: u64;                // NBP_HT x 8: node
-var nbp_gen: u64;
-var nbp_up: u64;                // 2 x PR_MAXTX x 8: union-find parent
-var nbp_usz: u64;               // ... group size (transactions)
-var nbp_ufst: u64;              // ... first transaction + 1
-var nbp_nn: u64;
-var nbp_snd: u64;               // PR_MAXTX x 8: the sender's node
-var nbp_rnd: u64;               // PR_MAXTX x 8: the recipient's node + 1 (0 none)
-var nbp_gid: u64;               // PR_MAXTX x 8
-var nbp_rc: u64;                // 32 scratch: a recipient
-
-// The node of address a20 (made when new).
-fn nbp_node(a20: u64) -> u64 {
-    let x = wmul(load64(a20) ^ load64(a20 + 8) ^ load64(a20 + 12), 0x9E3779B97F4A7C15);
-    let i = x >> 47;
-    while 1 fuel NBP_HT {
-        let e = nbp_hk + 24 * i;
-        if load64(nbp_hg + 8 * i) != nbp_gen {
-            store64(nbp_hg + 8 * i, nbp_gen);
-            mem_copy(e, a20, 20);
-            let n = nbp_nn;
-            nbp_nn = n + 1;
-            store64(nbp_hn + 8 * i, n);
-            store64(nbp_up + 8 * n, n);
-            store64(nbp_usz + 8 * n, 0);
-            store64(nbp_ufst + 8 * n, 0);
-            return n;
-        }
-        if load64(e) == load64(a20) && load64(e + 8) == load64(a20 + 8) && load64(e + 12) == load64(a20 + 12) {
-            return load64(nbp_hn + 8 * i);
-        }
-        i = (i + 1) & (NBP_HT - 1);
-    }
-    return 0;
-}
-
-fn nbp_find(x: u64) -> u64 {
-    let r = x;
-    while load64(nbp_up + 8 * r) != r fuel 65536 {
-        r = load64(nbp_up + 8 * r);
-    }
-    while load64(nbp_up + 8 * x) != r fuel 65536 {
-        let n = load64(nbp_up + 8 * x);
-        store64(nbp_up + 8 * x, r);
-        x = n;
-    }
-    return r;
-}
-
-// One RLP item at p (a string or a list header's whole item): its end, 0
-// when malformed.
-fn nbp_skip(p: u64, end: u64) -> u64 {
-    if p >= end {
-        return 0;
-    }
-    let b = load8(p);
-    if b < 0x80 {
-        return p + 1;
-    }
-    if b <= 0xb7 {
-        return p + 1 + b - 0x80;
-    }
-    if b <= 0xbf {
-        let ll = b - 0xb7;
-        let l = 0;
-        let i = 0;
-        while i < ll fuel 8 {
-            l = l * 256 + load8(p + 1 + i);
-            i = i + 1;
-        }
-        return p + 1 + ll + l;
-    }
-    return 0;
-}
-
-// The recipient of a type-2 transaction calling transfer(address,uint256)
-// into nbp_rc: 1, else 0.
-fn nbp_rcp(raw: u64, len: u64) -> u64 {
-    let end = raw + len;
-    if len < 80 || load8(raw) != 2 {
-        return 0;
-    }
-    let p = raw + 1;
-    let b = load8(p);
-    if b >= 0xf8 {
-        p = p + 1 + b - 0xf7;
-    } else if b >= 0xc0 {
-        p = p + 1;
-    } else {
-        return 0;
-    }
-    let f = 0;
-    while f < 5 fuel 5 {
-        p = nbp_skip(p, end);
-        if p == 0 {
-            return 0;
-        }
-        f = f + 1;
-    }
-    if p + 21 > end || load8(p) != 0x94 {
-        return 0;
-    }
-    p = nbp_skip(p + 21, end);         // value
-    if p == 0 || p + 70 > end || load8(p) != 0xb8 || load8(p + 1) != 68 {
-        return 0;
-    }
-    p = p + 2;
-    if load8(p) != 0xa9 || load8(p + 1) != 0x05 || load8(p + 2) != 0x9c || load8(p + 3) != 0xbb {
-        return 0;
-    }
-    mem_copy(nbp_rc, p + 16, 20);
-    return 1;
-}
-
-fn nbp_groups() -> u64 {
-    if nbp_hk == 0 {
-        nbp_hk = arena_alloc(24 * NBP_HT);
-        nbp_hg = arena_alloc(8 * NBP_HT);
-        nbp_hn = arena_alloc(8 * NBP_HT);
-        nbp_up = arena_alloc(16 * PR_MAXTX);
-        nbp_usz = arena_alloc(16 * PR_MAXTX);
-        nbp_ufst = arena_alloc(16 * PR_MAXTX);
-        nbp_snd = arena_alloc(8 * PR_MAXTX);
-        nbp_rnd = arena_alloc(8 * PR_MAXTX);
-        nbp_gid = arena_alloc(8 * PR_MAXTX);
-        nbp_rc = arena_alloc(32);
-        hd_zero(nbp_hg, 8 * NBP_HT);
-    }
-    nbp_gen = nbp_gen + 1;
-    nbp_nn = 0;
-    let n = pr_nsel;
-    let cap = n / NBP_GDIV;
-    if cap < 64 {
-        cap = 64;
-    }
-    let i = 0;
-    while i < n fuel PR_MAXTX {
-        let s = pr_sel[i];
-        let a = nbp_node(pr_from + s * 32);
-        let ra = nbp_find(a);
-        store64(nbp_usz + 8 * ra, load64(nbp_usz + 8 * ra) + 1);
-        store64(nbp_snd + 8 * i, a);
-        store64(nbp_rnd + 8 * i, 0);
-        if nbp_rcp(mp_raw[s], mp_len[s]) == 1 {
-            let b = nbp_node(nbp_rc);
-            store64(nbp_rnd + 8 * i, b + 1);
-            let rb = nbp_find(b);
-            if ra != rb && load64(nbp_usz + 8 * ra) + load64(nbp_usz + 8 * rb) <= cap {
-                if load64(nbp_usz + 8 * ra) < load64(nbp_usz + 8 * rb) {
-                    store64(nbp_up + 8 * ra, rb);
-                    store64(nbp_usz + 8 * rb, load64(nbp_usz + 8 * rb) + load64(nbp_usz + 8 * ra));
-                } else {
-                    store64(nbp_up + 8 * rb, ra);
-                    store64(nbp_usz + 8 * ra, load64(nbp_usz + 8 * ra) + load64(nbp_usz + 8 * rb));
-                }
-            }
-        }
-        i = i + 1;
-    }
-    i = 0;
-    while i < n fuel PR_MAXTX {
-        let r = nbp_find(load64(nbp_snd + 8 * i));
-        if load64(nbp_ufst + 8 * r) == 0 {
-            store64(nbp_ufst + 8 * r, i + 1);
-        }
-        store64(nbp_gid + 8 * i, load64(nbp_ufst + 8 * r) - 1);
-        i = i + 1;
-    }
-    return 0;
-}
-
 // Selector: pr_sel into selection slot k.
 fn nbp_put(k: u64) -> u64 {
     let sel = nbp_sel(k);
@@ -619,7 +436,7 @@ fn nbp_put(k: u64) -> u64 {
         mem_copy(p + 8, pr_from + s * 32, 20);
         store64(p + 32, 0);
         if nbp_grp == 1 {
-            store64(p + 32, load64(nbp_gid + 8 * i));
+            store64(p + 32, load64(prg_gid + 8 * i));
         }
         mem_copy(p + 40, mp_raw[s], n);
         p = p + 40 + (n + 7) / 8 * 8;
@@ -726,7 +543,7 @@ fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         }
         let tg0 = nb_us();
         if nbp_grp == 1 {
-            nbp_groups();
+            pr_groups();
         }
         t_grp = t_grp + nb_us() - tg0;
         nbp_put(sent);

@@ -39,7 +39,8 @@
 #     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
 #     every proposal the same block byte for byte as built sequentially
 #     (propose_match=285 txblock_match=216, propose_match=900
-#     txblock_match=383) with par_rep>0.
+#     txblock_match=383) with par_rep>0; with TL_PIPE=2 too (TL_PAR=3, the
+#     workers assigned the selection's conflict groups).
 #  6. per-block write-back (exec/tempo.tl tp_bat, on in the sequential
 #     import): TL_WBTX=1 (per tx) gives blk lines identical to it, and
 #     TL_WBCANARY=1 (one changed slot left out of a flush) must break the
@@ -113,14 +114,14 @@ c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
-for p in 2 3 s4; do
-  sh=1
-  case $p in s*) p=4; sh=2;; esac
+for p in 2 3 s4 g3; do
+  sh=1; pipe=0
+  case $p in s*) p=4; sh=2;; g*) p=${p#g}; pipe=2;; esac
   for run in t15.txt:285:216 mix.txt:900:383; do
     f=${run%%:*}; m=${run#*:}
-    TL_PAR=$p TL_PAR_MIN=1 TL_PAR_SHARD=$sh "$OUT/voter" < "$OUT/$f" 2> /dev/null | grep '^voter ' > "$OUT/v"
+    TL_PAR=$p TL_PAR_MIN=1 TL_PAR_SHARD=$sh TL_PIPE=$pipe "$OUT/voter" < "$OUT/$f" 2> /dev/null | grep '^voter ' > "$OUT/v"
     rep=$(sum par_rep "$OUT/v")
-    echo "build $f par$p: $(grep -o 'propose_match=[0-9]*\|txblock_match=[0-9]*\|par_rep=[0-9]*\|par_run=[0-9]*' "$OUT/v" | tr '\n' ' ')"
+    echo "build $f par$p pipe=$pipe: $(grep -o 'propose_match=[0-9]*\|txblock_match=[0-9]*\|par_rep=[0-9]*\|par_run=[0-9]*' "$OUT/v" | tr '\n' ' ')"
     grep -q " finfail=0 .* propose_match=${m%:*} .* txblock_match=${m#*:} " "$OUT/v" && [ "${rep:-0}" -gt 0 ] || { echo "build $f par$p: FAIL"; fail=1; }
     [ $sh = 1 ] || [ "$(sum par_fast "$OUT/v")" -gt 0 ] || { echo "build $f par$p: sharded commit took no record"; fail=1; }
   done

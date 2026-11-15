@@ -89,6 +89,13 @@ var vt_build_maxtx: u64;    // seal after this many executed txs (0: no cap; dri
 var vt_sel_ms: u64;         // the selection's own time budget in ms (0: none; set by the glue)
 var vt_self_check: u64;     // 1: verify each own block as a peer's (drivers)
 var vt_stream: u64;         // 1: peers rebuild the selection (val_glue): no slack, no deadline cut
+// TL_PIPE (environment, read at pr_init; default 0): 1 the live
+// validator's pipelined proposals (val_glue: the forked child's deadline
+// raised while blocks leave transactions behind, the leader never blocked
+// waiting for it), 2 also conflict groups for the TL_PAR workers
+// (pr_groups_hint).
+var pr_pipe: u64;
+var pr_pipe_k: [u8; 8] = "TL_PIPE=";
 var pr_b_ts: u64;           // pr_begin's header timestamp
 var pr_b_n: u64;            // and its unfinalized ancestors
 var vt_n_spec: u64;         // pr_spec builds sealed verified
@@ -145,7 +152,11 @@ const PR_G_MERGE = 2;
 const PR_G_ROOT = 3;
 const PR_G_SEAL = 4;
 const PR_G_LANES = 5;
-const PR_G_N = 6;
+const PR_G_GRP = 6;                // conflict groups for the TL_PAR workers (us, TL_PIPE=2)
+const PR_G_CUT = 7;                // selected transactions the build deadline cut
+const PR_G_CAPD = 8;               // 1: the selection stopped at its cap
+const PR_G_DL = 9;                 // the build deadline it ran under (ms)
+const PR_G_N = 10;
 var pr_stg: [u64; PR_G_N];
 var pr_sp_stg: [u64; PR_G_N];
 var pr_pre: u64;                   // the last proposal: 0 built in node_propose, 1 by a forked child, 2 between messages
@@ -350,6 +361,7 @@ var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b
     store8(pr_zero, 0xc0);
     keccak256(pr_zero, 1, pr_eomm);
     store8(pr_zero, 0);
+    pr_pipe = imp_env(bufaddr(pr_pipe_k), 8, 0);
     pr_ready = 1;
     return 0;
 }
@@ -2296,6 +2308,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     }
     if pr_nsel >= maxn && maxn < PR_MAXTX {
         vt_n_sel_cap = vt_n_sel_cap + 1;
+        pr_stg[PR_G_CAPD] = 1;
     }
     // the merge's own time: its lane nonce reads are PR_G_LRES's
     pr_stg[PR_G_MERGE] = pr_stg[PR_G_MERGE] + imp_now_us() - su2 - (pr_stg[PR_G_LRES] - lr0);
@@ -2351,6 +2364,205 @@ fn pr_root(ts: u64, view: u64) -> u64 {
     return 0;
 }
 
+// Conflict groups of the selection (pipelined building, PIPE=2 in
+// drivers/node_build.tl and TL_PIPE=2 on a live validator). Each transaction's sender,
+// and the recipient of a pathUSD-style transfer (a type-2 call of
+// transfer(address,uint256): prg_rcp), are nodes; a transaction joins its
+// sender's and recipient's groups (union-find) unless the group would
+// pass 1/PRG_GDIV of the block, past which a recipient (a TIP-20 balance the
+// workers already treat as a delta window, #383) stays apart. prg_gid[i]:
+// the index of the first transaction of i's group, which the executor's
+// TL_PAR workers keep on one worker (import.tl imp_px_gid).
+const PRG_HT = 131072;
+const PRG_GDIV = 64;
+var prg_hk: u64;                // PRG_HT x 24: address
+var prg_hg: u64;                // PRG_HT x 8: generation
+var prg_hn: u64;                // PRG_HT x 8: node
+var prg_gen: u64;
+var prg_up: u64;                // 2 x PR_MAXTX x 8: union-find parent
+var prg_usz: u64;               // ... group size (transactions)
+var prg_ufst: u64;              // ... first transaction + 1
+var prg_nn: u64;
+var prg_snd: u64;               // PR_MAXTX x 8: the sender's node
+var prg_rnd: u64;               // PR_MAXTX x 8: the recipient's node + 1 (0 none)
+var prg_gid: u64;               // PR_MAXTX x 8
+var prg_rc: u64;                // 32 scratch: a recipient
+
+// The node of address a20 (made when new).
+fn prg_node(a20: u64) -> u64 {
+    let x = wmul(load64(a20) ^ load64(a20 + 8) ^ load64(a20 + 12), 0x9E3779B97F4A7C15);
+    let i = x >> 47;
+    while 1 fuel PRG_HT {
+        let e = prg_hk + 24 * i;
+        if load64(prg_hg + 8 * i) != prg_gen {
+            store64(prg_hg + 8 * i, prg_gen);
+            mem_copy(e, a20, 20);
+            let n = prg_nn;
+            prg_nn = n + 1;
+            store64(prg_hn + 8 * i, n);
+            store64(prg_up + 8 * n, n);
+            store64(prg_usz + 8 * n, 0);
+            store64(prg_ufst + 8 * n, 0);
+            return n;
+        }
+        if load64(e) == load64(a20) && load64(e + 8) == load64(a20 + 8) && load64(e + 12) == load64(a20 + 12) {
+            return load64(prg_hn + 8 * i);
+        }
+        i = (i + 1) & (PRG_HT - 1);
+    }
+    return 0;
+}
+
+fn prg_find(x: u64) -> u64 {
+    let r = x;
+    while load64(prg_up + 8 * r) != r fuel 65536 {
+        r = load64(prg_up + 8 * r);
+    }
+    while load64(prg_up + 8 * x) != r fuel 65536 {
+        let n = load64(prg_up + 8 * x);
+        store64(prg_up + 8 * x, r);
+        x = n;
+    }
+    return r;
+}
+
+// One RLP item at p (a string or a list header's whole item): its end, 0
+// when malformed.
+fn prg_skip(p: u64, end: u64) -> u64 {
+    if p >= end {
+        return 0;
+    }
+    let b = load8(p);
+    if b < 0x80 {
+        return p + 1;
+    }
+    if b <= 0xb7 {
+        return p + 1 + b - 0x80;
+    }
+    if b <= 0xbf {
+        let ll = b - 0xb7;
+        let l = 0;
+        let i = 0;
+        while i < ll fuel 8 {
+            l = l * 256 + load8(p + 1 + i);
+            i = i + 1;
+        }
+        return p + 1 + ll + l;
+    }
+    return 0;
+}
+
+// The recipient of a type-2 transaction calling transfer(address,uint256)
+// into prg_rc: 1, else 0.
+fn prg_rcp(raw: u64, len: u64) -> u64 {
+    let end = raw + len;
+    if len < 80 || load8(raw) != 2 {
+        return 0;
+    }
+    let p = raw + 1;
+    let b = load8(p);
+    if b >= 0xf8 {
+        p = p + 1 + b - 0xf7;
+    } else if b >= 0xc0 {
+        p = p + 1;
+    } else {
+        return 0;
+    }
+    let f = 0;
+    while f < 5 fuel 5 {
+        p = prg_skip(p, end);
+        if p == 0 {
+            return 0;
+        }
+        f = f + 1;
+    }
+    if p + 21 > end || load8(p) != 0x94 {
+        return 0;
+    }
+    p = prg_skip(p + 21, end);         // value
+    if p == 0 || p + 70 > end || load8(p) != 0xb8 || load8(p + 1) != 68 {
+        return 0;
+    }
+    p = p + 2;
+    if load8(p) != 0xa9 || load8(p + 1) != 0x05 || load8(p + 2) != 0x9c || load8(p + 3) != 0xbb {
+        return 0;
+    }
+    mem_copy(prg_rc, p + 16, 20);
+    return 1;
+}
+
+fn pr_groups() -> u64 {
+    if prg_hk == 0 {
+        prg_hk = arena_alloc(24 * PRG_HT);
+        prg_hg = arena_alloc(8 * PRG_HT);
+        prg_hn = arena_alloc(8 * PRG_HT);
+        prg_up = arena_alloc(16 * PR_MAXTX);
+        prg_usz = arena_alloc(16 * PR_MAXTX);
+        prg_ufst = arena_alloc(16 * PR_MAXTX);
+        prg_snd = arena_alloc(8 * PR_MAXTX);
+        prg_rnd = arena_alloc(8 * PR_MAXTX);
+        prg_gid = arena_alloc(8 * PR_MAXTX);
+        prg_rc = arena_alloc(32);
+        hd_zero(prg_hg, 8 * PRG_HT);
+    }
+    prg_gen = prg_gen + 1;
+    prg_nn = 0;
+    let n = pr_nsel;
+    let cap = n / PRG_GDIV;
+    if cap < 64 {
+        cap = 64;
+    }
+    let i = 0;
+    while i < n fuel PR_MAXTX {
+        let s = pr_sel[i];
+        let a = prg_node(pr_from + s * 32);
+        let ra = prg_find(a);
+        store64(prg_usz + 8 * ra, load64(prg_usz + 8 * ra) + 1);
+        store64(prg_snd + 8 * i, a);
+        store64(prg_rnd + 8 * i, 0);
+        if prg_rcp(mp_raw[s], mp_len[s]) == 1 {
+            let b = prg_node(prg_rc);
+            store64(prg_rnd + 8 * i, b + 1);
+            let rb = prg_find(b);
+            if ra != rb && load64(prg_usz + 8 * ra) + load64(prg_usz + 8 * rb) <= cap {
+                if load64(prg_usz + 8 * ra) < load64(prg_usz + 8 * rb) {
+                    store64(prg_up + 8 * ra, rb);
+                    store64(prg_usz + 8 * rb, load64(prg_usz + 8 * rb) + load64(prg_usz + 8 * ra));
+                } else {
+                    store64(prg_up + 8 * rb, ra);
+                    store64(prg_usz + 8 * ra, load64(prg_usz + 8 * ra) + load64(prg_usz + 8 * rb));
+                }
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n fuel PR_MAXTX {
+        let r = prg_find(load64(prg_snd + 8 * i));
+        if load64(prg_ufst + 8 * r) == 0 {
+            store64(prg_ufst + 8 * r, i + 1);
+        }
+        store64(prg_gid + 8 * i, load64(prg_ufst + 8 * r) - 1);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A live build's groups (TL_PIPE=2) for its TL_PAR workers: the
+// selection's groups as import.tl hints for this block (imp_px_gid,
+// imp_px_gn), when the build runs with workers.
+fn pr_groups_hint() -> u64 {
+    if pr_pipe < 2 || imp_px_w == 0 || imp_px_bld == 0 || pr_nsel < imp_px_min || imp_px_gid == 0 {
+        return 0;
+    }
+    let u0 = imp_now_us();
+    pr_groups();
+    mem_copy(imp_px_gid, prg_gid, 8 * pr_nsel);
+    imp_px_gn = pr_nsel;
+    pr_stg[PR_G_GRP] = pr_stg[PR_G_GRP] + imp_now_us() - u0;
+    return 1;
+}
+
 // Executes the block of pr_sel once in build mode, leaving out each
 // transaction that does not import and, after the deadline, the rest:
 // 0 with pr_sel the transactions that executed and the roots in pr_*,
@@ -2363,6 +2575,8 @@ fn pr_root(ts: u64, view: u64) -> u64 {
         return e;
     }
     pr_hints();
+    pr_groups_hint();
+    pr_stg[PR_G_DL] = vt_build_ms;
     imp_build = 1;
     imp_b_skip = 1;
     imp_b_deadline = 0;
@@ -2408,6 +2622,7 @@ fn pr_root(ts: u64, view: u64) -> u64 {
                     vt_n_build_skip = vt_n_build_skip + 1;
                 } else {
                     vt_n_build_cut = vt_n_build_cut + 1;
+                    pr_stg[PR_G_CUT] = pr_stg[PR_G_CUT] + 1;
                 }
             } else {
                 pr_sel[j] = s;
@@ -2923,6 +3138,7 @@ var pr_fx: u64;                    // the shared mapping, 0 none
 var pr_fx_pid: u64;                // the building (or exited) child, 0 none
 var pr_fx_gen: u64;
 var pr_fx_t0: u64;
+var pr_fx_dl: u64;                 // the child's build deadline (vt_build_ms at the fork)
 var pr_fx_ts: u64;                 // nanosleep's timespec
 var vt_n_spec_forks: u64;          // children started
 var vt_n_spec_waits: u64;          // proposals that waited for their child
@@ -3026,6 +3242,7 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     store64(h + 56, ts_ms);
     mem_copy(h + 104, parent, 32);
     pr_fx_t0 = imp_now_ms();
+    pr_fx_dl = vt_build_ms;
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         pr_fx_child(parent, view, ts_ms);
@@ -3039,9 +3256,8 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     return 1;
 }
 
-// The child's block for node_propose's arguments, its digest at out: 1
-// when it was built and is now a verified candidate, else 0.
-fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+// 1 when the child builds the block for node_propose's arguments.
+fn pr_fx_for(parent: u64, view: u64, ts_ms: u64) -> u64 {
     if pr_fx_pid == 0 {
         return 0;
     }
@@ -3049,9 +3265,37 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if load64(h) != pr_fx_gen || load64(h + 32) != view || load64(h + 40) != vt_ctx_pview || load64(h + 48) != vt_ctx_epoch || vt_extra_n != 0 || mem_eq(h + 104, parent, 32) == 0 || ts_ms > load64(h + 56) + PR_SP_AGE_MS {
         return 0;
     }
+    return 1;
+}
+
+// 1 while that child is still building inside its deadline (TL_PIPE: the
+// glue then returns 0 and the voter asks again, rather than wait here on
+// the validator's thread).
+fn pr_fx_busy(parent: u64, view: u64, ts_ms: u64) -> u64 {
+    if pr_fx_for(parent, view, ts_ms) == 0 || load64(pr_fx + 8) != 1 || imp_now_ms() >= pr_fx_t0 + pr_fx_dl + PR_FX_WAIT_MS {
+        return 0;
+    }
+    return 1;
+}
+
+// 1 once the child pr_fx_busy saw building is done (or past its time).
+fn pr_fx_settled() -> u64 {
+    if pr_fx_pid == 0 || load64(pr_fx + 8) != 1 || imp_now_ms() >= pr_fx_t0 + pr_fx_dl + PR_FX_WAIT_MS {
+        return 1;
+    }
+    return 0;
+}
+
+// The child's block for node_propose's arguments, its digest at out: 1
+// when it was built and is now a verified candidate, else 0.
+fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if pr_fx_for(parent, view, ts_ms) == 0 {
+        return 0;
+    }
+    let h = pr_fx;
     if load64(h + 8) == 1 {
         vt_n_spec_waits = vt_n_spec_waits + 1;
-        while load64(h + 8) == 1 && imp_now_ms() < pr_fx_t0 + vt_build_ms + PR_FX_WAIT_MS fuel 100000000 {
+        while load64(h + 8) == 1 && imp_now_ms() < pr_fx_t0 + pr_fx_dl + PR_FX_WAIT_MS fuel 100000000 {
             store64(pr_fx_ts, 0);
             store64(pr_fx_ts + 8, 200000);         // 0.2 ms
             syscall6(35, pr_fx_ts, 0, 0, 0, 0, 0);

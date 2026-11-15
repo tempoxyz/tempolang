@@ -195,6 +195,66 @@ var vg_sel_ms: u64;
 // input's "T <ms>" sets it (0: propose at once, as before).
 const VG_BLOCK_MS = 550;
 var vg_block_ms: u64;
+// Pipelined proposals (TL_PIPE=1 or 2, node/propose.tl pr_pipe): the
+// forked child's build deadline vg_bl starts at vg_build_ms and grows by
+// VG_BL_STEP after each of our proposals that left transactions behind
+// (its selection stopped at the cap fitted to the deadline, or the
+// deadline cut what it selected), up to TL_BUILD_MAX_MS (default
+// VG_BL_MAX), and shrinks by as much after one that took everything; the
+// cadence's lead follows it (vg_pace_wait), so under the cadence the child
+// starts earlier rather than the block later. The leader never waits for
+// the child on its thread: node_propose returns 0 while the child builds
+// (the voter asks again) and node_idle steps the voter once it is done.
+const VG_BL_STEP = 25;
+const VG_BL_MAX = 450;
+var vg_bl: u64;
+var vg_bmax: u64;
+var vg_bmax_k: [u8; 16] = "TL_BUILD_MAX_MS=";
+var vg_fx_defer: u64;        // 1: node_propose returned 0 for a building child
+var vg_n_defer: u64;         // ... times
+var vg_n_bl_up: u64;         // deadline raises
+var vg_k_dl: [u8; 8] = "dl_ms";
+var vg_k_cut: [u8; 8] = "cut";
+var vg_k_capd: [u8; 8] = "capd";
+var vg_k_grp: [u8; 8] = "grp_us";
+var vg_k_dfr: [u8; 8] = "defer";
+
+// The child's deadline under TL_PIPE (else vg_build_ms).
+fn vg_pipe_dl() -> u64 {
+    if pr_pipe == 0 {
+        return vg_build_ms;
+    }
+    if vg_bmax == 0 {
+        vg_bmax = imp_env(bufaddr(vg_bmax_k), 16, VG_BL_MAX);
+    }
+    if vg_bl < vg_build_ms {
+        vg_bl = vg_build_ms;
+    }
+    if vg_bl > vg_bmax && vg_bmax >= vg_build_ms {
+        vg_bl = vg_bmax;
+    }
+    return vg_bl;
+}
+
+// After our proposal from a child: a block that left transactions behind
+// raises the next deadline, one that took everything lowers it.
+fn vg_pipe_adapt() -> u64 {
+    if pr_pipe == 0 || pr_pre != 1 {
+        return 0;
+    }
+    let dl = vg_pipe_dl();
+    if pr_stg[PR_G_CUT] > 0 || pr_stg[PR_G_CAPD] == 1 {
+        if dl + VG_BL_STEP <= vg_bmax {
+            vg_bl = dl + VG_BL_STEP;
+            vg_n_bl_up = vg_n_bl_up + 1;
+        }
+    } else if dl >= vg_build_ms + VG_BL_STEP {
+        vg_bl = dl - VG_BL_STEP;
+    } else {
+        vg_bl = vg_build_ms;
+    }
+    return 0;
+}
 var vg_n_pace: u64;          // proposals that waited for the cadence
 var vg_pace_v: u64;          // the view the wait began in, + 1
 var vg_pace_t0: u64;         // and when (ms)
@@ -1755,6 +1815,16 @@ fn node_idle(now: u64) -> u64 {
     if vg_sp_pend == 1 {
         vg_spec_run();
     }
+    // a proposal deferred to its building child: the voter asked again as
+    // soon as the child is done (sx_on_timeout's step, before the view's
+    // deadline only), not on its next 50 ms tick
+    if vg_fx_defer == 1 && pr_fx_settled() == 1 {
+        vg_fx_defer = 0;
+        if sx_passive[sx_inst] == 0 && now < sx_deadline[sx_inst] {
+            sx_on_timeout(now);
+            vd_flush();
+        }
+    }
     if dw_on == 1 {
         dw_set_head(vt_tip, vt_tip_num);
         dw_poll(now);
@@ -1767,7 +1837,7 @@ fn node_idle(now: u64) -> u64 {
     if vg_iq_n > 0 {
         return 2;
     }
-    if vg_gbn > 2 && vg_in_hot == 0 {
+    if (vg_gbn > 2 || vg_fx_defer == 1) && vg_in_hot == 0 {
         return 1;
     }
     return vg_in_hot;
@@ -1847,6 +1917,7 @@ fn vg_spec_run() -> u64 {
     let now = sk_now_ms();
     mp_poll(now);
     if vg_spec == 2 {
+        vt_build_ms = vg_pipe_dl();
         flush();
         return pr_fork(par, vg_sp_view, now);
     }
@@ -1980,7 +2051,8 @@ fn vg_kv(k: u64, v: u64) -> u64 {
 
 // ms until a block on parent is due to be built (the cadence above), 0
 // when now: its timestamp plus vg_block_ms, less the last build's time
-// (at most half the cadence).
+// (at most half the cadence, or under TL_PIPE the child's deadline when
+// that is longer).
 fn vg_pace_wait(parent: u64, now: u64) -> u64 {
     if vg_block_ms == 0 {
         return 0;
@@ -2003,8 +2075,12 @@ fn vg_pace_wait(parent: u64, now: u64) -> u64 {
         return 0;
     }
     let lead = pr_ms;
-    if lead > vg_block_ms / 2 {
-        lead = vg_block_ms / 2;
+    let lcap = vg_block_ms / 2;
+    if pr_pipe != 0 && vg_pipe_dl() > lcap {
+        lcap = vg_pipe_dl();
+    }
+    if lead > lcap {
+        lead = lcap;
     }
     let due = pms + vg_block_ms - lead;
     if now >= due {
@@ -2099,6 +2175,16 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
     let r = 0;
+    if pr_pipe != 0 && vg_st_on == 0 && pr_fx_busy(parent, view, ts_ms) == 1 {
+        // the child is still building: ask again (node_idle steps the
+        // voter once it is done) rather than wait on this thread
+        if vg_fx_defer == 0 {
+            vg_n_defer = vg_n_defer + 1;
+        }
+        vg_fx_defer = 1;
+        return 0;
+    }
+    vg_fx_defer = 0;
     if vg_st_on == 1 && pr_fx_take(parent, view, ts_ms, out) == 1 {
         // a speculative child already built it: nothing to stream
         vt_n_propose = vt_n_propose + 1;
@@ -2150,6 +2236,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         vg_prop_fail = vg_prop_fail + 1;
         return 0;
     }
+    vg_pipe_adapt();
     // sent before the line is printed, so the line carries the send's time
     let wu = imp_now_us() - qu;
     let su = imp_now_us();
@@ -2202,6 +2289,16 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vg_kv(bufaddr(vg_k_root), pr_stg[PR_G_ROOT]);
     vg_kv(bufaddr(vg_k_seal), pr_stg[PR_G_SEAL]);
     vg_kv(bufaddr(vg_k_lanes), pr_stg[PR_G_LANES]);
+    // the deadline it was built under, the selected transactions that
+    // deadline cut, whether the selection stopped at its cap, its conflict
+    // groups' time (TL_PIPE=2), and the leader's deferrals so far
+    vg_kv(bufaddr(vg_k_dl), pr_stg[PR_G_DL]);
+    vg_kv(bufaddr(vg_k_cut), pr_stg[PR_G_CUT]);
+    vg_kv(bufaddr(vg_k_capd), pr_stg[PR_G_CAPD]);
+    if pr_pipe != 0 {
+        vg_kv(bufaddr(vg_k_grp), pr_stg[PR_G_GRP]);
+        vg_kv(bufaddr(vg_k_dfr), vg_n_defer);
+    }
     if vg_pace_ms > 0 {
         vg_kv(bufaddr(vg_k_pace), vg_pace_ms);
     }
