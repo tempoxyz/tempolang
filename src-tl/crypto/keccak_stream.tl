@@ -16,11 +16,12 @@ const KX_BUF = 200;
 const KX_POS = 336;
 const KX_SIZE = 344;
 
-fn kx_new() -> u64 {
+@trusted("a new KX_SIZE-byte context in the arena; arena_alloc halts when the arena is full") fn kx_new() -> u64 {
     return kx_init(arena_alloc(KX_SIZE));
 }
 
 // An existing context emptied (a reused connection's).
+@span(ctx, KX_SIZE)
 fn kx_init(ctx: u64) -> u64 {
     if k_ready == 0 {
         keccak_init();
@@ -34,6 +35,7 @@ fn kx_init(ctx: u64) -> u64 {
 }
 
 // Absorb the full block in ctx's buffer.
+@span(ctx, KX_SIZE)
 fn kx_block(ctx: u64) -> u64 {
     let j = 0;
     while j < 17 fuel 17 {
@@ -53,8 +55,22 @@ fn kx_block(ctx: u64) -> u64 {
     return 0;
 }
 
-fn kx_update(ctx: u64, addr: u64, n: u64) -> u64 {
+// The fill position a context holds is below KECCAK_RATE: kx_init zeroes
+// it and kx_update stores only positions below it; anything else is not a
+// context, and halts.
+@span(ctx, KX_SIZE)
+fn kx_pos(ctx: u64) -> u64 {
     let pos = load64(ctx + KX_POS);
+    if pos >= KECCAK_RATE {
+        rt_fatal(70);
+    }
+    return pos;
+}
+
+@span(ctx, KX_SIZE, addr, n)
+@pre(n <= 1099511627776)
+fn kx_update(ctx: u64, addr: u64, n: u64) -> u64 {
+    let pos = kx_pos(ctx);
     let i = 0;
     while i < n fuel 1099511627776 {
         store8(ctx + KX_BUF + pos, load8(addr + i));
@@ -69,8 +85,9 @@ fn kx_update(ctx: u64, addr: u64, n: u64) -> u64 {
     return 0;
 }
 
+@span(ctx, KX_SIZE, out, 32)
 fn kx_digest(ctx: u64, out: u64) -> u64 {
-    let pos = load64(ctx + KX_POS);
+    let pos = kx_pos(ctx);
     let j = 0;
     while j < 25 fuel 25 {
         kst[j] = load64(ctx + 8 * j);
@@ -94,4 +111,3 @@ fn kx_digest(ctx: u64, out: u64) -> u64 {
     }
     return 0;
 }
-@legacy;

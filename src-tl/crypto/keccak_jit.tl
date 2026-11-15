@@ -16,10 +16,11 @@
 // are constant time and give the same digests (tests/crypto/keccak/run.sh
 // and src-tl/tests/crypto_keccak.tl run every vector on each).
 
-fn keccak_use_jit() -> u64 {
-    if k_ready == 0 {
-        keccak_init();
-    }
+// The builders' start-up state: each @trusted helper allocates its arena
+// block once (arena_alloc halts when the arena is full) and fills it with raw
+// stores at constant offsets inside the block it just allocated.
+@trusted("arena allocation of the plain code's 880-byte state, once; raw stores of krc at +400..+592 inside it")
+fn kj_state() -> u64 {
     if k_jit_st == 0 {
         k_jit_st = arena_alloc(880);
         let i = 0;
@@ -28,12 +29,11 @@ fn keccak_use_jit() -> u64 {
             i = i + 1;
         }
     }
-    k_jit_fn = xj_keccak_build();
-    k_jit_avx = 0;
-    k_jit8 = 0;
-    if xjk_have() != 1 {
-        return 1;
-    }
+    return 0;
+}
+
+@trusted("arena allocation of the AVX-512 control block (XJK_CTL bytes), once; raw stores at constant offsets inside it")
+fn kj_ctl() -> u64 {
     if k_jit_ctl == 0 {
         k_jit_ctl = arena_alloc(XJK_CTL);
         let i = 0;
@@ -49,7 +49,11 @@ fn keccak_use_jit() -> u64 {
         store8(k_jit_ctl + 608, 0x01);
         store8(k_jit_ctl + 815, 0x80);
     }
-    k_jit_avx = xjk_build();
+    return 0;
+}
+
+@trusted("arena allocation of the 8-way control block (K8_SIZE bytes), once; raw stores at constant offsets inside it")
+fn kj8_ctl() -> u64 {
     if k8_ctl == 0 {
         k8_ctl = arena_alloc(K8_SIZE);
         let i = 0;
@@ -65,7 +69,50 @@ fn keccak_use_jit() -> u64 {
         store8(k8_ctl + 2480, 0x01);
         store8(k8_ctl + 2687, 0x80);
     }
-    k_jit8 = xjk8_build();
+    return 0;
+}
+
+// x86_jit.tl's builders and cpuid probe, and keccak.tl's table init.
+@trusted("call into crypto (keccak.tl's keccak_init)")
+fn kj_init() -> u64 {
+    return keccak_init();
+}
+
+@trusted("JIT code emission: x86_jit.tl's xj_keccak_build writes generated code into mapped pages")
+fn kj_build() -> u64 {
+    return xj_keccak_build();
+}
+
+@trusted("JIT code emission: x86_jit.tl's xjk_have runs a generated cpuid probe")
+fn kj_have() -> u64 {
+    return xjk_have();
+}
+
+@trusted("JIT code emission: x86_jit.tl's xjk_build writes generated code into mapped pages")
+fn kj_build_avx() -> u64 {
+    return xjk_build();
+}
+
+@trusted("JIT code emission: x86_jit.tl's xjk8_build writes generated code into mapped pages")
+fn kj_build8() -> u64 {
+    return xjk8_build();
+}
+
+fn keccak_use_jit() -> u64 {
+    if k_ready == 0 {
+        kj_init();
+    }
+    kj_state();
+    k_jit_fn = kj_build();
+    k_jit_avx = 0;
+    k_jit8 = 0;
+    if kj_have() != 1 {
+        return 1;
+    }
+    kj_ctl();
+    k_jit_avx = kj_build_avx();
+    kj8_ctl();
+    k_jit8 = kj_build8();
     return 2;
 }
 
@@ -75,4 +122,3 @@ fn keccak_use_jit() -> u64 {
     k_jit8 = 0;
     return 0;
 }
-@legacy;

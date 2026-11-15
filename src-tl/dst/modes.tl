@@ -78,6 +78,9 @@ fn md_note(op: u64, got: u64) -> u64 {
     if op >= 16384 / DST_MAX_ERRS {
         rt_fatal(2);
     }
+    if op >= 16384 / DST_MAX_ERRS {
+        rt_fatal(2);
+    }
     md_seen[op * DST_MAX_ERRS + got - 1] = 1;
     return 0;
 }
@@ -125,6 +128,9 @@ fn md_extreme(d: u64) -> u64 {
         if d >= U_LIMBS / 4 {
             rt_fatal(2);
         }
+        if d >= U_LIMBS / 4 {
+            rt_fatal(2);
+        }
         limb[d * 4 + 1 + k] = 1;
     } else if c == 6 {
         u_set(d, U64_MAX, U64_MAX, U64_MAX, U64_MAX);
@@ -145,6 +151,9 @@ fn md_extreme(d: u64) -> u64 {
         let k = rng_below(3);
         let s = rng_below(64);
         u_zero(d);
+        if d >= U_LIMBS / 4 {
+            rt_fatal(2);
+        }
         if d >= U_LIMBS / 4 {
             rt_fatal(2);
         }
@@ -377,14 +386,26 @@ fn md_bound(a: u64) -> u64 {
     if c > 3 {
         return 0;
     }
+    if a >= MAX_ATOMS {
+        rt_fatal(2);
+    }
     if ek[a_y[a]] == 1 && pa_ty[op_p0[md_op] + e_a[a_y[a]]] == 1 {
+        if a >= MAX_ATOMS {
+            rt_fatal(2);
+        }
         md_bq = e_a[a_y[a]];
         md_be = a_z[a];
         md_bup = c <= 1;
         md_bstrict = c == 1 || c == 3;
         return 1;
     }
+    if a >= MAX_ATOMS {
+        rt_fatal(2);
+    }
     if ek[a_z[a]] == 1 && pa_ty[op_p0[md_op] + e_a[a_z[a]]] == 1 {
+        if a >= MAX_ATOMS {
+            rt_fatal(2);
+        }
         md_bq = e_a[a_z[a]];
         md_be = a_y[a];
         md_bup = c >= 2;
@@ -448,11 +469,17 @@ fn md_all_pass(op: u64, p: u64) -> u64 {
     let s = op_body[op];
     let named = 0;
     while s != NIL fuel MAX_STMTS {
+        if s >= MAX_STMTS {
+            rt_fatal(2);
+        }
         if sk[s] == 0 && md_req_mentions(s, p) {
             named = 1;
             if !md_passes(s) {
                 return 0;
             }
+        }
+        if s >= MAX_STMTS {
+            rt_fatal(2);
         }
         s = s_next[s];
     }
@@ -513,9 +540,18 @@ fn md_steer_amount(op: u64, q: u64) -> u64 {
     }
     let s = op_body[op];
     while s != NIL fuel MAX_STMTS {
+        if s >= MAX_STMTS {
+            rt_fatal(2);
+        }
         if sk[s] == 0 {
+            if s >= MAX_STMTS {
+                rt_fatal(2);
+            }
             let k = s_a[s];
-            while k < s_a[s] + s_b[s] fuel MAX_ATOMS {
+            if s >= MAX_STMTS {
+                rt_fatal(2);
+            }
+            while k < s_a[s] + s_b[s] && k < MAX_ATOMS fuel MAX_ATOMS {
                 if md_bound(k) && md_bq == q && md_eval(md_be, M_V) {
                     u_set(M_T, 1, 0, 0, 0);
                     if md_bup {
@@ -538,6 +574,9 @@ fn md_steer_amount(op: u64, q: u64) -> u64 {
                 }
                 k = k + 1;
             }
+        }
+        if s >= MAX_STMTS {
+            rt_fatal(2);
         }
         s = s_next[s];
     }
@@ -644,7 +683,7 @@ fn md_steer(op: u64) -> u64 {
                 let ng = 0;
                 let named = 1;
                 let i = 0;
-                while i < md_dom_n(ty) fuel DST_POOL {
+                while i < md_dom_n(ty) && i < DST_POOL fuel DST_POOL {
                     let x = md_dom(ty, i);
                     md_set_addr(op, p, x);
                     let r = md_all_pass(op, p);
@@ -652,6 +691,9 @@ fn md_steer(op: u64) -> u64 {
                         named = 0;
                     }
                     if r == 1 {
+                        if ng >= DST_POOL {
+                            rt_fatal(2);
+                        }
                         md_good[ng] = x;
                         ng = ng + 1;
                     }
@@ -735,7 +777,7 @@ fn md_fit_args(op: u64) -> u64 {
     }
     let p0 = op_p0[op];
     let j = 0;
-    while j < op_np[op] fuel MAX_PARAMS {
+    while j < op_np[op] && j < MAX_PARAMS fuel MAX_PARAMS {
         let d = SL_ARG0 + j;
         if pa_ty[p0 + j] == 4 {
             if d >= U_LIMBS / 4 {
@@ -772,13 +814,16 @@ fn mode_report() -> u64 {
     }
     let nrev = 0;
     let i = 0;
-    while i < DST_MAX_OPS * DST_MAX_ERRS fuel 16384 {
+    while i < DST_MAX_OPS * DST_MAX_ERRS && i < 16384 fuel 16384 {
         nrev = nrev + md_seen[i];
         i = i + 1;
     }
     let never = 0;
     i = 0;
     while i < n_ops fuel MAX_OPS {
+        if i >= DST_MAX_OPS {
+            rt_fatal(2);
+        }
         if dst_ok[i] == 0 {
             never = never + 1;
         }

@@ -608,6 +608,14 @@ if [ -f tests/store/run.sh ] && grp store && want store; then
   took store
 fi
 
+# x86_crypto.tl and x86_jit.tl: encodings against GNU as, the generated
+# hashes against tl0, the forced no-SHA-NI path and the perf map
+# (tests/crypto/x86/run.sh).
+if [ -f tests/crypto/x86/run.sh ] && grp core && want crypto/x86; then
+  if sh tests/crypto/x86/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/x86.log" 2>&1; then ok "crypto/x86"; else bad crypto/x86 "$(tail -n 3 "$T/x86.log" | tr '\n' ' ')"; fi
+  took crypto/x86
+fi
+
 # The Zone SPF (src-tl/spf): the core's build, purity check, unit checks and
 # fixtures (tests/spf/run.sh), the privacy crypto vectors, the trie/header
 # vectors and input fixtures, and every lane driver (tests/spf/drivers.sh).
@@ -642,6 +650,14 @@ fi
 if [ -f tests/node/build_bench/run.sh ] && grp val_full && want build_bench; then
   if sh tests/node/build_bench/run.sh "$TL0C" > "$T/build_bench.log" 2>&1; then ok "build_bench"; else bad build_bench "$(tail -n 3 "$T/build_bench.log" | tr '\n' ' ')"; fi
   took build_bench
+fi
+
+# The synthetic replay chain (tests/node/synth/run.sh): scripts/node-replay/
+# synth.sh's payments mix at 6 blocks of 1,000 transactions, replayed from
+# its snapshot of block 0 with every root checked, and built twice the same.
+if [ -f tests/node/synth/run.sh ] && grp val_full && want synth; then
+  if sh tests/node/synth/run.sh "$TL0C" > "$T/synth.log" 2>&1; then ok "synth"; else bad synth "$(tail -n 3 "$T/synth.log" | tr '\n' ' ')"; fi
+  took synth
 fi
 
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7

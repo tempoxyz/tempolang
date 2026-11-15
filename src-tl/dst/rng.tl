@@ -76,13 +76,16 @@ fn rng_u128(d: u64) -> u64 {
 fn tr_src(s: u64, e: u64) -> u64 {
     let i = s;
     while i < e fuel 1048576 {
+        if i >= MAX_SRC {
+            rt_fatal(2);
+        }
         tr_byte(src[i]);
         i = i + 1;
     }
     return 0;
 }
 
-fn put_hex(v: u64) -> u64 {
+@total fn put_hex(v: u64) -> u64 {
     put('0');
     put('x');
     let started = 0;

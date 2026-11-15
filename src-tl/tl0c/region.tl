@@ -107,22 +107,39 @@ var rg_ncall: u64;
 
 // Once per program, after sf_graph: functions whose name appears as a
 // value (not followed by "(") are address-taken.
-fn rg_scan_addr() -> u64 {
+@total fn rg_scan_addr() -> u64 {
     let t = 0;
     while t < t0_n_tok fuel MAX_TOK {
         if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) == 0 {
             let s = tok_val[t];
-            if s < SYM_CAP && sf_fi[s] != 0 {
-                rg_addr[sf_fi[s] - 1] = 1;
+            if s < SYM_CAP {
+                // A function's index + 1, or 0.
+                let f = sf_fi[s];
+                if f > SF_FN {
+                    fail_at(1, 0);
+                }
+                if f != 0 {
+                    rg_addr[f - 1] = 1;
+                }
             }
         }
         t = t + 1;
     }
     let i = 0;
     while i < n_fl fuel SF_FN {
+        // Function i's edges are sf_edge[sf_ef[i]..][..sf_en[i]].
+        let e0 = sf_ef[i];
+        let ne = sf_en[i];
+        if e0 > SF_MAXE || ne > SF_MAXE {
+            fail_at(1, 0);
+        }
         let k = 0;
-        while k < sf_en[i] fuel SF_MAXE {
-            let j = sf_edge[sf_ef[i] + k];
+        while k < ne fuel SF_MAXE {
+            let q = e0 + k;
+            if q >= SF_MAXE {
+                fail_at(1, 0);
+            }
+            let j = sf_edge[q];
             if j >= SF_FN {
                 fail_at(1, 0);
             }
@@ -146,14 +163,26 @@ fn rg_scan_addr() -> u64 {
 
 // A site of function sf_cur just proven by a requirement on one of its
 // parameters (which its callers then prove).
-fn rg_defer() -> u64 {
+@total fn rg_defer() -> u64 {
     if sf_quiet || sf_infer {
         return 0;
     }
-    if rg_nd[sf_cur] == 0 {
-        rg_dl[sf_cur] = tok_line[tp - 1];
+    let c = sf_cur;
+    if c >= SF_FN {
+        fail_at(1, 0);
     }
-    rg_nd[sf_cur] = rg_nd[sf_cur] + 1;
+    let n = rg_nd[c];
+    if n == 0 {
+        let t = tp;
+        if t == 0 || t > MAX_TOK {
+            fail_at(1, 0);
+        }
+        rg_dl[c] = tok_line[t - 1];
+    }
+    if n >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    rg_nd[c] = n + 1;
     return 0;
 }
 
@@ -455,7 +484,7 @@ fn rg_sub_ok() -> u64 {
 
 // After rg_add, for a + the interval prover could not prove: proven when
 // the sum stays in the region (a parameter's becomes a requirement).
-fn rg_add_ok() -> u64 {
+@total fn rg_add_ok() -> u64 {
     if sf_quiet || sf_infer {
         return 0;
     }
@@ -503,7 +532,7 @@ fn rg_raw(a: u64, w: u64) -> u64 {
 }
 
 // Whether the argument at stack index a plus q cannot overflow.
-fn rg_ovf_ok(a: u64, q: u64) -> u64 {
+@total fn rg_ovf_ok(a: u64, q: u64) -> u64 {
     if a >= SF_ARGS {
         fail_at(1, 0);
     }
@@ -518,12 +547,18 @@ fn rg_ovf_ok(a: u64, q: u64) -> u64 {
         return q <= T0_U64_MAX - 2 * SF_ADDR_TOP;
     }
     if rg_ak[a] == RG_PARAM && rg_av[a] <= SF_ADDR_TOP && q <= SF_ADDR_TOP {
-        let x = sf_cur * RG_PMAX + rg_ar[a];
+        let c = sf_cur;
+        let r = rg_ar[a];
+        let av = rg_av[a];
+        if c >= SF_FN || r >= 524288 || av > SF_ADDR_TOP {
+            fail_at(1, 0);
+        }
+        let x = c * RG_PMAX + r;
         if a >= SF_ARGS || x >= 524288 {
             fail_at(1, 0);
         }
-        if rg_ovf[x] < rg_av[a] + q {
-            rg_ovf[x] = rg_av[a] + q;
+        if rg_ovf[x] < av + q {
+            rg_ovf[x] = av + q;
         }
         rg_defer();
         return 1;
@@ -590,14 +625,22 @@ var rg_txt: [u8; 160] = "region: \0 raw sites and \0 additions proven, \0 call s
     return 0;
 }
 
-fn rg_report() -> u64 {
+@total fn rg_report() -> u64 {
     let nf = 0;
     let i = 0;
     while i < n_fl fuel SF_FN {
+        if i >= SF_FN || nf >= SF_FN {
+            fail_at(1, 0);
+        }
+        let x0 = i * RG_PMAX;
+        if x0 >= 524288 {
+            fail_at(1, 0);
+        }
         let k = 0;
         let any = 0;
         while k < RG_PMAX fuel RG_PMAX {
-            if rg_req[i * RG_PMAX + k] != 0 || rg_ovf[i * RG_PMAX + k] != 0 {
+            let x = x0 + k;
+            if rg_req[x] != 0 || rg_ovf[x] != 0 {
                 any = 1;
             }
             k = k + 1;
@@ -605,7 +648,7 @@ fn rg_report() -> u64 {
         nf = nf + any;
         i = i + 1;
     }
-    if rg_nraw + rg_nadd + rg_ncall == 0 {
+    if rg_nraw == 0 && rg_nadd == 0 && rg_ncall == 0 {
         return 0;
     }
     rg_putw(0);
@@ -639,24 +682,37 @@ fn rg_report() -> u64 {
 // requirements, a span is declared, so it holds on call cycles too.
 
 // The k-th (from 0) parameter symbol of function i, or SF_NONE.
-fn rg_pnth(i: u64, k: u64) -> u64 {
+@total fn rg_pnth(i: u64, k: u64) -> u64 {
     if i >= MAX_FN {
         fail_at(1, 0);
     }
-    let t = fl_tok[i] + 1;
+    let t = fl_tok[i];
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    t = t + 1;
     let n = 0;
     let d = 0;
-    while tok_kind[t] != TK_EOF fuel MAX_TOK {
+    while t < MAX_TOK && tok_kind[t] != TK_EOF fuel MAX_TOK {
         if sf_isp(t, P_RP) && d == 0 {
             return SF_NONE;
         }
         if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
+            if d >= MAX_TOK {
+                fail_at(1, 0);
+            }
             d = d + 1;
         } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
+            if d == 0 {
+                fail_at(1, 0);
+            }
             d = d - 1;
         } else if d == 0 && tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_COLON) {
             if n == k {
                 return tok_val[t];
+            }
+            if n >= MAX_TOK {
+                fail_at(1, 0);
             }
             n = n + 1;
         }
@@ -666,7 +722,7 @@ fn rg_pnth(i: u64, k: u64) -> u64 {
 }
 
 // The index of function i's parameter s, or SF_NONE.
-fn rg_pof(i: u64, s: u64) -> u64 {
+@total fn rg_pof(i: u64, s: u64) -> u64 {
     let k = 0;
     while k < RG_PLIST fuel RG_PLIST {
         let p = rg_pnth(i, k);
@@ -684,7 +740,7 @@ fn rg_pof(i: u64, s: u64) -> u64 {
 // A span length token t: 1 with the constant in rg_sc, 2 with a
 // parameter's index in rg_sc, 0 malformed.
 var rg_sc: u64;
-fn rg_slen(i: u64, t: u64) -> u64 {
+@total fn rg_slen(i: u64, t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -712,7 +768,7 @@ fn rg_slen(i: u64, t: u64) -> u64 {
 }
 
 // After function i's (name s) parameters: its spans' forms.
-fn rg_spans(i: u64, s: u64, line: u64) -> u64 {
+@total fn rg_spans(i: u64, s: u64, line: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -810,20 +866,32 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
     if j >= MAX_FN {
         fail_at(1, 0);
     }
-    let t = rg_spn[fl_sym[j]];
+    let y = fl_sym[j];
+    if y >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let t = rg_spn[y];
     if t == 0 {
         return 0;
     }
     let e = sf_match(t - 1);
-    while t + 2 < e fuel MAX_TOK {
+    while t < MAX_TOK && t + 2 < e fuel MAX_TOK {
         let pk = rg_pof(j, tok_val[t]);
         let lk = rg_slen(j, t + 2);
+        let sc = rg_sc;
         let ok = 0;
         if pk != SF_NONE && pk < na {
+            // rg_span_ok fails past SF_ARGS too.
             if lk == 1 {
-                ok = rg_span_ok(base + pk, SF_NONE, rg_sc);
-            } else if lk == 2 && rg_sc < na {
-                ok = rg_span_ok(base + pk, base + rg_sc, 0);
+                if base >= SF_ARGS || pk >= SF_ARGS {
+                    fail_at(1, 0);
+                }
+                ok = rg_span_ok(base + pk, SF_NONE, sc);
+            } else if lk == 2 && sc < na {
+                if base >= SF_ARGS || pk >= SF_ARGS || sc >= SF_ARGS {
+                    fail_at(1, 0);
+                }
+                ok = rg_span_ok(base + pk, base + sc, 0);
             }
         }
         if sf_quiet == 0 && sf_infer == 0 {
@@ -832,9 +900,14 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 fail_at(1, 0);
             }
             rg_ncall = ic3 + 1;
-            rg_nspc = rg_nspc + 1;
+            let ns = rg_nspc;
+            let nk = rg_nspan;
+            if ns >= T0_U64_MAX || nk >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            rg_nspc = ns + 1;
             if ok {
-                rg_nspan = rg_nspan + 1;
+                rg_nspan = nk + 1;
             }
         }
         sf_site(ok, line);
@@ -845,7 +918,7 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
 
 // The atom "x + K op y" (or "y op x + K"), tokens s..s+5, holding (pos) or
 // not: the fact x + d <= y it gives.
-fn rg_atom5(s: u64, pos: u64) -> u64 {
+@total fn rg_atom5(s: u64, pos: u64) -> u64 {
     let x = SF_NONE;
     let y = SF_NONE;
     let kk = 0;
@@ -853,32 +926,32 @@ fn rg_atom5(s: u64, pos: u64) -> u64 {
     if s >= MAX_TOK - 1 {
         fail_at(1, 0);
     }
-    if tok_kind[s + 1] == TK_P && tok_val[s + 1] == P_PLUS && tok_kind[s + 3] == TK_P && sf_cmp_op(tok_val[s + 3]) {
+    if un_tk(s + 1) == TK_P && un_tv(s + 1) == P_PLUS && un_tk(s + 3) == TK_P && sf_cmp_op(un_tv(s + 3)) {
         // x + K op y
         x = s;
         kk = s + 2;
         if s >= MAX_TOK - 3 {
             fail_at(1, 0);
         }
-        op = tok_val[s + 3];
+        op = un_tv(s + 3);
         y = s + 4;
-    } else if tok_kind[s + 1] == TK_P && sf_cmp_op(tok_val[s + 1]) && tok_kind[s + 3] == TK_P && tok_val[s + 3] == P_PLUS {
+    } else if un_tk(s + 1) == TK_P && sf_cmp_op(un_tv(s + 1)) && un_tk(s + 3) == TK_P && un_tv(s + 3) == P_PLUS {
         // y op x + K, as x + K op' y
         y = s;
         if s >= MAX_TOK - 1 {
             fail_at(1, 0);
         }
-        op = sf_flip(tok_val[s + 1]);
+        op = sf_flip(un_tv(s + 1));
         x = s + 2;
         kk = s + 4;
-    } else if tok_kind[s + 1] == TK_P && tok_val[s + 1] == P_MINUS && tok_kind[s + 3] == TK_P && sf_cmp_op(tok_val[s + 3]) {
+    } else if un_tk(s + 1) == TK_P && un_tv(s + 1) == P_MINUS && un_tk(s + 3) == TK_P && sf_cmp_op(un_tv(s + 3)) {
         // y - x op K (the - is checked, so y >= x), as x + K op' y
         y = s;
         x = s + 2;
         if s >= MAX_TOK - 3 {
             fail_at(1, 0);
         }
-        op = sf_flip(tok_val[s + 3]);
+        op = sf_flip(un_tv(s + 3));
         kk = s + 4;
     } else {
         return 0;
@@ -886,14 +959,24 @@ fn rg_atom5(s: u64, pos: u64) -> u64 {
     if pos == 0 {
         op = sf_negate(op);
     }
-    if tok_kind[x] != TK_IDENT || tok_kind[y] != TK_IDENT || sf_loc[tok_val[x]] == 0 || sf_loc[tok_val[y]] == 0 {
+    if un_tk(x) != TK_IDENT || un_tk(y) != TK_IDENT {
+        return 0;
+    }
+    // Identifiers' values are symbols.
+    let vx = un_tv(x);
+    let vy = un_tv(y);
+    if vx >= SYM_CAP || vy >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_loc[vx] == 0 || sf_loc[vy] == 0 {
         return 0;
     }
     let k = 0;
-    if tok_kind[kk] == TK_NUM {
-        k = tok_val[kk];
-    } else if tok_kind[kk] == TK_IDENT && cn_def[tok_val[kk]] {
-        k = cn_val[tok_val[kk]];
+    let vk = un_tv(kk);
+    if un_tk(kk) == TK_NUM {
+        k = vk;
+    } else if un_tk(kk) == TK_IDENT && vk < SYM_CAP && cn_def[vk] {
+        k = cn_val[vk];
     } else {
         return 0;
     }
@@ -908,10 +991,10 @@ fn rg_atom5(s: u64, pos: u64) -> u64 {
     } else if op != P_LE && op != P_EQEQ {
         return 0;
     }
-    sf_rel_d(tok_val[x], tok_val[y], d);
-    let yhi = sf_vhi[tok_val[y]];
+    sf_rel_d(vx, vy, d);
+    let yhi = sf_vhi[vy];
     if yhi >= d {
-        sf_constrain(tok_val[x], P_LE, 0, yhi - d);
+        sf_constrain(vx, P_LE, 0, yhi - d);
     }
     return 0;
 }

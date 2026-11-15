@@ -354,6 +354,14 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
             store8(imp_hint + k * 21, 0);
             mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
             got = got + 1;
+        } else {
+            // not classified (yet): the sender cache's (mempool.tl sc_get)
+            let e = sc_get(mp_hh);
+            if e != 0 {
+                store8(imp_hint + k * 21, 0);
+                mem_copy(imp_hint + k * 21 + 1, e + 32, 20);
+                got = got + 1;
+            }
         }
         k = k + 1;
     }
