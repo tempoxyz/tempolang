@@ -703,6 +703,19 @@ exit 42), `reject_span_past.tl` (`i <= n` reads p + n), `reject_span_short.tl`
 (an 8-byte array passed as 16), `reject_span_guard.tl` (`n >= 8` for a
 word at p + 4) and `reject_span_moved.tl` (60) pin it.
 
+A region offset also carries a lower bound (RG_SPAN and RG_AVAIL, so a
+constant-length `@span(stk, K)` too): `p + b` sets it to lo(b) as the
+guards narrowed b, and `a - c` with hi(c) at most it keeps the form
+(offset bounds lowered by c; RG_AVAIL gains lo(c) bytes left), its `-` proven by the region if intervals
+alone cannot. So after `sp >= 2`, `let top = stk + 32 * sp` gives
+`top - 32` and `top - 64` in the span, the shape of EVM stack operands read
+below the stack top, with no per-operand `stk + 32 * (sp - k)`.
+`ok_span_down.tl` (a length parameter, a constant length, exit 0),
+`reject_span_down.tl` (`top - 96`, 65) and `reject_avail_down.tl` (`q - 16`
+with q only 8 bytes in, 65) pin it, with reject_span_sub_lo, reject_span_sub_twice,
+reject_span_sub_hi, reject_avail_sub_hi and reject_span_stale_lo (each kills a mutant of
+the bound arithmetic or a call result's stale lower bound).
+
 In src-tl/node, 29 byte helpers (copy, zero, compare, big-endian, hex and
 JSON string writers, the DKG address parsers) carry `@span`, and a
 `@pre(n <= F)` where their loop's fuel F bounds the length (a loop over n
@@ -795,6 +808,10 @@ ceil((hi(T) - lo) / k) iterations, lo being x's lower bound when the loop
 is entered, before the havoc of the body's assignments forgets it. Each
 loop records those bounds on a stack, so a loop nested in the body (walked
 first, to find the body's fixed point) does not overwrite the outer loop's.
+A continue in the body is allowed when the step is a top-level statement
+before the first continue, so every pass still runs it (a dispatch loop's
+fused-op chain continues after counting the op): ok_fuel_continue, and
+reject_fuel_continue (a continue ahead of the step, 65).
 
 The next pass did the same by hand, function by function, where the
 report lists a function one or two sites short: guards at a function's entry
