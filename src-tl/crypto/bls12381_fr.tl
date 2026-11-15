@@ -45,6 +45,7 @@ var th_idx: [u64; 256];
 // d = x - r if x = (r0..r3) >= r, else x (x < 2r); limbs 4, 5 cleared.
 // ct-public: d
 @slots(fe, d)
+@pre(d < NSLOT)
 fn ct_fr_fin(d: u64, r0: u64, r1: u64, r2: u64, r3: u64) -> u64 {
     let s0 = sbb(r0, FR_R0, 0);
     let s1 = sbb(r1, FR_R1, carry());
@@ -63,6 +64,7 @@ fn ct_fr_fin(d: u64, r0: u64, r1: u64, r2: u64, r3: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fr_add(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL;
     let bo = b * NL;
@@ -76,6 +78,7 @@ fn ct_fr_add(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fr_sub(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL;
     let bo = b * NL;
@@ -97,6 +100,7 @@ fn ct_fr_sub(d: u64, a: u64, b: u64) -> u64 {
 // Montgomery product d = a b / 2^256 mod r (a, b < r; d may alias a or b).
 // ct-public: d a b
 @slots(fe, d, a, b)
+@pre(d < NSLOT && a < NSLOT && b < NSLOT)
 fn ct_fr_mul(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * NL;
     let bo = b * NL;
@@ -312,6 +316,7 @@ fn ct_fr_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fr_to_mont(d: u64, a: u64) -> u64 {
     ct_fr_mul(d, a, H_K + HK_FR_R2);
     return 0;
@@ -319,6 +324,7 @@ fn ct_fr_to_mont(d: u64, a: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fr_from_mont(d: u64, a: u64) -> u64 {
     ct_fr_mul(d, a, S_RAW1);
     return 0;
@@ -327,6 +333,7 @@ fn ct_fr_from_mont(d: u64, a: u64) -> u64 {
 // d = a^(r-2) (all 256 exponent bits scanned). Uses FR_T, FR_T+1.
 // ct-public: d a
 @slots(fe, d, a)
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fr_inv(d: u64, a: u64) -> u64 {
     ct_fr_to_mont(FR_T, S_RAW1);
     let i = 0;
@@ -346,6 +353,7 @@ fn ct_fr_inv(d: u64, a: u64) -> u64 {
 }
 
 @slots(fe, d)
+@pre(d < NSLOT)
 fn fr_from_u64(d: u64, v: u64) -> u64 {
     fp_zero_raw(d);
     fe[d * NL] = v;
@@ -421,6 +429,7 @@ fn th_lagrange0(n: u64) -> u64 {
 
 // c bits of the raw slot k from bit pos (bits past 255 read as 0).
 @slots(fe, k)
+@pre(k < NSLOT && pos < 1024 && c <= 8)
 fn th_bits(k: u64, pos: u64, c: u64) -> u64 {
     let v = 0;
     let b = 0;
@@ -438,17 +447,23 @@ fn th_bits(k: u64, pos: u64, c: u64) -> u64 {
 // public raw scalars k_i < 2^255 at TH_PRE + i (Pippenger: c-bit windows,
 // 2^c - 1 buckets, running-sum bucket reduction).
 @slots(fe, d)
+@pre(d < BFP_NS3 && n <= TH_MAX)
 fn g1_msm_pub(d: u64, n: u64) -> u64 {
     // c minimizing ceil(255 / c) (n + 2^(c+1)) for n <= TH_MAX.
+    // w = ceil(255 / c) windows, set with c so the prover sees w <= 128.
     let c = 5;
+    let w = 51;
     if n < 96 {
         c = 4;
+        w = 64;
     }
     if n < 32 {
         c = 3;
+        w = 85;
     }
     if n < 12 {
         c = 2;
+        w = 128;
     }
     let nb = 1 << c;
     let acc = TH_MSMT;
@@ -456,7 +471,6 @@ fn g1_msm_pub(d: u64, n: u64) -> u64 {
     let sum = TH_MSMT + 6;
     let q = TH_MSMT + 9;
     ct_g1_set_inf(acc);
-    let w = (255 + c - 1) / c;
     while w > 0 fuel 128 {
         w = w - 1;
         let k = 0;
@@ -471,7 +485,8 @@ fn g1_msm_pub(d: u64, n: u64) -> u64 {
         }
         let i = 0;
         while i < n fuel 256 {
-            let v = th_bits(TH_PRE + i, w * c, c);
+            // v < 2^c <= 32: the mask keeps it and bounds the bucket slot.
+            let v = th_bits(TH_PRE + i, w * c, c) & 31;
             if v != 0 {
                 ct_g1_from_affine(q, TH_SIG + 2 * i);
                 ct_g1_add(TH_BKT + 3 * v, TH_BKT + 3 * v, q);
@@ -494,6 +509,7 @@ fn g1_msm_pub(d: u64, n: u64) -> u64 {
 
 // d = k p (projective) for a public raw scalar slot k (256 bits scanned).
 @slots(fe, d, p, k)
+@pre(d < BFP_NS3 && p < BFP_NS3 && k < NSLOT)
 fn g1_mul_pub(d: u64, p: u64, k: u64) -> u64 {
     let acc = TH_ACC + 6;
     let b = TH_ACC + 9;
@@ -512,6 +528,7 @@ fn g1_mul_pub(d: u64, p: u64, k: u64) -> u64 {
 }
 
 @slots(fe, d)
+@pre(d < BFP_NS3 && n <= TH_MAX)
 fn threshold_recover(d: u64, n: u64) -> u64 {
     if th_lagrange0(n) == 0 {
         return 0;
@@ -527,6 +544,7 @@ fn threshold_recover(d: u64, n: u64) -> u64 {
 }
 
 @slots(fe, d)
+@pre(d < NSLOT)
 fn threshold_recover_bytes(d: u64, n: u64) -> u64 {
     if n > TH_MAX {
         return 0;
@@ -541,7 +559,7 @@ fn threshold_recover_bytes(d: u64, n: u64) -> u64 {
         if g1_in_subgroup(w) == 0 {
             return 0;
         }
-        th_x[i] = th_idx[i] + 1;
+        th_x[i] = wadd(th_idx[i], 1);
         i = i + 1;
     }
     if threshold_recover(w, n) == 0 {
@@ -552,4 +570,3 @@ fn threshold_recover_bytes(d: u64, n: u64) -> u64 {
     return 1;
 }
 
-@legacy;

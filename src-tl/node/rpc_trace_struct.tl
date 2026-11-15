@@ -82,10 +82,10 @@ fn trl_parse(i: u64) -> u64 {
     }
     let o = rpc_pa[i];
     let oe = o + rpc_pl[i];
-    if rq_get(o, oe, rk_disableStack) == 1 && rq_true(rq_vo, rq_vn) == 1 { tr_st_stack = 0; }
-    if rq_get(o, oe, rk_enableMemory) == 1 && rq_true(rq_vo, rq_vn) == 1 { tr_st_mem = 1; }
-    if rq_get(o, oe, rk_enableReturnData) == 1 && rq_true(rq_vo, rq_vn) == 1 { tr_st_rd = 1; }
-    if rq_get(o, oe, rk_dstorage) == 1 && rq_true(rq_vo, rq_vn) == 1 { trl_nost = 1; }
+    if rq_get(o, oe - o, rk_disableStack) == 1 && rq_true(rq_vo, rq_vn) == 1 { tr_st_stack = 0; }
+    if rq_get(o, oe - o, rk_enableMemory) == 1 && rq_true(rq_vo, rq_vn) == 1 { tr_st_mem = 1; }
+    if rq_get(o, oe - o, rk_enableReturnData) == 1 && rq_true(rq_vo, rq_vn) == 1 { tr_st_rd = 1; }
+    if rq_get(o, oe - o, rk_dstorage) == 1 && rq_true(rq_vo, rq_vn) == 1 { trl_nost = 1; }
     return 0;
 }
 
