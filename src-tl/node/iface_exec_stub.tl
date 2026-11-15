@@ -63,6 +63,14 @@ fn exec_par_fast(on: u64) -> u64 {
     return 0;
 }
 
+fn exec_par_fidx(x: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
+    return 0;
+}
+
 fn exec_par_wkeys(rec: u64, out: u64, cap: u64) -> u64 {
     return cap + 1;
 }
