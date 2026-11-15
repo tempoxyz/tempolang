@@ -1,7 +1,9 @@
 // Cross-block optimistic execution for a replay of a block file (the
 // follower's Y lines): TL_PARX=<n> workers (1 to 64) run the transactions of
-// the next TL_PARX_WIN blocks (default 1024) ahead of the in-order importer,
-// Block-STM style, partitioned by sender.
+// the next window ahead of the in-order importer, Block-STM style,
+// partitioned by sender. A window takes blocks (at most TL_PARX_WIN, default
+// 1024) while their transactions fit pax_txmax (the driver counts them), so
+// every transaction of the Y line goes through a window.
 //
 // The importer (the committer) forks the n workers once, at its first
 // window, over its state after that window's parent block; they live until
@@ -38,7 +40,10 @@
 // The committer imports each block as before; a non-system transaction
 // whose header holds a record of this window goes through import.tl
 // imp_px_exec: the record is replayed when every read still answers the
-// same from the committer's state, else the transaction runs there. Roots,
+// same from the committer's state, else the transaction runs there. One
+// whose record is not in yet runs there at once (its sender recovered
+// there when no worker has yet): the committer publishes the transaction it
+// is at (PAX_POS) and the workers skip what it passed. Roots,
 // receipts, gas and the order of writes are the sequential ones whatever
 // the workers did.
 //
@@ -65,7 +70,7 @@
 // records. Two staging buffers (blocks, then their slots) and two logs are
 // mappings of their own.
 const PAX_MAXW = 64;
-const PAX_CAP = 262144;
+const PAX_CAP = 1048576;
 const PAX_HDR0 = 4096;
 const PAX_ACK = 512;         // per worker: the last window whose log it replayed
 const PAX_GEN = 1024;        // the window the committer runs
@@ -73,14 +78,17 @@ const PAX_CNT = 1032;        // blocks of window g, at PAX_CNT + 8 * (g % 2)
 const PAX_LOGN = 1048;       // committed log bytes of window g, at PAX_LOGN + 8 * (g % 2)
 const PAX_FIN = 1064;        // the last window whose log is final
 const PAX_QUIT = 1072;       // 1: workers exit
-const PAX_POS = 1080;        // the committer's window << 32 | window transactions before its block
+const PAX_POS = 1080;        // the committer's window << 32 | the window transaction it is at (import.tl imp_px_exec)
 const PAX_POSB = 1088;       // the committer's window << 32 | its block in the window
+const PAX_TXN = 1096;        // transactions of window g, at PAX_TXN + 8 * (g % 2)
+const PAX_RMAX = 1536;       // per worker: the most record bytes it used in a window
+const PAX_WT = 2048;         // per worker (TL_PAR_TIME): microseconds in phase 1, the window, the log, idle (4 words)
 const PAX_STAGE = 134217728; // block bytes a window stages (drivers/node_follow.tl YF_CAP)
 const PAX_SSZ = 135266304;   // a staging buffer: PAX_STAGE bytes, then 65536 slots of 16
 const PAX_LOGCAP = 1073741824;
 const PAX_WREG = 1073741824;   // record bytes per worker and window (touched as used)
 const PAX_NONE = 18446744073709551615;
-const PAX_TABW = 2359808;    // words of the control page and the headers: (PAX_HDR0 + PX_HDR * PAX_CAP) / 8
+const PAX_TABW = 9437696;    // words of the control page and the headers: (PAX_HDR0 + PX_HDR * PAX_CAP) / 8
 const PAX_HW = 9;            // words per header (PX_HDR / 8)
 const PAX_BAD = 96;          // exit code of the halting checks below
 @range(64) var pax_w: u64;   // workers (0: off)
@@ -105,6 +113,14 @@ var pax_lb: u64;             // the open block's first byte (PAX_NONE: none)
 var pax_lbad: u64;           // 1: the log missed something (fork afresh)
 var pax_open: u64;           // worker: a window block is open over its state
 var pax_lbl: [u8; 128] = " parx_windows= parx_fork_us= parx_rep= parx_run= parx_wait_us= parx_commit_us= parx_local_us= parx_forks= parx_workers=";
+var pax_lbl2: [u8; 128] = " parx_txs= parx_late= parx_self= parx_inv= parx_rec_max= parx_log_max= parx_win_txs= parx_wr_us= parx_wx_us=";
+var pax_k7: [u8; 16] = "TL_PARX_TXS=";
+var pax_k8: [u8; 16] = "TL_PARX_REC=";
+var pax_rec: u64;            // TL_PARX_REC (default 1): workers record transactions (0: senders only)
+var pax_txw: u64;            // transactions a window takes (TL_PARX_TXS, else pax_auto)
+var pax_txs: u64;            // committer: window transactions so far
+var pax_lnmax: u64;          // committer: the longest window log
+var pax_txn: u64;            // window transactions the driver counted (pax_start)
 var pax_env: [u8; 24] = "/proc/self/environ";
 var pax_k1: [u8; 16] = "TL_PARX=";
 var pax_k2: [u8; 16] = "TL_PARX_WIN=";
@@ -140,11 +156,11 @@ fn pax_bad() -> u64 {
 }
 
 // Word o / 8 (o a multiple of 8) of the control page and headers.
-@pre(o < 18878464) fn pax_tld(o: u64) -> u64 {
+@pre(o < 75501568) fn pax_tld(o: u64) -> u64 {
     return span_ld64(pax_tab, PAX_TABW, o / 8);
 }
 
-@pre(o < 18878464) fn pax_tst(o: u64, v: u64) -> u64 {
+@pre(o < 75501568) fn pax_tst(o: u64, v: u64) -> u64 {
     return span_st64(pax_tab, PAX_TABW, o / 8, v);
 }
 
@@ -488,6 +504,8 @@ fn pax_init() -> u64 {
     let pin = pax_getenv(b, n, bufaddr(pax_k4), 12, 1);
     let smt = pax_getenv(b, n, bufaddr(pax_k5), 12, 0);
     pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1);
+    pax_txw = pax_getenv(b, n, bufaddr(pax_k7), 12, 0);
+    pax_rec = pax_getenv(b, n, bufaddr(pax_k8), 12, 1);
     if win == 0 {
         win = 1;
     }
@@ -571,6 +589,41 @@ fn pax_slots() -> u64 {
     return pax_off;
 }
 
+// The most transactions the next window takes, given its first block's
+// (b0): TL_PARX_TXS when set, else pax_auto. A window always takes its
+// first block whole, so with at most PAX_CAP - IMP_MAX_TX here every
+// window transaction gets a header and none runs outside a window.
+fn pax_txmax(b0: u64) -> u64 {
+    let t = pax_txw;
+    if t == 0 {
+        t = pax_auto(b0);
+    }
+    if t > PAX_CAP - IMP_MAX_TX {
+        t = PAX_CAP - IMP_MAX_TX;
+    }
+    if t == 0 {
+        t = 1;
+    }
+    return t;
+}
+
+// The window's size in transactions when TL_PARX_TXS is unset:
+// PAX_WTX per worker and at least two blocks like its first. Small windows
+// keep the workers' state close to the committer's (a worker sees the
+// committer's writes only at a window's end, so a record's reads go stale
+// as the window goes on), while each worker still gets a few slices of
+// senders and records per window. On the synthetic heavy chain (16,000
+// txs a block) at 4 cores (2 workers): 32,768 against 65,536 and 131,072,
+// 2,585 against 2,299 and 2,257 Mgas/s over 50 blocks.
+const PAX_WTX = 16384;
+fn pax_auto(b0: u64) -> u64 {
+    let t = PAX_WTX * pax_w;
+    if b0 <= IMP_MAX_TX && t < 2 * b0 {
+        t = 2 * b0;
+    }
+    return t;
+}
+
 // 1 when a worker exited (reaped).
 fn pax_anydead() -> u64 {
     let w = 0;
@@ -608,10 +661,11 @@ fn pax_await(g: u64) -> u64 {
 // Starts a window of cnt blocks from base (pax_off's slots): stages them
 // for the workers (forking them first when none run); the committer then
 // imports them in order with pax_before / pax_after around each.
-fn pax_start(base: u64, cnt: u64) -> u64 {
+fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     pax_i = 0;
     pax_g = 0;
     pax_cnt = 0;
+    pax_txn = txs;
     if cnt == 0 || pax_w == 0 {
         return 0;
     }
@@ -640,6 +694,7 @@ fn pax_start(base: u64, cnt: u64) -> u64 {
     sx_bytes_copy(sb, base, len);
     sx_bytes_copy(sb + PAX_STAGE, pax_off, 16 * cnt);
     pax_tst(PAX_CNT + 8 * p, cnt);
+    pax_tst(PAX_TXN + 8 * p, txs);
     pax_tst(PAX_LOGN + 8 * p, 0);
     pax_gen = ng;
     // the committer's written-key notes stay off (they would miss the
@@ -763,6 +818,9 @@ fn pax_after() -> u64 {
             }
             pax_g = g + n;
             pax_i = i + 1;
+            if pax_txs < 18446744069414584320 {
+                pax_txs = pax_txs + n;
+            }
         }
     }
     if pax_i >= pax_cnt {
@@ -806,6 +864,9 @@ fn pax_lg_begin(r: u64) -> u64 {
 
 fn pax_lg_commit() -> u64 {
     pax_lb = PAX_NONE;
+    if pax_ln > pax_lnmax {
+        pax_lnmax = pax_ln;
+    }
     pax_tst(PAX_LOGN + 8 * pax_lp, pax_ln);
     return 0;
 }
@@ -908,12 +969,15 @@ fn pax_lg_destroy(a20: u64) -> u64 {
         n_out = 0;
         let cur = pax_tld(PAX_GEN);
         let i = 0;
+        let t0 = pax_us();
         while cur < g fuel 18446744073709551615 {
             pax_quit();
             pax_nap(i);
             i = pax_napn(i);
             cur = pax_tld(PAX_GEN);
         }
+        pax_wt(w, 3, t0);
+        t0 = pax_us();
         if cur == g {
             let p = g % 2;
             pax_gen = g;
@@ -921,17 +985,37 @@ fn pax_lg_destroy(a20: u64) -> u64 {
             pax_off = pax_base + PAX_STAGE;
             pax_open = 0;
             pax_child(w, pax_tld(PAX_CNT + 8 * p));
+            if pax_pos > pax_tld(PAX_RMAX + 8 * w) {
+                pax_tst(PAX_RMAX + 8 * w, pax_pos);
+            }
             if pax_open == 1 {
                 pax_abort();
                 pax_open = 0;
             }
         }
+        pax_wt(w, 1, t0);
+        t0 = pax_us();
         pax_follow(g);
+        pax_wt(w, 2, t0);
         pax_tst(PAX_ACK + 8 * w, g);
         if g == 18446744073709551615 {
             return pax_bad();
         }
         g = g + 1;
+    }
+    return 0;
+}
+
+// Worker w's timer i: the microseconds since t0 added (TL_PAR_TIME only).
+@pre(w < PAX_MAXW && i < 4) fn pax_wt(w: u64, i: u64, t0: u64) -> u64 {
+    if t0 == 0 {
+        return 0;
+    }
+    let o = PAX_WT + 32 * w + 8 * i;
+    let v = pax_tld(o);
+    let d = pax_since(t0);
+    if v < 9223372036854775808 && d < 9223372036854775808 {
+        pax_tst(o, v + d);
     }
     return 0;
 }
@@ -1016,14 +1100,17 @@ fn pax_apply(lb: u64, off: u64, n: u64) -> u64 {
     return off;
 }
 
-// Worker w over cnt window blocks in slices of PAX_SUB blocks. Phase 1 of
-// a slice (every worker its share of the senders) runs ahead: past the
-// slice phase 2 is in, and two slices past the committer's block, so the
-// committer never waits for a sender while workers run records. Phase 2 of
-// a block waits until every worker did phase 1 of its slice (the owners are
-// known) and skips a block the committer is past. Stops early once the
-// committer moved past the window.
+// Worker w over cnt window blocks in slices of about PAX_SUBTX
+// transactions (1 to PAX_SUB blocks, from the window's transactions the
+// committer counted, the same in every worker). Phase 1 of a slice (every
+// worker its share of the senders) runs ahead: past the slice phase 2 is
+// in, and two slices past the committer's block, so the committer seldom
+// recovers a sender itself while workers run records. Phase 2 of a block
+// waits until every worker did phase 1 of its slice (the owners are known)
+// and skips a block the committer is past. Stops early once the committer
+// moved past the window.
 const PAX_SUB = 32;
+const PAX_SUBTX = 4096;
 @range(1073741824) var pax_pos: u64;  // worker: bytes of its region used
 var pax_bad_blk: u64;       // worker: a block did not decode or open
 var pax_bn: u64;            // worker: per window block, its transactions (phase 1)
@@ -1034,7 +1121,18 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
     if cnt > 65536 {
         return pax_bad();        // a window holds at most 65536 blocks
     }
-    let ns = (cnt + PAX_SUB - 1) / PAX_SUB;
+    let sub = PAX_SUB;
+    let tn = pax_tld(PAX_TXN + 8 * (pax_gen % 2));
+    if tn > 0 && tn <= PAX_CAP {
+        sub = PAX_SUBTX * cnt / tn;
+        if sub == 0 {
+            sub = 1;
+        }
+        if sub > PAX_SUB {
+            sub = PAX_SUB;
+        }
+    }
+    let ns = (cnt + sub - 1) / sub;
     let f = 0;                   // slices this worker did phase 1 of
     let fg = 0;                  // window transactions before slice f
     let pb = 0;                  // the next block of phase 2
@@ -1045,19 +1143,21 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
         if (cp >> 32) == pax_gen {
             cb = cp & 4294967295;
         }
-        if f < ns && (f * PAX_SUB <= pb || f * PAX_SUB < cb + 2 * PAX_SUB) {
-            let e = f * PAX_SUB + PAX_SUB;
+        if f < ns && (f * sub <= pb || f * sub < cb + 2 * sub) {
+            let e = f * sub + sub;
             if e > cnt {
                 e = cnt;
             }
-            fg = pax_p1(w, f * PAX_SUB, e, fg);
+            let t1 = pax_us();
+            fg = pax_p1(w, f * sub, e, fg);
+            pax_wt(w, 0, t1);
             f = f + 1;
             pax_tst(8 * w, (pax_gen << 24) | f);
         } else {
-            if pax_bar(pb / PAX_SUB + 1) == 0 {
+            if pax_bar(pb / sub + 1) == 0 {
                 return 0;
             }
-            if pb >= cb {
+            if pb >= cb && pax_rec != 0 {
                 pax_p2(w, pb, pb + 1, pg);
             }
             let bn = span_ld64(pax_bn, 65536, pb);
@@ -1149,6 +1249,7 @@ fn pax_sq_resolve() -> u64 {
     }
     let nb = pax_sigbatch();
     pax_sqn = 0;
+    let past = 0;
     while i < e fuel 65536 {
         let n = pax_decode(i);
         if n == 18446744073709551615 {
@@ -1164,7 +1265,17 @@ fn pax_sq_resolve() -> u64 {
         let k = 0;
         while k < n fuel IMP_MAX_TX {
             let gk = g + k;
-            if gk < PAX_CAP && gk % nw == w {
+            if gk < PAX_CAP && gk % nw == w && gk >= past {
+                // the committer's transaction, read again only once it
+                // could have moved past this one
+                let cp = pax_tld(PAX_POS);
+                if (cp >> 32) == pax_gen {
+                    past = cp & 4294967295;
+                }
+            }
+            if gk < PAX_CAP && gk % nw == w && gk < past {
+                pax_hst(gk, 3, 0);           // the committer recovered it: no owner
+            } else if gk < PAX_CAP && gk % nw == w {
                 pax_hst(gk, 7, 0);
                 let t = pax_fld(txs, k);
                 let qd = 0;
@@ -1259,6 +1370,12 @@ fn pax_sq_resolve() -> u64 {
     while k < n fuel IMP_MAX_TX {
         let gk = g + k;
         if gk < PAX_CAP && gk >= past && pax_hld(gk, 3) == w + 1 {
+            let cp = pax_tld(PAX_POS);
+            if (cp >> 32) == pax_gen && (cp & 4294967295) > past {
+                past = cp & 4294967295;  // the committer moved on meanwhile
+            }
+        }
+        if gk < PAX_CAP && gk >= past && pax_hld(gk, 3) == w + 1 {
             let c0 = pax_us();
             sx_bytes_copy(pax_snd, pax_tab + PAX_HDR0 + PX_HDR * gk + 32, 20);
             let z = 0;
@@ -1338,6 +1455,60 @@ fn pax_summary() -> u64 {
     put_num(pax_forks);
     pax_put(105, 14);
     put_num(pax_w);
+    pax_put2(0, 10);
+    put_num(pax_txs);
+    pax_put2(10, 11);
+    put_num(imp_px_late);
+    pax_put2(21, 11);
+    put_num(imp_px_self);
+    pax_put2(32, 10);
+    put_num(imp_px_inv);
+    let rm = 0;
+    let w = 0;
+    while w < pax_w fuel PAX_MAXW {
+        let x = pax_tld(PAX_RMAX + 8 * w);
+        if x > rm {
+            rm = x;
+        }
+        w = w + 1;
+    }
+    pax_put2(42, 14);
+    put_num(rm);
+    pax_put2(56, 14);
+    put_num(pax_lnmax);
+    pax_put2(70, 14);
+    put_num(pax_txmax(0));
+    let ti = 0;
+    while ti < 4 fuel 4 {
+        put(32); put(119); put(116); put(48 + ti); put(61);    // " wt<i>="
+        let s = 0;
+        let v = 0;
+        while v < pax_w fuel PAX_MAXW {
+            let x = pax_tld(PAX_WT + 32 * v + 8 * ti);
+            if s < 9223372036854775808 && x < 9223372036854775808 {
+                s = s + x;
+            }
+            v = v + 1;
+        }
+        put_num(s);
+        ti = ti + 1;
+    }
+    pax_put2(84, 12);
+    put_num(imp_px_wr);
+    pax_put2(96, 12);
+    put_num(imp_px_wx);
+    return 0;
+}
+
+@pre(i <= 128 && n <= 128) fn pax_put2(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 128 {
+        let x = i + j;
+        if x < 128 {
+            put(pax_lbl2[x]);
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
