@@ -564,8 +564,8 @@ and the functions one or two sites short; with `--apply` it marks `@total`
 every function with no unproven site, then drops the mark from every
 function whose check fails (usually a call to an unchecked one, 66) until
 every listed build checks clean. It is the one marker for inferred
-functions too. Applied to the compiler it marked 65 functions (checked
-4,079 to 4,698 lines).
+functions too. Applied to the compiler it marked 65 functions (checked 5,278 to
+5,894 lines on main with the latest passes).
 
 That is the honest baseline: outside `lib/mem.tl`, `lib/cap.tl`'s and
 u256.tl's `@total` functions, the node, compiler and runtime only check
