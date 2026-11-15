@@ -1151,12 +1151,17 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_blk_open` | import.tl's imp_block_env and imp_u, the state's state_begin_block, then exec_block_begin on the env |
 | `src-tl/exec/par_ahead.tl` | `pax_dec` | node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole |
 | `src-tl/exec/par_ahead.tl` | `pax_owner` | import.tl's imp_px_owner: the owner word of parse slot t from sender word s |
+| `src-tl/exec/par_ahead.tl` | `pax_keys` | import.tl's imp_px_keys: parse slot t's predicted keys into side-table entry gk |
+| `src-tl/exec/par_ahead.tl` | `pax_sslice` | import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries |
+| `src-tl/exec/par_ahead.tl` | `pax_sched_put` | import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters |
 | `src-tl/exec/par_ahead.tl` | `pax_is_system` | import.tl's imp_is_system on parse slot t |
 | `src-tl/exec/par_ahead.tl` | `pax_recover` | sighash.tl's recover_sender of parse slot t into the 20 bytes at out20 |
 | `src-tl/exec/par_ahead.tl` | `pax_recover_q` | sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position |
 | `src-tl/exec/par_ahead.tl` | `pax_sq_flush` | crypto/hooks.tl's srq_flush: the queued recoveries, at once |
 | `src-tl/exec/par_ahead.tl` | `pax_sq_rc` | crypto/hooks.tl's srq_rc: queued recovery p's code (2 past the queue) |
 | `src-tl/exec/par_ahead.tl` | `pax_sigbatch` | import.tl's imp_sigbatch: TL_SIGBATCH, read once |
+| `src-tl/exec/par_ahead.tl` | `pax_hint_hits` | the node state's state_hint_hits |
+| `src-tl/exec/par_ahead.tl` | `pax_hint_offers` | handler.tl's exec_par_stat |
 | `src-tl/exec/par_ahead.tl` | `pax_par_begin` | handler.tl's exec_par_begin |
 | `src-tl/exec/par_ahead.tl` | `pax_par_sync` | handler.tl's exec_par_sync |
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
@@ -4284,6 +4289,41 @@ workers and windows of 16 and 1024 blocks, waiting for records and not
 (blk lines identical, all_ok=1201, parx_forks=1; one worker waited for
 replays all 728 transactions, more workers conflict on that run's shared
 accounts), and TL_PAR_CANARY=1 with two workers breaks it.
+Conflict groups (TL_PX_SCHED, default 1; node/import.tl imp_px_keys and
+imp_px_sched). Owners by sender leave the workers blind to what their
+transactions share: on the synthetic h200 chain 13% of records came back
+refused (TL_PARX_WAIT=1, 4 cores), 42% of them on the expiring-nonce ring
+every sender shares and most of the rest on TIP-20 balances and the total
+supply. With TL_PX_SCHED phase 1 notes each transaction's predicted keys in
+a shared side table (the sender's nonce unless a 2D one, the sender's
+balance, the expiring-nonce ring, the recipient of a transfer or mint, a
+transferFrom's owner, the token's total supply for mints and burns, the
+contract a non-TIP-20 call goes to), each key exact (read as a value: a
+nonce, a mint's recipient, a burn's sender and supply, a sender's balance
+before T8) or additive (written only in delta windows: a transfer's
+recipient, a sender's fee and debit from T8, a mint's supply). Worker 0
+groups each slice once every worker did its phase 1 (union-find: every
+transaction touching a key up to that key's last exact use in the slice;
+credits after it stay apart) and writes the owners before any worker runs
+the slice's phase 2 (PAX_SCHED; phase 1 runs a slice ahead). A group goes
+whole to one worker in order: to the worker an exact key of it went to
+earlier in the window (a worker sees only its own writes until the window
+ends), else to the least loaded; groups and pinned placements stop at
+TL_PX_SCHED_CAP percent (default 400) of a worker's share of the slice,
+past which a key's transactions conflict as before. On h200 (5 blocks,
+4 cores, waiting for records) refused records drop from 13.0% to 2.5% (2
+workers) and from 13.8% to 4.9% with 8 unplaced workers on 4 CPUs, whose
+windows span 8 blocks; the largest group holds 46% of a block (the
+expiring-nonce ring joined with the mints and burns of the supply). The
+summary gains parx_sched (transactions grouped), parx_sgrp (groups of two
+or more), parx_smax (the largest), parx_spin (groups placed by a pin) and
+parx_sref (joins refused at the cap). TL_PX_SCHED=0 keeps owners by
+sender; TL_PX_SCHED=2 groups, then spreads every group round robin (the
+worst placement, for tests). tests/node/par/sched.sh checks the mixed
+devnet run with each mode against the sequential import, an adversarial
+synth.sh chain (every transaction on an expiring nonce: each block one
+group, fewer records refused than with 0 or 2), and that TL_PAR_CANARY=1
+still breaks both with the scheduler on.
 On Moderato blocks 350001-353000 (242,253 transactions, 17.18 Ggas, before
 T8: faucet mints of the four test tokens and cross-token fee swaps) the
 conflicts were the fee AMM pool and those tokens' total_supply: with three

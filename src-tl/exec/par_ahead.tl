@@ -117,6 +117,19 @@ var pax_lbl3: [u8; 32] = " parx_hint= parx_hoff=";
 var pax_lbl2: [u8; 128] = " parx_txs= parx_late= parx_self= parx_inv= parx_rec_max= parx_log_max= parx_win_txs= parx_wr_us= parx_wx_us=";
 var pax_k7: [u8; 16] = "TL_PARX_TXS=";
 var pax_k8: [u8; 16] = "TL_PARX_REC=";
+var pax_k9: [u8; 16] = "TL_PX_SCHED=";
+var pax_k10: [u8; 24] = "TL_PX_SCHED_CAP=";
+const PAX_SCHED = 1112;      // TL_PX_SCHED: the window << 24 | its slices worker 0 grouped (pax_sched_try)
+const PAX_SKEW = 4;          // side-table words per window transaction (import.tl PXS_EW)
+var pax_sched: u64;          // TL_PX_SCHED (default 1): conflict groups decide the owners (2: tests, groups spread round robin)
+var pax_scap: u64;           // TL_PX_SCHED_CAP (default 400): a group's cap, percent of a worker's share of a slice
+@range(140737488355328) var pax_skm: u64;  // the side table of predicted keys (shared)
+var pax_wid: u64;            // worker: its index
+var pax_cf: u64;            // worker: slices it did phase 1 of
+var pax_csub: u64;            // worker: blocks per slice
+var pax_ccnt: u64;            // worker: blocks in the window
+var pax_sn: u64;            // worker 0: slices grouped
+var pax_sg: u64;             // worker 0: window transactions before slice pax_sn
 var pax_rec: u64;            // TL_PARX_REC (default 1): workers record transactions (0: senders only)
 var pax_txw: u64;            // transactions a window takes (TL_PARX_TXS, else pax_auto)
 var pax_txs: u64;            // committer: window transactions so far
@@ -522,6 +535,8 @@ fn pax_init() -> u64 {
     pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1);
     pax_txw = pax_getenv(b, n, bufaddr(pax_k7), 12, 0);
     pax_rec = pax_getenv(b, n, bufaddr(pax_k8), 12, 1);
+    pax_sched = pax_getenv(b, n, bufaddr(pax_k9), 12, 1);
+    pax_scap = pax_getenv(b, n, bufaddr(pax_k10), 16, 400);
     if win == 0 {
         win = 1;
     }
@@ -553,6 +568,16 @@ fn pax_init() -> u64 {
     pax_tab = m;
     pax_stg = s;
     pax_lgm = l;
+    if pax_sched != 0 && w >= 2 {
+        let k = pax_shm(8 * PAX_SKEW * PAX_CAP);
+        if k == 0 || k >= 140737488355328 {
+            pax_sched = 0;
+        } else {
+            pax_skm = k;
+        }
+    } else {
+        pax_sched = 0;
+    }
     pax_w = w;
     return 0;
 }
@@ -1149,6 +1174,16 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
         }
     }
     let ns = (cnt + sub - 1) / sub;
+    pax_wid = w;
+    pax_cf = 0;
+    pax_csub = sub;
+    pax_ccnt = cnt;
+    pax_sn = 0;
+    pax_sg = 0;
+    let la = 0;                  // TL_PX_SCHED: phase 1 a slice ahead of phase 2
+    if pax_sched != 0 {
+        la = sub;
+    }
     let f = 0;                   // slices this worker did phase 1 of
     let fg = 0;                  // window transactions before slice f
     let pb = 0;                  // the next block of phase 2
@@ -1159,7 +1194,10 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
         if (cp >> 32) == pax_gen {
             cb = cp & 4294967295;
         }
-        if f < ns && (f * sub <= pb || f * sub < cb + 2 * sub) {
+        if w == 0 {
+            pax_sched_try();
+        }
+        if f < ns && (f * sub <= pb + la || f * sub < cb + 2 * sub) {
             let e = f * sub + sub;
             if e > cnt {
                 e = cnt;
@@ -1168,9 +1206,13 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
             fg = pax_p1(w, f * sub, e, fg);
             pax_wt(w, 0, t1);
             f = f + 1;
+            pax_cf = f;
             pax_tst(8 * w, (pax_gen << 24) | f);
         } else {
             if pax_bar(pb / sub + 1) == 0 {
+                return 0;
+            }
+            if pax_sbar(pb / sub + 1) == 0 {
                 return 0;
             }
             if pb >= cb && pax_rec != 0 {
@@ -1188,6 +1230,80 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
         }
     }
     return 0;
+}
+
+// TL_PX_SCHED, worker 0: groups (import.tl imp_px_sched) every slice that
+// every worker did phase 1 of, and publishes them at PAX_SCHED. The owners
+// phase 1 wrote (pax_owner) are overwritten before any worker runs phase 2
+// of the slice (pax_sbar).
+fn pax_sched_try() -> u64 {
+    if pax_sched == 0 || pax_w < 2 || pax_wid != 0 {
+        return 0;
+    }
+    let sub = pax_csub;
+    let cnt = pax_ccnt;
+    if sub > 65536 || cnt > 65536 {
+        return pax_bad();        // pax_child keeps a window inside 65536 blocks
+    }
+    while pax_sn < pax_cf fuel 65536 {
+        let sn = pax_sn;
+        if sn >= 65536 {
+            return pax_bad();    // a slice holds at least one block
+        }
+        let v = 0;
+        while v < pax_w fuel PAX_MAXW {
+            if pax_tld(8 * v) < ((pax_gen << 24) | (sn + 1)) {
+                return 0;
+            }
+            v = v + 1;
+        }
+        let b = sn * sub;
+        let e = b + sub;
+        if e > cnt {
+            e = cnt;
+        }
+        let n = 0;
+        while b < e && b < 65536 fuel 65536 {
+            let x = span_ld64(pax_bn, 65536, b);
+            if x > IMP_MAX_TX || n > PAX_CAP {
+                return pax_bad();    // pax_p1 stored each block's transaction count
+            }
+            n = n + x;
+            b = b + 1;
+        }
+        let g = pax_sg;
+        if n > PAX_CAP || g > PAX_CAP {
+            return pax_bad();        // a window's transactions have headers
+        }
+        pax_sslice(g, n);
+        pax_sg = g + n;
+        pax_sn = sn + 1;
+        pax_tst(PAX_SCHED, (pax_gen << 24) | (sn + 1));
+    }
+    return 0;
+}
+
+// TL_PX_SCHED: until worker 0 grouped slices below s (worker 0 groups them
+// itself); 0 when the committer moved past the window.
+fn pax_sbar(s: u64) -> u64 {
+    if pax_sched == 0 || pax_w < 2 {
+        return 1;
+    }
+    let i = 0;
+    while pax_tld(PAX_SCHED) < ((pax_gen << 24) | s) fuel 18446744073709551615 {
+        if pax_past(pax_gen) == 1 {
+            return 0;
+        }
+        if pax_wid == 0 {
+            pax_sched_try();
+        }
+        if pax_tld(PAX_SCHED) < ((pax_gen << 24) | s) {
+            pax_quit();
+            pax_nap(i);
+            i = pax_napn(i);
+        }
+    }
+    return 1;
 }
 
 // Until every worker did phase 1 of slices below s; 0 when the committer
@@ -1295,6 +1411,9 @@ fn pax_sq_resolve() -> u64 {
                 pax_hst(gk, 7, 0);
                 let t = pax_fld(txs, k);
                 let qd = 0;
+                if pax_sched != 0 && pax_is_system(t) == 0 {
+                    pax_keys(t, gk);
+                }
                 if pax_is_system(t) == 1 {
                     pax_hst(gk, 3, 0);
                     pax_hst(gk, 0, gen | 2);
@@ -1385,6 +1504,9 @@ fn pax_sq_resolve() -> u64 {
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let gk = g + k;
+        if w == 0 && (k & 255) == 255 {
+            pax_sched_try();
+        }
         if gk < PAX_CAP && gk >= past && pax_hld(gk, 3) == w + 1 {
             let cp = pax_tld(PAX_POS);
             if (cp >> 32) == pax_gen && (cp & 4294967295) > past {
@@ -1517,6 +1639,7 @@ fn pax_summary() -> u64 {
     put_num(pax_hint_hits());
     pax_put3(11, 11);
     put_num(pax_hint_offers());
+    pax_sched_put();
     return 0;
 }
 
@@ -1667,6 +1790,18 @@ fn pax_summary() -> u64 {
 // sender) stay by sender.
 @trusted("import.tl's imp_px_owner: the owner word of parse slot t from sender word s") fn pax_owner(t: u64, s: u64) -> u64 {
     return imp_px_owner(t, s);
+}
+
+@trusted("import.tl's imp_px_keys: parse slot t's predicted keys into side-table entry gk") @pre(gk < PAX_CAP) fn pax_keys(t: u64, gk: u64) -> u64 {
+    return imp_px_keys(t, pax_skm + 8 * PAX_SKEW * gk);
+}
+
+@trusted("import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries") fn pax_sslice(g: u64, n: u64) -> u64 {
+    return imp_px_sched(pax_tab + PAX_HDR0, pax_skm, g, n, pax_w, pax_scap, pax_gen, pax_tab, pax_sched);
+}
+
+@trusted("import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters") fn pax_sched_put() -> u64 {
+    return imp_px_sched_put(pax_tab);
 }
 
 @trusted("import.tl's imp_is_system on parse slot t") fn pax_is_system(t: u64) -> u64 {
