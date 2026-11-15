@@ -644,7 +644,7 @@ fn em_g2_table(t: u64, p: u64) -> u64 {
 
 // EM_TOT += sum of the batch's terms (one shared doubling chain).
 @trusted("q is a Straus table entry or its negation at EM_NEG, chosen per digit")
-fn em_g1_flush() -> u64 {
+priv fn em_g1_flush() -> u64 {
     if em_nt == 0 {
         return 0;
     }
@@ -683,7 +683,7 @@ fn em_g1_flush() -> u64 {
 }
 
 @trusted("q is a Straus table entry or its negation at EM_NEG, chosen per digit")
-fn em_g2_flush() -> u64 {
+priv fn em_g2_flush() -> u64 {
     if em_nt == 0 {
         return 0;
     }
@@ -1056,12 +1056,15 @@ fn em_pmix(bx: u64, xs: u64, ys: u64, s: u64, g: u64) -> u64 {
 // Addition op into its bucket: done at once (0: empty or projective
 // bucket, cancellation) or entered as batch entry n (1; em_bkd 1 for a
 // doubling).
-@trusted("point and bucket slots decoded from the packed addition word op (em_naf)")
-fn em_take(op: u64, n: u64, g: u64) -> u64 {
+@trusted("point and bucket slots decoded from op, halted unless the bucket b < 704 with its 3g slots inside EM_BK's 2112 and xs, ys < BFP_NS2; em_bop holds only ops that passed")
+priv fn em_take(op: u64, n: u64, g: u64) -> u64 {
     let b = (op >> 32) & 1073741823;
     let xs = op & 65535;
     let ys = (op >> 16) & 65535;
     let s = op >> 62;
+    if b >= 704 || g > 2 || 3 * g * b + 3 * g > 2112 || xs >= BFP_NS2 || ys >= BFP_NS2 {
+        rt_fatal(70);
+    }
     let bx = EM_BK + 3 * g * b;
     let by = bx + g;
     let st = em_bst[b];
@@ -1098,9 +1101,9 @@ fn em_take(op: u64, n: u64, g: u64) -> u64 {
 }
 
 // d = the denominator of batch entry i: x_P - x_B, or 2 y_B to double.
-@trusted("point slot decoded from the packed addition word op (em_naf)")
+@trusted("point slot decoded from an em_bop op, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing it")
 @slots(fe, d)
-fn em_den(d: u64, i: u64, g: u64) -> u64 {
+priv fn em_den(d: u64, i: u64, g: u64) -> u64 {
     let op = em_bop[i];
     let bx = EM_BK + 3 * g * ((op >> 32) & 1073741823);
     if em_bkd[i] == 1 {
@@ -1112,9 +1115,9 @@ fn em_den(d: u64, i: u64, g: u64) -> u64 {
 }
 
 // Batch entry i with inv = 1 / its denominator: B = B + P (or 2 B).
-@trusted("point slots decoded from the packed addition word op (em_naf)")
+@trusted("point slots decoded from em_bop ops, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing them")
 @slots(fe, inv)
-fn em_apply(i: u64, inv: u64, g: u64) -> u64 {
+priv fn em_apply(i: u64, inv: u64, g: u64) -> u64 {
     let op = em_bop[i];
     let xs = op & 65535;
     let ys = (op >> 16) & 65535;
@@ -1158,7 +1161,7 @@ fn em_apply(i: u64, inv: u64, g: u64) -> u64 {
 
 // The n batch entries with one inversion.
 @trusted("products base em_abase is EM_A1 or EM_A2, set by em_pip at run time")
-fn em_batch(n: u64, g: u64) -> u64 {
+priv fn em_batch(n: u64, g: u64) -> u64 {
     if n == 0 {
         return 0;
     }
@@ -1267,7 +1270,7 @@ fn em_drain(g: u64) -> u64 {
 
 // EM_TOT = sum over windows w of 2^(c w) sum_j j B_(w, j).
 @trusted("q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state")
-fn em_reduce(g: u64) -> u64 {
+priv fn em_reduce(g: u64) -> u64 {
     let pz = EM_TP + 10;
     let rr = EM_TP + 16;
     let ss = EM_TP + 22;
