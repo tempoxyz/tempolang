@@ -12,12 +12,17 @@
 #   getLogs10/100/1000 eth_getLogs over 10, 100 and 1000 blocks ending in the window
 #   getLogsAddr1000    the same 1000 blocks filtered by the newest 100 blocks'
 #                      most frequent log address
-#   ethCall            eth_call of each tx's {from, to, input} at latest
+#   ethCall            eth_call of each tx's first call at latest ({from, to,
+#                      input} of a 0x76 tx's calls[0], else of the tx itself;
+#                      0x76 txs have no top-level to or input)
+#   ethCallBal         eth_call of balanceOf(from) on each tx's fee token
 #   traceTx            debug_traceTransaction with callTracer
-#   getProof           eth_getProof of each tx's to (slot 0) at latest
+#   getProof           eth_getProof of each tx's call target (slot 0) at latest
 #   sendRaw            eth_sendRawTransaction of each tx's own bytes (already
 #                      included: both answer an error after decoding,
-#                      recovering and checking it)
+#                      recovering and checking it; its err column counts
+#                      those rejections, and a dump-mode pass checks both
+#                      nodes reject the first 50 with the same code)
 # Then newHeads delivery over WebSocket: rpc_bench ws subscribes on both
 # nodes at once for WSS seconds (ws.tl / ws.tempo: "N <block> <recv unix
 # ms> <block time ms>") and, over the blocks both delivered, prints per node
@@ -60,9 +65,11 @@ LA=$(rpc "$TP" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getLogs\",\"param
   i=0; while [ $i -lt 50 ]; do echo 'blockNumber {"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}'; i=$((i + 1)); done
   jq -c '{jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: [.number, true]}' "$OUT/blocks.jsonl" | sed 's/^/getBlockFull /'
   jq -c '.transactions[] | {jsonrpc: "2.0", id: 1, method: "eth_getTransactionReceipt", params: [.hash]}' "$OUT/blocks.jsonl" | head -400 | sed 's/^/receipt /'
-  jq -c '.transactions[] | select(.to != null) | {jsonrpc: "2.0", id: 1, method: "eth_call", params: [{from: .from, to: .to, input: .input}, "latest"]}' "$OUT/blocks.jsonl" | head -400 | sed 's/^/ethCall /'
+  jq -c '.transactions[] | (.calls[0] // {to: .to, input: .input}) as $c | select($c.to != null)
+    | {jsonrpc: "2.0", id: 1, method: "eth_call", params: [{from: .from, to: $c.to, input: ($c.input // $c.data // "0x")}, "latest"]}' "$OUT/blocks.jsonl" | head -400 | sed 's/^/ethCall /'
+  jq -c '.transactions[] | select(.feeToken != null) | {jsonrpc: "2.0", id: 1, method: "eth_call", params: [{to: .feeToken, input: ("0x70a08231000000000000000000000000" + (.from | ltrimstr("0x")))}, "latest"]}' "$OUT/blocks.jsonl" | head -400 | sed 's/^/ethCallBal /'
   jq -c '.transactions[] | {jsonrpc: "2.0", id: 1, method: "debug_traceTransaction", params: [.hash, {tracer: "callTracer"}]}' "$OUT/blocks.jsonl" | head -400 | sed 's/^/traceTx /'
-  jq -c '.transactions[] | select(.to != null) | {jsonrpc: "2.0", id: 1, method: "eth_getProof", params: [.to, ["0x0"], "latest"]}' "$OUT/blocks.jsonl" | head -400 | sed 's/^/getProof /'
+  jq -c '.transactions[] | (.calls[0].to // .to) as $t | select($t != null) | {jsonrpc: "2.0", id: 1, method: "eth_getProof", params: [$t, ["0x0"], "latest"]}' "$OUT/blocks.jsonl" | head -400 | sed 's/^/getProof /'
   jq -R -c 'select(startswith("0x")) | {jsonrpc: "2.0", id: 1, method: "eth_sendRawTransaction", params: [.]}' "$OUT/raw.txt" | sed 's/^/sendRaw /'
   for span in 10 100 1000; do
     k=0; while [ $k -lt 40 ]; do
@@ -84,6 +91,16 @@ run() { # <label> <file> <n>
     $1 == "T" { r = $4 }
     END { printf "%s req/s tl %s tempo %s\n", lab, rt, r }' "$OUT/$1.tl" "$OUT/$1.tempo"
 }
+# sendRaw resubmits included txs, so both nodes must reject every one
+# (its err column counts those rejections, not failures): check they reject
+# with the same JSON-RPC error code, one request at a time in dump mode.
+grep '^sendRaw ' "$OUT/all.txt" | head -50 > "$OUT/sendraw.txt"
+if [ -s "$OUT/sendraw.txt" ]; then
+  "$RB" "$TLP" 1 "$(wc -l < "$OUT/sendraw.txt")" 0 1 < "$OUT/sendraw.txt" | jq -c '.error.code // "accepted"' > "$OUT/sendraw.tl" || :
+  "$RB" "$TP" 1 "$(wc -l < "$OUT/sendraw.txt")" 0 1 < "$OUT/sendraw.txt" | jq -c '.error.code // "accepted"' > "$OUT/sendraw.tempo" || :
+  paste -d ' ' "$OUT/sendraw.tl" "$OUT/sendraw.tempo" | awk '{ n++; if ($1 == $2) k++; if ($1 == "\"accepted\"" || $2 == "\"accepted\"") a++ }
+    END { printf "# sendRaw (included txs, rejected by design): same error code %d/%d, accepted %d\n", k, n, a }'
+fi
 echo "# run tag n err(tl/tempo) p50(tl tempo) p99(tl tempo) max(tl tempo) tempo-p99/tl-p99 verdict (2x: tl p99 at most half of tempo's; else the faster), microseconds"
 run mixed "$OUT/mixed.txt" "$N"
 if [ "$ALONE" = 1 ]; then
