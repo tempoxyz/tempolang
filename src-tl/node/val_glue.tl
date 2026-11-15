@@ -1501,7 +1501,7 @@ fn node_certify(digest: u64) -> u64 {
 
 // " w=<unix ms>" (the wall clock) at the end of every P and F line, so a
 // soak's proposals and finalizations line up with the other nodes' logs.
-fn vg_wall() -> u64 {
+@total fn vg_wall() -> u64 {
     put(' ');
     put('w');
     put('=');

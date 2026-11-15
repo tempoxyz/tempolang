@@ -1534,7 +1534,7 @@ const PX_ONES = 18446744073709551615;
 // Delta-window arithmetic on 32-byte big-endian words, mod 2^256: out =
 // a - b (px_dsub) and out = a + d (px_dadd), in 64 bits when the values
 // fit (a fee slot's), else through exec/word.tl with the 64-byte scratch w.
-fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
+@total @span(out, 32, a, 32, b, 32, w, 64) fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
     if (load64(a) | load64(a + 8) | load64(a + 16) | load64(b) | load64(b + 8) | load64(b + 16)) == 0 {
         let x = w_bswap(load64(a + 24));
         let y = w_bswap(load64(b + 24));
@@ -1544,7 +1544,7 @@ fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
             lo = x - y;
         } else {
             hi = PX_ONES;
-            lo = (PX_ONES - (y - x)) + 1;
+            lo = wsub(0, y - x);
         }
         store64(out, hi);
         store64(out + 8, hi);
@@ -1559,7 +1559,7 @@ fn px_dsub(out: u64, a: u64, b: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
+@total @span(out, 32, a, 32, d, 32, w, 64) fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
     let dh = load64(d);
     if (load64(a) | load64(a + 8) | load64(a + 16)) == 0 && load64(d + 8) == dh && load64(d + 16) == dh && (dh == 0 || dh == PX_ONES) {
         let x = w_bswap(load64(a + 24));
@@ -1568,7 +1568,7 @@ fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
             store64(out, 0);
             store64(out + 8, 0);
             store64(out + 16, 0);
-            store64(out + 24, w_bswap(x + y));
+            store64(out + 24, w_bswap(wadd(x, y)));
             return 0;
         }
         if dh == PX_ONES && y != 0 {
@@ -1582,7 +1582,7 @@ fn px_dadd(out: u64, a: u64, d: u64, w: u64) -> u64 {
                 store64(out, PX_ONES);
                 store64(out + 8, PX_ONES);
                 store64(out + 16, PX_ONES);
-                store64(out + 24, w_bswap(x + y));
+                store64(out + 24, w_bswap(wadd(x, y)));
             }
             return 0;
         }
