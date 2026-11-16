@@ -1638,7 +1638,7 @@ fn bt_next_basefee(p: u64, d: u64) -> u64 {
     w_set64(w, bt_chainid);
     env_set(ENV_CHAINID, w);
     tp_blobfee_fixed = 1;
-    tz_blob_fee(ev_blobfee, bt_hld(h, H_EXCESS), bt_frac[f]);
+    tz_blob_fee(ev_blobfeep(), bt_hld(h, H_EXCESS), bt_frac[f]);
     return 0;
 }
 

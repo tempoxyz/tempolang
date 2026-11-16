@@ -29,6 +29,27 @@ var wt_n: u64;
 var wt_d: u64;
 var wt_t: u64;
 
+@trusted("wt_a is 0 or main's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn wt_ap() -> u64 {
+    if wt_a == 0 { rt_fatal(99); return 0; }
+    return wt_a;
+}
+@trusted("wt_b is 0 or main's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn wt_bp() -> u64 {
+    if wt_b == 0 { rt_fatal(99); return 0; }
+    return wt_b;
+}
+@trusted("wt_n is 0 or main's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn wt_np() -> u64 {
+    if wt_n == 0 { rt_fatal(99); return 0; }
+    return wt_n;
+}
+@trusted("wt_d is 0 or main's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn wt_dp() -> u64 {
+    if wt_d == 0 { rt_fatal(99); return 0; }
+    return wt_d;
+}
+@trusted("wt_t is 0 or main's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn wt_tp() -> u64 {
+    if wt_t == 0 { rt_fatal(99); return 0; }
+    return wt_t;
+}
+
 @total fn wt_pack(c0: u64, c1: u64, c2: u64, c3: u64, c4: u64, c5: u64, c6: u64) -> u64 {
     return c0 | (c1 << 8) | (c2 << 16) | (c3 << 24) | (c4 << 32) | (c5 << 40) | (c6 << 48);
 }
@@ -180,11 +201,6 @@ fn wt_put_word(w: u64) -> u64 {
 
 // One case: the line starting at s (s < len). Returns where the next starts.
 fn wt_case(s: u64, len: u64) -> u64 {
-    let a = wt_a;
-    let b = wt_b;
-    let n = wt_n;
-    let d = wt_d;
-    let t = wt_t;
     let pos = s;
     let c = 0;
     while pos < len && js_at(pos) != ' ' && js_at(pos) != '\n' && c < 64 fuel 64 {
@@ -199,9 +215,9 @@ fn wt_case(s: u64, len: u64) -> u64 {
     }
     let op = wt_opcode(h);
     let nargs = 0;
-    w_zero(a);
-    w_zero(b);
-    w_zero(n);
+    w_zero(wt_ap());
+    w_zero(wt_bp());
+    w_zero(wt_np());
     wt_nb = 0;
     let arg = 0;
     while pos < len && js_at(pos) == ' ' && arg < 8 fuel 8 {
@@ -219,11 +235,11 @@ fn wt_case(s: u64, len: u64) -> u64 {
         }
         if pos > ts {
             if nargs == 0 {
-                wt_parse(ts, pos, a, 1);
+                wt_parse(ts, pos, wt_ap(), 1);
             } else if nargs == 1 {
-                wt_parse(ts, pos, b, 0);
+                wt_parse(ts, pos, wt_bp(), 0);
             } else {
-                wt_parse(ts, pos, n, 0);
+                wt_parse(ts, pos, wt_np(), 0);
             }
             nargs = wadd(nargs, 1);
         }
@@ -247,9 +263,9 @@ fn wt_case(s: u64, len: u64) -> u64 {
             put(wt_digit(span_ld8(wt_by2p(), 64, i) & 15));
             i = i + 1;
         }
-        w_keccak(d, wt_by, 0, wt_nb);
-        w_from_be(t, wt_by2, 0, 32);
-        if w_eq(d, t) == 0 {
+        w_keccak(wt_dp(), wt_by, 0, wt_nb);
+        w_from_be(wt_tp(), wt_by2, 0, 32);
+        if w_eq(wt_dp(), wt_tp()) == 0 {
             put(' ');
             put('W');
             put('K');
@@ -259,24 +275,24 @@ fn wt_case(s: u64, len: u64) -> u64 {
     }
     let bad = 0;
     if op == 81 {
-        w_from_be(d, wt_by, 0, wt_nb);
+        w_from_be(wt_dp(), wt_by, 0, wt_nb);
     } else {
-        wt_run(op, d, a, b, n);
-        w_copy(t, a);
-        wt_run(op, t, t, b, n);
-        bad = bad | (w_eq(t, d) == 0);
+        wt_run(op, wt_dp(), wt_ap(), wt_bp(), wt_np());
+        w_copy(wt_tp(), wt_ap());
+        wt_run(op, wt_tp(), wt_tp(), wt_bp(), wt_np());
+        bad = bad | (w_eq(wt_tp(), wt_dp()) == 0);
         if op < 40 || op >= 60 {
-            w_copy(t, b);
-            wt_run(op, t, a, t, n);
-            bad = bad | (w_eq(t, d) == 0);
+            w_copy(wt_tp(), wt_bp());
+            wt_run(op, wt_tp(), wt_ap(), wt_tp(), wt_np());
+            bad = bad | (w_eq(wt_tp(), wt_dp()) == 0);
         }
         if op >= 60 {
-            w_copy(t, n);
-            wt_run(op, t, a, b, t);
-            bad = bad | (w_eq(t, d) == 0);
+            w_copy(wt_tp(), wt_np());
+            wt_run(op, wt_tp(), wt_ap(), wt_bp(), wt_tp());
+            bad = bad | (w_eq(wt_tp(), wt_dp()) == 0);
         }
     }
-    wt_put_word(d);
+    wt_put_word(wt_dp());
     if bad != 0 {
         put(' ');
         put('A');
@@ -285,9 +301,9 @@ fn wt_case(s: u64, len: u64) -> u64 {
         put('A');
         put('S');
     }
-    w_to_be(wt_by2, 3, d);
-    w_from_be(t, wt_by2, 3, 32);
-    if w_eq(t, d) == 0 {
+    w_to_be(wt_by2, 3, wt_dp());
+    w_from_be(wt_tp(), wt_by2, 3, 32);
+    if w_eq(wt_tp(), wt_dp()) == 0 {
         put(' ');
         put('T');
         put('O');

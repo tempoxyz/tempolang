@@ -571,7 +571,11 @@ fn ev_access(i: u64) -> u64 {
 }
 
 @pre(i < SX_MAXA) fn ev_is_precompile(i: u64) -> u64 {
-    let a = acct_addr(i);
+    return ev_is_precompile_w(acct_addr(i));
+}
+
+// The same for address word a.
+fn ev_is_precompile_w(a: u64) -> u64 {
     if gas_tempo != Fork.None && tp_is_precompile(a) {
         return 1;                    // tempo.tl
     }
@@ -1635,7 +1639,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                 continue;
             }
         }
-        let rs = ev_step(r - 1, op);
+        let rs = ev_step(r - 1, op, stk);
         if rs != EV_CONT {
             if rs == EV_ERR {
                 cf_pc = pc;          // ev_step's handlers step pc first: a halt names its own op
@@ -1796,9 +1800,11 @@ fn ev_op_logret(op: u64) -> u64 {
     return EV_ERR;
 }
 
-@rec(EV_REC) @pre(r >= 1) fn ev_step(r: u64, op: u64) -> u64 {
+// stk: ev_loop's stack span (cf_stk - EV_SLO), whose heights ev_loop checked
+// against ev_tab before the call.
+@span(stk, EV_STKB) @rec(EV_REC) @pre(r >= 1) fn ev_step(r: u64, op: u64, stk: u64) -> u64 {
     if op < 0x20 {
-        return ev_arith(op);
+        return ev_arith(op, stk);
     }
     if op >= 0x60 && op <= 0x9f {
         return ev_op_stack(op);
@@ -1807,7 +1813,7 @@ fn ev_op_logret(op: u64) -> u64 {
         return ev_env_op(op);
     }
     if op < 0x60 {
-        return ev_flow(op);
+        return ev_flow(op, stk);
     }
     if (op >= 0xa0 && op <= 0xa4) || op == 0xf3 || op == 0xfd {
         return ev_op_logret(op);
@@ -1827,13 +1833,15 @@ fn ev_op_logret(op: u64) -> u64 {
     return EV_ERR;
 }
 
-fn ev_arith(op: u64) -> u64 {
+// The operands are ev_a(0), ev_a(1) and ev_a(2) as slots of the span stk
+// (cf_stk = stk + EV_SLO, heights masked by EV_SPM as every cf_sp is).
+@span(stk, EV_STKB) fn ev_arith(op: u64, stk: u64) -> u64 {
     ev_pc_add(1);
     if op == 0x00 {
         cf_olen = 0;
         return EV_OK;
     }
-    let a = ev_a(0);
+    let a = stk + EV_SLO + ((wsub(cf_sp, 1) & EV_SPM) << 5);
     if op == 0x15 {
         w_set64(a, w_is_zero(a));
         return EV_CONT;
@@ -1846,9 +1854,9 @@ fn ev_arith(op: u64) -> u64 {
         w_clz(a, a);
         return EV_CONT;
     }
-    let b = ev_a(1);
+    let b = stk + EV_SLO + ((wsub(cf_sp, 2) & EV_SPM) << 5);
     if op == 0x08 || op == 0x09 {
-        let n = ev_a(2);
+        let n = stk + EV_SLO + ((wsub(cf_sp, 3) & EV_SPM) << 5);
         if op == 0x08 {
             w_addmod(n, a, b, n);
         } else {
@@ -2142,7 +2150,7 @@ fn ev_jump_ok(d: u64) -> u64 {
     return 1;
 }
 
-fn ev_flow(op: u64) -> u64 {
+@span(stk, EV_STKB) fn ev_flow(op: u64, stk: u64) -> u64 {
     if op == 0x56 {
         let d = ev_a(0);
         let h = cf_sp;
@@ -2193,7 +2201,7 @@ fn ev_flow(op: u64) -> u64 {
             return EV_ERR;
         }
         let mn = ev_mul(cf_mwords, 32);
-        ev_st8(ev_mwin(0, mn), mn, ev_moff, w_ld(ev_a(1), 0) & 255);
+        ev_st8(ev_mwin(0, mn), mn, ev_moff, w_ld(stk + EV_SLO + ((wsub(cf_sp, 2) & EV_SPM) << 5), 0) & 255);
         ev_pop(2);
         return EV_CONT;
     }
@@ -2614,7 +2622,7 @@ fn ev_call_out(st: u64, ooff: u64, osz: u64) -> u64 {
 }
 
 // Address of CREATE: keccak(rlp([sender, nonce]))[12:] into d.
-@pre(sender < SX_MAXA) fn ev_create_addr(d: u64, sender: u64, nonce: u64) -> u64 {
+@span(d, 32) @pre(sender < SX_MAXA) fn ev_create_addr(d: u64, sender: u64, nonce: u64) -> u64 {
     let b = ev_bufp();
     w_to_be(b, 128, acct_addr(sender));
     ev_st8(b, 256, 1, 0x94);

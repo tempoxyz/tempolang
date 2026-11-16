@@ -586,12 +586,22 @@ var sx_rs_cnt: u64;      // 1024 words
     return i;
 }
 
-@total @pre(i < SX_MAXA) fn acct_addr(i: u64) -> u64 {
-    return sx_addr + 32 * i;
+@trusted("sx_addr is 0 or sx_init's ex_alloc(32 * SX_MAXA) (its only assignment); halts on 0") @span(return, 32 * SX_MAXA) fn sx_addrp() -> u64 {
+    if sx_addr == 0 { rt_fatal(99); return 0; }
+    return sx_addr;
 }
 
-@total @pre(i < SX_MAXA) fn acct_balance(i: u64) -> u64 {
-    return sx_bal + 32 * i;
+@trusted("sx_bal is 0 or sx_init's ex_alloc(32 * SX_MAXA) (its only assignment); halts on 0") @span(return, 32 * SX_MAXA) fn sx_balp() -> u64 {
+    if sx_bal == 0 { rt_fatal(99); return 0; }
+    return sx_bal;
+}
+
+@total @pre(i < SX_MAXA) @span(return, 32) fn acct_addr(i: u64) -> u64 {
+    return sx_addrp() + 32 * i;
+}
+
+@total @pre(i < SX_MAXA) @span(return, 32) fn acct_balance(i: u64) -> u64 {
+    return sx_balp() + 32 * i;
 }
 
 @total @pre(i < SX_MAXA) fn acct_nonce(i: u64) -> Nonce {

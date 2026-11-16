@@ -277,6 +277,28 @@ fn st_head(kind: u64) -> u64 {
     return 0;
 }
 
+// FAIL line head with difference message m.
+fn st_fail(m: u64) -> u64 {
+    st_head(1);
+    put(' ');
+    st_msg(m);
+    return 1;
+}
+
+// The scratch words st_t0, st_t1 and st_t2.
+@trusted("st_t0's assignments are w_new() (32 bytes) in st_main, bt_main and the statedump driver, and st_argv's st_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
+    if st_t0 == 0 { rt_fatal(99); return 0; }
+    return st_t0;
+}
+@trusted("st_t1's assignments are st_main's, bt_main's and the statedump driver's w_new() (32 bytes); halts on 0") @span(return, 32) fn st_t1p() -> u64 {
+    if st_t1 == 0 { rt_fatal(99); return 0; }
+    return st_t1;
+}
+@trusted("st_t2's assignments are st_main's, bt_main's and the statedump driver's w_new() (32 bytes); halts on 0") @span(return, 32) fn st_t2p() -> u64 {
+    if st_t2 == 0 { rt_fatal(99); return 0; }
+    return st_t2;
+}
+
 // FAIL line head with a difference message about account word a (0: none).
 fn st_fail_at(a: u64, m: u64) -> u64 {
     st_head(1);
@@ -521,7 +543,7 @@ fn st_compare(state: u64) -> u64 {
                 st_fail_at(a, SM_STORAGE);
                 put(' ');
                 put_word(key);
-                return st_got_want_word(st_t0, want);
+                return st_got_want_word(st_t0p(), want);
             }
             if !w_is_zero(want) {
                 nz = wadd(nz, 1);
@@ -550,9 +572,9 @@ fn st_compare(state: u64) -> u64 {
                 if !listed {
                     st_fail_at(a, SM_STORAGE_EXTRA);
                     put(' ');
-                    put_word(st_t1);
+                    put_word(st_t1p());
                     put(' ');
-                    put_word(st_t2);
+                    put_word(st_t2p());
                     st_end();
                     return 1;
                 }
@@ -606,8 +628,8 @@ fn st_check_hashes(entry: u64) -> u64 {
         w_from_be(st_t1, st_hbuf, 0, 32);
         j_hex_word(h, st_t2);
         if !w_eq(st_t1, st_t2) {
-            st_fail_at(0, SM_ROOT);
-            return st_got_want_word(st_t1, st_t2);
+            st_fail(SM_ROOT);
+            return st_got_want_word(st_t1p(), st_t2p());
         }
     }
     let l = j_get(entry, K_LOGS);
@@ -616,10 +638,10 @@ fn st_check_hashes(entry: u64) -> u64 {
         w_from_be(st_t1, st_hbuf, 0, 32);
         j_hex_word(l, st_t2);
         if !w_eq(st_t1, st_t2) {
-            st_fail_at(0, SM_LOGS);
+            st_fail(SM_LOGS);
             put_s(' ', 'n', '=', 0);
             put_num(lg_count());
-            return st_got_want_word(st_t1, st_t2);
+            return st_got_want_word(st_t1p(), st_t2p());
         }
     }
     return 0;
@@ -669,7 +691,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
     }
     let expect = j_get(entry, K_EXPECT);
     if expect != 0 && r == 0 {
-        st_fail_at(0, SM_APPLIED);
+        st_fail(SM_APPLIED);
         put(' ');
         j_put_str(expect);
         st_end();
@@ -677,7 +699,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
         return 0;
     }
     if expect == 0 && r != 0 {
-        st_fail_at(0, SM_REJECTED);
+        st_fail(SM_REJECTED);
         put_num(r);
         st_end();
         st_fail = wadd(st_fail, 1);

@@ -37,10 +37,10 @@ const W_CDQ = 76;
 const W_CDR = 93;
 
 // Limb i of a word and cell c of the scratch; tiny, so tlc inlines them.
-@trusted("raw limb access: its word argument is a 32-byte cell") @pre(i < 4) fn w_ld(a: u64, i: u64) -> u64 {
+@span(a, 32) @pre(i < 4) fn w_ld(a: u64, i: u64) -> u64 {
     return load64(a + 8 * i);
 }
-@trusted("raw limb access: its word argument is a 32-byte cell") @pre(i < 4) fn w_st(d: u64, i: u64, v: u64) -> u64 {
+@span(d, 32) @pre(i < 4) fn w_st(d: u64, i: u64, v: u64) -> u64 {
     store64(d + 8 * i, v);
     return 0;
 }
@@ -58,6 +58,12 @@ const W_CDR = 93;
         w_scr = arena_alloc(1024);
     }
     return 0;
+}
+
+// The scratch's 1024 bytes as a span for the word functions that use it.
+@trusted("w_scr's only assignment is w_init's arena_alloc(1024), which traps when full; halts while w_scr is 0") @span(return, 1024) fn w_s() -> u64 {
+    if w_scr == 0 { rt_fatal(99); return 0; }
+    return w_scr;
 }
 
 @total fn w_scratch() -> u64 {
@@ -318,7 +324,7 @@ const W_CDR = 93;
 // d = a * b mod 2^256, straight-line over 32-bit digits (generated): column
 // k sums the low halves of the digit products a_i b_j with i + j = k and
 // the high halves of those with i + j = k - 1, then carries propagate.
-@total fn w_mul(d: u64, a: u64, b: u64) -> u64 {
+@total @span(d, 32, a, 32, b, 32) fn w_mul(d: u64, a: u64, b: u64) -> u64 {
     let x0 = w_ld(a, 0);
     let x1 = w_ld(a, 1);
     let x2 = w_ld(a, 2);
@@ -704,7 +710,7 @@ const W_CDR = 93;
     return 0;
 }
 
-@total fn w_div(d: u64, a: u64, b: u64) -> u64 {
+@total @span(d, 32, a, 32, b, 32) fn w_div(d: u64, a: u64, b: u64) -> u64 {
     if w_fits64(a) != 0 && w_fits64(b) != 0 {
         let bv = w_ld(b, 0);
         if bv == 0 {
@@ -733,9 +739,11 @@ const W_CDR = 93;
 }
 
 @total fn w_sdiv(d: u64, a: u64, b: u64) -> u64 {
+    return w_sdiv_s(w_s(), d, a, b);
+}
+@total @span(s, 1024) fn w_sdiv_s(s: u64, d: u64, a: u64, b: u64) -> u64 {
     let sa = w_ld(a, 3) >> 63;
     let sb = w_ld(b, 3) >> 63;
-    let s = w_scr;
     let ta = s + W_T1;
     let tb = s + W_T2;
     if sa != 0 {
@@ -756,9 +764,11 @@ const W_CDR = 93;
 }
 
 @total fn w_smod(d: u64, a: u64, b: u64) -> u64 {
+    return w_smod_s(w_s(), d, a, b);
+}
+@total @span(s, 1024) fn w_smod_s(s: u64, d: u64, a: u64, b: u64) -> u64 {
     let sa = w_ld(a, 3) >> 63;
     let sb = w_ld(b, 3) >> 63;
-    let s = w_scr;
     let ta = s + W_T1;
     let tb = s + W_T2;
     if sa != 0 {
@@ -796,7 +806,9 @@ const W_CDR = 93;
 }
 
 @total fn w_addmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
-    let s = w_scr;
+    return w_addmod_s(w_s(), d, a, b, n);
+}
+@total @span(s, 1024) fn w_addmod_s(s: u64, d: u64, a: u64, b: u64, n: u64) -> u64 {
     let c = w_add_c(s, a, b);
     w_todig(W_CDU, s);
     w_ss(W_CDU + 8, c);
@@ -805,8 +817,11 @@ const W_CDR = 93;
 }
 
 fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
+    return w_mulmod_s(w_s(), d, a, b, n);
+}
+@span(s, 1024) fn w_mulmod_s(s: u64, d: u64, a: u64, b: u64, n: u64) -> u64 {
     w_mulp(a, b, 1);
-    let p = w_scr + W_P;
+    let p = s + W_P;
     w_todig(W_CDU, p);
     w_todig(W_CDU + 8, p + 32);
     w_todig(W_CDV, n);
@@ -828,7 +843,9 @@ fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
 }
 
 @total fn w_exp(d: u64, base: u64, e: u64) -> u64 {
-    let s = w_scr;
+    return w_exp_s(w_s(), d, base, e);
+}
+@total @span(s, 1024) fn w_exp_s(s: u64, d: u64, base: u64, e: u64) -> u64 {
     let r = s + W_T1;
     let b = s + W_T2;
     let x = s + W_T3;
