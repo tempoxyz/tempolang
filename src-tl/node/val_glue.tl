@@ -705,6 +705,25 @@ fn vg_gen_synth(gen: u64) -> u64 {
     return 0;
 }
 
+// raw (node/vectors.tl) as the RAW_CAP-byte block node_start allocated.
+var vg_rawa: u64;
+@trusted("vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block") @span(return, RAW_CAP) fn vg_rawb() -> u64 {
+    if vg_rawa == 0 || raw != vg_rawa {
+        rt_fatal(70);
+        return 0;
+    }
+    return raw;
+}
+
+// Slot i's block (node/voter.tl vt_raw / vt_len) as a span of its n bytes.
+@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to arena_alloc(n + 64) / n + 64 (the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
+    if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
+        rt_fatal(70);
+        return 0;
+    }
+    return vt_raw[i];
+}
+
 // Block 0 (n bytes in raw) as the anchor: the voter's genesis digest into
 // gen, epoch 0's identity from its extra data, kept for the devp2p peers.
 fn vg_anchor0(gen: u64, n: u64) -> u64 {
@@ -713,7 +732,7 @@ fn vg_anchor0(gen: u64, n: u64) -> u64 {
     }
     vg_anchored = 1;
     // epoch 0's identity, from the genesis outcome
-    if ep_hdr(raw, n) == 1 && ep_h_xn != 0 {
+    if ep_hdr(span_sl(vg_rawb(), RAW_CAP, 0, n), n) == 1 && ep_h_xn != 0 {
         nfin_learn(ep_hx(ep_h_xn), ep_h_xn);
     }
     mem_copy(gen, vt_tip, 32);
@@ -891,6 +910,7 @@ fn node_start(gen: u64) -> u64 {
     // the transport's ChaCha20-Poly1305 on generated code (crypto/chacha_jit.tl)
     cp_use_jit();
     raw = arena_alloc(RAW_CAP);
+    vg_rawa = raw;
     bh = arena_alloc(64);
     tmp = arena_alloc(64);
     vg_pfin = arena_alloc(32);
@@ -1025,7 +1045,7 @@ fn node_start(gen: u64) -> u64 {
                     break;
                 }
                 vg_caught = vg_caught + 1;
-                vg_input_boundary(raw, n);
+                vg_input_boundary(span_sl(vg_rawb(), RAW_CAP, 0, n), n);
                 if vg_vx != 0 {
                     vg_vx_line(num);
                 }
@@ -2512,7 +2532,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         // as a peer's block: our own boundary block is a candidate (else
         // its finalization never enters the next epoch) and our own log
         // counts
-        vd_block_epoch(e, sk_now_ms(), vt_raw[s], vt_len[s]);
+        vd_block_epoch(e, sk_now_ms(), vt_rawb(s, vt_len[s]), vt_len[s]);
     }
     return 1;
 }
@@ -2678,13 +2698,13 @@ fn vg_height(d: u64) -> u64 {
 
 // A committed block's extra data: kept for the outcome; our own log of the
 // round seen on chain.
-fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
+@span(b, n) fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
     if ep_len == 0 || ep_hdr(b, n) == 0 || ep_h_xn == 0 {
         return 0;
     }
     let h = ep_h_num;
     if h == ep_last(ep_of(h)) {
-        vg_bd_keep(ep_of(h), d, ep_h_x, ep_h_xn);
+        vg_bd_keep(ep_of(h), d, ep_hx(ep_h_xn), ep_h_xn);
         // the next epoch's identity, for the snapshot (node_stop)
         nfin_learn(ep_hx(ep_h_xn), ep_h_xn);
         return 0;
@@ -2698,7 +2718,7 @@ fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
     if dk_on == 1 && ep_of(h) == dk_epoch {
         vg_n_fed = vg_n_fed + dk_on_log(ep_hx(ep_h_xn), ep_h_xn);
     }
-    if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_h_x, vd_mypk, 32) == 1 {
+    if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_hx(ep_h_xn), vd_mypk, 32) == 1 {
         vg_mylog_fin = dk_epoch + 1;
     }
     return 0;
@@ -2718,7 +2738,7 @@ fn vg_keep_block(b: u64, n: u64, d: u64) -> u64 {
 
 // A block of the node input (final): the last epoch boundary, where a
 // validator without a share starts (the driver's vd_in_*).
-fn vg_input_boundary(b: u64, n: u64) -> u64 {
+@span(b, n) fn vg_input_boundary(b: u64, n: u64) -> u64 {
     if ep_len == 0 || vd_in_x == 0 || ep_hdr(b, n) == 0 || ep_h_xn == 0 || ep_h_xn > VD_OCAP {
         return 0;
     }
@@ -2726,7 +2746,7 @@ fn vg_input_boundary(b: u64, n: u64) -> u64 {
     if h != ep_last(ep_of(h)) {
         return 0;
     }
-    ep_cpy(vd_in_x, ep_h_x, ep_h_xn);
+    ep_cpy(span_sl(vd_inxp(), VD_OCAP, 0, ep_h_xn), ep_hx(ep_h_xn), ep_h_xn);
     vd_in_n = ep_h_xn;
     vd_in_ep = ep_of(h) + 1;
     mem_copy(vd_in_dig, bh, 32);
@@ -2750,7 +2770,7 @@ fn vg_store_replay() -> u64 {
     if bs_n == 0 || vt_have_tip == 0 {
         return 0;
     }
-    let buf = arena_alloc(BS_HDR + BS_CMAX + BS_BMAX);
+    let buf = nd_alloc(BS_HDR + BS_CMAX + BS_BMAX);
     let from = vt_tip_num + 1;
     while 1 == 1 fuel 4294967296 {
         let h = vt_tip_num + 1;
@@ -2767,7 +2787,7 @@ fn vg_store_replay() -> u64 {
             break;
         }
         vg_sr_n = vg_sr_n + 1;
-        vg_input_boundary(b, n);
+        vg_input_boundary(span_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, BS_HDR + bs_cl, n), n);
     }
     if vg_sr_n > 0 {
         vg_puts(bufaddr(vg_m_node));
@@ -2819,7 +2839,7 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
     i = 0;
     while i < n fuel VT_DEPTH {
         if vt_have_tip == 1 && vg_ch[i] <= vt_tip_num && vg_ch[i] > tip0 {
-            vg_keep_block(vt_raw[vg_cs[i]], vt_len[vg_cs[i]], vt_dig + 32 * vg_cs[i]);
+            vg_keep_block(vt_rawb(vg_cs[i], vt_len[vg_cs[i]]), vt_len[vg_cs[i]], vt_dig + 32 * vg_cs[i]);
             if bs_by_height(vg_ch[i]) == U64_ALL && bs_put(vg_ch[i], vt_dig + 32 * vg_cs[i], 0, 0, vt_raw[vg_cs[i]], vt_len[vg_cs[i]]) == 1 {
                 vg_n_stored = vg_n_stored + 1;
                 rv_bf_stored(vg_ch[i]);

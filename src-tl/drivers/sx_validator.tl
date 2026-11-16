@@ -212,6 +212,13 @@ var vd_m_alone2: [u8; 48] = " ms; following from the RPC";
 var vd_in_ep: u64;
 var vd_in_n: u64;
 var vd_in_x: u64;
+@trusted("vd_in_x is 0 or the VD_OCAP-byte arena block main allocated (its only assignment; the arena never frees); halts on 0") @span(return, VD_OCAP) fn vd_inxp() -> u64 {
+    if vd_in_x == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return vd_in_x;
+}
 var vd_in_dig: u64;
 // we were a player of an epoch entered (a later one without us: removed)
 var vd_was_player: u64;
@@ -1547,7 +1554,7 @@ const VD_CDN = 128;   // 32 * VD_NC
 // Height and extra data of the block just cached at e: a boundary
 // candidate, a dealer log of the epoch's DKG round, a step of the walk back
 // from a later epoch.
-fn vd_block_epoch(e: u64, now: u64, b: u64, n: u64) -> u64 {
+@span(b, n) fn vd_block_epoch(e: u64, now: u64, b: u64, n: u64) -> u64 {
     sb_num[e] = U64_ALL;
     if ep_hdr(b, n) == 0 {
         return 0;
@@ -1558,9 +1565,8 @@ fn vd_block_epoch(e: u64, now: u64, b: u64, n: u64) -> u64 {
     }
     let dig = sb_dig + 32 * e;
     let h = ep_h_num;
-    let x = ep_h_x;
+    let x = ep_hx(ep_h_xn);
     let xn = ep_h_xn;
-    let par = ep_h_parent;
     if vd_verbose >= 2 && xn > 0 {
         put('X');
         put(' ');
@@ -1602,13 +1608,13 @@ fn vd_block_epoch(e: u64, now: u64, b: u64, n: u64) -> u64 {
 }
 
 // One step of the walk back: the block vd_chase (bytes b, n).
-fn vd_walk_step(b: u64, n: u64) -> u64 {
+@span(b, n) fn vd_walk_step(b: u64, n: u64) -> u64 {
     if ep_hdr(b, n) == 0 {
         vd_chase_on = 0;
         return 0;
     }
     let h = ep_h_num;
-    let x = ep_h_x;
+    let x = ep_hx(ep_h_xn);
     let xn = ep_h_xn;
     let last = ep_last(vd_epoch);
     if h == last {
@@ -1623,7 +1629,7 @@ fn vd_walk_step(b: u64, n: u64) -> u64 {
     }
     let k = ep_of(h);
     if h == ep_last(k) && k < vd_chase_ep && xn > 0 && xn <= VD_OCAP {
-        let par = ep_h_parent;
+        let par = ep_hpar();
         if ep_outcome(x, xn) == 1 && ep_o_epoch == k + 1 {
             let a = (k + 1) % VD_NA;
             vd_auth_ep[a] = k + 1;
@@ -1634,7 +1640,7 @@ fn vd_walk_step(b: u64, n: u64) -> u64 {
         ep_cpy(vd_chase, par, 32);
         return 1;
     }
-    ep_cpy(vd_chase, ep_h_parent, 32);
+    ep_cpy(vd_chase, ep_hpar(), 32);
     return 1;
 }
 
@@ -1648,7 +1654,7 @@ fn vd_walk(now: u64) -> u64 {
             rv_want(vd_chase, now);
             return 0;
         }
-        vd_walk_step(rv_sbuf + RV_BMAX * s, rv_slen[s]);
+        vd_walk_step(rv_sl(rv_sbufg(), RV_SBUFN, RV_BMAX * s, rv_slen[s]), rv_slen[s]);
         steps = steps + 1;
     }
     return 0;
@@ -1734,7 +1740,7 @@ fn vd_rescan_logs(epoch: u64) -> u64 {
     }
     let s = 0;
     while s < RV_NS fuel RV_NS {
-        if rv_slen[s] != 0 && ep_hdr(rv_sbuf + RV_BMAX * s, rv_slen[s]) == 1 {
+        if rv_slen[s] != 0 && ep_hdr(rv_sl(rv_sbufg(), RV_SBUFN, RV_BMAX * s, rv_slen[s]), rv_slen[s]) == 1 {
             if ep_h_xn > 0 && ep_of(ep_h_num) == epoch && ep_h_num < ep_last(epoch) {
                 dk_on_log(ep_hx(ep_h_xn), ep_h_xn);
             }

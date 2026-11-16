@@ -66,6 +66,8 @@ var ep_h_ts: u64;
 var ep_h_parent: u64;
 var ep_h_x: u64;
 var ep_h_xn: u64;
+var ep_h_b: u64;
+var ep_h_n: u64;
 
 var ep_s_epoch: u64;
 var ep_s_bound: u64;
@@ -418,12 +420,15 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 }
 
 // The RLP block at b: header fields (TempoHeader: three uints, the Ethereum
-// header as a nested list, then the consensus context).
-fn ep_hdr(b: u64, n: u64) -> u64 {
+// header as a nested list, then the consensus context). ep_h_b / ep_h_n
+// record b and n when it succeeds (ep_h_b is 0 otherwise), so ep_hx and
+// ep_hpar can check the fields lie inside them.
+@span(b, n) fn ep_hdr(b: u64, n: u64) -> u64 {
     if b >= EP_AMAX || n >= EP_AMAX {
         rt_fatal(70);
         return 0;
     }
+    ep_h_b = 0;
     if rlp_list(b, b + n) != 0 {
         return 0;
     }
@@ -478,18 +483,34 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
         p = rd_end;
         f = f + 1;
     }
+    ep_h_b = b;
+    ep_h_n = n;
     return 1;
 }
 
 // The extra data ep_hdr last found, as a span of n bytes: ep_h_x / ep_h_xn
-// are rlp_hdr's rd_off / rd_len of field 12 inside the header ep_hdr parsed,
-// which its callers keep mapped while they use them.
-@trusted("ep_h_x is rlp_hdr's rd_off of field 12 with rd_len ep_h_xn inside the header ep_hdr parsed (its only assignment), still mapped by that caller; halts unless n is ep_h_xn and ep_h_x is set") @span(return, n) fn ep_hx(n: u64) -> u64 {
-    if n != ep_h_xn || ep_h_x == 0 {
+// are rlp_hdr's rd_off / rd_len of field 12 of the block ep_hdr last parsed
+// with success, at ep_h_b / ep_h_n (its b / n); its callers keep b mapped
+// while they use them (arena blocks, never freed).
+@trusted("ep_h_b / ep_h_n are assigned only in ep_hdr: zeroed at its start, set to its b / n only at its successful end, after ep_h_x / ep_h_xn (field 12) were set by that same call; b maps n bytes by ep_hdr's @span(b, n) and stays mapped (the arena never frees); halts unless ep_h_b != 0, ep_h_x..+ep_h_xn lies inside ep_h_b..+ep_h_n and n is ep_h_xn") @span(return, n) fn ep_hx(n: u64) -> u64 {
+    if n != ep_h_xn || ep_h_x == 0 || ep_h_b == 0 || ep_h_x < ep_h_b {
+        rt_fatal(70);
+        return 0;
+    }
+    if ep_h_x - ep_h_b > ep_h_n || ep_h_xn > ep_h_n - (ep_h_x - ep_h_b) {
         rt_fatal(70);
         return 0;
     }
     return ep_h_x;
+}
+
+// The parent hash ep_hdr last found (32 bytes), checked as ep_hx is.
+@trusted("ep_h_b / ep_h_n are assigned only in ep_hdr: zeroed at its start, set to its b / n only at its successful end, after ep_h_parent (field 0, rd_len 32) was set by that same call; b maps n bytes by ep_hdr's @span(b, n) and stays mapped (the arena never frees); halts unless ep_h_b != 0 and ep_h_parent..+32 lies inside ep_h_b..+ep_h_n") @span(return, 32) fn ep_hpar() -> u64 {
+    if ep_h_b == 0 || ep_h_parent < ep_h_b || ep_h_parent - ep_h_b > ep_h_n || 32 > ep_h_n - (ep_h_parent - ep_h_b) {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_h_parent;
 }
 
 // Byte i of the 0-terminated string at s.
