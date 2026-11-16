@@ -2824,7 +2824,30 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   (STREAM=1, the default): on the five tl validators, 10 proposals with
   transactions were streamed, the other four rebuilt each (40 of 40) and
   all 40 verified as the block they had rebuilt, with every digest the
-  same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets.
+  same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets. A
+  peer classifies the streamed selection's entries its pool had not
+  classified yet (the bytes the stream carried, or a slot not decoded
+  yet) before it rebuilds (pr_spec_classify, senders recovered in
+  batches): before, those entries had no sender, so pr_hints marked them
+  unknown and the rebuild recovered each signature in turn or failed, and
+  on four tl validators at 30k tx/s most rebuilds missed. " stream fail
+  parse/parent/build/seal/missn" splits the misses on the node line.
+- **Speculative builds across epochs**: views count from 0 again in each
+  epoch, so vg_spec_want compares the epoch first; comparing the views
+  alone kept every speculative build off from an epoch's first view until
+  its views passed the previous epoch's last one (with 120-height epochs,
+  for nearly the whole of every epoch after the first: forked=0 on main
+  at 45k requested on the Hand, 110 of 121 proposals once fixed). The P
+  line's hs_ms is a taken build's head start (the view's timestamp less
+  its fork's) and pa_ms the time since the parent's proposal arrived.
+- **8 MiB blocks**: the proposer's cap PR_CAP is reth's
+  MAX_RLP_BLOCK_SIZE (8,388,608), which tempo v1.18.3's consensus Block
+  enforces and its default max message size equals, so a tempo validator
+  takes every block a tl validator builds. The block store (BS_BMAX)
+  and the resolver (RV_BMAX, RV_SY_SLOT) take the same size; devp2p
+  (DP_CAP) stays at 4 MiB a message, since it carries transactions, not
+  the consensus blocks. At 4 MiB a block held 15,989 transfers, the cap main's blocks hit
+  at 45k requested when the Hand was otherwise idle (tx_p50=15989).
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and

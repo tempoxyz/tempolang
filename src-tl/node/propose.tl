@@ -105,7 +105,7 @@ var pr_eomm: u64;           // 32: keccak(0xc0)
 var vt_n_propose: u64;
 var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
-const PR_CAP = 4194304;            // block bytes (reth's MAX_RLP_BLOCK_SIZE is larger)
+const PR_CAP = 8388608;            // block bytes: reth's MAX_RLP_BLOCK_SIZE, tempo's cap
 const PR_MAXTX = 32768;              // selected txs a block (PR_CAP and the build deadline end it sooner)
 const PR_TRIES = 24;
 const PR_CC = 4096;                 // selection balance cache entries (power of 2)
@@ -2324,7 +2324,9 @@ fn pr_hints() -> u64 {
     let k = 0;
     while k < pr_nsel fuel PR_MAXTX {
         let s = pr_sel[k];
-        if pr_hs[s] == 1 {
+        // (pr_hs and pr_from are a slot's: a later entry in the slot,
+        // not classified yet, has neither)
+        if pr_hs[s] == 1 && mp_st[s] == MP_OK {
             store8(imp_hint + k * 21, 0);
             mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
         } else {
@@ -2644,6 +2646,45 @@ fn pr_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 // would be (pr_seal: kept verified with its overlay when nothing was
 // struck, else verified as a peer's), so the leader's block, when it has
 // the same digest, verifies at once. 1 with the digest at out, else 0.
+// The streamed selection's entries our pool has not classified under the
+// block's fork (the bytes the stream carried, added just now): classified
+// as pr_select classifies its arrivals, their senders recovered in batches,
+// so the build takes each sender from its own entry (pr_hints) rather than
+// recovering every signature in turn.
+fn pr_spec_classify(ts: u64, view: u64) -> u64 {
+    let hf = imp_hf_at(ts / 1000);
+    pr_now = ts / 1000;
+    pr_shf = hf;
+    pr_base = imp_next_base_fee(pr_now);
+    let nb = imp_sigbatch();
+    pr_dfr_on = 0;
+    if nb > 1 {
+        pr_dfr_on = 1;
+    }
+    let n = pr_nsel;
+    let k = 0;
+    while k < n fuel PR_MAXTX {
+        let s = pr_sel[k];
+        if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
+            pr_classify(s, ts, view, hf);
+            if pr_dqn >= nb {
+                pr_dresolve(hf);
+            }
+            vt_n_spec_cls = vt_n_spec_cls + 1;
+        }
+        k = k + 1;
+    }
+    pr_dresolve(hf);
+    pr_dfr_on = 0;
+    pr_nsel = n;
+    return 0;
+}
+var vt_n_spec_cls: u64;            // streamed entries pr_spec classified
+var pr_n_spf_par: u64;             // pr_spec failures: no parent state
+var pr_n_spf_build: u64;           // ... the build failed
+var pr_n_spf_seal: u64;            // ... the seal failed
+var pr_spf_code: u64;              // the last failed seal's code
+var pr_spf_sk: u64;                // transactions the failed seals' builds struck
 fn pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
     vt_init();
     pr_init();
@@ -2652,18 +2693,27 @@ fn pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
     if n == VT_NONE || ts <= imp_p_ms {
         vt_rewind();
         vt_n_spec_fail = vt_n_spec_fail + 1;
+        pr_n_spf_par = pr_n_spf_par + 1;
         return 0;
     }
     pr_nsel = keep;
+    pr_spec_classify(ts, view);
     let bms = vt_build_ms;
     vt_build_ms = 0;
     let e = pr_build(ts, view);
     vt_build_ms = bms;
     let v = 0;
     if e == 0 {
+        let sk = pr_skipped;
         v = pr_seal(parent, ts, view, out);
+        if v != 1 {
+            pr_n_spf_seal = pr_n_spf_seal + 1;
+            pr_spf_code = vt_propose_code;
+            pr_spf_sk = pr_spf_sk + sk;
+        }
     } else {
         vt_rewind();
+        pr_n_spf_build = pr_n_spf_build + 1;
     }
     if v == 1 {
         vt_n_spec = vt_n_spec + 1;
@@ -3150,6 +3200,7 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
 
 // The child's block for node_propose's arguments, its digest at out: 1
 // when it was built and is now a verified candidate, else 0.
+var pr_fx_hs: u64;                 // the taken child's head start: the view's ts less its fork's (ms)
 fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pr_fx_pid == 0 {
         return 0;
@@ -3157,6 +3208,10 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let h = pr_fx;
     if load64(h) != pr_fx_gen || load64(h + 32) != view || load64(h + 40) != vt_ctx_pview || load64(h + 48) != vt_ctx_epoch || vt_extra_n != 0 || mem_eq(h + 104, parent, 32) == 0 || ts_ms > load64(h + 56) + PR_SP_AGE_MS {
         return 0;
+    }
+    pr_fx_hs = 0;
+    if ts_ms > load64(h + 56) {
+        pr_fx_hs = ts_ms - load64(h + 56);
     }
     if load64(h + 8) == 1 {
         vt_n_spec_waits = vt_n_spec_waits + 1;
