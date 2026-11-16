@@ -2665,7 +2665,8 @@ fn vg_spec_cut() -> u64 {
 // A speculative build on the verified block digest of view v, for the
 // next idle step (the latest view only: a fetched ancestor's is late).
 fn vg_spec_want(digest: u64, v: u64) -> u64 {
-    if vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 {
+    // sub-block rounds build on the leader's request instead
+    if vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 || vg_sb_cfg() == 1 {
         return 0;
     }
     if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch) {
