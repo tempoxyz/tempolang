@@ -178,22 +178,52 @@ fn pax_bad() -> u64 {
     return 0;
 }
 
+// The shared and per-process tables as spans of their lengths. Each halts
+// while its table is unmapped (0).
+@trusted("pax_tab is 0 or the pax_shm map pax_init makes (its only assignment) of PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0") @span(return, PAX_TABW * 8) fn pax_g_tab() -> u64 {
+    if pax_tab == 0 {
+        return pax_bad();
+    }
+    return pax_tab;
+}
+
+@trusted("pax_off is 0, pax_init's fk_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0") @span(return, 131072 * 8) fn pax_g_off() -> u64 {
+    if pax_off == 0 {
+        return pax_bad();
+    }
+    return pax_off;
+}
+
+@trusted("pax_bn is 0 or pax_init's fk_alloc(8 * 65536) (its only assignment); halts on 0") @span(return, 65536 * 8) fn pax_g_bn() -> u64 {
+    if pax_bn == 0 {
+        return pax_bad();
+    }
+    return pax_bn;
+}
+
+@trusted("pax_snd is 0 or pax_init's fk_alloc(64) (its only assignment); halts on 0") @span(return, 64) fn pax_g_snd() -> u64 {
+    if pax_snd == 0 {
+        return pax_bad();
+    }
+    return pax_snd;
+}
+
 // Word o / 8 (o a multiple of 8) of the control page and headers.
 @pre(o < 75501568) fn pax_tld(o: u64) -> u64 {
-    return span_ld64(pax_tab, PAX_TABW, o / 8);
+    return span_ld64(pax_g_tab(), PAX_TABW, o / 8);
 }
 
 @pre(o < 75501568) fn pax_tst(o: u64, v: u64) -> u64 {
-    return span_st64(pax_tab, PAX_TABW, o / 8, v);
+    return span_st64(pax_g_tab(), PAX_TABW, o / 8, v);
 }
 
 // Word f of transaction header gk (import.tl's PX_HDR layout).
 @pre(gk < PAX_CAP && f < PAX_HW) fn pax_hld(gk: u64, f: u64) -> u64 {
-    return span_ld64(pax_tab, PAX_TABW, PAX_HDR0 / 8 + PAX_HW * gk + f);
+    return span_ld64(pax_g_tab(), PAX_TABW, PAX_HDR0 / 8 + PAX_HW * gk + f);
 }
 
 @pre(gk < PAX_CAP && f < PAX_HW) fn pax_hst(gk: u64, f: u64, v: u64) -> u64 {
-    return span_st64(pax_tab, PAX_TABW, PAX_HDR0 / 8 + PAX_HW * gk + f, v);
+    return span_st64(pax_g_tab(), PAX_TABW, PAX_HDR0 / 8 + PAX_HW * gk + f, v);
 }
 
 // The node codec's pool (node/codec.tl) as the block decoder left it: a
@@ -750,8 +780,8 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     if pax_live != 0 && ng >= 2 && pax_await(ng - 2) == 0 {
         pax_stop();
     }
-    let o = span_ld64(pax_off, 131072, 2 * (cnt - 1));
-    let ol = span_ld64(pax_off, 131072, 2 * (cnt - 1) + 1);
+    let o = span_ld64(pax_g_off(), 131072, 2 * (cnt - 1));
+    let ol = span_ld64(pax_g_off(), 131072, 2 * (cnt - 1) + 1);
     if o > PAX_STAGE || ol > PAX_STAGE - o {
         return 0;
     }
@@ -915,6 +945,24 @@ fn pax_after() -> u64 {
 // balance, code hash; 2 slot: address, slot, value; 3 code: address, code
 // length, code; 4 config commitment: address, value; 5 destroyed: address.
 
+// The n bytes at offset off of the two write logs (pax_lgm, 2 * PAX_LOGCAP
+// bytes). Halts unless the logs are mapped and the n bytes lie inside them.
+@trusted("pax_lgm is 0 or the 2 * PAX_LOGCAP-byte pax_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off") @span(return, n) fn pax_lg_at(off: u64, n: u64) -> u64 {
+    if pax_lgm == 0 || off > 2 * PAX_LOGCAP || n > 2 * PAX_LOGCAP - off {
+        return pax_bad();
+    }
+    return pax_lgm + off;
+}
+
+// Entry e (a pax_lg_put result, not 0) as a span of its n bytes. Halts
+// unless e lies in the write logs with n bytes after it.
+@trusted("pax_lg_at: pax_lgm maps 2 * PAX_LOGCAP bytes; halts unless e >= pax_lgm and the n bytes at e - pax_lgm lie inside them") @span(return, n) fn pax_lg_ent(e: u64, n: u64) -> u64 {
+    if e < pax_lgm {
+        return pax_bad();
+    }
+    return pax_lg_at(e - pax_lgm, n);
+}
+
 // An entry of len bytes (8-aligned, at least 40): its address, 0 when the
 // log is full.
 @pre(len >= 40) fn pax_lg_put(kind: u64, len: u64) -> u64 {
@@ -925,9 +973,11 @@ fn pax_after() -> u64 {
         exec_par_ooff();
         return 0;
     }
-    let e = pax_lgm + pax_lp * PAX_LOGCAP + ln;
-    span_st64(e, len / 8, 0, kind);
-    span_st64(e, len / 8, 1, len);
+    let off = pax_lp * PAX_LOGCAP + ln;
+    let h = pax_lg_at(off, 16);
+    span_st64(h, 2, 0, kind);
+    span_st64(h, 2, 1, len);
+    let e = pax_lg_at(off, len);
     let nl = ln + len;
     if nl > PAX_LOGCAP {
         return pax_bad();        // len fits, checked above
@@ -974,8 +1024,9 @@ fn pax_lg_failed(r: u64) -> u64 {
 
 fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
     pax_onote(a20, 0, 0);
-    let e = pax_lg_put(1, 112);
-    if e != 0 {
+    let p = pax_lg_put(1, 112);
+    if p != 0 {
+        let e = pax_lg_ent(p, 112);
         sx_bytes_copy(e + 16, a20, 20);
         span_st64(e, 14, 5, nonce);
         sx_bytes_copy(e + 48, bal32, 32);
@@ -986,8 +1037,9 @@ fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
 
 fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
     pax_onote(a20, k32, 0);
-    let e = pax_lg_put(2, 104);
-    if e != 0 {
+    let p = pax_lg_put(2, 104);
+    if p != 0 {
+        let e = pax_lg_ent(p, 104);
         sx_bytes_copy(e + 16, a20, 20);
         sx_bytes_copy(e + 40, k32, 32);
         sx_bytes_copy(e + 72, v32, 32);
@@ -1002,8 +1054,10 @@ fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
         pax_wl = 0;
         return 0;
     }
-    let e = pax_lg_put(3, 48 + (n + 7) / 8 * 8);
-    if e != 0 {
+    let len = 48 + (n + 7) / 8 * 8;
+    let p = pax_lg_put(3, len);
+    if p != 0 {
+        let e = pax_lg_ent(p, len);
         sx_bytes_copy(e + 16, a20, 20);
         span_st64(e, 6, 5, n);
         sx_bytes_copy(e + 48, code, n);
@@ -1013,8 +1067,9 @@ fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
 
 fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
     pax_onote(a20, 0, 2);
-    let e = pax_lg_put(4, 72);
-    if e != 0 {
+    let p = pax_lg_put(4, 72);
+    if p != 0 {
+        let e = pax_lg_ent(p, 72);
         sx_bytes_copy(e + 16, a20, 20);
         sx_bytes_copy(e + 40, h32, 32);
     }
@@ -1029,8 +1084,9 @@ fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
 
 fn pax_lg_destroy(a20: u64) -> u64 {
     pax_onote(a20, 0, 1);
-    let e = pax_lg_put(5, 40);
-    if e != 0 {
+    let p = pax_lg_put(5, 40);
+    if p != 0 {
+        let e = pax_lg_ent(p, 40);
         sx_bytes_copy(e + 16, a20, 20);
     }
     return 0;
@@ -1041,8 +1097,8 @@ fn pax_lg_destroy(a20: u64) -> u64 {
 // Window block i decoded in place (the parse tables' block 0): its
 // transaction count, or 2^64 - 1 when it does not decode.
 @pre(i < 65536) fn pax_decode(i: u64) -> u64 {
-    let o = span_ld64(pax_off, 131072, 2 * i);
-    let len = span_ld64(pax_off, 131072, 2 * i + 1);
+    let o = span_ld64(pax_g_off(), 131072, 2 * i);
+    let len = span_ld64(pax_g_off(), 131072, 2 * i + 1);
     if o > PAX_STAGE || len > PAX_STAGE - o {
         return pax_bad();        // the committer staged the window's blocks inside PAX_STAGE
     }
@@ -1173,14 +1229,18 @@ fn pax_apply(lb: u64, off: u64, n: u64) -> u64 {
         return pax_bad();        // the committer's log stays inside PAX_LOGCAP
     }
     while off < n fuel 18446744073709551615 {
-        let e = lb + off;
+        let e = pax_lg_ent(lb + off, 16);
         let k = span_ld64(e, 2, 0);
         if k == 1 {
-            fk_if_set_account(e + 16, span_ld64(e, 14, 5), e + 48, e + 80);
+            let ea = pax_lg_ent(lb + off, 112);
+            let nonce = span_ld64(ea, 14, 5);
+            fk_if_set_account(e + 16, nonce, e + 48, e + 80);
         } else if k == 2 {
             fk_if_sstore(e + 16, e + 40, e + 72);
         } else if k == 3 {
-            fk_if_set_code(e + 16, e + 48, span_ld64(e, 6, 5));
+            let ec = pax_lg_ent(lb + off, 48);
+            let cn = span_ld64(ec, 6, 5);
+            fk_if_set_code(e + 16, e + 48, cn);
         } else if k == 4 {
             pax_set_cc(e + 16, e + 40);
         } else if k == 5 {
@@ -1273,7 +1333,7 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
             if pb >= cb && pax_rec != 0 {
                 pax_p2(w, pb, pb + 1, pg);
             }
-            let bn = span_ld64(pax_bn, 65536, pb);
+            let bn = span_ld64(pax_g_bn(), 65536, pb);
             if bn > IMP_MAX_TX || pg >= 18446744069414584320 {
                 return pax_bad();    // pax_p1 stored the block's transaction count
             }
@@ -1321,7 +1381,7 @@ fn pax_sched_try() -> u64 {
         }
         let n = 0;
         while b < e && b < 65536 fuel 65536 {
-            let x = span_ld64(pax_bn, 65536, b);
+            let x = span_ld64(pax_g_bn(), 65536, b);
             if x > IMP_MAX_TX || n > PAX_CAP {
                 return pax_bad();    // pax_p1 stored each block's transaction count
             }
@@ -1446,7 +1506,7 @@ fn pax_sq_resolve() -> u64 {
             pax_sq_resolve();
             return g;
         }
-        span_st64(pax_bn, 65536, i, n);
+        span_st64(pax_g_bn(), 65536, i, n);
         if pax_sched != 0 {
             pax_kblk();
         }
@@ -1578,7 +1638,7 @@ fn pax_sq_resolve() -> u64 {
             sx_bytes_copy(pax_snd, pax_tab + PAX_HDR0 + PX_HDR * gk + 32, 20);
             let z = 0;
             while z < 12 fuel 12 {
-                span_st8(pax_snd, 64, 20 + z, 0);
+                span_st8(pax_g_snd(), 64, 20 + z, 0);
                 z = z + 1;
             }
             let len = 0;
