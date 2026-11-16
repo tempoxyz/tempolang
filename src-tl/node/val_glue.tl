@@ -570,7 +570,7 @@ fn vg_mempool_open() -> u64 {
     }
     ip = k;
     store8(p + n, 0);
-    let ok = vgl_mp_open(p);
+    let ok = mp_open(p);
     vga_puts(bufaddr(vg_m_node), 16);
     vga_puts(bufaddr(vg_m_mpo), 16);
     vga_puts(p, 4096);
@@ -892,10 +892,10 @@ fn vg_vx_prewarm() -> u64 {
     vgl_rcw_start(vg_recw);
     let t0 = sk_now_ms();
     let it0 = 0;
-    while it0 < 1000000 && vgl_mp_poll(t0) > 0 fuel 1000000 {
+    while it0 < 1000000 && mp_poll(t0) > 0 fuel 1000000 {
         it0 = it0 + 1;
     }
-    if it0 == 1000000 && vgl_mp_poll(t0) > 0 {
+    if it0 == 1000000 && mp_poll(t0) > 0 {
         rt_fatal(99);   // the old loop's fuel ran out
     }
     let ts: u64 = imp_p_ms;
@@ -1226,7 +1226,7 @@ fn node_start(gen: u64) -> u64 {
     }
     if mp_fd != 0 {
         // what the mempool source holds already
-        let a = vgl_mp_poll(sk_now_ms());
+        let a = mp_poll(sk_now_ms());
         vga_puts(bufaddr(vg_m_node), 16);
         vga_puts(bufaddr(vg_m_mpr), 24);
         put_num(a);
@@ -1516,7 +1516,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 fn vg_iq_put(p: u64, n: u64, from20: u64) -> u64 {
     if vr_on == 0 {
         if mp_on == 1 {
-            return vgl_mp_add(p, n);
+            return mp_add(p, n);
         }
         return 0;
     }
@@ -2166,7 +2166,7 @@ fn vg_st_in(p: u64, n: u64) -> u64 {
     let i = i0;
     while i < k && i < PR_MAXTX fuel PR_MAXTX {
         if h > VG_ST_CAP { rt_fatal(99); return 0; }
-        if vgl_mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE {
+        if mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE {
             vg_n_stf_miss_n = wadd(vg_n_stf_miss_n, 1);
         }
         h = vgb_st_next(b, h, ver);
@@ -2228,7 +2228,7 @@ fn vg_st_try() -> u64 {
             vg_n_stf_parse = wadd(vg_n_stf_parse, 1);
             return 0;
         }
-        if m > 0 && vgl_mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE && vgl_mp_add(mem_sl(b, VG_ST_CAP, h + VG_ST_REC, m), m) == 1 {
+        if m > 0 && mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE && mp_add(mem_sl(b, VG_ST_CAP, h + VG_ST_REC, m), m) == 1 {
             vg_n_st_add = wadd(vg_n_st_add, 1);
         }
         h = h + VG_ST_REC + m;
@@ -2238,7 +2238,7 @@ fn vg_st_try() -> u64 {
     h = qo;
     while i < k fuel PR_MAXTX {
         if h > VG_ST_CAP { rt_fatal(99); return 0; }
-        let s = vgl_mp_find(mem_sl(b, VG_ST_CAP, h, 32));
+        let s = mp_find(mem_sl(b, VG_ST_CAP, h, 32));
         if s == MP_NONE {
             vg_n_st_miss = wadd(vg_n_st_miss, 1);
             vgb_st_missn(b, h, i, k, ver);
@@ -2739,8 +2739,8 @@ fn vg_sb_add(q: u64) -> u64 {
         if h > VG_SB_CAP { rt_fatal(99); return 0; }
         let bl = vgb_sb_bl(b, h);
         let rl = vgb_sb_rl(b, h);
-        if bl > 0 && vgl_mp_find(mem_sl(b, VG_SB_CAP, h, 32)) == MP_NONE {
-            vgl_mp_add(mem_sl(b, VG_SB_CAP, h + VG_SB_TREC, bl), bl);
+        if bl > 0 && mp_find(mem_sl(b, VG_SB_CAP, h, 32)) == MP_NONE {
+            mp_add(mem_sl(b, VG_SB_CAP, h + VG_SB_TREC, bl), bl);
         }
         h = h + VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
         i = i + 1;
@@ -2763,7 +2763,7 @@ fn vg_sb_append(q: u64) -> u64 {
         if h > VG_SB_CAP { rt_fatal(99); return 0; }
         let bl = vgb_sb_bl(b, h);
         let rl = vgb_sb_rl(b, h);
-        let s = vgl_mp_find(mem_sl(b, VG_SB_CAP, h, 32));
+        let s = mp_find(mem_sl(b, VG_SB_CAP, h, 32));
         let took = 1;
         if s != MP_NONE {
             if s >= MP_N { rt_fatal(99); return 0; }   // mp_find: a slot or MP_NONE
@@ -2921,14 +2921,14 @@ fn vg_devp2p_line() -> u64 {
 }
 
 @span(h32, 32) fn node_dw_have(h32: u64) -> u64 {
-    if vgl_mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 || vg_iq_seen(h32) == 1 {
+    if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 || vg_iq_seen(h32) == 1 {
         return 1;
     }
     return vgl_vr_pool_has(h32);
 }
 
 @span(h32, 32) fn node_dw_get(h32: u64) -> u64 {
-    let s = vgl_mp_find(h32);
+    let s = mp_find(h32);
     if s != MP_NONE && s < MP_N {
         dw_gp = mp_raw[s];
         return mp_len[s];
@@ -3024,7 +3024,7 @@ var vg_gen_h: [u8; 32];
 fn node_idle(now: u64) -> u64 {
     if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
-        vgl_mp_poll(now);
+        mp_poll(now);
         vgl_rcw_dispatch();
         if pr_ready == 1 {
             vgl_pr_preclassify(now, VG_IDLE_PRE_MS);
@@ -3134,7 +3134,7 @@ fn vg_spec_run() -> u64 {
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
     let now = sk_now_ms();
-    vgl_mp_poll(now);
+    mp_poll(now);
     if vg_spec == 2 {
         vpx_wm_tick();               // TL_WARM_BUILD: the workers the child builds on
         flush();
@@ -3399,7 +3399,7 @@ var vg_pa_ms: u64;
     vt_extra_n = 0;
     let what = 0;
     let pnow = sk_now_ms();
-    vgl_mp_poll(pnow);
+    mp_poll(pnow);
     if vg_pace_v != wadd(view, 1) {
         vg_pace_v = wadd(view, 1);
         vg_pace_t0 = pnow;
@@ -3638,7 +3638,7 @@ var vg_pa_ms: u64;
     if vd_tr != 0 {
         vd_tr_ev('f', view, 0);
     }
-    vgl_mp_poll(sk_now_ms());
+    mp_poll(sk_now_ms());
     let s = sx_slot(view);
     let mine = 0;
     if s != SX_W * SX_NI && sv_myfin[s] != 0 {
@@ -3702,7 +3702,7 @@ var vg_pa_ms: u64;
     flush();
     vg_stats(0);
     // what arrived meanwhile, classified now rather than in our next build
-    vgl_mp_poll(sk_now_ms());
+    mp_poll(sk_now_ms());
     vgl_pr_preclassify(sk_now_ms(), VG_PRECLASS_MS);
     return 0;
 }
@@ -4353,10 +4353,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
 @trusted("node/import.tl's imp_px_summary (@legacy, not checked yet)") fn vgl_imp_px_summary() -> u64 { return imp_px_summary(); }
 @trusted("node/import.tl's imp_st_summary (@legacy, not checked yet)") fn vgl_imp_st_summary() -> u64 { return imp_st_summary(); }
-@trusted("node/mempool.tl's mp_add (@legacy, not checked yet)") fn vgl_mp_add(p: u64, n: u64) -> u64 { return mp_add(p, n); }
-@trusted("node/mempool.tl's mp_find (@legacy, not checked yet)") fn vgl_mp_find(h32: u64) -> u64 { return mp_find(h32); }
-@trusted("node/mempool.tl's mp_open (@legacy, not checked yet)") fn vgl_mp_open(path: u64) -> u64 { return mp_open(path); }
-@trusted("node/mempool.tl's mp_poll (@legacy, not checked yet)") fn vgl_mp_poll(now: u64) -> u64 { return mp_poll(now); }
 @trusted("node/propose.tl's pr_begin (@legacy, not checked yet)") fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_begin(parent, view, ts_ms); }
 @trusted("node/propose.tl's pr_end (@legacy, not checked yet)") fn vgl_pr_end(parent: u64, view: u64, out: u64) -> u64 { return pr_end(parent, view, out); }
 @trusted("node/propose.tl's pr_fork (@legacy, not checked yet)") fn vgl_pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_fork(parent, view, ts_ms); }
