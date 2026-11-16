@@ -337,4 +337,3 @@ fn nfin_verify(cert: u64, n: u64, hash: u64, number: u64, epoch_len: u64) -> u64
     nfin_r_view = cw_view;
     return 0;
 }
-@legacy;

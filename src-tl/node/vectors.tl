@@ -17,21 +17,36 @@ const MAX_TX = 65536;
 // node drivers keep half the input buffer again, as before the 1 GiB squeeze).
 const RAW_CAP = 134217728;
 
+@trusted("read(2) from stdin into inb[off..IN_CAP); halts unless off <= IN_CAP") fn vec_read(off: u64) -> u64 {
+    if off > IN_CAP {
+        exit(5);
+    }
+    return read(0, inb, off, IN_CAP - off);
+}
+
 fn read_in() -> u64 {
-    while 1 fuel 268435457 {
-        let r = read(0, inb, in_len, IN_CAP - in_len);
-        if r == 0 {
+    let k = 0;
+    while k < 268435457 fuel 268435457 {
+        k = k + 1;
+        let n = in_len;
+        if n > IN_CAP {
+            exit(5);
+        }
+        let r = vec_read(n);
+        if r == 0 || r > IN_CAP - n {
             break;
         }
-        in_len = in_len + r;
-        if in_len == IN_CAP {
+        n = n + r;
+        in_len = n;
+        if n == IN_CAP {
             // Input larger than the buffer: keep the complete lines read so
             // far and drop the rest (in_trunc tells the driver).
             cap_hit(CAP_INPUT);
             in_trunc = 1;
-            while in_len > 0 && inb[in_len - 1] != '\n' fuel IN_CAP {
-                in_len = in_len - 1;
+            while n > 0 && inb[n - 1] != '\n' fuel IN_CAP {
+                n = n - 1;
             }
+            in_len = n;
             break;
         }
     }
@@ -39,18 +54,40 @@ fn read_in() -> u64 {
 }
 
 fn skip_sp() -> u64 {
-    while ip < in_len && (inb[ip] == ' ' || inb[ip] == '\n' || inb[ip] == '\r') fuel IN_CAP {
-        ip = ip + 1;
+    let n = in_len;
+    if n > IN_CAP {
+        exit(5);
     }
+    let p = ip;
+    while p < n && (inb[p] == ' ' || inb[p] == '\n' || inb[p] == '\r') fuel IN_CAP {
+        p = p + 1;
+    }
+    ip = p;
     return 0;
 }
 
 fn get_dec() -> u64 {
     skip_sp();
+    let n = in_len;
+    if n > IN_CAP {
+        exit(5);
+    }
+    let p = ip;
     let v = 0;
-    while ip < in_len && inb[ip] >= '0' && inb[ip] <= '9' fuel 21 {
-        v = v * 10 + (inb[ip] - '0');
-        ip = ip + 1;
+    let d = 0;
+    while d < 21 && p < n && inb[p] >= '0' && inb[p] <= '9' fuel 21 {
+        let c = inb[p] - '0';
+        if v > 1844674407370955161 {
+            exit(5);
+        }
+        v = v * 10;
+        if c > 18446744073709551615 - v {
+            exit(5);
+        }
+        v = v + c;
+        p = p + 1;
+        ip = p;
+        d = d + 1;
     }
     return v;
 }
@@ -105,7 +142,7 @@ var hex16_ok: u64;
     return a | (b << 32);
 }
 
-fn get_hex(dst: u64) -> u64 {
+@trusted("decodes the hex at ip with raw stores at dst: callers pass a buffer that holds every byte of the line (get_hex never bounds its output)") fn get_hex(dst: u64) -> u64 {
     skip_sp();
     if ip + 1 < in_len && inb[ip] == '0' && inb[ip + 1] == 'x' {
         ip = ip + 2;
@@ -146,11 +183,16 @@ fn get_hex(dst: u64) -> u64 {
 
 fn get_tag() -> u64 {
     skip_sp();
-    if ip >= in_len {
+    let n = in_len;
+    if n > IN_CAP {
+        exit(5);
+    }
+    let p = ip;
+    if p >= n {
         return 0;
     }
-    let c = inb[ip];
-    ip = ip + 1;
+    let c = inb[p];
+    ip = p + 1;
     return c;
 }
 
@@ -159,13 +201,13 @@ var lbl: [u8; 128] = "blocks decoded identical hash_ok ctx txs tx_hash_ok fail d
 
 fn put_lbl(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 128 {
+    while i < 128 && k > 0 fuel 128 {
         if lbl[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while lbl[i] != ' ' fuel 128 {
+    while i < 128 && lbl[i] != ' ' fuel 128 {
         put(lbl[i]);
         i = i + 1;
     }
@@ -175,9 +217,14 @@ fn put_lbl(k: u64) -> u64 {
 
 // Skips the rest of the current line (vector lines a driver does not use).
 fn skip_line() -> u64 {
-    while ip < in_len && inb[ip] != '\n' fuel IN_CAP {
-        ip = ip + 1;
+    let n = in_len;
+    if n > IN_CAP {
+        exit(5);
     }
+    let p = ip;
+    while p < n && inb[p] != '\n' fuel IN_CAP {
+        p = p + 1;
+    }
+    ip = p;
     return 0;
 }
-@legacy;

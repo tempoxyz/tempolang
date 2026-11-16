@@ -382,4 +382,3 @@ fn spv_child() -> u64 {
     return 0;
 }
 
-@legacy;

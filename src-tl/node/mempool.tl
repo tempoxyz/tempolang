@@ -663,4 +663,3 @@ fn sc_get(h32: u64) -> u64 {
     vt_n_sc_hit = vt_n_sc_hit + 1;
     return e;
 }
-@legacy;
