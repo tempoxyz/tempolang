@@ -1,5 +1,9 @@
 // node pc_reg.tl: the AddressRegistry precompile 0xfdc0.. (TIP-1022, T3+)
-// at the node level. Reference: tempoxyz/tempo
+// at the node level: its views and the registration's host externs. The
+// call (tlg_address_registry_abi) and registerVirtualMaster are generated
+// by gen0 from examples/precompiles/address_registry.tl into
+// node/pc_lg_address_registry.tl; selectors it does not declare come here
+// (np_registry_views). Reference: tempoxyz/tempo
 // crates/precompiles/src/address_registry/{mod.rs,dispatch.rs},
 // crates/primitives/src/address.rs (TempoAddressExt).
 //
@@ -13,14 +17,10 @@
 // keccak(sender || salt) to start with four zero bytes (masterId = bytes
 // 4..7) and a valid master (not zero, virtual or a TIP-20 address).
 
-const RG_E_COLLISION = 0xd36e8de2;      // MasterIdCollision(address)
-const RG_E_MASTER = 0x8a3563c0;         // InvalidMasterAddress()
-const RG_E_POW = 0x981d64be;            // ProofOfWorkFailed()
 const RG_E_UNREG = 0xda56842c;          // VirtualAddressUnregistered()
 
 var rg_inited: u64;
 var rg_b: u64;           // scratch words rg_b + 32k, k < 8
-var rg_t: u64;           // MasterRegistered topic
 
 @once fn rg_init() -> u64 {
     if rg_inited == 1 {
@@ -28,7 +28,6 @@ var rg_t: u64;           // MasterRegistered topic
     }
     rg_inited = 1;
     rg_b = nd_alloc(32 * 8);
-    rg_t = np_c32(0xb5c59136d5edcbb7, 0x8af73e696fa65a73, 0xa2856c847f832a8d, 0x7be05cff85629015);
     return 0;
 }
 
@@ -50,86 +49,33 @@ fn np_reg_master(id4: u64, out20: u64) -> u64 {
     return NP_OK;
 }
 
-// registerVirtualMaster(bytes32 salt) -> bytes4
-fn rg_register(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 1) == 0 {
-        return np_rev_empty();
+// The registration's externs, computed on the host from its arguments at a
+// (sender, salt): valid_master is TempoAddressExt::is_valid_master (not
+// zero, virtual or a TIP-20 address); pow_ok and master_id_of are the
+// registration hash keccak256(sender || salt): its first 4 bytes zero, and
+// its bytes 4..7.
+var rg_hb: [u8; 96];
+
+fn tlg_address_registry_host_register_virtual_master(a: u64) -> u64 {
+    let p = bufaddr(rg_hb);
+    w_to_be(p, 0, a);
+    w_to_be(p, 32, a + 32);
+    let v = 1;
+    if hd_iszero(p + 12, 20) || np_is_virtual(p + 12) || np_is_tip20(p + 12) {
+        v = 0;
     }
-    let r = np_mut();
-    if r != NP_OK {
-        return r;
-    }
-    if hd_iszero(caller20, 20) || np_is_virtual(caller20) || np_is_tip20(caller20) {
-        return np_rev(RG_E_MASTER);
-    }
-    let p = rg_w(2);
-    hd_copy(p, caller20, 20);
-    hd_copy(p + 20, np_arg(inp, 0), 32);
-    let h = rg_w(3);
-    keccak256(p, 52, h);
-    if hd_iszero(h, 4) == 0 {
-        return np_rev(RG_E_POW);
-    }
-    let id = h + 4;
-    let m = rg_w(4);
-    r = np_reg_master(id, m);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_iszero(m, 20) == 0 {
-        np_rev(RG_E_COLLISION);
-        let npo1 = np_o();
-        hd_zero(npo1 + 4, 12);
-        hd_copy(npo1 + 16, m, 20);
-        np_out_len = 36;
-        return NP_REV;
-    }
-    let k = rg_w(0);
-    let v = rg_w(1);
-    hd_map(k, id, 4, 0);
-    r = np_group_load(np_a_fdc0, k);
-    if r != NP_OK {
-        return r;
-    }
-    hd_zero(v, 32);
-    hd_copy(v + 12, caller20, 20);
-    r = np_sstore(np_a_fdc0, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    // MasterRegistered(bytes4 indexed masterId, address indexed masterAddress)
-    let t = rg_w(5);
-    hd_copy(t, rg_t, 32);
-    hd_zero(t + 32, 64);
-    hd_copy(t + 32, id, 4);
-    hd_copy(t + 76, caller20, 20);
-    r = np_emit(np_a_fdc0, 3, t, t, 0);
-    if r != NP_OK {
-        return r;
-    }
-    let npo2 = np_o();
-    hd_zero(npo2, 32);
-    hd_copy(npo2, id, 4);
-    np_out_len = 32;
+    tlg_address_registry_in_valid_master = v;
+    keccak256(p + 12, 52, p + 64);
+    tlg_address_registry_in_pow_ok = hd_iszero(p + 64, 4);
+    tlg_address_registry_in_master_id_of = np_be(p + 68, 4);
     return NP_OK;
 }
 
-fn np_registry2(caller20: u64, inp: u64, n: u64) -> u64 {
+// The views: selector sel of the call inp[0..n], after the generated
+// call's input gas and ABI checks.
+fn np_registry_views(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     rg_init();
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        return np_rev_empty();
-    }
-    let sel = np_be(inp, 4);
-    if np_abi_ok(PA_REG, inp, n) == 0 {
-        return np_rev_empty();
-    }
-    if sel == 0x5c559d20 {
-        return rg_register(caller20, inp, n);
-    }
+    let r = NP_OK;
     if sel == 0xd84ab166 {
         // getMaster(bytes4)
         // bytes4: its first 4 bytes; the zero tail is checked from T11

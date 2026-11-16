@@ -352,7 +352,7 @@ fn tlg_nonce_do_check_and_mark_expiring_nonce(x0: u64, x1: u64) -> u64 {
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_nonce_abi(inp: u64, n: u64) -> u64 {
+fn tlg_nonce_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;

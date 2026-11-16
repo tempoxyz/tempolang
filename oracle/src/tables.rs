@@ -299,8 +299,7 @@ pub const TIP20_FACTORY: Table = Table {
 /// examples/precompiles/address_registry.tl
 pub const ADDRESS_REGISTRY: Table = Table {
     states: &[
-        ("registered", StateKind::Map1, [Ty::U64, Ty::U256], false),
-        ("master_of", StateKind::Map2, [Ty::U64, Ty::Address], false),
+        ("master", StateKind::Map1, [Ty::U64, Ty::U256], false),
         ("valid_master", StateKind::Map1, [Ty::Address, Ty::U256], true),
         ("pow_ok", StateKind::Map2, [Ty::Address, Ty::Bytes32], true),
         ("master_id_of", StateKind::Map2, [Ty::Address, Ty::Bytes32], true),
