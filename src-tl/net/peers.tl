@@ -3,7 +3,7 @@
 // member (the members dial us), polled together. Build after net/conn.tl,
 // net/p2p.tl and net/args.tl. Names np_.
 //
-//   np_init(sk, ns, nsn, keys, n, me)  our ed25519 secret, the stream
+//   npv_init(sk, ns, nsn, keys, n, me)  our ed25519 secret, the stream
 //                            namespace, the committee's ed25519 keys (n x 32
 //                            bytes, participant order, n <= NP_MAX) and our
 //                            index
@@ -48,7 +48,7 @@
 // used), never per connection or per message.
 
 const NP_MAX = 16;
-// NP_MAX member keys of 32 bytes: np_init's keys span
+// NP_MAX member keys of 32 bytes: npv_init's keys span
 const NP_KEYB = 512;
 const NP_PEND = 8;
 const NP_PING = 5000;
@@ -86,7 +86,7 @@ var np_lfd: u64;
 var np_pfd: [u8; 200];
 var np_pidx: [u64; 25];
 var np_buf: u64;
-var np_out: u64;
+var npv_out: u64;
 var np_lping: u64;
 @range(16) var np_rr: u64;
 
@@ -119,7 +119,7 @@ var np_qdrops: u64;
 
 // keys maps NP_KEYB bytes (NP_MAX member keys; the caller may append keys
 // past n later, np_grow).
-@span(sk, 32, keys, NP_KEYB) fn np_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
+@span(sk, 32, keys, NP_KEYB) fn npv_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
     np_sk = sk;
     np_ns = ns;
     np_nsn = nsn;
@@ -154,16 +154,16 @@ var np_qdrops: u64;
         np_hc = mem_alloc8(NP_PEND * NS_BYTES);
         np_hb = mem_alloc8(NP_PEND * 160);
         np_buf = mem_alloc8(NP_CAP + 64);
-        np_out = mem_alloc8(NP_CAP + 64);
+        npv_out = mem_alloc8(NP_CAP + 64);
     }
     return 0;
 }
 
-// Getters for the mappings np_init and np_take make (each global's only
+// Getters for the mappings npv_init and np_take make (each global's only
 // assignment is that mapping; 0 before it, which halts).
 const NP_HCB = 36864;
 const NP_HBB = 1280;
-@trusted("np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NS_BYTES) @pre(i < NP_MAX) fn np_g_c(i: u64) -> u64 {
+@trusted("np_c[i] is 0 or the NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0") @span(return, NS_BYTES) @pre(i < NP_MAX) fn np_g_c(i: u64) -> u64 {
     let c = np_c[i];
     if c == 0 {
         rt_fatal(70);
@@ -190,7 +190,7 @@ const NP_HBB = 1280;
     return b;
 }
 
-@trusted("np_hc is 0 or the NP_PEND * NS_BYTES-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NP_HCB) fn np_g_hc() -> u64 {
+@trusted("np_hc is 0 or the NP_PEND * NS_BYTES-byte mem_alloc8 block npv_init made (its only assignment); halts on 0") @span(return, NP_HCB) fn np_g_hc() -> u64 {
     if np_hc == 0 {
         rt_fatal(70);
         return 0;
@@ -198,7 +198,7 @@ const NP_HBB = 1280;
     return np_hc;
 }
 
-@trusted("np_hb is 0 or the NP_PEND * 160-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NP_HBB) fn np_g_hb() -> u64 {
+@trusted("np_hb is 0 or the NP_PEND * 160-byte mem_alloc8 block npv_init made (its only assignment); halts on 0") @span(return, NP_HBB) fn np_g_hb() -> u64 {
     if np_hb == 0 {
         rt_fatal(70);
         return 0;
@@ -206,7 +206,7 @@ const NP_HBB = 1280;
     return np_hb;
 }
 
-@trusted("np_buf is 0 or the NP_CAP + 64-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NP_RCAP) fn np_g_buf() -> u64 {
+@trusted("np_buf is 0 or the NP_CAP + 64-byte mem_alloc8 block npv_init made (its only assignment); halts on 0") @span(return, NP_RCAP) fn np_g_buf() -> u64 {
     if np_buf == 0 {
         rt_fatal(70);
         return 0;
@@ -214,15 +214,15 @@ const NP_HBB = 1280;
     return np_buf;
 }
 
-@trusted("np_out is 0 or the NP_CAP + 64-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NP_RCAP) fn np_g_out() -> u64 {
-    if np_out == 0 {
+@trusted("npv_out is 0 or the NP_CAP + 64-byte mem_alloc8 block npv_init made (its only assignment); halts on 0") @span(return, NP_RCAP) fn np_g_out() -> u64 {
+    if npv_out == 0 {
         rt_fatal(70);
         return 0;
     }
-    return np_out;
+    return npv_out;
 }
 
-@trusted("np_sk is 0 or np_init's sk, which np_init's @span(sk, 32) proves maps 32 bytes (its only assignment); halts on 0") @span(return, 32) fn np_g_sk() -> u64 {
+@trusted("np_sk is 0 or npv_init's sk, which npv_init's @span(sk, 32) proves maps 32 bytes (its only assignment); halts on 0") @span(return, 32) fn np_g_sk() -> u64 {
     if np_sk == 0 {
         rt_fatal(70);
         return 0;
@@ -282,7 +282,7 @@ fn np_add(a: u64, b: u64) -> u64 {
 }
 
 // Member i's ed25519 key (keys holds at least np_n of them).
-@trusted("np_keys is 0 or np_init's keys, which np_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise") @span(return, 32) @pre(i < NP_MAX) fn np_key(i: u64) -> u64 {
+@trusted("np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise") @span(return, 32) @pre(i < NP_MAX) fn np_key(i: u64) -> u64 {
     if np_keys == 0 || i >= np_n || i >= NP_MAX {
         rt_fatal(70);
         return 0;
@@ -768,7 +768,7 @@ fn np_ping_all(now: u64) -> u64 {
     let i = 0;
     while i < np_n fuel NP_MAX {
         if np_fd[i] != U64_ALL {
-            np_send_framed(i, np_out, pp_ping(np_g_out()));
+            np_send_framed(i, npv_out, pp_ping(np_g_out()));
         }
         i = i + 1;
     }
@@ -1030,9 +1030,9 @@ fn np_poll(ms: u64) -> u64 {
 
 var np_tx: u64;
 
-// Allocated by np_init, so the send paths a @run handler reaches never
+// Allocated by npv_init, so the send paths a @run handler reaches never
 // allocate.
-@trusted("np_tx is 0 or the NP_CAP + 64-byte mem_alloc8 block np_init made (its only assignment); halts on 0") @span(return, NP_RCAP) fn np_txbuf() -> u64 {
+@trusted("np_tx is 0 or the NP_CAP + 64-byte mem_alloc8 block npv_init made (its only assignment); halts on 0") @span(return, NP_RCAP) fn np_txbuf() -> u64 {
     if np_tx == 0 {
         rt_fatal(70);
         return 0;

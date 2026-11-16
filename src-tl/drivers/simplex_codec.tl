@@ -360,7 +360,7 @@ fn main() -> u64 {
         cwt_len = cwf_load(cwt_buf, 1048576);
     }
     let g = arena_alloc(32);
-    sx_init(0, 4, 4, 1, 1, 0, 1000, g);
+    sxv_init(0, 4, 4, 1, 1, 0, 1000, g);
     cwt_verify_init();
     cwt_pos = 0;
     while cwt_pos < cwt_len fuel 1048576 {

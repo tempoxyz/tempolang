@@ -633,7 +633,7 @@ fn lfetched(j: u64, i: u64, w0: u64, n: u64) -> u64 {
     let w = w0;
     while w < w0 + n fuel SX_W {
         sx_select(i);
-        let s = sx_slot(w);
+        let s = sxv_slot(w);
         let kind = 9;
         let parent = 0;
         let b = 0;
@@ -981,7 +981,7 @@ fn lsq_refuse(j: u64, v: u64) -> u64 {
     if t == 0 {
         return 0;
     }
-    let s = sx_slot(v);
+    let s = sxv_slot(v);
     if s == SX_W * SX_NI {
         return 0;
     }
@@ -1024,7 +1024,7 @@ fn llag_check(j: u64, v: u64, b: u64) -> u64 {
         return 0;
     }
     sx_select(j);
-    let s = sx_slot(v);
+    let s = sxv_slot(v);
     if s == SX_W * SX_NI || sx_view[j] != v || sv_mynull[s] != 0 {
         return 0;
     }
@@ -1089,13 +1089,13 @@ fn ltimer(j: u64) -> u64 {
         w = v - 4;
     }
     while w <= v fuel 8 {
-        let s = sx_slot(w);
+        let s = sxv_slot(w);
         if s != SX_W * SX_NI {
             lcert_slot(j, s, 1);
         }
         w = w + 1;
     }
-    let sf = sx_slot(sx_finv[j]);
+    let sf = sxv_slot(sx_finv[j]);
     if sf != SX_W * SX_NI {
         lcert_slot(j, sf, 1);
     }
@@ -1379,7 +1379,7 @@ fn lrun(seed: u64, views: u64, max_steps: u64) -> u64 {
         sq_select(j);
         sq_reset(0);
         lsp_next[j] = 0;
-        sx_init(j, NN, j, 0, 0, loff, LT, lgen);
+        sxv_init(j, NN, j, 0, 0, loff, LT, lgen);
         down_until[j] = 0;
         lastrep[j] = 0;
         fin_view[j] = 0;
@@ -1657,7 +1657,7 @@ fn ldump() -> u64 {
             w = v - 3;
         }
         while w <= v + 1 fuel 8 {
-            let s = sx_slot(w);
+            let s = sxv_slot(w);
             put(' '); put_num(w); put(':');
             if s == SX_W * SX_NI {
                 put('-');

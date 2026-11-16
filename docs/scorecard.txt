@@ -10,9 +10,9 @@ max trusted_lines 8389
 max trusted_fns 1059
 max forwarders 110
 max legacy_files 80
-max duplicates 81
-max dup_names 18
-max dup_renames 20
+max duplicates 77
+max dup_names 14
+max dup_renames 16
 max dup_bodies 63
 max spec_only 17
 max spec_only_twins 14

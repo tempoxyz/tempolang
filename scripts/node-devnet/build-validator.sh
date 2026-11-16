@@ -40,18 +40,14 @@ for x in $(cat "$S/tests/sx_validator.files"); do
   case "$x" in crypto/*) case " $NODE " in *"/$(basename "$x") "*) continue;; esac;; esac
   SX="$SX $S/$x"
 done
-# The validator's names that the node's also define (exec/state.tl's sx_*,
-# node/pc.tl's np_*, node/pc_vc.tl's vc_init)
-# are renamed on the validator's side.
-REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; s/\bvc_init\b/vcv_init/g'
 # each file, a newline and the 0x1c separator that scopes priv items
 # (scripts/test.sh). Whole-line comments are emptied (line numbers stay) so
 # the validator's source stays under tlc's MAX_SRC.
 NC='s|^[[:space:]]*//.*$||'
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
-  for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC; $REN" "$x"; printf '\n\034'; done
+  for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl $S/node/vpx.tl $S/node/spv.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
-  sed "$NC; $REN" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
+  sed "$NC" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 # comment-only lines go blank (line numbers kept) to stay under MAX_SRC
 # into a file of this build's own, renamed over O: builds of the same O at

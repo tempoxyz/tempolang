@@ -206,8 +206,8 @@ for b in validator follower; do
     awk -F '\t' '{ c[$1]++; w[$1] = w[$1] " " $2 } END { for (k in c) if (c[k] > 1) print k w[k] }'
 done | sort | awk '!s[$1]++' > "$T/dup_names"
 # (b) a name a build renames with sed in a file that defines it: two
-# definitions linked under two names (REN in
-# build-validator.sh, SED in node/sources.sh, TRS in node-follow/build.sh)
+# definitions linked under two names (SED in node/sources.sh, TRS in
+# node-follow/build.sh)
 for b in validator follower; do
   L=$T/log/$b
   awk -F '\t' '

@@ -949,7 +949,7 @@ var vd_seed_bad: u64;
         return 0;
     }
     ps_done[e] = 1;
-    let s1 = sx_slot(wadd(view, 1));
+    let s1 = sxv_slot(wadd(view, 1));
     if s1 != SX_W * SX_NI && sv_leader[s1] != 0 {
         return 0;
     }
@@ -1259,7 +1259,7 @@ fn vd_sr_need(now: u64, v: u64, pv: u64, leader: u64, signer: u64) -> u64 {
     if cok == 1 {
         rv_cert(cok, b, cl);
     }
-    if kind != VoteKind.Nullify && sx_slot(v) != SX_W * SX_NI && sb_find(pl) == U64_ALL {
+    if kind != VoteKind.Nullify && sxv_slot(v) != SX_W * SX_NI && sb_find(pl) == U64_ALL {
         rv_want(pl, wadd(now, VD_FETCH_CERT));
     }
     let pas = sx_passive[0];
@@ -1620,10 +1620,10 @@ fn vd_dv_tick(max: u64) -> u64 {
         vd_cert_later(now);
         return 0;
     }
-    let s = sx_slot(cw_view);
+    let s = sxv_slot(cw_view);
     // a certificate whose seed already set the next view's leader adds
     // nothing once its kind is known for the view
-    let s1 = sx_slot(wadd(cw_view, 1));
+    let s1 = sxv_slot(wadd(cw_view, 1));
     let seeded = 0;
     if s1 != SX_W * SX_NI && sv_leader[s1] != 0 {
         seeded = 1;
@@ -2209,7 +2209,7 @@ fn vd_not_next() -> u64 {
     if me == U64_ALL {
         me = n;
     }
-    sx_init(0, n, me, 1, epoch, 0, vd_tmo, bound);
+    sxv_init(0, n, me, 1, epoch, 0, vd_tmo, bound);
     sq_select(0);
     sq_reset(epoch);
     vd_sp_next = 0;
@@ -2976,7 +2976,7 @@ fn main() -> u64 {
         store8(ns + 6 + i, load8(suf + i));
         i = i + 1;
     }
-    np_init(sk, ns, 17, bufaddr(vd_keys), vd_npeer, gme);
+    npv_init(sk, ns, 17, bufaddr(vd_keys), vd_npeer, gme);
     if np_listen(port) == 0 {
         vd_die(8);
     }

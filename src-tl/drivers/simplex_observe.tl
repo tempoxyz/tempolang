@@ -105,7 +105,7 @@ fn ob_puthex(a: u64, n: u64) -> u64 {
 }
 
 fn ob_reset() -> u64 {
-    sx_init(0, 4, 4, 1, ob_epoch, 0, 1000000, ob_gen);
+    sxv_init(0, 4, 4, 1, ob_epoch, 0, 1000000, ob_gen);
     return 0;
 }
 

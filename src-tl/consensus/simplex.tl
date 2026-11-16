@@ -83,7 +83,7 @@ const SX_NMAX = 16;
 const SX_W = 64;
 const SX_P = 32;
 const SX_W2 = 130;
-// Slots of all instances (SX_W * SX_NI): sx_slot's 'none'.
+// Slots of all instances (SX_W * SX_NI): sxv_slot's 'none'.
 const SX_NS = 256;
 const SX_OBMAX = 64;
 const SX_RETX = 4;
@@ -141,7 +141,7 @@ var sx_ready: u64;
 var sx_mem: u64;
 
 // Per instance configuration.
-@range(16) var sx_n: [u64; SX_NI];
+@range(16) var sxv_n: [u64; SX_NI];
 var sx_me: [u64; SX_NI];
 var sx_passive: [u64; SX_NI];
 var sx_epoch: [u64; SX_NI];
@@ -185,7 +185,7 @@ var sp_ver: [u64; 8192];
 
 // Arena: digests (per proposal), genesis, finalized digest, journal, scratch.
 var sx_dig: u64;
-var sx_gen: [u64; SX_NI];
+var sxv_gen: [u64; SX_NI];
 var sx_findig: u64;
 var sx_jbuf: u64;
 var sx_jlen: [u64; SX_NI];
@@ -366,7 +366,7 @@ fn sx_select(i: u64) -> u64 {
 }
 
 fn sx_f() -> u64 {
-    let n = sx_n[sx_inst];
+    let n = sxv_n[sx_inst];
     if n > 0 {
         return (n - 1) / 3;
     }
@@ -376,7 +376,7 @@ fn sx_f() -> u64 {
 }
 
 fn sx_quorum() -> u64 {
-    let n = sx_n[sx_inst];
+    let n = sxv_n[sx_inst];
     if n == 0 {
         rt_fatal(70);
         return 0;
@@ -420,7 +420,7 @@ fn sx_quorum() -> u64 {
 
 // Leader of view v, or SX_NOLEADER while its seed is unknown.
 fn sx_leader(v: u64) -> u64 {
-    let n = sx_n[sx_inst];
+    let n = sxv_n[sx_inst];
     if sx_elect[sx_inst] == SX_EL_RR {
         let lo = sx_loff[sx_inst];
         // (v + lo) % n trapped where v + lo overflows or n is 0
@@ -437,7 +437,7 @@ fn sx_leader(v: u64) -> u64 {
         rt_fatal(70);
         return SX_NOLEADER;
     }
-    let s = sx_slot(v);
+    let s = sxv_slot(v);
     if s < SX_NS {
         let ld = sv_leader[s];
         if ld != 0 {
@@ -463,7 +463,7 @@ fn sx_leader(v: u64) -> u64 {
 }
 
 // Slot of view v if it is in the window and holds v, else SX_W * SX_NI.
-fn sx_slot(v: u64) -> u64 {
+fn sxv_slot(v: u64) -> u64 {
     let s = sx_ib + v % SX_W;
     if sv_view[s] == v && v != 0 {
         return s;
@@ -581,7 +581,7 @@ fn sx_claim(v: u64) -> u64 {
 @pre(s < SX_NS) fn sx_count_notar(s: u64, k1: u64) -> u64 {
     let c = 0;
     let i = 0;
-    let n = sx_n[sx_inst];
+    let n = sxv_n[sx_inst];
     while i < n fuel SX_NMAX {
         if vt_notar[s * SX_NMAX + i] == k1 && c < SX_NMAX {
             c = c + 1;
@@ -594,7 +594,7 @@ fn sx_claim(v: u64) -> u64 {
 @pre(s < SX_NS) fn sx_count_fin(s: u64, k1: u64) -> u64 {
     let c = 0;
     let i = 0;
-    let n = sx_n[sx_inst];
+    let n = sxv_n[sx_inst];
     while i < n fuel SX_NMAX {
         if vt_fin[s * SX_NMAX + i] == k1 && c < SX_NMAX {
             c = c + 1;
@@ -607,7 +607,7 @@ fn sx_claim(v: u64) -> u64 {
 @pre(s < SX_NS) fn sx_count_null(s: u64) -> u64 {
     let c = 0;
     let i = 0;
-    let n = sx_n[sx_inst];
+    let n = sxv_n[sx_inst];
     while i < n fuel SX_NMAX {
         if c < SX_NMAX {
             c = c + vt_null[s * SX_NMAX + i];
@@ -713,7 +713,7 @@ fn sx_alt_find(v: u64) -> u64 {
         a = a + 1;
     }
     if e < w {
-        let sw = sx_slot(w);
+        let sw = sxv_slot(w);
         if sw < SX_NS && sv_cnull[sw] != 0 {
             e = w;
         }
@@ -961,7 +961,7 @@ fn sx_notarized_dig(pv: u64) -> u64 {
     if pv == 0 {
         return sx_genesis();
     }
-    let s = sx_slot(pv);
+    let s = sxv_slot(pv);
     if s < SX_NS {
         let c = sv_cnotar[s];
         if c != 0 {
@@ -1013,7 +1013,7 @@ fn sx_have_notar(pv: u64) -> u64 {
     }
     let pd = sx_notarized_dig(pv);
     if pd == 0 {
-        let sp = sx_slot(pv);
+        let sp = sxv_slot(pv);
         if sx_mutant != SXM_NO_PARENT_NOTAR || sp >= SX_NS || sv_np[sp] == 0 {
             return 0;
         }
@@ -1350,7 +1350,7 @@ fn sx_enter(v: u64) -> u64 {
 // are in the window and above the last reported view; sx_fin_view/sx_fin_dig
 // get (view, digest) per finalized proposal, oldest first.
 fn sx_report(v: u64) -> u64 {
-    let s = sx_slot(v);
+    let s = sxv_slot(v);
     if s >= SX_NS {
         return 0;
     }
@@ -1372,7 +1372,7 @@ fn sx_report(v: u64) -> u64 {
         if pv == 0 || pv <= sx_reported[sx_inst] {
             break;
         }
-        sw = sx_slot(pv);
+        sw = sxv_slot(pv);
         if sw >= SX_NS || sv_cnotar[sw] == 0 || sv_rep[sw] != 0 {
             break;
         }
@@ -1443,7 +1443,7 @@ fn sx_step_round() -> u64 {
     let lim = v + SX_W;
     let t = 0;
     while w < lim && t < SX_W2 fuel SX_W2 {
-        let sw = sx_slot(w);
+        let sw = sxv_slot(w);
         if sw < SX_NS && sv_cfin[sw] != 0 && sv_rep[sw] == 0 {
             sx_report(w);
         }
@@ -1508,7 +1508,7 @@ fn sx_step_round() -> u64 {
     w = v + 1;
     t = 0;
     while w < lim && t < SX_W fuel SX_W {
-        let sw = sx_slot(w);
+        let sw = sxv_slot(w);
         if sw < SX_NS && (sv_cnotar[sw] != 0 || sv_cnull[sw] != 0) {
             best = w;
         }
@@ -1558,7 +1558,7 @@ fn sx_begin(now: u64) -> u64 {
         sx_fault(SX_F_STALE);
         return 0;
     }
-    let n = sx_n[sx_inst];
+    let n = sxv_n[sx_inst];
     if signer >= n || signer == sx_me[sx_inst] {
         sx_fault(SX_F_SIGNER);
         return 0;
@@ -1624,7 +1624,7 @@ fn sx_begin(now: u64) -> u64 {
     if s >= SX_NS || sv_leader[s] != 0 {
         return 0;
     }
-    let n = sx_n[sx_inst];
+    let n = sxv_n[sx_inst];
     if n == 0 {
         rt_fatal(70);
         return 0;
@@ -1764,7 +1764,7 @@ fn sx_begin(now: u64) -> u64 {
             }
             let t = 0;
             while w <= v && t < SX_W fuel SX_W {
-                let sw = sx_slot(w);
+                let sw = sxv_slot(w);
                 if sw < SX_NS {
                     sx_rebroadcast(sw);
                 }
@@ -1802,14 +1802,14 @@ fn sx_reset_state() -> u64 {
 
 // Configure instance i: n validators, own index me (n for an observer),
 // passive (1 = never vote), epoch, leader offset, timeout, 32-byte genesis.
-@span(genesis, 32) fn sx_init(i: u64, n: u64, me: u64, passive: u64, epoch: u64, loff: u64, tmo: u64, genesis: u64) -> u64 {
+@span(genesis, 32) fn sxv_init(i: u64, n: u64, me: u64, passive: u64, epoch: u64, loff: u64, tmo: u64, genesis: u64) -> u64 {
     sx_mem_init();
     if i >= SX_NI || n > SX_NMAX {
         rt_fatal(70);
         return 0;
     }
     sx_select(i);
-    sx_n[i] = n;
+    sxv_n[i] = n;
     sx_me[i] = me;
     sx_passive[i] = passive;
     sx_epoch[i] = epoch;
@@ -1830,7 +1830,7 @@ fn sx_reset_state() -> u64 {
 }
 
 // Leader election of instance i (SX_EL_RR, SX_EL_V0 or SX_EL_V1), after
-// sx_init; Tempo's voter uses SX_EL_V0 / SX_EL_V1 (by the epoch's hardfork).
+// sxv_init; Tempo's voter uses SX_EL_V0 / SX_EL_V1 (by the epoch's hardfork).
 fn sx_elector(i: u64, mode: u64) -> u64 {
     if i < SX_NI {
         sx_elect[i] = mode;

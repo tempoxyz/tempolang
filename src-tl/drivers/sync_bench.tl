@@ -773,7 +773,7 @@ fn main() -> u64 {
         ed25519_pubkey(sks + 32 * i, keys + 32 * i);
         i = i + 1;
     }
-    np_init(sks, bufaddr(sb_ns), 5, keys, npeer + 1, 0);
+    npv_init(sks, bufaddr(sb_ns), 5, keys, npeer + 1, 0);
     np_lfd = sk_listen(2130706433, 0);
     store64(bufaddr(sb_alen), 16);
     syscall6(51, np_lfd, bufaddr(sb_sa), bufaddr(sb_alen), 0, 0, 0);

@@ -27,7 +27,7 @@ fn main() -> u64 {
         na_key(keys + 32 * i, 10 + i);
         i = i + 1;
     }
-    np_init(sk, bufaddr(na_ns), 6, keys, 4, 0);
+    npv_init(sk, bufaddr(na_ns), 6, keys, 4, 0);
     np_lfd = sk_listen(2130706433, 0);
     if np_lfd == U64_ALL {
         put('F'); put(' '); put('l'); put(10); flush();

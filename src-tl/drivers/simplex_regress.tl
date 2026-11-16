@@ -76,7 +76,7 @@ fn rg_init() -> u64 {
     rg_cert = 1;
     rg_prop = 0;
     rg_fin = 0;
-    sx_init(0, 4, 0, 0, 0, 0, 100, rg_g);
+    sxv_init(0, 4, 0, 0, 0, 0, 100, rg_g);
     return 0;
 }
 
@@ -234,7 +234,7 @@ fn sc_restore_epoch() -> u64 {
     rg_nullify_to(40);
     // the same journal, read back by the voter of epoch 1
     let jl = sx_jlen[0];
-    sx_init(0, 4, 0, 0, 1, 0, 100, rg_g);
+    sxv_init(0, 4, 0, 0, 1, 0, 100, rg_g);
     sx_jlen[0] = jl;
     sx_restore(1000);
     let ok = 1;
@@ -252,12 +252,12 @@ fn sc_edge_evict() -> u64 {
     rg_init();
     rg_notarize_v1(21);
     let ok = 1;
-    if sx_view[0] != 2 || sx_slot(1) == SX_W * SX_NI {
+    if sx_view[0] != 2 || sxv_slot(1) == SX_W * SX_NI {
         ok = 0;
     }
     // view 65 shares view 1's slot and is 63 views ahead of view 2
     sx_on_vote(10, VoteKind.Nullify, 3, 0, 65, 0, rg_g);
-    let s = sx_slot(1);
+    let s = sxv_slot(1);
     if s == SX_W * SX_NI || sv_cnotar[s] == 0 || sv_mynotar[s] == 0 {
         ok = 0;
     }

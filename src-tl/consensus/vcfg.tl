@@ -48,14 +48,14 @@ const VC_MAXN = 256;
     return 0;
 }
 
-@once fn vc_init() -> u64 {
+@once fn vcv_init() -> u64 {
     if vc_buf == 0 {
         vc_buf = mem_alloc8(VC_BUF);
     }
     return 0;
 }
 
-@trusted("vc_buf is 0 or the VC_BUF-byte mapping vc_init made (its only assignment); halts on 0") @span(return, VC_BUF) fn vc_b() -> u64 {
+@trusted("vc_buf is 0 or the VC_BUF-byte mapping vcv_init made (its only assignment); halts on 0") @span(return, VC_BUF) fn vc_b() -> u64 {
     if vc_buf == 0 { rt_fatal(70); return 0; }
     return vc_buf;
 }
@@ -109,7 +109,7 @@ const VC_MAXN = 256;
 }
 
 fn vc_rotation() -> u64 {
-    vc_init();
+    vcv_init();
     vc_small(4, vc_at(64));
     vc_sload_h(vc_at(64), vc_at(96));
     return vc_u64(vc_at(96), 0);
@@ -169,7 +169,7 @@ fn vc_rotation() -> u64 {
 }
 
 @span(key, 32) fn vc_ingress(key: u64) -> u64 {
-    vc_init();
+    vcv_init();
     vc_small(6, vc_at(64));
     vc_sload_h(vc_at(64), vc_at(96));
     let n = vc_u64(vc_at(96), 0);
@@ -222,7 +222,7 @@ fn vc_rotation() -> u64 {
 }
 
 @span(out, VC_PLEN) fn vc_players(out: u64) -> u64 {
-    vc_init();
+    vcv_init();
     vc_small(6, vc_at(64));
     vc_sload_h(vc_at(64), vc_at(96));
     let n = vc_u64(vc_at(96), 0);
