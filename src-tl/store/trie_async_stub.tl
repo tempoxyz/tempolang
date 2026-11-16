@@ -21,6 +21,13 @@ var ta_root_us: u64;
 var ta_idle_us: u64;
 var ta_max_us: u64;
 var ta_nbig: u64;
+var ta_pr: u64;
+var pr_waits: u64;
+var pr_wait_us: u64;
+var ta_fin_us: u64;
+var pr_s_us: u64;
+var pr_a_us: u64;
+var pr_idle_us: u64;
 
 @trusted("stub: a follower build without the full state refuses an A line and halts (exit 8)") fn ta_start() -> u64 {
     exit(8);

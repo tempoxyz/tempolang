@@ -689,6 +689,16 @@ fn root_eof() -> u64 {
             rk = rk + 1;
         }
         put('\n');
+        if ta_pr != 0 {
+            // "proot k=<queue> waits=<committer waits> wait_us= fin_us=<EOF
+            // to the last check> s_us= a_us= idle_us=<root processes, summed>"
+            rk = 0;
+            while rk < 7 fuel 7 {
+                pr_say(rk);
+                rk = rk + 1;
+            }
+            put('\n');
+        }
         cr_report();
         n_state_ok = n_state_ok + ta_checked;
         n_state_def = n_state_def - ta_checked;
@@ -745,6 +755,47 @@ fn rp_say(k: u64) -> u64 {
     }
     while lo < i fuel 64 {
         put(rp_w[lo]);
+        lo = lo + 1;
+    }
+    put_num(v);
+    return 0;
+}
+
+var pr_w: [u8; 64] = "proot k= waits= wait_us= fin_us= s_us= a_us= idle_us=";
+fn pr_say(k: u64) -> u64 {
+    let v = ta_pr;
+    if k == 1 {
+        v = pr_waits;
+    } else if k == 2 {
+        v = pr_wait_us;
+    } else if k == 3 {
+        v = ta_fin_us;
+    } else if k == 4 {
+        v = pr_s_us;
+    } else if k == 5 {
+        v = pr_a_us;
+    } else if k == 6 {
+        v = pr_idle_us;
+    }
+    let i = 0;
+    let n = 0;
+    while n <= k fuel 64 {
+        if pr_w[i] == '=' {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    let lo = i - 1;
+    while lo > 0 && pr_w[lo - 1] != ' ' fuel 64 {
+        lo = lo - 1;
+    }
+    if k == 0 {
+        lo = 0;
+    } else {
+        put(' ');
+    }
+    while lo < i fuel 64 {
+        put(pr_w[lo]);
         lo = lo + 1;
     }
     put_num(v);
