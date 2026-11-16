@@ -250,7 +250,7 @@ fn main() -> u64 {
     let t1 = sk_now_ms();
     dl_puts(bufaddr(dl_s_hs), 32);
     let b = bufaddr(dl_b);
-    let n = dp_hello(b, mem_at(c, RX_SIZE, RX_PUB));
+    let n = dp_hello(b, mem_sl(c, RX_SIZE, RX_PUB, 64));
     if dp_send(c, fd, 0, b, n) != 0 {
         dl_fail(101);
     }
@@ -298,7 +298,7 @@ fn main() -> u64 {
     }
     let fh = fi_compute(bufaddr(dl_gen), 0, 0, t0 / 1000);
     let fnx = fi_next;
-    n = dp_status(b, netid, bufaddr(dl_head), bufaddr(dl_gen), fh, fnx);
+    n = dp_status(b, netid, dl_head, dl_gen, fh, fnx);
     if dp_send(c, fd, 0x10, b, n) != 0 {
         dl_fail(104);
     }
@@ -408,7 +408,7 @@ fn main() -> u64 {
             mem_st8(b, 8192, 5, 0xc0 + sz);
             let p = 6 + sz;
             mem_st8(b, 8192, p, 0xe1);
-            let q = rlp_put_bytes_s(dl_b, 8192, p + 1, bufaddr(dl_txh), 32);
+            let q = rlp_put_bytes_s(dl_b, 8192, p + 1, dl_txh, 32);
             if q > 64 {
                 // never: 32 bytes take 33
                 rt_fatal(70);

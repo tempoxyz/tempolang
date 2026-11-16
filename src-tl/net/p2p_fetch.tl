@@ -198,7 +198,7 @@ fn pf_read_hello() -> u64 {
 }
 
 fn pf_status_msg(b: u64, fh: u64, fnx: u64) -> u64 {
-    return dp_status(b, pf_net, bufaddr(pf_gen), bufaddr(pf_gen), fh, fnx);
+    return dp_status(b, pf_net, pf_gen, pf_gen, fh, fnx);
 }
 
 fn pf_read_status() -> u64 {
@@ -864,7 +864,7 @@ fn pf_get_headers(oh: u64, on: u64, amount: u64) -> u64 {
     // its list header in front of it at 176
     let p = 8;
     if oh != 0 {
-        p = pf_add(p, rlp_put_bytes_s(pf_rq, 256, p, oh, 32));
+        p = pf_add(p, rlp_put_bytes_s(pf_rq, 256, p, pf_tip, 32));
     } else {
         p = pf_add(p, rlp_put_u64_s(pf_rq, 256, p, on));
     }
@@ -934,7 +934,7 @@ var pf_th: [u8; 32];
 // (the peer does not hold it yet).
 fn pf_tip_number() -> u64 {
     pf_tip_asked = 1;
-    if pf_get_headers(bufaddr(pf_tip), 0, 1) != 0 {
+    if pf_get_headers(1, 0, 1) != 0 {
         return 1;
     }
     if pf_mp >= pf_me {
@@ -1026,7 +1026,12 @@ fn pf_batch_run() -> u64 {
         let lb = pf_add(pf_add(8, k), lh);
         let j = 0;
         while j < m fuel 1025 {
-            rlp_put_bytes_s(pf_tb, 65536, pf_add(lb, j * 33), pf_add(pf_hh, (nb + j) * 32), 32);
+            let hi = pf_add(nb, j);
+            if hi > PF_BMAX {
+                rt_fatal(70);
+                return 0;
+            }
+            rlp_put_bytes_s(pf_tb, 65536, pf_add(lb, j * 33), mem_sl(pf_hhg(), PF_HHN, hi * 32, 32), 32);
             j = j + 1;
         }
         let all = pf_add(pf_add(k, lh), hl);
