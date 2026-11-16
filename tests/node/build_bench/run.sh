@@ -24,6 +24,13 @@
 #    it (NB_SEAL_BAD): the executor must stop (nb fail cod=99, all_built=0,
 #    k_dead=1 for the crash) rather than wait or build on a hash it lacks,
 #    and the chain it printed (the sealed blocks 1 to 4) must import.
+# Cold: 32,000 transfers in the pool before the first block (FEED=0) and a
+# 20 ms build deadline (NB_BUILD_MS). Until a build was measured the
+# selection takes at most 4,096 (propose.tl PR_COLD: the first block's
+# cap=4096), so the next builds measure their cost and fill the deadline
+# (max_txs of tens to hundreds). Before, the first selection took the whole
+# pool, its setup spent the deadline, the block sealed one transaction,
+# which measures nothing, and every later block did the same (max_txs=1).
 # And warm (TL_WARM_BUILD=1, two TL_PAR workers): the builds executed by
 # the persistent workers (node/vpx.tl, wm_hands > 0, none refused), with
 # the same checks.
@@ -50,6 +57,10 @@ want check '^RESULT check all_ok=1 blocks=[1-9]'
 run pipelined $B PIPE=2 PAR=2 TL_PAR_MIN=1
 want "pipelined builder" '^RESULT pipe=2 blocks=[0-9]* txs=1800 .* all_built=1 .* sealer=1 .* k_slow=0 k_retry=[0-9]* k_bad=0 .* rcw_hit=[1-9][0-9]* skip=0 cut=0 left=0 par_blocks=[1-9]'
 want "pipelined check" '^RESULT check all_ok=1 blocks=[1-9]'
+run cold ACCOUNTS=4000 PER=8 FEED=0 BLOCKS=8 NB_BUILD_MS=20 VERBOSE=1
+want "cold cap" '^nb  blk=1 .* cap=4096$'
+want "cold builder" '^RESULT blocks=8 .* max_txs=[1-9][0-9]'
+want "cold check" '^RESULT check all_ok=1 blocks=8$'
 run warm $B PAR=2 TL_PAR_MIN=1 TL_PAR_TIME=1 TL_WARM_BUILD=1
 want "warm builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0 .* wm_hands=[1-9][0-9]* wm_miss=0 '
 want "warm check" '^RESULT check all_ok=1 blocks=[1-9]'
