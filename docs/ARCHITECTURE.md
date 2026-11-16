@@ -316,14 +316,34 @@ nonce module diverges on 502 of its 4,000 ops).
 The node links two. `src-tl/node/pc_lg_nonce.tl`, gen0's module of
 examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
 the committed file is not gen0's output for the program as it stands):
-handler.tl maps its cells onto the Nonce precompile's storage slots and
-runs the 0x76 handler's 2D nonce increment (increment_nonce), the
-expiring-nonce check and ring update (check_and_mark_expiring_nonce, its
-witness the ring pointer; its extern pre_t11 selects the pre-T11 30 s
-window and 300,000-entry ring) and the precompile's one ABI function, the
-getNonce view (get_nonce, its result the ghost cell nonce_out, read through
-metered SLOADs; pc.tl np_nonce decodes and encodes) through it, every
-fork; no hand-written nonce path is left. `src-tl/node/pc_lg_tip20_core.tl`, the module of
+its storage, entries, log and ABI come from the program's own `node`
+declarations (below), so no hand-written glue is left: the 0x76 handler
+calls tlg_nonce_do_increment_nonce (the 2D nonce increment, then the
+NonceIncremented log) and tlg_nonce_do_check_and_mark_expiring_nonce (the
+expiring-nonce check and ring update, its witness the ring pointer read
+from storage; its extern pre_t11 selects the pre-T11 30 s window and
+300,000-entry ring), and pc.tl calls tlg_nonce_abi for the precompile's
+one ABI function, the getNonce view (get_nonce over metered SLOADs, its
+result the ghost cell nonce_out), every fork.
+
+Node declarations (`node KIND ...;` after the program, parse.tl
+node_decl; the checker, interpreter and prover skip them: they bind cells
+and externs and change no op) say how the node runs a program, and gen0
+emits the bindings between two marker comments after the module (the
+oracle's replay drops them and keeps its own g0m_get and g0m_put):
+`account A` (the precompile's address global), `slot CELL = N` (Solidity
+layout: a scalar at N, a map at keccak(key . N), a map2 at keccak(key1 .
+keccak(key0 . N)), an address key its 20 bytes), `ghost CELL` (a word of
+the module), `input CELL` (an extern read from var P_in_CELL),
+`fork_before CELL = F`, `entry OP [W = CELL]` (fn P_do_OP: address and
+bytes32 arguments by pointer, a witness read from a cell), `event OP =
+TOPIC (P..) D..` (a log after OP succeeds: topic TOPIC then the params
+P.., data params or cells keyed by them), `abi_group G` with `abi OP = SEL
+returns CELL` (fn P_abi: selector dispatch, pc_abi.tl's group check,
+static ABI decoding, the op over metered storage, a uint64 result) and
+`revert ERR = SEL`. gen0 exits 4 on a declaration it cannot read, a name
+that is not the program's, two cells at one slot, or a cell or extern
+left unbound. `src-tl/node/pc_lg_tip20_core.tl`, the module of
 examples/tip20_core.tl: from T8 every TIP-20 `_transfer` to a nonzero
 address (transfer, transferFrom and their memo forms, and the other
 precompiles' pulls through np_t20_move), mint and burn run its transfer,

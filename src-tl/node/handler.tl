@@ -1617,7 +1617,6 @@ const HD_RING = 2;               // expiring_nonce_ring_ptr 3
 const HD_RING_PTR = 3;
 
 var hd_a_nonce: u64;     // 0x4e4f4e4345 00.. (20 bytes)
-var hd_ntopic: u64;      // NonceIncremented topic
 var hd_buf: u64;         // signing payload || sender (mmap'd)
 const HD_BUFN = 16777280;  // hd_buf's bytes: 16 MiB + 64
 var hd_ctw: u64;         // call target words (HD_MAXC)
@@ -1657,11 +1656,6 @@ var hd_aa_outn: u64;
     store8(hd_a_nonce + 2, 0x4e);
     store8(hd_a_nonce + 3, 0x43);
     store8(hd_a_nonce + 4, 0x45);
-    hd_ntopic = nd_alloc(32);
-    hd_put64be(hd_ntopic, 0x42d98041765078b1);
-    hd_put64be(hd_ntopic + 8, 0x557c6a9fe7e4a272);
-    hd_put64be(hd_ntopic + 16, 0x30ca413fc141df57);
-    hd_put64be(hd_ntopic + 24, 0xd89acd6cc68ffb45);
     hd_buf = nd_mmap(HD_BUFN);
     hd_ctw = nd_alloc(32 * HD_MAXC);
     hd_ccr = nd_alloc(HD_MAXC);
@@ -1727,103 +1721,10 @@ fn hd_nonce_slot(out32: u64, acct20: u64, key32: u64) -> u64 {
     return hd_map2(out32, key32, 32, base);
 }
 
-// The Nonce precompile's checked tl-ledger program (examples/precompiles/
-// nonce.tl) as the module gen0 generates from it (node/pc_lg_nonce.tl,
-// prefix tlg_nonce): its cells on the precompile's storage at mod.rs's
-// slots (nonces 0, expiring_nonce_seen 1, expiring_nonce_ring 2,
-// expiring_nonce_ring_ptr 3), its externs block_timestamp from hd_lnow and
-// pre_t11 from the fork, its ghost nonce_out (what get_nonce returns) a
-// word of its own. The handler's ops read and write storage directly; the
-// getNonce view (hd_lview 1, pc.tl np_nonce) reads it through metered
-// SLOADs, the first failure kept in hd_lerr.
-var hd_ln: u64;          // 4 scratch words: key bytes, value, slot, map base
-var hd_la: u64;          // 3 argument words
-var hd_lo: u64;          // nonce_out
-var hd_lnow: u64;
-var hd_lview: u64;
-var hd_lerr: u64;
-
-@total @once fn hd_ln_init() -> u64 {
-    if hd_ln == 0 {
-        hd_ln = nd_alloc(32 * 4);
-        hd_la = nd_alloc(32 * 3);
-        hd_lo = nd_alloc(32);
-    }
-    return 0;
-}
-
-// The storage slot (32 bytes, big-endian) of module cell (s, k0, k1).
-fn hd_ln_slot(s: u64, k0: u64, k1: u64) -> u64 {
-    let ks = hd_ln;
-    let sl = hd_ln + 64;
-    if s == tlg_nonce_S_nonces {
-        w_to_be(ks, 0, k0);
-        hd_map(hd_ln + 96, ks + 12, 20, HD_NONCE);
-        w_to_be(ks, 0, k1);
-        hd_map2(sl, ks, 32, hd_ln + 96);
-    } else if s == tlg_nonce_S_expiring_nonce_seen {
-        w_to_be(ks, 0, k0);
-        hd_map(sl, ks, 32, HD_SEEN);
-    } else if s == tlg_nonce_S_expiring_nonce_ring {
-        w_to_be(ks, 0, k0);
-        hd_map(sl, ks, 32, HD_RING);
-    } else {
-        hd_u64_32(sl, HD_RING_PTR);
-    }
-    return sl;
-}
-
-fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
-    if s == tlg_nonce_S_block_timestamp {
-        return lr_set(d, hd_lnow, 0, 0, 0);
-    }
-    if s == tlg_nonce_S_pre_t11 {
-        return lr_set(d, gas_tempo < Fork.T11, 0, 0, 0);
-    }
-    if s == tlg_nonce_S_nonce_out {
-        return lr_copy(d, hd_lo);
-    }
-    let sl = hd_ln_slot(s, k0, k1);
-    if hd_lview == 1 {
-        lr_zero(d);
-        if hd_lerr != NP_OK {
-            return 0;
-        }
-        let r = np_sload(hd_a_nonce, sl, hd_ln + 32);
-        if r != NP_OK {
-            hd_lerr = r;
-            return 0;
-        }
-    } else {
-        hd_sload(hd_a_nonce, sl, hd_ln + 32);
-    }
-    return w_from_be(d, hd_ln + 32, 0, 32);
-}
-
-fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
-    if s == tlg_nonce_S_nonce_out {
-        return lr_copy(hd_lo, v);
-    }
-    let sl = hd_ln_slot(s, k0, k1);
-    w_to_be(hd_ln + 32, 0, v);
-    return hd_sstore(hd_a_nonce, sl, hd_ln + 32);
-}
-
-// check_and_mark_expiring_nonce (nonce/mod.rs:123) for hash32; 0 ok, 1
-// invalid: the checked program's check_and_mark_expiring_nonce (its
-// pre_t11 the fork's window and ring capacity), its witness the ring
-// pointer.
-fn hd_expiring(hash32: u64, vb: u64, now: u64) -> u64 {
-    hd_ln_init();
-    hd_lnow = now;
-    w_from_be(hd_la, hash32, 0, 32);
-    lr_set(hd_la + 32, vb, 0, 0, 0);
-    tlg_nonce_get(hd_la + 64, tlg_nonce_S_expiring_nonce_ring_ptr, hd_ln, hd_ln);
-    if tlg_nonce_check_and_mark_expiring_nonce(hd_la) != 0 {
-        return 1;
-    }
-    return 0;
-}
+// The Nonce precompile runs from its checked tl-ledger program
+// (examples/precompiles/nonce.tl): gen0 generates node/pc_lg_nonce.tl,
+// with its storage, entries (tlg_nonce_do_*), NonceIncremented log and
+// getNonce call (tlg_nonce_abi) from the program's node declarations.
 
 // Low 64 bits of a 32-byte big-endian value.
 @total @span(p, 32) fn hd_be64(p: u64) -> u64 {
@@ -2521,7 +2422,8 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             enc_tx_2718(tx);
             keccak256(wb, wp, hh);
         }
-        if hd_expiring(hh, vb, now) != 0 {
+        tlg_nonce_in_block_timestamp = now;
+        if tlg_nonce_do_check_and_mark_expiring_nonce(hh, vb) != 0 {
             jr_revert(0);
             sx_tx_end();
             return hd_inv(17);
@@ -2540,24 +2442,11 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         }
         // The checked program's increment_nonce: NonceOverflow at 2^64 - 1
         // (the key is nonzero here, so not InvalidNonceKey).
-        hd_ln_init();
-        hd_zero(hd_ln, 12);
-        hd_copy(hd_ln + 12, sender, 20);
-        w_from_be(hd_la, hd_ln, 0, 32);
-        w_from_be(hd_la + 32, kb, 0, 32);
-        if tlg_nonce_increment_nonce(hd_la) != 0 {
+        if tlg_nonce_do_increment_nonce(sender, kb) != 0 {
             jr_revert(0);
             sx_tx_end();
             return hd_inv(25);       // NonceOverflowInTransaction
         }
-        hd_u64_32(v, nonce + 1);
-        // NonceIncremented(account indexed, nonceKey indexed, newNonce)
-        let tp = hd_b + 256;
-        hd_copy(tp, hd_ntopic, 32);
-        hd_zero(tp + 32, 12);
-        hd_copy(tp + 44, sender, 20);
-        hd_copy(tp + 64, kb, 32);
-        hd_lg_add(hd_a_nonce, 3, tp, v, 32);
     }
     if HD_KADEBUG == 1 && (keychain || has_ka) {
         // "KA <block> <now> <mode> <sender> <key> <keys slot> <row>"
