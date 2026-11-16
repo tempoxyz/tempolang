@@ -256,7 +256,10 @@ run() {
       MIXNET="$M" sh scripts/mixnet/node.sh stop "$kn" > /dev/null 2>&1; echo "RESULT $n rate=$r killed $kn at +$KILL_AT s fin=$(fins "$M")"
       sleep $((RESTART_AT - KILL_AT)); ( lg_pin; for kv in "$@"; do export "$kv"; done; MIXNET="$M" sh scripts/mixnet/node.sh start "$kn" > /dev/null 2>&1 ); echo "RESULT $n rate=$r restarted $kn at +$RESTART_AT s fin=$(fins "$M")" ) & KP=$!
   fi
+  # the derived keys, kept in W across runs (cast derives them slowly)
+  mkdir -p "$M/blast"; [ -s "$W/keys-10-$ACCOUNTS" ] && cp "$W/keys-10-$ACCOUNTS" "$M/blast/"
   RATE=$r ACCOUNTS=$ACCOUNTS SETTLE=$SETTLE MIXNET="$M" SIGN_DIR="$W/sig-${SIGT:-}$r" BLAST_DIR="$M/blast" BLAST_CPUS="$LCPUS" bash "$LGB" "$rpcs" "$SECS" > "$W/$n-$r.log" 2>&1
+  [ -s "$W/keys-10-$ACCOUNTS" ] || cp "$M/blast/keys-10-$ACCOUNTS" "$W/" 2> /dev/null || :
   [ -z "$KP" ] || wait "$KP"
   if [ -n "${KILL_AT:-}" ]; then
     # catch-up: every validator's finalized height within 3 of the others' within 60 s
