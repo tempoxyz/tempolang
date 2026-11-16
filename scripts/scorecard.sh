@@ -16,7 +16,9 @@
 #
 #   scripts/scorecard.sh           the scorecard, with its lists
 #   scripts/scorecard.sh --check   also the ratchet (docs/scorecard.txt):
-#                                  exit 1 if a max went up or a min went down
+#                                  exit 1 if a max went up or a min went down;
+#                                  it gates absolute counts only, the shares
+#                                  (%, checked_permille) are reported
 #   scripts/scorecard.sh --files   only the node's source files, per build
 #
 # The compiler is $TL0C (default seed/tlc). Linux only (/proc/self/fd).
@@ -30,6 +32,9 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/scorecard.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
 mkdir -p "$T/bin" "$T/log" "$T/tmp" "$T/out"
 real_sed=$(command -v sed)
+# a shell whose sed is a builtin answers "sed": find the sed on PATH
+case $real_sed in /*) ;; *) real_sed=$(IFS=:; for d in $PATH; do [ -x "$d/sed" ] && { echo "$d/sed"; break; }; done) ;; esac
+[ -n "$real_sed" ] || { echo "scorecard: FAIL: no sed on PATH" >&2; exit 1; }
 
 # ---- the builds' file lists ----
 cat > "$T/bin/tlc" <<'EOF'
@@ -304,6 +309,7 @@ for b in validator follower; do [ -s "$T/$b.gen" ] && echo "written by the $b bu
 ok=0
 while read -r kind key want; do
   case "$kind" in max|min) ;; *) continue;; esac
+  case "$key" in *_permille) echo "scorecard: FAIL: $ratchet gates $key, a share: gate absolute counts only" >&2; ok=1; continue;; esac
   have=$(awk -v k="$key" '$1 == k { print $2 }' "$T/sum")
   [ -n "$have" ] || { echo "scorecard: FAIL: $ratchet names $key, which the scorecard does not print" >&2; ok=1; continue; }
   if [ "$kind" = max ] && [ "$have" -gt "$want" ]; then echo "scorecard: FAIL: $key went up: $have > $want ($ratchet)" >&2; ok=1
