@@ -127,6 +127,20 @@ done
 if [ "$ncaps" != 9 ]; then bad "build tlc_pcaps" "$ncaps of 9 bound edits applied"
 elif build tlc_pcaps "$@"; then ! grp core || ok "build tlc_pcaps"
 else bad "build tlc_pcaps" "$(head -c 300 "$T/tlc_pcaps.err")"; fi
+# tlc_acap: tlc with x86.tl's ASM_CAP and elf.tl's ELF_CODE_CAP at 4 MiB
+# (the real ones are 8 MiB), so fuzz_tlc's t0lim program also checks the
+# code limit's message at a second size; both edits must apply.
+ncaps=0
+for f in x86 elf; do
+  CAPS='ASM_CAP=4194304 ELF_CODE_CAP=4194304' perl -pe 'BEGIN { for (split / /, $ENV{CAPS}) { /(\w+)=(\d+)/; $v{$1} = $2 } } s/^const (\w+) = \d+;/exists $v{$1} ? "const $1 = $v{$1};" : $&/e' "src-tl/$f.tl" > "$T/acap_$f.tl"
+  ncaps=$((ncaps + $(diff "src-tl/$f.tl" "$T/acap_$f.tl" | grep -c '^>')))
+done
+set --; for f in $(cat src-tl/tlc.files); do
+  case $f in x86.tl|elf.tl) set -- "$@" "$T/acap_$f" ;; *) set -- "$@" "src-tl/$f" ;; esac
+done
+if [ "$ncaps" != 2 ]; then bad "build tlc_acap" "$ncaps of 2 bound edits applied"
+elif build tlc_acap "$@"; then ! grp core || ok "build tlc_acap"
+else bad "build tlc_acap" "$(head -c 300 "$T/tlc_acap.err")"; fi
 took builds
 fi
 
@@ -576,7 +590,8 @@ fi
 # eth_call / eth_estimateGas, polling filters, the transaction pool and
 # WebSocket subscriptions against the Rust node's answers (rpc_call,
 # rpc_filter, rpc_pool, rpc_ws), a blast's keep-alive, pipelined batches
-# over HTTP all taken into the pool (rpc_intake), the follower's
+# over HTTP all taken into the pool (rpc_intake), a sender whose nonce
+# the pool dropped shed whole under small caps (rpc_shed), the follower's
 # snapshots, block files
 # and chunks (snap), a state dump (plain, or tempo's hashed state with
 # changeset preimages) to a follower snapshot (snapconv), and raw
@@ -590,7 +605,7 @@ fi
 # in-block parallel execution (TL_PAR) against the sequential import (par);
 # random transaction streams built by the tl builder and imported
 # sequentially and under TL_PAR (difffuzz: 6 seeds, 48 with TL_HEAVY=1).
-for g in ca chan check0 devnet difffuzz dkg fee fin keychain mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_intake rpc_pool rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
+for g in ca chan check0 devnet difffuzz dkg fee fin keychain mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_intake rpc_pool rpc_shed rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;

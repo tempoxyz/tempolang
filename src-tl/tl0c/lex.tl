@@ -103,7 +103,7 @@ const S_ROTR = 42;
 const S_NOT = 43;
 const S_NW_LAST = S_NOT;
 
-const MAX_TOK = 1048576;
+const MAX_TOK = 2097152;
 const SYM_CAP = 131072;
 const SYM_HCAP = 262144;
 const POOL_CAP = 1048576;

@@ -2401,6 +2401,8 @@ fn ct_fp6_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a b
 @slots(fe, d, a, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS12 && a < BFP_NS12 && b < BFP_NS12)
 fn ct_fp12_mul(d: u64, a: u64, b: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2417,6 +2419,8 @@ fn ct_fp12_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS12 && a < BFP_NS12)
 fn ct_fp12_sqr(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2434,6 +2438,8 @@ fn ct_fp12_sqr(d: u64, a: u64) -> u64 {
 // The pairing's cyclotomic squaring and Miller line product
 // (bls12381_pairing.tl's bp_cyc_sqr_tl, bp_fp12_mul_line_tl).
 @slots(fe, d, a)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < BFP_NS12 && a < BFP_NS12)
 fn bp_cyc_sqr(d: u64, a: u64) -> u64 {
     if bj_on == 1 {
         call2(bj_f_cycsqr, d, a);
@@ -2443,6 +2449,8 @@ fn bp_cyc_sqr(d: u64, a: u64) -> u64 {
 }
 
 @slots(fe, f, l)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(f < BFP_NS12 && l < BFP_NS12)
 fn bp_fp12_mul_line(f: u64, l: u64) -> u64 {
     if bj_on == 1 {
         call2(bj_f_mulline, f, l);
@@ -2543,6 +2551,8 @@ fn ct_fp_inv(d: u64, a: u64) -> u64 {
 
 // ct-public: d a
 @slots(fe, d, a)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(d < NSLOT && a < NSLOT)
 fn ct_fp_sqrt_cand(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < bj_on fuel 1 {
@@ -2978,6 +2988,8 @@ fn bj_init_h2c() -> u64 {
 // count of exceptional additions in limb 0 of slot d + 3 lvl; returns 1
 // when there were none (bls12381_h2c.tl's h2c_mul_jac_tl). Public inputs.
 @slots(fe, d, b)
+@trusted("dispatches to JIT-generated code through call2 on fe slots")
+@pre(lvl >= 1 && lvl <= 2 && d < BFP_NS7 && b < BFP_NS6)
 fn h2c_mul_jac(lvl: u64, d: u64, b: u64) -> u64 {
     if bj_on == 1 {
         if lvl == 1 {

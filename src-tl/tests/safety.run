@@ -138,6 +138,10 @@ build0 < tests/safety/ok_range.tl
 check0 < tests/safety/ok_range.tl => tests/safety/ok_range.report
 build0 < tests/safety/ok_arena_range.tl
 check0 < tests/safety/ok_arena_range.tl => tests/safety/ok_arena_range.report
+build0 < tests/safety/ok_rw_bound.tl
+check0 < tests/safety/ok_rw_bound.tl => tests/safety/ok_rw_bound.report
+build0 < tests/safety/ok_bufaddr_region.tl
+check0 < tests/safety/ok_bufaddr_region.tl => tests/safety/ok_bufaddr_region.report
 build0 < tests/safety/ok_mmap_range.tl
 check0 < tests/safety/ok_mmap_range.tl => tests/safety/ok_mmap_range.report
 !1 build0 < tests/safety/reject_arena_range.tl => tests/safety/reject_arena_range.out
@@ -294,6 +298,8 @@ check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
 !1 check0 < tests/safety/reject_span_past.tl => tests/safety/reject_span_past.report
 !1 build0 < tests/safety/reject_span_short.tl => tests/safety/reject_span_short.out
 !1 check0 < tests/safety/reject_span_short.tl => tests/safety/reject_span_short.report
+!1 build0 < tests/safety/reject_span_trusted_fwd.tl => tests/safety/reject_span_trusted_fwd.out
+!1 check0 < tests/safety/reject_span_trusted_fwd.tl => tests/safety/reject_span_trusted_fwd.report
 !1 build0 < tests/safety/reject_span_guard.tl => tests/safety/reject_span_guard.out
 !1 check0 < tests/safety/reject_span_guard.tl => tests/safety/reject_span_guard.report
 !1 build0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.out
@@ -307,6 +313,16 @@ check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
 !1 check0 < tests/safety/reject_span_scaled.tl => tests/safety/reject_span_scaled.report
 build0 < tests/safety/ok_span_scaled.tl
 check0 < tests/safety/ok_span_scaled.tl => tests/safety/ok_span_scaled.report
+# Word spans checked: under @span(p, n * K) the word p + i * K' (K' <= K)
+# with i < n is inside, and a getter's @span(return, n * K) keeps K at the
+# call; a word past the scale, i <= n, or a 4n-byte getter result given to
+# an 8n-byte reader is a 65.
+build0 < tests/safety/ok_span_word.tl
+check0 < tests/safety/ok_span_word.tl => tests/safety/ok_span_word.report
+!1 build0 < tests/safety/reject_span_word.tl => tests/safety/reject_span_word.out
+!1 check0 < tests/safety/reject_span_word.tl => tests/safety/reject_span_word.report
+!1 build0 < tests/safety/reject_span_word_ret.tl => tests/safety/reject_span_word_ret.out
+!1 check0 < tests/safety/reject_span_word_ret.tl => tests/safety/reject_span_word_ret.report
 # A span offset's lower bound: top - 32 * k below a stack top proven k slots
 # up stays in the span; past the bound it is a 65.
 !1 build0 < tests/safety/reject_span_down.tl => tests/safety/reject_span_down.out

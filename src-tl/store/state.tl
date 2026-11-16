@@ -214,6 +214,10 @@ fn st_fmap(n: u64) -> u64 {
     st_srt = mmap(8 * st_cfg_slots + 8);
     st_srt2 = mmap(8 * st_cfg_slots + 8);
     st_scnt = mmap(8 * 65536);
+    // state_hint_pf's stub: 0f 18 0f, 0f 18 4f 40, c3
+    st_pf_code = mmap(4096);
+    store64(st_pf_code, 0xc3404f180f0f180f);
+    mprotect(st_pf_code, 4096, 5);
     st_keccak256(st_tmp, 0, st_kempty);
     st_atrie = 0;
     st_root_ok = 0;
@@ -377,6 +381,96 @@ fn st_mem_set(a: u64) -> u64 {
     return 0;
 }
 
+// ---- record hints (node/handler.tl px_hints) -----------------------------
+// A parallel worker notes, in its record of each account or slot read, the
+// address of the record its own tables gave for the key (state_hint_find).
+// Workers are forks of the committer, so a record that existed at the fork
+// sits at the same address in both; the committer offers that address
+// (state_hint_set) to its next state_account, state_sload, state_set_account
+// or state_sstore, which takes it
+// when it is a record of its own slab holding that very key, without the
+// table probes. Records are never freed or moved (st_reset clears the
+// counts, so its old records fall outside the slab's range), and a key has
+// one record, so a record holding the key is the one the probe would find;
+// any other address (a record made after the fork, at an address where the
+// committer keeps another key) is refused and the probe runs as before.
+var st_want: u64;     // the record offered to the next read (0: none)
+var st_hint_n: u64;   // offers taken
+var st_pf_code: u64;  // prefetcht0 [rdi], [rdi + 64]; ret (state_hint_pf)
+
+// 1 when a is an account record of the slab whose key is addr20.
+fn st_hint_acct(a: u64, addr20: u64) -> u64 {
+    if a < st_aslab || a >= st_aslab + ST_A_SIZE * st_an {
+        return 0;
+    }
+    if (a - st_aslab) % ST_A_SIZE != 0 {
+        return 0;
+    }
+    if load64(a) != load64(addr20) || load64(a + 8) != load64(addr20 + 8) || load64(a + 16) != (load64(addr20 + 12) >> 32) {
+        return 0;
+    }
+    return 1;
+}
+
+// 1 when s is a slot record of the slab whose key is (addr20's account, slot32).
+fn st_hint_slot(s: u64, addr20: u64, slot32: u64) -> u64 {
+    if s < st_sslab || s >= st_sslab + ST_S_SIZE * st_sn {
+        return 0;
+    }
+    if (s - st_sslab) % ST_S_SIZE != 0 {
+        return 0;
+    }
+    if load64(s + 8) != load64(slot32) || load64(s + 16) != load64(slot32 + 8) || load64(s + 24) != load64(slot32 + 16) || load64(s + 32) != load64(slot32 + 24) {
+        return 0;
+    }
+    return st_hint_acct(load64(s), addr20);
+}
+
+// The last account looked up is a (st_aget's cache), its key at a.
+fn st_mem_rec(a: u64) -> u64 {
+    st_mem_k0 = load64(a);
+    st_mem_k1 = load64(a + 8);
+    st_mem_k2 = load64(a + 16);
+    st_mem_a = a;
+    return 0;
+}
+
+// The record of addr20's account (slot32 0) or of its slot slot32; 0 when
+// there is none.
+fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
+    if st_ready == 0 {
+        return 0;
+    }
+    let a = st_aget(addr20);
+    if a == 0 || slot32 == 0 {
+        return a;
+    }
+    return st_sget(a, slot32);
+}
+
+// Offers record h to the next state_account / state_sload.
+fn state_hint_set(h: u64) -> u64 {
+    st_want = h;
+    return 0;
+}
+
+// The offers taken so far.
+fn state_hint_hits() -> u64 {
+    return st_hint_n;
+}
+
+// Brings record h's first two cache lines in (prefetcht0, which never
+// faults and writes nothing), when it lies in the account or slot slab.
+fn state_hint_pf(h: u64) -> u64 {
+    if st_ready == 0 || h == 0 || st_pf_code == 0 {
+        return 0;
+    }
+    if (h >= st_sslab && h < st_sslab + ST_S_SIZE * st_sn) || (h >= st_aslab && h < st_aslab + ST_A_SIZE * st_an) {
+        call2(st_pf_code, h, 0);
+    }
+    return 0;
+}
+
 fn st_aget(addr20: u64) -> u64 {
     if st_mem_hit(addr20) == 1 {
         return st_mem_a;
@@ -430,11 +524,61 @@ fn st_pop_tabs() -> u64 {
     return 0;
 }
 
+// The committer after it forked the TL_PAR pool (node/fpx.tl fpx_start):
+// every page of its hash tables and of the slabs' populated tails is now
+// shared with the workers, so its first write to each is a write fault of
+// its own. st_pop_step, called while the committer waits on a worker
+// (node/import.tl), takes those pages in ST_PSTEP batches of
+// MADV_POPULATE_WRITE instead, with the slabs' ahead marks moved back to
+// where their records end.
+const ST_PSTEP = 262144;
+var st_cpop: u64;           // the committer's next table byte to populate, 0 when none
+var st_cpop_end: u64;       // 8 * st_acap + 8 * st_scap
+
+fn st_pop_arm() -> u64 {
+    if st_atab == 0 || st_stab == 0 {
+        return 0;
+    }
+    st_cpop = 1;
+    st_cpop_end = 8 * st_acap + 8 * st_scap + 1;
+    st_apopd = (st_aslab + ST_A_SIZE * st_an) & 18446744073709547520;
+    st_spopd = (st_sslab + ST_S_SIZE * st_sn) & 18446744073709547520;
+    return 1;
+}
+
+// One batch of st_pop_arm's tables; 0 once both are done.
+fn st_pop_step() -> u64 {
+    if st_cpop == 0 {
+        return 0;
+    }
+    let o = st_cpop - 1;
+    let n = ST_PSTEP;
+    let ae = 8 * st_acap;
+    if o < ae {
+        if o + n > ae {
+            n = ae - o;
+        }
+        syscall6(28, st_atab + o, n, 23, 0, 0, 0);
+    } else {
+        let so = o - ae;
+        if so + n > 8 * st_scap {
+            n = 8 * st_scap - so;
+        }
+        syscall6(28, st_stab + so, n, 23, 0, 0, 0);
+    }
+    st_cpop = st_cpop + n;
+    if st_cpop >= st_cpop_end {
+        st_cpop = 0;
+    }
+    return 1;
+}
+
 fn st_anew(h: u64) -> u64 {
     if st_an >= st_cfg_acc {
         st_n_full = st_n_full + 1;
         return ST_FULL;
     }
+    st_apc = st_ahead(st_aslab, ST_A_SIZE * st_cfg_acc, ST_A_SIZE * st_an + ST_A_SIZE - 8, st_apc);
     let e = st_aslab + ST_A_SIZE * st_an;
     if e + ST_A_SIZE > st_apopd {
         st_apopd = st_pop_ahead(e, st_apopd, st_aslab + ST_A_SIZE * st_cfg_acc);
@@ -480,6 +624,14 @@ fn st_sget(a: u64, slot32: u64) -> u64 {
     return load64(st_sfind(k, 0));
 }
 
+// The overlay for long-lived forks (TL_NOCOW; st_x_on below).
+const ST_XCAP = 1048576;   // cells (8 MiB, touched as used)
+const ST_XMAX = 524288;    // entries (half full at most)
+var st_nocow: u64;         // TL_NOCOW (import.tl imp_init): 1 unless 0; 2: canary, overlay entries never found
+var st_xmem: u64;
+var st_xon: u64;           // 1: new entries go in the overlay
+@capacity(ST_XMAX, drop) var st_xn: u64;   // its entries (past ST_XMAX: the big table)
+
 // The slots table's overlay (TL_PAR). Forked workers share the big table's
 // pages copy-on-write, so a new entry there costs a page fault and a 4 KiB
 // copy, on a random page each time. While a parallel block runs, its new
@@ -509,8 +661,21 @@ fn st_q_log(t: u64) -> u64 {
 // else (mk 1) where a new entry goes.
 fn st_sfind(k: u64, mk: u64) -> u64 {
     let c = st_stab + 8 * st_probe(st_stab, st_scap, k, 40);
-    if load64(c) != 0 || st_qmem == 0 {
+    if load64(c) != 0 || (st_qmem == 0 && st_xon == 0) {
         return c;
+    }
+    if st_xon == 1 {
+        let x = st_xmem + 8 * st_probe(st_xmem, ST_XCAP, k, 40);
+        if load64(x) != 0 && st_nocow != 2 {
+            return x;
+        }
+        if mk == 1 && st_xn < ST_XMAX && st_qn[0] == 0 && st_qn[1] == 0 {
+            st_xn = st_xn + 1;
+            return x;
+        }
+        if st_qmem == 0 {
+            return c;
+        }
     }
     let t = 0;
     while t < 2 fuel 2 {
@@ -580,8 +745,99 @@ fn st_q_turn() -> u64 {
     return 0;
 }
 
+// The slots table's overlay under long-lived forks (TL_NOCOW, default on):
+// the follower's root verifier and its TL_PARX workers are forked once and
+// live for the whole replay, so every new slot entry in the big table
+// would cost its process a copy-on-write fault on a random page of it (one
+// per entry: about one in two transactions on Moderato). From st_x_on
+// (called before those forks) new entries go in an overlay table of fresh
+// pages instead, each process its own, read after the big table, and stay
+// there until st_q_flush moves them (before the big table is read whole or
+// reset). Up to ST_XMAX entries; past them the big table again. While the
+// TL_PAR small tables hold entries the overlay takes none, so a key has
+// one cell.
+// (st_xmem: declared with the TL_PAR tables above)
+
+@total fn st_nocow_set(on: u64) -> u64 {
+    st_nocow = on;
+    return 0;
+}
+
+// Before forking processes that live on: new slot entries in the overlay.
+fn st_x_on() -> u64 {
+    if st_nocow == 0 || st_ready == 0 || st_xon == 1 {
+        return 0;
+    }
+    if st_xmem == 0 {
+        st_xmem = mmap(8 * ST_XCAP);
+    }
+    st_xon = 1;
+    return 0;
+}
+
+// Right after the TL_PARX workers' fork (in the committer and each worker):
+// the overlay's pages present and this process's own in one call (madvise
+// MADV_POPULATE_WRITE), not a read and a write fault per page as probes and
+// new entries first touch them at random.
+fn st_x_fresh() -> u64 {
+    if st_xon == 1 {
+        syscall6(28, st_xmem, 8 * ST_XCAP, 23, 0, 0, 0);
+    }
+    return 0;
+}
+
+@total fn st_x_count() -> u64 {
+    return st_xn;
+}
+
+// Every overlay entry in the big table, the overlay empty and off.
+fn st_x_flush() -> u64 {
+    if st_xon == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < ST_XCAP && st_xn > 0 fuel ST_XCAP {
+        let e = load64(st_xmem + 8 * i);
+        if e != 0 {
+            let c = st_stab + 8 * st_probe(st_stab, st_scap, e, 40);
+            if load64(c) == 0 {
+                store64(c, e);
+            }
+            store64(st_xmem + 8 * i, 0);
+        }
+        i = i + 1;
+    }
+    st_xn = 0;
+    st_xon = 0;
+    return 0;
+}
+
+// TL_NOCOW: the 2 MiB chunk of [base, base + cap) holding byte off made
+// present and writable in one call (madvise MADV_POPULATE_WRITE) when off
+// left chunk pc - 1, so a region written in order takes one call per 2 MiB
+// instead of a fault per 4 KiB page; the chunk + 1 (pc unchanged when off).
+fn st_ahead(base: u64, cap: u64, off: u64, pc: u64) -> u64 {
+    if st_nocow == 0 || off >= cap {
+        return pc;
+    }
+    let c = off / ST_AHEAD;
+    if c + 1 == pc {
+        return pc;
+    }
+    let n = ST_AHEAD;
+    if n > cap - ST_AHEAD * c {
+        n = cap - ST_AHEAD * c;
+    }
+    syscall6(28, base + ST_AHEAD * c, (n + 4095) / 4096 * 4096, 23, 0, 0, 0);
+    return c + 1;
+}
+const ST_AHEAD = 2097152;
+var st_apc: u64;           // st_ahead's chunks: account slab, slot slab
+var st_spc: u64;
+
 // Every entry in the big table (before it is read whole or reset).
 fn st_q_flush() -> u64 {
+    st_x_flush();
     if st_qmem != 0 {
         st_q_drain();
         st_qo = 1 - st_qo;
@@ -597,6 +853,7 @@ fn st_snew(a: u64, slot32: u64, c: u64) -> u64 {
         st_n_full = st_n_full + 1;
         return ST_FULL;
     }
+    st_spc = st_ahead(st_sslab, ST_S_SIZE * st_cfg_slots, ST_S_SIZE * st_sn + ST_S_SIZE - 8, st_spc);
     let e = st_sslab + ST_S_SIZE * st_sn;
     if e + ST_S_SIZE > st_spopd {
         st_spopd = st_pop_ahead(e, st_spopd, st_sslab + ST_S_SIZE * st_cfg_slots);
@@ -621,6 +878,21 @@ fn st_smk(a: u64, slot32: u64) -> u64 {
     e = st_snew(a, slot32, c);
     if e != ST_FULL {
         st_keccak256(slot32, 32, e + ST_S_HSLOT);
+    }
+    return e;
+}
+
+// st_smk with the slot's trie key hslot32 given (not hashed again).
+fn st_smk_h(a: u64, slot32: u64, hslot32: u64) -> u64 {
+    let k = st_skey(a, slot32);
+    let c = st_sfind(k, 1);
+    let e = load64(c);
+    if e != 0 {
+        return e;
+    }
+    e = st_snew(a, slot32, c);
+    if e != ST_FULL {
+        st_cp32(e + ST_S_HSLOT, hslot32);
     }
     return e;
 }
@@ -780,7 +1052,15 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
-    let a = st_aget(addr20);
+    let a = 0;
+    if st_want != 0 && st_hint_acct(st_want, addr20) == 1 {
+        a = st_want;
+        st_mem_rec(a);
+        st_hint_n = st_hint_n + 1;
+    } else {
+        a = st_aget(addr20);
+    }
+    st_want = 0;
     if a == 0 || load64(a + ST_A_EXISTS) == 0 {
         if_nonce = 0;
         st_zero32(bal32);
@@ -797,10 +1077,19 @@ fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u6
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
+    let h = st_want;
+    st_want = 0;
     if st_eip161 == 1 && nonce == 0 && st_is_zero32(bal32) == 1 && st_eq(codehash32, st_kempty, 32) == 1 {
         return state_delete_account(addr20);
     }
-    let a = st_amk(addr20);
+    let a = 0;
+    if h != 0 && st_hint_acct(h, addr20) == 1 {
+        a = h;
+        st_mem_rec(a);
+        st_hint_n = st_hint_n + 1;
+    } else {
+        a = st_amk(addr20);
+    }
     if a == ST_FULL {
         return IF_UNAVAILABLE;
     }
@@ -817,12 +1106,21 @@ fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
-    let a = st_aget(addr20);
-    if a == 0 {
-        st_zero32(out32);
-        return IF_OK;
+    let s = 0;
+    if st_want != 0 && st_hint_slot(st_want, addr20, slot32) == 1 {
+        s = st_want;
+        st_mem_rec(load64(s));
+        st_hint_n = st_hint_n + 1;
+        st_want = 0;
+    } else {
+        st_want = 0;
+        let a = st_aget(addr20);
+        if a == 0 {
+            st_zero32(out32);
+            return IF_OK;
+        }
+        s = st_sget(a, slot32);
     }
-    let s = st_sget(a, slot32);
     if s == 0 {
         st_zero32(out32);
         return IF_OK;
@@ -835,13 +1133,24 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
-    let a = st_amk(addr20);
-    if a == ST_FULL {
-        return IF_UNAVAILABLE;
-    }
-    let s = st_smk(a, slot32);
-    if s == ST_FULL {
-        return IF_UNAVAILABLE;
+    let h = st_want;
+    st_want = 0;
+    let a = 0;
+    let s = 0;
+    if h != 0 && st_hint_slot(h, addr20, slot32) == 1 {
+        s = h;
+        a = load64(s);
+        st_mem_rec(a);
+        st_hint_n = st_hint_n + 1;
+    } else {
+        a = st_amk(addr20);
+        if a == ST_FULL {
+            return IF_UNAVAILABLE;
+        }
+        s = st_smk(a, slot32);
+        if s == ST_FULL {
+            return IF_UNAVAILABLE;
+        }
     }
     if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
         return IF_OK;
@@ -1249,6 +1558,31 @@ fn st_sync() -> u64 {
     return 0;
 }
 
+// The paths of slot records l[i..i + MM_PFW) (at most n) in their storage
+// tries, and of account records into the account trie, walked together
+// ahead of their inserts (mpt_mem.tl mm_pfw_go): prefetches only (the
+// split-root processes' inserts, store/trie_async.tl).
+fn st_pf_slots(l: u64, i: u64, n: u64) -> u64 {
+    let j = i;
+    while j < n && j < i + MM_PFW fuel MM_PFW {
+        let s = load64(l + 8 * j);
+        mm_pfw_add(load64(load64(s + ST_S_ACCT) + ST_A_SNODE), s + ST_S_HSLOT);
+        j = j + 1;
+    }
+    mm_pfw_go();
+    return 0;
+}
+
+fn st_pf_accts(l: u64, i: u64, n: u64) -> u64 {
+    let j = i;
+    while j < n && j < i + MM_PFW fuel MM_PFW {
+        mm_pfw_add(st_atrie, load64(l + 8 * j) + ST_A_HKEY);
+        j = j + 1;
+    }
+    mm_pfw_go();
+    return 0;
+}
+
 // The n records at src in the order of their trie keys' first 12 bits (the
 // key at offset off of each record), at st_dsrt, or src itself when n is
 // small. Consecutive inserts then walk the trie's shared top levels while
@@ -1480,6 +1814,14 @@ fn st_unshare_slab() -> u64 {
     syscall6(9, st_sslab, st_slen, 3, 0x4012, st_sfd, 0);
     syscall6(3, st_sfd, 0, 0, 0, 0, 0);
     syscall6(28, st_sslab, st_slen, 14, 0, 0, 0);
+    if st_nocow == 1 && st_sn > 0 {
+        // TL_NOCOW: every loaded record's page mapped now (MADV_POPULATE_READ),
+        // not one fault per 64 KiB as blocks first read them, and one page
+        // written so the mapping has its anonymous side and forks copy its
+        // page tables: the root verifier and TL_PARX workers fault none in
+        syscall6(28, st_sslab, (ST_S_SIZE * st_sn + 4095) / 4096 * 4096, 22, 0, 0, 0);
+        store64(st_sslab + ST_S_NEXT, load64(st_sslab + ST_S_NEXT));
+    }
     st_sfd = 0;
     return 0;
 }
@@ -2291,5 +2633,17 @@ fn st_img_take(w: u64) -> u64 {
     st_in_block = 0;
     st_root_ok = 0;
     return 0;
+}
+
+// st_delta_slot with the slot's trie key hslot32 given.
+fn st_delta_slot_h(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
+    let s = st_smk_h(a, slot32, hslot32);
+    if s == ST_FULL {
+        return 0;
+    }
+    st_cp32(s + ST_S_VAL, val32);
+    st_dirty_s(s);
+    st_dirty_a(a);
+    return s;
 }
 @legacy;

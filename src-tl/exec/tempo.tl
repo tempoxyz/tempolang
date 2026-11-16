@@ -1088,16 +1088,16 @@ fn tp_pw_has(t: u64) -> u64 {
 // (the subtraction is a refund of an earlier add in the same tx), so with
 // both values and every amount below 2^192 no sum wraps and the outcome
 // is the same as running the tx on the committer's value.
-const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty
-const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most
+const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty hint
+const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most; then hint
 const PX_R_EXISTS = 3;    // a20(24) answer
 const PX_R_HASST = 4;     // a20(24) answer
 const PX_R_CC = 5;        // a20(24) status commitment(32)
 const PX_W_DESTROY = 10;  // a20(24)
 const PX_W_CODE = 11;     // a20(24) length code (padded to 8)
-const PX_W_ACCT = 12;     // a20(24) nonce balance(32) codehash(32)
+const PX_W_ACCT = 12;     // a20(24) nonce balance(32) codehash(32) hint
 const PX_W_CC = 13;       // a20(24) commitment(32)
-const PX_W_SLOT = 14;     // a20(24) slot(32) value(32)
+const PX_W_SLOT = 14;     // a20(24) slot(32) value(32) hint
 const PX_END = 15;
 
 var px_rec: u64;          // recording this tx (worker)
@@ -1240,15 +1240,15 @@ const PX_SCAN = 1048576;     // entries a record scan visits at most
 
 @pre(a < TP_ADDR_MAX) fn px_oplen(a: u64) -> u64 {
     let k = w_ld(a, 0);
-    if k == PX_R_ACCT { return 128; }
-    if k == PX_R_SLOT { return 152; }
+    if k == PX_R_ACCT { return 136; }
+    if k == PX_R_SLOT { return 160; }
     if k == PX_R_EXISTS || k == PX_R_HASST { return 40; }
     if k == PX_R_CC { return 72; }
     if k == PX_W_DESTROY { return 32; }
     if k == PX_W_CODE { return tp_add(40, tp_add(w_ld(a + 32, 0), 7) & 18446744073709551608); }
-    if k == PX_W_ACCT { return 104; }
+    if k == PX_W_ACCT { return 112; }
     if k == PX_W_CC { return 64; }
-    if k == PX_W_SLOT { return 96; }
+    if k == PX_W_SLOT { return 104; }
     return 8;
 }
 
@@ -1626,13 +1626,14 @@ fn px_rhead(k: u64, a20: u64, n: u64) -> u64 {
 }
 
 fn px_r_acct(a20: u64, st: u64, bal32: u64, ch32: u64) -> u64 {
-    if px_rhead(PX_R_ACCT, a20, 128) == 1 {
+    if px_rhead(PX_R_ACCT, a20, 136) == 1 {
         px_u(st);
         px_u(if_nonce);
         px_b(bal32, 32);
         px_b(ch32, 32);
         px_u(tp_load_failed);
         px_u(tp_live_empty);
+        px_u(0);                 // hint (node/handler.tl px_hints)
     }
     return 0;
 }
@@ -1642,7 +1643,7 @@ fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
     if px_nw != 0 {
         px_bad = 1;
     }
-    if px_room(152) == 1 {
+    if px_room(160) == 1 {
         px_u(PX_R_SLOT);
         px_u(e);
         px_b(a20, 20);
@@ -1651,6 +1652,7 @@ fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
         px_b(v32, 32);
         px_u(0);
         px_u(0); px_u(0); px_u(0); px_u(0);
+        px_u(0);                 // hint (node/handler.tl px_hints)
     }
     return 0;
 }
@@ -1705,10 +1707,11 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
 }
 
 @pre(a20 < TP_ADDR_MAX) fn px_set_account(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
-    if px_rec == 1 && px_whead(PX_W_ACCT, a20, 104) == 1 {
+    if px_rec == 1 && px_whead(PX_W_ACCT, a20, 112) == 1 {
         px_u(nonce);
         px_b(bal32, 32);
         px_b(ch32, 32);
+        px_u(0);                 // hint (node/handler.tl px_hints)
     }
     if px_div == 1 {
         return IF_OK;
@@ -1729,9 +1732,10 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
 }
 
 @pre(a20 < TP_ADDR_MAX) fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
-    if px_rec == 1 && px_whead(PX_W_SLOT, a20, 96) == 1 {
+    if px_rec == 1 && px_whead(PX_W_SLOT, a20, 104) == 1 {
         px_b(k32, 32);
         px_b(v32, 32);
+        px_u(0);                 // hint (node/handler.tl px_hints)
     }
     if px_div == 1 {
         return IF_OK;

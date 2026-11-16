@@ -46,7 +46,7 @@ fn exec_init() -> u64 {
 
 // evm.tl's ev_init (frame heap mmap, ev_* scratch, code-analysis cache),
 // tz_init, and tempo.tl's tp_init, in this order.
-@trusted("evm.tl's ev_init and tempo.tl's tp_init, not checked yet: one-time allocation") fn ei_evm_init() -> u64 {
+fn ei_evm_init() -> u64 {
     ev_init();
     tz_init();
     tp_init();
@@ -54,7 +54,7 @@ fn exec_init() -> u64 {
 }
 
 // pc_jit.tl's pc_jit_init, or the Zone SPF core's src-tl/spf/pc_nojit.tl
-// (not checked yet) in its place.
-@trusted("pc_jit_init of pc_jit.tl or, in the SPF core, of spf/pc_nojit.tl (not checked yet): one-time setup") fn ei_jit_init() -> u64 {
+// (@total) in its place.
+fn ei_jit_init() -> u64 {
     return pc_jit_init();
 }

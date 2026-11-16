@@ -526,6 +526,24 @@ fn state_fork_skip(on: u64) -> u64 {
     return 0;
 }
 
+// Record hints (store/state.tl state_hint_*): none here, so every read
+// probes as before.
+fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
+    return 0;
+}
+
+fn state_hint_set(h: u64) -> u64 {
+    return 0;
+}
+
+fn state_hint_hits() -> u64 {
+    return 0;
+}
+
+fn state_hint_pf(h: u64) -> u64 {
+    return 0;
+}
+
 fn state_root(out32: u64) -> u64 {
     if ws_sim == 1 {
         // the kept trie gives way to the simulated block's
@@ -1123,6 +1141,8 @@ fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 { return 0; }
 @total fn ovl_mirror_bad() -> u64 { return 1; }
 fn ovl_mirror_init() -> u64 { return 0; }
 fn state_pool_prefault() -> u64 { return 0; }
+fn st_pop_arm() -> u64 { return 0; }
+fn st_pop_step() -> u64 { return 0; }
 fn ovl_mirror_commits(on: u64) -> u64 { return 0; }
 fn ovl_mirror_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return 0; }
 fn ovl_ws_apply(p: u64, n: u64) -> u64 { return IF_INVALID; }
@@ -1138,6 +1158,23 @@ fn state_dirty_drop() -> u64 { return 1; }
 
 // No slots overlay table here (store/state.tl st_q_turn, st_q_step).
 fn st_q_turn() -> u64 {
+    return 0;
+}
+
+// No slots overlay for long-lived forks either (store/state.tl st_x_on).
+fn st_x_on() -> u64 {
+    return 0;
+}
+
+fn st_x_fresh() -> u64 {
+    return 0;
+}
+
+@total fn st_x_count() -> u64 {
+    return 0;
+}
+
+@total fn st_nocow_set(on: u64) -> u64 {
     return 0;
 }
 

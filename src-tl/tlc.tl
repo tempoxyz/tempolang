@@ -172,7 +172,7 @@ fn tlc_is(a: u64, o: u64) -> u64 {
 
 // rt.tl's out buffer to stderr instead of stdout.
 @trusted("raw write(2) of out[0..n_out], n_out <= OUT_CAP") fn tlc_eflush() -> u64 {
-    write(2, out, 0, n_out);
+    sys_write_part(2, bufaddr(out), 0, n_out);
     n_out = 0;
     return 0;
 }
@@ -216,6 +216,14 @@ fn tlc_put_st(st: u64) -> u64 {
 
 // Program::render of expression id in op.
 fn tlc_render(op: u64, id: u64) -> u64 {
+    return tlc_render_d(ASM_MAX_DEPTH, op, id);
+}
+
+// tlc_render with a depth budget dep, which the call-depth trap (ASM_MAX_DEPTH frames) bounds anyway.
+@rec(ASM_MAX_DEPTH) fn tlc_render_d(dep: u64, op: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -291,10 +299,10 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         }
         if ek[l] == 5 || ek[l] == 6 {
             put('(');
-            tlc_render(op, l);
+            tlc_render_d(dep - 1, op, l);
             put(')');
         } else {
-            tlc_render(op, l);
+            tlc_render_d(dep - 1, op, l);
         }
         put(' ');
         if k == 11 {
@@ -309,11 +317,11 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         }
         if ek[r] == 5 || ek[r] == 6 || ek[r] >= 9 {
             put('(');
-            tlc_render(op, r);
+            tlc_render_d(dep - 1, op, r);
             put(')');
             return 0;
         }
-        return tlc_render(op, r);
+        return tlc_render_d(dep - 1, op, r);
     }
     if k == 9 || k == 10 {
         // a * C, a / D: the left side in parentheses when it is a + or -.
@@ -323,10 +331,10 @@ fn tlc_render(op: u64, id: u64) -> u64 {
         }
         if ek[l] == 5 || ek[l] == 6 {
             put('(');
-            tlc_render(op, l);
+            tlc_render_d(dep - 1, op, l);
             put(')');
         } else {
-            tlc_render(op, l);
+            tlc_render_d(dep - 1, op, l);
         }
         put(' ');
         if k == 9 {
@@ -335,9 +343,9 @@ fn tlc_render(op: u64, id: u64) -> u64 {
             put('/');
         }
         put(' ');
-        return tlc_render(op, e_b[id]);
+        return tlc_render_d(dep - 1, op, e_b[id]);
     }
-    tlc_render(op, e_a[id]);
+    tlc_render_d(dep - 1, op, e_a[id]);
     if k == 5 {
         tlc_s(TS_PLUS);
     } else {
@@ -349,10 +357,10 @@ fn tlc_render(op: u64, id: u64) -> u64 {
     }
     if ek[r] == 5 || ek[r] == 6 {
         put('(');
-        tlc_render(op, r);
+        tlc_render_d(dep - 1, op, r);
         put(')');
     } else {
-        tlc_render(op, r);
+        tlc_render_d(dep - 1, op, r);
     }
     return 0;
 }
@@ -487,8 +495,8 @@ fn tlc_lin(op: u64, lo: u64) -> u64 {
 }
 
 // The record's aliasing text (check.tl's put_alias over its key terms).
-fn tlc_alias(op: u64) -> u64 {
-    ck_alias_load(tlc_r);
+fn tlc_alias(op: u64, r: u64) -> u64 {
+    ck_alias_load(r);
     put_alias();
     return 0;
 }
@@ -826,7 +834,7 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
     tlc_cx(op);
     if tlc_f(64) >= 2 {
         tlc_s(TS_ALI);
-        tlc_alias(op);
+        tlc_alias(op, r);
     }
     if tlc_f(56) != NIL && f200 > 0 {
         tlc_s(TS_PATH);
@@ -1209,16 +1217,22 @@ fn tlc_load(path: u64) -> u64 {
     return 0;
 }
 
+// Each recorded diagnostic of check(), in order.
+fn tlc_diags(path: u64) -> u64 {
+    let i = 0;
+    while i < ck_nrec fuel 8192 {
+        tlc_diag(path, ck_rec_at(i));
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn tlc_check(is_gen: u64) -> u64 {
     let path = sys_argv(2);
     tlc_load(path);
     ck_rec = 1;
     check();
-    let i = 0;
-    while i < ck_nrec fuel 8192 {
-        tlc_diag(path, ck_recs[i]);
-        i = i + 1;
-    }
+    tlc_diags(path);
     let lost = tlc_lost(path);
     // flow.tl's information-flow pass (nothing, 0, without labels).
     let nf = flow_check(path);
@@ -1282,11 +1296,7 @@ fn tlc_cost() -> u64 {
     tlc_load(path);
     ck_rec = 1;
     check();
-    let i = 0;
-    while i < ck_nrec fuel 8192 {
-        tlc_diag(path, ck_recs[i]);
-        i = i + 1;
-    }
+    tlc_diags(path);
     tlc_lost(path);
     let o = 0;
     while o < n_ops fuel MAX_OPS {

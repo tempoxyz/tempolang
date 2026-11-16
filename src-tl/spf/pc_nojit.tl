@@ -13,7 +13,7 @@
 var pc_jit_mode: u64;
 var pcn_ready: u64;
 
-fn pc_jit_init() -> u64 {
+@total fn pc_jit_init() -> u64 {
     if pcn_ready != 0 {
         return 0;
     }

@@ -31,8 +31,56 @@ fn exec_fork_fresh() -> u64 {
     return 0;
 }
 
+fn exec_nocow_fresh() -> u64 {
+    return 0;
+}
+
+@total fn exec_par_hints(on: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_pf(rec: u64) -> u64 {
+    return 0;
+}
+
 fn exec_par_commit(rec: u64, env: u64) -> u64 {
     return IF_INVALID;
+}
+
+@total fn exec_par_omode(m: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_smode(m: u64, wk: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_ostat(i: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_rok() -> u64 {
+    return 0;
+}
+
+fn exec_par_oclear(on: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_ooff() -> u64 {
+    return 0;
+}
+
+fn exec_par_onote(a20: u64, k32: u64, what: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_own(w1: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_ofore(rec: u64) -> u64 {
+    return 0;
 }
 
 fn exec_par_sync() -> u64 {

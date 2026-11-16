@@ -200,6 +200,14 @@ const CK_REC_WORDS = 1436;
 var ck_rec: u64;
 var ck_recs: [u64; CK_NREC];
 @capacity(CK_NREC, drop) var ck_nrec: u64;
+
+// Diagnostic record i: ck_record allocates each with CK_REC_WORDS words.
+@trusted("ck_record allocates every kept record with CK_REC_WORDS words") @span(return, CK_REC_WORDS * 8) fn ck_rec_at(i: u64) -> u64 {
+    if i >= CK_NREC || ck_recs[i] == 0 {
+        fail(K_LIMIT, 0);
+    }
+    return ck_recs[i];
+}
 var ck_mstmt: u64;
 var ck_mexpr: u64;
 var ck_mwhat: u64;
@@ -3791,7 +3799,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         let s = ck_kst[ki];
-        while s < MAX_STMTS fuel MAX_STMTS {
+        let ns = 0;
+        while s < MAX_STMTS && ns < MAX_STMTS fuel MAX_STMTS {
+            ns = ns + 1;
             if s >= MAX_STMTS {
                 fail(K_LIMIT, 0);
             }
@@ -4257,6 +4267,9 @@ fn kref_rep(d: u64, st: u64, k: u64, r: u64) -> u64 {
         ck_mwhat = 3;
         ck_limit(d);
         return NIL;
+    }
+    if k > U64_MAX - 1000 {
+        fail(K_LIMIT, 0);
     }
     return 1000 + k;
 }

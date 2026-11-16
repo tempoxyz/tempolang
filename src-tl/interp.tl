@@ -53,27 +53,54 @@ const STOP_DIVZERO = 4;
 @range(65537) var jr_n: u64;
 @range(140737488355328) var vs: u64;
 @range(65537) var vs_n: u64;
+// The journal's and value stack's sizes in bytes, as allocated; the table
+// st_grow moves entries out of, and its size in bytes.
+@range(140737488355328) var jr_bytes: u64;
+@range(140737488355328) var vs_bytes: u64;
+@range(140737488355328) var tab_old: u64;
+@range(140737488355328) var tab_old_bytes: u64;
+// blk_at's blocks, and the bytes the journal and the value stack are
+// allocated past their last record (112 - 32: a value stack slot).
+const IP_TAB = 0;
+const IP_OLD = 1;
+const IP_JR = 2;
+const IP_VS = 3;
+const IP_PAD = 80;
+// st_ix's absent key: past every index (tab_cap <= 2^27).
+const IP_NOIX = 134217728;
 var stop: u64;
 var stop_s: u64;
 var stop_e: u64;
 
 fn interp_init() -> u64 {
     tab_cap = 64;
-    tab = arena_alloc(tab_cap * ENT_WORDS * 8);
+    tab = ip_alloc(tab_cap * ENT_WORDS * 8);
     tab_used = 0;
     // Each statement runs at most once per operation (tl has no loops), so
     // the journal and the value stack never outgrow these.
-    jr = arena_alloc((n_stmts + 1) * JR_WORDS * 8);
-    vs = arena_alloc((n_exprs + 1) * 32);
+    let jb = (n_stmts + 1) * JR_WORDS * 8 + IP_PAD;
+    let vb = (n_exprs + 1) * 32 + IP_PAD;
+    jr = ip_alloc(jb);
+    jr_bytes = jb;
+    vs = ip_alloc(vb);
+    vs_bytes = vb;
     u_zero(IS_ZERO);
     return 0;
 }
 
 // Empty the state (every cell back to 0), keeping the table's memory.
 fn interp_reset() -> u64 {
+    // Words w < min(tab_cap * ENT_WORDS, MAX_TAB), entry by entry.
     let i = 0;
-    while i < tab_cap * ENT_WORDS && i < MAX_TAB fuel MAX_TAB {
-        store64(tab + i * 8, 0);
+    while i < tab_cap && i < MAX_TAB fuel MAX_TAB {
+        let e = ent(i);
+        let j = 0;
+        while j < ENT_WORDS fuel ENT_WORDS {
+            if i * ENT_WORDS + j < MAX_TAB {
+                store64(e + j * 8, 0);
+            }
+            j = j + 1;
+        }
         i = i + 1;
     }
     tab_used = 0;
@@ -111,11 +138,51 @@ fn interp_reset() -> u64 {
     return h ^ (h >> 29);
 }
 
+// The one arena allocation site of the interpreter's blocks.
+fn ip_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
+// t + off, the start of a 112-byte window inside the n-byte block t: the
+// result has 112 bytes mapped, so accesses into an entry, a journal record
+// or a value stack slot prove against it.
+@span(t, n)
+fn ip_rec(t: u64, n: u64, off: u64) -> u64 {
+    if off > n {
+        fail(K_LIMIT, 0);
+    }
+    if n - off < 112 {
+        fail(K_LIMIT, 0);
+    }
+    return t + off;
+}
+
+// The 112 bytes at byte offset off of block b: the state table (IP_TAB),
+// the table st_grow moves out of (IP_OLD), the journal (IP_JR) or the
+// value stack (IP_VS). Their addresses live in globals, so this is the one
+// place they become regions; the journal and the value stack have IP_PAD
+// bytes past their last record, so each record has 112 bytes mapped.
+fn blk_at(b: u64, off: u64) -> u64 {
+    let t = tab;
+    let n = tab_cap * ENT_WORDS * 8;
+    if b == IP_OLD {
+        t = tab_old;
+        n = tab_old_bytes;
+    } else if b == IP_JR {
+        t = jr;
+        n = jr_bytes;
+    } else if b == IP_VS {
+        t = vs;
+        n = vs_bytes;
+    }
+    return ip_rec(t, n, off);
+}
+
 fn ent(i: u64) -> u64 {
     if i >= MAX_TAB * 2 {
         fail(K_LIMIT, 0);
     }
-    return tab + i * ENT_WORDS * 8;
+    return blk_at(IP_TAB, i * ENT_WORDS * 8);
 }
 
 fn ent_is(e: u64, s: u64, k0: u64, k1: u64) -> u64 {
@@ -141,12 +208,9 @@ fn ent_is(e: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return 1;
 }
 
-// The entry for (s, k0, k1): its address, or 0 when absent and !ins; with
-// ins an absent key gets a fresh entry holding 0.
-fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
-    if ins && (tab_used + 1) * 2 > tab_cap {
-        st_grow();
-    }
+// The index of (s, k0, k1)'s entry, or IP_NOIX when absent and !ins; with
+// ins an absent key gets a fresh entry holding 0 (st_room first).
+fn st_ix(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
     if tab_cap == 0 {
         fail(K_LIMIT, 0);
     }
@@ -157,7 +221,7 @@ fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
         let e = ent(i);
         if load64(e) == 0 {
             if !ins {
-                return 0;
+                return IP_NOIX;
             }
             store64(e, 1);
             store64(e + 8, s);
@@ -178,10 +242,10 @@ fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
                 fail(K_LIMIT, 0);
             }
             tab_used = u + 1;
-            return e;
+            return i;
         }
         if ent_is(e, s, k0, k1) {
-            return e;
+            return i;
         }
         i = (i + 1) & mask;
         fk155 = fk155 + 1;
@@ -189,22 +253,42 @@ fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
     if fk155 >= MAX_TAB {
         fail(K_LIMIT, 0);
     }
+    return IP_NOIX;
+}
+
+// Room for one more entry when ins: the table stays at most half full.
+fn st_room(ins: u64) -> u64 {
+    if ins && (tab_used + 1) * 2 > tab_cap {
+        st_grow();
+    }
     return 0;
+}
+
+// The entry for (s, k0, k1): its address, or 0 when absent and !ins; with
+// ins an absent key gets a fresh entry holding 0.
+fn st_find(s: u64, k0: u64, k1: u64, ins: u64) -> u64 {
+    st_room(ins);
+    let x = st_ix(s, k0, k1, ins);
+    if x == IP_NOIX {
+        return 0;
+    }
+    return ent(x);
 }
 
 // Double the table, moving every entry that holds a nonzero value.
 fn st_grow() -> u64 {
-    let old = tab;
     let old_cap = tab_cap;
     if old_cap > MAX_TAB {
         fail(K_LIMIT, 0);
     }
+    tab_old = tab;
+    tab_old_bytes = old_cap * ENT_WORDS * 8;
     tab_cap = old_cap * 2;
-    tab = arena_alloc(old_cap * 2 * ENT_WORDS * 8);
+    tab = ip_alloc(old_cap * 2 * ENT_WORDS * 8);
     tab_used = 0;
     let i = 0;
     while i < old_cap fuel MAX_TAB {
-        let e = old + i * ENT_WORDS * 8;
+        let e = blk_at(IP_OLD, i * ENT_WORDS * 8);
         if load64(e) != 0 && (load64(e + 80) | load64(e + 88) | load64(e + 96) | load64(e + 104)) != 0 {
             let j = 0;
             while j < 4 fuel 4 {
@@ -212,10 +296,8 @@ fn st_grow() -> u64 {
                 limb[IS_CUR * 4 + j] = load64(e + 48 + j * 8);
                 j = j + 1;
             }
-            let n = st_find(load64(e + 8), IS_T2, IS_CUR, 1);
-            if n >= 140737488355328 {
-                fail(K_LIMIT, 0);
-            }
+            // The new table has room: it holds fewer entries than the old.
+            let n = ent(st_ix(load64(e + 8), IS_T2, IS_CUR, 1));
             j = 0;
             while j < 4 fuel 4 {
                 store64(n + 80 + j * 8, load64(e + 80 + j * 8));
@@ -229,17 +311,21 @@ fn st_grow() -> u64 {
 
 // limb slot d = state[(s, k0, k1)].
 fn st_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
-    let e = st_find(s, k0, k1, 0);
+    let x = st_ix(s, k0, k1, 0);
+    if d >= U_LIMBS / 4 {
+        fail(K_LIMIT, 0);
+    }
     let j = 0;
+    if x == IP_NOIX {
+        while j < 4 fuel 4 {
+            limb[d * 4 + j] = 0;
+            j = j + 1;
+        }
+        return 0;
+    }
+    let e = ent(x);
     while j < 4 fuel 4 {
-        let v = 0;
-        if e != 0 {
-            v = load64(e + 80 + j * 8);
-        }
-        if d >= U_LIMBS / 4 {
-            fail(K_LIMIT, 0);
-        }
-        limb[d * 4 + j] = v;
+        limb[d * 4 + j] = load64(e + 80 + j * 8);
         j = j + 1;
     }
     return 0;
@@ -247,10 +333,13 @@ fn st_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
 
 // state[(s, k0, k1)] = limb slot v.
 fn st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
-    let e = st_find(s, k0, k1, u_is_zero(v) == 0);
-    if e == 0 {
+    let ins = u_is_zero(v) == 0;
+    st_room(ins);
+    let x = st_ix(s, k0, k1, ins);
+    if x == IP_NOIX {
         return 0;
     }
+    let e = ent(x);
     let j = 0;
     while j < 4 fuel 4 {
         if v >= U_LIMBS / 4 {
@@ -269,10 +358,15 @@ fn st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
 // KEY_BOUND's IS_BOUND. Keys read cells no earlier statement on the path
 // writes, so in an accepted program each is its pre-state value.
 fn key_val(d: u64, k: u64) -> u64 {
-    return key_val_at(d, k, 0);
+    return key_val_at(3, d, k);
 }
 
-fn key_val_at(d: u64, k: u64, lv: u64) -> u64 {
+// At nesting level lv = 3 - r (r the @rec depth: 3 levels of node keys).
+@rec(3) fn key_val_at(r: u64, d: u64, k: u64) -> u64 {
+    if r > 3 {
+        fail(K_LIMIT, 0);
+    }
+    let lv = 3 - r;
     if d >= U_POOL {
         fail(K_LIMIT, 0);
     }
@@ -298,14 +392,14 @@ fn key_val_at(d: u64, k: u64, lv: u64) -> u64 {
         st_get(d, k - KEY_SCALAR, IS_ZERO, IS_ZERO);
     } else {
         let n = k - KEY_NODE;
-        if lv >= 3 {
+        if r == 0 {
             rt_fatal(77);
         }
         if n >= MAX_KNODES {
             fail(K_LIMIT, 0);
         }
-        key_val_at(IS_KN + lv * 2, kn_k0[n], lv + 1);
-        key_val_at(IS_KN + lv * 2 + 1, kn_k1[n], lv + 1);
+        key_val_at(r - 1, IS_KN + lv * 2, kn_k0[n]);
+        key_val_at(r - 1, IS_KN + lv * 2 + 1, kn_k1[n]);
         st_get(d, kn_st[n], IS_KN + lv * 2, IS_KN + lv * 2 + 1);
     }
     return 0;
@@ -412,7 +506,12 @@ fn u_div256(d: u64, a: u64, b: u64) -> u64 {
                 bw = u_carry;
                 k = k + 1;
             }
-            it_r[4] = it_r[4] - bw;
+            // r >= b, so the borrow out of the low limbs fits limb 4.
+            let r4 = it_r[4];
+            if bw > r4 {
+                fail(K_LIMIT, 0);
+            }
+            it_r[4] = r4 - bw;
             it_q[bit >> 6] = it_q[bit >> 6] | (1 << (bit & 63));
         }
     }
@@ -449,7 +548,8 @@ fn u_div64(d: u64, a: u64, k: u64) -> u64 {
             rem = (rem << 1) | ((x >> b) & 1);
             qv = qv << 1;
             if top == 1 {
-                rem = (U64_MAX - k) + rem + 1;
+                // 2^64 + rem - k, below k: rem - k mod 2^64.
+                rem = wsub(rem, k);
                 qv = qv | 1;
             } else if rem >= k {
                 rem = rem - k;
@@ -487,12 +587,13 @@ fn push(a: u64) -> u64 {
     if n > MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
+    let p = blk_at(IP_VS, n * 32);
     let j = 0;
     while j < 4 fuel 4 {
         if a >= U_LIMBS / 4 {
             fail(K_LIMIT, 0);
         }
-        store64(vs + n * 32 + j * 8, limb[a * 4 + j]);
+        store64(p + j * 8, limb[a * 4 + j]);
         j = j + 1;
     }
     vs_n = n + 1;
@@ -504,12 +605,13 @@ fn pop(d: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     vs_n = vs_n - 1;
+    let p = blk_at(IP_VS, vs_n * 32);
     let j = 0;
     while j < 4 fuel 4 {
         if d >= U_LIMBS / 4 {
             fail(K_LIMIT, 0);
         }
-        limb[d * 4 + j] = load64(vs + vs_n * 32 + j * 8);
+        limb[d * 4 + j] = load64(p + j * 8);
         j = j + 1;
     }
     return 0;
@@ -519,6 +621,15 @@ fn pop(d: u64) -> u64 {
 
 // Push the value of expression id, or set stop on a fault.
 fn it_eval(id: u64) -> u64 {
+    return it_eval_d(MAX_EXPRS, id);
+}
+
+// Its depth: a child's id is below its parent's (parse.tl adds children
+// first), so the recursion is at most MAX_EXPRS deep.
+@rec(MAX_EXPRS) fn it_eval_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        fail(K_LIMIT, 0);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -547,7 +658,7 @@ fn it_eval(id: u64) -> u64 {
         return push(IS_V);
     }
     if k == 9 || k == 10 {
-        it_eval(e_a[id]);
+        it_eval_d(dep - 1, e_a[id]);
         if stop != STOP_NONE {
             return 0;
         }
@@ -570,11 +681,11 @@ fn it_eval(id: u64) -> u64 {
         }
         return push(IS_T2);
     }
-    it_eval(e_a[id]);
+    it_eval_d(dep - 1, e_a[id]);
     if stop != STOP_NONE {
         return 0;
     }
-    it_eval(e_b[id]);
+    it_eval_d(dep - 1, e_b[id]);
     if stop != STOP_NONE {
         return 0;
     }
@@ -669,7 +780,7 @@ fn journal(s: u64) -> u64 {
     if n > MAX_STMTS {
         fail(K_LIMIT, 0);
     }
-    let e = jr + n * JR_WORDS * 8;
+    let e = blk_at(IP_JR, n * JR_WORDS * 8);
     store64(e, s);
     let j = 0;
     while j < 4 fuel 4 {
@@ -686,7 +797,7 @@ fn rollback() -> u64 {
     let fk681 = 0;
     while fk681 < MAX_STMTS && jr_n > 0 fuel MAX_STMTS {
         jr_n = jr_n - 1;
-        let e = jr + jr_n * JR_WORDS * 8;
+        let e = blk_at(IP_JR, jr_n * JR_WORDS * 8);
         let j = 0;
         while j < 4 fuel 4 {
             limb[IS_K0 * 4 + j] = load64(e + 8 + j * 8);
@@ -706,6 +817,15 @@ fn rollback() -> u64 {
 }
 
 fn exec_block(s: u64) -> u64 {
+    return exec_block_d(MAX_STMTS, s);
+}
+
+// Its depth: a block's statements are added before the if holding it, so the
+// recursion is at most MAX_STMTS deep.
+@rec(MAX_STMTS) fn exec_block_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        fail(K_LIMIT, 0);
+    }
     let fk697 = 0;
     while fk697 < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
         if s >= MAX_STMTS {
@@ -815,12 +935,12 @@ fn exec_block(s: u64) -> u64 {
                 if s >= MAX_STMTS {
                     fail(K_LIMIT, 0);
                 }
-                exec_block(s_c[s]);
+                exec_block_d(dep - 1, s_c[s]);
             } else {
                 if s >= MAX_STMTS {
                     fail(K_LIMIT, 0);
                 }
-                exec_block(s_d[s]);
+                exec_block_d(dep - 1, s_d[s]);
             }
             if stop != STOP_NONE {
                 return 0;
@@ -891,6 +1011,15 @@ fn it_args_ok(op: u64) -> u64 {
 
 // w slot d = the value of invariant expression id; 1 on overflow (None).
 fn eval_inv(id: u64, d: u64) -> u64 {
+    return eval_inv_d(MAX_EXPRS, id, d);
+}
+
+// Its depth: a child's id is below its parent's (parse.tl adds children
+// first), so the recursion is at most MAX_EXPRS deep.
+@rec(MAX_EXPRS) fn eval_inv_d(dep: u64, id: u64, d: u64) -> u64 {
+    if dep == 0 {
+        fail(K_LIMIT, 0);
+    }
     if id >= MAX_EXPRS || d >= W_SLOTS {
         fail(K_LIMIT, 0);
     }
@@ -920,7 +1049,7 @@ fn eval_inv(id: u64, d: u64) -> u64 {
         return ksum(d, e_a[id], IS_K0);
     }
     if k == 9 || k == 10 {
-        if eval_inv(e_a[id], d) {
+        if eval_inv_d(dep - 1, e_a[id], d) {
             return 1;
         }
         if k == 9 {
@@ -936,7 +1065,7 @@ fn eval_inv(id: u64, d: u64) -> u64 {
         }
         return i_div_floor(d, d, limb[cb * 4]);
     }
-    if eval_inv(e_a[id], d) || eval_inv(e_b[id], d + 1) {
+    if eval_inv_d(dep - 1, e_a[id], d) || eval_inv_d(dep - 1, e_b[id], d + 1) {
         return 1;
     }
     if k == 5 {
@@ -1008,6 +1137,15 @@ fn inv_atoms_hold(i: u64) -> u64 {
 // present entry in expression id's maps (cells keyed by it, KSum over it):
 // 0 when an instance fails.
 fn inv_keyed_sites(i: u64, id: u64) -> u64 {
+    return inv_keyed_sites_d(MAX_EXPRS, i, id);
+}
+
+// Its depth: a child's id is below its parent's (parse.tl adds children
+// first), so the recursion is at most MAX_EXPRS deep.
+@rec(MAX_EXPRS) fn inv_keyed_sites_d(dep: u64, i: u64, id: u64) -> u64 {
+    if dep == 0 {
+        fail(K_LIMIT, 0);
+    }
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -1046,11 +1184,11 @@ fn inv_keyed_sites(i: u64, id: u64) -> u64 {
         }
     }
     if k >= 5 && k != 7 && k != 8 {
-        if !inv_keyed_sites(i, e_a[id]) {
+        if !inv_keyed_sites_d(dep - 1, i, e_a[id]) {
             return 0;
         }
         if k == 5 || k == 6 {
-            return inv_keyed_sites(i, e_b[id]);
+            return inv_keyed_sites_d(dep - 1, i, e_b[id]);
         }
     }
     return 1;

@@ -293,15 +293,15 @@ fn flt_check(o: u64, oe: u64) -> u64 {
     if rpc_filter(o, oe) != 0 {
         return rpc_inv();
     }
-    let hf = rq_get(o, oe, rk_fromBlock);
+    let hf = rq_get(o, oe - o, rk_fromBlock);
     if hf == 1 && flt_tag(rq_vo, rq_vn) == 2 {
         return rpc_inv();
     }
-    let ht = rq_get(o, oe, rk_toBlock);
+    let ht = rq_get(o, oe - o, rk_toBlock);
     if ht == 1 && flt_tag(rq_vo, rq_vn) == 2 {
         return rpc_inv();
     }
-    if rq_get(o, oe, rk_blockHash) == 1 {
+    if rq_get(o, oe - o, rk_blockHash) == 1 {
         if rq_hex(rq_vo, rq_vn, rs_tmp, 32) != 32 {
             return rpc_inv();
         }
@@ -412,7 +412,7 @@ fn flt_beyond(t: u64, best: u64) -> u64 {
 
 // A blockHash filter's block: answers its logs, or reth's -32001.
 fn flt_logs_hash(o: u64, oe: u64) -> u64 {
-    rq_get(o, oe, rk_blockHash);
+    rq_get(o, oe - o, rk_blockHash);
     rq_hex(rq_vo, rq_vn, rs_tmp, 32);
     let s = rs_by_hash(rs_tmp);
     if s == RS_NONE {
@@ -438,15 +438,15 @@ fn flt_log_changes(i: u64, start: u64, best: u64) -> u64 {
     let o = flt_json + i * FLT_JCAP;
     let oe = o + flt_jlen[i];
     rpc_filter(o, oe);
-    if rq_get(o, oe, rk_blockHash) == 1 {
+    if rq_get(o, oe - o, rk_blockHash) == 1 {
         return flt_logs_hash(o, oe);
     }
     let from = start;
     let to = best;
-    if rq_get(o, oe, rk_fromBlock) == 1 && flt_tag(rq_vo, rq_vn) == 1 {
+    if rq_get(o, oe - o, rk_fromBlock) == 1 && flt_tag(rq_vo, rq_vn) == 1 {
         from = flt_tv;
     }
-    if rq_get(o, oe, rk_toBlock) == 1 && flt_tag(rq_vo, rq_vn) == 1 {
+    if rq_get(o, oe - o, rk_toBlock) == 1 && flt_tag(rq_vo, rq_vn) == 1 {
         to = flt_tv;
     }
     if from > to {
@@ -464,14 +464,14 @@ fn flt_log_all(i: u64) -> u64 {
     let o = flt_json + i * FLT_JCAP;
     let oe = o + flt_jlen[i];
     rpc_filter(o, oe);
-    if rq_get(o, oe, rk_blockHash) == 1 {
+    if rq_get(o, oe - o, rk_blockHash) == 1 {
         return flt_logs_hash(o, oe);
     }
     let best = flt_best();
     let pf = 0;
     let from = best;
     let to = best;
-    if rq_get(o, oe, rk_fromBlock) == 1 {
+    if rq_get(o, oe - o, rk_fromBlock) == 1 {
         if rq_is_str(rq_vo, rq_vn, rk_pending_flt) == 1 {
             pf = 1;
         } else if flt_tag(rq_vo, rq_vn) == 1 {
@@ -480,7 +480,7 @@ fn flt_log_all(i: u64) -> u64 {
     }
     let tnum = 0;
     let tother = 0;
-    if rq_get(o, oe, rk_toBlock) == 1 {
+    if rq_get(o, oe - o, rk_toBlock) == 1 {
         if rq_is_str(rq_vo, rq_vn, rk_pending_flt) == 0 && flt_tag(rq_vo, rq_vn) == 1 {
             to = flt_tv;
             if load8(rq_vo) == '"' && load8(rq_vo + 1) == '0' {

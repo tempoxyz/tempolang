@@ -524,12 +524,13 @@ fn np_group_load(a20: u64, k32: u64) -> u64 {
 
 // ---- results ---------------------------------------------------------------
 
-@trusted("raw store of the 4-byte selector into np_out, NP_OUTCAP bytes") fn np_rev(sel: u64) -> u64 {
+fn np_rev(sel: u64) -> u64 {
     np_out_len = 4;
-    store8(np_out, (sel >> 24) & 255);
-    store8(np_out + 1, (sel >> 16) & 255);
-    store8(np_out + 2, (sel >> 8) & 255);
-    store8(np_out + 3, sel & 255);
+    let o = np_o();
+    store8(o, (sel >> 24) & 255);
+    store8(o + 1, (sel >> 16) & 255);
+    store8(o + 2, (sel >> 8) & 255);
+    store8(o + 3, sel & 255);
     return NP_REV;
 }
 
