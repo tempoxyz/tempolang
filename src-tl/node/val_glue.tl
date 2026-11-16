@@ -1528,6 +1528,7 @@ fn node_intake(now: u64) -> u64 {
 }
 
 var vg_m_rpcw: [u8; 8] = " rpcw ";
+var vg_m_rord: [u8; 8] = " rord ";
 // The RPC pool (node/rpc_pool.tl) on the stats line: its pending and queued
 // entries (of which gossiped in), refusals for want of room and at the
 // sender's queued cap, entries evicted from pending and queued, pending
@@ -1615,6 +1616,21 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
     na_enum(vr_n_fr_rec);
     na_eput(47);
     na_enum(vr_rpc_us / 1000);
+    // per-sender arrival order at the rings (node/val_rpc.tl vr_ro_note,
+    // vr_ahead): " rord <late>/<late across workers>/<ahead>/<waited for a
+    // lower nonce>/<released by it>/<admitted when the wait ran out>"
+    na_eputs(bufaddr(vg_m_rord));
+    na_enum(vr_n_late);
+    na_eput(47);
+    na_enum(vr_n_late_xw);
+    na_eput(47);
+    na_enum(vr_n_ahead);
+    na_eput(47);
+    na_enum(vr_n_wait);
+    na_eput(47);
+    na_enum(vr_n_rel);
+    na_eput(47);
+    na_enum(vr_n_exp);
     vg_in_max = 0;
     vg_in_rpc_max = 0;
     vg_iq_hi = 0;

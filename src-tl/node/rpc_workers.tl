@@ -552,10 +552,12 @@ fn rfr_ent(s: u64, i: u64) -> u64 {
 }
 
 // An entry (rfr_ent, rfr_stg): n at +0, flags at +8 (1: the sender at +48
-// was recovered), the hash at +16; the validator's answer: pl_admit's
-// result at +72, then the error's sign, code, message length, data flag,
-// data kind and data length at +80..+120, the message at +256, the data at
-// +4352; the raw bytes at +8448.
+// was recovered, 2: the protocol nonce at +128 was decoded, 4: set by the
+// validator once answered), the hash at +16; the validator's answer:
+// pl_admit's result at +72, then the error's sign, code, message length,
+// data flag, data kind and data length at +80..+120, the message at +256,
+// the data at +4352; the raw bytes at +8448.
+const RFR_ENONCE = 128;
 const RFR_EMSG = 256;
 const RFR_EDATA = 4352;
 const RFR_EBYTES = 8448;
@@ -626,6 +628,11 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
         rs_pool_mark();
         let t = pl_decode(n);
         if t < POOL && TxType(po[t]) != TxType.Tempo {
+            // its nonce, for the validator's per-sender order (node/
+            // val_rpc.tl vr_fr_drain)
+            pl_fields(t);
+            store64(e + RFR_ENONCE, plf_nonce);
+            store64(e + 8, 2);
             let pos = srq_arm(e + 48);
             let rc = recover_sender(t, e + 48);
             srq_disarm();
@@ -636,7 +643,7 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
                         rfr_flush();
                     }
                 } else {
-                    store64(e + 8, 1);
+                    store64(e + 8, load64(e + 8) | 1);
                 }
             }
         }
@@ -664,7 +671,8 @@ fn rfr_flush() -> u64 {
     let i = 0;
     while i < n && i < 256 fuel 256 {
         if srq_rc[i] == 0 && rfr_qi[i] != 0 {
-            store64(rfr_stg + (rfr_qi[i] - 1) * RFR_ES + 8, 1);
+            let fl = rfr_stg + (rfr_qi[i] - 1) * RFR_ES + 8;
+            store64(fl, load64(fl) | 1);
         }
         rfr_qi[i] = 0;
         i = i + 1;
@@ -707,6 +715,7 @@ fn rfr_answer(p: u64, n: u64) -> u64 {
             let e = rfr_ent(rwp_ms, rfr_post);
             let st = rfr_stg + pi * RFR_ES;
             mem_copy(e, st, 72);
+            store64(e + RFR_ENONCE, load64(st + RFR_ENONCE));
             mem_copy(e + RFR_EBYTES, st + RFR_EBYTES, load64(st));
             rfr_post = rfr_post + 1;
             store64(h, rfr_post);

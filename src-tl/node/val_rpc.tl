@@ -83,6 +83,55 @@ var vr_fr_e: u64;                  // the entry pl_admit is admitting
 var vr_n_fr: u64;                  // calls admitted from the rings
 var vr_n_fr_rec: u64;              // of which with the worker's sender
 var vr_rpc_us: u64;                // time vr_poll and vr_poll_until spent (us)
+// Arrival order at admission, per sender (the first 8 bytes of the address
+// the worker recovered, direct-mapped): calls whose protocol nonce is below
+// one already admitted for that sender (late), of which delivered by
+// another front worker than that higher one (late across workers), and
+// calls past the next nonce after the highest admitted (ahead: a gap at
+// arrival).
+const VR_RO_N = 8192;
+const VR_NONCE_MAX = 4611686018427387904;
+// 1 when entry e carries its sender and a protocol nonce below 2^62
+fn vr_ordered(e: u64) -> u64 {
+    if (load64(e + 8) & 3) != 3 || load64(e + RFR_ENONCE) >= VR_NONCE_MAX {
+        return 0;
+    }
+    return 1;
+}
+var vr_ro_k: [u64; 8192];
+var vr_ro_hi: [u64; 8192];
+var vr_ro_w: [u64; 8192];
+var vr_n_late: u64;
+var vr_n_late_xw: u64;
+var vr_n_ahead: u64;
+fn vr_ro_note(e: u64, w: u64) -> u64 {
+    if vr_ordered(e) == 0 {
+        return 0;
+    }
+    let k = load64(e + 48) | 1;
+    let n = load64(e + RFR_ENONCE);
+    let i = (k ^ (k >> 17)) & (VR_RO_N - 1);
+    if vr_ro_k[i] != k {
+        vr_ro_k[i] = k;
+        vr_ro_hi[i] = n;
+        vr_ro_w[i] = w;
+        return 0;
+    }
+    if n < vr_ro_hi[i] {
+        vr_n_late = vr_n_late + 1;
+        if vr_ro_w[i] != w {
+            vr_n_late_xw = vr_n_late_xw + 1;
+        }
+        return 0;
+    }
+    if n > vr_ro_hi[i] + 1 {
+        vr_n_ahead = vr_n_ahead + 1;
+    }
+    vr_ro_hi[i] = n;
+    vr_ro_w[i] = w;
+    return 0;
+}
+
 fn vr_fr_one(e: u64) -> u64 {
     pl_init();
     let n = load64(e);
@@ -94,6 +143,7 @@ fn vr_fr_one(e: u64) -> u64 {
     let r = pl_admit(n);
     vr_fr_e = 0;
     store64(e + 72, r);
+    store64(e + 8, load64(e + 8) | 4);
     if r != 0 {
         store64(e + 80, rpc_eneg);
         store64(e + 88, rpc_ecode);
@@ -119,23 +169,210 @@ fn vr_fr_one(e: u64) -> u64 {
     return 0;
 }
 
+// Each sender's calls are admitted in nonce order whichever front worker
+// delivered them. A client pipelining batches over several connections
+// (lane/loadgen: 2 connections, 2 requests in flight on each) has them
+// staged by both workers at once, so a sender's later batch often reaches
+// the rings before the one below it; admitted as it came, it parked in the
+// queued subpool, which filled past its cap, and the evictions left gaps
+// that node/rpc_pool.tl's lane shedding then refused whole. A call whose
+// nonce is past the sender's next (the pool's next nonce after the highest
+// admitted, checked against the state and the pool) waits unanswered, up
+// to TL_RORD ms (default 20; 0: off), for the calls below it: admitting
+// nonce n releases the waiting n + 1 at once. A ring's cursor (what its
+// worker reads answers up to) passes only answered entries (flag 4), and
+// the rings are scanned past the waiting ones. At most VR_DF_N wait; when
+// full, or the wait ran out, the call is admitted as it is (and queued).
+const VR_DF_N = 4096;              // waiting calls (a power of two)
+const VR_DH_N = 16384;             // their index by (sender, nonce)
+const VR_DH_DEAD = 18446744073709551615;
+var vr_k_rord: [u8; 16] = "TL_RORD=";
+var vr_rord_us: u64;               // the longest wait (us; 0: off)
+var vr_rord_set: u64;
+var vr_df_e: [u64; 4096];          // the waiting entry (0: released)
+var vr_df_k: [u64; 4096];
+var vr_df_n: [u64; 4096];
+var vr_df_t: [u64; 4096];          // deadline (us)
+var vr_df_h: u64;                  // next slot (a count)
+var vr_df_tl: u64;                 // oldest slot not yet passed
+var vr_df_live: u64;
+var vr_dh: [u64; 16384];           // slot + 1, VR_DH_DEAD, 0: empty
+var vr_sc: [u64; 64];              // per ring: the next entry to scan
+var vr_nx_k: [u64; 8192];          // per sender: its key
+var vr_nx_n: [u64; 8192];          // the nonce after its highest admitted
+var vr_z32: [u8; 32];
+var vr_n_wait: u64;                // calls that waited
+var vr_n_rel: u64;                 // of which released by the nonce below
+var vr_n_exp: u64;                 // of which admitted when the wait ran out
+
+fn vr_dh_home(k: u64, n: u64) -> u64 {
+    let x = k ^ ((n & 4294967295) * 2654435761) ^ (n >> 32);
+    return (x ^ (x >> 29)) & (VR_DH_N - 1);
+}
+
+// The waiting slot of (k, n), or VR_DF_N.
+fn vr_dh_find(k: u64, n: u64) -> u64 {
+    let i = vr_dh_home(k, n);
+    while vr_dh[i] != 0 fuel VR_DH_N {
+        let v = vr_dh[i];
+        if v != VR_DH_DEAD {
+            let d = (v - 1) & (VR_DF_N - 1);
+            if vr_df_e[d] != 0 && vr_df_k[d] == k && vr_df_n[d] == n {
+                vr_dh[i] = VR_DH_DEAD;
+                return d;
+            }
+        }
+        i = (i + 1) & (VR_DH_N - 1);
+    }
+    return VR_DF_N;
+}
+
+fn vr_dh_put(k: u64, n: u64, d: u64) -> u64 {
+    let i = vr_dh_home(k, n);
+    while vr_dh[i] != 0 && vr_dh[i] != VR_DH_DEAD fuel VR_DH_N {
+        i = (i + 1) & (VR_DH_N - 1);
+    }
+    vr_dh[i] = d + 1;
+    return 0;
+}
+
+fn vr_nx_slot(k: u64) -> u64 {
+    return (k ^ (k >> 17) ^ (k >> 41)) & (VR_RO_N - 1);
+}
+
+// Entry e admitted; then the waiting calls it lets through, in order: how
+// many were admitted.
+fn vr_admit_run(e: u64) -> u64 {
+    let c = 0;
+    while e != 0 fuel 1000000 {
+        vr_fr_one(e);
+        c = c + 1;
+        let nxt = 0;
+        if vr_ordered(e) == 1 && load64(e + 72) == 0 {
+            let k = load64(e + 48) | 1;
+            let n = load64(e + RFR_ENONCE);
+            let i = vr_nx_slot(k);
+            if vr_nx_k[i] != k || vr_nx_n[i] < n + 1 {
+                vr_nx_k[i] = k;
+                vr_nx_n[i] = n + 1;
+            }
+            if vr_df_live != 0 {
+                let d = vr_dh_find(k, n + 1);
+                if d != VR_DF_N {
+                    nxt = vr_df_e[d];
+                    vr_df_e[d] = 0;
+                    vr_df_live = vr_df_live - 1;
+                    vr_n_rel = vr_n_rel + 1;
+                }
+            }
+        }
+        e = nxt;
+    }
+    return c;
+}
+
+// 1 when entry e should wait (its nonce is past its sender's next).
+fn vr_ahead(e: u64) -> u64 {
+    if vr_rord_us == 0 || vr_ordered(e) == 0 {
+        return 0;
+    }
+    if vr_df_h - vr_df_tl >= VR_DF_N {
+        return 0;
+    }
+    let k = load64(e + 48) | 1;
+    let n = load64(e + RFR_ENONCE);
+    let i = vr_nx_slot(k);
+    if vr_nx_k[i] != k || n <= vr_nx_n[i] {
+        return 0;
+    }
+    // the exact next: past the state's nonce and what the pool holds
+    pl_init();
+    let m = vr_nx_n[i];
+    let sn = pl_state_nonce(e + 48, PL_KPROTO, bufaddr(vr_z32));
+    if sn > m {
+        m = sn;
+    }
+    while m < n && pl_has_nonce(e + 48, PL_KPROTO, bufaddr(vr_z32), m) == 1 fuel 65536 {
+        m = m + 1;
+    }
+    vr_nx_n[i] = m;
+    if n <= m {
+        return 0;
+    }
+    let d = vr_df_h & (VR_DF_N - 1);
+    vr_df_h = vr_df_h + 1;
+    vr_df_e[d] = e;
+    vr_df_k[d] = k;
+    vr_df_n[d] = n;
+    vr_df_t[d] = imp_now_us() + vr_rord_us;
+    vr_df_live = vr_df_live + 1;
+    vr_dh_put(k, n, d);
+    vr_n_wait = vr_n_wait + 1;
+    return 1;
+}
+
+// The waits that ran out admitted (oldest first), released slots passed:
+// how many were admitted.
+fn vr_df_expire() -> u64 {
+    let c = 0;
+    let now = 0;
+    while vr_df_tl < vr_df_h fuel VR_DF_N {
+        let d = vr_df_tl & (VR_DF_N - 1);
+        if vr_df_e[d] != 0 {
+            if now == 0 {
+                now = imp_now_us();
+            }
+            if vr_df_t[d] > now {
+                return c;
+            }
+            let e = vr_df_e[d];
+            vr_dh_find(vr_df_k[d], vr_df_n[d]);
+            vr_df_e[d] = 0;
+            vr_df_live = vr_df_live - 1;
+            vr_n_exp = vr_n_exp + 1;
+            c = c + vr_admit_run(e);
+        }
+        vr_df_tl = vr_df_tl + 1;
+    }
+    if vr_df_live == 0 {
+        // nothing waits: the index starts clean (its tombstones dropped)
+        let i = 0;
+        while i < VR_DH_N fuel VR_DH_N {
+            vr_dh[i] = 0;
+            i = i + 1;
+        }
+    }
+    return c;
+}
+
 fn vr_fr_drain(end: u64) -> u64 {
     if vr_fr_n == 0 {
         return 0;
     }
+    if vr_rord_set == 0 {
+        vr_rord_set = 1;
+        vr_rord_us = imp_env(bufaddr(vr_k_rord), 8, 20) * 1000;
+    }
     let k = 0;
+    if vr_df_live != 0 {
+        k = vr_df_expire();
+    }
     let s = 0;
     while s < RWP_MAX fuel RWP_MAX {
         if rwp_pid[s] != 0 {
             let h = rfr_hdr(s);
             let d = load64(h + 64);
-            let d0 = d;
+            if vr_sc[s] < d {
+                vr_sc[s] = d;
+            }
             let stop = 0;
-            while d < load64(h) && stop == 0 fuel RFR_N {
-                vr_fr_one(rfr_ent(s, d));
-                d = d + 1;
-                store64(h + 64, d);
-                k = k + 1;
+            while vr_sc[s] < load64(h) && stop == 0 fuel RFR_N {
+                let e = rfr_ent(s, vr_sc[s]);
+                vr_ro_note(e, s);
+                vr_sc[s] = vr_sc[s] + 1;
+                if vr_ahead(e) == 0 {
+                    k = k + vr_admit_run(e);
+                }
                 if end == 0 && k >= VR_FR_MAX {
                     stop = 1;
                 }
@@ -143,17 +380,37 @@ fn vr_fr_drain(end: u64) -> u64 {
                     stop = 1;
                 }
             }
-            // the worker waiting on its answers (node/rpc_workers.tl rfr_nap)
-            if d != d0 {
-                rfr_wake(s);
-            }
             if stop == 1 {
+                vr_fr_pass();
                 return k;
             }
         }
         s = s + 1;
     }
+    vr_fr_pass();
     return k;
+}
+
+// Each ring's cursor moved past its answered entries; its worker woken
+// when it moved (node/rpc_workers.tl rfr_nap).
+fn vr_fr_pass() -> u64 {
+    let s = 0;
+    while s < RWP_MAX fuel RWP_MAX {
+        if rwp_pid[s] != 0 {
+            let h = rfr_hdr(s);
+            let d = load64(h + 64);
+            let d0 = d;
+            while d < vr_sc[s] && (load64(rfr_ent(s, d) + 8) & 4) != 0 fuel RFR_N {
+                d = d + 1;
+            }
+            if d != d0 {
+                store64(h + 64, d);
+                rfr_wake(s);
+            }
+        }
+        s = s + 1;
+    }
+    return 0;
 }
 
 // How soon the validator's loop should poll again (its network wait,
@@ -172,6 +429,10 @@ fn vr_poll() -> u64 {
     vr_rpc_us = vr_rpc_us + (imp_now_us() - t0);
     vr_n_req = vr_n_req + k;
     if k == 0 {
+        // calls waiting on a lower nonce (vr_ahead): their wait runs out
+        if vr_df_live != 0 {
+            return 1;
+        }
         if vr_hot != 0 && imp_now_ms() < vr_hot {
             return 1;
         }
