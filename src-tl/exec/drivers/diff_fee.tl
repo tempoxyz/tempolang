@@ -61,8 +61,7 @@ fn df_init() -> u64 {
 }
 
 // the 4-byte selector of n calldata bytes at data (0 when n < 4)
-@span(data, n)
-fn df_sel(data: u64, n: u64) -> u64 {
+@span(data, n) fn df_sel(data: u64, n: u64) -> u64 {
     if n < 4 {
         return 0;
     }
