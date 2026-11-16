@@ -57,30 +57,52 @@ var enc_nh: u64;
     return 0;
 }
 
-fn enc_byte(b: u64) -> u64 {
-    if wp >= ENC_CAP {
-        return cap_hit(CAP_ENC);
+// Bytes [p, p + k) of the output buffer, as a span.
+@trusted("wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP") @span(return, k) fn enc_at(p: u64, k: u64) -> u64 {
+    if wb == 0 || p > ENC_CAP || k > ENC_CAP - p {
+        exit(72);
     }
-    store8(wb + wp, b);
-    wp = wp + 1;
+    return wb + p;
+}
+
+// Copy n bytes from s to d, forward, 8 bytes at a time then the tail: safe
+// when they overlap with d below s.
+@span(d, n, s, n) @pre(n <= ENC_CAP) fn enc_mv(d: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 67108864 {
+        if n - i < 8 {
+            break;
+        }
+        store64(d + i, load64(s + i));
+        i = i + 8;
+    }
+    while i < n fuel ENC_CAP {
+        store8(d + i, load8(s + i));
+        i = i + 1;
+    }
     return 0;
 }
 
-fn enc_copy(a: u64, n: u64) -> u64 {
-    if wp + n > ENC_CAP {
+fn enc_byte(b: u64) -> u64 {
+    let p = wp;
+    if p >= ENC_CAP {
         return cap_hit(CAP_ENC);
     }
-    let d = wb + wp;
-    let i = 0;
-    while i + 8 <= n fuel 67108864 {
-        store64(d + i, load64(a + i));
-        i = i + 8;
+    if b > 255 {
+        exit(72);
     }
-    while i < n fuel 8 {
-        store8(d + i, load8(a + i));
-        i = i + 1;
+    store8(enc_at(p, 1), b);
+    wp = p + 1;
+    return 0;
+}
+
+@span(a, n) fn enc_copy(a: u64, n: u64) -> u64 {
+    let p = wp;
+    if n > ENC_CAP || p > ENC_CAP - n {
+        return cap_hit(CAP_ENC);
     }
-    wp = wp + n;
+    enc_mv(enc_at(p, n), a, n);
+    wp = p + n;
     return 0;
 }
 
@@ -126,7 +148,7 @@ fn enc_hdr(base: u64, len: u64) -> u64 {
 }
 
 // An RLP string of the n bytes at a.
-fn enc_str(a: u64, n: u64) -> u64 {
+@span(a, n) fn enc_str(a: u64, n: u64) -> u64 {
     if n == 1 && load8(a) < 0x80 {
         if fault_now() == 1 {
             enc_byte(0x81);
@@ -194,26 +216,25 @@ fn enc_list_end(s: u64) -> u64 {
 // Ends a reservation from enc_list_begin as a list (0xc0) or as a string
 // wrapping the bytes (0x80: typed transactions in a block body).
 fn enc_wrap_end(s: u64, base: u64) -> u64 {
-    let pay = wp - s - 9;
-    wp = s;
-    enc_hdr(base, pay);
-    let h = wp - s;
-    if h > 9 {
+    let w = wp;
+    if w > ENC_CAP || s > w {
         exit(72);
     }
-    // down by 9 - h bytes: a forward copy, 8 bytes at a time, never reads a
-    // byte it already overwrote (dst < src)
-    let src = wb + s + 9;
-    let dst = wb + s + h;
-    let i = 0;
-    while i + 8 <= pay fuel 67108864 {
-        store64(dst + i, load64(src + i));
-        i = i + 8;
+    let ws = w - s;
+    if ws < 9 {
+        exit(72);
     }
-    while i < pay fuel 8 {
-        store8(dst + i, load8(src + i));
-        i = i + 1;
+    let pay = ws - 9;
+    wp = s;
+    enc_hdr(base, pay);
+    let w2 = wp;
+    if w2 < s || w2 - s > 9 {
+        exit(72);
     }
+    let h = w2 - s;
+    // down by 9 - h bytes: dst below src, so the forward copy never reads a
+    // byte it already overwrote
+    enc_mv(enc_at(s + h, pay), enc_at(s + 9, pay), pay);
     wp = s + h + pay;
     return 0;
 }
@@ -236,7 +257,7 @@ fn enc_wrap_end(s: u64, base: u64) -> u64 {
     return 1;
 }
 
-fn mem_copy(dst: u64, src: u64, n: u64) -> u64 {
+@trusted("raw memmove: callers pass an n-byte destination and source (they may overlap)") fn mem_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     // 8 bytes at a time unless dst overlaps src from above (a forward byte
     // copy there repeats bytes, which the word copy would not)
@@ -252,4 +273,3 @@ fn mem_copy(dst: u64, src: u64, n: u64) -> u64 {
     }
     return 0;
 }
-@legacy;

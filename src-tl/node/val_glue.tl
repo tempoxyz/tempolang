@@ -494,7 +494,7 @@ fn vg_want_missing(d: u64, at: u64) -> u64 {
     let s = vt_find(d);
     if s == VT_NONE {
         if vg_inrun == 1 {
-            vgl_mem_copy(bufaddr(vga_wd), d, 32);
+            mem_copy(bufaddr(vga_wd), d, 32);
             vd_wantv = wadd(vd_wantv, rv_want(bufaddr(vga_wd), at));
         }
         return 1;
@@ -558,7 +558,7 @@ fn vg_try_fin() -> u64 {
 // hex transactions, scripts/node-devnet/mempool-feed.sh), which proposals
 // are built from.
 fn vg_mempool_open() -> u64 {
-    vgl_skip_sp();
+    skip_sp();
     let p = nd_alloc(4096);
     let n = 0;
     let k = ip;
@@ -570,7 +570,7 @@ fn vg_mempool_open() -> u64 {
     }
     ip = k;
     store8(p + n, 0);
-    let ok = vgl_mp_open(p);
+    let ok = mp_open(p);
     vga_puts(bufaddr(vg_m_node), 16);
     vga_puts(bufaddr(vg_m_mpo), 16);
     vga_puts(p, 4096);
@@ -668,20 +668,20 @@ var vg_e_req: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca49599
 var vg_m_egen: [u8; 32] = " genesis built, state root ";
 
 fn vg_gen_line() -> u64 {
-    if vgl_get_hex(bufaddr(vg_e_nonce)) != 8 {
+    if get_hex(bufaddr(vg_e_nonce)) != 8 {
         vd_die(61);
     }
-    vg_e_ts = vgl_get_dec();
-    vg_e_gl = vgl_get_dec();
-    vg_e_bf = vgl_get_dec();
-    vg_e_fl = vgl_get_dec();
-    vg_e_bu = vgl_get_dec();
-    vg_e_xb = vgl_get_dec();
-    if vgl_get_hex(bufaddr(vg_e_diff)) != 32 || vgl_get_hex(bufaddr(vg_e_mix)) != 32 || vgl_get_hex(bufaddr(vg_e_cb)) != 20 {
+    vg_e_ts = get_dec();
+    vg_e_gl = get_dec();
+    vg_e_bf = get_dec();
+    vg_e_fl = get_dec();
+    vg_e_bu = get_dec();
+    vg_e_xb = get_dec();
+    if get_hex(bufaddr(vg_e_diff)) != 32 || get_hex(bufaddr(vg_e_mix)) != 32 || get_hex(bufaddr(vg_e_cb)) != 20 {
         vd_die(61);
     }
     // the extra data: a DKG outcome is a few kB, the line's own bound
-    vgl_skip_sp();
+    skip_sp();
     let k = ip;
     while k < in_len && k < IN_CAP && inb[k] != ' ' && inb[k] != '\n' fuel IN_CAP {
         k = k + 1;
@@ -689,9 +689,25 @@ fn vg_gen_line() -> u64 {
     if k < ip || k - ip > 2 * 65536 + 2 {
         vd_die(61);
     }
-    vg_e_xn = vgl_get_hex(bufaddr(vg_e_extra));
+    vg_e_xn = get_hex(bufaddr(vg_e_extra));
     vg_e_on = 1;
     return 0;
+}
+
+// node/import.tl's empty-trie and empty-ommers hashes (arena blocks of 32
+// bytes imp_init allocates), as spans.
+@trusted("node/import.tl's imp_empty_root: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0") @span(return, 32) fn vg_empty_root() -> u64 {
+    if imp_empty_root == 0 {
+        exit(72);
+    }
+    return imp_empty_root;
+}
+
+@trusted("node/import.tl's imp_empty_ommers: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0") @span(return, 32) fn vg_empty_ommers() -> u64 {
+    if imp_empty_ommers == 0 {
+        exit(72);
+    }
+    return imp_empty_ommers;
 }
 
 // Block 0 from the E line over the sealed alloc, into raw, anchored.
@@ -707,57 +723,61 @@ fn vg_gen_synth(gen: u64) -> u64 {
     }
     let z = imp_trim32(bufaddr(vg_e_diff));
     enc_init();
-    let b = vgl_enc_list_begin();
-    let h = vgl_enc_list_begin();
-    vgl_enc_u64(0);
-    vgl_enc_u64(0);
-    vgl_enc_u64(vg_e_ts % 1000);
-    let e = vgl_enc_list_begin();
-    vgl_enc_str(bufaddr(vg_e_zero), 32);
-    vgl_enc_str(imp_empty_ommers, 32);
-    vgl_enc_str(bufaddr(vg_e_cb), 20);
-    vgl_enc_str(bufaddr(vg_e_root), 32);
-    vgl_enc_str(imp_empty_root, 32);
-    vgl_enc_str(imp_empty_root, 32);
-    vgl_enc_str(bufaddr(vg_e_zero), 256);
-    vgl_enc_str(bufaddr(vg_e_diff) + z, 32 - z);
-    vgl_enc_u64(0);
-    vgl_enc_u64(vg_e_gl);
-    vgl_enc_u64(0);
-    vgl_enc_u64(vg_e_ts);
-    vgl_enc_str(bufaddr(vg_e_extra), vg_e_xn);
-    vgl_enc_str(bufaddr(vg_e_mix), 32);
-    vgl_enc_str(bufaddr(vg_e_nonce), 8);
+    let b = enc_list_begin();
+    let h = enc_list_begin();
+    enc_u64(0);
+    enc_u64(0);
+    enc_u64(vg_e_ts % 1000);
+    let e = enc_list_begin();
+    enc_str(bufaddr(vg_e_zero), 32);
+    enc_str(vg_empty_ommers(), 32);
+    enc_str(bufaddr(vg_e_cb), 20);
+    enc_str(bufaddr(vg_e_root), 32);
+    enc_str(vg_empty_root(), 32);
+    enc_str(vg_empty_root(), 32);
+    enc_str(bufaddr(vg_e_zero), 256);
+    enc_str(bufaddr(vg_e_diff) + z, 32 - z);
+    enc_u64(0);
+    enc_u64(vg_e_gl);
+    enc_u64(0);
+    enc_u64(vg_e_ts);
+    let xn = vg_e_xn;
+    if xn > 65536 {
+        exit(72);
+    }
+    enc_str(bufaddr(vg_e_extra), xn);
+    enc_str(bufaddr(vg_e_mix), 32);
+    enc_str(bufaddr(vg_e_nonce), 8);
     if (vg_e_fl & 1) != 0 {
-        vgl_enc_u64(vg_e_bf);
+        enc_u64(vg_e_bf);
     }
     if (vg_e_fl & 2) != 0 {
-        vgl_enc_str(imp_empty_root, 32);
+        enc_str(vg_empty_root(), 32);
     }
     if (vg_e_fl & 4) != 0 {
-        vgl_enc_u64(vg_e_bu);
-        vgl_enc_u64(vg_e_xb);
-        vgl_enc_str(bufaddr(vg_e_zero), 32);
+        enc_u64(vg_e_bu);
+        enc_u64(vg_e_xb);
+        enc_str(bufaddr(vg_e_zero), 32);
     }
     if (vg_e_fl & 8) != 0 {
-        vgl_enc_str(req, 32);
+        enc_str(req, 32);
     }
-    vgl_enc_list_end(e);
-    vgl_enc_list_end(h);
-    let t = vgl_enc_list_begin();
-    vgl_enc_list_end(t);
-    let o = vgl_enc_list_begin();
-    vgl_enc_list_end(o);
+    enc_list_end(e);
+    enc_list_end(h);
+    let t = enc_list_begin();
+    enc_list_end(t);
+    let o = enc_list_begin();
+    enc_list_end(o);
     if (vg_e_fl & 2) != 0 {
-        let w = vgl_enc_list_begin();
-        vgl_enc_list_end(w);
+        let w = enc_list_begin();
+        enc_list_end(w);
     }
-    vgl_enc_list_end(b);
+    enc_list_end(b);
     if cap_full != 0 || wp > RAW_CAP {
         vd_die(62);
     }
     let n = wp;
-    vgl_mem_copy(raw, wb, n);
+    mem_copy(raw, wb, n);
     vga_puts(bufaddr(vg_m_node), 16);
     vga_puts(bufaddr(vg_m_egen), 32);
     vg_hex32(bufaddr(vg_e_root));
@@ -800,19 +820,20 @@ fn vg_anchor0(gen: u64, n: u64) -> u64 {
     vg_anchored = 1;
     // epoch 0's identity, from the genesis outcome
     if ep_hdr(span_sl(vg_rawb(), RAW_CAP, 0, n), n) == 1 && ep_h_xn != 0 {
-        vgl_nfin_learn(ep_hx(ep_h_xn), ep_h_xn);
+        let hn = ep_h_xn;
+        nfin_learn(ep_hx(hn), hn);
     }
-    vgl_mem_copy(gen, vt_tip, 32);
+    mem_copy(gen, vt_tip, 32);
     // block 0 for the devp2p peers (node_dw_block)
     if n <= VG_GEN_MAX {
         vg_gen_raw = nd_alloc(n);
-        vgl_mem_copy(vg_gen_raw, raw, n);
+        mem_copy(vg_gen_raw, raw, n);
         vg_gen_n = n;
-        vgl_mem_copy(bufaddr(vg_gen_h), gen, 32);
+        mem_copy(bufaddr(vg_gen_h), gen, 32);
     }
     vga_puts(bufaddr(vg_m_node), 16);
     vga_puts(bufaddr(vg_m_anc), 32);
-    vgl_mem_copy(bufaddr(vga_wd), gen, 32);
+    mem_copy(bufaddr(vga_wd), gen, 32);
     vg_hex32(bufaddr(vga_wd));
     put(10);
     flush();
@@ -871,10 +892,10 @@ fn vg_vx_prewarm() -> u64 {
     vgl_rcw_start(vg_recw);
     let t0 = sk_now_ms();
     let it0 = 0;
-    while it0 < 1000000 && vgl_mp_poll(t0) > 0 fuel 1000000 {
+    while it0 < 1000000 && mp_poll(t0) > 0 fuel 1000000 {
         it0 = it0 + 1;
     }
-    if it0 == 1000000 && vgl_mp_poll(t0) > 0 {
+    if it0 == 1000000 && mp_poll(t0) > 0 {
         rt_fatal(99);   // the old loop's fuel ran out
     }
     let ts: u64 = imp_p_ms;
@@ -934,7 +955,7 @@ fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     vga_puts(bufaddr(vg_m_vxv), 8);
     put_num(sx_hook_view);
     vga_puts(bufaddr(vg_m_vxa), 16);
-    vgl_mem_copy(bufaddr(vga_wd), digest, 8);
+    mem_copy(bufaddr(vga_wd), digest, 8);
     let pr = 0;
     if s != VT_NONE && s < VT_N && vg_arr_d[s] == load64(bufaddr(vga_wd)) {
         let ar = vg_arr[s];
@@ -1016,13 +1037,13 @@ fn node_start(gen: u64) -> u64 {
     let pb = nd_alloc(64);
     let pc = nd_alloc(1048576);
     vgl_pr_init();
-    vgl_nfin_init();
+    nfin_init();
     // no per-transaction TXG debug lines (every block is executed here)
     if_txquiet = 1;
     // epoch boundaries write the committee (node_adapter.tl na_committee)
     imp_epoch_len = ep_len;
     if_epoch_len = ep_len;
-    vgl_read_in();
+    read_in();
     vg_recw = VG_RECW;
     vg_spec = VG_SPEC;
     vg_build_ms = VG_BUILD_MS;
@@ -1034,27 +1055,27 @@ fn node_start(gen: u64) -> u64 {
     let cfail = 0;
     let it = 0;
     while it < 100000000 fuel 100000000 {
-        let tag = vgl_get_tag();
+        let tag = get_tag();
         if tag == 0 {
             break;
         }
         if tag == 'C' {
-            chain = vgl_get_dec();
+            chain = get_dec();
         } else if tag == 'M' {
             vg_mempool_open();
         } else if tag == 'W' {
-            vg_recw = vgl_get_dec();
+            vg_recw = get_dec();
         } else if tag == 'P' {
-            vg_spec = vgl_get_dec();
+            vg_spec = get_dec();
         } else if tag == 'K' {
-            vg_build_ms = vgl_get_dec();
+            vg_build_ms = get_dec();
             vg_sel_ms = vg_build_ms / 3;
         } else if tag == 'T' {
-            vg_block_ms = vgl_get_dec();
+            vg_block_ms = get_dec();
         } else if tag == 'G' {
             vg_gossip_line();
         } else if tag == 'O' {
-            vg_co = vgl_get_dec();
+            vg_co = get_dec();
             if vg_co != 0 {
                 vg_co = 1;
                 pr_fx_st = 1;
@@ -1065,19 +1086,19 @@ fn node_start(gen: u64) -> u64 {
             }
         } else if tag == 'Z' {
             vg_st_on = 1;
-            vg_st_ms = vgl_get_dec();
+            vg_st_ms = get_dec();
             if vg_st_ms == 0 {
                 vg_st_ms = VG_BUILD_MS;
             }
         } else if tag == 'D' {
             vg_devp2p_line();
         } else if tag == 'U' {
-            vg_vx = vgl_get_dec();
+            vg_vx = get_dec();
         } else if tag == 'H' {
             // H <port> [<bytes>]: the RPC's block ring in that many bytes
             // (node/rpc.tl, default RS_CAP)
-            let port = vgl_get_dec();
-            let ringb = vgl_get_dec();
+            let port = get_dec();
+            let ringb = get_dec();
             if ringb != 0 && rpc_on == 0 {
                 rs_cap = ringb;
             }
@@ -1102,9 +1123,9 @@ fn node_start(gen: u64) -> u64 {
                 nfin_chain = chain;
                 inited = 1;
             }
-            num = vgl_get_dec();
-            vgl_get_hex(bh);
-            vgl_get_dec();
+            num = get_dec();
+            get_hex(bh);
+            get_dec();
             // ends the genesis load on the first block after it (st_load_done)
             vgl_prestate_reset();
             if vg_anchored == 0 && vg_e_on == 1 {
@@ -1123,18 +1144,18 @@ fn node_start(gen: u64) -> u64 {
             vgl_prestate_reset();
             vg_gen_line();
         } else if tag == 'A' {
-            vgl_get_hex(pa);
-            vgl_get_hex(pb);
-            let pnonce = vgl_get_dec();
-            let cl = vgl_get_hex(pc);
+            get_hex(pa);
+            get_hex(pb);
+            let pnonce = get_dec();
+            let cl = get_hex(pc);
             vgl_prestate_account(pa, pb, pnonce, pc, cl);
         } else if tag == 'S' {
-            vgl_get_hex(pa);
-            vgl_get_hex(pb);
-            vgl_get_hex(pc);
+            get_hex(pa);
+            get_hex(pb);
+            get_hex(pc);
             vgl_prestate_slot(pa, pb, pc);
         } else if tag == 'R' {
-            let n = vgl_get_hex(raw);
+            let n = get_hex(raw);
             if vg_anchored == 0 {
                 if num != 0 {
                     vd_die(60);
@@ -1163,7 +1184,7 @@ fn node_start(gen: u64) -> u64 {
                 }
             }
         } else {
-            vgl_skip_line();
+            skip_line();
         }
         it = it + 1;
     }
@@ -1186,7 +1207,7 @@ fn node_start(gen: u64) -> u64 {
     vga_puts(bufaddr(vg_m_cu), 32);
     put_num(vt_tip_num);
     put(32);
-    vgl_mem_copy(bufaddr(vga_wd), vt_tip, 32);
+    mem_copy(bufaddr(vga_wd), vt_tip, 32);
     vg_hex32(bufaddr(vga_wd));
     put(10);
     if vg_vx != 0 {
@@ -1205,7 +1226,7 @@ fn node_start(gen: u64) -> u64 {
     }
     if mp_fd != 0 {
         // what the mempool source holds already
-        let a = vgl_mp_poll(sk_now_ms());
+        let a = mp_poll(sk_now_ms());
         vga_puts(bufaddr(vg_m_node), 16);
         vga_puts(bufaddr(vg_m_mpr), 24);
         put_num(a);
@@ -1216,12 +1237,12 @@ fn node_start(gen: u64) -> u64 {
         put(10);
     }
     if dw_cfg == 1 {
-        vgl_mem_copy(bufaddr(vga_wd), gen, 32);
+        mem_copy(bufaddr(vga_wd), gen, 32);
         dw_start(bufaddr(vga_wd), chain);
     }
     // TL_SPLITVAL (default 1): admission in a process of its own (node/spv.tl),
     // forked before the recovery workers so each process has its own
-    vgl_spv_start();
+    spv_start();
     if mp_fd != 0 || vr_on == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
         flush();
@@ -1254,8 +1275,8 @@ fn vg_gossip_line() -> u64 {
     if vg_g_keys == 0 {
         vg_g_keys = nd_alloc(32 * VG_GMAX);
     }
-    if vgl_get_hex(tmp) == 32 && vg_g_n < VG_GMAX {
-        vgl_mem_copy(vg_gkey(vg_g_n), tmp, 32);
+    if get_hex(tmp) == 32 && vg_g_n < VG_GMAX {
+        mem_copy(vg_gkey(vg_g_n), tmp, 32);
         vg_g_n = vg_g_n + 1;
     }
     return 0;
@@ -1392,13 +1413,13 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
     // the sender the pool recovered (zeros: none), so peers need not
     // recover it to admit the transaction
     if pl_sink_from != 0 {
-        vgl_mem_copy(g + 8, pl_sink_from, 20);
+        mem_copy(g + 8, pl_sink_from, 20);
     } else {
         store64(g + 8, 0);
         store64(g + 16, 0);
         store64(g + 20, 0);
     }
-    vgl_mem_copy(g + 28, p, n);
+    mem_copy(g + 28, p, n);
     vg_gbn = o + 28 + n;
     vg_n_gout = wadd(vg_n_gout, 1);
     return 1;
@@ -1434,7 +1455,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
     }
     // the mempool process admits peers' transactions (node/spv.tl)
     if spv_role == 1 {
-        return vgl_spv_gin_put(1, p, n);
+        return spv_gin_put(1, p, n);
     }
     if n >= 2 && load8(p) == VG_GB_TAG && load8(p + 1) == 1 {
         vg_n_gbin = wadd(vg_n_gbin, 1);
@@ -1495,7 +1516,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 fn vg_iq_put(p: u64, n: u64, from20: u64) -> u64 {
     if vr_on == 0 {
         if mp_on == 1 {
-            return vgl_mp_add(p, n);
+            return mp_add(p, n);
         }
         return 0;
     }
@@ -1545,16 +1566,16 @@ fn vg_iq_put(p: u64, n: u64, from20: u64) -> u64 {
     let r = mem_sl(bufaddr(vga_iqa), VG_IQ_CAP, off, sz);
     store64(r, n);
     store64(r + 8, 0);
-    vgl_mem_copy(r + 16, bufaddr(vg_iq_hash), 32);
+    mem_copy(r + 16, bufaddr(vg_iq_hash), 32);
     store64(r + 56, 0);
     if from20 != 0 {
-        vgl_mem_copy(bufaddr(vga_from), from20, 20);
+        mem_copy(bufaddr(vga_from), from20, 20);
         if (load64(bufaddr(vga_from)) | load64(bufaddr(vga_from) + 8) | load64(bufaddr(vga_from) + 12)) != 0 {
             store64(r + 56, 1);
-            vgl_mem_copy(r + 64, from20, 20);
+            mem_copy(r + 64, from20, 20);
         }
     }
-    vgl_mem_copy(r + VG_IQ_HDR, p, n);
+    mem_copy(r + VG_IQ_HDR, p, n);
     mem_st64(bufaddr(vga_seen), VG_SEEN, sl, hk);
     vg_iq_t = wadd(t, sz);
     vg_iq_n = wadd(vg_iq_n, 1);
@@ -1585,7 +1606,7 @@ fn vg_iq_seen(h32: u64) -> u64 {
     if vg_seen == 0 {
         return 0;
     }
-    vgl_mem_copy(bufaddr(vga_wd), h32, 8);
+    mem_copy(bufaddr(vga_wd), h32, 8);
     let hk = load64(bufaddr(vga_wd));
     if mem_ld64(bufaddr(vga_seen), VG_SEEN, hk % VG_SEEN) == hk {
         return 1;
@@ -1714,7 +1735,7 @@ fn vg_iq_admit(end: u64) -> u64 {
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
 fn node_intake(now: u64) -> u64 {
     if spv_role == 1 {
-        return vgl_spv_pump(now);
+        return spv_pump(now);
     }
     let t0 = vgl_imp_now_us();
     let end = wadd(t0, VG_IN_US);
@@ -1977,13 +1998,13 @@ fn vg_st_send(view: u64) -> u64 {
     store64(b + 10, view);
     store64(b + 18, vt_ctx_pview);
     store64(b + 26, pr_b_ts);
-    vgl_mem_copy(b + 34, imp_p_hash, 32);
-    vgl_mem_copy(b + 66, vt_ctx_leader, 32);
-    vgl_mem_copy(b + 98, vt_fee_recipient, 20);
+    mem_copy(b + 34, imp_p_hash, 32);
+    mem_copy(b + 66, vt_ctx_leader, 32);
+    mem_copy(b + 98, vt_fee_recipient, 20);
     store64(b + 118, xn);
     let o = 126;
     if xn > 0 {
-        vgl_mem_copy(mem_sl(b, VG_ST_CAP, 126, xn), vt_extra, xn);
+        mem_copy(mem_sl(b, VG_ST_CAP, 126, xn), vt_extra, xn);
         o = o + xn;
     }
     store64(mem_sl(b, VG_ST_CAP, o, 8), ns);
@@ -2002,7 +2023,7 @@ fn vg_st_send(view: u64) -> u64 {
         let ln = mp_len[s];
         if now <= wadd(mp_t[s], VG_ST_FRESH_MS) && ln <= room {
             store64(mem_sl(b, VG_ST_CAP, o - 8, 8), ln);
-            vgl_mem_copy(mem_sl(b, VG_ST_CAP, o, ln), mp_raw[s], ln);
+            mem_copy(mem_sl(b, VG_ST_CAP, o, ln), mp_raw[s], ln);
             o = o + ln;
             room = room - ln;
             vg_n_st_carry = wadd(vg_n_st_carry, 1);
@@ -2049,13 +2070,13 @@ fn vg_co_send() -> u64 {
     store64(b + 10, load64(h + 32));
     store64(b + 18, load64(h + 40));
     store64(b + 26, load64(h + 280));
-    vgl_mem_copy(b + 34, h + 104, 32);
+    mem_copy(b + 34, h + 104, 32);
     if sx_participant_pk(vd_me, b + 66) != 1 {
         return 0;
     }
-    vgl_mem_copy(b + 98, vt_fee_recipient, 20);
+    mem_copy(b + 98, vt_fee_recipient, 20);
     store64(b + 118, 0);
-    vgl_mem_copy(mem_sl(b, VG_ST_CAP, 126, n), q, n);
+    mem_copy(mem_sl(b, VG_ST_CAP, 126, n), q, n);
     vg_n_st_sent = wadd(vg_n_st_sent, 1);
     vg_n_co_sent = wadd(vg_n_co_sent, 1);
     if vd_tr != 0 {
@@ -2102,7 +2123,7 @@ fn vg_co_want(digest: u64, v: u64, e: u64) -> u64 {
         return 0;
     }
     vg_sp_any = 1;
-    vgl_mem_copy(bufaddr(vg_sp_par), digest, 32);
+    mem_copy(bufaddr(vg_sp_par), digest, 32);
     vg_sp_pview = v;
     vg_sp_view = v + 1;
     vg_sp_epoch = e;
@@ -2117,7 +2138,7 @@ fn vg_st_in(p: u64, n: u64) -> u64 {
         return 0;
     }
     vg_st_init();
-    vgl_mem_copy(vgb_blk(2, VG_ST_CAP), p, n);
+    mem_copy(vgb_blk(2, VG_ST_CAP), p, n);
     vg_st_rxn = n;
     vg_st_have = 1;
     vg_st_t = sk_now_ms();
@@ -2145,7 +2166,7 @@ fn vg_st_in(p: u64, n: u64) -> u64 {
     let i = i0;
     while i < k && i < PR_MAXTX fuel PR_MAXTX {
         if h > VG_ST_CAP { rt_fatal(99); return 0; }
-        if vgl_mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE {
+        if mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE {
             vg_n_stf_miss_n = wadd(vg_n_stf_miss_n, 1);
         }
         h = vgb_st_next(b, h, ver);
@@ -2207,7 +2228,7 @@ fn vg_st_try() -> u64 {
             vg_n_stf_parse = wadd(vg_n_stf_parse, 1);
             return 0;
         }
-        if m > 0 && vgl_mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE && vgl_mp_add(mem_sl(b, VG_ST_CAP, h + VG_ST_REC, m), m) == 1 {
+        if m > 0 && mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE && mp_add(mem_sl(b, VG_ST_CAP, h + VG_ST_REC, m), m) == 1 {
             vg_n_st_add = wadd(vg_n_st_add, 1);
         }
         h = h + VG_ST_REC + m;
@@ -2217,7 +2238,7 @@ fn vg_st_try() -> u64 {
     h = qo;
     while i < k fuel PR_MAXTX {
         if h > VG_ST_CAP { rt_fatal(99); return 0; }
-        let s = vgl_mp_find(mem_sl(b, VG_ST_CAP, h, 32));
+        let s = mp_find(mem_sl(b, VG_ST_CAP, h, 32));
         if s == MP_NONE {
             vg_n_st_miss = wadd(vg_n_st_miss, 1);
             vgb_st_missn(b, h, i, k, ver);
@@ -2233,10 +2254,10 @@ fn vg_st_try() -> u64 {
     let co = vt_ctx_on;
     let ce = vt_ctx_epoch;
     let cp = vt_ctx_pview;
-    vgl_mem_copy(vg_st_led, b + 66, 32);
+    mem_copy(vg_st_led, b + 66, 32);
     vt_ctx_epoch = load64(b + 2);
     vt_ctx_pview = load64(b + 18);
-    vgl_mem_copy(vt_ctx_leader, vg_st_led, 32);
+    mem_copy(vt_ctx_leader, vg_st_led, 32);
     vt_fee_recipient = b + 98;
     vt_extra = b + 126;
     vt_extra_n = xn;
@@ -2258,7 +2279,7 @@ fn vg_st_try() -> u64 {
     pr_nsel = 0;
     if v == 1 {
         vg_n_st_built = wadd(vg_n_st_built, 1);
-        vgl_mem_copy(wadd(vg_st_ring, 32 * (vg_st_ri % VG_ST_RING)), bufaddr(vg_st_dig), 32);
+        mem_copy(wadd(vg_st_ring, 32 * (vg_st_ri % VG_ST_RING)), bufaddr(vg_st_dig), 32);
         vg_st_ri = wadd(vg_st_ri, 1);
         vg_co_want(bufaddr(vg_st_dig), load64(b + 10), load64(b + 2));
     } else {
@@ -2408,9 +2429,9 @@ fn vg_sb_req_send(view: u64, parent: u64, ts: u64, np: u64) -> u64 {
     store64(b + 10, view);
     store64(b + 18, vt_ctx_pview);
     store64(b + 26, ts);
-    vgl_mem_copy(b + 34, parent, 32);
-    vgl_mem_copy(b + 66, vt_ctx_leader, 32);
-    vgl_mem_copy(b + 98, vt_fee_recipient, 20);
+    mem_copy(b + 34, parent, 32);
+    mem_copy(b + 66, vt_ctx_leader, 32);
+    mem_copy(b + 98, vt_fee_recipient, 20);
     store64(b + 118, 0);
     store64(b + 126, np);
     vg_gb_flush();
@@ -2422,7 +2443,7 @@ fn vg_sb_req_in(p: u64, n: u64) -> u64 {
     if vg_sb_cfg() == 0 || n < 134 || n > VG_ST_CAP || vt_ready == 0 || pr_ready == 0 {
         return 0;
     }
-    vgl_mem_copy(vgb_blk(4, VG_ST_CAP), p, n);
+    mem_copy(vgb_blk(4, VG_ST_CAP), p, n);
     vg_sb_rqn = n;
     vg_sb_from = np_from;
     vg_sb_rqhave = 1;
@@ -2488,7 +2509,7 @@ fn vg_sb_bcap() -> u64 {
     store8(o + 1, 1);
     store64(o + 2, load64(b + 2));
     store64(o + 10, load64(b + 10));
-    vgl_mem_copy(o + 18, parent, 32);
+    mem_copy(o + 18, parent, 32);
     store64(o + 50, vd_me);
     store64(o + 66, 0);
     let q = VG_SB_HDR;
@@ -2515,11 +2536,11 @@ fn vg_sb_bcap() -> u64 {
         store64(mem_sl(o, VG_SB_CAP, q + 40, 8), rl);
         q = q + VG_SB_TREC;
         if bl > 0 {
-            vgl_mem_copy(mem_sl(o, VG_SB_CAP, q, bl), mp_raw[s], bl);
+            mem_copy(mem_sl(o, VG_SB_CAP, q, bl), mp_raw[s], bl);
             q = q + ((bl + 7) & 18446744073709551608);
         }
         if rl > 0 {
-            vgl_mem_copy(mem_sl(o, VG_SB_CAP, q, rl), wsub(wadd(imp_sb_rbuf, imp_sb_rof[i]), 1), rl);
+            mem_copy(mem_sl(o, VG_SB_CAP, q, rl), wsub(wadd(imp_sb_rbuf, imp_sb_rof[i]), 1), rl);
             q = q + ((rl + 7) & 18446744073709551608);
         }
         i = i + 1;
@@ -2560,10 +2581,10 @@ fn vg_sb_try() -> u64 {
     let cp = vt_ctx_pview;
     let fr = vt_fee_recipient;
     vt_fee_recipient = b + 98;
-    vgl_mem_copy(vg_sb_led, b + 66, 32);
+    mem_copy(vg_sb_led, b + 66, 32);
     vt_ctx_epoch = load64(b + 2);
     vt_ctx_pview = load64(b + 18);
-    vgl_mem_copy(vt_ctx_leader, vg_sb_led, 32);
+    mem_copy(vt_ctx_leader, vg_sb_led, 32);
     vt_ctx_on = 0;
     let tx = vgb_blk(3, VG_SB_CAP);
     let n = vg_sb_build(tx);
@@ -2625,7 +2646,7 @@ fn vg_sb_try() -> u64 {
     if vg_sb_len[part] != 0 || vg_sb_ok(p, n) == 0 {
         return 0;
     }
-    vgl_mem_copy(vgb_blk(8 + part, VG_SB_CAP), p, n);
+    mem_copy(vgb_blk(8 + part, VG_SB_CAP), p, n);
     vg_sb_len[part] = n;
     vg_sb_got = wadd(vg_sb_got, 1);
     vg_n_sb_in = wadd(vg_n_sb_in, 1);
@@ -2642,7 +2663,7 @@ fn vg_sb_try() -> u64 {
             return 2;
         }
         vg_sb_v = wadd(view, 1);
-        vgl_mem_copy(bufaddr(vg_sb_par), parent, 32);
+        mem_copy(bufaddr(vg_sb_par), parent, 32);
         vg_sb_t0 = sk_now_ms();
         vg_sb_np = vd_n;
         vg_sb_got = 0;
@@ -2718,8 +2739,8 @@ fn vg_sb_add(q: u64) -> u64 {
         if h > VG_SB_CAP { rt_fatal(99); return 0; }
         let bl = vgb_sb_bl(b, h);
         let rl = vgb_sb_rl(b, h);
-        if bl > 0 && vgl_mp_find(mem_sl(b, VG_SB_CAP, h, 32)) == MP_NONE {
-            vgl_mp_add(mem_sl(b, VG_SB_CAP, h + VG_SB_TREC, bl), bl);
+        if bl > 0 && mp_find(mem_sl(b, VG_SB_CAP, h, 32)) == MP_NONE {
+            mp_add(mem_sl(b, VG_SB_CAP, h + VG_SB_TREC, bl), bl);
         }
         h = h + VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
         i = i + 1;
@@ -2742,7 +2763,7 @@ fn vg_sb_append(q: u64) -> u64 {
         if h > VG_SB_CAP { rt_fatal(99); return 0; }
         let bl = vgb_sb_bl(b, h);
         let rl = vgb_sb_rl(b, h);
-        let s = vgl_mp_find(mem_sl(b, VG_SB_CAP, h, 32));
+        let s = mp_find(mem_sl(b, VG_SB_CAP, h, 32));
         let took = 1;
         if s != MP_NONE {
             if s >= MP_N { rt_fatal(99); return 0; }   // mp_find: a slot or MP_NONE
@@ -2900,14 +2921,14 @@ fn vg_devp2p_line() -> u64 {
 }
 
 @span(h32, 32) fn node_dw_have(h32: u64) -> u64 {
-    if vgl_mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 || vg_iq_seen(h32) == 1 {
+    if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 || vg_iq_seen(h32) == 1 {
         return 1;
     }
     return vgl_vr_pool_has(h32);
 }
 
 @span(h32, 32) fn node_dw_get(h32: u64) -> u64 {
-    let s = vgl_mp_find(h32);
+    let s = mp_find(h32);
     if s != MP_NONE && s < MP_N {
         dw_gp = mp_raw[s];
         return mp_len[s];
@@ -2993,7 +3014,7 @@ var vg_gen_h: [u8; 32];
 // A devp2p peer's transaction: queued for admission as channel 6's are.
 @span(p, n) fn node_dw_tx(p: u64, n: u64) -> u64 {
     if spv_role == 1 {
-        return vgl_spv_gin_put(2, p, n);
+        return spv_gin_put(2, p, n);
     }
     return vg_iq_put(p, n, 0);
 }
@@ -3003,7 +3024,7 @@ var vg_gen_h: [u8; 32];
 fn node_idle(now: u64) -> u64 {
     if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
-        vgl_mp_poll(now);
+        mp_poll(now);
         vgl_rcw_dispatch();
         if pr_ready == 1 {
             vgl_pr_preclassify(now, VG_IDLE_PRE_MS);
@@ -3076,7 +3097,7 @@ fn vg_spec_want(digest: u64, v: u64) -> u64 {
         return 0;
     }
     vg_sp_any = 1;
-    vgl_mem_copy(bufaddr(vg_sp_par), digest, 32);
+    mem_copy(bufaddr(vg_sp_par), digest, 32);
     vg_sp_pview = v;
     vg_sp_view = v + 1;
     vg_sp_epoch = sx_hook_epoch;
@@ -3113,7 +3134,7 @@ fn vg_spec_run() -> u64 {
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
     let now = sk_now_ms();
-    vgl_mp_poll(now);
+    mp_poll(now);
     if vg_spec == 2 {
         vpx_wm_tick();               // TL_WARM_BUILD: the workers the child builds on
         flush();
@@ -3230,7 +3251,7 @@ var vg_cpar: [u8; 32];
         return 2;
     }
     if vt_st[s] == VT_HAVE && sx_hook_leader != SX_NOLEADER {
-        vgl_mem_copy(bufaddr(vg_cpar), vt_par + s * 32, 32);
+        mem_copy(bufaddr(vg_cpar), vt_par + s * 32, 32);
         if node_verify(bufaddr(vg_cpar), digest) == 0 {
             return 0;
         }
@@ -3378,7 +3399,7 @@ var vg_pa_ms: u64;
     vt_extra_n = 0;
     let what = 0;
     let pnow = sk_now_ms();
-    vgl_mp_poll(pnow);
+    mp_poll(pnow);
     if vg_pace_v != wadd(view, 1) {
         vg_pace_v = wadd(view, 1);
         vg_pace_t0 = pnow;
@@ -3400,7 +3421,7 @@ var vg_pa_ms: u64;
         let e = sx_hook_epoch;
         if ph != U64_ALL && ph == ep_last(e) {
             // the parent is the epoch's last block: re-propose it
-            vgl_mem_copy(out, parent, 32);
+            mem_copy(out, parent, 32);
             vg_n_repro_prop = wadd(vg_n_repro_prop, 1);
             put('P');
             put(' ');
@@ -3617,7 +3638,7 @@ var vg_pa_ms: u64;
     if vd_tr != 0 {
         vd_tr_ev('f', view, 0);
     }
-    vgl_mp_poll(sk_now_ms());
+    mp_poll(sk_now_ms());
     let s = sx_slot(view);
     let mine = 0;
     if s != SX_W * SX_NI && sv_myfin[s] != 0 {
@@ -3665,7 +3686,7 @@ var vg_pa_ms: u64;
     } else {
         // bytes missing (here or an ancestor): fetch and retry on arrival
         vg_fin_pend = wadd(vg_fin_pend, 1);
-        vgl_mem_copy(bufaddr(vga_pfin), digest, 32);
+        mem_copy(bufaddr(vga_pfin), digest, 32);
         vg_pfin_on = 1;
         vg_pfin_epoch = epoch;
         vg_pfin_view = view;
@@ -3681,7 +3702,7 @@ var vg_pa_ms: u64;
     flush();
     vg_stats(0);
     // what arrived meanwhile, classified now rather than in our next build
-    vgl_mp_poll(sk_now_ms());
+    mp_poll(sk_now_ms());
     vgl_pr_preclassify(sk_now_ms(), VG_PRECLASS_MS);
     return 0;
 }
@@ -3781,7 +3802,8 @@ fn vg_height(d: u64) -> u64 {
     if h == ep_last(ep_of(h)) {
         vg_bd_keep(ep_of(h), d, ep_hx(ep_h_xn), ep_h_xn);
         // the next epoch's identity, for the snapshot (node_stop)
-        vgl_nfin_learn(ep_hx(ep_h_xn), ep_h_xn);
+        let hn = ep_h_xn;
+        nfin_learn(ep_hx(hn), hn);
         return 0;
     }
     vg_ep_init();
@@ -3827,7 +3849,7 @@ fn vg_height(d: u64) -> u64 {
     ep_cpy(span_sl(vd_inxp(), VD_OCAP, 0, ixn), ep_hx(ixn), ixn);
     vd_in_n = ep_h_xn;
     vd_in_ep = wadd(ep_of(h), 1);
-    vgl_mem_copy(bufaddr(vd_in_dig), bh, 32);
+    mem_copy(bufaddr(vd_in_dig), bh, 32);
     return 0;
 }
 
@@ -3860,7 +3882,7 @@ fn vg_store_replay() -> u64 {
         }
         let b = buf + BS_HDR + bs_cl;
         let n = bs_bl;
-        vgl_mem_copy(bh, buf + 24, 32);
+        mem_copy(bh, buf + 24, 32);
         let sd = mem_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, 24, 32);
         vt_node_block(bh, b, n);
         vg_commit(sd, 0, h, 0, 0);
@@ -4066,7 +4088,7 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
     }
     vg_oc_n = len;
     vg_oc_ep = e;
-    vgl_mem_copy(bufaddr(vg_oc_par), parent, 32);
+    mem_copy(bufaddr(vg_oc_par), parent, 32);
     return len;
 }
 
@@ -4168,8 +4190,8 @@ fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
         vg_bd_p[i] = nd_alloc(c);
         vg_bd_c[i] = c;
     }
-    vgl_mem_copy(vg_bd_dig + 32 * i, d, 32);
-    vgl_mem_copy(vg_bd_p[i], x, xn);
+    mem_copy(vg_bd_dig + 32 * i, d, 32);
+    mem_copy(vg_bd_p[i], x, xn);
     vg_bd_ep[i] = e;
     vg_bd_n[i] = xn;
     vg_n_bd = wadd(vg_n_bd, 1);
@@ -4204,8 +4226,8 @@ fn node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 {
     if vg_bd_n[i] == 0 || vg_bd_ep[i] != e || vg_bd_n[i] > cap {
         return 0;
     }
-    vgl_mem_copy(d, vg_bd_dig + 32 * i, 32);
-    vgl_mem_copy(x, vg_bd_p[i], vg_bd_n[i]);
+    mem_copy(d, vg_bd_dig + 32 * i, 32);
+    mem_copy(x, vg_bd_p[i], vg_bd_n[i]);
     return vg_bd_n[i];
 }
 
@@ -4242,7 +4264,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
         }
     }
     vg_sy_run = 1;
-    vgl_mem_copy(tip, vt_tip, 32);
+    mem_copy(tip, vt_tip, 32);
     return wadd(vt_tip_num, 1);
 }
 
@@ -4324,13 +4346,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 
 // The legacy files val_glue calls into (each @legacy, not checked yet): one
 // forwarder each, so the glue itself is checked and the trust is counted here.
-@trusted("node/rlp.tl's enc_list_begin (@legacy, not checked yet)") fn vgl_enc_list_begin() -> u64 { return enc_list_begin(); }
-@trusted("node/rlp.tl's enc_list_end (@legacy, not checked yet)") fn vgl_enc_list_end(s: u64) -> u64 { return enc_list_end(s); }
-@trusted("node/rlp.tl's enc_str (@legacy, not checked yet)") fn vgl_enc_str(a: u64, n: u64) -> u64 { return enc_str(a, n); }
-@trusted("node/rlp.tl's enc_u64 (@legacy, not checked yet)") fn vgl_enc_u64(v: u64) -> u64 { return enc_u64(v); }
-@trusted("node/vectors.tl's get_dec (@legacy, not checked yet)") fn vgl_get_dec() -> u64 { return get_dec(); }
-@trusted("node/vectors.tl's get_hex (@legacy, not checked yet)") fn vgl_get_hex(dst: u64) -> u64 { return get_hex(dst); }
-@trusted("node/vectors.tl's get_tag (@legacy, not checked yet)") fn vgl_get_tag() -> u64 { return get_tag(); }
 @trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn vgl_imp_env(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }
 @trusted("node/import.tl's imp_now_ms (@legacy, not checked yet)") fn vgl_imp_now_ms() -> Millis { return imp_now_ms(); }
@@ -4338,13 +4353,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
 @trusted("node/import.tl's imp_px_summary (@legacy, not checked yet)") fn vgl_imp_px_summary() -> u64 { return imp_px_summary(); }
 @trusted("node/import.tl's imp_st_summary (@legacy, not checked yet)") fn vgl_imp_st_summary() -> u64 { return imp_st_summary(); }
-@trusted("node/rlp.tl's mem_copy (@legacy, not checked yet)") fn vgl_mem_copy(dst: u64, src: u64, n: u64) -> u64 { return mem_copy(dst, src, n); }
-@trusted("node/mempool.tl's mp_add (@legacy, not checked yet)") fn vgl_mp_add(p: u64, n: u64) -> u64 { return mp_add(p, n); }
-@trusted("node/mempool.tl's mp_find (@legacy, not checked yet)") fn vgl_mp_find(h32: u64) -> u64 { return mp_find(h32); }
-@trusted("node/mempool.tl's mp_open (@legacy, not checked yet)") fn vgl_mp_open(path: u64) -> u64 { return mp_open(path); }
-@trusted("node/mempool.tl's mp_poll (@legacy, not checked yet)") fn vgl_mp_poll(now: u64) -> u64 { return mp_poll(now); }
-@trusted("node/fin.tl's nfin_init (@legacy, not checked yet)") fn vgl_nfin_init() -> u64 { return nfin_init(); }
-@trusted("node/fin.tl's nfin_learn (@legacy, not checked yet)") fn vgl_nfin_learn(a: u64, n: u64) -> u64 { return nfin_learn(a, n); }
 @trusted("node/propose.tl's pr_begin (@legacy, not checked yet)") fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_begin(parent, view, ts_ms); }
 @trusted("node/propose.tl's pr_end (@legacy, not checked yet)") fn vgl_pr_end(parent: u64, view: u64, out: u64) -> u64 { return pr_end(parent, view, out); }
 @trusted("node/propose.tl's pr_fork (@legacy, not checked yet)") fn vgl_pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_fork(parent, view, ts_ms); }
@@ -4362,14 +4370,8 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/state_full.tl's prestate_slot in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 { return prestate_slot(addr20, key32, val32); }
 @trusted("node/propose.tl's rcw_dispatch (@legacy, not checked yet)") fn vgl_rcw_dispatch() -> u64 { return rcw_dispatch(); }
 @trusted("node/propose.tl's rcw_start (@legacy, not checked yet)") fn vgl_rcw_start(n: u64) -> u64 { return rcw_start(n); }
-@trusted("node/vectors.tl's read_in (@legacy, not checked yet)") fn vgl_read_in() -> u64 { return read_in(); }
-@trusted("node/vectors.tl's skip_line (@legacy, not checked yet)") fn vgl_skip_line() -> u64 { return skip_line(); }
-@trusted("node/vectors.tl's skip_sp (@legacy, not checked yet)") fn vgl_skip_sp() -> u64 { return skip_sp(); }
 @trusted("node/snap.tl's sn_init (@legacy, not checked yet)") fn vgl_sn_init() -> u64 { return sn_init(); }
 @trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
-@trusted("node/spv.tl's spv_gin_put (@legacy, not checked yet)") fn vgl_spv_gin_put(typ: u64, p: u64, n: u64) -> u64 { return spv_gin_put(typ, p, n); }
-@trusted("node/spv.tl's spv_pump (@legacy, not checked yet)") fn vgl_spv_pump(now: u64) -> u64 { return spv_pump(now); }
-@trusted("node/spv.tl's spv_start (@legacy, not checked yet)") fn vgl_spv_start() -> u64 { return spv_start(); }
 @trusted("store/state.tl's state_root in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_root(out32: u64) -> u64 { return state_root(out32); }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }

@@ -105,34 +105,57 @@ fn mp_ix_put(s: u64) -> u64 {
 }
 
 // Removes table cell i, shifting back the cells after it that probed past it.
+// (i0 < MP_IXN: mp_ix_del's probe index, so the masks below keep every
+// index as it was.)
 fn mp_ix_hole(i0: u64) -> u64 {
-    let i = i0;
+    let i = i0 & (MP_IXN - 1);
     let j = i;
-    while 1 fuel MP_IXN {
-        j = (j + 1) & (MP_IXN - 1);
+    let n = 0;
+    let brk = 0;
+    while n < MP_IXN fuel MP_IXN {
+        n = n + 1;
+        j = ((j & (MP_IXN - 1)) + 1) & (MP_IXN - 1);
         let v = mp_ix[j];
         if v == 0 {
+            brk = 1;
             break;
+        }
+        if v > MP_N {
+            rt_fatal(99);                   // a cell holds a slot + 1
+            return 0;
         }
         let k = mp_home(mp_h64[v - 1], MP_IXN) & (MP_IXN - 1);
         // v may move to i when its home is not in (i, j] (cyclically)
         if (i <= j && (k <= i || k > j)) || (i > j && k <= i && k > j) {
-            mp_ix[i] = v;
+            mp_ix[i & (MP_IXN - 1)] = v;
             i = j;
         }
     }
-    mp_ix[i] = 0;
+    if brk == 0 {
+        rt_fatal(97);                       // full table: where the old loop ran out of fuel
+        return 0;
+    }
+    mp_ix[i & (MP_IXN - 1)] = 0;
     return 0;
 }
 
 fn mp_ix_del(s: u64) -> u64 {
+    if s >= MP_N {
+        rt_fatal(99);
+        return 0;
+    }
     let i = mp_home(mp_h64[s], MP_IXN) & (MP_IXN - 1);
-    while mp_ix[i] != 0 fuel MP_IXN {
+    let n = 0;
+    while n < MP_IXN && mp_ix[i] != 0 fuel MP_IXN {
+        n = n + 1;
         if mp_ix[i] == s + 1 {
             mp_ix_hole(i);
             return 0;
         }
         i = (i + 1) & (MP_IXN - 1);
+    }
+    if n == MP_IXN && mp_ix[i] != 0 {
+        rt_fatal(97);                       // full table: where the old loop ran out of fuel
     }
     return 0;
 }
@@ -156,37 +179,63 @@ fn mp_ix_del(s: u64) -> u64 {
 
 fn mp_incx_put(k: u64) -> u64 {
     let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
-    while mp_incx[i] != 0 fuel MP_INCXN {
+    let n = 0;
+    while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
+        n = n + 1;
         if mp_incx[i] == k {
             return 0;
         }
         i = (i + 1) & (MP_INCXN - 1);
     }
+    if n == MP_INCXN && mp_incx[i] != 0 {
+        rt_fatal(97);                       // full table: where the old loop ran out of fuel
+        return 0;
+    }
     mp_incx[i] = k;
+    return 0;
+}
+
+// Removes mp_incx cell i0 (< MP_INCXN), shifting back the cells after it
+// that probed past it.
+fn mp_incx_hole(i0: u64) -> u64 {
+    let i = i0 & (MP_INCXN - 1);
+    let j = i;
+    let n = 0;
+    let brk = 0;
+    while n < MP_INCXN fuel MP_INCXN {
+        n = n + 1;
+        j = ((j & (MP_INCXN - 1)) + 1) & (MP_INCXN - 1);
+        let v = mp_incx[j];
+        if v == 0 {
+            brk = 1;
+            break;
+        }
+        let h = mp_home(v, MP_INCXN) & (MP_INCXN - 1);
+        if (i <= j && (h <= i || h > j)) || (i > j && h <= i && h > j) {
+            mp_incx[i & (MP_INCXN - 1)] = v;
+            i = j;
+        }
+    }
+    if brk == 0 {
+        rt_fatal(97);                       // full table: where the old loop ran out of fuel
+        return 0;
+    }
+    mp_incx[i & (MP_INCXN - 1)] = 0;
     return 0;
 }
 
 fn mp_incx_del(k: u64) -> u64 {
     let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
-    while mp_incx[i] != 0 fuel MP_INCXN {
+    let n = 0;
+    while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
+        n = n + 1;
         if mp_incx[i] == k {
-            let j = i;
-            while 1 fuel MP_INCXN {
-                j = (j + 1) & (MP_INCXN - 1);
-                let v = mp_incx[j];
-                if v == 0 {
-                    break;
-                }
-                let h = mp_home(v, MP_INCXN) & (MP_INCXN - 1);
-                if (i <= j && (h <= i || h > j)) || (i > j && h <= i && h > j) {
-                    mp_incx[i] = v;
-                    i = j;
-                }
-            }
-            mp_incx[i] = 0;
-            return 0;
+            return mp_incx_hole(i);
         }
         i = (i + 1) & (MP_INCXN - 1);
+    }
+    if n == MP_INCXN && mp_incx[i] != 0 {
+        rt_fatal(97);                       // full table: where the old loop ran out of fuel
     }
     return 0;
 }
@@ -195,10 +244,10 @@ fn mp_incx_del(k: u64) -> u64 {
     if mp_ready == 1 {
         return 0;
     }
-    mp_h = arena_alloc(MP_N * 32);
-    mp_lb = arena_alloc(MP_LB);
-    mp_tx = arena_alloc(MP_MAXTX);
-    mp_hh = arena_alloc(32);
+    mp_h = nd_alloc(MP_N * 32);
+    mp_lb = nd_alloc(MP_LB);
+    mp_tx = nd_alloc(MP_MAXTX);
+    mp_hh = nd_alloc(32);
     mp_ready = 1;
     return 0;
 }
@@ -206,13 +255,17 @@ fn mp_incx_del(k: u64) -> u64 {
 // Opens the source (a 0-terminated path) for non-blocking reads. 1 ok.
 fn mp_open(path: u64) -> u64 {
     mp_init();
-    let fd = syscall6(2, path, 2048, 0, 0, 0, 0);    // O_RDONLY | O_NONBLOCK
+    let fd = mp_sys_open(path);
     if fd > 0xffffffff {
         return 0;
     }
     mp_fd = fd;
     mp_on = 1;
     return 1;
+}
+
+@trusted("open(2) of the caller's 0-terminated path, O_RDONLY | O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer)") fn mp_sys_open(path: u64) -> u64 {
+    return syscall6(2, path, 2048, 0, 0, 0, 0);
 }
 
 // Watches applied blocks (mp_seen) without a source: drivers that mp_add.
@@ -234,38 +287,91 @@ fn mp_enable() -> u64 {
     return mp_h + s * 32;
 }
 
+@trusted("mp_hh is 0 or the 32-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, 32) fn mp_hhp() -> u64 {
+    if mp_hh == 0 { rt_fatal(99); return 0; }
+    return mp_hh;
+}
+
+@trusted("mp_lb is 0 or the MP_LB-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, MP_LB) fn mp_lbp() -> u64 {
+    if mp_lb == 0 { rt_fatal(99); return 0; }
+    return mp_lb;
+}
+
+@trusted("mp_tx is 0 or the MP_MAXTX-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, MP_MAXTX) fn mp_txp() -> u64 {
+    if mp_tx == 0 { rt_fatal(99); return 0; }
+    return mp_tx;
+}
+
+// A hash's first 8 bytes (the tables' key).
+@trusted("load64 of the caller's hash: every caller passes a 32-byte hash (mp_hh, a slot's mp_h entry, a driver's or RPC request's hash buffer), as callers pass mem_eq its buffers") fn mp_key(h32: u64) -> u64 {
+    return load64(h32);
+}
+
+// read(2) from the source into mp_lb's bytes [ll, MP_LB).
+@trusted("a raw read syscall from mp_fd into mp_lb + ll for MP_LB - ll bytes: mp_lb is the MP_LB-byte arena block mp_init allocated (its only assignment); halts on mp_lb 0 or ll > MP_LB") fn mp_read_lb(ll: u64) -> u64 {
+    if mp_lb == 0 || ll > MP_LB { rt_fatal(99); return 0; }
+    return syscall6(0, mp_fd, mp_lb + ll, MP_LB - ll, 0, 0, 0);
+}
+
 @total fn mp_slot(q: u64) -> u64 {
     return q & (MP_N - 1);
 }
 
 fn mp_drop(s: u64) -> u64 {
+    if s >= MP_N {
+        rt_fatal(99);
+        return 0;
+    }
     if mp_st[s] != MP_FREE {
         mp_st[s] = MP_FREE;
-        mp_live = mp_live - 1;
+        let lv = mp_live;
+        if lv == 0 {
+            rt_fatal(99);                   // where the old decrement trapped
+            return 0;
+        }
+        mp_live = lv - 1;
         mp_ix_del(s);
     }
-    while mp_head < mp_tail && mp_st[mp_slot(mp_head)] == MP_FREE fuel MP_N {
-        mp_head = mp_head + 1;
+    let h = mp_head;
+    let t = mp_tail;
+    let c = 0;
+    while c < MP_N && h < t && mp_st[mp_slot(h)] == MP_FREE fuel MP_N {
+        c = c + 1;
+        h = h + 1;
+    }
+    mp_head = h;
+    if c == MP_N && h < t && mp_st[mp_slot(h)] == MP_FREE {
+        rt_fatal(97);                       // where the old loop ran out of fuel
     }
     return 0;
 }
 
 // The live entry with hash h32, or MP_NONE.
 fn mp_find(h32: u64) -> u64 {
-    let k = load64(h32);
+    let k = mp_key(h32);
     let i = mp_home(k, MP_IXN) & (MP_IXN - 1);
-    while mp_ix[i] != 0 fuel MP_IXN {
-        let s = mp_ix[i] - 1;
-        if mp_h64[s] == k && mem_eq(mp_h + s * 32, h32, 32) == 1 {
+    let n = 0;
+    while n < MP_IXN && mp_ix[i] != 0 fuel MP_IXN {
+        n = n + 1;
+        let v = mp_ix[i];
+        if v == 0 || v > MP_N {
+            rt_fatal(99);                   // a cell holds a slot + 1
+            return MP_NONE;
+        }
+        let s = v - 1;
+        if mp_h64[s] == k && mem_eq(mp_hash_of(s), h32, 32) == 1 {
             return s;
         }
         i = (i + 1) & (MP_IXN - 1);
+    }
+    if n == MP_IXN && mp_ix[i] != 0 {
+        rt_fatal(97);                       // full table: where the old loop ran out of fuel
     }
     return MP_NONE;
 }
 
 @total @span(h32, 8) fn mp_was_included(h32: u64) -> u64 {
-    let k = load64(h32);
+    let k = mp_key(h32);
     if k == 0 {
         return 0;
     }
@@ -275,7 +381,7 @@ fn mp_find(h32: u64) -> u64 {
 // Forgets that the transaction with hash h32 was included (drivers: one
 // included longer ago than the last MP_INC).
 fn mp_unseen(h32: u64) -> u64 {
-    let k = load64(h32);
+    let k = mp_key(h32);
     if k == 0 || mp_incx_has(k) == 0 {
         return 0;
     }
@@ -293,25 +399,32 @@ fn mp_unseen(h32: u64) -> u64 {
 // Adds n raw bytes at p. 1 added, 0 refused (counted).
 fn mp_add(p: u64, n: u64) -> u64 {
     mp_init();
+    let hh = mp_hhp();
     if n == 0 || n > MP_MAXTX {
-        mp_n_bad = mp_n_bad + 1;
+        mp_n_bad = wadd(mp_n_bad, 1);
         return 0;
     }
     // the hash the caller has already (node/spv.tl spv_pump)
     if mp_hh_pre != 0 {
-        mem_copy(mp_hh, mp_hh_pre, 32);
+        mem_copy(hh, mp_hh_pre, 32);
     } else {
-        keccak256(p, n, mp_hh);
+        keccak256(p, n, hh);
     }
-    if mp_was_included(mp_hh) == 1 {
-        mp_n_inc = mp_n_inc + 1;
+    if mp_was_included(hh) == 1 {
+        mp_n_inc = wadd(mp_n_inc, 1);
         return 0;
     }
-    if mp_find(mp_hh) != MP_NONE {
-        mp_n_dup = mp_n_dup + 1;
+    if mp_find(hh) != MP_NONE {
+        mp_n_dup = wadd(mp_n_dup, 1);
         return 0;
     }
-    if mp_tail - mp_head == MP_N {
+    let hd = mp_head;
+    let tl = mp_tail;
+    if hd > tl {
+        rt_fatal(99);                       // where the old subtraction trapped
+        return 0;
+    }
+    if tl - hd == MP_N {
         // The ring's positions are full (holes included). Its oldest entry
         // older than MP_HOLD_MS is a straggler (a nonce gap that never
         // filled, with the holes of everything included after it) and
@@ -320,22 +433,35 @@ fn mp_add(p: u64, n: u64) -> u64 {
         // later nonce of those senders (347,093 dropped at 5,000-7,000
         // tx/s on the box), so the newcomer is refused instead and the
         // nonce chains already held stay whole.
-        let h0 = mp_slot(mp_head);
-        if mp_st[h0] != MP_FREE && mp_now <= mp_t[h0] + MP_HOLD_MS {
-            mp_n_refuse = mp_n_refuse + 1;
-            return 0;
+        let h0 = mp_slot(hd);
+        if mp_st[h0] != MP_FREE {
+            let t0 = mp_t[h0];
+            let lim = MP_NONE - MP_HOLD_MS;
+            if t0 > lim {
+                rt_fatal(99);               // where the old sum trapped
+                return 0;
+            }
+            if mp_now <= t0 + MP_HOLD_MS {
+                mp_n_refuse = wadd(mp_n_refuse, 1);
+                return 0;
+            }
         }
-        mp_n_full = mp_n_full + 1;
+        mp_n_full = wadd(mp_n_full, 1);
         mp_drop(h0);
     }
-    let s = mp_slot(mp_tail);
-    mp_tail = mp_tail + 1;
+    let t1 = mp_tail;
+    if t1 >= MP_NONE {
+        rt_fatal(99);                       // where the old increment trapped
+        return 0;
+    }
+    let s = mp_slot(t1);
+    mp_tail = t1 + 1;
     if mp_raw[s] == 0 || mp_cap[s] < n {
         let c = n + 64;
         if c < 512 {
             c = 512;
         }
-        mp_raw[s] = arena_alloc(c);
+        mp_raw[s] = nd_alloc(c);
         mp_cap[s] = c;
     }
     mem_copy(mp_raw[s], p, n);
@@ -343,24 +469,33 @@ fn mp_add(p: u64, n: u64) -> u64 {
     mp_st[s] = MP_NEW;
     mp_strk[s] = 0;
     mp_t[s] = mp_now;
-    mp_h64[s] = load64(mp_hh);
-    mem_copy(mp_h + s * 32, mp_hh, 32);
+    mp_h64[s] = load64(hh);
+    mem_copy(mp_hash_of(s), hh, 32);
     mp_ix_put(s);
-    mp_live = mp_live + 1;
-    mp_n_in = mp_n_in + 1;
+    let lv = mp_live;
+    if lv >= MP_NONE {
+        rt_fatal(99);                       // where the old increment trapped
+        return 0;
+    }
+    mp_live = lv + 1;
+    mp_n_in = wadd(mp_n_in, 1);
     if mp_tr != 0 {
-        mp_tr_tx('A', mp_hh);
+        mp_tr_tx('A', hh);
     }
     return 1;
 }
 
-fn mp_tr_us() -> u64 {
+@trusted("a raw clock_gettime(CLOCK_REALTIME) syscall into the 16-byte global mp_trts and its two words read back; the sum's checked ops still trap") fn mp_tr_us() -> u64 {
     syscall6(228, 0, bufaddr(mp_trts), 0, 0, 0, 0);
     return load64(bufaddr(mp_trts)) * 1000000 + load64(bufaddr(mp_trts) + 8) / 1000;
 }
 
 fn mp_tr_tx(tag: u64, h32: u64) -> u64 {
-    if (load8(h32) & ((1 << mp_tr) - 1)) != 0 {
+    let t = mp_tr;
+    if t > 63 {
+        exit(72);
+    }
+    if (load8(h32) & ((1 << t) - 1)) != 0 {
         return 0;
     }
     put('T');
@@ -394,59 +529,142 @@ fn mp_tr_tx(tag: u64, h32: u64) -> u64 {
     return 16;
 }
 
-// One input line (without its newline): "T <hex>" or "<hex>".
-fn mp_line(p: u64, n: u64) -> u64 {
-    let i = 0;
-    if n > 0 && load8(p) == 'T' {
-        i = 1;
-    }
-    while i < n && (load8(p + i) == ' ' || load8(p + i) == '\r') fuel 16 {
-        i = i + 1;
-    }
-    let e = n;
-    while e > i && (load8(p + e - 1) == ' ' || load8(p + e - 1) == '\r') fuel 16 {
-        e = e - 1;
-    }
-    if i == e {
-        return 0;                 // blank line
-    }
-    if i + 1 < e && load8(p + i) == '0' && load8(p + i + 1) == 'x' {
-        i = i + 2;
-    }
-    if (e - i) % 2 != 0 || (e - i) / 2 > MP_MAXTX {
-        mp_n_bad = mp_n_bad + 1;
+// One input line (without its newline), mp_lb's bytes [a, b): "T <hex>"
+// or "<hex>".
+fn mp_line(a: u64, b: u64) -> u64 {
+    let p = mp_lbp();
+    if b > MP_LB {
+        rt_fatal(99);
         return 0;
     }
-    let m = 0;
-    while i < e fuel MP_LB {
-        let h = mp_hexv(load8(p + i));
-        let l = mp_hexv(load8(p + i + 1));
-        if h > 15 || l > 15 {
-            mp_n_bad = mp_n_bad + 1;
+    if a > b {
+        rt_fatal(99);
+        return 0;
+    }
+    let i = a;
+    if a < b && load8(p + a) == 'T' {
+        i = a + 1;
+    }
+    let c = 0;
+    while c < 16 && i < b fuel 16 {
+        let ch = load8(p + i);
+        if ch != ' ' && ch != '\r' {
+            break;
+        }
+        c = c + 1;
+        i = i + 1;
+    }
+    if c == 16 && i < b {
+        let ch = load8(p + i);
+        if ch == ' ' || ch == '\r' {
+            rt_fatal(97);                   // where the old loop ran out of fuel
             return 0;
         }
-        store8(mp_tx + m, h * 16 + l);
+    }
+    if i > b {
+        rt_fatal(99);
+        return 0;
+    }
+    let e = b;
+    let c2 = 0;
+    while c2 < 16 && e > i fuel 16 {
+        let e1 = e - 1;
+        if e1 >= b {
+            rt_fatal(99);
+            return 0;
+        }
+        let ch = load8(p + e1);
+        if ch != ' ' && ch != '\r' {
+            break;
+        }
+        c2 = c2 + 1;
+        e = e1;
+    }
+    if e > b {
+        rt_fatal(99);
+        return 0;
+    }
+    if c2 == 16 && e > i {
+        let ch = load8(p + (e - 1));
+        if ch == ' ' || ch == '\r' {
+            rt_fatal(97);                   // where the old loop ran out of fuel
+            return 0;
+        }
+    }
+    if i >= e {
+        return 0;                 // blank line
+    }
+    let i1 = i + 1;
+    if i1 < e && load8(p + i) == '0' && load8(p + i1) == 'x' {
+        i = i + 2;
+    }
+    if i > e {
+        rt_fatal(99);
+        return 0;
+    }
+    let d = e - i;
+    if d % 2 != 0 || d / 2 > MP_MAXTX {
+        mp_n_bad = wadd(mp_n_bad, 1);
+        return 0;
+    }
+    let tx = mp_txp();
+    let m = 0;
+    while i < e fuel MP_LB {
+        let j = i + 1;
+        if j >= e {
+            rt_fatal(99);                   // d is even
+            return 0;
+        }
+        if m >= MP_MAXTX {
+            rt_fatal(99);                   // d / 2 <= MP_MAXTX
+            return 0;
+        }
+        let h = mp_hexv(load8(p + i));
+        let l = mp_hexv(load8(p + j));
+        if h > 15 || l > 15 {
+            mp_n_bad = wadd(mp_n_bad, 1);
+            return 0;
+        }
+        store8(tx + m, h * 16 + l);
         m = m + 1;
         i = i + 2;
     }
-    return mp_add(mp_tx, m);
+    return mp_add(tx, m);
 }
 
 // Drops entries past MP_TTL_MS (now: ms). Entries arrive in time order,
 // so only the oldest live ones can be past it.
 fn mp_expire(now: u64) -> u64 {
     mp_now = now;
-    while mp_head < mp_tail fuel MP_N {
-        let s = mp_slot(mp_head);
+    let c = 0;
+    let brk = 0;
+    while c < MP_N && mp_head < mp_tail fuel MP_N {
+        c = c + 1;
+        let hd = mp_head;
+        let s = mp_slot(hd);
         if mp_st[s] == MP_FREE {
-            mp_head = mp_head + 1;
+            if hd >= MP_NONE {
+                rt_fatal(99);               // hd < mp_tail
+                return 0;
+            }
+            mp_head = hd + 1;
             continue;
         }
-        if now <= mp_t[s] + MP_TTL_MS {
+        let t0 = mp_t[s];
+        let lim = MP_NONE - MP_TTL_MS;
+        if t0 > lim {
+            rt_fatal(99);                   // where the old sum trapped
+            return 0;
+        }
+        if now <= t0 + MP_TTL_MS {
+            brk = 1;
             break;
         }
-        mp_n_old = mp_n_old + 1;
+        mp_n_old = wadd(mp_n_old, 1);
         mp_drop(s);               // advances mp_head past free slots
+    }
+    if brk == 0 && c == MP_N && mp_head < mp_tail {
+        rt_fatal(97);                       // where the old loop ran out of fuel
     }
     return 0;
 }
@@ -459,19 +677,33 @@ fn mp_poll(now: u64) -> u64 {
     if mp_fd == 0 {
         return 0;
     }
+    let lb = mp_lbp();
     let added = 0;
-    while 1 fuel 4096 {
-        let r = syscall6(0, mp_fd, mp_lb + mp_ll, MP_LB - mp_ll, 0, 0, 0);
+    let it = 0;
+    let brk = 0;
+    while it < 4096 fuel 4096 {
+        it = it + 1;
+        let ll = mp_ll;
+        if ll >= MP_LB {
+            rt_fatal(99);                   // mp_ll is a partial line, shorter than MP_LB
+            return 0;
+        }
+        let r = mp_read_lb(ll);
         if r == 0 || r > MP_LB {
+            brk = 1;
             break;                // nothing now (EOF of a file, EAGAIN) or an error
         }
-        let end = mp_ll + r;
+        let end = ll + r;
+        if end > MP_LB {
+            rt_fatal(99);                   // read returns at most what it was asked for
+            return 0;
+        }
         let st = 0;
-        let i = mp_ll;
+        let i = ll;
         while i < end fuel MP_LB {
-            if load8(mp_lb + i) == '\n' {
+            if load8(lb + i) == '\n' {
                 if mp_skip == 0 {
-                    added = added + mp_line(mp_lb + st, i - st);
+                    added = wadd(added, mp_line(st, i));
                 }
                 mp_skip = 0;
                 st = i + 1;
@@ -479,19 +711,32 @@ fn mp_poll(now: u64) -> u64 {
             i = i + 1;
         }
         // keep the partial last line
+        if st > end {
+            rt_fatal(99);
+            return 0;
+        }
         let rest = end - st;
         if rest == MP_LB {
             mp_skip = 1;          // overlong: drop it up to its newline
-            mp_n_bad = mp_n_bad + 1;
+            mp_n_bad = wadd(mp_n_bad, 1);
             rest = 0;
         } else if st > 0 && rest > 0 {
             let k = 0;
             while k < rest fuel MP_LB {
-                store8(mp_lb + k, load8(mp_lb + st + k));
+                let q = st + k;
+                if q >= MP_LB {
+                    rt_fatal(99);           // st + rest = end <= MP_LB
+                    return 0;
+                }
+                store8(lb + k, load8(lb + q));
                 k = k + 1;
             }
         }
         mp_ll = rest;
+    }
+    if brk == 0 {
+        rt_fatal(97);                       // where the old loop ran out of fuel
+        return 0;
     }
     mp_expire(now);
     return added;
@@ -503,26 +748,48 @@ fn mp_poll(now: u64) -> u64 {
     if mp_on == 0 {
         return 0;
     }
-    let txs = fld(blk, B_TXS);
+    // fld(blk, B_TXS), with its traps as halts
+    if blk >= POOL {
+        rt_fatal(99);
+        return 0;
+    }
+    let b0 = pv[blk];
+    let txs = wadd(b0, B_TXS);
+    if txs < b0 || txs >= POOL {
+        rt_fatal(99);
+        return 0;
+    }
     let n = pl[txs];
+    let base = pv[txs];
+    let hh = mp_hhp();
     let k = 0;
-    while k < n fuel 65536 {
+    while k < n && k < 65536 fuel 65536 {
         enc_init();
-        enc_tx_2718(pv[txs] + k);
-        keccak256(wb, wp, mp_hh);
-        if mp_tr != 0 {
-            mp_tr_tx('C', mp_hh);
+        let q = wadd(base, k);
+        if q < base {
+            rt_fatal(99);                   // where the old sum trapped
+            return 0;
         }
-        mp_include(mp_hh);
+        mp_enc_tx_2718(q);
+        keccak256(wb, wp, hh);
+        if mp_tr != 0 {
+            mp_tr_tx('C', hh);
+        }
+        mp_include(hh);
         k = k + 1;
+    }
+    if k == 65536 && k < n {
+        rt_fatal(97);                       // where the old loop ran out of fuel
     }
     return 0;
 }
 
+@trusted("node/tempo.tl's enc_tx_2718 (@legacy, not checked yet)") fn mp_enc_tx_2718(i: u64) -> u64 { return enc_tx_2718(i); }
+
 // The transaction with hash h32 was included: remember it (the last MP_INC)
 // and drop its live entry.
 fn mp_include(h32: u64) -> u64 {
-    let hk = load64(h32);
+    let hk = mp_key(h32);
     if hk != 0 && mp_incx_has(hk) == 0 {
         let r = mp_inc_n % MP_INC;
         if mp_inc[r] != 0 {
@@ -530,12 +797,17 @@ fn mp_include(h32: u64) -> u64 {
         }
         mp_inc[r] = hk;
         mp_incx_put(hk);
-        mp_inc_n = mp_inc_n + 1;
+        let ni = mp_inc_n;
+        if ni >= MP_NONE {
+            rt_fatal(99);                   // where the old increment trapped
+            return 0;
+        }
+        mp_inc_n = ni + 1;
     }
     if mp_live > 0 {
         let s = mp_find(h32);
         if s != MP_NONE {
-            mp_n_seen = mp_n_seen + 1;
+            mp_n_seen = wadd(mp_n_seen, 1);
             mp_drop(s);
         }
     }
@@ -544,9 +816,18 @@ fn mp_include(h32: u64) -> u64 {
 
 // A build failed on entry s: drop it after MP_STRIKES.
 fn mp_strike(s: u64) -> u64 {
-    mp_strk[s] = mp_strk[s] + 1;
-    if mp_strk[s] >= MP_STRIKES {
-        mp_n_strike = mp_n_strike + 1;
+    if s >= MP_N {
+        rt_fatal(99);
+        return 0;
+    }
+    let k = mp_strk[s];
+    if k >= MP_NONE {
+        rt_fatal(99);                       // where the old increment trapped
+        return 0;
+    }
+    mp_strk[s] = k + 1;
+    if k + 1 >= MP_STRIKES {
+        mp_n_strike = wadd(mp_n_strike, 1);
         mp_drop(s);
     }
     return 0;
@@ -554,7 +835,7 @@ fn mp_strike(s: u64) -> u64 {
 
 // Refused after decoding (not a transaction, a system tx, a subblock tx).
 fn mp_reject(s: u64) -> u64 {
-    mp_n_bad = mp_n_bad + 1;
+    mp_n_bad = wadd(mp_n_bad, 1);
     mp_drop(s);
     return 0;
 }
@@ -581,23 +862,61 @@ var vt_n_sc_hit: u64;
 var sc_envp: [u8; 24] = "/proc/self/environ";
 var sc_envb: [u8; 65536];
 
+@trusted("open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall)") fn sc_sys_open() -> u64 {
+    return syscall6(2, bufaddr(sc_envp), 0, 0, 0, 0, 0);
+}
+
+@trusted("a raw read syscall from fd into the 65536-byte global sc_envb's bytes [n, 65536); halts unless n <= 65536") fn sc_sys_read(fd: u64, n: u64) -> u64 {
+    if n > 65536 { rt_fatal(99); return 0; }
+    return syscall6(0, fd, bufaddr(sc_envb) + n, 65536 - n, 0, 0, 0);
+}
+
+@trusted("a raw close syscall of fd") fn sc_sys_close(fd: u64) -> u64 {
+    return syscall6(3, fd, 0, 0, 0, 0, 0);
+}
+
 // 0 when the environment sets TL_SIGCACHE=0, else 1.
 fn sc_env() -> u64 {
-    let fd = syscall6(2, bufaddr(sc_envp), 0, 0, 0, 0, 0);
+    let fd = sc_sys_open();
     if slt(fd, 0) == 1 {
         return 1;
     }
     let n = 0;
-    while n < 65536 fuel 64 {
-        let r = syscall6(0, fd, bufaddr(sc_envb) + n, 65536 - n, 0, 0, 0);
+    let c = 0;
+    let brk = 0;
+    while c < 64 && n < 65536 fuel 64 {
+        c = c + 1;
+        let r = sc_sys_read(fd, n);
         if slt(r, 1) == 1 {
+            brk = 1;
             break;
         }
-        n = n + r;
+        if r > 65536 {
+            rt_fatal(99);                   // read returns at most what it was asked for
+            return 0;
+        }
+        let n2 = n + r;
+        if n2 > 65536 {
+            rt_fatal(99);
+            return 0;
+        }
+        n = n2;
     }
-    syscall6(3, fd, 0, 0, 0, 0, 0);
+    if brk == 0 && c == 64 && n < 65536 {
+        rt_fatal(97);                       // where the old loop ran out of fuel
+        return 0;
+    }
+    sc_sys_close(fd);
+    if n > 65536 {
+        rt_fatal(99);
+        return 0;
+    }
+    if n <= 12 {
+        return 1;
+    }
+    let lim = n - 12;
     let i = 0;
-    while i + 12 < n fuel 65536 {
+    while i < lim fuel 65536 {
         let prev = 0;
         if i > 0 {
             prev = sc_envb[i - 1];
@@ -624,13 +943,14 @@ fn sc_enabled() -> u64 {
         return 0;
     }
     if sc_tab == 0 {
-        sc_tab = arena_alloc(SC_N * SC_SZ);
+        sc_tab = nd_alloc(SC_N * SC_SZ);
     }
     return 1;
 }
 
-fn sc_slot(h32: u64) -> u64 {
-    return sc_tab + (load64(h32) & (SC_N - 1)) * SC_SZ;
+@trusted("sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key)") @span(return, SC_SZ) fn sc_slot(h32: u64) -> u64 {
+    if sc_tab == 0 { rt_fatal(99); return 0; }
+    return sc_tab + (mp_key(h32) & (SC_N - 1)) * SC_SZ;
 }
 
 // Keeps hash h32's sender (and, kc 1, its keychain access key id kid20 and
@@ -642,12 +962,20 @@ fn sc_put(h32: u64, sender20: u64, kc: u64, ot: u64, kid20: u64) -> u64 {
     let e = sc_slot(h32);
     mem_copy(e, h32, 32);
     mem_copy(e + 32, sender20, 20);
+    if kc > 255 {
+        rt_fatal(99);                       // where the old store8 trapped
+        return 0;
+    }
     store8(e + 52, kc);
+    if ot > 255 {
+        rt_fatal(99);                       // where the old store8 trapped
+        return 0;
+    }
     store8(e + 53, ot);
     if kc == 1 {
         mem_copy(e + 56, kid20, 20);
     }
-    vt_n_sc_put = vt_n_sc_put + 1;
+    vt_n_sc_put = wadd(vt_n_sc_put, 1);
     return 0;
 }
 
@@ -660,7 +988,6 @@ fn sc_get(h32: u64) -> u64 {
     if mem_eq(e, h32, 32) == 0 {
         return 0;
     }
-    vt_n_sc_hit = vt_n_sc_hit + 1;
+    vt_n_sc_hit = wadd(vt_n_sc_hit, 1);
     return e;
 }
-@legacy;

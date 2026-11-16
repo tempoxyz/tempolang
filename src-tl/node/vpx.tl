@@ -464,9 +464,9 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     vpx_st64(py, VPX_BUF / 8, 0, g);
     vpx_st64(py, VPX_BUF / 8, 1, rl);
     vpx_st64(py, VPX_BUF / 8, 2, nh);
-    vpl_mem_copy(vpx_sl(py, VPX_BUF, 24, rl), vt_raw[s], rl);
+    mem_copy(vpx_sl(py, VPX_BUF, 24, rl), vt_raw[s], rl);
     if nh > 0 {
-        vpl_mem_copy(vpx_sl(py, VPX_BUF, 24 + pad, 21 * nh), imp_hint, 21 * nh);
+        mem_copy(vpx_sl(py, VPX_BUF, 24 + pad, 21 * nh), imp_hint, 21 * nh);
     }
     if vpl_sf_ml_op(4, d, pd, vt_num[s], py, pn) == 0 {
         vpx_stop();
@@ -475,8 +475,8 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     }
     vpx_gen_set(g);
     imp_px_pgen = g;
-    vpl_mem_copy(bufaddr(vpx_hd), d, 32);
-    vpl_mem_copy(bufaddr(imp_px_pdig), d, 32);
+    mem_copy(bufaddr(vpx_hd), d, 32);
+    mem_copy(bufaddr(imp_px_pdig), d, 32);
     imp_px_pub = 1;
     vpx_hands = wadd(vpx_hands, 1);
     if early == 1 {
@@ -506,9 +506,9 @@ fn vpx_want(d: u64, early: u64) -> u64 {
     if a > VPX_LOG - o {
         a = VPX_LOG - o;
     }
-    vpl_mem_copy(dst, vpx_sl(vpx_logp(), VPX_LOG, o, a), a);
+    mem_copy(dst, vpx_sl(vpx_logp(), VPX_LOG, o, a), a);
     if a < n {
-        vpl_mem_copy(vpx_sl(dst, n, a, n - a), vpx_logp(), n - a);
+        mem_copy(vpx_sl(dst, n, a, n - a), vpx_logp(), n - a);
     }
     return 0;
 }
@@ -549,7 +549,7 @@ fn vpx_w_exec(w: u64) -> u64 {
     }
     imp_hint_n = 0;
     if nh > 0 && nh == vpx_txs() {
-        vpl_mem_copy(imp_hint, vpx_sl(p, VPX_BUF, 24 + pad, 21 * nh), 21 * nh);
+        mem_copy(imp_hint, vpx_sl(p, VPX_BUF, 24 + pad, 21 * nh), 21 * nh);
         imp_hint_n = nh;
     }
     let i = 0;
@@ -608,7 +608,7 @@ fn vpx_w_build(w: u64) -> u64 {
     }
     imp_hint_n = 0;
     if nh > 0 && nh == vpx_txs() {
-        vpl_mem_copy(imp_hint, vpx_sl(p, WM_PAY, WM_RAW + pad, 21 * nh), 21 * nh);
+        mem_copy(imp_hint, vpx_sl(p, WM_PAY, WM_RAW + pad, 21 * nh), 21 * nh);
         imp_hint_n = nh;
     }
     let i = 0;
@@ -785,5 +785,4 @@ fn vpx_worker(w: u64) -> u64 {
 @trusted("node/import.tl's imp_px_hot (@legacy, not checked yet)") fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
 @trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vpl_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
 @trusted("node/codec.tl's fld (@legacy, not checked yet)") fn vpl_fld(i: u64, k: u64) -> u64 { return fld(i, k); }
-@trusted("node/rlp.tl's mem_copy (@legacy, not checked yet)") fn vpl_mem_copy(dst: u64, src: u64, n: u64) -> u64 { return mem_copy(dst, src, n); }
 @trusted("store/trie_iface.tl's trie_root (@legacy, not checked yet)") fn vpl_trie_root(out32: u64) -> u64 { return trie_root(out32); }

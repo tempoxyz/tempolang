@@ -91,24 +91,56 @@ fn nfin_init() -> u64 {
     if nfin_ready == 1 {
         return 0;
     }
-    nfin_ns = arena_alloc(8);
+    let ns = nd_alloc(8);
+    nfin_ns = ns;
     let i = 0;
     while i < 5 fuel 5 {
-        store8(nfin_ns + i, nfin_tempo[i]);
+        store8(ns + i, nfin_tempo[i]);
         i = i + 1;
     }
-    cwv_init(nfin_ns, 5);
-    nfin_ids = arena_alloc(96 * NFIN_SLOTS);
-    nfin_buf = arena_alloc(4096);
-    nfin_anchor = arena_alloc(96);
-    nfin_lt_id = arena_alloc(96);
+    cwv_init(ns, 5);
+    nfin_ids = nd_alloc(96 * NFIN_SLOTS);
+    nfin_buf = nd_alloc(4096);
+    let an = nd_alloc(96);
+    nfin_anchor = an;
+    nfin_lt_id = nd_alloc(96);
     i = 0;
     while i < 96 fuel 96 {
-        store8(nfin_anchor + i, nfin_hexval(nfin_anchor_hex[2 * i]) * 16 + nfin_hexval(nfin_anchor_hex[2 * i + 1]));
+        store8(an + i, (nfin_hexval(nfin_anchor_hex[2 * i]) & 15) * 16 + (nfin_hexval(nfin_anchor_hex[2 * i + 1]) & 15));
         i = i + 1;
     }
     nfin_ready = 1;
     return 0;
+}
+
+// The arena blocks nfin_init allocates, as spans.
+@trusted("nfin_ids is 0 or the 96 * NFIN_SLOTS-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, 96 * NFIN_SLOTS) fn nfin_idsp() -> u64 {
+    if nfin_ids == 0 {
+        exit(72);
+    }
+    return nfin_ids;
+}
+
+@trusted("nfin_buf is 0 or the 4096-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, 4096) fn nfin_bufp() -> u64 {
+    if nfin_buf == 0 {
+        exit(72);
+    }
+    return nfin_buf;
+}
+
+@trusted("nfin_lt_id is 0 or the 96-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, 96) fn nfin_ltidp() -> u64 {
+    if nfin_lt_id == 0 {
+        exit(72);
+    }
+    return nfin_lt_id;
+}
+
+// id, a nonzero nfin_identity result, as a 96-byte span.
+@trusted("id is a nonzero nfin_identity result: one of the NFIN_SLOTS 96-byte entries of nfin_ids or the 96-byte nfin_anchor (arena blocks nfin_init allocated, never freed); halts otherwise") @span(return, 96) fn nfin_id96(id: u64) -> u64 {
+    if id == 0 || (id != nfin_anchor && (nfin_ids == 0 || id < nfin_ids || id - nfin_ids >= 96 * NFIN_SLOTS || (id - nfin_ids) % 96 != 0)) {
+        exit(72);
+    }
+    return id;
 }
 
 @total @span(a, n, b, n) @pre(n <= 4096) fn nfin_eq(a: u64, b: u64, n: u64) -> u64 {
@@ -139,6 +171,14 @@ fn nfin_init() -> u64 {
     return 1;
 }
 
+// base + off as a k-byte span inside base's n bytes.
+@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn nfin_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
+    if off > n || k > n - off {
+        exit(72);
+    }
+    return base + off;
+}
+
 // UInt length then n strictly increasing 32-byte keys at cw_pos of buf;
 // returns n (cw_err set on any violation).
 @span(buf, bn) fn nfin_set_keys(buf: u64, bn: u64, lo: u64) -> u64 {
@@ -153,9 +193,17 @@ fn nfin_init() -> u64 {
         if cw_take(32) == 0 {
             return 0;
         }
-        if k > 0 && nfin_cmp(wsub(wadd(buf, p), 32), wadd(buf, p), 32) != 0 {
-            cw_err = 1;
-            return 0;
+        if k > 0 {
+            // cw_take checked p + 32 <= bn, and the previous key ends at p
+            if p < 32 || p > bn || bn - p < 32 {
+                cw_err = 1;
+                return 0;
+            }
+            let q = p - 32;
+            if nfin_cmp(nfin_sl(buf, bn, q, 32), nfin_sl(buf, bn, p, 32), 32) != 0 {
+                cw_err = 1;
+                return 0;
+            }
         }
         k = k + 1;
     }
@@ -171,16 +219,12 @@ fn nfin_init() -> u64 {
         return 0;
     }
     // Sharing: mode (v0: NonZeroCounter only), total, polynomial
-    if cw_pos + 5 > n || load8(a + cw_pos) != 0 {
+    let q = cw_pos;
+    if q > n || n - q < 5 || load8(a + q) != 0 {
         return 0;
     }
-    let t = 0;
-    let i = 1;
-    while i < 5 fuel 4 {
-        t = t * 256 + load8(a + cw_pos + i);
-        i = i + 1;
-    }
-    cw_pos = cw_pos + 5;
+    let t = (load8(a + q + 1) << 24) | (load8(a + q + 2) << 16) | (load8(a + q + 3) << 8) | load8(a + q + 4);
+    cw_pos = wadd(q, 5);
     if t == 0 || t > NFIN_MAXSET {
         return 0;
     }
@@ -190,7 +234,7 @@ fn nfin_init() -> u64 {
         return 0;
     }
     nfin_o_coeffs = c;
-    nfin_o_id = a + cw_pos;
+    nfin_o_id = wadd(a, cw_pos);
     if cw_take(96 * c) == 0 {
         return 0;
     }
@@ -198,10 +242,11 @@ fn nfin_init() -> u64 {
     nfin_o_players = nfin_set_keys(a, n, 1);
     nfin_set_keys(a, n, 0);
     nfin_set_keys(a, n, 1);
-    if cw_err != 0 || cw_pos + 1 != n {
+    let e = cw_pos;
+    if cw_err != 0 || e >= n || n - e != 1 {
         return 0;
     }
-    let b = load8(a + cw_pos);
+    let b = load8(a + e);
     if b > 1 {
         return 0;
     }
@@ -221,20 +266,26 @@ fn nfin_init() -> u64 {
     return NFIN_SLOTS;
 }
 
-fn nfin_set(epoch: u64, id: u64) -> u64 {
+@span(id, 96) fn nfin_set(epoch: u64, id: u64) -> u64 {
     let s = nfin_find(epoch);
-    if s == NFIN_SLOTS {
-        s = nfin_next;
-        nfin_next = (nfin_next + 1) % NFIN_SLOTS;
+    if s >= NFIN_SLOTS {
+        s = nfin_next % NFIN_SLOTS;
+        nfin_next = (s + 1) % NFIN_SLOTS;
     }
     nfin_ep[s] = epoch;
     nfin_valid[s] = 1;
+    let d = nfin_idsp();
     let i = 0;
     while i < 96 fuel 96 {
-        store8(nfin_ids + 96 * s + i, load8(id + i));
+        store8(d + 96 * s + i, load8(id + i));
         i = i + 1;
     }
     return 0;
+}
+
+// nfin_o_id (inside a, nfin_outcome's cw_take(96 * c) checked) as a 96-byte span.
+@span(a, n, return, 96) fn nfin_oid(a: u64, n: u64) -> u64 {
+    return nfin_sl(a, n, wsub(nfin_o_id, a), 96);
 }
 
 @span(a, n) fn nfin_learn(a: u64, n: u64) -> u64 {
@@ -242,16 +293,18 @@ fn nfin_set(epoch: u64, id: u64) -> u64 {
         return 0;
     }
     let r = 1;
-    if nfin_o_epoch > 0 {
-        let p = nfin_find(nfin_o_epoch - 1);
+    let e = nfin_o_epoch;
+    if e > 0 {
+        let p = nfin_find(e - 1);
         if p < NFIN_SLOTS {
             r = 3;
-            if nfin_eq(nfin_ids + 96 * p, nfin_o_id, 96) == 1 {
+            let d = nfin_idsp();
+            if nfin_eq(d + 96 * p, nfin_oid(a, n), 96) == 1 {
                 r = 2;
             }
         }
     }
-    nfin_set(nfin_o_epoch, nfin_o_id);
+    nfin_set(nfin_o_epoch, nfin_oid(a, n));
     return r;
 }
 
@@ -269,20 +322,21 @@ fn nfin_set(epoch: u64, id: u64) -> u64 {
 
 // Line table of the identity at id (0 if it is not a valid G2 key),
 // recomputed only when the identity changes.
-fn nfin_lines(id: u64) -> u64 {
-    if nfin_lt_ok == 1 && nfin_eq(nfin_lt_id, id, 96) == 1 {
+@span(id, 96) fn nfin_lines(id: u64) -> u64 {
+    let lid = nfin_ltidp();
+    if nfin_lt_ok == 1 && nfin_eq(lid, id, 96) == 1 {
         return nfin_lt;
     }
     let i = 0;
     while i < 96 fuel 96 {
-        store8(nfin_lt_id + i, load8(id + i));
+        store8(lid + i, load8(id + i));
         i = i + 1;
     }
     cwv_load(NFIN_PK, id, 48);
     cwv_load(NFIN_PK + 1, id + 48, 48);
     nfin_lt = bls_pk_lines(NFIN_PK);
     nfin_lt_ok = 1;
-    nfin_n_lines = nfin_n_lines + 1;
+    nfin_n_lines = wadd(nfin_n_lines, 1);
     return nfin_lt;
 }
 
@@ -295,20 +349,21 @@ fn nfin_lines(id: u64) -> u64 {
     return cwv_both_lt(lt);
 }
 
-fn nfin_verify(cert: u64, n: u64, hash: u64, number: u64, epoch_len: u64) -> u64 {
-    if n + 1 > 4096 {
+@span(cert, n, hash, 32) fn nfin_verify(cert: u64, n: u64, hash: u64, number: u64, epoch_len: u64) -> u64 {
+    if n > 4095 {
         return 1;
     }
-    store8(nfin_buf, VoteKind.Finalize);
+    let b = nfin_bufp();
+    store8(b, VoteKind.Finalize);
     let i = 0;
     while i < n fuel 4096 {
-        store8(nfin_buf + 1 + i, load8(cert + i));
+        store8(b + 1 + i, load8(cert + i));
         i = i + 1;
     }
-    if cw_decode_cert(nfin_buf, n + 1) == 0 {
+    if cw_decode_cert(b, n + 1) == 0 {
         return 1;
     }
-    if nfin_eq(cw_payload, hash, 32) == 0 {
+    if nfin_eq(cw_payload_s(), hash, 32) == 0 {
         return 1;
     }
     if epoch_len != 0 && cw_epoch != number / epoch_len {
@@ -324,11 +379,11 @@ fn nfin_verify(cert: u64, n: u64, hash: u64, number: u64, epoch_len: u64) -> u64
     if id == 0 {
         return 2;
     }
-    let lt = nfin_lines(id);
+    let lt = nfin_lines(nfin_id96(id));
     if lt == 0 {
         return 1;
     }
-    nfin_n_verify = nfin_n_verify + 1;
+    nfin_n_verify = wadd(nfin_n_verify, 1);
     if nfin_sigs(cert, n, lt) != 1 {
         return 1;
     }
@@ -337,4 +392,3 @@ fn nfin_verify(cert: u64, n: u64, hash: u64, number: u64, epoch_len: u64) -> u64
     nfin_r_view = cw_view;
     return 0;
 }
-@legacy;

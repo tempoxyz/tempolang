@@ -139,11 +139,7 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 @trusted("node/import.tl's imp_body (@legacy, not checked yet)") fn vtx_imp_body(blk: u64) -> u64 { return imp_body(blk); }
 @trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vtx_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
 @trusted("node/import.tl's imp_px_clk (@legacy, not checked yet)") fn vtx_imp_px_clk() -> u64 { return imp_px_clk(); }
-@trusted("node/rlp.tl's mem_copy (@legacy, not checked yet)") fn vtx_mem_copy(dst: u64, src: u64, n: u64) -> u64 { return mem_copy(dst, src, n); }
 @trusted("node/tempo.tl's enc_tx_2718 (@legacy, not checked yet)") fn vtx_enc_tx_2718(i: u64) -> u64 { return enc_tx_2718(i); }
-@trusted("node/mempool.tl's mp_find (@legacy, not checked yet)") fn vtx_mp_find(h32: u64) -> u64 { return mp_find(h32); }
-@trusted("node/mempool.tl's sc_get (@legacy, not checked yet)") fn vtx_sc_get(h32: u64) -> u64 { return sc_get(h32); }
-@trusted("node/mempool.tl's mp_seen (@legacy, not checked yet)") @effect(final) fn vtx_mp_seen(blk: u64) -> u64 { return mp_seen(blk); }
 @trusted("node/propose.tl's rcw_state (@legacy, not checked yet)") fn vtx_rcw_state(s: u64) -> u64 { return rcw_state(s); }
 @trusted("node/iface.tl's if_bh_put (@legacy, not checked yet)") fn vtx_if_bh_put(n: u64, h32: u64) -> u64 { return if_bh_put(n, h32); }
 @trusted("node/val_rpc.tl's vt_committed (@legacy, not checked yet)") @effect(final) fn vtx_committed(s: u64) -> u64 { return vt_committed(s); }
@@ -276,7 +272,7 @@ fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
         vt_raw[s] = nd_alloc(n + 64);
         vt_cap[s] = n + 64;
     }
-    vtx_mem_copy(vt_raw[s], p, n);
+    mem_copy(vt_raw[s], p, n);
     return vt_raw[s];
 }
 
@@ -289,7 +285,7 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
         vt_tip_raw = nd_alloc(n + 64);
         vt_tip_cap = n + 64;
     }
-    vtx_mem_copy(vt_tip_raw, p, n);
+    mem_copy(vt_tip_raw, p, n);
     return vt_tip_raw;
 }
 
@@ -322,8 +318,8 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_len[s] = len;
     vt_num[s] = num;
     vt_ms[s] = vtx_imp_ms(hdr);
-    vtx_mem_copy(vt_dig + s * 32, digest, 32);
-    vtx_mem_copy(vt_par + s * 32, vtx_po(vtx_fld(vtx_imp_inner(hdr), I_PARENT)), 32);
+    mem_copy(vt_dig + s * 32, digest, 32);
+    mem_copy(vt_par + s * 32, vtx_po(vtx_fld(vtx_imp_inner(hdr), I_PARENT)), 32);
     vt_st[s] = VT_HAVE;
     vt_code[s] = 0;
     return 0;
@@ -476,22 +472,22 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
         enc_init();
         vtx_enc_tx_2718(t0 + k);
         keccak256(wb, wp, mp_hh);
-        let s = vtx_mp_find(mp_hh);
+        let s = mp_find(mp_hh);
         if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             vtx_hint_flag(k, 0);
-            vtx_mem_copy(vtx_hint_from(k), pr_from + s * 32, 20);
+            mem_copy(vtx_hint_from(k), pr_from + s * 32, 20);
             got = wadd(got, 1);
         } else {
             // not classified (yet): the sender cache's (mempool.tl sc_get),
             // else the recovery worker's job for the entry
-            let e = vtx_sc_get(mp_hh);
+            let e = sc_get(mp_hh);
             if e != 0 {
                 vtx_hint_flag(k, 0);
-                vtx_mem_copy(vtx_hint_from(k), vtx_sc_from(e), 20);
+                mem_copy(vtx_hint_from(k), vtx_sc_from(e), 20);
                 got = wadd(got, 1);
             } else if s < MP_N && vtx_rcw_state(s) == 1 && vtx_rcw_code() == IF_OK {
                 vtx_hint_flag(k, 0);
-                vtx_mem_copy(vtx_hint_from(k), vtx_rcw_from(), 20);
+                mem_copy(vtx_hint_from(k), vtx_rcw_from(), 20);
                 got = wadd(got, 1);
                 vt_n_rwhint = wadd(vt_n_rwhint, 1);
             }
@@ -500,7 +496,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     }
     if got > 0 {
         imp_hint_n = n;
-        vtx_mem_copy(bufaddr(vt_hint_d), imp_hash, 32);
+        mem_copy(bufaddr(vt_hint_d), imp_hash, 32);
         vt_n_mphint = wadd(vt_n_mphint, got);
     }
     return 0;
@@ -788,7 +784,7 @@ fn node_certify(digest: u64) -> u64 {
     // held, never verified (notarized by others while our own notarize
     // vote came from the journal): verify it on its parent now
     if vt_st[s] == VT_HAVE {
-        vtx_mem_copy(vt_h, vt_par + s * 32, 32);
+        mem_copy(vt_h, vt_par + s * 32, 32);
         let r = node_verify(vt_h, digest);
         if r != 1 {
             return r;
@@ -813,7 +809,7 @@ fn node_certify(digest: u64) -> u64 {
     vt_tip_len = vt_len[s];
     vt_tip_num = vt_num[s];
     vt_tip_ms = vt_ms[s];
-    vtx_mem_copy(vt_tip, vt_dig + s * 32, 32);
+    mem_copy(vt_tip, vt_dig + s * 32, 32);
     vt_have_tip = 1;
     return 0;
 }
@@ -829,7 +825,7 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     vt_tip_len = len;
     vt_tip_num = vtx_imp_u(vtx_fld(0, 0), I_NUMBER);
     vt_tip_ms = vtx_imp_ms(vtx_fld(0, 0));
-    vtx_mem_copy(vt_tip, imp_hash, 32);
+    mem_copy(vt_tip, imp_hash, 32);
     vt_have_tip = 1;
     vtx_state_commit();
     vtx_ovl_head(vt_tip);
@@ -910,10 +906,10 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
         vt_rx_mem[e] = m;
         vt_rx_cap[e] = cap;
     }
-    vtx_mem_copy(vtx_rxm(e, 0, n * 32), imp_senders, n * 32);
-    vtx_mem_copy(vtx_rxm(e, n * 32, n * 32), imp_kept, n * 32);
-    vtx_mem_copy(vtx_rxm(e, n * 64, u), imp_kept_logs, u);
-    vtx_mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
+    mem_copy(vtx_rxm(e, 0, n * 32), imp_senders, n * 32);
+    mem_copy(vtx_rxm(e, n * 32, n * 32), imp_kept, n * 32);
+    mem_copy(vtx_rxm(e, n * 64, u), imp_kept_logs, u);
+    mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
     vt_rx_num[e] = imp_kept_num;
     vt_rx_n[e] = n;
     vt_rx_used[e] = u;
@@ -939,9 +935,9 @@ fn vt_rx_load(d32: u64) -> u64 {
                 rt_fatal(70);   // vt_rx_save keeps n <= IMP_MAX_TX, u <= IMP_KEPT_CAP
                 return 0;
             }
-            vtx_mem_copy(imp_senders, vtx_rxm(e, 0, n * 32), n * 32);
-            vtx_mem_copy(imp_kept, vtx_rxm(e, n * 32, n * 32), n * 32);
-            vtx_mem_copy(imp_kept_logs, vtx_rxm(e, n * 64, u), u);
+            mem_copy(imp_senders, vtx_rxm(e, 0, n * 32), n * 32);
+            mem_copy(imp_kept, vtx_rxm(e, n * 32, n * 32), n * 32);
+            mem_copy(imp_kept_logs, vtx_rxm(e, n * 64, u), u);
             imp_kept_num = vt_rx_num[e];
             imp_kept_n = n;
             imp_kept_used = u;
@@ -1002,7 +998,7 @@ fn vt_rx_load(d32: u64) -> u64 {
         vt_code[c] = 0;
         if mp_on == 1 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
             mp_tr_num = vt_num[c];
-            vtx_mp_seen(0);
+            mp_seen(0);
         }
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
@@ -1066,7 +1062,7 @@ fn vt_rx_load(d32: u64) -> u64 {
         // verified or proposed may still be nullified, and its
         // transactions must stay to be proposed again)
         mp_tr_num = vt_num[c];
-        vtx_mp_seen(0);
+        mp_seen(0);
         vtx_state_commit();
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
