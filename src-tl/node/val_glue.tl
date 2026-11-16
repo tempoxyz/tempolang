@@ -1637,9 +1637,9 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
     na_enum(vr_n_fr_rec);
     na_eput(47);
     na_enum(vr_rpc_us / 1000);
-    na_eputs(bufaddr(vg_m_gskip));
+    na_eputs(bufaddr(vg_m_gskip), 8);
     na_enum(vr_n_gskip);
-    na_eputs(bufaddr(vg_m_hold));
+    na_eputs(bufaddr(vg_m_hold), 40);
     na_enum(vr_n_hold);
     na_eput(47);
     na_enum(vr_hold_msv);
