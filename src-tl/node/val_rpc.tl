@@ -64,13 +64,96 @@ var vr_n_req: u64;           // connections and frames served
 var vr_gin: u64;             // 1 while a gossiped transaction is admitted
 
 var vr_k_rpcw: [u8; 16] = "TL_RPCW=";
+// Gossip under a backlog: with TL_GOSSIP_DEEP=<n> pending entries or more
+// in the pool (default VR_GDEEP; 0: always gossip) a transaction that
+// turns pending is not sent to the tempolang peers (channel 6): this
+// validator proposes it itself when it leads, and every peer is spared
+// the admission of a copy on its validator thread (at 45,000 tx/s into
+// four validators three of every four admissions were peers' copies).
+// devp2p announcements go out either way.
+const VR_GDEEP = 16384;
+var vr_k_gdeep: [u8; 16] = "TL_GOSSIP_DEEP=";
+var vr_gdeep: u64;
+var vr_n_gskip: u64;               // pending transactions not gossiped (backlog)
+// Admission control: with TL_RPC_HOLD=<n> pending entries or more (default
+// VR_HOLD, about two full blocks; 0: off) the RPC holds: the front workers
+// take no new eth_sendRawTransaction request until the pending subpool is
+// below 3n/4 again, for up to TL_RPC_HOLD_MS (default VR_HOLD_MS; then the
+// request's calls are refused "txpool is full" before decoding:
+// node/rpc_workers.tl rfr_hold_wait), and peers' transactions are dropped
+// before their hash is taken (node/val_glue.tl vg_iq_put; the validator
+// that gossiped one holds it). Past saturation the pool then holds what
+// the next blocks take, not what clients offer: a refused transaction left
+// its sender a nonce gap, the sender's later ones waited queued behind it
+// for nothing, and the work of admitting them came off the chain's.
+const VR_HOLD = 32768;
+const VR_HOLD_MS = 8000;
+var vr_k_hold: [u8; 16] = "TL_RPC_HOLD=";
+var vr_k_holdms: [u8; 16] = "TL_RPC_HOLD_MS=";
+var vr_hold_n: u64;
+var vr_hold: u64;                  // 1 while the RPC holds
+var vr_n_hold: u64;                // times it started holding
+var vr_hold_t: u64;                // when it started (us)
+var vr_hold_us: u64;               // time held, before the current hold (us)
 fn vr_listen(port: u64) -> u64 {
     mp_enable();
     if rh_listen(port) != 0 {
         return 1;
     }
     vr_on = 1;
+    vr_hold_n = imp_env(bufaddr(vr_k_hold), 12, VR_HOLD);
+    rfr_hold_ms = imp_env(bufaddr(vr_k_holdms), 15, VR_HOLD_MS);
     vr_fr_n = rfr_start(imp_env(bufaddr(vr_k_rpcw), 8, 2));
+    vr_gdeep = imp_env(bufaddr(vr_k_gdeep), 15, VR_GDEEP);
+    return 0;
+}
+
+// The hold (TL_RPC_HOLD) from the pool's pending count: set at vr_hold_n,
+// cleared below three quarters of it. Each vr_poll and vr_poll_until.
+var vr_hold_msv: u64;              // the stats line's copies: time held (ms),
+var vr_hreq: u64;                  // requests the front workers held,
+var vr_hreq_ms: u64;               // their time held (ms),
+var vr_hshed: u64;                 // calls refused after the longest hold
+fn vr_hold_tick() -> u64 {
+    vr_hold_msv = vr_hold_ms();
+    vr_hreq = rfr_hold_sum(8);
+    vr_hreq_ms = rfr_hold_sum(24);
+    vr_hshed = rfr_hold_sum(16);
+    if vr_hold_n == 0 {
+        return 0;
+    }
+    let p = pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1];
+    if vr_hold == 0 && p >= vr_hold_n {
+        vr_hold = 1;
+        vr_n_hold = vr_n_hold + 1;
+        vr_hold_t = imp_now_us();
+        rfr_hold_set(1);
+        return 1;
+    }
+    if vr_hold == 1 && p < vr_hold_n - vr_hold_n / 4 {
+        vr_hold = 0;
+        vr_hold_us = vr_hold_us + (imp_now_us() - vr_hold_t);
+        rfr_hold_set(0);
+    }
+    return vr_hold;
+}
+
+// The time held so far (ms), the current hold included.
+fn vr_hold_ms() -> u64 {
+    if vr_hold == 1 {
+        return (vr_hold_us + (imp_now_us() - vr_hold_t)) / 1000;
+    }
+    return vr_hold_us / 1000;
+}
+
+// 1 when the pool's pending subpool is at least TL_GOSSIP_DEEP deep.
+fn vr_backlog() -> u64 {
+    if vr_gdeep == 0 {
+        return 0;
+    }
+    if pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] >= vr_gdeep {
+        return 1;
+    }
     return 0;
 }
 
@@ -167,6 +250,7 @@ fn vr_poll() -> u64 {
     if vr_on == 0 {
         return 0;
     }
+    vr_hold_tick();
     let t0 = imp_now_us();
     let k = vr_fr_drain(0) + rh_serve_ready(16);
     vr_rpc_us = vr_rpc_us + (imp_now_us() - t0);
@@ -191,6 +275,7 @@ fn vr_poll_until(end: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }
+    vr_hold_tick();
     let t0 = imp_now_us();
     let k = 0;
     let more = 0;
@@ -257,7 +342,11 @@ fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
     // mempool takes it or not; not when the pool offers it again after a
     // block (rpool_on_block), nor when a peer sent it
     if pl_sink_new == 1 && vr_gin == 0 {
-        node_gossip_tx(p, n);
+        if vr_backlog() == 1 {
+            vr_n_gskip = vr_n_gskip + 1;
+        } else {
+            node_gossip_tx(p, n);
+        }
         dw_announce(p, n, h32);
     }
     if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 {

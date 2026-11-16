@@ -3150,7 +3150,7 @@ at most 4,096 queued entries (TL_POOL_ACCOUNT_QUEUED; the front workers hand
 one client's pipelined batches over out of order, so 1,024 refused part of
 rpc_intake's 1,500 a sender). Transactions a peer
 gossiped take at most 75% of each subpool (TL_POOL_GOSSIP_PCT) and never
-evict one sent to the node's own RPC. A subpool at its cap makes room by
+evict one sent to the node's own RPC. While the pending subpool holds TL_GOSSIP_DEEP entries or more (default 16,384; 0 always gossips; node/val_rpc.tl vr_backlog) a transaction that turns pending is not gossiped to the tempolang peers: the validator proposes it itself when it leads, and each peer is spared admitting a copy on its validator thread (at 45,000 tx/s into four validators three of every four admissions were peers' copies); devp2p announcements still go out, and the node: line's gskip counts the skipped ones. Past saturation the RPC holds instead of filling the pool (node/val_rpc.tl vr_hold_tick, node/rpc_workers.tl rfr_hold_wait): while the pending subpool holds TL_RPC_HOLD entries or more (default 32,768, about two full blocks; 0 never holds) until it is below three quarters of that, the front workers take no new request with an eth_sendRawTransaction call, waiting on a shared word the validator clears (FUTEX_WAIT), for up to TL_RPC_HOLD_MS (default 8,000); a request still held then has every call answered "txpool is full" (-32003) before its hex is decoded or a sender recovered. Peers' transactions are dropped while it holds, before their hash is taken (the validator that gossiped one holds it). A client's requests wait at the RPC and its connections fill, so the pool keeps what the next blocks take and each validator's thread admits its own clients' transactions rather than peers' copies of them: before, on the box (4 tl validators, 24 cores, blast.sh's closed loop of 8 connections x 2 requests per RPC) lane/tl-30k-fix took 25,013 tx/s through the RPCs at 45,000 offered and only 15,299 at 60,000, its validators admitting 18k transactions a second each at 45,000 (3 of 5 peers' copies) and 10k at 60,000, so blocks held 8,314 transactions instead of 11,558 at about the same 1.7 blocks a second and 13,857 tx/s landed against 20,458 (every accepted transaction landed; 99 refused). The node: line's "hold n/ms/req/req_ms/shed/drop" counts the holds, the time held, the requests held and their time, the calls refused after a full hold and the peers' transactions dropped. A subpool at its cap makes room by
 evicting worse entries before it refuses anything: the pending one only
 entries of a worse class than the newcomer (gossiped below sent here, past
 the sender's first 16 of a nonce lane (TL_POOL_SLOTS) below within them, a
@@ -6493,7 +6493,12 @@ state-gas reservoir.
   `tl0c: error 45 line L: more <table> than tl0c holds` with exit 1. All 26
   table limits of tl0c name their table that way (they were error 45, 7 or
   1 with no text), and the assembler's code, label and jump tables print
-  what overflowed and exit 1 (they were a bare exit 13 or 14).
+  what overflowed and exit 1 (they were a bare exit 13 or 14). The token
+  table holds 2,097,152 tokens (MAX_TOK): the full voting validator
+  (scripts/node-devnet/build-validator.sh) is past 1M tokens and failed
+  at the old 1,048,576 with error 45 (more tokens); it now builds a
+  4,581,960-byte ELF, under the 8 MiB code limit. t0lim runs on both the
+  shipped tlc and tlc_acap (code limit 4 MiB).
 - **Checker soundness fuzzing**: with checks on by default a false proof is
   the worst bug, so `fuzz_tlc sound` (src-tl/tests/fuzz_sound.tl) writes
   each random program three ways: P as drawn (a helper h and a function f,
