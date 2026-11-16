@@ -49,6 +49,7 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
             break;
         }
     }
+    px_lr = r;
     if r == IF_OK || sp == 1 {
         px_rok = 1;              // its writes are in this worker's state, recorded or not
     }
@@ -71,6 +72,8 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     ev_move(rec + lo + 8, if_logs, if_logs_len);
     return (lo + 15 + if_logs_len) & 18446744073709551608;
 }
+
+var px_lr: u64;               // the last exec_par_run's exec_tx status
 
 fn px_now() -> u64 {
     if px_tim == 0 {
@@ -111,13 +114,13 @@ fn px_pn_flush() -> u64 {
         while load64(p) != PX_END fuel 1048576 {
             let k = load64(p);
             if k == PX_W_DESTROY {
-                px_wnote(p + 8, 0, 1);
+                px_wnote(p + 8, 1);
             } else if k == PX_W_CODE || k == PX_W_ACCT {
-                px_wnote(p + 8, 0, 0);
+                px_wnote(p + 8, 0);
             } else if k == PX_W_CC {
-                px_wnote(p + 8, 0, 2);
+                px_wnote(p + 8, 2);
             } else if k == PX_W_SLOT {
-                px_wnote(p + 8, p + 32, 0);
+                px_wnotek(p + 8, p + 32);
             }
             p = p + px_oplen(p);
         }
@@ -154,9 +157,9 @@ fn px_bw_clear() -> u64 {
 
 fn px_bw_hash(kind: u64, a20: u64, k32: u64) -> u64 {
     if kind == PX_W_SLOT {
-        return px_wh(a20, k32, 3);
+        return px_whk(a20, k32, 3);
     }
-    return px_wh(a20, 0, 1);
+    return px_wha(a20, 1);
 }
 
 // The table slot of the key (h its px_bw_hash): its entry's, or the empty
@@ -223,7 +226,7 @@ fn px_bw_putw(kind: u64, a20: u64, k32: u64, v: u64, wr: u64) -> u64 {
         store64(e + 128, wr);
         px_tf_set(h);
         if kind == PX_W_SLOT {
-            px_tf_set(px_wh(a20, 0, 4));     // the account has storage written (px_wnote's tag 4)
+            px_tf_set(px_wha(a20, 4));     // the account has storage written (px_wnote's tag 4)
         }
     } else {
         e = px_bw + PX_BWE * ((x & 4294967295) - 1);
@@ -345,11 +348,11 @@ fn exec_par_trust(rec: u64, env: u64, wr: u64, fx: u64) -> u64 {
             if (k == PX_R_ACCT && load64(p + 32) != IF_OK) || (k == PX_R_EXISTS && load64(p + 32) != 1) {
                 miss = 1;
             }
-            if px_tr_other(PX_W_ACCT, p + 8, 0, wr) == 1 || (miss == 1 && px_tf_has(px_wh(p + 8, 0, 4)) == 1) {
+            if px_tr_other(PX_W_ACCT, p + 8, 0, wr) == 1 || (miss == 1 && px_tf_has(px_wha(p + 8, 4)) == 1) {
                 return px_tr_no();
             }
         } else if k == PX_R_HASST {
-            if px_tf_has(px_wh(p + 8, 0, 4)) == 1 {
+            if px_tf_has(px_wha(p + 8, 4)) == 1 {
                 return px_tr_no();
             }
         } else if k != PX_R_CC {
@@ -527,7 +530,7 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
             if k == PX_R_ACCT && load64(p + 32) != IF_OK {
                 kind = PX_R_EXISTS;      // a slot write may make a missing account
             }
-            if px_wread(kind, a, s) == 0 {
+            if (kind == PX_R_SLOT && px_wreadk(a, s) == 0) || (kind != PX_R_SLOT && px_wread(kind, a) == 0) {
                 k = 0;
                 px_skip = px_skip + 1;
             } else if px_ow != 0 && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1) && px_oread(kind, a, s, px_ow) == 0 {
@@ -605,7 +608,7 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
         }
         if k == PX_W_DESTROY {
             if note == 1 {
-                px_wnote(p + 8, 0, 1);
+                px_wnote(p + 8, 1);
             }
             if px_fdn != 0 {
                 px_fd_flush();
@@ -615,14 +618,14 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
             }
         } else if k == PX_W_CODE {
             if note == 1 {
-                px_wnote(p + 8, 0, 0);
+                px_wnote(p + 8, 0);
             }
             if state_set_code(p + 8, p + 40, load64(p + 32)) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_ACCT {
             if note == 1 {
-                px_wnote(p + 8, 0, 0);
+                px_wnote(p + 8, 0);
             }
             if note == 0 && px_bw_acct(p) == 1 {
                 px_bw_put(PX_W_ACCT, p + 8, 0, p + 32);
@@ -635,7 +638,7 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
             }
         } else if k == PX_W_CC {
             if note == 1 {
-                px_wnote(p + 8, 0, 2);
+                px_wnote(p + 8, 2);
             }
             if state_set_config_commitment(p + 8, p + 32) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
@@ -654,7 +657,7 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                 j = j + 1;
             }
             if note == 1 {
-                px_wnote(p + 8, p + 32, 0);
+                px_wnotek(p + 8, p + 32);
             }
             let e = px_fd_find(p + 8, p + 32);
             if e == 0 && dl == 1 && px_fdn < PX_FDMAX {
@@ -741,7 +744,7 @@ fn exec_par_wkeys(rec: u64, out: u64, cap: u64) -> u64 {
     let p = rec + 32;
     while load64(p) != PX_END fuel 1048576 {
         if load64(p) == PX_R_SLOT && (load64(p + 112) & 1) == 1 && nd < 16 {
-            px_kd[nd] = px_kkey(px_wh(p + 16, p + 40, 3));
+            px_kd[nd] = px_kkey(px_whk(p + 16, p + 40, 3));
             nd = nd + 1;
         }
         p = p + px_oplen(p);
@@ -751,7 +754,7 @@ fn exec_par_wkeys(rec: u64, out: u64, cap: u64) -> u64 {
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
         if k == PX_W_SLOT {
-            let x = px_kkey(px_wh(p + 8, p + 32, 3));
+            let x = px_kkey(px_whk(p + 8, p + 32, 3));
             let d = 0;
             let j = 0;
             while j < nd fuel 16 {
@@ -761,16 +764,16 @@ fn exec_par_wkeys(rec: u64, out: u64, cap: u64) -> u64 {
                 j = j + 1;
             }
             n = px_kemit(out, n, cap, x | d);
-            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 4)));
+            n = px_kemit(out, n, cap, px_kkey(px_wha(p + 8, 4)));
         } else if k == PX_W_CC {
-            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 5)));
+            n = px_kemit(out, n, cap, px_kkey(px_wha(p + 8, 5)));
         } else if k == PX_W_ACCT || k == PX_W_CODE {
-            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 1)));
+            n = px_kemit(out, n, cap, px_kkey(px_wha(p + 8, 1)));
         } else if k == PX_W_DESTROY {
-            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 1)));
-            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 2)));
-            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 4)));
-            n = px_kemit(out, n, cap, px_kkey(px_wh(p + 8, 0, 5)));
+            n = px_kemit(out, n, cap, px_kkey(px_wha(p + 8, 1)));
+            n = px_kemit(out, n, cap, px_kkey(px_wha(p + 8, 2)));
+            n = px_kemit(out, n, cap, px_kkey(px_wha(p + 8, 4)));
+            n = px_kemit(out, n, cap, px_kkey(px_wha(p + 8, 5)));
         }
         p = p + px_oplen(p);
     }
@@ -862,20 +865,20 @@ fn exec_par_cls(rec: u64, tabs: u64, stride: u64, n: u64, w: u64) -> u64 {
         let k = load64(p);
         let c = 0;
         if k == PX_R_SLOT {
-            c = px_kother(tabs, stride, n, px_kkey(px_wh(p + 16, p + 40, 3)), om, 1 - (load64(p + 112) & 1));
-            c = c | px_kother(tabs, stride, n, px_kkey(px_wh(p + 16, 0, 2)), om, 1);
+            c = px_kother(tabs, stride, n, px_kkey(px_whk(p + 16, p + 40, 3)), om, 1 - (load64(p + 112) & 1));
+            c = c | px_kother(tabs, stride, n, px_kkey(px_wha(p + 16, 2)), om, 1);
         } else if k == PX_R_ACCT {
-            c = px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 1)), om, 1);
+            c = px_kother(tabs, stride, n, px_kkey(px_wha(p + 8, 1)), om, 1);
             if load64(p + 32) != IF_OK {
-                c = c | px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 4)), om, 1);
+                c = c | px_kother(tabs, stride, n, px_kkey(px_wha(p + 8, 4)), om, 1);
             }
         } else if k == PX_R_EXISTS {
-            c = px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 1)), om, 1);
-            c = c | px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 4)), om, 1);
+            c = px_kother(tabs, stride, n, px_kkey(px_wha(p + 8, 1)), om, 1);
+            c = c | px_kother(tabs, stride, n, px_kkey(px_wha(p + 8, 4)), om, 1);
         } else if k == PX_R_HASST {
-            c = px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 4)), om, 1);
+            c = px_kother(tabs, stride, n, px_kkey(px_wha(p + 8, 4)), om, 1);
         } else if k == PX_R_CC {
-            c = px_kother(tabs, stride, n, px_kkey(px_wh(p + 8, 0, 5)), om, 1);
+            c = px_kother(tabs, stride, n, px_kkey(px_wha(p + 8, 5)), om, 1);
         }
         if c != 0 {
             return 2;
@@ -1202,20 +1205,20 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         o = PX_OFOR;
     }
     if k32 != 0 {
-        px_oput(px_wh(a20, k32, 3), o);
-        px_oput(px_wh(a20, 0, 4), o);
+        px_oput(px_whk(a20, k32, 3), o);
+        px_oput(px_wha(a20, 4), o);
         return 0;
     }
     if what == 2 {
-        px_oput(px_wh(a20, 0, 5), o);
+        px_oput(px_wha(a20, 5), o);
         return 0;
     }
-    px_oput(px_wh(a20, 0, 1), o);
+    px_oput(px_wha(a20, 1), o);
     if what == 1 {
         px_odn = 1;
-        px_oput(px_wh(a20, 0, 2), o);
-        px_oput(px_wh(a20, 0, 4), o);
-        px_oput(px_wh(a20, 0, 5), o);
+        px_oput(px_wha(a20, 2), o);
+        px_oput(px_wha(a20, 4), o);
+        px_oput(px_wha(a20, 5), o);
     }
     return 0;
 }
@@ -1229,27 +1232,27 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         return 0;                // the canary: every plain read taken as seen
     }
     if kind == PX_R_SLOT {
-        if px_oother(px_wh(a20, k32, 3), w1) == 1 {
+        if px_oother(px_whk(a20, k32, 3), w1) == 1 {
             return 1;
         }
         if px_odn == 0 {
             return 0;            // no account destroyed this window
         }
-        return px_oother(px_wh(a20, 0, 2), w1);
+        return px_oother(px_wha(a20, 2), w1);
     }
     if kind == PX_R_CC {
-        return px_oother(px_wh(a20, 0, 5), w1);
+        return px_oother(px_wha(a20, 5), w1);
     }
     if kind == PX_R_HASST {
-        return px_oother(px_wh(a20, 0, 4), w1);
+        return px_oother(px_wha(a20, 4), w1);
     }
     if kind == PX_R_EXISTS {
-        if px_oother(px_wh(a20, 0, 1), w1) == 1 {
+        if px_oother(px_wha(a20, 1), w1) == 1 {
             return 1;
         }
-        return px_oother(px_wh(a20, 0, 4), w1);
+        return px_oother(px_wha(a20, 4), w1);
     }
-    return px_oother(px_wh(a20, 0, 1), w1);
+    return px_oother(px_wha(a20, 1), w1);
 }
 
 // The next record taken is worker w1 - 1's (0: none, every read checked).

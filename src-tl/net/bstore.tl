@@ -41,13 +41,13 @@
 const BS_HDR = 64;
 const BS_MAGIC = 1396855892;
 const BS_CMAX = 1024;
-// A block up to the proposer's cap (node/propose.tl PR_CAP, 4 MiB): a larger
+// A block up to the proposer's cap (node/propose.tl PR_CAP, 8 MiB): a larger
 // one was never stored, so peers could not serve it to a validator catching up.
-const BS_BMAX = 4194304;
+const BS_BMAX = 8388608;
 // BS_HDR + BS_CMAX + BS_BMAX: the largest record, the size of bs_wbuf
-const BS_RMAX = 4195392;
+const BS_RMAX = 8389696;
 // BS_CMAX + BS_BMAX: the largest body
-const BS_BODYMAX = 4195328;
+const BS_BODYMAX = 8389632;
 const BS_FNV0 = 14695981039346656037;
 const BS_FNVP = 1099511628211;
 const BS_GOLD = 11400714819323198485;
@@ -126,7 +126,7 @@ fn bs_tab(k: u64, i: u64) -> u64 {
     return bs_wbuf;
 }
 
-@span(dst, n, src, n) @pre(n <= 4195328) fn bs_cpy(dst: u64, src: u64, n: u64) -> u64 {
+@span(dst, n, src, n) @pre(n <= 8389632) fn bs_cpy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 4294967296 {
         mem_st8(dst, n, i, mem_ld8(src, n, i) & 255);
@@ -168,7 +168,7 @@ fn bs_tab(k: u64, i: u64) -> u64 {
     return bs_get32(a) | (bs_get32(a + 4) << 32);
 }
 
-@span(a, n) @pre(n <= 4195328) fn bs_fnv(h: u64, a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 8389632) fn bs_fnv(h: u64, a: u64, n: u64) -> u64 {
     let x = h;
     let i = 0;
     while i < n fuel 4294967296 {
@@ -187,7 +187,7 @@ fn bs_tab(k: u64, i: u64) -> u64 {
 }
 
 // Checksum of a record at r (header, then body bytes of body).
-@span(r, BS_RMAX) @pre(body <= 4195328) fn bs_sum(r: u64, body: u64) -> u64 {
+@span(r, BS_RMAX) @pre(body <= 8389632) fn bs_sum(r: u64, body: u64) -> u64 {
     return bs_fnv(bs_fnv(BS_FNV0, r, 56), r + BS_HDR, body);
 }
 
@@ -504,7 +504,11 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     bs_th = mem_alloc64(hs);
     bs_td = mem_alloc64(hs);
     bs_hdr = mem_alloc8(BS_HDR);
-    bs_wbuf = mem_alloc8(BS_RMAX);
+    // one write buffer for every open (BS_RMAX is 8 MiB: a process that
+    // opens stores again, as cons_fuzz's peers do, must not take one each)
+    if bs_wbuf == 0 {
+        bs_wbuf = mem_alloc8(BS_RMAX);
+    }
     bs_clear_tables();
     let hd = bs_g_hdr();
     let wb = bs_g_wbuf();

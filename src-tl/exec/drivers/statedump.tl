@@ -14,8 +14,6 @@ fn main() -> u64 {
     j_init();
     st_names_init();
     st_t0 = w_new();
-    st_t1 = w_new();
-    st_t2 = w_new();
     if argc() >= 2 && sd_arg_is(1, 'r', 'u', 'n') {
         j_read_stdin();
         let jn = j_n;

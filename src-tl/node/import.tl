@@ -1780,6 +1780,11 @@ fn imp_execute(blk: u64) -> u64 {
     imp_n_skip = 0;
     imp_px_on = 0;
     let e = imp_execute1(blk);
+    if imp_sb_beg == 1 {
+        exec_par_sync();
+        exec_par_begin(0);
+        imp_sb_beg = 0;
+    }
     hd_hx_n = 0;
     tp_bat_begin(0);         // off; a failed block's pending writes go
     if imp_px_on != 0 {
@@ -2110,6 +2115,158 @@ var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
 var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
 const PX_PF_D = 4;           // the committer prefetches the hinted records of the record this many ahead
 
+// Warm build (TL_WARM_BUILD=1, with TL_PAR=): a build's transactions run on
+// the persistent workers (node/vpx.tl) rather than on workers forked for
+// the block. The builder (propose.tl pr_build: the validator's forked
+// speculative child, or drivers/node_build.tl) posts the block it is about
+// to execute to a mailbox the workers forked with, never to the mirror ring
+// (only the verifier writes that): imp_wm_box words 0 the last generation
+// handed to the workers by anyone (vpx_hand's too), 8 the last build
+// generation posted, 16 a build generation abandoned (the committer
+// stopped: its workers leave the rest). The payload at imp_wm_pay: 0 the
+// generation, 8 the block's length, 16 its hints, 24 imp_b_defer, 32 1 when
+// imp_b_preal is given, 40 the parent's digest (the overlay or head the
+// workers open), 72 imp_b_preal, then from WM_RAW the block, then its
+// hints. The workers' records go to the verifier's mapping (imp_px_mem),
+// which the builder keeps (no imp_px_own), and the verifier hands no block
+// while a warm build runs.
+var imp_wm: u64;
+var imp_wm_dflt: u64;       // TL_WARM_BUILD's default (the validator sets 1: val_glue vg_par_default)
+var imp_wm_k: [u8; 16] = "TL_WARM_BUILD=";
+var imp_wm_box: u64;        // shared, 4096 (vpx_init), 0 off
+var imp_wm_pay: u64;        // shared, WM_PAY
+var imp_wm_pend: u64;       // builder: this build was posted
+var imp_wm_cur: u64;        // worker: the build generation it runs (0 none)
+var imp_wm_hands: u64;
+var imp_wm_miss: u64;       // builds not posted (the workers busy or off)
+var imp_wm_lbl: [u8; 64] = " wm_hands= wm_miss= wm_lat_us= wm_dec_us= wm_run_us=";
+const WM_PAY = 16777216;
+const WM_RAW = 128;
+const WM_IDLE_MS = 50;
+
+// The last generation handed to the persistent workers.
+fn imp_wm_gen() -> u64 {
+    if imp_wm_box == 0 {
+        return 0;
+    }
+    return load64(imp_wm_box);
+}
+
+// 1 when every persistent worker finished generation g (or died), waiting
+// at most ms.
+fn imp_wm_idle(g: u64, ms: u64) -> u64 {
+    imp_px_pgen = g;
+    let t0 = imp_now_ms();
+    let w = 0;
+    let i = 0;
+    while w < imp_px_w fuel 18446744073709551615 {
+        imp_px_bad = 0;
+        if imp_px_pdone(w) == 1 {
+            w = w + 1;
+            continue;
+        }
+        i = i + 1;
+        if (i & 63) == 0 && imp_now_ms() > t0 + ms {
+            return 0;
+        }
+        syscall6(24, 0, 0, 0, 0, 0, 0);
+    }
+    imp_px_bad = 0;
+    return 1;
+}
+
+// Builder: posts the block just decoded from raw (rl bytes, its hints in
+// imp_hint) to the persistent workers; 1 posted (imp_execute then commits
+// their records), else 0 (it runs alone).
+fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
+    imp_wm_pend = 0;
+    if imp_wm == 0 || imp_wm_box == 0 || imp_px_pool == 0 || imp_px_role != 0 || imp_px_w == 0 || imp_px_mem == 0 {
+        return 0;
+    }
+    if imp_sb_n != 0 || imp_sb_rec != 0 {
+        return 0;                    // a sub-block build or union: its own records
+    }
+    let n = pl[fld(0, B_TXS)];
+    if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
+        return 0;
+    }
+    let nh = 0;
+    if imp_hint_n == n {
+        nh = n;
+    }
+    let pad = (rl + 7) / 8 * 8;
+    if WM_RAW + pad + 21 * nh > WM_PAY {
+        return 0;
+    }
+    let g0 = load64(imp_wm_box);
+    if imp_wm_idle(g0, WM_IDLE_MS) == 0 {
+        imp_wm_miss = imp_wm_miss + 1;
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        store64(h, 0);
+        store64(h + 24, 0);
+        store64(h + 48, 0);
+        store64(h + 56, 0);
+        store64(h + 64, 0);
+        k = k + 1;
+    }
+    let g = g0 + 1;
+    let p = imp_wm_pay;
+    store64(p, g);
+    store64(p + 8, rl);
+    store64(p + 16, nh);
+    store64(p + 24, imp_b_defer);
+    store64(p + 32, 0);
+    mem_copy(p + 40, imp_p_hash, 32);
+    if imp_b_preal != 0 {
+        store64(p + 32, 1);
+        mem_copy(p + 72, imp_b_preal, 32);
+    }
+    mem_copy(p + WM_RAW, raw, rl);
+    if nh > 0 {
+        mem_copy(p + WM_RAW + pad, imp_hint, 21 * nh);
+    }
+    store64(imp_wm_box, g);
+    store64(imp_wm_box + 24, imp_now_us());
+    store64(imp_wm_box + 8, g);      // last: the workers take it
+    imp_px_pgen = g;
+    imp_wm_pend = 1;
+    imp_wm_hands = imp_wm_hands + 1;
+    return 1;
+}
+
+// Builder, after the build's imp_execute: the workers leave what is left.
+fn imp_wm_done() -> u64 {
+    if imp_wm_box != 0 && imp_wm_pend == 1 {
+        store64(imp_wm_box + 16, load64(imp_wm_box + 8));
+    }
+    imp_wm_pend = 0;
+    return 0;
+}
+
+// The verifier, reaping its speculative builder: its warm build's workers
+// leave the rest.
+fn imp_wm_done1() -> u64 {
+    if imp_wm_box != 0 {
+        store64(imp_wm_box + 16, load64(imp_wm_box + 8));
+    }
+    return 0;
+}
+
+// Worker: 1 when the build it runs was abandoned.
+fn imp_wm_quit() -> u64 {
+    if imp_wm_cur == 0 {
+        return 0;
+    }
+    if load64(imp_wm_box + 16) == imp_wm_cur {
+        return 1;
+    }
+    return 0;
+}
+
 // Persistent worker w finished the block handed to it (or died): 1.
 fn imp_px_pdone(w: u64) -> u64 {
     let d = load64(imp_px_slots() + PX_DONE_OFF + 8 * w);
@@ -2287,6 +2444,36 @@ fn imp_px_summary() -> u64 {
         put_num(imp_px_trc);
         imp_px_put(bufaddr(imp_px_lbl5) + 38, 13);
         put_num(imp_px_tfk);
+    }
+    if imp_wm == 1 {
+        imp_px_put(bufaddr(imp_wm_lbl), 10);
+        put_num(imp_wm_hands);
+        imp_px_put(bufaddr(imp_wm_lbl) + 10, 9);
+        put_num(imp_wm_miss);
+        // each worker's mean per build: post to its first transaction,
+        // its decode and overlay, its run
+        let a = 0;
+        let b = 0;
+        let c = 0;
+        let m = 0;
+        let w = 0;
+        while w < imp_px_w && imp_wm_box != 0 fuel PX_MAXW {
+            let q = imp_wm_box + 1024 + 32 * w;
+            a = a + load64(q);
+            b = b + load64(q + 8);
+            c = c + load64(q + 16);
+            m = m + load64(q + 24);
+            w = w + 1;
+        }
+        if m == 0 {
+            m = 1;
+        }
+        imp_px_put(bufaddr(imp_wm_lbl) + 19, 11);
+        put_num(a / m);
+        imp_px_put(bufaddr(imp_wm_lbl) + 30, 11);
+        put_num(b / m);
+        imp_px_put(bufaddr(imp_wm_lbl) + 41, 11);
+        put_num(c / m);
     }
     return 0;
 }
@@ -3236,6 +3423,13 @@ fn imp_px_init() -> u64 {
     imp_px_nowk = imp_px_getenv(b, n, bufaddr(imp_px_k10), 14, 0);
     imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k12), 7, 1);
     imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k13), 14, 0);
+    // warm builds: on by default in the validator whenever it has workers
+    // (TL_WARM_BUILD=0 turns them off)
+    let wd = imp_wm_dflt;
+    if w == 0 {
+        wd = 0;
+    }
+    imp_wm = imp_px_getenv(b, n, bufaddr(imp_wm_k), 14, wd);
     exec_par_hints(imp_px_getenv(b, n, bufaddr(imp_px_k14), 11, 1));
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     imp_rq_split = imp_px_getenv(b, n, bufaddr(imp_rq_sk), 15, 1);
@@ -3245,7 +3439,7 @@ fn imp_px_init() -> u64 {
     imp_st_on = imp_px_getenv(b, n, bufaddr(imp_st_k), 10, 0);
     cr_init(imp_px_getenv(b, n, bufaddr(cr_k), 8, 0));
     ta_hold = imp_px_getenv(b, n, bufaddr(cr_hk), 11, 0);
-    imp_rc = imp_px_getenv(b, n, bufaddr(imp_rc_k), 6, 0);
+    imp_rc = imp_px_getenv(b, n, bufaddr(imp_rc_k), 6, 2);
     imp_wb_tx = imp_px_getenv(b, n, bufaddr(imp_wb_k1), 8, 0);
     if imp_px_getenv(b, n, bufaddr(imp_wb_k2), 12, 0) != 0 {
         tp_bat_cn = 1;
@@ -3678,6 +3872,9 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         let h = imp_px_mem + PX_HDR * k;
         while load8(h + 52) == 0 fuel 18446744073709551615 {
             syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        if imp_wm_cur != 0 && imp_wm_quit() == 1 {
+            break;                   // the build's committer stopped
         }
         let mine = 0;
         if load8(imp_sys + k) == 0 && load64(h) != 3 {
@@ -4135,11 +4332,18 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     if imp_px_pool == 1 {
         // persistent workers (node/vpx.tl): this block only when it was
         // handed to them (headers cleared there), else run it alone
-        if imp_px_pub == 0 || mem_eq(imp_hash, bufaddr(imp_px_pdig), 32) == 0 {
+        // (a build only when its builder posted it: imp_wm_hand)
+        if imp_build == 1 {
+            if imp_wm_pend == 0 {
+                imp_px_nk = 0;
+                return 0;
+            }
+        } else if imp_px_pub == 0 || mem_eq(imp_hash, bufaddr(imp_px_pdig), 32) == 0 {
             imp_px_nk = 0;
             return 0;
+        } else {
+            imp_px_pub = 0;
         }
-        imp_px_pub = 0;
         imp_px_nk = imp_px_w;
         imp_px_wfold();
         imp_px_blocks = imp_px_blocks + 1;
@@ -4435,6 +4639,77 @@ fn imp_px_pf(k: u64) -> u64 {
     return 0;
 }
 
+// Sub-blocks (TL_SUBBLK, node/val_glue.tl vg_sb_*). A builder (imp_sb_rec
+// 1) runs each transaction of its build through exec_par_run, keeping its
+// writes, and notes its record (imp_sb_rof: offset + 1 in imp_sb_rbuf, 0
+// for none; imp_sb_rln: its length) by block index. The leader executing
+// a union (imp_sb_n > 0) replays the record imp_sb_rk holds for index k
+// (0: none) with every read checked against its own state
+// (exec_par_full), so a record only stands for a transaction whose every
+// read answers as it did in its builder; anything else runs here. Records
+// carry no hints (px_hon off in the builder, ignored here).
+var imp_sb_rec: u64;
+var imp_sb_rbuf: u64;
+var imp_sb_rcap: u64;
+var imp_sb_rpos: u64;
+var imp_sb_rof: [u64; IMP_MAX_TX];
+var imp_sb_rln: [u64; IMP_MAX_TX];
+var imp_sb_n: u64;
+var imp_sb_rk: [u64; IMP_MAX_TX];
+var imp_sb_beg: u64;
+var imp_sb_rep: u64;            // records replayed
+var imp_sb_rerun: u64;          // records refused (run here)
+var imp_sb_norec: u64;          // builder: transactions run without a record
+
+fn imp_sb_run(k: u64, t: u64, env: u64) -> u64 {
+    imp_sb_rof[k] = 0;
+    imp_sb_rln[k] = 0;
+    let len = 0;
+    if imp_sb_rpos + 16384 <= imp_sb_rcap {
+        len = exec_par_run(t, imp_senders + k * 32, env, imp_sb_rbuf + imp_sb_rpos, imp_sb_rcap - imp_sb_rpos);
+    } else {
+        px_rok = 0;
+        px_lr = exec_tx(t, imp_senders + k * 32, env);
+        if px_lr == IF_OK {
+            px_rok = 1;
+        }
+    }
+    if len != 0 {
+        imp_sb_rof[k] = imp_sb_rpos + 1;
+        imp_sb_rln[k] = len;
+        imp_sb_rpos = imp_sb_rpos + ((len + 7) & 18446744073709551608);
+        return IF_OK;
+    }
+    if px_rok == 1 {
+        imp_sb_norec = imp_sb_norec + 1;
+        return IF_OK;
+    }
+    if px_lr == IF_OK {
+        return IF_INVALID;
+    }
+    return px_lr;
+}
+
+fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
+    // a record's hints are its builder's node addresses: never offered here
+    let ho = px_hon;
+    px_hon = 0;
+    exec_par_full(1);
+    let r = exec_par_commit(imp_sb_rk[k], env);
+    exec_par_full(0);
+    px_hon = ho;
+    if r == IF_OK {
+        imp_sb_rep = imp_sb_rep + 1;
+        return IF_OK;
+    }
+    if r == IF_UNAVAILABLE {
+        return r;
+    }
+    imp_sb_rerun = imp_sb_rerun + 1;
+    exec_par_sync();
+    return exec_tx(t, imp_senders + k * 32, env);
+}
+
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
@@ -4699,7 +4974,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1) && n >= imp_px_min && if_par_veto == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 && imp_sb_n == 0 && imp_sb_rec == 0 {
         imp_px_on = 1;
         if imp_px_hot(txs, n) != 0 {
             imp_px_on = 0;
@@ -4868,6 +5143,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         imp_trie_open = 1;
     }
     imp_lanes_begin(hdr);
+    if imp_sb_n > 0 && imp_px_on == 0 {
+        exec_par_begin(1);
+        imp_sb_beg = 1;
+    }
     if imp_px_on == 1 && imp_px_role != 0 {
         // a persistent worker (node/vpx.tl): its part of the block, on the
         // state its copy of the verifier's left it at; the caller drops
@@ -4974,7 +5253,14 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             }
             if imp_px_on != 0 {
                 s = imp_px_exec(k, t, env);
+            } else if k < imp_sb_n && imp_sb_rk[k] != 0 {
+                s = imp_sb_commit(k, t, env);
+            } else if imp_sb_rec == 1 {
+                s = imp_sb_run(k, t, env);
             } else {
+                if imp_sb_beg == 1 {
+                    exec_par_sync();
+                }
                 s = exec_tx(t, imp_senders + k * 32, env);
             }
             ran = ran + 1;
@@ -6012,14 +6298,18 @@ fn cr_wr(fd: u64, p: u64, n: u64) -> u64 {
 // processes (drivers/node_follow.tl pax_dline), and each root process pins
 // itself to one CPU of the set it was given: the verifier the first, helper
 // w the w-th, the receipts verifier the k-th (wrapping, so with k cores it
-// shares the verifier's).
+// shares the verifier's). On by default (TL_RC unset: 2) for a D line of
+// two or more root processes (imp_rc_dl, drivers/node_follow.tl) whose
+// CPUs number at least its root processes; TL_RC=1 pins wherever a root
+// process starts, TL_RC=0 never.
 var imp_rc: u64;
+var imp_rc_dl: u64;          // a D line's root processes (0: none; set before ta_start)
 var imp_rc_k: [u8; 8] = "TL_RC=";
 var imp_rc_m: [u8; 128];
 
 // Process pid (0: this one) onto the i-th CPU (mod their count) of its mask.
 @trusted("sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m") fn imp_rc_pin(pid: u64, i: u64) -> u64 {
-    if imp_rc == 0 {
+    if imp_rc == 0 || (imp_rc == 2 && imp_rc_dl < 2) {
         return 0;
     }
     let m = bufaddr(imp_rc_m);
@@ -6039,7 +6329,7 @@ var imp_rc_m: [u8; 128];
         }
         c = c + 1;
     }
-    if n < 2 {
+    if n < 2 || (imp_rc == 2 && n < imp_rc_dl) {
         return 0;
     }
     let want = i % n;

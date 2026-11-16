@@ -74,8 +74,8 @@ var st_d: u64;
 var st_g: u64;
 var st_v: u64;
 var st_t0: u64;         // scratch words
-var st_t1: u64;
-var st_t2: u64;
+var st_t1: [u8; 32];
+var st_t2: [u8; 32];
 @range(140737488355328) var st_hbuf: u64;      // 32-byte digest buffer
 var st_ab: u64;         // st_argv's last 72-byte buffer
 var st_fbuf: u64;       // argv[1] (the fork name): st_ab after st_argv(1)
@@ -275,6 +275,20 @@ fn st_head(kind: u64) -> u64 {
     put('\n');
     flush();
     return 0;
+}
+
+// FAIL line head with difference message m.
+fn st_fail(m: u64) -> u64 {
+    st_head(1);
+    put(' ');
+    st_msg(m);
+    return 1;
+}
+
+// The scratch word st_t0.
+@trusted("every assignment of st_t0 is a w_new() (32 bytes) or st_argv's st_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
+    if st_t0 == 0 { rt_fatal(99); return 0; }
+    return st_t0;
 }
 
 // FAIL line head with a difference message about account word a (0: none).
@@ -521,7 +535,7 @@ fn st_compare(state: u64) -> u64 {
                 st_fail_at(a, SM_STORAGE);
                 put(' ');
                 put_word(key);
-                return st_got_want_word(st_t0, want);
+                return st_got_want_word(st_t0p(), want);
             }
             if !w_is_zero(want) {
                 nz = wadd(nz, 1);
@@ -606,7 +620,7 @@ fn st_check_hashes(entry: u64) -> u64 {
         w_from_be(st_t1, st_hbuf, 0, 32);
         j_hex_word(h, st_t2);
         if !w_eq(st_t1, st_t2) {
-            st_fail_at(0, SM_ROOT);
+            st_fail(SM_ROOT);
             return st_got_want_word(st_t1, st_t2);
         }
     }
@@ -616,7 +630,7 @@ fn st_check_hashes(entry: u64) -> u64 {
         w_from_be(st_t1, st_hbuf, 0, 32);
         j_hex_word(l, st_t2);
         if !w_eq(st_t1, st_t2) {
-            st_fail_at(0, SM_LOGS);
+            st_fail(SM_LOGS);
             put_s(' ', 'n', '=', 0);
             put_num(lg_count());
             return st_got_want_word(st_t1, st_t2);
@@ -669,7 +683,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
     }
     let expect = j_get(entry, K_EXPECT);
     if expect != 0 && r == 0 {
-        st_fail_at(0, SM_APPLIED);
+        st_fail(SM_APPLIED);
         put(' ');
         j_put_str(expect);
         st_end();
@@ -677,7 +691,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
         return 0;
     }
     if expect == 0 && r != 0 {
-        st_fail_at(0, SM_REJECTED);
+        st_fail(SM_REJECTED);
         put_num(r);
         st_end();
         st_fail = wadd(st_fail, 1);
@@ -764,8 +778,6 @@ fn st_main() -> u64 {
     j_init();
     st_names_init();
     st_t0 = w_new();
-    st_t1 = w_new();
-    st_t2 = w_new();
     let hb = st_alloc(64);
     if hb >= 140737488355328 { rt_fatal(99); return 0; }
     st_hbuf = hb;

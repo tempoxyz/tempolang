@@ -105,7 +105,7 @@ var pr_eomm: u64;           // 32: keccak(0xc0)
 var vt_n_propose: u64;
 var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
-const PR_CAP = 4194304;            // block bytes (reth's MAX_RLP_BLOCK_SIZE is larger)
+const PR_CAP = 8388608;            // block bytes: reth's MAX_RLP_BLOCK_SIZE, tempo's cap
 const PR_MAXTX = 32768;              // selected txs a block (PR_CAP and the build deadline end it sooner)
 const PR_TRIES = 24;
 const PR_CC = 4096;                 // selection balance cache entries (power of 2)
@@ -2239,7 +2239,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         if i < pr_nact {
             let l = pr_lact[i];
             let p = pr_lnext(pr_lhd[l]);
-            if p != MP_NONE {
+            if p != MP_NONE && pr_sb_mine(l) == 1 {
                 pr_hpush_k(l, p, pr_lmin(p));
             }
         }
@@ -2267,6 +2267,9 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             maxn = c2;
             pr_selcap = c2;
         }
+    }
+    if pr_sb_cap > 0 && pr_sb_cap < maxn {
+        maxn = pr_sb_cap;
     }
     let tm0 = imp_now_ms();
     let it = 0;
@@ -2324,7 +2327,9 @@ fn pr_hints() -> u64 {
     let k = 0;
     while k < pr_nsel fuel PR_MAXTX {
         let s = pr_sel[k];
-        if pr_hs[s] == 1 {
+        // (pr_hs and pr_from are a slot's: a later entry in the slot,
+        // not classified yet, has neither)
+        if pr_hs[s] == 1 && mp_st[s] == MP_OK {
             store8(imp_hint + k * 21, 0);
             mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
         } else {
@@ -2383,7 +2388,9 @@ fn pr_root(ts: u64, view: u64) -> u64 {
     imp_b_maxtx = vt_build_maxtx;
     imp_b_root_us = 0;
     let tx0 = imp_now_ms();
+    imp_wm_hand(pr_buf, len);       // TL_WARM_BUILD: on the persistent workers
     e = imp_execute(0);
+    imp_wm_done();
     pr_ms_exec = pr_ms_exec + imp_now_ms() - tx0;
     pr_stg[PR_G_ROOT] = pr_stg[PR_G_ROOT] + imp_b_root_us;
     imp_build = 0;
@@ -2644,6 +2651,45 @@ fn pr_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 // would be (pr_seal: kept verified with its overlay when nothing was
 // struck, else verified as a peer's), so the leader's block, when it has
 // the same digest, verifies at once. 1 with the digest at out, else 0.
+// The streamed selection's entries our pool has not classified under the
+// block's fork (the bytes the stream carried, added just now): classified
+// as pr_select classifies its arrivals, their senders recovered in batches,
+// so the build takes each sender from its own entry (pr_hints) rather than
+// recovering every signature in turn.
+fn pr_spec_classify(ts: u64, view: u64) -> u64 {
+    let hf = imp_hf_at(ts / 1000);
+    pr_now = ts / 1000;
+    pr_shf = hf;
+    pr_base = imp_next_base_fee(pr_now);
+    let nb = imp_sigbatch();
+    pr_dfr_on = 0;
+    if nb > 1 {
+        pr_dfr_on = 1;
+    }
+    let n = pr_nsel;
+    let k = 0;
+    while k < n fuel PR_MAXTX {
+        let s = pr_sel[k];
+        if mp_st[s] == MP_NEW || (mp_st[s] == MP_OK && pr_hf[s] != hf + 1) {
+            pr_classify(s, ts, view, hf);
+            if pr_dqn >= nb {
+                pr_dresolve(hf);
+            }
+            vt_n_spec_cls = vt_n_spec_cls + 1;
+        }
+        k = k + 1;
+    }
+    pr_dresolve(hf);
+    pr_dfr_on = 0;
+    pr_nsel = n;
+    return 0;
+}
+var vt_n_spec_cls: u64;            // streamed entries pr_spec classified
+var pr_n_spf_par: u64;             // pr_spec failures: no parent state
+var pr_n_spf_build: u64;           // ... the build failed
+var pr_n_spf_seal: u64;            // ... the seal failed
+var pr_spf_code: u64;              // the last failed seal's code
+var pr_spf_sk: u64;                // transactions the failed seals' builds struck
 fn pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
     vt_init();
     pr_init();
@@ -2652,18 +2698,27 @@ fn pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
     if n == VT_NONE || ts <= imp_p_ms {
         vt_rewind();
         vt_n_spec_fail = vt_n_spec_fail + 1;
+        pr_n_spf_par = pr_n_spf_par + 1;
         return 0;
     }
     pr_nsel = keep;
+    pr_spec_classify(ts, view);
     let bms = vt_build_ms;
     vt_build_ms = 0;
     let e = pr_build(ts, view);
     vt_build_ms = bms;
     let v = 0;
     if e == 0 {
+        let sk = pr_skipped;
         v = pr_seal(parent, ts, view, out);
+        if v != 1 {
+            pr_n_spf_seal = pr_n_spf_seal + 1;
+            pr_spf_code = vt_propose_code;
+            pr_spf_sk = pr_spf_sk + sk;
+        }
     } else {
         vt_rewind();
+        pr_n_spf_build = pr_n_spf_build + 1;
     }
     if v == 1 {
         vt_n_spec = vt_n_spec + 1;
@@ -2671,6 +2726,137 @@ fn pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
         vt_n_spec_fail = vt_n_spec_fail + 1;
     }
     return v;
+}
+
+// Sub-blocks (TL_SUBBLK, node/val_glue.tl vg_sb_*): the pool split by
+// sender among a round's np participants, the lanes of a sender (every
+// nonce key) in partition (the sender's last 8 bytes, LE) mod np, the
+// loose lane in partition 0. With pr_sb_np set a selection takes only the
+// lanes of the partitions in the bit mask pr_sb_mask, at most pr_sb_cap
+// transactions (0: no cap). pr_sb_union: pr_sel is the union the leader spliced from the
+// sub-blocks, which pr_end executes as it is (no selection again around a
+// struck transaction; its fallback selects the whole pool).
+var pr_sb_np: u64;
+var pr_sb_mask: u64;
+var pr_sb_cap: u64;
+var pr_sb_union: u64;
+var pr_sb_tsel: u64;               // ms in sub-block selections
+var pr_sb_tbld: u64;               // ms in sub-block builds
+var pr_sb_tat: u64;                // ms before the selection (state at the parent)
+
+fn pr_sb_of(a20: u64, np: u64) -> u64 {
+    if np == 0 {
+        return 0;
+    }
+    return load64(a20 + 12) % np;
+}
+
+fn pr_sb_mine(l: u64) -> u64 {
+    if pr_sb_np == 0 {
+        return 1;
+    }
+    let q = 0;
+    if l != PR_LOOSE {
+        q = pr_sb_of(pr_lkey + l * 64, pr_sb_np);
+    }
+    return (pr_sb_mask >> q) & 1;
+}
+
+// A union selection (pr_sb_union), started by pr_sb_ustart after pr_begin
+// set the byte budget: pr_sb_take appends slot s with its record rk (0:
+// none) while its bytes fit (the block gas the build execution ends), 1,
+// else 0.
+var pr_ubytes: u64;
+
+fn pr_sb_ustart() -> u64 {
+    pr_nsel = 0;
+    pr_ubytes = 0;
+    return 0;
+}
+
+fn pr_sb_take(s: u64, rk: u64) -> u64 {
+    if s >= MP_N || pr_nsel >= PR_MAXTX || pr_ubytes + mp_len[s] + 8 > pr_budget {
+        return 0;
+    }
+    let k = pr_nsel;
+    pr_sel[k] = s;
+    imp_sb_rk[k] = rk;
+    pr_nsel = k + 1;
+    pr_ubytes = pr_ubytes + mp_len[s] + 8;
+    return 1;
+}
+
+// The sub-block of the partitions in pr_sb_mask on parent at timestamp ts (the
+// leader's header fields set by the glue): selected and executed in build
+// mode as our own block is, each transaction recorded (node/import.tl
+// imp_sb_run), then the state rewound. pr_sel / pr_nsel hold the
+// transactions that executed, imp_sb_rof / imp_sb_rln their records by
+// the same index; 1, else 0.
+const PR_SB_RCAP = 33554432;
+fn pr_subblock(parent: u64, view: u64, ts: u64) -> u64 {
+    if imp_sb_rbuf == 0 {
+        imp_sb_rbuf = nd_alloc(PR_SB_RCAP);
+        imp_sb_rcap = PR_SB_RCAP;
+    }
+    imp_sb_rpos = 0;
+    let keep = px_keep;
+    let spec = px_spec_on;
+    let ho = px_hon;
+    exec_par_keep(1);
+    px_spec_on = 0;
+    px_hon = 0;
+    imp_sb_rec = 1;
+    let v = pr_subblock1(parent, view, ts);
+    imp_sb_rec = 0;
+    px_hon = ho;
+    px_spec_on = spec;
+    exec_par_keep(keep);
+    return v;
+}
+
+fn pr_subblock1(parent: u64, view: u64, ts: u64) -> u64 {
+    vt_init();
+    pr_init();
+    pr_t0 = imp_now_ms();
+    pr_nsel = 0;
+    let n = pr_at_parent(parent);
+    if n == VT_NONE || ts <= imp_p_ms {
+        vt_rewind();
+        return 0;
+    }
+    pr_pid = pr_pid + 1;
+    pr_nanc = n;
+    pr_ms_exec = 0;
+    let tq = imp_now_ms();
+    pr_select(ts, view);
+    let tb = imp_now_ms();
+    pr_sb_tsel = pr_sb_tsel + tb - tq;
+    pr_sb_tat = pr_sb_tat + tq - pr_t0;
+    let e = 0;
+    let n0 = pr_nsel;
+    if pr_nsel > 0 {
+        e = pr_build(ts, view);
+    }
+    pr_sb_tbld = pr_sb_tbld + imp_now_ms() - tb;
+    if e == 0 && imp_n_skip > 0 {
+        // the records of what executed, as pr_build kept pr_sel
+        let j = 0;
+        let k = 0;
+        while k < n0 fuel PR_MAXTX {
+            if load8(imp_skip + k) == 0 {
+                imp_sb_rof[j] = imp_sb_rof[k];
+                imp_sb_rln[j] = imp_sb_rln[k];
+                j = j + 1;
+            }
+            k = k + 1;
+        }
+    }
+    vt_rewind();
+    if e != 0 {
+        pr_nsel = 0;
+        return 0;
+    }
+    return 1;
 }
 
 // Pipelined building (drivers/node_build.tl PIPE=1): one process selects
@@ -2858,11 +3044,12 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
     let n = pr_b_n;
     let ae = 0;
     let e = pr_build(ts, view);
+    imp_sb_n = 0;
     // A struck tx may have held back another at its nonce (a replacement):
     // select again without it, and execute again only when that changes
     // the block.
     let rounds = 0;
-    while e == 0 && pr_skipped > 0 && rounds < PR_ROUNDS fuel PR_ROUNDS {
+    while e == 0 && pr_skipped > 0 && pr_sb_union == 0 && rounds < PR_ROUNDS fuel PR_ROUNDS {
         rounds = rounds + 1;
         let n2 = pr_nsel;
         let i = 0;
@@ -2921,7 +3108,7 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
     if pr_ms > vt_build_ms_max {
         vt_build_ms_max = pr_ms;
     }
-    if pr_nsel >= PR_EST_MIN {
+    if pr_nsel >= PR_EST_MIN && pr_sb_union == 0 {
         let xs = pr_ms_exec * 1000000 / pr_nsel;
         let zs = 0;
         if pr_ms > pr_ms_sel + pr_ms_exec {
@@ -3055,6 +3242,7 @@ fn pr_fx_est() -> u64 {
 fn pr_fx_reap() -> u64 {
     if pr_fx_pid != 0 {
         pr_fx_est();
+        imp_wm_done1();                            // its warm build's workers stop
         syscall6(62, pr_fx_pid, 9, 0, 0, 0, 0);    // kill, SIGKILL
         syscall6(61, pr_fx_pid, 0, 0, 0, 0, 0);    // wait4
         pr_fx_pid = 0;
@@ -3064,7 +3252,11 @@ fn pr_fx_reap() -> u64 {
 
 // The child: builds and reports, then exits.
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
-    imp_px_own();                                  // TL_PAR: its own workers' mapping
+    if imp_wm_box != 0 && imp_px_pool == 1 {
+        imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
+    } else {
+        imp_px_own();                              // TL_PAR: its own workers' mapping
+    }
     ovl_mirror(0, 0, 0, 0, 0);                     // its seals are not the verifier's (node/vpx.tl)
     rcw_ro = 1;                                    // the recovery ring's posts are the validator's
     let h = pr_fx;
@@ -3142,6 +3334,9 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     if pid > 18446744073709547520 {
         return pr_sp_build(parent, view, ts_ms);
     }
+    if imp_wm_box != 0 {
+        imp_px_pub = 0;            // the child's warm build may take the workers' records
+    }
     pr_fx_pid = pid;
     vt_n_spec_forks = vt_n_spec_forks + 1;
     vt_n_spec_built = vt_n_spec_built + 1;
@@ -3150,6 +3345,7 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
 
 // The child's block for node_propose's arguments, its digest at out: 1
 // when it was built and is now a verified candidate, else 0.
+var pr_fx_hs: u64;                 // the taken child's head start: the view's ts less its fork's (ms)
 fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pr_fx_pid == 0 {
         return 0;
@@ -3157,6 +3353,10 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let h = pr_fx;
     if load64(h) != pr_fx_gen || load64(h + 32) != view || load64(h + 40) != vt_ctx_pview || load64(h + 48) != vt_ctx_epoch || vt_extra_n != 0 || mem_eq(h + 104, parent, 32) == 0 || ts_ms > load64(h + 56) + PR_SP_AGE_MS {
         return 0;
+    }
+    pr_fx_hs = 0;
+    if ts_ms > load64(h + 56) {
+        pr_fx_hs = ts_ms - load64(h + 56);
     }
     if load64(h + 8) == 1 {
         vt_n_spec_waits = vt_n_spec_waits + 1;

@@ -178,6 +178,8 @@ document until it has them.
 | Compiler trap sites, residue pass: loop fuel from a step counter in rg_slen and rg_span_call, a local low bound in rg_return, a bounded base + scale in rg_rcall, token-line index guards in the return walk, an n bound in p_insert and a spanned diagnostic-record getter (ck_rec_at, `@span(return, CK_REC_WORDS * 8)`) for tlc_diags | compiler trap sites 64 -> 55 unproven of 13,306 (99.52% -> 99.59%), violations 0; what remains is 51 raw/syscall intrinsic sites in rt.tl, sys.tl and dst/, the interpreter table root (ip_rec) and the rest; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; tl0c check0 over src-tl/tlc.files; src-tl/tests/safety.run |
 | Typed syscalls: a `syscall6` whose number is a literal or const in tl0c's table (close, dup2, fork, exit, exit_group: no buffer; read/write: n bytes at b, or the rest of a span; pipe2: 8; wait4: 4 with no rusage; poll: 8 per pollfd) is proven when each buffer lies in a region that long, and `exit` is proven; sys.tl's read/write/collect/capture wrappers take `@span` buffers | compiler raw sites 42 -> 13 (dst/store.tl's cell_addr also returns a 32-byte span of dst_cellmem; traps 55 unproven of 13,329, violations 0); `@trusted` functions 696 -> 688 (sys_close, sys_write_part, rt_retry, flush, rt_fatal, tlc_eflush, asm_full and err_flush now checked `@total`) | (this PR) | (on merge) | Hand: tl0c check0 over src-tl/tlc.files; scripts/meter.sh --check; src-tl/tests/safety.run |
 | Span accessors carry lengths: every pointer the checker reads through `span_ld*`/`span_st*`/`span_sl` in exec, the validator's networking and consensus, and parallel replay comes from a getter or parameter whose `@span` names its length (exec/par_ahead.tl tables and write-log entries, net/resolver.tl 4 MiB block buffers, exec/tempo.tl write-back lists, drivers, consensus/proto), so a wrong length is a compile error (code 65) instead of an unchecked access | tlc check0: 0 code-65 violations in 15 exec build lists (3 runs), 9 consensus/proto lists and the validator (3 runs; 95 code-78 reports, unchanged); src-tl 88,793 of 280,210 function lines checked (31.7%), 8,427 `@trusted` (3.0%, from 6,643 on main: 1,021 trusted functions from 696, the getters that state each length) | [#556](https://github.com/tempoxyz/tempolang/pull/556) | pending | Hand: scripts/meter.sh --check; tlc check0 per build list; node-follow and validator build with checks; scripts/test.sh GROUP=evm, drivers, node; tests/node/run.sh node vectors ok (4732 lines) |
+| Word loads and stores take 32-byte spans: word.tl's `w_ld`/`w_st` drop `@trusted` for `@span(a, 32)`/`@span(d, 32)`, so every limb access in exec, the node and the drivers is proven; EVM stack operands come from ev_loop's stack span (`ev_step`, `ev_arith`, `ev_flow` take `stk`, operand k at `stk + EV_SLO - 32(k + 1) + 32 * cf_sp`, inside EV_STKB by `@range(2048)` cf_sp), the scratch through `w_s` (`*_s` helpers over `@span(s, 1024)`), accounts through `sx_addrp`/`sx_balp`, authorizations through `tz_authj`, parallel undo rows through `px_urp`; the statetest, wordtest and dump scratch words are static 32-byte arrays | src-tl/exec 21,289 -> 21,328 checked function lines, `@trusted` 1,646 -> 1,668 lines (1,035 -> 1,040 functions; scripts/meter.sh); EVM bench (scripts/bench-evm.sh workloads, interleaved best of 25): arith +1.2% / -0.1%, kecc -0.6%, mem +0.2%, sstore -0.8% (control 0.3%) | [#561](https://github.com/tempoxyz/tempolang/pull/561) | - | local: scripts/meter.sh --check, tests/safety reject_word_* (4), scripts/test.sh core, drivers, oracle, lang2, node, fee, tlnet |
+| The validator driver checks (drivers/sx_validator.tl leaves `@legacy`) | drivers 3,588 of 33,499 function lines checked (10.7%, from 1,165, 3.5%); sx_validator.tl 33 `@trusted` lines of 3,205 (1.0%: fsync, clock_gettime, sys_argv and the still-`@legacy` node/val_glue.tl hooks); src-tl 91,556 of 283,621 (32.3%, from 31.4%). The network block path sb_parse / vd_on_block / vd_block_epoch / vd_on_notar / vd_on_bf / vd_on_srcert takes `@span(b, n)` from the receive buffer (mem_sl of np_g_buf), the arena pointer globals became fixed arrays, and tests/safety reject_val_* show an out-of-span (b, n) read in that path is a compile error | (this PR) | (pending) | scripts/meter.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -1331,19 +1333,18 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
 | `src-tl/drivers/gen0.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
-| `src-tl/drivers/sx_validator.tl` | `vd_keyp` | vd_keys is 0 or the 32 * NP_MAX-byte arena block main allocated (its only assignment; the arena never frees); halts on 0 and on i >= NP_MAX |
-| `src-tl/drivers/sx_validator.tl` | `vd_inxp` | vd_in_x is 0 or the VD_OCAP-byte arena block main allocated (its only assignment; the arena never frees); halts on 0 |
-| `src-tl/drivers/sx_validator.tl` | `sb_digp` | sb_dig is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0 |
-| `src-tl/drivers/sx_validator.tl` | `sb_parentp` | sb_parent is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0 |
-| `src-tl/drivers/sx_validator.tl` | `sb_propp` | sb_prop is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0 |
+| `src-tl/drivers/sx_validator.tl` | `vd_node_sync` | node/val_glue.tl's node_sync (@legacy, not checked yet): the sync hook |
+| `src-tl/drivers/sx_validator.tl` | `vd_node_commit` | node/val_glue.tl's node_sync_commit (@legacy, not checked yet): the sync commit hook |
+| `src-tl/drivers/sx_validator.tl` | `vd_node_boundary` | node/val_glue.tl's node_boundary (@legacy, not checked yet): the boundary hook |
+| `src-tl/drivers/sx_validator.tl` | `vd_node_stop` | node/val_glue.tl's node_stop (@legacy, not checked yet): the shutdown hook |
+| `src-tl/drivers/sx_validator.tl` | `vd_node_start` | node/val_glue.tl's node_start (@legacy, not checked yet): the startup hook |
+| `src-tl/drivers/sx_validator.tl` | `vd_node_intake` | node/val_glue.tl's node_intake (@legacy, not checked yet): the intake hook |
+| `src-tl/drivers/sx_validator.tl` | `vd_node_idle` | node/val_glue.tl's node_idle (@legacy, not checked yet): the idle hook |
+| `src-tl/drivers/sx_validator.tl` | `vd_node_tx_in` | node/val_glue.tl's node_tx_in (@legacy, not checked yet): the transaction hook |
+| `src-tl/drivers/sx_validator.tl` | `vd_argv` | sys.tl's sys_argv (not checked yet): argument i as a new 4097-byte arena string |
 | `src-tl/drivers/sx_validator.tl` | `vd_argcpy` | sys_argv returns its own 4097-byte arena buffer (sys_n <= 4096, checked here); the copy reads only bytes 0..sys_n of it, stops at dn, and halts when no 0 is found |
-| `src-tl/drivers/sx_validator.tl` | `vd_cdigp` | vd_cand_dig is 0 or the VD_NC * 32-byte mapping vd_init made (its only assignment); halts on 0 |
-| `src-tl/drivers/sx_validator.tl` | `vd_sharep` | vd_share is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0 |
-| `src-tl/drivers/sx_validator.tl` | `vd_boundp` | vd_bound is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0 |
-| `src-tl/drivers/sx_validator.tl` | `vd_chasep` | vd_chase is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0 |
-| `src-tl/drivers/sx_validator.tl` | `vd_bddp` | vd_bdd is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0 |
-| `src-tl/drivers/sx_validator.tl` | `vd_poly_of` | vd_poly / vd_pcn are ep_coef's ep_o_coef / ep_o_cn copied together in vd_enter (their only assignment), inside the outcome vd_cur keeps mapped for the epoch; halts unless n is vd_pcn and nonzero |
-| `src-tl/drivers/sx_validator.tl` | `vd_actp` | vd_act is set only by vd_dial_tick, to arena_alloc(VD_ACTN), which stays mapped (the arena never frees); halts while it is 0 |
+| `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
+| `src-tl/drivers/sx_validator.tl` | `vd_clock` | clock_gettime(2) syscall: writes the 16 bytes at ts |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
 | `src-tl/exec/alist.tl` | `al_ahtp` | al_aht is 0 or the 8 * AL_AHT-byte block al_init made (its only assignment); halts on 0 |
 | `src-tl/exec/alist.tl` | `al_kp` | al_k is 0 or the 32 * AL_KMAX-byte block al_init made (its only assignment); halts on 0 |
@@ -1441,6 +1442,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/wordtest.tl` | `wt_by2p` | wt_by2 is 0 or tz_alloc(64) (main, its only assignment); halts on 0 |
 | `src-tl/exec/dump.tl` | `dp_hb` | dp_hash is 0 or st_alloc(32) (dp_init, its only assignment); halts on 0 |
 | `src-tl/exec/dump.tl` | `dp_hexb` | json.tl's j_hex_bytes(n) returns an arena buffer of j_hex_len(n) bytes (its trusted contract, length checked on cached returns); halts unless j_hex_len(n) == m and m > 0 |
+| `src-tl/exec/dump.tl` | `dp_slot_kv` | dp_dump_slots' table sl holds only its st_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space |
 | `src-tl/exec/dump.tl` | `dp_ibn` | dp_ib and dp_in are assigned only in dp_exec, from its p and n, and dp_exec's @span(p, n) makes callers prove p maps n bytes; halts on 0 or unless n == dp_in |
 | `src-tl/exec/evm.tl` | `ev_envp` | ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_envw` | ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); k < ENV_N checked; halts otherwise |
@@ -1618,6 +1620,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_ef_set` | raw store: sx_sto holds SX_MAXS entries of SX_SE bytes |
 | `src-tl/exec/state.tl` | `sx_tf` | raw load: sx_ts holds SX_MAXT entries of SX_TE bytes |
 | `src-tl/exec/state.tl` | `sx_tf_set` | raw store: sx_ts holds SX_MAXT entries of SX_TE bytes |
+| `src-tl/exec/state.tl` | `sx_addrp` | sx_addr is 0 or sx_init's ex_alloc(32 * SX_MAXA) (its only assignment); halts on 0 |
+| `src-tl/exec/state.tl` | `sx_balp` | sx_bal is 0 or sx_init's ex_alloc(32 * SX_MAXA) (its only assignment); halts on 0 |
 | `src-tl/exec/state.tl` | `acct_set_code` | sx_halloc(n) maps n bytes and buf has n (its @span) |
 | `src-tl/exec/state.tl` | `sx_shash_of` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_h_miss_slot` | hook: tempo.tl lazy-loads slot entry e from the node state |
@@ -1625,6 +1629,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_h_tr_pre` | hook: trace.tl snapshots the state before a tx |
 | `src-tl/exec/state.tl` | `sx_h_tr_post` | hook: trace.tl reports the state after a tx |
 | `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
+| `src-tl/exec/statetest.tl` | `st_t0p` | every assignment of st_t0 is a w_new() (32 bytes) or st_argv's st_alloc(72); halts on 0 |
 | `src-tl/exec/statetest.tl` | `st_ld8` | raw byte load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st8` | raw byte store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st64` | p maps n bytes (its @span); i < n / 8 is checked (halts otherwise), so p + 8 * i maps 8 bytes |
@@ -1666,6 +1671,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `px_b` | parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + m <= px_cap; p maps n bytes (its @span) |
 | `src-tl/exec/tempo.tl` | `px_eqb` | raw byte compare: callers pass n-byte buffers (record and row fields) |
 | `src-tl/exec/tempo.tl` | `px_ptg` | px_pt is 0 or the PX_PTB-byte block px_begin allocated (its only assignment); halts on 0 |
+| `src-tl/exec/tempo.tl` | `px_urp` | px_ut is 0 or px_begin's tp_alloc(PX_UROW * PX_UMAX + 32) (its only assignment), so row i < PX_UMAX lies inside; halts on 0 or i >= PX_UMAX |
 | `src-tl/exec/tempo.tl` | `px_wsg` | px_ws is 0 or the PX_WSB-byte block px_wbegin allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `px_wslg` | px_wsl is 0 or the PX_WSLB-byte block px_wbegin allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_hit_slot` | on the SPF zone iface's load cycle (state_sload -> zx_sfind_tempo -> here); its steps are checked |
@@ -1695,6 +1701,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/trace.tl` | `tr_stm` | tr_st is 0 or the TR_STS * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_st2m` | tr_st2 is 0 or the TR_STS2 * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0 |
 | `src-tl/exec/tx.tl` | `tz_alloc` | arena_alloc halts when the arena is full |
+| `src-tl/exec/tx.tl` | `tz_authj` | tz_auth is 0 or tz_init's tz_alloc(32 * 6 * TZ_MAXAUTH) (its only assignment), so for j < TZ_MAXAUTH the 192 bytes at tz_auth + 192 * j lie inside; halts on 0 |
 | `src-tl/exec/tx.tl` | `tz_tw` | tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 16 checked; halts otherwise |
 | `src-tl/exec/tx.tl` | `tz_tw2` | tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 15 checked; halts otherwise |
 | `src-tl/exec/tx.tl` | `tz_abp` | tz_ab is 0 or the 128-byte block tz_init made (its only assignment); halts on 0 |
@@ -1704,11 +1711,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tx.tl` | `tz_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in |
 | `src-tl/exec/tx.tl` | `tz_tempo_tx_pre` | the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes |
 | `src-tl/exec/tx.tl` | `tz_tempo_tx_post` | the embedder's tempo_tx_post (node handler.tl, not checked yet): settles the fee after the refund |
-| `src-tl/exec/word.tl` | `w_ld` | raw limb access: its word argument is a 32-byte cell |
-| `src-tl/exec/word.tl` | `w_st` | raw limb access: its word argument is a 32-byte cell |
 | `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_ss` | raw store: w_init allocates w_scr with 128 cells |
 | `src-tl/exec/word.tl` | `w_init` | arena allocation of the 1 KB scratch at init; arena_alloc traps when full |
+| `src-tl/exec/word.tl` | `w_s` | w_scr's only assignment is w_init's arena_alloc(1024), which traps when full; halts while w_scr is 0 |
 | `src-tl/exec/word.tl` | `w_new` | arena allocation of one 32-byte WORD; arena_alloc traps when full |
 | `src-tl/exec/word.tl` | `w_store4` | passes its 32-byte word cell |
 | `src-tl/exec/word.tl` | `w_copy` | raw limb access: its word arguments are 32-byte cells |
@@ -2845,7 +2851,86 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   (STREAM=1, the default): on the five tl validators, 10 proposals with
   transactions were streamed, the other four rebuilt each (40 of 40) and
   all 40 verified as the block they had rebuilt, with every digest the
-  same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets.
+  same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets. A
+  peer classifies the streamed selection's entries its pool had not
+  classified yet (the bytes the stream carried, or a slot not decoded
+  yet) before it rebuilds (pr_spec_classify, senders recovered in
+  batches): before, those entries had no sender, so pr_hints marked them
+  unknown and the rebuild recovered each signature in turn or failed, and
+  on four tl validators at 30k tx/s most rebuilds missed. " stream fail
+  parse/parent/build/seal/missn" splits the misses on the node line.
+- **Speculative builds across epochs**: views count from 0 again in each
+  epoch, so vg_spec_want compares the epoch first; comparing the views
+  alone kept every speculative build off from an epoch's first view until
+  its views passed the previous epoch's last one (with 120-height epochs,
+  for nearly the whole of every epoch after the first: forked=0 on main
+  at 45k requested on the Hand, 110 of 121 proposals once fixed). The P
+  line's hs_ms is a taken build's head start (the view's timestamp less
+  its fork's) and pa_ms the time since the parent's proposal arrived.
+- **8 MiB blocks**: the proposer's cap PR_CAP is reth's
+  MAX_RLP_BLOCK_SIZE (8,388,608), which tempo v1.18.3's consensus Block
+  enforces and its default max message size equals, so a tempo validator
+  takes every block a tl validator builds. The block store (BS_BMAX)
+  and the resolver (RV_BMAX, RV_SY_SLOT) take the same size; devp2p
+  (DP_CAP) stays at 4 MiB a message, since it carries transactions, not
+  the consensus blocks. At 4 MiB a block held 15,989 transfers, the cap main's blocks hit
+  at 45k requested when the Hand was otherwise idle (tx_p50=15989).
+- **Sub-blocks** (TL_SUBBLK=<ms>, tl to tl only; node/val_glue.tl
+  vg_sb_*, node/propose.tl pr_sb_*, node/import.tl imp_sb_*): one
+  proposer's build deadline caps a block (about 14.4k transfers in 300 ms
+  at ~16.8 us each), so the build is split among the round's np
+  participants by sender: a sender's every lane (all its nonce keys) is in
+  partition (the sender's last 8 bytes, little-endian) mod np, the loose
+  lane in partition 0, so a sender's nonces stay in one partition and no
+  transaction is in two. The leader, asked to propose, sends its gossip
+  peers a request (tag 0xf7: epoch, view, parent view, timestamp, parent
+  digest, leader key, fee recipient, np) and builds its own partition
+  while each participant i builds partition i on that parent with those
+  header fields (pr_subblock: selected and executed in build mode within
+  TL_SUBBLK_BUILD ms, default 250, every transaction run as a TL_PAR
+  worker runs it, exec_par_run, so its record is kept; the state then
+  rewound) and sends the leader what executed (tag 0xf8: per transaction
+  its hash, its bytes, and its record: the leader need not hold a
+  transaction of another partition).
+  The leader waits until every partition came, or <ms> passed since the
+  request (node_propose returns 0 meanwhile and the voter asks again; a
+  partition that missed the last 3 rounds is not waited for), selects any
+  missing partition itself, and executes the union in build mode:
+  sub-blocks in the order (view + j) mod np, j = 0..np-1, each in its
+  builder's order, up to the 8 MiB block (PR_CAP, as
+  every build) and the block gas limit. A transaction with a
+  record is committed from it with every read checked against the
+  leader's state (exec_par_full, imp_sb_commit: the committer path of
+  "Parallel execution"), at the cost of a replay rather than an
+  execution; a refused record (a read another partition's transaction
+  changed: the fee manager, a balance it spent) executes there, and one
+  that fails is struck as in any build. Records carry no hints (px_hon off
+  on both sides): a hint is a node address. The sealed block is an
+  ordinary block, its roots and receipts the leader's execution's, and
+  verifiers import it as any other, so nothing a peer sends is trusted:
+  a wrong, late or withheld sub-block costs only what it would have
+  added, and the block format is tempo's. Tempo v1.18.3 drops channel 6,
+  so the flag is tl-only: a tempo validator neither builds nor is waited
+  for after 3 missed rounds, and it verifies a sub-block union as any
+  block. Speculative builds are off under it. tests/node/tlnet/run.sh
+  with TL_SUBBLK=300 passes (every digest the same; each validator built
+  and sent sub-blocks and leaders took them: 257 built, 258 taken), and
+  on the Hand 4 tl validators at 3k tx/s offered agree (tl_vs_tl 0, every
+  proposal verified; 97% of records replayed). Build capacity
+  (scripts/node-build/bench.sh SB=4, which builds each block's four
+  partitions one after another, each timed, then seals the union; 100k
+  transfers pre-filled, 4 blocks, N=3 interleaved, Hand): main's single
+  proposer builds 29.6k tx/s (select 73k, execute 60k, roots 431k, seal
+  768k tx/s), four sub-block builders 57.9k tx/s at once (1.96x: the
+  slowest partition, 17.3 ms a thousand), and the leader's union of
+  their records 88k tx/s (96035 of 100000 replayed, none refused, the rest
+  without a record executed). A builder runs a transaction at ~28 us
+  against an unrecorded ~16.5 us (keeping its record), so a round that
+  waits for the sub-blocks and then seals the union (part_max + union)
+  is 34.8k tx/s, 1.18x main's; the landed gain needs the sub-blocks for
+  height h+1 built while the union of h is sealed (on the voted parent,
+  as speculative builds are), which this does not do yet. Box run:
+  q/bj-subblock.sh (in the workspace).
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
@@ -4579,7 +4664,15 @@ root process pins itself to one of them: the verifier the first, helper w
 the w-th, the receipts verifier the k-th (wrapping). On the Hand (5 CPUs,
 loaded by other work, walls 10.8-21.5 s in one arm) it showed no clear
 change; q/bj-replay-crit.sh measures it at 16 cores (main-d against rc-d and
-main-a, then both traced).
+main-a, then both traced). Box 20e5 (N=3, 16 cores): 5,977 +-125
+Mgas/s against main's 5,417 +-94 (+10.1%), all_ok every run.
+
+It is on by default: with TL_RC unset (imp_rc 2) a D line of two or more
+root processes (imp_rc_dl, set where drivers/node_follow.tl reads the D
+line) gets its cores and pins, and a process pins only when the CPUs it
+was given number at least the D line's root processes. TL_RC=1 also pins
+the root processes TL_PARX starts without a D line; TL_RC=0 turns it off.
+TL_CRIT stays an opt-in tracer.
 
 ### Offline block builder bench
 
@@ -5153,6 +5246,57 @@ with TL_PAR=2 and 3: every proposal over the t15 run and the mixed devnet
 run is the same block byte for byte as built sequentially
 (propose_match=285 txblock_match=216, propose_match=900
 txblock_match=383), with par_rep>0.
+
+What bounds a validator's block is the build deadline, not the block
+size or the pool. On the 24-core box slot (4 tl validators, main
+3075ef52, 45k and 60k offered) proposals took b_p50=311 ms against
+VG_BUILD_MS=300, x_p50=242 ms of it the execution, for 14.4k
+transactions (box-res-6219 props lines): 16.8 us a transaction executing
+and 21.5 us building, sequentially, in a speculative child (forked 349 of
+350). NB_BUILD_MS=<ms> gives the offline bench that deadline
+(drivers/node_build.tl), so its blocks show how many transactions one
+holds. On the shared 5-core Hand (seq 32,768-tx blocks: merge 1.7, lane
+reads 0.5, exec 15.1, roots 2.0, seal 1.3 us a transaction) TL_PAR=4
+TL_PAR_BUILD=1 runs the execution stage 1.38-1.45x faster (64k against
+88k tx/s), but under NB_BUILD_MS=300 it holds no more (41.1-43.7k against
+44.1-44.9k tx per build second, 3 interleaved rounds, 20 blocks, last 10):
+the committer waits on the workers half its time (par_wait 868 ms against
+commit 429 ms, roots 354 ms, receipts 104 ms over 160k transactions), a
+forked worker taking 26-32 us a transaction against 15 sequentially
+(indexes wiped at the fork, state read cold), and the time-fitted cap
+then seals 175-275 ms builds.
+
+TL_WARM_BUILD=1 (with TL_PAR) builds on the persistent workers instead
+(node/vpx.tl, forked once over the verifier's state mirror): the builder,
+the validator's speculative child (pr_fx_child) or the offline bench,
+posts the block it decoded to a shared mailbox (imp_wm_hand: the block, its
+hints, imp_b_defer and imp_b_preal, the parent digest) and its committer
+replays the workers' records as for a forked build. A worker opens the
+parent's overlay from its mirror (vpx_w_build), runs its share and leaves
+the rest once the committer stops (imp_wm_done, or the verifier reaping its
+child). The mirror ring stays the verifier's alone: the child never writes
+it, and the verifier hands no block to the workers while a build child runs
+(vpx_wm_busy). Blocks are the same byte for byte (the build_bench warm run's
+chain imports with every root checked; tlnet and rpconly pass with
+TL_PAR=2 TL_WARM_BUILD=1). On the shared Hand (a cgroup quota of 4 CPUs,
+3 interleaved rounds, NB_BUILD_MS=300, all 30 blocks but the first eight)
+TL_PAR=4 TL_WARM_BUILD=1 holds 45.5-51.6k tx per build second against
+41.3-44.7k sequential and 35.2-47.1k with per-block forked workers (1.13x;
+the execution stage 82-101k against 62-67k tx/s, 1.43x): no fork cost
+(par_fork_us=0), but the committer still waits on workers that share the
+4 CPUs with it and two recovery workers (par_wait 2.5-3.4 s against commit
+1.1-1.4 s). q/bj-warm-build.sh measures it on the box.
+
+Warm builds are the full validator's default: whenever it has TL_PAR
+workers (TL_PAR=<n>, or the default of a quarter of its CPUs, val_glue
+vg_par_default, 5 on a 22-CPU slice four validators share)
+TL_WARM_BUILD defaults to 1 (imp_wm_dflt), and TL_WARM_BUILD=0 turns it
+off. The offline bench and other drivers keep 0 unless it is set. A
+sub-block build or union (TL_SUBBLK) is never posted: it commits its own
+records. Box 20e5 (4 tl validators, 22 CPUs, N=3 interleaved, 8 MiB
+blocks with the speculative-build epoch fix): TL_PAR=5 TL_WARM_BUILD=1
+landed 31,144 +-702 tx/s against main's 25,818 +-206 (+20.6%), build p50
+310 -> 188 ms, tl_vs_tl 0 every run.
 
 Across blocks (post-T8 mainnet averages under one transaction a block, so
 TL_PAR's per-block fork never pays there), a Y import with TL_PARX=<n>
