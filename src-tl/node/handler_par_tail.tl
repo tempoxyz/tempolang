@@ -49,6 +49,7 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
             break;
         }
     }
+    px_lr = r;
     if r == IF_OK || sp == 1 {
         px_rok = 1;              // its writes are in this worker's state, recorded or not
     }
@@ -71,6 +72,8 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     ev_move(rec + lo + 8, if_logs, if_logs_len);
     return (lo + 15 + if_logs_len) & 18446744073709551608;
 }
+
+var px_lr: u64;               // the last exec_par_run's exec_tx status
 
 fn px_now() -> u64 {
     if px_tim == 0 {
