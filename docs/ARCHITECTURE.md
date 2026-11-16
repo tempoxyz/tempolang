@@ -2082,9 +2082,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_rcw_start` | node/propose.tl's rcw_start (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sn_init` | node/snap.tl's sn_init (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_snap_write` | node/snap.tl's snap_write (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_spv_gin_put` | node/spv.tl's spv_gin_put (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_spv_pump` | node/spv.tl's spv_pump (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_spv_start` | node/spv.tl's spv_start (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_state_root` | store/state.tl's state_root in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_state_sload` | store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor (@legacy, not checked yet) |
@@ -2094,6 +2091,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
+| `src-tl/node/vectors.tl` | `vec_read` | read(2) from stdin into inb[off..IN_CAP); halts unless off <= IN_CAP |
+| `src-tl/node/vectors.tl` | `get_hex` | decodes the hex at ip with raw stores at dst: callers pass a buffer that holds every byte of the line (get_hex never bounds its output) |
 | `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_dec_field` | node/codec.tl's dec_field (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_fld` | node/codec.tl's fld (@legacy, not checked yet) |
@@ -2107,11 +2106,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_imp_body` | node/import.tl's imp_body (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_px_clk` | node/import.tl's imp_px_clk (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_mem_copy` | node/rlp.tl's mem_copy (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_enc_tx_2718` | node/tempo.tl's enc_tx_2718 (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_mp_find` | node/mempool.tl's mp_find (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_sc_get` | node/mempool.tl's sc_get (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_mp_seen` | node/mempool.tl's mp_seen (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_rcw_state` | node/propose.tl's rcw_state (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_if_bh_put` | node/iface.tl's if_bh_put (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_committed` | node/val_rpc.tl's vt_committed (@legacy, not checked yet) |
@@ -2178,7 +2173,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpl_imp_px_hot` | node/import.tl's imp_px_hot (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_fld` | node/codec.tl's fld (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_mem_copy` | node/rlp.tl's mem_copy (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_trie_root` | store/trie_iface.tl's trie_root (@legacy, not checked yet) |
 | `src-tl/proto/dkg.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |
 | `src-tl/proto/dkg_reshare.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |
