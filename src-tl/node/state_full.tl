@@ -606,6 +606,15 @@ fn ovl_commit(d32: u64) -> u64 {
         return IF_INVALID;
     }
     sf_position(x);
+    // the mempool process's stream: each overlay on the committed path,
+    // oldest first, as a commit's write set (op 5)
+    if sf_m2on() == 1 {
+        let g = 0;
+        while g < sf_depth fuel SF_OV_MAX {
+            sf_m2_ovl(sf_path[g]);
+            g = g + 1;
+        }
+    }
     let h = 0;
     while h < sf_depth fuel SF_OV_MAX {
         let o = sf_path[h];
@@ -860,7 +869,7 @@ fn state_commit() -> u64 {
     if st_in_block == 1 && sf_gen == 0 {
         sfh_file_journal();
     }
-    if st_in_block == 1 && sf_ml != 0 && sf_mlc == 1 {
+    if st_in_block == 1 && ((sf_ml != 0 && sf_mlc == 1) || sf_m2 != 0) {
         sf_ml_commit();
     }
     sf_tpos = 0;
@@ -1221,9 +1230,49 @@ fn sf_ml_code(ch32: u64, w: u64) -> u64 {
 // holds its value before the block), changed values only, as op 5; a
 // changed code hash carries its code (sf_ml_code).
 fn sf_ml_commit() -> u64 {
-    if sf_mlbad == 1 || syscall6(39, 0, 0, 0, 0, 0, 0) != sf_mlpid {
+    let r1 = 0;
+    if sf_ml != 0 && sf_mlc == 1 && sf_mlbad == 0 && syscall6(39, 0, 0, 0, 0, 0, 0) == sf_mlpid {
+        r1 = 1;
+    }
+    let r2 = sf_m2on();
+    // a block committed while an overlay is open is not the finalized
+    // chain's: the mempool process cannot follow it
+    if r2 == 1 && sf_open == 1 {
+        sf_m2bad = 1;
+        sf_m2why = 5;
+        r2 = 0;
+    }
+    if r1 == 0 && r2 == 0 {
         return 0;
     }
+    // sf_mlbad marks a write set that cannot be carried, for both streams
+    let bad0 = sf_mlbad;
+    sf_mlbad = 0;
+    sf_ml_commit1();
+    if sf_mlbad == 1 {
+        if r2 == 1 {
+            sf_m2bad = 1;
+            sf_m2why = 2;
+        }
+        if r1 == 0 {
+            sf_mlbad = bad0;
+        }
+        return 0;
+    }
+    if r1 == 0 {
+        sf_mlbad = bad0;
+    }
+    if r1 == 1 {
+        sf_ml_put1(5, sf_head, sf_head, st_number, sf_mlbuf, sf_mlcw);
+    }
+    if r2 == 1 {
+        sf_m2_op(5, sf_head, sf_head, st_number, sf_mlbuf, sf_mlcw);
+    }
+    return 0;
+}
+
+var sf_mlcw: u64;             // sf_ml_commit1's write set length
+fn sf_ml_commit1() -> u64 {
     sf_set_epoch(st_jn);
     let w = 0;
     let j = 0;
@@ -1282,7 +1331,7 @@ fn sf_ml_commit() -> u64 {
         }
         j = j + 1;
     }
-    sf_ml_op(5, sf_head, sf_head, st_number, sf_mlbuf, w);
+    sf_mlcw = w;
     return 0;
 }
 
@@ -1302,6 +1351,13 @@ fn sf_ml_put(p: u64, src: u64, n: u64) -> u64 {
 
 // Logs an operation with wn payload bytes at src; 1 logged.
 fn sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+    if sf_ml == 0 {
+        return 0;
+    }
+    return sf_ml_put1(op, d32, par32, num, src, wn);
+}
+
+fn sf_ml_put1(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
     if sf_mlbad == 1 {
         return 0;
     }
@@ -1330,6 +1386,149 @@ fn sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
         sf_ml_put(w + SF_MLE, src, wn);
     }
     store64(sf_mlw, w + len);
+    return 1;
+}
+
+// ---- the mempool process's stream (node/val_rpc.tl spv_*, TL_SPLITVAL) ----
+// The same seal, commit and drop entries as the mirror's, every
+// state_commit's write set as op 5 (as node/fpx.tl's), and what
+// ovl_mirror2_op adds (spv's committed blocks), to one more ring with one
+// reader: the mempool process, which replays them over its own copy of the
+// state as a TL_PAR worker does, so its RPC and pool read the committed
+// head the validator has. Logged by process sf_m2pid only (never a child
+// it forks). sf_m2bad = 1 once an entry could not be logged (a code
+// change, or the reader that far behind): the reader is forked again.
+var sf_m2: u64;
+var sf_m2cap: u64;
+var sf_m2w: u64;
+var sf_m2a: u64;
+var sf_m2bad: u64;
+var sf_m2pid: u64;
+var sf_m2n: u64;              // entries logged
+var sf_m2why: u64;            // which check set sf_m2bad
+fn ovl_mirror2(base: u64, cap: u64, w: u64, a: u64) -> u64 {
+    if base != 0 && sf_mlbuf == 0 {
+        return 0;
+    }
+    sf_m2 = base;
+    sf_m2cap = cap;
+    sf_m2w = w;
+    sf_m2a = a;
+    sf_m2bad = 0;
+    sf_m2pid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+@total fn ovl_mirror2_bad() -> u64 { return sf_m2bad + 2 * sf_m2why; }
+@total fn ovl_mirror2_n() -> u64 { return sf_m2n; }
+
+fn sf_m2on() -> u64 {
+    if sf_m2 == 0 || sf_m2bad == 1 {
+        return 0;
+    }
+    if syscall6(39, 0, 0, 0, 0, 0, 0) != sf_m2pid {
+        return 0;
+    }
+    return 1;
+}
+
+fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+    if sf_m2on() == 0 {
+        return 0;
+    }
+    return sf_m2_op(op, d32, par32, num, src, wn);
+}
+
+// Overlay o's records (their values after its block) as a commit's write
+// set on the stream, with any code its accounts changed to (sf_ml_code).
+fn sf_m2_ovl(o: u64) -> u64 {
+    let bad0 = sf_mlbad;
+    sf_mlbad = 0;
+    let w = 0;
+    let k = 0;
+    while k < sf_ov_rn[o] fuel 1099511627776 {
+        let r = sf_pool + SF_REC * (sf_ov_rs[o] + k);
+        let e = load64(r + 8);
+        if load64(r) == 1 {
+            if st_eq(r + 64, r + 176, 32) == 0 {
+                w = sf_ml_code(r + 176, w);
+            }
+            if sf_mlbad == 1 || w + SF_WS_A > SF_MLBUF {
+                sf_mlbad = 1;
+                break;
+            }
+            let p = sf_mlbuf + w;
+            store64(p, 1);
+            st_zero(p + 8, 24);
+            rlp_copy(p + 8, e + ST_A_ADDR, 20);
+            store64(p + 32, load64(r + 128));
+            store64(p + 40, load64(r + 136));
+            st_cp32(p + 48, r + 144);
+            st_cp32(p + 80, r + 176);
+            st_cp32(p + 112, r + 208);
+            w = w + SF_WS_A;
+        } else {
+            if w + SF_WS_S > SF_MLBUF {
+                sf_mlbad = 1;
+                break;
+            }
+            let p = sf_mlbuf + w;
+            store64(p, 2);
+            st_zero(p + 8, 24);
+            rlp_copy(p + 8, load64(e + ST_S_ACCT) + ST_A_ADDR, 20);
+            st_cp32(p + 32, e + ST_S_RAW);
+            st_cp32(p + 64, r + 144);
+            w = w + SF_WS_S;
+        }
+        k = k + 1;
+    }
+    let bad = sf_mlbad;
+    sf_mlbad = bad0;
+    if bad == 1 {
+        sf_m2bad = 1;
+        sf_m2why = 4;
+        return 0;
+    }
+    let d = sf_ov_dig + 32 * o;
+    return sf_m2_op(5, d, d, sf_ov_num[o], sf_mlbuf, w);
+}
+
+fn sf_m2_put(p: u64, src: u64, n: u64) -> u64 {
+    let o = p % sf_m2cap;
+    let a = n;
+    if o + a > sf_m2cap {
+        a = sf_m2cap - o;
+    }
+    mem_copy(sf_m2 + o, src, a);
+    if a < n {
+        mem_copy(sf_m2, src + a, n - a);
+    }
+    return 0;
+}
+
+fn sf_m2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
+    if sf_m2bad == 1 {
+        return 0;
+    }
+    let w = load64(sf_m2w);
+    let lo = load64(sf_m2a);
+    let len = SF_MLE + ((wn + 7) & 18446744073709551608);
+    if w - lo + len > sf_m2cap {
+        sf_m2bad = 1;
+            sf_m2why = 3;
+        return 0;
+    }
+    store64(sf_mlh, len);
+    store64(sf_mlh + 8, op);
+    st_cp32(sf_mlh + 16, d32);
+    st_cp32(sf_mlh + 48, par32);
+    store64(sf_mlh + 80, num);
+    sf_m2_put(w, sf_mlh, SF_MLE);
+    if wn > 0 {
+        sf_m2_put(w + SF_MLE, src, wn);
+    }
+    store64(sf_m2w, w + len);
+    sf_m2n = sf_m2n + 1;
     return 1;
 }
 

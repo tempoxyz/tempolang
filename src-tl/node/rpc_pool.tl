@@ -1139,6 +1139,8 @@ var pl_n_gfull: u64;               // peers' transactions refused: the pool full
 var pl_n_glow: u64;                // ... nonce too low (a block took it first)
 var pl_n_gother: u64;              // ... anything else (already known among them)
 var pl_sink_new: u64;              // 1 while pl_sink_add gets an entry that first turned pending
+var pl_sink_miss: u64;             // set by a sink that could not take it (TL_SPLITVAL's full
+                                   // ready ring): rpool_on_block offers it again, still new
 var pl_sink_from: u64;             // and its sender (20 bytes; 0 outside pl_announce)
 var pl_n_full: u64;                // refused: no room (pl_room)
 var pl_loc: [u64; PL_N];           // 1: sent to this node's RPC, 0: gossiped in
@@ -2177,11 +2179,19 @@ fn rpool_on_block() -> u64 {
     pl_announce_new();
     // every pending entry again when the builder may have dropped one (its
     // strikes, its time to live, a full ring) that the pool still holds
+    // (one whose first offer missed, pl_sink_miss, is still new: gossiped
+    // and announced now)
     if pl_sink_lost() == 1 {
         let j2 = 0;
         while j2 < PL_N fuel PL_N {
             if pl_used[j2] == 1 && pl_sub[j2] == PL_PENDING {
+                pl_sink_new = 1 - pl_gsp[j2];
+                pl_sink_miss = 0;
                 pl_sink_add(pl_rawp(j2), pl_len[j2], pl_hash + j2 * 32);
+                if pl_sink_miss == 0 {
+                    pl_gsp[j2] = 1;
+                }
+                pl_sink_new = 0;
             }
             j2 = j2 + 1;
         }
@@ -2574,7 +2584,11 @@ fn pl_announce(i: u64) -> u64 {
     pl_sink_new = 1 - pl_gsp[i];
     pl_gsp[i] = 1;
     pl_sink_from = pl_from + i * 32;
+    pl_sink_miss = 0;
     pl_sink_add(pl_rawp(i), pl_len[i], pl_hash + i * 32);
+    if pl_sink_miss == 1 && pl_sink_new == 1 {
+        pl_gsp[i] = 0;
+    }
     pl_sink_new = 0;
     pl_sink_from = 0;
     if pl_direct != i + 1 {
