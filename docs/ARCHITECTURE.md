@@ -6704,7 +6704,10 @@ state-gas reservoir.
   caught only by a kill between its two commits, and with timed kills seed 1
   missed it in 18 of 90 local runs and all three seeds in 2 of 90 (the CI
   failure "ack=0 stkv=1 not caught"); with self-kills 250 of 250 runs caught
-  every canary at seed 1, identically.
+  every canary at seed 1, identically. A crash counts as survived when a
+  later process opens the store, so a process killed before its own open
+  (a timed kill in its start or recovery on a slow runner) waits with the
+  crash before it for the next open instead of failing the count.
 - **Oracle**: every operation of tip20.tl, fees.tl and the precompile
   programs, in the interpreter and as native code, against Tempo's own Rust
   precompiles (below).
