@@ -2829,6 +2829,47 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   transactions were streamed, the other four rebuilt each (40 of 40) and
   all 40 verified as the block they had rebuilt, with every digest the
   same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets.
+- **Overlapped build and verification** ("O 1" on the node input;
+  tl-validator-full.sh OVERLAP, scripts/mixnet/up.sh TL_OVERLAP; tl to tl
+  only, off by default). Why a view's build and its parent's consensus add
+  up: with TL_TRACE on four tl validators, the proposal of view v goes out
+  (p), each peer receives and executes it (v to w, 107 ms p50 on a 5-core
+  Hand at 14k tx/s), votes at once (n is within 2 ms of w) and holds the
+  notarization some 20 ms later (k), and finalization follows within
+  about 50 ms (f). The next leader is not known before that notarization
+  (its seed comes with it), so every validator forks a speculative build
+  of v + 1 as soon as it has verified v (vg_spec_want after node_verify;
+  the fork 227 ms after p at p50, its verification done at 187 ms), and
+  the leader's node_propose, called at the notarization, waits for that
+  child (wait_us). The block interval is therefore the parent's delivery
+  and re-execution at the next leader followed by the next build, one
+  after the other: the votes add tens of milliseconds, not 200, and the
+  cadence (VG_BLOCK_MS) does not bind under load (lead = the build time
+  up to half of it; pace_ms on 17 of 157 loaded proposals, and "T 0" made
+  idle validators propose empty blocks without raising landed tx/s). A
+  build of v + 1 needs v's post-state, which a peer has only once it has
+  executed v, so the overlap moves that execution earlier rather than
+  skipping it: the speculative child (propose.tl pr_fx_child with
+  pr_fx_st) runs pr_begin and pr_end as a streaming leader does and,
+  between them, leaves its selection in the shared mapping (PR_FX_SEL;
+  every transaction with its bytes, since peers mostly lack what our RPC
+  took: VG_ST_CAP is 8 MiB). Once the view's seed names us its leader the
+  glue streams it (vg_co_send; node_propose first waits up to 300 ms for
+  it), so the peers rebuild v while we execute it, and a peer that rebuilt
+  a streamed block forks its own build of v + 1 on it at once (vg_co_want)
+  instead of after v arrives and verifies. The proposal still verifies as
+  every streamed one does (the digest the peer built, else a full
+  verification), so no validity rule changes; a stream from a validator
+  that does not lead is never sent, since peers rebuild the first stream
+  of a view they get. q/bj-cons-overlap.sh measures it (arms main and co,
+  the overlap function: per view the next leader's readiness, notarization,
+  build start and proposal against the parent's proposal). On the Hand
+  (5 cores, shared) it did not raise blocks/s: every validator then
+  executes each block twice at once (its rebuild and its speculative
+  child), the leader's child overran twice its budget, which cuts a
+  streaming build, and the peers' rebuilds matched the proposal for 6 to
+  14 of some 50 rebuilt blocks per validator. tests/node/tlnet/run.sh
+  TLNET_OVERLAP=1 runs the localnet with it.
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
