@@ -118,3 +118,22 @@ op get_nonce(account: address, nonce_key: bytes32) {
     require nonce_key != 0 else ProtocolNonceNotSupported;
     nonce_out = nonces[account][nonce_key];
 }
+
+// How the node runs this program (gen0's node bindings): the cells on the
+// NonceManager account at mod.rs's slots, the externs from the block and
+// the fork, the handler's entries and NonceIncremented log, and the
+// precompile's getNonce view (dispatch.rs).
+node account hd_a_nonce;
+node slot nonces = 0;
+node slot expiring_nonce_seen = 1;
+node slot expiring_nonce_ring = 2;
+node slot expiring_nonce_ring_ptr = 3;
+node ghost nonce_out;
+node input block_timestamp;
+node fork_before pre_t11 = T11;
+node entry increment_nonce;
+node event increment_nonce = 0x42d98041765078b1557c6a9fe7e4a27230ca413fc141df57d89acd6cc68ffb45 (account, nonce_key) nonces;
+node entry check_and_mark_expiring_nonce idx = expiring_nonce_ring_ptr;
+node abi_group PA_NONCE;
+node abi get_nonce = 0x89535803 returns nonce_out;
+node revert ProtocolNonceNotSupported = 0x1bc81ca9;

@@ -844,6 +844,8 @@ fn program() -> u64 {
             invariant();
         } else if is_kw(pos, W_OP) {
             op();
+        } else if nd_word(pos) {
+            node_decl();
         } else {
             fail_m(K_SYNTAX, tk_line[pos], 5, pos, 0);
         }
@@ -855,6 +857,61 @@ fn program() -> u64 {
         }
     }
     resolve_guards();
+    return 0;
+}
+
+// --- node bindings (read by gen0's node module, src-tl/gen0_node.tl) ---
+//
+//   node WORD ... ;
+//
+// How the node runs the program: its cells' storage slots, its externs'
+// sources, its ABI and events. The checker, the interpreter and flow.tl
+// skip them (they change no cell or op); gen0 node checks and reads their
+// tokens. "node" is matched as an identifier here only, so nothing new is
+// reserved.
+const MAX_NODE = 64;
+var nd_t: [u64; MAX_NODE];      // the declaration's first token after "node"
+var nd_end: [u64; MAX_NODE];    // its ';'
+@capacity(MAX_NODE, fatal) var n_nd: u64;
+var nd_w: [u8; 8] = "node";
+
+@total fn nd_word(t: u64) -> u64 {
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    if tk_tag[t] != T_IDENT || tk_tag[peek_at(1)] != T_IDENT {
+        return 0;
+    }
+    let s = tk_s[t];
+    if s > PA_SRC4 {
+        return 0;
+    }
+    if tk_e[t] != s + 4 {
+        return 0;
+    }
+    let i = 0;
+    while i < 4 fuel 4 {
+        if src[s + i] != nd_w[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+@total fn node_decl() -> u64 {
+    pa_next();
+    if n_nd >= MAX_NODE {
+        fail(K_LIMIT, 0);
+    }
+    nd_t[n_nd] = pos;
+    let fk = 0;
+    while fk < MAX_TOKS && tk_tag[pos] != T_SEMI && tk_tag[pos] != T_EOF fuel MAX_TOKS {
+        pa_next();
+        fk = fk + 1;
+    }
+    nd_end[n_nd] = expect(T_SEMI);
+    n_nd = n_nd + 1;
     return 0;
 }
 

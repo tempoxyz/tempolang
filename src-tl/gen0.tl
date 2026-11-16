@@ -665,6 +665,7 @@ fn gen0(px: u64, path: u64) -> u64 {
     g0_nl();
     g0_f(6);
     g0_nl();
+    g0_node();
     // The module is legacy tl0 until gen0 emits checked code
     // (tl0c/checked.tl): tlc build0 compiles it with checks off.
     put('@');
@@ -680,3 +681,610 @@ fn gen0(px: u64, path: u64) -> u64 {
     return 0;
 }
 @legacy;
+
+// ---- node bindings: the program's "node" declarations (parse.tl) ----
+//
+// How the node runs the program, emitted after the module above between
+// two marker comments (tests/oracle/run.sh drops them for its own native
+// side, which defines P_get and P_put itself). The declarations, each
+// "node KIND ...;":
+//   account A;                 the precompile account (a tl0 global)
+//   slot CELL = N;             CELL's storage at slot N: a scalar at N, a
+//                              map at keccak(key . N), a map2 at
+//                              keccak(key1 . keccak(key0 . N)) (Solidity's
+//                              layout; an address key is its 20 bytes)
+//   ghost CELL;                CELL lives in a word of the module
+//   input CELL;                extern CELL reads var P_in_CELL
+//   fork_before CELL = F;      extern CELL is gas_tempo < Fork.F
+//   entry OP [W = CELL];       fn P_do_OP(x..): OP from the handler, an
+//                              address argument a pointer to its 20 bytes,
+//                              a bytes32 one to its 32, any other its value;
+//                              W (a witness) read from CELL
+//   event OP = TOPIC (P, ..) D..;  after OP succeeds in P_do_OP: a log of
+//                              ACCOUNT with topics TOPIC and the words of
+//                              params P.., data the words D.. (a param, or
+//                              a cell keyed by the topic params)
+//   abi_group G;               fn P_abi(inp, n): the precompile's call,
+//                              selectors checked by pc_abi.tl's group G
+//   abi OP = SEL returns CELL; selector SEL runs OP over metered storage
+//                              (np_sload, np_sstore) with its arguments
+//                              ABI-decoded, returning CELL as a uint64
+//   revert ERR = SEL;          error ERR reverts with selector SEL
+// Storage reads and writes run over the handler's hd_sload and hd_sstore
+// (P_m 0), or metered (P_m 1) with the first failure kept in P_err.
+// gen0 exits 4 on a declaration it cannot read, a name that is not the
+// program's, two cells at one slot, or a cell or extern left unbound.
+
+var g0_nt: [u8; 3264] = "b + 12, 20, ~b, 32, ~$_nw() + ~// ---- node bindings (gen0, from the program's node declarations) ----\n\nvar $_nb: u64;\nvar $_m: u64;\nvar $_err: u64;\n~var $_in_~: u64;\n~\n// The module's scratch words: key 0, slot 2, value 3, arguments 4.., ghosts 8.., log 12..\nfn $_nw() -> u64 {\n    if $_nb == 0 {\n        $_nb = nd_alloc(768);\n        hd_zero($_nb, 768);\n    }\n    return $_nb;\n}\n\n// The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.\nfn $_slot(s: u64, k0: u64, k1: u64) -> u64 {\n    let b = $_nw();\n~    if s == ~  {\n~        hd_u64_32(b + 64, ~);\n~        w_to_be(b, 0, k0);\n~        hd_map(b + 64, ~        hd_map(b + 96, ~        w_to_be(b, 0, k1);\n        hd_map2(b + 64, ~b + 96);\n~        return b + 64;\n    }\n~    return b + 64;\n}\n\nfn $_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {\n~        return lr_copy(d, ~        return lr_set(d, $_in_~, 0, 0, 0~        return lr_set(d, gas_tempo < Fork.~);\n    }\n~    let sl = $_slot(s, k0, k1);\n    if $_m != 0 {\n        lr_zero(d);\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sload(~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    } else {\n        hd_sload(~, sl, sl + 32);\n    }\n    return w_from_be(d, sl, 32, 32);\n}\n\nfn $_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n~        return lr_copy(~, v~    let sl = $_slot(s, k0, k1);\n    w_to_be(sl, 32, v);\n    if $_m != 0 {\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sstore(~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n        }\n        return 0;\n    }\n    return hd_sstore(~, sl, sl + 32);\n}\n~// ---- end of node bindings ----\n~\nfn $_do_~, ~: u64~) -> u64 {\n    let a = $_nw() + 128;\n~    $_get(a~, a, a);\n~    w_from_be(a~    lr_set(a~, 0, 20);\n~, 0, 32);\n~    return ~(a);\n}\n~    let e = ~(a);\n    if e != 0 {\n        return e;\n    }\n    let t = $_nw() + 384;\n~    hd_put64be(t~  + ~, 0x~    w_to_be(t, ~    $_get(t + 256, ~, t + 256);\n~    hd_lg_add(~, t, t + 128, ~);\n    return 0;\n}\n~\n// The precompile's call: input inp[0..n].\nfn $_abi(inp: u64, n: u64) -> u64 {\n    let r = np_use(np_input_cost(n));\n    if r != NP_OK {\n        return r;\n    }\n    if n < 4 {\n        return np_nosel();\n    }\n    let sel = np_be(inp, 4);\n    if np_abi_ok(~, inp, n) == 0 {\n        return np_rev_empty();\n    }\n~    if sel == ~  {\n        if np_need(n, ~) == 0~ || np_arg_addr_ok(inp, ~) == 0~  {\n            return np_rev_empty();\n        }\n        let a = $_nw() + 128;\n~        w_from_be(a~, np_arg(inp, ~), 0, 32);\n~        $_m = 1;\n        $_err = NP_OK;\n        let e = ~(a);\n        $_m = 0;\n        r = $_rev(e);\n        if r != NP_OK {\n            return r;\n        }\n        return np_ret64(load64(~));\n    }\n~    return np_unknown_sel(sel);\n}\n\n// An op's result as the call's: a declared error's revert, P_err.\nfn $_rev(e: u64) -> u64 {\n~    if e == $_E_~  {\n        return np_rev(~    if e != 0 {\n        // unreachable: the checker proved the op faults nowhere, and\n        // every error it can revert with is declared\n        return np_uns(2);\n    }\n    return $_err;\n}\n~";
+var g0_nk: [u64; 74];
+var g0_nw: [u8; 104] = "account|slot|ghost|input|fork_before|entry|event|abi_group|abi|revert|returns|";
+var g0_nwk: [u64; 16];
+// per state: its binding kind (1 slot, 2 ghost, 3 input, 4 fork) and value
+// token (slot number, ghost index, fork name)
+var g0_sb: [u64; MAX_STATES];
+var g0_sv: [u64; MAX_STATES];
+
+fn g0_n(k: u64) -> u64 {
+    if g0_nk[0] == 0 {
+        let i = 0;
+        let n = 1;
+        while g0_nt[i] != 0 fuel 3264 {
+            if g0_nt[i] == '~' {
+                g0_nk[n] = i + 1;
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+        g0_nk[0] = 1;
+    }
+    let p = 0;
+    if k > 0 {
+        p = g0_nk[k];
+    }
+    while g0_nt[p] != '~' fuel 3264 {
+        if g0_nt[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_nt[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+fn g0_nbad() -> u64 {
+    flush();
+    exit(4);
+    return 0;
+}
+
+fn g0_tok(t: u64) -> u64 {
+    if t >= n_tok {
+        g0_nbad();
+    }
+    return put_src(tk_s[t], tk_e[t]);
+}
+
+// Whether token t is keyword k of g0_nw.
+fn g0_nis(t: u64, k: u64) -> u64 {
+    if g0_nwk[0] == 0 {
+        let i = 0;
+        let n = 1;
+        while g0_nw[i] != 0 fuel 104 {
+            if g0_nw[i] == '|' {
+                g0_nwk[n] = i + 1;
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+        g0_nwk[0] = 1;
+    }
+    if t >= n_tok || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let p = 0;
+    if k > 0 {
+        p = g0_nwk[k];
+    }
+    let s = tk_s[t];
+    let i = 0;
+    while g0_nw[p + i] != '|' fuel 16 {
+        if s + i >= tk_e[t] || src[s + i] != g0_nw[p + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return s + i == tk_e[t];
+}
+
+fn g0_ntag(t: u64, tag: u64) -> u64 {
+    if t >= n_tok || tk_tag[t] != tag {
+        g0_nbad();
+    }
+    return t;
+}
+
+fn g0_nstate(t: u64) -> u64 {
+    g0_ntag(t, T_IDENT);
+    let s = find_state(tk_s[t], tk_e[t]);
+    if s == NIL {
+        g0_nbad();
+    }
+    return s;
+}
+
+fn g0_nop(t: u64) -> u64 {
+    g0_ntag(t, T_IDENT);
+    let o = find_op(tk_s[t], tk_e[t]);
+    if o == NIL {
+        g0_nbad();
+    }
+    return o;
+}
+
+// The index (0-based) of op o's parameter named by token t.
+fn g0_nparam(o: u64, t: u64) -> u64 {
+    g0_ntag(t, T_IDENT);
+    let i = 0;
+    while i < op_np[o] fuel MAX_PARAMS {
+        let p = op_p0[o] + i;
+        if src_eq(pa_s[p], pa_e[p], tk_s[t], tk_e[t]) {
+            return i;
+        }
+        i = i + 1;
+    }
+    g0_nbad();
+    return 0;
+}
+
+// The first declaration of kind k (its kind token), from declaration i; NIL when none.
+fn g0_nfind(k: u64, i: u64) -> u64 {
+    let j = i;
+    while j < n_nd fuel MAX_NODE {
+        if g0_nis(nd_t[j], k) {
+            return j;
+        }
+        j = j + 1;
+    }
+    return NIL;
+}
+
+// The declaration of kind k whose second token names op o; NIL when none.
+fn g0_nfor(k: u64, o: u64) -> u64 {
+    let j = 0;
+    while j < n_nd fuel MAX_NODE {
+        if g0_nis(nd_t[j], k) && g0_nop(nd_t[j] + 1) == o {
+            return j;
+        }
+        j = j + 1;
+    }
+    return NIL;
+}
+
+fn g0_acct() -> u64 {
+    let j = g0_nfind(0, 0);
+    if j == NIL {
+        g0_nbad();
+    }
+    return g0_tok(g0_ntag(nd_t[j] + 1, T_IDENT));
+}
+
+fn g0_sname(s: u64) -> u64 {
+    g0_pre();
+    put('_');
+    put('S');
+    put('_');
+    return put_src(st_s[s], st_e[s]);
+}
+
+// The key bytes of a key of type ty in word b: "b + 12, 20" or "b, 32".
+fn g0_nkey(ty: u64) -> u64 {
+    if ty == 0 {
+        return g0_n(0);
+    }
+    return g0_n(1);
+}
+
+// The ghost word g: P_nw() + 256 + 32 g
+fn g0_ghost(g: u64) -> u64 {
+    g0_n(2);
+    return put_num(256 + 32 * g);
+}
+
+fn g0_node() -> u64 {
+    if n_nd == 0 {
+        return 0;
+    }
+    // bindings of every cell and extern
+    let ng = 0;
+    let i = 0;
+    while i < n_nd fuel MAX_NODE {
+        let t = nd_t[i];
+        let k = 1;
+        while k < 5 && g0_nis(t, k) == 0 fuel 5 {
+            k = k + 1;
+        }
+        if k < 5 {
+            let s = g0_nstate(t + 1);
+            if g0_sb[s] != 0 || (k == 1 || k == 4) != (tk_tag[t + 2] == T_ASSIGN) {
+                g0_nbad();
+            }
+            g0_sb[s] = k;
+            if k == 1 {
+                g0_sv[s] = g0_ntag(t + 3, T_NUMBER);
+            } else if k == 2 {
+                g0_sv[s] = ng;
+                ng = ng + 1;
+            } else if k == 4 {
+                g0_sv[s] = g0_ntag(t + 3, T_IDENT);
+            }
+            if (k <= 2) == st_ext[s] {
+                g0_nbad();
+            }
+        }
+        i = i + 1;
+    }
+    if ng > 4 {
+        g0_nbad();
+    }
+    i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sb[i] == 0 {
+            g0_nbad();
+        }
+        let j = 0;
+        while j < i fuel MAX_STATES {
+            if g0_sb[i] == 1 && g0_sb[j] == 1 && src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_sv[j]], tk_e[g0_sv[j]]) {
+                g0_nbad();
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    g0_n(3);
+    i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sb[i] == 3 {
+            g0_n(4);
+            put_src(st_s[i], st_e[i]);
+            g0_n(5);
+        }
+        i = i + 1;
+    }
+    g0_n(6);
+    i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sb[i] == 1 {
+            g0_n(7);
+            g0_sname(i);
+            g0_n(8);
+            if st_kind[i] == 0 {
+                g0_n(9);
+                g0_tok(g0_sv[i]);
+                g0_n(10);
+            } else {
+                g0_n(11);
+                if st_kind[i] == 1 {
+                    g0_n(12);
+                } else {
+                    g0_n(13);
+                }
+                g0_nkey(st_k0ty[i]);
+                g0_tok(g0_sv[i]);
+                g0_n(10);
+                if st_kind[i] == 2 {
+                    g0_n(14);
+                    g0_nkey(st_k1ty[i]);
+                    g0_n(15);
+                }
+            }
+            g0_n(16);
+        }
+        i = i + 1;
+    }
+    g0_n(17);
+    i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sb[i] >= 2 {
+            g0_n(7);
+            g0_sname(i);
+            g0_n(8);
+            if g0_sb[i] == 2 {
+                g0_n(18);
+                g0_ghost(g0_sv[i]);
+            } else if g0_sb[i] == 3 {
+                g0_n(19);
+                put_src(st_s[i], st_e[i]);
+                g0_n(20);
+            } else {
+                g0_n(21);
+                g0_tok(g0_sv[i]);
+                g0_n(20);
+            }
+            g0_n(22);
+        }
+        i = i + 1;
+    }
+    g0_n(23);
+    g0_acct();
+    g0_n(24);
+    g0_acct();
+    g0_n(25);
+    i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sb[i] == 2 {
+            g0_n(7);
+            g0_sname(i);
+            g0_n(8);
+            g0_n(26);
+            g0_ghost(g0_sv[i]);
+            g0_n(27);
+            g0_n(22);
+        }
+        i = i + 1;
+    }
+    g0_n(28);
+    g0_acct();
+    g0_n(29);
+    g0_acct();
+    g0_n(30);
+    i = g0_nfind(5, 0);
+    while i != NIL fuel MAX_NODE {
+        g0_entry(i);
+        i = g0_nfind(5, i + 1);
+    }
+    if g0_nfind(7, 0) != NIL {
+        g0_abi(g0_nfind(7, 0));
+    }
+    g0_n(31);
+    return 0;
+}
+
+// P_<op>
+fn g0_nopname(o: u64) -> u64 {
+    g0_pre();
+    put('_');
+    return put_src(op_s[o], op_e[o]);
+}
+
+// fn P_do_OP(x0, ..) -> u64 for declaration j ("entry OP [W = CELL];").
+fn g0_entry(j: u64) -> u64 {
+    let t = nd_t[j];
+    let o = g0_nop(t + 1);
+    let w = NIL;
+    let wc = 0;
+    if t + 2 < nd_end[j] {
+        w = g0_nparam(o, t + 2);
+        g0_ntag(t + 3, T_ASSIGN);
+        wc = g0_nstate(t + 4);
+        if t + 5 != nd_end[j] {
+            g0_nbad();
+        }
+    }
+    g0_n(32);
+    put_src(op_s[o], op_e[o]);
+    put('(');
+    let i = 0;
+    let nx = 0;
+    while i < op_np[o] fuel MAX_PARAMS {
+        if i != w {
+            if nx != 0 {
+                g0_n(33);
+            }
+            put('x');
+            put_num(i);
+            g0_n(34);
+            nx = nx + 1;
+        }
+        i = i + 1;
+    }
+    g0_n(35);
+    i = 0;
+    while i < op_np[o] fuel MAX_PARAMS {
+        let ty = pa_ty[op_p0[o] + i];
+        if i == w {
+            g0_n(36);
+            g0_aoff(i);
+            g0_n(33);
+            g0_sname(wc);
+            g0_n(37);
+        } else {
+            if ty == 0 || ty == 3 {
+                g0_n(38);
+            } else {
+                g0_n(39);
+            }
+            g0_aoff(i);
+            g0_n(33);
+            put('x');
+            put_num(i);
+            if ty == 0 {
+                g0_n(40);
+            } else if ty == 3 {
+                g0_n(41);
+            } else {
+                g0_n(20);
+                g0_n(10);
+            }
+        }
+        i = i + 1;
+    }
+    let ev = g0_nfor(6, o);
+    if ev == NIL {
+        g0_n(42);
+        g0_nopname(o);
+        g0_n(43);
+        return 0;
+    }
+    g0_n(44);
+    g0_nopname(o);
+    g0_n(45);
+    // topic 0: the 64 hex digits of TOPIC as four big-endian u64s
+    let tt = g0_ntag(nd_t[ev] + 3, T_NUMBER);
+    if tk_e[tt] - tk_s[tt] != 66 {
+        g0_nbad();
+    }
+    i = 0;
+    while i < 4 fuel 4 {
+        g0_n(46);
+        if i != 0 {
+            g0_n(47);
+            put_num(8 * i);
+        }
+        g0_n(48);
+        put_src(tk_s[tt] + 2 + 16 * i, tk_s[tt] + 18 + 16 * i);
+        g0_n(10);
+        i = i + 1;
+    }
+    let p = g0_ntag(nd_t[ev] + 4, T_LPAREN) + 1;
+    let ntop = 1;
+    let k0 = 0;
+    let k1 = 0;
+    while tk_tag[p] != T_RPAREN fuel 8 {
+        if ntop > 3 {
+            g0_nbad();
+        }
+        let q = g0_nparam(o, p);
+        if ntop == 1 {
+            k0 = q;
+            k1 = q;
+        } else if ntop == 2 {
+            k1 = q;
+        }
+        g0_n(49);
+        put_num(32 * ntop);
+        g0_n(33);
+        put('a');
+        g0_aoff(q);
+        g0_n(10);
+        ntop = ntop + 1;
+        p = p + 1;
+        if tk_tag[p] == T_COMMA {
+            p = p + 1;
+        }
+    }
+    p = p + 1;
+    let nd = 0;
+    while p < nd_end[ev] fuel 8 {
+        if nd > 1 {
+            g0_nbad();
+        }
+        g0_ntag(p, T_IDENT);
+        let s = find_state(tk_s[p], tk_e[p]);
+        if s == NIL {
+            g0_n(49);
+            put_num(128 + 32 * nd);
+            g0_n(33);
+            put('a');
+            g0_aoff(g0_nparam(o, p));
+            g0_n(10);
+        } else {
+            g0_n(50);
+            g0_sname(s);
+            g0_n(33);
+            put('a');
+            g0_aoff(k0);
+            g0_n(33);
+            put('a');
+            g0_aoff(k1);
+            g0_n(10);
+            g0_n(49);
+            put_num(128 + 32 * nd);
+            g0_n(51);
+        }
+        nd = nd + 1;
+        p = p + 1;
+        if p < nd_end[ev] && tk_tag[p] == T_COMMA {
+            p = p + 1;
+        }
+    }
+    g0_n(52);
+    g0_acct();
+    g0_n(33);
+    put_num(ntop);
+    g0_n(53);
+    put_num(32 * nd);
+    g0_n(54);
+    return 0;
+}
+
+// " + 32 i" after an argument pointer (nothing for i = 0)
+fn g0_aoff(i: u64) -> u64 {
+    if i != 0 {
+        g0_n(47);
+        put_num(32 * i);
+    }
+    return 0;
+}
+
+// fn P_abi(inp, n) and fn P_rev(e) for "abi_group G;" at declaration g.
+fn g0_abi(g: u64) -> u64 {
+    g0_n(55);
+    g0_tok(g0_ntag(nd_t[g] + 1, T_IDENT));
+    g0_n(56);
+    let j = g0_nfind(8, 0);
+    while j != NIL fuel MAX_NODE {
+        let t = nd_t[j];
+        let o = g0_nop(t + 1);
+        g0_ntag(t + 2, T_ASSIGN);
+        if g0_nis(t + 4, 10) == 0 || t + 6 != nd_end[j] {
+            g0_nbad();
+        }
+        let rc = g0_nstate(t + 5);
+        if g0_sb[rc] != 2 {
+            g0_nbad();
+        }
+        g0_n(57);
+        g0_tok(g0_ntag(t + 3, T_NUMBER));
+        g0_n(58);
+        put_num(op_np[o]);
+        g0_n(59);
+        let i = 0;
+        while i < op_np[o] fuel MAX_PARAMS {
+            if pa_ty[op_p0[o] + i] == 0 {
+                g0_n(60);
+                put_num(i);
+                g0_n(61);
+            } else if pa_ty[op_p0[o] + i] != 1 && pa_ty[op_p0[o] + i] != 3 {
+                g0_nbad();
+            }
+            i = i + 1;
+        }
+        g0_n(62);
+        i = 0;
+        while i < op_np[o] fuel MAX_PARAMS {
+            g0_n(63);
+            g0_aoff(i);
+            g0_n(64);
+            put_num(i);
+            g0_n(65);
+            i = i + 1;
+        }
+        g0_n(66);
+        g0_nopname(o);
+        g0_n(67);
+        g0_ghost(g0_sv[rc]);
+        g0_n(68);
+        j = g0_nfind(8, j + 1);
+    }
+    g0_n(69);
+    j = g0_nfind(9, 0);
+    while j != NIL fuel MAX_NODE {
+        let t = nd_t[j];
+        let k = 0;
+        while k < g_n_errs && !src_eq(g_err_s[k], g_err_e[k], tk_s[t + 1], tk_e[t + 1]) fuel MAX_STMTS {
+            k = k + 1;
+        }
+        if k == g_n_errs || tk_tag[t + 2] != T_ASSIGN || t + 4 != nd_end[j] {
+            g0_nbad();
+        }
+        g0_n(70);
+        g0_tok(t + 1);
+        g0_n(71);
+        g0_tok(g0_ntag(t + 3, T_NUMBER));
+        g0_n(22);
+        j = g0_nfind(9, j + 1);
+    }
+    g0_n(72);
+    return 0;
+}

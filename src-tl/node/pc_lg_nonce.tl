@@ -233,4 +233,168 @@ fn tlg_nonce_call(op: u64, a: u64) -> u64 {
     }
     return LR_FAULT;
 }
+// ---- node bindings (gen0, from the program's node declarations) ----
+
+var tlg_nonce_nb: u64;
+var tlg_nonce_m: u64;
+var tlg_nonce_err: u64;
+var tlg_nonce_in_block_timestamp: u64;
+
+// The module's scratch words: key 0, slot 2, value 3, arguments 4.., ghosts 8.., log 12..
+fn tlg_nonce_nw() -> u64 {
+    if tlg_nonce_nb == 0 {
+        tlg_nonce_nb = nd_alloc(768);
+        hd_zero(tlg_nonce_nb, 768);
+    }
+    return tlg_nonce_nb;
+}
+
+// The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
+fn tlg_nonce_slot(s: u64, k0: u64, k1: u64) -> u64 {
+    let b = tlg_nonce_nw();
+    if s == tlg_nonce_S_nonces  {
+        w_to_be(b, 0, k0);
+        hd_map(b + 96, b + 12, 20, 0);
+        w_to_be(b, 0, k1);
+        hd_map2(b + 64, b, 32, b + 96);
+        return b + 64;
+    }
+    if s == tlg_nonce_S_expiring_nonce_seen  {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 1);
+        return b + 64;
+    }
+    if s == tlg_nonce_S_expiring_nonce_ring  {
+        w_to_be(b, 0, k0);
+        hd_map(b + 64, b, 32, 2);
+        return b + 64;
+    }
+    if s == tlg_nonce_S_expiring_nonce_ring_ptr  {
+        hd_u64_32(b + 64, 3);
+        return b + 64;
+    }
+    return b + 64;
+}
+
+fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s == tlg_nonce_S_nonce_out  {
+        return lr_copy(d, tlg_nonce_nw() + 256);
+    }
+    if s == tlg_nonce_S_block_timestamp  {
+        return lr_set(d, tlg_nonce_in_block_timestamp, 0, 0, 0);
+    }
+    if s == tlg_nonce_S_pre_t11  {
+        return lr_set(d, gas_tempo < Fork.T11, 0, 0, 0);
+    }
+    let sl = tlg_nonce_slot(s, k0, k1);
+    if tlg_nonce_m != 0 {
+        lr_zero(d);
+        if tlg_nonce_err != NP_OK {
+            return 0;
+        }
+        let r = np_sload(hd_a_nonce, sl, sl + 32);
+        if r != NP_OK {
+            tlg_nonce_err = r;
+            return 0;
+        }
+    } else {
+        hd_sload(hd_a_nonce, sl, sl + 32);
+    }
+    return w_from_be(d, sl, 32, 32);
+}
+
+fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if s == tlg_nonce_S_nonce_out  {
+        return lr_copy(tlg_nonce_nw() + 256, v);
+    }
+    let sl = tlg_nonce_slot(s, k0, k1);
+    w_to_be(sl, 32, v);
+    if tlg_nonce_m != 0 {
+        if tlg_nonce_err != NP_OK {
+            return 0;
+        }
+        let r = np_sstore(hd_a_nonce, sl, sl + 32);
+        if r != NP_OK {
+            tlg_nonce_err = r;
+        }
+        return 0;
+    }
+    return hd_sstore(hd_a_nonce, sl, sl + 32);
+}
+
+fn tlg_nonce_do_increment_nonce(x0: u64, x1: u64) -> u64 {
+    let a = tlg_nonce_nw() + 128;
+    w_from_be(a, x0, 0, 20);
+    w_from_be(a  + 32, x1, 0, 32);
+    let e = tlg_nonce_increment_nonce(a);
+    if e != 0 {
+        return e;
+    }
+    let t = tlg_nonce_nw() + 384;
+    hd_put64be(t, 0x42d98041765078b1);
+    hd_put64be(t  + 8, 0x557c6a9fe7e4a272);
+    hd_put64be(t  + 16, 0x30ca413fc141df57);
+    hd_put64be(t  + 24, 0xd89acd6cc68ffb45);
+    w_to_be(t, 32, a);
+    w_to_be(t, 64, a  + 32);
+    tlg_nonce_get(t + 256, tlg_nonce_S_nonces, a, a  + 32);
+    w_to_be(t, 128, t + 256);
+    hd_lg_add(hd_a_nonce, 3, t, t + 128, 32);
+    return 0;
+}
+
+fn tlg_nonce_do_check_and_mark_expiring_nonce(x0: u64, x1: u64) -> u64 {
+    let a = tlg_nonce_nw() + 128;
+    w_from_be(a, x0, 0, 32);
+    lr_set(a  + 32, x1, 0, 0, 0);
+    tlg_nonce_get(a  + 64, tlg_nonce_S_expiring_nonce_ring_ptr, a, a);
+    return tlg_nonce_check_and_mark_expiring_nonce(a);
+}
+
+// The precompile's call: input inp[0..n].
+fn tlg_nonce_abi(inp: u64, n: u64) -> u64 {
+    let r = np_use(np_input_cost(n));
+    if r != NP_OK {
+        return r;
+    }
+    if n < 4 {
+        return np_nosel();
+    }
+    let sel = np_be(inp, 4);
+    if np_abi_ok(PA_NONCE, inp, n) == 0 {
+        return np_rev_empty();
+    }
+    if sel == 0x89535803  {
+        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0  {
+            return np_rev_empty();
+        }
+        let a = tlg_nonce_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 0, 32);
+        w_from_be(a  + 32, np_arg(inp, 1), 0, 32);
+        tlg_nonce_m = 1;
+        tlg_nonce_err = NP_OK;
+        let e = tlg_nonce_get_nonce(a);
+        tlg_nonce_m = 0;
+        r = tlg_nonce_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(load64(tlg_nonce_nw() + 256));
+    }
+    return np_unknown_sel(sel);
+}
+
+// An op's result as the call's: a declared error's revert, P_err.
+fn tlg_nonce_rev(e: u64) -> u64 {
+    if e == tlg_nonce_E_ProtocolNonceNotSupported  {
+        return np_rev(0x1bc81ca9);
+    }
+    if e != 0 {
+        // unreachable: the checker proved the op faults nowhere, and
+        // every error it can revert with is declared
+        return np_uns(2);
+    }
+    return tlg_nonce_err;
+}
+// ---- end of node bindings ----
 @legacy;
