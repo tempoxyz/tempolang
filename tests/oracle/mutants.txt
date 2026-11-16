@@ -201,7 +201,7 @@ live|sv-kc-expiry-one|examples/precompiles/signature_verifier.tl|-|        if !k
 live|zv-portal-ne|examples/precompiles/zone_verifier.tl|-|    if sender == portal_of[zone_id] {|    if sender != portal_of[zone_id] {
 live|zv-no-proof-any|examples/precompiles/zone_verifier.tl|-|            if config_no_proof[config] && proof_empty[proof] {|            if config_no_proof[config] {
 native|n-increment-jcc|examples/precompiles/nonce.tl|nonce-T15|increment_nonce|2
-native|n-expiring-jcc|examples/precompiles/nonce.tl|nonce-T15|check_and_mark_expiring_nonce|3
+native|n-expiring-jcc|examples/precompiles/nonce.tl|nonce-T15|check_and_mark_expiring_nonce|4
 native|r-create-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|create_policy|2
 native|r-receive-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|set_receive_policy|2
 native|r-blacklist-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|modify_policy_blacklist|1

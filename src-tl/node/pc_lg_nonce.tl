@@ -6,17 +6,23 @@ const tlg_nonce_E_InvalidExpiringNonceExpiry = 3;
 const tlg_nonce_E_ExpiringNonceReplay = 4;
 const tlg_nonce_E_WitnessMismatch = 5;
 const tlg_nonce_E_ExpiringNonceSetFull = 6;
+const tlg_nonce_E_ProtocolNonceNotSupported = 7;
 const tlg_nonce_S_nonces = 0;
 const tlg_nonce_S_expiring_nonce_seen = 1;
 const tlg_nonce_S_expiring_nonce_ring = 2;
 const tlg_nonce_S_expiring_nonce_ring_ptr = 3;
-const tlg_nonce_S_block_timestamp = 4;
+const tlg_nonce_S_nonce_out = 4;
+const tlg_nonce_S_block_timestamp = 5;
+const tlg_nonce_S_pre_t11 = 6;
 const tlg_nonce_O_increment_nonce = 0;
 const tlg_nonce_O_check_and_mark_expiring_nonce = 1;
+const tlg_nonce_O_get_nonce = 2;
 const tlg_nonce_C_U64_MAX = 0;
 const tlg_nonce_C_MAX_EXPIRY_SECS = 1;
 const tlg_nonce_C_CAPACITY = 2;
-const tlg_nonce_N_OPS = 2;
+const tlg_nonce_C_PRE_T11_MAX_EXPIRY_SECS = 3;
+const tlg_nonce_C_PRE_T11_CAPACITY = 4;
+const tlg_nonce_N_OPS = 3;
 
 fn tlg_nonce_increment_nonce(a: u64) -> u64 {
     let w = tlg_nonce_ws();
@@ -50,7 +56,7 @@ fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
     let w = tlg_nonce_ws();
     let c = 0;
     c = 0;
-    tlg_nonce_get(w + 1056, 4, w, w);
+    tlg_nonce_get(w + 1056, 5, w, w);
     if lr_cmp(a + 32, w + 1056) == 2 {
         c = 1;
     }
@@ -58,7 +64,27 @@ fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
         return 3;
     }
     c = 0;
-    tlg_nonce_get(w + 1056, 4, w, w);
+    tlg_nonce_get(w + 1056, 6, w, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        c = 0;
+        tlg_nonce_get(w + 1056, 5, w, w);
+        if lr_sub(w + 1088, a + 32, w + 1056) != 0 {
+            return LR_FAULT;
+        }
+        lr_set(w + 1120, 30, 0, 0, 0);
+        if lr_cmp(w + 1088, w + 1120) != 2 {
+            c = 1;
+        }
+        if c == 0 {
+            return 3;
+        }
+    }
+    c = 0;
+    tlg_nonce_get(w + 1056, 5, w, w);
     if lr_sub(w + 1088, a + 32, w + 1056) != 0 {
         return LR_FAULT;
     }
@@ -71,7 +97,7 @@ fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
     }
     c = 0;
     tlg_nonce_get(w + 1056, 1, a, w);
-    tlg_nonce_get(w + 1088, 4, w, w);
+    tlg_nonce_get(w + 1088, 5, w, w);
     if lr_cmp(w + 1056, w + 1088) != 2 {
         c = 1;
     }
@@ -96,7 +122,7 @@ fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
         c = 0;
         tlg_nonce_get(w + 1056, 2, a + 64, w);
         tlg_nonce_get(w + 1088, 1, w + 1056, w);
-        tlg_nonce_get(w + 1120, 4, w, w);
+        tlg_nonce_get(w + 1120, 5, w, w);
         if lr_cmp(w + 1088, w + 1120) != 2 {
             c = 1;
         }
@@ -110,25 +136,69 @@ fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
     tlg_nonce_put(2, w + 1056, w, a);
     tlg_nonce_put(1, a, w, a + 32);
     c = 0;
-    tlg_nonce_get(w + 1056, 3, w, w);
+    tlg_nonce_get(w + 1056, 6, w, w);
     lr_set(w + 1088, 1, 0, 0, 0);
-    if lr_add(w + 1120, w + 1056, w + 1088) != 0 {
-        return LR_FAULT;
-    }
-    lr_set(w + 1152, 3000000, 0, 0, 0);
-    if lr_cmp(w + 1120, w + 1152) == 0 {
+    if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
     }
     if c == 1 {
-        lr_set(w + 1056, 1, 0, 0, 0);
-        tlg_nonce_get(w + 1088, 3, w, w);
-        if lr_add(w + 1120, w + 1088, w + 1056) != 0 {
+        c = 0;
+        tlg_nonce_get(w + 1056, 3, w, w);
+        lr_set(w + 1088, 1, 0, 0, 0);
+        if lr_add(w + 1120, w + 1056, w + 1088) != 0 {
             return LR_FAULT;
         }
-        tlg_nonce_put(3, w, w, w + 1120);
+        lr_set(w + 1152, 300000, 0, 0, 0);
+        if lr_cmp(w + 1120, w + 1152) == 0 {
+            c = 1;
+        }
+        if c == 1 {
+            lr_set(w + 1056, 1, 0, 0, 0);
+            tlg_nonce_get(w + 1088, 3, w, w);
+            if lr_add(w + 1120, w + 1088, w + 1056) != 0 {
+                return LR_FAULT;
+            }
+            tlg_nonce_put(3, w, w, w + 1120);
+        } else {
+            tlg_nonce_put(3, w, w, w);
+        }
     } else {
-        tlg_nonce_put(3, w, w, w);
+        c = 0;
+        tlg_nonce_get(w + 1056, 3, w, w);
+        lr_set(w + 1088, 1, 0, 0, 0);
+        if lr_add(w + 1120, w + 1056, w + 1088) != 0 {
+            return LR_FAULT;
+        }
+        lr_set(w + 1152, 3000000, 0, 0, 0);
+        if lr_cmp(w + 1120, w + 1152) == 0 {
+            c = 1;
+        }
+        if c == 1 {
+            lr_set(w + 1056, 1, 0, 0, 0);
+            tlg_nonce_get(w + 1088, 3, w, w);
+            if lr_add(w + 1120, w + 1088, w + 1056) != 0 {
+                return LR_FAULT;
+            }
+            tlg_nonce_put(3, w, w, w + 1120);
+        } else {
+            tlg_nonce_put(3, w, w, w);
+        }
     }
+    return 0;
+}
+
+fn tlg_nonce_get_nonce(a: u64) -> u64 {
+    let w = tlg_nonce_ws();
+    let c = 0;
+    c = 0;
+    if lr_cmp(a + 32, w) != 1 {
+        c = 1;
+    }
+    if c == 0 {
+        return 7;
+    }
+    tlg_nonce_get(w + 1056, 0, a, a + 32);
+    tlg_nonce_put(4, w, w, w + 1056);
     return 0;
 }
 
@@ -141,6 +211,8 @@ var tlg_nonce_w: u64;
         lr_set(tlg_nonce_w + 544, 18446744073709551615, 0, 0, 0);
         lr_set(tlg_nonce_w + 576, 300, 0, 0, 0);
         lr_set(tlg_nonce_w + 608, 3000000, 0, 0, 0);
+        lr_set(tlg_nonce_w + 640, 30, 0, 0, 0);
+        lr_set(tlg_nonce_w + 672, 300000, 0, 0, 0);
     }
     return tlg_nonce_w;
 }
@@ -155,6 +227,9 @@ fn tlg_nonce_call(op: u64, a: u64) -> u64 {
     }
     if op == 1 {
         return tlg_nonce_check_and_mark_expiring_nonce(a);
+    }
+    if op == 2 {
+        return tlg_nonce_get_nonce(a);
     }
     return LR_FAULT;
 }
