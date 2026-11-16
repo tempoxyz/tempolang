@@ -117,21 +117,78 @@ var vt_vx_last: u64;        // the last one's us
 var vt_vx_ltx: u64;         // and its transactions
 var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
+// ---- checked access ----
+// The checker proves this file (docs/ARCHITECTURE.md, "Checks on by
+// default"). The calls into files that are still @legacy go through the
+// one-line forwarders below, and the raw memory it reads through the
+// accessors after them.
+
+@trusted("node/import.tl's imp_advance (@legacy, not checked yet)") fn vtx_advance0() -> u64 {
+    imp_advance(0);
+    return 0;
+}
+@trusted("node/codec.tl's dec_field (@legacy, not checked yet)") fn vtx_dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 { return dec_field(kind, arg, i, p, lim); }
+@trusted("node/codec.tl's fld (@legacy, not checked yet)") fn vtx_fld(i: u64, k: u64) -> u64 { return fld(i, k); }
+@trusted("node/import.tl's imp_seal (@legacy, not checked yet)") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
+@trusted("node/import.tl's imp_u (@legacy, not checked yet)") fn vtx_imp_u(hdr: u64, k: u64) -> u64 { return imp_u(hdr, k); }
+@trusted("node/import.tl's imp_ms (@legacy, not checked yet)") fn vtx_imp_ms(hdr: u64) -> Millis { return imp_ms(hdr); }
+@trusted("node/import.tl's imp_inner (@legacy, not checked yet)") fn vtx_imp_inner(hdr: u64) -> u64 { return imp_inner(hdr); }
+@trusted("node/import.tl's imp_st_mark (@legacy, not checked yet)") fn vtx_imp_st_mark(i: u64) -> u64 { return imp_st_mark(i); }
+@trusted("node/import.tl's imp_header_alone (@legacy, not checked yet)") fn vtx_imp_header_alone(hdr: u64) -> u64 { return imp_header_alone(hdr); }
+@trusted("node/import.tl's imp_header_parent (@legacy, not checked yet)") fn vtx_imp_header_parent(hdr: u64) -> u64 { return imp_header_parent(hdr); }
+@trusted("node/import.tl's imp_body (@legacy, not checked yet)") fn vtx_imp_body(blk: u64) -> u64 { return imp_body(blk); }
+@trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vtx_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
+@trusted("node/import.tl's imp_px_clk (@legacy, not checked yet)") fn vtx_imp_px_clk() -> u64 { return imp_px_clk(); }
+@trusted("node/rlp.tl's mem_copy (@legacy, not checked yet)") fn vtx_mem_copy(dst: u64, src: u64, n: u64) -> u64 { return mem_copy(dst, src, n); }
+@trusted("node/tempo.tl's enc_tx_2718 (@legacy, not checked yet)") fn vtx_enc_tx_2718(i: u64) -> u64 { return enc_tx_2718(i); }
+@trusted("node/mempool.tl's mp_find (@legacy, not checked yet)") fn vtx_mp_find(h32: u64) -> u64 { return mp_find(h32); }
+@trusted("node/mempool.tl's sc_get (@legacy, not checked yet)") fn vtx_sc_get(h32: u64) -> u64 { return sc_get(h32); }
+@trusted("node/mempool.tl's mp_seen (@legacy, not checked yet)") @effect(final) fn vtx_mp_seen(blk: u64) -> u64 { return mp_seen(blk); }
+@trusted("node/propose.tl's rcw_state (@legacy, not checked yet)") fn vtx_rcw_state(s: u64) -> u64 { return rcw_state(s); }
+@trusted("node/iface.tl's if_bh_put (@legacy, not checked yet)") fn vtx_if_bh_put(n: u64, h32: u64) -> u64 { return if_bh_put(n, h32); }
+@trusted("node/val_rpc.tl's vt_committed (@legacy, not checked yet)") @effect(final) fn vtx_committed(s: u64) -> u64 { return vt_committed(s); }
+@trusted("store/state.tl's state_abort in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vtx_state_abort() -> u64 { return state_abort(); }
+@trusted("node/state_full.tl's state_commit (@legacy, not checked yet)") fn vtx_state_commit() -> u64 { return state_commit(); }
+@trusted("node/state_full.tl's ovl_home (@legacy, not checked yet)") fn vtx_ovl_home() -> u64 { return ovl_home(); }
+@trusted("node/state_full.tl's ovl_has (@legacy, not checked yet)") fn vtx_ovl_has(d32: u64) -> u64 { return ovl_has(d32); }
+@trusted("node/state_full.tl's ovl_open (@legacy, not checked yet)") fn vtx_ovl_open(d32: u64) -> u64 { return ovl_open(d32); }
+@trusted("node/state_full.tl's ovl_seal (@legacy, not checked yet)") fn vtx_ovl_seal(d32: u64) -> u64 { return ovl_seal(d32); }
+@trusted("node/state_full.tl's ovl_nth (@legacy, not checked yet)") fn vtx_ovl_nth(i: u64) -> u64 { return ovl_nth(i); }
+@trusted("node/state_full.tl's ovl_drop (@legacy, not checked yet)") fn vtx_ovl_drop(d32: u64) -> u64 { return ovl_drop(d32); }
+@trusted("node/state_full.tl's ovl_head (@legacy, not checked yet)") fn vtx_ovl_head(d32: u64) -> u64 { return ovl_head(d32); }
+@trusted("node/state_full.tl's ovl_commit (@legacy, not checked yet)") fn vtx_ovl_commit(d32: u64) -> u64 { return ovl_commit(d32); }
+
+// The decoder's pool (node/codec.tl's pv, po, pl): slot i of a decoded
+// block is below POOL (halts otherwise, where the index would trap).
+fn vtx_pv(i: u64) -> u64 {
+    if i >= POOL { rt_fatal(70); return 0; }
+    return pv[i];
+}
+fn vtx_po(i: u64) -> u64 {
+    if i >= POOL { rt_fatal(70); return 0; }
+    return po[i];
+}
+fn vtx_pl(i: u64) -> u64 {
+    if i >= POOL { rt_fatal(70); return 0; }
+    return pl[i];
+}
+
 @once fn vt_init() -> u64 {
     if vt_ready == 1 {
         return 0;
     }
-    vt_dig = arena_alloc(VT_N * 32);
-    vt_par = arena_alloc(VT_N * 32);
-    vt_tip = arena_alloc(32);
-    vt_ts = arena_alloc(16);
-    vt_h = arena_alloc(32);
-    vt_ctx_leader = arena_alloc(32);
+    vt_dig = nd_alloc(VT_N * 32);
+    vt_par = nd_alloc(VT_N * 32);
+    vt_tip = nd_alloc(32);
+    vt_ts = nd_alloc(16);
+    vt_h = nd_alloc(32);
+    vt_ctx_leader = nd_alloc(32);
     vt_ready = 1;
     return 0;
 }
 
-fn vt_now_ms() -> u64 {
+@trusted("clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0") fn vt_now_ms() -> u64 {
+    if vt_ts == 0 { rt_fatal(70); return 0; }
     syscall6(228, 0, vt_ts, 0, 0, 0, 0);
     return load64(vt_ts) * 1000 + load64(vt_ts + 8) / 1000000;
 }
@@ -164,39 +221,46 @@ fn vt_now_ms() -> u64 {
 // it cannot commit yet; the blocks it commits next, from its tip up,
 // must still fit. An evicted block is fetched again when it is wanted.
 fn vt_evict(num: u64) -> u64 {
-    let m = VT_NONE;
+    let m = 0;
+    let f = 0;          // m holds a slot
     let i = 0;
     while i < VT_N fuel VT_N {
-        if vt_st[i] != VT_EMPTY && (m == VT_NONE || vt_num[i] > vt_num[m]) {
+        if vt_st[i] != VT_EMPTY && (f == 0 || vt_num[i] > vt_num[m]) {
             m = i;
+            f = 1;
         }
         i = i + 1;
     }
-    if m == VT_NONE || vt_num[m] <= num {
+    if f == 0 || vt_num[m] <= num {
         return VT_NONE;
     }
     vt_st[m] = VT_EMPTY;
-    vt_n_evict = vt_n_evict + 1;
+    vt_n_evict = wadd(vt_n_evict, 1);
     return m;
 }
 
 // Decodes n bytes at p into pool slot 0 and seals it (imp_hash). 0 ok,
 // RLP_E_* or U_CAP otherwise.
 fn vt_decode(p: u64, n: u64) -> u64 {
+    if n > VT_NONE - p {
+        rt_fatal(70);       // [p, p + n) wraps
+        return 0;
+    }
+    let end = wadd(p, n);   // p + n, which does not wrap
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(K_STRUCT, S_BLOCK, 0, p, p + n);
+    let e = vtx_dec_field(K_STRUCT, S_BLOCK, 0, p, end);
     if e != 0 && cap_full != 0 {
         return U_CAP;
     }
     if e != 0 {
         return e;
     }
-    if rd_end != p + n {
+    if rd_end != end {
         return RLP_E_LENGTH;
     }
-    imp_seal(0);
+    vtx_imp_seal(0);
     return 0;
 }
 
@@ -204,20 +268,28 @@ fn vt_decode(p: u64, n: u64) -> u64 {
 // finalized tip's (vt_tip_raw, vt_tip_cap), grown in the arena when too
 // small; returns the buffer.
 fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
+    if s >= VT_N || n > VT_NONE - 64 {
+        rt_fatal(70);
+        return 0;
+    }
     if vt_cap[s] < n || vt_raw[s] == 0 {
-        vt_raw[s] = arena_alloc(n + 64);
+        vt_raw[s] = nd_alloc(n + 64);
         vt_cap[s] = n + 64;
     }
-    mem_copy(vt_raw[s], p, n);
+    vtx_mem_copy(vt_raw[s], p, n);
     return vt_raw[s];
 }
 
 fn vt_keep_tip(p: u64, n: u64) -> u64 {
+    if n > VT_NONE - 64 {
+        rt_fatal(70);
+        return 0;
+    }
     if vt_tip_cap < n || vt_tip_raw == 0 {
-        vt_tip_raw = arena_alloc(n + 64);
+        vt_tip_raw = nd_alloc(n + 64);
         vt_tip_cap = n + 64;
     }
-    mem_copy(vt_tip_raw, p, n);
+    vtx_mem_copy(vt_tip_raw, p, n);
     return vt_tip_raw;
 }
 
@@ -225,33 +297,33 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 
 fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_init();
-    vt_n_block = vt_n_block + 1;
+    vt_n_block = wadd(vt_n_block, 1);
     if vt_find(digest) != VT_NONE {
         return 0;
     }
     if vt_decode(bytes, len) != 0 || mem_eq(imp_hash, digest, 32) == 0 {
-        vt_n_baddig = vt_n_baddig + 1;
+        vt_n_baddig = wadd(vt_n_baddig, 1);
         return 0;
     }
-    let hdr = fld(0, 0);
-    let num = imp_u(hdr, I_NUMBER);
+    let hdr = vtx_fld(0, 0);
+    let num = vtx_imp_u(hdr, I_NUMBER);
     if vt_have_tip == 1 && num <= vt_tip_num {
         return 0;
     }
     let s = vt_free_slot();
-    if s == VT_NONE {
+    if s >= VT_N {
         s = vt_evict(num);
     }
-    if s == VT_NONE {
-        vt_n_full = vt_n_full + 1;
+    if s >= VT_N {
+        vt_n_full = wadd(vt_n_full, 1);
         return 0;
     }
     let b = vt_keep_slot(s, bytes, len);
     vt_len[s] = len;
     vt_num[s] = num;
-    vt_ms[s] = imp_ms(hdr);
-    mem_copy(vt_dig + s * 32, digest, 32);
-    mem_copy(vt_par + s * 32, po[fld(imp_inner(hdr), I_PARENT)], 32);
+    vt_ms[s] = vtx_imp_ms(hdr);
+    vtx_mem_copy(vt_dig + s * 32, digest, 32);
+    vtx_mem_copy(vt_par + s * 32, vtx_po(vtx_fld(vtx_imp_inner(hdr), I_PARENT)), 32);
     vt_st[s] = VT_HAVE;
     vt_code[s] = 0;
     return 0;
@@ -260,8 +332,8 @@ fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
 // Rewinds the state to the finalized tip and makes the tip the import's
 // parent record.
 fn vt_rewind() -> u64 {
-    state_abort();
-    ovl_home();
+    vtx_state_abort();
+    vtx_ovl_home();
     if vt_have_tip == 0 {
         imp_have_parent = 0;
         return 0;
@@ -270,7 +342,7 @@ fn vt_rewind() -> u64 {
         imp_have_parent = 0;
         return 0;
     }
-    imp_advance(0);
+    vtx_advance0();
     return 0;
 }
 
@@ -280,16 +352,16 @@ fn vt_ctx_ok() -> u64 {
     if vt_ctx_on == 0 {
         return 1;
     }
-    let hdr = fld(0, 0);
-    if pl[hdr] < 5 {
+    let hdr = vtx_fld(0, 0);
+    if vtx_pl(hdr) < 5 {
         return 0;
     }
-    let c = fld(hdr, 4);
-    if pv[fld(c, 0)] != vt_ctx_epoch || pv[fld(c, 1)] != vt_ctx_view || pv[fld(c, 2)] != vt_ctx_pview {
+    let c = vtx_fld(hdr, 4);
+    if vtx_pv(vtx_fld(c, 0)) != vt_ctx_epoch || vtx_pv(vtx_fld(c, 1)) != vt_ctx_view || vtx_pv(vtx_fld(c, 2)) != vt_ctx_pview {
         return 0;
     }
-    let pkf = fld(c, 3);
-    if pl[pkf] != 32 || mem_eq(po[pkf], vt_ctx_leader, 32) == 0 {
+    let pkf = vtx_fld(c, 3);
+    if vtx_pl(pkf) != 32 || mem_eq(vtx_po(pkf), vt_ctx_leader, 32) == 0 {
         return 0;
     }
     return 1;
@@ -298,9 +370,13 @@ fn vt_ctx_ok() -> u64 {
 // Imports slot s's block on the current parent record and state (applied,
 // not committed). 0 when every check and root matches.
 @roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
-    imp_st_mark(ST_IO);
+    if s >= VT_N {
+        rt_fatal(70);
+        return 0;
+    }
+    vtx_imp_st_mark(ST_IO);
     let e = vt_decode(vt_raw[s], vt_len[s]);
-    imp_st_mark(ST_DEC);
+    vtx_imp_st_mark(ST_DEC);
     if e == U_CAP {
         return U_CAP;
     }
@@ -310,34 +386,34 @@ fn vt_ctx_ok() -> u64 {
     if mem_eq(imp_hash, vt_dig + s * 32, 32) == 0 {
         return E_PARENT_HASH;
     }
-    let hdr = fld(0, 0);
-    vt_ap_ntx = pl[fld(0, B_TXS)];   // its transactions (vt_vx_note; the pool is reused past here)
+    let hdr = vtx_fld(0, 0);
+    vt_ap_ntx = vtx_pl(vtx_fld(0, B_TXS));   // its transactions (vt_vx_note; the pool is reused past here)
     if check_ctx == 1 && vt_ctx_ok() == 0 {
         return E_EXTRA;
     }
-    e = imp_header_alone(hdr);
+    e = vtx_imp_header_alone(hdr);
     if e != 0 {
         return e;
     }
     if imp_have_parent == 1 {
-        e = imp_header_parent(hdr);
+        e = vtx_imp_header_parent(hdr);
         if e != 0 {
             return e;
         }
     }
-    imp_st_mark(ST_HDR);
-    e = imp_body(0);
-    imp_st_mark(ST_BODY);
+    vtx_imp_st_mark(ST_HDR);
+    e = vtx_imp_body(0);
+    vtx_imp_st_mark(ST_BODY);
     if e != 0 {
         return e;
     }
     vt_mempool_hints(hdr);
-    e = imp_execute(0);
+    e = vtx_imp_execute(0);
     if e != 0 {
         return e;
     }
-    imp_advance(0);
-    imp_st_mark(ST_COMMIT);
+    vtx_advance0();
+    vtx_imp_st_mark(ST_COMMIT);
     return 0;
 }
 
@@ -354,54 +430,94 @@ fn vt_ctx_ok() -> u64 {
 var vt_n_mphint: u64;              // senders taken from the mempool
 var vt_n_rwhint: u64;              // of those, from a recovery worker's job
 var vt_hint_d: [u8; 32];           // the block the hints were made for
+@trusted("imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255") fn vtx_hint_flag(k: u64, v: u64) -> u64 {
+    if imp_hint == 0 || k >= IMP_MAX_TX || v > 255 { rt_fatal(70); return 0; }
+    store8(imp_hint + k * 21, v);
+    return 0;
+}
+@trusted("imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): bytes 1..21 of hint k, its sender; halts on 0 and on k >= IMP_MAX_TX") @span(return, 20) fn vtx_hint_from(k: u64) -> u64 {
+    if imp_hint == 0 || k >= IMP_MAX_TX { rt_fatal(70); return 0; }
+    return imp_hint + k * 21 + 1;
+}
+@trusted("e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0") @span(return, 20) fn vtx_sc_from(e: u64) -> u64 {
+    if e == 0 { rt_fatal(70); return 0; }
+    return e + 32;
+}
+@trusted("rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1: its word at 24, the job's IF_* result; halts on 0") fn vtx_rcw_code() -> u64 {
+    if rcw_res == 0 { rt_fatal(70); return 0; }
+    return load64(rcw_res + 24);
+}
+@trusted("rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1: its bytes 32..52, the recovered sender; halts on 0") @span(return, 20) fn vtx_rcw_from() -> u64 {
+    if rcw_res == 0 { rt_fatal(70); return 0; }
+    return rcw_res + 32;
+}
 fn vt_mempool_hints(hdr: u64) -> u64 {
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
         return 0;
     }
-    let txs = fld(0, B_TXS);
-    let n = pl[txs];
+    let txs = vtx_fld(0, B_TXS);
+    let n = vtx_pl(txs);
     if n == 0 || n > IMP_MAX_TX {
         return 0;
     }
     if imp_hint_n == n && mem_eq(bufaddr(vt_hint_d), imp_hash, 32) == 1 {
         return 0;
     }
-    let hf1 = imp_hf_at(imp_u(hdr, I_TIMESTAMP)) + 1;
+    let t0 = vtx_pv(txs);     // the first transaction's pool slot
+    if t0 >= POOL {
+        rt_fatal(70);
+        return 0;
+    }
+    let hf1 = imp_hf_at(vtx_imp_u(hdr, I_TIMESTAMP)) + 1;
     let got = 0;
     let k = 0;
     while k < n fuel IMP_MAX_TX {
-        store8(imp_hint + k * 21, 1);
+        vtx_hint_flag(k, 1);
         enc_init();
-        enc_tx_2718(pv[txs] + k);
+        vtx_enc_tx_2718(t0 + k);
         keccak256(wb, wp, mp_hh);
-        let s = mp_find(mp_hh);
-        if s != MP_NONE && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
-            store8(imp_hint + k * 21, 0);
-            mem_copy(imp_hint + k * 21 + 1, pr_from + s * 32, 20);
-            got = got + 1;
+        let s = vtx_mp_find(mp_hh);
+        if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
+            vtx_hint_flag(k, 0);
+            vtx_mem_copy(vtx_hint_from(k), pr_from + s * 32, 20);
+            got = wadd(got, 1);
         } else {
             // not classified (yet): the sender cache's (mempool.tl sc_get),
             // else the recovery worker's job for the entry
-            let e = sc_get(mp_hh);
+            let e = vtx_sc_get(mp_hh);
             if e != 0 {
-                store8(imp_hint + k * 21, 0);
-                mem_copy(imp_hint + k * 21 + 1, e + 32, 20);
-                got = got + 1;
-            } else if s != MP_NONE && rcw_state(s) == 1 && load64(rcw_res + 24) == IF_OK {
-                store8(imp_hint + k * 21, 0);
-                mem_copy(imp_hint + k * 21 + 1, rcw_res + 32, 20);
-                got = got + 1;
-                vt_n_rwhint = vt_n_rwhint + 1;
+                vtx_hint_flag(k, 0);
+                vtx_mem_copy(vtx_hint_from(k), vtx_sc_from(e), 20);
+                got = wadd(got, 1);
+            } else if s < MP_N && vtx_rcw_state(s) == 1 && vtx_rcw_code() == IF_OK {
+                vtx_hint_flag(k, 0);
+                vtx_mem_copy(vtx_hint_from(k), vtx_rcw_from(), 20);
+                got = wadd(got, 1);
+                vt_n_rwhint = wadd(vt_n_rwhint, 1);
             }
         }
         k = k + 1;
     }
     if got > 0 {
         imp_hint_n = n;
-        mem_copy(bufaddr(vt_hint_d), imp_hash, 32);
-        vt_n_mphint = vt_n_mphint + got;
+        vtx_mem_copy(bufaddr(vt_hint_d), imp_hash, 32);
+        vt_n_mphint = wadd(vt_n_mphint, got);
     }
     return 0;
+}
+
+// Slot i of vt_chain (vt_path's chain): below VT_N (halts otherwise).
+fn vt_link(i: u64) -> u64 {
+    if i >= VT_DEPTH {
+        rt_fatal(70);
+        return 0;
+    }
+    let c = vt_chain[i];
+    if c >= VT_N {
+        rt_fatal(70);
+        return 0;
+    }
+    return c;
 }
 
 // Fills vt_chain with the slots from the tip's child up to slot s (in
@@ -409,12 +525,14 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
 // chain is deeper than VT_DEPTH), VT_INVALID + VT_DEPTH when an ancestor
 // is known invalid.
 fn vt_path(s: u64) -> u64 {
+    if s >= VT_N {
+        rt_fatal(70);
+        return 0;
+    }
     let n = 0;
     let cur = s;
-    while 1 fuel VT_DEPTH {
-        if n == VT_DEPTH {
-            return VT_NONE;
-        }
+    let top = 0;        // reached the tip's child
+    while top == 0 && n < VT_DEPTH fuel VT_DEPTH {
         vt_chain[n] = cur;
         n = n + 1;
         if vt_st[cur] == VT_INVALID {
@@ -422,21 +540,31 @@ fn vt_path(s: u64) -> u64 {
         }
         let pd = vt_par + cur * 32;
         if vt_have_tip == 0 || mem_eq(pd, vt_tip, 32) == 1 {
-            break;
+            top = 1;
+        } else {
+            let p = vt_find(pd);
+            if p >= VT_N {
+                return VT_NONE;
+            }
+            cur = p;
         }
-        let p = vt_find(pd);
-        if p == VT_NONE {
-            return VT_NONE;
-        }
-        cur = p;
     }
-    // reverse into application order
+    if top == 0 {
+        return VT_NONE;     // deeper than VT_DEPTH
+    }
+    if n == 0 || n > VT_DEPTH {
+        rt_fatal(70);       // the loop stores at least one slot, at most VT_DEPTH
+        return 0;
+    }
+    // reversed: slot i swaps with slot n - 1 - i for i < n / 2
     let i = 0;
-    while i < n / 2 fuel VT_DEPTH {
+    let j = n - 1;
+    while i < j fuel VT_DEPTH {
         let t = vt_chain[i];
-        vt_chain[i] = vt_chain[n - 1 - i];
-        vt_chain[n - 1 - i] = t;
+        vt_chain[i] = vt_chain[j];
+        vt_chain[j] = t;
         i = i + 1;
+        j = j - 1;
     }
     return n;
 }
@@ -444,11 +572,15 @@ fn vt_path(s: u64) -> u64 {
 // The parent record at block vt_chain[k - 1] (k == 0: the tip) without
 // executing: the block hashes of the chain below it, then its header.
 fn vt_parent_at(k: u64) -> u64 {
+    if k > VT_DEPTH {
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
-    while i + 1 < k fuel VT_DEPTH {
-        let c = vt_chain[i];
+    while i + 1 < k && i < VT_DEPTH fuel VT_DEPTH {
+        let c = vt_link(i);
         if imp_b_defer == 0 {
-            if_bh_put(vt_num[c], vt_dig + c * 32);    // provisional under deferred sealing
+            vtx_if_bh_put(vt_num[c], vt_dig + c * 32);    // provisional under deferred sealing
         }
         i = i + 1;
     }
@@ -456,12 +588,12 @@ fn vt_parent_at(k: u64) -> u64 {
     if k == 0 {
         e = vt_decode(vt_tip_raw, vt_tip_len);
     } else {
-        e = vt_decode(vt_raw[vt_chain[k - 1]], vt_len[vt_chain[k - 1]]);
+        e = vt_decode(vt_raw[vt_link(k - 1)], vt_len[vt_link(k - 1)]);
     }
     if e != 0 {
         return e;
     }
-    imp_advance(0);
+    vtx_advance0();
     return 0;
 }
 
@@ -474,21 +606,25 @@ fn vt_parent_at(k: u64) -> u64 {
 // 0, else the import code of the block that failed (index vt_at_i) with
 // the state rewound to the tip.
 fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
+    if n > VT_DEPTH {
+        rt_fatal(70);
+        return 0;
+    }
     let k = 0;
     let ov = 0;
     if ovl_on() == 1 && vt_have_tip == 1 {
         k = n;
-        while k > 0 && ovl_has(vt_dig + vt_chain[k - 1] * 32) == 0 fuel VT_DEPTH {
+        while k > 0 && vtx_ovl_has(vt_dig + vt_link(k - 1) * 32) == 0 fuel VT_DEPTH {
             k = k - 1;
         }
         let at = vt_tip;
         if k > 0 {
-            at = vt_dig + vt_chain[k - 1] * 32;
+            at = vt_dig + vt_link(k - 1) * 32;
         }
-        state_abort();
-        if ovl_open(at) == IF_OK && vt_parent_at(k) == 0 {
+        vtx_state_abort();
+        if vtx_ovl_open(at) == IF_OK && vt_parent_at(k) == 0 {
             ov = 1;
-            vt_n_cached = vt_n_cached + k;
+            vt_n_cached = wadd(vt_n_cached, k);
         } else {
             k = 0;
         }
@@ -498,15 +634,20 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
     }
     let i = k;
     while i < n fuel VT_DEPTH {
-        let c = vt_chain[i];
+        let c = vt_link(i);
         let cx = 0;
         if ctx == 1 && i + 1 == n {
             cx = 1;
         }
-        let t0 = imp_px_clk();
+        let t0 = vtx_imp_px_clk();
         let e = vt_apply(c, cx);
-        vt_vx_note(e, imp_px_clk() - t0);
-        vt_n_exec = vt_n_exec + 1;
+        let t1 = vtx_imp_px_clk();
+        if t1 < t0 {
+            rt_fatal(70);       // imp_px_clk went back
+            return 0;
+        }
+        vt_vx_note(e, t1 - t0);
+        vt_n_exec = wadd(vt_n_exec, 1);
         if mark == 1 {
             vt_code[c] = e;
             let v = vt_verdict(e);
@@ -521,12 +662,10 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
             vt_rewind();
             return e;
         }
-        // kept, then the next block opens on it; a block that cannot be
-        // kept (no overlay slot left) stays open and the rest stack on it
         vt_rx_save(vt_dig + c * 32, imp_exec_reached);
         if ov == 1 {
-            if ovl_seal(vt_dig + c * 32) == IF_OK {
-                ovl_open(vt_dig + c * 32);
+            if vtx_ovl_seal(vt_dig + c * 32) == IF_OK {
+                vtx_ovl_open(vt_dig + c * 32);
             } else {
                 ov = 0;
             }
@@ -542,9 +681,9 @@ fn vt_vx_note(e: u64, us: u64) -> u64 {
     if e == 0 {
         n = vt_ap_ntx;
     }
-    vt_vx_n = vt_vx_n + 1;
-    vt_vx_us = vt_vx_us + us;
-    vt_vx_tx = vt_vx_tx + n;
+    vt_vx_n = wadd(vt_vx_n, 1);
+    vt_vx_us = wadd(vt_vx_us, us);
+    vt_vx_tx = wadd(vt_vx_tx, n);
     vt_vx_last = us;
     vt_vx_ltx = n;
     return 0;
@@ -556,11 +695,11 @@ fn vt_prune() -> u64 {
     let m = ovl_max();
     let i = 0;
     while i < m fuel 65536 {
-        let d = ovl_nth(i);
+        let d = vtx_ovl_nth(i);
         if d != 0 {
             let s = vt_find(d);
-            if s == VT_NONE || vt_st[s] != VT_VALID {
-                ovl_drop(d);
+            if s >= VT_N || vt_st[s] != VT_VALID {
+                vtx_ovl_drop(d);
             }
         }
         i = i + 1;
@@ -580,23 +719,23 @@ fn vt_prune() -> u64 {
 
 fn node_verify(parent: u64, digest: u64) -> u64 {
     vt_init();
-    vt_n_verify = vt_n_verify + 1;
+    vt_n_verify = wadd(vt_n_verify, 1);
     let s = vt_find(digest);
-    if s == VT_NONE {
-        vt_n_pending = vt_n_pending + 1;
+    if s >= VT_N {
+        vt_n_pending = wadd(vt_n_pending, 1);
         return 2;
     }
     if mem_eq(vt_par + s * 32, parent, 32) == 0 {
-        vt_n_invalid = vt_n_invalid + 1;
+        vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
     if vt_st[s] == VT_INVALID {
-        vt_n_invalid = vt_n_invalid + 1;
+        vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
     // executed already (verified, kept as an overlay, or our own build):
     // only the consensus context is left to check
-    if vt_st[s] == VT_VALID || ovl_has(digest) == 1 {
+    if vt_st[s] == VT_VALID || vtx_ovl_has(digest) == 1 {
         let ok = 1;
         if vt_ctx_on == 1 {
             ok = 0;
@@ -606,21 +745,21 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
         }
         if ok == 1 {
             vt_st[s] = VT_VALID;
-            vt_n_valid = vt_n_valid + 1;
+            vt_n_valid = wadd(vt_n_valid, 1);
             return 1;
         }
         vt_last_code = E_EXTRA;
-        vt_n_invalid = vt_n_invalid + 1;
+        vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
     let n = vt_path(s);
     if n == VT_NONE {
-        vt_n_pending = vt_n_pending + 1;
+        vt_n_pending = wadd(vt_n_pending, 1);
         return 2;
     }
     if n == VT_DEPTH + VT_INVALID {
         vt_st[s] = VT_INVALID;
-        vt_n_invalid = vt_n_invalid + 1;
+        vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
     let e = vt_at(n, 1, 1);
@@ -628,11 +767,11 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     vt_last_code = e;
     let r = vt_verdict(e);
     if r == 1 {
-        vt_n_valid = vt_n_valid + 1;
+        vt_n_valid = wadd(vt_n_valid, 1);
     } else if r == 0 {
-        vt_n_invalid = vt_n_invalid + 1;
+        vt_n_invalid = wadd(vt_n_invalid, 1);
     } else {
-        vt_n_pending = vt_n_pending + 1;
+        vt_n_pending = wadd(vt_n_pending, 1);
     }
     return r;
 }
@@ -640,7 +779,7 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
 fn node_certify(digest: u64) -> u64 {
     vt_init();
     let s = vt_find(digest);
-    if s == VT_NONE {
+    if s >= VT_N {
         return 2;
     }
     if vt_st[s] == VT_INVALID {
@@ -649,7 +788,7 @@ fn node_certify(digest: u64) -> u64 {
     // held, never verified (notarized by others while our own notarize
     // vote came from the journal): verify it on its parent now
     if vt_st[s] == VT_HAVE {
-        mem_copy(vt_h, vt_par + s * 32, 32);
+        vtx_mem_copy(vt_h, vt_par + s * 32, 32);
         let r = node_verify(vt_h, digest);
         if r != 1 {
             return r;
@@ -666,11 +805,15 @@ fn node_certify(digest: u64) -> u64 {
 
 // Makes the decoded block in slot s the finalized tip.
 @effect(final) fn vt_set_tip(s: u64) -> u64 {
+    if s >= VT_N {
+        rt_fatal(70);
+        return 0;
+    }
     let b = vt_keep_tip(vt_raw[s], vt_len[s]);
     vt_tip_len = vt_len[s];
     vt_tip_num = vt_num[s];
     vt_tip_ms = vt_ms[s];
-    mem_copy(vt_tip, vt_dig + s * 32, 32);
+    vtx_mem_copy(vt_tip, vt_dig + s * 32, 32);
     vt_have_tip = 1;
     return 0;
 }
@@ -684,13 +827,13 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     }
     let b = vt_keep_tip(bytes, len);
     vt_tip_len = len;
-    vt_tip_num = imp_u(fld(0, 0), I_NUMBER);
-    vt_tip_ms = imp_ms(fld(0, 0));
-    mem_copy(vt_tip, imp_hash, 32);
+    vt_tip_num = vtx_imp_u(vtx_fld(0, 0), I_NUMBER);
+    vt_tip_ms = vtx_imp_ms(vtx_fld(0, 0));
+    vtx_mem_copy(vt_tip, imp_hash, 32);
     vt_have_tip = 1;
-    state_commit();
-    ovl_head(vt_tip);
-    imp_advance(0);
+    vtx_state_commit();
+    vtx_ovl_head(vt_tip);
+    vtx_advance0();
     return 0;
 }
 
@@ -728,42 +871,56 @@ var vt_rx_next: u64;
 var vt_n_rxsave: u64;
 var vt_n_rxhit: u64;
 
+@trusted("munmap(2) of vt_rx_mem[e], the vt_rx_cap[e]-byte mapping vt_rx_save made (the only assignment of both, made together); its caller zeroes vt_rx_cap[e] and maps a new one; halts on e >= VT_RXN") fn vtx_rx_unmap(e: u64) -> u64 {
+    if e >= VT_RXN { rt_fatal(70); return 0; }
+    return syscall6(11, vt_rx_mem[e], vt_rx_cap[e], 0, 0, 0, 0);
+}
+@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_rx_save, to nd_mmap(cap) / cap, and unmapped only there after which vt_rx_cap[e] is 0, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
+    if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
+    return vt_rx_mem[e] + off;
+}
 fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     if VT_RX == 0 || vt_wants_receipts() == 0 || imp_kept_over == 1 || imp_exec_reached < 2 {
         return 0;
     }
     let n = imp_kept_n;
-    let need = n * 64 + imp_kept_used + 8;
+    let u = imp_kept_used;
     let e = vt_rx_next;
+    if n > IMP_MAX_TX || u > IMP_KEPT_CAP || e >= VT_RXN {
+        rt_fatal(70);       // past imp_kept's and imp_kept_logs' mappings (node/import.tl), or vt_rx_*'s
+        return 0;
+    }
+    let need = n * 64 + u + 8;
     vt_rx_ok[e] = 0;
     if need > vt_rx_cap[e] {
         if vt_rx_cap[e] > 0 {
-            syscall6(11, vt_rx_mem[e], vt_rx_cap[e], 0, 0, 0, 0);
+            vtx_rx_unmap(e);
             vt_rx_cap[e] = 0;
         }
         let cap = 1048576;
-        while cap < need fuel 40 {
+        let d = 0;
+        while cap < need && d < 40 fuel 40 {
             cap = cap * 2;
+            d = d + 1;
         }
-        let m = mmap(cap);
+        let m = nd_mmap(cap);
         if m == 0 {
             return 0;
         }
         vt_rx_mem[e] = m;
         vt_rx_cap[e] = cap;
     }
-    let m = vt_rx_mem[e];
-    mem_copy(m, imp_senders, n * 32);
-    mem_copy(m + n * 32, imp_kept, n * 32);
-    mem_copy(m + n * 64, imp_kept_logs, imp_kept_used);
-    mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
+    vtx_mem_copy(vtx_rxm(e, 0, n * 32), imp_senders, n * 32);
+    vtx_mem_copy(vtx_rxm(e, n * 32, n * 32), imp_kept, n * 32);
+    vtx_mem_copy(vtx_rxm(e, n * 64, u), imp_kept_logs, u);
+    vtx_mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
     vt_rx_num[e] = imp_kept_num;
     vt_rx_n[e] = n;
-    vt_rx_used[e] = imp_kept_used;
+    vt_rx_used[e] = u;
     vt_rx_reached[e] = reached;
     vt_rx_ok[e] = 1;
     vt_rx_next = (e + 1) % VT_RXN;
-    vt_n_rxsave = vt_n_rxsave + 1;
+    vt_n_rxsave = wadd(vt_n_rxsave, 1);
     return 1;
 }
 
@@ -777,16 +934,20 @@ fn vt_rx_load(d32: u64) -> u64 {
     while e < VT_RXN fuel 4 {
         if vt_rx_ok[e] == 1 && mem_eq(bufaddr(vt_rx_dig) + 32 * e, d32, 32) == 1 {
             let n = vt_rx_n[e];
-            let m = vt_rx_mem[e];
-            mem_copy(imp_senders, m, n * 32);
-            mem_copy(imp_kept, m + n * 32, n * 32);
-            mem_copy(imp_kept_logs, m + n * 64, vt_rx_used[e]);
+            let u = vt_rx_used[e];
+            if n > IMP_MAX_TX || u > IMP_KEPT_CAP {
+                rt_fatal(70);   // vt_rx_save keeps n <= IMP_MAX_TX, u <= IMP_KEPT_CAP
+                return 0;
+            }
+            vtx_mem_copy(imp_senders, vtx_rxm(e, 0, n * 32), n * 32);
+            vtx_mem_copy(imp_kept, vtx_rxm(e, n * 32, n * 32), n * 32);
+            vtx_mem_copy(imp_kept_logs, vtx_rxm(e, n * 64, u), u);
             imp_kept_num = vt_rx_num[e];
             imp_kept_n = n;
-            imp_kept_used = vt_rx_used[e];
+            imp_kept_used = u;
             imp_kept_over = 0;
             imp_exec_reached = vt_rx_reached[e];
-            vt_n_rxhit = vt_n_rxhit + 1;
+            vt_n_rxhit = wadd(vt_n_rxhit, 1);
             return 1;
         }
         e = e + 1;
@@ -799,36 +960,40 @@ fn vt_rx_load(d32: u64) -> u64 {
 // more on the committed state when the RPC wants its receipts and its own
 // execution's were not kept (vt_rx_load).
 @effect(final) fn vt_fin_ovl(n: u64) -> u64 {
+    if n > VT_DEPTH {
+        rt_fatal(70);
+        return 0;
+    }
     let e = vt_at(n, 0, 0);
     let rx = vt_wants_receipts();
     let i = 0;
     while e == 0 && i < n fuel VT_DEPTH {
-        let c = vt_chain[i];
+        let c = vt_link(i);
         let d = vt_dig + c * 32;
         // receipts from the execution that made its overlay, if kept
         let kept = 0;
-        if rx == 1 && ovl_has(d) == 1 {
+        if rx == 1 && vtx_ovl_has(d) == 1 {
             kept = vt_rx_load(d);
         }
-        if kept == 0 && (rx == 1 || ovl_has(d) == 0) {
+        if kept == 0 && (rx == 1 || vtx_ovl_has(d) == 0) {
             // on the committed state: kept again when it had no overlay
             // (none was free), else executed for its receipts only
-            state_abort();
-            if ovl_open(vt_tip) != IF_OK {
+            vtx_state_abort();
+            if vtx_ovl_open(vt_tip) != IF_OK {
                 e = U_CAP;
             } else {
                 e = vt_parent_at(0);
             }
             if e == 0 {
                 e = vt_apply(c, 0);
-                vt_n_rx = vt_n_rx + 1;
+                vt_n_rx = wadd(vt_n_rx, 1);
             }
-            if e == 0 && ovl_has(d) == 0 && ovl_seal(d) != IF_OK {
+            if e == 0 && vtx_ovl_has(d) == 0 && vtx_ovl_seal(d) != IF_OK {
                 e = U_CAP;
             }
-            state_abort();
+            vtx_state_abort();
         }
-        if e == 0 && ovl_commit(d) != IF_OK {
+        if e == 0 && vtx_ovl_commit(d) != IF_OK {
             e = U_CAP;
         }
         if e != 0 {
@@ -837,19 +1002,19 @@ fn vt_rx_load(d32: u64) -> u64 {
         vt_code[c] = 0;
         if mp_on == 1 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
             mp_tr_num = vt_num[c];
-            mp_seen(0);
+            vtx_mp_seen(0);
         }
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
-        vt_n_final = vt_n_final + 1;
-        vt_committed(c);
+        vt_n_final = wadd(vt_n_final, 1);
+        vtx_committed(c);
         i = i + 1;
     }
     if e != 0 {
         // a finalized block that does not import here: the node has
         // diverged (or lacks a hook); keep the tip and report it
         vt_last_code = e;
-        vt_n_finfail = vt_n_finfail + 1;
+        vt_n_finfail = wadd(vt_n_finfail, 1);
     }
     vt_free_below();
     vt_prune();
@@ -860,20 +1025,24 @@ fn vt_rx_load(d32: u64) -> u64 {
 @grant(final) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vt_init();
     if cert != 0 && vt_cert_ok(digest, epoch, view, cert, certlen) == 0 {
-        vt_n_certbad = vt_n_certbad + 1;
+        vt_n_certbad = wadd(vt_n_certbad, 1);
         return 0;
     }
     if vt_have_tip == 1 && mem_eq(digest, vt_tip, 32) == 1 {
         return 0;
     }
     let s = vt_find(digest);
-    if s == VT_NONE {
-        vt_n_finfail = vt_n_finfail + 1;
+    if s >= VT_N {
+        vt_n_finfail = wadd(vt_n_finfail, 1);
         return 0;
     }
     let n = vt_path(s);
     if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
-        vt_n_finfail = vt_n_finfail + 1;
+        vt_n_finfail = wadd(vt_n_finfail, 1);
+        return 0;
+    }
+    if n > VT_DEPTH {
+        rt_fatal(70);       // vt_path's chain is at most VT_DEPTH long
         return 0;
     }
     if ovl_on() == 1 {
@@ -882,14 +1051,14 @@ fn vt_rx_load(d32: u64) -> u64 {
     vt_rewind();
     let i = 0;
     while i < n fuel VT_DEPTH {
-        let c = vt_chain[i];
+        let c = vt_link(i);
         let e = vt_apply(c, 0);
         vt_code[c] = e;
         if e != 0 {
             // A finalized block that does not import here: the node has
             // diverged (or lacks a hook); keep the tip and report it.
             vt_last_code = e;
-            vt_n_finfail = vt_n_finfail + 1;
+            vt_n_finfail = wadd(vt_n_finfail, 1);
             vt_rewind();
             return 0;
         }
@@ -897,14 +1066,14 @@ fn vt_rx_load(d32: u64) -> u64 {
         // verified or proposed may still be nullified, and its
         // transactions must stay to be proposed again)
         mp_tr_num = vt_num[c];
-        mp_seen(0);
-        state_commit();
+        vtx_mp_seen(0);
+        vtx_state_commit();
         vt_set_tip(c);
         vt_st[c] = VT_VALID;
-        vt_n_final = vt_n_final + 1;
+        vt_n_final = wadd(vt_n_final, 1);
         // committed: the JSON-RPC's head moves (node/val_rpc.tl; no-op in
         // node/val_rpc_none.tl)
-        vt_committed(c);
+        vtx_committed(c);
         i = i + 1;
     }
     // Free every slot at or below the new tip.
@@ -918,5 +1087,3 @@ fn vt_rx_load(d32: u64) -> u64 {
     vt_rewind();
     return 0;
 }
-
-@legacy;
