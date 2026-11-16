@@ -171,7 +171,7 @@ fn tlc_is(a: u64, o: u64) -> u64 {
 }
 
 // rt.tl's out buffer to stderr instead of stdout.
-@trusted("raw write(2) of out[0..n_out], n_out <= OUT_CAP") fn tlc_eflush() -> u64 {
+@total fn tlc_eflush() -> u64 {
     sys_write_part(2, bufaddr(out), 0, n_out);
     n_out = 0;
     return 0;

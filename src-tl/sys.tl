@@ -26,7 +26,7 @@ var sys_junk: [u8; 4096];
 var sys_stb: [u8; 8];
 var sys_envp: [u8; 8];
 
-@trusted("syscall: close(2)") fn sys_close(fd: u64) -> u64 {
+@total fn sys_close(fd: u64) -> u64 {
     return syscall6(SYS_CLOSE, fd, 0, 0, 0, 0, 0);
 }
 
@@ -66,7 +66,7 @@ fn sys_argv(i: u64) -> u64 {
 // when it holds cap bytes or more. Short reads, EINTR and EAGAIN are
 // retried, so a busy machine or a shared non-blocking descriptor never
 // turns into a spurious read failure.
-fn sys_read_file(path: u64, dst: u64, cap: u64) -> u64 {
+@span(dst, cap) fn sys_read_file(path: u64, dst: u64, cap: u64) -> u64 {
     let fd = sys_open(path, 0, 0);
     if slt(fd, 0) == 1 {
         return U64_ALL;
@@ -125,7 +125,7 @@ fn sys_load_src(path: u64) -> u64 {
 // Write n bytes at addr to the file at path (created or truncated, 0644);
 // 1 on failure.
 // write(2) of addr[k..n) to fd (k < n): the raw result.
-@trusted("syscall: write(2)") fn sys_write_part(fd: u64, addr: u64, k: u64, n: u64) -> u64 {
+@total @span(addr, n) fn sys_write_part(fd: u64, addr: u64, k: u64, n: u64) -> u64 {
     if n > 1099511627776 {
         return wsub(0, 22);
     }
@@ -141,7 +141,7 @@ fn sys_load_src(path: u64) -> u64 {
 // Write n bytes at addr to the file path (created or truncated); 1 on failure.
 // Halts (70) on more than 2^40 bytes, if write(2) reports more bytes than
 // asked, or after 2^30 rounds without finishing (the old fuel trap).
-@total fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
+@total @span(addr, n) fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
     if n > 1099511627776 {
         rt_fatal(70);
         return 1;
@@ -204,7 +204,7 @@ fn sys_fork_capture() -> u64 {
 
 // Read the captured child's whole output into dst (at most cap bytes, the
 // rest is drained and dropped); returns the bytes kept.
-fn sys_collect(dst: u64, cap: u64) -> u64 {
+@span(dst, cap) fn sys_collect(dst: u64, cap: u64) -> u64 {
     let n = 0;
     let junk = bufaddr(sys_junk);
     if cap > 1099511627776 || dst > 140737488355328 {
@@ -259,7 +259,7 @@ fn sys_wait(pid: u64) -> u64 {
 // the path) with stdout captured into dst (cap bytes); returns the kept
 // length and leaves the exit status in sys_status.
 var sys_status: u64;
-fn sys_run_capture(av: u64, dst: u64, cap: u64) -> u64 {
+@span(dst, cap) fn sys_run_capture(av: u64, dst: u64, cap: u64) -> u64 {
     let pid = sys_fork_capture();
     if pid == 0 {
         let envp = bufaddr(sys_envp);
@@ -315,7 +315,7 @@ fn sys_spawn_pipes(av: u64) -> u64 {
 }
 
 // Write n bytes at addr to fd; 1 on failure.
-fn sys_write_all(fd: u64, addr: u64, n: u64) -> u64 {
+@span(addr, n) fn sys_write_all(fd: u64, addr: u64, n: u64) -> u64 {
     let k = 0;
     if n > 1073741824 {
         rt_fatal(1);
