@@ -677,6 +677,16 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
         rfr_main = 1;
         return rpc_fail(1, 32601, rm_nometh);
     }
+    // the call's place among the request's eth_sendRawTransaction calls:
+    // answering one that staging staged (rfr_cs) needs no second hex decode
+    let ci = rfr_ci;
+    rfr_ci = rfr_ci + 1;
+    if ci < RFR_MAXB {
+        if rfr_ph == 2 && rfr_cs[ci] == 1 {
+            return rfr_reply();
+        }
+        rfr_cs[ci] = 0;
+    }
     pl_init();
     if rpc_np < 1 {
         return flt_no_more();
@@ -704,6 +714,9 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
         }
         let e = rfr_stg + rfr_ns * RFR_ES;
         rfr_ns = rfr_ns + 1;
+        if ci < RFR_MAXB {
+            rfr_cs[ci] = 1;
+        }
         store64(e, n);
         store64(e + 8, 0);
         mem_copy(e + RFR_EBYTES, pl_buf, n);
@@ -733,6 +746,13 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
         rs_pool_release();
         return 0;
     }
+    return rfr_reply();
+}
+
+// Answering (rfr_ph 2): the next staged call's answer from the validator.
+var rfr_cs: [u8; 4096];      // per call (rfr_ci): 1 staged
+var rfr_ci: u64;
+fn rfr_reply() -> u64 {
     let e2 = rfr_stg + rfr_k * RFR_ES;
     rfr_k = rfr_k + 1;
     if load64(e2 + 72) == 0 {
@@ -771,6 +791,7 @@ fn rfr_stage(p: u64, n: u64) -> u64 {
     rfr_hold_wait(p, n);
     rfr_ph = 1;
     rfr_ns = 0;
+    rfr_ci = 0;
     rfr_main = 0;
     rpc_handle(p, n);
     rfr_flush();
@@ -824,6 +845,7 @@ fn rfr_answer(p: u64, n: u64) -> u64 {
     }
     rfr_ph = 2;
     rfr_k = 0;
+    rfr_ci = 0;
     rpc_handle(p, n);
     rfr_ph = 0;
     return 0;

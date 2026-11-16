@@ -339,11 +339,35 @@ var rj_lfalse: [u8; 8] = "false";
     return i;
 }
 
+// 1 when none of the eight bytes of v is a quote or a backslash (the
+// zero-byte test on v xor each): string scans step over such words whole,
+// as a raw transaction's hex is all of them.
+@total fn rq_plain8(v: u64) -> u64 {
+    let q = v ^ 2459565876494606882;     // 0x22 in every byte
+    let s = v ^ 6655295901103053916;     // 0x5c
+    let t = (wsub(q, 72340172838076673) & (q ^ 18446744073709551615)) | (wsub(s, 72340172838076673) & (s ^ 18446744073709551615));
+    if (t & 9259542123273814144) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 // i at the opening quote: the index after the closing one, or 0.
 @span(b, n) @pre(n <= 268435456 && i < n) fn rq_str_end_i(b: u64, n: u64, i: u64) -> u64 {
     let j = i + 1;
     let esc = 0;                 // the previous byte was an unescaped backslash
-    while j < n fuel 268435456 {
+    let k = 0;                   // iterations (each moves j on): the fuel's bound
+    while j < n && k < n fuel 268435456 {
+        k = k + 1;
+        if esc == 0 && n - j >= 8 {
+            if rq_plain8(load64(b + j)) == 1 {
+                j = j + 8;
+                continue;
+            }
+        }
+        if j >= n {
+            return 0;
+        }
         let c = load8(b + j);
         if esc == 1 {
             esc = 0;
@@ -371,7 +395,18 @@ var rj_lfalse: [u8; 8] = "false";
         let d = 0;
         let s = 0;               // inside a string
         let esc = 0;             // the previous string byte was an unescaped backslash
-        while p < n fuel 268435456 {
+        let k = 0;               // iterations (each moves p on): the fuel's bound
+        while p < n && k < n fuel 268435456 {
+            k = k + 1;
+            if s == 1 && esc == 0 && n - p >= 8 {
+                if rq_plain8(load64(b + p)) == 1 {
+                    p = p + 8;
+                    continue;
+                }
+            }
+            if p >= n {
+                return 0;
+            }
             c = load8(b + p);
             if s == 1 {
                 if esc == 1 {

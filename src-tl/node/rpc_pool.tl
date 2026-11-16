@@ -1122,6 +1122,7 @@ var pl_a64: [u64; PL_N];           // pl_akey of its sender
 var pl_anx: [u64; PL_N];           // the sender's next entry + 1, 0 none
 var pl_apv: [u64; PL_N];           // and the one before it + 1
 var pl_cc: [u64; PL_N];            // 1: nonces from the head state's to this one all pooled
+var pl_aq: [u64; PL_N];            // on a sender's first entry: its queued entries (pl_nqueued)
 var pl_gen: [u64; PL_N];           // the block pass that last classified it
 var pl_tsn: [u64; PL_N];           // that pass's state nonce for it
 var pl_fr: [u64; PL_N];            // free slots
@@ -1406,6 +1407,7 @@ fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
     pl_anx[i] = 0;
     if f == PL_NONE {
         pl_ix_put(2, i);
+        pl_aq[i] = 0;
     } else {
         pl_anx[i] = pl_anx[f];
         pl_apv[i] = f + 1;
@@ -1430,6 +1432,12 @@ fn pl_remove(i: u64) -> u64 {
     }
     let p = pl_apv[i];
     let nx = pl_anx[i];
+    if pl_sub[i] == PL_QUEUED {
+        pl_aqadd(i, p, 0);
+    }
+    if p == 0 && nx != 0 {
+        pl_aq[nx - 1] = pl_aq[i];
+    }
     if p != 0 {
         pl_anx[p - 1] = nx;
         if nx != 0 {
@@ -1477,6 +1485,12 @@ fn pl_resub(i: u64) -> u64 {
         pl_new[i] = 0;
     }
     if pl_sub[i] != sub {
+        if pl_sub[i] == PL_QUEUED {
+            pl_aqadd(i, 1, 0);
+        }
+        if sub == PL_QUEUED {
+            pl_aqadd(i, 1, 1);
+        }
         let c = 2 * pl_sub[i] + pl_loc[i];
         pl_cn[c] = pl_cn[c] - 1;
         pl_cb[c] = pl_cb[c] - pl_len[i];
@@ -1960,21 +1974,36 @@ fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) 
     return 1;
 }
 
-// The sender's queued entries (every lane), counted up to lim.
+// The sender's queued entries (every lane), up to lim: the count its first
+// entry keeps (pl_aq, which pl_resub and pl_remove move), not a walk of its
+// list, which a sender with thousands pooled made the admission's cost.
 fn pl_nqueued(a20: u64, lim: u64) -> u64 {
-    let c = 0;
     let j = pl_afirst(a20);
-    while j != PL_NONE && c < lim fuel PL_N {
-        if pl_sub[j] == PL_QUEUED {
-            c = c + 1;
-        }
-        if pl_anx[j] == 0 {
-            j = PL_NONE;
-        } else {
-            j = pl_anx[j] - 1;
-        }
+    if j == PL_NONE {
+        return 0;
     }
-    return c;
+    if pl_aq[j] < lim {
+        return pl_aq[j];
+    }
+    return lim;
+}
+
+// Entry i's sender's queued count (on its first entry: i itself when p, its
+// pl_apv, is 0) one up (up 1) or down.
+fn pl_aqadd(i: u64, p: u64, up: u64) -> u64 {
+    let f = i;
+    if p != 0 {
+        f = pl_afirst(pl_from + i * 32);
+    }
+    if f == PL_NONE {
+        return 0;
+    }
+    if up == 1 {
+        pl_aq[f] = pl_aq[f] + 1;
+    } else if pl_aq[f] != 0 {
+        pl_aq[f] = pl_aq[f] - 1;
+    }
+    return 0;
 }
 
 // Room in subpool sub for a newcomer of n bytes at depth dep (the decoded

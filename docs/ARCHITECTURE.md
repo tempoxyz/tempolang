@@ -32,6 +32,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| Mempool admission cost per transaction: a sender's queued count kept on its first pool entry (node/rpc_pool.tl pl_aq) instead of a walk of its list on each admission; front workers answer staged eth_sendRawTransaction calls without decoding their hex again (node/rpc_workers.tl rfr_cs); JSON string scans step over 8-byte words with no quote or backslash (node/rpc_json.tl rq_plain8) | tlnet (5 tl validators, split on, TL_RPC_HOLD=0), 60,000 signed transfers from 5 senders blasted into one over 8 connections, four interleaved pairs on the shared 5-core Hand (load 12-17): acked 32,206 / 31,266 / 43,541 / 37,783 tx/s against main's 21,329 / 23,103 / 26,338 / 34,013 (mean 36.2k against 26.2k, +38%); 43.9k against 31.6k admitted per mempool-process CPU-second (+39%); digests agree at every height in all eight | this PR | squash of this PR | Hand: tlnet blast with per-thread /proc CPU, perf on the front workers |
 | TL_PARX windows sized by transactions (exec/par_ahead.tl pax_auto: 16,384 per worker, at least two blocks; every transaction in a window), the importer never waiting on a worker, on synth.sh's 200 x 16,000 chain | every block all_ok (3,216,000 txs, 170.7 Ggas, parx_txs=3,216,000); replay Mgas/s on the shared 5-core Hand, two sessions: sequential 762 and 1,088 (1 core); TL_PARX=3 at 4 cores (2 workers, async roots) 2,348 (3.08x) and 2,891 / 2,830 (2.6x), main's 1,240 in the first; TL_PARX=1 at 2 cores 1,531 (2.01x; main's TL_PARX_WIN=13 was 856) | this PR | squash of this PR | Hand: q/bj-38 CORES='1 2 4' TXS_SWEEP=65536 SKIP_SYNTH=1 over ~/lanes/r-bench-out/h200, then 4 runs, under ~/lanes/.replay.lock |
 | Synthetic heavy replay chain (scripts/node-replay/synth.sh): 200 blocks of 16,000 payments-like transactions from 100,000 senders, deterministic from a seed, replayed from a follower snapshot of block 0 | every state root, receipts root, bloom and gas matched (all_ok=200; 3,216,000 txs, 170.7 Ggas); replay Mgas/s, medians of 2 interleaved rounds: sequential 1,027 (1 core), 1,034 (2), 1,024 (4); TL_PARX=c-1 1,232 at 2 cores (1.20x), 1,318 at 4 (1.28x), with 2.2-2.4M of the 3.2M transactions outside any TL_PARX window (a window takes blocks while their transactions fit PAX_CAP 262,144); TL_PARX_WIN=13 at 4 cores 1,691 (1.65x, one round), at 2 cores 856 (shared 5-core Hand) | [#438](https://github.com/tempoxyz/tempolang/pull/438) | [5779410240](https://github.com/tempoxyz/tempolang/commit/5779410240) | Hand: synth.sh BLOCKS=200 TXS=16000 ACCOUNTS=100000, then q/bj-35 CORES='1 2 4' ROUNDS=2 SEQ_ALL=1 under ~/lanes/.replay.lock |
 | tl validators gossip each transaction once, on channel 6 only: no eth/68 announcements between tl validators, no re-gossip when the pool offers its entries again after a block, a peer's copy of a pooled or committed transaction dropped by hash before recovery, the sender in channel 6 batches for late recovery jobs (node/val_glue.tl, node/val_rpc.tl, node/rpc_pool.tl, net/dpeers.tl) | tl x4, blast.sh 45 s into every RPC, committed tx/s main vs head: 15,000 tx/s 792-2,678 (4 runs) vs 7,055, longest finalization gap 42.9 s vs 4.3 s; 5,000 tx/s 4,755 vs 4,980, p99 finalize 1,855 vs 890 ms; 10,000 tx/s 5,515 vs 3,123 (one pair); peers' duplicates 634,538-1,280,183 vs 0-10,723 (shared 5-core Hand) | [#450](https://github.com/tempoxyz/tempolang/pull/450) | [c2a0a8fe92](https://github.com/tempoxyz/tempolang/commit/c2a0a8fe926905b7b4aee2adad0ab424df067d73) | Hand: 4-slot localnet, up.sh TL_HTTP=1, scripts/mixnet/blast.sh; box: ~/pyramid-workspace/q/bj-37.sh |
@@ -3381,6 +3382,20 @@ the 16,986/s refused were the pool's "txpool is full" answers (the queued
 subpool at its 50,000 cap and #549's shed nonce lanes: the generator never
 resends a refused nonce), with no ready ring, gossip ring or block record
 dropped (ready put/drop 6.7M/0). Those runs predate the hold.
+
+The mempool process's cost per admitted transaction (the same tlnet on the
+Hand, 60,000 transfers blasted into one validator, perf on its front
+workers): before, batched secp256k1 recovery was 40% of the front workers
+(one inversion per batch already, crypto/hooks.tl srq_flush), the JSON scan
+and hex decode of each call 34% (rq_skip_i, rq_hex, rq_str_end_i: each raw
+transaction's hex was scanned to skip it, then decoded twice, once to stage
+it and again to answer it), and the mempool thread itself walked each
+sender's pool list per admission (pl_nqueued), which a sender with
+thousands queued made the largest cost of the drain. Now the sender's
+queued count lives on its first entry (pl_aq, moved by pl_resub and
+pl_remove), a staged call is answered from its staging record (rfr_cs), and
+string scans step eight bytes at a time; the JSON share fell to 24% and
+recovery is 47%, so the next cut is recovery itself.
 
 Encoded answers (`node/rpc_cache.tl`): each stored block's eth_getBlockBy*
 objects (hashes and full), its receipts and its logs are kept as the exact
