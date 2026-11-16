@@ -182,6 +182,7 @@ document until it has them.
 | The validator driver checks (drivers/sx_validator.tl leaves `@legacy`) | drivers 3,588 of 33,499 function lines checked (10.7%, from 1,165, 3.5%); sx_validator.tl 33 `@trusted` lines of 3,205 (1.0%: fsync, clock_gettime, sys_argv and the still-`@legacy` node/val_glue.tl hooks); src-tl 91,556 of 283,621 (32.3%, from 31.4%). The network block path sb_parse / vd_on_block / vd_block_epoch / vd_on_notar / vd_on_bf / vd_on_srcert takes `@span(b, n)` from the receive buffer (mem_sl of np_g_buf), the arena pointer globals became fixed arrays, and tests/safety reject_val_* show an out-of-span (b, n) read in that path is a compile error | #564 | e01b92879 | scripts/meter.sh |
 | The validator glue checks (node/val_glue.tl leaves `@legacy`; drivers/sx_validator.tl's vd_argcpy and vd_node_* forwarders drop `@trusted`) | node 9,510 of 67,267 function lines checked (14.1%, from 6,779, 10.1%); val_glue.tl 0 checker violations (from 1,015 with `@legacy` dropped); its trust is 9 counted arena/syscall accessors and one forwarder per call into a still-`@legacy` node file (68 `vgl_*`); vd_argcpy copies through vd_argv's `@span(return, 4097)`, node_propose passes vt_rawb(s, vt_len[s]) spans to rv_store / sb_parse; src-tl 94,569 of 284,477 (33.2%, from 32.3%), 1,124 `@trusted` functions (from 1,056); tests/safety reject_val_view_next and reject_val_iq_len show the removed view and queue-length guards are compile errors | #569 | 0d4508ffb | scripts/meter.sh |
 | The voter and vpx check (node/voter.tl, node/vpx.tl leave `@legacy`; val_glue.tl's 13 vgl_vt_* / vgl_vpx_* forwarders and vpx.tl's 2 vpl_vt_* forwarders deleted, callers call the checked functions directly) | src-tl 95,878 of 284,777 lines checked (33.7%, from 33.2%), node/ 10,819 (16.0%, from 14.2%), 1,197 `@trusted` functions (from 1,124: the voter's and vpx's arena span accessors over vt_raw, vt_dig, vt_par and the vpx tables, each naming its allocation site); check0 on the validator build: 0 violations; tests/safety reject_vt_keep_slot shows the removed slot-index and size guards are compile errors | (this PR) | (pending) | scripts/meter.sh |
+| rlp, vectors, fin, spv and mempool check (node/rlp.tl, vectors.tl, fin.tl, spv.tl, mempool.tl leave `@legacy`; val_glue.tl's 20 `vgl_*` forwarders into them drop) | node 10,993 of 67,759 function lines checked (16.2%, from 9,530, 14.2%); the five files 0 checker violations in the validator build (from 342 with `@legacy` dropped) and the follower build still 0; their trust is span getters for arena and mmap blocks (enc_at, nfin_*p, spv_*p, mp_*p), raw syscalls (read, open, clock_gettime, fork, nanosleep) and one forwarder per call into a still-`@legacy` file; val_glue.tl keeps 48 `vgl_*` forwarders (from 68) and gains vg_empty_root / vg_empty_ommers for import.tl's 32-byte hashes; src-tl 96,052 of 284,969 (33.7%, from 33.2%), 1,149 `@trusted` functions (from 1,124); tests/node/run.sh vectors unchanged | (this PR) | (pending) | scripts/meter.sh; tests/node/check0/run.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -1903,6 +1904,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/sxres.tl` | `sq_xb` | sq_xbuf is 0 or the SQ_ZB-byte block sq_init made (its only assignment); halts on 0 |
 | `src-tl/net/sxres.tl` | `sq_fb` | sq_fbuf is 0 or the SQ_FB-byte block sq_init made (its only assignment); halts on 0 |
 | `src-tl/net/sxres.tl` | `sq_txb` | sq_tx is 0 or the SQ_TXN-byte block sq_init made (its only assignment); halts on 0 |
+| `src-tl/node/fin.tl` | `nfin_idsp` | nfin_ids is 0 or the 96 * NFIN_SLOTS-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
+| `src-tl/node/fin.tl` | `nfin_bufp` | nfin_buf is 0 or the 4096-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
+| `src-tl/node/fin.tl` | `nfin_ltidp` | nfin_lt_id is 0 or the 96-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
+| `src-tl/node/fin.tl` | `nfin_id96` | id is a nonzero nfin_identity result: one of the NFIN_SLOTS 96-byte entries of nfin_ids or the 96-byte nfin_anchor (arena blocks nfin_init allocated, never freed); halts otherwise |
+| `src-tl/node/fin.tl` | `nfin_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/node/handler.tl` | `hd_afm` | hd_a_fm is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0 |
 | `src-tl/node/handler.tl` | `hd_ftok` | hd_fee_token is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0 |
 | `src-tl/node/handler.tl` | `hd_vtok` | hd_val_tok is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0 |
@@ -1941,8 +1947,20 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `cr_back` | cr_ev: an append to the trace map, bounded by CR_SZ |
 | `src-tl/node/import.tl` | `cr_mark` | appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ |
 | `src-tl/node/import.tl` | `imp_rc_pin` | sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m |
+| `src-tl/node/mempool.tl` | `mp_sys_open` | open(2) of the caller's 0-terminated path, O_RDONLY   O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer) |
 | `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
 | `src-tl/node/mempool.tl` | `mp_hash_of` | mp_h is 0 or the MP_N * 32-byte arena block mp_init allocated (its only assignment); halts on 0 and on s >= MP_N |
+| `src-tl/node/mempool.tl` | `mp_hhp` | mp_hh is 0 or the 32-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0 |
+| `src-tl/node/mempool.tl` | `mp_lbp` | mp_lb is 0 or the MP_LB-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0 |
+| `src-tl/node/mempool.tl` | `mp_txp` | mp_tx is 0 or the MP_MAXTX-byte arena block mp_init allocated (its only assignment; the arena never frees); halts on 0 |
+| `src-tl/node/mempool.tl` | `mp_key` | load64 of the caller's hash: every caller passes a 32-byte hash (mp_hh, a slot's mp_h entry, a driver's or RPC request's hash buffer), as callers pass mem_eq its buffers |
+| `src-tl/node/mempool.tl` | `mp_read_lb` | a raw read syscall from mp_fd into mp_lb + ll for MP_LB - ll bytes: mp_lb is the MP_LB-byte arena block mp_init allocated (its only assignment); halts on mp_lb 0 or ll > MP_LB |
+| `src-tl/node/mempool.tl` | `mp_tr_us` | a raw clock_gettime(CLOCK_REALTIME) syscall into the 16-byte global mp_trts and its two words read back; the sum's checked ops still trap |
+| `src-tl/node/mempool.tl` | `mp_enc_tx_2718` | node/tempo.tl's enc_tx_2718 (@legacy, not checked yet) |
+| `src-tl/node/mempool.tl` | `sc_sys_open` | open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall) |
+| `src-tl/node/mempool.tl` | `sc_sys_read` | a raw read syscall from fd into the 65536-byte global sc_envb's bytes [n, 65536); halts unless n <= 65536 |
+| `src-tl/node/mempool.tl` | `sc_sys_close` | a raw close syscall of fd |
+| `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
 | `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
 | `src-tl/node/pc.tl` | `np_tw` | scratch word k of np_w, arena_alloc(32 * 64) at np_init |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
@@ -1968,7 +1986,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_vc.tl` | `vc_w` | word k of vc_b, its init: arena_alloc(32 * 32); k <= 26; before the init vc_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_vc2.tl` | `v2_w` | word k of v2_b, its init: arena_alloc(32 * 40); k <= 38; before the init v2_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_zone.tl` | `zc_wd` | word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
+| `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc.tl` | `rs_rec` | callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem |
 | `src-tl/node/rpc_call.tl` | `rc_al_at` | rc_al_a is 0 or the 32 * RC_ALMAX-byte block rc init allocated (its only assignment); halts on 0 and on i >= RC_ALMAX |
 | `src-tl/node/rpc_fee.tl` | `rf_inv` | rpc.tl rpc_inv: writes the -32602 invalid-params error |
@@ -1998,6 +2018,30 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
+| `src-tl/node/spv.tl` | `spv_nanosleep` | nanosleep (35) on spv_ts, this file's 16-byte timespec |
+| `src-tl/node/spv.tl` | `spv_getpid` | getpid (39): no memory argument |
+| `src-tl/node/spv.tl` | `spv_fork` | fork (57): no memory argument; the child runs spv_child |
+| `src-tl/node/spv.tl` | `spv_yield` | sched_yield (24): no memory argument |
+| `src-tl/node/spv.tl` | `spv_getppid` | getppid (110): no memory argument |
+| `src-tl/node/spv.tl` | `spv_exit_group` | exit_group (231): no memory argument, does not return |
+| `src-tl/node/spv.tl` | `spvl_spv_env` | node/val_rpc.tl's spv_env (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_spv_mmap` | node/val_rpc.tl's spv_mmap (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_spv_cg` | node/val_rpc.tl's spv_cg (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_spv_rput` | node/val_rpc.tl's spv_rput (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_spv_rget` | node/val_rpc.tl's spv_rget (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_spv_take_block` | node/val_rpc.tl's spv_take_block (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_state_begin_block` | node/state_full.tl's state_begin_block (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_ovl_ws_apply` | node/state_full.tl's ovl_ws_apply (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_state_par_settle` | node/state_full.tl's state_par_settle (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_ovl_mirror_init` | node/state_full.tl's ovl_mirror_init (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_ovl_mirror2` | node/state_full.tl's ovl_mirror2 (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_rfr_start` | node/rpc_workers.tl's rfr_start (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spvl_imp_pdeath` | node/import.tl's imp_pdeath (@legacy, not checked yet) |
+| `src-tl/node/spv.tl` | `spv_ctlp` | spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with spv_mmap (its only assignment; never unmapped); halts on 0 |
+| `src-tl/node/spv.tl` | `spv_sbp` | spv_sb is 0 or the SPV_SB-byte nd_mmap mapping spv_start made (its only assignment; never unmapped); halts on 0 |
+| `src-tl/node/spv.tl` | `spv_ehp` | spv_eh is 0 or the SPV_EH-byte arena block spv_start allocated (its only assignment; the arena never frees); halts on 0 |
+| `src-tl/node/val_glue.tl` | `vg_empty_root` | node/import.tl's imp_empty_root: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
+| `src-tl/node/val_glue.tl` | `vg_empty_ommers` | node/import.tl's imp_empty_ommers: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
 | `src-tl/node/val_glue.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
 | `src-tl/node/val_glue.tl` | `vga_vtpar` | vt_par is the VT_N * 32-byte arena block vt_init allocated (voter.tl, its only assignment; the arena never frees); halts on 0 and on s >= VT_N |
@@ -2012,13 +2056,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgc_v32` | vt_dig (VT_N * 32 bytes), vt_tip and vt_ctx_leader (32 bytes each) are assigned only in vt_init (run here when it has not run), to nd_alloc of those sizes (arena blocks; the arena never frees); halts on k > VT_N + 1 or a 0 pointer |
 | `src-tl/node/val_glue.tl` | `vgc_fx` | pr_fx is 0 or the PR_FX_SZ-byte shared mapping pr_fork made (its only assignment, never unmapped); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
-| `src-tl/node/val_glue.tl` | `vgl_enc_list_begin` | node/rlp.tl's enc_list_begin (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_enc_list_end` | node/rlp.tl's enc_list_end (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_enc_str` | node/rlp.tl's enc_str (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_enc_u64` | node/rlp.tl's enc_u64 (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_get_dec` | node/vectors.tl's get_dec (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_get_hex` | node/vectors.tl's get_hex (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_get_tag` | node/vectors.tl's get_tag (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_now_ms` | node/import.tl's imp_now_ms (@legacy, not checked yet) |
@@ -2026,13 +2063,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_px_summary` | node/import.tl's imp_px_summary (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_st_summary` | node/import.tl's imp_st_summary (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_mem_copy` | node/rlp.tl's mem_copy (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_mp_add` | node/mempool.tl's mp_add (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_mp_find` | node/mempool.tl's mp_find (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_mp_open` | node/mempool.tl's mp_open (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_mp_poll` | node/mempool.tl's mp_poll (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_nfin_init` | node/fin.tl's nfin_init (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_nfin_learn` | node/fin.tl's nfin_learn (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_begin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_end` | node/propose.tl's pr_end (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_fork` | node/propose.tl's pr_fork (@legacy, not checked yet) |
@@ -2050,9 +2080,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_prestate_slot` | node/state_full.tl's prestate_slot in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_dispatch` | node/propose.tl's rcw_dispatch (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_start` | node/propose.tl's rcw_start (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_read_in` | node/vectors.tl's read_in (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_skip_line` | node/vectors.tl's skip_line (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_skip_sp` | node/vectors.tl's skip_sp (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sn_init` | node/snap.tl's sn_init (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_snap_write` | node/snap.tl's snap_write (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_spv_gin_put` | node/spv.tl's spv_gin_put (@legacy, not checked yet) |
