@@ -1730,7 +1730,7 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
 // our block is then verified as usual. Tempo validators register no
 // channel 6 and are never sent one.
 const VG_ST_TAG = 0xf5;
-const VG_ST_CAP = 1048576;
+const VG_ST_CAP = 8388608;      // 8 MiB: the overlap's selections carry every transaction
 const VG_ST_HDR = 134;          // 2 + 4 * 8 + 32 + 32 + 20 + 8 + 8 (+ extra, hashes)
 const VG_ST_RING = 8;
 const VG_ST_WAIT_MS = 2000;     // a selection whose parent we lack waits this long

@@ -3025,16 +3025,16 @@ fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // selection for the glue to stream: 272 its length (0 none yet), 280 the
 // header timestamp (pr_b_ts), 288 1 once both are written; at PR_FX_SEL
 // the count (u64) and per transaction its hash (32), a length (u64) and
-// that many bytes (the raw transaction when it reached the pool less than
-// PR_FX_FRESH_MS before, else none), val_glue's streamed selection body.
+// that many bytes (the raw transaction, every one while they fit: the
+// peers' pools mostly lack the transactions our RPC took), val_glue's
+// streamed selection body.
 const PR_FX_SZ = 134217728;
 const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
 const PR_FX_WAIT_MS = 200;         // past the build deadline, the child is not waited for
 const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)
-const PR_FX_SEL = 133169152;       // PR_FX_SZ less 1 MiB: the streamed selection
-const PR_FX_SELCAP = 1048000;      // val_glue VG_ST_CAP less its header
-const PR_FX_FRESH_MS = 2000;
+const PR_FX_SEL = 125829120;       // PR_FX_SZ less 8 MiB: the streamed selection
+const PR_FX_SELCAP = 8388400;      // val_glue VG_ST_CAP less its header
 var pr_fx_st: u64;                 // 1: the child streams its selection (val_glue overlap)
 var pr_fx: u64;                    // the shared mapping, 0 none
 var pr_ppid: u64;                  // the validator's pid: rcw workers and the build child die with it
@@ -3074,8 +3074,8 @@ fn pr_fx_reap() -> u64 {
 }
 
 // The child's selection (pr_sel after pr_begin) for the glue to stream
-// (pr_fx_st): its count and per transaction hash, length and, when young
-// and it fits, its bytes, at PR_FX_SEL; then its length, the timestamp and
+// (pr_fx_st): its count and per transaction hash, length and, while they
+// fit, its bytes, at PR_FX_SEL; then its length, the timestamp and
 // the ready flag. Nothing when it does not fit.
 fn pr_fx_selrec(h: u64) -> u64 {
     if pr_nsel == 0 || 8 + 40 * pr_nsel > PR_FX_SELCAP {
@@ -3091,7 +3091,7 @@ fn pr_fx_selrec(h: u64) -> u64 {
         mem_copy(p, mp_h + s * 32, 32);
         store64(p + 32, 0);
         p = p + 40;
-        if mp_now <= mp_t[s] + PR_FX_FRESH_MS && mp_len[s] <= room {
+        if mp_len[s] <= room {
             store64(p - 8, mp_len[s]);
             mem_copy(p, mp_raw[s], mp_len[s]);
             p = p + mp_len[s];
