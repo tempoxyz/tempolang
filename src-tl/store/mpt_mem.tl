@@ -54,6 +54,8 @@ const MM_MAP = 17179869184;
 var mm_lim: u64;       // allocations stop here (a worker: its region's end)
 var mm_gap: u64;       // unused bytes below mm_pp (a parallel build's gaps)
 var mm_fix_at: u64;    // mm_init maps the pool here when it can (0: anywhere)
+var mm_cow_lim: u64;   // path copying below this address (mm_cow_mark; 0: off)
+var mm_cow_pd: u64;    // path copying: pool pages below this one are populated
 
 fn mm_alloc(n: u64) -> u64 {
     let p = mm_pp;
@@ -64,6 +66,9 @@ fn mm_alloc(n: u64) -> u64 {
     mm_pp = mm_pp + n8;
     if mm_pp > mm_hw {
         mm_hw = mm_pp;
+    }
+    if mm_pp > mm_cow_pd && mm_cow_lim != 0 {
+        mm_cow_pop();
     }
     return p;
 }
@@ -92,6 +97,8 @@ fn mm_alloc(n: u64) -> u64 {
     mm_gap = 0;
     mm_pp = mm_pool;
     mm_root_node = 0;
+    // the pool is reused from its start: no path copying after it
+    mm_cow_lim = 0;
     return 0;
 }
 
@@ -104,6 +111,8 @@ fn mm_reset() -> u64 {
     mm_gap = 0;
     mm_pp = mm_pool;
     mm_root_node = 0;
+    // a rebuild reuses the pool from its start: no path copying after it
+    mm_cow_lim = 0;
     return 0;
 }
 
@@ -200,6 +209,7 @@ fn mm_ins(n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
     if n == 0 {
         return mm_leaf(16, k + d, kl - d, v, vl);
     }
+    n = mm_own(n);
     let t = mm_w(n, 0);
     mm_set(n, MM_DIRTY, 1);
     if t == MM_BRANCH {
@@ -221,9 +231,10 @@ fn mm_ins(n: u64, k: u64, kl: u64, d: u64, v: u64, vl: u64) -> u64 {
     if t == MM_LEAF && c == pl && c == kl - d {
         // a new value of an existing leaf goes in its old buffer when it
         // fits there (mm_alloc rounded that to whole words): only this
-        // leaf points at it, so updates take no fresh pool memory
+        // leaf points at it, so updates take no fresh pool memory (but
+        // not below mm_cow_lim: that buffer's page is shared)
         let vp = mm_w(n, MM_VA);
-        if (vl + 8) / 8 > (mm_w(n, MM_VL) + 8) / 8 {
+        if (vl + 8) / 8 > (mm_w(n, MM_VL) + 8) / 8 || vp < mm_cow_lim {
             vp = mm_alloc(vl + 1);
         }
         rlp_copy(vp, v, vl);
@@ -302,6 +313,7 @@ fn mm_del(n: u64, k: u64, kl: u64, d: u64) -> u64 {
     if n == 0 {
         return 0;
     }
+    n = mm_own(n);
     let t = mm_w(n, 0);
     mm_set(n, MM_DIRTY, 1);
     if t == MM_LEAF {
@@ -804,6 +816,86 @@ fn mm_fork_skip(on: u64) -> u64 {
 // to fault one by one as before.
 const MM_POP_MIN = 2097152;
 var mm_popd: u64;      // pool pages below this one are populated
+
+// Path copying, for a process forked with the pool (store/trie_async.tl's
+// state root processes): every pool page it had touched is shared with
+// the parent (and with siblings forked beside it), so writing a node there
+// costs a copy-on-write fault and a 4 KiB copy of its page. mm_cow_mark(),
+// called in each such process after the fork, moves allocation past all of
+// those pages (mm_cow_lim); mm_ins and mm_del then copy a node below
+// mm_cow_lim into a fresh one before they change it (mm_own: the parent's
+// pointer is replaced by their result, as for any subtrie they return),
+// and a leaf's new value takes a fresh buffer there instead of its old one.
+// So such a process never writes a page it shares: only the nodes on the
+// paths it changes are copied, each once, into pages populated MM_POP_MIN
+// at a time (mm_cow_pop) instead of faulted one by one. The roots are the
+// same: a copy has the same words, and the old node is no longer reached.
+fn mm_cow_mark() -> u64 {
+    if mm_pool == 0 || mm_lim != mm_pool + MM_MAP {
+        return 0;
+    }
+    let lim = mm_pp;
+    if mm_hw > lim {
+        lim = mm_hw;
+    }
+    if mm_popd > lim {
+        lim = mm_popd;
+    }
+    lim = (lim + 4095) / 4096 * 4096;
+    if lim + MM_POP_MIN > mm_lim {
+        return 0;
+    }
+    // the skipped bytes are a gap (as a parallel build's): compaction
+    // counts only the bytes in use
+    mm_gap = mm_gap + (lim - mm_pp);
+    mm_pp = lim;
+    mm_hw = lim;
+    mm_popd = lim;
+    mm_cow_pd = lim;
+    mm_cow_lim = lim;
+    return 0;
+}
+
+// Node n, or its fresh copy when n is below mm_cow_lim (see above).
+fn mm_own(n: u64) -> u64 {
+    if n >= mm_cow_lim {
+        return n;
+    }
+    let sz = 128;
+    if mm_w(n, 0) == MM_BRANCH {
+        sz = 256;
+    }
+    mm_pp = (mm_pp + 63) / 64 * 64;
+    let c = mm_alloc(sz);
+    let i = 0;
+    while i < sz / 8 fuel 32 {
+        mm_set(c, i, mm_w(n, i));
+        i = i + 1;
+    }
+    return c;
+}
+
+// Path copying's allocations past mm_cow_pd: the pages up to MM_POP_MIN
+// past the high-water mark populated by one MADV_POPULATE_WRITE (they stay
+// zero, as mm_node expects above mm_hw).
+fn mm_cow_pop() -> u64 {
+    // mm_prefault (st_sync) may have populated past mm_cow_pd already
+    let lo = mm_cow_pd;
+    if mm_popd > lo {
+        lo = mm_popd;
+    }
+    let hi = (mm_hw + MM_POP_MIN + 4095) / 4096 * 4096;
+    if hi > mm_lim {
+        hi = mm_lim;
+    }
+    if hi > lo {
+        syscall6(28, lo, hi - lo, 23, 0, 0, 0);
+        lo = hi;
+    }
+    mm_cow_pd = lo;
+    mm_popd = lo;
+    return 0;
+}
 fn mm_prefault(n: u64) -> u64 {
     if mm_pool == 0 || mm_lim != mm_pool + MM_MAP {
         return 0;
