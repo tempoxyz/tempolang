@@ -4341,7 +4341,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/vectors.tl's skip_line (@legacy, not checked yet)") fn vgl_skip_line() -> u64 { return skip_line(); }
 @trusted("node/vectors.tl's skip_sp (@legacy, not checked yet)") fn vgl_skip_sp() -> u64 { return skip_sp(); }
 @trusted("node/snap.tl's sn_init (@legacy, not checked yet)") fn vgl_sn_init() -> u64 { return sn_init(); }
-@trusted("node/snap_stub.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
+@trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
 @trusted("node/spv.tl's spv_gin_put (@legacy, not checked yet)") fn vgl_spv_gin_put(typ: u64, p: u64, n: u64) -> u64 { return spv_gin_put(typ, p, n); }
 @trusted("node/spv.tl's spv_pump (@legacy, not checked yet)") fn vgl_spv_pump(now: u64) -> u64 { return spv_pump(now); }
 @trusted("node/spv.tl's spv_start (@legacy, not checked yet)") fn vgl_spv_start() -> u64 { return spv_start(); }
