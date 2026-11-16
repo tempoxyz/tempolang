@@ -359,6 +359,12 @@ check0 < tests/safety/ok_span_ret.tl => tests/safety/ok_span_ret.report
 !1 check0 < tests/safety/reject_sys_short.tl => tests/safety/reject_sys_short.report
 !1 build0 < tests/safety/reject_sys_sub.tl => tests/safety/reject_sys_sub.out
 !1 check0 < tests/safety/reject_sys_sub.tl => tests/safety/reject_sys_sub.report
+!1 build0 < tests/safety/reject_sys_rusage.tl => tests/safety/reject_sys_rusage.out
+!1 check0 < tests/safety/reject_sys_rusage.tl => tests/safety/reject_sys_rusage.report
+!1 build0 < tests/safety/reject_sys_poll.tl => tests/safety/reject_sys_poll.out
+!1 check0 < tests/safety/reject_sys_poll.tl => tests/safety/reject_sys_poll.report
+!1 build0 < tests/safety/reject_sys_var.tl => tests/safety/reject_sys_var.out
+!1 check0 < tests/safety/reject_sys_var.tl => tests/safety/reject_sys_var.report
 build0 < tests/safety/ok_sys_typed.tl
 check0 < tests/safety/ok_sys_typed.tl => tests/safety/ok_sys_typed.report
 build0 < tests/safety/ok_infer.tl

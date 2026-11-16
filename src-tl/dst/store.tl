@@ -117,7 +117,7 @@ fn pool_find(u: u64) -> u64 {
 
 fn store_clear() -> u64 {
     let i = 0;
-    let base = dst_cells;
+    let base = bufaddr(dst_cellmem);
     if base > 140737488355328 {
         rt_fatal(2);
     }
@@ -128,9 +128,9 @@ fn store_clear() -> u64 {
     return 0;
 }
 
-fn cell_addr(v: u64, a: u64, b: u64) -> u64 {
+@span(return, 32) fn cell_addr(v: u64, a: u64, b: u64) -> u64 {
     let pl = dst_pool;
-    let base = dst_cells;
+    let base = bufaddr(dst_cellmem);
     if v >= MAX_STATES || a >= DST_POOL || b >= DST_POOL || pl > DST_POOL || base > 140737488355328 {
         rt_fatal(2);
     }
