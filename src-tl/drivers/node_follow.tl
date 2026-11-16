@@ -676,6 +676,18 @@ fn root_eof() -> u64 {
         ta_say(0, ta_checked);
         ta_say(1, ta_bad);
         ta_say(2, ta_first_bad);
+        ta_say(3, ta_wr_us);
+        ta_say(4, ta_vbusy_us);
+        ta_say(5, ta_vidle_us);
+        ta_say(6, ta_rbusy_us);
+        put('\n');
+        // "root_par workers=<n> big=<split storage tries> root_us=<verifier
+        // busy> idle_us=<waiting for blocks> max_us=<slowest block>"
+        let rk = 0;
+        while rk < 5 fuel 5 {
+            rp_say(rk);
+            rk = rk + 1;
+        }
         put('\n');
         n_state_ok = n_state_ok + ta_checked;
         n_state_def = n_state_def - ta_checked;
@@ -700,12 +712,49 @@ fn root_eof() -> u64 {
 }
 
 // "async_root checked=<n> bad=<m> first_bad=<block>", part k with value v
-var ta_w: [u8; 48] = "async_root checked= bad= first_bad= ";
+var ta_w: [u8; 96] = "async_root checked= bad= first_bad= wr_us= vbusy_us= vidle_us= rbusy_us= ";
+var rp_w: [u8; 64] = "root_par workers= big= root_us= idle_us= max_us=";
+fn rp_say(k: u64) -> u64 {
+    let v = ta_nw;
+    if k == 1 {
+        v = ta_nbig;
+    } else if k == 2 {
+        v = ta_root_us;
+    } else if k == 3 {
+        v = ta_idle_us;
+    } else if k == 4 {
+        v = ta_max_us;
+    }
+    let i = 0;
+    let n = 0;
+    while n <= k fuel 64 {
+        if rp_w[i] == '=' {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    let lo = i - 1;
+    while lo > 0 && rp_w[lo - 1] != ' ' fuel 64 {
+        lo = lo - 1;
+    }
+    if k == 0 {
+        lo = 0;
+    } else {
+        put(' ');
+    }
+    while lo < i fuel 64 {
+        put(rp_w[lo]);
+        lo = lo + 1;
+    }
+    put_num(v);
+    return 0;
+}
+
 fn ta_say(k: u64, v: u64) -> u64 {
     let i = 0;
     let lo = 0;
     let n = 0;
-    while n < k fuel 48 {
+    while n < k fuel 96 {
         if ta_w[i] == '=' {
             n = n + 1;
             lo = i + 1;
@@ -713,7 +762,7 @@ fn ta_say(k: u64, v: u64) -> u64 {
         i = i + 1;
     }
     i = lo;
-    while ta_w[i] != '=' fuel 48 {
+    while ta_w[i] != '=' fuel 96 {
         put(ta_w[i]);
         i = i + 1;
     }
@@ -1852,9 +1901,14 @@ fn yf_import() -> u64 {
     if ta_on == 1 || (quiet == 1 && pe == 0 && pipe_child == 0) {
         pax_dwant = 1;
     }
+    pax_dauto = 0;               // a D line set its own root processes
+    if ta_on == 0 {
+        pax_dauto = 1;
+    }
     pax_init();
     if ta_on == 1 {
         pax_dpin(ta_pid);
+        pax_dpin(ta_rpid);
     }
     if pax_droots() == 1 && ta_on == 0 && quiet == 1 && pe == 0 && pipe_child == 0 {
         // TL_PARX in replay mode (Q line: per-block verdicts only for bad
@@ -1863,10 +1917,17 @@ fn yf_import() -> u64 {
         prestate_reset();
         state_root(yf_ts + 16);
         flush();
+        // TL_PARX_D=k (k >= 2): each root split between k processes, on
+        // the k cores par_ahead.tl left for them
+        if pax_d >= 2 {
+            ta_nw = pax_d;
+        }
+        st_x_on();               // long-lived forks: new slot entries in the overlay
         if ta_start() == 0 {
             imp_root_every = 4611686018427387904;
             imp_rq_start();
             pax_dpin(ta_pid);
+            pax_dpin(ta_rpid);
         }
     }
     ys_blocks = 0;
@@ -2623,11 +2684,17 @@ fn main() -> u64 {
             // bloom_ok the same way; canary 3 and 4 flip a bit of the 5th
             // block's receipts root and bloom.
             ta_canary = get_dec();
+            // D <canary> <workers> [<members>]: the verifier splits each
+            // root between that many processes (store/trie_async.tl pv_),
+            // with the storage tries whose root has that many members (16)
+            ta_nw = get_dec();
+            ta_minc = get_dec();
             // seal a genesis load and sync the tries, so both copies
             // start from clean tries
             prestate_reset();
             state_root(tmp);
             flush();
+            st_x_on();           // long-lived forks: new slot entries in the overlay
             if ta_start() == 0 {
                 imp_root_every = 4611686018427387904;
                 imp_rq_start();

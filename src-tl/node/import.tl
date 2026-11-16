@@ -199,6 +199,7 @@ fn imp_init(chain: u64) -> u64 {
     imp_chain = chain;
     exec_start();                // one-time exec start-up (idempotent)
     imp_px_init();               // TL_PAR workers (in-block parallel execution)
+    st_nocow_set(imp_env(bufaddr(imp_nc_k), 9, 1));   // TL_NOCOW (store/state.tl st_x_on)
     trie_init();                 // ordered-trie allocations (idempotent)
     imp_tmp = arena_alloc(64);
     imp_hash = arena_alloc(32);
@@ -901,6 +902,8 @@ var imp_rq: u64;
 var imp_rq_on: u64;          // this block's receipts are staged (imp_rq, not building)
 var imp_rq_dis: u64;         // TL_DRCPT (default 1; imp_px_init): 0 keeps the receipts on the committer
 var imp_rq_k: [u8; 16] = "TL_DRCPT=";
+var imp_rq_split: u64;       // TL_DRCPT_SPLIT (default 1; imp_px_init): the receipts checked by a process of their own (store/trie_async.tl)
+var imp_rq_sk: [u8; 24] = "TL_DRCPT_SPLIT=";
 var imp_rq_buf: u64;
 var imp_rq_n: u64;           // bytes this block
 var imp_rq_cnt: u64;         // receipts this block
@@ -1859,6 +1862,77 @@ var imp_pa_cap: u64;
 var imp_pa_gen: u64;
 var imp_pa_n: u64;
 var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose record is not in (recovering its sender when that is not in either)
+// Window owners (TL_PARX_OWN; node/handler.tl exec_par_own): window
+// transactions the committer ran itself before their worker did (late or
+// self), which that worker may still run with its writes kept in its state;
+// resolved at the worker's next record: a record found has its writes noted
+// as the committer's, one run without a record taints the worker (every
+// read checked until the window ends), one skipped needs nothing.
+const IMP_PO_MAX = 8192;
+var imp_po: [u64; 8192];
+@capacity(8192, drop) var imp_pon: u64;
+var imp_po_tn: [u64; 64];   // 1: worker w checks every read this window
+var imp_po_nt: u64;         // taints (summary parx_otaint)
+
+fn imp_po_clear() -> u64 {
+    imp_pon = 0;
+    let w = 0;
+    while w < 64 fuel 64 {
+        imp_po_tn[w] = 0;
+        w = w + 1;
+    }
+    return 0;
+}
+
+fn imp_po_taint(w: u64) -> u64 {
+    if w < 64 && imp_po_tn[w] == 0 {
+        imp_po_tn[w] = 1;
+        imp_po_nt = imp_po_nt + 1;
+    }
+    return 0;
+}
+
+fn imp_po_push(gk: u64) -> u64 {
+    if imp_pon >= IMP_PO_MAX {
+        return exec_par_ooff();
+    }
+    imp_po[imp_pon] = gk;
+    imp_pon = imp_pon + 1;
+    return 0;
+}
+
+// Before a record of worker w: the pending transactions w is past now (it
+// publishes its records in order) or that have their outcome.
+fn imp_po_resolve(w: u64) -> u64 {
+    let i = 0;
+    let m = 0;
+    while i < imp_pon && i < IMP_PO_MAX fuel 8192 {
+        let gk = imp_po[i];
+        let keep = 0;
+        if gk < 1048576 {           // par_ahead.tl PAX_CAP
+            let hh = imp_pa_hdr + PX_HDR * gk;
+            let s = imp_px_state(hh);
+            let o = load64(hh + 24);
+            if s == 1 {
+                exec_par_ofore(imp_pa_tab + load64(hh + 8));
+            } else if s == 2 {
+                if o != 0 && o <= imp_px_nk && load64(hh + 16) == 1 {
+                    imp_po_taint(o - 1);
+                }
+            } else if s == 0 && o != 0 && o <= imp_px_nk && o != w + 1 {
+                keep = 1;            // another worker's, not reached yet
+            }
+        }
+        if keep == 1 && m < IMP_PO_MAX {
+            imp_po[m] = gk;
+            m = m + 1;
+        }
+        i = i + 1;
+    }
+    imp_pon = m;
+    return 0;
+}
+
 var imp_px_late: u64;        // TL_PARX: txs run here with their sender in but no record yet
 var imp_px_self: u64;        // TL_PARX: txs whose sender the committer recovered (no worker had yet)
 var imp_px_inv: u64;         // TL_PARX: records whose reads no longer matched
@@ -1895,6 +1969,75 @@ var imp_px_bad: u64;        // committer: a worker of this block stopped short
 var imp_px_ndiv: u64;       // workers that left (summed over blocks)
 var imp_px_ht: u64;         // worker: sender table of the assignment
 var imp_px_cnt: [u64; 16];  // worker: txs assigned per worker
+// Nonce lanes (worker, with the assignment): a tx's lane is its sender
+// and nonce key. A 2D nonce key (nonzero, not all ones) has its own nonce
+// slot, so each (sender, key) is a lane of its own; every expiring nonce
+// tx (key all ones) shares the Nonce precompile's ring pointer, whatever
+// its sender, so they are all one lane. A lane holding more than
+// TL_PAR_HOT percent of the block's txs (default 50, 0: off) is one
+// chain no worker can split: the block runs on the committer (state 2),
+// not on one worker the committer then waits on.
+const PX_TEXP = 1;          // the expiring lane's tag
+var imp_px_hc: u64;         // worker: lane counts (PX_HTN slots: first tx + 1 | count << 32)
+var imp_px_tg: u64;         // worker: per tx, its lane tag (0: protocol nonce)
+var imp_px_hk: u64;         // worker: per tx, 1 when its lane runs on the committer
+var imp_px_hu: u64;         // worker: the lane slots used (cleared after the block)
+var imp_px_hotp: u64;
+var imp_px_kh: [u8; 16] = "TL_PAR_HOT=";
+// TL_PAR_XPTR (default 1): each worker predicts the Nonce precompile's
+// expiring ring pointer (slot 3) for its expiring-nonce txs, so they run
+// in parallel keyed by sender; 0 keeps them one serial lane (hot blocks).
+var imp_px_xptr: u64;
+var imp_px_kx: [u8; 16] = "TL_PAR_XPTR=";
+var imp_px_xone: u64;        // 1: the last expiring-hot block's expiring txs were mostly one sender's (imp_px_xnote)
+var imp_px_xcan: u64;        // TL_PAR_CANARY=5 and 6 (tests): every prediction one too high
+var imp_px_xa: [u8; 32];     // the Nonce precompile's address
+var imp_px_xk: [u8; 32];     // slot 3
+var imp_px_xv: [u8; 32];
+// Load balance (committer, summed over blocks): per block, the busiest
+// and the least busy worker's recorded execution (us) and txs.
+var imp_px_bwt: [u64; 16];  // this block's execution per worker (us)
+var imp_px_bwn: [u64; 16];  // this block's txs per worker
+var imp_px_wmax: u64;
+var imp_px_wmin: u64;
+var imp_px_nmax: u64;
+var imp_px_nmin: u64;
+var imp_px_lbl7: [u8; 64] = " par_wmax_us= par_wmin_us= par_wmax_n= par_wmin_n= par_hot=";
+var imp_px_nhot: u64;        // blocks run serially: their expiring lane was hot
+
+// Adds the last block's busiest and least busy worker to the sums and
+// clears the block's counts.
+fn imp_px_wfold() -> u64 {
+    let hi = 0;
+    let lo = 18446744073709551615;
+    let nh = 0;
+    let nl = 18446744073709551615;
+    let w = 0;
+    while w < imp_px_w && w < 16 fuel 16 {
+        if imp_px_bwt[w] > hi {
+            hi = imp_px_bwt[w];
+        }
+        if imp_px_bwt[w] < lo {
+            lo = imp_px_bwt[w];
+        }
+        if imp_px_bwn[w] > nh {
+            nh = imp_px_bwn[w];
+        }
+        if imp_px_bwn[w] < nl {
+            nl = imp_px_bwn[w];
+        }
+        imp_px_bwt[w] = 0;
+        imp_px_bwn[w] = 0;
+        w = w + 1;
+    }
+    if nh != 0 {
+        imp_px_wmax = imp_px_wmax + hi;
+        imp_px_wmin = imp_px_wmin + lo;
+        imp_px_nmax = imp_px_nmax + nh;
+        imp_px_nmin = imp_px_nmin + nl;
+    }
+    return 0;
+}
 // Conflict groups a pipelined selector chose (drivers/node_build.tl): the
 // caller sets imp_px_gid (per tx of the next block, the index of its
 // group's first tx) and imp_px_gn to the block's length; imp_execute1
@@ -1960,6 +2103,8 @@ var imp_px_vpx: u64;         // TL_VPX (default 1): the validator's verification
 var imp_px_k12: [u8; 8] = "TL_VPX=";
 var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
 var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
+var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
+const PX_PF_D = 4;           // the committer prefetches the hinted records of the record this many ahead
 
 // Persistent worker w finished the block handed to it (or died): 1.
 fn imp_px_pdone(w: u64) -> u64 {
@@ -2109,6 +2254,17 @@ fn imp_px_summary() -> u64 {
 
     imp_px_put(bufaddr(imp_px_lbl4), 13);
     put_num(imp_px_troot);
+    imp_px_wfold();
+    imp_px_put(bufaddr(imp_px_lbl7), 13);
+    put_num(imp_px_wmax);
+    imp_px_put(bufaddr(imp_px_lbl7) + 13, 13);
+    put_num(imp_px_wmin);
+    imp_px_put(bufaddr(imp_px_lbl7) + 26, 12);
+    put_num(imp_px_nmax);
+    imp_px_put(bufaddr(imp_px_lbl7) + 38, 12);
+    put_num(imp_px_nmin);
+    imp_px_put(bufaddr(imp_px_lbl7) + 50, 9);
+    put_num(imp_px_nhot);
     if imp_px_tim != 0 {
         imp_px_put(bufaddr(imp_px_lbl5), 13);
         put_num(imp_px_tm);
@@ -2136,6 +2292,7 @@ var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
 var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
 var imp_px_k5: [u8; 16] = "TL_PAR_BUILD=";
+var imp_nc_k: [u8; 16] = "TL_NOCOW=";
 
 // par_ahead.tl pax_owner: the word a TL_PARX transaction's owner is taken
 // from (s, its sender's first 8 bytes, but for a 0x76 transaction on a
@@ -2178,6 +2335,710 @@ fn imp_px_owner(t: u64, s: u64) -> u64 {
         }
     }
     return s ^ x;
+}
+
+// ---- TL_PX_SCHED: conflict groups for TL_PARX (exec/par_ahead.tl) ----
+// Phase 1 notes, per window transaction, the keys it is predicted to touch
+// (imp_px_keys, PXS_EW words in a shared side table): word 0 its flags,
+// words 1..3 key words (an address hashed, low 2 bits PXS_E or PXS_A). The
+// sender's key comes from the header once it is recovered. An exact key
+// (PXS_E) is one a record reads as a value: the sender's nonce and balance,
+// a transferFrom's owner, a contract a call goes to. An additive key
+// (PXS_A) is a TIP-20 credit (a delta window: records replay it on any
+// value). Two transactions conflict when one reads exactly what the other
+// wrote before it, so worker 0 (imp_px_sched) joins, slice by slice, every
+// transaction touching a key up to that key's last exact use in the slice
+// (union-find; credits after it stay apart) and hands each group whole to
+// one worker, in order. A group goes to the worker an exact key of it (or a
+// credit to a known sender) went to earlier in the window, since a worker's
+// state holds only its own writes until the window ends; else to the least
+// loaded worker. Groups and pins stop at TL_PX_SCHED_CAP percent of a
+// worker's fair share of the slice.
+const PXS_EW = 4;
+const PXS_E = 1;
+const PXS_A = 2;
+const PXS_NOSND = 2;     // flags: a 2D nonce (a nonce no other transaction uses)
+const PXS_SBX = 8;       // flags: the sender's balance is read as a value (else only in delta windows)
+const PXS_NK = 6510615555426900560;  // xored into the sender's key for its nonce
+const PXS_EXP = 4;       // flags: an expiring nonce (one ring every sender shares)
+const PXS_EXPK = 4996832062410935872;  // the ring's key word ("EXPIRING", low bits clear)
+const PXS_FMINT = 16;    // flags: a TIP-20 mint (TL_PX_SDUMP diagnostics)
+const PXS_FBURN = 32;    // flags: a TIP-20 burn (TL_PX_SDUMP diagnostics)
+var pxs_sx: u64;         // TL_PX_SDUMP + 1 once read
+var pxs_k1: [u8; 16] = "TL_PX_SDUMP=";
+var pxs_ob: u64;
+var pxs_on: u64;
+
+// TL_PX_SDUMP (diagnostics, default 0): 1 each slice's groups to stderr
+// (imp_pxs_dump), 2 each refused record's predicted flags (imp_pxs_why).
+fn imp_pxs_sx() -> u64 {
+    if pxs_sx == 0 {
+        pxs_sx = imp_env(bufaddr(pxs_k1), 12, 0) + 1;
+    }
+    return pxs_sx - 1;
+}
+
+// Phase 1 (exec/par_ahead.tl pax_p1): the fork of the block at parse
+// slot blk decides the keys of its transactions (a worker's gas_tempo is
+// the block it last ran, or none yet).
+var pxs_t8v: u64;        // 1 + (the block is at T8 or later); 0 none yet
+fn imp_px_kblk(blk: u64) -> u64 {
+    pxs_t8v = 1;
+    if imp_hf_at(imp_u(fld(blk, 0), I_TIMESTAMP)) >= HF_T8 {
+        pxs_t8v = 2;
+    }
+    return 0;
+}
+
+fn imp_pxs_t8() -> u64 {
+    if pxs_t8v != 0 {
+        return pxs_t8v - 1;
+    }
+    if gas_tempo >= Fork.T8 {
+        return 1;
+    }
+    return 0;
+}
+
+fn imp_pxs_oc(c: u64) -> u64 {
+    if pxs_ob == 0 {
+        pxs_ob = rt_mmap(1048576);
+    }
+    if pxs_on < 1048576 {
+        store8(pxs_ob + pxs_on, c);
+        pxs_on = pxs_on + 1;
+    }
+    return 0;
+}
+
+fn imp_pxs_onum(x: u64) -> u64 {
+    let d = 1;
+    while d <= x / 10 fuel 20 {
+        d = d * 10;
+    }
+    while d > 0 fuel 21 {
+        imp_pxs_oc(48 + (x / d) % 10);
+        d = d / 10;
+    }
+    return 0;
+}
+
+fn imp_pxs_oflush() -> u64 {
+    if pxs_on > 0 {
+        syscall6(1, 2, pxs_ob, pxs_on, 0, 0, 0);
+    }
+    pxs_on = 0;
+    return 0;
+}
+const PXS_HCAP = 1048576;
+const PXS_TXW = 16;      // words per slice transaction: 6 keys, 6 key slots, parent, size, pin, worker
+const PXS_NONE = 18446744073709551615;
+var pxs_ht: u64;
+var pxs_arr: u64;
+var pxs_used: u64;
+var pxs_ss: u64;
+var pxs_rr: u64;
+var pxs_ld: [u64; 64];
+var pxs_ntx: u64;
+var pxs_ngrp: u64;
+var pxs_nmax: u64;
+var pxs_npin: u64;
+var pxs_nref: u64;
+var pxs_lbl: [u8; 64] = " parx_sched= parx_sgrp= parx_smax= parx_spin= parx_sref=";
+
+// The key word of the 20-byte address at a with flag f.
+fn imp_pxs_hash(a: u64, f: u64) -> u64 {
+    let h = wmul(load64(a) ^ 0x6A09E667F3BCC908, 0x9E3779B97F4A7C15);
+    h = h ^ (h >> 29);
+    h = wmul(h ^ load64(a + 8), 0x9E3779B97F4A7C15);
+    h = h ^ (h >> 29);
+    h = wmul(h ^ load64(a + 12), 0x9E3779B97F4A7C15);
+    h = h ^ (h >> 31);
+    h = h & 18446744073709551612;
+    if h == 0 {
+        h = 4;
+    }
+    return h | f;
+}
+
+// f: PXS_E or PXS_A, plus 8 for the token's total supply rather than an
+// account at a.
+fn imp_pxs_put(e: u64, nk: u64, a: u64, f: u64) -> u64 {
+    if nk >= PXS_EW {
+        return nk;
+    }
+    let h = imp_pxs_hash(a, f & 3);
+    if (f & 8) != 0 {
+        h = (wmul(h | 3, 0xD6E8FEB86659FD93) & 18446744073709551612) | (f & 3);
+        if (h >> 2) == 0 {
+            h = h | 4;
+        }
+    }
+    store64(e + 8 * nk, h);
+    return nk + 1;
+}
+
+// The keys of one call (to, input) from key word nk: the next free word,
+// plus 16 when the call is not a TIP-20 transfer (the fee token is not
+// inferred from it) and 32 when it reads the sender's balance as a value.
+fn imp_pxs_call(to: u64, inp: u64, e: u64, nk: u64) -> u64 {
+    if pp[to] == 0 {
+        return nk | 16;
+    }
+    if imp_is_tip20(po[to]) == 1 {
+        if pl[inp] < 36 {
+            return nk | 16;
+        }
+        let q = po[inp];
+        let sel = (load8(q) << 24) | (load8(q + 1) << 16) | (load8(q + 2) << 8) | load8(q + 3);
+        if sel == 0xa9059cbb || sel == 0x95777d59 {
+            if imp_pxs_t8() == 0 {
+                // before T8 a transfer reads the sender's balance as a value
+                return imp_pxs_put(e, nk, q + 16, PXS_A) | 32;
+            }
+            return imp_pxs_put(e, nk, q + 16, PXS_A);
+        }
+        if sel == 0x40c10f19 || sel == 0xe44f0b12 {
+            // a mint adds to the total supply (a capped delta window) and,
+            // from T8, credits the recipient in a delta window (before T8
+            // the recipient's balance is set as a value)
+            let mf = PXS_E;
+            if imp_pxs_t8() == 1 {
+                mf = PXS_A;
+            }
+            let k = imp_pxs_put(e, nk, q + 16, mf);
+            return imp_pxs_put(e, k, po[to], PXS_A | 8) | 16 | 64;
+        }
+        if sel == 0x42966c68 || sel == 0x38f23b0b {
+            // a burn debits the sender and the total supply: from T8 both
+            // in delta windows (pc_tip20.tl np_lg_burn), before as values
+            if imp_pxs_t8() == 1 {
+                return imp_pxs_put(e, nk, po[to], PXS_A | 8) | 16 | 128;
+            }
+            return imp_pxs_put(e, nk, po[to], PXS_E | 8) | 48 | 128;
+        }
+        if (sel == 0x23b872dd || sel == 0x929c2539) && pl[inp] >= 68 {
+            let k = imp_pxs_put(e, nk, q + 16, PXS_E);
+            return imp_pxs_put(e, k, q + 48, PXS_A) | 16;
+        }
+        return nk | 16;
+    }
+    return imp_pxs_put(e, nk, po[to], PXS_E) | 16;
+}
+
+// Phase 1 (exec/par_ahead.tl pax_keys): the predicted keys of parse slot t
+// into the PXS_EW words at e.
+fn imp_px_keys(t: u64, e: u64) -> u64 {
+    store64(e + 8, 0);
+    store64(e + 16, 0);
+    store64(e + 24, 0);
+    let ty = TxType(po[t]);
+    let c = pv[t];
+    let fl = 1;
+    let nk = 1;
+    if ty == TxType.Tempo {
+        let nkf = fld(c, T_NONCE_KEY);
+        let n = pl[nkf];
+        let twod = 0;
+        if n > 0 && n <= 32 {
+            let ff = 1;
+            let i = 0;
+            while i < n fuel 32 {
+                if load8(po[nkf] + i) != 255 {
+                    ff = 0;
+                }
+                i = i + 1;
+            }
+            if ff == 1 && n == 32 {
+                fl = fl | PXS_EXP;
+            } else {
+                twod = 1;
+            }
+        }
+        let cs = fld(c, 4);
+        let m = pl[cs];
+        let k = 0;
+        while k < m fuel IMP_MAX_TX {
+            let call = pv[cs] + k;
+            let r = imp_pxs_call(fld(call, 0), fld(call, 2), e, nk);
+            if (r & 32) != 0 {
+                fl = fl | PXS_SBX;
+            }
+            if (r & 64) != 0 {
+                fl = fl | PXS_FMINT;
+            }
+            if (r & 128) != 0 {
+                fl = fl | PXS_FBURN;
+            }
+            nk = r & 15;
+            k = k + 1;
+        }
+        if twod == 1 {
+            fl = fl | PXS_NOSND;
+        }
+    } else {
+        let ito = 3;
+        let iin = 5;
+        if ty == TxType.Eip2930 {
+            ito = 4; iin = 6;
+        } else if ty == TxType.Eip1559 || ty == TxType.Eip7702 {
+            ito = 5; iin = 7;
+        }
+        let r = imp_pxs_call(fld(c, ito), fld(c, iin), e, nk);
+        if (r & 32) != 0 {
+            fl = fl | PXS_SBX;
+        }
+        if (r & 64) != 0 {
+            fl = fl | PXS_FMINT;
+        }
+        if (r & 128) != 0 {
+            fl = fl | PXS_FBURN;
+        }
+    }
+    store64(e, fl);
+    return 0;
+}
+
+fn imp_pxs_find(x: u64) -> u64 {
+    let a = pxs_arr;
+    while load64(a + 8 * (PXS_TXW * x + 12)) != x fuel 1048576 {
+        let p = load64(a + 8 * (PXS_TXW * x + 12));
+        let pp2 = load64(a + 8 * (PXS_TXW * p + 12));
+        store64(a + 8 * (PXS_TXW * x + 12), pp2);
+        x = pp2;
+    }
+    return x;
+}
+
+// Joins the groups of slice transactions x and y unless the group would
+// pass cap transactions.
+fn imp_pxs_union(x: u64, y: u64, cap: u64) -> u64 {
+    let a = pxs_arr;
+    let rx = imp_pxs_find(x);
+    let ry = imp_pxs_find(y);
+    if rx == ry {
+        return 0;
+    }
+    let sx = load64(a + 8 * (PXS_TXW * rx + 13));
+    let sy = load64(a + 8 * (PXS_TXW * ry + 13));
+    if sx + sy > cap {
+        pxs_nref = pxs_nref + 1;
+        return 0;
+    }
+    if sx < sy {
+        let t = rx;
+        rx = ry;
+        ry = t;
+    }
+    store64(a + 8 * (PXS_TXW * ry + 12), rx);
+    store64(a + 8 * (PXS_TXW * rx + 13), sx + sy);
+    if load64(a + 8 * (PXS_TXW * rx + 14)) == 0 {
+        store64(a + 8 * (PXS_TXW * rx + 14), load64(a + 8 * (PXS_TXW * ry + 14)));
+    }
+    return 0;
+}
+
+// The table slot of key word k (flags stripped), inserted when new;
+// PXS_NONE when the table is half full.
+fn imp_pxs_slot(k: u64) -> u64 {
+    let key = k & 18446744073709551612;
+    let m = PXS_HCAP - 1;
+    let h = (key ^ (key >> 32)) & m;
+    let n = 0;
+    while n < PXS_HCAP fuel 1048576 {
+        let e = pxs_ht + 32 * h;
+        let w = load64(e);
+        if w == key {
+            return h;
+        }
+        if w == 0 {
+            if pxs_used >= PXS_HCAP / 2 {
+                return PXS_NONE;
+            }
+            store64(e, key);
+            store64(e + 8, 0);
+            store64(e + 16, 0);
+            store64(e + 24, 0);
+            pxs_used = pxs_used + 1;
+            return h;
+        }
+        h = (h + 1) & m;
+        n = n + 1;
+    }
+    return PXS_NONE;
+}
+
+// The least loaded worker for a group of s (round robin among those under
+// the even share).
+fn imp_pxs_least(nw: u64, tot: u64, s: u64) -> u64 {
+    let target = (tot + s) / nw + 1;
+    let j = 0;
+    while j < nw fuel 64 {
+        let w = (pxs_rr + j) % nw;
+        if pxs_ld[w] < target {
+            pxs_rr = w + 1;
+            return w;
+        }
+        j = j + 1;
+    }
+    let b = 0;
+    let w = 1;
+    while w < nw fuel 64 {
+        if pxs_ld[w] < pxs_ld[b] {
+            b = w;
+        }
+        w = w + 1;
+    }
+    return b;
+}
+
+// Worker 0 (exec/par_ahead.tl pax_sslice): owners for the n window
+// transactions from g0 (headers at hdr0, keys at sk), nw workers, groups of
+// at most capp percent of the fair share; the counters to tab's words
+// from 1120. Mode 2 (TL_PX_SCHED=2) groups as 1 does, then spreads every
+// group over the workers.
+fn imp_px_sched(hdr0: u64, sk: u64, g0: u64, n: u64, nw: u64, capp: u64, gen: u64, tab: u64, mode: u64) -> u64 {
+    if nw < 2 || nw > 64 || n == 0 || g0 + n > 1048576 {
+        return 0;
+    }
+    if pxs_ht == 0 {
+        pxs_ht = rt_mmap(32 * PXS_HCAP);
+        pxs_arr = rt_mmap(8 * PXS_TXW * 1048576);
+    }
+    if pxs_used + 4 * n + 16 > PXS_HCAP / 2 {
+        let z = 0;
+        while z < 4 * PXS_HCAP fuel 4194304 {
+            store64(pxs_ht + 8 * z, 0);
+            z = z + 1;
+        }
+        pxs_used = 0;
+    }
+    pxs_ss = (pxs_ss % 4294967295) + 1;
+    let wn = (gen % 4294967295) + 1;
+    if capp > 100000 {
+        capp = 100000;
+    }
+    let cap = n * capp / (100 * nw);
+    if cap < 64 {
+        cap = 64;
+    }
+    let a = pxs_arr;
+    // The ring's group: grouped first with each ring transaction's sender
+    // nonce; when that group passes a worker's fair share (the senders of
+    // ring transactions chain their other transactions into it: issuers'
+    // mints and burns), the slice is grouped again with a transaction on an
+    // expiring nonce leaving out its sender's nonce, so the ring's group
+    // holds only the ring (a record of it still reads the sender's account:
+    // the few that another worker's transaction of its sender moved rerun).
+    let ss = pxs_ss;
+    let rdrop = 0;
+    let att = 0;
+    let i = 0;
+    while att < 2 fuel 2 {
+        // pass 1: keys, each key's last exact use in the slice
+        i = 0;
+        while i < n fuel 1048576 {
+            let h = hdr0 + PX_HDR * (g0 + i);
+            let kb = a + 8 * PXS_TXW * i;
+            let z = 0;
+            while z < 6 fuel 6 {
+                store64(kb + 8 * z, 0);
+                z = z + 1;
+            }
+            if load64(h + 24) != 0 {
+                let e = sk + 8 * PXS_EW * (g0 + i);
+                let fl = load64(e);
+                let j = 0;
+                // the sender's nonce (unless a 2D one) and balance
+                if ((fl & 1) == 0 || (fl & PXS_NOSND) == 0) && (rdrop == 0 || (fl & PXS_EXP) == 0) {
+                    store64(kb, imp_pxs_hash(h + 32, PXS_E) ^ PXS_NK);
+                    j = 1;
+                }
+                if (fl & 1) == 0 || (fl & PXS_SBX) != 0 {
+                    store64(kb + 8 * j, imp_pxs_hash(h + 32, PXS_E));
+                } else {
+                    store64(kb + 8 * j, imp_pxs_hash(h + 32, PXS_A));
+                }
+                j = j + 1;
+                if (fl & 1) == 1 {
+                    if (fl & PXS_EXP) != 0 {
+                        store64(kb + 8 * j, PXS_EXPK | PXS_E);
+                        j = j + 1;
+                    }
+                    let q = 1;
+                    while q < PXS_EW && j < 6 fuel 4 {
+                        let x = load64(e + 8 * q);
+                        if x != 0 {
+                            store64(kb + 8 * j, x);
+                            j = j + 1;
+                        }
+                        q = q + 1;
+                    }
+                }
+                let jj = 0;
+                while jj < 6 fuel 6 {
+                    let x = load64(kb + 8 * jj);
+                    store64(kb + 48 + 8 * jj, 0);
+                    if x != 0 {
+                        let s = imp_pxs_slot(x);
+                        if s == PXS_NONE {
+                            store64(kb + 8 * jj, 0);
+                        } else {
+                            store64(kb + 48 + 8 * jj, s + 1);
+                            let en = pxs_ht + 32 * s;
+                            let w2 = load64(en + 16);
+                            if (w2 >> 32) != ss {
+                                store64(en + 16, (ss << 32) | (w2 & 4294967295));
+                                store64(en + 24, 0);
+                            }
+                            if (x & PXS_E) != 0 {
+                                store64(en + 24, (load64(en + 24) & 18446744069414584320) | (i + 1));
+                            }
+                        }
+                    }
+                    jj = jj + 1;
+                }
+            }
+            i = i + 1;
+        }
+        // pass 2: groups, and the pins earlier slices of the window left
+        i = 0;
+        while i < n fuel 1048576 {
+            let h = hdr0 + PX_HDR * (g0 + i);
+            let kb = a + 8 * PXS_TXW * i;
+            if load64(h + 24) == 0 {
+                store64(kb + 96, PXS_NONE);
+            } else {
+                store64(kb + 96, i);
+                store64(kb + 104, 1);
+                store64(kb + 112, 0);
+                store64(kb + 120, 0);
+                let jj = 0;
+                while jj < 6 fuel 6 {
+                    let x = load64(kb + 8 * jj);
+                    let s1 = load64(kb + 48 + 8 * jj);
+                    if x != 0 && s1 != 0 {
+                        let en = pxs_ht + 32 * (s1 - 1);
+                        let w3 = load64(en + 24);
+                        let le = w3 & 4294967295;
+                        let fe = x & PXS_E;
+                        if fe != 0 || i + 1 <= le {
+                            let rep = w3 >> 32;
+                            if rep == 0 {
+                                store64(en + 24, ((i + 1) << 32) | le);
+                            } else {
+                                imp_pxs_union(i, rep - 1, cap);
+                            }
+                        }
+                        let w1 = load64(en + 8);
+                        let pv1 = w1 & 4294967295;
+                        let sw = load64(en + 16) & 4294967295;
+                        let known = 0;
+                        if sw != 0 && (sw == wn || sw + 1 == wn) {
+                            known = 1;
+                        }
+                        if pv1 != 0 && (w1 >> 32) == wn && (fe != 0 || known == 1) {
+                            let r = imp_pxs_find(i);
+                            if load64(a + 8 * (PXS_TXW * r + 14)) == 0 {
+                                store64(a + 8 * (PXS_TXW * r + 14), pv1);
+                            }
+                        }
+                    }
+                    jj = jj + 1;
+                }
+            }
+            i = i + 1;
+        }
+        att = att + 1;
+        if rdrop == 1 {
+            break;
+        }
+        let fe = PXS_NONE;
+        i = 0;
+        while i < n && fe == PXS_NONE fuel 1048576 {
+            let h = hdr0 + PX_HDR * (g0 + i);
+            if load64(h + 24) != 0 && (load64(sk + 8 * PXS_EW * (g0 + i)) & (PXS_EXP | 1)) == (PXS_EXP | 1) {
+                fe = i;
+            }
+            i = i + 1;
+        }
+        if fe == PXS_NONE || load64(a + 8 * (PXS_TXW * imp_pxs_find(fe) + 13)) * nw <= n {
+            break;
+        }
+        rdrop = 1;
+        pxs_ss = (pxs_ss % 4294967295) + 1;
+        ss = pxs_ss;
+    }
+    // pass 3: each group to a worker, in order of first transaction
+    let w = 0;
+    while w < nw fuel 64 {
+        pxs_ld[w] = 0;
+        w = w + 1;
+    }
+    let tot = 0;
+    let act = 0;
+    i = 0;
+    while i < n fuel 1048576 {
+        let h = hdr0 + PX_HDR * (g0 + i);
+        let kb = a + 8 * PXS_TXW * i;
+        if load64(kb + 96) != PXS_NONE {
+            let r = imp_pxs_find(i);
+            let rb = a + 8 * PXS_TXW * r;
+            let wk = load64(rb + 120);
+            if wk == 0 {
+                let p = load64(rb + 112);
+                let s = load64(rb + 104);
+                if p != 0 && p <= nw && pxs_ld[p - 1] + s <= cap {
+                    wk = p;
+                    pxs_npin = pxs_npin + 1;
+                } else {
+                    wk = imp_pxs_least(nw, tot, s) + 1;
+                }
+                store64(rb + 120, wk);
+                pxs_ld[wk - 1] = pxs_ld[wk - 1] + s;
+                tot = tot + s;
+                if s >= 2 {
+                    pxs_ngrp = pxs_ngrp + 1;
+                }
+                if s > pxs_nmax {
+                    pxs_nmax = s;
+                }
+            }
+            if mode == 2 {
+                // TL_PX_SCHED=2 (tests): every group spread round robin,
+                // the worst placement there is; roots must not change
+                store64(h + 24, (g0 + i) % nw + 1);
+            } else {
+                store64(h + 24, wk);
+            }
+            act = act + 1;
+            let jj = 0;
+            while jj < 6 fuel 6 {
+                let x = load64(kb + 8 * jj);
+                let s1 = load64(kb + 48 + 8 * jj);
+                if x != 0 && s1 != 0 {
+                    let en = pxs_ht + 32 * (s1 - 1);
+                    if (x & PXS_E) != 0 {
+                        store64(en + 8, (wn << 32) | wk);
+                        store64(en + 16, (load64(en + 16) & 18446744069414584320) | wn);
+                    } else if (load64(en + 8) >> 32) != wn {
+                        store64(en + 8, (wn << 32) | wk);
+                    }
+                }
+                jj = jj + 1;
+            }
+        }
+        i = i + 1;
+    }
+    pxs_ntx = pxs_ntx + act;
+    if (imp_pxs_sx() & 1) != 0 {
+        imp_pxs_dump(sk, g0, n, nw);
+    }
+    store64(tab + 1120, pxs_ntx);
+    store64(tab + 1128, pxs_ngrp);
+    store64(tab + 1136, pxs_nmax);
+    store64(tab + 1144, pxs_npin);
+    store64(tab + 1152, pxs_nref);
+    return 0;
+}
+
+// TL_PX_SDUMP & 1: the slice's groups to stderr, "PXG n <n> big <size>
+// <exp> <mint> <burn> w <most any worker got> s <sizes of groups of 2 or
+// more>" (the largest group's transactions on an expiring nonce, mints,
+// burns).
+fn imp_pxs_dump(sk: u64, g0: u64, n: u64, nw: u64) -> u64 {
+    let a = pxs_arr;
+    let big = PXS_NONE;
+    let bs = 0;
+    let i = 0;
+    while i < n fuel 1048576 {
+        let kb = a + 8 * PXS_TXW * i;
+        if load64(kb + 96) != PXS_NONE && imp_pxs_find(i) == i && load64(kb + 104) > bs {
+            bs = load64(kb + 104);
+            big = i;
+        }
+        i = i + 1;
+    }
+    let ne = 0;
+    let nm = 0;
+    let nb = 0;
+    i = 0;
+    while i < n && big != PXS_NONE fuel 1048576 {
+        let kb = a + 8 * PXS_TXW * i;
+        if load64(kb + 96) != PXS_NONE && imp_pxs_find(i) == big {
+            let fl = load64(sk + 8 * PXS_EW * (g0 + i));
+            if (fl & PXS_EXP) != 0 {
+                ne = ne + 1;
+            }
+            if (fl & PXS_FMINT) != 0 {
+                nm = nm + 1;
+            }
+            if (fl & PXS_FBURN) != 0 {
+                nb = nb + 1;
+            }
+        }
+        i = i + 1;
+    }
+    imp_pxs_oc(80); imp_pxs_oc(88); imp_pxs_oc(71); imp_pxs_oc(32); imp_pxs_oc(110); imp_pxs_oc(32);
+    imp_pxs_onum(n);
+    imp_pxs_oc(32); imp_pxs_oc(98); imp_pxs_oc(32);
+    imp_pxs_onum(bs); imp_pxs_oc(32);
+    imp_pxs_onum(ne); imp_pxs_oc(32);
+    imp_pxs_onum(nm); imp_pxs_oc(32);
+    imp_pxs_onum(nb); imp_pxs_oc(32); imp_pxs_oc(119); imp_pxs_oc(32);
+    let ml = 0;
+    let w = 0;
+    while w < nw && w < 64 fuel 64 {
+        if pxs_ld[w] > ml {
+            ml = pxs_ld[w];
+        }
+        w = w + 1;
+    }
+    imp_pxs_onum(ml); imp_pxs_oc(32); imp_pxs_oc(115);
+    i = 0;
+    while i < n fuel 1048576 {
+        let kb = a + 8 * PXS_TXW * i;
+        if load64(kb + 96) != PXS_NONE && imp_pxs_find(i) == i && load64(kb + 104) >= 2 {
+            imp_pxs_oc(32);
+            imp_pxs_onum(load64(kb + 104));
+        }
+        i = i + 1;
+    }
+    imp_pxs_oc(10);
+    return imp_pxs_oflush();
+}
+
+// TL_PX_SDUMP & 2: a refused record's predicted flags and its sender's
+// first 8 bytes, "PXT <flags> <sender word>" (stdout, after the PXI line
+// TL_PAR_CANARY=2 prints for the read that sent it back).
+var pxs_wb: u64;
+fn imp_pxs_why(t: u64, snd: u64) -> u64 {
+    if pxs_wb == 0 {
+        pxs_wb = rt_mmap(64);
+    }
+    imp_px_keys(t, pxs_wb);
+    put(80); put(88); put(84); put(32);
+    put_num(load64(pxs_wb));
+    put(32);
+    put_num(load64(snd));
+    put(10);
+    return 0;
+}
+
+// The summary's TL_PX_SCHED counters (worker 0's, in tab's words from 1120).
+fn imp_px_sched_put(tab: u64) -> u64 {
+    let s = bufaddr(pxs_lbl);
+    imp_px_put(s, 12);
+    put_num(load64(tab + 1120));
+    imp_px_put(s + 12, 11);
+    put_num(load64(tab + 1128));
+    imp_px_put(s + 23, 11);
+    put_num(load64(tab + 1136));
+    imp_px_put(s + 34, 11);
+    put_num(load64(tab + 1144));
+    imp_px_put(s + 45, 11);
+    put_num(load64(tab + 1152));
+    return 0;
 }
 
 // The decimal value of environment entry key (klen bytes with its '=') in
@@ -2340,8 +3201,16 @@ fn imp_px_init() -> u64 {
         bd = 0;
     }
     imp_px_min = imp_px_getenv(b, n, bufaddr(imp_px_k2), 11, 128);
-    exec_par_canary(imp_px_getenv(b, n, bufaddr(imp_px_k3), 14, 0));
+    let cn = imp_px_getenv(b, n, bufaddr(imp_px_k3), 14, 0);
+    imp_px_xcan = 0;
+    if cn == 5 || cn == 6 {
+        imp_px_xcan = 1;         // 5: caught by commit's checks; 6: with them off (canary 1)
+        cn = cn - 5;
+    }
+    exec_par_canary(cn);
+    imp_px_xptr = imp_px_getenv(b, n, bufaddr(imp_px_kx), 12, 1);
     imp_px_aff = imp_px_getenv(b, n, bufaddr(imp_px_k4), 11, 1);
+    imp_px_hotp = imp_px_getenv(b, n, bufaddr(imp_px_kh), 11, 50);
     imp_px_bld = imp_px_getenv(b, n, bufaddr(imp_px_k5), 13, bd);
     imp_px_shd = imp_px_getenv(b, n, bufaddr(imp_px_k6), 13, 1);
     imp_px_tim = imp_px_getenv(b, n, bufaddr(imp_px_k7), 12, 0);
@@ -2354,7 +3223,9 @@ fn imp_px_init() -> u64 {
     imp_px_nowk = imp_px_getenv(b, n, bufaddr(imp_px_k10), 14, 0);
     imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k12), 7, 1);
     imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k13), 14, 0);
+    exec_par_hints(imp_px_getenv(b, n, bufaddr(imp_px_k14), 11, 1));
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
+    imp_rq_split = imp_px_getenv(b, n, bufaddr(imp_rq_sk), 15, 1);
     if imp_px_tim < 3 {
         exec_par_time(imp_px_tim);
     }
@@ -2387,9 +3258,249 @@ fn imp_px_init() -> u64 {
     } else {
         imp_px_ht = ht;
     }
+    let hc = syscall6(9, 0, 8 * PX_HTN + 17 * IMP_MAX_TX, 3, 16418, 18446744073709551615, 0);
+    if hc > 18446744073709547520 {
+        imp_px_aff = 0;
+    } else {
+        imp_px_hc = hc;
+        imp_px_tg = hc + 8 * PX_HTN;
+        imp_px_hu = imp_px_tg + 8 * IMP_MAX_TX;
+        imp_px_hk = imp_px_hu + 8 * IMP_MAX_TX;
+    }
     let km = syscall6(9, 0, 4096 + w * (8 * PX_KLN + PX_KTB), 3, 16417, 18446744073709551615, 0);
     if imp_px_shd != 0 && km <= 18446744073709547520 {
         imp_px_kmem = km;
+    }
+    return 0;
+}
+
+// The lane tag of tx t: PX_TEXP for an expiring nonce key, a mix of a
+// 2D nonce key's bytes (never 0 or PX_TEXP), else 0.
+fn imp_px_ltag(t: u64) -> u64 {
+    if TxType(po[t]) != TxType.Tempo {
+        return 0;
+    }
+    let f = fld(pv[t], 6);
+    let l = na_l(f);
+    if l == 0 || l > 32 {
+        return 0;
+    }
+    let o = na_o(f);
+    let x = 0;
+    let ones = 1;
+    let i = 0;
+    while i < l fuel 32 {
+        let c = load8(o + i);
+        if c != 255 {
+            ones = 0;
+        }
+        x = wmul(x ^ c, 1099511628211);
+        i = i + 1;
+    }
+    if ones == 1 && l == 32 {
+        return PX_TEXP;
+    }
+    return x | 2;
+}
+
+// 1 when the block's expiring lane holds more than TL_PAR_HOT percent of
+// its (non-system) txs: one chain, so the block runs serially, never
+// handed to the workers (node/fpx.tl, node/vpx.tl) and with its senders
+// recovered in batches as without TL_PAR. Needs no sender. 2 when the
+// block holds only system txs: serial too, but no reason to stop the
+// workers.
+fn imp_px_hot(txs: u64, n: u64) -> u64 {
+    if imp_px_hotp == 0 || n > IMP_MAX_TX {
+        return 0;
+    }
+    let ne = 0;
+    let nx = 0;
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let t = pv[txs] + k;
+        if imp_is_system(t) == 0 {
+            ne = ne + 1;
+            if imp_px_ltag(t) == PX_TEXP {
+                nx = nx + 1;
+            }
+        }
+        k = k + 1;
+    }
+    if (imp_px_xptr == 0 || imp_px_xone == 1) && nx > 1 && nx * 100 > ne * imp_px_hotp {
+        return 1;
+    }
+    if ne == 0 && n > 0 {
+        return 2;                // system txs only: serial, workers kept
+    }
+    return 0;
+}
+
+// After a block (committer): with TL_PAR_XPTR, whether its expiring
+// lane, if past TL_PAR_HOT percent, was mostly one sender's (its first
+// expiring tx's): one lane then, so the next such block runs serially at
+// once (imp_px_hot) instead of waiting for its senders to find that out.
+fn imp_px_xnote(txs: u64, n: u64) -> u64 {
+    if imp_px_xptr == 0 || imp_px_hotp == 0 || n > IMP_MAX_TX {
+        return 0;
+    }
+    let ne = 0;
+    let nx = 0;
+    let ns = 0;
+    let f = IMP_MAX_TX;
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let t = pv[txs] + k;
+        if imp_is_system(t) == 0 {
+            ne = ne + 1;
+            if imp_px_ltag(t) == PX_TEXP {
+                nx = nx + 1;
+                if f == IMP_MAX_TX {
+                    f = k;
+                }
+                let o = imp_senders + f * 32;
+                let s = imp_senders + k * 32;
+                if load64(o) == load64(s) && load64(o + 8) == load64(s + 8) && load64(o + 12) == load64(s + 12) {
+                    ns = ns + 1;
+                }
+            }
+        }
+        k = k + 1;
+    }
+    if nx > 1 && nx * 100 > ne * imp_px_hotp {
+        imp_px_xone = 0;
+        if ns * 100 > nx * imp_px_hotp {
+            imp_px_xone = 1;
+        }
+    }
+    return 0;
+}
+
+// 1 when txs j and k are of one lane.
+fn imp_px_leq(j: u64, k: u64) -> u64 {
+    let g = load64(imp_px_tg + 8 * k);
+    if load64(imp_px_tg + 8 * j) != g {
+        return 0;
+    }
+    if g == PX_TEXP && imp_px_xptr == 0 {
+        return 1;
+    }
+    let o = imp_senders + j * 32;
+    let s = imp_senders + k * 32;
+    if load64(o) == load64(s) && load64(o + 8) == load64(s + 8) && load64(o + 12) == load64(s + 12) {
+        return 1;
+    }
+    return 0;
+}
+
+// The first slot of tx k's lane in a PX_HTN table.
+fn imp_px_lh(k: u64) -> u64 {
+    let g = load64(imp_px_tg + 8 * k);
+    let x = g;
+    if g != PX_TEXP || imp_px_xptr == 1 {
+        let s = imp_senders + k * 32;
+        x = x ^ load64(s) ^ load64(s + 8) ^ load64(s + 12);
+    }
+    return wmul(x, 11400714819323198485) >> 47;
+}
+
+// Worker w, once every sender of the block is in: each tx's lane, the
+// lanes' counts, and the txs of a lane past TL_PAR_HOT percent of the
+// block marked to run on the committer (imp_px_hk), worker w publishing
+// state 2 for its own (txs w, w + n, ...) at once.
+fn imp_px_lanes(w: u64, txs: u64, n: u64) -> u64 {
+    let nu = 0;
+    let ne = 0;
+    let k = 0;
+    // The expiring lane needs no sender: when it is past the bound the
+    // block is hot before any other worker's senders are in, so worker w
+    // hands its own txs to the committer at once.
+    let nx = 0;
+    while k < n fuel IMP_MAX_TX {
+        if load8(imp_sys + k) == 0 {
+            ne = ne + 1;
+            if imp_px_ltag(pv[txs] + k) == PX_TEXP {
+                nx = nx + 1;
+            }
+        }
+        k = k + 1;
+    }
+    if imp_px_xptr == 0 && imp_px_hotp != 0 && nx > 1 && nx * 100 > ne * imp_px_hotp {
+        k = 0;
+        while k < n fuel IMP_MAX_TX {
+            store8(imp_px_hk + k, 0);
+            if load8(imp_sys + k) == 0 {
+                store8(imp_px_hk + k, 1);
+                let h = imp_px_mem + PX_HDR * k;
+                if k % imp_px_w == w && load64(h) == 0 {
+                    imp_px_pub(h, 2);
+                }
+            }
+            k = k + 1;
+        }
+        return 0;
+    }
+    ne = 0;
+    k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        while load8(h + 52) == 0 fuel 18446744073709551615 {
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        store8(imp_px_hk + k, 0);
+        store64(imp_px_tg + 8 * k, 0);
+        if load8(imp_sys + k) == 0 && load64(h) != 3 {
+            if load8(imp_px_need + k) == 1 {
+                mem_copy(imp_senders + k * 32, h + 32, 20);
+            }
+            store64(imp_px_tg + 8 * k, imp_px_ltag(pv[txs] + k));
+            ne = ne + 1;
+            let i = imp_px_lh(k);
+            while 1 fuel PX_HTN {
+                let e = load64(imp_px_hc + 8 * i);
+                if e == 0 {
+                    store64(imp_px_hc + 8 * i, (k + 1) | 4294967296);
+                    store64(imp_px_hu + 8 * nu, i);
+                    nu = nu + 1;
+                    break;
+                }
+                if imp_px_leq((e & 4294967295) - 1, k) == 1 {
+                    store64(imp_px_hc + 8 * i, e + 4294967296);
+                    break;
+                }
+                i = (i + 1) & (PX_HTN - 1);
+            }
+        }
+        k = k + 1;
+    }
+    // a lane past the bound: its first tx's mark, then each tx takes its
+    // first tx's
+    // A block with such a lane runs all of it on the committer: records
+    // between the lane's txs would drop exec's caches at each one
+    // (exec_par_sync), so the workers only recover its senders.
+    let hot = 0;
+    let j = 0;
+    while j < nu && imp_px_hotp != 0 fuel IMP_MAX_TX {
+        let e = load64(imp_px_hc + 8 * load64(imp_px_hu + 8 * j));
+        if (e >> 32) * 100 > ne * imp_px_hotp && (e >> 32) > 1 {
+            hot = 1;
+        }
+        j = j + 1;
+    }
+    k = 0;
+    while k < n && hot == 1 fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        if load8(imp_sys + k) == 0 && load64(h) != 3 {
+            store8(imp_px_hk + k, 1);
+            if k % imp_px_w == w && load64(h) == 0 {
+                imp_px_pub(h, 2);
+            }
+        }
+        k = k + 1;
+    }
+    j = 0;
+    while j < nu fuel IMP_MAX_TX {
+        store64(imp_px_hc + 8 * load64(imp_px_hu + 8 * j), 0);
+        j = j + 1;
     }
     return 0;
 }
@@ -2416,16 +3527,16 @@ fn imp_px_assign(k: u64) -> u64 {
         imp_px_cnt[gw] = imp_px_cnt[gw] + 1;
         return gw;
     }
-    let s = imp_senders + k * 32;
-    let x = wmul(load64(s) ^ load64(s + 8) ^ load64(s + 12), 11400714819323198485);
-    let i = x >> 47;
+    if load8(imp_px_hk + k) == 1 {
+        return PX_MAXW;          // its lane runs on the committer
+    }
+    let i = imp_px_lh(k);
     while 1 fuel PX_HTN {
         let e = load64(imp_px_ht + 8 * i);
         if e == 0 {
             break;
         }
-        let o = imp_senders + ((e & 4294967295) - 1) * 32;
-        if load64(o) == load64(s) && load64(o + 8) == load64(s + 8) && load64(o + 12) == load64(s + 12) {
+        if imp_px_leq((e & 4294967295) - 1, k) == 1 {
             let w = e >> 32;
             imp_px_cnt[w] = imp_px_cnt[w] + 1;
             return w;
@@ -2443,6 +3554,58 @@ fn imp_px_assign(k: u64) -> u64 {
     store64(imp_px_ht + 8 * i, (k + 1) | (b << 32));
     imp_px_cnt[b] = imp_px_cnt[b] + 1;
     return b;
+}
+
+// The expiring ring pointer prediction (TL_PAR_XPTR): a worker reads the
+// Nonce precompile's slot 3 (node/handler.tl HD_RING_PTR) at block start;
+// before the k-th non-system expiring-nonce tx of the block it stores
+// ptr0 + k there, in its own node state and unrecorded, so the tx's
+// recorded read of slot 3 is the guess. Those records take every read
+// checked (imp_px_exec), so a wrong guess (a ring wrap, an earlier
+// expiring tx rerun out of order) only sends the record back.
+fn imp_px_xinit() -> u64 {
+    let a = bufaddr(imp_px_xa);
+    let q = 0;
+    while q < 32 fuel 32 {
+        store8(a + q, 0);
+        store8(bufaddr(imp_px_xk) + q, 0);
+        q = q + 1;
+    }
+    store8(a, 0x4e);
+    store8(a + 1, 0x4f);
+    store8(a + 2, 0x4e);
+    store8(a + 3, 0x43);
+    store8(a + 4, 0x45);
+    store8(bufaddr(imp_px_xk) + 31, 3);
+    return 0;
+}
+
+fn imp_px_xptr0() -> u64 {
+    if imp_px_xptr == 0 {
+        return 0;
+    }
+    imp_px_xinit();
+    tp_if_sload(bufaddr(imp_px_xa), bufaddr(imp_px_xk), bufaddr(imp_px_xv));
+    let v = 0;
+    let i = 24;
+    while i < 32 fuel 32 {
+        v = (v << 8) | load8(bufaddr(imp_px_xv) + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+fn imp_px_xset(v: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        let b = 0;
+        if i >= 24 {
+            b = (v >> (8 * (31 - i))) & 255;
+        }
+        store8(bufaddr(imp_px_xv) + i, b);
+        i = i + 1;
+    }
+    return tp_if_sstore(bufaddr(imp_px_xa), bufaddr(imp_px_xk), bufaddr(imp_px_xv));
 }
 
 // Worker w under sender affinity: the senders due among txs w, w + n, ...,
@@ -2490,6 +3653,9 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     }
     imp_px_sq_resolve();
     exec_par_keep(1);
+    imp_px_lanes(w, txs, n);
+    let x0 = imp_px_xptr0();
+    let nx = 0;
     let pos = 0;
     k = 0;
     while k < n fuel IMP_MAX_TX {
@@ -2513,6 +3679,14 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
             imp_px_pub(h, 2);
             mine = 0;
         }
+        let xp = 0;
+        if imp_px_xptr == 1 && load8(imp_sys + k) == 0 && load64(imp_px_tg + 8 * k) == PX_TEXP {
+            xp = 1;
+        }
+        if mine == 1 && xp == 1 {
+            imp_px_xset(x0 + nx + imp_px_xcan);
+        }
+        nx = nx + xp;
         if mine == 1 {
             let t = pv[txs] + k;
             let c1 = imp_px_us();
@@ -2951,6 +4125,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
         }
         imp_px_pub = 0;
         imp_px_nk = imp_px_w;
+        imp_px_wfold();
         imp_px_blocks = imp_px_blocks + 1;
         imp_px_dall = 0;
         imp_px_bad = 0;
@@ -3009,6 +4184,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     }
     state_fork_skip(0);
     imp_px_tfk = imp_px_tfk + imp_px_us() - f0;
+    imp_px_wfold();
     imp_px_blocks = imp_px_blocks + 1;
     if imp_px_aff == 1 && imp_px_nk < imp_px_w {
         imp_px_stop();           // the assignment counts every worker
@@ -3225,6 +4401,24 @@ fn imp_px_waitall(n: u64) -> u64 {
     return 0;
 }
 
+// The hinted state records of the record PX_PF_D after tx k, when it is
+// in, into the cache (handler.tl exec_par_pf).
+// TL_PARX only (imp_px_on 2), whose headers carry their window's generation.
+fn imp_px_pf(k: u64) -> u64 {
+    if imp_px_on != 2 {
+        return 0;
+    }
+    let g = imp_pa_g + k + PX_PF_D;
+    if g >= imp_pa_cap {
+        return 0;
+    }
+    let h = imp_pa_hdr + PX_HDR * g;
+    if imp_px_state(h) == 1 {
+        exec_par_pf(imp_pa_tab + load64(h + 8));
+    }
+    return 0;
+}
+
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
@@ -3243,6 +4437,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     } else {
         w = k % imp_px_w;
     }
+    imp_px_pf(k);
     let i = 0;
     let t0 = imp_px_us();
     while imp_px_state(h) == 0 fuel 18446744073709551615 {
@@ -3257,6 +4452,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             } else {
                 imp_px_self = imp_px_self + 1;
             }
+            imp_po_push(imp_pa_g + k);   // its worker may run it still (window owners)
             break;
         }
         i = i + 1;
@@ -3273,6 +4469,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         if chk == 1 && imp_px_on == 1 && imp_px_aff == 1 && imp_px_anydead() == 1 && imp_px_state(h) == 0 {
             imp_px_dall = 1;
             break;
+        }
+        if chk == 1 && imp_px_on == 2 && load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
+            w = load64(h + 24) - 1;      // TL_PX_SCHED may set the owner after phase 1
         }
         if chk == 1 && (imp_px_on != 1 || imp_px_aff == 0) && imp_px_dead(w) == 1 && imp_px_state(h) == 0 {
             break;
@@ -3300,6 +4499,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         w = (tag & 255) - 1;
         full = full | imp_px_div[w];
     }
+    if imp_px_xptr == 1 && imp_px_ltag(t) == PX_TEXP {
+        full = 1;                // its read of the ring pointer was a guess: every read checked
+    }
     if load8(imp_px_need + k) == 1 {
         if (st != 0 || (imp_px_on == 2 && load64(h + 64) == imp_pa_gen)) && st != 3 && load64(h + 24) != 0 {
             mem_copy(imp_senders + k * 32, h + 32, 20);
@@ -3312,8 +4514,26 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     imp_px_tw = imp_px_tw + t1 - t0;
     imp_px_wr = imp_px_wr + (load64(h + 56) & 4294967295);
     imp_px_wx = imp_px_wx + (load64(h + 56) >> 32);
+    if (tag & 255) != 0 && (tag & 255) <= 16 {
+        let tw = (tag & 255) - 1;
+        imp_px_bwt[tw] = imp_px_bwt[tw] + (load64(h + 56) >> 32);
+        imp_px_bwn[tw] = imp_px_bwn[tw] + 1;
+    }
+    let own = 0;                 // the record's worker + 1 (window owners)
+    if imp_px_on == 2 && load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
+        own = load64(h + 24);
+    }
+    if imp_px_on == 2 && st == 2 && own != 0 && load64(h + 16) == 1 {
+        imp_po_taint(own - 1);   // ran with writes, no record (exec_par_rok)
+    }
     if st == 1 {
         exec_par_full(full);
+        if own != 0 {
+            imp_po_resolve(own - 1);
+            if imp_po_tn[own - 1] == 0 {
+                exec_par_own(own);
+            }
+        }
         let j = 0;
         let tm0 = imp_px_us();
         while imp_px_on == 1 && imp_px_shd >= 2 && imp_px_kmem != 0 && imp_px_aff == 1 && load8(h + 53) == 0 fuel 18446744073709551615 {
@@ -3358,6 +4578,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             imp_px_nfast = imp_px_nfast + 1;
         }
         let r = exec_par_commit(mb + load64(h + 8), env);
+        exec_par_own(0);
+        if imp_px_on == 2 && r == IF_INVALID {
+            exec_par_ofore(mb + load64(h + 8));  // refused: its writes stay in its worker's state
+        }
         let t2 = imp_px_us();
         imp_px_tc = imp_px_tc + t2 - t1;
         t1 = t2;
@@ -3376,6 +4600,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         if imp_px_on == 2 {
             imp_px_inv = imp_px_inv + 1;
+            if (imp_pxs_sx() & 2) != 0 {
+                imp_pxs_why(t, imp_senders + k * 32);
+            }
         }
     }
     if tag >= 256 {
@@ -3432,6 +4659,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     imp_b_cut = n;
     if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1) && n >= imp_px_min && if_par_veto == 0 {
         imp_px_on = 1;
+        if imp_px_hot(txs, n) != 0 {
+            imp_px_on = 0;
+            imp_px_nhot = imp_px_nhot + 1;
+        }
     }
     if imp_pa_on == 1 {
         imp_pa_n = n;
@@ -3742,6 +4973,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if lt0 != 0 {
         imp_px_ts = imp_px_ts + imp_px_clkc() - lt0 - (imp_px_tw + imp_px_tm - lw0);
     }
+    imp_px_xnote(txs, n);
     imp_st_mark(ST_EXEC);
     let le = imp_lanes_end(hf, seen_sys);
     if le != 0 {

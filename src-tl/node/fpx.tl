@@ -60,6 +60,7 @@ const FPX_HDR = 88;              // state_full.tl SF_MLE
 const FPX_EP = 1099511627776;    // 2^40: barrier epochs apart from the per-block forks' block counts
 var fpx_ppid: u64;               // the follower's pid: the workers die with it
 var fpx_on: u64;                 // 1 while the workers live
+var fpx_cool: u64;        // blocks left before the workers may start again (a hot block stopped them)
 var fpx_ctl: u64;
 var fpx_log: u64;
 var fpx_n: u64;
@@ -264,6 +265,24 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     }
     let n = pl[fld(0, B_TXS)];
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
+        return 0;
+    }
+    let hot = imp_px_hot(fld(0, B_TXS), n);
+    if hot == 2 {
+        return 0;                // system txs only: serial (node/import.tl)
+    }
+    if hot == 1 {
+        // the workers' state mirror costs the committer page faults on
+        // every commit: stop them, and start them again only after 8
+        // blocks in a row that are not hot
+        if fpx_on == 1 {
+            fpx_stop();
+        }
+        fpx_cool = 8;
+        return 0;                // one chain: run serially (node/import.tl)
+    }
+    if fpx_cool > 0 {
+        fpx_cool = fpx_cool - 1;
         return 0;
     }
     if fpx_on == 1 && ovl_mirror_bad() == 1 {
