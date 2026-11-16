@@ -24,6 +24,9 @@
 #    it (NB_SEAL_BAD): the executor must stop (nb fail cod=99, all_built=0,
 #    k_dead=1 for the crash) rather than wait or build on a hash it lacks,
 #    and the chain it printed (the sealed blocks 1 to 4) must import.
+# And warm (TL_WARM_BUILD=1, two TL_PAR workers): the builds executed by
+# the persistent workers (node/vpx.tl, wm_hands > 0, none refused), with
+# the same checks.
 # usage: tests/node/build_bench/run.sh <tlc>   (a stdin build0 like seed/tlc)
 set -eu
 TL0C=$1
@@ -47,6 +50,9 @@ want check '^RESULT check all_ok=1 blocks=[1-9]'
 run pipelined $B PIPE=2 PAR=2 TL_PAR_MIN=1
 want "pipelined builder" '^RESULT pipe=2 blocks=[0-9]* txs=1800 .* all_built=1 .* sealer=1 .* k_slow=0 k_retry=[0-9]* k_bad=0 .* rcw_hit=[1-9][0-9]* skip=0 cut=0 left=0 par_blocks=[1-9]'
 want "pipelined check" '^RESULT check all_ok=1 blocks=[1-9]'
+run warm $B PAR=2 TL_PAR_MIN=1 TL_PAR_TIME=1 TL_WARM_BUILD=1
+want "warm builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0 .* wm_hands=[1-9][0-9]* wm_miss=0 '
+want "warm check" '^RESULT check all_ok=1 blocks=[1-9]'
 run "parent hash" $B BH=1 PIPE=1 NB_SEAL_LAG=20000
 want "parent hash builder" '^RESULT pipe=1 blocks=[0-9]* txs=1800 .* all_built=1 .* k_retry=[1-9][0-9]* k_bad=0 k_reorg=0 k_dead=0 .* skip=0 cut=0 left=0'
 want "parent hash check" '^RESULT check all_ok=1 blocks=[1-9]'

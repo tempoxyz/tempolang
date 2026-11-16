@@ -2837,7 +2837,30 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   (STREAM=1, the default): on the five tl validators, 10 proposals with
   transactions were streamed, the other four rebuilt each (40 of 40) and
   all 40 verified as the block they had rebuilt, with every digest the
-  same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets.
+  same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets. A
+  peer classifies the streamed selection's entries its pool had not
+  classified yet (the bytes the stream carried, or a slot not decoded
+  yet) before it rebuilds (pr_spec_classify, senders recovered in
+  batches): before, those entries had no sender, so pr_hints marked them
+  unknown and the rebuild recovered each signature in turn or failed, and
+  on four tl validators at 30k tx/s most rebuilds missed. " stream fail
+  parse/parent/build/seal/missn" splits the misses on the node line.
+- **Speculative builds across epochs**: views count from 0 again in each
+  epoch, so vg_spec_want compares the epoch first; comparing the views
+  alone kept every speculative build off from an epoch's first view until
+  its views passed the previous epoch's last one (with 120-height epochs,
+  for nearly the whole of every epoch after the first: forked=0 on main
+  at 45k requested on the Hand, 110 of 121 proposals once fixed). The P
+  line's hs_ms is a taken build's head start (the view's timestamp less
+  its fork's) and pa_ms the time since the parent's proposal arrived.
+- **8 MiB blocks**: the proposer's cap PR_CAP is reth's
+  MAX_RLP_BLOCK_SIZE (8,388,608), which tempo v1.18.3's consensus Block
+  enforces and its default max message size equals, so a tempo validator
+  takes every block a tl validator builds. The block store (BS_BMAX)
+  and the resolver (RV_BMAX, RV_SY_SLOT) take the same size; devp2p
+  (DP_CAP) stays at 4 MiB a message, since it carries transactions, not
+  the consensus blocks. At 4 MiB a block held 15,989 transfers, the cap main's blocks hit
+  at 45k requested when the Hand was otherwise idle (tx_p50=15989).
 - **Sub-blocks** (TL_SUBBLK=<ms>, tl to tl only; node/val_glue.tl
   vg_sb_*, node/propose.tl pr_sb_*, node/import.tl imp_sb_*): one
   proposer's build deadline caps a block (about 14.4k transfers in 300 ms
@@ -2859,8 +2882,8 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   partition that missed the last 3 rounds is not waited for), selects any
   missing partition itself, and executes the union in build mode:
   sub-blocks in the order (view + j) mod np, j = 0..np-1, each in its
-  builder's order, up to the 8 MiB block (PR_CAP; a build without
-  TL_SUBBLK keeps 4 MiB) and the block gas limit. A transaction with a
+  builder's order, up to the 8 MiB block (PR_CAP, as
+  every build) and the block gas limit. A transaction with a
   record is committed from it with every read checked against the
   leader's state (exec_par_full, imp_sb_commit: the committer path of
   "Parallel execution"), at the cost of a replay rather than an
@@ -5208,6 +5231,57 @@ with TL_PAR=2 and 3: every proposal over the t15 run and the mixed devnet
 run is the same block byte for byte as built sequentially
 (propose_match=285 txblock_match=216, propose_match=900
 txblock_match=383), with par_rep>0.
+
+What bounds a validator's block is the build deadline, not the block
+size or the pool. On the 24-core box slot (4 tl validators, main
+3075ef52, 45k and 60k offered) proposals took b_p50=311 ms against
+VG_BUILD_MS=300, x_p50=242 ms of it the execution, for 14.4k
+transactions (box-res-6219 props lines): 16.8 us a transaction executing
+and 21.5 us building, sequentially, in a speculative child (forked 349 of
+350). NB_BUILD_MS=<ms> gives the offline bench that deadline
+(drivers/node_build.tl), so its blocks show how many transactions one
+holds. On the shared 5-core Hand (seq 32,768-tx blocks: merge 1.7, lane
+reads 0.5, exec 15.1, roots 2.0, seal 1.3 us a transaction) TL_PAR=4
+TL_PAR_BUILD=1 runs the execution stage 1.38-1.45x faster (64k against
+88k tx/s), but under NB_BUILD_MS=300 it holds no more (41.1-43.7k against
+44.1-44.9k tx per build second, 3 interleaved rounds, 20 blocks, last 10):
+the committer waits on the workers half its time (par_wait 868 ms against
+commit 429 ms, roots 354 ms, receipts 104 ms over 160k transactions), a
+forked worker taking 26-32 us a transaction against 15 sequentially
+(indexes wiped at the fork, state read cold), and the time-fitted cap
+then seals 175-275 ms builds.
+
+TL_WARM_BUILD=1 (with TL_PAR) builds on the persistent workers instead
+(node/vpx.tl, forked once over the verifier's state mirror): the builder,
+the validator's speculative child (pr_fx_child) or the offline bench,
+posts the block it decoded to a shared mailbox (imp_wm_hand: the block, its
+hints, imp_b_defer and imp_b_preal, the parent digest) and its committer
+replays the workers' records as for a forked build. A worker opens the
+parent's overlay from its mirror (vpx_w_build), runs its share and leaves
+the rest once the committer stops (imp_wm_done, or the verifier reaping its
+child). The mirror ring stays the verifier's alone: the child never writes
+it, and the verifier hands no block to the workers while a build child runs
+(vpx_wm_busy). Blocks are the same byte for byte (the build_bench warm run's
+chain imports with every root checked; tlnet and rpconly pass with
+TL_PAR=2 TL_WARM_BUILD=1). On the shared Hand (a cgroup quota of 4 CPUs,
+3 interleaved rounds, NB_BUILD_MS=300, all 30 blocks but the first eight)
+TL_PAR=4 TL_WARM_BUILD=1 holds 45.5-51.6k tx per build second against
+41.3-44.7k sequential and 35.2-47.1k with per-block forked workers (1.13x;
+the execution stage 82-101k against 62-67k tx/s, 1.43x): no fork cost
+(par_fork_us=0), but the committer still waits on workers that share the
+4 CPUs with it and two recovery workers (par_wait 2.5-3.4 s against commit
+1.1-1.4 s). q/bj-warm-build.sh measures it on the box.
+
+Warm builds are the full validator's default: whenever it has TL_PAR
+workers (TL_PAR=<n>, or the default of a quarter of its CPUs, val_glue
+vg_par_default, 5 on a 22-CPU slice four validators share)
+TL_WARM_BUILD defaults to 1 (imp_wm_dflt), and TL_WARM_BUILD=0 turns it
+off. The offline bench and other drivers keep 0 unless it is set. A
+sub-block build or union (TL_SUBBLK) is never posted: it commits its own
+records. Box 20e5 (4 tl validators, 22 CPUs, N=3 interleaved, 8 MiB
+blocks with the speculative-build epoch fix): TL_PAR=5 TL_WARM_BUILD=1
+landed 31,144 +-702 tx/s against main's 25,818 +-206 (+20.6%), build p50
+310 -> 188 ms, tl_vs_tl 0 every run.
 
 Across blocks (post-T8 mainnet averages under one transaction a block, so
 TL_PAR's per-block fork never pays there), a Y import with TL_PARX=<n>
