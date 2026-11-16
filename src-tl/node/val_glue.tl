@@ -341,6 +341,36 @@ fn vg_puts(s: u64) -> u64 {
         na_eput(47);
         na_enum(imp_sb_norec);
     }
+    if vg_mp_on == 1 {
+        na_eputs(vg_m_mpl, 88);
+        na_enum(vg_n_mp_round);
+        na_eput(47);
+        na_enum(vg_n_mp_ltx);
+        na_eput(47);
+        na_enum(vg_n_mp_lms);
+        na_eput(47);
+        na_enum(vg_n_mp_in);
+        na_eput(47);
+        na_enum(vg_n_mp_early);
+        na_eput(47);
+        na_enum(vg_n_mp_seal);
+        na_eput(47);
+        na_enum(vg_n_mp_stx);
+        na_eput(47);
+        na_enum(vg_n_mp_sms);
+        na_eput(47);
+        na_enum(vg_n_mp_wait);
+        na_eput(47);
+        na_enum(vg_n_mp_hit);
+        na_eput(47);
+        na_enum(vg_n_mp_miss);
+        na_eput(47);
+        na_enum(vg_n_mp_prop);
+        na_eput(47);
+        na_enum(vg_n_mp_fall);
+        na_eput(47);
+        na_enum(vg_n_mp_spec);
+    }
     if dw_on == 1 {
         na_eputs(vg_m_dw, 64);
         na_enum(dw_n_live);
@@ -2057,6 +2087,13 @@ fn vg_sb_cfg() -> u64 {
     vg_sb_bms = imp_env(bufaddr(vg_sb_k2), 16, VG_SB_BMS);
     vg_sb_cap = imp_env(bufaddr(vg_sb_k3), 14, 0);
     vg_sb_xns = VG_SB_XNS;
+    // TL_MP=<ms>: multi-proposer lanes (vg_mp_*), on the sub-block builder
+    let mw = imp_env(bufaddr(vg_mp_k1), 6, 0);
+    if mw > 0 {
+        vg_mp_on = 1;
+        vg_sb_ms = mw;
+        vg_mp_pb = nd_alloc(VG_SB_NMAX * VG_SB_CAP);
+    }
     if vg_sb_ms > 0 {
         vg_sb_on = 1;
         pr_bcap = 1;
@@ -2176,7 +2213,7 @@ fn vg_sb_write(b: u64, o: u64, k: u64) -> u64 {
     while i < k fuel PR_MAXTX {
         let s = pr_sel[i];
         let bl = 0;
-        if now <= mp_t[s] + VG_ST_FRESH_MS {
+        if vg_mp_on == 1 || now <= mp_t[s] + VG_ST_FRESH_MS {
             bl = mp_len[s];
         }
         let rl = imp_sb_rln[i];
@@ -2281,6 +2318,9 @@ fn vg_sb_ok(p: u64, n: u64) -> u64 {
 }
 
 fn vg_sb_blk_in(p: u64, n: u64) -> u64 {
+    if vg_sb_cfg() == 1 && vg_mp_on == 1 {
+        return vg_mp_lane_in(p, n);
+    }
     if vg_sb_cfg() == 0 || n < VG_SB_HDR || n > VG_SB_CAP || vg_sb_v == 0 {
         return 0;
     }
@@ -2418,7 +2458,7 @@ fn vg_sb_seal(parent: u64, view: u64, out: u64) -> u64 {
         }
         q = q + 1;
     }
-    if vg_st_on == 1 {
+    if vg_st_on == 1 && vg_mp_on == 0 {
         vt_build_ms = vg_st_ms;
         vt_stream = 1;
     }
@@ -2428,7 +2468,7 @@ fn vg_sb_seal(parent: u64, view: u64, out: u64) -> u64 {
     let nm = 0;
     q = 0;
     while q < np fuel VG_SB_NMAX {
-        if vg_sb_len[q] == 0 {
+        if vg_sb_len[q] == 0 && vg_mp_on == 0 {
             pr_sb_mask = pr_sb_mask | (1 << q);
             nm = nm + 1;
         }
@@ -2476,7 +2516,7 @@ fn vg_sb_seal(parent: u64, view: u64, out: u64) -> u64 {
     }
     imp_sb_n = pr_nsel;
     vg_n_sb_union = vg_n_sb_union + pr_nsel;
-    if vg_st_on == 1 {
+    if vg_st_on == 1 && vg_mp_on == 0 {
         vg_st_send(view);
     }
     pr_sb_union = 1;
@@ -2485,6 +2525,407 @@ fn vg_sb_seal(parent: u64, view: u64, out: u64) -> u64 {
     imp_sb_n = 0;
     vt_stream = 0;
     return r;
+}
+
+// Multi-proposer lanes (TL_MP=<ms>, tl-only; docs/ARCHITECTURE.md
+// "Multi-proposer lanes"). Every validator builds its own partition's
+// lane (the senders whose address's last 8 bytes mod vd_n is its index,
+// as a sub-block: selected, executed in build mode and recorded) on the
+// newest block it verified or proposed, and sends it to every peer; no
+// leader asks for it. Once it holds all vd_n lanes of a round (or
+// TL_MP ms passed: a missing lane is empty), it seals the union itself
+// (vg_sb_seal: the lanes in the view's rotation, replayed from their
+// records, no deadline, no transactions of its own) with the header every
+// validator derives alike: the lanes' f+1-th smallest timestamp (each
+// lane carries its builder's clock), zero beneficiary, no extra data, and
+// the consensus context of the view's leader (sx_leader). The leader proposes that digest without building
+// (vg_mp_prop), and every validator whose union matched finds it already
+// verified (VT_VALID): the leader's round trip and its serial seal are
+// gone. A validator whose union differs (a lane it missed, a pool that
+// refused a transaction) verifies the leader's block as any other: the
+// lanes are an optimization under Simplex, never a source of agreement.
+const VG_MP_H = 4;               // sealed unions node_propose can take
+var vg_mp_on: u64;
+var vg_mp_gen: u64;              // the round's union marks (vg_sb_v)
+var vg_mp_act: u64;              // 1: a round is open
+var vg_mp_cv: u64;               // its view (the union's)
+var vg_mp_ep: u64;               // its epoch
+var vg_mp_sealed: u64;           // 1: its union sealed or given up
+var vg_mp_kpend: u64;            // a round to open at the next idle step
+var vg_mp_kpar: [u8; 32];
+var vg_mp_kcv: u64;
+var vg_mp_kep: u64;
+var vg_mp_pb: u64;               // VG_SB_NMAX * VG_SB_CAP: lanes ahead of their round
+var vg_mp_pl: [u64; VG_SB_NMAX];
+var vg_mp_fee: [u8; 32];         // the unions' beneficiary: zero
+var vg_mp_hd: [u8; 128];         // VG_MP_H sealed digests,
+var vg_mp_hp: [u8; 128];         // their parents,
+var vg_mp_hv: [u64; VG_MP_H];    // views,
+var vg_mp_he: [u64; VG_MP_H];    // epochs
+var vg_mp_hn: [u64; VG_MP_H];    // and transactions
+var vg_mp_hs: [u64; VG_MP_H];    // 1: the leader builds instead (lanes missing)
+var vg_mp_rv: u64;               // the last round vg_mp_start refused: view
+var vg_mp_rp: [u8; 32];          // and parent
+var vg_mp_hi: u64;
+var vg_mp_sv: u64;               // the last view vg_mp_seen counted
+var vg_mp_pms: u64;              // the open round's parent's timestamp (ms)
+var vg_mp_vv: u64;               // the newest view we verified or proposed
+var vg_n_mp_spec: u64;           // rounds opened on our own union, before its vote
+var vg_mp_ts: [u64; VG_SB_NMAX]; // its lanes' timestamps, sorted at the seal
+var vg_mp_dig: [u8; 32];
+var vg_mp_k1: [u8; 8] = "TL_MP=";
+var vg_n_mp_round: u64;          // rounds opened (our lane built and sent)
+var vg_n_mp_ltx: u64;            // our lanes' transactions
+var vg_n_mp_lms: u64;            // their build time (ms)
+var vg_n_mp_in: u64;             // peers' lanes taken into an open round
+var vg_n_mp_early: u64;          // of them, ones that came before the round
+var vg_n_mp_seal: u64;           // unions sealed
+var vg_n_mp_stx: u64;            // their transactions
+var vg_n_mp_sms: u64;            // their seal time (ms)
+var vg_n_mp_wait: u64;           // sealed at TL_MP's end, short of a lane
+var vg_n_mp_hit: u64;            // blocks to verify that were our union
+var vg_n_mp_miss: u64;           // ones of a view we sealed, another digest
+var vg_n_mp_prop: u64;           // proposals of our sealed union
+var vg_n_mp_fall: u64;           // proposals built the usual way instead
+var vg_m_mpl: [u8; 88] = " mp round/ltx/lms/in/early/seal/stx/sms/wait/hit/miss/prop/fall/spec ";
+
+// The round of view cv on par (a block we verified or proposed), opened at
+// the next idle step: a later view replaces a pending or open round, and
+// so does another parent for the same view (a leader's block that was not
+// our union).
+fn vg_mp_kick(par: u64, cv: u64, ep: u64) -> u64 {
+    if vg_mp_on == 0 {
+        return 0;
+    }
+    if cv > vg_mp_vv + 1 && cv <= vg_mp_vv + 1000000 {
+        vg_mp_vv = cv - 1;
+    }
+    if vg_mp_act == 1 && (cv < vg_mp_cv || (cv == vg_mp_cv && mem_eq(par, bufaddr(vg_sb_par), 32) == 1)) {
+        return 0;
+    }
+    if vg_mp_kpend == 1 && cv < vg_mp_kcv {
+        return 0;
+    }
+    mem_copy(bufaddr(vg_mp_kpar), par, 32);
+    vg_mp_kcv = cv;
+    vg_mp_kep = ep;
+    vg_mp_kpend = 1;
+    return 1;
+}
+
+// Opens the pending round: the request every validator derives alike,
+// the lanes that came ahead of it, and our own lane built and sent.
+fn vg_mp_start() -> u64 {
+    vg_mp_kpend = 0;
+    let par = bufaddr(vg_mp_kpar);
+    let cv = vg_mp_kcv;
+    let pms = vg_sb_pms(par);
+    vg_mp_rv = cv;
+    mem_copy(bufaddr(vg_mp_rp), par, 32);
+    if pms == U64_ALL || cv == 0 || vd_n < 2 || vd_n > VG_SB_NMAX || vd_me >= vd_n || pr_ready == 0 || mp_fd == 0 {
+        return 0;
+    }
+    if ep_len != 0 {
+        // not near an epoch's boundary (outcome, dealer logs, re-proposal)
+        let ph = vg_height(par);
+        if ph == U64_ALL || ph + 2 >= ep_last(vg_mp_kep) || vg_can_log(vg_mp_kep, ph + 1) == 1 {
+            vg_mp_act = 0;
+            return 0;
+        }
+    }
+    vg_mp_rv = 0;
+    vg_mp_gen = vg_mp_gen + 1;
+    vg_sb_v = vg_mp_gen;
+    vg_mp_act = 1;
+    vg_mp_sealed = 0;
+    vg_mp_cv = cv;
+    vg_mp_ep = vg_mp_kep;
+    mem_copy(bufaddr(vg_sb_par), par, 32);
+    vg_sb_np = vd_n;
+    vg_sb_got = 0;
+    vg_mp_pms = pms;
+    vg_sb_t0 = sk_now_ms();
+    // our lane's timestamp: our clock (the union takes the lanes' f+1-th
+    // smallest, vg_mp_tick)
+    vg_sb_ts = vg_sb_t0;
+    if vg_sb_ts <= pms {
+        vg_sb_ts = pms + 1;
+    }
+    let b = vg_sb_rq;
+    store8(b, VG_SB_REQ);
+    store8(b + 1, 1);
+    store64(b + 2, vg_mp_ep);
+    store64(b + 10, cv);
+    store64(b + 18, cv - 1);
+    store64(b + 26, vg_sb_ts);
+    mem_copy(b + 34, par, 32);
+    mem_copy(b + 66, bufaddr(vg_mp_fee), 32);
+    mem_copy(b + 98, bufaddr(vg_mp_fee), 20);
+    store64(b + 118, 0);
+    store64(b + 126, vd_n);
+    vg_sb_rqn = 134;
+    vg_sb_rqhave = 0;
+    let q = 0;
+    while q < VG_SB_NMAX fuel VG_SB_NMAX {
+        vg_sb_len[q] = 0;
+        let pn = vg_mp_pl[q];
+        if pn != 0 {
+            let pb = vg_mp_pb + q * VG_SB_CAP;
+            if q != vd_me && q < vd_n && load64(pb + 10) == cv && mem_eq(pb + 18, par, 32) == 1 {
+                mem_copy(vg_sb_buf + q * VG_SB_CAP, pb, pn);
+                vg_sb_len[q] = pn;
+                vg_sb_got = vg_sb_got + 1;
+                vg_n_mp_in = vg_n_mp_in + 1;
+                vg_n_mp_early = vg_n_mp_early + 1;
+                vg_mp_pl[q] = 0;
+            } else if load64(pb + 10) <= cv {
+                vg_mp_pl[q] = 0;
+            }
+        }
+        q = q + 1;
+    }
+    let co = vt_ctx_on;
+    let ce = vt_ctx_epoch;
+    let cp = vt_ctx_pview;
+    let fr = vt_fee_recipient;
+    vt_fee_recipient = b + 98;
+    vt_ctx_epoch = vg_mp_ep;
+    vt_ctx_pview = cv - 1;
+    vt_ctx_on = 0;
+    let o = vg_sb_buf + vd_me * VG_SB_CAP;
+    let t0 = sk_now_ms();
+    let n = vg_sb_build(o);
+    if n == 0 {
+        pr_nsel = 0;
+        n = vg_sb_write(b, o, 0);
+    }
+    vt_fee_recipient = fr;
+    vt_ctx_on = co;
+    vt_ctx_epoch = ce;
+    vt_ctx_pview = cp;
+    store64(o + 66, vg_sb_ts);
+    vg_sb_len[vd_me] = n;
+    vg_n_mp_lms = vg_n_mp_lms + sk_now_ms() - t0;
+    vg_n_mp_ltx = vg_n_mp_ltx + load64(o + 58);
+    vg_n_mp_round = vg_n_mp_round + 1;
+    vg_gb_flush();
+    np_bcast(6, 0, o, n);
+    return 1;
+}
+
+// A peer's lane: into the open round, or kept for a round ahead of it.
+fn vg_mp_lane_in(p: u64, n: u64) -> u64 {
+    if n < VG_SB_HDR || n > VG_SB_CAP || vg_sb_ok(p, n) == 0 {
+        return 0;
+    }
+    let part = load64(p + 50);
+    if part >= VG_SB_NMAX || part == vd_me {
+        return 0;
+    }
+    let cv = load64(p + 10);
+    if vg_mp_act == 1 && vg_mp_sealed == 0 && cv == vg_mp_cv && part < vg_sb_np && mem_eq(p + 18, bufaddr(vg_sb_par), 32) == 1 {
+        if vg_sb_len[part] == 0 {
+            mem_copy(vg_sb_buf + part * VG_SB_CAP, p, n);
+            vg_sb_len[part] = n;
+            vg_sb_got = vg_sb_got + 1;
+            vg_n_mp_in = vg_n_mp_in + 1;
+        }
+        return 0;
+    }
+    if vg_mp_act == 0 || cv >= vg_mp_cv {
+        mem_copy(vg_mp_pb + part * VG_SB_CAP, p, n);
+        vg_mp_pl[part] = n;
+    }
+    return 0;
+}
+
+// The idle step: open a pending round, or seal the open one's union once
+// every lane is in (or TL_MP ms passed) and its view's leader is known.
+fn vg_mp_tick() -> u64 {
+    if vg_sb_cfgd == 0 {
+        vg_sb_cfg();
+    }
+    if vg_mp_on == 0 {
+        return 0;
+    }
+    if vg_mp_kpend == 1 {
+        return vg_mp_start();
+    }
+    if vg_mp_act == 0 || vg_mp_sealed == 1 {
+        return 0;
+    }
+    let have = 0;
+    let q = 0;
+    while q < vg_sb_np fuel VG_SB_NMAX {
+        if vg_sb_len[q] != 0 {
+            have = have + 1;
+        }
+        q = q + 1;
+    }
+    let now = sk_now_ms();
+    if have < vg_sb_np && now < vg_sb_t0 + vg_sb_ms {
+        return 0;
+    }
+    let l = sx_leader(vg_mp_cv);
+    if l == SX_NOLEADER || l >= SX_NMAX {
+        if now > vg_sb_t0 + 4 * vg_sb_ms {
+            vg_mp_sealed = 1;
+        }
+        return 0;
+    }
+    // the union's timestamp: the f+1-th smallest of the lanes' (at most f
+    // faulty lanes can't move it past every honest clock), after the parent's
+    let nt = 0;
+    q = 0;
+    while q < vg_sb_np fuel VG_SB_NMAX {
+        if vg_sb_len[q] != 0 {
+            let t = load64(vg_sb_buf + q * VG_SB_CAP + 66);
+            let j = nt;
+            while j > 0 && vg_mp_ts[j - 1] > t fuel VG_SB_NMAX {
+                vg_mp_ts[j] = vg_mp_ts[j - 1];
+                j = j - 1;
+            }
+            vg_mp_ts[j] = t;
+            nt = nt + 1;
+        }
+        q = q + 1;
+    }
+    let fq = (vg_sb_np - 1) / 3;
+    if fq >= nt {
+        fq = nt - 1;
+    }
+    vg_sb_ts = vg_mp_ts[fq];
+    if vg_sb_ts <= vg_mp_pms {
+        vg_sb_ts = vg_mp_pms + 1;
+    }
+    // a missing lane is empty; the leader builds a full block instead
+    // (every partition) when fewer than 2f+1 lanes came, or on every 4th
+    // view, so an absent validator's partition still lands
+    let short = 0;
+    if have < vg_sb_np {
+        vg_n_mp_wait = vg_n_mp_wait + 1;
+        if have < vg_sb_np - fq || vg_mp_cv % 4 == 0 {
+            short = 1;
+        }
+    }
+    vg_mp_sealed = 1;
+    let co = vt_ctx_on;
+    let ce = vt_ctx_epoch;
+    let cp = vt_ctx_pview;
+    let fr = vt_fee_recipient;
+    let bm = vt_build_ms;
+    vt_fee_recipient = bufaddr(vg_mp_fee);
+    vt_ctx_epoch = vg_mp_ep;
+    vt_ctx_pview = vg_mp_cv - 1;
+    sx_participant_pk(l, vt_ctx_leader);
+    vt_extra_n = 0;
+    vt_build_ms = 0;
+    vt_ctx_on = 0;
+    let t0 = sk_now_ms();
+    let r = vg_sb_seal(bufaddr(vg_sb_par), vg_mp_cv, bufaddr(vg_mp_dig));
+    let k = pr_nsel;
+    vt_fee_recipient = fr;
+    vt_build_ms = bm;
+    vt_ctx_on = co;
+    vt_ctx_epoch = ce;
+    vt_ctx_pview = cp;
+    if r != 1 {
+        return 0;
+    }
+    let h = vg_mp_hi % VG_MP_H;
+    vg_mp_hi = vg_mp_hi + 1;
+    mem_copy(bufaddr(vg_mp_hd) + 32 * h, bufaddr(vg_mp_dig), 32);
+    mem_copy(bufaddr(vg_mp_hp) + 32 * h, bufaddr(vg_sb_par), 32);
+    vg_mp_hv[h] = vg_mp_cv;
+    vg_mp_he[h] = vg_mp_ep;
+    vg_mp_hn[h] = k;
+    vg_mp_hs[h] = short;
+    // the next round on this union at once: its lanes are built while the
+    // union's view is voted on (at most two views past the newest block
+    // we verified or proposed; a leader's other block replaces the round)
+    if short == 0 && vg_mp_cv <= vg_mp_vv + 1 {
+        let vv = vg_mp_vv;
+        vg_mp_kick(bufaddr(vg_mp_dig), vg_mp_cv + 1, vg_mp_ep);
+        vg_mp_vv = vv;
+        vg_n_mp_spec = vg_n_mp_spec + 1;
+    }
+    vg_n_mp_seal = vg_n_mp_seal + 1;
+    vg_n_mp_stx = vg_n_mp_stx + k;
+    vg_n_mp_sms = vg_n_mp_sms + sk_now_ms() - t0;
+    return 1;
+}
+
+// node_propose under TL_MP: 1 our sealed union for (parent, view) at out,
+// 0 not yet (the voter asks again), 2 build the usual way.
+fn vg_mp_prop(parent: u64, view: u64, out: u64) -> u64 {
+    if view != sx_hook_parent_view + 1 {
+        vg_n_mp_fall = vg_n_mp_fall + 1;
+        return 2;
+    }
+    let k = 0;
+    while k < VG_MP_H fuel VG_MP_H {
+        if vg_mp_hv[k] == view && vg_mp_he[k] == sx_hook_epoch && mem_eq(bufaddr(vg_mp_hp) + 32 * k, parent, 32) == 1 {
+            let d = bufaddr(vg_mp_hd) + 32 * k;
+            let s = vt_find(d);
+            if vg_mp_hs[k] == 1 {
+                // lanes missing: a full block of our own, every partition
+                vg_n_mp_fall = vg_n_mp_fall + 1;
+                return 2;
+            }
+            if s != VT_NONE && vt_st[s] == VT_VALID {
+                mem_copy(out, d, 32);
+                pr_nsel = vg_mp_hn[k];
+                pr_ms = 0;
+                pr_ms_sel = 0;
+                pr_ms_exec = 0;
+                pr_selcap = 0;
+                pr_pre = 3;
+                vg_n_mp_prop = vg_n_mp_prop + 1;
+                return 1;
+            }
+        }
+        k = k + 1;
+    }
+    if vg_mp_act == 1 && vg_mp_cv == view && mem_eq(parent, bufaddr(vg_sb_par), 32) == 1 {
+        if vg_mp_sealed == 0 && sk_now_ms() < vg_sb_t0 + 4 * vg_sb_ms {
+            return 0;
+        }
+        vg_n_mp_fall = vg_n_mp_fall + 1;
+        return 2;
+    }
+    if vg_mp_kpend == 1 && vg_mp_kcv == view && mem_eq(parent, bufaddr(vg_mp_kpar), 32) == 1 {
+        return 0;
+    }
+    if vg_mp_rv == view && mem_eq(parent, bufaddr(vg_mp_rp), 32) == 1 {
+        vg_n_mp_fall = vg_n_mp_fall + 1;
+        return 2;
+    }
+    if vg_mp_kick(parent, view, sx_hook_epoch) == 1 {
+        return 0;
+    }
+    vg_n_mp_fall = vg_n_mp_fall + 1;
+    return 2;
+}
+
+// A block to verify of view v: our union (a hit) or not (counted once a view).
+fn vg_mp_seen(d32: u64, v: u64) -> u64 {
+    if v == vg_mp_sv {
+        return 0;
+    }
+    let k = 0;
+    while k < VG_MP_H fuel VG_MP_H {
+        if vg_mp_hv[k] == v {
+            vg_mp_sv = v;
+            if mem_eq(bufaddr(vg_mp_hd) + 32 * k, d32, 32) == 1 {
+                vg_n_mp_hit = vg_n_mp_hit + 1;
+            } else {
+                vg_n_mp_miss = vg_n_mp_miss + 1;
+            }
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
 }
 
 // --- devp2p (net/dpeers.tl) ---------------------------------------------------------
@@ -2622,6 +3063,7 @@ fn node_idle(now: u64) -> u64 {
     }
     vg_st_try();
     vg_sb_try();
+    vg_mp_tick();
     // the gossip batch going out, once it is VG_GB_MS old
     if vg_gbn > 2 && now >= vg_gbt + VG_GB_MS {
         vg_gb_flush();
@@ -2768,6 +3210,9 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
         vd_tr_ev('v', sx_hook_view, 0);
     }
     vpx_want(digest, 0);
+    if vg_mp_on == 1 {
+        vg_mp_seen(digest, sx_hook_view);
+    }
     let vx0 = vt_vx_n;
     let r = vt_node_verify(parent, digest);
     if vg_vx != 0 && vt_vx_n > vx0 {
@@ -2784,6 +3229,7 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
         vg_ver_ok = vg_ver_ok + 1;
         vd_ver_ok = vd_ver_ok + 1;
         vg_spec_want(digest, sx_hook_view);
+        vg_mp_kick(digest, sx_hook_view + 1, sx_hook_epoch);
     } else if r == 0 {
         vg_ver_bad = vg_ver_bad + 1;
         vd_ver_no = vd_ver_no + 1;
@@ -2973,7 +3419,15 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
     let sbr = 2;
-    if what == 0 && vd_n > 1 && vd_n <= VG_SB_NMAX && vd_me < vd_n && (vg_g_all == 1 || vg_g_n > 0) && vg_sb_cfg() == 1 {
+    let mpr = 2;
+    if what == 0 && vg_sb_cfg() == 1 && vg_mp_on == 1 {
+        mpr = vg_mp_prop(parent, view, out);
+        if mpr == 0 {
+            vt_extra_n = 0;
+            return 0;
+        }
+    }
+    if mpr == 2 && vg_mp_on == 0 && what == 0 && vd_n > 1 && vd_n <= VG_SB_NMAX && vd_me < vd_n && (vg_g_all == 1 || vg_g_n > 0) && vg_sb_cfg() == 1 {
         sbr = vg_sb_lead(parent, view, ts_ms);
         if sbr == 0 {
             vt_extra_n = 0;
@@ -2981,7 +3435,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         }
     }
     let r = 0;
-    if sbr == 1 {
+    if mpr == 1 {
+        r = 1;
+    } else if sbr == 1 {
         r = vg_sb_seal(parent, view, out);
     } else if vg_st_on == 1 && pr_fx_take(parent, view, ts_ms, out) == 1 {
         // a speculative child already built it: nothing to stream
@@ -3112,6 +3568,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     rv_store(out, vt_raw[s], vt_len[s]);
     rv_have(out);
     vg_spec_want(out, view);
+    vg_mp_kick(out, view + 1, sx_hook_epoch);
     let e = sb_next % VD_NB;
     sb_len[e] = 0;
     if sb_parse(e, vt_raw[s], vt_len[s]) == 1 {
