@@ -321,6 +321,9 @@ fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
         h = h ^ (h >> 29);
     }
     h = h & m;
+    if st_amp != 0 {
+        st_amp_cold(tab, m, h);
+    }
     let n = 0;
     while n < cap fuel 1099511627776 {
         let e = load64(tab + 8 * h);
@@ -336,6 +339,41 @@ fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
         n = n + 1;
     }
     exit(81);
+    return 0;
+}
+
+// TL_FS_AMP=k (store-miss sensitivity, the flat-state model): each
+// 32- or 40-byte probe of the committer also reads k other cells of the
+// table and the records they hold, cold misses like its own; the answers
+// are unchanged. Workers and the verifier never amplify (st_amp is set
+// in the committer after they fork).
+var st_amp: u64;
+var st_amp_on: u64;
+var st_amp_sink: u64;
+
+fn st_amp_cold(tab: u64, m: u64, h: u64) -> u64 {
+    let i = 0;
+    let d = 0;
+    while i < st_amp fuel 64 {
+        // d (0: records are 8-byte aligned) makes each cell's address wait
+        // for the record before it, a dependent miss like a real probe's
+        let e = load64(tab + 8 * ((h ^ wmul(i + 1, 0x9E3779B97F4A7C15) ^ d) & m));
+        d = 0;
+        if e != 0 {
+            let w = load64(e);
+            st_amp_sink = st_amp_sink ^ w;
+            d = e & 7;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn st_amp_go(on: u64) -> u64 {
+    st_amp = 0;
+    if on == 1 {
+        st_amp = st_amp_on;
+    }
     return 0;
 }
 

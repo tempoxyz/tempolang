@@ -2293,6 +2293,7 @@ var imp_px_k3: [u8; 16] = "TL_PAR_CANARY=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
 var imp_px_k5: [u8; 16] = "TL_PAR_BUILD=";
 var imp_nc_k: [u8; 16] = "TL_NOCOW=";
+var imp_fs_k: [u8; 16] = "TL_FS_AMP=";
 
 // par_ahead.tl pax_owner: the word a TL_PARX transaction's owner is taken
 // from (s, its sender's first 8 bytes, but for a 0x76 transaction on a
@@ -3229,6 +3230,7 @@ fn imp_px_init() -> u64 {
     if imp_px_tim < 3 {
         exec_par_time(imp_px_tim);
     }
+    st_amp_on = imp_px_getenv(b, n, bufaddr(imp_fs_k), 10, 0);
     imp_st_on = imp_px_getenv(b, n, bufaddr(imp_st_k), 10, 0);
     imp_wb_tx = imp_px_getenv(b, n, bufaddr(imp_wb_k1), 8, 0);
     if imp_px_getenv(b, n, bufaddr(imp_wb_k2), 12, 0) != 0 {

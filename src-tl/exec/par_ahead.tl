@@ -816,6 +816,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         while w < pax_w fuel PAX_MAXW {
             let pid = pax_fork();
             if pid == 0 {
+                pax_amp(0);
                 pax_pinw(w);
                 if pax_nc != 0 {
                     pax_fresh();
@@ -830,6 +831,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         }
         pax_live = w;
         imp_px_nk = w;
+        pax_amp(1);
         if pax_nc != 0 {
             pax_fresh();
         }
@@ -1876,6 +1878,10 @@ fn pax_summary() -> u64 {
 
 @trusted("node state interface: store/state.tl st_x_on (new slot entries in fresh pages while the workers live)") fn pax_x_on() -> u64 {
     return st_x_on();
+}
+
+@trusted("node state interface: store/state.tl st_amp_go (TL_FS_AMP in the committer only)") fn pax_amp(on: u64) -> u64 {
+    return st_amp_go(on);
 }
 
 @trusted("node state interface: store/state.tl st_x_count, the committer's slot entries in the overlay") fn pax_xcount() -> u64 {

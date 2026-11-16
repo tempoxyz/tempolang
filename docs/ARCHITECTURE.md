@@ -1511,6 +1511,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_nap` | sched_yield(2) for the first 64 looks, then nanosleep(2) of 50 us through pax_ts |
 | `src-tl/exec/par_ahead.tl` | `pax_yield` | sched_yield(2) |
 | `src-tl/exec/par_ahead.tl` | `pax_x_on` | node state interface: store/state.tl st_x_on (new slot entries in fresh pages while the workers live) |
+| `src-tl/exec/par_ahead.tl` | `pax_amp` | node state interface: store/state.tl st_amp_go (TL_FS_AMP in the committer only) |
 | `src-tl/exec/par_ahead.tl` | `pax_xcount` | node state interface: store/state.tl st_x_count, the committer's slot entries in the overlay |
 | `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
@@ -4289,6 +4290,30 @@ still takes about 220K faults over the same blocks (mm_ins copying the
 node pool's pages it shares with the committer), off the commit path.
 TL_NOCOW=0 turns all of it off; TL_NOCOW=2 is the canary (overlay entries
 never found again), which tests/node/par catches.
+Store misses and replay's critical path (TL_FS_AMP, lane/flat-state). Would
+a store the hot path never searches (accounts and slots in address-prefix
+shards, cache-sized tables each owned by one core, the committer merging
+deltas, roots from per-shard subtries one block behind) move TL_PARX
+replay, which holds at ~5,400-5,600 Mgas/s from 8 to 48 cores? It can only
+pay what store misses cost the critical path, so TL_FS_AMP=k measures that:
+each 32- or 40-byte probe of the committer (store/state.tl st_probe) also
+makes k dependent cold probes of the same table (st_amp_cold; answers
+unchanged; set after the workers fork, so workers and verifier never
+amplify). Perf on the committer, Moderato 350001-355000 at 4 CPUs: st_probe
+10% of its replay samples on main; with k=16 st_amp_cold takes 23% (2.3x
+every real probe's cost) and Mgas/s is 1,842 against 1,896, all_ok=5000.
+Interleaved runs (D 0 1, N=4, loaded 5-CPU Hand) give medians at 2 CPUs of
+1,688 (main), 1,715 (k=4) and 1,627 (k=16), and at 4 CPUs 2,680, 2,591 and
+2,303 (k=16, 1,922-3,061), each inside its run-to-run spread (main 1,405-2,121 at 2 CPUs,
+1,814-2,956 at 4). Wall time barely follows the committer's store cost:
+removing every probe would pay a few percent, as the store lanes found
+(<=3%). The box at 16 cores (D 0 4) says why: the committer is busy all
+replay but much of it yielding, workers ~35%, the four root processes
+~15% CPU each with the verifier occupied 97% of the replay (mostly the
+per-block barrier) and the committer blocked on its pipe ~10% of wall: the
+store is not the bound, the root pipeline is worth at most that 10%, and
+the rest is the committer and workers waiting on each other.
+q/bj-flat-state.sh runs main against k=0/4/16 at 8, 16 and 48 cores.
 Hand perf samples (medians of seven alternating runs, block 749, TL_PAR=2,
 all_ok=751): state_root 2,818 -> 2,661 with the walk, and 2,826 -> 2,655
 with the fork change on top (kernel samples under state_root 405 -> 182),
