@@ -731,22 +731,38 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
         hd_copy(hd_fee_token, hd_a_path, 20);
         return IF_OK;
     }
-    // T13 fallback list: pathUSD, then OUSD, the first covering max_fee
+    // T13 fallback list: pathUSD, then OUSD, the first covering max_fee.
+    // Each balance is only compared with max_fee: a delta-window check
+    // (exec/tempo.tl px_dcheck), so a TL_PARX record stays good on any
+    // balance that still covers it; one that did not is compared exactly.
     let bw = hd_tw(15);
     hd_map(k, hd_fee_payer, 20, HD_T20_BALANCES);
-    hd_fsload(hd_a_path, k, v);
-    w_from_be(bw, v, 0, 32);
-    if w_lt(bw, maxw) == 0 {
+    if hd_fee_cover(hd_a_path, k, v, bw, maxw) == 1 {
         hd_copy(hd_fee_token, hd_a_path, 20);
         return IF_OK;
     }
-    hd_fsload(hd_a_ousd, k, v);
-    w_from_be(bw, v, 0, 32);
-    if w_lt(bw, maxw) == 0 {
+    if hd_fee_cover(hd_a_ousd, k, v, bw, maxw) == 1 {
         hd_copy(hd_fee_token, hd_a_ousd, 20);
         return IF_OK;
     }
     return IF_INVALID;
+}
+
+// 1 when token's balance slot k (value into v, word bw) covers maxw, read
+// in a delta window and checked there (exec/tempo.tl px_dcheck); else 0,
+// the slot left to the exact comparison (px_dfail).
+fn hd_fee_cover(token: u64, k: u64, v: u64, bw: u64, maxw: u64) -> u64 {
+    let pf = px_fee;
+    px_fee = 2;
+    hd_fsload(token, k, v);
+    px_fee = pf;
+    w_from_be(bw, v, 0, 32);
+    if w_lt(bw, maxw) == 0 {
+        px_dcheck(token, k, bw, maxw);
+        return 1;
+    }
+    px_dfail(token, k);
+    return 0;
 }
 
 // ---- resolve_fee_context checks (handler/config.rs:309) --------------------
@@ -1379,6 +1395,26 @@ fn hd_fk_set() -> u64 {
         } else {
             hd_fk_a[i] = lo;
             hd_fk_l[i] = hi - lo;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// TL_NOCOW, in the committer and each TL_PARX worker right after the
+// workers' fork: the digest cache (hd_mc) and the account and slot indexes
+// made present and this process's own in one batch each (madvise
+// MADV_POPULATE_WRITE: contents kept), instead of a read and a write fault
+// (or a copy-on-write fault) per page as lookups first touch them at random.
+fn exec_nocow_fresh() -> u64 {
+    if hd_mc != 0 {
+        syscall6(28, hd_mc, 2 * HD_MC_N * 128, 23, 0, 0, 0);
+    }
+    hd_fk_set();
+    let i = 0;
+    while i < 2 fuel 2 {
+        if hd_fk_l[i] != 0 {
+            syscall6(28, hd_fk_a[i], hd_fk_l[i], 23, 0, 0, 0);
         }
         i = i + 1;
     }

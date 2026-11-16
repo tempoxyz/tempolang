@@ -526,6 +526,24 @@ fn state_fork_skip(on: u64) -> u64 {
     return 0;
 }
 
+// Record hints (store/state.tl state_hint_*): none here, so every read
+// probes as before.
+fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
+    return 0;
+}
+
+fn state_hint_set(h: u64) -> u64 {
+    return 0;
+}
+
+fn state_hint_hits() -> u64 {
+    return 0;
+}
+
+fn state_hint_pf(h: u64) -> u64 {
+    return 0;
+}
+
 fn state_root(out32: u64) -> u64 {
     if ws_sim == 1 {
         // the kept trie gives way to the simulated block's
@@ -1140,6 +1158,23 @@ fn state_dirty_drop() -> u64 { return 1; }
 
 // No slots overlay table here (store/state.tl st_q_turn, st_q_step).
 fn st_q_turn() -> u64 {
+    return 0;
+}
+
+// No slots overlay for long-lived forks either (store/state.tl st_x_on).
+fn st_x_on() -> u64 {
+    return 0;
+}
+
+fn st_x_fresh() -> u64 {
+    return 0;
+}
+
+@total fn st_x_count() -> u64 {
+    return 0;
+}
+
+@total fn st_nocow_set(on: u64) -> u64 {
     return 0;
 }
 

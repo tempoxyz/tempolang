@@ -42,7 +42,9 @@
 #     forked every <every> blocks check every block once.
 # 11. Asynchronous state roots ("D [canary]", store/trie_async.tl): a
 #     verifier forked after the load checks every block's root from the
-#     records each block wrote while the executor runs ahead.
+#     records each block wrote while the executor runs ahead; "D <canary>
+#     <workers> [<members>]" splits each root between that many processes
+#     (with the storage tries whose root has 2+ members split too).
 # 12. Senders recovered across blocks in re-executed workers ("Y <file> 0 0 2",
 #     and "0 0 3 5": three workers at most 5 blocks ahead): 3841..4260 all
 #     ok with the same summary counts as "Y <file> 0 0 0" and every tx's
@@ -216,18 +218,18 @@ if { mb; echo "O 50 $OUT/pv/v 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/
 #     starts itself (given 3 cores); the flipped last root prints
 #     "deferred_root 4260 bad" and writes none.
 if { mb; echo "P 0 $OUT/ad.snap"; echo "D"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
-[ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0$' "$OUT/a.log" && allok "$OUT/a.log" 420 \
+[ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0 ' "$OUT/a.log" && allok "$OUT/a.log" 420 \
   && tail -1 "$OUT/a.log" | grep -q ' rcpt_ok=420 bloom_ok=420 state_ok=420 ' \
   && ok 1 "async roots: 3841..4260 every root checked by the verifier" || ok 0 "async roots ($st)"
 ! grep -q '^deferred_root' "$OUT/a.log" && [ "$(root "$OUT/a.log" 4260)" = "$(root "$OUT/mfull.log" 4260)" ] \
   && ok 1 "async roots: no deferred_root line at EOF, end snapshot the full run's root" || ok 0 "async roots: EOF ($(grep '^deferred_root' "$OUT/a.log"))"
 if [ "$(nproc)" -ge 3 ]; then
   if { mb; echo "Y $MF"; } | TL_PARX=1 TL_PARX_PIN=0 "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
-  [ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0$' "$OUT/a.log" && allok "$OUT/a.log" 420 && ! grep -q '^deferred_root' "$OUT/a.log" \
+  [ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0 ' "$OUT/a.log" && allok "$OUT/a.log" 420 && ! grep -q '^deferred_root' "$OUT/a.log" \
     && ok 1 "async roots under TL_PARX: every root checked, no deferred_root line" || ok 0 "async roots under TL_PARX ($st)"
 fi
 if { mb; echo "P 0 $OUT/abad.snap"; echo "D"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
-[ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260$' "$OUT/a.log" \
+[ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260 ' "$OUT/a.log" \
   && grep -q '^deferred_root 4260 bad$' "$OUT/a.log" && [ ! -f "$OUT/abad.snap" ] \
   && ok 1 "async roots: a flipped last root is first_bad=4260, deferred_root 4260 bad, no snapshot (exit 44)" || ok 0 "async roots: a flipped root (exit $st)"
 for cb in 1:1 2:1 3:2 4:3; do
@@ -235,6 +237,40 @@ for cb in 1:1 2:1 3:2 4:3; do
   if { mb; echo "D $c"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
   [ "$st" = 44 ] && grep -q "^async_root checked=[0-9]* bad=$b " "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
     && ok 1 "async roots: canary $c caught (bad=$b, exit 44)" || ok 0 "async roots: canary $c NOT caught (exit $st)"
+done
+#     Split roots: 2 and 3 processes, and 3 with the four storage tries of
+#     2+ members split by their first nibble (big=4), every root checked;
+#     the flipped root and both canaries are caught the same way. Then the
+#     same at 4, 8 and 16 processes (each split storage trie's children and
+#     the account root's spread over all of them; at 16 every process owns
+#     one nibble of the account trie): every root checked, the flipped root
+#     first_bad=4260 and the four canaries caught.
+for dw in "2" "3 2" "4 2" "8 2" "16 2"; do
+  if { mb; echo "D 0 $dw"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0 ' "$OUT/a.log" && allok "$OUT/a.log" 420 \
+    && tail -1 "$OUT/a.log" | grep -q ' state_ok=420 ' && grep -q "^root_par workers=${dw%% *} " "$OUT/a.log" \
+    && { [ "$dw" = 2 ] || grep -q "^root_par workers=${dw%% *} big=4 " "$OUT/a.log"; } \
+    && ok 1 "split roots ($dw): every root checked by the verifier and its helpers" || ok 0 "split roots ($dw) ($st)"
+done
+if { mb; echo "D 0 3 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+[ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260 ' "$OUT/a.log" \
+  && ok 1 "split roots: a flipped root is first_bad=4260 (exit 44)" || ok 0 "split roots: a flipped root (exit $st)"
+for c in 1 2 3 4; do
+  b=1; [ $c = 3 ] && b=2; [ $c = 4 ] && b=3
+  if { mb; echo "D $c 3 2"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 44 ] && grep -q "^async_root checked=[0-9]* bad=$b " "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
+    && ok 1 "split roots: canary $c caught (exit 44)" || ok 0 "split roots: canary $c NOT caught (exit $st)"
+done
+for k in 4 8 16; do
+  if { mb; echo "D 0 $k 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 44 ] && grep -q '^async_root checked=419 bad=1 first_bad=4260 ' "$OUT/a.log" \
+    && ok 1 "split roots ($k): a flipped root is first_bad=4260 (exit 44)" || ok 0 "split roots ($k): a flipped root (exit $st)"
+  for c in 1 2 3 4; do
+    b=1; [ $c = 3 ] && b=2; [ $c = 4 ] && b=3
+    if { mb; echo "D $c $k 2"; echo "Y $MF"; } | "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+    [ "$st" = 44 ] && grep -q "^async_root checked=[0-9]* bad=$b " "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
+      && ok 1 "split roots ($k): canary $c caught (exit 44)" || ok 0 "split roots ($k): canary $c NOT caught (exit $st)"
+  done
 done
 # 12: sender workers
 sumc() { grep '^summary' "$1" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g'; }

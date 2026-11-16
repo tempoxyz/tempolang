@@ -116,7 +116,8 @@ const RV_TMO = 2000;
 const RV_RETRY = 100;
 const RV_AGE = 30000;
 const RV_NS = 64;
-const RV_BMAX = 131072;
+// block bytes: node/propose.tl PR_CAP, as net/bstore.tl BS_BMAX
+const RV_BMAX = 4194304;
 // certificate bytes kept (without the tag): 3 varints, 32, 96
 const RV_CMAX = 256;
 const RV_NN = 1024;
@@ -149,7 +150,7 @@ var rv_nid: u64;
 
 @range(140737488355328) var rv_sdig: u64;
 @range(140737488355328) var rv_sbuf: u64;
-@range(131072) var rv_slen: [u64; RV_NS];
+@range(4194304) var rv_slen: [u64; RV_NS];
 var rv_snext: u64;
 
 var rv_id: u64;
@@ -2208,7 +2209,7 @@ const RV_SY_PINF = 16;
 const RV_SY_RATE = 7;
 const RV_SY_BURST = 6;
 const RV_SY_BACK = 500;
-const RV_SY_SLOT = 132096;
+const RV_SY_SLOT = 4195328;
 // No height reaches 2^64 - RV_SY_W (the window's h + k trapped near it).
 const RV_SY_HMAX = 18446744073709551551;
 
@@ -2225,7 +2226,7 @@ var rv_sy_peer: [u64; RV_SY_W];
 var rv_sy_dl: [u64; RV_SY_W];
 var rv_sy_tried: [u64; RV_SY_W];
 @range(256) var rv_sy_scl: [u64; RV_SY_W];
-@range(131072) var rv_sy_sbl: [u64; RV_SY_W];
+@range(4194304) var rv_sy_sbl: [u64; RV_SY_W];
 var rv_sy_pin: [u64; NP_MAX];
 var rv_sy_lim: [u64; NP_MAX];
 var rv_sy_tok: [u64; NP_MAX];

@@ -113,9 +113,23 @@ var pax_lb: u64;             // the open block's first byte (PAX_NONE: none)
 var pax_lbad: u64;           // 1: the log missed something (fork afresh)
 var pax_open: u64;           // worker: a window block is open over its state
 var pax_lbl: [u8; 128] = " parx_windows= parx_fork_us= parx_rep= parx_run= parx_wait_us= parx_commit_us= parx_local_us= parx_forks= parx_workers=";
+var pax_lbl3: [u8; 32] = " parx_hint= parx_hoff= parx_xn=";
 var pax_lbl2: [u8; 128] = " parx_txs= parx_late= parx_self= parx_inv= parx_rec_max= parx_log_max= parx_win_txs= parx_wr_us= parx_wx_us=";
 var pax_k7: [u8; 16] = "TL_PARX_TXS=";
 var pax_k8: [u8; 16] = "TL_PARX_REC=";
+var pax_k9: [u8; 16] = "TL_PX_SCHED=";
+var pax_k10: [u8; 24] = "TL_PX_SCHED_CAP=";
+const PAX_SCHED = 1112;      // TL_PX_SCHED: the window << 24 | its slices worker 0 grouped (pax_sched_try)
+const PAX_SKEW = 4;          // side-table words per window transaction (import.tl PXS_EW)
+var pax_sched: u64;          // TL_PX_SCHED (default 1): conflict groups decide the owners (2: tests, groups spread round robin)
+var pax_scap: u64;           // TL_PX_SCHED_CAP (default 400): a group's cap, percent of a worker's share of a slice
+@range(140737488355328) var pax_skm: u64;  // the side table of predicted keys (shared)
+var pax_wid: u64;            // worker: its index
+var pax_cf: u64;            // worker: slices it did phase 1 of
+var pax_csub: u64;            // worker: blocks per slice
+var pax_ccnt: u64;            // worker: blocks in the window
+var pax_sn: u64;            // worker 0: slices grouped
+var pax_sg: u64;             // worker 0: window transactions before slice pax_sn
 var pax_rec: u64;            // TL_PARX_REC (default 1): workers record transactions (0: senders only)
 var pax_txw: u64;            // transactions a window takes (TL_PARX_TXS, else pax_auto)
 var pax_txs: u64;            // committer: window transactions so far
@@ -142,7 +156,16 @@ var pax_st: [u8; 32] = "/topology/thread_siblings_list";
 var pax_sc: [u8; 32] = "/topology/core_siblings_list";
 var pax_ts: [u8; 16];        // nanosleep
 var pax_k6: [u8; 16] = "TL_PARX_D=";
-var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers
+var pax_k11: [u8; 16] = "TL_NOCOW=";
+var pax_k12: [u8; 16] = "TL_PARX_OWN=";
+var pax_k13: [u8; 16] = "TL_PARX_SPEC=";
+var pax_spec: u64;           // TL_PARX_SPEC (default 1): workers speculate a sender's nonce (handler.tl exec_par_run)
+var pax_lbl5: [u8; 32] = " parx_spec= parx_specbad=";
+var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
+var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
+var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
+var pax_d: u64;              // TL_PARX_D (default 1): roots on another core with the workers (k >= 2: on k)
+var pax_dauto: u64;          // set before pax_init: 1 lets an unset TL_PARX_D split each root over 4 when 16 or more CPUs are allowed (drivers/node_follow.tl, no D line)
 var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed; pax_dpin: the verifier's
 var pax_co: [u8; 128];       // pax_dpin: the committer's (its core)
 var pax_dp: u64;             // 1: the verifier is pinned beside the committer's core
@@ -333,6 +356,13 @@ fn pax_zero(m: u64) -> u64 {
     if w > wmax {
         w = wmax;
     }
+    // An unset TL_PARX_D on 16 or more allowed CPUs splits each root over
+    // 4 processes (Moderato 350001-355000 replay, median Mgas/s: 6,173
+    // against 5,184 with one root process at 16 cores, 6,051 against 5,458
+    // at 48).
+    if pax_dauto == 1 && na >= 16 {
+        pax_d = 4;
+    }
     let s = bufaddr(pax_sm);     // the committer's core
     pax_cpus(c0, bufaddr(pax_st), 30, s);
     pax_set(s, c0);
@@ -370,8 +400,10 @@ fn pax_zero(m: u64) -> u64 {
     // the roots verifier (TL_PARX_D) needs a core of its own: when the
     // workers took every other one, the last worker's goes to it, from three
     // workers on (the workers but one run a few percent of the records; the
-    // roots are a third of the committer's time)
-    if pax_d != 0 && pax_dwant == 1 && n >= 3 && pax_free() == 0 {
+    // roots are a third of the committer's time). TL_PARX_D=k (k >= 2)
+    // splits each root between k processes (store/trie_async.tl pv_): the
+    // last workers' cores go to them until k are free or two workers are left
+    while pax_d != 0 && pax_dwant == 1 && n >= 3 && pax_nfree() < pax_d fuel PAX_MAXW {
         n = n - 1;
         pax_cmask(n);
     }
@@ -406,6 +438,19 @@ fn pax_zero(m: u64) -> u64 {
         i = i + 1;
     }
     return 0;
+}
+
+// The CPUs of pax_cm outside the committer's core.
+fn pax_nfree() -> u64 {
+    let c = 0;
+    let k = 0;
+    while c < PAX_NCPU fuel PAX_NCPU {
+        if pax_bit(bufaddr(pax_cm), c) == 1 && pax_bit(bufaddr(pax_sm), c) == 0 && k < PAX_NCPU {
+            k = k + 1;
+        }
+        c = c + 1;
+    }
+    return k;
 }
 
 // 1 when pax_cm holds a CPU outside the committer's core.
@@ -503,9 +548,20 @@ fn pax_init() -> u64 {
     imp_pa_wait = pax_getenv(b, n, bufaddr(pax_k3), 13, 0);
     let pin = pax_getenv(b, n, bufaddr(pax_k4), 12, 1);
     let smt = pax_getenv(b, n, bufaddr(pax_k5), 12, 0);
-    pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1);
+    pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1099511627776);
+    if pax_d == 1099511627776 {
+        pax_d = 1;               // unset: pax_place may raise it to 4 (pax_dauto)
+    } else {
+        pax_dauto = 0;
+    }
     pax_txw = pax_getenv(b, n, bufaddr(pax_k7), 12, 0);
     pax_rec = pax_getenv(b, n, bufaddr(pax_k8), 12, 1);
+    pax_sched = pax_getenv(b, n, bufaddr(pax_k9), 12, 1);
+    pax_scap = pax_getenv(b, n, bufaddr(pax_k10), 16, 400);
+    pax_nc = pax_getenv(b, n, bufaddr(pax_k11), 9, 1);
+    exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
+    pax_spec = pax_getenv(b, n, bufaddr(pax_k13), 13, 1);
+    exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;
     }
@@ -537,6 +593,16 @@ fn pax_init() -> u64 {
     pax_tab = m;
     pax_stg = s;
     pax_lgm = l;
+    if pax_sched != 0 && w >= 2 {
+        let k = pax_shm(8 * PAX_SKEW * PAX_CAP);
+        if k == 0 || k >= 140737488355328 {
+            pax_sched = 0;
+        } else {
+            pax_skm = k;
+        }
+    } else {
+        pax_sched = 0;
+    }
     pax_w = w;
     return 0;
 }
@@ -673,6 +739,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         return pax_bad();        // pax_off holds 65536 slots
     }
     let t0 = pax_us();
+    exec_par_oclear(0);          // no window owners in forked workers; this window's start afresh
     if pax_live != 0 && (pax_lbad == 1 || pax_lb != PAX_NONE || pax_anydead() == 1) {
         pax_stop();
     }
@@ -691,6 +758,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     let len = o + ol;
     let p = ng % 2;
     let sb = pax_stg + p * PAX_SSZ;
+    pax_spop(p, len);
     sx_bytes_copy(sb, base, len);
     sx_bytes_copy(sb + PAX_STAGE, pax_off, 16 * cnt);
     pax_tst(PAX_CNT + 8 * p, cnt);
@@ -711,11 +779,17 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         pax_tst(PAX_FIN, ng - 1);
         pax_tst(PAX_GEN, ng);
         flush();
+        if pax_nc != 0 {
+            pax_x_on();
+        }
         let w = 0;
         while w < pax_w fuel PAX_MAXW {
             let pid = pax_fork();
             if pid == 0 {
                 pax_pinw(w);
+                if pax_nc != 0 {
+                    pax_fresh();
+                }
                 pax_worker(w, ng);
             }
             if slt(pid, 0) == 1 {
@@ -726,6 +800,9 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
         }
         pax_live = w;
         imp_px_nk = w;
+        if pax_nc != 0 {
+            pax_fresh();
+        }
         let nf = pax_forks;
         if nf == 18446744073709551615 {
             return pax_bad();
@@ -751,6 +828,10 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
     pax_lb = PAX_NONE;
     pax_lbad = 0;
     pax_cnt = cnt;
+    // window owners (node/handler.tl): from here every node write is noted
+    // with this log, and the workers start window ng on the state as of now
+    exec_par_oclear(1);
+    imp_po_clear();
     let d = pax_since(t0);
     let fu = pax_fork_us;
     if d >= 4294967296 || fu >= 18446744069414584320 {
@@ -841,6 +922,7 @@ fn pax_after() -> u64 {
     if len > PAX_LOGCAP - ln {
         pax_lbad = 1;
         pax_wl = 0;
+        exec_par_ooff();
         return 0;
     }
     let e = pax_lgm + pax_lp * PAX_LOGCAP + ln;
@@ -857,6 +939,7 @@ fn pax_after() -> u64 {
 fn pax_lg_begin(r: u64) -> u64 {
     if pax_lb != PAX_NONE || r != IF_OK {
         pax_lbad = 1;            // a block left open, or stacked
+        exec_par_ooff();
     }
     pax_lb = pax_ln;
     return 0;
@@ -884,11 +967,13 @@ fn pax_lg_abort() -> u64 {
 fn pax_lg_failed(r: u64) -> u64 {
     if r != IF_OK {
         pax_lbad = 1;
+        exec_par_ooff();
     }
     return 0;
 }
 
 fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+    pax_onote(a20, 0, 0);
     let e = pax_lg_put(1, 112);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -900,6 +985,7 @@ fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
 }
 
 fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
+    pax_onote(a20, k32, 0);
     let e = pax_lg_put(2, 104);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -910,6 +996,7 @@ fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
 }
 
 fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
+    pax_onote(a20, 0, 0);
     if n > PAX_LOGCAP {
         pax_lbad = 1;            // pax_lg_put's full log
         pax_wl = 0;
@@ -925,6 +1012,7 @@ fn pax_lg_code(a20: u64, code: u64, n: u64) -> u64 {
 }
 
 fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
+    pax_onote(a20, 0, 2);
     let e = pax_lg_put(4, 72);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -933,7 +1021,14 @@ fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
     return 0;
 }
 
+// The committer's node write, noted with its writer (node/handler.tl
+// exec_par_onote, the window owners).
+@trusted("handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32, or 0)") fn pax_onote(a20: u64, k32: u64, what: u64) -> u64 {
+    return exec_par_onote(a20, k32, what);
+}
+
 fn pax_lg_destroy(a20: u64) -> u64 {
+    pax_onote(a20, 0, 1);
     let e = pax_lg_put(5, 40);
     if e != 0 {
         sx_bytes_copy(e + 16, a20, 20);
@@ -1133,6 +1228,17 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
         }
     }
     let ns = (cnt + sub - 1) / sub;
+    exec_par_smode(pax_spec, 1);
+    pax_wid = w;
+    pax_cf = 0;
+    pax_csub = sub;
+    pax_ccnt = cnt;
+    pax_sn = 0;
+    pax_sg = 0;
+    let la = 0;                  // TL_PX_SCHED: phase 1 a slice ahead of phase 2
+    if pax_sched != 0 {
+        la = sub;
+    }
     let f = 0;                   // slices this worker did phase 1 of
     let fg = 0;                  // window transactions before slice f
     let pb = 0;                  // the next block of phase 2
@@ -1143,7 +1249,10 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
         if (cp >> 32) == pax_gen {
             cb = cp & 4294967295;
         }
-        if f < ns && (f * sub <= pb || f * sub < cb + 2 * sub) {
+        if w == 0 {
+            pax_sched_try();
+        }
+        if f < ns && (f * sub <= pb + la || f * sub < cb + 2 * sub) {
             let e = f * sub + sub;
             if e > cnt {
                 e = cnt;
@@ -1152,9 +1261,13 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
             fg = pax_p1(w, f * sub, e, fg);
             pax_wt(w, 0, t1);
             f = f + 1;
+            pax_cf = f;
             pax_tst(8 * w, (pax_gen << 24) | f);
         } else {
             if pax_bar(pb / sub + 1) == 0 {
+                return 0;
+            }
+            if pax_sbar(pb / sub + 1) == 0 {
                 return 0;
             }
             if pb >= cb && pax_rec != 0 {
@@ -1172,6 +1285,82 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
         }
     }
     return 0;
+}
+
+// TL_PX_SCHED, worker 0: groups (import.tl imp_px_sched) every slice that
+// every worker did phase 1 of, and publishes them at PAX_SCHED. The owners
+// phase 1 wrote (pax_owner) are overwritten before any worker runs phase 2
+// of the slice (pax_sbar).
+fn pax_sched_try() -> u64 {
+    if pax_sched == 0 || pax_w < 2 || pax_wid != 0 {
+        return 0;
+    }
+    let sub = pax_csub;
+    let cnt = pax_ccnt;
+    if sub > 65536 || cnt > 65536 {
+        return pax_bad();        // pax_child keeps a window inside 65536 blocks
+    }
+    let it = 0;
+    while pax_sn < pax_cf && it < 65536 fuel 65536 {
+        it = it + 1;
+        let sn = pax_sn;
+        if sn >= 65536 {
+            return pax_bad();    // a slice holds at least one block
+        }
+        let v = 0;
+        while v < pax_w fuel PAX_MAXW {
+            if pax_tld(8 * v) < ((pax_gen << 24) | (sn + 1)) {
+                return 0;
+            }
+            v = v + 1;
+        }
+        let b = sn * sub;
+        let e = b + sub;
+        if e > cnt {
+            e = cnt;
+        }
+        let n = 0;
+        while b < e && b < 65536 fuel 65536 {
+            let x = span_ld64(pax_bn, 65536, b);
+            if x > IMP_MAX_TX || n > PAX_CAP {
+                return pax_bad();    // pax_p1 stored each block's transaction count
+            }
+            n = n + x;
+            b = b + 1;
+        }
+        let g = pax_sg;
+        if n > PAX_CAP || g > PAX_CAP {
+            return pax_bad();        // a window's transactions have headers
+        }
+        pax_sslice(g, n);
+        pax_sg = g + n;
+        pax_sn = sn + 1;
+        pax_tst(PAX_SCHED, (pax_gen << 24) | (sn + 1));
+    }
+    return 0;
+}
+
+// TL_PX_SCHED: until worker 0 grouped slices below s (worker 0 groups them
+// itself); 0 when the committer moved past the window.
+fn pax_sbar(s: u64) -> u64 {
+    if pax_sched == 0 || pax_w < 2 {
+        return 1;
+    }
+    let i = 0;
+    while pax_tld(PAX_SCHED) < ((pax_gen << 24) | s) fuel 18446744073709551615 {
+        if pax_past(pax_gen) == 1 {
+            return 0;
+        }
+        if pax_wid == 0 {
+            pax_sched_try();
+        }
+        if pax_tld(PAX_SCHED) < ((pax_gen << 24) | s) {
+            pax_quit();
+            pax_nap(i);
+            i = pax_napn(i);
+        }
+    }
+    return 1;
 }
 
 // Until every worker did phase 1 of slices below s; 0 when the committer
@@ -1258,6 +1447,9 @@ fn pax_sq_resolve() -> u64 {
             return g;
         }
         span_st64(pax_bn, 65536, i, n);
+        if pax_sched != 0 {
+            pax_kblk();
+        }
         let txs = pax_fld(0, B_TXS);
         if n > IMP_MAX_TX || g >= 18446744069414584320 {
             return pax_bad();    // a block holds at most IMP_MAX_TX transactions
@@ -1279,6 +1471,9 @@ fn pax_sq_resolve() -> u64 {
                 pax_hst(gk, 7, 0);
                 let t = pax_fld(txs, k);
                 let qd = 0;
+                if pax_sched != 0 && pax_is_system(t) == 0 {
+                    pax_keys(t, gk);
+                }
                 if pax_is_system(t) == 1 {
                     pax_hst(gk, 3, 0);
                     pax_hst(gk, 0, gen | 2);
@@ -1369,6 +1564,9 @@ fn pax_sq_resolve() -> u64 {
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let gk = g + k;
+        if w == 0 && (k & 255) == 255 {
+            pax_sched_try();
+        }
         if gk < PAX_CAP && gk >= past && pax_hld(gk, 3) == w + 1 {
             let cp = pax_tld(PAX_POS);
             if (cp >> 32) == pax_gen && (cp & 4294967295) > past {
@@ -1390,6 +1588,7 @@ fn pax_sq_resolve() -> u64 {
                 len = pax_par_run(pax_fld(txs, k), pax_snd, env, pax_tab + ro + pos, PAX_WREG - pos);
             }
             if len == 0 {
+                pax_hst(gk, 2, exec_par_rok());   // 1: ran with its writes kept (window owners)
                 pax_hst(gk, 0, gen | 2);
             } else {
                 if len > PAX_WREG - pos {
@@ -1497,6 +1696,61 @@ fn pax_summary() -> u64 {
     put_num(imp_px_wr);
     pax_put2(96, 12);
     put_num(imp_px_wx);
+    pax_put3(0, 11);
+    put_num(pax_hint_hits());
+    pax_put3(11, 11);
+    put_num(pax_hint_offers());
+    pax_put3(22, 9);
+    put_num(pax_xcount());
+    pax_put4(0, 12);
+    put_num(exec_par_ostat(0));
+    pax_put4(12, 11);
+    put_num(exec_par_ostat(1));
+    pax_put4(23, 11);
+    put_num(exec_par_ostat(2));
+    pax_put4(34, 13);
+    put_num(imp_po_nt);
+    pax_put5(0, 11);
+    put_num(exec_par_ostat(3));
+    pax_put5(11, 14);
+    put_num(exec_par_ostat(4));
+    pax_sched_put();
+    return 0;
+}
+
+@pre(i <= 48 && n <= 48) fn pax_put4(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 48 {
+        let x = i + j;
+        if x < 48 {
+            put(pax_lbl4[x]);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+@pre(i <= 32 && n <= 32) fn pax_put5(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 32 {
+        let x = i + j;
+        if x < 32 {
+            put(pax_lbl5[x]);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+@pre(i <= 32 && n <= 32) fn pax_put3(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 32 {
+        let x = i + j;
+        if x < 32 {
+            put(pax_lbl3[x]);
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
@@ -1558,6 +1812,41 @@ fn pax_summary() -> u64 {
 
 @trusted("sched_yield(2)") fn pax_yield() -> u64 {
     return syscall6(24, 0, 0, 0, 0, 0, 0);
+}
+
+@trusted("node state interface: store/state.tl st_x_on (new slot entries in fresh pages while the workers live)") fn pax_x_on() -> u64 {
+    return st_x_on();
+}
+
+@trusted("node state interface: store/state.tl st_x_count, the committer's slot entries in the overlay") fn pax_xcount() -> u64 {
+    return st_x_count();
+}
+
+@trusted("madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh") fn pax_fresh() -> u64 {
+    exec_nocow_fresh();
+    return st_x_fresh();
+}
+
+// TL_NOCOW: staging buffer p's pages up to n bytes made present in one call
+// (madvise MADV_POPULATE_WRITE) before the committer copies a window into
+// it, past the ones an earlier window already brought in, instead of a fault
+// per 4 KiB page of the copy.
+@trusted("madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE") fn pax_spop(p: u64, n: u64) -> u64 {
+    if pax_nc == 0 || p > 1 || n > PAX_STAGE {
+        return 0;
+    }
+    let hw = pax_shw[p];
+    if n <= hw {
+        return 0;
+    }
+    let lo = hw / 4096 * 4096;
+    let hi = (n + 4095) / 4096 * 4096;
+    syscall6(28, pax_stg + p * PAX_SSZ + lo, hi - lo, 23, 0, 0, 0);
+    if hw == 0 {
+        syscall6(28, pax_stg + p * PAX_SSZ + PAX_STAGE, PAX_SSZ - PAX_STAGE, 23, 0, 0, 0);
+    }
+    pax_shw[p] = hi;
+    return 0;
 }
 
 @trusted("fork(2): the child's pid, 0 in the child") fn pax_fork() -> u64 {
@@ -1637,6 +1926,22 @@ fn pax_summary() -> u64 {
     return imp_px_owner(t, s);
 }
 
+@trusted("import.tl's imp_px_kblk: the decoded block's fork for the keys of its transactions") fn pax_kblk() -> u64 {
+    return imp_px_kblk(0);
+}
+
+@trusted("import.tl's imp_px_keys: parse slot t's predicted keys into side-table entry gk") @pre(gk < PAX_CAP) fn pax_keys(t: u64, gk: u64) -> u64 {
+    return imp_px_keys(t, pax_skm + 8 * PAX_SKEW * gk);
+}
+
+@trusted("import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries") fn pax_sslice(g: u64, n: u64) -> u64 {
+    return imp_px_sched(pax_tab + PAX_HDR0, pax_skm, g, n, pax_w, pax_scap, pax_gen, pax_tab, pax_sched);
+}
+
+@trusted("import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters") fn pax_sched_put() -> u64 {
+    return imp_px_sched_put(pax_tab);
+}
+
 @trusted("import.tl's imp_is_system on parse slot t") fn pax_is_system(t: u64) -> u64 {
     return imp_is_system(t);
 }
@@ -1673,6 +1978,12 @@ fn pax_summary() -> u64 {
     return imp_sigbatch();
 }
 
+@trusted("the node state's state_hint_hits") fn pax_hint_hits() -> u64 {
+    return state_hint_hits();
+}
+@trusted("handler.tl's exec_par_stat") fn pax_hint_offers() -> u64 {
+    return exec_par_stat(8);
+}
 @trusted("handler.tl's exec_par_begin") fn pax_par_begin(on: u64) -> u64 {
     return exec_par_begin(on);
 }

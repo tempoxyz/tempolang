@@ -1635,7 +1635,12 @@ fn pl_announce_new() -> u64 {
 // before within them, a lower fee cap before a higher one, then in the
 // pending subpool the deepest of a nonce chain first (chain tails go first,
 // so no gap opens; pl_cut demotes what an eviction would leave after a gap)
-// and in the queued one the oldest first. A newcomer evicts only entries
+// and in the queued one too: the oldest queued entry is the one nearest its
+// gap (the next to turn pending once a pipelined batch handed over out of
+// order lands), and evicting it left its sender a gap for good, every later
+// transaction of the sender queued behind it until evicted in turn (at
+// 45,000 tx/s offered: the pending subpool empty, the queued one full, 95%
+// of what the RPC took evicted). A newcomer evicts only entries
 // worse than itself, and a gossiped one only gossiped ones, which also hold
 // at most PL_GPCT percent of each subpool: so a transaction that fills a
 // nonce gap or extends a pending chain is admitted while anything worse is
@@ -1654,15 +1659,13 @@ fn pl_announce_new() -> u64 {
         f = 1073741823;
     }
     k = k | (f << 32);
-    if sub == PL_PENDING {
-        let d = dep;
-        if d > 4294967295 {
-            d = 4294967295;
-        }
-        k = k | (4294967295 - d);
-    } else {
-        k = k | (seq & 4294967295);
+    // both subpools: the deepest in its nonce lane lowest (sub and seq no
+    // longer order it: a queued entry's age is not its worth)
+    let d = dep;
+    if d > 4294967295 {
+        d = 4294967295;
     }
+    k = k | (4294967295 - d);
     return k;
 }
 
@@ -1784,9 +1787,6 @@ fn pl_evict(i: u64, sub: u64) -> u64 {
 fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) -> u64 {
     let mi = 2 * (sub - 1) + (gonly & 1);
     let cmp = lim;
-    if sub == PL_QUEUED {
-        cmp = lim >> 32;             // every pooled entry is older than a newcomer
-    }
     if pl_tf_blk[mi] == pl_blk + 1 && pl_nput - pl_tf_put[mi] < 256 && cmp <= pl_tf_key[mi] {
         return 0;
     }
