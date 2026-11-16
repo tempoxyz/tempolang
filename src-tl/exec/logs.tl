@@ -18,7 +18,7 @@
 //   lg_count()                       logs kept
 //   lg_addr(k) -> 20 bytes   lg_ntop(k)   lg_topic(k, t) -> 32 bytes BE
 //   lg_data(k) -> addr       lg_dlen(k)
-//   lg_rlp() -> len                  rlp([[addr, [topics], data], ...]) at lg_rlp_buf()
+//   lg_rlp() -> len                  rlp([[addr, [topics], data], ...]) at lg_o()
 //                                    (valid until the next lg_rlp / lg_hash)
 //   lg_item_rlp(k, out, cap) -> len  one log's RLP at out (receipts)
 //   lg_hash(out32)                   keccak256(lg_rlp bytes)
@@ -492,10 +492,6 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     if hl > 9 { rt_fatal(93); return 0; }
     if hl + pl > cap { rt_fatal(93); return 0; }
     return lg_item_at(k, out, cap, 0);
-}
-
-@total fn lg_rlp_buf() -> u64 {
-    return lg_out;
 }
 
 @trusted("lg_out is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0") @span(return, LG_HEAP) fn lg_o() -> u64 {

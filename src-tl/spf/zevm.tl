@@ -372,7 +372,7 @@ fn zevm_add_receipt(ty: u64, ok: u64, gas_used: u64) -> u64 {
     zv_rc_cum[k] = zv_cum;
     let n = lg_rlp();
     let a = zv_alloc(n);
-    zx_cp(a, lg_rlp_buf(), n);
+    zx_cp(a, lg_o(), n);
     zv_rc_la[k] = a;
     zv_rc_ll[k] = n;
     zv_ntx = k + 1;

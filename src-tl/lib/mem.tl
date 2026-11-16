@@ -49,6 +49,14 @@ const MEM_BAD = 70;
     return 0;
 }
 
+// The k bytes at base + off of a span of n bytes, as a span of k bytes.
+@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn mem_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
+    if off > n || k > n - off {
+        exit(MEM_BAD);
+    }
+    return base + off;
+}
+
 // The address of byte i of a span of n bytes (i == n: just past its end), to
 // hand to code that takes addresses (crypto, other files).
 @trusted("address inside a span; @pre and a halting check keep i within it") @pre(i <= n) fn mem_at(base: u64, n: u64, i: u64) -> u64 {
