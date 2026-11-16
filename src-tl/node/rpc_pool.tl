@@ -346,20 +346,14 @@ fn pl_m_dec256(p: u64) -> u64 {
     return 0;
 }
 
-@total @pre(d <= 15) fn pl_nib(d: u64) -> u64 {
-    if d < 10 {
-        return '0' + d;
-    }
-    return 'a' + d - 10;
-}
 
 @span(p, n) @pre(n <= 4096) fn pl_m_hex(p: u64, n: u64) -> u64 {
     pl_m_b('0');
     pl_m_b('x');
     let i = 0;
     while i < n fuel 4096 {
-        pl_m_b(pl_nib(load8(p + i) >> 4));
-        pl_m_b(pl_nib(load8(p + i) & 15));
+        pl_m_b(hex_nib(load8(p + i) >> 4));
+        pl_m_b(hex_nib(load8(p + i) & 15));
         i = i + 1;
     }
     return 0;
@@ -2244,18 +2238,6 @@ var pl_pfb: u64;                   // PL_BUFCAP: one decoded transaction
 var pl_pfh: [u8; 32];
 var pl_n_pf: u64;                  // transactions posted
 
-@total fn pl_hexv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
 
 fn rpool_prefetch(a: u64, e: u64) -> u64 {
     if pl_rec_on() == 0 {
@@ -2301,8 +2283,8 @@ fn rpool_prefetch(a: u64, e: u64) -> u64 {
         let n = 0;
         let ok = 1;
         while q + 1 < e && load8(q) != '"' fuel 33554432 {
-            let hi = pl_hexv(load8(q));
-            let lo = pl_hexv(load8(q + 1));
+            let hi = hex_val(load8(q));
+            let lo = hex_val(load8(q + 1));
             if hi > 15 || lo > 15 || n >= PL_BUFCAP {
                 ok = 0;
                 break;
@@ -2792,8 +2774,8 @@ var pl_csh: [u8; 32];
 fn pl_checksum(a20: u64) -> u64 {
     let i = 0;
     while i < 20 fuel 20 {
-        pl_cs[2 + 2 * i] = pl_nib(load8(a20 + i) >> 4);
-        pl_cs[3 + 2 * i] = pl_nib(load8(a20 + i) & 15);
+        pl_cs[2 + 2 * i] = hex_nib(load8(a20 + i) >> 4);
+        pl_cs[3 + 2 * i] = hex_nib(load8(a20 + i) & 15);
         i = i + 1;
     }
     keccak256(bufaddr(pl_cs) + 2, 40, bufaddr(pl_csh));

@@ -104,12 +104,6 @@ fn pf_cat_dec(n: u64, v: u64) -> u64 {
     return n;
 }
 
-@total @pre(d <= 15) fn pf_nibc(d: u64) -> u64 {
-    if d < 10 {
-        return '0' + d;
-    }
-    return 'a' + d - 10;
-}
 
 // "0x" + minimal hex of v.
 fn pf_cat_qty(n: u64, v: u64) -> u64 {
@@ -121,7 +115,7 @@ fn pf_cat_qty(n: u64, v: u64) -> u64 {
         s = s - 4;
     }
     while 1 fuel 17 {
-        store8(pf_msg + n, pf_nibc((v >> s) & 15));
+        store8(pf_msg + n, hex_nib((v >> s) & 15));
         n = n + 1;
         if s == 0 {
             break;
@@ -138,8 +132,8 @@ fn pf_cat_hex(n: u64, a: u64, len: u64) -> u64 {
     let i = 0;
     while i < len fuel 64 {
         let b = load8(a + i);
-        store8(pf_msg + n, pf_nibc(b >> 4));
-        store8(pf_msg + n + 1, pf_nibc(b & 15));
+        store8(pf_msg + n, hex_nib(b >> 4));
+        store8(pf_msg + n + 1, hex_nib(b & 15));
         n = n + 2;
         i = i + 1;
     }

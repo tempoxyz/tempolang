@@ -113,12 +113,6 @@ fn flt_rand() -> u64 {
     return rs_head;
 }
 
-@total @pre(d <= 15) fn flt_nibc(d: u64) -> u64 {
-    if d < 10 {
-        return '0' + d;
-    }
-    return 'a' + d - 10;
-}
 
 // The id of slot i as reth writes it (a quantity) into flt_idb / flt_idn.
 fn flt_fmt(i: u64) -> u64 {
@@ -140,10 +134,10 @@ fn flt_fmt(i: u64) -> u64 {
         let b = load8(a + k);
         let h = b >> 4;
         if first == 0 || h != 0 {
-            flt_idb[o] = flt_nibc(h);
+            flt_idb[o] = hex_nib(h);
             o = o + 1;
         }
-        flt_idb[o] = flt_nibc(b & 15);
+        flt_idb[o] = hex_nib(b & 15);
         o = o + 1;
         first = 0;
         k = k + 1;
@@ -420,8 +414,8 @@ fn flt_logs_hash(o: u64, oe: u64) -> u64 {
         let i = 0;
         while i < 32 fuel 32 {
             let b = load8(rs_tmp + i);
-            flt_msg[m] = flt_nibc(b >> 4);
-            flt_msg[m + 1] = flt_nibc(b & 15);
+            flt_msg[m] = hex_nib(b >> 4);
+            flt_msg[m + 1] = hex_nib(b & 15);
             m = m + 2;
             i = i + 1;
         }

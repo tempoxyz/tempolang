@@ -43,4 +43,3 @@ fn pl_sink_del(h32: u64) -> u64 {
 @total fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
     return 0;
 }
-@legacy;

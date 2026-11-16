@@ -190,7 +190,7 @@ fn wc_frames() -> u64 {
         if t == 0 {
             return 0;
         }
-        wsf_unmask(wc_in);
+        wsf_unmask(wc_in, wc_inn);
         if wsf_op == 1 || wsf_op == 2 {
             put('M'); put(' ');
             let i = 0;
@@ -261,7 +261,7 @@ fn wc_poll(withcmd: u64, ms: u64) -> u64 {
 }
 
 fn wc_send_text(p: u64, n: u64) -> u64 {
-    let h = wsf_head(wc_fr, 1, n, bufaddr(wc_mk));
+    let h = wsf_head(wc_fr, 1, n, (wc_mk[0] << 24) | (wc_mk[1] << 16) | (wc_mk[2] << 8) | wc_mk[3]);
     let i = 0;
     while i < n fuel WC_CAP {
         store8(wc_fr + h + i, load8(p + i) ^ wc_mk[i % 4]);
@@ -272,7 +272,7 @@ fn wc_send_text(p: u64, n: u64) -> u64 {
 
 // A frame of opcode op (fin 0 or 1) with the n bytes at p, masked.
 fn wc_send_frame(op: u64, fin: u64, p: u64, n: u64) -> u64 {
-    let h = wsf_head(wc_fr, op, n, bufaddr(wc_mk));
+    let h = wsf_head(wc_fr, op, n, (wc_mk[0] << 24) | (wc_mk[1] << 16) | (wc_mk[2] << 8) | wc_mk[3]);
     if fin == 0 {
         store8(wc_fr, op);
     }
@@ -375,7 +375,7 @@ fn wc_run(p: u64, e: u64) -> u64 {
         return 0;
     }
     if c == 'Q' {
-        let h = wsf_head(wc_fr, 8, 0, bufaddr(wc_mk));
+        let h = wsf_head(wc_fr, 8, 0, (wc_mk[0] << 24) | (wc_mk[1] << 16) | (wc_mk[2] << 8) | wc_mk[3]);
         syscall6(1, wc_fd, wc_fr, h, 0, 0, 0);
         flush();
         exit(0);

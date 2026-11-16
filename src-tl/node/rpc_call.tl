@@ -248,11 +248,8 @@ fn rc_m_dec256(p: u64) -> u64 {
     return 0;
 }
 
-fn rc_m_nib(d: u64) -> u64 {
-    if d < 10 {
-        return rc_m_b('0' + d);
-    }
-    return rc_m_b('a' + d - 10);
+@pre(d <= 15) fn rc_m_nib(d: u64) -> u64 {
+    return rc_m_b(hex_nib(d));
 }
 
 @span(p, n) @pre(n <= 65536) fn rc_m_hex(p: u64, n: u64) -> u64 {

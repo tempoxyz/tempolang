@@ -216,8 +216,8 @@ fn trl_storage(i: u64) -> u64 {
         store8(b + 1, 'x');
         let x = 0;
         while x < 32 fuel 32 {
-            store8(b + 2 + 2 * x, trf_nib(load8(r2 + 8 + x) >> 4));
-            store8(b + 3 + 2 * x, trf_nib(load8(r2 + 8 + x) & 15));
+            store8(b + 2 + 2 * x, hex_nib(load8(r2 + 8 + x) >> 4));
+            store8(b + 3 + 2 * x, hex_nib(load8(r2 + 8 + x) & 15));
             x = x + 1;
         }
         store8(b + 66, 0);

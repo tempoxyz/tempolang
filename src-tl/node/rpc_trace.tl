@@ -536,10 +536,10 @@ fn trf_revert_reason(p: u64, n: u64) -> u64 {
         while q < 32 fuel 32 {
             let x = load8(w + q);
             if first == 0 || x >= 16 {
-                store8(b + j, trf_nib(x >> 4));
+                store8(b + j, hex_nib(x >> 4));
                 j = j + 1;
             }
-            store8(b + j, trf_nib(x & 15));
+            store8(b + j, hex_nib(x & 15));
             j = j + 1;
             first = 0;
             q = q + 1;
@@ -549,12 +549,6 @@ fn trf_revert_reason(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-@total @pre(d <= 15) fn trf_nib(d: u64) -> u64 {
-    if d < 10 {
-        return '0' + d;
-    }
-    return 'a' + d - 10;
-}
 
 // A 32-byte big-endian word as u64, RS_NONE when it does not fit.
 fn trf_be64(p: u64) -> u64 {
@@ -750,8 +744,8 @@ fn trf_4byte() -> u64 {
         store8(b + 1, 'x');
         let j = 0;
         while j < 4 fuel 4 {
-            store8(b + 2 + 2 * j, trf_nib(load8(p + j) >> 4));
-            store8(b + 3 + 2 * j, trf_nib(load8(p + j) & 15));
+            store8(b + 2 + 2 * j, hex_nib(load8(p + j) >> 4));
+            store8(b + 3 + 2 * j, hex_nib(load8(p + j) & 15));
             j = j + 1;
         }
         store8(b + 10, '-');
@@ -941,8 +935,8 @@ fn trf_word_key(w: u64) -> u64 {
     store8(b + 1, 'x');
     let i = 0;
     while i < 32 fuel 32 {
-        store8(b + 2 + 2 * i, trf_nib(load8(trp_w + i) >> 4));
-        store8(b + 3 + 2 * i, trf_nib(load8(trp_w + i) & 15));
+        store8(b + 2 + 2 * i, hex_nib(load8(trp_w + i) >> 4));
+        store8(b + 3 + 2 * i, hex_nib(load8(trp_w + i) & 15));
         i = i + 1;
     }
     store8(b + 66, 0);
@@ -955,8 +949,8 @@ fn trf_addr_key(a: u64) -> u64 {
     store8(b + 1, 'x');
     let i = 0;
     while i < 20 fuel 20 {
-        store8(b + 2 + 2 * i, trf_nib(load8(a + i) >> 4));
-        store8(b + 3 + 2 * i, trf_nib(load8(a + i) & 15));
+        store8(b + 2 + 2 * i, hex_nib(load8(a + i) >> 4));
+        store8(b + 3 + 2 * i, hex_nib(load8(a + i) & 15));
         i = i + 1;
     }
     store8(b + 42, 0);
