@@ -359,7 +359,10 @@ var px_full: u64;
 
 // TL_PAR_CANARY=2 (diagnostics): the read that sent a record back, as
 // "PXI <kind> <address word> <slot word>".
+var px_wlast: u64;        // the read px_why last refused (node/import.tl imp_px_hotk)
+
 @total @span(p, 120) fn px_why(p: u64) -> u64 {
+    px_wlast = p;
     if px_canary == 2 {
         put(80); put(88); put(73); put(32); put_num(load64(p)); put(32);
         put_num(load64(p + 16)); put(32); put_num(load64(p + 40)); put(32); put_num(load64(p + 112)); put(10);

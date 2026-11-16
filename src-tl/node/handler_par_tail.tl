@@ -52,7 +52,14 @@ fn exec_par_run(tx: u64, sender: u64, env: u64, rec: u64, cap: u64) -> u64 {
     if r == IF_OK || sp == 1 {
         px_rok = 1;              // its writes are in this worker's state, recorded or not
     }
+    px_rwhy = 0;
     if n == 0 || r != IF_OK || if_bh_miss != bh || tp_bh_hit != 0 || hd_nunsup != nu || tp_cc_bad != 0 {
+        px_rwhy = 1;
+        if n == 0 { px_rwhy = px_rwhy | 2; }
+        if r != IF_OK { px_rwhy = px_rwhy | 4 | (r << 8) | (na_txerr << 16); }
+        if if_bh_miss != bh || tp_bh_hit != 0 { px_rwhy = px_rwhy | 8; }
+        if hd_nunsup != nu { px_rwhy = px_rwhy | 16; }
+        if tp_cc_bad != 0 { px_rwhy = px_rwhy | 32; }
         return 0;
     }
     if px_hon == 1 {
@@ -463,6 +470,129 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     if r != IF_OK {
         px_nspecbad = px_nspecbad + 1;
     }
+    return r;
+}
+
+// ---- handed-back transactions (TL_PX_HAND; node/import.tl imp_px_hand) ----
+// The committer hands a tx whose record it refused (or that is late) to a
+// worker instead of running it itself: it lists its own answers for every
+// account and slot the refused record read (exec_par_ovbuild, after
+// exec_par_sync so no write is held back), the worker runs the tx with
+// those answers in place of its state's (exec/tempo.tl px_ov_*) and its
+// writes kept out of its state (exec_par_hand_on/off), and the committer
+// replays the new record with every read checked (exec_par_commit_full),
+// its writes the committer's in the window owners, as if it ran here.
+
+// Committer: the override entries for record rec's reads at out (at most
+// cap): their count, or cap + 1 when they do not fit.
+fn exec_par_ovbuild(rec: u64, out: u64, cap: u64) -> u64 {
+    if px_t == 0 {
+        px_t = nd_alloc(128 + 16 * 96);
+    }
+    if px_pnn != 0 {
+        px_pn_flush();
+    }
+    if px_bwn != 0 {
+        px_bw_flush();
+    }
+    if px_fdn != 0 {
+        px_fd_flush();
+    }
+    let t = px_t;
+    let n = 0;
+    let p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        if k == PX_R_ACCT || k == PX_R_SLOT {
+            if n >= cap {
+                return cap + 1;
+            }
+            let e = out + PX_OVSZ * n;
+            let i = 0;
+            while i < PX_OVSZ / 8 fuel 32 {
+                store64(e + 8 * i, 0);
+                i = i + 1;
+            }
+            store64(e, k);
+            if k == PX_R_ACCT {
+                ev_move(e + 8, p + 8, 20);
+                tp_load_failed = 0;
+                tp_live_empty = 0;
+                let st = state_account(p + 8, t, t + 32);
+                store64(e + 64, st);
+                if st == IF_OK {
+                    store64(e + 72, if_nonce);
+                    ev_move(e + 80, t, 32);
+                    ev_move(e + 112, t + 32, 32);
+                }
+                store64(e + 144, tp_load_failed);
+                store64(e + 152, tp_live_empty);
+            } else {
+                ev_move(e + 8, p + 16, 20);
+                ev_move(e + 32, p + 40, 32);
+                let st = state_sload(p + 16, p + 40, t);
+                store64(e + 64, st);
+                if st == IF_OK {
+                    ev_move(e + 112, t, 32);
+                }
+            }
+            n = n + 1;
+        }
+        p = p + px_oplen(p);
+    }
+    return n;
+}
+
+// Committer: the read entry that refused the last record (px_why).
+fn exec_par_wlast() -> u64 {
+    return px_wlast;
+}
+
+var px_rwhy: u64;            // why exec_par_run last returned 0 (diagnostics)
+
+fn exec_par_rwhy() -> u64 {
+    return px_rwhy;
+}
+
+var px_hkeep: u64;
+var px_hspec: u64;
+
+// Worker: the next tx runs with the n overrides at ovt, its writes only
+// in its record.
+fn exec_par_hand_on(ovt: u64, n: u64) -> u64 {
+    if ovt >= 140737488355328 {
+        return 0;
+    }
+    px_hkeep = px_keep;
+    px_hspec = px_spec_on;
+    px_keep = 0;
+    px_spec_on = 0;
+    px_ovt = ovt;
+    px_ovn = n;
+    if n == 0 {
+        px_ovn = 0;
+    }
+    px_dirty = 1;
+    return 0;
+}
+
+fn exec_par_hand_off() -> u64 {
+    px_ovn = 0;
+    px_keep = px_hkeep;
+    px_spec_on = px_hspec;
+    px_dirty = 1;                // exec's caches held the overridden answers
+    exec_par_sync();
+    return 0;
+}
+
+// Committer: a handed-back record, every read checked.
+fn exec_par_commit_full(rec: u64, env: u64) -> u64 {
+    let full0 = px_full;
+    px_full = 1;
+    px_fast = 0;
+    px_fidx = 0;
+    let r = exec_par_commit1(rec, env);
+    px_full = full0;
     return r;
 }
 

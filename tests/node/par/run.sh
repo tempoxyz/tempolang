@@ -40,6 +40,8 @@
 #     waited for; TL_PAR_CANARY=1 with 2 workers must break the chain.
 #     TL_MVCC=1 (unchanged account writes left out of the owners) with 3
 #     workers: the same blk lines, and its canary is still caught.
+#     TL_PX_HAND=1, 2 and 3 (refused and late txs handed back to a worker,
+#     stale readers handed early) with 3 workers: the same, canary caught.
 #     These run unplaced (TL_PARX_PIN=0: the worker counts asked for);
 #     TL_PARX=64 placed (the default) must give the same blk lines with
 #     fewer workers than CPUs (parx_workers).
@@ -176,6 +178,20 @@ blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx mvcc: blk lines differ f
 TL_MVCC=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "mvcc canary: caught (all_ok=$c)"; else echo "mvcc canary: NOT caught"; fail=1; fi
+# hand-back (TL_PX_HAND, exec/par_ahead.tl pax_rq_serve): refused and late
+# txs run on a worker with the committer's answers (1), the next stale
+# reader of a hot key handed early (2), both (3): the same blk lines; with
+# TL_PAR_CANARY=1 still caught
+for hm in 1 2 3; do
+  TL_PX_HAND=$hm TL_MVCC=1 TL_PARX=3 TL_PARX_WIN=64 TL_PARX_PIN=0 TL_PAR_TIME=2 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+  ok=$(sum all_ok "$OUT/x")
+  echo "parx hand=$hm: all_ok=$ok parx_hand=$(sum parx_hand "$OUT/x") parx_early=$(sum parx_early "$OUT/x") parx_run=$(sum parx_run "$OUT/x") parx_rep=$(sum parx_rep "$OUT/x")"
+  blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx hand=$hm: blk lines differ from sequential"; fail=1; }
+  [ "$ok" = 1201 ] || { echo "parx hand=$hm: all_ok wrong"; fail=1; }
+done
+TL_PX_HAND=3 TL_MVCC=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "hand canary: caught (all_ok=$c)"; else echo "hand canary: NOT caught"; fail=1; fi
 # the slots overlay under the long-lived workers (TL_NOCOW, store/state.tl
 # st_x_on): on by default (new entries in it, parx_xn>0), off with
 # TL_NOCOW=0, the same blk lines either way; TL_NOCOW=2 (its entries never

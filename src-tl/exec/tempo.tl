@@ -1101,6 +1101,15 @@ const PX_W_SLOT = 14;     // a20(24) slot(32) value(32) hint
 const PX_END = 15;
 
 var px_rec: u64;          // recording this tx (worker)
+// TL_PX_HAND (worker, a tx the committer handed back): the committer's
+// answers for the keys its refused record read, PX_OVSZ bytes each (kind
+// 1 account or 2 slot, address (24), slot (32), status, nonce, balance
+// (32), code hash or value (32), load_failed, live_empty). A node read of
+// such a key answers the committer's value instead of this worker's.
+const PX_OVSZ = 160;
+const PX_OVMAX = 128;
+var px_ovn: u64;          // overrides on (0: off)
+@range(140737488355328) var px_ovt: u64;
 var px_div: u64;          // writes are recorded, not passed to the node
 var px_keep: u64;         // worker under sender affinity: passed on as well
 @range(140737488355328) var px_buf: u64;
@@ -1613,6 +1622,63 @@ fn px_fee_amt(w: u64) -> u64 {
     return x;
 }
 
+// The override of (kind, a20, k32), else 0.
+@trusted("px_ovt holds px_ovn handler PX_OVSZ-byte entries (exec_par_hand_on)") fn px_ov_find(kind: u64, a20: u64, k32: u64) -> u64 {
+    let i = 0;
+    while i < px_ovn && i < PX_OVMAX fuel PX_OVMAX {
+        let e = px_ovt + PX_OVSZ * i;
+        if load64(e) == kind && px_ov_eq(e + 8, a20, 20) == 1 && (kind != 2 || px_ov_eq(e + 32, k32, 32) == 1) {
+            return e;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+@trusted("raw byte compare of two n-byte buffers") fn px_ov_eq(a: u64, b: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 32 {
+        if load8(a + i) != load8(b + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+@trusted("copies an override entry into the caller's 32-byte balance and code hash") fn px_ov_acct(a20: u64, st: u64, bal32: u64, ch32: u64) -> u64 {
+    let e = px_ov_find(1, a20, 0);
+    if e == 0 {
+        return st;
+    }
+    if_nonce = load64(e + 72);
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(bal32 + i, load8(e + 80 + i));
+        store8(ch32 + i, load8(e + 112 + i));
+        i = i + 1;
+    }
+    tp_load_failed = 0;
+    if load64(e + 144) != 0 {
+        tp_load_failed = 1;
+    }
+    tp_live_empty = load64(e + 152);
+    return load64(e + 64);
+}
+
+@trusted("copies an override entry into the caller's 32-byte value") fn px_ov_slot(a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
+    let e = px_ov_find(2, a20, k32);
+    if e == 0 {
+        return st;
+    }
+    let i = 0;
+    while i < 32 fuel 32 {
+        store8(v32 + i, load8(e + 112 + i));
+        i = i + 1;
+    }
+    return load64(e + 64);
+}
+
 fn px_rhead(k: u64, a20: u64, n: u64) -> u64 {
     if px_nw != 0 {
         px_bad = 1;
@@ -1912,6 +1978,9 @@ fn px_wbegin(on: u64) -> u64 {
     tp_live_empty = 0;
     tp_cur = i;
     let st = tp_if_account(b + 12, b + 32, b + 64);
+    if px_ovn != 0 {
+        st = px_ov_acct(b + 12, st, b + 32, b + 64);
+    }
     if px_rec == 1 {
         px_r_acct(b + 12, st, b + 32, b + 64);
     }
@@ -2116,12 +2185,16 @@ fn tp_miss_slot_pre(e: u64) -> u64 {
 }
 
 // Entry e's value from the node's answer st (tp_mb as the read left it).
-fn tp_miss_slot_post(e: u64, st: u64) -> u64 {
+fn tp_miss_slot_post(e: u64, st0: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(99); return 0;
     }
     let a = sx_sto + SX_SE * e;
     let b = tp_mb;
+    let st = st0;
+    if px_ovn != 0 {
+        st = px_ov_slot(b + 12, b + 32, st, b + 64);
+    }
     if px_rec == 1 {
         px_r_slot(e, b + 12, b + 32, st, b + 64);
     }

@@ -161,6 +161,23 @@ var pax_k12: [u8; 16] = "TL_PARX_OWN=";
 var pax_k13: [u8; 16] = "TL_PARX_SPEC=";
 var pax_spec: u64;           // TL_PARX_SPEC (default 1): workers speculate a sender's nonce (handler.tl exec_par_run)
 var pax_lbl5: [u8; 48] = " parx_spec= parx_specbad= parx_mvq=";
+var pax_lbl6: [u8; 64] = " parx_hand= parx_hbad= parx_hfail= parx_hwait_us= parx_hreq=";
+var pax_lbl7: [u8; 64] = " parx_early= parx_eok= parx_ebad= parx_ewait_us=";
+var pax_k14: [u8; 16] = "TL_PX_HAND=";
+// TL_PX_HAND (default 0; bit 1, bit 2 below): a tx the committer refused the record of, or
+// whose record is late, goes back to its owner instead of running on the
+// committer (node/import.tl imp_px_hand, handler_par_tail.tl
+// exec_par_ovbuild). Per worker PAX_RQSZ bytes of their own mapping: the
+// request (its sequence number, written last; the window, its block, the
+// tx in the block, the window tx, the overrides; the sender at 48), the
+// answer at 128 (the sequence number, written last; the record's length,
+// 0 when it did not record), the overrides at 256 (handler PX_OVSZ each),
+// the record at PAX_RQREC.
+const PAX_RQSZ = 262144;
+const PAX_RQREC = 32768;
+const PAX_RQOV = 128;
+var pax_hand: u64;
+@range(140737488355328) var pax_rqm: u64;
 var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
@@ -561,6 +578,7 @@ fn pax_init() -> u64 {
     pax_nc = pax_getenv(b, n, bufaddr(pax_k11), 9, 1);
     exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
     pax_spec = pax_getenv(b, n, bufaddr(pax_k13), 13, 1);
+    pax_hand = pax_getenv(b, n, bufaddr(pax_k14), 11, 0);
     exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;
@@ -593,6 +611,14 @@ fn pax_init() -> u64 {
     pax_tab = m;
     pax_stg = s;
     pax_lgm = l;
+    if pax_hand != 0 {
+        let rq = pax_shm(w * PAX_RQSZ);
+        if rq == 0 || rq >= 140737488355328 {
+            pax_hand = 0;
+        } else {
+            pax_rqm = rq;
+        }
+    }
     if pax_sched != 0 && w >= 2 {
         let k = pax_shm(8 * PAX_SKEW * PAX_CAP);
         if k == 0 || k >= 140737488355328 {
@@ -877,6 +903,9 @@ fn pax_before() -> u64 {
     imp_pa_cap = PAX_CAP;
     imp_pa_gen = pax_gen;
     imp_pa_n = 18446744073709551615;
+    imp_pa_rq = pax_rqm;
+    imp_px_hmode = pax_hand;
+    imp_pa_blk = pax_i;
     pax_tst(PAX_POS, (pax_gen << 32) | pax_g);
     pax_tst(PAX_POSB, (pax_gen << 32) | pax_i);
     return 1;
@@ -1043,15 +1072,24 @@ fn pax_lg_destroy(a20: u64) -> u64 {
 
 // Window block i decoded in place (the parse tables' block 0): its
 // transaction count, or 2^64 - 1 when it does not decode.
+var pax_dbase: u64;          // the staging buffer and block the parse tables hold (pax_decode), base 0 none
+var pax_dbi: u64;
+var pax_ebase: u64;          // the block exec's env was last begun for (pax_blk_open, pax_blk_env)
+var pax_ebi: u64;
+var pax_benv: u64;
+
 @pre(i < 65536) fn pax_decode(i: u64) -> u64 {
     let o = span_ld64(pax_off, 131072, 2 * i);
     let len = span_ld64(pax_off, 131072, 2 * i + 1);
     if o > PAX_STAGE || len > PAX_STAGE - o {
         return pax_bad();        // the committer staged the window's blocks inside PAX_STAGE
     }
+    pax_dbase = 0;
     if pax_dec(pax_base + o, len) != 0 {
         return 18446744073709551615;
     }
+    pax_dbase = pax_base;
+    pax_dbi = i;
     return pax_l(pax_fld(0, B_TXS));
 }
 
@@ -1151,6 +1189,7 @@ fn pax_follow(g: u64) -> u64 {
             fin = 1;
         }
         let n = pax_tld(PAX_LOGN + 8 * p);
+        pax_rq_serve(pax_wid);
         if off < n {
             if begun == 0 {
                 pax_sbegin0();
@@ -1358,6 +1397,7 @@ fn pax_sbar(s: u64) -> u64 {
             pax_sched_try();
         }
         if pax_tld(PAX_SCHED) < ((pax_gen << 24) | s) {
+            pax_rq_serve(pax_wid);
             pax_quit();
             pax_nap(i);
             i = pax_napn(i);
@@ -1377,6 +1417,9 @@ fn pax_bar(s: u64) -> u64 {
         } else {
             if pax_past(pax_gen) == 1 {
                 return 0;
+            }
+            if pax_rq_serve(pax_wid) == 1 {
+                i = 0;
             }
             pax_quit();
             pax_nap(i);
@@ -1443,6 +1486,7 @@ fn pax_sq_resolve() -> u64 {
     pax_sqn = 0;
     let past = 0;
     while i < e fuel 65536 {
+        pax_rq_serve(w);
         let n = pax_decode(i);
         if n == 18446744073709551615 {
             pax_bad_blk = 1;
@@ -1538,7 +1582,7 @@ fn pax_sq_resolve() -> u64 {
             past = cp & 4294967295;      // window transactions the committer is past
         }
         if g + n > past {
-            if pax_p2_block(w, n, g, past) == 0 {
+            if pax_p2_block(w, n, g, past, i) == 0 {
                 return 0;
             }
         }
@@ -1550,7 +1594,7 @@ fn pax_sq_resolve() -> u64 {
 
 // Phase 2 of the decoded block of n transactions from g: 0 when it does not
 // open.
-@pre(w < PAX_MAXW && n <= IMP_MAX_TX) fn pax_p2_block(w: u64, n: u64, g: u64, past: u64) -> u64 {
+@pre(w < PAX_MAXW && n <= IMP_MAX_TX && bi < 65536) fn pax_p2_block(w: u64, n: u64, g: u64, past: u64, bi: u64) -> u64 {
     let ro = PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG;   // the worker's region, from pax_tab
     let gen = pax_gen << 8;
     if g >= 18446744069414584320 {
@@ -1567,6 +1611,15 @@ fn pax_sq_resolve() -> u64 {
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let gk = g + k;
+        if pax_rqm != 0 && pax_rq_serve(w) == 1 && (pax_dbase != pax_base || pax_dbi != bi) {
+            // the handed-back tx's block was decoded over this one
+            if pax_decode(bi) != n {
+                return pax_bad();    // the same staged block decodes the same
+            }
+            hdr = pax_fld(0, 0);
+            txs = pax_fld(0, B_TXS);
+            env = pax_blk_env(hdr);
+        }
         if w == 0 && (k & 255) == 255 {
             pax_sched_try();
         }
@@ -1719,6 +1772,24 @@ fn pax_summary() -> u64 {
     put_num(exec_par_ostat(4));
     pax_put5(25, 10);
     put_num(exec_par_ostat(5));
+    pax_put6(0, 11);
+    put_num(imp_px_hok);
+    pax_put6(11, 11);
+    put_num(imp_px_hbad);
+    pax_put6(22, 12);
+    put_num(imp_px_hfail);
+    pax_put6(34, 15);
+    put_num(imp_px_hwait);
+    pax_put6(49, 11);
+    put_num(imp_px_hreq);
+    pax_put7(0, 12);
+    put_num(imp_px_eq);
+    pax_put7(12, 10);
+    put_num(imp_px_eok);
+    pax_put7(22, 11);
+    put_num(imp_px_ebad);
+    pax_put7(33, 15);
+    put_num(imp_px_ewait);
     pax_sched_put();
     return 0;
 }
@@ -1729,6 +1800,30 @@ fn pax_summary() -> u64 {
         let x = i + j;
         if x < 48 {
             put(pax_lbl4[x]);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+@pre(i <= 64 && n <= 64) fn pax_put7(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 64 {
+        let x = i + j;
+        if x < 64 {
+            put(pax_lbl7[x]);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+@pre(i <= 64 && n <= 64) fn pax_put6(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 64 {
+        let x = i + j;
+        if x < 64 {
+            put(pax_lbl6[x]);
         }
         j = j + 1;
     }
@@ -1896,12 +1991,95 @@ fn pax_summary() -> u64 {
 // Opens window block hdr over the worker's state: import.tl's env of the
 // header, state_begin_block of its number, exec_block_begin; the env, or 0
 // when the state cannot open it.
+// Worker w: the committer's handed-back tx, when one waits (TL_PX_HAND):
+// its block decoded from the window's staging buffer, the tx run with the
+// committer's answers for what its refused record read and its writes
+// only in its record, the record and the answer left in the request
+// area. 1 when it ran one (the parse tables and exec's block then hold
+// its block, not the caller's).
+@trusted("the request area: pax_w PAX_RQSZ-byte slots of pax_shm memory (pax_start); a request names a staged window block, decoded as pax_decode does") fn pax_rq_serve(w: u64) -> u64 {
+    if pax_rqm == 0 || w >= pax_w || w >= PAX_MAXW {
+        return 0;
+    }
+    let q = pax_rqm + w * PAX_RQSZ;
+    let seq = load64(q);
+    if seq == 0 || seq == load64(q + 128) {
+        return 0;
+    }
+    let gen = load64(q + 8);
+    let bi = load64(q + 16);
+    let k = load64(q + 24);
+    let nov = load64(q + 40);
+    let len = 0;
+    if bi < 65536 && nov <= PAX_RQOV {
+        let b0 = pax_base;
+        let o0 = pax_off;
+        let same = 0;
+        pax_base = pax_stg + (gen % 2) * PAX_SSZ;
+        pax_off = pax_base + PAX_STAGE;
+        let n = 18446744073709551615;
+        if pax_dbase == pax_base && pax_dbi == bi {
+            same = 1;            // the block this worker has open: decoded, its env set
+            n = pax_l(pax_fld(0, B_TXS));
+        } else {
+            n = pax_decode(bi);
+        }
+        pax_base = b0;
+        pax_off = o0;
+        if n != 18446744073709551615 && k < n {
+            let hdr = pax_fld(0, 0);
+            let txs = pax_fld(0, B_TXS);
+            let env = 0;
+            if same == 1 && pax_ebase == pax_dbase && pax_ebi == bi {
+                env = pax_benv;  // its env too
+            } else {
+                env = pax_blk_env(hdr);
+            }
+            pax_hand_on(q + 256, nov);
+            pax_par_sync();
+            len = pax_par_run(pax_fld(txs, k), q + 48, env, q + PAX_RQREC, PAX_RQSZ - PAX_RQREC);
+            pax_hand_off();
+        }
+    }
+    if len > PAX_RQSZ - PAX_RQREC {
+        return pax_bad();        // exec_par_run writes at most its cap
+    }
+    store64(q + 136, len);
+    store64(q + 144, pax_rwhy());
+    store64(q + 128, seq);
+    return 1;
+}
+
+@trusted("handler_par_tail.tl's exec_par_hand_on: the next tx with the committer's n answers at ovt, its writes only in its record") fn pax_hand_on(ovt: u64, n: u64) -> u64 {
+    return exec_par_hand_on(ovt, n);
+}
+
+@trusted("handler_par_tail.tl's exec_par_rwhy") fn pax_rwhy() -> u64 {
+    return exec_par_rwhy();
+}
+
+@trusted("handler_par_tail.tl's exec_par_hand_off") fn pax_hand_off() -> u64 {
+    return exec_par_hand_off();
+}
+
+@trusted("import.tl's imp_block_env, then exec_block_begin on the env (no state_begin_block: the block is open, or the state is between windows)") fn pax_blk_env(hdr: u64) -> u64 {
+    let env = imp_block_env(hdr);
+    exec_block_begin(env);
+    pax_ebase = pax_dbase;
+    pax_ebi = pax_dbi;
+    pax_benv = env;
+    return env;
+}
+
 @trusted("import.tl's imp_block_env and imp_u, the state's state_begin_block, then exec_block_begin on the env") fn pax_blk_open(hdr: u64) -> u64 {
     let env = imp_block_env(hdr);
     if state_begin_block(imp_u(hdr, I_NUMBER), 0) != IF_OK {
         return 0;
     }
     exec_block_begin(env);
+    pax_ebase = pax_dbase;
+    pax_ebi = pax_dbi;
+    pax_benv = env;
     return env;
 }
 

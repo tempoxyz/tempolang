@@ -1861,6 +1861,43 @@ var imp_pa_g: u64;
 var imp_pa_cap: u64;
 var imp_pa_gen: u64;
 var imp_pa_n: u64;
+var imp_pa_rq: u64;          // exec/par_ahead.tl pax_rqm: the workers' request areas (TL_PX_HAND), 0 when off
+var imp_pa_blk: u64;         // the window block the committer runs
+var imp_px_hseq: u64;        // the last request's sequence number
+var imp_px_hreq: u64;        // txs handed back
+var imp_px_hok: u64;         // their records replayed
+var imp_px_hbad: u64;        // their records refused (run here)
+var imp_px_hfail: u64;       // not recorded by the worker (run here)
+var imp_px_hwait: u64;       // microseconds waiting for the answers
+// Early hand-back (TL_PX_HAND bit 2, node/import.tl imp_px_ahead): keys
+// that refused a record lately, by fingerprint; once a tx writes one, the
+// next record of the block that read it with another value goes to an idle
+// worker at once, with the committer's answers, so its new record is in
+// when the committer reaches it.
+var imp_px_hmode: u64;       // TL_PX_HAND: 1 hand back what is refused or late, 2 early hand-back, 3 both
+var imp_px_bn: u64;          // the block's transactions
+var imp_px_lrec: u64;        // the last tx's record (committed or refused), 0 none
+var imp_px_hfp: [u64; 8];
+var imp_px_hfn: u64;
+var imp_px_hfi: u64;
+var imp_px_bfp: [u64; 8];    // keys banned from early hand-back
+var imp_px_bfi: u64;
+var imp_px_hsc: [u64; 8];    // per hot key: its early records refused in a row
+var imp_px_dh: [u64; 64];
+var imp_px_hkm: u64;         // per hot key 128 bytes: 2 for a slot, its address, slot and last committed value    // by window tx % 64: the hot key that handed it
+var imp_px_dg: [u64; 64];    // by window tx % 64: window tx + 1 handed early
+var imp_px_dw: [u64; 64];    // its worker
+var imp_px_ds: [u64; 64];    // its sequence number
+var imp_px_wb: [u64; 64];    // per worker: window tx + 1 of its early request not taken yet
+var imp_px_hrr: u64;
+var imp_px_eq: u64;          // early hand-backs
+var imp_px_eok: u64;         // their records replayed
+var imp_px_ebad: u64;        // refused, or not recorded
+var imp_px_ewait: u64;
+var imp_px_e0: u64;          // not recorded by the worker       // microseconds waiting for them
+const PX_RQSZ = 262144;      // exec/par_ahead.tl PAX_RQSZ, PAX_RQREC, PAX_RQOV
+const PX_RQREC = 32768;
+const PX_RQOV = 128;
 var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose record is not in (recovering its sender when that is not in either)
 // Window owners (TL_PARX_OWN; node/handler.tl exec_par_own): window
 // transactions the committer ran itself before their worker did (late or
@@ -4421,6 +4458,425 @@ fn imp_px_pf(k: u64) -> u64 {
     return 0;
 }
 
+// px_hand:begin (the validator links node/px_hand_none.tl in its place:
+// scripts/node-devnet/build-validator.sh)
+// TL_PX_HAND: tx k of the block handed to worker w, with the committer's
+// answers for what its refused record rrec read (none when its record is
+// late), then the worker's new record replayed with every read checked and
+// its writes the committer's: IF_OK or IF_UNAVAILABLE as exec_par_commit,
+// IF_INVALID when it did not come back replayable (run it here).
+fn imp_px_hand(k: u64, w: u64, rrec: u64, env: u64) -> u64 {
+    if w >= imp_px_nk || imp_px_dead(w) == 1 {
+        return IF_INVALID;
+    }
+    let q = imp_pa_rq + PX_RQSZ * w;
+    if imp_px_wb[w] != 0 || load64(q) != load64(q + 128) {
+        return IF_INVALID;       // its early request is not taken yet
+    }
+    exec_par_sync();
+    let nov = 0;
+    if rrec != 0 {
+        nov = exec_par_ovbuild(rrec, q + 256, PX_RQOV);
+        if nov > PX_RQOV {
+            return IF_INVALID;
+        }
+    }
+    store64(q + 8, imp_pa_gen);
+    store64(q + 16, imp_pa_blk);
+    store64(q + 24, k);
+    store64(q + 32, imp_pa_g + k);
+    store64(q + 40, nov);
+    mem_copy(q + 48, imp_senders + k * 32, 32);
+    imp_px_hseq = imp_px_hseq + 1;
+    let seq = imp_px_hseq;
+    store64(q, seq);
+    imp_px_hreq = imp_px_hreq + 1;
+    let t0 = imp_px_us();
+    let i = 0;
+    while load64(q + 128) != seq fuel 18446744073709551615 {
+        i = i + 1;
+        if (i & 255) == 0 && imp_px_dead(w) == 1 && load64(q + 128) != seq {
+            imp_px_hfail = imp_px_hfail + 1;
+            return IF_INVALID;
+        }
+        if st_q_step(PX_QSTEP) == 0 && st_pop_step() == 0 {
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+    }
+    imp_px_hwait = imp_px_hwait + imp_px_us() - t0;
+    if load64(q + 136) == 0 {
+        imp_px_hfail = imp_px_hfail + 1;
+        return IF_INVALID;
+    }
+    exec_par_own(0);
+    let r = exec_par_commit_full(q + PX_RQREC, env);
+    if r == IF_OK {
+        imp_px_hok = imp_px_hok + 1;
+    } else if r == IF_INVALID {
+        imp_px_hbad = imp_px_hbad + 1;
+    }
+    return r;
+}
+
+// A fingerprint of (kind, address, slot) (k32 0 for an account); never 0.
+fn imp_px_fp(kind: u64, a20: u64, k32: u64) -> u64 {
+    let x = kind ^ load64(a20) ^ (load64(a20 + 8) << 1) ^ (load64(a20 + 12) >> 3);
+    if k32 != 0 {
+        x = x ^ (load64(k32) << 5) ^ (load64(k32 + 8) >> 7) ^ (load64(k32 + 16) << 9) ^ (load64(k32 + 24) >> 11);
+    }
+    return x | 1;
+}
+
+// The fingerprint of the key the last refused record failed on, 0 none.
+fn imp_px_wfp() -> u64 {
+    let p = exec_par_wlast();
+    if p == 0 {
+        return 0;
+    }
+    if load64(p) == 2 {
+        return imp_px_fp(2, p + 16, p + 40);
+    }
+    if load64(p) == 1 {
+        return imp_px_fp(1, p + 8, 0);
+    }
+    return 0;
+}
+
+// An early record refused: its key leaves the hot keys and never comes
+// back (a key most txs write, such as a shared nonce slot, changes again
+// before the reader commits).
+fn imp_px_ban(f: u64) -> u64 {
+    if f == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < imp_px_hfn && i < 8 fuel 8 {
+        if imp_px_hfp[i] == f {
+            imp_px_hfp[i] = 0;
+        }
+        i = i + 1;
+    }
+    imp_px_bfp[imp_px_bfi % 8] = f;
+    imp_px_bfi = imp_px_bfi + 1;
+    return 0;
+}
+
+// The key the last refused record failed on goes into the hot keys.
+fn imp_px_hotk() -> u64 {
+    let f = imp_px_wfp();
+    if f == 0 {
+        return 0;
+    }
+    let b = 0;
+    while b < 8 fuel 8 {
+        if imp_px_bfp[b] == f {
+            return 0;
+        }
+        b = b + 1;
+    }
+    let i = 0;
+    while i < imp_px_hfn && i < 8 fuel 8 {
+        if imp_px_hfp[i] == f {
+            return 0;
+        }
+        i = i + 1;
+    }
+    let j = imp_px_hfi % 8;
+    imp_px_hfp[j] = f;
+    imp_px_hsc[j] = 0;
+    imp_px_hfi = imp_px_hfi + 1;
+    if imp_px_hfn < 8 {
+        imp_px_hfn = imp_px_hfn + 1;
+    }
+    if imp_px_hkm == 0 {
+        imp_px_hkm = nd_alloc(8 * 128 + 128);
+    }
+    let e = imp_px_hkm + 128 * j;
+    let p = exec_par_wlast();
+    store64(e, 0);
+    if load64(p) == 2 {
+        // a slot: watched by its committed value (imp_px_ahead)
+        store64(e, 2);
+        mem_copy(e + 8, p + 16, 20);
+        mem_copy(e + 32, p + 40, 32);
+        state_sload(e + 8, e + 32, e + 64);
+    }
+    return 0;
+}
+
+fn imp_px_ishot(f: u64) -> u64 {
+    let i = 0;
+    while i < imp_px_hfn && i < 8 fuel 8 {
+        if imp_px_hfp[i] == f {
+            return i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Before tx k: the hot keys tx k - 1 wrote (its record at imp_px_lrec), and
+// for each the first later record of the block that read it exactly with
+// another value, handed early.
+fn imp_px_ahead(k: u64) -> u64 {
+    let rec = imp_px_lrec;
+    imp_px_lrec = 0;
+    if imp_px_hfn == 0 || imp_px_hkm == 0 {
+        return 0;
+    }
+    // hot slots whose committed value changed since the last look (the
+    // committer's own runs leave no record to read the writes from)
+    let i = 0;
+    let w = imp_px_hkm + 1024;
+    while i < imp_px_hfn && i < 8 fuel 8 {
+        let e = imp_px_hkm + 128 * i;
+        if load64(e) == 2 && imp_px_hfp[i] != 0 {
+            state_sload(e + 8, e + 32, w + 64);
+            if load64(w + 64) != load64(e + 64) || load64(w + 72) != load64(e + 72) || load64(w + 80) != load64(e + 80) || load64(w + 88) != load64(e + 88) {
+                mem_copy(e + 64, w + 64, 32);
+                imp_px_reader(k, imp_px_hfp[i], 14, w, i);
+            }
+        }
+        i = i + 1;
+    }
+    if rec == 0 {
+        return 0;
+    }
+    let p = rec + 32;
+    let nf = 0;
+    while load64(p) != 15 fuel 1048576 {
+        let kd = load64(p);
+        if kd == 12 {
+            let f = 0;
+            if kd == 14 {
+                f = imp_px_fp(2, p + 8, p + 32);
+            } else {
+                f = imp_px_fp(1, p + 8, 0);
+            }
+            let hi = imp_px_ishot(f);
+            if hi != 0 && nf < 4 {
+                imp_px_reader(k, f, kd, p, hi - 1);
+                nf = nf + 1;
+            }
+        }
+        p = p + px_oplen(p);
+    }
+    return 0;
+}
+
+// 1 when record rec read key f exactly with a value other than write w's.
+fn imp_px_stale(rec: u64, f: u64, kd: u64, w: u64) -> u64 {
+    let p = rec + 32;
+    while load64(p) != 15 fuel 1048576 {
+        let x = load64(p);
+        if x >= 10 {
+            return 0;            // the reads come first
+        }
+        if kd == 14 && x == 2 && (load64(p + 112) & 1) == 0 && imp_px_fp(2, p + 16, p + 40) == f {
+            if load64(p + 80) != load64(w + 64) || load64(p + 88) != load64(w + 72) || load64(p + 96) != load64(w + 80) || load64(p + 104) != load64(w + 88) {
+                return 1;
+            }
+            return 0;
+        }
+        if kd == 12 && x == 1 && imp_px_fp(1, p + 8, 0) == f {
+            if load64(p + 40) != load64(w + 32) || load64(p + 48) != load64(w + 40) || load64(p + 56) != load64(w + 48) || load64(p + 64) != load64(w + 56) || load64(p + 72) != load64(w + 64) {
+                return 1;
+            }
+            return 0;
+        }
+        p = p + px_oplen(p);
+    }
+    return 0;
+}
+
+fn imp_px_reader(k: u64, f: u64, kd: u64, w: u64, hi: u64) -> u64 {
+    let j = k;
+    while j < imp_px_bn && j < k + 64 fuel 64 {
+        let gk = imp_pa_g + j;
+        if gk >= imp_pa_cap {
+            return 0;
+        }
+        let h = imp_pa_hdr + PX_HDR * gk;
+        if imp_px_state(h) != 1 || load64(h + 64) != imp_pa_gen {
+            j = j + 1;
+            continue;
+        }
+        let rec = imp_pa_tab + load64(h + 8);
+        if imp_px_stale(rec, f, kd, w) == 1 {
+            if imp_px_dg[gk % 64] != gk + 1 && imp_px_samesnd(imp_pa_g + k, gk) == 0 {
+                imp_px_early(j, gk, rec, hi);
+            }
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// 1 when a window tx in [a, gk) has window tx gk's sender (its nonce, at
+// least, changes before gk runs: the committer's answers now would be old).
+fn imp_px_samesnd(a: u64, gk: u64) -> u64 {
+    let hj = imp_pa_hdr + PX_HDR * gk;
+    let x = a;
+    while x < gk fuel 64 {
+        let hx = imp_pa_hdr + PX_HDR * x;
+        if load64(hx + 32) == load64(hj + 32) && load64(hx + 40) == load64(hj + 40) && load64(hx + 44) == load64(hj + 44) {
+            return 1;
+        }
+        x = x + 1;
+    }
+    return 0;
+}
+
+// Tx j (window tx gk, record rec) to an idle worker now.
+fn imp_px_early(j: u64, gk: u64, rec: u64, hi: u64) -> u64 {
+    let n = imp_px_nk;
+    if n == 0 || n > 64 {
+        return 0;
+    }
+    let i = 0;
+    let w = 64;
+    while i < n fuel 64 {
+        let c = (imp_px_hrr + i) % n;
+        let q = imp_pa_rq + PX_RQSZ * c;
+        if imp_px_wb[c] == 0 && load64(q) == load64(q + 128) && imp_px_dead(c) == 0 {
+            w = c;
+            break;
+        }
+        i = i + 1;
+    }
+    if w == 64 {
+        return 0;
+    }
+    imp_px_hrr = w + 1;
+    let q = imp_pa_rq + PX_RQSZ * w;
+    let nov = exec_par_ovbuild(rec, q + 256, PX_RQOV);
+    if nov > PX_RQOV {
+        return 0;
+    }
+    store64(q + 8, imp_pa_gen);
+    store64(q + 16, imp_pa_blk);
+    store64(q + 24, j);
+    store64(q + 32, gk);
+    store64(q + 40, nov);
+    mem_copy(q + 48, imp_pa_hdr + PX_HDR * gk + 32, 20);
+    let z = 68;
+    while z < 80 fuel 12 {
+        store8(q + z, 0);
+        z = z + 1;
+    }
+    imp_px_hseq = imp_px_hseq + 1;
+    store64(q, imp_px_hseq);
+    imp_px_dg[gk % 64] = gk + 1;
+    imp_px_dw[gk % 64] = w;
+    imp_px_dh[gk % 64] = hi % 8;
+    imp_px_ds[gk % 64] = imp_px_hseq;
+    imp_px_wb[w] = gk + 1;
+    imp_px_eq = imp_px_eq + 1;
+    return 0;
+}
+
+// Tx k handed early: its new record replayed (IF_OK, IF_UNAVAILABLE), or
+// IF_INVALID to go on as without it.
+fn imp_px_etake(k: u64, h: u64, env: u64) -> u64 {
+    let gk = imp_pa_g + k;
+    let x = gk % 64;
+    if imp_px_dg[x] != gk + 1 {
+        return IF_INVALID;
+    }
+    imp_px_dg[x] = 0;
+    let w = imp_px_dw[x];
+    if w >= 64 {
+        return IF_INVALID;
+    }
+    imp_px_wb[w] = 0;
+    let q = imp_pa_rq + PX_RQSZ * w;
+    let seq = imp_px_ds[x];
+    let t0 = imp_px_us();
+    let i = 0;
+    while load64(q + 128) != seq fuel 18446744073709551615 {
+        i = i + 1;
+        if (i & 255) == 0 && imp_px_dead(w) == 1 && load64(q + 128) != seq {
+            imp_px_ebad = imp_px_ebad + 1;
+            return IF_INVALID;
+        }
+        if st_q_step(PX_QSTEP) == 0 && st_pop_step() == 0 {
+            syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+    }
+    imp_px_ewait = imp_px_ewait + imp_px_us() - t0;
+    if load64(q + 136) == 0 {
+        imp_px_ebad = imp_px_ebad + 1;
+        imp_px_e0 = imp_px_e0 + 1;
+        if (imp_pxs_sx() & 2) != 0 {
+            put(80); put(88); put(48); put(32); put_num(load64(q + 144) & 255); put(32); put_num((load64(q + 144) >> 8) & 255); put(32); put_num(load64(q + 144) >> 16); put(32); put_num(load64(q + 40));
+            put(32); put_num(k); put(32); put_hex(q + 48, 20);
+            let oi = 0;
+            while oi < load64(q + 40) && oi < PX_RQOV fuel PX_RQOV {
+                let oe = q + 256 + 160 * oi;
+                if load64(oe) == 1 {
+                    put(32); put_hex(oe + 8, 20); put(58); put_num(load64(oe + 72)); put(58); put_num(load64(oe + 64));
+                }
+                oi = oi + 1;
+            }
+            put(10);
+        }
+        return IF_INVALID;
+    }
+    exec_par_own(0);
+    let r = exec_par_commit_full(q + PX_RQREC, env);
+    if r == IF_INVALID && (imp_pxs_sx() & 2) != 0 {
+        let wp = exec_par_wlast();
+        put(80); put(88); put(69); put(32); put_num(load64(wp)); put(32);
+        if load64(wp) == 2 {
+            put_hex(wp + 16, 20); put(32); put_hex(wp + 40, 32);
+        } else {
+            put_hex(wp + 8, 20);
+        }
+        put(32); put_num(load64(q + 40)); put(10);
+    }
+    let hi = imp_px_dh[x] % 8;
+    if r == IF_OK {
+        imp_px_hsc[hi] = 0;
+        imp_px_eok = imp_px_eok + 1;
+        exec_par_ofore(imp_pa_tab + load64(h + 8));  // its first record's writes stay in its worker's state
+        imp_px_lrec = q + PX_RQREC;
+    } else if r == IF_INVALID {
+        imp_px_ebad = imp_px_ebad + 1;
+        imp_px_hsc[hi] = imp_px_hsc[hi] + 1;
+        if imp_px_hsc[hi] >= 4 {
+            imp_px_hsc[hi] = 0;
+            imp_px_ban(imp_px_hfp[hi]);
+        }
+    }
+    return r;
+}
+
+// Before a block's first tx: every early request answered and let go.
+fn imp_px_edrain() -> u64 {
+    let w = 0;
+    while w < imp_px_nk && w < 64 fuel 64 {
+        if imp_px_wb[w] != 0 {
+            let q = imp_pa_rq + PX_RQSZ * w;
+            let i = 0;
+            while load64(q + 128) != load64(q) && imp_px_dead(w) == 0 fuel 18446744073709551615 {
+                i = i + 1;
+                syscall6(24, 0, 0, 0, 0, 0, 0);
+            }
+            imp_px_wb[w] = 0;
+        }
+        w = w + 1;
+    }
+    let x = 0;
+    while x < 64 fuel 64 {
+        imp_px_dg[x] = 0;
+        x = x + 1;
+    }
+    imp_px_lrec = 0;
+    return 0;
+}
+
+// px_hand:end
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
@@ -4435,6 +4891,13 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         if load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
             w = load64(h + 24) - 1;
+        }
+        if imp_pa_rq != 0 && (imp_px_hmode & 2) != 0 {
+            if k == 0 {
+                imp_px_edrain();
+            } else {
+                imp_px_ahead(k);
+            }
         }
     } else {
         w = k % imp_px_w;
@@ -4522,11 +4985,19 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         imp_px_bwn[tw] = imp_px_bwn[tw] + 1;
     }
     let own = 0;                 // the record's worker + 1 (window owners)
+    let rrec = 0;                // the record refused (TL_PX_HAND)
     if imp_px_on == 2 && load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
         own = load64(h + 24);
     }
     if imp_px_on == 2 && st == 2 && own != 0 && load64(h + 16) == 1 {
         imp_po_taint(own - 1);   // ran with writes, no record (exec_par_rok)
+    }
+    if imp_px_on == 2 && st == 1 && imp_pa_rq != 0 && (imp_px_hmode & 2) != 0 {
+        let er = imp_px_etake(k, h, env);
+        if er != IF_INVALID {
+            imp_px_tl = imp_px_tl + imp_px_us() - t1;
+            return er;
+        }
     }
     if st == 1 {
         exec_par_full(full);
@@ -4589,6 +5060,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         t1 = t2;
         if r == IF_OK {
             imp_px_rep = imp_px_rep + 1;
+            if imp_px_on == 2 {
+                imp_px_lrec = mb + load64(h + 8);
+            }
             if imp_px_on == 1 && load8(h + 54) == 1 {
                 imp_px_rb = imp_px_mem + load64(h + 8) + load64(h + 16);
                 if (load8(h + 55) & 2) != 0 {
@@ -4602,6 +5076,11 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         if imp_px_on == 2 {
             imp_px_inv = imp_px_inv + 1;
+            rrec = mb + load64(h + 8);
+            imp_px_lrec = rrec;
+            if imp_pa_rq != 0 && (imp_px_hmode & 2) != 0 {
+                imp_px_hotk();
+            }
             if (imp_pxs_sx() & 2) != 0 {
                 imp_pxs_why(t, imp_senders + k * 32);
             }
@@ -4609,6 +5088,20 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     if tag >= 256 {
         imp_px_leave(w);
+    }
+    if imp_px_on == 2 && imp_pa_rq != 0 && (imp_px_hmode & 1) != 0 && ((st == 1 && rrec != 0) || (st == 0 && load64(h + 64) == imp_pa_gen)) {
+        let hw = w;
+        if own != 0 {
+            hw = own - 1;
+        }
+        let hr = imp_px_hand(k, hw, rrec, env);
+        if hr == IF_OK {
+            imp_px_lrec = imp_pa_rq + PX_RQSZ * hw + PX_RQREC;
+        }
+        if hr != IF_INVALID {
+            imp_px_tl = imp_px_tl + imp_px_us() - t1;
+            return hr;
+        }
     }
     exec_par_sync();
     imp_px_run = imp_px_run + 1;
@@ -4628,6 +5121,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let inner = imp_inner(hdr);
     let txs = fld(blk, B_TXS);
     let n = pl[txs];
+    imp_px_bn = n;
     imp_exec_reached = 0;
     imp_rq_on = 0;
     imp_gas_sum = 0;

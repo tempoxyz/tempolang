@@ -99,6 +99,30 @@ fn exec_par_sync() -> u64 {
     return 0;
 }
 
+fn exec_par_ovbuild(rec: u64, out: u64, cap: u64) -> u64 {
+    return cap + 1;
+}
+
+fn exec_par_rwhy() -> u64 {
+    return 0;
+}
+
+fn exec_par_wlast() -> u64 {
+    return 0;
+}
+
+fn exec_par_hand_on(ovt: u64, n: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_hand_off() -> u64 {
+    return 0;
+}
+
+fn exec_par_commit_full(rec: u64, env: u64) -> u64 {
+    return IF_INVALID;
+}
+
 @total fn exec_par_canary(on: u64) -> u64 {
     return 0;
 }

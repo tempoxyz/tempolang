@@ -1306,6 +1306,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_sbegin0` | node state interface: state_begin_block without a number or root (a worker's log replay) |
 | `src-tl/exec/par_ahead.tl` | `pax_set_cc` | node state interface: the backend's state_set_config_commitment |
 | `src-tl/exec/par_ahead.tl` | `pax_destroy` | node state interface: the backend's state_destroy |
+| `src-tl/exec/par_ahead.tl` | `pax_rq_serve` | the request area: pax_w PAX_RQSZ-byte slots of pax_shm memory (pax_start); a request names a staged window block, decoded as pax_decode does |
+| `src-tl/exec/par_ahead.tl` | `pax_hand_on` | handler_par_tail.tl's exec_par_hand_on: the next tx with the committer's n answers at ovt, its writes only in its record |
+| `src-tl/exec/par_ahead.tl` | `pax_rwhy` | handler_par_tail.tl's exec_par_rwhy |
+| `src-tl/exec/par_ahead.tl` | `pax_hand_off` | handler_par_tail.tl's exec_par_hand_off |
+| `src-tl/exec/par_ahead.tl` | `pax_blk_env` | import.tl's imp_block_env, then exec_block_begin on the env (no state_begin_block: the block is open, or the state is between windows) |
 | `src-tl/exec/par_ahead.tl` | `pax_blk_open` | import.tl's imp_block_env and imp_u, the state's state_begin_block, then exec_block_begin on the env |
 | `src-tl/exec/par_ahead.tl` | `pax_dec` | node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole |
 | `src-tl/exec/par_ahead.tl` | `pax_owner` | import.tl's imp_px_owner: the owner word of parse slot t from sender word s |
@@ -1411,6 +1416,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `px_at` | parallel-execution record: px_end reads the entries written below px_pos |
 | `src-tl/exec/tempo.tl` | `px_b` | parallel-execution record: px_room keeps its writes inside px_buf |
 | `src-tl/exec/tempo.tl` | `px_eqb` | raw byte compare: callers pass n-byte buffers (record and row fields) |
+| `src-tl/exec/tempo.tl` | `px_ov_find` | px_ovt holds px_ovn handler PX_OVSZ-byte entries (exec_par_hand_on) |
+| `src-tl/exec/tempo.tl` | `px_ov_eq` | raw byte compare of two n-byte buffers |
+| `src-tl/exec/tempo.tl` | `px_ov_acct` | copies an override entry into the caller's 32-byte balance and code hash |
+| `src-tl/exec/tempo.tl` | `px_ov_slot` | copies an override entry into the caller's 32-byte value |
 | `src-tl/exec/tempo.tl` | `tp_hit_slot` | on the SPF zone iface's load cycle (state_sload -> zx_sfind_tempo -> here); its steps are checked |
 | `src-tl/exec/tempo.tl` | `tp_miss_slot` | on the SPF zone iface's load cycle (state_sload -> zx_sfind_tempo -> here); its steps are checked |
 | `src-tl/exec/tempo.tl` | `tp_empty_hash_at` | raw limb access: its argument is a 32-byte cell |
@@ -4862,6 +4871,41 @@ until fees are delta writes. On the 48-thread box at 16 cores (main,
 transaction runs off the committer (about 2.4 s of its 5.2 s) leaves the
 verifier the limit at about 4.7 s, a ceiling near 8,500 Mgas/s against
 6,375 unless the state root is split further.
+
+Hand-back (TL_PX_HAND, default 0; lane/stm2). The four per-tx fee slots
+(collected fees and the fee manager's pathUSD balance, the pathUSD balance
+of 0xfeec) are already additive in the records: the fee windows read them
+as deltas and px_fd defers their writes, so on Moderato they refuse no
+record (a TL_PAR_CANARY=7 count of checked slot reads finds none of them).
+What the committer still runs itself are records refused on exact reads
+(nearly all the pathUSD balance and reward state of one hot mint recipient,
+read by balanceOf and reward accrual) and late records. With bit 1 the
+committer sends such a tx back to the owner of its record instead of running
+it: exec_par_ovbuild lists the committer's answers for every account and
+slot the refused record read (none for a late one); the worker, between
+transactions (par_ahead.tl pax_rq_serve), runs it on the window's staged
+block with those answers in place of its own state's (tempo.tl px_ov_acct,
+px_ov_slot) and its writes kept out of its state; the committer replays the
+new record with every read checked (exec_par_commit_full), and a refused or
+missing one runs on the committer as before. With bit 2 the slot a record
+was refused on joins 8 hot keys; before each tx the committer reads their
+committed values, and when one changed, the next record of the block (up to
+64 ahead) that read it with another value, and whose sender no tx between
+writes, goes to an idle worker at once (parx_early, parx_eok); a key whose
+early records are refused 4 times in a row (a slot every tx writes, as on
+h200's nonce precompile) leaves for good. Every root matches with bits 1,
+2 and 3 (Moderato 350001-351000, h200, tests/node/par). It does not pay on
+the loaded 5-CPU Hand (3 workers): bit 1 cuts committer-local runs from
+about 8k to under 1k per 1000 Moderato blocks (h200: 58k to 2k), but each
+hand-back waits 0.2 to 1.7 ms for its worker to reach a polling point
+against 28 us for a local run, so wall time rises (h200 3.9 s to 19 s);
+bit 2 fires 1,450 times per 1000 Moderato blocks with 99% replayed, but the
+early records displace records that would have replayed (parx_run is
+unchanged) and each still waits about 170 us: wall 1,510 to 1,520 ms with it
+off against 1,580 to 1,630 ms on. The validator build (no TL_PARX) links
+node/px_hand_none.tl in place of import.tl's hand-back region, for tl0c's
+token cap. Its 16-core value, where workers idle 60% of the time, is what
+q/bj-stm2.sh measures.
 
 Placement (par_ahead.tl pax_place; TL_PARX_PIN=0 turns it off). Past about
 8 cores every transaction is a replayed record, so the committer alone sets

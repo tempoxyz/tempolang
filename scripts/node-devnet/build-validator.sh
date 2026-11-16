@@ -51,7 +51,16 @@ REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; 
 # (scripts/test.sh). Whole-line comments are emptied (line numbers stay) so
 # the validator's source stays under tlc's MAX_SRC.
 NC='s|^[[:space:]]*//.*$||'
-{ for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
+# node/import.tl's hand-back region (TL_PX_HAND, the follower's only) goes
+# for node/px_hand_none.tl's stand-ins, also for tl0c's token cap.
+PXH='/^\/\/ px_hand:begin/'
+{ for x in $HEAD $NODE; do
+    case "$x" in
+      */node/import.tl) sed -e "$PXH r $S/node/px_hand_none.tl" -e "$PXH,/^\/\/ px_hand:end/d" -e "$NC" "$x";;
+      *) sed "$NC" "$x";;
+    esac
+    printf '\n\034'
+  done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC; $REN" "$x"; printf '\n\034'; done
   for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl $S/node/vpx.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
   sed "$NC; $REN" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
