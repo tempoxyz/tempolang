@@ -17,7 +17,7 @@ var out: [u8; OUT_CAP];
 // non-blocking (a shared pipe or terminal), after poll waits until fd is
 // ready (events 1 for reading, 4 for writing).
 var rt_pfd: [u8; 8];
-@trusted("raw poll(2) on an 8-byte pollfd buffer this function owns") fn rt_retry(r: u64, fd: u64, events: u64) -> u64 {
+@total fn rt_retry(r: u64, fd: u64, events: u64) -> u64 {
     if r == wsub(0, 4) {
         return 1;
     }
@@ -31,7 +31,7 @@ var rt_pfd: [u8; 8];
 
 // Write out[0..n_out] to stdout, looping on short writes, EINTR and EAGAIN;
 // exits 2 on any other error.
-@trusted("raw write(2) of out[0..n_out], n_out <= OUT_CAP") fn flush() -> u64 {
+@total fn flush() -> u64 {
     let k = 0;
     let n = n_out;
     if n > OUT_CAP {
@@ -173,7 +173,7 @@ fn read_all() -> u64 {
 // exit code, a fresh zeroed mapping and a call into generated code. The SPF
 // core builds with src-tl/spf/rt_core.tl instead, where rt_fatal traps,
 // rt_mmap bumps the arena and rt_call2 traps (no syscalls, no generated code).
-@trusted("exits the process with code: it never returns") fn rt_fatal(code: u64) -> u64 {
+@total fn rt_fatal(code: u64) -> u64 {
     exit(code);
     return 0;
 }

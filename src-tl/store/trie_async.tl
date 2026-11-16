@@ -241,6 +241,11 @@ var ta_pfa: u64;               // ta_apply's scratch
     if ta_buf == 0 {
         ta_buf = mmap(TA_CAP);
         ta_tmp = arena_alloc(384);
+        // TL_ROOTCOPY (default 1): the root processes copy the trie nodes
+        // they change instead of writing the pages they share (store/
+        // mpt_mem.tl mm_cow_mark); 0 writes them in place
+        let eb = mmap(TA_ENVCAP);
+        ta_rcopy = pax_getenv(eb, pax_env_read(eb, TA_ENVCAP), bufaddr(ta_k_rc), 12, 1);
         pv_ts = ta_tmp + 96;
         // MAP_SHARED | MAP_ANONYMOUS
         let m = syscall6(9, 0, 4096, 3, 0x21, wsub(0, 1), 0);
@@ -281,6 +286,9 @@ var ta_pfa: u64;               // ta_apply's scratch
     if pid == 0 {
         syscall6(3, wfd, 0, 0, 0, 0, 0);
         ta_fd = rfd;
+        if ta_rcopy == 1 {
+            mm_cow_mark();
+        }
         ta_verify();
     }
     syscall6(3, rfd, 0, 0, 0, 0, 0);
@@ -703,6 +711,9 @@ const PV_AREF = 8256;         // 2 x 16 account root children references (by blo
 const PV_BREF = 9792;         // 2 x PV_BIGCAP x 16 storage root children references
 const PV_BSZ = 131072;        // pv_bset cells (a power of two, 2 x PV_BIGCAP)
 
+var ta_rcopy: u64;            // TL_ROOTCOPY (ta_start): path copying in the root processes
+var ta_k_rc: [u8; 16] = "TL_ROOTCOPY=";
+const TA_ENVCAP = 1048576;
 var ta_nw: u64;               // root processes (D's second number; 0, 1: one)
 var ta_minc: u64;             // members a storage root needs to be split (D's third; default 16)
 var pv_w: u64;                // this process's index (0: the verifier)
@@ -1250,6 +1261,9 @@ const PV_BAMB = 4294967295;
         if pid == 0 {
             pv_w = w;
             syscall6(3, ta_fd, 0, 0, 0, 0, 0);
+            if ta_rcopy == 1 {
+                mm_cow_mark();
+            }
             pv_helper();
         }
         if slt(pid, 0) == 1 {
@@ -1257,6 +1271,10 @@ const PV_BAMB = 4294967295;
         }
         pv_pid[w] = pid;
         w = w + 1;
+    }
+    // the helpers share every page the verifier had touched
+    if ta_rcopy == 1 {
+        mm_cow_mark();
     }
     return 0;
 }

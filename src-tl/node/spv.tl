@@ -42,7 +42,7 @@ fn spv_nap(us: u64) -> u64 {
 // node_start, before the recovery workers start: 1 when the mempool
 // process runs.
 fn spv_start() -> u64 {
-    if vr_on == 0 || imp_env(bufaddr(spv_k), 12, 0) != 1 {
+    if vr_on == 0 || spv_env() != 1 {
         return 0;
     }
     if spv_role != 0 {
@@ -118,11 +118,13 @@ fn spv_take(typ: u64) -> u64 {
         let e = q + 64;
         sc_put(e, e + 32, load8(e + 52), load8(e + 53), e + 56);
     }
-    if (f & 1) == 1 {
+    if (f & 9) != 0 {
         if (f & 4) == 4 {
             pl_sink_from = q + 40;
         }
-        node_gossip_tx(raw, n);
+        if (f & 1) == 1 {
+            node_gossip_tx(raw, n);
+        }
         dw_announce(raw, n, h);
         pl_sink_from = 0;
     }

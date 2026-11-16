@@ -72,10 +72,14 @@ mutant ext_prefix_descend mpt_mem.tl 's/if t == MM_EXT && c == pl \{/if t == MM_
 mutant insert_keeps_cached_ref mpt_mem.tl 's/(let t = mm_w\(n, 0\);\n)    mm_set\(n, MM_DIRTY, 1\);\n(    if t == MM_BRANCH \{)/$1$2/'
 # A leaf's new value goes in its old buffer even when it is longer than
 # the buffer, over whatever the pool holds after it.
-mutant value_reuse_overflow mpt_mem.tl 's/if \(vl \+ 8\) \/ 8 > \(mm_w\(n, MM_VL\) \+ 8\) \/ 8 \{/if vl > 1048576 {/'
+mutant value_reuse_overflow mpt_mem.tl 's/if \(vl \+ 8\) \/ 8 > \(mm_w\(n, MM_VL\) \+ 8\) \/ 8 \|\| vp < mm_cow_lim \{/if vl > 1048576 || vp < mm_cow_lim {/'
 # The sync's prefault frees the pool from its start instead of populating
 # the pages above the high-water mark (live nodes read back as zero).
-mutant prefault_frees_live mpt_mem.tl 's/syscall6\(28, lo, hi - lo, 23, 0, 0, 0\);/syscall6(28, mm_pool, hi - mm_pool, 4, 0, 0, 0);/'
+# (Anchored on mm_prefault's own call: mm_cow_pop's comes first and the
+# canaries fork no root processes, so path copying never runs there.)
+mutant prefault_frees_live mpt_mem.tl 's/syscall6\(28, lo, hi - lo, 23, 0, 0, 0\);\n    mm_popd = hi;/syscall6(28, mm_pool, hi - mm_pool, 4, 0, 0, 0);\n    mm_popd = hi;/'
+# Path copying copies a branch as a leaf (its upper children are lost).
+mutant cow_branch_short mpt_mem.tl 's/    if mm_w\(n, 0\) == MM_BRANCH \{\n        sz = 256;/    if mm_w(n, 0) == MM_BRANCH {\n        sz = 128;/'
 # The batched flush encodes a height's nodes before the hashes of the
 # height below are written (parents embed stale child references).
 # A rebuild's grouped insert loses slots (every one lands on the first).

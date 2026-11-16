@@ -3526,6 +3526,40 @@ fn sf_unary() -> u64 {
     return oh <= lim && lh <= lim - oh;
 }
 
+// A syscall6 whose number (the argument at stack index base) is one value
+// the table knows, with every buffer it passes the kernel inside a region
+// (tl0c/region.tl) as long as the kernel may touch: close, dup2, fork,
+// exit and exit_group pass none; read and write (fd, b, n) n bytes at b
+// (or b = x + y and n = m - y with x m bytes, rg_subspan_ok);
+// pipe2 eight at fds; wait4 four at status, with no rusage; poll eight per
+// pollfd. Others (open, execve: a path's bytes run to a NUL) stay raw.
+fn sf_sys_ok(base: u64) -> u64 {
+    if base >= SF_ARGS - 7 {
+        return 0;
+    }
+    let v = sf_asl[base];
+    if v != sf_ash[base] {
+        return 0;
+    }
+    if v == 3 || v == 33 || v == 57 || v == 60 || v == 231 {
+        return 1;
+    }
+    if v == 0 || v == 1 {
+        return rg_span_ok(base + 2, base + 3, 0) || rg_subspan_ok(base + 2, base + 3);
+    }
+    if v == 293 {
+        return rg_span_ok(base + 1, SF_NONE, 8);
+    }
+    if v == 61 {
+        return sf_ash[base + 4] == 0 && rg_span_ok(base + 2, SF_NONE, 4);
+    }
+    if v == 7 {
+        let k = sf_ash[base + 2];
+        return k <= 1024 && rg_span_ok(base + 1, SF_NONE, k * 8);
+    }
+    return 0;
+}
+
 // A call after "(": its arguments, cost and sites; rlo/rhi its result.
 fn sf_call(n: u64) -> u64 {
     let line = sf_tl(sf_csub(tp, 1));
@@ -3746,7 +3780,10 @@ fn sf_call(n: u64) -> u64 {
         }
     } else if (n == S_LOAD64 || n == S_STORE64) && rg_raw(base, 8) {
         // Inside a region (tl0c/region.tl).
-    } else if n == S_LOAD64 || n == S_STORE64 || n == S_CALL2 || n == S_SYSCALL6 || n == S_EXIT {
+    } else if n == S_EXIT || (n == S_SYSCALL6 && na == 7 && sf_sys_ok(base)) {
+        // exit halts as asked; a syscall the table knows touches no memory
+        // past its spans (sf_sys_ok).
+    } else if n == S_LOAD64 || n == S_STORE64 || n == S_CALL2 || n == S_SYSCALL6 {
         if n == S_CALL2 {
             let cm = sf_nlg;
             cy_reset();

@@ -956,6 +956,9 @@ fn node_start(gen: u64) -> u64 {
             vg_puts(bufaddr(vg_m_node));
             vg_puts(bufaddr(vg_m_rpc));
             put_num(port);
+            // the mempool process (node/spv.tl) by default: TL_SPLITVAL=0
+            // keeps the validator one process
+            spv_dflt = 1;
             if vr_listen(port) == 0 {
                 vg_puts(bufaddr(vg_m_ok));
             } else {
@@ -1204,6 +1207,7 @@ var vg_iq_n: u64;              // records queued, not admitted
 var vg_iq_hi: u64;             // the most bytes queued at once (since the last stats line)
 var vg_n_iq_in: u64;           // queued
 var vg_n_iq_drop: u64;         // dropped: the queue was full
+var vg_n_iq_shed: u64;         // dropped: the RPC was holding (vr_hold)
 var vg_n_iq_adm: u64;          // admitted (tried)
 var vg_n_iq_self: u64;         // of which recovered on this thread (no job)
 var vg_n_iq_late: u64;         // of those, their job late
@@ -1314,6 +1318,12 @@ fn vg_iq_put(p: u64, n: u64, from20: u64) -> u64 {
         return 0;
     }
     if n == 0 || n > VG_IQ_CAP / 4 {
+        return 0;
+    }
+    // the RPC holding (node/val_rpc.tl vr_hold_tick): the pool has the
+    // next blocks' worth, and the peer that sent this holds it
+    if vr_hold == 1 {
+        vg_n_iq_shed = vg_n_iq_shed + 1;
         return 0;
     }
     if vg_iq == 0 {
@@ -1539,6 +1549,8 @@ fn node_intake(now: u64) -> u64 {
 }
 
 var vg_m_rpcw: [u8; 8] = " rpcw ";
+var vg_m_gskip: [u8; 8] = " gskip ";
+var vg_m_hold: [u8; 40] = " hold n/ms/req/req_ms/shed/drop ";
 // The RPC pool (node/rpc_pool.tl) on the stats line: its pending and queued
 // entries (of which gossiped in), refusals for want of room and at the
 // sender's queued cap, entries evicted from pending and queued, pending
@@ -1626,6 +1638,20 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
     na_enum(vr_n_fr_rec);
     na_eput(47);
     na_enum(vr_rpc_us / 1000);
+    na_eputs(bufaddr(vg_m_gskip));
+    na_enum(vr_n_gskip);
+    na_eputs(bufaddr(vg_m_hold));
+    na_enum(vr_n_hold);
+    na_eput(47);
+    na_enum(vr_hold_msv);
+    na_eput(47);
+    na_enum(vr_hreq);
+    na_eput(47);
+    na_enum(vr_hreq_ms);
+    na_eput(47);
+    na_enum(vr_hshed);
+    na_eput(47);
+    na_enum(vg_n_iq_shed);
     vg_in_max = 0;
     vg_in_rpc_max = 0;
     vg_iq_hi = 0;
