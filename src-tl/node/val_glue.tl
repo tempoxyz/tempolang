@@ -1242,7 +1242,7 @@ fn node_start(gen: u64) -> u64 {
     }
     // TL_SPLITVAL (default 1): admission in a process of its own (node/spv.tl),
     // forked before the recovery workers so each process has its own
-    vgl_spv_start();
+    spv_start();
     if mp_fd != 0 || vr_on == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
         flush();
@@ -1455,7 +1455,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
     }
     // the mempool process admits peers' transactions (node/spv.tl)
     if spv_role == 1 {
-        return vgl_spv_gin_put(1, p, n);
+        return spv_gin_put(1, p, n);
     }
     if n >= 2 && load8(p) == VG_GB_TAG && load8(p + 1) == 1 {
         vg_n_gbin = wadd(vg_n_gbin, 1);
@@ -1735,7 +1735,7 @@ fn vg_iq_admit(end: u64) -> u64 {
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
 fn node_intake(now: u64) -> u64 {
     if spv_role == 1 {
-        return vgl_spv_pump(now);
+        return spv_pump(now);
     }
     let t0 = vgl_imp_now_us();
     let end = wadd(t0, VG_IN_US);
@@ -3014,7 +3014,7 @@ var vg_gen_h: [u8; 32];
 // A devp2p peer's transaction: queued for admission as channel 6's are.
 @span(p, n) fn node_dw_tx(p: u64, n: u64) -> u64 {
     if spv_role == 1 {
-        return vgl_spv_gin_put(2, p, n);
+        return spv_gin_put(2, p, n);
     }
     return vg_iq_put(p, n, 0);
 }
@@ -4376,9 +4376,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/propose.tl's rcw_start (@legacy, not checked yet)") fn vgl_rcw_start(n: u64) -> u64 { return rcw_start(n); }
 @trusted("node/snap.tl's sn_init (@legacy, not checked yet)") fn vgl_sn_init() -> u64 { return sn_init(); }
 @trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
-@trusted("node/spv.tl's spv_gin_put (@legacy, not checked yet)") fn vgl_spv_gin_put(typ: u64, p: u64, n: u64) -> u64 { return spv_gin_put(typ, p, n); }
-@trusted("node/spv.tl's spv_pump (@legacy, not checked yet)") fn vgl_spv_pump(now: u64) -> u64 { return spv_pump(now); }
-@trusted("node/spv.tl's spv_start (@legacy, not checked yet)") fn vgl_spv_start() -> u64 { return spv_start(); }
 @trusted("store/state.tl's state_root in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_root(out32: u64) -> u64 { return state_root(out32); }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
