@@ -1361,6 +1361,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/aot_prof.tl` | `ap_env_read` | open, read and close of /proc/self/environ into the 1 MiB ap_eb, at most 1048000 bytes |
 | `src-tl/exec/aot_prof.tl` | `ap_sys` | open, write of ap_ln[0..ap_ll) (ap_ll <= 255) and close of the profile file |
 | `src-tl/exec/aot_prof.tl` | `ap_hash` | crypto/keccak.tl's keccak256_mem, not checked yet: the analysed code's len bytes at code into kout |
+| `src-tl/exec/blocktest.tl` | `bt_depp` | bt_dep is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0 |
+| `src-tl/exec/blocktest.tl` | `bt_q1p` | bt_q1 is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0 |
+| `src-tl/exec/blocktest.tl` | `bt_q2p` | bt_q2 is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0 |
+| `src-tl/exec/blocktest.tl` | `bt_rbufp` | bt_rbuf is 0 or the BT_RBUF-byte mmap bt_main made (its only assignment); halts on 0 |
+| `src-tl/exec/blocktest.tl` | `bt_mbufp` | bt_mbuf is 0 or the BT_MBUFB-byte mmap bt_main made (its only assignment); halts on 0 |
 | `src-tl/exec/blocktest.tl` | `bt_sbufp` | bt_sbuf is 0 or the BT_SBUF-byte mmap bt_main made (its only assignment); halts on 0 |
 | `src-tl/exec/blocktest.tl` | `bt_bloomp` | bt_bloom is 0 or the 256-byte block bt_main allocated (its only assignment); halts on 0 |
 | `src-tl/exec/blocktest.tl` | `bt_tbloomp` | bt_tbloom is 0 or the 256-byte block bt_main allocated (its only assignment); halts on 0 |
@@ -1380,7 +1385,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/blocktest.tl` | `bt_t0p` | st_t0 is the 32-byte word w_new made (bt_main sets it before st_argv and reads byte 0); halts on 0 |
 | `src-tl/exec/blocktest.tl` | `bt_accb` | bt_acc[a] maps bt_accl[a] bytes (bt_run, the only writer, stores both from one st_hexb span of that length); a < bt_nacc <= BT_MAXBLK and n == bt_accl[a] checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_mutb` | bt_mbuf is 0 or the BT_MBUFB-byte mmap bt_main made (its only assignment); bt_mstart..bt_mstart + ml inside it checked; halts otherwise |
-| `src-tl/exec/blocktest.tl` | `bt_rw` | checks s..s + l inside the block rlp [bt_in, bt_in + bt_inl) bt_decode was given, which maps bt_inl bytes (bt_decode's @span(p, n)); halts otherwise |
+| `src-tl/exec/blocktest.tl` | `bt_rw` | checks s..s + l inside the block rlp [bt_in, bt_in + bt_inl) bt_decode was given (its @span(p, n)), the genesis rlp [bt_gb, bt_gb + bt_gbl) (st_hexb's @span(return, n), bt_genesis its only writer), or an accepted block bt_accb(a) maps; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_lgaddr` | logs.tl's lg_addr: lg_head reserved log k's whole record in the LG_HEAP-byte log heap before writing it, its 20-byte address at +24; k < lg_count() checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_lgtopic` | logs.tl's lg_topic: lg_head reserved log k's whole record in the LG_HEAP-byte log heap, its lg_ntop(k) 32-byte topics from +44; k < lg_count() and t < lg_ntop(k) checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_lgdata` | logs.tl's lg_data: lg_head reserved log k's whole record in the LG_HEAP-byte log heap, its lg_dlen(k) data bytes after the topics; k < lg_count() and n == lg_dlen(k) checked; halts otherwise |
@@ -1565,7 +1570,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/precompile.tl` | `pc_x_ripemd160` | crypto: ripemd160 of the input span into the 32-byte out span |
 | `src-tl/exec/precompile.tl` | `pc_x_bn254_add` | crypto: bn254 add of the input span into the 64-byte out span |
 | `src-tl/exec/precompile.tl` | `pc_x_bn254_mul` | crypto: bn254 mul of the input span into the 64-byte out span |
-| `src-tl/exec/precompile.tl` | `pc_x_bn254_pairing` | crypto: bn254 pairing of the input span into the 32-byte out span |
+| `src-tl/exec/precompile.tl` | `pc_x_bn254_pairing` | crypto: bn254 pairing of the input span into the 32-byte out span; len <= 192000000 checked (its @pre), longer inputs fail as their gas could never be paid |
 | `src-tl/exec/precompile.tl` | `pc_x_blake2f` | crypto: blake2f of the input span into the 64-byte out span |
 | `src-tl/exec/precompile.tl` | `pc_x_bls_gas` | precompile: pc_bls_gas for any input length, as before (its @pre bounds its cost walk, not its arithmetic) |
 | `src-tl/exec/precompile.tl` | `pc_sub` | o + n <= len, checked: the window lies inside the span; halts otherwise |
@@ -1614,7 +1619,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
 | `src-tl/exec/statetest.tl` | `st_ld8` | raw byte load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st8` | raw byte store; @pre and a halting check keep i inside the span |
-| `src-tl/exec/statetest.tl` | `st_st64` | raw word store; @pre and a halting check keep word i inside the span |
+| `src-tl/exec/statetest.tl` | `st_st64` | p maps n bytes (its @span); i < n / 8 is checked (halts otherwise), so p + 8 * i maps 8 bytes |
 | `src-tl/exec/statetest.tl` | `st_alloc` | arena allocation; arena_alloc halts when the arena is full |
 | `src-tl/exec/statetest.tl` | `st_argv_raw` | argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes |
 | `src-tl/exec/statetest.tl` | `st_argb` | st_ab and st_fbuf are 0 or st_argv's 72-byte st_alloc buffers (their only assignments); halts on 0 or l > 64 |
@@ -1649,8 +1654,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `tp_cd_get` | tp_cdp[k] and tp_cdl[k] are stored together only by tp_cd_set, whose @span(p, n) proved the n bytes (arena memory stays mapped); halts unless n is tp_cdl[k] |
 | `src-tl/exec/tempo.tl` | `px_efg` | px_ef is 0 or the TP_SXSB-byte block px_begin allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `px_u` | parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + 8 <= px_cap |
-| `src-tl/exec/tempo.tl` | `px_at` | parallel-execution record: px_end reads the entries written below px_pos; halts unless off < px_pos |
-| `src-tl/exec/tempo.tl` | `px_slot_at` | a PX_R_SLOT entry at px_buf + off is 152 bytes below px_pos (px_room kept it inside px_buf); halts past px_pos |
+| `src-tl/exec/tempo.tl` | `px_ent` | parallel-execution record: px_buf maps px_cap bytes (px_begin's @span) and px_u/px_b keep px_pos <= px_cap; halts unless off + sz <= px_pos <= px_cap |
 | `src-tl/exec/tempo.tl` | `px_b` | parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + m <= px_cap; p maps n bytes (its @span) |
 | `src-tl/exec/tempo.tl` | `px_eqb` | raw byte compare: callers pass n-byte buffers (record and row fields) |
 | `src-tl/exec/tempo.tl` | `px_ptg` | px_pt is 0 or the PX_PTB-byte block px_begin allocated (its only assignment); halts on 0 |
@@ -1741,6 +1745,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/mem.tl` | `mem_st64` | raw arena store; @pre and a halting check keep word i inside the n-word span |
 | `src-tl/lib/mem.tl` | `mem_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/lib/mem.tl` | `mem_st8` | raw arena store; @pre and a halting check keep i inside the span |
+| `src-tl/lib/mem.tl` | `mem_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/lib/mem.tl` | `mem_at` | address inside a span; @pre and a halting check keep i within it |
 | `src-tl/net/args.tl` | `na_arg` | argv: copies argument i into na_a[0..4095) |
 | `src-tl/net/args.tl` | `na_write` | write(2) of na_e[0..n), n <= 4096 |
@@ -2013,12 +2018,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/proto/simplex_sym.tl` | `sy_sp` | sy_orig, sy_cand, sy_best and sy_save are 0 or KW * 8 + 8-byte mappings from mem_alloc8 (their only assignments); halts on 0 or k past 4 |
 | `src-tl/rlp.tl` | `rlp_hdr` | raw byte loads in [p, lim): each is checked against lim first |
 | `src-tl/rlp.tl` | `rlp_uint` | raw byte loads of rd_off..rd_off+rd_len, which rlp_str checked against lim |
-| `src-tl/rlp.tl` | `rlp_copy` | raw copy of n bytes between caller buffers |
+| `src-tl/rlp.tl` | `rlp_copy` | copies n bytes: dst and src are n-byte spans that callers prove |
 | `src-tl/rlp.tl` | `rlp_be_len` | loop of at most 8: v >> 8 reaches 0 |
 | `src-tl/rlp.tl` | `rlp_put_hdr_len` | rlp_be_len is at most 8 |
 | `src-tl/rlp.tl` | `rlp_bad` | traps: it never returns |
-| `src-tl/rlp.tl` | `rlp_src8` | a byte of the caller's input span src[0..n], which rlp_copy copies too |
-| `src-tl/rlp.tl` | `rlp_copy_from` | raw copy of the caller's input src[i..i + n], as rlp_copy |
+| `src-tl/rlp.tl` | `rlp_copy_from` | copies src[i..i + n] to buf[o..o + n]: buf and src are spans of cap and sn bytes, and o + n <= cap and i + n <= sn are checked (halts otherwise) |
 | `src-tl/rlp.tl` | `rlp_check` | buf + off and buf + end are addresses in the caller's buffer |
 | `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
@@ -2834,6 +2838,61 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   transactions were streamed, the other four rebuilt each (40 of 40) and
   all 40 verified as the block they had rebuilt, with every digest the
   same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets.
+- **Sub-blocks** (TL_SUBBLK=<ms>, tl to tl only; node/val_glue.tl
+  vg_sb_*, node/propose.tl pr_sb_*, node/import.tl imp_sb_*): one
+  proposer's build deadline caps a block (about 14.4k transfers in 300 ms
+  at ~16.8 us each), so the build is split among the round's np
+  participants by sender: a sender's every lane (all its nonce keys) is in
+  partition (the sender's last 8 bytes, little-endian) mod np, the loose
+  lane in partition 0, so a sender's nonces stay in one partition and no
+  transaction is in two. The leader, asked to propose, sends its gossip
+  peers a request (tag 0xf7: epoch, view, parent view, timestamp, parent
+  digest, leader key, fee recipient, np) and builds its own partition
+  while each participant i builds partition i on that parent with those
+  header fields (pr_subblock: selected and executed in build mode within
+  TL_SUBBLK_BUILD ms, default 250, every transaction run as a TL_PAR
+  worker runs it, exec_par_run, so its record is kept; the state then
+  rewound) and sends the leader what executed (tag 0xf8: per transaction
+  its hash, its bytes when younger than VG_ST_FRESH_MS, and its record).
+  The leader waits until every partition came, or <ms> passed since the
+  request (node_propose returns 0 meanwhile and the voter asks again; a
+  partition that missed the last 3 rounds is not waited for), selects any
+  missing partition itself, and executes the union in build mode:
+  sub-blocks in the order (view + j) mod np, j = 0..np-1, each in its
+  builder's order, up to the 8 MiB block (PR_CAP; a build without
+  TL_SUBBLK keeps 4 MiB) and the block gas limit. A transaction with a
+  record is committed from it with every read checked against the
+  leader's state (exec_par_full, imp_sb_commit: the committer path of
+  "Parallel execution"), at the cost of a replay rather than an
+  execution; a refused record (a read another partition's transaction
+  changed: the fee manager, a balance it spent) executes there, and one
+  that fails is struck as in any build. Records carry no hints (px_hon off
+  on both sides): a hint is a node address. The sealed block is an
+  ordinary block, its roots and receipts the leader's execution's, and
+  verifiers import it as any other, so nothing a peer sends is trusted:
+  a wrong, late or withheld sub-block costs only what it would have
+  added, and the block format is tempo's. Tempo v1.18.3 drops channel 6,
+  so the flag is tl-only: a tempo validator neither builds nor is waited
+  for after 3 missed rounds, and it verifies a sub-block union as any
+  block. Speculative builds are off under it. tests/node/tlnet/run.sh
+  with TL_SUBBLK=300 passes (every digest the same; each validator built
+  and sent sub-blocks and leaders took them: 257 built, 258 taken), and
+  on the Hand 4 tl validators at 3k tx/s offered agree (tl_vs_tl 0, every
+  proposal verified; 97% of records replayed). Build capacity
+  (scripts/node-build/bench.sh SB=4, which builds each block's four
+  partitions one after another, each timed, then seals the union; 100k
+  transfers pre-filled, 4 blocks, N=3 interleaved, Hand): main's single
+  proposer builds 29.6k tx/s (select 73k, execute 60k, roots 431k, seal
+  768k tx/s), four sub-block builders 57.9k tx/s at once (1.96x: the
+  slowest partition, 17.3 ms a thousand), and the leader's union of
+  their records 88k tx/s (96035 of 100000 replayed, none refused, the rest
+  without a record executed). A builder runs a transaction at ~28 us
+  against an unrecorded ~16.5 us (keeping its record), so a round that
+  waits for the sub-blocks and then seals the union (part_max + union)
+  is 34.8k tx/s, 1.18x main's; the landed gain needs the sub-blocks for
+  height h+1 built while the union of h is sealed (on the voted parent,
+  as speculative builds are), which this does not do yet. Box run:
+  q/bj-subblock.sh (in the workspace).
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and

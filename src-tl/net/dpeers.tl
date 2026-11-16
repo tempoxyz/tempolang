@@ -1079,7 +1079,7 @@ var dw_ping0: [u8; 8];
 
 @pre(i < DW_MAX) fn dw_status(i: u64) -> u64 {
     let fh = fi_compute(dw_gen, dw_gtime, dw_headn, dw_now / 1000);
-    let n = dp_status(dw_bld, dw_net, bufaddr(dw_head), bufaddr(dw_gen), fh, fi_next);
+    let n = dp_status(dw_bld, dw_net, dw_head, dw_gen, fh, fi_next);
     if n > DW_BLDN {
         rt_fatal(70);
         return 0;
@@ -1491,7 +1491,7 @@ fn dw_msg_end() -> u64 {
                 dw_cp2(dw_bld, DW_BLDN, dw_add(64, k), g, n, 0, n);
                 k = dw_add(k, n);
             } else {
-                k = dw_add(k, rlp_put_bytes_s(dw_bld, DW_BLDN, dw_add(64, k), dw_gp, n));
+                k = dw_add(k, rlp_put_bytes_s(dw_bld, DW_BLDN, dw_add(64, k), g, n));
             }
             dw_n_served = dw_inc(dw_n_served);
         }
@@ -2061,7 +2061,11 @@ fn dw_flush_ann() -> u64 {
     }
     let m = dw_an;
     dw_an = 0;
-    let k = rlp_put_bytes_s(dw_bld, DW_BLDN, 16, bufaddr(dw_aty), m);
+    if m > DW_ANN {
+        rt_fatal(70);
+        return 0;
+    }
+    let k = rlp_put_bytes_s(dw_bld, DW_BLDN, 16, dw_aty, m);
     // sizes into a scratch area after the hashes' room
     let so = 16 + 8 + DW_ANN + 9 * DW_ANN + 33 * DW_ANN + 64;
     let sk = 0;

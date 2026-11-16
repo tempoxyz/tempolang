@@ -105,7 +105,8 @@ var pr_eomm: u64;           // 32: keccak(0xc0)
 var vt_n_propose: u64;
 var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
-const PR_CAP = 4194304;            // block bytes (reth's MAX_RLP_BLOCK_SIZE is larger)
+const PR_CAP = 8388608;            // block bytes, the buffer (reth's MAX_RLP_BLOCK_SIZE)
+const PR_BCAP = 4194304;           // block bytes a build takes, but a sub-block union (pr_bcap)
 const PR_MAXTX = 32768;              // selected txs a block (PR_CAP and the build deadline end it sooner)
 const PR_TRIES = 24;
 const PR_CC = 4096;                 // selection balance cache entries (power of 2)
@@ -2143,7 +2144,11 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     }
     pr_glim = gl;
     pr_gen = general;
-    pr_budget = PR_CAP - 65536 - vt_extra_n;
+    let cap = PR_BCAP;
+    if pr_bcap > 0 {
+        cap = PR_CAP;
+    }
+    pr_budget = cap - 65536 - vt_extra_n;
     pr_sum = 0;
     pr_npsum = 0;
     pr_bytes = 0;
@@ -2239,7 +2244,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         if i < pr_nact {
             let l = pr_lact[i];
             let p = pr_lnext(pr_lhd[l]);
-            if p != MP_NONE {
+            if p != MP_NONE && pr_sb_mine(l) == 1 {
                 pr_hpush_k(l, p, pr_lmin(p));
             }
         }
@@ -2267,6 +2272,9 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             maxn = c2;
             pr_selcap = c2;
         }
+    }
+    if pr_sb_cap > 0 && pr_sb_cap < maxn {
+        maxn = pr_sb_cap;
     }
     let tm0 = imp_now_ms();
     let it = 0;
@@ -2673,6 +2681,138 @@ fn pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
     return v;
 }
 
+// Sub-blocks (TL_SUBBLK, node/val_glue.tl vg_sb_*): the pool split by
+// sender among a round's np participants, the lanes of a sender (every
+// nonce key) in partition (the sender's last 8 bytes, LE) mod np, the
+// loose lane in partition 0. With pr_sb_np set a selection takes only the
+// lanes of the partitions in the bit mask pr_sb_mask, at most pr_sb_cap
+// transactions (0: no cap). pr_sb_union: pr_sel is the union the leader spliced from the
+// sub-blocks, which pr_end executes as it is (no selection again around a
+// struck transaction; its fallback selects the whole pool).
+var pr_sb_np: u64;
+var pr_sb_mask: u64;
+var pr_sb_cap: u64;
+var pr_sb_union: u64;
+var pr_bcap: u64;
+var pr_sb_tsel: u64;               // ms in sub-block selections
+var pr_sb_tbld: u64;               // ms in sub-block builds
+var pr_sb_tat: u64;                // ms before the selection (state at the parent)                  // 1: builds take PR_CAP bytes (TL_SUBBLK), else PR_BCAP
+
+fn pr_sb_of(a20: u64, np: u64) -> u64 {
+    if np == 0 {
+        return 0;
+    }
+    return load64(a20 + 12) % np;
+}
+
+fn pr_sb_mine(l: u64) -> u64 {
+    if pr_sb_np == 0 {
+        return 1;
+    }
+    let q = 0;
+    if l != PR_LOOSE {
+        q = pr_sb_of(pr_lkey + l * 64, pr_sb_np);
+    }
+    return (pr_sb_mask >> q) & 1;
+}
+
+// A union selection (pr_sb_union), started by pr_sb_ustart after pr_begin
+// set the byte budget: pr_sb_take appends slot s with its record rk (0:
+// none) while its bytes fit (the block gas the build execution ends), 1,
+// else 0.
+var pr_ubytes: u64;
+
+fn pr_sb_ustart() -> u64 {
+    pr_nsel = 0;
+    pr_ubytes = 0;
+    return 0;
+}
+
+fn pr_sb_take(s: u64, rk: u64) -> u64 {
+    if s >= MP_N || pr_nsel >= PR_MAXTX || pr_ubytes + mp_len[s] + 8 > pr_budget {
+        return 0;
+    }
+    let k = pr_nsel;
+    pr_sel[k] = s;
+    imp_sb_rk[k] = rk;
+    pr_nsel = k + 1;
+    pr_ubytes = pr_ubytes + mp_len[s] + 8;
+    return 1;
+}
+
+// The sub-block of the partitions in pr_sb_mask on parent at timestamp ts (the
+// leader's header fields set by the glue): selected and executed in build
+// mode as our own block is, each transaction recorded (node/import.tl
+// imp_sb_run), then the state rewound. pr_sel / pr_nsel hold the
+// transactions that executed, imp_sb_rof / imp_sb_rln their records by
+// the same index; 1, else 0.
+const PR_SB_RCAP = 33554432;
+fn pr_subblock(parent: u64, view: u64, ts: u64) -> u64 {
+    if imp_sb_rbuf == 0 {
+        imp_sb_rbuf = nd_alloc(PR_SB_RCAP);
+        imp_sb_rcap = PR_SB_RCAP;
+    }
+    imp_sb_rpos = 0;
+    let keep = px_keep;
+    let spec = px_spec_on;
+    let ho = px_hon;
+    exec_par_keep(1);
+    px_spec_on = 0;
+    px_hon = 0;
+    imp_sb_rec = 1;
+    let v = pr_subblock1(parent, view, ts);
+    imp_sb_rec = 0;
+    px_hon = ho;
+    px_spec_on = spec;
+    exec_par_keep(keep);
+    return v;
+}
+
+fn pr_subblock1(parent: u64, view: u64, ts: u64) -> u64 {
+    vt_init();
+    pr_init();
+    pr_t0 = imp_now_ms();
+    pr_nsel = 0;
+    let n = pr_at_parent(parent);
+    if n == VT_NONE || ts <= imp_p_ms {
+        vt_rewind();
+        return 0;
+    }
+    pr_pid = pr_pid + 1;
+    pr_nanc = n;
+    pr_ms_exec = 0;
+    let tq = imp_now_ms();
+    pr_select(ts, view);
+    let tb = imp_now_ms();
+    pr_sb_tsel = pr_sb_tsel + tb - tq;
+    pr_sb_tat = pr_sb_tat + tq - pr_t0;
+    let e = 0;
+    let n0 = pr_nsel;
+    if pr_nsel > 0 {
+        e = pr_build(ts, view);
+    }
+    pr_sb_tbld = pr_sb_tbld + imp_now_ms() - tb;
+    if e == 0 && imp_n_skip > 0 {
+        // the records of what executed, as pr_build kept pr_sel
+        let j = 0;
+        let k = 0;
+        while k < n0 fuel PR_MAXTX {
+            if load8(imp_skip + k) == 0 {
+                imp_sb_rof[j] = imp_sb_rof[k];
+                imp_sb_rln[j] = imp_sb_rln[k];
+                j = j + 1;
+            }
+            k = k + 1;
+        }
+    }
+    vt_rewind();
+    if e != 0 {
+        pr_nsel = 0;
+        return 0;
+    }
+    return 1;
+}
+
 // Pipelined building (drivers/node_build.tl PIPE=1): one process selects
 // while another executes. pr_pipe_select picks the next block on the
 // committed state while the blocks selected before it are still being
@@ -2858,11 +2998,12 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
     let n = pr_b_n;
     let ae = 0;
     let e = pr_build(ts, view);
+    imp_sb_n = 0;
     // A struck tx may have held back another at its nonce (a replacement):
     // select again without it, and execute again only when that changes
     // the block.
     let rounds = 0;
-    while e == 0 && pr_skipped > 0 && rounds < PR_ROUNDS fuel PR_ROUNDS {
+    while e == 0 && pr_skipped > 0 && pr_sb_union == 0 && rounds < PR_ROUNDS fuel PR_ROUNDS {
         rounds = rounds + 1;
         let n2 = pr_nsel;
         let i = 0;
@@ -2921,7 +3062,7 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
     if pr_ms > vt_build_ms_max {
         vt_build_ms_max = pr_ms;
     }
-    if pr_nsel >= PR_EST_MIN {
+    if pr_nsel >= PR_EST_MIN && pr_sb_union == 0 {
         let xs = pr_ms_exec * 1000000 / pr_nsel;
         let zs = 0;
         if pr_ms > pr_ms_sel + pr_ms_exec {

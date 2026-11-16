@@ -879,8 +879,9 @@ fn st_main() -> u64 {
     return 0;
 }
 
-@trusted("raw word store; @pre and a halting check keep word i inside the span") @pre(i < n) fn st_st64(p: u64, n: u64, i: u64, v: u64) -> u64 {
-    if i >= n { rt_fatal(99); return 0; }
+// Word i of the n-byte span p.
+@trusted("p maps n bytes (its @span); i < n / 8 is checked (halts otherwise), so p + 8 * i maps 8 bytes") @span(p, n) fn st_st64(p: u64, n: u64, i: u64, v: u64) -> u64 {
+    if i >= n / 8 { rt_fatal(99); return 0; }
     store64(p + i * 8, v);
     return 0;
 }

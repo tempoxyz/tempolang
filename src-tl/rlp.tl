@@ -186,7 +186,7 @@ var rd_val: u64;
 // ---- in-place encoders ----
 
 // Copy n bytes (word at a time; regions must not overlap).
-@trusted("raw copy of n bytes between caller buffers") fn rlp_copy(dst: u64, src: u64, n: u64) -> u64 {
+@trusted("copies n bytes: dst and src are n-byte spans that callers prove") @span(dst, n, src, n) fn rlp_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     while i + 8 <= n fuel 1099511627776 {
         store64(dst + i, load64(src + i));
@@ -222,8 +222,7 @@ var rd_val: u64;
 // buf[off..] and returns the bytes written, the same bytes as the raw writers
 // tests/rlp_enc keeps as its reference (it compares them); an item that
 // would end past cap halts (rlp_bad: a trap, with rlp_bad_code RLP_BAD) before
-// it writes. src[0..n] is the caller's input, read through rlp_src8 and
-// rlp_copy.
+// it writes. src[0..n] is the caller's input span.
 
 const RLP_BAD = 70;
 
@@ -238,15 +237,13 @@ var rlp_bad_code: u64;
     return RLP_BAD / z;
 }
 
-// Byte i of a caller's input: src[0..n] is the caller's claim, as rlp_copy
-// takes it.
-@trusted("a byte of the caller's input span src[0..n], which rlp_copy copies too") fn rlp_src8(src: u64, i: u64) -> u64 {
-    return load8(src + i);
-}
-
-// src[i..i + n] to dst, as rlp_copy.
-@trusted("raw copy of the caller's input src[i..i + n], as rlp_copy") fn rlp_copy_from(dst: u64, src: u64, i: u64, n: u64) -> u64 {
-    return rlp_copy(dst, src + i, n);
+// src[i..i + n] to buf[o..o + n]: buf is a cap-byte span and src an sn-byte
+// span, and both ranges are checked against them (halts otherwise).
+@trusted("copies src[i..i + n] to buf[o..o + n]: buf and src are spans of cap and sn bytes, and o + n <= cap and i + n <= sn are checked (halts otherwise)") @span(buf, cap, src, sn) fn rlp_copy_from(buf: u64, cap: u64, o: u64, src: u64, sn: u64, i: u64, n: u64) -> u64 {
+    if o > cap || n > cap - o || i > sn || n > sn - i {
+        return rlp_bad();
+    }
+    return rlp_copy(buf + o, src + i, n);
 }
 
 // rlp_be_len for checked callers: at most 8.
@@ -310,7 +307,7 @@ fn rlp_hlen(len: u64) -> u64 {
 }
 
 // The string src[0..n].
-@span(buf, cap) fn rlp_put_bytes_s(buf: u64, cap: u64, off: u64, src: u64, n: u64) -> u64 {
+@span(buf, cap, src, n) fn rlp_put_bytes_s(buf: u64, cap: u64, off: u64, src: u64, n: u64) -> u64 {
     if off >= cap {
         return rlp_bad();
     }
@@ -318,7 +315,7 @@ fn rlp_hlen(len: u64) -> u64 {
         return rlp_bad();
     }
     if n == 1 {
-        let b = rlp_src8(src, 0);
+        let b = load8(src);
         if b < 0x80 {
             store8(buf + off, b);
             return 1;
@@ -333,13 +330,13 @@ fn rlp_hlen(len: u64) -> u64 {
         return rlp_bad();
     }
     rlp_put_hdr_s(buf, cap, off, 0x80, n);
-    rlp_copy(buf + o2, src, n);
+    rlp_copy_from(buf, cap, o2, src, n, 0, n);
     return h + n;
 }
 
 // A big-endian unsigned integer src[0..n]: leading zero bytes are dropped
 // (zero encodes as the empty string 0x80).
-@span(buf, cap) fn rlp_put_uint_be_s(buf: u64, cap: u64, off: u64, src: u64, n: u64) -> u64 {
+@span(buf, cap, src, n) fn rlp_put_uint_be_s(buf: u64, cap: u64, off: u64, src: u64, n: u64) -> u64 {
     if off >= cap {
         return rlp_bad();
     }
@@ -348,7 +345,7 @@ fn rlp_hlen(len: u64) -> u64 {
     }
     let s = 0;
     while s < n fuel 140737488355328 {
-        if rlp_src8(src, s) != 0 {
+        if load8(src + s) != 0 {
             break;
         }
         s = s + 1;
@@ -359,7 +356,7 @@ fn rlp_hlen(len: u64) -> u64 {
     let m = n - s;
     if m == 1 {
         if s < n {
-            let b = rlp_src8(src, s);
+            let b = load8(src + s);
             if b < 0x80 {
                 store8(buf + off, b);
                 return 1;
@@ -375,7 +372,7 @@ fn rlp_hlen(len: u64) -> u64 {
         return rlp_bad();
     }
     rlp_put_hdr_s(buf, cap, off, 0x80, m);
-    rlp_copy_from(buf + o2, src, s, m);
+    rlp_copy_from(buf, cap, o2, src, n, s, m);
     return h + m;
 }
 
