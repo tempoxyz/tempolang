@@ -829,6 +829,11 @@ var nb_ek2: [u8; 16] = "NB_SEAL_KILL=";
 var nb_ek3: [u8; 16] = "NB_SEAL_BAD=";
 var nb_ek4: [u8; 16] = "NB_REORG=";
 var nb_ek5: [u8; 16] = "NB_SEAL_SEED=";
+// NB_BUILD_MS=<ms>: each build has the validator's deadline (propose.tl
+// vt_build_ms: the time-fitted selection cap and the execution's cut), so
+// the blocks show how many transactions a deadline holds (0: none).
+var nb_ek6: [u8; 16] = "NB_BUILD_MS=";
+var nb_bdl: u64;
 
 fn nbk_rand() -> u64 {
     let x = nbk_rng;
@@ -1502,6 +1507,7 @@ fn main() -> u64 {
     nbk_badb = imp_env(bufaddr(nb_ek3), 12, 0);
     nbk_reorg = imp_env(bufaddr(nb_ek4), 9, 0);
     nbk_rng = imp_env(bufaddr(nb_ek5), 13, 1) * 2654435761 + 1;
+    nb_bdl = imp_env(bufaddr(nb_ek6), 12, 0);
     if pm == 1 || pm == 2 {
         if pm == 2 {
             nbp_grp = 1;
@@ -1558,6 +1564,7 @@ fn main() -> u64 {
         num = num + 1;
         ts = ts + bms;
         mem_copy(bh, vt_tip, 32);
+        vt_build_ms = nb_bdl;
         let pr = node_propose(bh, num, ts, out);
         let td = nb_us();
         let k = pr_nsel;

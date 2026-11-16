@@ -5100,6 +5100,25 @@ run is the same block byte for byte as built sequentially
 (propose_match=285 txblock_match=216, propose_match=900
 txblock_match=383), with par_rep>0.
 
+What bounds a validator's block is the build deadline, not the block
+size or the pool. On the 24-core box slot (4 tl validators, main
+3075ef52, 45k and 60k offered) proposals took b_p50=311 ms against
+VG_BUILD_MS=300, x_p50=242 ms of it the execution, for 14.4k
+transactions (box-res-6219 props lines): 16.8 us a transaction executing
+and 21.5 us building, sequentially, in a speculative child (forked 349 of
+350). NB_BUILD_MS=<ms> gives the offline bench that deadline
+(drivers/node_build.tl), so its blocks show how many transactions one
+holds. On the shared 5-core Hand (seq 32,768-tx blocks: merge 1.7, lane
+reads 0.5, exec 15.1, roots 2.0, seal 1.3 us a transaction) TL_PAR=4
+TL_PAR_BUILD=1 runs the execution stage 1.38-1.45x faster (64k against
+88k tx/s), but under NB_BUILD_MS=300 it holds no more (41.1-43.7k against
+44.1-44.9k tx per build second, 3 interleaved rounds, 20 blocks, last 10):
+the committer waits on the workers half its time (par_wait 868 ms against
+commit 429 ms, roots 354 ms, receipts 104 ms over 160k transactions), a
+forked worker taking 26-32 us a transaction against 15 sequentially
+(indexes wiped at the fork, state read cold), and the time-fitted cap
+then seals 175-275 ms builds.
+
 Across blocks (post-T8 mainnet averages under one transaction a block, so
 TL_PAR's per-block fork never pays there), a Y import with TL_PARX=<n>
 (1 to 64 workers) runs the transactions of the next window ahead of the
