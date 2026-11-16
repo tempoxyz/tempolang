@@ -335,7 +335,7 @@ fn p_combine(d: u64, pb: u64, nb: u64, v: u64) -> u64 {
 // Record row b as next row n unless an equal new row is there: 1 if it is
 // new (HashSet::insert).
 fn p_insert(b: u64, n: u64) -> u64 {
-    if n >= T0_U64_MAX {
+    if n >= 18446744073709551615 {
         rt_fatal(1);
     }
     let h = p_hash(b);
