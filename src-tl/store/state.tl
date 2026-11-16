@@ -2181,6 +2181,23 @@ fn st_compact_par() -> u64 {
     }
     mm_pp = st_preg[nw - 1] + load64(st_pres + 8 * (nw - 1)) - 1;
     mm_gap = gap;
+    if st_nocow == 1 {
+        // TL_NOCOW: the regions' nodes mapped now (MADV_POPULATE_READ), as
+        // for the slot slab (st_unshare_slab): otherwise this process and
+        // every one it forks (the root processes, store/trie_async.tl)
+        // fault each 64 KiB of the memfd's pages in as a flush first reads
+        // them; one word written gives the mapping its anonymous side, so
+        // forks copy these page tables
+        w = 0;
+        while w < nw fuel ST_PAR_MAX {
+            let u = (load64(st_pres + 8 * w) - 1 + 4095) / 4096 * 4096;
+            if u > 0 {
+                syscall6(28, st_preg[w], u, 22, 0, 0, 0);
+            }
+            w = w + 1;
+        }
+        store64(mm_pool, load64(mm_pool));
+    }
     if mm_hw < mm_pool + tot {
         mm_hw = mm_pool + tot;
     }
