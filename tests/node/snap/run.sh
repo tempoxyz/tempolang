@@ -44,7 +44,8 @@
 #     verifier forked after the load checks every block's root from the
 #     records each block wrote while the executor runs ahead; "D <canary>
 #     <workers> [<members>]" splits each root between that many processes
-#     (with the storage tries whose root has 2+ members split too).
+#     (with the storage tries whose root has 2+ members split too);
+#     TL_SA=1 defers new slots' trie keys to the verifier (canary TL_SA=2).
 # 12. Senders recovered across blocks in re-executed workers ("Y <file> 0 0 2",
 #     and "0 0 3 5": three workers at most 5 blocks ahead): 3841..4260 all
 #     ok with the same summary counts as "Y <file> 0 0 0" and every tx's
@@ -272,6 +273,25 @@ for k in 4 8 16; do
       && ok 1 "split roots ($k): canary $c caught (exit 44)" || ok 0 "split roots ($k): canary $c NOT caught (exit $st)"
   done
 done
+#     Deferred slot trie keys (TL_SA=1, store/state.tl st_lazy_on): the
+#     executor makes its new slot records without their trie keys and the
+#     verifier hashes the shipped ones; every root checked, alone and split
+#     over 4 (whose slots' owners are those keys' first nibbles), and with
+#     TL_PARX; the canary TL_SA=2 (the verifier leaves them unhashed) is
+#     caught (exit 44).
+for dw in "" "0 4 2"; do
+  if { mb; echo "D${dw:+ $dw}"; echo "Y $MF"; } | TL_SA=1 "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0 ' "$OUT/a.log" && allok "$OUT/a.log" 420 \
+    && ok 1 "deferred trie keys (D${dw:+ $dw}): every root checked" || ok 0 "deferred trie keys (D${dw:+ $dw}) ($st)"
+  if { mb; echo "D${dw:+ $dw}"; echo "Y $MF"; } | TL_SA=2 "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 44 ] && grep -q '^async_root checked=[0-9]* bad=1 ' "$OUT/a.log" && ! allok "$OUT/a.log" 420 \
+    && ok 1 "deferred trie keys (D${dw:+ $dw}): canary TL_SA=2 caught (exit 44)" || ok 0 "deferred trie keys (D${dw:+ $dw}): canary NOT caught (exit $st)"
+done
+if [ "$(nproc)" -ge 3 ]; then
+  if { mb; echo "Y $MF"; } | TL_SA=1 TL_PARX=1 TL_PARX_PIN=0 "$OUT/nf" > "$OUT/a.log" 2>&1; then st=0; else st=$?; fi
+  [ "$st" = 0 ] && grep -q '^async_root checked=420 bad=0 first_bad=0 ' "$OUT/a.log" && allok "$OUT/a.log" 420 \
+    && ok 1 "deferred trie keys under TL_PARX: every root checked" || ok 0 "deferred trie keys under TL_PARX ($st)"
+fi
 # 12: sender workers
 sumc() { grep '^summary' "$1" | tail -1 | sed -E 's/ (wall_ms|blocks_per_s_x100|mgas_per_s_x100|import_us_avg|lag_ms_avg)=[0-9]+//g'; }
 { mb; echo "Y $MF 0 0 0"; } | "$OUT/nf" > "$OUT/s0.log"

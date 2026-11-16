@@ -837,6 +837,7 @@ var st_spc: u64;
 
 // Every entry in the big table (before it is read whole or reset).
 fn st_q_flush() -> u64 {
+    st_hs_fix();
     st_x_flush();
     if st_qmem != 0 {
         st_q_drain();
@@ -876,10 +877,71 @@ fn st_smk(a: u64, slot32: u64) -> u64 {
         return e;
     }
     e = st_snew(a, slot32, c);
-    if e != ST_FULL {
+    if e != ST_FULL && st_lazyh == 0 {
         st_keccak256(slot32, 32, e + ST_S_HSLOT);
     }
     return e;
+}
+
+// ---- deferred slot trie keys (TL_SA) ------------------------------------
+// With the async root verifier (store/trie_async.tl) the executor never
+// hashes its tries: a slot record's trie key (ST_S_HSLOT, keccak of the
+// slot) only rides along in ta_ship's message. From st_lazy_on (ta_start,
+// TL_SA=1) new slot records are made without it, all zero, and the
+// verifier hashes a shipped slot whose trie key is all zero (a real
+// keccak output is that with odds 2^-256); off the executor, which the
+// replay waits on. Records are made in slab order, so the ones that may
+// lack it are those from st_hs_lo on: st_hs_fix hashes them before the
+// executor reads trie keys itself (st_sync, st_q_flush) and st_lazy_off
+// (ta_finish) turns it off. Persisted mode (st_pmode) reads trie keys at
+// every commit, so it never defers. TL_SA=2 is the canary: deferred keys
+// the verifier does not hash, so it must report bad roots.
+var st_sa: u64;       // TL_SA (trie_async.tl ta_start): 0 off, 1 on, 2 canary
+var st_lazyh: u64;    // 1 while new slot records lack their trie key
+var st_hs_lo: u64;    // slot records from here on may lack it
+
+@total fn st_sa_set(v: u64) -> u64 {
+    st_sa = v;
+    return 0;
+}
+
+fn st_lazy_on() -> u64 {
+    if st_sa == 0 || st_pmode == 1 || st_ready == 0 {
+        return 0;
+    }
+    st_hs_fix();
+    st_lazyh = 1;
+    return 0;
+}
+
+fn st_lazy_off() -> u64 {
+    st_hs_fix();
+    st_lazyh = 0;
+    return 0;
+}
+
+// The async verifier (forked before st_lazy_on) never defers a trie key.
+var st_hs_off: u64;
+@total fn st_hs_fix_off() -> u64 {
+    st_hs_off = 1;
+    return 0;
+}
+
+// Every slot record from st_hs_lo on given its trie key.
+fn st_hs_fix() -> u64 {
+    if st_hs_off == 1 {
+        return 0;
+    }
+    let i = st_hs_lo;
+    while i < st_sn fuel 1099511627776 {
+        let e = st_sslab + ST_S_SIZE * i;
+        if st_is_zero32(e + ST_S_HSLOT) == 1 {
+            st_keccak256(e + ST_S_RAW, 32, e + ST_S_HSLOT);
+        }
+        i = i + 1;
+    }
+    st_hs_lo = st_sn;
+    return 0;
 }
 
 // st_smk with the slot's trie key hslot32 given (not hashed again).
@@ -1501,6 +1563,7 @@ fn st_pw_slot(s: u64) -> u64 {
 
 const ST_SYNC_POP = 256;      // pool bytes an insert may take (a new leaf)
 fn st_sync() -> u64 {
+    st_hs_fix();
     st_tgen = st_tgen + 1;
     let i = 0;
     let ds = st_sync_order(st_ds, st_dsn, ST_S_HSLOT);
@@ -1675,6 +1738,7 @@ fn st_put_slots(n: u64) -> u64 {
 // mid-block: the journal holds records, not trie nodes. state_root calls it
 // when the pool is three quarters full. Memory mode only.
 fn st_compact() -> u64 {
+    st_hs_fix();
     st_tgen = st_tgen + 1;
     let saved = mpt_node_max;
     mpt_node_max = 1024;
@@ -2031,6 +2095,7 @@ fn st_par_work(w: u64) -> u64 {
 
 // 0 done; 1 not done (nothing changed that st_compact does not redo).
 fn st_compact_par() -> u64 {
+    st_hs_fix();
     let nw = st_par_w;
     if nw > ST_PAR_MAX {
         nw = ST_PAR_MAX;
@@ -2335,6 +2400,7 @@ fn st_reset() -> u64 {
     }
     st_an = 0;
     st_sn = 0;
+    st_hs_lo = 0;
     st_cn = 0;
     st_cbn = 0;
     st_jn = 0;
@@ -2624,6 +2690,7 @@ fn st_img_take(w: u64) -> u64 {
     let g = w + 8 * ST_IMG_FP;
     st_an = load64(g);
     st_sn = load64(g + 8);
+    st_hs_lo = st_sn;
     st_cn = load64(g + 16);
     st_cbn = load64(g + 24);
     st_atrie = load64(g + 32);

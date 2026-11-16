@@ -165,6 +165,7 @@ var ta_pfa: u64;               // ta_apply's scratch
             exit(46);
         }
         let t1 = pv_now();
+        ta_hfix(ta_buf + TA_ACC * na, ns);
         ta_apply(ta_buf, na, ns, 0);
         ta_idle_us = ta_idle_us + t1 - t0;
         state_root(root);
@@ -245,7 +246,14 @@ var ta_pfa: u64;               // ta_apply's scratch
         // they change instead of writing the pages they share (store/
         // mpt_mem.tl mm_cow_mark); 0 writes them in place
         let eb = mmap(TA_ENVCAP);
-        ta_rcopy = pax_getenv(eb, pax_env_read(eb, TA_ENVCAP), bufaddr(ta_k_rc), 12, 1);
+        let en = pax_env_read(eb, TA_ENVCAP);
+        ta_rcopy = pax_getenv(eb, en, bufaddr(ta_k_rc), 12, 1);
+        // TL_SA (default 0): new slots' trie keys hashed here, not by the
+        // executor (store/state.tl st_lazy_on)
+        st_sa_set(pax_getenv(eb, en, bufaddr(ta_k_sa), 6, 0));
+        if st_sa == 1 {
+            exec_par_wpf(1);
+        }
         pv_ts = ta_tmp + 96;
         // MAP_SHARED | MAP_ANONYMOUS
         let m = syscall6(9, 0, 4096, 3, 0x21, wsub(0, 1), 0);
@@ -286,6 +294,8 @@ var ta_pfa: u64;               // ta_apply's scratch
     if pid == 0 {
         syscall6(3, wfd, 0, 0, 0, 0, 0);
         ta_fd = rfd;
+        // the verifier makes no record without its trie key (ta_hfix)
+        st_hs_fix_off();
         if ta_rcopy == 1 {
             mm_cow_mark();
         }
@@ -301,6 +311,7 @@ var ta_pfa: u64;               // ta_apply's scratch
     ta_rn = 0;
     ta_rshipped = 0;
     ta_on = 1;
+    st_lazy_on();
     if imp_rq_split == 1 && imp_rq_dis != 0 {
         // the receipts verifier: forked after the state verifier, so only it
         // holds the state pipe's write end, which it closes
@@ -481,6 +492,7 @@ var ta_pfa: u64;               // ta_apply's scratch
     }
     ta_on = 0;
     imp_rq = 0;
+    st_lazy_off();
     ta_checked = load64(ta_shm);
     ta_bad = load64(ta_shm + 8);
     ta_first_bad = load64(ta_shm + 16);
@@ -529,6 +541,26 @@ var ta_pfa: u64;               // ta_apply's scratch
 // leaf takes the new storage root). Slot records carry their trie key, so
 // a new record is not hashed again. Exits 47 on a full slab.
 const TA_PFB = 64;
+// TL_SA (store/state.tl st_lazy_on): the trie keys the executor left out
+// of a message's ns slot entries at s0 (all zero), hashed by the verifier
+// before anything reads them (in the split, before the root processes
+// start on the message: their slots' owners are the keys' first nibbles).
+// TL_SA=2, the canary, leaves them out, so the roots come out bad.
+@trusted("raw loads and stores of the message's slot entries (bounded by the reader)") fn ta_hfix(s0: u64, ns: u64) -> u64 {
+    if st_sa != 1 {
+        return 0;
+    }
+    let j = 0;
+    while j < ns fuel 1099511627776 {
+        let p = s0 + TA_SLOT * j;
+        if st_is_zero32(p + 96) == 1 {
+            st_keccak256(p + 32, 32, p + 96);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 @trusted("raw loads of the message records (bounded by the reader) and of table cells; prefetch calls") fn ta_apply(p0: u64, na: u64, ns: u64, part: u64) -> u64 {
     if ta_pfa == 0 {
         ta_pfa = mmap(16 * TA_PFB + 64);
@@ -713,6 +745,7 @@ const PV_BSZ = 131072;        // pv_bset cells (a power of two, 2 x PV_BIGCAP)
 
 var ta_rcopy: u64;            // TL_ROOTCOPY (ta_start): path copying in the root processes
 var ta_k_rc: [u8; 16] = "TL_ROOTCOPY=";
+var ta_k_sa: [u8; 8] = "TL_SA=";
 const TA_ENVCAP = 1048576;
 var ta_nw: u64;               // root processes (D's second number; 0, 1: one)
 var ta_minc: u64;             // members a storage root needs to be split (D's third; default 16)
@@ -1339,6 +1372,7 @@ const PV_BAMB = 4294967295;
         if rq != 0 {
             rb = ta_rq_check(pv_msg + TA_HDR + TA_ACC * na + TA_SLOT * ns);
         }
+        ta_hfix(pv_msg + TA_HDR + TA_ACC * na, ns);
         k = k + 1;
         store64(pv_shm + PV_SEQ, k);
         pv_block(k);

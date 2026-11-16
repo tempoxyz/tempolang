@@ -951,7 +951,8 @@ fn px_hints(p: u64) -> u64 {
 
 // The committer, a few records ahead of rec's replay: its reads' hinted
 // records into the cache. Reads come first in a record and have fixed
-// lengths, so the walk stops at the first write or after 64 reads.
+// lengths, so the walk stops at the first write (with px_wpf, at the
+// record's end) or after 64 entries.
 fn exec_par_pf(rec: u64) -> u64 {
     if px_hon == 0 {
         return 0;
@@ -970,11 +971,28 @@ fn exec_par_pf(rec: u64) -> u64 {
             p = p + 40;
         } else if k == PX_R_CC {
             p = p + 72;
+        } else if px_wpf == 1 && k == PX_W_SLOT {
+            state_hint_pf(load64(p + 96));
+            p = p + px_oplen(p);
+        } else if px_wpf == 1 && k == PX_W_ACCT {
+            state_hint_pf(load64(p + 104));
+            p = p + px_oplen(p);
+        } else if px_wpf == 1 && k != PX_END {
+            p = p + px_oplen(p);
         } else {
             return 0;
         }
         n = n + 1;
     }
+    return 0;
+}
+
+// TL_SA=1 (store/trie_async.tl ta_start): exec_par_pf walks on past the
+// reads and brings in the writes' hinted records too, so a write whose
+// hint holds (state_sstore, state_set_account) finds its record cached.
+var px_wpf: u64;
+@total fn exec_par_wpf(on: u64) -> u64 {
+    px_wpf = on;
     return 0;
 }
 

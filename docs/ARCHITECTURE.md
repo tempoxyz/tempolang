@@ -2023,6 +2023,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `ta_start` | mmap of ta_buf and the shared page, sigaction, pipe2, fork; the child runs ta_verify and exits |
 | `src-tl/store/trie_async.tl` | `ta_ship` | raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP |
 | `src-tl/store/trie_async.tl` | `ta_finish` | close and wait4 on the verifier, raw loads of the shared page |
+| `src-tl/store/trie_async.tl` | `ta_hfix` | raw loads and stores of the message's slot entries (bounded by the reader) |
 | `src-tl/store/trie_async.tl` | `ta_apply` | raw loads of the message records (bounded by the reader) and of table cells; prefetch calls |
 | `src-tl/store/trie_async.tl` | `pv_now` | clock_gettime(CLOCK_MONOTONIC) into a scratch word pair |
 | `src-tl/store/trie_async.tl` | `pv_wait` | raw loads of shared progress words, sched_yield, nanosleep, wait4 WNOHANG on helpers |
@@ -4427,6 +4428,24 @@ big accounts. A slot record of another process's account costs no table
 probe: big accounts are found by the account's trie key prefix the record
 carries. A split root left with fewer than two members is reported bad,
 never passed.
+Deferred slot trie keys (TL_SA, default 0): with the verifier on, the
+executor never reads its own slot trie keys (they only ride along in
+ta_ship's message), so TL_SA=1 has it make new slot records without
+keccak(slot) (all zero; store/state.tl st_lazy_on at ta_start, st_lazy_off
+at ta_finish) and the verifier hashes a shipped slot whose trie key is all
+zero before anything reads it (ta_hfix: before ta_apply, and in the split
+before the root processes start on the message, since the key's first
+nibble picks the owner). An all-zero keccak output has odds 2^-256. Slot
+records are made in slab order, so st_hs_fix hashes those from st_hs_lo
+on before the executor reads trie keys itself (st_sync, st_q_flush,
+compaction); the persisted mode reads them every block and never defers.
+TL_SA=1 also has the committer's record prefetch (exec_par_pf) bring in
+the writes' hinted records, not only the reads'. On Moderato 350001-355000
+(TL_PARX=14 on the Hand, perf on the committer) a quarter of the
+committer's sstores make a record: state_sstore 27 -> 23 ms per 1000
+blocks, keccak under it 6 -> 0. TL_SA=2 is the canary (the verifier leaves
+them unhashed, so the roots come out bad); tests/node/snap section 11 runs
+both, alone, split over 4 and under TL_PARX.
 Inserts walk their paths ahead in groups of 16 (mpt_mem.tl mm_pfw_go: up
 to 16 descents a level at a time, each node asked for a round before it is
 read, so the misses overlap), and the verifier
