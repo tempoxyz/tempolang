@@ -2092,7 +2092,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
 | `src-tl/node/vectors.tl` | `vec_read` | read(2) from stdin into inb[off..IN_CAP); halts unless off <= IN_CAP |
-| `src-tl/node/vectors.tl` | `get_hex` | decodes the hex at ip with raw stores at dst: callers pass a buffer that holds every byte of the line (get_hex never bounds its output) |
+| `src-tl/node/vectors.tl` | `get_hex` | decodes the hex at ip into dst with raw stores, at most cap bytes; callers pass dst's length |
 | `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_dec_field` | node/codec.tl's dec_field (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_fld` | node/codec.tl's fld (@legacy, not checked yet) |
