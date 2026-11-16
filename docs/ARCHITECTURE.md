@@ -4799,6 +4799,20 @@ interleaved, median of 3 rounds on a loaded 5-core Hand (load 16 to 52):
 sequential 648 and 603 (282 to 658, noise), 2 cores 855 and 932, 4 cores
 802 and 952 (954 waiting for records); every block all_ok.
 
+Before T8 a TIP-20 transfer's sender balance is a delta window too
+(pc_tip20.tl np_t20_move_pre_t8, as np_t20_debit_w): its read only feeds
+the amount check and the subtraction, and the rewards update in between
+reads it exactly only for an opted-in holder. On 350001-351000 the most
+refused slot (1,618 of 5,161 refusals under TL_PAR_CANARY=2) was the
+pathUSD balance of one address that pays out much of what it is minted;
+it no longer refuses, and the rest are spread over many slots (109 with
+20 or more). Waiting for records (TL_PARX_WAIT=1, 2,000 blocks, 5
+interleaved rounds against c2c9e7d8 on a loaded 5-core Hand) refusals
+fell from 2,845 to 2,544 and the committer's commit time did not change
+(exec_par_commit1 195 ms against 192 ms of samples, medians); wall time
+was within noise. The committer's cost is the commit itself, not
+refusals.
+
 A sender's chain stays on one worker so its later transactions see its
 earlier ones (the account nonce above all), but two 0x76 transactions of
 one sender on different 2D nonce keys share no nonce (par_ahead.tl

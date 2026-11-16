@@ -1716,16 +1716,28 @@ fn np_t20_rewards_mint(tok: u64, to20: u64, amount: u64) -> u64 {
     return NP_OK;
 }
 
-// _transfer before T8: read-compare, rewards, write, credit, event.
+// _transfer before T8: read-compare, rewards, write, credit, event. The
+// sender's balance is a delta window (exec/tempo.tl px_dval), as in
+// np_t20_debit_w: its read only feeds the amount check and the subtraction,
+// so a parallel record that read it holds against any committed value at
+// least as high as the check needs (a hot payer's balance no longer refuses
+// every record that read it). The rewards update in between reads it
+// exactly when the holder is opted in, which leaves it to the exact check.
 fn np_t20_move_pre_t8(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
     let k = np_tb(7);
     np_bal_slot(k, from20);
     let v = np_tb(8);
+    let pf = px_fee;
+    px_fee = 2;
+    px_fee_amt(amount);
     let r = np_sload(tok, k, v);
+    px_fee = pf;
     if r != NP_OK { return r; }
     let bw = np_tw(1);
     w_from_be(bw, v, 0, 32);
+    px_dval(tok, k, bw);
     if w_lt(bw, amount) {
+        px_dfail(tok, k);
         np_rev(E_INSUFFICIENT_BALANCE);
         let npo1 = np_o();
         hd_copy(npo1 + 4, v, 32);
@@ -1742,7 +1754,10 @@ fn np_t20_move_pre_t8(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
     let nv = np_tb(22);
     w_to_be(nv, 0, bw);
     np_bal_slot(k, from20);
+    px_dval(tok, k, bw);
+    px_fee = 2;
     r = np_sstore(tok, k, nv);
+    px_fee = pf;
     if r != NP_OK { return r; }
     if hd_iszero(to20, 20) == 0 {
         r = np_t20_credit(tok, to20, amount);
