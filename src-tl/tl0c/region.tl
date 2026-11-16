@@ -454,8 +454,13 @@ fn rg_rok() -> u64 {
 fn rg_return(line: u64, dv: u64) -> u64 {
     if rg_xk == RG_AVAIL {
         rg_rmin = sf_min(rg_rmin, rg_xv);
-    } else if rg_xk == RG_SPAN && rg_slo(rg_xr) > rg_xv {
-        rg_rmin = sf_min(rg_rmin, rg_slo(rg_xr) - rg_xv);
+    } else if rg_xk == RG_SPAN {
+        let lo = rg_slo(rg_xr);
+        if lo > rg_xv {
+            rg_rmin = sf_min(rg_rmin, lo - rg_xv);
+        } else {
+            rg_rbad = 1;
+        }
     } else {
         rg_rbad = 1;
     }
@@ -1158,7 +1163,9 @@ fn rg_rspan(j: u64) -> u64 {
         return 0;
     }
     let e = sf_match(t - 1);
-    while t + 2 < e fuel MAX_TOK {
+    let g = 0;
+    while g < MAX_TOK && t + 2 < e fuel MAX_TOK {
+        g = g + 1;
         if sf_iskw(t, S_RETURN) {
             return rg_slen(j, t + 2);
         }
@@ -1184,6 +1191,9 @@ fn rg_rcall(j: u64, base: u64, na: u64) -> u64 {
         rg_xv = rg_sc;
     }
     if k == 2 && rg_sc < na {
+        if base >= SF_ARGS || rg_sc >= SF_ARGS - base {
+            fail_at(1, 0);
+        }
         let a = base + rg_sc;
         if a >= SF_ARGS {
             fail_at(1, 0);
@@ -1309,7 +1319,9 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
         return 0;
     }
     let e = sf_match(t - 1);
-    while t < MAX_TOK && t + 2 < e fuel MAX_TOK {
+    let g = 0;
+    while g < MAX_TOK && t < MAX_TOK && t + 2 < e fuel MAX_TOK {
+        g = g + 1;
         if sf_iskw(t, S_RETURN) {
             // The result's span: the callee proves it (rg_rcall).
             rg_slen(j, t + 2);

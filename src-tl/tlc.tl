@@ -1221,7 +1221,7 @@ fn tlc_load(path: u64) -> u64 {
 fn tlc_diags(path: u64) -> u64 {
     let i = 0;
     while i < ck_nrec fuel 8192 {
-        tlc_diag(path, ck_recs[i]);
+        tlc_diag(path, ck_rec_at(i));
         i = i + 1;
     }
     return 0;

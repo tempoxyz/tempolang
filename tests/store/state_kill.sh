@@ -71,12 +71,17 @@ chain() {
             # shellcheck disable=SC2086
             "$BIN" $args > "$D/o" 2>&1; rc=$?
         fi
+        # pending: the crashes since the last open. A process can be
+        # killed before its own open (a timed kill landing in its start,
+        # recovery or model replay, which a loaded runner can stretch past
+        # the 10 ms minimum; a self-kill inside recovery): its crash then
+        # waits, with the one before it, for the next open to survive both.
         opened=$(grep -c '^open ' "$D/o")
-        if [ $pending -eq 1 ] && [ "$opened" -gt 0 ]; then
-            survived=$((survived + 1)); pending=0
+        if [ "$opened" -gt 0 ]; then
+            survived=$((survived + pending)); pending=0
         fi
         if [ $rc -eq 137 ]; then
-            crashes=$((crashes + 1)); pending=1
+            crashes=$((crashes + 1)); pending=$((pending + 1))
             [ $mode = self ] && selfk=$((selfk + 1))
             [ $mode = timed ] && timedk=$((timedk + 1))
         elif [ $rc -ne 0 ] || [ $mode != final ]; then
@@ -107,7 +112,9 @@ while [ $s -lt $((FIRST + SEEDS)) ]; do
 done
 fail=0
 [ $viol -eq 0 ] || fail=1
-[ $crashes -eq $survived ] || fail=1
+if [ $crashes -ne $survived ]; then
+    echo "state_kill FAIL crashes=$crashes survived=$survived: a crash no later process recovered from"; fail=1
+fi
 echo "state_kill seeds=$SEEDS first=$FIRST restarts=$RESTARTS crashes=$crashes survived=$survived self_kills=$selfk timed_kills=$timedk violations=$viol blocks=$blocks"
 if [ "${CANARIES:-on}" != off ]; then
     for c in "1 0" "0 1" "0 2" "0 3" "0 4"; do

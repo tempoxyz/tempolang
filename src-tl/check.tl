@@ -200,6 +200,14 @@ const CK_REC_WORDS = 1436;
 var ck_rec: u64;
 var ck_recs: [u64; CK_NREC];
 @capacity(CK_NREC, drop) var ck_nrec: u64;
+
+// Diagnostic record i: ck_record allocates each with CK_REC_WORDS words.
+@trusted("ck_record allocates every kept record with CK_REC_WORDS words") @span(return, CK_REC_WORDS * 8) fn ck_rec_at(i: u64) -> u64 {
+    if i >= CK_NREC || ck_recs[i] == 0 {
+        fail(K_LIMIT, 0);
+    }
+    return ck_recs[i];
+}
 var ck_mstmt: u64;
 var ck_mexpr: u64;
 var ck_mwhat: u64;
