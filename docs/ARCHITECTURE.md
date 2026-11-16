@@ -317,11 +317,13 @@ The node links two. `src-tl/node/pc_lg_nonce.tl`, gen0's module of
 examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
 the committed file is not gen0's output for the program as it stands):
 handler.tl maps its cells onto the Nonce precompile's storage slots and
-runs the 0x76 handler's 2D nonce increment (increment_nonce, every fork)
-and, from T11 (the fork nonce.tl models), the expiring-nonce check and ring
-update (check_and_mark_expiring_nonce, its witness the ring pointer)
-through it; the pre-T11 expiring path (30 s window, 300,000-entry ring)
-stays hand-written. `src-tl/node/pc_lg_tip20_core.tl`, the module of
+runs the 0x76 handler's 2D nonce increment (increment_nonce), the
+expiring-nonce check and ring update (check_and_mark_expiring_nonce, its
+witness the ring pointer; its extern pre_t11 selects the pre-T11 30 s
+window and 300,000-entry ring) and the precompile's one ABI function, the
+getNonce view (get_nonce, its result the ghost cell nonce_out, read through
+metered SLOADs; pc.tl np_nonce decodes and encodes) through it, every
+fork; no hand-written nonce path is left. `src-tl/node/pc_lg_tip20_core.tl`, the module of
 examples/tip20_core.tl: from T8 every TIP-20 `_transfer` to a nonzero
 address (transfer, transferFrom and their memo forms, and the other
 precompiles' pulls through np_t20_move), mint and burn run its transfer,

@@ -8,6 +8,7 @@
 // changes are internal, called by the node's transaction handler:
 //   increment_nonce                -> mod.rs:NonceManager::increment_nonce
 //   check_and_mark_expiring_nonce  -> mod.rs:NonceManager::check_and_mark_expiring_nonce
+//   get_nonce                      -> mod.rs:NonceManager::get_nonce (ABI getNonce)
 //
 // Conventions (as in examples/tip20.tl): each op lists its checks in the
 // reference's order, so the first failing check names the reference's error
@@ -33,8 +34,19 @@
 //     and requires idx == expiring_nonce_ring_ptr (WitnessMismatch, which
 //     the reference never returns).
 
-// Left out: initialize (storage layout only); gas; the fork-dependent
-// constants of earlier forks (pre-T11 capacity 300,000).
+//   - forks: pre_t11 (extern, the block's fork is before T11) selects the
+//     earlier window and capacity (30 s, 300,000 entries; mod.rs
+//     expiring_nonce_max_expiry_secs and expiring_nonce_set_capacity). The
+//     pre-T11 window is a require of its own ahead of the T11 one, which it
+//     implies; the ring pointer wraps at the fork's capacity, both below
+//     ptr_bound.
+
+//   - get_nonce is a view: it writes what it returns to the ghost cell
+//     nonce_out (as examples/precompiles/signature_verifier.tl's views do),
+//     which the node keeps in memory, not storage. Key 0 is the protocol
+//     nonce, kept in the account, which the precompile does not serve.
+
+// Left out: initialize (storage layout only); gas.
 
 ledger nonce;
 
@@ -42,14 +54,21 @@ const U64_MAX: u256 = 18446744073709551615;
 // expiring_nonce_max_expiry_secs() and expiring_nonce_set_capacity() at T11+.
 const MAX_EXPIRY_SECS: u256 = 300;
 const CAPACITY: u256 = 3000000;
+// The same before T11.
+const PRE_T11_MAX_EXPIRY_SECS: u256 = 30;
+const PRE_T11_CAPACITY: u256 = 300000;
 
 state nonces: map[address][bytes32] u256;
 state expiring_nonce_seen: map[bytes32] u256;
 state expiring_nonce_ring: map[u64] bytes32;
 state expiring_nonce_ring_ptr: u256;
+// What the last get_nonce returned (a ghost cell).
+state nonce_out: u256;
 
 // self.storage.timestamp(), as the op runs.
 extern block_timestamp: u256;
+// The block's fork is before T11 (the node's gas_tempo < T11).
+extern pre_t11: bool;
 
 // The ring pointer stays in [0, CAPACITY) (it wraps at CAPACITY, not u32::MAX).
 invariant ptr_bound: expiring_nonce_ring_ptr < 3000000;
@@ -67,6 +86,9 @@ op increment_nonce(account: address, nonce_key: bytes32) {
 
 op check_and_mark_expiring_nonce(hash: bytes32, valid_before: u256, idx: u64) {
     require valid_before > block_timestamp else InvalidExpiringNonceExpiry;
+    if pre_t11 {
+        require valid_before - block_timestamp <= PRE_T11_MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;
+    }
     require valid_before - block_timestamp <= MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;
     require expiring_nonce_seen[hash] <= block_timestamp else ExpiringNonceReplay;
     // WITNESS: idx is the ring pointer (only for the nested key below).
@@ -77,9 +99,22 @@ op check_and_mark_expiring_nonce(hash: bytes32, valid_before: u256, idx: u64) {
     }
     expiring_nonce_ring[expiring_nonce_ring_ptr] = hash;
     expiring_nonce_seen[hash] = valid_before;
-    if expiring_nonce_ring_ptr + 1 < CAPACITY {
-        expiring_nonce_ring_ptr += 1;
+    if pre_t11 {
+        if expiring_nonce_ring_ptr + 1 < PRE_T11_CAPACITY {
+            expiring_nonce_ring_ptr += 1;
+        } else {
+            expiring_nonce_ring_ptr = 0;
+        }
     } else {
-        expiring_nonce_ring_ptr = 0;
+        if expiring_nonce_ring_ptr + 1 < CAPACITY {
+            expiring_nonce_ring_ptr += 1;
+        } else {
+            expiring_nonce_ring_ptr = 0;
+        }
     }
+}
+
+op get_nonce(account: address, nonce_key: bytes32) {
+    require nonce_key != 0 else ProtocolNonceNotSupported;
+    nonce_out = nonces[account][nonce_key];
 }

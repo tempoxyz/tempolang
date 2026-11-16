@@ -44,9 +44,9 @@ for x in $(cat "$S/tests/sx_validator.files"); do
   SX="$SX $S/$x"
 done
 # The validator's names that the node's also define (exec/state.tl's sx_*,
-# node/pc.tl's np_*, node/pc_nonce.tl's nc_init, node/pc_vc.tl's vc_init)
+# node/pc.tl's np_*, node/pc_vc.tl's vc_init)
 # are renamed on the validator's side.
-REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; s/\bnc_init\b/ncv_init/g; s/\bvc_init\b/vcv_init/g'
+REN='s/\bsx_\(init\|slot\|n\|gen\)\b/sxv_\1/g; s/\bnp_\(init\|out\)\b/npv_\1/g; s/\bvc_init\b/vcv_init/g'
 # each file, a newline and the 0x1c separator that scopes priv items
 # (scripts/test.sh). Whole-line comments are emptied (line numbers stay) so
 # the validator's source stays under tlc's MAX_SRC.

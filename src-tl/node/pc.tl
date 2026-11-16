@@ -677,12 +677,61 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_ca(caller20, inp, n);
         }
     }
-    if np_is_nonce(addr20) {
-        return np_nonce(caller20, inp, n);
+    hd_aa_init();
+    if hd_eq(addr20, hd_a_nonce, 20) {
+        return np_nonce(inp, n);
     }
     // unreachable: the EVM calls in only for tp_is_precompile addresses
     // (exec/tempo.tl), each dispatched above
     return np_uns(1);
+}
+
+// The Nonce precompile 0x4e4f4e4345 00.. (NonceManager; reference
+// crates/precompiles/src/nonce/dispatch.rs): its one selector, the view
+// getNonce(address account, uint256 nonceKey) (all forks), runs the checked
+// program's get_nonce (examples/precompiles/nonce.tl, node/pc_lg_nonce.tl)
+// over metered SLOADs (handler.tl tlg_nonce_get, hd_lview 1); key 0 reverts
+// ProtocolNonceNotSupported(). The value is a u64 (mod.rs), right-aligned
+// in its word.
+const NC_E_PROTOCOL = 0x1bc81ca9;   // ProtocolNonceNotSupported()
+
+fn np_nonce(inp: u64, n: u64) -> u64 {
+    let r = np_use(np_input_cost(n));
+    if r != NP_OK {
+        return r;
+    }
+    if n < 4 {
+        return np_nosel();                   // a halt before T1
+    }
+    let sel = np_be(inp, 4);
+    if np_abi_ok(PA_NONCE, inp, n) == 0 {
+        return np_rev_empty();
+    }
+    if sel != 0x89535803 {
+        return np_unknown_sel(sel);
+    }
+    if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        return np_rev_empty();
+    }
+    hd_ln_init();
+    w_from_be(hd_la, np_arg(inp, 0), 0, 32);
+    w_from_be(hd_la + 32, np_arg(inp, 1), 0, 32);
+    hd_lview = 1;
+    hd_lerr = NP_OK;
+    let e = tlg_nonce_get_nonce(hd_la);
+    hd_lview = 0;
+    if e == tlg_nonce_E_ProtocolNonceNotSupported {
+        return np_rev(NC_E_PROTOCOL);
+    }
+    if e != 0 {
+        // unreachable: get_nonce has no other require, and the checker
+        // proved it faults nowhere
+        return np_uns(2);
+    }
+    if hd_lerr != NP_OK {
+        return hd_lerr;
+    }
+    return np_ret64(load64(hd_lo));
 }
 
 fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
