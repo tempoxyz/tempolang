@@ -1497,6 +1497,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte pax_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_ent` | pax_lg_at: pax_lgm maps 2 * PAX_LOGCAP bytes; halts unless e >= pax_lgm and the n bytes at e - pax_lgm lie inside them |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32, or 0) |
+| `src-tl/exec/par_ahead.tl` | `pax_wvslot` | handler.tl's exec_par_wvslot of a slot write's address (20 bytes), slot and value (32 each) |
+| `src-tl/exec/par_ahead.tl` | `pax_wvinit` | handler.tl's exec_par_wvinit: TL_PX_WV, its shared table and pax_tab |
+| `src-tl/exec/par_ahead.tl` | `pax_wvpass` | handler.tl's exec_par_wvpass over this worker's records of window g in pax_tab |
 | `src-tl/exec/par_ahead.tl` | `pax_getenv` | import.tl's imp_px_getenv: the decimal value of variable key (klen bytes) in the n environment bytes at e, else def |
 | `src-tl/exec/par_ahead.tl` | `pax_read` | open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable |
 | `src-tl/exec/par_ahead.tl` | `pax_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |

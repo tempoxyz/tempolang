@@ -531,7 +531,7 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
             if px_wread(kind, a, s, hh) == 0 {
                 k = 0;
                 px_skip = px_skip + 1;
-            } else if px_ow != 0 && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1) && px_oread(kind, a, s, px_ow, hh) == 0 {
+            } else if px_ow != 0 && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1) && px_oread(kind, a, s, px_ow, hh, px_rvs(k, p)) == 0 {
                 // TL_PARX: nothing but this record's worker wrote the key
                 // since the window began (a delta-window slot read is
                 // always checked)
@@ -1043,6 +1043,225 @@ fn exec_par_pf(rec: u64) -> u64 {
     return 0;
 }
 
+// ---- worker-side validation (TL_PX_WV) ----------------------------------
+// TL_PX_WV=1: the window owners (px_oput, px_oother) live in a table shared
+// with the workers (px_vt, PX_VN lines of 64 bytes: key hash, gen << 40 |
+// seq << 8 | 1 when the value is in, writer, the slot value (4 words), a
+// version that is odd while the committer writes the line). seq is the
+// window transaction the committer was at (exec/par_ahead.tl PAX_POS) when
+// it wrote the key; lines of other windows read as empty, so the table is
+// never cleared. A slot write's value goes in with it (exec_par_wvslot,
+// from par_ahead.tl pax_lg_slot); any other note of a slot (a delta-window
+// sum held back, a refused record's writes) leaves no value. While a worker
+// waits for the committer (pax_follow) it goes over its own records not yet
+// taken (exec_par_wvpass): a plain slot read whose key's line holds a value
+// equal to the one the read saw is stamped with V, the transaction the
+// committer was at before the worker looked (vstamp, the read's last
+// word). The committer then takes such a read as seen when its key's last
+// writer is another worker but that write came before V (seq < V): the
+// worker compared the read with exactly that write's value, and the
+// committer's own check would have compared it with the same. TL_PX_WV=2
+// is the canary: workers stamp reads without comparing values, which must
+// break the chain.
+const PX_VN = 2097152;        // lines (a power of 2)
+var px_wvon: u64;             // TL_PX_WV: 0 off, 1 on, 2 canary
+var px_vt: u64;               // the shared lines (exec/par_ahead.tl pax_init), 0: off
+var px_vtab: u64;             // par_ahead.tl pax_tab (PAX_GEN at 1024, PAX_POS at 1080)
+var px_vgen: u64;             // the window the committer writes lines of
+var px_vskip: u64;            // committer: slot reads taken as seen by their vstamp
+var px_vst: u64;              // workers: reads stamped (their own count, not printed)
+
+// Called by pax_init in the committer, before the workers fork: on is
+// TL_PX_WV, vt PX_VN * 64 shared bytes (0: off), tab pax_tab.
+fn exec_par_wvinit(on: u64, vt: u64, tab: u64) -> u64 {
+    px_wvon = 0;
+    if on != 0 && vt != 0 && tab != 0 {
+        px_wvon = on;
+        px_vt = vt;
+        px_vtab = tab;
+    }
+    return 0;
+}
+
+@total fn exec_par_vskip() -> u64 {
+    return px_vskip;
+}
+
+// The vstamp of the read at p (kind k): a plain slot read's, else 0.
+fn px_rvs(k: u64, p: u64) -> u64 {
+    if px_wvon != 0 && k == PX_R_SLOT {
+        return load64(p + 168);
+    }
+    return 0;
+}
+
+// The committer's position word: gen << 32 | window transaction.
+fn px_vpos() -> u64 {
+    return load64(px_vtab + 1080);
+}
+
+// The line of key hash h in window gen, else 0 (probing stops at a line
+// of another window: the committer fills lines in probe order).
+fn px_vfind(h: u64, gen: u64) -> u64 {
+    let i = (h >> 8) & (PX_VN - 1);
+    let n = 0;
+    while n < 64 fuel 64 {
+        let e = px_vt + 64 * i;
+        if (load64(e + 8) >> 40) != gen {
+            return 0;
+        }
+        if load64(e) == h {
+            return e;
+        }
+        i = (i + 1) & (PX_VN - 1);
+        n = n + 1;
+    }
+    return 0;
+}
+
+// The committer notes key hash h written by o (as px_oput): a line with
+// the position it is at and no value.
+fn px_vput(h: u64, o: u64) -> u64 {
+    let gen = px_vgen;
+    let pos = px_vpos();
+    let seq = 0;
+    if ((pos >> 32) & 16777215) == gen {
+        seq = pos & 4294967295;
+    }
+    let i = (h >> 8) & (PX_VN - 1);
+    let n = 0;
+    while n < 64 fuel 64 {
+        let e = px_vt + 64 * i;
+        let g = load64(e + 8) >> 40;
+        if g != gen || load64(e) == h {
+            if g != gen {
+                if px_onn >= PX_OMAX {
+                    return exec_par_ooff();
+                }
+                px_onn = px_onn + 1;
+            }
+            let v = load64(e + 56);
+            store64(e + 56, v + 1);          // odd: being written
+            store64(e, h);
+            store64(e + 16, o & 255);
+            store64(e + 8, (gen << 40) | (seq << 8));
+            store64(e + 56, v + 2);
+            return 0;
+        }
+        i = (i + 1) & (PX_VN - 1);
+        n = n + 1;
+    }
+    return exec_par_ooff();      // 64 lines probed: the table is too full
+}
+
+// 1 when key hash h's last writer is neither nobody nor w1, and no vstamp
+// vs vouches for that write (seq < vs).
+fn px_vother(h: u64, w1: u64, vs: u64) -> u64 {
+    let e = px_vfind(h, px_vgen);
+    if e == 0 {
+        return 0;
+    }
+    if (load64(e + 16) & 255) == w1 {
+        return 0;
+    }
+    if vs != 0 && ((load64(e + 8) >> 8) & 4294967295) < vs {
+        px_vskip = px_vskip + 1;
+        return 0;
+    }
+    return 1;
+}
+
+// The committer's slot write (par_ahead.tl pax_lg_slot, after its
+// exec_par_onote): the value v32 into the key's line.
+@pre(a20 < TP_ADDR_MAX) fn exec_par_wvslot(a20: u64, k32: u64, v32: u64) -> u64 {
+    if px_wvon == 0 || px_oon == 0 {
+        return 0;
+    }
+    let e = px_vfind(px_wh(a20, k32, 3), px_vgen);
+    if e == 0 {
+        return 0;
+    }
+    let v = load64(e + 56);
+    store64(e + 56, v + 1);
+    store64(e + 24, load64(v32));
+    store64(e + 32, load64(v32 + 8));
+    store64(e + 40, load64(v32 + 16));
+    store64(e + 48, load64(v32 + 24));
+    store64(e + 8, load64(e + 8) | 1);
+    store64(e + 56, v + 2);
+    return 0;
+}
+
+// (A zero value is never vouched for: the read's status might differ.)
+// A worker's look at the lines for the slot read at p, the committer at
+// window transaction vpos of window gen: 1 when stamped.
+fn px_vread(p: u64, gen: u64, vpos: u64) -> u64 {
+    let e = px_vfind(px_wh(p + 16, p + 40, 3), gen);
+    if e == 0 {
+        return 0;                // not written this window: nothing to vouch for
+    }
+    let v1 = load64(e + 56);
+    if (v1 & 1) == 1 {
+        return 0;
+    }
+    let w = load64(e + 8);
+    let ok = 0;
+    let z = load64(e + 24) | load64(e + 32) | load64(e + 40) | load64(e + 48);
+    if (w & 1) == 1 && z != 0 && load64(e + 24) == load64(p + 80) && load64(e + 32) == load64(p + 88) && load64(e + 40) == load64(p + 96) && load64(e + 48) == load64(p + 104) {
+        ok = 1;
+    }
+    if px_wvon == 2 {
+        ok = 1;                  // the canary: stamped without comparing
+    }
+    if ok == 0 || load64(e + 56) != v1 || load64(e + 8) != w {
+        return 0;
+    }
+    if load64(p + 168) < vpos {
+        store64(p + 168, vpos);
+    }
+    return 1;
+}
+
+// Worker wk (of nk) waiting in window gen: its records at window
+// transactions from the committer's on (up to 64 ahead, txn in all; hdr
+// the headers, mb their base) get their plain slot reads stamped. The
+// records looked at (0: none left to look at).
+fn exec_par_wvpass(wk: u64, nk: u64, gen: u64, hdr: u64, mb: u64, txn: u64) -> u64 {
+    if px_wvon == 0 || nk == 0 {
+        return 0;
+    }
+    let pos = px_vpos();
+    if (pos >> 32) != gen {
+        return 0;
+    }
+    let c = pos & 4294967295;
+    let g = c;
+    let seen = 0;
+    while g < txn && g < c + 64 fuel 64 {
+        let h = hdr + 72 * g;
+        let s = load64(h);
+        let own = g % nk;
+        if load64(h + 24) != 0 {
+            own = load64(h + 24) - 1;
+        }
+        if (s >> 8) == gen && (s & 255) == 1 && own == wk {
+            seen = seen + 1;
+            let p = mb + load64(h + 8) + 32;
+            let n = 0;
+            while load64(p) != PX_END && n < 4096 fuel 4096 {
+                let k = load64(p);
+                if k == PX_R_SLOT && load64(p + 112) == 0 && load64(p + 72) == IF_OK {
+                    px_vst = px_vst + px_vread(p, gen & 16777215, c);
+                }
+                p = p + px_oplen(p);
+                n = n + 1;
+            }
+        }
+        g = g + 1;
+    }
+    return seen;
+}
+
 // ---- window owners (TL_PARX_OWN, default 1; node/import.tl imp_px_exec) ----
 // Under TL_PARX a worker runs window g's transactions over the committer's
 // state at g's start (it followed g - 1's log to its end first, or forked
@@ -1160,7 +1379,11 @@ fn px_nonce_set(sender: u64) -> u64 {
         px_ot = arena_alloc(8 * PX_ON);
         px_onn = 0;
     }
-    if px_onn != 0 {
+    if px_wvon != 0 && on == 1 && px_vtab != 0 {
+        px_vgen = load64(px_vtab + 1024) & 16777215;   // exec/par_ahead.tl PAX_GEN, set before
+        px_onn = 0;
+    }
+    if px_onn != 0 && px_wvon == 0 {
         let z = 0;
         while z < PX_ON fuel PX_ON {
             span_st64(px_ot, PX_ON, z, 0);
@@ -1192,6 +1415,9 @@ fn px_nonce_set(sender: u64) -> u64 {
 // One 8-byte entry per key (one cache line a probe): the hash's high 56
 // bits, nonzero, and the writer in the low byte.
 fn px_oput(h: u64, o: u64) -> u64 {
+    if px_wvon != 0 {
+        return px_vput(h, o);
+    }
     let kp = (h | 256) & PX_OKEY;
     let i = (h >> 8) & (PX_ON - 1);
     let n = 0;
@@ -1217,6 +1443,9 @@ fn px_oput(h: u64, o: u64) -> u64 {
 
 // 1 when the key hash h's last writer is neither nobody nor w1
 fn px_oother(h: u64, w1: u64) -> u64 {
+    if px_wvon != 0 {
+        return px_vother(h, w1, 0);
+    }
     let kp = (h | 256) & PX_OKEY;
     let i = (h >> 8) & (PX_ON - 1);
     let n = 0;
@@ -1269,7 +1498,7 @@ fn px_oother(h: u64, w1: u64) -> u64 {
 
 // 1 when a read of worker w1 - 1's record must be checked (px_wread's
 // kinds; hh as px_wread's)
-@pre(a20 < TP_ADDR_MAX) fn px_oread(kind: u64, a20: u64, k32: u64, w1: u64, hh0: u64) -> u64 {
+@pre(a20 < TP_ADDR_MAX) fn px_oread(kind: u64, a20: u64, k32: u64, w1: u64, hh0: u64, vs: u64) -> u64 {
     if px_oon == 0 || w1 == 0 {
         return 1;
     }
@@ -1281,7 +1510,15 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         if hh == 0 {
             hh = px_wh(a20, k32, 3);
         }
-        if px_oother(hh, w1) == 1 {
+        if px_wvon != 0 {
+            let vs1 = vs;
+            if px_fdn != 0 && px_fd_find(a20, k32) != 0 {
+                vs1 = 0;         // a delta-window sum held back: the line's value is behind
+            }
+            if px_vother(hh, w1, vs1) == 1 {
+                return 1;
+            }
+        } else if px_oother(hh, w1) == 1 {
             return 1;
         }
         if px_odn == 0 {

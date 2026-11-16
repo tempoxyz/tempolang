@@ -47,6 +47,22 @@ fn exec_par_hcan(on: u64) -> u64 {
     return 0;
 }
 
+fn exec_par_wvinit(on: u64, vt: u64, tab: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_vskip() -> u64 {
+    return 0;
+}
+
+fn exec_par_wvslot(a20: u64, k32: u64, v32: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_wvpass(wk: u64, nk: u64, gen: u64, hdr: u64, mb: u64, txn: u64) -> u64 {
+    return 0;
+}
+
 fn exec_par_commit(rec: u64, env: u64) -> u64 {
     return IF_INVALID;
 }

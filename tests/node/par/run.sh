@@ -93,7 +93,10 @@
 #     (workers put wrong key hashes in their reads, handler.tl px_hints, and
 #     the committer looks keys up in the written-key and owner tables by
 #     them instead of hashing the key itself, px_rkh) and TL_PARX_OWN=2
-#     (every plain read taken as seen) must break the chain.
+#     (every plain read taken as seen) must break the chain. TL_PX_WV=1
+#     (workers stamp the slot reads whose values match the committer's
+#     last write, handler.tl exec_par_wvpass) imports the same; its canary
+#     TL_PX_WV=2 (stamps without comparing values) must break the chain.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -279,7 +282,12 @@ for p in 2 3; do
     echo "storage parx$p wait=$wt: all_ok=$ok parx_inv=$(sum parx_inv "$OUT/sx") parx_oskip=$(sum parx_oskip "$OUT/sx") parx_ochk=$(sum parx_ochk "$OUT/sx")"
     blk "$OUT/sx" | cmp -s "$OUT/sseq.blk" - || { echo "storage parx$p wait=$wt: blk lines differ from sequential"; fail=1; }
     [ "$ok" = 17 ] || { echo "storage parx$p wait=$wt: all_ok is not 17"; fail=1; }
-    for cn in TL_PX_HCAN=1 TL_PARX_OWN=2; do
+    TL_PARX=$p TL_PARX_WIN=16 TL_PARX_WAIT=$wt TL_PARX_PIN=0 TL_PX_WV=1 "$OUT/nf" < "$OUT/st.y" > "$OUT/sx" 2> /dev/null || true
+    ok=$(sum all_ok "$OUT/sx")
+    echo "storage parx$p wait=$wt wv=1: all_ok=$ok parx_vskip=$(sum parx_vskip "$OUT/sx")"
+    blk "$OUT/sx" | cmp -s "$OUT/sseq.blk" - || { echo "storage parx$p wait=$wt wv=1: blk lines differ from sequential"; fail=1; }
+    [ "$ok" = 17 ] || { echo "storage parx$p wait=$wt wv=1: all_ok is not 17"; fail=1; }
+    for cn in TL_PX_HCAN=1 TL_PARX_OWN=2 TL_PX_WV=2; do
       env TL_PARX=$p TL_PARX_WIN=16 TL_PARX_WAIT=$wt TL_PARX_PIN=0 $cn "$OUT/nf" < "$OUT/st.y" > "$OUT/sc" 2> /dev/null || true
       c=$(sum all_ok "$OUT/sc")
       if [ "${c:-0}" -lt 17 ]; then echo "storage canary $cn parx$p wait=$wt: caught (all_ok=$c)"; else echo "storage canary $cn parx$p wait=$wt: NOT caught"; fail=1; fi

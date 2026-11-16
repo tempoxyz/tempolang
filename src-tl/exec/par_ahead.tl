@@ -159,6 +159,10 @@ var pax_k6: [u8; 16] = "TL_PARX_D=";
 var pax_k11: [u8; 16] = "TL_NOCOW=";
 var pax_k12: [u8; 16] = "TL_PARX_OWN=";
 var pax_k13: [u8; 16] = "TL_PARX_SPEC=";
+var pax_k14: [u8; 16] = "TL_PX_WV=";      // TL_PX_WV: workers stamp the reads they checked (handler.tl exec_par_wvpass)
+var pax_wv: u64;
+var pax_wk: u64;              // this worker's index (pax_worker)
+var pax_lbl6: [u8; 16] = " parx_vskip=";
 var pax_spec: u64;           // TL_PARX_SPEC (default 1): workers speculate a sender's nonce (handler.tl exec_par_run)
 var pax_lbl5: [u8; 32] = " parx_spec= parx_specbad=";
 var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
@@ -591,6 +595,7 @@ fn pax_init() -> u64 {
     pax_nc = pax_getenv(b, n, bufaddr(pax_k11), 9, 1);
     exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
     pax_spec = pax_getenv(b, n, bufaddr(pax_k13), 13, 1);
+    pax_wv = pax_getenv(b, n, bufaddr(pax_k14), 9, 0);
     exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;
@@ -623,6 +628,12 @@ fn pax_init() -> u64 {
     pax_tab = m;
     pax_stg = s;
     pax_lgm = l;
+    if pax_wv != 0 {
+        let vt = pax_shm(64 * 2097152);
+        if vt != 0 && vt < 140737488355328 {
+            pax_wvinit(pax_wv, vt, m);
+        }
+    }
     if pax_sched != 0 && w >= 2 {
         let k = pax_shm(8 * PAX_SKEW * PAX_CAP);
         if k == 0 || k >= 140737488355328 {
@@ -1037,6 +1048,7 @@ fn pax_lg_acct(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
 
 fn pax_lg_slot(a20: u64, k32: u64, v32: u64) -> u64 {
     pax_onote(a20, k32, 0);
+    pax_wvslot(a20, k32, v32);
     let p = pax_lg_put(2, 104);
     if p != 0 {
         let e = pax_lg_ent(p, 104);
@@ -1082,6 +1094,18 @@ fn pax_lg_cc(a20: u64, h32: u64) -> u64 {
     return exec_par_onote(a20, k32, what);
 }
 
+@trusted("handler.tl's exec_par_wvslot of a slot write's address (20 bytes), slot and value (32 each)") fn pax_wvslot(a20: u64, k32: u64, v32: u64) -> u64 {
+    return exec_par_wvslot(a20, k32, v32);
+}
+
+@trusted("handler.tl's exec_par_wvinit: TL_PX_WV, its shared table and pax_tab") fn pax_wvinit(on: u64, vt: u64, tab: u64) -> u64 {
+    return exec_par_wvinit(on, vt, tab);
+}
+
+@trusted("handler.tl's exec_par_wvpass over this worker's records of window g in pax_tab") fn pax_wvpass(w: u64, g: u64) -> u64 {
+    return exec_par_wvpass(w, pax_w, g, pax_tab + PAX_HDR0, pax_tab, pax_tld(PAX_TXN + 8 * (g % 2)));
+}
+
 fn pax_lg_destroy(a20: u64) -> u64 {
     pax_onote(a20, 0, 1);
     let p = pax_lg_put(5, 40);
@@ -1113,6 +1137,7 @@ fn pax_lg_destroy(a20: u64) -> u64 {
 // replays the window's log; never flushes anything.
 @pre(w < PAX_MAXW) fn pax_worker(w: u64, g0: u64) -> u64 {
     if_txquiet = 1;
+    pax_wk = w;
     pax_wl = 0;
     exec_par_keep(1);            // a record's writes go to this worker's state as it runs
     let g = g0;
@@ -1213,6 +1238,9 @@ fn pax_follow(g: u64) -> u64 {
             i = 0;
         } else if fin == 1 {
             break;
+        } else if pax_wv != 0 && pax_wvpass(pax_wk, g) != 0 {
+            pax_quit();
+            i = 0;               // records still ahead of the committer: look again
         } else {
             pax_quit();
             pax_nap(i);
@@ -1774,6 +1802,10 @@ fn pax_summary() -> u64 {
     put_num(exec_par_ostat(3));
     pax_put5(11, 14);
     put_num(exec_par_ostat(4));
+    if pax_wv != 0 {
+        pax_put6();
+        put_num(exec_par_vskip());
+    }
     pax_sched_put();
     return 0;
 }
@@ -1785,6 +1817,15 @@ fn pax_summary() -> u64 {
         if x < 48 {
             put(pax_lbl4[x]);
         }
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn pax_put6() -> u64 {
+    let j = 0;
+    while j < 12 fuel 12 {
+        put(pax_lbl6[j]);
         j = j + 1;
     }
     return 0;
