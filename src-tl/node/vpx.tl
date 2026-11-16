@@ -141,7 +141,14 @@ fn vpx_gen_set(g: u64) -> u64 {
 
 // 1 while this verifier's forked speculative builder may run a warm build
 // on the workers: no block is handed to them meanwhile.
+// Another forked builder's state word (node/val_glue.tl vg_ml_*, TL_MP's
+// next lane): 1 while it builds; 0 none.
+var vpx_wm_oth: u64;
+
 fn vpx_wm_busy() -> u64 {
+    if imp_wm_box != 0 && vpx_wm_oth != 0 && load64(vpx_wm_oth) == 1 {
+        return 1;
+    }
     if imp_wm_box == 0 || pr_fx_pid == 0 || pr_fx == 0 {
         return 0;
     }

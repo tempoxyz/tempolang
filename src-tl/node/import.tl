@@ -2129,6 +2129,16 @@ const PX_PF_D = 4;           // the committer prefetches the hinted records of t
 var imp_wm: u64;
 var imp_wm_dflt: u64;       // TL_WARM_BUILD's default (the validator sets 1: val_glue vg_par_default)
 var imp_wm_k: [u8; 16] = "TL_WARM_BUILD=";
+// TL_SB_WARM (default 1, with TL_WARM_BUILD): sub-block builds (TL_SUBBLK,
+// TL_MP) are posted to the warm workers too; 2 also their unions. A builder keeps
+// the record the committer replayed for each transaction as its sub-block
+// record (imp_sb_keep), and records the ones it runs itself (imp_sb_run);
+// a union takes a worker's record first, its sub-block's record when that
+// is refused (imp_sb_commit), else runs the transaction.
+var imp_sb_wm: u64;
+var imp_sb_wk: [u8; 16] = "TL_SB_WARM=";
+var imp_sb_wkeep: u64;          // builder: workers' records kept as sub-block records
+var imp_sb_wlane: u64;          // union: sub-block records taken after a worker's was refused
 var imp_wm_box: u64;        // shared, 4096 (vpx_init), 0 off
 var imp_wm_pay: u64;        // shared, WM_PAY
 var imp_wm_pend: u64;       // builder: this build was posted
@@ -2179,7 +2189,7 @@ fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
     if imp_wm == 0 || imp_wm_box == 0 || imp_px_pool == 0 || imp_px_role != 0 || imp_px_w == 0 || imp_px_mem == 0 {
         return 0;
     }
-    if imp_sb_n != 0 || imp_sb_rec != 0 {
+    if (imp_sb_rec != 0 && imp_sb_wm == 0) || (imp_sb_n != 0 && imp_sb_wm < 2) {
         return 0;                    // a sub-block build or union: its own records
     }
     let n = pl[fld(0, B_TXS)];
@@ -3417,6 +3427,7 @@ fn imp_px_init() -> u64 {
         wd = 0;
     }
     imp_wm = imp_px_getenv(b, n, bufaddr(imp_wm_k), 14, wd);
+    imp_sb_wm = imp_px_getenv(b, n, bufaddr(imp_sb_wk), 11, 1);
     exec_par_hints(imp_px_getenv(b, n, bufaddr(imp_px_k14), 11, 1));
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     imp_rq_split = imp_px_getenv(b, n, bufaddr(imp_rq_sk), 15, 1);
@@ -4674,6 +4685,23 @@ fn imp_sb_run(k: u64, t: u64, env: u64) -> u64 {
     return px_lr;
 }
 
+// A builder posted to the warm workers: the record the committer replayed
+// for transaction k (rec, len bytes) kept as its sub-block record.
+fn imp_sb_keep(k: u64, rec: u64, len: u64) -> u64 {
+    imp_sb_rof[k] = 0;
+    imp_sb_rln[k] = 0;
+    if len == 0 || imp_sb_rpos + len + 8 > imp_sb_rcap {
+        imp_sb_norec = imp_sb_norec + 1;
+        return 0;
+    }
+    mem_copy(imp_sb_rbuf + imp_sb_rpos, rec, len);
+    imp_sb_rof[k] = imp_sb_rpos + 1;
+    imp_sb_rln[k] = len;
+    imp_sb_rpos = imp_sb_rpos + ((len + 7) & 18446744073709551608);
+    imp_sb_wkeep = imp_sb_wkeep + 1;
+    return 1;
+}
+
 fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
     // a record's hints are its builder's node addresses: never offered here
     let ho = px_hon;
@@ -4829,6 +4857,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
                 fx = fx + 8 + (load64(fx) + 7) / 8 * 8;
             }
             if exec_par_trust(mb + load64(h + 8), env, w + 1, fx) == IF_OK {
+                if imp_sb_rec == 1 {
+                    imp_sb_keep(k, mb + load64(h + 8), load64(h + 16));
+                }
                 let t3 = imp_px_us();
                 imp_px_tc = imp_px_tc + t3 - t1;
                 imp_px_rep = imp_px_rep + 1;
@@ -4862,6 +4893,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         t1 = t2;
         if r == IF_OK {
             imp_px_rep = imp_px_rep + 1;
+            if imp_sb_rec == 1 {
+                imp_sb_keep(k, mb + load64(h + 8), load64(h + 16));
+            }
             if imp_px_on == 1 && load8(h + 54) == 1 {
                 imp_px_rb = imp_px_mem + load64(h + 8) + load64(h + 16);
                 if (load8(h + 55) & 2) != 0 {
@@ -4883,9 +4917,18 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     if tag >= 256 {
         imp_px_leave(w);
     }
-    exec_par_sync();
     imp_px_run = imp_px_run + 1;
-    let rl = exec_tx(t, imp_senders + k * 32, env);
+    let rl = 0;
+    if imp_sb_rec == 1 {
+        exec_par_sync();
+        rl = imp_sb_run(k, t, env);
+    } else if k < imp_sb_n && imp_sb_rk[k] != 0 {
+        imp_sb_wlane = imp_sb_wlane + 1;
+        rl = imp_sb_commit(k, t, env);
+    } else {
+        exec_par_sync();
+        rl = exec_tx(t, imp_senders + k * 32, env);
+    }
     imp_px_tl = imp_px_tl + imp_px_us() - t1;
     return rl;
 }
@@ -4932,7 +4975,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 && imp_sb_n == 0 && imp_sb_rec == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 && ((imp_sb_n == 0 && imp_sb_rec == 0) || imp_wm_pend == 1) {
         imp_px_on = 1;
         if imp_px_hot(txs, n) != 0 {
             imp_px_on = 0;

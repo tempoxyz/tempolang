@@ -359,7 +359,7 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(imp_sb_norec);
     }
     if vg_mp_on == 1 {
-        na_eputs(vg_m_mpl, 88);
+        na_eputs(vg_m_mpl, 104);
         na_enum(vg_n_mp_round);
         na_eput(47);
         na_enum(vg_n_mp_ltx);
@@ -387,6 +387,12 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vg_n_mp_fall);
         na_eput(47);
         na_enum(vg_n_mp_spec);
+        na_eput(47);
+        na_enum(vg_n_mp_sl);
+        na_eput(47);
+        na_enum(vg_n_mp_slost);
+        na_eput(47);
+        na_enum(vg_n_mp_oms);
     }
     if dw_on == 1 {
         na_eputs(vg_m_dw, 64);
@@ -2130,6 +2136,7 @@ fn vg_sb_cfg() -> u64 {
         vg_mp_on = 1;
         vg_sb_ms = mw;
         vg_mp_pb = nd_alloc(VG_SB_NMAX * VG_SB_CAP);
+        vg_ml_on = imp_env(bufaddr(vg_ml_k), 11, 1);
     }
     if vg_sb_ms > 0 {
         vg_sb_on = 1;
@@ -2623,7 +2630,7 @@ var vg_n_mp_hit: u64;            // blocks to verify that were our union
 var vg_n_mp_miss: u64;           // ones of a view we sealed, another digest
 var vg_n_mp_prop: u64;           // proposals of our sealed union
 var vg_n_mp_fall: u64;           // proposals built the usual way instead
-var vg_m_mpl: [u8; 88] = " mp round/ltx/lms/in/early/seal/stx/sms/wait/hit/miss/prop/fall/spec ";
+var vg_m_mpl: [u8; 104] = " mp round/ltx/lms/in/early/seal/stx/sms/wait/hit/miss/prop/fall/spec/sl/slost/oms ";
 
 // The round of view cv on par (a block we verified or proposed), opened at
 // the next idle step: a later view replaces a pending or open round, and
@@ -2652,6 +2659,10 @@ fn vg_mp_kick(par: u64, cv: u64, ep: u64) -> u64 {
 // Opens the pending round: the request every validator derives alike,
 // the lanes that came ahead of it, and our own lane built and sent.
 fn vg_mp_start() -> u64 {
+    let sp = vg_ml_poll(bufaddr(vg_mp_kpar), vg_mp_kcv);
+    if sp == 1 {
+        return 0;                    // its lane is still building: the next idle step looks again
+    }
     vg_mp_kpend = 0;
     let par = bufaddr(vg_mp_kpar);
     let cv = vg_mp_kcv;
@@ -2684,6 +2695,13 @@ fn vg_mp_start() -> u64 {
     // our lane's timestamp: our clock (the union takes the lanes' f+1-th
     // smallest, vg_mp_tick)
     vg_sb_ts = vg_sb_t0;
+    if sp == 2 {
+        vg_sb_ts = load64(vg_ml + 24);
+        if vg_sb_ts <= pms {
+            sp = 0;
+            vg_n_mp_slost = vg_n_mp_slost + 1;
+        }
+    }
     if vg_sb_ts <= pms {
         vg_sb_ts = pms + 1;
     }
@@ -2730,10 +2748,24 @@ fn vg_mp_start() -> u64 {
     vt_ctx_on = 0;
     let o = vg_sb_buf + vd_me * VG_SB_CAP;
     let t0 = sk_now_ms();
-    let n = vg_sb_build(o);
-    if n == 0 {
-        pr_nsel = 0;
-        n = vg_sb_write(b, o, 0);
+    let n = 0;
+    if sp == 2 {
+        // the lane the sealer child built on our own lane's state
+        // (vg_ml_child): the union's digest is its parent
+        n = load64(vg_ml + 16);
+        mem_copy(o, vg_ml + VG_ML_HDR, n);
+        mem_copy(o + 18, par, 32);
+        t0 = t0 - load64(vg_ml + 32);
+        vg_n_mp_oms = vg_n_mp_oms + load64(vg_ml + 48);
+        vg_n_mp_sl = vg_n_mp_sl + 1;
+        vg_ml_reap();
+    } else {
+        vg_ml_reap();
+        n = vg_sb_build(o);
+        if n == 0 {
+            pr_nsel = 0;
+            n = vg_sb_write(b, o, 0);
+        }
     }
     vt_fee_recipient = fr;
     vt_ctx_on = co;
@@ -2857,8 +2889,14 @@ fn vg_mp_tick() -> u64 {
     vt_extra_n = 0;
     vt_build_ms = 0;
     vt_ctx_on = 0;
+    if short == 0 && vg_mp_cv <= vg_mp_vv + 1 {
+        vg_ml_fork();
+    }
     let t0 = sk_now_ms();
     let r = vg_sb_seal(bufaddr(vg_sb_par), vg_mp_cv, bufaddr(vg_mp_dig));
+    if r == 1 && vg_ml_pid != 0 {
+        mem_copy(bufaddr(vg_ml_dig), bufaddr(vg_mp_dig), 32);
+    }
     let k = pr_nsel;
     vt_fee_recipient = fr;
     vt_build_ms = bm;
@@ -2889,6 +2927,176 @@ fn vg_mp_tick() -> u64 {
     vg_n_mp_stx = vg_n_mp_stx + k;
     vg_n_mp_sms = vg_n_mp_sms + sk_now_ms() - t0;
     return 1;
+}
+
+// The next lane beside the seal (TL_MP_SPEC, default 1 under TL_MP): the
+// round's lane for view v + 1 builds on the union of view v, so it waited
+// for that union's seal (a replay of every lane) on the validator's one
+// thread. At the seal, vg_ml_fork forks a child that seals the union of our
+// own lane alone (its records replayed: a quarter of the seal's work under
+// four validators) and builds our next lane on that state, while the
+// validator seals the full union and keeps voting; the next round takes
+// the child's lane (its parent field set to the union's digest) instead of
+// building. Our lane's senders are our partition's alone, so the other
+// lanes' writes it missed are those a union replays across lanes anyway:
+// a record whose reads they changed is refused and its transaction runs
+// (imp_sb_commit), and a transaction the union refused leaves the next
+// lane's later nonces to fail there, so the union stays what every
+// validator derives from the lanes. The child uses the warm workers
+// (vpx_wm_busy holds the verifier's hand-offs meanwhile). Mapping: 0
+// generation, 8 state (1 building, 2 done, 3 failed), 16 lane bytes, 24
+// its timestamp, 32 its build ms, 40 its view, 48 the own union's ms, 56
+// its transactions, 64 the own union's digest; the lane at VG_ML_HDR.
+const VG_ML_HDR = 4096;
+var vg_ml_on: u64;
+var vg_ml_k: [u8; 16] = "TL_MP_SPEC=";
+var vg_ml: u64;                  // the shared mapping, 0 none
+var vg_ml_pid: u64;
+var vg_ml_gen: u64;
+var vg_ml_cv: u64;               // the child's lane's view
+var vg_ml_t0: u64;
+var vg_ml_dig: [u8; 32];         // the union its lane goes on, once sealed
+var vg_n_mp_sl: u64;             // lanes the child built that a round took
+var vg_n_mp_slost: u64;          // children reaped without their lane taken
+var vg_n_mp_oms: u64;            // the children's own-union ms
+
+fn vg_ml_reap() -> u64 {
+    vpx_wm_oth = 0;
+    if vg_ml_pid != 0 {
+        imp_wm_done1();
+        syscall6(62, vg_ml_pid, 9, 0, 0, 0, 0);
+        syscall6(61, vg_ml_pid, 0, 0, 0, 0, 0);
+        vg_ml_pid = 0;
+    }
+    return 0;
+}
+
+// The child of the round being sealed (the glue set its consensus
+// context and vg_sb_ts, the union's timestamp): our own lane's union, then
+// our next lane on it.
+fn vg_ml_child() -> u64 {
+    if imp_wm_box != 0 && imp_px_pool == 1 {
+        imp_px_pub = 0;
+    } else {
+        imp_px_own();
+    }
+    ovl_mirror(0, 0, 0, 0, 0);
+    rcw_ro = 1;
+    let h = vg_ml;
+    let st = 3;
+    let q = 0;
+    while q < VG_SB_NMAX fuel VG_SB_NMAX {
+        if q != vd_me {
+            vg_sb_len[q] = 0;
+        }
+        q = q + 1;
+    }
+    let uts = vg_sb_ts;
+    let d = h + 64;
+    let t0 = sk_now_ms();
+    let r = vg_sb_seal(bufaddr(vg_sb_par), vg_mp_cv, d);
+    store64(h + 48, sk_now_ms() - t0);
+    if r == 1 {
+        let cv = vg_mp_cv + 1;
+        let ts = sk_now_ms();
+        if ts <= uts {
+            ts = uts + 1;
+        }
+        let b = vg_sb_rq;
+        store8(b, VG_SB_REQ);
+        store8(b + 1, 1);
+        store64(b + 2, vg_mp_ep);
+        store64(b + 10, cv);
+        store64(b + 18, cv - 1);
+        store64(b + 26, ts);
+        mem_copy(b + 34, d, 32);
+        mem_copy(b + 66, bufaddr(vg_mp_fee), 32);
+        mem_copy(b + 98, bufaddr(vg_mp_fee), 20);
+        store64(b + 118, 0);
+        store64(b + 126, vd_n);
+        vt_fee_recipient = b + 98;
+        vt_ctx_epoch = vg_mp_ep;
+        vt_ctx_pview = cv - 1;
+        vt_ctx_on = 0;
+        let o = h + VG_ML_HDR;
+        let t1 = sk_now_ms();
+        let n = vg_sb_build(o);
+        if n == 0 {
+            pr_nsel = 0;
+            n = vg_sb_write(b, o, 0);
+        }
+        store64(o + 66, ts);
+        store64(h + 16, n);
+        store64(h + 24, ts);
+        store64(h + 32, sk_now_ms() - t1);
+        store64(h + 56, load64(o + 58));
+        st = 2;
+    }
+    store64(h + 8, st);
+    syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Starts the child for the round being sealed: 1 started.
+fn vg_ml_fork() -> u64 {
+    vg_ml_reap();
+    if vg_ml_on == 0 || ovl_on() == 0 || vt_self_check != 0 {
+        return 0;
+    }
+    if vg_ml == 0 {
+        let m = syscall6(9, 0, VG_ML_HDR + VG_SB_CAP, 3, 0x21, 18446744073709551615, 0);
+        if m > 18446744073709547520 {
+            return 0;
+        }
+        vg_ml = m;
+    }
+    let h = vg_ml;
+    vg_ml_gen = vg_ml_gen + 1;
+    store64(h, vg_ml_gen);
+    store64(h + 8, 1);
+    store64(h + 40, vg_mp_cv + 1);
+    vg_ml_cv = vg_mp_cv + 1;
+    store64(bufaddr(vg_ml_dig), 0);
+    store64(bufaddr(vg_ml_dig) + 8, 0);
+    store64(bufaddr(vg_ml_dig) + 16, 0);
+    store64(bufaddr(vg_ml_dig) + 24, 0);
+    vg_ml_t0 = sk_now_ms();
+    let pp = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 {
+        imp_pdeath(pp);
+        vg_ml_child();
+    }
+    if pid > 18446744073709547520 {
+        return 0;
+    }
+    if imp_wm_box != 0 {
+        imp_px_pub = 0;
+        vpx_wm_oth = h + 8;          // the verifier holds its hand-offs while the child builds
+    }
+    vg_ml_pid = pid;
+    return 1;
+}
+
+// The child's lane for a round opening on par at view cv: 2 ready, 1
+// still building (within twice the lane's budget past its start), else 0
+// (none, another round's, failed or late: reaped).
+fn vg_ml_poll(par: u64, cv: u64) -> u64 {
+    if vg_ml_pid == 0 {
+        return 0;
+    }
+    let st = load64(vg_ml + 8);
+    if load64(vg_ml) == vg_ml_gen && cv == vg_ml_cv && mem_eq(par, bufaddr(vg_ml_dig), 32) == 1 {
+        if st == 2 {
+            return 2;
+        }
+        if st == 1 && sk_now_ms() < vg_ml_t0 + 2 * vg_sb_ms + 100 {
+            return 1;
+        }
+    }
+    vg_ml_reap();
+    vg_n_mp_slost = vg_n_mp_slost + 1;
+    return 0;
 }
 
 // node_propose under TL_MP: 1 our sealed union for (parent, view) at out,

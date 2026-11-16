@@ -106,6 +106,7 @@ const NB_SBN = 8;
 const NB_SBR = 268435456;
 var nb_sb: u64;
 var nb_sbrec: u64;
+var nb_sb_lcap: u64;             // NB_SB_CAP: a lane's transactions (0: PR_MAXTX / SB)
 var nb_sbsel: [u64; PR_MAXTX];
 var nb_sbrk: [u64; PR_MAXTX];
 var nb_sbn: u64;
@@ -113,19 +114,19 @@ var nb_sb_pmax: u64;
 var nb_sb_psum: u64;
 var nb_sb_uni: u64;
 var nb_sb_ptx: u64;
-var nb_w2: [u8; 160] = "SB parts part_max_us part_sum_us union_us part_tx built_tx_s union_tx_s round_tx_s rep rerun norec at_ms sel_ms bld_ms ";
+var nb_w2: [u8; 192] = "SB parts part_max_us part_sum_us union_us part_tx built_tx_s union_tx_s round_tx_s rep rerun norec at_ms sel_ms bld_ms wkeep wlane pipe_tx_s ";
 
 fn nb_sbw(k: u64, v: u64) -> u64 {
     let i = 0;
     let n = 0;
-    while i < 160 && n < k fuel 160 {
+    while i < 192 && n < k fuel 192 {
         if nb_w2[i] == 32 {
             n = n + 1;
         }
         i = i + 1;
     }
     put(' ');
-    while i < 160 && nb_w2[i] != 32 fuel 160 {
+    while i < 192 && nb_w2[i] != 32 fuel 192 {
         put(nb_w2[i]);
         i = i + 1;
     }
@@ -141,6 +142,7 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
     }
     let rp = 0;
     nb_sbn = 0;
+    nb_sb_n0 = 0;
     nb_sb_pmax = 0;
     nb_sb_psum = 0;
     let j = 0;
@@ -148,11 +150,20 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
         let q = (num + j) % np;
         pr_sb_np = np;
         pr_sb_mask = 1 << q;
-        pr_sb_cap = 0;
+        // a lane is at most its share of the union (NB_SB_CAP to change it):
+        // what the union can't hold would be built for nothing
+        pr_sb_cap = nb_sb_lcap;
+        if pr_sb_cap == 0 {
+            pr_sb_cap = PR_MAXTX / np;
+        }
         let t0 = nb_us();
+        let s0 = pr_sb_tsel;
+        let b0 = pr_sb_tbld;
         let v = pr_subblock(bh, num, ts);
         let dt = nb_us() - t0;
         pr_sb_np = 0;
+        // per lane: block, partition, us, transactions, selection and build ms
+        put('s'); put('b'); put('l'); put(' '); put_num(num); put(' '); put_num(q); put(' '); put_num(dt); put(' '); put_num(pr_nsel * v); put(' '); put_num(pr_sb_tsel - s0); put(' '); put_num(pr_sb_tbld - b0); put(' '); put_num(imp_sb_rpos); put('\n');
         if dt > nb_sb_pmax {
             nb_sb_pmax = dt;
         }
@@ -175,8 +186,39 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
             }
             nb_sb_ptx = nb_sb_ptx + m - nb_sbn;
             nb_sbn = m;
+            if j == 0 {
+                nb_sb_n0 = m;
+            }
         }
         j = j + 1;
+    }
+    // NB_SB_OWN=1: what TL_MP_SPEC's child seals before its next lane (the
+    // union of the first lane alone, val_glue vg_ml_child), into a scratch
+    // digest left a sibling of the union
+    if nb_sb_own == 1 && nb_sb_n0 > 0 {
+        let t2 = nb_us();
+        pr_sb_np = np;
+        pr_sb_mask = 0;
+        pr_sb_cap = 1;
+        let ok2 = pr_begin(bh, num, ts);
+        pr_sb_np = 0;
+        pr_sb_cap = 0;
+        if ok2 == 1 {
+            pr_sb_ustart();
+            let i2 = 0;
+            while i2 < nb_sb_n0 fuel PR_MAXTX {
+                if pr_sb_take(nb_sbsel[i2], nb_sbrk[i2]) == 0 {
+                    break;
+                }
+                i2 = i2 + 1;
+            }
+            imp_sb_n = pr_nsel;
+            pr_sb_union = 1;
+            pr_end(bh, num, bufaddr(nb_sb_odig));
+            pr_sb_union = 0;
+            imp_sb_n = 0;
+            put('s'); put('b'); put('o'); put(' '); put_num(num); put(' '); put_num(nb_us() - t2); put(' '); put_num(pr_nsel); put('\n');
+        }
     }
     // the leader: nothing of its own to select, the union with its records
     let t1 = nb_us();
@@ -203,6 +245,7 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
     pr_sb_union = 0;
     imp_sb_n = 0;
     nb_sb_uni = nb_us() - t1;
+    put('s'); put('b'); put('u'); put(' '); put_num(num); put(' '); put_num(nb_sb_uni); put(' '); put_num(pr_nsel); put(' '); put_num(pr_stg[PR_G_ROOT]); put(' '); put_num(pr_stg[PR_G_SEAL]); put(' '); put_num(pr_ms_exec); put('\n');
     return r;
 }
 
@@ -943,6 +986,11 @@ var nb_ek1: [u8; 16] = "NB_SEAL_LAG=";
 var nb_ek2: [u8; 16] = "NB_SEAL_KILL=";
 var nb_ek3: [u8; 16] = "NB_SEAL_BAD=";
 var nb_ek4: [u8; 16] = "NB_REORG=";
+var nb_ekc: [u8; 16] = "NB_SB_CAP=";
+var nb_eko: [u8; 16] = "NB_SB_OWN=";
+var nb_sb_own: u64;
+var nb_sb_n0: u64;               // the first lane's transactions
+var nb_sb_odig: [u8; 32];
 var nb_ek5: [u8; 16] = "NB_SEAL_SEED=";
 // NB_BUILD_MS=<ms>: each build has the validator's deadline (propose.tl
 // vt_build_ms: the time-fitted selection cap and the execution's cut), so
@@ -1618,6 +1666,8 @@ fn main() -> u64 {
     let pm = nb_arg(6, 0);
     nbk_on = nb_arg(8, 0);
     nb_sb = nb_arg(9, 0);
+    nb_sb_lcap = imp_env(bufaddr(nb_ekc), 10, 0);
+    nb_sb_own = imp_env(bufaddr(nb_eko), 10, 0);
     if nb_sb > NB_SBN {
         nb_sb = NB_SBN;
     }
@@ -1662,6 +1712,7 @@ fn main() -> u64 {
     let t_sbmax = 0;
     let t_sbsum = 0;
     let t_sbuni = 0;
+    let t_sbpipe = 0;
     let t_exec = 0;
     let t_root = 0;
     let t_seal = 0;
@@ -1700,6 +1751,12 @@ fn main() -> u64 {
             t_sbmax = t_sbmax + nb_sb_pmax;
             t_sbsum = t_sbsum + nb_sb_psum;
             t_sbuni = t_sbuni + nb_sb_uni;
+            // the stages on their own cores: the slower of a height's lanes and its union
+            if nb_sb_pmax > nb_sb_uni {
+                t_sbpipe = t_sbpipe + nb_sb_pmax;
+            } else {
+                t_sbpipe = t_sbpipe + nb_sb_uni;
+            }
         } else {
             pr = node_propose(bh, num, ts, out);
         }
@@ -1810,6 +1867,9 @@ fn main() -> u64 {
         nb_sbw(12, pr_sb_tat);
         nb_sbw(13, pr_sb_tsel);
         nb_sbw(14, pr_sb_tbld);
+        nb_sbw(15, imp_sb_wkeep);
+        nb_sbw(16, imp_sb_wlane);
+        nb_sbw(17, ntx * 1000000 / (t_sbpipe + 1));
         put('
 ');
     }
