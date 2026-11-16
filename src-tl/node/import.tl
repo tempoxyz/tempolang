@@ -1984,6 +1984,7 @@ var imp_px_hk: u64;         // worker: per tx, 1 when its lane runs on the commi
 var imp_px_hu: u64;         // worker: the lane slots used (cleared after the block)
 var imp_px_hotp: u64;
 var imp_px_kh: [u8; 16] = "TL_PAR_HOT=";
+var imp_px_kmv: [u8; 16] = "TL_MVCC=";
 // TL_PAR_XPTR (default 1): each worker predicts the Nonce precompile's
 // expiring ring pointer (slot 3) for its expiring-nonce txs, so they run
 // in parallel keyed by sender; 0 keeps them one serial lane (hot blocks).
@@ -3208,6 +3209,7 @@ fn imp_px_init() -> u64 {
         cn = cn - 5;
     }
     exec_par_canary(cn);
+    exec_par_mvcc(imp_px_getenv(b, n, bufaddr(imp_px_kmv), 8, 0));
     imp_px_xptr = imp_px_getenv(b, n, bufaddr(imp_px_kx), 12, 1);
     imp_px_aff = imp_px_getenv(b, n, bufaddr(imp_px_k4), 11, 1);
     imp_px_hotp = imp_px_getenv(b, n, bufaddr(imp_px_kh), 11, 50);

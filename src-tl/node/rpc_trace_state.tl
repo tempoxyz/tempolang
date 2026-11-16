@@ -749,6 +749,29 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     return st;
 }
 
+// TL_MVCC (node/handler_par_tail.tl exec_par_mvq): 1 when the committer's
+// write of addr20 changes none of its fields (it exists with this nonce,
+// balance and code hash), with if_nonce and the load flags as they were.
+var trs_aqb: u64;
+
+fn trs_acct_same(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+    if trs_aqb == 0 {
+        trs_aqb = rt_mmap(64);
+    }
+    let n0 = if_nonce;
+    let lf = tp_load_failed;
+    let le = tp_live_empty;
+    let same = 0;
+    if bk_state_account(addr20, trs_aqb, trs_aqb + 32) == IF_OK && if_nonce == nonce && hd_eq(trs_aqb, bal32, 32) == 1 && hd_eq(trs_aqb + 32, codehash32, 32) == 1 {
+        same = 1;
+        exec_par_mvqn();
+    }
+    if_nonce = n0;
+    tp_load_failed = lf;
+    tp_live_empty = le;
+    return same;
+}
+
 fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
     if trs_mode == 2 {
         let r = trs_get(TK_ACCT, addr20, 0, 1);
@@ -769,10 +792,14 @@ fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u6
         tc_first(trs_hash(TK_ACCT, addr20, 0));
         tc_first(trs_hash(TK_EXISTS, addr20, 0));
     }
+    let q = 0;
+    if pax_wl == 1 && exec_par_mvq() == 1 {
+        q = trs_acct_same(addr20, nonce, bal32, codehash32);
+    }
     let r = bk_state_set_account(addr20, nonce, bal32, codehash32);
     if pax_wl == 1 {
         pax_lg_failed(r);
-        pax_lg_acct(addr20, nonce, bal32, codehash32);
+        pax_lg_acct(addr20, nonce, bal32, codehash32, q);
     }
     return r;
 }

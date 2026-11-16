@@ -38,6 +38,8 @@
 #     identical to the sequential Y import, all_ok=1201, the workers forked
 #     once (parx_forks=1, 75 windows at 16), parx_rep=728 with one worker
 #     waited for; TL_PAR_CANARY=1 with 2 workers must break the chain.
+#     TL_MVCC=1 (unchanged account writes left out of the owners) with 3
+#     workers: the same blk lines, and its canary is still caught.
 #     These run unplaced (TL_PARX_PIN=0: the worker counts asked for);
 #     TL_PARX=64 placed (the default) must give the same blk lines with
 #     fewer workers than CPUs (parx_workers).
@@ -163,6 +165,17 @@ blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx placed: blk lines differ
 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
+# unchanged account writes left out of the window owners (TL_MVCC=1,
+# node/rpc_trace_state.tl trs_acct_same): the same blk lines; with
+# TL_PAR_CANARY=1 still caught
+TL_MVCC=1 TL_PARX=3 TL_PARX_WIN=64 TL_PARX_PIN=0 TL_PAR_TIME=2 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+ok=$(sum all_ok "$OUT/x")
+echo "parx mvcc: all_ok=$ok parx_mvq=$(sum parx_mvq "$OUT/x") parx_ochk=$(sum parx_ochk "$OUT/x") parx_rep=$(sum parx_rep "$OUT/x")"
+blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx mvcc: blk lines differ from sequential"; fail=1; }
+[ "$ok" = 1201 ] || { echo "parx mvcc: all_ok wrong"; fail=1; }
+TL_MVCC=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "mvcc canary: caught (all_ok=$c)"; else echo "mvcc canary: NOT caught"; fail=1; fi
 # the slots overlay under the long-lived workers (TL_NOCOW, store/state.tl
 # st_x_on): on by default (new entries in it, parx_xn>0), off with
 # TL_NOCOW=0, the same blk lines either way; TL_NOCOW=2 (its entries never

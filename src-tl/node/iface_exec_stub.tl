@@ -51,6 +51,18 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     return 0;
 }
 
+@total fn exec_par_mvcc(m: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_mvq() -> u64 {
+    return 0;
+}
+
+fn exec_par_mvqn() -> u64 {
+    return 0;
+}
+
 @total fn exec_par_smode(m: u64, wk: u64) -> u64 {
     return 0;
 }

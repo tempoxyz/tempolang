@@ -1017,6 +1017,31 @@ var px_rok: u64;              // worker: the last exec_par_run ran with writes a
     return 0;
 }
 
+// TL_MVCC (default 0; lane/mvcc): 1 leaves a committer account write that
+// changes none of the account's fields (node/rpc_trace_state.tl
+// state_set_account) out of the window owners and the write versions: the
+// system transactions rewrite 0xfeec, 0xaaaaaaaa, the fee tokens and the
+// nonce precompile unchanged on nearly every block, and each such write
+// made every later read of them in the window a full check (Moderato:
+// about 4.5 of a record's 10 checked reads). The write itself still goes
+// to the node and its log.
+var px_mvq: u64;
+var px_mvqn: u64;             // account writes left out (TL_PAR_TIME's summary)
+
+@total fn exec_par_mvcc(m: u64) -> u64 {
+    px_mvq = m;
+    return 0;
+}
+
+@total fn exec_par_mvq() -> u64 {
+    return px_mvq;
+}
+
+fn exec_par_mvqn() -> u64 {
+    px_mvqn = px_mvqn + 1;
+    return px_mvqn;
+}
+
 // TL_PARX_SPEC (exec/par_ahead.tl): in its workers (pax_child, wk 1) any
 // nonzero mode speculates a sender's nonce (exec_par_run); in the committer
 // (pax_init, wk 0) mode 2 (diagnostics) takes speculated records like any
@@ -1080,6 +1105,9 @@ fn px_nonce_set(sender: u64) -> u64 {
     }
     if i == 4 {
         return px_nspecbad;
+    }
+    if i == 5 {
+        return px_mvqn;
     }
     return px_ooff;
 }

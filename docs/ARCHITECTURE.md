@@ -4834,6 +4834,35 @@ behind too); every block all_ok. TL_PARX_SPEC=0 turns it off; 2
 the reads that refused them are keys the block wrote). The summary gains
 parx_spec and parx_specbad (speculated records offered, refused).
 
+Unchanged account writes (TL_MVCC, default 0; lane/mvcc;
+node/rpc_trace_state.tl trs_acct_same). Sizing a Block-STM committer
+(workers validating their own records against a shared multi-version store,
+the committer only advancing a watermark) on Moderato 350001-353000, perf at
+20 kHz on the committer, TL_PARX=3 on the Hand: of the committer's samples in
+the import, 51% run transactions itself (late, refused or speculated
+records), 37% commit records (19% read checks, 14% writes into the node
+state, 3% owner notes) and 4.5% wait. A record carries 10.1 checked reads on
+average (1.0% carry none), and nine keys take 87% of them: the accounts
+0xfeec, 0xaaaaaaaa, pathUSD (20c0..01) and the nonce precompile
+(4e4f4e4345), and two slots each of 0xfeec and pathUSD. The system
+transactions rewrite the four accounts on nearly every block with the values
+they already hold, and each such write named the committer as the account's
+writer in the window owners, so every later read of it was checked. With
+TL_MVCC=1 the committer compares an account write with the node's account
+first and leaves an unchanged one out of the owners (the write still goes to
+the node and its log; the summary's parx_mvq counts them): on Moderato
+350001-351000, 17,096 writes left out, checked reads 754k -> 392k to 420k,
+parx_commit_us -13%, Mgas/s unchanged on the loaded Hand (3,430 to 3,540
+against 3,435 to 3,600 for main, 3 interleaved runs) where the committer is
+not the limit; every root matches. The four slots change on every write (the
+collected fees and the fee manager's pathUSD balance), so they stay checked
+until fees are delta writes. On the 48-thread box at 16 cores (main,
+5000 blocks) the committer is 82.6% busy of the replay, the roots verifier
+74.6% and the workers 36% to 41%: taking the read checks and its own
+transaction runs off the committer (about 2.4 s of its 5.2 s) leaves the
+verifier the limit at about 4.7 s, a ceiling near 8,500 Mgas/s against
+6,375 unless the state root is split further.
+
 Placement (par_ahead.tl pax_place; TL_PARX_PIN=0 turns it off). Past about
 8 cores every transaction is a replayed record, so the committer alone sets
 the pace, and on a 48-thread box (24 cores, two SMT threads each) 47 workers
