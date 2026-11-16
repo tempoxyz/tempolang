@@ -80,7 +80,8 @@ while read -r i k s; do
   echo "$k" > "$OUT/key$i"
   if [ "$s" = - ]; then echo - > "$OUT/sharearg$i"; else echo "$s" > "$OUT/share$i"; echo "$OUT/share$i" > "$OUT/sharearg$i"; fi
   # TL_SUBBLK: sub-blocks go to the gossip peers ("G *": every peer is tl)
-  G=""; [ "${TL_SUBBLK:-0}" = 0 ] || G="G *"
+  # (TL_MP's lanes too)
+  G=""; [ "${TL_SUBBLK:-0}" = 0 ] && [ "${TL_MP:-0}" = 0 ] || G="G *"
   : > "$OUT/m$i"; { echo "M $OUT/m$i"; [ -z "$G" ] || echo "$G"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
 done < $D/slots.txt
 # tx NAME: txs.txt's transaction NAME into every validator's mempool
@@ -136,7 +137,13 @@ nsp=0; nfk=0; for i in $GEN; do u=$(grep -ao 'spec built/used [0-9]*/[0-9]*' "$O
   f=${f#spec forks/waits/lost }; f=${f%%/*}; nfk=$((nfk + ${f:-0})); done
 # under TL_SUBBLK the leader seals sub-block unions instead (node/val_glue.tl
 # vg_sb_*): every validator built and sent sub-blocks, and leaders took them
-if [ -n "${TL_SUBBLK:-}" ] && [ "${TL_SUBBLK:-0}" != 0 ]; then
+# under TL_MP every validator builds its lane and seals the round's union
+# itself (vg_mp_*), and leaders propose their union without building
+if [ "${TL_MP:-0}" != 0 ]; then
+  nr=0; np=0; nh=0; for i in $GEN; do x=$(grep -ao 'mp round/[a-z/]* [0-9/]*' "$OUT/e$i" | tail -1 | sed 's/.* //')
+    echo "  slot $i: mp $x"; nr=$((nr + $(echo "${x:-0}" | cut -d/ -f1))); nh=$((nh + $(echo "${x:-0/0/0/0/0/0/0/0/0/0}" | cut -d/ -f10))); np=$((np + $(echo "${x:-0/0/0/0/0/0/0/0/0/0/0/0}" | cut -d/ -f12))); done
+  [ $nr -gt 0 ] && [ $np -gt 0 ] && [ $nh -gt 0 ] && echo "lanes built, unions proposed and matched: ok ($nr rounds, $np proposed, $nh matched)" || { echo "lanes built, unions proposed and matched: FAIL ($nr rounds, $np proposed, $nh matched)"; fail=1; }
+elif [ -n "${TL_SUBBLK:-}" ] && [ "${TL_SUBBLK:-0}" != 0 ]; then
   nb=0; ni=0; for i in $GEN; do x=$(grep -ao 'subblk req/rin/built/btx/bms/in/used/union/wait/late [0-9/]*' "$OUT/e$i" | tail -1 | sed 's/.* //')
     echo "  slot $i: subblk $x"; nb=$((nb + $(echo "${x:-0/0/0}" | cut -d/ -f3))); ni=$((ni + $(echo "${x:-0/0/0/0/0/0}" | cut -d/ -f6))); done
   [ $nb -gt 0 ] && [ $ni -gt 0 ] && echo "sub-blocks built and taken: ok ($nb built, $ni taken)" || { echo "sub-blocks built and taken: FAIL ($nb built, $ni taken)"; fail=1; }

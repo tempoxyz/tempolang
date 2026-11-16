@@ -2913,6 +2913,80 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   height h+1 built while the union of h is sealed (on the voted parent,
   as speculative builds are), which this does not do yet. Box run:
   q/bj-subblock.sh (in the workspace).
+- **Multi-proposer lanes** (TL_MP=<ms>, tl to tl only; node/val_glue.tl
+  vg_mp_*, on the sub-block builder and sealer): the leader's round trip
+  (request, sub-blocks, serial union seal, then every verifier's replay)
+  is gone. What the consensus allows: src-tl/consensus/simplex.tl is
+  commonware's Simplex as Tempo runs it, one leader a view, notarize and
+  finalize votes and threshold certificates over one 32-byte payload, the
+  parent notarized before a child is proposed; it has no vote over a set
+  of digests, and tempo validators check one leader's
+  TempoConsensusContext and one certificate per block. So the lanes
+  leave Simplex as it is and move agreement on the lane set into
+  determinism: every validator i builds lane i (its sender partition, as
+  a sub-block: selected, executed in build mode, recorded) for view v on
+  the newest block it verified or proposed, and sends it to every peer
+  on channel 6 (tag 0xf8, no request); once it holds all np lanes of
+  (v, parent), or TL_MP ms passed, it seals the union itself
+  (vg_sb_seal: lanes in the view-rotated order (v + j) mod np, records
+  replayed with exec_par_full, no deadline, nothing of its own) under a
+  header every validator derives alike: timestamp the lanes' f+1-th
+  smallest (each lane carries its builder's clock; f faulty lanes can't
+  move it past every honest one; past the parent's), zero beneficiary,
+  no extra data, and the TempoConsensusContext of sx_leader(v). The
+  leader proposes that digest without building (vg_mp_prop), and every
+  validator whose union matched holds it VT_VALID already, so
+  verification is a lookup; the next round opens on the union at once,
+  before its votes (at most two views past the newest block verified or
+  proposed), so lanes for h+1 are built while h is voted on.
+  Safety is Simplex's, unchanged: a union is an ordinary block that
+  node_verify accepts only as its own execution (a digest equal to the
+  one it sealed is that execution; any other is executed in full), so
+  lanes are an optimization, never a source of agreement. A missing lane
+  is empty: the union seals at TL_MP ms with what came, and the leader
+  builds a usual full block (every partition) instead when fewer than
+  2f+1 lanes came or on every 4th view, so an absent validator's
+  partition still lands. An equivocating lane builder (two lanes for one
+  view and parent) makes validators seal different unions: each keeps
+  the first it got, the leader's proposal decides, and the others
+  execute it in full, a cost in speed only. Fork choice is Simplex's; a
+  round is keyed by (view, parent), so another parent for the same view
+  (a leader's block that was not our union, a nullified view) replaces
+  it. State roots agree because each validator executes the union
+  against its own state (a record whose reads differ executes again) and
+  the roots are in the header the digest covers. Near an epoch's end
+  (DKG logs and outcome in extraData, the re-proposal) the round is not
+  opened and the leader builds as usual. Blocks stay tempo's format: a
+  union is a block whose transactions are the lanes concatenated, which
+  a tempo node imports as any other; the flag is tl-only because tempo
+  v1.18.3 drops channel 6, and its zero beneficiary (every sealer must
+  derive the same header; the leader's own fee recipient is not known to
+  the others) sends the fees to the zero address's fee pool, which a
+  version for tempo validators would replace with the leader's
+  configured recipient from the Validator Config. The full version
+  (votes over the np lane digests, a certificate of 2f+1 availability
+  votes per lane, the canonical block the certified lanes concatenated,
+  no leader choice) needs a new vote and certificate in the voter and
+  tempo's; this prototype measures what removing the round trip and the
+  serial seal is worth first. tests/node/tlnet/run.sh with TL_MP=150
+  passes (5 of 7 live, so two lanes always missing: every digest the
+  same across the reshare, restarts and catch-up; lanes built, unions
+  proposed and matched). Hand (5 cores, shared), 4 tl validators,
+  100,000 pre-signed transfers through the mempool files (no RPC
+  intake), 3G gas: main and TL_MP=400 both landed the whole load at the
+  rate it came in (main 99.8k, mp 99.6k; intake-bound, so no capacity
+  figure), and under TL_MP 838 to 866 of each validator's ~880 views
+  were its own union (a lookup, not an execution), 40 to 53 another
+  digest, 13 to 20 usual builds; a lane took 6 to 8 ms and a union's seal
+  13 ms at that load. In-process (scripts/node-build/bench.sh, the
+  sub-blocks' execution, which lanes share): main 25.8k tx/s, four
+  lanes built concurrently 35k, their union replayed 60k, so a height of
+  four 250 ms lanes (~14.5k) sealed serially on each validator is ~490 ms
+  without the ~210-250 ms of consensus main pays (est. ~29.6k tx/s,
+  1.15x; not measured landed). The seal now runs on the same thread as
+  the next lane's build, and is the limit: ~100k needs the replay off
+  that thread and on more cores than the Hand has. Not on main: no
+  measured capacity win. Box run: q/bj-multi-prop.sh (in the workspace).
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
