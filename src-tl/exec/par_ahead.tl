@@ -159,6 +159,7 @@ var pax_k6: [u8; 16] = "TL_PARX_D=";
 var pax_k11: [u8; 16] = "TL_NOCOW=";
 var pax_k12: [u8; 16] = "TL_PARX_OWN=";
 var pax_k13: [u8; 16] = "TL_PARX_SPEC=";
+var pax_k14: [u8; 16] = "TL_PX_FAN=";
 var pax_spec: u64;           // TL_PARX_SPEC (default 1): workers speculate a sender's nonce (handler.tl exec_par_run)
 var pax_lbl5: [u8; 32] = " parx_spec= parx_specbad=";
 var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
@@ -562,6 +563,7 @@ fn pax_init() -> u64 {
     exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
     pax_spec = pax_getenv(b, n, bufaddr(pax_k13), 13, 1);
     exec_par_smode(pax_spec, 0);
+    exec_par_fanmode(pax_getenv(b, n, bufaddr(pax_k14), 10, 0));
     if win == 0 {
         win = 1;
     }
@@ -1715,6 +1717,7 @@ fn pax_summary() -> u64 {
     pax_put5(11, 14);
     put_num(exec_par_ostat(4));
     pax_sched_put();
+    exec_par_fan_put();
     return 0;
 }
 
