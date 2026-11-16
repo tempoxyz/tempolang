@@ -151,4 +151,27 @@ fn exec_par_pforeign(rec: u64, tab: u64, buf: u64, cap: u64) -> u64 {
 @total fn exec_par_trusted(on: u64) -> u64 {
     return 0;
 }
+fn exec_pc_tput(rec: u64, tab: u64, de: u64, dcap: u64) -> u64 {
+    return 2;
+}
+
+fn exec_pc_cls(rec: u64, tabs: u64, stride: u64, n: u64, dstride: u64, set: u64, can: u64) -> u64 {
+    return 2;
+}
+
+fn exec_pc_overlay(on: u64) -> u64 {
+    return 0;
+}
+
+fn exec_pc_lfill(lst: u64, cap: u64) -> u64 {
+    return cap + 1;
+}
+
+fn exec_pc_apply(lst: u64, n: u64) -> u64 {
+    return IF_UNAVAILABLE;
+}
+
+fn exec_pc_take(rec: u64, env: u64) -> u64 {
+    return IF_INVALID;
+}
 @legacy;

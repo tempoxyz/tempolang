@@ -82,7 +82,13 @@ var if_logs_len: u64;
 // buf, cap) in a forked committer takes another partition's record (its
 // write keys into tab, its delta-window sums into the state), and
 // exec_par_trusted(1) has the committer apply records without their read
-// checks.
+// checks. The partition-local form: exec_pc_tput (a record's write keys and
+// delta-window sums into its partition's table), exec_pc_cls (a record
+// against the earlier partitions' tables), exec_pc_overlay(1) (a forked
+// committer keeps its writes to itself), exec_pc_lfill (its writes, one per
+// key, with final values and record hints),
+// exec_pc_apply (the committer writes them) and exec_pc_take (a record
+// taken on its partition's verdict).
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture): no workers
 
 

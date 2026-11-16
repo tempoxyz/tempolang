@@ -206,6 +206,9 @@ fn px_bw_put(kind: u64, a20: u64, k32: u64, v: u64) -> u64 {
 
 fn px_bw_putw(kind: u64, a20: u64, k32: u64, v: u64, wr: u64) -> u64 {
     if px_bwn == PX_BWMAX {
+        if px_ovm == 1 {
+            px_ovfull = 1;
+        }
         px_bw_flush();
         px_bwn = 0;
         px_tr_off = 1;           // the writers are gone with the entries
@@ -269,7 +272,7 @@ fn px_fd_flush() -> u64 {
     let j = 0;
     while j < px_fdn fuel PX_FDMAX {
         let e = px_fd + 96 * j;
-        state_sstore(e, e + 24, e + 56);
+        px_ov_sstore(e, e + 24, e + 56);
         j = j + 1;
     }
     px_fdn = 0;
@@ -489,8 +492,11 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
     if fast == 0 && px_pnn != 0 {
         px_pn_flush();
     }
-    if fast == 0 && px_bwn != 0 {
+    if fast == 0 && px_bwn != 0 && px_ovm == 0 {
         px_bw_flush();
+    }
+    if px_ovm == 1 && px_ov_ok(rec) == 0 {
+        return IF_INVALID;
     }
     let fx = px_fidx;
     px_fidx = 0;
@@ -559,8 +565,24 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                 state_hint_set(load64(p + 128));
                 px_hoff = px_hoff + 1;
             }
-            let st = state_account(p + 8, t, t + 32);
-            if st != load64(p + 32) || tp_load_failed != load64(p + 112) || tp_live_empty != load64(p + 120) {
+            let oe = 0;
+            if px_ovm == 1 {
+                oe = px_bw_find(PX_W_ACCT, p + 8, 0);
+            }
+            if oe != 0 {
+                // this copy's own write (partitioned commit)
+                if load64(p + 32) != IF_OK || load64(p + 112) != 0 || load64(p + 120) != 0 {
+                    return IF_INVALID;
+                }
+                ev_move(t, oe + 64, 32);
+                ev_move(t + 32, oe + 96, 32);
+                if_nonce = load64(oe + 32);
+            }
+            let st = IF_OK;
+            if oe == 0 {
+                st = state_account(p + 8, t, t + 32);
+            }
+            if oe == 0 && (st != load64(p + 32) || tp_load_failed != load64(p + 112) || tp_live_empty != load64(p + 120)) {
                 return px_why(p);
             }
             if st == IF_OK && (if_nonce != load64(p + 40) || hd_eq(t, p + 48, 32) == 0 || hd_eq(t + 32, p + 80, 32) == 0) {
@@ -571,6 +593,9 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                 return IF_INVALID;
             }
         } else if k == PX_R_EXISTS {
+            if px_ovm == 1 && (px_bw_find(PX_W_ACCT, p + 8, 0) != 0 || px_tf_has(px_wha(p + 8, 4)) == 1) {
+                return IF_INVALID;
+            }
             if px_fdn != 0 && px_fd_on(p + 8) == 1 {
                 px_fd_flush();
             }
@@ -578,6 +603,9 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                 return px_why(p);
             }
         } else if k == PX_R_HASST {
+            if px_ovm == 1 && px_tf_has(px_wha(p + 8, 4)) == 1 {
+                return IF_INVALID;
+            }
             if px_fdn != 0 && px_fd_on(p + 8) == 1 {
                 px_fd_flush();
             }
@@ -633,7 +661,7 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
             if note == 1 {
                 px_wnote(p + 8, 0);
             }
-            if note == 0 && px_bw_acct(p) == 1 {
+            if (note == 0 || px_ovm == 1) && px_bw_acct(p) == 1 {
                 px_bw_put(PX_W_ACCT, p + 8, 0, p + 32);
             } else {
                 if px_hon == 1 && load64(p + 104) != 0 {
@@ -691,7 +719,7 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                     state_hint_set(load64(p + 96));
                     px_hoff = px_hoff + 1;
                 }
-                state_sstore(p + 8, p + 32, v);
+                px_ov_sstore(p + 8, p + 32, v);
             }
             px_ocur = ocs;
         }
@@ -1405,6 +1433,433 @@ fn exec_par_ofore(rec: u64) -> u64 {
     }
     px_ocur = oc;
     return 0;
+}
+
+
+// ---- partitioned commit, partition-local (node/import.tl imp_pc_*) --------
+// A union's records split into k contiguous ranges, each checked by one
+// forked committer on its own copy of the state. Before checking, each puts
+// its own records' write keys in its partition's table (shared, read by the
+// later partitions' committers): a cell per key word (px_whk / px_wha) with
+// PC_FPLAIN for a plain write and PC_FDELTA for a delta-window one, the
+// latter with the slot and what the partition's records add to it in all
+// (exec_pc_tput). A record then reads a key an earlier partition wrote
+// only as a delta-window slot read of a slot no earlier partition wrote
+// plainly (else it goes back, exec_pc_cls), the earlier partitions' sums
+// added to its copy first. Its partition's writes, coalesced to one per key
+// with the copy's final value and the node address of its record there (a
+// hint the committer's state takes when it is its own record of the key),
+// go to the committer, which writes them partition by partition
+// (exec_pc_apply): the last partition to write a key holds its value after
+// every partition before it.
+const PC_FPLAIN = 1;
+const PC_FDELTA = 2;
+const PC_DE = 96;                // a delta entry: a20(24) k32(32) sum(32)
+const PC_LE = 128;               // a write: kind, a20(24), k32(32) or nonce, value(32) or balance, codehash(32), hint at +120
+
+var pc_t: [u8; 160];
+
+// A forked committer's copy keeps its writes in px_bw (px_ovm 1): the
+// node state it shares with the committer is only read, so no page of it
+// is copied; px_ovfull is 1 once px_bw filled (and was written to the
+// node, which exec_pc_lfill then reports).
+var px_ovm: u64;
+var px_ovfull: u64;
+
+// 1: this copy's writes go to px_bw from here; 0: those kept so far
+// written to the node state (the committer's own range).
+fn exec_pc_overlay(on: u64) -> u64 {
+    if on == 0 && px_ovm == 1 {
+        if px_fdn != 0 {
+            px_fd_flush();
+        }
+        px_ovm = 0;
+        px_bw_flush();
+    }
+    px_ovm = on;
+    px_ovfull = 0;
+    return IF_OK;
+}
+
+fn px_ov_sstore(a20: u64, k32: u64, v: u64) -> u64 {
+    if px_ovm == 1 {
+        px_bw_put(PX_W_SLOT, a20, k32, v);
+        return IF_OK;
+    }
+    return state_sstore(a20, k32, v);
+}
+
+// 1 when the record's writes all fit the overlay (slots, and accounts
+// that stay nonempty), else 0.
+fn px_ov_ok(rec: u64) -> u64 {
+    let p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        if k == PX_W_DESTROY || k == PX_W_CODE || k == PX_W_CC || (k == PX_W_ACCT && px_bw_acct(p) == 0) {
+            return 0;
+        }
+        p = p + px_oplen(p);
+    }
+    return 1;
+}
+
+
+// A table: its capacity (cells, a power of 2) at tab, cells used at + 8,
+// delta entries at + 16, at + 32 the address of its filter (a bit a key,
+// bit (x >> 40) & mask, the mask at + 40), cells of 16 bytes from + 64.
+// The cell of key word x in the table at tab: its address, the empty one
+// it would take, or 0 when the table is full.
+fn pc_tcell(tab: u64, x: u64) -> u64 {
+    let m = load64(tab) - 1;
+    let i = (x >> 1) & m;
+    let n = 0;
+    while n <= m fuel 18446744073709551615 {
+        let c = tab + 64 + 16 * i;
+        let e = load64(c);
+        if e == 0 || e == x {
+            return c;
+        }
+        i = (i + 1) & m;
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Key word x written with flag f into the table at tab, with ds (delta
+// entries at de, *dn of dcap used) holding slot (a20, k32) and its sum: 0,
+// 1 when full.
+fn pc_bit(tab: u64, x: u64) -> u64 {
+    let b = (x >> 40) & load64(tab + 40);
+    let a = load64(tab + 32) + 8 * (b >> 6);
+    store64(a, load64(a) | (1 << (b & 63)));
+    return 0;
+}
+
+fn pc_tput(tab: u64, x: u64, f: u64) -> u64 {
+    let c = pc_tcell(tab, x);
+    if c == 0 {
+        return 1;
+    }
+    if load64(c) == 0 {
+        pc_bit(tab, x);
+        store64(c, x);
+        store64(c + 8, f);
+        store64(tab + 8, load64(tab + 8) + 1);
+        if 2 * load64(tab + 8) > load64(tab) {
+            return 1;
+        }
+        return 0;
+    }
+    store64(c + 8, load64(c + 8) | f);
+    return 0;
+}
+
+// The delta sum of slot (a20, k32) at word x: d added to its entry (made
+// when new; de entries, dcap of them, count at tab + 16): 0, 1 when full or
+// the word holds another slot.
+fn pc_dput(tab: u64, de: u64, dcap: u64, x: u64, a20: u64, k32: u64, d: u64) -> u64 {
+    let c = pc_tcell(tab, x);
+    if c == 0 {
+        return 1;
+    }
+    if load64(c) == 0 {
+        pc_bit(tab, x);
+        store64(c, x);
+        store64(c + 8, 0);
+        store64(tab + 8, load64(tab + 8) + 1);
+        if 2 * load64(tab + 8) > load64(tab) {
+            return 1;
+        }
+    }
+    let v = load64(c + 8);
+    let e = 0;
+    if (v >> 8) == 0 {
+        let n = load64(tab + 16);
+        if n >= dcap {
+            return 1;
+        }
+        e = de + PC_DE * n;
+        store64(tab + 16, n + 1);
+        ev_move(e, a20, 24);
+        ev_move(e + 24, k32, 32);
+        let z = 0;
+        while z < 4 fuel 4 {
+            store64(e + 56 + 8 * z, 0);
+            z = z + 1;
+        }
+        store64(c + 8, v | PC_FDELTA | ((n + 1) << 8));
+    } else {
+        e = de + PC_DE * ((v >> 8) - 1);
+        if px_eq20(e, a20) == 0 || px_eq32(e + 24, k32) == 0 {
+            return 1;
+        }
+    }
+    let t = bufaddr(pc_t);
+    px_dadd(e + 56, e + 56, d, t);
+    return 0;
+}
+
+// Phase one for the record at rec: its write keys into the table at tab,
+// its delta-window sums into its entries: 0, 1 when full, 2 for a write
+// the partitioned commit does not take (code, a destruction, a config
+// commitment).
+var pc_kd: [u64; 16];
+
+fn exec_pc_tput(rec: u64, tab: u64, de: u64, dcap: u64) -> u64 {
+    let t = bufaddr(pc_t);
+    let nd = 0;
+    let p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        if k == PX_R_SLOT && (load64(p + 112) & 1) == 1 {
+            let x = px_kkey(px_whk(p + 16, p + 40, 3));
+            let q = px_wslot(rec, p + 16, p + 40);
+            if q != 0 {
+                if nd == 16 {
+                    return 1;
+                }
+                pc_kd[nd] = x;
+                nd = nd + 1;
+                px_dsub(t + 96, q + 64, p + 80, t);
+                if pc_dput(tab, de, dcap, x, p + 16, p + 40, t + 96) != 0 {
+                    return 1;
+                }
+            }
+        } else if k == PX_W_SLOT {
+            let x = px_kkey(px_whk(p + 8, p + 32, 3));
+            // a delta-window write was put by its read above
+            let d = 0;
+            let j = 0;
+            while j < nd fuel 16 {
+                if pc_kd[j] == x {
+                    d = 1;
+                }
+                j = j + 1;
+            }
+            if d == 0 {
+                if pc_tput(tab, x, PC_FPLAIN) != 0 {
+                    return 1;
+                }
+            }
+            if pc_tput(tab, px_kkey(px_wha(p + 8, 4)), PC_FPLAIN) != 0 {
+                return 1;
+            }
+        } else if k == PX_W_ACCT {
+            if pc_tput(tab, px_kkey(px_wha(p + 8, 1)), PC_FPLAIN) != 0 {
+                return 1;
+            }
+        } else if k >= PX_W_DESTROY && k != PX_END {
+            return 2;
+        }
+        p = p + px_oplen(p);
+    }
+    return 0;
+}
+
+// The flags of key word x in the tables of the n partitions before this
+// one (tabs, stride bytes apart).
+fn pc_flags(tabs: u64, stride: u64, n: u64, x: u64) -> u64 {
+    let f = 0;
+    let q = 0;
+    while q < n fuel 64 {
+        let tab = tabs + stride * q;
+        let b = (x >> 40) & load64(tab + 40);
+        if ((load64(load64(tab + 32) + 8 * (b >> 6)) >> (b & 63)) & 1) == 1 {
+            let c = pc_tcell(tab, x);
+            if c != 0 && load64(c) == x {
+                f = f | load64(c + 8);
+            }
+        }
+        q = q + 1;
+    }
+    return f;
+}
+
+// The earlier partitions' sums of slot (a20, k32) at word x added to this
+// copy's value of it (the deferred table's when it is there): 0, 1 when an
+// entry holds another slot.
+fn pc_fadd(tabs: u64, stride: u64, n: u64, dstride: u64, x: u64, a20: u64, k32: u64) -> u64 {
+    let t = bufaddr(pc_t);
+    let z = 0;
+    while z < 4 fuel 4 {
+        store64(t + 96 + 8 * z, 0);
+        z = z + 1;
+    }
+    let q = 0;
+    while q < n fuel 64 {
+        let tab = tabs + stride * q;
+        let c = pc_tcell(tab, x);
+        if c != 0 && load64(c) == x && (load64(c + 8) >> 8) != 0 {
+            let e = tab + dstride + PC_DE * ((load64(c + 8) >> 8) - 1);
+            if px_eq20(e, a20) == 0 || px_eq32(e + 24, k32) == 0 {
+                return 1;
+            }
+            px_dadd(t + 96, t + 96, e + 56, t);
+        }
+        q = q + 1;
+    }
+    let e = px_fd_find(a20, k32);
+    if e != 0 {
+        px_dadd(e + 56, e + 56, t + 96, t);
+    } else {
+        e = px_bw_find(PX_W_SLOT, a20, k32);
+        if e != 0 {
+            ev_move(t + 128, e + 64, 32);
+        } else {
+            state_sload(a20, k32, t + 128);
+        }
+        px_dadd(t + 128, t + 128, t + 96, t);
+        if px_ov_sstore(a20, k32, t + 128) == IF_UNAVAILABLE {
+            return 1;
+        }
+    }
+    px_dirty = 1;
+    return 0;
+}
+
+// 1 when key word x is in the set at set (capacity at set, words from set
+// + 64), 0 when it was not (put there now), 2 when the set is full.
+fn pc_seen(set: u64, x: u64) -> u64 {
+    let m = load64(set) - 1;
+    let i = (x >> 1) & m;
+    let n = 0;
+    while n < m fuel 18446744073709551615 {
+        let c = set + 64 + 8 * i;
+        let e = load64(c);
+        if e == x {
+            return 1;
+        }
+        if e == 0 {
+            store64(c, x);
+            return 0;
+        }
+        i = (i + 1) & m;
+        n = n + 1;
+    }
+    return 2;
+}
+
+// Phase two for the record at rec of a partition after n others: 1 when
+// no earlier partition wrote a key it reads (a delta-window slot read only
+// against plain writes, their sums then added to this copy once), else 2.
+// TL_PCOMMIT_CANARY=1 takes every record as clean.
+fn exec_pc_cls(rec: u64, tabs: u64, stride: u64, n: u64, dstride: u64, set: u64, can: u64) -> u64 {
+    if n == 0 {
+        return 1;
+    }
+    let p = rec + 32;
+    while load64(p) != PX_END && load64(p) < PX_W_DESTROY fuel 1048576 {
+        let k = load64(p);
+        let bad = 0;
+        if k == PX_R_SLOT {
+            let x = px_kkey(px_whk(p + 16, p + 40, 3));
+            let f = pc_flags(tabs, stride, n, x);
+            if (load64(p + 112) & 1) == 1 {
+                if (f & PC_FPLAIN) != 0 {
+                    bad = 1;
+                } else if (f & PC_FDELTA) != 0 {
+                    let sn = pc_seen(set, x);
+                    if sn == 2 || (sn == 0 && pc_fadd(tabs, stride, n, dstride, x, p + 16, p + 40) != 0) {
+                        bad = 1;
+                    }
+                }
+            } else if f != 0 {
+                bad = 1;
+            }
+            bad = bad | pc_flags(tabs, stride, n, px_kkey(px_wha(p + 16, 2)));
+        } else if k == PX_R_ACCT {
+            bad = pc_flags(tabs, stride, n, px_kkey(px_wha(p + 8, 1)));
+            if load64(p + 32) != IF_OK {
+                bad = bad | pc_flags(tabs, stride, n, px_kkey(px_wha(p + 8, 4)));
+            }
+        } else if k == PX_R_EXISTS {
+            bad = pc_flags(tabs, stride, n, px_kkey(px_wha(p + 8, 1))) | pc_flags(tabs, stride, n, px_kkey(px_wha(p + 8, 4)));
+        } else if k == PX_R_HASST {
+            bad = pc_flags(tabs, stride, n, px_kkey(px_wha(p + 8, 4)));
+        } else if k == PX_R_CC {
+            bad = pc_flags(tabs, stride, n, px_kkey(px_wha(p + 8, 5)));
+        }
+        if bad != 0 && can == 0 {
+            return 2;
+        }
+        p = p + px_oplen(p);
+    }
+    return 1;
+}
+
+// Phase three: this copy's writes (px_bw, its deferred delta-window slots
+// first put there) into the list at lst (cap entries) with the node
+// address of each key's record here: their count, above cap when they did
+// not fit or px_bw filled.
+fn exec_pc_lfill(lst: u64, cap: u64) -> u64 {
+    if px_fdn != 0 {
+        px_fd_flush();
+    }
+    if px_ovfull == 1 || px_bwn > cap {
+        return cap + 1;
+    }
+    let i = 0;
+    while i < px_bwn fuel PX_BWMAX {
+        let e = px_bw + PX_BWE * i;
+        let l = lst + PC_LE * i;
+        store64(l, load64(e));
+        ev_move(l + 8, e + 8, 24);
+        if load64(e) == PX_W_SLOT {
+            ev_move(l + 32, e + 32, 32);
+            ev_move(l + 64, e + 64, 32);
+            store64(l + 120, state_hint_find(l + 8, l + 32));
+        } else {
+            store64(l + 32, load64(e + 32));
+            ev_move(l + 40, e + 64, 32);
+            ev_move(l + 72, e + 96, 32);
+            store64(l + 120, state_hint_find(l + 8, 0));
+        }
+        i = i + 1;
+    }
+    return px_bwn;
+}
+
+// Committer: the n writes of a partition's list into the node state, each
+// record's hint offered and the record 8 ahead brought into the cache.
+fn exec_pc_apply(lst: u64, n: u64) -> u64 {
+    exec_par_sync();
+    let j = 0;
+    while j < 8 && j < n fuel 8 {
+        state_hint_pf(load64(lst + PC_LE * j + 120));
+        j = j + 1;
+    }
+    let i = 0;
+    while i < n fuel 18446744073709551615 {
+        if i + 8 < n {
+            state_hint_pf(load64(lst + PC_LE * (i + 8) + 120));
+        }
+        let l = lst + PC_LE * i;
+        state_hint_set(load64(l + 120));
+        let r = 0;
+        if load64(l) == PX_W_SLOT {
+            r = state_sstore(l + 8, l + 32, l + 64);
+        } else {
+            r = state_set_account(l + 8, load64(l + 32), l + 40, l + 72);
+        }
+        if r == IF_UNAVAILABLE {
+            return IF_UNAVAILABLE;
+        }
+        i = i + 1;
+    }
+    px_dirty = 1;
+    return IF_OK;
+}
+
+// Committer: the record at rec taken on its partition's verdict, its
+// writes left to exec_pc_apply.
+fn exec_pc_take(rec: u64, env: u64) -> u64 {
+    if_success = load64(rec + 8);
+    if_gas_used = load64(rec + 16);
+    let lo = load64(rec + 24);
+    if_logs_len = load64(rec + lo);
+    if_logs = rec + lo + 8;
+    hd_txg(env, IF_OK);
+    return IF_OK;
 }
 
 @legacy;

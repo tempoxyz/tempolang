@@ -106,6 +106,8 @@ const NB_SBN = 8;
 const NB_SBR = 268435456;
 var nb_sb: u64;
 var nb_sbrec: u64;
+var nb_sb_lcap: u64;             // NB_SB_CAP: a lane's transactions (0: PR_MAXTX / SB)
+var nb_ekc: [u8; 16] = "NB_SB_CAP=";
 var nb_sbsel: [u64; PR_MAXTX];
 var nb_sbrk: [u64; PR_MAXTX];
 var nb_sbn: u64;
@@ -113,7 +115,7 @@ var nb_sb_pmax: u64;
 var nb_sb_psum: u64;
 var nb_sb_uni: u64;
 var nb_sb_ptx: u64;
-var nb_w2: [u8; 160] = "SB parts part_max_us part_sum_us union_us part_tx built_tx_s union_tx_s round_tx_s rep rerun norec at_ms sel_ms bld_ms pc_ok pc_back ";
+var nb_w2: [u8; 160] = "SB parts part_max_us part_sum_us union_us part_tx built_tx_s union_tx_s round_tx_s rep rerun norec at_ms sel_ms bld_ms ";
 
 fn nb_sbw(k: u64, v: u64) -> u64 {
     let i = 0;
@@ -148,7 +150,12 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
         let q = (num + j) % np;
         pr_sb_np = np;
         pr_sb_mask = 1 << q;
-        pr_sb_cap = 0;
+        // a lane is at most its share of the union (NB_SB_CAP to change it):
+        // what the union can't hold would be built for nothing
+        pr_sb_cap = nb_sb_lcap;
+        if pr_sb_cap == 0 {
+            pr_sb_cap = PR_MAXTX / np;
+        }
         let t0 = nb_us();
         let v = pr_subblock(bh, num, ts);
         let dt = nb_us() - t0;
@@ -180,6 +187,7 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
     }
     // the leader: nothing of its own to select, the union with its records
     let t1 = nb_us();
+    imp_sbt_c = 0; imp_sbt_r = 0; imp_sbt_e = 0;
     pr_sb_np = np;
     pr_sb_mask = 0;
     pr_sb_cap = 1;
@@ -203,6 +211,8 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
     pr_sb_union = 0;
     imp_sb_n = 0;
     nb_sb_uni = nb_us() - t1;
+    // per union: block, us, transactions, roots us, seal us, execution ms
+    put('s'); put('b'); put('u'); put(' '); put_num(num); put(' '); put_num(nb_sb_uni); put(' '); put_num(pr_nsel); put(' '); put_num(pr_stg[PR_G_ROOT]); put(' '); put_num(pr_stg[PR_G_SEAL]); put(' '); put_num(pr_ms_exec); put(' '); put_num(imp_sbt_c); put(' '); put_num(imp_sbt_r); put(' '); put_num(imp_sbt_e); put(' '); put_num(exec_par_stat(0)); put(' '); put_num(exec_par_stat(1)); put(' '); put_num(imp_pc_ok); put(' '); put_num(imp_pc_back); put(' '); put_num(imp_pc_wus); put(' '); put_num(imp_pc_fus); put(' '); put_num(imp_pc_aus); put(' '); put_num(imp_pc_ts); put(' '); put_num(imp_pc_ta); put(' '); put_num(imp_pc_tb); put(' '); put_num(imp_pc_tc); put(' '); put_num(imp_pc_tx); put('\n'); imp_pc_tx = 0; imp_pc_aus = 0; imp_pc_ts = 0; imp_pc_ta = 0; imp_pc_tb = 0; imp_pc_tc = 0; imp_pc_ok = 0; imp_pc_back = 0; imp_pc_wus = 0; imp_pc_fus = 0; imp_sbt_c = 0; imp_sbt_r = 0; imp_sbt_e = 0;
     return r;
 }
 
@@ -1624,6 +1634,9 @@ fn main() -> u64 {
     if nb_sb > 0 {
         nb_sbrec = arena_alloc(NB_SBR);
     }
+    nb_sb_lcap = imp_env(bufaddr(nb_ekc), 10, 0);
+    imp_sbt_f = imp_env(bufaddr(imp_sbt_kf), 8, 0);
+    exec_par_time(1);
     nbk_lag = imp_env(bufaddr(nb_ek1), 12, 0);
     nbk_kill = imp_env(bufaddr(nb_ek2), 13, 0);
     nbk_badb = imp_env(bufaddr(nb_ek3), 12, 0);
@@ -1810,8 +1823,6 @@ fn main() -> u64 {
         nb_sbw(12, pr_sb_tat);
         nb_sbw(13, pr_sb_tsel);
         nb_sbw(14, pr_sb_tbld);
-        nb_sbw(15, imp_pc_ok);
-        nb_sbw(16, imp_pc_back);
         put('
 ');
     }

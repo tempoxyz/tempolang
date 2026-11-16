@@ -199,7 +199,6 @@ fn imp_init(chain: u64) -> u64 {
     imp_chain = chain;
     exec_start();                // one-time exec start-up (idempotent)
     imp_px_init();               // TL_PAR workers (in-block parallel execution)
-    imp_pc_init();               // TL_PCOMMIT forks (partitioned commit of a union)
     st_nocow_set(imp_env(bufaddr(imp_nc_k), 9, 1));   // TL_NOCOW (store/state.tl st_x_on)
     trie_init();                 // ordered-trie allocations (idempotent)
     imp_tmp = arena_alloc(64);
@@ -4659,6 +4658,12 @@ var imp_sb_n: u64;
 var imp_sb_rk: [u64; IMP_MAX_TX];
 var imp_sb_beg: u64;
 var imp_sb_rep: u64;            // records replayed
+var imp_sbt_c: u64;
+var imp_sbt_f: u64;
+var imp_sbt_kf: [u8; 16] = "PC_FAST=";
+var imp_sbt_r: u64;
+var imp_sbt_l: u64;
+var imp_sbt_e: u64;
 var imp_sb_rerun: u64;          // records refused (run here)
 var imp_sb_norec: u64;          // builder: transactions run without a record
 
@@ -4692,40 +4697,93 @@ fn imp_sb_run(k: u64, t: u64, env: u64) -> u64 {
 }
 
 // Partitioned commit (TL_PCOMMIT=k, k from 2 to PC_MAXK): a union's
-// records (imp_sb_rk) are checked by k committers forked at its first
-// record, committer c taking the records whose sender (its last 8 bytes,
-// LE) mod k is c, on its copy of the state: each walks every record in
-// order, puts another partition's write keys in its table and adds its
-// delta-window sums (exec_par_pforeign), checks its own record's reads
-// against that table (exec_par_cls: a key another partition wrote sends it
-// back) and then commits it in full on its copy, and posts the verdict in
-// imp_pc_st (1 clean, 2 back; it stops at its first 2). The committer
-// applies each record clean by its verdict without checking its reads
-// (exec_par_trusted), its delta-window slots summed on its own values, so
-// the writes, the receipts and the gas go in the block's order; from the
-// first record sent back (or a transaction that is not the next record)
-// the forks are stopped and the rest commit here as before, from the same
-// state. TL_PCOMMIT_CANARY=1 drops the table check (a record reading
-// another partition's write is taken as recorded).
+// records (imp_sb_rk) are cut into k contiguous ranges, at a change of the
+// sender's residue (its last 8 bytes, LE, mod k) near each k-th, so a
+// sub-block of a union of k stays whole. At the first record the committer
+// forks k - 1 copies of itself and takes range 0 itself, each record
+// checked in full as before but its writes kept to itself (px_bw,
+// exec_pc_overlay: no state page it shares with the forks is written)
+// until the range ends. Fork c takes range c on its copy of the state in
+// three phases (handler_par_tail.tl exec_pc_*): the write keys and
+// delta-window sums of range c - 1's records into that range's table
+// (shared), then, once every range before c has its table, each of its
+// records checked against those tables (a key an earlier range wrote sends
+// it back, save a delta-window slot read, which gets their sums) and
+// committed in full on its copy (overlaid too), then its writes, one per
+// key, with their final values and record hints, into its list (shared),
+// and its verdict posted: the first record sent back (or the range's end).
+// Past range 0 the committer writes its own writes to the state, then
+// takes each record of range c before c's first back without touching the
+// state (exec_pc_take: success, gas and logs from the record) and writes
+// the range's list once it took its last record (exec_pc_apply), so the
+// writes of a range land after every earlier range's. At the first record
+// sent back the committer writes its range's list (the records before
+// it), stops the forks and commits the rest here as before; a record
+// skipped out of order, or a transaction that is not the next record,
+// first writes the records of the range taken so far (range 0: its
+// overlay; else one by one, unchecked, exec_par_trusted).
+// TL_PCOMMIT_CANARY=1 drops the table check (a record reading an earlier
+// range's write is taken as recorded).
 const PC_MAXK = 16;
-const PC_TABN = 1048576;         // cells of a fork's key table
-const PC_KBUF = 1024;            // key words of one record
+const PC_TCAP = 1048576;         // cells of a range's key table, at most
+const PC_DCAP = 131072;          // delta-window slots of a range
+const PC_LCAP = 524288;          // writes of a range's list
+const PC_SCAP = 65536;           // a fork's set of summed slots
+const PC_CTL = 128;              // a range's control block
+const PC_MIN = 1024;             // records a range, at least, for the forks to pay
 var imp_pc_kv: [u8; 16] = "TL_PCOMMIT=";
 var imp_pc_cv: [u8; 24] = "TL_PCOMMIT_CANARY=";
 var imp_pc_k: u64;               // committers (below 2: off)
 var imp_pc_can: u64;
+var imp_pc_rd: u64;              // 1 once the environment was read
 var imp_pc_on: u64;              // forks live for this union
-var imp_pc_st: u64;              // shared: 8 per transaction, the verdict
-var imp_pc_tab: u64;             // private, zero in the committer: a fork's key table
-var imp_pc_buf: u64;
+var imp_pc_ctl: u64;             // shared: PC_CTL bytes a range: table gen, verdict gen, first back, list length, phase times
+var imp_pc_tabs: u64;            // shared: the ranges' tables, PC_TSTR apart (word 3: 1 when it is short)
+var imp_pc_lst: u64;             // shared: the ranges' lists, PC_LCAP writes apart
+var imp_pc_set: u64;             // private, zero here: a fork's summed slots
+var imp_pc_gen: u64;             // the union's generation
 var imp_pc_n: u64;               // forks started
 var imp_pc_pid: [u64; PC_MAXK];
+var imp_pc_lo: [u64; PC_MAXK];
+var imp_pc_hi: [u64; PC_MAXK];
+var imp_pc_f: [u64; PC_MAXK];    // a range's first record back, once imp_pc_fk
+var imp_pc_fk: [u64; PC_MAXK];   // 1 once imp_pc_f is known
+var imp_pc_tsp: [u8; 16];        // a futex wait's timeout
+var imp_pc_cur: u64;             // the range the committer takes from
 var imp_pc_next: u64;            // the record the committer takes next
 var imp_pc_end: u64;             // imp_sb_n at the fork
-var imp_pc_ok: u64;              // records applied on a fork's verdict
+var imp_pc_ok: u64;              // records taken on a fork's verdict or committed in range 0
 var imp_pc_back: u64;            // unions that went back to one committer
+var imp_pc_wus: u64;             // us waiting for verdicts
+var imp_pc_fus: u64;             // us forking
+var imp_pc_aus: u64;             // us writing lists and range 0's overlay
+var imp_pc_t0: u64;              // the fork's start
+var imp_pc_ts: u64;              // the last fork's start, its phases' ends, us from imp_pc_t0
+var imp_pc_ta: u64;
+var imp_pc_tb: u64;
+var imp_pc_tc: u64;
+var imp_pc_tx: u64;              // the slowest fork's us in exec_par_commit
+
+const PC_BITS = 1048576;         // a table's filter, bits
+const PC_DSTR = 64 + 16 * PC_TCAP;
+const PC_FSTR = 64 + 16 * PC_TCAP + 96 * PC_DCAP;
+const PC_TSTR = 64 + 16 * PC_TCAP + 96 * PC_DCAP + PC_BITS / 8;
+
+fn imp_pc_map(n: u64, shared: u64) -> u64 {
+    // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, or MAP_PRIVATE | ...
+    let fl = 16418;
+    if shared == 1 {
+        fl = 16417;
+    }
+    let m = syscall6(9, 0, n, 3, fl, 18446744073709551615, 0);
+    if m > 18446744073709547520 {
+        return 0;
+    }
+    return m;
+}
 
 fn imp_pc_init() -> u64 {
+    imp_pc_rd = 1;
     let k = imp_env(bufaddr(imp_pc_kv), 11, 0);
     if k > PC_MAXK {
         k = PC_MAXK;
@@ -4734,30 +4792,27 @@ fn imp_pc_init() -> u64 {
     if k < 2 {
         return 0;
     }
-    // MAP_SHARED | MAP_ANONYMOUS
-    let m = syscall6(9, 0, 8 * IMP_MAX_TX + 4096, 3, 33, 18446744073709551615, 0);
-    if m > 18446744073709547520 {
+    imp_pc_ctl = imp_pc_map(PC_CTL * PC_MAXK, 1);
+    imp_pc_tabs = imp_pc_map(PC_TSTR * k, 1);
+    imp_pc_lst = imp_pc_map(PC_LE * PC_LCAP * k, 1);
+    imp_pc_set = imp_pc_map(64 + 8 * PC_SCAP, 0);
+    if imp_pc_ctl == 0 || imp_pc_tabs == 0 || imp_pc_lst == 0 || imp_pc_set == 0 {
         return 0;
     }
-    // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE: never written here past
-    // its capacity word, so each fork starts with an empty table
-    let t = syscall6(9, 0, 64 + 16 * PC_TABN, 3, 16418, 18446744073709551615, 0);
-    if t > 18446744073709547520 {
-        return 0;
-    }
-    store64(t, PC_TABN);
-    imp_pc_st = m;
-    imp_pc_tab = t;
-    imp_pc_buf = arena_alloc(8 * PC_KBUF);
     imp_pc_k = k;
     return 0;
 }
 
+// Fork c's pid (0: none, all ones: its fork failed).
+fn imp_pc_gpid(c: u64) -> u64 {
+    return imp_pc_pid[c];
+}
+
 fn imp_pc_stop() -> u64 {
-    let i = 0;
+    let i = 1;
     while i < imp_pc_n fuel PC_MAXK {
-        let pid = imp_pc_pid[i];
-        if pid != 0 {
+        let pid = imp_pc_gpid(i);
+        if pid != 0 && pid != 18446744073709551615 {
             syscall6(62, pid, 9, 0, 0, 0, 0);    // kill(pid, SIGKILL)
             while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
             }
@@ -4765,75 +4820,216 @@ fn imp_pc_stop() -> u64 {
         }
         i = i + 1;
     }
+    i = 0;
+    while i < PC_MAXK fuel PC_MAXK {
+        imp_pc_pid[i] = 0;
+        i = i + 1;
+    }
     imp_pc_n = 0;
     imp_pc_on = 0;
     return 0;
 }
 
-// Fork c: the records from k0 on, as the comment above says; never returns.
-fn imp_pc_child(c: u64, k0: u64, env: u64) -> u64 {
-    px_hon = 0;
-    let poisoned = 0;
-    let nk = 0;
-    let k = k0;
-    while k < imp_pc_end fuel IMP_MAX_TX {
-        let rec = imp_sb_rk[k];
-        if rec == 0 {
-            break;
+fn imp_pc_res(k: u64) -> u64 {
+    return load64(imp_senders + k * 32 + 12) % imp_pc_k;
+}
+
+fn imp_pc_zero(a: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 18446744073709551615 {
+        store64(a + 8 * i, 0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A table's capacity for r records: a power of 2, 8 cells a record.
+fn imp_pc_cap(r: u64) -> u64 {
+    let c = 1024;
+    while c < 8 * r && c < PC_TCAP fuel 64 {
+        c = 2 * c;
+    }
+    return c;
+}
+
+// Spins until the word at a is v: 1, else 0 when the parent pp is gone.
+fn imp_pc_spin(a: u64, v: u64, pp: u64) -> u64 {
+    let i = 0;
+    while load64(a) != v fuel 18446744073709551615 {
+        i = i + 1;
+        if i > 256 {
+            syscall6(24, 0, 0, 0, 0, 0, 0);
         }
-        if load64(imp_senders + k * 32 + 12) % imp_pc_k != c {
-            if poisoned == 0 {
-                nk = nk + exec_par_pforeign(rec, imp_pc_tab, imp_pc_buf, PC_KBUF);
-                if nk > PC_TABN / 2 {
-                    poisoned = 1;        // past half full (or a record's keys did not fit)
-                }
+        if (i & 4095) == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Sleeps until the word at a is v (FUTEX_WAIT, shared, 1 ms at a time): 1,
+// else 0 when fork pid is gone without it.
+fn imp_pc_fwait(a: u64, v: u64, pid: u64) -> u64 {
+    if pid == 0 || pid == 18446744073709551615 {
+        if load64(a) == v {
+            return 1;
+        }
+        return 0;
+    }
+    while load64(a) != v fuel 18446744073709551615 {
+        let x = load64(a);
+        store64(bufaddr(imp_pc_tsp), 0);
+        store64(bufaddr(imp_pc_tsp) + 8, 1000000);
+        syscall6(202, a, 0, x & 4294967295, bufaddr(imp_pc_tsp), 0, 0);
+        if load64(a) != v && syscall6(61, pid, bufaddr(imp_px_st), 1, 0, 0, 0) != 0 {
+            if load64(a) == v {
+                return 1;
             }
-        } else {
-            let s = 2;
-            if poisoned == 0 && (imp_pc_can == 1 || exec_par_cls(rec, imp_pc_tab, 0, 1, 1) == 1) {
-                exec_par_full(1);
-                if exec_par_commit(rec, env) == IF_OK {
-                    s = 1;
-                }
-            }
-            store64(imp_pc_st + 8 * k, s);
-            if s == 2 {
-                break;
-            }
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// Fork c (from 1): table c - 1, then range c, as the comment above says;
+// never returns.
+fn imp_pc_child(c: u64, pp: u64, env: u64) -> u64 {
+    px_hon = 0;
+    let lo = imp_pc_lo[c];
+    let hi = imp_pc_hi[c];
+    let g = imp_pc_gen;
+    let ctl = imp_pc_ctl + PC_CTL * c;
+    store64(ctl + 32, imp_now_us());
+    let tq = c - 1;
+    let tab = imp_pc_tabs + PC_TSTR * tq;
+    let cap = imp_pc_cap(imp_pc_hi[tq] - imp_pc_lo[tq]);
+    store64(tab, cap);
+    store64(tab + 8, 0);
+    store64(tab + 16, 0);
+    store64(tab + 24, 0);
+    store64(tab + 32, tab + PC_FSTR);
+    store64(tab + 40, PC_BITS - 1);
+    imp_pc_zero(tab + PC_FSTR, PC_BITS / 64);
+    imp_pc_zero(tab + 64, 2 * cap);
+    let k = imp_pc_lo[tq];
+    while k < imp_pc_hi[tq] fuel IMP_MAX_TX {
+        let rec = imp_sb_rk[k];
+        if rec == 0 || exec_pc_tput(rec, tab, tab + PC_DSTR, PC_DCAP) != 0 {
+            store64(tab + 24, 1);
+            break;
         }
         k = k + 1;
     }
+    store64(ctl + 40, imp_now_us());
+    store64(imp_pc_ctl + PC_CTL * tq, g);
+    let f = hi;
+    let q = 0;
+    while q < c fuel PC_MAXK {
+        if imp_pc_spin(imp_pc_ctl + PC_CTL * q, g, pp) == 0 {
+            syscall6(231, 0, 0, 0, 0, 0, 0);
+        }
+        if load64(imp_pc_tabs + PC_TSTR * q + 24) != 0 {
+            f = lo;
+        }
+        q = q + 1;
+    }
+    store64(imp_pc_set, PC_SCAP);
+    store64(ctl + 72, 0);
+    exec_pc_overlay(1);
+    k = lo;
+    while k < f fuel IMP_MAX_TX {
+        let rec = imp_sb_rk[k];
+        if rec == 0 || exec_pc_cls(rec, imp_pc_tabs, PC_TSTR, c, PC_DSTR, imp_pc_set, imp_pc_can) != 1 {
+            f = k;
+            break;
+        }
+        let u1 = imp_now_us();
+        exec_par_full(1);
+        let cr = exec_par_commit(rec, env);
+        store64(ctl + 72, load64(ctl + 72) + imp_now_us() - u1);
+        if cr != IF_OK {
+            f = k;
+            break;
+        }
+        k = k + 1;
+    }
+    exec_par_full(0);
+    store64(ctl + 48, imp_now_us());
+    let lst = imp_pc_lst + PC_LE * PC_LCAP * c;
+    let n = exec_pc_lfill(lst, PC_LCAP);
+    if n > PC_LCAP {
+        f = lo;
+        n = 0;
+    }
+    store64(ctl + 56, imp_now_us());
+    store64(ctl + 16, f);
+    store64(ctl + 24, n);
+    store64(ctl + 8, g);
+    syscall6(202, ctl + 8, 1, 2147483647, 0, 0, 0);    // FUTEX_WAKE (shared)
     syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
 
-fn imp_pc_fork(k0: u64, env: u64) -> u64 {
+// The ranges of the n records from 0 (imp_pc_lo / imp_pc_hi).
+fn imp_pc_cut(n: u64) -> u64 {
+    let kk = imp_pc_k;
+    imp_pc_lo[0] = 0;
+    let c = 1;
+    while c < kk fuel PC_MAXK {
+        let t = c * n / kk;
+        let lim = t + n / (2 * kk);
+        let j = t;
+        let cut = t;
+        while j < lim && j < n fuel IMP_MAX_TX {
+            if j > 0 && imp_pc_res(j) != imp_pc_res(j - 1) {
+                cut = j;
+                break;
+            }
+            j = j + 1;
+        }
+        if cut < imp_pc_lo[c - 1] {
+            cut = imp_pc_lo[c - 1];
+        }
+        imp_pc_hi[c - 1] = cut;
+        imp_pc_lo[c] = cut;
+        c = c + 1;
+    }
+    imp_pc_hi[kk - 1] = n;
+    return 0;
+}
+
+fn imp_pc_fork(env: u64) -> u64 {
+    let f0 = imp_now_us();
+    imp_pc_t0 = f0;
     exec_par_sync();
     flush();
-    let k = k0;
-    while k < imp_sb_n fuel IMP_MAX_TX {
-        store64(imp_pc_st + 8 * k, 0);
-        k = k + 1;
-    }
     imp_pc_end = imp_sb_n;
-    imp_pc_next = k0;
+    imp_pc_gen = imp_pc_gen + 1;
+    imp_pc_cut(imp_sb_n);
+    imp_pc_next = 0;
+    imp_pc_cur = 0;
+    let c = 0;
+    while c < imp_pc_k fuel PC_MAXK {
+        imp_pc_fk[c] = 0;
+        imp_pc_pid[c] = 0;
+        c = c + 1;
+    }
     state_fork_skip(1);
     exec_fork_wipe(1);
     let pp = syscall6(39, 0, 0, 0, 0, 0, 0);
-    let c = 0;
+    c = 1;
     let bad = 0;
     while c < imp_pc_k fuel PC_MAXK {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
             imp_pdeath(pp);
-            imp_pc_child(c, k0, env);
+            imp_pc_child(c, pp, env);
         }
         if slt(pid, 0) == 1 {
             bad = 1;
-            imp_pc_pid[c] = 0;
-        } else {
-            imp_pc_pid[c] = pid;
+            pid = 18446744073709551615;
         }
+        imp_pc_pid[c] = pid;
         c = c + 1;
     }
     imp_pc_n = imp_pc_k;
@@ -4842,68 +5038,176 @@ fn imp_pc_fork(k0: u64, env: u64) -> u64 {
     imp_pc_on = 1;
     if bad == 1 {
         imp_pc_stop();
+    } else {
+        exec_pc_overlay(1);
     }
+    imp_pc_fus = imp_pc_fus + imp_now_us() - f0;
     return 0;
 }
 
-// The verdict on record k (0: none, its fork gone).
-fn imp_pc_wait(k: u64) -> u64 {
-    let a = imp_pc_st + 8 * k;
-    let v = load64(a);
-    if v != 0 {
-        return v;
+// Range c's first record back, waiting for its verdict (its lo when its
+// fork is gone without one).
+fn imp_pc_wait(c: u64) -> u64 {
+    if imp_pc_fk[c] == 1 {
+        return imp_pc_f[c];
     }
-    let c = load64(imp_senders + k * 32 + 12) % imp_pc_k;
-    let pid = imp_pc_pid[c];
-    let i = 0;
-    while v == 0 fuel 18446744073709551615 {
-        i = i + 1;
-        if (i & 65535) == 0 {
-            // gone without a verdict: reaped here
-            if pid == 0 || syscall6(61, pid, 0, 1, 0, 0, 0) != 0 {
-                imp_pc_pid[c] = 0;
-                v = load64(a);
-                break;
-            }
-        }
-        v = load64(a);
+    let t0 = imp_now_us();
+    let ctl = imp_pc_ctl + PC_CTL * c;
+    let f = imp_pc_lo[c];
+    if imp_pc_fwait(ctl + 8, imp_pc_gen, imp_pc_gpid(c)) == 1 {
+        f = load64(ctl + 16);
+    } else {
+        store64(ctl + 24, 0);
     }
-    return v;
+    imp_pc_f[c] = f;
+    imp_pc_fk[c] = 1;
+    imp_pc_wus = imp_pc_wus + imp_now_us() - t0;
+    return f;
 }
 
-// Record k on its fork's verdict: 1 when applied, 2 on a failed write
+// Range 0's writes (the committer's overlay) into the node state.
+fn imp_pc_own() -> u64 {
+    let a0 = imp_now_us();
+    let r = exec_pc_overlay(0);
+    imp_pc_aus = imp_pc_aus + imp_now_us() - a0;
+    imp_pc_cur = 1;
+    return r;
+}
+
+// Range c's list (the writes of its records before its first back) into
+// the node state.
+fn imp_pc_apply(c: u64) -> u64 {
+    imp_pc_cur = c + 1;
+    let a0 = imp_now_us();
+    let ctl = imp_pc_ctl + PC_CTL * c;
+    let r = exec_pc_apply(imp_pc_lst + PC_LE * PC_LCAP * c, load64(ctl + 24));
+    imp_pc_aus = imp_pc_aus + imp_now_us() - a0;
+    // the slowest fork's phases, from the fork's start
+    if load64(ctl + 32) - imp_pc_t0 > imp_pc_ts {
+        imp_pc_ts = load64(ctl + 32) - imp_pc_t0;
+    }
+    if load64(ctl + 40) - imp_pc_t0 > imp_pc_ta {
+        imp_pc_ta = load64(ctl + 40) - imp_pc_t0;
+    }
+    if load64(ctl + 48) - imp_pc_t0 > imp_pc_tb {
+        imp_pc_tb = load64(ctl + 48) - imp_pc_t0;
+    }
+    if load64(ctl + 56) - imp_pc_t0 > imp_pc_tc {
+        imp_pc_tc = load64(ctl + 56) - imp_pc_t0;
+    }
+    if load64(ctl + 72) > imp_pc_tx {
+        imp_pc_tx = load64(ctl + 72);
+    }
+    return r;
+}
+
+// Ends the partitioned commit: the records taken so far written (range 0:
+// the overlay; else one by one, unchecked: their fork checked them), the
+// forks stopped.
+fn imp_pc_settle(env: u64) -> u64 {
+    if imp_pc_on == 0 {
+        return IF_OK;
+    }
+    let r = IF_OK;
+    let c = imp_pc_cur;
+    if c == 0 {
+        r = imp_pc_own();
+    } else if c < imp_pc_k && imp_pc_next > imp_pc_lo[c] {
+        exec_par_trusted(1);
+        let k = imp_pc_lo[c];
+        while k < imp_pc_next && r == IF_OK fuel IMP_MAX_TX {
+            r = exec_par_commit(imp_sb_rk[k], env);
+            k = k + 1;
+        }
+        exec_par_trusted(0);
+        if r != IF_UNAVAILABLE {
+            r = IF_OK;
+        }
+    }
+    imp_pc_stop();
+    imp_pc_back = imp_pc_back + 1;
+    return r;
+}
+
+// Record k of the partitioned commit: 1 when taken, 2 on a failed write
 // (IF_UNAVAILABLE), else 0 (the forks stopped: commit it here).
 fn imp_pc_take(k: u64, env: u64) -> u64 {
-    if k != imp_pc_next || imp_pc_wait(k) != 1 {
-        imp_pc_stop();
-        imp_pc_back = imp_pc_back + 1;
+    if k != imp_pc_next || k >= imp_pc_end {
+        if imp_pc_settle(env) != IF_OK {
+            return 2;
+        }
         return 0;
     }
-    exec_par_trusted(1);
-    let r = exec_par_commit(imp_sb_rk[k], env);
-    exec_par_trusted(0);
-    if r == IF_OK {
+    if imp_pc_cur == 0 && k >= imp_pc_hi[0] {
+        if imp_pc_own() != IF_OK {
+            imp_pc_stop();
+            return 2;
+        }
+    }
+    let c = imp_pc_cur;
+    if c == 0 {
+        exec_par_full(1);
+        let r = exec_par_commit(imp_sb_rk[k], env);
+        exec_par_full(0);
+        if r == IF_UNAVAILABLE {
+            imp_pc_stop();
+            return 2;
+        }
+        if r != IF_OK {
+            if imp_pc_settle(env) != IF_OK {
+                return 2;
+            }
+            return 0;
+        }
         imp_pc_next = k + 1;
         imp_pc_ok = imp_pc_ok + 1;
         return 1;
     }
-    imp_pc_stop();
-    if r == IF_UNAVAILABLE {
-        return 2;
+    while c < imp_pc_k && k >= imp_pc_hi[c] fuel PC_MAXK {
+        c = c + 1;               // an empty range
+        imp_pc_cur = c;
     }
-    imp_pc_back = imp_pc_back + 1;
-    return 0;
+    if c >= imp_pc_k {
+        imp_pc_stop();
+        return 0;
+    }
+    let f = imp_pc_wait(c);
+    if k >= f {
+        let r = imp_pc_apply(c);
+        imp_pc_stop();
+        imp_pc_back = imp_pc_back + 1;
+        if r != IF_OK {
+            return 2;
+        }
+        return 0;
+    }
+    exec_pc_take(imp_sb_rk[k], env);
+    imp_pc_next = k + 1;
+    imp_pc_ok = imp_pc_ok + 1;
+    if k + 1 == imp_pc_hi[c] {
+        if imp_pc_apply(c) != IF_OK {
+            imp_pc_stop();
+            return 2;
+        }
+        if k + 1 == imp_pc_end {
+            imp_pc_stop();
+        }
+    }
+    return 1;
 }
 
 fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
     // a record's hints are its builder's node addresses: never offered here
     let ho = px_hon;
     px_hon = 0;
-    if k == 0 && imp_pc_k > 1 {
+    if imp_pc_rd == 0 {
+        imp_pc_init();
+    }
+    if k == 0 && imp_pc_k > 1 && imp_sb_n >= PC_MIN * imp_pc_k {
         if imp_pc_on == 1 {
             imp_pc_stop();
         }
-        imp_pc_fork(0, env);
+        imp_pc_fork(env);
     }
     if imp_pc_on == 1 {
         let pr = imp_pc_take(k, env);
@@ -4918,6 +5222,9 @@ fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
         }
     }
     exec_par_full(1);
+    if imp_sbt_f == 1 {
+        exec_par_fast(1);
+    }
     let r = exec_par_commit(imp_sb_rk[k], env);
     exec_par_full(0);
     px_hon = ho;
@@ -5477,7 +5784,11 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             if imp_px_on != 0 {
                 s = imp_px_exec(k, t, env);
             } else if k < imp_sb_n && imp_sb_rk[k] != 0 {
+                let sbt0 = imp_now_us();
                 s = imp_sb_commit(k, t, env);
+                imp_sbt_c = imp_sbt_c + imp_now_us() - sbt0;
+            } else if imp_pc_on == 1 && imp_pc_settle(env) != IF_OK {
+                return U_EXEC;
             } else if imp_sb_rec == 1 {
                 s = imp_sb_run(k, t, env);
             } else {
@@ -5508,7 +5819,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         if lt0 != 0 {
             rt0 = imp_px_us();
         }
+        let sbr0 = imp_now_us();
         let e = imp_receipt_put(t, kk, imp_gas_sum);
+        imp_sbt_r = imp_sbt_r + imp_now_us() - sbr0;
         if rt0 != 0 {
             imp_px_trc = imp_px_trc + imp_px_us() - rt0;
         }
@@ -5533,13 +5846,15 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let xf = fld(inner, I_EXTRA);
     if_extra = po[xf];
     if_extra_len = pl[xf];
-    if imp_pc_on == 1 {
-        imp_pc_stop();
+    let sbe0 = imp_now_us();
+    if imp_pc_settle(env) != IF_OK {
+        return U_EXEC;
     }
     exec_par_sync();
     if exec_block_end(env) != IF_OK {
         return U_EXEC;
     }
+    imp_sbt_e = imp_sbt_e + imp_now_us() - sbe0;
     if if_bh_miss == 1 || tp_bh_hit == 1 {
         tp_bh_guard = 0;
         return U_EXEC;           // BLOCKHASH of a block the ring lacks
