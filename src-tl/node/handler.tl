@@ -841,14 +841,13 @@ fn hd_paused_peek(a20: u64) -> u64 {
 }
 
 // d = ceil(gas * price / 1e12) (calc_gas_balance_spending), price a word.
-@total fn hd_spend(d: AmountW, gas: Gas, price: PriceW) -> u64 {
-    let g = hd_tw(16);
-    w_set64(g, gas);
-    w_mul(d, g, price);
-    w_set64(g, HD_SCALE - 1);
-    w_add(d, d, g);
-    w_set64(g, HD_SCALE);
-    w_div(d, d, g);
+@total @span(d, 32, price, 32) fn hd_spend(d: AmountW, gas: Gas, price: PriceW) -> u64 {
+    w_set64(hd_tw(16), gas);
+    w_mul(d, hd_tw(16), price);
+    w_set64(hd_tw(16), HD_SCALE - 1);
+    w_add(d, d, hd_tw(16));
+    w_set64(hd_tw(16), HD_SCALE);
+    w_div(d, d, hd_tw(16));
     return 0;
 }
 
@@ -1052,12 +1051,11 @@ var hd_fp_b: u64;     // 64 bytes scratch
 }
 
 // out = amount_in * 9970 / 10000 (compute_amount_out)
-@total fn hd_amm_out(out: u64, a: u64) -> u64 {
-    let g = hd_fpw(15);
-    w_set64(g, 9970);
-    w_mul(out, a, g);
-    w_set64(g, 10000);
-    w_div(out, out, g);
+@total @span(out, 32, a, 32) fn hd_amm_out(out: u64, a: u64) -> u64 {
+    w_set64(hd_fpw(15), 9970);
+    w_mul(out, a, hd_fpw(15));
+    w_set64(hd_fpw(15), 10000);
+    w_div(out, out, hd_fpw(15));
     return 0;
 }
 

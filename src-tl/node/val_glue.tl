@@ -309,10 +309,54 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vg_n_st_hit);
         na_eput(47);
         na_enum(vg_n_st_ms);
+        na_eputs(vg_m_st3, 48);
+        na_enum(vg_n_stf_parse);
+        na_eput(47);
+        na_enum(pr_n_spf_par);
+        na_eput(47);
+        na_enum(pr_n_spf_build);
+        na_eput(47);
+        na_enum(pr_n_spf_seal);
+        na_eput(47);
+        na_enum(pr_spf_code);
+        na_eput(47);
+        na_enum(pr_spf_sk);
+        na_eput(47);
+        na_enum(vt_n_spec_cls);
+        na_eput(47);
+        na_enum(vg_n_stf_miss_n);
         na_eputs(vg_m_st2, 24);
         na_enum(vg_n_st_carry);
         na_eput(47);
         na_enum(vg_n_st_add);
+    }
+    if vg_sb_on == 1 {
+        na_eputs(vg_m_sb, 72);
+        na_enum(vg_n_sb_req);
+        na_eput(47);
+        na_enum(vg_n_sb_rin);
+        na_eput(47);
+        na_enum(vg_n_sb_built);
+        na_eput(47);
+        na_enum(vg_n_sb_btx);
+        na_eput(47);
+        na_enum(vg_n_sb_bms);
+        na_eput(47);
+        na_enum(vg_n_sb_in);
+        na_eput(47);
+        na_enum(vg_n_sb_used);
+        na_eput(47);
+        na_enum(vg_n_sb_union);
+        na_eput(47);
+        na_enum(vg_n_sb_wait);
+        na_eput(47);
+        na_enum(vg_n_sb_late);
+        na_eputs(vg_m_sb2, 32);
+        na_enum(imp_sb_rep);
+        na_eput(47);
+        na_enum(imp_sb_rerun);
+        na_eput(47);
+        na_enum(imp_sb_norec);
     }
     if dw_on == 1 {
         na_eputs(vg_m_dw, 64);
@@ -887,10 +931,14 @@ fn vg_vx_line(num: u64) -> u64 {
 // of the CPUs this process may run on (sched_getaffinity), so four
 // validators on one box split it, and none below eight CPUs, where two
 // workers lose to sequential verification. Verified blocks then run on
-// persistent TL_PAR workers (node/vpx.tl) without anyone setting TL_PAR;
-// built blocks stay sequential (node/import.tl imp_px_init: TL_PAR_BUILD
-// defaults to 0 under this default). TL_PAR=<n> in the environment still
-// wins (and builds in parallel too), TL_PAR=0 turns the workers off.
+// persistent TL_PAR workers (node/vpx.tl) without anyone setting TL_PAR,
+// and so do built blocks: TL_WARM_BUILD defaults to 1 here (node/import.tl
+// imp_wm_hand), the speculative builder posting its block to the same
+// workers rather than forking its own (TL_PAR_BUILD stays 0 under this
+// default, so a build the workers cannot take runs sequentially). On a
+// 22-CPU slice shared by four validators that is 5 workers each, the
+// setting box 20e5 measured. TL_PAR=<n> in the environment still wins,
+// TL_WARM_BUILD=0 keeps builds off the workers, TL_PAR=0 turns them off.
 var vg_cpu: [u8; 128];
 fn vg_par_default() -> u64 {
     let nb = syscall6(204, 0, 128, bufaddr(vg_cpu), 0, 0, 0);
@@ -908,6 +956,7 @@ fn vg_par_default() -> u64 {
         w = 0;
     }
     imp_px_dflt = w;
+    imp_wm_dflt = 1;
     return 0;
 }
 
@@ -1317,6 +1366,12 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 fn node_tx_in(p: u64, n: u64) -> u64 {
     if n >= 2 && load8(p) == VG_ST_TAG && (load8(p + 1) == 1 || load8(p + 1) == 2) {
         return vg_st_in(p, n);
+    }
+    if n >= 2 && load8(p) == VG_SB_REQ && load8(p + 1) == 1 {
+        return vg_sb_req_in(p, n);
+    }
+    if n >= 2 && load8(p) == VG_SB_BLK && load8(p + 1) == 1 {
+        return vg_sb_blk_in(p, n);
     }
     // the mempool process admits peers' transactions (node/spv.tl)
     if spv_role == 1 {
@@ -1774,6 +1829,9 @@ var vg_n_st_carry: u64;         // transactions sent with their bytes
 var vg_n_st_add: u64;           // received ones our pool lacked, added
 var vg_m_st: [u8; 48] = " stream sent/in/built/fail/miss/late/hit/ms ";
 var vg_m_st2: [u8; 24] = " stream carried/added ";
+var vg_m_st3: [u8; 48] = " stream fail parse/parent/build/seal/missn ";
+var vg_n_stf_parse: u64;
+var vg_n_stf_miss_n: u64;       // hashes missing, summed over missed selections
 
 @total @once fn vg_st_init() -> u64 {
     if vg_st_tx == 0 {
@@ -1899,7 +1957,8 @@ const VG_CO_WAIT_MS = 300;
 // A rebuilt streamed block of view v (vg_co): our next block forks on it
 // now, as on a verified proposal (vg_spec_want), with the stream's epoch.
 fn vg_co_want(digest: u64, v: u64, e: u64) -> u64 {
-    if vg_co == 0 || vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 {
+    // sub-block rounds build on the leader's request instead (vg_spec_want)
+    if vg_co == 0 || vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 || vg_sb_cfg() == 1 {
         return 0;
     }
     if e != sx_hook_epoch || (e == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && mem_eq(bufaddr(vg_sp_par), digest, 32) == 1))) {
@@ -1976,6 +2035,7 @@ fn vg_st_try() -> u64 {
         let m = load64(h + 32);
         if m > n || (h - b) + VG_ST_REC + m > n {
             vg_n_st_fail = vg_n_st_fail + 1;
+            vg_n_stf_parse = vg_n_stf_parse + 1;
             return 0;
         }
         if m > 0 && mp_find(h) == MP_NONE && mp_add(h + VG_ST_REC, m) == 1 {
@@ -1990,6 +2050,17 @@ fn vg_st_try() -> u64 {
         let s = mp_find(h);
         if s == MP_NONE {
             vg_n_st_miss = vg_n_st_miss + 1;
+            while i < k fuel PR_MAXTX {
+                if mp_find(h) == MP_NONE {
+                    vg_n_stf_miss_n = vg_n_stf_miss_n + 1;
+                }
+                if ver == 2 {
+                    h = h + VG_ST_REC + load64(h + 32);
+                } else {
+                    h = h + 32;
+                }
+                i = i + 1;
+            }
             return 0;
         }
         pr_sel[i] = s;
@@ -2052,6 +2123,529 @@ fn vg_st_try() -> u64 {
         i = i + 1;
     }
     return 0;
+}
+
+// --- sub-blocks (TL_SUBBLK, tl to tl only) -----------------------------------
+//
+// TL_SUBBLK=<ms> (0 or unset: off) splits a block's build among the round's
+// vd_n participants by sender (node/propose.tl pr_sb_*). The leader, asked
+// to propose, sends its gossip peers (the "G" lines: tl validators only,
+// as tempo drops channel 6) a request (tag VG_SB_REQ, version 1: epoch,
+// view, parent view, timestamp, parent digest, leader key, fee recipient,
+// a zero word and the partition count np), then builds its own partition's
+// sub-block while the others build theirs. Participant i, on a request
+// from the leader, selects and executes partition i of its pool on that
+// parent with those header fields (pr_subblock, at most TL_SUBBLK_BUILD
+// ms, default VG_SB_BMS, each transaction recorded as a TL_PAR worker
+// records it: node/import.tl imp_sb_run) and sends the leader what
+// executed (tag VG_SB_BLK, version 1: epoch, view, parent digest, i, the
+// count, then per transaction its hash, the length of its bytes (always
+// sent), its record's length (0: none), the bytes and
+// the record, each padded to 8). The leader waits until every partition's
+// sub-block came, or TL_SUBBLK ms passed (node_propose returns 0
+// meanwhile and the voter asks again), not waiting for a partition that
+// missed the last VG_SB_MISS rounds (a validator that does not speak
+// this: a tempo node drops these messages). It then selects the missing
+// partitions itself and executes the union in build mode: sub-blocks in
+// the order (view + j) mod np, j = 0..np-1, each in its builder's order,
+// then its own selection. A record replays only while every read it made
+// answers the same on the leader's state (imp_sb_commit); anything else
+// executes there, and a transaction that does not import in the union is
+// struck as in any build. The sealed block is an ordinary block: its
+// digest, roots and receipts are the leader's execution's, and verifiers
+// import it as any other, so nothing a peer sends is taken on trust: a
+// wrong or withheld sub-block costs only what it would have added.
+const VG_SB_REQ = 0xf7;
+const VG_SB_BLK = 0xf8;
+const VG_SB_NMAX = 8;
+const VG_SB_CAP = 16711680;     // a sub-block's bytes (under net/peers.tl NP_CAP)
+const VG_SB_HDR = 72;           // 2 + 8 + 8 + 32 + 8 + 8, padded
+const VG_SB_TREC = 48;          // hash, bytes' length, record's length
+const VG_SB_BMS = 250;          // a builder's budget (ms)
+const VG_SB_MISS = 3;
+const VG_SB_XNS = 30000;        // a builder's first estimate (ns a transaction)
+var vg_sb_cfgd: u64;
+var vg_sb_on: u64;
+var vg_sb_ms: u64;              // the leader's wait
+var vg_sb_bms: u64;
+var vg_sb_cap: u64;
+var vg_sb_xns: u64;             // a builder's measured ns a transaction
+var vg_sb_v: u64;               // view + 1 of the round we lead (0: none)
+var vg_sb_par: [u8; 32];
+var vg_sb_t0: u64;
+var vg_sb_ts: u64;
+var vg_sb_np: u64;
+var vg_sb_got: u64;
+var vg_sb_len: [u64; VG_SB_NMAX];
+var vg_sb_miss: [u64; VG_SB_NMAX];
+var vg_sb_buf: u64;             // VG_SB_NMAX * VG_SB_CAP
+var vg_sb_tx: u64;              // VG_SB_CAP: what we send
+var vg_sb_rq: u64;              // VG_ST_CAP: the last request
+var vg_sb_rqn: u64;
+var vg_sb_rqhave: u64;
+var vg_sb_rqt: u64;
+var vg_sb_from: u64;            // the peer the request came from (the leader)
+var vg_sb_led: [u8; 32];
+var vg_sb_mark: [u64; MP_N];    // vg_sb_v of the union a slot went into
+var vg_sb_k1: [u8; 16] = "TL_SUBBLK=";
+var vg_sb_k2: [u8; 24] = "TL_SUBBLK_BUILD=";
+var vg_sb_k3: [u8; 16] = "TL_SUBBLK_CAP=";
+var vg_n_sb_req: u64;           // requests sent (rounds led)
+var vg_n_sb_rin: u64;           // requests received
+var vg_n_sb_built: u64;         // sub-blocks built and sent
+var vg_n_sb_btx: u64;           // their transactions
+var vg_n_sb_bms: u64;           // their build time (ms)
+var vg_n_sb_in: u64;            // sub-blocks received for our round
+var vg_n_sb_used: u64;          // of their transactions, in the union
+var vg_n_sb_union: u64;         // union transactions handed to the build
+var vg_n_sb_wait: u64;          // rounds sealed at the wait's end, short of a sub-block
+var vg_n_sb_late: u64;          // requests whose parent never came
+var vg_m_sb: [u8; 72] = " subblk req/rin/built/btx/bms/in/used/union/wait/late ";
+var vg_m_sb2: [u8; 32] = " subrec rep/rerun/norec ";
+
+fn vg_sb_cfg() -> u64 {
+    if vg_sb_cfgd == 0 {
+        vg_sb_init();
+    }
+    return vg_sb_on;
+}
+
+@once fn vg_sb_init() -> u64 {
+    if vg_sb_cfgd == 1 {
+        return 0;
+    }
+    vg_sb_cfgd = 1;
+    vg_sb_ms = imp_env(bufaddr(vg_sb_k1), 10, 0);
+    vg_sb_bms = imp_env(bufaddr(vg_sb_k2), 16, VG_SB_BMS);
+    vg_sb_cap = imp_env(bufaddr(vg_sb_k3), 14, 0);
+    vg_sb_xns = VG_SB_XNS;
+    if vg_sb_ms > 0 {
+        vg_sb_on = 1;
+        vg_sb_buf = nd_alloc(VG_SB_NMAX * VG_SB_CAP);
+        vg_sb_tx = nd_alloc(VG_SB_CAP);
+        vg_sb_rq = nd_alloc(VG_ST_CAP);
+    }
+    return 0;
+}
+
+// The parent's timestamp (ms), or U64_ALL when we lack it.
+fn vg_sb_pms(parent: u64) -> u64 {
+    let s = vt_find(parent);
+    if s != VT_NONE {
+        return vt_ms[s];
+    }
+    if vt_have_tip == 1 && mem_eq(parent, vt_tip, 32) == 1 {
+        return vt_tip_ms;
+    }
+    return U64_ALL;
+}
+
+fn vg_sb_req_send(view: u64, parent: u64, ts: u64, np: u64) -> u64 {
+    let b = vg_sb_tx;
+    store8(b, VG_SB_REQ);
+    store8(b + 1, 1);
+    store64(b + 2, vt_ctx_epoch);
+    store64(b + 10, view);
+    store64(b + 18, vt_ctx_pview);
+    store64(b + 26, ts);
+    mem_copy(b + 34, parent, 32);
+    mem_copy(b + 66, vt_ctx_leader, 32);
+    mem_copy(b + 98, vt_fee_recipient, 20);
+    store64(b + 118, 0);
+    store64(b + 126, np);
+    vg_gb_flush();
+    return vg_gossip_send(b, 134);
+}
+
+fn vg_sb_req_in(p: u64, n: u64) -> u64 {
+    vg_n_sb_rin = vg_n_sb_rin + 1;
+    if vg_sb_cfg() == 0 || n < 134 || n > VG_ST_CAP || vt_ready == 0 || pr_ready == 0 {
+        return 0;
+    }
+    mem_copy(vg_sb_rq, p, n);
+    vg_sb_rqn = n;
+    vg_sb_from = np_from;
+    vg_sb_rqhave = 1;
+    vg_sb_rqt = sk_now_ms();
+    vg_sb_try();
+    return 0;
+}
+
+// A builder's cap: TL_SUBBLK_CAP, else what its budget executes at its
+// measured rate.
+fn vg_sb_bcap() -> u64 {
+    if vg_sb_cap > 0 {
+        return vg_sb_cap;
+    }
+    if vg_sb_xns == 0 {
+        return 0;
+    }
+    return vg_sb_bms * 1000000 / vg_sb_xns + 64;
+}
+
+// Our partition's sub-block of the request at vg_sb_rq (the header fields
+// of vg_sb_req_send) into o: its length, or 0.
+fn vg_sb_build(o: u64) -> u64 {
+    let b = vg_sb_rq;
+    let np = load64(b + 126);
+    let parent = b + 34;
+    let bm = vt_build_ms;
+    let sm = vt_sel_ms;
+    vt_extra_n = 0;
+    vt_build_ms = vg_sb_bms;
+    vt_sel_ms = vg_sb_bms / 3;
+    pr_sb_np = np;
+    pr_sb_mask = 1 << vd_me;
+    pr_sb_cap = vg_sb_bcap();
+    let t0 = sk_now_ms();
+    let v = pr_subblock(parent, load64(b + 10), load64(b + 26));
+    let dt = sk_now_ms() - t0;
+    pr_sb_np = 0;
+    pr_sb_cap = 0;
+    vt_build_ms = bm;
+    vt_sel_ms = sm;
+    if v != 1 {
+        pr_nsel = 0;
+        return 0;
+    }
+    vg_n_sb_bms = vg_n_sb_bms + dt;
+    let k = pr_nsel;
+    if k >= 256 {
+        let x = dt * 1000000 / k;
+        if x > 0 {
+            vg_sb_xns = (vg_sb_xns * 3 + x) / 4;
+        }
+    }
+    return vg_sb_write(b, o, k);
+}
+
+// The executed selection (pr_sel, records by the same index) written as
+// the sub-block for request b into o: its length.
+fn vg_sb_write(b: u64, o: u64, k: u64) -> u64 {
+    let parent = b + 34;
+    store8(o, VG_SB_BLK);
+    store8(o + 1, 1);
+    store64(o + 2, load64(b + 2));
+    store64(o + 10, load64(b + 10));
+    mem_copy(o + 18, parent, 32);
+    store64(o + 50, vd_me);
+    store64(o + 66, 0);
+    let q = o + VG_SB_HDR;
+    let end = o + VG_SB_CAP;
+    let i = 0;
+    while i < k fuel PR_MAXTX {
+        let s = pr_sel[i];
+        // always with its bytes: the leader may never have had it (its
+        // sender is in our partition, so the RPC that took it need not be
+        // the leader's), and one it lacks it leaves out of the union, with
+        // every later nonce of that sender
+        let bl = mp_len[s];
+        let rl = imp_sb_rln[i];
+        let need = VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
+        if q + need > end {
+            break;
+        }
+        mem_copy(q, mp_h + s * 32, 32);
+        store64(q + 32, bl);
+        store64(q + 40, rl);
+        q = q + VG_SB_TREC;
+        if bl > 0 {
+            mem_copy(q, mp_raw[s], bl);
+            q = q + ((bl + 7) & 18446744073709551608);
+        }
+        if rl > 0 {
+            mem_copy(q, imp_sb_rbuf + imp_sb_rof[i] - 1, rl);
+            q = q + ((rl + 7) & 18446744073709551608);
+        }
+        i = i + 1;
+    }
+    store64(o + 58, i);
+    pr_nsel = 0;
+    vg_n_sb_btx = vg_n_sb_btx + i;
+    return q - o;
+}
+
+// Builds and sends our partition's sub-block for the waiting request once
+// its parent is here.
+fn vg_sb_try() -> u64 {
+    if vg_sb_rqhave == 0 {
+        return 0;
+    }
+    let b = vg_sb_rq;
+    let np = load64(b + 126);
+    if load64(b + 118) != 0 || vg_sb_rqn < 134 || np < 2 || np > VG_SB_NMAX || np != vd_n || vd_me >= np {
+        vg_sb_rqhave = 0;
+        return 0;
+    }
+    if vg_sb_pms(b + 34) == U64_ALL {
+        if sk_now_ms() > vg_sb_rqt + VG_ST_WAIT_MS {
+            vg_sb_rqhave = 0;
+            vg_n_sb_late = vg_n_sb_late + 1;
+        }
+        return 0;
+    }
+    vg_sb_rqhave = 0;
+    let li = vg_sb_from;
+    if li >= np_n || li == np_me {
+        return 0;
+    }
+    // the leader's header fields, ours restored after
+    let co = vt_ctx_on;
+    let ce = vt_ctx_epoch;
+    let cp = vt_ctx_pview;
+    let fr = vt_fee_recipient;
+    vt_fee_recipient = b + 98;
+    mem_copy(vg_sb_led, b + 66, 32);
+    vt_ctx_epoch = load64(b + 2);
+    vt_ctx_pview = load64(b + 18);
+    mem_copy(vt_ctx_leader, vg_sb_led, 32);
+    vt_ctx_on = 0;
+    let n = vg_sb_build(vg_sb_tx);
+    vt_fee_recipient = fr;
+    vt_ctx_on = co;
+    vt_ctx_epoch = ce;
+    vt_ctx_pview = cp;
+    if n == 0 {
+        return 0;
+    }
+    vg_n_sb_built = vg_n_sb_built + 1;
+    vg_gb_flush();
+    np_send(li, 6, 0, vg_sb_tx, n);
+    return 1;
+}
+
+// A sub-block's layout checked: 1 when every transaction's lengths stay
+// inside its n bytes.
+fn vg_sb_ok(p: u64, n: u64) -> u64 {
+    let k = load64(p + 58);
+    if k > PR_MAXTX {
+        return 0;
+    }
+    let q = VG_SB_HDR;
+    let i = 0;
+    while i < k fuel PR_MAXTX {
+        if q + VG_SB_TREC > n {
+            return 0;
+        }
+        let bl = load64(p + q + 32);
+        let rl = load64(p + q + 40);
+        if bl > MP_MAXTX || rl > VG_SB_CAP {
+            return 0;
+        }
+        q = q + VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
+        if q > n {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn vg_sb_blk_in(p: u64, n: u64) -> u64 {
+    if vg_sb_cfg() == 0 || n < VG_SB_HDR || n > VG_SB_CAP || vg_sb_v == 0 {
+        return 0;
+    }
+    if load64(p + 10) + 1 != vg_sb_v || mem_eq(p + 18, bufaddr(vg_sb_par), 32) == 0 {
+        return 0;
+    }
+    let part = load64(p + 50);
+    if part >= vg_sb_np || part == vd_me || vg_sb_len[part] != 0 || vg_sb_ok(p, n) == 0 {
+        return 0;
+    }
+    mem_copy(vg_sb_buf + part * VG_SB_CAP, p, n);
+    vg_sb_len[part] = n;
+    vg_sb_got = vg_sb_got + 1;
+    vg_n_sb_in = vg_n_sb_in + 1;
+    return 0;
+}
+
+// The leader's round: 0 while it waits for the sub-blocks (the request
+// sent and its own sub-block built on the first call), 1 to seal the
+// union, 2 to build as usual.
+fn vg_sb_lead(parent: u64, view: u64, ts: u64) -> u64 {
+    if vg_sb_v != view + 1 || mem_eq(bufaddr(vg_sb_par), parent, 32) == 0 {
+        let pms = vg_sb_pms(parent);
+        if pms == U64_ALL {
+            return 2;
+        }
+        vg_sb_v = view + 1;
+        mem_copy(bufaddr(vg_sb_par), parent, 32);
+        vg_sb_t0 = sk_now_ms();
+        vg_sb_np = vd_n;
+        vg_sb_got = 0;
+        let i = 0;
+        while i < VG_SB_NMAX fuel VG_SB_NMAX {
+            vg_sb_len[i] = 0;
+            i = i + 1;
+        }
+        vg_sb_ts = ts;
+        if vg_sb_ts <= pms {
+            vg_sb_ts = pms + 1;
+        }
+        vg_sb_req_send(view, parent, vg_sb_ts, vg_sb_np);
+        vg_n_sb_req = vg_n_sb_req + 1;
+        // our own, from the request we sent (still in vg_sb_tx)
+        let b = vg_sb_rq;
+        mem_copy(b, vg_sb_tx, 134);
+        vg_sb_rqhave = 0;
+        vg_sb_len[vd_me] = vg_sb_build(vg_sb_buf + vd_me * VG_SB_CAP);
+        return 0;
+    }
+    let q = 0;
+    let due = 0;
+    while q < vg_sb_np fuel VG_SB_NMAX {
+        if q != vd_me && vg_sb_len[q] == 0 && vg_sb_miss[q] < VG_SB_MISS {
+            due = due + 1;
+        }
+        q = q + 1;
+    }
+    if due == 0 {
+        return 1;
+    }
+    if sk_now_ms() >= vg_sb_t0 + vg_sb_ms {
+        vg_n_sb_wait = vg_n_sb_wait + 1;
+        return 1;
+    }
+    return 0;
+}
+
+// The young transactions sub-block q carries that our pool lacks, added.
+fn vg_sb_add(q: u64) -> u64 {
+    let b = vg_sb_buf + q * VG_SB_CAP;
+    let k = load64(b + 58);
+    let h = b + VG_SB_HDR;
+    let i = 0;
+    while i < k fuel PR_MAXTX {
+        let bl = load64(h + 32);
+        let rl = load64(h + 40);
+        if bl > 0 && mp_find(h) == MP_NONE {
+            mp_add(h + VG_SB_TREC, bl);
+        }
+        h = h + VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Sub-block q's transactions appended to pr_sel with their records (the
+// ones our pool holds, not in the union yet, of partition q when we know
+// their sender).
+fn vg_sb_append(q: u64) -> u64 {
+    let b = vg_sb_buf + q * VG_SB_CAP;
+    let k = load64(b + 58);
+    let h = b + VG_SB_HDR;
+    let m0 = pr_nsel;
+    let i = 0;
+    while i < k fuel PR_MAXTX {
+        let bl = load64(h + 32);
+        let rl = load64(h + 40);
+        let s = mp_find(h);
+        if s != MP_NONE && vg_sb_mark[s] != vg_sb_v && (pr_hs[s] != 1 || pr_sb_of(pr_from + s * 32, vg_sb_np) == q) {
+            let rk = 0;
+            if rl > 0 {
+                rk = h + VG_SB_TREC + ((bl + 7) & 18446744073709551608);
+            }
+            if pr_sb_take(s, rk) == 0 {
+                break;
+            }
+            vg_sb_mark[s] = vg_sb_v;
+        }
+        h = h + VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
+        i = i + 1;
+    }
+    if q != vd_me {
+        vg_n_sb_used = vg_n_sb_used + pr_nsel - m0;
+    }
+    return 0;
+}
+
+var vg_sb_own: [u64; PR_MAXTX];
+
+// Seals the union of our round's sub-blocks: 1 with the digest at out.
+fn vg_sb_seal(parent: u64, view: u64, out: u64) -> u64 {
+    let np = vg_sb_np;
+    if np == 0 || np > VG_SB_NMAX {
+        return 0;
+    }
+    let q = 0;
+    while q < np fuel VG_SB_NMAX {
+        if vg_sb_len[q] != 0 {
+            vg_sb_miss[q] = 0;
+            if q != vd_me {
+                vg_sb_add(q);
+            }
+        } else if q != vd_me && vg_sb_miss[q] < 1000 {
+            vg_sb_miss[q] = vg_sb_miss[q] + 1;
+        }
+        q = q + 1;
+    }
+    if vg_st_on == 1 {
+        vt_build_ms = vg_st_ms;
+        vt_stream = 1;
+    }
+    // the partitions no sub-block covers, selected here
+    pr_sb_np = np;
+    pr_sb_mask = 0;
+    let nm = 0;
+    q = 0;
+    while q < np fuel VG_SB_NMAX {
+        if vg_sb_len[q] == 0 {
+            pr_sb_mask = pr_sb_mask | (1 << q);
+            nm = nm + 1;
+        }
+        q = q + 1;
+    }
+    pr_sb_cap = vg_sb_bcap() * nm;
+    if nm == 0 {
+        pr_sb_cap = 1;
+    }
+    let ok = pr_begin(parent, view, vg_sb_ts);
+    pr_sb_np = 0;
+    pr_sb_cap = 0;
+    if ok != 1 {
+        vt_stream = 0;
+        return 0;
+    }
+    let own = 0;
+    if nm > 0 {
+        own = pr_nsel;
+    }
+    let i = 0;
+    while i < own fuel PR_MAXTX {
+        vg_sb_own[i] = pr_sel[i];
+        i = i + 1;
+    }
+    pr_sb_ustart();
+    let j = 0;
+    while j < np fuel VG_SB_NMAX {
+        q = (view + j) % np;
+        if vg_sb_len[q] != 0 {
+            vg_sb_append(q);
+        }
+        j = j + 1;
+    }
+    i = 0;
+    while i < own fuel PR_MAXTX {
+        let s = vg_sb_own[i];
+        if s < MP_N && vg_sb_mark[s] != vg_sb_v {
+            if pr_sb_take(s, 0) == 0 {
+                break;
+            }
+            vg_sb_mark[s] = vg_sb_v;
+        }
+        i = i + 1;
+    }
+    imp_sb_n = pr_nsel;
+    vg_n_sb_union = vg_n_sb_union + pr_nsel;
+    if vg_st_on == 1 {
+        vg_st_send(view);
+    }
+    pr_sb_union = 1;
+    let r = pr_end(parent, view, out);
+    pr_sb_union = 0;
+    imp_sb_n = 0;
+    vt_stream = 0;
+    return r;
 }
 
 // --- devp2p (net/dpeers.tl) ---------------------------------------------------------
@@ -2189,6 +2783,7 @@ fn node_idle(now: u64) -> u64 {
         dw_poll(now);
     }
     vg_st_try();
+    vg_sb_try();
     // the gossip batch going out, once it is VG_GB_MS old
     if vg_gbn > 2 && now >= vg_gbt + VG_GB_MS {
         vg_gb_flush();
@@ -2233,10 +2828,12 @@ fn vg_spec_cut() -> u64 {
 // Views count from 0 again in each epoch, so a later epoch's view is the
 // latest whatever its number (comparing the views alone kept every
 // speculative build off from an epoch's boundary until its views passed
-// the last epoch's). With the overlap (vg_co) a different block of the
-// same view replaces the one a rebuilt stream forked on.
+// the last epoch's: 120-height epochs on four tl validators at 30k tx/s
+// built every proposal inline). With the overlap (vg_co) a different block
+// of the same view replaces the one a rebuilt stream forked on.
 fn vg_spec_want(digest: u64, v: u64) -> u64 {
-    if vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 {
+    // sub-block rounds build on the leader's request instead
+    if vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 || vg_sb_cfg() == 1 {
         return 0;
     }
     if sx_hook_epoch < vg_sp_epoch || (sx_hook_epoch == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && (vg_co == 0 || mem_eq(bufaddr(vg_sp_par), digest, 32) == 1)))) {
@@ -2282,6 +2879,7 @@ fn vg_spec_run() -> u64 {
     let now = sk_now_ms();
     mp_poll(now);
     if vg_spec == 2 {
+        vpx_wm_tick();               // TL_WARM_BUILD: the workers the child builds on
         flush();
         if vd_tr != 0 {
             vd_tr_ev('q', vg_sp_view, 0);
@@ -2473,6 +3071,9 @@ var vg_k_wait: [u8; 8] = "wait_us";
 var vg_k_send: [u8; 8] = "send_us";
 var vg_k_oc: [u8; 8] = "oc_us";
 var vg_k_pace: [u8; 8] = "pace_ms";
+var vg_k_hs: [u8; 8] = "hs_ms";
+var vg_k_pa: [u8; 8] = "pa_ms";
+var vg_pa_ms: u64;
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
@@ -2492,6 +3093,11 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         return 0;
     }
     vg_pace_ms = pnow - vg_pace_t0;
+    vg_pa_ms = U64_ALL;
+    let pas = vt_find(parent);
+    if pas != VT_NONE && vg_arr_d[pas] == load64(vt_dig + pas * 32) && pnow >= vg_arr[pas] {
+        vg_pa_ms = pnow - vg_arr[pas];
+    }
     if vg_pace_ms > 0 {
         vg_n_pace = vg_n_pace + 1;
     }
@@ -2533,7 +3139,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             vt_extra_n = on;
             what = 1;
         } else if ph != U64_ALL && vg_can_log(e, ph + 1) == 1 {
-            vt_extra = vd_dlog;
+            vt_extra = bufaddr(vd_dlog);
             vt_extra_n = vd_dlogn;
             what = 2;
         } else if ph != U64_ALL && vg_log_hold(e, ph + 1, view) == 1 {
@@ -2547,9 +3153,21 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     sx_participant_pk(vd_me, vt_ctx_leader);
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
+    let sbr = 2;
+    if what == 0 && vd_n > 1 && vd_n <= VG_SB_NMAX && vd_me < vd_n && (vg_g_all == 1 || vg_g_n > 0) && vg_sb_cfg() == 1 {
+        sbr = vg_sb_lead(parent, view, ts_ms);
+        if sbr == 0 {
+            vt_extra_n = 0;
+            return 0;
+        }
+    }
     let r = 0;
-    vg_co_wait(view);
-    if vg_st_on == 1 && pr_fx_take(parent, view, ts_ms, out) == 1 {
+    if sbr != 1 {
+        vg_co_wait(view);
+    }
+    if sbr == 1 {
+        r = vg_sb_seal(parent, view, out);
+    } else if vg_st_on == 1 && pr_fx_take(parent, view, ts_ms, out) == 1 {
         // a speculative child already built it: nothing to stream
         vt_n_propose = vt_n_propose + 1;
         r = 1;
@@ -2654,6 +3272,12 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vg_kv(bufaddr(vg_k_lanes), pr_stg[PR_G_LANES]);
     if vg_pace_ms > 0 {
         vg_kv(bufaddr(vg_k_pace), vg_pace_ms);
+    }
+    if pr_pre == 1 {
+        vg_kv(bufaddr(vg_k_hs), pr_fx_hs);
+    }
+    if vg_pa_ms != U64_ALL {
+        vg_kv(bufaddr(vg_k_pa), vg_pa_ms);
     }
     vg_kv(bufaddr(vg_k_wait), wu);
     vg_kv(bufaddr(vg_k_send), su);
@@ -2871,7 +3495,7 @@ fn vg_height(d: u64) -> u64 {
     if dk_on == 1 && ep_of(h) == dk_epoch {
         vg_n_fed = vg_n_fed + dk_on_log(ep_hx(ep_h_xn), ep_h_xn);
     }
-    if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_hx(ep_h_xn), vd_mypk, 32) == 1 {
+    if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_hx(ep_h_xn), bufaddr(vd_mypk), 32) == 1 {
         vg_mylog_fin = dk_epoch + 1;
     }
     return 0;
@@ -2892,7 +3516,7 @@ fn vg_height(d: u64) -> u64 {
 // A block of the node input (final): the last epoch boundary, where a
 // validator without a share starts (the driver's vd_in_*).
 @span(b, n) fn vg_input_boundary(b: u64, n: u64) -> u64 {
-    if ep_len == 0 || vd_in_x == 0 || ep_hdr(b, n) == 0 || ep_h_xn == 0 || ep_h_xn > VD_OCAP {
+    if ep_len == 0 || ep_hdr(b, n) == 0 || ep_h_xn == 0 || ep_h_xn > VD_OCAP {
         return 0;
     }
     let h = ep_h_num;
@@ -2902,7 +3526,7 @@ fn vg_height(d: u64) -> u64 {
     ep_cpy(span_sl(vd_inxp(), VD_OCAP, 0, ep_h_xn), ep_hx(ep_h_xn), ep_h_xn);
     vd_in_n = ep_h_xn;
     vd_in_ep = ep_of(h) + 1;
-    mem_copy(vd_in_dig, bh, 32);
+    mem_copy(bufaddr(vd_in_dig), bh, 32);
     return 0;
 }
 
@@ -3116,7 +3740,7 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
     if rot == e + 1 {
         full = 1;
     }
-    let len = oc_outcome(vg_oc, vd_cur, vd_curn, vg_nx, nn, full);
+    let len = oc_outcome(vg_oc, bufaddr(vd_cur), vd_curn, vg_nx, nn, full);
     if len == 0 {
         return 0;
     }

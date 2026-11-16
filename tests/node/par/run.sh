@@ -41,6 +41,11 @@
 #     These run unplaced (TL_PARX_PIN=0: the worker counts asked for);
 #     TL_PARX=64 placed (the default) must give the same blk lines with
 #     fewer workers than CPUs (parx_workers).
+#     The critical-path tracer (TL_CRIT=1) with the async root verifier
+#     alone and split in two (D 0 1, D 0 2): blk lines as untraced, a crit
+#     line per process, its path within 2% of the wall time and tl-crit.bin
+#     written; TL_CRIT=2 (the verifier sleeps 2 ms a block) must put the
+#     verifier on the critical path of at least 600 blocks.
 #     The slots overlay for long-lived forks (TL_NOCOW, store/state.tl
 #     st_x_on) takes new entries by default (parx_xn>0) and none with
 #     TL_NOCOW=0, the same blk lines; TL_NOCOW=2 (overlay entries never
@@ -163,6 +168,27 @@ blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx placed: blk lines differ
 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
+# the critical-path tracer (TL_CRIT, node/import.tl cr_) with the async
+# root verifier, alone (D 0 1) and split (D 0 2): the same blk lines as
+# untraced, a crit line per process, the path summed to the wall time and
+# tl-crit.bin written; its canary TL_CRIT=2 (the verifier sleeps 2 ms a
+# block) must put the verifier on the critical path of most blocks
+for d in 1 2; do
+  { cat "$OUT/gen.txt"; echo "D 0 $d"; echo "Y $OUT/mix.rlp"; } > "$OUT/yd.txt"
+  TL_PARX=2 TL_PARX_WIN=64 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/yd.txt" > "$OUT/xd0" 2> /dev/null
+  rm -f "$OUT/tl-crit.bin"
+  (cd "$OUT" && TL_CRIT=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_PIN=0 ./nf < yd.txt > xd1 2> /dev/null)
+  ok=$(sum all_ok "$OUT/xd1"); pm=$(sum path_ms "$OUT/xd1"); wm=$(grep '^crit path_ms=' "$OUT/xd1" | grep -o 'wall_ms=[0-9]*' | cut -d= -f2)
+  np=$(grep -c '^crit proc=' "$OUT/xd1" || true); mg=$(head -c 8 "$OUT/tl-crit.bin" 2> /dev/null || true)
+  echo "crit d=$d: all_ok=$ok path_ms=$pm wall_ms=$wm procs=$np"
+  blk "$OUT/xd0" > "$OUT/xd0.blk"
+  blk "$OUT/xd1" | cmp -s "$OUT/xd0.blk" - || { echo "crit d=$d: blk lines differ from untraced"; fail=1; }
+  [ "$ok" = 1201 ] && [ "$(sum all_ok "$OUT/xd0")" = 1201 ] && [ "${np:-0}" -ge 3 ] && [ "$mg" = TLCRIT01 ] && [ -n "$pm" ] && [ -n "$wm" ] && [ $((pm * 50 + 250)) -ge $((wm * 49)) ] && [ "$pm" -le $((wm + 5)) ] || { echo "crit d=$d: all_ok, crit lines or tl-crit.bin wrong"; fail=1; }
+done
+{ cat "$OUT/gen.txt"; echo "D 0 1"; echo "Y $OUT/mix.rlp"; } > "$OUT/yd.txt"
+(cd "$OUT" && TL_CRIT=2 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_PIN=0 ./nf < yd.txt > xdc 2> /dev/null) || true
+vb=$(grep '^crit blocks' "$OUT/xdc" | tr ' ' '\n' | awk -F= '/^verifier\./ { n += $2 } END { print n + 0 }')
+if [ "$vb" -ge 600 ]; then echo "crit canary: caught (verifier critical on $vb blocks)"; else echo "crit canary: NOT caught (verifier critical on $vb blocks)"; fail=1; fi
 # the slots overlay under the long-lived workers (TL_NOCOW, store/state.tl
 # st_x_on): on by default (new entries in it, parx_xn>0), off with
 # TL_NOCOW=0, the same blk lines either way; TL_NOCOW=2 (its entries never

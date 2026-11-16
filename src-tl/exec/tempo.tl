@@ -109,6 +109,13 @@ const TP_ENVB = 288;        // 32 * ENV_N: evm.tl ev_env
     return tp_t;
 }
 
+// STORAGE_CREDITS_ADDRESS as a word at c; returns c.
+@span(c, 32) fn tp_cred_set(c: u64) -> u64 {
+    w_zero(c);
+    w_st(c, 2, 0x10600000);
+    return c;
+}
+
 fn tp_init() -> u64 {
     if tp_inited == 1 {
         return 0;
@@ -117,9 +124,7 @@ fn tp_init() -> u64 {
     tp_t = tp_alloc(32 * 16);
     tp_env = tp_alloc(TPE_SIZE);
     tp_mb = tp_alloc(128);
-    tp_cred = tp_alloc(32);
-    w_zero(tp_cred);
-    w_st(tp_cred, 2, 0x10600000);
+    tp_cred = tp_cred_set(ex_alloc(32));
     ev_io(0x4f, 0x4f, 0, 1);
     ev_io(0xef, 0xef, 0, 0);
     return 0;
@@ -631,7 +636,7 @@ fn tp_op_ef() -> u64 {
 // entry active at the fork (crates/contracts/src/precompiles/mod.rs:71).
 // a is an address word: limb 2 holds bytes 0..3, limb 1 bytes 4..11, limb 0
 // bytes 12..19.
-fn tp_is_precompile(a: u64) -> u64 {
+@span(a, 32) fn tp_is_precompile(a: u64) -> u64 {
     let t = gas_tempo;
     if t == Fork.None || w_ld(a, 3) != 0 {
         return 0;
@@ -701,7 +706,7 @@ fn tp_is_precompile(a: u64) -> u64 {
 // a TIP-1022 virtual address (bytes 4..13 = 0xFD), not a Tempo precompile,
 // not an Ethereum base precompile (Osaka's set: Tempo forks map to Osaka),
 // not a zone portal id (0x5AD0 0000 0000 0000 0000 0000 prefix, id != 0).
-fn tp_valid_native_account(a: u64, t: u64) -> u64 {
+@span(a, 32) fn tp_valid_native_account(a: u64, t: u64) -> u64 {
     if w_ld(a, 3) != 0 {
         return 1;
     }
@@ -738,7 +743,7 @@ fn tp_valid_native_account(a: u64, t: u64) -> u64 {
 // sender, not a valid native account, or one of the build's precompiles.
 // 0 on Tempo L1 (gas_zone 0) and before T14. Opt-in helper for a zone
 // build's intrinsic seam; tx.tl does not call it.
-fn tp_zone_reads_gas(sender_w: u64, to_w: u64, has_to: u64) -> u64 {
+@span(to_w, 32) fn tp_zone_reads_gas(sender_w: u64, to_w: u64, has_to: u64) -> u64 {
     if gas_zone == 0 || gas_tempo < Fork.T14 {
         return 0;
     }
@@ -1351,10 +1356,12 @@ fn px_klen(k: u64, c: u64) -> u64 {
     return 8;
 }
 
-// The length of the record entry at address a (a copy of the record).
-@pre(a < TP_ADDR_MAX) fn px_oplen(a: u64) -> u64 {
-    let k = w_ld(a, 0);
-    if k == PX_W_CODE { return px_klen(k, w_ld(a + 32, 0)); }
+// The length of the record entry at address a (a copy of the record): an
+// entry other than PX_END, followed by at least PX_END's 8 bytes, so 40
+// bytes (the shortest entry, PX_W_DESTROY, has 32).
+@span(a, 40) @pre(a < TP_ADDR_MAX) fn px_oplen(a: u64) -> u64 {
+    let k = load64(a);
+    if k == PX_W_CODE { return px_klen(k, load64(a + 32)); }
     return px_klen(k, 0);
 }
 
@@ -1633,34 +1640,51 @@ fn px_pneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 const PX_UROW = 96;       // a20(24) k32(32) room(32) failed(8)
 const PX_UMAX = 8;
 
-fn px_urow(a20: u64, k32: u64) -> u64 {
+// Row i of the table.
+@trusted("px_ut is 0 or px_begin's tp_alloc(PX_UROW * PX_UMAX + 32) (its only assignment), so row i < PX_UMAX lies inside; halts on 0 or i >= PX_UMAX") @span(return, PX_UROW) fn px_urp(i: u64) -> u64 {
+    if px_ut == 0 || i >= PX_UMAX { rt_fatal(93); return 0; }
+    return px_ut + PX_UROW * i;
+}
+
+// 1 + the index of the slot's row, 0 when it has none.
+fn px_ui(a20: u64, k32: u64) -> u64 {
     let i = 0;
     while i < px_nu fuel PX_UMAX {
         let r = px_ut + PX_UROW * i;
         if px_eqb(r, a20, 20) == 1 && px_eqb(r + 24, k32, 32) == 1 {
-            return r;
+            return i + 1;
         }
         i = i + 1;
     }
     return 0;
 }
 
-// The slot's row, made with the most room when new; 0 when the table is full.
+fn px_urow(a20: u64, k32: u64) -> u64 {
+    let j = px_ui(a20, k32);
+    if j == 0 {
+        return 0;
+    }
+    return px_ut + PX_UROW * (j - 1);
+}
+
+// 1 + the index of the slot's row, made with the most room when new; 0 when
+// the table is full.
 fn px_unew(a20: u64, k32: u64) -> u64 {
-    let r = px_urow(a20, k32);
-    if r == 0 {
+    let j = px_ui(a20, k32);
+    if j == 0 {
         if px_nu == PX_UMAX {
             px_famt = 1;          // no room: no gains replayed in this tx
             return 0;
         }
-        r = px_ut + PX_UROW * px_nu;
+        let r = px_ut + PX_UROW * px_nu;
         ev_move(r, a20, 20);
         ev_move(r + 24, k32, 32);
         w_store4(r + 56, PX_ONES64, PX_ONES64, PX_ONES64, PX_ONES64);
-        w_st(r + 64, 3, 0);          // the failed flag at r + 88
+        w_st(px_urp(px_nu) + 64, 3, 0);   // the failed flag at r + 88
         px_nu = px_nu + 1;
+        j = px_nu;
     }
-    return r;
+    return j;
 }
 const PX_ONES64 = 18446744073709551615;
 
@@ -1668,14 +1692,15 @@ fn px_ucheck(a20: u64, k32: u64, old: u64, amount: u64, cap: u64) -> u64 {
     if px_rec == 0 {
         return 0;
     }
-    let r = px_unew(a20, k32);
-    if r == 0 {
+    let j = px_unew(a20, k32);
+    if j == 0 {
         return 0;
     }
+    let r = px_ut + PX_UROW * (j - 1);
     let s = px_ut + PX_UROW * PX_UMAX;
     w_add(s, old, amount);
     if w_lt(s, old) || w_lt(cap, s) {
-        w_st(r + 64, 3, 1);
+        w_st(px_urp(j - 1) + 64, 3, 1);
         return 0;
     }
     w_sub(s, cap, s);
@@ -1689,9 +1714,9 @@ fn px_ufail(a20: u64, k32: u64) -> u64 {
     if px_rec == 0 {
         return 0;
     }
-    let r = px_unew(a20, k32);
-    if r != 0 {
-        w_st(r + 64, 3, 1);
+    let j = px_unew(a20, k32);
+    if j != 0 {
+        w_st(px_urp(j - 1) + 64, 3, 1);
     }
     return 0;
 }
@@ -1700,10 +1725,14 @@ fn px_ufail(a20: u64, k32: u64) -> u64 {
 // need32 (big-endian) the most the committer's slot may hold for the same
 // outcome, r + least room; 0 when a check failed, r is 0 or the sum wraps.
 fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
-    let r = px_urow(a20, k32);
-    if r == 0 || w_ld(r + 64, 3) != 0 {
+    let j = px_ui(a20, k32);
+    if j == 0 {
         return 0;
     }
+    if w_ld(px_urp(j - 1) + 64, 3) != 0 {
+        return 0;
+    }
+    let r = px_ut + PX_UROW * (j - 1);
     let s = px_ut + PX_UROW * PX_UMAX;
     w_from_be(s, v32, 0, 32);
     if w_is_zero(s) {
@@ -1718,7 +1747,7 @@ fn px_uneed(a20: u64, k32: u64, v32: u64, need32: u64) -> u64 {
 }
 
 // a fee window adds or subtracts the word w
-fn px_fee_amt(w: u64) -> u64 {
+@span(w, 32) fn px_fee_amt(w: u64) -> u64 {
     if px_rec == 1 && w_ld(w, 3) != 0 {
         px_famt = 1;
     }
@@ -1810,7 +1839,7 @@ fn px_fee_amt(w: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
-    px_wnote(a20, 0, 1);
+    px_wnote(a20, 1);
     return tp_if_destroy(a20);
 }
 
@@ -1822,7 +1851,7 @@ fn px_fee_amt(w: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
-    px_wnote(a20, 0, 0);
+    px_wnote(a20, 0);
     return tp_if_set_code(a20, code, n);
 }
 
@@ -1836,7 +1865,7 @@ fn px_fee_amt(w: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
-    px_wnote(a20, 0, 0);
+    px_wnote(a20, 0);
     return tp_if_set_account(a20, nonce, bal32, ch32);
 }
 
@@ -1847,7 +1876,7 @@ fn px_fee_amt(w: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
-    px_wnote(a20, 0, 2);
+    px_wnote(a20, 2);
     return tp_if_set_cc(a20, h32);
 }
 
@@ -1860,7 +1889,7 @@ fn px_fee_amt(w: u64) -> u64 {
     if px_div == 1 {
         return IF_OK;
     }
-    px_wnote(a20, k32, 0);
+    px_wnotek(a20, k32);
     return tp_if_sstore(a20, k32, v32);
 }
 
@@ -1894,12 +1923,20 @@ const PX_WSLB = 786432;     // 8 * PX_WSMAX
 }
 
 
-@pre(a20 < TP_ADDR_MAX) fn px_wh(a20: u64, k32: u64, tag: u64) -> u64 {
+// The note key of account a20 with tag (px_wha) and of its slot k32 (px_whk).
+@span(a20, 20) fn px_wh0(a20: u64, tag: u64) -> u64 {
     // a20's 20 bytes as three 8-byte loads (bytes 0..8, 8..16, 12..20)
-    let h = w_ld(a20, 0) ^ wmul(w_ld(a20, 1), SX_K3) ^ wmul(w_ld(a20 + 12, 0) ^ tag, SX_K2);
-    if k32 != 0 {
-        h = sx_mix(h) ^ wmul(w_ld(k32, 0), SX_K1) ^ wmul(w_ld(k32, 1), SX_K3) ^ wmul(w_ld(k32, 2), SX_K2) ^ wmul(w_ld(k32, 3), 0x2545F4914F6CDD1D);
+    return load64(a20) ^ wmul(load64(a20 + 8), SX_K3) ^ wmul(load64(a20 + 12) ^ tag, SX_K2);
+}
+@span(a20, 20) @pre(a20 < TP_ADDR_MAX) fn px_wha(a20: u64, tag: u64) -> u64 {
+    let h = sx_mix(px_wh0(a20, tag));
+    if h == 0 {
+        return 1;
     }
+    return h;
+}
+@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_whk(a20: u64, k32: u64, tag: u64) -> u64 {
+    let h = sx_mix(px_wh0(a20, tag)) ^ wmul(w_ld(k32, 0), SX_K1) ^ wmul(w_ld(k32, 1), SX_K3) ^ wmul(w_ld(k32, 2), SX_K2) ^ wmul(w_ld(k32, 3), 0x2545F4914F6CDD1D);
     h = sx_mix(h);
     if h == 0 {
         return 1;
@@ -1980,47 +2017,54 @@ fn px_wbegin(on: u64) -> u64 {
 // the account's nonce, balance or code, 1 its destruction, 2 its config
 // commitment. Tags: 1 account fields, 2 destroyed, 3 the slot, 4 some slot
 // of the account, 5 the commitment.
-@pre(a20 < TP_ADDR_MAX) fn px_wnote(a20: u64, k32: u64, what: u64) -> u64 {
+@span(a20, 20) @pre(a20 < TP_ADDR_MAX) fn px_wnote(a20: u64, what: u64) -> u64 {
     if px_wson == 0 {
         return 0;
     }
-    if k32 != 0 {
-        px_wput(px_wh(a20, k32, 3));
-        px_wput(px_wh(a20, 0, 4));
-        return 0;
-    }
     if what == 2 {
-        px_wput(px_wh(a20, 0, 5));
+        px_wput(px_wha(a20, 5));
         return 0;
     }
-    px_wput(px_wh(a20, 0, 1));
+    px_wput(px_wha(a20, 1));
     if what == 1 {
-        px_wput(px_wh(a20, 0, 2));
-        px_wput(px_wh(a20, 0, 4));
-        px_wput(px_wh(a20, 0, 5));
+        px_wput(px_wha(a20, 2));
+        px_wput(px_wha(a20, 4));
+        px_wput(px_wha(a20, 5));
     }
+    return 0;
+}
+// The same for a write of slot k32.
+@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_wnotek(a20: u64, k32: u64) -> u64 {
+    if px_wson == 0 {
+        return 0;
+    }
+    px_wput(px_whk(a20, k32, 3));
+    px_wput(px_wha(a20, 4));
     return 0;
 }
 
 // 1 when a record's read must be checked: kind PX_R_ACCT, PX_R_EXISTS,
-// PX_R_HASST, PX_R_CC of the account, PX_R_SLOT of slot k32.
-@pre(a20 < TP_ADDR_MAX) fn px_wread(kind: u64, a20: u64, k32: u64) -> u64 {
+// PX_R_HASST, PX_R_CC of the account; px_wreadk: PX_R_SLOT of slot k32.
+@span(a20, 20) @pre(a20 < TP_ADDR_MAX) fn px_wread(kind: u64, a20: u64) -> u64 {
     if px_wson == 0 {
         return 1;
     }
-    if kind == PX_R_SLOT {
-        return px_whas(px_wh(a20, k32, 3)) | px_whas(px_wh(a20, 0, 2));
-    }
     if kind == PX_R_CC {
-        return px_whas(px_wh(a20, 0, 5));
+        return px_whas(px_wha(a20, 5));
     }
     if kind == PX_R_HASST {
-        return px_whas(px_wh(a20, 0, 4));
+        return px_whas(px_wha(a20, 4));
     }
     if kind == PX_R_EXISTS {
-        return px_whas(px_wh(a20, 0, 1)) | px_whas(px_wh(a20, 0, 4));
+        return px_whas(px_wha(a20, 1)) | px_whas(px_wha(a20, 4));
     }
-    return px_whas(px_wh(a20, 0, 1));
+    return px_whas(px_wha(a20, 1));
+}
+@span(a20, 20, k32, 32) @pre(a20 < TP_ADDR_MAX) fn px_wreadk(a20: u64, k32: u64) -> u64 {
+    if px_wson == 0 {
+        return 1;
+    }
+    return px_whas(px_whk(a20, k32, 3)) | px_whas(px_wha(a20, 2));
 }
 
 // ---- lazy state (node build) ---------------------------------------------

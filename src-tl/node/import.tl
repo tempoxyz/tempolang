@@ -1780,6 +1780,11 @@ fn imp_execute(blk: u64) -> u64 {
     imp_n_skip = 0;
     imp_px_on = 0;
     let e = imp_execute1(blk);
+    if imp_sb_beg == 1 {
+        exec_par_sync();
+        exec_par_begin(0);
+        imp_sb_beg = 0;
+    }
     hd_hx_n = 0;
     tp_bat_begin(0);         // off; a failed block's pending writes go
     if imp_px_on != 0 {
@@ -2106,6 +2111,158 @@ var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
 var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
 const PX_PF_D = 4;           // the committer prefetches the hinted records of the record this many ahead
 
+// Warm build (TL_WARM_BUILD=1, with TL_PAR=): a build's transactions run on
+// the persistent workers (node/vpx.tl) rather than on workers forked for
+// the block. The builder (propose.tl pr_build: the validator's forked
+// speculative child, or drivers/node_build.tl) posts the block it is about
+// to execute to a mailbox the workers forked with, never to the mirror ring
+// (only the verifier writes that): imp_wm_box words 0 the last generation
+// handed to the workers by anyone (vpx_hand's too), 8 the last build
+// generation posted, 16 a build generation abandoned (the committer
+// stopped: its workers leave the rest). The payload at imp_wm_pay: 0 the
+// generation, 8 the block's length, 16 its hints, 24 imp_b_defer, 32 1 when
+// imp_b_preal is given, 40 the parent's digest (the overlay or head the
+// workers open), 72 imp_b_preal, then from WM_RAW the block, then its
+// hints. The workers' records go to the verifier's mapping (imp_px_mem),
+// which the builder keeps (no imp_px_own), and the verifier hands no block
+// while a warm build runs.
+var imp_wm: u64;
+var imp_wm_dflt: u64;       // TL_WARM_BUILD's default (the validator sets 1: val_glue vg_par_default)
+var imp_wm_k: [u8; 16] = "TL_WARM_BUILD=";
+var imp_wm_box: u64;        // shared, 4096 (vpx_init), 0 off
+var imp_wm_pay: u64;        // shared, WM_PAY
+var imp_wm_pend: u64;       // builder: this build was posted
+var imp_wm_cur: u64;        // worker: the build generation it runs (0 none)
+var imp_wm_hands: u64;
+var imp_wm_miss: u64;       // builds not posted (the workers busy or off)
+var imp_wm_lbl: [u8; 64] = " wm_hands= wm_miss= wm_lat_us= wm_dec_us= wm_run_us=";
+const WM_PAY = 16777216;
+const WM_RAW = 128;
+const WM_IDLE_MS = 50;
+
+// The last generation handed to the persistent workers.
+fn imp_wm_gen() -> u64 {
+    if imp_wm_box == 0 {
+        return 0;
+    }
+    return load64(imp_wm_box);
+}
+
+// 1 when every persistent worker finished generation g (or died), waiting
+// at most ms.
+fn imp_wm_idle(g: u64, ms: u64) -> u64 {
+    imp_px_pgen = g;
+    let t0 = imp_now_ms();
+    let w = 0;
+    let i = 0;
+    while w < imp_px_w fuel 18446744073709551615 {
+        imp_px_bad = 0;
+        if imp_px_pdone(w) == 1 {
+            w = w + 1;
+            continue;
+        }
+        i = i + 1;
+        if (i & 63) == 0 && imp_now_ms() > t0 + ms {
+            return 0;
+        }
+        syscall6(24, 0, 0, 0, 0, 0, 0);
+    }
+    imp_px_bad = 0;
+    return 1;
+}
+
+// Builder: posts the block just decoded from raw (rl bytes, its hints in
+// imp_hint) to the persistent workers; 1 posted (imp_execute then commits
+// their records), else 0 (it runs alone).
+fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
+    imp_wm_pend = 0;
+    if imp_wm == 0 || imp_wm_box == 0 || imp_px_pool == 0 || imp_px_role != 0 || imp_px_w == 0 || imp_px_mem == 0 {
+        return 0;
+    }
+    if imp_sb_n != 0 || imp_sb_rec != 0 {
+        return 0;                    // a sub-block build or union: its own records
+    }
+    let n = pl[fld(0, B_TXS)];
+    if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
+        return 0;
+    }
+    let nh = 0;
+    if imp_hint_n == n {
+        nh = n;
+    }
+    let pad = (rl + 7) / 8 * 8;
+    if WM_RAW + pad + 21 * nh > WM_PAY {
+        return 0;
+    }
+    let g0 = load64(imp_wm_box);
+    if imp_wm_idle(g0, WM_IDLE_MS) == 0 {
+        imp_wm_miss = imp_wm_miss + 1;
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel IMP_MAX_TX {
+        let h = imp_px_mem + PX_HDR * k;
+        store64(h, 0);
+        store64(h + 24, 0);
+        store64(h + 48, 0);
+        store64(h + 56, 0);
+        store64(h + 64, 0);
+        k = k + 1;
+    }
+    let g = g0 + 1;
+    let p = imp_wm_pay;
+    store64(p, g);
+    store64(p + 8, rl);
+    store64(p + 16, nh);
+    store64(p + 24, imp_b_defer);
+    store64(p + 32, 0);
+    mem_copy(p + 40, imp_p_hash, 32);
+    if imp_b_preal != 0 {
+        store64(p + 32, 1);
+        mem_copy(p + 72, imp_b_preal, 32);
+    }
+    mem_copy(p + WM_RAW, raw, rl);
+    if nh > 0 {
+        mem_copy(p + WM_RAW + pad, imp_hint, 21 * nh);
+    }
+    store64(imp_wm_box, g);
+    store64(imp_wm_box + 24, imp_now_us());
+    store64(imp_wm_box + 8, g);      // last: the workers take it
+    imp_px_pgen = g;
+    imp_wm_pend = 1;
+    imp_wm_hands = imp_wm_hands + 1;
+    return 1;
+}
+
+// Builder, after the build's imp_execute: the workers leave what is left.
+fn imp_wm_done() -> u64 {
+    if imp_wm_box != 0 && imp_wm_pend == 1 {
+        store64(imp_wm_box + 16, load64(imp_wm_box + 8));
+    }
+    imp_wm_pend = 0;
+    return 0;
+}
+
+// The verifier, reaping its speculative builder: its warm build's workers
+// leave the rest.
+fn imp_wm_done1() -> u64 {
+    if imp_wm_box != 0 {
+        store64(imp_wm_box + 16, load64(imp_wm_box + 8));
+    }
+    return 0;
+}
+
+// Worker: 1 when the build it runs was abandoned.
+fn imp_wm_quit() -> u64 {
+    if imp_wm_cur == 0 {
+        return 0;
+    }
+    if load64(imp_wm_box + 16) == imp_wm_cur {
+        return 1;
+    }
+    return 0;
+}
+
 // Persistent worker w finished the block handed to it (or died): 1.
 fn imp_px_pdone(w: u64) -> u64 {
     let d = load64(imp_px_slots() + PX_DONE_OFF + 8 * w);
@@ -2176,6 +2333,15 @@ var imp_wb_k2: [u8; 16] = "TL_WBCANARY=";
 var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec st_end st_rroot st_sroot st_commit st_snap";
 
 fn imp_st_mark(i: u64) -> u64 {
+    // imp_st_mark(i) ends stage i: the tracer's state is the stage after it
+    // (kind 1 + its ST_ index; after ST_COMMIT the next block's ST_IO)
+    if cr_on != 0 {
+        let nk = i + 2;
+        if i >= ST_COMMIT {
+            nk = 1;
+        }
+        cr_ev(nk, 0);
+    }
     if imp_st_on == 0 {
         return 0;
     }
@@ -2274,6 +2440,36 @@ fn imp_px_summary() -> u64 {
         put_num(imp_px_trc);
         imp_px_put(bufaddr(imp_px_lbl5) + 38, 13);
         put_num(imp_px_tfk);
+    }
+    if imp_wm == 1 {
+        imp_px_put(bufaddr(imp_wm_lbl), 10);
+        put_num(imp_wm_hands);
+        imp_px_put(bufaddr(imp_wm_lbl) + 10, 9);
+        put_num(imp_wm_miss);
+        // each worker's mean per build: post to its first transaction,
+        // its decode and overlay, its run
+        let a = 0;
+        let b = 0;
+        let c = 0;
+        let m = 0;
+        let w = 0;
+        while w < imp_px_w && imp_wm_box != 0 fuel PX_MAXW {
+            let q = imp_wm_box + 1024 + 32 * w;
+            a = a + load64(q);
+            b = b + load64(q + 8);
+            c = c + load64(q + 16);
+            m = m + load64(q + 24);
+            w = w + 1;
+        }
+        if m == 0 {
+            m = 1;
+        }
+        imp_px_put(bufaddr(imp_wm_lbl) + 19, 11);
+        put_num(a / m);
+        imp_px_put(bufaddr(imp_wm_lbl) + 30, 11);
+        put_num(b / m);
+        imp_px_put(bufaddr(imp_wm_lbl) + 41, 11);
+        put_num(c / m);
     }
     return 0;
 }
@@ -3223,6 +3419,13 @@ fn imp_px_init() -> u64 {
     imp_px_nowk = imp_px_getenv(b, n, bufaddr(imp_px_k10), 14, 0);
     imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k12), 7, 1);
     imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k13), 14, 0);
+    // warm builds: on by default in the validator whenever it has workers
+    // (TL_WARM_BUILD=0 turns them off)
+    let wd = imp_wm_dflt;
+    if w == 0 {
+        wd = 0;
+    }
+    imp_wm = imp_px_getenv(b, n, bufaddr(imp_wm_k), 14, wd);
     exec_par_hints(imp_px_getenv(b, n, bufaddr(imp_px_k14), 11, 1));
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     imp_rq_split = imp_px_getenv(b, n, bufaddr(imp_rq_sk), 15, 1);
@@ -3230,6 +3433,9 @@ fn imp_px_init() -> u64 {
         exec_par_time(imp_px_tim);
     }
     imp_st_on = imp_px_getenv(b, n, bufaddr(imp_st_k), 10, 0);
+    cr_init(imp_px_getenv(b, n, bufaddr(cr_k), 8, 0));
+    ta_hold = imp_px_getenv(b, n, bufaddr(cr_hk), 11, 0);
+    imp_rc = imp_px_getenv(b, n, bufaddr(imp_rc_k), 6, 2);
     imp_wb_tx = imp_px_getenv(b, n, bufaddr(imp_wb_k1), 8, 0);
     if imp_px_getenv(b, n, bufaddr(imp_wb_k2), 12, 0) != 0 {
         tp_bat_cn = 1;
@@ -3662,6 +3868,9 @@ fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
         let h = imp_px_mem + PX_HDR * k;
         while load8(h + 52) == 0 fuel 18446744073709551615 {
             syscall6(24, 0, 0, 0, 0, 0, 0);
+        }
+        if imp_wm_cur != 0 && imp_wm_quit() == 1 {
+            break;                   // the build's committer stopped
         }
         let mine = 0;
         if load8(imp_sys + k) == 0 && load64(h) != 3 {
@@ -4119,11 +4328,18 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     if imp_px_pool == 1 {
         // persistent workers (node/vpx.tl): this block only when it was
         // handed to them (headers cleared there), else run it alone
-        if imp_px_pub == 0 || mem_eq(imp_hash, bufaddr(imp_px_pdig), 32) == 0 {
+        // (a build only when its builder posted it: imp_wm_hand)
+        if imp_build == 1 {
+            if imp_wm_pend == 0 {
+                imp_px_nk = 0;
+                return 0;
+            }
+        } else if imp_px_pub == 0 || mem_eq(imp_hash, bufaddr(imp_px_pdig), 32) == 0 {
             imp_px_nk = 0;
             return 0;
+        } else {
+            imp_px_pub = 0;
         }
-        imp_px_pub = 0;
         imp_px_nk = imp_px_w;
         imp_px_wfold();
         imp_px_blocks = imp_px_blocks + 1;
@@ -4419,6 +4635,77 @@ fn imp_px_pf(k: u64) -> u64 {
     return 0;
 }
 
+// Sub-blocks (TL_SUBBLK, node/val_glue.tl vg_sb_*). A builder (imp_sb_rec
+// 1) runs each transaction of its build through exec_par_run, keeping its
+// writes, and notes its record (imp_sb_rof: offset + 1 in imp_sb_rbuf, 0
+// for none; imp_sb_rln: its length) by block index. The leader executing
+// a union (imp_sb_n > 0) replays the record imp_sb_rk holds for index k
+// (0: none) with every read checked against its own state
+// (exec_par_full), so a record only stands for a transaction whose every
+// read answers as it did in its builder; anything else runs here. Records
+// carry no hints (px_hon off in the builder, ignored here).
+var imp_sb_rec: u64;
+var imp_sb_rbuf: u64;
+var imp_sb_rcap: u64;
+var imp_sb_rpos: u64;
+var imp_sb_rof: [u64; IMP_MAX_TX];
+var imp_sb_rln: [u64; IMP_MAX_TX];
+var imp_sb_n: u64;
+var imp_sb_rk: [u64; IMP_MAX_TX];
+var imp_sb_beg: u64;
+var imp_sb_rep: u64;            // records replayed
+var imp_sb_rerun: u64;          // records refused (run here)
+var imp_sb_norec: u64;          // builder: transactions run without a record
+
+fn imp_sb_run(k: u64, t: u64, env: u64) -> u64 {
+    imp_sb_rof[k] = 0;
+    imp_sb_rln[k] = 0;
+    let len = 0;
+    if imp_sb_rpos + 16384 <= imp_sb_rcap {
+        len = exec_par_run(t, imp_senders + k * 32, env, imp_sb_rbuf + imp_sb_rpos, imp_sb_rcap - imp_sb_rpos);
+    } else {
+        px_rok = 0;
+        px_lr = exec_tx(t, imp_senders + k * 32, env);
+        if px_lr == IF_OK {
+            px_rok = 1;
+        }
+    }
+    if len != 0 {
+        imp_sb_rof[k] = imp_sb_rpos + 1;
+        imp_sb_rln[k] = len;
+        imp_sb_rpos = imp_sb_rpos + ((len + 7) & 18446744073709551608);
+        return IF_OK;
+    }
+    if px_rok == 1 {
+        imp_sb_norec = imp_sb_norec + 1;
+        return IF_OK;
+    }
+    if px_lr == IF_OK {
+        return IF_INVALID;
+    }
+    return px_lr;
+}
+
+fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
+    // a record's hints are its builder's node addresses: never offered here
+    let ho = px_hon;
+    px_hon = 0;
+    exec_par_full(1);
+    let r = exec_par_commit(imp_sb_rk[k], env);
+    exec_par_full(0);
+    px_hon = ho;
+    if r == IF_OK {
+        imp_sb_rep = imp_sb_rep + 1;
+        return IF_OK;
+    }
+    if r == IF_UNAVAILABLE {
+        return r;
+    }
+    imp_sb_rerun = imp_sb_rerun + 1;
+    exec_par_sync();
+    return exec_tx(t, imp_senders + k * 32, env);
+}
+
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
@@ -4462,6 +4749,11 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         if imp_px_on == 1 && i > PX_NAP_SPIN {
             nap = 1;
         }
+        if nap == 1 {
+            cr_wk(CR_SLEEP, CR_WSLOT + w);
+        } else {
+            cr_wk(CR_SPIN, CR_WSLOT + w);
+        }
         let chk = 0;
         if (i & 255) == 0 || (nap == 1 && (i & 15) == 0) {
             chk = 1;
@@ -4489,6 +4781,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             syscall6(24, 0, 0, 0, 0, 0, 0);
         }
     }
+    cr_resume();
     let st = imp_px_state(h);
     let tag = 0;
     if imp_px_on == 1 {
@@ -4610,7 +4903,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     exec_par_sync();
     imp_px_run = imp_px_run + 1;
+    let crl = cr_ev(CR_LOCAL, 0);
     let rl = exec_tx(t, imp_senders + k * 32, env);
+    cr_back(crl);
     imp_px_tl = imp_px_tl + imp_px_us() - t1;
     return rl;
 }
@@ -4657,7 +4952,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1) && n >= imp_px_min && if_par_veto == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 && imp_sb_n == 0 && imp_sb_rec == 0 {
         imp_px_on = 1;
         if imp_px_hot(txs, n) != 0 {
             imp_px_on = 0;
@@ -4826,6 +5121,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         imp_trie_open = 1;
     }
     imp_lanes_begin(hdr);
+    if imp_sb_n > 0 && imp_px_on == 0 {
+        exec_par_begin(1);
+        imp_sb_beg = 1;
+    }
     if imp_px_on == 1 && imp_px_role != 0 {
         // a persistent worker (node/vpx.tl): its part of the block, on the
         // state its copy of the verifier's left it at; the caller drops
@@ -4932,7 +5231,14 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             }
             if imp_px_on != 0 {
                 s = imp_px_exec(k, t, env);
+            } else if k < imp_sb_n && imp_sb_rk[k] != 0 {
+                s = imp_sb_commit(k, t, env);
+            } else if imp_sb_rec == 1 {
+                s = imp_sb_run(k, t, env);
             } else {
+                if imp_sb_beg == 1 {
+                    exec_par_sync();
+                }
                 s = exec_tx(t, imp_senders + k * 32, env);
             }
             ran = ran + 1;
@@ -5312,3 +5618,717 @@ fn imp_advance(blk: u64) -> u64 {
     return 0;
 }
 @legacy;
+
+// ---- critical-path tracer (TL_CRIT=1, read at imp_init) ---------------------
+// Every process of a replay (the committer, the TL_PARX workers, the root
+// verifier, its helpers and the receipts verifier) appends state changes to
+// its own slot of one shared map: 16 bytes each, the CLOCK_MONOTONIC time in
+// ns, then (arg << 8) | kind. Kinds 1-31 are work, CR_SPIN / CR_SLEEP /
+// CR_BLOCK are waits (polling with sched_yield, nanosleep or futex, a pipe
+// read or write) on the process whose slot is arg, 59-62 are markers that
+// change no state. cr_report (the follower's root_eof, once every process
+// ended) walks back from the last root checked: through a work state it
+// adds the state's time to the critical path, through a wait it moves to the
+// process waited on at the same moment. It prints "crit" lines (each
+// process's work, spin, sleep and blocked time; the waits between processes;
+// the path by process and state; each block's critical stage) and writes the
+// events and the per-block verdicts to tl-crit.bin. Off, an event is one
+// load and a branch.
+const CR_SLOTS = 64;
+const CR_SZ = 8388608;        // per process: 524,284 events
+const CR_HDR = 64;            // slot header: event count
+const CR_WORK = 31;           // kinds 1-31: work
+const CR_SPIN = 40;           // waits: arg is the slot waited on
+const CR_SLEEP = 41;
+const CR_BLOCK = 42;
+const CR_YSTART = 59;         // markers
+const CR_BDONE = 60;          // committer: block arg shipped
+const CR_VDONE = 61;          // verifier: block arg checked
+const CR_WIN = 62;            // committer: window arg dispatched
+const CR_END = 63;            // the process is done
+// committer stages: 1 + node/import.tl's ST_ index (io, dec, hdr, body, snd,
+// pre, exec, end, rroot, sroot, commit, snap), then:
+const CR_DISP = 13;           // window dispatch (yf_window, pax_start)
+const CR_LOCAL = 15;          // a transaction run by the committer itself
+const CR_SHIP = 16;           // ta_ship: records into the verifier's buffer
+const CR_WEXEC = 20;          // a worker's window
+const CR_WAPPLY = 21;         // a worker applying the committer's log
+const CR_VWORK = 24;          // the root verifier's or a helper's block
+const CR_RWORK = 25;          // the receipts verifier's block
+const CR_VAPPLY = 26;         // root process: the block's records into its tables
+const CR_VPHS = 27;           // root process: phase S (storage tries)
+const CR_VPHA1 = 28;          // root process: phase A, the part that needs nobody
+const CR_VPHA2 = 29;          // root process: phase A after the barrier
+const CR_VCHECK = 30;         // the verifier: a block's root against its header
+const CR_VROOT = 31;          // the verifier alone (D 0 1): the whole root
+const CR_WSLOT = 1;           // workers: slots 1-31
+const CR_VSLOT = 32;          // the root verifier; helpers 33-47
+const CR_RSLOT = 48;          // the receipts verifier
+const CR_SEQ = 1099511627776; // a root event's argument: 1 << 40 | the block's place in the run (from 1), else its number
+var cr_on: u64;
+var cr_map: u64;
+var cr_me: u64;               // this process's slot (0: not traced)
+var cr_cur: u64;              // this process's state
+var cr_carg: u64;             // its argument (a wait's slot)
+var cr_res: u64;              // the work state a wait interrupted
+var cr_ts: [u8; 16];
+var cr_k: [u8; 16] = "TL_CRIT=";
+var cr_slow: u64;
+var cr_sl: [u8; 16];
+var cr_hk: [u8; 16] = "TL_TA_HOLD=";
+// TL_TA_HOLD=1 (diagnostic): store/trie_async.tl's executor writes only
+// when its buffer is full or at ta_finish, so the verifiers run on what was
+// held at their own pace: the root pipeline's capacity apart from the
+// committer's (the tracer's verifier work after the committer's last block)
+var ta_hold: u64;
+
+fn cr_now() -> u64 {
+    let t = bufaddr(cr_ts);
+    syscall6(228, 1, t, 0, 0, 0, 0);
+    return load64(t) * 1000000000 + load64(t + 8);
+}
+
+fn cr_init(on: u64) -> u64 {
+    if cr_map != 0 {
+        return 0;
+    }
+    cr_on = 0;
+    if on == 0 {
+        return 0;
+    }
+    // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, before any fork
+    let m = syscall6(9, 0, CR_SLOTS * CR_SZ, 3, 16417, 18446744073709551615, 0);
+    if slt(m, 0) == 1 {
+        return 0;
+    }
+    cr_map = m;
+    cr_me = m;
+    cr_cur = 0;
+    cr_on = 1;
+    if on == 2 {
+        cr_slow = 1;
+    }
+    return 0;
+}
+
+// The tracer's canary (TL_CRIT=2): the root verifier sleeps 2 ms a block
+// (in its root's state), so the report must name it the critical stage.
+@trusted("nanosleep of a 2 ms timespec in cr_sl") fn cr_slowdown() -> u64 {
+    if cr_slow == 0 || cr_me == 0 {
+        return 0;
+    }
+    let t = bufaddr(cr_sl);
+    store64(t, 0);
+    store64(t + 8, 2000000);
+    syscall6(35, t, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// A forked process takes slot s (0 and past CR_SLOTS: untraced).
+@trusted("raw store of the event count of slot s < CR_SLOTS of the trace map cr_init made") fn cr_self(s: u64) -> u64 {
+    if cr_on == 0 {
+        return 0;
+    }
+    cr_me = 0;
+    cr_cur = 0;
+    if s == 0 || s >= CR_SLOTS {
+        return 0;
+    }
+    cr_me = cr_map + s * CR_SZ;
+    store64(cr_me, 0);
+    return 0;
+}
+
+fn cr_put(kind: u64, arg: u64) -> u64 {
+    let n = load64(cr_me);
+    if CR_HDR + 16 * (n + 1) > CR_SZ {
+        return 0;
+    }
+    let p = cr_me + CR_HDR + 16 * n;
+    store64(p, cr_now());
+    store64(p + 8, (arg << 8) | kind);
+    store64(cr_me, n + 1);
+    return 0;
+}
+
+// Enters state kind (a wait: on slot arg); the previous state.
+@trusted("appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ") fn cr_ev(kind: u64, arg: u64) -> u64 {
+    if cr_on == 0 || cr_me == 0 {
+        return 0;
+    }
+    let prev = cr_cur;
+    if kind == prev && (kind <= CR_WORK || arg == cr_carg) {
+        return prev;
+    }
+    cr_put(kind, arg);
+    cr_cur = kind;
+    cr_carg = arg;
+    return prev;
+}
+
+// A wait of kind k (CR_SPIN, CR_SLEEP, CR_BLOCK) on slot to; cr_resume
+// returns to the work it interrupted.
+@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_wk(k: u64, to: u64) -> u64 {
+    if cr_on == 0 || cr_me == 0 {
+        return 0;
+    }
+    if cr_cur <= CR_WORK {
+        cr_res = cr_cur;
+    }
+    cr_ev(k, to);
+    return 0;
+}
+
+// exec/par_ahead.tl pax_nap's look i: a spin, from the 64th a sleep
+@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_nap(i: u64, to: u64) -> u64 {
+    if i >= 64 {
+        return cr_wk(CR_SLEEP, to);
+    }
+    return cr_wk(CR_SPIN, to);
+}
+
+@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_resume() -> u64 {
+    if cr_on == 0 || cr_me == 0 {
+        return 0;
+    }
+    if cr_cur >= CR_SPIN && cr_cur <= CR_BLOCK && cr_res != 0 {
+        cr_ev(cr_res, 0);
+    }
+    return 0;
+}
+
+// Back to state kind after a wait (work states only; 0: nothing).
+@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_back(kind: u64) -> u64 {
+    if kind == 0 || kind > CR_WORK {
+        return 0;
+    }
+    return cr_ev(kind, 0);
+}
+
+@trusted("appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ") fn cr_mark(kind: u64, arg: u64) -> u64 {
+    if cr_on == 0 || cr_me == 0 {
+        return 0;
+    }
+    cr_put(kind, arg);
+    return 0;
+}
+
+// The class of slot s: 0 committer, 1 worker, 2 verifier, 3 helper, 4 receipts.
+fn cr_class(s: u64) -> u64 {
+    if s == 0 {
+        return 0;
+    }
+    if s < CR_VSLOT {
+        return 1;
+    }
+    if s == CR_VSLOT {
+        return 2;
+    }
+    if s < CR_RSLOT {
+        return 3;
+    }
+    return 4;
+}
+
+var cr_cls: [u8; 64] = " committer worker verifier helper receipts";
+var cr_knm: [u8; 512] = " - io dec hdr body snd pre exec end rroot sroot commit snap disp - local ship - - - wexec wapply - - vwork rwork vapply vphs vpha1 vpha2 vcheck vroot - - - - - - - - spin sleep blocked";
+
+// Word i (from 0) of the space-separated list at s.
+fn cr_word(s: u64, i: u64) -> u64 {
+    let q = 0;
+    let k = 0;
+    while k < i fuel 64 {
+        q = q + 1;
+        while load8(s + q) != ' ' && load8(s + q) != 0 fuel 32 {
+            q = q + 1;
+        }
+        if load8(s + q) == 0 {
+            put('?');
+            return 0;
+        }
+        k = k + 1;
+    }
+    q = q + 1;
+    while load8(s + q) != ' ' && load8(s + q) != 0 fuel 32 {
+        put(load8(s + q));
+        q = q + 1;
+    }
+    return 0;
+}
+
+fn cr_lbl(c: u64, kind: u64) -> u64 {
+    cr_word(bufaddr(cr_cls), c);
+    put('.');
+    if kind <= CR_BLOCK {
+        cr_word(bufaddr(cr_knm), kind);
+    } else {
+        put_num(kind);
+    }
+    return 0;
+}
+
+fn cr_ms(ns: u64) -> u64 {
+    put_num(ns / 1000000);
+    return 0;
+}
+
+fn cr_n(s: u64) -> u64 {
+    return load64(cr_map + s * CR_SZ);
+}
+fn cr_t(s: u64, i: u64) -> u64 {
+    return load64(cr_map + s * CR_SZ + CR_HDR + 16 * i);
+}
+fn cr_kd(s: u64, i: u64) -> u64 {
+    return load64(cr_map + s * CR_SZ + CR_HDR + 16 * i + 8) & 255;
+}
+fn cr_ag(s: u64, i: u64) -> u64 {
+    return load64(cr_map + s * CR_SZ + CR_HDR + 16 * i + 8) >> 8;
+}
+
+var cr_fn: [u8; 16] = "tl-crit.bin";
+var cr_txt: [u8; 128] = " crit path_ms= wall_ms= blocks= path blocks waits proc= work_ms= spin_ms= sleep_ms= blocked_ms= events= -> stop_ms= stop_slot=";
+
+fn cr_s(i: u64) -> u64 {
+    return cr_word(bufaddr(cr_txt), i);
+}
+var cr_mg: [u8; 16] = "TLCRIT01";
+
+// the time and verdict of block j of the committer's markers (cr_bt: an
+// mmap of 3 words per block: number, time, verdict)
+var cr_bt: u64;
+var cr_nb: u64;
+var cr_pb: u64;               // per block: path time per class x state
+var cr_tsl: u64;              // the slot the walk ended in
+var cr_tb: u64;               // the report's tables: words 0-4095 time per slot x state, 4096 path per class x state, 4608 this block's path, 5120 blocks by critical state, 5632 waits per class pair, 5696 the walk's place per slot
+
+fn cr_get(o: u64, i: u64) -> u64 {
+    return load64(cr_tb + 8 * (o + i));
+}
+fn cr_set(o: u64, i: u64, v: u64) -> u64 {
+    store64(cr_tb + 8 * (o + i), v);
+    return 0;
+}
+fn cr_add(o: u64, i: u64, v: u64) -> u64 {
+    store64(cr_tb + 8 * (o + i), load64(cr_tb + 8 * (o + i)) + v);
+    return 0;
+}
+
+// Block j's critical state: the class x state with the most of its path.
+fn cr_bverdict(j: u64) -> u64 {
+    let best = 0;
+    let bv = 0;
+    let all = 0;
+    let i = 0;
+    let q = cr_pb + 8 * 320 * j;
+    while i < 320 fuel 320 {
+        let v = load64(q + 8 * i);
+        if v > bv {
+            bv = v;
+            best = i;
+        }
+        all = all + v;
+        i = i + 1;
+    }
+    if all == 0 {
+        return 0;
+    }
+    cr_add(5120, best, 1);
+    if j < cr_nb {
+        store64(cr_bt + 32 * j + 16, best);
+        store64(cr_bt + 32 * j + 24, bv * 1000 / all);
+    }
+    return 0;
+}
+
+// The last state event of slot s at or before time t (index + 1; 0: none),
+// from the walk's place in s backward.
+fn cr_at(s: u64, t: u64) -> u64 {
+    let i = cr_get(5696, s);
+    if i == 0 {
+        i = cr_n(s);
+    }
+    while i > 0 && (cr_t(s, i - 1) > t || (cr_kd(s, i - 1) >= CR_YSTART && cr_kd(s, i - 1) != CR_END)) fuel 18446744073709551615 {
+        i = i - 1;
+    }
+    cr_set(5696, s, i);
+    if i == 0 {
+        cr_set(5696, s, 1);         // nothing earlier: stays at its start
+    }
+    return i;
+}
+
+fn cr_report() -> u64 {
+    if cr_on == 0 || cr_map == 0 {
+        return 0;
+    }
+    cr_mark(CR_END, 0);
+    cr_cur = CR_END;
+    cr_tb = rt_mmap(8 * 5760);
+    let s = 0;
+    // each process's time by state
+    while s < CR_SLOTS fuel CR_SLOTS {
+        let n = cr_n(s);
+        let i = 0;
+        let lt = 0;
+        let lk = 0;
+        while i < n fuel 18446744073709551615 {
+            let k = cr_kd(s, i);
+            if k < CR_YSTART || k == CR_END {
+                let t = cr_t(s, i);
+                if lk != 0 && lk < 64 {
+                    cr_add(0, 64 * s + lk, t - lt);
+                    if lk >= CR_SPIN && lk <= CR_BLOCK {
+                        let to = cr_ag(s, i - 1);
+                        if to < CR_SLOTS {
+                            let wi = 8 * cr_class(s) + cr_class(to);
+                            cr_add(5632, wi, t - lt);
+                        }
+                    }
+                }
+                lt = t;
+                lk = k;
+            }
+            i = i + 1;
+        }
+        s = s + 1;
+    }
+    // the committer's blocks
+    let n0 = cr_n(0);
+    let nb = 0;
+    let t0 = 0;
+    let i = 0;
+    while i < n0 fuel 18446744073709551615 {
+        if cr_kd(0, i) == CR_BDONE {
+            nb = nb + 1;
+        }
+        if cr_kd(0, i) == CR_YSTART && t0 == 0 {
+            t0 = cr_t(0, i);
+        }
+        i = i + 1;
+    }
+    cr_nb = nb;
+    cr_bt = rt_mmap(32 * nb + 64);
+    let j = 0;
+    i = 0;
+    while i < n0 fuel 18446744073709551615 {
+        if cr_kd(0, i) == CR_BDONE && j < nb {
+            store64(cr_bt + 32 * j, cr_ag(0, i));
+            store64(cr_bt + 32 * j + 8, cr_t(0, i));
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    // the walk back from the committer's end
+    cr_pb = rt_mmap(8 * 320 * (nb + 1) + 64);
+    let p = 0;
+    let t = cr_t(0, n0 - 1);
+    let tend = t;
+    let jumps = 0;
+    let steps = 0;
+    let fnum = 0;
+    if nb > 0 {
+        fnum = load64(cr_bt);
+    }
+    j = nb;                      // the committer's block by time (nb: after the last)
+    while t > t0 && steps < 100000000 fuel 18446744073709551615 {
+        steps = steps + 1;
+        let e = cr_at(p, t);
+        cr_tsl = p;
+        if e == 0 {
+            if p == 0 {
+                break;
+            }
+            p = 0;               // before the process was forked: its parent's time
+            jumps = 0;
+            continue;
+        }
+        let k = cr_kd(p, e - 1);
+        let es = cr_t(p, e - 1);
+        let ts = es;
+        if ts < t0 {
+            ts = t0;
+        }
+        let to = cr_ag(p, e - 1);
+        // a wait: on to the process waited on; one that was done by then
+        // is taken up again where it ended
+        let into = CR_SLOTS;
+        if k >= CR_SPIN && k <= CR_BLOCK && to < CR_SLOTS && to != p && jumps < 4 {
+            let et = cr_at(to, t);
+            if et != 0 && cr_kd(to, et - 1) != CR_END {
+                p = to;
+                jumps = jumps + 1;
+                continue;
+            }
+            if et > 1 && cr_t(to, et - 1) > ts {
+                ts = cr_t(to, et - 1);
+                into = to;
+            }
+        }
+        jumps = 0;
+        // a work state (or a wait the walk can't follow): on the path
+        let c = cr_class(p);
+        let d = t - ts;
+        let ix = 64 * c + (k & 63);
+        cr_add(4096, ix, d);
+        // the block: a root process's own (its argument), else the
+        // committer's by the segment's middle
+        let mid = ts + d / 2;
+        while j > 0 && mid <= load64(cr_bt + 32 * (j - 1) + 8) fuel 18446744073709551615 {
+            j = j - 1;
+        }
+        let bj = j;
+        let ag = cr_ag(p, e - 1);
+        if c >= 2 && k <= CR_WORK && ag != 0 {
+            if (ag & CR_SEQ) != 0 {
+                bj = (ag & (CR_SEQ - 1)) - 1;
+            } else if ag >= fnum {
+                bj = ag - fnum;
+            }
+            if bj > nb {
+                bj = nb;
+            }
+        }
+        store64(cr_pb + 8 * (320 * bj + ix), load64(cr_pb + 8 * (320 * bj + ix)) + d);
+        t = ts;
+        if into < CR_SLOTS {
+            cr_set(5696, into, cr_get(5696, into) - 1);   // before its end
+            p = into;
+            continue;
+        }
+        cr_set(5696, p, e - 1);
+        if e == 1 {
+            cr_set(5696, p, 1);
+            if p != 0 {
+                p = 0;
+            } else {
+                break;
+            }
+        }
+    }
+    let tstop = t;
+    j = 0;
+    while j <= nb fuel 18446744073709551615 {
+        cr_bverdict(j);
+        j = j + 1;
+    }
+    // the lines
+    let pth = 0;
+    i = 0;
+    while i < 512 fuel 512 {
+        pth = pth + cr_get(4096, i);
+        i = i + 1;
+    }
+    cr_s(0); put(' '); cr_s(1);
+    cr_ms(pth);
+    put(' '); cr_s(2);
+    cr_ms(tend - t0);
+    put(' '); cr_s(3);
+    put_num(nb);
+    put(' '); cr_s(14);
+    cr_ms(tstop - t0);
+    put(' '); cr_s(15);
+    put_num(cr_tsl);
+    put('\n');
+    // the path by class and state, largest first (at most 24)
+    cr_s(0); put(' '); cr_s(4);
+    let shown = 0;
+    let last = 18446744073709551615;
+    while shown < 24 fuel 24 {
+        let bi = 512;
+        let bv = 0;
+        i = 0;
+        while i < 512 fuel 512 {
+            if cr_get(4096, i) > bv && cr_get(4096, i) < last {
+                bv = cr_get(4096, i);
+                bi = i;
+            }
+            i = i + 1;
+        }
+        if bi == 512 || bv < 1000000 {
+            break;
+        }
+        put(' ');
+        cr_lbl(bi / 64, bi % 64);
+        put('=');
+        cr_ms(bv);
+        last = bv;
+        shown = shown + 1;
+    }
+    put('\n');
+    // blocks by their critical stage
+    cr_s(0); put(' '); cr_s(5);
+    i = 0;
+    while i < 512 fuel 512 {
+        if cr_get(5120, i) != 0 {
+            put(' ');
+            cr_lbl(i / 64, i % 64);
+            put('=');
+            put_num(cr_get(5120, i));
+        }
+        i = i + 1;
+    }
+    put('\n');
+    // waits between classes (ms)
+    cr_s(0); put(' '); cr_s(6);
+    i = 0;
+    while i < 64 fuel 64 {
+        if cr_get(5632, i) >= 1000000 {
+            put(' ');
+            cr_word(bufaddr(cr_cls), i / 8);
+            cr_s(13);
+            cr_word(bufaddr(cr_cls), i % 8);
+            put('=');
+            cr_ms(cr_get(5632, i));
+        }
+        i = i + 1;
+    }
+    put('\n');
+    // each process: work, spin, sleep, blocked (ms), then its largest states
+    s = 0;
+    while s < CR_SLOTS fuel CR_SLOTS {
+        if cr_n(s) > 0 {
+            let wk = 0;
+            let k = 1;
+            while k <= CR_WORK fuel 32 {
+                wk = wk + cr_get(0, 64 * s + k);
+                k = k + 1;
+            }
+            cr_s(0); put(' '); cr_s(7);
+            cr_word(bufaddr(cr_cls), cr_class(s));
+            put_num(s);
+            put(' '); cr_s(8);
+            cr_ms(wk);
+            put(' '); cr_s(9);
+            cr_ms(cr_get(0, 64 * s + CR_SPIN));
+            put(' '); cr_s(10);
+            cr_ms(cr_get(0, 64 * s + CR_SLEEP));
+            put(' '); cr_s(11);
+            cr_ms(cr_get(0, 64 * s + CR_BLOCK));
+            k = 1;
+            while k <= CR_WORK fuel 32 {
+                if cr_get(0, 64 * s + k) >= 1000000 {
+                    put(' ');
+                    cr_word(bufaddr(cr_knm), k);
+                    put('=');
+                    cr_ms(cr_get(0, 64 * s + k));
+                }
+                k = k + 1;
+            }
+            put(' '); cr_s(12);
+            put_num(cr_n(s));
+            put('\n');
+        }
+        s = s + 1;
+    }
+    cr_write();
+    flush();
+    return 0;
+}
+
+// tl-crit.bin: "TLCRIT01", the slot count, then per traced slot its number,
+// event count and events; then the block count and per block its number,
+// shipped time (ns), critical class x 64 + kind and that state's share of
+// the block's path in thousandths.
+fn cr_write() -> u64 {
+    let fd = syscall6(2, bufaddr(cr_fn), 577, 420, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let h = bufaddr(cr_ts);
+    cr_wr(fd, bufaddr(cr_mg), 8);
+    store64(h, CR_SLOTS);
+    cr_wr(fd, h, 8);
+    let s = 0;
+    while s < CR_SLOTS fuel CR_SLOTS {
+        store64(h, s);
+        store64(h + 8, cr_n(s));
+        cr_wr(fd, h, 16);
+        cr_wr(fd, cr_map + s * CR_SZ + CR_HDR, 16 * cr_n(s));
+        s = s + 1;
+    }
+    store64(h, cr_nb);
+    cr_wr(fd, h, 8);
+    cr_wr(fd, cr_bt, 32 * cr_nb);
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+fn cr_wr(fd: u64, p: u64, n: u64) -> u64 {
+    while n > 0 fuel 1099511627776 {
+        let r = syscall6(1, fd, p, n, 0, 0, 0);
+        if slt(r, 0) == 1 || r == 0 {
+            return 1;
+        }
+        p = p + r;
+        n = n - r;
+    }
+    return 0;
+}
+
+// ---- root processes on cores of their own (TL_RC=1, read at imp_init) ----
+// A D line's verifier starts before exec/par_ahead.tl places the TL_PARX
+// workers, and pax_place kept only TL_PARX_D cores (1 unless set) for it:
+// with as many workers as cores (TL_PARX=c-2 at 16 cores) the verifier, the
+// D line's k - 1 helpers and the receipts verifier all shared the one CPU
+// left, taking turns through sched_yield (the critical-path tracer: 200 us
+// of work and 700 us of yielding a block in each, the root pipeline the
+// replay's bound). TL_RC=1: pax_place keeps k cores for a D line's k root
+// processes (drivers/node_follow.tl pax_dline), and each root process pins
+// itself to one CPU of the set it was given: the verifier the first, helper
+// w the w-th, the receipts verifier the k-th (wrapping, so with k cores it
+// shares the verifier's). On by default (TL_RC unset: 2) for a D line of
+// two or more root processes (imp_rc_dl, drivers/node_follow.tl) whose
+// CPUs number at least its root processes; TL_RC=1 pins wherever a root
+// process starts, TL_RC=0 never.
+var imp_rc: u64;
+var imp_rc_dl: u64;          // a D line's root processes (0: none; set before ta_start)
+var imp_rc_k: [u8; 8] = "TL_RC=";
+var imp_rc_m: [u8; 128];
+
+// Process pid (0: this one) onto the i-th CPU (mod their count) of its mask.
+@trusted("sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m") fn imp_rc_pin(pid: u64, i: u64) -> u64 {
+    if imp_rc == 0 || (imp_rc == 2 && imp_rc_dl < 2) {
+        return 0;
+    }
+    let m = bufaddr(imp_rc_m);
+    let j = 0;
+    while j < 128 fuel 128 {
+        store8(m + j, 0);
+        j = j + 1;
+    }
+    if slt(syscall6(204, pid, 128, m, 0, 0, 0), 1) == 1 {
+        return 0;
+    }
+    let n = 0;
+    let c = 0;
+    while c < 1024 fuel 1024 {
+        if ((load8(m + c / 8) >> (c % 8)) & 1) == 1 {
+            n = n + 1;
+        }
+        c = c + 1;
+    }
+    if n < 2 || (imp_rc == 2 && n < imp_rc_dl) {
+        return 0;
+    }
+    let want = i % n;
+    let k = 0;
+    let cpu = 0;
+    c = 0;
+    while c < 1024 fuel 1024 {
+        if ((load8(m + c / 8) >> (c % 8)) & 1) == 1 {
+            if k == want {
+                cpu = c;
+            }
+            k = k + 1;
+        }
+        c = c + 1;
+    }
+    j = 0;
+    while j < 128 fuel 128 {
+        store8(m + j, 0);
+        j = j + 1;
+    }
+    store8(m + cpu / 8, 1 << (cpu % 8));
+    syscall6(203, pid, 128, m, 0, 0, 0);
+    return 0;
+}

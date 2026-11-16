@@ -42,6 +42,12 @@ const TZ_TOP = 140737488355328;   // 2^47: every arena block lies below it
     return arena_alloc(n);
 }
 
+// Authorization j's six words (chain, address, nonce, y, r, s).
+@trusted("tz_auth is 0 or tz_init's tz_alloc(32 * 6 * TZ_MAXAUTH) (its only assignment), so for j < TZ_MAXAUTH the 192 bytes at tz_auth + 192 * j lie inside; halts on 0") @pre(j < TZ_MAXAUTH) @span(return, 192) fn tz_authj(j: u64) -> u64 {
+    if tz_auth == 0 { rt_fatal(99); return 0; }
+    return tz_auth + 192 * j;
+}
+
 fn tz_init() -> u64 {
     if tz_inited == 1 {
         return 0;
@@ -223,13 +229,13 @@ fn tz_init() -> u64 {
 // authorization j into ec_in[0..32] (EIP-7702 MAGIC = 0x05).
 @pre(j < TZ_MAXAUTH) fn tz_auth_hash(j: u64) -> u64 {
     let a = tz_auth + 192 * j;
-    let p = tz_rlp_word(3, a);       // 3: room for 0x05 and a long list header
+    let p = tz_rlp_word(3, tz_authj(j));   // 3: room for 0x05 and a long list header
     if p > 36 { rt_fatal(99); return 0; }
     span_st8(tz_abp(), 128, p, 0x94);
     w_to_be(tz_tw(15), 0, a + 32);
     ev_move(tz_ab + p + 1, tz_t + 32 * 15 + 12, 20);
     p = p + 21;
-    p = tz_rlp_word(p, a + 64);
+    p = tz_rlp_word(p, tz_authj(j) + 64);
     if p < 3 || p > 90 { rt_fatal(99); return 0; }
     let len = p - 3;
     let d = tz_tw(15);
@@ -637,11 +643,10 @@ fn tx_run() -> u64 {
     if tz_fork >= FORK_OSAKA {
         maxblobs = 6;                // EIP-7594 MAX_BLOBS_PER_TX_FUSAKA
     }
-    let ex = ev_env + 32 * ENV_EXCESS_BLOB_GAS;
     if tp_blobfee_fixed == 1 {
         // the zone SPF sets ev_blobfee per block from its chain spec's blob params
-    } else if w_fits64(ex) {
-        tz_blob_fee(ev_blobfee, w_low64(ex), frac);
+    } else if w_fits64(ev_envw(ENV_EXCESS_BLOB_GAS)) {
+        tz_blob_fee(ev_blobfeep(), w_low64(ev_envw(ENV_EXCESS_BLOB_GAS)), frac);
     }
     let nb = ev_nblobs;
     if ty == 3 {

@@ -170,6 +170,7 @@ var pax_dm: [u8; 128];       // pax_droots: the CPUs allowed; pax_dpin: the veri
 var pax_co: [u8; 128];       // pax_dpin: the committer's (its core)
 var pax_dp: u64;             // 1: the verifier is pinned beside the committer's core
 var pax_dwant: u64;          // set before pax_init: 1 when a verifier runs or will (drivers/node_follow.tl)
+var pax_dline: u64;          // set before pax_init: a D line's root processes (0: none)
 
 // Halts on a state the committer and workers never reach (each check stands
 // where the unchecked code trapped or read past a buffer).
@@ -581,6 +582,9 @@ fn pax_init() -> u64 {
     pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1099511627776);
     if pax_d == 1099511627776 {
         pax_d = 1;               // unset: pax_place may raise it to 4 (pax_dauto)
+        if imp_rc != 0 && pax_dline > pax_d {
+            pax_d = pax_dline;   // TL_RC (default on): a core for each of a D line's root processes
+        }
     } else {
         pax_dauto = 0;
     }
@@ -746,11 +750,14 @@ fn pax_await(g: u64) -> u64 {
         } else {
             i = (i & 255) + 1;
             if (i & 255) == 0 && pax_anydead() == 1 {
+                cr_resume();
                 return 0;
             }
+            cr_wk(CR_SPIN, CR_WSLOT + w);
             pax_yield();
         }
     }
+    cr_resume();
     return 1;
 }
 
@@ -1113,6 +1120,7 @@ fn pax_lg_destroy(a20: u64) -> u64 {
 // replays the window's log; never flushes anything.
 @pre(w < PAX_MAXW) fn pax_worker(w: u64, g0: u64) -> u64 {
     if_txquiet = 1;
+    cr_self(CR_WSLOT + w);
     pax_wl = 0;
     exec_par_keep(1);            // a record's writes go to this worker's state as it runs
     let g = g0;
@@ -1123,12 +1131,14 @@ fn pax_lg_destroy(a20: u64) -> u64 {
         let t0 = pax_us();
         while cur < g fuel 18446744073709551615 {
             pax_quit();
+            cr_nap(i, 0);
             pax_nap(i);
             i = pax_napn(i);
             cur = pax_tld(PAX_GEN);
         }
         pax_wt(w, 3, t0);
         t0 = pax_us();
+        cr_ev(CR_WEXEC, g);
         if cur == g {
             let p = g % 2;
             pax_gen = g;
@@ -1205,6 +1215,7 @@ fn pax_follow(g: u64) -> u64 {
         }
         let n = pax_tld(PAX_LOGN + 8 * p);
         if off < n {
+            cr_ev(CR_WAPPLY, g);
             if begun == 0 {
                 pax_sbegin0();
                 begun = 1;
@@ -1215,10 +1226,12 @@ fn pax_follow(g: u64) -> u64 {
             break;
         } else {
             pax_quit();
+            cr_nap(i, 0);
             pax_nap(i);
             i = pax_napn(i);
         }
     }
+    cr_ev(CR_WAPPLY, g);
     pax_settle();
     return 0;
 }
@@ -1409,6 +1422,7 @@ fn pax_sbar(s: u64) -> u64 {
     let i = 0;
     while pax_tld(PAX_SCHED) < ((pax_gen << 24) | s) fuel 18446744073709551615 {
         if pax_past(pax_gen) == 1 {
+            cr_resume();
             return 0;
         }
         if pax_wid == 0 {
@@ -1416,10 +1430,12 @@ fn pax_sbar(s: u64) -> u64 {
         }
         if pax_tld(PAX_SCHED) < ((pax_gen << 24) | s) {
             pax_quit();
+            cr_nap(i, CR_WSLOT);
             pax_nap(i);
             i = pax_napn(i);
         }
     }
+    cr_resume();
     return 1;
 }
 
@@ -1433,13 +1449,16 @@ fn pax_bar(s: u64) -> u64 {
             v = v + 1;
         } else {
             if pax_past(pax_gen) == 1 {
+                cr_resume();
                 return 0;
             }
             pax_quit();
+            cr_nap(i, CR_WSLOT + v);
             pax_nap(i);
             i = pax_napn(i);
         }
     }
+    cr_resume();
     return 1;
 }
 

@@ -689,6 +689,7 @@ fn root_eof() -> u64 {
             rk = rk + 1;
         }
         put('\n');
+        cr_report();
         n_state_ok = n_state_ok + ta_checked;
         n_state_def = n_state_def - ta_checked;
         if rq_was == 1 {
@@ -1902,13 +1903,17 @@ fn yf_import() -> u64 {
         pax_dwant = 1;
     }
     pax_dauto = 0;               // a D line set its own root processes
+    pax_dline = 0;
     if ta_on == 0 {
         pax_dauto = 1;
+    } else {
+        pax_dline = ta_nw;
     }
     pax_init();
     if ta_on == 1 {
         pax_dpin(ta_pid);
         pax_dpin(ta_rpid);
+        imp_rc_pin(ta_rpid, ta_nw);
     }
     if pax_droots() == 1 && ta_on == 0 && quiet == 1 && pe == 0 && pipe_child == 0 {
         // TL_PARX in replay mode (Q line: per-block verdicts only for bad
@@ -1928,6 +1933,7 @@ fn yf_import() -> u64 {
             imp_rq_start();
             pax_dpin(ta_pid);
             pax_dpin(ta_rpid);
+            imp_rc_pin(ta_rpid, ta_nw);
         }
     }
     ys_blocks = 0;
@@ -1939,7 +1945,10 @@ fn yf_import() -> u64 {
     let bad = 0;
     while (cnt == 0 || done < cnt) && yf_need(1) == 1 fuel 1099511627776 {
         if pax_on() != 0 && pe == 0 && pipe_child == 0 && pax_after() == 1 {
+            let crd = cr_ev(CR_DISP, 0);
             yf_window(cnt, done);
+            cr_mark(CR_WIN, done);
+            cr_back(crd);
         }
         let b = load8(yf_buf + yf_s);
         let total = 0;
@@ -1979,6 +1988,7 @@ fn yf_import() -> u64 {
         ys_take(done);
         pax_before();
         do_block(0, total);
+        cr_mark(CR_BDONE, imp_p_number);
         imp_hint_n = 0;
         flush();
         done = done + 1;
@@ -2009,6 +2019,9 @@ fn yf_import() -> u64 {
 fn do_block(num: u64, rawlen: u64) -> u64 {
     // replay mode times one block in TIME_EVERY (two clock syscalls each)
     let timed = quiet == 0 || n_blocks % TIME_EVERY == 0;
+    if n_blocks == 0 {
+        cr_mark(CR_YSTART, 0);
+    }
     let t0 = 0;
     if timed {
         t0 = fol_now_us();
@@ -2689,6 +2702,7 @@ fn main() -> u64 {
             // with the storage tries whose root has that many members (16)
             ta_nw = get_dec();
             ta_minc = get_dec();
+            imp_rc_dl = ta_nw;   // TL_RC's default: these root processes get cores of their own
             // seal a genesis load and sync the tries, so both copies
             // start from clean tries
             prestate_reset();
