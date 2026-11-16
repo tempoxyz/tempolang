@@ -1925,6 +1925,15 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler_par_tail.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, allocated here at 8 * PX_ON bytes |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
+| `src-tl/node/import.tl` | `cr_slowdown` | nanosleep of a 2 ms timespec in cr_sl |
+| `src-tl/node/import.tl` | `cr_self` | raw store of the event count of slot s < CR_SLOTS of the trace map cr_init made |
+| `src-tl/node/import.tl` | `cr_ev` | appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ |
+| `src-tl/node/import.tl` | `cr_wk` | cr_ev: an append to the trace map, bounded by CR_SZ |
+| `src-tl/node/import.tl` | `cr_nap` | cr_ev: an append to the trace map, bounded by CR_SZ |
+| `src-tl/node/import.tl` | `cr_resume` | cr_ev: an append to the trace map, bounded by CR_SZ |
+| `src-tl/node/import.tl` | `cr_back` | cr_ev: an append to the trace map, bounded by CR_SZ |
+| `src-tl/node/import.tl` | `cr_mark` | appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ |
+| `src-tl/node/import.tl` | `imp_rc_pin` | sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m |
 | `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
 | `src-tl/node/mempool.tl` | `mp_hash_of` | mp_h is 0 or the MP_N * 32-byte arena block mp_init allocated (its only assignment); halts on 0 and on s >= MP_N |
 | `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
@@ -4507,6 +4516,62 @@ map; scripts/prof.sh attach <pid> <perf.data> <s> samples a running one).
 The BLS and secp256k1 kernels use rbp as a register, so their samples carry
 no callers (keccak's and sha256's do); tests/crypto/x86/run.sh
 checks that a built function's map line covers its address.
+
+### Critical-path tracer and the root processes' cores
+
+`TL_CRIT=1` (node/import.tl `cr_`) traces a replay across every process:
+the committer, the TL_PARX workers, the root verifier, its helpers and the
+receipts verifier each append state changes to their own slot of one shared
+map (16 bytes an event: CLOCK_MONOTONIC ns, then `arg << 8 | kind`). Work
+states are the committer's stages (io, dec, hdr, body, snd, pre, exec, end,
+rroot, sroot, commit, snap as `TL_STAGES`, plus window dispatch, its own
+transactions and the ship to the verifier), a worker's window and log
+apply, and the root processes' apply, phase S, phase A before and after
+their barrier, check and whole root. Waits are counted apart from work:
+`spin` (polling with sched_yield: pax_nap's first 64 looks, pv_wait's spin),
+`sleep` (nanosleep or futex) and `blocked` (a pipe read or write, waitpid),
+each naming the process waited on. Off, an event is one load and a branch.
+
+At the end (the follower's root_eof) `cr_report` walks back from the
+committer's last event: through a work state it adds that state's time to
+the critical path; through a wait it moves to the process waited on at that
+moment (a process already finished is taken up where it ended). It prints
+
+- `crit path_ms= wall_ms= blocks=`: the path sums to the wall time
+  (tests/node/par: within 2%);
+- `crit path`: the path by process class and state, largest first;
+- `crit blocks`: each block's critical state (the class x state with the
+  most of its path; root-process work counts toward the block it verifies);
+- `crit waits`: time each class spent waiting on each other class;
+- `crit proc=`: each process's work, spin, sleep and blocked ms and its
+  largest states;
+
+and writes `tl-crit.bin` (`TLCRIT01`, the events of every slot, then per
+block its number, shipped time, critical state and that state's share of
+the block's path in thousandths). `TL_CRIT=2` is its canary: the verifier
+sleeps 2 ms a block, so the report must name it critical on most blocks.
+`TL_TA_HOLD=1` (diagnostic) holds the committer's records until its buffer
+fills or EOF, to time the root pipeline apart from the committer.
+
+What it found (Moderato 350001-355000, Hand, TL_PARX=3 at 5 CPUs, `D 0 k`):
+with as many workers as cores, exec/par_ahead.tl `pax_place` keeps one core
+(`pax_d` = 1 unless TL_PARX_D is set) for a D line's verifier, its k - 1
+helpers and the receipts verifier, which then take turns on one CPU: each
+root process does ~200 us of work and ~700 us of yielding a block, so the
+root pipeline runs ~1 ms a block. bj-commit-fork's box arms (TL_PARX=14,
+`D 0 4`, 16 cores) are the same squeeze: verifier 18% + 3 helpers 14.8% +
+receipts 13.2% busy is one CPU between five processes, vbusy 4.2 s of a 5.4 s
+wall, which is why cutting the committer's CPU (key-hash, store-apply,
+commit-fork: -23 to -26%) moved wall time 1.7%. Without a D line TL_PARX
+already keeps 4 cores for 4 root processes (pax_dauto).
+
+`TL_RC=1` (node/import.tl `imp_rc_pin`): `pax_place` keeps k cores for a D
+line's k root processes (drivers/node_follow.tl sets `pax_dline`), and each
+root process pins itself to one of them: the verifier the first, helper w
+the w-th, the receipts verifier the k-th (wrapping). On the Hand (5 CPUs,
+loaded by other work, walls 10.8-21.5 s in one arm) it showed no clear
+change; q/bj-replay-crit.sh measures it at 16 cores (main-d against rc-d and
+main-a, then both traced).
 
 ### Offline block builder bench
 
