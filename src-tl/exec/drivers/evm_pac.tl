@@ -40,8 +40,8 @@ fn pc_check(c: u64) -> u64 {
 // step), except before JUMP or JUMPI, where only a PUSH0..PUSH4 whose
 // value is a JUMPDEST gets it, and never for INVALID or SELFDESTRUCT; 0
 // elsewhere.
-fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
-    let isd = tz_alloc(wadd(n, 8));
+@span(code, n, jd, n) fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
+    let isd = tz_alloc(n);
     // one byte at a time: PUSH data (up to skip) is never a JUMPDEST
     let i = 0;
     let skip = 0;
@@ -107,34 +107,56 @@ fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
     return ok;
 }
 
+// A cached copy p from ev_pac_get(_, _, n) as a span: the len bytes at offset off of its
+// analysis block, which starts 8 bytes before p (ev_pac_get_s: the length word at p - 16, then
+// the ev_an_size(n)-byte block). Halts unless ev_pac_hit(p, n) and the bytes lie in the block
+// and in the EV_PAC arena.
+@trusted("ev_pac_hit(p, n): p - 16 is an EV_PAC entry's length word n, so p - 8 starts its ev_an_size(n)-byte analysis block; off + len within that block and the arena are checked, halting otherwise") @span(return, len) fn pc_pacp(p: u64, n: u64, off: u64, len: u64) -> u64 {
+    if ev_pac_hit(p, n) == 0 { rt_fatal(SPAN_BAD); return 0; }
+    let asz = ev_an_size(n);
+    if off > asz || len > asz - off || asz > ev_pac + EV_PAC_BYTES - (p - 8) { rt_fatal(SPAN_BAD); return 0; }
+    return p - 8 + off;
+}
+
+// ev_analyze of m bytes at a cached copy p analysed for n bytes (m <= n).
+fn pc_an(p: u64, n: u64, m: u64) -> u64 {
+    return ev_analyze(pc_pacp(p, n, 8, m), m);
+}
+
 // The analysis at code copy p (cached) against a fresh build of code (n).
-fn pc_same(p: u64, code: u64, n: u64) -> u64 {
+@span(code, n) fn pc_same(p: u64, code: u64, n: u64) -> u64 {
     let sz = ev_an_size(n);
-    let f = tz_alloc(wadd(sz, 64));
+    let fs = wadd(sz, 64);
+    let f = tz_alloc(fs);
     ev_zero(f, sz);
-    ev_an_build(f, code, n);
-    let fc = ev_an_code;
-    let fj = ev_an_jd;
-    ev_analyze(p, n);
+    ev_an_build(f, fs, code, n);
+    let tot = 2 * ((n + 47) / 8 * 8) + 8;
+    // ev_an_build's layout: the code copy at f + 8 and the map after it
+    let fc = span_sl(f, fs, 8, tot);
+    let fj = ev_an_jdp(f, fs, n);
+    pc_check(ev_an_code == fc && ev_an_jd == fj);
+    ev_analyze(pc_pacp(p, n, 8, n), n);
     pc_check(ev_an_code == p);
+    let aj = pc_pacp(p, n, 8 + (n + 47) / 8 * 8, n);
+    pc_check(ev_an_jd == aj);
     let ok = 1;
     let i = 0;
-    let tot = 2 * ((n + 47) / 8 * 8) + 8;
+    let pt = pc_pacp(p, n, 8, tot);
     while i < tot fuel 1048576 {
-        if span_ld8(p, tot, i) != span_ld8(fc, tot, i) {
+        if span_ld8(pt, tot, i) != span_ld8(fc, tot, i) {
             ok = 0;
         }
         i = i + 1;
     }
     i = 0;
     while i < n fuel 1048576 {
-        if span_ld8(ev_an_jd, n, i) != span_ld8(fj, n, i) {
+        if span_ld8(aj, n, i) != span_ld8(fj, n, i) {
             ok = 0;
         }
         i = i + 1;
     }
     pc_check(ok);
-    pc_check(span_ld64(wsub(p, 8), 1, 0) == 0);
+    pc_check(span_ld64(pc_pacp(p, n, 0, 8), 1, 0) == 0);
     pc_check(pc_ref_same(code, n, fj));
     return 0;
 }
@@ -269,7 +291,7 @@ fn main() -> u64 {
         pc_check(q2 != 0 && q2 != p);
         // a cached copy with a wrong length is analysed on the frame heap
         if n > 2 {
-            ev_analyze(p, n - 2);
+            pc_an(p, n, n - 2);
             pc_check(ev_an_code != p);
         }
         k = k + 1;

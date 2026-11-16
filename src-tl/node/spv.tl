@@ -167,7 +167,7 @@ fn spv_pump(now: u64) -> u64 {
     store64(spv_ctl + SPV_C_LOST, mp_n_strike + mp_n_old + mp_n_full + mp_n_refuse + mp_n_bad);
     if spv_said == 0 && (load64(spv_ctl + SPV_C_STALE) == 1 || ovl_mirror2_bad() == 1) {
         spv_said = 1;
-        na_eputs(bufaddr(spv_m_stale));
+        na_eputs(bufaddr(spv_m_stale), 48);
         na_enum(load64(spv_ctl + SPV_C_STALE));
         na_eput(47);
         na_enum(ovl_mirror2_bad());
@@ -192,7 +192,7 @@ var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms m
     if spv_role != 1 {
         return 0;
     }
-    na_eputs(bufaddr(spv_m_st));
+    na_eputs(bufaddr(spv_m_st), 96);
     na_enum(spv_n_blk);
     na_eput(47);
     na_enum(spv_n_blkdrop);
@@ -302,20 +302,20 @@ var spv_m_blk: [u8; 16] = " blk ";
 var spv_m_rdy: [u8; 24] = " ready put/drop ";
 
 fn spv_child_line(busy: u64, rep: u64) -> u64 {
-    na_eputs(bufaddr(spv_m_mp));
+    na_eputs(bufaddr(spv_m_mp), 32);
     na_enum(busy / 1000);
     na_eput(47);
     na_enum(rep / 1000);
     na_eput(47);
     na_enum(load64(spv_ctl + SPV_C_OPS));
-    na_eputs(bufaddr(spv_m_blk));
+    na_eputs(bufaddr(spv_m_blk), 16);
     na_enum(vr_n_blk);
-    na_eputs(bufaddr(spv_m_rdy));
+    na_eputs(bufaddr(spv_m_rdy), 24);
     na_enum(spv_n_rput);
     na_eput(47);
     na_enum(spv_n_rdrop);
     if (vg_n_gout | vg_n_gin) != 0 {
-        na_eputs(bufaddr(vg_m_gos));
+        na_eputs(bufaddr(vg_m_gos), 32);
         na_enum(vg_n_gout);
         na_eput(47);
         na_enum(vg_n_gin);

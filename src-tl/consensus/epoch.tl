@@ -29,12 +29,12 @@
 //                             (extra data)
 //   ep_of(h), ep_first(e), ep_last(e), ep_phase(h) (0 early, 1 midpoint,
 //                             2 late: commonware EpochPhase)
-//   ep_save(path, epoch, boundary, share, outcome, n) / ep_load(path)
+//   ep_save(path, pn, epoch, boundary, hs, share, outcome, n) / ep_load(path)
 //                             the state file: epoch, the boundary digest,
 //                             the share for the epoch (or none) and the
 //                             outcome bytes, written to path.tmp and
 //                             renamed; ep_load fills ep_s_*
-//   ep_path(base, tag, e)     "base.<tag><e>" in the arena
+//   ep_path(b, bn, t, tn, e) "base.<tag><e>" in the arena
 
 const EP_MAXSET = 64;
 const EP_SCAP = 32768;
@@ -48,6 +48,7 @@ var ep_o_outn: u64;
 var ep_o_total: u64;
 var ep_o_t: u64;
 var ep_o_coef: u64;
+var ep_o_cn: u64;
 var ep_o_dealers: u64;  // a set's encoding (UInt n, keys), count, length
 var ep_o_ndealers: u64;
 var ep_o_dealersn: u64;
@@ -65,6 +66,8 @@ var ep_h_ts: u64;
 var ep_h_parent: u64;
 var ep_h_x: u64;
 var ep_h_xn: u64;
+var ep_h_b: u64;
+var ep_h_n: u64;
 
 var ep_s_epoch: u64;
 var ep_s_bound: u64;
@@ -77,6 +80,7 @@ var ep_s_outn: u64;
 var ep_sbuf: [u8; 33024];
 var ep_magic: [u8; 8] = "TLEPOCH";
 @range(9) var ep_dig: [u64; 24];
+var ep_pathn: u64;          // the byte length of the last ep_path string
 
 @total fn ep_of(h: u64) -> u64 {
     let l = ep_len;
@@ -136,8 +140,18 @@ var ep_magic: [u8; 8] = "TLEPOCH";
     return 2;
 }
 
+// The len bytes at off of the m bytes at b, as an address; halts unless
+// they lie inside them.
+@trusted("b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them") @span(b, m, return, len) fn ep_win(b: u64, m: u64, off: u64, len: u64) -> u64 {
+    if off > m || len > m - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return b + off;
+}
+
 // -1 / 0 / 1 as 0 / 1 / 2 for a < b, a == b, a > b over n bytes.
-@total fn ep_cmp(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) fn ep_cmp(a: u64, b: u64, n: u64) -> u64 {
     // past 4096 bytes the loop ran out of fuel (trapped) unless the bytes
     // differ earlier: compare the first 4096 and halt where it trapped
     let i = 0;
@@ -158,14 +172,14 @@ var ep_magic: [u8; 8] = "TLEPOCH";
     return 1;
 }
 
-@total fn ep_eq(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) fn ep_eq(a: u64, b: u64, n: u64) -> u64 {
     if ep_cmp(a, b, n) == 1 {
         return 1;
     }
     return 0;
 }
 
-@total fn ep_cpy(d: u64, s: u64, n: u64) -> u64 {
+@total @span(d, n, s, n) fn ep_cpy(d: u64, s: u64, n: u64) -> u64 {
     if n > 1048576 {
         rt_fatal(70);
         return 0;
@@ -180,9 +194,9 @@ var ep_magic: [u8; 8] = "TLEPOCH";
 
 // A set at cw_pos of buf (UInt n in lo..EP_MAXSET, then n strictly
 // increasing 32-byte keys); n, cw_err on a violation.
-@total @pre(buf < EP_AMAX)
-fn ep_set(buf: u64, lo: u64) -> u64 {
-    let n = cw_uint(buf, 32);
+@total @pre(buf < EP_AMAX) @span(buf, bn)
+fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
+    let n = cw_uint_s(buf, bn, 32);
     if cw_err != 0 || n < lo || n > EP_MAXSET {
         cw_err = 1;
         return 0;
@@ -204,7 +218,7 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
                 cw_err = 1;
                 return 0;
             }
-            if ep_cmp(buf + p - 32, buf + p, 32) != 0 {
+            if ep_cmp(ep_win(buf, bn, p - 32, 32), ep_win(buf, bn, p, 32), 32) != 0 {
                 cw_err = 1;
                 return 0;
             }
@@ -215,23 +229,37 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
 }
 
 // Address of key i of the set encoding at s (count n < 128: one length byte).
-@total fn ep_set_key(s: u64, i: u64) -> u64 {
-    if s < EP_AMAX && i < 0x100000000 {
-        return s + 1 + 32 * i;
+@span(s, sn, return, 32) fn ep_set_key(s: u64, sn: u64, i: u64) -> u64 {
+    // the set encoding: one count byte (EP_MAXSET < 128), then the keys;
+    // off stays U64_ALL (ep_win halts) unless key i is in the set
+    let off = U64_ALL;
+    if i < 256 && ep_get8(s, sn, 0) > i {
+        off = 1 + 32 * i;
     }
-    rt_fatal(70);
-    return U64_ALL;
+    return ep_win(s, sn, off, 32);
+}
+
+// Address of keys k .. k + len / 32 of the set encoding at s.
+@span(s, sn, return, len) fn ep_set_kn(s: u64, sn: u64, k: u64, len: u64) -> u64 {
+    // off stays U64_ALL (ep_win halts) unless keys k .. k + len / 32 are in the set
+    let off = U64_ALL;
+    if k <= EP_MAXSET && len <= 32 * EP_MAXSET {
+        if 32 * k + len <= 32 * ep_get8(s, sn, 0) {
+            off = 1 + 32 * k;
+        }
+    }
+    return ep_win(s, sn, off, len);
 }
 
 // Index of the 32-byte key k in the set encoding at s (count n), or U64_ALL.
-@total fn ep_set_find(s: u64, n: u64, k: u64) -> u64 {
+@total @span(s, sn, k, 32) fn ep_set_find(s: u64, sn: u64, n: u64, k: u64) -> u64 {
     if n > EP_MAXSET {
         rt_fatal(70);
         return U64_ALL;
     }
     let i = 0;
     while i < n fuel EP_MAXSET {
-        if ep_eq(ep_set_key(s, i), k, 32) == 1 {
+        if ep_eq(ep_set_key(s, sn, i), k, 32) == 1 {
             return i;
         }
         i = i + 1;
@@ -239,15 +267,29 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     return U64_ALL;
 }
 
-@total fn ep_outcome(a: u64, n: u64) -> u64 {
+// The 5 bytes at g (m of them mapped): 0, then a big-endian u32, as that
+// u32; U64_ALL when m < 5 or the first byte is not 0.
+@total @span(g, m) fn ep_be5(g: u64, m: u64) -> u64 {
+    if m < 5 {
+        return U64_ALL;
+    }
+    if mem_ld8(g, m, 0) != 0 {
+        return U64_ALL;
+    }
+    return ((mem_ld8(g, m, 1) & 255) << 24) | ((mem_ld8(g, m, 2) & 255) << 16)
+        | ((mem_ld8(g, m, 3) & 255) << 8) | (mem_ld8(g, m, 4) & 255);
+}
+
+@total @span(a, n) fn ep_outcome(a: u64, n: u64) -> u64 {
     if a >= EP_AMAX || n >= EP_AMAX {
         rt_fatal(70);
         return 0;
     }
+    ep_o_cn = 0;
     cw_pos = 0;
     cw_end = n;
     cw_err = 0;
-    ep_o_epoch = cw_uint(a, 64);
+    ep_o_epoch = cw_uint_s(a, n, 64);
     let p0 = cw_pos;
     if cw_err != 0 {
         return 0;
@@ -268,18 +310,16 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     if p + 5 > n {
         return 0;
     }
-    let g = a + p;
-    if mem_ld8(g, 5, 0) != 0 {
+    let t = ep_be5(a + p, n - p);
+    if t == U64_ALL {
         return 0;
     }
-    let t = ((mem_ld8(g, 5, 1) & 255) << 24) | ((mem_ld8(g, 5, 2) & 255) << 16)
-        | ((mem_ld8(g, 5, 3) & 255) << 8) | (mem_ld8(g, 5, 4) & 255);
     cw_pos = p + 5;
     if t == 0 || t > EP_MAXSET {
         return 0;
     }
     ep_o_total = t;
-    let c = cw_uint(a, 32);
+    let c = cw_uint_s(a, n, 32);
     if cw_err != 0 || c == 0 || c > t || c > EP_MAXSET {
         return 0;
     }
@@ -293,13 +333,14 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     if cw_take(96 * c) == 0 {
         return 0;
     }
+    ep_o_cn = 96 * c;
     q = cw_pos;
     if q > n {
         rt_fatal(70);
         return 0;
     }
     ep_o_dealers = a + q;
-    ep_o_ndealers = ep_set(a, 1);
+    ep_o_ndealers = ep_set(a, n, 1);
     let r = cw_pos;
     if r < q || r > n {
         rt_fatal(70);
@@ -308,14 +349,14 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     ep_o_dealersn = r - q;
     q = r;
     ep_o_players = a + q;
-    ep_o_nplayers = ep_set(a, 1);
+    ep_o_nplayers = ep_set(a, n, 1);
     r = cw_pos;
     if r < q || r > n {
         rt_fatal(70);
         return 0;
     }
     ep_o_playersn = r - q;
-    ep_o_nrev = ep_set(a, 0);
+    ep_o_nrev = ep_set(a, n, 0);
     r = cw_pos;
     if r < p0 || r > n {
         rt_fatal(70);
@@ -324,7 +365,7 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     ep_o_outn = r - p0;
     q = r;
     ep_o_next = a + q;
-    ep_o_nnext = ep_set(a, 1);
+    ep_o_nnext = ep_set(a, n, 1);
     r = cw_pos;
     if r < q || r > n {
         rt_fatal(70);
@@ -342,13 +383,52 @@ fn ep_set(buf: u64, lo: u64) -> u64 {
     return 1;
 }
 
+// ep_o_coef as the n-byte span ep_outcome checked (cw_take(96 * ep_o_t)
+// inside its @span(a, n) buffer).
+@trusted("ep_o_coef / ep_o_cn are set by ep_outcome only (their only assignments), ep_o_cn = 96 * ep_o_t after cw_take checked those bytes inside its @span(a, n) outcome, which callers keep mapped while they use it; halts unless n is ep_o_cn and nonzero") @span(return, n) fn ep_coef(n: u64) -> u64 {
+    if n != ep_o_cn || n == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_o_coef;
+}
+
+// The outcome's dealer / player / next-player set encodings as the n-byte
+// spans ep_outcome checked inside its @span(a, n) buffer.
+@trusted("ep_o_dealers / ep_o_dealersn are set by ep_outcome only (their only assignments), together, after ep_set read the set encoding at ep_o_dealers inside its @span(a, n) outcome (q <= r <= n checked), which callers keep mapped while they use it; halts unless n is ep_o_dealersn") @span(return, n) fn ep_odealersw(n: u64) -> u64 {
+    if n != ep_o_dealersn {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_o_dealers;
+}
+
+@trusted("ep_o_players / ep_o_playersn are set by ep_outcome only (their only assignments), together, after ep_set read the set encoding at ep_o_players inside its @span(a, n) outcome (q <= r <= n checked), which callers keep mapped while they use it; halts unless n is ep_o_playersn") @span(return, n) fn ep_oplayersw(n: u64) -> u64 {
+    if n != ep_o_playersn {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_o_players;
+}
+
+@trusted("ep_o_next / ep_o_nextn are set by ep_outcome only (their only assignments), together, after ep_set read the set encoding at ep_o_next inside its @span(a, n) outcome (q <= r <= n checked), which callers keep mapped while they use it; halts unless n is ep_o_nextn") @span(return, n) fn ep_onextw(n: u64) -> u64 {
+    if n != ep_o_nextn {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_o_next;
+}
+
 // The RLP block at b: header fields (TempoHeader: three uints, the Ethereum
-// header as a nested list, then the consensus context).
-fn ep_hdr(b: u64, n: u64) -> u64 {
+// header as a nested list, then the consensus context). ep_h_b / ep_h_n
+// record b and n when it succeeds (ep_h_b is 0 otherwise), so ep_hx and
+// ep_hpar can check the fields lie inside them.
+@span(b, n) fn ep_hdr(b: u64, n: u64) -> u64 {
     if b >= EP_AMAX || n >= EP_AMAX {
         rt_fatal(70);
         return 0;
     }
+    ep_h_b = 0;
     if rlp_list(b, b + n) != 0 {
         return 0;
     }
@@ -403,13 +483,67 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
         p = rd_end;
         f = f + 1;
     }
+    ep_h_b = b;
+    ep_h_n = n;
     return 1;
 }
 
-@total fn ep_strlen(s: u64) -> u64 {
+// The extra data ep_hdr last found, as a span of n bytes: ep_h_x / ep_h_xn
+// are rlp_hdr's rd_off / rd_len of field 12 of the block ep_hdr last parsed
+// with success, at ep_h_b / ep_h_n (its b / n); its callers keep b mapped
+// while they use them (arena blocks, never freed).
+@trusted("ep_h_b / ep_h_n are assigned only in ep_hdr: zeroed at its start, set to its b / n only at its successful end, after ep_h_x / ep_h_xn (field 12) were set by that same call; b maps n bytes by ep_hdr's @span(b, n) and stays mapped (the arena never frees); halts unless ep_h_b != 0, ep_h_x..+ep_h_xn lies inside ep_h_b..+ep_h_n and n is ep_h_xn") @span(return, n) fn ep_hx(n: u64) -> u64 {
+    if n != ep_h_xn || ep_h_x == 0 || ep_h_b == 0 || ep_h_x < ep_h_b {
+        rt_fatal(70);
+        return 0;
+    }
+    if ep_h_x - ep_h_b > ep_h_n || ep_h_xn > ep_h_n - (ep_h_x - ep_h_b) {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_h_x;
+}
+
+// The parent hash ep_hdr last found (32 bytes), checked as ep_hx is.
+@trusted("ep_h_b / ep_h_n are assigned only in ep_hdr: zeroed at its start, set to its b / n only at its successful end, after ep_h_parent (field 0, rd_len 32) was set by that same call; b maps n bytes by ep_hdr's @span(b, n) and stays mapped (the arena never frees); halts unless ep_h_b != 0 and ep_h_parent..+32 lies inside ep_h_b..+ep_h_n") @span(return, 32) fn ep_hpar() -> u64 {
+    if ep_h_b == 0 || ep_h_parent < ep_h_b || ep_h_parent - ep_h_b > ep_h_n || 32 > ep_h_n - (ep_h_parent - ep_h_b) {
+        rt_fatal(70);
+        return 0;
+    }
+    return ep_h_parent;
+}
+
+// Byte i of the 0-terminated string at s.
+// Byte i of the n bytes at s.
+@total @span(s, n) @pre(i < n) fn ep_sbyte(s: u64, n: u64, i: u64) -> u64 {
+    return mem_ld8(s, n, i);
+}
+
+// Byte i of the dn bytes at d; halts when i is out of range.
+@total @span(d, dn) fn ep_get8(d: u64, dn: u64, i: u64) -> u64 {
+    if i >= dn {
+        rt_fatal(70);
+        return 0;
+    }
+    return mem_ld8(d, dn, i);
+}
+
+// Byte i of the dn bytes at d set to v; halts when i or v is out of range.
+@total @span(d, dn) fn ep_put8(d: u64, dn: u64, i: u64, v: u64) -> u64 {
+    if i >= dn || v > 255 {
+        rt_fatal(70);
+        return 0;
+    }
+    mem_st8(d, dn, i, v);
+    return 0;
+}
+
+// Index of the first 0 in the sn bytes at s; halts when none is within
+// min(sn, 4096) bytes.
+@total @span(s, sn) fn ep_strlen(s: u64, sn: u64) -> u64 {
     let n = 0;
-    while n < 4096 fuel 4096 {
-        if mem_ld8(s, 4096, n) == 0 {
+    while n < 4096 && n < sn fuel 4096 {
+        if mem_ld8(s, sn, n) == 0 {
             return n;
         }
         n = n + 1;
@@ -419,25 +553,36 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return n;
 }
 
-// "base.<tag><e>" (tag a 0-terminated string) as a new arena string.
-@total fn ep_path(base: u64, tag: u64, e: u64) -> u64 {
-    let bn = ep_strlen(base);
-    let tn = ep_strlen(tag);
+// "base.<tag><e>" (base and tag 0-terminated strings in their bsn and tsn
+// bytes; no <e> when e is U64_ALL) as a new arena string of ep_pathn bytes.
+@total @span(base, bsn, tag, tsn) fn ep_path(base: u64, bsn: u64, tag: u64, tsn: u64, e: u64) -> u64 {
+    let bn = ep_strlen(base, bsn);
+    let tn = ep_strlen(tag, tsn);
     if bn > 4096 || tn > 4096 {
         return 0;
     }
-    let p = mem_alloc8(bn + tn + 32);
+    let pn = bn + tn + 32;
+    ep_pathn = pn;
+    let p = mem_alloc8(pn);
     if p >= EP_AMAX {
         rt_fatal(70);
         return 0;
     }
-    ep_cpy(p, base, bn);
-    mem_st8(p + bn, 1, 0, 46);
-    ep_cpy(p + bn + 1, tag, tn);
+    let i = 0;
+    while i < bn fuel 4096 {
+        ep_put8(p, pn, i, ep_get8(base, bsn, i));
+        i = i + 1;
+    }
+    ep_put8(p, pn, bn, 46);
+    i = 0;
+    while i < tn fuel 4096 {
+        ep_put8(p, pn, bn + 1 + i, ep_get8(tag, tsn, i));
+        i = i + 1;
+    }
     let k = bn + 1 + tn;
     let m = 0;
     let v = e;
-    while m < 24 && (m == 0 || v > 0) fuel 24 {
+    while e != U64_ALL && m < 24 && (m == 0 || v > 0) fuel 24 {
         ep_dig[m] = v % 10;
         v = v / 10;
         m = m + 1;
@@ -449,15 +594,15 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
         let mm = m - 1;
         let j = 0;
         while j <= mm fuel 24 {
-            mem_st8(p + k + j, 1, 0, 48 + ep_dig[mm - j]);
+            ep_put8(p, pn, k + j, 48 + ep_dig[mm - j]);
             j = j + 1;
         }
     }
-    mem_st8(p + k + m, 1, 0, 0);
+    ep_put8(p, pn, k + m, 0);
     return p;
 }
 
-@total fn ep_put64(a: u64, v: u64) -> u64 {
+@total @span(a, 8) fn ep_put64(a: u64, v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         mem_st8(a, 8, i, (v >> (8 * i)) & 255);
@@ -466,7 +611,7 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return 0;
 }
 
-@total fn ep_get64(a: u64) -> u64 {
+@total @span(a, 8) fn ep_get64(a: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 8 fuel 8 {
@@ -483,7 +628,7 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
 
 // The file at path read into s (up to cap bytes): its length, or U64_ALL
 // when it does not open.
-@trusted("open(2)/read(2) syscalls into the caller's buffer s..s+cap") fn ep_readall(path: u64, s: u64, cap: u64) -> u64 {
+@trusted("open(2)/read(2) syscalls into the caller's buffer s..s+cap") @span(s, cap) fn ep_readall(path: u64, s: u64, cap: u64) -> u64 {
     let fd = syscall6(SYS_OPEN, path, 0, 0, 0, 0, 0);
     if slt(fd, 0) == 1 {
         return U64_ALL;
@@ -500,9 +645,11 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
     return n;
 }
 
+const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
+
 // State file: "TLEPOCH" 0, epoch, boundary 32, has share, share 32,
 // outcome length, outcome, sha256 of everything before it (32).
-fn ep_save(path: u64, epoch: u64, bound: u64, share: u64, out: u64, n: u64) -> u64 {
+@span(path, pn, bound, 32, share, 32, out, n) fn ep_save(path: u64, pn: u64, epoch: u64, bound: u64, hs: u64, share: u64, out: u64, n: u64) -> u64 {
     if n > EP_SCAP {
         return 0;
     }
@@ -511,16 +658,16 @@ fn ep_save(path: u64, epoch: u64, bound: u64, share: u64, out: u64, n: u64) -> u
         rt_fatal(70);
         return 0;
     }
-    ep_cpy(s, bufaddr(ep_magic), 8);
+    ep_cpy(s, ep_magic, 8);
     ep_put64(s + 8, epoch);
     ep_cpy(s + 16, bound, 32);
     let k = 48;
     let i = 0;
     while i < 40 fuel 40 {
-        mem_st8(s, EP_SCAP + 256, k + i, 0);
+        mem_st8(s, EP_SBUF, k + i, 0);
         i = i + 1;
     }
-    if share != 0 {
+    if hs != 0 {
         ep_put64(s + k, 1);
         ep_cpy(s + k + 8, share, 32);
     }
@@ -530,22 +677,26 @@ fn ep_save(path: u64, epoch: u64, bound: u64, share: u64, out: u64, n: u64) -> u
     k = k + 8 + n;
     ep_sha256(s, k, s + k);
     k = k + 32;
-    let tl = ep_strlen(path);
+    let tl = ep_strlen(path, pn);
     if tl > 4096 {
         return 0;
     }
-    let tmp = mem_alloc8(tl + 8);
+    let tn = tl + 8;
+    let tmp = mem_alloc8(tn);
     if tmp >= EP_AMAX {
         rt_fatal(70);
         return 0;
     }
-    ep_cpy(tmp, path, tl);
-    let x = tmp + tl;
-    mem_st8(x, 5, 0, 46);
-    mem_st8(x, 5, 1, 116);
-    mem_st8(x, 5, 2, 109);
-    mem_st8(x, 5, 3, 112);
-    mem_st8(x, 5, 4, 0);
+    let j = 0;
+    while j < tl fuel 4096 {
+        ep_put8(tmp, tn, j, ep_get8(path, pn, j));
+        j = j + 1;
+    }
+    ep_put8(tmp, tn, tl, 46);
+    ep_put8(tmp, tn, tl + 1, 116);
+    ep_put8(tmp, tn, tl + 2, 109);
+    ep_put8(tmp, tn, tl + 3, 112);
+    ep_put8(tmp, tn, tl + 4, 0);
     if sys_write_file(tmp, s, k) != 0 {
         return 0;
     }
@@ -565,7 +716,7 @@ fn ep_load(path: u64) -> u64 {
     if n == U64_ALL {
         return 0;
     }
-    if n < 96 + 32 || ep_eq(s, bufaddr(ep_magic), 8) == 0 {
+    if n < 96 + 32 || ep_eq(s, ep_magic, 8) == 0 {
         return 0;
     }
     let on = ep_get64(s + 88);
@@ -590,6 +741,6 @@ fn ep_load(path: u64) -> u64 {
 }
 
 // crypto/sha256.tl (legacy) over n bytes at src into dst.
-@trusted("call into crypto (sha256)") fn ep_sha256(src: u64, n: u64, dst: u64) -> u64 {
+@trusted("call into crypto (sha256)") @span(src, n, dst, 32) fn ep_sha256(src: u64, n: u64, dst: u64) -> u64 {
     return sha256_to(src, n, dst);
 }

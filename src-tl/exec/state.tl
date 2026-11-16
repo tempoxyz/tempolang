@@ -206,7 +206,7 @@ fn sx_dl_on() -> u64 {
 // In-place heapsort of n u64 at p (ascending).
 // In-place heapsort of n u64 at p (ascending), through span.tl's bounded
 // accessors: every index is proven below n.
-@pre(s < n) fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
+@span(p, n * 8) @pre(s < n) fn sx_sift(p: u64, s: u64, n: u64) -> u64 {
     let r = s;
     let d = 0;
     while d < 64 fuel 64 {
@@ -250,18 +250,19 @@ const SX_RSORT = 128;
 var sx_rs_tmp: u64;      // 1048576 words
 var sx_rs_cnt: u64;      // 1024 words
 
-@trusted("allocates the 1048576-word scratch and 1024-word counts once, then passes them with p[0..n], n <= 1048576") fn sx_rsort(p: u64, n: u64) -> u64 {
+@trusted("allocates the 8388608-byte scratch and 8192-byte counts once, then passes them with the 8n-byte span p as nb = 8n <= 8388608") @span(p, n * 8) fn sx_rsort(p: u64, n: u64) -> u64 {
     if n > 1048576 {
         rt_fatal(95); return 0;
     }
+    let nb = n * 8;
     if sx_rs_tmp == 0 {
         sx_rs_tmp = arena_alloc(8 * 1048576);
         sx_rs_cnt = arena_alloc(8 * 1024);
     }
-    if sx_rs_pass(p, sx_rs_tmp, sx_rs_cnt, 8 * n, 0) != 0 {
+    if sx_rs_pass(p, sx_rs_tmp, sx_rs_cnt, nb, 0) != 0 {
         return 0;
     }
-    sx_rs_pass(sx_rs_tmp, p, sx_rs_cnt, 8 * n, 10);
+    sx_rs_pass(sx_rs_tmp, p, sx_rs_cnt, nb, 10);
     return 1;
 }
 
@@ -314,7 +315,7 @@ var sx_rs_cnt: u64;      // 1024 words
     return 0;
 }
 
-fn sx_sort(p: u64, n: u64) -> u64 {
+@span(p, n * 8) fn sx_sort(p: u64, n: u64) -> u64 {
     if n < 2 {
         return 0;
     }
@@ -368,7 +369,7 @@ fn sx_sort(p: u64, n: u64) -> u64 {
         let e = n - k;      // n - 1 down to 1
         k = k + 1;
         if e < n {
-            if e > 0 {
+            if e > 0 && e < n {
                 let t = span_ld64(p, n, 0);
                 span_st64(p, n, 0, span_ld64(p, n, e));
                 span_st64(p, n, e, t);
@@ -425,18 +426,23 @@ fn sx_sort(p: u64, n: u64) -> u64 {
     return sx_n > SX_MAXA / 2 || sx_sn > SX_MAXS / 2 || sx_htop > SX_HEAP / 2;
 }
 
+@trusted("sx_heap is 0 or the SX_HEAP-byte state heap sx_init made; halts on 0") @span(return, SX_HEAP) fn sx_heapb() -> u64 {
+    if sx_heap == 0 { rt_fatal(97); return 0; }
+    return sx_heap;
+}
+
 // Bytes on the state heap (code); reset by sx_reset.
-@total fn sx_halloc(n: u64) -> u64 {
+@span(return, n) fn sx_halloc(n: u64) -> u64 {
     let t = sx_htop;
     let room = SX_HEAP - t;
     if n > room {
-        rt_fatal(97); return 0;
+        rt_fatal(97);                // halts
     }
     let m = (n + 7) / 8 * 8;
     if m > room {
-        rt_fatal(97); return 0;
+        rt_fatal(97);
     }
-    let a = sx_heap + t;
+    let a = span_sl(sx_heapb(), SX_HEAP, t, n);
     sx_htop = SX_HEAP - (room - m);
     return a;
 }
@@ -597,9 +603,9 @@ fn sx_sort(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw pointer offset: buf + off is inside the caller's buffer") @pre(i < SX_MAXA) fn acct_set_code(i: u64, buf: u64, off: u64, n: u64) -> u64 {
+@trusted("sx_halloc(n) maps n bytes and buf has n (its @span)") @span(buf, n) @pre(i < SX_MAXA) fn acct_set_code(i: u64, buf: u64, n: u64) -> u64 {
     let a = sx_halloc(n);
-    sx_bytes_copy(a, buf + off, n);
+    sx_bytes_copy(a, buf, n);
     sx_code[i] = a;
     sx_clen[i] = n;
     return 0;
@@ -1012,7 +1018,7 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     return 0;
 }
 
-@total @pre(i < SX_MAXA) fn sx_set_code(i: u64, a: u64, n: u64) -> u64 {
+@total @span(a, n) @pre(i < SX_MAXA) fn sx_set_code(i: u64, a: u64, n: u64) -> u64 {
     let jw = jr_push(J_CODE, i, sx_code[i]);
     sx_wset64(jw, sx_clen[i]);
     sx_code[i] = a;

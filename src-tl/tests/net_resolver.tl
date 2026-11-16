@@ -290,7 +290,7 @@ var tc_buf: u64;
 var tc_tx: u64;
 
 fn tc_send(m: u64, n: u64) -> u64 {
-    let k = pp_data(tc_tx, RV_CH, m, n);
+    let k = pp_data_s(tc_tx, 1048576, RV_CH, m, n);
     return nc_send(tc_c, tc_fd, tc_tx, k);
 }
 
@@ -364,7 +364,7 @@ fn tr_loop() -> u64 {
         j = j + 1;
     }
     let sks = arena_alloc(96);
-    let keys = arena_alloc(96);
+    let keys = arena_alloc(32 * NP_MAX);
     j = 0;
     while j < 3 fuel 3 {
         tr_key(sks + 32 * j, j + 1);

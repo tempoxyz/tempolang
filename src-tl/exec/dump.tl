@@ -86,6 +86,18 @@ fn dp_init() -> u64 {
     return 0;
 }
 
+// dp_hash as a 32-byte span.
+@trusted("dp_hash is 0 or st_alloc(32) (dp_init, its only assignment); halts on 0") @span(return, 32) fn dp_hb() -> u64 {
+    if dp_hash == 0 { rt_fatal(99); return 0; }
+    return dp_hash;
+}
+
+// The "0x.." node n's bytes as an m-byte span.
+@trusted("json.tl's j_hex_bytes(n) returns an arena buffer of j_hex_len(n) bytes (its trusted contract, length checked on cached returns); halts unless j_hex_len(n) == m and m > 0") @span(return, m) fn dp_hexb(n: u64, m: u64) -> u64 {
+    if m == 0 || j_hex_len(n) != m { rt_fatal(99); return 0; }
+    return j_hex_bytes(n);
+}
+
 // ---- output helpers ----
 
 @total fn dp_puts(k: u64) -> u64 {
@@ -124,7 +136,7 @@ fn dp_put_addr(w: u64) -> u64 {
     return 0;
 }
 
-fn dp_put_bytes(buf: u64, n: u64) -> u64 {
+@span(buf, n) fn dp_put_bytes(buf: u64, n: u64) -> u64 {
     if n > J_STEPS { rt_fatal(99); return 0; }
     put('0');
     put('x');
@@ -240,7 +252,7 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
 
 // Writes the protocol for one case (st_name, st_d, st_g, st_v set); returns 1
 // when the harness cannot express it (EIP-7702 authorizations), 0 otherwise.
-fn dp_emit_case(test: u64, fork_buf: u64, fork_len: u64) -> u64 {
+@span(fork_buf, fork_len) fn dp_emit_case(test: u64, fork_buf: u64, fork_len: u64) -> u64 {
     if fork_len > 64 { rt_fatal(99); return 0; }
     let tx = j_get(test, K_TX);
     let tempo = fork_len > 0 && (st_b(fork_buf, fork_len, 0) == 'T' || st_b(fork_buf, fork_len, 0) == 'G');
@@ -290,7 +302,7 @@ fn dp_emit_case(test: u64, fork_buf: u64, fork_len: u64) -> u64 {
         if cl == 0 {
             put('-');
         } else {
-            dp_put_bytes(j_hex_bytes(code), cl);
+            dp_put_bytes(dp_hexb(code, cl), cl);
         }
         put('\n');
         k = k + 1;
@@ -387,7 +399,7 @@ fn dp_emit_case(test: u64, fork_buf: u64, fork_len: u64) -> u64 {
     if dl == 0 {
         put('-');
     } else {
-        dp_put_bytes(j_hex_bytes(data), dl);
+        dp_put_bytes(dp_hexb(data, dl), dl);
     }
     put('\n');
     if ty >= 1 && j_kind(al) == J_ARR {
@@ -578,9 +590,15 @@ fn dp_word(t: u64) -> u64 {
 
 // Token t as bytes: returns the buffer, length in dp_blen.
 fn dp_bytes(t: u64) -> u64 {
-    dp_blen = 0;
+    let m = dp_tok_blen(t);
+    dp_blen = m;
+    return dp_bytes_m(t, m, m + 8);
+}
+
+// The byte count of token t ("0x" hex or bare hex; 0 for "-" or no token).
+fn dp_tok_blen(t: u64) -> u64 {
     if t >= dp_nt {
-        return st_alloc(8);
+        return 0;
     }
     let p = dp_ts[t];
     let n = dp_tl[t];
@@ -590,18 +608,38 @@ fn dp_bytes(t: u64) -> u64 {
         i = 2;
     }
     if n == 1 && dp_at(p, 0) == '-' {
-        return st_alloc(8);
+        return 0;
     }
     if i > n { rt_fatal(99); return 0; }
-    let m = (n - i) / 2;
-    let b = st_alloc(m + 8);
+    return (n - i) / 2;
+}
+
+// Token t's m bytes (m = dp_tok_blen(t)) decoded into a fresh nb = m + 8 byte buffer.
+@span(return, nb) fn dp_bytes_m(t: u64, m: u64, nb: u64) -> u64 {
+    // rt_fatal does not return; no early return, so every return is the nb-byte span
+    if m > J_STEPS || nb != m + 8 || dp_tok_blen(t) != m {
+        rt_fatal(99);
+    }
+    let p = 0;
+    let i = 0;
+    if m > 0 && t < dp_nt {
+        p = dp_ts[t];
+        let n = dp_tl[t];
+        if n >= 2 && dp_at(p, 0) == '0' && dp_at(p, 1) == 'x' {
+            i = 2;
+        }
+    }
+    return dp_hexfill(st_alloc(nb), nb, p, i, m);
+}
+
+// b[k] = the byte of hex digits i + 2k, i + 2k + 1 of the token at p, for k < m.
+@span(b, nb, return, nb) fn dp_hexfill(b: u64, nb: u64, p: u64, i: u64, m: u64) -> u64 {
     let k = 0;
-    while k < m fuel J_STEPS {
-        span_st8(b, m, k, wadd(wmul(dp_hexv(dp_at(p, i + 2 * k)), 16), dp_hexv(dp_at(p, i + 2 * k + 1))) & 255);
+    while k < m && k < nb fuel J_STEPS {
+        span_st8(b, nb, k, wadd(wmul(dp_hexv(dp_at(p, i + 2 * k)), 16), dp_hexv(dp_at(p, i + 2 * k + 1))) & 255);
         k = k + 1;
     }
-    dp_blen = m;
-    return b;
+    return span_sl(b, nb, 0, nb);
 }
 
 @total fn dp_case_start(ls: u64, le: u64) -> u64 {
@@ -751,25 +789,26 @@ fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
     return w_lt(a, b);
 }
 
-fn dp_sort(arr: u64, n: u64, mode: u64) -> u64 {
+// Sorts the first n words of the nb-byte buffer arr (insertion sort, stable).
+@span(arr, nb) fn dp_sort(arr: u64, nb: u64, n: u64, mode: u64) -> u64 {
     if n > DP_SORT { rt_fatal(99); return 0; }
     let i = 1;
     while i < n fuel DP_SORT {
-        let x = dp_ld64(arr, n, i);
+        let x = dp_ld64(arr, nb, i);
         let j = i;
         let it = 0;     // j drops by one a pass, from i
         while it < i fuel DP_SORT {
             if j == 0 {
                 break;
             }
-            if !dp_lt(mode, x, dp_ld64(arr, n, j - 1)) {
+            if !dp_lt(mode, x, dp_ld64(arr, nb, j - 1)) {
                 break;
             }
-            dp_st64(arr, n, j, dp_ld64(arr, n, j - 1));
+            dp_st64(arr, nb, j, dp_ld64(arr, nb, j - 1));
             j = j - 1;
             it = it + 1;
         }
-        dp_st64(arr, n, j, x);
+        dp_st64(arr, nb, j, x);
         i = i + 1;
     }
     return 0;
@@ -779,21 +818,32 @@ fn dp_sort(arr: u64, n: u64, mode: u64) -> u64 {
 fn dp_dump_state() -> u64 {
     let c = acct_count();
     if c > SX_MAXA { rt_fatal(99); return 0; }
-    let idx = st_alloc(8 * c + 8);
+    let nb = 8 * c + 8;
+    dp_dump_accts(st_alloc(nb), nb, c);
+    put('e');
+    put('n');
+    put('d');
+    put('\n');
+    return 0;
+}
+
+// The account lines, sorted by address, through the nb = 8 * c + 8 byte index idx.
+@span(idx, nb) fn dp_dump_accts(idx: u64, nb: u64, c: u64) -> u64 {
+    if c > SX_MAXA || nb != 8 * c + 8 { rt_fatal(99); return 0; }
     let n = 0;
     let i = 0;
     while i < c fuel ST_ACCTS {
         if acct_live(i) {
-            dp_st64(idx, c + 1, n, i);
+            dp_st64(idx, nb, n, i);
             n = wadd(n, 1);
         }
         i = i + 1;
     }
     if n > c { rt_fatal(99); return 0; }
-    dp_sort(idx, n, 0);
+    dp_sort(idx, nb, n, 0);
     let k = 0;
     while k < n fuel ST_ACCTS {
-        let a = dp_ld64(idx, c + 1, k);
+        let a = dp_ld64(idx, nb, k);
         if a >= SX_MAXA { rt_fatal(99); return 0; }
         dp_puts(DP_ACCT);
         put(' ');
@@ -806,47 +856,50 @@ fn dp_dump_state() -> u64 {
         keccak256(acct_code(a), acct_code_len(a), dp_hash);
         let h = 0;
         while h < 32 fuel 32 {
-            dp_put_byte(span_ld8(dp_hash, 32, h));
+            dp_put_byte(span_ld8(dp_hb(), 32, h));
             h = h + 1;
         }
         put('\n');
         let m = sto_count_nonzero(a);
         if m > J_STEPS { rt_fatal(99); return 0; }
         if m > 0 {
-            let sl = st_alloc(8 * m + 8);
-            let q = 0;
-            while q < m fuel J_STEPS {
-                let kw = st_alloc(64);
-                if kw >= 140737488355328 { rt_fatal(99); return 0; }
-                if sto_slot(a, q, kw, kw + 32) == 0 {
-                    break;
-                }
-                dp_st64(sl, m + 1, q, kw);
-                q = q + 1;
-            }
-            if q > m { rt_fatal(99); return 0; }
-            dp_sort(sl, q, 1);
-            let r = 0;
-            while r < q fuel J_STEPS {
-                let kw = dp_ld64(sl, m + 1, r);
-                if kw >= 140737488355328 { rt_fatal(99); return 0; }
-                dp_puts(DP_SLOT);
-                put(' ');
-                dp_put_addr(acct_addr(a));
-                put(' ');
-                put_word(kw);
-                put(' ');
-                put_word(kw + 32);
-                put('\n');
-                r = r + 1;
-            }
+            let snb = 8 * m + 8;
+            dp_dump_slots(a, st_alloc(snb), snb, m);
         }
         k = k + 1;
     }
-    put('e');
-    put('n');
-    put('d');
-    put('\n');
+    return 0;
+}
+
+// Account a's m nonzero slot lines, sorted by key, through the snb = 8 * m + 8 byte table sl.
+@span(sl, snb) fn dp_dump_slots(a: u64, sl: u64, snb: u64, m: u64) -> u64 {
+    if a >= SX_MAXA || m > J_STEPS || snb != 8 * m + 8 { rt_fatal(99); return 0; }
+    let q = 0;
+    while q < m fuel J_STEPS {
+        let kw = st_alloc(64);
+        if kw >= 140737488355328 { rt_fatal(99); return 0; }
+        if sto_slot(a, q, kw, kw + 32) == 0 {
+            break;
+        }
+        dp_st64(sl, snb, q, kw);
+        q = q + 1;
+    }
+    if q > m { rt_fatal(99); return 0; }
+    dp_sort(sl, snb, q, 1);
+    let r = 0;
+    while r < q fuel J_STEPS {
+        let kw = dp_ld64(sl, snb, r);
+        if kw >= 140737488355328 { rt_fatal(99); return 0; }
+        dp_puts(DP_SLOT);
+        put(' ');
+        dp_put_addr(acct_addr(a));
+        put(' ');
+        put_word(kw);
+        put(' ');
+        put_word(kw + 32);
+        put('\n');
+        r = r + 1;
+    }
     return 0;
 }
 
@@ -907,7 +960,7 @@ fn dp_run() -> u64 {
 }
 
 // Runs every protocol line in [p, p + n); returns the number of cases run.
-fn dp_exec(p: u64, n: u64) -> u64 {
+@span(p, n) fn dp_exec(p: u64, n: u64) -> u64 {
     if p >= 140737488355328 || n >= 140737488355328 { rt_fatal(99); return 0; }
     dp_ib = p;
     dp_in = n;
@@ -944,9 +997,13 @@ fn dp_exec(p: u64, n: u64) -> u64 {
             if i >= SX_MAXA { rt_fatal(99); return 0; }
             acct_set_nonce(i, w_low64(dp_word(2)));
             w_copy(acct_balance(i), dp_word(3));
-            let b = dp_bytes(4);
-            if dp_blen > 0 {
-                acct_set_code(i, b, 0, dp_blen);
+            let m = dp_tok_blen(4);
+            dp_blen = m;
+            let nb = m + 8;
+            if m > 0 {
+                acct_set_code(i, span_sl(dp_bytes_m(4, m, nb), nb, 0, m), m);
+            } else {
+                dp_bytes_m(4, 0, 8);
             }
         } else if id == DP_SLOT + 1 {
             sto_set(acct_get(dp_word(1)), dp_word(2), dp_word(3));
@@ -973,6 +1030,12 @@ fn dp_exec(p: u64, n: u64) -> u64 {
 var dp_ib: u64;
 var dp_in: u64;
 
+// The input as an n-byte span: dp_ib and dp_in are set only by dp_exec(p, n), from its @span(p, n).
+@trusted("dp_ib and dp_in are assigned only in dp_exec, from its p and n, and dp_exec's @span(p, n) makes callers prove p maps n bytes; halts on 0 or unless n == dp_in") @span(return, n) fn dp_ibn(n: u64) -> u64 {
+    if dp_ib == 0 || n != dp_in || n == 0 { rt_fatal(99); return 0; }
+    return dp_ib;
+}
+
 // Byte j of the input from address q, halting outside the input.
 fn dp_at(q: u64, j: u64) -> u64 {
     let b = dp_ib;
@@ -981,16 +1044,23 @@ fn dp_at(q: u64, j: u64) -> u64 {
     let o0 = q - b;
     let o = wadd(o0, j);
     if o < o0 || o >= n { rt_fatal(99); return 0; }
-    return span_ld8(b, n, o);
+    return span_ld8(dp_ibn(n), n, o);
 }
 
-// Word i of the n-word array at a, halting outside it.
-fn dp_ld64(a: u64, n: u64, i: u64) -> u64 {
-    if i >= n { rt_fatal(99); return 0; }
-    return span_ld64(a, n, i);
+// Word i of the nb-byte buffer at a (bytes 8i .. 8i + 7), halting outside it.
+@span(a, nb) fn dp_ld64(a: u64, nb: u64, i: u64) -> u64 {
+    if i >= 2147483648 { rt_fatal(99); return 0; }
+    let o = 8 * i;
+    if o > nb { rt_fatal(99); return 0; }
+    if nb - o < 8 { rt_fatal(99); return 0; }
+    return load64(a + o);
 }
 
-fn dp_st64(a: u64, n: u64, i: u64, v: u64) -> u64 {
-    if i >= n { rt_fatal(99); return 0; }
-    return span_st64(a, n, i, v);
+@span(a, nb) fn dp_st64(a: u64, nb: u64, i: u64, v: u64) -> u64 {
+    if i >= 2147483648 { rt_fatal(99); return 0; }
+    let o = 8 * i;
+    if o > nb { rt_fatal(99); return 0; }
+    if nb - o < 8 { rt_fatal(99); return 0; }
+    store64(a + o, v);
+    return 0;
 }

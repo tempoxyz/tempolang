@@ -293,17 +293,25 @@ build0 < tests/safety/ok_region.tl
 check0 < tests/safety/ok_region.tl => tests/safety/ok_region.report
 # Typed spans (@span(p, n), tl0c/region.tl): an access past the span, a
 # caller's too-short buffer and a too-weak guard are 65, a moved span
-# parameter 60.
+# parameter 60, and a raw accessor called with a base shorter than its n 65.
 !1 build0 < tests/safety/reject_span_past.tl => tests/safety/reject_span_past.out
 !1 check0 < tests/safety/reject_span_past.tl => tests/safety/reject_span_past.report
 !1 build0 < tests/safety/reject_span_short.tl => tests/safety/reject_span_short.out
 !1 check0 < tests/safety/reject_span_short.tl => tests/safety/reject_span_short.report
+!1 build0 < tests/safety/reject_span_forge.tl => tests/safety/reject_span_forge.out
+!1 check0 < tests/safety/reject_span_forge.tl => tests/safety/reject_span_forge.report
+!1 build0 < tests/safety/reject_span_forward.tl => tests/safety/reject_span_forward.out
+!1 check0 < tests/safety/reject_span_forward.tl => tests/safety/reject_span_forward.report
+!1 build0 < tests/safety/reject_span_conn.tl => tests/safety/reject_span_conn.out
+!1 check0 < tests/safety/reject_span_conn.tl => tests/safety/reject_span_conn.report
 !1 build0 < tests/safety/reject_span_trusted_fwd.tl => tests/safety/reject_span_trusted_fwd.out
 !1 check0 < tests/safety/reject_span_trusted_fwd.tl => tests/safety/reject_span_trusted_fwd.report
 !1 build0 < tests/safety/reject_span_guard.tl => tests/safety/reject_span_guard.out
 !1 check0 < tests/safety/reject_span_guard.tl => tests/safety/reject_span_guard.report
 !1 build0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.out
 !1 check0 < tests/safety/reject_span_moved.tl => tests/safety/reject_span_moved.report
+!1 build0 < tests/safety/reject_span_base.tl => tests/safety/reject_span_base.out
+!1 check0 < tests/safety/reject_span_base.tl => tests/safety/reject_span_base.report
 build0 < tests/safety/ok_span.tl
 check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
 # Scaled span lengths (@span(p, n * 8)): a word accessor's caller passing n
@@ -515,3 +523,11 @@ check0 < tests/safety/ok_mulhi_range.tl => tests/safety/ok_mulhi_range.report
 !1 check0 < tests/safety/reject_mulhi_range.tl => tests/safety/reject_mulhi_range.report
 !1 build0 < tests/safety/reject_mulhi_index.tl => tests/safety/reject_mulhi_index.out
 !1 check0 < tests/safety/reject_mulhi_index.tl => tests/safety/reject_mulhi_index.report
+!1 build0 < tests/safety/reject_span_rawconn_global.tl => tests/safety/reject_span_rawconn_global.out
+!1 check0 < tests/safety/reject_span_rawconn_global.tl => tests/safety/reject_span_rawconn_global.report
+!1 build0 < tests/safety/reject_span_addr_short.tl => tests/safety/reject_span_addr_short.out
+!1 check0 < tests/safety/reject_span_addr_short.tl => tests/safety/reject_span_addr_short.report
+!1 build0 < tests/safety/reject_span_block_past.tl => tests/safety/reject_span_block_past.out
+!1 check0 < tests/safety/reject_span_block_past.tl => tests/safety/reject_span_block_past.report
+!1 build0 < tests/safety/reject_span_hdr_extra.tl => tests/safety/reject_span_hdr_extra.out
+!1 check0 < tests/safety/reject_span_hdr_extra.tl => tests/safety/reject_span_hdr_extra.report

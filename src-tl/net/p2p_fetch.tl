@@ -157,24 +157,44 @@ fn pf_mul(a: u64, b: u64) -> u64 {
 // Calls into files the checker does not prove yet (net/devp2p.tl,
 // net/rlpx.tl, net/sock.tl, net/forkid.tl, rlp.tl's writers) and the raw
 // leaves of this tool (argv, exit, arena allocation): each is one call.
-fn pf_send(id: u64, m: u64, n: u64) -> u64 {
-    return dp_send(pf_c, pf_fd, id, m, n);
+// pf_c: the connection block of the current peer (pf_dial sets it).
+@trusted("pf_c is 0 or the RX_SIZE-byte block pf_session got from rx_blk (pf_dial, its only assignment); halts on 0") @span(return, RX_SIZE) fn pf_cg() -> u64 {
+    if pf_c == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_c;
+}
+
+@span(m, n) fn pf_send(id: u64, m: u64, n: u64) -> u64 {
+    return dp_send(pf_cg(), pf_fd, id, m, n);
 }
 
 fn pf_recv(ms: u64) -> u64 {
-    return dp_recv(pf_c, pf_fd, ms);
+    return dp_recv(pf_cg(), pf_fd, ms);
 }
 
-fn pf_handshake(rnd: u64) -> u64 {
-    return dp_dial(pf_c, pf_fd, rnd);
+@span(rnd, RX_RND) fn pf_handshake(rnd: u64) -> u64 {
+    return dp_dial(pf_cg(), pf_fd, rnd);
 }
 
-fn pf_hello(b: u64) -> u64 {
-    return dp_hello_tempo(b, pf_c + RX_PUB);
+@span(b, DP_MSG) fn pf_hello(b: u64) -> u64 {
+    return dp_hello_tempo(b, pf_cg() + RX_PUB);
+}
+
+// The received message dp_msg[0..dp_n] (dp_take set both: the input
+// frame or dp_tmp), as dpeers.tl's dw_in_msg.
+@trusted("dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise") @span(return, n) fn pf_in_msg(a: u64, n: u64) -> u64 {
+    if a < dp_msg || n > dp_n || a - dp_msg > dp_n - n {
+        rt_fatal(70);
+        return 0;
+    }
+    return a;
 }
 
 fn pf_read_hello() -> u64 {
-    return dp_read_hello(dp_msg, dp_n);
+    let mn = dp_n;
+    return dp_read_hello(pf_in_msg(dp_msg, mn), mn);
 }
 
 fn pf_status_msg(b: u64, fh: u64, fnx: u64) -> u64 {
@@ -182,17 +202,19 @@ fn pf_status_msg(b: u64, fh: u64, fnx: u64) -> u64 {
 }
 
 fn pf_read_status() -> u64 {
-    return dp_read_status(dp_msg, dp_n);
+    let mn = dp_n;
+    return dp_read_status(pf_in_msg(dp_msg, mn), mn);
 }
 
-fn pf_session(keys: u64, rpub: u64) -> u64 {
-    let c = rx_new(keys, rpub);
+@span(keys, 512, rpub, 64) fn pf_session(keys: u64, rpub: u64) -> u64 {
+    let c = rx_blk();
+    rx_keys(c, keys, rpub);
     rx_set_eph(c, keys + 32, keys + 64);
     return c;
 }
 
 fn pf_snappy_on() -> u64 {
-    rx_st(pf_c, RX_SNAPPY, 1);
+    rx_st(pf_cg(), RX_SNAPPY, 1);
     return 0;
 }
 
@@ -213,7 +235,105 @@ fn pf_snappy_on() -> u64 {
     return arena_alloc(n);
 }
 
-fn pf_hex(a: u64, n: u64) -> u64 {
+// A k-byte slice at off of the n-byte span p, as exec/span.tl's span_sl.
+@trusted("p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes") @span(p, n, return, k) fn pf_sl(p: u64, n: u64, off: u64, k: u64) -> u64 {
+    if off > n || k > n - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return p + off;
+}
+
+// The arena buffers main allocates once (each global's only assignment is
+// its pf_alloc there, before the loop that uses it).
+const PF_RCN = 262144;        // PF_RING * PF_CERT
+const PF_HBN = 8388608;
+const PF_BBN = 67108864;
+const PF_RAWN = 8388608;
+const PF_MSGN = 4194432;
+const PF_TBLN = 8200;         // (PF_BMAX + 1) * 8
+const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
+@trusted("pf_rc is 0 or the PF_RCN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_RCN) fn pf_rcg() -> u64 {
+    if pf_rc == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_rc;
+}
+
+@trusted("pf_hb is 0 or the PF_HBN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_HBN) fn pf_hbg() -> u64 {
+    if pf_hb == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_hb;
+}
+
+@trusted("pf_bb is 0 or the PF_BBN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_BBN) fn pf_bbg() -> u64 {
+    if pf_bb == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_bb;
+}
+
+@trusted("pf_raw is 0 or the PF_RAWN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_RAWN) fn pf_rawg() -> u64 {
+    if pf_raw == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_raw;
+}
+
+@trusted("pf_msg is 0 or the PF_MSGN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_MSGN) fn pf_msgg() -> u64 {
+    if pf_msg == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_msg;
+}
+
+@trusted("pf_hh is 0 or the PF_HHN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_HHN) fn pf_hhg() -> u64 {
+    if pf_hh == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_hh;
+}
+
+@trusted("pf_hoff is 0 or the PF_TBLN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_hoffg() -> u64 {
+    if pf_hoff == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_hoff;
+}
+
+@trusted("pf_hlen is 0 or the PF_TBLN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_hleng() -> u64 {
+    if pf_hlen == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_hlen;
+}
+
+@trusted("pf_boff is 0 or the PF_TBLN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_boffg() -> u64 {
+    if pf_boff == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_boff;
+}
+
+@trusted("pf_blen is 0 or the PF_TBLN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_bleng() -> u64 {
+    if pf_blen == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pf_blen;
+}
+
+@span(a, n) fn pf_hex(a: u64, n: u64) -> u64 {
     if n > 1099511627776 {
         // the old loop's fuel ran out
         rt_fatal(70);
@@ -229,56 +349,55 @@ fn pf_hex(a: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn pf_ekv(s: u64, v: u64) -> u64 {
+@span(s, sn) @pre(sn <= 4096) fn pf_ekv(s: u64, sn: u64, v: u64) -> u64 {
     na_eput(' ');
-    na_eputs(s);
+    na_eputs(s, sn);
     na_eput('=');
     na_enum(v);
     return 0;
 }
 
 fn pf_stat() -> u64 {
-    na_eputs(bufaddr(pf_s_stat));
+    na_eputs(bufaddr(pf_s_stat), 16);
     na_enum(pf_next);
-    pf_ekv(bufaddr(pf_k_tip), pf_tip_num);
-    pf_ekv(bufaddr(pf_k_blocks), pf_n_blocks);
-    pf_ekv(bufaddr(pf_k_certs), pf_n_certs);
-    pf_ekv(bufaddr(pf_k_z), pf_n_z);
-    pf_ekv(bufaddr(pf_k_dial), pf_n_dial);
-    pf_ekv(bufaddr(pf_k_drops), pf_n_drop);
-    pf_ekv(bufaddr(pf_k_req), pf_n_req);
-    pf_ekv(bufaddr(pf_k_kb), pf_n_bytes / 1000);
-    pf_ekv(bufaddr(pf_k_ms), pf_sub(sk_now_ms(), pf_t0));
+    pf_ekv(bufaddr(pf_k_tip), 8, pf_tip_num);
+    pf_ekv(bufaddr(pf_k_blocks), 8, pf_n_blocks);
+    pf_ekv(bufaddr(pf_k_certs), 8, pf_n_certs);
+    pf_ekv(bufaddr(pf_k_z), 8, pf_n_z);
+    pf_ekv(bufaddr(pf_k_dial), 8, pf_n_dial);
+    pf_ekv(bufaddr(pf_k_drops), 8, pf_n_drop);
+    pf_ekv(bufaddr(pf_k_req), 8, pf_n_req);
+    pf_ekv(bufaddr(pf_k_kb), 8, pf_n_bytes / 1000);
+    pf_ekv(bufaddr(pf_k_ms), 8, pf_sub(sk_now_ms(), pf_t0));
     na_eput(10);
     na_eflush();
     return 0;
 }
 
-fn pf_cp(d: u64, s: u64, n: u64) -> u64 {
-    let w = n / 8;
-    if w > 1099511627776 {
-        // the old loop's fuel ran out
+// d[0..n] = s[0..n], 8 bytes at a time then the tail (as exec/span.tl's
+// ex_copy_s); every copy here is below 2^33 bytes.
+@span(d, n, s, n) fn pf_cp(d: u64, s: u64, n: u64) -> u64 {
+    if n > 8589934592 {
         rt_fatal(70);
         return 0;
     }
     let i = 0;
-    while i < w fuel 1099511627776 {
-        mem_st64(d, w, i, mem_ld64(s, w, i));
-        i = i + 1;
+    while i < n fuel 1073741824 {
+        if n - i < 8 {
+            break;
+        }
+        store64(d + i, load64(s + i));
+        i = i + 8;
     }
-    let r = n & 7;
-    let td = pf_add(d, w * 8);
-    let ts = pf_add(s, w * 8);
-    let j = 0;
-    while j < r fuel 8 {
-        mem_st8(td, r, j, mem_ld8(ts, r, j) & 255);
-        j = j + 1;
+    while i < n fuel 8589934592 {
+        store8(d + i, load8(s + i));
+        i = i + 1;
     }
     return 0;
 }
 
 // 1 when the 32 bytes at a and b are equal
-fn pf_eq(a: u64, b: u64) -> u64 {
+@span(a, 32, b, 32) fn pf_eq(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         if mem_ld8(a, 32, i) != mem_ld8(b, 32, i) {
@@ -453,9 +572,9 @@ fn pf_close() -> u64 {
 }
 
 fn pf_drop(why: u64) -> u64 {
-    na_eputs(bufaddr(pf_s_drop));
+    na_eputs(bufaddr(pf_s_drop), 16);
     na_enum(pf_cur);
-    pf_ekv(bufaddr(pf_k_why), why);
+    pf_ekv(bufaddr(pf_k_why), 8, why);
     na_eput(10);
     na_eflush();
     pf_n_drop = pf_inc(pf_n_drop);
@@ -473,7 +592,7 @@ fn pf_drop(why: u64) -> u64 {
 // LEB128 (commonware's varint) at offset pf_vo of the n bytes at m, which
 // advances (to n + 1 when it runs out).
 var pf_vo: u64;
-fn pf_varint(m: u64, n: u64) -> u64 {
+@span(m, n) fn pf_varint(m: u64, n: u64) -> u64 {
     let v = 0;
     let c = 0;
     while c < 10 fuel 10 {
@@ -495,7 +614,7 @@ fn pf_varint(m: u64, n: u64) -> u64 {
 }
 
 // NewFinalization: kept by block hash; the highest round is the tip.
-fn pf_cert(m: u64, n: u64) -> u64 {
+@span(m, n) fn pf_cert(m: u64, n: u64) -> u64 {
     if n > PF_CERT || n < 40 {
         return 1;
     }
@@ -507,11 +626,11 @@ fn pf_cert(m: u64, n: u64) -> u64 {
     if vo >= n || n - vo < 32 {
         return 1;
     }
-    let h = pf_add(m, vo);
+    let h = pf_sl(m, n, vo, 32);
     pf_n_certs = pf_inc(pf_n_certs);
     let k = pf_rpos % PF_RING;
-    pf_cp(mem_at(bufaddr(pf_rh), 8192, k * 32), h, 32);
-    pf_cp(mem_at(pf_rc, PF_RING * PF_CERT, k * PF_CERT), m, n);
+    pf_cp(pf_sl(bufaddr(pf_rh), 8192, k * 32, 32), h, 32);
+    pf_cp(pf_sl(pf_rcg(), PF_RCN, k * PF_CERT, n), m, n);
     pf_rn[k] = n;
     pf_rpos = pf_inc(pf_rpos);
     if pf_have_tip == 0 || ep > pf_tip_ep || (ep == pf_tip_ep && view > pf_tip_view) {
@@ -525,10 +644,10 @@ fn pf_cert(m: u64, n: u64) -> u64 {
 }
 
 // the ring slot + 1 of a certificate for this block hash, else 0
-fn pf_find(h: u64) -> u64 {
+@span(h, 32) fn pf_find(h: u64) -> u64 {
     let k = 0;
     while k < PF_RING fuel PF_RING {
-        if pf_rn[k] != 0 && pf_eq(mem_at(bufaddr(pf_rh), 8192, k * 32), h) == 1 {
+        if pf_rn[k] != 0 && pf_eq(pf_sl(bufaddr(pf_rh), 8192, k * 32, 32), h) == 1 {
             return k + 1;
         }
         k = k + 1;
@@ -543,7 +662,6 @@ fn pf_empty_reply(id: u64) -> u64 {
         return 1;
     }
     let rid = rd_val;
-    let b = bufaddr(pf_empty);
     let k = rlp_put_u64_s(pf_empty, 64, 2, rid);
     if k > 9 {
         // an RLP u64 is at most 9 bytes
@@ -552,7 +670,8 @@ fn pf_empty_reply(id: u64) -> u64 {
     }
     pf_empty[2 + k] = 0xc0;
     pf_empty[1] = 0xc0 + k + 1;
-    return pf_send(id, mem_at(b, 64, 1), k + 2);
+    let sn = k + 2;
+    return pf_send(id, pf_sl(bufaddr(pf_empty), 64, 1, sn), sn);
 }
 
 var pf_pong: [u8; 8];
@@ -563,7 +682,8 @@ fn pf_other(id: u64) -> u64 {
         return pf_send(3, bufaddr(pf_pong), 1);
     }
     if id == DP_NEW_FIN {
-        pf_cert(dp_msg, dp_n);
+        let mn = dp_n;
+        pf_cert(pf_in_msg(dp_msg, mn), mn);
         return 0;
     }
     if id == 0x13 {
@@ -603,7 +723,7 @@ fn pf_status_in() -> u64 {
 }
 
 // Dial peer i: handshake, Hello, Status. 0 when live.
-@pre(i < PF_MAXP) fn pf_dial(i: u64, keys: u64) -> u64 {
+@span(keys, 512) @pre(i < PF_MAXP) fn pf_dial(i: u64, keys: u64) -> u64 {
     pf_n_dial = pf_inc(pf_n_dial);
     pf_fd = sk_connect(pf_pip[i], pf_pport[i]);
     if pf_fd == U64_ALL {
@@ -613,8 +733,8 @@ fn pf_status_in() -> u64 {
     mem_st8(keys, 512, 0, mem_ld8(keys, 512, 0) & 127);
     mem_st8(keys, 512, 32, mem_ld8(keys, 512, 32) & 127);
     mem_st8(keys, 512, 96, mem_ld8(keys, 512, 96) & 127);
-    pf_c = pf_session(keys, mem_at(bufaddr(pf_pkey), 2048, i * 64));
-    if pf_handshake(mem_at(keys, 512, 96)) != 0 {
+    pf_c = pf_session(keys, pf_sl(bufaddr(pf_pkey), 2048, i * 64, 64));
+    if pf_handshake(pf_sl(keys, 512, 96, RX_RND)) != 0 {
         return 2;
     }
     let b = pf_tmp();
@@ -640,7 +760,7 @@ fn pf_status_in() -> u64 {
         if pf_status_in() != 0 {
             return 7;
         }
-        pf_cp(bufaddr(pf_gen), dp_sgen, 32);
+        pf_cp(bufaddr(pf_gen), pf_in_msg(dp_sgen, 32), 32);
         pf_anygen = 0;
     }
     let fh = fi_compute(bufaddr(pf_gen), 0, 0, now / 1000);
@@ -653,16 +773,16 @@ fn pf_status_in() -> u64 {
         return 7;
     }
     // (dp_sgen points into the receive buffer, which our send reused)
-    if (early == 0 && pf_eq(dp_sgen, bufaddr(pf_gen)) == 0) || dp_snet != pf_net {
+    if (early == 0 && pf_eq(pf_in_msg(dp_sgen, 32), bufaddr(pf_gen)) == 0) || dp_snet != pf_net {
         return 9;
     }
     if fi_validate(bufaddr(pf_gen), 0, 0, now / 1000, dp_fhash, dp_fnext) != 0 {
         return 10;
     }
     pf_last_ping = now;
-    na_eputs(bufaddr(pf_s_up));
+    na_eputs(bufaddr(pf_s_up), 16);
     na_enum(i);
-    pf_ekv(bufaddr(pf_s_tempo), pf_tempo);
+    pf_ekv(bufaddr(pf_s_tempo), 8, pf_tempo);
     na_eput(10);
     na_eflush();
     return 0;
@@ -713,7 +833,7 @@ fn pf_pump(want: u64, ms: u64) -> u64 {
             if rd_val == pf_rid {
                 let q = pf_sub(rd_end, dp_msg);
                 let n = dp_n;
-                pf_cp(pf_msg, dp_msg, n);
+                pf_cp(pf_sl(pf_msgg(), PF_MSGN, 0, n), pf_in_msg(dp_msg, n), n);
                 if rlp_list(pf_add(pf_msg, q), pf_add(pf_msg, n)) != 0 {
                     return 5;
                 }
@@ -740,7 +860,6 @@ fn pf_get_headers(oh: u64, on: u64, amount: u64) -> u64 {
     pf_rid = pf_inc(pf_rid);
     pf_n_req = pf_inc(pf_n_req);
     let b = bufaddr(pf_rq);
-    let q = mem_at(b, 256, 8);
     // the inner list's items at pf_rq[8..p], then [rid, [items]] at 96 and
     // its list header in front of it at 176
     let p = 8;
@@ -753,15 +872,14 @@ fn pf_get_headers(oh: u64, on: u64, amount: u64) -> u64 {
     p = pf_add(p, rlp_put_u64_s(pf_rq, 256, p, 0));
     p = pf_add(p, rlp_put_u64_s(pf_rq, 256, p, 0));
     let inner = pf_sub(p, 8);
-    let o = mem_at(b, 256, 96);
     let k = rlp_put_u64_s(pf_rq, 256, 96, pf_rid);
     let ih = rlp_put_hdr_s(pf_rq, 256, pf_add(96, k), 0xc0, inner);
-    pf_cp(pf_add(pf_add(o, k), ih), q, inner);
+    pf_cp(pf_sl(b, 256, pf_add(pf_add(96, k), ih), inner), pf_sl(b, 256, 8, inner), inner);
     let all = pf_add(pf_add(k, ih), inner);
-    let x = mem_at(b, 256, 176);
     let xh = rlp_put_hdr_s(pf_rq, 256, 176, 0xc0, all);
-    pf_cp(pf_add(x, xh), o, all);
-    if pf_send(0x13, x, pf_add(xh, all)) != 0 {
+    pf_cp(pf_sl(b, 256, pf_add(176, xh), all), pf_sl(b, 256, 96, all), all);
+    let xn = pf_add(xh, all);
+    if pf_send(0x13, pf_sl(b, 256, 176, xn), xn) != 0 {
         return 2;
     }
     return pf_pump(0x14, PF_REQ_MS);
@@ -858,9 +976,9 @@ fn pf_batch_run() -> u64 {
             return 12;
         }
         let hp = pf_add(pf_hb, used);
-        pf_cp(hp, q, len);
-        mem_st64(pf_hoff, PF_BMAX + 1, n, used);
-        mem_st64(pf_hlen, PF_BMAX + 1, n, len);
+        pf_cp(pf_sl(pf_hbg(), PF_HBN, used, len), pf_sl(pf_msgg(), PF_MSGN, pf_sub(q, pf_msgg()), len), len);
+        mem_st64(pf_hoffg(), PF_BMAX + 1, n, used);
+        mem_st64(pf_hleng(), PF_BMAX + 1, n, len);
         q = pf_add(q, len);
         let hh = mem_at(pf_hh, (PF_BMAX + 1) * 32, n * 32);
         if pf_header(hp, pf_add(hp, len), hh) != 0 {
@@ -869,12 +987,15 @@ fn pf_batch_run() -> u64 {
         if pf_hnum != pf_add(pf_next, n) {
             return 14;
         }
-        let prev = bufaddr(pf_last);
+        // the parent hash, inside the header just copied to pf_hb + used
         if n > 0 {
-            prev = mem_at(pf_hh, (PF_BMAX + 1) * 32, (n - 1) * 32);
-        }
-        if (n > 0 || pf_have_last == 1) && pf_eq(pf_hpar, prev) == 0 {
-            return 15;
+            if pf_eq(pf_sl(pf_hbg(), PF_HBN, pf_sub(pf_hpar, pf_hbg()), 32), pf_sl(pf_hhg(), PF_HHN, (n - 1) * 32, 32)) == 0 {
+                return 15;
+            }
+        } else if pf_have_last == 1 {
+            if pf_eq(pf_sl(pf_hbg(), PF_HBN, pf_sub(pf_hpar, pf_hbg()), 32), bufaddr(pf_last)) == 0 {
+                return 15;
+            }
         }
         used = pf_add(used, len);
         n = n + 1;
@@ -912,7 +1033,8 @@ fn pf_batch_run() -> u64 {
         let ah = rlp_hlen(all);
         let ob = pf_sub(8, ah);
         rlp_put_hdr_s(pf_tb, 65536, ob, 0xc0, all);
-        if pf_send(0x15, pf_add(bufaddr(pf_tb), ob), pf_add(ah, all)) != 0 {
+        let bn = pf_add(ah, all);
+        if pf_send(0x15, pf_sl(bufaddr(pf_tb), 65536, ob, bn), bn) != 0 {
             return 17;
         }
         if pf_pump(0x16, PF_REQ_MS) != 0 {
@@ -929,9 +1051,9 @@ fn pf_batch_run() -> u64 {
             if pf_add(bused, bl) > 67108864 {
                 return 19;
             }
-            pf_cp(pf_add(pf_bb, bused), bq, bl);
-            mem_st64(pf_boff, PF_BMAX + 1, nb, bused);
-            mem_st64(pf_blen, PF_BMAX + 1, nb, bl);
+            pf_cp(pf_sl(pf_bbg(), PF_BBN, bused, bl), pf_sl(pf_msgg(), PF_MSGN, pf_sub(bq, pf_msgg()), bl), bl);
+            mem_st64(pf_boffg(), PF_BMAX + 1, nb, bused);
+            mem_st64(pf_bleng(), PF_BMAX + 1, nb, bl);
             bused = pf_add(bused, bl);
             bq = pf_add(bq, bl);
             nb = nb + 1;
@@ -947,10 +1069,10 @@ fn pf_batch_run() -> u64 {
     }
     let i = 0;
     while i < n fuel 1025 {
-        let hp = pf_add(pf_hb, mem_ld64(pf_hoff, PF_BMAX + 1, i));
-        let hl2 = mem_ld64(pf_hlen, PF_BMAX + 1, i);
-        let bp = pf_add(pf_bb, mem_ld64(pf_boff, PF_BMAX + 1, i));
-        let bl2 = mem_ld64(pf_blen, PF_BMAX + 1, i);
+        let hl2 = mem_ld64(pf_hleng(), PF_BMAX + 1, i);
+        let ho = mem_ld64(pf_hoffg(), PF_BMAX + 1, i);
+        let bp = pf_add(pf_bb, mem_ld64(pf_boffg(), PF_BMAX + 1, i));
+        let bl2 = mem_ld64(pf_bleng(), PF_BMAX + 1, i);
         rlp_list(bp, pf_add(bp, bl2));
         let bin = rd_off;
         let binl = pf_sub(rd_end, rd_off);
@@ -959,21 +1081,20 @@ fn pf_batch_run() -> u64 {
             return 22;
         }
         let rh = rlp_put_hdr_s(pf_lh, 16, 0, 0xc0, tot);
-        pf_cp(pf_raw, bufaddr(pf_lh), rh);
-        pf_cp(pf_add(pf_raw, rh), hp, hl2);
-        pf_cp(pf_add(pf_add(pf_raw, rh), hl2), bin, binl);
-        let hh = mem_at(pf_hh, (PF_BMAX + 1) * 32, i * 32);
+        pf_cp(pf_sl(pf_rawg(), PF_RAWN, 0, rh), pf_sl(bufaddr(pf_lh), 16, 0, rh), rh);
+        pf_cp(pf_sl(pf_rawg(), PF_RAWN, rh, hl2), pf_sl(pf_hbg(), PF_HBN, ho, hl2), hl2);
+        pf_cp(pf_sl(pf_rawg(), PF_RAWN, pf_add(rh, hl2), binl), pf_sl(pf_bbg(), PF_BBN, pf_sub(bin, pf_bbg()), binl), binl);
         put('B');
         put(' ');
         put_num(pf_next);
         put(' ');
         put('0');
         put('x');
-        pf_hex(hh, 32);
+        pf_hex(pf_sl(pf_hhg(), PF_HHN, i * 32, 32), 32);
         put(' ');
         put('0');
         put(10);
-        let z = pf_find(hh);
+        let z = pf_find(pf_sl(pf_hhg(), PF_HHN, i * 32, 32));
         if z > PF_RING {
             // pf_find answers a ring slot + 1
             rt_fatal(70);
@@ -982,7 +1103,8 @@ fn pf_batch_run() -> u64 {
         if z != 0 {
             put('Z');
             put(' ');
-            pf_hex(mem_at(pf_rc, PF_RING * PF_CERT, (z - 1) * PF_CERT), pf_rn[z - 1]);
+            let zn = pf_rn[z - 1];
+            pf_hex(pf_sl(pf_rcg(), PF_RCN, (z - 1) * PF_CERT, zn), zn);
             put(10);
             pf_n_z = pf_inc(pf_n_z);
         }
@@ -990,9 +1112,10 @@ fn pf_batch_run() -> u64 {
         put(' ');
         put('0');
         put('x');
-        pf_hex(pf_raw, pf_add(rh, tot));
+        let rn = pf_add(rh, tot);
+        pf_hex(pf_sl(pf_rawg(), PF_RAWN, 0, rn), rn);
         put(10);
-        pf_cp(bufaddr(pf_last), hh, 32);
+        pf_cp(bufaddr(pf_last), pf_sl(pf_hhg(), PF_HHN, i * 32, 32), 32);
         pf_have_last = 1;
         pf_next = pf_inc(pf_next);
         pf_n_blocks = pf_inc(pf_n_blocks);
@@ -1017,7 +1140,7 @@ fn main() -> u64 {
     if gl == 1 && pf_fk[0] == '-' {
         pf_anygen = 1;
     } else {
-        na_hex(1, bufaddr(pf_gen));
+        na_hex_s(1, bufaddr(pf_gen), 32);
     }
     pf_net = na_num(2);
     pf_forks();

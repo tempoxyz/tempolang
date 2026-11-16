@@ -8,7 +8,7 @@
 
 const SPAN_BAD = 70;
 
-@trusted("raw arena load; @pre and a halting check keep i inside the span") @pre(i < n) fn span_ld64(base: u64, n: u64, i: u64) -> u64 {
+@trusted("raw arena load; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn span_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -16,7 +16,7 @@ const SPAN_BAD = 70;
     return load64(base + i * 8);
 }
 
-@trusted("raw arena store; @pre and a halting check keep i inside the span") @pre(i < n) fn span_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@trusted("raw arena store; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn span_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -25,7 +25,7 @@ const SPAN_BAD = 70;
     return 0;
 }
 
-@trusted("raw arena load; @pre and a halting check keep i inside the span") @pre(i < n) fn span_ld8(base: u64, n: u64, i: u64) -> u64 {
+@trusted("raw arena load; @pre and a halting check keep i inside the span") @span(base, n) @pre(i < n) fn span_ld8(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -33,7 +33,7 @@ const SPAN_BAD = 70;
     return load8(base + i);
 }
 
-@trusted("raw arena store; @pre and a halting check keep i inside the span") @pre(i < n && v <= 255) fn span_st8(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@trusted("raw arena store; @pre and a halting check keep i inside the span") @span(base, n) @pre(i < n && v <= 255) fn span_st8(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -79,4 +79,10 @@ const SPAN_BAD = 70;
         i = i + 1;
     }
     return 0;
+}
+
+// A k-byte slice at off of the n-byte span p.
+@trusted("p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes") @span(p, n, return, k) fn span_sl(p: u64, n: u64, off: u64, k: u64) -> u64 {
+    if off > n || k > n - off { rt_fatal(99); return 0; }
+    return p + off;
 }

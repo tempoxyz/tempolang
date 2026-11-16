@@ -277,6 +277,16 @@ fn proto_reset() -> u64 {
     return 0;
 }
 
+// pk_a is set only by proto_pack and proto_unpack, from their @span(addr, KW * 8)
+// parameter, so it maps KW words while a pack or unpack runs.
+@trusted("pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0") @span(return, KW * 8) fn pk_ap() -> u64 {
+    if pk_a == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return pk_a;
+}
+
 // Bit packing: fields never straddle a word.
 @pre(w <= 63) fn pk_put(v: u64, w: u64) -> u64 {
     let b = pk_b;
@@ -287,7 +297,7 @@ fn proto_reset() -> u64 {
             rt_fatal(70);
             return 0;
         }
-        mem_st64(pk_a, KW, i, pk_w);
+        mem_st64(pk_ap(), KW, i, pk_w);
         pk_i = i + 1;
         pk_w = 0;
         b = 0;
@@ -314,7 +324,7 @@ fn proto_reset() -> u64 {
             return 0;
         }
         pk_i = j;
-        pk_w = mem_ld64(pk_a, KW, j);
+        pk_w = mem_ld64(pk_ap(), KW, j);
         b = 0;
         e = w;
     }
@@ -329,7 +339,7 @@ fn proto_reset() -> u64 {
     return v;
 }
 
-fn proto_pack(addr: u64) -> u64 {
+@span(addr, KW * 8) fn proto_pack(addr: u64) -> u64 {
     let no = rs_no;
     let nn = rs_nn;
     pk_a = addr;
@@ -359,17 +369,17 @@ fn proto_pack(addr: u64) -> u64 {
     pk_put(rs_out_rev, rs_nn);
     let i = pk_i;
     if i < KW {
-        mem_st64(pk_a, KW, i, pk_w);
+        mem_st64(pk_ap(), KW, i, pk_w);
     }
     i = i + 1;
     while i < KW fuel KW {
-        mem_st64(pk_a, KW, i, 0);
+        mem_st64(pk_ap(), KW, i, 0);
         i = i + 1;
     }
     return 0;
 }
 
-fn proto_unpack(addr: u64) -> u64 {
+@span(addr, KW * 8) fn proto_unpack(addr: u64) -> u64 {
     let no = rs_no;
     let nn = rs_nn;
     pk_a = addr;

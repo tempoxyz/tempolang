@@ -61,7 +61,7 @@ fn df_init() -> u64 {
 }
 
 // the 4-byte selector of n calldata bytes at data (0 when n < 4)
-fn df_sel(data: u64, n: u64) -> u64 {
+@span(data, n) fn df_sel(data: u64, n: u64) -> u64 {
     if n < 4 {
         return 0;
     }
@@ -146,7 +146,7 @@ fn df_resolve(maxw: u64) -> u64 {
     }
     // a TIP-20 transfer / transferWithMemo (pre-T7 also 0x940a4e45) call
     if hasto {
-        let s = df_sel(tz_data, tz_dlen);
+        let s = df_sel(df_data(), tz_dlen);
         let ok = s == 0xa9059cbb || s == 0x95777d59;
         if gas_tempo < Fork.T7 && s == 0x940a4e45 {
             ok = 1;

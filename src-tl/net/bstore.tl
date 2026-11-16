@@ -29,7 +29,7 @@
 //                                  certificate when this one has one) or
 //                                  refused
 //   bs_by_height(h) / bs_by_dig(d) entry index or U64_ALL
-//   bs_read(e, dst) -> 1 ok        the entry's record at dst (header, then
+//   bs_read(e, dst, dn) -> 1 ok    the entry's record at dst (header, then
 //                                  the body at dst + BS_HDR), checksum
 //                                  verified; bs_cl, bs_bl its lengths
 //   bs_ecl(e) / bs_ebl(e) / bs_eh(e)  an entry's certificate and block
@@ -83,7 +83,50 @@ var bs_td: u64;
 var bs_hdr: u64;
 var bs_wbuf: u64;
 
-@pre(n <= 4195328) fn bs_cpy(dst: u64, src: u64, n: u64) -> u64 {
+// The word tables bs_open maps with mem_alloc64 (each global's only
+// assignment): k 0 bs_eht, 1 bs_eoff, 2 bs_elen (bs_cap words), 3 bs_th,
+// 4 bs_td (bs_hs words). Halts unless table k is mapped and i is a word in it.
+fn bs_tab(k: u64, i: u64) -> u64 {
+    let b = 0;
+    let n = 0;
+    if k == 0 { b = bs_eht; n = bs_cap; }
+    if k == 1 { b = bs_eoff; n = bs_cap; }
+    if k == 2 { b = bs_elen; n = bs_cap; }
+    if k == 3 { b = bs_th; n = bs_hs; }
+    if k == 4 { b = bs_td; n = bs_hs; }
+    if b == 0 || i >= n {
+        rt_fatal(70);
+        return 0;
+    }
+    return b;
+}
+
+@trusted("bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length)") fn bs_tld(k: u64, i: u64) -> u64 {
+    return load64(bs_tab(k, i) + i * 8);
+}
+
+@trusted("bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length)") fn bs_tst(k: u64, i: u64, v: u64) -> u64 {
+    store64(bs_tab(k, i) + i * 8, v);
+    return 0;
+}
+
+@trusted("bs_hdr is 0 or the BS_HDR-byte mem_alloc8 span bs_open made (its only assignment); halts on 0") @span(return, BS_HDR) fn bs_g_hdr() -> u64 {
+    if bs_hdr == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return bs_hdr;
+}
+
+@trusted("bs_wbuf is 0 or the BS_RMAX-byte mem_alloc8 span bs_open made (its only assignment); halts on 0") @span(return, BS_RMAX) fn bs_g_wbuf() -> u64 {
+    if bs_wbuf == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return bs_wbuf;
+}
+
+@span(dst, n, src, n) @pre(n <= 4195328) fn bs_cpy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 4294967296 {
         mem_st8(dst, n, i, mem_ld8(src, n, i) & 255);
@@ -92,7 +135,7 @@ var bs_wbuf: u64;
     return n;
 }
 
-fn bs_eq32(a: u64, b: u64) -> u64 {
+@span(a, 32, b, 32) fn bs_eq32(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         if mem_ld8(a, 32, i) != mem_ld8(b, 32, i) {
@@ -103,7 +146,7 @@ fn bs_eq32(a: u64, b: u64) -> u64 {
     return 1;
 }
 
-fn bs_put32(a: u64, v: u64) -> u64 {
+@span(a, 4) fn bs_put32(a: u64, v: u64) -> u64 {
     mem_st8(a, 4, 0, v & 255);
     mem_st8(a, 4, 1, (v >> 8) & 255);
     mem_st8(a, 4, 2, (v >> 16) & 255);
@@ -111,21 +154,21 @@ fn bs_put32(a: u64, v: u64) -> u64 {
     return 4;
 }
 
-fn bs_get32(a: u64) -> u64 {
+@span(a, 4) fn bs_get32(a: u64) -> u64 {
     return mem_ld8(a, 4, 0) | (mem_ld8(a, 4, 1) << 8) | (mem_ld8(a, 4, 2) << 16) | (mem_ld8(a, 4, 3) << 24);
 }
 
-fn bs_put64(a: u64, v: u64) -> u64 {
+@span(a, 8) fn bs_put64(a: u64, v: u64) -> u64 {
     bs_put32(a, v & 4294967295);
-    bs_put32(mem_at(a, 8, 4), v >> 32);
+    bs_put32(a + 4, v >> 32);
     return 8;
 }
 
-fn bs_get64(a: u64) -> u64 {
-    return bs_get32(a) | (bs_get32(mem_at(a, 8, 4)) << 32);
+@span(a, 8) fn bs_get64(a: u64) -> u64 {
+    return bs_get32(a) | (bs_get32(a + 4) << 32);
 }
 
-@pre(n <= 4195328) fn bs_fnv(h: u64, a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 4195328) fn bs_fnv(h: u64, a: u64, n: u64) -> u64 {
     let x = h;
     let i = 0;
     while i < n fuel 4294967296 {
@@ -135,9 +178,17 @@ fn bs_get64(a: u64) -> u64 {
     return x;
 }
 
+@trusted("p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes") @span(p, n, return, k) fn bs_sl(p: u64, n: u64, off: u64, k: u64) -> u64 {
+    if off > n || k > n - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return p + off;
+}
+
 // Checksum of a record at r (header, then body bytes of body).
-@pre(body <= 4195328) fn bs_sum(r: u64, body: u64) -> u64 {
-    return bs_fnv(bs_fnv(BS_FNV0, r, 56), mem_at(r, BS_HDR + body, BS_HDR), body);
+@span(r, BS_RMAX) @pre(body <= 4195328) fn bs_sum(r: u64, body: u64) -> u64 {
+    return bs_fnv(bs_fnv(BS_FNV0, r, 56), r + BS_HDR, body);
 }
 
 // --- index -----------------------------------------------------------------------
@@ -152,7 +203,7 @@ fn bs_hh(h: u64) -> u64 {
     return wmul(h, BS_GOLD) >> (64 - hb);
 }
 
-fn bs_hd(d: u64) -> u64 {
+@span(d, 32) fn bs_hd(d: u64) -> u64 {
     return bs_get64(d) & bs_hmask;
 }
 
@@ -162,29 +213,10 @@ fn bs_next(s: u64) -> u64 {
     return ((s & m) + 1) & m;
 }
 
-// Slot s of hash table t.
-fn bs_slot(t: u64, s: u64) -> u64 {
-    let n = bs_hs;
-    if s < n {
-        return mem_ld64(t, n, s);
-    }
-    rt_fatal(70);
-    return 0;
-}
-
-fn bs_set_slot(t: u64, s: u64, v: u64) -> u64 {
-    let n = bs_hs;
-    if s < n {
-        return mem_st64(t, n, s, v);
-    }
-    rt_fatal(70);
-    return 0;
-}
-
 fn bs_eh(e: u64) -> u64 {
     let c = bs_cap;
     if e < c {
-        return mem_ld64(bs_eht, c, e);
+        return bs_tld(0, e);
     }
     rt_fatal(70);
     return 0;
@@ -194,7 +226,7 @@ fn bs_eh(e: u64) -> u64 {
 fn bs_elw(e: u64) -> u64 {
     let c = bs_cap;
     if e < c {
-        return mem_ld64(bs_elen, c, e);
+        return bs_tld(2, e);
     }
     rt_fatal(70);
     return 0;
@@ -209,7 +241,7 @@ fn bs_ebl(e: u64) -> u64 {
 }
 
 // The address of entry e's digest.
-fn bs_ed(e: u64) -> u64 {
+@trusted("entry e's 32 bytes in bs_edig, the 32*bs_cap-byte mem_alloc8 span bs_open made when it set bs_cap (its only assignment); halts unless e < bs_cap") @span(return, 32) fn bs_ed(e: u64) -> u64 {
     let c = bs_cap;
     if e < c {
         let j = 32 * e;
@@ -229,7 +261,7 @@ fn bs_hslot(h: u64) -> u64 {
     let s = bs_hh(h);
     let k = 0;
     while k < BS_HSMAX fuel 1099511627776 {
-        let v = bs_slot(bs_th, s);
+        let v = bs_tld(3, s);
         if v == 0 {
             return s;
         }
@@ -244,11 +276,11 @@ fn bs_hslot(h: u64) -> u64 {
 }
 
 // The slot of digest d in bs_td, as bs_hslot.
-fn bs_dslot(d: u64) -> u64 {
+@span(d, 32) fn bs_dslot(d: u64) -> u64 {
     let s = bs_hd(d);
     let k = 0;
     while k < BS_HSMAX fuel 1099511627776 {
-        let v = bs_slot(bs_td, s);
+        let v = bs_tld(4, s);
         if v == 0 {
             return s;
         }
@@ -266,18 +298,20 @@ fn bs_by_height(h: u64) -> u64 {
     if bs_cap == 0 {
         return U64_ALL;
     }
-    let v = bs_slot(bs_th, bs_hslot(h));
+    let n = bs_hs;
+    let v = bs_tld(3, bs_hslot(h));
     if v == 0 {
         return U64_ALL;
     }
     return v - 1;
 }
 
-fn bs_by_dig(d: u64) -> u64 {
+@span(d, 32) fn bs_by_dig(d: u64) -> u64 {
     if bs_cap == 0 {
         return U64_ALL;
     }
-    let v = bs_slot(bs_td, bs_dslot(d));
+    let n = bs_hs;
+    let v = bs_tld(4, bs_dslot(d));
     if v == 0 {
         return U64_ALL;
     }
@@ -289,8 +323,9 @@ fn bs_by_dig(d: u64) -> u64 {
 fn bs_link(e: u64) -> u64 {
     let c = bs_cap;
     if e < c {
-        bs_set_slot(bs_th, bs_hslot(bs_eh(e)), e + 1);
-        bs_set_slot(bs_td, bs_dslot(bs_ed(e)), e + 1);
+        let n = bs_hs;
+        bs_tst(3, bs_hslot(bs_eh(e)), e + 1);
+        bs_tst(4, bs_dslot(bs_ed(e)), e + 1);
         return 0;
     }
     rt_fatal(70);
@@ -301,8 +336,8 @@ fn bs_clear_tables() -> u64 {
     let n = bs_hs;
     let i = 0;
     while i < n fuel 1099511627776 {
-        mem_st64(bs_th, n, i, 0);
-        mem_st64(bs_td, n, i, 0);
+        bs_tst(3, i, 0);
+        bs_tst(4, i, 0);
         i = i + 1;
     }
     return 0;
@@ -323,9 +358,9 @@ fn bs_prune() -> u64 {
     while i < keep fuel 4294967296 {
         let j = from + i;
         if j < c && i < c {
-            mem_st64(bs_eht, c, i, mem_ld64(bs_eht, c, j));
-            mem_st64(bs_eoff, c, i, mem_ld64(bs_eoff, c, j));
-            mem_st64(bs_elen, c, i, mem_ld64(bs_elen, c, j));
+            bs_tst(0, i, bs_tld(0, j));
+            bs_tst(1, i, bs_tld(1, j));
+            bs_tst(2, i, bs_tld(2, j));
             bs_cpy(bs_ed(i), bs_ed(j), 32);
         } else {
             rt_fatal(70);
@@ -343,7 +378,7 @@ fn bs_prune() -> u64 {
 }
 
 // Index the record whose header is at hdr, stored at file offset off.
-fn bs_index(hdr: u64, off: u64) -> u64 {
+@span(hdr, BS_HDR) fn bs_index(hdr: u64, off: u64) -> u64 {
     if bs_n == bs_cap {
         bs_prune();
     }
@@ -351,10 +386,10 @@ fn bs_index(hdr: u64, off: u64) -> u64 {
     let e = bs_n;
     if e < c {
         bs_n = e + 1;
-        mem_st64(bs_eht, c, e, bs_get64(mem_at(hdr, BS_HDR, 16)));
-        mem_st64(bs_eoff, c, e, off);
-        mem_st64(bs_elen, c, e, (bs_get32(mem_at(hdr, BS_HDR, 4)) << 32) | bs_get32(mem_at(hdr, BS_HDR, 8)));
-        bs_cpy(bs_ed(e), mem_at(hdr, BS_HDR, 24), 32);
+        bs_tst(0, e, bs_get64(hdr + 16));
+        bs_tst(1, e, off);
+        bs_tst(2, e, (bs_get32(hdr + 4) << 32) | bs_get32(hdr + 8));
+        bs_cpy(bs_ed(e), hdr + 24, 32);
         bs_link(e);
         return e;
     }
@@ -364,7 +399,7 @@ fn bs_index(hdr: u64, off: u64) -> u64 {
 
 // --- file ------------------------------------------------------------------------
 
-@trusted("pread(2) loop into the caller's buffer dst..dst+n") fn bs_pread(dst: u64, n: u64, off: u64) -> u64 {
+@trusted("pread(2) loop into the caller's buffer dst..dst+n") @span(dst, n) fn bs_pread(dst: u64, n: u64, off: u64) -> u64 {
     let k = 0;
     while k < n fuel 1048576 {
         let r = syscall6(17, bs_fd, dst + k, n - k, off + k, 0, 0);
@@ -376,7 +411,7 @@ fn bs_index(hdr: u64, off: u64) -> u64 {
     return 1;
 }
 
-@trusted("pwrite(2) loop from the caller's buffer src..src+n") fn bs_pwrite(src: u64, n: u64, off: u64) -> u64 {
+@trusted("pwrite(2) loop from the caller's buffer src..src+n") @span(src, n) fn bs_pwrite(src: u64, n: u64, off: u64) -> u64 {
     let k = 0;
     while k < n fuel 1048576 {
         let r = syscall6(18, bs_fd, src + k, n - k, off + k, 0, 0);
@@ -404,12 +439,12 @@ fn bs_index(hdr: u64, off: u64) -> u64 {
 
 // A plausible header at hdr for a record at off in a file of size bytes:
 // the record's total length, else 0.
-fn bs_hdr_ok(hdr: u64, off: u64, size: u64) -> u64 {
-    if bs_get32(hdr) != BS_MAGIC || bs_get32(mem_at(hdr, BS_HDR, 12)) != 0 {
+@span(hdr, BS_HDR) fn bs_hdr_ok(hdr: u64, off: u64, size: u64) -> u64 {
+    if bs_get32(hdr) != BS_MAGIC || bs_get32(hdr + 12) != 0 {
         return 0;
     }
-    let cl = bs_get32(mem_at(hdr, BS_HDR, 4));
-    let bl = bs_get32(mem_at(hdr, BS_HDR, 8));
+    let cl = bs_get32(hdr + 4);
+    let bl = bs_get32(hdr + 8);
     if cl > BS_CMAX || bl == 0 || bl > BS_BMAX {
         return 0;
     }
@@ -426,9 +461,9 @@ fn bs_hdr_ok(hdr: u64, off: u64, size: u64) -> u64 {
 
 // The total length of the record whose header is at hdr: one bs_open's first
 // pass found whole (a length past the limits halts).
-fn bs_rlen(hdr: u64) -> u64 {
-    let cl = bs_get32(mem_at(hdr, BS_HDR, 4));
-    let bl = bs_get32(mem_at(hdr, BS_HDR, 8));
+@span(hdr, BS_HDR) fn bs_rlen(hdr: u64) -> u64 {
+    let cl = bs_get32(hdr + 4);
+    let bl = bs_get32(hdr + 8);
     if cl <= BS_CMAX && bl <= BS_BMAX {
         return BS_HDR + cl + bl;
     }
@@ -471,6 +506,8 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     bs_hdr = mem_alloc8(BS_HDR);
     bs_wbuf = mem_alloc8(BS_RMAX);
     bs_clear_tables();
+    let hd = bs_g_hdr();
+    let wb = bs_g_wbuf();
     let fd = bs_sys_open(path);
     if sk_bad(fd) {
         bs_cap = 0;
@@ -493,8 +530,8 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     while more == 1 && k < BS_SCAN fuel 4294967296 {
         more = 0;
         if off <= size && BS_HDR <= size - off {
-            if bs_pread(bs_hdr, BS_HDR, off) == 1 {
-                let len = bs_hdr_ok(bs_hdr, off, size);
+            if bs_pread(hd, BS_HDR, off) == 1 {
+                let len = bs_hdr_ok(hd, off, size);
                 if len != 0 && len <= BS_RMAX && off <= BS_FMAX {
                     last = off;
                     off = off + len;
@@ -511,10 +548,10 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     }
     // the last record's checksum (a crash can leave its body unwritten)
     if last != U64_ALL {
-        bs_pread(bs_hdr, BS_HDR, last);
-        let len = bs_rlen(bs_hdr);
+        bs_pread(hd, BS_HDR, last);
+        let len = bs_rlen(hd);
         if len >= BS_HDR && len <= BS_RMAX {
-            if bs_pread(bs_wbuf, len, last) == 0 || bs_sum(bs_wbuf, len - BS_HDR) != bs_get64(mem_at(bs_wbuf, BS_RMAX, 56)) {
+            if bs_pread(wb, len, last) == 0 || bs_sum(wb, len - BS_HDR) != bs_get64(wb + 56) {
                 off = last;
             }
         }
@@ -531,9 +568,9 @@ fn bs_open(path: u64, cap: u64) -> u64 {
         if p >= off || p > BS_FMAX {
             return 1;
         }
-        bs_pread(bs_hdr, BS_HDR, p);
-        bs_index(bs_hdr, p);
-        let len = bs_rlen(bs_hdr);
+        bs_pread(hd, BS_HDR, p);
+        bs_index(hd, p);
+        let len = bs_rlen(hd);
         if len > BS_RMAX {
             rt_fatal(70);
             return 0;
@@ -548,7 +585,7 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     return 1;
 }
 
-fn bs_put(h: u64, d: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
+@span(d, 32, c, cl, b, bl) fn bs_put(h: u64, d: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
     if bs_cap == 0 || cl > BS_CMAX || bl == 0 || bl > BS_BMAX {
         return 0;
     }
@@ -556,16 +593,16 @@ fn bs_put(h: u64, d: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
     if e != U64_ALL && bs_eq32(bs_ed(e), d) == 1 && (cl == 0 || bs_ecl(e) != 0) {
         return 0;
     }
-    let r = bs_wbuf;
+    let r = bs_g_wbuf();
     bs_put32(r, BS_MAGIC);
-    bs_put32(mem_at(r, BS_RMAX, 4), cl);
-    bs_put32(mem_at(r, BS_RMAX, 8), bl);
-    bs_put32(mem_at(r, BS_RMAX, 12), 0);
-    bs_put64(mem_at(r, BS_RMAX, 16), h);
-    bs_cpy(mem_at(r, BS_RMAX, 24), d, 32);
-    bs_cpy(mem_at(r, BS_RMAX, BS_HDR), c, cl);
-    bs_cpy(mem_at(r, BS_RMAX, BS_HDR + cl), b, bl);
-    bs_put64(mem_at(r, BS_RMAX, 56), bs_sum(r, cl + bl));
+    bs_put32(r + 4, cl);
+    bs_put32(r + 8, bl);
+    bs_put32(r + 12, 0);
+    bs_put64(r + 16, h);
+    bs_cpy(r + 24, d, 32);
+    bs_cpy(r + BS_HDR, c, cl);
+    bs_cpy(r + BS_HDR + cl, b, bl);
+    bs_put64(r + 56, bs_sum(r, cl + bl));
     let len = BS_HDR + cl + bl;
     let sz = bs_size;
     if sz > BS_FMAX {
@@ -587,21 +624,14 @@ fn bs_put(h: u64, d: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
     return 1;
 }
 
-fn bs_read(e: u64, dst: u64) -> u64 {
+// Entry e's record (BS_HDR + certlen + blocklen bytes) into dst, a span of
+// dn bytes; 1 ok. Halts when the record does not fit in dn.
+@span(dst, dn) fn bs_read(e: u64, dst: u64, dn: u64) -> u64 {
     let w = bs_elw(e);
     let cl = w >> 32;
     let bl = w & 4294967295;
-    let len = BS_HDR + cl + bl;
     let c = bs_cap;
     if e >= c {
-        return 0;
-    }
-    if bs_pread(dst, len, mem_ld64(bs_eoff, c, e)) == 0 {
-        return 0;
-    }
-    bs_cl = bs_get32(mem_at(dst, len, 4));
-    bs_bl = bs_get32(mem_at(dst, len, 8));
-    if bs_get32(dst) != BS_MAGIC || bs_cl != cl || bs_bl != bl {
         return 0;
     }
     if cl > BS_CMAX || bl > BS_BMAX {
@@ -609,7 +639,25 @@ fn bs_read(e: u64, dst: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if bs_sum(dst, cl + bl) != bs_get64(mem_at(dst, len, 56)) {
+    let body = cl + bl;
+    if body + BS_HDR > dn {
+        rt_fatal(70);
+        return 0;
+    }
+    let len = BS_HDR + body;
+    if len > dn {
+        rt_fatal(70);
+        return 0;
+    }
+    if bs_pread(dst, len, bs_tld(1, e)) == 0 {
+        return 0;
+    }
+    bs_cl = bs_get32(dst + 4);
+    bs_bl = bs_get32(dst + 8);
+    if bs_get32(dst) != BS_MAGIC || bs_cl != cl || bs_bl != bl {
+        return 0;
+    }
+    if bs_fnv(bs_fnv(BS_FNV0, dst, 56), bs_sl(dst, dn, BS_HDR, body), body) != bs_get64(dst + 56) {
         return 0;
     }
     return 1;

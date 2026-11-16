@@ -77,6 +77,8 @@ var st_t0: u64;         // scratch words
 var st_t1: u64;
 var st_t2: u64;
 @range(140737488355328) var st_hbuf: u64;      // 32-byte digest buffer
+var st_ab: u64;         // st_argv's last 72-byte buffer
+var st_fbuf: u64;       // argv[1] (the fork name): st_ab after st_argv(1)
 var st_bt: u64;        // blocktest.tl: the test's network string, printed instead of d g v
 
 fn st_names_init() -> u64 {
@@ -91,19 +93,26 @@ fn st_names_init() -> u64 {
             if s > i { rt_fatal(99); return 0; }
             let n = i - s;
             if n > 64 { rt_fatal(99); return 0; }
-            let b = st_alloc(n + 8);
-            let k = 0;
-            while k < n fuel 64 {
-                let q = s + k;
-                if q >= 640 { rt_fatal(99); return 0; }
-                span_st8(b, n, k, st_pool[q]);
-                k = k + 1;
-            }
-            j_name_add(b, n);
+            let m = n + 8;
+            st_name_put(st_alloc(m), m, n, s);
             s = i + 1;
         }
         i = i + 1;
     }
+    return 0;
+}
+
+// Copy st_pool[s..s+n) into b (m >= n bytes) and register it as a name.
+@span(b, m) fn st_name_put(b: u64, m: u64, n: u64, s: u64) -> u64 {
+    if n > 64 || n > m { rt_fatal(99); return 0; }
+    let k = 0;
+    while k < n fuel 64 {
+        let q = s + k;
+        if q >= 640 { rt_fatal(99); return 0; }
+        span_st8(b, n, k, st_pool[q]);
+        k = k + 1;
+    }
+    j_name_add(b, n);
     return 0;
 }
 
@@ -118,6 +127,7 @@ fn st_argv(i: u64) -> u64 {
         k = k + 1;
     }
     st_t0 = b;
+    st_ab = b;
     return n;
 }
 
@@ -194,8 +204,12 @@ const SM_LOGS = 14;
 
 // The test's short name: the key between "::" and "-fork_" when present.
 fn st_put_name() -> u64 {
-    let p = st_jstr(st_name);
     let l = j_len(st_name);
+    if l > J_STEPS { rt_fatal(99); return 0; }
+    return st_put_name_at(j_sptr(st_name, 0, l), l);
+}
+
+@span(p, l) fn st_put_name_at(p: u64, l: u64) -> u64 {
     if l > J_STEPS { rt_fatal(99); return 0; }
     let s = 0;
     let i = 0;
@@ -316,7 +330,7 @@ fn st_load_pre(pre: u64) -> u64 {
         let code = j_get(acct, K_CODE);
         let cl = j_hex_len(code);
         if cl > 0 {
-            acct_set_code(i, j_hex_bytes(code), 0, cl);
+            acct_set_code(i, st_hexb(code, cl), cl);
         }
         let sto = j_get(acct, K_STORAGE);
         let m = j_len(sto);
@@ -368,7 +382,7 @@ fn st_load_tx(tx: u64) -> u64 {
     tx_set(TX_GASLIMIT, st_word(j_at(j_get(tx, K_GASLIMIT), st_g)));
     let data = j_at(j_get(tx, K_DATA), st_d);
     let dl = j_hex_len(data);
-    tx_set_data(j_hex_bytes(data), 0, dl);
+    tx_set_data(st_hexb(data, dl), 0, dl);
     let ty = 0;
     st_txw(tx, K_GASPRICE, TX_GASPRICE);
     let al = j_at(j_get(tx, K_ACCESS), st_d);
@@ -484,19 +498,14 @@ fn st_compare(state: u64) -> u64 {
             return st_got_want_num(acct_code_len(i), cl);
         }
         if cl > 0 {
-            let cb = j_hex_bytes(code);
-            let gb = acct_code(i);
             if cl > J_STEPS { rt_fatal(99); return 0; }
-            let c = 0;
-            while c < cl fuel J_STEPS {
-                if span_ld8(gb, cl, c) != span_ld8(cb, cl, c) {
-                    st_fail_at(a, SM_CODEBYTE);
-                    put(' ');
-                    put_num(c);
-                    st_end();
-                    return 1;
-                }
-                c = c + 1;
+            let c = st_code_diff(st_codeb(i, cl), st_hexb(code, cl), cl);
+            if c < cl {
+                st_fail_at(a, SM_CODEBYTE);
+                put(' ');
+                put_num(c);
+                st_end();
+                return 1;
             }
         }
         let sto = j_get(acct, K_STORAGE);
@@ -711,8 +720,7 @@ fn st_check_hex(root: u64) -> u64 {
         } else if k == J_STR {
             let l = j_len(n);
             if l >= 2 {
-                let p = st_jstr(n);
-                if span_ld8(p, l, 0) == '0' && span_ld8(p, l, 1) == 'x' {
+                if span_ld8(j_sptr(n, 0, l), l, 0) == '0' && span_ld8(j_sptr(n, 0, l), l, 1) == 'x' {
                     j_hex_digits(n);
                     c = wadd(c, 1);
                 }
@@ -776,13 +784,13 @@ fn st_main() -> u64 {
         return 2;
     }
     let fl = st_argv(1);
-    let fb = st_t0;
+    st_fbuf = st_ab;
     st_fork_key = 0;
-    if fl == j_klen[K_CANCUN] && st_bytes_eq(fb, j_kaddr[K_CANCUN], fl) {
+    if fl == j_klen[K_CANCUN] && st_bytes_eq(st_fb(fl), j_kbuf(K_CANCUN, fl), fl) {
         st_fork = FORK_CANCUN;
-    } else if fl == j_klen[K_PRAGUE] && st_bytes_eq(fb, j_kaddr[K_PRAGUE], fl) {
+    } else if fl == j_klen[K_PRAGUE] && st_bytes_eq(st_fb(fl), j_kbuf(K_PRAGUE, fl), fl) {
         st_fork = FORK_PRAGUE;
-    } else if fl == j_klen[K_OSAKA] && st_bytes_eq(fb, j_kaddr[K_OSAKA], fl) {
+    } else if fl == j_klen[K_OSAKA] && st_bytes_eq(st_fb(fl), j_kbuf(K_OSAKA, fl), fl) {
         st_fork = FORK_OSAKA;
     } else {
         put_s('b', 'a', 'd', ' ');
@@ -794,7 +802,7 @@ fn st_main() -> u64 {
     let count = 0;
     if argc() > 2 {
         let cl = st_argv(2);
-        count = cl == j_klen[K_JCOUNT] && st_bytes_eq(st_t0, j_kaddr[K_JCOUNT], cl);
+        count = cl == j_klen[K_JCOUNT] && st_bytes_eq(st_argb(cl), j_kbuf(K_JCOUNT, cl), cl);
     }
     st_t0 = w_new();
     j_read_stdin();
@@ -806,7 +814,7 @@ fn st_main() -> u64 {
     while t < nt fuel ST_CASES {
         let test = j_val(root, t);
         st_name = j_key(root, t);
-        let post = j_get_buf(j_get(test, K_POST), fb, fl);
+        let post = j_get_buf(j_get(test, K_POST), st_fb(fl), fl);
         let m = j_len(post);
         if m > ST_CASES { rt_fatal(99); return 0; }
         if count {
@@ -841,7 +849,7 @@ fn st_main() -> u64 {
     return 0;
 }
 
-@total fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
     if n > J_STEPS { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel J_STEPS {
@@ -854,18 +862,18 @@ fn st_main() -> u64 {
 }
 
 // Byte i of the span p[0..n), halting outside it.
-fn st_b(p: u64, n: u64, i: u64) -> u64 {
+@span(p, n) fn st_b(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); return 0; }
     return span_ld8(p, n, i);
 }
 
 // Byte access to a harness buffer p[0..n) (words: p[0..8n)): @pre and a halting check keep it inside.
-@trusted("raw byte load; @pre and a halting check keep i inside the span") @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
+@trusted("raw byte load; @pre and a halting check keep i inside the span") @span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); return 0; }
     return load8(p + i);
 }
 
-@trusted("raw byte store; @pre and a halting check keep i inside the span") @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@trusted("raw byte store; @pre and a halting check keep i inside the span") @span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 { rt_fatal(99); return 0; }
     store8(p + i, v);
     return 0;
@@ -884,6 +892,41 @@ fn st_b(p: u64, n: u64, i: u64) -> u64 {
 
 @trusted("argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes") fn st_argv_raw(i: u64) -> u64 {
     return argv(i, st_arg, 0, 64);
+}
+
+@trusted("st_ab and st_fbuf are 0 or st_argv's 72-byte st_alloc buffers (their only assignments); halts on 0 or l > 64") @span(return, l) fn st_argb(l: u64) -> u64 {
+    if st_ab == 0 || l > 64 { rt_fatal(99); return 0; }
+    return st_ab;
+}
+
+@trusted("st_fbuf is 0 or st_argv(1)'s 72-byte st_alloc buffer (its only assignment); halts on 0 or l > 64") @span(return, l) fn st_fb(l: u64) -> u64 {
+    if st_fbuf == 0 || l > 64 { rt_fatal(99); return 0; }
+    return st_fbuf;
+}
+
+// The "0x.." node's decoded bytes (j_hex_bytes, an arena buffer of j_hex_len(n) bytes).
+@trusted("j_hex_bytes decodes into an arena buffer of j_hex_len(n) bytes; halts unless l == j_hex_len(n)") @span(return, l) fn st_hexb(n: u64, l: u64) -> u64 {
+    if l != j_hex_len(n) { rt_fatal(99); return 0; }
+    return j_hex_bytes(n);
+}
+
+// Account i's code (acct_set_code stores only a buffer its @span proves to map acct_code_len bytes).
+@trusted("acct_set_code's @span(buf, n) proves the stored buffer maps n == acct_code_len(i) bytes; halts unless i < SX_MAXA and l == acct_code_len(i)") @span(return, l) fn st_codeb(i: u64, l: u64) -> u64 {
+    if i >= SX_MAXA || l != acct_code_len(i) { rt_fatal(99); return 0; }
+    return acct_code(i);
+}
+
+// First index where a[0..n) and b[0..n) differ, or n.
+@span(a, n, b, n) fn st_code_diff(a: u64, b: u64, n: u64) -> u64 {
+    if n > J_STEPS { rt_fatal(99); return 0; }
+    let c = 0;
+    while c < n fuel J_STEPS {
+        if span_ld8(a, n, c) != span_ld8(b, n, c) {
+            return c;
+        }
+        c = c + 1;
+    }
+    return n;
 }
 
 // json.tl: a string node's bytes start at j_in + j_start(n), inside the input.

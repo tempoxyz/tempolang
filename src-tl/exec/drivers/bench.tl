@@ -173,6 +173,7 @@ fn main() -> u64 {
     bn_b(0x00);
     let code = tz_alloc(256);
     let clen = bn_n / 2;
+    if clen > 256 { rt_fatal(2); return 0; }    // code holds 256 bytes
     i = 0;
     while i < clen && i < 256 fuel 256 {
         let v = wadd(wmul(bn_unhex(bn_hex[2 * i]), 16), bn_unhex(bn_hex[2 * i + 1]));
@@ -184,7 +185,7 @@ fn main() -> u64 {
     let a = w_new();
     w_set64(a, 0xcccc);
     let c = acct_get(a);
-    acct_set_code(c, code, 0, clen);
+    acct_set_code(c, code, clen);
     w_set64(a, 0xaaaa);
     let s = acct_get(a);
     w_zero(w);

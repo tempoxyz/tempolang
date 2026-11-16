@@ -215,7 +215,7 @@ fn wf_p2p(c: u64) -> u64 {
         // payload: varint(epoch) || bytes
         let k = pp_put_varint(wf_tmp, wf_val(64));
         wf_fill(wf_tmp + k, pl);
-        n = pp_data(wf_enc, ch, wf_tmp, k + pl);
+        n = pp_data_s(wf_enc, WF_CAP, ch, wf_tmp, k + pl);
     }
     sx_copy(wf_buf, wf_enc, n);
     let len = n;
@@ -237,7 +237,7 @@ fn wf_p2p(c: u64) -> u64 {
     if pp_kind == 1 {
         m = pp_ping(wf_tmp + 512);
     } else {
-        m = pp_data(wf_tmp + 512, pp_ch, wf_buf + pp_off, pp_len);
+        m = pp_data_s(wf_tmp + 512, WF_CAP + 512, pp_ch, wf_buf + pp_off, pp_len);
     }
     if m != len || wf_same(wf_tmp + 512, wf_buf, len) == 0 {
         wf_fail(c, 4);
@@ -291,14 +291,14 @@ fn wf_count(tag: u64, i: u64) -> u64 {
 // cw_take's result; cw_err and cw_finish say whether it was rejected.
 fn wf_len_case(n: u64) -> u64 {
     store8(wf_tmp, 0);
-    let p = cw_put_uint(wf_tmp, 1, n);
+    let p = cw_put_uint_s(wf_tmp, WF_CAP, 1, n);
     let k = 0;
     while k < 4 fuel 4 {
         store8(wf_tmp + p + k, 7);
         k = k + 1;
     }
     cw_begin(wf_tmp, p + 4);
-    let m = cw_uint(wf_tmp, 64);
+    let m = cw_uint_s(wf_tmp, p + 4, 64);
     if m != n || cw_err != 0 {
         return 2;
     }

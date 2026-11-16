@@ -100,9 +100,9 @@ fn cf_eqn(a: u64, b: u64, n: u64) -> u64 {
 // A check failed: seed s, check c.
 fn cf_bad(s: u64, c: u64) -> u64 {
     cf_fail = cf_fail + 1;
-    na_eputs(bufaddr(cf_m_fail));
+    na_eputs(bufaddr(cf_m_fail), 32);
     na_enum(s);
-    na_eputs(bufaddr(cf_m_what));
+    na_eputs(bufaddr(cf_m_what), 16);
     na_enum(c);
     na_eput(10);
     na_eflush();
@@ -225,7 +225,7 @@ fn cf_chain(n: u64) -> u64 {
         store8(e + 66, 128);
         store8(e + 67, 128);
         store8(e + 68, 160);
-        if rv_list_root(tl0, tl0 + txl, 1, e + 69) != 1 {
+        if rv_list_root(tl0, txl, tl0, tl0 + txl, 1, e + 69) != 1 {
             return 0;
         }
         p = 101;
@@ -1121,12 +1121,17 @@ fn cf_skip(p: u64, end: u64) -> u64 {
 // The round of epoch e over the fixture's outcome (O).
 fn cf_dk_round(e: u64) -> u64 {
     ep_outcome(cf_do, cf_don);
-    return dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_o_coef, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
+    let ocn = ep_o_cn;
+    let opn1125 = ep_o_playersn;
+    let onn1125 = ep_o_nextn;
+    return dk_round(e, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(opn1125), opn1125, ep_o_nplayers, ep_onextw(onn1125), onn1125, ep_o_nnext, 1);
 }
 
 fn cf_dk_finish() -> u64 {
     ep_outcome(cf_dnb, cf_dnbn);
-    return dk_finish(ep_o_coef, ep_o_t, ep_o_dealers, ep_o_ndealers, ep_o_players, ep_o_nplayers);
+    let ocn = ep_o_cn;
+    let opn1131 = ep_o_playersn;
+    return dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(opn1131), opn1131, ep_o_nplayers);
 }
 
 // Reads the fixture from stdin; 1 when the clean round gives a share.
@@ -1216,7 +1221,7 @@ fn cf_dk_load() -> u64 {
 fn cf_dk_deal(seed: u64, from: u64, m: u64, n: u64) -> u64 {
     cf_dkg_msgs = cf_dkg_msgs + 1;
     let r = dk_on_msg(from, m, n);
-    let d = ep_set_find(dk_dealers, dk_nd, from);
+    let d = dk_dfind(from);
     if dk_new == 1 {
         cf_dkg_acc = cf_dkg_acc + 1;
         let ok = 0;
@@ -1392,8 +1397,11 @@ fn cf_part_c(seed: u64) -> u64 {
     }
     // the dealer of the next round: only our own player's ack counts
     ep_outcome(cf_dnb, cf_dnbn);
-    dk_round(cf_e0 + 1, ep_o_full, ep_o_out, ep_o_outn, ep_o_coef, ep_o_t, ep_o_players, ep_o_nplayers, ep_o_next, ep_o_nnext, 1);
-    if dk_deal_start(cf_dref) != 1 || dk_n_dacks != 1 {
+    let ocn = ep_o_cn;
+    let opn1398 = ep_o_playersn;
+    let onn1398 = ep_o_nextn;
+    dk_round(cf_e0 + 1, ep_o_full, ep_o_out, ep_o_outn, ep_coef(ocn), ocn, ep_o_t, ep_oplayersw(opn1398), opn1398, ep_o_nplayers, ep_onextw(onn1398), onn1398, ep_o_nnext, 1);
+    if dk_deal_start(1, cf_dref) != 1 || dk_n_dacks != 1 {
         cf_bad(seed, 15);
         return 0;
     }
@@ -1410,7 +1418,7 @@ fn cf_part_c(seed: u64) -> u64 {
             j = (dk_me + 1 + cf_below(dk_np - 1)) % dk_np;
         }
         cf_dkg_msgs = cf_dkg_msgs + 1;
-        let from = ep_set_key(dk_players, j);
+        let from = dk_pkey(j);
         let r = dk_on_msg(from, cf_dmb, n);
         if dk_n_dacks != 1 || r != 0 {
             cf_bad(seed, 16);

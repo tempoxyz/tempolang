@@ -731,7 +731,7 @@ fn ct_sha256_block() -> u64 {
     return sha256_final();
 }
 
-@trusted("hashes n bytes of caller memory at src into the 32 bytes at dst") fn sha256_to(src: u64, n: u64, dst: u64) -> u64 {
+@trusted("hashes the n-byte span src into the 32-byte span dst") @span(src, n, dst, 32) fn sha256_to(src: u64, n: u64, dst: u64) -> u64 {
     sha256_mem(src, n);
     let out = bufaddr(s2out);
     store64(dst, load64(out));

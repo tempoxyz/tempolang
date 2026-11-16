@@ -48,18 +48,54 @@ fn chk(id: u64, got: u64, want: u64) -> u64 {
 
 // ---- code emitter ----
 
+// The code buffers cz_begin and sb_code made, with their sizes: a ring of
+// the last CZ_NB, so cz_code can tell an earlier buffer's size.
+const CZ_NB = 16;
+var cz_bs: [u64; 16];
+var cz_bc: [u64; 16];
+var cz_bi: u64;
+
+fn cz_note(b: u64, c: u64) -> u64 {
+    let k = cz_bi & 15;            // CZ_NB is 16
+    cz_bs[k] = b;
+    cz_bc[k] = c;
+    cz_bi = (cz_bi + 1) & 15;
+    return 0;
+}
+
 fn cz_begin() -> u64 {
     cz_buf = tz_alloc(256);
     cz_cap = 256;
+    cz_note(cz_buf, 256);
     cz_n = 0;
     return cz_buf;
+}
+
+// Byte n of cz_buf = v.
+@trusted("cz_buf has cz_cap bytes: cz_begin and sb_code assign the two together; n < cz_cap checked") fn cz_st8(n: u64, v: u64) -> u64 {
+    if n >= cz_cap || v > 255 || cz_buf == 0 { rt_fatal(SPAN_BAD); return 0; }
+    span_st8(cz_buf, cz_cap, n, v);
+    return 0;
+}
+
+// code (one of the last CZ_NB buffers cz_begin or sb_code returned) as a span of n bytes.
+@trusted("cz_bs[k] maps cz_bc[k] bytes: only cz_note writes them, called by cz_begin and sb_code with the buffer they just tz_alloc'd and its size; code checked equal to a nonzero cz_bs[k] with n <= cz_bc[k]; halts otherwise") @span(return, n) fn cz_code(code: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < CZ_NB fuel 16 {
+        if code != 0 && cz_bs[k] == code && n <= cz_bc[k] {
+            return code;
+        }
+        k = k + 1;
+    }
+    rt_fatal(SPAN_BAD);
+    return 0;
 }
 
 fn cb(v: u64) -> u64 {
     let n = cz_n;
     let cap = cz_cap;
     if n < cap && v <= 255 {
-        span_st8(cz_buf, cap, n, v);
+        cz_st8(n, v);
     }
     cz_n = wadd(n, 1);
     return 0;
@@ -71,6 +107,11 @@ fn cb2(a: u64, b: u64) -> u64 {
     return 0;
 }
 
+@trusted("cz_tmp is 0 or tz_alloc(32) (its only assignment); halts on 0") @span(return, 32) fn cz_tp() -> u64 {
+    if cz_tmp == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return cz_tmp;
+}
+
 // PUSH20 of address word w.
 fn cpush_addr(w: u64) -> u64 {
     if cz_tmp == 0 {
@@ -80,7 +121,7 @@ fn cpush_addr(w: u64) -> u64 {
     cb(0x73);
     let i = 12;
     while i < 32 fuel 32 {
-        cb(span_ld8(cz_tmp, 32, i));
+        cb(span_ld8(cz_tp(), 32, i));
         i = i + 1;
     }
     return 0;
@@ -117,7 +158,7 @@ fn sender() -> u64 {
 fn mk(addr: u64, code: u64, n: u64) -> u64 {
     let i = acct_get(addr);
     if n != 0 {
-        acct_set_code(i, code, 0, n);
+        acct_set_code(i, cz_code(code, n), n);
     }
     return i;
 }
@@ -173,8 +214,13 @@ fn top_begin(t: u64) -> u64 {
     return 0;
 }
 
+@trusted("cz_zero is 0 or w_new() (its only assignment), a 32-byte word; halts on 0") @span(return, 32) fn cz_zw() -> u64 {
+    if cz_zero == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return cz_zero;
+}
+
 fn top_frame(t: u64, code: u64, n: u64, gas: u64) -> u64 {
-    let st = ev_exec_frame(EV_REC, code, n, t, acct_get(sender()), cz_zero, 0, 0, 0, gas, 0);
+    let st = ev_exec_frame(EV_REC, cz_code(code, n), n, t, acct_get(sender()), cz_zw(), 0, 0, 0, gas, 0);
     cz_used = wsub(gas, ev_r_gas);
     return st;
 }
@@ -185,7 +231,7 @@ fn out_nonzero() -> u64 {
     let i = 0;
     let n = ev_r_len;
     while i < n && i < 4096 fuel 4096 {
-        if span_ld8(ev_r_out, n, i) != 0 {
+        if span_ld8(ev_routp(n), n, i) != 0 {
             c = wadd(c, 1);
         }
         i = i + 1;
@@ -197,7 +243,7 @@ fn out_nonzero() -> u64 {
 fn out_byte(i: u64) -> u64 {
     let n = ev_r_len;
     if i < n {
-        return span_ld8(ev_r_out, n, i);
+        return span_ld8(ev_routp(n), n, i);
     }
     return 256;
 }
@@ -340,29 +386,34 @@ var cz_mx: u64;
 
 // Header: three 32-byte big-endian lengths, each given as (byte index, value)
 // of one nonzero byte pattern written by the caller; then three data bytes.
+@trusted("cz_mx is 0 or tz_alloc(256) (its only assignment); halts on 0") @span(return, 256) fn cz_mxp() -> u64 {
+    if cz_mx == 0 { rt_fatal(SPAN_BAD); return 0; }
+    return cz_mx;
+}
+
 fn mx_begin() -> u64 {
     if cz_mx == 0 {
         cz_mx = tz_alloc(256);
     }
     let i = 0;
     while i < 99 fuel 99 {
-        span_st8(cz_mx, 256, i, 0);
+        span_st8(cz_mxp(), 256, i, 0);
         i = i + 1;
     }
-    span_st8(cz_mx, 256, 96, 3);
-    span_st8(cz_mx, 256, 97, 5);
-    span_st8(cz_mx, 256, 98, 7);
+    span_st8(cz_mxp(), 256, 96, 3);
+    span_st8(cz_mxp(), 256, 97, 5);
+    span_st8(cz_mxp(), 256, 98, 7);
     return 0;
 }
 
 @pre(field < 3 && idx < 32 && v <= 255) fn mx_set(field: u64, idx: u64, v: u64) -> u64 {
-    span_st8(cz_mx, 256, 32 * field + idx, v);
+    span_st8(cz_mxp(), 256, 32 * field + idx, v);
     return 0;
 }
 
 fn mx_run(fork: u64, gas: u64) -> u64 {
     pc_count(fork);
-    return pc_call(5, cz_mx, 0, 99, gas);
+    return pc_call(5, cz_mxp(), 0, 99, gas);
 }
 
 fn modexp_huge_lengths_fail_with_all_gas() -> u64 {
@@ -550,6 +601,7 @@ fn upfront_cost_overflow_is_invalid_tx() -> u64 {
 fn sb_code(items: u64, op: u64) -> u64 {
     cz_buf = tz_alloc(4096);
     cz_cap = 4096;
+    cz_note(cz_buf, 4096);
     cz_n = 0;
     let i = 0;
     while i < items fuel 1024 {
@@ -613,7 +665,7 @@ fn reused_slot_starts_empty() -> u64 {
     acct_set_nonce(x, 9);
     let c = cz_begin();
     cb(0x00);
-    acct_set_code(x, c, 0, 1);
+    acct_set_code(x, cz_code(c, 1), 1);
     sto_set(x, w64(1), w64(5));
     setup(FORK_CANCUN, Fork.None);
     let y = sx_slot(wl(0, 0x5107b000, 0, 2));   // looked at, not created (acct_get marks it live)

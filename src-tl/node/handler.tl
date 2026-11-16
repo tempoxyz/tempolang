@@ -1624,8 +1624,6 @@ var hd_buf: u64;         // signing payload || sender (mmap'd)
 const HD_BUFN = 16777280;  // hd_buf's bytes: 16 MiB + 64
 var hd_ctw: u64;         // call target words (HD_MAXC)
 var hd_ccr: u64;         // call is CREATE flags (HD_MAXC bytes)
-var hd_cd: u64;          // call data addresses (u64 each)
-var hd_cl: u64;          // call data lengths
 var hd_aa_inited: u64;
 var hd_x: u64;           // hd_aa scratch words (apart from hd_w, which the helpers use)
 var hd_nkc: u64;         // keychain-signed 0x76 txs (access-key checks not modelled)
@@ -1669,8 +1667,6 @@ var hd_aa_outn: u64;
     hd_buf = nd_mmap(HD_BUFN);
     hd_ctw = nd_alloc(32 * HD_MAXC);
     hd_ccr = nd_alloc(HD_MAXC);
-    hd_cd = nd_alloc(8 * HD_MAXC);
-    hd_cl = nd_alloc(8 * HD_MAXC);
     return 0;
 }
 
@@ -1708,7 +1704,8 @@ var hd_aa_outn: u64;
     hd_copy(r + 44 + 32 * ntop, data, n);
     let p = r + 44 + 32 * ntop + n;
     if tr_on == 1 {
-        tr_log(lg_n, r);             // exec/trace.tl
+        let rl = 44 + 32 * ntop + n;
+        tr_log(lg_n, lg_rp(lg_hp, rl), rl);    // exec/trace.tl
     }
     if lg_n == LG_MAX {
         rt_fatal(93);
@@ -2169,8 +2166,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         } else {
             w_from_be(hd_ctw + 32 * k, hd_cto[k], 0, 20);
         }
-        store64(hd_cd + 8 * k, hd_cdata[k]);
-        store64(hd_cl + 8 * k, hd_clen[k]);
+        tp_cd_set(k, hd_cdata[k], hd_clen[k]);
         k = k + 1;
     }
     // signature gas
@@ -2280,7 +2276,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         k = k + 1;
     }
     // intrinsic (pre-T14 order: before the warm set)
-    let intr = tp_aa_intrinsic(sg, hd_ctw, hd_ccr, hd_cd, hd_cl, n, nal, nkeys, au_gas);
+    let intr = tp_aa_intrinsic(sg, hd_ctw, hd_ccr, n, nal, nkeys, au_gas);
     let tokens = 0;
     k = 0;
     while k < n fuel HD_MAXC {

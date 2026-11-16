@@ -38,7 +38,7 @@ fn sn_max(n: u64) -> u64 {
 
 // The varint at src[0..n]: value in sn_v, its byte count returned (0 bad).
 @range(4294967295) var sn_v: u64;
-fn sn_varint(src: u64, n: u64) -> u64 {
+@span(src, n) fn sn_varint(src: u64, n: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < n && i < 5 fuel 5 {
@@ -56,7 +56,7 @@ fn sn_varint(src: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn sn_len(src: u64, n: u64) -> u64 {
+@span(src, n) fn sn_len(src: u64, n: u64) -> u64 {
     if sn_varint(src, n) == 0 {
         return U64_ALL;
     }
@@ -66,7 +66,7 @@ fn sn_len(src: u64, n: u64) -> u64 {
 // ln bytes from the span (s, sn) at si to the span (d, dn) at di, both
 // inside their spans (the callers checked); byte at a time from the front,
 // so a copy within one buffer whose source is behind repeats the pattern.
-fn sn_move(d: u64, dn: u64, di: u64, s: u64, sn: u64, si: u64, ln: u64) -> u64 {
+@span(d, dn, s, sn) fn sn_move(d: u64, dn: u64, di: u64, s: u64, sn: u64, si: u64, ln: u64) -> u64 {
     if ln > 4294967296 {
         // the old copy loops ran out of fuel (trapped)
         rt_fatal(70);
@@ -77,17 +77,21 @@ fn sn_move(d: u64, dn: u64, di: u64, s: u64, sn: u64, si: u64, ln: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let dp = mem_at(d, dn, di);
-    let sp = mem_at(s, sn, si);
+    return sn_mv(d + di, dn - di, s + si, sn - si, ln);
+}
+
+// ln bytes from (s, sn) to (d, dn), front to back; ln <= dn and ln <= sn
+// (sn_move checked), so the k < dn and k < sn tests never end the loop early.
+@span(d, dn, s, sn) fn sn_mv(d: u64, dn: u64, s: u64, sn: u64, ln: u64) -> u64 {
     let k = 0;
-    while k < ln fuel 4294967296 {
-        mem_st8(dp, ln, k, mem_ld8(sp, ln, k) & 255);
+    while k < ln && k < dn && k < sn fuel 4294967296 {
+        mem_st8(d, dn, k, mem_ld8(s, sn, k) & 255);
         k = k + 1;
     }
     return 0;
 }
 
-fn sn_decode(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
+@span(src, n, dst, cap) fn sn_decode(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
     if n > SN_DMAX {
         return U64_ALL;
     }
@@ -129,7 +133,7 @@ fn sn_decode(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
             if sn_add(i, ln) > n || no > total {
                 return U64_ALL;
             }
-            sn_move(dst, total, o, src, n, i, ln);
+            sn_move(dst, cap, o, src, n, i, ln);
             i = sn_add(i, ln);
             o = no;
         } else {
@@ -163,7 +167,7 @@ fn sn_decode(src: u64, n: u64, dst: u64, cap: u64) -> u64 {
                 return U64_ALL;
             }
             // byte at a time: an overlapping copy repeats the pattern
-            sn_move(dst, total, o, dst, total, o - off, ln);
+            sn_move(dst, cap, o, dst, cap, o - off, ln);
             o = no;
         }
     }
@@ -184,7 +188,7 @@ fn sn_add(a: u64, b: u64) -> u64 {
 }
 
 // Byte p of the span (src, n); the callers checked p < n.
-fn sn_byte(src: u64, n: u64, p: u64) -> u64 {
+@span(src, n) fn sn_byte(src: u64, n: u64, p: u64) -> u64 {
     if p >= n {
         return 0;
     }
@@ -192,7 +196,7 @@ fn sn_byte(src: u64, n: u64, p: u64) -> u64 {
 }
 
 // The literal src[s..e) at dst[o..), its tag and length first.
-fn sn_lit(src: u64, n: u64, s: u64, e: u64, dst: u64, m: u64, o: u64) -> u64 {
+@span(src, n, dst, m) fn sn_lit(src: u64, n: u64, s: u64, e: u64, dst: u64, m: u64, o: u64) -> u64 {
     if e == s {
         return o;
     }
@@ -222,7 +226,7 @@ fn sn_lit(src: u64, n: u64, s: u64, e: u64, dst: u64, m: u64, o: u64) -> u64 {
 }
 
 // One copy element of 4..64 bytes at offset off (< 65536).
-fn sn_copy(dst: u64, m: u64, o: u64, off: u64, ln: u64) -> u64 {
+@span(dst, m) fn sn_copy(dst: u64, m: u64, o: u64, off: u64, ln: u64) -> u64 {
     if ln < 4 || ln > 64 || off >= 65536 {
         // the encoder never makes such a copy
         rt_fatal(70);
@@ -239,7 +243,7 @@ fn sn_copy(dst: u64, m: u64, o: u64, off: u64, ln: u64) -> u64 {
 
 // The byte v at dst[o] of the span (dst, m), o + 1 returned; sn_max sized
 // the span for every element the encoder writes.
-@pre(v <= 255) fn sn_put(dst: u64, m: u64, o: u64, v: u64) -> u64 {
+@span(dst, m) @pre(v <= 255) fn sn_put(dst: u64, m: u64, o: u64, v: u64) -> u64 {
     if o >= m {
         rt_fatal(70);
         return 0;
@@ -258,16 +262,34 @@ fn sn_sub(a: u64, b: u64) -> u64 {
 }
 
 // The little-endian word at src[p..p+4), p + 4 <= n.
-fn sn_ld32(src: u64, n: u64, p: u64) -> u64 {
+@span(src, n) fn sn_ld32(src: u64, n: u64, p: u64) -> u64 {
     return sn_byte(src, n, p) | (sn_byte(src, n, sn_add(p, 1)) << 8) | (sn_byte(src, n, sn_add(p, 2)) << 16) | (sn_byte(src, n, sn_add(p, 3)) << 24);
 }
 
-fn sn_encode(src: u64, n: u64, dst: u64) -> u64 {
+// dst maps m >= sn_max(n) bytes; halts if it is shorter.
+@span(src, n, dst, m) fn sn_encode(src: u64, n: u64, dst: u64, m: u64) -> u64 {
     if n > SN_EMAX {
         rt_fatal(70);
         return 0;
     }
-    let m = sn_max(n);
+    let mx = sn_max(n);
+    if mx > m {
+        rt_fatal(70);
+        return 0;
+    }
+    return sn_encode_s(src, n, dst, mx);
+}
+
+// sn_encode into byte off of (dst, dl).
+@span(src, n, dst, dl) fn sn_encode_at(src: u64, n: u64, dst: u64, dl: u64, off: u64) -> u64 {
+    if off > dl {
+        rt_fatal(70);
+        return 0;
+    }
+    return sn_encode(src, n, dst + off, dl - off);
+}
+
+@span(src, n, dst, m) fn sn_encode_s(src: u64, n: u64, dst: u64, m: u64) -> u64 {
     let o = 0;
     let v = n;
     let k = 0;

@@ -152,10 +152,15 @@ fn js_read_all() -> u64 {
     return 0;
 }
 
+@trusted("js_in is 0 or the JS_CAP-byte mapping js_read_all made (its only assignment); halts on 0") @span(return, JS_CAP) fn js_ib() -> u64 {
+    if js_in == 0 { rt_fatal(2); return 0; }
+    return js_in;
+}
+
 // The byte at i, or 256 past the end.
 fn js_at(i: u64) -> u64 {
     if i < js_len {
-        return span_ld8(js_in, JS_CAP, i);
+        return span_ld8(js_ib(), JS_CAP, i);
     }
     return 256;
 }
@@ -383,7 +388,7 @@ fn js_punct(t: u64) -> u64 {
 fn js_next() -> u64 {
     let p = js_pos;
     while p < js_len fuel JS_STEPS {
-        let w = span_ld8(js_in, JS_CAP, p);
+        let w = span_ld8(js_ib(), JS_CAP, p);
         if w != 32 && w != 9 && w != 10 && w != 13 {
             break;
         }
@@ -397,7 +402,7 @@ fn js_next() -> u64 {
         js_tok = JS_EOF;
         return 0;
     }
-    let c = span_ld8(js_in, JS_CAP, p);
+    let c = span_ld8(js_ib(), JS_CAP, p);
     if c == '{' {
         return js_punct(JS_LBRACE);
     }
@@ -447,6 +452,11 @@ fn js_init() -> u64 {
     return 0;
 }
 
+@trusted("js_scratch is 0 or the JS_CAP-byte mapping js_init or j_parse made (its only assignments); halts on 0") @span(return, JS_CAP) fn js_sb() -> u64 {
+    if js_scratch == 0 { rt_fatal(2); return 0; }
+    return js_scratch;
+}
+
 // Re-lexes from byte p (a js_t0 saved earlier).
 @pre(p <= JS_CAP) fn js_seek(p: u64) -> u64 {
     js_pos = p;
@@ -466,24 +476,24 @@ fn js_want(t: u64) -> u64 {
 // cp as UTF-8 at js_scratch[o..]; returns its length.
 @pre(o <= JS_SMAX) fn js_put_utf8(o: u64, cp: u64) -> u64 {
     if cp < 128 {
-        span_st8(js_scratch, JS_CAP, o, cp);
+        span_st8(js_sb(), JS_CAP, o, cp);
         return 1;
     }
     if cp < 2048 {
-        span_st8(js_scratch, JS_CAP, o, (192 | (cp >> 6)) & 255);
-        span_st8(js_scratch, JS_CAP, o + 1, 128 | (cp & 63));
+        span_st8(js_sb(), JS_CAP, o, (192 | (cp >> 6)) & 255);
+        span_st8(js_sb(), JS_CAP, o + 1, 128 | (cp & 63));
         return 2;
     }
     if cp < 65536 {
-        span_st8(js_scratch, JS_CAP, o, (224 | (cp >> 12)) & 255);
-        span_st8(js_scratch, JS_CAP, o + 1, 128 | ((cp >> 6) & 63));
-        span_st8(js_scratch, JS_CAP, o + 2, 128 | (cp & 63));
+        span_st8(js_sb(), JS_CAP, o, (224 | (cp >> 12)) & 255);
+        span_st8(js_sb(), JS_CAP, o + 1, 128 | ((cp >> 6) & 63));
+        span_st8(js_sb(), JS_CAP, o + 2, 128 | (cp & 63));
         return 3;
     }
-    span_st8(js_scratch, JS_CAP, o, (240 | (cp >> 18)) & 255);
-    span_st8(js_scratch, JS_CAP, o + 1, 128 | ((cp >> 12) & 63));
-    span_st8(js_scratch, JS_CAP, o + 2, 128 | ((cp >> 6) & 63));
-    span_st8(js_scratch, JS_CAP, o + 3, 128 | (cp & 63));
+    span_st8(js_sb(), JS_CAP, o, (240 | (cp >> 18)) & 255);
+    span_st8(js_sb(), JS_CAP, o + 1, 128 | ((cp >> 12) & 63));
+    span_st8(js_sb(), JS_CAP, o + 2, 128 | ((cp >> 6) & 63));
+    span_st8(js_sb(), JS_CAP, o + 3, 128 | (cp & 63));
     return 4;
 }
 
@@ -501,7 +511,7 @@ fn js_str_decode() -> u64 {
         }
         let c = js_at(i) & 255;
         if c != 92 {
-            span_st8(js_scratch, JS_CAP, n, c);
+            span_st8(js_sb(), JS_CAP, n, c);
             n = n + 1;
             i = i + 1;
         } else {
@@ -531,7 +541,7 @@ fn js_str_decode() -> u64 {
                 } else if e == 't' {
                     b = 9;
                 }
-                span_st8(js_scratch, JS_CAP, n, b & 255);
+                span_st8(js_sb(), JS_CAP, n, b & 255);
                 n = n + 1;
                 i = i + 2;
             }
@@ -564,7 +574,7 @@ fn js_str() -> u64 {
     }
     let k = 0;
     while k < n fuel 8 {
-        if span_ld8(js_scratch, JS_CAP, k) != (w >> (8 * k)) & 255 {
+        if span_ld8(js_sb(), JS_CAP, k) != (w >> (8 * k)) & 255 {
             return 0;
         }
         k = k + 1;
@@ -661,7 +671,7 @@ fn js_end() -> u64 {
 @pre(e <= JS_CAP) fn js_put_raw(s: u64, e: u64) -> u64 {
     let i = s;
     while i < e fuel JS_STEPS {
-        put(span_ld8(js_in, JS_CAP, i));
+        put(span_ld8(js_ib(), JS_CAP, i));
         i = i + 1;
     }
     return 0;
@@ -704,7 +714,7 @@ var js_num: [u8; JS_NUMB];
     }
     let k = 0;
     while k < n fuel JS_STEPS {
-        let c = span_ld8(js_scratch, JS_CAP, o + k);
+        let c = span_ld8(js_sb(), JS_CAP, o + k);
         if c < '0' || c > '9' {
             js_fail_at(js_t0);
         }
@@ -762,7 +772,7 @@ var js_num: [u8; JS_NUMB];
     }
     let k = 0;
     while k < n fuel JS_STEPS {
-        js_put_hex(span_ld8(js_scratch, JS_CAP, k));
+        js_put_hex(span_ld8(js_sb(), JS_CAP, k));
         k = k + 1;
     }
     return 0;
@@ -772,7 +782,7 @@ var js_num: [u8; JS_NUMB];
 @pre(o <= 2 && n <= JS_SMAX) fn js_check_hex(o: u64, n: u64) -> u64 {
     let k = 0;
     while k < n fuel JS_STEPS {
-        if js_hexval(span_ld8(js_scratch, JS_CAP, o + k)) == 16 {
+        if js_hexval(span_ld8(js_sb(), JS_CAP, o + k)) == 16 {
             js_fail_at(js_t0);
         }
         k = k + 1;
@@ -790,7 +800,7 @@ var js_num: [u8; JS_NUMB];
     let k = 0;
     let m = n;
     if pad > 0 || min == 1 {
-        while k < n && m > 0 && span_ld8(js_scratch, JS_CAP, o + k) == '0' fuel JS_STEPS {
+        while k < n && m > 0 && span_ld8(js_sb(), JS_CAP, o + k) == '0' fuel JS_STEPS {
             k = k + 1;
             m = m - 1;
         }
@@ -813,7 +823,7 @@ var js_num: [u8; JS_NUMB];
     }
     let j = k;
     while j < n fuel JS_STEPS {
-        let h = js_hexval(span_ld8(js_scratch, JS_CAP, o + j));
+        let h = js_hexval(span_ld8(js_sb(), JS_CAP, o + j));
         if h < 10 {
             put('0' + h);
         } else {
@@ -826,7 +836,7 @@ var js_num: [u8; JS_NUMB];
 
 // 1 if the decoded string at js_scratch (length n) starts with 0x or 0X.
 fn js_has_0x(n: u64) -> u64 {
-    return n >= 2 && span_ld8(js_scratch, JS_CAP, 0) == '0' && (span_ld8(js_scratch, JS_CAP, 1) == 'x' || span_ld8(js_scratch, JS_CAP, 1) == 'X');
+    return n >= 2 && span_ld8(js_sb(), JS_CAP, 0) == '0' && (span_ld8(js_sb(), JS_CAP, 1) == 'x' || span_ld8(js_sb(), JS_CAP, 1) == 'X');
 }
 
 // The current string token as bytes in hex: a 0x-prefixed string is hex
@@ -865,7 +875,7 @@ fn js_raw_to_scratch() -> u64 {
     let n = e - s;
     let k = 0;
     while k < n fuel JS_STEPS {
-        span_st8(js_scratch, JS_CAP, k, js_at(s + k) & 255);
+        span_st8(js_sb(), JS_CAP, k, js_at(s + k) & 255);
         k = k + 1;
     }
     return n;
@@ -915,7 +925,7 @@ fn js_put_text() -> u64 {
     let n = js_str();
     let k = 0;
     while k < n fuel JS_STEPS {
-        put(span_ld8(js_scratch, JS_CAP, k));
+        put(span_ld8(js_sb(), JS_CAP, k));
         k = k + 1;
     }
     return 0;
@@ -933,7 +943,7 @@ const JS_NONE = 18446744073709551615;
 //   J_ARR: a = element count, b = children (1 word per element)
 //   J_STR: a, b = input offsets of the bytes between the quotes (escapes are
 //          kept as written: the test files hold none in the fields we read),
-//          c = cached j_hex_bytes buffer (0 until first asked)
+//          c = 0 (j_hex_bytes caches in its private table j_hexc)
 //   J_NUM: a, b = input offsets of the number's text
 //   J_TRUE, J_FALSE, J_NULL: no payload
 // Keys are matched against byte buffers: j_get_buf(obj, buf, n), or a
@@ -952,6 +962,7 @@ const J_NULL = 7;
 const J_STEPS = 268435456;       // fuel for loops over the input
 const J_NODE_CAP = 16777216;     // nodes
 const J_STACK_CAP = 16777216;    // child ids pending in open containers
+const J_STK_BYTES = 134217728;   // J_STACK_CAP * 8
 const J_DEPTH = 512;
 const J_NAMES = 256;
 
@@ -960,6 +971,9 @@ const J_NAMES = 256;
 @range(140737488355328) var j_nodes: u64;   // node table (address)
 @capacity(J_NODE_CAP, fatal) var j_count: u64;
 @range(140737488355328) var j_stk: u64;     // pending child ids (address)
+@range(140737488355328) var j_kids: u64;    // containers' child id arrays (address)
+@range(140737488355328) var j_hexc: u64;    // j_hex_bytes cache: (buffer, length) per node id
+var j_kpos: u64;                            // bytes of j_kids used (j_pop_to keeps it at most J_STK_BYTES)
 @capacity(J_STACK_CAP, fatal) var j_sp: u64;
 var j_kaddr: [u64; J_NAMES];
 var j_klen: [u64; J_NAMES];
@@ -1018,17 +1032,44 @@ fn j_fail(what: u64, at: u64) -> u64 {
     return rt_fatal(2);
 }
 
-@trusted("arena_alloc halts when the arena is full") @span(return, n) fn j_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}
 
 fn j_init() -> u64 {
     j_nodes = rt_mmap(J_NODE_CAP * 32);
     j_stk = rt_mmap(J_STACK_CAP * 8);
+    j_kids = rt_mmap(J_STK_BYTES);
+    j_hexc = rt_mmap(J_NODE_CAP * 16);
+    j_kpos = 0;
     j_count = 1;
     j_sp = 0;
     j_nk = 0;
     return 0;
+}
+
+@trusted("j_stk is 0 or the J_STACK_CAP * 8-byte mapping j_init made (its only assignment); halts on 0") @span(return, J_STK_BYTES) fn j_sk() -> u64 {
+    if j_stk == 0 { rt_fatal(2); return 0; }
+    return j_stk;
+}
+
+// Every container's child ids, at the byte offset its record's field 2
+// holds: a node is the child of at most one container, so all of them fit
+// in J_NODE_CAP words.
+@trusted("j_kids is 0 or the J_STK_BYTES-byte mapping j_init made (its only assignment); halts on 0") @span(return, J_STK_BYTES) fn j_kd() -> u64 {
+    if j_kids == 0 { rt_fatal(2); return 0; }
+    return j_kids;
+}
+
+@trusted("j_in is 0 or js_in (j_read_stdin, its only assignment), the JS_CAP-byte input mapping; halts on 0") @span(return, JS_CAP) fn j_ib() -> u64 {
+    if j_in == 0 { rt_fatal(2); return 0; }
+    return j_in;
+}
+
+// Node n's 32-byte record (fails on 0 and on ids not yet made).
+@trusted("j_nodes is the J_NODE_CAP * 32-byte mapping j_init made, and 0 < n < j_count <= J_NODE_CAP (j_count is 0 before j_init, so the check halts then)") @span(return, 32) fn j_node(n: u64) -> u64 {
+    if n == 0 || n >= j_count {
+        j_fail(JE_NODE, n);
+        return rt_fatal(2);
+    }
+    return j_nodes + n * 32;
 }
 
 // All of stdin, read by the lexer (js_read_all).
@@ -1039,17 +1080,27 @@ fn j_read_stdin() -> u64 {
     return 0;
 }
 
+// Node id's hex cache entry (j_hexc, private to this file) back to empty.
+@trusted("j_hexc is 0 or the J_NODE_CAP * 16-byte mapping j_init made (its only assignment); id < J_NODE_CAP checked") fn j_hexc_clr(id: u64) -> u64 {
+    if j_hexc == 0 || id >= J_NODE_CAP { rt_fatal(2); return 0; }
+    store64(j_hexc + id * 16, 0);
+    store64(j_hexc + id * 16 + 8, 0);
+    return 0;
+}
+
 fn j_new(kind: u64, a: u64, b: u64) -> u64 {
     if j_count == J_NODE_CAP {
         j_fail(JE_NODES, js_pos);
+        return 0;
     }
     let id = j_count;
-    let p = j_nodes + id * 32;
+    j_count = j_count + 1;
+    let p = j_node(id);
     span_st64(p, 4, 0, kind);
     span_st64(p, 4, 1, a);
     span_st64(p, 4, 2, b);
     span_st64(p, 4, 3, 0);
-    j_count = j_count + 1;
+    j_hexc_clr(id);
     return id;
 }
 
@@ -1057,7 +1108,7 @@ fn j_push(id: u64) -> u64 {
     if j_sp == J_STACK_CAP {
         j_fail(JE_NODES, js_pos);
     }
-    span_st64(j_stk, J_STACK_CAP, j_sp, id);
+    span_st64(j_sk(), J_STACK_CAP, j_sp, id);
     j_sp = j_sp + 1;
     return 0;
 }
@@ -1066,17 +1117,28 @@ fn j_push(id: u64) -> u64 {
 fn j_pop_to(base: u64) -> u64 {
     if base > j_sp {
         j_fail(JE_NODES, js_pos);
+        return 0;
     }
     let n = j_sp - base;
-    let arr = j_alloc(n * 8 + 8);
-    let from = j_stk + base * 8;
+    let at = j_kpos;
+    if n > J_STACK_CAP || at > J_STK_BYTES || 8 * n > J_STK_BYTES - at {
+        j_fail(JE_NODES, js_pos);
+        return rt_fatal(2);
+    }
+    if at % 8 != 0 { return rt_fatal(2); }
+    let w0 = at / 8;
     let i = 0;
     while i < n fuel J_STACK_CAP {
-        span_st64(arr, n, i, span_ld64(from, n, i));
+        let q = base + i;
+        if q >= J_STACK_CAP { return rt_fatal(2); }
+        let w = w0 + i;
+        if w >= J_STK_BYTES / 8 { return rt_fatal(2); }
+        span_st64(j_kd(), J_STK_BYTES / 8, w, span_ld64(j_sk(), J_STACK_CAP, q));
         i = i + 1;
     }
+    j_kpos = at + 8 * n;
     j_sp = base;
-    return arr;
+    return at;
 }
 
 // The containers j_value has open: kind (J_OBJ or J_ARR) and the j_sp of
@@ -1211,12 +1273,6 @@ fn j_parse() -> u64 {
 
 // The address of node n's 4 words; halts through j_fail on an id outside
 // the table.
-fn j_node(n: u64) -> u64 {
-    if n == 0 || n >= j_count {
-        j_fail(JE_NODE, n);
-    }
-    return j_nodes + n * 32;
-}
 
 fn j_kind(n: u64) -> u64 {
     if n == 0 {
@@ -1249,6 +1305,41 @@ fn j_len(n: u64) -> u64 {
     return 0;
 }
 
+// Child id i of container node id: field 2 of its record is the byte
+// offset of its ids in j_kids (j_pop_to). Halts unless id is an array or
+// object and i is below its child count (field 1, doubled for an object's
+// key and value), and past the mapping, so a forged field 2 reads only j_kids.
+fn j_kid(id: u64, i: u64) -> u64 {
+    let k = j_kind(id);
+    let c = span_ld64(j_node(id), 4, 1);
+    if (k != J_ARR && k != J_OBJ) || c > J_STACK_CAP {
+        return rt_fatal(2);
+    }
+    let w = c;
+    if k == J_OBJ {
+        w = 2 * c;
+    }
+    if i >= w {
+        return rt_fatal(2);
+    }
+    let at = span_ld64(j_node(id), 4, 2);
+    if at > J_STK_BYTES || i >= J_STACK_CAP {
+        return rt_fatal(2);
+    }
+    let o = at + 8 * i;
+    if o > J_STK_BYTES - 8 {
+        return rt_fatal(2);
+    }
+    return load64(j_kd() + o);
+}
+
+// Bytes off.. of string or number node n's input bytes, l of them.
+@trusted("a string or number node's bytes lie in the JS_CAP-byte input from j_start(n); halts unless off + l fits below JS_CAP") @span(return, l) fn j_sptr(n: u64, off: u64, l: u64) -> u64 {
+    let s = j_start(n);
+    if off > JS_CAP || l > JS_CAP - off || s > JS_CAP - off - l { return rt_fatal(2); }
+    return j_ib() + s + off;
+}
+
 fn j_at(arr: u64, i: u64) -> u64 {
     if j_kind(arr) != J_ARR {
         return 0;
@@ -1258,7 +1349,7 @@ fn j_at(arr: u64, i: u64) -> u64 {
     if i >= m {
         return 0;
     }
-    return span_ld64(span_ld64(p, 4, 2), m, i);
+    return j_kid(arr, i);
 }
 
 // Word q of object obj's children (2 per pair: key, value), 0 past them.
@@ -1276,7 +1367,7 @@ fn j_pair(obj: u64, i: u64, f: u64) -> u64 {
     if q >= w {
         return 0;
     }
-    return span_ld64(span_ld64(p, 4, 2), w, q);
+    return j_kid(obj, q);
 }
 
 fn j_key(obj: u64, i: u64) -> u64 {
@@ -1297,7 +1388,7 @@ fn j_start(n: u64) -> u64 {
 }
 
 // 1 when string node s holds exactly buf[0..n].
-fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
+@span(buf, n) fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
     if j_kind(s) != J_STR {
         return 0;
     }
@@ -1305,10 +1396,10 @@ fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
     if l != n {
         return 0;
     }
-    let p = j_in + j_start(s);
+    let p = j_sptr(s, 0, l);
     let i = 0;
-    while i < l fuel J_STEPS {
-        if span_ld8(p, l, i) != span_ld8(buf, l, i) {
+    while i < l && i < n fuel J_STEPS {
+        if span_ld8(p, l, i) != span_ld8(buf, n, i) {
             return 0;
         }
         i = i + 1;
@@ -1316,7 +1407,7 @@ fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
     return 1;
 }
 
-@total fn j_get_buf(obj: u64, buf: u64, n: u64) -> u64 {
+@total @span(buf, n) fn j_get_buf(obj: u64, buf: u64, n: u64) -> u64 {
     if j_kind(obj) != J_OBJ {
         return 0;
     }
@@ -1335,7 +1426,7 @@ fn j_str_eq(s: u64, buf: u64, n: u64) -> u64 {
 }
 
 // Registers buf[0..n] as a key name; returns its id for j_get.
-fn j_name_add(buf: u64, n: u64) -> u64 {
+@span(buf, n) fn j_name_add(buf: u64, n: u64) -> u64 {
     if j_nk == J_NAMES {
         j_fail(JE_NODES, j_nk);
     }
@@ -1346,19 +1437,27 @@ fn j_name_add(buf: u64, n: u64) -> u64 {
     return k;
 }
 
+// Registered name k's bytes (l = j_klen[k]).
+@trusted("j_name_add stores only buffers its @span proves to map n bytes; k < J_NAMES and l == j_klen[k] checked") @span(return, l) fn j_kbuf(k: u64, l: u64) -> u64 {
+    if k >= J_NAMES || l != j_klen[k] { return rt_fatal(2); }
+    return j_kaddr[k];
+}
+
 @total fn j_get(obj: u64, k: u64) -> u64 {
     if k >= J_NAMES {
         return 0;
     }
-    return j_get_buf(obj, j_kaddr[k], j_klen[k]);
+    let l = j_klen[k];
+    return j_get_buf(obj, j_kbuf(k, l), l);
 }
 
 // 1 when string node s equals registered name k.
-@total fn j_is(s: u64, k: u64) -> u64 {
+@trusted("j_kaddr[k] holds the j_klen[k] bytes j_name_add registered (its caller's name, which outlives the parse)") fn j_is(s: u64, k: u64) -> u64 {
     if k >= J_NAMES {
         return 0;
     }
-    return j_str_eq(s, j_kaddr[k], j_klen[k]);
+    let l = j_klen[k];
+    return j_str_eq(s, j_kbuf(k, l), l);
 }
 
 // Decimal value of a non-negative integer number node (at most 32 digits,
@@ -1376,7 +1475,7 @@ fn j_num(n: u64) -> u64 {
     let v = 0;
     let k = 0;
     while k < 32 && i < e fuel 32 {
-        let c = span_ld8(j_in, JS_CAP, i);
+        let c = span_ld8(j_ib(), JS_CAP, i);
         if c < '0' || c > '9' {
             j_fail(JE_NUMBER, i);
         }
@@ -1418,7 +1517,7 @@ fn j_hex_digits(n: u64) -> u64 {
     }
     let l = j_len(n);
     let s = j_start(n);
-    let p = j_in + s;
+    let p = j_sptr(n, 0, l);
     if l < 2 || span_ld8(p, l, 0) != '0' || (span_ld8(p, l, 1) != 'x' && span_ld8(p, l, 1) != 'X') {
         j_fail(JE_HEX, s);
     }
@@ -1458,7 +1557,7 @@ fn j_hex_digits(n: u64) -> u64 {
 fn j_hex_u64(n: u64) -> u64 {
     let d = j_hex_digits(n);
     let s = j_start(n);
-    let p = j_in + s + 2;
+    let p = j_sptr(n, 2, d);
     let v = 0;
     let i = 0;
     while i < d fuel J_STEPS {
@@ -1477,15 +1576,18 @@ fn j_hex_u64(n: u64) -> u64 {
 }
 
 // The "0x.." node's bytes in an arena buffer of j_hex_len(n) bytes, decoded
-// once and cached in the node.
-@trusted("decodes into an arena buffer of j_hex_len bytes; raw loads of the node's digits") fn j_hex_bytes(n: u64) -> u64 {
+// once and cached in j_hexc (only this function fills an entry; j_new
+// clears it), its length checked on every cached return.
+@trusted("decodes into an arena buffer of j_hex_len bytes; the cache j_hexc (J_NODE_CAP * 16 bytes, private) holds (buffer, length) per node id < J_NODE_CAP, filled only here, and a cached buffer is returned only when its length equals j_hex_len(n); raw loads of the node's digits") fn j_hex_bytes(n: u64) -> u64 {
     let d = j_hex_digits(n);
-    let p = j_node(n);
-    let c = load64(p + 24);
+    let m = (d + 1) / 2;
+    if j_hexc == 0 || n >= J_NODE_CAP { rt_fatal(2); return 0; }
+    let e = j_hexc + n * 16;
+    let c = load64(e);
     if c != 0 {
+        if load64(e + 8) != m { rt_fatal(99); return 0; }
         return c;
     }
-    let m = (d + 1) / 2;
     let buf = arena_alloc(m + 8);
     let s = j_in + j_start(n) + 2;
     let i = 0;
@@ -1500,14 +1602,15 @@ fn j_hex_u64(n: u64) -> u64 {
         i = i + 2;
         o = o + 1;
     }
-    store64(p + 24, buf);
+    store64(e, buf);
+    store64(e + 8, m);
     return buf;
 }
 
 // Prints string node s's bytes.
 fn j_put_str(s: u64) -> u64 {
-    let p = j_in + j_start(s);
     let l = j_len(s);
+    let p = j_sptr(s, 0, l);
     let i = 0;
     while i < l fuel J_STEPS {
         put(span_ld8(p, l, i));

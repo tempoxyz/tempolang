@@ -83,7 +83,7 @@ var mc_r3: u64;
 var mc_r4: u64;
 
 // Word i of a span of n words at base; halts past it.
-fn mc_ld(base: u64, n: u64, i: u64) -> u64 {
+@span(base, n * 8) fn mc_ld(base: u64, n: u64, i: u64) -> u64 {
     if i < n {
         return mem_ld64(base, n, i);
     }
@@ -91,7 +91,7 @@ fn mc_ld(base: u64, n: u64, i: u64) -> u64 {
     return 0;
 }
 
-fn mc_st(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@span(base, n * 8) fn mc_st(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i < n {
         mem_st64(base, n, i, v);
         return 0;
@@ -109,7 +109,7 @@ fn mc_inc(x: u64) -> u64 {
 }
 
 // The address of state k's slot (KW words) in the state store.
-fn mc_slot(k: u64) -> u64 {
+@trusted("mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it") @span(return, KW * 8) fn mc_slot(k: u64) -> u64 {
     let n = mc_alloc;
     if n < MC_FUEL && k < n {
         let nb = n * KW * 8;
@@ -168,6 +168,71 @@ fn mc_init(cap: u64) -> u64 {
     return 0;
 }
 
+// The regions mc_init maps, through halting getters the checker trusts:
+// each global is 0 or the mapping mc_init made (their only assignments).
+@trusted("mc_tmp is 0 or the KW * 8 + 8-byte mapping mc_init made (its only assignment); halts on 0") @span(return, KW * 8) fn mc_tp() -> u64 {
+    if mc_tmp == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return mc_tmp;
+}
+
+@trusted("mc_r1..mc_r4 are 0 or the KW * 8 + 8-byte mappings mc_init made (their only assignments); halts on 0 or k past 4") @span(return, KW * 8) fn mc_rp(k: u64) -> u64 {
+    let p = 0;
+    if k == 1 {
+        p = mc_r1;
+    } else if k == 2 {
+        p = mc_r2;
+    } else if k == 3 {
+        p = mc_r3;
+    } else if k == 4 {
+        p = mc_r4;
+    }
+    if p == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return p;
+}
+
+// The hash table (mc_slots words) and the parent/action info (mc_alloc
+// words), word i read or written through mc_ld/mc_st, whose @span(base,
+// n * 8) the checker proves inside. The checker cannot carry a getter's
+// scaled @span(return, n * 8) to its callers, so the trusted part (the
+// global maps n words) and the access are one function each.
+@trusted("mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_ld checks i < n") fn mc_tab_ld(n: u64, i: u64) -> u64 {
+    if n != mc_slots || mc_table == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return mc_ld(mc_table, n, i);
+}
+
+@trusted("mc_table maps mc_slots words (mc_init sets both together); halts unless n is mc_slots and the table is mapped; mc_st checks i < n") fn mc_tab_st(n: u64, i: u64, v: u64) -> u64 {
+    if n != mc_slots || mc_table == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return mc_st(mc_table, n, i, v);
+}
+
+@trusted("mc_info maps mc_alloc words (mc_init sets both together); halts unless n is mc_alloc and it is mapped; mc_ld checks i < n") fn mc_inf_ld(n: u64, i: u64) -> u64 {
+    if n != mc_alloc || mc_info == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return mc_ld(mc_info, n, i);
+}
+
+@trusted("mc_info maps mc_alloc words (mc_init sets both together); halts unless n is mc_alloc and it is mapped; mc_st checks i < n") fn mc_inf_st(n: u64, i: u64, v: u64) -> u64 {
+    if n != mc_alloc || mc_info == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return mc_st(mc_info, n, i, v);
+}
+
 // Empty the hash table by visiting only the slots the last run filled.
 fn mc_clear() -> u64 {
     let n = mc_n;
@@ -183,7 +248,7 @@ fn mc_clear() -> u64 {
         let s = mc_hash(mc_slot(k)) % slots;
         let t = 0;
         while t < MC_FUEL fuel MC_FUEL {
-            if t >= slots || mc_ld(mc_table, slots, s) == k + 1 {
+            if t >= slots || mc_tab_ld(slots, s) == k + 1 {
                 break;
             }
             if s < slots {
@@ -194,8 +259,8 @@ fn mc_clear() -> u64 {
             }
             t = t + 1;
         }
-        if mc_ld(mc_table, slots, s) == k + 1 {
-            mc_st(mc_table, slots, s, 0);
+        if mc_tab_ld(slots, s) == k + 1 {
+            mc_tab_st(slots, s, 0);
         } else {
             rt_fatal(70);
         }
@@ -244,17 +309,17 @@ fn mc_insert(parent: u64, act: u64, depth: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let s = mc_hash(mc_tmp) % slots;
+    let s = mc_hash(mc_tp()) % slots;
     let t = 0;
     while t < MC_FUEL fuel MC_FUEL {
         if t >= slots {
             rt_fatal(70);
             return 0;
         }
-        let e = mc_ld(mc_table, slots, s);
+        let e = mc_tab_ld(slots, s);
         if e == 0 {
             break;
-        } else if mc_eq(mc_slot(e - 1), mc_tmp) == 1 {
+        } else if mc_eq(mc_slot(e - 1), mc_tp()) == 1 {
             return 0;
         }
         if s < slots {
@@ -274,9 +339,10 @@ fn mc_insert(parent: u64, act: u64, depth: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    mc_copy(mc_slot(n), mc_tmp);
-    mc_st(mc_table, slots, s, n + 1);
-    mc_st(mc_info, mc_alloc, n, (parent << MC_ACT_BITS) | act);
+    mc_copy(mc_slot(n), mc_tp());
+    mc_tab_st(slots, s, n + 1);
+    let al = mc_alloc;
+    mc_inf_st(al, n, (parent << MC_ACT_BITS) | act);
     if depth > mc_depth_max {
         mc_depth_max = depth;
     }
@@ -297,9 +363,9 @@ fn mc_insert(parent: u64, act: u64, depth: u64) -> u64 {
 fn mc_step(src: u64, a: u64, dep: u64) -> u64 {
     proto_apply(a);
     mc_edges = mc_inc(mc_edges);
-    proto_pack(mc_tmp);
+    proto_pack(mc_tp());
     if mc_sym == 1 {
-        proto_canon(mc_tmp);
+        proto_canon(mc_tp());
     }
     let k = mc_insert(mc_head, a, dep);
     if k != 0 {
@@ -324,9 +390,9 @@ fn mc_run(cap: u64) -> u64 {
         return 0;
     }
     proto_reset();
-    proto_pack(mc_tmp);
+    proto_pack(mc_tp());
     if mc_sym == 1 {
-        proto_canon(mc_tmp);
+        proto_canon(mc_tp());
     }
     mc_insert(0, 0, 0);
     let c0 = proto_check();
@@ -387,14 +453,15 @@ fn mc_put_trace() -> u64 {
     if v == 0 {
         return 0;
     }
-    let path = mem_alloc64(4096);
+    let path = mem_alloc8(32768);
+    let al = mc_alloc;
     let k = v - 1;
     let n = 0;
     while n < 4096 fuel 4096 {
         if k == 0 {
             break;
         }
-        let w = mc_ld(mc_info, mc_alloc, k);
+        let w = mc_inf_ld(al, k);
         mem_st64(path, 4096, n, w & ((1 << MC_ACT_BITS) - 1));
         k = w >> MC_ACT_BITS;
         n = n + 1;
@@ -419,9 +486,9 @@ fn mc_put_trace() -> u64 {
     }
     let na = proto_n_actions();
     proto_reset();
-    proto_pack(mc_r3);
-    mc_copy(mc_r1, mc_r3);
-    proto_canon(mc_r1);
+    proto_pack(mc_rp(3));
+    mc_copy(mc_rp(1), mc_rp(3));
+    proto_canon(mc_rp(1));
     let q = 0;
     while q < 4096 fuel 4096 {
         if n == 0 || n > 4096 {
@@ -429,28 +496,28 @@ fn mc_put_trace() -> u64 {
         }
         n = n - 1;
         let a = mem_ld64(path, 4096, n);
-        proto_unpack(mc_r1);
+        proto_unpack(mc_rp(1));
         proto_apply(a);
-        proto_pack(mc_r2);
-        proto_canon(mc_r2);
+        proto_pack(mc_rp(2));
+        proto_canon(mc_rp(2));
         let found = 0;
         let b = 0;
         while b < MC_FUEL fuel MC_FUEL {
             if b >= na || found != 0 {
                 break;
             }
-            proto_unpack(mc_r3);
+            proto_unpack(mc_rp(3));
             if proto_enabled(b) == 1 {
                 proto_apply(b);
-                proto_pack(mc_r4);
-                mc_copy(mc_tmp, mc_r4);
-                proto_canon(mc_tmp);
-                if mc_eq(mc_tmp, mc_r2) == 1 {
+                proto_pack(mc_rp(4));
+                mc_copy(mc_tp(), mc_rp(4));
+                proto_canon(mc_tp());
+                if mc_eq(mc_tp(), mc_rp(2)) == 1 {
                     found = 1;
                     put_word(0x20706574732020);
                     proto_put_action(b);
                     put('\n');
-                    mc_copy(mc_r3, mc_r4);
+                    mc_copy(mc_rp(3), mc_rp(4));
                 }
             }
             b = b + 1;
@@ -461,9 +528,9 @@ fn mc_put_trace() -> u64 {
             put_word(0x203f706574732020);
             proto_put_action(a);
             put('\n');
-            mc_copy(mc_r3, mc_r2);
+            mc_copy(mc_rp(3), mc_rp(2));
         }
-        mc_copy(mc_r1, mc_r2);
+        mc_copy(mc_rp(1), mc_rp(2));
         q = q + 1;
     }
     return 0;

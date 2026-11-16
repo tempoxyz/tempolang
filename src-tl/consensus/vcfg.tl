@@ -38,12 +38,12 @@ const VC_BIG = 3074457345618258602;
 // 4 * EP_MAXSET: at most that many active indices or records
 const VC_MAXN = 256;
 
-@trusted("call into crypto/keccak.tl") fn vc_keccak(src: u64, n: u64, dst: u64) -> u64 {
+@trusted("call into crypto/keccak.tl") @span(src, n, dst, 32) fn vc_keccak(src: u64, n: u64, dst: u64) -> u64 {
     keccak256(src, n, dst);
     return 0;
 }
 
-@trusted("node hook: defined by the node or driver") fn vc_sload_h(slot32: u64, out32: u64) -> u64 {
+@trusted("node hook: defined by the node or driver") @span(slot32, 32, out32, 32) fn vc_sload_h(slot32: u64, out32: u64) -> u64 {
     vc_sload(slot32, out32);
     return 0;
 }
@@ -55,20 +55,26 @@ const VC_MAXN = 256;
     return 0;
 }
 
+@trusted("vc_buf is 0 or the VC_BUF-byte mapping vc_init made (its only assignment); halts on 0") @span(return, VC_BUF) fn vc_b() -> u64 {
+    if vc_buf == 0 { rt_fatal(70); return 0; }
+    return vc_buf;
+}
+
 // vc_buf + off.
 @pre(off <= 224) fn vc_at(off: u64) -> u64 {
-    return mem_at(vc_buf, VC_BUF, off);
+    return vc_b() + off;
 }
 
 // slot32 = keccak(pad32(base)) + add (256-bit big-endian).
 @pre(base <= 255) fn vc_dyn(base: u64, add: u64, out: u64) -> u64 {
+    let vb = vc_b();
     let i = 0;
     while i < 32 fuel 32 {
-        mem_st8(vc_buf, VC_BUF, i, 0);
+        mem_st8(vb, VC_BUF, i, 0);
         i = i + 1;
     }
-    mem_st8(vc_buf, VC_BUF, 31, base);
-    vc_keccak(vc_buf, 32, out);
+    mem_st8(vb, VC_BUF, 31, base);
+    vc_keccak(vb, 32, out);
     let c = add;
     let b = 0;
     while b < 32 fuel 32 {
@@ -110,7 +116,7 @@ fn vc_rotation() -> u64 {
 }
 
 // "a.b.c.d:port" (n bytes at s) as (ip << 16) | port; U64_ALL if not one.
-@pre(n <= 32) fn vc_ingress_addr(s: u64, n: u64) -> u64 {
+@span(s, n) @pre(n <= 32) fn vc_ingress_addr(s: u64, n: u64) -> u64 {
     let ip = 0;
     let v = 0;
     let parts = 0;
@@ -154,7 +160,7 @@ fn vc_rotation() -> u64 {
     vc_dyn(1, 6 * r + 2, vc_at(64));
     vc_sload_h(vc_at(64), vc_at(128));
     // a short string: the bytes, then 2 * length in the last byte
-    let l = mem_ld8(vc_buf, VC_BUF, 159);
+    let l = mem_ld8(vc_b(), VC_BUF, 159);
     let h = l / 2;
     if (l & 1) == 0 && h <= 31 {
         return vc_ingress_addr(vc_at(128), h);
@@ -162,7 +168,7 @@ fn vc_rotation() -> u64 {
     return U64_ALL;
 }
 
-fn vc_ingress(key: u64) -> u64 {
+@span(key, 32) fn vc_ingress(key: u64) -> u64 {
     vc_init();
     vc_small(6, vc_at(64));
     vc_sload_h(vc_at(64), vc_at(96));
@@ -215,7 +221,7 @@ fn vc_ingress(key: u64) -> u64 {
     return U64_ALL;
 }
 
-fn vc_players(out: u64) -> u64 {
+@span(out, VC_PLEN) fn vc_players(out: u64) -> u64 {
     vc_init();
     vc_small(6, vc_at(64));
     vc_sload_h(vc_at(64), vc_at(96));
@@ -242,7 +248,7 @@ fn vc_players(out: u64) -> u64 {
             let pos = 0;
             let dup = 0;
             while pos < mm fuel EP_MAXSET {
-                let c = ep_cmp(mem_at(out, VC_PLEN, 1 + 32 * pos), vc_at(128), 32);
+                let c = ep_cmp(ep_win(out, VC_PLEN, 1 + 32 * pos, 32), vc_at(128), 32);
                 if c == 1 {
                     dup = 1;
                     break;
@@ -260,12 +266,12 @@ fn vc_players(out: u64) -> u64 {
                     if b < mm {
                         let j = mm - b;
                         if j > 0 {
-                            ep_cpy(mem_at(out, VC_PLEN, 1 + 32 * j), mem_at(out, VC_PLEN, 1 + 32 * (j - 1)), 32);
+                            ep_cpy(out + 1 + 32 * j, out + 1 + 32 * (j - 1), 32);
                         }
                     }
                     b = b + 1;
                 }
-                ep_cpy(mem_at(out, VC_PLEN, 1 + 32 * pos), vc_at(128), 32);
+                ep_cpy(ep_win(out, VC_PLEN, 1 + 32 * pos, 32), vc_at(128), 32);
                 m = mm + 1;
             }
         }
