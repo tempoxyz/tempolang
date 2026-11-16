@@ -1006,7 +1006,7 @@ fn main() -> u64 {
                 inited = 1;
             }
             num = get_dec();
-            get_hex(bh);
+            get_hex(bh, 64);
             get_dec();
             nt = 0;
             have_fin = 0;
@@ -1019,43 +1019,43 @@ fn main() -> u64 {
             if nt >= MAX_TX {
                 exit(6);
             }
-            get_hex(txh + nt * 32);
+            get_hex(txh + nt * 32, 32);
             nt = nt + 1;
         } else if tag == 'A' {
-            get_hex(pa);
-            get_hex(pb);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
             let pnonce = get_dec();
-            let cl = get_hex(pc);
+            let cl = get_hex(pc, 1048576);
             prestate_account(pa, pb, pnonce, pc, cl);
             if num == 0 {
                 imp_genesis_account(pa, pb, pnonce, pc, cl);
             }
         } else if tag == 'S' {
-            get_hex(pa);
-            get_hex(pb);
-            get_hex(pc);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
+            get_hex(pc, 1048576);
             prestate_slot(pa, pb, pc);
             if num == 0 {
                 imp_genesis_slot(pa, pb, pc);
             }
         } else if tag == 'W' {
-            let wl = get_hex(pc);
+            let wl = get_hex(pc, 1048576);
             witness_node(pc, wl);
         } else if tag == 'F' {
-            get_hex(tmp);
+            get_hex(tmp, 64);
         } else if tag == 'G' {
             // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
             if inited == 0 {
                 imp_init(chain);
                 inited = 1;
             }
-            get_hex(pa);
+            get_hex(pa, 64);
             let gts = get_dec();
             let ggl = get_dec();
             let gbf = get_dec();
-            let gxl = get_hex(g_extra);
-            get_hex(pb);
-            get_hex(tmp);
+            let gxl = get_hex(g_extra, 65536);
+            get_hex(pb, 64);
+            get_hex(tmp, 64);
             imp_genesis_header(pa, gts, ggl, gbf, g_extra, gxl, pb, tmp);
         } else if tag == 'Q' {
             // Q <summary every> <stop at the first bad block: 0|1>: replay
@@ -1077,7 +1077,7 @@ fn main() -> u64 {
                 imp_init(chain);
                 inited = 1;
             }
-            let n = get_hex(raw);
+            let n = get_hex(raw, RAW_CAP);
             if have_b == 0 {
                 // no B line: what B does for the prestate and certificate
                 prestate_reset();
@@ -1111,12 +1111,12 @@ fn main() -> u64 {
             snap_last = imp_p_number;
             fol_ring_save();
         } else if tag == 'Z' {
-            fin_len = get_hex(fin);
+            fin_len = get_hex(fin, 4096);
             have_fin = 1;
             fin_mode = 1;
         } else if tag == 'K' {
             fin_mode = 1;
-            fin_learn(0, kx, get_hex(kx));
+            fin_learn(0, kx, get_hex(kx, 65536));
         } else if tag == 'E' {
             epoch_len = get_dec();
             // a chain whose epoch length is given (scripts/mixnet's

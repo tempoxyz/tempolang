@@ -284,7 +284,7 @@ fn nb_gen_line() -> u64 {
     nb_e_extra = arena_alloc(65536);
     nb_e_zero = arena_alloc(256);
     nb_e_root = arena_alloc(64);
-    if get_hex(nb_e_nonce) != 8 {
+    if get_hex(nb_e_nonce, 64) != 8 {
         exit(61);
     }
     nb_e_ts = get_dec();
@@ -293,10 +293,10 @@ fn nb_gen_line() -> u64 {
     nb_e_fl = get_dec();
     nb_e_bu = get_dec();
     nb_e_xb = get_dec();
-    if get_hex(nb_e_diff) != 32 || get_hex(nb_e_mix) != 32 || get_hex(nb_e_cb) != 20 {
+    if get_hex(nb_e_diff, 64) != 32 || get_hex(nb_e_mix, 64) != 32 || get_hex(nb_e_cb, 64) != 20 {
         exit(61);
     }
-    nb_e_xn = get_hex(nb_e_extra);
+    nb_e_xn = get_hex(nb_e_extra, 65536);
     return 0;
 }
 
@@ -440,7 +440,7 @@ fn nb_pull() -> u64 {
         }
         get_dec();
         get_dec();
-        let n = get_hex(nb_txb + txo);
+        let n = get_hex(nb_txb + txo, NB_TXB - txo);
         store64(nb_off + 8 * cnt, txo);
         store64(nb_len + 8 * cnt, n);
         txo = txo + n;
@@ -1571,21 +1571,21 @@ fn main() -> u64 {
             prestate_reset();
             nb_gen_line();
         } else if tag == 'A' {
-            get_hex(pa);
-            get_hex(pb);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
             let pnonce = get_dec();
-            let cl = get_hex(pc);
+            let cl = get_hex(pc, 1048576);
             prestate_account(pa, pb, pnonce, pc, cl);
         } else if tag == 'S' {
-            get_hex(pa);
-            get_hex(pb);
-            get_hex(pc);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
+            get_hex(pc, 1048576);
             prestate_slot(pa, pb, pc);
         } else if tag == 'F' {
-            get_hex(pa);
+            get_hex(pa, 64);
             nb_fund(pa);
         } else if tag == 'I' {
-            get_hex(pa);
+            get_hex(pa, 64);
             nb_issuer(pa);
         } else if tag == 'X' {
             if anchored == 0 {

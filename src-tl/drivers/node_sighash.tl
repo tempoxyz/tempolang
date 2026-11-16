@@ -291,25 +291,25 @@ fn main() -> u64 {
             skip_line();
         } else if tag == 'B' {
             num = get_dec();
-            get_hex(bh);
+            get_hex(bh, 64);
             ntx = get_dec();
             nt = 0;
         } else if tag == 'T' {
             if nt >= MAX_TX {
                 exit(6);
             }
-            get_hex(txh + nt * 32);
+            get_hex(txh + nt * 32, 32);
             has_from[nt] = 0;
             nt = nt + 1;
         } else if tag == 'F' {
             if nt > 0 {
-                get_hex(frm + (nt - 1) * 20);
+                get_hex(frm + (nt - 1) * 20, 20);
                 has_from[nt - 1] = 1;
             }
         } else if tag == 'A' || tag == 'S' || tag == 'W' || tag == 'H' || tag == 'X' || tag == 'Y' || tag == 'Z' {
             skip_line();
         } else if tag == 'R' {
-            let n = get_hex(raw);
+            let n = get_hex(raw, IN_CAP / 2);
             do_block(num, ntx, n);
             flush();
         } else {

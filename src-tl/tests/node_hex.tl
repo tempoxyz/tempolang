@@ -4,6 +4,8 @@
 // ending at a space, a newline or the end of input, at every alignment of
 // the input buffer. "bad": the token on stdin must exit 5 (src-tl/tests/
 // node_hex.run: a bad digit inside or after the first 16, an odd count).
+// "long 20": the token into a 20-byte destination; a longer one must exit 5
+// before get_hex stores past it.
 
 var nh_rng: u64;
 var nh_out: u64;
@@ -60,9 +62,14 @@ fn nh_case(align: u64, pfx: u64, n: u64, style: u64, term: u64) -> u64 {
         in_len = in_len + 1;
     }
     ip = 0;
-    let got = get_hex(nh_out);
+    // cap is the token's own length: get_hex fills it and stores nothing past it
+    store8(nh_out + n / 2, 0xa5);
+    let got = get_hex(nh_out, n / 2);
     if got != n / 2 {
         return 1;
+    }
+    if load8(nh_out + n / 2) != 0xa5 {
+        return 4;
     }
     i = 0;
     while i < n / 2 fuel 80 {
@@ -85,7 +92,17 @@ fn main() -> u64 {
         read_in();
         ip = 0;
         get_tag();
-        get_hex(nh_out);
+        get_hex(nh_out, 256);
+        return 0;
+    }
+    // "long 20": the token into a 20-byte destination (exit 5 past it)
+    if argc() == 3 {
+        read_in();
+        ip = 0;
+        get_tag();
+        if get_hex(nh_out, 20) > 20 {
+            return 1;
+        }
         return 0;
     }
     nh_rng = 7;

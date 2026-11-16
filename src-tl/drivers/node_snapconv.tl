@@ -1012,7 +1012,7 @@ fn main() -> u64 {
                 inited = 1;
             }
             if tag == 'R' {
-                let rawlen = get_hex(raw);
+                let rawlen = get_hex(raw, RAW_CAP);
                 pn = 1;
                 codec_err = 0;
                 let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + rawlen);
@@ -1023,23 +1023,23 @@ fn main() -> u64 {
                 imp_advance(0);
                 have_r = 1;
             } else if tag == 'A' {
-                get_hex(pa);
+                get_hex(pa, 64);
                 let nonce = get_dec();
                 cv_hex32(pb);
                 cv_hex32(pc);
                 st_keccak256(pa, 20, hk);
                 cv_account(pa, hk, nonce, pb, pc);
             } else if tag == 'S' {
-                get_hex(pa);
+                get_hex(pa, 64);
                 cv_hex32(pb);
                 cv_hex32(pc);
                 st_keccak256(pb, 32, hk);
                 cv_slot(cv_acct(pa), pb, hk, pc);
             } else if tag == 'a' {
-                get_hex(pa);
+                get_hex(pa, 64);
                 cv_hex32(pb);
                 let nonce = get_dec();
-                let cl = get_hex(code);
+                let cl = get_hex(code, 16777216);
                 st_keccak256(code, cl, pc);
                 if cl > 0 {
                     let d = st_load_code(pc, cl);
@@ -1086,7 +1086,7 @@ fn main() -> u64 {
                 let a = cv_acct(cvp_get(h2));
                 cv_slot(a, cvp_get(hk), hk, pc);
             } else if tag == 'K' {
-                let cl = get_hex(code);
+                let cl = get_hex(code, 16777216);
                 st_keccak256(code, cl, hk);
                 let d = st_load_code(hk, cl);
                 if d == 0 {
