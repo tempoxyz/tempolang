@@ -59,6 +59,8 @@
 # env: TLNET_BIN (a validator already built from this tree), KEEP (a directory
 #      to copy the validators' logs and journals into on failure), TLNET_LOCK
 #      (the lock that keeps runs on one host apart: tests/node/tlnet/lock.sh)
+#      TLNET_OVERLAP (1: every validator gossips to the others and runs
+#      with val_glue.tl's overlap, "G *" and "O 1" on its node input)
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -79,9 +81,10 @@ GEN="2 3 4 5 6"; ALL="$GEN 7"; SLOTS=$ALL
 while read -r i k s; do
   echo "$k" > "$OUT/key$i"
   if [ "$s" = - ]; then echo - > "$OUT/sharearg$i"; else echo "$s" > "$OUT/share$i"; echo "$OUT/share$i" > "$OUT/sharearg$i"; fi
-  # TL_SUBBLK: sub-blocks go to the gossip peers ("G *": every peer is tl)
-  G=""; [ "${TL_SUBBLK:-0}" = 0 ] || G="G *"
-  : > "$OUT/m$i"; { echo "M $OUT/m$i"; [ -z "$G" ] || echo "$G"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
+  # TL_SUBBLK: sub-blocks go to the gossip peers ("G *": every peer is tl);
+  # TLNET_OVERLAP: so do the overlap's streams ("O <n>" turns it on)
+  G=""; [ "${TL_SUBBLK:-0}" = 0 ] && [ -z "${TLNET_OVERLAP:-}" ] || G="G *"
+  : > "$OUT/m$i"; { echo "M $OUT/m$i"; [ -z "$G" ] || echo "$G"; [ -z "${TLNET_OVERLAP:-}" ] || echo "O $TLNET_OVERLAP"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
 done < $D/slots.txt
 # tx NAME: txs.txt's transaction NAME into every validator's mempool
 tx() { x=$(awk -v n="$1" '$1 == n { print $2 }' $D/txs.txt); for i in $ALL; do echo "T $x" >> "$OUT/m$i"; done; }

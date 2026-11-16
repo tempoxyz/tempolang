@@ -3206,12 +3206,23 @@ fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // would die with it: pr_fx_est keeps them, so the selection cap fits what
 // the children's parallel builds take, not the last inline build), 216
 // its pr_stg (PR_FX_STG); the block at PR_FX_HDR, the write set at
-// PR_FX_HDR + PR_FX_RAW.
+// PR_FX_HDR + PR_FX_RAW. With pr_fx_st (the glue's overlap, "O 1") the
+// child builds as a streaming leader does (vt_stream: the selection whole,
+// no slack) and, between its selection and execution, leaves the
+// selection for the glue to stream: 272 its length (0 none yet), 280 the
+// header timestamp (pr_b_ts), 288 1 once both are written; at PR_FX_SEL
+// the count (u64) and per transaction its hash (32), a length (u64) and
+// that many bytes (the raw transaction, every one while they fit: the
+// peers' pools mostly lack the transactions our RPC took), val_glue's
+// streamed selection body.
 const PR_FX_SZ = 134217728;
 const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
-const PR_FX_WAIT_MS = 200;
-const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)         // past the build deadline, the child is not waited for
+const PR_FX_WAIT_MS = 200;         // past the build deadline, the child is not waited for
+const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)
+const PR_FX_SEL = 125829120;       // PR_FX_SZ less 8 MiB: the streamed selection
+const PR_FX_SELCAP = 8388400;      // val_glue VG_ST_CAP less its header
+var pr_fx_st: u64;                 // 1: the child streams its selection (val_glue overlap)
 var pr_fx: u64;                    // the shared mapping, 0 none
 var pr_ppid: u64;                  // the validator's pid: rcw workers and the build child die with it
 var pr_fx_pid: u64;                // the building (or exited) child, 0 none
@@ -3250,6 +3261,50 @@ fn pr_fx_reap() -> u64 {
     return 0;
 }
 
+// The child's selection (pr_sel after pr_begin) for the glue to stream
+// (pr_fx_st): its count and per transaction hash, length and, while they
+// fit, its bytes, at PR_FX_SEL; then its length, the timestamp and
+// the ready flag. Nothing when it does not fit.
+fn pr_fx_selrec(h: u64) -> u64 {
+    if pr_nsel == 0 || 8 + 40 * pr_nsel > PR_FX_SELCAP {
+        return 0;
+    }
+    let b = h + PR_FX_SEL;
+    store64(b, pr_nsel);
+    let p = b + 8;
+    let room = PR_FX_SELCAP - 8 - 40 * pr_nsel;
+    let i = 0;
+    while i < pr_nsel fuel PR_MAXTX {
+        let s = pr_sel[i];
+        mem_copy(p, mp_h + s * 32, 32);
+        store64(p + 32, 0);
+        p = p + 40;
+        if mp_len[s] <= room {
+            store64(p - 8, mp_len[s]);
+            mem_copy(p, mp_raw[s], mp_len[s]);
+            p = p + mp_len[s];
+            room = room - mp_len[s];
+        }
+        i = i + 1;
+    }
+    store64(h + 272, p - b);
+    store64(h + 280, pr_b_ts);
+    store64(h + 288, 1);
+    return 1;
+}
+
+// The running child's streamed selection (pr_fx_st) once it is written:
+// its address (count, records), else 0; pr_fx_sel_n its length.
+var pr_fx_sel_n: u64;
+fn pr_fx_sel() -> u64 {
+    let h = pr_fx;
+    if pr_fx_pid == 0 || h == 0 || load64(h) != pr_fx_gen || load64(h + 288) != 1 {
+        return 0;
+    }
+    pr_fx_sel_n = load64(h + 272);
+    return h + PR_FX_SEL;
+}
+
 // The child: builds and reports, then exits.
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     if imp_wm_box != 0 && imp_px_pool == 1 {
@@ -3264,7 +3319,17 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     let pb = imp_px_blocks;
     let pp = imp_px_rep;
     let pn = imp_px_run;
-    let r = pr_propose(parent, view, ts_ms, h + 136);
+    let r = 0;
+    if pr_fx_st == 1 {
+        vt_stream = 1;
+        if pr_begin(parent, view, ts_ms) == 1 {
+            pr_fx_selrec(h);
+            r = pr_end(parent, view, h + 136);
+        }
+        vt_stream = 0;
+    } else {
+        r = pr_propose(parent, view, ts_ms, h + 136);
+    }
     store64(h + 168, imp_px_blocks - pb);
     store64(h + 176, imp_px_rep - pp);
     store64(h + 184, imp_px_run - pn);
@@ -3274,7 +3339,7 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     if r == 1 && vt_extra_n == 0 {
         let s = vt_find(h + 136);
         if s != VT_NONE && vt_st[s] == VT_VALID && vt_len[s] <= PR_FX_RAW {
-            let w = ovl_dump(h + 136, h + PR_FX_HDR + PR_FX_RAW, PR_FX_SZ - PR_FX_HDR - PR_FX_RAW);
+            let w = ovl_dump(h + 136, h + PR_FX_HDR + PR_FX_RAW, PR_FX_SEL - PR_FX_HDR - PR_FX_RAW);
             if w != 18446744073709551615 {
                 mem_copy(h + PR_FX_HDR, vt_raw[s], vt_len[s]);
                 store64(h + 16, vt_len[s]);
@@ -3324,6 +3389,8 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     store64(h + 48, vt_ctx_epoch);
     store64(h + 56, ts_ms);
     mem_copy(h + 104, parent, 32);
+    store64(h + 272, 0);
+    store64(h + 288, 0);
     pr_fx_t0 = imp_now_ms();
     pr_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
