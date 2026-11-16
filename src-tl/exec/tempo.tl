@@ -2326,12 +2326,18 @@ const TP_WLB = 1048576;     // 8 * TP_WLN
 }
 
 
-fn tp_wb_lists() -> u64 {
+// The write-back lists, allocated on first use.
+fn tp_wb_alloc() -> u64 {
     if tp_wl == 0 {
         tp_wl = tp_alloc(8 * TP_WLN);
         tp_el = tp_alloc(8 * SX_MAXS);
         tp_wlm = tp_alloc(8 * SX_MAXA);
     }
+    return 0;
+}
+
+fn tp_wb_lists() -> u64 {
+    tp_wb_alloc();
     if tp_bat == 1 && px_rec == 0 && px_div == 0 {
         return tp_wb_lists_marked();
     }
@@ -2469,6 +2475,7 @@ fn tp_write_back() -> u64 {
     if lists == 1 {
         nsto = ne;
     }
+    tp_wb_alloc();      // a full scan (lists 0) reads neither list, but passes them
     if tp_wb_run(lists, na, tp_wlg(), nsto, tp_elg(), 0, 1) == IF_UNAVAILABLE {
         return IF_UNAVAILABLE;
     }
