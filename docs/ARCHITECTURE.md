@@ -175,6 +175,7 @@ document until it has them.
 | rpc_fee.tl leaves `@legacy`: eth_feeHistory's f64 writer (160-bit Steele & White) checks with `@span(a, 40)` limbs, `@pre` on `rf_to_double`/`rfb_div_u64` and `rt_fatal(99)` halts where an invariant or the old fuel trap held; the tips table is two static `[u64; IMP_MAX_TX]` arrays; calls into the still-`@legacy` rpc.tl, import.tl and follow.tl go through 23 small `@trusted` accessors that check what they rely on and halt otherwise (param index below rpc_np, element index below the stored count, an open record and tx index below its count, a message by id rather than a raw pointer); output byte-identical | node 5,376 -> 6,051 function lines checked (8.7% -> 9.7%), `@trusted` 196 -> 304, legacy 56,542 -> 55,963; src-tl 80,055 -> 80,730 (29.3% -> 29.5%) (scripts/meter.sh); check0 on the follower build: 0 violations in rpc_fee.tl (was 173, besides the `@roots(report)` listing) | (this PR) | (next docs change) | Hand: tlc check0 over the follower build list; follower build (STATE_FILES=full); scripts/meter.sh --check; tests/node rpc, rpc_call, rpc_ws pass |
 | P-256 ECDSA: p256.tl leaves `@legacy` (`@pre` slot bounds on the p2f and p6v slot functions, `@range(P2_M32)` on the 32-bit limb array p2f, `@span` on the 32-byte loads of p2_load, p256_verify and the EIP-7951 precompile's input and output, the two wNAF digit loops without `continue` and counted by a pass counter (each pass steps the bit by at least 1, so the digits are the same), table indexes masked to their window (identity for the digits the recoding makes), range checks in p6_odd_jac and p6_batch_affine that halt (rt_fatal 71) on a table past p6v, which no caller's table is, no new `@trusted`) | src-tl/crypto 21,834 of 52,700 function lines checked (41.4%, from 18,459 of 52,647, 35.1%), `@trusted` 629 functions (unchanged); src-tl 85,905 of 274,167 (31.3%, from 82,530 of 274,114, 30.1%); P256VERIFY on the Hand, A/B interleaved 5x (tests/crypto/p256/run.sh bench 2000, nice 15, repeated keys/distinct keys, verifies/s): main median 6,693/5,778, this change 6,860/5,666, within noise | (this PR) | (next docs change) | Hand: tlc check0 0 violations on crypto_p256, crypto_hooks, crypto_webauthn, exec_smoke, exec_tempo and exec_pac; tests/crypto/p256/run.sh 2,930/2,930; tests/crypto/webauthn/run.sh 319/319 and frozen 1,500/1,500; scripts/meter.sh --check |
 | Compiler trap sites, residue pass: loop fuel from a step counter in rg_slen and rg_span_call, a local low bound in rg_return, a bounded base + scale in rg_rcall, token-line index guards in the return walk, an n bound in p_insert and a spanned diagnostic-record getter (ck_rec_at, `@span(return, CK_REC_WORDS * 8)`) for tlc_diags | compiler trap sites 64 -> 55 unproven of 13,306 (99.52% -> 99.59%), violations 0; what remains is 51 raw/syscall intrinsic sites in rt.tl, sys.tl and dst/, the interpreter table root (ip_rec) and the rest; seed fixed point byte-identical | (this PR) | (on merge) | Hand: scripts/bootstrap.sh; tl0c check0 over src-tl/tlc.files; src-tl/tests/safety.run |
+| Typed syscalls: a `syscall6` whose number is a literal or const in tl0c's table (close, dup2, fork, exit, exit_group: no buffer; read/write: n bytes at b, or the rest of a span; pipe2: 8; wait4: 4 with no rusage; poll: 8 per pollfd) is proven when each buffer lies in a region that long, and `exit` is proven; sys.tl's read/write/collect/capture wrappers take `@span` buffers | compiler raw sites 42 -> 20 (traps 55 unproven of 13,328, violations 0); `@trusted` functions 696 -> 688 (sys_close, sys_write_part, rt_retry, flush, rt_fatal, tlc_eflush, asm_full and err_flush now checked `@total`) | (this PR) | (on merge) | Hand: tl0c check0 over src-tl/tlc.files; scripts/meter.sh --check; src-tl/tests/safety.run |
 
 Unreferenced (no number here, or no run on record):
 
@@ -461,7 +462,7 @@ hooks in tempo.tl, the access list, logs, trace frames, word
 division/shifts/exp and the blocktest and fork helpers check; consensus
 output is unchanged (blocktest smoke, SPF fixtures and a word.tl
 differential fuzz identical). rt.tl's `put` and `put_num` check (`flush`
-and `rt_retry` are the `@trusted` syscall leaves), so driver and report
+and `rt_retry` are `@total` over typed syscalls), so driver and report
 code that only prints checks too. The parsers exec calls check behind
 `@trusted` raw-byte leaves: rlp.tl's `rlp_list`/`rlp_str`/`rlp_fixed`/`rlp_u64`
 over `rlp_hdr` and `rlp_uint`, json.tl's `j_get`/`j_is`/`j_hex_len` over the
@@ -865,6 +866,26 @@ bz_arena_alloc) carry `@span(return, n)`. `tests/safety/ok_span_ret.tl`
 `reject_span_sub.tl` (`p + i` with `n - j`) pin it. Next: global
 invariants (`@range` on node counters) and spans in place of the
 32-byte-cell `@trusted` word primitives.
+
+#### Typed syscalls
+
+A `syscall6` is a raw site unless its number (a literal, or a const the
+prover sees as one value) is in tl0c/safety.tl's table (`sf_sys_ok`) and
+every buffer that syscall hands the kernel lies in a region at least as
+long as the kernel may touch: close (3), dup2 (33), fork (57), exit (60)
+and exit_group (231) pass none; read (0) and write (1) of (fd, b, n) need
+n bytes at b, as a span of n or as the rest of one (`p + k` with `n - k`,
+the sub-span rule above); pipe2 (293) needs 8 bytes at fds; wait4 (61)
+4 bytes of status and a zero rusage; poll (7) 8 bytes per pollfd. `exit`
+is proven: it halts as asked. Others, such as open and execve (a path's
+bytes run to its NUL), stay raw. sys.tl's buffer wrappers carry
+`@span(dst, cap)` or `@span(addr, n)`, so each caller proves its buffer
+instead of the wrapper trusting it, and the syscall leaves that only write
+a bounded buffer or exit (sys_close, sys_write_part, rt.tl's flush,
+rt_retry and rt_fatal, tlc_eflush, asm_full, err_flush) are `@total`
+instead of `@trusted`. `tests/safety/ok_sys_typed.tl` (exit 42) and
+`reject_sys_unknown.tl` (open), `reject_sys_short.tl` (17 bytes from 16)
+and `reject_sys_sub.tl` (`p + i` with `n - j`) pin it.
 
 The meter, `scripts/meter.sh` (`tlc meter0` per file), counts function
 lines (first attribute or `fn` to the closing brace) of every tl0 file
@@ -1641,9 +1662,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rlp.tl` | `rlp_src8` | a byte of the caller's input span src[0..n], which rlp_copy copies too |
 | `src-tl/rlp.tl` | `rlp_copy_from` | raw copy of the caller's input src[i..i + n], as rlp_copy |
 | `src-tl/rlp.tl` | `rlp_check` | buf + off and buf + end are addresses in the caller's buffer |
-| `src-tl/rt.tl` | `rt_retry` | raw poll(2) on an 8-byte pollfd buffer this function owns |
-| `src-tl/rt.tl` | `flush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
-| `src-tl/rt.tl` | `rt_fatal` | exits the process with code: it never returns |
 | `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
 | `src-tl/spf/rt_core.tl` | `rt_mmap` | n fresh zeroed bytes from the bump arena; arena_alloc halts when the arena is full |
@@ -1685,14 +1703,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_verify` | verifier: reads bounded by TA_CAP into the shared message; shared-page stores; exits |
 | `src-tl/store/trie_async.tl` | `pv_stats` | shared-page stores of the verifier's timing |
 | `src-tl/store/trie_async_stub.tl` | `ta_start` | stub: a follower build without the full state refuses an A line and halts (exit 8) |
-| `src-tl/sys.tl` | `sys_close` | syscall: close(2) |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
-| `src-tl/sys.tl` | `sys_write_part` | syscall: write(2) |
-| `src-tl/tl0c/lex.tl` | `err_flush` | raw write(2) of err_buf[0..n_err], n_err <= 128 |
 | `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: a u64 at a fixed mapped address every prologue keeps |
-| `src-tl/tlc.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
-| `src-tl/x86.tl` | `asm_full` | raw write(2) of asm_full_msg[i..e], e <= 128 |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
