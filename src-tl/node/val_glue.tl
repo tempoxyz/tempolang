@@ -687,12 +687,8 @@ fn vg_gen_line() -> u64 {
     while k < in_len && k < IN_CAP && inb[k] != ' ' && inb[k] != '\n' fuel IN_CAP {
         k = k + 1;
     }
-    // VG_E_XCAP bytes is 2 * VG_E_XCAP digits, after an optional 0x
-    let x0 = 0;
-    if k >= ip + 2 && inb[ip] == '0' && inb[ip + 1] == 'x' {
-        x0 = 2;
-    }
-    if k < ip || k - ip > 2 * VG_E_XCAP + x0 {
+    // past VG_E_XCAP bytes get_hex exits 5 before it stores
+    if k < ip || k - ip > 2 * VG_E_XCAP + 2 {
         vd_die(61);
     }
     vg_e_xn = get_hex(bufaddr(vg_e_extra), VG_E_XCAP);
