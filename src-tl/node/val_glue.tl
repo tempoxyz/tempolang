@@ -2058,6 +2058,7 @@ fn vg_sb_cfg() -> u64 {
     vg_sb_xns = VG_SB_XNS;
     if vg_sb_ms > 0 {
         vg_sb_on = 1;
+        pr_bcap = 1;
         vg_sb_buf = nd_alloc(VG_SB_NMAX * VG_SB_CAP);
         vg_sb_tx = nd_alloc(VG_SB_CAP);
         vg_sb_rq = nd_alloc(VG_ST_CAP);

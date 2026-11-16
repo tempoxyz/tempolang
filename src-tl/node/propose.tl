@@ -105,7 +105,8 @@ var pr_eomm: u64;           // 32: keccak(0xc0)
 var vt_n_propose: u64;
 var vt_n_propose_fail: u64;
 var vt_propose_code: u64;
-const PR_CAP = 4194304;            // block bytes (reth's MAX_RLP_BLOCK_SIZE is larger)
+const PR_CAP = 8388608;            // block bytes, the buffer (reth's MAX_RLP_BLOCK_SIZE)
+const PR_BCAP = 4194304;           // block bytes a build takes, but a sub-block union (pr_bcap)
 const PR_MAXTX = 32768;              // selected txs a block (PR_CAP and the build deadline end it sooner)
 const PR_TRIES = 24;
 const PR_CC = 4096;                 // selection balance cache entries (power of 2)
@@ -2143,7 +2144,11 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     }
     pr_glim = gl;
     pr_gen = general;
-    pr_budget = PR_CAP - 65536 - vt_extra_n;
+    let cap = PR_BCAP;
+    if pr_bcap > 0 {
+        cap = PR_CAP;
+    }
+    pr_budget = cap - 65536 - vt_extra_n;
     pr_sum = 0;
     pr_npsum = 0;
     pr_bytes = 0;
@@ -2688,6 +2693,7 @@ var pr_sb_np: u64;
 var pr_sb_mask: u64;
 var pr_sb_cap: u64;
 var pr_sb_union: u64;
+var pr_bcap: u64;                  // 1: builds take PR_CAP bytes (TL_SUBBLK), else PR_BCAP
 
 fn pr_sb_of(a20: u64, np: u64) -> u64 {
     if np == 0 {
