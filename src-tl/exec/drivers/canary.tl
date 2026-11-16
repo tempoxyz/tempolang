@@ -48,9 +48,25 @@ fn chk(id: u64, got: u64, want: u64) -> u64 {
 
 // ---- code emitter ----
 
+// The code buffers cz_begin and sb_code made, with their sizes: a ring of
+// the last CZ_NB, so cz_code can tell an earlier buffer's size.
+const CZ_NB = 16;
+var cz_bs: [u64; 16];
+var cz_bc: [u64; 16];
+var cz_bi: u64;
+
+fn cz_note(b: u64, c: u64) -> u64 {
+    let k = cz_bi & 15;            // CZ_NB is 16
+    cz_bs[k] = b;
+    cz_bc[k] = c;
+    cz_bi = (cz_bi + 1) & 15;
+    return 0;
+}
+
 fn cz_begin() -> u64 {
     cz_buf = tz_alloc(256);
     cz_cap = 256;
+    cz_note(cz_buf, 256);
     cz_n = 0;
     return cz_buf;
 }
@@ -62,10 +78,17 @@ fn cz_begin() -> u64 {
     return 0;
 }
 
-// code (the buffer cz_begin or sb_code last returned) as a span of its n emitted bytes.
-@trusted("cz_buf has cz_cap bytes (cz_begin and sb_code assign the two together); code checked equal to cz_buf and n <= cz_cap; halts otherwise") @span(return, n) fn cz_code(code: u64, n: u64) -> u64 {
-    if code != cz_buf || n > cz_cap || code == 0 { rt_fatal(SPAN_BAD); return 0; }
-    return code;
+// code (one of the last CZ_NB buffers cz_begin or sb_code returned) as a span of n bytes.
+@trusted("cz_bs[k] maps cz_bc[k] bytes: only cz_note writes them, called by cz_begin and sb_code with the buffer they just tz_alloc'd and its size; code checked equal to a nonzero cz_bs[k] with n <= cz_bc[k]; halts otherwise") @span(return, n) fn cz_code(code: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < CZ_NB fuel 16 {
+        if code != 0 && cz_bs[k] == code && n <= cz_bc[k] {
+            return code;
+        }
+        k = k + 1;
+    }
+    rt_fatal(SPAN_BAD);
+    return 0;
 }
 
 fn cb(v: u64) -> u64 {
@@ -578,6 +601,7 @@ fn upfront_cost_overflow_is_invalid_tx() -> u64 {
 fn sb_code(items: u64, op: u64) -> u64 {
     cz_buf = tz_alloc(4096);
     cz_cap = 4096;
+    cz_note(cz_buf, 4096);
     cz_n = 0;
     let i = 0;
     while i < items fuel 1024 {
