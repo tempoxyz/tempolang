@@ -177,10 +177,11 @@ awk -f "$T/fns.awk" $(cat "$T/node.files") > "$T/fns"
 awk -v gen="$T/gen0.ok" '
 BEGIN { while ((getline l < gen) > 0) { split(l, a, " "); g[a[1]] = 1 } }
 /^F / { f = $2; next }
-/^C / { C += $2; TT += $4; L += $6; if (f in g) G += $2 + $4 + $6; next }
-/^t / { n++; r = $0; sub(/^t [^ ]+ /, "", r); if (r ~ /not checked yet|[Ff]orwarder/) { fw++; if ($2 ~ /^vgl_/) vg++ } }
+# lines of a gen0 module count as proven (G) only, whatever its annotations
+/^C / { if (f in g) G += $2 + $4 + $6; else { C += $2; TT += $4; L += $6 }; next }
+/^t / && !(f in g) { n++; r = $0; sub(/^t [^ ]+ /, "", r); if (r ~ /not checked yet|[Ff]orwarder/) { fw++; if ($2 ~ /^vgl_/) vg++ } }
 END {
-  N = C + TT + L
+  N = C + TT + L + G
   printf "fn_lines %d\n", N
   printf "hand_written_lines %d %.1f%%\n", L, 100 * L / N
   printf "checked_lines %d %.1f%%\n", C, 100 * C / N
@@ -191,11 +192,12 @@ END {
   printf "forwarders %d (vgl_ %d)\n", fw, vg
 }' "$T/raw" > "$T/sum"
 build_line() { # one build: its files, function lines and shares
-  awk -v b="$1" 'NR == FNR { in_b[$0] = 1; next } /^F / { k = ($2 in in_b); nf += k; next }
-    k && /^C / { C += $2; TT += $4; L += $6 }
-    END { N = C + TT + L; printf "build %s files %d fn_lines %d checked %d (%.1f%%) hand_written %d trusted %d\n", b, nf, N, C, 100 * C / N, L, TT }' "$T/$1.files" "$T/raw"
+  awk -v b="$1" -v gen="$T/gen0.ok" 'BEGIN { while ((getline l < gen) > 0) { split(l, a, " "); g[a[1]] = 1 } }
+    NR == FNR { in_b[$0] = 1; next } /^F / { k = ($2 in in_b); nf += k; p = ($2 in g); next }
+    k && /^C / { if (p) G += $2 + $4 + $6; else { C += $2; TT += $4; L += $6 } }
+    END { N = C + TT + L + G; printf "build %s files %d fn_lines %d checked %d (%.1f%%) hand_written %d trusted %d proven %d\n", b, nf, N, C, 100 * C / N, L, TT, G }' "$T/$1.files" "$T/raw"
 }
-echo "legacy_files $(grep -l '^@legacy;' $(cat "$T/node.files") | wc -l)" >> "$T/sum"
+echo "legacy_files $(grep -l '^@legacy;' $(awk 'NR == FNR { g[$1] = 1; next } !($0 in g)' "$T/gen0.ok" "$T/node.files") | wc -l)" >> "$T/sum"
 
 # ---- duplicate definitions ----
 # (a) a name defined in more than one source file of a build
