@@ -1,8 +1,8 @@
 //! address_registry.tl against AddressRegistry
 //! (crates/precompiles/src/address_registry/mod.rs at the pinned rev).
 //!
-//! - registered[id] and master_of[id][a] are get_master(id) (is some, is a)
-//!   for the 4-byte master ids as u64.
+//! - master[id] is get_master(id) (zero when none) for the 4-byte master
+//!   ids as u64.
 //! - A registration needs a 32-bit proof of work, so the universe holds the
 //!   one mined pair the reference ships (test_util's VIRTUAL_MASTER, actor 0,
 //!   with VIRTUAL_SALT); every other (sender, salt) fails ProofOfWorkFailed.
@@ -24,7 +24,7 @@ use tempo_precompiles::{
 };
 use tempo_primitives::TempoAddressExt;
 
-use super::{Cell, FORK, Harness, Res, Universe, call_ref, tl_addr, tl_bool, tl_u64, u};
+use super::{Cell, FORK, Harness, Res, Universe, call_ref, tl_addr, tl_bool, tl_u64, u, w};
 use crate::meta::Program;
 use crate::word::U256 as TlU256;
 use crate::full::b256_to_tl;
@@ -96,8 +96,7 @@ impl Harness for Registry {
                 .map(|c| {
                     let m = r.get_master(mid(tl_u64(c.1))).expect("get_master");
                     match prog.states[c.0 as usize].name.as_str() {
-                        "registered" => tl_bool(m.is_some()),
-                        "master_of" => tl_bool(m == Some(tl_addr(c.2))),
+                        "master" => w(U256::from_be_slice(m.unwrap_or(Address::ZERO).as_slice())),
                         other => panic!("no reference reader for address_registry.tl state {other}"),
                     }
                 })

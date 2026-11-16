@@ -296,7 +296,7 @@ var lv_nrole: u64;
 var lv_nuri: u64;
 var lv_npol: u64;
 var lv_nb32: u64;
-var lv_nsimple: u64;
+@capacity(LV_MAX_U, drop) var lv_nsimple: u64;
 var lv_addr: u64;
 var lv_role: u64;
 var lv_uri: u64;
@@ -335,12 +335,13 @@ fn lv_universe() -> u64 {
     lv_nrole = load64(rp_w + 64);
     lv_nuri = load64(rp_w + 96);
     lv_npol = load64(rp_w + 128);
-    lv_nsimple = load64(rp_w + 160);
-    let total = 6 + lv_naddr + lv_nrole + lv_nuri + lv_npol + lv_nsimple;
-    if rp_n != total || lv_naddr > LV_MAX_U || lv_nrole + lv_nuri > LV_MAX_U || lv_npol > LV_MAX_U || lv_nsimple > LV_MAX_U || lv_na == 0 || lv_na > lv_naddr || (lv_nsimple == 0 && lv_prog == LV_TIP20) {
+    let nsimple = load64(rp_w + 160);
+    let total = 6 + lv_naddr + lv_nrole + lv_nuri + lv_npol + nsimple;
+    if rp_n != total || lv_naddr > LV_MAX_U || lv_nrole + lv_nuri > LV_MAX_U || lv_npol > LV_MAX_U || nsimple > LV_MAX_U || lv_na == 0 || lv_na > lv_naddr || (nsimple == 0 && lv_prog == LV_TIP20) {
         lv_put(106, 25);
         lv_die(2);
     }
+    lv_nsimple = nsimple;
     let at = lv_take(lv_addr, 6, lv_naddr);
     at = lv_take(lv_role, at, lv_nrole);
     at = lv_take(lv_uri, at, lv_nuri);

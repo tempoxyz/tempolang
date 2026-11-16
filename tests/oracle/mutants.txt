@@ -81,8 +81,8 @@ source|tf-no-write|examples/precompiles/tip20_factory.tl|tip20_factory-T15|    i
 native|tf-create-jcc|examples/precompiles/tip20_factory.tl|tip20_factory-T15|create_token|0
 native|tf-reserved-jcc|examples/precompiles/tip20_factory.tl|tip20_factory-T15|create_token_reserved_address|1
 source|ar-valid-reason|examples/precompiles/address_registry.tl|address_registry-T15|    require valid_master[sender] else InvalidMasterAddress;|    require valid_master[sender] else ProofOfWorkFailed;
-source|ar-no-relation-write|examples/precompiles/address_registry.tl|address_registry-T15|    master_of[master_id][sender] = true;|
-source|ar-no-registered-write|examples/precompiles/address_registry.tl|address_registry-T15|    registered[master_id] = true;|
+source|ar-no-master-write|examples/precompiles/address_registry.tl|address_registry-T15|    master[master_id] = sender;|
+source|ar-pow-reason|examples/precompiles/address_registry.tl|address_registry-T15|    require pow_ok[sender][salt] else ProofOfWorkFailed;|    require pow_ok[sender][salt] else InvalidMasterAddress;
 native|ar-register-jcc|examples/precompiles/address_registry.tl|address_registry-T15|register_virtual_master|0
 native|ar-register-jcc2|examples/precompiles/address_registry.tl|address_registry-T15|register_virtual_master|2
 source|rg-no-authority|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require is_recovery_authority[sender] else UnauthorizedClaimer;|
@@ -178,7 +178,7 @@ live|dex-no-max-in|examples/precompiles/stablecoin_dex.tl|-|    require amount_i
 live|kc-limit-no-max|examples/precompiles/account_keychain.tl|-|    limit_max[limit_key][token] = amount;|
 live|tf-usd-no-check|examples/precompiles/tip20_factory.tl|-|        require usd_token[quote_id] else InvalidQuoteToken;|
 live|tf-reserved-le|examples/precompiles/tip20_factory.tl|-|    require token_id < RESERVED_SIZE else AddressNotReserved;|    require token_id <= RESERVED_SIZE else AddressNotReserved;
-live|ar-no-registered-write|examples/precompiles/address_registry.tl|-|    registered[master_id] = true;|
+live|ar-no-master-write|examples/precompiles/address_registry.tl|-|    master[master_id] = sender;|
 live|ar-valid-reason|examples/precompiles/address_registry.tl|-|    require valid_master[sender] else InvalidMasterAddress;|    require valid_master[sender] else ProofOfWorkFailed;
 live|rg-no-authority|examples/precompiles/receive_policy_guard.tl|-|    require is_recovery_authority[sender] else UnauthorizedClaimer;|
 live|rg-claim-ge|examples/precompiles/receive_policy_guard.tl|-|    require balances[key] > 0 else InvalidReceipt;|    require balances[key] >= 0 else InvalidReceipt;
