@@ -140,16 +140,6 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
     return 2;
 }
 
-// The len bytes at off of the m bytes at b, as an address; halts unless
-// they lie inside them.
-@trusted("b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them") @span(b, m, return, len) fn ep_win(b: u64, m: u64, off: u64, len: u64) -> u64 {
-    if off > m || len > m - off {
-        rt_fatal(70);
-        return 0;
-    }
-    return b + off;
-}
-
 // -1 / 0 / 1 as 0 / 1 / 2 for a < b, a == b, a > b over n bytes.
 @total @span(a, n, b, n) fn ep_cmp(a: u64, b: u64, n: u64) -> u64 {
     // past 4096 bytes the loop ran out of fuel (trapped) unless the bytes
@@ -218,7 +208,7 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
                 cw_err = 1;
                 return 0;
             }
-            if ep_cmp(ep_win(buf, bn, p - 32, 32), ep_win(buf, bn, p, 32), 32) != 0 {
+            if ep_cmp(mem_sl(buf, bn, p - 32, 32), mem_sl(buf, bn, p, 32), 32) != 0 {
                 cw_err = 1;
                 return 0;
             }
@@ -231,24 +221,24 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
 // Address of key i of the set encoding at s (count n < 128: one length byte).
 @span(s, sn, return, 32) fn ep_set_key(s: u64, sn: u64, i: u64) -> u64 {
     // the set encoding: one count byte (EP_MAXSET < 128), then the keys;
-    // off stays U64_ALL (ep_win halts) unless key i is in the set
+    // off stays U64_ALL (mem_sl halts) unless key i is in the set
     let off = U64_ALL;
     if i < 256 && ep_get8(s, sn, 0) > i {
         off = 1 + 32 * i;
     }
-    return ep_win(s, sn, off, 32);
+    return mem_sl(s, sn, off, 32);
 }
 
 // Address of keys k .. k + len / 32 of the set encoding at s.
 @span(s, sn, return, len) fn ep_set_kn(s: u64, sn: u64, k: u64, len: u64) -> u64 {
-    // off stays U64_ALL (ep_win halts) unless keys k .. k + len / 32 are in the set
+    // off stays U64_ALL (mem_sl halts) unless keys k .. k + len / 32 are in the set
     let off = U64_ALL;
     if k <= EP_MAXSET && len <= 32 * EP_MAXSET {
         if 32 * k + len <= 32 * ep_get8(s, sn, 0) {
             off = 1 + 32 * k;
         }
     }
-    return ep_win(s, sn, off, len);
+    return mem_sl(s, sn, off, len);
 }
 
 // Index of the 32-byte key k in the set encoding at s (count n), or U64_ALL.
@@ -602,25 +592,6 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
     return p;
 }
 
-@total @span(a, 8) fn ep_put64(a: u64, v: u64) -> u64 {
-    let i = 0;
-    while i < 8 fuel 8 {
-        mem_st8(a, 8, i, (v >> (8 * i)) & 255);
-        i = i + 1;
-    }
-    return 0;
-}
-
-@total @span(a, 8) fn ep_get64(a: u64) -> u64 {
-    let v = 0;
-    let i = 0;
-    while i < 8 fuel 8 {
-        v = (v << 8) | mem_ld8(a, 8, 7 - i);
-        i = i + 1;
-    }
-    return v;
-}
-
 // rename(2) of a to b.
 @trusted("rename(2) syscall") fn ep_rename(a: u64, b: u64) -> u64 {
     return syscall6(82, a, b, 0, 0, 0, 0);
@@ -659,7 +630,7 @@ const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
         return 0;
     }
     ep_cpy(s, ep_magic, 8);
-    ep_put64(s + 8, epoch);
+    mem_put_le64(s + 8, epoch);
     ep_cpy(s + 16, bound, 32);
     let k = 48;
     let i = 0;
@@ -668,11 +639,11 @@ const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
         i = i + 1;
     }
     if hs != 0 {
-        ep_put64(s + k, 1);
+        mem_put_le64(s + k, 1);
         ep_cpy(s + k + 8, share, 32);
     }
     k = k + 40;
-    ep_put64(s + k, n);
+    mem_put_le64(s + k, n);
     ep_cpy(s + k + 8, out, n);
     k = k + 8 + n;
     ep_sha256(s, k, s + k);
@@ -719,7 +690,7 @@ fn ep_load(path: u64) -> u64 {
     if n < 96 + 32 || ep_eq(s, ep_magic, 8) == 0 {
         return 0;
     }
-    let on = ep_get64(s + 88);
+    let on = mem_get_le64(s + 88);
     if on > EP_SCAP {
         return 0;
     }
@@ -731,9 +702,9 @@ fn ep_load(path: u64) -> u64 {
     if ep_eq(h, s + 96 + on, 32) == 0 {
         return 0;
     }
-    ep_s_epoch = ep_get64(s + 8);
+    ep_s_epoch = mem_get_le64(s + 8);
     ep_s_bound = s + 16;
-    ep_s_hasshare = ep_get64(s + 48);
+    ep_s_hasshare = mem_get_le64(s + 48);
     ep_s_share = s + 56;
     ep_s_out = s + 96;
     ep_s_outn = on;

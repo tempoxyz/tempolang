@@ -229,7 +229,7 @@ fn tn_part_a() -> u64 {
         }
         tn_check(nc == 7 && nsum == 2 && nf == 2 && nk == 2, 100 + blocks);
         // the commits in order: V1 td pkl pkd epkd tl epkl ss; V0 td pkl epkd pkd tl epkl ss
-        let td = ns_get_be64(cs);
+        let td = mem_get_be64(cs);
         let pkl = cs + 32;
         let pkd = cs + 64;
         let epkd = cs + 96;
@@ -237,7 +237,7 @@ fn tn_part_a() -> u64 {
             epkd = cs + 64;
             pkd = cs + 96;
         }
-        let tl = ns_get_be64(cs + 128);
+        let tl = mem_get_be64(cs + 128);
         store64(c + NS_SV, sv);
         store64(c + NS_CV, cv);
         ns_ks_start(c, ns, nsn);

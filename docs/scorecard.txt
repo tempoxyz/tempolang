@@ -6,14 +6,14 @@
 #
 # kind key value
 max hand_written_lines 67019
-max trusted_lines 8389
-max trusted_fns 1059
+max trusted_lines 8361
+max trusted_fns 1055
 max forwarders 110
 max legacy_files 75
-max duplicates 77
+max duplicates 73
 max dup_names 14
 max dup_renames 16
-max dup_bodies 63
+max dup_bodies 59
 max spec_only 16
 max spec_only_twins 13
 min checked_permille 464

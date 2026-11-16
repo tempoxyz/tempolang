@@ -301,14 +301,14 @@ fn tb_req_block(id: u64, h: u64) -> u64 {
 }
 
 fn tb_req_fin(id: u64, h: u64) -> u64 {
-    rv_put_id(tb_req, id);
+    mem_put_be64(tb_req, id);
     store8(tb_req + 8, 0);
     store8(tb_req + 9, 1);
     return 10 + pp_put_varint(tb_req + 10, h);
 }
 
 fn tb_req_not(id: u64, ep: u64, v: u64) -> u64 {
-    rv_put_id(tb_req, id);
+    mem_put_be64(tb_req, id);
     store8(tb_req + 8, 0);
     store8(tb_req + 9, 2);
     let k = 10 + pp_put_varint(tb_req + 10, ep);
@@ -505,7 +505,7 @@ var tb_m_anc2: [u8; 48] = "ancestor certificates added";
 // The response to the backfill request in flight: id, then cert (cl bytes
 // with its tag, which is dropped) and block b (bl bytes); its length.
 fn tb_bf_resp(out: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
-    rv_put_id(out, rv_bf_rid);
+    mem_put_be64(out, rv_bf_rid);
     store8(out + 8, 1);
     let k = 9 + pp_put_varint(out + 9, cl - 1 + bl);
     rv_cpy(out + k, c + 1, cl - 1);
@@ -973,7 +973,7 @@ fn main() -> u64 {
     let pl = tb_nclen[h2] - 1 + tb_len[h2];
     let rk = rv_resp_hdr(pl);
     rv_cpy(resp, rv_tx, rk);
-    rv_put_id(resp, 77);
+    mem_put_be64(resp, 77);
     rv_cpy(resp + rk, tb_ncert + TB_CCAP * h2 + 1, tb_nclen[h2] - 1);
     rv_cpy(resp + rk + tb_nclen[h2] - 1, tb_blk + tb_off[h2], tb_len[h2]);
     rv_st[we] = 2;
@@ -986,7 +986,7 @@ fn main() -> u64 {
     rv_cpy(resp + rk + tb_nclen[h2] - 1, tb_blk + tb_off[h2 - 1], tb_len[h2]);
     rv_st[we] = 2;
     rv_rid[we] = 78;
-    rv_put_id(resp, 78);
+    mem_put_be64(resp, 78);
     let bad0 = rv_bad;
     nf = nf + (rv_on_msg(1, resp, rk + pl, 0) == 0 && rv_bad == bad0 + 1 && rv_st[we] == 1);
     // a notarization arriving on channel 1 stops the fetch

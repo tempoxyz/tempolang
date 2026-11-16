@@ -188,16 +188,6 @@ fn ns_inc(x: u64) -> u64 {
     return 0;
 }
 
-@span(a, 8) fn ns_get_be64(a: u64) -> u64 {
-    let v = 0;
-    let i = 0;
-    while i < 8 fuel 8 {
-        v = (v << 8) | mem_ld8(a, 8, i);
-        i = i + 1;
-    }
-    return v;
-}
-
 @span(d, n, s, n) fn ns_copy(d: u64, s: u64, n: u64) -> u64 {
     if n > NS_CPMAX {
         // the old loop ran out of fuel (trapped)
@@ -343,7 +333,7 @@ fn ns_inc(x: u64) -> u64 {
 }
 
 @span(c, NS_BYTES, m, NS_SYNACK) fn ns_dial_end(c: u64, m: u64, out: u64) -> u64 {
-    let tl = ns_get_be64(m);
+    let tl = mem_get_be64(m);
     if ns_time_ok(c, tl) == 0 {
         return NS_E_TIME;
     }
@@ -367,7 +357,7 @@ fn ns_inc(x: u64) -> u64 {
 @span(c, NS_BYTES, peer, 32, m, NS_SYN, out, NS_SYNACK) fn ns_listen_start(c: u64, ns: u64, nsn: u64, peer: u64, m: u64, out: u64) -> u64 {
     ns_st(c, NS_ROLE, 1);
     ns_copy(c + NS_PEER, peer, 32);
-    let td = ns_get_be64(m);
+    let td = mem_get_be64(m);
     if ns_time_ok(c, td) == 0 {
         return NS_E_TIME;
     }

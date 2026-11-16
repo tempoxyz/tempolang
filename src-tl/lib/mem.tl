@@ -65,3 +65,43 @@ const MEM_BAD = 70;
     }
     return base + i;
 }
+
+// The 8 bytes at a as a little-endian / big-endian u64, and v written there.
+// The big-endian store returns 8, the bytes written.
+@total @span(a, 8) fn mem_get_le64(a: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    while i < 8 fuel 8 {
+        v = (v << 8) | mem_ld8(a, 8, 7 - i);
+        i = i + 1;
+    }
+    return v;
+}
+
+@total @span(a, 8) fn mem_put_le64(a: u64, v: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        mem_st8(a, 8, i, (v >> (8 * i)) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@total @span(a, 8) fn mem_get_be64(a: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    while i < 8 fuel 8 {
+        v = (v << 8) | mem_ld8(a, 8, i);
+        i = i + 1;
+    }
+    return v;
+}
+
+@total @span(a, 8) fn mem_put_be64(a: u64, v: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        mem_st8(a, 8, i, (v >> (56 - 8 * i)) & 255);
+        i = i + 1;
+    }
+    return 8;
+}

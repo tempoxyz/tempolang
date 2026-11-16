@@ -420,16 +420,6 @@ fn rv_sub(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-// p + off as a span of k bytes, p a span of n bytes: halts unless
-// off + k <= n.
-@trusted("p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes") @span(p, n, return, k) fn rv_sl(p: u64, n: u64, off: u64, k: u64) -> u64 {
-    if off > n || k > n - off {
-        rt_fatal(70);
-        return 0;
-    }
-    return p + off;
-}
-
 // The message rv_decode was given last (rv_m, rv_mn), as a span of n
 // bytes: halts unless m == rv_m and n == rv_mn.
 var rv_m: u64;
@@ -462,9 +452,9 @@ var rv_m: u64;
 @span(b, n, return, k) fn rv_at(b: u64, n: u64, p: u64, k: u64) -> u64 {
     if p < b {
         rt_fatal(70);
-        return rv_sl(b, n, 0, k);
+        return mem_sl(b, n, 0, k);
     }
-    return rv_sl(b, n, p - b, k);
+    return mem_sl(b, n, p - b, k);
 }
 
 @span(dst, n, src, n) fn rv_cpy(dst: u64, src: u64, n: u64) -> u64 {
@@ -505,15 +495,6 @@ var rv_m: u64;
 
 // --- codec --------------------------------------------------------------------
 
-@span(out, 8) fn rv_put_id(out: u64, id: u64) -> u64 {
-    let i = 0;
-    while i < 8 fuel 8 {
-        mem_st8(out, 8, i, (id >> (56 - 8 * i)) & 255);
-        i = i + 1;
-    }
-    return 8;
-}
-
 // varint v at out + at (at most 64): at + its length.
 @span(out, 74) fn rv_putv(out: u64, at: u64, v: u64) -> u64 {
     if at <= 64 {
@@ -527,7 +508,7 @@ var rv_m: u64;
 }
 
 @span(out, 42, d, 32) fn rv_req_block(out: u64, id: u64, d: u64) -> u64 {
-    rv_put_id(out, id);
+    mem_put_be64(out, id);
     mem_st8(out, 42, 8, 0);
     mem_st8(out, 42, 9, 0);
     rv_cpy(out + 10, d, 32);
@@ -535,19 +516,19 @@ var rv_m: u64;
 }
 
 @span(out, RV_TXN, b, n) fn rv_resp(out: u64, id: u64, b: u64, n: u64) -> u64 {
-    rv_put_id(out, id);
+    mem_put_be64(out, id);
     mem_st8(out, 9, 8, 1);
     let k = rv_putv(out, 9, n);
     if k > 74 {
         rt_fatal(70);
         return 0;
     }
-    rv_cpy(rv_sl(out, RV_TXN, k, n), b, n);
+    rv_cpy(mem_sl(out, RV_TXN, k, n), b, n);
     return rv_add(k, n);
 }
 
 @span(out, 9) fn rv_err(out: u64, id: u64) -> u64 {
-    rv_put_id(out, id);
+    mem_put_be64(out, id);
     mem_st8(out, 9, 8, 2);
     return 9;
 }
@@ -961,8 +942,8 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
     let ln = n;
     let qn = ln + 8;
     let p = rv_path_alloc(qn);
-    rv_cpy(rv_sl(p, qn, 0, ln), rv_sl(path, pn, 0, ln), ln);
-    rv_cpy(rv_sl(p, qn, ln, 8), rv_m_ext, 8);
+    rv_cpy(mem_sl(p, qn, 0, ln), mem_sl(path, pn, 0, ln), ln);
+    rv_cpy(mem_sl(p, qn, ln, 8), rv_m_ext, 8);
     let t0 = sk_now_ms();
     let ok = bs_open(p, RV_SCAP);
     rv_open_ms = rv_sub(sk_now_ms(), t0);
@@ -1086,7 +1067,7 @@ fn rv_bf_fail(now: u64) -> u64 {
 }
 
 @span(out, 74) fn rv_req_fin(out: u64, id: u64, h: u64) -> u64 {
-    rv_put_id(out, id);
+    mem_put_be64(out, id);
     mem_st8(out, 10, 8, 0);
     mem_st8(out, 10, 9, 1);
     return rv_putv(out, 10, h);
@@ -1199,7 +1180,7 @@ fn rv_rec_blk(r: u64) -> u64 {
     let cl = bs_cl;
     let bl = bs_bl;
     let o = BS_HDR + cl;
-    return rv_binfo(rv_sl(r, RV_LBUFN, o, bl), bl);
+    return rv_binfo(mem_sl(r, RV_LBUFN, o, bl), bl);
 }
 
 fn rv_bf_check(m: u64) -> u64 {
@@ -1243,7 +1224,7 @@ fn rv_bf_check(m: u64) -> u64 {
     pp_pos = off;
     let f = 0;
     while f < 3 fuel 3 {
-        pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
+        pp_varint(mem_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
         if pp_err == 1 {
             return 0;
         }
@@ -1262,11 +1243,11 @@ fn rv_bf_check(m: u64) -> u64 {
         return 0;
     }
     let bl = len - ncl;
-    let b = rv_sl(rv_msgs(m, mn), mn, bo, bl);
+    let b = mem_sl(rv_msgs(m, mn), mn, bo, bl);
     if bl > BS_BMAX || ncl > BS_CMAX {
         return 0;
     }
-    if rv_block_hash(b, bl, dig) == 0 || rv_eq(dig, rv_sl(rv_msgs(m, mn), mn, dg, 32)) == 0 {
+    if rv_block_hash(b, bl, dig) == 0 || rv_eq(dig, mem_sl(rv_msgs(m, mn), mn, dg, 32)) == 0 {
         return 0;
     }
     if rv_binfo(b, bl) == 0 || rv_bh != h {
@@ -1297,7 +1278,7 @@ fn rv_bf_store(m: u64) -> u64 {
         if off <= mn && bo <= mn && ncl <= len {
             let bl = len - ncl;
             let mm = rv_msgs(m, mn);
-            ok = bs_put(rv_bf_h, rv_bf_digg(), rv_sl(mm, mn, off, ncl), ncl, rv_sl(mm, mn, bo, bl), bl);
+            ok = bs_put(rv_bf_h, rv_bf_digg(), mem_sl(mm, mn, off, ncl), ncl, mem_sl(mm, mn, bo, bl), bl);
         }
     }
     rv_bf_st = 0;
@@ -1337,7 +1318,7 @@ fn rv_local() -> u64 {
             rv_llen = bs_bl;
             rv_cpy(rv_got_digg(), rv_lbufg() + 24, 32);
             let bl = rv_llen;
-            rv_store(rv_got_digg(), rv_sl(rv_lbufg(), RV_LBUFN, BS_HDR + bs_cl, bl), bl);
+            rv_store(rv_got_digg(), mem_sl(rv_lbufg(), RV_LBUFN, BS_HDR + bs_cl, bl), bl);
             return 1;
         }
         it = it + 1;
@@ -1478,7 +1459,7 @@ fn rv_local() -> u64 {
         return 0;
     }
     let cl = n - 1;
-    let c = rv_sl(m, n, 1, cl);
+    let c = mem_sl(m, n, 1, cl);
     if cl > RV_CMAX || dg > n || dg > 257 {
         return 0;
     }
@@ -1492,7 +1473,7 @@ fn rv_local() -> u64 {
         rv_have_notar(ep, v);
         return 1;
     }
-    let d = rv_sl(m, n, dg, 32);
+    let d = mem_sl(m, n, dg, 32);
     let e = bs_by_dig(d);
     if e != U64_ALL && bs_ecl(e) != 0 {
         return 0;
@@ -1507,7 +1488,7 @@ fn rv_local() -> u64 {
         let ro = RV_HEAD + RV_CMAX;
         if bs_read(e, rv_txbg() + ro, RV_TXBN - ro) == 1 {
             let bl = bs_bl;
-            bs_put(bs_eh(e), d, c, cl, rv_sl(rv_txbg(), RV_TXBN, ro + BS_HDR + bs_cl, bl), bl);
+            bs_put(bs_eh(e), d, c, cl, mem_sl(rv_txbg(), RV_TXBN, ro + BS_HDR + bs_cl, bl), bl);
             rv_fstored = rv_inc(rv_fstored);
         }
         return 1;
@@ -1621,7 +1602,7 @@ fn rv_have_notar(ep: u64, v: u64) -> u64 {
 }
 
 @span(out, 74) fn rv_req_notar(out: u64, id: u64, ep: u64, v: u64) -> u64 {
-    rv_put_id(out, id);
+    mem_put_be64(out, id);
     mem_st8(out, 10, 8, 0);
     mem_st8(out, 10, 9, 2);
     let k = rv_putv(out, 10, ep);
@@ -1804,7 +1785,7 @@ fn rv_vlen(x: u64) -> u64 {
 
 // The response header (id, 0x01, varint len) in rv_tx; its length.
 fn rv_resp_hdr(len: u64) -> u64 {
-    rv_put_id(rv_txg(), rv_id);
+    mem_put_be64(rv_txg(), rv_id);
     mem_st8(rv_txg(), 9, 8, 1);
     return rv_putv(rv_txg(), 9, len);
 }
@@ -1851,7 +1832,7 @@ fn rv_resp_hdr(len: u64) -> u64 {
     // certificate before it are overwritten once checked
     let ro = RV_HEAD + at - BS_HDR - cl;
     let rn = RV_TXBN - ro;
-    if bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 0 {
+    if bs_read(e, mem_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 0 {
         return 0;
     }
     let k = rv_resp_hdr(pl + bl);
@@ -1880,7 +1861,7 @@ fn rv_answer(m: u64) -> u64 {
         let kd = rv_kdig;
         let mn = rv_mn;
         if kd <= mn {
-            k = rv_resp_block(rv_sl(rv_msgs(m, mn), mn, kd, 32), rv_broot, 0);
+            k = rv_resp_block(mem_sl(rv_msgs(m, mn), mn, kd, 32), rv_broot, 0);
         }
     } else if ks == 1 {
         let e = bs_by_height(rv_kh);
@@ -1901,7 +1882,7 @@ fn rv_answer(m: u64) -> u64 {
             let at = 9 + vl;
             let ro = RV_HEAD + at - BS_HDR;
             let rn = RV_TXBN - ro;
-            if bs_read(e, rv_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 1 {
+            if bs_read(e, mem_sl(rv_txbg(), RV_TXBN, ro, rn), rn) == 1 {
                 let h = rv_resp_hdr(len);
                 if h > 74 {
                     rt_fatal(70);
@@ -1914,7 +1895,7 @@ fn rv_answer(m: u64) -> u64 {
         let e = rv_kview % RV_NN;
         if rv_nlen[e] != 0 && rv_nep[e] == rv_kep && rv_nview[e] == rv_kview {
             let c = rv_nbufg() + RV_CMAX * e;
-            k = rv_resp_block(rv_sl(c, RV_CMAX, rv_ndig[e], 32), c, rv_nlen[e]);
+            k = rv_resp_block(mem_sl(c, RV_CMAX, rv_ndig[e], 32), c, rv_nlen[e]);
         }
     }
     if k == 0 {
@@ -2011,15 +1992,15 @@ fn rv_split_notar(m: u64, e: u64) -> u64 {
         return 0;
     }
     pp_pos = off;
-    let ep = pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
+    let ep = pp_varint(mem_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
     if pp_err == 1 {
         return 0;
     }
-    let v = pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
+    let v = pp_varint(mem_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
     if pp_err == 1 {
         return 0;
     }
-    pp_varint(rv_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
+    pp_varint(mem_sl(rv_msgs(m, mn), mn, 0, end), end, 64);
     if pp_err == 1 {
         return 0;
     }
@@ -2039,16 +2020,16 @@ fn rv_split_notar(m: u64, e: u64) -> u64 {
         return 0;
     }
     let bl = len - ncl;
-    let b = rv_sl(rv_msgs(m, mn), mn, bo, bl);
+    let b = mem_sl(rv_msgs(m, mn), mn, bo, bl);
     if rv_block_hash(b, len - ncl, rv_got_digg()) == 0 {
         return 0;
     }
-    let ok = rv_body_ok(rv_sl(rv_msgs(m, mn), mn, bo, bl), bl);
+    let ok = rv_body_ok(mem_sl(rv_msgs(m, mn), mn, bo, bl), bl);
     if ok == 0 {
         rv_body_bad = rv_inc(rv_body_bad);
         return 0;
     }
-    if rv_eq(rv_got_digg(), rv_sl(rv_msgs(m, mn), mn, dg, 32)) == 0 {
+    if rv_eq(rv_got_digg(), mem_sl(rv_msgs(m, mn), mn, dg, 32)) == 0 {
         return 0;
     }
     rv_ncl = rv_ncl_ok(ok, ncl);
@@ -2104,7 +2085,7 @@ fn rv_match(from: u64) -> u64 {
         if rv_kind != 1 || off > n || off + len > n {
             return 0;
         }
-        let b = rv_sl(m, n, off, len);
+        let b = mem_sl(m, n, off, len);
         if rv_block_hash(b, len, rv_got_digg()) == 0 {
             return 0;
         }
@@ -2113,7 +2094,7 @@ fn rv_match(from: u64) -> u64 {
         if f >= RV_W {
             return 0;
         }
-        let ok = rv_body_ok(rv_sl(m, n, off, len), len);
+        let ok = rv_body_ok(mem_sl(m, n, off, len), len);
         if ok == 0 {
             rv_body_bad = rv_inc(rv_body_bad);
             return 0;
@@ -2142,13 +2123,13 @@ fn rv_match(from: u64) -> u64 {
         rv_retry(e, now);
         return 0;
     }
-    let b = rv_sl(m, n, off, len);
+    let b = mem_sl(m, n, off, len);
     if rv_block_hash(b, len, rv_got_digg()) == 0 || rv_eq(rv_got_digg(), rv_digg() + 32 * e) == 0 {
         rv_bad = rv_inc(rv_bad);
         rv_retry(e, now);
         return 0;
     }
-    let ok = rv_body_ok(rv_sl(m, n, off, len), len);
+    let ok = rv_body_ok(mem_sl(m, n, off, len), len);
     if ok == 0 {
         rv_body_bad = rv_inc(rv_body_bad);
         rv_bad = rv_inc(rv_bad);
@@ -2645,7 +2626,7 @@ fn rv_sy_match(from: u64) -> u64 {
             rv_sy_fail(s, now);
             return 1;
         }
-        let b = rv_sl(rv_msgs(m, mn), mn, off, len);
+        let b = mem_sl(rv_msgs(m, mn), mn, off, len);
         if rv_block_hash(b, len, rv_sy_hbg()) == 0 || rv_eq(rv_sy_hbg(), d) == 0 || rv_binfo(b, len) == 0 || rv_bh != rv_sy_h[s] {
             rv_sy_bad = rv_inc(rv_sy_bad);
             rv_sy_shun_peer(s);
@@ -2673,7 +2654,7 @@ fn rv_sy_match(from: u64) -> u64 {
     let bok = rv_fs_ok;
     if bok != 0 {
         if bl <= RV_BMAX {
-            return rv_sy_keep_fin(bok, s, rv_sl(rv_msgs(m, mn), mn, off, len), ncl, len, now);
+            return rv_sy_keep_fin(bok, s, mem_sl(rv_msgs(m, mn), mn, off, len), ncl, len, now);
         }
     }
     rv_sy_bad = rv_inc(rv_sy_bad);
@@ -2869,7 +2850,7 @@ var rv_sy_rgap: u64;
         return 0;
     }
     let p = rv_sy_bufg() + RV_SY_SLOT * s;
-    return bs_put(rv_sy_base, rv_sy_digg() + 32 * s, rv_sl(p, RV_SY_SLOT, 0, cl), cl, p + rv_sy_scl[s], rv_sy_sbl[s]);
+    return bs_put(rv_sy_base, rv_sy_digg() + 32 * s, mem_sl(p, RV_SY_SLOT, 0, cl), cl, p + rv_sy_scl[s], rv_sy_sbl[s]);
 }
 
 @run fn rv_sy_done(ok: u64, now: u64) -> u64 {
@@ -3017,8 +2998,8 @@ fn rv_dv_store(i: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let c = rv_sl(dv, RV_DV_BUFN, rv_dv_c - dv, cl);
-    if bs_put(rv_dv_hh, rv_lbufg() + 24, c, cl, rv_sl(rv_lbufg(), RV_LBUFN, BS_HDR + bs_cl, bl), bl) == 1 {
+    let c = mem_sl(dv, RV_DV_BUFN, rv_dv_c - dv, cl);
+    if bs_put(rv_dv_hh, rv_lbufg() + 24, c, cl, mem_sl(rv_lbufg(), RV_LBUFN, BS_HDR + bs_cl, bl), bl) == 1 {
         rv_fstored = rv_inc(rv_fstored);
         return 1;
     }

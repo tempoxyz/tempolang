@@ -289,34 +289,15 @@ fn sq_reset(ep: u64) -> u64 {
 
 // --- codec ----------------------------------------------------------------------
 
-@span(out, 8) fn sq_put64(out: u64, x: u64) -> u64 {
-    let i = 0;
-    while i < 8 fuel 8 {
-        mem_st8(out, 8, i, (x >> (56 - 8 * i)) & 255);
-        i = i + 1;
-    }
-    return 8;
-}
-
-@span(m, 8) fn sq_get64(m: u64) -> u64 {
-    let x = 0;
-    let i = 0;
-    while i < 8 fuel 8 {
-        x = (x << 8) | mem_ld8(m, 8, i);
-        i = i + 1;
-    }
-    return x;
-}
-
 @span(out, 17) fn sq_req(out: u64, id: u64, view: u64) -> u64 {
-    sq_put64(out, id);
+    mem_put_be64(out, id);
     mem_st8(out, 17, 8, 0);
-    sq_put64(out + 9, view);
+    mem_put_be64(out + 9, view);
     return 17;
 }
 
 @span(out, SQ_TXN, c, cl) fn sq_resp(out: u64, id: u64, c: u64, cl: u64) -> u64 {
-    sq_put64(out, id);
+    mem_put_be64(out, id);
     mem_st8(out, SQ_TXN, 8, 1);
     let k = cw_put_uint_s(out, SQ_TXN, 9, cl);
     // k <= 19: 9 and a LEB128 of at most 10 bytes; cl <= SQ_CMAX, so the
@@ -330,7 +311,7 @@ fn sq_reset(ep: u64) -> u64 {
 }
 
 @span(out, 9) fn sq_err(out: u64, id: u64) -> u64 {
-    sq_put64(out, id);
+    mem_put_be64(out, id);
     mem_st8(out, 9, 8, 2);
     return 9;
 }
@@ -375,13 +356,13 @@ fn sq_reset(ep: u64) -> u64 {
     if n < 9 {
         return 0;
     }
-    sq_id = sq_get64(m);
+    sq_id = mem_get_be64(m);
     sq_kind = mem_ld8(m, n, 8);
     if sq_kind == 0 {
         if n != 17 {
             return 0;
         }
-        sq_kview = sq_get64(m + 9);
+        sq_kview = mem_get_be64(m + 9);
         return 1;
     }
     if sq_kind == 2 {

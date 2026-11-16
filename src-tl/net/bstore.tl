@@ -178,14 +178,6 @@ fn bs_tab(k: u64, i: u64) -> u64 {
     return x;
 }
 
-@trusted("p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes") @span(p, n, return, k) fn bs_sl(p: u64, n: u64, off: u64, k: u64) -> u64 {
-    if off > n || k > n - off {
-        rt_fatal(70);
-        return 0;
-    }
-    return p + off;
-}
-
 // Checksum of a record at r (header, then body bytes of body).
 @span(r, BS_RMAX) @pre(body <= 8389632) fn bs_sum(r: u64, body: u64) -> u64 {
     return bs_fnv(bs_fnv(BS_FNV0, r, 56), r + BS_HDR, body);
@@ -661,7 +653,7 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     if bs_get32(dst) != BS_MAGIC || bs_cl != cl || bs_bl != bl {
         return 0;
     }
-    if bs_fnv(bs_fnv(BS_FNV0, dst, 56), bs_sl(dst, dn, BS_HDR, body), body) != bs_get64(dst + 56) {
+    if bs_fnv(bs_fnv(BS_FNV0, dst, 56), mem_sl(dst, dn, BS_HDR, body), body) != bs_get64(dst + 56) {
         return 0;
     }
     return 1;

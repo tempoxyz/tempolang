@@ -1882,7 +1882,7 @@ fn vd_walk(now: u64) -> u64 {
             return 0;
         }
         let sl = rv_slen[s];
-        vd_walk_step(rv_sl(rv_sbufg(), RV_SBUFN, RV_BMAX * s, sl), sl);
+        vd_walk_step(mem_sl(rv_sbufg(), RV_SBUFN, RV_BMAX * s, sl), sl);
         steps = steps + 1;
     }
     return 0;
@@ -1969,7 +1969,7 @@ fn vd_rescan_logs(epoch: u64) -> u64 {
     let s = 0;
     while s < RV_NS fuel RV_NS {
         let sl = rv_slen[s];
-        if sl != 0 && ep_hdr(rv_sl(rv_sbufg(), RV_SBUFN, RV_BMAX * s, sl), sl) == 1 {
+        if sl != 0 && ep_hdr(mem_sl(rv_sbufg(), RV_SBUFN, RV_BMAX * s, sl), sl) == 1 {
             if ep_h_xn > 0 && ep_of(ep_h_num) == epoch && ep_h_num < ep_last(epoch) {
                 let xn = ep_h_xn;
                 dk_on_log(ep_hx(xn), xn);

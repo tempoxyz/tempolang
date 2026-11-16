@@ -248,7 +248,7 @@ fn vc_rotation() -> u64 {
             let pos = 0;
             let dup = 0;
             while pos < mm fuel EP_MAXSET {
-                let c = ep_cmp(ep_win(out, VC_PLEN, 1 + 32 * pos, 32), vc_at(128), 32);
+                let c = ep_cmp(mem_sl(out, VC_PLEN, 1 + 32 * pos, 32), vc_at(128), 32);
                 if c == 1 {
                     dup = 1;
                     break;
@@ -271,7 +271,7 @@ fn vc_rotation() -> u64 {
                     }
                     b = b + 1;
                 }
-                ep_cpy(ep_win(out, VC_PLEN, 1 + 32 * pos, 32), vc_at(128), 32);
+                ep_cpy(mem_sl(out, VC_PLEN, 1 + 32 * pos, 32), vc_at(128), 32);
                 m = mm + 1;
             }
         }
