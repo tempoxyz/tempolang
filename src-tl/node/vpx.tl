@@ -392,7 +392,7 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     if (vt_have_tip == 0 || mem_eq(pd, vt_tip, 32) == 0) && vpl_ovl_has(pd) == 0 {
         return 0;
     }
-    if vpl_vt_decode(vt_raw[s], vt_len[s]) != 0 {
+    if vt_decode(vt_raw[s], vt_len[s]) != 0 {
         return 0;
     }
     let n = vpx_txs();
@@ -430,11 +430,11 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
         return 0;
     }
     // the hints, as vt_apply would make them (kept for it: vt_hint_d)
-    if vpl_vt_decode(vt_raw[s], vt_len[s]) != 0 {
+    if vt_decode(vt_raw[s], vt_len[s]) != 0 {
         return 0;
     }
     imp_hint_n = 0;
-    vpl_vt_mempool_hints(vpl_fld(0, 0));
+    vt_mempool_hints(vpl_fld(0, 0));
     let nh = 0;
     if imp_hint_n == n {
         nh = n;
@@ -543,7 +543,7 @@ fn vpx_w_exec(w: u64) -> u64 {
     if vpl_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IF_OK && (imp_px_vcan == 0 || vpl_ovl_open(0) != IF_OK) {
         return 1;
     }
-    if vpl_vt_decode(vpx_at(p, VPX_BUF, 24), rl) != 0 {
+    if vt_decode(vpx_at(p, VPX_BUF, 24), rl) != 0 {
         vpl_ovl_drop(0);
         return 1;
     }
@@ -602,7 +602,7 @@ fn vpx_w_build(w: u64) -> u64 {
     if vpl_ovl_open(vpx_at(p, WM_PAY, 40)) != IF_OK {
         return 1;
     }
-    if vpl_vt_decode(vpx_at(p, WM_PAY, WM_RAW), rl) != 0 {
+    if vt_decode(vpx_at(p, WM_PAY, WM_RAW), rl) != 0 {
         vpl_ovl_drop(0);
         return 1;
     }
@@ -784,8 +784,6 @@ fn vpx_worker(w: u64) -> u64 {
 @trusted("node/import.tl's imp_now_us (@legacy, not checked yet)") fn vpl_imp_now_us() -> u64 { return imp_now_us(); }
 @trusted("node/import.tl's imp_px_hot (@legacy, not checked yet)") fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
 @trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vpl_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
-@trusted("node/voter.tl's vt_decode (@legacy, not checked yet)") fn vpl_vt_decode(p: u64, n: u64) -> u64 { return vt_decode(p, n); }
-@trusted("node/voter.tl's vt_mempool_hints (@legacy, not checked yet)") fn vpl_vt_mempool_hints(hdr: u64) -> u64 { return vt_mempool_hints(hdr); }
 @trusted("node/codec.tl's fld (@legacy, not checked yet)") fn vpl_fld(i: u64, k: u64) -> u64 { return fld(i, k); }
 @trusted("node/rlp.tl's mem_copy (@legacy, not checked yet)") fn vpl_mem_copy(dst: u64, src: u64, n: u64) -> u64 { return mem_copy(dst, src, n); }
 @trusted("store/trie_iface.tl's trie_root (@legacy, not checked yet)") fn vpl_trie_root(out32: u64) -> u64 { return trie_root(out32); }

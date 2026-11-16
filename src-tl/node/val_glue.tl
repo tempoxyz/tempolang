@@ -777,7 +777,7 @@ var vg_rawa: u64;
 }
 
 // Slot i's block (node/voter.tl vt_raw / vt_len) as a span of its n bytes.
-@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to arena_alloc(n + 64) / n + 64 (the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
+@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
     if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
         rt_fatal(70);
         return 0;
@@ -794,7 +794,7 @@ var vg_rawa: u64;
 }
 
 fn vg_anchor0(gen: u64, n: u64) -> u64 {
-    if vgl_vt_anchor(raw, n) != 0 {
+    if vt_anchor(raw, n) != 0 {
         vd_die(60);
     }
     vg_anchored = 1;
@@ -1097,8 +1097,8 @@ fn node_start(gen: u64) -> u64 {
         } else if tag == 'B' {
             if inited == 0 {
                 vgl_imp_init(chain);
-                vgl_vt_init();
-                vgl_vpx_init();
+                vt_init();
+                vpx_init();
                 nfin_chain = chain;
                 inited = 1;
             }
@@ -1114,8 +1114,8 @@ fn node_start(gen: u64) -> u64 {
         } else if tag == 'E' {
             if inited == 0 {
                 vgl_imp_init(chain);
-                vgl_vt_init();
-                vgl_vpx_init();
+                vt_init();
+                vpx_init();
                 nfin_chain = chain;
                 inited = 1;
             }
@@ -1144,7 +1144,7 @@ fn node_start(gen: u64) -> u64 {
                 if vg_vx == 2 {
                     vg_vx_prewarm();
                 }
-                vgl_vt_node_block(bh, raw, n);
+                vt_node_block(bh, raw, n);
                 vg_commit(bufaddr(vga_bh), 0, num, 0, 0);
                 if mem_eq(vt_tip, bufaddr(vga_bh), 32) == 0 {
                     vga_puts(bufaddr(vg_m_node), 16);
@@ -3115,7 +3115,7 @@ fn vg_spec_run() -> u64 {
     let now = sk_now_ms();
     vgl_mp_poll(now);
     if vg_spec == 2 {
-        vgl_vpx_wm_tick();               // TL_WARM_BUILD: the workers the child builds on
+        vpx_wm_tick();               // TL_WARM_BUILD: the workers the child builds on
         flush();
         if vd_tr != 0 {
             vd_tr_ev('q', vg_sp_view, 0);
@@ -3126,7 +3126,7 @@ fn vg_spec_run() -> u64 {
 }
 
 @span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
-    vgl_vt_node_block(digest, bytes, len);
+    vt_node_block(digest, bytes, len);
     let s = vt_find(digest);
     if s < VT_N {
         vg_want_missing(digest, sx_now[0]);
@@ -3135,7 +3135,7 @@ fn vg_spec_run() -> u64 {
             vg_arr[s] = sk_now_ms();
         }
         // its workers start on it now (node/vpx.tl), before node_verify
-        vgl_vpx_hand(s, 1);
+        vpx_hand(s, 1);
     }
     vg_try_fin();
     return 0;
@@ -3176,9 +3176,9 @@ fn vg_spec_run() -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('v', sx_hook_view, 0);
     }
-    vgl_vpx_want(digest, 0);
+    vpx_want(digest, 0);
     let vx0 = vt_vx_n;
-    let r = vgl_vt_node_verify(parent, digest);
+    let r = vt_node_verify(parent, digest);
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
     }
@@ -3235,7 +3235,7 @@ var vg_cpar: [u8; 32];
             return 0;
         }
     }
-    let r = vgl_vt_node_certify(digest);
+    let r = vt_node_certify(digest);
     if r == 2 {
         vg_want_missing(digest, wadd(sx_now[0], vd_fetch));
     }
@@ -3271,9 +3271,9 @@ fn vgc_failed(d: u64) -> u64 {
 // node/voter.tl's 32-byte arena words: slot k's digest (k < VT_N), the
 // finalized tip's digest (k == VT_N), the leader's key (k == VT_N + 1);
 // runs vt_init first when it has not run.
-@trusted("vt_dig (VT_N * 32 bytes), vt_tip and vt_ctx_leader (32 bytes each) are assigned only in vt_init (run here when it has not run), to arena_alloc of those sizes (the arena never frees); halts on k > VT_N + 1 or a 0 pointer") @span(return, 32) fn vgc_v32(k: u64) -> u64 {
+@trusted("vt_dig (VT_N * 32 bytes), vt_tip and vt_ctx_leader (32 bytes each) are assigned only in vt_init (run here when it has not run), to nd_alloc of those sizes (arena blocks; the arena never frees); halts on k > VT_N + 1 or a 0 pointer") @span(return, 32) fn vgc_v32(k: u64) -> u64 {
     if vt_dig == 0 {
-        vgl_vt_init();
+        vt_init();
     }
     if vt_dig == 0 || vt_tip == 0 || vt_ctx_leader == 0 || k > VT_N + 1 {
         rt_fatal(70);
@@ -3862,7 +3862,7 @@ fn vg_store_replay() -> u64 {
         let n = bs_bl;
         vgl_mem_copy(bh, buf + 24, 32);
         let sd = mem_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, 24, 32);
-        vgl_vt_node_block(bh, b, n);
+        vt_node_block(bh, b, n);
         vg_commit(sd, 0, h, 0, 0);
         if vt_tip_num != h || mem_eq(vgc_v32(VT_N), sd, 32) == 0 {
             break;
@@ -3901,7 +3901,7 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
     let n = 0;
     let s = vt_find(digest);
     if s != VT_NONE {
-        n = vgl_vt_path(s);
+        n = vt_path(s);
         if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
             n = 0;
         }
@@ -3919,9 +3919,9 @@ fn vg_commit(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64
     }
     let tip0 = vt_tip_num;
     if n == 1 {
-        vgl_vpx_want(digest, 0);         // a block committed unverified (node/vpx.tl)
+        vpx_want(digest, 0);         // a block committed unverified (node/vpx.tl)
     }
-    vgl_vt_node_finalized(digest, epoch, view, cert, certlen);
+    vt_node_finalized(digest, epoch, view, cert, certlen);
     i = 0;
     while i < n && i < VT_DEPTH fuel VT_DEPTH {
         if vt_have_tip == 1 && vg_ch[i] <= vt_tip_num && vg_ch[i] > tip0 {
@@ -4023,7 +4023,7 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
         if s >= VT_N || vt_st[s] != VT_VALID {
             return 0;
         }
-        n = vgl_vt_path(s);
+        n = vt_path(s);
         if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
             return 0;
         }
@@ -4043,7 +4043,7 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
     }
     // the parent's state: next players, rotation epoch
     let ok = 1;
-    if vgl_vt_at(n, 0, 0) != 0 {
+    if vt_at(n, 0, 0) != 0 {
         ok = 0;
     }
     let nn = 0;
@@ -4052,7 +4052,7 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
         nn = vc_players(bufaddr(vg_nx));
         rot = vc_rotation();
     }
-    vgl_vt_rewind();
+    vt_rewind();
     if nn == 0 {
         return 0;
     }
@@ -4300,7 +4300,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     if path == 0 || vg_anchored == 0 || vt_have_tip == 0 {
         return 0;
     }
-    vgl_vt_rewind();
+    vt_rewind();
     vgl_sn_init();
     if fol_ts == 0 {
         fol_ts = nd_alloc(16);
@@ -4372,23 +4372,10 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/spv.tl's spv_start (@legacy, not checked yet)") fn vgl_spv_start() -> u64 { return spv_start(); }
 @trusted("node/state_store.tl's state_root (@legacy, not checked yet)") fn vgl_state_root(out32: u64) -> u64 { return state_root(out32); }
 @trusted("node/state_store.tl's state_sload (@legacy, not checked yet)") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return state_sload(addr20, slot32, out32); }
-@trusted("node/vpx.tl's vpx_hand (@legacy, not checked yet)") fn vgl_vpx_hand(s: u64, early: u64) -> u64 { return vpx_hand(s, early); }
-@trusted("node/vpx.tl's vpx_init (@legacy, not checked yet)") fn vgl_vpx_init() -> u64 { return vpx_init(); }
-@trusted("node/vpx.tl's vpx_want (@legacy, not checked yet)") fn vgl_vpx_want(d: u64, early: u64) -> u64 { return vpx_want(d, early); }
-@trusted("node/vpx.tl's vpx_wm_tick (@legacy, not checked yet)") fn vgl_vpx_wm_tick() -> u64 { return vpx_wm_tick(); }
 @trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
 @trusted("node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet)") fn vgl_vr_gossip_in_job(p: u64, n: u64, jp: u64) -> u64 { return vr_gossip_in_job(p, n, jp); }
 @trusted("node/val_rpc.tl's vr_listen (@legacy, not checked yet)") fn vgl_vr_listen(port: u64) -> u64 { return vr_listen(port); }
 @trusted("node/val_rpc.tl's vr_poll_until (@legacy, not checked yet)") fn vgl_vr_poll_until(end: u64) -> u64 { return vr_poll_until(end); }
 @trusted("node/val_rpc.tl's vr_pool_has (@legacy, not checked yet)") fn vgl_vr_pool_has(h32: u64) -> u64 { return vr_pool_has(h32); }
 @trusted("node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet)") fn vgl_vr_pool_raw(h32: u64) -> u64 { return vr_pool_raw(h32); }
-@trusted("node/voter.tl's vt_anchor (@legacy, not checked yet)") fn vgl_vt_anchor(bytes: u64, len: u64) -> u64 { return vt_anchor(bytes, len); }
-@trusted("node/voter.tl's vt_at (@legacy, not checked yet)") fn vgl_vt_at(n: u64, mark: u64, ctx: u64) -> u64 { return vt_at(n, mark, ctx); }
-@trusted("node/voter.tl's vt_init (@legacy, not checked yet)") fn vgl_vt_init() -> u64 { return vt_init(); }
-@trusted("node/voter.tl's node_block (@legacy, not checked yet)") fn vgl_vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 { return vt_node_block(digest, bytes, len); }
-@trusted("node/voter.tl's node_certify (@legacy, not checked yet)") fn vgl_vt_node_certify(digest: u64) -> u64 { return vt_node_certify(digest); }
-@trusted("node/voter.tl's node_finalized (@legacy, not checked yet)") fn vgl_vt_node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 { return vt_node_finalized(digest, epoch, view, cert, certlen); }
 @trusted("node/propose.tl's node_propose (@legacy, not checked yet)") fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
-@trusted("node/voter.tl's node_verify (@legacy, not checked yet)") fn vgl_vt_node_verify(parent: u64, digest: u64) -> u64 { return vt_node_verify(parent, digest); }
-@trusted("node/voter.tl's vt_path (@legacy, not checked yet)") fn vgl_vt_path(s: u64) -> u64 { return vt_path(s); }
-@trusted("node/voter.tl's vt_rewind (@legacy, not checked yet)") fn vgl_vt_rewind() -> u64 { return vt_rewind(); }
