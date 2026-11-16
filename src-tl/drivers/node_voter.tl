@@ -575,34 +575,34 @@ fn main() -> u64 {
                 inited = 1;
             }
             num = get_dec();
-            get_hex(bh);
+            get_hex(bh, 64);
             get_dec();
             prestate_reset();
         } else if tag == 'T' {
-            get_hex(tmp);
+            get_hex(tmp, 64);
         } else if tag == 'A' {
-            get_hex(pa);
-            get_hex(pb);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
             let pnonce = get_dec();
-            let cl = get_hex(pc);
+            let cl = get_hex(pc, 1048576);
             prestate_account(pa, pb, pnonce, pc, cl);
         } else if tag == 'S' {
-            get_hex(pa);
-            get_hex(pb);
-            get_hex(pc);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
+            get_hex(pc, 1048576);
             prestate_slot(pa, pb, pc);
         } else if tag == 'W' {
-            let wl = get_hex(pc);
+            let wl = get_hex(pc, 1048576);
             witness_node(pc, wl);
         } else if tag == 'H' || tag == 'X' || tag == 'Y' || tag == 'Z' || tag == 'G' {
             skip_line();
         } else if tag == 'P' {
-            let pn = get_hex(pc);
+            let pn = get_hex(pc, 1048576);
             mp_add(pc, pn);
         } else if tag == 'F' {
-            get_hex(tmp);
+            get_hex(tmp, 64);
         } else if tag == 'R' {
-            let n = get_hex(raw);
+            let n = get_hex(raw, RAW_CAP);
             do_block(num, n);
             flush();
         } else {

@@ -46,7 +46,7 @@ fn cd_addr(dst: u64) -> u64 {
         ip = ip + 1;
         return 0;
     }
-    get_hex(dst);
+    get_hex(dst, 64);
     return dst;
 }
 
@@ -61,16 +61,16 @@ fn cd_line_echo() -> u64 {
 
 fn cd_acct() -> u64 {
     let a = cd_a;
-    get_hex(a);
+    get_hex(a, 64);
     let nonce = get_dec();
-    get_hex(cd_b);
+    get_hex(cd_b, 64);
     skip_sp();
     let code = cd_in;
     let clen = 0;
     if inb[ip] == 45 {
         ip = ip + 1;
     } else {
-        clen = get_hex(code);
+        clen = get_hex(code, 65536);
     }
     keccak256(code, clen, cd_c);
     state_set_account(a, nonce, cd_b, cd_c);
@@ -79,7 +79,7 @@ fn cd_acct() -> u64 {
     if inb[ip] == 45 {
         ip = ip + 1;
     } else {
-        get_hex(cd_d);
+        get_hex(cd_d, 64);
         state_set_config_commitment(a, cd_d);
     }
     return 0;
@@ -91,16 +91,16 @@ fn cd_call() -> u64 {
 
 // Z <addr> <caller> <static> <gas> <calldata>: cd_call at any precompile.
 fn cd_call_any() -> u64 {
-    get_hex(cd_d);
+    get_hex(cd_d, 64);
     return cd_call_at(cd_d);
 }
 
 fn cd_call_at(target: u64) -> u64 {
     let caller = cd_a;
-    get_hex(caller);
+    get_hex(caller, 64);
     let stat = get_dec();
     let gas = get_dec();
-    let n = get_hex(cd_in);
+    let n = get_hex(cd_in, 65536);
     let l0 = lg_count();
     ev_pc_static = stat;
     let r = tempo_precompile_call(target, caller, cd_b, cd_in, n, gas, cd_env);
@@ -136,7 +136,7 @@ fn cd_call_at(target: u64) -> u64 {
 }
 
 fn cd_exec_view() -> u64 {
-    get_hex(cd_a);
+    get_hex(cd_a, 64);
     let w = cd_b;
     w_from_be(w, cd_a, 0, 20);
     let i = sx_slot(w);
@@ -149,7 +149,7 @@ fn cd_exec_view() -> u64 {
 }
 
 fn cd_node_view() -> u64 {
-    get_hex(cd_a);
+    get_hex(cd_a, 64);
     state_account(cd_a, cd_b, cd_c);
     let nonce = if_nonce;
     state_code(cd_c);
@@ -192,7 +192,7 @@ fn cd_node_view() -> u64 {
 var cd_tx: u64;
 
 fn cd_dec_tx() -> u64 {
-    let n = get_hex(cd_in);
+    let n = get_hex(cd_in, 65536);
     if pn == 0 {
         pn = 1;                      // slot 0 stands for none
     }
@@ -335,22 +335,22 @@ fn cd_r_line(r: u64) -> u64 {
 }
 
 fn cd_shim() -> u64 {
-    get_hex(cd_a);
+    get_hex(cd_a, 64);
     let gas = get_dec();
     skip_sp();
     let n = 0;
     if inb[ip] == 45 {
         ip = ip + 1;
     } else {
-        n = get_hex(cd_in);
+        n = get_hex(cd_in, 65536);
     }
     return cd_r_line(tempo_account_call(cd_a, cd_in, n, gas, cd_env));
 }
 
 fn cd_any() -> u64 {
-    get_hex(cd_a);
+    get_hex(cd_a, 64);
     let gas = get_dec();
-    let n = get_hex(cd_in);
+    let n = get_hex(cd_in, 65536);
     hd_zero(cd_c, 32);
     store8(cd_c, 0x80);
     store8(cd_c + 19, 8);
@@ -392,7 +392,7 @@ fn main() -> u64 {
             let d = cd_addr(cd_c);
             ca_seed(o, d, get_dec());
         } else if c == 87 {
-            get_hex(cd_a);
+            get_hex(cd_a, 64);
             let w = cd_b;
             w_from_be(w, cd_a, 0, 20);
             sx_warm_acct(sx_slot(w));
@@ -431,20 +431,20 @@ fn main() -> u64 {
         } else if c == 74 {
             cd_tx();
         } else if c == 77 {
-            get_hex(cd_a);
-            get_hex(cd_c);
-            get_hex(cd_d);
+            get_hex(cd_a, 64);
+            get_hex(cd_c, 64);
+            get_hex(cd_d, 64);
             state_sstore(cd_a, cd_c, cd_d);
         } else if c == 71 {
-            get_hex(cd_a);
-            get_hex(cd_c);
+            get_hex(cd_a, 64);
+            get_hex(cd_c, 64);
             w_to_be(cd_d, 0, sx_ent(hd_ent(cd_a, cd_c)) + 40);
             put(71); put(32); put_hex(cd_d, 32); put(10);
         } else if c == 85 {
             // U <addr>: as tempo.tl tp_miss_acct leaves an account whose
             // code the iface could not give (tp_load_failed): no code, its
             // hash in tp_cmiss_h
-            get_hex(cd_a);
+            get_hex(cd_a, 64);
             w_from_be(cd_b, cd_a, 0, 20);
             let ui = sx_slot(cd_b);
             if tp_cmiss_h == 0 {
@@ -458,7 +458,7 @@ fn main() -> u64 {
         } else if c == 75 {
             // K <origin>: the keychain's transient tx_origin (slot 5;
             // transaction_key, slot 4, stays zero: the root key)
-            get_hex(cd_a);
+            get_hex(cd_a, 64);
             w_from_be(cd_b, np_a_kc, 0, 20);
             let ki = sx_slot(cd_b);
             w_set64(cd_c, 5);

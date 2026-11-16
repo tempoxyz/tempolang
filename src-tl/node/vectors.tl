@@ -157,7 +157,10 @@ var hex16_ok: u64;
     return a | (b << 32);
 }
 
-@trusted("decodes the hex at ip with raw stores at dst: callers pass a buffer that holds every byte of the line (get_hex never bounds its output)") fn get_hex(dst: u64) -> u64 {
+// Decodes the hex token at ip into dst and returns its byte count. A token
+// longer than cap bytes is malformed input: exit 5 before any store at or past
+// dst + cap, as every other malformed token here does.
+@trusted("decodes the hex at ip into dst with raw stores, at most cap bytes; callers pass dst's length") fn get_hex(dst: u64, cap: u64) -> u64 {
     skip_sp();
     if ip + 1 < in_len && inb[ip] == '0' && inb[ip + 1] == 'x' {
         ip = ip + 2;
@@ -170,6 +173,9 @@ var hex16_ok: u64;
     while ip + 16 <= in_len fuel IN_CAP {
         let w = hex16(load64(base + ip), load64(base + ip + 8));
         if hex16_ok == 0 {
+            break;
+        }
+        if n + 8 > cap {
             break;
         }
         store64(dst + n, w);
@@ -187,6 +193,9 @@ var hex16_ok: u64;
         let h = hexv_t[c];
         let l = hexv_t[inb[ip + 1]];
         if h > 15 || l > 15 {
+            exit(5);
+        }
+        if n >= cap {
             exit(5);
         }
         store8(dst + n, h * 16 + l);

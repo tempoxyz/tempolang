@@ -97,16 +97,16 @@ fn main() -> u64 {
             skip_line();
         } else if tag == 'B' {
             num = get_dec();
-            get_hex(bh);
+            get_hex(bh, 64);
             get_dec();
         } else if tag == 'T' {
-            get_hex(tmp);
+            get_hex(tmp, 64);
         } else if tag == 'F' {
-            get_hex(tmp);
+            get_hex(tmp, 64);
         } else if tag == 'A' || tag == 'S' || tag == 'W' || tag == 'H' || tag == 'X' || tag == 'Y' || tag == 'Z' {
             skip_line();
         } else if tag == 'R' {
-            let n = get_hex(raw);
+            let n = get_hex(raw, IN_CAP / 2);
             do_canary(num, n);
             flush();
         } else {

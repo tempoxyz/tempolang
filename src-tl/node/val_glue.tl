@@ -661,7 +661,8 @@ var vg_e_xb: u64;
 var vg_e_diff: [u8; 64];         // 32
 var vg_e_mix: [u8; 64];          // 32
 var vg_e_cb: [u8; 64];           // 32 (20 used)
-var vg_e_extra: [u8; 65536];        // 65536
+const VG_E_XCAP = 65536;
+var vg_e_extra: [u8; VG_E_XCAP];   // the extra data, at most VG_E_XCAP bytes
 var vg_e_xn: u64;
 var vg_e_zero: [u8; 256];         // 256 zero bytes (parent hash, bloom, beacon root)
 var vg_e_root: [u8; 64];         // 32
@@ -670,7 +671,7 @@ var vg_e_req: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca49599
 var vg_m_egen: [u8; 32] = " genesis built, state root ";
 
 fn vg_gen_line() -> u64 {
-    if get_hex(bufaddr(vg_e_nonce)) != 8 {
+    if get_hex(bufaddr(vg_e_nonce), 64) != 8 {
         vd_die(61);
     }
     vg_e_ts = get_dec();
@@ -679,7 +680,7 @@ fn vg_gen_line() -> u64 {
     vg_e_fl = get_dec();
     vg_e_bu = get_dec();
     vg_e_xb = get_dec();
-    if get_hex(bufaddr(vg_e_diff)) != 32 || get_hex(bufaddr(vg_e_mix)) != 32 || get_hex(bufaddr(vg_e_cb)) != 20 {
+    if get_hex(bufaddr(vg_e_diff), 64) != 32 || get_hex(bufaddr(vg_e_mix), 64) != 32 || get_hex(bufaddr(vg_e_cb), 64) != 20 {
         vd_die(61);
     }
     // the extra data: a DKG outcome is a few kB, the line's own bound
@@ -688,10 +689,11 @@ fn vg_gen_line() -> u64 {
     while k < in_len && k < IN_CAP && inb[k] != ' ' && inb[k] != '\n' fuel IN_CAP {
         k = k + 1;
     }
-    if k < ip || k - ip > 2 * 65536 + 2 {
+    // past VG_E_XCAP bytes get_hex exits 5 before it stores
+    if k < ip || k - ip > 2 * VG_E_XCAP + 2 {
         vd_die(61);
     }
-    vg_e_xn = get_hex(bufaddr(vg_e_extra));
+    vg_e_xn = get_hex(bufaddr(vg_e_extra), VG_E_XCAP);
     vg_e_on = 1;
     return 0;
 }
@@ -744,7 +746,7 @@ fn vg_gen_synth(gen: u64) -> u64 {
     enc_u64(0);
     enc_u64(vg_e_ts);
     let xn = vg_e_xn;
-    if xn > 65536 {
+    if xn > VG_E_XCAP {
         exit(72);
     }
     enc_str(bufaddr(vg_e_extra), xn);
@@ -1126,7 +1128,7 @@ fn node_start(gen: u64) -> u64 {
                 inited = 1;
             }
             num = get_dec();
-            get_hex(bh);
+            get_hex(bh, 64);
             get_dec();
             // ends the genesis load on the first block after it (st_load_done)
             vgl_prestate_reset();
@@ -1146,18 +1148,18 @@ fn node_start(gen: u64) -> u64 {
             vgl_prestate_reset();
             vg_gen_line();
         } else if tag == 'A' {
-            get_hex(pa);
-            get_hex(pb);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
             let pnonce = get_dec();
-            let cl = get_hex(pc);
+            let cl = get_hex(pc, 1048576);
             vgl_prestate_account(pa, pb, pnonce, pc, cl);
         } else if tag == 'S' {
-            get_hex(pa);
-            get_hex(pb);
-            get_hex(pc);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
+            get_hex(pc, 1048576);
             vgl_prestate_slot(pa, pb, pc);
         } else if tag == 'R' {
-            let n = get_hex(raw);
+            let n = get_hex(raw, RAW_CAP);
             if vg_anchored == 0 {
                 if num != 0 {
                     vd_die(60);
@@ -1277,7 +1279,7 @@ fn vg_gossip_line() -> u64 {
     if vg_g_keys == 0 {
         vg_g_keys = nd_alloc(32 * VG_GMAX);
     }
-    if get_hex(tmp) == 32 && vg_g_n < VG_GMAX {
+    if get_hex(tmp, 64) == 32 && vg_g_n < VG_GMAX {
         mem_copy(vg_gkey(vg_g_n), tmp, 32);
         vg_g_n = vg_g_n + 1;
     }

@@ -86,46 +86,46 @@ fn main() -> u64 {
         }
         if tag == 'B' {
             sr_num = get_dec();
-            get_hex(tmp);
+            get_hex(tmp, 64);
             get_dec();
             prestate_reset();
             sr_have_h = 0;
             begun = 0;
         } else if tag == 'A' {
-            get_hex(sr_a);
-            get_hex(sr_b);
+            get_hex(sr_a, 64);
+            get_hex(sr_b, 64);
             let nn = get_dec();
-            let cl = get_hex(sr_c);
+            let cl = get_hex(sr_c, 1048576);
             prestate_account(sr_a, sr_b, nn, sr_c, cl);
         } else if tag == 'S' {
-            get_hex(sr_a);
-            get_hex(sr_b);
-            get_hex(sr_c);
+            get_hex(sr_a, 64);
+            get_hex(sr_b, 64);
+            get_hex(sr_c, 1048576);
             prestate_slot(sr_a, sr_b, sr_c);
         } else if tag == 'W' {
-            let n = get_hex(sr_c);
+            let n = get_hex(sr_c, 1048576);
             witness_node(sr_c, n);
         } else if tag == 'H' {
-            get_hex(sr_proot);
-            get_hex(sr_root);
-            get_hex(sr_phash);
+            get_hex(sr_proot, 32);
+            get_hex(sr_root, 32);
+            get_hex(sr_phash, 32);
             sr_have_h = 1;
             sr_begin();
             begun = 1;
         } else if tag == 'X' {
-            get_hex(sr_a);
-            get_hex(sr_b);
+            get_hex(sr_a, 64);
+            get_hex(sr_b, 64);
             let nn = get_dec();
-            let cl = get_hex(sr_c);
+            let cl = get_hex(sr_c, 1048576);
             keccak256(sr_c, cl, tmp);
             state_set_account(sr_a, nn, sr_b, tmp);
         } else if tag == 'Y' {
-            get_hex(sr_a);
-            get_hex(sr_b);
-            get_hex(tmp);
+            get_hex(sr_a, 64);
+            get_hex(sr_b, 64);
+            get_hex(tmp, 64);
             state_sstore(sr_a, sr_b, tmp);
         } else if tag == 'Z' {
-            get_hex(sr_a);
+            get_hex(sr_a, 64);
             state_destroy(sr_a);
         } else if tag == 'R' {
             skip_line();

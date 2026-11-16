@@ -331,28 +331,28 @@ fn main() -> u64 {
                 inited = 1;
             }
             num = get_dec();
-            get_hex(bh);
+            get_hex(bh, 64);
             get_dec();
             prestate_reset();
         } else if tag == 'A' {
-            get_hex(pa);
-            get_hex(pb);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
             let pnonce = get_dec();
-            let cl = get_hex(pc);
+            let cl = get_hex(pc, 1048576);
             prestate_account(pa, pb, pnonce, pc, cl);
         } else if tag == 'S' {
-            get_hex(pa);
-            get_hex(pb);
-            get_hex(pc);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
+            get_hex(pc, 1048576);
             prestate_slot(pa, pb, pc);
         } else if tag == 'R' {
-            let n = get_hex(raw);
+            let n = get_hex(raw, RAW_CAP);
             do_block(num, n);
             flush();
         } else if tag == 'J' {
             rpc_line();
         } else if tag == 'X' {
-            vt_extra_n = get_hex(xb);
+            vt_extra_n = get_hex(xb, 65536);
             vt_extra = xb;
         } else if tag == 'P' {
             do_extra(get_dec());

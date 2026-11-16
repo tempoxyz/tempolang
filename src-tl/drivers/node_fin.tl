@@ -102,18 +102,18 @@ fn main() -> u64 {
         } else if tag == 'E' {
             elen = get_dec();
         } else if tag == 'K' {
-            let n = get_hex(fz_x);
+            let n = get_hex(fz_x, 65536);
             fz_outcome(0, fz_x, n);
         } else if tag == 'X' {
             let num = get_dec();
-            let n = get_hex(fz_x);
+            let n = get_hex(fz_x, 65536);
             if fz_have_ok == 1 && fz_ok_num == num {
                 fz_outcome(num, fz_x, n);
             }
         } else if tag == 'Z' {
             let num = get_dec();
-            get_hex(fz_hash);
-            let n = get_hex(fz_cert);
+            get_hex(fz_hash, 64);
+            let n = get_hex(fz_cert, 4096);
             let t0 = fz_now();
             let v = nfin_verify(fz_cert, n, fz_hash, num, elen);
             let dt = fz_now() - t0;

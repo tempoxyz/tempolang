@@ -115,7 +115,7 @@ fn main() -> u64 {
         }
         if inb[ip] == 'R' {
             ip = ip + 1;
-            let n = get_hex(raw);
+            let n = get_hex(raw, RAW_CAP);
             ip = e;
             do_r(n);
         } else {

@@ -79,7 +79,7 @@ fn main() -> u64 {
             break;
         }
         if tag == 'R' {
-            let len = get_hex(raw);
+            let len = get_hex(raw, RAW_CAP);
             rc_block(n, len);
             n = n + 1;
         } else {

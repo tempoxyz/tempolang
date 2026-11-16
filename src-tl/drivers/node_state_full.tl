@@ -232,19 +232,19 @@ fn main() -> u64 {
             break;
         }
         if tag == 'A' {
-            get_hex(pa);
-            get_hex(pb);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
             let nonce = get_dec();
-            let cl = get_hex(pc);
+            let cl = get_hex(pc, 1048576);
             prestate_account(pa, pb, nonce, pc, cl);
             if ga < D_NADDR / 2 {
                 rlp_copy(d_addrs + 20 * ga, pa, 20);
             }
             ga = ga + 1;
         } else if tag == 'S' {
-            get_hex(pa);
-            get_hex(pb);
-            get_hex(pc);
+            get_hex(pa, 64);
+            get_hex(pb, 64);
+            get_hex(pc, 1048576);
             prestate_slot(pa, pb, pc);
             gs = gs + 1;
         } else {
