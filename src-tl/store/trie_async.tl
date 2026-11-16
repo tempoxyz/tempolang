@@ -45,6 +45,7 @@ const TA_ACC = 176;
 const TA_SLOT = 136;
 const TA_CAP = 268435456;     // buffer (virtual; touched as used)
 const TA_FLUSH = 262144;      // executor: write once this much is buffered
+// TL_TA_HOLD=1: node/import.tl ta_hold
 const TA_RQH = 304;           // receipts section head: receipts root, bloom, count, 0
 var ta_rq_root: u64;          // executor, before ta_ship: the block header's receipts root
 var ta_rq_bloom: u64;         // and its logs bloom (with node/import.tl imp_rq_on)
@@ -79,33 +80,43 @@ var ta_pfa: u64;               // ta_apply's scratch
 
 @trusted("raw write(2) loop of n bytes from a caller buffer at p") fn ta_write_all(fd: u64, p: u64, n: u64) -> u64 {
     let t0 = imp_now_us();
+    if ta_rsp == 1 && fd == ta_rfd {
+        cr_wk(CR_BLOCK, CR_RSLOT);
+    } else {
+        cr_wk(CR_BLOCK, CR_VSLOT);
+    }
     while n > 0 fuel 1099511627776 {
         let r = syscall6(1, fd, p, n, 0, 0, 0);
         if r == wsub(0, 4) {
             r = 0;
         } else if slt(r, 0) == 1 {
             ta_wr_us = ta_wr_us + (imp_now_us() - t0);
+            cr_resume();
             return 1;
         }
         p = p + r;
         n = n - r;
     }
     ta_wr_us = ta_wr_us + (imp_now_us() - t0);
+    cr_resume();
     return 0;
 }
 
 // n bytes from fd at p; 0 when they all came, 1 at EOF or an error.
 @trusted("raw read(2) loop of n bytes into a caller buffer at p") fn ta_read_all(fd: u64, p: u64, n: u64) -> u64 {
+    cr_wk(CR_BLOCK, 0);
     while n > 0 fuel 1099511627776 {
         let r = syscall6(0, fd, p, n, 0, 0, 0);
         if r == wsub(0, 4) {
             r = 0;
         } else if slt(r, 0) == 1 || r == 0 {
+            cr_resume();
             return 1;
         }
         p = p + r;
         n = n - r;
     }
+    cr_resume();
     return 0;
 }
 
@@ -164,9 +175,12 @@ var ta_pfa: u64;               // ta_apply's scratch
         if ta_read_all(ta_fd, ta_buf, TA_ACC * na + TA_SLOT * ns + rq) == 1 {
             exit(46);
         }
+        cr_ev(CR_VAPPLY, num);
         let t1 = pv_now();
         ta_apply(ta_buf, na, ns, 0);
         ta_idle_us = ta_idle_us + t1 - t0;
+        cr_ev(CR_VROOT, num);
+        cr_slowdown();
         state_root(root);
         t0 = pv_now();
         ta_root_us = ta_root_us + t0 - t1;
@@ -213,6 +227,7 @@ var ta_pfa: u64;               // ta_apply's scratch
         if ta_read_all(ta_rfd, ta_rbuf, rq) == 1 {
             exit(46);
         }
+        cr_ev(CR_RWORK, num);
         let t1 = imp_now_us();
         let p = ta_rbuf;
         if imp_rq_roots(p + TA_RQH, load64(p + 288), root, bl) != 0 || st_eq(root, p, 32) == 0 {
@@ -228,6 +243,7 @@ var ta_pfa: u64;               // ta_apply's scratch
         store64(ta_shm + 64, load64(ta_shm + 64) + (imp_now_us() - t1));
         store64(ta_shm + 56, load64(ta_shm + 56) + 1);
     }
+    cr_ev(CR_END, 0);
     exit(0);
     return 0;
 }
@@ -284,6 +300,7 @@ var ta_pfa: u64;               // ta_apply's scratch
         return 1;
     }
     if pid == 0 {
+        cr_self(CR_VSLOT);
         syscall6(3, wfd, 0, 0, 0, 0, 0);
         ta_fd = rfd;
         if ta_rcopy == 1 {
@@ -314,6 +331,7 @@ var ta_pfa: u64;               // ta_apply's scratch
             syscall6(72, rw, 1031, 1048576, 0, 0, 0);
             let rp = syscall6(57, 0, 0, 0, 0, 0, 0);
             if rp == 0 {
+                cr_self(CR_RSLOT);
                 syscall6(3, rw, 0, 0, 0, 0, 0);
                 syscall6(3, ta_fd, 0, 0, 0, 0, 0);
                 ta_rfd = rr;
@@ -348,6 +366,7 @@ var ta_pfa: u64;               // ta_apply's scratch
 // with the header's state root root32, and its staged receipts with
 // ta_rq_root and ta_rq_bloom; clears the dirty lists and the staging.
 @trusted("raw stores of dirty records into ta_buf; halts (exit 83) past TA_CAP") fn ta_ship(num: u64, root32: u64) -> u64 {
+    let crs = cr_ev(CR_SHIP, 0);
     // the block's staged receipts (node/import.tl imp_rq_on): the header's
     // receipts root and bloom, the count, the entries
     let rq = 0;
@@ -448,9 +467,10 @@ var ta_pfa: u64;               // ta_apply's scratch
     st_dan = 0;
     st_dsn = 0;
     ta_n = p - ta_buf;
-    if ta_n >= TA_FLUSH || ta_rn >= TA_FLUSH {
+    if ta_hold == 0 && (ta_n >= TA_FLUSH || ta_rn >= TA_FLUSH) {
         ta_flush();
     }
+    cr_back(crs);
     return 0;
 }
 
@@ -467,6 +487,7 @@ var ta_pfa: u64;               // ta_apply's scratch
     }
     let st = ta_tmp;
     store64(st, 0);
+    cr_wk(CR_BLOCK, CR_VSLOT);
     let r = syscall6(61, ta_pid, st, 0, 0, 0, 0);
     while r == wsub(0, 4) fuel 1048576 {
         r = syscall6(61, ta_pid, st, 0, 0, 0, 0);
@@ -474,11 +495,13 @@ var ta_pfa: u64;               // ta_apply's scratch
     let st2 = ta_tmp + 8;
     store64(st2, 0);
     if ta_rsp == 1 {
+        cr_wk(CR_BLOCK, CR_RSLOT);
         r = syscall6(61, ta_rpid, st2, 0, 0, 0, 0);
         while r == wsub(0, 4) fuel 1048576 {
             r = syscall6(61, ta_rpid, st2, 0, 0, 0, 0);
         }
     }
+    cr_resume();
     ta_on = 0;
     imp_rq = 0;
     ta_checked = load64(ta_shm);
@@ -751,8 +774,17 @@ var pv_ts: u64;
     let i = 0;
     let t0 = 0;
     let spin = 1;
+    let crto = CR_VSLOT;
+    if p != pv_shm + PV_SEQ {
+        crto = CR_VSLOT + pv_crw;
+    }
     while load64(p) < want fuel 18446744073709551615 {
         i = i + 1;
+        if spin == 1 {
+            cr_wk(CR_SPIN, crto);
+        } else {
+            cr_wk(CR_SLEEP, crto);
+        }
         if spin == 1 && (i & 15) == 0 {
             // yield for up to 300 us (blocks of a batch follow within
             // microseconds), then sleep between looks
@@ -780,15 +812,21 @@ var pv_ts: u64;
             }
         }
         if pv_w != 0 && load64(pv_shm + PV_QUIT) == 1 {
+            cr_ev(CR_END, 0);
             exit(0);
         }
     }
+    cr_resume();
     return 0;
 }
+
+// the process pv_wait_all waits on (the tracer's wait target)
+var pv_crw: u64;
 
 @trusted("raw loads of the shared progress words of every process") fn pv_wait_all(off: u64, want: u64) -> u64 {
     let w = 0;
     while w < ta_nw fuel PV_MAXW {
+        pv_crw = w;
         pv_wait(pv_shm + off + 64 * w, want);
         w = w + 1;
     }
@@ -1159,14 +1197,18 @@ const PV_BAMB = 4294967295;
 // the verifier checks block k's root after its own phase S barrier of
 // block k + 1 (or at the end), when every process has published it.
 @trusted("raw loads of records in the shared message (bounded by the verifier before publishing)") fn pv_block(k: u64) -> u64 {
+    cr_ev(CR_VAPPLY, CR_SEQ | k);
     ta_apply(pv_msg + TA_HDR, load64(pv_msg + 8), load64(pv_msg + 16), 1);
     let saved = mpt_node_max;
     mpt_node_max = 1024;
     let par = k % 2;
+    cr_ev(CR_VPHS, CR_SEQ | k);
     pv_phase_s(par);
+    cr_ev(CR_VPHA1, CR_SEQ | k);
     pv_phase_a1();
     store64(pv_shm + PV_DS + 64 * pv_w, k);
     pv_wait_all(PV_DS, k);
+    cr_ev(CR_VPHA2, CR_SEQ | k);
     pv_phase_a2(k, par);
     mpt_node_max = saved;
     store64(pv_shm + PV_DA + 64 * pv_w, k);
@@ -1179,6 +1221,7 @@ const PV_BAMB = 4294967295;
     let k = 1;
     while 1 == 1 fuel 18446744073709551615 {
         pv_wait(pv_shm + PV_SEQ, k);
+        cr_ev(CR_VWORK, CR_SEQ | k);
         pv_block(k);
         k = k + 1;
     }
@@ -1260,6 +1303,8 @@ const PV_BAMB = 4294967295;
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
             pv_w = w;
+            cr_self(CR_VSLOT + w);
+            imp_rc_pin(0, w);
             syscall6(3, ta_fd, 0, 0, 0, 0, 0);
             if ta_rcopy == 1 {
                 mm_cow_mark();
@@ -1276,6 +1321,7 @@ const PV_BAMB = 4294967295;
     if ta_rcopy == 1 {
         mm_cow_mark();
     }
+    imp_rc_pin(0, 0);
     return 0;
 }
 
@@ -1331,6 +1377,7 @@ const PV_BAMB = 4294967295;
         if ta_read_all(ta_fd, pv_msg + TA_HDR, TA_ACC * na + TA_SLOT * ns + rq) == 1 {
             exit(46);
         }
+        cr_ev(CR_VWORK, num);
         let t1 = pv_now();
         ta_idle_us = ta_idle_us + t1 - t0;
         // the receipts (bad 2: their root, 3: the bloom), reported after
@@ -1341,9 +1388,13 @@ const PV_BAMB = 4294967295;
         }
         k = k + 1;
         store64(pv_shm + PV_SEQ, k);
+        cr_ev(CR_VROOT, num);
+        cr_slowdown();
         pv_block(k);
         if k > 1 {
+            cr_ev(CR_VCHECK, CR_SEQ | (k - 1));
             pv_check(k - 1, pnum, pwant, prb);
+            cr_mark(CR_VDONE, pnum);
         }
         pnum = num;
         st_cp32(pwant, want);
@@ -1356,8 +1407,11 @@ const PV_BAMB = 4294967295;
     }
     if k > 0 {
         pv_wait_all(PV_DA, k);
+        cr_ev(CR_VCHECK, CR_SEQ | k);
         pv_check(k, pnum, pwant, prb);
+        cr_mark(CR_VDONE, pnum);
     }
+    cr_ev(CR_END, 0);
     pv_stats();
     store64(pv_shm + PV_QUIT, 1);
     exit(0);
