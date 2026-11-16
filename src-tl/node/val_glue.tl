@@ -4357,9 +4357,9 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/propose.tl's pr_sp_build (@legacy, not checked yet)") fn vgl_pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_sp_build(parent, view, ts_ms); }
 @trusted("node/propose.tl's pr_spec (@legacy, not checked yet)") fn vgl_pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 { return pr_spec(parent, view, ts, out); }
 @trusted("node/propose.tl's pr_subblock (@legacy, not checked yet)") fn vgl_pr_subblock(parent: u64, view: u64, ts: u64) -> u64 { return pr_subblock(parent, view, ts); }
-@trusted("node/state_store.tl's prestate_account (@legacy, not checked yet)") fn vgl_prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 { return prestate_account(addr20, bal32, nonce, code, code_len); }
-@trusted("node/state_store.tl's prestate_reset (@legacy, not checked yet)") fn vgl_prestate_reset() -> u64 { return prestate_reset(); }
-@trusted("node/state_store.tl's prestate_slot (@legacy, not checked yet)") fn vgl_prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 { return prestate_slot(addr20, key32, val32); }
+@trusted("node/state_full.tl's prestate_account in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 { return prestate_account(addr20, bal32, nonce, code, code_len); }
+@trusted("node/state_full.tl's prestate_reset in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_prestate_reset() -> u64 { return prestate_reset(); }
+@trusted("node/state_full.tl's prestate_slot in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 { return prestate_slot(addr20, key32, val32); }
 @trusted("node/propose.tl's rcw_dispatch (@legacy, not checked yet)") fn vgl_rcw_dispatch() -> u64 { return rcw_dispatch(); }
 @trusted("node/propose.tl's rcw_start (@legacy, not checked yet)") fn vgl_rcw_start(n: u64) -> u64 { return rcw_start(n); }
 @trusted("node/vectors.tl's read_in (@legacy, not checked yet)") fn vgl_read_in() -> u64 { return read_in(); }
@@ -4370,8 +4370,8 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/spv.tl's spv_gin_put (@legacy, not checked yet)") fn vgl_spv_gin_put(typ: u64, p: u64, n: u64) -> u64 { return spv_gin_put(typ, p, n); }
 @trusted("node/spv.tl's spv_pump (@legacy, not checked yet)") fn vgl_spv_pump(now: u64) -> u64 { return spv_pump(now); }
 @trusted("node/spv.tl's spv_start (@legacy, not checked yet)") fn vgl_spv_start() -> u64 { return spv_start(); }
-@trusted("node/state_store.tl's state_root (@legacy, not checked yet)") fn vgl_state_root(out32: u64) -> u64 { return state_root(out32); }
-@trusted("node/state_store.tl's state_sload (@legacy, not checked yet)") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return state_sload(addr20, slot32, out32); }
+@trusted("store/state.tl's state_root in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_root(out32: u64) -> u64 { return state_root(out32); }
+@trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
 @trusted("node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet)") fn vgl_vr_gossip_in_job(p: u64, n: u64, jp: u64) -> u64 { return vr_gossip_in_job(p, n, jp); }
 @trusted("node/val_rpc.tl's vr_listen (@legacy, not checked yet)") fn vgl_vr_listen(port: u64) -> u64 { return vr_listen(port); }

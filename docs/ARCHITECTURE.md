@@ -2045,9 +2045,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_pr_sp_build` | node/propose.tl's pr_sp_build (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_spec` | node/propose.tl's pr_spec (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_subblock` | node/propose.tl's pr_subblock (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_account` | node/state_store.tl's prestate_account (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_reset` | node/state_store.tl's prestate_reset (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_slot` | node/state_store.tl's prestate_slot (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_account` | node/state_full.tl's prestate_account in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_reset` | node/state_full.tl's prestate_reset in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_slot` | node/state_full.tl's prestate_slot in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_dispatch` | node/propose.tl's rcw_dispatch (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_start` | node/propose.tl's rcw_start (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_read_in` | node/vectors.tl's read_in (@legacy, not checked yet) |
@@ -2058,8 +2058,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_spv_gin_put` | node/spv.tl's spv_gin_put (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_spv_pump` | node/spv.tl's spv_pump (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_spv_start` | node/spv.tl's spv_start (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_state_root` | node/state_store.tl's state_root (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_state_sload` | node/state_store.tl's state_sload (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_state_root` | store/state.tl's state_root in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
+| `src-tl/node/val_glue.tl` | `vgl_state_sload` | store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_gossip_in_job` | node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_listen` | node/val_rpc.tl's vr_listen (@legacy, not checked yet) |
@@ -2088,7 +2088,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_rcw_state` | node/propose.tl's rcw_state (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_if_bh_put` | node/iface.tl's if_bh_put (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_committed` | node/val_rpc.tl's vt_committed (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_state_abort` | node/state_store.tl's state_abort (@legacy, not checked yet) |
+| `src-tl/node/voter.tl` | `vtx_state_abort` | store/state.tl's state_abort in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/voter.tl` | `vtx_state_commit` | node/state_full.tl's state_commit (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_ovl_home` | node/state_full.tl's ovl_home (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_ovl_has` | node/state_full.tl's ovl_has (@legacy, not checked yet) |

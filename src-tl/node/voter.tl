@@ -147,7 +147,7 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 @trusted("node/propose.tl's rcw_state (@legacy, not checked yet)") fn vtx_rcw_state(s: u64) -> u64 { return rcw_state(s); }
 @trusted("node/iface.tl's if_bh_put (@legacy, not checked yet)") fn vtx_if_bh_put(n: u64, h32: u64) -> u64 { return if_bh_put(n, h32); }
 @trusted("node/val_rpc.tl's vt_committed (@legacy, not checked yet)") @effect(final) fn vtx_committed(s: u64) -> u64 { return vt_committed(s); }
-@trusted("node/state_store.tl's state_abort (@legacy, not checked yet)") fn vtx_state_abort() -> u64 { return state_abort(); }
+@trusted("store/state.tl's state_abort in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vtx_state_abort() -> u64 { return state_abort(); }
 @trusted("node/state_full.tl's state_commit (@legacy, not checked yet)") fn vtx_state_commit() -> u64 { return state_commit(); }
 @trusted("node/state_full.tl's ovl_home (@legacy, not checked yet)") fn vtx_ovl_home() -> u64 { return ovl_home(); }
 @trusted("node/state_full.tl's ovl_has (@legacy, not checked yet)") fn vtx_ovl_has(d32: u64) -> u64 { return ovl_has(d32); }
