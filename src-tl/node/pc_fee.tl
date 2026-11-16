@@ -562,7 +562,7 @@ fn fe_panic() -> u64 {
 }
 
 // d = a * b, checked: 1 when it did not overflow.
-@total fn fe_mul_ok(d: u64, a: u64, b: u64) -> u64 {
+@total @span(d, 32, a, 32, b, 32) fn fe_mul_ok(d: u64, a: u64, b: u64) -> u64 {
     w_mul(d, a, b);
     if w_is_zero(a) {
         return 1;
