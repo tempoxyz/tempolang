@@ -412,6 +412,12 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vt_n_spec_lost);
         na_eputs(vg_m_skip, 32);
         na_enum(vg_n_sp_skip);
+        if vg_co != 0 {
+            na_eputs(vg_m_co, 24);
+            na_enum(vg_n_co_sent);
+            na_eput('/');
+            na_enum(vg_n_co_fork);
+        }
     }
     if imp_px_w != 0 {
         na_eputs(vg_m_px, 32);
@@ -955,6 +961,16 @@ fn node_start(gen: u64) -> u64 {
             vg_block_ms = get_dec();
         } else if tag == 'G' {
             vg_gossip_line();
+        } else if tag == 'O' {
+            vg_co = get_dec();
+            if vg_co != 0 {
+                vg_co = 1;
+                pr_fx_st = 1;
+                if vg_st_on == 0 {
+                    vg_st_on = 1;
+                    vg_st_ms = VG_BUILD_MS;
+                }
+            }
         } else if tag == 'Z' {
             vg_st_on = 1;
             vg_st_ms = get_dec();
@@ -1721,6 +1737,21 @@ const VG_ST_FRESH_MS = 2000;    // a transaction this young goes with its bytes
 const VG_ST_REC = 40;           // per transaction: hash, length (+ bytes)
 var vg_st_on: u64;
 var vg_st_ms: u64;
+// Overlap (the node input's "O 1", tl-validator-full.sh OVERLAP): the
+// speculative child (propose.tl pr_fork, pr_fx_st) leaves its selection
+// for us to stream as soon as it has made it, while it executes (not after
+// node_propose takes its block, when streaming had nothing left to do), so
+// the tempolang peers rebuild the block alongside it and verify its
+// proposal by its digest; and a peer that rebuilt a streamed block forks
+// its own next block on it at once (vg_co_want) instead of after the
+// proposal arrives and verifies. Build and verification of a height then
+// run together, and the next height's build starts when they end. Turns
+// streaming on ("Z").
+var vg_co: u64;
+var vg_co_gen: u64;              // the child generation already streamed
+var vg_n_co_sent: u64;           // selections streamed from a child
+var vg_n_co_fork: u64;           // forks on a rebuilt streamed block
+var vg_m_co: [u8; 24] = " overlap sent/fork ";
 var vg_st_tx: u64;              // VG_ST_CAP: the selection we send
 var vg_st_rx: u64;              // VG_ST_CAP: the last one received
 var vg_st_rxn: u64;
@@ -1798,6 +1829,86 @@ fn vg_st_send(view: u64) -> u64 {
     // the transactions gossiped before it go first
     vg_gb_flush();
     return vg_gossip_send(b, p - b);
+}
+
+// The child's selection (vg_co), streamed once per child as vg_st_send
+// streams ours: its consensus context from the fork's header.
+fn vg_co_send() -> u64 {
+    if vg_co == 0 || pr_fx_gen == vg_co_gen {
+        return 0;
+    }
+    let q = pr_fx_sel();
+    if q == 0 {
+        return 0;
+    }
+    vg_co_gen = pr_fx_gen;
+    let n = pr_fx_sel_n;
+    if n < 8 || 126 + n > VG_ST_CAP {
+        return 0;
+    }
+    vg_st_init();
+    let h = pr_fx;
+    let b = vg_st_tx;
+    store8(b, VG_ST_TAG);
+    store8(b + 1, 2);
+    store64(b + 2, load64(h + 48));
+    store64(b + 10, load64(h + 32));
+    store64(b + 18, load64(h + 40));
+    store64(b + 26, load64(h + 280));
+    mem_copy(b + 34, h + 104, 32);
+    if sx_participant_pk(vd_me, b + 66) != 1 {
+        return 0;
+    }
+    mem_copy(b + 98, vt_fee_recipient, 20);
+    store64(b + 118, 0);
+    mem_copy(b + 126, q, n);
+    vg_n_st_sent = vg_n_st_sent + 1;
+    vg_n_co_sent = vg_n_co_sent + 1;
+    if vd_tr != 0 {
+        vd_tr_ev('s', load64(h + 32), load64(q));
+    }
+    vg_gb_flush();
+    return vg_gossip_send(b, 126 + n);
+}
+
+// node_propose for the view the child builds: its selection streamed
+// first, waiting for it (bounded) when the child has not made it yet.
+fn vg_co_wait(view: u64) -> u64 {
+    if vg_co == 0 || pr_fx_pid == 0 || pr_fx == 0 || pr_fx_gen == vg_co_gen {
+        return 0;
+    }
+    if load64(pr_fx) != pr_fx_gen || load64(pr_fx + 32) != view {
+        return 0;
+    }
+    let t0 = sk_now_ms();
+    while pr_fx_sel() == 0 && load64(pr_fx + 8) == 1 && sk_now_ms() < t0 + VG_CO_WAIT_MS fuel 100000000 {
+        store64(pr_fx_ts, 0);
+        store64(pr_fx_ts + 8, 200000);
+        syscall6(35, pr_fx_ts, 0, 0, 0, 0, 0);
+    }
+    return vg_co_send();
+}
+const VG_CO_WAIT_MS = 300;
+
+// A rebuilt streamed block of view v (vg_co): our next block forks on it
+// now, as on a verified proposal (vg_spec_want), with the stream's epoch.
+fn vg_co_want(digest: u64, v: u64, e: u64) -> u64 {
+    if vg_co == 0 || vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 {
+        return 0;
+    }
+    if e != sx_hook_epoch || v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == e && mem_eq(bufaddr(vg_sp_par), digest, 32) == 1) {
+        return 0;
+    }
+    if vg_other_leads(v + 1) == 1 {
+        return 0;
+    }
+    mem_copy(bufaddr(vg_sp_par), digest, 32);
+    vg_sp_pview = v;
+    vg_sp_view = v + 1;
+    vg_sp_epoch = e;
+    vg_sp_pend = 1;
+    vg_n_co_fork = vg_n_co_fork + 1;
+    return 1;
 }
 
 fn vg_st_in(p: u64, n: u64) -> u64 {
@@ -1896,8 +2007,14 @@ fn vg_st_try() -> u64 {
     vt_extra = b + 126;
     vt_extra_n = xn;
     vt_ctx_on = 0;
+    if vd_tr != 0 {
+        vd_tr_ev('y', load64(b + 10), k);
+    }
     let t0 = sk_now_ms();
     let v = pr_spec(parent, load64(b + 10), load64(b + 26), bufaddr(vg_st_dig));
+    if vd_tr != 0 {
+        vd_tr_ev('z', load64(b + 10), v);
+    }
     vg_n_st_ms = vg_n_st_ms + sk_now_ms() - t0;
     vt_fee_recipient = fr;
     vt_extra_n = 0;
@@ -1909,6 +2026,7 @@ fn vg_st_try() -> u64 {
         vg_n_st_built = vg_n_st_built + 1;
         mem_copy(vg_st_ring + 32 * (vg_st_ri % VG_ST_RING), bufaddr(vg_st_dig), 32);
         vg_st_ri = vg_st_ri + 1;
+        vg_co_want(bufaddr(vg_st_dig), load64(b + 10), load64(b + 2));
     } else {
         vg_n_st_fail = vg_n_st_fail + 1;
     }
@@ -2058,6 +2176,7 @@ fn node_idle(now: u64) -> u64 {
     if vg_sp_pend == 1 {
         vg_spec_run();
     }
+    vg_co_send();
     if dw_on == 1 {
         dw_set_head(vt_tip, vt_tip_num);
         dw_poll(now);
@@ -2108,7 +2227,7 @@ fn vg_spec_want(digest: u64, v: u64) -> u64 {
     if vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 {
         return 0;
     }
-    if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch) {
+    if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch && (vg_co == 0 || mem_eq(bufaddr(vg_sp_par), digest, 32) == 1)) {
         return 0;
     }
     mem_copy(bufaddr(vg_sp_par), digest, 32);
@@ -2151,6 +2270,9 @@ fn vg_spec_run() -> u64 {
     mp_poll(now);
     if vg_spec == 2 {
         flush();
+        if vd_tr != 0 {
+            vd_tr_ev('q', vg_sp_view, 0);
+        }
         return pr_fork(par, vg_sp_view, now);
     }
     return pr_sp_build(par, vg_sp_view, now);
@@ -2413,6 +2535,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
     let r = 0;
+    vg_co_wait(view);
     if vg_st_on == 1 && pr_fx_take(parent, view, ts_ms, out) == 1 {
         // a speculative child already built it: nothing to stream
         vt_n_propose = vt_n_propose + 1;
