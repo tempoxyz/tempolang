@@ -467,6 +467,11 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
 }
 
 fn exec_par_commit1(rec: u64, env: u64) -> u64 {
+    if px_fanon != 0 {
+        px_fan_rec(rec);
+        px_fm4 = 0;
+        px_fm8 = 0;
+    }
     if px_t == 0 {
         px_t = nd_alloc(128 + 16 * 96);
     }
@@ -543,6 +548,13 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                 }
             }
         }
+        if px_fanon != 0 && k != 0 && k < PX_W_DESTROY {
+            if k == PX_R_SLOT {
+                px_fan_op(p + 16, p + 40, k);
+            } else {
+                px_fan_op(p + 8, 0, k);
+            }
+        }
         if k == PX_R_ACCT {
             tp_load_failed = 0;
             tp_live_empty = 0;
@@ -602,6 +614,9 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
         let k = load64(p);
         if note == 0 && px_bwn != 0 && (k == PX_W_DESTROY || k == PX_W_CODE || k == PX_W_CC || (k == PX_W_ACCT && px_bw_acct(p) == 0)) {
             px_bw_flush();       // written in order from here
+        }
+        if px_fanon != 0 && k >= PX_W_DESTROY && k < PX_W_SLOT {
+            px_fan_op(p + 8, 0, k);
         }
         if k == PX_W_DESTROY {
             if note == 1 {
@@ -666,6 +681,9 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                 ev_move(e + 24, p + 32, 32);
                 px_fdn = px_fdn + 1;
             }
+            if px_fanon != 0 && e == 0 && dl == 0 {
+                px_fan_op(p + 8, p + 32, k);
+            }
             let ocs = px_ocur;
             if (e != 0 || dl == 1) && px_ocur != 0 {
                 // a delta-window sum, or held back: the committer's value
@@ -687,6 +705,9 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
             px_ocur = ocs;
         }
         p = p + px_oplen(p);
+    }
+    if px_fanon != 0 {
+        px_fan_done();
     }
     px_ocur = 0;
     px_dirty = 1;
@@ -1272,3 +1293,295 @@ fn exec_par_ofore(rec: u64) -> u64 {
 }
 
 @legacy;
+
+// ---- TL_PX_FAN (diagnostics): shard fan-out of the replayed records ----
+// For S = 4 and 8 shards: how many shards each replayed record's keys
+// touch, and each shard's share of the keys, under four keyings: 0 every
+// key by its own hash (an account's fields by address, a slot by address
+// and slot); 1 every key by its address; 2 as 0 without the delta-window
+// slots (fee accounting, commutative adds); 3 as 2, writes only; 4 the
+// committer's own work (the reads it checked, the writes it applied
+// outside the delta windows) per committed record, with its hottest keys
+// (PXHK: count, op kind, address, slot's last 8 bytes). Moderato
+// 350001..351000 at S = 4: 56% of the records' mode 4 keys span all 4
+// shards, the busiest shard holds 40% of the keys.
+var px_fan: u64;       // 0: off; else 4096 bytes of counters
+var px_fanon: u64;
+var px_fm4: u64;       // mode 4 masks of the record being committed (S = 4, 8)
+var px_fm8: u64;
+
+fn px_fan_op(a: u64, s: u64, k: u64) -> u64 {
+    let h = px_wh(a, 0, 1);
+    if s != 0 {
+        h = px_wh(a, s, 3);
+    }
+    px_fm4 = px_fm4 | (1 << ((h >> 40) & 3));
+    px_fm8 = px_fm8 | (1 << ((h >> 40) & 7));
+    px_hk_add(h + 7919 * k, a, s, k);
+    px_fan_add(320 + ((h >> 40) & 3), 1);
+    px_fan_add(328 + ((h >> 40) & 7), 1);
+    return 0;
+}
+
+// mode 4's tally of a committed record
+fn px_fan_done() -> u64 {
+    let si = 0;
+    while si < 2 fuel 2 {
+        let x = px_fm4;
+        if si == 1 {
+            x = px_fm8;
+        }
+        let c = 0;
+        let b = 0;
+        while b < 8 fuel 8 {
+            c = c + ((x >> b) & 1);
+            b = b + 1;
+        }
+        px_fan_add(128 + 16 * si + c, 1);
+        si = si + 1;
+    }
+    return 0;
+}
+
+@total fn exec_par_fanmode(on: u64) -> u64 {
+    px_fanon = on;
+    return 0;
+}
+
+fn px_fan_add(i: u64, v: u64) -> u64 {
+    if i < 512 {
+        store64(px_fan + 8 * i, load64(px_fan + 8 * i) + v);
+    }
+    return 0;
+}
+
+fn px_fan_rec(rec: u64) -> u64 {
+    if px_fan == 0 {
+        px_fan = nd_alloc(4096);
+        let z = 0;
+        while z < 512 fuel 512 {
+            store64(px_fan + 8 * z, 0);
+            z = z + 1;
+        }
+    }
+    let nd = 0;
+    let p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        if load64(p) == PX_R_SLOT && (load64(p + 112) & 1) == 1 && nd < 16 {
+            px_kd[nd] = px_wh(p + 16, p + 40, 3);
+            nd = nd + 1;
+        }
+        p = p + px_oplen(p);
+    }
+    // mask words: mode m, size index si at px_fan + 3200 + 8 * (2 m + si)
+    let z = 0;
+    while z < 8 fuel 8 {
+        store64(px_fan + 3200 + 8 * z, 0);
+        z = z + 1;
+    }
+    let nops = 0;
+    p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        let k = load64(p);
+        let a = p + 8;
+        let s = 0;
+        if k == PX_R_SLOT {
+            a = p + 16;
+            s = p + 40;
+        } else if k == PX_W_SLOT {
+            s = p + 32;
+        }
+        let hk = px_wh(a, 0, 1);
+        if s != 0 {
+            hk = px_wh(a, s, 3);
+        }
+        let ha = px_wh(a, 0, 1);
+        let dl = 0;
+        if s != 0 {
+            let j = 0;
+            while j < nd fuel 16 {
+                if px_kd[j] == hk {
+                    dl = 1;
+                }
+                j = j + 1;
+            }
+        }
+        let wr = 0;
+        if k >= PX_W_DESTROY {
+            wr = 1;
+        }
+        nops = nops + 1;
+        let m = 0;
+        while m < 4 fuel 4 {
+            let h = hk;
+            if m == 1 {
+                h = ha;
+            }
+            let use = 1;
+            if m >= 2 && dl == 1 {
+                use = 0;
+            }
+            if m == 3 && wr == 0 {
+                use = 0;
+            }
+            if use == 1 {
+                let si = 0;
+                while si < 2 fuel 2 {
+                    let sz = 4;
+                    if si == 1 {
+                        sz = 8;
+                    }
+                    let sh = (h >> 40) & (sz - 1);
+                    let mw = px_fan + 3200 + 8 * (2 * m + si);
+                    store64(mw, load64(mw) | (1 << sh));
+                    px_fan_add(256 + 16 * m + 8 * si + sh, 1);
+                    si = si + 1;
+                }
+            }
+            m = m + 1;
+        }
+        p = p + px_oplen(p);
+    }
+    let m2 = 0;
+    while m2 < 4 fuel 4 {
+        let si = 0;
+        while si < 2 fuel 2 {
+            let x = load64(px_fan + 3200 + 8 * (2 * m2 + si));
+            let c = 0;
+            let b = 0;
+            while b < 8 fuel 8 {
+                c = c + ((x >> b) & 1);
+                b = b + 1;
+            }
+            px_fan_add(32 * m2 + 16 * si + c, 1);
+            si = si + 1;
+        }
+        m2 = m2 + 1;
+    }
+    px_fan_add(480, 1);
+    px_fan_add(481, nops);
+    px_fan_add(482, nd);
+    return 0;
+}
+
+// The summary's fan-out lines (one per keying and size).
+@trusted("prints the TL_PX_FAN counters at px_fan (4096 bytes, nd_alloc) when set") fn exec_par_fan_put() -> u64 {
+    if px_fan == 0 {
+        return 0;
+    }
+    put(10);
+    put(80); put(88); put(70); put(65); put(78);      // PXFAN
+    put(32); put(114); put(61); put_num(load64(px_fan + 8 * 480));
+    put(32); put(111); put(61); put_num(load64(px_fan + 8 * 481));
+    put(32); put(100); put(61); put_num(load64(px_fan + 8 * 482));
+    put(32); put(99); put(49); put(61); put_num(px_c1);
+    put(32); put(99); put(50); put(61); put_num(px_c2);
+    let m = 0;
+    while m < 5 fuel 5 {
+        let si = 0;
+        while si < 2 fuel 2 {
+            put(10);
+            put(80); put(88); put(70); put(65); put(78);
+            put(32); put(109); put(61); put_num(m);
+            put(32); put(115); put(61); put_num(4 + 4 * si);
+            put(32); put(104); put(61);                      // h=n0,n1,...
+            let c = 0;
+            while c < 9 fuel 9 {
+                put_num(load64(px_fan + 8 * (32 * m + 16 * si + c)));
+                put(44);
+                c = c + 1;
+            }
+            put(32); put(108); put(61);                      // l=shard loads
+            let sh = 0;
+            while sh < 4 + 4 * si fuel 8 {
+                put_num(load64(px_fan + 8 * (256 + 16 * m + 8 * si + sh)));
+                put(44);
+                sh = sh + 1;
+            }
+            si = si + 1;
+        }
+        m = m + 1;
+    }
+    put(10);
+    px_hk_put();
+    return 0;
+}
+
+// TL_PX_FAN's hot keys: the committer's work by key (mode 4), 16384
+// entries of 64 bytes (hash, count, slot flag, address 24 bytes, slot's
+// last 8 bytes), the top 16 printed.
+var px_hk: u64;
+
+fn px_hk_add(h: u64, a: u64, s: u64, k: u64) -> u64 {
+    if px_hk == 0 {
+        px_hk = nd_alloc(1048576);
+        let z = 0;
+        while z < 131072 fuel 131072 {
+            store64(px_hk + 8 * z, 0);
+            z = z + 1;
+        }
+    }
+    let i = h & 16383;
+    let n = 0;
+    while n < 64 fuel 64 {
+        let e = px_hk + 64 * i;
+        if load64(e + 8) == 0 {
+            store64(e, h);
+            store64(e + 8, 1);
+            store64(e + 16, 2 * k);
+            if s != 0 {
+                store64(e + 16, 2 * k + 1);
+                store64(e + 48, load64(s + 24));
+            }
+            store64(e + 24, load64(a));
+            store64(e + 32, load64(a + 8));
+            store64(e + 40, load64(a + 16));
+            return 0;
+        }
+        if load64(e) == h {
+            store64(e + 8, load64(e + 8) + 1);
+            return 0;
+        }
+        i = (i + 1) & 16383;
+        n = n + 1;
+    }
+    return 0;
+}
+
+@trusted("prints the top 16 of px_hk (16384 x 64 bytes, nd_alloc) when set") fn px_hk_put() -> u64 {
+    if px_hk == 0 {
+        return 0;
+    }
+    let t = 0;
+    while t < 24 fuel 24 {
+        let bi = 0;
+        let bc = 0;
+        let i = 0;
+        while i < 16384 fuel 16384 {
+            let c = load64(px_hk + 64 * i + 8);
+            if c > bc && c < 1099511627776 {
+                bc = c;
+                bi = i;
+            }
+            i = i + 1;
+        }
+        if bc == 0 {
+            return 0;
+        }
+        let e = px_hk + 64 * bi;
+        put(80); put(88); put(72); put(75); put(32);       // PXHK
+        put_num(bc);
+        put(32); put(107); put(61);                        // k=op kind
+        put_num(load64(e + 16) >> 1);
+        put(32);
+        put_hex(e + 24, 20);
+        if (load64(e + 16) & 1) == 1 {
+            put(32);
+            put_hex(e + 48, 8);
+        }
+        put(10);
+        store64(e + 8, bc + 1099511627776);                 // printed
+        t = t + 1;
+    }
+    return 0;
+}

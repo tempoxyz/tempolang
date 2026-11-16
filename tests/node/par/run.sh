@@ -45,6 +45,10 @@
 #     st_x_on) takes new entries by default (parx_xn>0) and none with
 #     TL_NOCOW=0, the same blk lines; TL_NOCOW=2 (overlay entries never
 #     found again) must break the chain.
+#     TL_PX_FAN=1 (the committer's shard fan-out counters, node/
+#     handler_par_tail.tl px_fan_rec) changes no blk line, and its mode 4
+#     histogram counts every record the committer applied (at least
+#     parx_rep).
 #  5. building in parallel: the voter driver (node_propose builds every
 #     block from its mempool, tests/node/val_full) over tests/node/devnet's
 #     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
@@ -168,6 +172,12 @@ done
 TL_NOCOW=2 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "nocow canary: caught (all_ok=$c)"; else echo "nocow canary: NOT caught"; fail=1; fi
+TL_PX_FAN=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+ok=$(sum all_ok "$OUT/x"); rep=$(sum parx_rep "$OUT/x")
+fan=$(sed -n 's/^PXFAN m=4 s=4 h=\([0-9,]*\) .*/\1/p' "$OUT/x" | tr ',' '\n' | awk '{ s += $1 } END { print s + 0 }')
+echo "parx fan: all_ok=$ok parx_rep=$rep fan_records=$fan"
+blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx fan: blk lines differ from sequential"; fail=1; }
+[ "$ok" = 1201 ] && [ "${rep:-0}" -gt 0 ] && [ "$fan" -ge "$rep" ] || { echo "parx fan: all_ok or fan_records wrong"; fail=1; }
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
 for p in 2 3 s4; do

@@ -55,6 +55,14 @@ fn exec_par_commit(rec: u64, env: u64) -> u64 {
     return 0;
 }
 
+@total fn exec_par_fanmode(on: u64) -> u64 {
+    return 0;
+}
+
+@total fn exec_par_fan_put() -> u64 {
+    return 0;
+}
+
 @total fn exec_par_ostat(i: u64) -> u64 {
     return 0;
 }
