@@ -2062,6 +2062,18 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vpx_hand` | node/vpx.tl's vpx_hand (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vpx_init` | node/vpx.tl's vpx_init (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vpx_want` | node/vpx.tl's vpx_want (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_lane_in` | node/val_mp.tl's vg_mp_lane_in (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_tick` | node/val_mp.tl's vg_mp_tick (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_seen` | node/val_mp.tl's vg_mp_seen (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_kick` | node/val_mp.tl's vg_mp_kick (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_prop` | node/val_mp.tl's vg_mp_prop (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_sb_count` | node/val_mp.tl's vg_sb_count (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgm_sb_pms` | node/val_mp.tl calls vg_sb_pms from @legacy code |
+| `src-tl/node/val_glue.tl` | `vgm_can_log` | node/val_mp.tl calls vg_can_log from @legacy code |
+| `src-tl/node/val_glue.tl` | `vgm_sb_build` | node/val_mp.tl calls vg_sb_build from @legacy code |
+| `src-tl/node/val_glue.tl` | `vgm_sb_write` | node/val_mp.tl calls vg_sb_write from @legacy code |
+| `src-tl/node/val_glue.tl` | `vgm_sb_ok` | node/val_mp.tl calls vg_sb_ok from @legacy code |
+| `src-tl/node/val_glue.tl` | `vgm_sb_seal` | node/val_mp.tl calls vg_sb_seal from @legacy code |
 | `src-tl/node/val_glue.tl` | `vgl_vpx_wm_tick` | node/vpx.tl's vpx_wm_tick (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_gossip_in_job` | node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet) |
@@ -3152,8 +3164,35 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   versions leave a tail of a few hundred transfers that land late (lane
   transactions refused, struck, retried); tlnet with TL_MP=400 passes on
   this version (29-30 child lanes taken per validator, 0 disagreements).
+  lane/mp3 (vg_mp_* moved to node/val_mp.tl, @legacy, behind val_glue's
+  vgl_mp_* and vgm_* wrappers) measures it with every mempool file
+  pre-filled before the start (tl-validator-full.sh MEMPOOL_PRE, mixnet
+  TL_MEMPOOL_PRE: 100,000 pre-signed transfers, gossip off, no intake
+  limit), 4G gas on every arm, N=3 interleaved on the Hand. Two late
+  tails were the builder's, not the lanes': a build struck every entry
+  it left out, so one whose predecessor was in another lane or cut (its
+  nonce above the sender's) was dropped after three blocks and held every
+  later nonce of its sender back (propose.tl pr_strike now strikes only
+  at the sender's nonce, vt_n_build_early counts the rest); and a
+  validator that came up to a full pool selected all of it, spent the
+  deadline setting up, sealed one transaction, and with no cost measured
+  (under PR_EST_MIN) did the same for good: main built one-transaction
+  blocks on three of four validators (selections now take at most
+  PR_COLD, 4,096, until a build is measured). Landed tx/s over the whole
+  load (to its last transfer), t90 in s: main 1.5k/5.1k/4.3k (t90
+  65/18/21); main with both fixes (lane/mp3, TL_MP off) 7.4k/8.6k/9.0k
+  (t90 11.4/9.8/9.6); TL_MP=400 2.8k/3.0k/2.7k (t90 9.5/7.3/13.4);
+  TL_MP_SPEC=0 4.3k/3.0k/2.9k (t90 9.0/10.4/10.2). The lanes land the
+  bulk as fast as one fixed proposer, but every mp run leaves one
+  partition behind (one validator's lane: 2.9-4.3k of the last 5% from
+  that partition, 3-25 s late): its lanes miss the other validators'
+  unions (it built 81-88k lane transactions against 17-34k on the
+  others, the same partition again and again), so its partition lands
+  only in its own views and the 4th-view full builds, among 93-101
+  empty unions. tlnet with TL_MP=400 and val_full (canaries) pass.
   TL_MP stays off by default. Box run: q/bj-multi-prop.sh (in the
-  workspace; MP_REF lane/mp2, arm mpns for TL_MP_SPEC=0).
+  workspace; MP_REF lane/mp3, 60k/90k/120k offered, 4G gas on every arm,
+  N=3, arm mpns for TL_MP_SPEC=0).
   Past TL_GOSSIP_DEEP a pool stops gossiping its own clients'
   transactions, and holding it drops peers' copies (node/val_rpc.tl
   vr_backlog), so each validator holds the senders of every partition
