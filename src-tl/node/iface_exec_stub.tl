@@ -143,4 +143,12 @@ fn exec_par_kput(tab: u64, x: u64, w: u64) -> u64 {
 fn exec_par_cls(rec: u64, tabs: u64, stride: u64, n: u64, w: u64) -> u64 {
     return 2;
 }
+
+fn exec_par_pforeign(rec: u64, tab: u64, buf: u64, cap: u64) -> u64 {
+    return cap + 1;
+}
+
+@total fn exec_par_trusted(on: u64) -> u64 {
+    return 0;
+}
 @legacy;

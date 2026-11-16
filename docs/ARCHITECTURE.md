@@ -2923,6 +2923,36 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   height h+1 built while the union of h is sealed (on the voted parent,
   as speculative builds are), which this does not do yet. Box run:
   q/bj-subblock.sh (in the workspace).
+- **Partitioned commit of a union (TL_PCOMMIT=k, off by default)**: at
+  a union's first record the leader forks k committers (node/import.tl
+  imp_pc_*); committer c checks the records whose sender's last 8 bytes
+  (LE) are c mod k, on its copy of the state. Each walks every record in
+  order: another partition's record puts its write keys in the fork's
+  table and adds its delta-window sums to its copy (exec_par_pforeign); an
+  own record whose plain reads miss that table (exec_par_cls) is
+  committed in full on the copy, and the verdict (clean, or back) goes in
+  a shared word per record. The leader applies each clean record's writes,
+  logs and gas in the block's order without its read checks
+  (exec_par_trusted; a delta-window slot is still summed on the leader's
+  own value), so receipts and roots are the leader's; from the first
+  record sent back, a transaction that is not the next record, or a dead
+  fork, it stops the forks and commits the rest as before. Shared keys
+  (fees, supply, hot balances) are delta-window slots or exact reads that
+  send the record back, so the block is the one the single committer
+  builds: scripts/node-build/bench.sh SB=4 chains (4 unions of 32,768
+  transfers; and BH=1, 52 blocks, 6 records refused) are byte-identical
+  at k=1, 2 and 4, and TL_PCOMMIT_CANARY=1 (the table check dropped)
+  changes BH=1's blocks 50 to 52. The SB line counts pc_ok (records
+  applied on a fork's verdict) and pc_back. It is slower, so it stays off:
+  on the Hand (5 CPUs, N=3) a union's commit takes 234 ms at k=1, 268 at
+  k=2 and 396 at k=4 (union 571, 640, 821 ms). Each fork walks all 32,768
+  records (another partition's keys and sums cost about what the leader's
+  checks do), forking the node's state costs 16 to 30 ms, and the leader's
+  unchecked apply alone is about 107 ms against 168 checked; per-block
+  forks would cost replay more than its blocks take, so the replay
+  committer is unchanged (Moderato 350001-355000: all_ok=5000 at k=4,
+  3278-3459 Mgas/s either way). Box run: q/bj-par-commit.sh (in the
+  workspace).
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and

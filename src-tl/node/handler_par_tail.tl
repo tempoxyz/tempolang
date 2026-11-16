@@ -510,7 +510,13 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
     }
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
-        if fast == 1 && k < PX_W_DESTROY && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1 || px_canary == 4) {
+        if px_tm == 1 && k < PX_W_DESTROY {
+            // partitioned commit: checked by its forked committer
+            if k == PX_R_SLOT && (load64(p + 112) & 1) == 1 && px_rsum(p, t, dk) != 0 {
+                return IF_INVALID;
+            }
+            k = 0;
+        } else if fast == 1 && k < PX_W_DESTROY && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1 || px_canary == 4) {
             // sharded commit: no other worker wrote the key (exec_par_cls;
             // TL_PAR_CANARY=4: its delta-window slots unchecked too, their
             // writes taken as recorded)
@@ -782,7 +788,7 @@ fn exec_par_wkeys(rec: u64, out: u64, cap: u64) -> u64 {
 
 // An owner table part at tab: word 0 its capacity (a power of 2), then from
 // tab + 64 16-byte cells: key word, writers (bit w a plain write by worker
-// w, bit 16 + w a delta-window one).
+// w, bit 16 + w a delta-window one). exec_par_kput is 1 for a new key.
 fn exec_par_kinit(tab: u64, cap: u64) -> u64 {
     store64(tab, cap);
     let i = 0;
@@ -807,7 +813,7 @@ fn exec_par_kput(tab: u64, x: u64, w: u64) -> u64 {
         if e == 0 {
             store64(c, key);
             store64(c + 8, bit);
-            return 0;
+            return 1;
         }
         if e == key {
             store64(c + 8, load64(c + 8) | bit);
@@ -886,6 +892,115 @@ fn exec_par_cls(rec: u64, tabs: u64, stride: u64, n: u64, w: u64) -> u64 {
         p = p + px_oplen(p);
     }
     return 1;
+}
+
+// ---- partitioned commit (node/import.tl imp_pc_*, TL_PCOMMIT) ------------
+// A union's records split by sender among forked committers, each checking
+// the reads of its own partition's records on its copy of the state while
+// the committer applies every record's writes in order (exec_par_trusted).
+// A copy lacks the other partitions' writes: their keys go in its table
+// (exec_par_kput, writer 0) and an own record reading one is sent back
+// (exec_par_cls with w 1), save their delta-window sums, which it adds as
+// the committer will (exec_par_fadd), so its delta-window checks see the
+// committer's values.
+
+// The record at rec's write of slot (a20, k32): its entry, 0 when none.
+@span(a20, 20, k32, 32) fn px_wslot(rec: u64, a20: u64, k32: u64) -> u64 {
+    let p = rec + 32;
+    while load64(p) != PX_END fuel 1048576 {
+        if load64(p) == PX_W_SLOT && px_eq20(p + 8, a20) == 1 && px_eq32(p + 32, k32) == 1 {
+            return p;
+        }
+        p = p + px_oplen(p);
+    }
+    return 0;
+}
+
+// Another partition's record at rec, on a forked committer's copy: each
+// delta-window slot it writes gains what the record's write adds to its
+// read, in the deferred table when the slot is there, else in the node.
+fn exec_par_fadd(rec: u64) -> u64 {
+    if px_t == 0 {
+        px_t = nd_alloc(128 + 16 * 96);
+    }
+    let t = px_t;
+    let p = rec + 32;
+    while load64(p) != PX_END && load64(p) < PX_W_DESTROY fuel 1048576 {
+        if load64(p) == PX_R_SLOT && (load64(p + 112) & 1) == 1 {
+            let q = px_wslot(rec, p + 16, p + 40);
+            if q != 0 {
+                px_dsub(t, q + 64, p + 80, t + 64);
+                let e = px_fd_find(p + 16, p + 40);
+                if e != 0 {
+                    px_dadd(e + 56, e + 56, t, t + 64);
+                } else {
+                    state_sload(p + 16, p + 40, t + 32);
+                    px_dadd(t + 32, t + 32, t, t + 64);
+                    if state_sstore(p + 16, p + 40, t + 32) == IF_UNAVAILABLE {
+                        return IF_UNAVAILABLE;
+                    }
+                }
+            }
+        }
+        p = p + px_oplen(p);
+    }
+    px_dirty = 1;
+    return IF_OK;
+}
+
+// Another partition's record at rec: its writes' keys into the table tab
+// (writer 0; buf: cap words of scratch), its delta-window sums added
+// (exec_par_fadd); the count of new keys, above cap when they did not fit.
+fn exec_par_pforeign(rec: u64, tab: u64, buf: u64, cap: u64) -> u64 {
+    let n = exec_par_wkeys(rec, buf, cap);
+    if n > cap {
+        return n;
+    }
+    let c = 0;
+    let i = 0;
+    while i < n fuel 1048576 {
+        c = c + exec_par_kput(tab, load64(buf + 8 * i), 0);
+        i = i + 1;
+    }
+    if exec_par_fadd(rec) != IF_OK {
+        return cap + 1;
+    }
+    return c;
+}
+
+// Committer: on 1 the next records' reads go unchecked, a forked
+// committer having checked them (partitioned commit); their delta-window
+// slots still read the committer's values, for the sums.
+var px_tm: u64;
+
+@total fn exec_par_trusted(on: u64) -> u64 {
+    px_tm = on;
+    return 0;
+}
+
+// A trusted record's delta-window slot read at p: its gain over the
+// recorded value, as px_dchk keeps it, unchecked.
+fn px_rsum(p: u64, t: u64, dk: u64) -> u64 {
+    let e = px_fd_find(p + 16, p + 40);
+    if e != 0 {
+        ev_move(t, e + 56, 32);
+    } else {
+        e = px_bw_find(PX_W_SLOT, p + 16, p + 40);
+        if e != 0 {
+            ev_move(t, e + 64, 32);
+        } else {
+            state_sload(p + 16, p + 40, t);
+        }
+    }
+    if px_dn >= 16 {
+        return IF_INVALID;
+    }
+    let d = dk + 96 * px_dn;
+    ev_move(d, p + 16, 24);
+    ev_move(d + 32, p + 40, 32);
+    px_dsub(d + 64, t, p + 80, t + 64);
+    px_dn = px_dn + 1;
+    return 0;
 }
 
 // Worker: the fast-commit index of the record at rec, written at out (room

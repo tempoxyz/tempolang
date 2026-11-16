@@ -113,7 +113,7 @@ var nb_sb_pmax: u64;
 var nb_sb_psum: u64;
 var nb_sb_uni: u64;
 var nb_sb_ptx: u64;
-var nb_w2: [u8; 160] = "SB parts part_max_us part_sum_us union_us part_tx built_tx_s union_tx_s round_tx_s rep rerun norec at_ms sel_ms bld_ms ";
+var nb_w2: [u8; 160] = "SB parts part_max_us part_sum_us union_us part_tx built_tx_s union_tx_s round_tx_s rep rerun norec at_ms sel_ms bld_ms pc_ok pc_back ";
 
 fn nb_sbw(k: u64, v: u64) -> u64 {
     let i = 0;
@@ -1810,6 +1810,8 @@ fn main() -> u64 {
         nb_sbw(12, pr_sb_tat);
         nb_sbw(13, pr_sb_tsel);
         nb_sbw(14, pr_sb_tbld);
+        nb_sbw(15, imp_pc_ok);
+        nb_sbw(16, imp_pc_back);
         put('
 ');
     }
