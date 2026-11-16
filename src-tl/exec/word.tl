@@ -487,7 +487,7 @@ const W_CDR = 93;
 // ---- digits (base 2^32) and Knuth D ----
 
 // The 8 digits of word a at scratch cell cb.
-@total @pre(cb <= 120) fn w_todig(cb: u64, a: u64) -> u64 {
+@total @span(a, 32) @pre(cb <= 120) fn w_todig(cb: u64, a: u64) -> u64 {
     let k = 0;
     while k < 4 fuel 4 {
         let l = w_ld(a, k);
@@ -724,7 +724,7 @@ const W_CDR = 93;
     return w_fromdig(d, W_CDQ);
 }
 
-@total fn w_mod(d: u64, a: u64, b: u64) -> u64 {
+@total @span(d, 32, a, 32, b, 32) fn w_mod(d: u64, a: u64, b: u64) -> u64 {
     if w_fits64(a) != 0 && w_fits64(b) != 0 {
         let bv = w_ld(b, 0);
         if bv == 0 {
@@ -741,7 +741,7 @@ const W_CDR = 93;
 @total @span(d, 32, a, 32, b, 32) fn w_sdiv(d: u64, a: u64, b: u64) -> u64 {
     return w_sdiv_s(w_s(), d, a, b);
 }
-@total @span(s, 1024) fn w_sdiv_s(s: u64, d: u64, a: u64, b: u64) -> u64 {
+@total @span(s, 1024, d, 32, a, 32, b, 32) fn w_sdiv_s(s: u64, d: u64, a: u64, b: u64) -> u64 {
     let sa = w_ld(a, 3) >> 63;
     let sb = w_ld(b, 3) >> 63;
     let ta = s + W_T1;
@@ -766,7 +766,7 @@ const W_CDR = 93;
 @total @span(d, 32, a, 32, b, 32) fn w_smod(d: u64, a: u64, b: u64) -> u64 {
     return w_smod_s(w_s(), d, a, b);
 }
-@total @span(s, 1024) fn w_smod_s(s: u64, d: u64, a: u64, b: u64) -> u64 {
+@total @span(s, 1024, d, 32, a, 32, b, 32) fn w_smod_s(s: u64, d: u64, a: u64, b: u64) -> u64 {
     let sa = w_ld(a, 3) >> 63;
     let sb = w_ld(b, 3) >> 63;
     let ta = s + W_T1;
@@ -808,7 +808,7 @@ const W_CDR = 93;
 @total @span(d, 32, a, 32, b, 32, n, 32) fn w_addmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
     return w_addmod_s(w_s(), d, a, b, n);
 }
-@total @span(s, 1024) fn w_addmod_s(s: u64, d: u64, a: u64, b: u64, n: u64) -> u64 {
+@total @span(s, 1024, d, 32, a, 32, b, 32, n, 32) fn w_addmod_s(s: u64, d: u64, a: u64, b: u64, n: u64) -> u64 {
     let c = w_add_c(s, a, b);
     w_todig(W_CDU, s);
     w_ss(W_CDU + 8, c);
@@ -819,7 +819,7 @@ const W_CDR = 93;
 @span(d, 32, a, 32, b, 32, n, 32) fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
     return w_mulmod_s(w_s(), d, a, b, n);
 }
-@span(s, 1024) fn w_mulmod_s(s: u64, d: u64, a: u64, b: u64, n: u64) -> u64 {
+@span(s, 1024, d, 32, a, 32, b, 32, n, 32) fn w_mulmod_s(s: u64, d: u64, a: u64, b: u64, n: u64) -> u64 {
     w_mulp(a, b, 1);
     let p = s + W_P;
     w_todig(W_CDU, p);
@@ -829,7 +829,7 @@ const W_CDR = 93;
 }
 
 // Number of significant bits of a.
-@total fn w_bitlen(a: u64) -> u64 {
+@total @span(a, 32) fn w_bitlen(a: u64) -> u64 {
     let c = 0;
     while c < 4 fuel 4 {
         let k = 4 - c;
@@ -842,10 +842,10 @@ const W_CDR = 93;
     return 0;
 }
 
-@total fn w_exp(d: u64, base: u64, e: u64) -> u64 {
+@total @span(d, 32, base, 32, e, 32) fn w_exp(d: u64, base: u64, e: u64) -> u64 {
     return w_exp_s(w_s(), d, base, e);
 }
-@total @span(s, 1024) fn w_exp_s(s: u64, d: u64, base: u64, e: u64) -> u64 {
+@total @span(s, 1024, d, 32, base, 32, e, 32) fn w_exp_s(s: u64, d: u64, base: u64, e: u64) -> u64 {
     let r = s + W_T1;
     let b = s + W_T2;
     let x = s + W_T3;
@@ -869,7 +869,7 @@ const W_CDR = 93;
     return w_copy(d, r);
 }
 
-@total fn w_signext(d: u64, b: u64, x: u64) -> u64 {
+@total @span(d, 32, b, 32, x, 32) fn w_signext(d: u64, b: u64, x: u64) -> u64 {
     if w_fits64(b) == 0 {
         return w_copy(d, x);
     }
@@ -904,7 +904,7 @@ const W_CDR = 93;
     return 0;
 }
 
-@total fn w_byte(d: u64, i: u64, x: u64) -> u64 {
+@total @span(d, 32, i, 32, x, 32) fn w_byte(d: u64, i: u64, x: u64) -> u64 {
     if w_fits64(i) == 0 {
         return w_zero(d);
     }
@@ -933,7 +933,7 @@ const W_CDR = 93;
     return fill;
 }
 
-@total fn w_shl(d: u64, shift: u64, v: u64) -> u64 {
+@total @span(d, 32, shift, 32, v, 32) fn w_shl(d: u64, shift: u64, v: u64) -> u64 {
     if w_fits64(shift) == 0 {
         return w_zero(d);
     }
@@ -964,7 +964,7 @@ const W_CDR = 93;
 }
 
 // Logical (fill 0) or arithmetic (fill all ones) right shift.
-@total fn w_shr_fill(d: u64, shift: u64, v: u64, fill: u64) -> u64 {
+@total @span(d, 32, shift, 32, v, 32) fn w_shr_fill(d: u64, shift: u64, v: u64, fill: u64) -> u64 {
     if w_fits64(shift) == 0 {
         return w_store4(d, fill, fill, fill, fill);
     }
@@ -990,11 +990,11 @@ const W_CDR = 93;
     return 0;
 }
 
-@total fn w_shr(d: u64, shift: u64, v: u64) -> u64 {
+@total @span(d, 32, shift, 32, v, 32) fn w_shr(d: u64, shift: u64, v: u64) -> u64 {
     return w_shr_fill(d, shift, v, 0);
 }
 
-@total fn w_sar(d: u64, shift: u64, v: u64) -> u64 {
+@total @span(d, 32, shift, 32, v, 32) fn w_sar(d: u64, shift: u64, v: u64) -> u64 {
     let fill = 0;
     if (w_ld(v, 3) >> 63) != 0 {
         fill = W_ONES;
@@ -1002,7 +1002,7 @@ const W_CDR = 93;
     return w_shr_fill(d, shift, v, fill);
 }
 
-@total fn w_clz(d: u64, a: u64) -> u64 {
+@total @span(d, 32, a, 32) fn w_clz(d: u64, a: u64) -> u64 {
     let bl = w_bitlen(a);
     if bl > 256 {
         rt_fatal(99); return 0;
@@ -1161,7 +1161,7 @@ const W_CDR = 93;
 }
 
 // Number of significant bytes of a.
-@total fn w_bytelen(a: u64) -> u64 {
+@total @span(a, 32) fn w_bytelen(a: u64) -> u64 {
     return ((w_bitlen(a) & 511) + 7) / 8;
 }
 
