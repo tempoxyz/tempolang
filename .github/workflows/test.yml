@@ -62,10 +62,31 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: bash scripts/test.sh
 
+  # The node scorecard (scripts/scorecard.sh): hand-written, checked,
+  # proven-generated and @trusted lines of the validator and follower,
+  # forwarders and duplicate definitions, against the ratchet in
+  # docs/scorecard.txt (counts may only go down). tlc meter0 only lexes:
+  # seconds, no node build.
+  scorecard:
+    name: scorecard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Secure runner
+        uses: tempoxyz/gh-actions/actions/secure-runner@763efe11a9d8333bcbf0bb2f5ab80f21961c48fd # 2026-11-02T08-44-18Z-763efe11
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: scorecard
+        run: sh scripts/scorecard.sh --check
+
   ci-gate:
     name: CI Gate
     if: always()
-    needs: [test]
+    needs: [test, scorecard]
     runs-on: ubuntu-latest
     permissions:
       contents: read
