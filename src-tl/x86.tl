@@ -83,7 +83,7 @@ var asm_fix_label: [u64; ASM_MAX_FIXUPS];
 // them (exit 1), not a bare exit status.
 var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error: more labels than ASM_MAX_LABELS\n\0error: more jumps than ASM_MAX_FIXUPS\n\0";
 
-@trusted("raw write(2) of asm_full_msg[i..e], e <= 128") fn asm_full(k: u64) -> u64 {
+@total fn asm_full(k: u64) -> u64 {
     let i = 0;
     let n = 0;
     while n < k && i < 128 fuel 128 {

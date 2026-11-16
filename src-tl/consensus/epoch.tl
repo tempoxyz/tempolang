@@ -73,7 +73,9 @@ var ep_s_hasshare: u64;
 var ep_s_share: u64;
 var ep_s_out: u64;
 var ep_s_outn: u64;
-var ep_sbuf: u64;
+// The state file image (EP_SCAP + 256 bytes), a global so sys_write_file
+// and ep_readall see its span.
+var ep_sbuf: [u8; 33024];
 var ep_magic: [u8; 8] = "TLEPOCH";
 @range(9) var ep_dig: [u64; 24];
 var ep_pathn: u64;          // the byte length of the last ep_path string
@@ -624,26 +626,13 @@ fn ep_hdr(b: u64, n: u64) -> u64 {
 
 const EP_SBUF = 33024;    // EP_SCAP + 256: ep_sbuf's bytes
 
-fn ep_sinit() -> u64 {
-    if ep_sbuf == 0 {
-        ep_sbuf = mem_alloc8(EP_SBUF);
-    }
-    return 0;
-}
-
-@trusted("ep_sbuf is 0 or the EP_SBUF-byte mapping ep_sinit made (its only assignment); halts on 0") @span(return, EP_SBUF) fn ep_sb() -> u64 {
-    if ep_sbuf == 0 { rt_fatal(70); return 0; }
-    return ep_sbuf;
-}
-
 // State file: "TLEPOCH" 0, epoch, boundary 32, has share, share 32,
 // outcome length, outcome, sha256 of everything before it (32).
 @span(path, pn, bound, 32, share, 32, out, n) fn ep_save(path: u64, pn: u64, epoch: u64, bound: u64, hs: u64, share: u64, out: u64, n: u64) -> u64 {
-    ep_sinit();
     if n > EP_SCAP {
         return 0;
     }
-    let s = ep_sb();
+    let s = bufaddr(ep_sbuf);
     if s >= EP_AMAX {
         rt_fatal(70);
         return 0;
@@ -697,8 +686,7 @@ fn ep_sinit() -> u64 {
 }
 
 fn ep_load(path: u64) -> u64 {
-    ep_sinit();
-    let s = ep_sb();
+    let s = bufaddr(ep_sbuf);
     if s >= EP_AMAX {
         rt_fatal(70);
         return 0;

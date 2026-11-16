@@ -99,7 +99,7 @@ var dk_r: u64;
 var dk_share: u64;
 var dk_reply: u64;
 var dk_jfd: u64;
-var dk_jrec: u64;
+var dk_jrec: [u8; 6464];    // DK_JRECN: one journal record
 
 var dk_on: u64;
 var dk_epoch: u64;
@@ -271,10 +271,6 @@ fn dk_hexval(c: u64) -> u64 {
     if dk_reply == 0 { rt_fatal(70); return 0; }
     return dk_reply;
 }
-@trusted("dk_jrec is 0 or the DK_JRECN-byte mapping dk_init made (its only assignment); halts on 0") @span(return, DK_JRECN) fn dk_jrec_m() -> u64 {
-    if dk_jrec == 0 { rt_fatal(70); return 0; }
-    return dk_jrec;
-}
 @trusted("dk_pub is 0 or the DK_PUBN-byte mapping dk_init made (its only assignment); halts on 0") @span(return, DK_PUBN) fn dk_pub_m() -> u64 {
     if dk_pub == 0 { rt_fatal(70); return 0; }
     return dk_pub;
@@ -319,7 +315,6 @@ fn dk_hexval(c: u64) -> u64 {
     dk_r = mem_alloc8(32);
     dk_share = mem_alloc8(32);
     dk_reply = mem_alloc8(128);
-    dk_jrec = mem_alloc8(DK_JRECN);
     dk_pub = mem_alloc8(DK_PUBN);
     dk_priv = mem_alloc8(DK_32N);
     dk_ack = mem_alloc8(DK_64N);
@@ -679,8 +674,12 @@ fn dk_persist(d: u64) -> u64 {
     if dk_jfd == 0 {
         return 0;
     }
-    let r = dk_jrec_m();
+    let r = bufaddr(dk_jrec);
     let pl = dk_publen[d];
+    if pl > DK_PUBCAP {
+        rt_fatal(70);
+        return 0;
+    }
     ep_put64(r, dk_epoch);
     ep_put64(r + 8, d);
     ep_put64(r + 16, pl);

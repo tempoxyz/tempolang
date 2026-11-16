@@ -167,7 +167,7 @@ var err_dig: [u8; 20];
     return 0;
 }
 
-@trusted("raw write(2) of err_buf[0..n_err], n_err <= 128") fn err_flush() -> u64 {
+@total fn err_flush() -> u64 {
     write(2, err_buf, 0, n_err);
     return 0;
 }
