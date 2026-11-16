@@ -1522,6 +1522,7 @@ var pr_rq: u64;                   // 1: the receipts process runs
 var pr_wpos: u64;                 // committer: next byte position (monotonic)
 var pr_pos: u64;                  // committer: the block being written
 var pr_pub: u64;                  // committer: blocks published
+var pr_wr: u64;                   // committer: blocks written into the ring
 var pr_dead: u64;                 // committer: a root or receipts process stopped
 var pr_waits: u64;                // committer: waits for room (stats)
 var pr_wait_us: u64;
@@ -1643,9 +1644,9 @@ var pr_can: u64;
         if ok == 1 {
             break;
         }
-        if pr_pub < ta_shipped {
+        if pr_pub < pr_wr {
             // held blocks (TL_TA_HOLD): out now, so room can come back
-            pr_pub = ta_shipped;
+            pr_pub = pr_wr;
             pr_st(PR_SHIP, pr_pub);
         }
         if t0 == 0 {
@@ -1680,6 +1681,7 @@ var pr_can: u64;
 // Committer: block ta_shipped's message (need bytes at pr_pos) written.
 @trusted("the ring position: need is at most TA_CAP (ta_ship)") fn pr_publish(need: u64) -> u64 {
     pr_wpos = pr_pos + need;
+    pr_wr = ta_shipped;
     if ta_hold == 0 {
         pr_pub = ta_shipped;
         pr_st(PR_SHIP, pr_pub);
@@ -2404,6 +2406,7 @@ var pr_can: u64;
     pr_ring = pr_map(pr_rcap, 1);
     pr_wpos = 0;
     pr_pub = 0;
+    pr_wr = 0;
     pr_dead = 0;
     pr_waits = 0;
     pr_wait_us = 0;
@@ -2448,7 +2451,8 @@ var pr_can: u64;
 // root processes' last check and the receipts process.
 @trusted("wait4 on the verifier and the receipts process; raw loads of the shared page and the control page") fn pr_finish() -> u64 {
     let tf = imp_now_us();
-    pr_pub = ta_shipped;
+    // the blocks written (after a stop, the dropped ones never were)
+    pr_pub = pr_wr;
     pr_st(PR_SHIP, pr_pub);
     pr_st(PR_EOF, 1);
     let st = ta_tmp;
@@ -2492,9 +2496,9 @@ var pr_can: u64;
         pr_idle_us = pr_idle_us + pr_ld(PR_TM + 64 * w + 16);
         w = w + 1;
     }
-    if ta_bad == 0 && (ta_checked != ta_shipped || (load64(st) & 65535) != 0) {
-        ta_bad = 1;
-    }
+    // a bad receipts root or bloom (an earlier block than a bad state
+    // root's wins), then a stop with no verdict: a crash, or blocks shipped
+    // past one (bad 1, block 0)
     if pr_rq == 1 {
         let rb = load64(ta_shm + 40);
         let rf = load64(ta_shm + 48);
@@ -2510,6 +2514,9 @@ var pr_can: u64;
         if rc < ta_checked {
             ta_checked = rc;
         }
+    }
+    if ta_bad == 0 && (ta_checked != ta_shipped || (load64(st) & 65535) != 0) {
+        ta_bad = 1;
     }
     return ta_bad;
 }
