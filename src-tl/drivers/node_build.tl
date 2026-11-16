@@ -91,6 +91,121 @@ var nb_k: u64;
 const NB_BN = 65536;
 var nb_bt: u64;             // per block: transactions (NB_BN x 8)
 
+// SB (argument 9, 0: off): sub-blocks (node/val_glue.tl vg_sb_*) offline.
+// Each block's pool is split among SB partitions by sender; each
+// partition's sub-block is built (propose.tl pr_subblock, every
+// transaction recorded) as SB validators would build theirs at once, here
+// one after another, each timed; then the union of their transactions, in
+// the order (block + j) mod SB, is executed with their records
+// (node/import.tl imp_sb_commit) and sealed as the leader would seal it
+// (pr_end), and finalized as any block. Prints "SB" with the partitions'
+// slowest and summed build time, the union's, and the transactions a
+// second: built_tx_s over the slowest partition (what SB builders build
+// at once), union_tx_s over the union, round_tx_s over both.
+const NB_SBN = 8;
+const NB_SBR = 268435456;
+var nb_sb: u64;
+var nb_sbrec: u64;
+var nb_sbsel: [u64; PR_MAXTX];
+var nb_sbrk: [u64; PR_MAXTX];
+var nb_sbn: u64;
+var nb_sb_pmax: u64;
+var nb_sb_psum: u64;
+var nb_sb_uni: u64;
+var nb_sb_ptx: u64;
+var nb_w2: [u8; 160] = "SB parts part_max_us part_sum_us union_us part_tx built_tx_s union_tx_s round_tx_s rep rerun norec at_ms sel_ms bld_ms ";
+
+fn nb_sbw(k: u64, v: u64) -> u64 {
+    let i = 0;
+    let n = 0;
+    while i < 160 && n < k fuel 160 {
+        if nb_w2[i] == 32 {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    put(' ');
+    while i < 160 && nb_w2[i] != 32 fuel 160 {
+        put(nb_w2[i]);
+        i = i + 1;
+    }
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
+    let np = nb_sb;
+    if np == 0 || np > NB_SBN {
+        return 0;
+    }
+    let rp = 0;
+    nb_sbn = 0;
+    nb_sb_pmax = 0;
+    nb_sb_psum = 0;
+    let j = 0;
+    while j < np fuel NB_SBN {
+        let q = (num + j) % np;
+        pr_sb_np = np;
+        pr_sb_mask = 1 << q;
+        pr_sb_cap = 0;
+        let t0 = nb_us();
+        let v = pr_subblock(bh, num, ts);
+        let dt = nb_us() - t0;
+        pr_sb_np = 0;
+        if dt > nb_sb_pmax {
+            nb_sb_pmax = dt;
+        }
+        nb_sb_psum = nb_sb_psum + dt;
+        if v == 1 {
+            let k = pr_nsel;
+            let m = nb_sbn;
+            let i = 0;
+            while i < k && m < PR_MAXTX fuel PR_MAXTX {
+                nb_sbsel[m] = pr_sel[i];
+                nb_sbrk[m] = 0;
+                let rl = imp_sb_rln[i];
+                if rl > 0 && rp + rl <= NB_SBR {
+                    mem_copy(nb_sbrec + rp, imp_sb_rbuf + imp_sb_rof[i] - 1, rl);
+                    nb_sbrk[m] = nb_sbrec + rp;
+                    rp = rp + ((rl + 7) & 18446744073709551608);
+                }
+                m = m + 1;
+                i = i + 1;
+            }
+            nb_sb_ptx = nb_sb_ptx + m - nb_sbn;
+            nb_sbn = m;
+        }
+        j = j + 1;
+    }
+    // the leader: nothing of its own to select, the union with its records
+    let t1 = nb_us();
+    pr_sb_np = np;
+    pr_sb_mask = 0;
+    pr_sb_cap = 1;
+    let ok = pr_begin(bh, num, ts);
+    pr_sb_np = 0;
+    pr_sb_cap = 0;
+    if ok != 1 {
+        return 0;
+    }
+    pr_sb_ustart();
+    let i = 0;
+    while i < nb_sbn fuel PR_MAXTX {
+        if pr_sb_take(nb_sbsel[i], nb_sbrk[i]) == 0 {
+            break;
+        }
+        i = i + 1;
+    }
+    imp_sb_n = pr_nsel;
+    pr_sb_union = 1;
+    let r = pr_end(bh, num, out);
+    pr_sb_union = 0;
+    imp_sb_n = 0;
+    nb_sb_uni = nb_us() - t1;
+    return r;
+}
+
 fn nb_us() -> u64 {
     syscall6(228, 1, nb_clk, 0, 0, 0, 0);
     return load64(nb_clk) * 1000000 + load64(nb_clk + 8) / 1000;
@@ -1497,6 +1612,14 @@ fn main() -> u64 {
     nb_pull();
     let pm = nb_arg(6, 0);
     nbk_on = nb_arg(8, 0);
+    nb_sb = nb_arg(9, 0);
+    if nb_sb > NB_SBN {
+        nb_sb = NB_SBN;
+    }
+    if nb_sb > 0 {
+        nb_sbrec = arena_alloc(NB_SBR);
+        pr_bcap = 1;
+    }
     nbk_lag = imp_env(bufaddr(nb_ek1), 12, 0);
     nbk_kill = imp_env(bufaddr(nb_ek2), 13, 0);
     nbk_badb = imp_env(bufaddr(nb_ek3), 12, 0);
@@ -1528,6 +1651,9 @@ fn main() -> u64 {
     let t_cls = 0;
     let t_lres = 0;
     let t_merge = 0;
+    let t_sbmax = 0;
+    let t_sbsum = 0;
+    let t_sbuni = 0;
     let t_exec = 0;
     let t_root = 0;
     let t_seal = 0;
@@ -1558,7 +1684,15 @@ fn main() -> u64 {
         num = num + 1;
         ts = ts + bms;
         mem_copy(bh, vt_tip, 32);
-        let pr = node_propose(bh, num, ts, out);
+        let pr = 0;
+        if nb_sb > 0 {
+            pr = nb_sb_propose(bh, num, ts, out);
+            t_sbmax = t_sbmax + nb_sb_pmax;
+            t_sbsum = t_sbsum + nb_sb_psum;
+            t_sbuni = t_sbuni + nb_sb_uni;
+        } else {
+            pr = node_propose(bh, num, ts, out);
+        }
         let td = nb_us();
         let k = pr_nsel;
         let len = pr_p;
@@ -1650,6 +1784,25 @@ fn main() -> u64 {
     }
     let total = t_admit + t_rec + t_prop + t_fin;
     let sel = t_cls + t_lres + t_merge;
+    if nb_sb > 0 {
+        put('S'); put('B');
+        nb_sbw(1, nb_sb);
+        nb_sbw(2, t_sbmax);
+        nb_sbw(3, t_sbsum);
+        nb_sbw(4, t_sbuni);
+        nb_sbw(5, nb_sb_ptx);
+        nb_sbw(6, ntx * 1000000 / (t_sbmax + 1));
+        nb_sbw(7, ntx * 1000000 / (t_sbuni + 1));
+        nb_sbw(8, ntx * 1000000 / (t_sbmax + t_sbuni + 1));
+        nb_sbw(9, imp_sb_rep);
+        nb_sbw(10, imp_sb_rerun);
+        nb_sbw(11, imp_sb_norec);
+        nb_sbw(12, pr_sb_tat);
+        nb_sbw(13, pr_sb_tsel);
+        nb_sbw(14, pr_sb_tbld);
+        put('
+');
+    }
     put('R'); put('E'); put('S'); put('U'); put('L'); put('T');
     nb_kw(11, num);
     nb_kw(12, ntx);

@@ -2693,7 +2693,10 @@ var pr_sb_np: u64;
 var pr_sb_mask: u64;
 var pr_sb_cap: u64;
 var pr_sb_union: u64;
-var pr_bcap: u64;                  // 1: builds take PR_CAP bytes (TL_SUBBLK), else PR_BCAP
+var pr_bcap: u64;
+var pr_sb_tsel: u64;               // ms in sub-block selections
+var pr_sb_tbld: u64;               // ms in sub-block builds
+var pr_sb_tat: u64;                // ms before the selection (state at the parent)                  // 1: builds take PR_CAP bytes (TL_SUBBLK), else PR_BCAP
 
 fn pr_sb_of(a20: u64, np: u64) -> u64 {
     if np == 0 {
@@ -2711,6 +2714,30 @@ fn pr_sb_mine(l: u64) -> u64 {
         q = pr_sb_of(pr_lkey + l * 64, pr_sb_np);
     }
     return (pr_sb_mask >> q) & 1;
+}
+
+// A union selection (pr_sb_union), started by pr_sb_ustart after pr_begin
+// set the byte budget: pr_sb_take appends slot s with its record rk (0:
+// none) while its bytes fit (the block gas the build execution ends), 1,
+// else 0.
+var pr_ubytes: u64;
+
+fn pr_sb_ustart() -> u64 {
+    pr_nsel = 0;
+    pr_ubytes = 0;
+    return 0;
+}
+
+fn pr_sb_take(s: u64, rk: u64) -> u64 {
+    if s >= MP_N || pr_nsel >= PR_MAXTX || pr_ubytes + mp_len[s] + 8 > pr_budget {
+        return 0;
+    }
+    let k = pr_nsel;
+    pr_sel[k] = s;
+    imp_sb_rk[k] = rk;
+    pr_nsel = k + 1;
+    pr_ubytes = pr_ubytes + mp_len[s] + 8;
+    return 1;
 }
 
 // The sub-block of the partitions in pr_sb_mask on parent at timestamp ts (the
@@ -2754,12 +2781,17 @@ fn pr_subblock1(parent: u64, view: u64, ts: u64) -> u64 {
     pr_pid = pr_pid + 1;
     pr_nanc = n;
     pr_ms_exec = 0;
+    let tq = imp_now_ms();
     pr_select(ts, view);
+    let tb = imp_now_ms();
+    pr_sb_tsel = pr_sb_tsel + tb - tq;
+    pr_sb_tat = pr_sb_tat + tq - pr_t0;
     let e = 0;
     let n0 = pr_nsel;
     if pr_nsel > 0 {
         e = pr_build(ts, view);
     }
+    pr_sb_tbld = pr_sb_tbld + imp_now_ms() - tb;
     if e == 0 && imp_n_skip > 0 {
         // the records of what executed, as pr_build kept pr_sel
         let j = 0;

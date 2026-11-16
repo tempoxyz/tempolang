@@ -1967,7 +1967,8 @@ fn vg_st_try() -> u64 {
 //
 // TL_SUBBLK=<ms> (0 or unset: off) splits a block's build among the round's
 // vd_n participants by sender (node/propose.tl pr_sb_*). The leader, asked
-// to propose, sends every peer a request (tag VG_SB_REQ, version 1: epoch,
+// to propose, sends its gossip peers (the "G" lines: tl validators only,
+// as tempo drops channel 6) a request (tag VG_SB_REQ, version 1: epoch,
 // view, parent view, timestamp, parent digest, leader key, fee recipient,
 // a zero word and the partition count np), then builds its own partition's
 // sub-block while the others build theirs. Participant i, on a request
@@ -2092,7 +2093,7 @@ fn vg_sb_req_send(view: u64, parent: u64, ts: u64, np: u64) -> u64 {
     store64(b + 118, 0);
     store64(b + 126, np);
     vg_gb_flush();
-    return np_bcast(6, 0, b, 134);
+    return vg_gossip_send(b, 134);
 }
 
 fn vg_sb_req_in(p: u64, n: u64) -> u64 {
@@ -2372,28 +2373,28 @@ fn vg_sb_append(q: u64) -> u64 {
     let b = vg_sb_buf + q * VG_SB_CAP;
     let k = load64(b + 58);
     let h = b + VG_SB_HDR;
-    let m = pr_nsel;
+    let m0 = pr_nsel;
     let i = 0;
-    while i < k && m < PR_MAXTX fuel PR_MAXTX {
+    while i < k fuel PR_MAXTX {
         let bl = load64(h + 32);
         let rl = load64(h + 40);
         let s = mp_find(h);
         if s != MP_NONE && vg_sb_mark[s] != vg_sb_v && (pr_hs[s] != 1 || pr_sb_of(pr_from + s * 32, vg_sb_np) == q) {
-            vg_sb_mark[s] = vg_sb_v;
-            pr_sel[m] = s;
-            imp_sb_rk[m] = 0;
+            let rk = 0;
             if rl > 0 {
-                imp_sb_rk[m] = h + VG_SB_TREC + ((bl + 7) & 18446744073709551608);
+                rk = h + VG_SB_TREC + ((bl + 7) & 18446744073709551608);
             }
-            m = m + 1;
+            if pr_sb_take(s, rk) == 0 {
+                break;
+            }
+            vg_sb_mark[s] = vg_sb_v;
         }
         h = h + VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
         i = i + 1;
     }
     if q != vd_me {
-        vg_n_sb_used = vg_n_sb_used + m - pr_nsel;
+        vg_n_sb_used = vg_n_sb_used + pr_nsel - m0;
     }
-    pr_nsel = m;
     return 0;
 }
 
@@ -2453,7 +2454,7 @@ fn vg_sb_seal(parent: u64, view: u64, out: u64) -> u64 {
         vg_sb_own[i] = pr_sel[i];
         i = i + 1;
     }
-    pr_nsel = 0;
+    pr_sb_ustart();
     let j = 0;
     while j < np fuel VG_SB_NMAX {
         q = (view + j) % np;
@@ -2462,21 +2463,19 @@ fn vg_sb_seal(parent: u64, view: u64, out: u64) -> u64 {
         }
         j = j + 1;
     }
-    let m = pr_nsel;
     i = 0;
-    while i < own && m < PR_MAXTX fuel PR_MAXTX {
+    while i < own fuel PR_MAXTX {
         let s = vg_sb_own[i];
-        if vg_sb_mark[s] != vg_sb_v {
+        if s < MP_N && vg_sb_mark[s] != vg_sb_v {
+            if pr_sb_take(s, 0) == 0 {
+                break;
+            }
             vg_sb_mark[s] = vg_sb_v;
-            pr_sel[m] = s;
-            imp_sb_rk[m] = 0;
-            m = m + 1;
         }
         i = i + 1;
     }
-    pr_nsel = m;
-    imp_sb_n = m;
-    vg_n_sb_union = vg_n_sb_union + m;
+    imp_sb_n = pr_nsel;
+    vg_n_sb_union = vg_n_sb_union + pr_nsel;
     if vg_st_on == 1 {
         vg_st_send(view);
     }
@@ -2974,7 +2973,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
     let sbr = 2;
-    if what == 0 && vd_n > 1 && vd_n <= VG_SB_NMAX && vd_me < vd_n && vg_sb_cfg() == 1 {
+    if what == 0 && vd_n > 1 && vd_n <= VG_SB_NMAX && vd_me < vd_n && (vg_g_all == 1 || vg_g_n > 0) && vg_sb_cfg() == 1 {
         sbr = vg_sb_lead(parent, view, ts_ms);
         if sbr == 0 {
             vt_extra_n = 0;
