@@ -265,14 +265,14 @@ var rv_hexd: [u8; 16] = "0123456789abcdef";
 
 // Getters of the buffers rv_init maps (spans for the checker).
 const RV_DIGN = 512;
-const RV_TXBN = 133440;
-const RV_TXN = 131392;
+const RV_TXBN = 4196672;
+const RV_TXN = 4194624;
 const RV_NBUFN = 262144;
 const RV_FDIGN = 2048;
 const RV_FBUFN = 16384;
 const RV_SDIGN = 2048;
-const RV_SBUFN = 8388608;
-const RV_LBUFN = 132160;
+const RV_SBUFN = 268435456;
+const RV_LBUFN = 4195392;
 
 @trusted("rv_dig is 0 or the RV_DIGN-byte arena block rv_init made (its only assignment); halts on 0") @span(return, RV_DIGN) fn rv_digg() -> u64 {
     if rv_dig == 0 {
@@ -2265,7 +2265,7 @@ var rv_m_sy: [u8; 48] = " sync req/got/err/tmo/bad/applied ";
     return 0;
 }
 
-const RV_SY_BUFN = 8454144;
+const RV_SY_BUFN = 268500992;
 const RV_SY_DIGN = 2048;
 
 @trusted("rv_sy_buf is 0 or the RV_SY_BUFN-byte arena block rv_sy_alloc made (its only assignment); halts on 0") @span(return, RV_SY_BUFN) fn rv_sy_bufg() -> u64 {
