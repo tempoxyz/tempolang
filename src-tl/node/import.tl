@@ -1861,6 +1861,7 @@ var imp_pa_g: u64;
 var imp_pa_cap: u64;
 var imp_pa_gen: u64;
 var imp_pa_n: u64;
+var imp_px_wsb: u64;         // TL_PX_WSB
 var imp_pa_wait: u64;        // 1: wait for each record (TL_PARX_WAIT), else run a tx whose record is not in (recovering its sender when that is not in either)
 // Window owners (TL_PARX_OWN; node/handler.tl exec_par_own): window
 // transactions the committer ran itself before their worker did (late or
@@ -2103,6 +2104,8 @@ var imp_px_vpx: u64;         // TL_VPX (default 1): the validator's verification
 var imp_px_k12: [u8; 8] = "TL_VPX=";
 var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
 var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
+var imp_px_k15: [u8; 16] = "TL_PX_WSB=";   // TL_PX_WSB (default 0): batched slot writes under TL_PARX (handler.tl px_wsb; 2 the canary)
+var imp_px_k16: [u8; 16] = "TL_PX_HCAN=";  // TL_PX_HCAN=1: the key-hash canary (handler.tl px_hcan)
 var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
 const PX_PF_D = 4;           // the committer prefetches the hinted records of the record this many ahead
 
@@ -3224,6 +3227,8 @@ fn imp_px_init() -> u64 {
     imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k12), 7, 1);
     imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k13), 14, 0);
     exec_par_hints(imp_px_getenv(b, n, bufaddr(imp_px_k14), 11, 1));
+    imp_px_wsb = imp_px_getenv(b, n, bufaddr(imp_px_k15), 10, 0);
+    exec_par_hcan(imp_px_getenv(b, n, bufaddr(imp_px_k16), 11, 0));
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     imp_rq_split = imp_px_getenv(b, n, bufaddr(imp_rq_sk), 15, 1);
     if imp_px_tim < 3 {
@@ -4805,6 +4810,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             return U_STATE;
         }
         imp_dkg_checked = imp_dkg_checked + dkg_ran;
+    }
+    exec_par_wsb(0);
+    if imp_px_on == 2 {
+        exec_par_wsb(imp_px_wsb);    // kept writes are this block's alone (an aborted block's go with it)
     }
     if exec_block_begin(env) != IF_OK {
         return U_EXEC;

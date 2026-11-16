@@ -161,6 +161,7 @@ var pax_k12: [u8; 16] = "TL_PARX_OWN=";
 var pax_k13: [u8; 16] = "TL_PARX_SPEC=";
 var pax_spec: u64;           // TL_PARX_SPEC (default 1): workers speculate a sender's nonce (handler.tl exec_par_run)
 var pax_lbl5: [u8; 32] = " parx_spec= parx_specbad=";
+var pax_lbl6: [u8; 48] = " parx_wsf= parx_wsk= parx_wsp= parx_wsa=";
 var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
@@ -1715,6 +1716,26 @@ fn pax_summary() -> u64 {
     pax_put5(11, 14);
     put_num(exec_par_ostat(4));
     pax_sched_put();
+    pax_put6(0, 10);
+    put_num(exec_par_wstat(0));
+    pax_put6(10, 10);
+    put_num(exec_par_wstat(1));
+    pax_put6(20, 10);
+    put_num(exec_par_wstat(2));
+    pax_put6(30, 10);
+    put_num(exec_par_wstat(3));
+    return 0;
+}
+
+@pre(i <= 48 && n <= 48) fn pax_put6(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 48 {
+        let x = i + j;
+        if x < 48 {
+            put(pax_lbl6[x]);
+        }
+        j = j + 1;
+    }
     return 0;
 }
 

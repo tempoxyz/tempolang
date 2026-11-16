@@ -244,9 +244,25 @@ fn px_bw_putw(kind: u64, a20: u64, k32: u64, v: u64, wr: u64) -> u64 {
 fn px_bw_flush() -> u64 {
     let oc = px_ocur;
     px_ocur = 0;                 // earlier records' writes: the committer's (exec_par_onote)
+    if px_wsb == 1 {
+        px_wsf = px_wsf + 1;
+        px_wsk = px_wsk + px_bwn;
+        let q = 0;
+        while q < px_bwn fuel PX_BWMAX {
+            state_hint_pf(load64(px_bw + PX_BWE * q + 144));   // the kept slots' records in at once
+            q = q + 1;
+        }
+    }
     let j = 0;
     while j < px_bwn fuel PX_BWMAX {
         let e = px_bw + PX_BWE * j;
+        if px_wsb == 1 {
+            px_ocur = load64(e + 136);   // the key's last writer, as noted when it was kept (px_ws_put)
+            if px_hon == 1 && load64(e + 144) != 0 {
+                state_hint_set(load64(e + 144));
+                px_hoff = px_hoff + 1;
+            }
+        }
         if load64(e) == PX_W_SLOT {
             state_sstore(e + 8, e + 32, e + 64);
         } else {
@@ -261,6 +277,9 @@ fn px_bw_flush() -> u64 {
 }
 
 fn px_fd_flush() -> u64 {
+    if px_wsb == 1 && px_bwn != 0 {
+        px_bw_flush();           // a sum read through a kept slot lands after it
+    }
     let oc = px_ocur;
     px_ocur = 0;                 // delta-window sums: the committer's (exec_par_onote)
     let j = 0;
@@ -425,7 +444,10 @@ fn px_rslot(p: u64, t: u64, dk: u64) -> u64 {
     if e != 0 {
         ev_move(t, e + 56, 32);
     } else {
-        e = px_bw_find(PX_W_SLOT, p + 16, p + 40);
+        e = 0;
+        if px_wscan == 0 {
+            e = px_bw_find(PX_W_SLOT, p + 16, p + 40);
+        }
         if e != 0 {
             ev_move(t, e + 64, 32);
         } else {
@@ -486,7 +508,7 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
     if fast == 0 && px_pnn != 0 {
         px_pn_flush();
     }
-    if fast == 0 && px_bwn != 0 {
+    if fast == 0 && px_bwn != 0 && px_wsb == 0 {
         px_bw_flush();
     }
     let fx = px_fidx;
@@ -530,7 +552,7 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
             if px_wread(kind, a, s) == 0 {
                 k = 0;
                 px_skip = px_skip + 1;
-            } else if px_ow != 0 && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1) && px_oread(kind, a, s, px_ow) == 0 {
+            } else if px_ow != 0 && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1) && px_oread(kind, a, s, px_ow, px_rhash(k, p)) == 0 {
                 // TL_PARX: nothing but this record's worker wrote the key
                 // since the window began (a delta-window slot read is
                 // always checked)
@@ -542,6 +564,9 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                     px_ochk = px_ochk + 1;
                 }
             }
+        }
+        if px_wsb == 1 && px_bwn != 0 && k >= PX_R_ACCT && k != PX_R_SLOT && k < PX_W_DESTROY && px_ws_hits(k, p) == 1 {
+            px_bw_flush();
         }
         if k == PX_R_ACCT {
             tp_load_failed = 0;
@@ -602,6 +627,9 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
         let k = load64(p);
         if note == 0 && px_bwn != 0 && (k == PX_W_DESTROY || k == PX_W_CODE || k == PX_W_CC || (k == PX_W_ACCT && px_bw_acct(p) == 0)) {
             px_bw_flush();       // written in order from here
+        } else if px_wsb == 1 && px_bwn != 0 && (k == PX_W_DESTROY || k == PX_W_CODE || k == PX_W_CC || (k == PX_W_ACCT && px_tf_has(px_wh(p + 8, 0, 4)) == 1)) {
+            px_bw_flush();       // the account's kept slots first
+            px_wsa = px_wsa + 1;
         }
         if k == PX_W_DESTROY {
             if note == 1 {
@@ -677,6 +705,8 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                 ev_move(e + 56, v, 32);
             } else if note == 0 {
                 px_bw_put(PX_W_SLOT, p + 8, p + 32, v);
+            } else if px_wsb == 1 {
+                px_ws_put(p, v);
             } else {
                 if px_hon == 1 && load64(p + 96) != 0 {
                     state_hint_set(load64(p + 96));
@@ -931,14 +961,40 @@ fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
     px_hon = on;
     return 0;
 }
+var px_pfc: u64;
+var px_hcan: u64;             // TL_PX_HCAN=1 (the canary): wrong key hashes, taken unchecked
+
+fn exec_par_hcan(on: u64) -> u64 {
+    px_hcan = 0;
+    if on == 1 {
+        px_hcan = 0x5bd1e9955bd1e995;
+    }
+    return 0;
+}
+
+// The owner-table entry of key hash h into the cache (exec_par_pf).
+fn px_opf(h: u64) -> u64 {
+    if px_pfc == 0 {
+        // prefetcht0 [rdi]; prefetcht0 [rdi + 64]; ret (as store/state.tl st_pf_code)
+        px_pfc = mmap(4096);
+        store64(px_pfc, 0xc3404f180f0f180f);
+        mprotect(px_pfc, 4096, 5);
+    }
+    if h != 0 && px_oon == 1 && px_ot != 0 {
+        call2(px_pfc, wadd(px_ot, 8 * ((h >> 8) & (PX_ON - 1))), 0);
+    }
+    return 0;
+}
 
 fn px_hints(p: u64) -> u64 {
     while load64(p) != PX_END fuel 1048576 {
         let k = load64(p);
         if k == PX_R_ACCT {
             store64(p + 128, state_hint_find(p + 8, 0));
+            store64(p + 136, px_wh(p + 8, 0, 1) ^ px_hcan);
         } else if k == PX_R_SLOT {
             store64(p + 152, state_hint_find(p + 16, p + 40));
+            store64(p + 160, px_wh(p + 16, p + 40, 3) ^ px_hcan);
         } else if k == PX_W_ACCT {
             store64(p + 104, state_hint_find(p + 8, 0));
         } else if k == PX_W_SLOT {
@@ -958,21 +1014,22 @@ fn exec_par_pf(rec: u64) -> u64 {
     }
     let p = rec + 32;
     let n = 0;
-    while n < 64 fuel 64 {
+    while n < 96 fuel 96 {
         let k = load64(p);
         if k == PX_R_ACCT {
             state_hint_pf(load64(p + 128));
-            p = p + 136;
+            px_opf(load64(p + 136));
         } else if k == PX_R_SLOT {
             state_hint_pf(load64(p + 152));
-            p = p + 160;
-        } else if k == PX_R_EXISTS || k == PX_R_HASST {
-            p = p + 40;
-        } else if k == PX_R_CC {
-            p = p + 72;
-        } else {
+            px_opf(load64(p + 160));
+        } else if k == PX_W_SLOT {
+            state_hint_pf(load64(p + 96));
+        } else if k == PX_W_ACCT {
+            state_hint_pf(load64(p + 104));
+        } else if k == PX_END {
             return 0;
         }
+        p = p + px_oplen(p);
         n = n + 1;
     }
     return 0;
@@ -1203,15 +1260,43 @@ fn px_oother(h: u64, w1: u64) -> u64 {
 }
 
 // 1 when a read of worker w1 - 1's record must be checked (px_wread's kinds)
-@pre(a20 < TP_ADDR_MAX) fn px_oread(kind: u64, a20: u64, k32: u64, w1: u64) -> u64 {
+// The key hash the worker put in read p (px_hints): an account's fields
+// (px_wh tag 1) or a slot's (tag 3); 0 when none.
+fn px_rhash(k: u64, p: u64) -> u64 {
+    if k == PX_R_ACCT {
+        return load64(p + 136);
+    }
+    if k == PX_R_SLOT {
+        return load64(p + 160);
+    }
+    return 0;
+}
+
+// hh: the read's key hash from the worker (px_rhash), else 0. It saves
+// the owner probe's wait (exec_par_pf brought its entry in from it), not
+// the hash: it is checked against the key here, and a wrong one dropped.
+@pre(a20 < TP_ADDR_MAX) fn px_oread(kind: u64, a20: u64, k32: u64, w1: u64, hh0: u64) -> u64 {
     if px_oon == 0 || w1 == 0 {
         return 1;
     }
     if px_omode == 2 {
         return 0;                // the canary: every plain read taken as seen
     }
+    let hh = hh0;
+    if hh != 0 && px_hcan == 0 {
+        let t = 1;
+        if kind == PX_R_SLOT {
+            t = 3;
+        }
+        if hh != px_wh(a20, k32, t) {
+            hh = 0;
+        }
+    }
     if kind == PX_R_SLOT {
-        if px_oother(px_wh(a20, k32, 3), w1) == 1 {
+        if hh == 0 {
+            hh = px_wh(a20, k32, 3);
+        }
+        if px_oother(hh, w1) == 1 {
             return 1;
         }
         if px_odn == 0 {
@@ -1225,13 +1310,16 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     if kind == PX_R_HASST {
         return px_oother(px_wh(a20, 0, 4), w1);
     }
+    if hh == 0 {
+        hh = px_wh(a20, 0, 1);
+    }
     if kind == PX_R_EXISTS {
-        if px_oother(px_wh(a20, 0, 1), w1) == 1 {
+        if px_oother(hh, w1) == 1 {
             return 1;
         }
         return px_oother(px_wh(a20, 0, 4), w1);
     }
-    return px_oother(px_wh(a20, 0, 1), w1);
+    return px_oother(hh, w1);
 }
 
 // The next record taken is worker w1 - 1's (0: none, every read checked).
@@ -1272,3 +1360,86 @@ fn exec_par_ofore(rec: u64) -> u64 {
 }
 
 @legacy;
+
+// Batched apply (TL_PX_WSB, default 1 under TL_PARX): a checked record's
+// slot writes are kept in px_bw, one entry per key holding its last value,
+// its last writer (at 136) and its store hint (at 144), and written to the
+// node once each by px_bw_flush: before exec next runs here
+// (exec_par_sync, the block's end included), before a write of the
+// account itself (destroyed, code, commitment, or its fields while it has
+// kept slots), before a delta-window flush, and before a read the kept
+// slots answer differently from the node (px_ws_hits). Slot reads find
+// kept values first (px_rslot), and the owner and block notes are taken
+// when a write is kept, so the checks see the same order as before.
+// 2 (the canary): slot reads skip the kept values, which must break the
+// chain.
+var px_wsb: u64;
+var px_wsf: u64;              // flushes
+var px_wsk: u64;              // keys written by them
+var px_wsp: u64;              // slot writes kept
+var px_wsa: u64;              // flushes for a write of the account
+
+fn exec_par_wsb(on: u64) -> u64 {
+    if px_wsb == 1 && px_bwn != 0 {
+        px_bw_clear();           // an aborted block's
+    }
+    px_wsb = 0;
+    px_wscan = 0;
+    if on == 1 || on == 2 {
+        px_wsb = 1;
+    }
+    if on == 2 {
+        px_wscan = 1;
+    }
+    return 0;
+}
+var px_wscan: u64;
+
+// The counters for exec_par_stat: 0 flushes, 1 keys written, 2 kept, 3 for an account write.
+fn exec_par_wstat(i: u64) -> u64 {
+    if i == 0 {
+        return px_wsf;
+    }
+    if i == 1 {
+        return px_wsk;
+    }
+    if i == 2 {
+        return px_wsp;
+    }
+    return px_wsa;
+}
+
+// Keeps the slot write at p (W_SLOT) with value v: noted for its writer now
+// (exec_par_onote, px_ocur) and written by px_bw_flush.
+fn px_ws_put(p: u64, v: u64) -> u64 {
+    exec_par_onote(p + 8, p + 32, 0);
+    px_bw_putw(PX_W_SLOT, p + 8, p + 32, v, PX_WR_ANY);
+    let e = px_bw_find(PX_W_SLOT, p + 8, p + 32);
+    if e != 0 {
+        store64(e + 136, px_ocur);
+        store64(e + 144, 0);
+        if px_hon == 1 {
+            store64(e + 144, load64(p + 96));
+        }
+    }
+    px_wsp = px_wsp + 1;
+    return 0;
+}
+
+// 1 when kept slot writes may change the account-level read at p (kind k):
+// a missing account they may make, its storage, never its fields.
+fn px_ws_hits(k: u64, p: u64) -> u64 {
+    if px_tf_has(px_wh(p + 8, 0, 4)) == 0 {
+        return 0;
+    }
+    if k == PX_R_HASST {
+        return 1;
+    }
+    if k == PX_R_EXISTS && load64(p + 32) != 1 {
+        return 1;
+    }
+    if k == PX_R_ACCT && load64(p + 32) != IF_OK {
+        return 1;
+    }
+    return 0;
+}

@@ -1088,8 +1088,8 @@ fn tp_pw_has(t: u64) -> u64 {
 // (the subtraction is a refund of an earlier add in the same tx), so with
 // both values and every amount below 2^192 no sum wraps and the outcome
 // is the same as running the tx on the committer's value.
-const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty hint
-const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most; then hint
+const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty hint key-hash
+const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most; then hint, key-hash
 const PX_R_EXISTS = 3;    // a20(24) answer
 const PX_R_HASST = 4;     // a20(24) answer
 const PX_R_CC = 5;        // a20(24) status commitment(32)
@@ -1240,8 +1240,8 @@ const PX_SCAN = 1048576;     // entries a record scan visits at most
 
 @pre(a < TP_ADDR_MAX) fn px_oplen(a: u64) -> u64 {
     let k = w_ld(a, 0);
-    if k == PX_R_ACCT { return 136; }
-    if k == PX_R_SLOT { return 160; }
+    if k == PX_R_ACCT { return 144; }
+    if k == PX_R_SLOT { return 168; }
     if k == PX_R_EXISTS || k == PX_R_HASST { return 40; }
     if k == PX_R_CC { return 72; }
     if k == PX_W_DESTROY { return 32; }
@@ -1626,7 +1626,7 @@ fn px_rhead(k: u64, a20: u64, n: u64) -> u64 {
 }
 
 fn px_r_acct(a20: u64, st: u64, bal32: u64, ch32: u64) -> u64 {
-    if px_rhead(PX_R_ACCT, a20, 136) == 1 {
+    if px_rhead(PX_R_ACCT, a20, 144) == 1 {
         px_u(st);
         px_u(if_nonce);
         px_b(bal32, 32);
@@ -1634,6 +1634,7 @@ fn px_r_acct(a20: u64, st: u64, bal32: u64, ch32: u64) -> u64 {
         px_u(tp_load_failed);
         px_u(tp_live_empty);
         px_u(0);                 // hint (node/handler.tl px_hints)
+        px_u(0);                 // key hash (px_hints)
     }
     return 0;
 }
@@ -1643,7 +1644,7 @@ fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
     if px_nw != 0 {
         px_bad = 1;
     }
-    if px_room(160) == 1 {
+    if px_room(168) == 1 {
         px_u(PX_R_SLOT);
         px_u(e);
         px_b(a20, 20);
@@ -1653,6 +1654,7 @@ fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
         px_u(0);
         px_u(0); px_u(0); px_u(0); px_u(0);
         px_u(0);                 // hint (node/handler.tl px_hints)
+        px_u(0);                 // key hash (px_hints)
     }
     return 0;
 }

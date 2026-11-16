@@ -178,6 +178,27 @@ done
 TL_NOCOW=2 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "nocow canary: caught (all_ok=$c)"; else echo "nocow canary: NOT caught"; fail=1; fi
+# batched slot writes under TL_PARX (handler.tl px_wsb): on by default (kept
+# writes, parx_wsp>0), off with TL_PX_WSB=0, the same blk lines either way;
+# TL_PX_WSB=2 (slot reads skip the kept values: a validation against the
+# node state behind them) must break the chain
+for ws in 1 0; do
+  TL_PX_WSB=$ws TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+  ok=$(sum all_ok "$OUT/x"); wp=$(sum parx_wsp "$OUT/x")
+  echo "parx wsb=$ws: all_ok=$ok parx_wsp=$wp parx_wsf=$(sum parx_wsf "$OUT/x") parx_wsk=$(sum parx_wsk "$OUT/x")"
+  blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx wsb=$ws: blk lines differ from sequential"; fail=1; }
+  if [ $ws = 1 ]; then [ "${wp:-0}" -gt 0 ] || wp=bad; else [ "${wp:-0}" = 0 ] || wp=bad; fi
+  [ "$ok" = 1201 ] && [ "$wp" != bad ] || { echo "parx wsb=$ws: all_ok or parx_wsp wrong"; fail=1; }
+done
+TL_PX_WSB=2 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "wsb canary: caught (all_ok=$c)"; else echo "wsb canary: NOT caught"; fail=1; fi
+# the workers' key hashes (handler.tl px_rhash) let the committer's owner
+# probes find their entries in the cache; TL_PX_HCAN=1 makes them wrong and
+# takes them unchecked, which skips the checks of keys other workers wrote
+TL_PX_HCAN=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "hash canary: caught (all_ok=$c)"; else echo "hash canary: NOT caught"; fail=1; fi
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
 for p in 2 3 s4; do

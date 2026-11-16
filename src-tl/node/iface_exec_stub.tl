@@ -39,6 +39,18 @@ fn exec_nocow_fresh() -> u64 {
     return 0;
 }
 
+fn exec_par_wsb(on: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_wstat(i: u64) -> u64 {
+    return 0;
+}
+
+fn exec_par_hcan(on: u64) -> u64 {
+    return 0;
+}
+
 fn exec_par_pf(rec: u64) -> u64 {
     return 0;
 }
