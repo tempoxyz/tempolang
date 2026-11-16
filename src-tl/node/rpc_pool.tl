@@ -47,6 +47,8 @@
 const PL_N = 131072;               // a power of two: the store, past both subpools' caps
 const PL_SMALL = 1024;             // raw bytes kept in an entry's own slot
 const PL_NONE = 18446744073709551615;
+const PL_LN = 65536;               // a power of two: dropped nonce lanes remembered (pl_lost_*)
+const PL_SHEDK = 8589934592;       // pl_key: below it only entries of a dropped lane
 const PL_MAXIN = 131072;           // reth DEFAULT_MAX_TX_INPUT_BYTES
 const PL_BUFCAP = 1048576;
 const PL_PENDING = 1;
@@ -145,6 +147,7 @@ var pm_decode: [u8; 40] = "failed to decode signed transaction";
 var pm_sig: [u8; 40] = "invalid transaction signature";
 var pm_known: [u8; 16] = "already known";
 var pm_full: [u8; 16] = "txpool is full";
+var pm_shed: [u8; 64] = "txpool is full: an earlier nonce of the sender was dropped";
 var pm_repl: [u8; 40] = "replacement transaction underpriced";
 var pm_type: [u8; 32] = "transaction type not supported";
 var pm_over: [u8; 40] = "oversized data: transaction size ";
@@ -1155,6 +1158,10 @@ var pl_n_evq: u64;                 // queued entries evicted to make room
 var pl_n_cut: u64;                 // pending entries demoted by an eviction before them
 var pl_n_acct: u64;                // refused: the sender's queued entries at PL_AQMAX
 var pl_n_trim: u64;                // pl_trim scans
+var pl_n_shed: u64;                // refused: an earlier nonce of the lane was dropped here
+var pl_l64: [u64; PL_N];           // pl_lfpk of the entry's nonce lane (0 for an expiring nonce)
+var pl_lfp: [u64; PL_LN];          // dropped lanes: pl_lfpk (0: none)
+var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropped
 
 @total fn pl_home(k: u64) -> u64 {
     return (k ^ (k >> 29)) & (PL_HN - 1);
@@ -1382,10 +1389,12 @@ fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
     pl_gen[i] = 0;
     pl_h64[i] = load64(h32);
     pl_ix_put(0, i);
+    pl_l64[i] = 0;
     if plf_kind == PL_KEXP {
         pl_nexp = pl_nexp + 1;
     } else {
         pl_k64[i] = pl_lkey(bufaddr(pl_from20), plf_kind, plf_nk, plf_nonce);
+        pl_l64[i] = pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk);
         pl_ix_put(1, i);
     }
     // linked second in the sender's list (its first stays the table's)
@@ -1678,7 +1687,104 @@ fn pl_depth(i: u64) -> u64 {
     return pl_nonce[i] - pl_tsn[i];
 }
 
+// ---- dropped lanes -----------------------------------------------------------------
+//
+// A transaction this pool refused for room, or evicted, leaves its nonce
+// lane a gap that only the same nonce sent again fills: a client that
+// signs ahead and does not resend (scripts/mixnet/blast.sh) has every later
+// transaction of the lane stuck behind it. The pool remembers the lowest
+// such nonce per lane (direct-mapped by pl_lfpk, PL_LN of them; one lost to
+// a collision only costs the shedding) while the lane's state nonce has not
+// passed it, and then sheds the lane whole: its later transactions are
+// refused before they cost an execution (pl_shed_new), its queued entries
+// behind the gap are the first evicted, and its pending backlog the next
+// (tail first, so no new gap opens), ahead of any other sender's entry. A
+// full pool so drops whole senders, one at a time, until what the rest
+// offer fits: before, each refusal or eviction left another sender a gap
+// whose later transactions filled the queued subpool (at 45,000 tx/s
+// offered by 48 pipelined senders every validator's pending subpool ran
+// empty and its queued one full, tx/block down to ~3,400), and a deepest-
+// first eviction across senders cut every sender's tail at once.
+
+@total @span(a20, 20, key32, 32) fn pl_lfpk(a20: u64, kind: u64, key32: u64) -> u64 {
+    let k = pl_lkey(a20, kind, key32, 0);
+    if k == 0 {
+        k = 1;
+    }
+    return k;
+}
+
+@total fn pl_lslot(fp: u64) -> u64 {
+    return (fp ^ (fp >> 23) ^ (fp >> 47)) & (PL_LN - 1);
+}
+
+// The lowest dropped nonce of lane fp, PL_NONE when none is remembered.
+@total fn pl_lost_get(fp: u64) -> u64 {
+    let s = pl_lslot(fp);
+    if fp != 0 && pl_lfp[s] == fp {
+        return pl_lnc[s];
+    }
+    return PL_NONE;
+}
+
+// Lane fp lost nonce n here; its entries turn evictable before any other's,
+// so pl_trim's remembered failures are forgotten.
+@total fn pl_lost_note(fp: u64, n: u64) -> u64 {
+    if fp == 0 {
+        return 0;
+    }
+    let s = pl_lslot(fp);
+    if pl_lfp[s] == fp && pl_lnc[s] <= n {
+        return 0;
+    }
+    pl_lfp[s] = fp;
+    pl_lnc[s] = n;
+    pl_tf_blk[0] = 0;
+    pl_tf_blk[1] = 0;
+    pl_tf_blk[2] = 0;
+    pl_tf_blk[3] = 0;
+    return 0;
+}
+
+// The decoded newcomer's lane lost nonce m: m itself fills the gap.
+@total fn pl_lost_fill(fp: u64, n: u64) -> u64 {
+    let s = pl_lslot(fp);
+    if fp != 0 && pl_lfp[s] == fp && pl_lnc[s] == n {
+        pl_lfp[s] = 0;
+    }
+    return 0;
+}
+
+// The decoded newcomer from pl_from20 (no entry at its nonce yet): 1 when
+// its lane lost a nonce below it here that its state nonce has not passed.
+fn pl_shed_new() -> u64 {
+    if plf_kind == PL_KEXP {
+        return 0;
+    }
+    let m = pl_lost_get(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk));
+    if m == PL_NONE || plf_nonce <= m {
+        return 0;
+    }
+    if m < pl_state_nonce(bufaddr(pl_from20), plf_kind, plf_nk) {
+        return 0;
+    }
+    return 1;
+}
+
 fn pl_key(i: u64) -> u64 {
+    if pl_l64[i] != 0 {
+        let m = pl_lost_get(pl_l64[i]);
+        if m != PL_NONE && m >= pl_tsn[i] && pl_nonce[i] != m {
+            let d = pl_depth(i);
+            if d > 4294967295 {
+                d = 4294967295;
+            }
+            if pl_nonce[i] > m {
+                return 4294967295 - d;                // behind the dropped nonce: worthless
+            }
+            return 4294967296 | (4294967295 - d);     // the dropped lane's backlog, tail first
+        }
+    }
     return pl_mkkey(pl_loc[i], pl_depth(i), pl_mf[i], pl_sub[i], pl_seq[i]);
 }
 
@@ -1774,6 +1880,7 @@ fn pl_evict(i: u64, sub: u64) -> u64 {
     } else {
         pl_n_evq = pl_n_evq + 1;
     }
+    pl_lost_note(pl_l64[i], pl_nonce[i]);
     pl_sink_del(pl_hash + i * 32);
     return pl_remove(i);
 }
@@ -1917,6 +2024,14 @@ fn pl_room(sub: u64, n: u64, dep: u64) -> u64 {
     return 1;
 }
 
+// The decoded newcomer from pl_from20 is refused: its lane lost its nonce.
+fn pl_lost_newcomer() -> u64 {
+    if plf_kind != PL_KEXP {
+        pl_lost_note(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk), plf_nonce);
+    }
+    return 0;
+}
+
 // The decoded transaction from pl_from20 (no pooled one at its nonce), its
 // state nonce pl_vsn: 0 when it may be pooled, room made; 1 refused, the
 // subpool it would enter full, or the sender's queued entries at PL_AQMAX.
@@ -1942,10 +2057,12 @@ fn pl_admit_room(n: u64) -> u64 {
     }
     if sub == PL_QUEUED && pl_nqueued(a, pl_aqmax) >= pl_aqmax {
         pl_n_acct = pl_n_acct + 1;
+        pl_lost_newcomer();
         return 1;
     }
     if pl_room(sub, n, dep) != 0 {
         pl_n_full = pl_n_full + 1;
+        pl_lost_newcomer();
         return 1;
     }
     return 0;
@@ -1957,6 +2074,18 @@ fn pl_admit_room(n: u64) -> u64 {
 // (a gossiped newcomer's only gossiped ones).
 fn pl_fit(i: u64) -> u64 {
     if pl_sub[i] == PL_PENDING && pl_kind[i] != PL_KEXP && (pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] > pl_cap_p || pl_cb[2 * PL_PENDING] + pl_cb[2 * PL_PENDING + 1] > pl_capb_p) {
+        // a dropped lane's backlog goes first, then i's own tail
+        let pc = pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1];
+        let pb = pl_cb[2 * PL_PENDING] + pl_cb[2 * PL_PENDING + 1];
+        let xn = 0;
+        let xb = 0;
+        if pc > pl_cap_p {
+            xn = pc - pl_cap_p;
+        }
+        if pb > pl_capb_p {
+            xb = pb - pl_capb_p;
+        }
+        pl_trim(PL_PENDING, xn, xb, pl_gadm, PL_SHEDK, i);
         let a = pl_from + i * 32;
         let k = pl_nk + i * 32;
         let kind = pl_kind[i];
@@ -2261,6 +2390,13 @@ fn pl_admit(n: u64) -> u64 {
         rs_pool_release();
         return rpc_fail(1, 32000, pm_nostate);
     }
+    // a lane this pool dropped a nonce of: refused before its execution
+    pl_fields(pl_t);
+    if pl_shed_new() == 1 && pl_find_slot(bufaddr(pl_from20)) == PL_NONE {
+        rs_pool_release();
+        pl_n_shed = pl_n_shed + 1;
+        return rpc_fail(1, 32003, pm_shed);
+    }
     if pl_validate(n) != 0 {
         rs_pool_release();
         return 1;
@@ -2286,7 +2422,11 @@ fn pl_admit(n: u64) -> u64 {
     if i == PL_NONE {
         rs_pool_release();
         pl_n_full = pl_n_full + 1;
+        pl_lost_newcomer();
         return rpc_fail(1, 32003, pm_full);
+    }
+    if plf_kind != PL_KEXP {
+        pl_lost_fill(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk), plf_nonce);
     }
     pl_put(i, n, h);
     rs_pool_release();

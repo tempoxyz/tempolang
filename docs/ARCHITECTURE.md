@@ -3161,7 +3161,21 @@ one full, and 95% of what the RPC took was evicted. A transaction that
 fills a gap or extends a pending chain is admitted while anything worse is
 pooled; when its promotions take pending past the cap, its own chain's
 tail goes. "txpool is full" (-32003)
-means the subpool holds only entries at least as good. An eviction scans
+means the subpool holds only entries at least as good. Each refusal or
+eviction still left its sender a gap that only a resend fills, and a
+client that signs ahead and never resends (lane/loadgen's 48 pipelined
+senders) parked every later transaction of that sender in the queued
+subpool: with deepest-first eviction the queued one filled and refused
+instead (45,000 tx/s offered, 8,092 taken, 3,400 tx/block). So the pool
+remembers the lowest nonce it dropped of each nonce lane (65,536 lanes,
+direct-mapped, until the state nonce passes it) and sheds the lane whole:
+its later transactions are refused before they run ("txpool is full: an
+earlier nonce of the sender was dropped"), its queued entries behind the
+gap are the first evicted from either subpool and its pending backlog the
+next, tail first, ahead of any other sender's entry; the dropped nonce
+itself, sent again, is admitted and clears the mark. A full pool so drops
+whole senders, one at a time, until what the rest offer fits, rather than
+a tail of every sender (tests/node/rpc_shed). An eviction scans
 the store once and makes 1/256 of the cap more room than it needs (1/32
 for queued), and a failed one is remembered until the next block or 256
 more entries, so a full subpool costs no scan per refusal. Before, one
