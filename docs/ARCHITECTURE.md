@@ -2936,8 +2936,10 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   transaction of another partition).
   The leader waits until every partition came, or <ms> passed since the
   request (node_propose returns 0 meanwhile and the voter asks again; a
-  partition that missed the last 3 rounds is not waited for), selects any
-  missing partition itself, and executes the union in build mode:
+  partition that missed the last 3 rounds is not waited for), selects
+  itself every partition whose sub-block is missing or came short of a
+  builder's cap (vg_sb_bcap), after the sub-blocks and without what they
+  took, and executes the union in build mode:
   sub-blocks in the order (view + j) mod np, j = 0..np-1, each in its
   builder's order, up to the 8 MiB block (PR_CAP, as
   every build) and the block gas limit. A transaction with a
@@ -3083,6 +3085,19 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   this version (29-30 child lanes taken per validator, 0 disagreements).
   TL_MP stays off by default. Box run: q/bj-multi-prop.sh (in the
   workspace; MP_REF lane/mp2, arm mpns for TL_MP_SPEC=0).
+  Past TL_GOSSIP_DEEP a pool stops gossiping its own clients'
+  transactions, and holding it drops peers' copies (node/val_rpc.tl
+  vr_backlog), so each validator holds the senders of every partition
+  sent to its RPC and a partition's builder holds only its own share:
+  when the leader selected only missing partitions, every union after
+  the first ~10 blocks was empty or nearly (box ba0e at 60k offered,
+  4 tl validators: 179-180 of ~190 blocks empty; the Hand at 15k
+  offered: 77 of 79 empty, each validator 25k live transactions in ~390
+  lanes and the sub-blocks empty). Selecting the short partitions too,
+  the Hand at 15k offered (4 tl validators, TL_SUBBLK=400, 90 s) lands
+  10,640 tx/s against main's 10,091 (69 blocks, none empty; tl_vs_tl 0
+  in both arms). The node: line's "sublead sel/took" counts the
+  leader's own selections and those that went into its unions.
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
