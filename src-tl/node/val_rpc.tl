@@ -240,7 +240,7 @@ fn vr_nx_slot(k: u64) -> u64 {
     return (k ^ (k >> 17) ^ (k >> 41)) & (VR_RO_N - 1);
 }
 
-// Entry e admitted; then the waiting calls it lets through, in order: how
+// Entry e admitted; then the waiting calls behind it, in nonce order: how
 // many were admitted.
 fn vr_admit_run(e: u64) -> u64 {
     let c = 0;
@@ -248,14 +248,16 @@ fn vr_admit_run(e: u64) -> u64 {
         vr_fr_one(e);
         c = c + 1;
         let nxt = 0;
-        if vr_ordered(e) == 1 && load64(e + 72) == 0 {
+        if vr_ordered(e) == 1 {
             let k = load64(e + 48) | 1;
             let n = load64(e + RFR_ENONCE);
             let i = vr_nx_slot(k);
-            if vr_nx_k[i] != k || vr_nx_n[i] < n + 1 {
+            if load64(e + 72) == 0 && (vr_nx_k[i] != k || vr_nx_n[i] < n + 1) {
                 vr_nx_k[i] = k;
                 vr_nx_n[i] = n + 1;
             }
+            // refused or admitted, n + 1 waits no longer: refused, the gap
+            // is real and node/rpc_pool.tl's lane shedding answers it
             if vr_df_live != 0 {
                 let d = vr_dh_find(k, n + 1);
                 if d != VR_DF_N {
