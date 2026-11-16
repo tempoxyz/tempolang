@@ -359,6 +359,10 @@ var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fall
         na_enum(imp_sb_rerun);
         na_eput(47);
         na_enum(imp_sb_norec);
+        na_eputs(vg_m_sb3, 24);
+        na_enum(vg_n_sb_osel);
+        na_eput(47);
+        na_enum(vg_n_sb_otake);
     }
     if dw_on == 1 {
         na_eputs(vg_m_dw, 64);
@@ -2354,6 +2358,9 @@ var vg_n_sb_wait: u64;          // rounds sealed at the wait's end, short of a s
 var vg_n_sb_late: u64;          // requests whose parent never came
 var vg_m_sb: [u8; 72] = " subblk req/rin/built/btx/bms/in/used/union/wait/late ";
 var vg_m_sb2: [u8; 32] = " subrec rep/rerun/norec ";
+var vg_n_sb_osel: u64;          // the leader's own selections for its unions
+var vg_n_sb_otake: u64;         // of those, in the union (no sub-block had them)
+var vg_m_sb3: [u8; 24] = " sublead sel/took ";
 
 fn vg_sb_cfg() -> u64 {
     if vg_sb_cfgd == 0 {
@@ -2764,6 +2771,16 @@ fn vg_sb_append(q: u64) -> u64 {
 
 var vg_sb_own: [u64; PR_MAXTX];
 
+// The transactions partition q's sub-block carries (0: none came).
+fn vg_sb_count(q: u64) -> u64 {
+    if q >= VG_SB_NMAX { rt_fatal(99); return 0; }   // callers pass q < vg_sb_np <= VG_SB_NMAX
+    if vg_sb_len[q] == 0 {
+        return 0;
+    }
+    let b = vgb_blk(8 + q, VG_SB_CAP);
+    return load64(b + 58);
+}
+
 // Seals the union of our round's sub-blocks: 1 with the digest at out.
 @span(parent, 32, out, 32) fn vg_sb_seal(parent: u64, view: u64, out: u64) -> u64 {
     let np = vg_sb_np;
@@ -2786,13 +2803,20 @@ var vg_sb_own: [u64; PR_MAXTX];
         vt_build_ms = vg_st_ms;
         vt_stream = 1;
     }
-    // the partitions no sub-block covers, selected here
+    // Selected here: the partitions no sub-block covers, and those whose
+    // sub-block came short of a builder's cap. A pool past TL_GOSSIP_DEEP
+    // stops gossiping its own clients' transactions and, holding, drops
+    // peers' copies (node/val_rpc.tl vr_backlog): it then holds the
+    // senders of every partition sent to it, the partition's builder
+    // does not, and only a leader takes them, as main's does. Ours go
+    // after the sub-blocks, those a sub-block took once (vg_sb_mark).
     pr_sb_np = np;
     pr_sb_mask = 0;
+    let bc = vg_sb_bcap();
     let nm = 0;
     q = 0;
     while q < np fuel VG_SB_NMAX {
-        if vg_sb_len[q] == 0 {
+        if vg_sb_len[q] == 0 || bc == 0 || vg_sb_count(q) < bc {
             pr_sb_mask = pr_sb_mask | (1 << q);
             if nm < VG_SB_NMAX {
                 nm = nm + 1;
@@ -2800,11 +2824,10 @@ var vg_sb_own: [u64; PR_MAXTX];
         }
         q = q + 1;
     }
-    let bcap = vg_sb_bcap();
-    if bcap > U64_ALL / VG_SB_NMAX {
+    if bc > U64_ALL / VG_SB_NMAX {
         rt_fatal(70);
     }
-    pr_sb_cap = bcap * nm;
+    pr_sb_cap = bc * nm;
     if nm == 0 {
         pr_sb_cap = 1;
     }
@@ -2818,6 +2841,7 @@ var vg_sb_own: [u64; PR_MAXTX];
     let own = 0;
     if nm > 0 {
         own = pr_nsel;
+        vg_n_sb_osel = wadd(vg_n_sb_osel, own);
     }
     let i = 0;
     while i < own && i < PR_MAXTX fuel PR_MAXTX {
@@ -2841,6 +2865,7 @@ var vg_sb_own: [u64; PR_MAXTX];
                 break;
             }
             vg_sb_mark[s] = vg_sb_v;
+            vg_n_sb_otake = wadd(vg_n_sb_otake, 1);
         }
         i = i + 1;
     }
