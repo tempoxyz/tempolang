@@ -3643,7 +3643,7 @@ var vg_pa_ms: u64;
         vd_tr_ev('f', view, 0);
     }
     mp_poll(sk_now_ms());
-    let s = sx_slot(view);
+    let s = sxv_slot(view);
     let mine = 0;
     if s != SX_W * SX_NI && sv_myfin[s] != 0 {
         mine = 1;

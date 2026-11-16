@@ -153,7 +153,7 @@ fn journal_persist(addr: u64, len: u64) -> u64 {
 
 // Voter instance i (1: V0, 2: V1), active, me = 0 of n = 4, at epoch e.
 fn ce_voter(i: u64, e: u64, mode: u64) -> u64 {
-    sx_init(i, 4, 0, 0, e, 0, 1000, ce_gen);
+    sxv_init(i, 4, 0, 0, e, 0, 1000, ce_gen);
     sx_elector(i, mode);
     sx_participants(i, ce_pks, 4 * 32);
     ce_epoch[i] = e;
@@ -204,7 +204,7 @@ fn ce_line_g() -> u64 {
     let n = ce_num();
     let l0 = ce_num();
     let l1 = ce_num();
-    sx_init(0, n, 0, 1, e, 0, 1000, ce_gen);
+    sxv_init(0, n, 0, 1, e, 0, 1000, ce_gen);
     sx_elector(0, SX_EL_V0);
     sx_select(0);
     if sx_leader(1) != l0 {
@@ -313,7 +313,7 @@ fn main() -> u64 {
     cwe_load(ce_buf, 1048576);
     let i = 0;
     cw_init();
-    sx_init(0, 4, 0, 1, 0, 0, 1000, ce_gen);
+    sxv_init(0, 4, 0, 1, 0, 0, 1000, ce_gen);
     ce_epoch[1] = 18446744073709551615;
     while ce_pos < cwe_len fuel 1048576 {
         ce_line = ce_line + 1;

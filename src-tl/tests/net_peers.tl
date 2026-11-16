@@ -189,7 +189,7 @@ fn main() -> u64 {
     tp_c = arena_alloc(NS_BYTES);
     tp_rec = arena_alloc(4194304);
     tp_msg = arena_alloc(8388608);
-    np_init(sks, bufaddr(tp_ns), 8, keys, 4, 0);
+    npv_init(sks, bufaddr(tp_ns), 8, keys, 4, 0);
     np_lfd = sk_listen(2130706433, 0);
     if np_lfd == U64_ALL {
         return 1;

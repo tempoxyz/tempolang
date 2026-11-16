@@ -339,7 +339,7 @@ fn main() -> u64 {
     wf_tmp = arena_alloc(WF_CAP + 1024);
     wf_sig = arena_alloc(128);
     wf_gen = arena_alloc(64);
-    sx_init(0, 4, 0, 0, 0, 0, 100, wf_gen);
+    sxv_init(0, 4, 0, 0, 0, 0, 100, wf_gen);
     wf_lenfields();
     let c = 0;
     while c < cases fuel 4294967296 {
@@ -351,7 +351,7 @@ fn main() -> u64 {
         }
         if c % 4096 == 0 {
             // A fresh voter now and then (its window moves with the views).
-            sx_init(0, 4, 0, 0, wf_below(3), 0, 100, wf_gen);
+            sxv_init(0, 4, 0, 0, wf_below(3), 0, 100, wf_gen);
         }
         c = c + 1;
     }

@@ -134,9 +134,9 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 
 @span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vd_fin = hs_add(vd_fin, 1);
-    let s = sx_slot(view);
+    let s = sxv_slot(view);
     let mine = 0;
-    // sx_slot: a slot < SX_W * SX_NI (256, sv_myfin), or SX_W * SX_NI for none
+    // sxv_slot: a slot < SX_W * SX_NI (256, sv_myfin), or SX_W * SX_NI for none
     if s < 256 {
         if sv_myfin[s] != 0 {
             mine = 1;

@@ -476,7 +476,7 @@ fn tr_loop(path: u64) -> u64 {
         ed25519_pubkey(sks + 32 * j, keys + 32 * j);
         j = j + 1;
     }
-    np_init(sks, bufaddr(tr_ns), 5, keys, 3, 0);
+    npv_init(sks, bufaddr(tr_ns), 5, keys, 3, 0);
     np_lfd = sk_listen(2130706433, 0);
     store64(bufaddr(tr_len), 16);
     syscall6(51, np_lfd, bufaddr(tr_sa), bufaddr(tr_len), 0, 0, 0);

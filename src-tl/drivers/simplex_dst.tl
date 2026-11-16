@@ -655,7 +655,7 @@ fn dst_one(seed: u64, views: u64, m: u64, steps: u64) -> u64 {
     sx_copy(d_gen, d_dig, 32);
     let j = 0;
     while j < 4 fuel 4 {
-        sx_init(j, 4, j, 0, 0, seed % 4, DT, d_gen);
+        sxv_init(j, 4, j, 0, 0, seed % 4, DT, d_gen);
         j = j + 1;
     }
     j = 0;

@@ -264,7 +264,7 @@ fn main() -> u64 {
     }
     cw_init();
     cwv_init(ns, 5);
-    sx_init(0, 5, 5, 1, 0, 0, 1000000, dv_gen);
+    sxv_init(0, 5, 5, 1, 0, 0, 1000000, dv_gen);
     sx_elector(0, SX_EL_V1);
     dv_nk = dv_count_k();
     while dv_pos < dvf_len fuel 1048576 {
