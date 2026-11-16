@@ -551,3 +551,7 @@ check0 < tests/safety/ok_mulhi_range.tl => tests/safety/ok_mulhi_range.report
 !1 check0 < tests/safety/reject_val_cert_off.tl => tests/safety/reject_val_cert_off.report
 !1 build0 < tests/safety/reject_val_sub_past.tl => tests/safety/reject_val_sub_past.out
 !1 check0 < tests/safety/reject_val_sub_past.tl => tests/safety/reject_val_sub_past.report
+!1 build0 < tests/safety/reject_val_iq_len.tl => tests/safety/reject_val_iq_len.out
+!1 check0 < tests/safety/reject_val_iq_len.tl => tests/safety/reject_val_iq_len.report
+!1 build0 < tests/safety/reject_val_view_next.tl => tests/safety/reject_val_view_next.out
+!1 check0 < tests/safety/reject_val_view_next.tl => tests/safety/reject_val_view_next.report
