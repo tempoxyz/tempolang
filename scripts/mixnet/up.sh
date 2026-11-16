@@ -56,7 +56,9 @@
 #      sends on another; 0: none), TL_STREAM (a build budget in ms, 0
 #      the default: each full-state tl validator's proposals stream their
 #      selection to those gossip peers, scripts/node-devnet/
-#      tl-validator-full.sh STREAM), TL_DEVP2P (1, the default: each
+#      tl-validator-full.sh STREAM), TL_OVERLAP (1: their speculative
+#      builds stream their selection while they execute and peers fork on
+#      the rebuilt block, tl-validator-full.sh OVERLAP), TL_DEVP2P (1, the default: each
 #      full-state tl validator speaks devp2p eth/68 on its slot's execution
 #      p2p port with the slot's enode.key, which every validator's
 #      --trusted-peers already names, and dials every other slot's enode,
@@ -124,7 +126,7 @@ for d in $SLOTS; do
     [ -n "$RPC0" ] || { RPC0=http://127.0.0.1:$((p + 5)); WS0=ws://127.0.0.1:$((p + 6)); };;
   tl)
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_PAR:+TL_PAR=$TL_PAR} ${TL_VPX:+TL_VPX=$TL_VPX} ${TL_HTTP:+HTTP=$((p + 5))} ${TL_RPC_RING:+RPC_RING=$TL_RPC_RING} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_PAR:+TL_PAR=$TL_PAR} ${TL_VPX:+TL_VPX=$TL_VPX} ${TL_HTTP:+HTTP=$((p + 5))} ${TL_RPC_RING:+RPC_RING=$TL_RPC_RING} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${TL_OVERLAP:+OVERLAP=$TL_OVERLAP} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null
     if [ -n "${TL_HTTP:-}" ] && [ "$TL_VAL" != stub ]; then echo "http://127.0.0.1:$((p + 5))" > "$MIXNET/run/$nm/http"; else rm -f "$MIXNET/run/$nm/http"; fi;;
   tlfull)

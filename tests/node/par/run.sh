@@ -41,10 +41,28 @@
 #     These run unplaced (TL_PARX_PIN=0: the worker counts asked for);
 #     TL_PARX=64 placed (the default) must give the same blk lines with
 #     fewer workers than CPUs (parx_workers).
+#     The critical-path tracer (TL_CRIT=1) with the async root verifier
+#     alone and split in two (D 0 1, D 0 2): blk lines as untraced, a crit
+#     line per process, its path within 2% of the wall time and tl-crit.bin
+#     written; TL_CRIT=2 (the verifier sleeps 2 ms a block) must put the
+#     verifier on the critical path of at least 600 blocks.
 #     The slots overlay for long-lived forks (TL_NOCOW, store/state.tl
 #     st_x_on) takes new entries by default (parx_xn>0) and none with
 #     TL_NOCOW=0, the same blk lines; TL_NOCOW=2 (overlay entries never
 #     found again) must break the chain.
+#     TL_PX_PERSIST=1 (par_ahead.tl pax_tree, pax_adapt): the committer
+#     forks one worker and it forks the rest in a tree, windows adapt from
+#     4,096 transactions: with 2, 3 and 5 workers, waiting and not, the same
+#     blk lines, all_ok=1201, parx_forks=1; TL_PAR_CANARY=1 under it must
+#     break the chain. Killed with SIGKILL while its workers run, no process
+#     of the binary is left within 2 s; the canary TL_PX_PERSIST=2 (no death
+#     signal in the tree's workers) must leave some.
+#     TL_PX_AHEAD=1 (par_ahead.tl pax_ahf): workers run ahead over long
+#     windows, taking the committer's log in as it grows: with 2 and 3
+#     workers, waiting and not, the same blk lines, all_ok=1201,
+#     parx_ahead=1, and waiting, parx_waits>0 with parx_late=0;
+#     TL_PAR_CANARY=1 under it (records accepted unchecked) must break the
+#     chain.
 #  5. building in parallel: the voter driver (node_propose builds every
 #     block from its mempool, tests/node/val_full) over tests/node/devnet's
 #     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
@@ -163,6 +181,27 @@ blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx placed: blk lines differ
 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
+# the critical-path tracer (TL_CRIT, node/import.tl cr_) with the async
+# root verifier, alone (D 0 1) and split (D 0 2): the same blk lines as
+# untraced, a crit line per process, the path summed to the wall time and
+# tl-crit.bin written; its canary TL_CRIT=2 (the verifier sleeps 2 ms a
+# block) must put the verifier on the critical path of most blocks
+for d in 1 2; do
+  { cat "$OUT/gen.txt"; echo "D 0 $d"; echo "Y $OUT/mix.rlp"; } > "$OUT/yd.txt"
+  TL_PARX=2 TL_PARX_WIN=64 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/yd.txt" > "$OUT/xd0" 2> /dev/null
+  rm -f "$OUT/tl-crit.bin"
+  (cd "$OUT" && TL_CRIT=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_PIN=0 ./nf < yd.txt > xd1 2> /dev/null)
+  ok=$(sum all_ok "$OUT/xd1"); pm=$(sum path_ms "$OUT/xd1"); wm=$(grep '^crit path_ms=' "$OUT/xd1" | grep -o 'wall_ms=[0-9]*' | cut -d= -f2)
+  np=$(grep -c '^crit proc=' "$OUT/xd1" || true); mg=$(head -c 8 "$OUT/tl-crit.bin" 2> /dev/null || true)
+  echo "crit d=$d: all_ok=$ok path_ms=$pm wall_ms=$wm procs=$np"
+  blk "$OUT/xd0" > "$OUT/xd0.blk"
+  blk "$OUT/xd1" | cmp -s "$OUT/xd0.blk" - || { echo "crit d=$d: blk lines differ from untraced"; fail=1; }
+  [ "$ok" = 1201 ] && [ "$(sum all_ok "$OUT/xd0")" = 1201 ] && [ "${np:-0}" -ge 3 ] && [ "$mg" = TLCRIT01 ] && [ -n "$pm" ] && [ -n "$wm" ] && [ $((pm * 50 + 250)) -ge $((wm * 49)) ] && [ "$pm" -le $((wm + 5)) ] || { echo "crit d=$d: all_ok, crit lines or tl-crit.bin wrong"; fail=1; }
+done
+{ cat "$OUT/gen.txt"; echo "D 0 1"; echo "Y $OUT/mix.rlp"; } > "$OUT/yd.txt"
+(cd "$OUT" && TL_CRIT=2 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_PIN=0 ./nf < yd.txt > xdc 2> /dev/null) || true
+vb=$(grep '^crit blocks' "$OUT/xdc" | tr ' ' '\n' | awk -F= '/^verifier\./ { n += $2 } END { print n + 0 }')
+if [ "$vb" -ge 600 ]; then echo "crit canary: caught (verifier critical on $vb blocks)"; else echo "crit canary: NOT caught (verifier critical on $vb blocks)"; fail=1; fi
 # the slots overlay under the long-lived workers (TL_NOCOW, store/state.tl
 # st_x_on): on by default (new entries in it, parx_xn>0), off with
 # TL_NOCOW=0, the same blk lines either way; TL_NOCOW=2 (its entries never
@@ -178,6 +217,59 @@ done
 TL_NOCOW=2 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "nocow canary: caught (all_ok=$c)"; else echo "nocow canary: NOT caught"; fail=1; fi
+# TL_PX_PERSIST: the workers forked in a tree (the committer forks one),
+# windows adapted from 4,096 transactions
+for wt in 1 0; do
+  for p in 2 3 5; do
+    TL_PX_PERSIST=1 TL_PARX=$p TL_PARX_WIN=16 TL_PARX_WAIT=$wt TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+    ok=$(sum all_ok "$OUT/x"); fk=$(sum parx_forks "$OUT/x"); nw=$(sum parx_workers "$OUT/x")
+    echo "persist parx$p wait=$wt: all_ok=$ok parx_forks=$fk parx_workers=$nw parx_rep=$(sum parx_rep "$OUT/x") parx_run=$(sum parx_run "$OUT/x")"
+    blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "persist parx$p wait=$wt: blk lines differ from sequential"; fail=1; }
+    [ "$ok" = 1201 ] && [ "$fk" = 1 ] && [ "$nw" = $p ] || { echo "persist parx$p wait=$wt: all_ok, parx_forks or parx_workers wrong"; fail=1; }
+  done
+done
+TL_PX_PERSIST=1 TL_PARX=3 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "persist canary: caught (all_ok=$c)"; else echo "persist canary: NOT caught"; fail=1; fi
+# TL_PX_AHEAD: run ahead over long windows (600 blocks: two of them)
+for wt in 1 0; do
+  for p in 2 3; do
+    TL_PX_AHEAD=1 TL_PX_PERSIST=1 TL_PARX=$p TL_PARX_WIN=600 TL_PARX_WAIT=$wt TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+    ok=$(sum all_ok "$OUT/x"); ah=$(sum parx_ahead "$OUT/x"); nwt=$(sum parx_waits "$OUT/x"); lt=$(sum parx_late "$OUT/x")
+    echo "ahead parx$p wait=$wt: all_ok=$ok parx_ahead=$ah parx_waits=$nwt parx_late=$lt parx_rep=$(sum parx_rep "$OUT/x") parx_run=$(sum parx_run "$OUT/x") parx_inv=$(sum parx_inv "$OUT/x")"
+    blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "ahead parx$p wait=$wt: blk lines differ from sequential"; fail=1; }
+    [ "$ok" = 1201 ] && [ "$ah" = 1 ] || { echo "ahead parx$p wait=$wt: all_ok or parx_ahead wrong"; fail=1; }
+    if [ $wt = 1 ]; then [ "${nwt:-0}" -gt 0 ] && [ "$lt" = 0 ] || { echo "ahead parx$p wait=1: parx_waits or parx_late wrong"; fail=1; }; fi
+  done
+done
+TL_PX_AHEAD=1 TL_PX_PERSIST=1 TL_PARX=3 TL_PARX_WIN=600 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "ahead canary: caught (all_ok=$c)"; else echo "ahead canary: NOT caught"; fail=1; fi
+# killed, the tree's workers die with the committer (TL_PX_PERSIST=2: they
+# must not, each left spinning on a window that never comes); they are the
+# committer's children (CLONE_PARENT), so pgrep -P finds them
+for ps in 1 2; do
+  TL_PX_PERSIST=$ps TL_PARX=5 TL_PARX_WIN=16 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > /dev/null 2>&1 &
+  np=$!
+  # stopped at its first child, so the replay cannot finish (and stop its
+  # workers) before the kill; the tree then forks the rest by itself
+  i=0; while [ -z "$(pgrep -P $np)" ] && [ $i -lt 3000 ]; do i=$((i + 1)); done
+  kill -STOP $np 2> /dev/null || true
+  i=0; while [ "$(pgrep -P $np | wc -l)" -lt 5 ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+  wk=$(pgrep -P $np | tr '\n' ' ')
+  kill -9 $np 2> /dev/null || true; wait $np 2> /dev/null || true
+  left=""; i=0
+  while [ $i -lt 20 ]; do
+    left=""; for q in $wk; do kill -0 "$q" 2> /dev/null && left="$left $q"; done
+    [ -z "$left" ] && break
+    sleep 0.1; i=$((i + 1))
+  done
+  echo "persist pdeath ps=$ps: workers before kill=$(echo $wk | wc -w) left=${left:-none}"
+  [ "$(echo $wk | wc -w)" -ge 5 ] || { echo "persist pdeath ps=$ps: the workers never ran"; fail=1; }
+  if [ $ps = 1 ] && [ -n "$left" ]; then echo "persist pdeath: FAIL, workers outlive the committer"; fail=1; fi
+  if [ $ps = 2 ]; then if [ -n "$left" ]; then echo "persist pdeath canary: caught"; else echo "persist pdeath canary: NOT caught"; fail=1; fi; fi
+  [ -z "$left" ] || kill -9 $left 2> /dev/null || true
+done
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
 for p in 2 3 s4; do

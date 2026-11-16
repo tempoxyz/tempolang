@@ -133,15 +133,23 @@ var vd_nsp: [u8; 32];
 
 var vd_me: u64;
 var vd_n: u64;
-var vd_keys: u64;
-
-// Peer i's 32-byte key.
-@trusted("vd_keys is 0 or the 32 * NP_MAX-byte arena block main allocated (its only assignment; the arena never frees); halts on 0 and on i >= NP_MAX") @span(return, 32) fn vd_keyp(i: u64) -> u64 {
-    if vd_keys == 0 || i >= NP_MAX { rt_fatal(99); return 0; }
-    return vd_keys + 32 * i;
+var vd_keys: [u8; 512];
+// Peer i's 32-byte key in vd_keys.
+@span(return, 32) @pre(i < NP_MAX) fn vd_key(i: u64) -> u64 {
+    return mem_sl(bufaddr(vd_keys), 512, 32 * i, 32);
 }
-var vd_spk: u64;
-var vd_ident: u64;
+
+// Peer i's 32-byte key (halts when i is past the peer table).
+@span(return, 32) fn vd_keyp(i: u64) -> u64 {
+    if i < NP_MAX {
+        return vd_key(i);
+    }
+    rt_fatal(70);
+    return vd_key(0);
+}
+
+var vd_spk: [u8; 1536];
+
 var vd_faulty: [u64; 16];
 var vd_epoch: u64;
 
@@ -211,15 +219,11 @@ var vd_m_alone2: [u8; 48] = " ms; following from the RPC";
 // (vd_in_ep, its outcome at vd_in_x, the boundary block's digest).
 var vd_in_ep: u64;
 var vd_in_n: u64;
-var vd_in_x: u64;
-@trusted("vd_in_x is 0 or the VD_OCAP-byte arena block main allocated (its only assignment; the arena never frees); halts on 0") @span(return, VD_OCAP) fn vd_inxp() -> u64 {
-    if vd_in_x == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return vd_in_x;
+var vd_in_x: [u8; VD_OCAP];
+@span(return, VD_OCAP) fn vd_inxp() -> u64 {
+    return bufaddr(vd_in_x);
 }
-var vd_in_dig: u64;
+var vd_in_dig: [u8; 32];
 // we were a player of an epoch entered (a later one without us: removed)
 var vd_was_player: u64;
 // removed (vd_gone): no connected peer, or no finalization fed, for
@@ -248,35 +252,96 @@ var vd_t_e: [u8; 4] = "e";
 var vd_t_dkg: [u8; 4] = "dkg";
 var vd_t_ep: [u8; 8] = "epoch";
 var vd_epochlen: [u8; 16] = "epochLength";
-var vd_cur: u64;
-var vd_curn: u64;
-var vd_nxt: u64;
-var vd_nxtn: u64;
-var vd_nxt_dig: u64;
-var vd_bound: u64;
+var vd_cur: [u8; VD_OCAP];
+@range(VD_OCAP) var vd_curn: u64;
+var vd_nxt: [u8; VD_OCAP];
+@range(VD_OCAP) var vd_nxtn: u64;
+var vd_nxt_dig: [u8; 32];
+var vd_bound: [u8; 32];
 var vd_t: u64;
 var vd_poly: u64;
 var vd_pcn: u64;
 var vd_hasshare: u64;
 var vd_pmap: [u64; 16];
 @capacity(NP_MAX, drop) var vd_npeer: u64;
-var vd_mypk: u64;
+var vd_mypk: [u8; 32];
 var vd_sk: u64;
 var vd_tmo: u64;
 var vd_jpath: u64;
 var vd_dpath: u64;
 var vd_epath: u64;
 var vd_epathn: u64;          // vd_epath's byte length (ep_pathn)
+var vd_epb: [u8; 8224];
+var vd_lb: [u8; 32];
+var vd_skb: [u8; 32];
+var vd_shb: [u8; 256];
+var vd_suf: [u8; 16];
+var vd_raw: [u8; 40];
+var vd_gen: [u8; 32];
+
+// ep_path(base, bsn, tag, tsn, U64_ALL) built in vd_epb ("base.tag",
+// zero-padded to ep_path's length): that length, 0 when too long.
+@span(base, bsn, tag, tsn) fn vd_mkpath(base: u64, bsn: u64, tag: u64, tsn: u64) -> u64 {
+    let bn = ep_strlen(base, bsn);
+    let tn = ep_strlen(tag, tsn);
+    if bn > 4096 || tn > 4096 {
+        return 0;
+    }
+    let pn = bn + tn + 32;
+    let d = mem_sl(bufaddr(vd_epb), 8224, 0, pn);
+    let i = 0;
+    while i < pn fuel 8224 {
+        ep_put8(d, pn, i, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while i < bn fuel 4096 {
+        ep_put8(d, pn, i, ep_get8(base, bsn, i));
+        i = i + 1;
+    }
+    ep_put8(d, pn, bn, 46);
+    i = 0;
+    while i < tn fuel 4096 {
+        ep_put8(d, pn, bn + 1 + i, ep_get8(tag, tsn, i));
+        i = i + 1;
+    }
+    return pn;
+}
+
+// The epoch journal's path (its n bytes in vd_epb).
+@span(return, n) fn vd_eps(n: u64) -> u64 {
+    return mem_sl(bufaddr(vd_epb), 8224, 0, n);
+}
+
+// The full-state node's hooks (node/val_glue.tl, not checked yet).
+@trusted("node/val_glue.tl's node_sync (@legacy, not checked yet): the sync hook") fn vd_node_sync(tip: u64, now: u64) -> u64 { return node_sync(tip, now); }
+@trusted("node/val_glue.tl's node_sync_commit (@legacy, not checked yet): the sync commit hook") fn vd_node_commit(d: u64, h: u64, e: u64, v: u64, c: u64, cl: u64) -> u64 { return node_sync_commit(d, h, e, v, c, cl); }
+@trusted("node/val_glue.tl's node_boundary (@legacy, not checked yet): the boundary hook") fn vd_node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 { return node_boundary(e, d, x, cap); }
+@trusted("node/val_glue.tl's node_stop (@legacy, not checked yet): the shutdown hook") fn vd_node_stop(path: u64) -> u64 { return node_stop(path); }
+@trusted("node/val_glue.tl's node_start (@legacy, not checked yet): the startup hook") fn vd_node_start(gen: u64) -> u64 { return node_start(gen); }
+@trusted("node/val_glue.tl's node_intake (@legacy, not checked yet): the intake hook") fn vd_node_intake(now: u64) -> u64 { return node_intake(now); }
+@trusted("node/val_glue.tl's node_idle (@legacy, not checked yet): the idle hook") fn vd_node_idle(now: u64) -> u64 { return node_idle(now); }
+@trusted("node/val_glue.tl's node_tx_in (@legacy, not checked yet): the transaction hook") @span(p, n) fn vd_node_tx_in(p: u64, n: u64) -> u64 { return node_tx_in(p, n); }
+@trusted("sys.tl's sys_argv (not checked yet): argument i as a new 4097-byte arena string") @span(return, 4097) fn vd_argv(i: u64) -> u64 { return sys_argv(i); }
+
+// Whether genesis byte p is a quote, colon or space.
+@span(g, gn) fn vd_gq(g: u64, gn: u64, p: u64) -> u64 {
+    let c = ep_get8(g, gn, p);
+    if c == 34 || c == 58 || c == 32 {
+        return 1;
+    }
+    return 0;
+}
 const VD_JCAP = 4096;       // vd_jbuf's bytes
 var vd_jbuf: [u8; 4096];    // the journal path (argv 6), 0-terminated
 var vd_chase_on: u64;
 var vd_sy_later: u64;        // a later epoch the node catches up to over the window
-var vd_bdd: u64;             // 32: a boundary the node committed
-var vd_bdx: u64;             // its extra data (VD_OCAP)
+var vd_bdd: [u8; 32];             // 32: a boundary the node committed
+var vd_bdx: [u8; VD_OCAP];             // its extra data (VD_OCAP)
 var vd_bd_node: u64;         // epochs entered from the node's boundaries
 var vd_logs_node: u64;       // dealer logs taken from the node's blocks
 var vd_m_later: [u8; 64] = "sx_validator: behind; catching up over the window from epoch ";
-var vd_chase: u64;
+var vd_chase: [u8; 32];
 var vd_epochs: u64;
 var vd_eother: u64;
 var vd_ep_fin: u64;
@@ -286,7 +351,7 @@ var vd_ep_h: u64;
 var vd_ch5: u64;
 var vd_dealt: u64;
 var vd_deal_last: u64;
-var vd_dlog: u64;
+var vd_dlog: [u8; 65536];
 var vd_dlogn: u64;           // our signed log once built (our proposals carry it)
 var vd_m_deal: [u8; 64] = "sx_validator: dealt in epoch ";
 var vd_m_dacks: [u8; 16] = " acks ";
@@ -294,11 +359,60 @@ var vd_m_dlog: [u8; 32] = " log bytes ";
 var vd_m_dath: [u8; 16] = " at height ";
 var vd_m_epn: [u8; 16] = " epoch ";
 var vd_m_dkg: [u8; 32] = " dkg ch5/deal/ack/logs/ourack ";
-var vd_mk: u64;
+var vd_mk: [u8; 96];
 var vd_jcur: u64;
-var vd_share: u64;
+var vd_jcsel: u64;           // 1: vd_jcur is vd_jcb (an epoch's journal)
+var vd_jcb: [u8; 8224];
+
+// The current journal's path: vd_jcb, or vd_jbuf (4096 bytes each at least).
+@span(return, 4096) fn vd_jcurp() -> u64 {
+    if vd_jcsel == 1 {
+        return mem_sl(bufaddr(vd_jcb), 8224, 0, 4096);
+    }
+    return mem_sl(bufaddr(vd_jbuf), VD_JCAP, 0, 4096);
+}
+
+// ep_path(vd_jbuf, VD_JCAP, "e", 4, e) built in vd_jcb ("base.e<e>",
+// zero-padded): 1, or 0 when the base is too long.
+fn vd_jpath_e(e: u64) -> u64 {
+    let base = bufaddr(vd_jbuf);
+    let bn = ep_strlen(base, VD_JCAP);
+    if bn > 4096 {
+        return 0;
+    }
+    let pn = bn + 32;
+    let d = mem_sl(bufaddr(vd_jcb), 8224, 0, pn);
+    let i = 0;
+    while i < pn fuel 8224 {
+        ep_put8(d, pn, i, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while i < bn fuel 4096 {
+        ep_put8(d, pn, i, ep_get8(base, VD_JCAP, i));
+        i = i + 1;
+    }
+    ep_put8(d, pn, bn, 46);
+    ep_put8(d, pn, bn + 1, 101);
+    // e's decimal digits (m of them), least significant last
+    let m = 0;
+    let v = e;
+    while m < 24 && (m == 0 || v > 0) fuel 24 {
+        v = v / 10;
+        m = m + 1;
+    }
+    v = e;
+    let j = 0;
+    while j < m && j < 24 fuel 24 {
+        ep_put8(d, pn, wsub(bn + 1 + m, j), 48 + v % 10);
+        v = v / 10;
+        j = j + 1;
+    }
+    return 1;
+}
+var vd_share: [u8; 32];
 const VD_DCAP = 1048576;
-var vd_dbuf: u64;
+var vd_dbuf: [u8; VD_DCAP];
 
 fn vd_die(code: u64) -> u64 {
     na_eputs(bufaddr(vd_m_die), 32);
@@ -326,15 +440,23 @@ fn vd_die(code: u64) -> u64 {
     return 0;
 }
 
-fn vd_find(buf: u64, n: u64, from: u64, lit: u64) -> u64 {
+// The first offset at or after from where the 0-terminated literal lit
+// (an ln-byte array) starts in buf[0..n); U64_ALL when none.
+@span(buf, n, lit, ln) @pre(n <= 16777216 && ln <= 256) fn vd_find(buf: u64, n: u64, from: u64, lit: u64, ln: u64) -> u64 {
     let m = 0;
-    while load8(lit + m) != 0 fuel 256 {
+    while m < ln && load8(lit + m) != 0 fuel 256 {
         m = m + 1;
     }
     let i = from;
-    while i + m <= n fuel 16777216 {
+    while i < n fuel 16777216 {
         let j = 0;
-        while j < m && load8(buf + i + j) == load8(lit + j) fuel 256 {
+        while j < m fuel 256 {
+            if j >= n - i {
+                break;
+            }
+            if ep_get8(buf, n, i + j) != ep_get8(lit, ln, j) {
+                break;
+            }
             j = j + 1;
         }
         if j == m {
@@ -345,13 +467,18 @@ fn vd_find(buf: u64, n: u64, from: u64, lit: u64) -> u64 {
     return U64_ALL;
 }
 
-fn vd_unhex(s: u64, n: u64, dst: u64) -> u64 {
+// The n hex digits at s decoded into dst (dn bytes); the bytes written.
+@span(s, n, dst, dn) @pre(dn <= 1048576) fn vd_unhex(s: u64, n: u64, dst: u64, dn: u64) -> u64 {
     let k = 0;
-    while k < n / 2 fuel 1048576 {
-        store8(dst + k, na_nib(load8(s + 2 * k)) * 16 + na_nib(load8(s + 2 * k + 1)));
+    while k < dn fuel 1048576 {
+        let q = 2 * k;
+        if q >= n || n - q < 2 {
+            break;
+        }
+        store8(dst + k, (na_nib(load8(s + q)) * 16 + na_nib(load8(s + q + 1))) & 255);
         k = k + 1;
     }
-    return n / 2;
+    return k;
 }
 
 // --- blocks (channel 3): the RLP execution block, TempoHeader ---------------
@@ -363,28 +490,42 @@ var sb_view: [u64; VD_NB];
 var sb_pview: [u64; VD_NB];
 var sb_ctx: [u64; VD_NB];
 var sb_num: [u64; VD_NB];
-var sb_dig: u64;
-var sb_parent: u64;
-var sb_prop: u64;
+var sb_dig: [u8; 2048];
+var sb_parent: [u8; 2048];
+var sb_prop: [u8; 2048];
 
 // The block-table mappings vd_init makes (their only assignments, sizes fixed).
 const VD_SBN = 2048;   // 32 * VD_NB
-@trusted("sb_dig is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_SBN) fn sb_digp() -> u64 {
-    if sb_dig == 0 { rt_fatal(70); return 0; }
-    return sb_dig;
+@span(return, VD_SBN) fn sb_digp() -> u64 {
+    return bufaddr(sb_dig);
 }
-@trusted("sb_parent is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_SBN) fn sb_parentp() -> u64 {
-    if sb_parent == 0 { rt_fatal(70); return 0; }
-    return sb_parent;
+@span(return, VD_SBN) fn sb_parentp() -> u64 {
+    return bufaddr(sb_parent);
 }
-@trusted("sb_prop is 0 or the 32 * VD_NB-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_SBN) fn sb_propp() -> u64 {
-    if sb_prop == 0 { rt_fatal(70); return 0; }
-    return sb_prop;
+@span(return, VD_SBN) fn sb_propp() -> u64 {
+    return bufaddr(sb_prop);
 }
 var sb_next: u64;
 
+// Block e's digest, parent and proposal digest (32 bytes each).
+@span(return, 32) @pre(e < VD_NB) fn sb_digs(e: u64) -> u64 {
+    return mem_sl(bufaddr(sb_dig), VD_SBN, 32 * e, 32);
+}
+@span(return, 32) @pre(e < VD_NB) fn sb_pars(e: u64) -> u64 {
+    return mem_sl(bufaddr(sb_parent), VD_SBN, 32 * e, 32);
+}
+@span(return, 32) @pre(e < VD_NB) fn sb_props(e: u64) -> u64 {
+    return mem_sl(bufaddr(sb_prop), VD_SBN, 32 * e, 32);
+}
+
+// The 32 bytes the RLP reader's rd_off points at, inside the block b
+// (n bytes): halts unless they lie in it.
+@span(b, n, return, 32) fn sb_rd32(b: u64, n: u64) -> u64 {
+    return mem_sl(b, n, wsub(rd_off, b), 32);
+}
+
 // Parse block bytes into cache entry e; 1 ok.
-fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
+@span(b, n) @pre(e < VD_NB) fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
     if rlp_list(b, b + n) != 0 {
         return 0;
     }
@@ -394,7 +535,9 @@ fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
         return 0;
     }
     let he = rd_end;
-    keccak256(hs, he - hs, sb_dig + 32 * e);
+    // the header's bytes, as a span inside the block
+    let hn = wsub(he, hs);
+    keccak256(mem_sl(b, n, wsub(hs, b), hn), hn, sb_digs(e));
     let p = rd_off;
     let f = 0;
     while f < 3 fuel 3 {
@@ -411,7 +554,7 @@ fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
     if rlp_fixed(rd_off, ee, 32) != 0 {
         return 0;
     }
-    rlp_copy(sb_parent + 32 * e, rd_off, 32);
+    rlp_copy(sb_pars(e), sb_rd32(b, n), 32);
     p = ee;
     sb_ctx[e] = 0;
     if p < he {
@@ -438,7 +581,7 @@ fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
         if rlp_fixed(p, ce, 32) != 0 {
             return 0;
         }
-        rlp_copy(sb_prop + 32 * e, rd_off, 32);
+        rlp_copy(sb_props(e), sb_rd32(b, n), 32);
         sb_ctx[e] = 1;
     }
     sb_len[e] = n;
@@ -480,16 +623,21 @@ fn sb_parse(e: u64, b: u64, n: u64) -> u64 {
 }
 
 // The file at path into dst (at most cap bytes), or U64_ALL when absent.
-fn vd_read_opt(path: u64, dst: u64, cap: u64) -> u64 {
-    let fd = syscall6(SYS_OPEN, path, 0, 0, 0, 0, 0);
+@span(dst, cap) fn vd_read_opt(path: u64, dst: u64, cap: u64) -> u64 {
+    let fd = sys_open(path, 0, 0);
     if sk_bad(fd) {
         return U64_ALL;
     }
     let n = 0;
-    while n < cap fuel 1048576 {
+    let it = 0;
+    while n < cap && it < 1048576 fuel 1048576 {
+        it = it + 1;
         let r = syscall6(SYS_READ, fd, dst + n, cap - n, 0, 0, 0);
         if sk_bad(r) || r == 0 {
             break;
+        }
+        if r > cap - n {
+            rt_fatal(70);
         }
         n = n + r;
     }
@@ -501,33 +649,41 @@ fn vd_read_opt(path: u64, dst: u64, cap: u64) -> u64 {
 
 var jr_fd: u64;
 
-fn journal_persist(addr: u64, len: u64) -> u64 {
+@span(addr, len) fn journal_persist(addr: u64, len: u64) -> u64 {
     if jr_fd == 0 {
         return 0;
     }
     let k = 0;
-    while k < len fuel 1024 {
-        let r = syscall6(SYS_WRITE, jr_fd, addr + k, len - k, 0, 0, 0);
-        if sk_bad(r) || r == 0 {
+    let it = 0;
+    while k < len && it < 1024 fuel 1024 {
+        it = it + 1;
+        let r = sys_write_part(jr_fd, addr, k, len);
+        if sk_bad(r) || r == 0 || r > len - k {
             vd_die(40);
+            return 0;
         }
         k = k + r;
     }
     // fdatasync: a vote whose record may not be durable is never sent
-    if sk_bad(syscall6(75, jr_fd, 0, 0, 0, 0, 0)) {
+    if sk_bad(dkx_fdatasync(jr_fd)) {
         vd_die(42);
     }
     return 0;
+}
+
+// fsync(2) of a directory's fd.
+@trusted("fsync(2) syscall: no memory argument") fn vd_fsync(fd: u64) -> u64 {
+    return syscall6(74, fd, 0, 0, 0, 0, 0);
 }
 
 // PATH.tmp (path is NUL-terminated) into vd_jtmp, and the directory part of
 // PATH ("." when none) into vd_jdir.
 var vd_jtmp: [u8; 4104];
 var vd_jdir: [u8; 4104];
-fn jr_paths(path: u64) -> u64 {
+@span(path, 4096) fn jr_paths(path: u64) -> u64 {
     let n = 0;
     let sl = U64_ALL;
-    while load8(path + n) != 0 && n < 4096 fuel 4096 {
+    while n < 4096 && load8(path + n) != 0 fuel 4096 {
         vd_jtmp[n] = load8(path + n);
         vd_jdir[n] = load8(path + n);
         if load8(path + n) == 47 {
@@ -545,7 +701,7 @@ fn jr_paths(path: u64) -> u64 {
         vd_jdir[1] = 0;
     } else if sl == 0 {
         vd_jdir[1] = 0;
-    } else {
+    } else if sl < 4096 {
         vd_jdir[sl] = 0;
     }
     return 0;
@@ -557,29 +713,35 @@ fn jr_paths(path: u64) -> u64 {
 // either the whole old journal or the whole new one: truncating the journal
 // in place would lose every vote of the window to a crash before the
 // rewrite is durable, and the restarted voter could vote twice in a view.
-fn jr_compact(path: u64) -> u64 {
-    let base = sx_jbuf;
+fn jr_compact() -> u64 {
+    let path = vd_jcurp();
+    let base = sx_jbuf_m();
     let v0 = 0;
-    if sx_view[0] > SX_W {
-        v0 = sx_view[0] - SX_W;
+    let sv = sx_view[0];
+    if sv > SX_W {
+        v0 = sv - SX_W;
     }
     // own votes of the window, then the anchors as they stand
     let w = sx_compact(0, v0);
+    if w > SX_JBN {
+        vd_die(41);
+        return 0;
+    }
     jr_paths(path);
     // O_WRONLY|O_CREAT|O_TRUNC
-    let fd = syscall6(SYS_OPEN, bufaddr(vd_jtmp), 577, 420, 0, 0, 0);
+    let fd = sys_open(bufaddr(vd_jtmp), 577, 420);
     if sk_bad(fd) {
         vd_die(41);
     }
     let old = jr_fd;
     jr_fd = fd;
     journal_persist(base, w);
-    if sk_bad(syscall6(82, bufaddr(vd_jtmp), path, 0, 0, 0, 0)) {
+    if sk_bad(ep_rename(bufaddr(vd_jtmp), path)) {
         vd_die(43);
     }
     // O_RDONLY|O_DIRECTORY, fsync: the rename itself is durable
-    let dfd = syscall6(SYS_OPEN, bufaddr(vd_jdir), 65536, 0, 0, 0, 0);
-    if sk_bad(dfd) || sk_bad(syscall6(74, dfd, 0, 0, 0, 0, 0)) {
+    let dfd = sys_open(bufaddr(vd_jdir), 65536, 0);
+    if sk_bad(dfd) || sk_bad(vd_fsync(dfd)) {
         vd_die(44);
     }
     sys_close(dfd);
@@ -594,23 +756,23 @@ const VD_VQ = 256;
 const VD_VREC = 192;
 var vq_len: [u64; VD_VQ];
 var vq_from: [u64; VD_VQ];
-var vq_buf: u64;
+var vq_buf: [u8; 49152];
 var vq_head: u64;
 var vq_tail: u64;
 
-fn vq_push(from: u64, m: u64, n: u64) -> u64 {
+@span(m, n) fn vq_push(from: u64, m: u64, n: u64) -> u64 {
     if n > VD_VREC {
         return 0;
     }
-    if vq_head - vq_tail >= VD_VQ {
-        vq_tail = vq_tail + 1;
-        vd_bls_skip = vd_bls_skip + 1;
+    if wsub(vq_head, vq_tail) >= VD_VQ {
+        vq_tail = wadd(vq_tail, 1);
+        vd_bls_skip = wadd(vd_bls_skip, 1);
     }
     let e = vq_head % VD_VQ;
-    sx_copy(vq_buf + VD_VREC * e, m, n);
+    sx_copy(mem_sl(bufaddr(vq_buf), 49152, VD_VREC * e, n), m, n);
     vq_len[e] = n;
     vq_from[e] = from;
-    vq_head = vq_head + 1;
+    vq_head = wadd(vq_head, 1);
     return 1;
 }
 
@@ -636,7 +798,7 @@ fn vq_check() -> u64 {
     let k = 0;
     while vq_tail != vq_head && n < want && k < 8 fuel 8 {
         let e = vq_tail % VD_VQ;
-        vq_tail = vq_tail + 1;
+        vq_tail = wadd(vq_tail, 1);
         k = k + 1;
         if vq_need(e) == 1 {
             vq_be[n] = e;
@@ -649,15 +811,15 @@ fn vq_check() -> u64 {
         let i = 0;
         while i < n && ok == 1 fuel 4 {
             let e = vq_be[i];
-            if cw_decode_vote(vq_buf + VD_VREC * e, vq_len[e]) == 0 || cwv_vb_add(vd_spk_get(cw_signer)) != 1 {
+            if cw_decode_vote(bufaddr(vq_buf) + VD_VREC * e, vq_len[e]) == 0 || cwv_vb_add(vd_spk_get(cw_signer)) != 1 {
                 ok = 0;
             }
             i = i + 1;
         }
         if ok == 1 && cwv_vb_check() == 1 {
-            vd_bls_ok = vd_bls_ok + n;
-            vd_bls_bat = vd_bls_bat + 1;
-            vd_bls_batn = vd_bls_batn + n;
+            vd_bls_ok = wadd(vd_bls_ok, n);
+            vd_bls_bat = wadd(vd_bls_bat, 1);
+            vd_bls_batn = wadd(vd_bls_batn, n);
             return 1;
         }
     }
@@ -672,7 +834,7 @@ fn vq_check() -> u64 {
 // 1 when queued vote e still needs its BLS check (decoded, this epoch's,
 // neither proven by its certificate nor moot).
 fn vq_need(e: u64) -> u64 {
-    if cw_decode_vote(vq_buf + VD_VREC * e, vq_len[e]) == 0 {
+    if cw_decode_vote(bufaddr(vq_buf) + VD_VREC * e, vq_len[e]) == 0 {
         return 0;
     }
     if cw_epoch != vd_epoch || cw_signer >= vd_n {
@@ -680,13 +842,13 @@ fn vq_need(e: u64) -> u64 {
     }
     // proven by the certificate its partials built (consensus/certs.tl)
     if cct_proven() == 1 {
-        vd_bls_ok = vd_bls_ok + 1;
-        vd_bls_cert = vd_bls_cert + 1;
+        vd_bls_ok = wadd(vd_bls_ok, 1);
+        vd_bls_cert = wadd(vd_bls_cert, 1);
         return 0;
     }
     // its certificate is already out: nothing left for its partials
     if cct_moot() == 1 {
-        vd_bls_late = vd_bls_late + 1;
+        vd_bls_late = wadd(vd_bls_late, 1);
         return 0;
     }
     return 1;
@@ -694,13 +856,13 @@ fn vq_need(e: u64) -> u64 {
 
 // The one-by-one check of queued vote e (vq_need said it needs one).
 fn vq_one(e: u64) -> u64 {
-    if cw_decode_vote(vq_buf + VD_VREC * e, vq_len[e]) == 0 {
+    if cw_decode_vote(bufaddr(vq_buf) + VD_VREC * e, vq_len[e]) == 0 {
         return 0;
     }
     if cwv_vote(vd_spk_get(cw_signer)) == 1 {
-        vd_bls_ok = vd_bls_ok + 1;
+        vd_bls_ok = wadd(vd_bls_ok, 1);
     } else {
-        vd_bls_bad = vd_bls_bad + 1;
+        vd_bls_bad = wadd(vd_bls_bad, 1);
         vd_faulty[vq_from[e]] = 1;
         cct_drop(cw_signer);
     }
@@ -711,12 +873,18 @@ var vd_vbuf: [u8; 256];
 
 // Member i's share public key (G2) of this epoch's polynomial, computed once.
 var vd_spk_ok: [u64; 16];
-fn vd_spk_get(i: u64) -> u64 {
+@span(return, 96) fn vd_spk_get(i: u64) -> u64 {
+    if i >= 16 {
+        // never: signers index the 16-member table
+        rt_fatal(70);
+        return mem_sl(bufaddr(vd_spk), 1536, 0, 96);
+    }
+    let p = mem_sl(bufaddr(vd_spk), 1536, 96 * i, 96);
     if vd_spk_ok[i] == 0 {
-        cws_share_pk(i, vd_spk + 96 * i);
+        cws_share_pk(i, p);
         vd_spk_ok[i] = 1;
     }
-    return vd_spk + 96 * i;
+    return p;
 }
 
 // Seeds from votes: every vote carries its signer's partial signature of
@@ -733,12 +901,12 @@ var ps_view: [u64; PS_W];
 var ps_mask: [u64; PS_W];
 var ps_n: [u64; PS_W];
 var ps_done: [u64; PS_W];
-var ps_buf: u64;
+var ps_buf: [u8; 49152];
 var ps_out: [u8; 48];
 var vd_seeds: u64;
 var vd_seed_bad: u64;
 
-fn ps_add(now: u64, view: u64, signer: u64, seed: u64) -> u64 {
+@span(seed, 48) fn ps_add(now: u64, view: u64, signer: u64, seed: u64) -> u64 {
     if signer >= 16 || cws_t == 0 {
         return 0;
     }
@@ -758,14 +926,14 @@ fn ps_add(now: u64, view: u64, signer: u64, seed: u64) -> u64 {
     if ps_done[e] == 1 || ((ps_mask[e] >> signer) & 1) == 1 {
         return 0;
     }
-    sx_copy(ps_buf + (e * 16 + signer) * 48, seed, 48);
+    sx_copy(mem_sl(bufaddr(ps_buf), 49152, (e * 16 + signer) * 48, 48), seed, 48);
     ps_mask[e] = ps_mask[e] | (1 << signer);
-    ps_n[e] = ps_n[e] + 1;
+    ps_n[e] = wadd(ps_n[e], 1);
     if ps_n[e] < cws_t {
         return 0;
     }
     ps_done[e] = 1;
-    let s1 = sx_slot(view + 1);
+    let s1 = sx_slot(wadd(view, 1));
     if s1 != SX_W * SX_NI && sv_leader[s1] != 0 {
         return 0;
     }
@@ -773,7 +941,7 @@ fn ps_add(now: u64, view: u64, signer: u64, seed: u64) -> u64 {
     let i = 0;
     while i < 16 && k < cws_t fuel 16 {
         if ((ps_mask[e] >> i) & 1) == 1 {
-            cwv_load(TH_CSIG + k, ps_buf + (e * 16 + i) * 48, 48);
+            cwv_load(TH_CSIG + k, mem_sl(bufaddr(ps_buf), 49152, (e * 16 + i) * 48, 48), 48);
             th_idx[k] = i;
             k = k + 1;
         }
@@ -783,17 +951,17 @@ fn ps_add(now: u64, view: u64, signer: u64, seed: u64) -> u64 {
         return 0;
     }
     let q = pq_head % PQ_N;
-    cws_raw_bytes(VD_SEED, pq_buf + 48 * q, 48);
+    cws_raw_bytes(VD_SEED, mem_sl(bufaddr(pq_buf), 768, 48 * q, 48), 48);
     // one bad partial gives a wrong seed, and the voter keeps the first
     // seed of a view: check it (one pairing) before it elects a leader, or
     // a member could pick our leaders (a certificate's seed then decides)
-    if cwv_seed(vd_ident, vd_epoch, view, pq_buf + 48 * q) != 1 {
-        vd_seed_bad = vd_seed_bad + 1;
+    if cwv_seed(vd_id(), vd_epoch, view, bufaddr(pq_buf) + 48 * q) != 1 {
+        vd_seed_bad = wadd(vd_seed_bad, 1);
         return 0;
     }
     pq_view[q] = view;
-    pq_head = pq_head + 1;
-    vd_seeds = vd_seeds + 1;
+    pq_head = wadd(pq_head, 1);
+    vd_seeds = wadd(vd_seeds, 1);
     return 1;
 }
 
@@ -802,15 +970,17 @@ fn ps_add(now: u64, view: u64, signer: u64, seed: u64) -> u64 {
 // must never run inside a handler or vd_flush.
 const PQ_N = 16;
 var pq_view: [u64; PQ_N];
-var pq_buf: u64;
+var pq_buf: [u8; 768];
 var pq_head: u64;
 var pq_tail: u64;
 
 fn vd_seed_drain(now: u64) -> u64 {
-    while pq_tail < pq_head fuel PQ_N {
+    let it = 0;
+    while pq_tail < pq_head && it < PQ_N fuel PQ_N {
+        it = it + 1;
         let q = pq_tail % PQ_N;
         pq_tail = pq_tail + 1;
-        sx_on_seed(now, pq_view[q], pq_buf + 48 * q);
+        sx_on_seed(now, pq_view[q], mem_sl(bufaddr(pq_buf), 768, 48 * q, 48));
         vd_flush();
     }
     return 0;
@@ -822,8 +992,11 @@ fn vd_seed_drain(now: u64) -> u64 {
 // once we hold the view's notarization); val_glue adds the rest.
 var vd_tr: u64;
 var vd_trts: [u8; 16];
+@trusted("clock_gettime(2) syscall: writes the 16 bytes at ts") @span(ts, 16) fn vd_clock(ts: u64) -> u64 {
+    return syscall6(228, 0, ts, 0, 0, 0, 0);
+}
 fn vd_tr_ev(ev: u64, view: u64, a: u64) -> u64 {
-    syscall6(228, 0, bufaddr(vd_trts), 0, 0, 0, 0);
+    vd_clock(bufaddr(vd_trts));
     put('T');
     put('B');
     put(' ');
@@ -831,7 +1004,7 @@ fn vd_tr_ev(ev: u64, view: u64, a: u64) -> u64 {
     put(' ');
     put_num(view);
     put(' ');
-    put_num(load64(bufaddr(vd_trts)) * 1000000 + load64(bufaddr(vd_trts) + 8) / 1000);
+    put_num(wadd(wmul(load64(bufaddr(vd_trts)), 1000000), load64(bufaddr(vd_trts) + 8) / 1000));
     put(' ');
     put_num(a);
     put(10);
@@ -843,12 +1016,12 @@ fn vd_flush() -> u64 {
     let o = 0;
     while o < sx_ob_n fuel SX_OBMAX {
         let kind = VoteKind(sx_ob_kind[o]);
-        let k = cws_vote(bufaddr(vd_vbuf), kind, vd_epoch, sx_ob_view[o], sx_ob_parent[o], sx_ob_dig + 32 * o, vd_me);
-        if k != 0 {
+        let k = cws_vote(bufaddr(vd_vbuf), kind, vd_epoch, sx_ob_view[o], sx_ob_parent[o], mem_sl(sx_ob_dig_m(), SX_OBN, 32 * o, 32), vd_me);
+        if k != 0 && k <= 256 {
             np_bcast(0, vd_epoch, bufaddr(vd_vbuf), k);
-            ps_add(sx_now[0], sx_ob_view[o], vd_me, cws_msg + 176);
+            ps_add(sx_now[0], sx_ob_view[o], vd_me, mem_sl(cws_m(), 256, 176, 48));
             cct_vote(bufaddr(vd_vbuf), k);
-            vd_sent[kind] = vd_sent[kind] + 1;
+            vd_sent[kind] = wadd(vd_sent[kind], 1);
             put('V');
             put(' ');
             put_num(kind);
@@ -876,27 +1049,24 @@ fn vd_flush() -> u64 {
     return 0;
 }
 
-var vd_t48: u64;
-fn arena_tmp48() -> u64 {
-    if vd_t48 == 0 {
-        vd_t48 = arena_alloc(48);
-    }
-    return vd_t48;
+var vd_t48: [u8; 48];
+@span(return, 48) fn arena_tmp48() -> u64 {
+    return bufaddr(vd_t48);
 }
 
-fn vd_on_vote(now: u64) -> u64 {
-    if cw_decode_vote(np_msg, np_len) == 0 {
+@span(m, mn) fn vd_on_vote(now: u64, m: u64, mn: u64) -> u64 {
+    if cw_decode_vote(m, mn) == 0 {
         return 0;
     }
     if cw_epoch != vd_epoch {
-        vd_eother = vd_eother + 1;
+        vd_eother = wadd(vd_eother, 1);
         return 0;
     }
     if cw_signer != vd_pmap[np_from] || vd_faulty[np_from] == 1 {
         return 0;
     }
-    vd_vin = vd_vin + 1;
-    vq_push(np_from, np_msg, np_len);
+    vd_vin = wadd(vd_vin, 1);
+    vq_push(np_from, m, mn);
     if vd_verbose == 1 && cw_kind == VoteKind.Notarize {
         put('N');
         put(' ');
@@ -911,21 +1081,21 @@ fn vd_on_vote(now: u64) -> u64 {
     let sg = cw_signer;
     let kind = cw_kind;
     let pv = cw_parent;
-    let seed = arena_tmp48();
-    sx_copy(seed, cw_ssig, 48);
-    sx_on_vote(now, cw_kind, cw_signer, cw_epoch, cw_view, cw_parent, cw_payload);
+    let seed = bufaddr(vd_t48);
+    sx_copy(seed, cw_ssig_s(), 48);
+    sx_on_vote(now, cw_kind, cw_signer, cw_epoch, cw_view, cw_parent, cw_payload_s());
     ps_add(now, v, sg, seed);
-    cct_vote(np_msg, np_len);
+    cct_vote(m, mn);
     // a proposal on a parent view we hold no notarization for (only its
     // nullification, or nothing): fetch the parent's notarization
     if kind == VoteKind.Notarize && pv > sx_finv[0] && pv < v {
         if sx_have_notar(pv) == 0 {
-            rv_want_notar(vd_epoch, pv, now + VD_FETCH_CERT);
+            rv_want_notar(vd_epoch, pv, wadd(now, VD_FETCH_CERT));
         }
     }
     // and the nullifications of the views between that it lacks (Simplex's
     // resolver, channel 2), the view's leader asked first
-    if kind == VoteKind.Notarize && pv < v && v - pv > 1 {
+    if kind == VoteKind.Notarize && pv < v && wsub(v, pv) > 1 {
         vd_sr_need(now, v, pv, sx_leader(v), sg);
     }
     return 0;
@@ -982,14 +1152,16 @@ fn vd_sr_apply(now: u64, e: u64) -> u64 {
             let c = sq_held(vd_epoch, w);
             if c != 0 {
                 let cl = sq_hlen;
-                let b = bufaddr(vd_srbuf);
-                sx_copy(b, c, cl);
-                if cw_decode_cert(b, cl) == 1 {
-                    vd_sr_fed = vd_sr_fed + 1;
-                    sx_on_cert(now, VoteKind.Nullify, vd_epoch, w, 0, cw_payload, b, cl);
+                if cl <= 256 {
+                    let b = mem_sl(bufaddr(vd_srbuf), 256, 0, cl);
+                    sx_copy(b, mem_sl(sq_xb(), SQ_ZB, wsub(c, sq_xb()), cl), cl);
+                    if cw_decode_cert(b, cl) == 1 {
+                        vd_sr_fed = wadd(vd_sr_fed, 1);
+                        sx_on_cert(now, VoteKind.Nullify, vd_epoch, w, 0, cw_payload_s(), b, cl);
+                    }
                 }
             } else if sq_want(vd_epoch, w, vd_sp_ld[e], now) == 1 {
-                vd_sr_want = vd_sr_want + 1;
+                vd_sr_want = wadd(vd_sr_want, 1);
             }
         }
         w = w + 1;
@@ -1021,7 +1193,7 @@ fn vd_sr_need(now: u64, v: u64, pv: u64, leader: u64, signer: u64) -> u64 {
         e = e + 1;
     }
     e = vd_sp_next % VD_SP;
-    vd_sp_next = vd_sp_next + 1;
+    vd_sp_next = wadd(vd_sp_next, 1);
     let ld = vd_peer_of(leader);
     if ld == U64_ALL {
         ld = vd_peer_of(signer);
@@ -1036,36 +1208,46 @@ fn vd_sr_need(now: u64, v: u64, pv: u64, leader: u64, signer: u64) -> u64 {
 // A certificate the resolver brought for a request (sq_on_resp 3): checked
 // as validate() does (sq_check, then BLS against the identity), kept to
 // serve, then given to the voter as a channel-1 certificate is.
-fn vd_on_srcert(now: u64, c: u64, cl: u64) -> u64 {
+// The payload digest in b (cl bytes), the copy of the certificate at c
+// that sq_check just decoded: the zero digest for a nullification.
+@span(b, cl, return, 32) fn vd_srpl(b: u64, cl: u64, c: u64, kind: VoteKind) -> u64 {
+    if kind != VoteKind.Nullify {
+        return mem_sl(b, cl, wsub(cw_payload, c), 32);
+    }
+    return mem_sl(bufaddr(vd_srbuf), 256, 0, 32);
+}
+
+@span(c, cl) fn vd_on_srcert(now: u64, c: u64, cl: u64) -> u64 {
     let ok = 0;
-    if cl <= 256 && sq_check(c, cl, sq_cep, sq_cview) == 1 && cwv_cert(vd_ident) == 1 {
+    if cl <= 256 && sq_check(c, cl, sq_cep, sq_cview) == 1 && cwv_cert(vd_id()) == 1 {
         ok = 1;
     }
     sq_result(now, ok);
     if ok == 0 {
-        vd_cert_bad = vd_cert_bad + 1;
+        vd_cert_bad = wadd(vd_cert_bad, 1);
         return 0;
     }
-    vd_sr_ok = vd_sr_ok + 1;
-    let b = bufaddr(vd_srbuf);
+    vd_sr_ok = wadd(vd_sr_ok, 1);
+    if cl > 256 {
+        return 0;
+    }
+    let b = mem_sl(bufaddr(vd_srbuf), 256, 0, cl);
     sx_copy(b, c, cl);
     let kind = cw_kind;
     let v = cw_view;
     let par = cw_parent;
-    let pl = b;
-    if kind != VoteKind.Nullify {
-        pl = b + (cw_payload - c);
-    }
+    // the payload digest, in the copy
+    let pl = vd_srpl(b, cl, c, kind);
     sq_cert(b, cl);
     let cok = cwv_known(b, cl);
     if cok == 1 {
         rv_cert(cok, b, cl);
     }
     if kind != VoteKind.Nullify && sx_slot(v) != SX_W * SX_NI && sb_find(pl) == U64_ALL {
-        rv_want(pl, now + VD_FETCH_CERT);
+        rv_want(pl, wadd(now, VD_FETCH_CERT));
     }
     let pas = sx_passive[0];
-    if v >= sx_view[0] + SX_W {
+    if v >= wadd(sx_view[0], SX_W) {
         sx_passive[0] = 1;
     }
     sx_on_cert(now, kind, vd_epoch, v, par, pl, b, cl);
@@ -1085,8 +1267,10 @@ fn vd_sr_tick(now: u64) -> u64 {
         i = i + 1;
     }
     let k = sq_tick(now, sx_finv[0], up, np_me, np_n);
-    while k > 0 fuel 16 {
-        np_send(sq_to, 2, vd_epoch, sq_tx, k);
+    let it = 0;
+    while k > 0 && it < 16 fuel 16 {
+        it = it + 1;
+        np_send(sq_to, 2, vd_epoch, sq_txb(), k);
         k = sq_tick(now, sx_finv[0], up, np_me, np_n);
     }
     return 0;
@@ -1097,24 +1281,29 @@ fn vd_sr_tick(now: u64) -> u64 {
 // as a broadcast one, then given to the voter.
 var vd_nbuf: [u8; 512];
 var vd_nfetch: u64;
-fn vd_on_notar(now: u64, m: u64) -> u64 {
-    let c = bufaddr(vd_nbuf);
-    if rv_ncl + 1 > 512 {
+// rv_on_msg's notarized block (m[rv_off..rv_off+rv_len): the certificate's
+// rv_ncl bytes, then the block): the certificate, then the block.
+@span(m, mn) fn vd_on_notar(now: u64, m: u64, mn: u64) -> u64 {
+    let ncl = rv_ncl;
+    let rl = rv_len;
+    if ncl >= 512 || ncl > rl {
         return 0;
     }
+    let r = mem_sl(m, mn, rv_off, rl);
+    let cl = ncl + 1;
+    let c = mem_sl(bufaddr(vd_nbuf), 512, 0, cl);
     store8(c, VoteKind.Notarize);
-    sx_copy(c + 1, m + rv_off, rv_ncl);
-    let cl = rv_ncl + 1;
-    let b = m + rv_off + rv_ncl;
-    let bl = rv_len - rv_ncl;
-    if cw_decode_cert(c, cl) == 0 || cw_kind != VoteKind.Notarize || cw_epoch != vd_epoch || cwv_cert(vd_ident) != 1 {
-        vd_cert_bad = vd_cert_bad + 1;
+    sx_copy(mem_sl(c, cl, 1, ncl), mem_sl(r, rl, 0, ncl), ncl);
+    let bl = rl - ncl;
+    let b = mem_sl(r, rl, ncl, bl);
+    if cw_decode_cert(c, cl) == 0 || cw_kind != VoteKind.Notarize || cw_epoch != vd_epoch || cwv_cert(vd_id()) != 1 {
+        vd_cert_bad = wadd(vd_cert_bad, 1);
         return 0;
     }
     let v = cw_view;
     let par = cw_parent;
-    let pl = cw_payload;
-    vd_nfetch = vd_nfetch + 1;
+    let pl = mem_sl(c, cl, wsub(cw_payload, c), 32);
+    vd_nfetch = wadd(vd_nfetch, 1);
     let cok = cwv_known(c, cl);
     if cok == 1 {
         rv_cert(cok, c, cl);
@@ -1129,20 +1318,22 @@ fn vd_on_notar(now: u64, m: u64) -> u64 {
 // A backfilled height (rv_on_msg 4): its finalization BLS-checked against
 // the identity (a reshare keeps it, so any epoch's), then stored.
 var vd_bfok: u64;
-fn vd_on_bf(now: u64, m: u64) -> u64 {
-    let c = bufaddr(vd_nbuf);
-    if rv_ncl + 1 > 512 {
+@span(m, mn) fn vd_on_bf(now: u64, m: u64, mn: u64) -> u64 {
+    let ncl = rv_ncl;
+    if ncl >= 512 {
         rv_bf_reject(now);
         return 0;
     }
+    let cl = ncl + 1;
+    let c = mem_sl(bufaddr(vd_nbuf), 512, 0, cl);
     store8(c, VoteKind.Finalize);
-    sx_copy(c + 1, m + rv_off, rv_ncl);
-    if cw_decode_cert(c, rv_ncl + 1) == 0 || cw_kind != VoteKind.Finalize || cwv_cert(vd_ident) != 1 {
-        vd_cert_bad = vd_cert_bad + 1;
+    sx_copy(mem_sl(c, cl, 1, ncl), mem_sl(m, mn, rv_off, ncl), ncl);
+    if cw_decode_cert(c, cl) == 0 || cw_kind != VoteKind.Finalize || cwv_cert(vd_id()) != 1 {
+        vd_cert_bad = wadd(vd_cert_bad, 1);
         rv_bf_reject(now);
         return 0;
     }
-    vd_bfok = vd_bfok + 1;
+    vd_bfok = wadd(vd_bfok, 1);
     rv_bf_store(m);
     return 0;
 }
@@ -1160,25 +1351,35 @@ fn vd_on_bf(now: u64, m: u64) -> u64 {
 // fetched one and committed (node_sync_commit, 1 when it became the tip,
 // or the tip is already past its height).
 const VD_SY_BATCH = 32;
-var vd_sytip: u64;
-var vd_sybuf: u64;
-var vd_sylen: [u64; VD_SY_BATCH];
+var vd_sytip: [u8; 32];
+var vd_sybuf: [u8; 8192];
+@range(256) var vd_sylen: [u64; VD_SY_BATCH];
 var vd_sync_ok: u64;
 var vd_sync_batches: u64;
 var vd_sync_top: u64;
 var vd_dv_ok: u64;
 var vd_dv_bad: u64;
 var vd_dv_last: u64;
+// Sync batch entry i: its certificate slot (256 bytes) and length.
+@span(return, 256) @pre(i < VD_SY_BATCH) fn vd_syc(i: u64) -> u64 {
+    return mem_sl(bufaddr(vd_sybuf), 8192, 256 * i, 256);
+}
+// The n bytes at p, which rv_sy_pick_at points into the resolver's sync
+// buffer, as a span (halts unless they lie in it).
+@span(return, n) fn vd_syin(p: u64, n: u64) -> u64 {
+    return mem_sl(rv_sy_bufg(), RV_SY_BUFN, wsub(p, rv_sy_bufg()), n);
+}
+// The picked entry's digest (rv_sy_d, in the resolver's sync digests).
+@span(return, 32) fn vd_sydig() -> u64 {
+    return mem_sl(rv_sy_digg(), RV_SY_DIGN, wsub(rv_sy_d, rv_sy_digg()), 32);
+}
+
 fn vd_sync(now: u64) -> u64 {
-    if vd_sytip == 0 {
-        vd_sytip = arena_alloc(32);
-        vd_sybuf = arena_alloc(256 * VD_SY_BATCH);
-    }
     if vd_sy_later != 0 && vd_sy_later <= vd_epoch {
         vd_sy_later = 0;
         node_sync_later(vd_epoch, 0, now);
     }
-    rv_sy_set(node_sync(vd_sytip, now), vd_sytip);
+    rv_sy_set(vd_node_sync(bufaddr(vd_sytip), now), bufaddr(vd_sytip));
     rv_sy_tick(now);
     let k = rv_sy_run(now, VD_SY_BATCH);
     if k == 0 {
@@ -1186,7 +1387,7 @@ fn vd_sync(now: u64) -> u64 {
         // batch while catching up, a few at a time while voting
         if rv_sy_on == 1 {
             vd_dv_tick(VD_SY_BATCH);
-        } else if now >= vd_dv_last + 200 {
+        } else if now >= wadd(vd_dv_last, 200) {
             vd_dv_last = now;
             vd_dv_tick(4);
         }
@@ -1200,28 +1401,36 @@ fn vd_sync(now: u64) -> u64 {
     if k == 0 {
         return 0;
     }
+    if k > VD_SY_BATCH {
+        // never: rv_sy_run returns at most the batch it was given
+        rt_fatal(70);
+        return 0;
+    }
     let gap = rv_sy_rgap;
     // the finalizations, tagged; each names its block (bad: the first
     // that does not decode or name it)
     let good = 1;
     let bad = k - 1;
     let i = 0;
-    while i < k fuel VD_SY_BATCH {
+    let ix = 0;
+    while ix < k && ix < VD_SY_BATCH fuel VD_SY_BATCH {
+        i = ix;
+        ix = ix + 1;
         rv_sy_pick_at(i);
-        let c = vd_sybuf + 256 * i;
-        if rv_sy_cl == 0 {
+        let scl = rv_sy_cl;
+        if scl == 0 {
             vd_sylen[i] = 0;
-            i = i + 1;
+            i = ix;
             continue;
         }
-        vd_sylen[i] = rv_sy_cl + 1;
-        if rv_sy_cl + 1 > 256 {
+        if scl >= 256 {
             k = i;
             break;
         }
-        store8(c, VoteKind.Finalize);
-        sx_copy(c + 1, rv_sy_c, rv_sy_cl);
-        if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || ns_eq(cw_payload, rv_sy_d, 32) == 0 {
+        vd_sylen[i] = scl + 1;
+        store8(vd_syc(i), VoteKind.Finalize);
+        sx_copy(mem_sl(vd_syc(i), 256, 1, scl), vd_syin(rv_sy_c, scl), scl);
+        if cw_decode_cert(vd_syc(i), scl + 1) == 0 || cw_kind != VoteKind.Finalize || ns_eq(cw_payload_s(), vd_sydig(), 32) == 0 {
             if good == 1 {
                 bad = i;
             }
@@ -1233,22 +1442,22 @@ fn vd_sync(now: u64) -> u64 {
         rv_sy_done(0, now);
         return 0;
     }
-    vd_sync_batches = vd_sync_batches + 1;
+    vd_sync_batches = wadd(vd_sync_batches, 1);
     let ok = 0;
     let top = 0;
     if good == 1 {
         rv_sy_pick_at(k - 1);
-        if cw_decode_cert(vd_sybuf + 256 * (k - 1), vd_sylen[k - 1]) == 1 && cwv_cert(vd_ident) == 1 {
+        if cw_decode_cert(vd_syc(k - 1), vd_sylen[k - 1]) == 1 && cwv_cert(vd_id()) == 1 {
             ok = k;
             top = 1;
-            vd_sync_top = vd_sync_top + 1;
+            vd_sync_top = wadd(vd_sync_top, 1);
         }
     }
     // with a gap block below, only the top finalization vouches for the
     // run: the height whose finalization failed is asked again (failing
     // the base, a gap block, would keep the bad one held)
     if ok == 0 && gap == 1 {
-        vd_cert_bad = vd_cert_bad + 1;
+        vd_cert_bad = wadd(vd_cert_bad, 1);
         rv_sy_fail_at(bad, now);
         return 0;
     }
@@ -1257,26 +1466,25 @@ fn vd_sync(now: u64) -> u64 {
         i = 0;
         while i < k && good == 1 fuel VD_SY_BATCH {
             rv_sy_pick_at(i);
-            cw_decode_cert(vd_sybuf + 256 * i, vd_sylen[i]);
+            cw_decode_cert(vd_syc(i), vd_sylen[i]);
             if cwv_batch_add() != 1 {
                 good = 0;
             }
             i = i + 1;
         }
-        if good == 1 && cwv_batch_check(vd_ident) == 1 {
+        if good == 1 && cwv_batch_check(vd_id()) == 1 {
             ok = k;
         } else {
             // one by one, up to the first bad one
             while ok < k fuel VD_SY_BATCH {
                 rv_sy_pick_at(ok);
-                let c = vd_sybuf + 256 * ok;
-                if cw_decode_cert(c, vd_sylen[ok]) == 0 || cw_kind != VoteKind.Finalize || ns_eq(cw_payload, rv_sy_d, 32) == 0 || cwv_cert(vd_ident) != 1 {
+                if cw_decode_cert(vd_syc(ok), vd_sylen[ok]) == 0 || cw_kind != VoteKind.Finalize || ns_eq(cw_payload_s(), vd_sydig(), 32) == 0 || cwv_cert(vd_id()) != 1 {
                     break;
                 }
                 ok = ok + 1;
             }
             if ok == 0 {
-                vd_cert_bad = vd_cert_bad + 1;
+                vd_cert_bad = wadd(vd_cert_bad, 1);
                 rv_sy_done(0, now);
                 return 0;
             }
@@ -1284,26 +1492,26 @@ fn vd_sync(now: u64) -> u64 {
     }
     i = 0;
     while i < ok fuel VD_SY_BATCH {
-        if rv_sy_base != h0 + i {
+        if rv_sy_base != wadd(h0, i) {
             return i;
         }
         rv_sy_pick_at(0);
-        let c = vd_sybuf + 256 * i;
         let ep = 0;
         let v = 0;
-        if vd_sylen[i] != 0 {
-            cw_decode_cert(c, vd_sylen[i]);
+        let cl = vd_sylen[i];
+        if cl != 0 {
+            cw_decode_cert(vd_syc(i), cl);
             ep = cw_epoch;
             v = cw_view;
         }
-        vd_on_block(now, rv_sy_b, rv_sy_bl);
+        let bl = rv_sy_bl;
+        vd_on_block(now, vd_syin(rv_sy_b, bl), bl);
         // below a checked top: committed without its certificate, which
         // is checked later
-        let cl = vd_sylen[i];
         if top == 1 && i + 1 < ok {
             cl = 0;
         }
-        if node_sync_commit(rv_sy_d, rv_sy_base, ep, v, c, cl) == 0 {
+        if vd_node_commit(vd_sydig(), rv_sy_base, ep, v, vd_syc(i), cl) == 0 {
             rv_sy_done(0, now);
             return i;
         }
@@ -1312,7 +1520,7 @@ fn vd_sync(now: u64) -> u64 {
         } else {
             rv_sy_done(1, now);
         }
-        vd_sync_ok = vd_sync_ok + 1;
+        vd_sync_ok = wadd(vd_sync_ok, 1);
         i = i + 1;
     }
     return ok;
@@ -1321,6 +1529,12 @@ fn vd_sync(now: u64) -> u64 {
 // Up to max deferred finalizations (rv_dv_*), oldest first, BLS-checked
 // as one batch (one by one when it fails) and stored with their blocks;
 // a bad one is dropped (the store keeps its block as an ancestor).
+// The digest of the block rv_dv_at last found (call only when it found one):
+// the block store's entry for rv_dv_hh, looked up again as a span.
+@span(return, 32) fn vd_dvd() -> u64 {
+    return bs_ed(bs_by_height(rv_dv_hh));
+}
+
 fn vd_dv_tick(max: u64) -> u64 {
     let n = rv_dv_count();
     if n == 0 {
@@ -1335,24 +1549,24 @@ fn vd_dv_tick(max: u64) -> u64 {
     cwv_batch_reset();
     let good = 1;
     let i = 0;
-    while i < n fuel VD_SY_BATCH {
+    while i < n && i < VD_SY_BATCH fuel VD_SY_BATCH {
         let d = rv_dv_at(i);
-        let c = vd_sybuf + 256 * i;
         vd_sylen[i] = 0;
-        if d != 0 && rv_dv_ccl + 1 <= 256 {
-            store8(c, VoteKind.Finalize);
-            sx_copy(c + 1, rv_dv_c, rv_dv_ccl);
-            vd_sylen[i] = rv_dv_ccl + 1;
+        let dcl = rv_dv_ccl;
+        if d != 0 && dcl < 256 {
+            store8(vd_syc(i), VoteKind.Finalize);
+            sx_copy(mem_sl(vd_syc(i), 256, 1, dcl), mem_sl(rv_dv_bufg(), RV_DV_BUFN, wsub(rv_dv_c, rv_dv_bufg()), dcl), dcl);
+            vd_sylen[i] = dcl + 1;
         }
         if vd_sylen[i] == 0 {
             good = 0;
-        } else if cw_decode_cert(c, vd_sylen[i]) == 0 || cw_kind != VoteKind.Finalize || ns_eq(cw_payload, d, 32) == 0 || cwv_batch_add() != 1 {
+        } else if cw_decode_cert(vd_syc(i), vd_sylen[i]) == 0 || cw_kind != VoteKind.Finalize || ns_eq(cw_payload_s(), vd_dvd(), 32) == 0 || cwv_batch_add() != 1 {
             good = 0;
         }
         i = i + 1;
     }
     let all = 0;
-    if good == 1 && cwv_batch_check(vd_ident) == 1 {
+    if good == 1 && cwv_batch_check(vd_id()) == 1 {
         all = 1;
     }
     i = 0;
@@ -1360,17 +1574,16 @@ fn vd_dv_tick(max: u64) -> u64 {
         let ok = all;
         if all == 0 {
             let d = rv_dv_at(i);
-            let c = vd_sybuf + 256 * i;
-            if vd_sylen[i] != 0 {
-                if cw_decode_cert(c, vd_sylen[i]) == 1 && cw_kind == VoteKind.Finalize && ns_eq(cw_payload, d, 32) == 1 && cwv_cert(vd_ident) == 1 {
+            if d != 0 && vd_sylen[i] != 0 {
+                if cw_decode_cert(vd_syc(i), vd_sylen[i]) == 1 && cw_kind == VoteKind.Finalize && ns_eq(cw_payload_s(), vd_dvd(), 32) == 1 && cwv_cert(vd_id()) == 1 {
                     ok = 1;
                 }
             }
         }
         if ok == 1 && rv_dv_store(i) == 1 {
-            vd_dv_ok = vd_dv_ok + 1;
+            vd_dv_ok = wadd(vd_dv_ok, 1);
         } else if ok == 0 {
-            vd_dv_bad = vd_dv_bad + 1;
+            vd_dv_bad = wadd(vd_dv_bad, 1);
         }
         i = i + 1;
     }
@@ -1378,79 +1591,79 @@ fn vd_dv_tick(max: u64) -> u64 {
     return n;
 }
 
-fn vd_on_cert(now: u64) -> u64 {
+@span(m, mn) fn vd_on_cert(now: u64, m: u64, mn: u64) -> u64 {
     if vd_faulty[np_from] == 1 {
         return 0;
     }
-    if cw_decode_cert(np_msg, np_len) == 0 {
-        vd_cert_bad = vd_cert_bad + 1;
+    if cw_decode_cert(m, mn) == 0 {
+        vd_cert_bad = wadd(vd_cert_bad, 1);
         return 0;
     }
     if cw_epoch != vd_epoch {
-        vd_eother = vd_eother + 1;
+        vd_eother = wadd(vd_eother, 1);
         vd_cert_later(now);
         return 0;
     }
     let s = sx_slot(cw_view);
     // a certificate whose seed already set the next view's leader adds
     // nothing once its kind is known for the view
-    let s1 = sx_slot(cw_view + 1);
+    let s1 = sx_slot(wadd(cw_view, 1));
     let seeded = 0;
     if s1 != SX_W * SX_NI && sv_leader[s1] != 0 {
         seeded = 1;
     }
     if s != SX_W * SX_NI && seeded == 1 {
         if cw_kind == VoteKind.Nullify && sv_cnull[s] != 0 {
-            vd_cert_dup = vd_cert_dup + 1;
+            vd_cert_dup = wadd(vd_cert_dup, 1);
             return 0;
         }
         if cw_kind == VoteKind.Notarize && sv_cnotar[s] != 0 {
-            vd_cert_dup = vd_cert_dup + 1;
+            vd_cert_dup = wadd(vd_cert_dup, 1);
             return 0;
         }
         if cw_kind == VoteKind.Finalize && sv_cfin[s] != 0 {
-            vd_cert_dup = vd_cert_dup + 1;
+            vd_cert_dup = wadd(vd_cert_dup, 1);
             return 0;
         }
     } else if cw_view < sx_view[0] {
-        vd_cert_dup = vd_cert_dup + 1;
+        vd_cert_dup = wadd(vd_cert_dup, 1);
         return 0;
     }
-    if cwv_cert(vd_ident) != 1 {
+    if cwv_cert(vd_id()) != 1 {
         // an honest member forwards only verified certificates: block the
         // sender (commonware blocks it too), or each forged certificate
         // costs a pairing check and one member could keep the loop busy
-        vd_cert_bad = vd_cert_bad + 1;
+        vd_cert_bad = wadd(vd_cert_bad, 1);
         vd_faulty[np_from] = 1;
         cct_drop(np_from);
         return 0;
     }
-    vd_cert_ok = vd_cert_ok + 1;
-    cct_got(cw_kind, cw_view, np_msg, np_len);
-    let cok = cwv_known(np_msg, np_len);
+    vd_cert_ok = wadd(vd_cert_ok, 1);
+    cct_got(cw_kind, cw_view, m, mn);
+    let cok = cwv_known(m, mn);
     if cok == 1 {
-        rv_cert(cok, np_msg, np_len);
+        rv_cert(cok, m, mn);
     }
-    sq_cert(np_msg, np_len);
-    if cw_kind != VoteKind.Nullify && s != SX_W * SX_NI && sb_find(cw_payload) == U64_ALL {
-        rv_want(cw_payload, now + VD_FETCH_CERT);
+    sq_cert(m, mn);
+    if cw_kind != VoteKind.Nullify && s != SX_W * SX_NI && sb_find(cw_payload_s()) == U64_ALL {
+        rv_want(cw_payload_s(), wadd(now, VD_FETCH_CERT));
     }
     // far ahead (joining, or after a stall): skip there as an observer does
     let pas = sx_passive[0];
-    if cw_view >= sx_view[0] + SX_W {
+    if cw_view >= wadd(sx_view[0], SX_W) {
         sx_passive[0] = 1;
     }
-    sx_on_cert(now, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload, np_msg, np_len);
+    sx_on_cert(now, cw_kind, cw_epoch, cw_view, cw_parent, cw_payload_s(), m, mn);
     sx_passive[0] = pas;
     return 0;
 }
 
 // Certificates we assembled (consensus/certs.tl) or forward, on channel 1.
-fn cert_send(buf: u64, len: u64) -> u64 {
+@span(buf, len) fn cert_send(buf: u64, len: u64) -> u64 {
     let skip = 0;
-    if vd_drop1 != 0 && ((vd_drop1k >> load8(buf)) & 1) == 1 {
+    if vd_drop1 != 0 && len > 0 && ((vd_drop1k >> (load8(buf) & 63)) & 1) == 1 {
         skip = vd_drop1;
-        vd_drop1n = vd_drop1n + 1;
+        vd_drop1n = wadd(vd_drop1n, 1);
     }
     np_bcast_skip(1, vd_epoch, buf, len, skip);
     let cok = cwv_known(buf, len);
@@ -1461,16 +1674,16 @@ fn cert_send(buf: u64, len: u64) -> u64 {
     return 0;
 }
 
-fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
+@span(b, n) fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
     let e = sb_next % VD_NB;
     sb_len[e] = 0;
     if sb_parse(e, b, n) == 0 {
         return 0;
     }
-    rv_have(sb_dig + 32 * e);
-    rv_store(sb_dig + 32 * e, b, n);
-    sb_next = sb_next + 1;
-    vd_blocks = vd_blocks + 1;
+    rv_have(sb_digs(e));
+    rv_store(sb_digs(e), b, n);
+    sb_next = wadd(sb_next, 1);
+    vd_blocks = wadd(vd_blocks, 1);
     vd_block_epoch(e, now, b, n);
     if vd_verbose == 1 {
         put('B');
@@ -1480,9 +1693,9 @@ fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
         put_num(np_from);
         put(10);
     }
-    sx_on_block(now, sb_dig + 32 * e, b, n);
+    sx_on_block(now, sb_digs(e), b, n);
     // a proposed block names its parent view: the nullifications between
-    if sb_ctx[e] == 1 && sb_epoch[e] == vd_epoch && sb_pview[e] < sb_view[e] && sb_view[e] - sb_pview[e] > 1 {
+    if sb_ctx[e] == 1 && sb_epoch[e] == vd_epoch && sb_pview[e] < sb_view[e] && wsub(sb_view[e], sb_pview[e]) > 1 {
         vd_sr_need(now, sb_view[e], sb_pview[e], sx_leader(sb_view[e]), U64_ALL);
     }
     return 0;
@@ -1493,43 +1706,38 @@ fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
 // Boundary candidates: blocks at the epoch's last height carrying the next
 // epoch's outcome (more than one when views re-proposed the height).
 const VD_NC = 4;
-var vd_cand_n: [u64; VD_NC];
-var vd_cand_dig: u64;
-var vd_cand: u64;
+@range(VD_OCAP) var vd_cand_n: [u64; VD_NC];
+var vd_cand_dig: [u8; 128];
+var vd_cand: [u8; 131072];
 var vd_cand_next: u64;
 var vd_cand_auth: u64;
-var vd_lastfd: u64;
+var vd_lastfd: [u8; 32];
 // Boundaries of later epochs met on a walk back from a verified certificate
 // of epoch vd_chase_ep (final: below that epoch's first height): entered
 // one after another once the walk reached ours.
 const VD_NA = 8;
 var vd_auth_ep: [u64; VD_NA];
-var vd_auth_n: [u64; VD_NA];
-var vd_auth_dig: u64;
-var vd_auth: u64;
+@range(VD_OCAP) var vd_auth_n: [u64; VD_NA];
+var vd_auth_dig: [u8; 256];
+var vd_auth: [u8; 262144];
 var vd_chase_ep: u64;
 
 // The 32-byte mappings vd_init makes (their only assignments).
 const VD_CDN = 128;   // 32 * VD_NC
-@trusted("vd_cand_dig is 0 or the VD_NC * 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, VD_CDN) fn vd_cdigp() -> u64 {
-    if vd_cand_dig == 0 { rt_fatal(70); return 0; }
-    return vd_cand_dig;
+@span(return, VD_CDN) fn vd_cdigp() -> u64 {
+    return bufaddr(vd_cand_dig);
 }
-@trusted("vd_share is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_sharep() -> u64 {
-    if vd_share == 0 { rt_fatal(70); return 0; }
-    return vd_share;
+@span(return, 32) fn vd_sharep() -> u64 {
+    return bufaddr(vd_share);
 }
-@trusted("vd_bound is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_boundp() -> u64 {
-    if vd_bound == 0 { rt_fatal(70); return 0; }
-    return vd_bound;
+@span(return, 32) fn vd_boundp() -> u64 {
+    return bufaddr(vd_bound);
 }
-@trusted("vd_chase is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_chasep() -> u64 {
-    if vd_chase == 0 { rt_fatal(70); return 0; }
-    return vd_chase;
+@span(return, 32) fn vd_chasep() -> u64 {
+    return bufaddr(vd_chase);
 }
-@trusted("vd_bdd is 0 or the 32-byte mapping vd_init made (its only assignment); halts on 0") @span(return, 32) fn vd_bddp() -> u64 {
-    if vd_bdd == 0 { rt_fatal(70); return 0; }
-    return vd_bdd;
+@span(return, 32) fn vd_bddp() -> u64 {
+    return bufaddr(vd_bdd);
 }
 
 @total fn vd_auth_find(ep: u64) -> u64 {
@@ -1563,10 +1771,10 @@ const VD_CDN = 128;   // 32 * VD_NC
     if ep_len == 0 {
         return 0;
     }
-    let dig = sb_dig + 32 * e;
+    let dig = sb_digs(e);
     let h = ep_h_num;
-    let x = ep_hx(ep_h_xn);
     let xn = ep_h_xn;
+    let x = ep_hx(xn);
     if vd_verbose >= 2 && xn > 0 {
         put('X');
         put(' ');
@@ -1584,7 +1792,7 @@ const VD_CDN = 128;   // 32 * VD_NC
     } else if xn > 0 && h < last && ep_of(h) == vd_epoch {
         dk_on_log(x, xn);
     }
-    if vd_chase_on == 1 && ep_eq(dig, vd_chase, 32) == 1 {
+    if vd_chase_on == 1 && ep_eq(dig, bufaddr(vd_chase), 32) == 1 {
         vd_walk(now);
     }
     return 0;
@@ -1592,16 +1800,16 @@ const VD_CDN = 128;   // 32 * VD_NC
 
 // A block at the epoch's last height: a boundary candidate when its extra
 // data is the next epoch's outcome.
-@span(dig, 32) fn vd_cand_add(dig: u64, x: u64, xn: u64) -> u64 {
+@span(dig, 32, x, xn) fn vd_cand_add(dig: u64, x: u64, xn: u64) -> u64 {
     if xn == 0 || xn > VD_OCAP || vd_cand_find(dig) != U64_ALL {
         return 0;
     }
-    if ep_outcome(x, xn) != 1 || ep_o_epoch != vd_epoch + 1 {
+    if ep_outcome(x, xn) != 1 || ep_o_epoch != wadd(vd_epoch, 1) {
         return 0;
     }
     let c = vd_cand_next % VD_NC;
-    vd_cand_next = vd_cand_next + 1;
-    ep_cpy(vd_cand + VD_OCAP * c, x, xn);
+    vd_cand_next = wadd(vd_cand_next, 1);
+    ep_cpy(mem_sl(bufaddr(vd_cand), 131072, VD_OCAP * c, xn), x, xn);
     ep_cpy(cw_win(vd_cdigp(), VD_CDN, 32 * c, 32), dig, 32);
     vd_cand_n[c] = xn;
     return 1;
@@ -1614,8 +1822,8 @@ const VD_CDN = 128;   // 32 * VD_NC
         return 0;
     }
     let h = ep_h_num;
-    let x = ep_hx(ep_h_xn);
     let xn = ep_h_xn;
+    let x = ep_hx(xn);
     let last = ep_last(vd_epoch);
     if h == last {
         vd_chase_on = 0;
@@ -1630,17 +1838,17 @@ const VD_CDN = 128;   // 32 * VD_NC
     let k = ep_of(h);
     if h == ep_last(k) && k < vd_chase_ep && xn > 0 && xn <= VD_OCAP {
         let par = ep_hpar();
-        if ep_outcome(x, xn) == 1 && ep_o_epoch == k + 1 {
+        if ep_outcome(x, xn) == 1 && ep_o_epoch == wadd(k, 1) {
             let a = (k + 1) % VD_NA;
             vd_auth_ep[a] = k + 1;
             vd_auth_n[a] = xn;
-            ep_cpy(vd_auth + VD_OCAP * a, x, xn);
-            ep_cpy(vd_auth_dig + 32 * a, vd_chase, 32);
+            ep_cpy(mem_sl(bufaddr(vd_auth), 262144, VD_OCAP * a, xn), x, xn);
+            ep_cpy(mem_sl(bufaddr(vd_auth_dig), 256, 32 * a, 32), bufaddr(vd_chase), 32);
         }
-        ep_cpy(vd_chase, par, 32);
+        ep_cpy(bufaddr(vd_chase), par, 32);
         return 1;
     }
-    ep_cpy(vd_chase, ep_hpar(), 32);
+    ep_cpy(bufaddr(vd_chase), ep_hpar(), 32);
     return 1;
 }
 
@@ -1649,12 +1857,16 @@ const VD_CDN = 128;   // 32 * VD_NC
 fn vd_walk(now: u64) -> u64 {
     let steps = 0;
     while vd_chase_on == 1 && steps < 1024 fuel 1024 {
-        let s = rv_sfind(vd_chase);
+        let s = rv_sfind(bufaddr(vd_chase));
         if s == U64_ALL {
-            rv_want(vd_chase, now);
+            rv_want(bufaddr(vd_chase), now);
             return 0;
         }
-        vd_walk_step(rv_sl(rv_sbufg(), RV_SBUFN, RV_BMAX * s, rv_slen[s]), rv_slen[s]);
+        if s >= RV_NS {
+            return 0;
+        }
+        let sl = rv_slen[s];
+        vd_walk_step(rv_sl(rv_sbufg(), RV_SBUFN, RV_BMAX * s, sl), sl);
         steps = steps + 1;
     }
     return 0;
@@ -1674,8 +1886,8 @@ fn vd_cert_later(now: u64) -> u64 {
     if vd_chase_on == 1 || vd_cand_auth != U64_ALL {
         return 0;
     }
-    if cwv_cert(vd_ident) != 1 {
-        vd_cert_bad = vd_cert_bad + 1;
+    if cwv_cert(vd_id()) != 1 {
+        vd_cert_bad = wadd(vd_cert_bad, 1);
         return 0;
     }
     // the node catches up from its tip over the Finalized window, across
@@ -1695,7 +1907,7 @@ fn vd_cert_later(now: u64) -> u64 {
     vd_sy_later = 0;
     vd_chase_on = 1;
     vd_chase_ep = cw_epoch;
-    ep_cpy(vd_chase, cw_payload, 32);
+    ep_cpy(bufaddr(vd_chase), cw_payload_s(), 32);
     na_eputs(bufaddr(vd_m_chase), 64);
     na_eput(10);
     na_eflush();
@@ -1740,16 +1952,18 @@ fn vd_rescan_logs(epoch: u64) -> u64 {
     }
     let s = 0;
     while s < RV_NS fuel RV_NS {
-        if rv_slen[s] != 0 && ep_hdr(rv_sl(rv_sbufg(), RV_SBUFN, RV_BMAX * s, rv_slen[s]), rv_slen[s]) == 1 {
+        let sl = rv_slen[s];
+        if sl != 0 && ep_hdr(rv_sl(rv_sbufg(), RV_SBUFN, RV_BMAX * s, sl), sl) == 1 {
             if ep_h_xn > 0 && ep_of(ep_h_num) == epoch && ep_h_num < ep_last(epoch) {
-                dk_on_log(ep_hx(ep_h_xn), ep_h_xn);
+                let xn = ep_h_xn;
+                dk_on_log(ep_hx(xn), xn);
             }
         }
         s = s + 1;
     }
     // and the logs of the blocks the node committed (it may be epochs
     // ahead: a restart, a catch-up)
-    vd_logs_node = vd_logs_node + node_logs(epoch);
+    vd_logs_node = wadd(vd_logs_node, node_logs(epoch));
     return 0;
 }
 
@@ -1758,15 +1972,15 @@ fn vd_put_epoch_end() -> u64 {
     na_eputs(bufaddr(vd_m_ep), 8);
     na_enum(vd_epoch);
     na_eputs(bufaddr(vd_m_epf), 8);
-    na_enum(vd_fin - vd_ep_fin);
+    na_enum(wsub(vd_fin, vd_ep_fin));
     na_eputs(bufaddr(vd_m_epm), 8);
-    na_enum(vd_fin_mine - vd_ep_mine);
+    na_enum(wsub(vd_fin_mine, vd_ep_mine));
     na_eputs(bufaddr(vd_m_eps), 8);
-    na_enum(vd_sent[0] - vd_ep_sent[0]);
+    na_enum(wsub(vd_sent[0], vd_ep_sent[0]));
     na_eput(47);
-    na_enum(vd_sent[1] - vd_ep_sent[1]);
+    na_enum(wsub(vd_sent[1], vd_ep_sent[1]));
     na_eput(47);
-    na_enum(vd_sent[2] - vd_ep_sent[2]);
+    na_enum(wsub(vd_sent[2], vd_ep_sent[2]));
     na_eputs(bufaddr(vd_m_epd), 64);
     na_enum(dk_n_deal);
     na_eput(47);
@@ -1795,13 +2009,13 @@ fn vd_put_epoch_end() -> u64 {
     put(' ');
     put_num(vd_epoch);
     put(' ');
-    put_num(vd_fin - vd_ep_fin);
+    put_num(wsub(vd_fin, vd_ep_fin));
     put(' ');
-    put_num(vd_fin_mine - vd_ep_mine);
+    put_num(wsub(vd_fin_mine, vd_ep_mine));
     put(' ');
-    put_num(vd_sent[0] - vd_ep_sent[0]);
+    put_num(wsub(vd_sent[0], vd_ep_sent[0]));
     put(' ');
-    put_num(vd_sent[2] - vd_ep_sent[2]);
+    put_num(wsub(vd_sent[2], vd_ep_sent[2]));
     put(' ');
     put_num(dk_n_logack);
     put(10);
@@ -1814,21 +2028,21 @@ fn vd_put_epoch_end() -> u64 {
 // signer in vd_enter and are dropped).
 @span(s, sn) fn vd_track(s: u64, sn: u64, n: u64) -> u64 {
     let k = 0;
-    while k < n fuel 16 {
+    while k < n && k < 16 fuel 16 {
         let key = ep_set_key(s, sn, k);
         let i = 0;
         let have = 0;
         while i < vd_npeer fuel 16 {
-            if ns_eq(vd_keys + 32 * i, key, 32) == 1 {
+            if ns_eq(vd_key(i), key, 32) == 1 {
                 have = 1;
             }
             i = i + 1;
         }
         if have == 0 && vd_npeer < NP_MAX {
-            ep_cpy(vd_keys + 32 * vd_npeer, key, 32);
+            ep_cpy(vd_key(vd_npeer), key, 32);
             // our own key (a validator that joins through a reshare):
             // never dialed, nothing sent to it
-            if ns_eq(key, vd_mypk, 32) == 1 {
+            if ns_eq(key, bufaddr(vd_mypk), 32) == 1 {
                 np_me = vd_npeer;
             }
             vd_npeer = vd_npeer + 1;
@@ -1847,18 +2061,43 @@ fn vd_put_epoch_end() -> u64 {
 // certificate assembly, the DKG round, a fresh voter instance and its
 // journal. restoring = 1 at start-up (the passive start rules apply), 0 at
 // a boundary (vote from view 1 when we hold a share).
-// vd_poly as the n-byte span ep_outcome checked: vd_poly / vd_pcn are
-// ep_o_coef / ep_o_cn, copied together in vd_enter (their only assignment).
-@trusted("vd_poly / vd_pcn are ep_coef's ep_o_coef / ep_o_cn copied together in vd_enter (their only assignment), inside the outcome vd_cur keeps mapped for the epoch; halts unless n is vd_pcn and nonzero") @span(return, n) fn vd_poly_of(n: u64) -> u64 {
+// The polynomial as the n-byte span ep_outcome checked: vd_poly (its offset
+// in the outcome bufaddr(vd_cur)) / vd_pcn are set together in vd_enter.
+@span(return, n) fn vd_poly_of(n: u64) -> u64 {
     if n != vd_pcn || n == 0 {
         rt_fatal(70);
-        return 0;
     }
-    return vd_poly;
+    return mem_sl(bufaddr(vd_cur), VD_OCAP, vd_poly, n);
 }
 
-fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64 {
-    if ep_outcome(vd_cur, vd_curn) != 1 || ep_o_nplayers > NP_MAX {
+// The group identity (the polynomial's first 96 bytes).
+// The current outcome's first n bytes (halts past VD_OCAP).
+@span(return, n) fn vd_cs(n: u64) -> u64 {
+    return mem_sl(bufaddr(vd_cur), VD_OCAP, 0, n);
+}
+
+// The n bytes at p, which ep_outcome pointed into the outcome at base.
+@span(base, VD_OCAP, return, n) fn vd_inout(base: u64, p: u64, n: u64) -> u64 {
+    return mem_sl(base, VD_OCAP, wsub(p, base), n);
+}
+
+@span(return, 96) fn vd_id() -> u64 {
+    return mem_sl(bufaddr(vd_cur), VD_OCAP, vd_poly, 96);
+}
+
+// Whether this node is missing from the outcome's next player set.
+fn vd_not_next() -> u64 {
+    let nn = ep_o_nextn;
+    if ep_set_find(ep_onextw(nn), nn, ep_o_nnext, bufaddr(vd_mypk)) == U64_ALL {
+        return 1;
+    }
+    return 0;
+}
+
+// Enter epoch (bound: its boundary digest); hs 1: this node's share is in
+// vd_share.
+@span(bound, 32) fn vd_enter(epoch: u64, bound: u64, hs: u64, now: u64, restoring: u64) -> u64 {
+    if ep_outcome(bufaddr(vd_cur), vd_curn) != 1 || ep_o_nplayers > NP_MAX {
         vd_die(30);
     }
     // a reshare that adds validators: its players and the next round's
@@ -1880,16 +2119,16 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     }
     vd_epoch = epoch;
     node_floor(epoch);
-    ep_cpy(vd_bound, bound, 32);
-    vd_poly = ep_o_coef;
+    ep_cpy(bufaddr(vd_bound), bound, 32);
+    // the polynomial as an offset into the outcome (bufaddr(vd_cur))
+    vd_poly = wsub(ep_o_coef, bufaddr(vd_cur));
     vd_pcn = ep_o_cn;
     vd_t = ep_o_t;
-    vd_ident = vd_poly;
     let n = ep_o_nplayers;
     vd_n = n;
     let pn = ep_o_playersn;
     let pset = ep_oplayersw(pn);
-    vd_me = ep_set_find(pset, pn, n, vd_mypk);
+    vd_me = ep_set_find(pset, pn, n, bufaddr(vd_mypk));
     // removed by a reshare: neither a player nor a next player of this
     // epoch after being a player (the others stop tracking our key; we
     // hold no share and have nothing to deal). It keeps following as an
@@ -1897,10 +2136,10 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_gone = 0;
     if vd_me != U64_ALL {
         vd_was_player = 1;
-    } else if vd_was_player == 1 && ep_set_find(ep_onextw(ep_o_nextn), ep_o_nextn, ep_o_nnext, vd_mypk) == U64_ALL {
+    } else if vd_was_player == 1 && vd_not_next() == 1 {
         vd_gone = 1;
         vd_alone_t = now;
-        vd_alone_p = vd_fin + vd_sync_ok;
+        vd_alone_p = wadd(vd_fin, vd_sync_ok);
         na_eputs(bufaddr(vd_m_left), 64);
         na_enum(epoch);
         na_eputs(bufaddr(vd_m_left2), 32);
@@ -1911,7 +2150,7 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     while i < 16 fuel 16 {
         vd_pmap[i] = U64_ALL;
         if i < vd_npeer {
-            vd_pmap[i] = ep_set_find(pset, pn, n, vd_keys + 32 * i);
+            vd_pmap[i] = ep_set_find(pset, pn, n, vd_key(i));
         }
         vd_faulty[i] = 0;
         i = i + 1;
@@ -1919,9 +2158,10 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     // the DKG round of this epoch (dealers = its players)
     let vcn = vd_pcn;
     let onn1902 = ep_o_nextn;
-    dk_round(epoch, ep_o_full, ep_o_out, ep_o_outn, vd_poly_of(vcn), vcn, vd_t, pset, pn, n, ep_onextw(onn1902), onn1902, ep_o_nnext, 1);
+    let oon = ep_o_outn;
+    dk_round(epoch, ep_o_full, vd_inout(bufaddr(vd_cur), ep_o_out, oon), oon, vd_poly_of(vcn), vcn, vd_t, pset, pn, n, ep_onextw(onn1902), onn1902, ep_o_nnext, 1);
     vd_rescan_logs(epoch);
-    if ep_outcome(vd_cur, vd_curn) != 1 {
+    if ep_outcome(bufaddr(vd_cur), vd_curn) != 1 {
         vd_die(30);
     }
     cws_poly(vd_poly_of(vcn), vcn, vd_t);
@@ -1938,15 +2178,12 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     if vd_me != U64_ALL {
         vd_spk_get(vd_me);
     }
-    if share != 0 && vd_me != U64_ALL {
-        cws_set_share(share);
-        let mk = vd_mk;
+    if hs == 1 && vd_me != U64_ALL {
+        cws_set_share(bufaddr(vd_share));
+        let mk = bufaddr(vd_mk);
         cws_my_pk(mk);
-        if ns_eq(mk, vd_spk + 96 * vd_me, 96) == 1 {
+        if ns_eq(mk, vd_spk_get(vd_me), 96) == 1 {
             vd_hasshare = 1;
-            if share != vd_share {
-                ep_cpy(vd_share, share, 32);
-            }
         } else {
             cws_have_sk = 0;
         }
@@ -1966,10 +2203,11 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
         spi = spi + 1;
     }
     sx_elector(0, SX_EL_V1);
-    sx_participants(0, pset + 1, n * 32);
+    let pnb = wmul(n, 32);
+    sx_participants(0, mem_sl(pset, pn, 1, pnb), pnb);
     sx_now[0] = now;
-    sx_deadline[0] = now + vd_tmo;
-    ep_cpy(vd_lastfd, bound, 32);
+    sx_deadline[0] = wadd(now, vd_tmo);
+    ep_cpy(bufaddr(vd_lastfd), bound, 32);
     // per-epoch driver state
     vq_tail = vq_head;
     i = 0;
@@ -1989,11 +2227,12 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
     vd_cand_auth = U64_ALL;
     vd_chase_on = 0;
     // a boundary of this epoch met on an earlier walk back
-    let a = vd_auth_find(epoch + 1);
-    if a != U64_ALL {
-        ep_cpy(vd_cand, vd_auth + VD_OCAP * a, vd_auth_n[a]);
-        ep_cpy(vd_cand_dig, vd_auth_dig + 32 * a, 32);
-        vd_cand_n[0] = vd_auth_n[a];
+    let a = vd_auth_find(wadd(epoch, 1));
+    if a < VD_NA {
+        let an = vd_auth_n[a];
+        ep_cpy(mem_sl(bufaddr(vd_cand), 131072, 0, an), mem_sl(bufaddr(vd_auth), 262144, VD_OCAP * a, an), an);
+        ep_cpy(mem_sl(bufaddr(vd_cand_dig), 128, 0, 32), mem_sl(bufaddr(vd_auth_dig), 256, 32 * a, 32), 32);
+        vd_cand_n[0] = an;
         vd_cand_next = 1;
         vd_cand_auth = 0;
         vd_auth_n[a] = 0;
@@ -2005,18 +2244,23 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
             jr_fd = 0;
         }
         let jp = vd_jpath;
+        vd_jcsel = 0;
         if epoch > 0 {
-            jp = ep_path(bufaddr(vd_jbuf), VD_JCAP, bufaddr(vd_t_e), 4, epoch);
+            jp = 0;
+            if vd_jpath_e(epoch) == 1 {
+                vd_jcsel = 1;
+                jp = bufaddr(vd_jcb);
+            }
         }
         vd_jcur = jp;
-        let jn = vd_read_opt(jp, sx_jbuf, SX_JCAP);
+        let jn = vd_read_opt(jp, sx_jbuf_m(), SX_JCAP);
         if jn != U64_ALL && jn >= SX_JREC {
             sx_jlen[0] = jn - jn % SX_JREC;
             sx_restore(now);
             vd_restored = 1;
         }
         // O_WRONLY|O_CREAT|O_APPEND
-        let fd = syscall6(SYS_OPEN, jp, 1089, 420, 0, 0, 0);
+        let fd = sys_open(jp, 1089, 420);
         if sk_bad(fd) {
             vd_die(9);
         }
@@ -2030,13 +2274,13 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
         }
         let fl = 577;
         if restoring == 1 {
-            let dn = vd_read_opt(vd_dpath, vd_dbuf, VD_DCAP);
-            if dn != U64_ALL {
-                dk_replay(vd_dbuf, dn);
+            let dn = vd_read_opt(vd_dpath, bufaddr(vd_dbuf), VD_DCAP);
+            if dn <= VD_DCAP {
+                dk_replay(bufaddr(vd_dbuf), dn);
             }
             fl = 1089;
         }
-        let fd = syscall6(SYS_OPEN, vd_dpath, fl, 384, 0, 0, 0);
+        let fd = sys_open(vd_dpath, fl, 384);
         if sk_bad(fd) {
             vd_die(10);
         }
@@ -2080,11 +2324,16 @@ fn vd_enter(epoch: u64, bound: u64, share: u64, now: u64, restoring: u64) -> u64
 var vd_m_trans: [u8; 32] = "sx_validator: transition ms ";
 fn vd_transition(now: u64, c: u64) -> u64 {
     let t0 = sk_now_ms();
+    if c >= VD_NC {
+        // never: c is a found candidate
+        vd_die(31);
+        return 0;
+    }
     let n = vd_cand_n[c];
-    ep_cpy(vd_nxt, vd_cand + VD_OCAP * c, n);
+    ep_cpy(mem_sl(bufaddr(vd_nxt), VD_OCAP, 0, n), mem_sl(bufaddr(vd_cand), 131072, VD_OCAP * c, n), n);
     vd_nxtn = n;
-    ep_cpy(vd_nxt_dig, cw_win(vd_cdigp(), VD_CDN, 32 * c, 32), 32);
-    if ep_outcome(vd_nxt, vd_nxtn) != 1 {
+    ep_cpy(bufaddr(vd_nxt_dig), cw_win(vd_cdigp(), VD_CDN, 32 * c, 32), 32);
+    if ep_outcome(bufaddr(vd_nxt), vd_nxtn) != 1 {
         vd_die(31);
     }
     let ok = 0;
@@ -2093,26 +2342,27 @@ fn vd_transition(now: u64, c: u64) -> u64 {
     let carried = 0;
     let no = ep_o_out;
     let non = ep_o_outn;
-    if ep_outcome(vd_cur, vd_curn) == 1 && ep_o_outn == non && ep_eq(ep_o_out, no, non) == 1 {
+    if ep_outcome(bufaddr(vd_cur), vd_curn) == 1 && ep_o_outn == non && ep_eq(vd_inout(bufaddr(vd_cur), ep_o_out, non), vd_inout(bufaddr(vd_nxt), no, non), non) == 1 {
         carried = 1;
     }
-    ep_outcome(vd_nxt, vd_nxtn);
+    ep_outcome(bufaddr(vd_nxt), vd_nxtn);
     if carried == 1 {
         if vd_hasshare == 1 {
             ok = 1;
-            ep_cpy(dk_share, vd_share, 32);
+            ep_cpy(dk_share_m(), bufaddr(vd_share), 32);
         }
         dk_why = DK_W_ROUND;
     } else {
         let ocn = ep_o_cn;
         let opn2088 = ep_o_playersn;
-        ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(ep_o_dealersn), ep_o_dealersn, ep_o_ndealers, ep_oplayersw(opn2088), opn2088, ep_o_nplayers);
+        let odn = ep_o_dealersn;
+        ok = dk_finish(ep_coef(ocn), ocn, ep_o_t, ep_odealersw(odn), odn, ep_o_ndealers, ep_oplayersw(opn2088), opn2088, ep_o_nplayers);
     }
     vd_put_epoch_end();
     let hs = 0;
     if ok == 1 {
         hs = 1;
-        ep_cpy(vd_sharep(), dk_share, 32);
+        ep_cpy(vd_sharep(), dk_share_m(), 32);
     } else {
         na_eputs(bufaddr(vd_m_why), 32);
         na_enum(dk_why);
@@ -2120,25 +2370,22 @@ fn vd_transition(now: u64, c: u64) -> u64 {
         na_eflush();
     }
     if vd_epath != 0 {
-        if ep_save(vd_epath, vd_epathn, vd_epoch + 1, vd_nxt_dig, hs, vd_sharep(), vd_nxt, vd_nxtn) == 0 {
+        let epn = vd_epathn;
+        if ep_save(vd_eps(epn), epn, wadd(vd_epoch, 1), bufaddr(vd_nxt_dig), hs, vd_sharep(), bufaddr(vd_nxt), vd_nxtn) == 0 {
             vd_die(32);
         }
     }
-    ep_cpy(vd_cur, vd_nxt, n);
+    ep_cpy(bufaddr(vd_cur), bufaddr(vd_nxt), n);
     vd_curn = n;
-    vd_epochs = vd_epochs + 1;
+    vd_epochs = wadd(vd_epochs, 1);
     let t1 = sk_now_ms();
-    let sh = 0;
-    if hs == 1 {
-        sh = vd_sharep();
-    }
-    vd_enter(vd_epoch + 1, vd_nxt_dig, sh, now, 0);
+    vd_enter(wadd(vd_epoch, 1), bufaddr(vd_nxt_dig), hs, now, 0);
     // the round's finish and the epoch's entry (dealing included): the
     // loop does nothing else meanwhile
     na_eputs(bufaddr(vd_m_trans), 32);
-    na_enum(t1 - t0);
+    na_enum(wsub(t1, t0));
     na_eput(32);
-    na_enum(sk_now_ms() - t1);
+    na_enum(wsub(sk_now_ms(), t1));
     na_eput(10);
     na_eflush();
     return 1;
@@ -2175,9 +2422,9 @@ fn vd_live_unacked() -> u64 {
     let n = 0;
     let i = 0;
     while i < vd_npeer fuel 16 {
-        let j = dk_pfind(vd_keys + 32 * i);
-        if j != U64_ALL && dk_dacked[j] == 0 && (i == np_me || np_fd[i] != U64_ALL) {
-            n = n + 1;
+        let j = dk_pfind(vd_key(i));
+        if j < DK_MAXD && dk_dacked[j] == 0 && (i == np_me || np_fd[i] != U64_ALL) {
+            n = wadd(n, 1);
         }
         i = i + 1;
     }
@@ -2201,25 +2448,22 @@ fn vd_deal_tick(now: u64) -> u64 {
         vd_dack_at = now;
     }
     let mid = 0;
-    if vd_ep_h >= ep_first(vd_epoch) + ep_len / 2 && vd_ep_h != U64_ALL {
+    if vd_ep_h >= wadd(ep_first(vd_epoch), ep_len / 2) && vd_ep_h != U64_ALL {
         mid = 1;
     }
     let build = 0;
     if dk_n_dacks >= dk_np {
         build = 1;
     } else if dk_np - dk_n_dacks <= (dk_np - 1) / 3 {
-        if mid == 1 || (vd_deal_last != 0 && now >= vd_dack_at + VD_LOG_QUIET) || vd_live_unacked() == 0 {
+        if mid == 1 || (vd_deal_last != 0 && now >= wadd(vd_dack_at, VD_LOG_QUIET)) || vd_live_unacked() == 0 {
             build = 1;
         }
     }
     if build == 1 {
         vd_dealt = 1;
-        if vd_dlog == 0 {
-            vd_dlog = arena_alloc(65536);
-        }
-        vd_dlogn = dk_deal_log(vd_dlog);
+        vd_dlogn = dk_deal_log(bufaddr(vd_dlog));
         let ln = vd_dlogn;
-        let ok = dk_on_log(vd_dlog, ln);
+        let ok = dk_on_log(bufaddr(vd_dlog), ln);
         na_eputs(bufaddr(vd_m_deal), 64);
         na_enum(vd_epoch);
         na_eputs(bufaddr(vd_m_dacks), 16);
@@ -2236,17 +2480,17 @@ fn vd_deal_tick(now: u64) -> u64 {
         na_eflush();
         return 0;
     }
-    if now < vd_deal_last + 1000 {
+    if now < wadd(vd_deal_last, 1000) {
         return 0;
     }
     vd_deal_last = now;
     let i = 0;
     while i < vd_npeer fuel 16 {
-        let j = dk_pfind(vd_keys + 32 * i);
-        if j != U64_ALL && dk_dacked[j] == 0 {
+        let j = dk_pfind(vd_key(i));
+        if j < DK_MAXD && dk_dacked[j] == 0 {
             let k = dk_deal_msg(j);
             if k > 0 {
-                np_send(i, 5, dk_epoch, dk_dmsg, k);
+                np_send(i, 5, dk_epoch, mem_sl(dk_dmsg_m(), DK_MSGN, 0, k), k);
             }
         }
         i = i + 1;
@@ -2261,20 +2505,20 @@ fn vd_epoch_tick(now: u64) -> u64 {
     if ep_len == 0 {
         return 0;
     }
-    let fd = sx_findig;
+    let fd = mem_sl(sx_findig_m(), SX_IDN, 0, 32);
     let c = vd_cand_find(fd);
     if c == U64_ALL {
         c = vd_cand_auth;
     }
     // a boundary the node committed (finalized, or from the operator's
     // RPC at start): no walk back needed
-    if c == U64_ALL && vd_bdx != 0 {
-        let xn = node_boundary(vd_epoch, vd_bdd, vd_bdx, VD_OCAP);
+    if c == U64_ALL {
+        let xn = vd_node_boundary(vd_epoch, bufaddr(vd_bdd), bufaddr(vd_bdx), VD_OCAP);
         if xn > 0 {
-            vd_cand_add(vd_bddp(), vd_bdx, xn);
+            vd_cand_add(vd_bddp(), bufaddr(vd_bdx), xn);
             c = vd_cand_find(vd_bddp());
             if c != U64_ALL {
-                vd_bd_node = vd_bd_node + 1;
+                vd_bd_node = wadd(vd_bd_node, 1);
             }
         }
     }
@@ -2282,12 +2526,12 @@ fn vd_epoch_tick(now: u64) -> u64 {
         vd_transition(now, c);
         return 1;
     }
-    if ep_eq(fd, vd_lastfd, 32) == 0 {
-        ep_cpy(vd_lastfd, fd, 32);
+    if ep_eq(fd, bufaddr(vd_lastfd), 32) == 0 {
+        ep_cpy(bufaddr(vd_lastfd), fd, 32);
         let e = sb_find(fd);
         if e == U64_ALL {
-            rv_want(fd, now + VD_FETCH_CERT);
-        } else if sb_num[e] != U64_ALL {
+            rv_want(fd, wadd(now, VD_FETCH_CERT));
+        } else if e < VD_NB && sb_num[e] != U64_ALL {
             vd_ep_h = sb_num[e];
         }
     }
@@ -2317,29 +2561,22 @@ fn vd_klt(a: u64, b: u64) -> u64 {
 // that names it a next player (accepted only from there, it had to catch
 // up a whole epoch over the resolver and missed its round).
 const VD_ACT_MS = 5000;
-var vd_act: u64;
+var vd_act: [u8; VD_ACTN];
 var vd_act_last: u64;
 const VD_ACTN = 16 + 32 * EP_MAXSET;
 
 // vd_act as the VD_ACTN-byte buffer vd_dial_tick allocates.
-@trusted("vd_act is set only by vd_dial_tick, to arena_alloc(VD_ACTN), which stays mapped (the arena never frees); halts while it is 0") @span(return, VD_ACTN) fn vd_actp() -> u64 {
-    if vd_act == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return vd_act;
+@span(return, VD_ACTN) fn vd_actp() -> u64 {
+    return bufaddr(vd_act);
 }
 
 fn vd_dial_tick(now: u64) -> u64 {
-    if now < vd_dial_last + VD_DIAL_TICK {
+    if now < wadd(vd_dial_last, VD_DIAL_TICK) {
         return 0;
     }
     vd_dial_last = now;
-    if now >= vd_act_last + VD_ACT_MS {
+    if now >= wadd(vd_act_last, VD_ACT_MS) {
         vd_act_last = now;
-        if vd_act == 0 {
-            vd_act = arena_alloc(VD_ACTN);
-        }
         let na = node_active(vd_actp());
         if na > 0 {
             vd_track(vd_actp(), VD_ACTN, na);
@@ -2348,12 +2585,12 @@ fn vd_dial_tick(now: u64) -> u64 {
     let i = 0;
     while i < vd_npeer fuel 16 {
         let k = vd_keyp(i);
-        if i != np_me && np_fd[i] == U64_ALL && now >= vd_dial_at[i] && (vd_me == U64_ALL || vd_klt(vd_mypk, k) == 1) {
+        if i != np_me && np_fd[i] == U64_ALL && now >= vd_dial_at[i] && (vd_me == U64_ALL || vd_klt(bufaddr(vd_mypk), k) == 1) {
             let a = node_peer_addr(k);
             if a != U64_ALL {
                 if np_dial(i, a >> 16, a & 65535) == 1 {
                     vd_dial_bo[i] = 0;
-                    vd_dial_at[i] = now + VD_DIAL_MS;
+                    vd_dial_at[i] = wadd(now, VD_DIAL_MS);
                     na_eputs(bufaddr(vd_m_dial), 32);
                     na_enum(i);
                     na_eput(10);
@@ -2373,7 +2610,7 @@ fn vd_dial_tick(now: u64) -> u64 {
                         bo = VD_DIAL_MS;
                     }
                     vd_dial_bo[i] = bo;
-                    vd_dial_at[i] = now + bo;
+                    vd_dial_at[i] = wadd(now, bo);
                 }
                 now = sk_now_ms();
             }
@@ -2392,13 +2629,13 @@ fn vd_alone_tick(now: u64) -> u64 {
     if vd_gone == 0 {
         return 0;
     }
-    let p = vd_fin + vd_sync_ok;
+    let p = wadd(vd_fin, vd_sync_ok);
     if np_connected() > 0 && p != vd_alone_p {
         vd_alone_t = now;
         vd_alone_p = p;
         return 0;
     }
-    if now < vd_alone_t + vd_alone_ms {
+    if now < wadd(vd_alone_t, vd_alone_ms) {
         return 0;
     }
     na_eputs(bufaddr(vd_m_alone), 64);
@@ -2407,7 +2644,7 @@ fn vd_alone_tick(now: u64) -> u64 {
     na_eput(10);
     na_eflush();
     vd_stats();
-    node_stop(vd_spath);
+    vd_node_stop(vd_spath);
     flush();
     exit(3);
     return 0;
@@ -2456,7 +2693,7 @@ fn vd_stats() -> u64 {
     na_eput(47);
     na_enum(cct_made[2]);
     na_eput(47);
-    na_enum(cct_fwd[0] + cct_fwd[1] + cct_fwd[2]);
+    na_enum(wadd(wadd(cct_fwd[0], cct_fwd[1]), cct_fwd[2]));
     na_eput(47);
     na_enum(cct_vbad);
     na_eputs(bufaddr(vd_m_ch), 16);
@@ -2548,11 +2785,11 @@ fn main() -> u64 {
         return 2;
     }
     let port = na_num(1);
-    let sk = arena_alloc(32);
+    let sk = bufaddr(vd_skb);
     na_hex_s(2, sk, 32);
     vd_sk = sk;
-    let sharep = sys_argv(3);
-    let genp = sys_argv(4);
+    let sharep = vd_argv(3);
+    let genp = vd_argv(4);
     let secs = 60;
     if argc() > 5 {
         secs = na_num(5);
@@ -2590,38 +2827,38 @@ fn main() -> u64 {
         vd_alone_ms = na_num(13);
     }
     // genesis: epoch 0's outcome (polynomial and players) and the epoch length
-    vd_cur = arena_alloc(VD_OCAP);
-    vd_nxt = arena_alloc(VD_OCAP);
-    vd_cand = arena_alloc(VD_NC * VD_OCAP);
-    vd_cand_dig = arena_alloc(VD_NC * 32);
-    vd_auth = arena_alloc(VD_NA * VD_OCAP);
-    vd_auth_dig = arena_alloc(VD_NA * 32);
-    vd_nxt_dig = arena_alloc(32);
-    vd_bound = arena_alloc(32);
-    vd_lastfd = arena_alloc(32);
-    vd_chase = arena_alloc(32);
-    vd_bdd = arena_alloc(32);
-    vd_bdx = arena_alloc(VD_OCAP);
-    vd_mk = arena_alloc(96);
-    vd_share = arena_alloc(32);
-    vd_spk = arena_alloc(96 * 16);
-    let g = arena_alloc(16777216);
+    let g = mem_alloc8(16777216);
     let gn = sys_read_file(genp, g, 16777216);
-    let k = vd_find(g, gn, 0, bufaddr(vd_extra));
+    if gn > 16777216 {
+        vd_die(2);
+        return 0;
+    }
+    let k = vd_find(g, gn, 0, bufaddr(vd_extra), 16);
     if k == U64_ALL {
         vd_die(2);
     }
-    k = vd_find(g, gn, k, bufaddr(vd_0x));
-    let x = g + k + 2;
+    k = vd_find(g, gn, k, bufaddr(vd_0x), 8);
+    if k == U64_ALL {
+        vd_die(2);
+        return 0;
+    }
+    let xo = wadd(k, 2);
     let xl = 0;
-    while x + xl < g + gn && load8(x + xl) != 34 fuel 1048576 {
+    while xl < 1048576 && wadd(xo, xl) < gn && ep_get8(g, gn, wadd(xo, xl)) != 34 fuel 1048576 {
         xl = xl + 1;
     }
+    let xn = xl;
+    let x = mem_sl(g, gn, xo, xn);
     if xl / 2 > VD_OCAP {
         vd_die(3);
     }
-    vd_curn = vd_unhex(x, xl, vd_cur);
-    if ep_outcome(vd_cur, vd_curn) != 1 || ep_o_epoch != 0 || ep_o_nplayers > NP_MAX {
+    let un = vd_unhex(x, xn, bufaddr(vd_cur), VD_OCAP);
+    if un > VD_OCAP {
+        vd_die(3);
+        return 0;
+    }
+    vd_curn = un;
+    if ep_outcome(bufaddr(vd_cur), vd_curn) != 1 || ep_o_epoch != 0 || ep_o_nplayers > NP_MAX {
         vd_die(3);
     }
     // vd_die above does not return; the check lets the prover see the bound
@@ -2630,30 +2867,34 @@ fn main() -> u64 {
         vd_npeer = np0;
     }
     // room for players a later reshare adds (vd_track)
-    vd_keys = arena_alloc(32 * NP_MAX);
-    ep_cpy(vd_keys, ep_o_players + 1, 32 * vd_npeer);
-    let el = vd_find(g, gn, 0, bufaddr(vd_epochlen));
+    let opn = ep_o_playersn;
+    let knb = 32 * vd_npeer;
+    ep_cpy(mem_sl(bufaddr(vd_keys), 512, 0, knb), mem_sl(ep_oplayersw(opn), opn, 1, knb), knb);
+    let el = vd_find(g, gn, 0, bufaddr(vd_epochlen), 16);
     if el != U64_ALL {
-        let p = g + el + 11;
-        while load8(p) == 34 || load8(p) == 58 || load8(p) == 32 fuel 16 {
-            p = p + 1;
+        let p = wadd(el, 11);
+        let it = 0;
+        while it < 16 && vd_gq(g, gn, p) == 1 fuel 16 {
+            it = it + 1;
+            p = wadd(p, 1);
         }
         let v = 0;
-        while load8(p) >= 48 && load8(p) <= 57 fuel 20 {
-            v = v * 10 + load8(p) - 48;
-            p = p + 1;
+        let jt = 0;
+        while jt < 20 && ep_get8(g, gn, p) >= 48 && ep_get8(g, gn, p) <= 57 fuel 20 {
+            jt = jt + 1;
+            v = wadd(wmul(v, 10), wsub(ep_get8(g, gn, p), 48));
+            p = wadd(p, 1);
         }
         ep_len = v;
     }
     // our key and index among the genesis players (the peer set)
-    let c0 = arena_alloc(NS_BYTES);
+    let c0 = mem_alloc8(NS_BYTES);
     nc_init(c0, 0, 0, sk);
-    vd_mypk = arena_alloc(32);
-    ep_cpy(vd_mypk, c0 + NS_PK, 32);
+    ep_cpy(bufaddr(vd_mypk), mem_sl(c0, NS_BYTES, NS_PK, 32), 32);
     let gme = U64_ALL;
     let i = 0;
     while i < vd_npeer fuel 16 {
-        if ns_eq(vd_keys + 32 * i, vd_mypk, 32) == 1 {
+        if ns_eq(vd_key(i), bufaddr(vd_mypk), 32) == 1 {
             gme = i;
         }
         i = i + 1;
@@ -2665,8 +2906,8 @@ fn main() -> u64 {
     if load8(sharep) == 45 && load8(sharep + 1) == 0 {
         hs = 0;
     }
-    let sh = arena_alloc(256);
-    let raw = arena_alloc(40);
+    let sh = bufaddr(vd_shb);
+    let raw = bufaddr(vd_raw);
     if hs == 1 {
         let shn = sys_read_file(sharep, sh, 255);
         if shn == U64_ALL {
@@ -2678,14 +2919,12 @@ fn main() -> u64 {
             if shn < 68 {
                 vd_die(5);
             }
-            vd_unhex(sh + 2, 66, raw);
+            vd_unhex(sh + 2, 66, raw, 40);
             if load8(raw) != gme {
                 vd_die(6);
             }
         }
     }
-    vd_in_x = arena_alloc(VD_OCAP);
-    vd_in_dig = arena_alloc(32);
     let nsb = bufaddr(vd_ns);
     cwv_init(nsb, 5);
     na_eputs(bufaddr(vd_m_me), 32);
@@ -2704,7 +2943,7 @@ fn main() -> u64 {
         store8(ns + 1 + i, vd_ns[i]);
         i = i + 1;
     }
-    let suf = arena_alloc(16);
+    let suf = bufaddr(vd_suf);
     store8(suf, 95);
     store8(suf + 1, 80);
     store8(suf + 2, 50);
@@ -2721,66 +2960,64 @@ fn main() -> u64 {
         store8(ns + 6 + i, load8(suf + i));
         i = i + 1;
     }
-    np_init(sk, ns, 17, vd_keys, vd_npeer, gme);
+    np_init(sk, ns, 17, bufaddr(vd_keys), vd_npeer, gme);
     if np_listen(port) == 0 {
         vd_die(8);
     }
     // blocks and votes
-    sb_dig = arena_alloc(32 * VD_NB);
-    sb_parent = arena_alloc(32 * VD_NB);
-    sb_prop = arena_alloc(32 * VD_NB);
-    vq_buf = arena_alloc(VD_VREC * VD_VQ);
-    ps_buf = arena_alloc(PS_W * 16 * 48);
-    pq_buf = arena_alloc(PQ_N * 48);
     fr_init();
     keccak_init();
     rv_init(sk_now_ms());
     sq_init();
     rv_trace = vd_verbose;
     if jpath != 0 {
-        rv_open(jpath, ep_strlen(jpath, VD_JCAP));
+        rv_open(bufaddr(vd_jbuf), ep_strlen(bufaddr(vd_jbuf), VD_JCAP));
     }
-    dk_init(sk, vd_mypk);
+    dk_init(sk, bufaddr(vd_mypk));
     // the epoch to start in: the state file's, else epoch 0 from genesis
-    let gen = arena_alloc(32);
+    let gen = bufaddr(vd_gen);
     if jpath != 0 {
         vd_jpath = jpath;
         // "JOURNAL.epoch", "JOURNAL.dkg", "JOURNAL.snap"
-        vd_epath = ep_path(jpath, VD_JCAP, bufaddr(vd_t_ep), 8, U64_ALL);
-        vd_epathn = ep_pathn;
-        vd_dpath = ep_path(jpath, VD_JCAP, bufaddr(vd_t_dkg), 4, U64_ALL);
-        vd_spath = ep_path(jpath, VD_JCAP, bufaddr(vd_t_snap), 8, U64_ALL);
-        vd_dbuf = arena_alloc(VD_DCAP);
+        vd_epathn = vd_mkpath(bufaddr(vd_jbuf), VD_JCAP, bufaddr(vd_t_ep), 8);
+        vd_epath = 0;
+        if vd_epathn != 0 {
+            vd_epath = bufaddr(vd_epb);
+        }
+        vd_dpath = ep_path(bufaddr(vd_jbuf), VD_JCAP, bufaddr(vd_t_dkg), 4, U64_ALL);
+        vd_spath = ep_path(bufaddr(vd_jbuf), VD_JCAP, bufaddr(vd_t_snap), 8, U64_ALL);
         // the node keeps the dealer logs from the epoch we resume in
         if ep_load(vd_epath) == 1 {
             node_floor(ep_s_epoch);
         }
     }
-    node_start(gen);
+    vd_node_start(gen);
     let now = sk_now_ms();
     if vd_epath != 0 && ep_load(vd_epath) == 1 && ep_s_epoch > 0 && ep_s_outn <= VD_OCAP {
-        ep_cpy(vd_cur, ep_s_out, ep_s_outn);
+        let son = ep_s_outn;
+        ep_cpy(mem_sl(bufaddr(vd_cur), VD_OCAP, 0, son), mem_sl(bufaddr(ep_sbuf), 33024, 96, son), son);
         vd_curn = ep_s_outn;
         let ss = 0;
         if ep_s_hasshare == 1 {
-            ss = vd_share;
-            ep_cpy(ss, ep_s_share, 32);
+            ss = 1;
+            ep_cpy(bufaddr(vd_share), mem_sl(bufaddr(ep_sbuf), 33024, 56, 32), 32);
         }
-        let b = arena_alloc(32);
-        ep_cpy(b, ep_s_bound, 32);
+        let b = bufaddr(vd_lb);
+        ep_cpy(b, mem_sl(bufaddr(ep_sbuf), 33024, 16, 32), 32);
         vd_enter(ep_s_epoch, b, ss, now, 1);
     } else if hs == 1 {
-        vd_enter(0, gen, raw + 1, now, 1);
+        ep_cpy(bufaddr(vd_share), mem_sl(raw, 40, 1, 32), 32);
+        vd_enter(0, gen, 1, now, 1);
         if vd_hasshare == 0 {
             vd_die(7);
         }
     } else {
         // no share: from the node input's last boundary (its blocks are
         // final), else from genesis
-        if vd_in_n != 0 && vd_in_n <= VD_OCAP && ep_outcome(vd_in_x, vd_in_n) == 1 && ep_o_epoch == vd_in_ep && ep_o_nplayers <= 16 {
-            ep_cpy(vd_cur, vd_in_x, vd_in_n);
+        if vd_in_n != 0 && vd_in_n <= VD_OCAP && ep_outcome(bufaddr(vd_in_x), vd_in_n) == 1 && ep_o_epoch == vd_in_ep && ep_o_nplayers <= 16 {
+            ep_cpy(bufaddr(vd_cur), bufaddr(vd_in_x), vd_in_n);
             vd_curn = vd_in_n;
-            vd_enter(vd_in_ep, vd_in_dig, 0, now, 1);
+            vd_enter(vd_in_ep, bufaddr(vd_in_dig), 0, now, 1);
         } else {
             vd_enter(0, gen, 0, now, 1);
         }
@@ -2795,7 +3032,10 @@ fn main() -> u64 {
     let wait = 20;
     let burst = 0;
     let ihot = 0;
-    while now < start + secs * 1000 fuel 4294967296 {
+    let end = wadd(start, wmul(secs, 1000));
+    let turns = 0;
+    while now < end && turns < 4294967296 fuel 4294967296 {
+        turns = turns + 1;
         let got = np_poll(wait);
         now = sk_now_ms();
         let t_poll = now;
@@ -2807,13 +3047,13 @@ fn main() -> u64 {
         // behind the flood. Channel 6 below only queues.
         if got == 0 || burst >= VD_BURST {
             burst = 0;
-            ihot = node_intake(now);
+            ihot = vd_node_intake(now);
             now = sk_now_ms();
         } else {
             burst = burst + 1;
         }
         // a busy node (its intake, its RPC) waits less
-        let hot = node_idle(now);
+        let hot = vd_node_idle(now);
         if ihot > hot {
             hot = ihot;
         }
@@ -2824,65 +3064,70 @@ fn main() -> u64 {
             wait = 1;
         }
         if got == 1 {
+            // the message as a span inside the receive buffer (halts if not)
+            let mn = np_len;
+            let m = mem_sl(np_g_buf(), NP_RCAP, wsub(np_msg, np_buf), mn);
             if np_ch == 0 {
-                vd_on_vote(now);
+                vd_on_vote(now, m, mn);
             } else if np_ch == 1 {
-                vd_on_cert(now);
+                vd_on_cert(now, m, mn);
             } else if np_ch == 2 {
-                vd_ch2 = vd_ch2 + 1;
-                if sq_decode(np_msg, np_len) == 1 {
+                vd_ch2 = wadd(vd_ch2, 1);
+                if sq_decode(m, mn) == 1 {
                     if sq_kind == 0 {
-                        let sk2 = sq_answer(np_epoch, np_msg);
-                        np_send(np_from, 2, np_epoch, sq_tx, sk2);
+                        let sk2 = sq_answer(np_epoch, m);
+                        np_send(np_from, 2, np_epoch, sq_txb(), sk2);
                     } else if np_epoch == vd_epoch && sq_on_resp(np_from, now) == 3 {
-                        vd_on_srcert(now, np_msg + sq_off, sq_len);
+                        let sl2 = sq_len;
+                        vd_on_srcert(now, mem_sl(m, mn, sq_off, sl2), sl2);
                     }
                 }
             } else if np_ch == 3 {
-                vd_ch3 = vd_ch3 + 1;
+                vd_ch3 = wadd(vd_ch3, 1);
                 if vd_drop3 == 0 {
-                    vd_on_block(now, np_msg, np_len);
+                    vd_on_block(now, m, mn);
                 }
             } else if np_ch == 4 {
-                vd_ch4 = vd_ch4 + 1;
-                let rr = rv_on_msg(np_from, np_msg, np_len, now);
+                vd_ch4 = wadd(vd_ch4, 1);
+                let rr = rv_on_msg(np_from, m, mn, now);
                 if rr == 2 {
-                    vd_on_block(now, np_msg + rv_off, rv_len);
+                    let bl = rv_len;
+                    vd_on_block(now, mem_sl(m, mn, rv_off, bl), bl);
                 } else if rr == 3 {
-                    vd_on_notar(now, np_msg);
+                    vd_on_notar(now, m, mn);
                 } else if rr == 4 {
-                    vd_on_bf(now, np_msg);
+                    vd_on_bf(now, m, mn);
                 }
             } else if np_ch == 5 {
-                vd_ch5 = vd_ch5 + 1;
+                vd_ch5 = wadd(vd_ch5, 1);
                 if vd_verbose >= 2 {
                     put('K');
                     put(' ');
                     put_num(np_epoch);
                     put(' ');
-                    vd_puthex(vd_keys + 32 * np_from, 32);
+                    vd_puthex(vd_key(np_from), 32);
                     put(' ');
-                    vd_puthex(np_msg, np_len);
+                    vd_puthex(m, mn);
                     put(10);
                     flush();
                 }
                 if np_epoch == dk_epoch {
-                    let rk = dk_on_msg(vd_keys + 32 * np_from, np_msg, np_len);
+                    let rk = dk_on_msg(vd_key(np_from), m, mn);
                     if rk > 0 {
-                        np_send(np_from, 5, dk_epoch, dk_reply, rk);
+                        np_send(np_from, 5, dk_epoch, mem_sl(dk_reply_m(), 128, 0, rk), rk);
                     }
                 }
             } else if np_ch == 6 {
-                node_tx_in(np_msg, np_len);
+                vd_node_tx_in(m, mn);
             } else {
-                vd_choth = vd_choth + 1;
+                vd_choth = wadd(vd_choth, 1);
             }
             vd_flush();
             vd_seed_drain(now);
             // BLS checks also run under steady traffic (one per four
             // messages), or a member flooding votes would starve them and
             // its bad partials would block certificate assembly unchecked
-            vd_nmsg = vd_nmsg + 1;
+            vd_nmsg = wadd(vd_nmsg, 1);
             if (vd_nmsg & 3) == 0 {
                 vq_check();
             }
@@ -2906,10 +3151,10 @@ fn main() -> u64 {
         // Likewise in epoch 0 when no certificate came in two timeouts: a
         // devnet starting from genesis whose quorum needs tempolang
         // validators finalizes nothing until they vote.
-        let gen0 = vd_epoch == 0 && vd_fin == 0 && sx_view[0] <= 1 && now >= start + 2 * tmo;
-        if vd_hasshare == 1 && sx_passive[0] == 1 && vd_active_from == 0 && (vd_fin > vd_ep_fin || vd_cert_ok > 0 || gen0 || (vd_restored == 1 && now >= start + 2 * tmo)) {
+        let gen0 = vd_epoch == 0 && vd_fin == 0 && sx_view[0] <= 1 && now >= wadd(start, wmul(2, tmo));
+        if vd_hasshare == 1 && sx_passive[0] == 1 && vd_active_from == 0 && (vd_fin > vd_ep_fin || vd_cert_ok > 0 || gen0 || (vd_restored == 1 && now >= wadd(start, wmul(2, tmo)))) {
             sx_passive[0] = 0;
-            sx_deadline[0] = now + tmo;
+            sx_deadline[0] = wadd(now, tmo);
             vd_active_from = sx_view[0];
             na_eputs(bufaddr(vd_m_act), 32);
             na_enum(vd_active_from);
@@ -2928,33 +3173,33 @@ fn main() -> u64 {
             if rv_local() == 0 {
                 break;
             }
-            vd_on_block(now, rv_lblk, rv_llen);
+            let ll = rv_llen;
+            vd_on_block(now, mem_sl(rv_lbufg(), RV_LBUFN, wsub(rv_lblk, rv_lbufg()), ll), ll);
             nl = nl + 1;
         }
-        if now >= last_tick + 50 {
+        if now >= wadd(last_tick, 50) {
             last_tick = now;
             sx_on_timeout(now);
             vd_flush();
             vd_seed_drain(now);
         }
         if jpath != 0 && sx_jlen[0] > SX_JCAP / 2 {
-            jr_compact(vd_jcur);
+            jr_compact();
         }
-        let busy = sk_now_ms() - t_poll;
+        let busy = wsub(sk_now_ms(), t_poll);
         if busy > vd_busy_max {
             vd_busy_max = busy;
         }
-        if now >= last_stat + 10000 {
+        if now >= wadd(last_stat, 10000) {
             last_stat = now;
             vd_stats();
         }
     }
     vd_stats();
-    node_stop(vd_spath);
+    vd_node_stop(vd_spath);
     flush();
     if vd_fin_mine == 0 {
         return 1;
     }
     return 0;
 }
-@legacy;
