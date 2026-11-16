@@ -132,6 +132,25 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if vt_par == 0 || s >= VT_N { rt_fatal(70); return 0; }
     return vt_par + s * 32;
 }
+// lib/mem.tl's span accessors, here for the builds that do not link it
+// (scripts/node-build/build.sh)
+@trusted("raw load; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn vpx_ld64(base: u64, n: u64, i: u64) -> u64 {
+    if i >= n { rt_fatal(70); return 0; }
+    return load64(base + i * 8);
+}
+@trusted("raw store; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn vpx_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+    if i >= n { rt_fatal(70); return 0; }
+    store64(base + i * 8, v);
+    return 0;
+}
+@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn vpx_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
+    if off > n || k > n - off { rt_fatal(70); return 0; }
+    return base + off;
+}
+@trusted("address inside a span of n bytes; @pre and a halting check keep i within it") @span(base, n) @pre(i <= n) fn vpx_at(base: u64, n: u64, i: u64) -> u64 {
+    if i > n { rt_fatal(70); return 0; }
+    return base + i;
+}
 @trusted("mmap (tl's builtin) of n private bytes, at start-up only (vpx_init)") fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
 @trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
 @trusted("getpid(2)") fn vpx_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
@@ -164,7 +183,7 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 // Worker w's done word (w < imp_px_w <= PX_MAXW).
 fn vpx_done_st(w: u64, v: u64) -> u64 {
     if w >= PX_MAXW { rt_fatal(70); return 0; }
-    return mem_st64(vpx_slots(), 512, PX_DONE_OFF / 8 + w, v);
+    return vpx_st64(vpx_slots(), 512, PX_DONE_OFF / 8 + w, v);
 }
 
 // The block's transaction count (pl[fld(0, B_TXS)]).
@@ -203,7 +222,7 @@ fn vpx_init() -> u64 {
 // The generation counter, shared with warm builders (imp_wm_box word 0).
 fn vpx_gen_sync() -> u64 {
     if imp_wm_box != 0 {
-        vpx_gen = mem_ld64(vpx_boxp(), 512, 0);
+        vpx_gen = vpx_ld64(vpx_boxp(), 512, 0);
     }
     return vpx_gen;
 }
@@ -211,7 +230,7 @@ fn vpx_gen_sync() -> u64 {
 fn vpx_gen_set(g: u64) -> u64 {
     vpx_gen = g;
     if imp_wm_box != 0 {
-        mem_st64(vpx_boxp(), 512, 0, g);
+        vpx_st64(vpx_boxp(), 512, 0, g);
     }
     return 0;
 }
@@ -222,7 +241,7 @@ fn vpx_wm_busy() -> u64 {
     if imp_wm_box == 0 || pr_fx_pid == 0 || pr_fx == 0 {
         return 0;
     }
-    if mem_ld64(vpx_fxp(), PR_FX_SZ / 8, 1) == 1 {
+    if vpx_ld64(vpx_fxp(), PR_FX_SZ / 8, 1) == 1 {
         return 1;
     }
     return 0;
@@ -274,7 +293,7 @@ fn vpx_start() -> u64 {
     let c = vpx_ctlp();
     let i = 0;
     while i < 512 fuel 512 {
-        mem_st64(c, 512, i, 0);
+        vpx_st64(c, 512, i, 0);
         i = i + 1;
     }
     let w = 0;
@@ -306,7 +325,7 @@ fn vpx_start() -> u64 {
         imp_px_vpx = 0;
         return 0;
     }
-    vpl_ovl_mirror(vpx_log, VPX_LOG, vpx_ctl, mem_at(c, 4096, 64), vpx_n);
+    vpl_ovl_mirror(vpx_log, VPX_LOG, vpx_ctl, vpx_at(c, 4096, 64), vpx_n);
     imp_px_pool = 1;
     vpx_on = 1;
     return 1;
@@ -424,11 +443,11 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let h = PX_HDR / 8 * k;
-        mem_st64(hd, PX_HDR / 8 * IMP_MAX_TX, h, 0);
-        mem_st64(hd, PX_HDR / 8 * IMP_MAX_TX, h + 3, 0);
-        mem_st64(hd, PX_HDR / 8 * IMP_MAX_TX, h + 6, 0);
-        mem_st64(hd, PX_HDR / 8 * IMP_MAX_TX, h + 7, 0);
-        mem_st64(hd, PX_HDR / 8 * IMP_MAX_TX, h + 8, 0);
+        vpx_st64(hd, PX_HDR / 8 * IMP_MAX_TX, h, 0);
+        vpx_st64(hd, PX_HDR / 8 * IMP_MAX_TX, h + 3, 0);
+        vpx_st64(hd, PX_HDR / 8 * IMP_MAX_TX, h + 6, 0);
+        vpx_st64(hd, PX_HDR / 8 * IMP_MAX_TX, h + 7, 0);
+        vpx_st64(hd, PX_HDR / 8 * IMP_MAX_TX, h + 8, 0);
         k = k + 1;
     }
     let rl = vt_len[s];
@@ -442,12 +461,12 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     }
     let g = wadd(vpx_gen, 1);
     let py = vpx_payp();
-    mem_st64(py, VPX_BUF / 8, 0, g);
-    mem_st64(py, VPX_BUF / 8, 1, rl);
-    mem_st64(py, VPX_BUF / 8, 2, nh);
-    vpl_mem_copy(mem_sl(py, VPX_BUF, 24, rl), vt_raw[s], rl);
+    vpx_st64(py, VPX_BUF / 8, 0, g);
+    vpx_st64(py, VPX_BUF / 8, 1, rl);
+    vpx_st64(py, VPX_BUF / 8, 2, nh);
+    vpl_mem_copy(vpx_sl(py, VPX_BUF, 24, rl), vt_raw[s], rl);
     if nh > 0 {
-        vpl_mem_copy(mem_sl(py, VPX_BUF, 24 + pad, 21 * nh), imp_hint, 21 * nh);
+        vpl_mem_copy(vpx_sl(py, VPX_BUF, 24 + pad, 21 * nh), imp_hint, 21 * nh);
     }
     if vpl_sf_ml_op(4, d, pd, vt_num[s], py, pn) == 0 {
         vpx_stop();
@@ -487,9 +506,9 @@ fn vpx_want(d: u64, early: u64) -> u64 {
     if a > VPX_LOG - o {
         a = VPX_LOG - o;
     }
-    vpl_mem_copy(dst, mem_sl(vpx_logp(), VPX_LOG, o, a), a);
+    vpl_mem_copy(dst, vpx_sl(vpx_logp(), VPX_LOG, o, a), a);
     if a < n {
-        vpl_mem_copy(mem_sl(dst, n, a, n - a), vpx_logp(), n - a);
+        vpl_mem_copy(vpx_sl(dst, n, a, n - a), vpx_logp(), n - a);
     }
     return 0;
 }
@@ -497,14 +516,14 @@ fn vpx_want(d: u64, early: u64) -> u64 {
 // A sealed overlay of the verifier's: the same overlay here; 0 done.
 fn vpx_w_seal(wn: u64) -> u64 {
     let e = vpx_ehp();
-    if vpl_ovl_open(mem_at(e, VPX_HDR, 48)) != IF_OK {
+    if vpl_ovl_open(vpx_at(e, VPX_HDR, 48)) != IF_OK {
         return 1;
     }
-    if vpl_state_begin_block(mem_ld64(e, VPX_HDR / 8, 10), 0) != IF_OK {
+    if vpl_state_begin_block(vpx_ld64(e, VPX_HDR / 8, 10), 0) != IF_OK {
         vpl_ovl_drop(0);
         return 1;
     }
-    if vpl_ovl_load(vpx_bufp(), wn) != IF_OK || vpl_ovl_seal(mem_at(e, VPX_HDR, 16)) != IF_OK {
+    if vpl_ovl_load(vpx_bufp(), wn) != IF_OK || vpl_ovl_seal(vpx_at(e, VPX_HDR, 16)) != IF_OK {
         vpl_ovl_drop(0);
         return 1;
     }
@@ -515,22 +534,22 @@ fn vpx_w_seal(wn: u64) -> u64 {
 // Its part of a handed block: 0 done, 1 stopped short.
 fn vpx_w_exec(w: u64) -> u64 {
     let p = vpx_bufp();
-    let rl = mem_ld64(p, VPX_BUF / 8, 1);
-    let nh = mem_ld64(p, VPX_BUF / 8, 2);
+    let rl = vpx_ld64(p, VPX_BUF / 8, 1);
+    let nh = vpx_ld64(p, VPX_BUF / 8, 2);
     if rl > VPX_BUF || nh > IMP_MAX_TX {
         return 1;                // not an entry vpx_hand wrote (24 + rl + hints <= VPX_BUF)
     }
     let pad = (rl + 7) / 8 * 8;
-    if vpl_ovl_open(mem_at(vpx_ehp(), VPX_HDR, 48)) != IF_OK && (imp_px_vcan == 0 || vpl_ovl_open(0) != IF_OK) {
+    if vpl_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IF_OK && (imp_px_vcan == 0 || vpl_ovl_open(0) != IF_OK) {
         return 1;
     }
-    if vpl_vt_decode(mem_at(p, VPX_BUF, 24), rl) != 0 {
+    if vpl_vt_decode(vpx_at(p, VPX_BUF, 24), rl) != 0 {
         vpl_ovl_drop(0);
         return 1;
     }
     imp_hint_n = 0;
     if nh > 0 && nh == vpx_txs() {
-        vpl_mem_copy(imp_hint, mem_sl(p, VPX_BUF, 24 + pad, 21 * nh), 21 * nh);
+        vpl_mem_copy(imp_hint, vpx_sl(p, VPX_BUF, 24 + pad, 21 * nh), 21 * nh);
         imp_hint_n = nh;
     }
     let i = 0;
@@ -542,7 +561,7 @@ fn vpx_w_exec(w: u64) -> u64 {
     if imp_px_ht != 0 {
         let ht = vpx_htp();
         while j < PX_HTN fuel PX_HTN {
-            mem_st64(ht, PX_HTN, j, 0);
+            vpx_st64(ht, PX_HTN, j, 0);
             j = j + 1;
         }
     }
@@ -573,23 +592,23 @@ fn vpx_w_exec(w: u64) -> u64 {
 fn vpx_w_build(w: u64) -> u64 {
     let t0 = vpl_imp_now_us();
     let p = vpx_wpayp();
-    let g = mem_ld64(p, WM_PAY / 8, 0);
-    let rl = mem_ld64(p, WM_PAY / 8, 1);
-    let nh = mem_ld64(p, WM_PAY / 8, 2);
+    let g = vpx_ld64(p, WM_PAY / 8, 0);
+    let rl = vpx_ld64(p, WM_PAY / 8, 1);
+    let nh = vpx_ld64(p, WM_PAY / 8, 2);
     if rl > WM_PAY || nh > IMP_MAX_TX {
         return 1;                // not a payload node/import.tl's imp_wm_hand wrote
     }
     let pad = (rl + 7) / 8 * 8;
-    if vpl_ovl_open(mem_at(p, WM_PAY, 40)) != IF_OK {
+    if vpl_ovl_open(vpx_at(p, WM_PAY, 40)) != IF_OK {
         return 1;
     }
-    if vpl_vt_decode(mem_at(p, WM_PAY, WM_RAW), rl) != 0 {
+    if vpl_vt_decode(vpx_at(p, WM_PAY, WM_RAW), rl) != 0 {
         vpl_ovl_drop(0);
         return 1;
     }
     imp_hint_n = 0;
     if nh > 0 && nh == vpx_txs() {
-        vpl_mem_copy(imp_hint, mem_sl(p, WM_PAY, WM_RAW + pad, 21 * nh), 21 * nh);
+        vpl_mem_copy(imp_hint, vpx_sl(p, WM_PAY, WM_RAW + pad, 21 * nh), 21 * nh);
         imp_hint_n = nh;
     }
     let i = 0;
@@ -601,7 +620,7 @@ fn vpx_w_build(w: u64) -> u64 {
     if imp_px_ht != 0 {
         let ht = vpx_htp();
         while j < PX_HTN fuel PX_HTN {
-            mem_st64(ht, PX_HTN, j, 0);
+            vpx_st64(ht, PX_HTN, j, 0);
             j = j + 1;
         }
     }
@@ -616,10 +635,10 @@ fn vpx_w_build(w: u64) -> u64 {
     imp_b_skip = 1;
     imp_b_deadline = 0;
     imp_b_maxtx = 0;
-    imp_b_defer = mem_ld64(p, WM_PAY / 8, 3);
+    imp_b_defer = vpx_ld64(p, WM_PAY / 8, 3);
     imp_b_preal = 0;
-    if mem_ld64(p, WM_PAY / 8, 4) == 1 {
-        imp_b_preal = mem_at(p, WM_PAY, 72);
+    if vpx_ld64(p, WM_PAY / 8, 4) == 1 {
+        imp_b_preal = vpx_at(p, WM_PAY, 72);
     }
     imp_wm_cur = g;
     let t1 = vpl_imp_now_us();
@@ -629,10 +648,10 @@ fn vpx_w_build(w: u64) -> u64 {
         // worker w's timings at imp_wm_box + 1024 + 32 w (word 128 + 4 w)
         let bx = vpx_boxp();
         let q = 128 + 4 * w;
-        mem_st64(bx, 512, q, wsub(wadd(mem_ld64(bx, 512, q), t0), mem_ld64(bx, 512, 3)));
-        mem_st64(bx, 512, q + 1, wadd(mem_ld64(bx, 512, q + 1), wsub(t1, t0)));
-        mem_st64(bx, 512, q + 2, wadd(mem_ld64(bx, 512, q + 2), wsub(vpl_imp_now_us(), t1)));
-        mem_st64(bx, 512, q + 3, wadd(mem_ld64(bx, 512, q + 3), 1));
+        vpx_st64(bx, 512, q, wsub(wadd(vpx_ld64(bx, 512, q), t0), vpx_ld64(bx, 512, 3)));
+        vpx_st64(bx, 512, q + 1, wadd(vpx_ld64(bx, 512, q + 1), wsub(t1, t0)));
+        vpx_st64(bx, 512, q + 2, wadd(vpx_ld64(bx, 512, q + 2), wsub(vpl_imp_now_us(), t1)));
+        vpx_st64(bx, 512, q + 3, wadd(vpx_ld64(bx, 512, q + 3), 1));
     }
     imp_build = 0;
     imp_b_skip = 0;
@@ -661,7 +680,7 @@ fn vpx_worker(w: u64) -> u64 {
     vpx_stale = 0;
     let bseen = 0;
     if imp_wm_box != 0 {
-        bseen = mem_ld64(vpx_boxp(), 512, 1);
+        bseen = vpx_ld64(vpx_boxp(), 512, 1);
     }
     let idle = 0;
     while 1 fuel 18446744073709551615 {
@@ -669,9 +688,9 @@ fn vpx_worker(w: u64) -> u64 {
         // after the seal of its parent is in the ring
         let bg = bseen;
         if imp_wm_box != 0 {
-            bg = mem_ld64(vpx_boxp(), 512, 1);
+            bg = vpx_ld64(vpx_boxp(), 512, 1);
         }
-        let wl = mem_ld64(vpx_ctlp(), 512, 0);
+        let wl = vpx_ld64(vpx_ctlp(), 512, 0);
         if wl == vpx_rd && bg != bseen {
             // a warm build, once the mirror is replayed (its parent's seal
             // is ahead of it there)
@@ -699,8 +718,8 @@ fn vpx_worker(w: u64) -> u64 {
         idle = 0;
         let eh = vpx_ehp();
         vpx_get(vpx_rd, eh, VPX_HDR);
-        let len = mem_ld64(eh, VPX_HDR / 8, 0);
-        let op = mem_ld64(eh, VPX_HDR / 8, 1);
+        let len = vpx_ld64(eh, VPX_HDR / 8, 0);
+        let op = vpx_ld64(eh, VPX_HDR / 8, 1);
         if len < VPX_HDR {
             vpx_exit(9);
             return 0;                // not reached: exit(2) does not return
@@ -721,20 +740,20 @@ fn vpx_worker(w: u64) -> u64 {
             }
         } else if op == 2 && imp_px_vcan == 0 {
             if vpx_stale == 0 {
-                if vpl_ovl_commit(mem_at(eh, VPX_HDR, 16)) != IF_OK {
+                if vpl_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
                     vpx_stale = 1;
                 }
                 vpl_state_par_settle();
             }
         } else if op == 3 && imp_px_vcan == 0 {
             if vpx_stale == 0 {
-                if vpl_ovl_drop(mem_at(eh, VPX_HDR, 16)) != IF_OK {
+                if vpl_ovl_drop(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
                     vpx_stale = 1;
                 }
                 vpl_state_par_settle();
             }
         } else if op == 4 {
-            let g = mem_ld64(vpx_bufp(), VPX_BUF / 8, 0);
+            let g = vpx_ld64(vpx_bufp(), VPX_BUF / 8, 0);
             let f = 1;
             if vpx_stale == 0 {
                 f = vpx_w_exec(w);
@@ -742,7 +761,7 @@ fn vpx_worker(w: u64) -> u64 {
             vpx_done_st(w, wadd(wmul(2, g), f));
         }
         vpx_rd = wadd(vpx_rd, len);
-        mem_st64(vpx_ctlp(), 512, 8 + w, vpx_rd);
+        vpx_st64(vpx_ctlp(), 512, 8 + w, vpx_rd);
     }
     return 0;
 }
