@@ -1908,8 +1908,8 @@ fn bt_run_test(test: u64) -> u64 {
         bt_genesis();
         let a = 0;
         while a < bt_nacc fuel BT_MAXBLK {
-            let an = span_ld64(bt_acclp(), BT_MAXBLK, a);
-            bt_import(bt_accb(a, an), an);
+            let an2 = span_ld64(bt_acclp(), BT_MAXBLK, a);
+            bt_import(bt_accb(a, an2), an2);
             a = a + 1;
         }
         bt_dirty = 0;
