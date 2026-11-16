@@ -303,8 +303,24 @@ pub const ADDRESS_REGISTRY: Table = Table {
         ("valid_master", StateKind::Map1, [Ty::Address, Ty::U256], true),
         ("pow_ok", StateKind::Map2, [Ty::Address, Ty::Bytes32], true),
         ("master_id_of", StateKind::Map2, [Ty::Address, Ty::Bytes32], true),
+        ("is_virtual", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("virt_id", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("virt_tag", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("pre_t3", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("out_addr", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("out_bool", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("out_id", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("out_tag", StateKind::Scalar, [Ty::U256, Ty::U256], false),
     ],
-    ops: &[("register_virtual_master", &[Ty::Address, Ty::Bytes32, Ty::U64])],
+    ops: &[
+        ("register_virtual_master", &[Ty::Address, Ty::Bytes32, Ty::U64]),
+        ("get_master", &[Ty::U64]),
+        ("resolve_recipient", &[Ty::Address]),
+        ("resolve_virtual_address", &[Ty::Address]),
+        ("is_virtual_address", &[Ty::Address]),
+        ("decode_virtual_address", &[Ty::Address]),
+        ("is_implicitly_approved", &[Ty::Address]),
+    ],
 };
 
 /// examples/precompiles/receive_policy_guard.tl

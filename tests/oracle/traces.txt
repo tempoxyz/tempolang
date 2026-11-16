@@ -23,7 +23,7 @@ stablecoin_dex-T15-2    examples/precompiles/stablecoin_dex.tl    184   12/12
 account_keychain-T15    examples/precompiles/account_keychain.tl  3831  13/13
 account_keychain-T15-1  examples/precompiles/account_keychain.tl  2090  13/13
 tip20_factory-T15       examples/precompiles/tip20_factory.tl     4000  3/3
-address_registry-T15    examples/precompiles/address_registry.tl  4000  1/1
+address_registry-T15    examples/precompiles/address_registry.tl  4000  7/7
 configurable_account-T15 examples/precompiles/configurable_account.tl 4130 4/4
 receive_policy_guard-T15 examples/precompiles/receive_policy_guard.tl 4000 3/3
 receive_policy_guard-T15-1 examples/precompiles/receive_policy_guard.tl 1000 3/3

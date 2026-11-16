@@ -185,7 +185,8 @@ END {
   printf "fn_lines %d\n", N
   printf "hand_written_lines %d %.1f%%\n", L, 100 * L / N
   printf "checked_lines %d %.1f%%\n", C, 100 * C / N
-  printf "checked_permille %d\n", int(1000 * C / N)
+  # checked or proven: a gen0 module (G) is checked, and proven besides
+  printf "checked_permille %d\n", int(1000 * (C + G) / N)
   printf "proven_lines %d %.2f%%\n", G, 100 * G / N
   printf "trusted_lines %d %.1f%%\n", TT, 100 * TT / N
   printf "trusted_fns %d\n", n

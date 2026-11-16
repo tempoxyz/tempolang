@@ -29,7 +29,11 @@
 // semantics (a require's atoms short-circuit left to right; an assignment
 // evaluates its value, then its keys, then reads the cell for += and -=;
 // a u128 cell faults past 2^128 - 1), so cells are read in the
-// interpreter's order, which follows the reference's.
+// interpreter's order, which follows the reference's, with one exception:
+// an assignment whose value is the storage cell its block's require just
+// read in its first atom (require m[k] != 0 else E; out = m[k];) takes the
+// value read there, as the reference reads the cell once into a local (the
+// ledger has no address-valued lets).
 
 const G0_ARG = 4294967296;
 const G0_C0 = 17;
@@ -38,6 +42,13 @@ const G0_MAXT = 4096;
 
 var g0_t: u64;
 var g0_max: u64;
+// The cell the last require read first: state g0_rs at key codes g0_rk0,
+// g0_rk1 into temp g0_rl (g0_rl == 0: none); g0_rq while that atom runs.
+var g0_rq: u64;
+var g0_rs: u64;
+var g0_rk0: u64;
+var g0_rk1: u64;
+var g0_rl: u64;
 var g0_dep: u64;
 var g0_px: u64;
 var g0_fk: [u64; 128];
@@ -231,13 +242,27 @@ fn g0_expr(id: u64) -> u64 {
     if k == 2 {
         return 1 + e_a[id];
     }
-    if k == 3 {
-        return g0_get(e_a[id], 0, 0);
-    }
-    if k == 4 {
-        let k0 = g0_key(e_b[id]);
-        let k1 = g0_key(e_c[id]);
-        return g0_get(e_a[id], k0, k1);
+    if k == 3 || k == 4 {
+        let rq = g0_rq;
+        g0_rq = 0;
+        let k0 = 0;
+        let k1 = 0;
+        if k == 4 {
+            k0 = g0_key(e_b[id]);
+            k1 = g0_key(e_c[id]);
+        }
+        let t = g0_get(e_a[id], k0, k1);
+        if rq && !st_ext[e_a[id]] {
+            g0_rs = e_a[id];
+            g0_rk0 = NO_KEY;
+            g0_rk1 = NO_KEY;
+            if k == 4 {
+                g0_rk0 = e_b[id];
+                g0_rk1 = e_c[id];
+            }
+            g0_rl = t;
+        }
+        return t;
     }
     if k == 9 || k == 10 {
         let l = g0_expr(e_a[id]);
@@ -319,6 +344,7 @@ fn g0_cond(a0: u64, n: u64) -> u64 {
             }
         } else {
             x = g0_expr(a_y[k]);
+            g0_rq = 0;
             y = g0_expr(a_z[k]);
             let op = a_x[k];
             if op == 0 {
@@ -362,8 +388,20 @@ fn g0_block(s: u64) -> u64 {
     while s != NIL fuel MAX_STMTS {
         g0_t = G0_T0;
         let k = sk[s];
+        let rv = 0;
+        if k == 2 && g0_rl != 0 && s_e[s] == 0 {
+            let f = s_f[s];
+            if (ek[f] == 3 && e_a[f] == g0_rs && g0_rk0 == NO_KEY) || (ek[f] == 4 && e_a[f] == g0_rs && e_b[f] == g0_rk0 && e_c[f] == g0_rk1) {
+                // the require just before read this cell: its temp
+                rv = g0_rl;
+                g0_t = g0_rl + 1;
+            }
+        }
+        g0_rl = 0;
         if k == 0 {
+            g0_rq = 1;
             g0_cond(s_a[s], s_b[s]);
+            g0_rq = 0;
             g0_ind();
             g0_f(25);
             g0_nl();
@@ -387,7 +425,10 @@ fn g0_block(s: u64) -> u64 {
             g0_f(39);
             g0_nl();
         } else if k == 2 {
-            let v = g0_expr(s_f[s]);
+            let v = rv;
+            if rv == 0 {
+                v = g0_expr(s_f[s]);
+            }
             let k0 = 0;
             let k1 = 0;
             if s_a[s] != 0 {
@@ -531,6 +572,7 @@ fn gen0(px: u64, path: u64) -> u64 {
         g0_ind();
         g0_f(4);
         g0_nl();
+        g0_rl = 0;
         g0_block(op_body[o]);
         g0_ind();
         g0_f(5);
@@ -715,9 +757,9 @@ fn gen0(px: u64, path: u64) -> u64 {
 // gen0 exits 4 on a declaration it cannot read, a name that is not the
 // program's, two cells at one slot, or a cell or extern left unbound.
 
-var g0_nt: [u8; 4181] = "b + 12, 20, ~b, 32, ~$_nw() + ~// ---- node bindings (gen0, from the program's node declarations) ----\n\nvar $_nb: u64;\nvar $_m: u64;\nvar $_err: u64;\n~var $_in_~: u64;\n~\n// The module's scratch words: key 0, slot 2, value 3, arguments 4.., ghosts 8.., log 12..\nfn $_nw() -> u64 {\n    if $_nb == 0 {\n        $_nb = nd_alloc(768);\n        hd_zero($_nb, 768);\n    }\n    return $_nb;\n}\n\n// The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.\nfn $_slot(s: u64, k0: u64, k1: u64) -> u64 {\n    let b = $_nw();\n~    if s == ~ {\n~        hd_u64_32(b + 64, ~);\n~        w_to_be(b, 0, k0);\n~        hd_map(b + 64, ~        hd_map(b + 96, ~        w_to_be(b, 0, k1);\n        hd_map2(b + 64, ~b + 96);\n~        return b + 64;\n    }\n~    return b + 64;\n}\n\nfn $_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {\n~        return lr_copy(d, ~        return lr_set(d, $_in_~, 0, 0, 0~        return lr_set(d, gas_tempo < Fork.~);\n    }\n~    let sl = $_slot(s, k0, k1);\n    if $_m != 0 {\n        lr_zero(d);\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sload(~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    } else {\n        hd_sload(~, sl, sl + 32);\n    }\n~        return lr_copy(~, v~    let sl = $_slot(s, k0, k1);\n~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n        }\n        return 0;\n    }\n    return hd_sstore(~, sl, sl + 32);\n}\n~// ---- end of node bindings ----\n~\nfn $_do_~, ~: u64~) -> u64 {\n    let a = $_nw() + 128;\n~    $_get(a~, a, a);\n~    w_from_be(a~    lr_set(a~, 0, 20);\n~, 0, 32);\n~    return ~(a);\n}\n~    let e = ~(a);\n    if e != 0 {\n        return e;\n    }\n    let t = $_nw() + 384;\n~    hd_put64be(t~ + ~, 0x~    w_to_be(t, ~    $_get(t + 256, ~, t + 256);\n~    hd_lg_add(~, t, t + 128, ~);\n    return 0;\n}\n~\n// The precompile's call: input inp[0..n].\nfn $_abi(c20: u64, inp: u64, n: u64) -> u64 {\n    let r = np_use(np_input_cost(n));\n    if r != NP_OK {\n        return r;\n    }\n    if n < 4 {\n        return np_nosel();\n    }\n    let sel = np_be(inp, 4);\n    if np_abi_ok(~, inp, n) == 0 {\n        return np_rev_empty();\n    }\n~    if sel == ~ {\n        if np_need(n, ~) == 0~ || np_arg_addr_ok(inp, ~) == 0~ {\n            return np_rev_empty();\n        }\n        let a = $_nw() + 128;\n~        w_from_be(a~, np_arg(inp, ~), 0, 32);\n~        $_m = 1;\n        $_err = NP_OK;\n        let e = ~(a);\n        $_m = 0;\n~));\n    }\n~}\n\n// An op's result as the call's: a declared error's revert, P_err.\nfn $_rev(e: u64) -> u64 {\n~    if e == $_E_~ {\n        return np_rev(~    if e != 0 {\n        // unreachable: the checker proved the op faults nowhere, and\n        // every error it can revert with is declared\n        return np_uns(2);\n    }\n    return $_err;\n}\n~    return w_from_be(d, sl, 32, 32);\n}\n\nfn $_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n~    w_to_be(sl, 32, v);\n    if $_m != 0 {\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sstore(~        r = $_rev(e);\n        if r != NP_OK {\n            return r;\n        }\n~        return np_ret64(load64(~    return np_unknown_sel(sel);\n~        return w_from_be(d, sl, ~ && $_m != 0 && $_err == NP_OK {\n        let r = np_group_load(~, sl);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    }\n~    hd_copy(t + ~, t + ~    hd_zero(t + ~        r = np_mut();\n        if r != NP_OK {\n            return r;\n        }\n~, c20, 0, 20);\n~        r = $_host_~(a);\n        if r != NP_OK {\n            return r;\n        }\n~        $_get(a~        r = $_log_~        let o = np_o();\n        w_to_be(o, 0, a~);\n        hd_copy(o, o + ~);\n        hd_zero(o + ~);\n        np_out_len = 32;\n        return NP_OK;\n    }\n~        if e == $_E_~ {\n            if $_err != NP_OK {\n                return $_err;\n            }\n            let t = $_nw() + 384;\n            $_get(t, ~, a~);\n            np_rev(~);\n            w_to_be(np_o(), 4, t);\n            np_out_len = 36;\n            return NP_REV;\n        }\n~ {\n        return np_uns(3);\n    }\n~    return ~(c20, inp, n, sel);\n~\nfn $_log_~(a: u64) -> u64 {\n    let t = $_nw() + 384;\n~    return np_emit(~);\n}\n~";
-var g0_nk: [u64; 107];
-var g0_nw: [u8; 136] = "account|slot|ghost|input|fork_before|entry|event|abi_group|abi|revert|returns|caller|witness|mut|host|field|else|";
+var g0_nt: [u8; 4433] = "b + 12, 20, ~b, 32, ~$_nw() + ~// ---- node bindings (gen0, from the program's node declarations) ----\n\nvar $_nb: u64;\nvar $_m: u64;\nvar $_err: u64;\n~var $_in_~: u64;\n~\n// The module's scratch words: key 0, slot 2, value 3, arguments 4.., ghosts 8.., log 12..\nfn $_nw() -> u64 {\n    if $_nb == 0 {\n        $_nb = nd_alloc(768);\n        hd_zero($_nb, 768);\n    }\n    return $_nb;\n}\n\n// The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.\nfn $_slot(s: u64, k0: u64, k1: u64) -> u64 {\n    let b = $_nw();\n~    if s == ~ {\n~        hd_u64_32(b + 64, ~);\n~        w_to_be(b, 0, k0);\n~        hd_map(b + 64, ~        hd_map(b + 96, ~        w_to_be(b, 0, k1);\n        hd_map2(b + 64, ~b + 96);\n~        return b + 64;\n    }\n~    return b + 64;\n}\n\nfn $_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {\n~        return lr_copy(d, ~        return lr_set(d, $_in_~, 0, 0, 0~        return lr_set(d, gas_tempo < Fork.~);\n    }\n~    let sl = $_slot(s, k0, k1);\n    if $_m != 0 {\n        lr_zero(d);\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sload(~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    } else {\n        hd_sload(~, sl, sl + 32);\n    }\n~        return lr_copy(~, v~    let sl = $_slot(s, k0, k1);\n~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n        }\n        return 0;\n    }\n    return hd_sstore(~, sl, sl + 32);\n}\n~// ---- end of node bindings ----\n~\nfn $_do_~, ~: u64~) -> u64 {\n    let a = $_nw() + 128;\n~    $_get(a~, a, a);\n~    w_from_be(a~    lr_set(a~, 0, 20);\n~, 0, 32);\n~    return ~(a);\n}\n~    let e = ~(a);\n    if e != 0 {\n        return e;\n    }\n    let t = $_nw() + 384;\n~    hd_put64be(t~ + ~, 0x~    w_to_be(t, ~    $_get(t + 256, ~, t + 256);\n~    hd_lg_add(~, t, t + 128, ~);\n    return 0;\n}\n~\n// The precompile's call: input inp[0..n].\nfn $_abi(c20: u64, inp: u64, n: u64) -> u64 {\n    let r = np_use(np_input_cost(n));\n    if r != NP_OK {\n        return r;\n    }\n    if n < 4 {\n        return np_nosel();\n    }\n    let sel = np_be(inp, 4);\n    if np_abi_ok(~, inp, n) == 0 {\n        return np_rev_empty();\n    }\n~    if sel == ~ {\n        if np_need(n, ~) == 0~ || np_arg_addr_ok(inp, ~) == 0~ {\n            return np_rev_empty();\n        }\n        let a = $_nw() + 128;\n~        w_from_be(a~, np_arg(inp, ~), 0, 32);\n~        $_m = 1;\n        $_err = NP_OK;\n        let e = ~(a);\n        $_m = 0;\n~));\n    }\n~}\n\n// An op's result as the call's: a declared error's revert, P_err.\nfn $_rev(e: u64) -> u64 {\n~    if e == $_E_~ {\n        return np_rev(~    if e != 0 {\n        // unreachable: the checker proved the op faults nowhere, and\n        // every error it can revert with is declared\n        return np_uns(2);\n    }\n    return $_err;\n}\n~    return w_from_be(d, sl, 32, 32);\n}\n\nfn $_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n~    w_to_be(sl, 32, v);\n    if $_m != 0 {\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sstore(~        r = $_rev(e);\n        if r != NP_OK {\n            return r;\n        }\n~        return np_ret64(load64(~    return np_unknown_sel(sel);\n~        return w_from_be(d, sl, ~ && $_m != 0 && $_err == NP_OK {\n        let r = np_group_load(~, sl);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    }\n~    hd_copy(t + ~, t + ~    hd_zero(t + ~        r = np_mut();\n        if r != NP_OK {\n            return r;\n        }\n~, c20, 0, 20);\n~        r = $_host_~(a);\n        if r != NP_OK {\n            return r;\n        }\n~        $_get(a~        r = $_log_~        let o = np_o();\n        w_to_be(o, 0, a~);\n        hd_copy(o, o + ~);\n        hd_zero(o + ~);\n        np_out_len = 32;\n        return NP_OK;\n    }\n~        if e == $_E_~ {\n            if $_err != NP_OK {\n                return $_err;\n            }\n            let t = $_nw() + 384;\n            $_get(t, ~, a~);\n            np_rev(~);\n            w_to_be(np_o(), 4, t);\n            np_out_len = 36;\n            return NP_REV;\n        }\n~ {\n        return np_uns(3);\n    }\n~    return ~(c20, inp, n, sel);\n~\nfn $_log_~(a: u64) -> u64 {\n    let t = $_nw() + 384;\n~    return np_emit(~);\n}\n~ && gas_tempo < Fork.~ {\n        return np_unknown_sel(sel);\n    }\n~), 0, ~);\n~        r = ~        let o = np_o();\n~        w_to_be(o, ~        hd_copy(o + ~, o + ~        hd_zero(o + ~        np_out_len = ~;\n        return NP_OK;\n    }\n~), 12, 20);\n~";
+var g0_nk: [u64; 128];
+var g0_nw: [u8; 124] = "account|slot|ghost|input|fork_before|entry|event|abi_group|abi|revert|returns|caller|witness|mut|host|field|else|arg|since|";
 var g0_nwk: [u64; 24];
 // per state: its binding kind (1 slot, 2 ghost, 3 input, 4 fork) and value
 // token (slot number, ghost index, fork name)
@@ -730,12 +772,17 @@ var g0_sw: [u64; MAX_STATES];
 // the last event body's topic and data word counts (g0_evbody)
 var g0_entop: u64;
 var g0_endata: u64;
+// the abi entry being emitted: its parameters' "arg P bytesN" widths (0: a
+// whole word), and its returned ghosts with their "bytesN" widths
+var g0_abn: [u64; 32];
+var g0_rg: [u64; 8];
+var g0_rn: [u64; 8];
 
 fn g0_n(k: u64) -> u64 {
     if g0_nk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_nt[i] != 0 fuel 4181 {
+        while g0_nt[i] != 0 fuel 4433 {
             if g0_nt[i] == '~' {
                 g0_nk[n] = i + 1;
                 n = n + 1;
@@ -748,7 +795,7 @@ fn g0_n(k: u64) -> u64 {
     if k > 0 {
         p = g0_nk[k];
     }
-    while g0_nt[p] != '~' fuel 4181 {
+    while g0_nt[p] != '~' fuel 4433 {
         if g0_nt[p] == '$' {
             g0_pre();
         } else {
@@ -772,12 +819,24 @@ fn g0_tok(t: u64) -> u64 {
     return put_src(tk_s[t], tk_e[t]);
 }
 
+// Whether token t is any keyword of g0_nw.
+fn g0_nkw(t: u64) -> u64 {
+    let k = 0;
+    while k < 19 fuel 19 {
+        if g0_nis(t, k) {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 // Whether token t is keyword k of g0_nw.
 fn g0_nis(t: u64, k: u64) -> u64 {
     if g0_nwk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_nw[i] != 0 fuel 136 {
+        while g0_nw[i] != 0 fuel 124 {
             if g0_nw[i] == '|' {
                 g0_nwk[n] = i + 1;
                 n = n + 1;
@@ -1242,12 +1301,16 @@ fn g0_npar(o: u64, t: u64) -> u64 {
 
 // fn P_abi(c20, inp, n) and fn P_rev(e) for "abi_group G [else F];" at
 // declaration g. Each "abi OP = SEL [caller P] [witness P = CELL] [mut]
-// [host] returns R;" runs OP over metered storage: its parameters
-// ABI-decoded in order, but P of caller the calling address c20 and P of
+// [host [F]] [arg P bytesN] [since FORK] returns R;" runs OP over metered
+// storage: its parameters ABI-decoded in order (a bytesN one's first N
+// bytes, read big-endian), but P of caller the calling address c20 and P of
 // witness read from extern CELL; mut reverts a static call first (np_mut);
-// host calls the hand-written fn P_host_OP(a) first, which sets the input
-// externs from the arguments at a. R is a ghost cell (a uint64) or
-// "P bytesN" (the parameter's low N bytes, left-aligned). After OP
+// host calls the hand-written fn P_host_OP(a), or F(a), first, which sets
+// the input externs from the arguments at a; since FORK makes SEL an unknown
+// selector before FORK. R is a ghost cell (a uint64) or "P bytesN" (the
+// parameter's low N bytes, left-aligned), or ghosts "G [bytesN] ..", each a
+// word (an address or number right-aligned, bytesN its low N bytes
+// left-aligned): a view's return values, in order. After OP
 // succeeds, its event declaration's log is emitted (np_emit, P_log_OP).
 // A "revert ERR = SEL (CELL P);" reverts ERR(CELL[P]), the cell read after
 // the op (unmetered: the op's own read has paid for it). Selectors no abi
@@ -1266,6 +1329,13 @@ fn g0_abi(g: u64) -> u64 {
         let wc = 0;
         let mu = 0;
         let ho = 0;
+        let hn = NIL;
+        let sf = NIL;
+        let i = 0;
+        while i < 32 fuel 32 {
+            g0_abn[i] = 0;
+            i = i + 1;
+        }
         let p = t + 4;
         while p < nd_end[j] && g0_nis(p, 10) == 0 fuel 16 {
             if g0_nis(p, 11) {
@@ -1285,6 +1355,21 @@ fn g0_abi(g: u64) -> u64 {
             } else if g0_nis(p, 14) {
                 ho = 1;
                 p = p + 1;
+                if p < nd_end[j] && tk_tag[p] == T_IDENT && g0_nkw(p) == 0 {
+                    hn = p;
+                    p = p + 1;
+                }
+            } else if g0_nis(p, 17) {
+                let ap = g0_nparam(o, p + 1);
+                let an = g0_nbytes(p + 2);
+                if an == 0 || an == 32 || ap >= 32 {
+                    g0_nbad();
+                }
+                g0_abn[ap] = an;
+                p = p + 3;
+            } else if g0_nis(p, 18) {
+                sf = g0_ntag(p + 1, T_IDENT);
+                p = p + 2;
             } else {
                 g0_nbad();
             }
@@ -1296,8 +1381,28 @@ fn g0_abi(g: u64) -> u64 {
         let rs = find_state(tk_s[p + 1], tk_e[p + 1]);
         let rp = NIL;
         let rn = 0;
-        if rs != NIL {
-            if g0_sb[rs] != 2 || p + 2 != nd_end[j] {
+        let nr = 0;
+        if rs != NIL && (p + 2 != nd_end[j] || st_addr[rs]) {
+            // a view's ghosts
+            let q = p + 1;
+            while q < nd_end[j] fuel 16 {
+                let gs = g0_nstate(q);
+                if g0_sb[gs] != 2 || nr >= 8 {
+                    g0_nbad();
+                }
+                g0_rg[nr] = gs;
+                g0_rn[nr] = g0_nbytes(q + 1);
+                q = q + 1;
+                if g0_rn[nr] != 0 {
+                    q = q + 1;
+                }
+                nr = nr + 1;
+            }
+            if q != nd_end[j] {
+                g0_nbad();
+            }
+        } else if rs != NIL {
+            if g0_sb[rs] != 2 {
                 g0_nbad();
             }
         } else {
@@ -1308,12 +1413,19 @@ fn g0_abi(g: u64) -> u64 {
             }
         }
         let ncd = 0;
-        let i = 0;
+        i = 0;
         while i < op_np[o] fuel MAX_PARAMS {
             if i != c && i != w {
                 ncd = ncd + 1;
             }
             i = i + 1;
+        }
+        if sf != NIL {
+            g0_n(57);
+            g0_tok(g0_ntag(t + 3, T_NUMBER));
+            g0_n(106);
+            g0_tok(sf);
+            g0_n(107);
         }
         g0_n(57);
         g0_tok(g0_ntag(t + 3, T_NUMBER));
@@ -1333,7 +1445,7 @@ fn g0_abi(g: u64) -> u64 {
                     g0_n(60);
                     put_num(jj);
                     g0_n(61);
-                } else if ty != 1 && ty != 3 {
+                } else if ty != 1 && ty != 3 && !(ty == 2 && i < 32 && g0_abn[i] != 0) {
                     g0_nbad();
                 }
                 jj = jj + 1;
@@ -1356,12 +1468,26 @@ fn g0_abi(g: u64) -> u64 {
                 g0_aoff(i);
                 g0_n(64);
                 put_num(jj);
-                g0_n(65);
+                if i < 32 && g0_abn[i] != 0 {
+                    g0_n(108);
+                    put_num(g0_abn[i]);
+                    g0_n(109);
+                } else if pa_ty[op_p0[o] + i] == 0 {
+                    // an address: its low 20 bytes (before T11 the high 12
+                    // need not be zero, and the reference drops them)
+                    g0_n(118);
+                } else {
+                    g0_n(65);
+                }
                 jj = jj + 1;
             }
             i = i + 1;
         }
-        if ho != 0 {
+        if hn != NIL {
+            g0_n(110);
+            g0_tok(hn);
+            g0_n(87);
+        } else if ho != 0 {
             g0_n(86);
             put_src(op_s[o], op_e[o]);
             g0_n(87);
@@ -1409,7 +1535,37 @@ fn g0_abi(g: u64) -> u64 {
             put_src(op_s[o], op_e[o]);
             g0_n(87);
         }
-        if rs != NIL {
+        if nr != 0 {
+            g0_n(111);
+            let ri = 0;
+            while ri < nr fuel 8 {
+                let off = 32 * ri;
+                let rb = g0_rn[ri];
+                g0_n(112);
+                put_num(off);
+                g0_n(33);
+                g0_ghost(g0_sv[g0_rg[ri]]);
+                g0_n(109);
+                if rb != 0 {
+                    g0_n(113);
+                    put_num(off);
+                    g0_n(114);
+                    put_num(off + 32 - rb);
+                    g0_n(33);
+                    put_num(rb);
+                    g0_n(109);
+                    g0_n(115);
+                    put_num(off + rb);
+                    g0_n(33);
+                    put_num(32 - rb);
+                    g0_n(109);
+                }
+                ri = ri + 1;
+            }
+            g0_n(116);
+            put_num(32 * nr);
+            g0_n(117);
+        } else if rs != NIL {
             g0_n(76);
             g0_ghost(g0_sv[rs]);
             g0_n(68);
