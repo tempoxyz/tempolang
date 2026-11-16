@@ -164,7 +164,7 @@ var pax_lbl5: [u8; 48] = " parx_spec= parx_specbad= parx_mvq=";
 var pax_lbl6: [u8; 64] = " parx_hand= parx_hbad= parx_hfail= parx_hwait_us= parx_hreq=";
 var pax_lbl7: [u8; 64] = " parx_early= parx_eok= parx_ebad= parx_ewait_us=";
 var pax_k14: [u8; 16] = "TL_PX_HAND=";
-// TL_PX_HAND (default 0; bit 1, bit 2 below): a tx the committer refused the record of, or
+// TL_PX_HAND (default 0; bit 2 below; bit 1 only with bit 4): a tx the committer refused the record of, or
 // whose record is late, goes back to its owner instead of running on the
 // committer (node/import.tl imp_px_hand, handler_par_tail.tl
 // exec_par_ovbuild). Per worker PAX_RQSZ bytes of their own mapping: the
@@ -579,6 +579,9 @@ fn pax_init() -> u64 {
     exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
     pax_spec = pax_getenv(b, n, bufaddr(pax_k13), 13, 1);
     pax_hand = pax_getenv(b, n, bufaddr(pax_k14), 11, 0);
+    if (pax_hand & 4) == 0 {
+        pax_hand = pax_hand & 2;     // bit 1 only with bit 4: it still fails roots now and then (Moderato 350262)
+    }
     exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;
@@ -1074,6 +1077,8 @@ fn pax_lg_destroy(a20: u64) -> u64 {
 // transaction count, or 2^64 - 1 when it does not decode.
 var pax_dbase: u64;          // the staging buffer and block the parse tables hold (pax_decode), base 0 none
 var pax_dbi: u64;
+var pax_dgen: u64;           // its window (the two staging buffers alternate between windows)
+var pax_egen: u64;
 var pax_ebase: u64;          // the block exec's env was last begun for (pax_blk_open, pax_blk_env)
 var pax_ebi: u64;
 var pax_benv: u64;
@@ -1090,6 +1095,7 @@ var pax_benv: u64;
     }
     pax_dbase = pax_base;
     pax_dbi = i;
+    pax_dgen = pax_gen;
     return pax_l(pax_fld(0, B_TXS));
 }
 
@@ -1611,15 +1617,6 @@ fn pax_sq_resolve() -> u64 {
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let gk = g + k;
-        if pax_rqm != 0 && pax_rq_serve(w) == 1 && (pax_dbase != pax_base || pax_dbi != bi) {
-            // the handed-back tx's block was decoded over this one
-            if pax_decode(bi) != n {
-                return pax_bad();    // the same staged block decodes the same
-            }
-            hdr = pax_fld(0, 0);
-            txs = pax_fld(0, B_TXS);
-            env = pax_blk_env(hdr);
-        }
         if w == 0 && (k & 255) == 255 {
             pax_sched_try();
         }
@@ -1991,6 +1988,11 @@ fn pax_summary() -> u64 {
 // Opens window block hdr over the worker's state: import.tl's env of the
 // header, state_begin_block of its number, exec_block_begin; the env, or 0
 // when the state cannot open it.
+// Served only between blocks (phase 1 before each block, the bars, the log
+// follow), never inside one: exec_block_begin resets the open block's exec
+// state (tx_reset, tempo_cc_reset, the EIP-2935 write), so a worker that
+// re-began its own block halfway through ran its later txs wrong (Moderato
+// 350262 gas_sum with bit 1, where the owner is mid-block).
 // Worker w: the committer's handed-back tx, when one waits (TL_PX_HAND):
 // its block decoded from the window's staging buffer, the tx run with the
 // committer's answers for what its refused record read and its writes
@@ -2018,11 +2020,12 @@ fn pax_summary() -> u64 {
         pax_base = pax_stg + (gen % 2) * PAX_SSZ;
         pax_off = pax_base + PAX_STAGE;
         let n = 18446744073709551615;
-        if pax_dbase == pax_base && pax_dbi == bi {
+        if pax_dbase == pax_base && pax_dbi == bi && pax_dgen == gen {
             same = 1;            // the block this worker has open: decoded, its env set
             n = pax_l(pax_fld(0, B_TXS));
         } else {
             n = pax_decode(bi);
+            pax_dgen = gen;
         }
         pax_base = b0;
         pax_off = o0;
@@ -2030,7 +2033,7 @@ fn pax_summary() -> u64 {
             let hdr = pax_fld(0, 0);
             let txs = pax_fld(0, B_TXS);
             let env = 0;
-            if same == 1 && pax_ebase == pax_dbase && pax_ebi == bi {
+            if same == 1 && pax_ebase == pax_dbase && pax_ebi == bi && pax_egen == gen {
                 env = pax_benv;  // its env too
             } else {
                 env = pax_blk_env(hdr);
@@ -2067,6 +2070,7 @@ fn pax_summary() -> u64 {
     exec_block_begin(env);
     pax_ebase = pax_dbase;
     pax_ebi = pax_dbi;
+    pax_egen = pax_dgen;
     pax_benv = env;
     return env;
 }
@@ -2079,6 +2083,7 @@ fn pax_summary() -> u64 {
     exec_block_begin(env);
     pax_ebase = pax_dbase;
     pax_ebi = pax_dbi;
+    pax_egen = pax_dgen;
     pax_benv = env;
     return env;
 }

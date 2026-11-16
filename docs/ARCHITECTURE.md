@@ -4893,8 +4893,14 @@ committed values, and when one changed, the next record of the block (up to
 64 ahead) that read it with another value, and whose sender no tx between
 writes, goes to an idle worker at once (parx_early, parx_eok); a key whose
 early records are refused 4 times in a row (a slot every tx writes, as on
-h200's nonce precompile) leaves for good. Every root matches with bits 1,
-2 and 3 (Moderato 350001-351000, h200, tests/node/par). It does not pay on
+h200's nonce precompile) leaves for good. Workers serve requests only
+between blocks (phase 1 before a block, the bars, the log follow):
+exec_block_begin resets the open block's exec state, so serving mid-block
+broke the worker's later txs. With bit 2 every root matches (Moderato
+350001-353000 twice, h200, tests/node/par). Bit 1 still fails a block now
+and then on Moderato (gas_sum at window offset 262: 350262, 351262, once
+350040; about half the 1,000- to 3,000-block runs), cause not found, so it
+only turns on together with bit 4 (TL_PX_HAND=5 or 7), for debugging. It does not pay on
 the loaded 5-CPU Hand (3 workers): bit 1 cuts committer-local runs from
 about 8k to under 1k per 1000 Moderato blocks (h200: 58k to 2k), but each
 hand-back waits 0.2 to 1.7 ms for its worker to reach a polling point
