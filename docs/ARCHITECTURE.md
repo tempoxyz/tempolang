@@ -2978,15 +2978,51 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   figure), and under TL_MP 838 to 866 of each validator's ~880 views
   were its own union (a lookup, not an execution), 40 to 53 another
   digest, 13 to 20 usual builds; a lane took 6 to 8 ms and a union's seal
-  13 ms at that load. In-process (scripts/node-build/bench.sh, the
-  sub-blocks' execution, which lanes share): main 25.8k tx/s, four
-  lanes built concurrently 35k, their union replayed 60k, so a height of
-  four 250 ms lanes (~14.5k) sealed serially on each validator is ~490 ms
-  without the ~210-250 ms of consensus main pays (est. ~29.6k tx/s,
-  1.15x; not measured landed). The seal now runs on the same thread as
-  the next lane's build, and is the limit: ~100k needs the replay off
-  that thread and on more cores than the Hand has. Not on main: no
-  measured capacity win. Box run: q/bj-multi-prop.sh (in the workspace).
+  13 ms at that load. Agent 167's version built each lane on the
+  validator's one thread and sealed the union on that thread too, before
+  the next lane (in-process:
+  main 25.8k tx/s, four lanes at once 35k, the union replayed 60k; est.
+  1.15x). Two changes take the stages apart. Lanes are built on the warm
+  parallel build workers (TL_SB_WARM, default 1 with TL_WARM_BUILD: a
+  sub-block build is posted to them like a block, and the record the
+  committer replayed for each transaction is kept as its sub-block record,
+  imp_sb_keep; 2 posts the unions too, slower on the Hand: 740-860 ms
+  against 450-510). And at each seal a child process (TL_MP_SPEC, default
+  1; vg_ml_*) seals the union of our own lane alone (a quarter of the
+  replay) and builds our next lane on that state, while the validator
+  seals the full union and votes: lane h+1, seal h and votes h-1 run on
+  separate cores. Our next lane's senders are our partition's alone, so
+  what it missed of the other lanes' writes is what a union replays across
+  lanes anyway: a record whose reads they changed is refused and runs
+  again (imp_sb_commit), and the union is still what every validator
+  derives from the lanes. The child takes its lane only for the union it
+  was forked at (same view, parent equal to that union's digest), else it
+  is reaped and the lane is built as before; the verifier holds its own
+  hand-offs to the workers while the child builds (vpx_wm_busy). In-process
+  (scripts/node-build/bench.sh, 25,000 accounts x 4 transfers, PAR=3,
+  warm builds on, genesis gas limit 4G for both, so blocks are capped by
+  PR_MAXTX at 32,768 transfers, ~1.02G gas; Hand, 5 cores, shared; N=5
+  over two load levels, steady heights 2-3): a lane of 8,192 transfers
+  128-291 ms, the four lanes' slowest 149-291 ms (the first height's
+  first lane 1.2-2.0 s, the workers' warm-up); the union of 32,768 sealed
+  in 330-509 ms (records replayed 230-345 ms, root 48-85 ms, seal 48-123
+  ms). With the stages on their own cores the seal is the limit: 2.0-3.0
+  heights/s, 64-99k tx/s, against main's 26-38k at the same limit (its
+  select, execute, root and seal rates added up per transaction; 22.6-33k
+  over the whole run with its warm-up block): 2.5-2.6x. Run in one process
+  the stages add up instead (bench SB=4: 14-16k tx/s). Not 100k: four
+  heights a second needs the union's replay (one thread) under 250 ms,
+  split across cores. 4-validator devnet on the Hand (100,000 pre-signed
+  transfers appended to every mempool file while the chain runs, 4G gas;
+  all arms CPU- and intake-bound on 5 cores): main landed 99.7k in 14.8 s
+  (6.7k tx/s, 2.4 blocks/s); TL_MP=400 90% in 10.7-14.8 s and 99% in
+  16.5-32.7 s (blocks of up to 15.8k transfers, ~1 block/s under load);
+  without the child (TL_MP_SPEC=0) 90% in 8.9 s, 99% in 29.7 s. Both lane
+  versions leave a tail of a few hundred transfers that land late (lane
+  transactions refused, struck, retried); tlnet with TL_MP=400 passes on
+  this version (29-30 child lanes taken per validator, 0 disagreements).
+  TL_MP stays off by default. Box run: q/bj-multi-prop.sh (in the
+  workspace; MP_REF lane/mp2, arm mpns for TL_MP_SPEC=0).
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
