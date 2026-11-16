@@ -270,7 +270,7 @@ fn dp_wu64(v: u64) -> u64 {
     return dp_adv(rlp_put_u64_s(dp_mb, DP_MSG, dp_p, v));
 }
 
-fn dp_wbytes(src: u64, n: u64) -> u64 {
+@span(src, n) fn dp_wbytes(src: u64, n: u64) -> u64 {
     return dp_adv(rlp_put_bytes_s(dp_mb, DP_MSG, dp_p, src, n));
 }
 
@@ -298,14 +298,14 @@ fn dp_wbytes(src: u64, n: u64) -> u64 {
     return h + ln;
 }
 
-@span(out, DP_MSG) fn dp_hello(out: u64, pub: u64) -> u64 {
+@span(out, DP_MSG, pub, 64) fn dp_hello(out: u64, pub: u64) -> u64 {
     dp_p = 4;
     dp_wu64(5);
-    dp_wbytes(bufaddr(dp_name), 14);
+    dp_wbytes(dp_name, 14);
     // [["eth", 68]]: c6 c5 83 'e' 't' 'h' 44
     dp_w8(0xc6);
     dp_w8(0xc5);
-    dp_wbytes(bufaddr(dp_eth), 3);
+    dp_wbytes(dp_eth, 3);
     dp_wu64(68);
     dp_wu64(0);
     dp_wbytes(pub, 64);
@@ -318,17 +318,17 @@ fn dp_wbytes(src: u64, n: u64) -> u64 {
 // shared (dp_has_tempo).
 var dp_tempo: [u8; 8] = "tempo";
 const DP_NEW_FIN = 0x21;
-@span(out, DP_MSG) fn dp_hello_tempo(out: u64, pub: u64) -> u64 {
+@span(out, DP_MSG, pub, 64) fn dp_hello_tempo(out: u64, pub: u64) -> u64 {
     dp_p = 4;
     dp_wu64(5);
-    dp_wbytes(bufaddr(dp_name), 14);
+    dp_wbytes(dp_name, 14);
     // ce | c5 83 'eth' 44 | c7 85 'tempo' 01
     dp_w8(0xce);
     dp_w8(0xc5);
-    dp_wbytes(bufaddr(dp_eth), 3);
+    dp_wbytes(dp_eth, 3);
     dp_wu64(68);
     dp_w8(0xc7);
-    dp_wbytes(bufaddr(dp_tempo), 5);
+    dp_wbytes(dp_tempo, 5);
     dp_wu64(1);
     dp_wu64(0);
     dp_wbytes(pub, 64);
@@ -474,7 +474,7 @@ var dp_fb: [u8; 16];
     return dp_forkid(f, fhash, fnext);
 }
 
-@span(out, DP_MSG) fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: u64, fnext: u64) -> u64 {
+@span(out, DP_MSG, head, 32, genesis, 32) fn dp_status(out: u64, net: u64, head: u64, genesis: u64, fhash: u64, fnext: u64) -> u64 {
     dp_p = 4;
     dp_wu64(68);
     dp_wu64(net);

@@ -303,7 +303,7 @@ var rx_sig: [u8; 65];
         return 0;
     }
     p = w;
-    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, rx_at(c, RX_PUB), 64);
+    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, mem_sl(c, RX_SIZE, RX_PUB, 64), 64);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
@@ -314,7 +314,7 @@ var rx_sig: [u8; 65];
         return 0;
     }
     p = w;
-    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, rx_at(c, RX_NONCE), 32);
+    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, mem_sl(c, RX_SIZE, RX_NONCE, 32), 32);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
@@ -344,7 +344,7 @@ var rx_sig: [u8; 65];
 @span(c, RX_SIZE, rnd, RX_RND) fn rx_ack(c: u64, rnd: u64, pad: u64) -> u64 {
     let p = 3;
     let w = 0;
-    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, rx_at(c, RX_EPUB), 64);
+    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, mem_sl(c, RX_SIZE, RX_EPUB, 64), 64);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;
@@ -355,7 +355,7 @@ var rx_sig: [u8; 65];
         return 0;
     }
     p = w;
-    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, rx_at(c, RX_NONCE), 32);
+    w = rlp_put_bytes_s(rx_pb, RX_PKT, p, mem_sl(c, RX_SIZE, RX_NONCE, 32), 32);
     if w > RX_PKT {
         rt_fatal(70);
         return 0;

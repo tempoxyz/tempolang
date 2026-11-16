@@ -124,7 +124,10 @@ fn pc_init() -> u64 {
     return bn254_mul_precompile(p, len, out);
 }
 
-@trusted("crypto: bn254 pairing of the input span into the 32-byte out span") @span(p, len, out, 32) fn pc_x_bn254_pairing(p: u64, len: u64, out: u64) -> u64 {
+@trusted("crypto: bn254 pairing of the input span into the 32-byte out span; len <= 192000000 checked (its @pre), longer inputs fail as their gas could never be paid") @span(p, len, out, 32) fn pc_x_bn254_pairing(p: u64, len: u64, out: u64) -> u64 {
+    if len > 192000000 {
+        return 0;
+    }
     return bn254_pairing_precompile(p, len, out);
 }
 

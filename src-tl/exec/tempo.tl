@@ -1227,16 +1227,9 @@ fn px_room(n: u64) -> u64 {
     px_pos = px_pos + 8;
     return 0;
 }
-@trusted("parallel-execution record: px_end reads the entries written below px_pos; halts unless off < px_pos") fn px_at(off: u64) -> u64 {
-    if off >= TP_PTR_MAX || off >= px_pos {
-        rt_fatal(99); return 0;
-    }
-    return px_buf + off;
-}
-
-// px_at of a PX_R_SLOT entry (152 bytes: 19 words), written below px_pos.
-@trusted("a PX_R_SLOT entry at px_buf + off is 152 bytes below px_pos (px_room kept it inside px_buf); halts past px_pos") @span(return, 152) fn px_slot_at(off: u64) -> u64 {
-    if off >= TP_PTR_MAX || off + 152 > px_pos {
+// The sz bytes of the record at off, written below px_pos.
+@trusted("parallel-execution record: px_buf maps px_cap bytes (px_begin's @span) and px_u/px_b keep px_pos <= px_cap; halts unless off + sz <= px_pos <= px_cap") @span(return, sz) fn px_ent(off: u64, sz: u64) -> u64 {
+    if px_buf == 0 || px_pos > px_cap || sz > px_pos || off > px_pos - sz {
         rt_fatal(99); return 0;
     }
     return px_buf + off;
@@ -1308,33 +1301,33 @@ fn px_end() -> u64 {
     let p = 0;
     let j = 0;
     while p < px_pos && j < PX_SCAN fuel PX_SCAN {
-        let a = px_at(p);
-        let k = w_ld(a, 0);
+        let k = span_ld64(px_ent(p, 8), 1, 0);
         if k == PX_END {
             return px_pos;
         }
         if k == PX_R_SLOT {
             // a PX_R_SLOT entry: words a + 8k, k < 19 (a + 112 is limb 2 of the word at a + 96)
-            let se = w_ld(a, 1);
+            let a = px_ent(p, 152);
+            let se = span_ld64(a, 19, 1);
             if se >= SX_MAXS {
                 rt_fatal(99); return 0;
             }
             let f = span_ld64(px_efg(), SX_MAXS, se);
-            if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && w_ld(a + 64, 1) == IF_OK {
+            if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && span_ld64(a, 19, 9) == IF_OK {
                 if px_np != 0 && px_prow(a + 16, a + 40) != 0 {
-                    if (f & 4) != 0 && px_pneed(a + 16, a + 40, a + 80, px_slot_at(p) + 120) == 1 {
-                        w_st(a + 96, 2, 3);
+                    if (f & 4) != 0 && px_pneed(a + 16, a + 40, a + 80, a + 120) == 1 {
+                        span_st64(a, 19, 14, 3);
                     }
                 } else if px_nu != 0 && px_urow(a + 16, a + 40) != 0 {
                     if (f & 4) != 0 && px_drow(a + 16, a + 40) == 0 && px_uneed(a + 16, a + 40, a + 80, a + 120) == 1 {
-                        w_st(a + 96, 2, 5);
+                        span_st64(a, 19, 14, 5);
                     }
-                } else if w_ld(a + 80, 0) == 0 && ((f & 4) == 0 || px_need(a + 16, a + 40, a + 80, a + 120) == 1) {
-                    w_st(a + 96, 2, 1);
+                } else if span_ld64(a, 19, 10) == 0 && ((f & 4) == 0 || px_need(a + 16, a + 40, a + 80, a + 120) == 1) {
+                    span_st64(a, 19, 14, 1);
                 }
             }
         }
-        p = tp_add(p, px_oplen(a));
+        p = tp_add(p, px_oplen_at(p));
         j = j + 1;
     }
     if p < px_pos {
@@ -1344,18 +1337,32 @@ fn px_end() -> u64 {
 }
 const PX_SCAN = 1048576;     // entries a record scan visits at most
 
-@pre(a < TP_ADDR_MAX) fn px_oplen(a: u64) -> u64 {
-    let k = w_ld(a, 0);
+// The length of a record entry of kind k; c is its code length (PX_W_CODE).
+fn px_klen(k: u64, c: u64) -> u64 {
     if k == PX_R_ACCT { return 136; }
     if k == PX_R_SLOT { return 160; }
     if k == PX_R_EXISTS || k == PX_R_HASST { return 40; }
     if k == PX_R_CC { return 72; }
     if k == PX_W_DESTROY { return 32; }
-    if k == PX_W_CODE { return tp_add(40, tp_add(w_ld(a + 32, 0), 7) & 18446744073709551608); }
+    if k == PX_W_CODE { return tp_add(40, tp_add(c, 7) & 18446744073709551608); }
     if k == PX_W_ACCT { return 112; }
     if k == PX_W_CC { return 64; }
     if k == PX_W_SLOT { return 104; }
     return 8;
+}
+
+// The length of the record entry at address a (a copy of the record).
+@pre(a < TP_ADDR_MAX) fn px_oplen(a: u64) -> u64 {
+    let k = w_ld(a, 0);
+    if k == PX_W_CODE { return px_klen(k, w_ld(a + 32, 0)); }
+    return px_klen(k, 0);
+}
+
+// The length of the record entry at off of px_buf.
+fn px_oplen_at(off: u64) -> u64 {
+    let k = span_ld64(px_ent(off, 8), 1, 0);
+    if k == PX_W_CODE { return px_klen(k, span_ld64(px_ent(off, 40), 5, 4)); }
+    return px_klen(k, 0);
 }
 
 // storage entry e is touched (state.tl found or made it)
