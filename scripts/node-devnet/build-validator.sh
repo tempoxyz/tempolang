@@ -2,7 +2,8 @@
 # Builds the full-state voting validator: drivers/sx_validator.tl's networking
 # and consensus (src-tl/tests/sx_validator.files without the stub hooks) over
 # the node (node/voter.tl, node/propose.tl, full state from genesis:
-# sources.sh STATE_FILES=full), joined by node/val_glue.tl. voter.tl's and
+# sources.sh STATE_FILES=full), joined by node/val_glue.tl (and its TL_MP
+# lanes, node/val_mp.tl). voter.tl's and
 # propose.tl's hooks are linked from staged copies renamed vt_node_* (the
 # glue's node_* wrap them with the fetching, broadcasting and printing the
 # validator needs). node/fin.tl, node/follow.tl and node/snap.tl give the
@@ -54,7 +55,8 @@ NC='s|^[[:space:]]*//.*$||'
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC; $REN" "$x"; printf '\n\034'; done
   for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $S/node/snap.tl $S/node/vpx.tl $S/node/spv.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
-  sed "$NC; $REN" "$S/node/val_glue.tl"; printf '\n\034'; } > "$SD2/all.tl"
+  sed "$NC; $REN" "$S/node/val_glue.tl"; printf '\n\034'
+  sed "$NC; $REN" "$S/node/val_mp.tl"; printf '\n\034'; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 # comment-only lines go blank (line numbers kept) to stay under MAX_SRC
 # into a file of this build's own, renamed over O: builds of the same O at

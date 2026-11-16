@@ -180,6 +180,7 @@ document until it has them.
 | Span accessors carry lengths: every pointer the checker reads through `span_ld*`/`span_st*`/`span_sl` in exec, the validator's networking and consensus, and parallel replay comes from a getter or parameter whose `@span` names its length (exec/par_ahead.tl tables and write-log entries, net/resolver.tl 4 MiB block buffers, exec/tempo.tl write-back lists, drivers, consensus/proto), so a wrong length is a compile error (code 65) instead of an unchecked access | tlc check0: 0 code-65 violations in 15 exec build lists (3 runs), 9 consensus/proto lists and the validator (3 runs; 95 code-78 reports, unchanged); src-tl 88,793 of 280,210 function lines checked (31.7%), 8,427 `@trusted` (3.0%, from 6,643 on main: 1,021 trusted functions from 696, the getters that state each length) | [#556](https://github.com/tempoxyz/tempolang/pull/556) | pending | Hand: scripts/meter.sh --check; tlc check0 per build list; node-follow and validator build with checks; scripts/test.sh GROUP=evm, drivers, node; tests/node/run.sh node vectors ok (4732 lines) |
 | Word loads and stores take 32-byte spans: word.tl's `w_ld`/`w_st` drop `@trusted` for `@span(a, 32)`/`@span(d, 32)`, so every limb access in exec, the node and the drivers is proven; EVM stack operands come from ev_loop's stack span (`ev_step`, `ev_arith`, `ev_flow` take `stk`, operand k at `stk + EV_SLO - 32(k + 1) + 32 * cf_sp`, inside EV_STKB by `@range(2048)` cf_sp), the scratch through `w_s` (`*_s` helpers over `@span(s, 1024)`), accounts through `sx_addrp`/`sx_balp`, authorizations through `tz_authj`, parallel undo rows through `px_urp`; the statetest, wordtest and dump scratch words are static 32-byte arrays | src-tl/exec 21,289 -> 21,328 checked function lines, `@trusted` 1,646 -> 1,668 lines (1,035 -> 1,040 functions; scripts/meter.sh); EVM bench (scripts/bench-evm.sh workloads, interleaved best of 25): arith +1.2% / -0.1%, kecc -0.6%, mem +0.2%, sstore -0.8% (control 0.3%) | [#561](https://github.com/tempoxyz/tempolang/pull/561) | - | local: scripts/meter.sh --check, tests/safety reject_word_* (4), scripts/test.sh core, drivers, oracle, lang2, node, fee, tlnet |
 | The validator driver checks (drivers/sx_validator.tl leaves `@legacy`) | drivers 3,588 of 33,499 function lines checked (10.7%, from 1,165, 3.5%); sx_validator.tl 33 `@trusted` lines of 3,205 (1.0%: fsync, clock_gettime, sys_argv and the still-`@legacy` node/val_glue.tl hooks); src-tl 91,556 of 283,621 (32.3%, from 31.4%). The network block path sb_parse / vd_on_block / vd_block_epoch / vd_on_notar / vd_on_bf / vd_on_srcert takes `@span(b, n)` from the receive buffer (mem_sl of np_g_buf), the arena pointer globals became fixed arrays, and tests/safety reject_val_* show an out-of-span (b, n) read in that path is a compile error | (this PR) | (pending) | scripts/meter.sh |
+| The validator glue checks (node/val_glue.tl leaves `@legacy`; drivers/sx_validator.tl's vd_argcpy and vd_node_* forwarders drop `@trusted`) | node 9,510 of 67,267 function lines checked (14.1%, from 6,779, 10.1%); val_glue.tl 0 checker violations (from 1,015 with `@legacy` dropped); its trust is 9 counted arena/syscall accessors and one forwarder per call into a still-`@legacy` node file (68 `vgl_*`); vd_argcpy copies through vd_argv's `@span(return, 4097)`, node_propose passes vt_rawb(s, vt_len[s]) spans to rv_store / sb_parse; src-tl 94,569 of 284,477 (33.2%, from 32.3%), 1,124 `@trusted` functions (from 1,056); tests/safety reject_val_view_next and reject_val_iq_len show the removed view and queue-length guards are compile errors | (this PR) | (pending) | scripts/meter.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -1333,16 +1334,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
 | `src-tl/drivers/gen0.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_sync` | node/val_glue.tl's node_sync (@legacy, not checked yet): the sync hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_commit` | node/val_glue.tl's node_sync_commit (@legacy, not checked yet): the sync commit hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_boundary` | node/val_glue.tl's node_boundary (@legacy, not checked yet): the boundary hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_stop` | node/val_glue.tl's node_stop (@legacy, not checked yet): the shutdown hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_start` | node/val_glue.tl's node_start (@legacy, not checked yet): the startup hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_intake` | node/val_glue.tl's node_intake (@legacy, not checked yet): the intake hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_idle` | node/val_glue.tl's node_idle (@legacy, not checked yet): the idle hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_tx_in` | node/val_glue.tl's node_tx_in (@legacy, not checked yet): the transaction hook |
 | `src-tl/drivers/sx_validator.tl` | `vd_argv` | sys.tl's sys_argv (not checked yet): argument i as a new 4097-byte arena string |
-| `src-tl/drivers/sx_validator.tl` | `vd_argcpy` | sys_argv returns its own 4097-byte arena buffer (sys_n <= 4096, checked here); the copy reads only bytes 0..sys_n of it, stops at dn, and halts when no 0 is found |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/sx_validator.tl` | `vd_clock` | clock_gettime(2) syscall: writes the 16 bytes at ts |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
@@ -2007,9 +1999,86 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
 | `src-tl/node/val_glue.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to arena_alloc(n + 64) / n + 64 (the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
+| `src-tl/node/val_glue.tl` | `vga_vtpar` | vt_par is the VT_N * 32-byte arena block vt_init allocated (voter.tl, its only assignment; the arena never frees); halts on 0 and on s >= VT_N |
+| `src-tl/node/val_glue.tl` | `vga_nap` | nanosleep(2) syscall: reads the 16-byte timespec at ts |
+| `src-tl/node/val_glue.tl` | `vga_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/node/val_glue.tl` | `vg_gkey` | vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX |
 | `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block node_gossip_tx allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
+| `src-tl/node/val_glue.tl` | `vgb_blk` | each block is 0 or the block of its size made at its only assignment, never freed: vg_st_tx and vg_st_rx nd_alloc(VG_ST_CAP) in vg_st_init, vg_sb_tx nd_alloc(VG_SB_CAP), vg_sb_rq nd_alloc(VG_ST_CAP) and vg_sb_buf nd_alloc(VG_SB_NMAX * VG_SB_CAP) in vg_sb_init; halts on 0, on another w and on n past the block's size |
+| `src-tl/node/val_glue.tl` | `vgb_job` | rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0 |
+| `src-tl/node/val_glue.tl` | `vgb_from` | pr_from is 0 or the MP_N * 32-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on 0 and on s >= MP_N |
 | `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
+| `src-tl/node/val_glue.tl` | `vgc_v32` | vt_dig (VT_N * 32 bytes), vt_tip and vt_ctx_leader (32 bytes each) are assigned only in vt_init (run here when it has not run), to arena_alloc of those sizes (the arena never frees); halts on k > VT_N + 1 or a 0 pointer |
+| `src-tl/node/val_glue.tl` | `vgc_fx` | pr_fx is 0 or the PR_FX_SZ-byte shared mapping pr_fork made (its only assignment, never unmapped); halts on 0 |
+| `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
+| `src-tl/node/val_glue.tl` | `vgl_enc_list_begin` | node/rlp.tl's enc_list_begin (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_enc_list_end` | node/rlp.tl's enc_list_end (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_enc_str` | node/rlp.tl's enc_str (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_enc_u64` | node/rlp.tl's enc_u64 (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_get_dec` | node/vectors.tl's get_dec (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_get_hex` | node/vectors.tl's get_hex (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_get_tag` | node/vectors.tl's get_tag (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_now_ms` | node/import.tl's imp_now_ms (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_now_us` | node/import.tl's imp_now_us (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_px_summary` | node/import.tl's imp_px_summary (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_st_summary` | node/import.tl's imp_st_summary (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mem_copy` | node/rlp.tl's mem_copy (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_add` | node/mempool.tl's mp_add (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_find` | node/mempool.tl's mp_find (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_open` | node/mempool.tl's mp_open (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_poll` | node/mempool.tl's mp_poll (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_nfin_init` | node/fin.tl's nfin_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_nfin_learn` | node/fin.tl's nfin_learn (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_begin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_end` | node/propose.tl's pr_end (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_fork` | node/propose.tl's pr_fork (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_fx_sel` | node/propose.tl's pr_fx_sel (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_fx_reap` | node/propose.tl's pr_fx_reap (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_fx_take` | node/propose.tl's pr_fx_take (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_init` | node/propose.tl's pr_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_preclassify` | node/propose.tl's pr_preclassify (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_sb_take` | node/propose.tl's pr_sb_take (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_sp_build` | node/propose.tl's pr_sp_build (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_spec` | node/propose.tl's pr_spec (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_subblock` | node/propose.tl's pr_subblock (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_account` | node/state_store.tl's prestate_account (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_reset` | node/state_store.tl's prestate_reset (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_slot` | node/state_store.tl's prestate_slot (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_rcw_dispatch` | node/propose.tl's rcw_dispatch (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_rcw_start` | node/propose.tl's rcw_start (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_read_in` | node/vectors.tl's read_in (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_skip_line` | node/vectors.tl's skip_line (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_skip_sp` | node/vectors.tl's skip_sp (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_sn_init` | node/snap.tl's sn_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_snap_write` | node/snap_stub.tl's snap_write (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_spv_gin_put` | node/spv.tl's spv_gin_put (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_spv_pump` | node/spv.tl's spv_pump (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_spv_start` | node/spv.tl's spv_start (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_state_root` | node/state_store.tl's state_root (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_state_sload` | node/state_store.tl's state_sload (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vpx_hand` | node/vpx.tl's vpx_hand (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vpx_init` | node/vpx.tl's vpx_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vpx_want` | node/vpx.tl's vpx_want (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vpx_wm_tick` | node/vpx.tl's vpx_wm_tick (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_gossip_in_job` | node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_listen` | node/val_rpc.tl's vr_listen (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_poll_until` | node/val_rpc.tl's vr_poll_until (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_anchor` | node/voter.tl's vt_anchor (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_at` | node/voter.tl's vt_at (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_init` | node/voter.tl's vt_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_node_block` | node/voter.tl's node_block (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_node_certify` | node/voter.tl's node_certify (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_node_finalized` | node/voter.tl's node_finalized (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_node_verify` | node/voter.tl's node_verify (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_path` | node/voter.tl's vt_path (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_rewind` | node/voter.tl's vt_rewind (@legacy, not checked yet) |
 | `src-tl/proto/dkg.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |
 | `src-tl/proto/dkg_reshare.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |
