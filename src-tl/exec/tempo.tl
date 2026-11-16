@@ -194,12 +194,18 @@ fn tempo_registered(addr_w: u64) -> u64 {
     return if_code;
 }
 
-fn tp_cc_ptr(i: u64) -> u64 {
-    if i >= SX_MAXA {
-        rt_fatal(99); return 0;
-    }
+const TP_CCB = 2097152;       // 32 * 65536: tp_cc's bytes
+@trusted("tp_cc is 0 or the TP_CCB-byte block tp_cc_alloc allocated (its only assignment); allocates it here; halts on 0") @span(return, TP_CCB) fn tp_ccb() -> u64 {
     tp_cc_alloc();
-    return tp_cc + 32 * i;
+    if tp_cc == 0 { rt_fatal(99); return 0; }
+    return tp_cc;
+}
+
+@span(return, 32) fn tp_cc_ptr(i: u64) -> u64 {
+    if i >= SX_MAXA {
+        rt_fatal(99);
+    }
+    return span_sl(tp_ccb(), TP_CCB, 32 * (i & 65535), 32);   // SX_MAXA is 65536
 }
 
 // The lazily allocated per-slot tables (32 * SX_MAXA bytes each, kept
@@ -343,7 +349,7 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
 // asked. The commitment is the account extension of Tempo's state
 // (node/iface.tl state_config_commitment); a status other than IF_OK
 // leaves the account unregistered and sets tp_cc_bad.
-@total fn tp_cc_load(i: u64, addr20: u64) -> u64 {
+@span(addr20, 20) @total fn tp_cc_load(i: u64, addr20: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
@@ -352,8 +358,7 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
     if tz_tempo < Fork.T14 {
         return 0;
     }
-    tp_cc_alloc();
-    let c = tp_cc + 32 * i;
+    let c = tp_cc_ptr(i);
     let st = tp_if_cc(addr20, c);
     if px_rec == 1 {
         px_r_cc(addr20, st, c);
@@ -748,7 +753,7 @@ fn tp_zone_reads_gas(sender_w: u64, to_w: u64, has_to: u64) -> u64 {
 }
 
 // 20 big-endian bytes of address word w in tp scratch k (0 or 1).
-@total @pre(k <= 1) fn tp_addr20(w: u64, k: u64) -> u64 {
+@span(return, 20) @total @pre(k <= 1) fn tp_addr20(w: u64, k: u64) -> u64 {
     let b = tp_tg() + 32 * (8 + 2 * k);
     w_store_be32(b, w);
     return b + 12;
@@ -1238,7 +1243,7 @@ fn px_room(n: u64) -> u64 {
 }
 
 // n bytes at p, zero-padded to a multiple of 8
-@trusted("parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + m <= px_cap; p holds the caller's n bytes") fn px_b(p: u64, n: u64) -> u64 {
+@trusted("parallel-execution record: px_buf maps px_cap bytes (px_begin's @span); halts unless px_pos + m <= px_cap; p maps n bytes (its @span)") @span(p, n) fn px_b(p: u64, n: u64) -> u64 {
     if n > TP_PTR_MAX {
         rt_fatal(99); return 0;
     }
@@ -1713,7 +1718,7 @@ fn px_fee_amt(w: u64) -> u64 {
     return 0;
 }
 
-@total fn px_exists(a20: u64) -> u64 {
+@span(a20, 20) @total fn px_exists(a20: u64) -> u64 {
     let x = tp_if_exists(a20);
     if px_rec == 1 {
         px_r_ans(PX_R_EXISTS, a20, x);
@@ -1721,7 +1726,7 @@ fn px_fee_amt(w: u64) -> u64 {
     return x;
 }
 
-fn px_rhead(k: u64, a20: u64, n: u64) -> u64 {
+@span(a20, 20) fn px_rhead(k: u64, a20: u64, n: u64) -> u64 {
     if px_nw != 0 {
         px_bad = 1;
     }
@@ -1733,7 +1738,7 @@ fn px_rhead(k: u64, a20: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn px_r_acct(a20: u64, st: u64, bal32: u64, ch32: u64) -> u64 {
+@span(a20, 20, bal32, 32, ch32, 32) fn px_r_acct(a20: u64, st: u64, bal32: u64, ch32: u64) -> u64 {
     if px_rhead(PX_R_ACCT, a20, 136) == 1 {
         px_u(st);
         px_u(if_nonce);
@@ -1746,7 +1751,7 @@ fn px_r_acct(a20: u64, st: u64, bal32: u64, ch32: u64) -> u64 {
     return 0;
 }
 
-fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
+@span(a20, 20, k32, 32, v32, 32) fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
     px_touch(e);
     if px_nw != 0 {
         px_bad = 1;
@@ -1765,14 +1770,14 @@ fn px_r_slot(e: u64, a20: u64, k32: u64, st: u64, v32: u64) -> u64 {
     return 0;
 }
 
-fn px_r_ans(k: u64, a20: u64, ans: u64) -> u64 {
+@span(a20, 20) fn px_r_ans(k: u64, a20: u64, ans: u64) -> u64 {
     if px_rhead(k, a20, 40) == 1 {
         px_u(ans);
     }
     return 0;
 }
 
-fn px_r_cc(a20: u64, st: u64, h32: u64) -> u64 {
+@span(a20, 20, h32, 32) fn px_r_cc(a20: u64, st: u64, h32: u64) -> u64 {
     if px_rhead(PX_R_CC, a20, 72) == 1 {
         px_u(st);
         px_b(h32, 32);
@@ -1780,7 +1785,7 @@ fn px_r_cc(a20: u64, st: u64, h32: u64) -> u64 {
     return 0;
 }
 
-fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
+@span(a20, 20) fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     px_nw = wadd(px_nw, 1);
     if px_room(n) == 0 {
         return 0;
@@ -1791,7 +1796,7 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
 }
 
 // tp_write_back's node writes, through the record when px_rec is on
-@pre(a20 < TP_ADDR_MAX) fn px_destroy(a20: u64) -> u64 {
+@span(a20, 20) @pre(a20 < TP_ADDR_MAX) fn px_destroy(a20: u64) -> u64 {
     if px_rec == 1 {
         px_whead(PX_W_DESTROY, a20, 32);
     }
@@ -1802,7 +1807,7 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     return tp_if_destroy(a20);
 }
 
-@span(code, n) @pre(a20 < TP_ADDR_MAX) fn px_set_code(a20: u64, code: u64, n: u64) -> u64 {
+@span(a20, 20, code, n) @pre(a20 < TP_ADDR_MAX) fn px_set_code(a20: u64, code: u64, n: u64) -> u64 {
     if px_rec == 1 && px_whead(PX_W_CODE, a20, tp_add(48, n)) == 1 {
         px_u(n);
         px_b(code, n);
@@ -1814,7 +1819,7 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     return tp_if_set_code(a20, code, n);
 }
 
-@pre(a20 < TP_ADDR_MAX) fn px_set_account(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
+@span(a20, 20, bal32, 32, ch32, 32) @pre(a20 < TP_ADDR_MAX) fn px_set_account(a20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
     if px_rec == 1 && px_whead(PX_W_ACCT, a20, 112) == 1 {
         px_u(nonce);
         px_b(bal32, 32);
@@ -1828,7 +1833,7 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     return tp_if_set_account(a20, nonce, bal32, ch32);
 }
 
-@pre(a20 < TP_ADDR_MAX) fn px_set_cc(a20: u64, h32: u64) -> u64 {
+@span(a20, 20, h32, 32) @pre(a20 < TP_ADDR_MAX) fn px_set_cc(a20: u64, h32: u64) -> u64 {
     if px_rec == 1 && px_whead(PX_W_CC, a20, 64) == 1 {
         px_b(h32, 32);
     }
@@ -1839,7 +1844,7 @@ fn px_whead(k: u64, a20: u64, n: u64) -> u64 {
     return tp_if_set_cc(a20, h32);
 }
 
-@pre(a20 < TP_ADDR_MAX) fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@span(a20, 20, k32, 32, v32, 32) @pre(a20 < TP_ADDR_MAX) fn px_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     if px_rec == 1 && px_whead(PX_W_SLOT, a20, 104) == 1 {
         px_b(k32, 32);
         px_b(v32, 32);
@@ -2029,7 +2034,7 @@ fn px_wbegin(on: u64) -> u64 {
         tp_cc_fresh(i);
         return 0;
     }
-    let b = tp_mb;
+    let b = tp_mbb();
     w_store_be32(b, sx_addr + 32 * i);
     tp_cc_load(i, b + 12);
     tp_load_failed = 0;
@@ -2133,7 +2138,7 @@ fn px_wbegin(on: u64) -> u64 {
     if px_rec == 1 {
         px_bad = 1;
     }
-    let b = tp_mb;
+    let b = tp_mbb();
     w_store_be32(b, sx_addr + 32 * i);
     tp_load_failed = 0;
     tp_cur = i;
@@ -2150,7 +2155,7 @@ fn px_wbegin(on: u64) -> u64 {
     if tp_hit_slot_pre(e) == 0 {
         return 0;
     }
-    let b = tp_mb;
+    let b = tp_mbb();
     tp_if_sload(b + 12, b + 32, b + 64);
     return tp_slot_spend(e);
 }
@@ -2158,7 +2163,7 @@ fn px_wbegin(on: u64) -> u64 {
     if tp_miss_slot_pre(e) == 0 {
         return 0;
     }
-    let b = tp_mb;
+    let b = tp_mbb();
     let st = tp_if_sload(b + 12, b + 32, b + 64);
     return tp_miss_slot_post(e, st);
 }
@@ -2192,7 +2197,7 @@ fn tp_hit_slot_pre(e: u64) -> u64 {
     if ai >= SX_MAXA {
         rt_fatal(99); return 0;
     }
-    let b = tp_mb;
+    let b = tp_mbb();
     w_store_be32(b, sx_addr + 32 * ai);
     w_store_be32(b + 32, a + 8);
     tp_load_failed = 0;
@@ -2234,7 +2239,7 @@ fn tp_miss_slot_pre(e: u64) -> u64 {
     if ai >= SX_MAXA {
         rt_fatal(99); return 0;
     }
-    let b = tp_mb;
+    let b = tp_mbb();
     w_store_be32(b, sx_addr + 32 * ai);
     w_store_be32(b + 32, a + 8);
     tp_load_failed = 0;
@@ -2248,7 +2253,7 @@ fn tp_miss_slot_post(e: u64, st: u64) -> u64 {
         rt_fatal(99); return 0;
     }
     let a = sx_sto + SX_SE * e;
-    let b = tp_mb;
+    let b = tp_mbb();
     if px_rec == 1 {
         px_r_slot(e, b + 12, b + 32, st, b + 64);
     }
@@ -2525,8 +2530,8 @@ fn tp_write_back() -> u64 {
             tp_wbv[i] = 0;
         }
     }
-    let bal = tp_mb;
-    let ch = tp_mb + 32;
+    let bal = tp_mbb();
+    let ch = tp_mbb() + 32;
     tp_wbb_alloc();
     q = 0;
     while q < na fuel SX_MAXA {
@@ -2585,21 +2590,21 @@ fn tp_write_back() -> u64 {
         }
         if tp_ccd[i] == 1 {
             tp_ccd[i] = 0;
-            let a20 = tp_addr20(acct_addr(i), 0);
-            let cur = tp_mb + 64;
-            let st = tp_if_cc(a20, cur);
+            let ac20 = tp_addr20(acct_addr(i), 0);
+            let cur = tp_mbb() + 64;
+            let st = tp_if_cc(ac20, cur);
             if px_rec == 1 {
-                px_r_cc(a20, st, cur);
+                px_r_cc(ac20, st, cur);
             }
             if st != IF_OK || w_eq(cur, tp_cc_ptr(i)) == 0 {
-                if px_set_cc(a20, tp_cc_ptr(i)) == IF_UNAVAILABLE {
+                if px_set_cc(ac20, tp_cc_ptr(i)) == IF_UNAVAILABLE {
                     return IF_UNAVAILABLE;
                 }
             }
         }
     }
-    let k32 = tp_mb + 64;
-    let v32 = tp_mb + 96;
+    let k32 = tp_mbb() + 64;
+    let v32 = tp_mbb() + 96;
     q = 0;
     while q < nsto fuel SX_MAXS {
         let e = q;

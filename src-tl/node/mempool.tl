@@ -222,7 +222,7 @@ fn mp_enable() -> u64 {
 }
 
 // Slot s's raw transaction (its first n bytes) and its 32-byte hash.
-@trusted("mp_raw[s] is 0 or an mp_cap[s]-byte arena block (mp_add and rcw_one set the two together; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s]") @span(return, n) fn mp_raw_of(s: u64, n: u64) -> u64 {
+@trusted("mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s]") @span(return, n) fn mp_raw_of(s: u64, n: u64) -> u64 {
     if s >= MP_N { rt_fatal(99); return 0; }
     if mp_raw[s] == 0 || n > mp_cap[s] { rt_fatal(99); return 0; }
     return mp_raw[s];

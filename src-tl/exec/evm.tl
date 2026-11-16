@@ -258,13 +258,13 @@ fn ev_pc_add(n: u64) -> u64 {
 // Trusted windows onto the running frame's code, JUMPDEST map and memory,
 // and an account's code: each checks the length its caller binds against
 // the frame register and returns the base as a span of that length.
-@trusted("cf_code has (cf_clen + 47) / 8 * 8 >= cf_clen + 40 bytes (ev_analyze lays it out); n checked equal to cf_clen + 40; halts otherwise") @span(return, n) fn ev_cwin(n: u64) -> u64 {
-    if n != wadd(cf_clen, 40) { rt_fatal(99); return 0; }
+@trusted("inside a frame cf_code is the analysis block with (cf_clen + 47) / 8 * 8 >= cf_clen + 40 bytes (ev_analyze lays it out); outside one it is 0, checked here; n checked equal to cf_clen + 40; halts otherwise") @span(return, n) fn ev_cwin(n: u64) -> u64 {
+    if cf_code == 0 || n != wadd(cf_clen, 40) { rt_fatal(99); return 0; }
     return cf_code;
 }
 
-@trusted("cf_jd has (cf_clen + 47) / 8 * 8 >= cf_clen bytes (ev_analyze lays it out); n checked equal to cf_clen; halts otherwise") @span(return, n) fn ev_jdwin(n: u64) -> u64 {
-    if n != cf_clen { rt_fatal(99); return 0; }
+@trusted("inside a frame cf_jd is the jumpdest map of (cf_clen + 47) / 8 * 8 >= cf_clen bytes (ev_analyze lays it out); outside one it is 0, checked here unless n is 0; n checked equal to cf_clen; halts otherwise") @span(return, n) fn ev_jdwin(n: u64) -> u64 {
+    if (cf_jd == 0 && n != 0) || n != cf_clen { rt_fatal(99); return 0; }
     return cf_jd;
 }
 
@@ -844,6 +844,10 @@ const EV_PAC_N = 32768;          // table entries (power of two)
 @range(140737488355328) var ev_pac: u64;
 var ev_pac_top: u64;
 @range(140737488355328) var ev_pac_keys: u64;            // 32 bytes per entry
+// One bit per 8-byte word of ev_pac: set at each entry's padded code copy
+// (ev_pac_get_s), so ev_pac_hit accepts only real entry starts.
+const EV_PAC_ENTB = 2097152;     // EV_PAC_BYTES / 64
+@range(140737488355328) var ev_pac_ent: u64;
 var ev_pac_val: [u64; EV_PAC_N];
 var ev_pac_used: u64;
 
@@ -965,16 +969,17 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 
 // The padded code copy for code (n bytes) whose code hash is at h32,
 // analysed once and kept (see EV_PAC_BYTES); 0 when the cache is full.
-@trusted("first use maps the cache arena and key table; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans)") @span(h32, 32, code, n) fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
+@trusted("first use maps the cache arena, key table and entry bitmap; passes them, the caller's 32-byte code hash and its n-byte code (both declared spans)") @span(h32, 32, code, n) fn ev_pac_get(h32: u64, code: u64, n: u64) -> u64 {
     if ev_pac == 0 {
         ev_pac = arena_alloc(EV_PAC_BYTES);
         ev_pac_keys = arena_alloc(EV_PAC_KEYB);
+        ev_pac_ent = arena_alloc(EV_PAC_ENTB);
         ev_pac_top = 0;
     }
-    return ev_pac_get_s(ev_pac, ev_pac_keys, h32, code, n);
+    return ev_pac_get_s(ev_pac, ev_pac_keys, ev_pac_ent, h32, code, n);
 }
 
-@span(pac, EV_PAC_BYTES, keys, EV_PAC_KEYB, h32, 32, code, n) fn ev_pac_get_s(pac: u64, keys: u64, h32: u64, code: u64, n: u64) -> u64 {
+@span(pac, EV_PAC_BYTES, keys, EV_PAC_KEYB, ent, EV_PAC_ENTB, h32, 32, code, n) fn ev_pac_get_s(pac: u64, keys: u64, ent: u64, h32: u64, code: u64, n: u64) -> u64 {
     let h = load64(h32) & (EV_PAC_N - 1);
     let k = 0;
     while k < 64 fuel 64 {
@@ -987,16 +992,21 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
             if n > EV_CODEMAX || sz > EV_PAC_BYTES || t > EV_PAC_BYTES - sz || u > EV_PAC_N / 2 {
                 return 0;
             }
-            let ent = pac + t;
+            let w = (t + 16) / 8;        // the copy's word: t is a multiple of 8
+            if w / 8 >= EV_PAC_ENTB {
+                return 0;
+            }
+            let at = pac + t;
             ev_pac_top = t + (sz + 7) / 8 * 8;
-            ev_zero(ent, sz);
+            ev_zero(at, sz);
             store64(pac + t, n);
             let asz = sz - 8;
             ev_an_build(span_sl(pac, EV_PAC_BYTES, t + 8, asz), asz, code, n);
             ev_move_s(keys + 32 * e, h32, 32);
-            ev_pac_val[e] = ent + 16;
+            ev_st8(ent, EV_PAC_ENTB, w / 8, ev_ld8(ent, EV_PAC_ENTB, w / 8) | (1 << (w & 7)));
+            ev_pac_val[e] = at + 16;
             ev_pac_used = u + 1;
-            return ent + 16;
+            return at + 16;
         }
         if v <= pac {
             return 0;                    // every stored entry points into pac
@@ -1016,8 +1026,18 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
 }
 
 // 1 when code is a padded copy in the EV_PAC cache analysed for length n.
-@trusted("raw load of the length word 16 bytes before an EV_PAC entry, read only for an address inside ev_pac") fn ev_pac_hit(code: u64, n: u64) -> u64 {
-    return ev_pac != 0 && code >= ev_pac + 16 && code < ev_pac + EV_PAC_BYTES && load64(code - 16) == n;
+// 1 when code is the padded copy of an EV_PAC entry (its bit in ev_pac_ent,
+// set only by ev_pac_get_s) analysed for n bytes whose analysis block
+// (code - 8, ev_an_size(n) bytes) lies inside the arena.
+@trusted("raw loads of ev_pac_ent's bit for word (code - ev_pac) / 8 (< EV_PAC_BYTES / 8, so inside its EV_PAC_ENTB bytes, mapped with ev_pac) and of the length word 16 bytes before code, only for an 8-aligned code inside ev_pac") fn ev_pac_hit(code: u64, n: u64) -> u64 {
+    if ev_pac == 0 || ev_pac_ent == 0 || code < ev_pac + 16 || code >= ev_pac + EV_PAC_BYTES || n > EV_CODEMAX {
+        return 0;
+    }
+    let off = code - ev_pac;
+    if (off & 7) != 0 || ((load8(ev_pac_ent + off / 64) >> ((off / 8) & 7)) & 1) == 0 || load64(code - 16) != n {
+        return 0;
+    }
+    return off - 8 + ev_an_size(n) <= EV_PAC_BYTES;
 }
 
 @span(code, n) fn ev_analyze(code: u64, n: u64) -> u64 {

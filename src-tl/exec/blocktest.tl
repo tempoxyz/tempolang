@@ -295,8 +295,23 @@ const BT_RINGB = 8192;      // 256 * 32: bt_ring bytes
     return st_t0;
 }
 
+// Accepted block a's rlp, n bytes: bt_run stores bt_acc[a] and bt_accl[a]
+// together from one block's st_hexb span (its only writer).
+@trusted("bt_acc[a] maps bt_accl[a] bytes (bt_run, the only writer, stores both from one st_hexb span of that length); a < bt_nacc <= BT_MAXBLK and n == bt_accl[a] checked; halts otherwise") @span(return, n) fn bt_accb(a: u64, n: u64) -> u64 {
+    if a >= bt_nacc || a >= BT_MAXBLK || n != span_ld64(bt_acclp(), BT_MAXBLK, a) { rt_fatal(99); return 0; }
+    return span_ld64(bt_accp(), BT_MAXBLK, a);
+}
+
+// The mutant block bt_mutant built: ml bytes at bt_mstart, inside bt_mbuf.
+@trusted("bt_mbuf is 0 or the BT_MBUFB-byte mmap bt_main made (its only assignment); bt_mstart..bt_mstart + ml inside it checked; halts otherwise") @span(return, ml) fn bt_mutb(ml: u64) -> u64 {
+    let b = bt_mbuf;
+    let s = bt_mstart;
+    if b == 0 || s < b || ml > BT_MBUFB || s - b > BT_MBUFB - ml { rt_fatal(99); return 0; }
+    return s;
+}
+
 // The l bytes at s, which lie in the block rlp bt_decode was given.
-@trusted("checks s..s + l inside the block rlp [bt_in, bt_in + bt_inl) bt_decode was given (a j_hex_bytes buffer of that length, or the mutant built in bt_mbuf); halts otherwise") @span(return, l) fn bt_rw(s: u64, l: u64) -> u64 {
+@trusted("checks s..s + l inside the block rlp [bt_in, bt_in + bt_inl) bt_decode was given, which maps bt_inl bytes (bt_decode's @span(p, n)); halts otherwise") @span(return, l) fn bt_rw(s: u64, l: u64) -> u64 {
     let b = bt_in;
     if b == 0 || s < b || l == 0 { rt_fatal(99); return 0; }
     let o = s - b;
@@ -1504,7 +1519,7 @@ fn bt_next_basefee(p: u64, d: u64) -> u64 {
 }
 
 // Decodes block rlp [p, p + n) into bt_cur and the body spans.
-fn bt_decode(p: u64, n: u64) -> u64 {
+@span(p, n) fn bt_decode(p: u64, n: u64) -> u64 {
     if p >= BT_TOP { rt_fatal(99); return 1; }
     if n >= BT_LEN { rt_fatal(99); return 1; }
     if rlp_list(p, p + n) != 0 || rd_end != p + n {
@@ -1580,7 +1595,7 @@ fn bt_root(m: u64, out: u64) -> u64 {
 
 // Imports block rlp [p, p + n): 0 when valid (bt_cur becomes the head),
 // else 1 with bt_err (the state may hold partial writes: bt_dirty).
-fn bt_import(p: u64, n: u64) -> u64 {
+@span(p, n) fn bt_import(p: u64, n: u64) -> u64 {
     bt_errn = 0;
     if bt_decode(p, n) != 0 {
         return 1;
@@ -1770,8 +1785,8 @@ fn bt_genesis() -> u64 {
     if g == 0 {
         return BE_GENESIS;
     }
-    let p = j_hex_bytes(g);
     let n = j_hex_len(g);
+    let p = st_hexb(g, n);
     if p >= BT_TOP { rt_fatal(99); return BE_GENESIS; }
     if n >= BT_LEN { rt_fatal(99); return BE_GENESIS; }
     if rlp_list(p, p + n) != 0 {
@@ -1834,13 +1849,14 @@ fn bt_run_test(test: u64) -> u64 {
             bt_genesis();
             let a = 0;
             while a < bt_nacc fuel BT_MAXBLK {
-                bt_import(span_ld64(bt_accp(), BT_MAXBLK, a), span_ld64(bt_acclp(), BT_MAXBLK, a));
+                let an = span_ld64(bt_acclp(), BT_MAXBLK, a);
+                bt_import(bt_accb(a, an), an);
                 a = a + 1;
             }
             bt_dirty = 0;
         }
-        let p = j_hex_bytes(r);
         let n = j_hex_len(r);
+        let p = st_hexb(r, n);
         let bad = bt_import(p, n);
         if expect {
             if bad == 0 {
@@ -1892,7 +1908,8 @@ fn bt_run_test(test: u64) -> u64 {
         bt_genesis();
         let a = 0;
         while a < bt_nacc fuel BT_MAXBLK {
-            bt_import(span_ld64(bt_accp(), BT_MAXBLK, a), span_ld64(bt_acclp(), BT_MAXBLK, a));
+            let an = span_ld64(bt_acclp(), BT_MAXBLK, a);
+            bt_import(bt_accb(a, an), an);
             a = a + 1;
         }
         bt_dirty = 0;
@@ -2012,7 +2029,7 @@ fn bt_main() -> u64 {
     rlp_wr_be_s(bt_depsig, 32, 16, 0xE7E1EE912FC0889A, 8);
     rlp_wr_be_s(bt_depsig, 32, 24, 0xA790803BE39038C5, 8);
     ev_bh = bt_ring;
-    let a_mbuf = rt_mmap(67108864);
+    let a_mbuf = rt_mmap(BT_MBUFB);
     if a_mbuf >= BT_TOP { rt_fatal(99); return 0; }
     bt_mbuf = a_mbuf;
     let a_mbase = bz_arena_alloc(H_SIZE);
@@ -2099,7 +2116,8 @@ fn bt_main() -> u64 {
 const BM_N = 25;
 const BM_ACCEPT = 23;       // 23: extra data of 32 bytes; 24: gas limit up by adj - 1 (no txs)
 var bt_mode_mut: u64;
-@range(140737488355328) var bt_mbuf: u64;           // the mutant block (mmap'd)
+@range(140737488355328) var bt_mbuf: u64;           // the mutant block (mmap'd, BT_MBUFB bytes)
+const BT_MBUFB = 67108864;
 @range(140737488355328) var bt_mbase: u64;          // the last valid block's header record
 @range(140737488355328) var bt_mzero: u64;          // 40 zero bytes (extra data)
 var bt_mkill: u64;
@@ -2162,7 +2180,8 @@ fn bt_to_block(k: u64) -> u64 {
     bt_genesis();
     let a = 0;
     while a < k fuel BT_MAXBLK {
-        bt_import(span_ld64(bt_accp(), BT_MAXBLK, a), span_ld64(bt_acclp(), BT_MAXBLK, a));
+        let an = span_ld64(bt_acclp(), BT_MAXBLK, a);
+        bt_import(bt_accb(a, an), an);
         a = a + 1;
     }
     bt_dirty = 0;
@@ -2340,7 +2359,7 @@ fn bt_mutants() -> u64 {
     let p = span_ld64(bt_accp(), BT_MAXBLK, last);
     let n = span_ld64(bt_acclp(), BT_MAXBLK, last);
     bt_to_block(last);
-    bt_decode(p, n);
+    bt_decode(bt_accb(last, n), n);
     rlp_copy(bt_mbase, bt_cur, H_SIZE);
     let f = bt_fork_at(bt_hld(bt_mbasep(), H_TIME));
     let txs = bt_txs;
@@ -2356,7 +2375,7 @@ fn bt_mutants() -> u64 {
         let ml = bt_mutant(m, p, n, f);
         if ml != 0 {
             bt_mtot = wadd(bt_mtot, 1);
-            let bad = bt_import(bt_mstart, ml);
+            let bad = bt_import(bt_mutb(ml), ml);
             let want_bad = m < BM_ACCEPT;
             if bad == want_bad {
                 bt_mkill = wadd(bt_mkill, 1);

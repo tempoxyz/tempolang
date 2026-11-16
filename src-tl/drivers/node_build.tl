@@ -858,8 +858,13 @@ fn nbk_fill(k: u64) -> u64 {
     let j = 0;
     while i < n fuel PR_MAXTX {
         let len = load64(p);
+        if len > NBP_SEL || p + 40 + len > sel + NBP_SEL {
+            rt_fatal(99);                // nbp_selector keeps every entry inside the selection
+            return 0;
+        }
         if load8(res + 64 + i) == 1 {
             mp_raw[j] = p + 40;
+            mp_cap[j] = len;             // mp_raw_of: the entry's bytes, inside the selection
             mp_len[j] = len;
             mp_strk[j] = 0;
             pr_sel[j] = j;
@@ -1001,11 +1006,16 @@ fn nbp_fill(k: u64) -> u64 {
     let i = 0;
     while i < n fuel PR_MAXTX {
         let len = load64(p);
+        if len > NBP_SEL || p + 40 + len > sel + NBP_SEL {
+            rt_fatal(99);                // nbp_selector keeps every entry inside the selection
+            return 0;
+        }
         mem_copy(pr_from + i * 32, p + 8, 20);
         if imp_px_gid != 0 {
             store64(imp_px_gid + 8 * i, load64(p + 32));
         }
         mp_raw[i] = p + 40;
+        mp_cap[i] = len;                 // mp_raw_of: the entry's bytes, inside the selection
         mp_len[i] = len;
         mp_strk[i] = 0;
         pr_hs[i] = 1;

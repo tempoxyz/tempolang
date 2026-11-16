@@ -382,7 +382,7 @@ fn st_load_tx(tx: u64) -> u64 {
     tx_set(TX_GASLIMIT, st_word(j_at(j_get(tx, K_GASLIMIT), st_g)));
     let data = j_at(j_get(tx, K_DATA), st_d);
     let dl = j_hex_len(data);
-    tx_set_data(j_hex_bytes(data), 0, dl);
+    tx_set_data(st_hexb(data, dl), 0, dl);
     let ty = 0;
     st_txw(tx, K_GASPRICE, TX_GASPRICE);
     let al = j_at(j_get(tx, K_ACCESS), st_d);

@@ -62,9 +62,9 @@ fn cz_begin() -> u64 {
     return 0;
 }
 
-// code (a buffer cz_begin or sb_code returned) as a span of its n emitted bytes.
-@trusted("every cz_begin buffer has 256 bytes and sb_code's 4096; cz_cap is 256 except while sb_code's buffer is the one run, so n <= cz_cap stays inside the buffer; checked") @span(return, n) fn cz_code(code: u64, n: u64) -> u64 {
-    if n > cz_cap || code == 0 { rt_fatal(SPAN_BAD); return 0; }
+// code (the buffer cz_begin or sb_code last returned) as a span of its n emitted bytes.
+@trusted("cz_buf has cz_cap bytes (cz_begin and sb_code assign the two together); code checked equal to cz_buf and n <= cz_cap; halts otherwise") @span(return, n) fn cz_code(code: u64, n: u64) -> u64 {
+    if code != cz_buf || n > cz_cap || code == 0 { rt_fatal(SPAN_BAD); return 0; }
     return code;
 }
 

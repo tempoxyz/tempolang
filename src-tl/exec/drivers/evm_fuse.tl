@@ -44,9 +44,9 @@ var fz_vec: [u8; 128] = "600356600560060100|6001600557808001005b00|6005565b0000|
     if fz_out == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_out;
 }
-// A kept copy from fz_kept (ev_pac_get) as an n-byte span: ev_pac_hit checks it lies in the
-// EV_PAC arena with length word n, so the padded copy at p holds n code bytes; halts otherwise.
-@trusted("ev_pac_hit(p, n) means p is an EV_PAC entry analysed for n bytes, whose padded code copy at p maps n bytes; halts unless it holds") @span(return, n) fn fz_pacp(p: u64, n: u64) -> u64 {
+// A kept copy from fz_kept (ev_pac_get) as an n-byte span: ev_pac_hit checks p is an entry's
+// copy (its ev_pac_ent bit) analysed for n bytes whose block lies in the EV_PAC arena; halts otherwise.
+@trusted("ev_pac_hit(p, n) means p is an EV_PAC entry start (ev_pac_ent bit) analysed for n bytes whose ev_an_size(n)-byte block from p - 8 lies inside the arena, so p maps n code bytes; halts unless it holds") @span(return, n) fn fz_pacp(p: u64, n: u64) -> u64 {
     if ev_pac_hit(p, n) == 0 { rt_fatal(SPAN_BAD); return 0; }
     return p;
 }
