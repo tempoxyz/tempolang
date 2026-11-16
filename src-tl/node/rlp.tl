@@ -57,12 +57,30 @@ var enc_nh: u64;
     return 0;
 }
 
-// The output buffer: wb as a span of ENC_CAP bytes.
-@trusted("wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, ENC_CAP) fn enc_out() -> u64 {
-    if wb == 0 {
+// Bytes [p, p + k) of the output buffer, as a span.
+@trusted("wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP") @span(return, k) fn enc_at(p: u64, k: u64) -> u64 {
+    if wb == 0 || p > ENC_CAP || k > ENC_CAP - p {
         exit(72);
     }
-    return wb;
+    return wb + p;
+}
+
+// Copy n bytes from s to d, forward, 8 bytes at a time then the tail: safe
+// when they overlap with d below s.
+@span(d, n, s, n) @pre(n <= ENC_CAP) fn enc_mv(d: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 67108864 {
+        if n - i < 8 {
+            break;
+        }
+        store64(d + i, load64(s + i));
+        i = i + 8;
+    }
+    while i < n fuel ENC_CAP {
+        store8(d + i, load8(s + i));
+        i = i + 1;
+    }
+    return 0;
 }
 
 fn enc_byte(b: u64) -> u64 {
@@ -70,8 +88,10 @@ fn enc_byte(b: u64) -> u64 {
     if p >= ENC_CAP {
         return cap_hit(CAP_ENC);
     }
-    let o = enc_out();
-    store8(o + p, b);
+    if b > 255 {
+        exit(72);
+    }
+    store8(enc_at(p, 1), b);
     wp = p + 1;
     return 0;
 }
@@ -81,19 +101,7 @@ fn enc_byte(b: u64) -> u64 {
     if n > ENC_CAP || p > ENC_CAP - n {
         return cap_hit(CAP_ENC);
     }
-    let o = enc_out();
-    let i = 0;
-    while i < n fuel 67108864 {
-        if n - i < 8 {
-            break;
-        }
-        store64(o + p + i, load64(a + i));
-        i = i + 8;
-    }
-    while i < n fuel 8 {
-        store8(o + p + i, load8(a + i));
-        i = i + 1;
-    }
+    enc_mv(enc_at(p, n), a, n);
     wp = p + n;
     return 0;
 }
@@ -209,10 +217,14 @@ fn enc_list_end(s: u64) -> u64 {
 // wrapping the bytes (0x80: typed transactions in a block body).
 fn enc_wrap_end(s: u64, base: u64) -> u64 {
     let w = wp;
-    if w > ENC_CAP || s > w || w - s < 9 {
+    if w > ENC_CAP || s > w {
         exit(72);
     }
-    let pay = w - s - 9;
+    let ws = w - s;
+    if ws < 9 {
+        exit(72);
+    }
+    let pay = ws - 9;
     wp = s;
     enc_hdr(base, pay);
     let w2 = wp;
@@ -220,21 +232,9 @@ fn enc_wrap_end(s: u64, base: u64) -> u64 {
         exit(72);
     }
     let h = w2 - s;
-    // down by 9 - h bytes: a forward copy, 8 bytes at a time, never reads a
-    // byte it already overwrote (dst < src)
-    let o = enc_out();
-    let i = 0;
-    while i < pay fuel 67108864 {
-        if pay - i < 8 {
-            break;
-        }
-        store64(o + s + h + i, load64(o + s + 9 + i));
-        i = i + 8;
-    }
-    while i < pay fuel 8 {
-        store8(o + s + h + i, load8(o + s + 9 + i));
-        i = i + 1;
-    }
+    // down by 9 - h bytes: dst below src, so the forward copy never reads a
+    // byte it already overwrote
+    enc_mv(enc_at(s + h, pay), enc_at(s + 9, pay), pay);
     wp = s + h + pay;
     return 0;
 }

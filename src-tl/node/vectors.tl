@@ -75,8 +75,12 @@ fn get_dec() -> u64 {
     let p = ip;
     let v = 0;
     let d = 0;
-    while d < 21 && p < n && inb[p] >= '0' && inb[p] <= '9' fuel 21 {
-        let c = inb[p] - '0';
+    while d < 21 && p < n fuel 21 {
+        let ch = inb[p];
+        if ch < '0' || ch > '9' {
+            break;
+        }
+        let c = ch - '0';
         if v > 1844674407370955161 {
             exit(5);
         }
