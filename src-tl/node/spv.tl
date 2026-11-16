@@ -1,4 +1,4 @@
-// The validator split in two (TL_SPLITVAL=1): node_start forks the
+// The validator split in two (TL_SPLITVAL, default 1): node_start forks the
 // mempool process (spv_role 2), which owns transaction admission: the RPC
 // (its listener and front workers), peers' gossip and devp2p transactions,
 // sender recovery and the RPC pool. The consensus process (spv_role 1,

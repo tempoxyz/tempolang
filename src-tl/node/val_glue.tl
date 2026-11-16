@@ -1085,7 +1085,7 @@ fn node_start(gen: u64) -> u64 {
     if dw_cfg == 1 {
         dw_start(gen, chain);
     }
-    // TL_SPLITVAL=1: admission in a process of its own (node/spv.tl),
+    // TL_SPLITVAL (default 1): admission in a process of its own (node/spv.tl),
     // forked before the recovery workers so each process has its own
     spv_start();
     if mp_fd != 0 || vr_on == 1 {

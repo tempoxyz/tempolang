@@ -618,7 +618,7 @@ fn pl_sink_del(h32: u64) -> u64 {
 }
 
 // ---- TL_SPLITVAL: the mempool process ----------------------------------------------
-// With TL_SPLITVAL=1 the validator forks one more process at node_start
+// With TL_SPLITVAL (default 1) the validator forks one more process at node_start
 // (node/spv.tl): the mempool process (spv_role 2) owns the RPC (its
 // listener and front workers' rings), peers' gossip (channel 6, devp2p
 // transactions), sender recovery, the RPC pool and its ordering; the
