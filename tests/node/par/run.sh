@@ -50,6 +50,13 @@
 #     st_x_on) takes new entries by default (parx_xn>0) and none with
 #     TL_NOCOW=0, the same blk lines; TL_NOCOW=2 (overlay entries never
 #     found again) must break the chain.
+#     TL_PX_PERSIST=1 (par_ahead.tl pax_tree, pax_adapt): the committer
+#     forks one worker and it forks the rest in a tree, windows adapt from
+#     4,096 transactions: with 2, 3 and 5 workers, waiting and not, the same
+#     blk lines, all_ok=1201, parx_forks=1; TL_PAR_CANARY=1 under it must
+#     break the chain. Killed with SIGKILL while its workers run, no process
+#     of the binary is left within 2 s; the canary TL_PX_PERSIST=2 (no death
+#     signal in the tree's workers) must leave some.
 #  5. building in parallel: the voter driver (node_propose builds every
 #     block from its mempool, tests/node/val_full) over tests/node/devnet's
 #     t15 run and the mixed devnet run with TL_PAR=2 and 3, TL_PAR_MIN=1:
@@ -204,6 +211,45 @@ done
 TL_NOCOW=2 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "nocow canary: caught (all_ok=$c)"; else echo "nocow canary: NOT caught"; fail=1; fi
+# TL_PX_PERSIST: the workers forked in a tree (the committer forks one),
+# windows adapted from 4,096 transactions
+for wt in 1 0; do
+  for p in 2 3 5; do
+    TL_PX_PERSIST=1 TL_PARX=$p TL_PARX_WIN=16 TL_PARX_WAIT=$wt TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+    ok=$(sum all_ok "$OUT/x"); fk=$(sum parx_forks "$OUT/x"); nw=$(sum parx_workers "$OUT/x")
+    echo "persist parx$p wait=$wt: all_ok=$ok parx_forks=$fk parx_workers=$nw parx_rep=$(sum parx_rep "$OUT/x") parx_run=$(sum parx_run "$OUT/x")"
+    blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "persist parx$p wait=$wt: blk lines differ from sequential"; fail=1; }
+    [ "$ok" = 1201 ] && [ "$fk" = 1 ] && [ "$nw" = $p ] || { echo "persist parx$p wait=$wt: all_ok, parx_forks or parx_workers wrong"; fail=1; }
+  done
+done
+TL_PX_PERSIST=1 TL_PARX=3 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
+c=$(sum all_ok "$OUT/xcan")
+if [ "${c:-0}" -lt 1201 ]; then echo "persist canary: caught (all_ok=$c)"; else echo "persist canary: NOT caught"; fail=1; fi
+# killed, the tree's workers die with the committer (TL_PX_PERSIST=2: they
+# must not, each left spinning on a window that never comes); they are the
+# committer's children (CLONE_PARENT), so pgrep -P finds them
+for ps in 1 2; do
+  TL_PX_PERSIST=$ps TL_PARX=5 TL_PARX_WIN=16 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > /dev/null 2>&1 &
+  np=$!
+  # stopped at its first child, so the replay cannot finish (and stop its
+  # workers) before the kill; the tree then forks the rest by itself
+  i=0; while [ -z "$(pgrep -P $np)" ] && [ $i -lt 3000 ]; do i=$((i + 1)); done
+  kill -STOP $np 2> /dev/null || true
+  i=0; while [ "$(pgrep -P $np | wc -l)" -lt 5 ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
+  wk=$(pgrep -P $np | tr '\n' ' ')
+  kill -9 $np 2> /dev/null || true; wait $np 2> /dev/null || true
+  left=""; i=0
+  while [ $i -lt 20 ]; do
+    left=""; for q in $wk; do kill -0 "$q" 2> /dev/null && left="$left $q"; done
+    [ -z "$left" ] && break
+    sleep 0.1; i=$((i + 1))
+  done
+  echo "persist pdeath ps=$ps: workers before kill=$(echo $wk | wc -w) left=${left:-none}"
+  [ "$(echo $wk | wc -w)" -ge 5 ] || { echo "persist pdeath ps=$ps: the workers never ran"; fail=1; }
+  if [ $ps = 1 ] && [ -n "$left" ]; then echo "persist pdeath: FAIL, workers outlive the committer"; fail=1; fi
+  if [ $ps = 2 ]; then if [ -n "$left" ]; then echo "persist pdeath canary: caught"; else echo "persist pdeath canary: NOT caught"; fail=1; fi; fi
+  [ -z "$left" ] || kill -9 $left 2> /dev/null || true
+done
 STATE_FILES=full TL0C="${TL0C:-$TLC}" sh scripts/node-witness/build-voter.sh tests/crypto/tlc.sh "$OUT/voter" > /dev/null
 gzip -dc tests/node/devnet/t15.txt.gz > "$OUT/t15.txt"
 for p in 2 3 s4; do
