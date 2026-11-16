@@ -6819,7 +6819,12 @@ state-gas reservoir.
   `tl0c: error 45 line L: more <table> than tl0c holds` with exit 1. All 26
   table limits of tl0c name their table that way (they were error 45, 7 or
   1 with no text), and the assembler's code, label and jump tables print
-  what overflowed and exit 1 (they were a bare exit 13 or 14).
+  what overflowed and exit 1 (they were a bare exit 13 or 14). The token
+  table holds 2,097,152 tokens (MAX_TOK): the full voting validator
+  (scripts/node-devnet/build-validator.sh) is past 1M tokens and failed
+  at the old 1,048,576 with error 45 (more tokens); it now builds a
+  4,581,960-byte ELF, under the 8 MiB code limit. t0lim runs on both the
+  shipped tlc and tlc_acap (code limit 4 MiB).
 - **Checker soundness fuzzing**: with checks on by default a false proof is
   the worst bug, so `fuzz_tlc sound` (src-tl/tests/fuzz_sound.tl) writes
   each random program three ways: P as drawn (a helper h and a function f,
