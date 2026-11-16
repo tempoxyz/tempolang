@@ -582,8 +582,8 @@ fn pax_init() -> u64 {
     pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1099511627776);
     if pax_d == 1099511627776 {
         pax_d = 1;               // unset: pax_place may raise it to 4 (pax_dauto)
-        if imp_rc == 1 && pax_dline > pax_d {
-            pax_d = pax_dline;   // TL_RC=1: a core for each of a D line's root processes
+        if imp_rc != 0 && pax_dline > pax_d {
+            pax_d = pax_dline;   // TL_RC (default on): a core for each of a D line's root processes
         }
     } else {
         pax_dauto = 0;

@@ -2702,6 +2702,7 @@ fn main() -> u64 {
             // with the storage tries whose root has that many members (16)
             ta_nw = get_dec();
             ta_minc = get_dec();
+            imp_rc_dl = ta_nw;   // TL_RC's default: these root processes get cores of their own
             // seal a genesis load and sync the tries, so both copies
             // start from clean tries
             prestate_reset();

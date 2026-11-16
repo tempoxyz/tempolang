@@ -4626,7 +4626,15 @@ root process pins itself to one of them: the verifier the first, helper w
 the w-th, the receipts verifier the k-th (wrapping). On the Hand (5 CPUs,
 loaded by other work, walls 10.8-21.5 s in one arm) it showed no clear
 change; q/bj-replay-crit.sh measures it at 16 cores (main-d against rc-d and
-main-a, then both traced).
+main-a, then both traced). Box 20e5 (N=3, 16 cores): 5,977 +-125
+Mgas/s against main's 5,417 +-94 (+10.1%), all_ok every run.
+
+It is on by default: with TL_RC unset (imp_rc 2) a D line of two or more
+root processes (imp_rc_dl, set where drivers/node_follow.tl reads the D
+line) gets its cores and pins, and a process pins only when the CPUs it
+was given number at least the D line's root processes. TL_RC=1 also pins
+the root processes TL_PARX starts without a D line; TL_RC=0 turns it off.
+TL_CRIT stays an opt-in tracer.
 
 ### Offline block builder bench
 

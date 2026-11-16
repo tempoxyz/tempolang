@@ -3246,7 +3246,7 @@ fn imp_px_init() -> u64 {
     imp_st_on = imp_px_getenv(b, n, bufaddr(imp_st_k), 10, 0);
     cr_init(imp_px_getenv(b, n, bufaddr(cr_k), 8, 0));
     ta_hold = imp_px_getenv(b, n, bufaddr(cr_hk), 11, 0);
-    imp_rc = imp_px_getenv(b, n, bufaddr(imp_rc_k), 6, 0);
+    imp_rc = imp_px_getenv(b, n, bufaddr(imp_rc_k), 6, 2);
     imp_wb_tx = imp_px_getenv(b, n, bufaddr(imp_wb_k1), 8, 0);
     if imp_px_getenv(b, n, bufaddr(imp_wb_k2), 12, 0) != 0 {
         tp_bat_cn = 1;
@@ -6077,14 +6077,18 @@ fn cr_wr(fd: u64, p: u64, n: u64) -> u64 {
 // processes (drivers/node_follow.tl pax_dline), and each root process pins
 // itself to one CPU of the set it was given: the verifier the first, helper
 // w the w-th, the receipts verifier the k-th (wrapping, so with k cores it
-// shares the verifier's).
+// shares the verifier's). On by default (TL_RC unset: 2) for a D line of
+// two or more root processes (imp_rc_dl, drivers/node_follow.tl) whose
+// CPUs number at least its root processes; TL_RC=1 pins wherever a root
+// process starts, TL_RC=0 never.
 var imp_rc: u64;
+var imp_rc_dl: u64;          // a D line's root processes (0: none; set before ta_start)
 var imp_rc_k: [u8; 8] = "TL_RC=";
 var imp_rc_m: [u8; 128];
 
 // Process pid (0: this one) onto the i-th CPU (mod their count) of its mask.
 @trusted("sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m") fn imp_rc_pin(pid: u64, i: u64) -> u64 {
-    if imp_rc == 0 {
+    if imp_rc == 0 || (imp_rc == 2 && imp_rc_dl < 2) {
         return 0;
     }
     let m = bufaddr(imp_rc_m);
@@ -6104,7 +6108,7 @@ var imp_rc_m: [u8; 128];
         }
         c = c + 1;
     }
-    if n < 2 {
+    if n < 2 || (imp_rc == 2 && n < imp_rc_dl) {
         return 0;
     }
     let want = i % n;
