@@ -1,0 +1,20 @@
+# The node scorecard's ratchet (scripts/scorecard.sh --check, CI's scorecard
+# job; docs/ARCHITECTURE.md, "Node scorecard"). A max may only go down and
+# a min only up: a change that makes one worse fails CI. A change that
+# makes one better lowers (or raises) its line here in the same pull
+# request; the scorecard prints a note for each value that improved.
+#
+# kind key value
+max hand_written_lines 67767
+max trusted_lines 8406
+max trusted_fns 1061
+max forwarders 110
+max legacy_files 83
+max duplicates 87
+max dup_names 24
+max dup_renames 26
+max dup_bodies 63
+max spec_only 18
+max spec_only_twins 15
+min checked_permille 457
+min proven_lines 134
