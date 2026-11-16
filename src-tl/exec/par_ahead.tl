@@ -162,6 +162,18 @@ var pax_k13: [u8; 16] = "TL_PARX_SPEC=";
 var pax_spec: u64;           // TL_PARX_SPEC (default 1): workers speculate a sender's nonce (handler.tl exec_par_run)
 var pax_lbl5: [u8; 32] = " parx_spec= parx_specbad=";
 var pax_k14: [u8; 16] = "TL_PX_PERSIST=";
+// TL_PX_AHEAD=1: workers run ahead over one long window (the whole Y line
+// as far as PAX_CAP and the stage hold), so no window end stops them, and
+// take the committer's log into their state as it grows (pax_ahf: the
+// latest committed view plus their own pending writes) instead of only at
+// a window's end. The committer still validates every record in order.
+// TL_PX_AHEAD=2: the same, and a committer waiting for a record
+// (TL_PARX_WAIT=1) sleeps 10 us between looks instead of spinning.
+var pax_k15: [u8; 16] = "TL_PX_AHEAD=";
+var pax_ah: u64;            // TL_PX_AHEAD
+var pax_fo: u64;            // worker: bytes of its window's log pax_ahf took in
+var pax_fb: u64;            // worker: the window transaction the log block it is in began at
+var pax_lbl6: [u8; 48] = " parx_wwait_us= parx_waits= parx_ahead=";
 var pax_ps: u64;             // TL_PX_PERSIST (default 0): the committer forks worker 0 alone, the rest fork in a tree (pax_tree); 2 the canary (no death signal in the tree)
 var pax_pp: u64;             // TL_PX_PERSIST: shared pid slots, worker w's in word w (0 not yet forked, PAX_NONE its fork failed)
 var pax_cpid: u64;           // TL_PX_PERSIST: the committer's pid (every worker dies with it)
@@ -600,6 +612,10 @@ fn pax_init() -> u64 {
     exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
     pax_spec = pax_getenv(b, n, bufaddr(pax_k13), 13, 1);
     pax_ps = pax_getenv(b, n, bufaddr(pax_k14), 14, 0);
+    pax_ah = pax_getenv(b, n, bufaddr(pax_k15), 12, 0);
+    if pax_ah >= 2 {
+        imp_ah_nap = 1;
+    }
     exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;
@@ -731,6 +747,9 @@ fn pax_txmax(b0: u64) -> u64 {
 const PAX_WTX = 16384;
 fn pax_auto(b0: u64) -> u64 {
     let t = PAX_WTX * pax_w;
+    if pax_ah != 0 {
+        return PAX_CAP;          // TL_PX_AHEAD: one window as far as it goes (pax_txmax caps it)
+    }
     if pax_ps != 0 {
         t = pax_adapt(t);
     }
@@ -1205,6 +1224,14 @@ fn pax_lg_begin(r: u64) -> u64 {
         exec_par_ooff();
     }
     pax_lb = pax_ln;
+    if pax_ah != 0 {
+        // TL_PX_AHEAD: the block's first window transaction, for the
+        // workers' own-write check (pax_apply1)
+        let p = pax_lg_put(6, 40);
+        if p != 0 {
+            span_st64(pax_lg_ent(p, 40), 5, 2, pax_g);
+        }
+    }
     return 0;
 }
 
@@ -1348,6 +1375,11 @@ fn pax_lg_destroy(a20: u64) -> u64 {
         if cur == g {
             let p = g % 2;
             pax_gen = g;
+            if pax_ah != 0 {
+                pax_fo = 0;
+                pax_fb = 0;
+                pax_ahbegin(g);
+            }
             pax_base = pax_stg + p * PAX_SSZ;
             pax_off = pax_base + PAX_STAGE;
             pax_open = 0;
@@ -1448,30 +1480,81 @@ fn pax_apply(lb: u64, off: u64, n: u64) -> u64 {
         return pax_bad();        // the committer's log stays inside PAX_LOGCAP
     }
     while off < n fuel 18446744073709551615 {
-        let e = pax_lg_ent(lb + off, 16);
-        let k = span_ld64(e, 2, 0);
-        if k == 1 {
-            let ea = pax_lg_ent(lb + off, 112);
-            let nonce = span_ld64(ea, 14, 5);
-            fk_if_set_account(e + 16, nonce, e + 48, e + 80);
-        } else if k == 2 {
-            fk_if_sstore(e + 16, e + 40, e + 72);
-        } else if k == 3 {
-            let ec = pax_lg_ent(lb + off, 48);
-            let cn = span_ld64(ec, 6, 5);
-            fk_if_set_code(e + 16, e + 48, cn);
-        } else if k == 4 {
-            pax_set_cc(e + 16, e + 40);
-        } else if k == 5 {
-            pax_destroy(e + 16);
-        }
-        let len = span_ld64(e, 2, 1);
-        if len > PAX_LOGCAP {
-            return pax_bad();
-        }
-        off = off + len;
+        off = off + pax_apply1(lb, off, 0);
     }
     return off;
+}
+
+// Log entry lb + off written to this worker's state: its length. chk 1
+// (TL_PX_AHEAD, mid-window): a key the worker wrote itself at or after the
+// entry's block start stays as the worker wrote it (pax_ahown).
+fn pax_apply1(lb: u64, off: u64, chk: u64) -> u64 {
+    let e = pax_lg_ent(lb + off, 16);
+    let k = span_ld64(e, 2, 0);
+    let len = span_ld64(e, 2, 1);
+    if len > PAX_LOGCAP || len < 16 {
+        return pax_bad();        // pax_lg_put writes 8-aligned entries of at least 40 bytes
+    }
+    if k == 6 {
+        if chk == 1 {
+            pax_fb = span_ld64(pax_lg_ent(lb + off, 40), 5, 2);
+        }
+        return len;
+    }
+    if chk == 1 && k >= 1 && k <= 5 {
+        let ks = 0;
+        if k == 2 {
+            ks = e + 40;
+        }
+        if pax_ahown(e + 16, ks, pax_fb) == 1 {
+            return len;
+        }
+    }
+    if k == 1 {
+        let ea = pax_lg_ent(lb + off, 112);
+        let nonce = span_ld64(ea, 14, 5);
+        fk_if_set_account(e + 16, nonce, e + 48, e + 80);
+    } else if k == 2 {
+        fk_if_sstore(e + 16, e + 40, e + 72);
+    } else if k == 3 {
+        let ec = pax_lg_ent(lb + off, 48);
+        let cn = span_ld64(ec, 6, 5);
+        fk_if_set_code(e + 16, e + 48, cn);
+    } else if k == 4 {
+        pax_set_cc(e + 16, e + 40);
+    } else if k == 5 {
+        pax_destroy(e + 16);
+    }
+    return len;
+}
+
+// TL_PX_AHEAD, worker: the committer's log of its window so far, taken in
+// mid-window (pax_apply1 with the own-write check).
+fn pax_ahf() -> u64 {
+    let p = pax_gen % 2;
+    let lb = pax_lgm + p * PAX_LOGCAP;
+    let n = pax_tld(PAX_LOGN + 8 * p);
+    if n > PAX_LOGCAP {
+        return pax_bad();        // pax_lg_commit stores pax_ln
+    }
+    let off = pax_fo;
+    while off < n fuel 18446744073709551615 {
+        off = off + pax_apply1(lb, off, 1);
+    }
+    pax_fo = off;
+    return 0;
+}
+
+@trusted("import.tl's imp_ah_own of a log entry's address (20 bytes) and slot (32, or 0)") fn pax_ahown(a20: u64, k32: u64, b: u64) -> u64 {
+    return imp_ah_own(a20, k32, b);
+}
+
+@trusted("import.tl's imp_ah_note: the writes of the record at rec (pax_par_run's, in this worker's region) as this worker's own") fn pax_ahnote(rec: u64, gk: u64) -> u64 {
+    return imp_ah_note(rec, gk);
+}
+
+@trusted("import.tl's imp_ah_begin: the worker's own-write table emptied for window g") fn pax_ahbegin(g: u64) -> u64 {
+    return imp_ah_begin(g);
 }
 
 // Worker w over cnt window blocks in slices of about PAX_SUBTX
@@ -1867,6 +1950,9 @@ fn pax_sq_resolve() -> u64 {
                 z = z + 1;
             }
             let len = 0;
+            if pax_ah != 0 {
+                pax_ahf();       // the committer's latest blocks first
+            }
             pax_par_sync();
             let pos = pax_pos;
             if PAX_WREG - pos > 65536 {
@@ -1882,6 +1968,9 @@ fn pax_sq_resolve() -> u64 {
                 pax_hst(gk, 1, ro + pos);
                 pax_hst(gk, 2, len);
                 pax_hst(gk, 7, pax_since(c0) << 32);
+                if pax_ah != 0 {
+                    pax_ahnote(pax_tab + ro + pos, gk);
+                }
                 pax_hst(gk, 0, gen | 1);
                 let np = pos + len;
                 if np > PAX_WREG {
@@ -1999,7 +2088,25 @@ fn pax_summary() -> u64 {
     put_num(exec_par_ostat(3));
     pax_put5(11, 14);
     put_num(exec_par_ostat(4));
+    pax_put6(0, 15);
+    put_num(imp_px_ww);
+    pax_put6(15, 12);
+    put_num(imp_px_wn);
+    pax_put6(27, 12);
+    put_num(pax_ah);
     pax_sched_put();
+    return 0;
+}
+
+@pre(i <= 48 && n <= 48) fn pax_put6(i: u64, n: u64) -> u64 {
+    let j = 0;
+    while j < n fuel 48 {
+        let x = i + j;
+        if x < 48 {
+            put(pax_lbl6[x]);
+        }
+        j = j + 1;
+    }
     return 0;
 }
 
