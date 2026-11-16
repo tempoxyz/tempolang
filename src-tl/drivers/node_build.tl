@@ -40,7 +40,9 @@
 // seal, from propose.tl's per-stage timers) and node_finalized (fin:
 // commit, the mempool drops what the block included). Prints one
 //   nb blk=<n> txs= gas= admit_us= post_us= prop_us= cls_us= lres_us=
-//      merge_us= exec_us= root_us= seal_us= fin_us=
+//      merge_us= exec_us= root_us= seal_us= fin_us= live= cap=
+//   (live: the mempool's entries after the block; cap: the selection's
+//   cap it was built with, propose.tl pr_selcap)
 // line per block and a summary
 //   RESULT blocks= txs= gas= built= all_built= total_us= tx_per_s=
 //      mgas_per_s= admit_tx_s= select_tx_s= exec_tx_s= root_tx_s=
@@ -1768,6 +1770,7 @@ fn main() -> u64 {
             nb_kw(8, pr_stg[PR_G_SEAL]);
             nb_kw(9, tf - te);
             nb_kw(10, mp_live);
+            nb_kv('c', 'a', 'p', pr_selcap);
             put('\n');
             flush();
         }

@@ -66,7 +66,9 @@
 #      (tl-validator-full.sh's MEMPOOL: 0 no mempool; 1 the feed of the
 #      RPCs' pending transactions into the tl validators' mempools, the
 #      default without devp2p; 2 the mempool files without the feed, the
-#      default with devp2p, which delivers the same transactions)
+#      default with devp2p, which delivers the same transactions),
+#      TL_MEMPOOL_PRE (a file of transactions every tl validator's mempool
+#      starts with: tl-validator-full.sh MEMPOOL_PRE)
 set -eu
 L=$(cd "$1" && pwd); G=$L/genesis.json
 D=$(cd "$(dirname "$0")" && pwd)
@@ -126,7 +128,7 @@ for d in $SLOTS; do
     [ -n "$RPC0" ] || { RPC0=http://127.0.0.1:$((p + 5)); WS0=ws://127.0.0.1:$((p + 6)); };;
   tl)
     if [ "$TL_VAL" = stub ]; then c="exec sh $D/tl-validator.sh $d $G $W/$nm.journal"
-    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_PAR:+TL_PAR=$TL_PAR} ${TL_VPX:+TL_VPX=$TL_VPX} ${TL_HTTP:+HTTP=$((p + 5))} ${TL_RPC_RING:+RPC_RING=$TL_RPC_RING} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${TL_OVERLAP:+OVERLAP=$TL_OVERLAP} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
+    else gk=$(gkeys "$d"); dp=$(dpeers "$d"); c="exec env ${TL_PAR:+TL_PAR=$TL_PAR} ${TL_VPX:+TL_VPX=$TL_VPX} ${TL_HTTP:+HTTP=$((p + 5))} ${TL_RPC_RING:+RPC_RING=$TL_RPC_RING} ${gk:+GOSSIP=$gk} ${TL_STREAM:+STREAM=$TL_STREAM} ${TL_OVERLAP:+OVERLAP=$TL_OVERLAP} ${dp:+DEVP2P=1 DEVP2P_PEERS=$dp} ${TL_MEMPOOL:+MEMPOOL=$TL_MEMPOOL} ${TL_MEMPOOL_PRE:+MEMPOOL_PRE=$TL_MEMPOOL_PRE} ${RECW:+RECW=$RECW} ${SPEC:+SPEC=$SPEC} ${BUILD_MS:+BUILD_MS=$BUILD_MS} ${TL_BLOCK_MS:+BLOCK_MS=$TL_BLOCK_MS} RPC=$TRPC BIN_DIR=$MIXNET/bin BIN=${TL_VAL_BIN:-} sh $R/scripts/node-devnet/tl-validator-full.sh $d $G $W/$nm.journal"; fi
     "$N" add "$nm" tl-validator validator - "$p" - "$c" > /dev/null
     if [ -n "${TL_HTTP:-}" ] && [ "$TL_VAL" != stub ]; then echo "http://127.0.0.1:$((p + 5))" > "$MIXNET/run/$nm/http"; else rm -f "$MIXNET/run/$nm/http"; fi;;
   tlfull)
