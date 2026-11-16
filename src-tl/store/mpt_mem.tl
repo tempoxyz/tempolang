@@ -97,6 +97,8 @@ fn mm_alloc(n: u64) -> u64 {
     mm_gap = 0;
     mm_pp = mm_pool;
     mm_root_node = 0;
+    // the pool is reused from its start: no path copying after it
+    mm_cow_lim = 0;
     return 0;
 }
 
