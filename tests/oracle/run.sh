@@ -250,7 +250,9 @@ for prog in $(awk '!/^#/ && NF { print $2 }' "$D/traces.txt" | sort -u); do
   [ -n "$ts" ] && [ -n "$t" ] || { bad "gen0 $b" "cannot unpack its traces" > "$T/r.$nj"; continue; }
   {
   G=$T/g0.$nj; mkdir -p "$G"
-  if ! "$T/gen0" "$ROOT/$prog" g0m > "$G/mod.tl"; then
+  # The node bindings (gen0's "node" declarations) need the node; the
+  # replay has its own g0m_get and g0m_put (oracle/native_g0.tl).
+  if ! "$T/gen0" "$ROOT/$prog" g0m | sed '/^\/\/ ---- node bindings (gen0/,/^\/\/ ---- end of node bindings/d' > "$G/mod.tl"; then
     bad "gen0 $b" "gen0 rejects $prog"; exit
   fi
   # A module the node links (node/pc_lg_<b>.tl, prefix tlg_<b>) is gen0's
