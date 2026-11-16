@@ -316,7 +316,13 @@ fn spv_replay() -> u64 {
             return k;
         }
         let pn = len - SPV_EH;
-        if pn > SPV_SB || wsub(w, r) < len {
+        // The cursors only grow, so w < r means corrupt shared memory: exit 9
+        // as the old checked w - r trapped.
+        if w < r {
+            syscall6(60, 9, 0, 0, 0, 0, 0);
+            return k;
+        }
+        if pn > SPV_SB || w - r < len {
             syscall6(60, 9, 0, 0, 0, 0, 0);
             return k;
         }

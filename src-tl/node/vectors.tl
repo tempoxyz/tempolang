@@ -33,8 +33,12 @@ fn read_in() -> u64 {
             exit(5);
         }
         let r = vec_read(n);
-        if r == 0 || r > IN_CAP - n {
+        if r == 0 {
             break;
+        }
+        // A read error (-errno) exits as the old checked in_len + r trapped.
+        if r > IN_CAP - n {
+            exit(5);
         }
         n = n + r;
         in_len = n;
@@ -92,6 +96,13 @@ fn get_dec() -> u64 {
         p = p + 1;
         ip = p;
         d = d + 1;
+    }
+    // A 22nd digit exits as the old loop ran out of fuel.
+    if d == 21 && p < n {
+        let ch = inb[p];
+        if ch >= '0' && ch <= '9' {
+            exit(5);
+        }
     }
     return v;
 }
