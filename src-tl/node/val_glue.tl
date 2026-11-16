@@ -217,6 +217,7 @@ var vg_sp_par: [u8; 32];
 var vg_sp_view: u64;
 var vg_sp_pview: u64;
 var vg_sp_epoch: u64;
+var vg_sp_any: u64;               // 1 once a speculative build was wanted
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
@@ -308,6 +309,22 @@ fn vg_puts(s: u64) -> u64 {
         na_enum(vg_n_st_hit);
         na_eput(47);
         na_enum(vg_n_st_ms);
+        na_eputs(vg_m_st3, 48);
+        na_enum(vg_n_stf_parse);
+        na_eput(47);
+        na_enum(pr_n_spf_par);
+        na_eput(47);
+        na_enum(pr_n_spf_build);
+        na_eput(47);
+        na_enum(pr_n_spf_seal);
+        na_eput(47);
+        na_enum(pr_spf_code);
+        na_eput(47);
+        na_enum(pr_spf_sk);
+        na_eput(47);
+        na_enum(vt_n_spec_cls);
+        na_eput(47);
+        na_enum(vg_n_stf_miss_n);
         na_eputs(vg_m_st2, 24);
         na_enum(vg_n_st_carry);
         na_eput(47);
@@ -908,10 +925,14 @@ fn vg_vx_line(num: u64) -> u64 {
 // of the CPUs this process may run on (sched_getaffinity), so four
 // validators on one box split it, and none below eight CPUs, where two
 // workers lose to sequential verification. Verified blocks then run on
-// persistent TL_PAR workers (node/vpx.tl) without anyone setting TL_PAR;
-// built blocks stay sequential (node/import.tl imp_px_init: TL_PAR_BUILD
-// defaults to 0 under this default). TL_PAR=<n> in the environment still
-// wins (and builds in parallel too), TL_PAR=0 turns the workers off.
+// persistent TL_PAR workers (node/vpx.tl) without anyone setting TL_PAR,
+// and so do built blocks: TL_WARM_BUILD defaults to 1 here (node/import.tl
+// imp_wm_hand), the speculative builder posting its block to the same
+// workers rather than forking its own (TL_PAR_BUILD stays 0 under this
+// default, so a build the workers cannot take runs sequentially). On a
+// 22-CPU slice shared by four validators that is 5 workers each, the
+// setting box 20e5 measured. TL_PAR=<n> in the environment still wins,
+// TL_WARM_BUILD=0 keeps builds off the workers, TL_PAR=0 turns them off.
 var vg_cpu: [u8; 128];
 fn vg_par_default() -> u64 {
     let nb = syscall6(204, 0, 128, bufaddr(vg_cpu), 0, 0, 0);
@@ -929,6 +950,7 @@ fn vg_par_default() -> u64 {
         w = 0;
     }
     imp_px_dflt = w;
+    imp_wm_dflt = 1;
     return 0;
 }
 
@@ -1747,7 +1769,7 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
 // our block is then verified as usual. Tempo validators register no
 // channel 6 and are never sent one.
 const VG_ST_TAG = 0xf5;
-const VG_ST_CAP = 1048576;
+const VG_ST_CAP = 8388608;
 const VG_ST_HDR = 134;          // 2 + 4 * 8 + 32 + 32 + 20 + 8 + 8 (+ extra, hashes)
 const VG_ST_RING = 8;
 const VG_ST_WAIT_MS = 2000;     // a selection whose parent we lack waits this long
@@ -1776,6 +1798,9 @@ var vg_n_st_carry: u64;         // transactions sent with their bytes
 var vg_n_st_add: u64;           // received ones our pool lacked, added
 var vg_m_st: [u8; 48] = " stream sent/in/built/fail/miss/late/hit/ms ";
 var vg_m_st2: [u8; 24] = " stream carried/added ";
+var vg_m_st3: [u8; 48] = " stream fail parse/parent/build/seal/missn ";
+var vg_n_stf_parse: u64;
+var vg_n_stf_miss_n: u64;       // hashes missing, summed over missed selections
 
 @total @once fn vg_st_init() -> u64 {
     if vg_st_tx == 0 {
@@ -1892,6 +1917,7 @@ fn vg_st_try() -> u64 {
         let m = load64(h + 32);
         if m > n || (h - b) + VG_ST_REC + m > n {
             vg_n_st_fail = vg_n_st_fail + 1;
+            vg_n_stf_parse = vg_n_stf_parse + 1;
             return 0;
         }
         if m > 0 && mp_find(h) == MP_NONE && mp_add(h + VG_ST_REC, m) == 1 {
@@ -1906,6 +1932,17 @@ fn vg_st_try() -> u64 {
         let s = mp_find(h);
         if s == MP_NONE {
             vg_n_st_miss = vg_n_st_miss + 1;
+            while i < k fuel PR_MAXTX {
+                if mp_find(h) == MP_NONE {
+                    vg_n_stf_miss_n = vg_n_stf_miss_n + 1;
+                }
+                if ver == 2 {
+                    h = h + VG_ST_REC + load64(h + 32);
+                } else {
+                    h = h + 32;
+                }
+                i = i + 1;
+            }
             return 0;
         }
         pr_sel[i] = s;
@@ -2059,7 +2096,6 @@ fn vg_sb_cfg() -> u64 {
     vg_sb_xns = VG_SB_XNS;
     if vg_sb_ms > 0 {
         vg_sb_on = 1;
-        pr_bcap = 1;
         vg_sb_buf = nd_alloc(VG_SB_NMAX * VG_SB_CAP);
         vg_sb_tx = nd_alloc(VG_SB_CAP);
         vg_sb_rq = nd_alloc(VG_ST_CAP);
@@ -2663,14 +2699,20 @@ fn vg_spec_cut() -> u64 {
 
 // A speculative build on the verified block digest of view v, for the
 // next idle step (the latest view only: a fetched ancestor's is late).
+// Views count from 0 again in each epoch, so a later epoch's view is the
+// latest whatever its number (comparing the views alone kept every
+// speculative build off from an epoch's boundary until its views passed
+// the last epoch's: 120-height epochs on four tl validators at 30k tx/s
+// built every proposal inline).
 fn vg_spec_want(digest: u64, v: u64) -> u64 {
     // sub-block rounds build on the leader's request instead
     if vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 || vg_sb_cfg() == 1 {
         return 0;
     }
-    if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch) {
+    if sx_hook_epoch < vg_sp_epoch || (sx_hook_epoch == vg_sp_epoch && v <= vg_sp_pview && vg_sp_any == 1) {
         return 0;
     }
+    vg_sp_any = 1;
     mem_copy(bufaddr(vg_sp_par), digest, 32);
     vg_sp_pview = v;
     vg_sp_view = v + 1;
@@ -2710,6 +2752,7 @@ fn vg_spec_run() -> u64 {
     let now = sk_now_ms();
     mp_poll(now);
     if vg_spec == 2 {
+        vpx_wm_tick();               // TL_WARM_BUILD: the workers the child builds on
         flush();
         return pr_fork(par, vg_sp_view, now);
     }
@@ -2898,6 +2941,9 @@ var vg_k_wait: [u8; 8] = "wait_us";
 var vg_k_send: [u8; 8] = "send_us";
 var vg_k_oc: [u8; 8] = "oc_us";
 var vg_k_pace: [u8; 8] = "pace_ms";
+var vg_k_hs: [u8; 8] = "hs_ms";
+var vg_k_pa: [u8; 8] = "pa_ms";
+var vg_pa_ms: u64;
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
@@ -2917,6 +2963,11 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         return 0;
     }
     vg_pace_ms = pnow - vg_pace_t0;
+    vg_pa_ms = U64_ALL;
+    let pas = vt_find(parent);
+    if pas != VT_NONE && vg_arr_d[pas] == load64(vt_dig + pas * 32) && pnow >= vg_arr[pas] {
+        vg_pa_ms = pnow - vg_arr[pas];
+    }
     if vg_pace_ms > 0 {
         vg_n_pace = vg_n_pace + 1;
     }
@@ -3088,6 +3139,12 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vg_kv(bufaddr(vg_k_lanes), pr_stg[PR_G_LANES]);
     if vg_pace_ms > 0 {
         vg_kv(bufaddr(vg_k_pace), vg_pace_ms);
+    }
+    if pr_pre == 1 {
+        vg_kv(bufaddr(vg_k_hs), pr_fx_hs);
+    }
+    if vg_pa_ms != U64_ALL {
+        vg_kv(bufaddr(vg_k_pa), vg_pa_ms);
     }
     vg_kv(bufaddr(vg_k_wait), wu);
     vg_kv(bufaddr(vg_k_send), su);
