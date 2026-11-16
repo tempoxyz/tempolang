@@ -290,6 +290,7 @@ fn vg_puts(s: u64) -> u64 {
     }
     vg_in_stats();
     vg_pool_stats();
+    spv_stats();
     if (vg_n_st_sent | vg_n_st_in) != 0 {
         na_eputs(vg_m_st, 48);
         na_enum(vg_n_st_sent);
@@ -975,6 +976,9 @@ fn node_start(gen: u64) -> u64 {
             vg_puts(bufaddr(vg_m_node));
             vg_puts(bufaddr(vg_m_rpc));
             put_num(port);
+            // the mempool process (node/spv.tl) by default: TL_SPLITVAL=0
+            // keeps the validator one process
+            spv_dflt = 1;
             if vr_listen(port) == 0 {
                 vg_puts(bufaddr(vg_m_ok));
             } else {
@@ -1101,6 +1105,9 @@ fn node_start(gen: u64) -> u64 {
     if dw_cfg == 1 {
         dw_start(gen, chain);
     }
+    // TL_SPLITVAL (default 1): admission in a process of its own (node/spv.tl),
+    // forked before the recovery workers so each process has its own
+    spv_start();
     if mp_fd != 0 || vr_on == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
         flush();
@@ -1293,6 +1300,10 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 fn node_tx_in(p: u64, n: u64) -> u64 {
     if n >= 2 && load8(p) == VG_ST_TAG && (load8(p + 1) == 1 || load8(p + 1) == 2) {
         return vg_st_in(p, n);
+    }
+    // the mempool process admits peers' transactions (node/spv.tl)
+    if spv_role == 1 {
+        return spv_gin_put(1, p, n);
     }
     if n >= 2 && load8(p) == VG_GB_TAG && load8(p + 1) == 1 {
         vg_n_gbin = vg_n_gbin + 1;
@@ -1541,6 +1552,9 @@ fn vg_iq_admit(end: u64) -> u64 {
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
 fn node_intake(now: u64) -> u64 {
+    if spv_role == 1 {
+        return spv_pump(now);
+    }
     let t0 = imp_now_us();
     let end = t0 + VG_IN_US;
     if vg_iq_n > 0 {
@@ -2023,6 +2037,9 @@ var vg_gen_h: [u8; 32];
 
 // A devp2p peer's transaction: queued for admission as channel 6's are.
 fn node_dw_tx(p: u64, n: u64) -> u64 {
+    if spv_role == 1 {
+        return spv_gin_put(2, p, n);
+    }
     return vg_iq_put(p, n, 0);
 }
 

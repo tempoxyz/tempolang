@@ -127,6 +127,10 @@ fn st_pop_arm() -> u64 { return 0; }
 fn st_pop_step() -> u64 { return 0; }
 fn ovl_mirror_commits(on: u64) -> u64 { return 0; }
 fn ovl_mirror_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return 0; }
+fn ovl_mirror2(base: u64, cap: u64, w: u64, a: u64) -> u64 { return 0; }
+@total fn ovl_mirror2_bad() -> u64 { return 1; }
+@total fn ovl_mirror2_n() -> u64 { return 0; }
+fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return 0; }
 fn ovl_ws_apply(p: u64, n: u64) -> u64 { return IF_INVALID; }
 fn state_dirty_drop() -> u64 { return 1; }
 fn ovl_home() -> u64 { return IF_OK; }

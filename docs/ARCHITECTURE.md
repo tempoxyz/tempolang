@@ -3339,6 +3339,49 @@ spends 29 us per accepted transaction instead of 46-52 at the same accepted
 rate (2,970 against 2,830 tx/s). The node: line's rpcw field counts the
 workers, the calls admitted from the rings and the validator's ms in RPC.
 
+The validator split in two (`node/spv.tl`, on by default in the full
+validator; TL_SPLITVAL=0 keeps it one process): the
+validator forks a mempool process when it opens its RPC, before the front
+workers and the sender recovery workers, so each of those belongs to the
+process that uses it. The mempool process owns admission: the RPC (its
+listener and front workers), peers' channel 6 batches and devp2p
+transactions (the consensus process copies each received frame to it on a
+shared ring, gin), sender recovery, node/rpc_pool.tl's pool and its order.
+The consensus process votes, verifies, builds and finalizes and admits
+nothing: between network polls it drains the ready ring (what pl_sink_add
+hands the builder, in the pool's nonce order, decoded, hashed, with the
+sender cache entry the pool recovered, and pl_sink_del's hashes) into the
+builder's mempool for at most 1.5 ms, and gossips and announces the new
+ones. The mempool process stays on the finalized tip by replaying a second
+stream of node/state_full.tl's mirror (ovl_mirror2): each direct commit's
+write set (op 5, as the TL_PAR workers get it), each committed overlay's
+records as a write set with any code its accounts changed to, and each
+committed block with its kept receipts (op 6), which it gives to its RPC as
+vt_committed would. A write set it cannot apply marks it stale (the node:
+line's spv field, st/bad/stale); a ring that cannot be mapped leaves the
+validator one process. On the box's logs (4 tl validators, 16-core slot,
+fixed generator) admission was 25-30% of the validator thread at 45-60k
+tx/s requested: RPC admission 14.9% (45k, 11.1k calls/s at 13.5 us) and
+19.8% (60k, 13.9k/s at 14.2 us) of the wall measured, plus peers' gossip
+copies (7.2-7.8k/s) at the same cost per call, estimated.
+The overload hold (TL_RPC_HOLD, TL_GOSSIP_DEEP) runs where the pool and
+the front workers are, in the mempool process: its RPC polls set and clear
+the hold word on its own workers' rings from its pool's pending count, its
+intake drops peers' transactions while holding, and past TL_GOSSIP_DEEP a
+ready record asks the consensus process to announce the transaction
+without gossiping it. A ready record the ring cannot take is counted (the
+mempool line's ready put/drop) and makes pl_sink_lost true, so the pool
+offers every pending entry again after the next block, the dropped one
+still as new (gossiped and announced then). On the box (4 tl validators,
+16-core slot, lane/loadgen 521b6e6e at 45k tx/s requested, 300 s) the split
+landed 22,163 tx/s against main's 17,843 (2.06 against 1.72 blk/s, 10.8k
+tx/blk), the same blocks on all four over 1,373 heights. Its RPC answered
+fast enough that the generator offered 44,880 tx/s against main's 22,905;
+the 16,986/s refused were the pool's "txpool is full" answers (the queued
+subpool at its 50,000 cap and #549's shed nonce lanes: the generator never
+resends a refused nonce), with no ready ring, gossip ring or block record
+dropped (ready put/drop 6.7M/0). Those runs predate the hold.
+
 Encoded answers (`node/rpc_cache.tl`): each stored block's eth_getBlockBy*
 objects (hashes and full), its receipts and its logs are kept as the exact
 bytes the writer produced, in a 1 GiB ring, written on first read and, with

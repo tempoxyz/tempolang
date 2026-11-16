@@ -19,7 +19,9 @@
 //     deletes of hashed-length keys, half of them derived from an existing
 //     key's first bytes (and nibble) so new leaves land beside and between
 //     stored extension paths; after every round the cached incremental root
-//     must equal the batch rebuild over the model.
+//     must equal the batch rebuild over the model. Odd seeds mark the
+//     pool shared after the first round (mm_cow_mark), so the later rounds
+//     copy each stored node they change (path copying) instead.
 //   store_canaries rlp
 //     The RLP decoder bounds every declared length by the bytes actually
 //     present before anything uses it: headers claiming 2^32 or 2^64-1
@@ -475,6 +477,12 @@ fn sc_root_dst() -> u64 {
             mm_root(ri);
             sc_batch(rb);
             sc_check(sc_eq(ri, rb, 32), 7, s, r);
+            if r == 0 && s % 2 == 1 {
+                // odd seeds: the later rounds path-copy the first commit's
+                // nodes, as a root process forked after it does
+                // (mpt_mem.tl mm_cow_mark, store/trie_async.tl)
+                mm_cow_mark();
+            }
             r = r + 1;
         }
         s = s + 1;
