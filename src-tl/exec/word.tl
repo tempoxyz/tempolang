@@ -738,7 +738,7 @@ const W_CDR = 93;
     return w_fromdig(d, W_CDR);
 }
 
-@total fn w_sdiv(d: u64, a: u64, b: u64) -> u64 {
+@total @span(d, 32, a, 32, b, 32) fn w_sdiv(d: u64, a: u64, b: u64) -> u64 {
     return w_sdiv_s(w_s(), d, a, b);
 }
 @total @span(s, 1024) fn w_sdiv_s(s: u64, d: u64, a: u64, b: u64) -> u64 {
@@ -763,7 +763,7 @@ const W_CDR = 93;
     return 0;
 }
 
-@total fn w_smod(d: u64, a: u64, b: u64) -> u64 {
+@total @span(d, 32, a, 32, b, 32) fn w_smod(d: u64, a: u64, b: u64) -> u64 {
     return w_smod_s(w_s(), d, a, b);
 }
 @total @span(s, 1024) fn w_smod_s(s: u64, d: u64, a: u64, b: u64) -> u64 {
@@ -805,7 +805,7 @@ const W_CDR = 93;
     return w_fromdig(d, W_CDR);
 }
 
-@total fn w_addmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
+@total @span(d, 32, a, 32, b, 32, n, 32) fn w_addmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
     return w_addmod_s(w_s(), d, a, b, n);
 }
 @total @span(s, 1024) fn w_addmod_s(s: u64, d: u64, a: u64, b: u64, n: u64) -> u64 {
@@ -816,7 +816,7 @@ const W_CDR = 93;
     return w_modfin(d, 9);
 }
 
-fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
+@span(d, 32, a, 32, b, 32, n, 32) fn w_mulmod(d: u64, a: u64, b: u64, n: u64) -> u64 {
     return w_mulmod_s(w_s(), d, a, b, n);
 }
 @span(s, 1024) fn w_mulmod_s(s: u64, d: u64, a: u64, b: u64, n: u64) -> u64 {

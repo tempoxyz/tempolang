@@ -1834,14 +1834,15 @@ fn ev_op_logret(op: u64) -> u64 {
 }
 
 // The operands are ev_a(0), ev_a(1) and ev_a(2) as slots of the span stk
-// (cf_stk = stk + EV_SLO, heights masked by EV_SPM as every cf_sp is).
+// (cf_stk = stk + EV_SLO): ev_a(k) = stk + EV_SLO - 32 * (k + 1) + 32 * cf_sp,
+// inside the span since cf_sp < 2048 and 32 * (k + 1) <= EV_SLO.
 @span(stk, EV_STKB) fn ev_arith(op: u64, stk: u64) -> u64 {
     ev_pc_add(1);
     if op == 0x00 {
         cf_olen = 0;
         return EV_OK;
     }
-    let a = stk + EV_SLO + ((wsub(cf_sp, 1) & EV_SPM) << 5);
+    let a = stk + (EV_SLO - 32) + (cf_sp << 5);
     if op == 0x15 {
         w_set64(a, w_is_zero(a));
         return EV_CONT;
@@ -1854,13 +1855,13 @@ fn ev_op_logret(op: u64) -> u64 {
         w_clz(a, a);
         return EV_CONT;
     }
-    let b = stk + EV_SLO + ((wsub(cf_sp, 2) & EV_SPM) << 5);
+    let b = stk + (EV_SLO - 64) + (cf_sp << 5);
     if op == 0x08 || op == 0x09 {
-        let n = stk + EV_SLO + ((wsub(cf_sp, 3) & EV_SPM) << 5);
+        let n = stk + (EV_SLO - 96) + (cf_sp << 5);
         if op == 0x08 {
-            w_addmod(n, a, b, n);
+            w_addmod_s(w_s(), n, a, b, n);
         } else {
-            w_mulmod(n, a, b, n);
+            w_mulmod_s(w_s(), n, a, b, n);
         }
         ev_pop(2);
         return EV_CONT;
@@ -1874,16 +1875,16 @@ fn ev_op_logret(op: u64) -> u64 {
     } else if op == 0x04 {
         w_div(b, a, b);
     } else if op == 0x05 {
-        w_sdiv(b, a, b);
+        w_sdiv_s(w_s(), b, a, b);
     } else if op == 0x06 {
         w_mod(b, a, b);
     } else if op == 0x07 {
-        w_smod(b, a, b);
+        w_smod_s(w_s(), b, a, b);
     } else if op == 0x0a {
         if ev_use(ev_mul(gp(GP_EXP_BYTE), w_bytelen(b))) == 0 {
             return EV_ERR;
         }
-        w_exp(b, a, b);
+        w_exp_s(w_s(), b, a, b);
     } else if op == 0x0b {
         w_signext(b, a, b);
     } else if op == 0x10 {
@@ -2201,7 +2202,7 @@ fn ev_jump_ok(d: u64) -> u64 {
             return EV_ERR;
         }
         let mn = ev_mul(cf_mwords, 32);
-        ev_st8(ev_mwin(0, mn), mn, ev_moff, w_ld(stk + EV_SLO + ((wsub(cf_sp, 2) & EV_SPM) << 5), 0) & 255);
+        ev_st8(ev_mwin(0, mn), mn, ev_moff, w_ld(stk + (EV_SLO - 64) + (cf_sp << 5), 0) & 255);
         ev_pop(2);
         return EV_CONT;
     }
