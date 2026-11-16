@@ -849,6 +849,24 @@ to an n * 8 accessor: past 16 bytes, within 8 * 16, 65) and
 `ok_span_scaled.tl` (an 8n-byte array, a const scale, a pass-through) pin
 it.
 
+Span globals (tl0c/region.tl rg_gspans, once per program before the walks):
+a scalar u64 global g is 0 or the base of K mapped bytes when every
+assignment anywhere is g = A; with A a call of a @span(return, ...) allocator
+(nd_mmap, nd_alloc) whose span is a constant K (a literal or constant
+argument times its scale), mmap(K) or arena_alloc(K) with K constant, the
+literal 0, or another span global of the same K; its initializer is absent
+or 0; no local, parameter or field shares its name; and it never appears in
+the arguments of mprotect, call2, bufaddr, or a syscall6 whose number is not
+a constant other than mmap, mprotect, munmap, mremap and madvise. Assignments
+of two sizes, of any other value, or from a global that is not one drop it.
+Where the interval prover knows g >= 1 (a guard such as
+if g == 0 { return 0; }) and nothing since may have stored g (a call that may
+store it puts it back to its range), g's value carries span K, so
+load8(g + i) needs i < K. tests/safety ok_span_global.tl and
+reject_span_global_{past,noguard,two,reset}.tl pin it. The allocators never
+return a smaller mapping (they trap), and nothing that unmaps can name g, so
+the span holds for the life of the process.
+
 Word spans are checked, not trusted. A RG_SPAN form carries its scale in
 its length (K * SYM_CAP + n, read back by rg_sn and rg_sk), so every copy
 of a form (a let, an argument, a call result) keeps it. In the body of
