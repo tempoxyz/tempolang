@@ -2829,6 +2829,61 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   transactions were streamed, the other four rebuilt each (40 of 40) and
   all 40 verified as the block they had rebuilt, with every digest the
   same; scripts/mixnet/up.sh TL_STREAM turns it on in devnets.
+- **Sub-blocks** (TL_SUBBLK=<ms>, tl to tl only; node/val_glue.tl
+  vg_sb_*, node/propose.tl pr_sb_*, node/import.tl imp_sb_*): one
+  proposer's build deadline caps a block (about 14.4k transfers in 300 ms
+  at ~16.8 us each), so the build is split among the round's np
+  participants by sender: a sender's every lane (all its nonce keys) is in
+  partition (the sender's last 8 bytes, little-endian) mod np, the loose
+  lane in partition 0, so a sender's nonces stay in one partition and no
+  transaction is in two. The leader, asked to propose, sends its gossip
+  peers a request (tag 0xf7: epoch, view, parent view, timestamp, parent
+  digest, leader key, fee recipient, np) and builds its own partition
+  while each participant i builds partition i on that parent with those
+  header fields (pr_subblock: selected and executed in build mode within
+  TL_SUBBLK_BUILD ms, default 250, every transaction run as a TL_PAR
+  worker runs it, exec_par_run, so its record is kept; the state then
+  rewound) and sends the leader what executed (tag 0xf8: per transaction
+  its hash, its bytes when younger than VG_ST_FRESH_MS, and its record).
+  The leader waits until every partition came, or <ms> passed since the
+  request (node_propose returns 0 meanwhile and the voter asks again; a
+  partition that missed the last 3 rounds is not waited for), selects any
+  missing partition itself, and executes the union in build mode:
+  sub-blocks in the order (view + j) mod np, j = 0..np-1, each in its
+  builder's order, up to the 8 MiB block (PR_CAP; a build without
+  TL_SUBBLK keeps 4 MiB) and the block gas limit. A transaction with a
+  record is committed from it with every read checked against the
+  leader's state (exec_par_full, imp_sb_commit: the committer path of
+  "Parallel execution"), at the cost of a replay rather than an
+  execution; a refused record (a read another partition's transaction
+  changed: the fee manager, a balance it spent) executes there, and one
+  that fails is struck as in any build. Records carry no hints (px_hon off
+  on both sides): a hint is a node address. The sealed block is an
+  ordinary block, its roots and receipts the leader's execution's, and
+  verifiers import it as any other, so nothing a peer sends is trusted:
+  a wrong, late or withheld sub-block costs only what it would have
+  added, and the block format is tempo's. Tempo v1.18.3 drops channel 6,
+  so the flag is tl-only: a tempo validator neither builds nor is waited
+  for after 3 missed rounds, and it verifies a sub-block union as any
+  block. Speculative builds are off under it. tests/node/tlnet/run.sh
+  with TL_SUBBLK=300 passes (every digest the same; each validator built
+  and sent sub-blocks and leaders took them: 257 built, 258 taken), and
+  on the Hand 4 tl validators at 3k tx/s offered agree (tl_vs_tl 0, every
+  proposal verified; 97% of records replayed). Build capacity
+  (scripts/node-build/bench.sh SB=4, which builds each block's four
+  partitions one after another, each timed, then seals the union; 100k
+  transfers pre-filled, 4 blocks, N=3 interleaved, Hand): main's single
+  proposer builds 29.6k tx/s (select 73k, execute 60k, roots 431k, seal
+  768k tx/s), four sub-block builders 57.9k tx/s at once (1.96x: the
+  slowest partition, 17.3 ms a thousand), and the leader's union of
+  their records 88k tx/s (96035 of 100000 replayed, none refused, the rest
+  without a record executed). A builder runs a transaction at ~28 us
+  against an unrecorded ~16.5 us (keeping its record), so a round that
+  waits for the sub-blocks and then seals the union (part_max + union)
+  is 34.8k tx/s, 1.18x main's; the landed gain needs the sub-blocks for
+  height h+1 built while the union of h is sealed (on the voted parent,
+  as speculative builds are), which this does not do yet. Box run:
+  q/bj-subblock.sh (in the workspace).
 - **Full-state validator across epochs**: the epoch's last block is the
   only one the voter may finalize at its height, so a parent at that
   height is re-proposed (payload = parent, commonware's marshal) and
