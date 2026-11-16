@@ -504,7 +504,11 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     bs_th = mem_alloc64(hs);
     bs_td = mem_alloc64(hs);
     bs_hdr = mem_alloc8(BS_HDR);
-    bs_wbuf = mem_alloc8(BS_RMAX);
+    // one write buffer for every open (BS_RMAX is 8 MiB: a process that
+    // opens stores again, as cons_fuzz's peers do, must not take one each)
+    if bs_wbuf == 0 {
+        bs_wbuf = mem_alloc8(BS_RMAX);
+    }
     bs_clear_tables();
     let hd = bs_g_hdr();
     let wb = bs_g_wbuf();

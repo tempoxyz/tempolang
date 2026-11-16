@@ -1780,6 +1780,11 @@ fn imp_execute(blk: u64) -> u64 {
     imp_n_skip = 0;
     imp_px_on = 0;
     let e = imp_execute1(blk);
+    if imp_sb_beg == 1 {
+        exec_par_sync();
+        exec_par_begin(0);
+        imp_sb_beg = 0;
+    }
     hd_hx_n = 0;
     tp_bat_begin(0);         // off; a failed block's pending writes go
     if imp_px_on != 0 {
@@ -2122,6 +2127,7 @@ const PX_PF_D = 4;           // the committer prefetches the hinted records of t
 // which the builder keeps (no imp_px_own), and the verifier hands no block
 // while a warm build runs.
 var imp_wm: u64;
+var imp_wm_dflt: u64;       // TL_WARM_BUILD's default (the validator sets 1: val_glue vg_par_default)
 var imp_wm_k: [u8; 16] = "TL_WARM_BUILD=";
 var imp_wm_box: u64;        // shared, 4096 (vpx_init), 0 off
 var imp_wm_pay: u64;        // shared, WM_PAY
@@ -2172,6 +2178,9 @@ fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
     imp_wm_pend = 0;
     if imp_wm == 0 || imp_wm_box == 0 || imp_px_pool == 0 || imp_px_role != 0 || imp_px_w == 0 || imp_px_mem == 0 {
         return 0;
+    }
+    if imp_sb_n != 0 || imp_sb_rec != 0 {
+        return 0;                    // a sub-block build or union: its own records
     }
     let n = pl[fld(0, B_TXS)];
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
@@ -3401,7 +3410,13 @@ fn imp_px_init() -> u64 {
     imp_px_nowk = imp_px_getenv(b, n, bufaddr(imp_px_k10), 14, 0);
     imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k12), 7, 1);
     imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k13), 14, 0);
-    imp_wm = imp_px_getenv(b, n, bufaddr(imp_wm_k), 14, 0);
+    // warm builds: on by default in the validator whenever it has workers
+    // (TL_WARM_BUILD=0 turns them off)
+    let wd = imp_wm_dflt;
+    if w == 0 {
+        wd = 0;
+    }
+    imp_wm = imp_px_getenv(b, n, bufaddr(imp_wm_k), 14, wd);
     exec_par_hints(imp_px_getenv(b, n, bufaddr(imp_px_k14), 11, 1));
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     imp_rq_split = imp_px_getenv(b, n, bufaddr(imp_rq_sk), 15, 1);
@@ -4608,6 +4623,77 @@ fn imp_px_pf(k: u64) -> u64 {
     return 0;
 }
 
+// Sub-blocks (TL_SUBBLK, node/val_glue.tl vg_sb_*). A builder (imp_sb_rec
+// 1) runs each transaction of its build through exec_par_run, keeping its
+// writes, and notes its record (imp_sb_rof: offset + 1 in imp_sb_rbuf, 0
+// for none; imp_sb_rln: its length) by block index. The leader executing
+// a union (imp_sb_n > 0) replays the record imp_sb_rk holds for index k
+// (0: none) with every read checked against its own state
+// (exec_par_full), so a record only stands for a transaction whose every
+// read answers as it did in its builder; anything else runs here. Records
+// carry no hints (px_hon off in the builder, ignored here).
+var imp_sb_rec: u64;
+var imp_sb_rbuf: u64;
+var imp_sb_rcap: u64;
+var imp_sb_rpos: u64;
+var imp_sb_rof: [u64; IMP_MAX_TX];
+var imp_sb_rln: [u64; IMP_MAX_TX];
+var imp_sb_n: u64;
+var imp_sb_rk: [u64; IMP_MAX_TX];
+var imp_sb_beg: u64;
+var imp_sb_rep: u64;            // records replayed
+var imp_sb_rerun: u64;          // records refused (run here)
+var imp_sb_norec: u64;          // builder: transactions run without a record
+
+fn imp_sb_run(k: u64, t: u64, env: u64) -> u64 {
+    imp_sb_rof[k] = 0;
+    imp_sb_rln[k] = 0;
+    let len = 0;
+    if imp_sb_rpos + 16384 <= imp_sb_rcap {
+        len = exec_par_run(t, imp_senders + k * 32, env, imp_sb_rbuf + imp_sb_rpos, imp_sb_rcap - imp_sb_rpos);
+    } else {
+        px_rok = 0;
+        px_lr = exec_tx(t, imp_senders + k * 32, env);
+        if px_lr == IF_OK {
+            px_rok = 1;
+        }
+    }
+    if len != 0 {
+        imp_sb_rof[k] = imp_sb_rpos + 1;
+        imp_sb_rln[k] = len;
+        imp_sb_rpos = imp_sb_rpos + ((len + 7) & 18446744073709551608);
+        return IF_OK;
+    }
+    if px_rok == 1 {
+        imp_sb_norec = imp_sb_norec + 1;
+        return IF_OK;
+    }
+    if px_lr == IF_OK {
+        return IF_INVALID;
+    }
+    return px_lr;
+}
+
+fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
+    // a record's hints are its builder's node addresses: never offered here
+    let ho = px_hon;
+    px_hon = 0;
+    exec_par_full(1);
+    let r = exec_par_commit(imp_sb_rk[k], env);
+    exec_par_full(0);
+    px_hon = ho;
+    if r == IF_OK {
+        imp_sb_rep = imp_sb_rep + 1;
+        return IF_OK;
+    }
+    if r == IF_UNAVAILABLE {
+        return r;
+    }
+    imp_sb_rerun = imp_sb_rerun + 1;
+    exec_par_sync();
+    return exec_tx(t, imp_senders + k * 32, env);
+}
+
 fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let h = imp_px_mem + PX_HDR * k;
     let mb = imp_px_mem;
@@ -4846,7 +4932,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         skipping = 1;
     }
     imp_b_cut = n;
-    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 {
+    if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 && imp_sb_n == 0 && imp_sb_rec == 0 {
         imp_px_on = 1;
         if imp_px_hot(txs, n) != 0 {
             imp_px_on = 0;
@@ -5015,6 +5101,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         imp_trie_open = 1;
     }
     imp_lanes_begin(hdr);
+    if imp_sb_n > 0 && imp_px_on == 0 {
+        exec_par_begin(1);
+        imp_sb_beg = 1;
+    }
     if imp_px_on == 1 && imp_px_role != 0 {
         // a persistent worker (node/vpx.tl): its part of the block, on the
         // state its copy of the verifier's left it at; the caller drops
@@ -5121,7 +5211,14 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             }
             if imp_px_on != 0 {
                 s = imp_px_exec(k, t, env);
+            } else if k < imp_sb_n && imp_sb_rk[k] != 0 {
+                s = imp_sb_commit(k, t, env);
+            } else if imp_sb_rec == 1 {
+                s = imp_sb_run(k, t, env);
             } else {
+                if imp_sb_beg == 1 {
+                    exec_par_sync();
+                }
                 s = exec_tx(t, imp_senders + k * 32, env);
             }
             ran = ran + 1;
