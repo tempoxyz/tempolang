@@ -2103,6 +2103,7 @@ var imp_px_vpx: u64;         // TL_VPX (default 1): the validator's verification
 var imp_px_k12: [u8; 8] = "TL_VPX=";
 var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
 var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
+var imp_px_k16: [u8; 16] = "TL_PX_HCAN=";  // TL_PX_HCAN=1: the key-hash canary (handler.tl px_hcan)
 var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
 const PX_PF_D = 4;           // the committer prefetches the hinted records of the record this many ahead
 
@@ -3224,6 +3225,7 @@ fn imp_px_init() -> u64 {
     imp_px_vpx = imp_px_getenv(b, n, bufaddr(imp_px_k12), 7, 1);
     imp_px_vcan = imp_px_getenv(b, n, bufaddr(imp_px_k13), 14, 0);
     exec_par_hints(imp_px_getenv(b, n, bufaddr(imp_px_k14), 11, 1));
+    exec_par_hcan(imp_px_getenv(b, n, bufaddr(imp_px_k16), 11, 0));
     imp_rq_dis = imp_px_getenv(b, n, bufaddr(imp_rq_k), 9, 1);
     imp_rq_split = imp_px_getenv(b, n, bufaddr(imp_rq_sk), 15, 1);
     if imp_px_tim < 3 {

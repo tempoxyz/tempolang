@@ -1169,8 +1169,8 @@ fn tp_cd_len(k: u64) -> u64 {
 // (the subtraction is a refund of an earlier add in the same tx), so with
 // both values and every amount below 2^192 no sum wraps and the outcome
 // is the same as running the tx on the committer's value.
-const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty hint
-const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most; then hint
+const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty hint key-hash
+const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most; then hint, key-hash
 const PX_R_EXISTS = 3;    // a20(24) answer
 const PX_R_HASST = 4;     // a20(24) answer
 const PX_R_CC = 5;        // a20(24) status commitment(32)
@@ -1346,8 +1346,8 @@ const PX_SCAN = 1048576;     // entries a record scan visits at most
 
 @pre(a < TP_ADDR_MAX) fn px_oplen(a: u64) -> u64 {
     let k = w_ld(a, 0);
-    if k == PX_R_ACCT { return 136; }
-    if k == PX_R_SLOT { return 160; }
+    if k == PX_R_ACCT { return 144; }
+    if k == PX_R_SLOT { return 168; }
     if k == PX_R_EXISTS || k == PX_R_HASST { return 40; }
     if k == PX_R_CC { return 72; }
     if k == PX_W_DESTROY { return 32; }
@@ -1739,7 +1739,7 @@ fn px_fee_amt(w: u64) -> u64 {
 }
 
 @span(a20, 20, bal32, 32, ch32, 32) fn px_r_acct(a20: u64, st: u64, bal32: u64, ch32: u64) -> u64 {
-    if px_rhead(PX_R_ACCT, a20, 136) == 1 {
+    if px_rhead(PX_R_ACCT, a20, 144) == 1 {
         px_u(st);
         px_u(if_nonce);
         px_b(bal32, 32);
@@ -1747,6 +1747,7 @@ fn px_fee_amt(w: u64) -> u64 {
         px_u(tp_load_failed);
         px_u(tp_live_empty);
         px_u(0);                 // hint (node/handler.tl px_hints)
+        px_u(0);                 // key hash (px_hints)
     }
     return 0;
 }
@@ -1756,7 +1757,7 @@ fn px_fee_amt(w: u64) -> u64 {
     if px_nw != 0 {
         px_bad = 1;
     }
-    if px_room(160) == 1 {
+    if px_room(168) == 1 {
         px_u(PX_R_SLOT);
         px_u(e);
         px_b(a20, 20);
@@ -1766,6 +1767,7 @@ fn px_fee_amt(w: u64) -> u64 {
         px_u(0);
         px_u(0); px_u(0); px_u(0); px_u(0);
         px_u(0);                 // hint (node/handler.tl px_hints)
+        px_u(0);                 // key hash (px_hints)
     }
     return 0;
 }
@@ -1872,6 +1874,7 @@ const PX_WSMAX = 98304;       // 3/4: then every key counts as written
 @range(140737488355328) var px_wsl: u64;   // used entries' indices, to clear them
 @capacity(PX_WSMAX, drop) var px_wsu: u64;
 var px_wson: u64;             // 1: the committer notes its node writes
+var px_wsd: u64;              // 1: a destruction was noted this block (a slot read looks at it)
 
 const PX_WSB = 1048576;     // 8 * PX_WSN
 const PX_WSLB = 786432;     // 8 * PX_WSMAX
@@ -1965,6 +1968,7 @@ fn px_wbegin(on: u64) -> u64 {
         j = j + 1;
     }
     px_wsu = 0;
+    px_wsd = 0;
     px_wson = on;
     return 0;
 }
@@ -1988,6 +1992,7 @@ fn px_wbegin(on: u64) -> u64 {
     }
     px_wput(px_wh(a20, 0, 1));
     if what == 1 {
+        px_wsd = 1;
         px_wput(px_wh(a20, 0, 2));
         px_wput(px_wh(a20, 0, 4));
         px_wput(px_wh(a20, 0, 5));
@@ -1996,13 +2001,25 @@ fn px_wbegin(on: u64) -> u64 {
 }
 
 // 1 when a record's read must be checked: kind PX_R_ACCT, PX_R_EXISTS,
-// PX_R_HASST, PX_R_CC of the account, PX_R_SLOT of slot k32.
-@pre(a20 < TP_ADDR_MAX) fn px_wread(kind: u64, a20: u64, k32: u64) -> u64 {
+// PX_R_HASST, PX_R_CC of the account, PX_R_SLOT of slot k32. hh: the key's
+// hash for PX_R_SLOT (px_wh tag 3) or PX_R_ACCT and PX_R_EXISTS (tag 1),
+// else 0 (hashed here).
+@pre(a20 < TP_ADDR_MAX) fn px_wread(kind: u64, a20: u64, k32: u64, hh0: u64) -> u64 {
     if px_wson == 0 {
         return 1;
     }
+    let hh = hh0;
     if kind == PX_R_SLOT {
-        return px_whas(px_wh(a20, k32, 3)) | px_whas(px_wh(a20, 0, 2));
+        if hh == 0 {
+            hh = px_wh(a20, k32, 3);
+        }
+        if px_whas(hh) == 1 {
+            return 1;
+        }
+        if px_wsd == 0 && px_wsu < PX_WSMAX {
+            return 0;            // no account destroyed this block
+        }
+        return px_whas(px_wh(a20, 0, 2));
     }
     if kind == PX_R_CC {
         return px_whas(px_wh(a20, 0, 5));
@@ -2010,10 +2027,13 @@ fn px_wbegin(on: u64) -> u64 {
     if kind == PX_R_HASST {
         return px_whas(px_wh(a20, 0, 4));
     }
-    if kind == PX_R_EXISTS {
-        return px_whas(px_wh(a20, 0, 1)) | px_whas(px_wh(a20, 0, 4));
+    if hh == 0 {
+        hh = px_wh(a20, 0, 1);
     }
-    return px_whas(px_wh(a20, 0, 1));
+    if kind == PX_R_EXISTS {
+        return px_whas(hh) | px_whas(px_wh(a20, 0, 4));
+    }
+    return px_whas(hh);
 }
 
 // ---- lazy state (node build) ---------------------------------------------

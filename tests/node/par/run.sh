@@ -82,6 +82,18 @@
 #     par_run=705 (each record sent back by the commit's exact read of
 #     slot 3); TL_PAR_CANARY=6 (the same guesses, reads unchecked) must
 #     break the chain.
+# 11. the TL_PARX read skips (tests/node/par/storage.txt.gz: 16 blocks of
+#     tests/node/difffuzz/gen.sh seed 2, 24 transactions a block, FORKS 0,
+#     built by the tl builder as difffuzz/run.sh does: calls into three
+#     storage contracts adding to shared slots, DEX orders and swaps,
+#     keychain and fee token calls, so workers read slots and accounts
+#     other workers write) as a Y file, TL_PARX=2 and 3, windows of 16
+#     blocks, the committer waiting for each record and not: blk lines
+#     identical to the sequential import, all_ok=17. Canaries: TL_PX_HCAN=1
+#     (workers put wrong key hashes in their reads, handler.tl px_hints, and
+#     the committer looks keys up in the written-key and owner tables by
+#     them instead of hashing the key itself, px_rkh) and TL_PARX_OWN=2
+#     (every plain read taken as seen) must break the chain.
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -251,6 +263,28 @@ for cn in 0 5 6; do
     5) blk "$OUT/xp" | cmp -s "$OUT/xn.blk" - && [ "$ok" = 707 ] && [ "$run" = 705 ] || { echo "xptr canary 5: FAIL"; fail=1; };;
     6) if [ "${ok:-0}" -lt 707 ]; then echo "xptr canary 6: caught"; else echo "xptr canary 6: NOT caught"; fail=1; fi;;
   esac
+done
+# 11: the TL_PARX read skips
+gzip -dc tests/node/par/storage.txt.gz > "$OUT/st.txt"
+awk '/^B [1-9]/ { exit } { print }' "$OUT/st.txt" > "$OUT/st.y"
+awk 'f && /^R / { print substr($2, 3) } /^B [1-9]/ { f = 1 }' "$OUT/st.txt" | perl -ne 'chomp; print pack("H*", $_)' > "$OUT/st.rlp"
+echo "Y $OUT/st.rlp" >> "$OUT/st.y"
+TL_PARX=0 "$OUT/nf" < "$OUT/st.y" > "$OUT/sseq" 2> /dev/null || true
+blk "$OUT/sseq" > "$OUT/sseq.blk"
+[ "$(sum all_ok "$OUT/sseq")" = 17 ] || { echo "storage seq: all_ok is not 17"; fail=1; }
+for p in 2 3; do
+  for wt in 1 0; do
+    TL_PARX=$p TL_PARX_WIN=16 TL_PARX_WAIT=$wt TL_PARX_PIN=0 "$OUT/nf" < "$OUT/st.y" > "$OUT/sx" 2> /dev/null || true
+    ok=$(sum all_ok "$OUT/sx")
+    echo "storage parx$p wait=$wt: all_ok=$ok parx_inv=$(sum parx_inv "$OUT/sx") parx_oskip=$(sum parx_oskip "$OUT/sx") parx_ochk=$(sum parx_ochk "$OUT/sx")"
+    blk "$OUT/sx" | cmp -s "$OUT/sseq.blk" - || { echo "storage parx$p wait=$wt: blk lines differ from sequential"; fail=1; }
+    [ "$ok" = 17 ] || { echo "storage parx$p wait=$wt: all_ok is not 17"; fail=1; }
+    for cn in TL_PX_HCAN=1 TL_PARX_OWN=2; do
+      env TL_PARX=$p TL_PARX_WIN=16 TL_PARX_WAIT=$wt TL_PARX_PIN=0 $cn "$OUT/nf" < "$OUT/st.y" > "$OUT/sc" 2> /dev/null || true
+      c=$(sum all_ok "$OUT/sc")
+      if [ "${c:-0}" -lt 17 ]; then echo "storage canary $cn parx$p wait=$wt: caught (all_ok=$c)"; else echo "storage canary $cn parx$p wait=$wt: NOT caught"; fail=1; fi
+    done
+  done
 done
 [ $fail = 0 ] && echo "par: ok"
 exit $fail

@@ -527,10 +527,11 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
             if k == PX_R_ACCT && load64(p + 32) != IF_OK {
                 kind = PX_R_EXISTS;      // a slot write may make a missing account
             }
-            if px_wread(kind, a, s) == 0 {
+            let hh = px_rkh(k, p, a, s);
+            if px_wread(kind, a, s, hh) == 0 {
                 k = 0;
                 px_skip = px_skip + 1;
-            } else if px_ow != 0 && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1) && px_oread(kind, a, s, px_ow) == 0 {
+            } else if px_ow != 0 && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1) && px_oread(kind, a, s, px_ow, hh) == 0 {
                 // TL_PARX: nothing but this record's worker wrote the key
                 // since the window began (a delta-window slot read is
                 // always checked)
@@ -937,8 +938,10 @@ fn px_hints(p: u64) -> u64 {
         let k = load64(p);
         if k == PX_R_ACCT {
             store64(p + 128, state_hint_find(p + 8, 0));
+            store64(p + 136, px_wh(p + 8, 0, 1) ^ px_hcan);
         } else if k == PX_R_SLOT {
             store64(p + 152, state_hint_find(p + 16, p + 40));
+            store64(p + 160, px_wh(p + 16, p + 40, 3) ^ px_hcan);
         } else if k == PX_W_ACCT {
             store64(p + 104, state_hint_find(p + 8, 0));
         } else if k == PX_W_SLOT {
@@ -949,30 +952,92 @@ fn px_hints(p: u64) -> u64 {
     return 0;
 }
 
+// Key hashes: px_hints also puts each account and slot read's key hash
+// (px_wh: tag 1 for an account's fields, 3 for a slot) in its record, so
+// the committer, a few records ahead (exec_par_pf), brings in the entries
+// its checks probe for that key: the window's owner table (px_oread) and
+// the block's written-key table (px_wread). The committer still hashes the
+// key itself when it takes the read (px_rkh), once for both tables; the
+// worker's hash only picks the cache lines. TL_PX_HCAN=1 (the canary):
+// workers write wrong hashes and the committer probes with them instead,
+// which must break the chain.
+var px_hcan: u64;             // 0, or the canary's mask on the workers' hashes
+var px_hcanon: u64;           // 1: the committer takes the workers' hashes as they are
+var px_pfc: u64;              // prefetcht0 [rdi]; prefetcht0 [rdi + 64]; ret
+
+fn exec_par_hcan(on: u64) -> u64 {
+    px_hcan = 0;
+    px_hcanon = 0;
+    if on == 1 {
+        px_hcan = 0x5bd1e9955bd1e995;
+        px_hcanon = 1;
+    }
+    return 0;
+}
+
+// The table entries a check of key hash h probes first, into the cache.
+fn px_opf(h: u64) -> u64 {
+    if h == 0 {
+        return 0;
+    }
+    if px_pfc == 0 {
+        px_pfc = mmap(4096);
+        store64(px_pfc, 0xc3404f180f0f180f);    // as store/state.tl st_pf_code
+        mprotect(px_pfc, 4096, 5);
+    }
+    if px_oon == 1 && px_ot != 0 {
+        call2(px_pfc, wadd(px_ot, 8 * ((h >> 8) & (PX_ON - 1))), 0);
+    }
+    if px_wson == 1 && px_ws != 0 {
+        call2(px_pfc, wadd(px_ws, 8 * (h & (PX_WSN - 1))), 0);
+    }
+    return 0;
+}
+
+// The key hash of the read at p (kind k, key a20 and k32) for px_wread and
+// px_oread: tag 1 for an account read, 3 for a slot read, 0 for the rest
+// (they hash their own keys).
+@pre(a20 < TP_ADDR_MAX) fn px_rkh(k: u64, p: u64, a20: u64, k32: u64) -> u64 {
+    if k == PX_R_ACCT {
+        if px_hcanon == 1 && load64(p + 136) != 0 {
+            return load64(p + 136);
+        }
+        return px_wh(a20, 0, 1);
+    }
+    if k == PX_R_SLOT {
+        if px_hcanon == 1 && load64(p + 160) != 0 {
+            return load64(p + 160);
+        }
+        return px_wh(a20, k32, 3);
+    }
+    return 0;
+}
+
 // The committer, a few records ahead of rec's replay: its reads' hinted
-// records into the cache. Reads come first in a record and have fixed
-// lengths, so the walk stops at the first write or after 64 reads.
+// records and key-hash table entries, and its writes' hinted records, into
+// the cache (the first 96 entries of the record).
 fn exec_par_pf(rec: u64) -> u64 {
     if px_hon == 0 {
         return 0;
     }
     let p = rec + 32;
     let n = 0;
-    while n < 64 fuel 64 {
+    while n < 96 fuel 96 {
         let k = load64(p);
         if k == PX_R_ACCT {
             state_hint_pf(load64(p + 128));
-            p = p + 136;
+            px_opf(load64(p + 136));
         } else if k == PX_R_SLOT {
             state_hint_pf(load64(p + 152));
-            p = p + 160;
-        } else if k == PX_R_EXISTS || k == PX_R_HASST {
-            p = p + 40;
-        } else if k == PX_R_CC {
-            p = p + 72;
-        } else {
+            px_opf(load64(p + 160));
+        } else if k == PX_W_SLOT {
+            state_hint_pf(load64(p + 96));
+        } else if k == PX_W_ACCT {
+            state_hint_pf(load64(p + 104));
+        } else if k == PX_END {
             return 0;
         }
+        p = p + px_oplen(p);
         n = n + 1;
     }
     return 0;
@@ -1202,16 +1267,21 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     return 0;
 }
 
-// 1 when a read of worker w1 - 1's record must be checked (px_wread's kinds)
-@pre(a20 < TP_ADDR_MAX) fn px_oread(kind: u64, a20: u64, k32: u64, w1: u64) -> u64 {
+// 1 when a read of worker w1 - 1's record must be checked (px_wread's
+// kinds; hh as px_wread's)
+@pre(a20 < TP_ADDR_MAX) fn px_oread(kind: u64, a20: u64, k32: u64, w1: u64, hh0: u64) -> u64 {
     if px_oon == 0 || w1 == 0 {
         return 1;
     }
     if px_omode == 2 {
         return 0;                // the canary: every plain read taken as seen
     }
+    let hh = hh0;
     if kind == PX_R_SLOT {
-        if px_oother(px_wh(a20, k32, 3), w1) == 1 {
+        if hh == 0 {
+            hh = px_wh(a20, k32, 3);
+        }
+        if px_oother(hh, w1) == 1 {
             return 1;
         }
         if px_odn == 0 {
@@ -1225,13 +1295,16 @@ fn px_oother(h: u64, w1: u64) -> u64 {
     if kind == PX_R_HASST {
         return px_oother(px_wh(a20, 0, 4), w1);
     }
+    if hh == 0 {
+        hh = px_wh(a20, 0, 1);
+    }
     if kind == PX_R_EXISTS {
-        if px_oother(px_wh(a20, 0, 1), w1) == 1 {
+        if px_oother(hh, w1) == 1 {
             return 1;
         }
         return px_oother(px_wh(a20, 0, 4), w1);
     }
-    return px_oother(px_wh(a20, 0, 1), w1);
+    return px_oother(hh, w1);
 }
 
 // The next record taken is worker w1 - 1's (0: none, every read checked).
