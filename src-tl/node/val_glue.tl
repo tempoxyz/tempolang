@@ -1833,14 +1833,19 @@ fn vg_st_send(view: u64) -> u64 {
 }
 
 // The child's selection (vg_co), streamed once per child as vg_st_send
-// streams ours: its consensus context from the fork's header.
+// streams ours: its consensus context from the fork's header. Only once
+// its view's seed names us the leader: every validator forks a build for
+// the next view before it knows who leads it (the seed comes with the
+// parent's notarization), and the peers rebuild the first stream of a
+// view they get, so a stream from a validator that does not lead would
+// only cost them a build and the leader's block a full verification.
 fn vg_co_send() -> u64 {
     if vg_co == 0 || pr_fx_gen == vg_co_gen {
         return 0;
     }
     let q = pr_fx_sel();
-    if q == 0 {
-        return 0;
+    if q == 0 || sx_leader(load64(pr_fx + 32)) != sx_me[sx_inst] {
+        return 0;                    // only once we know we lead its view
     }
     vg_co_gen = pr_fx_gen;
     let n = pr_fx_sel_n;
