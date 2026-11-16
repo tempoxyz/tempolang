@@ -491,7 +491,11 @@ fn mp_add(p: u64, n: u64) -> u64 {
 }
 
 fn mp_tr_tx(tag: u64, h32: u64) -> u64 {
-    if (load8(h32) & ((1 << mp_tr) - 1)) != 0 {
+    let t = mp_tr;
+    if t > 63 {
+        exit(72);
+    }
+    if (load8(h32) & ((1 << t) - 1)) != 0 {
         return 0;
     }
     put('T');
