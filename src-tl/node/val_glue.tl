@@ -2014,8 +2014,8 @@ fn vg_st_try() -> u64 {
 // ms, default VG_SB_BMS, each transaction recorded as a TL_PAR worker
 // records it: node/import.tl imp_sb_run) and sends the leader what
 // executed (tag VG_SB_BLK, version 1: epoch, view, parent digest, i, the
-// count, then per transaction its hash, the length of its bytes (0 for an
-// old one, VG_ST_FRESH_MS), its record's length (0: none), the bytes and
+// count, then per transaction its hash, the length of its bytes (always
+// sent), its record's length (0: none), the bytes and
 // the record, each padded to 8). The leader waits until every partition's
 // sub-block came, or TL_SUBBLK ms passed (node_propose returns 0
 // meanwhile and the voter asks again), not waiting for a partition that
@@ -2207,14 +2207,14 @@ fn vg_sb_write(b: u64, o: u64, k: u64) -> u64 {
     store64(o + 66, 0);
     let q = o + VG_SB_HDR;
     let end = o + VG_SB_CAP;
-    let now = sk_now_ms();
     let i = 0;
     while i < k fuel PR_MAXTX {
         let s = pr_sel[i];
-        let bl = 0;
-        if now <= mp_t[s] + VG_ST_FRESH_MS {
-            bl = mp_len[s];
-        }
+        // always with its bytes: the leader may never have had it (its
+        // sender is in our partition, so the RPC that took it need not be
+        // the leader's), and one it lacks it leaves out of the union, with
+        // every later nonce of that sender
+        let bl = mp_len[s];
         let rl = imp_sb_rln[i];
         let need = VG_SB_TREC + ((bl + 7) & 18446744073709551608) + ((rl + 7) & 18446744073709551608);
         if q + need > end {

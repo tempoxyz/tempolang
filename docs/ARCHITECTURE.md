@@ -2873,7 +2873,8 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   TL_SUBBLK_BUILD ms, default 250, every transaction run as a TL_PAR
   worker runs it, exec_par_run, so its record is kept; the state then
   rewound) and sends the leader what executed (tag 0xf8: per transaction
-  its hash, its bytes when younger than VG_ST_FRESH_MS, and its record).
+  its hash, its bytes, and its record: the leader need not hold a
+  transaction of another partition).
   The leader waits until every partition came, or <ms> passed since the
   request (node_propose returns 0 meanwhile and the voter asks again; a
   partition that missed the last 3 rounds is not waited for), selects any
