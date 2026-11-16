@@ -2338,6 +2338,19 @@ var vg_k_wait: [u8; 8] = "wait_us";
 var vg_k_send: [u8; 8] = "send_us";
 var vg_k_oc: [u8; 8] = "oc_us";
 var vg_k_pace: [u8; 8] = "pace_ms";
+var vg_k_mpl: [u8; 8] = "mpl";
+var vg_k_rpp: [u8; 8] = "rpp";
+var vg_k_rpq: [u8; 8] = "rpq";
+var vg_k_rdy: [u8; 8] = "rdy_kb";
+var vg_k_infl: [u8; 8] = "infl";
+var vg_k_sxf: [u8; 8] = "sxf";
+var vg_k_sxs: [u8; 8] = "sxs";
+var vg_k_sxg: [u8; 8] = "sxg";
+var vg_k_ln: [u8; 8] = "ln";
+var vg_k_gs: [u8; 8] = "gs";
+var vg_k_gm: [u8; 8] = "gm";
+var vg_k_ex: [u8; 8] = "ex";
+var vg_k_gj: [u8; 8] = "gj";
 
 fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
@@ -2521,6 +2534,21 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     }
     vg_kv(bufaddr(vg_k_wait), wu);
     vg_kv(bufaddr(vg_k_send), su);
+    vg_kv(bufaddr(vg_k_infl), vr_infl);
+    vg_kv(bufaddr(vg_k_sxf), pr_sx_fail);
+    vg_kv(bufaddr(vg_k_sxs), pr_sx_skip);
+    vg_kv(bufaddr(vg_k_sxg), vt_n_build_gas - pr_sx_gas0);
+    vg_kv(bufaddr(vg_k_ln), vt_n_lanes);
+    vg_kv(bufaddr(vg_k_gs), pr_sx_gs);
+    vg_kv(bufaddr(vg_k_gm), pr_sx_gm);
+    vg_kv(bufaddr(vg_k_ex), pr_sx_ex);
+    vg_kv(bufaddr(vg_k_gj), pr_sx_gj);
+    vg_kv(bufaddr(vg_k_mpl), mp_live);
+    if spv_role == 1 {
+        vg_kv(bufaddr(vg_k_rpp), load64(spv_ctl + SPV_C_PEND));
+        vg_kv(bufaddr(vg_k_rpq), load64(spv_ctl + SPV_C_QUE));
+        vg_kv(bufaddr(vg_k_rdy), (load64(spv_ctl + SPV_C_RW) - load64(spv_ctl + SPV_C_RR)) / 1024);
+    }
     if what == 1 {
         vg_kv(bufaddr(vg_k_oc), ocu);
     }
@@ -2539,6 +2567,9 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if vd_tr != 0 {
         vd_tr_ev('p', view, pr_nsel);
     }
+    // its transactions stay pending in the RPC pool until it commits: not
+    // selectable again, so not counted by the hold (node/val_rpc.tl)
+    vr_inf_note(vt_num[s], pr_nsel, vt_tip_num);
     rv_store(out, vt_raw[s], vt_len[s]);
     rv_have(out);
     vg_spec_want(out, view);
@@ -2589,6 +2620,7 @@ fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -
             dw_fin(cert + 1, certlen - 1);
         }
         vg_pfin_on = 0;
+        vr_inf_sum(vt_tip_num);
         put(' ');
         put('n');
         put('=');

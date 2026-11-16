@@ -270,6 +270,14 @@ var pr_heap: [u64; PR_LMAX];       // lanes by the arrival of their next entry
 var pr_hkey: [u64; PR_LMAX];
 var pr_nh: u64;
 var vt_n_lanes: u64;               // lanes with entries at the last selection
+var pr_sx_fail: u64;                // this selection: entries pr_try refused (their lanes stop there)
+var pr_sx_skip: u64;                // and entries passed over (in flight in an own ancestor, taken, out)
+var pr_sx_gas0: u64;
+var pr_sx_gs: u64;                  // lanes whose first entry is past the lane's nonce
+var pr_sx_gm: u64;                  // lanes stopped at a missing nonce after a taken entry
+var pr_sx_ex: u64;                  // lanes taken to their end
+var pr_sx_gj: u64;                  // the nonces those gaps skip, summed
+                // vt_n_build_gas at its start
 var vt_n_lane_steps: u64;          // entries a selection visited (all selections)
 var pr_acct: u64;                  // 64 scratch (state_account)
 var pr_xbuf: u64;                  // MP_MAXTX + 64 scratch
@@ -1298,6 +1306,8 @@ fn pr_lres(l: u64) -> u64 {
         return 0;
     }
     if pr_non[p] > st {
+        pr_sx_gs = pr_sx_gs + 1;
+        pr_sx_gj = pr_sx_gj + pr_non[p] - st;
         pr_gap_lane(l, p);
         return 0;
     }
@@ -1314,6 +1324,11 @@ fn pr_lstep(l: u64, s: u64) -> u64 {
     let ok = 0;
     if pr_out[s] != pr_pid && pr_mark[s] != pr_bid && pr_fly[s] == 0 {
         ok = pr_try(s);
+        if ok == 0 {
+            pr_sx_fail = pr_sx_fail + 1;
+        }
+    } else {
+        pr_sx_skip = pr_sx_skip + 1;
     }
     let n = pr_enx[s];
     if pr_live(s) == 0 {
@@ -1333,6 +1348,7 @@ fn pr_lstep(l: u64, s: u64) -> u64 {
             n = pr_lnext(pr_enx[n]);  // the same nonce again: taken already
         }
         if n == MP_NONE {
+            pr_sx_ex = pr_sx_ex + 1;
             return ok;
         }
         if pr_non[n] == v + 1 {
@@ -1342,6 +1358,8 @@ fn pr_lstep(l: u64, s: u64) -> u64 {
             }
             pr_hpush(l, n);
         } else {
+            pr_sx_gm = pr_sx_gm + 1;
+            pr_sx_gj = pr_sx_gj + pr_non[n] - v;
             pr_gap_lane(l, n);
         }
         return ok;
@@ -2124,6 +2142,13 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
 
 fn pr_select(ts_ms: u64, view: u64) -> u64 {
     pr_nsel = 0;
+    pr_sx_fail = 0;
+    pr_sx_skip = 0;
+    pr_sx_gas0 = vt_n_build_gas;
+    pr_sx_gs = 0;
+    pr_sx_gm = 0;
+    pr_sx_ex = 0;
+    pr_sx_gj = 0;
     pr_ccgen = pr_ccgen + 1;            // a new parent: no cached balance holds
     if mp_live == 0 {
         return 0;

@@ -95,6 +95,21 @@ var vr_hold: u64;                  // 1 while the RPC holds
 var vr_n_hold: u64;                // times it started holding
 var vr_hold_t: u64;                // when it started (us)
 var vr_hold_us: u64;               // time held, before the current hold (us)
+// TL_HOLD_SEL=1 (default 0: every pending entry, as before) makes the hold
+// count what the next proposal can select: the pending entries less the
+// transactions of this validator's own blocks not finalized yet (vr_infl),
+// which stay pending here until their block commits (rpool_on_block) but
+// no build of ours can take again. Counted whole, a block of ours in
+// flight held the RPC for its finalization's ~0.7 s while the pool's
+// selectable part was a block smaller, and a second block of ours in a
+// row found what intake the hold had kept out missing.
+var vr_k_hsel: [u8; 16] = "TL_HOLD_SEL=";
+var vr_hold_sel: u64;
+const VR_INF_N = 8;
+var vr_inf_h: [u64; VR_INF_N];     // own proposals: their heights (0: none)
+var vr_inf_t: [u64; VR_INF_N];     // and transactions
+var vr_inf_k: u64;
+var vr_infl: u64;                  // transactions of own proposals above the finalized tip
 fn vr_listen(port: u64) -> u64 {
     mp_enable();
     if rh_listen(port) != 0 {
@@ -104,6 +119,7 @@ fn vr_listen(port: u64) -> u64 {
     vr_hold_n = imp_env(bufaddr(vr_k_hold), 12, VR_HOLD);
     rfr_hold_ms = imp_env(bufaddr(vr_k_holdms), 15, VR_HOLD_MS);
     vr_gdeep = imp_env(bufaddr(vr_k_gdeep), 15, VR_GDEEP);
+    vr_hold_sel = imp_env(bufaddr(vr_k_hsel), 12, 0);
     vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, 2);
     // TL_SPLITVAL: the front workers share the fd table of the process
     // that starts them, so the mempool process starts them (node/spv.tl)
@@ -128,6 +144,14 @@ fn vr_hold_tick() -> u64 {
         return 0;
     }
     let p = pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1];
+    if vr_hold_sel == 1 {
+        let f = vr_inflight();
+        if f < p {
+            p = p - f;
+        } else {
+            p = 0;
+        }
+    }
     if vr_hold == 0 && p >= vr_hold_n {
         vr_hold = 1;
         vr_n_hold = vr_n_hold + 1;
@@ -141,6 +165,46 @@ fn vr_hold_tick() -> u64 {
         rfr_hold_set(0);
     }
     return vr_hold;
+}
+
+// vr_infl as the hold reads it: the validator process's (TL_SPLITVAL: the
+// shared control page) or this process's own.
+fn vr_inflight() -> u64 {
+    if spv_role == 2 {
+        return load64(spv_ctl + SPV_C_INFL);
+    }
+    return vr_infl;
+}
+
+// vr_infl again over the own proposals above tip (finalized height),
+// forgetting the rest (committed, or another block took their height),
+// and published for the mempool process.
+fn vr_inf_sum(tip: u64) -> u64 {
+    let n = 0;
+    let i = 0;
+    while i < VR_INF_N fuel VR_INF_N {
+        if vr_inf_h[i] != 0 && vr_inf_h[i] <= tip {
+            vr_inf_h[i] = 0;
+            vr_inf_t[i] = 0;
+        }
+        n = n + vr_inf_t[i];
+        i = i + 1;
+    }
+    vr_infl = n;
+    if spv_role == 1 {
+        store64(spv_ctl + SPV_C_INFL, n);
+    }
+    return n;
+}
+
+// An own proposal: height h, t transactions (node_propose); tip the
+// finalized height.
+fn vr_inf_note(h: u64, t: u64, tip: u64) -> u64 {
+    let i = vr_inf_k % VR_INF_N;
+    vr_inf_h[i] = h;
+    vr_inf_t[i] = t;
+    vr_inf_k = vr_inf_k + 1;
+    return vr_inf_sum(tip);
 }
 
 // The time held so far (ms), the current hold included.
@@ -675,6 +739,9 @@ const SPV_C_OPS = 88;
 const SPV_C_GDROP = 96;       // gin records refused (consensus)
 const SPV_C_TIP = 104;        // the mempool process's RPC head
 const SPV_C_PID = 112;
+const SPV_C_PEND = 120;       // the RPC pool's pending and queued entries (mempool process)
+const SPV_C_QUE = 128;
+const SPV_C_INFL = 136;       // vr_infl (the validator process's, for the hold)
 
 fn spv_mmap(n: u64) -> u64 {
     let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);

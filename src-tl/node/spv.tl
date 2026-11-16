@@ -356,6 +356,8 @@ fn spv_child() -> u64 {
         }
         did = did + spv_gin_drain();
         node_intake(imp_now_ms());
+        store64(spv_ctl + SPV_C_PEND, pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1]);
+        store64(spv_ctl + SPV_C_QUE, pl_cn[2 * PL_QUEUED] + pl_cn[2 * PL_QUEUED + 1]);
         if did > 0 || vr_n_req + vg_n_iq_adm + vr_n_fr != req0 {
             busy = busy + (imp_now_us() - t0);
             idle = 0;
