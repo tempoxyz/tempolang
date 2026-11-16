@@ -681,6 +681,7 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
         if_par_veto = 1;
     }
     let r = bk_state_begin_block(number, parent_root32);
+    exec_par_amclear();          // node/handler_par_tail.tl's account memo
     if pax_wl == 1 {
         pax_lg_begin(r);         // exec/par_ahead.tl's write log
     }
@@ -704,6 +705,7 @@ fn state_abort() -> u64 {
     }
     tc_on = 0;
     let r = bk_state_abort();
+    exec_par_amclear();
     if pax_wl == 1 {
         pax_lg_abort();
     }

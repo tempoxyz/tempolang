@@ -172,6 +172,20 @@ done
 TL_NOCOW=2 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "nocow canary: caught (all_ok=$c)"; else echo "nocow canary: NOT caught"; fail=1; fi
+# the committer's account memo (node/handler_par_tail.tl px_am): reads
+# taken by one compare (parx_amhit>0), the chain as sequential; with
+# TL_PARX_OWN=3 every read of an address the memo holds answers a wrong
+# nonce, which must be refused (parx_amhit=0, more records run again) and
+# the chain still match
+TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
+am=$(sum parx_amhit "$OUT/x"); inv0=$(sum parx_inv "$OUT/x")
+echo "parx memo: all_ok=$(sum all_ok "$OUT/x") parx_amhit=$am parx_inv=$inv0"
+blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx memo: blk lines differ from sequential"; fail=1; }
+[ "${am:-0}" -gt 0 ] || { echo "parx memo: parx_amhit is 0"; fail=1; }
+TL_PARX_OWN=3 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null
+c=$(sum all_ok "$OUT/xcan"); ca=$(sum parx_amhit "$OUT/xcan"); ci=$(sum parx_inv "$OUT/xcan")
+echo "memo canary: all_ok=$c parx_amhit=$ca parx_inv=$ci"
+if [ "${c:-0}" = 1201 ] && [ "${ca:-1}" = 0 ] && [ "${ci:-0}" -gt "${inv0:-0}" ]; then echo "memo canary: refused"; else echo "memo canary: NOT refused"; fail=1; fi
 TL_PX_FAN=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/x" 2> /dev/null
 ok=$(sum all_ok "$OUT/x"); rep=$(sum parx_rep "$OUT/x")
 fan=$(sed -n 's/^PXFAN m=4 s=4 h=\([0-9,]*\) .*/\1/p' "$OUT/x" | tr ',' '\n' | awk '{ s += $1 } END { print s + 0 }')

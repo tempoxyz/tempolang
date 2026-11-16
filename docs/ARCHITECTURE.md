@@ -1567,6 +1567,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler_par.tl` | `px_fdg` | px_fd is 0 or the 96 * PX_FDMAX-byte mapping exec_par_begin made (its only assignment); halts on 0 |
 | `src-tl/node/handler_par.tl` | `px_tfg` | px_tf is 0 or the PX_TFB / 8-byte mapping exec_par_begin made (its only assignment); halts on 0 |
 | `src-tl/node/handler_par_tail.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, allocated here at 8 * PX_ON bytes |
+| `src-tl/node/handler_par_tail.tl` | `exec_par_fan_put` | prints the TL_PX_FAN counters at px_fan (4096 bytes, nd_alloc) when set |
+| `src-tl/node/handler_par_tail.tl` | `px_hk_put` | prints the top 16 of px_hk (16384 x 64 bytes, nd_alloc) when set |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
 | `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |

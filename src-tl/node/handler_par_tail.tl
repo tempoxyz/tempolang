@@ -532,7 +532,12 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
             if k == PX_R_ACCT && load64(p + 32) != IF_OK {
                 kind = PX_R_EXISTS;      // a slot write may make a missing account
             }
-            if px_wread(kind, a, s) == 0 {
+            if k == PX_R_ACCT && px_oon == 1 && px_omode != 2 && px_am_hit(p) == 1 {
+                // the account as the committer last checked it in this
+                // block, written by nobody since (px_am): one compare
+                k = 0;
+                px_amhit = px_amhit + 1;
+            } else if px_wread(kind, a, s) == 0 {
                 k = 0;
                 px_skip = px_skip + 1;
             } else if px_ow != 0 && (k != PX_R_SLOT || (load64(p + 112) & 1) != 1) && px_oread(kind, a, s, px_ow) == 0 {
@@ -568,6 +573,9 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
             }
             if st == IF_OK && (if_nonce != load64(p + 40) || hd_eq(t, p + 48, 32) == 0 || hd_eq(t + 32, p + 80, 32) == 0) {
                 return px_why(p);
+            }
+            if st == IF_OK && px_oon == 1 {
+                px_am_fill(p);
             }
         } else if k == PX_R_SLOT {
             if px_rslot(p, t, dk) != 0 {
@@ -1027,7 +1035,7 @@ var px_odn: u64;              // 1: a destruction was noted this window (a slot 
 var px_oon: u64;              // 1: this window's notes hold
 var px_ocur: u64;             // writer of the node writes now (0: the committer)
 var px_ow: u64;               // the record being taken: its worker + 1 (0: check every read)
-var px_omode: u64;            // TL_PARX_OWN: 0 off, 1 on, 2 canary (every plain read skipped)
+var px_omode: u64;            // TL_PARX_OWN: 0 off, 1 on, 2 canary (every plain read skipped), 3 px_am's canary (px_am_hit)
 var px_oskip: u64;            // reads not checked (exec_par_ostat 0)
 var px_ochk: u64;             // reads checked under TL_PARX (1)
 var px_ooff: u64;             // windows whose notes went off (2)
@@ -1102,6 +1110,9 @@ fn px_nonce_set(sender: u64) -> u64 {
     if i == 4 {
         return px_nspecbad;
     }
+    if i == 5 {
+        return px_amhit;
+    }
     return px_ooff;
 }
 
@@ -1126,6 +1137,7 @@ fn px_nonce_set(sender: u64) -> u64 {
     px_onn = 0;
     px_odn = 0;
     px_oon = 0;
+    exec_par_amclear();
     if on == 1 && px_omode != 0 {
         px_oon = 1;
     }
@@ -1142,6 +1154,7 @@ fn px_nonce_set(sender: u64) -> u64 {
     }
     px_oon = 0;
     px_ow = 0;
+    exec_par_amclear();
     return 0;
 }
 
@@ -1197,6 +1210,9 @@ fn px_oother(h: u64, w1: u64) -> u64 {
 // a slot (k32 nonzero), else what 0 the account's fields or code, 1 its
 // destruction, 2 its config commitment.
 @pre(a20 < TP_ADDR_MAX) fn exec_par_onote(a20: u64, k32: u64, what: u64) -> u64 {
+    if k32 == 0 && px_am != 0 {
+        px_am_drop(a20);
+    }
     if px_oon == 0 {
         return 0;
     }
@@ -1253,6 +1269,102 @@ fn px_oother(h: u64, w1: u64) -> u64 {
         return px_oother(px_wh(a20, 0, 4), w1);
     }
     return px_oother(px_wh(a20, 0, 1), w1);
+}
+
+// ---- the committer's account memo (TL_PARX, with the window owners) ----
+// A handful of system accounts (the fee manager 0xfeec, 0xaaaaaaaa,
+// pathUSD, the nonce precompile) are read by nearly every record, and the
+// committer's own runs, system transactions and delta-window sums write
+// them as PX_OFOR: from there to the window's end each of those reads was
+// a full check (px_oread's hash and probe, then the node's). px_am keeps,
+// per address, the account as a full check last found it (status IF_OK,
+// load_failed, live_empty, nonce, balance, code hash): a later read that
+// answers the same is taken with one compare, with no hash and no probe.
+// An entry holds only while nothing wrote the account since it was filled:
+// every node write of an account's fields, code, destruction or config
+// commitment drops it (exec_par_onote, which par_ahead.tl's log hooks call
+// for every node write while the window's notes hold), and the whole memo
+// goes at every block's start and abort (node/rpc_trace_state.tl: an
+// aborted block puts the node back without a write to note) and whenever
+// the notes start or go off. A read that answers otherwise falls through
+// to the full check, which refuses it. Slot writes leave an existing
+// account's fields as they were, so they keep its entry.
+const PX_AMN = 256;           // entries (a power of 2), 128 bytes each, direct-mapped
+var px_am: u64;               // 0: none yet
+var px_amep: u64;             // the memo's epoch: an entry holds when its word 0 equals it
+var px_amhit: u64;            // reads the memo took (exec_par_ostat 5)
+var px_amoff: u64;            // 1: the epoch ran out, no entry holds
+
+@total fn exec_par_amclear() -> u64 {
+    if px_amep < 4611686018427387904 {
+        px_amep = px_amep + 1;
+    } else {
+        px_amoff = 1;         // never in practice: the memo off from here
+    }
+    return 0;
+}
+
+fn px_am_ix(a20: u64) -> u64 {
+    let x = load64(a20) ^ load64(a20 + 12);
+    return px_am + 128 * (wmul(x ^ (x >> 29), 11400714819323198485) >> 56);
+}
+
+// 1 when the R_ACCT read at p answers what the memo holds for its address
+fn px_am_hit(p: u64) -> u64 {
+    if px_am == 0 || px_amoff == 1 || load64(p + 32) != IF_OK {
+        return 0;
+    }
+    let e = px_am_ix(p + 8);
+    if px_omode == 3 && load64(e) == px_amep && load64(e + 8) == load64(p + 8) && load64(e + 16) == load64(p + 16) && load64(e + 24) == load64(p + 20) {
+        // TL_PARX_OWN=3, the memo's canary: every read of an address it
+        // holds answers a wrong nonce, which the memo and then the full
+        // check must refuse (parx_amhit 0, the record run again)
+        store64(p + 40, load64(p + 40) + 1);
+    }
+    if load64(e) != px_amep || load64(e + 8) != load64(p + 8) || load64(e + 16) != load64(p + 16) || load64(e + 24) != load64(p + 20) {
+        return 0;
+    }
+    if load64(e + 32) != load64(p + 112) || load64(e + 40) != load64(p + 120) || load64(e + 48) != load64(p + 40) {
+        return 0;
+    }
+    if hd_eq(e + 56, p + 48, 32) == 0 || hd_eq(e + 88, p + 80, 32) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// The R_ACCT read at p just passed its full check with status IF_OK.
+fn px_am_fill(p: u64) -> u64 {
+    if px_am == 0 {
+        px_am = nd_alloc(128 * PX_AMN);
+        let z = 0;
+        while z < PX_AMN fuel PX_AMN {
+            store64(px_am + 128 * z, 0);
+            z = z + 1;
+        }
+        if px_amep == 0 {
+            px_amep = 1;
+        }
+    }
+    let e = px_am_ix(p + 8);
+    store64(e + 8, load64(p + 8));
+    store64(e + 16, load64(p + 16));
+    store64(e + 24, load64(p + 20));
+    store64(e + 32, load64(p + 112));
+    store64(e + 40, load64(p + 120));
+    store64(e + 48, load64(p + 40));
+    ev_move(e + 56, p + 48, 32);
+    ev_move(e + 88, p + 80, 32);
+    store64(e, px_amep);
+    return 0;
+}
+
+fn px_am_drop(a20: u64) -> u64 {
+    let e = px_am_ix(a20);
+    if load64(e + 8) == load64(a20) && load64(e + 16) == load64(a20 + 8) && load64(e + 24) == load64(a20 + 12) {
+        store64(e, 0);
+    }
+    return 0;
 }
 
 // The next record taken is worker w1 - 1's (0: none, every read checked).

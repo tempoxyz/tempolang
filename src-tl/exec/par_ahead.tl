@@ -161,7 +161,7 @@ var pax_k12: [u8; 16] = "TL_PARX_OWN=";
 var pax_k13: [u8; 16] = "TL_PARX_SPEC=";
 var pax_k14: [u8; 16] = "TL_PX_FAN=";
 var pax_spec: u64;           // TL_PARX_SPEC (default 1): workers speculate a sender's nonce (handler.tl exec_par_run)
-var pax_lbl5: [u8; 32] = " parx_spec= parx_specbad=";
+var pax_lbl5: [u8; 40] = " parx_spec= parx_specbad= parx_amhit=";
 var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
@@ -1716,6 +1716,8 @@ fn pax_summary() -> u64 {
     put_num(exec_par_ostat(3));
     pax_put5(11, 14);
     put_num(exec_par_ostat(4));
+    pax_put5(25, 12);
+    put_num(exec_par_ostat(5));
     pax_sched_put();
     exec_par_fan_put();
     return 0;
@@ -1733,11 +1735,11 @@ fn pax_summary() -> u64 {
     return 0;
 }
 
-@pre(i <= 32 && n <= 32) fn pax_put5(i: u64, n: u64) -> u64 {
+@pre(i <= 40 && n <= 40) fn pax_put5(i: u64, n: u64) -> u64 {
     let j = 0;
-    while j < n fuel 32 {
+    while j < n fuel 40 {
         let x = i + j;
-        if x < 32 {
+        if x < 40 {
             put(pax_lbl5[x]);
         }
         j = j + 1;
