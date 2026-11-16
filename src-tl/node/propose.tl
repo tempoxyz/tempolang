@@ -2722,11 +2722,14 @@ fn pr_subblock(parent: u64, view: u64, ts: u64) -> u64 {
     imp_sb_rpos = 0;
     let keep = px_keep;
     let spec = px_spec_on;
+    let ho = px_hon;
     exec_par_keep(1);
     px_spec_on = 0;
+    px_hon = 0;
     imp_sb_rec = 1;
     let v = pr_subblock1(parent, view, ts);
     imp_sb_rec = 0;
+    px_hon = ho;
     px_spec_on = spec;
     exec_par_keep(keep);
     return v;

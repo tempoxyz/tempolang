@@ -4431,7 +4431,8 @@ fn imp_px_pf(k: u64) -> u64 {
 // a union (imp_sb_n > 0) replays the record imp_sb_rk holds for index k
 // (0: none) with every read checked against its own state
 // (exec_par_full), so a record only stands for a transaction whose every
-// read answers as it did in its builder; anything else runs here.
+// read answers as it did in its builder; anything else runs here. Records
+// carry no hints (px_hon off in the builder, ignored here).
 var imp_sb_rec: u64;
 var imp_sb_rbuf: u64;
 var imp_sb_rcap: u64;
@@ -4475,9 +4476,13 @@ fn imp_sb_run(k: u64, t: u64, env: u64) -> u64 {
 }
 
 fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
+    // a record's hints are its builder's node addresses: never offered here
+    let ho = px_hon;
+    px_hon = 0;
     exec_par_full(1);
     let r = exec_par_commit(imp_sb_rk[k], env);
     exec_par_full(0);
+    px_hon = ho;
     if r == IF_OK {
         imp_sb_rep = imp_sb_rep + 1;
         return IF_OK;
