@@ -430,13 +430,26 @@ fn vt_ctx_ok() -> u64 {
 var vt_n_mphint: u64;              // senders taken from the mempool
 var vt_n_rwhint: u64;              // of those, from a recovery worker's job
 var vt_hint_d: [u8; 32];           // the block the hints were made for
-@trusted("imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees); halts on 0 and on k >= IMP_MAX_TX") @span(return, 21) fn vtx_hint(k: u64) -> u64 {
-    if imp_hint == 0 || k >= IMP_MAX_TX { rt_fatal(70); return 0; }
-    return imp_hint + k * 21;
+@trusted("imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255") fn vtx_hint_flag(k: u64, v: u64) -> u64 {
+    if imp_hint == 0 || k >= IMP_MAX_TX || v > 255 { rt_fatal(70); return 0; }
+    store8(imp_hint + k * 21, v);
+    return 0;
 }
-@trusted("rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1; halts on 0") @span(return, RCW_SZ) fn vtx_rcw_res() -> u64 {
+@trusted("imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): bytes 1..21 of hint k, its sender; halts on 0 and on k >= IMP_MAX_TX") @span(return, 20) fn vtx_hint_from(k: u64) -> u64 {
+    if imp_hint == 0 || k >= IMP_MAX_TX { rt_fatal(70); return 0; }
+    return imp_hint + k * 21 + 1;
+}
+@trusted("e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0") @span(return, 20) fn vtx_sc_from(e: u64) -> u64 {
+    if e == 0 { rt_fatal(70); return 0; }
+    return e + 32;
+}
+@trusted("rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1: its word at 24, the job's IF_* result; halts on 0") fn vtx_rcw_code() -> u64 {
     if rcw_res == 0 { rt_fatal(70); return 0; }
-    return rcw_res;
+    return load64(rcw_res + 24);
+}
+@trusted("rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1: its bytes 32..52, the recovered sender; halts on 0") @span(return, 20) fn vtx_rcw_from() -> u64 {
+    if rcw_res == 0 { rt_fatal(70); return 0; }
+    return rcw_res + 32;
 }
 fn vt_mempool_hints(hdr: u64) -> u64 {
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
@@ -459,27 +472,26 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     let got = 0;
     let k = 0;
     while k < n fuel IMP_MAX_TX {
-        let h = vtx_hint(k);
-        mem_st8(h, 21, 0, 1);
+        vtx_hint_flag(k, 1);
         enc_init();
         vtx_enc_tx_2718(t0 + k);
         keccak256(wb, wp, mp_hh);
         let s = vtx_mp_find(mp_hh);
         if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
-            mem_st8(h, 21, 0, 0);
-            vtx_mem_copy(mem_at(h, 21, 1), pr_from + s * 32, 20);
+            vtx_hint_flag(k, 0);
+            vtx_mem_copy(vtx_hint_from(k), pr_from + s * 32, 20);
             got = wadd(got, 1);
         } else {
             // not classified (yet): the sender cache's (mempool.tl sc_get),
             // else the recovery worker's job for the entry
             let e = vtx_sc_get(mp_hh);
             if e != 0 {
-                mem_st8(h, 21, 0, 0);
-                vtx_mem_copy(mem_at(h, 21, 1), mem_at(e, SC_SZ, 32), 20);
+                vtx_hint_flag(k, 0);
+                vtx_mem_copy(vtx_hint_from(k), vtx_sc_from(e), 20);
                 got = wadd(got, 1);
-            } else if s < MP_N && vtx_rcw_state(s) == 1 && mem_ld64(vtx_rcw_res(), RCW_SZ / 8, 3) == IF_OK {
-                mem_st8(h, 21, 0, 0);
-                vtx_mem_copy(mem_at(h, 21, 1), mem_at(vtx_rcw_res(), RCW_SZ, 32), 20);
+            } else if s < MP_N && vtx_rcw_state(s) == 1 && vtx_rcw_code() == IF_OK {
+                vtx_hint_flag(k, 0);
+                vtx_mem_copy(vtx_hint_from(k), vtx_rcw_from(), 20);
                 got = wadd(got, 1);
                 vt_n_rwhint = wadd(vt_n_rwhint, 1);
             }
