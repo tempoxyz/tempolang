@@ -67,6 +67,12 @@ var dp_inited: u64;
 var dp_fee_mode: u64;     // 1: keep Tempo-fork fees, seed the pathUSD balance
 @range(140737488355328) var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
 
+// The scratch word dp_vw.
+@trusted("dp_vw is 0 or dp_init's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn dp_vwp() -> u64 {
+    if dp_vw == 0 { rt_fatal(99); return 0; }
+    return dp_vw;
+}
+
 fn dp_init() -> u64 {
     if dp_inited {
         return 0;
@@ -168,7 +174,7 @@ fn dp_emit_word(k: u64, sub: u64, n: u64) -> u64 {
     } else {
         j_hex_word(n, dp_vw);
     }
-    put_word(dp_vw);
+    put_word(dp_vwp());
     put('\n');
     return 0;
 }
@@ -177,7 +183,7 @@ fn dp_emit_addr_node(n: u64) -> u64 {
     j_hex_word(n, dp_vw);
     put('0');
     put('x');
-    dp_put_addr(dp_vw);
+    dp_put_addr(dp_vwp());
     return 0;
 }
 
@@ -188,7 +194,7 @@ fn dp_emit_hex(n: u64) -> u64 {
     } else {
         j_hex_word(n, dp_vw);
     }
-    put_word(dp_vw);
+    put_word(dp_vwp());
     return 0;
 }
 
@@ -292,10 +298,10 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         dp_emit_addr_node(j_key(pre, k));
         put(' ');
         j_hex_word(j_get(acct, K_NONCE), dp_vw);
-        put_word(dp_vw);
+        put_word(dp_vwp());
         put(' ');
         j_hex_word(j_get(acct, K_BALANCE), dp_vw);
-        put_word(dp_vw);
+        put_word(dp_vwp());
         put(' ');
         let code = j_get(acct, K_CODE);
         let cl = j_hex_len(code);
@@ -319,10 +325,10 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
             dp_emit_addr_node(j_key(pre, k));
             put(' ');
             j_hex_word(j_key(sto, s), dp_vw);
-            put_word(dp_vw);
+            put_word(dp_vwp());
             put(' ');
             j_hex_word(j_val(sto, s), dp_vw);
-            put_word(dp_vw);
+            put_word(dp_vwp());
             put('\n');
             s = s + 1;
         }
@@ -871,6 +877,21 @@ fn dp_dump_state() -> u64 {
     return 0;
 }
 
+// Entry r of dp_dump_slots' table sl: a 64-byte key and value.
+@trusted("dp_dump_slots' table sl holds only its st_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space") @span(sl, snb, return, 64) fn dp_slot_kv(sl: u64, snb: u64, r: u64) -> u64 {
+    let kw = dp_ld64(sl, snb, r);
+    if kw >= 140737488355328 || kw == 0 { rt_fatal(99); return 0; }
+    return kw;
+}
+
+// Key and value of a slot line.
+@span(kv, 64) fn dp_put_kv(kv: u64) -> u64 {
+    put_word(kv);
+    put(' ');
+    put_word(kv + 32);
+    return 0;
+}
+
 // Account a's m nonzero slot lines, sorted by key, through the snb = 8 * m + 8 byte table sl.
 @span(sl, snb) fn dp_dump_slots(a: u64, sl: u64, snb: u64, m: u64) -> u64 {
     if a >= SX_MAXA || m > J_STEPS || snb != 8 * m + 8 { rt_fatal(99); return 0; }
@@ -888,15 +909,11 @@ fn dp_dump_state() -> u64 {
     dp_sort(sl, snb, q, 1);
     let r = 0;
     while r < q fuel J_STEPS {
-        let kw = dp_ld64(sl, snb, r);
-        if kw >= 140737488355328 { rt_fatal(99); return 0; }
         dp_puts(DP_SLOT);
         put(' ');
         dp_put_addr(acct_addr(a));
         put(' ');
-        put_word(kw);
-        put(' ');
-        put_word(kw + 32);
+        dp_put_kv(dp_slot_kv(sl, snb, r));
         put('\n');
         r = r + 1;
     }
