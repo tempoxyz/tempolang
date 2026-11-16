@@ -202,6 +202,12 @@ fi
 # STREAM (a build budget in ms, 0 the default one: "Z <ms>", so each
 # proposal's selection goes to the GOSSIP peers before it executes and they
 # rebuild the block meanwhile, node/val_glue.tl)
+# OVERLAP (1: "O 1", the speculative child's selection streamed while it
+# executes, and a rebuilt streamed block forked on at once: val_glue.tl
+# vg_co; turns STREAM on)
+if [ -n "${OVERLAP:-}" ]; then
+  { echo "O $OVERLAP"; cat "$J.node"; } > "$J.node.o" && mv "$J.node.o" "$J.node"
+fi
 if [ -n "${STREAM:-}" ]; then
   { echo "Z $STREAM"; cat "$J.node"; } > "$J.node.z" && mv "$J.node.z" "$J.node"
 fi

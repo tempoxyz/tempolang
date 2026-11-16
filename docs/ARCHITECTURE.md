@@ -180,6 +180,7 @@ document until it has them.
 | Span accessors carry lengths: every pointer the checker reads through `span_ld*`/`span_st*`/`span_sl` in exec, the validator's networking and consensus, and parallel replay comes from a getter or parameter whose `@span` names its length (exec/par_ahead.tl tables and write-log entries, net/resolver.tl 4 MiB block buffers, exec/tempo.tl write-back lists, drivers, consensus/proto), so a wrong length is a compile error (code 65) instead of an unchecked access | tlc check0: 0 code-65 violations in 15 exec build lists (3 runs), 9 consensus/proto lists and the validator (3 runs; 95 code-78 reports, unchanged); src-tl 88,793 of 280,210 function lines checked (31.7%), 8,427 `@trusted` (3.0%, from 6,643 on main: 1,021 trusted functions from 696, the getters that state each length) | [#556](https://github.com/tempoxyz/tempolang/pull/556) | pending | Hand: scripts/meter.sh --check; tlc check0 per build list; node-follow and validator build with checks; scripts/test.sh GROUP=evm, drivers, node; tests/node/run.sh node vectors ok (4732 lines) |
 | Word loads and stores take 32-byte spans: word.tl's `w_ld`/`w_st` drop `@trusted` for `@span(a, 32)`/`@span(d, 32)`, so every limb access in exec, the node and the drivers is proven; EVM stack operands come from ev_loop's stack span (`ev_step`, `ev_arith`, `ev_flow` take `stk`, operand k at `stk + EV_SLO - 32(k + 1) + 32 * cf_sp`, inside EV_STKB by `@range(2048)` cf_sp), the scratch through `w_s` (`*_s` helpers over `@span(s, 1024)`), accounts through `sx_addrp`/`sx_balp`, authorizations through `tz_authj`, parallel undo rows through `px_urp`; the statetest, wordtest and dump scratch words are static 32-byte arrays | src-tl/exec 21,289 -> 21,328 checked function lines, `@trusted` 1,646 -> 1,668 lines (1,035 -> 1,040 functions; scripts/meter.sh); EVM bench (scripts/bench-evm.sh workloads, interleaved best of 25): arith +1.2% / -0.1%, kecc -0.6%, mem +0.2%, sstore -0.8% (control 0.3%) | [#561](https://github.com/tempoxyz/tempolang/pull/561) | - | local: scripts/meter.sh --check, tests/safety reject_word_* (4), scripts/test.sh core, drivers, oracle, lang2, node, fee, tlnet |
 | The validator driver checks (drivers/sx_validator.tl leaves `@legacy`) | drivers 3,588 of 33,499 function lines checked (10.7%, from 1,165, 3.5%); sx_validator.tl 33 `@trusted` lines of 3,205 (1.0%: fsync, clock_gettime, sys_argv and the still-`@legacy` node/val_glue.tl hooks); src-tl 91,556 of 283,621 (32.3%, from 31.4%). The network block path sb_parse / vd_on_block / vd_block_epoch / vd_on_notar / vd_on_bf / vd_on_srcert takes `@span(b, n)` from the receive buffer (mem_sl of np_g_buf), the arena pointer globals became fixed arrays, and tests/safety reject_val_* show an out-of-span (b, n) read in that path is a compile error | (this PR) | (pending) | scripts/meter.sh |
+| The validator glue checks (node/val_glue.tl leaves `@legacy`; drivers/sx_validator.tl's vd_argcpy and vd_node_* forwarders drop `@trusted`) | node 9,510 of 67,267 function lines checked (14.1%, from 6,779, 10.1%); val_glue.tl 0 checker violations (from 1,015 with `@legacy` dropped); its trust is 9 counted arena/syscall accessors and one forwarder per call into a still-`@legacy` node file (68 `vgl_*`); vd_argcpy copies through vd_argv's `@span(return, 4097)`, node_propose passes vt_rawb(s, vt_len[s]) spans to rv_store / sb_parse; src-tl 94,569 of 284,477 (33.2%, from 32.3%), 1,124 `@trusted` functions (from 1,056); tests/safety reject_val_view_next and reject_val_iq_len show the removed view and queue-length guards are compile errors | (this PR) | (pending) | scripts/meter.sh |
 
 Unreferenced (no number here, or no run on record):
 
@@ -1333,16 +1334,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
 | `src-tl/drivers/gen0.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_sync` | node/val_glue.tl's node_sync (@legacy, not checked yet): the sync hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_commit` | node/val_glue.tl's node_sync_commit (@legacy, not checked yet): the sync commit hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_boundary` | node/val_glue.tl's node_boundary (@legacy, not checked yet): the boundary hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_stop` | node/val_glue.tl's node_stop (@legacy, not checked yet): the shutdown hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_start` | node/val_glue.tl's node_start (@legacy, not checked yet): the startup hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_intake` | node/val_glue.tl's node_intake (@legacy, not checked yet): the intake hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_idle` | node/val_glue.tl's node_idle (@legacy, not checked yet): the idle hook |
-| `src-tl/drivers/sx_validator.tl` | `vd_node_tx_in` | node/val_glue.tl's node_tx_in (@legacy, not checked yet): the transaction hook |
 | `src-tl/drivers/sx_validator.tl` | `vd_argv` | sys.tl's sys_argv (not checked yet): argument i as a new 4097-byte arena string |
-| `src-tl/drivers/sx_validator.tl` | `vd_argcpy` | sys_argv returns its own 4097-byte arena buffer (sys_n <= 4096, checked here); the copy reads only bytes 0..sys_n of it, stops at dn, and halts when no 0 is found |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/sx_validator.tl` | `vd_clock` | clock_gettime(2) syscall: writes the 16 bytes at ts |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
@@ -1502,9 +1494,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_g_snd` | pax_snd is 0 or pax_init's fk_alloc(64) (its only assignment); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_shm` | mmap(2) of n bytes, shared and anonymous; 0 on failure |
 | `src-tl/exec/par_ahead.tl` | `pax_env_read` | open, read and close of /proc/self/environ into the caller's cap bytes at b |
+| `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the pax_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte pax_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_ent` | pax_lg_at: pax_lgm maps 2 * PAX_LOGCAP bytes; halts unless e >= pax_lgm and the n bytes at e - pax_lgm lie inside them |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32, or 0) |
+| `src-tl/exec/par_ahead.tl` | `pax_ahown` | import.tl's imp_ah_own of a log entry's address (20 bytes) and slot (32, or 0) |
+| `src-tl/exec/par_ahead.tl` | `pax_ahnote` | import.tl's imp_ah_note: the writes of the record at rec (pax_par_run's, in this worker's region) as this worker's own |
+| `src-tl/exec/par_ahead.tl` | `pax_ahbegin` | import.tl's imp_ah_begin: the worker's own-write table emptied for window g |
 | `src-tl/exec/par_ahead.tl` | `pax_getenv` | import.tl's imp_px_getenv: the decimal value of variable key (klen bytes) in the n environment bytes at e, else def |
 | `src-tl/exec/par_ahead.tl` | `pax_read` | open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable |
 | `src-tl/exec/par_ahead.tl` | `pax_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
@@ -1517,6 +1513,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
 | `src-tl/exec/par_ahead.tl` | `pax_fork` | fork(2): the child's pid, 0 in the child |
+| `src-tl/exec/par_ahead.tl` | `pax_clonep` | clone(2) CLONE_PARENT   SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it |
+| `src-tl/exec/par_ahead.tl` | `pax_getpid` | getpid(2) |
+| `src-tl/exec/par_ahead.tl` | `pax_pdeath` | import.tl's imp_pdeath: PR_SET_PDEATHSIG SIGKILL, exiting when pp is no longer the parent |
+| `src-tl/exec/par_ahead.tl` | `pax_kill` | kill(2) SIGKILL of pid |
 | `src-tl/exec/par_ahead.tl` | `pax_reap` | kill(2) SIGKILL of pid, then wait4(2) into import.tl's imp_px_st, retried on EINTR |
 | `src-tl/exec/par_ahead.tl` | `pax_dead` | import.tl's imp_px_dead: wait4(2) WNOHANG on worker w |
 | `src-tl/exec/par_ahead.tl` | `pax_us` | import.tl's imp_px_us: the monotonic clock in microseconds |
@@ -1928,7 +1928,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler_key.tl` | `hd_kct` | hd_kc_topic is 0 or the 32-byte nd_alloc of hd_kc_init (its only assignment); halts on 0 |
 | `src-tl/node/handler_par.tl` | `px_fdg` | px_fd is 0 or the 96 * PX_FDMAX-byte mapping exec_par_begin made (its only assignment); halts on 0 |
 | `src-tl/node/handler_par.tl` | `px_tfg` | px_tf is 0 or the PX_TFB / 8-byte mapping exec_par_begin made (its only assignment); halts on 0 |
-| `src-tl/node/handler_par_tail.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, allocated here at 8 * PX_ON bytes |
+| `src-tl/node/handler_par_tail.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, or the ones px_olg lists, both allocated here (8 * PX_ON, 8 * PX_OLOG bytes) |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
 | `src-tl/node/import.tl` | `cr_slowdown` | nanosleep of a 2 ms timespec in cr_sl |
@@ -1999,9 +1999,86 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
 | `src-tl/node/val_glue.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to arena_alloc(n + 64) / n + 64 (the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
+| `src-tl/node/val_glue.tl` | `vga_vtpar` | vt_par is the VT_N * 32-byte arena block vt_init allocated (voter.tl, its only assignment; the arena never frees); halts on 0 and on s >= VT_N |
+| `src-tl/node/val_glue.tl` | `vga_nap` | nanosleep(2) syscall: reads the 16-byte timespec at ts |
+| `src-tl/node/val_glue.tl` | `vga_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/node/val_glue.tl` | `vg_gkey` | vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX |
 | `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block node_gossip_tx allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
+| `src-tl/node/val_glue.tl` | `vgb_blk` | each block is 0 or the block of its size made at its only assignment, never freed: vg_st_tx and vg_st_rx nd_alloc(VG_ST_CAP) in vg_st_init, vg_sb_tx nd_alloc(VG_SB_CAP), vg_sb_rq nd_alloc(VG_ST_CAP) and vg_sb_buf nd_alloc(VG_SB_NMAX * VG_SB_CAP) in vg_sb_init; halts on 0, on another w and on n past the block's size |
+| `src-tl/node/val_glue.tl` | `vgb_job` | rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0 |
+| `src-tl/node/val_glue.tl` | `vgb_from` | pr_from is 0 or the MP_N * 32-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on 0 and on s >= MP_N |
 | `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
+| `src-tl/node/val_glue.tl` | `vgc_v32` | vt_dig (VT_N * 32 bytes), vt_tip and vt_ctx_leader (32 bytes each) are assigned only in vt_init (run here when it has not run), to arena_alloc of those sizes (the arena never frees); halts on k > VT_N + 1 or a 0 pointer |
+| `src-tl/node/val_glue.tl` | `vgc_fx` | pr_fx is 0 or the PR_FX_SZ-byte shared mapping pr_fork made (its only assignment, never unmapped); halts on 0 |
+| `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
+| `src-tl/node/val_glue.tl` | `vgl_enc_list_begin` | node/rlp.tl's enc_list_begin (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_enc_list_end` | node/rlp.tl's enc_list_end (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_enc_str` | node/rlp.tl's enc_str (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_enc_u64` | node/rlp.tl's enc_u64 (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_get_dec` | node/vectors.tl's get_dec (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_get_hex` | node/vectors.tl's get_hex (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_get_tag` | node/vectors.tl's get_tag (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_now_ms` | node/import.tl's imp_now_ms (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_now_us` | node/import.tl's imp_now_us (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_px_summary` | node/import.tl's imp_px_summary (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_imp_st_summary` | node/import.tl's imp_st_summary (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mem_copy` | node/rlp.tl's mem_copy (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_add` | node/mempool.tl's mp_add (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_find` | node/mempool.tl's mp_find (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_open` | node/mempool.tl's mp_open (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_mp_poll` | node/mempool.tl's mp_poll (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_nfin_init` | node/fin.tl's nfin_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_nfin_learn` | node/fin.tl's nfin_learn (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_begin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_end` | node/propose.tl's pr_end (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_fork` | node/propose.tl's pr_fork (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_fx_sel` | node/propose.tl's pr_fx_sel (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_fx_reap` | node/propose.tl's pr_fx_reap (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_fx_take` | node/propose.tl's pr_fx_take (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_init` | node/propose.tl's pr_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_preclassify` | node/propose.tl's pr_preclassify (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_sb_take` | node/propose.tl's pr_sb_take (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_sp_build` | node/propose.tl's pr_sp_build (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_spec` | node/propose.tl's pr_spec (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_pr_subblock` | node/propose.tl's pr_subblock (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_account` | node/state_store.tl's prestate_account (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_reset` | node/state_store.tl's prestate_reset (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_prestate_slot` | node/state_store.tl's prestate_slot (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_rcw_dispatch` | node/propose.tl's rcw_dispatch (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_rcw_start` | node/propose.tl's rcw_start (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_read_in` | node/vectors.tl's read_in (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_skip_line` | node/vectors.tl's skip_line (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_skip_sp` | node/vectors.tl's skip_sp (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_sn_init` | node/snap.tl's sn_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_snap_write` | node/snap_stub.tl's snap_write (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_spv_gin_put` | node/spv.tl's spv_gin_put (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_spv_pump` | node/spv.tl's spv_pump (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_spv_start` | node/spv.tl's spv_start (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_state_root` | node/state_store.tl's state_root (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_state_sload` | node/state_store.tl's state_sload (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vpx_hand` | node/vpx.tl's vpx_hand (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vpx_init` | node/vpx.tl's vpx_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vpx_want` | node/vpx.tl's vpx_want (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vpx_wm_tick` | node/vpx.tl's vpx_wm_tick (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_gossip_in_job` | node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_listen` | node/val_rpc.tl's vr_listen (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_poll_until` | node/val_rpc.tl's vr_poll_until (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_anchor` | node/voter.tl's vt_anchor (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_at` | node/voter.tl's vt_at (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_init` | node/voter.tl's vt_init (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_node_block` | node/voter.tl's node_block (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_node_certify` | node/voter.tl's node_certify (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_node_finalized` | node/voter.tl's node_finalized (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_node_verify` | node/voter.tl's node_verify (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_path` | node/voter.tl's vt_path (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vt_rewind` | node/voter.tl's vt_rewind (@legacy, not checked yet) |
 | `src-tl/proto/dkg.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |
 | `src-tl/proto/dkg_reshare.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |
@@ -2851,6 +2928,48 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   unknown and the rebuild recovered each signature in turn or failed, and
   on four tl validators at 30k tx/s most rebuilds missed. " stream fail
   parse/parent/build/seal/missn" splits the misses on the node line.
+- **Overlapped build and verification** ("O 1" on the node input;
+  tl-validator-full.sh OVERLAP, scripts/mixnet/up.sh TL_OVERLAP; tl to tl
+  only, off by default). Why a view's build and its parent's consensus add
+  up: with TL_TRACE on four tl validators, the proposal of view v goes out
+  (p), each peer receives and executes it (v to w, 107 ms p50 on a 5-core
+  Hand at 14k tx/s), votes at once (n is within 2 ms of w) and holds the
+  notarization some 20 ms later (k), and finalization follows within
+  about 50 ms (f). The next leader is not known before that notarization
+  (its seed comes with it), so every validator forks a speculative build
+  of v + 1 as soon as it has verified v (vg_spec_want after node_verify;
+  the fork 227 ms after p at p50, its verification done at 187 ms), and
+  the leader's node_propose, called at the notarization, waits for that
+  child (wait_us). The block interval is therefore the parent's delivery
+  and re-execution at the next leader followed by the next build, one
+  after the other: the votes add tens of milliseconds, not 200, and the
+  cadence (VG_BLOCK_MS) does not bind under load (lead = the build time
+  up to half of it; pace_ms on 17 of 157 loaded proposals, and "T 0" made
+  idle validators propose empty blocks without raising landed tx/s). A
+  build of v + 1 needs v's post-state, which a peer has only once it has
+  executed v, so the overlap moves that execution earlier rather than
+  skipping it: the speculative child (propose.tl pr_fx_child with
+  pr_fx_st) runs pr_begin and pr_end as a streaming leader does and,
+  between them, leaves its selection in the shared mapping (PR_FX_SEL;
+  every transaction with its bytes, since peers mostly lack what our RPC
+  took: VG_ST_CAP is 8 MiB). Once the view's seed names us its leader the
+  glue streams it (vg_co_send; node_propose first waits up to 300 ms for
+  it), so the peers rebuild v while we execute it, and a peer that rebuilt
+  a streamed block forks its own build of v + 1 on it at once (vg_co_want)
+  instead of after v arrives and verifies. The proposal still verifies as
+  every streamed one does (the digest the peer built, else a full
+  verification), so no validity rule changes; a stream from a validator
+  that does not lead is never sent, since peers rebuild the first stream
+  of a view they get. q/bj-cons-overlap.sh measures it (arms main and co,
+  the overlap function: per view the next leader's readiness, notarization,
+  build start and proposal against the parent's proposal). On the Hand
+  (5 cores, shared) it did not raise blocks/s: every validator then
+  executes each block twice at once (its rebuild and its speculative
+  child), the leader's child overran twice its budget, which cuts a
+  streaming build, and the peers' rebuilds matched the proposal for 6 to
+  14 of some 50 rebuilt blocks per validator. tests/node/tlnet/run.sh
+  TLNET_OVERLAP=1 runs the localnet with it. Under TL_SUBBLK it stays off,
+  as speculative builds do.
 - **Speculative builds across epochs**: views count from 0 again in each
   epoch, so vg_spec_want compares the epoch first; comparing the views
   alone kept every speculative build off from an epoch's first view until
@@ -5358,6 +5477,69 @@ workers and windows of 16 and 1024 blocks, waiting for records and not
 (blk lines identical, all_ok=1201, parx_forks=1; one worker waited for
 replays all 728 transactions, more workers conflict on that run's shared
 accounts), and TL_PAR_CANARY=1 with two workers breaks it.
+Persistent forking and short windows (TL_PX_PERSIST, default 0;
+exec/par_ahead.tl pax_tree, pax_spawn, pax_adapt). The committer's first
+window used to fork every worker itself: each fork copies its page tables
+(a loaded Moderato snapshot is many GB mapped), about 12% of the
+committer's CPU with 14 workers. With TL_PX_PERSIST=1 the committer forks
+worker 0 alone and the workers fork the rest in a doubling tree, each with
+CLONE_PARENT so it is still the committer's child (reaped and killed by
+it as before) and each with PR_SET_PDEATHSIG, so they die with it (the
+default forks never set it). Each pid goes to a shared slot before its
+forker does anything else; a failed fork, or a forker gone before giving
+its child's pid, fails the start like a failed fork. pax_stop signals every
+worker before waiting for any, so their exits run side by side. Most
+committer reruns were refused records (parx_inv), not late ones: a worker
+sees other workers' writes only at a window's end, so a record goes
+stale as its window goes on (Moderato 350001-355000, TL_PARX=14
+TL_PARX_WAIT=1: 82% of the refused reads named a key a different worker
+had written in that window, mostly the same sender's earlier transaction
+or pathUSD, FeeManager and DEX slots, with no conflict group over its cap).
+So under TL_PX_PERSIST windows start at 4,096 transactions, and each next
+window halves when the last refused more records than it found late and
+doubles when it found more late, between 4,096 and the default size (late
+records are the workers' missing lead at each window's start, which a
+longer window spreads out). A window that filled at most 262,144 owner
+entries clears just those (px_olg) instead of the whole 16 MB table,
+which at about a millisecond a window would cost a hundred short windows
+as much as the forks. On the Hand (5 CPUs), 3 interleaved rounds with
+perf on the committer, TL_PARX=14 TL_PARX_WAIT=1 (the box's regime,
+where workers keep ahead): committer busy (medians) 2,168 to 1,653 ms
+(-24%), pax_fork 264 to 21 ms, committer-run transactions 23,792 to 4,446
+(5.3x), parx_inv 19,125 to 4,010, every block all_ok; wall time there is
+the 14 oversubscribed workers', not the committer's. At TL_PARX=3 without
+waiting, the workers trail the committer (late records dominate), the
+windows grow back to the default and committer CPU is unchanged (2,696
+and 2,738 ms).
+tests/node/par/run.sh runs it with 2, 3 and 5 workers, waiting and not
+(blk lines identical, parx_forks=1), TL_PAR_CANARY=1 under it must break
+the chain, and killed with SIGKILL its workers are gone within 2 s, while
+the canary TL_PX_PERSIST=2 (no death signal in the tree) must leave some.
+Running ahead (TL_PX_AHEAD, default 0; exec/par_ahead.tl pax_ahf,
+node/import.tl imp_ah_). Under TL_PX_AHEAD=1 the window is as long as
+PAX_CAP and the stage allow (no window end stops the workers), and before
+each record a worker takes in the committer's log as it has grown so far,
+each block of it marked with its first window transaction: an entry for a
+key the worker wrote itself at or after that transaction stays out (its
+own pending write is the later one; kept as 64-bit fingerprints in a
+lossy table, so a miss only leaves a read stale and the committer refuses
+it). The committer still validates every record in order. TL_PX_AHEAD=2
+also makes a committer waiting on a record (TL_PARX_WAIT=1) sleep 10 us
+between looks instead of spinning. TL_PARX_WAIT was always honored
+(parx_late and parx_self are 0 under it); parx_wait_us counts only under
+TL_PAR_TIME=1, so parx_wwait_us and parx_waits now count the committer's
+waits whatever it says. Moderato 350001-355000 on the Hand (5 CPUs, a
+4-CPU quota, TL_PARX=3, D 0 1, tracer on), medians of 3 interleaved
+rounds: refused records 44k (flags off) to 7.9k (TL_PX_AHEAD=1); with
+TL_PARX_WAIT=1 committer-run transactions 116k to 6.7k and committer work
+10.0 to 6.4 s, but wall time 10.0 to 13.1 s: the workers' execution
+becomes the critical path (worker.wexec) on a host short of CPUs, and the
+waiting committer's spin takes their quota. Without waiting the workers
+trail the committer (96k late) and nothing changes. The box (16 to 48
+cores) has the workers' cores; q/bj-ahead.sh measures it there.
+tests/node/par/run.sh runs it with 2 and 3 workers, waiting and not (blk
+lines identical, all_ok=1201, parx_late=0 when waiting) and TL_PAR_CANARY=1
+under it must break the chain.
 Conflict groups (TL_PX_SCHED, default 1; node/import.tl imp_px_keys and
 imp_px_sched). Owners by sender leave the workers blind to what their
 transactions share: on the synthetic h200 chain 13% of records came back

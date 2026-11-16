@@ -128,7 +128,7 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn node_stop(path: u64) -> u64 {
+@span(path, pn) fn node_stop(path: u64, pn: u64) -> u64 {
     return 0;
 }
 

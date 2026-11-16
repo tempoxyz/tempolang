@@ -278,17 +278,24 @@ var vd_shb: [u8; 256];
 var vd_suf: [u8; 16];
 var vd_raw: [u8; 40];
 var vd_gen: [u8; 32];
+var vd_spb: [u8; 8224];       // vd_spath's bytes
+var vd_spathn: u64;           // vd_spath's byte length (0: no journal)
 
 // ep_path(base, bsn, tag, tsn, U64_ALL) built in vd_epb ("base.tag",
 // zero-padded to ep_path's length): that length, 0 when too long.
 @span(base, bsn, tag, tsn) fn vd_mkpath(base: u64, bsn: u64, tag: u64, tsn: u64) -> u64 {
+    return vd_mkpathb(bufaddr(vd_epb), base, bsn, tag, tsn);
+}
+
+// The same path built in the 8224 bytes at dst.
+@span(dst, 8224, base, bsn, tag, tsn) fn vd_mkpathb(dst: u64, base: u64, bsn: u64, tag: u64, tsn: u64) -> u64 {
     let bn = ep_strlen(base, bsn);
     let tn = ep_strlen(tag, tsn);
     if bn > 4096 || tn > 4096 {
         return 0;
     }
     let pn = bn + tn + 32;
-    let d = mem_sl(bufaddr(vd_epb), 8224, 0, pn);
+    let d = mem_sl(dst, 8224, 0, pn);
     let i = 0;
     while i < pn fuel 8224 {
         ep_put8(d, pn, i, 0);
@@ -313,15 +320,24 @@ var vd_gen: [u8; 32];
     return mem_sl(bufaddr(vd_epb), 8224, 0, n);
 }
 
-// The full-state node's hooks (node/val_glue.tl, not checked yet).
-@trusted("node/val_glue.tl's node_sync (@legacy, not checked yet): the sync hook") fn vd_node_sync(tip: u64, now: u64) -> u64 { return node_sync(tip, now); }
-@trusted("node/val_glue.tl's node_sync_commit (@legacy, not checked yet): the sync commit hook") fn vd_node_commit(d: u64, h: u64, e: u64, v: u64, c: u64, cl: u64) -> u64 { return node_sync_commit(d, h, e, v, c, cl); }
-@trusted("node/val_glue.tl's node_boundary (@legacy, not checked yet): the boundary hook") fn vd_node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 { return node_boundary(e, d, x, cap); }
-@trusted("node/val_glue.tl's node_stop (@legacy, not checked yet): the shutdown hook") fn vd_node_stop(path: u64) -> u64 { return node_stop(path); }
-@trusted("node/val_glue.tl's node_start (@legacy, not checked yet): the startup hook") fn vd_node_start(gen: u64) -> u64 { return node_start(gen); }
-@trusted("node/val_glue.tl's node_intake (@legacy, not checked yet): the intake hook") fn vd_node_intake(now: u64) -> u64 { return node_intake(now); }
-@trusted("node/val_glue.tl's node_idle (@legacy, not checked yet): the idle hook") fn vd_node_idle(now: u64) -> u64 { return node_idle(now); }
-@trusted("node/val_glue.tl's node_tx_in (@legacy, not checked yet): the transaction hook") @span(p, n) fn vd_node_tx_in(p: u64, n: u64) -> u64 { return node_tx_in(p, n); }
+// node_stop on JOURNAL.snap (vd_spb's vd_spathn bytes; 0, 0 with no journal).
+fn vd_snap_stop() -> u64 {
+    let n = vd_spathn;
+    if vd_spath == 0 {
+        return 0;   // node_stop(0) does nothing
+    }
+    return vd_node_stop(mem_sl(bufaddr(vd_spb), 8224, 0, n), n);
+}
+
+// The full-state node's hooks (node/val_glue.tl, checked).
+fn vd_node_sync(tip: u64, now: u64) -> u64 { return node_sync(tip, now); }
+@span(d, 32, c, cl) fn vd_node_commit(d: u64, h: u64, e: u64, v: u64, c: u64, cl: u64) -> u64 { return node_sync_commit(d, h, e, v, c, cl); }
+fn vd_node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 { return node_boundary(e, d, x, cap); }
+@span(path, pn) fn vd_node_stop(path: u64, pn: u64) -> u64 { return node_stop(path, pn); }
+fn vd_node_start(gen: u64) -> u64 { return node_start(gen); }
+fn vd_node_intake(now: u64) -> u64 { return node_intake(now); }
+fn vd_node_idle(now: u64) -> u64 { return node_idle(now); }
+@span(p, n) fn vd_node_tx_in(p: u64, n: u64) -> u64 { return node_tx_in(p, n); }
 @trusted("sys.tl's sys_argv (not checked yet): argument i as a new 4097-byte arena string") @span(return, 4097) fn vd_argv(i: u64) -> u64 { return sys_argv(i); }
 
 // Whether genesis byte p is a quote, colon or space.
@@ -603,14 +619,14 @@ var sb_next: u64;
 
 // Argument ai (sys_argv) copied into the dn bytes at dst with its 0; halts
 // when it does not fit.
-@trusted("sys_argv returns its own 4097-byte arena buffer (sys_n <= 4096, checked here); the copy reads only bytes 0..sys_n of it, stops at dn, and halts when no 0 is found") @span(dst, dn) fn vd_argcpy(ai: u64, dst: u64, dn: u64) -> u64 {
-    let src = sys_argv(ai);
+@span(dst, dn) fn vd_argcpy(ai: u64, dst: u64, dn: u64) -> u64 {
+    let src = vd_argv(ai);
     let sn = sys_n;
     if sn > 4096 {
         rt_fatal(70);
     }
     let i = 0;
-    while i < dn && i <= sn fuel 1048576 {
+    while i < dn && i <= sn && i < 4097 fuel 1048576 {
         let c = load8(src + i);
         store8(dst + i, c);
         if c == 0 {
@@ -2644,7 +2660,7 @@ fn vd_alone_tick(now: u64) -> u64 {
     na_eput(10);
     na_eflush();
     vd_stats();
-    vd_node_stop(vd_spath);
+    vd_snap_stop();
     flush();
     exit(3);
     return 0;
@@ -2985,7 +3001,11 @@ fn main() -> u64 {
             vd_epath = bufaddr(vd_epb);
         }
         vd_dpath = ep_path(bufaddr(vd_jbuf), VD_JCAP, bufaddr(vd_t_dkg), 4, U64_ALL);
-        vd_spath = ep_path(bufaddr(vd_jbuf), VD_JCAP, bufaddr(vd_t_snap), 8, U64_ALL);
+        vd_spathn = vd_mkpathb(bufaddr(vd_spb), bufaddr(vd_jbuf), VD_JCAP, bufaddr(vd_t_snap), 8);
+        vd_spath = 0;
+        if vd_spathn != 0 {
+            vd_spath = bufaddr(vd_spb);
+        }
         // the node keeps the dealer logs from the epoch we resume in
         if ep_load(vd_epath) == 1 {
             node_floor(ep_s_epoch);
@@ -3196,7 +3216,7 @@ fn main() -> u64 {
         }
     }
     vd_stats();
-    vd_node_stop(vd_spath);
+    vd_snap_stop();
     flush();
     if vd_fin_mine == 0 {
         return 1;
