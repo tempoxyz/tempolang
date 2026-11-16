@@ -112,7 +112,60 @@ fn vpx_init() -> u64 {
     if vpx_ctl == 0 || vpx_log == 0 {
         imp_px_vpx = 0;
     }
+    if imp_wm == 1 && imp_px_vpx == 1 {
+        // warm builds' mailbox (node/import.tl imp_wm_hand)
+        imp_wm_box = vpx_mmap_shared(4096);
+        imp_wm_pay = vpx_mmap_shared(WM_PAY);
+        if imp_wm_box == 0 || imp_wm_pay == 0 {
+            imp_wm_box = 0;
+        }
+    }
     return 0;
+}
+
+// The generation counter, shared with warm builders (imp_wm_box word 0).
+fn vpx_gen_sync() -> u64 {
+    if imp_wm_box != 0 {
+        vpx_gen = load64(imp_wm_box);
+    }
+    return vpx_gen;
+}
+
+fn vpx_gen_set(g: u64) -> u64 {
+    vpx_gen = g;
+    if imp_wm_box != 0 {
+        store64(imp_wm_box, g);
+    }
+    return 0;
+}
+
+// 1 while this verifier's forked speculative builder may run a warm build
+// on the workers: no block is handed to them meanwhile.
+fn vpx_wm_busy() -> u64 {
+    if imp_wm_box == 0 || pr_fx_pid == 0 || pr_fx == 0 {
+        return 0;
+    }
+    if load64(pr_fx + 8) == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// Warm builds (TL_WARM_BUILD=1): the workers running and idle before a
+// build (drivers/node_build.tl, val_glue's speculative build): 1 they are.
+fn vpx_wm_tick() -> u64 {
+    if imp_wm == 0 || imp_px_w == 0 || imp_px_vpx == 0 || vpx_ctl == 0 {
+        return 0;
+    }
+    if vpx_on == 1 && ovl_mirror_bad() == 1 {
+        vpx_stop();
+        vpx_restarts = vpx_restarts + 1;
+        vpx_r_bad = vpx_r_bad + 1;
+    }
+    if vpx_on == 0 && vpx_cool == 0 && vpx_start() == 0 {
+        return 0;
+    }
+    return vpx_on;
 }
 
 // Ends the workers.
@@ -142,6 +195,7 @@ fn vpx_start() -> u64 {
         return 0;
     }
     vpx_n = imp_px_w;
+    vpx_gen_sync();
     let i = 0;
     while i < 512 fuel 512 {
         store64(vpx_ctl + 8 * i, 0);
@@ -185,7 +239,7 @@ fn vpx_start() -> u64 {
 // 1 when every worker finished the block handed last, waiting at most
 // VPX_WAIT_MS; 0 when one is still on it or died.
 fn vpx_idle() -> u64 {
-    imp_px_pgen = vpx_gen;
+    imp_px_pgen = vpx_gen_sync();
     let t0 = imp_now_ms();
     let waited = 0;
     let w = 0;
@@ -224,6 +278,10 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     if imp_px_w == 0 || imp_px_vpx == 0 || vpx_ctl == 0 || s == VT_NONE {
         return 0;
     }
+    if vpx_wm_busy() == 1 {
+        return 0;                // the speculative builder has the workers
+    }
+    vpx_gen_sync();
     let d = vt_dig + s * 32;
     if vpx_on == 1 && imp_px_pub == 1 && mem_eq(d, bufaddr(vpx_hd), 32) == 1 {
         return 1;
@@ -311,7 +369,7 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
         vpx_restarts = vpx_restarts + 1;
         return 0;
     }
-    vpx_gen = g;
+    vpx_gen_set(g);
     imp_px_pgen = g;
     mem_copy(bufaddr(vpx_hd), d, 32);
     mem_copy(bufaddr(imp_px_pdig), d, 32);
@@ -420,6 +478,81 @@ fn vpx_w_exec(w: u64) -> u64 {
     return 1;
 }
 
+// Its part of a warm build (imp_wm_pay): 0 done, 1 stopped short.
+fn vpx_w_build(w: u64) -> u64 {
+    let t0 = imp_now_us();
+    let p = imp_wm_pay;
+    let g = load64(p);
+    let rl = load64(p + 8);
+    let nh = load64(p + 16);
+    let pad = (rl + 7) / 8 * 8;
+    if ovl_open(p + 40) != IF_OK {
+        return 1;
+    }
+    if vt_decode(p + WM_RAW, rl) != 0 {
+        ovl_drop(0);
+        return 1;
+    }
+    imp_hint_n = 0;
+    if nh > 0 && nh == pl[fld(0, B_TXS)] {
+        mem_copy(imp_hint, p + WM_RAW + pad, 21 * nh);
+        imp_hint_n = nh;
+    }
+    let i = 0;
+    while i < 256 fuel 256 {
+        if_bh_num[i] = 0;
+        i = i + 1;
+    }
+    let j = 0;
+    while j < PX_HTN && imp_px_ht != 0 fuel PX_HTN {
+        store64(imp_px_ht + 8 * j, 0);
+        j = j + 1;
+    }
+    j = 0;
+    while j < PX_MAXW fuel PX_MAXW {
+        imp_px_cnt[j] = 0;
+        j = j + 1;
+    }
+    let rd = imp_root_deferred;
+    imp_root_deferred = 1;
+    imp_build = 1;
+    imp_b_skip = 1;
+    imp_b_deadline = 0;
+    imp_b_maxtx = 0;
+    imp_b_defer = load64(p + 24);
+    imp_b_preal = 0;
+    if load64(p + 32) == 1 {
+        imp_b_preal = p + 72;
+    }
+    imp_wm_cur = g;
+    let t1 = imp_now_us();
+    let e = imp_execute(0);
+    imp_wm_cur = 0;
+    if w < PX_MAXW {
+        let q = imp_wm_box + 1024 + 32 * w;
+        store64(q, load64(q) + t0 - load64(imp_wm_box + 24));
+        store64(q + 8, load64(q + 8) + t1 - t0);
+        store64(q + 16, load64(q + 16) + imp_now_us() - t1);
+        store64(q + 24, load64(q + 24) + 1);
+    }
+    imp_build = 0;
+    imp_b_skip = 0;
+    imp_b_defer = 0;
+    imp_b_preal = 0;
+    imp_root_deferred = rd;
+    exec_par_keep(0);
+    if imp_trie_open == 1 {
+        trie_root(imp_tmp);
+        imp_trie_open = 0;
+    }
+    ovl_drop(0);
+    state_par_settle();
+    if e == U_PXW {
+        return 0;
+    }
+    return 1;
+}
+
 fn vpx_worker(w: u64) -> u64 {
     if_txquiet = 1;
     ovl_mirror(0, 0, 0, 0, 0);
@@ -427,9 +560,31 @@ fn vpx_worker(w: u64) -> u64 {
     imp_px_pool = 0;
     vpx_rd = 0;
     vpx_stale = 0;
+    let bseen = 0;
+    if imp_wm_box != 0 {
+        bseen = load64(imp_wm_box + 8);
+    }
     let idle = 0;
     while 1 fuel 18446744073709551615 {
+        // the build's generation before the ring's level: a builder posts
+        // after the seal of its parent is in the ring
+        let bg = bseen;
+        if imp_wm_box != 0 {
+            bg = load64(imp_wm_box + 8);
+        }
         let wl = load64(vpx_ctl);
+        if wl == vpx_rd && bg != bseen {
+            // a warm build, once the mirror is replayed (its parent's seal
+            // is ahead of it there)
+            idle = 0;
+            bseen = bg;
+            let f = 1;
+            if vpx_stale == 0 && imp_px_vcan == 0 {
+                f = vpx_w_build(w);
+            }
+            store64(vpx_done_w(w), 2 * bseen + f);
+            continue;
+        }
         if wl == vpx_rd {
             idle = idle + 1;
             if idle < 64 {

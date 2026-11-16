@@ -2385,7 +2385,9 @@ fn pr_root(ts: u64, view: u64) -> u64 {
     imp_b_maxtx = vt_build_maxtx;
     imp_b_root_us = 0;
     let tx0 = imp_now_ms();
+    imp_wm_hand(pr_buf, len);       // TL_WARM_BUILD: on the persistent workers
     e = imp_execute(0);
+    imp_wm_done();
     pr_ms_exec = pr_ms_exec + imp_now_ms() - tx0;
     pr_stg[PR_G_ROOT] = pr_stg[PR_G_ROOT] + imp_b_root_us;
     imp_build = 0;
@@ -3105,6 +3107,7 @@ fn pr_fx_est() -> u64 {
 fn pr_fx_reap() -> u64 {
     if pr_fx_pid != 0 {
         pr_fx_est();
+        imp_wm_done1();                            // its warm build's workers stop
         syscall6(62, pr_fx_pid, 9, 0, 0, 0, 0);    // kill, SIGKILL
         syscall6(61, pr_fx_pid, 0, 0, 0, 0, 0);    // wait4
         pr_fx_pid = 0;
@@ -3114,7 +3117,11 @@ fn pr_fx_reap() -> u64 {
 
 // The child: builds and reports, then exits.
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
-    imp_px_own();                                  // TL_PAR: its own workers' mapping
+    if imp_wm_box != 0 && imp_px_pool == 1 {
+        imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
+    } else {
+        imp_px_own();                              // TL_PAR: its own workers' mapping
+    }
     ovl_mirror(0, 0, 0, 0, 0);                     // its seals are not the verifier's (node/vpx.tl)
     rcw_ro = 1;                                    // the recovery ring's posts are the validator's
     let h = pr_fx;
@@ -3191,6 +3198,9 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     }
     if pid > 18446744073709547520 {
         return pr_sp_build(parent, view, ts_ms);
+    }
+    if imp_wm_box != 0 {
+        imp_px_pub = 0;            // the child's warm build may take the workers' records
     }
     pr_fx_pid = pid;
     vt_n_spec_forks = vt_n_spec_forks + 1;

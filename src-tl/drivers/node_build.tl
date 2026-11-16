@@ -1517,6 +1517,9 @@ fn main() -> u64 {
     if nw > 0 {
         rcw_start(nw);
     }
+    if imp_wm == 1 {
+        vpx_init();                    // TL_WARM_BUILD: builds on persistent workers (node/vpx.tl)
+    }
     // the first block's arrivals, recovered before it is built
     mp_now = imp_now_ms();
     if feed == 0 {
@@ -1565,6 +1568,7 @@ fn main() -> u64 {
         ts = ts + bms;
         mem_copy(bh, vt_tip, 32);
         vt_build_ms = nb_bdl;
+        vpx_wm_tick();
         let pr = node_propose(bh, num, ts, out);
         let td = nb_us();
         let k = pr_nsel;

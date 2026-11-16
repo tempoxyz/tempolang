@@ -2188,6 +2188,7 @@ fn vg_spec_run() -> u64 {
     let now = sk_now_ms();
     mp_poll(now);
     if vg_spec == 2 {
+        vpx_wm_tick();               // TL_WARM_BUILD: the workers the child builds on
         flush();
         return pr_fork(par, vg_sp_view, now);
     }

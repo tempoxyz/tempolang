@@ -5119,6 +5119,27 @@ forked worker taking 26-32 us a transaction against 15 sequentially
 (indexes wiped at the fork, state read cold), and the time-fitted cap
 then seals 175-275 ms builds.
 
+TL_WARM_BUILD=1 (with TL_PAR) builds on the persistent workers instead
+(node/vpx.tl, forked once over the verifier's state mirror): the builder,
+the validator's speculative child (pr_fx_child) or the offline bench,
+posts the block it decoded to a shared mailbox (imp_wm_hand: the block, its
+hints, imp_b_defer and imp_b_preal, the parent digest) and its committer
+replays the workers' records as for a forked build. A worker opens the
+parent's overlay from its mirror (vpx_w_build), runs its share and leaves
+the rest once the committer stops (imp_wm_done, or the verifier reaping its
+child). The mirror ring stays the verifier's alone: the child never writes
+it, and the verifier hands no block to the workers while a build child runs
+(vpx_wm_busy). Blocks are the same byte for byte (the build_bench warm run's
+chain imports with every root checked; tlnet and rpconly pass with
+TL_PAR=2 TL_WARM_BUILD=1). On the shared Hand (a cgroup quota of 4 CPUs,
+3 interleaved rounds, NB_BUILD_MS=300, all 30 blocks but the first eight)
+TL_PAR=4 TL_WARM_BUILD=1 holds 45.5-51.6k tx per build second against
+41.3-44.7k sequential and 35.2-47.1k with per-block forked workers (1.13x;
+the execution stage 82-101k against 62-67k tx/s, 1.43x): no fork cost
+(par_fork_us=0), but the committer still waits on workers that share the
+4 CPUs with it and two recovery workers (par_wait 2.5-3.4 s against commit
+1.1-1.4 s). q/bj-warm-build.sh measures it on the box.
+
 Across blocks (post-T8 mainnet averages under one transaction a block, so
 TL_PAR's per-block fork never pays there), a Y import with TL_PARX=<n>
 (1 to 64 workers) runs the transactions of the next window ahead of the
