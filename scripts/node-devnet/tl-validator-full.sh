@@ -34,7 +34,8 @@
 #      30, and a restart starts from it without waiting on an RPC),
 #      MEMPOOL (1, the default without DEVP2P: scripts/node-devnet/
 #      mempool-feed.sh copies the RPCs' pending transactions to
-#      JOURNAL.mempool, emptied at each start, which the node input names on
+#      JOURNAL.mempool, emptied at each start (MEMPOOL_PRE: filled with that
+#      file instead), which the node input names on
 #      an "M" line, and the validator builds its proposals from them; 2, the
 #      default with DEVP2P=1: the "M" file without the feed, as devp2p
 #      delivers the tempo nodes' pool and the feed's copies were refused as
@@ -168,7 +169,9 @@ MEMPOOL=${MEMPOOL:-$MP_DEF}
 # the feed reads the RPCs' pools: none, the mempool file alone
 [ "$MEMPOOL" != 1 ] || [ "$RPCS" != - ] || MEMPOOL=2
 if [ "$MEMPOOL" = 1 ] || [ "$MEMPOOL" = 2 ]; then
-  : > "$J.mempool"
+  # MEMPOOL_PRE: a file of transactions the mempool starts with (a
+  # capacity run's pre-signed load, admitted before the first block)
+  if [ -n "${MEMPOOL_PRE:-}" ]; then cat "$MEMPOOL_PRE" > "$J.mempool"; else : > "$J.mempool"; fi
   if [ "$MEMPOOL" = 1 ]; then
     sh "$R/scripts/node-devnet/mempool-feed.sh" "$RPCS" "$J.mempool" < /dev/null > /dev/null 2>&1 &
     FD=$!
