@@ -47,7 +47,7 @@ fn exec_par_wstat(i: u64) -> u64 {
     return 0;
 }
 
-fn exec_par_hcan(on: u64) -> u64 {
+fn exec_par_hcan(on: u64, can: u64) -> u64 {
     return 0;
 }
 

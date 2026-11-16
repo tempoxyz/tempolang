@@ -964,9 +964,16 @@ fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
 var px_pfc: u64;
 var px_hcan: u64;             // TL_PX_HCAN=1 (the canary): wrong key hashes, taken unchecked
 
-fn exec_par_hcan(on: u64) -> u64 {
+var px_opfon: u64;            // TL_PX_OPF=1: workers' key hashes and the owner prefetch (off by default)
+
+// on: TL_PX_OPF; can: TL_PX_HCAN (implies TL_PX_OPF).
+fn exec_par_hcan(on: u64, can: u64) -> u64 {
     px_hcan = 0;
-    if on == 1 {
+    px_opfon = 0;
+    if on == 1 || can == 1 {
+        px_opfon = 1;
+    }
+    if can == 1 {
         px_hcan = 0x5bd1e9955bd1e995;
     }
     return 0;
@@ -980,7 +987,7 @@ fn px_opf(h: u64) -> u64 {
         store64(px_pfc, 0xc3404f180f0f180f);
         mprotect(px_pfc, 4096, 5);
     }
-    if h != 0 && px_oon == 1 && px_ot != 0 {
+    if h != 0 && px_opfon == 1 && px_oon == 1 && px_ot != 0 {
         call2(px_pfc, wadd(px_ot, 8 * ((h >> 8) & (PX_ON - 1))), 0);
     }
     return 0;
@@ -991,10 +998,14 @@ fn px_hints(p: u64) -> u64 {
         let k = load64(p);
         if k == PX_R_ACCT {
             store64(p + 128, state_hint_find(p + 8, 0));
-            store64(p + 136, px_wh(p + 8, 0, 1) ^ px_hcan);
+            if px_opfon == 1 {
+                store64(p + 136, px_wh(p + 8, 0, 1) ^ px_hcan);
+            }
         } else if k == PX_R_SLOT {
             store64(p + 152, state_hint_find(p + 16, p + 40));
-            store64(p + 160, px_wh(p + 16, p + 40, 3) ^ px_hcan);
+            if px_opfon == 1 {
+                store64(p + 160, px_wh(p + 16, p + 40, 3) ^ px_hcan);
+            }
         } else if k == PX_W_ACCT {
             store64(p + 104, state_hint_find(p + 8, 0));
         } else if k == PX_W_SLOT {
