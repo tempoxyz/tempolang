@@ -1393,7 +1393,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/blocktest.tl` | `bz_arena_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/drivers/authscratch.tl` | `as_guard` | tz_auth is the 32 * 6 * TZ_MAXAUTH-byte block tz_init made (its only assignment), at least 32 bytes; halts unless it starts where tz_t's 512-byte scratch block ends |
 | `src-tl/exec/drivers/canary.tl` | `cz_st8` | cz_buf has cz_cap bytes: cz_begin and sb_code assign the two together; n < cz_cap checked |
-| `src-tl/exec/drivers/canary.tl` | `cz_code` | cz_buf has cz_cap bytes (cz_begin and sb_code assign the two together); code checked equal to cz_buf and n <= cz_cap; halts otherwise |
+| `src-tl/exec/drivers/canary.tl` | `cz_code` | cz_bs[k] maps cz_bc[k] bytes: only cz_note writes them, called by cz_begin and sb_code with the buffer they just tz_alloc'd and its size; code checked equal to a nonzero cz_bs[k] with n <= cz_bc[k]; halts otherwise |
 | `src-tl/exec/drivers/canary.tl` | `cz_tp` | cz_tmp is 0 or tz_alloc(32) (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/canary.tl` | `cz_zw` | cz_zero is 0 or w_new() (its only assignment), a 32-byte word; halts on 0 |
 | `src-tl/exec/drivers/canary.tl` | `cz_mxp` | cz_mx is 0 or tz_alloc(256) (its only assignment); halts on 0 |
