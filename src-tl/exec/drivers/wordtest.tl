@@ -23,32 +23,12 @@ var wt_by2: u64;           // 64 bytes
     return wt_by2;
 }
 var wt_nb: u64;
-var wt_a: u64;             // the case's words: sources a, b, n, result d, scratch t
-var wt_b: u64;
-var wt_n: u64;
-var wt_d: u64;
-var wt_t: u64;
+var wt_a: [u8; 32];             // the case's words: sources a, b, n, result d, scratch t
+var wt_b: [u8; 32];
+var wt_n: [u8; 32];
+var wt_d: [u8; 32];
+var wt_t: [u8; 32];
 
-@trusted("wt_a is 0 or main's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn wt_ap() -> u64 {
-    if wt_a == 0 { rt_fatal(99); return 0; }
-    return wt_a;
-}
-@trusted("wt_b is 0 or main's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn wt_bp() -> u64 {
-    if wt_b == 0 { rt_fatal(99); return 0; }
-    return wt_b;
-}
-@trusted("wt_n is 0 or main's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn wt_np() -> u64 {
-    if wt_n == 0 { rt_fatal(99); return 0; }
-    return wt_n;
-}
-@trusted("wt_d is 0 or main's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn wt_dp() -> u64 {
-    if wt_d == 0 { rt_fatal(99); return 0; }
-    return wt_d;
-}
-@trusted("wt_t is 0 or main's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn wt_tp() -> u64 {
-    if wt_t == 0 { rt_fatal(99); return 0; }
-    return wt_t;
-}
 
 @total fn wt_pack(c0: u64, c1: u64, c2: u64, c3: u64, c4: u64, c5: u64, c6: u64) -> u64 {
     return c0 | (c1 << 8) | (c2 << 16) | (c3 << 24) | (c4 << 32) | (c5 << 40) | (c6 << 48);
@@ -215,9 +195,9 @@ fn wt_case(s: u64, len: u64) -> u64 {
     }
     let op = wt_opcode(h);
     let nargs = 0;
-    w_zero(wt_ap());
-    w_zero(wt_bp());
-    w_zero(wt_np());
+    w_zero(wt_a);
+    w_zero(wt_b);
+    w_zero(wt_n);
     wt_nb = 0;
     let arg = 0;
     while pos < len && js_at(pos) == ' ' && arg < 8 fuel 8 {
@@ -235,11 +215,11 @@ fn wt_case(s: u64, len: u64) -> u64 {
         }
         if pos > ts {
             if nargs == 0 {
-                wt_parse(ts, pos, wt_ap(), 1);
+                wt_parse(ts, pos, wt_a, 1);
             } else if nargs == 1 {
-                wt_parse(ts, pos, wt_bp(), 0);
+                wt_parse(ts, pos, wt_b, 0);
             } else {
-                wt_parse(ts, pos, wt_np(), 0);
+                wt_parse(ts, pos, wt_n, 0);
             }
             nargs = wadd(nargs, 1);
         }
@@ -263,9 +243,9 @@ fn wt_case(s: u64, len: u64) -> u64 {
             put(wt_digit(span_ld8(wt_by2p(), 64, i) & 15));
             i = i + 1;
         }
-        w_keccak(wt_dp(), wt_by, 0, wt_nb);
-        w_from_be(wt_tp(), wt_by2, 0, 32);
-        if w_eq(wt_dp(), wt_tp()) == 0 {
+        w_keccak(wt_d, wt_by, 0, wt_nb);
+        w_from_be(wt_t, wt_by2, 0, 32);
+        if w_eq(wt_d, wt_t) == 0 {
             put(' ');
             put('W');
             put('K');
@@ -275,24 +255,24 @@ fn wt_case(s: u64, len: u64) -> u64 {
     }
     let bad = 0;
     if op == 81 {
-        w_from_be(wt_dp(), wt_by, 0, wt_nb);
+        w_from_be(wt_d, wt_by, 0, wt_nb);
     } else {
-        wt_run(op, wt_dp(), wt_ap(), wt_bp(), wt_np());
-        w_copy(wt_tp(), wt_ap());
-        wt_run(op, wt_tp(), wt_tp(), wt_bp(), wt_np());
-        bad = bad | (w_eq(wt_tp(), wt_dp()) == 0);
+        wt_run(op, wt_d, wt_a, wt_b, wt_n);
+        w_copy(wt_t, wt_a);
+        wt_run(op, wt_t, wt_t, wt_b, wt_n);
+        bad = bad | (w_eq(wt_t, wt_d) == 0);
         if op < 40 || op >= 60 {
-            w_copy(wt_tp(), wt_bp());
-            wt_run(op, wt_tp(), wt_ap(), wt_tp(), wt_np());
-            bad = bad | (w_eq(wt_tp(), wt_dp()) == 0);
+            w_copy(wt_t, wt_b);
+            wt_run(op, wt_t, wt_a, wt_t, wt_n);
+            bad = bad | (w_eq(wt_t, wt_d) == 0);
         }
         if op >= 60 {
-            w_copy(wt_tp(), wt_np());
-            wt_run(op, wt_tp(), wt_ap(), wt_bp(), wt_tp());
-            bad = bad | (w_eq(wt_tp(), wt_dp()) == 0);
+            w_copy(wt_t, wt_n);
+            wt_run(op, wt_t, wt_a, wt_b, wt_t);
+            bad = bad | (w_eq(wt_t, wt_d) == 0);
         }
     }
-    wt_put_word(wt_dp());
+    wt_put_word(wt_d);
     if bad != 0 {
         put(' ');
         put('A');
@@ -301,9 +281,9 @@ fn wt_case(s: u64, len: u64) -> u64 {
         put('A');
         put('S');
     }
-    w_to_be(wt_by2, 3, wt_dp());
-    w_from_be(wt_tp(), wt_by2, 3, 32);
-    if w_eq(wt_tp(), wt_dp()) == 0 {
+    w_to_be(wt_by2, 3, wt_d);
+    w_from_be(wt_t, wt_by2, 3, 32);
+    if w_eq(wt_t, wt_d) == 0 {
         put(' ');
         put('T');
         put('O');
@@ -322,11 +302,6 @@ fn main() -> u64 {
     }
     wt_by = tz_alloc(WT_BY);
     wt_by2 = tz_alloc(64);
-    wt_a = w_new();
-    wt_b = w_new();
-    wt_n = w_new();
-    wt_d = w_new();
-    wt_t = w_new();
     let len = js_len;
     let pos = 0;
     let line = 0;

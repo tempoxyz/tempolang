@@ -2026,8 +2026,6 @@ fn bt_main() -> u64 {
     st_names_init();
     bt_names_init();
     st_t0 = w_new();
-    st_t1 = w_new();
-    st_t2 = w_new();
     let a_hbuf = bz_arena_alloc(64);
     if a_hbuf >= BT_TOP { rt_fatal(99); return 0; }
     st_hbuf = a_hbuf;

@@ -74,8 +74,8 @@ var st_d: u64;
 var st_g: u64;
 var st_v: u64;
 var st_t0: u64;         // scratch words
-var st_t1: u64;
-var st_t2: u64;
+var st_t1: [u8; 32];
+var st_t2: [u8; 32];
 @range(140737488355328) var st_hbuf: u64;      // 32-byte digest buffer
 var st_ab: u64;         // st_argv's last 72-byte buffer
 var st_fbuf: u64;       // argv[1] (the fork name): st_ab after st_argv(1)
@@ -285,18 +285,10 @@ fn st_fail(m: u64) -> u64 {
     return 1;
 }
 
-// The scratch words st_t0, st_t1 and st_t2.
-@trusted("st_t0's assignments are w_new() (32 bytes) in st_main, bt_main and the statedump driver, and st_argv's st_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
+// The scratch word st_t0.
+@trusted("every assignment of st_t0 is a w_new() (32 bytes) or st_argv's st_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
     if st_t0 == 0 { rt_fatal(99); return 0; }
     return st_t0;
-}
-@trusted("st_t1's assignments are st_main's, bt_main's and the statedump driver's w_new() (32 bytes); halts on 0") @span(return, 32) fn st_t1p() -> u64 {
-    if st_t1 == 0 { rt_fatal(99); return 0; }
-    return st_t1;
-}
-@trusted("st_t2's assignments are st_main's, bt_main's and the statedump driver's w_new() (32 bytes); halts on 0") @span(return, 32) fn st_t2p() -> u64 {
-    if st_t2 == 0 { rt_fatal(99); return 0; }
-    return st_t2;
 }
 
 // FAIL line head with a difference message about account word a (0: none).
@@ -572,9 +564,9 @@ fn st_compare(state: u64) -> u64 {
                 if !listed {
                     st_fail_at(a, SM_STORAGE_EXTRA);
                     put(' ');
-                    put_word(st_t1p());
+                    put_word(st_t1);
                     put(' ');
-                    put_word(st_t2p());
+                    put_word(st_t2);
                     st_end();
                     return 1;
                 }
@@ -629,7 +621,7 @@ fn st_check_hashes(entry: u64) -> u64 {
         j_hex_word(h, st_t2);
         if !w_eq(st_t1, st_t2) {
             st_fail(SM_ROOT);
-            return st_got_want_word(st_t1p(), st_t2p());
+            return st_got_want_word(st_t1, st_t2);
         }
     }
     let l = j_get(entry, K_LOGS);
@@ -641,7 +633,7 @@ fn st_check_hashes(entry: u64) -> u64 {
             st_fail(SM_LOGS);
             put_s(' ', 'n', '=', 0);
             put_num(lg_count());
-            return st_got_want_word(st_t1p(), st_t2p());
+            return st_got_want_word(st_t1, st_t2);
         }
     }
     return 0;
@@ -786,8 +778,6 @@ fn st_main() -> u64 {
     j_init();
     st_names_init();
     st_t0 = w_new();
-    st_t1 = w_new();
-    st_t2 = w_new();
     let hb = st_alloc(64);
     if hb >= 140737488355328 { rt_fatal(99); return 0; }
     st_hbuf = hb;

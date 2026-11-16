@@ -61,17 +61,11 @@ var dp_tempo: Fork;       // the Fork of the case (Fork.None on Ethereum forks)
 var dp_ls: u64;           // label bytes of the current case
 var dp_ll: u64;
 var dp_kw: u64;           // scratch words for dumps
-var dp_vw: u64;
+var dp_vw: [u8; 32];
 @range(140737488355328) var dp_hash: u64;         // 32-byte digest buffer
 var dp_inited: u64;
 var dp_fee_mode: u64;     // 1: keep Tempo-fork fees, seed the pathUSD balance
 @range(140737488355328) var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
-
-// The scratch word dp_vw.
-@trusted("dp_vw is 0 or dp_init's w_new() (32 bytes), its only assignment; halts on 0") @span(return, 32) fn dp_vwp() -> u64 {
-    if dp_vw == 0 { rt_fatal(99); return 0; }
-    return dp_vw;
-}
 
 fn dp_init() -> u64 {
     if dp_inited {
@@ -82,7 +76,6 @@ fn dp_init() -> u64 {
     if e >= 140737488355328 { rt_fatal(99); return 0; }
     dp_env = e;
     dp_kw = w_new();
-    dp_vw = w_new();
     let h = st_alloc(32);
     if h >= 140737488355328 { rt_fatal(99); return 0; }
     dp_hash = h;
@@ -174,7 +167,7 @@ fn dp_emit_word(k: u64, sub: u64, n: u64) -> u64 {
     } else {
         j_hex_word(n, dp_vw);
     }
-    put_word(dp_vwp());
+    put_word(dp_vw);
     put('\n');
     return 0;
 }
@@ -183,7 +176,7 @@ fn dp_emit_addr_node(n: u64) -> u64 {
     j_hex_word(n, dp_vw);
     put('0');
     put('x');
-    dp_put_addr(dp_vwp());
+    dp_put_addr(dp_vw);
     return 0;
 }
 
@@ -194,7 +187,7 @@ fn dp_emit_hex(n: u64) -> u64 {
     } else {
         j_hex_word(n, dp_vw);
     }
-    put_word(dp_vwp());
+    put_word(dp_vw);
     return 0;
 }
 
@@ -298,10 +291,10 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
         dp_emit_addr_node(j_key(pre, k));
         put(' ');
         j_hex_word(j_get(acct, K_NONCE), dp_vw);
-        put_word(dp_vwp());
+        put_word(dp_vw);
         put(' ');
         j_hex_word(j_get(acct, K_BALANCE), dp_vw);
-        put_word(dp_vwp());
+        put_word(dp_vw);
         put(' ');
         let code = j_get(acct, K_CODE);
         let cl = j_hex_len(code);
@@ -325,10 +318,10 @@ fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
             dp_emit_addr_node(j_key(pre, k));
             put(' ');
             j_hex_word(j_key(sto, s), dp_vw);
-            put_word(dp_vwp());
+            put_word(dp_vw);
             put(' ');
             j_hex_word(j_val(sto, s), dp_vw);
-            put_word(dp_vwp());
+            put_word(dp_vw);
             put('\n');
             s = s + 1;
         }
