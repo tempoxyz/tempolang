@@ -3009,7 +3009,7 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
             vt_extra_n = on;
             what = 1;
         } else if ph != U64_ALL && vg_can_log(e, ph + 1) == 1 {
-            vt_extra = vd_dlog;
+            vt_extra = bufaddr(vd_dlog);
             vt_extra_n = vd_dlogn;
             what = 2;
         } else if ph != U64_ALL && vg_log_hold(e, ph + 1, view) == 1 {
@@ -3362,7 +3362,7 @@ fn vg_height(d: u64) -> u64 {
     if dk_on == 1 && ep_of(h) == dk_epoch {
         vg_n_fed = vg_n_fed + dk_on_log(ep_hx(ep_h_xn), ep_h_xn);
     }
-    if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_hx(ep_h_xn), vd_mypk, 32) == 1 {
+    if ep_h_xn > 32 && dk_on == 1 && ep_of(h) == dk_epoch && mem_eq(ep_hx(ep_h_xn), bufaddr(vd_mypk), 32) == 1 {
         vg_mylog_fin = dk_epoch + 1;
     }
     return 0;
@@ -3383,7 +3383,7 @@ fn vg_height(d: u64) -> u64 {
 // A block of the node input (final): the last epoch boundary, where a
 // validator without a share starts (the driver's vd_in_*).
 @span(b, n) fn vg_input_boundary(b: u64, n: u64) -> u64 {
-    if ep_len == 0 || vd_in_x == 0 || ep_hdr(b, n) == 0 || ep_h_xn == 0 || ep_h_xn > VD_OCAP {
+    if ep_len == 0 || ep_hdr(b, n) == 0 || ep_h_xn == 0 || ep_h_xn > VD_OCAP {
         return 0;
     }
     let h = ep_h_num;
@@ -3393,7 +3393,7 @@ fn vg_height(d: u64) -> u64 {
     ep_cpy(span_sl(vd_inxp(), VD_OCAP, 0, ep_h_xn), ep_hx(ep_h_xn), ep_h_xn);
     vd_in_n = ep_h_xn;
     vd_in_ep = ep_of(h) + 1;
-    mem_copy(vd_in_dig, bh, 32);
+    mem_copy(bufaddr(vd_in_dig), bh, 32);
     return 0;
 }
 
@@ -3607,7 +3607,7 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
     if rot == e + 1 {
         full = 1;
     }
-    let len = oc_outcome(vg_oc, vd_cur, vd_curn, vg_nx, nn, full);
+    let len = oc_outcome(vg_oc, bufaddr(vd_cur), vd_curn, vg_nx, nn, full);
     if len == 0 {
         return 0;
     }
