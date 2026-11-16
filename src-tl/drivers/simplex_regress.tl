@@ -66,7 +66,7 @@ fn journal_persist(addr: u64, len: u64) -> u64 {
 // A digest naming x.
 fn rg_dig(x: u64) -> u64 {
     let a = rg_d + (x % 2048) * 32;
-    sx_put64(a, x);
+    mem_put_le64(a, x);
     store8(a + 8, 0x7e);
     return a;
 }

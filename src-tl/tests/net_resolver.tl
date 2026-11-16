@@ -126,7 +126,7 @@ fn tr_codec(path: u64) -> u64 {
                     if rv_ksub == 0 {
                         k = rv_req_block(enc, rv_id, m + 10);
                     } else {
-                        rv_put_id(enc, rv_id);
+                        mem_put_be64(enc, rv_id);
                         store8(enc + 8, 0);
                         store8(enc + 9, rv_ksub);
                         if rv_ksub == 1 {
@@ -220,7 +220,7 @@ fn tr_codec(path: u64) -> u64 {
     store8(x + 10, 0);
     tr_check(rv_decode(x, k + 1) == 0, 10);
     // Finalized(300) and Notarized(epoch 2, view 129)
-    rv_put_id(x, 1);
+    mem_put_be64(x, 1);
     store8(x + 8, 0);
     store8(x + 9, 1);
     store8(x + 10, 172);

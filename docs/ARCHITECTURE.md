@@ -1115,7 +1115,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/dkg.tl` | `dk_dpriv_m` | dk_dpriv is 0 or the DK_32N-byte mapping dk_deal_start made (its only assignment); halts on 0 |
 | `src-tl/consensus/dkg.tl` | `dk_dack_m` | dk_dack is 0 or the DK_64N-byte mapping dk_deal_start made (its only assignment); halts on 0 |
 | `src-tl/consensus/dkg.tl` | `dk_dmsg_m` | dk_dmsg is 0 or the DK_MSGN-byte mapping dk_deal_start made (its only assignment); halts on 0 |
-| `src-tl/consensus/epoch.tl` | `ep_win` | b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them |
 | `src-tl/consensus/epoch.tl` | `ep_coef` | ep_o_coef / ep_o_cn are set by ep_outcome only (their only assignments), ep_o_cn = 96 * ep_o_t after cw_take checked those bytes inside its @span(a, n) outcome, which callers keep mapped while they use it; halts unless n is ep_o_cn and nonzero |
 | `src-tl/consensus/epoch.tl` | `ep_odealersw` | ep_o_dealers / ep_o_dealersn are set by ep_outcome only (their only assignments), together, after ep_set read the set encoding at ep_o_dealers inside its @span(a, n) outcome (q <= r <= n checked), which callers keep mapped while they use it; halts unless n is ep_o_dealersn |
 | `src-tl/consensus/epoch.tl` | `ep_oplayersw` | ep_o_players / ep_o_playersn are set by ep_outcome only (their only assignments), together, after ep_set read the set encoding at ep_o_players inside its @span(a, n) outcome (q <= r <= n checked), which callers keep mapped while they use it; halts unless n is ep_o_playersn |
@@ -1145,7 +1144,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/simplex.tl` | `sa_dig_m` | sa_dig is 0 or the SX_SAN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/simplex.tl` | `sx_cert_m` | sx_cert is 0 or the SX_CERTN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/simplex.tl` | `sx_pks_m` | sx_pks is 0 or the SX_PKSN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_win` | b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them |
 | `src-tl/consensus/simplex.tl` | `sx_sha256` | call into crypto/sha256.tl |
 | `src-tl/consensus/simplex.tl` | `sx_node_verify` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_certify` | node hook: defined by the node or driver |
@@ -1789,7 +1787,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/bstore.tl` | `bs_tst` | bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length) |
 | `src-tl/net/bstore.tl` | `bs_g_hdr` | bs_hdr is 0 or the BS_HDR-byte mem_alloc8 span bs_open made (its only assignment); halts on 0 |
 | `src-tl/net/bstore.tl` | `bs_g_wbuf` | bs_wbuf is 0 or the BS_RMAX-byte mem_alloc8 span bs_open made (its only assignment); halts on 0 |
-| `src-tl/net/bstore.tl` | `bs_sl` | p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes |
 | `src-tl/net/bstore.tl` | `bs_ed` | entry e's 32 bytes in bs_edig, the 32*bs_cap-byte mem_alloc8 span bs_open made when it set bs_cap (its only assignment); halts unless e < bs_cap |
 | `src-tl/net/bstore.tl` | `bs_pread` | pread(2) loop into the caller's buffer dst..dst+n |
 | `src-tl/net/bstore.tl` | `bs_pwrite` | pwrite(2) loop from the caller's buffer src..src+n |
@@ -1882,7 +1879,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/resolver.tl` | `rv_sbufg` | rv_sbuf is 0 or the RV_SBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_lbufg` | rv_lbuf is 0 or the RV_LBUFN-byte arena block rv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_bf_digg` | rv_bf_dig is 0 or the 32-byte arena block rv_init made (its only assignment); halts on 0 |
-| `src-tl/net/resolver.tl` | `rv_sl` | p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes |
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
 | `src-tl/net/resolver.tl` | `rv_ed` | bs_ed(e) is the 32-byte digest of entry e in bs_edig (32 * bs_cap bytes); it halts for e >= bs_cap |
 | `src-tl/net/resolver.tl` | `rv_np_send` | node hook: np_send of net/peers.tl or the driver |
@@ -2002,6 +1998,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_kc.tl` | `kc_w` | word k of kc_b, kc_init: nd_alloc(32 * 24); k <= 23; before the init kc_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_kc.tl` | `kc_sw` | word k of kc_s, allocated here on first use (nd_alloc(32 * 16)); k <= 15 |
 | `src-tl/node/pc_kc.tl` | `kc_rw` | word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19 |
+| `src-tl/node/pc_lg_address_registry.tl` | `tlg_address_registry_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_nitro.tl` | `zv_c` | word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults |

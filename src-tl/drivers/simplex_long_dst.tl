@@ -210,7 +210,7 @@ fn ldig_of(b: u64) -> u64 {
         store8(ldig + i, 0);
         i = i + 1;
     }
-    sx_put64(ldig, b);
+    mem_put_le64(ldig, b);
     store8(ldig + 8, 0x7e);
     return ldig;
 }
@@ -219,7 +219,7 @@ fn lblk(dig: u64) -> u64 {
     if load8(dig + 8) != 0x7e {
         return LNONE;
     }
-    return sx_get64(dig);
+    return mem_get_le64(dig);
 }
 
 fn new_block(view: u64, parent: u64) -> u64 {
@@ -1674,7 +1674,7 @@ fn ldump() -> u64 {
                 put(']');
                 let k = 0;
                 while k < sv_np[s] fuel SX_P {
-                    put('<'); put_num(sp_parent[s * SX_P + k]); put(','); put_num(sx_get64(sx_pdig(s, k))); put(','); put_num(sp_ver[s * SX_P + k]); put('>');
+                    put('<'); put_num(sp_parent[s * SX_P + k]); put(','); put_num(mem_get_le64(sx_pdig(s, k))); put(','); put_num(sp_ver[s * SX_P + k]); put('>');
                     k = k + 1;
                 }
             }

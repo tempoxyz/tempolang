@@ -356,15 +356,6 @@ fn sx_select(i: u64) -> u64 {
     return 1;
 }
 
-// The len bytes at off inside b's m bytes.
-@trusted("b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them") @span(b, m, return, len) fn sx_win(b: u64, m: u64, off: u64, len: u64) -> u64 {
-    if off > m || len > m - off {
-        rt_fatal(70);
-        return 0;
-    }
-    return b + off;
-}
-
 fn sx_f() -> u64 {
     let n = sxv_n[sx_inst];
     if n > 0 {
@@ -1081,25 +1072,6 @@ fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
 
 // --- journal and outbound -------------------------------------------------
 
-@span(a, 8) fn sx_put64(a: u64, v: u64) -> u64 {
-    let i = 0;
-    while i < 8 fuel 8 {
-        mem_st8(a, 8, i, (v >> (8 * i)) & 255);
-        i = i + 1;
-    }
-    return 0;
-}
-
-@span(a, 8) fn sx_get64(a: u64) -> u64 {
-    let v = 0;
-    let j = 0;
-    while j < 8 fuel 8 {
-        v = (v << 8) | mem_ld8(a, 8, 7 - j);
-        j = j + 1;
-    }
-    return v;
-}
-
 // The node's hooks (see the header) are defined by the node or a driver,
 // outside the checked consensus code: each is called through one wrapper.
 @trusted("node hook: defined by the node or driver") fn sx_node_verify(parent: u64, digest: u64) -> u64 {
@@ -1151,10 +1123,10 @@ var sx_quiet: u64;
 
 // dig: 32 bytes (sx_zdig for a vote without a digest).
 @span(a, SX_JREC, dig, 32) fn sx_jrec(a: u64, kind: u64, v: u64, parent: u64, dig: u64) -> u64 {
-    sx_put64(a, kind);
-    sx_put64(a + 8, sx_epoch[sx_inst]);
-    sx_put64(a + 16, v);
-    sx_put64(a + 24, parent);
+    mem_put_le64(a, kind);
+    mem_put_le64(a + 8, sx_epoch[sx_inst]);
+    mem_put_le64(a + 16, v);
+    mem_put_le64(a + 24, parent);
     sx_copy(a + 32, dig, 32);
     return 0;
 }
@@ -1697,7 +1669,7 @@ fn sx_begin(now: u64) -> u64 {
         sx_anc_update(s);
     }
     if cert != 0 && certlen >= SX_SEED2 {
-        sx_seed(v, sx_win(cert, certlen, certlen - SX_SEEDLEN, SX_SEEDLEN));
+        sx_seed(v, mem_sl(cert, certlen, certlen - SX_SEEDLEN, SX_SEEDLEN));
     }
     sx_step();
     return sx_ob_n;
@@ -1874,9 +1846,9 @@ fn sx_restore(now: u64) -> u64 {
             return 0;
         }
         let ra = base + j;
-        let kind = sx_get64(ra);
-        let v = sx_get64(ra + 16);
-        if sx_get64(ra + 8) != ep {
+        let kind = mem_get_le64(ra);
+        let v = mem_get_le64(ra + 16);
+        if mem_get_le64(ra + 8) != ep {
             kind = SX_ANCHOR + 1;
             v = 0;
         }
@@ -1894,7 +1866,7 @@ fn sx_restore(now: u64) -> u64 {
             c = 0;
             if v >= sx_null_to[sx_inst] && v < SX_VLIM {
                 sx_null_to[sx_inst] = v;
-                let av = sx_get64(ra + 24);
+                let av = mem_get_le64(ra + 24);
                 // Never clamped: the journal holds anchors below SX_VLIM.
                 if av <= SX_VLIM {
                     sx_anc_v[sx_inst] = av;
@@ -1927,10 +1899,10 @@ fn sx_restore(now: u64) -> u64 {
             return 0;
         }
         let rb = base + j;
-        let kind = sx_get64(rb);
-        let v = sx_get64(rb + 16);
-        if sx_get64(rb + 8) == ep && (kind == SX_ANCHOR || kind == SX_ALTANC) && v < SX_VLIM {
-            let av = sx_get64(rb + 24);
+        let kind = mem_get_le64(rb);
+        let v = mem_get_le64(rb + 16);
+        if mem_get_le64(rb + 8) == ep && (kind == SX_ANCHOR || kind == SX_ALTANC) && v < SX_VLIM {
+            let av = mem_get_le64(rb + 24);
             // av > SX_VLIM: sx_alt_add returned 0 (av >= the anchor's view)
             if av <= SX_VLIM {
                 sx_alt_add(av, rb + 32, v, v);
@@ -1963,11 +1935,11 @@ fn sx_restore(now: u64) -> u64 {
             return 0;
         }
         let rc = base + j;
-        let kind = sx_get64(rc);
-        let v = sx_get64(rc + 16);
-        let parent = sx_get64(rc + 24);
+        let kind = mem_get_le64(rc);
+        let v = mem_get_le64(rc + 16);
+        let parent = mem_get_le64(rc + 24);
         let s = SX_W * SX_NI;
-        if sx_get64(rc + 8) != ep {
+        if mem_get_le64(rc + 8) != ep {
             kind = SX_ANCHOR;
         } else {
             s = sx_claim(v);
@@ -2042,8 +2014,8 @@ fn sx_compact(i: u64, v0: u64) -> u64 {
             return 0;
         }
         let ja = base + j;
-        let kind = sx_get64(ja);
-        if kind != SX_ANCHOR && kind != SX_ALTANC && sx_get64(ja + 16) >= v0 {
+        let kind = mem_get_le64(ja);
+        if kind != SX_ANCHOR && kind != SX_ALTANC && mem_get_le64(ja + 16) >= v0 {
             // Always taken: w <= j < jl.
             if w <= SX_JLAST {
                 if w != j {

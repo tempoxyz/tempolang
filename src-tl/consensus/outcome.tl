@@ -175,7 +175,7 @@ fn oc_begin() -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let d = dk_dfind(ep_win(x, n, 0, 32));
+    let d = dk_dfind(mem_sl(x, n, 0, 32));
     if d >= DK_MAXD {
         // ep_set_find: an index < dk_nd <= DK_MAXD or U64_ALL (not found)
         if d != U64_ALL {
@@ -254,9 +254,9 @@ fn oc_begin() -> u64 {
     dkx_tr_resume(dk_tr_m(), dk_sum_m(), TR_V0);
     dkx_tr_fork(dk_tr_m(), dk_llog, 3, dk_tr_m());
     let lp = p - 32;
-    dkx_tr_commit(dk_tr_m(), ep_win(x, n, 32, lp), lp);
+    dkx_tr_commit(dk_tr_m(), mem_sl(x, n, 32, lp), lp);
     dkx_tr_summarize(dk_tr_m(), oc_tmp_m());
-    if dkx_verify_ns(x, oc_tmp_m(), 0, oc_tmp_m(), 32, ep_win(x, n, p, 64)) != 0 {
+    if dkx_verify_ns(x, oc_tmp_m(), 0, oc_tmp_m(), 32, mem_sl(x, n, p, 64)) != 0 {
         return 0;
     }
     oc_p_d = d;
@@ -413,7 +413,7 @@ fn oc_check(d: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if dk_check_pub(d, ep_win(x, OC_LCAP, oc_p_c - x, pcn), pcn) == 0 {
+    if dk_check_pub(d, mem_sl(x, OC_LCAP, oc_p_c - x, pcn), pcn) == 0 {
         return 0;
     }
     let np = dk_np;
@@ -433,7 +433,7 @@ fn oc_check(d: u64) -> u64 {
     }
     let j = 0;
     while j < np fuel DK_MAXD {
-        if ep_eq(ep_win(x, OC_LCAP, keys - x + 32 * j, 32), dk_pkey(j), 32) == 0 {
+        if ep_eq(mem_sl(x, OC_LCAP, keys - x + 32 * j, 32), dk_pkey(j), 32) == 0 {
             return 0;
         }
         j = j + 1;
@@ -443,7 +443,7 @@ fn oc_check(d: u64) -> u64 {
     dkx_tr_fork(dk_tr_m(), dk_lack, 3, dk_tr_m());
     dkx_tr_commit(dk_tr_m(), x, 32);
     let ccn0 = oc_p_cn;
-    dkx_tr_commit(dk_tr_m(), ep_win(x, OC_LCAP, c - x, ccn0), ccn0);
+    dkx_tr_commit(dk_tr_m(), mem_sl(x, OC_LCAP, c - x, ccn0), ccn0);
     dkx_tr_summarize(dk_tr_m(), tmp + 32);
     let reveals = 0;
     let o = 0;
@@ -455,7 +455,7 @@ fn oc_check(d: u64) -> u64 {
         let q = v0 + o;
         let qo = v0 - x + o;
         if ep_get8(x, OC_LCAP, qo) == 0 {
-            if dkx_verify_ns(ep_win(x, OC_LCAP, keys - x + 32 * j, 32), tmp, 0, tmp + 32, 32, ep_win(x, OC_LCAP, qo + 1, 64)) != 0 {
+            if dkx_verify_ns(mem_sl(x, OC_LCAP, keys - x + 32 * j, 32), tmp, 0, tmp + 32, 32, mem_sl(x, OC_LCAP, qo + 1, 64)) != 0 {
                 return 0;
             }
             o = o + 65;
@@ -466,12 +466,12 @@ fn oc_check(d: u64) -> u64 {
             if reveals > (np - 1) / 3 {
                 return 0;
             }
-            if ep_cmp(ep_win(x, OC_LCAP, qo + 1, 32), dk_r_m(), 32) != 0 {
+            if ep_cmp(mem_sl(x, OC_LCAP, qo + 1, 32), dk_r_m(), 32) != 0 {
                 return 0;
             }
             // one read of oc_p_cn, so the window and its length agree
             let ccn = oc_p_cn;
-            let cwin = ep_win(x, OC_LCAP, c - x, ccn);
+            let cwin = mem_sl(x, OC_LCAP, c - x, ccn);
             let hl = dk_uint(cwin, 0, ccn);
             let cp = cw_pos;
             if cp >= OC_AMAX {
@@ -486,10 +486,10 @@ fn oc_check(d: u64) -> u64 {
                 return 0;
             }
             let hn = 96 * hl;
-            if dk_g2_evaln(ep_win(x, OC_LCAP, c - x + cp, hn), hn, hl, j + 1, oc_e1_m()) == 0 {
+            if dk_g2_evaln(mem_sl(x, OC_LCAP, c - x + cp, hn), hn, hl, j + 1, oc_e1_m()) == 0 {
                 return 0;
             }
-            dk_g2_base(ep_win(x, OC_LCAP, qo + 1, 32), oc_e2_m());
+            dk_g2_base(mem_sl(x, OC_LCAP, qo + 1, 32), oc_e2_m());
             if ep_eq(oc_e1_m(), oc_e2_m(), 96) == 0 {
                 return 0;
             }
@@ -602,7 +602,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         i = i + 1;
     }
     // summary, Sharing (mode, total, polynomial)
-    ep_cpy(ep_win(out, on, 0, 32), dk_sum_m(), 32);
+    ep_cpy(mem_sl(out, on, 0, 32), dk_sum_m(), 32);
     let p = 32;
     ep_put8(out, on, p, 0);
     ep_put8(out, on, p + 1, (np >> 24) & 255);
@@ -639,7 +639,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
                 rt_fatal(70);
                 return 0;
             }
-            if oc_g2_in(OC_P, ep_win(x, OC_LCAP, cp + 96 * k, 96)) == 0 {
+            if oc_g2_in(OC_P, mem_sl(x, OC_LCAP, cp + 96 * k, 96)) == 0 {
                 return 0;
             }
             if dk_full == 0 {
@@ -652,7 +652,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
             cwx_ct_g2_copy(OC_ACC, OC_T);
             i = i + 1;
         }
-        dk_g2_out(OC_ACC, ep_win(out, on, p, 96));
+        dk_g2_out(OC_ACC, mem_sl(out, on, p, 96));
         p = p + 96;
         k = k + 1;
     }
@@ -664,7 +664,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
             rt_fatal(70);
             return 0;
         }
-        ep_cpy(ep_win(out, on, p, 32), dk_dkey(oc_sel[i]), 32);
+        ep_cpy(mem_sl(out, on, p, 32), dk_dkey(oc_sel[i]), 32);
         p = p + 32;
         i = i + 1;
     }
@@ -674,7 +674,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         return 0;
     }
     let kn = 32 * np;
-    ep_cpy(ep_win(out, on, p, kn), dk_pkn(kn), kn);
+    ep_cpy(mem_sl(out, on, p, kn), dk_pkn(kn), kn);
     p = p + 32 * np;
     let nr = 0;
     j = 0;
@@ -692,7 +692,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
             return 0;
         }
         if oc_nrev[j] >= thr {
-            ep_cpy(ep_win(out, on, p, 32), dk_pkey(j), 32);
+            ep_cpy(mem_sl(out, on, p, 32), dk_pkey(j), 32);
             p = p + 32;
         }
         j = j + 1;
@@ -725,9 +725,9 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
         return 0;
     }
     let on = EP_SCAP - p;
-    let n = oc_observe(ep_win(out, EP_SCAP, p, on), on);
+    let n = oc_observe(mem_sl(out, EP_SCAP, p, on), on);
     if n == 0 {
-        ep_cpy(ep_win(out, EP_SCAP, p, con), ep_win(cur, curn, co - cur, con), con);
+        ep_cpy(mem_sl(out, EP_SCAP, p, con), mem_sl(cur, curn, co - cur, con), con);
         n = con;
     }
     if n >= OC_AMAX {
@@ -736,7 +736,7 @@ fn oc_g2_in(d: u64, a: u64) -> u64 {
     }
     p = p + n;
     let nl = 1 + 32 * nn;
-    ep_cpy(ep_win(out, EP_SCAP, p, nl), next, nl);
+    ep_cpy(mem_sl(out, EP_SCAP, p, nl), next, nl);
     p = p + 1 + 32 * nn;
     if full > 255 {
         rt_fatal(70);

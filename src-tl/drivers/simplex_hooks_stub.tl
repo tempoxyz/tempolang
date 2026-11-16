@@ -33,8 +33,8 @@ fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
         store8(out + i, 0);
         i = i + 1;
     }
-    sx_put64(out, view);
-    sx_put64(out + 8, load64(parent) & 0xffffffff);
+    mem_put_le64(out, view);
+    mem_put_le64(out + 8, load64(parent) & 0xffffffff);
     store8(out + 31, 0x5a);
     return 1;
 }

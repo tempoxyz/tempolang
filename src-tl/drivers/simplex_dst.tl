@@ -153,13 +153,13 @@ fn dig_of(b: u64) -> u64 {
         store8(a + i, 0);
         i = i + 1;
     }
-    sx_put64(a, b);
+    mem_put_le64(a, b);
     store8(a + 8, 0x7e);
     return a;
 }
 
 fn blk_of(dig: u64) -> u64 {
-    return sx_get64(dig);
+    return mem_get_le64(dig);
 }
 
 // --- hooks -------------------------------------------------------------------

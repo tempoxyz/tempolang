@@ -195,7 +195,7 @@ fn tr_codec(path: u64) -> u64 {
         if cl >= 128 {
             hl = 11;
         }
-        tr_check(k == hl + cl && load8(out + 8) == 1 && sq_get64(out) == v && tr_eq(out + hl, c, cl) == 1, 10);
+        tr_check(k == hl + cl && load8(out + 8) == 1 && mem_get_be64(out) == v && tr_eq(out + hl, c, cl) == 1, 10);
         tr_check(load8(out + 9) == (cl & 127) | ((cl >= 128) << 7), 11);
         tr_check(sq_decode(out, k) == 1 && sq_kind == 1 && sq_id == v && sq_off == hl && sq_len == cl, 12);
         // validate(): kind, view and epoch rules, then BLS

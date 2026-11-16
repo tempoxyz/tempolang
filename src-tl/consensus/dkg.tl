@@ -387,7 +387,7 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if dk_g2_in(DK_ACC, ep_win(coef, cn, off, 96)) == 0 {
+    if dk_g2_in(DK_ACC, mem_sl(coef, cn, off, 96)) == 0 {
         return 0;
     }
     let j = m;
@@ -407,7 +407,7 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
         cwx_fp_zero_raw(DK_X);
         fe[DK_X * NL] = x;
         cwx_ct_g2_mul(DK_ACC, DK_ACC, DK_X);
-        if dk_g2_in(DK_TMP, ep_win(coef, cn, oj, 96)) == 0 {
+        if dk_g2_in(DK_TMP, mem_sl(coef, cn, oj, 96)) == 0 {
             return 0;
         }
         cwx_ct_g2_add(DK_TMP, DK_ACC, DK_TMP);
@@ -570,14 +570,14 @@ fn dk_g2_in(d: u64, a: u64) -> u64 {
         dkx_tr_commit(t0, dk_buf_m(), 1);
     } else {
         mem_st8(dk_buf_m(), DK_BUFN, 0, 1);
-        ep_cpy(ep_win(dk_buf_m(), DK_BUFN, 1, outn), out, outn);
+        ep_cpy(mem_sl(dk_buf_m(), DK_BUFN, 1, outn), out, outn);
         let on1 = outn + 1;
-        dkx_tr_commit(t0, ep_win(dk_buf_m(), DK_BUFN, 0, on1), on1);
+        dkx_tr_commit(t0, mem_sl(dk_buf_m(), DK_BUFN, 0, on1), on1);
     }
     let dl = 1 + 32 * nd;
-    dkx_tr_commit(t0, ep_win(dealers, dn, 0, dl), dl);
+    dkx_tr_commit(t0, mem_sl(dealers, dn, 0, dl), dl);
     let pl = 1 + 32 * np;
-    dkx_tr_commit(t0, ep_win(players, pn, 0, pl), pl);
+    dkx_tr_commit(t0, mem_sl(players, pn, 0, pl), pl);
     if v1 == 1 {
         mem_st8(dk_buf_m(), DK_BUFN, 0, 128);
         mem_st8(dk_buf_m(), DK_BUFN, 1, 1);
@@ -607,7 +607,7 @@ fn dk_check_pub(d: u64, c: u64, n: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let p = ep_win(c, n, pos, 96);
+    let p = mem_sl(c, n, pos, 96);
     // compressed infinity: flag bit 0x40 of the first byte
     if (mem_ld8(c, n, lead) & 64) != 0 {
         return 0;
@@ -642,7 +642,7 @@ fn dk_check_pub(d: u64, c: u64, n: u64) -> u64 {
         return 0;
     }
     let tn = 96 * t;
-    if dk_g2_evaln(ep_win(c, n, pos, tn), tn, t, me + 1, dk_e1_m()) == 0 {
+    if dk_g2_evaln(mem_sl(c, n, pos, tn), tn, t, me + 1, dk_e1_m()) == 0 {
         return 0;
     }
     dk_g2_base(s, dk_e2_m());
@@ -680,9 +680,9 @@ fn dk_persist(d: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    ep_put64(r, dk_epoch);
-    ep_put64(r + 8, d);
-    ep_put64(r + 16, pl);
+    mem_put_le64(r, dk_epoch);
+    mem_put_le64(r + 8, d);
+    mem_put_le64(r + 16, pl);
     ep_cpy(r + 24, dk_pub_m() + DK_PUBCAP * d, pl);
     ep_cpy(r + 24 + pl, dk_priv_m() + 32 * d, 32);
     let len = 24 + pl + 32;
@@ -771,7 +771,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if ep_eq(ep_win(m, n, 1, pl), dk_pub_m() + DK_PUBCAP * d, pl) == 0 || ep_eq(ep_win(m, n, sp, 32), dk_priv_m() + 32 * d, 32) == 0 {
+    if ep_eq(mem_sl(m, n, 1, pl), dk_pub_m() + DK_PUBCAP * d, pl) == 0 || ep_eq(mem_sl(m, n, sp, 32), dk_priv_m() + 32 * d, 32) == 0 {
         dk_n_bad = dk_inc(dk_n_bad);
         return 0;
     }
@@ -800,7 +800,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if dk_take(d, ep_win(m, n, 1, cn), cn, ep_win(m, n, sp, 32)) == 0 {
+    if dk_take(d, mem_sl(m, n, 1, cn), cn, mem_sl(m, n, sp, 32)) == 0 {
         dk_n_bad = dk_inc(dk_n_bad);
         return 0;
     }
@@ -824,10 +824,10 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         if room < 24 {
             return got;
         }
-        let rec = ep_win(b, n, k, room);
-        let e = ep_get64(rec);
-        let d = ep_get64(rec + 8);
-        let pl = ep_get64(rec + 16);
+        let rec = mem_sl(b, n, k, room);
+        let e = mem_get_le64(rec);
+        let d = mem_get_le64(rec + 8);
+        let pl = mem_get_le64(rec + 16);
         if pl > DK_PUBCAP || 24 + pl + 32 > room {
             return got;
         }
@@ -839,7 +839,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
         let nd = dk_nd;
         if dk_on == 1 && e == dk_epoch && d < nd && d < DK_MAXD {
             if dk_got[d] == 0 {
-                if dk_take(d, ep_win(rec, room, 24, pl), pl, ep_win(rec, room, sp, 32)) == 1 {
+                if dk_take(d, mem_sl(rec, room, 24, pl), pl, mem_sl(rec, room, sp, 32)) == 1 {
                     got = dk_inc(got);
                 }
             }
@@ -862,7 +862,7 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     if dk_on == 0 || n < 32 + 1 + 96 + 1 + 64 || n > DK_LOGCAP {
         return 0;
     }
-    let d = dk_dfind(ep_win(x, n, 0, 32));
+    let d = dk_dfind(mem_sl(x, n, 0, 32));
     if d == U64_ALL {
         return 0;
     }
@@ -938,15 +938,15 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
     dkx_tr_resume(dk_tr_m(), dk_sum_m(), TR_V0);
     dkx_tr_fork(dk_tr_m(), dk_llog, 3, dk_tr_m());
     let lp = p - 32;
-    dkx_tr_commit(dk_tr_m(), ep_win(x, n, 32, lp), lp);
+    dkx_tr_commit(dk_tr_m(), mem_sl(x, n, 32, lp), lp);
     dkx_tr_summarize(dk_tr_m(), dk_tmp_m());
-    if dkx_verify_ns(x, dk_tmp_m(), 0, dk_tmp_m(), 32, ep_win(x, n, p, 64)) != 0 {
+    if dkx_verify_ns(x, dk_tmp_m(), 0, dk_tmp_m(), 32, mem_sl(x, n, p, 64)) != 0 {
         dk_n_logbad = dk_inc(dk_n_logbad);
         return 0;
     }
     dk_n_logs = dk_inc(dk_n_logs);
     dk_logseen[d] = 1;
-    ep_sha256(ep_win(x, n, 32, cn), cn, dk_lph_m() + 32 * d);
+    ep_sha256(mem_sl(x, n, 32, cn), cn, dk_lph_m() + 32 * d);
     if tag == 0 {
         // the checks above hold here: nk <= DK_MAXD, kp <= n
         if nk > DK_MAXD {
@@ -972,17 +972,17 @@ fn dk_take(d: u64, c: u64, n: u64, s: u64) -> u64 {
                 return 0;
             }
             let vt = mem_ld8(x, n, q) & 255;
-            if ep_eq(ep_win(x, n, ko, 32), dk_pk_m(), 32) == 1 {
+            if ep_eq(mem_sl(x, n, ko, 32), dk_pk_m(), 32) == 1 {
                 if vt == 1 {
-                    if dk_scalar_ok(ep_win(x, n, q1, 32)) == 1 {
-                        ep_cpy(dk_rev_m() + 32 * d, ep_win(x, n, q1, 32), 32);
+                    if dk_scalar_ok(mem_sl(x, n, q1, 32)) == 1 {
+                        ep_cpy(dk_rev_m() + 32 * d, mem_sl(x, n, q1, 32), 32);
                         dk_hasrev[d] = 1;
                         dk_n_rev = dk_inc(dk_n_rev);
                     }
                 } else {
                     dk_logack[d] = 1;
                     dk_n_logack = dk_inc(dk_n_logack);
-                    if dk_got[d] == 1 && ep_eq(ep_win(x, n, q1, 64), dk_ack_m() + 64 * d, 64) == 1 {
+                    if dk_got[d] == 1 && ep_eq(mem_sl(x, n, q1, 64), dk_ack_m() + 64 * d, 64) == 1 {
                         dk_logack[d] = 2;
                     }
                 }
@@ -1160,8 +1160,8 @@ var dk_n_dackbad: u64;
 @span(out, 32) fn dk_rand(i: u64, out: u64) -> u64 {
     let b = dk_buf_m();
     ep_cpy(b, dk_sk_m(), 32);
-    ep_put64(b + 32, dk_epoch);
-    ep_put64(b + 40, i);
+    mem_put_le64(b + 32, dk_epoch);
+    mem_put_le64(b + 40, i);
     ep_cpy(b + 48, dk_dtag, 20);
     mem_st8(b, DK_BUFN, 68, 0);
     ep_sha256(b, 69, b + 128);
@@ -1269,7 +1269,7 @@ var dk_n_dackbad: u64;
     dkx_tr_fork(dk_tr_m(), dk_lack, 3, dk_tr_m());
     dkx_tr_commit(dk_tr_m(), dk_pk_m(), 32);
     let dsn = dk_dcomn;
-    dkx_tr_commit(dk_tr_m(), ep_win(dk_dcom_m(), DK_PUBCAP, 0, dsn), dsn);
+    dkx_tr_commit(dk_tr_m(), mem_sl(dk_dcom_m(), DK_PUBCAP, 0, dsn), dsn);
     dkx_tr_summarize(dk_tr_m(), dk_dsum_m());
     // our own player takes our dealing directly
     let me = dk_me;
@@ -1327,11 +1327,11 @@ fn dk_deal_msg(j: u64) -> u64 {
     if dk_dacked[j] == 1 {
         return 1;
     }
-    if dkx_verify_ns(from, dk_tmp_m(), 0, dk_dsum_m(), 32, ep_win(m, n, 1, 64)) != 0 {
+    if dkx_verify_ns(from, dk_tmp_m(), 0, dk_dsum_m(), 32, mem_sl(m, n, 1, 64)) != 0 {
         dk_n_dackbad = dk_inc(dk_n_dackbad);
         return 0;
     }
-    ep_cpy(dk_dack_m() + 64 * j, ep_win(m, n, 1, 64), 64);
+    ep_cpy(dk_dack_m() + 64 * j, mem_sl(m, n, 1, 64), 64);
     dk_dacked[j] = 1;
     dk_n_dacks = dk_inc(dk_n_dacks);
     return 1;
@@ -1361,7 +1361,7 @@ fn dk_deal_msg(j: u64) -> u64 {
         ep_put8(out, DK_LOGCAP, p + 1, np);
         p = p + 2;
         let kn = 32 * np;
-        ep_cpy(ep_win(out, DK_LOGCAP, p, kn), dk_pkn(kn), kn);
+        ep_cpy(mem_sl(out, DK_LOGCAP, p, kn), dk_pkn(kn), kn);
         p = p + 32 * np;
         ep_put8(out, DK_LOGCAP, p, np);
         p = p + 1;
@@ -1374,11 +1374,11 @@ fn dk_deal_msg(j: u64) -> u64 {
             }
             if dk_dacked[j] == 1 {
                 ep_put8(out, DK_LOGCAP, p, 0);
-                ep_cpy(ep_win(out, DK_LOGCAP, p + 1, 64), dk_dack_m() + 64 * j, 64);
+                ep_cpy(mem_sl(out, DK_LOGCAP, p + 1, 64), dk_dack_m() + 64 * j, 64);
                 p = p + 65;
             } else {
                 ep_put8(out, DK_LOGCAP, p, 1);
-                ep_cpy(ep_win(out, DK_LOGCAP, p + 1, 32), dk_dpriv_m() + 32 * j, 32);
+                ep_cpy(mem_sl(out, DK_LOGCAP, p + 1, 32), dk_dpriv_m() + 32 * j, 32);
                 p = p + 33;
             }
             j = j + 1;
@@ -1395,8 +1395,8 @@ fn dk_deal_msg(j: u64) -> u64 {
     dkx_tr_resume(dk_tr_m(), dk_sum_m(), TR_V0);
     dkx_tr_fork(dk_tr_m(), dk_llog, 3, dk_tr_m());
     let lp = p - 32;
-    dkx_tr_commit(dk_tr_m(), ep_win(out, DK_LOGCAP, 32, lp), lp);
+    dkx_tr_commit(dk_tr_m(), mem_sl(out, DK_LOGCAP, 32, lp), lp);
     dkx_tr_summarize(dk_tr_m(), dk_tmp_m());
-    dkx_sign_ns(dk_sk_m(), dk_tmp_m(), 0, dk_tmp_m(), 32, ep_win(out, DK_LOGCAP, p, 64));
+    dkx_sign_ns(dk_sk_m(), dk_tmp_m(), 0, dk_tmp_m(), 32, mem_sl(out, DK_LOGCAP, p, 64));
     return p + 64;
 }
