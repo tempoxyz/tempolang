@@ -2,21 +2,21 @@
 // a vector file (node/fetch.sh lines with A/S/W prestate and witnesses, as
 // drivers/node_import.tl reads). The first block anchors the node; for each
 // later block, in order:
-//   node_verify of a digest whose bytes never arrived     -> must be 2
-//   node_block + node_verify of the block with one state-root byte flipped
+//   vt_node_verify of a digest whose bytes never arrived     -> must be 2
+//   vt_node_block + vt_node_verify of the block with one state-root byte flipped
 //                                                         -> must be 0
-//   node_block + node_verify(tip, digest) of the block    -> 1 expected
-//   node_certify(digest)                                  -> 1 expected
-//   node_finalized(digest, 0, number, 0, 0)               -> tip moves
+//   vt_node_block + vt_node_verify(tip, digest) of the block    -> 1 expected
+//   vt_node_certify(digest)                                  -> 1 expected
+//   vt_node_finalized(digest, 0, number, 0, 0)               -> tip moves
 // Every eighth block (number 1 mod 8) is only held and then certified:
-// node_certify verifies a held block itself (a restarted validator's
+// vt_node_certify verifies a held block itself (a restarted validator's
 // notarize vote comes from its journal, so it never verified the block it
 // must certify) and must give 1 (certify_held of certify_held_tried).
 // It prints one summary line (plus "vbad <number> <verify> <code>" for a
 // real block that did not verify, "vneg <number> <verify>" for a mutant
 // that was not rejected).
 //
-// Before a block is verified, node_propose builds on its parent with the
+// Before a block is verified, vt_node_propose builds on its parent with the
 // block's timestamp, beneficiary, extra data and consensus context, which
 // must give the same block (same digest). For a block with transactions
 // the mempool (node/mempool.tl) is fed first, in this order: a copy of the
@@ -52,9 +52,9 @@ var n_neg_ok: u64;
 var n_miss_ok: u64;
 var n_cert: u64;
 var anchored: u64;
-// Every fourth block (number 1 mod 4) is only held (node_block, never
+// Every fourth block (number 1 mod 4) is only held (vt_node_block, never
 // verified or finalized on its own): the next block's proposal is built on
-// that unverified parent (node_propose verifies it first) and must match.
+// that unverified parent (vt_node_propose verifies it first) and must match.
 var held: u64;
 var held_on: u64;
 var par: u64;
@@ -205,7 +205,7 @@ fn do_block(num: u64, len: u64) -> u64 {
     }
     mem_copy(dg2, bh, 32);
     store8(dg2 + 31, load8(dg2 + 31) ^ 1);
-    if node_verify(par, dg2) == 2 {
+    if vt_node_verify(par, dg2) == 2 {
         n_miss_ok = n_miss_ok + 1;
     }
     // (not on a held parent: verifying the mutant would verify the parent)
@@ -215,10 +215,10 @@ fn do_block(num: u64, len: u64) -> u64 {
         store8(raw2 + sr, load8(raw2 + sr) ^ 0x40);
         if vt_decode(raw2, len) == 0 {
             mem_copy(dg2, imp_hash, 32);
-            node_block(dg2, raw2, len);
+            vt_node_block(dg2, raw2, len);
             n_neg = n_neg + 1;
             let tn = vo_us();
-            let r2 = node_verify(par, dg2);
+            let r2 = vt_node_verify(par, dg2);
             if vo_nn < VO_TN {
                 store64(vo_nt + 8 * vo_nn, vo_us() - tn);
                 vo_nn = vo_nn + 1;
@@ -362,13 +362,13 @@ fn do_block(num: u64, len: u64) -> u64 {
         let decoy = 0;
         if ntx > 0 && num % 8 == 3 {
             n_dtry = n_dtry + 1;
-            if node_propose(par, pview + 1000000, ms, pdec) == 1 && pr_nsel == ntx && mem_eq(pdec, bh, 32) == 0 {
+            if vt_node_propose(par, pview + 1000000, ms, pdec) == 1 && pr_nsel == ntx && mem_eq(pdec, bh, 32) == 0 {
                 n_dbuilt = n_dbuilt + 1;
                 decoy = 1;
             }
         }
         let t0 = vo_us();
-        let pr = node_propose(par, pview, ms, pout);
+        let pr = vt_node_propose(par, pview, ms, pout);
         if vo_bn < VO_TN {
             store64(vo_bt + 8 * vo_bn, vo_us() - t0);
             vo_bn = vo_bn + 1;
@@ -419,7 +419,7 @@ fn do_block(num: u64, len: u64) -> u64 {
             put('\n');
         }
     }
-    node_block(bh, raw, len);
+    vt_node_block(bh, raw, len);
     mem_copy(head, bh, 32);
     mem_copy(ring + (num % 256) * 32, bh, 32);
     if num % 4 == 1 {
@@ -427,7 +427,7 @@ fn do_block(num: u64, len: u64) -> u64 {
         held_on = 1;
         if num % 8 == 1 {
             n_chtry = n_chtry + 1;
-            if node_certify(bh) == 1 {
+            if vt_node_certify(bh) == 1 {
                 n_chold = n_chold + 1;
             }
         }
@@ -444,7 +444,7 @@ fn do_block(num: u64, len: u64) -> u64 {
         vt_ctx_on = 1;
     }
     let tv = vo_us();
-    let r = node_verify(par, bh);
+    let r = vt_node_verify(par, bh);
     vt_ctx_on = 0;
     if vo_vn < VO_TN {
         store64(vo_vt + 8 * vo_vn, vo_us() - tv);
@@ -463,13 +463,13 @@ fn do_block(num: u64, len: u64) -> u64 {
         put_num(vt_last_code);
         put('\n');
     }
-    if node_certify(bh) == 1 {
+    if vt_node_certify(bh) == 1 {
         n_cert = n_cert + 1;
     }
     if lag == 0 {
-        node_finalized(bh, 0, num, 0, 0);
+        vt_node_finalized(bh, 0, num, 0, 0);
     } else if num > first + lag {
-        node_finalized(ring + ((num - lag) % 256) * 32, 0, num - lag, 0, 0);
+        vt_node_finalized(ring + ((num - lag) % 256) * 32, 0, num - lag, 0, 0);
     }
     return 0;
 }

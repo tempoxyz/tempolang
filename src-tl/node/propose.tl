@@ -1,8 +1,8 @@
-// node_propose: builds this validator's block on a parent (node lane).
+// vt_node_propose: builds this validator's block on a parent (node lane).
 //
-//   node_propose(parent, view, ts_ms, out) -> 1 wrote the new block's
+//   vt_node_propose(parent, view, ts_ms, out) -> 1 wrote the new block's
 //   32-byte digest at out (its bytes are kept as a verified candidate, so
-//   node_block / node_verify / node_finalized find them), 0 none.
+//   vt_node_block / vt_node_verify / vt_node_finalized find them), 0 none.
 //
 // It follows tempo's payload builder (crates/consensus/src/consensus/
 // application/impl.rs build, crates/payload/builder): the header timestamp
@@ -72,10 +72,10 @@
 // imp_build with imp_b_skip): a transaction that does not import is left
 // out (struck in the mempool, mp_strike) and execution goes on, as tempo's
 // builder skips one; from the first transaction that starts after the
-// build deadline (vt_build_ms after node_propose began, 0 none) the rest
+// build deadline (vt_build_ms after vt_node_propose began, 0 none) the rest
 // wait for a later block. The block is sealed with the transactions that
 // executed and the gas used, receipts root, logs bloom and state root of
-// that execution, and goes through node_verify like a peer's. Should a
+// that execution, and goes through vt_node_verify like a peer's. Should a
 // block with skipped transactions not verify, or the execution fail, it is
 // built again the old way (pr_build_retry: strike the bad tx and execute
 // again without it, up to PR_TRIES times, then empty; vt_n_build_fallback).
@@ -128,7 +128,7 @@ var pr_sr: u64;                    // 32: built state root
 var pr_rr: u64;                    // 32: built receipts root
 var pr_bl: u64;                    // 256: built logs bloom
 var pr_gas: Gas;
-var pr_t0: u64;                    // node_propose's start (imp_now_ms)
+var pr_t0: u64;                    // vt_node_propose's start (imp_now_ms)
 var pr_ms: u64;                    // the last build's time (ms)
 var pr_ms_sel: u64;                // of it: the first selection's (ms)
 var pr_ms_exec: u64;               // of it: build execution (imp_execute, ms)
@@ -148,7 +148,7 @@ const PR_G_LANES = 5;
 const PR_G_N = 6;
 var pr_stg: [u64; PR_G_N];
 var pr_sp_stg: [u64; PR_G_N];
-var pr_pre: u64;                   // the last proposal: 0 built in node_propose, 1 by a forked child, 2 between messages
+var pr_pre: u64;                   // the last proposal: 0 built in vt_node_propose, 1 by a forked child, 2 between messages
 var pr_skipped: u64;               // txs the last execution struck
 var vt_n_prop_tx: u64;             // transactions in blocks built
 var vt_n_prop_txblk: u64;          // blocks built with transactions
@@ -2539,7 +2539,7 @@ fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
 // else 0 with vt_propose_code set. An execution that struck no transaction
 // executed exactly the sealed block on the parent, so its roots are the
 // block's: with the header and body checks it is kept verified (and, on
-// the full state, the open block becomes its overlay), and node_verify
+// the full state, the open block becomes its overlay), and vt_node_verify
 // of it checks the consensus context only. Else it is verified as a
 // peer's.
 fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
@@ -2555,7 +2555,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
         }
         if e == 0 {
             mem_copy(out, imp_hash, 32);
-            node_block(out, pr_buf, len);
+            vt_node_block(out, pr_buf, len);
             let s = vt_find(out);
             if s != VT_NONE && mem_eq(vt_par + s * 32, parent, 32) == 1 {
                 if vt_st[s] != VT_VALID && ovl_on() == 1 {
@@ -2580,10 +2580,10 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
         return 0;
     }
     mem_copy(out, imp_hash, 32);
-    node_block(out, pr_buf, len);
+    vt_node_block(out, pr_buf, len);
     let save = vt_ctx_on;
     vt_ctx_on = 0;
-    let v = node_verify(parent, out);
+    let v = vt_node_verify(parent, out);
     vt_ctx_on = save;
     if v != 1 {
         vt_propose_code = vt_last_code;
@@ -2623,7 +2623,7 @@ fn pr_at_parent(parent: u64) -> u64 {
             // the voter never asked about): verify it and its ancestors
             let save = vt_ctx_on;
             vt_ctx_on = 0;
-            let pv = node_verify(vt_par + s * 32, parent);
+            let pv = vt_node_verify(vt_par + s * 32, parent);
             vt_ctx_on = save;
             s = vt_find(parent);
             if pv != 1 || s == VT_NONE || vt_st[s] != VT_VALID {
@@ -2651,7 +2651,7 @@ fn pr_at_parent(parent: u64) -> u64 {
     return n;
 }
 
-// The first half of node_propose: the state at parent and the selection
+// The first half of vt_node_propose: the state at parent and the selection
 // (pr_sel, pr_nsel; pr_b_ts the header timestamp). 1, else 0 (pr_fail).
 // val_glue sends the selection to tempolang peers between the halves.
 fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> u64 {
@@ -2685,7 +2685,7 @@ fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> u64 {
     return 1;
 }
 
-// A block built now (node_propose first takes a speculative one).
+// A block built now (vt_node_propose first takes a speculative one).
 fn pr_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pr_begin(parent, view, ts_ms) != 1 {
         return 0;
@@ -3179,7 +3179,7 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
 // leaves. So once this validator has verified the block of view v, the
 // glue builds, between messages, the block it would propose at view v + 1
 // on it (consensus context: the same epoch, parent view v, this
-// validator's key); node_propose returns that block when asked for exactly
+// validator's key); vt_node_propose returns that block when asked for exactly
 // that parent, view and context, else builds as before. A block not
 // proposed stays an unreferenced verified candidate, dropped with its
 // view's siblings at finalization.
@@ -3200,7 +3200,7 @@ var vt_n_spec_built: u64;          // speculative blocks built
 var vt_n_spec_used: u64;           // ... of them proposed
 
 // The block this validator would propose at view on parent (the glue set
-// the consensus context): kept for node_propose. 1 built, else 0.
+// the consensus context): kept for vt_node_propose. 1 built, else 0.
 fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
     pr_sp_ok = 0;
     let r = pr_propose(parent, view, ts_ms, bufaddr(pr_sp_dig));
@@ -3240,7 +3240,7 @@ fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
 // pr_fork runs pr_propose in a forked child instead: the child builds on
 // its copy of the state and leaves in a shared mapping the block's bytes
 // and its overlay's write set (state_full ovl_dump); the validator keeps
-// voting. node_propose, asked for that parent, view and context, waits
+// voting. vt_node_propose, asked for that parent, view and context, waits
 // for the child if it is still building (it started at the parent's
 // verification, so less is left than a build), stores the block and seals
 // its overlay from the write set (ovl_load) without executing it. A new
@@ -3458,7 +3458,7 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     return 1;
 }
 
-// The child's block for node_propose's arguments, its digest at out: 1
+// The child's block for vt_node_propose's arguments, its digest at out: 1
 // when it was built and is now a verified candidate, else 0.
 var pr_fx_hs: u64;                 // the taken child's head start: the view's ts less its fork's (ms)
 fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
@@ -3491,7 +3491,7 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     imp_px_rep = imp_px_rep + load64(h + 176);
     imp_px_run = imp_px_run + load64(h + 184);
     let dig = h + 136;
-    node_block(dig, h + PR_FX_HDR, load64(h + 16));
+    vt_node_block(dig, h + PR_FX_HDR, load64(h + 16));
     let s = vt_find(dig);
     if s == VT_NONE || mem_eq(vt_par + s * 32, parent, 32) == 0 {
         vt_n_spec_lost = vt_n_spec_lost + 1;
@@ -3537,7 +3537,7 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     return 1;
 }
 
-fn node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+fn vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pr_fx_take(parent, view, ts_ms, out) == 1 {
         pr_sp_ok = 0;
         vt_n_propose = vt_n_propose + 1;

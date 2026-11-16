@@ -6,7 +6,7 @@
 // between blocks (tests/node/rpc_pool's fixtures). Each answer is printed
 // as "rpc <json>", as drivers/node_follow.tl prints it. The genesis block
 // anchors the node; then for each later block of the input:
-//   node_propose builds on the tip from the mempool, which holds only what
+//   vt_node_propose builds on the tip from the mempool, which holds only what
 //   eth_sendRawTransaction admitted and node/rpc_pool.tl found pending
 //   (pl_sink_add), with the block's timestamp, beneficiary and extra data;
 //   the proposal is compared with the input's block: its transactions (the
@@ -90,11 +90,11 @@ fn put0x(a: u64, n: u64) -> u64 {
 
 // Commits the kept block with digest d (verified first). 1 when it is the tip.
 fn commit(d: u64, num: u64) -> u64 {
-    if node_verify(vt_tip, d) != 1 {
+    if vt_node_verify(vt_tip, d) != 1 {
         n_cfail = n_cfail + 1;
         return 0;
     }
-    node_finalized(d, 0, num, 0, 0);
+    vt_node_finalized(d, 0, num, 0, 0);
     if mem_eq(vt_tip, d, 32) == 0 {
         n_cfail = n_cfail + 1;
         return 0;
@@ -110,7 +110,7 @@ fn propose(num: u64, ms: u64) -> u64 {
     vt_ctx_epoch = 0;
     vt_ctx_pview = 0;
     hd_zero(vt_ctx_leader, 32);
-    let r = node_propose(vt_tip, num, ms, pout);
+    let r = vt_node_propose(vt_tip, num, ms, pout);
     vt_extra_n = 0;
     if r == 1 {
         n_pok = n_pok + 1;
@@ -228,7 +228,7 @@ fn do_block(num: u64, len: u64) -> u64 {
         }
         return 0;
     }
-    node_block(bh, raw, len);
+    vt_node_block(bh, raw, len);
     commit(bh, num);
     return 0;
 }

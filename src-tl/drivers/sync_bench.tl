@@ -428,8 +428,8 @@ fn sb_check(c: u64, cl: u64, d: u64) -> u64 {
 
 fn sb_commit(d: u64, b: u64, bl: u64, view: u64, c: u64, cl: u64) -> u64 {
     let t = sb_us();
-    node_block(d, b, bl);
-    node_finalized(d, 0, view, c, cl);
+    vt_node_block(d, b, bl);
+    vt_node_finalized(d, 0, view, c, cl);
     sb_exec_us = sb_exec_us + sb_us() - t;
     return vt_have_tip == 1 && mem_eq(vt_tip, d, 32) == 1;
 }
@@ -444,7 +444,7 @@ fn sb_walk(t0: u64) -> u64 {
         if np_poll(1) == 1 && np_ch == RV_CH {
             if rv_on_msg(np_from, np_msg, np_len, sk_now_ms()) == 2 {
                 let t = sb_us();
-                node_block(rv_got_dig, np_msg + rv_off, rv_len);
+                vt_node_block(rv_got_dig, np_msg + rv_off, rv_len);
                 sb_exec_us = sb_exec_us + sb_us() - t;
                 // the first block missing on the way back to the tip
                 let s = vt_find(top);
@@ -467,7 +467,7 @@ fn sb_walk(t0: u64) -> u64 {
                         return 0;
                     }
                     let t1 = sb_us();
-                    node_finalized(top, 0, sb_n, c, sb_clen[sb_n]);
+                    vt_node_finalized(top, 0, sb_n, c, sb_clen[sb_n]);
                     sb_exec_us = sb_exec_us + sb_us() - t1;
                     return vt_have_tip == 1 && mem_eq(vt_tip, top, 32) == 1;
                 }
