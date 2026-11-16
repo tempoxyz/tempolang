@@ -2,8 +2,16 @@
 // state-changing surface of crates/precompiles/src/address_registry/
 // {mod,dispatch}.rs in tempoxyz/tempo at 18679029 (T3+).
 //
-// Ops -> reference (mod.rs):
+// Ops -> reference (mod.rs, dispatch.rs):
 //   register_virtual_master   AddressRegistry::register_virtual_master (+ write_master)
+//   get_master                getMaster: get_master(id), zero when unregistered
+//   resolve_recipient         resolveRecipient: resolve_recipient (identity
+//                             before T3; an unregistered virtual reverts)
+//   resolve_virtual_address   resolveVirtualAddress: the master, zero when
+//                             not virtual or unregistered
+//   is_virtual_address        isVirtualAddress: TempoAddressExt::is_virtual
+//   decode_virtual_address    decodeVirtualAddress: (is_virtual, masterId, userTag)
+//   is_implicitly_approved    isImplicitlyApproved (T5+): the fixed list
 //
 // Layout: master[master_id] is RegistryData's master_address, the low 20
 // bytes of the packed slot data[master_id] (Mapping<MasterId, RegistryData>
@@ -21,10 +29,21 @@
 // checks it against the extern master_id_of with WitnessMismatch, a variant
 // the reference never returns.
 //
-// Left out: register_virtual_master_unchecked (test-utils only), getMaster,
-// resolve_* and the other views (node/pc_reg.tl).
+// The views write what the call returns to the ghost cells out_addr,
+// out_bool, out_id and out_tag. What a virtual address is (0xfd x 10 in
+// bytes 4..13), its masterId (bytes 0..3) and user tag (bytes 14..19), and
+// are byte tests the ledger cannot state: they are extern (is_virtual,
+// virt_id, virt_tag), from pc_reg.tl's host function.
+//
+// Left out: register_virtual_master_unchecked (test-utils only).
 
 ledger address_registry;
+
+const ZERO: address = 0;
+// IMPLICIT_APPROVAL_LIST: the fee manager, the DEX and the channel reserve.
+const FEE_MANAGER: address = 0xfeec000000000000000000000000000000000000;
+const DEX: address = 0xdec0000000000000000000000000000000000000;
+const RESERVE: address = 0x4d50500000000000000000000000000000000000;
 
 state master: map[u64] address;
 
@@ -34,6 +53,18 @@ extern valid_master: map[address] bool;
 // 4 bytes are zero (32-bit proof of work), and its bytes [4:8].
 extern pow_ok: map[address][bytes32] bool;
 extern master_id_of: map[address][bytes32] u64;
+// TempoAddressExt::decode_virtual of an address: whether it is virtual, its
+// masterId and its user tag (bytes 14..19 read big-endian).
+extern is_virtual: map[address] bool;
+extern virt_id: map[address] u64;
+extern virt_tag: map[address] u64;
+extern pre_t3: bool;
+
+// What the views return.
+state out_addr: address;
+state out_bool: bool;
+state out_id: u256;
+state out_tag: u256;
 
 guard valid: valid_master[sender] before master;
 guard work: pow_ok[sender][salt] before master;
@@ -47,19 +78,91 @@ op register_virtual_master(sender: address, salt: bytes32, master_id: u64) {
     master[master_id] = sender;
 }
 
+op get_master(master_id: u64) {
+    out_addr = master[master_id];
+}
+
+op resolve_recipient(to: address) {
+    if pre_t3 {
+        out_addr = to;
+    } else {
+        if is_virtual[to] {
+            require master[virt_id[to]] != ZERO else VirtualAddressUnregistered;
+            out_addr = master[virt_id[to]];
+        } else {
+            out_addr = to;
+        }
+    }
+}
+
+op resolve_virtual_address(addr: address) {
+    if is_virtual[addr] {
+        out_addr = master[virt_id[addr]];
+    } else {
+        out_addr = ZERO;
+    }
+}
+
+op is_virtual_address(addr: address) {
+    if is_virtual[addr] {
+        out_bool = true;
+    } else {
+        out_bool = false;
+    }
+}
+
+op decode_virtual_address(addr: address) {
+    if is_virtual[addr] {
+        out_bool = true;
+        out_id = virt_id[addr];
+        out_tag = virt_tag[addr];
+    } else {
+        out_bool = false;
+        out_id = 0;
+        out_tag = 0;
+    }
+}
+
+op is_implicitly_approved(addr: address) {
+    if addr == FEE_MANAGER {
+        out_bool = true;
+    } else if addr == DEX {
+        out_bool = true;
+    } else if addr == RESERVE {
+        out_bool = true;
+    } else {
+        out_bool = false;
+    }
+}
+
 // How the node runs it (gen0's node bindings, node/pc_lg_address_registry.tl):
 // registerVirtualMaster(bytes32 salt) -> bytes4 over metered storage, the
 // externs from pc_reg.tl's host function, MasterRegistered(bytes4 indexed
-// masterId, address indexed masterAddress) after it; the other selectors
-// are pc_reg.tl's views.
+// masterId, address indexed masterAddress) after it; every view over
+// metered storage, its address's externs from pc_reg.tl's np_reg_decode.
 node account np_a_fdc0;
 node slot master = 0 field 12 20;
 node input valid_master;
 node input pow_ok;
 node input master_id_of;
 node event register_virtual_master = 0xb5c59136d5edcbb78af73e696fa65a73a2856c847f832a8d7be05cff85629015 (master_id bytes4, sender);
-node abi_group PA_REG else np_registry_views;
+node ghost out_addr;
+node ghost out_bool;
+node ghost out_id;
+node ghost out_tag;
+node input is_virtual;
+node input virt_id;
+node input virt_tag;
+node fork_before pre_t3 = T3;
+node abi_group PA_REG;
 node abi register_virtual_master = 0x5c559d20 caller sender witness master_id = master_id_of mut host returns master_id bytes4;
+node abi get_master = 0xd84ab166 arg master_id bytes4 returns out_addr;
+node abi resolve_recipient = 0xfbea9d67 host np_reg_decode returns out_addr;
+node abi resolve_virtual_address = 0xe2fc56ef host np_reg_decode returns out_addr;
+node abi is_virtual_address = 0xd501235a host np_reg_decode returns out_bool;
+node abi decode_virtual_address = 0xb35d6fb9 host np_reg_decode returns out_bool out_id bytes4 out_tag bytes6;
+node abi is_implicitly_approved = 0xa8da6aa7 since T5 returns out_bool;
 node revert InvalidMasterAddress = 0x8a3563c0;
 node revert ProofOfWorkFailed = 0x981d64be;
 node revert MasterIdCollision = 0xd36e8de2 (master master_id);
+node revert VirtualAddressUnregistered = 0xda56842c;

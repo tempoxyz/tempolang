@@ -4,12 +4,31 @@ const tlg_address_registry_E_InvalidMasterAddress = 1;
 const tlg_address_registry_E_ProofOfWorkFailed = 2;
 const tlg_address_registry_E_WitnessMismatch = 3;
 const tlg_address_registry_E_MasterIdCollision = 4;
+const tlg_address_registry_E_VirtualAddressUnregistered = 5;
 const tlg_address_registry_S_master = 0;
 const tlg_address_registry_S_valid_master = 1;
 const tlg_address_registry_S_pow_ok = 2;
 const tlg_address_registry_S_master_id_of = 3;
+const tlg_address_registry_S_is_virtual = 4;
+const tlg_address_registry_S_virt_id = 5;
+const tlg_address_registry_S_virt_tag = 6;
+const tlg_address_registry_S_pre_t3 = 7;
+const tlg_address_registry_S_out_addr = 8;
+const tlg_address_registry_S_out_bool = 9;
+const tlg_address_registry_S_out_id = 10;
+const tlg_address_registry_S_out_tag = 11;
 const tlg_address_registry_O_register_virtual_master = 0;
-const tlg_address_registry_N_OPS = 1;
+const tlg_address_registry_O_get_master = 1;
+const tlg_address_registry_O_resolve_recipient = 2;
+const tlg_address_registry_O_resolve_virtual_address = 3;
+const tlg_address_registry_O_is_virtual_address = 4;
+const tlg_address_registry_O_decode_virtual_address = 5;
+const tlg_address_registry_O_is_implicitly_approved = 6;
+const tlg_address_registry_C_ZERO = 0;
+const tlg_address_registry_C_FEE_MANAGER = 1;
+const tlg_address_registry_C_DEX = 2;
+const tlg_address_registry_C_RESERVE = 3;
+const tlg_address_registry_N_OPS = 7;
 
 fn tlg_address_registry_register_virtual_master(a: u64) -> u64 {
     let w = tlg_address_registry_ws();
@@ -52,12 +71,158 @@ fn tlg_address_registry_register_virtual_master(a: u64) -> u64 {
     return 0;
 }
 
+fn tlg_address_registry_get_master(a: u64) -> u64 {
+    let w = tlg_address_registry_ws();
+    let c = 0;
+    tlg_address_registry_get(w + 1056, 0, a, w);
+    tlg_address_registry_put(8, w, w, w + 1056);
+    return 0;
+}
+
+fn tlg_address_registry_resolve_recipient(a: u64) -> u64 {
+    let w = tlg_address_registry_ws();
+    let c = 0;
+    c = 0;
+    tlg_address_registry_get(w + 1056, 7, w, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        tlg_address_registry_put(8, w, w, a);
+    } else {
+        c = 0;
+        tlg_address_registry_get(w + 1056, 4, a, w);
+        lr_set(w + 1088, 1, 0, 0, 0);
+        if lr_cmp(w + 1056, w + 1088) == 1 {
+            c = 1;
+        }
+        if c == 1 {
+            c = 0;
+            tlg_address_registry_get(w + 1056, 5, a, w);
+            tlg_address_registry_get(w + 1088, 0, w + 1056, w);
+            if lr_cmp(w + 1088, w) != 1 {
+                c = 1;
+            }
+            if c == 0 {
+                return 5;
+            }
+            tlg_address_registry_put(8, w, w, w + 1088);
+        } else {
+            tlg_address_registry_put(8, w, w, a);
+        }
+    }
+    return 0;
+}
+
+fn tlg_address_registry_resolve_virtual_address(a: u64) -> u64 {
+    let w = tlg_address_registry_ws();
+    let c = 0;
+    c = 0;
+    tlg_address_registry_get(w + 1056, 4, a, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        tlg_address_registry_get(w + 1056, 5, a, w);
+        tlg_address_registry_get(w + 1088, 0, w + 1056, w);
+        tlg_address_registry_put(8, w, w, w + 1088);
+    } else {
+        tlg_address_registry_put(8, w, w, w);
+    }
+    return 0;
+}
+
+fn tlg_address_registry_is_virtual_address(a: u64) -> u64 {
+    let w = tlg_address_registry_ws();
+    let c = 0;
+    c = 0;
+    tlg_address_registry_get(w + 1056, 4, a, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        lr_set(w + 1056, 1, 0, 0, 0);
+        tlg_address_registry_put(9, w, w, w + 1056);
+    } else {
+        tlg_address_registry_put(9, w, w, w);
+    }
+    return 0;
+}
+
+fn tlg_address_registry_decode_virtual_address(a: u64) -> u64 {
+    let w = tlg_address_registry_ws();
+    let c = 0;
+    c = 0;
+    tlg_address_registry_get(w + 1056, 4, a, w);
+    lr_set(w + 1088, 1, 0, 0, 0);
+    if lr_cmp(w + 1056, w + 1088) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        lr_set(w + 1056, 1, 0, 0, 0);
+        tlg_address_registry_put(9, w, w, w + 1056);
+        tlg_address_registry_get(w + 1056, 5, a, w);
+        tlg_address_registry_put(10, w, w, w + 1056);
+        tlg_address_registry_get(w + 1056, 6, a, w);
+        tlg_address_registry_put(11, w, w, w + 1056);
+    } else {
+        tlg_address_registry_put(9, w, w, w);
+        tlg_address_registry_put(10, w, w, w);
+        tlg_address_registry_put(11, w, w, w);
+    }
+    return 0;
+}
+
+fn tlg_address_registry_is_implicitly_approved(a: u64) -> u64 {
+    let w = tlg_address_registry_ws();
+    let c = 0;
+    c = 0;
+    lr_set(w + 1056, 0, 0, 4276879360, 0);
+    if lr_cmp(a, w + 1056) == 1 {
+        c = 1;
+    }
+    if c == 1 {
+        lr_set(w + 1056, 1, 0, 0, 0);
+        tlg_address_registry_put(9, w, w, w + 1056);
+    } else {
+        c = 0;
+        lr_set(w + 1056, 0, 0, 3737124864, 0);
+        if lr_cmp(a, w + 1056) == 1 {
+            c = 1;
+        }
+        if c == 1 {
+            lr_set(w + 1056, 1, 0, 0, 0);
+            tlg_address_registry_put(9, w, w, w + 1056);
+        } else {
+            c = 0;
+            lr_set(w + 1056, 0, 0, 1297108992, 0);
+            if lr_cmp(a, w + 1056) == 1 {
+                c = 1;
+            }
+            if c == 1 {
+                lr_set(w + 1056, 1, 0, 0, 0);
+                tlg_address_registry_put(9, w, w, w + 1056);
+            } else {
+                tlg_address_registry_put(9, w, w, w);
+            }
+        }
+    }
+    return 0;
+}
+
 var tlg_address_registry_w: u64;
 
 @once @trusted("the words of this program, allocated here on first use") @span(return, 1120) fn tlg_address_registry_ws() -> u64 {
     if tlg_address_registry_w == 0 {
         tlg_address_registry_w = arena_alloc(1120);
         lr_zero(tlg_address_registry_w);
+        lr_set(tlg_address_registry_w + 544, 0, 0, 0, 0);
+        lr_set(tlg_address_registry_w + 576, 0, 0, 4276879360, 0);
+        lr_set(tlg_address_registry_w + 608, 0, 0, 3737124864, 0);
+        lr_set(tlg_address_registry_w + 640, 0, 0, 1297108992, 0);
     }
     return tlg_address_registry_w;
 }
@@ -70,6 +235,24 @@ fn tlg_address_registry_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_address_registry_register_virtual_master(a);
     }
+    if op == 1 {
+        return tlg_address_registry_get_master(a);
+    }
+    if op == 2 {
+        return tlg_address_registry_resolve_recipient(a);
+    }
+    if op == 3 {
+        return tlg_address_registry_resolve_virtual_address(a);
+    }
+    if op == 4 {
+        return tlg_address_registry_is_virtual_address(a);
+    }
+    if op == 5 {
+        return tlg_address_registry_decode_virtual_address(a);
+    }
+    if op == 6 {
+        return tlg_address_registry_is_implicitly_approved(a);
+    }
     return LR_FAULT;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
@@ -80,6 +263,9 @@ var tlg_address_registry_err: u64;
 var tlg_address_registry_in_valid_master: u64;
 var tlg_address_registry_in_pow_ok: u64;
 var tlg_address_registry_in_master_id_of: u64;
+var tlg_address_registry_in_is_virtual: u64;
+var tlg_address_registry_in_virt_id: u64;
+var tlg_address_registry_in_virt_tag: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4.., ghosts 8.., log 12..
 fn tlg_address_registry_nw() -> u64 {
@@ -111,6 +297,30 @@ fn tlg_address_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_address_registry_S_master_id_of {
         return lr_set(d, tlg_address_registry_in_master_id_of, 0, 0, 0);
     }
+    if s == tlg_address_registry_S_is_virtual {
+        return lr_set(d, tlg_address_registry_in_is_virtual, 0, 0, 0);
+    }
+    if s == tlg_address_registry_S_virt_id {
+        return lr_set(d, tlg_address_registry_in_virt_id, 0, 0, 0);
+    }
+    if s == tlg_address_registry_S_virt_tag {
+        return lr_set(d, tlg_address_registry_in_virt_tag, 0, 0, 0);
+    }
+    if s == tlg_address_registry_S_pre_t3 {
+        return lr_set(d, gas_tempo < Fork.T3, 0, 0, 0);
+    }
+    if s == tlg_address_registry_S_out_addr {
+        return lr_copy(d, tlg_address_registry_nw() + 256);
+    }
+    if s == tlg_address_registry_S_out_bool {
+        return lr_copy(d, tlg_address_registry_nw() + 288);
+    }
+    if s == tlg_address_registry_S_out_id {
+        return lr_copy(d, tlg_address_registry_nw() + 320);
+    }
+    if s == tlg_address_registry_S_out_tag {
+        return lr_copy(d, tlg_address_registry_nw() + 352);
+    }
     let sl = tlg_address_registry_slot(s, k0, k1);
     if tlg_address_registry_m != 0 {
         lr_zero(d);
@@ -132,6 +342,18 @@ fn tlg_address_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 fn tlg_address_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if s == tlg_address_registry_S_out_addr {
+        return lr_copy(tlg_address_registry_nw() + 256, v);
+    }
+    if s == tlg_address_registry_S_out_bool {
+        return lr_copy(tlg_address_registry_nw() + 288, v);
+    }
+    if s == tlg_address_registry_S_out_id {
+        return lr_copy(tlg_address_registry_nw() + 320, v);
+    }
+    if s == tlg_address_registry_S_out_tag {
+        return lr_copy(tlg_address_registry_nw() + 352, v);
+    }
     let sl = tlg_address_registry_slot(s, k0, k1);
     if s == tlg_address_registry_S_master && tlg_address_registry_m != 0 && tlg_address_registry_err == NP_OK {
         let r = np_group_load(np_a_fdc0, sl);
@@ -213,7 +435,151 @@ fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 32;
         return NP_OK;
     }
-    return np_registry_views(c20, inp, n, sel);
+    if sel == 0xd84ab166 {
+        if np_need(n, 1) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_address_registry_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 0, 4);
+        tlg_address_registry_m = 1;
+        tlg_address_registry_err = NP_OK;
+        let e = tlg_address_registry_get_master(a);
+        tlg_address_registry_m = 0;
+        if e == tlg_address_registry_E_MasterIdCollision {
+            if tlg_address_registry_err != NP_OK {
+                return tlg_address_registry_err;
+            }
+            let t = tlg_address_registry_nw() + 384;
+            tlg_address_registry_get(t, tlg_address_registry_S_master, a, a);
+            np_rev(0xd36e8de2);
+            w_to_be(np_o(), 4, t);
+            np_out_len = 36;
+            return NP_REV;
+        }
+        r = tlg_address_registry_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_address_registry_nw() + 256);
+        np_out_len = 32;
+        return NP_OK;
+    }
+    if sel == 0xfbea9d67 {
+        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_address_registry_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        r = np_reg_decode(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_address_registry_m = 1;
+        tlg_address_registry_err = NP_OK;
+        let e = tlg_address_registry_resolve_recipient(a);
+        tlg_address_registry_m = 0;
+        r = tlg_address_registry_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_address_registry_nw() + 256);
+        np_out_len = 32;
+        return NP_OK;
+    }
+    if sel == 0xe2fc56ef {
+        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_address_registry_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        r = np_reg_decode(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_address_registry_m = 1;
+        tlg_address_registry_err = NP_OK;
+        let e = tlg_address_registry_resolve_virtual_address(a);
+        tlg_address_registry_m = 0;
+        r = tlg_address_registry_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_address_registry_nw() + 256);
+        np_out_len = 32;
+        return NP_OK;
+    }
+    if sel == 0xd501235a {
+        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_address_registry_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        r = np_reg_decode(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_address_registry_m = 1;
+        tlg_address_registry_err = NP_OK;
+        let e = tlg_address_registry_is_virtual_address(a);
+        tlg_address_registry_m = 0;
+        r = tlg_address_registry_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(load64(tlg_address_registry_nw() + 288));
+    }
+    if sel == 0xb35d6fb9 {
+        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_address_registry_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        r = np_reg_decode(a);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_address_registry_m = 1;
+        tlg_address_registry_err = NP_OK;
+        let e = tlg_address_registry_decode_virtual_address(a);
+        tlg_address_registry_m = 0;
+        r = tlg_address_registry_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        let o = np_o();
+        w_to_be(o, 0, tlg_address_registry_nw() + 288);
+        w_to_be(o, 32, tlg_address_registry_nw() + 320);
+        hd_copy(o + 32, o + 60, 4);
+        hd_zero(o + 36, 28);
+        w_to_be(o, 64, tlg_address_registry_nw() + 352);
+        hd_copy(o + 64, o + 90, 6);
+        hd_zero(o + 70, 26);
+        np_out_len = 96;
+        return NP_OK;
+    }
+    if sel == 0xa8da6aa7 && gas_tempo < Fork.T5 {
+        return np_unknown_sel(sel);
+    }
+    if sel == 0xa8da6aa7 {
+        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_address_registry_nw() + 128;
+        w_from_be(a, np_arg(inp, 0), 12, 20);
+        tlg_address_registry_m = 1;
+        tlg_address_registry_err = NP_OK;
+        let e = tlg_address_registry_is_implicitly_approved(a);
+        tlg_address_registry_m = 0;
+        r = tlg_address_registry_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        return np_ret64(load64(tlg_address_registry_nw() + 288));
+    }
+    return np_unknown_sel(sel);
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
@@ -226,6 +592,9 @@ fn tlg_address_registry_rev(e: u64) -> u64 {
     }
     if e == tlg_address_registry_E_MasterIdCollision {
         return np_uns(3);
+    }
+    if e == tlg_address_registry_E_VirtualAddressUnregistered {
+        return np_rev(0xda56842c);
     }
     if e != 0 {
         // unreachable: the checker proved the op faults nowhere, and

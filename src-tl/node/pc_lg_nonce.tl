@@ -369,7 +369,7 @@ fn tlg_nonce_abi(c20: u64, inp: u64, n: u64) -> u64 {
             return np_rev_empty();
         }
         let a = tlg_nonce_nw() + 128;
-        w_from_be(a, np_arg(inp, 0), 0, 32);
+        w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 0, 32);
         tlg_nonce_m = 1;
         tlg_nonce_err = NP_OK;

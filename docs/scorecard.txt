@@ -5,7 +5,7 @@
 # request; the scorecard prints a note for each value that improved.
 #
 # kind key value
-max hand_written_lines 67076
+max hand_written_lines 67019
 max trusted_lines 8389
 max trusted_fns 1059
 max forwarders 110
@@ -16,5 +16,5 @@ max dup_renames 16
 max dup_bodies 63
 max spec_only 16
 max spec_only_twins 13
-min checked_permille 457
-min proven_lines 771
+min checked_permille 464
+min proven_lines 1112

@@ -11,6 +11,13 @@
 //!   registration hash (master_id_of).
 //! - The address domain: the actors, address(0), a virtual address and a
 //!   TIP-20 address (valid_master is TempoAddressExt::is_valid_master).
+//! - The views write what they return to cells out_addr, out_bool, out_id
+//!   and out_tag (kept here, unchanged by a revert): get_master,
+//!   resolve_recipient, resolve_virtual_address and is_implicitly_approved
+//!   call the registry's methods, is_virtual_address and
+//!   decode_virtual_address TempoAddressExt as dispatch.rs does. The externs
+//!   is_virtual, virt_id and virt_tag are TempoAddressExt::decode_virtual,
+//!   pre_t3 the fork.
 //! - ENV kinds: genesis (a fresh registry); squat (a = an address: the
 //!   mined pair's master id registered to it through the test-utils
 //!   register_virtual_master_unchecked, so a collision names another master).
@@ -54,6 +61,7 @@ pub fn universe() -> Universe {
     }
     addrs.push((Address::ZERO, "zero".into()));
     addrs.push((Address::new_virtual(mid(mined), fixed_bytes!("010203040506")), "virtual".into()));
+    addrs.push((Address::new_virtual(mid(1), fixed_bytes!("a1b2c3d4e5f6")), "virtual_unregistered".into()));
     addrs.push((PATH_USD_ADDRESS, "tip20".into()));
     let words = vec![
         (b256_to_tl(VIRTUAL_SALT.into()), "mined_salt".to_string()),
@@ -67,6 +75,14 @@ pub fn universe() -> Universe {
 pub struct Registry {
     pub storage: HashMapStorageProvider,
     pub u: Universe,
+    out_addr: Address,
+    out_bool: bool,
+    out_id: u64,
+    out_tag: u64,
+}
+
+fn be(b: &[u8]) -> u64 {
+    b.iter().fold(0u64, |a, x| (a << 8) | *x as u64)
 }
 
 fn genesis(now: u64) -> HashMapStorageProvider {
@@ -79,7 +95,14 @@ fn genesis(now: u64) -> HashMapStorageProvider {
 
 impl Registry {
     pub fn new(seed: u64) -> Self {
-        Registry { storage: genesis(T0 + seed % 4096), u: universe() }
+        Registry {
+            storage: genesis(T0 + seed % 4096),
+            u: universe(),
+            out_addr: Address::ZERO,
+            out_bool: false,
+            out_id: 0,
+            out_tag: 0,
+        }
     }
 }
 
@@ -89,16 +112,21 @@ impl Harness for Registry {
     }
 
     fn read(&mut self, prog: &Program, cells: &[Cell]) -> Vec<TlU256> {
+        let (oa, ob, oi, ot) = (self.out_addr, self.out_bool, self.out_id, self.out_tag);
         StorageCtx::enter(&mut self.storage, || {
             let r = AddressRegistry::new();
             cells
                 .iter()
-                .map(|c| {
-                    let m = r.get_master(mid(tl_u64(c.1))).expect("get_master");
-                    match prog.states[c.0 as usize].name.as_str() {
-                        "master" => w(U256::from_be_slice(m.unwrap_or(Address::ZERO).as_slice())),
-                        other => panic!("no reference reader for address_registry.tl state {other}"),
+                .map(|c| match prog.states[c.0 as usize].name.as_str() {
+                    "master" => {
+                        let m = r.get_master(mid(tl_u64(c.1))).expect("get_master");
+                        w(U256::from_be_slice(m.unwrap_or(Address::ZERO).as_slice()))
                     }
+                    "out_addr" => w(U256::from_be_slice(oa.as_slice())),
+                    "out_bool" => tl_bool(ob),
+                    "out_id" => u(oi),
+                    "out_tag" => u(ot),
+                    other => panic!("no reference reader for address_registry.tl state {other}"),
                 })
                 .collect()
         })
@@ -115,6 +143,10 @@ impl Harness for Registry {
                 "valid_master" => tl_bool(tl_addr(k.1).is_valid_master()),
                 "pow_ok" => tl_bool(reg_hash(tl_addr(k.1), tl_b256(k.2))[0..4] == [0u8; 4]),
                 "master_id_of" => u(master_id_of(tl_addr(k.1), tl_b256(k.2))),
+                "is_virtual" => tl_bool(tl_addr(k.1).decode_virtual().is_some()),
+                "virt_id" => u(tl_addr(k.1).decode_virtual().map_or(0, |(m, _)| be(m.as_slice()))),
+                "virt_tag" => u(tl_addr(k.1).decode_virtual().map_or(0, |(_, t)| be(t.as_slice()))),
+                "pre_t3" => tl_bool(!FORK.is_t3()),
                 other => panic!("no reference source for address_registry.tl extern {other}"),
             })
             .collect()
@@ -147,6 +179,43 @@ impl Harness for Registry {
     }
 
     fn call(&mut self, name: &str, a: &[TlU256]) -> Res {
+        let x = if name == "get_master" { Address::ZERO } else { tl_addr(a[0]) };
+        match name {
+            "is_virtual_address" => {
+                self.out_bool = x.is_virtual();
+                return Ok(());
+            }
+            "decode_virtual_address" => {
+                let d = x.decode_virtual();
+                self.out_bool = d.is_some();
+                self.out_id = d.map_or(0, |(m, _)| be(m.as_slice()));
+                self.out_tag = d.map_or(0, |(_, t)| be(t.as_slice()));
+                return Ok(());
+            }
+            "get_master" | "resolve_recipient" | "resolve_virtual_address" | "is_implicitly_approved" => {
+                let mut got: Option<(Address, bool)> = None;
+                let id = if name == "get_master" { tl_u64(a[0]) } else { 0 };
+                let r = call_ref(&mut self.storage, || {
+                    let reg = AddressRegistry::new();
+                    got = Some(match name {
+                        "get_master" => (reg.get_master(mid(id))?.unwrap_or(Address::ZERO), false),
+                        "resolve_recipient" => (reg.resolve_recipient(x)?, false),
+                        "resolve_virtual_address" => (reg.resolve_virtual_address(x)?, false),
+                        _ => (Address::ZERO, reg.is_implicitly_approved(x)),
+                    });
+                    Ok(())
+                });
+                if let Some((addr, b)) = got.filter(|_| r.is_ok()) {
+                    if name == "is_implicitly_approved" {
+                        self.out_bool = b;
+                    } else {
+                        self.out_addr = addr;
+                    }
+                }
+                return r;
+            }
+            _ => {}
+        }
         let name = name.to_string();
         let a = a.to_vec();
         call_ref(&mut self.storage, move || match name.as_str() {
