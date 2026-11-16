@@ -78,6 +78,11 @@ var if_logs_len: u64;
 // exec_par_index(rec, out, room) in the worker writes the record's
 // fast-commit index (its delta-window reads' and first write's offsets),
 // exec_par_fidx(index) hands it to the committer with exec_par_fast(1).
+// Partitioned commit (node/import.tl imp_pc_*): exec_par_pforeign(rec, tab,
+// buf, cap) in a forked committer takes another partition's record (its
+// write keys into tab, its delta-window sums into the state), and
+// exec_par_trusted(1) has the committer apply records without their read
+// checks.
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture): no workers
 
 

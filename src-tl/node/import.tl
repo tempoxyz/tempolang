@@ -199,6 +199,7 @@ fn imp_init(chain: u64) -> u64 {
     imp_chain = chain;
     exec_start();                // one-time exec start-up (idempotent)
     imp_px_init();               // TL_PAR workers (in-block parallel execution)
+    imp_pc_init();               // TL_PCOMMIT forks (partitioned commit of a union)
     st_nocow_set(imp_env(bufaddr(imp_nc_k), 9, 1));   // TL_NOCOW (store/state.tl st_x_on)
     trie_init();                 // ordered-trie allocations (idempotent)
     imp_tmp = arena_alloc(64);
@@ -4690,10 +4691,232 @@ fn imp_sb_run(k: u64, t: u64, env: u64) -> u64 {
     return px_lr;
 }
 
+// Partitioned commit (TL_PCOMMIT=k, k from 2 to PC_MAXK): a union's
+// records (imp_sb_rk) are checked by k committers forked at its first
+// record, committer c taking the records whose sender (its last 8 bytes,
+// LE) mod k is c, on its copy of the state: each walks every record in
+// order, puts another partition's write keys in its table and adds its
+// delta-window sums (exec_par_pforeign), checks its own record's reads
+// against that table (exec_par_cls: a key another partition wrote sends it
+// back) and then commits it in full on its copy, and posts the verdict in
+// imp_pc_st (1 clean, 2 back; it stops at its first 2). The committer
+// applies each record clean by its verdict without checking its reads
+// (exec_par_trusted), its delta-window slots summed on its own values, so
+// the writes, the receipts and the gas go in the block's order; from the
+// first record sent back (or a transaction that is not the next record)
+// the forks are stopped and the rest commit here as before, from the same
+// state. TL_PCOMMIT_CANARY=1 drops the table check (a record reading
+// another partition's write is taken as recorded).
+const PC_MAXK = 16;
+const PC_TABN = 1048576;         // cells of a fork's key table
+const PC_KBUF = 1024;            // key words of one record
+var imp_pc_kv: [u8; 16] = "TL_PCOMMIT=";
+var imp_pc_cv: [u8; 24] = "TL_PCOMMIT_CANARY=";
+var imp_pc_k: u64;               // committers (below 2: off)
+var imp_pc_can: u64;
+var imp_pc_on: u64;              // forks live for this union
+var imp_pc_st: u64;              // shared: 8 per transaction, the verdict
+var imp_pc_tab: u64;             // private, zero in the committer: a fork's key table
+var imp_pc_buf: u64;
+var imp_pc_n: u64;               // forks started
+var imp_pc_pid: [u64; PC_MAXK];
+var imp_pc_next: u64;            // the record the committer takes next
+var imp_pc_end: u64;             // imp_sb_n at the fork
+var imp_pc_ok: u64;              // records applied on a fork's verdict
+var imp_pc_back: u64;            // unions that went back to one committer
+
+fn imp_pc_init() -> u64 {
+    let k = imp_env(bufaddr(imp_pc_kv), 11, 0);
+    if k > PC_MAXK {
+        k = PC_MAXK;
+    }
+    imp_pc_can = imp_env(bufaddr(imp_pc_cv), 18, 0);
+    if k < 2 {
+        return 0;
+    }
+    // MAP_SHARED | MAP_ANONYMOUS
+    let m = syscall6(9, 0, 8 * IMP_MAX_TX + 4096, 3, 33, 18446744073709551615, 0);
+    if m > 18446744073709547520 {
+        return 0;
+    }
+    // MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE: never written here past
+    // its capacity word, so each fork starts with an empty table
+    let t = syscall6(9, 0, 64 + 16 * PC_TABN, 3, 16418, 18446744073709551615, 0);
+    if t > 18446744073709547520 {
+        return 0;
+    }
+    store64(t, PC_TABN);
+    imp_pc_st = m;
+    imp_pc_tab = t;
+    imp_pc_buf = arena_alloc(8 * PC_KBUF);
+    imp_pc_k = k;
+    return 0;
+}
+
+fn imp_pc_stop() -> u64 {
+    let i = 0;
+    while i < imp_pc_n fuel PC_MAXK {
+        let pid = imp_pc_pid[i];
+        if pid != 0 {
+            syscall6(62, pid, 9, 0, 0, 0, 0);    // kill(pid, SIGKILL)
+            while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            }
+            imp_pc_pid[i] = 0;
+        }
+        i = i + 1;
+    }
+    imp_pc_n = 0;
+    imp_pc_on = 0;
+    return 0;
+}
+
+// Fork c: the records from k0 on, as the comment above says; never returns.
+fn imp_pc_child(c: u64, k0: u64, env: u64) -> u64 {
+    px_hon = 0;
+    let poisoned = 0;
+    let nk = 0;
+    let k = k0;
+    while k < imp_pc_end fuel IMP_MAX_TX {
+        let rec = imp_sb_rk[k];
+        if rec == 0 {
+            break;
+        }
+        if load64(imp_senders + k * 32 + 12) % imp_pc_k != c {
+            if poisoned == 0 {
+                nk = nk + exec_par_pforeign(rec, imp_pc_tab, imp_pc_buf, PC_KBUF);
+                if nk > PC_TABN / 2 {
+                    poisoned = 1;        // past half full (or a record's keys did not fit)
+                }
+            }
+        } else {
+            let s = 2;
+            if poisoned == 0 && (imp_pc_can == 1 || exec_par_cls(rec, imp_pc_tab, 0, 1, 1) == 1) {
+                exec_par_full(1);
+                if exec_par_commit(rec, env) == IF_OK {
+                    s = 1;
+                }
+            }
+            store64(imp_pc_st + 8 * k, s);
+            if s == 2 {
+                break;
+            }
+        }
+        k = k + 1;
+    }
+    syscall6(231, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+fn imp_pc_fork(k0: u64, env: u64) -> u64 {
+    exec_par_sync();
+    flush();
+    let k = k0;
+    while k < imp_sb_n fuel IMP_MAX_TX {
+        store64(imp_pc_st + 8 * k, 0);
+        k = k + 1;
+    }
+    imp_pc_end = imp_sb_n;
+    imp_pc_next = k0;
+    state_fork_skip(1);
+    exec_fork_wipe(1);
+    let pp = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let c = 0;
+    let bad = 0;
+    while c < imp_pc_k fuel PC_MAXK {
+        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            imp_pdeath(pp);
+            imp_pc_child(c, k0, env);
+        }
+        if slt(pid, 0) == 1 {
+            bad = 1;
+            imp_pc_pid[c] = 0;
+        } else {
+            imp_pc_pid[c] = pid;
+        }
+        c = c + 1;
+    }
+    imp_pc_n = imp_pc_k;
+    exec_fork_wipe(0);
+    state_fork_skip(0);
+    imp_pc_on = 1;
+    if bad == 1 {
+        imp_pc_stop();
+    }
+    return 0;
+}
+
+// The verdict on record k (0: none, its fork gone).
+fn imp_pc_wait(k: u64) -> u64 {
+    let a = imp_pc_st + 8 * k;
+    let v = load64(a);
+    if v != 0 {
+        return v;
+    }
+    let c = load64(imp_senders + k * 32 + 12) % imp_pc_k;
+    let pid = imp_pc_pid[c];
+    let i = 0;
+    while v == 0 fuel 18446744073709551615 {
+        i = i + 1;
+        if (i & 65535) == 0 {
+            // gone without a verdict: reaped here
+            if pid == 0 || syscall6(61, pid, 0, 1, 0, 0, 0) != 0 {
+                imp_pc_pid[c] = 0;
+                v = load64(a);
+                break;
+            }
+        }
+        v = load64(a);
+    }
+    return v;
+}
+
+// Record k on its fork's verdict: 1 when applied, 2 on a failed write
+// (IF_UNAVAILABLE), else 0 (the forks stopped: commit it here).
+fn imp_pc_take(k: u64, env: u64) -> u64 {
+    if k != imp_pc_next || imp_pc_wait(k) != 1 {
+        imp_pc_stop();
+        imp_pc_back = imp_pc_back + 1;
+        return 0;
+    }
+    exec_par_trusted(1);
+    let r = exec_par_commit(imp_sb_rk[k], env);
+    exec_par_trusted(0);
+    if r == IF_OK {
+        imp_pc_next = k + 1;
+        imp_pc_ok = imp_pc_ok + 1;
+        return 1;
+    }
+    imp_pc_stop();
+    if r == IF_UNAVAILABLE {
+        return 2;
+    }
+    imp_pc_back = imp_pc_back + 1;
+    return 0;
+}
+
 fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
     // a record's hints are its builder's node addresses: never offered here
     let ho = px_hon;
     px_hon = 0;
+    if k == 0 && imp_pc_k > 1 {
+        if imp_pc_on == 1 {
+            imp_pc_stop();
+        }
+        imp_pc_fork(0, env);
+    }
+    if imp_pc_on == 1 {
+        let pr = imp_pc_take(k, env);
+        if pr == 1 {
+            px_hon = ho;
+            imp_sb_rep = imp_sb_rep + 1;
+            return IF_OK;
+        }
+        if pr == 2 {
+            px_hon = ho;
+            return IF_UNAVAILABLE;
+        }
+    }
     exec_par_full(1);
     let r = exec_par_commit(imp_sb_rk[k], env);
     exec_par_full(0);
@@ -5310,6 +5533,9 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     let xf = fld(inner, I_EXTRA);
     if_extra = po[xf];
     if_extra_len = pl[xf];
+    if imp_pc_on == 1 {
+        imp_pc_stop();
+    }
     exec_par_sync();
     if exec_block_end(env) != IF_OK {
         return U_EXEC;
