@@ -62,6 +62,7 @@ var mp_ll: u64;
 var mp_skip: u64;                 // dropping the rest of an overlong line
 var mp_tx: u64;                   // MP_MAXTX scratch
 var mp_hh: u64;                   // 32 scratch
+var mp_hh_pre: u64;               // mp_add's hash when the caller has it (32), else 0
 var mp_now: u64;
 // TL_TRACE (val_glue sets mp_tr from the environment; 0: off, one compare
 // per transaction): of the transactions whose hash's first byte has its low
@@ -284,7 +285,12 @@ fn mp_add(p: u64, n: u64) -> u64 {
         mp_n_bad = mp_n_bad + 1;
         return 0;
     }
-    keccak256(p, n, mp_hh);
+    // the hash the caller has already (node/spv.tl spv_pump)
+    if mp_hh_pre != 0 {
+        mem_copy(mp_hh, mp_hh_pre, 32);
+    } else {
+        keccak256(p, n, mp_hh);
+    }
     if mp_was_included(mp_hh) == 1 {
         mp_n_inc = mp_n_inc + 1;
         return 0;

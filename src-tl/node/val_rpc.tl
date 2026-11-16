@@ -70,9 +70,15 @@ fn vr_listen(port: u64) -> u64 {
         return 1;
     }
     vr_on = 1;
-    vr_fr_n = rfr_start(imp_env(bufaddr(vr_k_rpcw), 8, 2));
+    vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, 2);
+    // TL_SPLITVAL=1: the front workers share the fd table of the process
+    // that starts them, so the mempool process starts them (node/spv.tl)
+    if imp_env(bufaddr(spv_k), 12, 0) != 1 {
+        vr_fr_n = rfr_start(vr_fr_k);
+    }
     return 0;
 }
+var vr_fr_k: u64;                  // front workers asked for (TL_RPCW)
 
 // The front workers' calls waiting on their rings, admitted in order
 // (worker by worker) until the clock passes end (us; at least one; 0: at
@@ -232,6 +238,9 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }
+    if spv_role == 1 {
+        return spv_post_block(raw, n, 0);
+    }
     return rpc_after_block(raw, n, 0, 0);
 }
 
@@ -245,6 +254,9 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }
+    if spv_role == 1 {
+        return spv_post_block(vt_raw[s], vt_len[s], 1);
+    }
     vr_n_blk = vr_n_blk + 1;
     return rpc_after_block(vt_raw[s], vt_len[s], 0, 0);
 }
@@ -252,6 +264,9 @@ fn vr_anchor(raw: u64, n: u64) -> u64 {
 fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
     if vr_on == 0 {
         return 0;
+    }
+    if spv_role == 2 {
+        return spv_sink(p, n, h32);
     }
     // gossiped and announced once, as it first turns pending, whether the
     // mempool takes it or not; not when the pool offers it again after a
@@ -311,14 +326,14 @@ fn vr_gossip_in_job(p: u64, n: u64, jp: u64) -> u64 {
 // vr_pool_has 1 when held; vr_pool_raw its length (vr_rawp its bytes), 0.
 var vr_rawp: u64;
 fn vr_pool_has(h32: u64) -> u64 {
-    if vr_on == 0 {
+    if vr_on == 0 || spv_role == 1 {
         return 0;
     }
     return rpool_raw(h32) != 0;
 }
 
 fn vr_pool_raw(h32: u64) -> u64 {
-    if vr_on == 0 {
+    if vr_on == 0 || spv_role == 1 {
         return 0;
     }
     let n = rpool_raw(h32);
@@ -479,6 +494,14 @@ fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
 // rpc_pool.tl then offers its pending entries again after the block.
 var vr_lost: u64;
 fn pl_sink_lost() -> u64 {
+    if spv_role == 2 {
+        let x = load64(spv_ctl + SPV_C_LOST) + spv_n_rdrop;
+        if x == vr_lost {
+            return 0;
+        }
+        vr_lost = x;
+        return 1;
+    }
     let d = mp_n_strike + mp_n_old + mp_n_full + mp_n_refuse + mp_n_bad + 1;
     if d == vr_lost {
         return 0;
@@ -491,12 +514,271 @@ fn pl_sink_del(h32: u64) -> u64 {
     if vr_on == 0 {
         return 0;
     }
+    if spv_role == 2 {
+        if spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 2, h32, 32, 0, 0) == 1 {
+            vr_n_del = vr_n_del + 1;
+        }
+        return 0;
+    }
     let s = mp_find(h32);
     if s != MP_NONE {
         mp_drop(s);
         vr_n_del = vr_n_del + 1;
     }
     return 0;
+}
+
+// ---- TL_SPLITVAL: the mempool process ----------------------------------------------
+// With TL_SPLITVAL=1 the validator forks one more process at node_start
+// (node/spv.tl): the mempool process (spv_role 2) owns the RPC (its
+// listener and front workers' rings), peers' gossip (channel 6, devp2p
+// transactions), sender recovery, the RPC pool and its ordering; the
+// consensus process (spv_role 1) keeps votes, verification, building and
+// finalizing and never admits a transaction. They meet on three shared
+// rings, each with one writer and one reader:
+//   gin    consensus -> mempool: peers' transaction batches, as received
+//   ready  mempool -> consensus: what pl_sink_add hands the builder, in
+//          the pool's nonce order, decoded and hashed, with the sender the
+//          pool recovered (its sender cache entry); and pl_sink_del's
+//          hashes. The builder drains it between network polls
+//          (spv_pump), gossips and announces the new ones.
+//   state  consensus -> mempool: state_full.tl's mirror stream
+//          (ovl_mirror2: seals, commits, drops, write sets) and each
+//          committed block with its receipts (op 6, vt_committed), which the
+//          mempool process replays over its own copy of the state before
+//          rpc_after_block, so its reads and its pool's nonces are the
+//          finalized tip's.
+// Records: length u64 (header and payload, padded to 8), type u64, payload.
+var spv_role: u64;            // 0 off, 1 consensus, 2 mempool
+var spv_k: [u8; 16] = "TL_SPLITVAL=";
+var spv_ctl: u64;             // shared words (SPV_C_*)
+var spv_rdy: u64;
+var spv_gin: u64;
+var spv_hdr: [u8; 16];
+var spv_rh: [u8; 152];        // a ready record's header
+var spv_ob: u64;              // op 6's payload scratch
+var spv_n_rput: u64;          // ready records written (mempool)
+var spv_n_rdrop: u64;         // and refused, the ring full
+var spv_n_blk: u64;           // committed blocks posted (consensus)
+var spv_n_blkdrop: u64;
+const SPV_RDY = 268435456;
+const SPV_GIN = 134217728;
+const SPV_M2 = 1073741824;
+const SPV_OB = 268435456;
+const SPV_C_GW = 0;           // gin written, read
+const SPV_C_GR = 8;
+const SPV_C_RW = 16;          // ready written, read
+const SPV_C_RR = 24;
+const SPV_C_MW = 32;          // state written, replayed
+const SPV_C_MR = 40;
+const SPV_C_LOST = 48;        // the builder's mempool losses (pl_sink_lost)
+const SPV_C_STALE = 56;       // 1 once the mempool process's state diverged
+const SPV_C_BUSY = 64;        // mempool process: us working, us replaying, loops, ops
+const SPV_C_REP = 72;
+const SPV_C_LOOP = 80;
+const SPV_C_OPS = 88;
+const SPV_C_GDROP = 96;       // gin records refused (consensus)
+const SPV_C_TIP = 104;        // the mempool process's RPC head
+const SPV_C_PID = 112;
+
+fn spv_mmap(n: u64) -> u64 {
+    let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
+    if m > 18446744073709547520 {
+        return 0;
+    }
+    return m;
+}
+
+fn spv_cp(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
+    let o = p % cap;
+    let a = n;
+    if o + a > cap {
+        a = cap - o;
+    }
+    mem_copy(base + o, src, a);
+    if a < n {
+        mem_copy(base, src + a, n - a);
+    }
+    return 0;
+}
+
+fn spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 {
+    let o = p % cap;
+    let a = n;
+    if o + a > cap {
+        a = cap - o;
+    }
+    mem_copy(dst, base + o, a);
+    if a < n {
+        mem_copy(dst + a, base, n - a);
+    }
+    return 0;
+}
+
+// One record (type typ, payload a then b) on the ring at base: 1 written,
+// 0 no room.
+fn spv_rput(base: u64, cap: u64, cw: u64, cr: u64, typ: u64, a: u64, an: u64, b: u64, bn: u64) -> u64 {
+    let w = load64(spv_ctl + cw);
+    let r = load64(spv_ctl + cr);
+    let len = 16 + ((an + bn + 7) & 18446744073709551608);
+    if w - r + len > cap {
+        return 0;
+    }
+    store64(bufaddr(spv_hdr), len);
+    store64(bufaddr(spv_hdr) + 8, typ);
+    spv_cp(base, cap, w, bufaddr(spv_hdr), 16);
+    if an > 0 {
+        spv_cp(base, cap, w + 16, a, an);
+    }
+    if bn > 0 {
+        spv_cp(base, cap, w + 16 + an, b, bn);
+    }
+    store64(spv_ctl + cw, w + len);
+    return 1;
+}
+
+// The next record of the ring at base copied to dst (at most dcap bytes of
+// payload): its type, 0 none; spv_rn its payload's length (padded).
+var spv_rn: u64;
+fn spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 {
+    let w = load64(spv_ctl + cw);
+    let r = load64(spv_ctl + cr);
+    if w == r {
+        return 0;
+    }
+    spv_cg(base, cap, r, bufaddr(spv_hdr), 16);
+    let len = load64(bufaddr(spv_hdr));
+    let typ = load64(bufaddr(spv_hdr) + 8);
+    if len < 16 || len - 16 > dcap || w - r < len {
+        syscall6(60, 9, 0, 0, 0, 0, 0);
+    }
+    spv_rn = len - 16;
+    if spv_rn > 0 {
+        spv_cg(base, cap, r + 16, dst, spv_rn);
+    }
+    store64(spv_ctl + cr, r + len);
+    return typ;
+}
+
+// pl_sink_add in the mempool process: the transaction on the ready ring
+// (type 1: flags u64 (1 gossip and announce it, 2 the sender cache entry
+// follows, 4 the pool's sender), hash 32, sender 20 (+4), sender cache
+// entry 80, its length u64, then its bytes).
+fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
+    let rh = bufaddr(spv_rh);
+    let f = 0;
+    if pl_sink_new == 1 && vr_gin == 0 {
+        f = 1;
+    }
+    mem_copy(rh + 8, h32, 32);
+    store64(rh + 40, 0);
+    store64(rh + 48, 0);
+    store64(rh + 56, 0);
+    if pl_sink_from != 0 {
+        mem_copy(rh + 40, pl_sink_from, 20);
+        f = f | 4;
+    }
+    let e = sc_get(h32);
+    if e != 0 {
+        mem_copy(rh + 64, e, 80);
+        f = f | 2;
+    }
+    store64(rh, f);
+    store64(rh + 144, n);
+    if spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 1, rh, 152, p, n) == 0 {
+        spv_n_rdrop = spv_n_rdrop + 1;
+        return 0;
+    }
+    spv_n_rput = spv_n_rput + 1;
+    vr_n_sink = vr_n_sink + 1;
+    if pl_sink_new == 0 {
+        vr_n_reoffer = vr_n_reoffer + 1;
+    }
+    return 1;
+}
+
+// vt_committed in the consensus process: block s with its receipts to the
+// mempool process (state op 6: raw length, kept number, kept count, logs
+// length, how far execution got, flags (1 receipts kept), then the block,
+// the senders, the kept receipts and their logs).
+fn spv_post_block(raw: u64, n: u64, rx: u64) -> u64 {
+    if spv_ob == 0 {
+        return 0;
+    }
+    let kn = 0;
+    let used = 0;
+    let f = 0;
+    if rx == 1 && imp_kept_over == 0 && imp_exec_reached >= 2 {
+        kn = imp_kept_n;
+        used = imp_kept_used;
+        f = 1;
+    }
+    let pad = (n + 7) & 18446744073709551608;
+    let tot = 48 + pad + kn * 64 + used;
+    if tot > SPV_OB {
+        kn = 0;
+        used = 0;
+        f = 0;
+        tot = 48 + pad;
+        if tot > SPV_OB {
+            spv_n_blkdrop = spv_n_blkdrop + 1;
+            return 0;
+        }
+    }
+    let q = spv_ob;
+    store64(q, n);
+    let kum: u64 = imp_kept_num;
+    store64(q + 8, kum);
+    store64(q + 16, kn);
+    store64(q + 24, used);
+    store64(q + 32, imp_exec_reached);
+    store64(q + 40, f);
+    mem_copy(q + 48, raw, n);
+    let o = q + 48 + pad;
+    if kn > 0 {
+        mem_copy(o, imp_senders, kn * 32);
+        mem_copy(o + kn * 32, imp_kept, kn * 32);
+    }
+    if used > 0 {
+        mem_copy(o + kn * 64, imp_kept_logs, used);
+    }
+    if ovl_mirror2_op(6, q, q, 0, q, tot) == 1 {
+        spv_n_blk = spv_n_blk + 1;
+    } else {
+        spv_n_blkdrop = spv_n_blkdrop + 1;
+    }
+    return 0;
+}
+
+// State op 6 in the mempool process: the block given to the RPC with its
+// receipts, as vt_committed gives it.
+fn spv_take_block(q: u64) -> u64 {
+    let n = load64(q);
+    let kn = load64(q + 16);
+    let used = load64(q + 24);
+    let pad = (n + 7) & 18446744073709551608;
+    let o = q + 48 + pad;
+    if (load64(q + 40) & 1) == 1 {
+        if kn > 0 {
+            mem_copy(imp_senders, o, kn * 32);
+            mem_copy(imp_kept, o + kn * 32, kn * 32);
+        }
+        if used > 0 {
+            mem_copy(imp_kept_logs, o + kn * 64, used);
+        }
+        imp_kept_num = load64(q + 8);
+        imp_kept_n = kn;
+        imp_kept_used = used;
+        imp_kept_over = 0;
+        imp_exec_reached = load64(q + 32);
+    } else {
+        imp_kept_n = 0;
+        imp_kept_num = 0;
+        imp_kept_over = 1;
+        imp_exec_reached = 0;
+    }
+    vr_n_blk = vr_n_blk + 1;
+    return rpc_after_block(q + 48, n, 0, 0);
 }
 
 @legacy;

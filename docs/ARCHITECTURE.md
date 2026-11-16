@@ -2978,6 +2978,31 @@ spends 29 us per accepted transaction instead of 46-52 at the same accepted
 rate (2,970 against 2,830 tx/s). The node: line's rpcw field counts the
 workers, the calls admitted from the rings and the validator's ms in RPC.
 
+The validator split in two (TL_SPLITVAL=1, `node/spv.tl`): with it the
+validator forks a mempool process when it opens its RPC, before the front
+workers and the sender recovery workers, so each of those belongs to the
+process that uses it. The mempool process owns admission: the RPC (its
+listener and front workers), peers' channel 6 batches and devp2p
+transactions (the consensus process copies each received frame to it on a
+shared ring, gin), sender recovery, node/rpc_pool.tl's pool and its order.
+The consensus process votes, verifies, builds and finalizes and admits
+nothing: between network polls it drains the ready ring (what pl_sink_add
+hands the builder, in the pool's nonce order, decoded, hashed, with the
+sender cache entry the pool recovered, and pl_sink_del's hashes) into the
+builder's mempool for at most 1.5 ms, and gossips and announces the new
+ones. The mempool process stays on the finalized tip by replaying a second
+stream of node/state_full.tl's mirror (ovl_mirror2): each direct commit's
+write set (op 5, as the TL_PAR workers get it), each committed overlay's
+records as a write set with any code its accounts changed to, and each
+committed block with its kept receipts (op 6), which it gives to its RPC as
+vt_committed would. A write set it cannot apply marks it stale (the node:
+line's spv field, st/bad/stale); a ring that cannot be mapped leaves the
+validator one process. On the box's logs (4 tl validators, 16-core slot,
+fixed generator) admission was 25-30% of the validator thread at 45-60k
+tx/s requested: RPC admission 14.9% (45k, 11.1k calls/s at 13.5 us) and
+19.8% (60k, 13.9k/s at 14.2 us) of the wall measured, plus peers' gossip
+copies (7.2-7.8k/s) at the same cost per call, estimated.
+
 Encoded answers (`node/rpc_cache.tl`): each stored block's eth_getBlockBy*
 objects (hashes and full), its receipts and its logs are kept as the exact
 bytes the writer produced, in a 1 GiB ring, written on first read and, with
