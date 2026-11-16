@@ -3,10 +3,10 @@
 # and consensus (src-tl/tests/sx_validator.files without the stub hooks) over
 # the node (node/voter.tl, node/propose.tl, full state from genesis:
 # sources.sh STATE_FILES=full), joined by node/val_glue.tl. voter.tl's and
-# propose.tl's hooks are linked from staged copies renamed vt_node_* (the
-# glue's node_* wrap them with the fetching, broadcasting and printing the
-# validator needs). node/fin.tl, node/follow.tl and node/snap.tl give the
-# glue's node_stop the follower's snapshot format and network identities.
+# propose.tl's hooks are vt_node_* (the glue's node_* wrap them with the
+# fetching, broadcasting and printing the validator needs). node/fin.tl,
+# node/follow.tl and node/snap.tl give the glue's node_stop the follower's
+# snapshot format and network identities.
 # usage: scripts/node-devnet/build-validator.sh <tlc build0 reading stdin, e.g. seed/tlc> <out bin>   (from the repository root)
 # env: as src-tl/node/sources.sh (CRYPTO_DIR, STORE_DIR, EXEC_DIR, ...)
 set -eu
@@ -28,12 +28,9 @@ DP=""
   DP="$DP $S/$x"
 done
 SD2=$(mktemp -d)
-for f in voter propose; do
-  sed 's/\bnode_\(block\|verify\|certify\|finalized\|propose\)\b/vt_node_\1/g' "$S/node/$f.tl" > "$SD2/$f.tl"
-done
 HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
-NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $SD2/voter.tl $SD2/propose.tl $S/node/vt_cert_none.tl"
+NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/vt_cert_none.tl"
 # the validator's list, minus what the node already links and the stub hooks
 SX=""
 for x in $(cat "$S/tests/sx_validator.files"); do

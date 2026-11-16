@@ -1,11 +1,11 @@
 // Validator hooks of the Simplex voter (src-tl/consensus/simplex.tl) over
 // the node's block import (node/import.tl) and state hooks (node/iface.tl).
 //
-//   node_block(digest, bytes, len)      a block's bytes (the execution block's
+//   vt_node_block(digest, bytes, len)      a block's bytes (the execution block's
 //                                       RLP, as tempo's consensus Block
 //                                       encodes it) arrived; kept when
 //                                       keccak(header) == digest
-//   node_verify(parent, digest)  -> 1   the block extends parent and imports:
+//   vt_node_verify(parent, digest)  -> 1   the block extends parent and imports:
 //                                       header, body, execution and every
 //                                       root match (and the consensus
 //                                       context, when the voter set it)
@@ -16,23 +16,23 @@
 //                                       are missing, or a hook or a capacity
 //                                       limit left it unavailable (U_*): the
 //                                       node abstains
-//   node_certify(digest)         -> 1   verified and its timestamp is not
+//   vt_node_certify(digest)         -> 1   verified and its timestamp is not
 //                                       ahead of the local clock; 0 invalid;
 //                                       2 not yet
-//   node_finalized(digest, epoch, view, cert, certlen)
+//   vt_node_finalized(digest, epoch, view, cert, certlen)
 //                                       the finalization certificate (when
 //                                       cert != 0) is checked (vt_cert_ok),
 //                                       then every block from the finalized
 //                                       tip to digest is applied for good
 //                                       (state_commit) and becomes the tip
-//   node_propose(parent, view, ts_ms, out) is in node/propose.tl.
+//   vt_node_propose(parent, view, ts_ms, out) is in node/propose.tl.
 //
 // State. The committed state is the finalized tip's. A candidate is
 // verified over a per-candidate overlay: the state is rewound to the tip
 // (state_abort), each unfinalized ancestor and then the candidate are
 // applied in order, and the overlay is dropped again (state_abort). So
 // any number of candidates on different parents verify independently and
-// committed state changes only in node_finalized.
+// committed state changes only in vt_node_finalized.
 //
 // On the full state (node/state_full.tl, ovl_on() == 1) each block that
 // executes is kept as an overlay keyed by its digest (its post-state as
@@ -40,8 +40,8 @@
 // the state at the deepest block of its chain with an overlay (writing
 // records, not executing) and executes only the blocks above it. A block
 // this validator built is kept with the overlay of its build's execution
-// and marked verified (node/propose.tl pr_seal), so node_verify of our own
-// proposal checks its consensus context and nothing else. node_finalized
+// and marked verified (node/propose.tl pr_seal), so vt_node_verify of our own
+// proposal checks its consensus context and nothing else. vt_node_finalized
 // commits the overlays (ovl_commit) instead of executing the blocks again;
 // with the JSON-RPC on (vt_wants_receipts) each finalized block is
 // executed once more on the committed state for its receipts. Between
@@ -82,7 +82,7 @@ var vt_ts: u64;             // 16: timespec
 var vt_h: u64;              // 32 scratch
 
 // Expected consensus context of the block being verified, set by the
-// voter glue before node_verify / node_certify (vt_ctx_on = 0: not checked).
+// voter glue before vt_node_verify / vt_node_certify (vt_ctx_on = 0: not checked).
 var vt_ctx_on: u64;
 var vt_ctx_epoch: u64;
 var vt_ctx_view: u64;
@@ -291,7 +291,7 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 
 // ---- hooks ----
 
-fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_init();
     vt_n_block = wadd(vt_n_block, 1);
     if vt_find(digest) != VT_NONE {
@@ -598,7 +598,7 @@ fn vt_parent_at(k: u64) -> u64 {
 // execution. On the full state the blocks below the deepest one with an
 // overlay are not executed, and each block executed is kept as its
 // overlay. mark 1: each executed block's verdict goes to vt_st / vt_code
-// (node_verify); ctx 1: the last one's consensus context is checked.
+// (vt_node_verify); ctx 1: the last one's consensus context is checked.
 // 0, else the import code of the block that failed (index vt_at_i) with
 // the state rewound to the tip.
 fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
@@ -713,7 +713,7 @@ fn vt_prune() -> u64 {
     return 0;
 }
 
-fn node_verify(parent: u64, digest: u64) -> u64 {
+fn vt_node_verify(parent: u64, digest: u64) -> u64 {
     vt_init();
     vt_n_verify = wadd(vt_n_verify, 1);
     let s = vt_find(digest);
@@ -772,7 +772,7 @@ fn node_verify(parent: u64, digest: u64) -> u64 {
     return r;
 }
 
-fn node_certify(digest: u64) -> u64 {
+fn vt_node_certify(digest: u64) -> u64 {
     vt_init();
     let s = vt_find(digest);
     if s >= VT_N {
@@ -785,7 +785,7 @@ fn node_certify(digest: u64) -> u64 {
     // vote came from the journal): verify it on its parent now
     if vt_st[s] == VT_HAVE {
         mem_copy(vt_h, vt_par + s * 32, 32);
-        let r = node_verify(vt_h, digest);
+        let r = vt_node_verify(vt_h, digest);
         if r != 1 {
             return r;
         }
@@ -951,7 +951,7 @@ fn vt_rx_load(d32: u64) -> u64 {
     return 0;
 }
 
-// node_finalized on the full state: the n blocks of vt_chain are committed
+// vt_node_finalized on the full state: the n blocks of vt_chain are committed
 // from their overlays (executing those that have none), each executed once
 // more on the committed state when the RPC wants its receipts and its own
 // execution's were not kept (vt_rx_load).
@@ -1018,7 +1018,7 @@ fn vt_rx_load(d32: u64) -> u64 {
     return 0;
 }
 
-@grant(final) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@grant(final) fn vt_node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vt_init();
     if cert != 0 && vt_cert_ok(digest, epoch, view, cert, certlen) == 0 {
         vt_n_certbad = wadd(vt_n_certbad, 1);

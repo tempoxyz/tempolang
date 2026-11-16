@@ -7858,7 +7858,7 @@ as the source file it was made from. A one-line file a build writes
 | forwarders | `@trusted` functions whose reason says forwarder or names a target that is `@legacy, not checked yet` (vgl_ shown apart) |
 | legacy_files | files with `@legacy;`, but gen0 modules |
 | dup_names | a name defined in more than one source file of one build |
-| dup_renames | a (name, file) a build renames with sed (REN and vt_node_ in build-validator.sh, SED in node/sources.sh, TRS in node-follow/build.sh) in a file that defines it: two definitions linked under two names |
+| dup_renames | a (name, file) a build renames with sed (REN in build-validator.sh, SED in node/sources.sh, TRS in node-follow/build.sh) in a file that defines it: two definitions linked under two names |
 | dup_bodies | groups of functions with one normalized body: tokens without whitespace or comments, the function's own name as `$F`, its parameters and let-locals as `$1`, `$2`, ... in order of first use, and its signature's types. Constant stubs (`{ return 0; }`) and pure forwarders (`{ return f($1, $2); }`) are not compared |
 | duplicates | names in dup_names or dup_renames, plus dup_bodies groups |
 | spec_only | tl-ledger programs under examples/ with no gen0 module in a build |

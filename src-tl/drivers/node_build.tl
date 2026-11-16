@@ -34,10 +34,10 @@
 // clock starts. Then each block: the next block's feed through mp_add
 // (admit) and posted to the recovery workers (post), which recover those
 // senders while this block is built, as a validator's workers do while it
-// builds or votes; node_propose on the tip (prop: the selection's
+// builds or votes; vt_node_propose on the tip (prop: the selection's
 // classification, which takes the workers' senders or recovers the rest
 // itself, lane nonce reads and merge, the execution, its state root, the
-// seal, from propose.tl's per-stage timers) and node_finalized (fin:
+// seal, from propose.tl's per-stage timers) and vt_node_finalized (fin:
 // commit, the mempool drops what the block included). Prints one
 //   nb blk=<n> txs= gas= admit_us= post_us= prop_us= cls_us= lres_us=
 //      merge_us= exec_us= root_us= seal_us= fin_us= live= cap=
@@ -482,7 +482,7 @@ fn nb_feed(k: u64) -> u64 {
 // owns the mempool, the recovery workers, the classification and the
 // selection (propose.tl pr_pipe_select), the executor the state, the
 // chain and the build (pr_pipe_build: execution, roots, seal, then
-// node_finalized). They share one mapping with two rings of NBP_D slots:
+// vt_node_finalized). They share one mapping with two rings of NBP_D slots:
 // the selector writes each selection (the transactions' bytes and senders)
 // to a selection slot and runs at most NBP_AHEAD blocks ahead; the executor
 // builds it, then writes to a result slot which transactions the block
@@ -912,7 +912,7 @@ fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
 // state (ovl_load, as the selector does), computes the state root, the
 // receipts root and bloom (node/import.tl imp_rq_roots) and the
 // transactions root, seals the real block on its own tip exactly as the
-// executor did before (pr_seal, then node_finalized), prints the chain
+// executor did before (pr_seal, then vt_node_finalized), prints the chain
 // with chain 1, and publishes the block's digest, which the executor puts
 // in its BLOCKHASH ring and takes as the parent hash of the next block it
 // builds (pr_dk_sync), waiting for it only before sealing (pr_dk_fix). The
@@ -1079,7 +1079,7 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
         }
         let t6 = nb_us();
         if ok == 1 {
-            node_finalized(out, 0, num, 0, 0);
+            vt_node_finalized(out, 0, num, 0, 0);
             if mem_eq(vt_tip, out, 32) == 0 {
                 ok = 0;
             }
@@ -1339,7 +1339,7 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
             put('R'); put(' '); nb_hex(pr_buf, len); put('\n');
         }
         let tf0 = nb_us();
-        node_finalized(out, 0, num, 0, 0);
+        vt_node_finalized(out, 0, num, 0, 0);
         let tf = nb_us();
         tend = tf;
         if mem_eq(vt_tip, out, 32) == 0 {
@@ -1703,7 +1703,7 @@ fn main() -> u64 {
             t_sbsum = t_sbsum + nb_sb_psum;
             t_sbuni = t_sbuni + nb_sb_uni;
         } else {
-            pr = node_propose(bh, num, ts, out);
+            pr = vt_node_propose(bh, num, ts, out);
         }
         let td = nb_us();
         let k = pr_nsel;
@@ -1722,7 +1722,7 @@ fn main() -> u64 {
             put('R'); put(' '); nb_hex(pr_buf, len); put('\n');
         }
         let te = nb_us();
-        node_finalized(out, 0, num, 0, 0);
+        vt_node_finalized(out, 0, num, 0, 0);
         let tf = nb_us();
         if mem_eq(vt_tip, out, 32) == 0 {
             bad = bad + 1;
