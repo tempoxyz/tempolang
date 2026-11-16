@@ -1001,6 +1001,8 @@ const PX_OMAX = 1572864;      // 3/4: then every read is checked
 const PX_OFOR = 255;          // writer: the committer
 const PX_OKEY = 18446744073709551360;   // an entry's key bits: all but the low byte, its writer
 @range(140737488355328) var px_ot: u64;    // entries: key hash bits | last writer (0: empty)
+const PX_OLOG = 262144;       // entries px_olg logs: a window that filled no more is cleared by its log
+@range(140737488355328) var px_olg: u64;   // the indices of px_ot's first PX_OLOG filled entries this window
 @capacity(PX_OMAX, drop) var px_onn: u64;
 var px_odn: u64;              // 1: a destruction was noted this window (a slot read looks at it)
 var px_oon: u64;              // 1: this window's notes hold
@@ -1090,12 +1092,25 @@ fn px_nonce_set(sender: u64) -> u64 {
 
 // The committer starts a window's notes (on 1 with TL_PARX_OWN) or keeps
 // none (0).
-@trusted("zeroes the PX_ON words of px_ot, allocated here at 8 * PX_ON bytes") fn exec_par_oclear(on: u64) -> u64 {
+// A window that filled at most PX_OLOG entries zeroes just those (by
+// px_olg), not the whole 16 MB table, so short windows (TL_PX_PERSIST)
+// cost the committer next to nothing here.
+@trusted("zeroes the PX_ON words of px_ot, or the ones px_olg lists, both allocated here (8 * PX_ON, 8 * PX_OLOG bytes)") fn exec_par_oclear(on: u64) -> u64 {
     if on == 1 && px_ot == 0 {
         px_ot = arena_alloc(8 * PX_ON);
+        px_olg = arena_alloc(8 * PX_OLOG);
         px_onn = 0;
     }
-    if px_onn != 0 {
+    if px_onn != 0 && px_onn <= PX_OLOG && px_olg != 0 {
+        let z = 0;
+        while z < px_onn && z < PX_OLOG fuel PX_OLOG {
+            let i = span_ld64(px_olg, PX_OLOG, z);
+            if i < PX_ON {
+                span_st64(px_ot, PX_ON, i, 0);
+            }
+            z = z + 1;
+        }
+    } else if px_onn != 0 {
         let z = 0;
         while z < PX_ON fuel PX_ON {
             span_st64(px_ot, PX_ON, z, 0);
@@ -1141,6 +1156,9 @@ fn px_oput(h: u64, o: u64) -> u64 {
                 return exec_par_ooff();
             }
             span_st64(px_ot, PX_ON, i, kp | (o & 255));
+            if px_onn < PX_OLOG && px_olg != 0 {
+                span_st64(px_olg, PX_OLOG, px_onn, i);
+            }
             px_onn = px_onn + 1;
             return 0;
         }

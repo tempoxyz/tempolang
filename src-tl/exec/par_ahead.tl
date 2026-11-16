@@ -161,6 +161,10 @@ var pax_k12: [u8; 16] = "TL_PARX_OWN=";
 var pax_k13: [u8; 16] = "TL_PARX_SPEC=";
 var pax_spec: u64;           // TL_PARX_SPEC (default 1): workers speculate a sender's nonce (handler.tl exec_par_run)
 var pax_lbl5: [u8; 32] = " parx_spec= parx_specbad=";
+var pax_k14: [u8; 16] = "TL_PX_PERSIST=";
+var pax_ps: u64;             // TL_PX_PERSIST (default 0): the committer forks worker 0 alone, the rest fork in a tree (pax_tree); 2 the canary (no death signal in the tree)
+var pax_pp: u64;             // TL_PX_PERSIST: shared pid slots, worker w's in word w (0 not yet forked, PAX_NONE its fork failed)
+var pax_cpid: u64;           // TL_PX_PERSIST: the committer's pid (every worker dies with it)
 var pax_lbl4: [u8; 48] = " parx_oskip= parx_ochk= parx_ooff= parx_otaint=";
 var pax_shw: [u64; 2];       // TL_NOCOW: staging bytes populated, per buffer (pax_spop)
 var pax_nc: u64;             // TL_NOCOW (default 1): store/state.tl st_x_on, handler.tl exec_nocow_fresh
@@ -591,6 +595,7 @@ fn pax_init() -> u64 {
     pax_nc = pax_getenv(b, n, bufaddr(pax_k11), 9, 1);
     exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
     pax_spec = pax_getenv(b, n, bufaddr(pax_k13), 13, 1);
+    pax_ps = pax_getenv(b, n, bufaddr(pax_k14), 14, 0);
     exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;
@@ -623,6 +628,14 @@ fn pax_init() -> u64 {
     pax_tab = m;
     pax_stg = s;
     pax_lgm = l;
+    if pax_ps != 0 {
+        let q = pax_shm(8 * PAX_MAXW);
+        if q == 0 || q >= 140737488355328 {
+            pax_ps = 0;
+        } else {
+            pax_pp = q;
+        }
+    }
     if pax_sched != 0 && w >= 2 {
         let k = pax_shm(8 * PAX_SKEW * PAX_CAP);
         if k == 0 || k >= 140737488355328 {
@@ -714,10 +727,52 @@ fn pax_txmax(b0: u64) -> u64 {
 const PAX_WTX = 16384;
 fn pax_auto(b0: u64) -> u64 {
     let t = PAX_WTX * pax_w;
+    if pax_ps != 0 {
+        t = pax_adapt(t);
+    }
     if b0 <= IMP_MAX_TX && t < 2 * b0 {
         t = 2 * b0;
     }
     return t;
+}
+
+// TL_PX_PERSIST: the window size adapts to which of the two ways records
+// fail costs the committer more over the last window. A refused record
+// (parx_inv) read what another worker wrote earlier in the window, which
+// a shorter window avoids, since every worker's state catches up with the
+// committer's at each window's end; a late one (parx_late) is a worker
+// still behind, which a longer window avoids, since at a window's start the
+// workers have no lead on the committer. So the next window halves when
+// the last one refused more records than it found late (down to
+// PAX_AMIN), and doubles when it found more late than refused (up to the
+// size without TL_PX_PERSIST, mx). The first window is PAX_AMIN.
+const PAX_AMIN = 4096;
+var pax_aw: u64;             // TL_PX_PERSIST: the adapted window size (0 before the first)
+var pax_ag: u64;             // the window generation it was adapted at
+var pax_al: u64;             // imp_px_late then
+var pax_ai: u64;             // imp_px_inv then
+fn pax_adapt(mx: u64) -> u64 {
+    if mx < PAX_AMIN {
+        return mx;
+    }
+    if pax_aw == 0 {
+        pax_aw = PAX_AMIN;
+    } else if pax_ag != pax_gen && imp_px_late >= pax_al && imp_px_inv >= pax_ai {
+        let dl = imp_px_late - pax_al;
+        let di = imp_px_inv - pax_ai;
+        if di > dl && pax_aw >= 2 * PAX_AMIN {
+            pax_aw = pax_aw / 2;
+        } else if dl > di && pax_aw <= mx / 2 {
+            pax_aw = pax_aw * 2;
+        }
+    }
+    if pax_aw > mx {
+        pax_aw = mx;
+    }
+    pax_ag = pax_gen;
+    pax_al = imp_px_late;
+    pax_ai = imp_px_inv;
+    return pax_aw;
 }
 
 // 1 when a worker exited (reaped).
@@ -813,7 +868,12 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
             pax_x_on();
         }
         let w = 0;
-        while w < pax_w fuel PAX_MAXW {
+        let tr = 0;
+        if pax_ps != 0 && pax_w >= 2 {
+            w = pax_tree(ng);    // 0 when the tree failed: no workers, as a failed fork below
+            tr = 1;
+        }
+        while w < pax_w && tr == 0 fuel PAX_MAXW {
             let pid = pax_fork();
             if pid == 0 {
                 pax_pinw(w);
@@ -877,6 +937,15 @@ fn pax_stop() -> u64 {
         pax_tst(PAX_QUIT, 1);
     }
     let w = 0;
+    // TL_PX_PERSIST: every worker is signalled before any is waited for,
+    // so their exits (unmapping their copies) run side by side
+    while w < pax_live && pax_ps != 0 fuel PAX_MAXW {
+        if imp_px_pid[w] != 0 {
+            pax_kill(imp_px_pid[w]);
+        }
+        w = w + 1;
+    }
+    w = 0;
     while w < pax_live fuel PAX_MAXW {
         let pid = imp_px_pid[w];
         if pid != 0 {
@@ -891,6 +960,143 @@ fn pax_stop() -> u64 {
     imp_pa_on = 0;
     pax_wl = 0;
     pax_lb = PAX_NONE;
+    return 0;
+}
+
+// TL_PX_PERSIST: worker pid slot w.
+@trusted("pax_pp is 0 or the pax_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0") @span(return, PAX_MAXW * 8) fn pax_g_pp() -> u64 {
+    if pax_pp == 0 {
+        return pax_bad();
+    }
+    return pax_pp;
+}
+
+// The worker that forks worker x >= 1 in pax_spawn: x less its highest
+// power of two.
+fn pax_forker(x: u64) -> u64 {
+    let b = 1;
+    let s = 0;
+    while s < 7 fuel 8 {
+        let t = 2 << s;
+        if t > x {
+            break;
+        }
+        b = t;
+        s = s + 1;
+    }
+    let h = b;
+    if h > x {
+        return 0;
+    }
+    return x - h;
+}
+
+// TL_PX_PERSIST: the committer forks worker 0 alone and worker 0 forks the
+// rest in a doubling tree (pax_spawn), each a child of the committer
+// (CLONE_PARENT), so the committer pays one copy of its page tables instead
+// of pax_w and the others are copied beside it, all after about
+// log2(pax_w) fork times. The committer naps until every pid is in its slot;
+// a fork that failed, or a forker that exited before giving its child's
+// pid, fails the start: the workers forked so far are stopped and 0
+// returned. Else pax_w.
+fn pax_tree(ng: u64) -> u64 {
+    let i = 0;
+    while i < PAX_MAXW fuel PAX_MAXW {
+        span_st64(pax_g_pp(), PAX_MAXW, i, 0);
+        i = i + 1;
+    }
+    pax_cpid = pax_getpid();
+    let pid = pax_fork();
+    if pid == 0 {
+        pax_spawn(ng);
+    }
+    if slt(pid, 0) == 1 {
+        return 0;
+    }
+    imp_px_pid[0] = pid;
+    let ok = 1;
+    let w = 1;
+    while w < pax_w && w < PAX_MAXW fuel PAX_MAXW {
+        let f = pax_forker(w);
+        if f >= w {
+            return pax_bad();    // pax_forker lowers w
+        }
+        let p = span_ld64(pax_g_pp(), PAX_MAXW, w);
+        let n = 0;
+        while p == 0 fuel 18446744073709551615 {
+            if imp_px_pid[f] == 0 || pax_dead(f) == 1 {
+                // its forker failed or exited: its slot is final now
+                p = span_ld64(pax_g_pp(), PAX_MAXW, w);
+                if p == 0 {
+                    p = PAX_NONE;
+                }
+            } else {
+                pax_nap(n);
+                n = pax_napn(n);
+                p = span_ld64(pax_g_pp(), PAX_MAXW, w);
+            }
+        }
+        if p == PAX_NONE {
+            ok = 0;
+            p = 0;
+        }
+        imp_px_pid[w] = p;
+        w = w + 1;
+    }
+    if ok == 0 {
+        let lw = pax_w;
+        if lw > PAX_MAXW {
+            return pax_bad();
+        }
+        pax_live = lw;
+        pax_stop();
+        return 0;
+    }
+    return pax_w;
+}
+
+// A worker of pax_tree, never returning: worker 0 forks workers 1, 2, 4,
+// 8, ...; a worker c forks c + b for each power of two b above c. Each
+// child's pid goes to its slot before anything else (PAX_NONE when the
+// fork failed, whose subtree then never forks); then it works.
+fn pax_spawn(ng: u64) -> u64 {
+    if pax_ps != 2 {
+        pax_pdeath(pax_cpid);
+    }
+    let me = 0;
+    let s = 0;
+    while s < 7 fuel 8 {
+        let m = me;
+        let b = 1 << s;
+        if m >= PAX_MAXW || b > PAX_MAXW {
+            break;
+        }
+        let c = m + b;
+        if c >= pax_w || c >= PAX_MAXW {
+            break;
+        }
+        let pid = pax_clonep();
+        if pid == 0 {
+            if pax_ps != 2 {
+                pax_pdeath(pax_cpid);    // TL_PX_PERSIST=2, the canary: none
+            }
+            me = c;
+        } else {
+            if slt(pid, 0) == 1 {
+                pid = PAX_NONE;
+            }
+            span_st64(pax_g_pp(), PAX_MAXW, c, pid);
+        }
+        s = s + 1;
+    }
+    if me >= PAX_MAXW {
+        return pax_bad();
+    }
+    pax_pinw(me);
+    if pax_nc != 0 {
+        pax_fresh();
+    }
+    pax_worker(me, ng);
     return 0;
 }
 
@@ -1911,6 +2117,22 @@ fn pax_summary() -> u64 {
 
 @trusted("fork(2): the child's pid, 0 in the child") fn pax_fork() -> u64 {
     return syscall6(57, 0, 0, 0, 0, 0, 0);
+}
+
+@trusted("clone(2) CLONE_PARENT | SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it") fn pax_clonep() -> u64 {
+    return syscall6(56, 32785, 0, 0, 0, 0, 0);
+}
+
+@trusted("getpid(2)") fn pax_getpid() -> u64 {
+    return syscall6(39, 0, 0, 0, 0, 0, 0);
+}
+
+@trusted("import.tl's imp_pdeath: PR_SET_PDEATHSIG SIGKILL, exiting when pp is no longer the parent") fn pax_pdeath(pp: u64) -> u64 {
+    return imp_pdeath(pp);
+}
+
+@trusted("kill(2) SIGKILL of pid") fn pax_kill(pid: u64) -> u64 {
+    return syscall6(62, pid, 9, 0, 0, 0, 0);
 }
 
 @trusted("kill(2) SIGKILL of pid, then wait4(2) into import.tl's imp_px_st, retried on EINTR") fn pax_reap(pid: u64) -> u64 {

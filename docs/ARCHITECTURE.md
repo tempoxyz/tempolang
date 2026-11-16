@@ -1494,6 +1494,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_g_snd` | pax_snd is 0 or pax_init's fk_alloc(64) (its only assignment); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_shm` | mmap(2) of n bytes, shared and anonymous; 0 on failure |
 | `src-tl/exec/par_ahead.tl` | `pax_env_read` | open, read and close of /proc/self/environ into the caller's cap bytes at b |
+| `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the pax_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte pax_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_ent` | pax_lg_at: pax_lgm maps 2 * PAX_LOGCAP bytes; halts unless e >= pax_lgm and the n bytes at e - pax_lgm lie inside them |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32, or 0) |
@@ -1509,6 +1510,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
 | `src-tl/exec/par_ahead.tl` | `pax_fork` | fork(2): the child's pid, 0 in the child |
+| `src-tl/exec/par_ahead.tl` | `pax_clonep` | clone(2) CLONE_PARENT   SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it |
+| `src-tl/exec/par_ahead.tl` | `pax_getpid` | getpid(2) |
+| `src-tl/exec/par_ahead.tl` | `pax_pdeath` | import.tl's imp_pdeath: PR_SET_PDEATHSIG SIGKILL, exiting when pp is no longer the parent |
+| `src-tl/exec/par_ahead.tl` | `pax_kill` | kill(2) SIGKILL of pid |
 | `src-tl/exec/par_ahead.tl` | `pax_reap` | kill(2) SIGKILL of pid, then wait4(2) into import.tl's imp_px_st, retried on EINTR |
 | `src-tl/exec/par_ahead.tl` | `pax_dead` | import.tl's imp_px_dead: wait4(2) WNOHANG on worker w |
 | `src-tl/exec/par_ahead.tl` | `pax_us` | import.tl's imp_px_us: the monotonic clock in microseconds |
@@ -1916,7 +1921,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler_key.tl` | `hd_kct` | hd_kc_topic is 0 or the 32-byte nd_alloc of hd_kc_init (its only assignment); halts on 0 |
 | `src-tl/node/handler_par.tl` | `px_fdg` | px_fd is 0 or the 96 * PX_FDMAX-byte mapping exec_par_begin made (its only assignment); halts on 0 |
 | `src-tl/node/handler_par.tl` | `px_tfg` | px_tf is 0 or the PX_TFB / 8-byte mapping exec_par_begin made (its only assignment); halts on 0 |
-| `src-tl/node/handler_par_tail.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, allocated here at 8 * PX_ON bytes |
+| `src-tl/node/handler_par_tail.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, or the ones px_olg lists, both allocated here (8 * PX_ON, 8 * PX_OLOG bytes) |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
 | `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
@@ -5115,6 +5120,44 @@ workers and windows of 16 and 1024 blocks, waiting for records and not
 (blk lines identical, all_ok=1201, parx_forks=1; one worker waited for
 replays all 728 transactions, more workers conflict on that run's shared
 accounts), and TL_PAR_CANARY=1 with two workers breaks it.
+Persistent forking and short windows (TL_PX_PERSIST, default 0;
+exec/par_ahead.tl pax_tree, pax_spawn, pax_adapt). The committer's first
+window used to fork every worker itself: each fork copies its page tables
+(a loaded Moderato snapshot is many GB mapped), about 12% of the
+committer's CPU with 14 workers. With TL_PX_PERSIST=1 the committer forks
+worker 0 alone and the workers fork the rest in a doubling tree, each with
+CLONE_PARENT so it is still the committer's child (reaped and killed by
+it as before) and each with PR_SET_PDEATHSIG, so they die with it (the
+default forks never set it). Each pid goes to a shared slot before its
+forker does anything else; a failed fork, or a forker gone before giving
+its child's pid, fails the start like a failed fork. pax_stop signals every
+worker before waiting for any, so their exits run side by side. Most
+committer reruns were refused records (parx_inv), not late ones: a worker
+sees other workers' writes only at a window's end, so a record goes
+stale as its window goes on (Moderato 350001-355000, TL_PARX=14
+TL_PARX_WAIT=1: 82% of the refused reads named a key a different worker
+had written in that window, mostly the same sender's earlier transaction
+or pathUSD, FeeManager and DEX slots, with no conflict group over its cap).
+So under TL_PX_PERSIST windows start at 4,096 transactions, and each next
+window halves when the last refused more records than it found late and
+doubles when it found more late, between 4,096 and the default size (late
+records are the workers' missing lead at each window's start, which a
+longer window spreads out). A window that filled at most 262,144 owner
+entries clears just those (px_olg) instead of the whole 16 MB table,
+which at about a millisecond a window would cost a hundred short windows
+as much as the forks. On the Hand (5 CPUs), 3 interleaved rounds with
+perf on the committer, TL_PARX=14 TL_PARX_WAIT=1 (the box's regime,
+where workers keep ahead): committer busy (medians) 2,168 to 1,653 ms
+(-24%), pax_fork 264 to 21 ms, committer-run transactions 23,792 to 4,446
+(5.3x), parx_inv 19,125 to 4,010, every block all_ok; wall time there is
+the 14 oversubscribed workers', not the committer's. At TL_PARX=3 without
+waiting, the workers trail the committer (late records dominate), the
+windows grow back to the default and committer CPU is unchanged (2,696
+and 2,738 ms).
+tests/node/par/run.sh runs it with 2, 3 and 5 workers, waiting and not
+(blk lines identical, parx_forks=1), TL_PAR_CANARY=1 under it must break
+the chain, and killed with SIGKILL its workers are gone within 2 s, while
+the canary TL_PX_PERSIST=2 (no death signal in the tree) must leave some.
 Conflict groups (TL_PX_SCHED, default 1; node/import.tl imp_px_keys and
 imp_px_sched). Owners by sender leave the workers blind to what their
 transactions share: on the synthetic h200 chain 13% of records came back
