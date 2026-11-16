@@ -7,7 +7,9 @@
 #   co    lane/cons-overlap (CO_REF) with CO_ENV (default TL_OVERLAP=1: the
 #         speculative child streams its selection while it executes, the
 #         peers rebuild alongside it and fork their next block on the
-#         rebuilt one: val_glue.tl vg_co; CO_ENV=" " runs the branch as main)
+#         rebuilt one: val_glue.tl vg_co)
+#   base  lane/cons-overlap without the flag (ARMS="base:60000 ..."): its
+#         other changes alone (speculative builds across epochs)
 # Both arms run with TL_TRACE=8; besides bj-ceiling's RESULT lines (props,
 # stages, table, agree, catch-up with KILL_AT/RESTART_AT) each run prints
 #   overlap: per height, the next leader's verify/rebuild, notarization,
@@ -193,15 +195,18 @@ lg_acc() {
 # the streamed selection z, whichever came first), held its notarization
 # (k), started building v + 1 (q: the speculative fork, else b:
 # node_propose), streamed its selection (s) and proposed (p); all against
-# p of view v, the p50 over the window's consecutive tl views:
+# p of view v, the p50 over the window's consecutive tl views (views
+# restart each epoch: an epoch is counted where they drop):
 #   int (p to the next p: the block interval), rdy, ntz, fork, bld (build
 #   start to proposal), pre_ntz (how much of v + 1's build ran before v was
 #   notarized), stream (q to s), rebuild (y to z at the other validators),
 #   verify (v to w)
 overlap() {
-  gzip -dc "$3" | awk -v a="$4" -v e="$5" -v n="$1" -v r="$2" '
+  gzip -dc "$3" | awk '$2 == "TB"' | sort -k5,5n | awk -v a="$4" -v e="$5" -v n="$1" -v r="$2" '
     function med(arr, k,   i, j, t) { for (i = 2; i <= k; i++) { t = arr[i]; for (j = i - 1; j >= 1 && arr[j] > t; j--) arr[j + 1] = arr[j]; arr[j + 1] = t } return k ? arr[int(k / 2) + 1] : 0 }
-    $2 == "TB" { v = $4; t = $5 / 1000; f = $1; k = v SUBSEP f
+    { vw = $4; if (vw + 20 < mx) { E++; mx = vw } else if (vw > mx + 60 && E > 0) ep = E - 1; else ep = E
+      if (vw > mx && vw <= mx + 60) mx = vw
+      v = ep * 100000 + vw; t = $5 / 1000; f = $1; k = v SUBSEP f
       if ($3 == "p") { P[v] = t; L[v] = f }
       else if ($3 == "w" && $6 == 1) { if (!(k in W)) W[k] = t; if (k in V) { nv++; vv[nv] = t - V[k] } }
       else if ($3 == "v") { if (!(k in V)) V[k] = t }
@@ -345,6 +350,7 @@ for ar in ${ARMS:-main:60000 co:60000 main:90000 co:90000 co:60000 main:60000 co
   case $arm in
     main) run main "$r" "$W/sxv-main" TL_TRACE=8 ${MAIN_ENV:-} ;;
     co) run co "$r" "$W/sxv-fix" TL_TRACE=8 ${CO_ENV:-TL_OVERLAP=1} ;;
+    base) run base "$r" "$W/sxv-fix" TL_TRACE=8 ;;
     *) echo "RESULT error: unknown arm $arm" ;;
   esac
 done

@@ -217,6 +217,7 @@ var vg_sp_par: [u8; 32];
 var vg_sp_view: u64;
 var vg_sp_pview: u64;
 var vg_sp_epoch: u64;
+var vg_sp_any: u64;               // 1 once a speculative build was wanted
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
@@ -1896,12 +1897,13 @@ fn vg_co_want(digest: u64, v: u64, e: u64) -> u64 {
     if vg_co == 0 || vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 {
         return 0;
     }
-    if e != sx_hook_epoch || v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == e && mem_eq(bufaddr(vg_sp_par), digest, 32) == 1) {
+    if e != sx_hook_epoch || (e == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && mem_eq(bufaddr(vg_sp_par), digest, 32) == 1))) {
         return 0;
     }
     if vg_other_leads(v + 1) == 1 {
         return 0;
     }
+    vg_sp_any = 1;
     mem_copy(bufaddr(vg_sp_par), digest, 32);
     vg_sp_pview = v;
     vg_sp_view = v + 1;
@@ -2223,13 +2225,19 @@ fn vg_spec_cut() -> u64 {
 
 // A speculative build on the verified block digest of view v, for the
 // next idle step (the latest view only: a fetched ancestor's is late).
+// Views count from 0 again in each epoch, so a later epoch's view is the
+// latest whatever its number (comparing the views alone kept every
+// speculative build off from an epoch's boundary until its views passed
+// the last epoch's). With the overlap (vg_co) a different block of the
+// same view replaces the one a rebuilt stream forked on.
 fn vg_spec_want(digest: u64, v: u64) -> u64 {
     if vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 {
         return 0;
     }
-    if v < vg_sp_pview || (v == vg_sp_pview && vg_sp_epoch == sx_hook_epoch && (vg_co == 0 || mem_eq(bufaddr(vg_sp_par), digest, 32) == 1)) {
+    if sx_hook_epoch < vg_sp_epoch || (sx_hook_epoch == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && (vg_co == 0 || mem_eq(bufaddr(vg_sp_par), digest, 32) == 1)))) {
         return 0;
     }
+    vg_sp_any = 1;
     mem_copy(bufaddr(vg_sp_par), digest, 32);
     vg_sp_pview = v;
     vg_sp_view = v + 1;
