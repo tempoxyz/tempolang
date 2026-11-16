@@ -50,7 +50,81 @@ fn np_reg_master(id4: u64, out20: u64) -> u64 {
     return NP_OK;
 }
 
-// registerVirtualMaster(bytes32 salt) -> bytes4
+// registerVirtualMaster(bytes32 salt) -> bytes4: the checked program's
+// register_virtual_master (examples/precompiles/address_registry.tl,
+// node/pc_lg_address_registry.tl, prefix tlg_address_registry). Its externs are this
+// call's verdicts (rg_xv valid master, rg_xp proof of work, rg_xi the id
+// from keccak(sender || salt) bytes 4..7); its cells are data[id]'s packed
+// slot: registered[id] is master_address != 0 (a metered SLOAD, the master
+// kept in rg_w(4) for MasterIdCollision), and the write of
+// master_of[id][sender] stores sender there (registration is write-once, so
+// registered[id] = true is that same slot).
+var rg_xv: u64;
+var rg_xp: u64;
+var rg_xi: u64;
+var rg_lerr: u64;
+var rg_la: u64;           // 3 argument words
+
+fn tlg_address_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s == tlg_address_registry_S_valid_master {
+        return lr_set(d, rg_xv, 0, 0, 0);
+    }
+    if s == tlg_address_registry_S_pow_ok {
+        return lr_set(d, rg_xp, 0, 0, 0);
+    }
+    if s == tlg_address_registry_S_master_id_of {
+        return lr_set(d, rg_xi, 0, 0, 0);
+    }
+    lr_zero(d);
+    if rg_lerr != NP_OK {
+        return 0;
+    }
+    let id = rg_w(2);
+    w_to_be(id, 0, k0);
+    let m = rg_w(4);
+    let r = np_reg_master(id + 28, m);
+    if r != NP_OK {
+        rg_lerr = r;
+        return 0;
+    }
+    if s == tlg_address_registry_S_registered {
+        if hd_iszero(m, 20) == 0 {
+            lr_set(d, 1, 0, 0, 0);
+        }
+        return 0;
+    }
+    // master_of[id][a]: the master is a
+    let a = rg_w(1);
+    w_to_be(a, 0, k1);
+    if hd_eq(m, a + 12, 20) {
+        lr_set(d, 1, 0, 0, 0);
+    }
+    return 0;
+}
+
+fn tlg_address_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if rg_lerr != NP_OK || s != tlg_address_registry_S_master_of {
+        return 0;
+    }
+    let id = rg_w(2);
+    w_to_be(id, 0, k0);
+    let k = rg_w(0);
+    hd_map(k, id + 28, 4, 0);
+    let r = np_group_load(np_a_fdc0, k);
+    if r != NP_OK {
+        rg_lerr = r;
+        return 0;
+    }
+    let sv = rg_w(1);
+    w_to_be(sv, 0, k1);
+    hd_zero(sv, 12);
+    r = np_sstore(np_a_fdc0, k, sv);
+    if r != NP_OK {
+        rg_lerr = r;
+    }
+    return 0;
+}
+
 fn rg_register(caller20: u64, inp: u64, n: u64) -> u64 {
     if np_need(n, 1) == 0 {
         return np_rev_empty();
@@ -59,45 +133,44 @@ fn rg_register(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    if hd_iszero(caller20, 20) || np_is_virtual(caller20) || np_is_tip20(caller20) {
-        return np_rev(RG_E_MASTER);
+    rg_xv = 0;
+    if hd_iszero(caller20, 20) == 0 && np_is_virtual(caller20) == 0 && np_is_tip20(caller20) == 0 {
+        rg_xv = 1;
     }
     let p = rg_w(2);
     hd_copy(p, caller20, 20);
     hd_copy(p + 20, np_arg(inp, 0), 32);
     let h = rg_w(3);
     keccak256(p, 52, h);
-    if hd_iszero(h, 4) == 0 {
+    rg_xp = hd_iszero(h, 4);
+    rg_xi = np_be(h + 4, 4);
+    rg_lerr = NP_OK;
+    if rg_la == 0 {
+        rg_la = nd_alloc(32 * 3);
+    }
+    w_from_be(rg_la, caller20, 0, 20);
+    w_from_be(rg_la + 32, np_arg(inp, 0), 0, 32);
+    lr_set(rg_la + 64, rg_xi, 0, 0, 0);
+    let e = tlg_address_registry_register_virtual_master(rg_la);
+    if rg_lerr != NP_OK {
+        return rg_lerr;
+    }
+    if e == tlg_address_registry_E_InvalidMasterAddress {
+        return np_rev(RG_E_MASTER);
+    }
+    if e == tlg_address_registry_E_ProofOfWorkFailed {
         return np_rev(RG_E_POW);
     }
-    let id = h + 4;
-    let m = rg_w(4);
-    r = np_reg_master(id, m);
-    if r != NP_OK {
-        return r;
+    if e == tlg_address_registry_E_MasterIdCollision {
+        return np_rev_addr(RG_E_COLLISION, rg_w(4));
     }
-    if hd_iszero(m, 20) == 0 {
-        np_rev(RG_E_COLLISION);
-        let npo1 = np_o();
-        hd_zero(npo1 + 4, 12);
-        hd_copy(npo1 + 16, m, 20);
-        np_out_len = 36;
-        return NP_REV;
-    }
-    let k = rg_w(0);
-    let v = rg_w(1);
-    hd_map(k, id, 4, 0);
-    r = np_group_load(np_a_fdc0, k);
-    if r != NP_OK {
-        return r;
-    }
-    hd_zero(v, 32);
-    hd_copy(v + 12, caller20, 20);
-    r = np_sstore(np_a_fdc0, k, v);
-    if r != NP_OK {
-        return r;
+    if e != 0 {
+        // unreachable: the witness is the id this call computed, and the
+        // checker proved the program faults nowhere
+        return np_uns(162);
     }
     // MasterRegistered(bytes4 indexed masterId, address indexed masterAddress)
+    let id = h + 4;
     let t = rg_w(5);
     hd_copy(t, rg_t, 32);
     hd_zero(t + 32, 64);
