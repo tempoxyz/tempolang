@@ -99,7 +99,7 @@ var dk_r: u64;
 var dk_share: u64;
 var dk_reply: u64;
 var dk_jfd: u64;
-var dk_jrec: u64;
+var dk_jrec: [u8; 6464];    // DK_JRECN: one journal record
 
 var dk_on: u64;
 var dk_epoch: u64;
@@ -243,7 +243,6 @@ fn dk_init(sk: u64, pk: u64) -> u64 {
     dk_r = mem_alloc8(32);
     dk_share = mem_alloc8(32);
     dk_reply = mem_alloc8(128);
-    dk_jrec = mem_alloc8(DK_JRECN);
     dk_pub = mem_alloc8(DK_PUBN);
     dk_priv = mem_alloc8(DK_32N);
     dk_ack = mem_alloc8(DK_64N);
@@ -515,8 +514,12 @@ fn dk_persist(d: u64) -> u64 {
     if dk_jfd == 0 {
         return 0;
     }
-    let r = dk_jrec;
+    let r = bufaddr(dk_jrec);
     let pl = dk_publen[d];
+    if pl > DK_PUBCAP {
+        rt_fatal(70);
+        return 0;
+    }
     ep_put64(r, dk_epoch);
     ep_put64(mem_at(r, DK_JRECN, 8), d);
     ep_put64(mem_at(r, DK_JRECN, 16), pl);
