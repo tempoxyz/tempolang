@@ -101,8 +101,8 @@ fn trc_nf(nf: u64) -> u64 {
     if rpc_sel_hash == 1 {
         let k = 0;
         while k < 32 fuel 32 {
-            store8(b + n, trf_nib(load8(rs_tmp + k) >> 4));
-            store8(b + n + 1, trf_nib(load8(rs_tmp + k) & 15));
+            store8(b + n, hex_nib(load8(rs_tmp + k) >> 4));
+            store8(b + n + 1, hex_nib(load8(rs_tmp + k) & 15));
             n = n + 2;
             k = k + 1;
         }
@@ -113,7 +113,7 @@ fn trc_nf(nf: u64) -> u64 {
             d = d - 1;
         }
         while d > 0 fuel 16 {
-            store8(b + n, trf_nib((v >> (4 * (d - 1))) & 15));
+            store8(b + n, hex_nib((v >> (4 * (d - 1))) & 15));
             n = n + 1;
             d = d - 1;
         }

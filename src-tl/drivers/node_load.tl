@@ -156,7 +156,7 @@ fn ld_hex(n: u64) -> u64 {
     if ld_pos + 2 * n > len {
         ld_die(3);
     }
-    if hex_decode(bufaddr(src) + ld_pos, 2 * n, a) != n {
+    if hex_decode(bufaddr(src) + ld_pos, 2 * n, a, n) != n {
         ld_die(3);
     }
     ld_pos = ld_pos + 2 * n;

@@ -108,7 +108,7 @@ fn ts_hex() -> u64 {
         ts_die(2);
     }
     let a = arena_alloc(d / 2 + 8);
-    if d > 0 && hex_decode(bufaddr(src) + s, d, a) != d / 2 {
+    if d > 0 && hex_decode(bufaddr(src) + s, d, a, d / 2) != d / 2 {
         ts_die(2);
     }
     ts_hn = d / 2;

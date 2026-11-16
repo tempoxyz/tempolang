@@ -8,18 +8,12 @@ var rws_b64: [u8; 72] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 var rws_kb: [u8; 128];
 var rws_dg: [u8; 32];
 
-@total @pre(d <= 15) fn rws_nib(d: u64) -> u64 {
-    if d < 10 {
-        return '0' + d;
-    }
-    return 'a' + d - 10;
-}
-
-// Base64 of the n bytes at p into dst; returns its length.
-fn rws_base64(p: u64, n: u64, dst: u64) -> u64 {
+// Base64 of the n bytes at p into dst (dn bytes); returns its length, cut
+// short where dst is full.
+@span(p, n, dst, dn) @pre(n <= 1048576) fn rws_base64(p: u64, n: u64, dst: u64, dn: u64) -> u64 {
     let o = 0;
     let i = 0;
-    while i + 3 <= n fuel 1048576 {
+    while i + 3 <= n && o + 4 <= dn && i < 1048576 fuel 1048576 {
         let v = (load8(p + i) << 16) | (load8(p + i + 1) << 8) | load8(p + i + 2);
         store8(dst + o, rws_b64[(v >> 18) & 63]);
         store8(dst + o + 1, rws_b64[(v >> 12) & 63]);
@@ -28,27 +22,31 @@ fn rws_base64(p: u64, n: u64, dst: u64) -> u64 {
         o = o + 4;
         i = i + 3;
     }
-    if n - i == 1 {
-        let v1 = load8(p + i) << 16;
-        store8(dst + o, rws_b64[(v1 >> 18) & 63]);
-        store8(dst + o + 1, rws_b64[(v1 >> 12) & 63]);
-        store8(dst + o + 2, '=');
-        store8(dst + o + 3, '=');
-        o = o + 4;
-    } else if n - i == 2 {
+    if o + 4 > dn || i + 3 <= n {
+        return o;
+    }
+    if i + 1 < n {
         let v2 = (load8(p + i) << 16) | (load8(p + i + 1) << 8);
         store8(dst + o, rws_b64[(v2 >> 18) & 63]);
         store8(dst + o + 1, rws_b64[(v2 >> 12) & 63]);
         store8(dst + o + 2, rws_b64[(v2 >> 6) & 63]);
         store8(dst + o + 3, '=');
-        o = o + 4;
+        return o + 4;
+    }
+    if i < n {
+        let v1 = load8(p + i) << 16;
+        store8(dst + o, rws_b64[(v1 >> 18) & 63]);
+        store8(dst + o + 1, rws_b64[(v1 >> 12) & 63]);
+        store8(dst + o + 2, '=');
+        store8(dst + o + 3, '=');
+        return o + 4;
     }
     return o;
 }
 
 // Sec-WebSocket-Accept for the key (k, n bytes) into dst: base64 of
 // SHA-1(key . GUID); returns its length (28), 0 for a key over 64 bytes.
-fn rws_accept(k: u64, n: u64, dst: u64) -> u64 {
+@span(k, n, dst, 28) fn rws_accept(k: u64, n: u64, dst: u64) -> u64 {
     if n > 64 {
         return 0;
     }
@@ -63,15 +61,17 @@ fn rws_accept(k: u64, n: u64, dst: u64) -> u64 {
         j = j + 1;
     }
     sha1_to(bufaddr(rws_kb), n + 36, bufaddr(rws_dg));
-    return rws_base64(bufaddr(rws_dg), 20, dst);
+    return rws_base64(bufaddr(rws_dg), 20, dst, 28);
 }
 
 // A frame header for opcode op (FIN set) and payload length n into dst,
-// masked with the 4 key bytes at mk when mk != 0; returns its length.
-fn wsf_head(dst: u64, op: u64, n: u64, mk: u64) -> u64 {
-    store8(dst, 128 | op);
+// masked with the key mk (its 4 bytes big-endian) unless mk is WSF_NOMASK;
+// returns its length (at most 14).
+const WSF_NOMASK = 4294967296;
+@span(dst, 14) fn wsf_head(dst: u64, op: u64, n: u64, mk: u64) -> u64 {
+    store8(dst, 128 | (op & 15));
     let m = 0;
-    if mk != 0 {
+    if mk < WSF_NOMASK {
         m = 128;
     }
     let o = 2;
@@ -91,12 +91,11 @@ fn wsf_head(dst: u64, op: u64, n: u64, mk: u64) -> u64 {
         }
         o = 10;
     }
-    if mk != 0 {
-        let k = 0;
-        while k < 4 fuel 4 {
-            store8(dst + o + k, load8(mk + k));
-            k = k + 1;
-        }
+    if mk < WSF_NOMASK {
+        store8(dst + o, (mk >> 24) & 255);
+        store8(dst + o + 1, (mk >> 16) & 255);
+        store8(dst + o + 2, (mk >> 8) & 255);
+        store8(dst + o + 3, mk & 255);
         o = o + 4;
     }
     return o;
@@ -151,16 +150,28 @@ var wsf_mask: u64;
     return o + len;
 }
 
-// Unmasks the parsed frame's payload at p in place.
-fn wsf_unmask(p: u64) -> u64 {
-    if wsf_mask == 0 {
+// Unmasks the parsed frame's payload at p (n bytes, the frame inside them)
+// in place.
+var wsf_mk: [u8; 4];
+@span(p, n) fn wsf_unmask(p: u64, n: u64) -> u64 {
+    let mo = wsf_mask;
+    let off = wsf_off;
+    let ln = wsf_len;
+    if mo == 0 || mo + 4 > n || off > n || ln > 268435456 {
         return 0;
     }
+    wsf_mk[0] = load8(p + mo);
+    wsf_mk[1] = load8(p + mo + 1);
+    wsf_mk[2] = load8(p + mo + 2);
+    wsf_mk[3] = load8(p + mo + 3);
     let i = 0;
-    while i < wsf_len fuel 268435456 {
-        store8(p + wsf_off + i, load8(p + wsf_off + i) ^ load8(p + wsf_mask + i % 4));
+    while i < ln fuel 268435456 {
+        let j = off + i;
+        if j >= n {
+            return 0;
+        }
+        store8(p + j, load8(p + j) ^ wsf_mk[i & 3]);
         i = i + 1;
     }
     return 0;
 }
-@legacy;

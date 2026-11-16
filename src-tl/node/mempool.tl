@@ -516,18 +516,6 @@ fn mp_tr_tx(tag: u64, h32: u64) -> u64 {
     return 0;
 }
 
-@total fn mp_hexv(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
 
 // One input line (without its newline), mp_lb's bytes [a, b): "T <hex>"
 // or "<hex>".
@@ -619,8 +607,8 @@ fn mp_line(a: u64, b: u64) -> u64 {
             rt_fatal(99);                   // d / 2 <= MP_MAXTX
             return 0;
         }
-        let h = mp_hexv(load8(p + i));
-        let l = mp_hexv(load8(p + j));
+        let h = hex_val(load8(p + i));
+        let l = hex_val(load8(p + j));
         if h > 15 || l > 15 {
             mp_n_bad = wadd(mp_n_bad, 1);
             return 0;

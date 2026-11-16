@@ -13,42 +13,42 @@
     return 255;
 }
 
-// Decodes hex digits at src (n digits, even) into dst; returns bytes or
-// 0xffffffff on a bad digit.
-fn hex_decode(src: u64, n: u64, dst: u64) -> u64 {
-    if n % 2 != 0 {
+// Decodes hex digits at src (n digits, even) into dst (dn bytes); returns
+// bytes or 0xffffffff on a bad digit or when n / 2 bytes do not fit.
+@span(src, n, dst, dn) fn hex_decode(src: u64, n: u64, dst: u64, dn: u64) -> u64 {
+    if n % 2 != 0 || n / 2 > dn || n > 268435456 {
         return 4294967295;
     }
     let i = 0;
-    while i < n fuel 268435456 {
+    let j = 0;
+    while i + 1 < n && j < dn && i < 268435456 fuel 268435456 {
         let h = hex_val(load8(src + i));
         let l = hex_val(load8(src + i + 1));
         if h > 15 || l > 15 {
             return 4294967295;
         }
-        store8(dst + i / 2, h * 16 + l);
+        store8(dst + j, h * 16 + l);
         i = i + 2;
+        j = j + 1;
     }
     return n / 2;
 }
 
+// The lowercase hex digit of d (the node's one nibble encoder).
+@total @pre(d <= 15) fn hex_nib(d: u64) -> u64 {
+    if d < 10 {
+        return '0' + d;
+    }
+    return 'a' + d - 10;
+}
+
 @total fn put_hex_byte(b: u64) -> u64 {
-    let d = b >> 4;
-    if d < 10 {
-        put('0' + d);
-    } else {
-        put('a' + d - 10);
-    }
-    d = b & 15;
-    if d < 10 {
-        put('0' + d);
-    } else {
-        put('a' + d - 10);
-    }
+    put(hex_nib((b >> 4) & 15));
+    put(hex_nib(b & 15));
     return 0;
 }
 
-fn put_hex(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 268435456) fn put_hex(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 268435456 {
         put_hex_byte(load8(a + i));
@@ -57,7 +57,6 @@ fn put_hex(a: u64, n: u64) -> u64 {
     return 0;
 }
 
-@legacy;
 
 // The node's one allocation primitive for checked code: a buffer from the
 // arena (nd_alloc, zeroed, 8-aligned) or its own mapping (nd_mmap). Both

@@ -457,7 +457,7 @@ fn main() -> u64 {
         store8(t + i, cc_gold[i]);
         i = i + 1;
     }
-    hex_decode(t, 256, cc_gold_b);
+    hex_decode(t, 256, cc_gold_b, 128);
     store8(cc_one, 0xef);
     keccak256(cc_one, 1, cc_ef);
     keccak256(cc_one, 0, cc_ech);

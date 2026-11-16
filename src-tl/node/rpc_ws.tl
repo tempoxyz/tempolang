@@ -196,7 +196,7 @@ fn rw_send(i: u64, op: u64, p: u64, n: u64) -> u64 {
     if rw_fd[i] == 0 {
         return 1;
     }
-    let h = wsf_head(rw_hd, op, n, 0);
+    let h = wsf_head(rw_hd, op, n, WSF_NOMASK);
     if rh_write(rw_fd[i] - 1, rw_hd, h) != 0 || rh_write(rw_fd[i] - 1, p, n) != 0 {
         rw_close(i);
         return 1;
@@ -250,7 +250,7 @@ fn rw_frames(i: u64) -> u64 {
             }
             return 0;
         }
-        wsf_unmask(b);
+        wsf_unmask(b, rw_bn[i]);
         if (load8(b) & 112) != 0 || wsf_mask == 0 {
             // RSV1-3 without an extension that defines them, or a client
             // frame without its mask (RFC 6455 5.1)

@@ -151,10 +151,7 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
 }
 
 @total @pre(d <= 15) fn rj_nib(d: u64) -> u64 {
-    if d < 10 {
-        return rj_b('0' + d);
-    }
-    return rj_b('a' + d - 10);
+    return rj_b(hex_nib(d));
 }
 
 // "0x" + the n bytes at a, as data (every byte, leading zeros kept).

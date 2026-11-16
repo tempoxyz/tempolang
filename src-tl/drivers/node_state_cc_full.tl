@@ -203,7 +203,7 @@ fn main() -> u64 {
         store8(t + i, cf_gold_hex[i]);
         i = i + 1;
     }
-    hex_decode(t, 256, cf_gold);
+    hex_decode(t, 256, cf_gold, 128);
     store8(cf_one, 0xef);
     st_init();
     st_keccak256(cf_one, 1, cf_ef);

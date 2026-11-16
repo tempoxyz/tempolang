@@ -27,8 +27,8 @@ fn tsh_check(p: u64, n: u64, e: u64) -> u64 {
     let i = 0;
     while i < 20 fuel 20 {
         let b = tsh_out[i];
-        tsh_hex[2 * i] = rws_nib(b >> 4);
-        tsh_hex[2 * i + 1] = rws_nib(b & 15);
+        tsh_hex[2 * i] = hex_nib(b >> 4);
+        tsh_hex[2 * i + 1] = hex_nib(b & 15);
         i = i + 1;
     }
     tsh_n = tsh_n + 1;
