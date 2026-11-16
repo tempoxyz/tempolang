@@ -156,6 +156,7 @@ var vt_n_build_retry: u64;         // executions repeated without a struck tx
 var vt_n_build_empty: u64;         // builds that fell back to an empty block
 var vt_n_build_gas: u64;           // entries left out for gas (per build)
 var vt_n_build_stale: u64;         // dropped: nonce below its lane's
+var vt_n_build_early: u64;         // left out above the sender's nonce: kept, not struck (pr_strike)
 var vt_n_build_gap: u64;           // entries parked for a nonce ahead (once each)
 var vt_n_build_skip: u64;          // left out by the execution (struck)
 var vt_n_build_cut: u64;           // left for a later block by the deadline
@@ -172,6 +173,14 @@ var vt_build_ms_max: u64;          // the slowest build (ms)
 // only as many transactions as these say fit in what is left of
 // vt_build_ms, and the execution stops early enough to seal in time.
 const PR_EST_MIN = 256;
+// Until they measured a build (pr_xns 0), a selection takes at most
+// PR_COLD transactions: with no cap a validator that came up to a full
+// pool selected all of it (100,000 transfers), setting up that block took
+// the whole deadline, the execution then sealed one transaction, and a
+// one-transaction build measures nothing (under PR_EST_MIN), so every
+// later build of that validator did the same: three of four validators
+// proposed one-transaction blocks for the whole run.
+const PR_COLD = 4096;
 var pr_xns: u64;
 var pr_zns: u64;
 var pr_mns: u64;                   // the selection's merge per transaction taken (ns)
@@ -2169,6 +2178,9 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             maxn = c;
             pr_selcap = c;
         }
+    } else if vt_build_ms > 0 && PR_COLD < maxn {
+        maxn = PR_COLD;
+        pr_selcap = PR_COLD;
     }
     let over = PR_GAS_OVER;
     if pr_strict == 1 {
@@ -2411,7 +2423,7 @@ fn pr_root(ts: u64, view: u64) -> u64 {
             let s = pr_sel[k];
             if load8(imp_skip + k) == 1 {
                 if k < imp_b_cut {
-                    mp_strike(s);
+                    pr_strike(s);
                     pr_out[s] = pr_pid;
                     pr_skipped = pr_skipped + 1;
                     vt_n_build_skip = vt_n_build_skip + 1;
@@ -2431,6 +2443,42 @@ fn pr_root(ts: u64, view: u64) -> u64 {
         return 0;
     }
     return pr_root(ts, view);
+}
+
+// A build left entry s out: strike it (mp_strike) only when it ran at its
+// sender's nonce, so its own failure left it out. One above that nonce
+// failed because a transaction before it did not run here (left out, cut,
+// or in another lane or block still in flight) and runs once that one
+// lands: struck, a burst of those dropped a sender's next nonces from the
+// pool and held every later one of its transactions back for good. The
+// nonce is the parent's as this selection read it, else the state's now.
+fn pr_strike(s: u64) -> u64 {
+    if pr_eln[s] != 0 {
+        let l = pr_eln[s] - 1;
+        if l != PR_LOOSE {
+            let st = MP_NONE;
+            if pr_lbid[l] == pr_bid {
+                st = pr_lst[l];
+            } else if imp_sb_rec == 0 {
+                let k = pr_lkey + l * 64;
+                if load64(k + 24) == PR_N_ACCT {
+                    if state_account(k, pr_acct, pr_acct + 32) == IF_OK {
+                        st = if_nonce;
+                    }
+                } else {
+                    hd_nonce_slot(pr_k, k, k + 32);
+                    if state_sload(hd_a_nonce, pr_k, pr_v) == IF_OK && hd_iszero(pr_v, 24) == 1 {
+                        st = hd_be64(pr_v);
+                    }
+                }
+            }
+            if st != MP_NONE && pr_non[s] > st {
+                vt_n_build_early = vt_n_build_early + 1;
+                return 0;
+            }
+        }
+    }
+    return mp_strike(s);
 }
 
 // The fallback: executes the block of pr_sel in build mode until it
@@ -2466,7 +2514,7 @@ fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
         let again = 0;
         if imp_bad_tx < pr_nsel && tries < PR_TRIES {
             let s = pr_sel[imp_bad_tx];
-            mp_strike(s);
+            pr_strike(s);
             pr_out[s] = pr_pid;
             vt_n_build_retry = vt_n_build_retry + 1;
             again = 1;
