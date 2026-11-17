@@ -958,9 +958,13 @@ long as the kernel may touch: close (3), dup2 (33), fork (57), exit (60)
 and exit_group (231) pass none; read (0) and write (1) of (fd, b, n) need
 n bytes at b, as a span of n or as the rest of one (`p + k` with `n - k`,
 the sub-span rule above); pipe2 (293) needs 8 bytes at fds; wait4 (61)
-4 bytes of status and a zero rusage; poll (7) 8 bytes per pollfd. `exit`
+4 bytes of status and a zero rusage; poll (7) 8 bytes per pollfd; socket
+(41) and listen (50) none; accept (43) and accept4 (288) none, with a zero
+address and length; connect (42) and bind (49) of (fd, a, n) n bytes at a;
+setsockopt (54) of (fd, level, opt, v, n) n bytes at v; sendto (44) and
+recvfrom (45) as write and read, with a zero address and length. `exit`
 is proven: it halts as asked. Others, such as open and execve (a path's
-bytes run to its NUL), stay raw. sys.tl's buffer wrappers carry
+bytes run to its NUL) and writev (its iovecs point anywhere), stay raw. sys.tl's buffer wrappers carry
 `@span(dst, cap)` or `@span(addr, n)`, so each caller proves its buffer
 instead of the wrapper trusting it, and the syscall leaves that only write
 a bounded buffer or exit (sys_close, sys_write_part, rt.tl's flush,
@@ -968,7 +972,9 @@ rt_retry and rt_fatal, tlc_eflush, asm_full, err_flush) are `@total`
 instead of `@trusted`. `tests/safety/ok_sys_typed.tl` (exit 42) and
 `reject_sys_unknown.tl` (open), `reject_sys_short.tl` (17 bytes from 16),
 `reject_sys_sub.tl` (`p + i` with `n - j`), `reject_sys_rusage.tl` (wait4 with a
-rusage), `reject_sys_poll.tl` (two pollfds in 8 bytes) and
+rusage), `reject_sys_poll.tl` (two pollfds in 8 bytes), `ok_sys_sock.tl` (socket,
+setsockopt, bind, listen, accept, connect, sendto and recvfrom), `reject_sys_sockopt.tl`
+(17 bytes of option from 16), `reject_sys_accept_addr.tl` (accept with an address) and
 `reject_sys_var.tl` (a number that is not one value) pin it. dst/store.tl's
 `cell_addr` returns `@span(return, 32)` of `dst_cellmem`, so its callers'
 cell loads and stores check too.
@@ -2009,6 +2015,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler_par_tail.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, or the ones px_olg lists, both allocated here (8 * PX_ON, 8 * PX_OLOG bytes) |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
+| `src-tl/node/hex.tl` | `nd_mmap_shared` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes |
 | `src-tl/node/import.tl` | `cr_slowdown` | nanosleep of a 2 ms timespec in cr_sl |
 | `src-tl/node/import.tl` | `cr_self` | raw store of the event count of slot s < CR_SLOTS of the trace map cr_init made |
 | `src-tl/node/import.tl` | `cr_ev` | appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ |
@@ -2029,8 +2036,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/mempool.tl` | `mp_tr_us` | a raw clock_gettime(CLOCK_REALTIME) syscall into the 16-byte global mp_trts and its two words read back; the sum's checked ops still trap |
 | `src-tl/node/mempool.tl` | `mp_enc_tx_2718` | node/tempo.tl's enc_tx_2718 (@legacy, not checked yet) |
 | `src-tl/node/mempool.tl` | `sc_sys_open` | open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall) |
-| `src-tl/node/mempool.tl` | `sc_sys_read` | a raw read syscall from fd into the 65536-byte global sc_envb's bytes [n, 65536); halts unless n <= 65536 |
-| `src-tl/node/mempool.tl` | `sc_sys_close` | a raw close syscall of fd |
 | `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
 | `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
 | `src-tl/node/pc.tl` | `np_tw` | scratch word k of np_w, arena_alloc(32 * 64) at np_init |

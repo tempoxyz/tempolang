@@ -391,6 +391,12 @@ check0 < tests/safety/ok_span_ret.tl => tests/safety/ok_span_ret.report
 !1 check0 < tests/safety/reject_sys_var.tl => tests/safety/reject_sys_var.report
 build0 < tests/safety/ok_sys_typed.tl
 check0 < tests/safety/ok_sys_typed.tl => tests/safety/ok_sys_typed.report
+build0 < tests/safety/ok_sys_sock.tl
+check0 < tests/safety/ok_sys_sock.tl => tests/safety/ok_sys_sock.report
+!1 build0 < tests/safety/reject_sys_sockopt.tl => tests/safety/reject_sys_sockopt.out
+!1 check0 < tests/safety/reject_sys_sockopt.tl => tests/safety/reject_sys_sockopt.report
+!1 build0 < tests/safety/reject_sys_accept_addr.tl => tests/safety/reject_sys_accept_addr.out
+!1 check0 < tests/safety/reject_sys_accept_addr.tl => tests/safety/reject_sys_accept_addr.report
 build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
 build0 < tests/safety/ok_infer_widen.tl

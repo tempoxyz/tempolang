@@ -70,3 +70,11 @@
 @trusted("mmap halts when the mapping fails, and maps at least n bytes") @span(return, n) fn nd_mmap(n: u64) -> u64 {
     return mmap(n);
 }
+
+// A shared anonymous mapping, made before a fork so the children share it
+// (node/rpc_memo.tl's partitions).
+@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes") @span(return, n) fn nd_mmap_shared(n: u64) -> u64 {
+    let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
+    if m > 18446744073709547520 { rt_fatal(97); return 0; }
+    return m;
+}

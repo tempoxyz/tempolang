@@ -88,16 +88,23 @@ var rfr_main: u64;           // 1: the request goes to the validator
 var rfr_post: u64;           // in a worker: entries posted on its ring
 var rfr_ts: [u8; 16];
 
-fn rwp_has(p: u64, n: u64, s: u64, sn: u64) -> u64 {
-    if n < sn {
+// Whether the sn bytes at s occur in the n bytes at p (the first 2^24
+// starts only).
+@total @span(p, n, s, sn) fn rwp_has(p: u64, n: u64, s: u64, sn: u64) -> u64 {
+    if n < sn || sn == 0 || sn > 32 {
         return 0;
     }
     let i = 0;
-    while i + sn <= n fuel 16777216 {
+    while i < n && i < 16777216 fuel 16777216 {
+        if n - i < sn {
+            return 0;
+        }
         if load8(p + i) == load8(s) {
             let k = 1;
-            while k < sn && load8(p + i + k) == load8(s + k) fuel 32 {
+            let j = i + 1;
+            while k < sn && j < n && load8(p + j) == load8(s + k) fuel 32 {
                 k = k + 1;
+                j = j + 1;
             }
             if k == sn {
                 return 1;
