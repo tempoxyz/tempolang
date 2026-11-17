@@ -128,7 +128,6 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
     return 0;
 }
 @trusted("node/codec.tl's dec_field (@legacy, not checked yet)") fn vtx_dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 { return dec_field(kind, arg, i, p, lim); }
-@trusted("node/codec.tl's fld (@legacy, not checked yet)") fn vtx_fld(i: u64, k: u64) -> u64 { return fld(i, k); }
 @trusted("node/import.tl's imp_seal (@legacy, not checked yet)") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 @trusted("node/import.tl's imp_u (@legacy, not checked yet)") fn vtx_imp_u(hdr: u64, k: u64) -> u64 { return imp_u(hdr, k); }
 @trusted("node/import.tl's imp_ms (@legacy, not checked yet)") fn vtx_imp_ms(hdr: u64) -> Millis { return imp_ms(hdr); }
@@ -300,7 +299,7 @@ fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
         vt_n_baddig = wadd(vt_n_baddig, 1);
         return 0;
     }
-    let hdr = vtx_fld(0, 0);
+    let hdr = fld(0, 0);
     let num = vtx_imp_u(hdr, I_NUMBER);
     if vt_have_tip == 1 && num <= vt_tip_num {
         return 0;
@@ -318,7 +317,7 @@ fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_num[s] = num;
     vt_ms[s] = vtx_imp_ms(hdr);
     mem_copy(vt_dig + s * 32, digest, 32);
-    mem_copy(vt_par + s * 32, vtx_po(vtx_fld(vtx_imp_inner(hdr), I_PARENT)), 32);
+    mem_copy(vt_par + s * 32, vtx_po(fld(vtx_imp_inner(hdr), I_PARENT)), 32);
     vt_st[s] = VT_HAVE;
     vt_code[s] = 0;
     return 0;
@@ -347,15 +346,15 @@ fn vt_ctx_ok() -> u64 {
     if vt_ctx_on == 0 {
         return 1;
     }
-    let hdr = vtx_fld(0, 0);
+    let hdr = fld(0, 0);
     if vtx_pl(hdr) < 5 {
         return 0;
     }
-    let c = vtx_fld(hdr, 4);
-    if vtx_pv(vtx_fld(c, 0)) != vt_ctx_epoch || vtx_pv(vtx_fld(c, 1)) != vt_ctx_view || vtx_pv(vtx_fld(c, 2)) != vt_ctx_pview {
+    let c = fld(hdr, 4);
+    if vtx_pv(fld(c, 0)) != vt_ctx_epoch || vtx_pv(fld(c, 1)) != vt_ctx_view || vtx_pv(fld(c, 2)) != vt_ctx_pview {
         return 0;
     }
-    let pkf = vtx_fld(c, 3);
+    let pkf = fld(c, 3);
     if vtx_pl(pkf) != 32 || mem_eq(vtx_po(pkf), vt_ctx_leader, 32) == 0 {
         return 0;
     }
@@ -381,8 +380,8 @@ fn vt_ctx_ok() -> u64 {
     if mem_eq(imp_hash, vt_dig + s * 32, 32) == 0 {
         return E_PARENT_HASH;
     }
-    let hdr = vtx_fld(0, 0);
-    vt_ap_ntx = vtx_pl(vtx_fld(0, B_TXS));   // its transactions (vt_vx_note; the pool is reused past here)
+    let hdr = fld(0, 0);
+    vt_ap_ntx = vtx_pl(fld(0, B_TXS));   // its transactions (vt_vx_note; the pool is reused past here)
     if check_ctx == 1 && vt_ctx_ok() == 0 {
         return E_EXTRA;
     }
@@ -450,7 +449,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
         return 0;
     }
-    let txs = vtx_fld(0, B_TXS);
+    let txs = fld(0, B_TXS);
     let n = vtx_pl(txs);
     if n == 0 || n > IMP_MAX_TX {
         return 0;
@@ -822,8 +821,8 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     }
     let b = vt_keep_tip(bytes, len);
     vt_tip_len = len;
-    vt_tip_num = vtx_imp_u(vtx_fld(0, 0), I_NUMBER);
-    vt_tip_ms = vtx_imp_ms(vtx_fld(0, 0));
+    vt_tip_num = vtx_imp_u(fld(0, 0), I_NUMBER);
+    vt_tip_ms = vtx_imp_ms(fld(0, 0));
     mem_copy(vt_tip, imp_hash, 32);
     vt_have_tip = 1;
     vtx_state_commit();

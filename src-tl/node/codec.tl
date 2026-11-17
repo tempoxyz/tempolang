@@ -721,7 +721,36 @@ fn enc_field2(i: u64) -> u64 {
 }
 
 // Child k of struct slot i (a constant-time read).
-@bound(2) fn fld(i: u64, k: u64) -> u64 {
-    return pv[i] + k;
+// Halts (99) on an index past the pool, in a body short enough to inline
+// (tl0c/gen.tl IL_SMALL): a child past the pool halts at its first read.
+@total @bound(16) fn fld(i: u64, k: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return wadd(pv[i], k);
+}
+
+// Slot i's value (or first child), span offset, span length (or child
+// count) and present flag: an index past the pool halts where pv[i], po[i],
+// pl[i] or pp[i] trapped.
+@total @bound(16) fn pool_v(i: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return pv[i];
+}
+@total @bound(16) fn pool_o(i: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return po[i];
+}
+@total @bound(16) fn pool_l(i: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return pl[i];
+}
+@total @bound(16) fn pool_p(i: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return pp[i];
+}
+
+// The n bytes of slot f's span (n must be pl[f]).
+@trusted("dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes, which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here)") @span(return, n) fn pool_span(f: u64, n: u64) -> u64 {
+    if f >= POOL || n != pl[f] { rt_fatal(99); return 0; }
+    return po[f];
 }
 @legacy;

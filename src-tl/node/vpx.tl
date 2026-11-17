@@ -186,7 +186,7 @@ fn vpx_done_st(w: u64, v: u64) -> u64 {
 
 // The block's transaction count (pl[fld(0, B_TXS)]).
 fn vpx_txs() -> u64 {
-    let k = vpl_fld(0, B_TXS);
+    let k = fld(0, B_TXS);
     if k >= POOL { rt_fatal(70); return 0; }
     return pl[k];
 }
@@ -397,7 +397,7 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
         return 0;
     }
-    let hot = vpl_imp_px_hot(vpl_fld(0, B_TXS), n);
+    let hot = vpl_imp_px_hot(fld(0, B_TXS), n);
     if hot == 2 {
         return 0;                // system txs only: serial (node/import.tl)
     }
@@ -432,7 +432,7 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
         return 0;
     }
     imp_hint_n = 0;
-    vt_mempool_hints(vpl_fld(0, 0));
+    vt_mempool_hints(fld(0, 0));
     let nh = 0;
     if imp_hint_n == n {
         nh = n;
@@ -778,5 +778,4 @@ fn vpx_worker(w: u64) -> u64 {
 @trusted("node/import.tl's imp_px_pdone (@legacy, not checked yet)") fn vpl_imp_px_pdone(w: u64) -> u64 { return imp_px_pdone(w); }
 @trusted("node/import.tl's imp_px_hot (@legacy, not checked yet)") fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
 @trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vpl_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
-@trusted("node/codec.tl's fld (@legacy, not checked yet)") fn vpl_fld(i: u64, k: u64) -> u64 { return fld(i, k); }
 @trusted("store/trie_iface.tl's trie_root (@legacy, not checked yet)") fn vpl_trie_root(out32: u64) -> u64 { return trie_root(out32); }

@@ -156,7 +156,7 @@ const IMP_MAX_TX = 65536;
 // field, a lane's gas bookkeeping, a clock read): the @bound of what
 // imp_execute1 calls once per block or per transaction outside execution,
 // so IMP_MAX_TX of them stay linear in the block.
-const IMP_STEP_COST = 64;
+const IMP_STEP_COST = 96;
 const SYSTEM_TX_COUNT = 1;
 const SUBBLOCK_NONCE_PREFIX = 0x5b;
 // Legacy tx fields (tempo.tl S_LEGACY).
