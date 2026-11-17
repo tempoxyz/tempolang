@@ -86,6 +86,12 @@ fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
     return 0;
 }
 
+// the handler's unwarmed read (a packed word a write reads first)
+fn hd_peek(a20: u64, k32: u64, out32: u64) -> u64 {
+    hd_copy(out32, bufaddr(t_vals) + 32 * t_ent(k32), 32);
+    return 0;
+}
+
 fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     t_hs = t_hs + 1;
     hd_copy(bufaddr(t_vals) + 32 * t_ent(k32), v32, 32);

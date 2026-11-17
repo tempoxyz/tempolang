@@ -134,6 +134,7 @@ pub const TIP403_REGISTRY: Table = Table {
         ("auth_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
         ("view_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
         ("admin_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("created_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
         ("is_virtual", StateKind::Map1, [Ty::Address, Ty::U256], true),
         ("invalid_recovery_authority", StateKind::Map1, [Ty::Address, Ty::U256], true),
         ("factory_is_tip20", StateKind::Map1, [Ty::Address, Ty::U256], true),

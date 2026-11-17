@@ -319,17 +319,28 @@ the module of examples/precompiles/tip403_registry.tl, runs the
 TIP-403 registry's administration selectors (setPolicyAdmin,
 modifyPolicyWhitelist, modifyPolicyBlacklist: get_policy_data, the admin
 check, the type checks with the program's extern pre_t2, the
-PolicyAdminUpdated / WhitelistUpdated / BlacklistUpdated logs) from
+PolicyAdminUpdated / WhitelistUpdated / BlacklistUpdated logs) and
+createCompoundPolicy (T2+: validate_simple_policy per sub-policy, the
+COMPOUND record, CompoundPolicyCreated with the ghost created_out as its
+id topic) from
 tlg_tip403_registry_abi, which pc.tl calls for 0x403c..; its abi_group's
 `else` falls through to pc_sys.tl np_tip403_rest for the selectors not yet
-generated (creation, receive policies, token bindings and the views). The
+generated (simple-policy creation, receive policies, token bindings). The
 authorization check is the program's op is_authorized_as, generated as
 tlg_tip403_registry_do_is_authorized_as (node entry ... metered returns
 auth_out): TIP-20 transfers and mints, the fee manager, the DEX, channels,
 the receive-policy guard and the isAuthorized* selectors call it and read
 tlg_tip403_registry_rd_auth_out. A metered entry keeps the last three
 words it read (gen0's pword cache) so a struct the reference reads once
-(the base word, the compound word) is charged once. `src-tl/node/pc_lg_storage_credits.tl`, the module of
+(the base word, the compound word) is charged once; a word it only writes
+is read unwarmed first (hd_peek), so its store pays the cold access as the
+reference's struct store does. An if's condition read of a scalar
+(createCompoundPolicy's policy_id_counter) is reused in its branches until
+a write to that scalar, as the reference reads a getter once into a
+local. "node fresh OP" makes OP's unpacked reads forget the packed words
+it read (P_pfresh), for an op whose reference re-reads each struct through
+its own getter (createCompoundPolicy's validate_simple_policy per
+sub-policy). `src-tl/node/pc_lg_storage_credits.tl`, the module of
 examples/precompiles/storage_credits.tl, is the whole StorageCredits ABI
 (0x1060...): balanceOf (the low 8 bytes of the persistent word at the
 account's padded address), creditMode and budgetOf views, setMode and
