@@ -3532,7 +3532,11 @@ fn sf_unary() -> u64 {
 // exit and exit_group pass none; read and write (fd, b, n) n bytes at b
 // (or b = x + y and n = m - y with x m bytes, rg_subspan_ok);
 // pipe2 eight at fds; wait4 four at status, with no rusage; poll eight per
-// pollfd. Others (open, execve: a path's bytes run to a NUL) stay raw.
+// pollfd; socket and listen none; accept and accept4 none (a zero address
+// and length); connect and bind (fd, a, n) and setsockopt (fd, level, opt,
+// v, n) n bytes at a or v; sendto and recvfrom (fd, b, n, flags) as write
+// and read, with a zero address and length. Others (open, execve: a path's
+// bytes run to a NUL; writev: its iovecs point anywhere) stay raw.
 fn sf_sys_ok(base: u64) -> u64 {
     if base >= SF_ARGS - 7 {
         return 0;
@@ -3556,6 +3560,21 @@ fn sf_sys_ok(base: u64) -> u64 {
     if v == 7 {
         let k = sf_ash[base + 2];
         return k <= 1024 && rg_span_ok(base + 1, SF_NONE, k * 8);
+    }
+    if v == 41 || v == 50 {
+        return 1;
+    }
+    if v == 43 || v == 288 {
+        return sf_ash[base + 2] == 0 && sf_ash[base + 3] == 0;
+    }
+    if v == 42 || v == 49 {
+        return rg_span_ok(base + 2, base + 3, 0);
+    }
+    if v == 54 {
+        return rg_span_ok(base + 4, base + 5, 0);
+    }
+    if v == 44 || v == 45 {
+        return sf_ash[base + 5] == 0 && sf_ash[base + 6] == 0 && (rg_span_ok(base + 2, base + 3, 0) || rg_subspan_ok(base + 2, base + 3));
     }
     return 0;
 }

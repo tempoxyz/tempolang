@@ -854,12 +854,15 @@ var sc_envb: [u8; 65536];
     return syscall6(2, bufaddr(sc_envp), 0, 0, 0, 0, 0);
 }
 
-@trusted("a raw read syscall from fd into the 65536-byte global sc_envb's bytes [n, 65536); halts unless n <= 65536") fn sc_sys_read(fd: u64, n: u64) -> u64 {
+// A read from fd into the 65536-byte global sc_envb's bytes [n, 65536);
+// halts unless n <= 65536.
+fn sc_sys_read(fd: u64, n: u64) -> u64 {
     if n > 65536 { rt_fatal(99); return 0; }
-    return syscall6(0, fd, bufaddr(sc_envb) + n, 65536 - n, 0, 0, 0);
+    let b = bufaddr(sc_envb);
+    return syscall6(0, fd, b + n, 65536 - n, 0, 0, 0);
 }
 
-@trusted("a raw close syscall of fd") fn sc_sys_close(fd: u64) -> u64 {
+fn sc_sys_close(fd: u64) -> u64 {
     return syscall6(3, fd, 0, 0, 0, 0, 0);
 }
 
