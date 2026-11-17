@@ -2860,7 +2860,7 @@ var tlg_tip403_registry_in_is_virtual: u64;
 var tlg_tip403_registry_in_invalid_recovery_authority: u64;
 var tlg_tip403_registry_in_factory_is_tip20: u64;
 
-// The module's scratch words: key 0, slot 2, value 3, arguments 4.., ghosts 8.., log 12..
+// The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
 fn tlg_tip403_registry_nw() -> u64 {
     if tlg_tip403_registry_nb == 0 {
         tlg_tip403_registry_nb = nd_alloc(864);
@@ -2962,16 +2962,16 @@ fn tlg_tip403_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
 
 fn tlg_tip403_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_tip403_registry_S_auth_out {
-        return lr_copy(d, tlg_tip403_registry_nw() + 256);
+        return lr_copy(d, tlg_tip403_registry_nw() + 640);
     }
     if s == tlg_tip403_registry_S_view_out {
-        return lr_copy(d, tlg_tip403_registry_nw() + 288);
+        return lr_copy(d, tlg_tip403_registry_nw() + 672);
     }
     if s == tlg_tip403_registry_S_admin_out {
-        return lr_copy(d, tlg_tip403_registry_nw() + 320);
+        return lr_copy(d, tlg_tip403_registry_nw() + 704);
     }
     if s == tlg_tip403_registry_S_created_out {
-        return lr_copy(d, tlg_tip403_registry_nw() + 352);
+        return lr_copy(d, tlg_tip403_registry_nw() + 736);
     }
     if s == tlg_tip403_registry_S_is_virtual {
         return lr_set(d, tlg_tip403_registry_in_is_virtual, 0, 0, 0);
@@ -3071,16 +3071,16 @@ fn tlg_tip403_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
 
 fn tlg_tip403_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_tip403_registry_S_auth_out {
-        return lr_copy(tlg_tip403_registry_nw() + 256, v);
+        return lr_copy(tlg_tip403_registry_nw() + 640, v);
     }
     if s == tlg_tip403_registry_S_view_out {
-        return lr_copy(tlg_tip403_registry_nw() + 288, v);
+        return lr_copy(tlg_tip403_registry_nw() + 672, v);
     }
     if s == tlg_tip403_registry_S_admin_out {
-        return lr_copy(tlg_tip403_registry_nw() + 320, v);
+        return lr_copy(tlg_tip403_registry_nw() + 704, v);
     }
     if s == tlg_tip403_registry_S_created_out {
-        return lr_copy(tlg_tip403_registry_nw() + 352, v);
+        return lr_copy(tlg_tip403_registry_nw() + 736, v);
     }
     if s == tlg_tip403_registry_S_policy_type {
         let pw = tlg_tip403_registry_pword(s, k0, k1, 0);
@@ -3512,7 +3512,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        return np_ret64(load64(tlg_tip403_registry_nw() + 288));
+        return np_ret64(load64(tlg_tip403_registry_nw() + 672));
     }
     if sel == 0x330f5637 {
         if np_need(n, 1) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 {
@@ -3533,7 +3533,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        return np_ret64(load64(tlg_tip403_registry_nw() + 288));
+        return np_ret64(load64(tlg_tip403_registry_nw() + 672));
     }
     if sel == 0x50214329 {
         if np_need(n, 1) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 {
@@ -3555,8 +3555,8 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         let o = np_o();
-        w_to_be(o, 0, tlg_tip403_registry_nw() + 288);
-        w_to_be(o, 32, tlg_tip403_registry_nw() + 320);
+        w_to_be(o, 0, tlg_tip403_registry_nw() + 672);
+        w_to_be(o, 32, tlg_tip403_registry_nw() + 704);
         np_out_len = 64;
         return NP_OK;
     }
@@ -3583,7 +3583,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         let o = np_o();
-        w_to_be(o, 0, tlg_tip403_registry_nw() + 288);
+        w_to_be(o, 0, tlg_tip403_registry_nw() + 672);
         tlg_tip403_registry_get(tlg_tip403_registry_nw() + 384, tlg_tip403_registry_S_compound_recipient, a, a);
         w_to_be(o, 32, tlg_tip403_registry_nw() + 384);
         tlg_tip403_registry_get(tlg_tip403_registry_nw() + 384, tlg_tip403_registry_S_compound_mint_recipient, a, a);
@@ -3624,7 +3624,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        return np_ret64(load64(tlg_tip403_registry_nw() + 352));
+        return np_ret64(load64(tlg_tip403_registry_nw() + 736));
     }
     if sel == 0xb72b0c59 && gas_tempo < Fork.T6 {
         return np_unknown_sel(sel);
@@ -3651,8 +3651,8 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         let o = np_o();
-        w_to_be(o, 0, tlg_tip403_registry_nw() + 256);
-        w_to_be(o, 32, tlg_tip403_registry_nw() + 288);
+        w_to_be(o, 0, tlg_tip403_registry_nw() + 640);
+        w_to_be(o, 32, tlg_tip403_registry_nw() + 672);
         np_out_len = 64;
         return NP_OK;
     }
@@ -3683,8 +3683,8 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         let o = np_o();
-        w_to_be(o, 0, tlg_tip403_registry_nw() + 256);
-        w_to_be(o, 32, tlg_tip403_registry_nw() + 288);
+        w_to_be(o, 0, tlg_tip403_registry_nw() + 640);
+        w_to_be(o, 32, tlg_tip403_registry_nw() + 672);
         np_out_len = 64;
         return NP_OK;
     }
@@ -3761,7 +3761,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         w_to_be(o, 96, tlg_tip403_registry_nw() + 384);
         tlg_tip403_registry_get(tlg_tip403_registry_nw() + 384, tlg_tip403_registry_S_recv_token_filter_type, a, a);
         w_to_be(o, 128, tlg_tip403_registry_nw() + 384);
-        w_to_be(o, 160, tlg_tip403_registry_nw() + 320);
+        w_to_be(o, 160, tlg_tip403_registry_nw() + 704);
         np_out_len = 192;
         return NP_OK;
     }
@@ -3786,7 +3786,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        return np_ret64(load64(tlg_tip403_registry_nw() + 256));
+        return np_ret64(load64(tlg_tip403_registry_nw() + 640));
     }
     if sel == 0x14abd81d && gas_tempo < Fork.T2 {
         return np_unknown_sel(sel);
@@ -3812,7 +3812,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        return np_ret64(load64(tlg_tip403_registry_nw() + 256));
+        return np_ret64(load64(tlg_tip403_registry_nw() + 640));
     }
     if sel == 0x6fbc13d6 && gas_tempo < Fork.T2 {
         return np_unknown_sel(sel);
@@ -3838,7 +3838,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        return np_ret64(load64(tlg_tip403_registry_nw() + 256));
+        return np_ret64(load64(tlg_tip403_registry_nw() + 640));
     }
     if sel == 0xb389e305 && gas_tempo < Fork.T2 {
         return np_unknown_sel(sel);
@@ -3864,7 +3864,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        return np_ret64(load64(tlg_tip403_registry_nw() + 256));
+        return np_ret64(load64(tlg_tip403_registry_nw() + 640));
     }
     return np_tip403_rest(c20, inp, n, sel);
 }
@@ -3957,7 +3957,7 @@ fn tlg_tip403_registry_log_create_compound_policy(a: u64) -> u64 {
     hd_put64be(t + 8, 0x7868ec27e55ca41e);
     hd_put64be(t + 16, 0xe66a481d8cbab2f0);
     hd_put64be(t + 24, 0x283a87a6727a9ab6);
-    w_to_be(t, 32, tlg_tip403_registry_nw() + 352);
+    w_to_be(t, 32, tlg_tip403_registry_nw() + 736);
     w_to_be(t, 64, a);
     w_to_be(t, 128, a + 32);
     w_to_be(t, 160, a + 64);
