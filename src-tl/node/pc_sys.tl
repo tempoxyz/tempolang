@@ -273,11 +273,8 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0xa783dc99 {
         return np_403_migrate(inp, n);               // migrateTransferPolicyIds
     }
-    if sel == 0xca5d55f6 {
-        return np_403_create(caller20, inp, n, 0);   // createPolicy
-    }
     if sel == 0xa2d3044f {
-        return np_403_create(caller20, inp, n, 1);   // createPolicyWithAccounts
+        return np_403_create(caller20, inp, n);      // createPolicyWithAccounts
     }
     return np_unknown_sel(sel);              // unreachable: np_403_since lists exactly these
 }
@@ -285,7 +282,7 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
 // The fork each ITIP403Registry selector is dispatched from
 // (tip403_registry/dispatch.rs #[schedule]); 0: not a selector of it.
 @total fn np_403_since(sel: u64) -> u64 {
-    if sel == 0xca5d55f6 || sel == 0xa2d3044f { return Fork.T0; }
+    if sel == 0xa2d3044f { return Fork.T0; }
     if sel == 0xa783dc99 { return Fork.T9; }
     return 0;
 }
@@ -1086,10 +1083,10 @@ fn np_403_tip20(a: u64) -> u64 {
     return NP_OK;
 }
 
-// createPolicy(admin, type) / createPolicyWithAccounts(admin, type, accounts)
-fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
-    let na = 2 + with_accts;
-    if np_need(n, na) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+// createPolicyWithAccounts(admin, type, accounts) (createPolicy is gen0's,
+// from the model's create_policy)
+fn np_403_create(caller20: u64, inp: u64, n: u64) -> u64 {
+    if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 {
         return np_rev_empty();
     }
     if gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 1), 31) == 0 {
@@ -1103,38 +1100,34 @@ fn np_403_create(caller20: u64, inp: u64, n: u64, with_accts: u64) -> u64 {
         return np_uns(69);                   // unreachable: pc_abi.tl rejects it first
     }
     let adm = np_arg_addr(inp, 0);
-    let cnt = 0;
-    let ap = 0;
-    if with_accts == 1 {
-        // dynamic address[]: offset word, then length, then elements
-        let off = np_arg(inp, 2);
-        if hd_iszero(off, 24) == 0 {
+    // dynamic address[]: offset word, then length, then elements
+    let off = np_arg(inp, 2);
+    if hd_iszero(off, 24) == 0 {
+        return np_rev_empty();
+    }
+    let o = np_be(off + 24, 8);
+    if o > n || 4 + o + 32 > n {
+        return np_rev_empty();
+    }
+    let lp = inp + 4 + o;
+    if hd_iszero(lp, 24) == 0 {
+        return np_rev_empty();
+    }
+    let cnt = np_be(lp + 24, 8);
+    if cnt > (n - 4 - o - 32) / 32 {
+        return np_rev_empty();
+    }
+    if cnt > TF_MAXW {
+        return np_uns(74);                   // unreachable: 16 MB of calldata
+    }
+    let ap = lp + 32;
+    let j = 0;
+    while j < cnt && gas_tempo >= Fork.T11 fuel TF_MAXW {
+        // address elements keep their low 20 bytes before T11
+        if hd_iszero(ap + 32 * j, 12) == 0 {
             return np_rev_empty();
         }
-        let o = np_be(off + 24, 8);
-        if o > n || 4 + o + 32 > n {
-            return np_rev_empty();
-        }
-        let lp = inp + 4 + o;
-        if hd_iszero(lp, 24) == 0 {
-            return np_rev_empty();
-        }
-        cnt = np_be(lp + 24, 8);
-        if cnt > (n - 4 - o - 32) / 32 {
-            return np_rev_empty();
-        }
-        if cnt > TF_MAXW {
-            return np_uns(74);               // unreachable: 16 MB of calldata
-        }
-        ap = lp + 32;
-        let j = 0;
-        while j < cnt && gas_tempo >= Fork.T11 fuel TF_MAXW {
-            // address elements keep their low 20 bytes before T11
-            if hd_iszero(ap + 32 * j, 12) == 0 {
-                return np_rev_empty();
-            }
-            j = j + 1;
-        }
+        j = j + 1;
     }
     // the whole call decoded: mutate's static check, then ensure_is_simple
     // (COMPOUND and __Invalid: IncompatiblePolicyType from T2, stored as
