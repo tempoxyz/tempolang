@@ -7,14 +7,19 @@
 // POST / with a JSON batch of <batch> eth_sendRawTransaction calls) and
 // then only writes them. Connection c goes to address c mod the number of
 // addresses; each keeps up to <depth> requests in flight (HTTP/1.1
-// pipelining, default 1: answers come back in order), and a new one starts
-// while the transactions sent stay under <rate> per second since the first
+// pipelining, default 1, at most 64: answers come back in order), and a
+// new one starts while the transactions sent stay under <rate> per second
+// since the first
 // (0: as fast as the connections answer). It stops when the file is sent
 // or after <seconds> (0: no limit). Each second it prints "B <unix>
-// sent=<tx> ok=<tx> err=<tx>" (the second's transactions written and
-// answered with a result or an error), and at the end "T sent=<n> ok=<n>
+// sent=<tx> ok=<tx> err=<tx> wait_ms=<ms>" (the second's transactions
+// written and answered with a result or an error, and its answers' mean
+// wait), and at the end "T sent=<n> ok=<n>
 // err=<n> batches=<n> ms=<first write to last answer> offered=<tx/s
-// written, over the first to the last write> acked=<tx/s answered>". The
+// written, over the first to the last write> acked=<tx/s answered>
+// wait_ms=<mean ms from a request's write to its answer> wait_max=<ms>
+// short=<tx the rate asked by the last write but not written: every
+// connection's <depth> requests were waiting on answers>". The
 // first error answer's first 300 bytes (from its first "error" key) go to
 // stderr. A response is read whole (by its Content-Length) and its
 // "result" and "error" keys counted; a non-200 status counts every
@@ -24,7 +29,7 @@
 
 const LG_MAXC = 512;
 const LG_MAXT = 64;          // addresses
-const LG_QD = 16;            // requests in flight per connection at most
+const LG_QD = 64;            // requests in flight per connection at most
 const LG_RCAP = 8388608;     // response bytes per connection
 var lg_arg: [u8; 1024];
 var lg_sa: [u8; 1024];       // per address: a sockaddr_in (16 bytes)
@@ -33,7 +38,13 @@ var lg_ts: [u8; 16];
 var lg_fd: [u64; 512];       // per connection: fd + 1 (0: closed)
 var lg_q: [u64; 512];        // requests in flight
 var lg_qh: [u64; 512];       // the oldest's slot in lg_fifo
-var lg_fifo: [u64; 8192];    // [c * LG_QD + slot]: the batch of each request in flight
+var lg_fifo: [u64; 32768];   // [c * LG_QD + slot]: the batch of each request in flight
+var lg_ft: [u64; 32768];     // [c * LG_QD + slot]: its write's time (ns)
+var lg_wsum: u64;            // answer waits: first write to answer, summed (ns)
+var lg_wn: u64;              // requests answered
+var lg_wmax: u64;            // the longest wait (ns)
+var lg_swsum: u64;           // this second's
+var lg_swn: u64;
 var lg_n: [u64; 512];        // response bytes buffered
 var lg_off: [u64; 512];      // the next response's offset in them
 var lg_buf: [u64; 512];
@@ -54,7 +65,7 @@ var lg_hd: [u8; 96] = "POST / HTTP/1.1|Host: loadgen|Content-Type: application/j
 var lg_pre: [u8; 64] = "{\"jsonrpc\":\"2.0\",\"id\":";
 var lg_mid: [u8; 64] = ",\"method\":\"eth_sendRawTransaction\",\"params\":[\"";
 var lg_cl: [u8; 24] = "content-length:";
-var lg_k: [u8; 96] = "sent\0ok\0err\0batches\0ms\0offered\0acked\0";
+var lg_k: [u8; 96] = "sent\0ok\0err\0batches\0ms\0offered\0acked\0wait_ms\0wait_max\0short\0";
 
 @total fn lg_bad(r: u64) -> u64 {
     return r >= 0xfffffffffffff000;
@@ -356,6 +367,7 @@ fn lg_write(c: u64, b: u64) -> u64 {
         }
     }
     lg_fifo[c * LG_QD + (lg_qh[c] + lg_q[c]) % LG_QD] = b;
+    lg_ft[c * LG_QD + (lg_qh[c] + lg_q[c]) % LG_QD] = lg_now();
     lg_q[c] = lg_q[c] + 1;
     lg_ssent = lg_ssent + load64(lg_rk + b * 8);
     return lost;
@@ -464,6 +476,14 @@ fn lg_take(c: u64) -> u64 {
     if cl == 0xffffffffffffffff || n < he + cl {
         return 0;
     }
+    let w = lg_now() - lg_ft[c * LG_QD + lg_qh[c]];
+    lg_wsum = lg_wsum + w;
+    lg_wn = lg_wn + 1;
+    lg_swsum = lg_swsum + w;
+    lg_swn = lg_swn + 1;
+    if w > lg_wmax {
+        lg_wmax = w;
+    }
     let txs = load64(lg_rk + lg_pop(c) * 8);
     lg_off[c] = lg_off[c] + he + cl;
     if load8(b + 9) != '2' || load8(b + 10) != '0' || load8(b + 11) != '0' {
@@ -540,8 +560,15 @@ fn lg_line(t: u64) -> u64 {
     lg_kv(kk, lg_ssent);
     lg_kv(kk + 5, lg_sok);
     lg_kv(kk + 8, lg_serr);
+    if lg_swn > 0 {
+        lg_kv(kk + 37, lg_swsum / lg_swn / 1000000);
+    } else {
+        lg_kv(kk + 37, 0);
+    }
     put(10);
     flush();
+    lg_swsum = 0;
+    lg_swn = 0;
     lg_ssent = 0;
     lg_sok = 0;
     lg_serr = 0;
@@ -659,6 +686,20 @@ fn main() -> u64 {
     lg_kv(kk + 20, ms);
     lg_kv(kk + 23, sent * 1000 / wms);
     lg_kv(kk + 31, (lg_ok + lg_err) * 1000 / ms);
+    if lg_wn > 0 {
+        lg_kv(kk + 37, lg_wsum / lg_wn / 1000000);
+    } else {
+        lg_kv(kk + 37, 0);
+    }
+    lg_kv(kk + 45, lg_wmax / 1000000);
+    // what the rate asked over the writes and was not written: the
+    // connections' requests in flight (depth) were all waiting on answers
+    let want = rate * wms / 1000;
+    if want > sent + batch {
+        lg_kv(kk + 54, want - sent);
+    } else {
+        lg_kv(kk + 54, 0);
+    }
     put(10);
     flush();
     return 0;
