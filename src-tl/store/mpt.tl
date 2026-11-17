@@ -161,13 +161,16 @@ fn mpt_put(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
 }
 
 // Scratch: a stack in mpt_scr; callers restore mpt_sp after use.
-fn mpt_alloc(n: u64) -> u64 {
+@total fn mpt_alloc(n: u64) -> u64 {
     let p = mpt_sp;
-    let n8 = (n + 7) / 8 * 8;
-    if mpt_sp + n8 > mpt_scr + MPT_SCRATCH {
+    if n > MPT_SCRATCH || p < mpt_scr {
         exit(72);
     }
-    mpt_sp = mpt_sp + n8;
+    let n8 = (n + 7) / 8 * 8;
+    if p - mpt_scr > MPT_SCRATCH - n8 {
+        exit(72);
+    }
+    mpt_sp = wadd(p, n8);
     return p;
 }
 
