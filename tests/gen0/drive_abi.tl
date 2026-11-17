@@ -129,6 +129,15 @@ fn main() -> u64 {
     // the read's word was dropped: another read loads it again
     t_want(16, tlq_read_bal(a), NP_OK);
     t_count(70, 1, 0, 0);
+    // arg k = 4: make behind a second selector, k not in the calldata
+    t_want(17, t_call(me, 0x44444444, 12, 0, 1), NP_OK);
+    t_count(80, 0, 1, 1);
+    t_want(18, t_call(me, 0x22222222, 12, 0, 1), NP_OK);
+    t_count(90, 1, 0, 0);
+    t_want(19, t_outb(31), 4);
+    t_want(20, t_outb(63), 5);
+    // one word too few for it is the empty revert
+    t_want(21, t_call(me, 0x44444444, 12, 0, 0), 98);
     exit(t_fail);
     return t_fail;
 }

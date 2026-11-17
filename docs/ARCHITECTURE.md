@@ -350,8 +350,9 @@ admin_out ghost, which gd_block reads. The
 authorization check is the program's op is_authorized_as, generated as
 tlg_tip403_registry_do_is_authorized_as (node entry ... metered returns
 auth_out): TIP-20 transfers and mints, the fee manager, the DEX, channels,
-the receive-policy guard and the isAuthorized* selectors call it and read
-tlg_tip403_registry_rd_auth_out. A metered entry keeps the last three
+and the receive-policy guard call it and read
+tlg_tip403_registry_rd_auth_out; the isAuthorized* selectors are its abi
+lines, each role an `arg role = N`. A metered entry keeps the last three
 words it read (gen0's pword cache) so a struct the reference reads once
 (the base word, the compound word) is charged once; a word it only writes
 is read unwarmed first (hd_peek), so its store pays the cold access as the
@@ -396,7 +397,10 @@ TOPIC (P..) D..` (a log after OP succeeds: topic TOPIC then the params
 P.., data params or cells keyed by them), `abi_group G` with `abi OP = SEL
 returns CELL` (fn P_abi: selector dispatch, pc_abi.tl's group check,
 static ABI decoding, the op over metered storage, a uint64 result; `arg P
-bytesN` reads a bytesN parameter's first N bytes as a number, `since F`
+bytesN` reads a bytesN parameter's first N bytes as a number, `arg P = N`
+passes the constant N as P, not in the calldata (one op behind several
+selectors, such as is_authorized_as behind isAuthorized and the fixed-role
+isAuthorizedSender/Recipient/MintRecipient), `since F`
 makes SEL an unknown selector before fork F, `host F` calls F(a) for the
 input externs, and `returns G [bytesN] ..` over ghosts returns a view's
 words in order: an address or number right-aligned, bytesN left-aligned)

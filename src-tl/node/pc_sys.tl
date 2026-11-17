@@ -17,7 +17,6 @@
 const NP_ROLE_SENDER = 1;
 const NP_ROLE_RECIPIENT = 2;
 const NP_ROLE_MINT = 3;
-const NP_ROLE_TRANSFER = 4;
 
 @trusted("word k of np_b, np_init: arena_alloc(4096); k <= 63 keeps the word in its first 2048 bytes; before the init np_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 63) fn np_pb(k: u64) -> u64 {
     return np_b + 32 * k;
@@ -261,17 +260,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
 
 
 
-// ---- TIP403Registry views ----------------------------------------------------
-
-// uint64 argument i into np_pid (its low 8 bytes); 0 = bad: from T11
-// (strict decoding) the word must fit.
-fn np_arg_u64(inp: u64, i: u64) -> u64 {
-    if gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, i), 24) == 0 {
-        return 0;
-    }
-    np_pid = np_be(wadd(np_arg(inp, i), 24), 8);
-    return 1;
-}
+// ---- TIP403Registry ----------------------------------------------------------
 
 // The registry's selectors gen0's tlg_tip403_registry_abi
 // (pc_lg_tip403_registry.tl, from examples/precompiles/tip403_registry.tl)
@@ -280,27 +269,6 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let since = np_403_since(sel);
     if since == 0 || gas_tempo < since {
         return np_unknown_sel(sel);          // not in ITIP403Registry, or before its fork
-    }
-    let r = NP_OK;
-    let role = 0;
-    if sel == 0x55a1179e {
-        role = NP_ROLE_TRANSFER;
-    } else if sel == 0x14abd81d && gas_tempo >= Fork.T2 {
-        role = NP_ROLE_SENDER;
-    } else if sel == 0x6fbc13d6 && gas_tempo >= Fork.T2 {
-        role = NP_ROLE_RECIPIENT;
-    } else if sel == 0xb389e305 && gas_tempo >= Fork.T2 {
-        role = NP_ROLE_MINT;
-    }
-    if role != 0 {
-        if np_need(n, 2) == 0 || np_arg_u64(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
-            return np_rev_empty();
-        }
-        r = tlg_tip403_registry_do_is_authorized_as(np_pid, np_arg_addr(inp, 1), role);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(tlg_tip403_registry_rd_auth_out);
     }
     if sel == 0xa783dc99 {
         return np_403_migrate(inp, n);               // migrateTransferPolicyIds
@@ -317,9 +285,7 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
 // The fork each ITIP403Registry selector is dispatched from
 // (tip403_registry/dispatch.rs #[schedule]); 0: not a selector of it.
 @total fn np_403_since(sel: u64) -> u64 {
-    if sel == 0x55a1179e { return Fork.T0; }
     if sel == 0xca5d55f6 || sel == 0xa2d3044f { return Fork.T0; }
-    if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 { return Fork.T2; }
     if sel == 0xa783dc99 { return Fork.T9; }
     return 0;
 }
