@@ -31,5 +31,5 @@ fn main() -> u64 {
     }
     return r;
 }
-// Raw syscalls are unproven in checked code (65); @run applies either way.
+// getpid is a typed syscall (no raw site); @run applies either way.
 @legacy;
