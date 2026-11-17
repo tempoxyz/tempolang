@@ -179,7 +179,7 @@ fn fpx_start() -> u64 {
     }
     imp_px_pgen = fpx_gen;
     flush();
-    fpx_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    fpx_ppid = nd_getpid();
     w = 0;
     while w < fpx_n fuel 64 {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
@@ -255,9 +255,9 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
         if fpx_ctl == 0 {
             return 0;
         }
-        fpx_pid = syscall6(39, 0, 0, 0, 0, 0, 0);
+        fpx_pid = nd_getpid();
     }
-    if syscall6(39, 0, 0, 0, 0, 0, 0) != fpx_pid {
+    if nd_getpid() != fpx_pid {
         return 0;
     }
     if fpx_on == 1 {

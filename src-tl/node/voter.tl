@@ -138,7 +138,6 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 @trusted("node/import.tl's imp_header_parent (@legacy, not checked yet)") fn vtx_imp_header_parent(hdr: u64) -> u64 { return imp_header_parent(hdr); }
 @trusted("node/import.tl's imp_body (@legacy, not checked yet)") fn vtx_imp_body(blk: u64) -> u64 { return imp_body(blk); }
 @trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vtx_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
-@trusted("node/import.tl's imp_px_clk (@legacy, not checked yet)") fn vtx_imp_px_clk() -> u64 { return imp_px_clk(); }
 @trusted("node/tempo.tl's enc_tx_2718 (@legacy, not checked yet)") fn vtx_enc_tx_2718(i: u64) -> u64 { return enc_tx_2718(i); }
 @trusted("node/propose.tl's rcw_state (@legacy, not checked yet)") fn vtx_rcw_state(s: u64) -> u64 { return rcw_state(s); }
 @trusted("node/iface.tl's if_bh_put (@legacy, not checked yet)") fn vtx_if_bh_put(n: u64, h32: u64) -> u64 { return if_bh_put(n, h32); }
@@ -635,11 +634,11 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         if ctx == 1 && i + 1 == n {
             cx = 1;
         }
-        let t0 = vtx_imp_px_clk();
+        let t0 = imp_now_us();
         let e = vt_apply(c, cx);
-        let t1 = vtx_imp_px_clk();
+        let t1 = imp_now_us();
         if t1 < t0 {
-            rt_fatal(70);       // imp_px_clk went back
+            rt_fatal(70);       // imp_now_us went back
             return 0;
         }
         vt_vx_note(e, t1 - t0);

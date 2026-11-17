@@ -1755,12 +1755,14 @@ var imp_skip: u64;        // 1 byte per tx
 var imp_n_skip: u64;
 var imp_clk: u64;         // 16
 
-@bound(IMP_STEP_COST) fn imp_now_ms() -> Millis {
-    syscall6(228, 1, imp_clk, 0, 0, 0, 0);
-    return load64(imp_clk) * 1000 + load64(imp_clk + 8) / 1000000;
+// The monotonic clock in ms: imp_now_us / 1000, the same floor as
+// seconds * 1000 + ns / 10^6.
+@bound(IMP_STEP_COST) @total fn imp_now_ms() -> Millis {
+    return imp_now_us() / 1000;
 }
 
-@bound(IMP_STEP_COST) fn imp_now_us() -> u64 {
+// The monotonic clock in us (the parallel import's timings too).
+@bound(IMP_STEP_COST) @trusted("clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us") fn imp_now_us() -> u64 {
     syscall6(228, 1, imp_clk, 0, 0, 0, 0);
     return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
 }
@@ -2285,11 +2287,6 @@ fn imp_px_pdone(w: u64) -> u64 {
     return 0;
 }
 
-fn imp_px_clk() -> u64 {
-    syscall6(228, 1, imp_clk, 0, 0, 0, 0);
-    return load64(imp_clk) * 1000000 + load64(imp_clk + 8) / 1000;
-}
-
 fn imp_px_us() -> u64 {
     if imp_px_tim == 0 || imp_px_tim == 3 {
         return 0;
@@ -2349,7 +2346,7 @@ fn imp_st_mark(i: u64) -> u64 {
     if imp_st_on == 0 {
         return 0;
     }
-    let t = imp_px_clk();
+    let t = imp_now_us();
     if imp_st_t != 0 && i < ST_N {
         imp_st[i] = imp_st[i] + t - imp_st_t;
     }
@@ -4283,11 +4280,9 @@ fn imp_px_forker(x: u64) -> u64 {
 // the prctl (the child then belongs to init or a subreaper). Workers in a
 // process group of their own (imp_px_spawn) outlive a killed group
 // otherwise, holding the node's sockets (a devnet's next start fails).
-fn imp_pdeath(pp: u64) -> u64 {
+@trusted("prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments") fn imp_pdeath(pp: u64) -> u64 {
     syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL
-    if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
-        syscall6(231, 9, 0, 0, 0, 0, 0);
-    }
+    if nd_getppid() != pp { syscall6(231, 9, 0, 0, 0, 0, 0); }    // exit_group
     return 0;
 }
 
@@ -4384,7 +4379,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
     st_q_turn();                 // the block's new slot entries go in a small table
     state_fork_skip(1);
     exec_fork_wipe(1);
-    imp_px_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    imp_px_ppid = nd_getpid();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         imp_pdeath(imp_px_ppid);
@@ -4748,7 +4743,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             break;
         }
         if tw0 == 0 {
-            tw0 = imp_px_clk();
+            tw0 = imp_now_us();
         }
         i = i + 1;
         // asleep (imp_px_on 1, past PX_NAP_SPIN looks) the dead check
@@ -4798,7 +4793,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     cr_resume();
     if tw0 != 0 {
-        let tw1 = imp_px_clk();
+        let tw1 = imp_now_us();
         if tw1 >= tw0 && imp_px_ww < 9223372036854775808 {
             imp_px_ww = imp_px_ww + tw1 - tw0;
         }
@@ -5321,7 +5316,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     imp_exec_reached = 2;
     let r0 = 0;
     if imp_px_on == 1 {
-        r0 = imp_px_clk();
+        r0 = imp_now_us();
     }
     imp_st_mark(ST_END);
     if imp_build == 1 && imp_b_defer == 1 {
@@ -5345,7 +5340,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         imp_b_root_us = imp_now_us() - ru;
         if r0 != 0 {
-            imp_px_troot = imp_px_troot + imp_px_clk() - r0;
+            imp_px_troot = imp_px_troot + imp_now_us() - r0;
         }
         return 0;
     }
@@ -5375,7 +5370,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         return U_STATE_ROOT;
     }
     if r0 != 0 {
-        imp_px_troot = imp_px_troot + imp_px_clk() - r0;
+        imp_px_troot = imp_px_troot + imp_now_us() - r0;
     }
     imp_st_mark(ST_SROOT);
     if mem_eq(imp_root, po[fld(inner, I_STATE_ROOT)], 32) == 0 {

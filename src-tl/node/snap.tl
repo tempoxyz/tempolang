@@ -73,21 +73,21 @@ var sn_cna: u64;       // the accounts, slots and codes the last snapshot body w
 var sn_cns: u64;
 var sn_cnc: u64;
 
-fn sn_init() -> u64 {
+@total fn sn_init() -> u64 {
     if sn_ready == 1 {
         return 0;
     }
-    sn_ksrc = mmap(8 * SN_KB);
-    sn_klen = mmap(8 * SN_KB);
-    sn_kdst = mmap(8 * SN_KB);
-    sn_kout = mmap(32 * SN_KB);
-    sn_kcell = mmap(8 * SN_KB);
-    sn_buf = mmap(SN_BUF);
-    sn_path = arena_alloc(4096);
-    sn_tmp = arena_alloc(4096);
-    sn_lpath = arena_alloc(4096);
-    sn_scr = arena_alloc(256);
-    sn_stat = arena_alloc(256);
+    sn_ksrc = nd_mmap(8 * SN_KB);
+    sn_klen = nd_mmap(8 * SN_KB);
+    sn_kdst = nd_mmap(8 * SN_KB);
+    sn_kout = nd_mmap(32 * SN_KB);
+    sn_kcell = nd_mmap(8 * SN_KB);
+    sn_buf = nd_mmap(SN_BUF);
+    sn_path = nd_alloc(4096);
+    sn_tmp = nd_alloc(4096);
+    sn_lpath = nd_alloc(4096);
+    sn_scr = nd_alloc(256);
+    sn_stat = nd_alloc(256);
     sn_ready = 1;
     return 0;
 }

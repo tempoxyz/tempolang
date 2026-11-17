@@ -1031,7 +1031,7 @@ fn pax_tree(ng: u64) -> u64 {
         span_st64(pax_g_pp(), PAX_MAXW, i, 0);
         i = i + 1;
     }
-    pax_cpid = pax_getpid();
+    pax_cpid = nd_getpid();
     let pid = pax_fork();
     if pid == 0 {
         pax_spawn(ng);
@@ -1087,7 +1087,7 @@ fn pax_tree(ng: u64) -> u64 {
 // fork failed, whose subtree then never forks); then it works.
 fn pax_spawn(ng: u64) -> u64 {
     if pax_ps != 2 {
-        pax_pdeath(pax_cpid);
+        imp_pdeath(pax_cpid);
     }
     let me = 0;
     let s = 0;
@@ -1104,7 +1104,7 @@ fn pax_spawn(ng: u64) -> u64 {
         let pid = pax_clonep();
         if pid == 0 {
             if pax_ps != 2 {
-                pax_pdeath(pax_cpid);    // TL_PX_PERSIST=2, the canary: none
+                imp_pdeath(pax_cpid);    // TL_PX_PERSIST=2, the canary: none
             }
             me = c;
         } else {
@@ -2249,13 +2249,7 @@ fn pax_summary() -> u64 {
     return syscall6(56, 32785, 0, 0, 0, 0, 0);
 }
 
-@trusted("getpid(2)") fn pax_getpid() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
-}
 
-@trusted("import.tl's imp_pdeath: PR_SET_PDEATHSIG SIGKILL, exiting when pp is no longer the parent") fn pax_pdeath(pp: u64) -> u64 {
-    return imp_pdeath(pp);
-}
 
 @trusted("kill(2) SIGKILL of pid") fn pax_kill(pid: u64) -> u64 {
     return syscall6(62, pid, 9, 0, 0, 0, 0);

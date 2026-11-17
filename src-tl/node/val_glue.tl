@@ -1650,7 +1650,7 @@ fn vg_iq_post() -> u64 {
             jp = wadd(pos, 1);
         }
         store64(r + 8, jp);
-        store64(r + 48, vgl_imp_now_ms());
+        store64(r + 48, imp_now_ms());
         vg_iq_p = wadd(q, VG_IQ_HDR + ((n + 7) & 18446744073709551608));
         vg_iq_np = vg_iq_np + 1;
     }
@@ -1689,7 +1689,7 @@ fn vg_iq_admit(end: u64) -> u64 {
                 if load64(j) == jp {
                     if load64(j + 8) == jp {
                         use = jp;
-                    } else if vgl_imp_now_ms() < wadd(load64(r + 48), VG_IQ_WAIT_MS) {
+                    } else if imp_now_ms() < wadd(load64(r + 48), VG_IQ_WAIT_MS) {
                         return k;       // its worker is on it
                     } else {
                         vg_n_iq_late = wadd(vg_n_iq_late, 1);
@@ -1726,7 +1726,7 @@ fn vg_iq_admit(end: u64) -> u64 {
             vg_iq_np = vg_iq_np - 1;
         }
         k = k + 1;
-        if (k & 3) == 0 && vgl_imp_now_us() >= end {
+        if (k & 3) == 0 && imp_now_us() >= end {
             return k;
         }
     }
@@ -1741,23 +1741,23 @@ fn node_intake(now: u64) -> u64 {
     if spv_role == 1 {
         return spv_pump(now);
     }
-    let t0 = vgl_imp_now_us();
+    let t0 = imp_now_us();
     let end = wadd(t0, VG_IN_US);
     if vg_iq_n > 0 {
         vg_iq_post();
         vg_iq_admit(wadd(t0, VG_IN_US / 2));
     }
-    let t1 = vgl_imp_now_us();
+    let t1 = imp_now_us();
     vg_in_hot = vgl_vr_poll_until(end);
-    if wsub(vgl_imp_now_us(), t1) > vg_in_rpc_max {
-        vg_in_rpc_max = wsub(vgl_imp_now_us(), t1);
+    if wsub(imp_now_us(), t1) > vg_in_rpc_max {
+        vg_in_rpc_max = wsub(imp_now_us(), t1);
     }
-    if vg_iq_n > 0 && vgl_imp_now_us() < end {
+    if vg_iq_n > 0 && imp_now_us() < end {
         vg_iq_post();
         vg_iq_admit(end);
     }
     vg_iq_post();
-    let d = wsub(vgl_imp_now_us(), t0);
+    let d = wsub(imp_now_us(), t0);
     if d > vg_in_max {
         vg_in_max = d;
     }
@@ -3398,7 +3398,7 @@ var vg_pa_ms: u64;
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
-    let qu = vgl_imp_now_us();
+    let qu = imp_now_us();
     let ocu = 0;
     vt_extra_n = 0;
     let what = 0;
@@ -3442,9 +3442,9 @@ var vg_pa_ms: u64;
             return 1;
         }
         if ph != U64_ALL && ph + 1 == ep_last(e) {
-            ocu = vgl_imp_now_us();
+            ocu = imp_now_us();
             let on = vg_outcome(parent, e, ph + 1);
-            ocu = wsub(vgl_imp_now_us(), ocu);
+            ocu = wsub(imp_now_us(), ocu);
             if on == 0 {
                 vg_prop_fail = wadd(vg_prop_fail, 1);
                 vga_puts(bufaddr(vg_m_pnoout), 48);
@@ -3538,11 +3538,11 @@ var vg_pa_ms: u64;
         return 0;
     }
     // sent before the line is printed, so the line carries the send's time
-    let wu = wsub(vgl_imp_now_us(), qu);
-    let su = vgl_imp_now_us();
+    let wu = wsub(imp_now_us(), qu);
+    let su = imp_now_us();
     let sl = vt_len[s];
     np_bcast(3, 0, vt_rawb(s, sl), sl);
-    su = wsub(vgl_imp_now_us(), su);
+    su = wsub(imp_now_us(), su);
     put('P');
     put(' ');
     put_num(view);
@@ -4327,7 +4327,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
         return 0;
     }
     vt_rewind();
-    vgl_sn_init();
+    sn_init();
     if fol_ts == 0 {
         fol_ts = nd_alloc(16);
     }
@@ -4352,8 +4352,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 // forwarder each, so the glue itself is checked and the trust is counted here.
 @trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn vgl_imp_env(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }
-@trusted("node/import.tl's imp_now_ms (@legacy, not checked yet)") fn vgl_imp_now_ms() -> Millis { return imp_now_ms(); }
-@trusted("node/import.tl's imp_now_us (@legacy, not checked yet)") fn vgl_imp_now_us() -> u64 { return imp_now_us(); }
 @trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
 @trusted("node/import.tl's imp_px_summary (@legacy, not checked yet)") fn vgl_imp_px_summary() -> u64 { return imp_px_summary(); }
 @trusted("node/import.tl's imp_st_summary (@legacy, not checked yet)") fn vgl_imp_st_summary() -> u64 { return imp_st_summary(); }
@@ -4374,7 +4372,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/state_full.tl's prestate_slot in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 { return prestate_slot(addr20, key32, val32); }
 @trusted("node/propose.tl's rcw_dispatch (@legacy, not checked yet)") fn vgl_rcw_dispatch() -> u64 { return rcw_dispatch(); }
 @trusted("node/propose.tl's rcw_start (@legacy, not checked yet)") fn vgl_rcw_start(n: u64) -> u64 { return rcw_start(n); }
-@trusted("node/snap.tl's sn_init (@legacy, not checked yet)") fn vgl_sn_init() -> u64 { return sn_init(); }
 @trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
 @trusted("store/state.tl's state_root in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_root(out32: u64) -> u64 { return state_root(out32); }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return state_sload(addr20, slot32, out32); }
