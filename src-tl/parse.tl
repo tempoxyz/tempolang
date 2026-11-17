@@ -869,7 +869,7 @@ fn program() -> u64 {
 // skip them (they change no cell or op); gen0 node checks and reads their
 // tokens. "node" is matched as an identifier here only, so nothing new is
 // reserved.
-const MAX_NODE = 64;
+const MAX_NODE = 128;
 var nd_t: [u64; MAX_NODE];      // the declaration's first token after "node"
 var nd_end: [u64; MAX_NODE];    // its ';'
 @capacity(MAX_NODE, fatal) var n_nd: u64;
