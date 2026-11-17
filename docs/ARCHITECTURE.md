@@ -372,10 +372,15 @@ when a write, as the reference's struct load and store), its writes splice
 only their bytes, and one store at the call's end writes it back when a
 write changed it (np_group_load, the pre-T4 struct store's extra SLOAD,
 then np_sstore); a word of another key stores the first one before it
-loads. An unmetered entry reads and writes through. A packed cell is abi
-only (no view, read or metered entry of it), and not in a program with
-transient cells; tests/gen0/run.sh runs a module of them over a stub node
-and the declarations gen0 rejects. `view CELL = SEL` returns map cell CELL at the call's address
+loads. An unmetered entry reads and writes through; `entry OP metered`
+runs OP as an abi call does (its word stored at the end when OP succeeds,
+P_err or the op's revert returned). A `view` or `read` of a packed cell
+loads its word for that call alone. An abi's returns may name map cells
+`CELL(P)` at parameter P beside ghosts, read after the op (unmetered, as
+the op has read them): a struct getter's fields, in order, such as the
+reference's PolicyData. Packed cells are not in a program with transient
+cells; tests/gen0/run.sh runs modules of them over a stub node (packed.tl,
+and packed_abi.tl behind a stub abi) and the declarations gen0 rejects. `view CELL = SEL` returns map cell CELL at the call's address
 argument as a uint64 (metered); an abi op's u64 parameter decodes as an ABI
 uint64 and `arg P enum K` as a uint8 below K, both strict from T11 (a dirty
 word or out-of-range value reverts empty); an `abi` without `returns`
