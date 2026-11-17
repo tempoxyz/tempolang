@@ -80,7 +80,7 @@ var sf_ready: u64;
 var sf_gen: u64;              // 1 until the genesis alloc is sealed
 var sf_gen_n: u64;            // accounts loaded from it
 var sf_tmp: u64;
-var sf_pool: u64;
+@range(140737488355328) var sf_pool: u64;
 var sf_pn: u64;               // records used
 var sf_ov_live: [u8; SF_OV_MAX];
 var sf_ov_par: [u64; SF_OV_MAX];
@@ -118,13 +118,22 @@ var sf_tpos: u64;
 var sf_tgen: u64;
 var sf_n_tclean: u64;         // positionings that kept the root (stats)
 
+// Record i of the pool; past SF_POOL halts (92) like the filing that fills it.
+@span(return, SF_REC) fn sf_rec(i: u64) -> u64 {
+    if sf_pool == 0 || i >= SF_POOL / SF_REC {
+        exit(92);
+        return bufaddr(sfh_zrec);
+    }
+    return sf_pool + SF_REC * i;
+}
+
 @once fn sf_init() -> u64 {
     if sf_ready == 1 {
         return 0;
     }
     st_init();
     sf_tmp = arena_alloc(256);
-    sf_pool = mmap(SF_POOL);
+    sf_pool = nd_mmap(SF_POOL);
     sf_ov_dig = arena_alloc(32 * SF_OV_MAX);
     sf_head = arena_alloc(32);
     st_zero32(sf_head);
@@ -272,7 +281,7 @@ fn sf_find(d32: u64) -> u64 {
 }
 
 // Writes one side (0 before, 1 after) of record r back to its table record.
-fn sf_put(r: u64, side: u64) -> u64 {
+@span(r, SF_REC) @pre(side <= 1) fn sf_put(r: u64, side: u64) -> u64 {
     let e = load64(r + 8);
     let v = r + 16 + SF_SIDE * side;
     if load64(r) == 1 {
@@ -294,7 +303,7 @@ fn sf_unapply(i: u64) -> u64 {
     let k = sf_ov_rn[i];
     while k > 0 fuel 1099511627776 {
         k = k - 1;
-        sf_put(sf_pool + SF_REC * (sf_ov_rs[i] + k), 0);
+        sf_put(sf_rec(sf_ov_rs[i] + k), 0);
     }
     return 0;
 }
@@ -302,7 +311,7 @@ fn sf_unapply(i: u64) -> u64 {
 fn sf_apply(i: u64) -> u64 {
     let k = 0;
     while k < sf_ov_rn[i] fuel 1099511627776 {
-        sf_put(sf_pool + SF_REC * (sf_ov_rs[i] + k), 1);
+        sf_put(sf_rec(sf_ov_rs[i] + k), 1);
         k = k + 1;
     }
     return 0;
@@ -468,7 +477,7 @@ fn ovl_seal(d32: u64) -> u64 {
             if SF_REC * (sf_pn + 1) > SF_POOL {
                 exit(92);
             }
-            let r = sf_pool + SF_REC * sf_pn;
+            let r = sf_rec(sf_pn);
             let kind = load64(jr);
             store64(r, kind);
             store64(r + 8, e);
@@ -618,7 +627,7 @@ fn ovl_commit(d32: u64) -> u64 {
     let h = 0;
     while h < sf_depth fuel SF_OV_MAX {
         let o = sf_path[h];
-        sfh_file(sf_ov_first[o], sf_ov_num[o], sf_pool + SF_REC * sf_ov_rs[o], sf_ov_rn[o]);
+        sfh_file(sf_ov_first[o], sf_ov_num[o], sf_rec(sf_ov_rs[o]), sf_ov_rn[o]);
         h = h + 1;
     }
     // live: 1 kept, 2 on the committed path, 3 a fork (dropped)
@@ -688,8 +697,8 @@ fn sf_compact() -> u64 {
         }
         sf_cm[m] = sf_cgen;
         if sf_ov_rs[m] != to {
-            let d = sf_pool + SF_REC * to;
-            let s = sf_pool + SF_REC * sf_ov_rs[m];
+            let d = sf_rec(to);
+            let s = sf_rec(sf_ov_rs[m]);
             let w = 0;
             let nb = SF_REC * sf_ov_rn[m];
             while w < nb fuel 1099511627776 {
@@ -744,7 +753,8 @@ const SFH_POOL = 1073741824;   // record ring bytes (mmap, touched as used)
 const SFH_N = 8192;            // blocks indexed by number % SFH_N (> node/rpc_proof.tl's window)
 const SFH_CAP = 4473924;       // records the ring holds: SFH_POOL / SF_REC
 
-var sfh_pool: u64;
+@range(140737488355328) var sfh_pool: u64;
+var sfh_zrec: [u8; 240];       // sfh_rec's record if the ring is unmapped (nd_mmap halts first)
 var sfh_cap: u64;              // records the ring holds
 var sfh_w: u64;                // records filed so far
 var sfh_num: [u64; SFH_N];      // number + 1 of the block filed in the cell, 0 none
@@ -758,8 +768,13 @@ var sfh_pos: u64;              // 1 while positioned at an older block
 var sfh_blocks: u64;           // blocks filed (stats)
 var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (TL_NOCOW)
 
-@total fn sfh_rec(i: u64) -> u64 {
-    return wadd(sfh_pool, SF_REC * (i % SFH_CAP));
+// Record i of the ring (mapped on first use: sfh_init).
+@total @span(return, SF_REC) fn sfh_rec(i: u64) -> u64 {
+    sfh_init();
+    if sfh_pool == 0 {
+        return bufaddr(sfh_zrec);
+    }
+    return sfh_pool + SF_REC * (i % SFH_CAP);
 }
 
 @total @once fn sfh_init() -> u64 {
@@ -1006,7 +1021,7 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
     let w = 0;
     let k = 0;
     while k < sf_ov_rn[i] fuel 1099511627776 {
-        let r = sf_pool + SF_REC * (sf_ov_rs[i] + k);
+        let r = sf_rec(sf_ov_rs[i] + k);
         let e = load64(r + 8);
         if load64(r) == 1 {
             if w + SF_WS_A > cap || (sf_ws_code == 0 && st_eq(r + 64, r + 176, 32) == 0) {
@@ -1474,7 +1489,7 @@ fn sf_m2_ovl(o: u64) -> u64 {
     let w = 0;
     let k = 0;
     while k < sf_ov_rn[o] fuel 1099511627776 {
-        let r = sf_pool + SF_REC * (sf_ov_rs[o] + k);
+        let r = sf_rec(sf_ov_rs[o] + k);
         let e = load64(r + 8);
         if load64(r) == 1 {
             if st_eq(r + 64, r + 176, 32) == 0 {
