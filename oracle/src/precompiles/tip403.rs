@@ -377,6 +377,20 @@ impl Harness for Tip403 {
             }
             return r;
         }
+        if name == "receive_policy" {
+            // receivePolicy: its recovery authority into admin_out (the
+            // config's fields are the state cells).
+            let account = tl_addr(a[0]);
+            let mut got = Address::ZERO;
+            let r = call_ref(&mut self.storage, || {
+                got = TIP403Registry::new().receive_policy(account)?.recoveryAuthority;
+                Ok(())
+            });
+            if r.is_ok() {
+                self.admin = got;
+            }
+            return r;
+        }
         if name == "check_receive_policy" {
             // validateReceivePolicy: authorized into auth_out, the blocked
             // reason into view_out and, when blocked, the recovery

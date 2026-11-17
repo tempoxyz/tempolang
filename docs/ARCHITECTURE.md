@@ -325,7 +325,12 @@ COMPOUND record, CompoundPolicyCreated with the ghost created_out as its
 id topic) from
 tlg_tip403_registry_abi, which pc.tl calls for 0x403c..; its abi_group's
 `else` falls through to pc_sys.tl np_tip403_rest for the selectors not yet
-generated (simple-policy creation, migration). The
+generated (simple-policy creation, migration). The TIP-1028
+setReceivePolicy (T6+, host np_403_recv_host for the virtual-address and
+precompile checks, ReceivePolicyUpdated from `node event`) and the
+receivePolicy view (op receive_policy: the config word's cells as `returns`
+cells, its recovery authority, per RecoveryMode, into admin_out) are
+generated too. The
 effective transfer policy of a token is the program's op token_policy_id
 (TIP20Token::transfer_policy_id: from T9 the registry binding when set,
 else the token's own slot 7, read through gen0's account cell `node slot

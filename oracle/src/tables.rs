@@ -153,6 +153,7 @@ pub const TIP403_REGISTRY: Table = Table {
         ("token_policy_id", &[Ty::Address]),
         ("token_transfer_policy_id", &[Ty::Address]),
         ("check_receive_policy", &[Ty::Address, Ty::Address, Ty::Address]),
+        ("receive_policy", &[Ty::Address]),
         ("is_authorized_as", &[Ty::U64, Ty::Address, Ty::U256]),
         ("get_policy_id_counter", &[]),
         ("policy_exists", &[Ty::U64]),
