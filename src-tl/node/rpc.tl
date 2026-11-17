@@ -197,17 +197,19 @@ fn rs_alloc(n: u64) -> u64 {
 }
 
 // The blocks the ring keeps (bytes 0) or their bytes (bytes 1).
-fn rs_kept(bytes: u64) -> u64 {
+@total fn rs_kept(bytes: u64) -> u64 {
     let n = 0;
     let i = 0;
     while i < rs_fifo_n fuel RS_SLOTS {
         let f = (rs_fifo_t + i) % RS_SLOTS;
         let s = rs_fifo_s[f];
-        if rs_num[s] != 0 && rs_off[s] == rs_fifo_o[f] {
-            if bytes == 1 {
-                n = n + rs_len[s];
-            } else {
-                n = n + 1;
+        if s < RS_SLOTS {
+            if rs_num[s] != 0 && rs_off[s] == rs_fifo_o[f] {
+                if bytes == 1 {
+                    n = wadd(n, rs_len[s]);
+                } else {
+                    n = wadd(n, 1);
+                }
             }
         }
         i = i + 1;
@@ -216,13 +218,16 @@ fn rs_kept(bytes: u64) -> u64 {
 }
 
 // The oldest block the ring keeps, or RS_NONE.
-fn rs_oldest() -> u64 {
+@total fn rs_oldest() -> u64 {
     let i = 0;
     while i < rs_fifo_n fuel RS_SLOTS {
         let f = (rs_fifo_t + i) % RS_SLOTS;
         let s = rs_fifo_s[f];
-        if rs_num[s] != 0 && rs_off[s] == rs_fifo_o[f] {
-            return rs_num[s] - 1;
+        if s < RS_SLOTS {
+            let v = rs_num[s];
+            if v != 0 && rs_off[s] == rs_fifo_o[f] {
+                return v - 1;
+            }
         }
         i = i + 1;
     }
@@ -274,7 +279,7 @@ var rs_pn_save: u64;
 }
 
 // Tx hash of tx slot t into out32 (keccak of its EIP-2718 bytes).
-fn rs_tx_hash(t: u64, out32: u64) -> u64 {
+@total fn rs_tx_hash(t: u64, out32: u64) -> u64 {
     enc_init();
     enc_tx_2718(t);
     keccak256(wb, wp, out32);
@@ -457,13 +462,13 @@ const RPC_EDATA_CAP = 16777216;
 }
 
 // Error data as raw JSON (rpc_call.tl: a serde error's detail).
-fn rpc_set_data_json(a: u64, n: u64) -> u64 {
+@total fn rpc_set_data_json(a: u64, n: u64) -> u64 {
     rpc_set_data(a, n);
     rpc_edata_str = 2;
     return 0;
 }
 
-fn rpc_set_data(a: u64, n: u64) -> u64 {
+@total fn rpc_set_data(a: u64, n: u64) -> u64 {
     if n > RPC_EDATA_CAP {
         n = RPC_EDATA_CAP;
     }
@@ -993,7 +998,7 @@ fn m_block_by(by_hash: u64) -> u64 {
     return 0;
 }
 
-fn m_count_by(by_hash: u64) -> u64 {
+@total fn m_count_by(by_hash: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
@@ -1445,7 +1450,7 @@ fn rpc_native_word() -> u64 {
         i = i + 1;
     }
     let k = 0;
-    while rpc_native_dec[k] != 0 fuel 80 {
+    while k < 80 && rpc_native_dec[k] >= '0' fuel 80 {
         let carry = rpc_native_dec[k] - '0';
         let j = 31;
         while 1 fuel 33 {
@@ -1788,7 +1793,7 @@ var rf_crc: u64;
 }
 
 // Fork id after the activations up to ts (genesis timestamp 0).
-fn rf_fork_id(ts: u64) -> u64 {
+@total fn rf_fork_id(ts: u64) -> u64 {
     rf_crc = 0xffffffff;
     rf_crc_bytes(bufaddr(rf_gh), 32);
     let last = 0;
@@ -1935,10 +1940,10 @@ fn rf_varint(lim: u64) -> u64 {
     return v;
 }
 
-fn rpc_no_cert() -> u64 {
+@total fn rpc_no_cert() -> u64 {
     rpc_fail(0, 503, rm_nocert, 96);
     let n = 0;
-    while rm_certw[n] != 0 fuel 16 {
+    while n < 16 && rm_certw[n] != 0 fuel 16 {
         n = n + 1;
     }
     rpc_set_data(bufaddr(rm_certw), n);
@@ -1987,7 +1992,7 @@ fn rpc_certified(s: u64) -> u64 {
 }
 
 // The highest stored block with a certificate (within RS_SLOTS of the head).
-fn rpc_latest_cert() -> u64 {
+@total fn rpc_latest_cert() -> u64 {
     if rs_have == 0 {
         return RS_NONE;
     }

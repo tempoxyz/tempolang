@@ -81,7 +81,7 @@ var enc_nh: u64;
     return 0;
 }
 
-fn enc_byte(b: u64) -> u64 {
+@total fn enc_byte(b: u64) -> u64 {
     let p = wp;
     if p >= ENC_CAP {
         return cap_hit(CAP_ENC);
@@ -114,7 +114,10 @@ fn enc_byte(b: u64) -> u64 {
     return n;
 }
 
-fn enc_be(v: u64, n: u64) -> u64 {
+@total fn enc_be(v: u64, n: u64) -> u64 {
+    if n > 8 {
+        exit(72);
+    }
     while n > 0 fuel 8 {
         n = n - 1;
         enc_byte((v >> (n * 8)) & 255);
@@ -123,7 +126,10 @@ fn enc_be(v: u64, n: u64) -> u64 {
 }
 
 // A header for a payload of len bytes (base 0x80 strings, 0xc0 lists).
-fn enc_hdr(base: u64, len: u64) -> u64 {
+@total fn enc_hdr(base: u64, len: u64) -> u64 {
+    if base > 0xc0 {
+        exit(72);
+    }
     if fault_now() == 1 {
         let fl = be_len(len) + 1;
         enc_byte(base + 55 + fl);
