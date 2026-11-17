@@ -96,32 +96,6 @@ fn ch_keccak(p: u64, n: u64, out32: u64) -> u64 {
     return NP_OK;
 }
 
-// TSTORE of v32 to a20 at k32 (100).
-@total fn ch_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
-    if tp_pc_is_static() == 1 {
-        return NP_OOG;                       // ensure_not_static: halt
-    }
-    if ev_use(gp(GP_WARM)) == 0 {
-        return NP_OOG;
-    }
-    let aw = np_tw(62);
-    w_from_be(aw, a20, 0, 20);
-    let kw = np_tw(61);
-    w_from_be(kw, k32, 0, 32);
-    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
-    if t1 == 0 {
-        rt_fatal(95); return NP_OOG;
-    }
-    if t1 > SX_MAXT {
-        rt_fatal(95); return NP_OOG;
-    }
-    let te = t1 - 1;
-    let vw = np_tw(60);
-    w_from_be(vw, v32, 0, 32);
-    sx_t_write(te, vw);
-    return NP_OK;
-}
-
 // StorageCredits write_mode_with_budget(owner, mode, budget): tload, tstore
 // keeping pending_refunds (TransientState word, big-endian bytes: limb k at
 // bytes 24 - 8k).
@@ -140,7 +114,7 @@ fn ch_credit_mode(owner20: u64, mode: u64, budget: u64) -> u64 {
     hd_zero(v + 8, 24);
     hd_put64be(v + 16, budget);
     hd_put64be(v + 24, mode);
-    return ch_tstore(ch_cred, k, v);
+    return np_tstore(ch_cred, k, v);
 }
 
 // StorageCredits balance_of(owner) (metered sload) into the u64 result.
@@ -1206,7 +1180,7 @@ fn ch_open(caller20: u64, inp: u64) -> u64 {
     }
     hd_zero(tv, 31);
     store8(tv + 31, 1);
-    r = ch_tstore(ch_a, tk, tv);
+    r = np_tstore(ch_a, tk, tv);
     if r != NP_OK {
         return r;
     }

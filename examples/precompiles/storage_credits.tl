@@ -104,3 +104,29 @@ op sstore_create(owner: address) {
         }
     }
 }
+
+// Node bindings (gen0; docs/ARCHITECTURE.md "Node declarations"): the
+// balance is the low 8 bytes of the persistent word at the account's
+// left-padded address; the TransientState word at the same key packs mode
+// (limb 0), budget (limb 1) and pending_refunds (limb 3), so set_mode and
+// set_budget read it with one TLOAD and write it back with one TSTORE, as
+// the reference's credit_state_of and write_credit_state_of. (limb 2 and
+// limb 0's high bytes are zero in every word the precompile writes, so the
+// fields keep them.)
+node account np_a_cred;
+// The externs are the EVM handler's (its SSTORE accounting), which the node
+// runs outside this module: the abi calls never read them.
+node input non_creditable;
+node input minting_enabled;
+node slot credits = direct field 24 8;
+node slot credit_mode = direct field 24 8 transient;
+node slot budget = direct field 16 8 transient;
+node slot pending_refunds = direct field 0 8 transient;
+node abi_group PA_CREDITS;
+node abi set_mode = 0x21175b4a caller sender mut arg mode enum 3;
+node abi set_budget = 0xffe295c3 caller sender mut;
+node view credits = 0x70a08231;
+node view credit_mode = 0x13668995;
+node view budget = 0x7865e71f;
+node revert InvalidMode = 0xa0042b17;
+

@@ -243,8 +243,8 @@ var tlg_nonce_in_block_timestamp: u64;
 // The module's scratch words: key 0, slot 2, value 3, arguments 4.., ghosts 8.., log 12..
 fn tlg_nonce_nw() -> u64 {
     if tlg_nonce_nb == 0 {
-        tlg_nonce_nb = nd_alloc(768);
-        hd_zero(tlg_nonce_nb, 768);
+        tlg_nonce_nb = nd_alloc(864);
+        hd_zero(tlg_nonce_nb, 864);
     }
     return tlg_nonce_nb;
 }

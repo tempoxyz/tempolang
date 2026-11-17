@@ -313,7 +313,15 @@ replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
 nonce module diverges on 502 of its 4,000 ops).
 
-The node links two. `src-tl/node/pc_lg_nonce.tl`, gen0's module of
+The node links four (nonce, address_registry, storage_credits,
+tip20_core). `src-tl/node/pc_lg_storage_credits.tl`, the module of
+examples/precompiles/storage_credits.tl, is the whole StorageCredits ABI
+(0x1060...): balanceOf (the low 8 bytes of the persistent word at the
+account's padded address), creditMode and budgetOf views, setMode and
+setBudget over the packed TransientState word (mode limb 0, budget limb 1,
+pending refunds limb 3): one TLOAD and one TSTORE per call, the reference's
+gas. The EVM handler's SSTORE credit accounting still runs outside it
+(pc_chan.tl). `src-tl/node/pc_lg_nonce.tl`, gen0's module of
 examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
 the committed file is not gen0's output for the program as it stands):
 its storage, entries, log and ABI come from the program's own `node`
@@ -347,7 +355,19 @@ input externs, and `returns G [bytesN] ..` over ghosts returns a view's
 words in order: an address or number right-aligned, bytesN left-aligned)
 and `revert ERR = SEL`. An assignment from the storage cell the require
 just before it read in its first atom (`require m[k] != 0 else E; out =
-m[k];`) reuses that read, as the reference reads the cell once. gen0 exits 4 on a declaration it cannot read, a name
+m[k];`) reuses that read, as the reference reads the cell once. `slot CELL = direct [field OFF WIDTH] [transient]` binds
+a map by address to the slot that is its key, left-padded; `field` takes
+bytes OFF..OFF+WIDTH of the word (a persistent write stores the whole word,
+so OFF + WIDTH is 32), and `transient` puts the word in transient storage,
+where several cells share one packed word: an abi call reads it with one
+np_tload on first use, its writes change only their bytes, and one
+np_tstore writes it back when the op succeeds and changed it, as the
+reference's read-modify-write of a packed struct (a transient cell is abi
+only). `view CELL = SEL` returns map cell CELL at the call's address
+argument as a uint64 (metered); an abi op's u64 parameter decodes as an ABI
+uint64 and `arg P enum K` as a uint8 below K, both strict from T11 (a dirty
+word or out-of-range value reverts empty); an `abi` without `returns`
+returns no data. gen0 exits 4 on a declaration it cannot read, a name
 that is not the program's, two cells at one slot, or a cell or extern
 left unbound. `src-tl/node/pc_lg_tip20_core.tl`, the module of
 examples/tip20_core.tl: from T8 every TIP-20 `_transfer` to a nonzero
@@ -2009,7 +2029,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_chan.tl` | `ch_bw` | word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_committee.tl` | `cc_w` | word k of cc_b, its init: nd_alloc(32 * 8); k <= 7; before the init cc_b is 0 and the word is below 64 KiB, so a use faults |
-| `src-tl/node/pc_credits.tl` | `sc_w` | word k of sc_b, allocated here on first use (nd_alloc(32 * 4)); k <= 3 |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
 | `src-tl/node/pc_fee.tl` | `fe_bw` | word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_guard.tl` | `gd_bw` | word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults |

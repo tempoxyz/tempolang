@@ -270,8 +270,8 @@ var tlg_address_registry_in_virt_tag: u64;
 // The module's scratch words: key 0, slot 2, value 3, arguments 4.., ghosts 8.., log 12..
 fn tlg_address_registry_nw() -> u64 {
     if tlg_address_registry_nb == 0 {
-        tlg_address_registry_nb = nd_alloc(768);
-        hd_zero(tlg_address_registry_nb, 768);
+        tlg_address_registry_nb = nd_alloc(864);
+        hd_zero(tlg_address_registry_nb, 864);
     }
     return tlg_address_registry_nb;
 }
