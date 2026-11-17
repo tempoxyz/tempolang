@@ -413,11 +413,11 @@ fn gd_claim(caller20: u64, to20: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        r = np_auth_as(np_pid, dst, NP_ROLE_RECIPIENT);
+        r = tlg_tip403_registry_do_is_authorized_as(np_pid, dst, NP_ROLE_RECIPIENT);
         if r != NP_OK {
             return r;
         }
-        if np_flag == 0 {
+        if tlg_tip403_registry_rd_auth_out == 0 {
             return np_rev(E_POLICY_FORBIDS);
         }
     }

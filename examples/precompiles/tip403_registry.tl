@@ -55,6 +55,15 @@ const U64_MAX: u256 = 18446744073709551615;
 const WHITELIST: u256 = 0;
 const BLACKLIST: u256 = 1;
 const COMPOUND: u256 = 2;
+
+const REJECT_ALL: u64 = 0;
+const ALLOW_ALL: u64 = 1;
+const RECEIVE_POLICY_GUARD: address = 0xb10c000000000000000000000000000000000000;
+// is_authorized_as's role (AuthRole): sender, recipient, mint recipient, transfer.
+const ROLE_SENDER: u256 = 1;
+const ROLE_RECIPIENT: u256 = 2;
+const ROLE_MINT: u256 = 3;
+const ROLE_TRANSFER: u256 = 4;
 // receive_policy_guard::RecoveryMode.
 const MODE_ORIGINATOR: u256 = 0;
 const MODE_RECEIVER: u256 = 1;
@@ -80,6 +89,9 @@ state recv_recovery_address: map[address] address;
 state binding_policy_id: map[address] u256;
 state binding_is_set: map[address] bool;
 
+// What the last is_authorized_as answered (a ghost cell).
+state auth_out: bool;
+
 // TempoAddressExt::is_virtual (TIP-1022), from T3 (before it no address is
 // treated as virtual).
 extern is_virtual: map[address] bool;
@@ -90,8 +102,15 @@ extern factory_is_tip20: map[address] bool;
 extern legacy_transfer_policy_id: map[address] u256;
 // The fork (the reference's spec): before T2.
 extern pre_t2: bool;
+// Before T6.
+extern pre_t6: bool;
 
 invariant counter_bound: policy_id_counter <= 18446744073709551615;
+// A compound policy's sub-policy ids are u64 policy ids (create_compound_policy
+// takes them as u64), so each keys the u64 maps.
+invariant sender_fit[p: u64]: compound_sender[p] <= 18446744073709551615;
+invariant recipient_fit[p: u64]: compound_recipient[p] <= 18446744073709551615;
+invariant mint_fit[p: u64]: compound_mint_recipient[p] <= 18446744073709551615;
 
 // Virtual addresses are never policy members (T3+) and never set a receive policy.
 guard members: !is_virtual[account] before policy_set;
@@ -269,6 +288,266 @@ op set_token_transfer_policy(token: address, policy_id: u64) {
     binding_is_set[token] = true;
 }
 
+// --- authorization (is_authorized_as, TIP-1015) ------------------------------
+// What TIP-20 transfer and mint, the fee manager, the DEX, channels and the
+// receive-policy guard ask the registry (TIP403Registry::is_authorized_as),
+// into the ghost auth_out: from T6 the receive-policy guard is always
+// authorized; built-in 0 rejects and 1 allows; a compound policy asks its
+// sub-policy for the role (is_authorized_simple: a transfer asks the
+// sender's, then, before T2 always and from T2 only when the sender passed,
+// the recipient's); a simple one is in its set (whitelist) or not
+// (blacklist). Storage is read in the reference's order (the gas it
+// charges): the base word, the counter when get_policy_data's record is
+// all-zero (from T2), the compound word, each sub-policy's base word, then
+// policy_set[id][user]. A sub-policy's type is never checked:
+// create_compound_policy admits only existing simple ones
+// (validate_simple_policy) and a policy's type never changes, so the
+// reference's IncompatiblePolicyType and InvalidPolicyType there are
+// unreachable; a simple policy's type is (a policy created before T2 with an
+// invalid type stores 255): Panic(0x11) before T2, InvalidPolicyType from it.
+// A compound policy is never all-zero, so its PolicyNotFound check is dead.
+op is_authorized_as(policy_id: u64, user: address, role: u256) {
+    if !pre_t6 && user == RECEIVE_POLICY_GUARD {
+        auth_out = true;
+    } else if policy_id == ALLOW_ALL {
+        auth_out = true;
+    } else if policy_id == REJECT_ALL {
+        auth_out = false;
+    } else if policy_type[policy_id] == COMPOUND {
+        if role == ROLE_TRANSFER {
+            if compound_sender[policy_id] == ALLOW_ALL {
+                if compound_recipient[policy_id] == ALLOW_ALL {
+                    auth_out = true;
+                } else if compound_recipient[policy_id] == REJECT_ALL {
+                    auth_out = false;
+                } else {
+                    if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                        require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
+                    }
+                    if policy_set[compound_recipient[policy_id]][user] {
+                        if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                            auth_out = true;
+                        } else {
+                            auth_out = false;
+                        }
+                    } else {
+                        if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                            auth_out = false;
+                        } else {
+                            auth_out = true;
+                        }
+                    }
+                }
+            } else if compound_sender[policy_id] == REJECT_ALL {
+                if pre_t2 {
+                    if compound_recipient[policy_id] == ALLOW_ALL {
+                        auth_out = false;
+                    } else if compound_recipient[policy_id] == REJECT_ALL {
+                        auth_out = false;
+                    } else {
+                        if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                            require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
+                        }
+                        auth_out = false;
+                        if policy_set[compound_recipient[policy_id]][user] {
+                            auth_out = false;
+                        }
+                    }
+                } else {
+                    auth_out = false;
+                }
+            } else {
+                if !pre_t2 && policy_type[compound_sender[policy_id]] == WHITELIST && policy_admin[compound_sender[policy_id]] == ZERO {
+                    require compound_sender[policy_id] < policy_id_counter else PolicyNotFound;
+                }
+                if policy_set[compound_sender[policy_id]][user] {
+                    if policy_type[compound_sender[policy_id]] == WHITELIST {
+                        if compound_recipient[policy_id] == ALLOW_ALL {
+                            auth_out = true;
+                        } else if compound_recipient[policy_id] == REJECT_ALL {
+                            auth_out = false;
+                        } else {
+                            if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                                require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
+                            }
+                            if policy_set[compound_recipient[policy_id]][user] {
+                                if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                                    auth_out = true;
+                                } else {
+                                    auth_out = false;
+                                }
+                            } else {
+                                if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                                    auth_out = false;
+                                } else {
+                                    auth_out = true;
+                                }
+                            }
+                        }
+                    } else {
+                        if pre_t2 {
+                            if compound_recipient[policy_id] == ALLOW_ALL {
+                                auth_out = false;
+                            } else if compound_recipient[policy_id] == REJECT_ALL {
+                                auth_out = false;
+                            } else {
+                                if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                                    require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
+                                }
+                                auth_out = false;
+                                if policy_set[compound_recipient[policy_id]][user] {
+                                    auth_out = false;
+                                }
+                            }
+                        } else {
+                            auth_out = false;
+                        }
+                    }
+                } else {
+                    if policy_type[compound_sender[policy_id]] == WHITELIST {
+                        if pre_t2 {
+                            if compound_recipient[policy_id] == ALLOW_ALL {
+                                auth_out = false;
+                            } else if compound_recipient[policy_id] == REJECT_ALL {
+                                auth_out = false;
+                            } else {
+                                if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                                    require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
+                                }
+                                auth_out = false;
+                                if policy_set[compound_recipient[policy_id]][user] {
+                                    auth_out = false;
+                                }
+                            }
+                        } else {
+                            auth_out = false;
+                        }
+                    } else {
+                        if compound_recipient[policy_id] == ALLOW_ALL {
+                            auth_out = true;
+                        } else if compound_recipient[policy_id] == REJECT_ALL {
+                            auth_out = false;
+                        } else {
+                            if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                                require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
+                            }
+                            if policy_set[compound_recipient[policy_id]][user] {
+                                if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                                    auth_out = true;
+                                } else {
+                                    auth_out = false;
+                                }
+                            } else {
+                                if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                                    auth_out = false;
+                                } else {
+                                    auth_out = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if role == ROLE_RECIPIENT {
+            if compound_recipient[policy_id] == ALLOW_ALL {
+                auth_out = true;
+            } else if compound_recipient[policy_id] == REJECT_ALL {
+                auth_out = false;
+            } else {
+                if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                    require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
+                }
+                if policy_set[compound_recipient[policy_id]][user] {
+                    if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                        auth_out = true;
+                    } else {
+                        auth_out = false;
+                    }
+                } else {
+                    if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                        auth_out = false;
+                    } else {
+                        auth_out = true;
+                    }
+                }
+            }
+        } else if role == ROLE_MINT {
+            if compound_mint_recipient[policy_id] == ALLOW_ALL {
+                auth_out = true;
+            } else if compound_mint_recipient[policy_id] == REJECT_ALL {
+                auth_out = false;
+            } else {
+                if !pre_t2 && policy_type[compound_mint_recipient[policy_id]] == WHITELIST && policy_admin[compound_mint_recipient[policy_id]] == ZERO {
+                    require compound_mint_recipient[policy_id] < policy_id_counter else PolicyNotFound;
+                }
+                if policy_set[compound_mint_recipient[policy_id]][user] {
+                    if policy_type[compound_mint_recipient[policy_id]] == WHITELIST {
+                        auth_out = true;
+                    } else {
+                        auth_out = false;
+                    }
+                } else {
+                    if policy_type[compound_mint_recipient[policy_id]] == WHITELIST {
+                        auth_out = false;
+                    } else {
+                        auth_out = true;
+                    }
+                }
+            }
+        } else {
+            if compound_sender[policy_id] == ALLOW_ALL {
+                auth_out = true;
+            } else if compound_sender[policy_id] == REJECT_ALL {
+                auth_out = false;
+            } else {
+                if !pre_t2 && policy_type[compound_sender[policy_id]] == WHITELIST && policy_admin[compound_sender[policy_id]] == ZERO {
+                    require compound_sender[policy_id] < policy_id_counter else PolicyNotFound;
+                }
+                if policy_set[compound_sender[policy_id]][user] {
+                    if policy_type[compound_sender[policy_id]] == WHITELIST {
+                        auth_out = true;
+                    } else {
+                        auth_out = false;
+                    }
+                } else {
+                    if policy_type[compound_sender[policy_id]] == WHITELIST {
+                        auth_out = false;
+                    } else {
+                        auth_out = true;
+                    }
+                }
+            }
+        }
+    } else {
+        if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
+            require policy_id < policy_id_counter else PolicyNotFound;
+        }
+        if policy_set[policy_id][user] {
+            if policy_type[policy_id] == WHITELIST {
+                auth_out = true;
+            } else {
+                if pre_t2 {
+                    require policy_type[policy_id] <= BLACKLIST else UnderOverflow;
+                } else {
+                    require policy_type[policy_id] <= BLACKLIST else InvalidPolicyType;
+                }
+                auth_out = false;
+            }
+        } else {
+            if policy_type[policy_id] == WHITELIST {
+                auth_out = false;
+            } else {
+                if pre_t2 {
+                    require policy_type[policy_id] <= BLACKLIST else UnderOverflow;
+                } else {
+                    require policy_type[policy_id] <= BLACKLIST else InvalidPolicyType;
+                }
+                auth_out = true;
+            }
+        }
+    }
+}
+
 // ---- node bindings (gen0 -> src-tl/node/pc_lg_tip403_registry.tl) ----
 // The registry's administration selectors run from the generated
 // tlg_tip403_registry_abi; its other selectors fall through to pc_sys.tl's
@@ -299,6 +578,9 @@ node input invalid_recovery_authority;
 node input factory_is_tip20;
 node input legacy_transfer_policy_id;
 node fork_before pre_t2 = T2;
+node fork_before pre_t6 = T6;
+node ghost auth_out;
+node entry is_authorized_as metered returns auth_out;
 node event set_policy_admin = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (policy_id, sender, admin);
 node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756fa3a1a8853a98132e7f4c5a6 (policy_id, sender, account) allowed;
 node event modify_policy_blacklist = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (policy_id, sender, account) restricted;

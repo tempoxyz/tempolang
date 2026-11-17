@@ -331,19 +331,19 @@ fn dx_authorized(tok20: u64, from20: u64, to20: u64) -> u64 {
         return r;
     }
     let pid = np_pid;
-    r = np_auth_as(pid, from20, NP_ROLE_SENDER);
+    r = tlg_tip403_registry_do_is_authorized_as(pid, from20, NP_ROLE_SENDER);
     if r != NP_OK {
         return r;
     }
-    let s = np_flag;
+    let s = tlg_tip403_registry_rd_auth_out;
     if gas_tempo >= Fork.T2 && s == 0 {
         return dx_rev(E_POLICY_FORBIDS);
     }
-    r = np_auth_as(pid, to20, NP_ROLE_RECIPIENT);
+    r = tlg_tip403_registry_do_is_authorized_as(pid, to20, NP_ROLE_RECIPIENT);
     if r != NP_OK {
         return r;
     }
-    if s == 0 || np_flag == 0 {
+    if s == 0 || tlg_tip403_registry_rd_auth_out == 0 {
         return dx_rev(E_POLICY_FORBIDS);
     }
     return NP_OK;
@@ -3339,7 +3339,7 @@ fn dx_set_book_index(index: u64) -> u64 {
     return NP_OK;
 }
 
-// is_authorized_for_token(token, user, role) -> np_flag: a policy lookup
+// is_authorized_for_token(token, user, role) -> tlg_tip403_registry_rd_auth_out: a policy lookup
 // error (is_policy_lookup_error: T2+ PolicyNotFound or InvalidPolicyType,
 // before T2 Panic(0x11)) reads as false; other reverts propagate.
 fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
@@ -3350,7 +3350,7 @@ fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = np_auth_as(np_pid, user20, role);
+    r = tlg_tip403_registry_do_is_authorized_as(np_pid, user20, role);
     if r == NP_REV && np_out_len >= 4 {
         let sel = np_be(np_o(), 4);
         let lookup = 0;
@@ -3361,7 +3361,7 @@ fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
             lookup = hd_iszero(npo1 + 4, 31) && load8(npo1 + 35) == 0x11;
         }
         if lookup {
-            np_flag = 0;
+            tlg_tip403_registry_rd_auth_out = 0;
             np_out_len = 0;
             return NP_OK;
         }
@@ -3393,13 +3393,13 @@ fn dx_cancel_stale(id: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let ok = np_flag;
+    let ok = tlg_tip403_registry_rd_auth_out;
     if ok && gas_tempo >= Fork.T4 {
         r = dx_auth_token(tout, o + 64, NP_ROLE_RECIPIENT);
         if r != NP_OK {
             return r;
         }
-        ok = np_flag;
+        ok = tlg_tip403_registry_rd_auth_out;
     }
     if ok {
         return dx_rev(DXE_NOT_STALE);

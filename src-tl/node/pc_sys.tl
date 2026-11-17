@@ -147,73 +147,6 @@ fn np_simple(pid: u64, user20: u64, ptype: u64) -> u64 {
     return np_simple_inner(pid, user20, ptype);
 }
 
-// is_authorized_as(pid, user, role) into np_flag.
-fn np_auth_as(pid: u64, user20: u64, role: u64) -> u64 {
-    if gas_tempo >= Fork.T6 && hd_eq(user20, np_a_guard, 20) {
-        np_flag = 1;
-        return NP_OK;
-    }
-    if pid == 1 {
-        np_flag = 1;
-        return NP_OK;
-    }
-    if pid == 0 {
-        np_flag = 0;
-        return NP_OK;
-    }
-    let d = np_pb(50);
-    let r = np_policy_data(pid, d);
-    if r != NP_OK {
-        return r;
-    }
-    let ty = load8(d + 31);
-    if ty == 2 {
-        let kb = np_pb(51);
-        np_u64_32(kb, pid);
-        let k = np_pb(52);
-        hd_map(k, kb, 32, 1);
-        let k1 = np_pb(53);
-        hd_copy(k1, k, 32);
-        let one = np_tw(40);
-        w_from_be(one, k1, 0, 32);
-        let o2 = np_tw(41);
-        w_set64(o2, 1);
-        w_add(one, one, o2);
-        w_to_be(k1, 0, one);
-        let c = np_pb(54);
-        let r2 = np_sload(np_a_403, k1, c);
-        if r2 != NP_OK {
-            return r2;
-        }
-        let sub = 0;
-        if role == NP_ROLE_TRANSFER {
-            let r3 = np_simple(np_be(c + 24, 8), user20, 256);
-            if r3 != NP_OK {
-                return r3;
-            }
-            if gas_tempo >= Fork.T2 && np_flag == 0 {
-                return NP_OK;
-            }
-            let sa = np_flag;
-            let r4 = np_simple(np_be(c + 16, 8), user20, 256);
-            if r4 != NP_OK {
-                return r4;
-            }
-            np_flag = sa && np_flag;
-            return NP_OK;
-        }
-        if role == NP_ROLE_SENDER {
-            sub = np_be(c + 24, 8);
-        } else if role == NP_ROLE_RECIPIENT {
-            sub = np_be(c + 16, 8);
-        } else {
-            sub = np_be(c + 8, 8);
-        }
-        return np_simple(sub, user20, 256);
-    }
-    return np_simple_inner(pid, user20, ty);
-}
-
 // check_receive_policy(token, sender, receiver): np_recv_reason = 0 (none),
 // 1 (TOKEN_FILTER) or 2 (RECEIVE_POLICY); a block also reads the recovery
 // authority (third-party mode reads receive_policies[receiver] + 1).
@@ -504,11 +437,11 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if np_need(n, 2) == 0 || np_arg_u64(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
             return np_rev_empty();
         }
-        r = np_auth_as(np_pid, np_arg_addr(inp, 1), role);
+        r = tlg_tip403_registry_do_is_authorized_as(np_pid, np_arg_addr(inp, 1), role);
         if r != NP_OK {
             return r;
         }
-        return np_ret64(np_flag);
+        return np_ret64(tlg_tip403_registry_rd_auth_out);
     }
     if sel == 0xb72b0c59 && gas_tempo >= Fork.T6 {
         // validateReceivePolicy(token, sender, receiver) -> (bool, BlockedReason)
@@ -1118,14 +1051,14 @@ fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
         let r = np_policy_id(tok20);
         let pid = np_pid;
         if r == NP_OK {
-            r = np_auth_as(pid, payer20, NP_ROLE_SENDER);
+            r = tlg_tip403_registry_do_is_authorized_as(pid, payer20, NP_ROLE_SENDER);
         }
-        if r == NP_OK && np_flag == 0 {
+        if r == NP_OK && tlg_tip403_registry_rd_auth_out == 0 {
             forbid = 1;
         }
-        if r == NP_OK && gas_tempo < Fork.T8 && (gas_tempo < Fork.T2 || np_flag == 1) {
-            r = np_auth_as(pid, hd_a_fm, NP_ROLE_RECIPIENT);
-            if r == NP_OK && np_flag == 0 {
+        if r == NP_OK && gas_tempo < Fork.T8 && (gas_tempo < Fork.T2 || tlg_tip403_registry_rd_auth_out == 1) {
+            r = tlg_tip403_registry_do_is_authorized_as(pid, hd_a_fm, NP_ROLE_RECIPIENT);
+            if r == NP_OK && tlg_tip403_registry_rd_auth_out == 0 {
                 forbid = 1;
             }
         }

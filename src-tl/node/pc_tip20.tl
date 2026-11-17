@@ -208,19 +208,19 @@ fn np_t20_validate(tok: u64, spender20: u64, from20: u64, to0: u64, amount: u64)
         return r;
     }
     let pid = np_pid;
-    r = np_auth_as(pid, from20, NP_ROLE_SENDER);
+    r = tlg_tip403_registry_do_is_authorized_as(pid, from20, NP_ROLE_SENDER);
     if r != NP_OK {
         return r;
     }
-    let s = np_flag;
+    let s = tlg_tip403_registry_rd_auth_out;
     if gas_tempo >= Fork.T2 && s == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
-    r = np_auth_as(pid, to20, NP_ROLE_RECIPIENT);
+    r = tlg_tip403_registry_do_is_authorized_as(pid, to20, NP_ROLE_RECIPIENT);
     if r != NP_OK {
         return r;
     }
-    if s == 0 || np_flag == 0 {
+    if s == 0 || tlg_tip403_registry_rd_auth_out == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
     if spender20 != 0 {
@@ -770,11 +770,11 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
     if r != NP_OK {
         return r;
     }
-    r = np_auth_as(np_pid, to20, NP_ROLE_MINT);
+    r = tlg_tip403_registry_do_is_authorized_as(np_pid, to20, NP_ROLE_MINT);
     if r != NP_OK {
         return r;
     }
-    if np_flag == 0 {
+    if tlg_tip403_registry_rd_auth_out == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
     r = np_t20_inbound(tok, sender20, to20);
@@ -2119,11 +2119,11 @@ fn np_t20_burn_blocked_x(tok: u64, sender20: u64, from20: u64, amount: u64, chk:
     if r != NP_OK {
         return r;
     }
-    r = np_auth_as(np_pid, from20, NP_ROLE_SENDER);
+    r = tlg_tip403_registry_do_is_authorized_as(np_pid, from20, NP_ROLE_SENDER);
     if r != NP_OK {
         return r;
     }
-    if np_flag {
+    if tlg_tip403_registry_rd_auth_out {
         return np_rev(E_POLICY_FORBIDS);
     }
     let z = np_tb(16);

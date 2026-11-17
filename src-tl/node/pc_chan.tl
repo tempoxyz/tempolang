@@ -249,19 +249,19 @@ fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
         return r;
     }
     let pid = np_pid;
-    r = np_auth_as(pid, from20, NP_ROLE_SENDER);
+    r = tlg_tip403_registry_do_is_authorized_as(pid, from20, NP_ROLE_SENDER);
     if r != NP_OK {
         return r;
     }
-    let s = np_flag;
+    let s = tlg_tip403_registry_rd_auth_out;
     if gas_tempo >= Fork.T2 && s == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
-    r = np_auth_as(pid, to20, NP_ROLE_RECIPIENT);
+    r = tlg_tip403_registry_do_is_authorized_as(pid, to20, NP_ROLE_RECIPIENT);
     if r != NP_OK {
         return r;
     }
-    if s == 0 || np_flag == 0 {
+    if s == 0 || tlg_tip403_registry_rd_auth_out == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
     return NP_OK;
@@ -532,11 +532,11 @@ fn ch_auth_as(tok: u64, who20: u64, role: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = np_auth_as(np_pid, who20, role);
+    r = tlg_tip403_registry_do_is_authorized_as(np_pid, who20, role);
     if r != NP_OK {
         return r;
     }
-    if np_flag == 0 {
+    if tlg_tip403_registry_rd_auth_out == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
     return NP_OK;
@@ -1110,11 +1110,11 @@ fn ch_open(caller20: u64, inp: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        r = np_auth_as(np_pid, pt, NP_ROLE_RECIPIENT);
+        r = tlg_tip403_registry_do_is_authorized_as(np_pid, pt, NP_ROLE_RECIPIENT);
         if r != NP_OK {
             return r;
         }
-        if np_flag == 0 {
+        if tlg_tip403_registry_rd_auth_out == 0 {
             return np_rev(E_POLICY_FORBIDS);
         }
         // system_transfer_from(self, payer, deposit); the reserve is on the

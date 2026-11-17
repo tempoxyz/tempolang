@@ -45,7 +45,7 @@ use tempo_precompiles::{
     test_util::TIP20Setup,
     tip20::{self, ITIP20, TIP20Token},
     tip20_factory::TIP20Factory,
-    tip403_registry::{ITIP403Registry, TIP403Registry, slots},
+    tip403_registry::{AuthRole, ITIP403Registry, TIP403Registry, slots},
 };
 use tempo_primitives::TempoAddressExt;
 use crate::meta::Program;
@@ -132,13 +132,15 @@ pub struct Tip403 {
     pub tokens: [Address; 3],
     pub u: Universe,
     pub episode: u64,
+    /// The ghost cell auth_out: what the last is_authorized_as answered.
+    pub out: bool,
 }
 
 impl Tip403 {
     pub fn new(seed: u64) -> Self {
         let episode = seed;
         let (storage, tokens) = genesis(episode);
-        Tip403 { storage, tokens, u: universe(&tokens), episode }
+        Tip403 { storage, tokens, u: universe(&tokens), episode, out: false }
     }
 }
 
@@ -214,7 +216,14 @@ impl Harness for Tip403 {
     fn read(&mut self, prog: &Program, cells: &[Cell]) -> Vec<TlU256> {
         StorageCtx::enter(&mut self.storage, || {
             let counter = stored_counter();
-            cells.iter().map(|c| cell(&prog.states[c.0 as usize].name, c.1, c.2, counter)).collect()
+            let out = self.out;
+            cells
+                .iter()
+                .map(|c| match prog.states[c.0 as usize].name.as_str() {
+                    "auth_out" => tl_bool(out),
+                    n => cell(n, c.1, c.2, counter),
+                })
+                .collect()
         })
     }
 
@@ -227,6 +236,7 @@ impl Harness for Tip403 {
                     let a = tl_addr(k.1);
                     match prog.states[k.0 as usize].name.as_str() {
                         "pre_t2" => tl_bool(!spec.is_t2()),
+                        "pre_t6" => tl_bool(!spec.is_t6()),
                         "is_virtual" => tl_bool(a.is_virtual()),
                         "invalid_recovery_authority" => tl_bool(a.is_precompile(spec) || a.is_virtual()),
                         "factory_is_tip20" => tl_bool(factory.is_tip20(a).expect("isTIP20")),
@@ -280,6 +290,25 @@ impl Harness for Tip403 {
     }
 
     fn call(&mut self, name: &str, a: &[TlU256]) -> Res {
+        if name == "is_authorized_as" {
+            let mut got = false;
+            let (id, user) = (tl_u64(a[0]), tl_addr(a[1]));
+            let role = match tl_u64(a[2]) {
+                1 => AuthRole::Sender,
+                2 => AuthRole::Recipient,
+                3 => AuthRole::MintRecipient,
+                4 => AuthRole::Transfer,
+                r => panic!("is_authorized_as: role {r} is not one of tip403_registry.tl's"),
+            };
+            let r = call_ref(&mut self.storage, || {
+                got = TIP403Registry::new().is_authorized_as(id, user, role)?;
+                Ok(())
+            });
+            if r.is_ok() {
+                self.out = got;
+            }
+            return r;
+        }
         let name = name.to_string();
         let a = a.to_vec();
         call_ref(&mut self.storage, move || {
