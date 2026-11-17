@@ -64,7 +64,16 @@ var rpc_n_req: u64;
 var rpc_n_err: u64;
 var rpc_n_blocks: u64;
 
-@total fn rpc_init() -> u64 {
+// rs_txht = rs_cap / 512 cells, at least RS_TXHT.
+@total fn rs_txht_cells(cap: u64) -> u64 {
+    let c = cap / 512;
+    if c < RS_TXHT {
+        return RS_TXHT;
+    }
+    return c;
+}
+
+@total @once fn rpc_init() -> u64 {
     if rpc_on == 1 {
         return 0;
     }
@@ -78,10 +87,7 @@ var rpc_n_blocks: u64;
     rs_mem = nd_mmap(RS_MAX);
     rs_ht_key = nd_mmap(RS_HTB);
     rs_ht_num = nd_mmap(RS_HTB);
-    rs_txht = rs_cap / 512;
-    if rs_txht < RS_TXHT {
-        rs_txht = RS_TXHT;
-    }
+    rs_txht = rs_txht_cells(rs_cap);
     rs_tx_key = nd_mmap(rs_txht * 8);
     rs_tx_num = nd_mmap(rs_txht * 8);
     rs_tx_idx = nd_mmap(rs_txht * 8);
@@ -93,107 +99,6 @@ var rpc_n_blocks: u64;
     rj_init();
     rpc_err_init();
     return 0;
-}
-
-// Tx by hash: returns the slot and sets rs_found_idx, or RS_NONE.
-var rs_found_idx: u64;
-fn rs_tx_by_hash(h32: u64) -> u64 {
-    let k = rs_key(h32);
-    let i = (k >> 8) % rs_txht;
-    let j = 0;
-    while j < RS_PROBE fuel RS_PROBE {
-        let e = (i + j) % rs_txht;
-        if load64(rs_tx_key + e * 8) == k {
-            let s = rs_slot(load64(rs_tx_num + e * 8));
-            let x = load64(rs_tx_idx + e * 8);
-            if s != RS_NONE && x < load64(rs_rec(s) + 8) {
-                if mem_eq(rs_rec(s) + RS_HDR + x * RS_TX + 32, h32, 32) == 1 {
-                    rs_found_idx = x;
-                    return s;
-                }
-            }
-        }
-        j = j + 1;
-    }
-    return RS_NONE;
-}
-
-// Insert into an open-addressed table: the first free or stale cell of the
-// probe run, else the home cell.
-fn rs_ht_put(h32: u64, num: u64) -> u64 {
-    let k = rs_key(h32);
-    let i = (k >> 8) % RS_HT;
-    let j = 0;
-    let pick = i;
-    while j < RS_PROBE fuel RS_PROBE {
-        let e = (i + j) % RS_HT;
-        let ek = load64(rs_ht_key + e * 8);
-        if ek == 0 || ek == k || rs_slot(load64(rs_ht_num + e * 8)) == RS_NONE {
-            pick = e;
-            break;
-        }
-        j = j + 1;
-    }
-    store64(rs_ht_key + pick * 8, k);
-    store64(rs_ht_num + pick * 8, num);
-    return 0;
-}
-
-fn rs_tx_put(h32: u64, num: u64, idx: u64) -> u64 {
-    let k = rs_key(h32);
-    let i = (k >> 8) % rs_txht;
-    let j = 0;
-    let pick = i;
-    while j < RS_PROBE fuel RS_PROBE {
-        let e = (i + j) % rs_txht;
-        let ek = load64(rs_tx_key + e * 8);
-        if ek == 0 || ek == k || rs_slot(load64(rs_tx_num + e * 8)) == RS_NONE {
-            pick = e;
-            break;
-        }
-        j = j + 1;
-    }
-    store64(rs_tx_key + pick * 8, k);
-    store64(rs_tx_num + pick * 8, num);
-    store64(rs_tx_idx + pick * 8, idx);
-    return 0;
-}
-
-// Room for a record of n bytes: wraps the ring and evicts the oldest
-// records it overlaps; returns the offset, or RS_NONE when n is too big.
-// On a wrap the records left between the last write and the ring's end
-// (the oldest) go first, so the eviction below meets the records at the
-// ring's start in write order.
-fn rs_alloc(n: u64) -> u64 {
-    if n > rs_cap / 4 {
-        return RS_NONE;
-    }
-    let h = (rs_head_off + 7) / 8 * 8;
-    if h + n > rs_cap {
-        while rs_fifo_n > 0 && rs_fifo_o[rs_fifo_t] >= h fuel RS_SLOTS {
-            let s = rs_fifo_s[rs_fifo_t];
-            if rs_off[s] == rs_fifo_o[rs_fifo_t] {
-                rs_num[s] = 0;
-            }
-            rs_fifo_t = (rs_fifo_t + 1) % RS_SLOTS;
-            rs_fifo_n = rs_fifo_n - 1;
-        }
-        h = 0;
-    }
-    while rs_fifo_n > 0 fuel RS_SLOTS {
-        let s = rs_fifo_s[rs_fifo_t];
-        let o = rs_fifo_o[rs_fifo_t];
-        if rs_num[s] != 0 && rs_off[s] == o {
-            if o + rs_len[s] <= h || o >= h + n {
-                break;
-            }
-            rs_num[s] = 0;
-        }
-        rs_fifo_t = (rs_fifo_t + 1) % RS_SLOTS;
-        rs_fifo_n = rs_fifo_n - 1;
-    }
-    rs_head_off = h + n;
-    return h;
 }
 
 // The blocks the ring keeps (bytes 0) or their bytes (bytes 1).
