@@ -742,6 +742,7 @@ fn ovl_home() -> u64 {
 
 const SFH_POOL = 1073741824;   // record ring bytes (mmap, touched as used)
 const SFH_N = 8192;            // blocks indexed by number % SFH_N (> node/rpc_proof.tl's window)
+const SFH_CAP = 4473924;       // records the ring holds: SFH_POOL / SF_REC
 
 var sfh_pool: u64;
 var sfh_cap: u64;              // records the ring holds
@@ -751,20 +752,20 @@ var sfh_from: [u64; SFH_N];     // the number below the first block its records 
 var sfh_rs: [u64; SFH_N];       // its first record (in sfh_w's count)
 var sfh_rn: [u64; SFH_N];
 var sfh_top: u64;              // number + 1 of the last block filed
-var sfh_chain: [u64; SFH_N];    // sfh_goto's blocks, newest first
+@range(SFH_N - 1) var sfh_chain: [u64; SFH_N];    // sfh_goto's cells, newest first
 @capacity(SFH_N, full) var sfh_cn: u64;
 var sfh_pos: u64;              // 1 while positioned at an older block
 var sfh_blocks: u64;           // blocks filed (stats)
 var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (TL_NOCOW)
 
-fn sfh_rec(i: u64) -> u64 {
-    return sfh_pool + SF_REC * (i % sfh_cap);
+@total fn sfh_rec(i: u64) -> u64 {
+    return wadd(sfh_pool, SF_REC * (i % SFH_CAP));
 }
 
 @total @once fn sfh_init() -> u64 {
     if sfh_pool == 0 {
         sfh_pool = nd_mmap(SFH_POOL);
-        sfh_cap = SFH_POOL / SF_REC;
+        sfh_cap = SFH_CAP;
     }
     return 0;
 }
@@ -882,34 +883,58 @@ fn state_commit() -> u64 {
 // overwritten or never filed). sfh_home() goes back.
 @must fn sfh_goto(b: u64) -> u64 {
     sf_init();
-    if sfh_top == 0 || sfh_pos == 1 || st_in_block == 1 || sf_depth != 0 || b + 1 >= sfh_top {
+    if sfh_top == 0 || sfh_pos == 1 || st_in_block == 1 || sf_depth != 0 || b >= sfh_top - 1 {
         return 1;
     }
     let cur = sfh_top - 1;
     sfh_cn = 0;
-    while cur != SF_NONE && cur > b fuel SFH_N {
+    let cn = 0;
+    while cn < SFH_N fuel SFH_N {
+        if cur == SF_NONE || cur <= b {
+            break;
+        }
         let c = cur % SFH_N;
-        if sfh_num[c] != cur + 1 || sfh_rn[c] > sfh_cap || sfh_w - sfh_rs[c] > sfh_cap || sfh_cn == SFH_N {
+        let num = sfh_num[c];
+        let rs = sfh_rs[c];
+        if num == 0 || num - 1 != cur || sfh_rn[c] > sfh_cap || rs > sfh_w || sfh_w - rs > sfh_cap {
             return 1;
         }
-        sfh_chain[sfh_cn] = c;
-        sfh_cn = sfh_cn + 1;
+        sfh_chain[cn] = c;
+        cn = cn + 1;
         cur = sfh_from[c];
     }
     if cur != b {
         return 1;
     }
+    sfh_cn = cn;
     let i = 0;
-    while i < sfh_cn fuel SFH_N {
-        let c = sfh_chain[i];
-        let k = sfh_rn[c];
-        while k > 0 fuel 1099511627776 {
-            k = k - 1;
-            sf_put(sfh_rec(sfh_rs[c] + k), 0);
-        }
+    while i < cn fuel SFH_N {
+        sfh_apply(sfh_chain[i], 0);
         i = i + 1;
     }
     sfh_pos = 1;
+    return 0;
+}
+
+// Puts cell c's records back: side 0 their before values, newest first
+// (sfh_goto); side 1 their after values, oldest first (sfh_home).
+@pre(c < SFH_N) fn sfh_apply(c: u64, side: u64) -> u64 {
+    let n = sfh_rn[c];
+    let rs = sfh_rs[c];
+    let j = 0;
+    if side == 1 {
+        while j < n && j < SFH_CAP fuel SFH_CAP {
+            sf_put(sfh_rec(wadd(rs, j)), 1);
+            j = j + 1;
+        }
+        return 0;
+    }
+    let k = n;
+    while k > 0 && j < SFH_CAP fuel SFH_CAP {
+        k = k - 1;
+        sf_put(sfh_rec(wadd(rs, k)), 0);
+        j = j + 1;
+    }
     return 0;
 }
 
@@ -918,14 +943,11 @@ fn sfh_home() -> u64 {
         return 0;
     }
     let i = sfh_cn;
-    while i > 0 fuel SFH_N {
+    let j = 0;
+    while i > 0 && j < SFH_N fuel SFH_N {
         i = i - 1;
-        let c = sfh_chain[i];
-        let k = 0;
-        while k < sfh_rn[c] fuel 1099511627776 {
-            sf_put(sfh_rec(sfh_rs[c] + k), 1);
-            k = k + 1;
-        }
+        sfh_apply(sfh_chain[i], 1);
+        j = j + 1;
     }
     sfh_pos = 0;
     return 0;
@@ -933,21 +955,26 @@ fn sfh_home() -> u64 {
 
 // The oldest block sfh_goto can reach now (the last filed one when none
 // below it), or SF_NONE before any block was filed.
-fn sfh_oldest() -> u64 {
+@total fn sfh_oldest() -> u64 {
     if sfh_top == 0 {
         return SF_NONE;
     }
     let cur = sfh_top - 1;
     let n = 0;
-    while cur != SF_NONE fuel SFH_N {
+    while n < SFH_N fuel SFH_N {
+        if cur == SF_NONE {
+            return 0;
+        }
         let c = cur % SFH_N;
-        if sfh_num[c] != cur + 1 || sfh_rn[c] > sfh_cap || sfh_w - sfh_rs[c] > sfh_cap || n == SFH_N {
+        let num = sfh_num[c];
+        let rs = sfh_rs[c];
+        if num == 0 || num - 1 != cur || sfh_rn[c] > sfh_cap || rs > sfh_w || sfh_w - rs > sfh_cap {
             return cur;
         }
         n = n + 1;
         cur = sfh_from[c];
     }
-    return 0;
+    return cur;
 }
 
 
@@ -1422,7 +1449,7 @@ var sf_m2why: u64;            // which check set sf_m2bad
 @total fn ovl_mirror2_bad() -> u64 { return sf_m2bad + 2 * sf_m2why; }
 @total fn ovl_mirror2_n() -> u64 { return sf_m2n; }
 
-fn sf_m2on() -> u64 {
+@total fn sf_m2on() -> u64 {
     if sf_m2 == 0 || sf_m2bad == 1 {
         return 0;
     }
