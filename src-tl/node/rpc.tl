@@ -1151,6 +1151,8 @@ fn m_block_receipts() -> u64 {
 
 // eth_getLogs filter: addresses and topic sets.
 const RPC_FA = 64;
+const RPC_FAB = 1280;        // RPC_FA * 20
+const RPC_FTB = 2048;        // 4 * 16 * 32
 var rpc_fa: u64;             // RPC_FA x 20
 var rpc_fa_n: u64;
 var rpc_ft: u64;             // 4 x 16 x 32
@@ -1203,8 +1205,8 @@ var rpc_tp_o: [u64; 4];
 var rpc_tp_n: [u64; 4];
 @once fn rpc_filter(o: u64, oe: u64) -> u64 {
     if rpc_fa == 0 {
-        rpc_fa = nd_alloc(RPC_FA * 20);
-        rpc_ft = nd_alloc(4 * 16 * 32);
+        rpc_fa = nd_alloc(RPC_FAB);
+        rpc_ft = nd_alloc(RPC_FTB);
     }
     rpc_fa_n = 0;
     rpc_ft_k = 0;
