@@ -145,6 +145,10 @@ var codec_err_at: u64;
     if i >= POOL { exit(99); }
     return pp[i];
 }
+@total @bound(16) fn pool_k(i: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return pk[i];
+}
 
 // The n bytes of slot f's span (n must be pl[f]).
 @trusted("dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes, which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here)") @span(return, n) fn pool_span(f: u64, n: u64) -> u64 {

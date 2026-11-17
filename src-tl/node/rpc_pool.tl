@@ -2552,6 +2552,7 @@ fn pl_tx_json_buf(n: u64, h32: u64, from20: u64) -> u64 {
     let at = rj_n;
     // no base fee: the effective gas price is the fee cap
     pl_fields(t);
+    rx_kid_ok = tx_keyid(t, rx_kid);
     rpc_tx_json(t, h32, from20, bufaddr(pl_zero), 0, 0, 0, plf_mf);
     pl_pending_form(at, 1);
     rs_pool_release();

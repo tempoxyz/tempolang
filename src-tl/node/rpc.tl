@@ -641,6 +641,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 
 fn rpc_tx_obj(k: u64) -> u64 {
     let e = rpc_txe(k);
+    rx_kid_ok = tx_keyid(rpc_tx_slot(k), rx_kid);
     return rpc_tx_json(rpc_tx_slot(k), e + 32, e, rpc_hdr() + 32, load64(rpc_hdr()), rpc_ts(), k, rpc_basefee());
 }
 

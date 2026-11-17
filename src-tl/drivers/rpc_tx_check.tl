@@ -51,6 +51,7 @@ fn rc_block(n: u64, rawlen: u64) -> u64 {
         }
         recover_sender(t, rc_from);
         rj_init();
+        rx_kid_ok = tx_keyid(t, rx_kid);
         rpc_tx_json(t, rc_th, rc_from, rc_bh, number, ts, k, basefee);
         let j = 0;
         while j < rj_n fuel 268435456 {

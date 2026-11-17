@@ -31,8 +31,8 @@
 //   serves the key it cached there until it restarts) and for a V1 keychain
 //   over a configurable account (key_id() refuses it).
 //
-// Needs codec.tl, tempo.tl, sig.tl, sighash.tl (tx_sighash, p256_address),
-// the crypto hooks (secp256k1_recover, keccak256) and rpc_json.tl.
+// Needs codec.tl, tempo.tl, sig.tl and rpc_json.tl;
+// the caller sets rx_kid_ok = tx_keyid(t, rx_kid) (sighash.tl) first.
 
 var rx_k_type: [u8; 8] = "type";
 var rx_k_chainid: [u8; 8] = "chainId";
@@ -98,44 +98,52 @@ var rx_ty_ca: [u8; 24] = "configurableAccount";
 var rx_v1: [u8; 4] = "v1";
 var rx_v2: [u8; 4] = "v2";
 
-var rx_buf: u64;      // arena 160: hashes and keyId scratch
-var rx_kid_ok: u64;   // the keyId of the tx signature in rx_buf + 128 is known
+// rx_eff_price's 32-byte operands and sum.
+var rx_buf: [u8; 96];
+// keyId of the transaction's own keychain signature (tx_keyid in sighash.tl,
+// which the caller runs before rpc_tx_json) and whether it is known.
+var rx_kid: [u8; 20];
+var rx_kid_ok: u64;
 
-@total @once fn rx_init() -> u64 {
-    if rx_buf == 0 {
-        rx_buf = nd_alloc(160);
+// Pool field f's bytes as a hex string, and as a quantity.
+fn rpc_span(f: u64) -> u64 {
+    let n = pool_l(f);
+    if n > 268435456 {
+        rt_fatal(99);
+        return 0;
     }
-    return 0;
+    return rj_hex(pool_span(f, n), n);
+}
+fn rpc_span_qty(f: u64) -> u64 {
+    let n = pool_l(f);
+    if n > 4096 {
+        rt_fatal(99);
+        return 0;
+    }
+    return rj_qty_be(pool_span(f, n), n);
 }
 
-// Pool span slot f as a quantity / as data.
-fn rx_q(f: u64) -> u64 {
-    return rj_qty_be(po[f], pl[f]);
-}
-fn rx_d(f: u64) -> u64 {
-    return rj_hex(po[f], pl[f]);
-}
 // K_OPTFIX address slot: data or null.
 fn rx_addr_opt(f: u64) -> u64 {
-    if pp[f] == 0 {
+    if pool_p(f) == 0 {
         return rj_null();
     }
-    return rj_hex(po[f], pl[f]);
+    return rpc_span(f);
 }
 
 // Child k of struct slot s when the struct decoded that far (trailing
-// options past pl[s] were never decoded) and it is present (a K_TOPT's
+// options past its length were never decoded) and it is present (a K_TOPT's
 // inner slot); else POOL.
 fn rx_opt(s: u64, k: u64) -> u64 {
-    if k >= pl[s] {
+    if k >= pool_l(s) {
         return POOL;
     }
     let f = fld(s, k);
-    if pp[f] == 0 {
+    if pool_p(f) == 0 {
         return POOL;
     }
-    if pk[f] == K_TOPT {
-        return pv[f];
+    if pool_k(f) == K_TOPT {
+        return pool_v(f);
     }
     return f;
 }
@@ -157,17 +165,27 @@ fn rx_opt(s: u64, k: u64) -> u64 {
 fn rx_access_list(l: u64) -> u64 {
     rj_arr();
     let i = 0;
-    while i < pl[l] fuel 16777216 {
-        let it = pv[l] + i;
+    let n_i = pool_l(l);
+    if n_i > 16777216 {
+        rt_fatal(99);
+        return 0;
+    }
+    while i < n_i fuel 16777216 {
+        let it = wadd(pool_v(l), i);
         rj_obj();
         rj_key(rx_k_address);
-        rx_d(fld(it, 0));
+        rpc_span(fld(it, 0));
         rj_key(rx_k_storagekeys);
         rj_arr();
         let ks = fld(it, 1);
         let j = 0;
-        while j < pl[ks] fuel 16777216 {
-            rx_d(pv[ks] + j);
+        let n_j = pool_l(ks);
+        if n_j > 16777216 {
+            rt_fatal(99);
+            return 0;
+        }
+        while j < n_j fuel 16777216 {
+            rpc_span(wadd(pool_v(ks), j));
             j = j + 1;
         }
         rj_end_arr();
@@ -177,67 +195,96 @@ fn rx_access_list(l: u64) -> u64 {
     return rj_end_arr();
 }
 
-// r, s (quantities) and the parity as yParity and v (alloy Signature).
-fn rx_rsv(r: u64, rn: u64, s: u64, sn: u64, par: u64) -> u64 {
-    rj_key(rx_k_r);
-    rj_qty_be(r, rn);
-    rj_key(rx_k_s);
-    rj_qty_be(s, sn);
+// The parity as yParity and v (alloy Signature).
+@total fn rx_par(par: u64) -> u64 {
     rj_key(rx_k_yparity);
     rj_qty(par);
     rj_key(rx_k_v);
     return rj_qty(par);
 }
 
-// The primitive approval of the last sig_parse (sg_prim; not a configurable
-// account) as its tagged object.
-fn rx_prim_json() -> u64 {
+// r and s (quantities) from pool slots rf and sf, then the parity.
+fn rx_rsv(rf: u64, sf: u64, par: u64) -> u64 {
+    rj_key(rx_k_r);
+    rpc_span_qty(rf);
+    rj_key(rx_k_s);
+    rpc_span_qty(sf);
+    return rx_par(par);
+}
+
+// The primitive approval of the last sig_parse, which read the span (a, n)
+// (sg_prim; not a configurable account), as its tagged object.
+@span(a, n) fn rx_prim_json(a: u64, n: u64) -> u64 {
     rj_obj();
     rj_key(rx_k_type);
     rx_sigty_name(sg_prim);
     if sg_prim == SG_SECP {
-        rx_rsv(sg_r, 32, sg_s, 32, sg_par);
+        rj_key(rx_k_r);
+        rj_qty_be(sig_fld(a, n, sg_r, 32), 32);
+        rj_key(rx_k_s);
+        rj_qty_be(sig_fld(a, n, sg_s, 32), 32);
+        rx_par(sg_par);
     } else {
         rj_key(rx_k_r);
-        rj_hex(sg_r, 32);
+        rj_hex(sig_fld(a, n, sg_r, 32), 32);
         rj_key(rx_k_s);
-        rj_hex(sg_s, 32);
+        rj_hex(sig_fld(a, n, sg_s, 32), 32);
         rj_key(rx_k_pubkeyx);
-        rj_hex(sg_x, 32);
+        rj_hex(sig_fld(a, n, sg_x, 32), 32);
         rj_key(rx_k_pubkeyy);
-        rj_hex(sg_y, 32);
+        rj_hex(sig_fld(a, n, sg_y, 32), 32);
         if sg_prim == SG_P256 {
             rj_key(rx_k_prehash);
             rj_bool(sg_pre);
         } else {
             rj_key(rx_k_wadata);
-            rj_hex(sg_wa, sg_wa_len);
+            let w = sg_wa_len;
+            if w > 268435456 {
+                rt_fatal(99);
+                return 0;
+            }
+            rj_hex(sig_fld(a, n, sg_wa, w), w);
         }
     }
     return rj_end_obj();
 }
 
-// Signature bytes [a, a + n) in mode SIGM_* as serde writes them; with_kid:
-// a keychain's keyId is rx_buf + 128 when rx_kid_ok (else null).
-fn rx_sig_json(a: u64, n: u64, mode: u64, with_kid: u64) -> u64 {
+// The signature bytes of pool slot f in mode SIGM_* as serde writes them;
+// with_kid: a keychain's keyId is rx_kid when rx_kid_ok (else null).
+fn rx_sig_json(f: u64, mode: u64, with_kid: u64) -> u64 {
+    let n = pool_l(f);
+    if n > 268435456 {
+        rt_fatal(99);
+        return 0;
+    }
+    let a = pool_span(f, n);
     let e = sig_parse(DEC_DEP, a, n, mode);
     if e != 0 {
         return rj_null();
     }
     if sg_user == 0 {
         if sg_prim == SG_CONFIG {
-            return rj_hex(a + 1, n - 1);
+            if n < 1 {
+                return rj_null();
+            }
+            let m1 = n - 1;
+            return rj_hex(mem_sl(a, n, 1, m1), m1);
         }
-        return rx_prim_json();
+        return rx_prim_json(a, n);
     }
     rj_obj();
     rj_key(rx_k_useraddr);
-    rj_hex(sg_user, 20);
+    rj_hex(sig_fld(a, n, sg_user, 20), 20);
     rj_key(rx_k_signature);
     if sg_prim == SG_CONFIG {
-        rj_hex(a + 22, n - 22);
+        if n < 22 {
+            rt_fatal(99);
+            return 0;
+        }
+        let m22 = n - 22;
+        rj_hex(mem_sl(a, n, 22, m22), m22);
     } else {
-        rx_prim_json();
+        rx_prim_json(a, n);
     }
     rj_key(rx_k_version);
     if sg_type == SG_KEYCHAIN2 {
@@ -247,75 +294,51 @@ fn rx_sig_json(a: u64, n: u64, mode: u64, with_kid: u64) -> u64 {
     }
     rj_key(rx_k_keyid);
     if with_kid == 1 && rx_kid_ok == 1 {
-        rj_hex(rx_buf + 128, 20);
+        rj_hex(rx_kid, 20);
     } else {
         rj_null();
     }
     return rj_end_obj();
 }
 
-// keyId of tx t's keychain signature (KeychainSignature::key_id) into
-// rx_buf + 128: the access key that signed the signing hash (V1) or
-// keccak256(0x04 || hash || user) (V2): recovered for secp256k1, the address
-// of the public key for P256 / WebAuthn, the account for a configurable
-// account (V2 only). Sets rx_kid_ok.
-fn rx_keyid(t: u64) -> u64 {
-    rx_kid_ok = 0;
-    let f = fld(pv[t], T_SIG);
-    if tx_sighash(t, rx_buf) != 0 {
+// The big-endian integer of pool slot f (at most 32 bytes) left-padded into
+// rx_buf at off.
+@pre(off <= 64) fn rtx_pad(f: u64, off: u64) -> u64 {
+    let n = pool_l(f);
+    if n > 32 {
+        rt_fatal(99);
         return 0;
     }
-    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO) != 0 || sg_user == 0 {
-        return 0;
-    }
-    let h = rx_buf;
-    if sg_type == SG_KEYCHAIN2 {
-        store8(rx_buf + 32, SG_KEYCHAIN2);
-        mem_copy(rx_buf + 33, rx_buf, 32);
-        mem_copy(rx_buf + 65, sg_user, 20);
-        keccak256(rx_buf + 32, 53, rx_buf + 96);
-        h = rx_buf + 96;
-    }
-    if sg_prim == SG_SECP {
-        if secp256k1_recover(h, sg_par, sg_r, sg_s, rx_buf + 128) != 0 {
-            return 0;
-        }
-    } else if sg_prim == SG_P256 || sg_prim == SG_WEBAUTHN {
-        p256_address(sg_x, sg_y, rx_buf + 128);
-    } else {
-        if sg_type != SG_KEYCHAIN2 {
-            return 0;
-        }
-        mem_copy(rx_buf + 128, po[fld(sg_ca, 0)], 20);
-    }
-    rx_kid_ok = 1;
-    return 0;
-}
-
-// Big-endian integer span (at most 32 bytes) left-padded into dst32.
-@span(a, n, dst, 32) @pre(n <= 32) fn rtx_pad(a: u64, n: u64, dst: u64) -> u64 {
+    let a = pool_span(f, n);
+    let z = 32 - n;
     let i = 0;
     while i < 32 fuel 32 {
-        store8(dst + i, 0);
+        let v = 0;
+        if i >= z {
+            let j = i - z;
+            if j < n {
+                v = mem_ld8(a, n, j);
+            }
+        }
+        mem_st8(rx_buf, 96, off + i, v);
         i = i + 1;
     }
-    mem_copy(dst + (32 - n), a, n);
     return 0;
 }
 
 // gasPrice of a dynamic-fee tx: min(maxFee, baseFee + maxPriority), from the
-// spans of maxFee (mf) and maxPriority (mp), 32-byte arithmetic in rx_buf.
+// slots of maxFee (mf) and maxPriority (mp), 32-byte arithmetic in rx_buf.
 fn rx_eff_price(mf: u64, mp: u64, basefee: u64) -> u64 {
-    rtx_pad(po[mf], pl[mf], rx_buf);
-    rtx_pad(po[mp], pl[mp], rx_buf + 32);
+    rtx_pad(mf, 0);
+    rtx_pad(mp, 32);
     let i = 0;
-    while i < 32 fuel 32 {
-        store8(rx_buf + 64 + i, 0);
+    while i < 24 fuel 24 {
+        mem_st8(rx_buf, 96, 64 + i, 0);
         i = i + 1;
     }
     i = 0;
     while i < 8 fuel 8 {
-        store8(rx_buf + 88 + i, (basefee >> (56 - 8 * i)) & 255);
+        mem_st8(rx_buf, 96, 88 + i, (basefee >> (56 - 8 * i)) & 255);
         i = i + 1;
     }
     // rx_buf + 64 += maxPriority
@@ -323,32 +346,35 @@ fn rx_eff_price(mf: u64, mp: u64, basefee: u64) -> u64 {
     i = 32;
     while i > 0 fuel 32 {
         i = i - 1;
-        let x = load8(rx_buf + 64 + i) + load8(rx_buf + 32 + i) + c;
-        store8(rx_buf + 64 + i, x & 255);
+        let x = mem_ld8(rx_buf, 96, 64 + i) + mem_ld8(rx_buf, 96, 32 + i) + c;
+        mem_st8(rx_buf, 96, 64 + i, x & 255);
         c = x >> 8;
     }
-    if mem_cmp(rx_buf + 64, rx_buf, 32) == 0 {
-        return rj_qty_be(rx_buf + 64, 32);
+    let sum = mem_sl(rx_buf, 96, 64, 32);
+    let fee = mem_sl(rx_buf, 96, 0, 32);
+    if mem_cmp(sum, fee, 32) == 0 {
+        return rj_qty_be(sum, 32);
     }
-    return rj_qty_be(rx_buf, 32);
+    return rj_qty_be(fee, 32);
 }
+
 
 // KeyAuthorization (S_SKA slot ska) with its signature.
 fn rx_keyauth_json(ska: u64) -> u64 {
     let ka = fld(ska, 0);
     rj_obj();
     rj_key(rx_k_chainid);
-    rj_qty(pv[fld(ka, 0)]);
+    rj_qty(pool_v(fld(ka, 0)));
     rj_key(rx_k_keytype);
-    rx_sigty_name(pv[fld(ka, 1)]);
+    rx_sigty_name(pool_v(fld(ka, 1)));
     rj_key(rx_k_keyid);
-    rx_d(fld(ka, 2));
+    rpc_span(fld(ka, 2));
     rj_key(rx_k_expiry);
     let f = rx_opt(ka, 3);
     if f == POOL {
         rj_null();
     } else {
-        rj_qty(pv[f]);
+        rj_qty(pool_v(f));
     }
     rj_key(rx_k_limits);
     f = rx_opt(ka, 4);
@@ -357,19 +383,24 @@ fn rx_keyauth_json(ska: u64) -> u64 {
     } else {
         rj_arr();
         let i = 0;
-        while i < pl[f] fuel 65536 {
-            let tl = pv[f] + i;
+        let n_i = pool_l(f);
+        if n_i > 65536 {
+            rt_fatal(99);
+            return 0;
+        }
+        while i < n_i fuel 65536 {
+            let tl = wadd(pool_v(f), i);
             rj_obj();
             rj_key(rx_k_token);
-            rx_d(fld(tl, 0));
+            rpc_span(fld(tl, 0));
             rj_key(rx_k_limit);
-            rx_q(fld(tl, 1));
+            rpc_span_qty(fld(tl, 1));
             rj_key(rx_k_period);
             let p = rx_opt(tl, 2);
             if p == POOL {
                 rj_qty(0);
             } else {
-                rj_qty(pv[p]);
+                rj_qty(pool_v(p));
             }
             rj_end_obj();
             i = i + 1;
@@ -383,28 +414,43 @@ fn rx_keyauth_json(ska: u64) -> u64 {
     } else {
         rj_arr();
         let i2 = 0;
-        while i2 < pl[f] fuel 65536 {
-            let cs = pv[f] + i2;
+        let n_i2 = pool_l(f);
+        if n_i2 > 65536 {
+            rt_fatal(99);
+            return 0;
+        }
+        while i2 < n_i2 fuel 65536 {
+            let cs = wadd(pool_v(f), i2);
             rj_obj();
             rj_key(rx_k_target);
-            rx_d(fld(cs, 0));
+            rpc_span(fld(cs, 0));
             let rules = fld(cs, 1);
-            if pl[rules] > 0 {
+            if pool_l(rules) > 0 {
                 rj_key(rx_k_selrules);
                 rj_arr();
                 let j = 0;
-                while j < pl[rules] fuel 65536 {
-                    let sr = pv[rules] + j;
+                let n_j = pool_l(rules);
+                if n_j > 65536 {
+                    rt_fatal(99);
+                    return 0;
+                }
+                while j < n_j fuel 65536 {
+                    let sr = wadd(pool_v(rules), j);
                     rj_obj();
                     rj_key(rx_k_selector);
-                    rx_d(fld(sr, 0));
+                    rpc_span(fld(sr, 0));
                     let rc = fld(sr, 1);
-                    if pl[rc] > 0 {
+                    if pool_l(rc) > 0 {
                         rj_key(rx_k_recipients);
                         rj_arr();
                         let m = 0;
-                        while m < pl[rc] fuel 65536 {
-                            rx_d(pv[rc] + m);
+                        let n_m = pool_l(rc);
+                        if n_m > 65536 {
+                            rt_fatal(99);
+                            return 0;
+                        }
+                        while m < n_m fuel 65536 {
+                            rpc_span(wadd(pool_v(rc), m));
                             m = m + 1;
                         }
                         rj_end_arr();
@@ -424,7 +470,7 @@ fn rx_keyauth_json(ska: u64) -> u64 {
     if f == POOL {
         rj_null();
     } else {
-        rx_d(f);
+        rpc_span(f);
     }
     rj_key(rx_k_isadmin);
     rj_bool(rx_opt(ka, 7) != POOL);
@@ -433,39 +479,44 @@ fn rx_keyauth_json(ska: u64) -> u64 {
     if f == POOL {
         rj_null();
     } else {
-        rx_d(f);
+        rpc_span(f);
     }
     rj_key(rx_k_signature);
     let sf = fld(ska, 1);
-    rx_sig_json(po[sf], pl[sf], SIGM_ACCOUNT, 0);
+    rx_sig_json(sf, SIGM_ACCOUNT, 0);
     return rj_end_obj();
 }
 
 // The fields of a Tempo (0x76) transaction struct s.
-fn rx_tempo_fields(t: u64, s: u64) -> u64 {
+fn rx_tempo_fields(s: u64) -> u64 {
     rj_key(rx_k_chainid);
-    rj_qty(pv[fld(s, 0)]);
+    rj_qty(pool_v(fld(s, 0)));
     rj_key(rx_k_feetoken);
     rx_addr_opt(fld(s, T_FEE_TOKEN));
     rj_key(rx_k_maxprio);
-    rx_q(fld(s, 1));
+    rpc_span_qty(fld(s, 1));
     rj_key(rx_k_maxfee);
-    rx_q(fld(s, 2));
+    rpc_span_qty(fld(s, 2));
     rj_key(rx_k_gas);
-    rj_qty(pv[fld(s, 3)]);
+    rj_qty(pool_v(fld(s, 3)));
     rj_key(rx_k_calls);
     rj_arr();
     let cl = fld(s, 4);
     let i = 0;
-    while i < pl[cl] fuel 1048576 {
-        let c = pv[cl] + i;
+    let n_i = pool_l(cl);
+    if n_i > 1048576 {
+        rt_fatal(99);
+        return 0;
+    }
+    while i < n_i fuel 1048576 {
+        let c = wadd(pool_v(cl), i);
         rj_obj();
         rj_key(rx_k_to);
         rx_addr_opt(fld(c, 0));
         rj_key(rx_k_value);
-        rx_q(fld(c, 1));
+        rpc_span_qty(fld(c, 1));
         rj_key(rx_k_input);
-        rx_d(fld(c, 2));
+        rpc_span(fld(c, 2));
         rj_key(rx_k_data);
         rj_null();
         rj_end_obj();
@@ -475,29 +526,29 @@ fn rx_tempo_fields(t: u64, s: u64) -> u64 {
     rj_key(rx_k_accesslist);
     rx_access_list(fld(s, 5));
     rj_key(rx_k_noncekey);
-    rx_q(fld(s, 6));
+    rpc_span_qty(fld(s, 6));
     rj_key(rx_k_nonce);
-    rj_qty(pv[fld(s, 7)]);
+    rj_qty(pool_v(fld(s, 7)));
     rj_key(rx_k_feepayersig);
     let fp = fld(s, T_FEE_PAYER);
-    if pp[fp] == 0 {
+    if pool_p(fp) == 0 {
         rj_null();
     } else {
         rj_obj();
         let fr = fld(fp, 1);
         let fs = fld(fp, 2);
-        rx_rsv(po[fr], pl[fr], po[fs], pl[fs], pv[fld(fp, 0)]);
+        rx_rsv(fr, fs, pool_v(fld(fp, 0)));
         rj_end_obj();
     }
     rj_key(rx_k_validbefore);
-    let vb = pv[fld(s, 8)];
+    let vb = pool_v(fld(s, 8));
     if vb == 0 {
         rj_null();
     } else {
         rj_qty(vb);
     }
     rj_key(rx_k_validafter);
-    let va = pv[fld(s, 9)];
+    let va = pool_v(fld(s, 9));
     if va == 0 {
         rj_null();
     } else {
@@ -505,7 +556,7 @@ fn rx_tempo_fields(t: u64, s: u64) -> u64 {
     }
     rj_key(rx_k_keyauth);
     let ka = fld(s, T_KEYAUTH);
-    if pp[ka] == 0 {
+    if pool_p(ka) == 0 {
         rj_null();
     } else {
         rx_keyauth_json(ka);
@@ -514,104 +565,107 @@ fn rx_tempo_fields(t: u64, s: u64) -> u64 {
     rj_arr();
     let al = fld(s, T_AUTHS);
     let j = 0;
-    while j < pl[al] fuel 65536 {
-        let a = pv[al] + j;
+    let n_j = pool_l(al);
+    if n_j > 65536 {
+        rt_fatal(99);
+        return 0;
+    }
+    while j < n_j fuel 65536 {
+        let a = wadd(pool_v(al), j);
         rj_obj();
         rj_key(rx_k_chainid);
-        rx_q(fld(a, 0));
+        rpc_span_qty(fld(a, 0));
         rj_key(rx_k_address);
-        rx_d(fld(a, 1));
+        rpc_span(fld(a, 1));
         rj_key(rx_k_nonce);
-        rj_qty(pv[fld(a, 2)]);
+        rj_qty(pool_v(fld(a, 2)));
         rj_key(rx_k_signature);
         let sf = fld(a, 3);
-        rx_sig_json(po[sf], pl[sf], SIGM_TEMPO, 0);
+        rx_sig_json(sf, SIGM_TEMPO, 0);
         rj_end_obj();
         j = j + 1;
     }
     rj_end_arr();
-    rx_keyid(t);
     rj_key(rx_k_signature);
     let tf = fld(s, T_SIG);
-    return rx_sig_json(po[tf], pl[tf], SIGM_TEMPO, 1);
+    return rx_sig_json(tf, SIGM_TEMPO, 1);
 }
 
-// The transaction object of the mined tx in pool slot t (po[t] its type, pv[t]
+// The transaction object of the mined tx in pool slot t (pool_o(t) its type, pool_v(t)
 // its struct): hash32 its hash, from20 its sender, bhash32 / number / ts the
 // block's hash, number and timestamp (seconds), idx its index in the block,
 // basefee the block's base fee (for the effective gasPrice).
-fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: u64, idx: u64, basefee: u64) -> u64 {
-    rx_init();
-    let ty = TxType(po[t]);
-    let s = pv[t];
+@span(hash32, 32, from20, 20, bhash32, 32) fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: u64, idx: u64, basefee: u64) -> u64 {
+    let ty = TxType(pool_o(t));
+    let s = pool_v(t);
     rj_obj();
     rj_key(rx_k_type);
     rj_qty(ty);
     let dyn = 0;
     if ty == TxType.Legacy {
-        let v = pv[fld(s, 6)];
+        let v = pool_v(fld(s, 6));
         if v >= 35 {
             rj_key(rx_k_chainid);
             rj_qty((v - 35) / 2);
         }
         rj_key(rx_k_nonce);
-        rj_qty(pv[fld(s, 0)]);
+        rj_qty(pool_v(fld(s, 0)));
         rj_key(rx_k_gasprice);
-        rx_q(fld(s, 1));
+        rpc_span_qty(fld(s, 1));
         rj_key(rx_k_gas);
-        rj_qty(pv[fld(s, 2)]);
+        rj_qty(pool_v(fld(s, 2)));
         rj_key(rx_k_to);
         rx_addr_opt(fld(s, 3));
         rj_key(rx_k_value);
-        rx_q(fld(s, 4));
+        rpc_span_qty(fld(s, 4));
         rj_key(rx_k_input);
-        rx_d(fld(s, 5));
+        rpc_span(fld(s, 5));
         rj_key(rx_k_r);
-        rx_q(fld(s, 7));
+        rpc_span_qty(fld(s, 7));
         rj_key(rx_k_s);
-        rx_q(fld(s, 8));
+        rpc_span_qty(fld(s, 8));
         rj_key(rx_k_v);
         rj_qty(v);
     } else if ty == TxType.Eip2930 {
         rj_key(rx_k_chainid);
-        rj_qty(pv[fld(s, 0)]);
+        rj_qty(pool_v(fld(s, 0)));
         rj_key(rx_k_nonce);
-        rj_qty(pv[fld(s, 1)]);
+        rj_qty(pool_v(fld(s, 1)));
         rj_key(rx_k_gasprice);
-        rx_q(fld(s, 2));
+        rpc_span_qty(fld(s, 2));
         rj_key(rx_k_gas);
-        rj_qty(pv[fld(s, 3)]);
+        rj_qty(pool_v(fld(s, 3)));
         rj_key(rx_k_to);
         rx_addr_opt(fld(s, 4));
         rj_key(rx_k_value);
-        rx_q(fld(s, 5));
+        rpc_span_qty(fld(s, 5));
         rj_key(rx_k_accesslist);
         rx_access_list(fld(s, 7));
         rj_key(rx_k_input);
-        rx_d(fld(s, 6));
+        rpc_span(fld(s, 6));
         let r = fld(s, 9);
         let ss = fld(s, 10);
-        rx_rsv(po[r], pl[r], po[ss], pl[ss], pv[fld(s, 8)]);
+        rx_rsv(r, ss, pool_v(fld(s, 8)));
     } else if ty == TxType.Eip1559 || ty == TxType.Eip7702 {
         dyn = 1;
         rj_key(rx_k_chainid);
-        rj_qty(pv[fld(s, 0)]);
+        rj_qty(pool_v(fld(s, 0)));
         rj_key(rx_k_nonce);
-        rj_qty(pv[fld(s, 1)]);
+        rj_qty(pool_v(fld(s, 1)));
         rj_key(rx_k_gas);
-        rj_qty(pv[fld(s, 4)]);
+        rj_qty(pool_v(fld(s, 4)));
         rj_key(rx_k_maxfee);
-        rx_q(fld(s, 3));
+        rpc_span_qty(fld(s, 3));
         rj_key(rx_k_maxprio);
-        rx_q(fld(s, 2));
+        rpc_span_qty(fld(s, 2));
         rj_key(rx_k_to);
         if ty == TxType.Eip1559 {
             rx_addr_opt(fld(s, 5));
         } else {
-            rx_d(fld(s, 5));
+            rpc_span(fld(s, 5));
         }
         rj_key(rx_k_value);
-        rx_q(fld(s, 6));
+        rpc_span_qty(fld(s, 6));
         rj_key(rx_k_accesslist);
         rx_access_list(fld(s, 8));
         let k = 9;
@@ -620,21 +674,26 @@ fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: 
             rj_arr();
             let al = fld(s, 9);
             let i = 0;
-            while i < pl[al] fuel 65536 {
-                let a = pv[al] + i;
+            let n_i = pool_l(al);
+            if n_i > 65536 {
+                rt_fatal(99);
+                return 0;
+            }
+            while i < n_i fuel 65536 {
+                let a = wadd(pool_v(al), i);
                 rj_obj();
                 rj_key(rx_k_chainid);
-                rx_q(fld(a, 0));
+                rpc_span_qty(fld(a, 0));
                 rj_key(rx_k_address);
-                rx_d(fld(a, 1));
+                rpc_span(fld(a, 1));
                 rj_key(rx_k_nonce);
-                rj_qty(pv[fld(a, 2)]);
+                rj_qty(pool_v(fld(a, 2)));
                 rj_key(rx_k_yparity);
-                rx_q(fld(a, 3));
+                rpc_span_qty(fld(a, 3));
                 rj_key(rx_k_r);
-                rx_q(fld(a, 4));
+                rpc_span_qty(fld(a, 4));
                 rj_key(rx_k_s);
-                rx_q(fld(a, 5));
+                rpc_span_qty(fld(a, 5));
                 rj_end_obj();
                 i = i + 1;
             }
@@ -642,13 +701,13 @@ fn rpc_tx_json(t: u64, hash32: u64, from20: u64, bhash32: u64, number: u64, ts: 
             k = 10;
         }
         rj_key(rx_k_input);
-        rx_d(fld(s, 7));
+        rpc_span(fld(s, 7));
         let r2 = fld(s, k + 1);
         let s2 = fld(s, k + 2);
-        rx_rsv(po[r2], pl[r2], po[s2], pl[s2], pv[fld(s, k)]);
+        rx_rsv(r2, s2, pool_v(fld(s, k)));
     } else if ty == TxType.Tempo {
         dyn = 2;
-        rx_tempo_fields(t, s);
+        rx_tempo_fields(s);
     }
     rj_key(rx_k_hash);
     rj_hex(hash32, 32);
@@ -678,4 +737,3 @@ fn rpc_tx_hash(t: u64, out32: u64) -> u64 {
     enc_tx_2718(t);
     return keccak256(wb, wp, out32);
 }
-@legacy;
