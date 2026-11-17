@@ -34,7 +34,6 @@ const CH_E_ROOT_RETIRED = 0x5eb7b977;    // RootKeyRetired(address)
 
 var ch_inited: u64;
 var ch_a: u64;           // 0x4d50.. (20 bytes)
-var ch_cred: u64;        // 0x1060.. (20 bytes)
 var ch_b: u64;           // 1024 scratch bytes
 var ch_id: u64;          // channel id (32)
 var ch_sk: u64;          // channel state slot (32)
@@ -56,7 +55,6 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     }
     ch_inited = 1;
     ch_a = np_c20(0x4d505000);
-    ch_cred = np_c20(0x10600000);
     ch_b = nd_alloc(1024);
     ch_id = nd_alloc(32);
     ch_sk = nd_alloc(32);
@@ -93,45 +91,6 @@ fn ch_keccak(p: u64, n: u64, out32: u64) -> u64 {
         return r;
     }
     keccak256(p, n, out32);
-    return NP_OK;
-}
-
-// StorageCredits write_mode_with_budget(owner, mode, budget): tload, tstore
-// keeping pending_refunds (TransientState word, big-endian bytes: limb k at
-// bytes 24 - 8k).
-fn ch_credit_mode(owner20: u64, mode: u64, budget: u64) -> u64 {
-    let k = ch_bw(20);
-    hd_zero(k, 12);
-    hd_copy(k + 12, owner20, 20);
-    let v = ch_bw(21);
-    let r = np_tload(ch_cred, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    if load8(v + 31) > 2 {
-        return np_uns(81);  // InvalidMode in the reference; unreachable: only valid modes are written
-    }
-    hd_zero(v + 8, 24);
-    hd_put64be(v + 16, budget);
-    hd_put64be(v + 24, mode);
-    return np_tstore(ch_cred, k, v);
-}
-
-// StorageCredits balance_of(owner) (metered sload) into the u64 result.
-var ch_bal: u64;
-fn ch_credit_balance(owner20: u64) -> u64 {
-    let k = ch_bw(22);
-    hd_zero(k, 12);
-    hd_copy(k + 12, owner20, 20);
-    let v = ch_bw(23);
-    let r = np_sload(ch_cred, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_iszero(v, 24) == 0 {
-        return np_uns(82);   // unreachable: credit balances are u64 values
-    }
-    ch_bal = np_be(v + 24, 8);
     return NP_OK;
 }
 
@@ -272,7 +231,7 @@ fn ch_preserve() -> u64 {
     if gas_tempo < Fork.T7 {
         return NP_OK;
     }
-    return ch_credit_mode(ch_a, 1, 0);
+    return tlg_storage_credits_do_end_budget(ch_a);
 }
 
 // TIP20Token::from_address prefix check.
@@ -507,25 +466,25 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
         return np_sstore(ch_a, k, v);
     }
     // with_budget(self, 1, write): Direct with budget 1, measure, back to Preserve
-    r = ch_credit_mode(ch_a, 2, 1);
+    r = tlg_storage_credits_do_set_budget(ch_a, 1);
     if r != NP_OK {
         return r;
     }
-    r = ch_credit_balance(ch_a);
+    r = tlg_storage_credits_read_credits(ch_a);
     if r != NP_OK {
         return r;
     }
-    let before = ch_bal;
+    let before = tlg_storage_credits_rd_credits;
     r = np_sstore(ch_a, k, v);
     if r != NP_OK {
         return r;
     }
-    r = ch_credit_balance(ch_a);
+    r = tlg_storage_credits_read_credits(ch_a);
     if r != NP_OK {
         return r;
     }
-    let after = ch_bal;
-    r = ch_credit_mode(ch_a, 1, 0);
+    let after = tlg_storage_credits_rd_credits;
+    r = tlg_storage_credits_do_end_budget(ch_a);
     if r != NP_OK {
         return r;
     }
@@ -542,23 +501,23 @@ fn ch_delete(payer20: u64) -> u64 {
     if gas_tempo < Fork.T7 {
         return np_sstore(ch_a, ch_sk, z);
     }
-    let r = ch_credit_balance(ch_a);
+    let r = tlg_storage_credits_read_credits(ch_a);
     if r != NP_OK {
         return r;
     }
-    let before = ch_bal;
+    let before = tlg_storage_credits_rd_credits;
     r = np_sstore(ch_a, ch_sk, z);
     if r != NP_OK {
         return r;
     }
-    r = ch_credit_balance(ch_a);
+    r = tlg_storage_credits_read_credits(ch_a);
     if r != NP_OK {
         return r;
     }
-    if ch_bal < before {
+    if tlg_storage_credits_rd_credits < before {
         return np_uns(85);   // Fatal in the reference; unreachable: a clear only mints
     }
-    return ch_credit_slots(payer20, ch_bal - before);
+    return ch_credit_slots(payer20, tlg_storage_credits_rd_credits - before);
 }
 
 // ---- operations ---------------------------------------------------------------
@@ -1007,25 +966,25 @@ fn ch_write_spending(payer20: u64) -> u64 {
         return r;
     }
     // with_budget(self, cur, write): Direct with budget cur, measure, Preserve
-    r = ch_credit_mode(ch_a, 2, cur);
+    r = tlg_storage_credits_do_set_budget(ch_a, cur);
     if r != NP_OK {
         return r;
     }
-    r = ch_credit_balance(ch_a);
+    r = tlg_storage_credits_read_credits(ch_a);
     if r != NP_OK {
         return r;
     }
-    let before = ch_bal;
+    let before = tlg_storage_credits_rd_credits;
     let wr = np_sstore(ch_a, ch_sk, ch_st);
     if wr == NP_OOG {
         return wr;
     }
-    r = ch_credit_balance(ch_a);
+    r = tlg_storage_credits_read_credits(ch_a);
     if r != NP_OK {
         return r;
     }
-    let after = ch_bal;
-    r = ch_credit_mode(ch_a, 1, 0);
+    let after = tlg_storage_credits_rd_credits;
+    r = tlg_storage_credits_do_end_budget(ch_a);
     if r != NP_OK {
         return r;
     }

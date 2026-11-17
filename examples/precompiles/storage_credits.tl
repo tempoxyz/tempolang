@@ -130,3 +130,9 @@ node view credit_mode = 0x13668995;
 node view budget = 0x7865e71f;
 node revert InvalidMode = 0xa0042b17;
 
+// The other precompiles' with_budget (channel reserve, DEX): set_budget
+// and end_budget as metered entries, and the credit balance as a metered
+// read.
+node entry set_budget;
+node entry end_budget;
+node read credits;

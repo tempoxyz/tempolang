@@ -63,7 +63,6 @@ const DXE_TIP20_INVALID_TOKEN = 0xc1ab6dc1;
 var dx_inited: u64;
 var dx_a: u64;            // DEX address (20 bytes)
 var dx_pusd: u64;         // pathUSD 0x20c0...0 (20 bytes)
-var dx_cred: u64;         // StorageCredits address (20 bytes)
 var dx_heap: u64;
 var dx_hp: u64;
 var dx_panic: u64;        // 1 when the current revert is a Panic (a system error)
@@ -85,7 +84,6 @@ var dx_ncalls: [u64; 64];
     dx_inited = 1;
     dx_a = np_c20(0xdec00000);
     dx_pusd = np_c20(0x20c00000);
-    dx_cred = arena_alloc(32);
     dx_heap = mmap(DX_HEAP);
     dx_s_fill = arena_alloc(32);
     dx_s_acc = arena_alloc(32);
@@ -1081,73 +1079,7 @@ fn dx_bal_sub(user20: u64, tok20: u64, w: u64) -> u64 {
 
 // ---- TIP-1060 storage credits (storage_credits/mod.rs) ---------------------------
 
-@span(return, 32) fn dx_cred_key() -> u64 {
-    let k = dx_alloc(32);
-    hd_copy(k + 12, dx_a, 20);
-    return k;
-}
-
-// StorageCredits::balance_of(DEX) into dx_u.
-fn dx_cred_bal() -> u64 {
-    let v = dx_alloc(32);
-    let r = np_sload(dx_cred, dx_cred_key(), v);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_iszero(v, 24) == 0 {
-        return dx_overflow();
-    }
-    dx_u = np_be(v + 24, 8);
-    return NP_OK;
-}
-
-// TSTORE of the credit state word (limbs mode, budget, 0, pending) of DEX.
-fn dx_cred_tstore(mode: u64, budget: u64, pend: u64) -> u64 {
-    if tp_pc_is_static() == 1 {
-        return NP_OOG;                       // ensure_not_static: halt
-    }
-    if ev_use(gp(GP_WARM)) == 0 {
-        return NP_OOG;
-    }
-    let aw = dx_w();
-    w_from_be(aw, dx_cred, 0, 20);
-    let kw = dx_w();
-    w_from_be(kw, dx_cred_key(), 0, 32);
-    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
-    if t1 == 0 {
-        rt_fatal(95); return NP_OOG;
-    }
-    if t1 > SX_MAXT {
-        rt_fatal(95); return NP_OOG;
-    }
-    let te = t1 - 1;
-    let w = dx_w();
-    store64(w, mode);
-    store64(w + 8, budget);
-    store64(w + 16, 0);
-    store64(w + 24, pend);
-    sx_t_write(te, w);
-    return NP_OK;
-}
-
-// TLOAD of the DEX credit state: mode into dx_u, pending into dx_nt.
-fn dx_cred_tload() -> u64 {
-    let v = dx_alloc(32);
-    let r = np_tload(dx_cred, dx_cred_key(), v);
-    if r != NP_OK {
-        return r;
-    }
-    let w = dx_w();
-    w_from_be(w, v, 0, 32);
-    dx_u = load64(w) & 255;
-    if dx_u > 2 {
-        return np_uns(43);               // InvalidMode; unreachable: only valid modes are written
-    }
-    dx_nt = load64(w + 24);
-    return NP_OK;
-}
-
-// preserve_storage_credits(DEX): set_mode(Preserve) = t_read + t_write.
+// preserve_storage_credits(DEX): set_mode(Preserve).
 fn dx_preserve() -> u64 {
     let ms = np_mut();                       // every caller is a mutate() entry
     if ms != NP_OK {
@@ -1156,11 +1088,7 @@ fn dx_preserve() -> u64 {
     if gas_tempo < Fork.T7 {
         return NP_OK;
     }
-    let r = dx_cred_tload();
-    if r != NP_OK {
-        return r;
-    }
-    return dx_cred_tstore(1, 0, dx_nt);
+    return tlg_storage_credits_do_end_budget(dx_a);
 }
 
 // with_budget(DEX, limit, f) around f = dx_owrite(o, id) (op 0) or a write of
@@ -1180,20 +1108,16 @@ fn dx_wb_f(op: u64, o: u64, id: u64) -> u64 {
 fn dx_with_budget(limit: u64, op: u64, o: u64, id: u64) -> u64 {
     let r = 0;
     if limit != 0 {
-        r = dx_cred_tload();
-        if r != NP_OK {
-            return r;
-        }
-        r = dx_cred_tstore(2, limit, dx_nt);
+        r = tlg_storage_credits_do_set_budget(dx_a, limit);
         if r != NP_OK {
             return r;
         }
     }
-    r = dx_cred_bal();
+    r = tlg_storage_credits_read_credits(dx_a);
     if r != NP_OK {
         return r;
     }
-    let before = dx_u;
+    let before = tlg_storage_credits_rd_credits;
     let fr = dx_wb_f(op, o, id);
     if fr == NP_OOG || fr == NP_UNS {
         return fr;
@@ -1201,17 +1125,13 @@ fn dx_with_budget(limit: u64, op: u64, o: u64, id: u64) -> u64 {
     if limit == 0 && fr != NP_OK {
         return fr;
     }
-    r = dx_cred_bal();
+    r = tlg_storage_credits_read_credits(dx_a);
     if r != NP_OK {
         return r;
     }
-    let after = dx_u;
+    let after = tlg_storage_credits_rd_credits;
     if limit != 0 {
-        r = dx_cred_tload();
-        if r != NP_OK {
-            return r;
-        }
-        r = dx_cred_tstore(1, 0, dx_nt);
+        r = tlg_storage_credits_do_end_budget(dx_a);
         if r != NP_OK {
             return r;
         }
@@ -1274,23 +1194,23 @@ fn dx_delete_tracked(id: u64) -> u64 {
         dx_u = 0;
         return dx_odelete(id);
     }
-    let r = dx_cred_bal();
+    let r = tlg_storage_credits_read_credits(dx_a);
     if r != NP_OK {
         return r;
     }
-    let before = dx_u;
+    let before = tlg_storage_credits_rd_credits;
     r = dx_odelete(id);
     if r != NP_OK {
         return r;
     }
-    r = dx_cred_bal();
+    r = tlg_storage_credits_read_credits(dx_a);
     if r != NP_OK {
         return r;
     }
-    if dx_u < before {
+    if tlg_storage_credits_rd_credits < before {
         return np_uns(44);   // Fatal; unreachable: clearing slots only mints credits
     }
-    dx_u = dx_u - before;
+    dx_u = tlg_storage_credits_rd_credits - before;
     return NP_OK;
 }
 
@@ -1809,23 +1729,23 @@ fn dx_debit(sender20: u64, tok20: u64, amt: u64, check_pause: u64) -> u64 {
 
 // rewrite_order: track_minted_credits(DEX, write_in_book) -> dx_u.
 @span(o, 224) fn dx_rewrite_tracked(o: u64, book_id: u64) -> u64 {
-    let r = dx_cred_bal();
+    let r = tlg_storage_credits_read_credits(dx_a);
     if r != NP_OK {
         return r;
     }
-    let before = dx_u;
+    let before = tlg_storage_credits_rd_credits;
     r = dx_owrite(o, book_id);
     if r != NP_OK {
         return r;
     }
-    r = dx_cred_bal();
+    r = tlg_storage_credits_read_credits(dx_a);
     if r != NP_OK {
         return r;
     }
-    if dx_u < before {
+    if tlg_storage_credits_rd_credits < before {
         return np_uns(44);   // Fatal; unreachable: clearing slots only mints credits
     }
-    dx_u = dx_u - before;
+    dx_u = tlg_storage_credits_rd_credits - before;
     return NP_OK;
 }
 
@@ -2347,11 +2267,11 @@ const E_INVALID_TOKEN_T20 = 0xc1ab6dc1;
     // orders[next].prev().delete() under track_minted_credits.
     let before = 0;
     if gas_tempo >= Fork.T7 {
-        r = dx_cred_bal();
+        r = tlg_storage_credits_read_credits(dx_a);
         if r != NP_OK {
             return r;
         }
-        before = dx_u;
+        before = tlg_storage_credits_rd_credits;
     }
     r = dx_ofield_write(next, 1, dx_w());
     if r != NP_OK {
@@ -2359,14 +2279,14 @@ const E_INVALID_TOKEN_T20 = 0xc1ab6dc1;
     }
     let minted = 0;
     if gas_tempo >= Fork.T7 {
-        r = dx_cred_bal();
+        r = tlg_storage_credits_read_credits(dx_a);
         if r != NP_OK {
             return r;
         }
-        if dx_u < before {
+        if tlg_storage_credits_rd_credits < before {
             return np_uns(44);   // Fatal; unreachable: clearing slots only mints credits
         }
-        minted = dx_u - before;
+        minted = tlg_storage_credits_rd_credits - before;
     }
     if gas_tempo < Fork.T12 {
         if w_lt(lv + 32, fill) {
@@ -2973,11 +2893,11 @@ fn dx_unlink(id: u64, f: u64, x: u64) -> u64 {
     let before = 0;
     let r = 0;
     if gas_tempo >= Fork.T7 {
-        r = dx_cred_bal();
+        r = tlg_storage_credits_read_credits(dx_a);
         if r != NP_OK {
             return r;
         }
-        before = dx_u;
+        before = tlg_storage_credits_rd_credits;
     }
     r = dx_ofield_write64(id, f, x);
     if r != NP_OK {
@@ -2986,14 +2906,14 @@ fn dx_unlink(id: u64, f: u64, x: u64) -> u64 {
     if gas_tempo < Fork.T7 {
         return NP_OK;
     }
-    r = dx_cred_bal();
+    r = tlg_storage_credits_read_credits(dx_a);
     if r != NP_OK {
         return r;
     }
-    if dx_u < before {
+    if tlg_storage_credits_rd_credits < before {
         return np_uns(44);   // Fatal; unreachable: clearing slots only mints credits
     }
-    let minted = dx_u - before;
+    let minted = tlg_storage_credits_rd_credits - before;
     if minted == 0 {
         return NP_OK;
     }
@@ -3125,9 +3045,6 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     dx_hp = 0;
     dx_cd_n = 0;
     dx_panic = 0;
-    let t = dx_alloc(32);
-    w_to_be(t, 0, tp_cred);
-    hd_copy(dx_cred, t + 12, 20);
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
