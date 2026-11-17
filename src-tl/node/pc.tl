@@ -76,6 +76,7 @@ var np_a_403: u64;        // 20-byte constants
 var np_a_kc: u64;
 var np_a_guard: u64;
 var np_a_fdc0: u64;
+var np_a_cred: u64;
 var np_t_transfer: u64;   // event topics (32 bytes each)
 var np_t_approval: u64;
 var np_t_mint: u64;
@@ -101,6 +102,7 @@ var np_v: u64;            // 32-byte value scratch
     np_a_kc = np_c20(0xaaaaaaaa);
     np_a_guard = np_c20(0xb10c0000);
     np_a_fdc0 = np_c20(0xfdc00000);
+    np_a_cred = np_c20(0x10600000);
     np_t_transfer = np_c32(0xddf252ad1be2c89b, 0x69c2b068fc378daa, 0x952ba7f163c4a116, 0x28f55a4df523b3ef);
     np_t_approval = np_c32(0x8c5be1e5ebec7d5b, 0xd14f71427d1e84f3, 0xdd0314c0f7b2291e, 0x5b200ac8c7c3b925);
     np_t_mint = np_c32(0x0f6798a560793a54, 0xc3bcfe86a93cde1e, 0x73087d944c0ea205, 0x44137d4121396885);
@@ -430,6 +432,32 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
     return NP_OK;
 }
 
+// TSTORE of v32 to a20 at k32 (100).
+@total fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
+    if tp_pc_is_static() == 1 {
+        return NP_OOG;                       // ensure_not_static: halt
+    }
+    if ev_use(gp(GP_WARM)) == 0 {
+        return NP_OOG;
+    }
+    let aw = np_tw(62);
+    w_from_be(aw, a20, 0, 20);
+    let kw = np_tw(61);
+    w_from_be(kw, k32, 0, 32);
+    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    if t1 == 0 {
+        rt_fatal(95); return NP_OOG;
+    }
+    if t1 > SX_MAXT {
+        rt_fatal(95); return NP_OOG;
+    }
+    let te = t1 - 1;
+    let vw = np_tw(60);
+    w_from_be(vw, v32, 0, 32);
+    sx_t_write(te, vw);
+    return NP_OK;
+}
+
 // emit_event: LOG gas, then the journaled log record.
 fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
     if ev_use(375 + 375 * ntop + 8 * n) == 0 {
@@ -616,6 +644,27 @@ fn np_ret_addr(a20: u64) -> u64 {
     return hd_iszero(np_arg(inp, i), 12);
 }
 
+// An ABI uintN word (nb = N / 8 bytes): from T11 strict decoding rejects a
+// dirty word; before, the low nb bytes decode.
+@total fn np_arg_uint_ok(inp: u64, i: u64, nb: u64) -> u64 {
+    if gas_tempo < Fork.T11 || nb >= 32 {
+        return 1;
+    }
+    return hd_iszero(np_arg(inp, i), 32 - nb);
+}
+
+// An ABI enum word (a uint8 below k): from T11 strict decoding rejects a
+// dirty word or a value k and above; before, the low byte decodes.
+@total fn np_arg_enum_ok(inp: u64, i: u64, k: u64) -> u64 {
+    if gas_tempo < Fork.T11 {
+        return 1;
+    }
+    if hd_iszero(np_arg(inp, i), 31) == 0 {
+        return 0;
+    }
+    return load8(np_arg(inp, i) + 31) < k;
+}
+
 @total fn np_arg_addr(inp: u64, i: u64) -> u64 {
     return wadd(np_arg(inp, i), 12);
 }
@@ -671,7 +720,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_committee(caller20, inp, n);
         }
         if hi == 0x10600000 {
-            return np_credits(caller20, inp, n);
+            return tlg_storage_credits_abi(caller20, inp, n);
         }
         if hi == 0xaacc0000 {
             return np_ca(caller20, inp, n);
