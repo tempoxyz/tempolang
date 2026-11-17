@@ -327,6 +327,16 @@ check0 < tests/safety/ok_span.tl => tests/safety/ok_span.report
 !1 check0 < tests/safety/reject_span_scaled.tl => tests/safety/reject_span_scaled.report
 build0 < tests/safety/ok_span_scaled.tl
 check0 < tests/safety/ok_span_scaled.tl => tests/safety/ok_span_scaled.report
+!1 build0 < tests/safety/reject_span_global_past.tl => tests/safety/reject_span_global_past.out
+!1 check0 < tests/safety/reject_span_global_past.tl => tests/safety/reject_span_global_past.report
+!1 build0 < tests/safety/reject_span_global_noguard.tl => tests/safety/reject_span_global_noguard.out
+!1 check0 < tests/safety/reject_span_global_noguard.tl => tests/safety/reject_span_global_noguard.report
+!1 build0 < tests/safety/reject_span_global_two.tl => tests/safety/reject_span_global_two.out
+!1 check0 < tests/safety/reject_span_global_two.tl => tests/safety/reject_span_global_two.report
+!1 build0 < tests/safety/reject_span_global_reset.tl => tests/safety/reject_span_global_reset.out
+!1 check0 < tests/safety/reject_span_global_reset.tl => tests/safety/reject_span_global_reset.report
+build0 < tests/safety/ok_span_global.tl
+check0 < tests/safety/ok_span_global.tl => tests/safety/ok_span_global.report
 # Word spans checked: under @span(p, n * K) the word p + i * K' (K' <= K)
 # with i < n is inside, and a getter's @span(return, n * K) keeps K at the
 # call; a word past the scale, i <= n, or a 4n-byte getter result given to

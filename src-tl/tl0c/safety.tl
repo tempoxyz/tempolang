@@ -5741,6 +5741,7 @@ fn sf_check() -> u64 {
     pu_compute();
     ow_check();
     rg_scan_addr();
+    rg_gspans();
     ef_check();
     cy_check();
     sf_once_reach();

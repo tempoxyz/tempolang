@@ -360,6 +360,16 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
+    if sf_loc[n] == 3 {
+        // A span global (rg_gspans) the interval prover knows nonzero.
+        let k = rg_gsp[n];
+        if k != 0 && sf_vlo[n] != 0 && k <= SF_ADDR_TOP {
+            rg_xk = RG_AVAIL;
+            rg_xv = k;
+            rg_xl = 0;
+        }
+        return 0;
+    }
     if sf_loc[n] != 0 {
         if rg_fep[n] == rg_ep && rg_ep != 0 {
             rg_xk = rg_fk[n];
@@ -1470,3 +1480,283 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
 }
 
 @legacy;
+
+// ---- span-carrying globals ----
+// A scalar u64 global g whose every assignment in the program is "g = A;",
+// A one of mmap(K) or arena_alloc(K) (K a literal or a constant), a call
+// of a function whose @span(return, ...) gives K bytes for its arguments
+// (a constant length, or a length parameter passed a literal or constant
+// times its scale), 0, or another such global of the same K; that has no
+// nonzero initializer, no local, parameter or field of its name, and is
+// never an argument of mprotect, call2 or a syscall6 whose number is not
+// a literal or constant other than mmap, mprotect, munmap, mremap and
+// madvise (9, 10, 11, 25, 28): g is 0 or the base of K mapped bytes, and
+// nothing unmaps them (mmap and arena_alloc trap rather than return an
+// error). Where the interval prover knows g >= 1 (a guard
+// "if g == 0 { return ...; }"), g's value has K bytes (rg_name).
+var rg_gsp: [u64; SYM_CAP];
+// Per symbol: 1 not a candidate (a local, parameter or field of its name,
+// a nonzero initializer, an unmapping syscall's argument, another
+// assignment), 0 still a candidate.
+var rg_gbad: [u8; SYM_CAP];
+// Per symbol: a local, parameter or field of the name somewhere, so a
+// constant of the name is not read as one.
+var rg_gshd: [u8; SYM_CAP];
+var rg_gval: u64;
+
+@total fn rg_gcand(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if gv_def[s] == 0 || cn_def[s] != 0 {
+        return 0;
+    }
+    let ty = gv_ty[s];
+    if ty >= MAX_TY {
+        fail_at(1, 0);
+    }
+    return ty_kind[ty] == TYK_U64;
+}
+
+// The literal or unshadowed constant at token t, in rg_gval.
+@total fn rg_gnum(t: u64) -> u64 {
+    if sf_tk(t) == TK_NUM {
+        rg_gval = sf_tv(t);
+        return 1;
+    }
+    if sf_tk(t) != TK_IDENT {
+        return 0;
+    }
+    let s = sf_ts(t);
+    if cn_def[s] == 0 || rg_gshd[s] != 0 {
+        return 0;
+    }
+    rg_gval = cn_val[s];
+    return 1;
+}
+
+// The span "g = A;" gives g, A at tokens a.. ending at its ';': K >= 1
+// for an allocation, 0 for the literal 0, SF_NONE for anything else, and
+// for another global h, SF_NONE - 1 - h's symbol... returned through
+// rg_gdep (h + 1, else 0).
+var rg_gdep: u64;
+fn rg_grhs(a: u64) -> u64 {
+    rg_gdep = 0;
+    if a >= MAX_TOK - 4 {
+        return SF_NONE;
+    }
+    if sf_tk(a) == TK_NUM && sf_tv(a) == 0 && sf_isp(a + 1, P_SEMI) {
+        return 0;
+    }
+    if sf_tk(a) != TK_IDENT {
+        return SF_NONE;
+    }
+    let f = sf_ts(a);
+    if sf_isp(a + 1, P_SEMI) {
+        if rg_gcand(f) && rg_gshd[f] == 0 {
+            rg_gdep = f + 1;
+            return 0;
+        }
+        return SF_NONE;
+    }
+    if !sf_isp(a + 1, P_LP) {
+        return SF_NONE;
+    }
+    let e = sf_match(a + 1);
+    if e >= MAX_TOK - 1 || !sf_isp(e + 1, P_SEMI) {
+        return SF_NONE;
+    }
+    let k = 0;
+    if f == S_MMAP || f == S_ARENA {
+        if e != a + 3 || rg_gnum(a + 2) == 0 {
+            return SF_NONE;
+        }
+        k = rg_gval;
+    } else if sf_user(f) && sf_fi[f] != 0 {
+        let j = sf_fn_of(f);
+        let rk = rg_rspan(j);
+        if rk == 1 {
+            k = rg_sc;
+        } else if rk == 2 {
+            // Argument rg_sc: one literal or constant token.
+            let want = rg_sc;
+            let sc = rg_ss;
+            let t = a + 2;
+            let ix = 0;
+            let found = 0;
+            while t < e fuel MAX_TOK {
+                if ix == want {
+                    if sf_isp(t + 1, P_COMMA) || t + 1 == e {
+                        if rg_gnum(t) {
+                            found = 1;
+                        }
+                    }
+                    t = e;
+                } else if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
+                    t = sf_match(t) + 1;
+                } else {
+                    if sf_isp(t, P_COMMA) {
+                        if ix >= T0_U64_MAX {
+                            fail_at(1, 0);
+                        }
+                        ix = ix + 1;
+                    }
+                    t = t + 1;
+                }
+            }
+            if found == 0 || sc == 0 || sc > RG_SMAX || rg_gval > SF_ADDR_TOP / sc {
+                return SF_NONE;
+            }
+            k = rg_gval * sc;
+        } else {
+            return SF_NONE;
+        }
+    } else {
+        return SF_NONE;
+    }
+    if k == 0 || k > SF_ADDR_TOP {
+        return SF_NONE;
+    }
+    return k;
+}
+
+// Whether the syscall6 at token t (its name) may unmap or remap memory.
+fn rg_gsys_bad(t: u64) -> u64 {
+    if t >= MAX_TOK - 2 {
+        return 1;
+    }
+    if rg_gnum(t + 2) == 0 || !(sf_isp(t + 3, P_COMMA) || sf_isp(t + 3, P_RP)) {
+        return 1;
+    }
+    let v = rg_gval;
+    return v == 9 || v == 10 || v == 11 || v == 25 || v == 28;
+}
+
+// Once per program, after sf_graph and before the walks.
+fn rg_gspans() -> u64 {
+    let n = t0_n_tok;
+    if n > MAX_TOK {
+        fail_at(1, 0);
+    }
+    // Names of locals, parameters and fields.
+    let t = 1;
+    while t + 1 < n fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT && !sf_isp(t - 1, P_DOT) {
+            let s = sf_ts(t);
+            if sf_iskw(t - 1, S_LET) || (sf_isp(t + 1, P_COLON) && !sf_iskw(t - 1, S_VAR)) {
+                rg_gshd[s] = 1;
+                rg_gbad[s] = 1;
+            }
+        }
+        t = t + 1;
+    }
+    // Initializers and unmapping calls.
+    t = 1;
+    while t + 6 < n fuel MAX_TOK {
+        if sf_iskw(t - 1, S_VAR) && sf_tk(t) == TK_IDENT && sf_isp(t + 3, P_EQ) {
+            let s = sf_ts(t);
+            if !(sf_tk(t + 4) == TK_NUM && sf_tv(t + 4) == 0 && sf_isp(t + 5, P_SEMI)) {
+                rg_gbad[s] = 1;
+            }
+        }
+        if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) {
+            let f = sf_ts(t);
+            let bad = f == S_MPROTECT || f == S_CALL2 || f == S_BUFADDR;
+            if f == S_SYSCALL6 && rg_gsys_bad(t) {
+                bad = 1;
+            }
+            if bad {
+                let e = sf_match(t + 1);
+                let u = t + 2;
+                while u < e fuel MAX_TOK {
+                    if sf_tk(u) == TK_IDENT {
+                        rg_gbad[sf_ts(u)] = 1;
+                    }
+                    u = u + 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    // Assignments, until no K changes: a global's K comes from its
+    // allocations and the globals it is assigned from.
+    let round = 0;
+    let more = 1;
+    while more && round < 64 fuel 64 {
+        more = 0;
+        round = round + 1;
+        t = 1;
+        while t + 2 < n fuel MAX_TOK {
+            if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
+                let s = sf_ts(t);
+                if rg_gcand(s) && rg_gbad[s] == 0 {
+                    let k = rg_grhs(t + 2);
+                    if rg_gdep != 0 {
+                        let h = rg_gdep - 1;
+                        if h >= SYM_CAP {
+                            fail_at(1, 0);
+                        }
+                        if rg_gbad[h] != 0 {
+                            k = SF_NONE;
+                        } else {
+                            k = rg_gsp[h];
+                        }
+                    }
+                    if k == SF_NONE {
+                        rg_gbad[s] = 1;
+                        rg_gsp[s] = 0;
+                        more = 1;
+                    } else if k != 0 {
+                        if rg_gsp[s] == 0 {
+                            rg_gsp[s] = k;
+                            more = 1;
+                        } else if rg_gsp[s] != k {
+                            rg_gbad[s] = 1;
+                            rg_gsp[s] = 0;
+                            more = 1;
+                        }
+                    }
+                }
+            }
+            t = t + 1;
+        }
+    }
+    // A global assigned from one with no K yet (a cycle with no
+    // allocation, or one stopped by the round limit) has none.
+    more = 1;
+    round = 0;
+    while more && round < 64 fuel 64 {
+        more = 0;
+        round = round + 1;
+        t = 1;
+        while t + 2 < n fuel MAX_TOK {
+            if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
+                let s = sf_ts(t);
+                if rg_gcand(s) && rg_gbad[s] == 0 {
+                    rg_grhs(t + 2);
+                    if rg_gdep != 0 {
+                        let h = rg_gdep - 1;
+                        if h >= SYM_CAP {
+                            fail_at(1, 0);
+                        }
+                        if rg_gbad[h] != 0 || rg_gsp[h] == 0 || rg_gsp[h] != rg_gsp[s] {
+                            rg_gbad[s] = 1;
+                            rg_gsp[s] = 0;
+                            more = 1;
+                        }
+                    }
+                }
+            }
+            t = t + 1;
+        }
+    }
+    if more {
+        // Did not settle: keep no global's span.
+        let s = 0;
+        while s < SYM_CAP fuel SYM_CAP {
+            rg_gsp[s] = 0;
+            s = s + 1;
+        }
+    }
+    return 0;
+}
