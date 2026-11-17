@@ -15,6 +15,11 @@
 //   migrate_transfer_policy_id    one iteration of migrate_transfer_policy_ids' loop
 //   set_token_transfer_policy     set_token_transfer_policy (pub(crate): TIP-20's
 //                                 change_transfer_policy_id and initialize call it)
+//   token_policy_id               TIP20Token::transfer_policy_id (tip20/mod.rs): the
+//                                 effective policy every transfer, mint, fee and
+//                                 DEX check asks, into view_out
+//   token_transfer_policy_id      token_transfer_policy_id (the tokenTransferPolicyId
+//                                 view): isSet into auth_out, the id into view_out
 //
 // Conventions (as tip20.tl): sender is msg.sender; checks in the reference's
 // order; events are not state; extern state is read-only input the registry
@@ -89,7 +94,7 @@ state recv_recovery_address: map[address] address;
 state binding_policy_id: map[address] u256;
 state binding_is_set: map[address] bool;
 
-// What the last is_authorized_as answered (a ghost cell).
+// What the last is_authorized_as answered, or tokenTransferPolicyId's isSet (a ghost cell).
 state auth_out: bool;
 // What the last view answered: view_out its first word, admin_out policyData's admin (ghost cells).
 state view_out: u256;
@@ -109,6 +114,8 @@ extern legacy_transfer_policy_id: map[address] u256;
 extern pre_t2: bool;
 // Before T6.
 extern pre_t6: bool;
+// Before T9 (no registry-owned token bindings).
+extern pre_t9: bool;
 
 invariant counter_bound: policy_id_counter <= 18446744073709551615;
 // A compound policy's sub-policy ids are u64 policy ids (create_compound_policy
@@ -311,6 +318,29 @@ op migrate_transfer_policy_id(sender: address, token: address) {
 op set_token_transfer_policy(token: address, policy_id: u64) {
     binding_policy_id[token] = policy_id;
     binding_is_set[token] = true;
+}
+
+// TIP20Token::transfer_policy_id: from T9 the registry's binding when set,
+// else the token's own (legacy) slot; the binding word is read first.
+op token_policy_id(token: address) {
+    if !pre_t9 && binding_is_set[token] {
+        view_out = binding_policy_id[token];
+    } else {
+        view_out = legacy_transfer_policy_id[token];
+    }
+}
+
+// tokenTransferPolicyId(token) (T9+): a TIP-20 token's binding, or its
+// legacy slot while unbound, with isSet into auth_out.
+op token_transfer_policy_id(token: address) {
+    require factory_is_tip20[token] else InvalidToken;
+    if binding_is_set[token] {
+        auth_out = true;
+        view_out = binding_policy_id[token];
+    } else {
+        auth_out = false;
+        view_out = legacy_transfer_policy_id[token];
+    }
 }
 
 // --- authorization (is_authorized_as, TIP-1015) ------------------------------
@@ -667,15 +697,17 @@ node slot binding_is_set = 4 field 23 1;
 node input is_virtual;
 node input invalid_recovery_authority;
 node input factory_is_tip20;
-node input legacy_transfer_policy_id;
+node slot legacy_transfer_policy_id = 7 field 4 8 account;
 node fork_before pre_t2 = T2;
 node fork_before pre_t6 = T6;
+node fork_before pre_t9 = T9;
 node ghost auth_out;
 node ghost view_out;
 node ghost admin_out;
 node ghost created_out;
 node fresh create_compound_policy;
 node entry is_authorized_as metered returns auth_out;
+node entry token_policy_id metered returns view_out;
 node event set_policy_admin = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (policy_id, sender, admin);
 node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756fa3a1a8853a98132e7f4c5a6 (policy_id, sender, account) allowed;
 node event modify_policy_blacklist = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (policy_id, sender, account) restricted;
@@ -689,6 +721,7 @@ node abi policy_exists = 0x330f5637 returns view_out;
 node abi policy_data = 0x50214329 returns view_out admin_out;
 node abi compound_policy_data = 0xb6266019 since T2 returns view_out compound_recipient(policy_id) compound_mint_recipient(policy_id);
 node abi create_compound_policy = 0x5da414ee caller sender mut since T2 returns created_out;
+node abi token_transfer_policy_id = 0x23143aff since T9 host np_403_tip20 returns auth_out view_out;
 node revert PolicyNotFound = 0x720caa4f;
 node revert Unauthorized = 0x82b42900;
 node revert VirtualAddressNotAllowed = 0x83d22f77;
@@ -697,4 +730,5 @@ node revert IncompatiblePolicyType = 0xf1011ef5;
 node revert PolicyNotSimple = 0x7d1fd1a1;
 node revert InvalidReceivePolicyType = 0x83fbd1c6;
 node revert InvalidRecoveryAuthority = 0x9f78d2e3;
+node revert InvalidToken = 0xc1ab6dc1;
 node revert UnderOverflow = panic 0x11;

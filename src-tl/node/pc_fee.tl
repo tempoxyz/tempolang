@@ -189,11 +189,11 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
         return r;
     }
     if gas_tempo >= Fork.T8 {
-        r = np_policy_id(ut);
+        r = tlg_tip403_registry_do_token_policy_id(ut);
         if r != NP_OK {
             return r;
         }
-        let pid = np_pid;
+        let pid = tlg_tip403_registry_rd_view_out;
         r = fe_auth1(pid, caller20, NP_ROLE_SENDER);
         if r != NP_OK {
             return r;
@@ -206,11 +206,11 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        r = np_policy_id(vt);
+        r = tlg_tip403_registry_do_token_policy_id(vt);
         if r != NP_OK {
             return r;
         }
-        r = fe_auth1(np_pid, to20, NP_ROLE_RECIPIENT);
+        r = fe_auth1(tlg_tip403_registry_rd_view_out, to20, NP_ROLE_RECIPIENT);
         if r != NP_OK {
             return r;
         }
@@ -717,19 +717,19 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
         return r;
     }
     if gas_tempo >= Fork.T8 {
-        r = np_policy_id(ut);
+        r = tlg_tip403_registry_do_token_policy_id(ut);
         if r != NP_OK {
             return r;
         }
-        r = fe_auth1(np_pid, caller20, NP_ROLE_SENDER);
+        r = fe_auth1(tlg_tip403_registry_rd_view_out, caller20, NP_ROLE_SENDER);
         if r != NP_OK {
             return r;
         }
-        r = np_policy_id(vt);
+        r = tlg_tip403_registry_do_token_policy_id(vt);
         if r != NP_OK {
             return r;
         }
-        r = fe_auth1(np_pid, caller20, NP_ROLE_SENDER);
+        r = fe_auth1(tlg_tip403_registry_rd_view_out, caller20, NP_ROLE_SENDER);
         if r != NP_OK {
             return r;
         }

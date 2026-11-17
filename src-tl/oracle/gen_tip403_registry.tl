@@ -34,12 +34,12 @@
 // tl side right after a CELLS reply, so they are the reference's.
 
 const GT_X = 65548;
-const GT_MSG_LEN = 396;
-const GT_N_OPS = 14;
+const GT_MSG_LEN = 435;
+const GT_N_OPS = 16;
 const GT_CAP = 24;
 const GT_OPEN = 8;
 
-var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacyis_authorized_asget_policy_id_counterpolicy_existspolicy_datacompound_policy_data";
+var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacyis_authorized_asget_policy_id_counterpolicy_existspolicy_datacompound_policy_datatoken_policy_idtoken_transfer_policy_id";
 var gt_op: [u64; GT_N_OPS];
 var gt_wt: [u64; GT_N_OPS];
 var gt_ready: u64;
@@ -127,9 +127,9 @@ fn gen_tip403_registry_init() -> u64 {
         gt_op[3] = gt_find_op(62, 16);
         gt_wt[3] = 3;
         gt_op[4] = gt_find_op(78, 23);
-        gt_wt[4] = 4;
+        gt_wt[4] = 3;
         gt_op[5] = gt_find_op(101, 23);
-        gt_wt[5] = 4;
+        gt_wt[5] = 3;
         gt_op[6] = gt_find_op(124, 18);
         gt_wt[6] = 4;
         gt_op[7] = gt_find_op(142, 26);
@@ -146,6 +146,10 @@ fn gen_tip403_registry_init() -> u64 {
         gt_wt[12] = 2;
         gt_op[13] = gt_find_op(376, 20);
         gt_wt[13] = 2;
+        gt_op[14] = gt_find_op(396, 15);
+        gt_wt[14] = 1;
+        gt_op[15] = gt_find_op(411, 24);
+        gt_wt[15] = 1;
         gt_st_counter = gt_find_state(193, 17);
         gt_st_admin = gt_find_state(210, 12);
         gt_ready = 1;
@@ -467,6 +471,18 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
         lv_wcopy(lv_arg(0), gt_pol(gt_id()));
         lv_wcopy(lv_arg(1), gt_any());
         lv_wsmall(lv_arg(2), 1 + lv_below(4));
+    } else if k == 14 {
+        // token_policy_id(token): a TIP-20 (pathUSD or a token), as every
+        // transfer, mint, fee and DEX check asks it.
+        lv_wcopy(lv_arg(0), gt_addr(7 + lv_below(4)));
+    } else if k == 15 {
+        // token_transfer_policy_id(token): a TIP-20, else any address
+        // (InvalidToken).
+        let t = gt_addr(7 + lv_below(4));
+        if lv_below(4) == 0 {
+            t = gt_any();
+        }
+        lv_wcopy(lv_arg(0), t);
     } else if k > 10 {
         // policy_exists, policy_data, compound_policy_data(policy_id);
         // get_policy_id_counter takes no argument.

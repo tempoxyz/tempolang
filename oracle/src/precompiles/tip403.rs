@@ -18,7 +18,7 @@
 //! invalid_recovery_authority (is_precompile at the fork, or virtual, as
 //! set_receive_policy tests it), factory_is_tip20 (TIP20Factory::is_tip20)
 //! legacy_transfer_policy_id (the token's own transfer_policy_id slot,
-//! which legacy_transfer_policy_id reads) and pre_t2 (the fork).
+//! which legacy_transfer_policy_id reads) and pre_t2, pre_t6, pre_t9 (the forks).
 //!
 //! Entry points: the public mod.rs functions; migrate_transfer_policy_id is
 //! migrate_transfer_policy_ids with one token; set_token_transfer_policy is
@@ -248,6 +248,7 @@ impl Harness for Tip403 {
                     match prog.states[k.0 as usize].name.as_str() {
                         "pre_t2" => tl_bool(!spec.is_t2()),
                         "pre_t6" => tl_bool(!spec.is_t6()),
+                        "pre_t9" => tl_bool(!spec.is_t9()),
                         "is_virtual" => tl_bool(a.is_virtual()),
                         "invalid_recovery_authority" => tl_bool(a.is_precompile(spec) || a.is_virtual()),
                         "factory_is_tip20" => tl_bool(factory.is_tip20(a).expect("isTIP20")),
@@ -351,6 +352,28 @@ impl Harness for Tip403 {
                 if name == "policy_data" {
                     self.admin = got.1;
                 }
+            }
+            return r;
+        }
+        if name == "token_policy_id" || name == "token_transfer_policy_id" {
+            // TIP20Token::transfer_policy_id (every transfer, mint, fee and
+            // DEX check: the view_out ghost) and tokenTransferPolicyId
+            // (isSet into auth_out too).
+            let token = tl_addr(a[0]);
+            let mut got = (false, 0u64);
+            let r = call_ref(&mut self.storage, || {
+                got = if name == "token_policy_id" {
+                    (self.out, TIP20Token::from_address(token).expect("token_policy_id: a TIP-20").transfer_policy_id()?)
+                } else {
+                    let d = TIP403Registry::new()
+                        .token_transfer_policy_id(ITIP403Registry::tokenTransferPolicyIdCall { token })?;
+                    (d.isSet, d.policyId)
+                };
+                Ok(())
+            });
+            if r.is_ok() {
+                self.out = got.0;
+                self.view = U256::from(got.1);
             }
             return r;
         }

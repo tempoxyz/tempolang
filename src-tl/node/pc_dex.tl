@@ -326,11 +326,11 @@ fn dx_not_paused(tok20: u64) -> u64 {
 
 // ensure_transfer_authorized(from, to) on tok (TIP-1015 directional, T2+).
 fn dx_authorized(tok20: u64, from20: u64, to20: u64) -> u64 {
-    let r = np_policy_id(tok20);
+    let r = tlg_tip403_registry_do_token_policy_id(tok20);
     if r != NP_OK {
         return r;
     }
-    let pid = np_pid;
+    let pid = tlg_tip403_registry_rd_view_out;
     r = tlg_tip403_registry_do_is_authorized_as(pid, from20, NP_ROLE_SENDER);
     if r != NP_OK {
         return r;
@@ -3346,11 +3346,11 @@ fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
     if np_is_tip20(tok20) == 0 {
         return dx_rev(E_INVALID_TOKEN_T20);
     }
-    let r = np_policy_id(tok20);
+    let r = tlg_tip403_registry_do_token_policy_id(tok20);
     if r != NP_OK {
         return r;
     }
-    r = tlg_tip403_registry_do_is_authorized_as(np_pid, user20, role);
+    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, user20, role);
     if r == NP_REV && np_out_len >= 4 {
         let sel = np_be(np_o(), 4);
         let lookup = 0;
