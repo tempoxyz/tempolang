@@ -507,9 +507,6 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0xa2d3044f {
         return np_403_create(caller20, inp, n, 1);   // createPolicyWithAccounts
     }
-    if sel == 0x5da414ee {
-        return np_403_create_compound(caller20, inp, n);
-    }
     if sel == 0xdda03d86 { return gd_set_recv(caller20, inp, n); }   // pc_guard.tl
     if sel == 0xe111e611 { return gd_recv_view(inp, n); }
     if sel == 0xb72b0c59 { return gd_validate_view(inp, n); }
@@ -521,7 +518,7 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
 @total fn np_403_since(sel: u64) -> u64 {
     if sel == 0x55a1179e { return Fork.T0; }
     if sel == 0xca5d55f6 || sel == 0xa2d3044f || sel == 0x25f7d376 || sel == 0x71ec67a3 || sel == 0xc62b27d4 { return Fork.T0; }
-    if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 || sel == 0x5da414ee { return Fork.T2; }
+    if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 { return Fork.T2; }
     if sel == 0xe111e611 || sel == 0xb72b0c59 || sel == 0xdda03d86 { return Fork.T6; }
     if sel == 0x23143aff || sel == 0xa783dc99 { return Fork.T9; }
     return 0;
@@ -611,118 +608,6 @@ fn np_403_migrate(inp: u64, n: u64) -> u64 {
         migrated = migrated + 1;
     }
     return np_ret64(migrated);
-}
-
-// validate_simple_policy(pid).
-fn np_403_valid_simple(pid: u64) -> u64 {
-    if pid < 2 {
-        return NP_OK;
-    }
-    let r = np_403_counter();
-    if r != NP_OK {
-        return r;
-    }
-    if pid >= np_pid {
-        return np_rev(0x720caa4f);           // PolicyNotFound()
-    }
-    let d = np_pb(59);
-    r = np_policy_data(pid, d);
-    if r != NP_OK {
-        return r;
-    }
-    if load8(d + 31) > 1 {
-        return np_rev(0x7d1fd1a1);           // PolicyNotSimple()
-    }
-    return NP_OK;
-}
-
-var np_t_ccp: u64;     // CompoundPolicyCreated(uint64,address,uint64,uint64,uint64)
-
-// np_t_ccp and the constants made with it, on first use.
-@once fn np_t_ccp_once() -> u64 {
-    if np_t_ccp == 0 {
-        np_t_ccp = np_c32(0x6e054cdd4e9405e9, 0x7868ec27e55ca41e, 0xe66a481d8cbab2f0, 0x283a87a6727a9ab6);
-        
-    }
-    return 0;
-}
-
-// createCompoundPolicy(sender, recipient, mintRecipient) -> uint64 (T2+):
-// each a built-in or existing simple policy; counter++; policy_records[id]
-// = { base { COMPOUND, 0 }, compound { ids } } (both slots, each group
-// loaded first before T4); CompoundPolicyCreated. Mainnet: first succeeds
-// at 22034324 (two calls before T2 at 10832073 revert as unknown).
-fn np_403_create_compound(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 3) == 0 || np_arg_u64(inp, 0) == 0 || np_arg_u64(inp, 1) == 0 || np_arg_u64(inp, 2) == 0 {
-        return np_rev_empty();
-    }
-    let ms = np_mut();
-    if ms != NP_OK {
-        return ms;
-    }
-    let ids = np_pb(60);
-    hd_zero(ids, 32);
-    hd_copy(ids + 24, wadd(np_arg(inp, 0), 24), 8);
-    hd_copy(ids + 16, wadd(np_arg(inp, 1), 24), 8);
-    hd_copy(ids + 8, wadd(np_arg(inp, 2), 24), 8);
-    let i = 0;
-    while i < 3 fuel 3 {
-        let r = np_403_valid_simple(np_be(wadd(np_arg(inp, i), 24), 8));
-        if r != NP_OK {
-            return r;
-        }
-        i = i + 1;
-    }
-    let r2 = np_403_counter();
-    if r2 != NP_OK {
-        return r2;
-    }
-    let pid = np_pid;
-    let k = np_pb(55);
-    np_u64_32(k, 0);
-    let v = np_pb(56);
-    np_u64_32(v, pid + 1);
-    r2 = np_sstore(np_a_403, k, v);
-    if r2 != NP_OK {
-        return r2;
-    }
-    let d = np_pb(57);
-    hd_zero(d, 32);
-    store8(d + 31, 2);
-    let kb = np_pb(58);
-    np_403_base_slot(kb, pid);
-    r2 = np_group_load(np_a_403, kb);
-    if r2 != NP_OK {
-        return r2;
-    }
-    r2 = np_sstore(np_a_403, kb, d);
-    if r2 != NP_OK {
-        return r2;
-    }
-    np_slot_add(kb, kb, 1);
-    r2 = np_group_load(np_a_403, kb);
-    if r2 != NP_OK {
-        return r2;
-    }
-    r2 = np_sstore(np_a_403, kb, ids);
-    if r2 != NP_OK {
-        return r2;
-    }
-    np_t_ccp_once();
-    let tp = np_ev;
-    hd_copy(tp, np_t_ccp, 32);
-    hd_zero(tp + 32, 64);
-    np_u64_32(tp + 32, pid);
-    hd_copy(tp + 76, caller20, 20);
-    let evd = np_evd;
-    np_u64_32(evd, np_be(ids + 24, 8));
-    np_u64_32(evd + 32, np_be(ids + 16, 8));
-    np_u64_32(evd + 64, np_be(ids + 8, 8));
-    r2 = np_emit(np_a_403, 3, tp, evd, 96);
-    if r2 != NP_OK {
-        return r2;
-    }
-    return np_ret64(pid);
 }
 
 // ---- ZoneFactory 0x5af2.. (zone_factory/, T10+) ---------------------------

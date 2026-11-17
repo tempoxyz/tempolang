@@ -94,6 +94,8 @@ state auth_out: bool;
 // What the last view answered: view_out its first word, admin_out policyData's admin (ghost cells).
 state view_out: u256;
 state admin_out: address;
+// The id the last create op made (a ghost cell).
+state created_out: u256;
 
 // TempoAddressExt::is_virtual (TIP-1022), from T3 (before it no address is
 // treated as virtual).
@@ -152,35 +154,55 @@ op create_policy_with_accounts(sender: address, admin: address, requested_type: 
     }
 }
 
-// validate_simple_policy for each sub-policy, then a COMPOUND record with no admin.
+// validate_simple_policy for each sub-policy (a builtin passes; else the
+// counter, the base word, and get_policy_data's second counter read when the
+// word is all zero, which cannot fail: so the type check comes first here,
+// the same errors in the same order), then policy_id_counter() once more
+// (the if's condition, which gen0 reuses in the branches), the COMPOUND
+// record (base word, then compound word, each flushed whole) with no admin
+// and the counter write. The new id is the ghost created_out. T2+ only.
+// Fresh (node fresh below): each validation reads its sub-policy's word
+// again, as each runs its own get_policy_data (a sub-policy named twice is
+// loaded twice).
 op create_compound_policy(sender: address, sender_policy_id: u64, recipient_policy_id: u64, mint_recipient_policy_id: u64) {
     if sender_policy_id >= FIRST_POLICY_ID {
         require sender_policy_id < policy_id_counter else PolicyNotFound;
         require policy_type[sender_policy_id] <= BLACKLIST else PolicyNotSimple;
+        if policy_type[sender_policy_id] == WHITELIST && policy_admin[sender_policy_id] == ZERO {
+            require sender_policy_id < policy_id_counter else PolicyNotFound;
+        }
     }
     if recipient_policy_id >= FIRST_POLICY_ID {
         require recipient_policy_id < policy_id_counter else PolicyNotFound;
         require policy_type[recipient_policy_id] <= BLACKLIST else PolicyNotSimple;
+        if policy_type[recipient_policy_id] == WHITELIST && policy_admin[recipient_policy_id] == ZERO {
+            require recipient_policy_id < policy_id_counter else PolicyNotFound;
+        }
     }
     if mint_recipient_policy_id >= FIRST_POLICY_ID {
         require mint_recipient_policy_id < policy_id_counter else PolicyNotFound;
         require policy_type[mint_recipient_policy_id] <= BLACKLIST else PolicyNotSimple;
+        if policy_type[mint_recipient_policy_id] == WHITELIST && policy_admin[mint_recipient_policy_id] == ZERO {
+            require mint_recipient_policy_id < policy_id_counter else PolicyNotFound;
+        }
     }
     if policy_id_counter < FIRST_POLICY_ID {
+        policy_id_counter = 3;
         policy_type[FIRST_POLICY_ID] = COMPOUND;
         policy_admin[FIRST_POLICY_ID] = ZERO;
         compound_sender[FIRST_POLICY_ID] = sender_policy_id;
         compound_recipient[FIRST_POLICY_ID] = recipient_policy_id;
         compound_mint_recipient[FIRST_POLICY_ID] = mint_recipient_policy_id;
-        policy_id_counter = 3;
+        created_out = FIRST_POLICY_ID;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
+        created_out = policy_id_counter;
         policy_type[policy_id_counter] = COMPOUND;
         policy_admin[policy_id_counter] = ZERO;
         compound_sender[policy_id_counter] = sender_policy_id;
         compound_recipient[policy_id_counter] = recipient_policy_id;
         compound_mint_recipient[policy_id_counter] = mint_recipient_policy_id;
-        policy_id_counter += 1;
+        policy_id_counter = policy_id_counter + 1;
     }
 }
 
@@ -651,10 +673,13 @@ node fork_before pre_t6 = T6;
 node ghost auth_out;
 node ghost view_out;
 node ghost admin_out;
+node ghost created_out;
+node fresh create_compound_policy;
 node entry is_authorized_as metered returns auth_out;
 node event set_policy_admin = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (policy_id, sender, admin);
 node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756fa3a1a8853a98132e7f4c5a6 (policy_id, sender, account) allowed;
 node event modify_policy_blacklist = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (policy_id, sender, account) restricted;
+node event create_compound_policy = 0x6e054cdd4e9405e97868ec27e55ca41ee66a481d8cbab2f0283a87a6727a9ab6 (created_out, sender) sender_policy_id, recipient_policy_id, mint_recipient_policy_id;
 node abi_group PA_TIP403 else np_tip403_rest;
 node abi set_policy_admin = 0x25f7d376 caller sender mut;
 node abi modify_policy_whitelist = 0x71ec67a3 caller sender arg allowed bool mut host np_403_host;
@@ -663,6 +688,7 @@ node abi get_policy_id_counter = 0x3cc32f9c returns view_out;
 node abi policy_exists = 0x330f5637 returns view_out;
 node abi policy_data = 0x50214329 returns view_out admin_out;
 node abi compound_policy_data = 0xb6266019 since T2 returns view_out compound_recipient(policy_id) compound_mint_recipient(policy_id);
+node abi create_compound_policy = 0x5da414ee caller sender mut since T2 returns created_out;
 node revert PolicyNotFound = 0x720caa4f;
 node revert Unauthorized = 0x82b42900;
 node revert VirtualAddressNotAllowed = 0x83d22f77;

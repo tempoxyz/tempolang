@@ -138,13 +138,16 @@ pub struct Tip403 {
     /// (its first word, and policyData's admin).
     pub view: U256,
     pub admin: Address,
+    /// The ghost cell created_out: the id the last create_compound_policy
+    /// made.
+    pub created: u64,
 }
 
 impl Tip403 {
     pub fn new(seed: u64) -> Self {
         let episode = seed;
         let (storage, tokens) = genesis(episode);
-        Tip403 { storage, tokens, u: universe(&tokens), episode, out: false, view: U256::ZERO, admin: Address::ZERO }
+        Tip403 { storage, tokens, u: universe(&tokens), episode, out: false, view: U256::ZERO, admin: Address::ZERO, created: 0 }
     }
 }
 
@@ -221,13 +224,14 @@ impl Harness for Tip403 {
         StorageCtx::enter(&mut self.storage, || {
             let counter = stored_counter();
             let out = self.out;
-            let (view, admin) = (self.view, self.admin);
+            let (view, admin, created) = (self.view, self.admin, self.created);
             cells
                 .iter()
                 .map(|c| match prog.states[c.0 as usize].name.as_str() {
                     "auth_out" => tl_bool(out),
                     "view_out" => w(view),
                     "admin_out" => w(U256::from_be_slice(admin.as_slice())),
+                    "created_out" => w(U256::from(created)),
                     n => cell(n, c.1, c.2, counter),
                 })
                 .collect()
@@ -350,6 +354,27 @@ impl Harness for Tip403 {
             }
             return r;
         }
+        if name == "create_compound_policy" {
+            // its new id into the ghost created_out when it succeeds
+            let mut got = 0u64;
+            let (sp, rp, mp) = (tl_u64(a[1]), tl_u64(a[2]), tl_u64(a[3]));
+            let sender = tl_addr(a[0]);
+            let r = call_ref(&mut self.storage, || {
+                got = TIP403Registry::new().create_compound_policy(
+                    sender,
+                    ITIP403Registry::createCompoundPolicyCall {
+                        senderPolicyId: sp,
+                        recipientPolicyId: rp,
+                        mintRecipientPolicyId: mp,
+                    },
+                )?;
+                Ok(())
+            });
+            if r.is_ok() {
+                self.created = got;
+            }
+            return r;
+        }
         let name = name.to_string();
         let a = a.to_vec();
         call_ref(&mut self.storage, move || {
@@ -369,16 +394,6 @@ impl Harness for Tip403 {
                             admin: ad(1),
                             policyType: policy_type(a[2]),
                             accounts: vec![ad(3)],
-                        },
-                    )
-                    .map(|_| ()),
-                "create_compound_policy" => reg
-                    .create_compound_policy(
-                        ad(0),
-                        I::createCompoundPolicyCall {
-                            senderPolicyId: id(1),
-                            recipientPolicyId: id(2),
-                            mintRecipientPolicyId: id(3),
                         },
                     )
                     .map(|_| ()),
