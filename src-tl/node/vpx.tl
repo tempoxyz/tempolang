@@ -275,7 +275,7 @@ fn vpx_stop() -> u64 {
         }
         w = w + 1;
     }
-    vpl_ovl_mirror(0, 0, 0, 0, 0);
+    ovl_mirror(0, 0, 0, 0, 0);
     imp_px_pool = 0;
     imp_px_pub = 0;
     vpx_on = 0;
@@ -325,7 +325,7 @@ fn vpx_start() -> u64 {
         imp_px_vpx = 0;
         return 0;
     }
-    vpl_ovl_mirror(vpx_log, VPX_LOG, vpx_ctl, vpx_at(c, 4096, 64), vpx_n);
+    ovl_mirror(vpx_log, VPX_LOG, vpx_ctl, vpx_at(c, 4096, 64), vpx_n);
     imp_px_pool = 1;
     vpx_on = 1;
     return 1;
@@ -673,7 +673,7 @@ fn vpx_w_build(w: u64) -> u64 {
 
 fn vpx_worker(w: u64) -> u64 {
     if_txquiet = 1;
-    vpl_ovl_mirror(0, 0, 0, 0, 0);
+    ovl_mirror(0, 0, 0, 0, 0);
     imp_px_role = w + 1;
     imp_px_pool = 0;
     vpx_rd = 0;
@@ -768,7 +768,6 @@ fn vpx_worker(w: u64) -> u64 {
 
 // ---- calls into files not checked yet ----
 @trusted("node/state_full.tl's ovl_mirror_init (@legacy, not checked yet)") fn vpl_ovl_mirror_init() -> u64 { return ovl_mirror_init(); }
-@trusted("node/state_full.tl's ovl_mirror (@legacy, not checked yet)") fn vpl_ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 { return ovl_mirror(base, cap, w, a, nw); }
 @trusted("node/state_full.tl's ovl_has (@legacy, not checked yet)") fn vpl_ovl_has(d32: u64) -> u64 { return ovl_has(d32); }
 @trusted("node/state_full.tl's ovl_open (@legacy, not checked yet)") fn vpl_ovl_open(d32: u64) -> u64 { return ovl_open(d32); }
 @trusted("node/state_full.tl's ovl_drop (@legacy, not checked yet)") fn vpl_ovl_drop(d32: u64) -> u64 { return ovl_drop(d32); }
