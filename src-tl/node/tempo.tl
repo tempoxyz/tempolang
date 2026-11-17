@@ -250,8 +250,14 @@ const T_SIG = 14;
 // A transaction inside a block's list. Pool slot i: pv = first child (the
 // tx struct), po = type, pl = 1; the struct child holds the fields.
 // tx_off/tx_len keep the EIP-2718 bytes of the last decoded tx for hashing.
-fn dec_tx(i: u64, p: u64, lim: u64) -> u64 {
-    let e = rlp_hdr(p, lim);
+@total @rec(DEC_DEP) @span(p, n) fn dec_tx(dep: u64, i: u64, p: u64, n: u64) -> u64 {
+    if dep == 0 {
+        return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
+    }
+    if i >= POOL {
+        return fail(RLP_E_CAP, p);      // never: slots come from pool_alloc
+    }
+    let e = rlp_hdr(p, p + n);
     if e != 0 {
         return fail(e, p);
     }
@@ -262,7 +268,7 @@ fn dec_tx(i: u64, p: u64, lim: u64) -> u64 {
     pp[i] = 1;
     if rd_list == 1 {
         po[i] = TxType.Legacy;
-        e = dec_struct(S_LEGACY, c, p, lim);
+        e = dec_struct(dep - 1, S_LEGACY, c, p, n);
         return e;
     }
     let end = rd_end;
@@ -271,7 +277,19 @@ fn dec_tx(i: u64, p: u64, lim: u64) -> u64 {
     if q >= qe {
         return fail(RLP_E_CUSTOM, p);
     }
-    let ty = load8(q);
+    if q < p || qe < p {
+        return fail(RLP_E_CUSTOM, p);   // never: rlp_hdr's payload is in [p, p + n)
+    }
+    let qo = q - p;                     // the payload as offsets [qo, eo) from p
+    let eo = qe - p;
+    if eo > n || qo >= n {
+        return fail(RLP_E_CUSTOM, p);   // never, as above
+    }
+    let q1 = qo + 1;                    // after the type byte
+    if q1 > eo {
+        return fail(RLP_E_CUSTOM, p);   // never: q < qe
+    }
+    let ty = load8(p + qo);
     po[i] = ty;
     let sc = 0;
     match TxType(ty) {
@@ -291,7 +309,7 @@ fn dec_tx(i: u64, p: u64, lim: u64) -> u64 {
             return fail(RLP_E_CUSTOM, q);
         }
     }
-    e = dec_struct(sc, c, q + 1, qe);
+    e = dec_struct(dep - 1, sc, c, p + q1, eo - q1);
     if e != 0 {
         return e;
     }

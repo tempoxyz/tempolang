@@ -408,7 +408,7 @@ fn pl_decode(n: u64) -> u64 {
         return POOL;
     }
     codec_err = 0;
-    if dec_tx(t, pl_txb + s, pl_txb + s + tot) != 0 {
+    if dec_tx(DEC_DEP, t, pl_txb + s, tot) != 0 {
         return POOL;
     }
     return t;

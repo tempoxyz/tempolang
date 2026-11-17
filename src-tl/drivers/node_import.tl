@@ -325,7 +325,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + rawlen);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
     if e != 0 && cap_full != 0 {
         n_unavail[6] = n_unavail[6] + 1;
         imp_have_parent = 0;

@@ -87,7 +87,7 @@ fn tauth_authority(a: u64, out20: u64) -> u64 {
     ah_init();
     auth_sighash(a, ah_h);
     let f = fld(a, 3);
-    if sig_parse(po[f], pl[f], SIGM_TEMPO) != 0 {
+    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO) != 0 {
         return 2;
     }
     if sg_prim == SG_CONFIG {
@@ -125,7 +125,7 @@ fn keyauth_signer(ska: u64, out20: u64) -> u64 {
     ah_init();
     keyauth_sighash(ska, ah_h);
     let f = fld(ska, 1);
-    if sig_parse(po[f], pl[f], SIGM_ACCOUNT) != 0 {
+    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_ACCOUNT) != 0 {
         return 2;
     }
     return approval_recover(ah_h, out20);

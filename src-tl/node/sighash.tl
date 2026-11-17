@@ -252,7 +252,7 @@ fn ca_verify_in(c: u64, inner32: u64) -> u64 {
     let k = 0;
     while k < n fuel 8 {
         let sg = pv[sigs] + k;
-        if sig_parse(po[sg], pl[sg], SIGM_PRIM) != 0 {
+        if sig_parse(DEC_DEP, po[sg], pl[sg], SIGM_PRIM) != 0 {
             return 2;
         }
         let e = approval_recover(d, sh_cao);
@@ -350,7 +350,7 @@ fn recover_sender(t: u64, out20: u64) -> u64 {
         return secp256k1_recover(sh_hash, sh_recid, sh_r, sh_s, out20);
     }
     let f = fld(pv[t], T_SIG);
-    e = sig_parse(po[f], pl[f], SIGM_TEMPO);
+    e = sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO);
     if e != 0 {
         return 2;
     }

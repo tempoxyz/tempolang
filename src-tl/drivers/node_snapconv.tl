@@ -1015,7 +1015,7 @@ fn main() -> u64 {
                 let rawlen = get_hex(raw, RAW_CAP);
                 pn = 1;
                 codec_err = 0;
-                let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + rawlen);
+                let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
                 if e != 0 || rd_end != raw + rawlen {
                     exit(10);
                 }

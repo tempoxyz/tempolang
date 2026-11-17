@@ -65,7 +65,7 @@ fn w_line() -> u64 {
 fn do_r(n: u64) -> u64 {
     pn = 1;
     codec_err = 0;
-    let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + n);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, n);
     let nt = 0;
     if e == 0 && rd_end == raw + n {
         nt = pl[fld(0, SW_TXS)];

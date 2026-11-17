@@ -1319,7 +1319,7 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
             mem_copy(raw, m + p, total);
             pn = 1;
             codec_err = 0;
-            let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + total);
+            let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, total);
             let nt = 0;
             let bad = 1;
             if e == 0 && rd_end == raw + total {
@@ -2033,7 +2033,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     codec_err = 0;
     cap_full = 0;
     imp_st_mark(ST_IO);
-    let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + rawlen);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
     imp_st_mark(ST_DEC);
     if have_b == 0 {
         // An R line alone: the number is the header's (the previous block's
