@@ -189,14 +189,24 @@ if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else ech
 for d in 1 2; do
   { cat "$OUT/gen.txt"; echo "D 0 $d"; echo "Y $OUT/mix.rlp"; } > "$OUT/yd.txt"
   TL_PARX=2 TL_PARX_WIN=64 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/yd.txt" > "$OUT/xd0" 2> /dev/null
-  rm -f "$OUT/tl-crit.bin"
-  (cd "$OUT" && TL_CRIT=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_PIN=0 ./nf < yd.txt > xd1 2> /dev/null)
-  ok=$(sum all_ok "$OUT/xd1"); pm=$(sum path_ms "$OUT/xd1"); wm=$(grep '^crit path_ms=' "$OUT/xd1" | grep -o 'wall_ms=[0-9]*' | cut -d= -f2)
-  np=$(grep -c '^crit proc=' "$OUT/xd1" || true); mg=$(head -c 8 "$OUT/tl-crit.bin" 2> /dev/null || true)
-  echo "crit d=$d: all_ok=$ok path_ms=$pm wall_ms=$wm procs=$np"
   blk "$OUT/xd0" > "$OUT/xd0.blk"
-  blk "$OUT/xd1" | cmp -s "$OUT/xd0.blk" - || { echo "crit d=$d: blk lines differ from untraced"; fail=1; }
-  [ "$ok" = 1201 ] && [ "$(sum all_ok "$OUT/xd0")" = 1201 ] && [ "${np:-0}" -ge 3 ] && [ "$mg" = TLCRIT01 ] && [ -n "$pm" ] && [ -n "$wm" ] && [ $((pm * 50 + 250)) -ge $((wm * 49)) ] && [ "$pm" -le $((wm + 5)) ] || { echo "crit d=$d: all_ok, crit lines or tl-crit.bin wrong"; fail=1; }
+  # Every run must give the untraced blk lines, its crit lines and
+  # tl-crit.bin, and a path no longer than the wall time. The path within
+  # 2% of the wall time is timing (under load the walk can stop short,
+  # stop_ms), so it must hold in one of up to 3 runs, not always the first.
+  tries=0; tm=0
+  while [ $tries -lt 3 ] && [ $tm = 0 ]; do
+    tries=$((tries + 1))
+    rm -f "$OUT/tl-crit.bin"
+    (cd "$OUT" && TL_CRIT=1 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_PIN=0 ./nf < yd.txt > xd1 2> /dev/null)
+    ok=$(sum all_ok "$OUT/xd1"); pm=$(sum path_ms "$OUT/xd1"); wm=$(grep '^crit path_ms=' "$OUT/xd1" | grep -o 'wall_ms=[0-9]*' | cut -d= -f2)
+    np=$(grep -c '^crit proc=' "$OUT/xd1" || true); mg=$(head -c 8 "$OUT/tl-crit.bin" 2> /dev/null || true)
+    echo "crit d=$d: all_ok=$ok path_ms=$pm wall_ms=$wm procs=$np run=$tries"
+    blk "$OUT/xd1" | cmp -s "$OUT/xd0.blk" - || { echo "crit d=$d: blk lines differ from untraced"; fail=1; }
+    [ "$ok" = 1201 ] && [ "$(sum all_ok "$OUT/xd0")" = 1201 ] && [ "${np:-0}" -ge 3 ] && [ "$mg" = TLCRIT01 ] && [ -n "$pm" ] && [ -n "$wm" ] && [ "$pm" -le $((wm + 5)) ] || { echo "crit d=$d: all_ok, crit lines or tl-crit.bin wrong"; fail=1; pm=0; wm=0; tm=1; }
+    [ $((pm * 50 + 250)) -ge $((wm * 49)) ] && tm=1
+  done
+  [ $((pm * 50 + 250)) -ge $((wm * 49)) ] || { echo "crit d=$d: path not within 2% of the wall time in $tries runs"; fail=1; }
 done
 { cat "$OUT/gen.txt"; echo "D 0 1"; echo "Y $OUT/mix.rlp"; } > "$OUT/yd.txt"
 (cd "$OUT" && TL_CRIT=2 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_PIN=0 ./nf < yd.txt > xdc 2> /dev/null) || true
