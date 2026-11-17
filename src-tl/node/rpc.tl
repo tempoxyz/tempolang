@@ -31,6 +31,7 @@ const RS_SLOTS = 65536;
 const RS_HDR = 80;           // number, ntx, rawlen, flags, hash @32, certificate offset (rel) @64 and length @72
 const RS_TX = 128;           // per tx: sender 20 | hash 32 @32 | fee payer 20 @64 | status @88 | cum @96 | gas @104 | logs off @112 (rel) | logs len @120 ... first log index in rs_txlog
 const RS_HT = 262144;        // block hash table
+const RS_HTB = 2097152;      // its bytes (RS_HT u64 cells)
 const RS_TXHT = 1048576;     // tx hash table cells at least (rs_txht)
 const RS_PROBE = 16;
 const RS_NONE = 18446744073709551615;
@@ -71,8 +72,8 @@ var rpc_n_blocks: u64;
         rs_cap = RS_CAP;
     }
     rs_mem = nd_mmap(rs_cap);
-    rs_ht_key = nd_mmap(RS_HT * 8);
-    rs_ht_num = nd_mmap(RS_HT * 8);
+    rs_ht_key = nd_mmap(RS_HTB);
+    rs_ht_num = nd_mmap(RS_HTB);
     rs_txht = rs_cap / 512;
     if rs_txht < RS_TXHT {
         rs_txht = RS_TXHT;
@@ -88,41 +89,6 @@ var rpc_n_blocks: u64;
     rj_init();
     rpc_err_init();
     return 0;
-}
-
-@total @span(h32, 8) fn rs_key(h32: u64) -> u64 {
-    return load64(h32) | 1;
-}
-
-// The record of slot s (its number must be checked by the caller).
-@trusted("callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem") @span(return, 80) fn rs_rec(s: u64) -> u64 {
-    return rs_mem + rs_off[s];
-}
-
-// Slot of block number n, or RS_NONE.
-fn rs_slot(n: u64) -> u64 {
-    let s = n % RS_SLOTS;
-    if rs_have == 0 || n > rs_head || rs_num[s] != n + 1 {
-        return RS_NONE;
-    }
-    return s;
-}
-
-fn rs_by_hash(h32: u64) -> u64 {
-    let k = rs_key(h32);
-    let i = (k >> 8) % RS_HT;
-    let j = 0;
-    while j < RS_PROBE fuel RS_PROBE {
-        let e = (i + j) % RS_HT;
-        if load64(rs_ht_key + e * 8) == k {
-            let s = rs_slot(load64(rs_ht_num + e * 8));
-            if s != RS_NONE && mem_eq(rs_rec(s) + 32, h32, 32) == 1 {
-                return s;
-            }
-        }
-        j = j + 1;
-    }
-    return RS_NONE;
 }
 
 // Tx by hash: returns the slot and sets rs_found_idx, or RS_NONE.
@@ -636,76 +602,6 @@ var rt_pending: [u8; 8] = "pending";
 var rt_earliest: [u8; 16] = "earliest";
 var rt_requireCanonical: [u8; 24] = "requireCanonical";
 
-// ---- block selectors --------------------------------------------------------
-// A block tag or number (a JSON value): its slot, RS_NONE when unknown;
-// rpc_bad = 1 when the value is malformed (invalid params). rpc_sel_num:
-// the number asked for (or the head for a tag). "pending" has no block
-// (tempo builds no local pending block: PendingBlockKind::None), so it is
-// RS_NONE with rpc_sel_pend = 1 and rpc_sel_num the head, whose state
-// the state methods read for it, as the Rust node does.
-var rpc_bad: u64;
-var rpc_sel_num: u64;
-var rpc_sel_hash: u64;       // 1: selected by hash (EIP-1898)
-var rpc_sel_pend: u64;       // 1: "pending"
-fn rpc_sel_tag(a: u64, n: u64) -> u64 {
-    rpc_bad = 0;
-    rpc_sel_hash = 0;
-    rpc_sel_pend = 0;
-    if rq_is_str(a, n, rt_pending) == 1 {
-        rpc_sel_pend = 1;
-        rpc_sel_num = rs_head;
-        return RS_NONE;
-    }
-    if rq_is_str(a, n, rt_latest) == 1 || rq_is_str(a, n, rt_finalized) == 1 || rq_is_str(a, n, rt_safe) == 1 {
-        if rs_have == 0 {
-            rpc_sel_num = 0;
-            return RS_NONE;
-        }
-        rpc_sel_num = rs_head;
-        return rs_slot(rs_head);
-    }
-    if rq_is_str(a, n, rt_earliest) == 1 {
-        rpc_sel_num = 0;
-        return rs_slot(0);
-    }
-    if n > 0 && load8(a) == '{' {
-        if rq_get(a, n, rk_blockHash) == 1 {
-            if rq_hex(rq_vo, rq_vn, rs_tmp, 32) != 32 {
-                rpc_bad = 1;
-                return RS_NONE;
-            }
-            rpc_sel_hash = 1;
-            let s = rs_by_hash(rs_tmp);
-            if s != RS_NONE {
-                rpc_sel_num = load64(rs_rec(s));
-            }
-            return s;
-        }
-        if rq_get(a, n, rk_blockNumber) == 1 {
-            return rpc_sel_tag(rq_vo, rq_vn);
-        }
-        rpc_bad = 1;
-        return RS_NONE;
-    }
-    let v = rq_qty(a, n);
-    if rq_bad == 1 {
-        rpc_bad = 1;
-        return RS_NONE;
-    }
-    rpc_sel_num = v;
-    return rs_slot(v);
-}
-
-// A block hash value: its slot or RS_NONE; rpc_bad on a malformed hash.
-fn rpc_sel_hashv(a: u64, n: u64) -> u64 {
-    rpc_bad = 0;
-    if rq_hex(a, n, rs_tmp, 32) != 32 {
-        rpc_bad = 1;
-        return RS_NONE;
-    }
-    return rs_by_hash(rs_tmp);
-}
-
 // ---- JSON of blocks, receipts, logs ----------------------------------------
 var rpc_root: u64;          // pool slot of the decoded block being written
 var rpc_rec: u64;
@@ -938,25 +834,6 @@ fn rpc_block_json(full: u64) -> u64 {
     }
     rj_end_obj();
     return 0;
-}
-
-// Field positions per type: gas price (legacy, 0x1) or max fee, priority
-// fee (99: none), to (99: the first call's), nonce.
-@total fn rpc_f_price(ty: TxType) -> u64 {
-    if ty == TxType.Legacy { return 1; }
-    if ty == TxType.Eip2930 { return 2; }
-    if ty == TxType.Tempo { return 2; }
-    return 3;
-}
-@total fn rpc_f_prio(ty: TxType) -> u64 {
-    if ty == TxType.Legacy || ty == TxType.Eip2930 { return 99; }
-    if ty == TxType.Tempo { return 1; }
-    return 2;
-}
-@total fn rpc_f_nonce(ty: TxType) -> u64 {
-    if ty == TxType.Legacy { return 0; }
-    if ty == TxType.Tempo { return 7; }
-    return 1;
 }
 
 // A span as u64 (saturating past 8 bytes).
@@ -1723,21 +1600,6 @@ fn rpc_head_state(i: u64) -> u64 {
         }
     }
     return 0;
-}
-
-// A block id (reth's BlockId): a tag, number or {"blockHash"|"blockNumber"}
-// as rpc_sel_tag reads it, or a bare 32-byte hash.
-fn rpc_sel_id(a: u64, n: u64) -> u64 {
-    if n == 68 && load8(a) == '"' && load8(a + 1) == '0' && (load8(a + 2) == 'x' || load8(a + 2) == 'X') {
-        rpc_sel_hash = 1;
-        rpc_sel_pend = 0;
-        let s = rpc_sel_hashv(a, n);
-        if s != RS_NONE {
-            rpc_sel_num = load64(rs_rec(s));
-        }
-        return s;
-    }
-    return rpc_sel_tag(a, n);
 }
 
 // reth's -32001 "block not found: <number>" / "block not found: hash <hash>"
