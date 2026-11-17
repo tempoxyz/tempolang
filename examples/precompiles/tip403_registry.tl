@@ -18,6 +18,8 @@
 //   token_policy_id               TIP20Token::transfer_policy_id (tip20/mod.rs): the
 //                                 effective policy every transfer, mint, fee and
 //                                 DEX check asks, into view_out
+//   check_receive_policy          check_receive_policy (validate_receive_policy's
+//                                 reason, with the recovery authority)
 //   token_transfer_policy_id      token_transfer_policy_id (the tokenTransferPolicyId
 //                                 view): isSet into auth_out, the id into view_out
 //
@@ -96,7 +98,8 @@ state binding_is_set: map[address] bool;
 
 // What the last is_authorized_as answered, or tokenTransferPolicyId's isSet (a ghost cell).
 state auth_out: bool;
-// What the last view answered: view_out its first word, admin_out policyData's admin (ghost cells).
+// What the last view answered: view_out its first word, admin_out policyData's admin
+// (ghost cells); check_receive_policy's reason and recovery authority.
 state view_out: u256;
 state admin_out: address;
 // The id the last create op made (a ghost cell).
@@ -123,6 +126,9 @@ invariant counter_bound: policy_id_counter <= 18446744073709551615;
 invariant sender_fit[p: u64]: compound_sender[p] <= 18446744073709551615;
 invariant recipient_fit[p: u64]: compound_recipient[p] <= 18446744073709551615;
 invariant mint_fit[p: u64]: compound_mint_recipient[p] <= 18446744073709551615;
+// A receive policy's ids are u64 policy ids (set_receive_policy takes them as u64).
+invariant recv_sender_fit[a: address]: recv_sender_policy_id[a] <= 18446744073709551615;
+invariant recv_filter_fit[a: address]: recv_token_filter_id[a] <= 18446744073709551615;
 
 // Virtual addresses are never policy members (T3+) and never set a receive policy.
 guard members: !is_virtual[account] before policy_set;
@@ -301,6 +307,255 @@ op set_receive_policy(sender: address, sender_policy_id: u64, token_filter_id: u
     } else {
         recv_recovery_mode[sender] = MODE_THIRD_PARTY;
         recv_recovery_address[sender] = recovery_authority;
+    }
+}
+
+// check_receive_policy(token, sender, receiver) (TIP-1028, T6+): what TIP-20
+// transfer and mint, channels and the guard's claim ask before crediting
+// receiver, and validateReceivePolicy. Without a receive policy it passes;
+// else the token filter asks is_authorized_simple(token_filter_id, token)
+// and then the sender policy is_authorized_simple(sender_policy_id, sender),
+// each on the type cached in the config word: built-in 0 rejects and 1
+// allows, else policy_set[id][user] is read first and then the cached type
+// decides (whitelist: in the set; blacklist: not in it; any other type
+// errors as PolicyData::policy_type and is_authorized_simple_inner do). A
+// block answers its reason (1 TOKEN_FILTER, 2 RECEIVE_POLICY) into view_out
+// and the recovery authority into admin_out: zero for the originator mode,
+// receiver for its own, the stored address (the config's second word, read
+// only then) for a third party. auth_out is whether it passed.
+op check_receive_policy(token: address, sender: address, receiver: address) {
+    if !has_receive_policy[receiver] {
+        auth_out = true;
+        view_out = 0;
+        admin_out = ZERO;
+    } else {
+        if recv_token_filter_id[receiver] == REJECT_ALL {
+            auth_out = false;
+            view_out = 1;
+            if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                admin_out = receiver;
+            } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                admin_out = recv_recovery_address[receiver];
+            } else {
+                admin_out = ZERO;
+            }
+        } else if recv_token_filter_id[receiver] == ALLOW_ALL {
+            if recv_sender_policy_id[receiver] == REJECT_ALL {
+                auth_out = false;
+                view_out = 2;
+                if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                    admin_out = receiver;
+                } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                    admin_out = recv_recovery_address[receiver];
+                } else {
+                    admin_out = ZERO;
+                }
+            } else if recv_sender_policy_id[receiver] == ALLOW_ALL {
+                auth_out = true;
+                view_out = 0;
+                admin_out = ZERO;
+            } else if policy_set[recv_sender_policy_id[receiver]][sender] {
+                if recv_sender_policy_type[receiver] == WHITELIST {
+                    auth_out = true;
+                    view_out = 0;
+                    admin_out = ZERO;
+                } else {
+                    if pre_t2 {
+                        require recv_sender_policy_type[receiver] <= BLACKLIST else UnderOverflow;
+                    } else {
+                        require recv_sender_policy_type[receiver] != COMPOUND else IncompatiblePolicyType;
+                        require recv_sender_policy_type[receiver] <= BLACKLIST else InvalidPolicyType;
+                    }
+                    auth_out = false;
+                    view_out = 2;
+                    if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                        admin_out = receiver;
+                    } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                        admin_out = recv_recovery_address[receiver];
+                    } else {
+                        admin_out = ZERO;
+                    }
+                }
+            } else {
+                if recv_sender_policy_type[receiver] == WHITELIST {
+                    auth_out = false;
+                    view_out = 2;
+                    if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                        admin_out = receiver;
+                    } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                        admin_out = recv_recovery_address[receiver];
+                    } else {
+                        admin_out = ZERO;
+                    }
+                } else {
+                    if pre_t2 {
+                        require recv_sender_policy_type[receiver] <= BLACKLIST else UnderOverflow;
+                    } else {
+                        require recv_sender_policy_type[receiver] != COMPOUND else IncompatiblePolicyType;
+                        require recv_sender_policy_type[receiver] <= BLACKLIST else InvalidPolicyType;
+                    }
+                    auth_out = true;
+                    view_out = 0;
+                    admin_out = ZERO;
+                }
+            }
+        } else if policy_set[recv_token_filter_id[receiver]][token] {
+            if recv_token_filter_type[receiver] == WHITELIST {
+                if recv_sender_policy_id[receiver] == REJECT_ALL {
+                    auth_out = false;
+                    view_out = 2;
+                    if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                        admin_out = receiver;
+                    } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                        admin_out = recv_recovery_address[receiver];
+                    } else {
+                        admin_out = ZERO;
+                    }
+                } else if recv_sender_policy_id[receiver] == ALLOW_ALL {
+                    auth_out = true;
+                    view_out = 0;
+                    admin_out = ZERO;
+                } else if policy_set[recv_sender_policy_id[receiver]][sender] {
+                    if recv_sender_policy_type[receiver] == WHITELIST {
+                        auth_out = true;
+                        view_out = 0;
+                        admin_out = ZERO;
+                    } else {
+                        if pre_t2 {
+                            require recv_sender_policy_type[receiver] <= BLACKLIST else UnderOverflow;
+                        } else {
+                            require recv_sender_policy_type[receiver] != COMPOUND else IncompatiblePolicyType;
+                            require recv_sender_policy_type[receiver] <= BLACKLIST else InvalidPolicyType;
+                        }
+                        auth_out = false;
+                        view_out = 2;
+                        if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                            admin_out = receiver;
+                        } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                            admin_out = recv_recovery_address[receiver];
+                        } else {
+                            admin_out = ZERO;
+                        }
+                    }
+                } else {
+                    if recv_sender_policy_type[receiver] == WHITELIST {
+                        auth_out = false;
+                        view_out = 2;
+                        if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                            admin_out = receiver;
+                        } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                            admin_out = recv_recovery_address[receiver];
+                        } else {
+                            admin_out = ZERO;
+                        }
+                    } else {
+                        if pre_t2 {
+                            require recv_sender_policy_type[receiver] <= BLACKLIST else UnderOverflow;
+                        } else {
+                            require recv_sender_policy_type[receiver] != COMPOUND else IncompatiblePolicyType;
+                            require recv_sender_policy_type[receiver] <= BLACKLIST else InvalidPolicyType;
+                        }
+                        auth_out = true;
+                        view_out = 0;
+                        admin_out = ZERO;
+                    }
+                }
+            } else {
+                if pre_t2 {
+                    require recv_token_filter_type[receiver] <= BLACKLIST else UnderOverflow;
+                } else {
+                    require recv_token_filter_type[receiver] != COMPOUND else IncompatiblePolicyType;
+                    require recv_token_filter_type[receiver] <= BLACKLIST else InvalidPolicyType;
+                }
+                auth_out = false;
+                view_out = 1;
+                if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                    admin_out = receiver;
+                } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                    admin_out = recv_recovery_address[receiver];
+                } else {
+                    admin_out = ZERO;
+                }
+            }
+        } else {
+            if recv_token_filter_type[receiver] == WHITELIST {
+                auth_out = false;
+                view_out = 1;
+                if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                    admin_out = receiver;
+                } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                    admin_out = recv_recovery_address[receiver];
+                } else {
+                    admin_out = ZERO;
+                }
+            } else {
+                if pre_t2 {
+                    require recv_token_filter_type[receiver] <= BLACKLIST else UnderOverflow;
+                } else {
+                    require recv_token_filter_type[receiver] != COMPOUND else IncompatiblePolicyType;
+                    require recv_token_filter_type[receiver] <= BLACKLIST else InvalidPolicyType;
+                }
+                if recv_sender_policy_id[receiver] == REJECT_ALL {
+                    auth_out = false;
+                    view_out = 2;
+                    if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                        admin_out = receiver;
+                    } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                        admin_out = recv_recovery_address[receiver];
+                    } else {
+                        admin_out = ZERO;
+                    }
+                } else if recv_sender_policy_id[receiver] == ALLOW_ALL {
+                    auth_out = true;
+                    view_out = 0;
+                    admin_out = ZERO;
+                } else if policy_set[recv_sender_policy_id[receiver]][sender] {
+                    if recv_sender_policy_type[receiver] == WHITELIST {
+                        auth_out = true;
+                        view_out = 0;
+                        admin_out = ZERO;
+                    } else {
+                        if pre_t2 {
+                            require recv_sender_policy_type[receiver] <= BLACKLIST else UnderOverflow;
+                        } else {
+                            require recv_sender_policy_type[receiver] != COMPOUND else IncompatiblePolicyType;
+                            require recv_sender_policy_type[receiver] <= BLACKLIST else InvalidPolicyType;
+                        }
+                        auth_out = false;
+                        view_out = 2;
+                        if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                            admin_out = receiver;
+                        } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                            admin_out = recv_recovery_address[receiver];
+                        } else {
+                            admin_out = ZERO;
+                        }
+                    }
+                } else {
+                    if recv_sender_policy_type[receiver] == WHITELIST {
+                        auth_out = false;
+                        view_out = 2;
+                        if recv_recovery_mode[receiver] == MODE_RECEIVER {
+                            admin_out = receiver;
+                        } else if recv_recovery_mode[receiver] == MODE_THIRD_PARTY {
+                            admin_out = recv_recovery_address[receiver];
+                        } else {
+                            admin_out = ZERO;
+                        }
+                    } else {
+                        if pre_t2 {
+                            require recv_sender_policy_type[receiver] <= BLACKLIST else UnderOverflow;
+                        } else {
+                            require recv_sender_policy_type[receiver] != COMPOUND else IncompatiblePolicyType;
+                            require recv_sender_policy_type[receiver] <= BLACKLIST else InvalidPolicyType;
+                        }
+                        auth_out = true;
+                        view_out = 0;
+                        admin_out = ZERO;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -708,6 +963,7 @@ node ghost created_out;
 node fresh create_compound_policy;
 node entry is_authorized_as metered returns auth_out;
 node entry token_policy_id metered returns view_out;
+node entry check_receive_policy metered returns view_out;
 node event set_policy_admin = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (policy_id, sender, admin);
 node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756fa3a1a8853a98132e7f4c5a6 (policy_id, sender, account) allowed;
 node event modify_policy_blacklist = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (policy_id, sender, account) restricted;
@@ -721,6 +977,7 @@ node abi policy_exists = 0x330f5637 returns view_out;
 node abi policy_data = 0x50214329 returns view_out admin_out;
 node abi compound_policy_data = 0xb6266019 since T2 returns view_out compound_recipient(policy_id) compound_mint_recipient(policy_id);
 node abi create_compound_policy = 0x5da414ee caller sender mut since T2 returns created_out;
+node abi check_receive_policy = 0xb72b0c59 since T6 returns auth_out view_out;
 node abi token_transfer_policy_id = 0x23143aff since T9 host np_403_tip20 returns auth_out view_out;
 node revert PolicyNotFound = 0x720caa4f;
 node revert Unauthorized = 0x82b42900;

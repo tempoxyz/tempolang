@@ -269,11 +269,11 @@ fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
 
 // ensure_receive_policy_authorized(sender, receiver).
 fn ch_recv_auth(tok: u64, sender20: u64, recv20: u64) -> u64 {
-    let r = np_recv_policy(tok, sender20, recv20);
+    let r = tlg_tip403_registry_do_check_receive_policy(tok, sender20, recv20);
     if r != NP_OK {
         return r;
     }
-    if np_recv_reason != 0 {
+    if tlg_tip403_registry_rd_view_out != 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
     return NP_OK;

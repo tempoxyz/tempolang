@@ -106,11 +106,11 @@ fn np_t20_inbound(tok: u64, orig20: u64, to20: u64) -> u64 {
     if hd_eq(to20, np_a_guard, 20) {
         return np_rev(E_ADDRESS_RESERVED);
     }
-    let r = np_recv_policy(tok, orig20, to20);
+    let r = tlg_tip403_registry_do_check_receive_policy(tok, orig20, to20);
     if r != NP_OK {
         return r;
     }
-    if np_recv_reason != 0 {
+    if tlg_tip403_registry_rd_view_out != 0 {
         return gd_block(orig20, to20);
     }
     return NP_OK;

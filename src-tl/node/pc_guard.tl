@@ -63,8 +63,8 @@ var gd_reason: u64;
     return gd_b + 32 * k;      // k < 16 (gd_b + 512.. is event data)
 }
 
-// check_receive_policy blocked orig20 -> to20: np_recv_reason, np_recv_mode
-// and, in third-party mode, the recovery word np_recv_policy left at np_pb(57).
+// check_receive_policy blocked orig20 -> to20: its reason and recovery
+// authority (the generated op's view_out and admin_out ghosts).
 fn gd_block(orig20: u64, to20: u64) -> u64 {
     gd_init();
     gd_pend = 1;
@@ -75,14 +75,12 @@ fn gd_block(orig20: u64, to20: u64) -> u64 {
         gd_hasv = 1;                 // the receipt names the virtual address
         hd_copy(gd_virt, np_rv_v, 20);
     }
-    gd_reason = np_recv_reason;
-    hd_zero(gd_rec, 20);
-    if np_recv_mode == 1 {
-        hd_copy(gd_rec, to20, 20);
-    }
-    if np_recv_mode == 2 {
-        hd_copy(gd_rec, np_pb(57) + 12, 20);
-    }
+    gd_reason = tlg_tip403_registry_rd_view_out;
+    let t = gd_bw(10);
+    tlg_tip403_registry_get(t, tlg_tip403_registry_S_admin_out, t, t);
+    let rb = gd_bw(11);
+    w_to_be(rb, 0, t);
+    hd_copy(gd_rec, rb + 12, 20);
     return NP_OK;
 }
 
@@ -395,11 +393,11 @@ fn gd_claim(caller20: u64, to20: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        r = np_recv_policy(tok, subj, dst);
+        r = tlg_tip403_registry_do_check_receive_policy(tok, subj, dst);
         if r != NP_OK {
             return r;
         }
-        if np_recv_reason != 0 {
+        if tlg_tip403_registry_rd_view_out != 0 {
             return np_rev(E_POLICY_FORBIDS);
         }
         if mode != 2 {
@@ -656,20 +654,4 @@ fn gd_recv_view(inp: u64, n: u64) -> u64 {
     return NP_OK;
 }
 
-// validateReceivePolicy(token, sender, receiver) -> (authorized, blockedReason).
-fn gd_validate_view(inp: u64, n: u64) -> u64 {
-    if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 {
-        return np_rev_empty();
-    }
-    let r = np_recv_policy(np_arg_addr(inp, 0), np_arg_addr(inp, 1), np_arg_addr(inp, 2));
-    if r != NP_OK {
-        return r;
-    }
-    let npo1 = np_o();
-    hd_zero(npo1, 64);
-    store8(npo1 + 31, np_recv_reason == 0);
-    store8(npo1 + 63, np_recv_reason);
-    np_out_len = 64;
-    return NP_OK;
-}
 @legacy;
