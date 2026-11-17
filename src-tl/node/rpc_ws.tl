@@ -363,7 +363,7 @@ fn rw_end(j: u64) -> u64 {
 fn rw_logs(j: u64) -> u64 {
     let o = rw_json + j * RW_JCAP;
     rpc_filter(o, o + rw_jlen[j]);
-    let ntx = load64(rpc_rec + 8);
+    let ntx = load64(rpc_hdr() + 8);
     let li = 0;
     let k = 0;
     while k < ntx fuel IMP_MAX_TX {
@@ -394,7 +394,7 @@ fn rw_logs(j: u64) -> u64 {
 var rw_k_tsm: [u8; 24] = "\"timestampMillis\"";
 fn rw_head_json() -> u64 {
     let at = rj_n;
-    rpc_block_json(3);
+    rpc_head_json(3);
     let p = rj_n;
     while p > at fuel RJ_CAP {
         p = p - 1;
@@ -411,7 +411,7 @@ fn rw_head_json() -> u64 {
     rj_need = 0;
     rj_afterkey = 0;
     rj_key(rk_size);
-    rj_qty(load64(rpc_rec + 16));
+    rj_qty(load64(rpc_hdr() + 16));
     rj_b(',');
     rj_raw(rw_nb + RW_NB - tn, tn);
     rj_need = 1;
@@ -428,7 +428,7 @@ fn rws_on_block(s: u64) -> u64 {
         rs_pool_release();
         return 0;
     }
-    let rcpt = (load64(rpc_rec + 24) & RS_F_RCPT) != 0;
+    let rcpt = (load64(rpc_hdr() + 24) & RS_F_RCPT) != 0;
     let j = 0;
     while j < RW_SUBS fuel RW_SUBS {
         if SubKind(rw_kind[j]) == SubKind.Heads {
@@ -455,7 +455,7 @@ fn rws_on_reorg(from: u64, to: u64) -> u64 {
     let m = from;
     while m <= to fuel RS_SLOTS {
         let s = rs_slot(m);
-        if s != RS_NONE && rpc_open(s) == 1 && (load64(rpc_rec + 24) & RS_F_RCPT) != 0 {
+        if s != RS_NONE && rpc_open(s) == 1 && (load64(rpc_hdr() + 24) & RS_F_RCPT) != 0 {
             rpc_log_removed = 1;
             let j = 0;
             while j < RW_SUBS fuel RW_SUBS {

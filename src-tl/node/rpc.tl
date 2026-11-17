@@ -27,6 +27,7 @@
 // as the Rust node does.
 
 const RS_CAP = 6442450944;
+const RS_MAX = 68719476736;  // rs_mem maps this many bytes (MAP_NORESERVE); rs_cap is at most it
 const RS_SLOTS = 65536;
 const RS_HDR = 80;           // number, ntx, rawlen, flags, hash @32, certificate offset (rel) @64 and length @72
 const RS_TX = 128;           // per tx: sender 20 | hash 32 @32 | fee payer 20 @64 | status @88 | cum @96 | gas @104 | logs off @112 (rel) | logs len @120 ... first log index in rs_txlog
@@ -39,7 +40,7 @@ const RS_F_RCPT = 1;         // receipts recorded (executed)
 const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 
 var rs_mem: u64;
-var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size)
+var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size; at most RS_MAX)
 var rs_head_off: u64;        // next write offset
 var rs_num: [u64; RS_SLOTS]; // number + 1 of the record in the slot, 0 empty
 var rs_off: [u64; RS_SLOTS];
@@ -71,7 +72,10 @@ var rpc_n_blocks: u64;
     if rs_cap == 0 {
         rs_cap = RS_CAP;
     }
-    rs_mem = nd_mmap(rs_cap);
+    if rs_cap > RS_MAX {
+        rs_cap = RS_MAX;
+    }
+    rs_mem = nd_mmap(RS_MAX);
     rs_ht_key = nd_mmap(RS_HTB);
     rs_ht_num = nd_mmap(RS_HTB);
     rs_txht = rs_cap / 512;
@@ -267,13 +271,6 @@ var rs_pn_save: u64;
         return RS_NONE;
     }
     return root;
-}
-
-// Record rec's raw block: n (its rawlen at rec + 16) bytes after the header
-// and its ntx tx entries.
-@trusted("rec is a live slot's record (rs_rec): rpc_after_block stored its raw block of rawlen bytes after the RS_HDR header and ntx RS_TX entries in rs_mem; halts unless n is rawlen") @span(rec, 80, return, n) fn rs_raw(rec: u64, n: u64) -> u64 {
-    if n != load64(rec + 16) { rt_fatal(99); return 0; }
-    return wadd(wadd(rec, RS_HDR), wmul(load64(rec + 8), RS_TX));
 }
 
 // Tx hash of tx slot t into out32 (keccak of its EIP-2718 bytes).
@@ -611,7 +608,6 @@ var rt_requireCanonical: [u8; 24] = "requireCanonical";
 
 // ---- JSON of blocks, receipts, logs ----------------------------------------
 var rpc_root: u64;          // pool slot of the decoded block being written
-var rpc_rec: u64;
 
 // Decodes slot s's block (rs_pool_mark first); 1 on success, 0 on RS_NONE
 // or a block that does not decode.
@@ -619,16 +615,12 @@ var rpc_rec: u64;
     if s == RS_NONE {
         return 0;
     }
-    let rec = rs_rec(s);
-    rpc_rec = rec;
-    let n = load64(rec + 16);
-    rpc_root = rs_decode(rs_raw(rec, n), n);
+    rpc_rs = s;
+    let n = load64(rs_rec(s) + 16);
+    rpc_root = rs_decode(rs_raw(s, n), n);
     return rpc_root != RS_NONE;
 }
 
-fn rpc_span(f: u64) -> u64 {
-    return rj_hex(po[f], pl[f]);
-}
 
 @total fn rpc_ts() -> u64 {
     return imp_u(fld(rpc_root, 0), I_TIMESTAMP);
@@ -642,13 +634,9 @@ fn rpc_span(f: u64) -> u64 {
     return 0;
 }
 
-@total fn rpc_txe(k: u64) -> u64 {
-    return wadd(wadd(rpc_rec, RS_HDR), wmul(k, RS_TX));
-}
-
 fn rpc_tx_obj(k: u64) -> u64 {
     let e = rpc_txe(k);
-    return rpc_tx_json(rpc_tx_slot(k), e + 32, e, rpc_rec + 32, load64(rpc_rec), rpc_ts(), k, rpc_basefee());
+    return rpc_tx_json(rpc_tx_slot(k), e + 32, e, rpc_hdr() + 32, load64(rpc_hdr()), rpc_ts(), k, rpc_basefee());
 }
 
 // The consensus form of a tx object written at rj + at..rj_n: drops its
@@ -719,64 +707,18 @@ var rsb_tmp: u64;
 // timestampMillis, and body {transactions (consensus form), ommers,
 // withdrawals}.
 fn rpc_block_json(full: u64) -> u64 {
-    let hdr = fld(rpc_root, 0);
-    let inner = imp_inner(hdr);
-    rj_obj();
-    if full == 2 {
-        rj_key(rk_header);
-        rj_obj();
-    } else {
-        rj_key(rk_hash); rj_hex(rpc_rec + 32, 32);
-    }
-    rj_key(rk_mainBlockGeneralGasLimit); rj_qty(pv[fld(hdr, H_GENERAL_GAS)]);
-    rj_key(rk_sharedGasLimit); rj_qty(pv[fld(hdr, H_SHARED_GAS)]);
-    rj_key(rk_timestampMillisPart); rj_qty(pv[fld(hdr, H_MILLIS)]);
-    rj_key(rk_parentHash); rpc_span(fld(inner, 0));
-    rj_key(rk_sha3Uncles); rpc_span(fld(inner, 1));
-    rj_key(rk_miner); rpc_span(fld(inner, 2));
-    rj_key(rk_stateRoot); rpc_span(fld(inner, 3));
-    rj_key(rk_transactionsRoot); rpc_span(fld(inner, 4));
-    rj_key(rk_receiptsRoot); rpc_span(fld(inner, 5));
-    rj_key(rk_logsBloom); rpc_span(fld(inner, 6));
-    rj_key(rk_difficulty); rj_qty_be(po[fld(inner, 7)], pl[fld(inner, 7)]);
-    rj_key(rk_number); rj_qty(pv[fld(inner, 8)]);
-    rj_key(rk_gasLimit); rj_qty(pv[fld(inner, 9)]);
-    rj_key(rk_gasUsed); rj_qty(pv[fld(inner, 10)]);
-    rj_key(rk_timestamp); rj_qty(pv[fld(inner, 11)]);
-    rj_key(rk_extraData); rpc_span(fld(inner, 12));
-    rj_key(rk_mixHash); rpc_span(fld(inner, 13));
-    rj_key(rk_nonce); rpc_span(fld(inner, 14));
-    let np = pl[inner];
-    if np > 15 { rj_key(rk_baseFeePerGas); rj_qty(pv[fld(inner, 15)]); }
-    if np > 16 { rj_key(rk_withdrawalsRoot); rpc_span(fld(inner, 16)); }
-    if np > 17 { rj_key(rk_blobGasUsed); rj_qty(pv[fld(inner, 17)]); }
-    if np > 18 { rj_key(rk_excessBlobGas); rj_qty(pv[fld(inner, 18)]); }
-    if np > 19 { rj_key(rk_parentBeaconBlockRoot); rpc_span(fld(inner, 19)); }
-    if np > 20 { rj_key(rk_requestsHash); rpc_span(fld(inner, 20)); }
-    if np > 21 { rj_key(rk_blockAccessListHash); rpc_span(fld(inner, 21)); }
-    if pl[hdr] > H_CTX && pp[fld(hdr, H_CTX)] == 1 {
-        let c = fld(hdr, H_CTX);
-        rj_key(rk_consensusContext);
-        rj_obj();
-        rj_key(rk_epoch); rj_num(pv[fld(c, 0)]);
-        rj_key(rk_view); rj_num(pv[fld(c, 1)]);
-        rj_key(rk_parentView); rj_num(pv[fld(c, 2)]);
-        rj_key(rk_proposer); rpc_span(fld(c, 3));
-        rj_end_obj();
-    }
-    if full == 3 {
-        // eth_getHeaderBy*: the block's fields without size, uncles and body
-        rj_key(rk_timestampMillis); rj_qty(pv[fld(inner, 11)] * 1000 + pv[fld(hdr, H_MILLIS)]);
-        rj_end_obj();
+    if rpc_head_json(full) == 1 {
         return 0;
     }
+    let hdr = fld(rpc_root, 0);
+    let inner = imp_inner(hdr);
     if full == 2 {
         rj_end_obj();
         rj_key(rk_body);
         rj_obj();
         rj_key(rk_transactions);
         rj_arr();
-        let n2 = load64(rpc_rec + 8);
+        let n2 = load64(rpc_hdr() + 8);
         let k2 = 0;
         rpc_tx_mode = 1;
         while k2 < n2 fuel IMP_MAX_TX {
@@ -797,7 +739,7 @@ fn rpc_block_json(full: u64) -> u64 {
         rj_end_obj();
         return 0;
     }
-    rj_key(rk_size); rj_qty(load64(rpc_rec + 16));
+    rj_key(rk_size); rj_qty(load64(rpc_hdr() + 16));
     rj_key(rk_timestampMillis); rj_qty(pv[fld(inner, 11)] * 1000 + pv[fld(hdr, H_MILLIS)]);
     rj_key(rk_uncles);
     rj_arr();
@@ -813,7 +755,7 @@ fn rpc_block_json(full: u64) -> u64 {
     rj_end_arr();
     rj_key(rk_transactions);
     rj_arr();
-    let ntx = load64(rpc_rec + 8);
+    let ntx = load64(rpc_hdr() + 8);
     let k = 0;
     while k < ntx fuel IMP_MAX_TX {
         if full == 1 {
@@ -899,8 +841,8 @@ fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
     rj_end_arr();
     rlp_str(te, le);
     rj_key(rk_data); rj_hex(rd_off, rd_len);
-    rj_key(rk_blockHash); rj_hex(rpc_rec + 32, 32);
-    rj_key(rk_blockNumber); rj_qty(load64(rpc_rec));
+    rj_key(rk_blockHash); rj_hex(rpc_hdr() + 32, 32);
+    rj_key(rk_blockNumber); rj_qty(load64(rpc_hdr()));
     rj_key(rk_blockTimestamp); rj_qty(rpc_ts());
     rj_key(rk_transactionHash); rj_hex(rpc_txe(k) + 32, 32);
     rj_key(rk_transactionIndex); rj_qty(k);
@@ -916,7 +858,7 @@ var rpc_lg: u64;
 var rpc_lg_end: u64;
 fn rpc_logs_of(k: u64) -> u64 {
     let e = rpc_txe(k);
-    let p = rpc_rec + load64(e + 112);
+    let p = rpc_hdr() + load64(e + 112);
     let n = load64(e + 120);
     rpc_lg = p;
     rpc_lg_end = p;
@@ -982,7 +924,7 @@ fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
         store8(rs_bloom + i, 0);
         i = i + 1;
     }
-    let lp = rpc_rec + load64(e + 112);
+    let lp = rpc_hdr() + load64(e + 112);
     let ln = load64(e + 120);
     if ln > 0 {
         imp_logs_bloom(rs_bloom, lp, lp + ln);
@@ -990,8 +932,8 @@ fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
     rj_key(rk_logsBloom); rj_hex(rs_bloom, 256);
     rj_key(rk_transactionHash); rj_hex(e + 32, 32);
     rj_key(rk_transactionIndex); rj_qty(k);
-    rj_key(rk_blockHash); rj_hex(rpc_rec + 32, 32);
-    rj_key(rk_blockNumber); rj_qty(load64(rpc_rec));
+    rj_key(rk_blockHash); rj_hex(rpc_hdr() + 32, 32);
+    rj_key(rk_blockNumber); rj_qty(load64(rpc_hdr()));
     rj_key(rk_gasUsed); rj_qty(gas);
     rj_key(rk_effectiveGasPrice); rj_qty(ep);
     rj_key(rk_from); rj_hex(e, 20);
@@ -1093,7 +1035,7 @@ fn rpc_tx_at(s: u64, k: u64) -> u64 {
         rs_pool_release();
         return rj_null();
     }
-    if k >= load64(rpc_rec + 8) {
+    if k >= load64(rpc_hdr() + 8) {
         rs_pool_release();
         return rj_null();
     }
@@ -1194,7 +1136,7 @@ fn m_block_receipts() -> u64 {
         return rj_null();
     }
     rj_arr();
-    let ntx = load64(rpc_rec + 8);
+    let ntx = load64(rpc_hdr() + 8);
     let li = 0;
     let k = 0;
     while k < ntx fuel IMP_MAX_TX {
@@ -1383,7 +1325,7 @@ fn rpc_logs_block(s: u64) -> u64 {
         rs_pool_release();
         return 0;
     }
-    let ntx = load64(rpc_rec + 8);
+    let ntx = load64(rpc_hdr() + 8);
     let li = 0;
     let k = 0;
     while k < ntx fuel IMP_MAX_TX {
@@ -1768,7 +1710,7 @@ fn m_raw_block(header_only: u64) -> u64 {
     let rec = rs_rec(s);
     if header_only == 0 {
         let rn = load64(rec + 16);
-        return rj_hex(rs_raw(rec, rn), rn);
+        return rj_hex(rs_raw(s, rn), rn);
     }
     rs_pool_mark();
     if rpc_open(s) == 0 {

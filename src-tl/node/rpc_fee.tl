@@ -571,34 +571,16 @@ const RF_U64_MAX = 18446744073709551615;
     return out / RF_BLOB_FRAC;
 }
 
-// ---- calls into node/rpc.tl, import.tl, follow.tl (still @legacy) ----------
-// One-line accessors, each with what it relies on.
-@trusted("rpc.tl rpc_block_json: the open block as JSON") fn rf_block_json(full: u64) -> u64 { return rpc_block_json(full); }
-@trusted("rpc_rec is the open block's record (rpc_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here)") fn rf_ntx() -> u64 {
-    if rpc_rec == 0 { rt_fatal(99); return 0; }
-    return load64(rpc_rec + 8);
-}
-@trusted("rpc_rec is the open block's record (rpc_open): RS_HDR bytes then ntx entries of RS_TX bytes; rpc_rec != 0, k < ntx and off <= RS_TX - 8 checked here") fn rf_txw(k: u64, off: u64) -> u64 {
-    if rpc_rec == 0 || k >= load64(rpc_rec + 8) || off > RS_TX - 8 {
-        rt_fatal(99);
-        return 0;
-    }
-    return load64(rpc_rec + RS_HDR + k * RS_TX + off);
-}
 // Receipt k < ntx (checked) of the open block as its EIP-2718 hex string.
-@trusted("rlp.tl/import.tl glue: rs_bloom is rpc.tl's 256-byte scratch, the logs lie in the record at their relative offset, wb..wp is rlp.tl's output; rpc_rec != 0 and k < ntx checked here") fn rf_rcpt_hex(k: u64) -> u64 {
-    if rpc_rec == 0 || k >= load64(rpc_rec + 8) {
-        rt_fatal(99);
-        return 0;
-    }
+@trusted("calls import.tl's legacy imp_logs_bloom over the logs rs_at spans, and hexes rlp.tl's output wb[0..wp]; rs_bloom is rpc.tl's 256-byte scratch") fn rpc_rcpt_hex(k: u64) -> u64 {
     let e = rpc_txe(k);
     let i = 0;
     while i < 256 fuel 256 {
         store8(rs_bloom + i, 0);
         i = i + 1;
     }
-    let lp = rpc_rec + load64(e + 112);
     let ln = load64(e + 120);
+    let lp = rs_at(rpc_rs, load64(e + 112), ln);
     if ln > 0 {
         imp_logs_bloom(rs_bloom, lp, lp + ln);
     }
@@ -625,7 +607,7 @@ const RF_U64_MAX = 18446744073709551615;
 // more than IMP_MAX_TX txs or a decreasing cumulative gas halts, where it
 // trapped before.
 fn rf_rewards(bf: u64) -> u64 {
-    let n = rf_ntx();
+    let n = rpc_ntx();
     if n > IMP_MAX_TX {
         rt_fatal(99);
         return 0;
@@ -633,7 +615,7 @@ fn rf_rewards(bf: u64) -> u64 {
     let prev = 0;
     let k = 0;
     while k < n fuel IMP_MAX_TX {
-        let cum = rf_txw(k, 96);
+        let cum = load64(rpc_txe(k) + 96);
         let ep = rpc_eff_price(rpc_tx_slot(k), bf);
         let tip = 0;
         if ep > bf { tip = ep - bf; }
@@ -938,7 +920,7 @@ fn m_header_by(by_hash: u64) -> u64 {
         rs_pool_release();
         return rj_null();
     }
-    rf_block_json(3);
+    rpc_head_json(3);
     rs_pool_release();
     return 0;
 }
@@ -998,10 +980,10 @@ fn m_raw_receipts() -> u64 {
         return rpc_fail(1, 32001, rm_blocknf, 16);
     }
     rj_arr();
-    let ntx = rf_ntx();
+    let ntx = rpc_ntx();
     let k = 0;
     while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
-        rf_rcpt_hex(k);
+        rpc_rcpt_hex(k);
         k = k + 1;
     }
     if k < ntx {
