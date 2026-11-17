@@ -346,6 +346,61 @@ fn tlg_storage_credits_tflush() -> u64 {
     return 0;
 }
 
+fn tlg_storage_credits_do_set_budget(x0: u64, x1: u64) -> u64 {
+    let a = tlg_storage_credits_nw() + 128;
+    w_from_be(a, x0, 0, 20);
+    lr_set(a + 32, x1, 0, 0, 0);
+    tlg_storage_credits_m = 1;
+    tlg_storage_credits_err = NP_OK;
+    tlg_storage_credits_tl = 0;
+    tlg_storage_credits_td = 0;
+    let e = tlg_storage_credits_set_budget(a);
+    if e == 0 {
+        tlg_storage_credits_tflush();
+    }
+    tlg_storage_credits_tl = 0;
+    tlg_storage_credits_td = 0;
+    tlg_storage_credits_m = 0;
+    if tlg_storage_credits_err != NP_OK {
+        return tlg_storage_credits_err;
+    }
+    return tlg_storage_credits_rev(e);
+}
+
+fn tlg_storage_credits_do_end_budget(x0: u64) -> u64 {
+    let a = tlg_storage_credits_nw() + 128;
+    w_from_be(a, x0, 0, 20);
+    tlg_storage_credits_m = 1;
+    tlg_storage_credits_err = NP_OK;
+    tlg_storage_credits_tl = 0;
+    tlg_storage_credits_td = 0;
+    let e = tlg_storage_credits_end_budget(a);
+    if e == 0 {
+        tlg_storage_credits_tflush();
+    }
+    tlg_storage_credits_tl = 0;
+    tlg_storage_credits_td = 0;
+    tlg_storage_credits_m = 0;
+    if tlg_storage_credits_err != NP_OK {
+        return tlg_storage_credits_err;
+    }
+    return tlg_storage_credits_rev(e);
+}
+
+var tlg_storage_credits_rd_credits: u64;
+
+// The cell at the address at x0, read metered into P_rd_CELL: P_err.
+fn tlg_storage_credits_read_credits(x0: u64) -> u64 {
+    let a = tlg_storage_credits_nw() + 128;
+    w_from_be(a, x0, 0, 20);
+    tlg_storage_credits_m = 1;
+    tlg_storage_credits_err = NP_OK;
+    tlg_storage_credits_get(a + 32, tlg_storage_credits_S_credits, a, a);
+    tlg_storage_credits_m = 0;
+    tlg_storage_credits_rd_credits = load64(a + 32);
+    return tlg_storage_credits_err;
+}
+
 // The precompile's call: input inp[0..n].
 fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
