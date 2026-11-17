@@ -119,7 +119,7 @@ var sf_tgen: u64;
 var sf_n_tclean: u64;         // positionings that kept the root (stats)
 
 // Record i of the pool; past SF_POOL halts (92) like the filing that fills it.
-@span(return, SF_REC) fn sf_rec(i: u64) -> u64 {
+@total @span(return, SF_REC) fn sf_rec(i: u64) -> u64 {
     if sf_pool == 0 || i >= SF_POOL / SF_REC {
         exit(92);
         return bufaddr(sfh_zrec);
