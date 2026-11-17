@@ -418,11 +418,21 @@ oracle's replay drops them and keeps its own g0m_get and g0m_put):
 `account A` (the precompile's address global), `slot CELL = N` (Solidity
 layout: a scalar at N, a map at keccak(key . N), a map2 at keccak(key1 .
 keccak(key0 . N)), an address key its 20 bytes), `ghost CELL` (a word of
-the module), `input CELL` (an extern read from var P_in_CELL),
+the module, at most four, at P_nw() + 640 past the log's words: an op's
+arguments, its loops' elements among them, are at most eight words at
+P_nw() + 128), `input CELL` (an extern read from var P_in_CELL),
 `fork_before CELL = F`, `entry OP [W = CELL]` (fn P_do_OP: address and
 bytes32 arguments by pointer, a witness read from a cell), `event OP =
-TOPIC (P..) D..` (a log after OP succeeds: topic TOPIC then the params
-P.., data params or cells keyed by them), `abi_group G` with `abi OP = SEL
+TOPIC (P..) D.. [each XS] [when P N]` (a log after OP succeeds: topic
+TOPIC then the params P.., data params, cells keyed by them, a ghost the op
+set, or a constant number; behind the abi an op may have several, emitted
+in declaration order, as the reference's emits after its writes: `each XS`
+emits one log per element of the array parameter XS, XS in its topics and
+data naming the element, and `when P N` only when parameter P is N, such as
+createPolicyWithAccounts' PolicyCreated, PolicyAdminUpdated and one
+WhitelistUpdated or BlacklistUpdated per account by its type; the first
+failing emit's error is returned; an entry's log stays one plain
+declaration; tests/gen0/ev.tl), `abi_group G` with `abi OP = SEL
 returns CELL` (fn P_abi: selector dispatch, pc_abi.tl's group check,
 static ABI decoding, the op over metered storage, a uint64 result; `arg P
 bytesN` reads a bytesN parameter's first N bytes as a number, `arg P = N`

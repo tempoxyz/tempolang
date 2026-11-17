@@ -240,7 +240,7 @@ var tlg_nonce_m: u64;
 var tlg_nonce_err: u64;
 var tlg_nonce_in_block_timestamp: u64;
 
-// The module's scratch words: key 0, slot 2, value 3, arguments 4.., ghosts 8.., log 12..
+// The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
 fn tlg_nonce_nw() -> u64 {
     if tlg_nonce_nb == 0 {
         tlg_nonce_nb = nd_alloc(864);
@@ -278,7 +278,7 @@ fn tlg_nonce_slot(s: u64, k0: u64, k1: u64) -> u64 {
 
 fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_nonce_S_nonce_out {
-        return lr_copy(d, tlg_nonce_nw() + 256);
+        return lr_copy(d, tlg_nonce_nw() + 640);
     }
     if s == tlg_nonce_S_block_timestamp {
         return lr_set(d, tlg_nonce_in_block_timestamp, 0, 0, 0);
@@ -305,7 +305,7 @@ fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
 
 fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_nonce_S_nonce_out {
-        return lr_copy(tlg_nonce_nw() + 256, v);
+        return lr_copy(tlg_nonce_nw() + 640, v);
     }
     let sl = tlg_nonce_slot(s, k0, k1);
     w_to_be(sl, 32, v);
@@ -337,8 +337,8 @@ fn tlg_nonce_do_increment_nonce(x0: u64, x1: u64) -> u64 {
     hd_put64be(t + 24, 0xd89acd6cc68ffb45);
     w_to_be(t, 32, a);
     w_to_be(t, 64, a + 32);
-    tlg_nonce_get(t + 256, tlg_nonce_S_nonces, a, a + 32);
-    w_to_be(t, 128, t + 256);
+    tlg_nonce_get(t + 224, tlg_nonce_S_nonces, a, a + 32);
+    w_to_be(t, 128, t + 224);
     hd_lg_add(hd_a_nonce, 3, t, t + 128, 32);
     return 0;
 }
@@ -379,7 +379,7 @@ fn tlg_nonce_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        return np_ret64(load64(tlg_nonce_nw() + 256));
+        return np_ret64(load64(tlg_nonce_nw() + 640));
     }
     return np_unknown_sel(sel);
 }

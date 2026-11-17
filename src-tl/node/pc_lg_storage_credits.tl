@@ -209,7 +209,7 @@ var tlg_storage_credits_td: u64;
 var tlg_storage_credits_in_non_creditable: u64;
 var tlg_storage_credits_in_minting_enabled: u64;
 
-// The module's scratch words: key 0, slot 2, value 3, arguments 4.., ghosts 8.., log 12..
+// The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
 fn tlg_storage_credits_nw() -> u64 {
     if tlg_storage_credits_nb == 0 {
         tlg_storage_credits_nb = nd_alloc(864);
