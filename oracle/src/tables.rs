@@ -132,6 +132,8 @@ pub const TIP403_REGISTRY: Table = Table {
         ("binding_policy_id", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("binding_is_set", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("auth_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("view_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("admin_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
         ("is_virtual", StateKind::Map1, [Ty::Address, Ty::U256], true),
         ("invalid_recovery_authority", StateKind::Map1, [Ty::Address, Ty::U256], true),
         ("factory_is_tip20", StateKind::Map1, [Ty::Address, Ty::U256], true),
@@ -148,6 +150,10 @@ pub const TIP403_REGISTRY: Table = Table {
         ("migrate_transfer_policy_id", &[Ty::Address, Ty::Address]),
         ("set_token_transfer_policy", &[Ty::Address, Ty::U64]),
         ("is_authorized_as", &[Ty::U64, Ty::Address, Ty::U256]),
+        ("get_policy_id_counter", &[]),
+        ("policy_exists", &[Ty::U64]),
+        ("policy_data", &[Ty::U64]),
+        ("compound_policy_data", &[Ty::U64]),
     ],
 };
 

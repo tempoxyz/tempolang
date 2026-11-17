@@ -134,13 +134,17 @@ pub struct Tip403 {
     pub episode: u64,
     /// The ghost cell auth_out: what the last is_authorized_as answered.
     pub out: bool,
+    /// The ghost cells view_out and admin_out: what the last view answered
+    /// (its first word, and policyData's admin).
+    pub view: U256,
+    pub admin: Address,
 }
 
 impl Tip403 {
     pub fn new(seed: u64) -> Self {
         let episode = seed;
         let (storage, tokens) = genesis(episode);
-        Tip403 { storage, tokens, u: universe(&tokens), episode, out: false }
+        Tip403 { storage, tokens, u: universe(&tokens), episode, out: false, view: U256::ZERO, admin: Address::ZERO }
     }
 }
 
@@ -217,10 +221,13 @@ impl Harness for Tip403 {
         StorageCtx::enter(&mut self.storage, || {
             let counter = stored_counter();
             let out = self.out;
+            let (view, admin) = (self.view, self.admin);
             cells
                 .iter()
                 .map(|c| match prog.states[c.0 as usize].name.as_str() {
                     "auth_out" => tl_bool(out),
+                    "view_out" => w(view),
+                    "admin_out" => w(U256::from_be_slice(admin.as_slice())),
                     n => cell(n, c.1, c.2, counter),
                 })
                 .collect()
@@ -306,6 +313,40 @@ impl Harness for Tip403 {
             });
             if r.is_ok() {
                 self.out = got;
+            }
+            return r;
+        }
+        if matches!(name, "get_policy_id_counter" | "policy_exists" | "policy_data" | "compound_policy_data") {
+            // The views (ITIP403Registry's policyIdCounter, policyExists,
+            // policyData and compoundPolicyData): their answer into the
+            // ghosts view_out (and admin_out) when they succeed.
+            use ITIP403Registry as I;
+            let mut got = (U256::ZERO, Address::ZERO);
+            let id = if a.is_empty() { 0 } else { tl_u64(a[0]) };
+            let r = call_ref(&mut self.storage, || {
+                let reg = TIP403Registry::new();
+                got = match name {
+                    "get_policy_id_counter" => (U256::from(reg.policy_id_counter()?), Address::ZERO),
+                    "policy_exists" => {
+                        (U256::from(reg.policy_exists(I::policyExistsCall { policyId: id })? as u8), Address::ZERO)
+                    }
+                    "policy_data" => {
+                        let d = reg.policy_data(I::policyDataCall { policyId: id })?;
+                        (U256::from(d.policyType as u8), d.admin)
+                    }
+                    _ => {
+                        let d = reg.compound_policy_data(I::compoundPolicyDataCall { policyId: id })?;
+                        (U256::from(d.senderPolicyId), Address::ZERO)
+                    }
+                };
+                Ok(())
+            });
+            if r.is_ok() {
+                // admin_out is policyData's alone: the other views keep it.
+                self.view = got.0;
+                if name == "policy_data" {
+                    self.admin = got.1;
+                }
             }
             return r;
         }

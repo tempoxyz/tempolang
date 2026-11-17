@@ -510,21 +510,6 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0x5da414ee {
         return np_403_create_compound(caller20, inp, n);
     }
-    if sel == 0x3cc32f9c {
-        // policyIdCounter() -> uint64
-        r = np_403_counter();
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(np_pid);
-    }
-    if sel == 0x330f5637 || sel == 0x50214329 || sel == 0xb6266019 {
-        // policyExists(uint64) / policyData(uint64) / compoundPolicyData(uint64)
-        if np_need(n, 1) == 0 || np_arg_u64(inp, 0) == 0 {
-            return np_rev_empty();
-        }
-        return np_403_views(sel, np_pid);
-    }
     if sel == 0xdda03d86 { return gd_set_recv(caller20, inp, n); }   // pc_guard.tl
     if sel == 0xe111e611 { return gd_recv_view(inp, n); }
     if sel == 0xb72b0c59 { return gd_validate_view(inp, n); }
@@ -534,9 +519,9 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
 // The fork each ITIP403Registry selector is dispatched from
 // (tip403_registry/dispatch.rs #[schedule]); 0: not a selector of it.
 @total fn np_403_since(sel: u64) -> u64 {
-    if sel == 0x3cc32f9c || sel == 0x330f5637 || sel == 0x50214329 || sel == 0x55a1179e { return Fork.T0; }
+    if sel == 0x55a1179e { return Fork.T0; }
     if sel == 0xca5d55f6 || sel == 0xa2d3044f || sel == 0x25f7d376 || sel == 0x71ec67a3 || sel == 0xc62b27d4 { return Fork.T0; }
-    if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 || sel == 0xb6266019 || sel == 0x5da414ee { return Fork.T2; }
+    if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 || sel == 0x5da414ee { return Fork.T2; }
     if sel == 0xe111e611 || sel == 0xb72b0c59 || sel == 0xdda03d86 { return Fork.T6; }
     if sel == 0x23143aff || sel == 0xa783dc99 { return Fork.T9; }
     return 0;
@@ -626,96 +611,6 @@ fn np_403_migrate(inp: u64, n: u64) -> u64 {
         migrated = migrated + 1;
     }
     return np_ret64(migrated);
-}
-
-// policy_exists(pid) into np_flag.
-fn np_403_exists(pid: u64) -> u64 {
-    np_flag = 1;
-    if pid < 2 {
-        return NP_OK;
-    }
-    let r = np_403_counter();
-    if r != NP_OK {
-        return r;
-    }
-    np_flag = pid < np_pid;
-    return NP_OK;
-}
-
-// policyExists / policyData / compoundPolicyData views of pid.
-fn np_403_views(sel: u64, pid: u64) -> u64 {
-    let r = NP_OK;
-    if sel == 0x330f5637 {
-        r = np_403_exists(pid);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(np_flag);
-    }
-    let d = np_pb(59);
-    if sel == 0x50214329 {
-        // policyData(pid) -> (PolicyType, address admin)
-        if gas_tempo >= Fork.T2 {
-            if pid < 2 {
-                let npo1 = np_o();
-                hd_zero(npo1, 64);
-                store8(npo1 + 31, pid);
-                np_out_len = 64;
-                return NP_OK;
-            }
-        } else {
-            r = np_403_exists(pid);
-            if r != NP_OK {
-                return r;
-            }
-            if np_flag == 0 {
-                return np_rev(0x720caa4f);   // PolicyNotFound()
-            }
-        }
-        r = np_policy_data(pid, d);
-        if r != NP_OK {
-            return r;
-        }
-        let ty = load8(d + 31);
-        if ty > 2 || (gas_tempo < Fork.T2 && ty == 2) {
-            return np_403_bad_type(ty, 0);   // pre-T2 Panic(0x11), T2+ InvalidPolicyType
-        }
-        let npo2 = np_o();
-        hd_zero(npo2, 64);
-        store8(npo2 + 31, ty);
-        hd_copy(npo2 + 44, d + 11, 20);
-        np_out_len = 64;
-        return NP_OK;
-    }
-    // compoundPolicyData(pid) -> (uint64, uint64, uint64)
-    r = np_policy_data(pid, d);
-    if r != NP_OK {
-        return r;
-    }
-    if load8(d + 31) != 2 {
-        r = np_403_exists(pid);
-        if r != NP_OK {
-            return r;
-        }
-        if np_flag {
-            return np_rev(0xf1011ef5);       // IncompatiblePolicyType()
-        }
-        return np_rev(0x720caa4f);
-    }
-    let k = np_pb(58);
-    np_403_base_slot(k, pid);
-    np_slot_add(k, k, 1);
-    r = np_sload(np_a_403, k, d);
-    if r != NP_OK {
-        return r;
-    }
-    let npo3 = np_o();
-    hd_zero(npo3, 96);
-    hd_copy(npo3 + 24, d + 24, 8);
-    hd_copy(npo3 + 56, d + 16, 8);
-    hd_copy(npo3 + 88, d + 8, 8);
-    np_out_len = 96;
-    return NP_OK;
 }
 
 // validate_simple_policy(pid).

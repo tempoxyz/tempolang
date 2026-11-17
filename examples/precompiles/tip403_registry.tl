@@ -91,6 +91,9 @@ state binding_is_set: map[address] bool;
 
 // What the last is_authorized_as answered (a ghost cell).
 state auth_out: bool;
+// What the last view answered: view_out its first word, admin_out policyData's admin (ghost cells).
+state view_out: u256;
+state admin_out: address;
 
 // TempoAddressExt::is_virtual (TIP-1022), from T3 (before it no address is
 // treated as virtual).
@@ -548,6 +551,72 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
     }
 }
 
+// --- views (policyIdCounter, policyExists, policyData, compoundPolicyData) -------
+// Their answers go to the ghosts view_out and admin_out (compoundPolicyData's
+// last two words are its compound cells, read after the op). Storage is read
+// in the reference's order: the counter (max(stored, 2)); get_policy_data's
+// base word, then (T2+) the counter when it is all-zero; the compound word.
+
+op get_policy_id_counter() {
+    view_out = policy_id_counter;
+    if view_out < FIRST_POLICY_ID {
+        view_out = FIRST_POLICY_ID;
+    }
+}
+
+op policy_exists(policy_id: u64) {
+    if policy_id < FIRST_POLICY_ID {
+        view_out = 1;
+    } else if policy_id < policy_id_counter {
+        view_out = 1;
+    } else {
+        view_out = 0;
+    }
+}
+
+// Before T2 an id the counter has not reached is PolicyNotFound and a stored
+// type past BLACKLIST panics (Panic(0x11)); from T2 builtins 0 and 1 are
+// virtual (their id is their type), a missing id is get_policy_data's
+// PolicyNotFound and a stored invalid type (255) is InvalidPolicyType.
+op policy_data(policy_id: u64) {
+    if pre_t2 {
+        if policy_id >= FIRST_POLICY_ID {
+            require policy_id < policy_id_counter else PolicyNotFound;
+        }
+        require policy_type[policy_id] <= BLACKLIST else UnderOverflow;
+        view_out = policy_type[policy_id];
+        admin_out = policy_admin[policy_id];
+    } else if policy_id < FIRST_POLICY_ID {
+        view_out = policy_id;
+        admin_out = ZERO;
+    } else {
+        if policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
+            require policy_id < policy_id_counter else PolicyNotFound;
+        }
+        require policy_type[policy_id] <= COMPOUND else InvalidPolicyType;
+        view_out = policy_type[policy_id];
+        admin_out = policy_admin[policy_id];
+    }
+}
+
+// T2+: get_policy_data (its counter read for any all-zero record, builtins
+// too), then a non-compound policy is IncompatiblePolicyType when it exists
+// (the counter read again) and PolicyNotFound when not.
+op compound_policy_data(policy_id: u64) {
+    if policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
+        if policy_id >= policy_id_counter {
+            require policy_id < FIRST_POLICY_ID else PolicyNotFound;
+        }
+    }
+    if policy_type[policy_id] != COMPOUND {
+        if policy_id >= FIRST_POLICY_ID {
+            require policy_id < policy_id_counter else PolicyNotFound;
+        }
+        require policy_type[policy_id] == COMPOUND else IncompatiblePolicyType;
+    }
+    view_out = compound_sender[policy_id];
+}
+
 // ---- node bindings (gen0 -> src-tl/node/pc_lg_tip403_registry.tl) ----
 // The registry's administration selectors run from the generated
 // tlg_tip403_registry_abi; its other selectors fall through to pc_sys.tl's
@@ -580,6 +649,8 @@ node input legacy_transfer_policy_id;
 node fork_before pre_t2 = T2;
 node fork_before pre_t6 = T6;
 node ghost auth_out;
+node ghost view_out;
+node ghost admin_out;
 node entry is_authorized_as metered returns auth_out;
 node event set_policy_admin = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (policy_id, sender, admin);
 node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756fa3a1a8853a98132e7f4c5a6 (policy_id, sender, account) allowed;
@@ -588,6 +659,10 @@ node abi_group PA_TIP403 else np_tip403_rest;
 node abi set_policy_admin = 0x25f7d376 caller sender mut;
 node abi modify_policy_whitelist = 0x71ec67a3 caller sender arg allowed bool mut host np_403_host;
 node abi modify_policy_blacklist = 0xc62b27d4 caller sender arg restricted bool mut host np_403_host;
+node abi get_policy_id_counter = 0x3cc32f9c returns view_out;
+node abi policy_exists = 0x330f5637 returns view_out;
+node abi policy_data = 0x50214329 returns view_out admin_out;
+node abi compound_policy_data = 0xb6266019 since T2 returns view_out compound_recipient(policy_id) compound_mint_recipient(policy_id);
 node revert PolicyNotFound = 0x720caa4f;
 node revert Unauthorized = 0x82b42900;
 node revert VirtualAddressNotAllowed = 0x83d22f77;
