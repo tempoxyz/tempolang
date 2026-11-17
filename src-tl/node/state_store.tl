@@ -43,6 +43,7 @@ var ss_acct: [u64; SV_MAXS];
 var ss_key: u64;       // 32 per slot
 var ss_val: u64;       // 32 per slot
 @capacity(SV_MAXJ, drop) var sj_n: u64;
+var st_jmax: u64;      // the longest journal a block reached (stats; store/state.tl's in the full build)
 var sj_kind: [u64; SV_MAXJ];
 var sj_idx: [u64; SV_MAXJ];
 var sj_nonce: [Nonce; SV_MAXJ];
@@ -103,6 +104,9 @@ fn sj_push(kind: u64, idx: u64) -> u64 {
     sj_kind[sj_n] = kind;
     sj_idx[sj_n] = idx;
     sj_n = sj_n + 1;
+    if sj_n > st_jmax {
+        st_jmax = sj_n;
+    }
     return sj_n - 1;
 }
 
