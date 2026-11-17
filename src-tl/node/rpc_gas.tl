@@ -60,7 +60,7 @@ fn rg_block(s: u64) -> u64 {
     if rpc_open(s) == 1 {
         let bf = rpc_basefee();
         let ben = po[fld(imp_inner(fld(rpc_root, 0)), 2)];
-        let n = load64(rpc_rec + 8);
+        let n = load64(rpc_hdr() + 8);
         let i = 0;
         while i < n fuel IMP_MAX_TX {
             let ep = rpc_eff_price(rpc_tx_slot(i), bf);

@@ -217,9 +217,9 @@ fn rpt_local() -> u64 {
         return 0;
     }
     rj_key(rk_blockHash);
-    rj_hex(rpc_rec + 32, 32);
+    rj_hex(rpc_hdr() + 32, 32);
     rj_key(rk_blockNumber);
-    rj_num(load64(rpc_rec));
+    rj_num(load64(rpc_hdr()));
     return 0;
 }
 
@@ -230,7 +230,7 @@ fn rpt_local_tx() -> u64 {
     rj_key(rk_transactionHash);
     rj_hex(trp_e + 32, 32);
     rj_key(rk_transactionPosition);
-    rj_num((trp_e - rpc_rec - RS_HDR) / RS_TX);
+    rj_num((trp_e - rpc_hdr() - RS_HDR) / RS_TX);
     return 0;
 }
 
@@ -903,7 +903,7 @@ fn m_ptrace_block(mode: u64) -> u64 {
     trp_pmode = mode;
     rj_arr();
     let r = 0;
-    if load64(rpc_rec) != 0 {
+    if load64(rpc_hdr()) != 0 {
         r = trp_run(s, RS_NONE - 1, RS_NONE, 2);
     }
     if r == 0 {

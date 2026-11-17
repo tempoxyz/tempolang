@@ -173,7 +173,7 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
     if part == RJC_HASHES || part == RJC_FULL {
         rpc_block_json(part);
     } else if part == RJC_RCPT {
-        let ntx = load64(rpc_rec + 8);
+        let ntx = load64(rpc_hdr() + 8);
         let li = 0;
         let k = 0;
         while k < ntx && k < RJC_TABN fuel IMP_MAX_TX {
@@ -197,7 +197,7 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
             store8(rs_bloom + i, 0);
             i = i + 1;
         }
-        let ntx = load64(rpc_rec + 8);
+        let ntx = load64(rpc_hdr() + 8);
         let k = 0;
         while k < ntx && over == 0 fuel IMP_MAX_TX {
             let nl = rpc_logs_of(k);
@@ -226,7 +226,7 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
             let e = rpc_txe(k);
             let ln = load64(e + 120);
             if ln > 0 {
-                let lp = rpc_rec + load64(e + 112);
+                let lp = rpc_hdr() + load64(e + 112);
                 imp_logs_bloom(rs_bloom, lp, lp + ln);
             }
             k = k + 1;

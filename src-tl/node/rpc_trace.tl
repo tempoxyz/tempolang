@@ -218,7 +218,7 @@ fn trq_parse(i: u64) -> u64 {
 // or 1 with the error set.
 fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     trp_init();
-    let rec = rpc_rec;
+    let rec = rpc_hdr();
     let num = load64(rec);
     let hdr = fld(rpc_root, 0);
     let txs = fld(rpc_root, B_TXS);

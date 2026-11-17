@@ -5,6 +5,10 @@
 // transaction (rpc_f_*), its effective gas price (rpc_eff_price) and
 // pool slot (rpc_tx_slot). rpc.tl keeps the store itself and its writers.
 
+// What the checked accessors below return after rt_fatal (never reached:
+// rt_fatal exits), so they allocate nothing on the run path.
+var rs_halt: [u8; 128];
+
 // ---- the request's params ----------------------------------------------------
 // rpc_one copies the params array into rq_buf (RQ_CAP mapped bytes, a span
 // global): param i is rpc_pl[i] <= RQ_CAP bytes at offset rpc_po[i], read
@@ -26,7 +30,7 @@ var rpc_np: u64;
         }
     }
     rt_fatal(99);
-    return nd_mmap(n);
+    return span_sl(bufaddr(rs_halt), 128, 0, n);
 }
 
 // The first n <= rq_en[k] bytes of element k of the last rq_elems over a
@@ -44,7 +48,7 @@ var rpc_np: u64;
         }
     }
     rt_fatal(99);
-    return nd_mmap(n);
+    return span_sl(bufaddr(rs_halt), 128, 0, n);
 }
 
 // Copies the params array a[0..n] into rq_buf (mapping it the first time),
@@ -119,9 +123,143 @@ fn rpc_sel0(by_hash: u64) -> u64 {
     return load64(h32) | 1;
 }
 
-// The record of slot s (its number must be checked by the caller).
-@trusted("callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem") @span(return, 80) fn rs_rec(s: u64) -> u64 {
-    return rs_mem + rs_off[s];
+// The record of slot s: its RS_HDR-byte header (its number must be checked
+// by the caller; a slot past the ring halts).
+@span(return, 80) fn rs_rec(s: u64) -> u64 {
+    if s < RS_SLOTS {
+        if rs_mem != 0 {
+            return span_sl(rs_mem, RS_MAX, rs_off[s], 80);
+        }
+    }
+    rt_fatal(99);
+    return span_sl(bufaddr(rs_halt), 128, 0, 80);
+}
+
+// The n bytes at offset o of slot s's record (halts past its rs_len).
+@span(return, n) fn rs_at(s: u64, o: u64, n: u64) -> u64 {
+    if s < RS_SLOTS {
+        let b = rs_off[s];
+        let l = rs_len[s];
+        if rs_mem != 0 {
+            if b <= RS_MAX {
+                if l <= RS_MAX {
+                    if o <= l {
+                        if n <= l - o {
+                            return span_sl(rs_mem, RS_MAX, b + o, n);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    rt_fatal(99);
+    return span_sl(bufaddr(rs_halt), 128, 0, n);
+}
+
+// Slot s's raw block: n (its rawlen at + 16) bytes after the header and its
+// ntx tx entries (halts unless n is rawlen).
+@span(return, n) fn rs_raw(s: u64, n: u64) -> u64 {
+    let h = rs_rec(s);
+    let ntx = load64(h + 8);
+    if n != load64(h + 16) || ntx > 4294967296 {
+        rt_fatal(99);
+        return span_sl(bufaddr(rs_halt), 128, 0, n);
+    }
+    return rs_at(s, RS_HDR + ntx * RS_TX, n);
+}
+
+// The open block's (rpc_open) record header and its tx count.
+var rpc_rs: u64;
+@span(return, 80) fn rpc_hdr() -> u64 {
+    return rs_rec(rpc_rs);
+}
+fn rpc_ntx() -> u64 {
+    return load64(rs_rec(rpc_rs) + 8);
+}
+
+// Tx k's RS_TX-byte entry in the open block's record (k < ntx, else halts).
+@span(return, 128) fn rpc_txe(k: u64) -> u64 {
+    if k >= rpc_ntx() || k > 4294967296 {
+        rt_fatal(99);
+        return span_sl(bufaddr(rs_halt), 128, 0, RS_TX);
+    }
+    return rs_at(rpc_rs, RS_HDR + k * RS_TX, RS_TX);
+}
+
+// Pool field f's bytes as a hex string, and as a quantity.
+fn rpc_span(f: u64) -> u64 {
+    let n = pool_l(f);
+    if n > 268435456 {
+        rt_fatal(99);
+        return 0;
+    }
+    return rj_hex(pool_span(f, n), n);
+}
+fn rpc_span_qty(f: u64) -> u64 {
+    let n = pool_l(f);
+    if n > 4096 {
+        rt_fatal(99);
+        return 0;
+    }
+    return rj_qty_be(pool_span(f, n), n);
+}
+
+// The open block's (rpc_open) header fields into a new object: with its hash
+// unless full is 2 (the consensus form opens "header"); full 3
+// (eth_getHeaderBy*) also writes timestampMillis and closes it, returning 1.
+fn rpc_head_json(full: u64) -> u64 {
+    let hdr = fld(rpc_root, 0);
+    let inner = imp_inner(hdr);
+    rj_obj();
+    if full == 2 {
+        rj_key(rk_header);
+        rj_obj();
+    } else {
+        rj_key(rk_hash); rj_hex(rpc_hdr() + 32, 32);
+    }
+    rj_key(rk_mainBlockGeneralGasLimit); rj_qty(pool_v(fld(hdr, H_GENERAL_GAS)));
+    rj_key(rk_sharedGasLimit); rj_qty(pool_v(fld(hdr, H_SHARED_GAS)));
+    rj_key(rk_timestampMillisPart); rj_qty(pool_v(fld(hdr, H_MILLIS)));
+    rj_key(rk_parentHash); rpc_span(fld(inner, 0));
+    rj_key(rk_sha3Uncles); rpc_span(fld(inner, 1));
+    rj_key(rk_miner); rpc_span(fld(inner, 2));
+    rj_key(rk_stateRoot); rpc_span(fld(inner, 3));
+    rj_key(rk_transactionsRoot); rpc_span(fld(inner, 4));
+    rj_key(rk_receiptsRoot); rpc_span(fld(inner, 5));
+    rj_key(rk_logsBloom); rpc_span(fld(inner, 6));
+    rj_key(rk_difficulty); rpc_span_qty(fld(inner, 7));
+    rj_key(rk_number); rj_qty(pool_v(fld(inner, 8)));
+    rj_key(rk_gasLimit); rj_qty(pool_v(fld(inner, 9)));
+    rj_key(rk_gasUsed); rj_qty(pool_v(fld(inner, 10)));
+    rj_key(rk_timestamp); rj_qty(pool_v(fld(inner, 11)));
+    rj_key(rk_extraData); rpc_span(fld(inner, 12));
+    rj_key(rk_mixHash); rpc_span(fld(inner, 13));
+    rj_key(rk_nonce); rpc_span(fld(inner, 14));
+    let np = pool_l(inner);
+    if np > 15 { rj_key(rk_baseFeePerGas); rj_qty(pool_v(fld(inner, 15))); }
+    if np > 16 { rj_key(rk_withdrawalsRoot); rpc_span(fld(inner, 16)); }
+    if np > 17 { rj_key(rk_blobGasUsed); rj_qty(pool_v(fld(inner, 17))); }
+    if np > 18 { rj_key(rk_excessBlobGas); rj_qty(pool_v(fld(inner, 18))); }
+    if np > 19 { rj_key(rk_parentBeaconBlockRoot); rpc_span(fld(inner, 19)); }
+    if np > 20 { rj_key(rk_requestsHash); rpc_span(fld(inner, 20)); }
+    if np > 21 { rj_key(rk_blockAccessListHash); rpc_span(fld(inner, 21)); }
+    if pool_l(hdr) > H_CTX && pool_p(fld(hdr, H_CTX)) == 1 {
+        let c = fld(hdr, H_CTX);
+        rj_key(rk_consensusContext);
+        rj_obj();
+        rj_key(rk_epoch); rj_num(pool_v(fld(c, 0)));
+        rj_key(rk_view); rj_num(pool_v(fld(c, 1)));
+        rj_key(rk_parentView); rj_num(pool_v(fld(c, 2)));
+        rj_key(rk_proposer); rpc_span(fld(c, 3));
+        rj_end_obj();
+    }
+    if full == 3 {
+        // eth_getHeaderBy*: the block's fields without size, uncles and body
+        rj_key(rk_timestampMillis); rj_qty(wadd(wmul(pool_v(fld(inner, 11)), 1000), pool_v(fld(hdr, H_MILLIS))));
+        rj_end_obj();
+        return 1;
+    }
+    return 0;
 }
 
 // Slot of block number n, or RS_NONE.
