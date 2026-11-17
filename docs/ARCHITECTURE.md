@@ -367,9 +367,18 @@ only). `view CELL = SEL` returns map cell CELL at the call's address
 argument as a uint64 (metered); an abi op's u64 parameter decodes as an ABI
 uint64 and `arg P enum K` as a uint8 below K, both strict from T11 (a dirty
 word or out-of-range value reverts empty); an `abi` without `returns`
-returns no data. gen0 exits 4 on a declaration it cannot read, a name
-that is not the program's, two cells at one slot, or a cell or extern
-left unbound. `src-tl/node/pc_lg_tip20_core.tl`, the module of
+returns no data. In a program with transient cells, `entry OP` (no event)
+is metered, for the other precompiles that call the op (pc_chan.tl's and
+pc_dex.tl's with_budget call set_budget and end_budget): fn P_do_OP runs
+the op over metered SLOADs, SSTOREs and the packed transient word (one
+np_tload on first use, one np_tstore when the op succeeds and changed
+it), and returns P_err or the op's error as the abi's revert (P_rev); such
+a program needs an `abi_group`. `read CELL` (a persistent map cell by
+address) is fn P_read_CELL(x0): the cell at the address at x0, read with
+one metered np_sload into var P_rd_CELL, returning P_err (the credit
+balance those callers check). gen0 exits 4 on a declaration it cannot
+read, a name that is not the program's, two cells at one slot, or a cell
+or extern left unbound. `src-tl/node/pc_lg_tip20_core.tl`, the module of
 examples/tip20_core.tl: from T8 every TIP-20 `_transfer` to a nonzero
 address (transfer, transferFrom and their memo forms, and the other
 precompiles' pulls through np_t20_move), mint and burn run its transfer,
