@@ -13,7 +13,8 @@
 //   - ENV counter (the stored counter set to 2^64 - 2 or 2^64 - 1, so
 //     creates reach UnderOverflow), one step in 150 while 6 <= counter < 24;
 //     then CELLS;
-//   - or an op drawn by weight: EXTERNS2, OP, CELLS. Policy ids are an
+//   - or an op drawn by weight (is_authorized_as among them, its role one
+//     of the four): EXTERNS2, OP, CELLS. Policy ids are an
 //     existing one three times in four, else any id of the universe; the
 //     sender of an admin-gated op is the policy's admin half the time.
 // Each seed opens with a fixed sequence (gt_open, GT_OPEN steps) at checks a
@@ -33,12 +34,12 @@
 // tl side right after a CELLS reply, so they are the reference's.
 
 const GT_X = 65548;
-const GT_MSG_LEN = 315;
-const GT_N_OPS = 9;
+const GT_MSG_LEN = 331;
+const GT_N_OPS = 10;
 const GT_CAP = 24;
 const GT_OPEN = 8;
 
-var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacy";
+var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacyis_authorized_as";
 var gt_op: [u64; GT_N_OPS];
 var gt_wt: [u64; GT_N_OPS];
 var gt_ready: u64;
@@ -135,6 +136,8 @@ fn gen_tip403_registry_init() -> u64 {
         gt_wt[7] = 2;
         gt_op[8] = gt_find_op(168, 25);
         gt_wt[8] = 1;
+        gt_op[9] = gt_find_op(315, 16);
+        gt_wt[9] = 4;
         gt_st_counter = gt_find_state(193, 17);
         gt_st_admin = gt_find_state(210, 12);
         gt_ready = 1;
@@ -383,7 +386,7 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
     while gt_nexist < lv_npol && load64(gt_pol(gt_nexist)) < counter fuel LV_MAX_U {
         gt_nexist = gt_nexist + 1;
     }
-    let x = lv_below(22);
+    let x = lv_below(26);
     let k = 0;
     let i = 0;
     while i < GT_N_OPS fuel GT_N_OPS {
@@ -447,9 +450,15 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
         }
         lv_wcopy(lv_arg(0), gt_act());
         lv_wcopy(lv_arg(1), t);
-    } else {
+    } else if k == 8 {
         lv_wcopy(lv_arg(0), gt_addr(8 + lv_below(3)));
         lv_wcopy(lv_arg(1), gt_pol(lv_below(gt_nexist)));
+    } else {
+        // is_authorized_as(policy_id, user, role): role 1..4 (sender,
+        // recipient, mint recipient, transfer).
+        lv_wcopy(lv_arg(0), gt_pol(gt_id()));
+        lv_wcopy(lv_arg(1), gt_any());
+        lv_wsmall(lv_arg(2), 1 + lv_below(4));
     }
     lv_ask(T_EXTERNS2, 0);
     lv_name_src(rq_w, op_s[op], op_e[op]);

@@ -88,11 +88,11 @@ fn fe_pool_id(user20: u64, val20: u64, out32: u64) -> u64 {
 
 // ensure_authorized_as(token, (user, role)): one pair against the token's policy np_pid.
 fn fe_auth1(pid: u64, user20: u64, role: u64) -> u64 {
-    let r = np_auth_as(pid, user20, role);
+    let r = tlg_tip403_registry_do_is_authorized_as(pid, user20, role);
     if r != NP_OK {
         return r;
     }
-    if np_flag == 0 {
+    if tlg_tip403_registry_rd_auth_out == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
     return NP_OK;

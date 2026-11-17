@@ -322,7 +322,14 @@ check, the type checks with the program's extern pre_t2, the
 PolicyAdminUpdated / WhitelistUpdated / BlacklistUpdated logs) from
 tlg_tip403_registry_abi, which pc.tl calls for 0x403c..; its abi_group's
 `else` falls through to pc_sys.tl np_tip403_rest for the selectors not yet
-generated (creation, receive policies, token bindings and the views). `src-tl/node/pc_lg_storage_credits.tl`, the module of
+generated (creation, receive policies, token bindings and the views). The
+authorization check is the program's op is_authorized_as, generated as
+tlg_tip403_registry_do_is_authorized_as (node entry ... metered returns
+auth_out): TIP-20 transfers and mints, the fee manager, the DEX, channels,
+the receive-policy guard and the isAuthorized* selectors call it and read
+tlg_tip403_registry_rd_auth_out. A metered entry keeps the last three
+words it read (gen0's pword cache) so a struct the reference reads once
+(the base word, the compound word) is charged once. `src-tl/node/pc_lg_storage_credits.tl`, the module of
 examples/precompiles/storage_credits.tl, is the whole StorageCredits ABI
 (0x1060...): balanceOf (the low 8 bytes of the persistent word at the
 account's padded address), creditMode and budgetOf views, setMode and
