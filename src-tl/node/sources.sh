@@ -50,6 +50,7 @@ if [ -f "$X/node_adapter.tl" ]; then
         b=$(basename "$f")
         case " $CRYPTO " in *"/$b "*) ;; *) if [ -f "$XR/$f" ]; then EXEC="$EXEC $XR/$f"; else EXEC="$EXEC $C/$b"; fi;; esac;;
       src-tl/rlp.tl|src-tl/store/rlp.tl) ;;   # shared src-tl/rlp.tl comes with the codec
+      src-tl/lib/mem.tl) ;;   # so does src-tl/lib/mem.tl (the codec list links it)
       src-tl/store/*|src-tl/lib/*)  # the tree's own store/lib (main) over exec's copies
         if [ -f "$S/${f#src-tl/}" ]; then EXEC="$EXEC $S/${f#src-tl/}"; else EXEC="$EXEC $XR/$f"; fi;;
       *) EXEC="$EXEC $XR/$f";;

@@ -17,7 +17,7 @@ fn main() -> u64 {
     if argc() >= 2 && sd_arg_is(1, 'r', 'u', 'n') {
         j_read_stdin();
         let jn = j_n;
-        dp_exec(span_sl(j_ib(), JS_CAP, 0, jn), jn);
+        dp_exec(mem_sl(j_ib(), JS_CAP, 0, jn), jn);
         flush();
         return 0;
     }

@@ -626,8 +626,8 @@ that makes a raw-memory file check is a few tiny `@trusted` accessors whose
 `@pre` bounds the index (state.tl's `sx_ah`/`sx_sh`/`sx_th` hash slots and
 `sx_ef`/`sx_tf` entry fields, word.tl's `w_ld`/`w_st` limbs and `w_sg`/`w_ss`
 scratch cells, span.tl's `span_ld64`/`span_st64`/`span_ld8`/`span_st8`, the
-same contract as lib/mem.tl but halting through `rt_fatal`, so the pure SPF
-core may use it), `@range` on the table counters (`sx_n`, `sx_sn`, `sx_tn`,
+same contract as lib/mem.tl, whose `mem_sl` slices for every build; both halt
+through `rt_fatal`, so the pure SPF core may use them), `@range` on the table counters (`sx_n`, `sx_sn`, `sx_tn`,
 `sx_htop`, `jr_n`), counted probe loops (`while p < N fuel N`, then
 `rt_fatal`) instead of `while 1`, and halting checks (`if i >= N {
 rt_fatal(code); return 0; }`) on states the tables never reach. So the
@@ -1776,7 +1776,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/span.tl` | `span_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st8` | raw arena store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `ex_alloc` | arena_alloc halts when the arena is full |
-| `src-tl/exec/span.tl` | `span_sl` | p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes |
 | `src-tl/exec/state.tl` | `sx_al` | raw load: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_al_set` | raw store: the account lists hold SX_MAXA words |
 | `src-tl/exec/state.tl` | `sx_el` | raw load: the entry lists hold SX_MAXS words |
@@ -1998,7 +1997,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_exit` | exits the process with code |
 | `src-tl/net/p2p_fetch.tl` | `pf_alloc` | arena allocation of n bytes for this tool's buffers |
-| `src-tl/net/p2p_fetch.tl` | `pf_sl` | p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes |
 | `src-tl/net/p2p_fetch.tl` | `pf_rcg` | pf_rc is 0 or the PF_RCN-byte mapping pf_alloc made in main (its only assignment); halts on 0 |
 | `src-tl/net/p2p_fetch.tl` | `pf_hbg` | pf_hb is 0 or the PF_HBN-byte mapping pf_alloc made in main (its only assignment); halts on 0 |
 | `src-tl/net/p2p_fetch.tl` | `pf_bbg` | pf_bb is 0 or the PF_BBN-byte mapping pf_alloc made in main (its only assignment); halts on 0 |

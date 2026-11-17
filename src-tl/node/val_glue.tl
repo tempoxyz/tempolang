@@ -825,7 +825,7 @@ fn vg_anchor0(gen: u64, n: u64) -> u64 {
     }
     vg_anchored = 1;
     // epoch 0's identity, from the genesis outcome
-    if ep_hdr(span_sl(vg_rawb(), RAW_CAP, 0, n), n) == 1 && ep_h_xn != 0 {
+    if ep_hdr(mem_sl(vg_rawb(), RAW_CAP, 0, n), n) == 1 && ep_h_xn != 0 {
         let hn = ep_h_xn;
         nfin_learn(ep_hx(hn), hn);
     }
@@ -1184,7 +1184,7 @@ fn node_start(gen: u64) -> u64 {
                     break;
                 }
                 vg_caught = wadd(vg_caught, 1);
-                vg_input_boundary(span_sl(vg_rawb(), RAW_CAP, 0, n), n);
+                vg_input_boundary(mem_sl(vg_rawb(), RAW_CAP, 0, n), n);
                 if vg_vx != 0 {
                     vg_vx_line(num);
                 }
@@ -3850,7 +3850,7 @@ fn vg_height(d: u64) -> u64 {
         return 0;
     }
     let ixn = ep_h_xn;
-    ep_cpy(span_sl(vd_inxp(), VD_OCAP, 0, ixn), ep_hx(ixn), ixn);
+    ep_cpy(mem_sl(vd_inxp(), VD_OCAP, 0, ixn), ep_hx(ixn), ixn);
     vd_in_n = ep_h_xn;
     vd_in_ep = wadd(ep_of(h), 1);
     mem_copy(bufaddr(vd_in_dig), bh, 32);
@@ -3894,7 +3894,7 @@ fn vg_store_replay() -> u64 {
             break;
         }
         vg_sr_n = wadd(vg_sr_n, 1);
-        vg_input_boundary(span_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, BS_HDR + bs_cl, n), n);
+        vg_input_boundary(mem_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, BS_HDR + bs_cl, n), n);
     }
     if vg_sr_n > 0 {
         vga_puts(bufaddr(vg_m_node), 16);

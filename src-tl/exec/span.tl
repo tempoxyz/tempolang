@@ -81,8 +81,3 @@ const SPAN_BAD = 70;
     return 0;
 }
 
-// A k-byte slice at off of the n-byte span p.
-@trusted("p maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so p + off maps k bytes") @span(p, n, return, k) fn span_sl(p: u64, n: u64, off: u64, k: u64) -> u64 {
-    if off > n || k > n - off { rt_fatal(99); return 0; }
-    return p + off;
-}

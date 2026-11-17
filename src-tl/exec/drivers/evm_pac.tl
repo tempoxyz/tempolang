@@ -132,7 +132,7 @@ fn pc_an(p: u64, n: u64, m: u64) -> u64 {
     ev_an_build(f, fs, code, n);
     let tot = 2 * ((n + 47) / 8 * 8) + 8;
     // ev_an_build's layout: the code copy at f + 8 and the map after it
-    let fc = span_sl(f, fs, 8, tot);
+    let fc = mem_sl(f, fs, 8, tot);
     let fj = ev_an_jdp(f, fs, n);
     pc_check(ev_an_code == fc && ev_an_jd == fj);
     ev_analyze(pc_pacp(p, n, 8, n), n);

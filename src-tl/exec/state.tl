@@ -442,7 +442,7 @@ var sx_rs_cnt: u64;      // 1024 words
     if m > room {
         rt_fatal(97);
     }
-    let a = span_sl(sx_heapb(), SX_HEAP, t, n);
+    let a = mem_sl(sx_heapb(), SX_HEAP, t, n);
     sx_htop = SX_HEAP - (room - m);
     return a;
 }

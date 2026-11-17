@@ -210,7 +210,7 @@ const TP_CCB = 2097152;       // 32 * 65536: tp_cc's bytes
     if i >= SX_MAXA {
         rt_fatal(99);
     }
-    return span_sl(tp_ccb(), TP_CCB, 32 * (i & 65535), 32);   // SX_MAXA is 65536
+    return mem_sl(tp_ccb(), TP_CCB, 32 * (i & 65535), 32);   // SX_MAXA is 65536
 }
 
 // The lazily allocated per-slot tables (32 * SX_MAXA bytes each, kept
@@ -2108,7 +2108,7 @@ fn px_wbegin(on: u64) -> u64 {
     if empty == 0 && tp_if_code(b + 64) == IF_OK && if_code_len != 0 {
         // the analysed copy kept by code hash (evm.tl ev_pac_get), else a
         // copy on the state heap for this transaction
-        let h32 = span_sl(tp_mbb(), 128, 64, 32);
+        let h32 = mem_sl(tp_mbb(), 128, 64, 32);
         let cl = if_code_len;
         let code = tp_ifcode(cl);
         let c = ev_pac_get(h32, code, cl);

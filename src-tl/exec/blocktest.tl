@@ -2194,11 +2194,11 @@ var bt_mtot: u64;
 @span(h, H_SIZE, buf, cap) @pre(nf <= 32) fn bt_hencode(h: u64, nf: u64, buf: u64, cap: u64, o: u64) -> u64 {
     let p = 16;
     let i = 0;
-    let t = span_sl(bt_bp(), 4096, 1536, 32);
+    let t = mem_sl(bt_bp(), 4096, 1536, 32);
     while i < nf fuel 32 {
         let ho = bt_hash_off(i);
         if ho < H_SIZE {
-            p = wadd(p, rlp_put_bytes_s(bt_henc, BT_HENC, p, span_sl(h, H_SIZE, ho, 32), 32));
+            p = wadd(p, rlp_put_bytes_s(bt_henc, BT_HENC, p, mem_sl(h, H_SIZE, ho, 32), 32));
         } else if i == 2 {
             p = wadd(p, rlp_put_bytes_s(bt_henc, BT_HENC, p, h + H_COINBASE, 20));
         } else if i == 6 {

@@ -440,7 +440,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     // the record's header: journal position, ntop, data length (logs.tl
     // lg_put keeps ntop at most 4 and the data inside its heap)
     if rec >= TR_TOP { rt_fatal(99); return 0; }
-    let hdr = span_sl(rec, rl, 0, 24);   // halts on a record shorter than its header
+    let hdr = mem_sl(rec, rl, 0, 24);   // halts on a record shorter than its header
     let ntop = span_ld64(hdr, 3, 1);
     let n = span_ld64(hdr, 3, 2);
     if ntop > 4 { rt_fatal(99); return 0; }

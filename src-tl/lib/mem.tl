@@ -5,10 +5,21 @@
 // audited here once (a span lies inside the arena, so base + n * size does
 // not overflow), and its @pre makes every @total caller prove the index is
 // inside the span (error 72 otherwise). A caller that is not @total and
-// breaks the precondition halts with exit(MEM_BAD), never reads outside the
-// span.
+// breaks the precondition halts through mem_bad (rt_fatal(MEM_BAD): exit in
+// src-tl/rt.tl, a trap in the pure SPF core's src-tl/spf/rt_core.tl), never
+// reads outside the span. The one copy of these accessors for every build:
+// node, net, consensus, tl-exec and the SPF core.
 
 const MEM_BAD = 70;
+
+// Halts with MEM_BAD. Kept out of line (its typed let: tl0c inlines no
+// function with one) so the halt costs a call's few tokens in each accessor's
+// inline budget, not rt_fatal's body.
+@total fn mem_bad() -> u64 {
+    let c: u64 = MEM_BAD;
+    rt_fatal(c);
+    return 0;
+}
 
 // Spans, at init: n words or n bytes.
 @init @trusted("arena allocation at init") fn mem_alloc64(n: u64) -> u64 {
@@ -21,14 +32,14 @@ const MEM_BAD = 70;
 
 @trusted("raw arena load; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn mem_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
-        exit(MEM_BAD);
+        mem_bad();
     }
     return load64(base + i * 8);
 }
 
 @trusted("raw arena store; @pre and a halting check keep word i inside the n-word span") @span(base, n * 8) @pre(i < n) fn mem_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n {
-        exit(MEM_BAD);
+        mem_bad();
     }
     store64(base + i * 8, v);
     return 0;
@@ -36,14 +47,14 @@ const MEM_BAD = 70;
 
 @trusted("raw arena load; @pre and a halting check keep i inside the span") @span(base, n) @pre(i < n) fn mem_ld8(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
-        exit(MEM_BAD);
+        mem_bad();
     }
     return load8(base + i);
 }
 
 @trusted("raw arena store; @pre and a halting check keep i inside the span") @span(base, n) @pre(i < n && v <= 255) fn mem_st8(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 {
-        exit(MEM_BAD);
+        mem_bad();
     }
     store8(base + i, v);
     return 0;
@@ -52,7 +63,7 @@ const MEM_BAD = 70;
 // The k bytes at base + off of a span of n bytes, as a span of k bytes.
 @trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn mem_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
     if off > n || k > n - off {
-        exit(MEM_BAD);
+        mem_bad();
     }
     return base + off;
 }
@@ -61,7 +72,7 @@ const MEM_BAD = 70;
 // hand to code that takes addresses (crypto, other files).
 @trusted("address inside a span; @pre and a halting check keep i within it") @pre(i <= n) fn mem_at(base: u64, n: u64, i: u64) -> u64 {
     if i > n {
-        exit(MEM_BAD);
+        mem_bad();
     }
     return base + i;
 }
