@@ -2132,6 +2132,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
+| `src-tl/node/rpc.tl` | `rs_raw` | rec is a live slot's record (rs_rec): rpc_after_block stored its raw block of rawlen bytes after the RS_HDR header and ntx RS_TX entries in rs_mem; halts unless n is rawlen |
 | `src-tl/node/rpc_call.tl` | `rc_al_at` | rc_al_a is 0 or the 32 * RC_ALMAX-byte block rc init allocated (its only assignment); halts on 0 and on i >= RC_ALMAX |
 | `src-tl/node/rpc_fee.tl` | `rf_pbyte` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; 0 past them (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_p_u64` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request for i < rpc_np; i >= rpc_np halts (checked here) |
@@ -2141,9 +2142,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_fee.tl` | `rf_p_hash` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; i >= rpc_np halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_e_pct` | rq_elems' element i of the last rf_p_elems: rq_eo[i] holds rq_en[i] bytes for i < rf_nel <= 64; past it halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_sel0` | rpc.tl rpc_sel0: reads param 0; rpc_np == 0 halts (checked here) |
-| `src-tl/node/rpc_fee.tl` | `rf_open` | rpc.tl rpc_open: decodes slot s's block (RS_NONE answers 0) into rpc_rec/rpc_root |
 | `src-tl/node/rpc_fee.tl` | `rf_block_json` | rpc.tl rpc_block_json: the open block as JSON |
-| `src-tl/node/rpc_fee.tl` | `rf_ntx` | rpc_rec is the open block's record (rf_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here) |
+| `src-tl/node/rpc_fee.tl` | `rf_ntx` | rpc_rec is the open block's record (rpc_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_txw` | rpc_rec is the open block's record (rpc_open): RS_HDR bytes then ntx entries of RS_TX bytes; rpc_rec != 0, k < ntx and off <= RS_TX - 8 checked here |
 | `src-tl/node/rpc_fee.tl` | `rf_rcpt_hex` | rlp.tl/import.tl glue: rs_bloom is rpc.tl's 256-byte scratch, the logs lie in the record at their relative offset, wb..wp is rlp.tl's output; rpc_rec != 0 and k < ntx checked here |
 | `src-tl/node/rpc_json.tl` | `rj_mem` | rj is 0 or an RJ_CAP-byte mapping: rj_buf (rj_init) or rpc_ws.tl's rw_nb, restored from rw_sv_rj; halts on 0 |

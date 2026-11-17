@@ -251,7 +251,7 @@ var rs_pn_save: u64;
     pn = rs_pn_save;
     return 0;
 }
-fn rs_decode(p: u64, n: u64) -> u64 {
+@total @span(p, n) fn rs_decode(p: u64, n: u64) -> u64 {
     let root = pool_alloc(1);
     if root == POOL {
         return RS_NONE;
@@ -260,7 +260,7 @@ fn rs_decode(p: u64, n: u64) -> u64 {
     let cf = cap_full;
     codec_err = 0;
     let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, root, p, n);
-    let ok = e == 0 && rd_end == p + n;
+    let ok = e == 0 && rd_end == wadd(p, n);
     codec_err = ce;
     cap_full = cf;
     if ok == 0 {
@@ -269,7 +269,10 @@ fn rs_decode(p: u64, n: u64) -> u64 {
     return root;
 }
 
-@total @span(rec, 16) fn rs_raw(rec: u64) -> u64 {
+// Record rec's raw block: n (its rawlen at rec + 16) bytes after the header
+// and its ntx tx entries.
+@trusted("rec is a live slot's record (rs_rec): rpc_after_block stored its raw block of rawlen bytes after the RS_HDR header and ntx RS_TX entries in rs_mem; halts unless n is rawlen") @span(rec, 80, return, n) fn rs_raw(rec: u64, n: u64) -> u64 {
+    if n != load64(rec + 16) { rt_fatal(99); return 0; }
     return wadd(wadd(rec, RS_HDR), wmul(load64(rec + 8), RS_TX));
 }
 
@@ -610,10 +613,16 @@ var rt_requireCanonical: [u8; 24] = "requireCanonical";
 var rpc_root: u64;          // pool slot of the decoded block being written
 var rpc_rec: u64;
 
-// Decodes slot s's block (rs_pool_mark first); 1 on success.
-fn rpc_open(s: u64) -> u64 {
-    rpc_rec = rs_rec(s);
-    rpc_root = rs_decode(rs_raw(rpc_rec), load64(rpc_rec + 16));
+// Decodes slot s's block (rs_pool_mark first); 1 on success, 0 on RS_NONE
+// or a block that does not decode.
+@total fn rpc_open(s: u64) -> u64 {
+    if s == RS_NONE {
+        return 0;
+    }
+    let rec = rs_rec(s);
+    rpc_rec = rec;
+    let n = load64(rec + 16);
+    rpc_root = rs_decode(rs_raw(rec, n), n);
     return rpc_root != RS_NONE;
 }
 
@@ -1779,7 +1788,8 @@ fn m_raw_block(header_only: u64) -> u64 {
     }
     let rec = rs_rec(s);
     if header_only == 0 {
-        return rj_hex(rs_raw(rec), load64(rec + 16));
+        let rn = load64(rec + 16);
+        return rj_hex(rs_raw(rec, rn), rn);
     }
     rs_pool_mark();
     if rpc_open(s) == 0 {
