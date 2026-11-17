@@ -927,7 +927,7 @@ fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
     let lp = rpc_hdr() + load64(e + 112);
     let ln = load64(e + 120);
     if ln > 0 {
-        imp_logs_bloom(rs_bloom, lp, lp + ln);
+        imp_logs_bloom(rs_bloom, lp, ln);
     }
     rj_key(rk_logsBloom); rj_hex(rs_bloom, 256);
     rj_key(rk_transactionHash); rj_hex(e + 32, 32);
