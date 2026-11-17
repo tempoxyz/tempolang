@@ -227,7 +227,7 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
             let ln = load64(e + 120);
             if ln > 0 {
                 let lp = rpc_hdr() + load64(e + 112);
-                imp_logs_bloom(rs_bloom, lp, lp + ln);
+                imp_logs_bloom(rs_bloom, lp, ln);
             }
             k = k + 1;
         }

@@ -693,12 +693,14 @@ fn imp_block_env(hdr: u64) -> u64 {
 // signatures and the accounts a block pays repeat, so most items skip
 // keccak.
 const IMP_BM_N = 262144;
+const IMP_BM_BYTES = 10485760;  // 40 * IMP_BM_N
 var imp_bm: u64;
+var imp_bh: [u8; 32];           // imp_bloom_add's keccak
 
 // mmap'd: zero pages until an entry is written (m = 0 is empty)
-@once fn imp_bm_once() -> u64 {
+@total @once fn imp_bm_once() -> u64 {
     if imp_bm == 0 {
-        imp_bm = mmap(40 * IMP_BM_N);
+        imp_bm = nd_mmap(IMP_BM_BYTES);
     }
     return 0;
 }
@@ -715,13 +717,16 @@ var imp_bm: u64;
     return 0;
 }
 
-fn imp_bloom_add(bloom: u64, a: u64, n: u64) -> u64 {
+// ORs the bloom bits of the n bytes at a into bloom; a 20- or 32-byte
+// input goes through the imp_bm cache.
+@total @span(bloom, 256, a, n) fn imp_bloom_add(bloom: u64, a: u64, n: u64) -> u64 {
     let k0 = 0;
     let k1 = 0;
     let k2 = 0;
     let k3 = 0;
-    let e = 0;
-    if n == 20 || n == 32 {
+    let o = 0;
+    let c = 0;
+    if (n == 20 || n == 32) && n >= 20 {
         imp_bm_once();
         k0 = load64(a);
         k1 = load64(a + 8);
@@ -731,58 +736,87 @@ fn imp_bloom_add(bloom: u64, a: u64, n: u64) -> u64 {
             k3 = load64(a + 24);
         }
         let h = wmul(k0 ^ wmul(k1, 0x9E3779B97F4A7C15) ^ wmul(k2 ^ k3 ^ n, 0xC2B2AE3D27D4EB4F), 0x165667B19E3779F9);
-        e = imp_bm + 40 * ((h >> 40) & (IMP_BM_N - 1));
-        let m = load64(e + 32);
-        if m != 0 && load64(e) == k0 && load64(e + 8) == k1 && load64(e + 16) == k2 && load64(e + 24) == k3 && (m >> 33) == n {
-            return imp_bloom_bits(bloom, m);
+        o = 40 * ((h >> 40) & (IMP_BM_N - 1));
+        if imp_bm != 0 {
+            c = 1;
+            let m = load64(imp_bm + o + 32);
+            if m != 0 && load64(imp_bm + o) == k0 && load64(imp_bm + o + 8) == k1 && load64(imp_bm + o + 16) == k2 && load64(imp_bm + o + 24) == k3 && (m >> 33) == n {
+                return imp_bloom_bits(bloom, m);
+            }
         }
     }
-    keccak256(a, n, imp_tmp);
+    let hb = bufaddr(imp_bh);
+    keccak256(a, n, hb);
     let m = n << 33;
     let i = 0;
     while i < 3 fuel 3 {
-        let bit = (load8(imp_tmp + 2 * i) * 256 + load8(imp_tmp + 2 * i + 1)) & 2047;
+        let bit = (load8(hb + 2 * i) * 256 + load8(hb + 2 * i + 1)) & 2047;
         m = m | (bit << (11 * i));
         i = i + 1;
     }
-    if e != 0 {
-        store64(e, k0);
-        store64(e + 8, k1);
-        store64(e + 16, k2);
-        store64(e + 24, k3);
-        store64(e + 32, m);
+    if c == 1 && imp_bm != 0 {
+        store64(imp_bm + o, k0);
+        store64(imp_bm + o + 8, k1);
+        store64(imp_bm + o + 16, k2);
+        store64(imp_bm + o + 24, k3);
+        store64(imp_bm + o + 32, m);
     }
     return imp_bloom_bits(bloom, m);
 }
 
-// Bloom of the RLP log list at p (lim end) into bloom (256 bytes, ORed).
-fn imp_logs_bloom(bloom: u64, p: u64, lim: u64) -> u64 {
-    if rlp_list(p, lim) != 0 {
+// Bloom of the RLP log list in the n bytes at p into bloom (256 bytes,
+// ORed). Every item the walk reads must lie inside [p, p + n).
+@total @span(bloom, 256, p, n) fn imp_logs_bloom(bloom: u64, p: u64, n: u64) -> u64 {
+    if rlp_list(p, wadd(p, n)) != 0 {
         return E_BLOOM;
     }
     let q = rd_off;
     let end = rd_end;
-    while q < end fuel 1048576 {
+    let it = 0;
+    while it < 1048576 fuel 1048576 {
+        if q >= end {
+            return 0;
+        }
         if rlp_list(q, end) != 0 {
             return E_BLOOM;
         }
         let next = rd_end;
-        let le = rd_end;
-        rlp_fixed(rd_off, le, 20);
-        imp_bloom_add(bloom, rd_off, 20);
-        if rlp_list(rd_end, le) != 0 {
+        if imp_bloom_item(bloom, p, n, rd_off, next, 20) != 0 || rlp_list(rd_end, next) != 0 {
             return E_BLOOM;
         }
         let t = rd_off;
         let te = rd_end;
-        while t < te fuel 1048576 {
-            rlp_fixed(t, te, 32);
-            imp_bloom_add(bloom, rd_off, 32);
+        let j = 0;
+        while j < 1048576 fuel 1048576 {
+            if t >= te {
+                break;
+            }
+            if imp_bloom_item(bloom, p, n, t, te, 32) != 0 {
+                return E_BLOOM;
+            }
             t = rd_end;
+            j = j + 1;
         }
         q = next;
+        it = it + 1;
     }
-    return 0;
+    return E_BLOOM;
+}
+
+// Reads the k-byte (20 or 32) string at t (ending by lim) and ORs its bloom
+// bits into bloom; it must lie inside the n bytes at p.
+@total @span(bloom, 256, p, n) @pre(k <= 32) fn imp_bloom_item(bloom: u64, p: u64, n: u64, t: u64, lim: u64, k: u64) -> u64 {
+    if rlp_fixed(t, lim, k) != 0 || rd_off < p {
+        return E_BLOOM;
+    }
+    let o = rd_off - p;
+    if o > 1099511627776 || o + 32 > n {
+        if k == 20 && o <= 1099511627776 && o + 20 <= n {
+            return imp_bloom_add(bloom, p + o, 20);
+        }
+        return E_BLOOM;
+    }
+    return imp_bloom_add(bloom, p + o, k);
 }
 
 // Receipt for tx k into the trie: 2718 type byte (not legacy), then
@@ -862,7 +896,7 @@ fn imp_receipt_enc(typ: u64, k: u64, ok: u64, cum: u64, logs: u64, ll: u64, bloo
             store64(imp_rbloom + i, 0);
             i = i + 8;
         }
-        if imp_logs_bloom(imp_rbloom, logs, logs + ll) != 0 {
+        if imp_logs_bloom(imp_rbloom, logs, ll) != 0 {
             return E_BLOOM;
         }
     }
@@ -3944,7 +3978,7 @@ fn imp_px_bloom(h: u64, rec: u64, len: u64, room: u64) -> u64 {
     }
     let lo = load64(rec + 24);
     let ll = load64(rec + lo);
-    if ll != 0 && imp_logs_bloom(b, rec + lo + 8, rec + lo + 8 + ll) != 0 {
+    if ll != 0 && imp_logs_bloom(b, rec + lo + 8, ll) != 0 {
         return 0;
     }
     store8(h + 54, 1);

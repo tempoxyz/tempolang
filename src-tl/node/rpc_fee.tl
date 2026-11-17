@@ -572,7 +572,7 @@ const RF_U64_MAX = 18446744073709551615;
 }
 
 // Receipt k < ntx (checked) of the open block as its EIP-2718 hex string.
-@trusted("calls import.tl's legacy imp_logs_bloom over the logs rs_at spans, and hexes rlp.tl's output wb[0..wp]; rs_bloom is rpc.tl's 256-byte scratch") fn rpc_rcpt_hex(k: u64) -> u64 {
+@trusted("passes import.tl's checked imp_logs_bloom the logs rs_at spans, and hexes rlp.tl's output wb[0..wp]; rs_bloom is rpc.tl's 256-byte scratch") fn rpc_rcpt_hex(k: u64) -> u64 {
     let e = rpc_txe(k);
     let i = 0;
     while i < 256 fuel 256 {
@@ -582,7 +582,7 @@ const RF_U64_MAX = 18446744073709551615;
     let ln = load64(e + 120);
     let lp = rs_at(rpc_rs, load64(e + 112), ln);
     if ln > 0 {
-        imp_logs_bloom(rs_bloom, lp, lp + ln);
+        imp_logs_bloom(rs_bloom, lp, ln);
     }
     enc_init();
     let ty = TxType(po[rpc_tx_slot(k)]);
