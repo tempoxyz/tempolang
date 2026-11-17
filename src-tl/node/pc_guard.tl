@@ -496,7 +496,7 @@ fn np_guard(caller20: u64, inp: u64, n: u64) -> u64 {
 // receive_policies[account] at keccak(account . 3): config +0 (has byte 0,
 // sender_policy_id u64 at 1, sender_policy_type 9, token_filter_id u64 at
 // 10, token_filter_type 18, recovery_mode 19), recovery_address +1.
-// Dispatched from pc_sys.tl np_tip403.
+// Dispatched from pc_sys.tl np_tip403_rest.
 
 // validate_receive_policy_id(pid): its policy type into np_pid, or a revert.
 fn gd_recv_id(pid: u64) -> u64 {

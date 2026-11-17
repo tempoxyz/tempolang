@@ -481,22 +481,15 @@ fn np_arg_u64(inp: u64, i: u64) -> u64 {
     return 1;
 }
 
-fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        return np_nosel();
-    }
-    let sel = np_be(inp, 4);
+// The registry's selectors gen0's tlg_tip403_registry_abi
+// (pc_lg_tip403_registry.tl, from examples/precompiles/tip403_registry.tl)
+// does not dispatch: its input cost, selector and ABI checks are done.
+fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let since = np_403_since(sel);
     if since == 0 || gas_tempo < since {
         return np_unknown_sel(sel);          // not in ITIP403Registry, or before its fork
     }
-    if np_abi_ok(PA_TIP403, inp, n) == 0 {
-        return np_rev_empty();
-    }
+    let r = NP_OK;
     let role = 0;
     if sel == 0x55a1179e {
         role = NP_ROLE_TRANSFER;
@@ -574,15 +567,6 @@ fn np_tip403(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xa783dc99 {
         return np_403_migrate(inp, n);               // migrateTransferPolicyIds
-    }
-    if sel == 0x71ec67a3 {
-        return np_403_modify(caller20, inp, n, 0);   // modifyPolicyWhitelist
-    }
-    if sel == 0xc62b27d4 {
-        return np_403_modify(caller20, inp, n, 1);   // modifyPolicyBlacklist
-    }
-    if sel == 0x25f7d376 {
-        return np_403_set_admin(caller20, inp, n);   // setPolicyAdmin
     }
     if sel == 0xca5d55f6 {
         return np_403_create(caller20, inp, n, 0);   // createPolicy
@@ -1580,97 +1564,15 @@ fn np_403_ev(topic: u64, pid: u64, updater20: u64, a20: u64, ntop: u64, dword: u
     return np_emit(np_a_403, ntop, tp, evd, nd);
 }
 
-// modifyPolicyWhitelist / modifyPolicyBlacklist (want = 0 whitelist, 1 blacklist).
-fn np_403_modify(caller20: u64, inp: u64, n: u64, want: u64) -> u64 {
-    if np_need(n, 3) == 0 || np_arg_u64(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_bool_ok(inp, 2) == 0 {
-        return np_rev_empty();
-    }
-    let pid = np_pid;
-    let ms = np_mut();
-    if ms != NP_OK {
-        return ms;
-    }
-    let acct = np_arg_addr(inp, 1);
-    let val = hd_iszero(np_arg(inp, 2), 32) == 0;
-    if gas_tempo >= Fork.T3 && np_is_virtual(acct) {
-        return np_rev(0x83d22f77);           // VirtualAddressNotAllowed()
-    }
-    let d = np_pb(57);
-    let r = np_policy_data(pid, d);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_eq(d + 11, caller20, 20) == 0 {
-        return np_rev(0x82b42900);           // Unauthorized()
-    }
-    let ty = load8(d + 31);
-    if ty > 2 || (gas_tempo < Fork.T2 && ty == 2) {
-        return np_403_bad_type(ty, 0);       // pre-T2 Panic(0x11), T2+ InvalidPolicyType
-    }
-    if ty != want {
-        return np_rev(0xf1011ef5);           // IncompatiblePolicyType()
-    }
-    let kb = np_pb(45);
-    np_u64_32(kb, pid);
-    let k1 = np_pb(46);
-    hd_map(k1, kb, 32, 2);
-    let k2 = np_pb(47);
-    hd_map2(k2, acct, 20, k1);
-    let v = np_pb(48);
-    np_u64_32(v, val);
-    r = np_sstore(np_a_403, k2, v);
-    if r != NP_OK {
-        return r;
-    }
-    np_403_init();
-    let t = np_t_wl;
-    if want == 1 {
-        t = np_t_bl;
-    }
-    r = np_403_ev(t, pid, caller20, acct, 4, val);
-    if r != NP_OK {
-        return r;
-    }
-    np_out_len = 0;
-    return NP_OK;
-}
-
-// setPolicyAdmin(policyId, admin)
-fn np_403_set_admin(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 2) == 0 || np_arg_u64(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
-        return np_rev_empty();
-    }
-    let pid = np_pid;
-    let ms = np_mut();
-    if ms != NP_OK {
-        return ms;
-    }
-    let adm = np_arg_addr(inp, 1);
-    let d = np_pb(57);
-    let r = np_policy_data(pid, d);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_eq(d + 11, caller20, 20) == 0 {
-        return np_rev(0x82b42900);
-    }
-    hd_copy(d + 11, adm, 20);
-    let k = np_pb(58);
-    np_403_base_slot(k, pid);
-    r = np_group_load(np_a_403, k);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_sstore(np_a_403, k, d);
-    if r != NP_OK {
-        return r;
-    }
-    np_403_init();
-    r = np_403_ev(np_t_padmin, pid, caller20, adm, 4, TP_MAX);
-    if r != NP_OK {
-        return r;
-    }
-    np_out_len = 0;
+// The generated ops' host: the account argument (at a + 64) is virtual
+// (TIP-1022) only from T3.
+fn np_403_host(a: u64) -> u64 {
+    let p = np_pb(57);
+    w_to_be(p, 0, a + 64);
+    tlg_tip403_registry_in_is_virtual = gas_tempo >= Fork.T3 && np_is_virtual(p + 12);
+    tlg_tip403_registry_in_invalid_recovery_authority = 0;
+    tlg_tip403_registry_in_factory_is_tip20 = 0;
+    tlg_tip403_registry_in_legacy_transfer_policy_id = 0;
     return NP_OK;
 }
 

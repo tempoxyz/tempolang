@@ -313,8 +313,16 @@ replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
 nonce module diverges on 502 of its 4,000 ops).
 
-The node links four (nonce, address_registry, storage_credits,
-tip20_core). `src-tl/node/pc_lg_storage_credits.tl`, the module of
+The node links five (nonce, address_registry, storage_credits,
+tip20_core, tip403_registry). `src-tl/node/pc_lg_tip403_registry.tl`,
+the module of examples/precompiles/tip403_registry.tl, runs the
+TIP-403 registry's administration selectors (setPolicyAdmin,
+modifyPolicyWhitelist, modifyPolicyBlacklist: get_policy_data, the admin
+check, the type checks with the program's extern pre_t2, the
+PolicyAdminUpdated / WhitelistUpdated / BlacklistUpdated logs) from
+tlg_tip403_registry_abi, which pc.tl calls for 0x403c..; its abi_group's
+`else` falls through to pc_sys.tl np_tip403_rest for the selectors not yet
+generated (creation, receive policies, token bindings and the views). `src-tl/node/pc_lg_storage_credits.tl`, the module of
 examples/precompiles/storage_credits.tl, is the whole StorageCredits ABI
 (0x1060...): balanceOf (the low 8 bytes of the persistent word at the
 account's padded address), creditMode and budgetOf views, setMode and
@@ -353,7 +361,11 @@ bytesN` reads a bytesN parameter's first N bytes as a number, `since F`
 makes SEL an unknown selector before fork F, `host F` calls F(a) for the
 input externs, and `returns G [bytesN] ..` over ghosts returns a view's
 words in order: an address or number right-aligned, bytesN left-aligned)
-and `revert ERR = SEL`. An assignment from the storage cell the require
+and `revert ERR = SEL` (`revert ERR = panic K`: Solidity's Panic(uint256 K),
+such as the reference's checked-arithmetic 0x11). `arg P bool` decodes an
+ABI bool parameter (from T11 a word above 1 reverts empty, before any
+nonzero word is true), and `slot CELL = N word K field OFF WIDTH` packs a
+cell into the K-th word of a struct, K slots past its map slot. An assignment from the storage cell the require
 just before it read in its first atom (`require m[k] != 0 else E; out =
 m[k];`) reuses that read, as the reference reads the cell once. `slot CELL = direct [field OFF WIDTH] [transient]` binds
 a map by address to the slot that is its key, left-padded; `field` takes
@@ -2072,6 +2084,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_nitro.tl` | `zv_c` | word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_b` | raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE |
 | `src-tl/node/pc_reg.tl` | `rg_w` | word k of rg_b, its init: nd_alloc(32 * 8); k <= 5; before the init rg_b is 0 and the word is below 64 KiB, so a use faults |
