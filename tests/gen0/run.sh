@@ -1,7 +1,8 @@
 #!/bin/sh
 # gen0's unit tests: persistent packed field cells ("node slot C = N field
 # OFF WIDTH", src-tl/gen0.tl). packed.tl's module runs over a stub node
-# (drive.tl), its words and metered calls checked; gen0 rejects each bad_*.tl.
+# (stub.tl, drive.tl), its words and metered calls checked, and packed_abi.tl's
+# behind the abi (drive_abi.tl); gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
@@ -14,11 +15,16 @@ fail=0
 for f in $S/rt.tl $S/sys.tl $S/u256.tl $S/num.tl $S/lex.tl $S/parse.tl $S/prover.tl $S/check.tl $S/x86.tl $S/flow.tl $S/gen.tl $S/gen0.tl $S/drivers/gen0.tl; do cat "$f"; echo; done > "$T/gen0.src"
 "$TL0C" build0 < "$T/gen0.src" > "$T/gen0" 2> "$T/err" || { echo "FAIL gen0 build: $(head -c 300 "$T/err")"; exit 1; }
 chmod +x "$T/gen0"
-"$T/gen0" "$D/packed.tl" tlp > "$T/mod.tl" || { echo "FAIL gen0 packed: gen0 rejects it"; exit 1; }
-for f in $S/rt.tl $S/sys.tl $S/exec/word.tl $S/node/pc_lg.tl $T/mod.tl $D/drive.tl; do cat "$f"; echo; done > "$T/t.src"
-"$TL0C" build0 < "$T/t.src" > "$T/t" 2> "$T/err" || { echo "FAIL gen0 packed: build: $(head -c 300 "$T/err")"; exit 1; }
-chmod +x "$T/t"
-if "$T/t" > "$T/out"; then echo "PASS gen0 packed: persistent packed fields"; else echo "FAIL gen0 packed: checks (number got want): $(cat "$T/out")"; fail=1; fi
+# run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
+run() {
+  "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
+  for f in $S/rt.tl $S/sys.tl $S/exec/word.tl $S/node/pc_lg.tl $T/$1.mod.tl $D/stub.tl $D/$3.tl; do cat "$f"; echo; done > "$T/t.src"
+  "$TL0C" build0 < "$T/t.src" > "$T/t" 2> "$T/err" || { echo "FAIL gen0 $1: build: $(head -c 300 "$T/err")"; fail=1; return; }
+  chmod +x "$T/t"
+  if "$T/t" > "$T/out"; then echo "PASS gen0 $1: $4"; else echo "FAIL gen0 $1: checks (number got want): $(cat "$T/out")"; fail=1; fi
+}
+run packed tlp drive "persistent packed fields"
+run packed_abi tlq drive_abi "packed views, reads, metered entry, struct returns"
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2>&1; then echo "FAIL gen0 accepts $(basename "$b")"; fail=1; else echo "PASS gen0 rejects $(basename "$b")"; fi
 done
