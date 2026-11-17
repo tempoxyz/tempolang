@@ -560,6 +560,12 @@ if [ -f tests/oracle/run.sh ] && grp oracle && want oracle/shards; then
   if [ -s "$T/osh.all" ] && [ -z "$r" ]; then ok "oracle/shards ($(wc -l < "$T/osh.all") checks in 2 and 3 shards)"; else bad oracle/shards "the shards of$r are not the whole list once"; fi
   took oracle/shards
 fi
+# gen0's unit tests (tests/gen0/run.sh): persistent packed field cells run
+# over a stub node, and the node declarations gen0 must reject.
+if [ -f tests/gen0/run.sh ] && grp oracle && want gen0; then
+  if TL0C="$TL0C" sh tests/gen0/run.sh > "$T/gen0" 2>&1; then ok "gen0 ($(grep -c '^PASS' "$T/gen0") checks)"; else bad gen0 "$(grep '^FAIL' "$T/gen0" | head -n 3)"; fi
+  took gen0
+fi
 if [ -f tests/oracle/run.sh ] && grp oracle && want oracle; then
   if TL0C="$TL0C" bash tests/oracle/run.sh > "$T/oracle" 2>&1; then ok "oracle ($(grep -c '^PASS' "$T/oracle") checks${SHARD:+, shard $SHARD})"; else bad oracle "$(grep '^FAIL' "$T/oracle" | head -n 3)"; fi
   took oracle

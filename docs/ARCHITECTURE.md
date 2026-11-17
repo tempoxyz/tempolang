@@ -357,13 +357,25 @@ and `revert ERR = SEL`. An assignment from the storage cell the require
 just before it read in its first atom (`require m[k] != 0 else E; out =
 m[k];`) reuses that read, as the reference reads the cell once. `slot CELL = direct [field OFF WIDTH] [transient]` binds
 a map by address to the slot that is its key, left-padded; `field` takes
-bytes OFF..OFF+WIDTH of the word (a persistent write stores the whole word,
-so OFF + WIDTH is 32), and `transient` puts the word in transient storage,
+bytes OFF..OFF+WIDTH of the word (a direct persistent write stores the
+whole word, so OFF + WIDTH is 32), and `transient` puts the word in transient storage,
 where several cells share one packed word: an abi call reads it with one
 np_tload on first use, its writes change only their bytes, and one
 np_tstore writes it back when the op succeeds and changed it, as the
 reference's read-modify-write of a packed struct (a transient cell is abi
-only). `view CELL = SEL` returns map cell CELL at the call's address
+only). `slot CELL = N field OFF WIDTH` packs a persistent scalar, map or
+map2 cell into bytes OFF..OFF+WIDTH of slot N's word (or its key's), with
+the other field cells at N (the same kind and key types, their fields
+apart; a field not ending the word is packed alone too): an abi call loads
+the word on its first access (one np_sload when that is a read, unmetered
+when a write, as the reference's struct load and store), its writes splice
+only their bytes, and one store at the call's end writes it back when a
+write changed it (np_group_load, the pre-T4 struct store's extra SLOAD,
+then np_sstore); a word of another key stores the first one before it
+loads. An unmetered entry reads and writes through. A packed cell is abi
+only (no view, read or metered entry of it), and not in a program with
+transient cells; tests/gen0/run.sh runs a module of them over a stub node
+and the declarations gen0 rejects. `view CELL = SEL` returns map cell CELL at the call's address
 argument as a uint64 (metered); an abi op's u64 parameter decodes as an ABI
 uint64 and `arg P enum K` as a uint8 below K, both strict from T11 (a dirty
 word or out-of-range value reverts empty); an `abi` without `returns`
