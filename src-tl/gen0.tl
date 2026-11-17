@@ -899,6 +899,8 @@ var g0_hast: u64;
 // g0_sa[s]: an account cell (node slot ... account): extern, slot N of the
 // account its address key names
 var g0_sa: [u64; MAX_STATES];
+// g0_rdv[s]: var P_rd_s is emitted (an entry returns ghost s)
+var g0_rdv: [u64; MAX_STATES];
 // per slot cell: "packed" (a persistent field sharing its slot with other
 // cells, or not ending the word: its word is read and written as the
 // reference's struct, P_pword); whether any cell is
@@ -1556,7 +1558,9 @@ fn g0_entry(j: u64) -> u64 {
             g0_nbad();
         }
     }
-    if rc != NIL {
+    if rc != NIL && g0_rdv[rc] == 0 {
+        // one var per ghost, however many entries return it
+        g0_rdv[rc] = 1;
         g0_n(141);
         put_src(st_s[rc], st_e[rc]);
         g0_n(176);

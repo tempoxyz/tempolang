@@ -57,121 +57,6 @@ fn np_policy_data(pid: u64, out32: u64) -> u64 {
     return NP_OK;
 }
 
-// is_authorized_simple_inner: policy_set[pid][user] read first, then the type.
-fn np_simple_inner(pid: u64, user20: u64, ptype: u64) -> u64 {
-    let kb = np_pb(45);
-    np_u64_32(kb, pid);
-    let k1 = np_pb(46);
-    hd_map(k1, kb, 32, 2);
-    let k2 = np_pb(47);
-    hd_map2(k2, user20, 20, k1);
-    let v = np_pb(48);
-    let r = np_sload(np_a_403, k2, v);
-    if r != NP_OK {
-        return r;
-    }
-    let inset = load8(v + 31) != 0;
-    if ptype == 0 {
-        np_flag = inset;
-        return NP_OK;
-    }
-    if ptype == 1 {
-        np_flag = inset == 0;
-        return NP_OK;
-    }
-    // PolicyData::policy_type: before T2 any other type is UnderOverflow;
-    // from T2 a COMPOUND here is IncompatiblePolicyType, a type past 2 (a
-    // policy created before T2 with an invalid type stores 255)
-    // InvalidPolicyType
-    return np_403_bad_type(ptype, 1);
-}
-
-// policy_type() of a stored type that is neither WHITELIST nor BLACKLIST:
-// Panic(0x11) before T2; from T2 InvalidPolicyType past COMPOUND and, when
-// cmp_incompat, IncompatiblePolicyType for COMPOUND itself.
-fn np_403_bad_type(ptype: u64, cmp_incompat: u64) -> u64 {
-    if gas_tempo < Fork.T2 {
-        return np_t20_ovf();
-    }
-    if ptype == 2 && cmp_incompat == 1 {
-        return np_rev(0xf1011ef5);           // IncompatiblePolicyType()
-    }
-    return np_rev(0xcb9f942f);               // InvalidPolicyType()
-}
-
-// is_authorized_simple(pid, user, cache): builtin ids, else the type from
-// cache (ptype < 256) or get_policy_data.
-fn np_simple(pid: u64, user20: u64, ptype: u64) -> u64 {
-    if pid == 1 {
-        np_flag = 1;
-        return NP_OK;
-    }
-    if pid == 0 {
-        np_flag = 0;
-        return NP_OK;
-    }
-    if ptype >= 256 {
-        let d = np_pb(49);
-        let r = np_policy_data(pid, d);
-        if r != NP_OK {
-            return r;
-        }
-        ptype = load8(d + 31);
-    }
-    return np_simple_inner(pid, user20, ptype);
-}
-
-// check_receive_policy(token, sender, receiver): np_recv_reason = 0 (none),
-// 1 (TOKEN_FILTER) or 2 (RECEIVE_POLICY); a block also reads the recovery
-// authority (third-party mode reads receive_policies[receiver] + 1).
-var np_recv_reason: u64;
-var np_recv_mode: u64;       // recovery mode of a block: 0 originator, 1 receiver, 2 third party
-
-fn np_recv_policy(tok20: u64, sender20: u64, recv20: u64) -> u64 {
-    np_recv_reason = 0;
-    let k = np_pb(55);
-    hd_map(k, recv20, 20, 3);
-    let c = np_pb(56);
-    let r = np_sload(np_a_403, k, c);
-    if r != NP_OK {
-        return r;
-    }
-    if load8(c + 31) == 0 {
-        return NP_OK;
-    }
-    let tf_id = np_be(c + 14, 8);
-    let tf_ty = load8(c + 13);
-    let sp_id = np_be(c + 23, 8);
-    let sp_ty = load8(c + 22);
-    let mode = load8(c + 12);
-    let r2 = np_simple(tf_id, tok20, tf_ty);
-    if r2 != NP_OK {
-        return r2;
-    }
-    if np_flag == 0 {
-        np_recv_reason = 1;
-    } else {
-        let r3 = np_simple(sp_id, sender20, sp_ty);
-        if r3 != NP_OK {
-            return r3;
-        }
-        if np_flag == 0 {
-            np_recv_reason = 2;
-        }
-    }
-    np_recv_mode = mode;
-    if np_recv_reason != 0 && mode == 2 {
-        let kw = np_tw(42);
-        w_from_be(kw, k, 0, 32);
-        let one = np_tw(43);
-        w_set64(one, 1);
-        w_add(kw, kw, one);
-        w_to_be(k, 0, kw);
-        return np_sload(np_a_403, k, np_pb(57));
-    }
-    return NP_OK;
-}
-
 // ---- AccountKeychain (account_keychain/mod.rs) -----------------------------
 
 // authorize_transfer(account, token, amount word): the transaction's access
@@ -417,22 +302,6 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         return np_ret64(tlg_tip403_registry_rd_auth_out);
     }
-    if sel == 0xb72b0c59 && gas_tempo >= Fork.T6 {
-        // validateReceivePolicy(token, sender, receiver) -> (bool, BlockedReason)
-        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 {
-            return np_rev_empty();
-        }
-        r = np_recv_policy(np_arg_addr(inp, 0), np_arg_addr(inp, 1), np_arg_addr(inp, 2));
-        if r != NP_OK {
-            return r;
-        }
-        let npo1 = np_o();
-        hd_zero(npo1, 64);
-        store8(npo1 + 31, np_recv_reason == 0);
-        store8(npo1 + 63, np_recv_reason);
-        np_out_len = 64;
-        return NP_OK;
-    }
     if sel == 0xa783dc99 {
         return np_403_migrate(inp, n);               // migrateTransferPolicyIds
     }
@@ -444,7 +313,6 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0xdda03d86 { return gd_set_recv(caller20, inp, n); }   // pc_guard.tl
     if sel == 0xe111e611 { return gd_recv_view(inp, n); }
-    if sel == 0xb72b0c59 { return gd_validate_view(inp, n); }
     return np_unknown_sel(sel);              // unreachable: np_403_since lists exactly these
 }
 
@@ -454,7 +322,7 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0x55a1179e { return Fork.T0; }
     if sel == 0xca5d55f6 || sel == 0xa2d3044f || sel == 0x25f7d376 || sel == 0x71ec67a3 || sel == 0xc62b27d4 { return Fork.T0; }
     if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 { return Fork.T2; }
-    if sel == 0xe111e611 || sel == 0xb72b0c59 || sel == 0xdda03d86 { return Fork.T6; }
+    if sel == 0xe111e611 || sel == 0xdda03d86 { return Fork.T6; }
     if sel == 0xa783dc99 { return Fork.T9; }
     return 0;
 }

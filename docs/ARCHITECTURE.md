@@ -325,7 +325,7 @@ COMPOUND record, CompoundPolicyCreated with the ghost created_out as its
 id topic) from
 tlg_tip403_registry_abi, which pc.tl calls for 0x403c..; its abi_group's
 `else` falls through to pc_sys.tl np_tip403_rest for the selectors not yet
-generated (simple-policy creation, receive policies, migration). The
+generated (simple-policy creation, migration). The
 effective transfer policy of a token is the program's op token_policy_id
 (TIP20Token::transfer_policy_id: from T9 the registry binding when set,
 else the token's own slot 7, read through gen0's account cell `node slot
@@ -334,7 +334,14 @@ metered entry tlg_tip403_registry_do_token_policy_id that transfers,
 mints, the fee manager, the DEX, channels and the receive-policy guard
 call before is_authorized_as (tlg_tip403_registry_rd_view_out); the
 tokenTransferPolicyId selector (T9+, host np_403_tip20 for the factory's
-is_tip20) is op token_transfer_policy_id. The
+is_tip20) is op token_transfer_policy_id. The TIP-1028 receive-policy
+check (check_receive_policy: the token filter, then the sender policy,
+each on the type cached in the receiver's config word) is the metered
+entry tlg_tip403_registry_do_check_receive_policy that TIP-20 transfers
+and mints, channels and the guard's claim call, and the
+validateReceivePolicy selector; a block leaves its reason in
+tlg_tip403_registry_rd_view_out and its recovery authority in the
+admin_out ghost, which gd_block reads. The
 authorization check is the program's op is_authorized_as, generated as
 tlg_tip403_registry_do_is_authorized_as (node entry ... metered returns
 auth_out): TIP-20 transfers and mints, the fee manager, the DEX, channels,

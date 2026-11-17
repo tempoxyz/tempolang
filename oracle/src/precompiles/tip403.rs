@@ -377,6 +377,27 @@ impl Harness for Tip403 {
             }
             return r;
         }
+        if name == "check_receive_policy" {
+            // validateReceivePolicy: authorized into auth_out, the blocked
+            // reason into view_out and, when blocked, the recovery
+            // authority (receivePolicy's) into admin_out.
+            let (token, sender, receiver) = (tl_addr(a[0]), tl_addr(a[1]), tl_addr(a[2]));
+            let mut got = (true, 0u64, Address::ZERO);
+            let r = call_ref(&mut self.storage, || {
+                let reg = TIP403Registry::new();
+                got = match reg.validate_receive_policy(token, sender, receiver)? {
+                    None => (true, 0, Address::ZERO),
+                    Some(why) => (false, why as u64, reg.receive_policy(receiver)?.recoveryAuthority),
+                };
+                Ok(())
+            });
+            if r.is_ok() {
+                self.out = got.0;
+                self.view = U256::from(got.1);
+                self.admin = got.2;
+            }
+            return r;
+        }
         if name == "create_compound_policy" {
             // its new id into the ghost created_out when it succeeds
             let mut got = 0u64;
