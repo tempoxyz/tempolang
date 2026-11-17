@@ -39,18 +39,8 @@ var nc_msg: [u8; 512];
         lo = now - NC_AGE;
     }
     sk_random(bufaddr(nc_esk), 32);
-    ns_init(c, sv, cv, sk, now, lo, nc_add(now, NC_BOUND), nc_esk);
+    ns_init(c, sv, cv, sk, now, lo, mem_add(now, NC_BOUND), nc_esk);
     return 0;
-}
-
-// a + b (it trapped past 2^64).
-fn nc_add(a: u64, b: u64) -> u64 {
-    let s = wadd(a, b);
-    if s >= a {
-        return s;
-    }
-    rt_fatal(70);
-    return a;
 }
 
 @span(msg, n) fn nc_send_frame(fd: u64, msg: u64, n: u64) -> u64 {
@@ -190,7 +180,7 @@ const NC_OMIN = 65536;
 }
 
 @span(c, NS_BYTES) fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> u64 {
-    nc_room(nc_add(n, 64));
+    nc_room(mem_add(n, 64));
     let k = ns_seal(c, msg, n, nc_g_out());
     if sk_write_all(fd, nc_out, k) != 0 {
         return NC_E_IO;
@@ -246,7 +236,7 @@ const NC_OMIN = 65536;
         }
         n16 = n + 16;
     }
-    nc_room(nc_add(n16, 64));
+    nc_room(mem_add(n16, 64));
     if sk_read_exact(fd, nc_out, n16, NC_HS_MS) != 0 {
         return NS_FAIL;
     }

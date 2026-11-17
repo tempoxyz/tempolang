@@ -135,17 +135,6 @@ fn bs_tab(k: u64, i: u64) -> u64 {
     return n;
 }
 
-@span(a, 32, b, 32) fn bs_eq32(a: u64, b: u64) -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        if mem_ld8(a, 32, i) != mem_ld8(b, 32, i) {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
-}
-
 @span(a, 4) fn bs_put32(a: u64, v: u64) -> u64 {
     mem_st8(a, 4, 0, v & 255);
     mem_st8(a, 4, 1, (v >> 8) & 255);
@@ -276,7 +265,7 @@ fn bs_hslot(h: u64) -> u64 {
         if v == 0 {
             return s;
         }
-        if bs_eq32(bs_ed(v - 1), d) == 1 {
+        if mem_eq32(bs_ed(v - 1), d) == 1 {
             return s;
         }
         s = bs_next(s);
@@ -586,7 +575,7 @@ fn bs_open(path: u64, cap: u64) -> u64 {
         return 0;
     }
     let e = bs_by_height(h);
-    if e != U64_ALL && bs_eq32(bs_ed(e), d) == 1 && (cl == 0 || bs_ecl(e) != 0) {
+    if e != U64_ALL && mem_eq32(bs_ed(e), d) == 1 && (cl == 0 || bs_ecl(e) != 0) {
         return 0;
     }
     let r = bs_g_wbuf();

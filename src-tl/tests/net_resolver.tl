@@ -172,7 +172,7 @@ fn tr_codec(path: u64) -> u64 {
                     if found == U64_ALL {
                         unp = unp + 1;
                     } else if rv_kind == 1 && tq_sub[found] == 0 {
-                        if rv_block_hash(m + rv_off, rv_len, h) == 1 && rv_body_ok(m + rv_off, rv_len) == 1 && rv_eq(h, tq_dig + 32 * found) == 1 {
+                        if rv_block_hash(m + rv_off, rv_len, h) == 1 && rv_body_ok(m + rv_off, rv_len) == 1 && mem_eq32(h, tq_dig + 32 * found) == 1 {
                             hok = hok + 1;
                         }
                     }
@@ -337,7 +337,7 @@ fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> u64 {
                 if rv_kind == 0 && rv_ksub == 0 {
                     if who == 2 {
                         tc_send(out, rv_resp(out, rv_id, tr_blk + 128, tr_blen[1]));
-                    } else if rv_eq(m + 10, tr_bdig + 32) == 1 {
+                    } else if mem_eq32(m + 10, tr_bdig + 32) == 1 {
                         tc_send(out, rv_err(out, rv_id));
                     }
                 } else if rv_id == 500 && rv_kind == 1 && rv_len == tr_blen[0] && ns_eq(m + rv_off, tr_blk, rv_len) == 1 {
@@ -404,7 +404,7 @@ fn tr_loop() -> u64 {
         rv_tick(now);
         if np_poll(20) == 1 && np_ch == RV_CH {
             if rv_on_msg(np_from, np_msg, np_len, sk_now_ms()) == 2 {
-                if rv_len == tr_blen[1] && ns_eq(np_msg + rv_off, tr_blk + 128, rv_len) == 1 && rv_eq(rv_got_dig, tr_bdig + 32) == 1 {
+                if rv_len == tr_blen[1] && ns_eq(np_msg + rv_off, tr_blk + 128, rv_len) == 1 && mem_eq32(rv_got_dig, tr_bdig + 32) == 1 {
                     fetched = fetched + 1;
                 }
             }
@@ -457,7 +457,7 @@ var tr_nmut: u64;
 var tr_nref: u64;
 fn tr_mut(k: u64) -> u64 {
     tr_nmut = tr_nmut + 1;
-    if rv_block_hash(tr_mb, k, tr_bh2) == 1 && rv_eq(tr_bh, tr_bh2) == 1 && rv_body_ok(tr_mb, k) == 0 {
+    if rv_block_hash(tr_mb, k, tr_bh2) == 1 && mem_eq32(tr_bh, tr_bh2) == 1 && rv_body_ok(tr_mb, k) == 0 {
         tr_nref = tr_nref + 1;
     }
     return 0;

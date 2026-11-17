@@ -105,3 +105,44 @@ const MEM_BAD = 70;
     }
     return 8;
 }
+
+// Checked u64 arithmetic and a 32-byte compare, shared by net/ and
+// consensus/ (one copy each, where every file had its own): each halts with
+// rt_fatal(MEM_BAD) where the result would wrap, as the old overflow traps
+// did.
+fn mem_add(a: u64, b: u64) -> u64 {
+    let s = wadd(a, b);
+    if s >= a {
+        return s;
+    }
+    rt_fatal(MEM_BAD);
+    return a;
+}
+
+fn mem_inc(x: u64) -> u64 {
+    if x < 18446744073709551615 {
+        return x + 1;
+    }
+    rt_fatal(MEM_BAD);
+    return x;
+}
+
+fn mem_sub(a: u64, b: u64) -> u64 {
+    if b <= a {
+        return a - b;
+    }
+    rt_fatal(MEM_BAD);
+    return 0;
+}
+
+// 1 if the 32 bytes at a and b are equal, else 0.
+@span(a, 32, b, 32) fn mem_eq32(a: u64, b: u64) -> u64 {
+    let i = 0;
+    while i < 32 fuel 32 {
+        if mem_ld8(a, 32, i) != mem_ld8(b, 32, i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}

@@ -210,25 +210,6 @@ fn sq_init() -> u64 {
     return 0;
 }
 
-// x + 1 for a counter (halts at 2^64 - 1, as the old overflow trap did).
-fn sq_inc(x: u64) -> u64 {
-    if x == 18446744073709551615 {
-        rt_fatal(70);
-        return x;
-    }
-    return x + 1;
-}
-
-// a + b for times (halts on overflow, as the old trap did).
-fn sq_add(a: u64, b: u64) -> u64 {
-    let s = wadd(a, b);
-    if s >= a {
-        return s;
-    }
-    rt_fatal(70);
-    return a;
-}
-
 // Slot s's address in a store buffer of SQ_ZN slots.
 @span(buf, SQ_ZB, return, SQ_CMAX) fn sq_slot(buf: u64, s: u64) -> u64 {
     if s < SQ_ZN {
@@ -531,13 +512,13 @@ fn sq_produce(ep: u64, v: u64) -> u64 {
 }
 
 fn sq_answer(ep: u64, m: u64) -> u64 {
-    sq_inreq = sq_inc(sq_inreq);
+    sq_inreq = mem_inc(sq_inreq);
     let c = sq_produce(ep, sq_kview);
     if c == 0 {
-        sq_serr = sq_inc(sq_serr);
+        sq_serr = mem_inc(sq_serr);
         return sq_err(sq_txb(), sq_id);
     }
-    sq_served = sq_inc(sq_served);
+    sq_served = mem_inc(sq_served);
     return sq_resp(sq_txb(), sq_id, sq_cslot(c), sq_hlen);
 }
 
@@ -641,16 +622,16 @@ fn sq_tick(now: u64, finv: u64, up: u64, me: u64, n: u64) -> u64 {
     let i = 0;
     while i < SQ_W fuel SQ_W {
         let e = sq_inst * SQ_W + i;
-        if sq_st[e] != 0 && (sq_wv[e] <= finv || now >= sq_add(sq_born[e], SQ_AGE)) {
+        if sq_st[e] != 0 && (sq_wv[e] <= finv || now >= mem_add(sq_born[e], SQ_AGE)) {
             sq_st[e] = 0;
         }
         if sq_st[e] == 2 {
             if now >= sq_dl[e] {
-                sq_tmos = sq_inc(sq_tmos);
+                sq_tmos = mem_inc(sq_tmos);
                 sq_st[e] = 1;
-                sq_at[e] = sq_add(now, sq_retry);
+                sq_at[e] = mem_add(now, sq_retry);
             } else {
-                fl = sq_inc(fl);
+                fl = mem_inc(fl);
             }
         }
         i = i + 1;
@@ -677,18 +658,18 @@ fn sq_tick(now: u64, finv: u64, up: u64, me: u64, n: u64) -> u64 {
     }
     let p = sq_pick(b, up, me, n);
     if p == SQ_NONE {
-        sq_at[b] = sq_add(now, sq_retry);
+        sq_at[b] = mem_add(now, sq_retry);
         return 0;
     }
     if p < 64 {
         sq_tried[b] = sq_tried[b] | (1 << p);
-        sq_nid = sq_inc(sq_nid);
+        sq_nid = mem_inc(sq_nid);
         sq_st[b] = 2;
         sq_rid[b] = sq_nid;
         sq_peer[b] = p;
-        sq_dl[b] = sq_add(now, sq_tmo);
+        sq_dl[b] = mem_add(now, sq_tmo);
         sq_to = p;
-        sq_reqs = sq_inc(sq_reqs);
+        sq_reqs = mem_inc(sq_reqs);
         return sq_req(sq_txb(), sq_nid, sq_wv[b]);
     }
     // sq_pick returns a member below n <= 64
@@ -708,16 +689,16 @@ fn sq_on_resp(from: u64, now: u64) -> u64 {
         i = i + 1;
     }
     if e >= SQ_WN {
-        sq_late = sq_inc(sq_late);
+        sq_late = mem_inc(sq_late);
         return 0;
     }
     if sq_kind == 2 {
-        sq_errs = sq_inc(sq_errs);
+        sq_errs = mem_inc(sq_errs);
         sq_st[e] = 1;
-        sq_at[e] = sq_add(now, sq_retry);
+        sq_at[e] = mem_add(now, sq_retry);
         return 0;
     }
-    sq_resps = sq_inc(sq_resps);
+    sq_resps = mem_inc(sq_resps);
     sq_ce = e;
     sq_cep = sq_we[e];
     sq_cview = sq_wv[e];
@@ -737,19 +718,19 @@ fn sq_on_resp(from: u64, now: u64) -> u64 {
 fn sq_result(now: u64, ok: u64) -> u64 {
     let e = sq_ce;
     if ok == 0 {
-        sq_bad = sq_inc(sq_bad);
+        sq_bad = mem_inc(sq_bad);
     } else if (cw_kind == VoteKind.Nullify && cw_view == sq_wv[e]) || (cw_kind == VoteKind.Finalize && cw_view >= sq_wv[e]) {
-        sq_got = sq_inc(sq_got);
+        sq_got = mem_inc(sq_got);
         if sq_st[e] == 2 {
             sq_st[e] = 0;
         }
         return 1;
     } else {
-        sq_unres = sq_inc(sq_unres);
+        sq_unres = mem_inc(sq_unres);
     }
     if sq_st[e] == 2 {
         sq_st[e] = 1;
-        sq_at[e] = sq_add(now, sq_retry);
+        sq_at[e] = mem_add(now, sq_retry);
     }
     return 0;
 }

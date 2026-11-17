@@ -170,15 +170,6 @@ var ns_sum2: [u8; 32];
     return mem_at(c, NS_BYTES, off);
 }
 
-// x + 1 for a nonce counter (halts at 2^64 - 1, as the old overflow trap did).
-fn ns_inc(x: u64) -> u64 {
-    if x == 18446744073709551615 {
-        rt_fatal(70);
-        return x;
-    }
-    return x + 1;
-}
-
 @span(a, 8) fn ns_put_be64(a: u64, v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -515,7 +506,7 @@ fn ns_vfeed(b: u64) -> u64 {
 // seal n bytes at pt into out (ciphertext || tag) with the next send nonce.
 @span(c, NS_BYTES) fn ns_seal1(c: u64, pt: u64, n: u64, out: u64) -> u64 {
     let ctr = ns_ld(c, NS_SCTR);
-    ns_st(c, NS_SCTR, ns_inc(ctr));
+    ns_st(c, NS_SCTR, mem_inc(ctr));
     return ns_cp_seal(ns_at(c, NS_SKEY), ns_mknonce(ctr), pt, n, out);
 }
 
@@ -525,7 +516,7 @@ fn ns_vfeed(b: u64) -> u64 {
         return NS_FAIL;
     }
     let ctr = ns_ld(c, NS_RCTR);
-    ns_st(c, NS_RCTR, ns_inc(ctr));
+    ns_st(c, NS_RCTR, mem_inc(ctr));
     let r = ns_cp_open(ns_at(c, NS_RKEY), ns_mknonce(ctr), ct, n16, out);
     if r == CP_FAIL {
         ns_st(c, NS_DEAD, 1);

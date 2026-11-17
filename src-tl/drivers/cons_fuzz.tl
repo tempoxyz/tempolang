@@ -286,7 +286,7 @@ fn cf_chain(n: u64) -> u64 {
         keccak256(hs, ol + wl, cf_bdig + 32 * h);
         cf_boff[h] = off;
         cf_blen[h] = q;
-        if q > CF_BL || rv_binfo(b, q) != 1 || rv_bh != h || rv_eq(rv_bpar, cf_bdig + 32 * (h - 1)) != 1 || rv_body_ok(b, q) != 1 {
+        if q > CF_BL || rv_binfo(b, q) != 1 || rv_bh != h || mem_eq32(rv_bpar, cf_bdig + 32 * (h - 1)) != 1 || rv_body_ok(b, q) != 1 {
             return 0;
         }
         off = off + q;
@@ -630,7 +630,7 @@ fn cf_answer(p: u64, m: u64, n: u64) -> u64 {
     } else if rv_ksub == 0 {
         let j = 1;
         while j <= cf_n fuel CF_MAXB {
-            if rv_eq(m + rv_kdig, cf_bdig + 32 * j) == 1 {
+            if mem_eq32(m + rv_kdig, cf_bdig + 32 * j) == 1 {
                 bh = j;
                 break;
             }
@@ -723,10 +723,10 @@ fn cf_right() -> u64 {
     if h == 0 || h > cf_n {
         return 0;
     }
-    if rv_eq(rv_sy_d, cf_bdig + 32 * h) == 0 {
+    if mem_eq32(rv_sy_d, cf_bdig + 32 * h) == 0 {
         return 0;
     }
-    if rv_block_hash(rv_sy_b, rv_sy_bl, cf_hb) == 0 || rv_eq(cf_hb, cf_bdig + 32 * h) == 0 {
+    if rv_block_hash(rv_sy_b, rv_sy_bl, cf_hb) == 0 || mem_eq32(cf_hb, cf_bdig + 32 * h) == 0 {
         return 0;
     }
     return 1;
@@ -768,7 +768,7 @@ fn cf_take(seed: u64) -> u64 {
             cf_cl[i] = rv_sy_cl + 1;
             store8(c, VoteKind.Finalize);
             rv_cpy(c + 1, rv_sy_c, rv_sy_cl);
-            if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || rv_eq(cw_payload, rv_sy_d) == 0 {
+            if cw_decode_cert(c, rv_sy_cl + 1) == 0 || cw_kind != VoteKind.Finalize || mem_eq32(cw_payload, rv_sy_d) == 0 {
                 if good == 1 {
                     bad = i;
                 }
@@ -795,7 +795,7 @@ fn cf_take(seed: u64) -> u64 {
         while ok < k fuel 32 {
             let c = cf_cb + 256 * ok;
             rv_sy_pick_at(ok);
-            if cf_cl[ok] == 0 || cw_decode_cert(c, cf_cl[ok]) == 0 || cw_kind != VoteKind.Finalize || rv_eq(cw_payload, rv_sy_d) == 0 || cwv_cert(cf_ident) != 1 {
+            if cf_cl[ok] == 0 || cw_decode_cert(c, cf_cl[ok]) == 0 || cw_kind != VoteKind.Finalize || mem_eq32(cw_payload, rv_sy_d) == 0 || cwv_cert(cf_ident) != 1 {
                 break;
             }
             ok = ok + 1;

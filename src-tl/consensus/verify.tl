@@ -225,14 +225,6 @@ var cwv_suffix: [u8; 40] = "_NOTARIZE_NULLIFY__FINALIZE_SEED________";
 }
 
 // Namespace k (0 notarize, 1 nullify, 2 finalize, 3 seed) at cwv_ns + 64 k.
-// x + 1 for a counter (halts at 2^64 - 1, as the old overflow trap did).
-fn cwv_inc(x: u64) -> u64 {
-    if x == 18446744073709551615 {
-        rt_fatal(70);
-        return x;
-    }
-    return x + 1;
-}
 
 @span(ns, nslen) fn cwv_init(ns: u64, nslen: u64) -> u64 {
     // a namespace is at most 48 bytes (the old copy loop trapped past it)
@@ -317,7 +309,7 @@ fn cwv_inc(x: u64) -> u64 {
     cwv_load(CWV_SIG, sig, 48);
     cwv_load(CWV_PK, pk, 48);
     cwv_load(CWV_PK + 1, pk + 48, 48);
-    cwv_n = cwv_inc(cwv_n);
+    cwv_n = mem_inc(cwv_n);
     let nslen = cwv_nslen[k];
     return cwx_minsig_verify_ns(CWV_SIG, CWV_PK, cwv_nsk(k, nslen), nslen, msg, mlen);
 }
@@ -444,7 +436,7 @@ fn cwv_hcache_clear() -> u64 {
                     fe[d * NL + i] = cwv_hcq[e * CWV_PW + i];
                     i = i + 1;
                 }
-                cwv_hchit = cwv_inc(cwv_hchit);
+                cwv_hchit = mem_inc(cwv_hchit);
                 return 0;
             }
             e = e + 1;
@@ -611,7 +603,7 @@ fn cwv_pcheck(lt: u64) -> u64 {
     cwx_ct_fp_copy(PAIR_P + 3, CWV_HA + 1);
     bl_lb[0] = cwx_bl_gen_lines();
     bl_lb[1] = lt;
-    cwv_n = cwv_inc(cwv_n);
+    cwv_n = mem_inc(cwv_n);
     return cwx_pairing_check_multi(2);
 }
 
@@ -1346,7 +1338,7 @@ fn cwv_vb_check() -> u64 {
         bl_lb[i + 1] = cwv_vblt[i];
         i = i + 1;
     }
-    cwv_n = cwv_inc(cwv_n);
-    cwv_vbat = cwv_inc(cwv_vbat);
+    cwv_n = mem_inc(cwv_n);
+    cwv_vbat = mem_inc(cwv_vbat);
     return cwx_pairing_check_multi(n + 1);
 }
