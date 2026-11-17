@@ -190,14 +190,16 @@ fn gt_pol(i: u64) -> u64 {
     return lv_pol + i * 32;
 }
 
-// The admin of policy word p (an address of the universe whose
-// policy_admin[p][a] holds), or the zero word.
+// The admin of policy word p (the address of the universe policy_admin[p]
+// holds), or the zero word (builtin and uncreated ids read address(0)).
 fn gt_admin(p: u64) -> u64 {
+    lv_get(GT_X, gt_st_admin, p, lv_zw);
+    let x = GT_X * 4;
     let i = 0;
     while i < lv_naddr fuel LV_MAX_U {
-        lv_get(GT_X, gt_st_admin, p, gt_addr(i));
-        if limb[GT_X * 4] != 0 {
-            return gt_addr(i);
+        let a = gt_addr(i);
+        if load64(a) == limb[x] && load64(a + 8) == limb[x + 1] && load64(a + 16) == limb[x + 2] && load64(a + 24) == limb[x + 3] {
+            return a;
         }
         i = i + 1;
     }

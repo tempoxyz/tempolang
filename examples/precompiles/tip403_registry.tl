@@ -20,12 +20,15 @@
 // order; events are not state; extern state is read-only input the registry
 // does not own, as it stands when the op runs.
 //
-// Layout: policy_records[id].base is policy_type[id] plus the admin as the
-// relation policy_admin[id][a] (base.admin == a): map values cannot be
-// addresses, and every write keeps exactly one admin per created policy
-// (create sets it on a fresh id, set_policy_admin clears the old one first).
-// The counter is the stored policy_id_counter; the effective one is
-// max(stored, 2), so "id exists" is id < 2 || id < policy_id_counter.
+// Layout (the reference's storage, cell for field): policy_records[id].base
+// is the packed PolicyData word, policy_type[id] (byte 0) and the admin
+// policy_admin[id] (bytes 1..21); policy_records[id].compound the next word;
+// receive_policies[a] is the packed ReceivePolicyConfig word (has, sender
+// id and type, token filter id and type, recovery mode) and the recovery
+// address after it; token_transfer_policies[t] one packed word. The counter
+// is the stored policy_id_counter; the effective one is max(stored, 2), so
+// "id exists" is id < 2 || id < policy_id_counter. Builtin policies 0 and 1
+// have no record: their admin reads address(0), as the reference's.
 //
 // A new policy's id is max(policy_id_counter, 2): creates key its record by
 // the counter cell itself (FIRST_POLICY_ID while the stored counter is below 2).
@@ -34,12 +37,8 @@
 //   - the batch loops: create_policy_with_accounts takes one account (the
 //     empty list is create_policy), migrate_transfer_policy_ids is one op per
 //     token (its return value, the count, is not state);
-//   - receive_policies[a].recovery_address (an address-valued map; only the
-//     recovery mode is kept) and delete_legacy_transfer_policy_id (a write to
-//     the token's own storage, tip20.tl's transfer_policy_id);
-//   - builtin policies 0 and 1 read as WHITELIST with admin address(0) in the
-//     reference, so msg.sender == address(0) (no transaction can have it)
-//     passes their admin check there and is Unauthorized here;
+//   - delete_legacy_transfer_policy_id (a write to the token's own storage,
+//     tip20.tl's transfer_policy_id);
 //   - pre-T2 behaviour (types stored as 255, Panic(0x11) for lookups):
 //     InvalidPolicyType is still checked, for such legacy records;
 //   - ABI bools (allowed, restricted) arrive as u256: 0 is false, else true.
@@ -60,7 +59,7 @@ const MODE_THIRD_PARTY: u256 = 2;
 
 state policy_id_counter: u256;
 state policy_type: map[u64] u256;
-state policy_admin: map[u64][address] bool;
+state policy_admin: map[u64] address;
 state policy_set: map[u64][address] bool;
 // policy_records[id].compound (TIP-1015).
 state compound_sender: map[u64] u256;
@@ -73,6 +72,7 @@ state recv_sender_policy_type: map[address] u256;
 state recv_token_filter_id: map[address] u256;
 state recv_token_filter_type: map[address] u256;
 state recv_recovery_mode: map[address] u256;
+state recv_recovery_address: map[address] address;
 // token_transfer_policies[token] (T9+).
 state binding_policy_id: map[address] u256;
 state binding_is_set: map[address] bool;
@@ -89,7 +89,7 @@ invariant counter_bound: policy_id_counter <= 18446744073709551615;
 
 // Virtual addresses are never policy members (T3+) and never set a receive policy.
 guard members: !is_virtual[account] before policy_set;
-guard receivers: !is_virtual[sender] before has_receive_policy, recv_sender_policy_id, recv_sender_policy_type, recv_token_filter_id, recv_token_filter_type, recv_recovery_mode;
+guard receivers: !is_virtual[sender] before has_receive_policy, recv_sender_policy_id, recv_sender_policy_type, recv_token_filter_id, recv_token_filter_type, recv_recovery_mode, recv_recovery_address;
 
 // --- policy creation ------------------------------------------------------------
 
@@ -97,12 +97,12 @@ op create_policy(sender: address, admin: address, requested_type: u256) {
     require requested_type <= BLACKLIST else IncompatiblePolicyType;
     if policy_id_counter < FIRST_POLICY_ID {
         policy_type[FIRST_POLICY_ID] = requested_type;
-        policy_admin[FIRST_POLICY_ID][admin] = true;
+        policy_admin[FIRST_POLICY_ID] = admin;
         policy_id_counter = 3;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
         policy_type[policy_id_counter] = requested_type;
-        policy_admin[policy_id_counter][admin] = true;
+        policy_admin[policy_id_counter] = admin;
         policy_id_counter += 1;
     }
 }
@@ -112,13 +112,13 @@ op create_policy_with_accounts(sender: address, admin: address, requested_type: 
     require !is_virtual[account] else VirtualAddressNotAllowed;
     if policy_id_counter < FIRST_POLICY_ID {
         policy_type[FIRST_POLICY_ID] = requested_type;
-        policy_admin[FIRST_POLICY_ID][admin] = true;
+        policy_admin[FIRST_POLICY_ID] = admin;
         policy_set[FIRST_POLICY_ID][account] = true;
         policy_id_counter = 3;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
         policy_type[policy_id_counter] = requested_type;
-        policy_admin[policy_id_counter][admin] = true;
+        policy_admin[policy_id_counter] = admin;
         policy_set[policy_id_counter][account] = true;
         policy_id_counter += 1;
     }
@@ -140,7 +140,7 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
     }
     if policy_id_counter < FIRST_POLICY_ID {
         policy_type[FIRST_POLICY_ID] = COMPOUND;
-        policy_admin[FIRST_POLICY_ID][ZERO] = true;
+        policy_admin[FIRST_POLICY_ID] = ZERO;
         compound_sender[FIRST_POLICY_ID] = sender_policy_id;
         compound_recipient[FIRST_POLICY_ID] = recipient_policy_id;
         compound_mint_recipient[FIRST_POLICY_ID] = mint_recipient_policy_id;
@@ -148,7 +148,7 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
         policy_type[policy_id_counter] = COMPOUND;
-        policy_admin[policy_id_counter][ZERO] = true;
+        policy_admin[policy_id_counter] = ZERO;
         compound_sender[policy_id_counter] = sender_policy_id;
         compound_recipient[policy_id_counter] = recipient_policy_id;
         compound_mint_recipient[policy_id_counter] = mint_recipient_policy_id;
@@ -162,9 +162,8 @@ op set_policy_admin(sender: address, policy_id: u64, admin: address) {
     if policy_id >= FIRST_POLICY_ID {
         require policy_id < policy_id_counter else PolicyNotFound;
     }
-    require policy_admin[policy_id][sender] else Unauthorized;
-    policy_admin[policy_id][sender] = false;
-    policy_admin[policy_id][admin] = true;
+    require policy_admin[policy_id] == sender else Unauthorized;
+    policy_admin[policy_id] = admin;
 }
 
 op modify_policy_whitelist(sender: address, policy_id: u64, account: address, allowed: u256) {
@@ -172,7 +171,7 @@ op modify_policy_whitelist(sender: address, policy_id: u64, account: address, al
     if policy_id >= FIRST_POLICY_ID {
         require policy_id < policy_id_counter else PolicyNotFound;
     }
-    require policy_admin[policy_id][sender] else Unauthorized;
+    require policy_admin[policy_id] == sender else Unauthorized;
     require policy_type[policy_id] <= COMPOUND else InvalidPolicyType;
     require policy_type[policy_id] == WHITELIST else IncompatiblePolicyType;
     if allowed == 0 {
@@ -187,7 +186,7 @@ op modify_policy_blacklist(sender: address, policy_id: u64, account: address, re
     if policy_id >= FIRST_POLICY_ID {
         require policy_id < policy_id_counter else PolicyNotFound;
     }
-    require policy_admin[policy_id][sender] else Unauthorized;
+    require policy_admin[policy_id] == sender else Unauthorized;
     require policy_type[policy_id] <= COMPOUND else InvalidPolicyType;
     require policy_type[policy_id] == BLACKLIST else IncompatiblePolicyType;
     if restricted == 0 {
@@ -225,12 +224,16 @@ op set_receive_policy(sender: address, sender_policy_id: u64, token_filter_id: u
     } else {
         recv_token_filter_type[sender] = token_filter_id;
     }
+    // RecoveryMode::encode: only a third party's address is stored.
     if recovery_authority == 0 {
         recv_recovery_mode[sender] = MODE_ORIGINATOR;
+        recv_recovery_address[sender] = ZERO;
     } else if recovery_authority == sender {
         recv_recovery_mode[sender] = MODE_RECEIVER;
+        recv_recovery_address[sender] = ZERO;
     } else {
         recv_recovery_mode[sender] = MODE_THIRD_PARTY;
+        recv_recovery_address[sender] = recovery_authority;
     }
 }
 
