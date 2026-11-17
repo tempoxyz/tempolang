@@ -998,7 +998,10 @@ the sub-span rule above); pipe2 (293) needs 8 bytes at fds; wait4 (61)
 (41) and listen (50) none; accept (43) and accept4 (288) none, with a zero
 address and length; connect (42) and bind (49) of (fd, a, n) n bytes at a;
 setsockopt (54) of (fd, level, opt, v, n) n bytes at v; sendto (44) and
-recvfrom (45) as write and read, with a zero address and length. `exit`
+recvfrom (45) as write and read, with a zero address and length;
+sched_yield (24) and getpid (39) none; clock_gettime (228) of (clk, ts)
+16 bytes at ts; nanosleep (35) of (req, rem) 16 bytes at req and a zero
+rem or 16 bytes at it. `exit`
 is proven: it halts as asked. Others, such as open and execve (a path's
 bytes run to its NUL) and writev (its iovecs point anywhere), stay raw. sys.tl's buffer wrappers carry
 `@span(dst, cap)` or `@span(addr, n)`, so each caller proves its buffer
@@ -1010,7 +1013,10 @@ instead of `@trusted`. `tests/safety/ok_sys_typed.tl` (exit 42) and
 `reject_sys_sub.tl` (`p + i` with `n - j`), `reject_sys_rusage.tl` (wait4 with a
 rusage), `reject_sys_poll.tl` (two pollfds in 8 bytes), `ok_sys_sock.tl` (socket,
 setsockopt, bind, listen, accept, connect, sendto and recvfrom), `reject_sys_sockopt.tl`
-(17 bytes of option from 16), `reject_sys_accept_addr.tl` (accept with an address) and
+(17 bytes of option from 16), `reject_sys_accept_addr.tl` (accept with an address),
+`ok_sys_time.tl` (clock_gettime into a fixed and a span global timespec,
+nanosleep, sched_yield, getpid), `reject_sys_clock.tl` (a timespec in 8
+bytes), `reject_sys_nanosleep.tl` (an 8-byte remainder) and
 `reject_sys_var.tl` (a number that is not one value) pin it. dst/store.tl's
 `cell_addr` returns `@span(return, 32)` of `dst_cellmem`, so its callers'
 cell loads and stores check too.
