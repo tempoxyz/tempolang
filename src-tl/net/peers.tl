@@ -262,25 +262,6 @@ const NP_NOCONN = 18446744073709551614;
     return fd;
 }
 
-// x + 1 for a counter (halts at 2^64 - 1, as the old overflow trap did).
-fn np_inc(x: u64) -> u64 {
-    if x == 18446744073709551615 {
-        rt_fatal(70);
-        return x;
-    }
-    return x + 1;
-}
-
-// a + b for times (halts on overflow, as the old trap did).
-fn np_add(a: u64, b: u64) -> u64 {
-    let s = wadd(a, b);
-    if s >= a {
-        return s;
-    }
-    rt_fatal(70);
-    return a;
-}
-
 // Member i's ed25519 key (keys holds at least np_n of them).
 @trusted("np_keys is 0 or npv_init's keys, which npv_init's @span(keys, NP_KEYB) proves maps NP_KEYB bytes (its only assignment); i < np_n <= NP_MAX is checked, so its 32 bytes at 32 * i lie inside; halts otherwise") @span(return, 32) @pre(i < NP_MAX) fn np_key(i: u64) -> u64 {
     if np_keys == 0 || i >= np_n || i >= NP_MAX {
@@ -312,7 +293,7 @@ fn np_dial(i: u64, ip: u64, port: u64) -> u64 {
         return 0;
     }
     if fd == NP_NOCONN {
-        np_dfails = np_inc(np_dfails);
+        np_dfails = mem_inc(np_dfails);
         return 0;
     }
     let c = np_g_hc();
@@ -323,11 +304,11 @@ fn np_dial(i: u64, ip: u64, port: u64) -> u64 {
     nc_hs_ms = 0;
     if hr != 0 {
         sys_close(fd);
-        np_dfails = np_inc(np_dfails);
+        np_dfails = mem_inc(np_dfails);
         return 0;
     }
     np_take(i, c, fd);
-    np_dials = np_inc(np_dials);
+    np_dials = mem_inc(np_dials);
     return 1;
 }
 
@@ -351,7 +332,7 @@ fn np_listen(port: u64) -> u64 {
     if np_fd[i] != U64_ALL {
         sys_close(np_fd[i]);
         np_fd[i] = U64_ALL;
-        np_drops = np_inc(np_drops);
+        np_drops = mem_inc(np_drops);
     }
     np_rn[i] = 0;
     np_oh[i] = 0;
@@ -403,7 +384,7 @@ fn np_wr(fd: u64, buf: u64, n: u64) -> u64 {
 
 @pre(p < NP_PEND) fn np_hreject(p: u64) -> u64 {
     np_hfree(p);
-    np_rejects = np_inc(np_rejects);
+    np_rejects = mem_inc(np_rejects);
     return 0;
 }
 
@@ -488,8 +469,8 @@ fn np_accept() -> u64 {
     let now = sk_now_ms();
     if np_ip_ok(fd, now) == 0 {
         sys_close(fd);
-        np_ratelim = np_inc(np_ratelim);
-        np_rejects = np_inc(np_rejects);
+        np_ratelim = mem_inc(np_ratelim);
+        np_rejects = mem_inc(np_rejects);
         return 0;
     }
     // NP_PEND: no free slot
@@ -516,7 +497,7 @@ fn np_accept() -> u64 {
             return 0;
         }
         np_hreject(p);
-        np_evicts = np_inc(np_evicts);
+        np_evicts = mem_inc(np_evicts);
     }
     if p >= NP_PEND {
         // never: p is a slot index here
@@ -526,7 +507,7 @@ fn np_accept() -> u64 {
     np_hfd[p] = fd;
     np_hst[p] = 0;
     np_hn[p] = 0;
-    np_hdl[p] = np_add(now, NP_HS_MS);
+    np_hdl[p] = mem_add(now, NP_HS_MS);
     return 1;
 }
 
@@ -623,7 +604,7 @@ fn np_accept() -> u64 {
     }
     np_take(i, c, fd);
     np_hfd[p] = U64_ALL;
-    np_accepts = np_inc(np_accepts);
+    np_accepts = mem_inc(np_accepts);
     return 1;
 }
 
@@ -692,7 +673,7 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
         return 0;
     }
     let now = sk_now_ms();
-    let need = np_add(mn, 32);
+    let need = mem_add(mn, 32);
     // np_oh[i] <= np_ot[i] <= NP_OCAP always
     let t = np_ot[i];
     let h = np_oh[i];
@@ -702,10 +683,10 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
     }
     let used = t - h;
     // used + need > NP_OCAP (halting where that sum overflowed)
-    np_add(used, need);
+    mem_add(used, need);
     if need > NP_OCAP - used {
-        np_qdrops = np_inc(np_qdrops);
-        if now > np_add(np_oprog[i], NP_STUCK_MS) {
+        np_qdrops = mem_inc(np_qdrops);
+        if now > mem_add(np_oprog[i], NP_STUCK_MS) {
             np_drop(i);
         }
         return 0;
@@ -755,13 +736,13 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
         return 0;
     }
     np_ot[i] = t + z;
-    np_sent = np_inc(np_sent);
+    np_sent = mem_inc(np_sent);
     np_flush(i, now);
     return 1;
 }
 
 fn np_ping_all(now: u64) -> u64 {
-    if now < np_add(np_lping, NP_PING) {
+    if now < mem_add(np_lping, NP_PING) {
         return 0;
     }
     np_lping = now;
@@ -808,7 +789,7 @@ fn np_ping_all(now: u64) -> u64 {
         fl = 0;
     }
     if fl < 16 || fl > NP_CAP + 16 {
-        np_bad = np_inc(np_bad);
+        np_bad = mem_inc(np_bad);
         np_drop(i);
         return 0;
     }
@@ -888,7 +869,7 @@ fn np_total(fl: u64) -> u64 {
     np_rn[i] = 0;
     let n = ns_open1(np_g_c(i), mem_at(b, NP_RCAP, ns_vlen), fl, np_buf);
     if n == NS_FAIL {
-        np_bad = np_inc(np_bad);
+        np_bad = mem_inc(np_bad);
         np_drop(i);
         return 0;
     }
@@ -898,28 +879,28 @@ fn np_total(fl: u64) -> u64 {
         return 0;
     }
     if pp_decode(np_g_buf(), n, NP_CAP) == 0 {
-        np_bad = np_inc(np_bad);
+        np_bad = mem_inc(np_bad);
         return 0;
     }
     if pp_kind == 1 {
-        np_pings = np_inc(np_pings);
+        np_pings = mem_inc(np_pings);
         return 0;
     }
     np_from = i;
     np_ch = pp_ch;
-    np_msg = np_add(np_buf, pp_off);
+    np_msg = mem_add(np_buf, pp_off);
     np_len = pp_len;
     np_epoch = 0;
     if np_ch <= 2 || np_ch == 5 {
         if np_mux(np_g_buf(), NP_RCAP, pp_off, np_len) == 0 {
-            np_bad = np_inc(np_bad);
+            np_bad = mem_inc(np_bad);
             return 0;
         }
         np_epoch = pp_sub;
-        np_msg = np_add(np_msg, pp_off);
+        np_msg = mem_add(np_msg, pp_off);
         np_len = pp_len;
     }
-    np_msgs = np_inc(np_msgs);
+    np_msgs = mem_inc(np_msgs);
     return 1;
 }
 
@@ -1086,7 +1067,7 @@ var np_tx: u64;
     let i = 0;
     while i < np_n fuel NP_MAX {
         if i != np_me && (i >= 64 || ((skip >> i) & 1) == 0) {
-            c = np_add(c, np_send_framed(i, np_txbuf(), mn));
+            c = mem_add(c, np_send_framed(i, np_txbuf(), mn));
         }
         i = i + 1;
     }
@@ -1098,7 +1079,7 @@ fn np_connected() -> u64 {
     let i = 0;
     while i < np_n fuel NP_MAX {
         if np_fd[i] != U64_ALL {
-            c = np_inc(c);
+            c = mem_inc(c);
         }
         i = i + 1;
     }

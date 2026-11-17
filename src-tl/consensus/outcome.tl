@@ -267,26 +267,17 @@ fn oc_begin() -> u64 {
     return 1;
 }
 
-// v + 1 for a counter; halts (rt_fatal 70) where + 1 overflowed (trapped).
-fn oc_inc(v: u64) -> u64 {
-    if v < U64_ALL {
-        return v + 1;
-    }
-    rt_fatal(70);
-    return v;
-}
-
 @span(x, n) fn oc_add(x: u64, n: u64) -> u64 {
     oc_init();
     oc_last_d = U64_ALL;
     if n > OC_LCAP || oc_parse(x, n) == 0 {
-        oc_n_bad = oc_inc(oc_n_bad);
+        oc_n_bad = mem_inc(oc_n_bad);
         return 0;
     }
     let d = oc_p_d;
     oc_last_d = d;
     if oc_dln[d] != 0 {
-        oc_n_dup = oc_inc(oc_n_dup);
+        oc_n_dup = mem_inc(oc_n_dup);
         return 0;
     }
     let dl = oc_dl_m();
@@ -297,7 +288,7 @@ fn oc_inc(v: u64) -> u64 {
     ep_cpy(oc_dl_m() + OC_LCAP * d, x, n);
     oc_dln[d] = n;
     oc_dok[d] = 0;
-    oc_n_logs = oc_inc(oc_n_logs);
+    oc_n_logs = mem_inc(oc_n_logs);
     return 1;
 }
 
