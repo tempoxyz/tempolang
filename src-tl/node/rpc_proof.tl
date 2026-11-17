@@ -250,7 +250,7 @@ fn pf_block() -> u64 {
         }
         return 0;
     }
-    let a = rpc_pa[2];
+    let a = rq_param(2, rpc_pl[2]);
     let n = rpc_pl[2];
     if rq_is_str(a, n, rt_pending) == 1 {
         let m = pf_cat(0, rm_pf_nf);
@@ -328,11 +328,11 @@ fn pf_answer() -> u64 {
     if rpc_np < 2 {
         return rpc_inv();
     }
-    if rq_hex(rpc_pa[0], rpc_pl[0], bufaddr(pf_addr), 20) != 20 || rq_hex_digits != 40 {
+    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], bufaddr(pf_addr), 20) != 20 || rq_hex_digits != 40 {
         return rpc_inv();
     }
     // the keys array, walked value by value (rq_elems holds 64)
-    let a = rpc_pa[1];
+    let a = rq_param(1, rpc_pl[1]);
     let ae = a + rpc_pl[1];
     if load8(a) != '[' {
         return rpc_inv();

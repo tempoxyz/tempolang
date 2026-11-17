@@ -318,7 +318,7 @@ fn m_new_filter() -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let o = rpc_pa[0];
+    let o = rq_param(0, rpc_pl[0]);
     let n = rpc_pl[0];
     if load8(o) != '{' {
         return rpc_inv();
@@ -344,7 +344,7 @@ fn m_new_pending_filter() -> u64 {
     flt_sweep();
     let k = FLT_PEND;
     if rpc_np >= 1 {
-        let a = rpc_pa[0];
+        let a = rq_param(0, rpc_pl[0]);
         let n = rpc_pl[0];
         if n == 4 && load8(a) == 't' {
             k = FLT_PEND_FULL;
@@ -533,7 +533,7 @@ fn m_filter_changes() -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let i = flt_find(rpc_pa[0], rpc_pl[0]);
+    let i = flt_find(rq_param(0, rpc_pl[0]), rpc_pl[0]);
     if i == FLT_NONE {
         return rpc_fail(1, 32000, rm_nofilter, 24);
     }
@@ -572,7 +572,7 @@ fn m_filter_logs() -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let i = flt_find(rpc_pa[0], rpc_pl[0]);
+    let i = flt_find(rq_param(0, rpc_pl[0]), rpc_pl[0]);
     if i == FLT_NONE || flt_kind[i] != FLT_LOG {
         return rpc_fail(1, 32000, rm_nofilter, 24);
     }
@@ -586,7 +586,7 @@ fn m_uninstall_filter() -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let i = flt_find(rpc_pa[0], rpc_pl[0]);
+    let i = flt_find(rq_param(0, rpc_pl[0]), rpc_pl[0]);
     if i >= FLT_MAX {
         return rj_bool(0); // FLT_NONE
     }

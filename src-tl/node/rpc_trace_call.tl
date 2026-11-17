@@ -55,10 +55,10 @@ fn trc_block(i: u64, nf: u64) -> u64 {
     if rs_have == 0 {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
-    if i >= rpc_np || (rpc_pl[i] == 4 && load8(rpc_pa[i]) == 'n') {
+    if i >= rpc_np || (rpc_pl[i] == 4 && load8(rq_param(i, rpc_pl[i])) == 'n') {
         return 0;
     }
-    let s = rpc_sel_id(rpc_pa[i], rpc_pl[i]);
+    let s = rpc_sel_id(rq_param(i, rpc_pl[i]), rpc_pl[i]);
     if rpc_bad == 1 {
         return rpc_inv();
     }
@@ -207,8 +207,8 @@ fn trc_at_index(i: u64) -> u64 {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     let s = rs_slot(rs_head);
-    if 1 < rpc_np && (rpc_pl[1] != 4 || load8(rpc_pa[1]) != 'n') {
-        s = rpc_sel_tag(rpc_pa[1], rpc_pl[1]);
+    if 1 < rpc_np && (rpc_pl[1] != 4 || load8(rq_param(1, rpc_pl[1])) != 'n') {
+        s = rpc_sel_tag(rq_param(1, rpc_pl[1]), rpc_pl[1]);
         if rpc_bad == 1 {
             return rpc_inv();
         }
@@ -235,8 +235,8 @@ fn trc_at_index(i: u64) -> u64 {
         rc_m_lit(rm_trc_idx3);
         return rc_fail_msg(1, 32602);
     }
-    trc_idx_co = rpc_pa[0];
-    trc_idx_ce = rpc_pa[0] + rpc_pl[0];
+    trc_idx_co = rq_param(0, rpc_pl[0]);
+    trc_idx_ce = rq_param(0, rpc_pl[0]) + rpc_pl[0];
     trc_idx_on = 1;
     let r = trp_run(s, i, i, 0);
     trc_idx_on = 0;
@@ -249,13 +249,13 @@ fn m_trace_call() -> u64 {
     if rpc_np < 1 {
         return trc_no_more();
     }
-    if rpc_pl[0] == 0 || load8(rpc_pa[0]) != '{' {
+    if rpc_pl[0] == 0 || load8(rq_param(0, rpc_pl[0])) != '{' {
         return rpc_inv();
     }
     let has_idx = 0;
     let idx = 0;
-    if rpc_np > 2 && rpc_pl[2] > 0 && load8(rpc_pa[2]) == '{' {
-        let o = rpc_pa[2];
+    if rpc_np > 2 && rpc_pl[2] > 0 && load8(rq_param(2, rpc_pl[2])) == '{' {
+        let o = rq_param(2, rpc_pl[2]);
         let oe = o + rpc_pl[2];
         if trc_has(o, oe, rk_stateOv) && ro_parse_state(rq_vo, rq_vn, o) != 0 {
             return 1;
@@ -311,7 +311,7 @@ fn m_trace_call() -> u64 {
     if trc_block(1, 0) != 0 {
         return 1;
     }
-    if rc_prepare(rpc_pa[0], rpc_pa[0] + rpc_pl[0]) != 0 {
+    if rc_prepare(rq_param(0, rpc_pl[0]), rq_param(0, rpc_pl[0]) + rpc_pl[0]) != 0 {
         return 1;
     }
     if trq_t == TRQ_BAD {
@@ -327,7 +327,7 @@ fn m_ptrace_call() -> u64 {
     if rpc_np < 2 {
         return trc_no_more();
     }
-    if rpc_pl[0] == 0 || load8(rpc_pa[0]) != '{' {
+    if rpc_pl[0] == 0 || load8(rq_param(0, rpc_pl[0])) != '{' {
         return rpc_inv();
     }
     rpt_reset();
@@ -335,16 +335,16 @@ fn m_ptrace_call() -> u64 {
     if rpt_types_parse(1) != 0 {
         return rpc_inv();
     }
-    if rpc_np > 3 && ro_parse_state(rpc_pa[3], rpc_pl[3], rpc_pa[3]) != 0 {
+    if rpc_np > 3 && ro_parse_state(rq_param(3, rpc_pl[3]), rpc_pl[3], rq_param(3, rpc_pl[3])) != 0 {
         return 1;
     }
-    if rpc_np > 4 && ro_parse_block(rpc_pa[4], rpc_pl[4], rpc_pa[4]) != 0 {
+    if rpc_np > 4 && ro_parse_block(rq_param(4, rpc_pl[4]), rpc_pl[4], rq_param(4, rpc_pl[4])) != 0 {
         return 1;
     }
     if trc_block(2, 1) != 0 {
         return 1;
     }
-    if rc_prepare(rpc_pa[0], rpc_pa[0] + rpc_pl[0]) != 0 {
+    if rc_prepare(rq_param(0, rpc_pl[0]), rq_param(0, rpc_pl[0]) + rpc_pl[0]) != 0 {
         return 1;
     }
     trp_pmode = 2;
@@ -423,7 +423,7 @@ fn trc_bad_type(a: u64, n: u64) -> u64 {
             rc_m_lit(rm_trc_var1);
             rc_m_bytes(s + 1, sn - 2);
             rc_m_lit(rm_trc_var2);
-            rc_m_dec(s + sn - rpc_pa[0]);
+            rc_m_dec(s + sn - rq_param(0, rpc_pl[0]));
             rpc_inv();
             rpc_set_data(rc_msg, rc_mn);
             rpc_edata_str = 1;
@@ -451,13 +451,18 @@ fn trc_many_one(e: u64, n: u64) -> u64 {
     rpt_reset();
     rpt_mode = 0;
     let np = rpc_np;
-    rpc_pa[63] = rq_eo[1];
-    rpc_pl[63] = rq_en[1];
+    // e is an element of param 0, so its elements lie in rq_buf
+    let l1 = rq_en[1];
+    if rq_eo[1] < rq_buf || l1 > RQ_CAP {
+        return rpc_inv();
+    }
+    rpc_po[63] = rq_eo[1] - rq_buf;
+    rpc_pl[63] = l1;
     rpc_np = 64;
     let bad = rpt_types_parse(63);
     rpc_np = np;
     if bad != 0 {
-        return trc_bad_type(rpc_pa[63], rpc_pl[63]);
+        return trc_bad_type(rq_param(63, rpc_pl[63]), rpc_pl[63]);
     }
     if trc_parse_only == 1 {
         // the params' serde pass: the call object's own errors only
@@ -504,7 +509,7 @@ fn m_ptrace_call_many() -> u64 {
     if rpc_np < 1 {
         return trc_no_more();
     }
-    let a = rpc_pa[0];
+    let a = rq_param(0, rpc_pl[0]);
     let ae = a + rpc_pl[0];
     if rpc_pl[0] == 0 || load8(a) != '[' {
         return rpc_inv();

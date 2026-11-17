@@ -508,7 +508,7 @@ fn m_subscribe() -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let a = rpc_pa[0];
+    let a = rq_param(0, rpc_pl[0]);
     let n = rpc_pl[0];
     let kind = SubKind.Free;
     if rq_is_str(a, n, rw_v_heads) == 1 {
@@ -543,7 +543,7 @@ fn m_subscribe() -> u64 {
     let jo = 0;
     let jn = 0;
     if rpc_np >= 2 {
-        let b = rpc_pa[1];
+        let b = rq_param(1, rpc_pl[1]);
         let bn = rpc_pl[1];
         if kind == SubKind.Logs && load8(b) == '{' {
             if bn > RW_JCAP {
@@ -603,7 +603,7 @@ fn m_unsubscribe() -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let a = rpc_pa[0];
+    let a = rq_param(0, rpc_pl[0]);
     let n = rpc_pl[0];
     if n < 2 || load8(a) != '"' {
         return rj_bool(0);

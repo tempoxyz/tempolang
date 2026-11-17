@@ -5,6 +5,116 @@
 // transaction (rpc_f_*), its effective gas price (rpc_eff_price) and
 // pool slot (rpc_tx_slot). rpc.tl keeps the store itself and its writers.
 
+// ---- the request's params ----------------------------------------------------
+// rpc_one copies the params array into rq_buf (RQ_CAP mapped bytes, a span
+// global): param i is rpc_pl[i] <= RQ_CAP bytes at offset rpc_po[i], read
+// through rq_param (checked); rq_elem reads an element rq_elems found in one.
+const RQ_CAP = 16777216;     // RH_BUF: no request body is larger
+var rq_buf: u64;
+var rpc_po: [u64; 64];
+var rpc_pl: [u64; 64];
+var rpc_np: u64;
+
+// The first n <= rpc_pl[i] bytes of param i (halts otherwise; the
+// mapping after rt_fatal is never reached).
+@span(return, n) fn rq_param(i: u64, n: u64) -> u64 {
+    if i < 64 {
+        if rq_buf != 0 {
+            if n <= rpc_pl[i] {
+                return span_sl(rq_buf, RQ_CAP, rpc_po[i], n);
+            }
+        }
+    }
+    rt_fatal(99);
+    return nd_mmap(n);
+}
+
+// The first n <= rq_en[k] bytes of element k of the last rq_elems over a
+// param, which lies in rq_buf (halts otherwise, as rq_param).
+@span(return, n) fn rq_elem(k: u64, n: u64) -> u64 {
+    if k < 64 {
+        let b = rq_buf;
+        let e = rq_eo[k];
+        if rq_buf != 0 {
+            if n <= rq_en[k] {
+                if e >= b {
+                    return span_sl(rq_buf, RQ_CAP, e - b, n);
+                }
+            }
+        }
+    }
+    rt_fatal(99);
+    return nd_mmap(n);
+}
+
+// Copies the params array a[0..n] into rq_buf (mapping it the first time),
+// its elements' offsets and lengths into rpc_po/rpc_pl and their count into
+// rpc_np: 1, or 0 when malformed, past 64 elements or past RQ_CAP bytes.
+@span(a, n) fn rpc_params(a: u64, n: u64) -> u64 {
+    if rq_buf == 0 {
+        rq_buf = nd_mmap(RQ_CAP);
+    }
+    if n > RQ_CAP || rq_buf == 0 {
+        return 0;
+    }
+    let b = rq_buf;
+    ex_copy_s(span_sl(rq_buf, RQ_CAP, 0, n), a, n);
+    // serde error columns count from the byte after the params' '['
+    rpc_req_base = b + 1;
+    let c = rq_elems(span_sl(rq_buf, RQ_CAP, 0, n), n);
+    if c == 4294967295 {
+        return 0;
+    }
+    if c > 64 {
+        return 0;
+    }
+    let i = 0;
+    while i < c fuel 64 {
+        let e = rq_eo[i];
+        let l = rq_en[i];
+        if e < b {
+            return 0;
+        }
+        if l > RQ_CAP {
+            return 0;
+        }
+        rpc_po[i] = e - b;
+        rpc_pl[i] = l;
+        i = i + 1;
+    }
+    rpc_np = c;
+    return 1;
+}
+
+// Param i is JSON true.
+fn rpc_bool_param(i: u64) -> u64 {
+    if i >= rpc_np {
+        return 0;
+    }
+    if i >= 64 {
+        return 0;
+    }
+    if rpc_pl[i] == 4 {
+        if load8(rq_param(i, 4)) == 't' {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// The block of param 0 by hash (by_hash) or by tag/number.
+fn rpc_sel0(by_hash: u64) -> u64 {
+    let n = rpc_pl[0];
+    if n > RQ_CAP {
+        rt_fatal(99);
+        return 0;
+    }
+    if by_hash == 1 {
+        return rpc_sel_hashv(rq_param(0, n), n);
+    }
+    return rpc_sel_tag(rq_param(0, n), n);
+}
+
 @total @span(h32, 8) fn rs_key(h32: u64) -> u64 {
     return load64(h32) | 1;
 }

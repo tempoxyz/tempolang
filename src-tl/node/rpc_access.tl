@@ -307,16 +307,16 @@ fn m_create_access_list() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if load8(rpc_pa[0]) != '{' {
+    if load8(rq_param(0, rpc_pl[0])) != '{' {
         return rpc_inv();
     }
     // a state override (node/rpc_override.tl); reth takes no block overrides here
-    if rpc_np > 2 && ro_parse_state(rpc_pa[2], rpc_pl[2], rpc_pa[2]) != 0 {
+    if rpc_np > 2 && ro_parse_state(rq_param(2, rpc_pl[2]), rpc_pl[2], rq_param(2, rpc_pl[2])) != 0 {
         return 1;
     }
     if rpc_head_state(1) != 0 {
         return 1;
     }
-    return rpc_create_access_list(rpc_pa[0], rpc_pa[0] + rpc_pl[0]);
+    return rpc_create_access_list(rq_param(0, rpc_pl[0]), rq_param(0, rpc_pl[0]) + rpc_pl[0]);
 }
 @legacy;

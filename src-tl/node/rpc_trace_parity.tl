@@ -756,10 +756,10 @@ fn rpt_types_parse(i: u64) -> u64 {
     rpt_trace = 0;
     rpt_diff = 0;
     rpt_vm = 0;
-    if i >= rpc_np || rpc_pl[i] == 0 || load8(rpc_pa[i]) != '[' {
+    if i >= rpc_np || rpc_pl[i] == 0 || load8(rq_param(i, rpc_pl[i])) != '[' {
         return 1;
     }
-    let c = rq_elems(rpc_pa[i], rpc_pl[i]);
+    let c = rq_elems(rq_param(i, rpc_pl[i]), rpc_pl[i]);
     if c == 4294967295 || c > 8 {
         return 1;
     }
@@ -801,15 +801,15 @@ fn m_ptrace_tx(mode: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rpc_pa[0], rpc_pl[0], rs_tmp, 32) != 32 {
+    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 32) != 32 {
         return rpc_inv();
     }
     rpt_reset();
     if mode == 1 {
-        if rpc_np < 2 || rpc_pl[1] == 0 || load8(rpc_pa[1]) != '[' {
+        if rpc_np < 2 || rpc_pl[1] == 0 || load8(rq_param(1, rpc_pl[1])) != '[' {
             return rpc_inv();
         }
-        let c = rq_elems(rpc_pa[1], rpc_pl[1]);
+        let c = rq_elems(rq_param(1, rpc_pl[1]), rpc_pl[1]);
         if c == 4294967295 || c > 64 {
             return rpc_inv();
         }
@@ -888,7 +888,7 @@ fn m_ptrace_block(mode: u64) -> u64 {
             return rpc_inv();
         }
     }
-    let s = rpc_sel_tag(rpc_pa[0], rpc_pl[0]);
+    let s = rpc_sel_tag(rq_param(0, rpc_pl[0]), rpc_pl[0]);
     if rpc_bad == 1 {
         return rpc_inv();
     }
@@ -916,7 +916,7 @@ fn m_ptrace_block(mode: u64) -> u64 {
 // "block not found: <param>" (-32001, reth's trace namespace)
 var rm_bnf: [u8; 24] = "block not found: ";
 fn rpt_block_nf(i: u64) -> u64 {
-    let p = rpc_pa[i];
+    let p = rq_param(i, rpc_pl[i]);
     let n = rpc_pl[i];
     if n >= 2 && load8(p) == '"' {
         p = p + 1;
@@ -965,12 +965,12 @@ var rm_range100: [u8; 56] = "Block range too large; currently limited to 100 blo
 var rk_toBlock2: [u8; 8] = "toBlock";
 
 fn m_ptrace_filter() -> u64 {
-    if rpc_np < 1 || rpc_pl[0] == 0 || load8(rpc_pa[0]) != '{' {
+    if rpc_np < 1 || rpc_pl[0] == 0 || load8(rq_param(0, rpc_pl[0])) != '{' {
         return rpc_inv();
     }
     rpt_reset();
     rpt_flt = 1;
-    let o = rpc_pa[0];
+    let o = rq_param(0, rpc_pl[0]);
     let oe = o + rpc_pl[0];
     rpt_fan = rpt_addr_list(o, oe, rk_fromAddress, rpt_fa);
     rpt_tan = rpt_addr_list(o, oe, rk_toAddress, rpt_ta);
