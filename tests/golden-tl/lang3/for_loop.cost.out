@@ -1,0 +1,2 @@
+tests/lang3/for_loop.tl: op `add_all`: 3 storage operations on the worst path (2 reads, 1 writes)
+tests/lang3/for_loop.tl: op `bump_all`: 6 storage operations on the worst path (4 reads, 2 writes)

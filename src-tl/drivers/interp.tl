@@ -119,11 +119,36 @@ fn cmd_op() -> u64 {
     if np > MAX_PARAMS {
         fail(K_LIMIT, 0);
     }
+    let used = 0;
     while p < np fuel MAX_PARAMS {
-        let j = 0;
-        while j < 4 fuel 4 {
-            limb[(IS_ARG + p) * 4 + j] = get_num();
-            j = j + 1;
+        let role = di_pa_role_at(op, p);
+        if role == 1 {
+            // an array (lang3): its length n, then n values of 4 limbs
+            if di_ab == 0 {
+                di_ab = arena_alloc(DI_AWORDS * 32);
+            }
+            let n = get_num();
+            if n > DI_AWORDS || used + n > DI_AWORDS {
+                flush();
+                rt_fatal(6);
+            }
+            let k = 0;
+            while k < n fuel DI_AWORDS {
+                let j = 0;
+                while j < 4 fuel 4 {
+                    store64(di_ab + (used + k) * 32 + j * 8, get_num());
+                    j = j + 1;
+                }
+                k = k + 1;
+            }
+            it_arr_set(p, di_ab + used * 32, n);
+            used = used + n;
+        } else if role == 0 {
+            let j = 0;
+            while j < 4 fuel 4 {
+                limb[(IS_ARG + p) * 4 + j] = get_num();
+                j = j + 1;
+            }
         }
         p = p + 1;
     }
@@ -554,6 +579,25 @@ fn ir_go() -> u64 {
     }
     flush();
     return 0;
+}
+
+// lang3 array arguments' values (cmd_op), allocated on first use.
+const DI_AWORDS = 4096;
+var di_ab: u64;
+
+@total fn di_pa_role_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_p0[op];
+    if b >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let j = b + k;
+    if j >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_role[j];
 }
 
 // pa_ty[op_p0[op] + k], with the checks' bounds on both indexes.

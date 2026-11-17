@@ -284,6 +284,34 @@ With lang3:
   write; an op that can revert on a secret condition writes nothing public;
   and only a declassifier lowers a label, with `declassify(...)`. Programs
   without labels check as before.
+- Bounded arrays and loops: a parameter `xs: T[N]` (T address, u256 or
+  bytes32, 1 <= N <= 2^20) is an ABI `T[]` of at most N elements, and
+  `for x in xs { ... }` runs its body once per element, in order, `x` a
+  parameter of type T in scope in the body alone. The loop is bounded by
+  construction (the array's length, at most N, counts down; no body can
+  change it), so no decreasing measure has to be written. Loops are only
+  allowed at an op body's top level, not nested, and a body reads no local
+  of the op before it (`parse.tl` for_stmt). The checker checks each loop
+  body as an entry of its own (`check.tl` run_case), `x` a fresh value
+  and the state any the invariants admit: the invariants are the loop's
+  invariant, holding before the first iteration (the paths before the loop
+  are checked to keep them) and kept by every iteration (the body's own
+  path ends), so they hold after any number of iterations. Checks come
+  before writes, as everywhere: a loop of requires is a check (it may not
+  follow a write), and a loop that writes is the op's last statement and
+  holds no require (a revert in a later iteration would follow earlier
+  writes; skipping with an `if` is fine). `cost N` does not cover loops
+  yet (rejected). `tlc run` reads an array argument as its length and then
+  its values (`tests/lang3/for_loop.cmds`); gen0 reads it from calldata
+  after `np_abi_ok` accepted the call (alloy's decoder there checked the
+  offset, the length and the bounds, and from T11 the address elements'
+  zero high bytes; the module's `P_alen` and `P_ael`, which gen0
+  emits for a program with arrays, read the length and element k over
+  pc_abi.tl's `pa_data` and `pa_len`, bounds-checked again;
+  an address element keeps its low 20 bytes, as before T11; N must cover
+  the 2^19 words 16 MB of calldata holds) and runs each loop over the words
+  in place; the native backend refuses loops.
+  Tests: `tests/lang3/for_loop*.tl` and `tests/gen0/arr.tl`.
 
 Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
 `tests/golden-tl/lang2/`), run by `scripts/test.sh`.

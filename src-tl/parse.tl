@@ -210,6 +210,20 @@ var pa_s: [u64; MAX_ALL_PARAMS];
 var pa_e: [u64; MAX_ALL_PARAMS];
 var pa_ty: [u64; MAX_ALL_PARAMS];
 @capacity(MAX_ALL_PARAMS, fatal) var n_pa: u64;
+// lang3 loops. A parameter's role: 0 a scalar, 1 an array ('name: T[N]': an
+// ABI T[] of at most N elements, which only a for loop reads), 2 a for
+// loop's element while its body parses, 3 that element after the body (out
+// of scope). pa_alen is an array's static maximum length N.
+var pa_role: [u64; MAX_ALL_PARAMS];
+var pa_alen: [u64; MAX_ALL_PARAMS];
+const MAX_ALEN = 1048576;
+// Locals out of scope (1, or 2 while a for body hides the op's earlier
+// ones): a for body reads no local of the op before it, nor the op one of
+// the body's after it.
+var la_hid: [u64; MAX_ALL_LOCALS];
+// 1 while a for body parses; the block depth (an op's body is 1).
+var in_for: u64;
+var blk_depth: u64;
 var la_s: [u64; MAX_ALL_LOCALS];
 var la_e: [u64; MAX_ALL_LOCALS];
 @capacity(MAX_ALL_LOCALS, fatal) var n_la: u64;
@@ -541,7 +555,29 @@ var pe_x: u64;
         if k >= MAX_ALL_PARAMS {
             fail(K_LIMIT, 0);
         }
-        if src_eq(pa_s[k], pa_e[k], s, e) {
+        if pa_role[k] != 1 && pa_role[k] != 3 && src_eq(pa_s[k], pa_e[k], s, e) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return NIL;
+}
+
+// The op's array parameter named src[s..e] (its index in the op), or NIL.
+@total fn find_arr(s: u64, e: u64) -> u64 {
+    if !in_op {
+        return NIL;
+    }
+    let i = 0;
+    while i < cur_np fuel MAX_PARAMS {
+        if cur_p0 >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        let k = cur_p0 + i;
+        if k >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        if pa_role[k] == 1 && src_eq(pa_s[k], pa_e[k], s, e) {
             return i;
         }
         i = i + 1;
@@ -562,7 +598,7 @@ var pe_x: u64;
         if k >= MAX_ALL_LOCALS {
             fail(K_LIMIT, 0);
         }
-        if src_eq(la_s[k], la_e[k], s, e) {
+        if la_hid[k] == 0 && src_eq(la_s[k], la_e[k], s, e) {
             return i;
         }
         i = i + 1;
@@ -1175,6 +1211,8 @@ fn op_wmask(s: u64) -> u64 {
             m = m | (1 << b);
         } else if sk[s] == 3 {
             m = m | op_wmask_d(dep - 1, s_c[s]) | op_wmask_d(dep - 1, s_d[s]);
+        } else if sk[s] == 4 {
+            m = m | op_wmask_d(dep - 1, s_c[s]);
         }
         s = s_next[s];
         fk1074 = fk1074 + 1;
@@ -1473,6 +1511,28 @@ fn op() -> u64 {
             fail_m(K_SYNTAX, tk_line[tt], 11, tt, 0);
         }
         pa_next();
+        // lang3: an array parameter, T[N] (1 <= N <= MAX_ALEN, T address,
+        // u256 or bytes32).
+        let role = 0;
+        let alen = 0;
+        if pos < MAX_TOKS && tk_tag[pos] == T_LBRACKET {
+            pa_next();
+            let nt2 = expect(T_NUMBER);
+            if nt2 >= MAX_TOKS || n_exprs >= MAX_EXPRS {
+                fail(K_LIMIT, 0);
+            }
+            if !parse_lit(n_exprs, tk_s[nt2], tk_e[nt2]) {
+                fail_m(K_SYNTAX, tk_line[nt2], 21, nt2, 0);
+            }
+            let l0 = limb[n_exprs * 4];
+            // elements of whole words: address, u256, bytes32
+            if limb[n_exprs * 4 + 1] != 0 || limb[n_exprs * 4 + 2] != 0 || limb[n_exprs * 4 + 3] != 0 || l0 == 0 || l0 > MAX_ALEN || ty == 2 || ty == 4 {
+                fail_m(K_TYPE, tk_line[nt2], 71, nt2, 0);
+            }
+            expect(T_RBRACKET);
+            role = 1;
+            alen = l0;
+        }
         let lab = fl_label();
         if cur_np >= MAX_PARAMS {
             if tt >= MAX_TOKS {
@@ -1490,6 +1550,8 @@ fn op() -> u64 {
         pa_s[n_pa] = tk_s[pt];
         pa_e[n_pa] = tk_e[pt];
         pa_ty[n_pa] = ty;
+        pa_role[n_pa] = role;
+        pa_alen[n_pa] = alen;
         n_pa = n_pa + 1;
         cur_np = cur_np + 1;
         fk1338 = fk1338 + 1;
@@ -1523,7 +1585,15 @@ fn op() -> u64 {
         }
         op_cost[n_ops] = limb[n_exprs * 4];
     }
+    blk_depth = 0;
     let body = block();
+    for_rules(body);
+    if op_cost[n_ops] != NIL && has_for(body) {
+        if nt >= MAX_TOKS {
+            fail(K_LIMIT, 0);
+        }
+        fail_m(K_TYPE, tk_line[nt], 72, nt, 0);
+    }
     if nt >= MAX_TOKS {
         fail(K_LIMIT, 0);
     }
@@ -1553,6 +1623,7 @@ fn op() -> u64 {
 // A block's statements: the first, linked by s_next, or NIL.
 fn block() -> u64 {
     expect(T_LBRACE);
+    blk_depth = blk_depth + 1;
     let first = NIL;
     let last = NIL;
     let fk1439 = 0;
@@ -1575,7 +1646,181 @@ fn block() -> u64 {
         }
     }
     expect(T_RBRACE);
+    blk_depth = blk_depth - 1;
     return first;
+}
+
+var pc_for: [u8; 8] = "for";
+var pc_in: [u8; 8] = "in";
+
+// 1 if token t is the identifier for (w 0) or in (w 1): words of for loops,
+// not reserved (names elsewhere).
+@total fn tok_is_for(t: u64, w: u64) -> u64 {
+    if t >= MAX_TOKS || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    let n = 3;
+    if w == 1 {
+        n = 2;
+    }
+    if e < s || e - s != n || s > PA_SRC4 {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel 3 {
+        if w == 0 && src[s + i] != pc_for[i] {
+            return 0;
+        }
+        if w == 1 && src[s + i] != pc_in[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// 1 if statement list s (and the ifs in it) holds a require.
+fn has_require(s: u64) -> u64 {
+    return has_kind_d(PS_DEPTH, s, 0);
+}
+
+// 1 if statement list s holds a for loop.
+fn has_for(s: u64) -> u64 {
+    return has_kind_d(PS_DEPTH, s, 4);
+}
+
+@rec(PS_DEPTH) fn has_kind_d(dep: u64, s: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let fk = 0;
+    while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
+        if sk[s] == k {
+            return 1;
+        }
+        if sk[s] == 3 && (has_kind_d(dep - 1, s_c[s], k) || has_kind_d(dep - 1, s_d[s], k)) {
+            return 1;
+        }
+        if sk[s] == 4 && has_kind_d(dep - 1, s_c[s], k) {
+            return 1;
+        }
+        s = s_next[s];
+        fk = fk + 1;
+    }
+    if fk >= MAX_STMTS {
+        if s < MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
+    }
+    return 0;
+}
+
+// An op body's for loops (each at its top level, which the parser enforces):
+// one that writes state is the body's last statement and holds no require,
+// so every check of the op still comes before its first write (a revert in
+// a later iteration would follow an earlier one's writes).
+fn for_rules(s: u64) -> u64 {
+    let fk = 0;
+    while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
+        if sk[s] == 4 && s_e[s] != 0 && (s_next[s] != NIL || s_d[s] != 0) {
+            let t = s_f[s];
+            if t >= MAX_TOKS {
+                fail(K_LIMIT, 0);
+            }
+            fail_m(K_TYPE, tk_line[t], 70, t, 0);
+        }
+        s = s_next[s];
+        fk = fk + 1;
+    }
+    if fk >= MAX_STMTS {
+        if s < MAX_STMTS {
+            fail(K_LIMIT, 0);
+        }
+    }
+    return 0;
+}
+
+// lang3: 'for x in arr { ... }' over the op's array parameter arr, at the
+// op body's top level and not nested. x is a parameter of the array's
+// element type, in scope in the body alone; the body reads no earlier local
+// (the checker checks it as an op of its own, from any state the
+// invariants admit). Statement kind 4: s_a the element's parameter index,
+// s_b the array's, s_c the body, s_d 1 if the body holds a require, s_e
+// the states it writes (op_wmask), s_f the for token.
+fn for_stmt(first: u64, line: u64) -> u64 {
+    if in_for || blk_depth != 1 {
+        fail_m(K_TYPE, line, 69, first, 0);
+    }
+    pa_next();
+    let et = expect(T_IDENT);
+    pa_next();
+    let at = expect(T_IDENT);
+    if et >= MAX_TOKS || at >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    let ap = find_arr(tk_s[at], tk_e[at]);
+    if ap == NIL {
+        fail_m(K_NAME, tk_line[at], 24, at, 0);
+    }
+    if find_local(tk_s[et], tk_e[et]) != NIL || find_param(tk_s[et], tk_e[et]) != NIL || find_state(tk_s[et], tk_e[et]) != NIL || find_const(tk_s[et], tk_e[et]) != NIL || find_arr(tk_s[et], tk_e[et]) != NIL {
+        fail_m(K_NAME, tk_line[et], 4, et, 0);
+    }
+    if cur_np >= MAX_PARAMS {
+        fail_m(K_LIMIT, line, 12, first, 0);
+    }
+    if n_pa >= MAX_ALL_PARAMS || cur_p0 + ap >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let ak = cur_p0 + ap;
+    let ek = n_pa;
+    pa_s[ek] = tk_s[et];
+    pa_e[ek] = tk_e[et];
+    pa_ty[ek] = pa_ty[ak];
+    pa_lab[ek] = pa_lab[ak];
+    pa_role[ek] = 2;
+    pa_alen[ek] = 0;
+    n_pa = n_pa + 1;
+    let ep = cur_np;
+    cur_np = cur_np + 1;
+    let nl0 = cur_nl;
+    let i = 0;
+    while i < nl0 fuel MAX_LOCALS {
+        if cur_l0 + i >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        if la_hid[cur_l0 + i] == 0 {
+            la_hid[cur_l0 + i] = 2;
+        }
+        i = i + 1;
+    }
+    let head_end = tk_s[pos];
+    in_for = 1;
+    let body = block();
+    in_for = 0;
+    i = 0;
+    while i < cur_nl fuel MAX_LOCALS {
+        if cur_l0 + i >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        if i < nl0 && la_hid[cur_l0 + i] == 2 {
+            la_hid[cur_l0 + i] = 0;
+        }
+        if i >= nl0 {
+            la_hid[cur_l0 + i] = 1;
+        }
+        i = i + 1;
+    }
+    pa_role[ek] = 3;
+    let s = add_stmt(4, line, tk_s[first], trim_end(tk_s[first], head_end));
+    s_a[s] = ep;
+    s_b[s] = ap;
+    s_c[s] = body;
+    s_d[s] = has_require(body);
+    s_e[s] = op_wmask(body);
+    s_f[s] = first;
+    return s;
 }
 
 fn stmt() -> u64 {
@@ -1629,6 +1874,9 @@ fn stmt() -> u64 {
         s_a[s] = cur_nl - 1;
         s_b[s] = e;
         return s;
+    }
+    if tok_is_for(first, 0) && tk_tag[peek_at(1)] == T_IDENT && tok_is_for(peek_at(2), 1) {
+        return for_stmt(first, line);
     }
     if is_kw(first, W_IF) {
         pa_next();
