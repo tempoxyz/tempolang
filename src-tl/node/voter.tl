@@ -129,9 +129,6 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 }
 @trusted("node/codec.tl's dec_field (@legacy, not checked yet)") fn vtx_dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 { return dec_field(kind, arg, i, p, lim); }
 @trusted("node/import.tl's imp_seal (@legacy, not checked yet)") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
-@trusted("node/import.tl's imp_u (@legacy, not checked yet)") fn vtx_imp_u(hdr: u64, k: u64) -> u64 { return imp_u(hdr, k); }
-@trusted("node/import.tl's imp_ms (@legacy, not checked yet)") fn vtx_imp_ms(hdr: u64) -> Millis { return imp_ms(hdr); }
-@trusted("node/import.tl's imp_inner (@legacy, not checked yet)") fn vtx_imp_inner(hdr: u64) -> u64 { return imp_inner(hdr); }
 @trusted("node/import.tl's imp_st_mark (@legacy, not checked yet)") fn vtx_imp_st_mark(i: u64) -> u64 { return imp_st_mark(i); }
 @trusted("node/import.tl's imp_header_alone (@legacy, not checked yet)") fn vtx_imp_header_alone(hdr: u64) -> u64 { return imp_header_alone(hdr); }
 @trusted("node/import.tl's imp_header_parent (@legacy, not checked yet)") fn vtx_imp_header_parent(hdr: u64) -> u64 { return imp_header_parent(hdr); }
@@ -300,7 +297,7 @@ fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
         return 0;
     }
     let hdr = fld(0, 0);
-    let num = vtx_imp_u(hdr, I_NUMBER);
+    let num = imp_u(hdr, I_NUMBER);
     if vt_have_tip == 1 && num <= vt_tip_num {
         return 0;
     }
@@ -315,9 +312,9 @@ fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     let b = vt_keep_slot(s, bytes, len);
     vt_len[s] = len;
     vt_num[s] = num;
-    vt_ms[s] = vtx_imp_ms(hdr);
+    vt_ms[s] = imp_ms(hdr);
     mem_copy(vt_dig + s * 32, digest, 32);
-    mem_copy(vt_par + s * 32, vtx_po(fld(vtx_imp_inner(hdr), I_PARENT)), 32);
+    mem_copy(vt_par + s * 32, vtx_po(fld(imp_inner(hdr), I_PARENT)), 32);
     vt_st[s] = VT_HAVE;
     vt_code[s] = 0;
     return 0;
@@ -462,7 +459,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let hf1 = imp_hf_at(vtx_imp_u(hdr, I_TIMESTAMP)) + 1;
+    let hf1 = imp_hf_at(imp_u(hdr, I_TIMESTAMP)) + 1;
     let got = 0;
     let k = 0;
     while k < n fuel IMP_MAX_TX {
@@ -821,8 +818,8 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     }
     let b = vt_keep_tip(bytes, len);
     vt_tip_len = len;
-    vt_tip_num = vtx_imp_u(fld(0, 0), I_NUMBER);
-    vt_tip_ms = vtx_imp_ms(fld(0, 0));
+    vt_tip_num = imp_u(fld(0, 0), I_NUMBER);
+    vt_tip_ms = imp_ms(fld(0, 0));
     mem_copy(vt_tip, imp_hash, 32);
     vt_have_tip = 1;
     vtx_state_commit();

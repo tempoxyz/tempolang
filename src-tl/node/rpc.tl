@@ -431,23 +431,27 @@ const RPC_EDATA_CAP = 16777216;
     return 0;
 }
 
-fn rpc_fail_buf(neg: u64, code: u64, a: u64, n: u64) -> u64 {
+@total @span(a, n) fn rpc_fail_buf(neg: u64, code: u64, a: u64, n: u64) -> u64 {
     rpc_eneg = neg;
     rpc_ecode = code;
-    if n > 4096 {
-        n = 4096;
+    let m = n;
+    if m > 4096 {
+        m = 4096;
     }
-    mem_copy(rpc_emsg, a, n);
-    rpc_emsg_n = n;
+    mem_copy(rpc_emsg, a, m);
+    rpc_emsg_n = m;
     return 1;
 }
 
 // lit: a NUL-terminated message in a cap-byte array (callers pass the
 // array's size).
-@span(lit, cap) fn rpc_fail(neg: u64, code: u64, lit: u64, cap: u64) -> u64 {
+@total @span(lit, cap) fn rpc_fail(neg: u64, code: u64, lit: u64, cap: u64) -> u64 {
     let n = 0;
     while n < cap && n < 4096 && load8(lit + n) != 0 fuel 4096 {
         n = n + 1;
+    }
+    if n > cap {
+        return 1;
     }
     return rpc_fail_buf(neg, code, lit, n);
 }
@@ -480,7 +484,7 @@ var rm_unknown_block: [u8; 24] = "unknown block";
 var rm_toobig: [u8; 24] = "Response is too big";       // jsonrpsee's (-32008), whatever the cap
 var rm_toobig_d: [u8; 40] = "Exceeded max limit of 167772160";
 
-fn rpc_inv() -> u64 {
+@total fn rpc_inv() -> u64 {
     return rpc_fail(1, 32602, rm_inv, 16);
 }
 
@@ -617,11 +621,11 @@ fn rpc_span(f: u64) -> u64 {
     return rj_hex(po[f], pl[f]);
 }
 
-fn rpc_ts() -> u64 {
+@total fn rpc_ts() -> u64 {
     return imp_u(fld(rpc_root, 0), I_TIMESTAMP);
 }
 
-fn rpc_basefee() -> u64 {
+@total fn rpc_basefee() -> u64 {
     let hdr = fld(rpc_root, 0);
     if imp_has(hdr, I_BASE_FEE) == 1 {
         return imp_u(hdr, I_BASE_FEE);
