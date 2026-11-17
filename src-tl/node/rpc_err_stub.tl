@@ -21,15 +21,15 @@ const RPC_E_CAP = 65536;
 }
 const RPC_E_DCAP = 16777216;
 
-fn rpc_e_init() -> u64 {
+@total fn rpc_e_init() -> u64 {
     if rpc_e_msg == 0 {
-        rpc_e_msg = arena_alloc(RPC_E_CAP);
-        rpc_e_data = mmap(RPC_E_DCAP);
+        rpc_e_msg = nd_alloc(RPC_E_CAP);
+        rpc_e_data = nd_mmap(RPC_E_DCAP);
     }
     return 0;
 }
 
-fn rpc_e_clear() -> u64 {
+@total fn rpc_e_clear() -> u64 {
     rpc_e_init();
     rpc_e_on = 0;
     rpc_e_mn = 0;
@@ -38,41 +38,57 @@ fn rpc_e_clear() -> u64 {
     return 0;
 }
 
-fn rpc_fail_buf(neg: u64, code: u64, p: u64, n: u64) -> u64 {
+@span(p, n) fn rpc_fail_buf(neg: u64, code: u64, p: u64, n: u64) -> u64 {
     rpc_e_init();
+    if rpc_e_msg == 0 {
+        return 1;
+    }
     rpc_e_on = 1;
     rpc_e_neg = neg;
     rpc_e_code = code;
-    if n > RPC_E_CAP {
-        n = RPC_E_CAP;
+    let m = n;
+    if m > RPC_E_CAP {
+        m = RPC_E_CAP;
     }
-    mem_copy(rpc_e_msg, p, n);
-    rpc_e_mn = n;
+    mem_copy(rpc_e_msg, p, m);
+    rpc_e_mn = m;
     rpc_e_dn = 0;
     rpc_e_dkind = 0;
     return 1;
 }
 
-fn rpc_fail(neg: u64, code: u64, lit: u64) -> u64 {
+// lit: a NUL-terminated message in a cap-byte array (callers pass the
+// array's size).
+@span(lit, cap) fn rpc_fail(neg: u64, code: u64, lit: u64, cap: u64) -> u64 {
+    rpc_fail_buf(neg, code, lit, 0);
+    if rpc_e_msg == 0 {
+        return 1;
+    }
     let n = 0;
-    while load8(lit + n) != 0 fuel 65536 {
+    while n < cap && n < RPC_E_CAP && load8(lit + n) != 0 fuel RPC_E_CAP {
+        store8(rpc_e_msg + n, load8(lit + n));
         n = n + 1;
     }
-    return rpc_fail_buf(neg, code, lit, n);
+    rpc_e_mn = n;
+    return 1;
 }
 
-fn rpc_set_data(p: u64, n: u64) -> u64 {
+@span(p, n) fn rpc_set_data(p: u64, n: u64) -> u64 {
     rpc_e_init();
-    if n > RPC_E_DCAP {
-        n = RPC_E_DCAP;
+    if rpc_e_data == 0 {
+        return 0;
     }
-    mem_copy(rpc_e_data, p, n);
-    rpc_e_dn = n;
+    let m = n;
+    if m > RPC_E_DCAP {
+        m = RPC_E_DCAP;
+    }
+    mem_copy(rpc_e_data, p, m);
+    rpc_e_dn = m;
     rpc_e_dkind = 1;
     return 0;
 }
 
-fn rpc_set_data_json(p: u64, n: u64) -> u64 {
+@span(p, n) fn rpc_set_data_json(p: u64, n: u64) -> u64 {
     rpc_set_data(p, n);
     rpc_e_dkind = 2;
     return 0;
@@ -83,7 +99,7 @@ var rpc_e_k_msg: [u8; 8] = "message";
 var rpc_e_k_data: [u8; 8] = "data";
 
 // The error object {"code":..,"message":..,"data":..} with the rj writer.
-fn rpc_e_write() -> u64 {
+@total fn rpc_e_write() -> u64 {
     rj_obj();
     rj_key(rpc_e_k_code);
     rj_pre();
@@ -93,13 +109,25 @@ fn rpc_e_write() -> u64 {
     rj_afterkey = 1;
     rj_num(rpc_e_code);
     rj_key(rpc_e_k_msg);
-    rj_str(rpc_e_msg, rpc_e_mn);
+    if rpc_e_msg == 0 || rpc_e_data == 0 {
+        rj_end_obj();
+        return 0;
+    }
+    let mn = rpc_e_mn;
+    if mn > RPC_E_CAP {
+        mn = RPC_E_CAP;
+    }
+    let dn = rpc_e_dn;
+    if dn > RPC_E_DCAP {
+        dn = RPC_E_DCAP;
+    }
+    rj_str(rpc_e_msg, mn);
     if rpc_e_dkind == 1 {
         rj_key(rpc_e_k_data);
-        rj_hex(rpc_e_data, rpc_e_dn);
+        rj_hex(rpc_e_data, dn);
     } else if rpc_e_dkind == 2 {
         rj_key(rpc_e_k_data);
-        rj_json(rpc_e_data, rpc_e_dn);
+        rj_json(rpc_e_data, dn);
     }
     rj_end_obj();
     return 0;
@@ -121,4 +149,3 @@ fn ro_check() -> u64 { return 0; }
 fn ro_apply() -> u64 { return 0; }
 fn ro_begin(num: u64) -> u64 { return 0; }
 fn ro_end() -> u64 { return 0; }
-@legacy;

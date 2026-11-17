@@ -581,11 +581,11 @@ const RF_M_NOHDR = 3;
 const RF_M_BADRANGE = 4;
 const RF_M_BLOCKNF = 5;
 @trusted("rpc.tl rpc_fail with one of the NUL-terminated message arrays named here (rm_badpct, rm_beyond, rm_nohdr, rm_blocknf of this file, rpc.tl's rm_badrange); any other id halts") fn rf_fail(code: u64, id: u64) -> u64 {
-    if id == RF_M_BADPCT { return rpc_fail(1, code, rm_badpct); }
-    if id == RF_M_BEYOND { return rpc_fail(1, code, rm_beyond); }
-    if id == RF_M_NOHDR { return rpc_fail(1, code, rm_nohdr); }
-    if id == RF_M_BADRANGE { return rpc_fail(1, code, rm_badrange); }
-    if id == RF_M_BLOCKNF { return rpc_fail(1, code, rm_blocknf); }
+    if id == RF_M_BADPCT { return rpc_fail(1, code, rm_badpct, 32); }
+    if id == RF_M_BEYOND { return rpc_fail(1, code, rm_beyond, 32); }
+    if id == RF_M_NOHDR { return rpc_fail(1, code, rm_nohdr, 24); }
+    if id == RF_M_BADRANGE { return rpc_fail(1, code, rm_badrange, 32); }
+    if id == RF_M_BLOCKNF { return rpc_fail(1, code, rm_blocknf, 16); }
     rt_fatal(99);
     return 0;
 }

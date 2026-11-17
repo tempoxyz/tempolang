@@ -164,7 +164,7 @@ fn rg_tip() -> u64 {
 fn m_gas_price(with_base: u64) -> u64 {
     let tip = rg_tip();
     if rg_err == 1 {
-        return rpc_fail(1, 32001, rm_rg_nohdr);
+        return rpc_fail(1, 32001, rm_rg_nohdr, 24);
     }
     if with_base == 0 {
         return rj_qty(tip);
@@ -180,17 +180,17 @@ fn m_gas_price(with_base: u64) -> u64 {
 
 fn m_blob_base_fee() -> u64 {
     if rs_have == 0 || rs_slot(rs_head) == RS_NONE {
-        return rpc_fail(1, 32001, rm_rg_nohdr);
+        return rpc_fail(1, 32001, rm_rg_nohdr, 24);
     }
     rs_pool_mark();
     if rpc_open(rs_slot(rs_head)) == 0 {
         rs_pool_release();
-        return rpc_fail(1, 32001, rm_rg_nohdr);
+        return rpc_fail(1, 32001, rm_rg_nohdr, 24);
     }
     let inner = imp_inner(fld(rpc_root, 0));
     if pl[inner] <= 18 {
         rs_pool_release();
-        return rpc_fail(1, 32000, rm_rg_noblob);
+        return rpc_fail(1, 32000, rm_rg_noblob, 32);
     }
     let x = pv[fld(inner, 18)] + pv[fld(inner, 17)];
     rs_pool_release();

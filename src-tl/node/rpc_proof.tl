@@ -246,7 +246,7 @@ fn pf_block() -> u64 {
     pf_at = rs_head;
     if rpc_np < 3 {
         if rs_have == 0 {
-            return rpc_fail(1, 32000, rm_nostate);
+            return rpc_fail(1, 32000, rm_nostate, 32);
         }
         return 0;
     }
@@ -270,7 +270,7 @@ fn pf_block() -> u64 {
         return rpc_inv();
     }
     if rs_have == 0 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if s == RS_NONE {
         let m = pf_cat(0, rm_pf_nf);
@@ -281,9 +281,9 @@ fn pf_block() -> u64 {
             if rpc_sel_num <= rs_head {
                 // older than the store holds: the Rust node has the header
                 if rs_head - rpc_sel_num > PF_WINDOW {
-                    return rpc_fail(0, 4444, rm_pf_window);
+                    return rpc_fail(0, 4444, rm_pf_window, 56);
                 }
-                return rpc_fail(1, 32000, rm_nostate);
+                return rpc_fail(1, 32000, rm_nostate, 32);
             }
             m = pf_cat_qty(m, rpc_sel_num);
         }
@@ -291,7 +291,7 @@ fn pf_block() -> u64 {
     }
     pf_at = load64(rs_rec(s));
     if rs_head - pf_at > PF_WINDOW {
-        return rpc_fail(0, 4444, rm_pf_window);
+        return rpc_fail(0, 4444, rm_pf_window, 56);
     }
     return 0;
 }
@@ -366,11 +366,11 @@ fn pf_answer() -> u64 {
         return 1;
     }
     if pf_ready() != 0 || pf_seek() != 0 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     let ex = pf_account(bufaddr(pf_addr));
     if ex == 2 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     rj_obj();
     rj_key(rk_pf_address); rj_hex(bufaddr(pf_addr), 20);
@@ -381,7 +381,7 @@ fn pf_answer() -> u64 {
     rj_key(rk_pf_accountProof);
     rj_arr();
     if pf_acct_nodes(bufaddr(pf_addr)) != 0 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     rj_end_arr();
     rj_key(rk_pf_storageProof);
@@ -399,7 +399,7 @@ fn pf_answer() -> u64 {
         rj_key(rk_pf_value);
         if ex == 1 {
             if pf_slot(bufaddr(pf_addr), key, bufaddr(pf_val)) != 0 {
-                return rpc_fail(1, 32000, rm_nostate);
+                return rpc_fail(1, 32000, rm_nostate, 32);
             }
             rj_qty_be(bufaddr(pf_val), 32);
         } else {
@@ -409,7 +409,7 @@ fn pf_answer() -> u64 {
         rj_arr();
         if ex == 1 {
             if pf_slot_nodes(bufaddr(pf_addr), key) != 0 {
-                return rpc_fail(1, 32000, rm_nostate);
+                return rpc_fail(1, 32000, rm_nostate, 32);
             }
         }
         rj_end_arr();

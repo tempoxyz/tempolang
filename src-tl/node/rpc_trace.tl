@@ -223,7 +223,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     let hdr = fld(rpc_root, 0);
     let txs = fld(rpc_root, B_TXS);
     if (load64(rec + 24) & RS_F_RCPT) == 0 || trs_load(num) != 0 {
-        return rpc_fail(1, 32000, rm_hist);
+        return rpc_fail(1, 32000, rm_hist, 32);
     }
     // the env, the BLOCKHASH ring and the head's fork rule are the import's:
     // put them back afterwards
@@ -335,10 +335,10 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         return 1;               // the hook's error, already set
     }
     if err == 1 {
-        return rpc_fail(1, 32000, rm_hist);
+        return rpc_fail(1, 32000, rm_hist, 32);
     }
     if err == 2 {
-        return rpc_fail(1, 32000, rm_mismatch);
+        return rpc_fail(1, 32000, rm_mismatch, 40);
     }
     return 0;
 }
@@ -377,21 +377,21 @@ fn m_trace_tx() -> u64 {
     }
     let s = rs_tx_by_hash(rs_tmp);
     if s == RS_NONE {
-        return rpc_fail(1, 32000, rm_txnf);
+        return rpc_fail(1, 32000, rm_txnf, 24);
     }
     let k = rs_found_idx;
     trq_parse(1);
     trl_parse(1);
     if trq_t == TRQ_BAD {
-        return rpc_fail(1, 32603, rm_tracer);
+        return rpc_fail(1, 32603, rm_tracer, 32);
     }
     if trq_cfg_bad == 1 {
-        return rpc_fail(1, 32602, rm_tracer_cfg);
+        return rpc_fail(1, 32602, rm_tracer_cfg, 24);
     }
     rs_pool_mark();
     if rpc_open(s) == 0 {
         rs_pool_release();
-        return rpc_fail(1, 32000, rm_txnf);
+        return rpc_fail(1, 32000, rm_txnf, 24);
     }
     let r = trp_run(s, k, k, 0);
     rs_pool_release();
@@ -437,15 +437,15 @@ fn m_trace_block(by_hash: u64) -> u64 {
         return trp_block_nf(0);
     }
     if load64(rs_rec(s)) == 0 {
-        return rpc_fail(1, 32000, rm_genesis);
+        return rpc_fail(1, 32000, rm_genesis, 32);
     }
     trq_parse(1);
     trl_parse(1);
     if trq_t == TRQ_BAD {
-        return rpc_fail(1, 32603, rm_tracer);
+        return rpc_fail(1, 32603, rm_tracer, 32);
     }
     if trq_cfg_bad == 1 {
-        return rpc_fail(1, 32602, rm_tracer_cfg);
+        return rpc_fail(1, 32602, rm_tracer_cfg, 24);
     }
     rs_pool_mark();
     if rpc_open(s) == 0 {

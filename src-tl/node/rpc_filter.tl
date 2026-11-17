@@ -377,10 +377,10 @@ fn m_new_pending_filter() -> u64 {
 // The logs of blocks from..to (inclusive) that pass rpc_filter's filter.
 fn flt_logs_range(from: u64, to: u64) -> u64 {
     if to < from {
-        return rpc_fail(1, 32602, rm_badrange);
+        return rpc_fail(1, 32602, rm_badrange, 32);
     }
     if to - from > FLT_MAX_RANGE {
-        return rpc_fail(1, 32602, rm_maxrange);
+        return rpc_fail(1, 32602, rm_maxrange, 40);
     }
     rj_arr();
     let span = to - from;
@@ -444,7 +444,7 @@ fn flt_log_changes(i: u64, start: u64, best: u64) -> u64 {
         to = flt_tv;
     }
     if from > to {
-        return rpc_fail(1, 32602, rm_badrange);
+        return rpc_fail(1, 32602, rm_badrange, 32);
     }
     if to > best {
         return flt_beyond(to, best);
@@ -494,7 +494,7 @@ fn flt_log_all(i: u64) -> u64 {
         return flt_beyond(to, best);
     }
     if from > to {
-        return rpc_fail(1, 32602, rm_badrange);
+        return rpc_fail(1, 32602, rm_badrange, 32);
     }
     return flt_logs_range(from, to);
 }
@@ -535,7 +535,7 @@ fn m_filter_changes() -> u64 {
     }
     let i = flt_find(rpc_pa[0], rpc_pl[0]);
     if i == FLT_NONE {
-        return rpc_fail(1, 32000, rm_nofilter);
+        return rpc_fail(1, 32000, rm_nofilter, 24);
     }
     let best = flt_best();
     if flt_block[i] > best {
@@ -574,7 +574,7 @@ fn m_filter_logs() -> u64 {
     }
     let i = flt_find(rpc_pa[0], rpc_pl[0]);
     if i == FLT_NONE || flt_kind[i] != FLT_LOG {
-        return rpc_fail(1, 32000, rm_nofilter);
+        return rpc_fail(1, 32000, rm_nofilter, 24);
     }
     flt_poll[i] = flt_now();
     return flt_log_all(i);

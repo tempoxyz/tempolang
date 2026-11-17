@@ -924,9 +924,9 @@ fn j_line() -> u64 {
         }
     }
     if m == 0 {
-        rpc_fail(1, 32601, jm_nf);
+        rpc_fail(1, 32601, jm_nf, 24);
     } else if rq_get(a, e - a, jk_params) == 0 || rq_elems(rq_vo, rq_vn) == 4294967295 || rq_elems(rq_vo, rq_vn) < 1 {
-        rpc_fail(1, 32602, jm_bad);
+        rpc_fail(1, 32602, jm_bad, 24);
     } else {
         // serde error columns count from the byte after the params' '['
         rpc_req_base = rq_vo + 1;

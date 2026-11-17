@@ -1003,7 +1003,7 @@ fn pl_validate(n: u64) -> u64 {
     let ty = TxType(po[t]);
     pl_fields(t);
     if ty == TxType.Legacy && pl[fld(s, 7)] == 0 && pl[fld(s, 8)] == 0 {
-        return rpc_fail(1, 32003, pm_type);
+        return rpc_fail(1, 32003, pm_type, 32);
     }
     if n > PL_MAXIN {
         pl_m_reset();
@@ -1069,7 +1069,7 @@ fn pl_validate(n: u64) -> u64 {
     }
     let r = pl_exec(t, bufaddr(pl_from20));
     if r == IF_UNAVAILABLE {
-        return rpc_fail(1, 32000, pm_nostate);
+        return rpc_fail(1, 32000, pm_nostate, 24);
     }
     if r != IF_OK {
         return pl_exec_err();
@@ -2314,7 +2314,7 @@ fn m_send_raw() -> u64 {
         return rpc_inv();
     }
     if n == 0 {
-        return rpc_fail(1, 32602, pm_empty);
+        return rpc_fail(1, 32602, pm_empty, 24);
     }
     if pl_admit(n) != 0 {
         return 1;
@@ -2351,13 +2351,13 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
 // the error set (rpc_fail).
 fn pl_admit(n: u64) -> u64 {
     if pl_head_env() != 0 {
-        return rpc_fail(1, 32000, pm_nostate);
+        return rpc_fail(1, 32000, pm_nostate, 24);
     }
     rs_pool_mark();
     pl_t = pl_decode(n);
     if pl_t >= POOL {
         rs_pool_release();
-        return rpc_fail(1, 32602, pm_decode);
+        return rpc_fail(1, 32602, pm_decode, 40);
     }
     let h = pl_tw(14);
     keccak256(pl_buf, n, h);
@@ -2366,7 +2366,7 @@ fn pl_admit(n: u64) -> u64 {
     if pl_gadm == 1 && pl_find_hash(h) != PL_NONE {
         rs_pool_release();
         pl_n_gknown = pl_n_gknown + 1;
-        return rpc_fail(1, 32000, pm_known);
+        return rpc_fail(1, 32000, pm_known, 16);
     }
     // a full pool refuses before the sender's recovery, the admission's
     // cost (at 15,000 tx/s into four validators a third of what reached a
@@ -2375,7 +2375,7 @@ fn pl_admit(n: u64) -> u64 {
     if pl_nfr == 0 {
         rs_pool_release();
         pl_n_full = pl_n_full + 1;
-        return rpc_fail(1, 32003, pm_full);
+        return rpc_fail(1, 32003, pm_full, 16);
     }
     // the sender the builder's sender cache holds for these bytes, a
     // peer's, or the one a recovery worker found (rpool_prefetch), else
@@ -2405,18 +2405,18 @@ fn pl_admit(n: u64) -> u64 {
     }
     if rc != IF_OK {
         rs_pool_release();
-        return rpc_fail(1, 32000, pm_sig);
+        return rpc_fail(1, 32000, pm_sig, 40);
     }
     if rpc_acct_known(bufaddr(pl_from20)) == 0 {
         rs_pool_release();
-        return rpc_fail(1, 32000, pm_nostate);
+        return rpc_fail(1, 32000, pm_nostate, 24);
     }
     // a lane this pool dropped a nonce of: refused before its execution
     pl_fields(pl_t);
     if pl_shed_new() == 1 && pl_find_slot(bufaddr(pl_from20)) == PL_NONE {
         rs_pool_release();
         pl_n_shed = pl_n_shed + 1;
-        return rpc_fail(1, 32003, pm_shed);
+        return rpc_fail(1, 32003, pm_shed, 64);
     }
     if pl_validate(n) != 0 {
         rs_pool_release();
@@ -2424,27 +2424,27 @@ fn pl_admit(n: u64) -> u64 {
     }
     if pl_find_hash(h) != PL_NONE {
         rs_pool_release();
-        return rpc_fail(1, 32000, pm_known);
+        return rpc_fail(1, 32000, pm_known, 16);
     }
     let i = pl_find_slot(bufaddr(pl_from20));
     if i != PL_NONE {
         if pl_underpriced(i) == 1 {
             rs_pool_release();
-            return rpc_fail(1, 32000, pm_repl);
+            return rpc_fail(1, 32000, pm_repl, 40);
         }
         // the replaced transaction leaves the block builder too
         pl_sink_del(pl_hash + i * 32);
         pl_remove(i);
     } else if pl_admit_room(n) != 0 {
         rs_pool_release();
-        return rpc_fail(1, 32003, pm_full);
+        return rpc_fail(1, 32003, pm_full, 16);
     }
     i = pl_free_slot();
     if i == PL_NONE {
         rs_pool_release();
         pl_n_full = pl_n_full + 1;
         pl_lost_newcomer();
-        return rpc_fail(1, 32003, pm_full);
+        return rpc_fail(1, 32003, pm_full, 16);
     }
     if plf_kind != PL_KEXP {
         pl_lost_fill(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk), plf_nonce);

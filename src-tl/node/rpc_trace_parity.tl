@@ -998,7 +998,7 @@ fn m_ptrace_filter() -> u64 {
         to = rpc_sel_num;
     }
     if to > from + 100 {
-        return rpc_fail(1, 32602, rm_range100);
+        return rpc_fail(1, 32602, rm_range100, 56);
     }
     trp_pmode = 0;
     rj_arr();

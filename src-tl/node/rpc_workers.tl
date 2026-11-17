@@ -675,7 +675,7 @@ fn rfr_hold_sum(off: u64) -> u64 {
 fn rfr_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_sendRaw) == 0 {
         rfr_main = 1;
-        return rpc_fail(1, 32601, rm_nometh);
+        return rpc_fail(1, 32601, rm_nometh, 24);
     }
     // the call's place among the request's eth_sendRawTransaction calls:
     // answering one that staging staged (rfr_cs) needs no second hex decode
@@ -696,13 +696,13 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
         return rpc_inv();
     }
     if n == 0 {
-        return rpc_fail(1, 32602, pm_empty);
+        return rpc_fail(1, 32602, pm_empty, 24);
     }
     if rfr_ph == 1 {
         if rfr_shed == 1 {
             let hs = rfr_hdr(rwp_ms);
             store64(hs + 16, load64(hs + 16) + 1);
-            return rpc_fail(1, 32003, pm_full);
+            return rpc_fail(1, 32003, pm_full, 16);
         }
         if n > RFR_RAW {
             rfr_main = 1;

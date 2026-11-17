@@ -261,7 +261,7 @@ fn rpc_create_access_list(o: u64, oe: u64) -> u64 {
         return rc_fail_invalid();
     }
     if k == RC_NA {
-        return rpc_fail(1, 32603, rc_m_na);
+        return rpc_fail(1, 32603, rc_m_na, 40);
     }
     let used = rc_used;
     // the request's own list seeds the inspector
@@ -279,7 +279,7 @@ fn rpc_create_access_list(o: u64, oe: u64) -> u64 {
         i = i + 1;
     }
     if al_full == 1 {
-        return rpc_fail(1, 32000, rm_ra_big);
+        return rpc_fail(1, 32000, rm_ra_big, 32);
     }
     ra_sorted();
     if k != RC_OK {
@@ -287,14 +287,14 @@ fn rpc_create_access_list(o: u64, oe: u64) -> u64 {
         return ra_write(used, 1);
     }
     if ra_to_request() != 0 {
-        return rpc_fail(1, 32000, rm_ra_big);
+        return rpc_fail(1, 32000, rm_ra_big, 32);
     }
     let k2 = rc_exec(gl);
     if k2 == RC_INVALID {
         return rc_fail_invalid();
     }
     if k2 == RC_NA {
-        return rpc_fail(1, 32603, rc_m_na);
+        return rpc_fail(1, 32603, rc_m_na, 40);
     }
     if k2 != RC_OK {
         ra_err_msg(k2, gl);
