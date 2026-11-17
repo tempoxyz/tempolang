@@ -10,7 +10,7 @@ S=src-tl
 export STATE_FILES=full
 . "$S/node/sources.sh" > /dev/null
 HEAD="$S/rt.tl $S/node/hex.tl"
-CODEC="$S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 . "$S/node/rpc_files.sh"
 RPC="$RPC_FILES $S/node/rpc_trace_none.tl $S/node/val_rpc.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/vt_cert_none.tl $S/node/follow.tl $RPC $S/drivers/node_valrpc.tl -o "$O"

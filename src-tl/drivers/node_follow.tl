@@ -421,7 +421,7 @@ fn fin_check(num: u64) -> u64 {
         return 2;
     }
     let t0 = fol_now_us();
-    let v = nfin_verify(fin, fin_len, imp_hash, num, epoch_len);
+    let v = nfin_verify(fin, fin_len, bufaddr(imp_hash), num, epoch_len);
     let dt = fol_now_us() - t0;
     fin_us = fin_us + dt;
     if dt > fin_us_max {
@@ -2044,7 +2044,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
             num = imp_u(fld(0, 0), I_NUMBER);
             imp_seal(0);
             sealed = 1;
-            mem_copy(bh, imp_hash, 32);
+            mem_copy(bh, bufaddr(imp_hash), 32);
         }
     }
     have_b = 0;
@@ -2078,7 +2078,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if sealed == 0 {
         imp_seal(0);
     }
-    let hash_ok = mem_eq(imp_hash, bh, 32);
+    let hash_ok = mem_eq(bufaddr(imp_hash), bh, 32);
     n_hash_ok = n_hash_ok + hash_ok;
     if imp_u(hdr, I_NUMBER) == 0 {
         // Block 0: checked against the chainspec genesis (G line) and the

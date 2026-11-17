@@ -195,7 +195,7 @@ fn do_block(num: u64, len: u64) -> u64 {
         }
         return 0;
     }
-    par = vt_tip;
+    par = bufaddr(vt_tip);
     if held_on == 1 {
         par = held;
     }
@@ -214,7 +214,7 @@ fn do_block(num: u64, len: u64) -> u64 {
         mem_copy(raw2, raw, len);
         store8(raw2 + sr, load8(raw2 + sr) ^ 0x40);
         if vt_decode(raw2, len) == 0 {
-            mem_copy(dg2, imp_hash, 32);
+            mem_copy(dg2, bufaddr(imp_hash), 32);
             vt_node_block(dg2, raw2, len);
             n_neg = n_neg + 1;
             let tn = vo_us();
@@ -250,13 +250,13 @@ fn do_block(num: u64, len: u64) -> u64 {
         let pview = num;
         vt_ctx_epoch = 0;
         vt_ctx_pview = 0;
-        hd_zero(vt_ctx_leader, 32);
+        hd_zero(bufaddr(vt_ctx_leader), 32);
         if hasc {
             let c = fld(hdr, 4);
             pview = pv[fld(c, 1)];
             vt_ctx_epoch = pv[fld(c, 0)];
             vt_ctx_pview = pv[fld(c, 2)];
-            mem_copy(vt_ctx_leader, po[fld(c, 3)], 32);
+            mem_copy(bufaddr(vt_ctx_leader), po[fld(c, 3)], 32);
         }
         mem_copy(vt_fee_recipient, po[fld(inner, I_BENEFICIARY)], 20);
         let xf = fld(inner, I_EXTRA);
@@ -440,7 +440,7 @@ fn do_block(num: u64, len: u64) -> u64 {
         vt_ctx_epoch = pv[fld(c, 0)];
         vt_ctx_view = pv[fld(c, 1)];
         vt_ctx_pview = pv[fld(c, 2)];
-        mem_copy(vt_ctx_leader, po[fld(c, 3)], 32);
+        mem_copy(bufaddr(vt_ctx_leader), po[fld(c, 3)], 32);
         vt_ctx_on = 1;
     }
     let tv = vo_us();

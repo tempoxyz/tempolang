@@ -139,11 +139,10 @@ var fol_r_gu: [u64; FOL_RING];
 var fol_r_bf: [u64; FOL_RING];
 var fol_r_ex: [u64; FOL_RING];
 var fol_r_bu: [u64; FOL_RING];
-var fol_r_hash: u64;   // 32 per slot
+var fol_r_hash: [u8; FOL_RING * 32];
 var fol_r_root: u64;   // 32 per slot
 
 @total fn fol_ring_init() -> u64 {
-    fol_r_hash = nd_alloc(FOL_RING * 32);
     fol_r_root = nd_alloc(FOL_RING * 32);
     let i = 0;
     while i < FOL_RING fuel FOL_RING {
@@ -163,18 +162,18 @@ var fol_r_root: u64;   // 32 per slot
     fol_r_bf[s] = imp_p_base_fee;
     fol_r_ex[s] = imp_p_excess;
     fol_r_bu[s] = imp_p_blob_used;
-    mem_copy(fol_r_hash + s * 32, imp_p_hash, 32);
+    mem_copy(bufaddr(fol_r_hash) + s * 32, imp_p_hash, 32);
     mem_copy(fol_r_root + s * 32, imp_p_state_root, 32);
     return 0;
 }
 
 // 1 when block num with hash h32 is in the ring.
-@total fn fol_ring_has(num: u64, h32: u64) -> u64 {
+@total @span(h32, 32) fn fol_ring_has(num: u64, h32: u64) -> u64 {
     let s = num % FOL_RING;
     if fol_r_num[s] != num {
         return 0;
     }
-    return mem_eq(fol_r_hash + s * 32, h32, 32);
+    return mem_eq(bufaddr(fol_r_hash) + s * 32, h32, 32);
 }
 
 // Makes ring block num the parent again (caller checked fol_ring_has).
@@ -188,7 +187,7 @@ var fol_r_root: u64;   // 32 per slot
     imp_p_base_fee = fol_r_bf[s];
     imp_p_excess = fol_r_ex[s];
     imp_p_blob_used = fol_r_bu[s];
-    mem_copy(imp_p_hash, fol_r_hash + s * 32, 32);
+    mem_copy(imp_p_hash, bufaddr(fol_r_hash) + s * 32, 32);
     mem_copy(imp_p_state_root, fol_r_root + s * 32, 32);
     return 0;
 }

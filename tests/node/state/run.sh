@@ -18,7 +18,7 @@ T=${STORE_DIR:-$S/store}
 # keccak256 comes with $CRYPTO (main moved store/keccak.tl into crypto/).
 REF="$T/mpt.tl $T/state_root.tl"
 if [ -f "$T/keccak.tl" ]; then REF="$T/keccak.tl $REF"; fi
-HEAD="$S/rt.tl $S/node/hex.tl $S/rlp.tl $S/node/rlp.tl"
+HEAD="$S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl"
 # state_store.tl and state_vec.tl type nonces with exec/abi.tl's unit.
 printf 'unit Nonce;\n' > "$OUT/units.tl"
 bad=0

@@ -135,11 +135,21 @@ fn mem_sub(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-// 1 if the 32 bytes at a and b are equal, else 0.
-@span(a, 32, b, 32) fn mem_eq32(a: u64, b: u64) -> u64 {
+// 1 if the n bytes at a and b are equal, else 0: 8 bytes at a time, then
+// the tail. The one byte compare of the tree (node, net, consensus).
+@span(a, n, b, n) @pre(n <= 536870912) fn mem_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
-    while i < 32 fuel 32 {
-        if mem_ld8(a, 32, i) != mem_ld8(b, 32, i) {
+    while i < n fuel 67108864 {
+        if n - i < 8 {
+            break;
+        }
+        if load64(a + i) != load64(b + i) {
+            return 0;
+        }
+        i = i + 8;
+    }
+    while i < n fuel 536870912 {
+        if load8(a + i) != load8(b + i) {
             return 0;
         }
         i = i + 1;

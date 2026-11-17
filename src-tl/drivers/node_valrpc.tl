@@ -90,12 +90,12 @@ fn put0x(a: u64, n: u64) -> u64 {
 
 // Commits the kept block with digest d (verified first). 1 when it is the tip.
 fn commit(d: u64, num: u64) -> u64 {
-    if vt_node_verify(vt_tip, d) != 1 {
+    if vt_node_verify(bufaddr(vt_tip), d) != 1 {
         n_cfail = n_cfail + 1;
         return 0;
     }
     vt_node_finalized(d, 0, num, 0, 0);
-    if mem_eq(vt_tip, d, 32) == 0 {
+    if mem_eq(bufaddr(vt_tip), d, 32) == 0 {
         n_cfail = n_cfail + 1;
         return 0;
     }
@@ -109,8 +109,8 @@ fn propose(num: u64, ms: u64) -> u64 {
     n_prop = n_prop + 1;
     vt_ctx_epoch = 0;
     vt_ctx_pview = 0;
-    hd_zero(vt_ctx_leader, 32);
-    let r = vt_node_propose(vt_tip, num, ms, pout);
+    hd_zero(bufaddr(vt_ctx_leader), 32);
+    let r = vt_node_propose(bufaddr(vt_tip), num, ms, pout);
     vt_extra_n = 0;
     if r == 1 {
         n_pok = n_pok + 1;

@@ -340,7 +340,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     let hdr = fld(0, 0);
     n_txs = n_txs + pl[fld(0, B_TXS)];
     imp_seal(0);
-    if mem_eq(imp_hash, bh, 32) == 1 {
+    if mem_eq(bufaddr(imp_hash), bh, 32) == 1 {
         n_hash_ok = n_hash_ok + 1;
     } else {
         reject(num, 13, 0);

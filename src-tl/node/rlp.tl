@@ -237,24 +237,6 @@ fn enc_wrap_end(s: u64, base: u64) -> u64 {
     return 0;
 }
 
-// Byte-compare n bytes at a and b: 1 if equal.
-@trusted("raw word and byte compare: callers pass two n-byte buffers") fn mem_eq(a: u64, b: u64, n: u64) -> u64 {
-    let i = 0;
-    while i + 8 <= n fuel 67108864 {
-        if load64(a + i) != load64(b + i) {
-            return 0;
-        }
-        i = i + 8;
-    }
-    while i < n fuel 8 {
-        if load8(a + i) != load8(b + i) {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
-}
-
 @trusted("raw memmove: callers pass an n-byte destination and source (they may overlap)") fn mem_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     // 8 bytes at a time unless dst overlaps src from above (a forward byte

@@ -35,10 +35,10 @@ if [ -f "$T/keccak.tl" ]; then K="$T/keccak.tl"; else K="$S/crypto/keccak.tl $S/
 # becomes a no-op there.
 echo 'fn sf_exec_full() -> u64 { return 0; }' > "$OUT/sf_exec.tl"
 SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $OUT/sf_exec.tl |")
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/drivers/node_state_full.tl -o "$OUT/sf" > /dev/null
 fail=0
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/node/rlp.tl $K $T/mpt.tl $T/state_root.tl $SF \
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/drivers/node_state_cc_full.tl -o "$OUT/cc" > /dev/null
 "$OUT/cc" < /dev/null || fail=1
 for v in presto_genesis moderato_genesis; do
@@ -51,7 +51,7 @@ for v in presto_genesis moderato_genesis; do
   done
 done
 HEAD="$S/rt.tl $S/node/hex.tl"
-CODEC="$S/rlp.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl \
   $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/drivers/node_import.tl -o "$OUT/import" > /dev/null
 for v in presto_genesis moderato_genesis; do

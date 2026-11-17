@@ -316,7 +316,7 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     // nothing changed, as reth sends nothing for a block already canonical
     imp_seal(root);
     let ss = num % RS_SLOTS;
-    if rs_have == 1 && num <= rs_head && rs_num[ss] == num + 1 && mem_eq(rs_rec(ss) + 32, imp_hash, 32) == 1 && (rc == 0 || (load64(rs_rec(ss) + 24) & RS_F_RCPT) != 0) {
+    if rs_have == 1 && num <= rs_head && rs_num[ss] == num + 1 && mem_eq(rs_rec(ss) + 32, bufaddr(imp_hash), 32) == 1 && (rc == 0 || (load64(rs_rec(ss) + 24) & RS_F_RCPT) != 0) {
         rs_pool_release();
         return 0;
     }
@@ -347,7 +347,7 @@ fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     store64(rec + 16, n);
     store64(rec + 24, rc);
     imp_seal(root);
-    mem_copy(rec + 32, imp_hash, 32);
+    mem_copy(rec + 32, bufaddr(imp_hash), 32);
     let raw2 = rec + RS_HDR + ntx * RS_TX;
     mem_copy(raw2, p, n);
     let lg = raw2 + n;

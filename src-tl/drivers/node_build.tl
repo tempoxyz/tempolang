@@ -1038,7 +1038,7 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
         let ok = 0;
         vt_init();
         pr_init();
-        mem_copy(par, vt_tip, 32);
+        mem_copy(par, bufaddr(vt_tip), 32);
         if pr_at_parent(par) == 0 {
             nbk_fill(k);
             if state_begin_block(num, 0) == IF_OK && ovl_load(res + 64 + PR_MAXTX, load64(res + 16)) == IF_OK {
@@ -1080,7 +1080,7 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
         let t6 = nb_us();
         if ok == 1 {
             vt_node_finalized(out, 0, num, 0, 0);
-            if mem_eq(vt_tip, out, 32) == 0 {
+            if mem_eq(bufaddr(vt_tip), out, 32) == 0 {
                 ok = 0;
             }
         }
@@ -1157,7 +1157,7 @@ fn nbp_fill(k: u64) -> u64 {
 // again once the sealer gave the parent's real hash when it read that hash
 // before (k_retry). 1, else 0.
 fn nbp_build(seq: u64, num: u64, ts: u64, bh: u64, out: u64) -> u64 {
-    mem_copy(bh, vt_tip, 32);
+    mem_copy(bh, bufaddr(vt_tip), 32);
     let pr = pr_pipe_build(bh, num, ts, out);
     if pr != 1 && nbk_on == 1 && (if_bh_miss == 1 || tp_bh_hit == 1) {
         while load64(nbs + 8) + 1 < num fuel 18446744073709551615 {
@@ -1168,7 +1168,7 @@ fn nbp_build(seq: u64, num: u64, ts: u64, bh: u64, out: u64) -> u64 {
             nbp_nap(20000);
         }
         nbp_fill(seq);
-        mem_copy(bh, vt_tip, 32);
+        mem_copy(bh, bufaddr(vt_tip), 32);
         nbk_retry = nbk_retry + 1;
         pr = pr_pipe_build(bh, num, ts, out);
     }
@@ -1203,7 +1203,7 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
             exit(70);
         }
         nbs = km;
-        mem_copy(nbs + PR_DK_H, vt_tip, 32);   // block 0's (built before the forks)
+        mem_copy(nbs + PR_DK_H, bufaddr(vt_tip), 32);   // block 0's (built before the forks)
         flush();
         let kp = syscall6(57, 0, 0, 0, 0, 0, 0);
         if kp == 0 {
@@ -1342,7 +1342,7 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         vt_node_finalized(out, 0, num, 0, 0);
         let tf = nb_us();
         tend = tf;
-        if mem_eq(vt_tip, out, 32) == 0 {
+        if mem_eq(bufaddr(vt_tip), out, 32) == 0 {
             bad = bad + 1;
         } else {
             built = built + 1;
@@ -1601,7 +1601,7 @@ fn main() -> u64 {
                 }
                 anchored = 1;
                 if nb_chain == 1 {
-                    put('B'); put(' '); put('0'); put(' '); nb_hex(vt_tip, 32); put(' '); put('0'); put('\n');
+                    put('B'); put(' '); put('0'); put(' '); nb_hex(bufaddr(vt_tip), 32); put(' '); put('0'); put('\n');
                     put('R'); put(' '); nb_hex(raw, n0); put('\n');
                 }
             }
@@ -1693,7 +1693,7 @@ fn main() -> u64 {
         }
         num = num + 1;
         ts = ts + bms;
-        mem_copy(bh, vt_tip, 32);
+        mem_copy(bh, bufaddr(vt_tip), 32);
         vt_build_ms = nb_bdl;
         vpx_wm_tick();
         let pr = 0;
@@ -1724,7 +1724,7 @@ fn main() -> u64 {
         let te = nb_us();
         vt_node_finalized(out, 0, num, 0, 0);
         let tf = nb_us();
-        if mem_eq(vt_tip, out, 32) == 0 {
+        if mem_eq(bufaddr(vt_tip), out, 32) == 0 {
             bad = bad + 1;
         } else {
             built = built + 1;

@@ -20,5 +20,5 @@ echo 'fn main() -> u64 { tempo_schemas(); na_init(); let e = arena_alloc(200); s
 # src-tl/rlp.tl goes too: the node build brings node/rlp.tl (same names).
 EX=$(tests/evm/files.sh | grep -v 'tempo_iface_stub\|src-tl/rt.tl\|lib/json.tl\|statetest.tl\|exec/root.tl\|src-tl/store/\|crypto/keccak\|crypto/sha256.tl\|crypto/secp256k1.tl\|crypto/ecrecover.tl\|crypto/hooks.tl\|src-tl/rlp.tl')
 P256STUB=$N/crypto_stub_p256.tl; echo "$EX" | grep -q crypto/p256.tl && P256STUB=$C/webauthn.tl
-"$TLC" build0 $S/rt.tl $N/hex.tl $C/keccak.tl $C/keccak_f.tl $C/sha256.tl $C/secp256k1.tl $C/ecrecover.tl $C/hooks.tl $P256STUB $S/rlp.tl $N/rlp.tl $N/codec.tl $N/tempo.tl $N/sig.tl $N/sighash.tl $N/iface.tl $N/iface_pc_stub.tl $N/iface_state_stub.tl $EX $S/exec/node_adapter.tl $N/authhash.tl $N/handler.tl $out/acct.tl $out/main.tl -o $out/na >/dev/null
+"$TLC" build0 $S/rt.tl $N/hex.tl $C/keccak.tl $C/keccak_f.tl $C/sha256.tl $C/secp256k1.tl $C/ecrecover.tl $C/hooks.tl $P256STUB $S/rlp.tl $S/lib/mem.tl $N/rlp.tl $N/codec.tl $N/tempo.tl $N/sig.tl $N/sighash.tl $N/iface.tl $N/iface_pc_stub.tl $N/iface_state_stub.tl $EX $S/exec/node_adapter.tl $N/authhash.tl $N/handler.tl $out/acct.tl $out/main.tl -o $out/na >/dev/null
 "$out/na" && echo 'node_adapter: node build ok'

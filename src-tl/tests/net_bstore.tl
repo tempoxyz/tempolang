@@ -348,7 +348,7 @@ fn tb_exact_pair(h: u64, c: u64, cl: u64, kind: u64) -> u64 {
         return 0;
     }
     let dg = arena_tmp32();
-    if rv_block_hash(p + cl - 1, n - (cl - 1), dg) == 0 || mem_eq32(dg, cw_payload) == 0 || mem_eq32(dg, tb_dig + 32 * h) == 0 {
+    if rv_block_hash(p + cl - 1, n - (cl - 1), dg) == 0 || mem_eq(dg, cw_payload, 32) == 0 || mem_eq(dg, tb_dig + 32 * h, 32) == 0 {
         return 0;
     }
     if rv_binfo(p + cl - 1, n - (cl - 1)) == 0 || rv_bh != h {
@@ -478,7 +478,7 @@ fn tb_real(path: u64) -> u64 {
     while i < nr fuel 64 {
         let j = 0;
         while j < nr fuel 64 {
-            if mem_eq32(ps + 32 * i, ds + 32 * j) == 1 && load64(hs + 8 * i) == load64(hs + 8 * j) + 1 {
+            if mem_eq(ps + 32 * i, ds + 32 * j, 32) == 1 && load64(hs + 8 * i) == load64(hs + 8 * j) + 1 {
                 ch = ch + 1;
             }
             j = j + 1;
@@ -979,7 +979,7 @@ fn main() -> u64 {
     rv_st[we] = 2;
     rv_rid[we] = 77;
     rv_peer[we] = 1;
-    nf = nf + (rv_on_msg(1, resp, rk + pl, 0) == 3 && rv_ncl == tb_nclen[h2] - 1 && rv_len - rv_ncl == tb_len[h2] && mem_eq32(rv_got_dig, tb_dig + 32 * h2) == 1 && rv_st[we] == 0);
+    nf = nf + (rv_on_msg(1, resp, rk + pl, 0) == 3 && rv_ncl == tb_nclen[h2] - 1 && rv_len - rv_ncl == tb_len[h2] && mem_eq(rv_got_dig, tb_dig + 32 * h2, 32) == 1 && rv_st[we] == 0);
     // the wrong block for the notarization: refused, asked again
     rv_want_notar(0, h2 + 10, 0);
     we = rv_nfind(0, h2 + 10);

@@ -40,7 +40,7 @@ const RC_NA = 4;                // the node cannot execute it (unavailable seam)
 
 var rc_inited: u64;
 var rc_w: u64;                  // scratch words rc_w + 32k, k < 16
-var rc_from: u64;               // 32 (20 used)
+var rc_from: [u8; 32];          // 20 used
 var rc_to: u64;
 var rc_has_to: u64;
 var rc_data: u64;               // mmap RC_DCAP
@@ -110,7 +110,6 @@ fn rc_init() -> u64 {
     }
     rc_inited = 1;
     rc_w = nd_alloc(32 * 16);
-    rc_from = nd_alloc(32);
     rc_to = nd_alloc(32);
     rc_data = nd_mmap(RC_DCAP);
     rc_gp = nd_alloc(32);
@@ -374,7 +373,7 @@ fn rc_word_opt(o: u64, oe: u64, k: u64, dst: u64) -> u64 {
 
 fn rc_parse(o: u64, oe: u64) -> u64 {
     rc_init();
-    rc_zero(rc_from, 32);
+    rc_zero(bufaddr(rc_from), 32);
     rc_zero(rc_to, 32);
     rc_has_to = 0;
     rc_dlen = 0;
@@ -388,7 +387,7 @@ fn rc_parse(o: u64, oe: u64) -> u64 {
         return rpc_fail(1, 32602, rc_m_badp, 32);
     }
     if rc_get(o, oe, rc_k_from) == 1 {
-        if rq_hex(rq_vo, rq_vn, rc_from, 20) != 20 {
+        if rq_hex(rq_vo, rq_vn, bufaddr(rc_from), 20) != 20 {
             return rpc_fail(1, 32602, rc_m_badp, 32);
         }
     }
@@ -874,7 +873,7 @@ fn rc_aa_nonce(acct_nonce: u64) -> u64 {
         return 0;
     }
     hd_aa_init();
-    hd_nonce_slot(bufaddr(rc_ns), rc_from, rc_nk);
+    hd_nonce_slot(bufaddr(rc_ns), bufaddr(rc_from), rc_nk);
     state_sload(hd_a_nonce, bufaddr(rc_ns), bufaddr(rc_nv));
     return hd_be64(bufaddr(rc_nv));
 }
@@ -937,7 +936,7 @@ fn rc_create_addr(nonce: u64) -> u64 {
     rc_cb[1] = 0x94;
     let i = 0;
     while i < 20 fuel 20 {
-        rc_cb[2 + i] = load8(rc_from + i);
+        rc_cb[2 + i] = load8(bufaddr(rc_from) + i);
         i = i + 1;
     }
     if nonce == 0 {
@@ -1018,8 +1017,8 @@ fn rc_open() -> u64 {
 fn rc_fee_numbers() -> u64 {
     w_to_be(rc_freq, 0, hd_rpc_mw);
     let b2 = rc_tw(9);
-    hd_balance(hd_a_path, rc_from, rc_fhave);
-    hd_balance(hd_a_ousd, rc_from, b2);
+    hd_balance(hd_a_path, bufaddr(rc_from), rc_fhave);
+    hd_balance(hd_a_ousd, bufaddr(rc_from), b2);
     let x = rc_tw(10);
     let y = rc_tw(11);
     w_from_be(x, rc_fhave, 0, 32);
@@ -1079,7 +1078,7 @@ fn rc_exec(gl: u64) -> u64 {
     if rc_open() != 0 {
         return RC_NA;
     }
-    state_account(rc_from, rc_bal, rc_ch);
+    state_account(bufaddr(rc_from), rc_bal, rc_ch);
     let nonce = if_nonce;
     let t = rc_build_tx(rc_aa_nonce(nonce), gl);
     if t >= POOL {
@@ -1104,7 +1103,7 @@ fn rc_exec(gl: u64) -> u64 {
     if rc_tr == 1 {
         rc_tr_begin();
     }
-    let r = exec_tx(t, rc_from, rc_env);
+    let r = exec_tx(t, bufaddr(rc_from), rc_env);
     if r == IF_OK && rpc_sim_missed() == 1 {
         // a read the build does not hold (witness build): no answer
         r = IF_UNAVAILABLE;
@@ -1792,7 +1791,7 @@ fn rc_allowance(gl: u64) -> u64 {
     if rc_open() != 0 {
         return 1;
     }
-    state_account(rc_from, rc_bal, rc_ch);
+    state_account(bufaddr(rc_from), rc_bal, rc_ch);
     let t = rc_build_tx(if_nonce, gl);
     if t >= POOL {
         rc_close();
@@ -1803,21 +1802,21 @@ fn rc_allowance(gl: u64) -> u64 {
     rc_max_fee(mf);
     let maxw = rc_tw(6);
     hd_spend(maxw, gl, mf);
-    hd_copy(hd_fee_payer, rc_from, 20);
+    hd_copy(hd_fee_payer, bufaddr(rc_from), 20);
     let v = rc_tw(7);
     let bw = rc_tw(8);
-    if hd_resolve_token(t, rc_from, maxw) == IF_OK {
+    if hd_resolve_token(t, bufaddr(rc_from), maxw) == IF_OK {
         if hd_is_tip20(hd_fee_token) == 0 {
             // get_token_balance: TIP20Token::from_address fails (a provider error)
             rc_close();
             return 2;
         }
-        hd_balance(hd_fee_token, rc_from, v);
+        hd_balance(hd_fee_token, bufaddr(rc_from), v);
         w_from_be(bw, v, 0, 32);
     } else {
-        hd_balance(hd_a_path, rc_from, v);
+        hd_balance(hd_a_path, bufaddr(rc_from), v);
         w_from_be(bw, v, 0, 32);
-        hd_balance(hd_a_ousd, rc_from, v);
+        hd_balance(hd_a_ousd, bufaddr(rc_from), v);
         let b2 = rc_tw(9);
         w_from_be(b2, v, 0, 32);
         if w_lt(bw, b2) {
