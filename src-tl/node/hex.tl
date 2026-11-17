@@ -78,3 +78,7 @@
     if m > 18446744073709547520 { rt_fatal(97); return 0; }
     return m;
 }
+
+// The process ids forked workers compare to find their parent gone.
+@trusted("getpid(2): no memory argument") fn nd_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
+@trusted("getppid(2): no memory argument") fn nd_getppid() -> u64 { return syscall6(110, 0, 0, 0, 0, 0, 0); }

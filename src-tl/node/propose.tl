@@ -1944,7 +1944,7 @@ fn rcw_start(n: u64) -> u64 {
     rcw_ts = arena_alloc(16);
     rcw_n = n;
     let i = 0;
-    pr_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    pr_ppid = nd_getpid();
     while i < n fuel RCW_MAXW {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
@@ -3440,7 +3440,7 @@ fn pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 {
     store64(h + 272, 0);
     store64(h + 288, 0);
     pr_fx_t0 = imp_now_ms();
-    pr_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    pr_ppid = nd_getpid();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         imp_pdeath(pr_ppid);

@@ -676,11 +676,9 @@ const SPV_C_GDROP = 96;       // gin records refused (consensus)
 const SPV_C_TIP = 104;        // the mempool process's RPC head
 const SPV_C_PID = 112;
 
-fn spv_mmap(n: u64) -> u64 {
+@trusted("mmap(2), shared anonymous (MAP_NORESERVE) n bytes; 0 when the mapping fails") fn spv_mmap(n: u64) -> u64 {
     let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if m > 18446744073709547520 {
-        return 0;
-    }
+    if m > 18446744073709547520 { return 0; }
     return m;
 }
 

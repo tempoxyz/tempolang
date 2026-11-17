@@ -36,13 +36,10 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 // Raw syscalls without memory arguments, and the calls into files that are
 // not checked yet, each a one-line audited forwarder.
 @trusted("nanosleep (35) on spv_ts, this file's 16-byte timespec") fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
-@trusted("getpid (39): no memory argument") fn spv_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
 @trusted("fork (57): no memory argument; the child runs spv_child") fn spv_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
 @trusted("sched_yield (24): no memory argument") fn spv_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
-@trusted("getppid (110): no memory argument") fn spv_getppid() -> u64 { return syscall6(110, 0, 0, 0, 0, 0, 0); }
 @trusted("exit_group (231): no memory argument, does not return") fn spv_exit_group() -> u64 { return syscall6(231, 0, 0, 0, 0, 0, 0); }
 @trusted("node/val_rpc.tl's spv_env (@legacy, not checked yet)") fn spvl_spv_env() -> u64 { return spv_env(); }
-@trusted("node/val_rpc.tl's spv_mmap (@legacy, not checked yet)") fn spvl_spv_mmap(n: u64) -> u64 { return spv_mmap(n); }
 @trusted("node/val_rpc.tl's spv_cg (@legacy, not checked yet)") fn spvl_spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 { return spv_cg(base, cap, p, dst, n); }
 @trusted("node/val_rpc.tl's spv_rput (@legacy, not checked yet)") fn spvl_spv_rput(base: u64, cap: u64, cw: u64, cr: u64, typ: u64, a: u64, an: u64, b: u64, bn: u64) -> u64 { return spv_rput(base, cap, cw, cr, typ, a, an, b, bn); }
 @trusted("node/val_rpc.tl's spv_rget (@legacy, not checked yet)") fn spvl_spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 { return spv_rget(base, cap, cw, cr, dst, dcap); }
@@ -51,9 +48,7 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 @trusted("node/state_full.tl's ovl_ws_apply (@legacy, not checked yet)") fn spvl_ovl_ws_apply(p: u64, n: u64) -> u64 { return ovl_ws_apply(p, n); }
 @trusted("node/state_full.tl's state_par_settle (@legacy, not checked yet)") fn spvl_state_par_settle() -> u64 { return state_par_settle(); }
 @trusted("node/state_full.tl's ovl_mirror_init (@legacy, not checked yet)") fn spvl_ovl_mirror_init() -> u64 { return ovl_mirror_init(); }
-@trusted("node/state_full.tl's ovl_mirror2 (@legacy, not checked yet)") fn spvl_ovl_mirror2(base: u64, cap: u64, w: u64, a: u64) -> u64 { return ovl_mirror2(base, cap, w, a); }
 @trusted("node/rpc_workers.tl's rfr_start (@legacy, not checked yet)") fn spvl_rfr_start(k: u64) -> u64 { return rfr_start(k); }
-@trusted("node/import.tl's imp_pdeath (@legacy, not checked yet)") fn spvl_imp_pdeath(pp: u64) -> u64 { return imp_pdeath(pp); }
 
 // The shared words, the record payload buffer and the state record header
 // as spans.
@@ -92,11 +87,11 @@ fn spv_start() -> u64 {
     if spv_role != 0 {
         return 0;
     }
-    spv_ctl = spvl_spv_mmap(4096);
-    spv_rdy = spvl_spv_mmap(SPV_RDY);
-    spv_gin = spvl_spv_mmap(SPV_GIN);
-    spv_m2 = spvl_spv_mmap(SPV_M2);
-    spv_ob = spvl_spv_mmap(SPV_OB);
+    spv_ctl = spv_mmap(4096);
+    spv_rdy = spv_mmap(SPV_RDY);
+    spv_gin = spv_mmap(SPV_GIN);
+    spv_m2 = spv_mmap(SPV_M2);
+    spv_ob = spv_mmap(SPV_OB);
     if spv_ctl == 0 || spv_rdy == 0 || spv_gin == 0 || spv_m2 == 0 || spv_ob == 0 {
         vr_fr_n = spvl_rfr_start(vr_fr_k);
         return 0;
@@ -106,7 +101,7 @@ fn spv_start() -> u64 {
     spvl_ovl_mirror_init();
     flush();
     na_eflush();
-    spv_ppid = spv_getpid();
+    spv_ppid = nd_getpid();
     let pid = spv_fork();
     if pid == 0 {
         spv_child();
@@ -117,7 +112,7 @@ fn spv_start() -> u64 {
     }
     spv_pid = pid;
     let c = spv_ctlp();
-    spvl_ovl_mirror2(spv_m2, SPV_M2, c + SPV_C_MW, c + SPV_C_MR);
+    ovl_mirror2(spv_m2, SPV_M2, c + SPV_C_MW, c + SPV_C_MR);
     spv_role = 1;
     return 1;
 }
@@ -193,7 +188,7 @@ fn spv_take(typ: u64) -> u64 {
 // mempool for at most SPV_PUMP_US; 2 or 1 while it is busy (as
 // vr_poll_until's), 0 when it was empty.
 fn spv_pump(now: u64) -> u64 {
-    let t0 = vgl_imp_now_us();
+    let t0 = imp_now_us();
     let k = 0;
     let more = 0;
     while 1 fuel 18446744073709551615 {
@@ -203,7 +198,7 @@ fn spv_pump(now: u64) -> u64 {
         }
         spv_take(typ);
         k = wadd(k, 1);
-        if (k & 31) == 0 && vgl_imp_now_us() >= wadd(t0, SPV_PUMP_US) {
+        if (k & 31) == 0 && imp_now_us() >= wadd(t0, SPV_PUMP_US) {
             more = 1;
             break;
         }
@@ -223,7 +218,7 @@ fn spv_pump(now: u64) -> u64 {
         na_eput(10);
         na_eflush();
     }
-    spv_pump_us = wadd(spv_pump_us, wsub(vgl_imp_now_us(), t0));
+    spv_pump_us = wadd(spv_pump_us, wsub(imp_now_us(), t0));
     if more == 1 {
         return 2;
     }
@@ -400,8 +395,8 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
 
 fn spv_child() -> u64 {
     spv_role = 2;
-    spvl_imp_pdeath(spv_ppid);
-    store64(spv_ctlp() + SPV_C_PID, spv_getpid());
+    imp_pdeath(spv_ppid);
+    store64(spv_ctlp() + SPV_C_PID, nd_getpid());
     ovl_mirror(0, 0, 0, 0, 0);
     imp_px_vpx = 0;
     imp_px_pool = 0;
@@ -414,19 +409,19 @@ fn spv_child() -> u64 {
     let busy = 0;
     let rep = 0;
     let idle = 0;
-    let next = wadd(vgl_imp_now_ms(), 1000);
+    let next = wadd(imp_now_ms(), 1000);
     while 1 fuel 18446744073709551615 {
-        let t0 = vgl_imp_now_us();
+        let t0 = imp_now_us();
         let req0 = wadd(wadd(vr_n_req, vg_n_iq_adm), vr_n_fr);
         let did = spv_replay();
-        let t1 = vgl_imp_now_us();
+        let t1 = imp_now_us();
         if did > 0 {
             rep = wadd(rep, wsub(t1, t0));
         }
         did = did + spv_gin_drain();
-        node_intake(vgl_imp_now_ms());
+        node_intake(imp_now_ms());
         if did > 0 || wadd(wadd(vr_n_req, vg_n_iq_adm), vr_n_fr) != req0 {
-            busy = wadd(busy, wsub(vgl_imp_now_us(), t0));
+            busy = wadd(busy, wsub(imp_now_us(), t0));
             idle = 0;
         } else {
             idle = wadd(idle, 1);
@@ -436,7 +431,7 @@ fn spv_child() -> u64 {
                 spv_nap(100);
             }
         }
-        let now = vgl_imp_now_ms();
+        let now = imp_now_ms();
         if now >= next {
             next = wadd(now, 1000);
             let c = spv_ctlp();
@@ -444,7 +439,7 @@ fn spv_child() -> u64 {
             store64(c + SPV_C_REP, rep);
             store64(c + SPV_C_LOOP, wadd(load64(c + SPV_C_LOOP), 1));
             spv_child_line(busy, rep);
-            if spv_getppid() != spv_ppid {
+            if nd_getppid() != spv_ppid {
                 spv_exit_group();
             }
         }

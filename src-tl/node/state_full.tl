@@ -1406,7 +1406,7 @@ var sf_m2bad: u64;
 var sf_m2pid: u64;
 var sf_m2n: u64;              // entries logged
 var sf_m2why: u64;            // which check set sf_m2bad
-fn ovl_mirror2(base: u64, cap: u64, w: u64, a: u64) -> u64 {
+@total fn ovl_mirror2(base: u64, cap: u64, w: u64, a: u64) -> u64 {
     if base != 0 && sf_mlbuf == 0 {
         return 0;
     }
@@ -1415,7 +1415,7 @@ fn ovl_mirror2(base: u64, cap: u64, w: u64, a: u64) -> u64 {
     sf_m2w = w;
     sf_m2a = a;
     sf_m2bad = 0;
-    sf_m2pid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    sf_m2pid = nd_getpid();
     return 0;
 }
 

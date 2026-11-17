@@ -153,8 +153,6 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 }
 @trusted("mmap (tl's builtin) of n private bytes, at start-up only (vpx_init)") fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
 @trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
-@trusted("getpid(2)") fn vpx_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
-@trusted("getppid(2)") fn vpx_getppid() -> u64 { return syscall6(110, 0, 0, 0, 0, 0, 0); }
 @trusted("fork(2): 0 in the child, the child's pid (or -errno) in the parent") fn vpx_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
 @trusted("exit(2) of this process with status c: does not return") fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
 @trusted("sched_yield(2)") fn vpx_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
@@ -304,12 +302,12 @@ fn vpx_start() -> u64 {
     imp_px_pgen = vpx_gen;
     imp_px_kmem = 0;                 // no sharded commit
     flush();
-    vpx_ppid = vpx_getpid();
+    vpx_ppid = nd_getpid();
     w = 0;
     while w < vpx_n fuel 64 {
         let pid = vpx_fork();
         if pid == 0 {
-            vpl_imp_pdeath(vpx_ppid);
+            imp_pdeath(vpx_ppid);
             vpx_worker(w);
         }
         if slt(pid, 0) == 1 {
@@ -335,7 +333,7 @@ fn vpx_start() -> u64 {
 // VPX_WAIT_MS; 0 when one is still on it or died.
 fn vpx_idle() -> u64 {
     imp_px_pgen = vpx_gen_sync();
-    let t0 = vpl_imp_now_ms();
+    let t0 = imp_now_ms();
     let waited = 0;
     let w = 0;
     let i = 0;
@@ -354,7 +352,7 @@ fn vpx_idle() -> u64 {
         }
         i = wadd(i, 1);
         if (i & 63) == 0 {
-            if vpl_imp_now_ms() > wadd(t0, VPX_WAIT_MS) {
+            if imp_now_ms() > wadd(t0, VPX_WAIT_MS) {
                 return 0;
             }
             vpx_nap(50);
@@ -590,7 +588,7 @@ fn vpx_w_exec(w: u64) -> u64 {
 
 // Its part of a warm build (imp_wm_pay): 0 done, 1 stopped short.
 fn vpx_w_build(w: u64) -> u64 {
-    let t0 = vpl_imp_now_us();
+    let t0 = imp_now_us();
     let p = vpx_wpayp();
     let g = vpx_ld64(p, WM_PAY / 8, 0);
     let rl = vpx_ld64(p, WM_PAY / 8, 1);
@@ -641,7 +639,7 @@ fn vpx_w_build(w: u64) -> u64 {
         imp_b_preal = vpx_at(p, WM_PAY, 72);
     }
     imp_wm_cur = g;
-    let t1 = vpl_imp_now_us();
+    let t1 = imp_now_us();
     let e = vpl_imp_execute(0);
     imp_wm_cur = 0;
     if w < PX_MAXW {
@@ -650,7 +648,7 @@ fn vpx_w_build(w: u64) -> u64 {
         let q = 128 + 4 * w;
         vpx_st64(bx, 512, q, wsub(wadd(vpx_ld64(bx, 512, q), t0), vpx_ld64(bx, 512, 3)));
         vpx_st64(bx, 512, q + 1, wadd(vpx_ld64(bx, 512, q + 1), wsub(t1, t0)));
-        vpx_st64(bx, 512, q + 2, wadd(vpx_ld64(bx, 512, q + 2), wsub(vpl_imp_now_us(), t1)));
+        vpx_st64(bx, 512, q + 2, wadd(vpx_ld64(bx, 512, q + 2), wsub(imp_now_us(), t1)));
         vpx_st64(bx, 512, q + 3, wadd(vpx_ld64(bx, 512, q + 3), 1));
     }
     imp_build = 0;
@@ -708,7 +706,7 @@ fn vpx_worker(w: u64) -> u64 {
             if idle < 64 {
                 vpx_yield();
             } else {
-                if (idle & 4095) == 0 && vpx_getppid() != vpx_ppid {
+                if (idle & 4095) == 0 && nd_getppid() != vpx_ppid {
                     vpx_exit(0);
                 }
                 vpx_nap(50);
@@ -778,9 +776,6 @@ fn vpx_worker(w: u64) -> u64 {
 @trusted("node/state_full.tl's state_par_settle (@legacy, not checked yet)") fn vpl_state_par_settle() -> u64 { return state_par_settle(); }
 @trusted("node/state_full.tl's sf_ml_op (@legacy, not checked yet)") fn vpl_sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return sf_ml_op(op, d32, par32, num, src, wn); }
 @trusted("node/import.tl's imp_px_pdone (@legacy, not checked yet)") fn vpl_imp_px_pdone(w: u64) -> u64 { return imp_px_pdone(w); }
-@trusted("node/import.tl's imp_pdeath (@legacy, not checked yet)") fn vpl_imp_pdeath(pp: u64) -> u64 { return imp_pdeath(pp); }
-@trusted("node/import.tl's imp_now_ms (@legacy, not checked yet)") fn vpl_imp_now_ms() -> Millis { return imp_now_ms(); }
-@trusted("node/import.tl's imp_now_us (@legacy, not checked yet)") fn vpl_imp_now_us() -> u64 { return imp_now_us(); }
 @trusted("node/import.tl's imp_px_hot (@legacy, not checked yet)") fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
 @trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vpl_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
 @trusted("node/codec.tl's fld (@legacy, not checked yet)") fn vpl_fld(i: u64, k: u64) -> u64 { return fld(i, k); }
