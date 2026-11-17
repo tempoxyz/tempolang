@@ -118,12 +118,12 @@ var rjc_fills: u64;
     if rjc_mem != 0 {
         if b < RJC_CAP {
             if o <= RJC_CAP - b {
-                return span_sl(rjc_mem, RJC_CAP, b + o, n);
+                return mem_sl(rjc_mem, RJC_CAP, b + o, n);
             }
         }
     }
     rt_fatal(99);
-    return span_sl(bufaddr(rs_halt), 128, 0, n);
+    return mem_sl(bufaddr(rs_halt), 128, 0, n);
 }
 
 @total fn rjc_n(s: u64, part: u64) -> u64 {
@@ -438,13 +438,13 @@ fn rjc_bloom_may(bloom: u64) -> u64 {
     if i >= RJC_TABN || rpc_fa == 0 || rpc_ft == 0 {
         return 0;
     }
-    let ent = span_sl(t, tn, RJC_LHDR + i * RJC_LENT, RJC_LENT);
+    let ent = mem_sl(t, tn, RJC_LHDR + i * RJC_LENT, RJC_LENT);
     let nt = load64(ent + 24);
     if nt > 4 {
         nt = 4;
     }
     let mn = 20 + nt * 32;
-    let m = span_sl(t, tn, load64(ent + 16), mn);
+    let m = mem_sl(t, tn, load64(ent + 16), mn);
     if rpc_fa_n > 0 {
         let hit = 0;
         let a = 0;
@@ -465,7 +465,7 @@ fn rjc_bloom_may(bloom: u64) -> u64 {
             if j >= nt {
                 return 0;
             }
-            let tv = span_sl(m, mn, 20 + j * 32, 32);
+            let tv = mem_sl(m, mn, 20 + j * 32, 32);
             let hit2 = 0;
             let fq = rpc_ft_n[j];
             let q = 0;
@@ -533,7 +533,7 @@ fn rjc_logs(s: u64) -> u64 {
     let i = 0;
     while i < cnt fuel RJC_TABN {
         if rjc_log_match(t, tn, i) == 1 {
-            let ent = span_sl(t, tn, RJC_LHDR + i * RJC_LENT, RJC_LENT);
+            let ent = mem_sl(t, tn, RJC_LHDR + i * RJC_LENT, RJC_LENT);
             let n = load64(ent + 8);
             rj_json(rjc_span(b - 1, load64(ent), n), n);
         }

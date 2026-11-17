@@ -3,3 +3,4 @@
 src-tl/spf/rt_core.tl
 src-tl/spf/out.tl
 src-tl/exec/span.tl
+src-tl/lib/mem.tl

@@ -170,7 +170,7 @@ fn do_tx(t: u64, k: u64) -> u64 {
         ss = sg_s;
         let save = wp;
         enc_init();
-        sig_encode();
+        sig_encode(po[f], pl[f]);
         if wp == pl[f] && mem_eq(wb, po[f], wp) == 1 {
             n_sig_reenc = n_sig_reenc + 1;
         } else {

@@ -1,5 +1,6 @@
 src-tl/rt.tl
 src-tl/exec/span.tl
+src-tl/lib/mem.tl
 src-tl/exec/abi.tl
 src-tl/crypto/keccak.tl
 src-tl/crypto/keccak_f.tl

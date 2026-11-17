@@ -638,7 +638,7 @@ fn dp_tok_blen(t: u64) -> u64 {
         span_st8(b, nb, k, wadd(wmul(dp_hexv(dp_at(p, i + 2 * k)), 16), dp_hexv(dp_at(p, i + 2 * k + 1))) & 255);
         k = k + 1;
     }
-    return span_sl(b, nb, 0, nb);
+    return mem_sl(b, nb, 0, nb);
 }
 
 @total fn dp_case_start(ls: u64, le: u64) -> u64 {
@@ -1011,7 +1011,7 @@ fn dp_run() -> u64 {
             dp_blen = m;
             let nb = m + 8;
             if m > 0 {
-                acct_set_code(i, span_sl(dp_bytes_m(4, m, nb), nb, 0, m), m);
+                acct_set_code(i, mem_sl(dp_bytes_m(4, m, nb), nb, 0, m), m);
             } else {
                 dp_bytes_m(4, 0, 8);
             }

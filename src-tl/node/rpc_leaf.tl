@@ -25,12 +25,12 @@ var rpc_np: u64;
     if i < 64 {
         if rq_buf != 0 {
             if n <= rpc_pl[i] {
-                return span_sl(rq_buf, RQ_CAP, rpc_po[i], n);
+                return mem_sl(rq_buf, RQ_CAP, rpc_po[i], n);
             }
         }
     }
     rt_fatal(99);
-    return span_sl(bufaddr(rs_halt), 128, 0, n);
+    return mem_sl(bufaddr(rs_halt), 128, 0, n);
 }
 
 // The first n <= rq_en[k] bytes of element k of the last rq_elems over a
@@ -42,13 +42,13 @@ var rpc_np: u64;
         if rq_buf != 0 {
             if n <= rq_en[k] {
                 if e >= b {
-                    return span_sl(rq_buf, RQ_CAP, e - b, n);
+                    return mem_sl(rq_buf, RQ_CAP, e - b, n);
                 }
             }
         }
     }
     rt_fatal(99);
-    return span_sl(bufaddr(rs_halt), 128, 0, n);
+    return mem_sl(bufaddr(rs_halt), 128, 0, n);
 }
 
 // Copies the params array a[0..n] into rq_buf (mapping it the first time),
@@ -62,10 +62,10 @@ var rpc_np: u64;
         return 0;
     }
     let b = rq_buf;
-    ex_copy_s(span_sl(rq_buf, RQ_CAP, 0, n), a, n);
+    ex_copy_s(mem_sl(rq_buf, RQ_CAP, 0, n), a, n);
     // serde error columns count from the byte after the params' '['
     rpc_req_base = b + 1;
-    let c = rq_elems(span_sl(rq_buf, RQ_CAP, 0, n), n);
+    let c = rq_elems(mem_sl(rq_buf, RQ_CAP, 0, n), n);
     if c == 4294967295 {
         return 0;
     }
@@ -128,11 +128,11 @@ fn rpc_sel0(by_hash: u64) -> u64 {
 @span(return, 80) fn rs_rec(s: u64) -> u64 {
     if s < RS_SLOTS {
         if rs_mem != 0 {
-            return span_sl(rs_mem, RS_MAX, rs_off[s], 80);
+            return mem_sl(rs_mem, RS_MAX, rs_off[s], 80);
         }
     }
     rt_fatal(99);
-    return span_sl(bufaddr(rs_halt), 128, 0, 80);
+    return mem_sl(bufaddr(rs_halt), 128, 0, 80);
 }
 
 // The n bytes at offset o of slot s's record (halts past its rs_len).
@@ -145,7 +145,7 @@ fn rpc_sel0(by_hash: u64) -> u64 {
                 if l <= RS_MAX {
                     if o <= l {
                         if n <= l - o {
-                            return span_sl(rs_mem, RS_MAX, b + o, n);
+                            return mem_sl(rs_mem, RS_MAX, b + o, n);
                         }
                     }
                 }
@@ -153,7 +153,7 @@ fn rpc_sel0(by_hash: u64) -> u64 {
         }
     }
     rt_fatal(99);
-    return span_sl(bufaddr(rs_halt), 128, 0, n);
+    return mem_sl(bufaddr(rs_halt), 128, 0, n);
 }
 
 // Slot s's raw block: n (its rawlen at + 16) bytes after the header and its
@@ -163,7 +163,7 @@ fn rpc_sel0(by_hash: u64) -> u64 {
     let ntx = load64(h + 8);
     if n != load64(h + 16) || ntx > 4294967296 {
         rt_fatal(99);
-        return span_sl(bufaddr(rs_halt), 128, 0, n);
+        return mem_sl(bufaddr(rs_halt), 128, 0, n);
     }
     return rs_at(s, RS_HDR + ntx * RS_TX, n);
 }
@@ -181,7 +181,7 @@ fn rpc_ntx() -> u64 {
 @span(return, 128) fn rpc_txe(k: u64) -> u64 {
     if k >= rpc_ntx() || k > 4294967296 {
         rt_fatal(99);
-        return span_sl(bufaddr(rs_halt), 128, 0, RS_TX);
+        return mem_sl(bufaddr(rs_halt), 128, 0, RS_TX);
     }
     return rs_at(rpc_rs, RS_HDR + k * RS_TX, RS_TX);
 }

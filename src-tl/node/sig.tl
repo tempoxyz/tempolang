@@ -341,43 +341,54 @@ var sgs: [u64; 18];
     return 0;
 }
 
+// The k bytes at field address f of the last sig_parse, as a slice of its
+// input span (a, n): every sg_* address lies inside it (mem_sl halts if not).
+@total @span(a, n, return, k) fn sig_fld(a: u64, n: u64, f: u64, k: u64) -> u64 {
+    return mem_sl(a, n, wsub(f, a), k);
+}
+
 // Writes the parsed approval as tt_signature.rs encode_bytes_into does
-// (secp256k1 v as 27 + parity, pre_hash as 0/1).
-fn sig_enc_prim() -> u64 {
+// (secp256k1 v as 27 + parity, pre_hash as 0/1). (a, n) is the span the
+// last sig_parse read.
+@total @span(a, n) fn sig_enc_prim(a: u64, n: u64) -> u64 {
     if sg_prim == SG_SECP {
-        enc_copy(sg_r, 32);
-        enc_copy(sg_s, 32);
-        return enc_byte(27 + sg_par);
+        enc_copy(sig_fld(a, n, sg_r, 32), 32);
+        enc_copy(sig_fld(a, n, sg_s, 32), 32);
+        if sg_par != 0 {
+            return enc_byte(28);
+        }
+        return enc_byte(27);
     }
     if sg_prim == SG_P256 {
         enc_byte(SG_P256);
-        enc_copy(sg_r, 32);
-        enc_copy(sg_s, 32);
-        enc_copy(sg_x, 32);
-        enc_copy(sg_y, 32);
+        enc_copy(sig_fld(a, n, sg_r, 32), 32);
+        enc_copy(sig_fld(a, n, sg_s, 32), 32);
+        enc_copy(sig_fld(a, n, sg_x, 32), 32);
+        enc_copy(sig_fld(a, n, sg_y, 32), 32);
         if sg_pre != 0 {
             return enc_byte(1);
         }
         return enc_byte(0);
     }
     if sg_prim == SG_WEBAUTHN {
+        let w = sg_wa_len;
         enc_byte(SG_WEBAUTHN);
-        enc_copy(sg_wa, sg_wa_len);
-        enc_copy(sg_r, 32);
-        enc_copy(sg_s, 32);
-        enc_copy(sg_x, 32);
-        return enc_copy(sg_y, 32);
+        enc_copy(sig_fld(a, n, sg_wa, w), w);
+        enc_copy(sig_fld(a, n, sg_r, 32), 32);
+        enc_copy(sig_fld(a, n, sg_s, 32), 32);
+        enc_copy(sig_fld(a, n, sg_x, 32), 32);
+        return enc_copy(sig_fld(a, n, sg_y, 32), 32);
     }
     enc_byte(SG_CONFIG);
     return enc_field(DEC_DEP, sg_ca);
 }
 
-// Appends the signature bytes (no RLP header) of the last sig_parse.
-fn sig_encode() -> u64 {
+// Appends the signature bytes (no RLP header) of the last sig_parse, which
+// read the span (a, n).
+@total @span(a, n) fn sig_encode(a: u64, n: u64) -> u64 {
     if sg_user != 0 {
         enc_byte(sg_type);
-        enc_copy(sg_user, 20);
+        enc_copy(sig_fld(a, n, sg_user, 20), 20);
     }
-    return sig_enc_prim();
+    return sig_enc_prim(a, n);
 }
-@legacy;

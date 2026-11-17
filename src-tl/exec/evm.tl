@@ -1005,7 +1005,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
             ev_zero(at, sz);
             store64(pac + t, n);
             let asz = sz - 8;
-            ev_an_build(span_sl(pac, EV_PAC_BYTES, t + 8, asz), asz, code, n);
+            ev_an_build(mem_sl(pac, EV_PAC_BYTES, t + 8, asz), asz, code, n);
             ev_move_s(keys + 32 * e, h32, 32);
             ev_st8(ent, EV_PAC_ENTB, w / 8, ev_ld8(ent, EV_PAC_ENTB, w / 8) | (1 << (w & 7)));
             ev_pac_val[e] = at + 16;
@@ -1069,7 +1069,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                 if top > EV_CHB {
                     break;
                 }
-                let dst = span_sl(ev_chb(), EV_CHB, ev_chtop, sz);
+                let dst = mem_sl(ev_chb(), EV_CHB, ev_chtop, sz);
                 ev_chtop = top;
                 ev_zero(dst, sz);
                 ev_an_build(dst, sz, code, n);
