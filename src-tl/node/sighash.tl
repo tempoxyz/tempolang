@@ -370,4 +370,47 @@ fn recover_sender(t: u64, out20: u64) -> u64 {
     mem_copy(out20, user, 20);
     return e;
 }
+// keyId of Tempo tx t's keychain signature (KeychainSignature::key_id) into
+// out20: the access key that signed the signing hash (V1) or
+// keccak256(0x04 || hash || user) (V2): recovered for secp256k1, the address
+// of the public key for P256 / WebAuthn, the account for a configurable
+// account (V2 only). 1 when known; 0 for any other tx or signature.
+var tk_buf: u64;      // arena 128: signing hash and the V2 preimage
+fn tx_keyid(t: u64, out20: u64) -> u64 {
+    if TxType(po[t]) != TxType.Tempo {
+        return 0;
+    }
+    if tk_buf == 0 {
+        tk_buf = nd_alloc(128);
+    }
+    let f = fld(pv[t], T_SIG);
+    if tx_sighash(t, tk_buf) != 0 {
+        return 0;
+    }
+    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO) != 0 || sg_user == 0 {
+        return 0;
+    }
+    let h = tk_buf;
+    if sg_type == SG_KEYCHAIN2 {
+        store8(tk_buf + 32, SG_KEYCHAIN2);
+        mem_copy(tk_buf + 33, tk_buf, 32);
+        mem_copy(tk_buf + 65, sg_user, 20);
+        keccak256(tk_buf + 32, 53, tk_buf + 96);
+        h = tk_buf + 96;
+    }
+    if sg_prim == SG_SECP {
+        if secp256k1_recover(h, sg_par, sg_r, sg_s, out20) != 0 {
+            return 0;
+        }
+    } else if sg_prim == SG_P256 || sg_prim == SG_WEBAUTHN {
+        p256_address(sg_x, sg_y, out20);
+    } else {
+        if sg_type != SG_KEYCHAIN2 {
+            return 0;
+        }
+        mem_copy(out20, po[fld(sg_ca, 0)], 20);
+    }
+    return 1;
+}
+
 @legacy;

@@ -186,24 +186,6 @@ fn rpc_ntx() -> u64 {
     return rs_at(rpc_rs, RS_HDR + k * RS_TX, RS_TX);
 }
 
-// Pool field f's bytes as a hex string, and as a quantity.
-fn rpc_span(f: u64) -> u64 {
-    let n = pool_l(f);
-    if n > 268435456 {
-        rt_fatal(99);
-        return 0;
-    }
-    return rj_hex(pool_span(f, n), n);
-}
-fn rpc_span_qty(f: u64) -> u64 {
-    let n = pool_l(f);
-    if n > 4096 {
-        rt_fatal(99);
-        return 0;
-    }
-    return rj_qty_be(pool_span(f, n), n);
-}
-
 // The open block's (rpc_open) header fields into a new object: with its hash
 // unless full is 2 (the consensus form opens "header"); full 3
 // (eth_getHeaderBy*) also writes timestampMillis and closes it, returning 1.
