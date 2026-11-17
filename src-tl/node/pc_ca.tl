@@ -819,7 +819,7 @@ fn ca_code_ok(i: u64) -> u64 {
 // over hash32 (InvalidSignature() when it fails) and np_flag = 1.
 fn np_ca_vsig(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
     ca_init();
-    if sig_parse(sig, len, SIGM_TEMPO) != 0 || sg_prim != SG_CONFIG || sg_user != 0 {
+    if sig_parse(DEC_DEP, sig, len, SIGM_TEMPO) != 0 || sg_prim != SG_CONFIG || sg_user != 0 {
         return np_rev(0x257aa23b);              // InvalidFormat()
     }
     return np_ca_vsig_c(acct20, hash32, sg_ca);

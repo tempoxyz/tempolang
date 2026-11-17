@@ -116,11 +116,14 @@ var sg_depth: u64;
 }
 
 // ConfigurableAccountSignature::decode (decode_exact) and validate_shape.
-fn sig_config(a: u64, n: u64) -> u64 {
+@total @rec(DEC_DEP) @span(a, n) fn sig_config(dep: u64, a: u64, n: u64) -> u64 {
+    if dep == 0 {
+        return SIG_E_CA;                // never: no signature nests DEC_DEP deep
+    }
     let c = pool_alloc(1);
     let save_err = codec_err;
     let save_at = codec_err_at;
-    let e = dec_field(K_STRUCT, S_CA_SIG, c, a, a + n);
+    let e = dec_field(dep - 1, K_STRUCT, S_CA_SIG, c, a, n);
     codec_err = save_err;
     codec_err_at = save_at;
     if e != 0 || rd_end != a + n {
@@ -165,23 +168,23 @@ var ca_top: [u64; 8];
 // ConfigurableAccountConfig::validate_inner(Some(account)) and the signature
 // shape checks. TODO(node/tx): validate_for_account's derived-address checks
 // for version 0 beyond AccountIsOwner, if any.
-fn ca_validate(c: u64) -> u64 {
-    let acct = po[fld(c, 0)];
+@total fn ca_validate(c: u64) -> u64 {
+    let acct = pool_span(fld(c, 0), 20);
     if is_zero(acct, 20) == 1 {
         return SIG_E_CA;
     }
     let cfg = fld(c, 1);
-    let version = pv[fld(cfg, 1)];
-    let threshold = pv[fld(cfg, 2)];
+    let version = pool_v(fld(cfg, 1));
+    let threshold = pool_v(fld(cfg, 2));
     let owners = fld(cfg, 3);
-    let no = pl[owners];
+    let no = pool_l(owners);
     if no == 0 || no > 48 || threshold == 0 {
         return SIG_E_CA;
     }
+    let ob = pool_v(owners);
     let k = 0;
     while k < no fuel 64 {
-        let o = pv[owners] + k;
-        let oa = po[fld(o, 0)];
+        let oa = pool_span(fld(wadd(ob, k), 0), 20);
         if is_zero(oa, 20) == 1 {
             return SIG_E_CA;
         }
@@ -198,15 +201,15 @@ fn ca_validate(c: u64) -> u64 {
     }
     k = 0;
     while k < no fuel 64 {
-        let o = pv[owners] + k;
-        let w = pv[fld(o, 1)];
+        let o = wadd(ob, k);
+        let w = pool_v(fld(o, 1));
         if w == 0 {
             return SIG_E_CA;
         }
-        if k > 0 && mem_cmp(po[fld(o - 1, 0)], po[fld(o, 0)], 20) != 0 {
+        if k > 0 && mem_cmp(pool_span(fld(wadd(ob, k - 1), 0), 20), pool_span(fld(o, 0), 20), 20) != 0 {
             return SIG_E_CA;   // duplicate or not ascending
         }
-        total = total + w;
+        total = wadd(total, w);
         // keep the 8 largest weights (ca_top ascending)
         if w > ca_top[0] {
             ca_top[0] = w;
@@ -226,42 +229,49 @@ fn ca_validate(c: u64) -> u64 {
     let reach = 0;
     i = 0;
     while i < 8 fuel 8 {
-        reach = reach + ca_top[i];
+        reach = wadd(reach, ca_top[i]);
         i = i + 1;
     }
     if threshold > reach {
         return SIG_E_CA;
     }
     let sigs = fld(c, 2);
-    if pl[sigs] == 0 || pl[sigs] > 8 {
+    let ns = pool_l(sigs);
+    if ns == 0 || ns > 8 {
         return SIG_E_CA;
     }
     return 0;
 }
 
 // AccountSignature::from_bytes
-fn sig_account(a: u64, n: u64) -> u64 {
+@total @rec(DEC_DEP) @span(a, n) fn sig_account(dep: u64, a: u64, n: u64) -> u64 {
+    if dep == 0 {
+        return SIG_E_CA;                // never: no signature nests DEC_DEP deep
+    }
     let t = sig_type_id(a, n);
     if t == SG_KEYCHAIN || t == SG_KEYCHAIN2 {
         return SIG_E_KCNEST;
     }
-    if t == SG_CONFIG {
-        return sig_config(a + 1, n - 1);
+    if t == SG_CONFIG && n > 0 {        // (a type byte means n >= 2)
+        return sig_config(dep - 1, a + 1, n - 1);
     }
     return sig_prim(a, n);
 }
 
 // TempoSignature::from_bytes
-fn sig_tempo(a: u64, n: u64) -> u64 {
+@total @rec(DEC_DEP) @span(a, n) fn sig_tempo(dep: u64, a: u64, n: u64) -> u64 {
+    if dep == 0 {
+        return SIG_E_CA;                // never: no signature nests DEC_DEP deep
+    }
     if n == 0 {
         return SIG_E_EMPTY;
     }
     let t = sig_type_id(a, n);
     if t == SG_KEYCHAIN || t == SG_KEYCHAIN2 {
-        if n - 1 < 20 {
+        if n < 21 {                     // n - 1 < 20
             return SIG_E_KCSHORT;
         }
-        let e = sig_account(a + 21, n - 21);
+        let e = sig_account(dep - 1, a + 21, n - 21);
         if e != 0 {
             return e;
         }
@@ -271,19 +281,22 @@ fn sig_tempo(a: u64, n: u64) -> u64 {
         sg_user = a + 1;
         return 0;
     }
-    return sig_account(a, n);
+    return sig_account(dep - 1, a, n);
 }
 
 // Parses signature bytes [a, a + n) in mode SIGM_*; on success sg_* hold it.
-fn sig_parse(a: u64, n: u64, mode: u64) -> u64 {
+@total @rec(DEC_DEP) @span(a, n) fn sig_parse(dep: u64, a: u64, n: u64, mode: u64) -> u64 {
+    if dep == 0 {
+        return SIG_E_CA;                // never: no signature nests DEC_DEP deep
+    }
     sg_off = a;
     sg_len = n;
     sg_user = 0;
     let e = 0;
     if mode == SIGM_TEMPO {
-        e = sig_tempo(a, n);
+        e = sig_tempo(dep - 1, a, n);
     } else if mode == SIGM_ACCOUNT {
-        e = sig_account(a, n);
+        e = sig_account(dep - 1, a, n);
     } else {
         e = sig_prim(a, n);
     }
@@ -291,7 +304,7 @@ fn sig_parse(a: u64, n: u64, mode: u64) -> u64 {
         return e;
     }
     sg_type = sg_prim;
-    if sg_user != 0 {
+    if sg_user != 0 && n > 0 {          // (a keychain has n >= 21)
         sg_type = load8(a);
     }
     return 0;
@@ -300,9 +313,13 @@ fn sig_parse(a: u64, n: u64, mode: u64) -> u64 {
 // Codec hook (K_SIG): nested configurable signatures re-enter sig_parse, so
 // the globals are saved around it.
 var sgs: [u64; 18];
-fn sig_check(a: u64, n: u64, mode: u64) -> u64 {
-    if sg_depth > 2 {
+@total @rec(DEC_DEP) @span(a, n) fn sig_check(dep: u64, a: u64, n: u64, mode: u64) -> u64 {
+    let d0 = sg_depth;
+    if d0 > 2 {
         return SIG_E_CA;
+    }
+    if dep == 0 {
+        return fail(RLP_E_CUSTOM, a);   // never: no signature nests DEC_DEP deep
     }
     sgs[0] = sg_type; sgs[1] = sg_prim; sgs[2] = sg_r; sgs[3] = sg_s;
     sgs[4] = sg_v; sgs[5] = sg_par; sgs[6] = sg_x; sgs[7] = sg_y;
@@ -312,9 +329,9 @@ fn sig_check(a: u64, n: u64, mode: u64) -> u64 {
     let t4 = sgs[4]; let t5 = sgs[5]; let t6 = sgs[6]; let t7 = sgs[7];
     let t8 = sgs[8]; let t9 = sgs[9]; let t10 = sgs[10]; let t11 = sgs[11];
     let t12 = sgs[12]; let t13 = sgs[13]; let t14 = sgs[14];
-    sg_depth = sg_depth + 1;
-    let e = sig_parse(a, n, mode);
-    sg_depth = sg_depth - 1;
+    sg_depth = d0 + 1;
+    let e = sig_parse(dep - 1, a, n, mode);
+    sg_depth = d0;                      // nested calls put it back to d0 + 1
     sg_type = t0; sg_prim = t1; sg_r = t2; sg_s = t3; sg_v = t4; sg_par = t5;
     sg_x = t6; sg_y = t7; sg_pre = t8; sg_wa = t9; sg_wa_len = t10; sg_user = t11;
     sg_ca = t12; sg_off = t13; sg_len = t14;

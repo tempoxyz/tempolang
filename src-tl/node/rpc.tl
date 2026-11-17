@@ -259,7 +259,7 @@ fn rs_decode(p: u64, n: u64) -> u64 {
     let ce = codec_err;
     let cf = cap_full;
     codec_err = 0;
-    let e = dec_field(K_STRUCT, S_BLOCK, root, p, p + n);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, root, p, n);
     let ok = e == 0 && rd_end == p + n;
     codec_err = ce;
     cap_full = cf;

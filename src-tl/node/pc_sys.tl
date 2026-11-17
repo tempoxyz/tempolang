@@ -885,7 +885,7 @@ var np_sv_b: u64;
 // ConfigurableAccount or, primitive, with a nonzero delegate commitment.
 fn np_sv_delegate(acct20: u64, hash32: u64, sig: u64, len: u64) -> u64 {
     ca_init();
-    if sig_parse(sig, len, SIGM_TEMPO) != 0 || sg_user == 0 || sg_prim != SG_CONFIG {
+    if sig_parse(DEC_DEP, sig, len, SIGM_TEMPO) != 0 || sg_user == 0 || sg_prim != SG_CONFIG {
         return np_rev(0x257aa23b);
     }
     let c = sg_ca;

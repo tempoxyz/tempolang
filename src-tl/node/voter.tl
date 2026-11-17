@@ -127,7 +127,6 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
     imp_advance(0);
     return 0;
 }
-@trusted("node/codec.tl's dec_field (@legacy, not checked yet)") fn vtx_dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 { return dec_field(kind, arg, i, p, lim); }
 @trusted("node/import.tl's imp_seal (@legacy, not checked yet)") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 @trusted("node/import.tl's imp_st_mark (@legacy, not checked yet)") fn vtx_imp_st_mark(i: u64) -> u64 { return imp_st_mark(i); }
 @trusted("node/import.tl's imp_header_alone (@legacy, not checked yet)") fn vtx_imp_header_alone(hdr: u64) -> u64 { return imp_header_alone(hdr); }
@@ -230,25 +229,25 @@ fn vt_evict(num: u64) -> u64 {
     return m;
 }
 
+// The n bytes at p that vt_decode reads: a slot's or the tip's buffer
+// (vt_raw[s] / vt_tip_raw, which vt_keep_slot sized to hold vt_len[s] /
+// vt_tip_len) or a caller's message buffer of n bytes.
+@trusted("p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them) or a caller's received message of n bytes; halts if [p, p + n) wraps") @span(return, n) fn vt_bytes(p: u64, n: u64) -> u64 { if n > VT_NONE - p { rt_fatal(70); } return p; }
+
 // Decodes n bytes at p into pool slot 0 and seals it (imp_hash). 0 ok,
 // RLP_E_* or U_CAP otherwise.
 fn vt_decode(p: u64, n: u64) -> u64 {
-    if n > VT_NONE - p {
-        rt_fatal(70);       // [p, p + n) wraps
-        return 0;
-    }
-    let end = wadd(p, n);   // p + n, which does not wrap
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = vtx_dec_field(K_STRUCT, S_BLOCK, 0, p, end);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, vt_bytes(p, n), n);
     if e != 0 && cap_full != 0 {
         return U_CAP;
     }
     if e != 0 {
         return e;
     }
-    if rd_end != end {
+    if rd_end != wadd(p, n) {
         return RLP_E_LENGTH;
     }
     vtx_imp_seal(0);

@@ -61,7 +61,7 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + rawlen);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
     if e != 0 {
         report(num, 8, codec_err, codec_err_at - raw);
         return 0;

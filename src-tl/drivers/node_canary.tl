@@ -37,7 +37,7 @@ fn do_canary(num: u64, rawlen: u64) -> u64 {
     codec_err = 0;
     cap_full = 0;
     enc_fault = 0;
-    let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + rawlen);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
     if e != 0 {
         n_skip = n_skip + 1;
         return 0;
@@ -60,7 +60,7 @@ fn do_canary(num: u64, rawlen: u64) -> u64 {
         pn = pn0 + 1;
         codec_err = 0;
         cap_full = 0;
-        e = dec_field(K_STRUCT, S_BLOCK, pn0, mut, mut + n);
+        e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, pn0, mut, n);
         n_mutants = n_mutants + 1;
         if e == 0 && rd_end == mut + n {
             n_accepted = n_accepted + 1;

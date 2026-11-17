@@ -2297,7 +2297,7 @@ fn pax_summary() -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(K_STRUCT, S_BLOCK, 0, p, p + len);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, p, len);
     if e != 0 || rd_end != p + len {
         return 1;
     }

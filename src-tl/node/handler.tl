@@ -1902,7 +1902,7 @@ fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
     mem_copy(rec + 1, sh_buf + 64, 20);
     let s = pv[t];
     let f = fld(s, T_SIG);
-    if sig_parse(po[f], pl[f], SIGM_TEMPO) == 0 && sg_user != 0 {
+    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO) == 0 && sg_user != 0 {
         store8(rec, 0);
     }
     if fp != 0 && pp[fld(s, T_FEE_PAYER)] != 0 {
@@ -1941,7 +1941,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     while ai0 < nau fuel 4096 {
         let au = fld(auths, ai0);
         let af = fld(au, 3);
-        if sig_parse(po[af], pl[af], SIGM_TEMPO) != 0 {
+        if sig_parse(DEC_DEP, po[af], pl[af], SIGM_TEMPO) != 0 {
             return hd_inv(74);
         }
         if sg_prim == SG_CONFIG {
@@ -2053,7 +2053,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     }
     // signature gas
     let f = fld(s, T_SIG);
-    if sig_parse(po[f], pl[f], SIGM_TEMPO) != 0 {
+    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO) != 0 {
         return hd_inv(9);
     }
     let sg = hd_prim_sig_gas();
@@ -3194,7 +3194,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     enc_field(a);
     keccak256(wb, wp, h);
     let sf = fld(ka, 1);
-    if sig_parse(po[sf], pl[sf], SIGM_ACCOUNT) != 0 {
+    if sig_parse(DEC_DEP, po[sf], pl[sf], SIGM_ACCOUNT) != 0 {
         return hd_inv(42);
     }
     hd_ka_sigty = sg_prim;

@@ -197,7 +197,7 @@ fn cd_dec_tx() -> u64 {
         pn = 1;                      // slot 0 stands for none
     }
     let t = pool_alloc(1);
-    if dec_field(K_TX, 0, t, cd_in, cd_in + n) != 0 {
+    if dec_field(DEC_DEP, K_TX, 0, t, cd_in, n) != 0 {
         return 0;
     }
     return t;
@@ -230,7 +230,7 @@ fn cd_recover() -> u64 {
         return 0;
     }
     let f = fld(pv[t], T_SIG);
-    if sig_parse(po[f], pl[f], SIGM_TEMPO) != 0 || sg_prim != SG_CONFIG || sg_user != 0 {
+    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO) != 0 || sg_prim != SG_CONFIG || sg_user != 0 {
         return 0;
     }
     let c = sg_ca;

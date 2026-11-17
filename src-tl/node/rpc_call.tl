@@ -788,7 +788,7 @@ fn rc_dec(ty: TxType, n: u64) -> u64 {
         return POOL;
     }
     codec_err = 0;
-    if dec_tx(t, rc_txb + s, rc_txb + s + n) != 0 {
+    if dec_tx(DEC_DEP, t, rc_txb + s, n) != 0 {
         return POOL;
     }
     return t;

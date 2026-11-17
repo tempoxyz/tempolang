@@ -23,7 +23,7 @@ const K_TOPT = 13;    // alloy trailing(canonical) option: 0x80 = None only when
                       // (pv = its slot). Trailing Nones are omitted.
 const K_NZU64 = 14;   // canonical nonzero u64 (NonZeroU64); arg != 0: must equal arg
 const K_ENUM = 15;    // canonical integer <= arg (u8 enums such as SignatureType)
-const K_SIG = 16;     // signature bytes checked by sig_check(off, len, arg) (sig.tl)
+const K_SIG = 16;     // signature bytes checked by sig_check(dep, off, len, arg) (sig.tl)
 
 const MAX_SCH = 64;
 const MAX_SE = 512;
@@ -44,6 +44,15 @@ var po: [u64; POOL];
 var pl: [u64; POOL];
 var pp: [u64; POOL];
 var pn: u64;
+
+// Depth budgets of the decode cycle (dec_field, dec_field_strict, dec_struct,
+// dec_listof, tempo.tl's dec_tx and sig.tl's sig_check chain, @rec) and of
+// tree_check. Callers outside the cycle pass DEC_DEP; the deepest schema
+// path (a block's Tempo tx, its key authorization's call scopes, or a
+// configurable signature's primitive signatures) is under 40 calls, so the
+// budget never runs out. TREE_DEP is 65 levels (depth > 64 fails).
+const DEC_DEP = 64;
+const TREE_DEP = 65;
 var codec_err: u64;
 var codec_err_at: u64;
 
@@ -117,9 +126,10 @@ var codec_err_at: u64;
     return e;
 }
 
-// Recursively validates the item at p (canonical headers everywhere).
-fn tree_check(p: u64, lim: u64, depth: u64) -> u64 {
-    if depth > 64 {
+// Recursively validates the item at p (canonical headers everywhere); dep
+// counts down from TREE_DEP.
+@total @rec(TREE_DEP) fn tree_check(dep: u64, p: u64, lim: u64) -> u64 {
+    if dep == 0 {
         return fail(RLP_E_CUSTOM, p);
     }
     let e = rlp_hdr(p, lim);
@@ -131,12 +141,20 @@ fn tree_check(p: u64, lim: u64, depth: u64) -> u64 {
     }
     let q = rd_off;
     let end = rd_end;
-    while q < end fuel 67108864 {
-        e = tree_check(q, end, depth + 1);
+    let t = 0;
+    while t < 67108864 fuel 67108864 {
+        if q >= end {
+            break;
+        }
+        e = tree_check(dep - 1, q, end);
         if e != 0 {
             return e;
         }
         q = rd_end;
+        t = t + 1;
+    }
+    if q < end {
+        return fail(RLP_E_CAP, q);      // over 2^26 items
     }
     rd_end = end;
     return 0;
@@ -160,8 +178,14 @@ fn tree_enc(p: u64, lim: u64) -> u64 {
 }
 
 // Decodes one field of kind/arg at p into pool slot i; sets rd_end to the
-// next position.
-fn dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
+// next position. The field lies in the n bytes at p (the old lim is p + n).
+@total @rec(DEC_DEP) @span(p, n) fn dec_field(dep: u64, kind: u64, arg: u64, i: u64, p: u64, n: u64) -> u64 {
+    if dep == 0 {
+        return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
+    }
+    if i >= POOL {
+        return fail(RLP_E_CAP, p);      // never: slots come from pool_alloc
+    }
     pk[i] = kind;
     pp[i] = 1;
     // Fast paths: the canonical short forms of the common leaves (a single
@@ -170,18 +194,18 @@ fn dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
     // result; anything else (long forms, lists, every error) goes there.
     // Lists go straight to their decoders, as the strict path sends them.
     if kind == K_STRUCT {
-        return dec_struct(arg, i, p, lim);
+        return dec_struct(dep - 1, arg, i, p, n);
     }
     if kind == K_LISTOF {
-        return dec_listof(arg, i, p, lim);
+        return dec_listof(dep - 1, arg, i, p, n);
     }
     if kind == K_TX {
-        return dec_tx(i, p, lim);
+        return dec_tx(dep - 1, i, p, n);
     }
-    if p < lim {
+    if n > 0 {
         let b = load8(p);
         if kind == K_FIX {
-            if b == 0x80 + arg && arg >= 2 && arg <= 55 && p + 1 + arg <= lim {
+            if arg >= 2 && arg <= 55 && arg < n && b == 0x80 + arg {
                 po[i] = p + 1;
                 pl[i] = arg;
                 rd_end = p + 1 + arg;
@@ -198,14 +222,14 @@ fn dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
                 rd_end = p + 1;
                 return 0;
             }
-            let n = 56;
+            let m = 56;
             if b >= 0x80 {
-                n = b - 0x80;
+                m = b - 0x80;
             }
-            let q = p + 1;
-            if n <= 55 && q + n <= lim {
+            if m <= 55 && m < n {
+                let q = p + 1;
                 let ok = 1;
-                if n == 1 && load8(q) < 0x80 {
+                if m == 1 && n > 1 && load8(p + 1) < 0x80 {
                     ok = 0;      // RLP_E_NONCANON1
                 }
                 if kind != K_BYTES {
@@ -213,7 +237,7 @@ fn dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
                     if kind == K_U64 {
                         maxb = 8;
                     }
-                    if n > maxb || (n > 0 && load8(q) == 0) {
+                    if m > maxb || (m > 0 && n > 1 && load8(p + 1) == 0) {
                         ok = 0;  // RLP_E_TOOBIG, RLP_E_LEADZERO
                     }
                 }
@@ -221,15 +245,15 @@ fn dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
                     if kind == K_U64 {
                         let v = 0;
                         let k = 0;
-                        while k < n fuel 8 {
-                            v = (v << 8) | load8(q + k);
+                        while k < m && k < 8 && k + 1 < n fuel 8 {
+                            v = (v << 8) | load8(p + 1 + k);
                             k = k + 1;
                         }
                         pv[i] = v;
                     }
                     po[i] = q;
-                    pl[i] = n;
-                    rd_end = q + n;
+                    pl[i] = m;
+                    rd_end = q + m;
                     return 0;
                 }
             }
@@ -241,7 +265,7 @@ fn dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
                 rd_end = p + 1;
                 return 0;
             }
-            if b == 0x80 + arg && arg >= 2 && arg <= 55 && p + 1 + arg <= lim {
+            if arg >= 2 && arg <= 55 && arg < n && b == 0x80 + arg {
                 po[i] = p + 1;
                 pl[i] = arg;
                 rd_end = p + 1 + arg;
@@ -249,12 +273,19 @@ fn dec_field(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
             }
         }
     }
-    return dec_field_strict(kind, arg, i, p, lim);
+    return dec_field_strict(dep - 1, kind, arg, i, p, n);
 }
 
 // dec_field without its fast paths: every kind through the strict decoder
 // (drivers/node_dec_fast.tl checks the fast paths against it).
-fn dec_field_strict(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
+@total @rec(DEC_DEP) @span(p, n) fn dec_field_strict(dep: u64, kind: u64, arg: u64, i: u64, p: u64, n: u64) -> u64 {
+    if dep == 0 {
+        return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
+    }
+    if i >= POOL {
+        return fail(RLP_E_CAP, p);      // never: slots come from pool_alloc
+    }
+    let lim = p + n;
     pk[i] = kind;
     pp[i] = 1;
     let e = 0;
@@ -280,30 +311,34 @@ fn dec_field_strict(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
             }
         }
     } else if kind == K_STRUCT {
-        return dec_struct(arg, i, p, lim);
+        return dec_struct(dep - 1, arg, i, p, n);
     } else if kind == K_OPTSTRUCT {
-        if p < lim && load8(p) == 0x80 {
+        if n > 0 && load8(p) == 0x80 {
             pp[i] = 0;
             rd_end = p + 1;
             return 0;
         }
-        return dec_struct(arg, i, p, lim);
+        return dec_struct(dep - 1, arg, i, p, n);
     } else if kind == K_MAYBELIST {
-        if p < lim && load8(p) >= 0xc0 {
-            return dec_struct(arg, i, p, lim);
+        if n > 0 && load8(p) >= 0xc0 {
+            return dec_struct(dep - 1, arg, i, p, n);
         }
         pp[i] = 0;
         rd_end = p;
         return 0;
     } else if kind == K_LISTOF {
-        return dec_listof(arg, i, p, lim);
+        return dec_listof(dep - 1, arg, i, p, n);
     } else if kind == K_TREE {
-        e = tree_check(p, lim, 0);
+        e = tree_check(TREE_DEP, p, lim);
         po[i] = p;
-        pl[i] = rd_end - p;
+        let r = rd_end;
+        pl[i] = 0;
+        if r >= p {
+            pl[i] = r - p;
+        }
         return e;
     } else if kind == K_TX {
-        return dec_tx(i, p, lim);
+        return dec_tx(dep - 1, i, p, n);
     } else if kind == K_NZU64 {
         e = rlp_u64(p, lim);
         pv[i] = rd_val;
@@ -322,22 +357,37 @@ fn dec_field_strict(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
             let so = rd_off;
             let sl = rd_len;
             let se = rd_end;
-            e = sig_check(so, sl, arg);
+            if so < p || se < p {
+                return fail(RLP_E_CUSTOM, p);   // never: rlp_str's payload is in [p, lim)
+            }
+            let o = so - p;                     // the payload as offsets [o, eo) from p
+            let eo = se - p;
+            if eo > n || o > eo {
+                return fail(RLP_E_CUSTOM, p);   // never, as above
+            }
+            e = sig_check(dep - 1, p + o, eo - o, arg);
             rd_off = so;
             rd_len = sl;
             rd_end = se;
         }
     } else if kind == K_TOPT {
-        if p < lim && load8(p) == 0x80 && p + 1 < lim {
+        if n > 1 && load8(p) == 0x80 {
             pp[i] = 0;
             rd_end = p + 1;
             return 0;
         }
         let c = pool_alloc(1);
-        if c == POOL {
+        if c >= POOL {
             return fail(RLP_E_CAP, p);
         }
-        e = dec_field(se_kind[sch_start[arg]], se_arg[sch_start[arg]], c, p, lim);
+        if arg >= MAX_SCH {
+            return fail(RLP_E_CUSTOM, p);   // never: schema ids come from sch_new
+        }
+        let f0 = sch_start[arg];
+        if f0 >= MAX_SE {
+            return fail(RLP_E_CUSTOM, p);
+        }
+        e = dec_field(dep - 1, se_kind[f0], se_arg[f0], c, p, n);
         pk[i] = K_TOPT;
         pv[i] = c;
         pp[i] = 1;
@@ -354,24 +404,35 @@ fn dec_field_strict(kind: u64, arg: u64, i: u64, p: u64, lim: u64) -> u64 {
 }
 
 // A list against schema sc into pool slot i (children allocated in the pool).
-fn dec_struct(sc: u64, i: u64, p: u64, lim: u64) -> u64 {
-    let e = rlp_list(p, lim);
+@total @rec(DEC_DEP) @span(p, n) fn dec_struct(dep: u64, sc: u64, i: u64, p: u64, n: u64) -> u64 {
+    if dep == 0 {
+        return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
+    }
+    let e = rlp_list(p, p + n);
     if e != 0 {
         return fail(e, p);
     }
     let end = rd_end;
     let q = rd_off;
+    if q < p || end < p {
+        return fail(RLP_E_CUSTOM, p);   // never: rlp_list's payload is in [p, p + n)
+    }
+    let qo = q - p;                     // the payload as offsets [qo, eo) from p
+    let eo = end - p;
+    if eo > n || qo > eo {
+        return fail(RLP_E_CUSTOM, p);   // never, as above
+    }
     if sc >= MAX_SCH {
         return fail(RLP_E_CUSTOM, p);   // never: schema ids come from sch_new
     }
     if i >= POOL {
         return fail(RLP_E_CAP, p);      // never: slots come from pool_alloc
     }
-    let n = sch_n[sc];
-    if n > 256 {
+    let nf = sch_n[sc];
+    if nf > 256 {
         return fail(RLP_E_CUSTOM, p);   // never: no schema has 256 fields
     }
-    let c = pool_alloc(n);
+    let c = pool_alloc(nf);
     if c >= POOL {
         return fail(RLP_E_CAP, p);
     }
@@ -384,8 +445,8 @@ fn dec_struct(sc: u64, i: u64, p: u64, lim: u64) -> u64 {
     }
     let min = sch_min[sc];
     let k = 0;
-    while k < n fuel 256 {
-        if q == end && k >= min {
+    while k < nf fuel 256 {
+        if qo == eo && k >= min {
             break;
         }
         let bk = base + k;
@@ -396,70 +457,109 @@ fn dec_struct(sc: u64, i: u64, p: u64, lim: u64) -> u64 {
         let arg = se_arg[bk];
         let s = c + k;
         if s >= POOL {
-            return fail(RLP_E_CAP, p);  // never: pool_alloc(n) reserved c .. c + n
+            return fail(RLP_E_CAP, p);  // never: pool_alloc(nf) reserved c .. c + nf
         }
-        // dec_field's K_FIX fast path, inline (hashes, addresses)
-        if kind == K_FIX && arg >= 2 && arg <= 55 && q < end && arg < end - q && load8(q) == 0x80 + arg {
+        // dec_field's K_FIX fast path, inline (hashes, addresses); eo <= n
+        if kind == K_FIX && arg >= 2 && arg <= 55 && qo < eo && qo < n && arg < eo - qo && load8(p + qo) == 0x80 + arg {
             pk[s] = K_FIX;
             pp[s] = 1;
-            po[s] = q + 1;
+            po[s] = p + qo + 1;
             pl[s] = arg;
-            q = q + 1 + arg;
+            qo = qo + 1 + arg;
         } else {
-            e = dec_field(kind, arg, s, q, end);
+            if qo > eo {
+                return fail(RLP_E_CUSTOM, p);   // never: each field ends inside [qo, eo)
+            }
+            e = dec_field(dep - 1, kind, arg, s, p + qo, eo - qo);
             if e != 0 {
                 return e;
             }
-            q = rd_end;
+            let r = rd_end;
+            if r < p {
+                return fail(RLP_E_CUSTOM, p);   // never: dec_field ends inside its span
+            }
+            qo = r - p;
         }
         k = k + 1;
     }
-    if q != end {
-        return fail(RLP_E_LENGTH, q);
+    if qo != eo {
+        return fail(RLP_E_LENGTH, wadd(p, qo));
     }
     pl[i] = k;
     rd_end = end;
     return 0;
 }
 
-fn dec_listof(sc: u64, i: u64, p: u64, lim: u64) -> u64 {
-    let e = rlp_list(p, lim);
+@total @rec(DEC_DEP) @span(p, n) fn dec_listof(dep: u64, sc: u64, i: u64, p: u64, n: u64) -> u64 {
+    if dep == 0 {
+        return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
+    }
+    if i >= POOL {
+        return fail(RLP_E_CAP, p);      // never: slots come from pool_alloc
+    }
+    let e = rlp_list(p, p + n);
     if e != 0 {
         return fail(e, p);
     }
     let end = rd_end;
     let q = rd_off;
-    let kind = se_kind[sch_start[sc]];
-    let arg = se_arg[sch_start[sc]];
+    if q < p || end < p {
+        return fail(RLP_E_CUSTOM, p);   // never: rlp_list's payload is in [p, p + n)
+    }
+    let qo = q - p;                     // the payload as offsets [qo, eo) from p
+    let eo = end - p;
+    if eo > n || qo > eo {
+        return fail(RLP_E_CUSTOM, p);   // never, as above
+    }
+    if sc >= MAX_SCH {
+        return fail(RLP_E_CUSTOM, p);   // never: schema ids come from sch_new
+    }
+    let f0 = sch_start[sc];
+    if f0 >= MAX_SE {
+        return fail(RLP_E_CUSTOM, p);
+    }
+    let kind = se_kind[f0];
+    let arg = se_arg[f0];
     // Count the items first so the children are contiguous.
-    let n = 0;
-    while q < end fuel 67108864 {
+    let cnt = 0;
+    while cnt < 67108864 fuel 67108864 {
+        if q >= end {
+            break;
+        }
         e = rlp_hdr(q, end);
         if e != 0 {
             return fail(e, q);
         }
         q = rd_end;
-        n = n + 1;
+        cnt = cnt + 1;
     }
-    let c = pool_alloc(n);
-    if c == POOL {
+    if q < end {
+        return fail(RLP_E_CAP, q);      // over 2^26 items
+    }
+    let c = pool_alloc(cnt);
+    if c >= POOL {
         return fail(RLP_E_CAP, p);
     }
     pk[i] = K_LISTOF;
     pv[i] = c;
     po[i] = sc;
-    pl[i] = n;
+    pl[i] = cnt;
     pp[i] = 1;
-    q = p;
-    rlp_list(p, lim);
-    q = rd_off;
     let k = 0;
-    while k < n fuel 67108864 {
-        e = dec_field(kind, arg, c + k, q, end);
+    while k < cnt fuel 67108864 {
+        let s = c + k;
+        if s >= POOL || qo > eo {
+            return fail(RLP_E_CAP, p);  // never: pool_alloc(cnt) reserved c .. c + cnt
+        }
+        e = dec_field(dep - 1, kind, arg, s, p + qo, eo - qo);
         if e != 0 {
             return e;
         }
-        q = rd_end;
+        let r = rd_end;
+        if r < p {
+            return fail(RLP_E_CUSTOM, p);   // never: dec_field ends inside its span
+        }
+        qo = r - p;
         k = k + 1;
     }
     rd_end = end;

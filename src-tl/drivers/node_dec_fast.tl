@@ -47,14 +47,14 @@ fn df_check(k: u64, lim: u64) -> u64 {
     codec_err = 0;
     codec_err_at = 0;
     rd_end = DF_SENT;
-    let e1 = dec_field(kind, arg, 1, df_buf, df_buf + lim);
+    let e1 = dec_field(DEC_DEP, kind, arg, 1, df_buf, lim);
     let c1 = codec_err;
     let a1 = codec_err_at;
     let r1 = rd_end;
     codec_err = 0;
     codec_err_at = 0;
     rd_end = DF_SENT;
-    let e2 = dec_field_strict(kind, arg, 2, df_buf, df_buf + lim);
+    let e2 = dec_field_strict(DEC_DEP, kind, arg, 2, df_buf, lim);
     df_checks = df_checks + 1;
     let ok = 1;
     if e1 != e2 || c1 != codec_err || a1 != codec_err_at {

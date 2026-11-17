@@ -152,7 +152,7 @@ fn do_tx(t: u64, k: u64) -> u64 {
     let ss = sh_s;
     if ty == TxType.Tempo {
         let f = fld(s, T_SIG);
-        e = sig_parse(po[f], pl[f], SIGM_TEMPO);
+        e = sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO);
         if e != 0 {
             put_slbl(12);
             put(' ');
@@ -245,7 +245,7 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(K_STRUCT, S_BLOCK, 0, raw, raw + rawlen);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
     if e != 0 || rd_end != raw + rawlen {
         n_bad_blocks = n_bad_blocks + 1;
         put_slbl(12);

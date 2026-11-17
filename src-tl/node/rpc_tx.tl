@@ -220,7 +220,7 @@ fn rx_prim_json() -> u64 {
 // Signature bytes [a, a + n) in mode SIGM_* as serde writes them; with_kid:
 // a keychain's keyId is rx_buf + 128 when rx_kid_ok (else null).
 fn rx_sig_json(a: u64, n: u64, mode: u64, with_kid: u64) -> u64 {
-    let e = sig_parse(a, n, mode);
+    let e = sig_parse(DEC_DEP, a, n, mode);
     if e != 0 {
         return rj_null();
     }
@@ -265,7 +265,7 @@ fn rx_keyid(t: u64) -> u64 {
     if tx_sighash(t, rx_buf) != 0 {
         return 0;
     }
-    if sig_parse(po[f], pl[f], SIGM_TEMPO) != 0 || sg_user == 0 {
+    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO) != 0 || sg_user == 0 {
         return 0;
     }
     let h = rx_buf;
