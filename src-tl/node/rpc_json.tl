@@ -523,9 +523,12 @@ var rj_lfalse: [u8; 8] = "false";
 
 // In the object spanning o..oe, the value of key k (a literal): sets
 // rq_vo/rq_vn (the raw value span; for a string, quotes included) and
-// returns 1, or 0 when absent or malformed.
+// returns 1, or 0 when absent or malformed. rq_voff: the value's offset
+// in the object (rq_vo - o), for checked callers that pass the value on as
+// a sub-span of the object's.
 var rq_vo: u64;
 var rq_vn: u64;
+var rq_voff: u64;
 @span(b, n) @pre(n <= 268435456) fn rq_get_i(b: u64, n: u64, k: u64) -> u64 {
     let p = rq_ws_i(b, n, 0);
     if p >= n || load8(b + p) != '{' {
@@ -563,6 +566,7 @@ var rq_vn: u64;
         if hit == 1 {
             rq_vo = rq_at(b, vs);
             rq_vn = ve - vs;
+            rq_voff = vs;
             return 1;
         }
         p = rq_ws_i(b, n, ve);

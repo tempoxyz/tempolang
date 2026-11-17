@@ -1612,8 +1612,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
 | `src-tl/exec/par_ahead.tl` | `pax_fork` | fork(2): the child's pid, 0 in the child |
 | `src-tl/exec/par_ahead.tl` | `pax_clonep` | clone(2) CLONE_PARENT   SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it |
-| `src-tl/exec/par_ahead.tl` | `pax_getpid` | getpid(2) |
-| `src-tl/exec/par_ahead.tl` | `pax_pdeath` | import.tl's imp_pdeath: PR_SET_PDEATHSIG SIGKILL, exiting when pp is no longer the parent |
 | `src-tl/exec/par_ahead.tl` | `pax_kill` | kill(2) SIGKILL of pid |
 | `src-tl/exec/par_ahead.tl` | `pax_reap` | kill(2) SIGKILL of pid, then wait4(2) into import.tl's imp_px_st, retried on EINTR |
 | `src-tl/exec/par_ahead.tl` | `pax_dead` | import.tl's imp_px_dead: wait4(2) WNOHANG on worker w |
@@ -2033,6 +2031,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
 | `src-tl/node/hex.tl` | `nd_mmap_shared` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes |
+| `src-tl/node/hex.tl` | `nd_getpid` | getpid(2): no memory argument |
+| `src-tl/node/hex.tl` | `nd_getppid` | getppid(2): no memory argument |
+| `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
+| `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
 | `src-tl/node/import.tl` | `cr_slowdown` | nanosleep of a 2 ms timespec in cr_sl |
 | `src-tl/node/import.tl` | `cr_self` | raw store of the event count of slot s < CR_SLOTS of the trace map cr_init made |
 | `src-tl/node/import.tl` | `cr_ev` | appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ |
@@ -2083,7 +2085,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
-| `src-tl/node/rpc.tl` | `rs_rec` | callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem |
 | `src-tl/node/rpc_call.tl` | `rc_al_at` | rc_al_a is 0 or the 32 * RC_ALMAX-byte block rc init allocated (its only assignment); halts on 0 and on i >= RC_ALMAX |
 | `src-tl/node/rpc_fee.tl` | `rf_inv` | rpc.tl rpc_inv: writes the -32602 invalid-params error |
 | `src-tl/node/rpc_fee.tl` | `rf_fail` | rpc.tl rpc_fail with one of the NUL-terminated message arrays named here (rm_badpct, rm_beyond, rm_nohdr, rm_blocknf of this file, rpc.tl's rm_badrange); any other id halts |
@@ -2095,7 +2096,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_fee.tl` | `rf_p_hash` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; i >= rpc_np halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_e_pct` | rq_elems' element i of the last rf_p_elems: rq_eo[i] holds rq_en[i] bytes for i < rf_nel <= 64; past it halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_sel0` | rpc.tl rpc_sel0: reads param 0; rpc_np == 0 halts (checked here) |
-| `src-tl/node/rpc_fee.tl` | `rf_slot` | rpc.tl rs_slot: the ring slot of block n or RS_NONE |
 | `src-tl/node/rpc_fee.tl` | `rf_open` | rpc.tl rpc_open: decodes slot s's block (RS_NONE answers 0) into rpc_rec/rpc_root |
 | `src-tl/node/rpc_fee.tl` | `rf_basefee` | rpc.tl rpc_basefee: the open block's base fee |
 | `src-tl/node/rpc_fee.tl` | `rf_ts_now` | rpc.tl rpc_ts: the open block's timestamp |
@@ -2112,14 +2112,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
+| `src-tl/node/rpc_leaf.tl` | `rs_rec` | callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem |
 | `src-tl/node/spv.tl` | `spv_nanosleep` | nanosleep (35) on spv_ts, this file's 16-byte timespec |
-| `src-tl/node/spv.tl` | `spv_getpid` | getpid (39): no memory argument |
 | `src-tl/node/spv.tl` | `spv_fork` | fork (57): no memory argument; the child runs spv_child |
 | `src-tl/node/spv.tl` | `spv_yield` | sched_yield (24): no memory argument |
-| `src-tl/node/spv.tl` | `spv_getppid` | getppid (110): no memory argument |
 | `src-tl/node/spv.tl` | `spv_exit_group` | exit_group (231): no memory argument, does not return |
 | `src-tl/node/spv.tl` | `spvl_spv_env` | node/val_rpc.tl's spv_env (@legacy, not checked yet) |
-| `src-tl/node/spv.tl` | `spvl_spv_mmap` | node/val_rpc.tl's spv_mmap (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_cg` | node/val_rpc.tl's spv_cg (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_rput` | node/val_rpc.tl's spv_rput (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_rget` | node/val_rpc.tl's spv_rget (@legacy, not checked yet) |
@@ -2128,9 +2126,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/spv.tl` | `spvl_ovl_ws_apply` | node/state_full.tl's ovl_ws_apply (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_state_par_settle` | node/state_full.tl's state_par_settle (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_ovl_mirror_init` | node/state_full.tl's ovl_mirror_init (@legacy, not checked yet) |
-| `src-tl/node/spv.tl` | `spvl_ovl_mirror2` | node/state_full.tl's ovl_mirror2 (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_rfr_start` | node/rpc_workers.tl's rfr_start (@legacy, not checked yet) |
-| `src-tl/node/spv.tl` | `spvl_imp_pdeath` | node/import.tl's imp_pdeath (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spv_ctlp` | spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with spv_mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_sbp` | spv_sb is 0 or the SPV_SB-byte nd_mmap mapping spv_start made (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_ehp` | spv_eh is 0 or the SPV_EH-byte arena block spv_start allocated (its only assignment; the arena never frees); halts on 0 |
@@ -2152,8 +2148,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_imp_now_ms` | node/import.tl's imp_now_ms (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_imp_now_us` | node/import.tl's imp_now_us (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_px_summary` | node/import.tl's imp_px_summary (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_st_summary` | node/import.tl's imp_st_summary (@legacy, not checked yet) |
@@ -2174,7 +2168,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_prestate_slot` | node/state_full.tl's prestate_slot in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_dispatch` | node/propose.tl's rcw_dispatch (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_start` | node/propose.tl's rcw_start (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_sn_init` | node/snap.tl's sn_init (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_snap_write` | node/snap.tl's snap_write (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_state_root` | store/state.tl's state_root in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_state_sload` | store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
@@ -2185,6 +2178,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
+| `src-tl/node/val_rpc.tl` | `spv_mmap` | mmap(2), shared anonymous (MAP_NORESERVE) n bytes; 0 when the mapping fails |
 | `src-tl/node/vectors.tl` | `vec_read` | read(2) from stdin into inb[off..IN_CAP); halts unless off <= IN_CAP |
 | `src-tl/node/vectors.tl` | `get_hex` | decodes the hex at ip into dst with raw stores, at most cap bytes; callers pass dst's length |
 | `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
@@ -2199,7 +2193,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_imp_header_parent` | node/import.tl's imp_header_parent (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_body` | node/import.tl's imp_body (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_imp_px_clk` | node/import.tl's imp_px_clk (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_enc_tx_2718` | node/tempo.tl's enc_tx_2718 (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_rcw_state` | node/propose.tl's rcw_state (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_if_bh_put` | node/iface.tl's if_bh_put (@legacy, not checked yet) |
@@ -2241,8 +2234,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_at` | address inside a span of n bytes; @pre and a halting check keep i within it |
 | `src-tl/node/vpx.tl` | `vpx_mmap` | mmap (tl's builtin) of n private bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_alloc` | arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init) |
-| `src-tl/node/vpx.tl` | `vpx_getpid` | getpid(2) |
-| `src-tl/node/vpx.tl` | `vpx_getppid` | getppid(2) |
 | `src-tl/node/vpx.tl` | `vpx_fork` | fork(2): 0 in the child, the child's pid (or -errno) in the parent |
 | `src-tl/node/vpx.tl` | `vpx_exit` | exit(2) of this process with status c: does not return |
 | `src-tl/node/vpx.tl` | `vpx_yield` | sched_yield(2) |
@@ -2260,9 +2251,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpl_state_par_settle` | node/state_full.tl's state_par_settle (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_sf_ml_op` | node/state_full.tl's sf_ml_op (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_pdone` | node/import.tl's imp_px_pdone (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_imp_pdeath` | node/import.tl's imp_pdeath (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_imp_now_ms` | node/import.tl's imp_now_ms (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_imp_now_us` | node/import.tl's imp_now_us (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_hot` | node/import.tl's imp_px_hot (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_fld` | node/codec.tl's fld (@legacy, not checked yet) |

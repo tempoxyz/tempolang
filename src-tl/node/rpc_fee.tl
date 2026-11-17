@@ -628,7 +628,6 @@ var rf_nel: u64;               // rf_p_elems: the element count rq_eo/rq_en hold
     if rpc_np < 1 { rt_fatal(99); return 0; }
     return rpc_sel0(by_hash);
 }
-@trusted("rpc.tl rs_slot: the ring slot of block n or RS_NONE") fn rf_slot(n: u64) -> u64 { return rs_slot(n); }
 @trusted("rpc.tl rpc_open: decodes slot s's block (RS_NONE answers 0) into rpc_rec/rpc_root") fn rf_open(s: u64) -> u64 {
     if s == RS_NONE { return 0; }
     return rpc_open(s);
@@ -786,7 +785,7 @@ fn m_fee_history() -> u64 {
     }
     // pending reads as latest
     if rpc_sel_pend == 1 && rs_have == 1 {
-        s0 = rf_slot(rs_head);
+        s0 = rs_slot(rs_head);
     }
     let has_p = 0;
     rf_np = 0;
@@ -859,7 +858,7 @@ fn m_fee_history() -> u64 {
     // the headers, all held
     let i = 0;
     while i < cnt fuel RF_MAXB {
-        let s = rf_slot(start + i);
+        let s = rs_slot(start + i);
         if s == RS_NONE {
             return rf_fail(32602, RF_M_BADRANGE);
         }
@@ -939,7 +938,7 @@ fn m_fee_history() -> u64 {
     let cached = 0;
     if rs_head < start + RF_CACHE {
         rs_pool_mark();
-        if rf_open(rf_slot(rs_head)) == 1 {
+        if rf_open(rs_slot(rs_head)) == 1 {
             let now = rf_now_s();
             let ts = rf_ts_now();
             if ts > RF_U64_MAX - RF_LIVE_S {
@@ -973,7 +972,7 @@ fn m_fee_history() -> u64 {
             i = 0;
             while i < cnt fuel RF_MAXB {
                 rs_pool_mark();
-                if rf_open(rf_slot(start + i)) == 1 {
+                if rf_open(rs_slot(start + i)) == 1 {
                     rf_rewards(rf_bf[i]);
                 }
                 rs_pool_release();
