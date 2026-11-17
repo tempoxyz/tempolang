@@ -117,7 +117,7 @@ pub const TIP403_REGISTRY: Table = Table {
     states: &[
         ("policy_id_counter", StateKind::Scalar, [Ty::U256, Ty::U256], false),
         ("policy_type", StateKind::Map1, [Ty::U64, Ty::U256], false),
-        ("policy_admin", StateKind::Map2, [Ty::U64, Ty::Address], false),
+        ("policy_admin", StateKind::Map1, [Ty::U64, Ty::U256], false),
         ("policy_set", StateKind::Map2, [Ty::U64, Ty::Address], false),
         ("compound_sender", StateKind::Map1, [Ty::U64, Ty::U256], false),
         ("compound_recipient", StateKind::Map1, [Ty::U64, Ty::U256], false),
@@ -128,6 +128,7 @@ pub const TIP403_REGISTRY: Table = Table {
         ("recv_token_filter_id", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("recv_token_filter_type", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("recv_recovery_mode", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("recv_recovery_address", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("binding_policy_id", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("binding_is_set", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("is_virtual", StateKind::Map1, [Ty::Address, Ty::U256], true),
@@ -155,11 +156,13 @@ pub const NONCE: Table = Table {
         ("expiring_nonce_seen", StateKind::Map1, [Ty::Bytes32, Ty::U256], false),
         ("expiring_nonce_ring", StateKind::Map1, [Ty::U64, Ty::U256], false),
         ("expiring_nonce_ring_ptr", StateKind::Scalar, [Ty::U256, Ty::U256], false),
+        ("nonce_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
         ("block_timestamp", StateKind::Scalar, [Ty::U256, Ty::U256], true),
     ],
     ops: &[
         ("increment_nonce", &[Ty::Address, Ty::Bytes32]),
         ("check_and_mark_expiring_nonce", &[Ty::Bytes32, Ty::U256, Ty::U64]),
+        ("get_nonce", &[Ty::Address, Ty::Bytes32]),
     ],
 };
 

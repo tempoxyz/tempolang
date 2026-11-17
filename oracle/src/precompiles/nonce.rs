@@ -26,7 +26,7 @@ use crate::word::U256 as TlU256;
 use alloy_primitives::{Address, B256, U256};
 use tempo_precompiles::{
     NONCE_PRECOMPILE_ADDRESS,
-    nonce::{NonceManager, slots},
+    nonce::{INonce, NonceManager, slots},
     storage::{StorageCtx, hashmap::HashMapStorageProvider},
 };
 
@@ -59,6 +59,8 @@ pub struct Nonce {
     pub storage: HashMapStorageProvider,
     pub u: Universe,
     pub now: u64,
+    /// The ghost cell nonce_out: what the last get_nonce returned.
+    pub out: u64,
 }
 
 impl Nonce {
@@ -67,7 +69,7 @@ impl Nonce {
         let now = T0 + seed % 4096;
         storage.set_timestamp(U256::from(now));
         StorageCtx::enter(&mut storage, || NonceManager::new().initialize()).expect("initialize");
-        Nonce { storage, u: universe(), now }
+        Nonce { storage, u: universe(), now, out: 0 }
     }
 }
 
@@ -99,7 +101,14 @@ impl Harness for Nonce {
 
     fn read(&mut self, prog: &Program, cells: &[Cell]) -> Vec<TlU256> {
         StorageCtx::enter(&mut self.storage, || {
-            cells.iter().map(|c| cell(&prog.states[c.0 as usize].name, c.1, c.2)).collect()
+            let out = self.out;
+            cells
+                .iter()
+                .map(|c| match prog.states[c.0 as usize].name.as_str() {
+                    "nonce_out" => u(out),
+                    n => cell(n, c.1, c.2),
+                })
+                .collect()
         })
     }
 
@@ -150,6 +159,18 @@ impl Harness for Nonce {
     }
 
     fn call(&mut self, name: &str, a: &[TlU256]) -> Res {
+        if name == "get_nonce" {
+            let mut got = 0;
+            let (acct, key) = (tl_addr(a[0]), from_tl(a[1]));
+            let r = call_ref(&mut self.storage, || {
+                got = NonceManager::new().get_nonce(INonce::getNonceCall { account: acct, nonceKey: key })?;
+                Ok(())
+            });
+            if r.is_ok() {
+                self.out = got;
+            }
+            return r;
+        }
         let name = name.to_string();
         let a = a.to_vec();
         call_ref(&mut self.storage, move || {

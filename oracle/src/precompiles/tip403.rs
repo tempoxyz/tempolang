@@ -9,9 +9,10 @@
 //!
 //! - policy_id_counter: the stored counter (0 until the first create);
 //! - policy_type[id], compound_*[id]: policy_records[id] (base, compound);
-//! - policy_admin[id][a]: base.admin == a for a policy that exists
-//!   (2 <= id < max(counter, 2)); tl keeps the admin as this relation;
-//! - receive_policies[a].config fields; token_transfer_policies[token].
+//! - policy_type[id], policy_admin[id]: the packed base word (type byte 0,
+//!   admin bytes 1..21);
+//! - receive_policies[a]: the packed config word's fields and
+//!   recv_recovery_address, the word after it; token_transfer_policies[token].
 //!
 //! Externs come from the reference: is_virtual (TempoAddressExt),
 //! invalid_recovery_authority (is_precompile at the fork, or virtual, as
@@ -171,10 +172,7 @@ pub fn cell(name: &str, k0: TlU256, k1: TlU256, counter: u64) -> TlU256 {
     match name {
         "policy_id_counter" => u(counter),
         "policy_type" => w(field(base(), 0, 1)),
-        "policy_admin" => {
-            let exists = id >= U256::from(2) && id < U256::from(counter.max(2));
-            tl_bool(exists && field(base(), 1, 20) == from_tl(k1))
-        }
+        "policy_admin" => w(field(base(), 1, 20)),
         "policy_set" => w(field(sload(REG, mslot(from_tl(k1), mslot(id, slots::POLICY_SET))), 0, 1)),
         "compound_sender" => compound(0),
         "compound_recipient" => compound(8),
@@ -187,6 +185,11 @@ pub fn cell(name: &str, k0: TlU256, k1: TlU256, counter: u64) -> TlU256 {
         "recv_token_filter_id" => recv(10, 8),
         "recv_token_filter_type" => recv(18, 1),
         "recv_recovery_mode" => recv(19, 1),
+        "recv_recovery_address" => w(field(
+            sload(REG, mslot(U256::from_be_slice(tl_addr(k0).as_slice()), slots::RECEIVE_POLICIES) + U256::ONE),
+            0,
+            20,
+        )),
         // TokenTransferPolicy, packed: policy_id(8) is_set(1).
         "binding_policy_id" => w(field(binding_word(tl_addr(k0)), 0, 8)),
         "binding_is_set" => w(field(binding_word(tl_addr(k0)), 8, 1)),

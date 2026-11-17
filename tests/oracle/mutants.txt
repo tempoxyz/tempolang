@@ -30,7 +30,7 @@ source|fm-two-hop-strict-first-leg|examples/fees.tl|fee_manager-T15-1|          
 source|fm-rebalance-strict-fm-balance|examples/fees.tl|fee_manager-T15-1|    require amount_out <= fm_balance[user_token] else InsufficientBalance;|    require amount_out < fm_balance[user_token] else InsufficientBalance;
 source|fm-rebalance-strict-max-out|examples/fees.tl|fee_manager-T15-1|    require amount_out <= MAX_REBALANCE_OUT else UnderOverflow;|    require amount_out < MAX_REBALANCE_OUT else UnderOverflow;
 source|fm-burn-no-reserved-check|examples/fees.tl|fee_manager-T15-1|    require !reserved_recipient[to] else AddressReserved;|
-source|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require policy_admin[policy_id][sender] else Unauthorized;|
+source|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require policy_admin[policy_id] == sender else Unauthorized;|
 source|r-create-type-lt|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require requested_type <= BLACKLIST else IncompatiblePolicyType;|    require requested_type < BLACKLIST else IncompatiblePolicyType;
 source|r-binding-no-set|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    binding_is_set[token] = true;|
 source|r-whitelist-no-remove|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|        policy_set[policy_id][account] = false;|
@@ -174,7 +174,7 @@ native|zv-attested-jcc|examples/precompiles/zone_verifier.tl|zone_verifier-T15|v
 # against tl-ref must catch.
 live|fm-post-tx-credits-payer|examples/fees.tl|-|        collected_fees[beneficiary][fee_token] += actual_spending;|        collected_fees[fee_payer][fee_token] += actual_spending;
 live|fm-burn-no-supply-debit|examples/fees.tl|-|    lp_supply[pool] -= liquidity;|
-live|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|-|    require policy_admin[policy_id][sender] else Unauthorized;|
+live|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|-|    require policy_admin[policy_id] == sender else Unauthorized;|
 live|r-binding-no-set|examples/precompiles/tip403_registry.tl|-|    binding_is_set[token] = true;|
 live|n-no-key-check|examples/precompiles/nonce.tl|-|    require nonce_key != 0 else InvalidNonceKey;|
 live|n-expiry-lt|examples/precompiles/nonce.tl|-|    require valid_before - block_timestamp <= MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;|    require valid_before - block_timestamp < MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;

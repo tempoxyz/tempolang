@@ -8468,7 +8468,7 @@ before it exists, members removed from a whitelist and a blacklist, a
 compound policy naming the next id. Equivalent: `<=` on lines 98, 113 and
 141 (at counter 2 both branches write policy 2 and leave the counter at 3).
 tip403_registry-T15-2's pre-T2 record (ENV legacy, type 255) catches
-lines 176 and 191 dropped or naming the next error.
+lines 175 and 190 dropped or naming the next error.
 
 **validator_config** (caught 111/113): unreachable: line 86's require naming
 ValidatorNotFound (validator_count at 2^64 - 1: the shim resets genesis at
