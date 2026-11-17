@@ -588,7 +588,7 @@ fn imp_body(blk: u64) -> u64 {
         }
     } else {
         enc_init();
-        enc_field(om);
+        enc_field(DEC_DEP, om);
         keccak256(wb, wp, imp_tmp);
         if mem_eq(imp_tmp, po[fld(inner, I_OMMERS)], 32) == 0 {
             return E_OMMERS_BODY;
@@ -1475,7 +1475,7 @@ fn imp_is_payment(t: u64, hf: u64) -> u64 {
         let ka = fld(c, T_KEYAUTH);
         if pp[ka] == 1 {
             enc_init();
-            enc_field(ka);
+            enc_field(DEC_DEP, ka);
             if wp > KEY_AUTH_MAX_RLP {
                 return 0;
             }

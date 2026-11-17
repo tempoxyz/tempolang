@@ -68,7 +68,7 @@ fn eb_check(s: u64, form: u64) -> u64 {
     if form == 1 {
         enc_tx_2718(s);
     } else {
-        enc_field(s);
+        enc_field(DEC_DEP, s);
     }
     let n = wp;
     mem_copy(eb_old, wb, n);
@@ -83,7 +83,7 @@ fn eb_check(s: u64, form: u64) -> u64 {
     if wp != n || mem_eq(wb, eb_old, n) == 0 {
         ok = 0;
     }
-    if form == 0 && enc_len(s) != n {
+    if form == 0 && enc_len(DEC_DEP, s) != n {
         ok = 0;
     }
     if ok == 0 {
@@ -256,7 +256,7 @@ fn eb_trees() -> u64 {
         pn = 1;
         let l = eb_wrap(eb_wrap(eb_list_n(n * 5)));
         enc_init();
-        enc_field(l);
+        enc_field(DEC_DEP, l);
         mem_copy(eb_tree, wb, wp);
         let tl = wp;
         pn = 1;

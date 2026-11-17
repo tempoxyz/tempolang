@@ -805,7 +805,7 @@ fn rpc_block_json(full: u64) -> u64 {
     let i = 0;
     while i < pl[om] fuel 65536 {
         enc_init();
-        enc_field(pv[om] + i);
+        enc_field(DEC_DEP, pv[om] + i);
         keccak256(wb, wp, rs_tmp);
         rj_hex(rs_tmp, 32);
         i = i + 1;
@@ -1797,7 +1797,7 @@ fn m_raw_block(header_only: u64) -> u64 {
         return rj_null();
     }
     enc_init();
-    enc_field(fld(rpc_root, 0));
+    enc_field(DEC_DEP, fld(rpc_root, 0));
     rj_hex(wb, wp);
     rs_pool_release();
     return 0;

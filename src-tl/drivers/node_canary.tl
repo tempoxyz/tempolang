@@ -45,7 +45,7 @@ fn do_canary(num: u64, rawlen: u64) -> u64 {
     let pn0 = pn;
     enc_init();
     enc_nh = 0;
-    enc_field(0);
+    enc_field(DEC_DEP, 0);
     let h = enc_nh;
     let stride = 1 + h / PER_BLOCK;
     let k = 1;
@@ -53,7 +53,7 @@ fn do_canary(num: u64, rawlen: u64) -> u64 {
         enc_init();
         enc_nh = 0;
         enc_fault = k;
-        enc_field(0);
+        enc_field(DEC_DEP, 0);
         enc_fault = 0;
         let n = wp;
         mem_copy(mut, wb, n);
