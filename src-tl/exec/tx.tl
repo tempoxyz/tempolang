@@ -295,7 +295,7 @@ fn tz_apply_auths() -> u64 {
                 ec_in[32 + i] = span_ld8(tz_tw2(12), 64, i) & 255;
                 i = i + 1;
             }
-            if tz_ecrecover_address(w_low64(a + 96)) == 0 {
+            if ecrecover_address(w_low64(a + 96)) == 0 {
                 ok = 0;
             } else {
                 let aw = tz_tw(8);
@@ -463,10 +463,6 @@ fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
 }
 
 // Calls into files not checked yet, each forwarding as is.
-@trusted("crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in") fn tz_ecrecover_address(v: u64) -> u64 {
-    return ecrecover_address(v);
-}
-
 // The embedder's fee hooks: node handler.tl, the SPF's zhandler.tl or
 // exec's tempo_iface_stub.tl.
 @trusted("the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes") fn tz_tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {

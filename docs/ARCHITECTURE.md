@@ -1476,7 +1476,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/aot_prof.tl` | `ap_now` | clock_gettime(2) into the 16-byte ap_ts, read as seconds and nanoseconds |
 | `src-tl/exec/aot_prof.tl` | `ap_env_read` | open, read and close of /proc/self/environ into the 1 MiB ap_eb, at most 1048000 bytes |
 | `src-tl/exec/aot_prof.tl` | `ap_sys` | open, write of ap_ln[0..ap_ll) (ap_ll <= 255) and close of the profile file |
-| `src-tl/exec/aot_prof.tl` | `ap_hash` | crypto/keccak.tl's keccak256_mem, not checked yet: the analysed code's len bytes at code into kout |
 | `src-tl/exec/blocktest.tl` | `bt_depp` | bt_dep is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0 |
 | `src-tl/exec/blocktest.tl` | `bt_q1p` | bt_q1 is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0 |
 | `src-tl/exec/blocktest.tl` | `bt_q2p` | bt_q2 is 0 or the BT_QBUF-byte mmap bt_main made (its only assignment); halts on 0 |
@@ -1598,7 +1597,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/forks.tl` | `fk_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/forks.tl` | `fk_alloc8` | arena_alloc halts when the arena is full; the n + 8 bytes hold the first n |
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
-| `src-tl/exec/init.tl` | `ei_crypto_init` | crypto's *_init, not checked yet: one-time table setup |
 | `src-tl/exec/logs.tl` | `lg_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
 | `src-tl/exec/logs.tl` | `lg_h` | lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_t` | lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0 |
@@ -1665,17 +1663,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_par_sync` | handler.tl's exec_par_sync |
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
 | `src-tl/exec/pc_bls.tl` | `pc_bls_call` | crypto/bls12381_eip2537.tl's bls2537_call, not checked yet: operation n on the len input bytes at p into pc_out |
-| `src-tl/exec/pc_bn.tl` | `pcb_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid |
 | `src-tl/exec/pc_jit.tl` | `pcj_secp` | crypto/secp256k1_jit.tl's secp256k1_use_jit (@legacy, not checked yet): one-time jit switch |
 | `src-tl/exec/pc_jit.tl` | `pcj_stp` | pcx_st and xjn_st are 0 or the 512-byte blocks pcj_setup and crypto/x86_jit.tl allocate (their only assignments); halts on 0 |
 | `src-tl/exec/pc_jit.tl` | `pcj_run` | call into generated code: the sha256 block function on the 512-byte state st and the n blocks at src |
 | `src-tl/exec/pc_kzg.tl` | `pck_tmpp` | pck_tmp is 0 or the 64-byte block pck_x_setup made (its only assignment); halts on 0 |
 | `src-tl/exec/pc_kzg.tl` | `pck_raw_bytes` | crypto's fp_zero_raw and fp_push_hex over the n <= 64 bytes at addr (pck_tmp or inside the 192-byte input) |
 | `src-tl/exec/pc_kzg.tl` | `pck_x_setup` | crypto's bls_init, curve_init and pairing_init, and the arena allocation of pck_tmp (64 bytes), once |
-| `src-tl/exec/pc_kzg.tl` | `pck_x_g1gen` | crypto's g1_decompress and ct_g1_from_affine, not checked yet: fe slots of this file |
-| `src-tl/exec/pc_kzg.tl` | `pck_x_tau` | crypto's g2_decompress and ct_g2_from_affine, not checked yet: fe slots of this file |
 | `src-tl/exec/pc_kzg.tl` | `pck_g1` | crypto's g1_decompress and g1_in_subgroup on the 48 bytes at addr (inside the 192-byte input) |
-| `src-tl/exec/pc_kzg.tl` | `pck_x_check` | crypto's G1, G2 and pairing arithmetic, not checked yet: fe slots of this file and 32-byte scalars inside the 192-byte input at p |
 | `src-tl/exec/pc_modexp.tl` | `pcm_mp` | pcm_m is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0 |
 | `src-tl/exec/pc_modexp.tl` | `pcm_bp` | pcm_b is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0 |
 | `src-tl/exec/pc_modexp.tl` | `pcm_rp` | pcm_r is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0 |
@@ -1821,7 +1815,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tx.tl` | `tz_datawin` | tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); n <= TZ_DATACAP checked; halts otherwise |
 | `src-tl/exec/tx.tl` | `tz_datap` | tz_data is 0 or the TZ_DATACAP-byte block tz_init made (its only assignment); halts on 0 |
 | `src-tl/exec/tx.tl` | `tz_f` | tz_w is 0 or the 32 * TX_N-byte block tz_init made (its only assignment); k < TX_N checked; halts otherwise |
-| `src-tl/exec/tx.tl` | `tz_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in |
 | `src-tl/exec/tx.tl` | `tz_tempo_tx_pre` | the embedder's tempo_tx_pre (node handler.tl, not checked yet): validates and buys the fee; fails only before it writes |
 | `src-tl/exec/tx.tl` | `tz_tempo_tx_post` | the embedder's tempo_tx_post (node handler.tl, not checked yet): settles the fee after the refund |
 | `src-tl/exec/word.tl` | `w_sg` | raw load: w_init allocates w_scr with 128 cells |
@@ -2139,9 +2132,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
 | `src-tl/node/rpc_leaf.tl` | `rs_rec` | callers pass a live slot (checked against RS_NONE); its record starts with the RS_HDR-byte header in rs_mem |
-| `src-tl/node/spv.tl` | `spv_nanosleep` | nanosleep (35) on spv_ts, this file's 16-byte timespec |
 | `src-tl/node/spv.tl` | `spv_fork` | fork (57): no memory argument; the child runs spv_child |
-| `src-tl/node/spv.tl` | `spv_yield` | sched_yield (24): no memory argument |
 | `src-tl/node/spv.tl` | `spv_exit_group` | exit_group (231): no memory argument, does not return |
 | `src-tl/node/spv.tl` | `spvl_spv_env` | node/val_rpc.tl's spv_env (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_cg` | node/val_rpc.tl's spv_cg (@legacy, not checked yet) |
@@ -2262,7 +2253,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_alloc` | arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_fork` | fork(2): 0 in the child, the child's pid (or -errno) in the parent |
 | `src-tl/node/vpx.tl` | `vpx_exit` | exit(2) of this process with status c: does not return |
-| `src-tl/node/vpx.tl` | `vpx_yield` | sched_yield(2) |
 | `src-tl/node/vpx.tl` | `vpx_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte imp_px_st, again while wait4 returns -EINTR |
 | `src-tl/node/vpx.tl` | `vpx_mmap_shared` | mmap(2) of n read-write shared anonymous bytes (MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); 0 when it fails |
 | `src-tl/node/vpx.tl` | `vpx_nap` | nanosleep(2) of us microseconds (callers pass 50), its timespec the 16-byte vpx_ts |
