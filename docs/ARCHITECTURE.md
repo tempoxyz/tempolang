@@ -2051,6 +2051,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_kc.tl` | `kc_rw` | word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19 |
 | `src-tl/node/pc_lg_address_registry.tl` | `tlg_address_registry_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_nitro.tl` | `zv_c` | word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_b` | raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE |
@@ -2232,7 +2233,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_mmap_shared` | mmap(2) of n read-write shared anonymous bytes (MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); 0 when it fails |
 | `src-tl/node/vpx.tl` | `vpx_nap` | nanosleep(2) of us microseconds (callers pass 50), its timespec the 16-byte vpx_ts |
 | `src-tl/node/vpx.tl` | `vpl_ovl_mirror_init` | node/state_full.tl's ovl_mirror_init (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_ovl_mirror` | node/state_full.tl's ovl_mirror (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_ovl_has` | node/state_full.tl's ovl_has (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_ovl_open` | node/state_full.tl's ovl_open (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_ovl_drop` | node/state_full.tl's ovl_drop (@legacy, not checked yet) |
