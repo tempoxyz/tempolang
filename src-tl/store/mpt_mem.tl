@@ -778,7 +778,7 @@ var mm_fk_at: [u64; 4];
 var mm_fk_len: [u64; 4];
 var mm_fk_n: u64;
 
-fn mm_fork_add(at: u64, len: u64) -> u64 {
+@total fn mm_fork_add(at: u64, len: u64) -> u64 {
     if mm_fk_n < 4 {
         mm_fk_at[mm_fk_n] = at;
         mm_fk_len[mm_fk_n] = len;

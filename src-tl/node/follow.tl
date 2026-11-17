@@ -133,7 +133,7 @@ var fol_r_root: u64;   // 32 per slot
 }
 
 // After imp_advance: remember the parent record it set.
-fn fol_ring_save() -> u64 {
+@total fn fol_ring_save() -> u64 {
     let s = imp_p_number % FOL_RING;
     fol_r_num[s] = imp_p_number;
     fol_r_ms[s] = imp_p_ms;
@@ -157,7 +157,7 @@ fn fol_ring_save() -> u64 {
 }
 
 // Makes ring block num the parent again (caller checked fol_ring_has).
-fn fol_ring_restore(num: u64) -> u64 {
+@total fn fol_ring_restore(num: u64) -> u64 {
     let s = num % FOL_RING;
     imp_have_parent = 1;
     imp_p_number = num;
