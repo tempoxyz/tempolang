@@ -59,9 +59,7 @@ var enc_nh: u64;
 
 // Bytes [p, p + k) of the output buffer, as a span.
 @trusted("wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP") @span(return, k) fn enc_at(p: u64, k: u64) -> u64 {
-    if wb == 0 || p > ENC_CAP || k > ENC_CAP - p {
-        exit(72);
-    }
+    if wb == 0 || k > ENC_CAP - p { exit(72); }   // (p > ENC_CAP traps; 22 tokens, under tl0c's inline budget)
     return wb + p;
 }
 

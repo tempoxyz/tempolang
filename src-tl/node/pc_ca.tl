@@ -712,8 +712,8 @@ fn ca_sig_vgas(c: u64) -> u64 {
         k = k + 1;
     }
     enc_init();
-    enc_field(fld(c, 0));
-    enc_field(fld(c, 1));
+    enc_field(DEC_DEP, fld(c, 0));
+    enc_field(DEC_DEP, fld(c, 1));
     g = g + ca_tokens_gas(wb, wp);
     g = g + ca_kgas(75 + 21 * ca_sn) + ca_kgas(96);
     return g;

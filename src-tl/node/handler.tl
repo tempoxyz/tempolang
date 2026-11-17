@@ -3191,7 +3191,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     // signer
     let h = hd_kb(0);
     enc_init();
-    enc_field(a);
+    enc_field(DEC_DEP, a);
     keccak256(wb, wp, h);
     let sf = fld(ka, 1);
     if sig_parse(DEC_DEP, po[sf], pl[sf], SIGM_ACCOUNT) != 0 {

@@ -369,7 +369,7 @@ fn sig_enc_prim() -> u64 {
         return enc_copy(sg_y, 32);
     }
     enc_byte(SG_CONFIG);
-    return enc_field(sg_ca);
+    return enc_field(DEC_DEP, sg_ca);
 }
 
 // Appends the signature bytes (no RLP header) of the last sig_parse.

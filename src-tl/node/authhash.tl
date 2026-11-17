@@ -114,7 +114,7 @@ fn tauth_authority(a: u64, out20: u64) -> u64 {
 // SignedKeyAuthorization slot (S_SKA: authorization, signature).
 fn keyauth_sighash(ska: u64, out32: u64) -> u64 {
     enc_init();
-    enc_field(fld(ska, 0));
+    enc_field(DEC_DEP, fld(ska, 0));
     keccak256(wb, wp, out32);
     return 0;
 }

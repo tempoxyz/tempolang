@@ -39,7 +39,7 @@ fn pad32(f: u64, dst: u64) -> u64 {
 fn enc_range(s: u64, from: u64, to: u64) -> u64 {
     let k = from;
     while k < to fuel 64 {
-        enc_field(fld(s, k));
+        enc_field(DEC_DEP, fld(s, k));
         k = k + 1;
     }
     return 0;
@@ -68,7 +68,7 @@ fn enc_tempo_fields(s: u64, skip_fee_token: u64, fp_mode: u64, a: u64) -> u64 {
     if skip_fee_token == 1 {
         enc_byte(0x80);
     } else {
-        enc_field(fld(s, T_FEE_TOKEN));
+        enc_field(DEC_DEP, fld(s, T_FEE_TOKEN));
     }
     if fp_mode == 1 {
         enc_str(a, 20);
@@ -77,8 +77,8 @@ fn enc_tempo_fields(s: u64, skip_fee_token: u64, fp_mode: u64, a: u64) -> u64 {
     } else {
         enc_byte(0x80);
     }
-    enc_field(fld(s, T_AUTHS));
-    enc_field(fld(s, T_KEYAUTH));
+    enc_field(DEC_DEP, fld(s, T_AUTHS));
+    enc_field(DEC_DEP, fld(s, T_KEYAUTH));
     return enc_list_end(b);
 }
 

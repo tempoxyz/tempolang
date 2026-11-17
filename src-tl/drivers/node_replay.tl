@@ -73,7 +73,7 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
     n_decoded = n_decoded + 1;
     // whole block
     enc_init();
-    enc_field(0);
+    enc_field(DEC_DEP, 0);
     let no = keep_old();
     if wp == rawlen && mem_eq(wb, raw, rawlen) == 1 {
         n_identical = n_identical + 1;
@@ -89,7 +89,7 @@ fn do_block(num: u64, ntx: u64, rawlen: u64) -> u64 {
         n_ctx = n_ctx + 1;
     }
     enc_init();
-    enc_field(hdr);
+    enc_field(DEC_DEP, hdr);
     no = keep_old();
     enc_init();
     enc_field2(hdr);

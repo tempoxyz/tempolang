@@ -30,7 +30,7 @@ fn rc_block(n: u64, rawlen: u64) -> u64 {
     }
     let hdr = fld(0, 0);
     enc_init();
-    enc_field(hdr);
+    enc_field(DEC_DEP, hdr);
     keccak256(wb, wp, rc_bh);
     let inner = fld(hdr, H_INNER);
     let number = pv[fld(inner, I_NUMBER)];

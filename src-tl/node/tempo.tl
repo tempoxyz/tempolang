@@ -321,58 +321,84 @@ const T_SIG = 14;
 }
 
 // Writes the EIP-2718 encoding of tx slot i (no block-list wrapping).
-fn enc_tx_2718(i: u64) -> u64 {
+@total fn enc_tx_2718(i: u64) -> u64 {
+    if i >= POOL {
+        exit(72);                       // never: a tx slot from the pool
+    }
     if TxType(po[i]) != TxType.Legacy {
         enc_byte(po[i]);
     }
-    return enc_field(pv[i]);
+    return enc_field(DEC_DEP, pv[i]);
 }
 
 // enc_len of tx slot i in its block-list form (enc_tx: a typed tx wrapped
 // as a string); enc_plen[i] = its EIP-2718 length.
-fn enc_tx_len(i: u64) -> u64 {
-    let n = enc_len(pv[i]);
+@total @rec(DEC_DEP) fn enc_tx_len(dep: u64, i: u64) -> u64 {
+    if dep == 0 || i >= POOL {
+        exit(72);                       // never: pool trees nest under DEC_DEP
+    }
+    let n = enc_len(dep - 1, pv[i]);
     if TxType(po[i]) == TxType.Legacy {
         enc_plen[i] = n;
         return n;
     }
-    n = n + 1;
+    n = wadd(n, 1);
     enc_plen[i] = n;
-    return hdr_size(n) + n;
+    return wadd(hdr_size(n), n);
 }
 
 // enc_put of tx slot i after enc_tx_len: the bytes enc_tx writes.
-fn enc_tx_put(i: u64) -> u64 {
-    if TxType(po[i]) == TxType.Legacy {
-        return enc_put(pv[i]);
+@total @rec(DEC_DEP) fn enc_tx_put(dep: u64, i: u64) -> u64 {
+    if dep == 0 || i >= POOL {
+        exit(72);                       // never: pool trees nest under DEC_DEP
+    }
+    let ty = po[i];
+    if TxType(ty) == TxType.Legacy {
+        return enc_put(dep - 1, pv[i]);
+    }
+    if ty > 255 {
+        exit(72);                       // never: dec_tx's type byte
     }
     enc_put_hdr(0x80, enc_plen[i]);
-    store8(wb + wp, po[i]);
-    wp = wp + 1;
-    return enc_put(pv[i]);
+    let w = wp;
+    store8(enc_at(w, 1), ty);
+    wp = wadd(w, 1);
+    return enc_put(dep - 1, pv[i]);
 }
 
 // The bytes enc_tx_2718(i) writes, two-pass (codec.tl enc_field2).
-fn enc_tx_2718_2(i: u64) -> u64 {
+@total fn enc_tx_2718_2(i: u64) -> u64 {
+    if i >= POOL {
+        exit(72);                       // never: a tx slot from the pool
+    }
     if enc_fault != 0 {
         return enc_tx_2718(i);
     }
-    if wp + 1 + enc_len(pv[i]) > ENC_CAP {
-        return enc_tx_2718(i);   // the checked writers mark the buffer full
+    let w = wp;
+    if w >= ENC_CAP || enc_len(DEC_DEP, pv[i]) > ENC_CAP - w - 1 {
+        return enc_tx_2718(i);          // the checked writers mark the buffer full
     }
-    if TxType(po[i]) != TxType.Legacy {
-        store8(wb + wp, po[i]);
-        wp = wp + 1;
+    let ty = po[i];
+    if TxType(ty) != TxType.Legacy {
+        if ty > 255 {
+            exit(72);                   // never: dec_tx's type byte
+        }
+        store8(enc_at(w, 1), ty);
+        wp = wadd(w, 1);
     }
-    return enc_put(pv[i]);
+    return enc_put(DEC_DEP, pv[i]);
 }
 
-fn enc_tx(i: u64) -> u64 {
+@total @rec(DEC_DEP) fn enc_tx(dep: u64, i: u64) -> u64 {
+    if dep == 0 || i >= POOL {
+        exit(72);                       // never: pool trees nest under DEC_DEP
+    }
     if TxType(po[i]) == TxType.Legacy {
-        return enc_field(pv[i]);
+        return enc_field(dep - 1, pv[i]);
     }
     let s = enc_list_begin();
-    enc_tx_2718(i);
+    enc_byte(po[i]);
+    enc_field(dep - 1, pv[i]);
     return enc_wrap_end(s, 0x80);
 }
 @legacy;

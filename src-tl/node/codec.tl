@@ -118,6 +118,40 @@ var codec_err_at: u64;
     return s;
 }
 
+// Child k of struct slot i (a constant-time read).
+// Halts (99) on an index past the pool, in a body short enough to inline
+// (tl0c/gen.tl IL_SMALL): a child past the pool halts at its first read.
+@total @bound(16) fn fld(i: u64, k: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return wadd(pv[i], k);
+}
+
+// Slot i's value (or first child), span offset, span length (or child
+// count) and present flag: an index past the pool halts where pv[i], po[i],
+// pl[i] or pp[i] trapped.
+@total @bound(16) fn pool_v(i: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return pv[i];
+}
+@total @bound(16) fn pool_o(i: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return po[i];
+}
+@total @bound(16) fn pool_l(i: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return pl[i];
+}
+@total @bound(16) fn pool_p(i: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    return pp[i];
+}
+
+// The n bytes of slot f's span (n must be pl[f]).
+@trusted("dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes, which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here)") @span(return, n) fn pool_span(f: u64, n: u64) -> u64 {
+    if f >= POOL || n != pl[f] { exit(99); }
+    return po[f];
+}
+
 @total fn fail(e: u64, at: u64) -> u64 {
     if codec_err == 0 {
         codec_err = e;
@@ -160,20 +194,40 @@ var codec_err_at: u64;
     return 0;
 }
 
-fn tree_enc(p: u64, lim: u64) -> u64 {
-    rlp_hdr(p, lim);
-    if rd_list == 0 {
-        return enc_str(rd_off, rd_len);
+@total @rec(TREE_DEP) @span(p, n) fn tree_enc(dep: u64, p: u64, n: u64) -> u64 {
+    if dep == 0 {
+        exit(72);                       // never: tree_check bounds the depth
     }
-    let q = rd_off;
-    let end = rd_end;
+    let e = rlp_hdr(p, p + n);
+    let so = rd_off;
+    let se = rd_end;
+    if e != 0 || so < p || se < p {
+        exit(72);                       // never: tree_check validated the item
+    }
+    let qo = so - p;                    // the payload as offsets [qo, eo) from p
+    let eo = se - p;
+    if eo > n || qo > eo {
+        exit(72);                       // never: rlp_hdr's payload is in [p, p + n)
+    }
+    if rd_list == 0 {
+        return enc_str(p + qo, eo - qo);
+    }
     let s = enc_list_begin();
-    while q < end fuel 67108864 {
-        tree_enc(q, end);
-        q = rd_end;
+    let t = 0;
+    while t < 67108864 fuel 67108864 {
+        if qo >= eo {
+            break;
+        }
+        tree_enc(dep - 1, p + qo, eo - qo);
+        let r = rd_end;
+        if r < p {
+            exit(72);                   // never: tree_enc ends inside its span
+        }
+        qo = r - p;
+        t = t + 1;
     }
     enc_list_end(s);
-    rd_end = end;
+    rd_end = se;
     return 0;
 }
 
@@ -566,31 +620,30 @@ fn tree_enc(p: u64, lim: u64) -> u64 {
     return 0;
 }
 
-fn enc_field(i: u64) -> u64 {
+@total @rec(DEC_DEP) fn enc_field(dep: u64, i: u64) -> u64 {
+    if dep == 0 || i >= POOL {
+        exit(72);                       // never: pool trees nest under DEC_DEP
+    }
     let kind = pk[i];
     if kind == K_U64 || kind == K_NZU64 || kind == K_ENUM {
         return enc_u64(pv[i]);
-    }
-    if kind == K_SIG {
-        return enc_str(po[i], pl[i]);
     }
     if kind == K_TOPT {
         if pp[i] == 0 {
             return enc_byte(0x80);
         }
-        return enc_field(pv[i]);
+        return enc_field(dep - 1, pv[i]);
     }
     if kind == K_BOOL {
         return enc_bool(pv[i]);
     }
-    if kind == K_UINT || kind == K_FIX || kind == K_BYTES {
-        return enc_str(po[i], pl[i]);
+    if kind == K_OPTFIX && pp[i] == 0 {
+        return enc_byte(0x80);
     }
-    if kind == K_OPTFIX {
-        if pp[i] == 0 {
-            return enc_byte(0x80);
-        }
-        return enc_str(po[i], pl[i]);
+    if kind == K_UINT || kind == K_FIX || kind == K_BYTES || kind == K_SIG || kind == K_OPTFIX {
+        let ns = pl[i];
+        let sa = pool_span(i, ns);
+        return enc_str(sa, ns);
     }
     if kind == K_OPTSTRUCT || kind == K_MAYBELIST {
         if pp[i] == 0 {
@@ -601,25 +654,23 @@ fn enc_field(i: u64) -> u64 {
         }
     }
     if kind == K_TREE {
-        return tree_enc(po[i], po[i] + pl[i]);
+        let nt = pl[i];
+        let ta = pool_span(i, nt);
+        return tree_enc(TREE_DEP, ta, nt);
     }
     if kind == K_TX {
-        return enc_tx(i);
+        return enc_tx(dep - 1, i);
     }
     // K_STRUCT, K_LISTOF and present options: a list of the children.
     let s = enc_list_begin();
-    enc_children(i);
-    return enc_list_end(s);
-}
-
-fn enc_children(i: u64) -> u64 {
     let c = pv[i];
+    let nc = pl[i];
     let k = 0;
-    while k < pl[i] fuel 67108864 {
-        enc_field(c + k);
+    while k < nc && k < POOL fuel POOL {
+        enc_field(dep - 1, wadd(c, k));
         k = k + 1;
     }
-    return 0;
+    return enc_list_end(s);
 }
 
 // ---- two-pass encoding ----
@@ -633,43 +684,66 @@ fn enc_children(i: u64) -> u64 {
 var enc_plen: [u64; POOL];
 
 // Encoded size of the RLP string of the n bytes at a (enc_str).
-fn str_len(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn str_len(a: u64, n: u64) -> u64 {
     if n == 1 && load8(a) < 0x80 {
         return 1;
     }
-    return hdr_size(n) + n;
+    return wadd(hdr_size(n), n);
 }
 
 // Encoded size of tree_enc's output for the item at p.
-fn tree_len(p: u64, lim: u64) -> u64 {
-    rlp_hdr(p, lim);
+@total @rec(TREE_DEP) @span(p, n) fn tree_len(dep: u64, p: u64, n: u64) -> u64 {
+    if dep == 0 {
+        exit(72);                       // never: tree_check bounds the depth
+    }
+    let e = rlp_hdr(p, p + n);
+    let so = rd_off;
+    let se = rd_end;
+    if e != 0 || so < p || se < p {
+        exit(72);                       // never: tree_check validated the item
+    }
+    let qo = so - p;                    // the payload as offsets [qo, eo) from p
+    let eo = se - p;
+    if eo > n || qo > eo {
+        exit(72);                       // never: rlp_hdr's payload is in [p, p + n)
+    }
     if rd_list == 0 {
-        return str_len(rd_off, rd_len);
+        return str_len(p + qo, eo - qo);
     }
-    let q = rd_off;
-    let end = rd_end;
     let s = 0;
-    while q < end fuel 67108864 {
-        s = wadd(s, tree_len(q, end));
-        q = rd_end;
+    let t = 0;
+    while t < 67108864 fuel 67108864 {
+        if qo >= eo {
+            break;
+        }
+        s = wadd(s, tree_len(dep - 1, p + qo, eo - qo));
+        let r = rd_end;
+        if r < p {
+            exit(72);                   // never: tree_len ends inside its span
+        }
+        qo = r - p;
+        t = t + 1;
     }
-    rd_end = end;
+    rd_end = se;
     return wadd(hdr_size(s), s);
 }
 
 // Encoded size of slot i (what enc_field writes); a list's payload length
 // goes to enc_plen.
-fn enc_len(i: u64) -> u64 {
+@total @rec(DEC_DEP) fn enc_len(dep: u64, i: u64) -> u64 {
+    if dep == 0 || i >= POOL {
+        exit(72);                       // never: pool trees nest under DEC_DEP
+    }
     let kind = pk[i];
     if kind == K_FIX || kind == K_UINT || kind == K_BYTES || kind == K_SIG {
         let n = pl[i];
-        if n == 1 && load8(po[i]) < 0x80 {
+        if n == 1 && load8(pool_span(i, 1)) < 0x80 {
             return 1;
         }
         if n <= 55 {
             return 1 + n;
         }
-        return 1 + be_len(n) + n;
+        return wadd(1 + be_len(n), n);
     }
     if kind == K_U64 || kind == K_NZU64 || kind == K_ENUM {
         let v = pv[i];
@@ -685,13 +759,15 @@ fn enc_len(i: u64) -> u64 {
         if pp[i] == 0 {
             return 1;
         }
-        return str_len(po[i], pl[i]);
+        let no = pl[i];
+        let oa = pool_span(i, no);
+        return str_len(oa, no);
     }
     if kind == K_TOPT {
         if pp[i] == 0 {
             return 1;
         }
-        return enc_len(pv[i]);
+        return enc_len(dep - 1, pv[i]);
     }
     if kind == K_OPTSTRUCT || kind == K_MAYBELIST {
         if pp[i] == 0 {
@@ -702,155 +778,152 @@ fn enc_len(i: u64) -> u64 {
         }
     }
     if kind == K_TREE {
-        return tree_len(po[i], po[i] + pl[i]);
+        let nt = pl[i];
+        let ta = pool_span(i, nt);
+        return tree_len(TREE_DEP, ta, nt);
     }
     if kind == K_TX {
-        return enc_tx_len(i);
+        return enc_tx_len(dep - 1, i);
     }
     let c = pv[i];
-    let e = c + pl[i];
+    let nc = pl[i];
     let s = 0;
-    while c < e fuel 67108864 {
-        s = s + enc_len(c);
-        c = c + 1;
+    let k = 0;
+    while k < nc && k < POOL fuel POOL {
+        s = wadd(s, enc_len(dep - 1, wadd(c, k)));
+        k = k + 1;
     }
     enc_plen[i] = s;
     if s <= 55 {
         return 1 + s;
     }
-    return 1 + be_len(s) + s;
+    return wadd(1 + be_len(s), s);
 }
 
 // A header for a payload of len bytes at wp, written straight to the buffer
-// (enc_field2 checked the room first; no fault: enc_field2 runs none).
-fn enc_put_hdr(base: u64, len: u64) -> u64 {
-    let d = wb + wp;
+// (enc_field2 checked the room first, enc_at halts past it; no fault:
+// enc_field2 runs none).
+@total fn enc_put_hdr(base: u64, len: u64) -> u64 {
+    if base > 0xc0 {
+        exit(72);                       // never: 0x80 or 0xc0
+    }
+    let w = wp;
     if len <= 55 {
-        store8(d, base + len);
-        wp = wp + 1;
+        store8(enc_at(w, 1), base + len);
+        wp = wadd(w, 1);
         return 0;
     }
     let nl = be_len(len);
-    store8(d, base + 55 + nl);
-    let k = 0;
-    while k < nl fuel 8 {
-        store8(d + nl - k, (len >> (k * 8)) & 255);
-        k = k + 1;
+    if nl > 8 {
+        exit(72);                       // never: a u64 has 8 bytes
     }
-    wp = wp + 1 + nl;
+    let m = 1 + nl;
+    let d = enc_at(w, m);
+    store8(d, base + 55 + nl);
+    let j = 1;
+    let sh = m - 1;                 // bytes left, big-endian
+    while j < m && sh > 0 fuel 9 {
+        sh = sh - 1;
+        store8(d + j, (len >> (sh * 8)) & 255);
+        j = j + 1;
+    }
+    wp = wadd(w, m);
     return 0;
 }
 
 // Writes slot i after enc_len(i): lists as a header of enc_plen bytes, then
 // their children in place; leaves as enc_field writes them.
-fn enc_put(i: u64) -> u64 {
+@total @rec(DEC_DEP) fn enc_put(dep: u64, i: u64) -> u64 {
+    if dep == 0 || i >= POOL {
+        exit(72);                       // never: pool trees nest under DEC_DEP
+    }
     let kind = pk[i];
     if kind == K_FIX || kind == K_UINT || kind == K_BYTES || kind == K_SIG || (kind == K_OPTFIX && pp[i] == 1) {
-        let a = po[i];
         let n = pl[i];
+        let a = pool_span(i, n);
         if n == 1 && load8(a) < 0x80 {
-            store8(wb + wp, load8(a));
-            wp = wp + 1;
+            let w = wp;
+            store8(enc_at(w, 1), load8(a));
+            wp = wadd(w, 1);
             return 0;
         }
+        if n <= 55 {                    // the common short form, one enc_at
+            let ws = wp;                // (distinct names: span facts are keyed by name)
+            store8(enc_at(ws, 1), 0x80 + n);
+            let w1 = wadd(ws, 1);
+            enc_mv(enc_at(w1, n), a, n);
+            wp = wadd(w1, n);
+            return 0;
+        }
+        if n > ENC_CAP {
+            exit(72);                   // never: enc_field2 checked the room
+        }
         enc_put_hdr(0x80, n);
-        let d = wb + wp;
-        let j = 0;
-        while j + 8 <= n fuel 67108864 {
-            store64(d + j, load64(a + j));
-            j = j + 8;
-        }
-        while j < n fuel 8 {
-            store8(d + j, load8(a + j));
-            j = j + 1;
-        }
-        wp = wp + n;
+        let w = wp;
+        enc_mv(enc_at(w, n), a, n);
+        wp = wadd(w, n);
         return 0;
     }
     if kind == K_U64 || kind == K_NZU64 || kind == K_ENUM {
         let v = pv[i];
-        let d = wb + wp;
+        let w = wp;
         if v == 0 {
-            store8(d, 0x80);
-            wp = wp + 1;
+            store8(enc_at(w, 1), 0x80);
+            wp = wadd(w, 1);
             return 0;
         }
         if v < 0x80 {
-            store8(d, v);
-            wp = wp + 1;
+            store8(enc_at(w, 1), v);
+            wp = wadd(w, 1);
             return 0;
         }
         let nb = be_len(v);
-        store8(d, 0x80 + nb);
-        let k = 0;
-        while k < nb fuel 8 {
-            store8(d + nb - k, (v >> (k * 8)) & 255);
-            k = k + 1;
+        if nb > 8 {
+            exit(72);                   // never: a u64 has 8 bytes
         }
-        wp = wp + 1 + nb;
+        let m = 1 + nb;
+        let d = enc_at(w, m);
+        store8(d, 0x80 + nb);
+        let j = 1;
+        let sh = m - 1;                 // bytes left, big-endian
+        while j < m && sh > 0 fuel 9 {
+            sh = sh - 1;
+            store8(d + j, (v >> (sh * 8)) & 255);
+            j = j + 1;
+        }
+        wp = wadd(w, m);
         return 0;
     }
     if kind == K_STRUCT || kind == K_LISTOF || ((kind == K_OPTSTRUCT || kind == K_MAYBELIST) && pp[i] == 1) {
         enc_put_hdr(0xc0, enc_plen[i]);
         let c = pv[i];
-        let e = c + pl[i];
-        while c < e fuel 67108864 {
-            enc_put(c);
-            c = c + 1;
+        let nc = pl[i];
+        let k = 0;
+        while k < nc && k < POOL fuel POOL {
+            enc_put(dep - 1, wadd(c, k));
+            k = k + 1;
         }
         return 0;
     }
     if kind == K_TX {
-        return enc_tx_put(i);
+        return enc_tx_put(dep - 1, i);
     }
     if kind == K_TOPT && pp[i] == 1 {
-        return enc_put(pv[i]);
+        return enc_put(dep - 1, pv[i]);
     }
-    return enc_field(i);
+    return enc_field(DEC_DEP, i);       // (enc_field's own cycle, from the top)
 }
 
 // The bytes enc_field(i) writes, written once each.
-fn enc_field2(i: u64) -> u64 {
+@total fn enc_field2(i: u64) -> u64 {
     if enc_fault != 0 {
-        return enc_field(i);
+        return enc_field(DEC_DEP, i);
     }
-    if enc_len(i) > ENC_CAP - wp {
-        return enc_field(i);   // the checked writers mark the buffer full
+    let w = wp;
+    if w > ENC_CAP || enc_len(DEC_DEP, i) > ENC_CAP - w {
+        return enc_field(DEC_DEP, i);   // the checked writers mark the buffer full
     }
-    return enc_put(i);
+    return enc_put(DEC_DEP, i);
 }
 
-// Child k of struct slot i (a constant-time read).
-// Halts (99) on an index past the pool, in a body short enough to inline
-// (tl0c/gen.tl IL_SMALL): a child past the pool halts at its first read.
-@total @bound(16) fn fld(i: u64, k: u64) -> u64 {
-    if i >= POOL { exit(99); }
-    return wadd(pv[i], k);
-}
-
-// Slot i's value (or first child), span offset, span length (or child
-// count) and present flag: an index past the pool halts where pv[i], po[i],
-// pl[i] or pp[i] trapped.
-@total @bound(16) fn pool_v(i: u64) -> u64 {
-    if i >= POOL { exit(99); }
-    return pv[i];
-}
-@total @bound(16) fn pool_o(i: u64) -> u64 {
-    if i >= POOL { exit(99); }
-    return po[i];
-}
-@total @bound(16) fn pool_l(i: u64) -> u64 {
-    if i >= POOL { exit(99); }
-    return pl[i];
-}
-@total @bound(16) fn pool_p(i: u64) -> u64 {
-    if i >= POOL { exit(99); }
-    return pp[i];
-}
-
-// The n bytes of slot f's span (n must be pl[f]).
-@trusted("dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes, which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here)") @span(return, n) fn pool_span(f: u64, n: u64) -> u64 {
-    if f >= POOL || n != pl[f] { rt_fatal(99); return 0; }
-    return po[f];
-}
 @legacy;
