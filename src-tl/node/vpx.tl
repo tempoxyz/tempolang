@@ -57,6 +57,7 @@ const VPX_BUF = 268435456;       // an entry's payload scratch
 const VPX_WAIT_MS = 400;         // the block handed before must be done by then
 const VPX_HDR = 88;              // state_full.tl SF_MLE
 var vpx_ppid: u64;               // the validator's pid: the workers die with it
+var vpx_bfork: u64;              // the mailbox's build generation when vpx_start forked the workers
 var vpx_on: u64;                 // 1 while the workers live
 var vpx_cool: u64;        // blocks left before the workers may start again (a hot block stopped them)
 var vpx_ctl: u64;
@@ -307,6 +308,15 @@ fn vpx_start() -> u64 {
     imp_px_kmem = 0;                 // no sharded commit
     flush();
     vpx_ppid = nd_getpid();
+    // the build generation the workers start from, read before the forks:
+    // a worker reading it itself could run after the builder posted its
+    // first build (vpx_wm_tick returns once the forks are done), take that
+    // build for seen and leave its txs to nobody, the other workers then
+    // waiting on them forever
+    vpx_bfork = 0;
+    if imp_wm_box != 0 {
+        vpx_bfork = vpx_ld64(vpx_boxp(), 512, 1);
+    }
     w = 0;
     while w < vpx_n fuel 64 {
         let pid = vpx_fork();
@@ -680,10 +690,7 @@ fn vpx_worker(w: u64) -> u64 {
     imp_px_pool = 0;
     vpx_rd = 0;
     vpx_stale = 0;
-    let bseen = 0;
-    if imp_wm_box != 0 {
-        bseen = vpx_ld64(vpx_boxp(), 512, 1);
-    }
+    let bseen = vpx_bfork;
     let idle = 0;
     while 1 fuel 18446744073709551615 {
         // the build's generation before the ring's level: a builder posts
