@@ -49,8 +49,9 @@
 //     token (its return value, the count, is not state);
 //   - delete_legacy_transfer_policy_id (a write to the token's own storage,
 //     tip20.tl's transfer_policy_id);
-//   - pre-T2 behaviour of creation and receive policies (types stored as
-//     255): InvalidPolicyType is still checked, for such legacy records;
+//   - pre-T2 behaviour of create_policy_with_accounts and receive policies
+//     (create_policy models it: a type past BLACKLIST stored as 255):
+//     InvalidPolicyType is still checked, for such legacy records;
 //     the administration ops take the fork as extern pre_t2
 //     (get_policy_data's T2+ existence check, PolicyType's pre-T2
 //     Panic(0x11) as UnderOverflow);
@@ -141,17 +142,40 @@ guard receivers: !is_virtual[sender] before has_receive_policy, recv_sender_poli
 
 // --- policy creation ------------------------------------------------------------
 
+// createPolicy: ensure_is_simple (COMPOUND and __Invalid, any type past
+// BLACKLIST: IncompatiblePolicyType from T2; before it stored as type 255),
+// policy_id_counter() (FIRST_POLICY_ID while the stored counter is below
+// it), the counter's increment, the base record (type, 255 for
+// __Invalid, and admin), then
+// PolicyCreated (the stored type, view_out) and PolicyAdminUpdated. The new
+// id is the ghost created_out.
 op create_policy(sender: address, admin: address, requested_type: u256) {
-    require requested_type <= BLACKLIST else IncompatiblePolicyType;
+    if !pre_t2 {
+        require requested_type <= BLACKLIST else IncompatiblePolicyType;
+    }
     if policy_id_counter < FIRST_POLICY_ID {
-        policy_type[FIRST_POLICY_ID] = requested_type;
+        created_out = FIRST_POLICY_ID;
+        if requested_type <= BLACKLIST {
+            view_out = requested_type;
+            policy_type[FIRST_POLICY_ID] = requested_type;
+        } else {
+            view_out = 255;
+            policy_type[FIRST_POLICY_ID] = 255;
+        }
         policy_admin[FIRST_POLICY_ID] = admin;
         policy_id_counter = 3;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
-        policy_type[policy_id_counter] = requested_type;
+        created_out = policy_id_counter;
+        if requested_type <= BLACKLIST {
+            view_out = requested_type;
+            policy_type[policy_id_counter] = requested_type;
+        } else {
+            view_out = 255;
+            policy_type[policy_id_counter] = 255;
+        }
         policy_admin[policy_id_counter] = admin;
-        policy_id_counter += 1;
+        policy_id_counter = policy_id_counter + 1;
     }
 }
 
@@ -1004,6 +1028,8 @@ node fresh set_receive_policy;
 node entry is_authorized_as metered returns auth_out;
 node entry token_policy_id metered returns view_out;
 node entry check_receive_policy metered returns view_out;
+node event create_policy = 0x718d87917f0c4cfd1263707ef0e77c656ed8d8bfaca06152bdb0b8094142ec27 (created_out, sender) view_out;
+node event create_policy = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (created_out, sender, admin);
 node event set_policy_admin = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (policy_id, sender, admin);
 node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756fa3a1a8853a98132e7f4c5a6 (policy_id, sender, account) allowed;
 node event modify_policy_blacklist = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (policy_id, sender, account) restricted;
@@ -1017,6 +1043,7 @@ node abi get_policy_id_counter = 0x3cc32f9c returns view_out;
 node abi policy_exists = 0x330f5637 returns view_out;
 node abi policy_data = 0x50214329 returns view_out admin_out;
 node abi compound_policy_data = 0xb6266019 since T2 returns view_out compound_recipient(policy_id) compound_mint_recipient(policy_id);
+node abi create_policy = 0xca5d55f6 caller sender mut arg requested_type enum 3 returns created_out;
 node abi create_compound_policy = 0x5da414ee caller sender mut since T2 returns created_out;
 node abi check_receive_policy = 0xb72b0c59 since T6 returns auth_out view_out;
 node abi token_transfer_policy_id = 0x23143aff since T9 host np_403_tip20 returns auth_out view_out;
