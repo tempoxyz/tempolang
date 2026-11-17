@@ -573,22 +573,6 @@ const RF_U64_MAX = 18446744073709551615;
 
 // ---- calls into node/rpc.tl, import.tl, follow.tl (still @legacy) ----------
 // One-line accessors, each with what it relies on.
-@trusted("rpc.tl rpc_inv: writes the -32602 invalid-params error") fn rf_inv() -> u64 { return rpc_inv(); }
-// rf_fail's messages, by id (no raw pointer crosses the accessor)
-const RF_M_BADPCT = 1;
-const RF_M_BEYOND = 2;
-const RF_M_NOHDR = 3;
-const RF_M_BADRANGE = 4;
-const RF_M_BLOCKNF = 5;
-@trusted("rpc.tl rpc_fail with one of the NUL-terminated message arrays named here (rm_badpct, rm_beyond, rm_nohdr, rm_blocknf of this file, rpc.tl's rm_badrange); any other id halts") fn rf_fail(code: u64, id: u64) -> u64 {
-    if id == RF_M_BADPCT { return rpc_fail(1, code, rm_badpct, 32); }
-    if id == RF_M_BEYOND { return rpc_fail(1, code, rm_beyond, 32); }
-    if id == RF_M_NOHDR { return rpc_fail(1, code, rm_nohdr, 24); }
-    if id == RF_M_BADRANGE { return rpc_fail(1, code, rm_badrange, 32); }
-    if id == RF_M_BLOCKNF { return rpc_fail(1, code, rm_blocknf, 16); }
-    rt_fatal(99);
-    return 0;
-}
 @trusted("rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; 0 past them (checked here)") fn rf_pbyte(i: u64, o: u64) -> u64 {
     if i >= 64 || i >= rpc_np || o >= rpc_pl[i] { return 0; }
     return load8(rpc_pa[i] + o);
@@ -632,11 +616,7 @@ var rf_nel: u64;               // rf_p_elems: the element count rq_eo/rq_en hold
     if s == RS_NONE { return 0; }
     return rpc_open(s);
 }
-@trusted("rpc.tl rpc_basefee: the open block's base fee") fn rf_basefee() -> u64 { return rpc_basefee(); }
-@trusted("rpc.tl rpc_ts: the open block's timestamp") fn rf_ts_now() -> u64 { return rpc_ts(); }
 @trusted("rpc.tl rpc_block_json: the open block as JSON") fn rf_block_json(full: u64) -> u64 { return rpc_block_json(full); }
-@trusted("import.tl imp_t7_base_fee: split so it cannot overflow") fn rf_t7_fee(base: u64, used: u64) -> u64 { return imp_t7_base_fee(base, used); }
-@trusted("follow.tl fol_now_us: the wall clock (clock_gettime)") fn rf_now_s() -> u64 { return fol_now_us() / 1000000; }
 @trusted("rpc_rec is the open block's record (rf_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here)") fn rf_ntx() -> u64 {
     if rpc_rec == 0 { rt_fatal(99); return 0; }
     return load64(rpc_rec + 8);
@@ -683,7 +663,6 @@ var rf_nel: u64;               // rf_p_elems: the element count rq_eo/rq_en hold
     return rj_hex(wb, wp);
 }
 
-@trusted("codec.tl fld / import.tl imp_inner (@bound, constant time): the open block's header slot, decoded by rf_open") fn rf_inner() -> u64 { return imp_inner(fld(rpc_root, 0)); }
 
 // The rewards row of the open block (rf_open) for rf_pct. A block with
 // more than IMP_MAX_TX txs or a decreasing cumulative gas halts, where it
@@ -755,19 +734,19 @@ fn rf_rewards(bf: u64) -> u64 {
 
 fn m_fee_history() -> u64 {
     if rpc_np < 2 {
-        return rf_inv();
+        return rpc_inv();
     }
     let cnt = rf_p_u64(0);
     if rpc_bad == 1 {
-        return rf_inv();
+        return rpc_inv();
     }
     // newest block: a tag or number (not a hash)
     if rpc_pl[1] == 0 || rf_pbyte(1, 0) != '"' {
-        return rf_inv();
+        return rpc_inv();
     }
     let s0 = rf_p_tag(1);
     if rpc_bad == 1 {
-        return rf_inv();
+        return rpc_inv();
     }
     // pending reads as latest
     if rpc_sel_pend == 1 && rs_have == 1 {
@@ -782,7 +761,7 @@ fn m_fee_history() -> u64 {
     if pnull == 0 {
         let c = rf_p_elems(2);
         if c == 4294967295 {
-            return rf_inv();
+            return rpc_inv();
         }
         has_p = 1;
         let i = 0;
@@ -790,7 +769,7 @@ fn m_fee_history() -> u64 {
         // rq_elems keeps the first 64 elements only
         while i < c && i < 64 fuel 64 {
             let v = rf_e_pct(i);
-            if rpc_bad == 1 { return rf_inv(); }
+            if rpc_bad == 1 { return rpc_inv(); }
             if rf_neg == 1 && v != 0 { bad = 1; }
             if v > 100 * RF_PSCALE { bad = 1; }
             if i < RF_MAXP {
@@ -803,7 +782,7 @@ fn m_fee_history() -> u64 {
             bad = 1;
         }
         if cnt != 0 && (c > RF_MAXP || bad == 1) {
-            return rf_fail(32602, RF_M_BADPCT);
+            return rpc_fail(1, 32602, rm_badpct, 32);
         }
         // c <= RF_MAXP whenever cnt != 0; with cnt 0 rf_np is not read
         if c <= RF_MAXP {
@@ -821,10 +800,10 @@ fn m_fee_history() -> u64 {
     }
     let tagged = rf_pbyte(1, 1) != '0';
     if tagged == 0 && (rs_have == 0 || rpc_sel_num > rs_head) {
-        return rf_fail(32602, RF_M_BEYOND);
+        return rpc_fail(1, 32602, rm_beyond, 32);
     }
     if s0 == RS_NONE {
-        return rf_fail(32001, RF_M_NOHDR);
+        return rpc_fail(1, 32001, rm_nohdr, 24);
     }
     let end = rpc_sel_num;
     // a held block's number (a tag reads the head or below it)
@@ -846,15 +825,15 @@ fn m_fee_history() -> u64 {
     while i < cnt fuel RF_MAXB {
         let s = rs_slot(start + i);
         if s == RS_NONE {
-            return rf_fail(32602, RF_M_BADRANGE);
+            return rpc_fail(1, 32602, rm_badrange, 32);
         }
         rs_pool_mark();
         if rf_open(s) == 0 {
             rs_pool_release();
-            return rf_fail(32602, RF_M_BADRANGE);
+            return rpc_fail(1, 32602, rm_badrange, 32);
         }
-        let inner = rf_inner();
-        rf_bf[i] = rf_basefee();
+        let inner = imp_inner(fld(rpc_root, 0));
+        rf_bf[i] = rpc_basefee();
         rf_gu[i] = pool_v(fld(inner, 10));
         rf_gl[i] = pool_v(fld(inner, 9));
         rf_bu[i] = 0;
@@ -868,7 +847,7 @@ fn m_fee_history() -> u64 {
             }
             rf_bx[i] = x + 1;
         }
-        rf_ts = rf_ts_now();
+        rf_ts = rpc_ts();
         rs_pool_release();
         i = i + 1;
     }
@@ -880,7 +859,7 @@ fn m_fee_history() -> u64 {
     while i < cnt fuel RF_MAXB { rj_qty(rf_bf[i]); i = i + 1; }
     let f = imp_hf_at(rf_ts);
     if f >= HF_T7 {
-        rj_qty(rf_t7_fee(rf_bf[last], rf_gu[last]));
+        rj_qty(imp_t7_base_fee(rf_bf[last], rf_gu[last]));
     } else if f >= HF_T1 {
         rj_qty(T1_BASE_FEE);
     } else {
@@ -925,8 +904,8 @@ fn m_fee_history() -> u64 {
     if rs_head < start + RF_CACHE {
         rs_pool_mark();
         if rf_open(rs_slot(rs_head)) == 1 {
-            let now = rf_now_s();
-            let ts = rf_ts_now();
+            let now = fol_now_us() / 1000000;
+            let ts = rpc_ts();
             if ts > RF_U64_MAX - RF_LIVE_S {
                 rt_fatal(99);
                 return 0;
@@ -978,11 +957,11 @@ var rn_uncleByHashIdx: [u8; 40] = "eth_getUncleByBlockHashAndIndex";
 
 fn m_header_by(by_hash: u64) -> u64 {
     if rpc_np < 1 {
-        return rf_inv();
+        return rpc_inv();
     }
     let s = rf_sel0(by_hash);
     if rpc_bad == 1 {
-        return rf_inv();
+        return rpc_inv();
     }
     if s == RS_NONE {
         return rj_null();
@@ -1000,15 +979,15 @@ fn m_header_by(by_hash: u64) -> u64 {
 // Tempo blocks have no ommers: null for any block and index.
 fn m_uncle_by(by_hash: u64) -> u64 {
     if rpc_np < 2 {
-        return rf_inv();
+        return rpc_inv();
     }
     rf_sel0(by_hash);
     if rpc_bad == 1 {
-        return rf_inv();
+        return rpc_inv();
     }
     rf_p_qty(1);
     if rq_bad == 1 {
-        return rf_inv();
+        return rpc_inv();
     }
     return rj_null();
 }
@@ -1018,7 +997,7 @@ var rm_blocknf: [u8; 16] = "block not found";
 // rlp([status, cumulative gas, bloom, logs])).
 fn m_raw_receipts() -> u64 {
     if rpc_np < 1 {
-        return rf_inv();
+        return rpc_inv();
     }
     let s = 0;
     if rpc_pl[0] == 68 && rf_pbyte(0, 1) == '0' {
@@ -1027,21 +1006,21 @@ fn m_raw_receipts() -> u64 {
         s = rf_p_tag(0);
     }
     if rpc_bad == 1 {
-        return rf_inv();
+        return rpc_inv();
     }
     // reth: receipts_by_block_id(..).ok_or(HeaderNotFound)
     if s == RS_NONE {
-        return rf_fail(32001, RF_M_BLOCKNF);
+        return rpc_fail(1, 32001, rm_blocknf, 16);
     }
     // a block without txs (genesis among them) has no receipts to keep
     let rec = rs_rec(s);
     if (load64(rec + 24) & RS_F_RCPT) == 0 && load64(rec + 8) != 0 {
-        return rf_fail(32001, RF_M_BLOCKNF);
+        return rpc_fail(1, 32001, rm_blocknf, 16);
     }
     rs_pool_mark();
     if rf_open(s) == 0 {
         rs_pool_release();
-        return rf_fail(32001, RF_M_BLOCKNF);
+        return rpc_fail(1, 32001, rm_blocknf, 16);
     }
     rj_arr();
     let ntx = rf_ntx();

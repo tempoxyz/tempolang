@@ -373,24 +373,24 @@ fn imp_v_line() -> u64 {
     return f;
 }
 
-@bound(IMP_STEP_COST) fn imp_inner(hdr: u64) -> u64 {
+@total @bound(IMP_STEP_COST) fn imp_inner(hdr: u64) -> u64 {
     return fld(hdr, H_INNER);
 }
 
 // u64 field k of the alloy header inside TempoHeader slot hdr.
-@bound(IMP_STEP_COST) fn imp_u(hdr: u64, k: u64) -> u64 {
-    return pv[fld(imp_inner(hdr), k)];
+@total @bound(IMP_STEP_COST) fn imp_u(hdr: u64, k: u64) -> u64 {
+    return pool_v(fld(imp_inner(hdr), k));
 }
 
-fn imp_has(hdr: u64, k: u64) -> u64 {
-    if k < pl[imp_inner(hdr)] {
+@total fn imp_has(hdr: u64, k: u64) -> u64 {
+    if k < pool_l(imp_inner(hdr)) {
         return 1;
     }
     return 0;
 }
 
-fn imp_ms(hdr: u64) -> Millis {
-    return imp_u(hdr, I_TIMESTAMP) * 1000 + pv[fld(hdr, H_MILLIS)];
+@total fn imp_ms(hdr: u64) -> Millis {
+    return tp_add(tp_mul(imp_u(hdr, I_TIMESTAMP), 1000), pool_v(fld(hdr, H_MILLIS)));
 }
 
 @total @span(a, n) @pre(n <= 65536) fn imp_zero(a: u64, n: u64) -> u64 {
@@ -407,19 +407,19 @@ fn imp_ms(hdr: u64) -> Millis {
 // alloy BaseFeeParams::next_block_base_fee(gas_used, T7_GAS_TARGET, base)
 // with (denominator 8, elasticity 1), clamped to [floor, cap] (TIP-1067).
 // base * d / (target * 8) is split so it cannot overflow.
-fn imp_t7_base_fee(base: u64, used: u64) -> u64 {
+@total fn imp_t7_base_fee(base: u64, used: u64) -> u64 {
     let den = T7_GAS_TARGET * T7_FEE_DENOM;
     let r = base;
     if used > T7_GAS_TARGET {
         let d = used - T7_GAS_TARGET;
-        let x = (base / den) * d + (base % den) * d / den;
+        let x = tp_add(tp_mul(base / den, d), tp_mul(base % den, d) / den);
         if x < 1 {
             x = 1;
         }
-        r = base + x;
+        r = tp_add(base, x);
     } else if used < T7_GAS_TARGET {
         let d = T7_GAS_TARGET - used;
-        let x = (base / den) * d + (base % den) * d / den;
+        let x = tp_add(tp_mul(base / den, d), tp_mul(base % den, d) / den);
         if x >= base {
             r = 0;
         } else {

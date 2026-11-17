@@ -2117,8 +2117,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rlp.tl` | `mem_eq` | raw word and byte compare: callers pass two n-byte buffers |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc_call.tl` | `rc_al_at` | rc_al_a is 0 or the 32 * RC_ALMAX-byte block rc init allocated (its only assignment); halts on 0 and on i >= RC_ALMAX |
-| `src-tl/node/rpc_fee.tl` | `rf_inv` | rpc.tl rpc_inv: writes the -32602 invalid-params error |
-| `src-tl/node/rpc_fee.tl` | `rf_fail` | rpc.tl rpc_fail with one of the NUL-terminated message arrays named here (rm_badpct, rm_beyond, rm_nohdr, rm_blocknf of this file, rpc.tl's rm_badrange); any other id halts |
 | `src-tl/node/rpc_fee.tl` | `rf_pbyte` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] bytes of the request for i < rpc_np; 0 past them (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_p_u64` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request for i < rpc_np; i >= rpc_np halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_p_qty` | rpc.tl's params: rpc_pa[i] holds rpc_pl[i] < 2^28 bytes of the request for i < rpc_np; i >= rpc_np halts (checked here) |
@@ -2128,15 +2126,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_fee.tl` | `rf_e_pct` | rq_elems' element i of the last rf_p_elems: rq_eo[i] holds rq_en[i] bytes for i < rf_nel <= 64; past it halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_sel0` | rpc.tl rpc_sel0: reads param 0; rpc_np == 0 halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_open` | rpc.tl rpc_open: decodes slot s's block (RS_NONE answers 0) into rpc_rec/rpc_root |
-| `src-tl/node/rpc_fee.tl` | `rf_basefee` | rpc.tl rpc_basefee: the open block's base fee |
-| `src-tl/node/rpc_fee.tl` | `rf_ts_now` | rpc.tl rpc_ts: the open block's timestamp |
 | `src-tl/node/rpc_fee.tl` | `rf_block_json` | rpc.tl rpc_block_json: the open block as JSON |
-| `src-tl/node/rpc_fee.tl` | `rf_t7_fee` | import.tl imp_t7_base_fee: split so it cannot overflow |
-| `src-tl/node/rpc_fee.tl` | `rf_now_s` | follow.tl fol_now_us: the wall clock (clock_gettime) |
 | `src-tl/node/rpc_fee.tl` | `rf_ntx` | rpc_rec is the open block's record (rf_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_txw` | rpc_rec is the open block's record (rpc_open): RS_HDR bytes then ntx entries of RS_TX bytes; rpc_rec != 0, k < ntx and off <= RS_TX - 8 checked here |
 | `src-tl/node/rpc_fee.tl` | `rf_rcpt_hex` | rlp.tl/import.tl glue: rs_bloom is rpc.tl's 256-byte scratch, the logs lie in the record at their relative offset, wb..wp is rlp.tl's output; rpc_rec != 0 and k < ntx checked here |
-| `src-tl/node/rpc_fee.tl` | `rf_inner` | codec.tl fld / import.tl imp_inner (@bound, constant time): the open block's header slot, decoded by rf_open |
 | `src-tl/node/rpc_json.tl` | `rj_mem` | rj is 0 or an RJ_CAP-byte mapping: rj_buf (rj_init) or rpc_ws.tl's rw_nb, restored from rw_sv_rj; halts on 0 |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
@@ -2211,9 +2204,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_dec_field` | node/codec.tl's dec_field (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_seal` | node/import.tl's imp_seal (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_imp_u` | node/import.tl's imp_u (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_imp_ms` | node/import.tl's imp_ms (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_imp_inner` | node/import.tl's imp_inner (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_st_mark` | node/import.tl's imp_st_mark (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_header_alone` | node/import.tl's imp_header_alone (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_header_parent` | node/import.tl's imp_header_parent (@legacy, not checked yet) |
