@@ -591,6 +591,7 @@ fn tlg_address_registry_rev(e: u64) -> u64 {
         return np_rev(0x981d64be);
     }
     if e == tlg_address_registry_E_MasterIdCollision {
+        // unreachable: the abi branch reverts it with its argument
         return np_uns(3);
     }
     if e == tlg_address_registry_E_VirtualAddressUnregistered {
