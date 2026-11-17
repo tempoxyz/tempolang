@@ -369,7 +369,7 @@ fn main() -> u64 {
         if r == 0 {
             i = 0;
             while i < 32 fuel 32 {
-                wf_hexb(load8(wa_buf + 32 + i));
+                wf_hexb(wa_dg[i]);
                 i = i + 1;
             }
         } else {

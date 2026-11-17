@@ -849,7 +849,7 @@ fn np_ca_vsig_c(acct20: u64, hash32: u64, c: u64) -> u64 {
     if hd_eq(ca_sacct, acct20, 20) == 0 || tp_valid_native_account(aw, gas_tempo) == 0 || ca_code_ok(si) == 0 || ca_commit_ok(arr, tp_cc_ptr(si)) == 0 {
         return NP_OK;
     }
-    let e = ca_verify(c, hash32);
+    let e = ca_verify(DEC_DEP, c, hash32);
     if e == 1 {
         // unreachable in the node build: a crypto hook is unavailable only
         // without crypto/hooks.tl (node/sources.sh then links
