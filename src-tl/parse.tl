@@ -14,6 +14,7 @@ const PA_TOKS1 = MAX_TOKS - 1;
 const PA_TOKS3 = MAX_TOKS - 3;
 const PA_UWORDS = U_LIMBS / 4;
 const PA_SRC4 = MAX_SRC - 4;
+const PA_SRC8 = MAX_SRC - 8;
 
 const MAX_STATES = 32;
 const MAX_CONSTS = 16;
@@ -1449,6 +1450,37 @@ fn invariant() -> u64 {
 
 var op_cost: [u64; MAX_OPS];
 var pc_cost: [u8; 8] = "cost";
+// lang3: 1 if the op is declared 'rollback' (a require may follow a state
+// write: a revert rolls every write of the op back, and the gas the writes
+// metered stays spent, as a reference precompile's journal does).
+var op_rb: [u64; MAX_OPS];
+var pc_rb: [u8; 8] = "rollback";
+
+// 1 if src[s..e] is the word rollback (not reserved: a name elsewhere).
+@total fn src_is_rb(s: u64, e: u64) -> u64 {
+    if e < s || e - s != 8 {
+        return 0;
+    }
+    if s > PA_SRC8 {
+        fail(K_LIMIT, 0);
+    }
+    let i = 0;
+    while i < 8 fuel 8 {
+        if src[s + i] != pc_rb[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Whether op o is a rollback op (0 for an index past the ops).
+@total fn op_rollback(o: u64) -> u64 {
+    if o >= MAX_OPS {
+        return 0;
+    }
+    return op_rb[o];
+}
 
 // 1 if src[s..e] is the word cost (not reserved: a name elsewhere).
 @total fn src_is_cost(s: u64, e: u64) -> u64 {
@@ -1563,6 +1595,12 @@ fn op() -> u64 {
     }
     expect(T_RPAREN);
     fl_op_clauses();
+    // lang3: an optional 'rollback' (op_rb).
+    op_rb[n_ops] = 0;
+    if tk_tag[pos] == T_IDENT && src_is_rb(tk_s[pos], tk_e[pos]) {
+        pa_next();
+        op_rb[n_ops] = 1;
+    }
     // lang3: an optional cost bound, 'cost N' (N < 2^32 storage operations).
     op_cost[n_ops] = NIL;
     if tk_tag[pos] == T_IDENT && src_is_cost(tk_s[pos], tk_e[pos]) {
@@ -1724,7 +1762,7 @@ fn has_for(s: u64) -> u64 {
 fn for_rules(s: u64) -> u64 {
     let fk = 0;
     while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
-        if sk[s] == 4 && s_e[s] != 0 && (s_next[s] != NIL || s_d[s] != 0) {
+        if sk[s] == 4 && s_e[s] != 0 && (s_next[s] != NIL || (s_d[s] != 0 && op_rollback(n_ops) == 0)) {
             let t = s_f[s];
             if t >= MAX_TOKS {
                 fail(K_LIMIT, 0);
@@ -3144,6 +3182,15 @@ fn dump_stmts(s: u64, depth: u64) -> u64 {
     return 0;
 }
 
+@total fn put_src_rb() -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        put(pc_rb[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
 @total fn put_src_cost() -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
@@ -3215,6 +3262,10 @@ fn dump() -> u64 {
         put_num(op_np[i]);
         sp();
         put_num(op_nl[i]);
+        if op_rollback(i) {
+            sp();
+            put_src_rb();
+        }
         if op_cost[i] != NIL {
             sp();
             put_src_cost();
