@@ -996,7 +996,9 @@ argument times its scale), mmap(K) or arena_alloc(K) with K constant, the
 literal 0, or another span global of the same K; its initializer is absent
 or 0; no local, parameter or field shares its name; and it never appears in
 the arguments of mprotect, call2, bufaddr, or a syscall6 whose number is not
-a constant other than mmap, mprotect, munmap, mremap and madvise. Assignments
+a constant other than mmap, mprotect, munmap, mremap and madvise (a
+madvise naming it needs a literal advice that keeps the range mapped here
+and in a forked child: 0-8 or 11-23, not MADV_REMOVE or MADV_DONTFORK). Assignments
 of two sizes, of any other value, or from a global that is not one drop it.
 Where the interval prover knows g >= 1 (a guard such as
 if g == 0 { return 0; }) and nothing since may have stored g (a call that may
@@ -1005,6 +1007,21 @@ load8(g + i) needs i < K. tests/safety ok_span_global.tl and
 reject_span_global_{past,noguard,two,reset}.tl pin it. The allocators never
 return a smaller mapping (they trap), and nothing that unmaps can name g, so
 the span holds for the life of the process.
+
+Runtime-sized span globals (rg_gcs, rg_gcap_ok): the allocation's size may
+also be c, K * c or c * K with c a u64 global (no local, parameter or field
+of its name). g then carries a span of length K * c, a RG_SPAN form naming c
+(rg_name), so load64(g + 8 * h) needs h < c, and a call passing g and c to a
+@span(p, n * K) parameter pair proves (rg_span_scaled: the argument is c
+itself). It holds only when c is fixed before g can be nonzero: c's
+initializer is absent or 0, no bufaddr takes c's address, c has exactly one
+assignment in the program and g one nonzero one (others are g = 0), both in
+the same @once function's region (which runs at most once), c's a top-level
+statement of the region (not in a branch or loop) before g's. Otherwise g has
+no span. A global copied from such a g (h = g) gets none either. A cap global
+passed as an argument gives its symbol only to span lengths, never to @pre
+relations (safety.tl). tests/safety ok_span_global_cap.tl and
+reject_span_cap_{twice,noonce,branch,wrong,madvise}.tl pin it.
 
 Word spans are checked, not trusted. A RG_SPAN form carries its scale in
 its length (K * SYM_CAP + n, read back by rg_sn and rg_sk), so every copy

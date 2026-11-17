@@ -3621,7 +3621,9 @@ fn sf_call(n: u64) -> u64 {
             if na == 0 && sf_loc[s3] == 0 {
                 bab = s3;
             }
-            if sf_loc[s3] != 0 {
+            if sf_loc[s3] != 0 || rg_giscap[s3] != 0 {
+                // A local, or a runtime span's cap global (fixed while
+                // the span global is nonzero: rg_gcap_ok).
                 bs = s3;
             } else if na == 1 && sf_vrng[s3] != 0 {
                 bufr = 1;
@@ -3908,6 +3910,10 @@ fn sf_pre_term(j: u64, t: u64, base: u64, na: u64) -> u64 {
         sf_rlo = sf_asl[ix];
         sf_rhi = sf_ash[ix];
         sf_rsym = sf_ass[ix];
+        if sf_rsym < SYM_CAP && sf_loc[sf_rsym] == 0 {
+            // A cap global's symbol is only for span lengths.
+            sf_rsym = SF_NONE;
+        }
         return 1;
     }
     if cn_def[sf_ts(t)] {

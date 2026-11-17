@@ -364,6 +364,19 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
         // A span global (rg_gspans) the interval prover knows nonzero.
         let k = rg_gsp[n];
         if k != 0 && sf_vlo[n] != 0 && k <= SF_ADDR_TOP {
+            let c = rg_gcs[n];
+            if c != 0 {
+                // K times the cap global's value (fixed before g is
+                // nonzero): a span of length K * c.
+                if c > SYM_CAP || k > RG_SMAX {
+                    return 0;
+                }
+                rg_xk = RG_SPAN;
+                rg_xv = 0;
+                rg_xr = rg_senc(c - 1, k);
+                rg_xl = 0;
+                return 0;
+            }
             rg_xk = RG_AVAIL;
             rg_xv = k;
             rg_xl = 0;
@@ -1144,7 +1157,7 @@ fn rg_span_ok(a: u64, b: u64, q0: u64) -> u64 {
         // The same length, or a local known at most it (a scaled span
         // has at least as many bytes).
         let m = rg_sn(rg_ar[a]);
-        if bs == m || sf_rel(bs, m) {
+        if bs == m || (sf_loc[bs] != 0 && sf_rel(bs, m)) {
             return 1;
         }
     }
@@ -1303,7 +1316,7 @@ fn rg_span_scaled(a: u64, b: u64, k: u64) -> u64 {
     let bs = sf_ass[b];
     if bs != SF_NONE && rg_ak[a] == RG_SPAN && rg_av[a] == 0 && rg_sk(rg_ar[a]) >= k {
         let m = rg_sn(rg_ar[a]);
-        if bs == m || sf_rel(bs, m) {
+        if bs == m || (sf_loc[bs] != 0 && sf_rel(bs, m)) {
             return 1;
         }
     }
@@ -1502,6 +1515,13 @@ var rg_gbad: [u8; SYM_CAP];
 // Per symbol: a local, parameter or field of the name somewhere, so a
 // constant of the name is not read as one.
 var rg_gshd: [u8; SYM_CAP];
+// Per symbol: c + 1 when the global's span is K * c bytes for c a
+// runtime-sized cap global (rg_gcap_ok), else 0 (a constant K).
+var rg_gcs: [u64; SYM_CAP];
+// rg_garg's cap: c + 1 for an argument "c", "K * c" or "c * K", else 0.
+var rg_gcap: u64;
+// Per symbol: 1 when it is some span global's cap (rg_gcs).
+var rg_giscap: [u8; SYM_CAP];
 var rg_gval: u64;
 
 @total fn rg_gcand(s: u64) -> u64 {
@@ -1540,8 +1560,90 @@ var rg_gval: u64;
 // for another global h, SF_NONE - 1 - h's symbol... returned through
 // rg_gdep (h + 1, else 0).
 var rg_gdep: u64;
+
+// Argument want of the call whose "(" is token l: its first token, with
+// the token after its last in rg_gae (SF_NONE when it has no such
+// argument).
+var rg_gae: u64;
+fn rg_gargn(l: u64, want: u64) -> u64 {
+    let e = sf_match(l);
+    let t = l + 1;
+    let s = t;
+    let ix = 0;
+    while t < e fuel MAX_TOK {
+        if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
+            t = sf_match(t) + 1;
+        } else if sf_isp(t, P_COMMA) {
+            if ix == want {
+                rg_gae = t;
+                return s;
+            }
+            if ix >= T0_U64_MAX || t >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            ix = ix + 1;
+            t = t + 1;
+            s = t;
+        } else {
+            t = t + 1;
+        }
+    }
+    if ix == want && s < e {
+        rg_gae = e;
+        return s;
+    }
+    rg_gae = SF_NONE;
+    return SF_NONE;
+}
+
+// Whether s names a global that can be a span's cap: a u64 var, not a
+// constant, with no local, parameter or field of its name.
+@total fn rg_gcapc(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    return rg_gcand(s) && rg_gshd[s] == 0;
+}
+
+// An allocation's size argument, tokens [t, u): a literal or constant
+// (rg_gval, rg_gcap 0), or "c", "K * c" or "c * K" with c a cap global
+// and K a literal or constant (rg_gval K, rg_gcap c + 1).
+fn rg_garg(t: u64, u: u64) -> u64 {
+    rg_gcap = 0;
+    if t >= MAX_TOK - 3 || u > MAX_TOK {
+        return 0;
+    }
+    if u == t + 1 {
+        if rg_gnum(t) {
+            return 1;
+        }
+        if sf_tk(t) == TK_IDENT && rg_gcapc(sf_ts(t)) {
+            rg_gval = 1;
+            rg_gcap = sf_ts(t) + 1;
+            return 1;
+        }
+        return 0;
+    }
+    if u != t + 3 || !sf_isp(t + 1, P_STAR) {
+        return 0;
+    }
+    let c = t + 2;
+    if !rg_gnum(t) {
+        if !rg_gnum(t + 2) {
+            return 0;
+        }
+        c = t;
+    }
+    if sf_tk(c) != TK_IDENT || !rg_gcapc(sf_ts(c)) {
+        return 0;
+    }
+    rg_gcap = sf_ts(c) + 1;
+    return 1;
+}
+
 fn rg_grhs(a: u64) -> u64 {
     rg_gdep = 0;
+    rg_gcap = 0;
     if a >= MAX_TOK - 4 {
         return SF_NONE;
     }
@@ -1567,56 +1669,38 @@ fn rg_grhs(a: u64) -> u64 {
         return SF_NONE;
     }
     let k = 0;
+    let kc = 0;
     if f == S_MMAP || f == S_ARENA {
-        if e != a + 3 || rg_gnum(a + 2) == 0 {
+        if !rg_garg(a + 2, e) {
             return SF_NONE;
         }
         k = rg_gval;
+        kc = rg_gcap;
     } else if sf_user(f) && sf_fi[f] != 0 {
         let j = sf_fn_of(f);
         let rk = rg_rspan(j);
         if rk == 1 {
             k = rg_sc;
         } else if rk == 2 {
-            // Argument rg_sc: one literal or constant token.
-            let want = rg_sc;
+            // Argument rg_sc: a literal or constant, or K times a cap
+            // global (rg_garg).
             let sc = rg_ss;
-            let t = a + 2;
-            let ix = 0;
-            let found = 0;
-            while t < e fuel MAX_TOK {
-                if ix == want {
-                    if sf_isp(t + 1, P_COMMA) || t + 1 == e {
-                        if rg_gnum(t) {
-                            found = 1;
-                        }
-                    }
-                    t = e;
-                } else if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
-                    t = sf_match(t) + 1;
-                } else {
-                    if sf_isp(t, P_COMMA) {
-                        if ix >= T0_U64_MAX {
-                            fail_at(1, 0);
-                        }
-                        ix = ix + 1;
-                    }
-                    t = t + 1;
-                }
-            }
-            if found == 0 || sc == 0 || sc > RG_SMAX || rg_gval > SF_ADDR_TOP / sc {
+            let t = rg_gargn(a + 1, rg_sc);
+            if t == SF_NONE || !rg_garg(t, rg_gae) || sc == 0 || sc > RG_SMAX || rg_gval > SF_ADDR_TOP / sc {
                 return SF_NONE;
             }
             k = rg_gval * sc;
+            kc = rg_gcap;
         } else {
             return SF_NONE;
         }
     } else {
         return SF_NONE;
     }
-    if k == 0 || k > SF_ADDR_TOP {
+    if k == 0 || k > SF_ADDR_TOP || (kc != 0 && k > RG_SMAX) {
         return SF_NONE;
     }
+    rg_gcap = kc;
     return k;
 }
 
@@ -1629,7 +1713,18 @@ fn rg_gsys_bad(t: u64) -> u64 {
         return 1;
     }
     let v = rg_gval;
-    return v == 9 || v == 10 || v == 11 || v == 25 || v == 28;
+    if v == 28 {
+        // madvise(p, n, advice) with a literal advice that keeps the
+        // range mapped in this process and any child (Linux: 0-8, 11-23;
+        // not MADV_REMOVE 9, MADV_DONTFORK 10 or the poison ones). The
+        // contents may change (MADV_DONTNEED zeroes), the bounds do not.
+        let a = rg_gargn(t + 1, 3);
+        if a != SF_NONE && rg_gae == a + 1 && rg_gnum(a) && rg_gval <= 23 && rg_gval != 9 && rg_gval != 10 {
+            return 0;
+        }
+        return 1;
+    }
+    return v == 9 || v == 10 || v == 11 || v == 25;
 }
 
 // Once per program, after sf_graph and before the walks.
@@ -1691,12 +1786,15 @@ fn rg_gspans() -> u64 {
                 let s = sf_ts(t);
                 if rg_gcand(s) && rg_gbad[s] == 0 {
                     let k = rg_grhs(t + 2);
+                    let kc = rg_gcap;
                     if rg_gdep != 0 {
                         let h = rg_gdep - 1;
                         if h >= SYM_CAP {
                             fail_at(1, 0);
                         }
-                        if rg_gbad[h] != 0 {
+                        // A runtime-sized span is not copied (its cap's
+                        // check is per global).
+                        if rg_gbad[h] != 0 || rg_gcs[h] != 0 {
                             k = SF_NONE;
                         } else {
                             k = rg_gsp[h];
@@ -1705,14 +1803,17 @@ fn rg_gspans() -> u64 {
                     if k == SF_NONE {
                         rg_gbad[s] = 1;
                         rg_gsp[s] = 0;
+                        rg_gcs[s] = 0;
                         more = 1;
                     } else if k != 0 {
                         if rg_gsp[s] == 0 {
                             rg_gsp[s] = k;
+                            rg_gcs[s] = kc;
                             more = 1;
-                        } else if rg_gsp[s] != k {
+                        } else if rg_gsp[s] != k || rg_gcs[s] != kc {
                             rg_gbad[s] = 1;
                             rg_gsp[s] = 0;
+                            rg_gcs[s] = 0;
                             more = 1;
                         }
                     }
@@ -1739,9 +1840,10 @@ fn rg_gspans() -> u64 {
                         if h >= SYM_CAP {
                             fail_at(1, 0);
                         }
-                        if rg_gbad[h] != 0 || rg_gsp[h] == 0 || rg_gsp[h] != rg_gsp[s] {
+                        if rg_gbad[h] != 0 || rg_gsp[h] == 0 || rg_gsp[h] != rg_gsp[s] || rg_gcs[h] != 0 || rg_gcs[s] != 0 {
                             rg_gbad[s] = 1;
                             rg_gsp[s] = 0;
+                            rg_gcs[s] = 0;
                             more = 1;
                         }
                     }
@@ -1755,8 +1857,112 @@ fn rg_gspans() -> u64 {
         let s = 0;
         while s < SYM_CAP fuel SYM_CAP {
             rg_gsp[s] = 0;
+            rg_gcs[s] = 0;
             s = s + 1;
         }
     }
+    // A runtime-sized span keeps its cap only where the cap is fixed
+    // before the global can be nonzero (rg_gcap_ok).
+    let g = 0;
+    while g < SYM_CAP fuel SYM_CAP {
+        if rg_gcs[g] != 0 && !rg_gcap_ok(g, rg_gcs[g] - 1) {
+            rg_gbad[g] = 1;
+            rg_gsp[g] = 0;
+            rg_gcs[g] = 0;
+        }
+        if rg_gcs[g] != 0 {
+            rg_giscap[rg_gcs[g] - 1] = 1;
+        }
+        g = g + 1;
+    }
     return 0;
+}
+
+// The function whose body holds token t, else SF_NONE.
+fn rg_gfn(t: u64) -> u64 {
+    let i = 0;
+    while i < n_fl fuel SF_FN {
+        if sf_bs[i] < t && t < sf_be[i] {
+            return i;
+        }
+        i = i + 1;
+    }
+    return SF_NONE;
+}
+
+// Global g is 0 or K * c mapped bytes with c's value at the read: c's
+// initializer is absent or 0, no bufaddr takes its address, and c has
+// one assignment in the program, a
+// top-level statement of an @once region (which runs at most once) before
+// g's only nonzero assignment in the same region, so c never changes once
+// g is nonzero. 0 drops g's span.
+fn rg_gcap_ok(g: u64, c: u64) -> u64 {
+    if g >= SYM_CAP || c >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let n = t0_n_tok;
+    if n > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let tc = SF_NONE;
+    let tg = SF_NONE;
+    let t = 1;
+    while t + 6 < n fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT && !sf_isp(t - 1, P_DOT) {
+            let s = sf_ts(t);
+            if s == c && t >= 2 && sf_isp(t - 1, P_LP) && sf_tk(t - 2) == TK_IDENT && sf_ts(t - 2) == S_BUFADDR {
+                // Its address could reach a store.
+                return 0;
+            }
+            if s == c && sf_iskw(t - 1, S_VAR) && sf_isp(t + 3, P_EQ) && !(sf_tk(t + 4) == TK_NUM && sf_tv(t + 4) == 0 && sf_isp(t + 5, P_SEMI)) {
+                return 0;
+            }
+            if sf_isp(t + 1, P_EQ) && !sf_iskw(t - 1, S_LET) && !sf_iskw(t - 1, S_VAR) {
+                if s == c {
+                    if tc != SF_NONE {
+                        return 0;
+                    }
+                    tc = t;
+                } else if s == g && !(sf_tk(t + 2) == TK_NUM && sf_tv(t + 2) == 0 && sf_isp(t + 3, P_SEMI)) {
+                    if tg != SF_NONE {
+                        return 0;
+                    }
+                    tg = t;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    if tc == SF_NONE || tg == SF_NONE || tc >= tg {
+        return 0;
+    }
+    let i = rg_gfn(tc);
+    if i == SF_NONE || i >= SF_FN || rg_gfn(tg) != i || sf_once[sf_fs(i)] == 0 {
+        return 0;
+    }
+    let rs = sf_ors[i];
+    if rs == 0 || tc < rs || tg >= sf_ore[i] {
+        return 0;
+    }
+    if !(tc == rs || sf_isp(tc - 1, P_SEMI) || sf_isp(tc - 1, P_RB)) {
+        return 0;
+    }
+    // Depth 0 in the region: not inside a loop or a branch's block.
+    let d = 0;
+    t = rs;
+    while t < tc fuel MAX_TOK {
+        if sf_isp(t, P_LB) {
+            if d >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+        } else if sf_isp(t, P_RB) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+        }
+        t = t + 1;
+    }
+    return d == 0;
 }

@@ -337,6 +337,18 @@ check0 < tests/safety/ok_span_scaled.tl => tests/safety/ok_span_scaled.report
 !1 check0 < tests/safety/reject_span_global_reset.tl => tests/safety/reject_span_global_reset.report
 build0 < tests/safety/ok_span_global.tl
 check0 < tests/safety/ok_span_global.tl => tests/safety/ok_span_global.report
+!1 build0 < tests/safety/reject_span_cap_twice.tl => tests/safety/reject_span_cap_twice.out
+!1 check0 < tests/safety/reject_span_cap_twice.tl => tests/safety/reject_span_cap_twice.report
+!1 build0 < tests/safety/reject_span_cap_noonce.tl => tests/safety/reject_span_cap_noonce.out
+!1 check0 < tests/safety/reject_span_cap_noonce.tl => tests/safety/reject_span_cap_noonce.report
+!1 build0 < tests/safety/reject_span_cap_branch.tl => tests/safety/reject_span_cap_branch.out
+!1 check0 < tests/safety/reject_span_cap_branch.tl => tests/safety/reject_span_cap_branch.report
+!1 build0 < tests/safety/reject_span_cap_wrong.tl => tests/safety/reject_span_cap_wrong.out
+!1 check0 < tests/safety/reject_span_cap_wrong.tl => tests/safety/reject_span_cap_wrong.report
+!1 build0 < tests/safety/reject_span_cap_madvise.tl => tests/safety/reject_span_cap_madvise.out
+!1 check0 < tests/safety/reject_span_cap_madvise.tl => tests/safety/reject_span_cap_madvise.report
+build0 < tests/safety/ok_span_global_cap.tl
+check0 < tests/safety/ok_span_global_cap.tl => tests/safety/ok_span_global_cap.report
 # Word spans checked: under @span(p, n * K) the word p + i * K' (K' <= K)
 # with i < n is inside, and a getter's @span(return, n * K) keeps K at the
 # call; a word past the scale, i <= n, or a 4n-byte getter result given to
