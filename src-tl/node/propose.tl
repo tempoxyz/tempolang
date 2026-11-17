@@ -2330,7 +2330,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
 // The state at the parent again: the tip, then the n ancestors in vt_chain
 // (on the full state from the deepest one kept as an overlay: node/voter.tl
 // vt_at).
-fn pr_reapply(n: u64) -> u64 {
+@total fn pr_reapply(n: u64) -> u64 {
     return vt_at(n, 0, 0);
 }
 
@@ -2816,7 +2816,7 @@ fn pr_sb_mine(l: u64) -> u64 {
 // else 0.
 var pr_ubytes: u64;
 
-fn pr_sb_ustart() -> u64 {
+@total fn pr_sb_ustart() -> u64 {
     pr_nsel = 0;
     pr_ubytes = 0;
     return 0;

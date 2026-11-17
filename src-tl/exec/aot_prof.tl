@@ -168,7 +168,7 @@ fn ap_dump() -> u64 {
         ap_pk[np & 63] = best;
         np = np + 1;
         let r = 5 * (best & 8191);
-        ap_hash(ap_k[best & 8191], ap_v[r]);
+        keccak256_mem(ap_k[best & 8191], ap_v[r]);
         let j = 0;
         while j < 64 fuel 64 {
             let h = (kout[j / 2] >> (4 - 4 * (j % 2))) & 15;
@@ -216,6 +216,3 @@ fn ap_dump() -> u64 {
     return syscall6(3, fd, 0, 0, 0, 0, 0);
 }
 
-@trusted("crypto/keccak.tl's keccak256_mem, not checked yet: the analysed code's len bytes at code into kout") fn ap_hash(code: u64, len: u64) -> u64 {
-    return keccak256_mem(code, len);
-}

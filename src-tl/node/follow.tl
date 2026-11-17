@@ -9,31 +9,36 @@
 
 var fol_eof: u64;
 var fol_scan: u64;   // inb[ip..fol_scan] holds no newline
-var fol_ts: u64;     // arena 16: struct timespec
+var fol_ts: [u8; 16]; // struct timespec
 var fol_skip: u64;   // dropping the rest of a line longer than IN_CAP
 var fol_ncap: u64;   // lines dropped that way (cap_full CAP_INPUT)
 
 @total fn fol_init() -> u64 {
-    fol_ts = nd_alloc(16);
     fol_ring_init();
     return 0;
 }
 
 // Wall clock in microseconds (clock_gettime(CLOCK_REALTIME), syscall 228).
-fn fol_now_us() -> u64 {
-    syscall6(228, 0, fol_ts, 0, 0, 0, 0);
-    return load64(fol_ts) * 1000000 + load64(fol_ts + 8) / 1000;
+@total fn fol_now_us() -> u64 {
+    syscall6(228, 0, bufaddr(fol_ts), 0, 0, 0, 0);
+    return wadd(wmul(load64(bufaddr(fol_ts)), 1000000), load64(bufaddr(fol_ts) + 8) / 1000);
 }
 
-fn fol_compact() -> u64 {
-    let n = in_len - ip;
-    let i = 0;
-    while i < n fuel IN_CAP {
-        inb[i] = inb[ip + i];
-        i = i + 1;
+// Moves inb[ip..in_len] to the front (fol_line calls it with ip <= fol_scan
+// <= in_len <= IN_CAP).
+@total fn fol_compact() -> u64 {
+    let m = in_len;
+    let p = ip;
+    if m > IN_CAP || p > m || fol_scan < p {
+        exit(5);
     }
-    fol_scan = fol_scan - ip;
-    in_len = n;
+    let j = p;
+    while j < m && j >= p fuel IN_CAP {
+        inb[j - p] = inb[j];
+        j = j + 1;
+    }
+    fol_scan = fol_scan - p;
+    in_len = m - p;
     ip = 0;
     return 0;
 }
@@ -42,63 +47,79 @@ fn fol_compact() -> u64 {
 // skipped). 1 when one is there (or an unterminated last line at EOF), 0 at
 // EOF with nothing left.
 fn fol_line() -> u64 {
-    while 1 fuel 1000000000 {
+    let it = 0;
+    while it < 1000000000 fuel 1000000000 {
+        it = it + 1;
+        let m = in_len;
+        if m > IN_CAP {
+            exit(5);
+        }
         if fol_skip == 1 {
             // Drop input up to the end of the oversized line.
-            while ip < in_len && inb[ip] != '\n' fuel IN_CAP {
-                ip = ip + 1;
+            let p = ip;
+            while p < m && inb[p] != '\n' fuel IN_CAP {
+                p = p + 1;
             }
-            if ip < in_len {
+            ip = p;
+            if p < m {
                 fol_skip = 0;
             } else {
                 ip = 0;
                 in_len = 0;
+                m = 0;
                 fol_scan = 0;
             }
         }
         skip_sp();
-        if fol_scan < ip {
-            fol_scan = ip;
+        let s = fol_scan;
+        if s < ip {
+            s = ip;
         }
         // eight bytes at a time while none is a newline (a zero byte of
         // x ^ 0x0a.. sets its top bit in (x - 0x01..) & ~x & 0x80..)
         let base = bufaddr(inb);
-        while fol_scan + 8 <= in_len fuel IN_CAP {
-            let x = load64(base + fol_scan) ^ 0x0a0a0a0a0a0a0a0a;
+        while s <= m && m - s >= 8 fuel IN_CAP {
+            let x = load64(base + s) ^ 0x0a0a0a0a0a0a0a0a;
             if (wsub(x, 0x0101010101010101) & not(x) & 0x8080808080808080) != 0 {
                 break;
             }
-            fol_scan = fol_scan + 8;
+            s = s + 8;
         }
-        while fol_scan < in_len fuel IN_CAP {
-            if inb[fol_scan] == '\n' {
+        while s < m fuel IN_CAP {
+            if inb[s] == '\n' {
+                fol_scan = s;
                 return 1;
             }
-            fol_scan = fol_scan + 1;
+            s = s + 1;
         }
+        fol_scan = s;
         if fol_eof == 1 {
-            if ip < in_len {
+            if ip < m {
                 return 1;
             }
             return 0;
         }
-        if ip > 0 && (ip > IN_CAP / 4 || in_len == IN_CAP) {
+        if ip > 0 && (ip > IN_CAP / 4 || m == IN_CAP) {
             fol_compact();
+            m = in_len;
+            if m > IN_CAP {
+                exit(5);
+            }
         }
-        if in_len == IN_CAP && fol_skip == 0 {
+        if m == IN_CAP && fol_skip == 0 {
             // One line longer than the buffer: drop it (its block never
             // imports; the next block re-anchors) and count it.
             cap_hit(CAP_INPUT);
-            fol_ncap = fol_ncap + 1;
+            fol_ncap = wadd(fol_ncap, 1);
             fol_skip = 1;
-            ip = in_len;
+            ip = m;
             continue;
         }
-        let r = read(0, inb, in_len, IN_CAP - in_len);
-        if r == 0 || r > IN_CAP {
+        let r = read(0, inb, m, IN_CAP - m);
+        if r == 0 || r > IN_CAP - m {
             fol_eof = 1;
         } else {
-            in_len = in_len + r;
+            in_len = m + r;
         }
     }
     return 0;
@@ -133,7 +154,7 @@ var fol_r_root: u64;   // 32 per slot
 }
 
 // After imp_advance: remember the parent record it set.
-fn fol_ring_save() -> u64 {
+@total fn fol_ring_save() -> u64 {
     let s = imp_p_number % FOL_RING;
     fol_r_num[s] = imp_p_number;
     fol_r_ms[s] = imp_p_ms;
@@ -157,7 +178,7 @@ fn fol_ring_save() -> u64 {
 }
 
 // Makes ring block num the parent again (caller checked fol_ring_has).
-fn fol_ring_restore(num: u64) -> u64 {
+@total fn fol_ring_restore(num: u64) -> u64 {
     let s = num % FOL_RING;
     imp_have_parent = 1;
     imp_p_number = num;
@@ -193,4 +214,3 @@ fn fol_ring_restore(num: u64) -> u64 {
     }
     return 0;
 }
-@legacy;

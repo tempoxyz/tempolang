@@ -37,7 +37,7 @@ var pcb_in: [u8; 192];
         ec_in[64 + i] = pcb_in[96 + i];
         i = i + 1;
     }
-    if pcb_ecrecover_address(v) == 0 {
+    if ecrecover_address(v) == 0 {
         return 0;
     }
     i = 0;
@@ -53,6 +53,3 @@ var pcb_in: [u8; 192];
     return 0;
 }
 
-@trusted("crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid") fn pcb_ecrecover_address(v: u64) -> u64 {
-    return ecrecover_address(v);
-}

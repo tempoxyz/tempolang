@@ -4328,9 +4328,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     }
     vt_rewind();
     sn_init();
-    if fol_ts == 0 {
-        fol_ts = nd_alloc(16);
-    }
     let sp = vgc_snb(0);
     let st = vgc_snb(1);
     let n = 0;

@@ -147,7 +147,7 @@ fn pck_raw_bytes(d: u64, addr: u64, n: u64) -> u64 {
 }
 
 // The G1 generator from its 48 compressed bytes in pck_tmp.
-@trusted("crypto's g1_decompress and ct_g1_from_affine, not checked yet: fe slots of this file") fn pck_x_g1gen() -> u64 {
+fn pck_x_g1gen() -> u64 {
     pck_raw_bytes(PCK_RAW, pck_tmp, 48);
     g1_decompress(PCK_AF, PCK_RAW);
     ct_g1_from_affine(PCK_G1, PCK_AF);
@@ -155,7 +155,7 @@ fn pck_raw_bytes(d: u64, addr: u64, n: u64) -> u64 {
 }
 
 // [tau]G2 from its raw coordinates at PCK_RAW, and the G2 generator.
-@trusted("crypto's g2_decompress and ct_g2_from_affine, not checked yet: fe slots of this file") fn pck_x_tau() -> u64 {
+fn pck_x_tau() -> u64 {
     g2_decompress(PCK_AF, PCK_RAW);
     ct_g2_from_affine(PCK_TAU, PCK_AF);
     ct_g2_from_affine(PCK_G2, S_G2GEN);
@@ -182,7 +182,7 @@ fn pck_g1(d: u64, addr: u64) -> u64 {
 // e(C - y G1, G2) * e(-proof, [tau]G2 - z G2) == 1 for the 192-byte input
 // at p (z at 32, y at 64), C at PCK_C (cs: 1 a point, 2 infinity) and the
 // proof at PCK_PI (ps likewise): 1 if it holds.
-@trusted("crypto's G1, G2 and pairing arithmetic, not checked yet: fe slots of this file and 32-byte scalars inside the 192-byte input at p") fn pck_x_check(p: u64, cs: u64, ps: u64) -> u64 {
+fn pck_x_check(p: u64, cs: u64, ps: u64) -> u64 {
     // A = C - y G1
     pck_raw_bytes(PCK_RAW + 2, p + 64, 32);
     ct_g1_mul(PCK_T, PCK_G1, PCK_RAW + 2);

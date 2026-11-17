@@ -953,7 +953,7 @@ fn st_dirty_s(s: u64) -> u64 {
     return 0;
 }
 
-fn st_jrec() -> u64 {
+@total fn st_jrec() -> u64 {
     if st_jn == ST_J_CAP {
         exit(82);
     }

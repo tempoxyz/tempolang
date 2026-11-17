@@ -32,7 +32,7 @@ fn exec_init() -> u64 {
 
 // The crypto lanes' tables (their own first-call checks stay, now dead on
 // run paths).
-@trusted("crypto's *_init, not checked yet: one-time table setup") fn ei_crypto_init() -> u64 {
+fn ei_crypto_init() -> u64 {
     if k_ready == 0 {
         keccak_init();
     }

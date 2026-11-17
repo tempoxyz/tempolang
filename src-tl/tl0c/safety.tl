@@ -3535,7 +3535,9 @@ fn sf_unary() -> u64 {
 // pollfd; socket and listen none; accept and accept4 none (a zero address
 // and length); connect and bind (fd, a, n) and setsockopt (fd, level, opt,
 // v, n) n bytes at a or v; sendto and recvfrom (fd, b, n, flags) as write
-// and read, with a zero address and length. Others (open, execve: a path's
+// and read, with a zero address and length; sched_yield and getpid none;
+// clock_gettime (clk, ts) sixteen at ts; nanosleep (req, rem) sixteen at
+// req and a zero rem or sixteen at it. Others (open, execve: a path's
 // bytes run to a NUL; writev: its iovecs point anywhere) stay raw.
 fn sf_sys_ok(base: u64) -> u64 {
     if base >= SF_ARGS - 7 {
@@ -3575,6 +3577,15 @@ fn sf_sys_ok(base: u64) -> u64 {
     }
     if v == 44 || v == 45 {
         return sf_ash[base + 5] == 0 && sf_ash[base + 6] == 0 && (rg_span_ok(base + 2, base + 3, 0) || rg_subspan_ok(base + 2, base + 3));
+    }
+    if v == 24 || v == 39 {
+        return 1;
+    }
+    if v == 228 {
+        return rg_span_ok(base + 2, SF_NONE, 16);
+    }
+    if v == 35 {
+        return rg_span_ok(base + 1, SF_NONE, 16) && (sf_ash[base + 2] == 0 || rg_span_ok(base + 2, SF_NONE, 16));
     }
     return 0;
 }

@@ -35,9 +35,9 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 
 // Raw syscalls without memory arguments, and the calls into files that are
 // not checked yet, each a one-line audited forwarder.
-@trusted("nanosleep (35) on spv_ts, this file's 16-byte timespec") fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
+@total fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
 @trusted("fork (57): no memory argument; the child runs spv_child") fn spv_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
-@trusted("sched_yield (24): no memory argument") fn spv_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
+@total fn spv_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
 @trusted("exit_group (231): no memory argument, does not return") fn spv_exit_group() -> u64 { return syscall6(231, 0, 0, 0, 0, 0, 0); }
 @trusted("node/val_rpc.tl's spv_env (@legacy, not checked yet)") fn spvl_spv_env() -> u64 { return spv_env(); }
 @trusted("node/val_rpc.tl's spv_cg (@legacy, not checked yet)") fn spvl_spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 { return spv_cg(base, cap, p, dst, n); }

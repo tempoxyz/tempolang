@@ -155,7 +155,7 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 @trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
 @trusted("fork(2): 0 in the child, the child's pid (or -errno) in the parent") fn vpx_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
 @trusted("exit(2) of this process with status c: does not return") fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
-@trusted("sched_yield(2)") fn vpx_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
+@total fn vpx_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
 @trusted("kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte imp_px_st, again while wait4 returns -EINTR") fn vpx_reap(pid: u64) -> u64 {
     syscall6(62, pid, 9, 0, 0, 0, 0);
     while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {

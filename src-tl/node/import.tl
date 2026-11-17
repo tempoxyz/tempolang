@@ -1885,7 +1885,7 @@ var imp_po: [u64; 8192];
 var imp_po_tn: [u64; 64];   // 1: worker w checks every read this window
 var imp_po_nt: u64;         // taints (summary parx_otaint)
 
-fn imp_po_clear() -> u64 {
+@total fn imp_po_clear() -> u64 {
     imp_pon = 0;
     let w = 0;
     while w < 64 fuel 64 {
@@ -1903,7 +1903,7 @@ fn imp_po_taint(w: u64) -> u64 {
     return 0;
 }
 
-fn imp_po_push(gk: u64) -> u64 {
+@total fn imp_po_push(gk: u64) -> u64 {
     if imp_pon >= IMP_PO_MAX {
         return exec_par_ooff();
     }
@@ -2587,7 +2587,7 @@ fn imp_px_kblk(blk: u64) -> u64 {
     return 0;
 }
 
-fn imp_pxs_t8() -> u64 {
+@total fn imp_pxs_t8() -> u64 {
     if pxs_t8v != 0 {
         return pxs_t8v - 1;
     }
@@ -3770,7 +3770,7 @@ fn imp_px_assign(k: u64) -> u64 {
 // recorded read of slot 3 is the guess. Those records take every read
 // checked (imp_px_exec), so a wrong guess (a ring wrap, an earlier
 // expiring tx rerun out of order) only sends the record back.
-fn imp_px_xinit() -> u64 {
+@total fn imp_px_xinit() -> u64 {
     let a = bufaddr(imp_px_xa);
     let q = 0;
     while q < 32 fuel 32 {
@@ -3787,7 +3787,7 @@ fn imp_px_xinit() -> u64 {
     return 0;
 }
 
-fn imp_px_xptr0() -> u64 {
+@total fn imp_px_xptr0() -> u64 {
     if imp_px_xptr == 0 {
         return 0;
     }
@@ -3802,7 +3802,7 @@ fn imp_px_xptr0() -> u64 {
     return v;
 }
 
-fn imp_px_xset(v: u64) -> u64 {
+@total fn imp_px_xset(v: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         let b = 0;
@@ -5831,7 +5831,7 @@ fn cr_put(kind: u64, arg: u64) -> u64 {
 }
 
 // The class of slot s: 0 committer, 1 worker, 2 verifier, 3 helper, 4 receipts.
-fn cr_class(s: u64) -> u64 {
+@total fn cr_class(s: u64) -> u64 {
     if s == 0 {
         return 0;
     }
@@ -5884,7 +5884,7 @@ fn cr_lbl(c: u64, kind: u64) -> u64 {
     return 0;
 }
 
-fn cr_ms(ns: u64) -> u64 {
+@total fn cr_ms(ns: u64) -> u64 {
     put_num(ns / 1000000);
     return 0;
 }
