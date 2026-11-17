@@ -612,12 +612,8 @@ var rf_nel: u64;               // rf_p_elems: the element count rq_eo/rq_en hold
     if rpc_np < 1 { rt_fatal(99); return 0; }
     return rpc_sel0(by_hash);
 }
-@trusted("rpc.tl rpc_open: decodes slot s's block (RS_NONE answers 0) into rpc_rec/rpc_root") fn rf_open(s: u64) -> u64 {
-    if s == RS_NONE { return 0; }
-    return rpc_open(s);
-}
 @trusted("rpc.tl rpc_block_json: the open block as JSON") fn rf_block_json(full: u64) -> u64 { return rpc_block_json(full); }
-@trusted("rpc_rec is the open block's record (rf_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here)") fn rf_ntx() -> u64 {
+@trusted("rpc_rec is the open block's record (rpc_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here)") fn rf_ntx() -> u64 {
     if rpc_rec == 0 { rt_fatal(99); return 0; }
     return load64(rpc_rec + 8);
 }
@@ -664,7 +660,7 @@ var rf_nel: u64;               // rf_p_elems: the element count rq_eo/rq_en hold
 }
 
 
-// The rewards row of the open block (rf_open) for rf_pct. A block with
+// The rewards row of the open block (rpc_open) for rf_pct. A block with
 // more than IMP_MAX_TX txs or a decreasing cumulative gas halts, where it
 // trapped before.
 fn rf_rewards(bf: u64) -> u64 {
@@ -828,7 +824,7 @@ fn m_fee_history() -> u64 {
             return rpc_fail(1, 32602, rm_badrange, 32);
         }
         rs_pool_mark();
-        if rf_open(s) == 0 {
+        if rpc_open(s) == 0 {
             rs_pool_release();
             return rpc_fail(1, 32602, rm_badrange, 32);
         }
@@ -903,7 +899,7 @@ fn m_fee_history() -> u64 {
     let cached = 0;
     if rs_head < start + RF_CACHE {
         rs_pool_mark();
-        if rf_open(rs_slot(rs_head)) == 1 {
+        if rpc_open(rs_slot(rs_head)) == 1 {
             let now = fol_now_us() / 1000000;
             let ts = rpc_ts();
             if ts > RF_U64_MAX - RF_LIVE_S {
@@ -937,7 +933,7 @@ fn m_fee_history() -> u64 {
             i = 0;
             while i < cnt fuel RF_MAXB {
                 rs_pool_mark();
-                if rf_open(rs_slot(start + i)) == 1 {
+                if rpc_open(rs_slot(start + i)) == 1 {
                     rf_rewards(rf_bf[i]);
                 }
                 rs_pool_release();
@@ -967,7 +963,7 @@ fn m_header_by(by_hash: u64) -> u64 {
         return rj_null();
     }
     rs_pool_mark();
-    if rf_open(s) == 0 {
+    if rpc_open(s) == 0 {
         rs_pool_release();
         return rj_null();
     }
@@ -1018,7 +1014,7 @@ fn m_raw_receipts() -> u64 {
         return rpc_fail(1, 32001, rm_blocknf, 16);
     }
     rs_pool_mark();
-    if rf_open(s) == 0 {
+    if rpc_open(s) == 0 {
         rs_pool_release();
         return rpc_fail(1, 32001, rm_blocknf, 16);
     }
