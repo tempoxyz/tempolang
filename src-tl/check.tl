@@ -2929,6 +2929,11 @@ fn cost_stmt(d: u64, s: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     let t = sk[s];
+    if t == 4 {
+        // a for loop (lang3): its body's paths count as an entry of their
+        // own (per iteration); parse.tl refuses a cost bound on such an op
+        return 0;
+    }
     if t == 0 || t == 3 {
         if d >= CK_DEPTHS || s >= MAX_STMTS {
             fail(K_LIMIT, 0);
@@ -3849,6 +3854,16 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
             } else if t == 2 {
                 if exec_assign(d, s) {
                     return 1;
+                }
+            } else if t == 4 {
+                // A for loop (lang3): its body is checked as an entry of its
+                // own (run_case, from any state the invariants admit), so here
+                // it changes nothing; one with a require counts as one (no
+                // write before it), and one that writes is the op's last
+                // statement (parse.tl's for_rules), so the path's end checks
+                // the invariants the body then preserves.
+                if s_d[s] && c_eff[d] {
+                    return ck_fail(DK_RAE, NIL, d);
                 }
             } else {
                 if s >= MAX_STMTS {
@@ -4977,7 +4992,34 @@ fn kinv_simple(inv: u64, st: u64) -> u64 {
 
 // ---- operations and alias cases ----
 
+// The op's body, then (lang3) each for loop's body as an entry of its own:
+// the loop's element a fresh parameter and the state any the invariants
+// admit, which the paths before the loop and each iteration (the body's
+// own path ends) preserve, so they hold at every iteration's start. A
+// loop's element and the op's parameters are the only names its body reads
+// besides state (parse.tl's for_stmt), so the entry sees all it reads.
 fn run_case() -> u64 {
+    if ck_op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    if run_entry(op_body[ck_op]) {
+        return 1;
+    }
+    let s = op_body[ck_op];
+    let fk = 0;
+    while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
+        if sk[s] == 4 {
+            if run_entry(s_c[s]) {
+                return 1;
+            }
+        }
+        s = s_next[s];
+        fk = fk + 1;
+    }
+    return 0;
+}
+
+fn run_entry(body: u64) -> u64 {
     c_natoms[0] = 0;
     c_nfacts[0] = 0;
     c_nent[0] = 0;
@@ -5068,7 +5110,7 @@ fn run_case() -> u64 {
     if ck_op >= MAX_OPS {
         fail(K_LIMIT, 0);
     }
-    ck_kst[0] = op_body[ck_op];
+    ck_kst[0] = body;
     return exec_seq(0, 0, 1);
 }
 
@@ -5218,7 +5260,8 @@ fn check_op(o: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         let ty = ck_pa_ty_at(o, i);
-        if ty != 1 && ty != 4 && ck_nt < CK_NTERMS {
+        // An array parameter (lang3) is no key: only its loop's element is.
+        if ty != 1 && ty != 4 && ck_pa_role_at(o, i) != 1 && ck_nt < CK_NTERMS {
             ck_tid[ck_nt] = i;
             ck_tty[ck_nt] = ty;
             ck_tcv[ck_nt] = NIL;
@@ -5310,6 +5353,22 @@ fn check() -> u64 {
         fail(K_LIMIT, 0);
     }
     return pa_ty[j];
+}
+
+// pa_role[op_p0[op] + k] (parse.tl), with the bounds on both indexes.
+@total fn ck_pa_role_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_p0[op];
+    if b >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let j = b + k;
+    if j >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_role[j];
 }
 
 // tm_k[op_t0[op] + k], with the checks' bounds on both indexes.

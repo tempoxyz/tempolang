@@ -128,6 +128,9 @@ fn g_errors(st: u64) -> u64 {
         } else if sk[st] == 3 {
             g_errors_d(dep - 1, s_c[st]);
             g_errors_d(dep - 1, s_d[st]);
+        } else if sk[st] == 4 {
+            // a for loop's body (lang3; gen0 compiles it)
+            g_errors_d(dep - 1, s_c[st]);
         }
         st = s_next[st];
         fk104 = fk104 + 1;
@@ -1292,6 +1295,11 @@ fn compile() -> u64 {
     o = 0;
     while o < n_ops fuel MAX_OPS {
         g_fail_op = o;
+        // for loops (lang3) are gen0's alone
+        if has_for(op_body[o]) {
+            g_fail = 3;
+            return 1;
+        }
         if g_effects(op_body[o], 0) == 2 {
             return 1;
         }

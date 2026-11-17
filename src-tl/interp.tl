@@ -923,6 +923,32 @@ fn exec_block(s: u64) -> u64 {
                 fail(K_LIMIT, 0);
             }
             st_put(s_b[s], IS_K0, IS_K1, IS_V);
+        } else if k == 4 {
+            // a for loop (lang3): the body once per element of the array
+            // argument s_b (it_arr_set's), the element in argument s_a
+            let ap = s_b[s];
+            let ep = s_a[s];
+            if ap >= MAX_PARAMS || ep >= IS_LOC - IS_ARG {
+                fail(K_LIMIT, 0);
+            }
+            let n = it_alen[ap];
+            let j = 0;
+            while j < n fuel MAX_ALEN {
+                if j >= MAX_ALEN {
+                    fail(K_LIMIT, 0);
+                }
+                let src_w = it_aptr[ap] + j * 32;
+                let q = 0;
+                while q < 4 fuel 4 {
+                    limb[(IS_ARG + ep) * 4 + q] = load64(src_w + q * 8);
+                    q = q + 1;
+                }
+                exec_block_d(dep - 1, s_c[s]);
+                if stop != STOP_NONE {
+                    return 0;
+                }
+                j = j + 1;
+            }
         } else {
             if s >= MAX_STMTS {
                 fail(K_LIMIT, 0);
@@ -960,6 +986,21 @@ fn exec_block(s: u64) -> u64 {
     return 0;
 }
 
+// lang3 array arguments: parameter p's elements, it_alen[p] words of 4
+// limbs (low first) at it_aptr[p], set by the caller (it_arr_set) before
+// interp_call; an array it did not set is empty.
+var it_aptr: [u64; MAX_PARAMS];
+@range(1048577) var it_alen: [u64; MAX_PARAMS];
+
+fn it_arr_set(p: u64, ptr: u64, n: u64) -> u64 {
+    if p >= MAX_PARAMS || n > MAX_ALEN {
+        fail(K_LIMIT, 0);
+    }
+    it_aptr[p] = ptr;
+    it_alen[p] = n;
+    return 0;
+}
+
 // Run operation op on the arguments in IS_ARG..: returns the stop code
 // (STOP_NONE for ok), the revert name in stop_s..stop_e. The caller checks
 // that address arguments fit in 160 bits and u64 arguments in 64
@@ -992,6 +1033,10 @@ fn it_args_ok(op: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         let t = it_pa_ty_at(op, p);
+        if it_pa_role_at(op, p) != 0 {
+            // an array (its elements the caller's) or a loop's element
+            t = 1;
+        }
         let a = (IS_ARG + p) * 4;
         if t == 0 && (limb[a + 3] != 0 || limb[a + 2] > 4294967295) {
             return 0;
@@ -1287,6 +1332,21 @@ fn st_hash() -> u64 {
 }
 
 // pa_ty[op_p0[op] + k], with the checks' bounds on both indexes.
+@total fn it_pa_role_at(op: u64, k: u64) -> u64 {
+    if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let b = op_p0[op];
+    if b >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let j = b + k;
+    if j >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return pa_role[j];
+}
+
 @total fn it_pa_ty_at(op: u64, k: u64) -> u64 {
     if op >= MAX_OPS || k >= MAX_ALL_PARAMS {
         fail(K_LIMIT, 0);
