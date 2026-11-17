@@ -476,9 +476,11 @@ fn rpc_fail_buf(neg: u64, code: u64, a: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn rpc_fail(neg: u64, code: u64, lit: u64) -> u64 {
+// lit: a NUL-terminated message in a cap-byte array (callers pass the
+// array's size).
+@span(lit, cap) fn rpc_fail(neg: u64, code: u64, lit: u64, cap: u64) -> u64 {
     let n = 0;
-    while load8(lit + n) != 0 && n < 4096 fuel 4096 {
+    while n < cap && n < 4096 && load8(lit + n) != 0 fuel 4096 {
         n = n + 1;
     }
     return rpc_fail_buf(neg, code, lit, n);
@@ -513,7 +515,7 @@ var rm_toobig: [u8; 24] = "Response is too big";       // jsonrpsee's (-32008), 
 var rm_toobig_d: [u8; 40] = "Exceeded max limit of 167772160";
 
 fn rpc_inv() -> u64 {
-    return rpc_fail(1, 32602, rm_inv);
+    return rpc_fail(1, 32602, rm_inv, 16);
 }
 
 // ---- keys -------------------------------------------------------------------
@@ -1595,7 +1597,7 @@ fn m_logs() -> u64 {
             return rpc_inv();
         }
         if s == RS_NONE {
-            return rpc_fail(1, 32000, rm_unknown_block);
+            return rpc_fail(1, 32000, rm_unknown_block, 24);
         }
         rj_arr();
         if rjc_logs(s) == 0 {
@@ -1626,7 +1628,7 @@ fn m_logs() -> u64 {
         to = rpc_sel_num;
     }
     if from > to {
-        return rpc_fail(1, 32602, rm_badrange);
+        return rpc_fail(1, 32602, rm_badrange, 32);
     }
     if to > rs_head {
         to = rs_head;
@@ -1637,7 +1639,7 @@ fn m_logs() -> u64 {
         return 0;
     }
     if to - from > RPC_MAX_RANGE {
-        return rpc_fail(1, 32602, rm_badrange);
+        return rpc_fail(1, 32602, rm_badrange, 32);
     }
     rj_arr();
     let b = from;
@@ -1706,7 +1708,7 @@ fn m_balance() -> u64 {
 // The state block argument (param i, default latest) must be the head.
 fn rpc_head_state(i: u64) -> u64 {
     if rs_have == 0 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if i < rpc_np {
         let s = rpc_sel_id(rpc_pa[i], rpc_pl[i]);
@@ -1774,18 +1776,18 @@ fn rh_goto(s: u64, b: u64) -> u64 {
         return 0;
     }
     if rh_on == 1 || s == RS_NONE || b > rs_head || rs_head - b > PF_WINDOW {
-        return rpc_fail(1, 32000, rm_hist);
+        return rpc_fail(1, 32000, rm_hist, 32);
     }
     let save = pn;
     if rpc_open(s) == 0 {
         pn = save;
-        return rpc_fail(1, 32000, rm_hist);
+        return rpc_fail(1, 32000, rm_hist, 32);
     }
     let hdr = fld(rpc_root, 0);
     let sr = fld(imp_inner(hdr), 3);
     if pl[sr] != 32 || pf_ready() != 0 || pf_goto(b, po[sr]) != 0 {
         pn = save;
-        return rpc_fail(1, 32000, rm_hist);
+        return rpc_fail(1, 32000, rm_hist, 32);
     }
     mem_copy(bufaddr(rh_env), imp_env, BE_SIZE);
     rh_hf = if_state_hf;
@@ -1826,13 +1828,13 @@ fn m_code() -> u64 {
         return 1;
     }
     if rpc_acct_known(bufaddr(rpc_a20)) == 0 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if state_account(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IF_OK {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if state_code(bufaddr(rpc_w2)) != IF_OK {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     return rj_hex(if_code, if_code_len);
 }
@@ -1848,10 +1850,10 @@ fn m_storage() -> u64 {
         return 1;
     }
     if rpc_slot_known(bufaddr(rpc_a20), bufaddr(rpc_w1)) == 0 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if state_sload(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IF_OK {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     return rj_hex(bufaddr(rpc_w2), 32);
 }
@@ -1864,10 +1866,10 @@ fn m_tx_count() -> u64 {
         return 1;
     }
     if rpc_acct_known(bufaddr(rpc_a20)) == 0 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if state_account(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IF_OK {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if rpc_np >= 2 && rq_is_str(rpc_pa[1], rpc_pl[1], rt_pending) == 1 {
         return rj_qty(rpool_pending_nonce(bufaddr(rpc_a20), if_nonce));
@@ -1943,7 +1945,7 @@ fn m_raw_block(header_only: u64) -> u64 {
     }
     if s == RS_NONE {
         if rpc_sel_pend == 1 {
-            return rpc_fail(1, 32001, rm_blocknf);
+            return rpc_fail(1, 32001, rm_blocknf, 16);
         }
         return rj_null();
     }
@@ -2091,15 +2093,15 @@ fn m_fork_schedule() -> u64 {
             i = i + 1;
         }
     } else {
-        return rpc_fail(1, 32000, rm_nogenesis);
+        return rpc_fail(1, 32000, rm_nogenesis, 32);
     }
     if rs_have == 0 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     rs_pool_mark();
     if rpc_open(rs_slot(rs_head)) == 0 {
         rs_pool_release();
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     let hts = rpc_ts();
     rs_pool_release();
@@ -2173,7 +2175,7 @@ fn rf_varint(lim: u64) -> u64 {
 }
 
 fn rpc_no_cert() -> u64 {
-    rpc_fail(0, 503, rm_nocert);
+    rpc_fail(0, 503, rm_nocert, 96);
     let n = 0;
     while rm_certw[n] != 0 fuel 16 {
         n = n + 1;
@@ -2348,7 +2350,7 @@ var rpc_extra_ret: u64;
     if rpc_gas_dispatch(m, mn) == 1 { return rpc_gas_ret; }
     if rpc_extra(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_trace_dispatch(m, mn) == 1 { return rpc_extra_ret; }   // node/rpc_trace.tl
-    return rpc_fail(1, 32601, rm_nometh);
+    return rpc_fail(1, 32601, rm_nometh, 24);
 }
 
 // One request object at a..ae, appended to the response.
@@ -2375,11 +2377,11 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
     rpc_edata_on = 0;
     let r = 1;
     if ok == 0 {
-        rpc_fail(1, 32600, rm_invreq);
+        rpc_fail(1, 32600, rm_invreq, 24);
     } else if rq_get(a, ae - a, rk_method) == 0 {
-        rpc_fail(1, 32600, rm_invreq);
+        rpc_fail(1, 32600, rm_invreq, 24);
     } else if load8(rq_vo) != '"' {
-        rpc_fail(1, 32600, rm_invreq);
+        rpc_fail(1, 32600, rm_invreq, 24);
     } else {
         let mo = rq_vo + 1;
         let mn = rq_vn - 2;
@@ -2431,7 +2433,7 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
     if rj_full == 1 {
         rj_full = 0;
         r = 1;
-        rpc_fail(1, 32008, rm_toobig);
+        rpc_fail(1, 32008, rm_toobig, 24);
         rpc_set_data(bufaddr(rm_toobig_d), 31);
         rpc_edata_str = 1;
     }

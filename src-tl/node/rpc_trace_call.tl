@@ -53,7 +53,7 @@ fn rc_tr_done(t: u64) -> u64 {
 // "block not found: <id>").
 fn trc_block(i: u64, nf: u64) -> u64 {
     if rs_have == 0 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if i >= rpc_np || (rpc_pl[i] == 4 && load8(rpc_pa[i]) == 'n') {
         return 0;
@@ -139,7 +139,7 @@ fn trc_run() -> u64 {
         return rc_fail_invalid();
     }
     if k == RC_NA {
-        return rpc_fail(1, 32603, rc_m_na);
+        return rpc_fail(1, 32603, rc_m_na, 40);
     }
     return 0;
 }
@@ -195,7 +195,7 @@ fn trc_idx_hook(env: u64) -> u64 {
         return 3;
     }
     if k == RC_NA {
-        rpc_fail(1, 32603, rc_m_na);
+        rpc_fail(1, 32603, rc_m_na, 40);
         return 3;
     }
     return 0;
@@ -204,7 +204,7 @@ fn trc_idx_hook(env: u64) -> u64 {
 // debug_traceCall at block param 1's tx i.
 fn trc_at_index(i: u64) -> u64 {
     if rs_have == 0 {
-        return rpc_fail(1, 32000, rm_nostate);
+        return rpc_fail(1, 32000, rm_nostate, 32);
     }
     let s = rs_slot(rs_head);
     if 1 < rpc_np && (rpc_pl[1] != 4 || load8(rpc_pa[1]) != 'n') {
@@ -213,7 +213,7 @@ fn trc_at_index(i: u64) -> u64 {
             return rpc_inv();
         }
         if rpc_sel_pend == 1 {
-            return rpc_fail(1, 32000, rm_trc_pend);
+            return rpc_fail(1, 32000, rm_trc_pend, 24);
         }
         if s == RS_NONE {
             return trc_nf(0);
@@ -301,10 +301,10 @@ fn m_trace_call() -> u64 {
     trl_parse(2);
     if has_idx == 1 {
         if trq_t == TRQ_BAD {
-            return rpc_fail(1, 32603, rm_tracer);
+            return rpc_fail(1, 32603, rm_tracer, 32);
         }
         if trq_cfg_bad == 1 {
-            return rpc_fail(1, 32602, rm_tracer_cfg);
+            return rpc_fail(1, 32602, rm_tracer_cfg, 24);
         }
         return trc_at_index(idx);
     }
@@ -315,10 +315,10 @@ fn m_trace_call() -> u64 {
         return 1;
     }
     if trq_t == TRQ_BAD {
-        return rpc_fail(1, 32603, rm_tracer);
+        return rpc_fail(1, 32603, rm_tracer, 32);
     }
     if trq_cfg_bad == 1 {
-        return rpc_fail(1, 32602, rm_tracer_cfg);
+        return rpc_fail(1, 32602, rm_tracer_cfg, 24);
     }
     return trc_run();
 }
@@ -488,13 +488,13 @@ fn trc_many_one(e: u64, n: u64) -> u64 {
         return rc_fail_invalid();
     }
     if k == RC_NA {
-        return rpc_fail(1, 32603, rc_m_na);
+        return rpc_fail(1, 32603, rc_m_na, 40);
     }
     if capped == 1 && k == RC_HALT && (rc_halt == RH_OOG || rc_halt == RH_PCOOG || rc_halt == RH_CDEP) {
         return trc_cap_err();
     }
     if rc_used > trc_rem {
-        return rpc_fail(1, 32603, rc_m_na);
+        return rpc_fail(1, 32603, rc_m_na, 40);
     }
     trc_rem = trc_rem - rc_used;
     return 0;
@@ -552,7 +552,7 @@ fn m_ptrace_call_many() -> u64 {
     rc_set_env();
     rc_zero_bf = 0;
     if rc_open() != 0 {
-        return rpc_fail(1, 32603, rc_m_na);
+        return rpc_fail(1, 32603, rc_m_na, 40);
     }
     let pn0 = rc_save_pn;
     rc_many = 1;

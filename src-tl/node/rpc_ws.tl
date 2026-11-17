@@ -497,7 +497,7 @@ fn rws_on_pending(h32: u64, hd: u64) -> u64 {
 // ---- methods ---------------------------------------------------------------------
 
 fn rw_internal() -> u64 {
-    return rpc_fail(1, 32603, rw_m_internal);
+    return rpc_fail(1, 32603, rw_m_internal, 16);
 }
 
 fn m_subscribe() -> u64 {

@@ -468,10 +468,10 @@ fn ro_check() -> u64 {
             let c = ro_heap + ro_co[i];
             if load8(c) == 0xef && load8(c + 1) == 0x01 {
                 if ro_cn[i] != 23 {
-                    return rpc_fail(1, 32602, ro_m_7702a);
+                    return rpc_fail(1, 32602, ro_m_7702a, 64);
                 }
                 if load8(c + 2) != 0 {
-                    return rpc_fail(1, 32602, ro_m_7702b);
+                    return rpc_fail(1, 32602, ro_m_7702b, 64);
                 }
             }
         }

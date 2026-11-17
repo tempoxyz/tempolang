@@ -385,23 +385,23 @@ fn rc_parse(o: u64, oe: u64) -> u64 {
     let i = 0;
     let p = rq_ws(o, oe - o);
     if p >= oe || load8(p) != '{' {
-        return rpc_fail(1, 32602, rc_m_badp);
+        return rpc_fail(1, 32602, rc_m_badp, 32);
     }
     if rc_get(o, oe, rc_k_from) == 1 {
         if rq_hex(rq_vo, rq_vn, rc_from, 20) != 20 {
-            return rpc_fail(1, 32602, rc_m_badp);
+            return rpc_fail(1, 32602, rc_m_badp, 32);
         }
     }
     if rc_get(o, oe, rc_k_to) == 1 {
         if rq_hex(rq_vo, rq_vn, rc_to, 20) != 20 {
-            return rpc_fail(1, 32602, rc_m_badp);
+            return rpc_fail(1, 32602, rc_m_badp, 32);
         }
         rc_has_to = 1;
     }
     if rc_get(o, oe, rc_k_gas) == 1 {
         rc_gas = rq_qty(rq_vo, rq_vn);
         if rq_bad == 1 {
-            return rpc_fail(1, 32602, rc_m_badp);
+            return rpc_fail(1, 32602, rc_m_badp, 32);
         }
         rc_has_gas = 1;
     }
@@ -410,10 +410,10 @@ fn rc_parse(o: u64, oe: u64) -> u64 {
     rc_has_mp = rc_word_opt(o, oe, rc_k_mp, rc_mp);
     let hv = rc_word_opt(o, oe, rc_k_value, rc_value);
     if rc_has_gp == 2 || rc_has_mf == 2 || rc_has_mp == 2 || hv == 2 {
-        return rpc_fail(1, 32602, rc_m_badp);
+        return rpc_fail(1, 32602, rc_m_badp, 32);
     }
     if rc_has_gp == 1 && (rc_has_mf == 1 || rc_has_mp == 1) {
-        return rpc_fail(1, 32602, rc_m_both);
+        return rpc_fail(1, 32602, rc_m_both, 72);
     }
     // input wins over data; both set and different is an error
     let hi = rc_get(o, oe, rc_k_input);
@@ -423,18 +423,18 @@ fn rc_parse(o: u64, oe: u64) -> u64 {
     if hi == 1 {
         let n = rq_hex(io, inn, rc_data, RC_DCAP);
         if n == 4294967295 {
-            return rpc_fail(1, 32602, rc_m_badp);
+            return rpc_fail(1, 32602, rc_m_badp, 32);
         }
         rc_dlen = n;
         if hd == 1 {
             if rq_vn != inn || mem_eq(rq_vo, io, inn) == 0 {
-                return rpc_fail(1, 32602, rc_m_dboth);
+                return rpc_fail(1, 32602, rc_m_dboth, 64);
             }
         }
     } else if hd == 1 {
         let n = rq_hex(rq_vo, rq_vn, rc_data, RC_DCAP);
         if n == 4294967295 {
-            return rpc_fail(1, 32602, rc_m_badp);
+            return rpc_fail(1, 32602, rc_m_badp, 32);
         }
         rc_dlen = n;
     }
@@ -442,7 +442,7 @@ fn rc_parse(o: u64, oe: u64) -> u64 {
         let ae = rq_vo + rq_vn;
         let na = rq_elems(rq_vo, ae - rq_vo);
         if na == 4294967295 || na > RC_ALMAX {
-            return rpc_fail(1, 32602, rc_m_badp);
+            return rpc_fail(1, 32602, rc_m_badp, 32);
         }
         i = 0;
         while i < na fuel 64 {
@@ -455,19 +455,19 @@ fn rc_parse(o: u64, oe: u64) -> u64 {
             let eo = rc_aeo[i];
             let ee = eo + rc_aen[i];
             if rc_get(eo, ee, rc_k_addr) == 0 || rq_hex(rq_vo, rq_vn, rc_al_a + 32 * i, 20) != 20 {
-                return rpc_fail(1, 32602, rc_m_badp);
+                return rpc_fail(1, 32602, rc_m_badp, 32);
             }
             rc_al_k0[i] = rc_ak_n;
             rc_al_kn[i] = 0;
             if rc_get(eo, ee, rc_k_keys) == 1 {
                 let nk = rq_elems(rq_vo, rq_vn);
                 if nk == 4294967295 || nk > 64 || rc_ak_n + nk > RC_AKMAX {
-                    return rpc_fail(1, 32602, rc_m_badp);
+                    return rpc_fail(1, 32602, rc_m_badp, 32);
                 }
                 let j = 0;
                 while j < nk fuel 64 {
                     if rq_hex(rq_eo[j], rq_en[j], rc_ak + 32 * rc_ak_n, 32) != 32 {
-                        return rpc_fail(1, 32602, rc_m_badp);
+                        return rpc_fail(1, 32602, rc_m_badp, 32);
                     }
                     rc_ak_n = rc_ak_n + 1;
                     j = j + 1;
@@ -506,19 +506,19 @@ fn rc_parse_aa(o: u64, oe: u64) -> u64 {
     rc_va = 0;
     rc_zero(rc_nk, 32);
     if rc_get(o, oe, rc_k_un1) + rc_get(o, oe, rc_k_un2) + rc_get(o, oe, rc_k_un3) + rc_get(o, oe, rc_k_un4) + rc_get(o, oe, rc_k_un5) + rc_get(o, oe, rc_k_un6) != 0 {
-        return rpc_fail(1, 32603, rc_m_unsup);
+        return rpc_fail(1, 32603, rc_m_unsup, 64);
     }
     if rc_get(o, oe, rc_k_ft) == 1 {
         rc_zero(rc_ft, 32);
         if rq_hex(rq_vo, rq_vn, rc_ft, 20) != 20 {
-            return rpc_fail(1, 32602, rc_m_badp);
+            return rpc_fail(1, 32602, rc_m_badp, 32);
         }
         rc_has_ft = 1;
         rc_aa = 1;
     }
     let h = rc_word_opt(o, oe, rc_k_nk, rc_nk);
     if h == 2 {
-        return rpc_fail(1, 32602, rc_m_badp);
+        return rpc_fail(1, 32602, rc_m_badp, 32);
     }
     if h == 1 {
         rc_aa = 1;
@@ -526,21 +526,21 @@ fn rc_parse_aa(o: u64, oe: u64) -> u64 {
     if rc_get(o, oe, rc_k_vb) == 1 {
         rc_vb = rq_qty(rq_vo, rq_vn);
         if rq_bad == 1 {
-            return rpc_fail(1, 32602, rc_m_badp);
+            return rpc_fail(1, 32602, rc_m_badp, 32);
         }
         rc_aa = 1;
     }
     if rc_get(o, oe, rc_k_va) == 1 {
         rc_va = rq_qty(rq_vo, rq_vn);
         if rq_bad == 1 {
-            return rpc_fail(1, 32602, rc_m_badp);
+            return rpc_fail(1, 32602, rc_m_badp, 32);
         }
         rc_aa = 1;
     }
     if rc_get(o, oe, rc_k_calls) == 1 {
         let nc = rq_elems(rq_vo, rq_vn);
         if nc == 4294967295 || nc > RC_CMAX - 1 {
-            return rpc_fail(1, 32602, rc_m_badp);
+            return rpc_fail(1, 32602, rc_m_badp, 32);
         }
         let i = 0;
         while i < nc fuel RC_CMAX {
@@ -557,17 +557,17 @@ fn rc_parse_aa(o: u64, oe: u64) -> u64 {
             rc_zero(rc_c_to + 32 * i, 32);
             if rc_get(co, ce, rc_k_to) == 1 {
                 if rq_hex(rq_vo, rq_vn, rc_c_to + 32 * i, 20) != 20 {
-                    return rpc_fail(1, 32602, rc_m_badp);
+                    return rpc_fail(1, 32602, rc_m_badp, 32);
                 }
                 rc_c_hto[i] = 1;
             }
             let hvv = rc_word_opt(co, ce, rc_k_value, rc_c_val + 32 * i);
             if hvv == 2 {
-                return rpc_fail(1, 32602, rc_m_badp);
+                return rpc_fail(1, 32602, rc_m_badp, 32);
             }
             if hvv == 0 && rq_get(co, ce - co, rc_k_value) == 0 {
                 // Call { to, value, input }: value is required (serde)
-                rpc_fail(1, 32602, rc_m_invp);
+                rpc_fail(1, 32602, rc_m_invp, 16);
                 if rpc_req_base != 0 && ce > rpc_req_base {
                     rc_m_reset();
                     rc_m_lit(rc_m_noval);
@@ -586,7 +586,7 @@ fn rc_parse_aa(o: u64, oe: u64) -> u64 {
             if hd == 1 {
                 let n = rq_hex(rq_vo, rq_vn, rc_data + used, RC_DCAP - used);
                 if n == 4294967295 {
-                    return rpc_fail(1, 32602, rc_m_badp);
+                    return rpc_fail(1, 32602, rc_m_badp, 32);
                 }
                 rc_c_n[i] = n;
                 used = used + n;
@@ -599,7 +599,7 @@ fn rc_parse_aa(o: u64, oe: u64) -> u64 {
         }
     }
     if rc_aa == 1 && rc_nc == 0 && rc_has_to == 0 {
-        return rpc_fail(1, 32602, rc_m_nocall);
+        return rpc_fail(1, 32602, rc_m_nocall, 56);
     }
     return 0;
 }
@@ -666,10 +666,10 @@ fn rc_fee_checks() -> u64 {
     let bf = rc_tw(14);
     w_set64(bf, load64(rc_benv + BE_BASE_FEE));
     if (w_is_zero(mf) == 0 || w_is_zero(mp) == 0) && w_lt(mf, bf) {
-        return rpc_fail(1, 32000, rc_m_feecap);
+        return rpc_fail(1, 32000, rc_m_feecap, 48);
     }
     if w_lt(mf, mp) {
-        return rpc_fail(1, 32003, rc_m_tip);
+        return rpc_fail(1, 32003, rc_m_tip, 64);
     }
     return 0;
 }
@@ -1307,10 +1307,10 @@ fn rc_fail_expiring() -> u64 {
 fn rc_fail_invalid() -> u64 {
     if rc_aa == 1 && rc_txerr == 0 && rc_fee_err == 0 {
         if rc_inv == 7 {
-            return rpc_fail(1, 32003, rc_m_aavalue);
+            return rpc_fail(1, 32003, rc_m_aavalue, 56);
         }
         if rc_inv == 16 {
-            return rpc_fail(1, 32003, rc_m_vb0);
+            return rpc_fail(1, 32003, rc_m_vb0, 64);
         }
         if rc_inv == 3 || rc_inv == 4 {
             rc_m_reset();
@@ -1328,34 +1328,34 @@ fn rc_fail_invalid() -> u64 {
             return rc_fail_msg(1, 32003);
         }
         if rc_inv == 1 {
-            return rpc_fail(1, 32003, rc_m_tip);
+            return rpc_fail(1, 32003, rc_m_tip, 64);
         }
         if rc_inv == 17 {
             return rc_fail_expiring();
         }
-        return rpc_fail(1, 32003, rc_m_rejected);
+        return rpc_fail(1, 32003, rc_m_rejected, 24);
     }
     if rc_txerr == TXERR_INTRINSIC_GAS {
-        return rpc_fail(1, 32000, rc_m_intr);
+        return rpc_fail(1, 32000, rc_m_intr, 24);
     }
     if rc_txerr == TXERR_NONCE {
-        return rpc_fail(1, 32003, rc_m_nonce);
+        return rpc_fail(1, 32003, rc_m_nonce, 24);
     }
     if rc_txerr == TXERR_INITCODE {
-        return rpc_fail(1, 32003, rc_m_initcode);
+        return rpc_fail(1, 32003, rc_m_initcode, 32);
     }
     if rc_txerr == TXERR_SENDER_CODE {
-        return rpc_fail(1, 32003, rc_m_eoa);
+        return rpc_fail(1, 32003, rc_m_eoa, 24);
     }
     if rc_txerr == TXERR_TYPE {
-        return rpc_fail(1, 32003, rc_m_type);
+        return rpc_fail(1, 32003, rc_m_type, 32);
     }
     if rc_txerr == TXERR_FEE {
-        return rpc_fail(1, 32003, rc_m_tip);
+        return rpc_fail(1, 32003, rc_m_tip, 64);
     }
     if rc_txerr != 0 {
         // root-key retirement, an empty 7702 list (value is checked first)
-        return rpc_fail(1, 32003, rc_m_rejected);
+        return rpc_fail(1, 32003, rc_m_rejected, 24);
     }
     if rc_fee_err == 1 {
         rc_m_reset();
@@ -1374,7 +1374,7 @@ fn rc_fail_invalid() -> u64 {
         rc_m_dec256(rc_fhave);
         return rc_fail_msg(1, 32003);
     }
-    return rpc_fail(1, 32003, rc_m_feebal);
+    return rpc_fail(1, 32003, rc_m_feebal, 32);
 }
 
 // Tempo rejects native value before any state access
@@ -1386,7 +1386,7 @@ fn rc_value_check() -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         if load8(rc_value + i) != 0 {
-            return rpc_fail(1, 32003, rc_m_value);
+            return rpc_fail(1, 32003, rc_m_value, 32);
         }
         i = i + 1;
     }
@@ -1879,10 +1879,10 @@ fn rc_prepare(o: u64, oe: u64) -> u64 {
     } else if rc_zero_bf == 0 {
         let ra = rc_allowance(gl);
         if ra == 2 {
-            return rpc_fail(1, 32603, rc_m_invtok);
+            return rpc_fail(1, 32603, rc_m_invtok, 48);
         }
         if ra != 0 {
-            return rpc_fail(1, 32603, rc_m_na);
+            return rpc_fail(1, 32603, rc_m_na, 40);
         }
         gl = rc_min(rc_min(rc_allow, gl), load64(rc_benv + BE_GAS_LIMIT));
     }
@@ -1912,7 +1912,7 @@ fn rpc_eth_call(o: u64, oe: u64) -> u64 {
     if k == RC_INVALID {
         return rc_fail_invalid();
     }
-    return rpc_fail(1, 32603, rc_m_na);
+    return rpc_fail(1, 32603, rc_m_na, 40);
 }
 
 // ---- eth_estimateGas -----------------------------------------------------------
@@ -1940,7 +1940,7 @@ fn rc_map_oog(k: u64, req: u64) -> u64 {
     if k == RC_INVALID {
         return rc_fail_invalid();
     }
-    return rpc_fail(1, 32603, rc_m_na);
+    return rpc_fail(1, 32603, rc_m_na, 40);
 }
 
 fn rc_fail_allow(gl: u64) -> u64 {
@@ -2002,10 +2002,10 @@ fn rpc_eth_estimate(o: u64, oe: u64) -> u64 {
     if w_is_zero(pw) == 0 {
         let ra = rc_allowance(hi);
         if ra == 2 {
-            return rpc_fail(1, 32603, rc_m_invtok);
+            return rpc_fail(1, 32603, rc_m_invtok, 48);
         }
         if ra != 0 {
-            return rpc_fail(1, 32603, rc_m_na);
+            return rpc_fail(1, 32603, rc_m_na, 40);
         }
         hi = rc_min(hi, rc_allow);
     }
@@ -2031,7 +2031,7 @@ fn rpc_eth_estimate(o: u64, oe: u64) -> u64 {
         return rc_fail_invalid();
     }
     if k == RC_NA {
-        return rpc_fail(1, 32603, rc_m_na);
+        return rpc_fail(1, 32603, rc_m_na, 40);
     }
     if k == RC_REVERT {
         if retry {
@@ -2055,7 +2055,7 @@ fn rpc_eth_estimate(o: u64, oe: u64) -> u64 {
             return rc_fail_invalid();
         }
         if ko == RC_NA {
-            return rpc_fail(1, 32603, rc_m_na);
+            return rpc_fail(1, 32603, rc_m_na, 40);
         }
         used = rc_used;
         if ko == RC_OK {
@@ -2076,7 +2076,7 @@ fn rpc_eth_estimate(o: u64, oe: u64) -> u64 {
         } else if km == RC_INVALID {
             return rc_fail_invalid();
         } else if km == RC_NA {
-            return rpc_fail(1, 32603, rc_m_na);
+            return rpc_fail(1, 32603, rc_m_na, 40);
         } else if km == RC_OK {
             hi = mid;
         } else {
