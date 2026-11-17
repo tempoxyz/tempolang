@@ -7294,6 +7294,56 @@ finalized during the load; the run takes 133 s. As a control, the same
 run with "G *" (the tempo validators named too) counted 72 invalid
 messages on the tempo validators, and the check failed.
 
+### Load generator ceiling
+
+The bench's load generator is scripts/mixnet/blast.sh (scripts/node-devnet/load.sh
+is the slow cast-signed soak load, not the bench): a parallel pre-pass signs every transfer offline with
+drivers/node_load.tl (SIGNERS processes; the files are cached under
+BLAST_DIR/sig and reused, "signed=cached"), so live sending is only I/O:
+drivers/loadgen.tl, one process per RPC, writes those signed lines as
+JSON-RPC batch arrays of BATCH eth_sendRawTransaction calls over CONNS
+keep-alive io_uring connections with DEPTH requests pipelined on each, at
+RATE (open loop) or as fast as the RPC answers (RATE=0, closed loop).
+Against drivers/loadsink.tl (a null sink that answers every call and
+discards it) on dev-georgios (EPYC, shared, load 18-22), the same 4M signed
+TIP-20 transfers each run:
+
+| loadgen | cores | offered tx/s |
+|---|---|---|
+| main (before) | 1 | 4,550,625 |
+| this change, 4 conns x 16 deep | 1 | 8,528,784 |
+| this change, 4 processes | 4 (1 each) | 8,226,881 total (sink on 3 cores is the limit) |
+| this change, open loop 75,000 x 4 | 4 | 300,023 total, wait_ms 0, short 0 |
+
+So one sending core offers over 30x the 264k tx/s target; the live
+generator is never the bottleneck. Signing is: node_load.tl signs about
+1,600-2,200 secp256k1 transfers a second a core, so 264k tx/s for 120 s
+(31.7M transfers, ~11.6 GB of signed lines) is ~4-5.5 core-hours of
+pre-pass, done once per account set and cached. The 26.4k tx/s the box
+offered before was not the generator's CPU: blast.sh's closed loop keeps
+SENDERS * CONNS * DEPTH * BATCH calls in flight (12 * 2 * 2 * 500 = 24,000
+an RPC by default), so it offers in-flight / answer-wait, and the node's
+RPC answer wait set the rate.
+
+Every run now prints which side was the limit. Each loadgen's T line and
+blast.sh's summary carry wait_ms (mean write-to-answer wait), wait_max,
+short (transactions RATE asked by the last write that were never written
+because every request in flight was waiting on an answer), inflight and
+cap (inflight * 1000 / wait_ms). With RATE > 0 blast.sh sets DEPTH so the
+calls in flight cover RATE for WAIT_MS (default 2,000) of answer wait, at
+most 64 (loadgen's LG_QD). short > 0, or offered = cap, against a node
+means the node's intake held the requests: the node is the limit, and the
+number to read is accepted (ok) and landed.
+
+Bench commands (box or devnet):
+
+    # 4 validators, 60k tx/s for 120 s (signs once, then reuses the cache)
+    RATE=60000 SIGNERS=48 BLAST_CPUS=0-11 bash scripts/mixnet/blast.sh \
+      http://v0:8545,http://v1:8545,http://v2:8545,http://v3:8545 120
+    # generator ceiling without the node
+    sh scripts/mixnet/sink.sh 18600 3 &
+    OFFLINE=1 RATE=0 bash scripts/mixnet/blast.sh http://127.0.0.1:18600 30
+
 ## Zone SPF
 
 `src-tl/spf/` is the Tempo Zones stateless proof function
