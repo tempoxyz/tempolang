@@ -26,6 +26,9 @@ SIG="$S/node/sighash.tl $S/node/authhash.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $V $SIG $S/drivers/node_enc2.tl -o "$OUT/enc2" > /dev/null
 "$TLC" build0 $HEAD $CRYPTO $CODEC $V $SIG $S/drivers/node_dec_fast.tl -o "$OUT/dec_fast" > /dev/null
 "$TLC" build0 $HEAD $CRYPTO $CODEC $V $SIG $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/drivers/node_import.tl -o "$OUT/import" > /dev/null
+# The voter hook driver over the witness state (the validator tests build it
+# with STATE_FILES=full): it must compile in this build too.
+sh scripts/node-witness/build-voter.sh "$TLC" "$OUT/voter" > /dev/null
 
 # One driver over one vector file: its lines except per-tx sighash/feepay
 # lines, each prefixed with the case name.
