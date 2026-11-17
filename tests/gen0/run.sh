@@ -30,6 +30,7 @@ run cond tlc0 drive_cond "an if's condition read reused in its branches"
 run acct tla drive_acct "an account cell: a packed field of the keyed account's slot, metered"
 run arr tlr drive_arr "for loops over an ABI address[] argument, a revert before any write"
 run ev tle drive_ev "several events of one op: each element, when, constants and ghosts"
+run rb tlb drive_rb "a rollback op: a revert after writes, each write metered"
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2>&1; then echo "FAIL gen0 accepts $(basename "$b")"; fail=1; else echo "PASS gen0 rejects $(basename "$b")"; fi
 done

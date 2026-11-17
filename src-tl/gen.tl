@@ -1300,6 +1300,12 @@ fn compile() -> u64 {
             g_fail = 3;
             return 1;
         }
+        // a rollback op's revert after writes (lang3) is gen0's alone too:
+        // this code writes cells in place, with no journal to roll back
+        if op_rollback(o) {
+            g_fail = 3;
+            return 1;
+        }
         if g_effects(op_body[o], 0) == 2 {
             return 1;
         }

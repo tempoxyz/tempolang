@@ -355,7 +355,7 @@ fn tlg_storage_credits_do_set_budget(x0: u64, x1: u64) -> u64 {
     tlg_storage_credits_tl = 0;
     tlg_storage_credits_td = 0;
     let e = tlg_storage_credits_set_budget(a);
-    if e == 0 {
+    if e == 0 || tlg_storage_credits_td != 0 {
         tlg_storage_credits_tflush();
     }
     tlg_storage_credits_tl = 0;
@@ -375,7 +375,7 @@ fn tlg_storage_credits_do_end_budget(x0: u64) -> u64 {
     tlg_storage_credits_tl = 0;
     tlg_storage_credits_td = 0;
     let e = tlg_storage_credits_end_budget(a);
-    if e == 0 {
+    if e == 0 || tlg_storage_credits_td != 0 {
         tlg_storage_credits_tflush();
     }
     tlg_storage_credits_tl = 0;
@@ -429,7 +429,7 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_storage_credits_err = NP_OK;
         let e = tlg_storage_credits_set_mode(a);
         tlg_storage_credits_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_storage_credits_td != 0 {
             tlg_storage_credits_tflush();
         }
         tlg_storage_credits_tl = 0;
@@ -456,7 +456,7 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_storage_credits_err = NP_OK;
         let e = tlg_storage_credits_set_budget(a);
         tlg_storage_credits_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_storage_credits_td != 0 {
             tlg_storage_credits_tflush();
         }
         tlg_storage_credits_tl = 0;

@@ -3348,7 +3348,7 @@ fn tlg_tip403_registry_do_is_authorized_as(x0: u64, x1: u64, x2: u64) -> u64 {
     tlg_tip403_registry_pl = 0;
     tlg_tip403_registry_pd = 0;
     let e = tlg_tip403_registry_is_authorized_as(a);
-    if e == 0 {
+    if e == 0 || tlg_tip403_registry_pd != 0 {
         tlg_tip403_registry_pflush();
     }
     tlg_tip403_registry_pl = 0;
@@ -3372,7 +3372,7 @@ fn tlg_tip403_registry_do_token_policy_id(x0: u64) -> u64 {
     tlg_tip403_registry_pl = 0;
     tlg_tip403_registry_pd = 0;
     let e = tlg_tip403_registry_token_policy_id(a);
-    if e == 0 {
+    if e == 0 || tlg_tip403_registry_pd != 0 {
         tlg_tip403_registry_pflush();
     }
     tlg_tip403_registry_pl = 0;
@@ -3396,7 +3396,7 @@ fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64
     tlg_tip403_registry_pl = 0;
     tlg_tip403_registry_pd = 0;
     let e = tlg_tip403_registry_check_receive_policy(a);
-    if e == 0 {
+    if e == 0 || tlg_tip403_registry_pd != 0 {
         tlg_tip403_registry_pflush();
     }
     tlg_tip403_registry_pl = 0;
@@ -3439,7 +3439,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_set_policy_admin(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3476,7 +3476,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_modify_policy_whitelist(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3513,7 +3513,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_modify_policy_blacklist(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3538,7 +3538,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_get_policy_id_counter(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3559,7 +3559,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_policy_exists(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3580,7 +3580,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_policy_data(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3608,7 +3608,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_compound_policy_data(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3642,7 +3642,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_create_policy(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3677,7 +3677,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_create_compound_policy(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3707,7 +3707,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_check_receive_policy(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3739,7 +3739,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_token_transfer_policy_id(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3778,7 +3778,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_set_receive_policy(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3807,7 +3807,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_receive_policy(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3843,7 +3843,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_is_authorized_as(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3869,7 +3869,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_is_authorized_as(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3895,7 +3895,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_is_authorized_as(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;
@@ -3921,7 +3921,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         tlg_tip403_registry_err = NP_OK;
         let e = tlg_tip403_registry_is_authorized_as(a);
         tlg_tip403_registry_m = 0;
-        if e == 0 {
+        if e == 0 || tlg_tip403_registry_pd != 0 {
             tlg_tip403_registry_pflush();
         }
         tlg_tip403_registry_pl = 0;

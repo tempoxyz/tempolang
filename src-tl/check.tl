@@ -3818,7 +3818,10 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
             let t = sk[s];
             cost_stmt(d, s);
             if t == 0 {
-                if c_eff[d] {
+                // A rollback op's revert after a write leaves the pre-state
+                // (the journal rolls it back): its require only constrains
+                // the success path, whose obligations follow.
+                if c_eff[d] && op_rollback(ck_op) == 0 {
                     return ck_fail(DK_RAE, NIL, d);
                 }
                 if s >= MAX_STMTS {
@@ -3862,7 +3865,7 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                 // write before it), and one that writes is the op's last
                 // statement (parse.tl's for_rules), so the path's end checks
                 // the invariants the body then preserves.
-                if s_d[s] && c_eff[d] {
+                if s_d[s] && c_eff[d] && op_rollback(ck_op) == 0 {
                     return ck_fail(DK_RAE, NIL, d);
                 }
             } else {

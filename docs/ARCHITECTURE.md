@@ -300,7 +300,8 @@ With lang3:
   before writes, as everywhere: a loop of requires is a check (it may not
   follow a write), and a loop that writes is the op's last statement and
   holds no require (a revert in a later iteration would follow earlier
-  writes; skipping with an `if` is fine). `cost N` does not cover loops
+  writes; skipping with an `if` is fine), unless the op is a rollback op
+  (below). `cost N` does not cover loops
   yet (rejected). `tlc run` reads an array argument as its length and then
   its values (`tests/lang3/for_loop.cmds`); gen0 reads it from calldata
   after `np_abi_ok` accepted the call (alloy's decoder there checked the
@@ -312,6 +313,30 @@ With lang3:
   the 2^19 words 16 MB of calldata holds) and runs each loop over the words
   in place; the native backend refuses loops.
   Tests: `tests/lang3/for_loop*.tl` and `tests/gen0/arr.tl`.
+- Rollback ops: `op f(...) rollback { ... }` (the word after the
+  parameters, before `cost`) may require after a state write, also inside
+  a loop that writes. A revert then rolls back every write of the op, so
+  the post-state on a revert is the pre-state, while the gas the writes
+  metered stays spent: what a reference precompile does when it writes,
+  then returns an error its frame's journal undoes (TIP-403's
+  createPolicyWithAccounts before T2 writes the counter, the policy and its
+  first account, then reverts IncompatiblePolicyType). The checker keeps
+  every obligation on the success path (a require after a write is an
+  assumption of the rest of the path, as before a write) and needs nothing
+  of the revert paths: the state they leave is the pre-state, which the
+  invariants already hold of (`check.tl` DK_RAE is skipped for them,
+  `parse.tl` for_stmt allows the require in a writing loop, still the op's
+  last statement). The interpreter journals every write and rolls back on a
+  revert (`interp.tl` interp_call); gen0 emits the writes in order and the
+  revert after them, metering each, and flushes its pending packed and
+  transient words on the revert too, so the node charges each write and its
+  frame journal undoes them as the reference's does; the oracle replay's
+  gen0 side journals a rollback op's writes (`oracle/native_g0.tl`). The
+  native backend refuses rollback ops (it writes cells in place). Without
+  `rollback` a require after a write is still `require_after_effect`.
+  Tests: `tests/lang3/rollback*.tl` (and `rollback.cmds`: a revert leaves
+  the state hash unchanged) and `tests/gen0/rb.tl` (each write before the
+  revert metered).
 
 Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
 `tests/golden-tl/lang2/`), run by `scripts/test.sh`.

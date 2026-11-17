@@ -24,6 +24,8 @@ var nat_mut_op: u64;
 var nat_mut_n: u64;
 var nat_mut_on: u64;
 var nat_mut_at: u64;
+// 1 while a rollback op runs (g0m_put journals its writes)
+var nat_rb: u64;
 
 fn nat_swap() -> u64 {
     let t = tab;
@@ -96,9 +98,17 @@ fn g0m_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return 0;
 }
 
+// A rollback op's writes are journaled (interp.tl's journal, the cell's old
+// value in IS_CUR), so its revert after writes leaves the cells as they
+// were, as the interpreter's own call does (any other op reverts before
+// its first write).
 fn g0m_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     g0n_in(IS_K0, k0);
     g0n_in(IS_K1, k1);
+    if nat_rb {
+        st_get(IS_CUR, s, IS_K0, IS_K1);
+        journal(s);
+    }
     g0n_in(IS_V, v);
     return st_put(s, IS_K0, IS_K1, IS_V);
 }
@@ -155,7 +165,14 @@ fn nat_call(op: u64) -> u64 {
         c = c + 1;
     }
     nat_swap();
+    jr_n = 0;
+    nat_rb = op_rollback(op);
     let r = g0m_call(op, nat_args);
+    if r != 0 && nat_rb {
+        rollback();
+    }
+    jr_n = 0;
+    nat_rb = 0;
     nat_swap();
     if r == 0 {
         return STOP_NONE;
