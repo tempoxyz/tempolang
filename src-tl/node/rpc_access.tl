@@ -173,7 +173,7 @@ fn ra_write(used: u64, err: u64) -> u64 {
     if rc_aa == 1 {
         return 0;
     }
-    if mem_eq(a20, rc_from, 20) == 1 {
+    if mem_eq(a20, bufaddr(rc_from), 20) == 1 {
         return 1;
     }
     if ra_has_first == 1 && mem_eq(a20, bufaddr(ra_first), 20) == 1 {
@@ -239,7 +239,7 @@ fn rpc_create_access_list(o: u64, oe: u64) -> u64 {
     let gl = rc_gl;
     al_reset();
     // the top-level destinations (a 0x76 request runs its calls, then to)
-    state_account(rc_from, rc_bal, rc_ch);
+    state_account(bufaddr(rc_from), rc_bal, rc_ch);
     rc_create_addr(if_nonce);
     ra_has_first = 0;
     if rc_aa == 1 {
@@ -249,7 +249,7 @@ fn rpc_create_access_list(o: u64, oe: u64) -> u64 {
         if rc_has_to == 1 {
             d = rc_to;
         }
-        al_exclude(rc_from);
+        al_exclude(bufaddr(rc_from));
         al_exclude(d);
         mem_copy(bufaddr(ra_first), d, 20);
         ra_has_first = 1;

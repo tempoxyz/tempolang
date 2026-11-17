@@ -124,13 +124,17 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if imp_px_ht == 0 { rt_fatal(70); return 0; }
     return imp_px_ht;
 }
-@trusted("vt_dig is the VT_N * 32-byte arena block node/voter.tl's vt_init allocated (its only assignment; the arena never frees); halts on 0 and on s >= VT_N") @span(return, 32) fn vpx_vdig(s: u64) -> u64 {
-    if vt_dig == 0 || s >= VT_N { rt_fatal(70); return 0; }
-    return vt_dig + s * 32;
+@span(return, 32) fn vpx_vdig(s: u64) -> u64 {
+    if s >= VT_N {
+        rt_fatal(70);
+    }
+    return mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32);
 }
-@trusted("vt_par is the VT_N * 32-byte arena block node/voter.tl's vt_init allocated (its only assignment; the arena never frees); halts on 0 and on s >= VT_N") @span(return, 32) fn vpx_vpar(s: u64) -> u64 {
-    if vt_par == 0 || s >= VT_N { rt_fatal(70); return 0; }
-    return vt_par + s * 32;
+@span(return, 32) fn vpx_vpar(s: u64) -> u64 {
+    if s >= VT_N {
+        rt_fatal(70);
+    }
+    return mem_sl(bufaddr(vt_par), VT_N * 32, s * 32, 32);
 }
 // lib/mem.tl's span accessors, here for the builds that do not link it
 // (scripts/node-build/build.sh)
@@ -387,7 +391,7 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
         return 0;
     }
     let pd = vpx_vpar(s);
-    if (vt_have_tip == 0 || mem_eq(pd, vt_tip, 32) == 0) && vpl_ovl_has(pd) == 0 {
+    if (vt_have_tip == 0 || mem_eq(pd, bufaddr(vt_tip), 32) == 0) && vpl_ovl_has(pd) == 0 {
         return 0;
     }
     if vt_decode(vt_raw[s], vt_len[s]) != 0 {
@@ -484,7 +488,7 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
 }
 
 // Hands the block of digest d (vpx_hand) when the validator holds it.
-fn vpx_want(d: u64, early: u64) -> u64 {
+@span(d, 32) fn vpx_want(d: u64, early: u64) -> u64 {
     if imp_px_w == 0 || imp_px_vpx == 0 {
         return 0;
     }

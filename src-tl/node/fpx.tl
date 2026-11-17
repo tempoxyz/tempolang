@@ -324,7 +324,7 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     if nh > 0 {
         mem_copy(fpx_pay + 24 + pad, imp_hint, 21 * nh);
     }
-    if ovl_mirror_op(4, imp_hash, imp_hash, 0, fpx_pay, pn) == 0 {
+    if ovl_mirror_op(4, bufaddr(imp_hash), bufaddr(imp_hash), 0, fpx_pay, pn) == 0 {
         fpx_stop();
         fpx_restarts = fpx_restarts + 1;
         return 0;
@@ -332,7 +332,7 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     fpx_gen = g;
     fpx_wake();
     imp_px_pgen = g;
-    mem_copy(bufaddr(imp_px_pdig), imp_hash, 32);
+    mem_copy(bufaddr(imp_px_pdig), bufaddr(imp_hash), 32);
     imp_px_pub = 1;
     fpx_hands = fpx_hands + 1;
     return 1;

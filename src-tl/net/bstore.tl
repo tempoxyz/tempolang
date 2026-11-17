@@ -265,7 +265,7 @@ fn bs_hslot(h: u64) -> u64 {
         if v == 0 {
             return s;
         }
-        if mem_eq32(bs_ed(v - 1), d) == 1 {
+        if mem_eq(bs_ed(v - 1), d, 32) == 1 {
             return s;
         }
         s = bs_next(s);
@@ -575,7 +575,7 @@ fn bs_open(path: u64, cap: u64) -> u64 {
         return 0;
     }
     let e = bs_by_height(h);
-    if e != U64_ALL && mem_eq32(bs_ed(e), d) == 1 && (cl == 0 || bs_ecl(e) != 0) {
+    if e != U64_ALL && mem_eq(bs_ed(e), d, 32) == 1 && (cl == 0 || bs_ecl(e) != 0) {
         return 0;
     }
     let r = bs_g_wbuf();

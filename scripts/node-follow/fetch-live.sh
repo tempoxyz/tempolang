@@ -38,8 +38,8 @@ WITNESS=${WITNESS:-0}
 if [ "$WITNESS" = 1 ]; then
   # the state driver and slot grinder fetch_witness_fix.sh runs
   S=$D/..; C=${CRYPTO_DIR:-$S/crypto}; K="$C/keccak.tl $C/keccak_f.tl"
-  "$TLC" build0 $S/rt.tl $D/hex.tl $K $D/rlp.tl $D/vectors.tl $D/iface.tl $D/witness.tl $D/state_store.tl $S/drivers/node_state.tl -o "$H/node_state" > /dev/null
-  "$TLC" build0 $S/rt.tl $D/hex.tl $K $D/rlp.tl $D/vectors.tl $S/drivers/node_state_grind.tl -o "$H/grind" > /dev/null
+  "$TLC" build0 $S/rt.tl $D/hex.tl $K $S/lib/mem.tl $D/rlp.tl $D/vectors.tl $D/iface.tl $D/witness.tl $D/state_store.tl $S/drivers/node_state.tl -o "$H/node_state" > /dev/null
+  "$TLC" build0 $S/rt.tl $D/hex.tl $K $S/lib/mem.tl $D/rlp.tl $D/vectors.tl $S/drivers/node_state_grind.tl -o "$H/grind" > /dev/null
 fi
 rpc() { # method params-json -> result
   n=0

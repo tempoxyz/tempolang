@@ -347,7 +347,7 @@ fn mp_drop(s: u64) -> u64 {
 }
 
 // The live entry with hash h32, or MP_NONE.
-fn mp_find(h32: u64) -> u64 {
+@span(h32, 32) fn mp_find(h32: u64) -> u64 {
     let k = mp_key(h32);
     let i = mp_home(k, MP_IXN) & (MP_IXN - 1);
     let n = 0;
@@ -776,7 +776,7 @@ fn mp_poll(now: u64) -> u64 {
 
 // The transaction with hash h32 was included: remember it (the last MP_INC)
 // and drop its live entry.
-fn mp_include(h32: u64) -> u64 {
+@span(h32, 32) fn mp_include(h32: u64) -> u64 {
     let hk = mp_key(h32);
     if hk != 0 && mp_incx_has(hk) == 0 {
         let r = mp_inc_n % MP_INC;
@@ -971,7 +971,7 @@ fn sc_put(h32: u64, sender20: u64, kc: u64, ot: u64, kid20: u64) -> u64 {
 }
 
 // The entry holding hash h32's sender, or 0.
-fn sc_get(h32: u64) -> u64 {
+@span(h32, 32) fn sc_get(h32: u64) -> u64 {
     if sc_enabled() == 0 {
         return 0;
     }

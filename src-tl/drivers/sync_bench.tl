@@ -431,7 +431,7 @@ fn sb_commit(d: u64, b: u64, bl: u64, view: u64, c: u64, cl: u64) -> u64 {
     vt_node_block(d, b, bl);
     vt_node_finalized(d, 0, view, c, cl);
     sb_exec_us = sb_exec_us + sb_us() - t;
-    return vt_have_tip == 1 && mem_eq(vt_tip, d, 32) == 1;
+    return vt_have_tip == 1 && mem_eq(bufaddr(vt_tip), d, 32) == 1;
 }
 
 // MODE 0: Block(N), then its missing parents one at a time.
@@ -450,8 +450,8 @@ fn sb_walk(t0: u64) -> u64 {
                 let s = vt_find(top);
                 let done = 0;
                 while s != VT_NONE fuel 100000 {
-                    let pd = vt_par + 32 * s;
-                    if mem_eq(pd, vt_tip, 32) == 1 {
+                    let pd = bufaddr(vt_par) + 32 * s;
+                    if mem_eq(pd, bufaddr(vt_tip), 32) == 1 {
                         done = 1;
                         break;
                     }
@@ -469,7 +469,7 @@ fn sb_walk(t0: u64) -> u64 {
                     let t1 = sb_us();
                     vt_node_finalized(top, 0, sb_n, c, sb_clen[sb_n]);
                     sb_exec_us = sb_exec_us + sb_us() - t1;
-                    return vt_have_tip == 1 && mem_eq(vt_tip, top, 32) == 1;
+                    return vt_have_tip == 1 && mem_eq(bufaddr(vt_tip), top, 32) == 1;
                 }
             }
         }
@@ -643,7 +643,7 @@ var sb_bfail: u64;
 fn sb_window(t0: u64) -> u64 {
     let cb = arena_alloc(256 * SB_BATCH);
     let now = t0;
-    rv_sy_set(vt_tip_num + 1, vt_tip);
+    rv_sy_set(vt_tip_num + 1, bufaddr(vt_tip));
     while now < t0 + 600000 fuel 100000000 {
         rv_sy_tick(now);
         if np_poll(1) == 1 && np_ch == RV_CH {
@@ -660,7 +660,7 @@ fn sb_window(t0: u64) -> u64 {
             if sb_run_top(cb, k, now) == 1 {
                 return 1;
             }
-            rv_sy_set(vt_tip_num + 1, vt_tip);
+            rv_sy_set(vt_tip_num + 1, bufaddr(vt_tip));
         } else if k > 0 {
             let t = sb_us();
             cwv_batch_reset();
@@ -712,7 +712,7 @@ fn sb_window(t0: u64) -> u64 {
                 }
                 i = i + 1;
             }
-            rv_sy_set(vt_tip_num + 1, vt_tip);
+            rv_sy_set(vt_tip_num + 1, bufaddr(vt_tip));
         }
     }
     return 0;

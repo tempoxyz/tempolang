@@ -492,7 +492,7 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64,
     pr_u64(vt_ctx_epoch);
     pr_u64(view);
     pr_u64(vt_ctx_pview);
-    pr_str(vt_ctx_leader, 32);
+    pr_str(bufaddr(vt_ctx_leader), 32);
     pr_close();
     pr_close();
     pr_open();                      // transactions: a legacy tx as its RLP
@@ -2554,10 +2554,10 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
             e = imp_body(0);
         }
         if e == 0 {
-            mem_copy(out, imp_hash, 32);
+            mem_copy(out, bufaddr(imp_hash), 32);
             vt_node_block(out, pr_buf, len);
             let s = vt_find(out);
-            if s != VT_NONE && mem_eq(vt_par + s * 32, parent, 32) == 1 {
+            if s != VT_NONE && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
                 if vt_st[s] != VT_VALID && ovl_on() == 1 {
                     ovl_seal(out);
                 }
@@ -2579,7 +2579,7 @@ fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
         vt_propose_code = de;
         return 0;
     }
-    mem_copy(out, imp_hash, 32);
+    mem_copy(out, bufaddr(imp_hash), 32);
     vt_node_block(out, pr_buf, len);
     let save = vt_ctx_on;
     vt_ctx_on = 0;
@@ -2614,7 +2614,7 @@ fn pr_fail(code: u64) -> u64 {
 fn pr_at_parent(parent: u64) -> u64 {
     let n = 0;
     let c = 0;
-    if vt_have_tip == 0 || mem_eq(parent, vt_tip, 32) == 0 {
+    if vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0 {
         let s = vt_find(parent);
         if s == VT_NONE {
             c = PR_NOPARENT;
@@ -2623,7 +2623,7 @@ fn pr_at_parent(parent: u64) -> u64 {
             // the voter never asked about): verify it and its ancestors
             let save = vt_ctx_on;
             vt_ctx_on = 0;
-            let pv = vt_node_verify(vt_par + s * 32, parent);
+            let pv = vt_node_verify(bufaddr(vt_par) + s * 32, parent);
             vt_ctx_on = save;
             s = vt_find(parent);
             if pv != 1 || s == VT_NONE || vt_st[s] != VT_VALID {
@@ -3493,15 +3493,15 @@ fn pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let dig = h + 136;
     vt_node_block(dig, h + PR_FX_HDR, load64(h + 16));
     let s = vt_find(dig);
-    if s == VT_NONE || mem_eq(vt_par + s * 32, parent, 32) == 0 {
+    if s == VT_NONE || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 {
         vt_n_spec_lost = vt_n_spec_lost + 1;
         return 0;
     }
     if vt_st[s] != VT_VALID {
         state_abort();
         let at = parent;
-        if vt_have_tip == 1 && mem_eq(parent, vt_tip, 32) == 1 {
-            at = vt_tip;
+        if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 {
+            at = bufaddr(vt_tip);
         }
         let ok = 0;
         if ovl_open(at) == IF_OK && state_begin_block(vt_num[s], 0) == IF_OK && ovl_load(h + PR_FX_HDR + PR_FX_RAW, load64(h + 24)) == IF_OK && ovl_seal(dig) == IF_OK {
@@ -3546,7 +3546,7 @@ fn vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     if pr_sp_ok == 1 && view == pr_sp_view && vt_extra_n == 0 && vt_ctx_epoch == pr_sp_epoch && vt_ctx_pview == pr_sp_pview && ts_ms <= pr_sp_ts + PR_SP_AGE_MS && mem_eq(parent, bufaddr(pr_sp_par), 32) == 1 {
         pr_sp_ok = 0;
         let s = vt_find(bufaddr(pr_sp_dig));
-        if s != VT_NONE && vt_st[s] == VT_VALID && mem_eq(vt_par + s * 32, parent, 32) == 1 {
+        if s != VT_NONE && vt_st[s] == VT_VALID && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
             mem_copy(out, bufaddr(pr_sp_dig), 32);
             pr_ms = pr_sp_ms;
             pr_ms_sel = pr_sp_sel;

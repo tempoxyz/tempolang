@@ -60,8 +60,8 @@ const VT_NONE = 18446744073709551615;
 const VT_DEPTH = 256;
 
 var vt_ready: u64;
-var vt_dig: u64;            // VT_N * 32
-var vt_par: u64;            // VT_N * 32
+var vt_dig: [u8; VT_N * 32];            // VT_N * 32
+var vt_par: [u8; VT_N * 32];            // VT_N * 32
 var vt_raw: [u64; VT_N];
 var vt_cap: [u64; VT_N];
 var vt_len: [u64; VT_N];
@@ -72,14 +72,14 @@ var vt_code: [u64; VT_N];   // import code of the last verification
 var vt_chain: [u64; VT_DEPTH];
 
 var vt_have_tip: u64;
-var vt_tip: u64;            // 32: the finalized tip's digest
+var vt_tip: [u8; 32];            // 32: the finalized tip's digest
 var vt_tip_raw: u64;
 var vt_tip_cap: u64;
 var vt_tip_len: u64;
 var vt_tip_num: u64;
 var vt_tip_ms: u64;         // its header's timestamp (ms)
 var vt_ts: u64;             // 16: timespec
-var vt_h: u64;              // 32 scratch
+var vt_h: [u8; 32];              // 32 scratch
 
 // Expected consensus context of the block being verified, set by the
 // voter glue before vt_node_verify / vt_node_certify (vt_ctx_on = 0: not checked).
@@ -87,7 +87,7 @@ var vt_ctx_on: u64;
 var vt_ctx_epoch: u64;
 var vt_ctx_view: u64;
 var vt_ctx_pview: u64;
-var vt_ctx_leader: u64;     // 32: the leader's ed25519 key
+var vt_ctx_leader: [u8; 32];     // 32: the leader's ed25519 key
 
 // Counters.
 var vt_n_block: u64;
@@ -167,12 +167,7 @@ fn vtx_pl(i: u64) -> u64 {
     if vt_ready == 1 {
         return 0;
     }
-    vt_dig = nd_alloc(VT_N * 32);
-    vt_par = nd_alloc(VT_N * 32);
-    vt_tip = nd_alloc(32);
     vt_ts = nd_alloc(16);
-    vt_h = nd_alloc(32);
-    vt_ctx_leader = nd_alloc(32);
     vt_ready = 1;
     return 0;
 }
@@ -183,10 +178,10 @@ fn vtx_pl(i: u64) -> u64 {
     return load64(vt_ts) * 1000 + load64(vt_ts + 8) / 1000000;
 }
 
-@total fn vt_find(d32: u64) -> u64 {
+@total @span(d32, 32) fn vt_find(d32: u64) -> u64 {
     let i = 0;
     while i < VT_N fuel VT_N {
-        if vt_st[i] != VT_EMPTY && mem_eq(vt_dig + i * 32, d32, 32) == 1 {
+        if vt_st[i] != VT_EMPTY && mem_eq(bufaddr(vt_dig) + i * 32, d32, 32) == 1 {
             return i;
         }
         i = i + 1;
@@ -285,13 +280,13 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 
 // ---- hooks ----
 
-fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+@span(digest, 32) fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_init();
     vt_n_block = wadd(vt_n_block, 1);
     if vt_find(digest) != VT_NONE {
         return 0;
     }
-    if vt_decode(bytes, len) != 0 || mem_eq(imp_hash, digest, 32) == 0 {
+    if vt_decode(bytes, len) != 0 || mem_eq(bufaddr(imp_hash), digest, 32) == 0 {
         vt_n_baddig = wadd(vt_n_baddig, 1);
         return 0;
     }
@@ -312,8 +307,8 @@ fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_len[s] = len;
     vt_num[s] = num;
     vt_ms[s] = imp_ms(hdr);
-    mem_copy(vt_dig + s * 32, digest, 32);
-    mem_copy(vt_par + s * 32, vtx_po(fld(imp_inner(hdr), I_PARENT)), 32);
+    mem_copy(bufaddr(vt_dig) + s * 32, digest, 32);
+    mem_copy(bufaddr(vt_par) + s * 32, vtx_po(fld(imp_inner(hdr), I_PARENT)), 32);
     vt_st[s] = VT_HAVE;
     vt_code[s] = 0;
     return 0;
@@ -336,6 +331,8 @@ fn vt_rewind() -> u64 {
     return 0;
 }
 
+var vt_ctx_pk: [u8; 32];         // vt_ctx_ok: the block's proposer key
+
 // The consensus context in the decoded header (pool slot 0) against the
 // one the voter expects. 1 when it matches or is not checked.
 fn vt_ctx_ok() -> u64 {
@@ -351,7 +348,11 @@ fn vt_ctx_ok() -> u64 {
         return 0;
     }
     let pkf = fld(c, 3);
-    if vtx_pl(pkf) != 32 || mem_eq(vtx_po(pkf), vt_ctx_leader, 32) == 0 {
+    if vtx_pl(pkf) != 32 {
+        return 0;
+    }
+    mem_copy(bufaddr(vt_ctx_pk), vtx_po(pkf), 32);
+    if mem_eq(bufaddr(vt_ctx_pk), bufaddr(vt_ctx_leader), 32) == 0 {
         return 0;
     }
     return 1;
@@ -373,7 +374,7 @@ fn vt_ctx_ok() -> u64 {
     if e != 0 {
         return E_TX_INVALID;
     }
-    if mem_eq(imp_hash, vt_dig + s * 32, 32) == 0 {
+    if mem_eq(bufaddr(imp_hash), bufaddr(vt_dig) + s * 32, 32) == 0 {
         return E_PARENT_HASH;
     }
     let hdr = fld(0, 0);
@@ -450,7 +451,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     if n == 0 || n > IMP_MAX_TX {
         return 0;
     }
-    if imp_hint_n == n && mem_eq(bufaddr(vt_hint_d), imp_hash, 32) == 1 {
+    if imp_hint_n == n && mem_eq(bufaddr(vt_hint_d), bufaddr(imp_hash), 32) == 1 {
         return 0;
     }
     let t0 = vtx_pv(txs);     // the first transaction's pool slot
@@ -466,7 +467,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
         enc_init();
         vtx_enc_tx_2718(t0 + k);
         keccak256(wb, wp, mp_hh);
-        let s = mp_find(mp_hh);
+        let s = mp_find(mp_hhp());
         if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             vtx_hint_flag(k, 0);
             mem_copy(vtx_hint_from(k), pr_from + s * 32, 20);
@@ -474,7 +475,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
         } else {
             // not classified (yet): the sender cache's (mempool.tl sc_get),
             // else the recovery worker's job for the entry
-            let e = sc_get(mp_hh);
+            let e = sc_get(mp_hhp());
             if e != 0 {
                 vtx_hint_flag(k, 0);
                 mem_copy(vtx_hint_from(k), vtx_sc_from(e), 20);
@@ -490,7 +491,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     }
     if got > 0 {
         imp_hint_n = n;
-        mem_copy(bufaddr(vt_hint_d), imp_hash, 32);
+        mem_copy(bufaddr(vt_hint_d), bufaddr(imp_hash), 32);
         vt_n_mphint = wadd(vt_n_mphint, got);
     }
     return 0;
@@ -528,8 +529,8 @@ fn vt_path(s: u64) -> u64 {
         if vt_st[cur] == VT_INVALID {
             return VT_DEPTH + VT_INVALID;
         }
-        let pd = vt_par + cur * 32;
-        if vt_have_tip == 0 || mem_eq(pd, vt_tip, 32) == 1 {
+        let pd = bufaddr(vt_par) + cur * 32;
+        if vt_have_tip == 0 || mem_eq(pd, bufaddr(vt_tip), 32) == 1 {
             top = 1;
         } else {
             let p = vt_find(pd);
@@ -570,7 +571,7 @@ fn vt_parent_at(k: u64) -> u64 {
     while i + 1 < k && i < VT_DEPTH fuel VT_DEPTH {
         let c = vt_link(i);
         if imp_b_defer == 0 {
-            vtx_if_bh_put(vt_num[c], vt_dig + c * 32);    // provisional under deferred sealing
+            vtx_if_bh_put(vt_num[c], bufaddr(vt_dig) + c * 32);    // provisional under deferred sealing
         }
         i = i + 1;
     }
@@ -604,12 +605,12 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
     let ov = 0;
     if ovl_on() == 1 && vt_have_tip == 1 {
         k = n;
-        while k > 0 && vtx_ovl_has(vt_dig + vt_link(k - 1) * 32) == 0 fuel VT_DEPTH {
+        while k > 0 && vtx_ovl_has(bufaddr(vt_dig) + vt_link(k - 1) * 32) == 0 fuel VT_DEPTH {
             k = k - 1;
         }
-        let at = vt_tip;
+        let at = bufaddr(vt_tip);
         if k > 0 {
-            at = vt_dig + vt_link(k - 1) * 32;
+            at = bufaddr(vt_dig) + vt_link(k - 1) * 32;
         }
         vtx_state_abort();
         if vtx_ovl_open(at) == IF_OK && vt_parent_at(k) == 0 {
@@ -652,10 +653,10 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
             vt_rewind();
             return e;
         }
-        vt_rx_save(vt_dig + c * 32, imp_exec_reached);
+        vt_rx_save(bufaddr(vt_dig) + c * 32, imp_exec_reached);
         if ov == 1 {
-            if vtx_ovl_seal(vt_dig + c * 32) == IF_OK {
-                vtx_ovl_open(vt_dig + c * 32);
+            if vtx_ovl_seal(bufaddr(vt_dig) + c * 32) == IF_OK {
+                vtx_ovl_open(bufaddr(vt_dig) + c * 32);
             } else {
                 ov = 0;
             }
@@ -681,13 +682,15 @@ fn vt_vx_note(e: u64, us: u64) -> u64 {
 
 // Drops the overlays whose block left the slots (evicted, or a fork below
 // the tip) or never verified.
+var vt_pd: [u8; 32];             // vt_prune: an overlay digest
 fn vt_prune() -> u64 {
     let m = ovl_max();
     let i = 0;
     while i < m fuel 65536 {
         let d = vtx_ovl_nth(i);
         if d != 0 {
-            let s = vt_find(d);
+            mem_copy(bufaddr(vt_pd), d, 32);
+            let s = vt_find(bufaddr(vt_pd));
             if s >= VT_N || vt_st[s] != VT_VALID {
                 vtx_ovl_drop(d);
             }
@@ -707,7 +710,7 @@ fn vt_prune() -> u64 {
     return 0;
 }
 
-fn vt_node_verify(parent: u64, digest: u64) -> u64 {
+@span(parent, 32, digest, 32) fn vt_node_verify(parent: u64, digest: u64) -> u64 {
     vt_init();
     vt_n_verify = wadd(vt_n_verify, 1);
     let s = vt_find(digest);
@@ -715,7 +718,7 @@ fn vt_node_verify(parent: u64, digest: u64) -> u64 {
         vt_n_pending = wadd(vt_n_pending, 1);
         return 2;
     }
-    if mem_eq(vt_par + s * 32, parent, 32) == 0 {
+    if mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 {
         vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
@@ -766,7 +769,7 @@ fn vt_node_verify(parent: u64, digest: u64) -> u64 {
     return r;
 }
 
-fn vt_node_certify(digest: u64) -> u64 {
+@span(digest, 32) fn vt_node_certify(digest: u64) -> u64 {
     vt_init();
     let s = vt_find(digest);
     if s >= VT_N {
@@ -778,8 +781,8 @@ fn vt_node_certify(digest: u64) -> u64 {
     // held, never verified (notarized by others while our own notarize
     // vote came from the journal): verify it on its parent now
     if vt_st[s] == VT_HAVE {
-        mem_copy(vt_h, vt_par + s * 32, 32);
-        let r = vt_node_verify(vt_h, digest);
+        mem_copy(bufaddr(vt_h), bufaddr(vt_par) + s * 32, 32);
+        let r = vt_node_verify(bufaddr(vt_h), digest);
         if r != 1 {
             return r;
         }
@@ -803,7 +806,7 @@ fn vt_node_certify(digest: u64) -> u64 {
     vt_tip_len = vt_len[s];
     vt_tip_num = vt_num[s];
     vt_tip_ms = vt_ms[s];
-    mem_copy(vt_tip, vt_dig + s * 32, 32);
+    mem_copy(bufaddr(vt_tip), bufaddr(vt_dig) + s * 32, 32);
     vt_have_tip = 1;
     return 0;
 }
@@ -819,10 +822,10 @@ fn vt_anchor(bytes: u64, len: u64) -> u64 {
     vt_tip_len = len;
     vt_tip_num = imp_u(fld(0, 0), I_NUMBER);
     vt_tip_ms = imp_ms(fld(0, 0));
-    mem_copy(vt_tip, imp_hash, 32);
+    mem_copy(bufaddr(vt_tip), bufaddr(imp_hash), 32);
     vt_have_tip = 1;
     vtx_state_commit();
-    vtx_ovl_head(vt_tip);
+    vtx_ovl_head(bufaddr(vt_tip));
     vtx_advance0();
     return 0;
 }
@@ -959,7 +962,7 @@ fn vt_rx_load(d32: u64) -> u64 {
     let i = 0;
     while e == 0 && i < n fuel VT_DEPTH {
         let c = vt_link(i);
-        let d = vt_dig + c * 32;
+        let d = bufaddr(vt_dig) + c * 32;
         // receipts from the execution that made its overlay, if kept
         let kept = 0;
         if rx == 1 && vtx_ovl_has(d) == 1 {
@@ -969,7 +972,7 @@ fn vt_rx_load(d32: u64) -> u64 {
             // on the committed state: kept again when it had no overlay
             // (none was free), else executed for its receipts only
             vtx_state_abort();
-            if vtx_ovl_open(vt_tip) != IF_OK {
+            if vtx_ovl_open(bufaddr(vt_tip)) != IF_OK {
                 e = U_CAP;
             } else {
                 e = vt_parent_at(0);
@@ -1012,13 +1015,13 @@ fn vt_rx_load(d32: u64) -> u64 {
     return 0;
 }
 
-@grant(final) fn vt_node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@grant(final) @span(digest, 32) fn vt_node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vt_init();
     if cert != 0 && vt_cert_ok(digest, epoch, view, cert, certlen) == 0 {
         vt_n_certbad = wadd(vt_n_certbad, 1);
         return 0;
     }
-    if vt_have_tip == 1 && mem_eq(digest, vt_tip, 32) == 1 {
+    if vt_have_tip == 1 && mem_eq(digest, bufaddr(vt_tip), 32) == 1 {
         return 0;
     }
     let s = vt_find(digest);

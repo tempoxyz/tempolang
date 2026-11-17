@@ -488,7 +488,7 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
 // Asks the resolver for digest d or the first missing block on its way
 // back to the tip; 1 when something was asked for.
 var vga_wd: [u8; 32];        // a copy of a 32-byte digest to pass on
-fn vg_want_missing(d: u64, at: u64) -> u64 {
+@span(d, 32) fn vg_want_missing(d: u64, at: u64) -> u64 {
     // the window brings the blocks above the tip in height order
     if vg_sy_run == 1 {
         return 0;
@@ -504,7 +504,7 @@ fn vg_want_missing(d: u64, at: u64) -> u64 {
     let k = 0;
     while k < VT_DEPTH fuel VT_DEPTH {
         let pd = vga_vtpar(s);
-        if vt_have_tip == 1 && mem_eq(pd, vt_tip, 32) == 1 {
+        if vt_have_tip == 1 && mem_eq(pd, bufaddr(vt_tip), 32) == 1 {
             return 0;
         }
         let p = vt_find(pd);
@@ -528,7 +528,7 @@ fn vg_try_fin() -> u64 {
     // done once the tip is the block or above its height (a later
     // finalization committed it); its bytes missing keep it pending
     let ph = vg_height(bufaddr(vga_pfin));
-    if vt_have_tip == 1 && (mem_eq(vt_tip, bufaddr(vga_pfin), 32) == 1 || (ph != U64_ALL && ph <= vt_tip_num)) {
+    if vt_have_tip == 1 && (mem_eq(bufaddr(vt_tip), bufaddr(vga_pfin), 32) == 1 || (ph != U64_ALL && ph <= vt_tip_num)) {
         vg_pfin_on = 0;
         put('F');
         put(' ');
@@ -812,9 +812,11 @@ var vg_rawa: u64;
 // Block 0 (n bytes in raw) as the anchor: the voter's genesis digest into
 // gen, epoch 0's identity from its extra data, kept for the devp2p peers.
 // vt_par's 32-byte parent digest of voter slot s.
-@trusted("vt_par is the VT_N * 32-byte arena block vt_init allocated (voter.tl, its only assignment; the arena never frees); halts on 0 and on s >= VT_N") @span(return, 32) fn vga_vtpar(s: u64) -> u64 {
-    if vt_par == 0 || s >= VT_N { rt_fatal(70); return 0; }
-    return vt_par + s * 32;
+@span(return, 32) fn vga_vtpar(s: u64) -> u64 {
+    if s >= VT_N {
+        rt_fatal(70);
+    }
+    return mem_sl(bufaddr(vt_par), VT_N * 32, s * 32, 32);
 }
 
 fn vg_anchor0(gen: u64, n: u64) -> u64 {
@@ -827,7 +829,7 @@ fn vg_anchor0(gen: u64, n: u64) -> u64 {
         let hn = ep_h_xn;
         nfin_learn(ep_hx(hn), hn);
     }
-    mem_copy(gen, vt_tip, 32);
+    mem_copy(gen, bufaddr(vt_tip), 32);
     // block 0 for the devp2p peers (node_dw_block)
     if n <= VG_GEN_MAX {
         vg_gen_raw = nd_alloc(n);
@@ -1169,9 +1171,9 @@ fn node_start(gen: u64) -> u64 {
                 if vg_vx == 2 {
                     vg_vx_prewarm();
                 }
-                vt_node_block(bh, raw, n);
+                vt_node_block(bufaddr(vga_bh), raw, n);
                 vg_commit(bufaddr(vga_bh), 0, num, 0, 0);
-                if mem_eq(vt_tip, bufaddr(vga_bh), 32) == 0 {
+                if mem_eq(bufaddr(vt_tip), bufaddr(vga_bh), 32) == 0 {
                     vga_puts(bufaddr(vg_m_node), 16);
                     vga_puts(bufaddr(vg_m_cuf), 32);
                     put_num(num);
@@ -1211,7 +1213,7 @@ fn node_start(gen: u64) -> u64 {
     vga_puts(bufaddr(vg_m_cu), 32);
     put_num(vt_tip_num);
     put(32);
-    mem_copy(bufaddr(vga_wd), vt_tip, 32);
+    mem_copy(bufaddr(vga_wd), bufaddr(vt_tip), 32);
     vg_hex32(bufaddr(vga_wd));
     put(10);
     if vg_vx != 0 {
@@ -1954,7 +1956,7 @@ var vg_st_rx: u64;              // VG_ST_CAP: the last one received
 var vg_st_rxn: u64;
 var vg_st_have: u64;            // 1: vg_st_rx waits for its parent
 var vg_st_t: u64;
-var vg_st_ring: u64;            // VG_ST_RING * 32: digests rebuilt
+var vg_st_ring: [u8; VG_ST_RING * 32]; // digests rebuilt
 var vg_st_ri: u64;
 var vg_st_dig: [u8; 32];
 var vg_st_led: [u8; 32];
@@ -1978,7 +1980,6 @@ var vg_n_stf_miss_n: u64;       // hashes missing, summed over missed selections
     if vg_st_tx == 0 {
         vg_st_tx = nd_alloc(VG_ST_CAP);
         vg_st_rx = nd_alloc(VG_ST_CAP);
-        vg_st_ring = nd_alloc(32 * VG_ST_RING);
     }
     return 0;
 }
@@ -2003,7 +2004,7 @@ fn vg_st_send(view: u64) -> u64 {
     store64(b + 18, vt_ctx_pview);
     store64(b + 26, pr_b_ts);
     mem_copy(b + 34, imp_p_hash, 32);
-    mem_copy(b + 66, vt_ctx_leader, 32);
+    mem_copy(b + 66, bufaddr(vt_ctx_leader), 32);
     mem_copy(b + 98, vt_fee_recipient, 20);
     store64(b + 118, xn);
     let o = 126;
@@ -2205,7 +2206,7 @@ fn vg_st_try() -> u64 {
         return 0;
     }
     let parent = b + 34;
-    if vt_have_tip == 0 || mem_eq(parent, vt_tip, 32) == 0 {
+    if vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0 {
         let s = vt_find(parent);
         if s == VT_NONE {
             if sk_now_ms() > wadd(vg_st_t, VG_ST_WAIT_MS) {
@@ -2261,7 +2262,7 @@ fn vg_st_try() -> u64 {
     mem_copy(vg_st_led, b + 66, 32);
     vt_ctx_epoch = load64(b + 2);
     vt_ctx_pview = load64(b + 18);
-    mem_copy(vt_ctx_leader, vg_st_led, 32);
+    mem_copy(bufaddr(vt_ctx_leader), vg_st_led, 32);
     vt_fee_recipient = b + 98;
     vt_extra = b + 126;
     vt_extra_n = xn;
@@ -2283,7 +2284,7 @@ fn vg_st_try() -> u64 {
     pr_nsel = 0;
     if v == 1 {
         vg_n_st_built = wadd(vg_n_st_built, 1);
-        mem_copy(wadd(vg_st_ring, 32 * (vg_st_ri % VG_ST_RING)), bufaddr(vg_st_dig), 32);
+        mem_copy(bufaddr(vg_st_ring) + 32 * (vg_st_ri % VG_ST_RING), bufaddr(vg_st_dig), 32);
         vg_st_ri = wadd(vg_st_ri, 1);
         vg_co_want(bufaddr(vg_st_dig), load64(b + 10), load64(b + 2));
     } else {
@@ -2292,13 +2293,13 @@ fn vg_st_try() -> u64 {
     return v;
 }
 
-@total fn vg_st_rebuilt(d: u64) -> u64 {
-    if vg_st_ring == 0 {
+@total @span(d, 32) fn vg_st_rebuilt(d: u64) -> u64 {
+    if vg_st_tx == 0 {
         return 0;
     }
     let i = 0;
     while i < VG_ST_RING fuel VG_ST_RING {
-        if mem_eq(wadd(vg_st_ring, 32 * i), d, 32) == 1 {
+        if mem_eq(bufaddr(vg_st_ring) + 32 * i, d, 32) == 1 {
             return 1;
         }
         i = i + 1;
@@ -2419,7 +2420,7 @@ fn vg_sb_pms(parent: u64) -> u64 {
         if s >= VT_N { rt_fatal(99); return 0; }   // vt_find: a slot or VT_NONE
         return vt_ms[s];
     }
-    if vt_have_tip == 1 && mem_eq(parent, vt_tip, 32) == 1 {
+    if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 {
         return vt_tip_ms;
     }
     return U64_ALL;
@@ -2434,7 +2435,7 @@ fn vg_sb_req_send(view: u64, parent: u64, ts: u64, np: u64) -> u64 {
     store64(b + 18, vt_ctx_pview);
     store64(b + 26, ts);
     mem_copy(b + 34, parent, 32);
-    mem_copy(b + 66, vt_ctx_leader, 32);
+    mem_copy(b + 66, bufaddr(vt_ctx_leader), 32);
     mem_copy(b + 98, vt_fee_recipient, 20);
     store64(b + 118, 0);
     store64(b + 126, np);
@@ -2588,7 +2589,7 @@ fn vg_sb_try() -> u64 {
     mem_copy(vg_sb_led, b + 66, 32);
     vt_ctx_epoch = load64(b + 2);
     vt_ctx_pview = load64(b + 18);
-    mem_copy(vt_ctx_leader, vg_sb_led, 32);
+    mem_copy(bufaddr(vt_ctx_leader), vg_sb_led, 32);
     vt_ctx_on = 0;
     let tx = vgb_blk(3, VG_SB_CAP);
     let n = vg_sb_build(tx);
@@ -3241,7 +3242,7 @@ var vg_cpar: [u8; 32];
 
 @span(digest, 32) fn node_certify(digest: u64) -> u64 {
     // a boundary block re-proposed after we committed it
-    if vt_have_tip == 1 && mem_eq(digest, vt_tip, 32) == 1 {
+    if vt_have_tip == 1 && mem_eq(digest, bufaddr(vt_tip), 32) == 1 {
         return 1;
     }
     // A notarized block we never verified: our notarize vote came from the
@@ -3255,7 +3256,7 @@ var vg_cpar: [u8; 32];
         return 2;
     }
     if vt_st[s] == VT_HAVE && sx_hook_leader != SX_NOLEADER {
-        mem_copy(bufaddr(vg_cpar), vt_par + s * 32, 32);
+        mem_copy(bufaddr(vg_cpar), bufaddr(vt_par) + s * 32, 32);
         if node_verify(bufaddr(vg_cpar), digest) == 0 {
             return 0;
         }
@@ -3293,24 +3294,23 @@ fn vgc_failed(d: u64) -> u64 {
     return 0;
 }
 
-// node/voter.tl's 32-byte arena words: slot k's digest (k < VT_N), the
+// node/voter.tl's 32-byte words: slot k's digest (k < VT_N), the
 // finalized tip's digest (k == VT_N), the leader's key (k == VT_N + 1);
 // runs vt_init first when it has not run.
-@trusted("vt_dig (VT_N * 32 bytes), vt_tip and vt_ctx_leader (32 bytes each) are assigned only in vt_init (run here when it has not run), to nd_alloc of those sizes (arena blocks; the arena never frees); halts on k > VT_N + 1 or a 0 pointer") @span(return, 32) fn vgc_v32(k: u64) -> u64 {
-    if vt_dig == 0 {
+@span(return, 32) fn vgc_v32(k: u64) -> u64 {
+    if vt_ready == 0 {
         vt_init();
     }
-    if vt_dig == 0 || vt_tip == 0 || vt_ctx_leader == 0 || k > VT_N + 1 {
+    if k > VT_N + 1 {
         rt_fatal(70);
-        return 0;
     }
     if k == VT_N {
-        return vt_tip;
+        return bufaddr(vt_tip);
     }
     if k == VT_N + 1 {
-        return vt_ctx_leader;
+        return bufaddr(vt_ctx_leader);
     }
-    return vt_dig + 32 * k;
+    return mem_sl(bufaddr(vt_dig), VT_N * 32, k * 32, 32);
 }
 
 // The forked child's shared mapping (node/propose.tl pr_fx).
@@ -3359,7 +3359,7 @@ fn vg_pace_wait(parent: u64, now: u64) -> u64 {
     if s < VT_N {
         pms = vt_ms[s];
         pn = vt_num[s];
-    } else if vt_have_tip == 1 && mem_eq(parent, vt_tip, 32) == 1 {
+    } else if vt_have_tip == 1 && mem_eq(parent, bufaddr(vt_tip), 32) == 1 {
         pms = vt_tip_ms;
         pn = vt_tip_num;
     } else {
@@ -3665,7 +3665,7 @@ var vg_pa_ms: u64;
         put(' ');
         put('*');
     }
-    if vt_have_tip == 1 && mem_eq(vt_tip, digest, 32) == 1 {
+    if vt_have_tip == 1 && mem_eq(bufaddr(vt_tip), digest, 32) == 1 {
         vg_fin_ok = wadd(vg_fin_ok, 1);
         // committed: its certificate to the devp2p peers (tempo/1), as
         // consensus_getFinalization's bytes (without the certificate tag)
@@ -3786,7 +3786,7 @@ fn vg_height(d: u64) -> u64 {
     if s < VT_N {
         return vt_num[s];
     }
-    if vt_have_tip == 1 && mem_eq(d, vt_tip, 32) == 1 {
+    if vt_have_tip == 1 && mem_eq(d, bufaddr(vt_tip), 32) == 1 {
         return vt_tip_num;
     }
     let e = sb_find(d);
@@ -3888,7 +3888,7 @@ fn vg_store_replay() -> u64 {
         let n = bs_bl;
         mem_copy(bh, buf + 24, 32);
         let sd = mem_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, 24, 32);
-        vt_node_block(bh, b, n);
+        vt_node_block(bufaddr(vga_bh), b, n);
         vg_commit(sd, 0, h, 0, 0);
         if vt_tip_num != h || mem_eq(vgc_v32(VT_N), sd, 32) == 0 {
             break;
@@ -4044,7 +4044,7 @@ fn vg_outcome(parent: u64, e: u64, h: u64) -> u64 {
         return vg_oc_n;
     }
     let n = 0;
-    if vt_have_tip == 0 || mem_eq(parent, vt_tip, 32) == 0 {
+    if vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0 {
         let s = vt_find(parent);
         if s >= VT_N || vt_st[s] != VT_VALID {
             return 0;
@@ -4115,8 +4115,8 @@ fn vg_check_boundary(parent: u64, digest: u64) -> u64 {
     if vgc_hdr(s) == 0 {
         return 0;
     }
-    let x = ep_h_x;
     let xn = ep_h_xn;
+    let x = ep_hx(xn);
     let n = vg_outcome(parent, e, h);
     let r = 1;
     vga_puts(bufaddr(vg_m_oeq), 8);
@@ -4127,7 +4127,7 @@ fn vg_check_boundary(parent: u64, digest: u64) -> u64 {
         r = 2;
         put('n');
         put('a');
-    } else if n == xn && mem_eq(bufaddr(vg_oc), x, n) == 1 {
+    } else if n == xn && n <= EP_SCAP && mem_eq(bufaddr(vg_oc), x, n) == 1 {
         vg_n_out_eq = wadd(vg_n_out_eq, 1);
         put('e');
         put('q');
@@ -4268,7 +4268,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
         }
     }
     vg_sy_run = 1;
-    mem_copy(tip, vt_tip, 32);
+    mem_copy(tip, bufaddr(vt_tip), 32);
     return wadd(vt_tip_num, 1);
 }
 

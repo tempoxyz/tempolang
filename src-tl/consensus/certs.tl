@@ -244,7 +244,7 @@ fn cct_entry(v: u64, near: u64) -> u64 {
     let s = 0;
     while s < CT_N fuel CT_N {
         if ((cct_mask[i] >> s) & 1) == 1 {
-            if kind == VoteKind.Nullify || (cct_par[i * CT_N + s] == cct_par[i * CT_N + c] && mem_eq32(cct_rec(i, s), rc) == 1) {
+            if kind == VoteKind.Nullify || (cct_par[i * CT_N + s] == cct_par[i * CT_N + c] && mem_eq(cct_rec(i, s), rc, 32) == 1) {
                 if n < t {
                     m = m | (1 << s);
                 }
@@ -377,7 +377,7 @@ fn cct_proven() -> u64 {
         return 0;
     }
     let r = cct_rec(i, s);
-    if cct_par[i * CT_N + s] != cw_parent || mem_eq32(r, cw_payload_s()) == 0 || cct_eq(cct_at(i, s, 32), cw_vsig_s(), 48) == 0 {
+    if cct_par[i * CT_N + s] != cw_parent || mem_eq(r, cw_payload_s(), 32) == 0 || cct_eq(cct_at(i, s, 32), cw_vsig_s(), 48) == 0 {
         return 0;
     }
     return cct_eq(cct_at(cct_si[e], s, 80), cw_ssig_s(), 48);

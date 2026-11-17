@@ -130,7 +130,7 @@ var imp_cfg_any: u64;     // a V line was read
 var imp_inited: u64;
 
 var imp_tmp: u64;        // 64 bytes scratch
-var imp_hash: u64;       // 32: keccak of the current header
+var imp_hash: [u8; 32];       // 32: keccak of the current header
 var imp_empty_ommers: u64; // 32: keccak(0xc0)
 var imp_empty_root: u64; // 32: keccak(0x80)
 var imp_env: u64;        // BE_SIZE
@@ -202,7 +202,6 @@ fn imp_init(chain: u64) -> u64 {
     st_nocow_set(imp_env(bufaddr(imp_nc_k), 9, 1));   // TL_NOCOW (store/state.tl st_x_on)
     trie_init();                 // ordered-trie allocations (idempotent)
     imp_tmp = arena_alloc(64);
-    imp_hash = arena_alloc(32);
     imp_empty_ommers = arena_alloc(32);
     imp_empty_root = arena_alloc(32);
     imp_env = arena_alloc(BE_SIZE);
@@ -645,7 +644,7 @@ fn imp_check(blk: u64) -> u64 {
 fn imp_seal(blk: u64) -> u64 {
     enc_init();
     enc_field2(fld(blk, 0));
-    keccak256(wb, wp, imp_hash);
+    keccak256(wb, wp, bufaddr(imp_hash));
     return 0;
 }
 
@@ -4333,7 +4332,7 @@ fn imp_px_start(txs: u64, n: u64, env: u64) -> u64 {
                 imp_px_nk = 0;
                 return 0;
             }
-        } else if imp_px_pub == 0 || mem_eq(imp_hash, bufaddr(imp_px_pdig), 32) == 0 {
+        } else if imp_px_pub == 0 || mem_eq(bufaddr(imp_hash), bufaddr(imp_px_pdig), 32) == 0 {
             imp_px_nk = 0;
             return 0;
         } else {
@@ -5563,7 +5562,7 @@ fn imp_genesis(blk: u64) -> u64 {
     if imp_u(hdr, I_NUMBER) != 0 || imp_zero(po[fld(inner, I_PARENT)], 32) == 0 {
         return E_GENESIS;
     }
-    if (imp_chain == 4217 || imp_chain == 42431) && imp_gh_eq(imp_hash, imp_chain) == 0 {
+    if (imp_chain == 4217 || imp_chain == 42431) && imp_gh_eq(bufaddr(imp_hash), imp_chain) == 0 {
         return E_GENESIS;
     }
     if imp_g_have == 1 {
@@ -5620,9 +5619,9 @@ fn imp_genesis(blk: u64) -> u64 {
 fn imp_advance(blk: u64) -> u64 {
     let hdr = fld(blk, 0);
     imp_have_parent = 1;
-    mem_copy(imp_p_hash, imp_hash, 32);
+    mem_copy(imp_p_hash, bufaddr(imp_hash), 32);
     if imp_b_defer == 0 {
-        if_bh_put(imp_u(hdr, I_NUMBER), imp_hash);
+        if_bh_put(imp_u(hdr, I_NUMBER), bufaddr(imp_hash));
     }
     mem_copy(imp_p_state_root, po[fld(imp_inner(hdr), I_STATE_ROOT)], 32);
     imp_p_number = imp_u(hdr, I_NUMBER);
