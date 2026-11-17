@@ -572,7 +572,10 @@ const RF_U64_MAX = 18446744073709551615;
 }
 
 // Receipt k < ntx (checked) of the open block as its EIP-2718 hex string.
-@trusted("passes import.tl's checked imp_logs_bloom the logs rs_at spans, and hexes rlp.tl's output wb[0..wp]; rs_bloom is rpc.tl's 256-byte scratch") fn rpc_rcpt_hex(k: u64) -> u64 {
+@total fn rpc_rcpt_hex(k: u64) -> u64 {
+    if rs_bloom == 0 {
+        return 0;
+    }
     let e = rpc_txe(k);
     let i = 0;
     while i < 256 fuel 256 {
@@ -585,13 +588,16 @@ const RF_U64_MAX = 18446744073709551615;
         imp_logs_bloom(rs_bloom, lp, ln);
     }
     enc_init();
-    let ty = TxType(po[rpc_tx_slot(k)]);
+    let ty = TxType(pool_o(rpc_tx_slot(k)));
     if ty != TxType.Legacy {
         enc_byte(ty);
     }
     let ls = enc_list_begin();
     enc_u64(load64(e + 88));
     enc_u64(load64(e + 96));
+    if rs_bloom == 0 {
+        return 0;
+    }
     enc_str(rs_bloom, 256);
     if ln > 0 {
         enc_copy(lp, ln);
@@ -599,7 +605,12 @@ const RF_U64_MAX = 18446744073709551615;
         enc_byte(192);
     }
     enc_list_end(ls);
-    return rj_hex(wb, wp);
+    let n = wp;
+    if n > ENC_CAP {
+        rt_fatal(99);
+        return 0;
+    }
+    return rj_hex(enc_at(0, n), n);
 }
 
 
