@@ -30,7 +30,6 @@ var gd_rc: u64;          // receipt, 320 bytes
 var gd_t_blocked: u64;
 var gd_t_claimed: u64;
 var gd_t_burned: u64;
-var gd_t_rpu: u64;       // ReceivePolicyUpdated(address,uint64,uint64,address)
 var gd_pend: u64;        // 1: an inbound was blocked and waits for gd_store
 var gd_orig: u64;        // 20
 var gd_to: u64;          // 20
@@ -55,7 +54,6 @@ var gd_reason: u64;
     gd_t_blocked = np_c32(0x361d86e46fd139dc, 0x3eac4148f16b5359, 0x7f0f8ddd9aba772a, 0xae0034bda5531b1c);
     gd_t_claimed = np_c32(0xdfa88f3774430fdb, 0x1d282219332a6632, 0x36ccc8035ba8b9e0, 0xdf856b374a5db085);
     gd_t_burned = np_c32(0x61d14663748cd685, 0xc80a8434fc260ea4, 0xf4b27e213768b943, 0x75aa33b3985bf952);
-    gd_t_rpu = np_c32(0xf0d46e7e04f2bf4c, 0xc56ea683299f4145, 0xc2650ef690e276e0, 0x69bc2b806d68b2ea);
     return 0;
 }
 
@@ -487,171 +485,6 @@ fn np_guard(caller20: u64, inp: u64, n: u64) -> u64 {
         return gd_burn(caller20);
     }
     return np_unknown_sel(sel);
-}
-
-// ---- TIP-403 receive policies (tip403_registry/mod.rs set_receive_policy,
-// receive_policy, validate_receive_policy; T6+) ----------------------------------
-// receive_policies[account] at keccak(account . 3): config +0 (has byte 0,
-// sender_policy_id u64 at 1, sender_policy_type 9, token_filter_id u64 at
-// 10, token_filter_type 18, recovery_mode 19), recovery_address +1.
-// Dispatched from pc_sys.tl np_tip403_rest.
-
-// validate_receive_policy_id(pid): its policy type into np_pid, or a revert.
-fn gd_recv_id(pid: u64) -> u64 {
-    if pid < 2 {
-        np_pid = pid;
-        return NP_OK;
-    }
-    let r = np_403_counter();
-    if r != NP_OK {
-        return r;
-    }
-    if pid >= np_pid {
-        return np_rev(0x720caa4f);           // PolicyNotFound()
-    }
-    let d = gd_bw(6);
-    r = np_policy_data(pid, d);
-    if r != NP_OK {
-        return r;
-    }
-    if load8(d + 31) > 1 {
-        return np_rev(0x83fbd1c6);           // InvalidReceivePolicyType()
-    }
-    np_pid = load8(d + 31);
-    return NP_OK;
-}
-
-// setReceivePolicy(senderPolicyId, tokenFilterId, recoveryAuthority).
-fn gd_set_recv(caller20: u64, inp: u64, n: u64) -> u64 {
-    gd_init();
-    if np_need(n, 3) == 0 || np_arg_u64(inp, 0) == 0 || np_arg_u64(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 {
-        return np_rev_empty();
-    }
-    let spid = np_be(wadd(np_arg(inp, 0), 24), 8);
-    let tfid = np_be(wadd(np_arg(inp, 1), 24), 8);
-    let ra = np_arg_addr(inp, 2);
-    let ms = np_mut();
-    if ms != NP_OK {
-        return ms;
-    }
-    if np_is_virtual(caller20) {
-        return np_rev(0x83d22f77);           // VirtualAddressNotAllowed()
-    }
-    let mode = 2;
-    if hd_iszero(ra, 20) {
-        mode = 0;
-    } else if hd_eq(ra, caller20, 20) {
-        mode = 1;
-    }
-    let aw = np_tw(51);
-    w_from_be(aw, ra, 0, 20);
-    if tp_is_precompile(aw) || np_is_virtual(ra) {
-        return np_rev(0x9f78d2e3);           // InvalidRecoveryAuthority()
-    }
-    let r = gd_recv_id(spid);
-    if r != NP_OK {
-        return r;
-    }
-    let spt = np_pid;
-    r = gd_recv_id(tfid);
-    if r != NP_OK {
-        return r;
-    }
-    let tft = np_pid;
-    let c = gd_bw(7);
-    hd_zero(c, 32);
-    store8(c + 31, 1);
-    hd_put64be(c + 23, spid);
-    store8(c + 22, spt & 255);           // np_pid <= 1 after gd_recv_id's NP_OK
-    hd_put64be(c + 14, tfid);
-    store8(c + 13, tft & 255);
-    store8(c + 12, mode);
-    let k = gd_bw(8);
-    hd_map(k, caller20, 20, 3);
-    r = np_sstore(np_a_403, k, c);
-    if r != NP_OK {
-        return r;
-    }
-    let kw = np_tw(52);
-    w_from_be(kw, k, 0, 32);
-    let one = np_tw(53);
-    w_set64(one, 1);
-    w_add(kw, kw, one);
-    w_to_be(k, 0, kw);
-    let rv = gd_bw(9);
-    hd_zero(rv, 32);
-    if mode == 2 {
-        hd_copy(rv + 12, ra, 20);
-    }
-    r = np_sstore(np_a_403, k, rv);
-    if r != NP_OK {
-        return r;
-    }
-    let tp = gd_bw(4);
-    hd_copy(tp, gd_t_rpu, 32);
-    hd_zero(tp + 32, 32);
-    hd_copy(tp + 44, caller20, 20);
-    let d = gd_b + 512;
-    np_u64_32(d, spid);
-    np_u64_32(d + 32, tfid);
-    hd_zero(d + 64, 32);
-    hd_copy(d + 76, ra, 20);
-    r = np_emit(np_a_403, 2, tp, d, 96);
-    if r != NP_OK {
-        return r;
-    }
-    np_out_len = 0;
-    return NP_OK;
-}
-
-// receivePolicy(account) -> (hasReceivePolicy, senderPolicyId,
-// senderPolicyType, tokenFilterId, tokenFilterType, recoveryAuthority).
-fn gd_recv_view(inp: u64, n: u64) -> u64 {
-    gd_init();
-    if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
-        return np_rev_empty();
-    }
-    let acct = np_arg_addr(inp, 0);
-    let k = gd_bw(8);
-    hd_map(k, acct, 20, 3);
-    let c = gd_bw(7);
-    let r = np_sload(np_a_403, k, c);
-    if r != NP_OK {
-        return r;
-    }
-    if load8(c + 22) > 2 || load8(c + 13) > 2 {
-        return np_rev(0x83fbd1c6);           // InvalidReceivePolicyType()
-    }
-    let mode = load8(c + 12);
-    let rv = gd_bw(9);
-    hd_zero(rv, 32);
-    if mode == 1 {
-        hd_copy(rv + 12, acct, 20);
-    } else if mode == 2 {
-        let kw = np_tw(52);
-        w_from_be(kw, k, 0, 32);
-        let one = np_tw(53);
-        w_set64(one, 1);
-        w_add(kw, kw, one);
-        w_to_be(k, 0, kw);
-        r = np_sload(np_a_403, k, rv);
-        if r != NP_OK {
-            return r;
-        }
-        hd_zero(rv, 12);
-    } else if mode > 2 {
-        return np_uns(154);             // unreachable: setReceivePolicy writes modes 0..2 (Rust: Panic(0x21))
-    }
-    let npo1 = np_o();
-    hd_zero(npo1, 192);
-    store8(npo1 + 31, load8(c + 31) != 0);
-    hd_copy(npo1 + 56, c + 23, 8);
-    store8(npo1 + 95, load8(c + 22));
-    hd_copy(npo1 + 120, c + 14, 8);
-    store8(npo1 + 159, load8(c + 13));
-    hd_copy(npo1 + 160, rv, 32);
-    np_out_len = 192;
-    return NP_OK;
 }
 
 @legacy;

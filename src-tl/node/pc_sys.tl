@@ -311,8 +311,6 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0xa2d3044f {
         return np_403_create(caller20, inp, n, 1);   // createPolicyWithAccounts
     }
-    if sel == 0xdda03d86 { return gd_set_recv(caller20, inp, n); }   // pc_guard.tl
-    if sel == 0xe111e611 { return gd_recv_view(inp, n); }
     return np_unknown_sel(sel);              // unreachable: np_403_since lists exactly these
 }
 
@@ -320,9 +318,8 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
 // (tip403_registry/dispatch.rs #[schedule]); 0: not a selector of it.
 @total fn np_403_since(sel: u64) -> u64 {
     if sel == 0x55a1179e { return Fork.T0; }
-    if sel == 0xca5d55f6 || sel == 0xa2d3044f || sel == 0x25f7d376 || sel == 0x71ec67a3 || sel == 0xc62b27d4 { return Fork.T0; }
+    if sel == 0xca5d55f6 || sel == 0xa2d3044f { return Fork.T0; }
     if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 { return Fork.T2; }
-    if sel == 0xe111e611 || sel == 0xdda03d86 { return Fork.T6; }
     if sel == 0xa783dc99 { return Fork.T9; }
     return 0;
 }
@@ -1087,6 +1084,20 @@ fn np_403_host(a: u64) -> u64 {
     w_to_be(p, 0, a + 64);
     tlg_tip403_registry_in_is_virtual = gas_tempo >= Fork.T3 && np_is_virtual(p + 12);
     tlg_tip403_registry_in_invalid_recovery_authority = 0;
+    tlg_tip403_registry_in_factory_is_tip20 = 0;
+    return NP_OK;
+}
+
+// setReceivePolicy's host (the model's is_virtual and
+// invalid_recovery_authority inputs, T6+ so T3's virtual addresses apply):
+// the caller at a is virtual; the recovery authority at a + 96 is a
+// precompile or virtual.
+fn np_403_recv_host(a: u64) -> u64 {
+    let p = np_pb(57);
+    w_to_be(p, 0, a);
+    tlg_tip403_registry_in_is_virtual = np_is_virtual(p + 12);
+    w_to_be(p, 0, a + 96);
+    tlg_tip403_registry_in_invalid_recovery_authority = tp_is_precompile(a + 96) || np_is_virtual(p + 12);
     tlg_tip403_registry_in_factory_is_tip20 = 0;
     return NP_OK;
 }

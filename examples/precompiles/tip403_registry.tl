@@ -12,6 +12,9 @@
 //   modify_policy_blacklist       modify_policy_blacklist
 //   create_compound_policy        create_compound_policy
 //   set_receive_policy            set_receive_policy (TIP-1028)
+//   receive_policy                receive_policy (the receivePolicy view: the
+//                                 config cells, its recovery authority into
+//                                 admin_out)
 //   migrate_transfer_policy_id    one iteration of migrate_transfer_policy_ids' loop
 //   set_token_transfer_policy     set_token_transfer_policy (pub(crate): TIP-20's
 //                                 change_transfer_policy_id and initialize call it)
@@ -129,6 +132,8 @@ invariant mint_fit[p: u64]: compound_mint_recipient[p] <= 18446744073709551615;
 // A receive policy's ids are u64 policy ids (set_receive_policy takes them as u64).
 invariant recv_sender_fit[a: address]: recv_sender_policy_id[a] <= 18446744073709551615;
 invariant recv_filter_fit[a: address]: recv_token_filter_id[a] <= 18446744073709551615;
+// set_receive_policy writes RecoveryMode's three values alone.
+invariant recv_mode_fit[a: address]: recv_recovery_mode[a] <= MODE_THIRD_PARTY;
 
 // Virtual addresses are never policy members (T3+) and never set a receive policy.
 guard members: !is_virtual[account] before policy_set;
@@ -276,25 +281,43 @@ op modify_policy_blacklist(sender: address, policy_id: u64, account: address, re
 op set_receive_policy(sender: address, sender_policy_id: u64, token_filter_id: u64, recovery_authority: address) {
     require !is_virtual[sender] else VirtualAddressNotAllowed;
     require !invalid_recovery_authority[recovery_authority] else InvalidRecoveryAuthority;
+    // validate_receive_policy_id per id (the counter, then its policy word,
+    // read again for the second id: node fresh), each type into a local the
+    // config word is written from.
     if sender_policy_id >= FIRST_POLICY_ID {
         require sender_policy_id < policy_id_counter else PolicyNotFound;
-        require policy_type[sender_policy_id] <= BLACKLIST else InvalidReceivePolicyType;
-    }
-    if token_filter_id >= FIRST_POLICY_ID {
+        let sender_policy_type = policy_type[sender_policy_id];
+        require sender_policy_type <= BLACKLIST else InvalidReceivePolicyType;
+        if token_filter_id >= FIRST_POLICY_ID {
+            require token_filter_id < policy_id_counter else PolicyNotFound;
+            let token_filter_type = policy_type[token_filter_id];
+            require token_filter_type <= BLACKLIST else InvalidReceivePolicyType;
+            has_receive_policy[sender] = true;
+            recv_sender_policy_id[sender] = sender_policy_id;
+            recv_sender_policy_type[sender] = sender_policy_type;
+            recv_token_filter_id[sender] = token_filter_id;
+            recv_token_filter_type[sender] = token_filter_type;
+        } else {
+            has_receive_policy[sender] = true;
+            recv_sender_policy_id[sender] = sender_policy_id;
+            recv_sender_policy_type[sender] = sender_policy_type;
+            recv_token_filter_id[sender] = token_filter_id;
+            recv_token_filter_type[sender] = token_filter_id;
+        }
+    } else if token_filter_id >= FIRST_POLICY_ID {
         require token_filter_id < policy_id_counter else PolicyNotFound;
-        require policy_type[token_filter_id] <= BLACKLIST else InvalidReceivePolicyType;
-    }
-    has_receive_policy[sender] = true;
-    recv_sender_policy_id[sender] = sender_policy_id;
-    if sender_policy_id >= FIRST_POLICY_ID {
-        recv_sender_policy_type[sender] = policy_type[sender_policy_id];
-    } else {
+        let filter_type = policy_type[token_filter_id];
+        require filter_type <= BLACKLIST else InvalidReceivePolicyType;
+        has_receive_policy[sender] = true;
+        recv_sender_policy_id[sender] = sender_policy_id;
         recv_sender_policy_type[sender] = sender_policy_id;
-    }
-    recv_token_filter_id[sender] = token_filter_id;
-    if token_filter_id >= FIRST_POLICY_ID {
-        recv_token_filter_type[sender] = policy_type[token_filter_id];
+        recv_token_filter_id[sender] = token_filter_id;
+        recv_token_filter_type[sender] = filter_type;
     } else {
+        has_receive_policy[sender] = true;
+        recv_sender_policy_id[sender] = sender_policy_id;
+        recv_sender_policy_type[sender] = sender_policy_id;
+        recv_token_filter_id[sender] = token_filter_id;
         recv_token_filter_type[sender] = token_filter_id;
     }
     // RecoveryMode::encode: only a third party's address is stored.
@@ -307,6 +330,22 @@ op set_receive_policy(sender: address, sender_policy_id: u64, token_filter_id: u
     } else {
         recv_recovery_mode[sender] = MODE_THIRD_PARTY;
         recv_recovery_address[sender] = recovery_authority;
+    }
+}
+
+// receivePolicy(account): the config word's cells (returned by the node's
+// abi) and its recovery authority (RecoveryMode::decode: the account itself,
+// the stored third party, or none) into admin_out. A stored type above
+// COMPOUND is InvalidReceivePolicyType; a stored mode is 0..2 (recv_mode_fit).
+op receive_policy(account: address) {
+    require recv_sender_policy_type[account] <= COMPOUND else InvalidReceivePolicyType;
+    require recv_token_filter_type[account] <= COMPOUND else InvalidReceivePolicyType;
+    if recv_recovery_mode[account] == MODE_RECEIVER {
+        admin_out = account;
+    } else if recv_recovery_mode[account] == MODE_THIRD_PARTY {
+        admin_out = recv_recovery_address[account];
+    } else {
+        admin_out = ZERO;
     }
 }
 
@@ -961,6 +1000,7 @@ node ghost view_out;
 node ghost admin_out;
 node ghost created_out;
 node fresh create_compound_policy;
+node fresh set_receive_policy;
 node entry is_authorized_as metered returns auth_out;
 node entry token_policy_id metered returns view_out;
 node entry check_receive_policy metered returns view_out;
@@ -968,6 +1008,7 @@ node event set_policy_admin = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc
 node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756fa3a1a8853a98132e7f4c5a6 (policy_id, sender, account) allowed;
 node event modify_policy_blacklist = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (policy_id, sender, account) restricted;
 node event create_compound_policy = 0x6e054cdd4e9405e97868ec27e55ca41ee66a481d8cbab2f0283a87a6727a9ab6 (created_out, sender) sender_policy_id, recipient_policy_id, mint_recipient_policy_id;
+node event set_receive_policy = 0xf0d46e7e04f2bf4cc56ea683299f4145c2650ef690e276e069bc2b806d68b2ea (sender) sender_policy_id, token_filter_id, recovery_authority;
 node abi_group PA_TIP403 else np_tip403_rest;
 node abi set_policy_admin = 0x25f7d376 caller sender mut;
 node abi modify_policy_whitelist = 0x71ec67a3 caller sender arg allowed bool mut host np_403_host;
@@ -979,6 +1020,8 @@ node abi compound_policy_data = 0xb6266019 since T2 returns view_out compound_re
 node abi create_compound_policy = 0x5da414ee caller sender mut since T2 returns created_out;
 node abi check_receive_policy = 0xb72b0c59 since T6 returns auth_out view_out;
 node abi token_transfer_policy_id = 0x23143aff since T9 host np_403_tip20 returns auth_out view_out;
+node abi set_receive_policy = 0xdda03d86 caller sender mut since T6 host np_403_recv_host;
+node abi receive_policy = 0xe111e611 since T6 returns has_receive_policy(account) recv_sender_policy_id(account) recv_sender_policy_type(account) recv_token_filter_id(account) recv_token_filter_type(account) admin_out;
 node revert PolicyNotFound = 0x720caa4f;
 node revert Unauthorized = 0x82b42900;
 node revert VirtualAddressNotAllowed = 0x83d22f77;

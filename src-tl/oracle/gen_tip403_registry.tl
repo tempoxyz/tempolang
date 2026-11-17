@@ -34,12 +34,12 @@
 // tl side right after a CELLS reply, so they are the reference's.
 
 const GT_X = 65548;
-const GT_MSG_LEN = 455;
-const GT_N_OPS = 17;
+const GT_MSG_LEN = 469;
+const GT_N_OPS = 18;
 const GT_CAP = 24;
 const GT_OPEN = 8;
 
-var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacyis_authorized_asget_policy_id_counterpolicy_existspolicy_datacompound_policy_datatoken_policy_idtoken_transfer_policy_idcheck_receive_policy";
+var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacyis_authorized_asget_policy_id_counterpolicy_existspolicy_datacompound_policy_datatoken_policy_idtoken_transfer_policy_idcheck_receive_policyreceive_policy";
 var gt_op: [u64; GT_N_OPS];
 var gt_wt: [u64; GT_N_OPS];
 var gt_ready: u64;
@@ -152,6 +152,8 @@ fn gen_tip403_registry_init() -> u64 {
         gt_wt[15] = 1;
         gt_op[16] = gt_find_op(435, 20);
         gt_wt[16] = 3;
+        gt_op[17] = gt_find_op(455, 14);
+        gt_wt[17] = 2;
         gt_st_counter = gt_find_state(193, 17);
         gt_st_admin = gt_find_state(210, 12);
         gt_ready = 1;
@@ -494,6 +496,13 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
             lv_wcopy(lv_arg(2), gt_sender());
         } else {
             lv_wcopy(lv_arg(2), gt_act());
+        }
+    } else if k == 17 {
+        // receive_policy(account): set_receive_policy's senders, or anyone.
+        if lv_below(4) == 0 {
+            lv_wcopy(lv_arg(0), gt_act());
+        } else {
+            lv_wcopy(lv_arg(0), gt_sender());
         }
     } else if k > 10 {
         // policy_exists, policy_data, compound_policy_data(policy_id);
