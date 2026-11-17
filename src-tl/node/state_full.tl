@@ -1162,7 +1162,7 @@ fn ovl_mirror_init() -> u64 {
 
 // Starts (base != 0, after ovl_mirror_init) or stops logging: ring base of
 // cap bytes, the shared length word w, the workers' words a, nw workers.
-fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 {
+@total fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 {
     if base != 0 && sf_mlbuf == 0 {
         return 0;
     }
