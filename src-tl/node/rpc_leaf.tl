@@ -2,7 +2,8 @@
 // @legacy): the ring slot of a block number or hash (rs_*, over rpc.tl's
 // rs_num ring and rs_ht_* hash table), a JSON block tag, number, hash or
 // BlockId to its slot (rpc_sel_*), and the per-type field positions of a
-// transaction (rpc_f_*). rpc.tl keeps the store itself and its writers.
+// transaction (rpc_f_*), its effective gas price (rpc_eff_price) and
+// pool slot (rpc_tx_slot). rpc.tl keeps the store itself and its writers.
 
 @total @span(h32, 8) fn rs_key(h32: u64) -> u64 {
     return load64(h32) | 1;
@@ -185,4 +186,45 @@ var rpc_sel_pend: u64;       // 1: "pending"
         return s;
     }
     return rpc_sel_tag(a, n);
+}
+
+// Pool slot of tx k of the open block (rpc_open).
+@total fn rpc_tx_slot(k: u64) -> u64 {
+    return wadd(pool_v(fld(rpc_root, B_TXS)), k);
+}
+
+// A span as u64 (saturating past 8 bytes).
+@total fn rpc_su64(f: u64) -> u64 {
+    let n = pool_l(f);
+    if n > 8 {
+        return 18446744073709551615;
+    }
+    let a = pool_span(f, n);
+    let v = 0;
+    let i = 0;
+    while i < n fuel 8 {
+        v = (v << 8) | load8(a + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+// Effective gas price of tx slot t at base fee bf (reth's
+// effective_gas_price): the gas price, or min(max fee, bf + priority).
+@total fn rpc_eff_price(t: u64, bf: u64) -> u64 {
+    let ty = TxType(pool_o(t));
+    let s = pool_v(t);
+    let mf = rpc_su64(fld(s, rpc_f_price(ty)));
+    let fp = rpc_f_prio(ty);
+    if fp == 99 {
+        return mf;
+    }
+    let pr = rpc_su64(fld(s, fp));
+    if pr > 18446744073709551615 - bf {
+        return mf;
+    }
+    if bf + pr < mf {
+        return bf + pr;
+    }
+    return mf;
 }

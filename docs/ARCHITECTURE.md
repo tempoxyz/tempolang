@@ -2014,6 +2014,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/sxres.tl` | `sq_xb` | sq_xbuf is 0 or the SQ_ZB-byte block sq_init made (its only assignment); halts on 0 |
 | `src-tl/net/sxres.tl` | `sq_fb` | sq_fbuf is 0 or the SQ_FB-byte block sq_init made (its only assignment); halts on 0 |
 | `src-tl/net/sxres.tl` | `sq_txb` | sq_tx is 0 or the SQ_TXN-byte block sq_init made (its only assignment); halts on 0 |
+| `src-tl/node/codec.tl` | `pool_span` | dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes, which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here) |
 | `src-tl/node/fin.tl` | `nfin_idsp` | nfin_ids is 0 or the 96 * NFIN_SLOTS-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/fin.tl` | `nfin_bufp` | nfin_buf is 0 or the 4096-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/fin.tl` | `nfin_ltidp` | nfin_lt_id is 0 or the 96-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
@@ -2119,14 +2120,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_fee.tl` | `rf_basefee` | rpc.tl rpc_basefee: the open block's base fee |
 | `src-tl/node/rpc_fee.tl` | `rf_ts_now` | rpc.tl rpc_ts: the open block's timestamp |
 | `src-tl/node/rpc_fee.tl` | `rf_block_json` | rpc.tl rpc_block_json: the open block as JSON |
-| `src-tl/node/rpc_fee.tl` | `rf_eff_price` | rpc.tl rpc_eff_price of tx k of the open block (rf_open); no open record or k >= ntx halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_t7_fee` | import.tl imp_t7_base_fee: split so it cannot overflow |
 | `src-tl/node/rpc_fee.tl` | `rf_now_s` | follow.tl fol_now_us: the wall clock (clock_gettime) |
 | `src-tl/node/rpc_fee.tl` | `rf_ntx` | rpc_rec is the open block's record (rf_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here) |
 | `src-tl/node/rpc_fee.tl` | `rf_txw` | rpc_rec is the open block's record (rpc_open): RS_HDR bytes then ntx entries of RS_TX bytes; rpc_rec != 0, k < ntx and off <= RS_TX - 8 checked here |
 | `src-tl/node/rpc_fee.tl` | `rf_rcpt_hex` | rlp.tl/import.tl glue: rs_bloom is rpc.tl's 256-byte scratch, the logs lie in the record at their relative offset, wb..wp is rlp.tl's output; rpc_rec != 0 and k < ntx checked here |
 | `src-tl/node/rpc_fee.tl` | `rf_inner` | codec.tl fld / import.tl imp_inner (@bound, constant time): the open block's header slot, decoded by rf_open |
-| `src-tl/node/rpc_fee.tl` | `rf_fld` | codec.tl fld (@bound, constant time): child k of pool slot i |
 | `src-tl/node/rpc_json.tl` | `rj_mem` | rj is 0 or an RJ_CAP-byte mapping: rj_buf (rj_init) or rpc_ws.tl's rw_nb, restored from rw_sv_rj; halts on 0 |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
@@ -2200,7 +2199,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vectors.tl` | `get_hex` | decodes the hex at ip into dst with raw stores, at most cap bytes; callers pass dst's length |
 | `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_dec_field` | node/codec.tl's dec_field (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_fld` | node/codec.tl's fld (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_seal` | node/import.tl's imp_seal (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_u` | node/import.tl's imp_u (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_ms` | node/import.tl's imp_ms (@legacy, not checked yet) |
@@ -2269,7 +2267,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpl_imp_px_pdone` | node/import.tl's imp_px_pdone (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_hot` | node/import.tl's imp_px_hot (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_fld` | node/codec.tl's fld (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_trie_root` | store/trie_iface.tl's trie_root (@legacy, not checked yet) |
 | `src-tl/proto/dkg.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |
 | `src-tl/proto/dkg_reshare.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |

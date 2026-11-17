@@ -250,15 +250,6 @@ fn pax_l(i: u64) -> u64 {
     return pax_bad();
 }
 
-// Child k of struct slot i (node/codec.tl fld).
-@pre(k <= 65536) fn pax_fld(i: u64, k: u64) -> u64 {
-    if i < POOL {
-        let b = pv[i];
-        if b < POOL { return b + k; }
-    }
-    return pax_bad();
-}
-
 // ---- placement (TL_PARX_PIN) ----
 
 // Bit c of the 128-byte CPU mask m.
@@ -1345,7 +1336,7 @@ fn pax_lg_destroy(a20: u64) -> u64 {
     if pax_dec(pax_base + o, len) != 0 {
         return 18446744073709551615;
     }
-    return pax_l(pax_fld(0, B_TXS));
+    return pax_l(fld(0, B_TXS));
 }
 
 // Worker w (forked for window g0) until the committer ends it: runs its
@@ -1818,7 +1809,7 @@ fn pax_sq_resolve() -> u64 {
         if pax_sched != 0 {
             pax_kblk();
         }
-        let txs = pax_fld(0, B_TXS);
+        let txs = fld(0, B_TXS);
         if n > IMP_MAX_TX || g >= 18446744069414584320 {
             return pax_bad();    // a block holds at most IMP_MAX_TX transactions
         }
@@ -1837,7 +1828,7 @@ fn pax_sq_resolve() -> u64 {
                 pax_hst(gk, 3, 0);           // the committer recovered it: no owner
             } else if gk < PAX_CAP && gk % nw == w {
                 pax_hst(gk, 7, 0);
-                let t = pax_fld(txs, k);
+                let t = fld(txs, k);
                 let qd = 0;
                 if pax_sched != 0 && pax_is_system(t) == 0 {
                     pax_keys(t, gk);
@@ -1921,8 +1912,8 @@ fn pax_sq_resolve() -> u64 {
     if g >= 18446744069414584320 {
         return pax_bad();
     }
-    let hdr = pax_fld(0, 0);
-    let txs = pax_fld(0, B_TXS);
+    let hdr = fld(0, 0);
+    let txs = fld(0, B_TXS);
     let env = pax_blk_open(hdr);
     if env == 0 {
         pax_bad_blk = 1;
@@ -1956,7 +1947,7 @@ fn pax_sq_resolve() -> u64 {
             pax_par_sync();
             let pos = pax_pos;
             if PAX_WREG - pos > 65536 {
-                len = pax_par_run(pax_fld(txs, k), pax_snd, env, pax_tab + ro + pos, PAX_WREG - pos);
+                len = pax_par_run(fld(txs, k), pax_snd, env, pax_tab + ro + pos, PAX_WREG - pos);
             }
             if len == 0 {
                 pax_hst(gk, 2, exec_par_rok());   // 1: ran with its writes kept (window owners)

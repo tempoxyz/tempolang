@@ -629,10 +629,6 @@ fn rpc_basefee() -> u64 {
     return 0;
 }
 
-fn rpc_tx_slot(k: u64) -> u64 {
-    return pv[fld(rpc_root, B_TXS)] + k;
-}
-
 @total fn rpc_txe(k: u64) -> u64 {
     return wadd(wadd(rpc_rec, RS_HDR), wmul(k, RS_TX));
 }
@@ -834,40 +830,6 @@ fn rpc_block_json(full: u64) -> u64 {
     }
     rj_end_obj();
     return 0;
-}
-
-// A span as u64 (saturating past 8 bytes).
-fn rpc_su64(f: u64) -> u64 {
-    if pl[f] > 8 {
-        return 18446744073709551615;
-    }
-    let v = 0;
-    let i = 0;
-    while i < pl[f] fuel 8 {
-        v = (v << 8) | load8(po[f] + i);
-        i = i + 1;
-    }
-    return v;
-}
-
-// Effective gas price of tx slot t at base fee bf (reth's
-// effective_gas_price): the gas price, or min(max fee, bf + priority).
-fn rpc_eff_price(t: u64, bf: u64) -> u64 {
-    let ty = TxType(po[t]);
-    let s = pv[t];
-    let mf = rpc_su64(fld(s, rpc_f_price(ty)));
-    let fp = rpc_f_prio(ty);
-    if fp == 99 {
-        return mf;
-    }
-    let pr = rpc_su64(fld(s, fp));
-    if pr > 18446744073709551615 - bf {
-        return mf;
-    }
-    if bf + pr < mf {
-        return bf + pr;
-    }
-    return mf;
 }
 
 // "to" of tx slot t into out20: 1 when it has one, 0 for a create.

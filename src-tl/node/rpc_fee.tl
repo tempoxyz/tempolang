@@ -635,10 +635,6 @@ var rf_nel: u64;               // rf_p_elems: the element count rq_eo/rq_en hold
 @trusted("rpc.tl rpc_basefee: the open block's base fee") fn rf_basefee() -> u64 { return rpc_basefee(); }
 @trusted("rpc.tl rpc_ts: the open block's timestamp") fn rf_ts_now() -> u64 { return rpc_ts(); }
 @trusted("rpc.tl rpc_block_json: the open block as JSON") fn rf_block_json(full: u64) -> u64 { return rpc_block_json(full); }
-@trusted("rpc.tl rpc_eff_price of tx k of the open block (rf_open); no open record or k >= ntx halts (checked here)") fn rf_eff_price(k: u64, bf: u64) -> u64 {
-    if rpc_rec == 0 || k >= load64(rpc_rec + 8) { rt_fatal(99); return 0; }
-    return rpc_eff_price(rpc_tx_slot(k), bf);
-}
 @trusted("import.tl imp_t7_base_fee: split so it cannot overflow") fn rf_t7_fee(base: u64, used: u64) -> u64 { return imp_t7_base_fee(base, used); }
 @trusted("follow.tl fol_now_us: the wall clock (clock_gettime)") fn rf_now_s() -> u64 { return fol_now_us() / 1000000; }
 @trusted("rpc_rec is the open block's record (rf_open): RS_HDR header bytes, the tx count at 8; no open record halts (checked here)") fn rf_ntx() -> u64 {
@@ -688,16 +684,6 @@ var rf_nel: u64;               // rf_p_elems: the element count rq_eo/rq_en hold
 }
 
 @trusted("codec.tl fld / import.tl imp_inner (@bound, constant time): the open block's header slot, decoded by rf_open") fn rf_inner() -> u64 { return imp_inner(fld(rpc_root, 0)); }
-@trusted("codec.tl fld (@bound, constant time): child k of pool slot i") fn rf_fld(i: u64, k: u64) -> u64 { return fld(i, k); }
-// A pool value pv[i], pl[i] (codec.tl); an index past POOL halts.
-fn rf_pv(i: u64) -> u64 {
-    if i >= POOL { rt_fatal(99); return 0; }
-    return pv[i];
-}
-fn rf_pl(i: u64) -> u64 {
-    if i >= POOL { rt_fatal(99); return 0; }
-    return pl[i];
-}
 
 // The rewards row of the open block (rf_open) for rf_pct. A block with
 // more than IMP_MAX_TX txs or a decreasing cumulative gas halts, where it
@@ -712,7 +698,7 @@ fn rf_rewards(bf: u64) -> u64 {
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let cum = rf_txw(k, 96);
-        let ep = rf_eff_price(k, bf);
+        let ep = rpc_eff_price(rpc_tx_slot(k), bf);
         let tip = 0;
         if ep > bf { tip = ep - bf; }
         if cum < prev {
@@ -869,13 +855,13 @@ fn m_fee_history() -> u64 {
         }
         let inner = rf_inner();
         rf_bf[i] = rf_basefee();
-        rf_gu[i] = rf_pv(rf_fld(inner, 10));
-        rf_gl[i] = rf_pv(rf_fld(inner, 9));
+        rf_gu[i] = pool_v(fld(inner, 10));
+        rf_gl[i] = pool_v(fld(inner, 9));
         rf_bu[i] = 0;
         rf_bx[i] = 0;
-        if rf_pl(inner) > 18 {
-            rf_bu[i] = rf_pv(rf_fld(inner, 17));
-            let x = rf_pv(rf_fld(inner, 18));
+        if pool_l(inner) > 18 {
+            rf_bu[i] = pool_v(fld(inner, 17));
+            let x = pool_v(fld(inner, 18));
             if x == RF_U64_MAX {
                 rt_fatal(99);
                 return 0;

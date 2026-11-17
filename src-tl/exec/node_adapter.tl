@@ -120,14 +120,6 @@ fn na_p(i: u64) -> u64 {
     return rt_fatal(NA_BAD);
 }
 
-// Child k of struct slot i (node/codec.tl fld): a child past the pool halts
-// here instead of at its first read.
-@pre(k <= 65536) fn na_fld(i: u64, k: u64) -> u64 {
-    let b = na_v(i);
-    if b < POOL { return b + k; }
-    return rt_fatal(NA_BAD);
-}
-
 // Word d from the big-endian span of codec slot f (K_UINT / K_FIX).
 fn na_span(d: u64, f: u64) -> u64 {
     w_zero(d);
@@ -476,19 +468,19 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let sw = na_addr(na_tw(1), sender);
     na_load(sw);
     tx_set(TX_SENDER, sw);
-    w_set64(w, na_v(na_fld(s, fn_)));
+    w_set64(w, na_v(fld(s, fn_)));
     tx_set(TX_NONCE, w);
-    w_set64(w, na_v(na_fld(s, fgl)));
+    w_set64(w, na_v(fld(s, fgl)));
     tx_set(TX_GASLIMIT, w);
-    na_span(w, na_fld(s, fgp));
+    na_span(w, fld(s, fgp));
     if ty >= TxType.Eip1559 {
         tx_set(TX_MAX_FEE, w);
-        na_span(w, na_fld(s, fmp));
+        na_span(w, fld(s, fmp));
         tx_set(TX_MAX_PRIORITY, w);
     } else {
         tx_set(TX_GASPRICE, w);
     }
-    let tf = na_fld(s, fto);
+    let tf = fld(s, fto);
     if ty != TxType.Eip7702 && na_p(tf) == 0 {
         w_set64(w, 1);
         tx_set(TX_IS_CREATE, w);
@@ -497,13 +489,13 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         na_load(tw);
         tx_set(TX_TO, tw);
     }
-    tx_set(TX_VALUE, na_span(w, na_fld(s, fv)));
-    let df = na_fld(s, fd);
+    tx_set(TX_VALUE, na_span(w, fld(s, fv)));
+    let df = fld(s, fd);
     tx_set_data(na_o(df), 0, na_l(df));
     // the chain id: typed field 0; legacy v = 35 + 2 * chain + parity (EIP-155), else none
     let hc = 1;
     if ty == TxType.Legacy {
-        let v = na_v(na_fld(s, 6));
+        let v = na_v(fld(s, 6));
         w_zero(w);
         hc = 0;
         if v >= 35 {
@@ -511,7 +503,7 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
             w_set64(w, (v - 35) / 2);
         }
     } else {
-        w_set64(w, na_v(na_fld(s, 0)));
+        w_set64(w, na_v(fld(s, 0)));
     }
     tx_set(TX_CHAIN, w);
     w_set64(w, hc);
@@ -519,42 +511,42 @@ fn na_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     w_set64(w, ty);
     tx_set(TX_TYPE, w);
     if fal != 99 {
-        let al = na_fld(s, fal);
+        let al = fld(s, fal);
         let nal = na_l(al);
         if nal > 65536 {
             return na_bad();         // past the loop's fuel
         }
         let k = 0;
         while k < nal fuel 65536 {
-            let it = na_fld(al, k);
-            let aw = na_addr(na_tw(3), na_o(na_fld(it, 0)));
+            let it = fld(al, k);
+            let aw = na_addr(na_tw(3), na_o(fld(it, 0)));
             na_load(aw);
             let j = tx_add_access(aw);
-            let ks = na_fld(it, 1);
+            let ks = fld(it, 1);
             let nks = na_l(ks);
             if nks > 65536 {
                 return na_bad();
             }
             let q = 0;
             while q < nks fuel 65536 {
-                tx_add_access_key(j, na_span(na_tw(4), na_fld(ks, q)));
+                tx_add_access_key(j, na_span(na_tw(4), fld(ks, q)));
                 q = q + 1;
             }
             k = k + 1;
         }
     }
     if fau != 99 {
-        let au = na_fld(s, fau);
+        let au = fld(s, fau);
         let nau = na_l(au);
         if nau > 16384 {
             return na_bad();
         }
         let k = 0;
         while k < nau fuel 16384 {
-            let it = na_fld(au, k);
+            let it = fld(au, k);
             let nw = na_tw(5);
-            w_set64(nw, na_v(na_fld(it, 2)));
-            tx_add_auth(na_span(na_tw(6), na_fld(it, 0)), na_addr(na_tw(7), na_o(na_fld(it, 1))), nw, na_span(na_tw(8), na_fld(it, 3)), na_span(na_tw(9), na_fld(it, 4)), na_span(na_tw(13), na_fld(it, 5)));
+            w_set64(nw, na_v(fld(it, 2)));
+            tx_add_auth(na_span(na_tw(6), fld(it, 0)), na_addr(na_tw(7), na_o(fld(it, 1))), nw, na_span(na_tw(8), fld(it, 3)), na_span(na_tw(9), fld(it, 4)), na_span(na_tw(13), fld(it, 5)));
             k = k + 1;
         }
     }
