@@ -2309,7 +2309,7 @@ fn m_send_raw() -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let n = rq_hex(rpc_pa[0], rpc_pl[0], pl_buf, PL_BUFCAP);
+    let n = rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], pl_buf, PL_BUFCAP);
     if n == 4294967295 {
         return rpc_inv();
     }
@@ -2937,7 +2937,7 @@ fn m_txpool_from() -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let a = rpc_pa[0];
+    let a = rq_param(0, rpc_pl[0]);
     let n = rpc_pl[0];
     if rq_hex(a, n, bufaddr(pl_qa), 20) != 20 {
         if n >= 2 && load8(a) == '"' && load8(a + n - 1) == '"' && n != 44 {

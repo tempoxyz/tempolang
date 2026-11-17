@@ -178,7 +178,7 @@ fn trq_parse(i: u64) -> u64 {
     if i >= rpc_np {
         return 0;
     }
-    let o = rpc_pa[i];
+    let o = rq_param(i, rpc_pl[i]);
     let oe = o + rpc_pl[i];
     if rpc_pl[i] == 0 || load8(o) != '{' {
         return 0;
@@ -372,7 +372,7 @@ fn m_trace_tx() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rpc_pa[0], rpc_pl[0], rs_tmp, 32) != 32 {
+    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 32) != 32 {
         return rpc_inv();
     }
     let s = rs_tx_by_hash(rs_tmp);
@@ -400,7 +400,7 @@ fn m_trace_tx() -> u64 {
 
 // "block <param> not found"
 fn trp_block_nf(i: u64) -> u64 {
-    let p = rpc_pa[i];
+    let p = rq_param(i, rpc_pl[i]);
     let n = rpc_pl[i];
     if n >= 2 && load8(p) == '"' {
         p = p + 1;

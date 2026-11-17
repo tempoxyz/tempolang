@@ -1025,28 +1025,7 @@ fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
 }
 // ---- methods ----------------------------------------------------------------
 // Each writes one result value and returns 0, or sets the error and
-// returns 1. rpc_pa/rpc_pl: the params' elements.
-var rpc_pa: [u64; 64];
-var rpc_pl: [u64; 64];
-var rpc_np: u64;
-
-fn rpc_bool_param(i: u64) -> u64 {
-    if i >= rpc_np {
-        return 0;
-    }
-    if rpc_pl[i] == 4 && load8(rpc_pa[i]) == 't' {
-        return 1;
-    }
-    return 0;
-}
-
-// The block of param 0 by hash (by_hash) or by tag/number.
-fn rpc_sel0(by_hash: u64) -> u64 {
-    if by_hash == 1 {
-        return rpc_sel_hashv(rpc_pa[0], rpc_pl[0]);
-    }
-    return rpc_sel_tag(rpc_pa[0], rpc_pl[0]);
-}
+// returns 1. rq_param(i, n) (node/rpc_leaf.tl): the params' elements.
 
 fn m_block_by(by_hash: u64) -> u64 {
     if rpc_np < 1 {
@@ -1127,7 +1106,7 @@ fn m_tx_by_hash() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rpc_pa[0], rpc_pl[0], rs_tmp, 32) != 32 {
+    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 32) != 32 {
         return rpc_inv();
     }
     let s = rs_tx_by_hash(rs_tmp);
@@ -1148,7 +1127,7 @@ fn m_tx_by_idx(by_hash: u64) -> u64 {
     if rpc_bad == 1 {
         return rpc_inv();
     }
-    let k = rq_qty(rpc_pa[1], rpc_pl[1]);
+    let k = rq_qty(rq_param(1, rpc_pl[1]), rpc_pl[1]);
     if rq_bad == 1 {
         return rpc_inv();
     }
@@ -1162,7 +1141,7 @@ fn m_receipt() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rpc_pa[0], rpc_pl[0], rs_tmp, 32) != 32 {
+    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 32) != 32 {
         return rpc_inv();
     }
     let s = rs_tx_by_hash(rs_tmp);
@@ -1191,11 +1170,11 @@ fn m_block_receipts() -> u64 {
         return rpc_inv();
     }
     let s = 0;
-    if rpc_pl[0] == 68 && load8(rpc_pa[0] + 1) == '0' {
+    if rpc_pl[0] == 68 && load8(rq_param(0, rpc_pl[0]) + 1) == '0' {
         // a bare block hash
-        s = rpc_sel_hashv(rpc_pa[0], rpc_pl[0]);
+        s = rpc_sel_hashv(rq_param(0, rpc_pl[0]), rpc_pl[0]);
     } else {
-        s = rpc_sel_tag(rpc_pa[0], rpc_pl[0]);
+        s = rpc_sel_tag(rq_param(0, rpc_pl[0]), rpc_pl[0]);
     }
     if rpc_bad == 1 {
         return rpc_inv();
@@ -1434,10 +1413,10 @@ fn m_logs() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if load8(rpc_pa[0]) != '{' {
+    if load8(rq_param(0, rpc_pl[0])) != '{' {
         return rpc_inv();
     }
-    let o = rpc_pa[0];
+    let o = rq_param(0, rpc_pl[0]);
     let oe = o + rpc_pl[0];
     if rpc_filter(o, oe) != 0 {
         return rpc_inv();
@@ -1544,11 +1523,11 @@ fn m_balance() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rpc_pa[0], rpc_pl[0], rs_tmp, 20) != 20 {
+    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 20) != 20 {
         return rpc_inv();
     }
     if rpc_np >= 2 {
-        rpc_sel_tag(rpc_pa[1], rpc_pl[1]);
+        rpc_sel_tag(rq_param(1, rpc_pl[1]), rpc_pl[1]);
         if rpc_bad == 1 {
             return rpc_inv();
         }
@@ -1563,7 +1542,7 @@ fn rpc_head_state(i: u64) -> u64 {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     if i < rpc_np {
-        let s = rpc_sel_id(rpc_pa[i], rpc_pl[i]);
+        let s = rpc_sel_id(rq_param(i, rpc_pl[i]), rpc_pl[i]);
         if rpc_bad == 1 {
             return rpc_inv();
         }
@@ -1651,7 +1630,7 @@ fn rpc_addr0() -> u64 {
     if rpc_np < 1 {
         return 1;
     }
-    if rq_hex(rpc_pa[0], rpc_pl[0], bufaddr(rpc_a20), 20) != 20 {
+    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], bufaddr(rpc_a20), 20) != 20 {
         return 1;
     }
     return 0;
@@ -1680,7 +1659,7 @@ fn m_storage() -> u64 {
     if rpc_addr0() != 0 || rpc_np < 2 {
         return rpc_inv();
     }
-    if rq_word(rpc_pa[1], rpc_pl[1], bufaddr(rpc_w1)) != 0 {
+    if rq_word(rq_param(1, rpc_pl[1]), rpc_pl[1], bufaddr(rpc_w1)) != 0 {
         return rpc_inv();
     }
     if rpc_head_state(2) != 0 {
@@ -1708,7 +1687,7 @@ fn m_tx_count() -> u64 {
     if state_account(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IF_OK {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
-    if rpc_np >= 2 && rq_is_str(rpc_pa[1], rpc_pl[1], rt_pending) == 1 {
+    if rpc_np >= 2 && rq_is_str(rq_param(1, rpc_pl[1]), rpc_pl[1], rt_pending) == 1 {
         return rj_qty(rpool_pending_nonce(bufaddr(rpc_a20), if_nonce));
     }
     return rj_qty(if_nonce);
@@ -1718,30 +1697,30 @@ fn m_call(est: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if load8(rpc_pa[0]) != '{' {
+    if load8(rq_param(0, rpc_pl[0])) != '{' {
         return rpc_inv();
     }
     // state and block overrides (node/rpc_override.tl)
-    if rpc_np > 2 && ro_parse_state(rpc_pa[2], rpc_pl[2], rpc_pa[2]) != 0 {
+    if rpc_np > 2 && ro_parse_state(rq_param(2, rpc_pl[2]), rpc_pl[2], rq_param(2, rpc_pl[2])) != 0 {
         return 1;
     }
-    if rpc_np > 3 && ro_parse_block(rpc_pa[3], rpc_pl[3], rpc_pa[3]) != 0 {
+    if rpc_np > 3 && ro_parse_block(rq_param(3, rpc_pl[3]), rpc_pl[3], rq_param(3, rpc_pl[3])) != 0 {
         return 1;
     }
     if rpc_head_state(1) != 0 {
         return 1;
     }
     if est == 1 {
-        return rpc_eth_estimate(rpc_pa[0], rpc_pa[0] + rpc_pl[0]);
+        return rpc_eth_estimate(rq_param(0, rpc_pl[0]), rq_param(0, rpc_pl[0]) + rpc_pl[0]);
     }
-    return rpc_eth_call(rpc_pa[0], rpc_pa[0] + rpc_pl[0]);
+    return rpc_eth_call(rq_param(0, rpc_pl[0]), rq_param(0, rpc_pl[0]) + rpc_pl[0]);
 }
 
 fn m_sha3() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    let n = rq_hex(rpc_pa[0], rpc_pl[0], rpc_edata, 65536);
+    let n = rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rpc_edata, 65536);
     if n == 4294967295 {
         return rpc_inv();
     }
@@ -1776,7 +1755,7 @@ fn m_raw_block(header_only: u64) -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    let s = rpc_sel_tag(rpc_pa[0], rpc_pl[0]);
+    let s = rpc_sel_tag(rq_param(0, rpc_pl[0]), rpc_pl[0]);
     if rpc_bad == 1 {
         return rpc_inv();
     }
@@ -1807,7 +1786,7 @@ fn m_raw_tx() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    if rq_hex(rpc_pa[0], rpc_pl[0], rs_tmp, 32) != 32 {
+    if rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], rs_tmp, 32) != 32 {
         return rpc_inv();
     }
     let s = rs_tx_by_hash(rs_tmp);
@@ -2088,7 +2067,7 @@ fn m_get_finalization() -> u64 {
     if rpc_np < 1 {
         return rpc_inv();
     }
-    let a = rpc_pa[0];
+    let a = rq_param(0, rpc_pl[0]);
     let n = rpc_pl[0];
     let s = RS_NONE;
     if rq_is_str(a, n, rt_latest) == 1 {
@@ -2230,21 +2209,8 @@ fn rpc_one(a: u64, ae: u64) -> u64 {
         if rq_get(a, ae - a, rk_params) == 1 {
             mpp = rq_vo;
             mpn = rq_vn;
-            // serde error columns count from the byte after the params' '['
-            rpc_req_base = rq_vo + 1;
             if load8(rq_vo) == '[' {
-                let c = rq_elems(rq_vo, rq_vn);
-                if c == 4294967295 || c > 64 {
-                    pok = 0;
-                } else {
-                    let i = 0;
-                    while i < c fuel 64 {
-                        rpc_pa[i] = rq_eo[i];
-                        rpc_pl[i] = rq_en[i];
-                        i = i + 1;
-                    }
-                    rpc_np = c;
-                }
+                pok = rpc_params(rq_vo, rq_vn);
             } else if rq_vn != 4 || load8(rq_vo) != 'n' {
                 pok = 0;
             }

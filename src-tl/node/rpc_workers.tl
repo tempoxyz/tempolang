@@ -698,7 +698,7 @@ fn rfr_dispatch(m: u64, mn: u64) -> u64 {
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let n = rq_hex(rpc_pa[0], rpc_pl[0], pl_buf, PL_BUFCAP);
+    let n = rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], pl_buf, PL_BUFCAP);
     if n == 4294967295 {
         return rpc_inv();
     }
