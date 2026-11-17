@@ -30,6 +30,7 @@ var gd_rc: u64;          // receipt, 320 bytes
 var gd_t_blocked: u64;
 var gd_t_claimed: u64;
 var gd_t_burned: u64;
+var gd_t_rpu: u64;       // ReceivePolicyUpdated(address,uint64,uint64,address)
 var gd_pend: u64;        // 1: an inbound was blocked and waits for gd_store
 var gd_orig: u64;        // 20
 var gd_to: u64;          // 20
@@ -54,6 +55,7 @@ var gd_reason: u64;
     gd_t_blocked = np_c32(0x361d86e46fd139dc, 0x3eac4148f16b5359, 0x7f0f8ddd9aba772a, 0xae0034bda5531b1c);
     gd_t_claimed = np_c32(0xdfa88f3774430fdb, 0x1d282219332a6632, 0x36ccc8035ba8b9e0, 0xdf856b374a5db085);
     gd_t_burned = np_c32(0x61d14663748cd685, 0xc80a8434fc260ea4, 0xf4b27e213768b943, 0x75aa33b3985bf952);
+    gd_t_rpu = np_c32(0xf0d46e7e04f2bf4c, 0xc56ea683299f4145, 0xc2650ef690e276e0, 0x69bc2b806d68b2ea);
     return 0;
 }
 
@@ -196,32 +198,6 @@ fn gd_receipt() -> u64 {
     return NP_OK;
 }
 
-// ensure_transfer_authorized(from, to) under the token's policy (T2+
-// short-circuit on the sender).
-fn gd_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
-    let r = np_policy_id(tok);
-    if r != NP_OK {
-        return r;
-    }
-    let pid = np_pid;
-    r = np_auth_as(pid, from20, NP_ROLE_SENDER);
-    if r != NP_OK {
-        return r;
-    }
-    let s = np_flag;
-    if gas_tempo >= Fork.T2 && s == 0 {
-        return np_rev(E_POLICY_FORBIDS);
-    }
-    r = np_auth_as(pid, to20, NP_ROLE_RECIPIENT);
-    if r != NP_OK {
-        return r;
-    }
-    if s == 0 || np_flag == 0 {
-        return np_rev(E_POLICY_FORBIDS);
-    }
-    return NP_OK;
-}
-
 // resolve_receipt: the receipt into gd_rc and its RecoveryMode into gd_mode
 // (0 originator, 1 receiver, 2 third party).
 var gd_mode: u64;
@@ -263,16 +239,11 @@ fn gd_resolve() -> u64 {
     return NP_OK;
 }
 
-// burnBlockedReceipt(receipt).
-fn gd_burn(caller20: u64) -> u64 {
-    let r = gd_resolve();
-    if r != NP_OK {
-        return r;
-    }
-    let rc = gd_rc;
-    let tok = rc + 44;
+// The receipt's balance into gd_bw(3), at key gd_bw(2) (gd_key):
+// InvalidReceipt when it is 0.
+fn gd_bal() -> u64 {
     let key = gd_bw(2);
-    r = gd_key(key);
+    let r = gd_key(key);
     if r != NP_OK {
         return r;
     }
@@ -284,6 +255,57 @@ fn gd_burn(caller20: u64) -> u64 {
     if hd_iszero(av, 32) {
         return np_rev(GD_E_INVALID_RECEIPT);
     }
+    return NP_OK;
+}
+
+// ReceiptBurned (to20 0) or ReceiptClaimed (to20 the claim's to) for the
+// receipt at gd_rc and its amount at gd_bw(3): token, receiver (resolved)
+// and blockedNonce indexed; blockedAt, receiptVersion, originator,
+// recipient, recoveryAuthority, caller, [to,] amount. The call returns no data.
+fn gd_rlog(topic: u64, caller20: u64, to20: u64) -> u64 {
+    let rc = gd_rc;
+    let tp = gd_bw(4);
+    hd_copy(tp, topic, 32);
+    hd_copy(tp + 32, rc + 32, 32);
+    hd_copy(tp + 64, gd_recv, 32);
+    hd_copy(tp + 96, rc + 192, 32);
+    let d = gd_b + 512;
+    hd_copy(d, rc + 160, 32);
+    hd_copy(d + 32, rc, 32);
+    hd_copy(d + 64, rc + 96, 32);
+    hd_copy(d + 96, rc + 128, 32);
+    hd_copy(d + 128, rc + 64, 32);
+    hd_zero(d + 160, 32);
+    hd_copy(d + 172, caller20, 20);
+    let n = 224;
+    if to20 != 0 {
+        hd_zero(d + 192, 32);
+        hd_copy(d + 204, to20, 20);
+        n = 256;
+    }
+    hd_copy(d + n - 32, gd_bw(3), 32);
+    let r = np_emit(np_a_guard, 4, tp, d, n);
+    if r != NP_OK {
+        return r;
+    }
+    np_out_len = 0;
+    return NP_OK;
+}
+
+// burnBlockedReceipt(receipt).
+fn gd_burn(caller20: u64) -> u64 {
+    let r = gd_resolve();
+    if r != NP_OK {
+        return r;
+    }
+    let rc = gd_rc;
+    let tok = rc + 44;
+    r = gd_bal();
+    if r != NP_OK {
+        return r;
+    }
+    let key = gd_bw(2);
+    let av = gd_bw(3);
     let owner = gd_recv + 12;
     if gd_mode == 0 {
         owner = rc + 108;
@@ -303,28 +325,7 @@ fn gd_burn(caller20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    // ReceiptBurned(token, receiver, blockedNonce indexed; blockedAt,
-    // receiptVersion, originator, recipient, recoveryAuthority, caller, amount)
-    let tp = gd_bw(4);
-    hd_copy(tp, gd_t_burned, 32);
-    hd_copy(tp + 32, rc + 32, 32);
-    hd_copy(tp + 64, gd_recv, 32);          // receiver (resolved)
-    hd_copy(tp + 96, rc + 192, 32);
-    let d = gd_b + 512;
-    hd_copy(d, rc + 160, 32);
-    hd_copy(d + 32, rc, 32);
-    hd_copy(d + 64, rc + 96, 32);
-    hd_copy(d + 96, rc + 128, 32);
-    hd_copy(d + 128, rc + 64, 32);
-    hd_zero(d + 160, 32);
-    hd_copy(d + 172, caller20, 20);
-    hd_copy(d + 192, av, 32);
-    r = np_emit(np_a_guard, 4, tp, d, 224);
-    if r != NP_OK {
-        return r;
-    }
-    np_out_len = 0;
-    return NP_OK;
+    return gd_rlog(gd_t_burned, caller20, 0);
 }
 
 // claim(to, receipt).
@@ -349,19 +350,12 @@ fn gd_claim(caller20: u64, to20: u64) -> u64 {
     if hd_eq(auth, caller20, 20) == 0 {
         return np_rev(GD_E_UNAUTHORIZED);
     }
+    r = gd_bal();
+    if r != NP_OK {
+        return r;
+    }
     let key = gd_bw(2);
-    r = gd_key(key);
-    if r != NP_OK {
-        return r;
-    }
     let av = gd_bw(3);
-    r = np_sload(np_a_guard, key, av);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_iszero(av, 32) {
-        return np_rev(GD_E_INVALID_RECEIPT);
-    }
     let z = gd_bw(5);
     hd_zero(z, 32);
     r = np_sstore(np_a_guard, key, z);
@@ -397,7 +391,7 @@ fn gd_claim(caller20: u64, to20: u64) -> u64 {
         if mode == 0 {
             subj = orig;
         }
-        r = gd_xfer_auth(tok, subj, dst);
+        r = ch_xfer_auth(tok, subj, dst);
         if r != NP_OK {
             return r;
         }
@@ -435,29 +429,7 @@ fn gd_claim(caller20: u64, to20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    // ReceiptClaimed(token, receiver, blockedNonce indexed; blockedAt,
-    // receiptVersion, originator, recipient, recoveryAuthority, caller, to, amount)
-    let tp = gd_bw(4);
-    hd_copy(tp, gd_t_claimed, 32);
-    hd_copy(tp + 32, rc + 32, 32);
-    hd_copy(tp + 64, gd_recv, 32);          // receiver (resolved)
-    hd_copy(tp + 96, rc + 192, 32);
-    let d = gd_b + 512;
-    hd_copy(d, rc + 160, 32);
-    hd_copy(d + 32, rc, 32);
-    hd_copy(d + 64, rc + 96, 32);
-    hd_copy(d + 96, rc + 128, 32);
-    hd_copy(d + 128, rc + 64, 32);
-    hd_zero(d + 160, 64);
-    hd_copy(d + 172, caller20, 20);
-    hd_copy(d + 204, to20, 20);
-    hd_copy(d + 224, av, 32);
-    r = np_emit(np_a_guard, 4, tp, d, 256);
-    if r != NP_OK {
-        return r;
-    }
-    np_out_len = 0;
-    return NP_OK;
+    return gd_rlog(gd_t_claimed, caller20, to20);
 }
 
 fn np_guard(caller20: u64, inp: u64, n: u64) -> u64 {
@@ -526,8 +498,6 @@ fn np_guard(caller20: u64, inp: u64, n: u64) -> u64 {
 // 10, token_filter_type 18, recovery_mode 19), recovery_address +1.
 // Dispatched from pc_sys.tl np_tip403.
 
-var gd_t_rpu: u64;       // ReceivePolicyUpdated(address,uint64,uint64,address)
-
 // validate_receive_policy_id(pid): its policy type into np_pid, or a revert.
 fn gd_recv_id(pid: u64) -> u64 {
     if pid < 2 {
@@ -551,15 +521,6 @@ fn gd_recv_id(pid: u64) -> u64 {
     }
     np_pid = load8(d + 31);
     return NP_OK;
-}
-
-// gd_t_rpu and the constants made with it, on first use.
-@once fn gd_t_rpu_once() -> u64 {
-    if gd_t_rpu == 0 {
-        gd_t_rpu = np_c32(0xf0d46e7e04f2bf4c, 0xc56ea683299f4145, 0xc2650ef690e276e0, 0x69bc2b806d68b2ea);
-        
-    }
-    return 0;
 }
 
 // setReceivePolicy(senderPolicyId, tokenFilterId, recoveryAuthority).
@@ -628,7 +589,6 @@ fn gd_set_recv(caller20: u64, inp: u64, n: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    gd_t_rpu_once();
     let tp = gd_bw(4);
     hd_copy(tp, gd_t_rpu, 32);
     hd_zero(tp + 32, 32);
