@@ -39,8 +39,11 @@
 //     token (its return value, the count, is not state);
 //   - delete_legacy_transfer_policy_id (a write to the token's own storage,
 //     tip20.tl's transfer_policy_id);
-//   - pre-T2 behaviour (types stored as 255, Panic(0x11) for lookups):
-//     InvalidPolicyType is still checked, for such legacy records;
+//   - pre-T2 behaviour of creation and receive policies (types stored as
+//     255): InvalidPolicyType is still checked, for such legacy records;
+//     the administration ops take the fork as extern pre_t2
+//     (get_policy_data's T2+ existence check, PolicyType's pre-T2
+//     Panic(0x11) as UnderOverflow);
 //   - ABI bools (allowed, restricted) arrive as u256: 0 is false, else true.
 
 ledger tip403_registry;
@@ -77,13 +80,16 @@ state recv_recovery_address: map[address] address;
 state binding_policy_id: map[address] u256;
 state binding_is_set: map[address] bool;
 
-// TempoAddressExt::is_virtual (TIP-1022).
+// TempoAddressExt::is_virtual (TIP-1022), from T3 (before it no address is
+// treated as virtual).
 extern is_virtual: map[address] bool;
 // set_receive_policy: the recovery authority is a precompile or virtual.
 extern invalid_recovery_authority: map[address] bool;
 // TIP20Factory.is_tip20 and the token's legacy transfer_policy_id.
 extern factory_is_tip20: map[address] bool;
 extern legacy_transfer_policy_id: map[address] u256;
+// The fork (the reference's spec): before T2.
+extern pre_t2: bool;
 
 invariant counter_bound: policy_id_counter <= 18446744073709551615;
 
@@ -157,9 +163,11 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
 }
 
 // --- policy administration (get_policy_data, then the admin check) ---------------
+// get_policy_data reads the base word, and only when it is all zero (T2+)
+// the counter: a missing id is PolicyNotFound.
 
 op set_policy_admin(sender: address, policy_id: u64, admin: address) {
-    if policy_id >= FIRST_POLICY_ID {
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {
         require policy_id < policy_id_counter else PolicyNotFound;
     }
     require policy_admin[policy_id] == sender else Unauthorized;
@@ -168,11 +176,15 @@ op set_policy_admin(sender: address, policy_id: u64, admin: address) {
 
 op modify_policy_whitelist(sender: address, policy_id: u64, account: address, allowed: u256) {
     require !is_virtual[account] else VirtualAddressNotAllowed;
-    if policy_id >= FIRST_POLICY_ID {
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {
         require policy_id < policy_id_counter else PolicyNotFound;
     }
     require policy_admin[policy_id] == sender else Unauthorized;
-    require policy_type[policy_id] <= COMPOUND else InvalidPolicyType;
+    if pre_t2 {
+        require policy_type[policy_id] <= BLACKLIST else UnderOverflow;
+    } else {
+        require policy_type[policy_id] <= COMPOUND else InvalidPolicyType;
+    }
     require policy_type[policy_id] == WHITELIST else IncompatiblePolicyType;
     if allowed == 0 {
         policy_set[policy_id][account] = false;
@@ -183,11 +195,15 @@ op modify_policy_whitelist(sender: address, policy_id: u64, account: address, al
 
 op modify_policy_blacklist(sender: address, policy_id: u64, account: address, restricted: u256) {
     require !is_virtual[account] else VirtualAddressNotAllowed;
-    if policy_id >= FIRST_POLICY_ID {
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {
         require policy_id < policy_id_counter else PolicyNotFound;
     }
     require policy_admin[policy_id] == sender else Unauthorized;
-    require policy_type[policy_id] <= COMPOUND else InvalidPolicyType;
+    if pre_t2 {
+        require policy_type[policy_id] <= BLACKLIST else UnderOverflow;
+    } else {
+        require policy_type[policy_id] <= COMPOUND else InvalidPolicyType;
+    }
     require policy_type[policy_id] == BLACKLIST else IncompatiblePolicyType;
     if restricted == 0 {
         policy_set[policy_id][account] = false;
@@ -252,3 +268,50 @@ op set_token_transfer_policy(token: address, policy_id: u64) {
     binding_policy_id[token] = policy_id;
     binding_is_set[token] = true;
 }
+
+// ---- node bindings (gen0 -> src-tl/node/pc_lg_tip403_registry.tl) ----
+// The registry's administration selectors run from the generated
+// tlg_tip403_registry_abi; its other selectors fall through to pc_sys.tl's
+// np_tip403_rest. The base word of policy_records[id] (slot 1) packs the
+// type (byte 0) and the admin (bytes 1..21); the compound word is the next
+// slot; receive_policies[a] (slot 3) packs the config word, the recovery
+// address the next; token_transfer_policies[t] (slot 4) the binding.
+// is_virtual comes from np_403_host (the account argument, from T3).
+node account np_a_403;
+node slot policy_id_counter = 0;
+node slot policy_type = 1 field 31 1;
+node slot policy_admin = 1 field 11 20;
+node slot policy_set = 2;
+node slot compound_sender = 1 word 1 field 24 8;
+node slot compound_recipient = 1 word 1 field 16 8;
+node slot compound_mint_recipient = 1 word 1 field 8 8;
+node slot has_receive_policy = 3 field 31 1;
+node slot recv_sender_policy_id = 3 field 23 8;
+node slot recv_sender_policy_type = 3 field 22 1;
+node slot recv_token_filter_id = 3 field 14 8;
+node slot recv_token_filter_type = 3 field 13 1;
+node slot recv_recovery_mode = 3 field 12 1;
+node slot recv_recovery_address = 3 word 1 field 12 20;
+node slot binding_policy_id = 4 field 24 8;
+node slot binding_is_set = 4 field 23 1;
+node input is_virtual;
+node input invalid_recovery_authority;
+node input factory_is_tip20;
+node input legacy_transfer_policy_id;
+node fork_before pre_t2 = T2;
+node event set_policy_admin = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (policy_id, sender, admin);
+node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756fa3a1a8853a98132e7f4c5a6 (policy_id, sender, account) allowed;
+node event modify_policy_blacklist = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (policy_id, sender, account) restricted;
+node abi_group PA_TIP403 else np_tip403_rest;
+node abi set_policy_admin = 0x25f7d376 caller sender mut;
+node abi modify_policy_whitelist = 0x71ec67a3 caller sender arg allowed bool mut host np_403_host;
+node abi modify_policy_blacklist = 0xc62b27d4 caller sender arg restricted bool mut host np_403_host;
+node revert PolicyNotFound = 0x720caa4f;
+node revert Unauthorized = 0x82b42900;
+node revert VirtualAddressNotAllowed = 0x83d22f77;
+node revert InvalidPolicyType = 0xcb9f942f;
+node revert IncompatiblePolicyType = 0xf1011ef5;
+node revert PolicyNotSimple = 0x7d1fd1a1;
+node revert InvalidReceivePolicyType = 0x83fbd1c6;
+node revert InvalidRecoveryAuthority = 0x9f78d2e3;
+node revert UnderOverflow = panic 0x11;

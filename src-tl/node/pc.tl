@@ -687,7 +687,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return tlg_address_registry_abi(caller20, inp, n);
         }
         if hi == 0x403c0000 {
-            return np_tip403(caller20, inp, n);
+            return tlg_tip403_registry_abi(caller20, inp, n);
         }
         if hi == 0x5af20000 {
             return np_zone_factory2(caller20, inp, n);

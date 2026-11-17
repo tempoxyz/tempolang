@@ -17,8 +17,8 @@
 //! Externs come from the reference: is_virtual (TempoAddressExt),
 //! invalid_recovery_authority (is_precompile at the fork, or virtual, as
 //! set_receive_policy tests it), factory_is_tip20 (TIP20Factory::is_tip20)
-//! and legacy_transfer_policy_id (the token's own transfer_policy_id slot,
-//! which legacy_transfer_policy_id reads).
+//! legacy_transfer_policy_id (the token's own transfer_policy_id slot,
+//! which legacy_transfer_policy_id reads) and pre_t2 (the fork).
 //!
 //! Entry points: the public mod.rs functions; migrate_transfer_policy_id is
 //! migrate_transfer_policy_ids with one token; set_token_transfer_policy is
@@ -226,6 +226,7 @@ impl Harness for Tip403 {
                 .map(|k| {
                     let a = tl_addr(k.1);
                     match prog.states[k.0 as usize].name.as_str() {
+                        "pre_t2" => tl_bool(!spec.is_t2()),
                         "is_virtual" => tl_bool(a.is_virtual()),
                         "invalid_recovery_authority" => tl_bool(a.is_precompile(spec) || a.is_virtual()),
                         "factory_is_tip20" => tl_bool(factory.is_tip20(a).expect("isTIP20")),
