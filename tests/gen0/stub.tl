@@ -10,6 +10,8 @@ var t_sl: u64;
 var t_ss: u64;
 var t_gl: u64;
 var t_hs: u64;
+// the low byte of the account the last read named
+var t_la: u64;
 var t_fail: u64;
 
 fn nd_alloc(n: u64) -> u64 {
@@ -82,6 +84,7 @@ fn t_ent(k32: u64) -> u64 {
 }
 
 fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+    t_la = load8(a20 + 19);
     hd_copy(out32, bufaddr(t_vals) + 32 * t_ent(k32), 32);
     return 0;
 }

@@ -203,11 +203,11 @@ fn np_t20_validate(tok: u64, spender20: u64, from20: u64, to0: u64, amount: u64)
     if r != NP_OK {
         return r;
     }
-    r = np_policy_id(tok);
+    r = tlg_tip403_registry_do_token_policy_id(tok);
     if r != NP_OK {
         return r;
     }
-    let pid = np_pid;
+    let pid = tlg_tip403_registry_rd_view_out;
     r = tlg_tip403_registry_do_is_authorized_as(pid, from20, NP_ROLE_SENDER);
     if r != NP_OK {
         return r;
@@ -766,11 +766,11 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
             return r;
         }
     }
-    r = np_policy_id(tok);
+    r = tlg_tip403_registry_do_token_policy_id(tok);
     if r != NP_OK {
         return r;
     }
-    r = tlg_tip403_registry_do_is_authorized_as(np_pid, to20, NP_ROLE_MINT);
+    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, to20, NP_ROLE_MINT);
     if r != NP_OK {
         return r;
     }
@@ -1291,11 +1291,11 @@ fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_ret64(load8(v + 31) != 0);
     }
     if op == 14 {
-        r = np_policy_id(tok);
+        r = tlg_tip403_registry_do_token_policy_id(tok);
         if r != NP_OK {
             return r;
         }
-        return np_ret64(np_pid);
+        return np_ret64(tlg_tip403_registry_rd_view_out);
     }
     if op == 15 {
         return np_ret64(6);
@@ -2115,11 +2115,11 @@ fn np_t20_burn_blocked_x(tok: u64, sender20: u64, from20: u64, amount: u64, chk:
             return r;
         }
     }
-    r = np_policy_id(tok);
+    r = tlg_tip403_registry_do_token_policy_id(tok);
     if r != NP_OK {
         return r;
     }
-    r = tlg_tip403_registry_do_is_authorized_as(np_pid, from20, NP_ROLE_SENDER);
+    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, from20, NP_ROLE_SENDER);
     if r != NP_OK {
         return r;
     }

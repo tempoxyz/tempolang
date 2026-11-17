@@ -32,32 +32,6 @@ const NP_ROLE_TRANSFER = 4;
 
 // ---- TIP-403 (tip403_registry/mod.rs) --------------------------------------
 
-// Effective transfer policy id of token tok20 (TIP20Token::transfer_policy_id):
-// T9+ the registry's binding when set, else the token's legacy slot 7
-// (next_quote_token | transfer_policy_id u64 at offset 20). Into np_pid.
-fn np_policy_id(tok20: u64) -> u64 {
-    let k = np_pb(40);
-    let v = np_pb(41);
-    if gas_tempo >= Fork.T9 {
-        hd_map(k, tok20, 20, 4);
-        let r = np_sload(np_a_403, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        if load8(v + 23) != 0 {
-            np_pid = np_be(v + 24, 8);
-            return NP_OK;
-        }
-    }
-    np_u64_32(k, 7);
-    let r2 = np_sload(tok20, k, v);
-    if r2 != NP_OK {
-        return r2;
-    }
-    np_pid = np_be(v + 4, 8);
-    return NP_OK;
-}
-
 // get_policy_data(pid): the base slot into out32 (policy_type at byte 31);
 // T2+: an all-zero record with pid >= counter is PolicyNotFound.
 fn np_policy_data(pid: u64, out32: u64) -> u64 {
@@ -459,45 +433,6 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         np_out_len = 64;
         return NP_OK;
     }
-    if sel == 0x23143aff && gas_tempo >= Fork.T9 {
-        // tokenTransferPolicyId(token) -> (bool isSet, uint64 policyId)
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
-            return np_rev_empty();
-        }
-        let tk = np_arg_addr(inp, 0);
-        if np_is_tip20(tk) == 0 {
-            return np_rev(0xc1ab6dc1);       // TIP20 InvalidToken()
-        }
-        r = np_acct_code(tk);
-        if r != NP_OK {
-            return r;
-        }
-        if np_flag == 0 {
-            return np_rev(0xc1ab6dc1);
-        }
-        let k = np_pb(58);
-        let v = np_pb(59);
-        hd_map(k, tk, 20, 4);
-        r = np_sload(np_a_403, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        hd_zero(np_o(), 64);
-        if load8(v + 23) != 0 {
-            let npo2 = np_o();
-            store8(npo2 + 31, 1);
-            hd_copy(npo2 + 56, v + 24, 8);
-        } else {
-            np_u64_32(k, 7);
-            r = np_sload(tk, k, v);
-            if r != NP_OK {
-                return r;
-            }
-            hd_copy(np_o() + 56, v + 4, 8);
-        }
-        np_out_len = 64;
-        return NP_OK;
-    }
     if sel == 0xa783dc99 {
         return np_403_migrate(inp, n);               // migrateTransferPolicyIds
     }
@@ -520,7 +455,7 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0xca5d55f6 || sel == 0xa2d3044f || sel == 0x25f7d376 || sel == 0x71ec67a3 || sel == 0xc62b27d4 { return Fork.T0; }
     if sel == 0x14abd81d || sel == 0x6fbc13d6 || sel == 0xb389e305 { return Fork.T2; }
     if sel == 0xe111e611 || sel == 0xb72b0c59 || sel == 0xdda03d86 { return Fork.T6; }
-    if sel == 0x23143aff || sel == 0xa783dc99 { return Fork.T9; }
+    if sel == 0xa783dc99 { return Fork.T9; }
     return 0;
 }
 
@@ -828,8 +763,8 @@ fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
         // check is skipped once the sender fails): PolicyForbids or a policy
         // lookup error makes the transaction invalid (1); 2 when tl cannot
         // model the lookup (NP_UNS).
-        let r = np_policy_id(tok20);
-        let pid = np_pid;
+        let r = tlg_tip403_registry_do_token_policy_id(tok20);
+        let pid = tlg_tip403_registry_rd_view_out;
         if r == NP_OK {
             r = tlg_tip403_registry_do_is_authorized_as(pid, payer20, NP_ROLE_SENDER);
         }
@@ -1285,7 +1220,24 @@ fn np_403_host(a: u64) -> u64 {
     tlg_tip403_registry_in_is_virtual = gas_tempo >= Fork.T3 && np_is_virtual(p + 12);
     tlg_tip403_registry_in_invalid_recovery_authority = 0;
     tlg_tip403_registry_in_factory_is_tip20 = 0;
-    tlg_tip403_registry_in_legacy_transfer_policy_id = 0;
+    return NP_OK;
+}
+
+// tokenTransferPolicyId's host (the model's factory_is_tip20 input):
+// TIP20Factory::is_tip20 of the token at a, its prefix and then its code
+// (a metered account load).
+fn np_403_tip20(a: u64) -> u64 {
+    let p = np_pb(57);
+    w_to_be(p, 0, a);
+    tlg_tip403_registry_in_factory_is_tip20 = 0;
+    if np_is_tip20(p + 12) == 0 {
+        return NP_OK;
+    }
+    let r = np_acct_code(p + 12);
+    if r != NP_OK {
+        return r;
+    }
+    tlg_tip403_registry_in_factory_is_tip20 = np_flag != 0;
     return NP_OK;
 }
 

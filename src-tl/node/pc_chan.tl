@@ -244,11 +244,11 @@ fn ch_preserve() -> u64 {
 
 // ensure_transfer_authorized(from, to) (is_transfer_authorized).
 fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
-    let r = np_policy_id(tok);
+    let r = tlg_tip403_registry_do_token_policy_id(tok);
     if r != NP_OK {
         return r;
     }
-    let pid = np_pid;
+    let pid = tlg_tip403_registry_rd_view_out;
     r = tlg_tip403_registry_do_is_authorized_as(pid, from20, NP_ROLE_SENDER);
     if r != NP_OK {
         return r;
@@ -528,11 +528,11 @@ fn ch_delete(payer20: u64) -> u64 {
 
 // ensure_authorized_as([(who, role)]) on token tok.
 fn ch_auth_as(tok: u64, who20: u64, role: u64) -> u64 {
-    let r = np_policy_id(tok);
+    let r = tlg_tip403_registry_do_token_policy_id(tok);
     if r != NP_OK {
         return r;
     }
-    r = tlg_tip403_registry_do_is_authorized_as(np_pid, who20, role);
+    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, who20, role);
     if r != NP_OK {
         return r;
     }
@@ -1106,11 +1106,11 @@ fn ch_open(caller20: u64, inp: u64) -> u64 {
         }
     } else {
         // ensure_authorized_as([(payee, Recipient)])
-        r = np_policy_id(tok);
+        r = tlg_tip403_registry_do_token_policy_id(tok);
         if r != NP_OK {
             return r;
         }
-        r = tlg_tip403_registry_do_is_authorized_as(np_pid, pt, NP_ROLE_RECIPIENT);
+        r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, pt, NP_ROLE_RECIPIENT);
         if r != NP_OK {
             return r;
         }

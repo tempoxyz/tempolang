@@ -3,7 +3,7 @@
 # OFF WIDTH", src-tl/gen0.tl). packed.tl's module runs over a stub node
 # (stub.tl, drive.tl), its words and metered calls checked, and packed_abi.tl's
 # behind the abi (drive_abi.tl), cond.tl's cached condition read
-# (drive_cond.tl); gen0 rejects each bad_*.tl.
+# (drive_cond.tl), acct.tl's account cell (drive_acct.tl); gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc).
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
@@ -27,6 +27,7 @@ run() {
 run packed tlp drive "persistent packed fields"
 run packed_abi tlq drive_abi "packed views, reads, metered entry, struct returns"
 run cond tlc0 drive_cond "an if's condition read reused in its branches"
+run acct tla drive_acct "an account cell: a packed field of the keyed account's slot, metered"
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2>&1; then echo "FAIL gen0 accepts $(basename "$b")"; fail=1; else echo "PASS gen0 rejects $(basename "$b")"; fi
 done
