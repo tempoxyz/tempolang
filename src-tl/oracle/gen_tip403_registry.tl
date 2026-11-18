@@ -34,12 +34,12 @@
 // tl side right after a CELLS reply, so they are the reference's.
 
 const GT_X = 65548;
-const GT_MSG_LEN = 469;
+const GT_MSG_LEN = 496;
 const GT_N_OPS = 18;
 const GT_CAP = 24;
 const GT_OPEN = 8;
 
-var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacyis_authorized_asget_policy_id_counterpolicy_existspolicy_datacompound_policy_datatoken_policy_idtoken_transfer_policy_idcheck_receive_policyreceive_policy";
+var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacyis_authorized_asget_policy_id_counterpolicy_existspolicy_datacompound_policy_datatoken_policy_idtoken_transfer_policy_idcheck_receive_policyreceive_policymigrate_transfer_policy_ids";
 var gt_op: [u64; GT_N_OPS];
 var gt_wt: [u64; GT_N_OPS];
 var gt_ready: u64;
@@ -278,12 +278,15 @@ fn gt_env(o: u64, n: u64, a: u64) -> u64 {
 
 // EXTERNS2, OP k with lv_args, CELLS.
 // gt_nx words after the op's arguments in lv_args: its array argument's
-// elements after the first (create_policy_with_accounts' accounts; the
+// elements after the first (accounts or migration tokens; the
 // frame's encoding, oracle/replay.tl do_op), reset by gt_run.
 var gt_nx: u64;
 
 fn gt_run(k: u64) -> u64 {
-    let op = gt_op[k];
+    return gt_run_op(gt_op[k]);
+}
+
+fn gt_run_op(op: u64) -> u64 {
     lv_ask(T_EXTERNS2, 0);
     lv_name_src(rq_w, op_s[op], op_e[op]);
     let n = rp_nargs(op) + gt_nx;
@@ -358,6 +361,42 @@ fn gt_open(i: u64) -> u64 {
     lv_wsmall(lv_arg(2), 0);
     lv_wsmall(lv_arg(3), 1);
     return gt_run(2);
+}
+
+// Prepared batch input adapter, deliberately NOT selected by the legacy
+// _step interface yet. Before wiring it into live.tl's draw, the Rust
+// oracle/src/precompiles/tip403.rs and tables.rs need all of:
+// - own-cell readers for binding_reserved (binding word's high 23 bytes)
+//   and legacy_transfer_policy_id (token slot 7, old extern now mutable);
+// - extern migration_is_tip20, same factory.is_tip20 as factory_is_tip20;
+// - plural OP(sender, address[]) forwarding ALL frame words after sender
+//   into ONE Rust migrateTransferPolicyIds call, its returned count into
+//   self.view; not one reference call per element (atomicity/count matter).
+// Keep the singular OP in tables.rs and its existing call path. CELLS must
+// compare the promoted mutable legacy state after every single or batch op.
+// Frame encoding has at least one element, so empty-array count/ABI and
+// dirty-address T9/T11 cases belong in the native ABI fixture as well.
+// Root must run the source checker/generator + differential runtime before
+// removing np_tip403_rest or replacing the old live generator selection.
+fn gen_tip403_registry_batch_step(step: u64) -> u64 {
+    let op = gt_find_op(469, 27);
+    lv_wcopy(lv_arg(0), gt_act());
+    // Even cases: duplicate legacy A, legacy B, duplicate A. Odd cases:
+    // invalid prefix, already-bound token, valid pathUSD, legacy B. These
+    // are actual array frame elements, never a host-provided batch count.
+    if step % 2 == 0 {
+        lv_wcopy(lv_arg(1), gt_addr(8));
+        lv_wcopy(lv_arg(2), gt_addr(8));
+        lv_wcopy(lv_arg(3), gt_addr(9));
+        lv_wcopy(lv_arg(4), gt_addr(8));
+    } else {
+        lv_wcopy(lv_arg(1), gt_addr(4));
+        lv_wcopy(lv_arg(2), gt_addr(10));
+        lv_wcopy(lv_arg(3), gt_addr(7));
+        lv_wcopy(lv_arg(4), gt_addr(9));
+    }
+    gt_nx = 3;
+    return gt_run_op(op);
 }
 
 fn gen_tip403_registry_step(step: u64) -> u64 {
@@ -527,17 +566,6 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
         // get_policy_id_counter takes no argument.
         lv_wcopy(lv_arg(0), gt_pol(gt_id()));
     }
-    lv_ask(T_EXTERNS2, 0);
-    lv_name_src(rq_w, op_s[op], op_e[op]);
-    let p = 0;
-    while p < op_np[op] fuel MAX_PARAMS {
-        lv_wcopy(rq_w + (p + 1) * 32, lv_arg(p));
-        p = p + 1;
-    }
-    if lv_ask(T_OP, op_np[op] + 1) == 0 {
-        lv_ops_ok = lv_ops_ok + 1;
-    }
-    lv_ask(T_CELLS, 0);
-    return 0;
+    return gt_run(k);
 }
 @legacy;
