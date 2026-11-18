@@ -804,11 +804,6 @@ fn rfr_stage(p: u64, n: u64) -> u64 {
     rfr_flush();
     rfr_ph = 0;
     rfr_shed = 0;
-    if rfr_ns == 0 && rfr_main == 0 {
-        // nothing to admit (malformed or every call refused before
-        // admission): answered here all the same
-        return 0;
-    }
     return rfr_main;
 }
 
@@ -816,6 +811,11 @@ fn rfr_stage(p: u64, n: u64) -> u64 {
 // room, each answer copied back as the validator writes it, then the
 // request answered into rj (node/rpc.tl rpc_handle, answering).
 fn rfr_answer(p: u64, n: u64) -> u64 {
+    // No admissions: staging already answered (including fully shed calls).
+    // Replaying after rfr_shed clears would read a previous request's entry.
+    if rfr_ns == 0 {
+        return 0;
+    }
     let h = rfr_hdr(rwp_ms);
     let base = rfr_post;
     let pi = 0;
