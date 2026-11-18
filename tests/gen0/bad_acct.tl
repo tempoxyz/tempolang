@@ -3,7 +3,7 @@
 
 ledger bad_acct;
 
-state their_word: map[address] u64;
+state their_word: map[address] u256;
 
 op touch(who: address) {
     their_word[who] = 1;

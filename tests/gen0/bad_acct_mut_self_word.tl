@@ -1,7 +1,7 @@
 // The scalar's effective slot is 6 + 1 = 7. Declaration order reversed
 // relative to bad_acct_mut_self_alias, and numeral spelling differs.
 ledger bad_acct_mut_self_word;
-state their_word: map[address] u64;
+state their_word: map[address] u256;
 state pad: u256;
 op touch(who: address) { their_word[who] = 1; }
 node account t_acct;

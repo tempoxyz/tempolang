@@ -3,7 +3,7 @@
 ledger input_host;
 extern factory: map[address] bool;
 extern virtual: map[address] bool;
-state legacy: map[address] u64;
+state legacy: map[address] u256;
 state policy: map[address] u256;
 state bound: map[address] bool;
 
