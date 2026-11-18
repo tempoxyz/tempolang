@@ -1,5 +1,5 @@
-// DRAFT: price-parameter revision NOT YET checked or generated.
-// Intended replacement: node/pc_dex.tl dx_b2q and dx_q2b, not fill steps.
+// gen0 ledger model bound by node/pc_dex.tl dx_b2q and dx_q2b.
+// This specifies the price conversions, not DEX fill steps or an x86 program.
 // Core inputs: every u256 amount, every u64 price, normalized flags.
 // The thin TL0 wrapper computes checked price = 67232 + tick first,
 // preserving the original helpers' overflow trap for arbitrary u64 ticks.
@@ -73,7 +73,8 @@ op convert(amount: u256, price_arg: u64, quote_to_base: u64, up: u64) {
     }
 }
 
-// No node bindings or ABI entry: the isolated native test supplies get/put
-// for these four scalar scratch cells. Its adapter passes four complete
-// 32-byte LE argument words directly to the generated convert operation.
-// This is not activated in the node, nor claimed accepted by the checker.
+// The node binding supplies get/put for these four private scratch cells and
+// passes four complete 32-byte LE argument words to the generated operation.
+// gen0 acceptance and canonical regeneration are checked by the dedicated
+// price-kernel gate. The x86 translation validator does not support this
+// model's general multiplication/division; native parity is not x86 TV.

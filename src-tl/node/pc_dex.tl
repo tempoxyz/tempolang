@@ -204,12 +204,23 @@ fn dx_rev_tick(sel: u64, tb: u64) -> u64 {
 
 // ---- packed fields of a 32-byte BE slot value v ----------------------------
 
-@span(v, 32) @pre(n <= 8 && off <= 31) fn dx_fget(v: u64, off: u64, n: u64) -> u64 {
+@total @span(v, 32) @pre(n <= 8 && off <= 31) fn dx_fget(v: u64, off: u64, n: u64) -> u64 {
     let e = 32 - off;
     if n > e {
-        return 0;                        // unreachable: every field fits its slot
+        return 0;
     }
-    return np_be(v + (e - n), n);
+    let start = e - n;
+    let value = 0;
+    let i = 0;
+    while i < n fuel 8 {
+        let p = start + i;
+        if p >= 32 {
+            return 0; // redundant slot bound, explicit for the byte-load proof
+        }
+        value = (value << 8) | load8(v + p);
+        i = i + 1;
+    }
+    return value;
 }
 
 @span(v, 32) @pre(n <= 8 && off <= 31) fn dx_fset(v: u64, off: u64, n: u64, x: u64) -> u64 {
@@ -1368,7 +1379,7 @@ fn dx_cd_flush() -> u64 {
 // ---- price math (orderbook.rs) -------------------------------------------------
 
 // ---- gen0 price binding begin ----
-// Node binding of examples/dex_price_kernel.tl through genuine gen0 output.
+// Node binding of examples/precompiles/dex_price_kernel.tl through genuine gen0 output.
 // No handwritten arithmetic twin, expected values, witness or fallback.
 // The generated price core is linked as node/pc_lg_dex_price_kernel.tl.
 var dx_price_args: [u8; 128];
