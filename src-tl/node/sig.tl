@@ -46,22 +46,32 @@ var sg_off: u64;      // the whole signature span
 var sg_len: u64;
 var sg_depth: u64;
 
-// alloy normalize_v: 0, 1, 27, 28 or EIP-155 v >= 35.
+// alloy normalize_v: parity 0/1, or 2 when v is not a primitive signature's
+// accepted v. Legacy transaction envelopes have a different acceptance set.
+@total fn sig_normalize_v(v: u64) -> u64 {
+    if v == 0 || v == 27 {
+        return 0;
+    }
+    if v == 1 || v == 28 {
+        return 1;
+    }
+    if v >= 35 {
+        return (v - 35) & 1;
+    }
+    return 2;
+}
+
 @total fn sig_secp(a: u64) -> u64 {
     let v = load8(a + 64);
     sg_prim = SG_SECP;
     sg_r = a;
     sg_s = a + 32;
     sg_v = v;
-    if v == 0 || v == 27 {
-        sg_par = 0;
-    } else if v == 1 || v == 28 {
-        sg_par = 1;
-    } else if v >= 35 {
-        sg_par = (v - 35) & 1;
-    } else {
+    let par = sig_normalize_v(v);
+    if par > 1 {
         return SIG_E_PARITY;
     }
+    sg_par = par;
     return 0;
 }
 
