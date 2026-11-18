@@ -423,54 +423,13 @@ fn ip_key_pre(dst: u64, kind: u64) -> u64 {
 // invalid, with ip_bad the length of its maximal invalid prefix (Utf8Chunks:
 // the lead byte and the continuation bytes accepted before the failure).
 @span(p, l) @pre(j < l) fn ip_utf8_seq(p: u64, j: u64, l: u64) -> u64 {
-    let c = load8(p + j);
-    if c < 0x80 {
-        return 1;
-    }
-    let k = 0;
-    let lo = 0x80;
-    let hi = 0xbf;
-    if c >= 0xc2 && c <= 0xdf {
-        k = 1;
-    } else if c >= 0xe0 && c <= 0xef {
-        k = 2;
-        if c == 0xe0 {
-            lo = 0xa0;
-        }
-        if c == 0xed {
-            hi = 0x9f;
-        }
-    } else if c >= 0xf0 && c <= 0xf4 {
-        k = 3;
-        if c == 0xf0 {
-            lo = 0x90;
-        }
-        if c == 0xf4 {
-            hi = 0x8f;
-        }
-    } else {
-        ip_bad = 1;
+    let r = pa_utf8_step(p, j, l);
+    if (r >> 63) != 0 {
+        ip_bad = (r & ((1 << 63) - 1)) - j;
         return 0;
     }
-    let m = l - j;
-    let i = 1;
-    while i <= k fuel 3 {
-        if i >= m {                     // j + i >= l
-            ip_bad = i;
-            return 0;
-        }
-        if i > 1 {
-            lo = 0x80;
-            hi = 0xbf;
-        }
-        let d = load8(p + (j + i));
-        if d < lo || d > hi {
-            ip_bad = i;
-            return 0;
-        }
-        i = i + 1;
-    }
-    return k + 1;
+    // Success deliberately leaves ip_bad unchanged.
+    return r - j;
 }
 
 // str::from_utf8(p[0..l]).is_ok()

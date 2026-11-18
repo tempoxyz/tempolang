@@ -577,7 +577,7 @@ fi
 # by the times CI reports (par alone takes about four).
 nshard() {
   case $1 in
-    node|ca|chan|check0|devnet|difffuzz|dkg|fin|ip_fmt_hex|keychain|mempool) echo 1 ;;
+    node|ca|chan|check0|devnet|difffuzz|dkg|fin|ip_fmt_hex|utf8_step|keychain|mempool) echo 1 ;;
     par|mixnet|paths|replaybox|rpc|rpc_call) echo 2 ;;
     *) echo 3 ;;
   esac
@@ -611,9 +611,10 @@ fi
 # in-block parallel execution (TL_PAR) against the sequential import (par);
 # random transaction streams built by the tl builder and imported
 # sequentially and under TL_PAR (difffuzz: 6 seeds, 48 with TL_HEAVY=1).
-for g in abi_boundary ca chan check0 devnet difffuzz dkg fee fin ip_fmt_hex keychain loadgen_accounting mempool mixnet par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
+for g in abi_boundary ca chan check0 devnet difffuzz dkg fee fin ip_fmt_hex utf8_step keychain loadgen_accounting mempool mixnet par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
   case $g in
     ip_fmt_hex) set -- sh tests/node/ip_fmt_hex/run.sh "$TL0C" ;;
+    utf8_step) set -- sh tests/node/utf8_step/run.sh "$TL0C" ;;
     parx_recovery) set -- sh tests/node/parx_recovery/run.sh "$TL0C" "$T/parx-recovery" ;;
     pcvec) set -- sh tests/node/pcvec/run.sh "$TL0C" ;;
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
