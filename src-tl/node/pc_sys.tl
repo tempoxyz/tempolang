@@ -557,17 +557,7 @@ var np_sv_type: u64;
 
 fn np_sig_recover(hash32: u64, sig: u64, len: u64, out20: u64) -> u64 {
     if len == 65 {
-        let v = load8(sig + 64);
-        let par = 2;
-        if v == 0 || v == 1 {
-            par = v;
-        } else if v == 27 {
-            par = 0;
-        } else if v == 28 {
-            par = 1;
-        } else if v >= 35 {
-            par = (v - 35) % 2;
-        }
+        let par = sig_normalize_v(load8(sig + 64));
         if par > 1 {
             return np_rev(0x257aa23b);         // InvalidFormat()
         }
