@@ -619,3 +619,35 @@ src-tl/sys.tl,300,sys_spawn_pipes,syscall6,"syscall6(SYS_DUP2, in_r, 0, 0, 0, 0,
 src-tl/sys.tl,301,sys_spawn_pipes,syscall6,"syscall6(SYS_DUP2, out_w, 1, 0, 0, 0, 0)",Linux ABI / local process boundary
 src-tl/sys.tl,307,sys_spawn_pipes,syscall6,"syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0)",Linux ABI / local process boundary
 src-tl/sys.tl,326,sys_write_all,syscall6,"syscall6(SYS_WRITE, fd, addr + k, n - k, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/fetch_live/linux.tl,127,fl_read,syscall6,"syscall6(0, fd, buf + n, room - n, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,143,fl_fd,syscall6,"syscall6(72, fd, 1030, 3, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,150,fl_write,syscall6,"syscall6(1, fd, p + i, n - i, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,152,fl_write,syscall6,"syscall6(7, bufaddr(fl_st), 0, 10, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,164,fl_now,syscall6,"syscall6(228, 1, bufaddr(fl_ts), 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,170,fl_signal,syscall6,"syscall6(0, fl_sigfd, bufaddr(fl_info), 128, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,181,fl_pause,syscall6,"syscall6(7, 0, 0, left, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,199,fl_resolve,syscall6,"syscall6(21, p, 1, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,209,fl_observe,syscall6,"syscall6(247, 1, fl_pid, bufaddr(fl_info), 16777221, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,218,fl_kill,syscall6,"syscall6(62, target, sig, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,226,fl_stop,syscall6,"syscall6(7, 0, 0, 10, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,230,fl_stop,syscall6,"syscall6(61, fl_pid, bufaddr(fl_st), 1, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,236,fl_stop,syscall6,"syscall6(7, 0, 0, 1, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,243,fl_execve,syscall6,"syscall6(59, exe, av, env, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,256,fl_run,syscall6,"syscall6(57, 0, 0, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,258,fl_run,syscall6,"syscall6(109, 0, 0, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,259,fl_run,syscall6,"syscall6(33, infd, 0, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,260,fl_run,syscall6,"syscall6(33, outfd, 1, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,261,fl_run,syscall6,"syscall6(33, errfd, 2, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,262,fl_run,syscall6,"syscall6(14, 1, bufaddr(fl_mask), 0, 8, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,268,fl_run,syscall6,"syscall6(109, pid, pid, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,268,fl_run,syscall6,"syscall6(121, pid, 0, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,282,fl_run,syscall6,"syscall6(7, 0, 0, 10, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,292,fl_cleanup,syscall6,"syscall6(87, fl_clean[i], 0, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/linux.tl,293,fl_cleanup,syscall6,"syscall6(84, fl_tmp, 0, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/live.tl,196,fl_proof_new,syscall6,"syscall6(4, fl_proofs, bufaddr(fl_st), 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/fetch_live/live.tl,216,fl_proof_new,syscall6,"syscall6(11, old, FL_FILE, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/drivers/fetch_live.tl,18,fl_init,syscall6,"syscall6(13, 17, bufaddr(fl_action), 0, 8, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/drivers/fetch_live.tl,20,fl_init,syscall6,"syscall6(14, 0, bufaddr(fl_mask), 0, 8, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/drivers/fetch_live.tl,21,fl_init,syscall6,"syscall6(289, U64_ALL, bufaddr(fl_mask), 8, 526336, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/drivers/fetch_live.tl,47,fl_init,syscall6,"syscall6(318, bufaddr(fl_random), 8, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
+src-tl/drivers/fetch_live.tl,49,fl_init,syscall6,"syscall6(83, fl_tmp, 448, 0, 0, 0, 0)",Linux x86-64 ABI; noncore fetch_live; syscall boundary does not prove orchestration
