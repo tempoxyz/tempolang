@@ -2,7 +2,7 @@
 ledger bad_input_host;
 extern factory: map[u64] bool;
 state pad: u256;
-op touch(who: address) { if factory[1] { pad = 1; } }
+op touch(who: u64) { if factory[who] { pad = 1; } }
 node account t_acct;
 node slot pad = 4 field 30 1;
 node input factory host t_factory metered;
