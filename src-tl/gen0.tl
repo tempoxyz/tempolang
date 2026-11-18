@@ -1012,6 +1012,10 @@ fn gen0(px: u64, path: u64) -> u64 {
 //   input CELL;                extern CELL reads var P_in_CELL
 //   input CELL host FN;        extern CELL at a key is FN(k0), k0 the
 //                              key's word (the node's own reading)
+//   input CELL host FN metered; extern map[address] bool: FN(k0) returns
+//                              NP status, value in np_flag. Ordered after
+//                              pending packed writes, first error retained.
+//                              Requires packed mode and metered entries.
 //   fork_before CELL = F;      extern CELL is gas_tempo < Fork.F
 //   entry OP [metered [returns G]] [W = CELL];
 //                              fn P_do_OP(x..): OP from the handler, an
@@ -1064,6 +1068,10 @@ var g0_hast: u64;
 // Both bind slot N of the account its address key names.
 var g0_sa: [u64; MAX_STATES];
 var g0_hasaw: u64;
+// Opt-in fallible per-address boolean host input; old host bindings keep
+// their scalar ABI and byte-identical output. No new trusted primitive.
+var g0_si: [u64; MAX_STATES];
+var g0_hasi: u64;
 // g0_rdv[s]: var P_rd_s is emitted (an entry returns ghost s)
 var g0_rdv: [u64; MAX_STATES];
 // per slot cell: "packed" (a persistent field sharing its slot with other
@@ -1182,6 +1190,30 @@ fn g0_af(k: u64) -> u64 {
             g0_pre();
         } else {
             put(g0_ax[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Fallible input fragments are separate, so the old template stays exact.
+var g0_ix: [u8; 1024] = "        if $_err != NP_OK {\n            lr_zero(d);\n            return 0;\n        }\n~        $_pflush();\n~        let r = ~(k0);\n        // Consume k0 before writing d: d may be k0 (an if's cached key).\n        if r != NP_OK {\n            $_err = r;\n            lr_zero(d);\n            return 0;\n        }\n        return lr_set(d, np_flag != 0, 0, 0, 0~    if $_err != NP_OK {\n        return $_err;\n    }\n~";
+
+fn g0_ifrag(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k fuel 5 {
+        while g0_ix[p] != '~' fuel 1024 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while g0_ix[p] != '~' fuel 1024 {
+        if g0_ix[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_ix[p]);
         }
         p = p + 1;
     }
@@ -1478,10 +1510,24 @@ fn g0_node() -> u64 {
                 // "host FN": the extern's value at a key is FN(k0), the
                 // node's own reading of it (else var P_in_CELL)
                 if t + 2 < nd_end[i] {
-                    if g0_nis(t + 2, 14) == 0 || t + 4 != nd_end[i] {
+                    if g0_nis(t + 2, 14) == 0 {
                         g0_nbad();
                     }
                     g0_sv[s] = g0_ntag(t + 3, T_IDENT);
+                    let q = t + 4;
+                    if q < nd_end[i] && g0_nis(q, 24) {
+                        // The status/result convention is deliberately
+                        // narrow: a keyed factory predicate, not raw IO.
+                        if st_kind[s] != 1 || st_k0ty[s] != 0 || st_bool[s] == 0 {
+                            g0_nbad();
+                        }
+                        g0_si[s] = 1;
+                        g0_hasi = 1;
+                        q = q + 1;
+                    }
+                    if q != nd_end[i] {
+                        g0_nbad();
+                    }
                 }
             } else if k == 4 {
                 g0_sv[s] = g0_ntag(t + 3, T_IDENT);
@@ -1546,9 +1592,13 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
-    // Keep mutable account bindings in the persistent packed mode: its
+    // Keep mutable account and fallible input bindings in packed mode: its
     // P_pflush defines the ordering against pending precompile writes.
-    if g0_hasaw && g0_hasp == 0 {
+    if (g0_hasaw || g0_hasi) && g0_hasp == 0 {
+        g0_nbad();
+    }
+    if g0_hasi && g0_nfind(7, 0) == NIL {
+        // Metered entry error translation needs the generated P_rev.
         g0_nbad();
     }
     // packed and transient cells do not mix (each has its own call-end
@@ -1623,6 +1673,15 @@ fn g0_node() -> u64 {
             if g0_sb[i] == 2 {
                 g0_n(18);
                 g0_ghost(g0_sv[i]);
+            } else if g0_si[i] != 0 {
+                g0_ifrag(0);
+                // Flush before the account-code load, including the
+                // failure check: no host call after a failed store.
+                g0_ifrag(1);
+                g0_ifrag(0);
+                g0_ifrag(2);
+                g0_tok(g0_sv[i]);
+                g0_ifrag(3);
             } else if g0_sb[i] == 3 && g0_sv[i] != 0 {
                 g0_n(182);
                 g0_tok(g0_sv[i]);
@@ -1890,6 +1949,10 @@ fn g0_entry(j: u64) -> u64 {
             }
             t = t + 2;
         }
+    }
+    if g0_hasi && me == 0 {
+        // An unmetered entry does not reset/return the NP error channel.
+        g0_nbad();
     }
     if t + 2 < nd_end[j] {
         w = g0_nparam(o, t + 2);
@@ -2541,6 +2604,10 @@ fn g0_abi(g: u64) -> u64 {
         g0_n(77);
     }
     g0_n(69);
+    if g0_hasi {
+        // A host OOG must not become a predicate's declared revert.
+        g0_ifrag(4);
+    }
     j = g0_nfind(9, 0);
     while j != NIL fuel MAX_NODE {
         let t = nd_t[j];

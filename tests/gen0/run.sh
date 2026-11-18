@@ -4,7 +4,8 @@
 # (stub.tl, drive.tl), its words and metered calls checked, and packed_abi.tl's
 # behind the abi (drive_abi.tl), cond.tl's cached condition read
 # (drive_cond.tl), acct.tl's account cell (drive_acct.tl); gen0 rejects each bad_*.tl.
-# TL0C: the compiler (default seed/tlc).
+# TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
+# built pre-change gen0 executable; compare all original fixtures byte-for-byte.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 D=$ROOT/tests/gen0
@@ -19,6 +20,11 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ]; then
+    if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
+      echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
+    fi
+  fi
   for f in $S/rt.tl $S/sys.tl $S/exec/word.tl $S/node/pc_lg.tl $T/$1.mod.tl $D/stub.tl $D/$3.tl; do cat "$f"; echo; done > "$T/t.src"
   "$TL0C" build0 < "$T/t.src" > "$T/t" 2> "$T/err" || { echo "FAIL gen0 $1: build: $(head -c 300 "$T/err")"; fail=1; return; }
   chmod +x "$T/t"
@@ -29,10 +35,23 @@ run packed_abi tlq drive_abi "packed views, reads, metered entry, struct returns
 run cond tlc0 drive_cond "an if's condition read reused in its branches"
 run acct tla drive_acct "an account cell: a packed field of the keyed account's slot, metered"
 run acct_write tlw drive_acct_write "mutable account fields: isolation, byte preservation, call order and failures"
+run input_host tli drive_input_host "fallible keyed factory host: prefix before code, aliases, order and first error"
 run arr tlr drive_arr "for loops over an ABI address[] argument, a revert before any write"
 run ev tle drive_ev "several events of one op: each element, when, constants and ghosts"
 run rb tlb drive_rb "a rollback op: a revert after writes, each write metered"
 for b in "$D"/bad_*.tl; do
-  if "$T/gen0" "$b" tlp > /dev/null 2>&1; then echo "FAIL gen0 accepts $(basename "$b")"; fail=1; else echo "PASS gen0 rejects $(basename "$b")"; fi
+  if "$T/gen0" "$b" tlp > /dev/null 2>&1; then
+    echo "FAIL gen0 accepts $(basename "$b")"; fail=1
+  else
+    status=$?
+    case "$(basename "$b")" in
+      bad_input_host_*)
+        # These must reach binding validation, not fail the ledger checker.
+        if [ "$status" -ne 4 ]; then
+          echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue
+        fi ;;
+    esac
+    echo "PASS gen0 rejects $(basename "$b")"
+  fi
 done
 exit $fail
