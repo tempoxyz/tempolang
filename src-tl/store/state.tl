@@ -54,20 +54,30 @@ var st_ready: u64;
 var st_canary: u64;
 var st_eip161: u64;
 var st_pmode: u64;    // 1: the root comes from st_persist_root
+// The table caps (st_acap, st_scap, st_ccap: powers of two at least twice
+// their slab's records) stay below ST_CAP_MAX, so the configured record
+// counts stay at most ST_CFG_MAX (st_init halts with exit 84 otherwise).
+// Each cap is set once, in st_init, before its table is mapped, so the
+// table is a span of 8 * cap bytes (docs/ARCHITECTURE.md, Runtime-sized
+// span globals).
+const ST_CAP_MAX = 1099511627776;   // 2^40
+const ST_CAP_MASK = 1099511627775;
+const ST_CFG_MAX = 274877906944;    // 2^38
+
 var st_cfg_acc: u64;
 var st_cfg_slots: u64;
 var st_cfg_codes: u64;
 var st_cfg_cbytes: u64;
 var st_atab: u64;
-var st_acap: u64;
+@range(ST_CAP_MAX) var st_acap: u64;
 var st_an: u64;
 var st_aslab: u64;
 var st_stab: u64;
-var st_scap: u64;
+@range(ST_CAP_MAX) var st_scap: u64;
 var st_sn: u64;
 var st_sslab: u64;
 var st_ctab: u64;
-var st_ccap: u64;
+@range(ST_CAP_MAX) var st_ccap: u64;
 var st_cn: u64;
 var st_cslab: u64;
 var st_cbytes: u64;   // code byte slab
@@ -138,20 +148,30 @@ const ST_FIX_AL = 1073741824;
 var st_fix: u64;
 var st_fixp: u64;
 
-// n zeroed bytes (MAP_NORESERVE) at the next fixed address, else anywhere.
-fn st_fmap(n: u64) -> u64 {
-    if st_fix == 1 {
-        let p = syscall6(9, st_fixp, n, 3, 0x104022, wsub(0, 1), 0);
-        if p == st_fixp {
-            st_fixp = st_fixp + (n + ST_FIX_AL - 1) / ST_FIX_AL * ST_FIX_AL;
-            return p;
-        }
-        if slt(p, 0) == 0 {
-            syscall6(11, p, n, 0, 0, 0, 0);
-        }
-        st_fix = 0;
+// n zeroed bytes (MAP_NORESERVE) at address a, else anywhere.
+@trusted("mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes") @span(return, n) fn st_mapat(a: u64, n: u64) -> u64 {
+    let p = syscall6(9, a, n, 3, 0x104022, wsub(0, 1), 0);
+    if p == a {
+        return p;
+    }
+    if slt(p, 0) == 0 {
+        syscall6(11, p, n, 0, 0, 0, 0);
     }
     return mmap(n);
+}
+
+// n zeroed bytes at the next fixed address, else anywhere (st_fix cleared).
+@total @span(return, n) fn st_fmap(n: u64) -> u64 {
+    if st_fix == 0 {
+        return st_mapat(0, n);
+    }
+    let p = st_mapat(st_fixp, n);
+    if p == st_fixp {
+        st_fixp = wadd(p, wmul(wadd(n, ST_FIX_AL - 1) / ST_FIX_AL, ST_FIX_AL));
+    } else {
+        st_fix = 0;
+    }
+    return p;
 }
 
 // Every allocation of state.tl, once.
@@ -183,10 +203,15 @@ fn st_fmap(n: u64) -> u64 {
     if st_cfg_cbytes == 0 {
         st_cfg_cbytes = 1073741824;
     }
-    st_acap = st_pow2(2 * st_cfg_acc);
+    if st_cfg_acc > ST_CFG_MAX || st_cfg_slots > ST_CFG_MAX || st_cfg_codes > ST_CFG_MAX {
+        exit(84);
+    }
+    // st_pow2 of at most 2^39 is below 2^40: the mask keeps the value and
+    // bounds it for tl0c.
+    st_acap = st_pow2(2 * st_cfg_acc) & ST_CAP_MASK;
     st_atab = st_fmap(8 * st_acap);
     st_aslab = st_fmap(ST_A_SIZE * st_cfg_acc + 8);
-    st_scap = st_pow2(2 * st_cfg_slots);
+    st_scap = st_pow2(2 * st_cfg_slots) & ST_CAP_MASK;
     st_stab = st_fmap(8 * st_scap);
     st_sslab = st_fmap(ST_S_SIZE * st_cfg_slots + 8);
     // the hash tables are probed at random: huge pages where the kernel
@@ -195,7 +220,7 @@ fn st_fmap(n: u64) -> u64 {
     syscall6(28, st_aslab, ST_A_SIZE * st_cfg_acc + 8, 14, 0, 0, 0);
     syscall6(28, st_stab, 8 * st_scap, 14, 0, 0, 0);
     syscall6(28, st_sslab, ST_S_SIZE * st_cfg_slots + 8, 14, 0, 0, 0);
-    st_ccap = st_pow2(2 * st_cfg_codes);
+    st_ccap = st_pow2(2 * st_cfg_codes) & ST_CAP_MASK;
     st_ctab = st_fmap(8 * st_ccap);
     st_cslab = st_fmap(ST_C_SIZE * st_cfg_codes + 8);
     st_cbytes = st_fmap(st_cfg_cbytes + 8);
@@ -282,6 +307,62 @@ fn st_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
+// The address of cell h of the accounts / slots table (0 past it), for
+// prefetches (store/trie_async.tl ta_apply).
+@total fn st_acell(h: u64) -> u64 {
+    if st_atab == 0 || h >= st_acap {
+        return 0;
+    }
+    return st_atab + 8 * h;
+}
+
+// The record in cell h of the accounts table (0: empty, or h past it).
+@total fn st_aent(h: u64) -> u64 {
+    if st_atab == 0 || h >= st_acap {
+        return 0;
+    }
+    return load64(st_atab + 8 * h);
+}
+
+// The record in cell h of the slots / codes table (0: empty, or h past it).
+@total fn st_sent(h: u64) -> u64 {
+    if st_stab == 0 || h >= st_scap {
+        return 0;
+    }
+    return load64(st_stab + 8 * h);
+}
+
+@total fn st_cent(h: u64) -> u64 {
+    if st_ctab == 0 || h >= st_ccap {
+        return 0;
+    }
+    return load64(st_ctab + 8 * h);
+}
+
+// Cell h of the accounts / codes table := record e (no store past it).
+@total fn st_aput(h: u64, e: u64) -> u64 {
+    if st_atab == 0 || h >= st_acap {
+        return 0;
+    }
+    store64(st_atab + 8 * h, e);
+    return 0;
+}
+
+@total fn st_cput(h: u64, e: u64) -> u64 {
+    if st_ctab == 0 || h >= st_ccap {
+        return 0;
+    }
+    store64(st_ctab + 8 * h, e);
+    return 0;
+}
+
+@total fn st_scell(h: u64) -> u64 {
+    if st_stab == 0 || h >= st_scap {
+        return 0;
+    }
+    return st_stab + 8 * h;
+}
+
 fn st_hidx(key: u64, kl: u64) -> u64 {
     let h = 0x6A09E667F3BCC908;
     let i = 0;
@@ -297,10 +378,10 @@ fn st_hidx(key: u64, kl: u64) -> u64 {
 // (tables stay at most half full, so an empty cell always exists). The
 // 32- and 40-byte keys (accounts, codes; slots) hash and compare as
 // unrolled words held in registers: st_hidx's hash, st_eq's test.
-fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
+@span(tab, cap * 8) fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
     let m = cap - 1;
     if kl != 32 && kl != 40 {
-        return st_probe_n(tab, m, key, kl);
+        return st_probe_n(tab, cap, key, kl);
     }
     let k0 = load64(key);
     let k1 = load64(key + 8);
@@ -323,6 +404,9 @@ fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
     h = h & m;
     let n = 0;
     while n < cap fuel 1099511627776 {
+        if h >= cap {
+            exit(81);
+        }
         let e = load64(tab + 8 * h);
         if e == 0 {
             return h;
@@ -340,10 +424,14 @@ fn st_probe(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
 }
 
 // st_probe for other key lengths (a multiple of 8, at most 64).
-fn st_probe_n(tab: u64, m: u64, key: u64, kl: u64) -> u64 {
+@span(tab, cap * 8) fn st_probe_n(tab: u64, cap: u64, key: u64, kl: u64) -> u64 {
+    let m = cap - 1;
     let h = st_hidx(key, kl) & m;
     let n = 0;
-    while n <= m fuel 1099511627776 {
+    while n < cap fuel 1099511627776 {
+        if h >= cap {
+            exit(81);
+        }
         let e = load64(tab + 8 * h);
         if e == 0 {
             return h;
@@ -449,13 +537,13 @@ fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
 }
 
 // Offers record h to the next state_account / state_sload.
-fn state_hint_set(h: u64) -> u64 {
+@total fn state_hint_set(h: u64) -> u64 {
     st_want = h;
     return 0;
 }
 
 // The offers taken so far.
-fn state_hint_hits() -> u64 {
+@total fn state_hint_hits() -> u64 {
     return st_hint_n;
 }
 
@@ -476,7 +564,7 @@ fn st_aget(addr20: u64) -> u64 {
         return st_mem_a;
     }
     st_akey(addr20);
-    let e = load64(st_atab + 8 * st_probe(st_atab, st_acap, st_tmp, 32));
+    let e = st_aent(st_probe(st_atab, st_acap, st_tmp, 32));
     if e != 0 {
         st_mem_set(e);
     }
@@ -587,7 +675,7 @@ fn st_anew(h: u64) -> u64 {
     st_cp32(e + ST_A_ADDR, st_tmp);
     st_cp32(e + ST_A_CH, st_kempty);
     st_cp32(e + ST_A_SROOT, mpt_eroot);
-    store64(st_atab + 8 * h, e);
+    st_aput(h, e);
     st_an = st_an + 1;
     return e;
 }
@@ -600,7 +688,7 @@ fn st_amk(addr20: u64) -> u64 {
     }
     st_akey(addr20);
     let h = st_probe(st_atab, st_acap, st_tmp, 32);
-    let e = load64(st_atab + 8 * h);
+    let e = st_aent(h);
     if e != 0 {
         st_mem_set(e);
         return e;
@@ -910,7 +998,7 @@ fn st_cnew_ent(ch32: u64, len: u64, h: u64) -> u64 {
     store64(e + 32, st_cbytes + st_cbn);
     store64(e + 40, len);
     st_cbn = st_cbn + n8;
-    store64(st_ctab + 8 * h, e);
+    st_cput(h, e);
     st_cn = st_cn + 1;
     return e;
 }
@@ -1171,7 +1259,7 @@ fn state_code(codehash32: u64) -> u64 {
         if_code_len = 0;
         return IF_OK;
     }
-    let e = load64(st_ctab + 8 * st_probe(st_ctab, st_ccap, codehash32, 32));
+    let e = st_cent(st_probe(st_ctab, st_ccap, codehash32, 32));
     if e == 0 {
         if_code = 0;
         if_code_len = 0;
@@ -1193,7 +1281,7 @@ fn st_code_same(a: u64, code: u64, code_len: u64) -> u64 {
         return st_eq(a + ST_A_CH, st_kempty, 32);
     }
     let h = st_probe(st_ctab, st_ccap, a + ST_A_CH, 32);
-    let e = load64(st_ctab + 8 * h);
+    let e = st_cent(h);
     if e == 0 || load64(e + 40) != code_len {
         return 0;
     }
@@ -1232,7 +1320,7 @@ fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     }
     if code_len > 0 {
         let h = st_probe(st_ctab, st_ccap, ch, 32);
-        if load64(st_ctab + 8 * h) == 0 {
+        if st_cent(h) == 0 {
             let e = st_cnew_ent(ch, code_len, h);
             if e == ST_FULL {
                 return IF_UNAVAILABLE;
@@ -2295,11 +2383,14 @@ fn state_root_full(out32: u64) -> u64 {
 // Clear the cell of table tab (cap) holding record e (key kl bytes at e +
 // ko): scans from its home cell without stopping at holes, so cells can be
 // cleared in any order.
-fn st_unlink(tab: u64, cap: u64, e: u64, ko: u64, kl: u64) -> u64 {
+@span(tab, cap * 8) fn st_unlink(tab: u64, cap: u64, e: u64, ko: u64, kl: u64) -> u64 {
     let m = cap - 1;
     let h = st_hidx(e + ko, kl) & m;
     let n = 0;
     while n < cap fuel 1099511627776 {
+        if h >= cap {
+            return 0;
+        }
         if load64(tab + 8 * h) == e {
             store64(tab + 8 * h, 0);
             return 0;
@@ -2361,7 +2452,7 @@ fn st_reset() -> u64 {
 fn st_load_acct(addr20: u64, hkey32: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
     st_akey(addr20);
     let h = st_probe(st_atab, st_acap, st_tmp, 32);
-    let e = load64(st_atab + 8 * h);
+    let e = st_aent(h);
     if e == 0 {
         e = st_anew(h);
         if e == ST_FULL {
@@ -2403,7 +2494,7 @@ fn st_load_slot(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
 // 0 when full.
 fn st_load_code(ch32: u64, len: u64) -> u64 {
     let h = st_probe(st_ctab, st_ccap, ch32, 32);
-    let e = load64(st_ctab + 8 * h);
+    let e = st_cent(h);
     if e != 0 {
         return load64(e + 32);
     }

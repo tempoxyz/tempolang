@@ -568,8 +568,9 @@ const TA_PFB = 64;
             let h = 0;
             if part == 0 || pv_own_acct(load8(p + 144) >> 4) == pv_w {
                 h = (st_hidx(p, 32) & (st_acap - 1)) + 1;
-                if mm_pf_code != 0 {
-                    call2(mm_pf_code, st_atab + 8 * (h - 1), 0);
+                let c = st_acell(h - 1);
+                if mm_pf_code != 0 && c != 0 {
+                    call2(mm_pf_code, c, 0);
                 }
             }
             store64(ta_pfa + 8 * (j - i), h);
@@ -580,7 +581,7 @@ const TA_PFB = 64;
             while j < e fuel TA_PFB {
                 let h = load64(ta_pfa + 8 * (j - i));
                 if h != 0 {
-                    let r = load64(st_atab + 8 * (h - 1));
+                    let r = st_aent(h - 1);
                     if r != 0 {
                         call2(mm_pf_code, r, 0);
                     }
@@ -660,7 +661,10 @@ const TA_PFB = 64;
                     store64(k, x);
                     st_cp32(k + 8, s0 + TA_SLOT * j + 32);
                     h = (st_hidx(k, 40) & (st_scap - 1)) + 1;
-                    call2(mm_pf_code, st_stab + 8 * (h - 1), 0);
+                    let c = st_scell(h - 1);
+                    if c != 0 {
+                        call2(mm_pf_code, c, 0);
+                    }
                 }
                 store64(ta_pfa + 8 * (TA_PFB + 8 + j - i), h);
                 j = j + 1;
@@ -669,7 +673,7 @@ const TA_PFB = 64;
             while j < e fuel TA_PFB {
                 let h = load64(ta_pfa + 8 * (TA_PFB + 8 + j - i));
                 if h != 0 {
-                    let r = load64(st_stab + 8 * (h - 1));
+                    let r = st_sent(h - 1);
                     if r != 0 {
                         call2(mm_pf_code, r, 0);
                     }
@@ -823,22 +827,28 @@ var pv_ts: u64;
 // the process pv_wait_all waits on (the tracer's wait target)
 var pv_crw: u64;
 
-@trusted("raw loads of the shared progress words of every process") fn pv_wait_all(off: u64, want: u64) -> u64 {
+fn pv_wait_all(off: u64, want: u64) -> u64 {
     let w = 0;
-    while w < ta_nw fuel PV_MAXW {
+    while w < ta_nw && w < PV_MAXW fuel PV_MAXW {
         pv_crw = w;
-        pv_wait(pv_shm + off + 64 * w, want);
+        pv_wait(wadd(pv_shm, wadd(off, 64 * w)), want);
         w = w + 1;
     }
     return 0;
 }
 
-@trusted("modulo by ta_nw, at least 2 once the helpers run (pv_setup)") fn pv_own_acct(g: u64) -> u64 {
+@total fn pv_own_acct(g: u64) -> u64 {
+    if ta_nw == 0 {
+        return 0;
+    }
     return g % ta_nw;
 }
 
-@trusted("modulo by ta_nw, at least 2 once the helpers run (pv_setup)") fn pv_own_big(b: u64, g: u64) -> u64 {
-    return (g + 16 * b) % ta_nw;
+@total fn pv_own_big(b: u64, g: u64) -> u64 {
+    if ta_nw == 0 {
+        return 0;
+    }
+    return wadd(g, wmul(16, b)) % ta_nw;
 }
 
 // Account record a's big index + 1 (0: not big).
@@ -924,11 +934,11 @@ var pv_crw: u64;
 
 // The reference entry of child x (big index * 16 + nibble, or PV_BIGCAP *
 // 16 + nibble: the account trie's) for block parity par.
-@trusted("offsets into the shared reference tables") fn pv_ref(par: u64, x: u64) -> u64 {
+@total fn pv_ref(par: u64, x: u64) -> u64 {
     if x / 16 < PV_BIGCAP {
-        return pv_shm + PV_BREF + PV_REF * (16 * PV_BIGCAP * par + x);
+        return wadd(pv_shm, wadd(PV_BREF, wmul(PV_REF, wadd(wmul(16 * PV_BIGCAP, par), x))));
     }
-    return pv_shm + PV_AREF + PV_REF * (16 * par + x % 16);
+    return wadd(pv_shm, wadd(PV_AREF, wmul(PV_REF, wadd(wmul(16, par), x % 16))));
 }
 
 // Child x's node in this process (see pv_ref).
