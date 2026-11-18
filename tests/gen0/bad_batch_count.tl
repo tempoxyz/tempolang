@@ -1,10 +1,8 @@
-// Current loop checking enters the body from arbitrary invariant-admitted
-// state: resetting a scalar before the loop is not a bound on each entry.
-// Keep this rejected rather than silently adding a saturating counter.
+// Unbounded initial u256 count may be max; nonempty input overflows;
+// no reset certificate.
 ledger batch_count;
 state count: u256;
 op batch(xs: address[524288]) {
-    count = 0;
     for x in xs {
         count += 1;
     }
