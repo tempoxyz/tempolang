@@ -7,8 +7,8 @@
 // then "CLASS <name> <n>" per class and "CASES <n> SAME <n> DIFF <n>".
 // Tempo forks (labels whose first word is Genesis or T<n>) count under
 // tempo-<class>: tl0 has no Tempo semantics yet. "logs"/"log" lines are
-// skipped unless argv has "logs" (tl0 counts LOG opcodes, the reference
-// counts surviving logs). With "all", every divergent line is printed
+// skipped unless argv has "logs"; pcvec enables it to compare receipt
+// survivors, including fee logs. With "all", every divergent line is printed
 // (still one count per case).
 
 var df_names: [u8; 512] = "validity|status|gas|accounts|nonce|balance|code|storage|logs|unsupported|shape|tempo-validity|tempo-status|tempo-gas|tempo-accounts|tempo-nonce|tempo-balance|tempo-code|tempo-storage|tempo-logs|tempo-unsupported|tempo-shape|";
