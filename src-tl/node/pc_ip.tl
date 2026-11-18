@@ -317,10 +317,10 @@ fn ip_fmt4(dst: u64, o: u64) -> u64 {
 }
 
 // {:x} of group v at dst: the bytes written.
-fn ip_fmt_hex(dst: u64, v: u64) -> u64 {
+@total @span(dst, 4) fn ip_fmt_hex(dst: u64, v: u64) -> u64 {
     let n = 0;
     let k = 0;
-    while k < 4 fuel 4 {
+    while k < 4 && n < 4 fuel 4 {
         let d = (v >> (12 - 4 * k)) & 15;
         if d != 0 || n > 0 || k == 3 {
             if d < 10 {
