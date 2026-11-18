@@ -1101,6 +1101,7 @@ node fresh create_compound_policy;
 node fresh set_receive_policy;
 node entry is_authorized_as metered returns auth_out;
 node entry token_policy_id metered returns view_out;
+node entry get_policy_id_counter metered returns view_out;
 node entry check_receive_policy metered returns view_out;
 node event create_policy = 0x718d87917f0c4cfd1263707ef0e77c656ed8d8bfaca06152bdb0b8094142ec27 (created_out, sender) view_out;
 node event create_policy = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (created_out, sender, admin);

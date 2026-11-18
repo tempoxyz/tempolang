@@ -1818,11 +1818,11 @@ fn np_t20_set_policy(tok: u64, caller20: u64, pid: u64) -> u64 {
         return r;
     }
     if pid >= 2 {
-        r = np_403_counter();
+        r = tlg_tip403_registry_do_get_policy_id_counter();
         if r != NP_OK {
             return r;
         }
-        if pid >= np_pid {
+        if pid >= tlg_tip403_registry_rd_view_out {
             return np_rev(E_INVALID_POLICY);
         }
     }

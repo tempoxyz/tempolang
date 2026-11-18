@@ -3657,6 +3657,27 @@ fn tlg_tip403_registry_do_token_policy_id(x0: u64) -> u64 {
     return tlg_tip403_registry_rev(e);
 }
 
+fn tlg_tip403_registry_do_get_policy_id_counter() -> u64 {
+    let a = tlg_tip403_registry_nw() + 128;
+    tlg_tip403_registry_m = 1;
+    tlg_tip403_registry_err = NP_OK;
+    tlg_tip403_registry_pl = 0;
+    tlg_tip403_registry_pd = 0;
+    let e = tlg_tip403_registry_get_policy_id_counter(a);
+    if e == 0 || tlg_tip403_registry_pd != 0 {
+        tlg_tip403_registry_pflush();
+    }
+    tlg_tip403_registry_pl = 0;
+    tlg_tip403_registry_pd = 0;
+    tlg_tip403_registry_m = 0;
+    tlg_tip403_registry_get(tlg_tip403_registry_nw() + 384, tlg_tip403_registry_S_view_out, a, a);
+    tlg_tip403_registry_rd_view_out = load64(tlg_tip403_registry_nw() + 384);
+    if tlg_tip403_registry_err != NP_OK {
+        return tlg_tip403_registry_err;
+    }
+    return tlg_tip403_registry_rev(e);
+}
+
 fn tlg_tip403_registry_do_check_receive_policy(x0: u64, x1: u64, x2: u64) -> u64 {
     let a = tlg_tip403_registry_nw() + 128;
     w_from_be(a, x0, 0, 20);
