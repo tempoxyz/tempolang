@@ -37,7 +37,10 @@ update path, not execution-metrics counters.
 
 TL means Tempolang. The core builds are the validator and `FIN=1` full-state
 follower. The [scorecard](../scorecard.txt) uses `@legacy` for unchecked
-function spans outside its checked subset; generated-marker functions are
+function spans outside its checked subset. `gen0` is the repository model-to-node
+Tempolang generator: it checks model obligations and emits source comments
+identifying generated functions. The ledger counts those comments only with the
+regeneration and model-check evidence described below. Generated-marker functions are
 classified by generated-source comments emitted by `gen0`, which alone are not proof. Here
 “generated/proven” means generated output accepted by the generation/proof gates.
 
@@ -260,7 +263,11 @@ prefix and the fetch candidate's 27-line extension: **202 lines / 174
 checked-class spans**, SHA256
 `36ed05e072937a8a465a832af83b881d0fee9ebe79f417ebb76a4a02cb3e5202`.
 Thus the current four-input launcher composition is **1820 physical lines /
-613 checked-class / 867 unchecked / 16 declared-trusted spans**. Its shared
+613 checked-class / 867 unchecked / 16 declared-trusted spans**. Relative to the
+earlier composed table, the additional 65 checked lines come from the three
+launcher cleanup/registry functions in Combined acceptance, not from the
+27-line shared-byte extension alone. These four port inputs exclude common
+runtime/compiler dependencies; the eight compiler inputs below include them. Its shared
 kernel is counted once across fetch and launcher in the CSV, not twice.
 `tests/launcher/build_contract_test.py` explicitly pins the new full-file hash;
 its assertion is retained. The recipe automatically hashes the extended input
@@ -570,7 +577,11 @@ launcher ABI stubs already described above. This is not whole-port proof.
 
 Core unchecked TL spans remain 62046 and generated/proven spans 6088. The global
 meter reports 103238 checked, 8967 declared-trusted and 183596 legacy function
-lines; its unchanged 34.9% floor passes. The scorecard and meter commands in the
+lines; its unchanged 34.9% floor passes. Before the three-function repair, the
+same combined tree had 103173 checked and 183661 legacy lines, with the same
+8967 trusted lines and 295801 total. Separate historical launcher-only totals
+above are a different composition, not the baseline for that 65-line move.
+The scorecard and meter commands in the
 preceding section rerun those source counts from the repository root.
 
 All 3998 tracked repository input hashes matched after the run; 202 observed process/start
