@@ -1,6 +1,7 @@
 # Planted bugs the oracle must catch (tests/oracle/run.sh). One per line:
 #   source|NAME|PROGRAM|TRACE|LINE|REPLACEMENT   the program with its first line
-#       LINE replaced (an empty REPLACEMENT leaves an empty line) diverges on
+#       LINE replaced exactly, including indentation (an empty REPLACEMENT leaves
+#       an empty line), diverges on
 #       TRACE (a non-tip20 trace: its first HEAD ops unless TL_HEAVY)
 #   native|NAME|PROGRAM|TRACE|OP|N               the N-th conditional jump of OP's
 #       native code flipped diverges on the native side only
@@ -31,8 +32,10 @@ source|fm-rebalance-strict-fm-balance|examples/fees.tl|fee_manager-T15-1|    req
 source|fm-rebalance-strict-max-out|examples/fees.tl|fee_manager-T15-1|    require amount_out <= MAX_REBALANCE_OUT else UnderOverflow;|    require amount_out < MAX_REBALANCE_OUT else UnderOverflow;
 source|fm-burn-no-reserved-check|examples/fees.tl|fee_manager-T15-1|    require !reserved_recipient[to] else AddressReserved;|
 source|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require policy_admin[policy_id] == sender else Unauthorized;|
-source|r-create-type-lt|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    require requested_type <= BLACKLIST else IncompatiblePolicyType;|    require requested_type < BLACKLIST else IncompatiblePolicyType;
-source|r-binding-no-set|examples/precompiles/tip403_registry.tl|tip403_registry-T15|    binding_is_set[token] = true;|
+source|r-create-type-lt|examples/precompiles/tip403_registry.tl|tip403_registry-T15|        require requested_type <= BLACKLIST else IncompatiblePolicyType;|        require requested_type < BLACKLIST else IncompatiblePolicyType;
+# Keep this canary on the single-token compatibility op used by the old trace;
+# the batch has a separate, deeper-indented assignment. Indentation is exact.
+source|r-binding-no-set|examples/precompiles/tip403_registry.tl|tip403_registry-T15|        binding_is_set[token] = true;|
 source|r-whitelist-no-remove|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|        policy_set[policy_id][account] = false;|
 source|r-admin-exists-gt|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {|    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id > FIRST_POLICY_ID {
 source|r-compound-next-id|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|        policy_id_counter = policy_id_counter + 1;|        policy_id_counter = policy_id_counter + 2;
@@ -175,7 +178,7 @@ native|zv-attested-jcc|examples/precompiles/zone_verifier.tl|zone_verifier-T15|v
 live|fm-post-tx-credits-payer|examples/fees.tl|-|        collected_fees[beneficiary][fee_token] += actual_spending;|        collected_fees[fee_payer][fee_token] += actual_spending;
 live|fm-burn-no-supply-debit|examples/fees.tl|-|    lp_supply[pool] -= liquidity;|
 live|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|-|    require policy_admin[policy_id] == sender else Unauthorized;|
-live|r-binding-no-set|examples/precompiles/tip403_registry.tl|-|    binding_is_set[token] = true;|
+live|r-binding-no-set|examples/precompiles/tip403_registry.tl|-|        binding_is_set[token] = true;|
 live|n-no-key-check|examples/precompiles/nonce.tl|-|    require nonce_key != 0 else InvalidNonceKey;|
 live|n-expiry-lt|examples/precompiles/nonce.tl|-|    require valid_before - block_timestamp <= MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;|    require valid_before - block_timestamp < MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;
 live|v-add-no-exists|examples/precompiles/validator_config.tl|-|    require registered[new_validator] == 0 else ValidatorAlreadyExists;|
