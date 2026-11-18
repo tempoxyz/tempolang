@@ -8,6 +8,11 @@
 var dpk_arena: [u8; 128];
 
 fn main() -> u64 {
+    // Linux piped core collectors can ignore RLIMIT_CORE=0. Suppress dump
+    // collection in this test process, not SIGILL or its observed status.
+    // PR_SET_DUMPABLE=4, PR_GET_DUMPABLE=3; fail closed if not applied.
+    if syscall6(157, 4, 0, 0, 0, 0, 0) != 0 { return 85; }
+    if syscall6(157, 3, 0, 0, 0, 0, 0) != 0 { return 86; }
     w_init();
     dx_heap = bufaddr(dpk_heap);
     read_all();

@@ -268,6 +268,13 @@ class Controls(unittest.TestCase):
         self.assertNotIn('raise SystemExit(3)', source)
         self.assertNotIn('os.kill(', source)
         self.assertNotIn('killpg(', source)
+        driver = (Path(__file__).parent / 'driver.tl').read_text()
+        set_guard = 'if syscall6(157, 4, 0, 0, 0, 0, 0) != 0 { return 85; }'
+        get_guard = 'if syscall6(157, 3, 0, 0, 0, 0, 0) != 0 { return 86; }'
+        self.assertLess(driver.index(set_guard), driver.index(get_guard))
+        self.assertLess(driver.index(get_guard), driver.index('    w_init();'))
+        self.assertEqual(driver.count('syscall6('), 2)
+
 
     def test_pinned_legacy_and_actual_production_binding(self):
         # Original function bytes, not a live node twin. Only the final blank

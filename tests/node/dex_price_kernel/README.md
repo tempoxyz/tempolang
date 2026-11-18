@@ -127,7 +127,10 @@ An external supervisor must enforce logical CPUs 0–3, 1,190 seconds of work
 within 1,200 seconds total, at most 9,000,000,000 anonymous-memory bytes, zero
 swap, at most 40,000,000,000 workspace logical/allocated bytes and at least
 4,000,000,000 free bytes. Preserve compiler/build wrapper settings and disable
-remote builds. Processes executing the expected SIGILL cases have core dumps disabled, a one-second timeout each and
+remote builds. Both test arms disable and verify Linux dumpability before
+arithmetic, because piped core collectors can ignore `RLIMIT_CORE=0`.
+The existing core-size limit remains in place. Expected SIGILL cases still
+require actual signal exits, a one-second timeout each and
 a shared 180-second budget. These limits are not implemented by `run.sh` alone.
 
 The November 18 integrated run described above cleaned up without TERM or KILL.
