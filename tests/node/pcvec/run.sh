@@ -17,10 +17,12 @@ cd "$ROOT"
 D=tests/node/pcvec
 TD=$(mktemp -d)
 trap 'rm -rf "$TD"' EXIT INT TERM
-TL0C=$ROOT/seed/tlc
+TL0C=${1:-$ROOT/seed/tlc}
+if [ $# -gt 0 ]; then shift; fi
+case $TL0C in /*) ;; *) TL0C=$ROOT/$TL0C ;; esac
+[ -x "$TL0C" ] || { echo "pcvec: no compiler at $TL0C" >&2; exit 2; }
 NODE=$ROOT bash tests/evm/diff_fee_build.sh "$TL0C" "$TD/sd" > /dev/null
 TL0C=$TL0C sh scripts/build0.sh -o "$TD/dcmp" $(bash tests/evm/files.sh src-tl/exec/drivers/diff.tl) > /dev/null
-shift 2> /dev/null || true
 if [ -n "${EVM_REF:-}" ]; then
   if [ $# -eq 0 ]; then set -- $(cd $D && ls *.txt | sed 's/\.txt$//'); fi
   for n in "$@"; do "$EVM_REF" < "$D/$n.txt" > "$D/$n.ref"; echo "recorded $n ($(grep -c '^case' "$D/$n.ref") cases)"; done
@@ -28,12 +30,28 @@ fi
 files=0; cases=0; diffs=0
 for f in $D/*.txt; do
   n=$(basename "$f" .txt)
-  r=$({ "$TD/sd" run < "$f"; echo ====; cat "$D/$n.ref"; } | "$TD/dcmp" || true)
+  # Keep subprocess exits visible: a pipeline would hide an sd crash behind
+  # the comparator's exit status. A truncated dump must not count as parity.
+  "$TD/sd" run < "$f" > "$TD/actual"
+  grep '^case ' "$f" > "$TD/labels"
+  grep '^case ' "$TD/actual" > "$TD/actual-labels"
+  grep '^case ' "$D/$n.ref" > "$TD/ref-labels"
+  cmp -s "$TD/labels" "$TD/actual-labels" || { echo "pcvec: incomplete/reordered native cases in $n" >&2; exit 1; }
+  cmp -s "$TD/labels" "$TD/ref-labels" || { echo "pcvec: incomplete/reordered reference cases in $n" >&2; exit 1; }
+  expected=$(grep -c '^case ' "$f")
+  [ "$(grep -c '^run$' "$f")" -eq "$expected" ] &&
+    [ "$(grep -c '^end$' "$TD/actual")" -eq "$expected" ] &&
+    [ "$(grep -c '^end$' "$D/$n.ref")" -eq "$expected" ] || {
+      echo "pcvec: missing case terminators in $n" >&2; exit 1;
+    }
+  { cat "$TD/actual"; echo ====; cat "$D/$n.ref"; } > "$TD/compare"
+  # diff.tl skips log/logs lines by default; parity includes surviving logs.
+  r=$("$TD/dcmp" logs < "$TD/compare")
   last=$(printf '%s\n' "$r" | tail -n 1)
   echo "$n: $last"
   case $last in
-    *" DIFF 0") ;;
-    *) printf '%s\n' "$r" | grep -v '^CASES' | head -20; diffs=$((diffs + 1)) ;;
+    "CASES $expected SAME $expected DIFF 0") ;;
+    *) printf '%s\n' "$r" | head -20; echo "pcvec: parity failed in $n" >&2; exit 1 ;;
   esac
   c=$(echo "$last" | sed -n 's/^CASES \([0-9]*\).*/\1/p')
   files=$((files + 1)); cases=$((cases + ${c:-0}))
