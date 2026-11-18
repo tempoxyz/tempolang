@@ -4558,7 +4558,7 @@ fn imp_px_stop() -> u64 {
 
 // 1 when a worker stopped short (under sender affinity a worker that
 // finished its own txs exits while others still run), or every worker
-// exited.
+// exited. Cross-block phase-1 barriers require every worker to stay live.
 fn imp_px_anydead() -> u64 {
     let w = 0;
     let live = 0;
@@ -4568,7 +4568,7 @@ fn imp_px_anydead() -> u64 {
         }
         w = w + 1;
     }
-    if imp_px_bad == 1 || live == 0 {
+    if imp_px_bad == 1 || live == 0 || (imp_px_on == 2 && live < imp_px_nk) {
         return 1;
     }
     return 0;
@@ -4796,6 +4796,10 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         }
         if chk == 1 && imp_px_on == 1 && imp_px_aff == 1 && imp_px_anydead() == 1 && imp_px_state(h) == 0 {
             imp_px_dall = 1;
+            break;
+        }
+        // A live owner may be waiting at the phase-1 barrier for a dead sibling.
+        if chk == 1 && imp_px_on == 2 && imp_px_state(h) == 0 && imp_px_anydead() == 1 {
             break;
         }
         if chk == 1 && imp_px_on == 2 && load64(h + 24) != 0 && load64(h + 24) <= imp_px_nk {
