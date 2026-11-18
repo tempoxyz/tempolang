@@ -11,11 +11,7 @@ if name == 'node-follow':
     name = 'follower'
 args = sys.argv[1:]
 statepath = root / 'state.json'
-state = json.loads(statepath.read_text()) if statepath.exists() else {}
 config = json.loads((root / 'case.json').read_text())
-
-def save():
-    statepath.write_text(json.dumps(state))
 
 def log(kind, **values):
     # Actual parent env wrappers must be retained, not synthesized by the test.
@@ -41,9 +37,12 @@ elif name == 'fetch':
     print('B ' + args[1])
     sys.exit(config.get('fetch_status', 0))
 elif name == 'follower':
+    # Only followers use state, and each fixture runs them sequentially. Other
+    # helpers run concurrently and must not read while this file is truncated.
+    state = json.loads(statepath.read_text()) if statepath.exists() else {}
     i = state.get('followers', 0)
     state['followers'] = i + 1
-    save()
+    statepath.write_text(json.dumps(state))
     stream = sys.stdin.buffer.read()
     (root / ('stream-' + str(i))).write_bytes(stream)
     log('follower', argv=args)

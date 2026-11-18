@@ -7,6 +7,7 @@ C=$1; OUT=$2
 case "$C:$OUT" in /*:/*) ;; *) echo 'absolute compiler/output paths required' >&2; exit 64;; esac
 R=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 cd "$R"
+python3 -B tests/mixnet/follow/test_fake_state.py
 mkdir -p "$OUT"
 S='src-tl/rt.tl src-tl/sys.tl src-tl/fetch_live/bytes.tl src-tl/mixnet_follow/checked.tl'
 P="$S src-tl/mixnet_follow/process.tl src-tl/mixnet_follow/follow.tl src-tl/drivers/mixnet_follow.tl"
