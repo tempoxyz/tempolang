@@ -1972,6 +1972,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_load_be32` | passes the 32-byte cell d and the 32 bytes at p |
 | `src-tl/exec/word.tl` | `w_store_be32` | passes the 32 bytes at p and the 32-byte cell a |
 | `src-tl/exec/word.tl` | `w_from_be` | passes buf[off..off+n], n <= 32, and the 32-byte cell d |
+| `src-tl/launcher/linux.tl` | `lp_age_dupfd_abi` | Linux x86-64 fcntl syscall 72, F_DUPFD_CLOEXEC 1030, minimum fd 3; scalar arguments and raw kernel result |
+| `src-tl/launcher/linux.tl` | `lp_age_default` | sigaction x86-64 32-byte kernel layout, static zero default action, 8-byte signal set |
+| `src-tl/launcher/linux.tl` | `lp_age_waitid_abi` | Linux x86-64 waitid syscall 247, P_PID 1, options 16777221; kernel writes fixed static 128-byte lpa_info, si_pid is 32 bits at offset 16; raw result |
+| `src-tl/launcher/linux.tl` | `lp_age_kill_abi` | Linux x86-64 kill syscall 62; scalar signed pid or negative process-group target and signal, raw kernel result |
 | `src-tl/lib/cap.tl` | `cap_key_ld` | raw load of the caller's n-word key array; @pre keeps s below n |
 | `src-tl/lib/cap.tl` | `cap_key_st` | raw store into the caller's n-word key array; @pre keeps s below n |
 | `src-tl/lib/json.tl` | `js_ewrite` | raw write(2) of js_msg[0..n] to stderr, n <= 64 |
