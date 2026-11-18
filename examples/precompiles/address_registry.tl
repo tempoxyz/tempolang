@@ -142,6 +142,8 @@ op is_implicitly_approved(addr: address) {
 // metered storage, its address's externs from pc_reg.tl's np_reg_decode.
 node account np_a_fdc0;
 node slot master = 0 field 12 20;
+// Internal readers take a numeric master id and an out20 pointer, not ABI bytes4.
+node read master;
 node input valid_master;
 node input pow_ok;
 node input master_id_of;

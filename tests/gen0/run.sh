@@ -55,4 +55,6 @@ for b in "$D"/bad_*.tl; do
     echo "PASS gen0 rejects $(basename "$b")"
   fi
 done
+# Reuse the typed-read gate, including both native error-status checks.
+TL0C="$TL0C" GEN0_BASELINE="${GEN0_BASELINE:-}" sh "$D/typed_read.sh" || fail=1
 exit $fail

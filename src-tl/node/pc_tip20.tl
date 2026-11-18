@@ -141,7 +141,7 @@ fn np_t20_recipient(to20: u64) -> u64 {
     if gas_tempo >= Fork.T3 && np_is_virtual(to20) {
         np_rv_m_once();
         hd_copy(np_rv_v, to20, 20);
-        let r = np_reg_master(np_rv_v, np_rv_m);
+        let r = tlg_address_registry_read_master(np_be(np_rv_v, 4), np_rv_m);
         if r != NP_OK {
             return r;
         }
