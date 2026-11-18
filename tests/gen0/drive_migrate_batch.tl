@@ -241,6 +241,36 @@ fn main() -> u64 {
     t_reset(a, b); t_gl_fail = 1;
     t_want(560, t_call(2, a, b, b, b, b), T_IO_ERROR);
     t_want(561, t_nt, 4); t_want(562, t_code_calls, 1);
+    // Exact dirty-padding setter counterexample: old binding word is
+    // (1 << 72) | (1 << 64) | 1. Setting policy zero must leave ONLY
+    // (1 << 64), not preserve the reserved bit72. Legacy remains intact.
+    // Keep this separate and last: all migration trace checks above are
+    // unchanged, and this setter has no eligibility/code/account reads.
+    t_reset(a, b);
+    hd_zero(t_binding(a), 32);
+    store8(t_binding(a) + 22, 1);
+    store8(t_binding(a) + 23, 1);
+    store8(t_binding(a) + 31, 1);
+    t_want(600, tlm_do_set_policy(a, 0), NP_OK);
+    t_want(601, t_code_calls, 0);
+    t_want(602, t_factory_calls, 0);
+    t_want(603, t_sl, 0);
+    t_want(604, t_ss, 1);
+    t_want(605, t_gl, 1);
+    t_want(606, t_nt, 2);
+    t_step(607, 0, 3, 0x40, 0x51);
+    t_step(610, 1, 2, 0x40, 0x51);
+    i = 0;
+    while i < 32 fuel 32 {
+        let want = 0;
+        if i == 23 { want = 1; }
+        t_want(620 + i, load8(t_binding(a) + i), want);
+        want = 128 + i;
+        if i >= 4 && i < 11 { want = 0; }
+        if i == 11 { want = 42; }
+        t_want(660 + i, load8(t_storage(a, 7) + i), want);
+        i = i + 1;
+    }
     exit(t_fail);
     return t_fail;
 }

@@ -706,6 +706,9 @@ op migrate_transfer_policy_id(sender: address, token: address) {
 op set_token_transfer_policy(token: address, policy_id: u64) {
     binding_policy_id[token] = policy_id;
     binding_is_set[token] = true;
+    // The reference stores a whole TokenTransferPolicy struct, zeroing
+    // unused bytes from T4. It does NOT delete the token's legacy field.
+    binding_reserved[token] = 0;
 }
 
 // TIP20Token::transfer_policy_id: from T9 the registry's binding when set,

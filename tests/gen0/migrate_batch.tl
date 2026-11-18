@@ -25,6 +25,14 @@ op migrate(sender: address, tokens: address[524288]) {
     }
 }
 
+// The token's setter also stores the WHOLE registry binding word. Unlike
+// migration, it must leave the token's legacy policy field untouched.
+op set_policy(token: address, policy_id: u64) {
+    policy[token] = policy_id;
+    bound[token] = true;
+    reserved[token] = 0;
+}
+
 node account t_acct;
 node input factory host t_factory metered;
 node slot legacy = 7 field 4 8 account mut;
@@ -32,5 +40,6 @@ node slot policy = 4 field 24 8;
 node slot bound = 4 field 23 1;
 node slot reserved = 4 field 0 23;
 node ghost count;
+node entry set_policy metered;
 node abi_group migrate_batch;
 node abi migrate = 0xa783dc99 caller sender mut returns count;

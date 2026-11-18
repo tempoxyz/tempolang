@@ -131,6 +131,8 @@ pub const TIP403_REGISTRY: Table = Table {
         ("recv_recovery_address", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("binding_policy_id", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("binding_is_set", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("binding_reserved", StateKind::Map1, [Ty::Address, Ty::U256], false),
+        ("legacy_transfer_policy_id", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("auth_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
         ("view_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
         ("admin_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
@@ -138,7 +140,7 @@ pub const TIP403_REGISTRY: Table = Table {
         ("is_virtual", StateKind::Map1, [Ty::Address, Ty::U256], true),
         ("invalid_recovery_authority", StateKind::Map1, [Ty::Address, Ty::U256], true),
         ("factory_is_tip20", StateKind::Map1, [Ty::Address, Ty::U256], true),
-        ("legacy_transfer_policy_id", StateKind::Map1, [Ty::Address, Ty::U256], true),
+        ("migration_is_tip20", StateKind::Map1, [Ty::Address, Ty::U256], true),
     ],
     ops: &[
         ("create_policy", &[Ty::Address, Ty::Address, Ty::U256]),
@@ -148,6 +150,10 @@ pub const TIP403_REGISTRY: Table = Table {
         ("modify_policy_whitelist", &[Ty::Address, Ty::U64, Ty::Address, Ty::U256]),
         ("modify_policy_blacklist", &[Ty::Address, Ty::U64, Ty::Address, Ty::U256]),
         ("set_receive_policy", &[Ty::Address, Ty::U64, Ty::U64, Ty::Address]),
+        // The final Address is the array's first element; all trailing
+        // OP words are its remaining elements (replay.tl's encoding).
+        // This existing shape cannot encode an empty array.
+        ("migrate_transfer_policy_ids", &[Ty::Address, Ty::Address]),
         ("migrate_transfer_policy_id", &[Ty::Address, Ty::Address]),
         ("set_token_transfer_policy", &[Ty::Address, Ty::U64]),
         ("token_policy_id", &[Ty::Address]),
