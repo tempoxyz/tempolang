@@ -70,8 +70,8 @@ def main():
     invoke(["timeout", "-k", "10", "300", "sh", "scripts/node-follow/build.sh",
             "tests/crypto/tlc.sh", str(out / "native")], build_env, out, "build")
     invoke(["timeout", "-k", "5", "30", str(out / "native")], env, out, "run")
-    (out / "want").write_bytes(b"38 0\n")
-    need((out / "run.out").read_bytes() == b"38 0\n", "expected exactly 38 assertions, zero failures")
+    (out / "want").write_bytes(b"TXG 0 0 0\nTXG 0 0 0\n38 0\n")
+    need((out / "run.out").read_bytes() == b"TXG 0 0 0\nTXG 0 0 0\n38 0\n", "expected two accepted-record diagnostics then exactly 38 assertions, zero failures")
     print(SUCCESS)
 
 
