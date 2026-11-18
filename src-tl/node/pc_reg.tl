@@ -19,36 +19,6 @@
 
 const RG_E_UNREG = 0xda56842c;          // VirtualAddressUnregistered()
 
-var rg_inited: u64;
-var rg_b: u64;           // scratch words rg_b + 32k, k < 8
-
-@once fn rg_init() -> u64 {
-    if rg_inited == 1 {
-        return 0;
-    }
-    rg_inited = 1;
-    rg_b = nd_alloc(32 * 8);
-    return 0;
-}
-
-@trusted("word k of rg_b, its init: nd_alloc(32 * 8); k <= 5; before the init rg_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 5) fn rg_w(k: u64) -> u64 {
-    return rg_b + 32 * k;
-}
-
-// get_master(id4): the registered master into out20 (zero when none).
-fn np_reg_master(id4: u64, out20: u64) -> u64 {
-    rg_init();
-    let k = rg_w(0);
-    let v = rg_w(1);
-    hd_map(k, id4, 4, 0);
-    let r = np_sload(np_a_fdc0, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    hd_copy(out20, v + 12, 20);
-    return NP_OK;
-}
-
 // The registration's externs, computed on the host from its arguments at a
 // (sender, salt): valid_master is TempoAddressExt::is_valid_master (not
 // zero, virtual or a TIP-20 address); pow_ok and master_id_of are the

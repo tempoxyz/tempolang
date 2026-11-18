@@ -378,6 +378,22 @@ fn tlg_address_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     return hd_sstore(np_a_fdc0, sl, sl + 32);
 }
 
+// The numeric u64 key x0, read metered into out20 only on success.
+fn tlg_address_registry_read_master(x0: u64, out20: u64) -> u64 {
+    let a = tlg_address_registry_nw() + 128;
+    lr_set(a, x0, 0, 0, 0);
+    tlg_address_registry_m = 1;
+    tlg_address_registry_err = NP_OK;
+    tlg_address_registry_get(a + 32, tlg_address_registry_S_master, a, a);
+    tlg_address_registry_m = 0;
+    if tlg_address_registry_err != NP_OK {
+        return tlg_address_registry_err;
+    }
+    w_to_be(a + 64, 0, a + 32);
+    hd_copy(out20, a + 76, 20);
+    return tlg_address_registry_err;
+}
+
 // The precompile's call: input inp[0..n].
 fn tlg_address_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));

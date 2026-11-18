@@ -30,8 +30,8 @@ code is tested against it.
   exec/, not to the rest of the node (docs/ARCHITECTURE.md).
 - **Checks on by default (in progress)**: tl0c checks every function as
   `@total` (trap sites proven unreachable) unless it is `@trusted("reason")`
-  or its file still carries the transitional `@legacy;` marker. Today 1.4%
-  of src-tl function lines are checked and 98.4% are legacy; tl-ledger and
+  or its file still carries the transitional `@legacy;` marker. Today 34.9%
+  of src-tl function lines are checked and 62.1% are legacy; tl-ledger and
   tl0 are still two languages. `scripts/meter.sh` measures it and CI holds
   the ratchet (docs/ARCHITECTURE.md, "Checks on by default").
 - **tl0 sum types**: enums, exhaustive `match` and enum-indexed string tables

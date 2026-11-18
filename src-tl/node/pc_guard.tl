@@ -209,7 +209,7 @@ fn gd_resolve() -> u64 {
     let recv = gd_recv;
     hd_zero(recv, 32);
     if gas_tempo >= Fork.T3 && np_is_virtual(gd_rc + 140) {
-        r = np_reg_master(gd_rc + 140, recv + 12);
+        r = tlg_address_registry_read_master(np_be(gd_rc + 140, 4), recv + 12);
         if r == NP_OOG {
             // resolve_recipient(..).map_err(|_| invalid_claim_address()):
             // running out of gas at the registry read is a revert too,
