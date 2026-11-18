@@ -198,3 +198,34 @@ fn dp_fee_logs() -> u64 {
     }
     return df_hd_fee_log();
 }
+
+// The same actual fields and order as handler.tl's hd_logs_build, copied
+// from its initialized fixed-size buffers; no reference-derived log data.
+@trusted("handler.tl is not checked yet: hd_init allocates the 20/32/20/20/32-byte fee buffers; hd_logs_build reads these same fields when hd_fee_log == 1; destination is 124 bytes") @span(dst, 124) fn df_hd_fee_fields(dst: u64) -> u64 {
+    hd_copy(dst, hd_fee_token, 20);
+    hd_copy(dst + 20, hd_topic, 32);
+    hd_copy(dst + 52, hd_fee_payer, 20);
+    hd_copy(dst + 72, hd_a_fm, 20);
+    hd_copy(dst + 92, hd_fee_amt, 32);
+    return 0;
+}
+
+fn dp_fee_dump_logs() -> u64 {
+    if dp_fee_logs() == 0 {
+        return 0;
+    }
+    let f = ex_alloc(124);
+    df_hd_fee_fields(f);
+    put_s('l', 'o', 'g', ' ');
+    dp_log_hex(f, 20);
+    put(' ');
+    dp_log_hex(f + 20, 32);
+    put(' ');
+    dp_log_address_topic(f + 52);
+    put(' ');
+    dp_log_address_topic(f + 72);
+    put_s(' ', ':', ' ', 0);
+    dp_log_hex(f + 92, 32);
+    put('\n');
+    return 0;
+}

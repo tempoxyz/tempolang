@@ -6,6 +6,7 @@
 // state); dp_exec runs it on the tl0 EVM and prints the canonical dump:
 //   case <label..>
 //   invalid | unsupported <n> | status <0|1|2> / gas <dec> / logs <dec>
+//   log <addr40> <topic64..> : <data hex>             (receipt order)
 //   acct <addr40> <nonce dec> <balance 0x> <codehash64>   (live, address order)
 //   slot <addr40> <key 0x> <value 0x>                     (non-zero, key order)
 //   end
@@ -155,6 +156,78 @@ fn dp_put_addr(w: u64) -> u64 {
         put(' ');
     }
     return 0;
+}
+
+// Receipt logs use logs.tl's journal-synchronized survivors, not ev_logs
+// (the number of LOG opcodes attempted, including reverted ones). tx_run
+// syncs before sx_tx_end clears the journal; do not sync again after it.
+// These span bridges follow blocktest.tl's receipt reader: the existing
+// lg_* pointer accessors do not expose their record spans to the checker.
+@trusted("logs.tl's lg_addr: lg_head reserved the complete record; k < lg_count() checked, address is its 20 bytes at +24") @span(return, 20) fn dp_lgaddr(k: u64) -> u64 {
+    if k >= lg_count() { rt_fatal(99); return 0; }
+    return lg_addr(k);
+}
+
+@trusted("logs.tl's lg_topic: lg_head reserved the complete record and its 32-byte topics; k < lg_count() and t < lg_ntop(k) checked") @span(return, 32) fn dp_lgtopic(k: u64, t: u64) -> u64 {
+    if k >= lg_count() || k > LG_MAX { rt_fatal(99); return 0; }
+    if t >= lg_ntop(k) { rt_fatal(99); return 0; }
+    return lg_topic(k, t);
+}
+
+@trusted("logs.tl's lg_data: lg_head reserved the complete record and lg_dlen(k) data bytes after its topics; live k and matching positive length checked") @span(return, n) fn dp_lgdata(k: u64, n: u64) -> u64 {
+    if k >= lg_count() || k > LG_MAX { rt_fatal(99); return 0; }
+    if n == 0 || n != lg_dlen(k) { rt_fatal(99); return 0; }
+    let d = lg_data(k);
+    if d >= 140737488355328 { rt_fatal(99); return 0; }
+    return d;
+}
+
+// Protocol hex has no 0x prefix (unlike input byte strings).
+@span(buf, n) fn dp_log_hex(buf: u64, n: u64) -> u64 {
+    if n > LG_HEAP { rt_fatal(99); return 0; }
+    let i = 0;
+    while i < n fuel LG_HEAP {
+        dp_put_byte(span_ld8(buf, n, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+@span(a, 20) fn dp_log_address_topic(a: u64) -> u64 {
+    let i = 0;
+    while i < 24 fuel 24 {
+        put('0');
+        i = i + 1;
+    }
+    return dp_log_hex(a, 20);
+}
+
+fn dp_dump_logs() -> u64 {
+    let n = lg_count();
+    if n > LG_MAX { rt_fatal(99); return 0; }
+    let k = 0;
+    while k < n fuel LG_MAX {
+        put_s('l', 'o', 'g', ' ');
+        dp_log_hex(dp_lgaddr(k), 20);
+        let nt = lg_ntop(k);
+        if nt > 4 { rt_fatal(99); return 0; }
+        let t = 0;
+        while t < nt fuel 4 {
+            put(' ');
+            dp_log_hex(dp_lgtopic(k, t), 32);
+            t = t + 1;
+        }
+        put_s(' ', ':', ' ', 0);
+        let dl = lg_dlen(k);
+        if dl != 0 {
+            dp_log_hex(dp_lgdata(k, dl), dl);
+        }
+        put('\n');
+        k = k + 1;
+    }
+    // handler.tl's hd_logs_build appends the actual settled fee Transfer
+    // after these logs, including when the transaction itself reverted.
+    return dp_fee_dump_logs();
 }
 
 // ---- protocol emitter (GeneralStateTests JSON -> protocol) ----
@@ -925,6 +998,7 @@ fn dp_run() -> u64 {
     tx_set_fork(dp_fork);
     tx_set_tempo(dp_tempo);
     evm_unsupported = 0;
+    lg_reset();
     // fee hook (drivers/diff_fee.tl: node handler.tl's fee payer and token;
     // drivers/diff_nofee.tl: nothing); non-zero = the tx is invalid
     let r = dp_fee_before();
@@ -961,8 +1035,9 @@ fn dp_run() -> u64 {
         put('\n');
         put_s('l', 'o', 'g', 's');
         put(' ');
-        put_num(wadd(ev_logs, dp_fee_logs()));
+        put_num(wadd(lg_count(), dp_fee_logs()));
         put('\n');
+        dp_dump_logs();
     }
     dp_dump_state();
     flush();
