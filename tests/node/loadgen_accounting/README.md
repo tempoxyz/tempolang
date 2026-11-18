@@ -1,7 +1,9 @@
 # Loadgen application-write accounting regression
 
-Status: harness prepared; native/compiler/network execution is **not validated**.
-Run the native commands below only after separate, explicit root authorization.
+Validation: all five native cases passed at `ed1863c2fe67ffa6988af2c3953df70af1bd0fca`
+with the foundation seed, both for this raw driver and an externally clock-started
+driver. This is accounting correctness evidence, not a throughput result.
+Run the commands below only in an authorized build/test environment.
 Here “root” means the supervising task agent, not the OS superuser. Loadgen is
 `src-tl/drivers/loadgen.tl`, the pre-signed transaction HTTP blaster. This test
 never signs transactions or contacts a blockchain node.
@@ -65,9 +67,9 @@ controls belong to separately maintained
 `tests/node/loadgen_accounting/static_controls.py`, not this parser test;
 neither kind of synthetic control proves native instrumentation.
 
-## Future native commands — authorization required
+## Native commands — authorization required
 
-These are commands to run later, not evidence that they have run. `TLC` names an
+The commands below reproduce the raw-driver suite. `TLC` names an
 executable bootstrap compiler: running it with `build0` reads concatenated
 TempoLang source on standard input and writes an ELF executable on standard
 output. `tests/crypto/tlc.sh` adapts file arguments to that interface; `TL0C`
