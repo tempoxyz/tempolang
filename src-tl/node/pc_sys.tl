@@ -871,22 +871,6 @@ fn np_arg_bool_ok(inp: u64, i: u64) -> u64 {
     return hd_iszero(np_arg(inp, i), 31) && load8(wadd(np_arg(inp, i), 31)) <= 1;
 }
 
-// policy_id_counter (max 2) into np_pid; k32 scratch gets slot 0.
-fn np_403_counter() -> u64 {
-    let k = np_pb(55);
-    np_u64_32(k, 0);
-    let v = np_pb(56);
-    let r = np_sload(np_a_403, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    np_pid = np_be(v + 24, 8);
-    if np_pid < 2 {
-        np_pid = 2;
-    }
-    return NP_OK;
-}
-
 // policy_records[pid].base slot into k32.
 fn np_403_base_slot(k32: u64, pid: u64) -> u64 {
     let kb = np_pb(43);
