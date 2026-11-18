@@ -67,6 +67,42 @@ var lg_mid: [u8; 64] = ",\"method\":\"eth_sendRawTransaction\",\"params\":[\"";
 var lg_cl: [u8; 24] = "content-length:";
 var lg_k: [u8; 96] = "sent\0ok\0err\0batches\0ms\0offered\0acked\0wait_ms\0wait_max\0short\0";
 
+// write-accounting: begin
+// Final T additions only: positive socket write(2) returns, NOT physical
+// wire packets/bytes, delivered requests, unique hashes or server admissions.
+// wr_bytes includes HTTP headers/body and repeated prefixes; wr_calls counts
+// positive syscall returns, not requests. wr_reqs/wr_txs count a request/calls
+// only after its complete write. An error/zero return resets the current
+// attempt: wr_retry0 when k==0, wr_retryp/wr_pbytes for its incomplete prefix.
+// wr_rreqs/wr_rtxs are completed requests/calls with ANY retry;
+// wr_preqs/wr_ptxs are the subset fully resent after a partial-prefix retry.
+// A zero-byte failed attempt adds no bytes, completed request or resend.
+// New sums saturate at u64 max; wr_sat=1 makes their exactness unusable.
+const LG_WCN = 11;
+var lg_wc: [u64; 11];
+var lg_wsat: u64;
+// Scratch flags: lg_write is synchronous/non-reentrant in this single thread.
+// Globals avoid adding live locals to the legacy driver's write loop.
+var lg_wretry: u64;
+var lg_wpartial: u64;
+var lg_wkeys: [u8; 128] = "wr_bytes\0wr_calls\0wr_reqs\0wr_txs\0wr_retry0\0wr_retryp\0wr_pbytes\0wr_rreqs\0wr_rtxs\0wr_preqs\0wr_ptxs\0wr_sat\0";
+
+@total fn lg_wadd(i: u64, n: u64) -> u64 {
+    if i >= LG_WCN {
+        lg_wsat = 1;
+        return 0;
+    }
+    let v = lg_wc[i];
+    if n > 0xffffffffffffffff - v {
+        lg_wc[i] = 0xffffffffffffffff;
+        lg_wsat = 1;
+    } else {
+        lg_wc[i] = v + n;
+    }
+    return 0;
+}
+
+// write-accounting: end
 @total fn lg_bad(r: u64) -> u64 {
     return r >= 0xfffffffffffff000;
 }
@@ -350,6 +386,10 @@ fn lg_lose(c: u64) -> u64 {
 // once more on a new one. Returns the requests lost.
 fn lg_write(c: u64, b: u64) -> u64 {
     let lost = 0;
+    // write-accounting: begin
+    lg_wretry = 0;
+    lg_wpartial = 0;
+    // write-accounting: end
     if lg_fd[c] == 0 {
         lg_fd[c] = lg_connect(c) + 1;
     }
@@ -359,13 +399,43 @@ fn lg_write(c: u64, b: u64) -> u64 {
     while k < n fuel 1073741824 {
         let r = syscall6(1, lg_fd[c] - 1, p + k, n - k, 0, 0, 0);
         if lg_bad(r) || r == 0 {
+            // write-accounting: begin
+            lg_wretry = 1;
+            if k == 0 {
+                lg_wadd(4, 1);
+            } else {
+                lg_wadd(5, 1);
+                lg_wadd(6, k);
+                lg_wpartial = 1;
+            }
+            // write-accounting: end
             lost = lost + lg_lose(c);
             lg_fd[c] = lg_connect(c) + 1;
             k = 0;
         } else {
+            // write-accounting: begin
+            // Linux write returned r>0; only this branch accepts bytes.
+            lg_wadd(0, r);
+            lg_wadd(1, 1);
+            // write-accounting: end
             k = k + r;
         }
     }
+    // write-accounting: begin
+    // Do not assume loop exit proves completion (including its fuel bound).
+    if n > 0 && k == n {
+        lg_wadd(2, 1);
+        lg_wadd(3, load64(lg_rk + b * 8));
+        if lg_wretry != 0 {
+            lg_wadd(7, 1);
+            lg_wadd(8, load64(lg_rk + b * 8));
+        }
+        if lg_wpartial != 0 {
+            lg_wadd(9, 1);
+            lg_wadd(10, load64(lg_rk + b * 8));
+        }
+    }
+    // write-accounting: end
     lg_fifo[c * LG_QD + (lg_qh[c] + lg_q[c]) % LG_QD] = b;
     lg_ft[c * LG_QD + (lg_qh[c] + lg_q[c]) % LG_QD] = lg_now();
     lg_q[c] = lg_q[c] + 1;
@@ -552,6 +622,25 @@ fn lg_kv(k: u64, v: u64) -> u64 {
     return 0;
 }
 
+// write-accounting: begin
+fn lg_wreport() -> u64 {
+    let k = bufaddr(lg_wkeys);
+    lg_kv(k + 0, lg_wc[0]);
+    lg_kv(k + 9, lg_wc[1]);
+    lg_kv(k + 18, lg_wc[2]);
+    lg_kv(k + 26, lg_wc[3]);
+    lg_kv(k + 33, lg_wc[4]);
+    lg_kv(k + 43, lg_wc[5]);
+    lg_kv(k + 53, lg_wc[6]);
+    lg_kv(k + 63, lg_wc[7]);
+    lg_kv(k + 72, lg_wc[8]);
+    lg_kv(k + 80, lg_wc[9]);
+    lg_kv(k + 89, lg_wc[10]);
+    lg_kv(k + 97, lg_wsat);
+    return 0;
+}
+
+// write-accounting: end
 fn lg_line(t: u64) -> u64 {
     let kk = bufaddr(lg_k);
     put('B');
@@ -700,6 +789,9 @@ fn main() -> u64 {
     } else {
         lg_kv(kk + 54, 0);
     }
+    // write-accounting: begin
+    lg_wreport();
+    // write-accounting: end
     put(10);
     flush();
     return 0;
