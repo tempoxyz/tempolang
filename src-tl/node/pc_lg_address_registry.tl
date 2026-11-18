@@ -30,6 +30,8 @@ const tlg_address_registry_C_DEX = 2;
 const tlg_address_registry_C_RESERVE = 3;
 const tlg_address_registry_N_OPS = 7;
 
+var tlg_address_registry_aj: [u64; 12];
+var tlg_address_registry_an: [u64; 12];
 fn tlg_address_registry_register_virtual_master(a: u64) -> u64 {
     let w = tlg_address_registry_ws();
     let c = 0;

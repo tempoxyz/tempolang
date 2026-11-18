@@ -19,6 +19,8 @@ const tlg_tip20_core_O_transfer_from = 4;
 const tlg_tip20_core_O_set_supply_cap = 5;
 const tlg_tip20_core_N_OPS = 6;
 
+var tlg_tip20_core_aj: [u64; 12];
+var tlg_tip20_core_an: [u64; 12];
 fn tlg_tip20_core_transfer(a: u64) -> u64 {
     let w = tlg_tip20_core_ws();
     let c = 0;

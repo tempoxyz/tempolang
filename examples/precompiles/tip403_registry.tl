@@ -125,6 +125,8 @@ extern pre_t6: bool;
 extern pre_t9: bool;
 
 invariant counter_bound: policy_id_counter <= 18446744073709551615;
+// A created id is a u64 policy id (create_policy_with_accounts keys policy_set by it).
+invariant created_fit: created_out <= 18446744073709551615;
 // A compound policy's sub-policy ids are u64 policy ids (create_compound_policy
 // takes them as u64), so each keys the u64 maps.
 invariant sender_fit[p: u64]: compound_sender[p] <= 18446744073709551615;
@@ -179,20 +181,42 @@ op create_policy(sender: address, admin: address, requested_type: u256) {
     }
 }
 
-op create_policy_with_accounts(sender: address, admin: address, requested_type: u256, account: address) {
-    require requested_type <= BLACKLIST else IncompatiblePolicyType;
-    require !is_virtual[account] else VirtualAddressNotAllowed;
+op create_policy_with_accounts(sender: address, admin: address, requested_type: u256, accounts: address[524288]) rollback {
+    if !pre_t2 {
+        require requested_type <= BLACKLIST else IncompatiblePolicyType;
+    }
+    for a in accounts {
+        require !is_virtual[a] else VirtualAddressNotAllowed;
+    }
     if policy_id_counter < FIRST_POLICY_ID {
-        policy_type[FIRST_POLICY_ID] = requested_type;
+        created_out = FIRST_POLICY_ID;
+        if requested_type <= BLACKLIST {
+            view_out = requested_type;
+            policy_type[FIRST_POLICY_ID] = requested_type;
+        } else {
+            view_out = 255;
+            policy_type[FIRST_POLICY_ID] = 255;
+        }
         policy_admin[FIRST_POLICY_ID] = admin;
-        policy_set[FIRST_POLICY_ID][account] = true;
         policy_id_counter = 3;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
-        policy_type[policy_id_counter] = requested_type;
+        created_out = policy_id_counter;
+        if requested_type <= BLACKLIST {
+            view_out = requested_type;
+            policy_type[policy_id_counter] = requested_type;
+        } else {
+            view_out = 255;
+            policy_type[policy_id_counter] = 255;
+        }
         policy_admin[policy_id_counter] = admin;
-        policy_set[policy_id_counter][account] = true;
-        policy_id_counter += 1;
+        policy_id_counter = policy_id_counter + 1;
+    }
+    for account in accounts {
+        // never fails (the loop above): the members guard's fact here
+        require !is_virtual[account] else VirtualAddressNotAllowed;
+        policy_set[created_out][account] = true;
+        require requested_type <= BLACKLIST else IncompatiblePolicyType;
     }
 }
 
@@ -1012,7 +1036,7 @@ node slot recv_recovery_mode = 3 field 12 1;
 node slot recv_recovery_address = 3 word 1 field 12 20;
 node slot binding_policy_id = 4 field 24 8;
 node slot binding_is_set = 4 field 23 1;
-node input is_virtual;
+node input is_virtual host np_403_virtual;
 node input invalid_recovery_authority;
 node input factory_is_tip20;
 node slot legacy_transfer_policy_id = 7 field 4 8 account;
@@ -1030,6 +1054,10 @@ node entry token_policy_id metered returns view_out;
 node entry check_receive_policy metered returns view_out;
 node event create_policy = 0x718d87917f0c4cfd1263707ef0e77c656ed8d8bfaca06152bdb0b8094142ec27 (created_out, sender) view_out;
 node event create_policy = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (created_out, sender, admin);
+node event create_policy_with_accounts = 0xb15f514df899cf1b4ef0dc78f930c10d98883756fa3a1a8853a98132e7f4c5a6 (created_out, sender, accounts) 1 each accounts when requested_type 0;
+node event create_policy_with_accounts = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (created_out, sender, accounts) 1 each accounts when requested_type 1;
+node event create_policy_with_accounts = 0x718d87917f0c4cfd1263707ef0e77c656ed8d8bfaca06152bdb0b8094142ec27 (created_out, sender) view_out;
+node event create_policy_with_accounts = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (created_out, sender, admin);
 node event set_policy_admin = 0x98925cfb1bc09c5b43dd0dd56d3d95aa04fb3300927580cc588c3f5dd58c15e1 (policy_id, sender, admin);
 node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756fa3a1a8853a98132e7f4c5a6 (policy_id, sender, account) allowed;
 node event modify_policy_blacklist = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (policy_id, sender, account) restricted;
@@ -1037,13 +1065,14 @@ node event create_compound_policy = 0x6e054cdd4e9405e97868ec27e55ca41ee66a481d8c
 node event set_receive_policy = 0xf0d46e7e04f2bf4cc56ea683299f4145c2650ef690e276e069bc2b806d68b2ea (sender) sender_policy_id, token_filter_id, recovery_authority;
 node abi_group PA_TIP403 else np_tip403_rest;
 node abi set_policy_admin = 0x25f7d376 caller sender mut;
-node abi modify_policy_whitelist = 0x71ec67a3 caller sender arg allowed bool mut host np_403_host;
-node abi modify_policy_blacklist = 0xc62b27d4 caller sender arg restricted bool mut host np_403_host;
+node abi modify_policy_whitelist = 0x71ec67a3 caller sender arg allowed bool mut;
+node abi modify_policy_blacklist = 0xc62b27d4 caller sender arg restricted bool mut;
 node abi get_policy_id_counter = 0x3cc32f9c returns view_out;
 node abi policy_exists = 0x330f5637 returns view_out;
 node abi policy_data = 0x50214329 returns view_out admin_out;
 node abi compound_policy_data = 0xb6266019 since T2 returns view_out compound_recipient(policy_id) compound_mint_recipient(policy_id);
 node abi create_policy = 0xca5d55f6 caller sender mut arg requested_type enum 3 returns created_out;
+node abi create_policy_with_accounts = 0xa2d3044f caller sender mut arg requested_type enum 3 returns created_out;
 node abi create_compound_policy = 0x5da414ee caller sender mut since T2 returns created_out;
 node abi check_receive_policy = 0xb72b0c59 since T6 returns auth_out view_out;
 node abi token_transfer_policy_id = 0x23143aff since T9 host np_403_tip20 returns auth_out view_out;

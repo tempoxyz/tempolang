@@ -113,9 +113,17 @@ replay() {
   CODE=$?
 }
 rejected() { [ $CODE != 0 ] && ! grep -q '^replay: ' "$O" && grep -q '^error \|^diag' "$O"; }
+# native_ok N FILE: the native side matched all N ops of FILE's run with no
+# divergence, each run natively or left by gen.tl to gen0 (for loops,
+# rollback ops: the native cells then take the interpreter's writes).
+native_ok() {
+  grep -qxE "native: [0-9]+ ops, [0-9]+ matched, 0 divergences \(0 cells(\), skipped \(gen0\) [0-9]+|\))" "$2" &&
+    [ "$(sed -n 's/^native: \([0-9]*\) ops, \([0-9]*\) matched, .*skipped (gen0) \([0-9]*\)$/\1 \2 \3/p; s/^native: \([0-9]*\) ops, \([0-9]*\) matched, .*cells)$/\1 \2 0/p' "$2" | awk '$1 == $2 { print $1 + $3 }')" = "$1" ]
+}
+
 clean() { # ops: both sides matched every op
   grep -qx "replay: $1 ops, $1 matched, 0 divergences (0 cells)" "$O" &&
-    grep -qx "native: $1 ops, $1 matched, 0 divergences (0 cells)" "$O"
+    native_ok "$1" "$O"
 }
 summary() { grep -E '^(error|cover|replay|native)' "$O" | tr '\n' ' ' | cut -c1-300; }
 
@@ -321,7 +329,7 @@ if [ -n "${TL_REF:-}" ] && want live; then
     # live: N ops (K ok), M matched, D divergences, P permits (Q ok)
     set -- $(echo "$last" | tr -c '0-9\n' ' ')
     if [ $CODE = 0 ] && [ "${3:-}" = "${1:-x}" ] && [ "${4:-1}" = 0 ] &&
-       grep -qx "native: $1 ops, $1 matched, 0 divergences (0 cells)" "$T/out"; then
+       native_ok "$1" "$T/out"; then
       ok "live tip20 T$fork ($1 ops)"
     else
       bad "live tip20 T$fork" "exit $CODE: $last"
@@ -343,7 +351,7 @@ if [ -n "${TL_REF:-}" ] && want live; then
     last=$(grep '^live: ' "$T/out" | tail -n 1)
     set -- $(echo "$last" | tr -c '0-9\n' ' ')
     if [ $CODE = 0 ] && [ "${3:-}" = "${1:-x}" ] && [ "${4:-1}" = 0 ] &&
-       grep -qx "native: $1 ops, $1 matched, 0 divergences (0 cells)" "$T/out"; then
+       native_ok "$1" "$T/out"; then
       ok "live $p ($1 ops)"
     else
       bad "live $p" "exit $CODE: $(tail -n 1 "$T/out")"

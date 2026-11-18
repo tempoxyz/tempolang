@@ -118,8 +118,34 @@ var rn_ops: u64;
 var rn_matched: u64;
 var rn_div: u64;
 var rn_cells: u64;
-const NMSG_LEN = 66;
-var nmsgs: [u8; NMSG_LEN] = "native fault native: gen.tl refuses the program\n flipped jcc at 0x";
+// ops the native side skipped (gen.tl leaves them to gen0: for loops and
+// rollback ops); the interpreter's writes are copied to the native cells
+var rn_skip: u64;
+const NMSG_LEN = 84;
+var nmsgs: [u8; NMSG_LEN] = "native fault native: gen.tl refuses the program\n flipped jcc at 0x), skipped (gen0) ";
+
+// The native side's line: "native: N ops, M matched, D divergences (C
+// cells)", and ", skipped (gen0) K" inside the parenthesis' close when
+// gen.tl left K ops to gen0 (oracle/live.tl prints it too).
+fn put_native() -> u64 {
+    put_nmsg(13, 8); // "native: "
+    put_num(rn_ops);
+    put_msg(490, 6); // " ops, "
+    put_num(rn_matched);
+    put_msg(496, 10); // " matched, "
+    put_num(rn_div);
+    put_msg(506, 14); // " divergences ("
+    put_num(rn_cells);
+    if rn_skip > 0 {
+        put_msg(520, 6); // " cells"
+        put_nmsg(66, 18); // "), skipped (gen0) "
+        put_num(rn_skip);
+        put('\n');
+    } else {
+        put_msg(520, 8); // " cells)\n"
+    }
+    return 0;
+}
 
 fn put_nmsg(o: u64, n: u64) -> u64 {
     let i = 0;
@@ -319,6 +345,16 @@ fn rp_find_state(w: u64) -> u64 {
         i = i + 1;
     }
     return NIL;
+}
+
+// The arguments a frame carries for op: its parameters but its for loops'
+// elements (role 3, after the parameters).
+fn rp_nargs(op: u64) -> u64 {
+    let n = 0;
+    while n < op_np[op] && pa_role[op_p0[op] + n] != 3 fuel MAX_PARAMS {
+        n = n + 1;
+    }
+    return n;
 }
 
 fn rp_find_op(w: u64) -> u64 {
@@ -646,7 +682,7 @@ fn do_op() -> u64 {
     if an >= 1 {
         op = rp_find_op(aw);
     }
-    if op == NIL || an < op_np[op] + 1 {
+    if op == NIL || an < rp_nargs(op) + 1 {
         put_msg(108, 16); // "divergence step "
         put_num(rp_step);
         put_msg(124, 4); // " op "
@@ -661,9 +697,22 @@ fn do_op() -> u64 {
         return 0;
     }
     rp_op = op;
+    let na = rp_nargs(op);
     let p = 0;
-    while p < op_np[op] fuel MAX_PARAMS {
+    while p < na fuel MAX_PARAMS {
         slot_from(IS_ARG + p, aw + (p + 1) * 32);
+        // An array (lang3; only as the op's last parameter): its word is
+        // its first element and the frame's words after the arguments are
+        // the rest; an array before the last parameter is its word alone.
+        if pa_role[op_p0[op] + p] == 1 {
+            let n = 1;
+            if p + 1 == na {
+                n = an - na;
+            }
+            it_arr_set(p, aw + (p + 1) * 32, n);
+        } else {
+            it_arr_set(p, 0, 0);
+        }
         p = p + 1;
     }
     let r = side_call(op);
@@ -684,6 +733,30 @@ fn do_op() -> u64 {
     }
     if rp_native {
         native_op(op);
+    }
+    return 0;
+}
+
+// An op the native side skipped: the cells the interpreter wrote (its
+// journal, kept after a call that succeeded; a revert rolled them back)
+// get the interpreter's values, so the native cells stay the same state.
+fn native_mirror() -> u64 {
+    rn_skip = rn_skip + 1;
+    if stop != STOP_NONE {
+        return 0;
+    }
+    let i = 0;
+    while i < jr_n fuel MAX_STMTS {
+        let e = blk_at(IP_JR, i * JR_WORDS * 8);
+        let j = 0;
+        while j < 4 fuel 4 {
+            limb[IS_K0 * 4 + j] = load64(e + 8 + j * 8);
+            limb[IS_K1 * 4 + j] = load64(e + 40 + j * 8);
+            j = j + 1;
+        }
+        st_get(IS_V, load64(e), IS_K0, IS_K1);
+        nat_put(load64(e), IS_K0, IS_K1, IS_V);
+        i = i + 1;
     }
     return 0;
 }
@@ -709,6 +782,10 @@ fn native_op(op: u64) -> u64 {
         }
     }
     let r = nat_call(op);
+    if r == NAT_SKIP {
+        native_mirror();
+        return 0;
+    }
     rn_ran = 1;
     let same = 0;
     if rp_tag == 0 {
@@ -846,15 +923,7 @@ fn rp_summary() -> u64 {
     put_num(rp_cells);
     put_msg(520, 8); // " cells)\n"
     if rn_ops > 0 || rp_native {
-        put_nmsg(13, 8); // "native: "
-        put_num(rn_ops);
-        put_msg(490, 6); // " ops, "
-        put_num(rn_matched);
-        put_msg(496, 10); // " matched, "
-        put_num(rn_div);
-        put_msg(506, 14); // " divergences ("
-        put_num(rn_cells);
-        put_msg(520, 8); // " cells)\n"
+        put_native();
     }
     return 0;
 }

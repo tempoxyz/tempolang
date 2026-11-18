@@ -10,6 +10,7 @@
 // interp.tl sys.tl x86.tl gen.tl exec/word.tl node/pc_lg.tl and the module.
 
 const NAT_FAULT = 4;
+const NAT_SKIP = 5;          // never: gen0 runs every op
 
 var nat_tab: u64;
 var nat_cap: u64;
@@ -145,9 +146,59 @@ fn nat_mutate(op: u64, n: u64) -> u64 {
     return 0;
 }
 
+// The module's array arguments (lang3) read the call's ABI data (its
+// g0m_aj / g0m_an and pa_data, pa_len, as node/pc_abi.tl's decoder leaves
+// them): nat_abi lays the interpreter's arrays (it_aptr, it_alen, as the
+// replay set them) out as calldata, a head word per parameter (an array's
+// holds its offset) and each array's length and big-endian elements.
+var pa_data: u64;
+var pa_len: u64;
+var nat_cd: u64;
+var nat_cw: u64;
+const NAT_CD_WORDS = 4096;
+fn nat_abi(op: u64) -> u64 {
+    if nat_cd == 0 {
+        nat_cd = arena_alloc(NAT_CD_WORDS * 32);
+        nat_cw = arena_alloc(32);
+    }
+    let np = op_np[op];
+    let o = np * 32;
+    let p = 0;
+    while p < np fuel MAX_PARAMS {
+        g0m_aj[p] = p;
+        g0m_an[p] = 0;
+        lr_set(nat_cw, 0, 0, 0, 0);
+        if pa_role[op_p0[op] + p] == 1 {
+            let n = it_alen[p];
+            if o / 32 + 1 + n > NAT_CD_WORDS {
+                rt_fatal(31);
+            }
+            g0m_an[p] = n;
+            lr_set(nat_cw, o, 0, 0, 0);
+            w_to_be(nat_cd, p * 32, nat_cw);
+            lr_set(nat_cw, n, 0, 0, 0);
+            w_to_be(nat_cd, o, nat_cw);
+            o = o + 32;
+            let k = 0;
+            while k < n fuel NAT_CD_WORDS {
+                w_to_be(nat_cd, o, it_aptr[p] + k * 32);
+                o = o + 32;
+                k = k + 1;
+            }
+        } else {
+            w_to_be(nat_cd, p * 32, nat_cw);
+        }
+        p = p + 1;
+    }
+    pa_data = nat_cd;
+    pa_len = o;
+    return 0;
+}
+
 // Run op through the module with arguments IS_ARG.. on the side's cells.
 fn nat_call(op: u64) -> u64 {
     nat_calls = nat_calls + 1;
+    nat_abi(op);
     let j = 0;
     while j < op_np[op] * 4 fuel 48 {
         store64(nat_args + j * 8, limb[IS_ARG * 4 + j]);

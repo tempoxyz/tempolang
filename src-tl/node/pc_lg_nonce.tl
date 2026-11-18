@@ -24,6 +24,8 @@ const tlg_nonce_C_PRE_T11_MAX_EXPIRY_SECS = 3;
 const tlg_nonce_C_PRE_T11_CAPACITY = 4;
 const tlg_nonce_N_OPS = 3;
 
+var tlg_nonce_aj: [u64; 12];
+var tlg_nonce_an: [u64; 12];
 fn tlg_nonce_increment_nonce(a: u64) -> u64 {
     let w = tlg_nonce_ws();
     let c = 0;

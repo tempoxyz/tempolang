@@ -378,9 +378,19 @@ COMPOUND record, CompoundPolicyCreated with the ghost created_out as its
 id topic) from
 tlg_tip403_registry_abi, which pc.tl calls for 0x403c..; its abi_group's
 `else` falls through to pc_sys.tl np_tip403_rest for the selectors not yet
-generated (simple-policy creation, migration). The TIP-1028
-setReceivePolicy (T6+, host np_403_recv_host for the virtual-address and
-precompile checks, ReceivePolicyUpdated from `node event`) and the
+generated (migration). createPolicy and createPolicyWithAccounts (a
+rollback op: before T2 a type past BLACKLIST writes the counter, the
+policy and its first account, then reverts IncompatiblePolicyType with
+those writes metered; its accounts an `address[524288]` loop, each
+checked by the per-key input `node input is_virtual host np_403_virtual`,
+gen0's extern read through a host fn of the key) are generated too; the
+oracle frames an array argument as its word plus the frame's words after
+the arguments (oracle/replay.tl do_op, tl-ref's proto_programs), the gen0
+replay lays it out as calldata (oracle/native_g0.tl nat_abi), and the
+native side skips the ops gen.tl leaves to gen0 (loops, rollback ops),
+copying the interpreter's writes to its cells (replay.tl native_mirror).
+The TIP-1028
+setReceivePolicy (T6+, host np_403_recv_host for the precompile checks, ReceivePolicyUpdated from `node event`) and the
 receivePolicy view (op receive_policy: the config word's cells as `returns`
 cells, its recovery authority, per RecoveryMode, into admin_out) are
 generated too. The

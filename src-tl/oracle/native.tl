@@ -28,11 +28,15 @@
 //                          STOP_REVERT (the error's name at
 //                          nat_stop_s..nat_stop_e) or NAT_FAULT (the code
 //                          trapped: ud2 on an overflow, or a SIGSEGV/SIGILL
-//                          inside it; caught and returned, not fatal)
+//                          inside it; caught and returned, not fatal),
+//                          or NAT_SKIP for an op gen.tl leaves to gen0
+//                          (g_op_skip), which the caller mirrors
 //   nat_mutate(op, n)      flip the condition of the n-th jcc in op's code
 //                          (a native-only mutant), applied by nat_compile
 
 const NAT_FAULT = 4;
+// nat_call's answer for an op gen.tl skipped (g_op_skip: gen0's alone)
+const NAT_SKIP = 5;
 const NAT_FAULT_RAX = 4294967295;
 const NAT_MAX_SLOTS = 64;
 const NAT_STUB = 512;
@@ -225,6 +229,7 @@ fn nat_handler() -> u64 {
 
 // Compile the program with gen.tl and map it: code, then the fault stub.
 fn nat_compile() -> u64 {
+    g_skip_ok = 1;
     if compile() != 0 {
         return 1;
     }
@@ -288,6 +293,9 @@ fn nat_mutate(op: u64, n: u64) -> u64 {
 
 // Run op natively with arguments IS_ARG.. on the native cells.
 fn nat_call(op: u64) -> u64 {
+    if g_op_skip[op] {
+        return NAT_SKIP;
+    }
     nat_calls = nat_calls + 1;
     nat_swap();
     let s0 = g_op_s0[op];

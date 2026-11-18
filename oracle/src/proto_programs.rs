@@ -235,7 +235,10 @@ impl Alt {
                         let beneficiary = w.get(np + 1).map(|b| tl_to_addr(*b)).unwrap_or(Address::ZERO);
                         rf.op(&op_name, args, beneficiary)
                     }
-                    Alt::Pre { h, .. } => h.call(&op_name, args),
+                    // Words after the arguments: an array argument's
+                    // elements after its first (the program's last
+                    // parameter, src-tl/oracle/replay.tl's encoding).
+                    Alt::Pre { h, .. } => h.call(&op_name, &w[1..]),
                 }))
             }
             CELLS => {
