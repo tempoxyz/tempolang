@@ -32,3 +32,12 @@ run tests/lang3/for_loop.tl < tests/lang3/for_loop.cmds => tests/golden-tl/lang3
 run tests/lang3/rollback.tl < tests/lang3/rollback.cmds => tests/golden-tl/lang3/rollback.run.out
 dst tests/lang3/arith_rt.tl 0x5eed0001 4 3000 => tests/golden-tl/lang3/arith_rt.dst.out
 dst tests/lang3/gas_fee.tl 0x5eed0001 2 2000 => tests/golden-tl/lang3/gas_fee.dst.out
+
+# Structurally certified foreach counters: positive plus reset/write/control negatives.
+check tests/lang3/for_count.tl => tests/golden-tl/lang3/for_count.out
+!1 check tests/lang3/for_count_clobber.tl => tests/golden-tl/lang3/for_count_clobber.out
+!1 check tests/lang3/for_count_leak.tl => tests/golden-tl/lang3/for_count_leak.out
+!1 check tests/lang3/for_count_nonzero.tl => tests/golden-tl/lang3/for_count_nonzero.out
+!1 check tests/lang3/for_count_noreset.tl => tests/golden-tl/lang3/for_count_noreset.out
+!1 check tests/lang3/for_count_overstep.tl => tests/golden-tl/lang3/for_count_overstep.out
+!1 check tests/lang3/for_count_wrongscalar.tl => tests/golden-tl/lang3/for_count_wrongscalar.out
