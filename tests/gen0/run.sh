@@ -45,7 +45,7 @@ for b in "$D"/bad_*.tl; do
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*)
+      bad_input_host_*|bad_acct_mut_*|bad_acct.tl)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue
