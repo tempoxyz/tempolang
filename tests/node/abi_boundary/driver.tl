@@ -151,3 +151,7 @@ fn main() -> u64 {
     flush();
     return rb_failed != 0;
 }
+
+// Raw-buffer test setup and assertion counters are not production proofs.
+// Keep the production decoder annotations unchanged.
+@legacy;
