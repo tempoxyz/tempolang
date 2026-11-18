@@ -14,12 +14,13 @@ Baseline snapshot: **2026-11-18 PST (America/Los_Angeles)**, merged source
 source commit originally inventoried, `a1581fc36e728e203b126b501851680c83adf9c5`.
 This is a source-inventory milestone, not a performance result.
 
-The fetch-only candidate addendum below records the accepted fetch sources in
-commit `f2552c71` and their local validation receipts. The baseline inventory is
-preserved except for the scoped fetch additions; these tables are not a fresh
-capture of every intervening main-branch change. This is not live-deployment
-evidence. A separate effort to move validator-launch shell orchestration into
-Tempolang is not included.
+This local source composition combines the DEX price-kernel, live-fetch and
+validator-launcher candidates on base
+`94376129e5d4ae5729ae25fd2e843f663b33bb4f`. The addenda retain their separate
+historical acceptance receipts; **no combined compiler, checker, native or
+meter gates have run for this composition**. This is neither a default-branch
+merge nor deployment evidence. The tables below are a targeted static union,
+not a fresh capture of every build graph or transitive runtime dependency.
 
 ## Counts and ledger
 
@@ -40,7 +41,7 @@ function spans outside its checked subset; generated-marker functions are
 classified by generated-source comments emitted by `gen0`, which alone are not proof. Here
 “generated/proven” means generated output accepted by the generation/proof gates.
 
-The node scorecard's **62094 unchecked TL function-line spans** are
+The historical counter snapshot's **62094 unchecked TL function-line spans** are
 `@legacy` Tempolang spans excluding generated-marker functions: **not C/Rust
 LOC and not total physical source lines**. Spans include comments/blanks within
 functions. Physical counts below instead cover complete, unique input files.
@@ -55,7 +56,7 @@ so they need not equal the sum of checked and unchecked function spans.
 | --- | --- | --- | --- | --- |
 | [PR 657](https://github.com/tempoxyz/tempolang/pull/657), merged `77054008f7341dd8bc5a3cf0543c44fd0af81bf5` | 62108 → 62094 | 5892 → 5912 | 1 deterministic count | N/A |
 
-The static inventory alone finds **5912 generated-marker function lines**; it
+The historical static inventory alone finds **5912 generated-marker function lines**; it
 does not establish proof or regeneration. Separately, the counter
 receipt records **5912 generated/proven function lines** after passing all five
 historical gate commands listed in Reproduction and evidence (including generation, parity and checker gates). Its finite
@@ -65,32 +66,61 @@ not exhaustive semantic equivalence. Neither count measures runtime speed.
 
 ## Machine tables
 
-The original inventory rows are preserved, with the fetch-only scoped additions
-and build-membership updates below. CSV line endings are repository-style LF.
-A foreign-boundary site is a textual invocation of an external interface found
-by the static inventory lexer described under Reproduction and evidence; `syscall6` invokes Linux with up to six arguments. These
-are static source occurrences, not counts of calls made during execution.
+The original inventory rows are preserved except for the targeted DEX source
+refresh, the fetch/launcher additions and shared build-membership updates.
+CSV line endings are repository-style LF. A lexical function span includes
+attributes, internal comments and blanks through its closing brace, but not
+file-level declarations. A foreign-boundary site is a textual invocation of
+an external interface found by the static inventory lexer described under
+Reproduction and evidence; `syscall6` invokes Linux with up to six arguments.
+These are source occurrences, not runtime call counts or correctness proofs.
 
-- [runtime-sources.csv](runtime-sources.csv): **206 unique TL inputs / 181526
-  physical lines**, including named optional helpers and the separate fetcher.
-  The two core builds use a subset: **195 unique inputs / 176972 physical lines**.
+- [runtime-sources.csv](runtime-sources.csv): **210 unique TL inputs / 183367
+  physical lines**. The two core builds use **196 unique inputs / 177195
+  physical lines**, including the generated DEX price kernel. Separate fetcher
+  and launcher inputs share one canonical `fetch_live/bytes.tl` row; existing
+  shared runtime inputs gain build memberships, not duplicate rows or lines.
   The build-written `sf_exec_full` adapter remains separate, not an input file.
 - [runtime-orchestration.csv](runtime-orchestration.csv): the original **13 shell
-  entrypoints now total 936 physical lines**: only `fetch-live.sh` changes,
-  **157 → 34** because the fetch algorithm moves to TL. A new **10-line `build-fetch-live.sh` recipe** is classified
-  separately as `runtime_bootstrap_build_nonlinked` (build-time shell, not
-  node-linked source); the expanded table has
-  **14 files / 946 physical lines**. The validator launcher
-  (`scripts/node-devnet/tl-validator-full.sh`) remains its baseline 240 lines.
-  The totals include four optional sparse-state witness shell helpers
-  accounting for 295 lines. These are nonlinked
-  runtime/build dependencies, not automatically ABI exceptions.
-- [foreign-boundary-sites.csv](foreign-boundary-sites.csv): **652 lexical sites**,
-  the original 620 plus 32 new `syscall6` sites (25 in `fetch_live/linux.tl`, 2 in
-  `fetch_live/live.tl`, 5 in `drivers/fetch_live.tl`, all under `src-tl/`). This is metadata, not a complete dynamic-target or correctness proof.
+  entrypoints/helpers now total 725 physical lines**: launcher **240 → 29**,
+  fetch-live **157 → 34**. Both cold-cache recipes remain visible:
+  **35-line `scripts/node-devnet/build-launcher.sh`** and
+  **10-line `build-fetch-live.sh`**, classified separately as
+  `runtime_bootstrap_build_nonlinked`. The expanded table is **15 files / 770
+  physical lines**, a net **289 fewer shell lines** than the original 1059,
+  not 334: the recipes add 45 lines back. Four optional sparse-state witness
+  shell helpers still account for 295 lines. These are nonlinked runtime/build
+  dependencies, not automatically ABI exceptions. This table does not count
+  every pre-existing transitive build script or external program.
+- [foreign-boundary-sites.csv](foreign-boundary-sites.csv): **724 lexical sites**:
+  original 620 + 32 fetch + 72 launcher. Fetch adds 25 in `fetch_live/linux.tl`,
+  2 in `fetch_live/live.tl` and 5 in `drivers/fetch_live.tl`, under `src-tl/`.
+  Shared runtime sites appear once. Distinct calls on one source line remain
+  distinct sites; this is not a complete dynamic-target proof.
 - [opaque-x86-literals.csv](opaque-x86-literals.csv): unchanged, 19 literal-word
   rows totaling 152 identified bytes embedded in TL; a lower bound on opaque
   machine-code content, not separate assembly files.
+
+### DEX candidate accounting, separate from foreign shell
+
+The DEX candidate tightens the core scorecard to **62046 maximum unchecked
+handwritten TL / 6088 minimum generated-proven function spans**, from the
+historical 62094 / 5912. It removes **48 unchecked TL spans**, not shell or
+C/Rust lines: `pc_dex.tl` drops 11 unchecked spans and `pc_lg.tl` drops 37.
+Its generated price module contributes 176 generated function spans and one
+nine-span declared-trusted workspace allocator. The global meter includes
+that allocator; the core scorecard excludes regenerated modules from its
+handwritten/trusted categories. The exact contract remains in
+[ARCHITECTURE.md](../ARCHITECTURE.md), alongside the four narrow launcher ABI
+contracts. All other ratchets are unchanged.
+
+The DEX-only base-943 acceptance is documented in the
+[price-kernel gate](../../tests/node/dex_price_kernel/README.md), not a receipt
+for this combined source. The price model itself is **not x86
+translation-validated**; canonical generation, compiler safety checks and
+finite native parity are distinct evidence, not an arbitrary-input or
+whole-node proof. CSV generated-source markers alone establish none of those
+gates. DEX removes no foreign shell lines.
 
 ### Fetch-only candidate addendum
 
@@ -196,6 +226,223 @@ source/compiler snapshots, not the newly checked helper extension.
 as the output-comparison oracle,
 not an active fallback; test fixtures are excluded from runtime counts.
 
+## Launcher candidate addendum: historical acceptance and current composition
+
+The stable `scripts/node-devnet/tl-validator-full.sh` path now selects a
+content-keyed cache entry and execs a separate native TL program. Existing
+callers still invoke that shell path with `sh`; they never pass the ELF to
+`sh`. This entrypoint selects launcher orchestration; the separate fetch
+entrypoint is also present in this local composition. Neither is deployment
+or default-branch merge evidence.
+
+### Historical native7 source snapshot
+
+The three launcher files and the canonical shared byte kernels (bounded
+copy, concatenation, formatting and parsing helpers) are outside
+the original validator/follower core scorecard. Counts below are physical
+source lines and lexical function spans for the historical 175-line-kernel
+acceptance snapshot, not current-composition totals, runtime or proof counts:
+
+| New TL input | Physical lines | Checked-class spans | Unchecked spans | Declared-trusted spans |
+| --- | ---: | ---: | ---: | ---: |
+| `src-tl/launcher/linux.tl` | 806 | 193 | 480 | 16 |
+| `src-tl/launcher/config.tl` | 341 | 181 | 14 | 0 |
+| `src-tl/drivers/validator_launcher.tl` | 471 | 0 | 438 | 0 |
+| `src-tl/fetch_live/bytes.tl` | 175 | 152 | 0 | 0 |
+| Total | 1793 | 526 | 932 | 16 |
+
+The three launcher files retain file-level `@legacy`; their `@total` and
+`@trusted` functions override that classification. The byte-kernel file has
+no legacy or trusted exception. Its native7 snapshot SHA256 was
+`faf261c2af98203bb961a40251ee0bb635ae297eba9f164b0186da9321289378`.
+The current shared `src-tl/fetch_live/bytes.tl` retains that exact 175-line
+prefix and the fetch candidate's 27-line extension: **202 lines / 174
+checked-class spans**, SHA256
+`36ed05e072937a8a465a832af83b881d0fee9ebe79f417ebb76a4a02cb3e5202`.
+Thus the current four-input launcher composition is **1820 physical lines /
+548 checked-class / 932 unchecked / 16 declared-trusted spans**. Its shared
+kernel is counted once across fetch and launcher in the CSV, not twice.
+`tests/launcher/build_contract_test.py` explicitly pins the new full-file hash;
+its assertion is retained. The recipe automatically hashes the extended input
+into a new cache key. Historical native7 translation-unit/ELF hashes below do
+not cover this composition, which still needs combined validation.
+
+The source CSV records all eight ordered launcher compiler inputs exactly
+once: `rt.tl`, `sys.tl`, `fetch_live/bytes.tl`, `exec/span.tl`, `lib/json.tl`,
+`launcher/linux.tl`, `launcher/config.tl`, `drivers/validator_launcher.tl`.
+The four pre-existing shared rows gain build membership, not duplicate lines.
+The build recipe's `--key` hashes itself, `seed/tlc` and that same ordered input
+list. The cache defaults to `$XDG_CACHE_HOME/tempolang/launcher` or
+`$HOME/.cache/tempolang/launcher`; `TL_LAUNCHER_CACHE` overrides it. The
+entrypoint locks the content key, rechecks it before and after a
+cold build, and execs the cached ELF. The slot, genesis and journal paths remain relative
+to the caller;
+the repository root is resolved from the actual script, not inherited cwd,
+PATH or a stale exported root. Compiler input is stdin `build0`, not the
+file-list frontend used by some other tests.
+
+The entrypoint SHA256 remains
+`47ff11e90454b43ebf4b0fc88c506b5c015ac04c51d1d8aac15df294d98af1ff`.
+The CSVs bind current source/build-recipe rows to exact hashes.
+
+### Recorded native7 acceptance; current-main meter passed, full CI pending
+
+The global meter lexically counts checked, trusted and legacy function spans
+across `src-tl` excluding tests and benchmarks. Its checked share is
+checked / (checked + trusted + legacy); the ratchet floors this to tenths of
+a percent and requires at least 34.9%. It also compares every trusted contract
+with the architecture table. This broader scope is not the core scorecard.
+
+
+Native7 names the seventh local acceptance run. Its completed functional
+gates and first meter check ran on base
+`76628c9e3dd6d6417d703ff6ef66f06beb2c4659`, before current-main integration.
+After acceptance, the worktree was fast-forwarded to
+`94376129e5d4ae5729ae25fd2e843f663b33bb4f` ([PR 660](https://github.com/tempoxyz/tempolang/pull/660)). That integration changed
+two RPC diagnostic files, not the launcher build inputs. A subsequent
+isolated meter check on this integrated main also passed
+(details below). **Full CI on the integrated launcher branch is pending**;
+the base functional result and isolated meter do not stand in for full CI.
+At that launcher-only receipt's snapshot the core thresholds were
+**62094 maximum unchecked / 5912 minimum generated-proven spans**. The DEX
+candidate's 62046 / 6088 thresholds are present in the current local source,
+but are not part of that historical launcher result.
+
+Native7 evidence is retained privately under the integration worktree's
+`.launcher-reduction-agent50/`, not shipped as repository inputs. Paths in the
+following bullets are relative to that private directory. The acceptance
+supervisor bounds resource use and tracks process identities; its exclusive
+run lock and status marker must be released after the workload ends:
+
+- `native7/stages.json` records **PASS** for the actual production translation
+  unit's `check0` source-checker mode, edge/lifecycle source checks, static
+  composition and reduction
+  checks, full production build, native fixtures and the global meter. The
+  production checker and builder consumed byte-identical translation units
+  (SHA256 `6e91e774d2757419d76d33f4c63ccc8e861ad1c38594dd7253f96ca23a1a37e7`).
+  All **32 required launcher `@total` helpers** (the fixed list in
+  `prep7/gate.py`) reported zero unproven and raw
+  obligations. This is bounded source-checker evidence, not proof of the
+  remaining legacy orchestration or external helpers.
+- The built launcher ELF SHA256 is
+  `f195d31c8ad1b9369febd241f90303d0199151e89f5f3f51204c55b802b007c9`.
+  **53 native edge groups** passed (25 preserved, 28 reduction groups).
+  **60 complete ownership receipts** record child processes and cleanup
+  signals for 20 original-shell, 20 direct-TL
+  and 20 actual-bootstrap cases. All 34 surviving fixture descendants and
+  34 harness cleanup signals belong to the original shell; direct TL and
+  bootstrap each had zero survivors, signals or failures.
+- **26 production-adapter lifecycle cases** passed using genuine `strace`,
+  synthetic keys and fake validators, not real signing credentials or age
+  cryptography. Each case reports no cleanup needed. Outer supervision used
+  **TERM 0 / KILL 0** (zero termination signals sent), with no resource
+  violations or retained identities.
+  `supervision7/FINAL.json` records unchanged source hashes;
+  `supervision7/ROOT-RELEASE.json` independently verifies **631 source hashes**,
+  **93 known process identities absent**, the original physical lock free
+  and its marker **clean**. This was an observed release, not inferred from
+  the fixture runner returning zero.
+- `native7/globalmeter.stdout` records **102971 checked, 8958 declared-trusted,
+  183025 legacy; total 294954**, with **34.9% >= the unchanged 34.9% ratchet**
+  and an exact matching architecture trusted table. These are base-766
+  (commit `76628c9e` above) lexical
+  classifications, not all-input proof or current-main counts. The four narrow
+  trusted ABI functions for the `age` key-decryption PTY bridge are
+  `lp_age_dupfd_abi`, `lp_age_default`,
+  `lp_age_waitid_abi` and `lp_age_kill_abi` (16 function lines), with exact
+  contracts in [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md). Guard, timing and
+  ownership logic are not covered by a blanket trust exemption.
+
+The subsequent current-main meter receipt is external:
+`/home/hand/pyramid-workspace/artifacts/launcher-main943-meter-v1/` contains
+`FINAL.json`, `stdout` and `ROOT-RELEASE.json`. It records **PASS** on
+`94376129e5d4ae5729ae25fd2e843f663b33bb4f`: **102971 checked / 8958 trusted /
+183034 legacy / 294963 total**, **34.9% >= 34.9%**, trusted table current.
+The nine additional legacy lines are from that RPC diagnostic change, not
+launcher changes.
+The exact inner command was `TL0C=$PWD/seed/tlc sh scripts/meter.sh --check`.
+Independent release verification matched **557 input hashes** before/after,
+found both known process identities absent, and confirmed the original lock
+free with the exact owner's marker clean. Resource violations and cleanup
+signals were zero. This check ran once on 2026-11-18 PST (N=1, interval N/A).
+It is an actual integrated-main meter result, not a new functional-suite run.
+
+The global checked-share meter (`scripts/meter.sh`) scans all TL under
+`src-tl` except tests and benchmarks,
+not just the core node graph. Its legacy count therefore differs from the
+historical core scorecard's 62094 unchecked spans. Neither shell-line deletion, lexical
+classification nor native regression results add generated-proven coverage.
+No meter exclusion, ratchet reduction or test fallback was added for this port.
+Each recorded native7 stage ran once on 2026-11-18 PST: N=1, interval N/A
+(finite fixtures and deterministic source counts, not performance samples).
+
+### Behavioral limits and intentional changes
+
+This is not an all-input parity claim. Separately from the compiled-launcher
+build cache, the validator caches its startup input stream in `CACHE`
+(default `JOURNAL.input`). The checked scanner reads that stream in chunks
+and extracts the last `B` record's decimal block height to decide whether
+startup can reuse the cached input. It deliberately
+fixes the previous intermediate-overflow trap for near-max decimal cache
+heights: `B 18446744073709551600` is accepted, while the old negative-control
+ELF actually terminated with SIGILL (return code -4). The strict
+digit threshold (accumulate only while the prior value is below
+1844674407370955161) is retained; nonstandard awk numeric coercions are not.
+Launcher decimal environment policy remains decimal-only full-u64, empty to
+zero, distinct from the shared fetch parser's signed-63 decimal/hex policy.
+
+Formatting comma-separated peer/gossip values as tagged input lines now
+allocates one genuine LP_CAP-byte arena span (LP_CAP = 1 MiB)
+per call, even for empty values, instead of repeated concatenation allocations.
+Normal-domain bytes and output bounds are retained; allocation footprint and
+failure timing are intentionally not identical. Explicit bounded loop counters
+make progress obligations visible. Exhausting the 1073741824 write-attempt
+budget returns failure rather than falling through to a fuel-exhaustion trap.
+Strings remain bounded by LP_CAP (1 MiB), environment/argv tables by 8192
+entries, and JSON bodies to less than the existing 268435456-byte parser
+capacity; oversized JSON is an
+explicit failure, not permission to select a lower RPC head. These limits and
+legacy allocation/ownership policies prevent an exhaustive parity claim.
+
+### CI wiring and reproduction
+
+`scripts/test.sh` dispatches `node/launcher` with `$TL0C`, the environment
+variable selecting a compiler that reads concatenated source on stdin;
+the existing node shard rules place it in shard 3/3. The workflow's existing
+node matrix reaches it without a new opt-in or exclusion. Its runner executes
+static composition, real native edge fixtures, the full production build and
+the 20-case shell/TL/bootstrap differential. The deeper lifecycle and static
+reduction gates were run separately in native7, **not added to default CI**.
+Combined-source CI has not run here and must pass before publication.
+
+From the repository root, with `SHIPPY_REMOTE_BUILD=0` disabling remote builds
+(these are reproduction commands, not additional runs performed by this
+documentation refresh; authorize the native workload before running):
+
+```sh
+SHIPPY_REMOTE_BUILD=0 sh tests/node/launcher/run.sh "$PWD/seed/tlc"
+SHIPPY_REMOTE_BUILD=0 timeout -k 5 360 python3 -B tests/launcher/process_lifecycle.py \
+  --authorized-run --compiler "$PWD/seed/tlc" --strace /usr/bin/strace \
+  --source-root "$PWD" --artifacts /tmp/launcher-lifecycle-NEW --compile-timeout 90
+SHIPPY_REMOTE_BUILD=0 TL0C="$PWD/seed/tlc" sh scripts/meter.sh --check
+```
+
+### Superseded historical failure
+
+The earlier external receipt under
+`/home/hand/pyramid-workspace/artifacts/launcher-globalmeter-1-supervision/`
+failed:
+102445 checked / 8983 trusted / 183224 legacy, total 294652, below the unchanged
+34.9% ratchet, with five undocumented trusted functions. That was a real failed
+gate for the initial three-file, 1419-line launcher snapshot, not the current
+candidate's status. The current three launcher files total 1618 lines; adding
+the shared 175-line byte kernel gives the 1793-line table above. Subsequent
+reductions moved guard/ownership helpers into the checked subset and confined
+trust to four documented syscall boundaries, producing native7 acceptance.
+That historical meter failure no longer blocks this candidate; the
+current-main meter has also passed. Full integrated-branch CI remains pending.
+
+
 No standalone foreign-language linked inputs were identified in the default
 validator/full-state follower input graph. That is **not zero non-TL runtime
 code**: shell adapters, external programs and handwritten machine-code emitters
@@ -215,6 +462,12 @@ curl/jq/sleep/env, external helper algorithms, JIT crypto algorithms or opaque
 cursor-walk payloads. Syscall use does not exempt the fetcher's orchestration,
 retry/timeout/cancellation, parsing or state-selection policies; embedded jq
 program strings still execute jq semantics, not machine-checked TL semantics.
+
+The launcher still delegates to `git`, `nice`, `mkdir`, `curl`, configured
+`age`, shell build/input/feed/follower helpers and node ELFs. Its shell
+bootstrap root/hash/cache/lock/build/exec policy remains visible in the ledger.
+Neither those external algorithms nor unchecked retry, ownership, cache or
+key-handling policy is a minimal-ABI exception.
 
 Default core inputs were captured using a compiler stub and sed wrapper that
 record inputs rather than compile, not by building or inspecting node binaries.
@@ -259,8 +512,18 @@ metadata. Exact source hashes and per-file counts are in the CSVs. Historical
 before copies and lexer metadata are under
 `/home/hand/pyramid-workspace/artifacts/fetch-ledger-agent31/`;
 that record predates the checked-helper extension. Checker/native evidence for
-the extension is the accepted gate listed above. Unchanged baseline core
-scorecard values are carried forward, not re-proven.
+the extension is the accepted fetch-only gate listed above. The launcher
+addendum likewise reused the lexer on its four inputs and appended 72 sites;
+its historical ledger metadata is under
+`/home/hand/pyramid-workspace/artifacts/launcher-ledger-agent31/`.
+
+This local integration unions the pinned candidate CSVs, retains one extended
+shared-byte row, refreshes `pc_dex.tl` and `pc_lg.tl`, and adds the generated
+DEX input. It reads only the baseline script's lexer definitions, not its
+hardcoded old source-graph capture or output-writing code. Physical counts
+and source hashes were checked statically. No compiler, checker, regeneration,
+native, meter or combined CI gate ran for this refresh; the current scorecard
+thresholds are retained from DEX, not re-proven.
 
 Historical scorecard command, from the repository root (`TL0C` selects the compiler;
 `SHIPPY_REMOTE_BUILD=0` disables remote builds):
