@@ -144,7 +144,7 @@ fn cv_hex32(dst: u64) -> u64 {
 // The account record of a 20-byte address, 0 when none was loaded.
 fn cv_acct(addr20: u64) -> u64 {
     st_akey(addr20);
-    let h = st_probe(st_atab, st_acap, st_tmp, 32);
+    let h = st_probe(st_atab, st_acap, st_aslab, st_aspan, st_tmp, 32);
     return st_aent(h);
 }
 

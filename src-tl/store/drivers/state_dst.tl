@@ -775,19 +775,65 @@ fn sd_slab() -> u64 {
     return 1;
 }
 
+// Exercise the audited slab remap boundary with real fork visibility,
+// then COW isolation at the same address. Failure mode closes the saved
+// memfd before the private remap: it must halt, not read the old span.
+fn sd_remap_wait(pid: u64) -> u64 {
+    if slt(pid, 0) == 1 { return 1; }
+    store64(sd_t + 64, 0);
+    let n = 0;
+    while n < 1048576 fuel 1048576 {
+        let w = syscall6(61, pid, sd_t + 64, 0, 0, 0, 0);
+        if w != wsub(0, 4) {
+            if w != pid { return 1; }
+            return load64(sd_t + 64) != 0;
+        }
+        n = n + 1;
+    }
+    return 1;
+}
+
+fn sd_remap(fail: u64) -> u64 {
+    if st_share_slab() != 0 { return 1; }
+    let base = st_sslab;
+    store64(base, 0x1122334455667788);
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid == 0 {
+        store64(base + 8, 0x2233445566778899);
+        return 0;
+    }
+    if sd_remap_wait(pid) != 0 || load64(base + 8) != 0x2233445566778899 { return 1; }
+    if fail == 1 { syscall6(3, st_sfd, 0, 0, 0, 0, 0); }
+    st_unshare_slab();
+    if fail == 1 { return 1; }
+    if st_sslab != base || load64(base) != 0x1122334455667788 { return 1; }
+    let pid2 = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if pid2 == 0 {
+        store64(base + 8, 0x33445566778899aa);
+        return 0;
+    }
+    if sd_remap_wait(pid2) != 0 || load64(base + 8) != 0x2233445566778899 { return 1; }
+    return 0;
+}
+
 fn main() -> u64 {
     let mode = 'd';
     if argc() > 1 {
         argv(1, sd_arg, 0, 64);
         mode = sd_arg[0];
     }
-    if mode == 's' {
+    if mode == 's' || mode == 'r' || mode == 'f' || mode == 'a' || mode == 'o' {
         st_config(8, 16, 2, 64);
     }
     st_init();
     sd_rng = arena_alloc(8);
     sd_t = arena_alloc(8192);
     store64(sd_rng, 0);
+    if mode == 'r' || mode == 'f' {
+        return sd_remap(mode == 'f');
+    }
+    if mode == 'a' { st_arec(st_aslab + st_aspan); return 1; }
+    if mode == 'o' { st_srec(st_sslab + st_sspan); return 1; }
     if mode == 's' {
         return sd_slab();
     }

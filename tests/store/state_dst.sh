@@ -35,6 +35,16 @@ while [ $s -le $SEEDS ]; do
 done
 out=$(run "$T/state_dst" slab); rc=$?
 echo "state $out"; [ $rc -eq 0 ] || fail=1
+# Real remap semantics and fail-stop/bounds checks, not mocked syscalls.
+run "$T/state_dst" remap; rc=$?
+echo "state remap shared/COW exit=$rc"; [ $rc -eq 0 ] || fail=1
+for mode in failed_remap account_end outside_slot; do
+    expected=81
+    [ "$mode" = failed_remap ] && expected=84
+    run "$T/state_dst" "$mode" > "$T/remap-check" 2>&1; rc=$?
+    echo "state $mode exit=$rc expected=$expected"
+    [ $rc -eq $expected ] || fail=1
+done
 for c in 1 2 3 4 5; do
     out=$(run "$T/state_dst" dst 200 $MAXOPS 1 $c | tail -n 1)
     m=$(printf '%s\n' "$out" | tr ' ' '\n' | sed -n 's/^mismatches=//p')

@@ -1104,7 +1104,7 @@ fn ovl_ws_apply(p: u64, n: u64) -> u64 {
             w = w + SF_WS_S;
         } else if kind == 3 && w + SF_WS_C <= n && load64(q + 40) <= n && (load64(q + 40) + 7) / 8 * 8 <= n - w - SF_WS_C {
             let len = load64(q + 40);
-            let h = st_probe(st_ctab, st_ccap, q + 8, 32);
+            let h = st_probe(st_ctab, st_ccap, st_cslab, st_cspan, q + 8, 32);
             if st_cent(h) == 0 {
                 let e = st_cnew_ent(q + 8, len, h);
                 if e == ST_FULL {
@@ -1246,7 +1246,7 @@ fn sf_ml_code(ch32: u64, w: u64) -> u64 {
     if st_eq(ch32, st_kempty, 32) == 1 {
         return w;
     }
-    let e = st_cent(st_probe(st_ctab, st_ccap, ch32, 32));
+    let e = st_cent(st_probe(st_ctab, st_ccap, st_cslab, st_cspan, ch32, 32));
     if e == 0 {
         sf_mlbad = 1;
         return w;

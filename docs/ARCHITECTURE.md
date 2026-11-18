@@ -1723,7 +1723,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/forks.tl` | `fk_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/forks.tl` | `fk_alloc8` | arena_alloc halts when the arena is full; the n + 8 bytes hold the first n |
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
-| `src-tl/exec/logs.tl` | `lg_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
 | `src-tl/exec/logs.tl` | `lg_h` | lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_t` | lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_cp` | passes out + off and lg_h() + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP |
@@ -1923,7 +1922,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_sg` | tns_s is 0 or the TNS_SB-byte block tns_reset allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_ehg` | tns_eh is 0 or the 32-byte block tns_reset allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo_iface_stub.tl` | `tns_dlg` | tns_dl is 0 or the 32-byte block tns_reset allocated (its only assignment); halts on 0 |
-| `src-tl/exec/trace.tl` | `tr_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
 | `src-tl/exec/trace.tl` | `tr_fm` | tr_f is 0 or the TR_FS * TR_MAXF-byte mapping tr_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_lm` | tr_l is 0 or the TR_LS * TR_MAXL-byte mapping tr_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_am` | tr_a is 0 or the TR_AS * TR_MAXA-byte mapping tr_init made (its only assignment); halts on 0 |
@@ -2395,6 +2393,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
 | `src-tl/spf/rt_core.tl` | `rt_mmap` | n fresh zeroed bytes from the bump arena; arena_alloc halts when the arena is full |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
+| `src-tl/store/state.tl` | `st_share_map` | mmap(2) MAP_SHARED and MAP_FIXED of a fresh memfd sized len over the empty slot slab at p = st_sslab, len page-rounds st_sspan; caller halts unless the returned address is p |
+| `src-tl/store/state.tl` | `st_private_map` | mmap(2) MAP_PRIVATE and MAP_FIXED and MAP_NORESERVE of the same sized slot memfd at p = st_sslab, len page-rounds st_sspan; keeps its contents and bounds copy on write; caller halts unless returned address is p |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_rq_check` | raw loads of the receipts section, bounded by the reader's TA_CAP check |

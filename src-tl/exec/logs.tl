@@ -47,7 +47,7 @@ var lg_hp: u64;     // bytes used
 
 const LG_TOP = 140737488355328;   // 2^47: every mapping lies below it
 
-@trusted("rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails") fn lg_mmap(n: u64) -> u64 {
+@total fn lg_mmap(n: u64) -> u64 {
     return rt_mmap(n);
 }
 
