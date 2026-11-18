@@ -2700,9 +2700,9 @@ fn tp_write_back() -> u64 {
 // check (tp_miss_has_storage) asks the node only for an account whose
 // cached slots are all zero, and only code at that address changes its
 // storage, so it has code (a collision either way) unless it was deleted,
-// which flushed. Off under
-// TL_PAR (px_rec, px_div: the committer checks records against the node
-// state), building, and TL_WBTX=1 (the per-tx path, for A/B runs).
+// which flushed. Off under TL_PAR (px_rec, px_div: the committer checks
+// records against the node state), deferred or sub-block building, and
+// TL_WBTX=1 (the per-tx path, for A/B runs).
 // TL_WBCANARY=1 skips one changed entry in the first flush that has one, so
 // the state root must break (tests/node/par).
 var tp_bat: u64;

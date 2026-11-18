@@ -4960,6 +4960,22 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     return rl;
 }
 
+// Import keeps its existing policy. Builders batch only the ordinary serial,
+// non-deferred path. Sub-block records/unions and warm builds (current worker
+// generation or pending posted build) are excluded, including hot-veto fallback.
+@total @bound(64) fn imp_block_writeback(build: u64, defer: u64, par: u64, per_tx: u64, subblocks: u64, record: u64) -> u64 {
+    if par != 0 || per_tx != 0 {
+        return 0;
+    }
+    if build == 0 {
+        return 1;
+    }
+    if build == 1 && defer == 0 && subblocks == 0 && record == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 @roots(report) fn imp_execute1(blk: u64) -> u64 {
     // A block that failed after trie_begin left its receipts trie open:
     // close it so trie nesting stays balanced.
@@ -5016,12 +5032,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             imp_px_on = 2;
         }
     }
-    // per-block write-back (exec/tempo.tl tp_bat): sequential import only
-    let wb = 0;
-    if imp_build == 0 && imp_px_on == 0 && imp_wb_tx == 0 {
-        wb = 1;
-    }
-    tp_bat_begin(wb);
+    tp_bat_begin(imp_block_writeback(imp_build, imp_b_defer, imp_px_on, imp_wb_tx, imp_sb_n, (imp_sb_rec | imp_wm_cur | imp_wm_pend)));
     // plain secp256k1 senders are queued and recovered TL_SIGBATCH at a
     // time (imp_sq_resolve), before any later sender error is reported and
     // before execution, so errors keep their order
