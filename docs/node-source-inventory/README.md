@@ -17,9 +17,9 @@ This is a source-inventory milestone, not a performance result.
 This local source composition combines the DEX price-kernel, live-fetch and
 validator-launcher candidates on base
 `94376129e5d4ae5729ae25fd2e843f663b33bb4f`. The addenda retain their separate
-historical acceptance receipts; **no combined compiler, checker, native or
-meter gates have run for this composition**. This is neither a default-branch
-merge nor deployment evidence. The tables below are a targeted static union,
+historical acceptance receipts. A later combined local acceptance run passed;
+see the dated Combined acceptance section for its exact scope. This is neither
+a default-branch merge nor deployment evidence. The tables below are a targeted static union,
 not a fresh capture of every build graph or transitive runtime dependency.
 
 ## Counts and ledger
@@ -245,7 +245,7 @@ acceptance snapshot, not current-composition totals, runtime or proof counts:
 
 | New TL input | Physical lines | Checked-class spans | Unchecked spans | Declared-trusted spans |
 | --- | ---: | ---: | ---: | ---: |
-| `src-tl/launcher/linux.tl` | 806 | 193 | 480 | 16 |
+| `src-tl/launcher/linux.tl` | 806 | 258 | 415 | 16 |
 | `src-tl/launcher/config.tl` | 341 | 181 | 14 | 0 |
 | `src-tl/drivers/validator_launcher.tl` | 471 | 0 | 438 | 0 |
 | `src-tl/fetch_live/bytes.tl` | 175 | 152 | 0 | 0 |
@@ -260,7 +260,7 @@ prefix and the fetch candidate's 27-line extension: **202 lines / 174
 checked-class spans**, SHA256
 `36ed05e072937a8a465a832af83b881d0fee9ebe79f417ebb76a4a02cb3e5202`.
 Thus the current four-input launcher composition is **1820 physical lines /
-548 checked-class / 932 unchecked / 16 declared-trusted spans**. Its shared
+613 checked-class / 867 unchecked / 16 declared-trusted spans**. Its shared
 kernel is counted once across fetch and launcher in the CSV, not twice.
 `tests/launcher/build_contract_test.py` explicitly pins the new full-file hash;
 its assertion is retained. The recipe automatically hashes the extended input
@@ -521,9 +521,9 @@ This local integration unions the pinned candidate CSVs, retains one extended
 shared-byte row, refreshes `pc_dex.tl` and `pc_lg.tl`, and adds the generated
 DEX input. It reads only the baseline script's lexer definitions, not its
 hardcoded old source-graph capture or output-writing code. Physical counts
-and source hashes were checked statically. No compiler, checker, regeneration,
-native, meter or combined CI gate ran for this refresh; the current scorecard
-thresholds are retained from DEX, not re-proven.
+and source hashes were checked statically at that refresh. The later Combined
+acceptance section supersedes its then-unrun local compiler/checker/native/meter
+status. Remote CI remains separate from both the static refresh and local run.
 
 Historical scorecard command, from the repository root (`TL0C` selects the compiler;
 `SHIPPY_REMOTE_BUILD=0` disables remote builds):
@@ -545,3 +545,38 @@ SHIPPY_REMOTE_BUILD=0 TL0C="$PWD/seed/tlc" sh scripts/meter.sh --check
 ```
 
 These are historical receipt commands, **not rerun for this documentation**.
+
+## Combined acceptance — 2026-11-18 PST
+
+The DEX, live-fetch and validator-launcher candidate passed one combined local
+acceptance run after the historical refresh above. N=1 deterministic; statistical
+interval N/A. The complete local command, from the hosted workspace, was:
+
+```sh
+python3 -B /home/hand/pyramid-workspace/artifacts/ports-integration-supervisor-v3.py
+```
+
+This external guarded driver is not shipped. It ran the fetch and launcher
+checkers, the ordinary follower, full-state follower and validator checker
+builds, native DEX/fetch/launcher tests, gen0
+checks and byte-exact regeneration, scorecard, unchanged global meter, DEX and
+precompile vectors, general precompile tests, the unchanged default translation-
+validation corpus (not new x86 validation of the DEX model), and Linux
+process-lifecycle tests. All 16 stages passed. The actual checker also accepted
+`lp_sleep`, `lp_reap` and `lp_age_cleanup`: 65 existing legacy function lines now
+checked, without adding trust for those three routines or lowering the threshold.
+The combined declared-trusted total below includes the DEX allocator and four
+launcher ABI stubs already described above. This is not whole-port proof.
+
+Core unchecked TL spans remain 62046 and generated/proven spans 6088. The global
+meter reports 103238 checked, 8967 declared-trusted and 183596 legacy function
+lines; its unchanged 34.9% floor passes. The scorecard and meter commands in the
+preceding section rerun those source counts from the repository root.
+
+All 3998 tracked repository input hashes matched after the run; 202 observed process/start
+identities were absent at independent release, with no cleanup signals or
+resource-event changes. External receipts are
+`artifacts/ports-integration-native-v3/{FINAL.json,ROOT-RELEASE.json,gates/stages.json}`
+under the hosted workspace. Only this factual inventory update followed release.
+CI and merge are separate gates. No TPS, replay speed, deployment or witness-port
+completion is implied.

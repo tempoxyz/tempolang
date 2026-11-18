@@ -88,6 +88,23 @@ fn ck_reduction() -> u64 {
     return 0;
 }
 
+// No registered child: reject before wait4, even for the special wait PIDs.
+// The real process/PTY lifetime gate still covers owned children and reaping.
+fn ck_registry_bounds() -> u64 {
+    lp_status = 77;
+    if lp_reap(0, 0) != 2 || lp_status != 125 { return 129; }
+    lp_status = 77;
+    if lp_reap(U64_ALL, 0) != 2 || lp_status != 125 { return 130; }
+    lp_status = 77;
+    if lp_reap(42, 0) != 2 || lp_status != 125 { return 131; }
+    let i = 0;
+    while i < 128 fuel 128 {
+        if lp_children[i] != 0 || lp_groups[i] != 0 { return 132; }
+        i = i + 1;
+    }
+    return lp_sleep(0);
+}
+
 fn main() -> u64 {
     // Empty -> 0; full-u64 max is valid, not an error sentinel.
     if lp_decimal_bytes(bufaddr(ck_a), 0, bufaddr(ck_num)) != 0 || load64(bufaddr(ck_num)) != 0 { return 1; }
@@ -136,5 +153,7 @@ fn main() -> u64 {
     if flb_eq(bufaddr(ck_out), bufaddr(ck_forks), 8) != 1 || ck_out[8] != 0 { return 25; }
     let reduced = ck_reduction();
     if reduced != 0 { return reduced; }
+    let registry = ck_registry_bounds();
+    if registry != 0 { return registry; }
     return 0;
 }

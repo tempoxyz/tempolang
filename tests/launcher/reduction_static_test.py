@@ -78,6 +78,40 @@ class Reduction(unittest.TestCase):
         self.assertEqual(len(decode(b'\0' * 8192)), 8192)
         self.assertIsNone(decode(b'\0' * 8193))
 
+    def test_cleanup_checked_closure_and_real_registry_bound(self):
+        for name in ('lp_sleep', 'lp_reap', 'lp_age_cleanup'):
+            self.assertRegex(LINUX, r'@total fn ' + name + r'\(')
+        sleep = body(LINUX, 'lp_sleep')
+        self.assertIn('syscall6(7, bufaddr(lp_stat), 0, ms, 0, 0, 0)', sleep)
+        self.assertEqual(sleep.count('syscall6('), 1)
+        reap = body(LINUX, 'lp_reap')
+        guard = reap.index('if slot >= 128 { lp_status = 125; return 2; }')
+        self.assertLess(guard, reap.index('lp_children[slot]'))
+        self.assertLess(guard, reap.index('lp_groups[slot]'))
+        self.assertIn('syscall6(61, pid, bufaddr(lp_stat), flags, 0, 0, 0)', reap)
+        cleanup = body(LINUX, 'lp_age_cleanup')
+        calls = set(re.findall(r'\b([a-z_][a-z_0-9]*)\(', cleanup))
+        self.assertEqual(calls, {'lp_age_cleanup', 'lp_age_observe', 'lp_age_kill',
+                                'lp_age_now', 'lp_sleep', 'syscall6', 'bufaddr',
+                                'wsub', 'sys_close'})
+        for name in ('lp_age_observe', 'lp_age_kill', 'lp_age_now', 'lp_sleep'):
+            self.assertRegex(LINUX, r'@total fn ' + name + r'\(')
+
+    def test_registry_bound_equivalence_model(self):
+        # lp_child_index's actual domain is an owned slot or U64_ALL.
+        # The stronger guard also rejects every other out-of-range value.
+        maximum = 18446744073709551615
+        for slot in (*range(128), maximum):
+            self.assertEqual(slot == maximum, slot >= 128)
+        for slot in (128, 129, 255, 65536, maximum - 1, maximum):
+            self.assertTrue(slot >= 128)
+        for pid in (0, 1, 42, maximum):
+            children = [0] * 128
+            found = next((i for i, child in enumerate(children)
+                          if child == pid and pid > 1 and pid != maximum), maximum)
+            self.assertGreaterEqual(found, 128)
+            self.assertEqual(children, [0] * 128)
+
     def test_scanners_model(self):
         for n in range(7):
             for chars in itertools.product(b'a/:', repeat=n):
@@ -139,8 +173,9 @@ class Reduction(unittest.TestCase):
 
     def test_test_source_and_literal_shapes(self):
         source = (ROOT/'tests/launcher/checked_cases.tl').read_text()
-        self.assertEqual(set(map(int,re.findall(r'return (1[0-2][0-9]);',source))), set(range(101,129)))
+        self.assertEqual(set(map(int,re.findall(r'return (1[0-3][0-9]);',source))), set(range(101,133)))
         self.assertIn('let reduced = ck_reduction();', source)
+        self.assertIn('let registry = ck_registry_bounds();', source)
         for path in (ROOT/'tests/launcher/reduction_static_test.py', ROOT/'tests/launcher/build_contract_test.py'):
             ast.parse(path.read_text())
 

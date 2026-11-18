@@ -655,7 +655,7 @@ src-tl/launcher/linux.tl,133,lp_read,syscall6,"syscall6(0, fd, dst + offset, cap
 src-tl/launcher/linux.tl,218,lp_exists,syscall6,"syscall6(4, p, bufaddr(lp_stat), 0, 0, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"
 src-tl/launcher/linux.tl,222,lp_executable,syscall6,"syscall6(21, p, 1, 0, 0, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"
 src-tl/launcher/linux.tl,246,lp_now,syscall6,"syscall6(228, 1, bufaddr(lp_ts), 0, 0, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"
-src-tl/launcher/linux.tl,251,lp_sleep,syscall6,"syscall6(7, 0, 0, ms, 0, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"
+src-tl/launcher/linux.tl,251,lp_sleep,syscall6,"syscall6(7, bufaddr(lp_stat), 0, ms, 0, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"
 src-tl/launcher/linux.tl,258,lp_signals,syscall6,"syscall6(13, 17, bufaddr(lp_chld_default), 0, 8, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"
 src-tl/launcher/linux.tl,259,lp_signals,syscall6,"syscall6(14, 0, bufaddr(lp_mask), 0, 8, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"
 src-tl/launcher/linux.tl,260,lp_signals,syscall6,"syscall6(289, U64_ALL, bufaddr(lp_mask), 8, 526336, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"

@@ -246,9 +246,9 @@ fn lp_now() -> u64 {
     if syscall6(228, 1, bufaddr(lp_ts), 0, 0, 0, 0) != 0 { return rt_fatal(71); }
     return load64(bufaddr(lp_ts)) * 1000 + load64(bufaddr(lp_ts) + 8) / 1000000;
 }
-fn lp_sleep(ms: u64) -> u64 {
-    // poll(0) is interruptible; caller uses monotonic deadlines.
-    syscall6(7, 0, 0, ms, 0, 0, 0); return 0;
+@total fn lp_sleep(ms: u64) -> u64 {
+    // Zero pollfds touch no bytes; keep an owned region for the typed ABI.
+    syscall6(7, bufaddr(lp_stat), 0, ms, 0, 0, 0); return 0;
 }
 fn lp_signals() -> u64 {
     // Block HUP, INT, TERM; consume via nonblocking CLOEXEC signalfd.
@@ -350,9 +350,9 @@ fn lp_observe(pid: u64, block: u64) -> u64 {
     }
     lp_status = 125; return 2;
 }
-fn lp_reap(pid: u64, flags: u64) -> u64 {
+@total fn lp_reap(pid: u64, flags: u64) -> u64 {
     let slot = lp_child_index(pid);
-    if slot == U64_ALL { lp_status = 125; return 2; }
+    if slot >= 128 { lp_status = 125; return 2; }
     let i = 0;
     while i < 1048576 fuel 1048576 {
         i = i + 1; store64(bufaddr(lp_stat), 0);
@@ -576,7 +576,7 @@ fn lp_age_kill_abi(target: u64, sig: u64) -> u64 {
 // error. No allocating/string/fatal helper is called while child is owned.
 // Keep zombie leader unreaped through TERM + KILL, even on ordinary exit,
 // so descendants in the owned group cannot outlive the attempt or reuse ID.
-fn lp_age_cleanup() -> u64 {
+@total fn lp_age_cleanup() -> u64 {
     let result = 0;
     if lpa_pid != 0 {
         // First check ECHILD without consuming the child; SIGCHLD was set to
