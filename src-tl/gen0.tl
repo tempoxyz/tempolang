@@ -998,6 +998,12 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              an extern map by address, read only: bytes
 //                              OFF..OFF+WIDTH of slot N of the account its
 //                              key names (another contract's own word)
+//   slot CELL = N field OFF WIDTH account mut;
+//                              a state map by address: load and store the
+//                              keyed account's packed field through, with a
+//                              fresh read before each write, preserving the
+//                              other bytes. Requires a persistent packed
+//                              program (flush its pending word first).
 //   fresh OP;                  OP's reads of unpacked persistent cells
 //                              first forget the packed words it read
 //                              (P_pfresh): the reference reads each
@@ -1006,6 +1012,10 @@ fn gen0(px: u64, path: u64) -> u64 {
 //   input CELL;                extern CELL reads var P_in_CELL
 //   input CELL host FN;        extern CELL at a key is FN(k0), k0 the
 //                              key's word (the node's own reading)
+//   input CELL host FN metered; extern map[address] bool: FN(k0) returns
+//                              NP status, value in np_flag. Ordered after
+//                              pending packed writes, first error retained.
+//                              Requires packed mode and metered entries.
 //   fork_before CELL = F;      extern CELL is gas_tempo < Fork.F
 //   entry OP [metered [returns G]] [W = CELL];
 //                              fn P_do_OP(x..): OP from the handler, an
@@ -1054,9 +1064,14 @@ var g0_sw: [u64; MAX_STATES];
 var g0_sd: [u64; MAX_STATES];
 var g0_st: [u64; MAX_STATES];
 var g0_hast: u64;
-// g0_sa[s]: an account cell (node slot ... account): extern, slot N of the
-// account its address key names
+// g0_sa[s]: an account cell: 1 read-only extern, 2 mutable state.
+// Both bind slot N of the account its address key names.
 var g0_sa: [u64; MAX_STATES];
+var g0_hasaw: u64;
+// Opt-in fallible per-address boolean host input; old host bindings keep
+// their scalar ABI and byte-identical output. No new trusted primitive.
+var g0_si: [u64; MAX_STATES];
+var g0_hasi: u64;
 // g0_rdv[s]: var P_rd_s is emitted (an entry returns ghost s)
 var g0_rdv: [u64; MAX_STATES];
 // per slot cell: "packed" (a persistent field sharing its slot with other
@@ -1154,6 +1169,105 @@ fn g0_ef(k: u64) -> u64 {
         p = p + 1;
     }
     return 0;
+}
+
+// Mutable account binding fragments; deliberately separate from g0_nt so
+// programs without account mut retain byte-identical generated modules.
+var g0_ax: [u8; 4096] = "// Mutable account words have their own scratch, separate from the\n// precompile slot and the caller's key/value words. No slot-only cache:\n// account identity is part of every access, including a read before write.\nvar $_ab: u64;\n\nfn $_abuf() -> u64 {\n    if $_ab == 0 {\n        $_ab = nd_alloc(128);\n        hd_zero($_ab, 128);\n    }\n    return $_ab;\n}\n\nfn $_aget(d: u64, k0: u64, slot: u64, off: u64, width: u64) -> u64 {\n    if $_m != 0 {\n        if $_err != NP_OK {\n            lr_zero(d);\n            return 0;\n        }\n        $_pflush();\n        if $_err != NP_OK {\n            lr_zero(d);\n            return 0;\n        }\n    }\n    let b = $_abuf();\n    w_to_be(b, 0, k0);\n    hd_u64_32(b + 32, slot);\n    // Serialize the key before clearing d: d may equal k0.\n    lr_zero(d);\n    if $_m != 0 {\n        let r = np_sload(b + 12, b + 32, b + 64);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    } else {\n        hd_sload(b + 12, b + 32, b + 64);\n    }\n    return w_from_be(d, b + 64, off, width);\n}\n\nfn $_aput(k0: u64, v: u64, slot: u64, off: u64, width: u64) -> u64 {\n    if $_m != 0 {\n        if $_err != NP_OK {\n            return 0;\n        }\n        $_pflush();\n        if $_err != NP_OK {\n            return 0;\n        }\n    }\n    let b = $_abuf();\n    w_to_be(b, 0, k0);\n    hd_u64_32(b + 32, slot);\n    if $_m != 0 {\n        let r = np_sload(b + 12, b + 32, b + 64);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    } else {\n        hd_sload(b + 12, b + 32, b + 64);\n    }\n    w_to_be(b, 96, v);\n    hd_copy(b + 64 + off, b + 128 - width, width);\n    if $_m != 0 {\n        let r = np_sstore(b + 12, b + 32, b + 64);\n        if r != NP_OK {\n            $_err = r;\n        }\n        return 0;\n    }\n    return hd_sstore(b + 12, b + 32, b + 64);\n}\n\n~        return $_aget(d, k0, ~        return $_aput(k0, v, ~";
+
+fn g0_af(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k fuel 3 {
+        while g0_ax[p] != '~' fuel 4096 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while g0_ax[p] != '~' fuel 4096 {
+        if g0_ax[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_ax[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Fallible input fragments are separate, so the old template stays exact.
+var g0_ix: [u8; 1024] = "        if $_err != NP_OK {\n            lr_zero(d);\n            return 0;\n        }\n~        $_pflush();\n~        let r = ~(k0);\n        // Consume k0 before writing d: d may be k0 (an if's cached key).\n        if r != NP_OK {\n            $_err = r;\n            lr_zero(d);\n            return 0;\n        }\n        return lr_set(d, np_flag != 0, 0, 0, 0~    if $_err != NP_OK {\n        return $_err;\n    }\n~";
+
+fn g0_ifrag(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k fuel 5 {
+        while g0_ix[p] != '~' fuel 1024 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while g0_ix[p] != '~' fuel 1024 {
+        if g0_ix[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_ix[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+fn g0_account_branch(s: u64, wr: u64) -> u64 {
+    g0_n(7);
+    g0_sname(s);
+    g0_n(8);
+    g0_af(1 + wr);
+    g0_tok(g0_sv[s]);
+    g0_n(33);
+    put_num(g0_sf[s]);
+    g0_n(33);
+    let width = g0_sw[s];
+    if width == 0 {
+        width = 32;
+    }
+    put_num(width);
+    g0_n(22);
+    return 0;
+}
+
+// Slot identity is numeric, not token spelling (7 and 0x07 alias). Slots
+// passed to hd_u64_32 must fit u64. Use num.tl's reserved parse scratch.
+fn g0_slotnum(t: u64) -> u64 {
+    g0_ntag(t, T_NUMBER);
+    if u_parse(U_TD, tk_s[t], tk_e[t]) == 0 {
+        g0_nbad();
+    }
+    if limb[4 * U_TD + 1] != 0 || limb[4 * U_TD + 2] != 0 || limb[4 * U_TD + 3] != 0 {
+        g0_nbad();
+    }
+    return limb[4 * U_TD];
+}
+
+// An account key may be the precompile itself. Its literal slot must not
+// alias a scalar at that account (including a struct's word offset), or a
+// direct map, which can name every slot. Normal hashed maps retain the
+// existing node binding model's distinct Solidity storage namespaces.
+fn g0_account_overlap(a: u64, b: u64) -> u64 {
+    if g0_sb[b] != 1 || g0_sa[b] != 0 {
+        return 0;
+    }
+    if g0_sd[b] != 0 {
+        return 1;
+    }
+    if st_kind[b] != 0 {
+        return 0;
+    }
+    let sl = g0_slotnum(g0_sv[a]);
+    let base = g0_slotnum(g0_sv[b]);
+    return base <= sl && g0_sk[b] == sl - base;
 }
 
 fn g0_nbad() -> u64 {
@@ -1371,14 +1485,20 @@ fn g0_node() -> u64 {
                     q = q + 1;
                 }
                 if q < nd_end[i] && g0_nis(q, 0) {
-                    // "account": an extern map by address, read only, whose
-                    // value is slot N of the account its key names (another
-                    // contract's storage, such as a token's own slot)
+                    // "account": an extern map by address, read only;
+                    // "account mut": a state map by address. Both name
+                    // slot N of the account the key names.
                     if st_kind[s] != 1 || st_k0ty[s] != 0 || g0_sd[s] != 0 || g0_sk[s] != 0 {
                         g0_nbad();
                     }
                     g0_sa[s] = 1;
                     q = q + 1;
+                    if q < nd_end[i] && g0_nis(q, 13) {
+                        g0_sa[s] = 2;
+                        g0_hasaw = 1;
+                        g0_slotnum(g0_sv[s]);
+                        q = q + 1;
+                    }
                 }
                 if q != nd_end[i] || g0_sf[s] + g0_sw[s] > 32 || (g0_sw[s] != 0 && g0_st[s] == 0 && g0_sd[s] != 0 && g0_sf[s] + g0_sw[s] != 32) {
                     g0_nbad();
@@ -1390,16 +1510,30 @@ fn g0_node() -> u64 {
                 // "host FN": the extern's value at a key is FN(k0), the
                 // node's own reading of it (else var P_in_CELL)
                 if t + 2 < nd_end[i] {
-                    if g0_nis(t + 2, 14) == 0 || t + 4 != nd_end[i] {
+                    if g0_nis(t + 2, 14) == 0 {
                         g0_nbad();
                     }
                     g0_sv[s] = g0_ntag(t + 3, T_IDENT);
+                    let q = t + 4;
+                    if q < nd_end[i] && g0_nis(q, 24) {
+                        // The status/result convention is deliberately
+                        // narrow: a keyed factory predicate, not raw IO.
+                        if st_kind[s] != 1 || st_k0ty[s] != 0 || st_bool[s] == 0 {
+                            g0_nbad();
+                        }
+                        g0_si[s] = 1;
+                        g0_hasi = 1;
+                        q = q + 1;
+                    }
+                    if q != nd_end[i] {
+                        g0_nbad();
+                    }
                 }
             } else if k == 4 {
                 g0_sv[s] = g0_ntag(t + 3, T_IDENT);
             }
             if g0_sa[s] != 0 {
-                if st_ext[s] == 0 {
+                if (g0_sa[s] == 1) != st_ext[s] {
                     g0_nbad();
                 }
             } else if (k <= 2) == st_ext[s] {
@@ -1427,6 +1561,14 @@ fn g0_node() -> u64 {
         }
         let j = 0;
         while j < i fuel MAX_STATES {
+            if (g0_sa[i] == 2 && g0_account_overlap(i, j)) || (g0_sa[j] == 2 && g0_account_overlap(j, i)) {
+                g0_nbad();
+            }
+            // A mutable account slot has one logical cell. In particular,
+            // do not admit an extern alias of state the op can change.
+            if (g0_sa[i] == 2 || g0_sa[j] == 2) && g0_sa[i] != 0 && g0_sa[j] != 0 && g0_slotnum(g0_sv[i]) == g0_slotnum(g0_sv[j]) {
+                g0_nbad();
+            }
             if g0_sb[i] == 1 && g0_sb[j] == 1 && g0_sa[i] == 0 && g0_sa[j] == 0 && g0_sd[i] == 0 && g0_sd[j] == 0 && g0_sk[i] == g0_sk[j] && src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_sv[j]], tk_e[g0_sv[j]]) {
                 // two field cells of one slot pack into its word: the same
                 // kind and keys, their fields apart
@@ -1450,6 +1592,15 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
+    // Keep mutable account and fallible input bindings in packed mode: its
+    // P_pflush defines the ordering against pending precompile writes.
+    if (g0_hasaw || g0_hasi) && g0_hasp == 0 {
+        g0_nbad();
+    }
+    if g0_hasi && g0_nfind(7, 0) == NIL {
+        // Metered entry error translation needs the generated P_rev.
+        g0_nbad();
+    }
     // packed and transient cells do not mix (each has its own call-end
     // store)
     if g0_hasp && g0_hast {
@@ -1461,6 +1612,9 @@ fn g0_node() -> u64 {
     }
     if g0_hasp {
         g0_n(157);
+    }
+    if g0_hasaw {
+        g0_af(0);
     }
     i = 0;
     while i < n_states fuel MAX_STATES {
@@ -1519,6 +1673,15 @@ fn g0_node() -> u64 {
             if g0_sb[i] == 2 {
                 g0_n(18);
                 g0_ghost(g0_sv[i]);
+            } else if g0_si[i] != 0 {
+                g0_ifrag(0);
+                // Flush before the account-code load, including the
+                // failure check: no host call after a failed store.
+                g0_ifrag(1);
+                g0_ifrag(0);
+                g0_ifrag(2);
+                g0_tok(g0_sv[i]);
+                g0_ifrag(3);
             } else if g0_sb[i] == 3 && g0_sv[i] != 0 {
                 g0_n(182);
                 g0_tok(g0_sv[i]);
@@ -1571,7 +1734,9 @@ fn g0_node() -> u64 {
     // account cells: slot N of the account the key names, read alone
     i = 0;
     while i < n_states fuel MAX_STATES {
-        if g0_sa[i] != 0 {
+        if g0_sa[i] == 2 {
+            g0_account_branch(i, 0);
+        } else if g0_sa[i] == 1 {
             let aw = g0_sw[i];
             if aw == 0 {
                 aw = 32;
@@ -1609,6 +1774,13 @@ fn g0_node() -> u64 {
         i = i + 1;
     }
     g0_n(73);
+    i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sa[i] == 2 {
+            g0_account_branch(i, 1);
+        }
+        i = i + 1;
+    }
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_sb[i] == 2 {
@@ -1777,6 +1949,10 @@ fn g0_entry(j: u64) -> u64 {
             }
             t = t + 2;
         }
+    }
+    if g0_hasi && me == 0 {
+        // An unmetered entry does not reset/return the NP error channel.
+        g0_nbad();
     }
     if t + 2 < nd_end[j] {
         w = g0_nparam(o, t + 2);
@@ -2428,6 +2604,10 @@ fn g0_abi(g: u64) -> u64 {
         g0_n(77);
     }
     g0_n(69);
+    if g0_hasi {
+        // A host OOG must not become a predicate's declared revert.
+        g0_ifrag(4);
+    }
     j = g0_nfind(9, 0);
     while j != NIL fuel MAX_NODE {
         let t = nd_t[j];

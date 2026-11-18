@@ -37,10 +37,10 @@ fn np_be(p: u64, n: u64) -> u64 {
 }
 
 // the stub's word at slot k, v at its byte b (big-endian index)
-fn t_set(k: u64, b: u64, v: u64) -> u64 {
+fn t_set(who: u64, k: u64, b: u64, v: u64) -> u64 {
     let s = arena_alloc(32);
     hd_u64_32(s, k);
-    let e = bufaddr(t_vals) + 32 * t_ent(s);
+    let e = bufaddr(t_vals) + 32 * t_ent_account(who, s);
     hd_zero(e, 32);
     store8(e + b, v);
     return 0;
@@ -54,12 +54,13 @@ fn t_low(k: u64) -> u64 {
 
 fn main() -> u64 {
     w_init();
-    // the field is slot 7's bytes 4..12: 42 in its last byte
-    t_set(7, 11, 42);
     // the account 0x00..0051
     let who = arena_alloc(20);
     hd_zero(who, 20);
     store8(who + 19, 0x51);
+    // Same slot, different accounts: the read must not see t_acct's 99.
+    t_set(bufaddr(t_acct), 7, 11, 99);
+    t_set(who, 7, 11, 42);
     t_want(1, tla_do_copy(who), NP_OK);
     t_want(2, t_sl, 1);
     t_want(3, t_la, 0x51);
