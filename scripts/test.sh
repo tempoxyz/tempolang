@@ -144,6 +144,15 @@ else bad "build tlc_acap" "$(head -c 300 "$T/tlc_acap.err")"; fi
 took builds
 fi
 
+if grp core && want quotient_bounds; then
+  if python3 -B tests/quotient_bounds/check_cases.py "$T/tlc" --out "$T/quotient_bounds"; then
+    ok quotient_bounds
+  else
+    bad quotient_bounds
+  fi
+  took quotient_bounds
+fi
+
 if grp core; then
 
 # Golden files: tests/golden/<driver>.tar.gz (scripts/golden.sh) holds
