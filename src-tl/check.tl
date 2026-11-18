@@ -157,6 +157,10 @@ var ck_sce: [u64; 8];
 // The operation being checked and its alias case.
 var ck_op: u64;
 var ck_line: u64;
+// A syntactically certified, zero-based counter of the current for entry,
+// or NIL for an ordinary entry. Set only by run_case, never by the source.
+var ck_lcount: u64;
+var ck_lcap: u64;
 // Each key term's class representative, and the constant (an index into
 // cn_*) of each representative's class, or NIL.
 @range(CK_NTERMS - 1) var ck_rep: [u64; CK_NTERMS];
@@ -4995,27 +4999,115 @@ fn kinv_simple(inv: u64, st: u64) -> u64 {
 
 // ---- operations and alias cases ----
 
+// Literal n (not an arbitrary expression equal to n).
+fn ck_count_lit(id: u64, n: u64) -> u64 {
+    if id >= MAX_EXPRS || id >= U_LIMBS / 4 {
+        fail(K_LIMIT, 0);
+    }
+    return ek[id] == 0 && limb[id * 4] == n && limb[id * 4 + 1] == 0 && limb[id * 4 + 2] == 0 && limb[id * 4 + 3] == 0;
+}
+
+// Number of writes to scalar st in this statement tree, capped at 2.
+// A write other than += 1, a nested loop, or an exhausted walk is 2 too.
+// Deliberately count both arms: one syntactic increment site is enough for
+// the batch-count rule, and needs no path or reachability assumptions.
+@rec(PS_DEPTH) fn ck_count_sites(dep: u64, s: u64, st: u64) -> u64 {
+    if dep == 0 {
+        return 2;
+    }
+    let n = 0;
+    let k = 0;
+    while s < MAX_STMTS && k < MAX_STMTS fuel MAX_STMTS {
+        if sk[s] == 4 {
+            return 2;
+        }
+        if sk[s] == 2 && s_b[s] == st {
+            if s_a[s] != 0 || s_e[s] != 1 || !ck_count_lit(s_f[s], 1) {
+                return 2;
+            }
+            n = n + 1;
+        } else if sk[s] == 3 {
+            n = n + ck_count_sites(dep - 1, s_c[s], st);
+            if n > 1 {
+                return 2;
+            }
+            n = n + ck_count_sites(dep - 1, s_d[s], st);
+        }
+        if n > 1 {
+            return 2;
+        }
+        s = s_next[s];
+        k = k + 1;
+    }
+    if s < MAX_STMTS {
+        return 2;
+    }
+    return n;
+}
+
+// Only an immediately preceding, unconditional scalar '= 0' establishes
+// this rule's base case. No facts from a skipped read-only loop or an if
+// are carried into a separately checked body.
+fn ck_count_state(prev: u64, fs: u64) -> u64 {
+    if prev >= MAX_STMTS || fs >= MAX_STMTS {
+        return NIL;
+    }
+    if sk[prev] != 2 || s_a[prev] != 0 || s_e[prev] != 0 || s_next[prev] != fs || !ck_count_lit(s_f[prev], 0) {
+        return NIL;
+    }
+    let st = s_b[prev];
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if st_kind[st] != 0 || st_ext[st] || st_bool[st] || st_b32[st] || st_addr[st] {
+        return NIL;
+    }
+    if ck_count_sites(PS_DEPTH, s_c[fs], st) != 1 {
+        return NIL;
+    }
+    return st;
+}
+
 // The op's body, then (lang3) each for loop's body as an entry of its own:
 // the loop's element a fresh parameter and the state any the invariants
 // admit, which the paths before the loop and each iteration (the body's
 // own path ends) preserve, so they hold at every iteration's start. A
 // loop's element and the op's parameters are the only names its body reads
 // besides state (parse.tl's for_stmt), so the entry sees all it reads.
+// A structurally certified zero-based count additionally gets the
+// reachable-entry bound justified in run_entry below.
 fn run_case() -> u64 {
     if ck_op >= MAX_OPS {
         fail(K_LIMIT, 0);
     }
+    ck_lcount = NIL;
+    ck_lcap = 0;
     if run_entry(op_body[ck_op]) {
         return 1;
     }
     let s = op_body[ck_op];
+    let prev = NIL;
     let fk = 0;
     while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
         if sk[s] == 4 {
+            ck_lcount = ck_count_state(prev, s);
+            if ck_lcount != NIL {
+                let ap = s_b[s];
+                let pb = op_p0[ck_op];
+                if ap >= MAX_PARAMS || pb >= MAX_ALL_PARAMS || ap >= MAX_ALL_PARAMS - pb {
+                    fail(K_LIMIT, 0);
+                }
+                ck_lcap = pa_alen[pb + ap];
+                if ck_lcap == 0 || ck_lcap > MAX_ALEN {
+                    fail(K_LIMIT, 0);
+                }
+            }
             if run_entry(s_c[s]) {
                 return 1;
             }
+            ck_lcount = NIL;
         }
+        prev = s;
         s = s_next[s];
         fk = fk + 1;
     }
@@ -5108,6 +5200,33 @@ fn run_entry(body: u64) -> u64 {
             }
         }
         i = i + 1;
+    }
+    // Certified count: after i completed iterations c is the number of
+    // executions of its sole += 1 site, hence 0 <= c <= i. At a body entry
+    // i < actual_length <= capacity, so c <= capacity - 1. This is an
+    // induction from the adjacent '= 0' and the whole-body write scan,
+    // not an assumed source invariant or a runtime/host counter. All
+    // arithmetic and the ordinary invariant obligations are still checked.
+    if ck_lcount != NIL {
+        if ck_lcount >= MAX_STATES || ck_lcap == 0 || ck_lcap > MAX_ALEN {
+            fail(K_LIMIT, 0);
+        }
+        let t = ck_push();
+        l_zero(t);
+        if t >= CK_WORDS / CK_LW {
+            fail(K_LIMIT, 0);
+        }
+        ck_lw[t * CK_LW] = ck_lcap - 1;
+        let res = 0;
+        if l_sub(t, t, ck_sc(0, ck_lcount)) {
+            res = ck_limit(0);
+        } else {
+            res = add_fact(0, t);
+        }
+        ck_pop();
+        if res {
+            return 1;
+        }
     }
     ck_ktop = 1;
     if ck_op >= MAX_OPS {
