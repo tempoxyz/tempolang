@@ -43,7 +43,7 @@ STATE_FILES=full; export STATE_FILES
 for f in src-tl/crypto/hooks.tl src-tl/store/trie_iface.tl src-tl/exec/node_adapter.tl src-tl/node/handler.tl src-tl/node/pc.tl src-tl/node/state_full.tl; do
   [ -s "$f" ] || { echo "builder_writeback: missing real source $f" >&2; exit 2; }
 done
-BASE=054a66479be8279d18265c998e4cab108f7f0255
+BASE=7b743db658ba00c3740e1b3b242a933a8c93cf98
 git show "$BASE:src-tl/node/import.tl" > "$WB_OUT/import-base.tl"
 [ "$(grep -c '^fn main() -> u64 {' src-tl/drivers/node_build.tl)" = 1 ]
 sed 's/^fn main() -> u64 {/fn bw_driver_main() -> u64 {/' src-tl/drivers/node_build.tl > "$WB_OUT/node_build.tl"
