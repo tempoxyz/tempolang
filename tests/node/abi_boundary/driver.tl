@@ -1,5 +1,5 @@
 // Direct production ABI decoder regression: 163 assertions.
-// Full node linkage awaits validation; no Rust or migration-state claim.
+// Decoder-only coverage; no Rust or migration-state equivalence claim.
 // Calls the unchanged production np_abi_ok, real descriptor parser and
 // decoder. There is no replacement np_abi_ok/decoder or fake ABI length.
 // Only input construction and assertions below are test-local.
