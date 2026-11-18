@@ -260,115 +260,6 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
 
 
 
-// ---- TIP403Registry ----------------------------------------------------------
-
-// The registry's selectors gen0's tlg_tip403_registry_abi
-// (pc_lg_tip403_registry.tl, from examples/precompiles/tip403_registry.tl)
-// does not dispatch: its input cost, selector and ABI checks are done.
-fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
-    let since = np_403_since(sel);
-    if since == 0 || gas_tempo < since {
-        return np_unknown_sel(sel);          // not in ITIP403Registry, or before its fork
-    }
-    if sel == 0xa783dc99 {
-        return np_403_migrate(inp, n);               // migrateTransferPolicyIds
-    }
-    return np_unknown_sel(sel);              // unreachable: np_403_since lists exactly these
-}
-
-// The fork each ITIP403Registry selector is dispatched from
-// (tip403_registry/dispatch.rs #[schedule]); 0: not a selector of it.
-@total fn np_403_since(sel: u64) -> u64 {
-    if sel == 0xa783dc99 { return Fork.T9; }
-    return 0;
-}
-
-// migrateTransferPolicyIds(address[] tokens) -> uint256 (TIP-1092, T9+):
-// for each deployed, unregistered TIP-20 the token's legacy policy id (slot 7,
-// bytes 4..11) moves to the registry binding token_transfer_policies[token]
-// (slot 4: policy id | is_set byte 23) and the legacy field is deleted (a
-// read-modify-write of slot 7). Other addresses are skipped.
-fn np_403_migrate(inp: u64, n: u64) -> u64 {
-    if np_need(n, 1) == 0 || hd_iszero(np_arg(inp, 0), 24) == 0 {
-        return np_rev_empty();
-    }
-    let off = np_be(wadd(np_arg(inp, 0), 24), 8);
-    if off > n - 4 || n - 4 - off < 32 || hd_iszero(inp + 4 + off, 24) == 0 {
-        return np_rev_empty();
-    }
-    let a = inp + 4 + off;
-    let cnt = np_be(a + 24, 8);
-    if cnt > (n - 4 - off - 32) / 32 {
-        return np_rev_empty();
-    }
-    if cnt > TF_MAXW {
-        return np_uns(74);                   // unreachable: 16 MB of calldata
-    }
-    let i = 0;
-    while i < cnt && gas_tempo >= Fork.T11 fuel TF_MAXW {
-        // address elements keep their low 20 bytes before T11
-        if hd_iszero(a + 32 + 32 * i, 12) == 0 {
-            return np_rev_empty();
-        }
-        i = i + 1;
-    }
-    let r = np_mut();
-    if r != NP_OK {
-        return r;
-    }
-    let k = np_pb(58);
-    let v = np_pb(59);
-    let k7 = np_pb(60);
-    let v7 = np_pb(61);
-    let migrated = 0;
-    i = 0;
-    while i < cnt fuel TF_MAXW {
-        let tk = a + 32 + 32 * i + 12;
-        i = i + 1;
-        if np_is_tip20(tk) == 0 {
-            continue;
-        }
-        r = np_acct_code(tk);
-        if r != NP_OK {
-            return r;
-        }
-        if np_flag == 0 {
-            continue;
-        }
-        hd_map(k, tk, 20, 4);
-        r = np_sload(np_a_403, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        if load8(v + 23) != 0 {
-            continue;
-        }
-        np_u64_32(k7, 7);
-        r = np_sload(tk, k7, v7);
-        if r != NP_OK {
-            return r;
-        }
-        hd_zero(v, 32);
-        hd_copy(v + 24, v7 + 4, 8);
-        store8(v + 23, 1);
-        r = np_sstore(np_a_403, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        r = np_sload(tk, k7, v7);
-        if r != NP_OK {
-            return r;
-        }
-        hd_zero(v7 + 4, 8);
-        r = np_sstore(tk, k7, v7);
-        if r != NP_OK {
-            return r;
-        }
-        migrated = migrated + 1;
-    }
-    return np_ret64(migrated);
-}
-
 // ---- ZoneFactory 0x5af2.. (zone_factory/, T10+) ---------------------------
 // Layout: next_zone_id u32 | owner (slot 0), zones 1: ZoneInfoStorage
 // { zone_id u32 | portal | access_mode | gateway_mode (+0), admin (+1),
@@ -1077,8 +968,7 @@ fn np_403_tip20(a: u64) -> u64 {
 // result write (the generated getter may pass the same word as d/k0).
 // Guard the full TIP-20 prefix BEFORE the fallible metered account load;
 // a prefix miss is ordinary false, not OOG, even with no account gas left.
-// This helper needs no generated state and leaves the old ABI hosts and
-// np_tip403_rest/np_403_since/np_403_migrate intact until root validation.
+// This helper needs no generated state; the scalar ABI host is separate.
 fn np_403_migration_tip20(k0: u64) -> u64 {
     let p = np_pb(57);
     w_to_be(p, 0, k0);

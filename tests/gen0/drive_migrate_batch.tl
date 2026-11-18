@@ -1,6 +1,6 @@
-// STATIC ONLY: not executed. Generate migrate_batch.tl as prefix tlm,
-// then compile with rt/sys/exec/word/node/pc_lg, generated module, unchanged
-// tests/gen0/stub.tl and this driver. Root owns any such execution.
+// Run by tests/gen0/run.sh: migrate_batch.tl generated as prefix tlm,
+// compiled with rt/sys/exec/word/node/pc_lg, the generated module, unchanged
+// tests/gen0/stub.tl and this driver, using the common unit-test contract.
 // The ABI verdict here is deliberately stubbed: dirty addresses and the
 // T9 schedule still require the REAL canonical pc_abi runtime comparison.
 const migrate_batch = 1;

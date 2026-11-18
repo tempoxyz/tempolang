@@ -1,4 +1,4 @@
-// Static-only candidate; NOT wired into run.sh and NOT yet executed.
+// Native unit fixture registered in tests/gen0/run.sh.
 // Isolate the canonical migration shape, including explicit reserved bytes
 // (unlike acct_write/input_host). Generate with prefix tlm; use the common
 // stub.tl + drive_migrate_batch.tl. This is NOT the real pc_abi fork oracle.

@@ -363,21 +363,15 @@ fn gt_open(i: u64) -> u64 {
     return gt_run(2);
 }
 
-// Prepared batch input adapter, deliberately NOT selected by the legacy
-// _step interface yet. Before wiring it into live.tl's draw, the Rust
-// oracle/src/precompiles/tip403.rs and tables.rs need all of:
-// - own-cell readers for binding_reserved (binding word's high 23 bytes)
-//   and legacy_transfer_policy_id (token slot 7, old extern now mutable);
-// - extern migration_is_tip20, same factory.is_tip20 as factory_is_tip20;
-// - plural OP(sender, address[]) forwarding ALL frame words after sender
-//   into ONE Rust migrateTransferPolicyIds call, its returned count into
-//   self.view; not one reference call per element (atomicity/count matter).
-// Keep the singular OP in tables.rs and its existing call path. CELLS must
-// compare the promoted mutable legacy state after every single or batch op.
-// Frame encoding has at least one element, so empty-array count/ABI and
-// dirty-address T9/T11 cases belong in the native ABI fixture as well.
-// Root must run the source checker/generator + differential runtime before
-// removing np_tip403_rest or replacing the old live generator selection.
+// Prepared batch input adapter, deliberately not selected by the legacy
+// _step interface yet. The Rust adapter exposes mutable legacy and reserved
+// binding cells, per-token migration eligibility, and one plural batch call
+// returning its count. The existing singular OP and live selection remain.
+// CELLS compares mutable legacy state after either single or batch ops.
+// Frame encoding has at least one element, so empty arrays and dirty-address
+// fork behavior require the separate real ABI/native regressions.
+// The canonical batch has source-checker and native parity gates; this helper
+// is not evidence of randomized plural-batch coverage until live.tl selects it.
 fn gen_tip403_registry_batch_step(step: u64) -> u64 {
     let op = gt_find_op(469, 27);
     lv_wcopy(lv_arg(0), gt_act());

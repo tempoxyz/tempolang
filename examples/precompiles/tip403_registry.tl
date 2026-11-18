@@ -672,8 +672,8 @@ op check_receive_policy(token: address, sender: address, receiver: address) {
 // FIRST NP error and suppress all later metered effects in the loop.
 // The capacity is TF_MAXW = 524288 (pc_sys.tl), NOT a smaller convenience
 // bound; parse.tl MAX_ALEN = 1048576 admits it, and gen0's ABI array
-// helpers use the same 524288 ceiling. Full-range equivalence still needs
-// the real ABI runtime gate; keep the old dispatch until that passes.
+// helpers use the same 524288 ceiling. Real ABI runtime gates cover sparse
+// full-capacity fixtures; they do not establish universal equivalence.
 op migrate_transfer_policy_ids(sender: address, tokens: address[524288]) {
     view_out = 0;
     for token in tokens {
@@ -1062,8 +1062,7 @@ op compound_policy_data(policy_id: u64) {
 
 // ---- node bindings (gen0 -> src-tl/node/pc_lg_tip403_registry.tl) ----
 // The registry's administration selectors run from the generated
-// tlg_tip403_registry_abi; its other selectors fall through to pc_sys.tl's
-// np_tip403_rest. The base word of policy_records[id] (slot 1) packs the
+// tlg_tip403_registry_abi. The base word of policy_records[id] (slot 1) packs the
 // type (byte 0) and the admin (bytes 1..21); the compound word is the next
 // slot; receive_policies[a] (slot 3) packs the config word, the recovery
 // address the next; token_transfer_policies[t] (slot 4) the binding.
@@ -1114,7 +1113,7 @@ node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756f
 node event modify_policy_blacklist = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (policy_id, sender, account) restricted;
 node event create_compound_policy = 0x6e054cdd4e9405e97868ec27e55ca41ee66a481d8cbab2f0283a87a6727a9ab6 (created_out, sender) sender_policy_id, recipient_policy_id, mint_recipient_policy_id;
 node event set_receive_policy = 0xf0d46e7e04f2bf4cc56ea683299f4145c2650ef690e276e069bc2b806d68b2ea (sender) sender_policy_id, token_filter_id, recovery_authority;
-node abi_group PA_TIP403 else np_tip403_rest;
+node abi_group PA_TIP403;
 node abi set_policy_admin = 0x25f7d376 caller sender mut;
 node abi modify_policy_whitelist = 0x71ec67a3 caller sender arg allowed bool mut;
 node abi modify_policy_blacklist = 0xc62b27d4 caller sender arg restricted bool mut;

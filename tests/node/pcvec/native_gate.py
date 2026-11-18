@@ -409,7 +409,10 @@ def gate_environment():
     # Keep remote/wrapper identity variables, but prohibit remote builds and
     # inherited TL* switches/compiler seams. Forks come from each fixture.
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith("TL") and key not in ("EVM_REF", "NODE", "BUILD_REF", "UPDATE", "GEN0_BASELINE")}
+           if not key.startswith("TL") and key not in (
+               "EVM_REF", "NODE", "BUILD_REF", "UPDATE", "GEN0_BASELINE",
+               "CRYPTO_DIR", "STORE_DIR", "EXEC_DIR", "PC_FILES", "STATE_FILES",
+               "HANDLER_FILES", "FIN", "DRIVER", "KEEP_SRC", "CERT_FILES")}
     env["SHIPPY_REMOTE_BUILD"] = "0"
     return env
 

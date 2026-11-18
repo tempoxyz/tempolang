@@ -4262,7 +4262,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         return np_ret64(load64(tlg_tip403_registry_nw() + 640));
     }
-    return np_tip403_rest(c20, inp, n, sel);
+    return np_unknown_sel(sel);
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
