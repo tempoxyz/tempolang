@@ -15,7 +15,8 @@
 //   receive_policy                receive_policy (the receivePolicy view: the
 //                                 config cells, its recovery authority into
 //                                 admin_out)
-//   migrate_transfer_policy_id    one iteration of migrate_transfer_policy_ids' loop
+//   migrate_transfer_policy_ids   the address[] batch, its count into view_out
+//   migrate_transfer_policy_id    single-token compatibility for the oracle adapter
 //   set_token_transfer_policy     set_token_transfer_policy (pub(crate): TIP-20's
 //                                 change_transfer_policy_id and initialize call it)
 //   token_policy_id               TIP20Token::transfer_policy_id (tip20/mod.rs): the
@@ -27,8 +28,9 @@
 //                                 view): isSet into auth_out, the id into view_out
 //
 // Conventions (as tip20.tl): sender is msg.sender; checks in the reference's
-// order; events are not state; extern state is read-only input the registry
-// does not own, as it stands when the op runs.
+// order; events are not state; extern state is read-only input as it stands
+// when the op runs. The legacy token policy field is mutable foreign-account
+// state: migration deletes it, preserving every other byte of token slot 7.
 //
 // Layout (the reference's storage, cell for field): policy_records[id].base
 // is the packed PolicyData word, policy_type[id] (byte 0) and the admin
@@ -44,11 +46,6 @@
 // the counter cell itself (FIRST_POLICY_ID while the stored counter is below 2).
 //
 // Left out:
-//   - the batch loops: create_policy_with_accounts takes one account (the
-//     empty list is create_policy), migrate_transfer_policy_ids is one op per
-//     token (its return value, the count, is not state);
-//   - delete_legacy_transfer_policy_id (a write to the token's own storage,
-//     tip20.tl's transfer_policy_id);
 //   - pre-T2 behaviour of create_policy_with_accounts and receive policies
 //     (create_policy models it: a type past BLACKLIST stored as 255):
 //     InvalidPolicyType is still checked, for such legacy records;
@@ -99,6 +96,14 @@ state recv_recovery_address: map[address] address;
 // token_transfer_policies[token] (T9+).
 state binding_policy_id: map[address] u256;
 state binding_is_set: map[address] bool;
+// The WHOLE reference binding word is zero-filled before inserting the id
+// and isSet. Model its other 23 bytes explicitly, not as assumed-clean
+// storage: writing this field to zero covers node offsets 0..22 even when
+// the input word has arbitrary reserved bytes. No zero-padding invariant.
+state binding_reserved: map[address] u256;
+// The token's own legacy policy id (slot 7 bytes 4..11); migration owns its
+// deletion. account mut re-reads the word before writing just these bytes.
+state legacy_transfer_policy_id: map[address] u256;
 
 // What the last is_authorized_as answered, or tokenTransferPolicyId's isSet (a ghost cell).
 state auth_out: bool;
@@ -114,9 +119,12 @@ state created_out: u256;
 extern is_virtual: map[address] bool;
 // set_receive_policy: the recovery authority is a precompile or virtual.
 extern invalid_recovery_authority: map[address] bool;
-// TIP20Factory.is_tip20 and the token's legacy transfer_policy_id.
+// TIP20Factory.is_tip20. The separate migration input is read per element
+// through a fallible metered host (prefix, then code). The existing scalar
+// ABI host for tokenTransferPolicyId remains unchanged: sharing that input
+// would either double-load code there or remove its old generated global.
 extern factory_is_tip20: map[address] bool;
-extern legacy_transfer_policy_id: map[address] u256;
+extern migration_is_tip20: map[address] bool;
 // The fork (the reference's spec): before T2.
 extern pre_t2: bool;
 // Before T6.
@@ -648,11 +656,49 @@ op check_receive_policy(token: address, sender: address, receiver: address) {
 
 // --- token bindings (T9+) -----------------------------------------------------------
 
-// Invalid and already-registered tokens are skipped, not refused.
+// migrateTransferPolicyIds: eligibility is checked anew for each element,
+// including duplicates. Invalid prefixes never load code, undeployed tokens
+// never load storage, and an already-bound token never loads its legacy id.
+// The zero reset is immediately before the loop, the form accepted by
+// check.tl's structural count rule (no count axiom). Root must validate
+// this canonical instance with the checker before generating the module.
+//
+// Storage effect order of each successful iteration (T9+):
+// SLOAD binding; SLOAD legacy; SSTORE binding; SLOAD legacy; SSTORE legacy.
+// The account read flushes the previous packed word; the account write
+// flushes the binding, then performs a fresh RMW of the token word. The
+// packed flush's group-load helper is a no-op from T4, hence at every fork
+// where this selector exists. Fallible input/account bindings latch the
+// FIRST NP error and suppress all later metered effects in the loop.
+// The capacity is TF_MAXW = 524288 (pc_sys.tl), NOT a smaller convenience
+// bound; parse.tl MAX_ALEN = 1048576 admits it, and gen0's ABI array
+// helpers use the same 524288 ceiling. Real ABI runtime gates cover sparse
+// full-capacity fixtures; they do not establish universal equivalence.
+op migrate_transfer_policy_ids(sender: address, tokens: address[524288]) {
+    view_out = 0;
+    for token in tokens {
+        if migration_is_tip20[token] {
+            if !binding_is_set[token] {
+                binding_policy_id[token] = legacy_transfer_policy_id[token];
+                binding_is_set[token] = true;
+                binding_reserved[token] = 0;
+                legacy_transfer_policy_id[token] = 0;
+                view_out += 1;
+            }
+        }
+    }
+}
+
+// Old OP name/signature retained for the existing reference adapter. It
+// does not dispatch a selector and does not change view_out. The reference
+// adapter still calls the Rust batch with one token; include its deletion
+// and whole-binding zero-fill now that both are explicit source state.
 op migrate_transfer_policy_id(sender: address, token: address) {
     if factory_is_tip20[token] && !binding_is_set[token] {
         binding_policy_id[token] = legacy_transfer_policy_id[token];
         binding_is_set[token] = true;
+        binding_reserved[token] = 0;
+        legacy_transfer_policy_id[token] = 0;
     }
 }
 
@@ -660,6 +706,9 @@ op migrate_transfer_policy_id(sender: address, token: address) {
 op set_token_transfer_policy(token: address, policy_id: u64) {
     binding_policy_id[token] = policy_id;
     binding_is_set[token] = true;
+    // The reference stores a whole TokenTransferPolicy struct, zeroing
+    // unused bytes from T4. It does NOT delete the token's legacy field.
+    binding_reserved[token] = 0;
 }
 
 // TIP20Token::transfer_policy_id: from T9 the registry's binding when set,
@@ -1013,8 +1062,7 @@ op compound_policy_data(policy_id: u64) {
 
 // ---- node bindings (gen0 -> src-tl/node/pc_lg_tip403_registry.tl) ----
 // The registry's administration selectors run from the generated
-// tlg_tip403_registry_abi; its other selectors fall through to pc_sys.tl's
-// np_tip403_rest. The base word of policy_records[id] (slot 1) packs the
+// tlg_tip403_registry_abi. The base word of policy_records[id] (slot 1) packs the
 // type (byte 0) and the admin (bytes 1..21); the compound word is the next
 // slot; receive_policies[a] (slot 3) packs the config word, the recovery
 // address the next; token_transfer_policies[t] (slot 4) the binding.
@@ -1036,10 +1084,12 @@ node slot recv_recovery_mode = 3 field 12 1;
 node slot recv_recovery_address = 3 word 1 field 12 20;
 node slot binding_policy_id = 4 field 24 8;
 node slot binding_is_set = 4 field 23 1;
+node slot binding_reserved = 4 field 0 23;
 node input is_virtual host np_403_virtual;
 node input invalid_recovery_authority;
 node input factory_is_tip20;
-node slot legacy_transfer_policy_id = 7 field 4 8 account;
+node input migration_is_tip20 host np_403_migration_tip20 metered;
+node slot legacy_transfer_policy_id = 7 field 4 8 account mut;
 node fork_before pre_t2 = T2;
 node fork_before pre_t6 = T6;
 node fork_before pre_t9 = T9;
@@ -1063,7 +1113,7 @@ node event modify_policy_whitelist = 0xb15f514df899cf1b4ef0dc78f930c10d98883756f
 node event modify_policy_blacklist = 0x94c23f8f319426f2da63b46b024acbc55fe44a5c59dc4c00d11b792515083c54 (policy_id, sender, account) restricted;
 node event create_compound_policy = 0x6e054cdd4e9405e97868ec27e55ca41ee66a481d8cbab2f0283a87a6727a9ab6 (created_out, sender) sender_policy_id, recipient_policy_id, mint_recipient_policy_id;
 node event set_receive_policy = 0xf0d46e7e04f2bf4cc56ea683299f4145c2650ef690e276e069bc2b806d68b2ea (sender) sender_policy_id, token_filter_id, recovery_authority;
-node abi_group PA_TIP403 else np_tip403_rest;
+node abi_group PA_TIP403;
 node abi set_policy_admin = 0x25f7d376 caller sender mut;
 node abi modify_policy_whitelist = 0x71ec67a3 caller sender arg allowed bool mut;
 node abi modify_policy_blacklist = 0xc62b27d4 caller sender arg restricted bool mut;
@@ -1075,6 +1125,7 @@ node abi create_policy = 0xca5d55f6 caller sender mut arg requested_type enum 3 
 node abi create_policy_with_accounts = 0xa2d3044f caller sender mut arg requested_type enum 3 returns created_out;
 node abi create_compound_policy = 0x5da414ee caller sender mut since T2 returns created_out;
 node abi check_receive_policy = 0xb72b0c59 since T6 returns auth_out view_out;
+node abi migrate_transfer_policy_ids = 0xa783dc99 caller sender mut since T9 returns view_out;
 node abi token_transfer_policy_id = 0x23143aff since T9 host np_403_tip20 returns auth_out view_out;
 node abi set_receive_policy = 0xdda03d86 caller sender mut since T6 host np_403_recv_host;
 node abi receive_policy = 0xe111e611 since T6 returns has_receive_policy(account) recv_sender_policy_id(account) recv_sender_policy_type(account) recv_token_filter_id(account) recv_token_filter_type(account) admin_out;

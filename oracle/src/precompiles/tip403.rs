@@ -12,16 +12,22 @@
 //! - policy_type[id], policy_admin[id]: the packed base word (type byte 0,
 //!   admin bytes 1..21);
 //! - receive_policies[a]: the packed config word's fields and
-//!   recv_recovery_address, the word after it; token_transfer_policies[token].
+//!   recv_recovery_address, the word after it; token_transfer_policies[token]
+//!   (including its high 23 reserved bytes);
+//! - legacy_transfer_policy_id[token]: the token's own transfer_policy_id
+//!   field, promoted to compared mutable state because migration deletes it.
 //!
 //! Externs come from the reference: is_virtual (TempoAddressExt),
 //! invalid_recovery_authority (is_precompile at the fork, or virtual, as
-//! set_receive_policy tests it), factory_is_tip20 (TIP20Factory::is_tip20)
-//! legacy_transfer_policy_id (the token's own transfer_policy_id slot,
-//! which legacy_transfer_policy_id reads) and pre_t2, pre_t6, pre_t9 (the forks).
+//! set_receive_policy tests it), factory_is_tip20 and migration_is_tip20
+//! (TIP20Factory::is_tip20: prefix and deployed code), and pre_t2, pre_t6,
+//! pre_t9 (the forks).
 //!
-//! Entry points: the public mod.rs functions; migrate_transfer_policy_id is
-//! migrate_transfer_policy_ids with one token; set_token_transfer_policy is
+//! Entry points: the public mod.rs functions; migrate_transfer_policy_ids
+//! forwards the whole trailing address array in ONE reference call, with
+//! its returned count into view_out. The singular migrate_transfer_policy_id
+//! is compatibility with one token and leaves view_out unchanged.
+//! set_token_transfer_policy is
 //! pub(crate), so it runs as TIP-20's change_transfer_policy_id (T9+), by the
 //! token's admin, which calls it after checking the policy exists: the
 //! generator draws it only for the harness's own tokens and existing policies
@@ -200,9 +206,19 @@ pub fn cell(name: &str, k0: TlU256, k1: TlU256, counter: u64) -> TlU256 {
             0,
             20,
         )),
-        // TokenTransferPolicy, packed: policy_id(8) is_set(1).
+        // TokenTransferPolicy, packed: policy_id(8) is_set(1), with
+        // 23 high bytes zero-filled by the reference's struct write (T4+).
+        // Compare those bytes as stored, never normalize them on reads.
         "binding_policy_id" => w(field(binding_word(tl_addr(k0)), 0, 8)),
         "binding_is_set" => w(field(binding_word(tl_addr(k0)), 8, 1)),
+        "binding_reserved" => w(field(binding_word(tl_addr(k0)), 9, 23)),
+        // Slot 7, bytes 4..11 from the big-endian end of the token word;
+        // the reference's offset constant counts from its low end.
+        "legacy_transfer_policy_id" => w(field(
+            sload(tl_addr(k0), tip20::slots::TRANSFER_POLICY_ID),
+            tip20::slots::TRANSFER_POLICY_ID_OFFSET,
+            8,
+        )),
         other => panic!("no reference reader for tip403_registry.tl state {other}"),
     }
 }
@@ -252,12 +268,7 @@ impl Harness for Tip403 {
                         "pre_t9" => tl_bool(!spec.is_t9()),
                         "is_virtual" => tl_bool(a.is_virtual()),
                         "invalid_recovery_authority" => tl_bool(a.is_precompile(spec) || a.is_virtual()),
-                        "factory_is_tip20" => tl_bool(factory.is_tip20(a).expect("isTIP20")),
-                        "legacy_transfer_policy_id" => w(field(
-                            sload(a, tip20::slots::TRANSFER_POLICY_ID),
-                            tip20::slots::TRANSFER_POLICY_ID_OFFSET,
-                            8,
-                        )),
+                        "factory_is_tip20" | "migration_is_tip20" => tl_bool(factory.is_tip20(a).expect("isTIP20")),
                         other => panic!("no reference source for tip403_registry.tl extern {other}"),
                     }
                 })
@@ -303,6 +314,25 @@ impl Harness for Tip403 {
     }
 
     fn call(&mut self, name: &str, a: &[TlU256]) -> Res {
+        if name == "migrate_transfer_policy_ids" {
+            // a[0] is sender (the permissionless reference method has no
+            // sender argument). Every remaining frame word is an element,
+            // including duplicates, in order. Do not emulate this with
+            // singular calls: rollback and the returned count are per batch.
+            // replay.tl currently requires at least one element on the wire;
+            // empty-array ABI coverage needs a different frame encoding.
+            let tokens: Vec<Address> = a[1..].iter().copied().map(tl_addr).collect();
+            let mut migrated = U256::ZERO;
+            let r = call_ref(&mut self.storage, || {
+                migrated = TIP403Registry::new()
+                    .migrate_transfer_policy_ids(ITIP403Registry::migrateTransferPolicyIdsCall { tokens })?;
+                Ok(())
+            });
+            if r.is_ok() {
+                self.view = migrated;
+            }
+            return r;
+        }
         if name == "is_authorized_as" {
             let mut got = false;
             let (id, user) = (tl_u64(a[0]), tl_addr(a[1]));
@@ -491,6 +521,9 @@ impl Harness for Tip403 {
                     reg.migrate_transfer_policy_ids(I::migrateTransferPolicyIdsCall { tokens: vec![ad(1)] }).map(|_| ())
                 }
                 // pub(crate): through TIP-20's change_transfer_policy_id (T9+), by the token's admin.
+                // Its struct write also clears binding_reserved. Keep the
+                // raw reference behavior: the canonical TL setter must
+                // model that clear, not hide the difference in this adapter.
                 "set_token_transfer_policy" => TIP20Token::from_address(ad(0))?
                     .change_transfer_policy_id(actor(0), ITIP20::changeTransferPolicyIdCall { newPolicyId: id(1) }),
                 other => panic!("no reference entry point for tip403_registry.tl op {other}"),

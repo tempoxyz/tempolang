@@ -208,9 +208,24 @@ fi
 # (an empty TO leaves an empty line); exit 3 when FROM is not a line of it.
 edit() {
   perl -e 'local $/; my ($p, $f, $t) = @ARGV; open my $h, "<", $p or die; my $s = <$h>;
-    my $i = index($s, "$f\n"); exit 3 if $i < 0; substr($s, $i, length($f) + 1) = "$t\n"; print $s;' \
+    my $i = index("\n$s", "\n$f\n"); exit 3 if $i < 0; substr($s, $i, length($f) + 1) = "$t\n"; print $s;' \
     "$1" "$2" "$3" > "$4"
 }
+# A nested suffix must not steal a later whole-line mutation. Keep first
+# exact-line replacement, deletion, and absent-line behavior under the gate.
+if want "mutation edit" && job "mutation edit"; then
+  {
+  printf '        probe;\n    probe;\n    probe;\n' > "$T/edit.in"
+  printf '        probe;\n    changed;\n    probe;\n' > "$T/edit.want"
+  if edit "$T/edit.in" '    probe;' '    changed;' "$T/edit.out" &&
+     cmp -s "$T/edit.want" "$T/edit.out"; then ok "mutation edit exact first line"; else bad "mutation edit exact first line"; fi
+  printf '        probe;\n\n    probe;\n' > "$T/edit.want"
+  if edit "$T/edit.in" '    probe;' '' "$T/edit.out" &&
+     cmp -s "$T/edit.want" "$T/edit.out"; then ok "mutation edit deletion"; else bad "mutation edit deletion"; fi
+  edit "$T/edit.in" 'probe;' '' "$T/edit.out"; code=$?
+  if [ "$code" = 3 ]; then ok "mutation edit absent line"; else bad "mutation edit absent line" "exit $code"; fi
+  } > "$T/r.$nj"
+fi
 while IFS='|' read -r kind name prog tr a b; do
   case $kind in source|native) ;; *) continue ;; esac
   want "mutant $name" || continue
