@@ -1034,15 +1034,7 @@ fn lv_done() -> u64 {
     }
     put_cover();
     if rp_native {
-        put_nmsg(13, 8); // "native: "
-        put_num(rn_ops);
-        put_msg(490, 6); // " ops, "
-        put_num(rn_matched);
-        put_msg(496, 10); // " matched, "
-        put_num(rn_div);
-        put_msg(506, 14); // " divergences ("
-        put_num(rn_cells);
-        put_msg(520, 8); // " cells)\n"
+        put_native();
     }
     lv_put(300, 6);
     put_num(rp_ops);

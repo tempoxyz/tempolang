@@ -273,16 +273,12 @@ fn np_tip403_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0xa783dc99 {
         return np_403_migrate(inp, n);               // migrateTransferPolicyIds
     }
-    if sel == 0xa2d3044f {
-        return np_403_create(caller20, inp, n);      // createPolicyWithAccounts
-    }
     return np_unknown_sel(sel);              // unreachable: np_403_since lists exactly these
 }
 
 // The fork each ITIP403Registry selector is dispatched from
 // (tip403_registry/dispatch.rs #[schedule]); 0: not a selector of it.
 @total fn np_403_since(sel: u64) -> u64 {
-    if sel == 0xa2d3044f { return Fork.T0; }
     if sel == 0xa783dc99 { return Fork.T9; }
     return 0;
 }
@@ -1040,25 +1036,18 @@ fn np_403_ev(topic: u64, pid: u64, updater20: u64, a20: u64, ntop: u64, dword: u
     return np_emit(np_a_403, ntop, tp, evd, nd);
 }
 
-// The generated ops' host: the account argument (at a + 64) is virtual
-// (TIP-1022) only from T3.
-fn np_403_host(a: u64) -> u64 {
+// The model's is_virtual input at the key word k0 (TIP-1022, from T3; the
+// generated module's per-key host reading, node input ... host).
+fn np_403_virtual(k0: u64) -> u64 {
     let p = np_pb(57);
-    w_to_be(p, 0, a + 64);
-    tlg_tip403_registry_in_is_virtual = gas_tempo >= Fork.T3 && np_is_virtual(p + 12);
-    tlg_tip403_registry_in_invalid_recovery_authority = 0;
-    tlg_tip403_registry_in_factory_is_tip20 = 0;
-    return NP_OK;
+    w_to_be(p, 0, k0);
+    return gas_tempo >= Fork.T3 && np_is_virtual(p + 12);
 }
 
-// setReceivePolicy's host (the model's is_virtual and
-// invalid_recovery_authority inputs, T6+ so T3's virtual addresses apply):
-// the caller at a is virtual; the recovery authority at a + 96 is a
-// precompile or virtual.
+// setReceivePolicy's host (the model's invalid_recovery_authority input):
+// the recovery authority at a + 96 is a precompile or virtual.
 fn np_403_recv_host(a: u64) -> u64 {
     let p = np_pb(57);
-    w_to_be(p, 0, a);
-    tlg_tip403_registry_in_is_virtual = np_is_virtual(p + 12);
     w_to_be(p, 0, a + 96);
     tlg_tip403_registry_in_invalid_recovery_authority = tp_is_precompile(a + 96) || np_is_virtual(p + 12);
     tlg_tip403_registry_in_factory_is_tip20 = 0;
@@ -1082,144 +1071,6 @@ fn np_403_tip20(a: u64) -> u64 {
     tlg_tip403_registry_in_factory_is_tip20 = np_flag != 0;
     return NP_OK;
 }
-
-// createPolicyWithAccounts(admin, type, accounts) (createPolicy is gen0's,
-// from the model's create_policy)
-fn np_403_create(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 {
-        return np_rev_empty();
-    }
-    if gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 1), 31) == 0 {
-        return np_rev_empty();
-    }
-    // PolicyType enum: the word's low byte (Uint<8> detokenize); a value
-    // past 2 decodes to __Invalid (255); strict decoding (T11+) rejects it,
-    // which pc_abi.tl's decoder answers first
-    let ty = load8(wadd(np_arg(inp, 1), 31));
-    if ty > 2 && gas_tempo >= Fork.T11 {
-        return np_uns(69);                   // unreachable: pc_abi.tl rejects it first
-    }
-    let adm = np_arg_addr(inp, 0);
-    // dynamic address[]: offset word, then length, then elements
-    let off = np_arg(inp, 2);
-    if hd_iszero(off, 24) == 0 {
-        return np_rev_empty();
-    }
-    let o = np_be(off + 24, 8);
-    if o > n || 4 + o + 32 > n {
-        return np_rev_empty();
-    }
-    let lp = inp + 4 + o;
-    if hd_iszero(lp, 24) == 0 {
-        return np_rev_empty();
-    }
-    let cnt = np_be(lp + 24, 8);
-    if cnt > (n - 4 - o - 32) / 32 {
-        return np_rev_empty();
-    }
-    if cnt > TF_MAXW {
-        return np_uns(74);                   // unreachable: 16 MB of calldata
-    }
-    let ap = lp + 32;
-    let j = 0;
-    while j < cnt && gas_tempo >= Fork.T11 fuel TF_MAXW {
-        // address elements keep their low 20 bytes before T11
-        if hd_iszero(ap + 32 * j, 12) == 0 {
-            return np_rev_empty();
-        }
-        j = j + 1;
-    }
-    // the whole call decoded: mutate's static check, then ensure_is_simple
-    // (COMPOUND and __Invalid: IncompatiblePolicyType from T2, stored as
-    // type 255 before), then the T3 scan for virtual accounts
-    let ms = np_mut();
-    if ms != NP_OK {
-        return ms;
-    }
-    if ty >= 2 {
-        if gas_tempo >= Fork.T2 {
-            return np_rev(0xf1011ef5);       // IncompatiblePolicyType()
-        }
-        ty = 255;
-    }
-    if gas_tempo >= Fork.T3 {
-        let jv = 0;
-        while jv < cnt fuel TF_MAXW {
-            if np_is_virtual(ap + 32 * jv + 12) {
-                return np_rev(0x83d22f77);   // VirtualAddressNotAllowed()
-            }
-            jv = jv + 1;
-        }
-    }
-    let r = np_403_counter();
-    if r != NP_OK {
-        return r;
-    }
-    let pid = np_pid;
-    let k = np_pb(55);
-    np_u64_32(k, 0);
-    let v = np_pb(56);
-    np_u64_32(v, pid + 1);
-    r = np_sstore(np_a_403, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    let d = np_pb(57);
-    hd_zero(d, 32);
-    store8(d + 31, ty);
-    hd_copy(d + 11, adm, 20);
-    let kb = np_pb(58);
-    np_403_base_slot(kb, pid);
-    r = np_group_load(np_a_403, kb);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_sstore(np_a_403, kb, d);
-    if r != NP_OK {
-        return r;
-    }
-    np_403_init();
-    let i = 0;
-    while i < cnt fuel TF_MAXW {
-        let a = ap + 32 * i + 12;
-        let pb = np_pb(45);
-        np_u64_32(pb, pid);
-        let k1 = np_pb(46);
-        hd_map(k1, pb, 32, 2);
-        let k2 = np_pb(47);
-        hd_map2(k2, a, 20, k1);
-        let one = np_pb(48);
-        np_u64_32(one, 1);
-        r = np_sstore(np_a_403, k2, one);
-        if r != NP_OK {
-            return r;
-        }
-        if ty == 255 {
-            // pre-T2 COMPOUND / __Invalid: the account is set, then the
-            // event match reverts
-            return np_rev(0xf1011ef5);       // IncompatiblePolicyType()
-        }
-        let t = np_t_wl;
-        if ty == 1 {
-            t = np_t_bl;
-        }
-        r = np_403_ev(t, pid, caller20, a, 4, 1);
-        if r != NP_OK {
-            return r;
-        }
-        i = i + 1;
-    }
-    r = np_403_ev(np_t_pcreated, pid, caller20, 0, 3, ty);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_403_ev(np_t_padmin, pid, caller20, adm, 4, TP_MAX);
-    if r != NP_OK {
-        return r;
-    }
-    return np_ret64(pid);
-}
-
 
 // ---- TIP20Factory 0x20fc.. (tip20_factory/mod.rs, dispatch.rs) ------------
 // createToken, createToken with logoURI (T5+, an empty logoURI only),

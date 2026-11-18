@@ -556,7 +556,7 @@ var pe_x: u64;
         if k >= MAX_ALL_PARAMS {
             fail(K_LIMIT, 0);
         }
-        if pa_role[k] != 1 && pa_role[k] != 3 && src_eq(pa_s[k], pa_e[k], s, e) {
+        if pa_role[k] != 1 && (pa_role[k] != 3 || pa_elem) && src_eq(pa_s[k], pa_e[k], s, e) {
             return i;
         }
         i = i + 1;
@@ -1226,8 +1226,14 @@ fn op_wmask(s: u64) -> u64 {
     return m;
 }
 
+// 1 while resolve_guards parses a guard: a for loop's element (role 3) is
+// a name too, so a guard on a write in the loop's body names the element
+// (a write outside the loop finds it unbound, and the guard fails there).
+var pa_elem: u64;
+
 // Give each op an instance of every guard whose states it writes, the
-// condition parsed against the op's parameters (src/parse.rs resolve_guards).
+// condition parsed against the op's parameters and loop elements
+// (src/parse.rs resolve_guards).
 fn resolve_guards() -> u64 {
     let end = pos;
     let o = 0;
@@ -1250,7 +1256,9 @@ fn resolve_guards() -> u64 {
                 }
                 pos = ga;
                 let a0 = n_atoms;
+                pa_elem = 1;
                 cond();
+                pa_elem = 0;
                 in_op = 0;
                 op_nt[o] = cur_nt;
                 if n_og == MAX_OGS {

@@ -19,6 +19,8 @@ const tlg_storage_credits_C_DIRECT = 3;
 const tlg_storage_credits_C_STORAGE_CREDITS_ADDRESS = 4;
 const tlg_storage_credits_N_OPS = 5;
 
+var tlg_storage_credits_aj: [u64; 12];
+var tlg_storage_credits_an: [u64; 12];
 fn tlg_storage_credits_set_mode(a: u64) -> u64 {
     let w = tlg_storage_credits_ws();
     let c = 0;

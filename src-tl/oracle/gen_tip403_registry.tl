@@ -277,16 +277,26 @@ fn gt_env(o: u64, n: u64, a: u64) -> u64 {
 }
 
 // EXTERNS2, OP k with lv_args, CELLS.
+// gt_nx words after the op's arguments in lv_args: its array argument's
+// elements after the first (create_policy_with_accounts' accounts; the
+// frame's encoding, oracle/replay.tl do_op), reset by gt_run.
+var gt_nx: u64;
+
 fn gt_run(k: u64) -> u64 {
     let op = gt_op[k];
     lv_ask(T_EXTERNS2, 0);
     lv_name_src(rq_w, op_s[op], op_e[op]);
+    let n = rp_nargs(op) + gt_nx;
+    if n > 8 {
+        lv_die(9);
+    }
+    gt_nx = 0;
     let p = 0;
-    while p < op_np[op] fuel MAX_PARAMS {
+    while p < n fuel 8 {
         lv_wcopy(rq_w + (p + 1) * 32, lv_arg(p));
         p = p + 1;
     }
-    if lv_ask(T_OP, op_np[op] + 1) == 0 {
+    if lv_ask(T_OP, n + 1) == 0 {
         lv_ops_ok = lv_ops_ok + 1;
     }
     lv_ask(T_CELLS, 0);
@@ -423,6 +433,14 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
         lv_wcopy(lv_arg(1), gt_any());
         gt_ty(lv_arg(2));
         lv_wcopy(lv_arg(3), gt_any());
+        // one to four accounts: a revert after the first (a bad type before
+        // T2, a virtual one later) follows the writes before it
+        gt_nx = lv_below(4);
+        let j = 0;
+        while j < gt_nx fuel 3 {
+            lv_wcopy(lv_arg(4 + j), gt_any());
+            j = j + 1;
+        }
     } else if k == 2 {
         lv_wcopy(lv_arg(0), gt_act());
         lv_wcopy(lv_arg(1), gt_pol(gt_id()));

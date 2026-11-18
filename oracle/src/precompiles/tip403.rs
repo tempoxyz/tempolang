@@ -138,7 +138,8 @@ pub struct Tip403 {
     /// (its first word, and policyData's admin).
     pub view: U256,
     pub admin: Address,
-    /// The ghost cell created_out: the id the last create_compound_policy
+    /// The ghost cell created_out: the id the last create_policy,
+    /// create_policy_with_accounts or create_compound_policy
     /// made.
     pub created: u64,
 }
@@ -412,6 +413,35 @@ impl Harness for Tip403 {
             }
             return r;
         }
+        if matches!(name, "create_policy" | "create_policy_with_accounts") {
+            // the new id into the ghost created_out, the stored type (255
+            // for a type past BLACKLIST, before T2) into view_out
+            let mut got = 0u64;
+            let (sender, admin, ty) = (tl_addr(a[0]), tl_addr(a[1]), a[2]);
+            // its word, then the frame's words after the arguments: the
+            // array's elements (src-tl/oracle/replay.tl's encoding)
+            let accounts: Vec<Address> = (3..a.len()).map(|i| tl_addr(a[i])).collect();
+            let with = name == "create_policy_with_accounts";
+            let r = call_ref(&mut self.storage, || {
+                use ITIP403Registry as I;
+                let mut reg = TIP403Registry::new();
+                got = if with {
+                    reg.create_policy_with_accounts(
+                        sender,
+                        I::createPolicyWithAccountsCall { admin, policyType: policy_type(ty), accounts },
+                    )?
+                } else {
+                    reg.create_policy(sender, I::createPolicyCall { admin, policyType: policy_type(ty) })?
+                };
+                Ok(())
+            });
+            if r.is_ok() {
+                self.created = got;
+                let t = from_tl(ty);
+                self.view = if t <= U256::from(2) { t } else { U256::from(255) };
+            }
+            return r;
+        }
         if name == "create_compound_policy" {
             // its new id into the ghost created_out when it succeeds
             let mut got = 0u64;
@@ -442,19 +472,6 @@ impl Harness for Tip403 {
             let mut reg = TIP403Registry::new();
             use ITIP403Registry as I;
             match name.as_str() {
-                "create_policy" => reg
-                    .create_policy(ad(0), I::createPolicyCall { admin: ad(1), policyType: policy_type(a[2]) })
-                    .map(|_| ()),
-                "create_policy_with_accounts" => reg
-                    .create_policy_with_accounts(
-                        ad(0),
-                        I::createPolicyWithAccountsCall {
-                            admin: ad(1),
-                            policyType: policy_type(a[2]),
-                            accounts: vec![ad(3)],
-                        },
-                    )
-                    .map(|_| ()),
                 "set_policy_admin" => {
                     reg.set_policy_admin(ad(0), I::setPolicyAdminCall { policyId: id(1), admin: ad(2) })
                 }

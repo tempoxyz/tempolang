@@ -82,6 +82,11 @@ var g_rev_k: [u64; MAX_STMTS];
 // Why compile failed: 1 a require after a write (g_fail_stmt), 2 more than
 // 64 cells; g_fail_op is the op.
 var g_fail: u64;
+// The oracle's native side (oracle/native.tl) sets g_skip_ok: an op gen.tl
+// leaves to gen0 (a for loop, a rollback op) is then skipped, g_op_skip[o]
+// = 1 and no code, instead of refusing the program.
+var g_skip_ok: u64;
+var g_op_skip: [u64; MAX_OPS];
 var g_fail_op: u64;
 var g_fail_stmt: u64;
 
@@ -1295,14 +1300,20 @@ fn compile() -> u64 {
     o = 0;
     while o < n_ops fuel MAX_OPS {
         g_fail_op = o;
-        // for loops (lang3) are gen0's alone
-        if has_for(op_body[o]) {
-            g_fail = 3;
-            return 1;
-        }
-        // a rollback op's revert after writes (lang3) is gen0's alone too:
-        // this code writes cells in place, with no journal to roll back
-        if op_rollback(o) {
+        g_op_skip[o] = 0;
+        // for loops (lang3) are gen0's alone, and so is a rollback op's
+        // revert after writes: this code writes cells in place, with no
+        // journal to roll back
+        if has_for(op_body[o]) || op_rollback(o) {
+            if g_skip_ok {
+                g_op_skip[o] = 1;
+                g_op_off[o] = 0;
+                g_op_len[o] = 0;
+                g_op_s0[o] = g_n_all;
+                g_op_ns[o] = 0;
+                o = o + 1;
+                continue;
+            }
             g_fail = 3;
             return 1;
         }
@@ -1353,7 +1364,9 @@ fn compile() -> u64 {
         while o < n_ops fuel MAX_OPS {
             asm_align(16);
             g_op_boff[o] = asm_len;
-            g_batch_op(o);
+            if !g_op_skip[o] {
+                g_batch_op(o);
+            }
             o = o + 1;
         }
     }
