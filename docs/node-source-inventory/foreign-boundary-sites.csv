@@ -233,6 +233,18 @@ src-tl/exec/par_ahead.tl,2246,pax_kill,syscall6,"syscall6(62, pid, 9, 0, 0, 0, 0
 src-tl/exec/par_ahead.tl,2250,pax_reap,syscall6,"syscall6(62, pid, 9, 0, 0, 0, 0)",Linux ABI / local process boundary
 src-tl/exec/par_ahead.tl,2251,pax_reap,syscall6,"syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0)",Linux ABI / local process boundary
 src-tl/exec/pc_jit.tl,107,pcj_run,call2,"call2(code, st, src)",local TL JIT code or Linux ABI; see per-target assignment ledger
+src-tl/mixnet_follow/follow.tl,109,mf_pipeline,syscall6,"syscall6(57, 0, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/follow.tl,111,mf_pipeline,syscall6,"syscall6(33, fd, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/follow.tl,136,mf_main,syscall6,"syscall6(21, mf_bin, 1, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/follow.tl,141,mf_main,syscall6,"syscall6(57, 0, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/follow.tl,144,mf_main,syscall6,"syscall6(80, mf_root, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/follow.tl,160,mf_main,syscall6,"syscall6(87, mf_snap, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,96,mf_exec_abi,syscall6,"syscall6(59, exe, av, env, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,103,mf_run,syscall6,"syscall6(57, 0, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,106,mf_run,syscall6,"syscall6(33, 2, 1, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,109,mf_run,syscall6,"syscall6(33, fd, 1, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,134,mf_next,syscall6,"syscall6(0, fd, bufaddr(mf_header) + n, 24 - n, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,151,mf_genesis,syscall6,"syscall6(0, fd, bufaddr(mf_buf), 65536, 0, 0, 0)",Linux ABI / local process boundary
 src-tl/net/bstore.tl,386,bs_pread,syscall6,"syscall6(17, bs_fd, dst + k, n - k, off + k, 0, 0)",Linux ABI / local process boundary
 src-tl/net/bstore.tl,398,bs_pwrite,syscall6,"syscall6(18, bs_fd, src + k, n - k, off + k, 0, 0)",Linux ABI / local process boundary
 src-tl/net/bstore.tl,409,bs_sys_open,syscall6,"syscall6(SYS_OPEN, path, 66, 420, 0, 0, 0)",Linux ABI / local process boundary
