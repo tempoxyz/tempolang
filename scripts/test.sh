@@ -611,7 +611,7 @@ fi
 # in-block parallel execution (TL_PAR) against the sequential import (par);
 # random transaction streams built by the tl builder and imported
 # sequentially and under TL_PAR (difffuzz: 6 seeds, 48 with TL_HEAVY=1).
-for g in ca chan check0 devnet difffuzz dkg fee fin keychain mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_pool rpc_shed rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
+for g in ca chan check0 devnet difffuzz dkg fee fin keychain loadgen_accounting mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_pool rpc_shed rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
   case $g in
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
     pc/p384) set -- sh tests/node/pc/p384.sh "$ROOT/tests/crypto/tlc.sh" ;;
