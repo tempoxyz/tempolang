@@ -270,9 +270,12 @@ class Controls(unittest.TestCase):
         self.assertNotIn('killpg(', source)
 
     def test_pinned_legacy_and_actual_production_binding(self):
-        # Baseline fixture is exact original source, never a live node twin.
+        # Original function bytes, not a live node twin. Only the final blank
+        # line is omitted; reconstruct and pin the complete original as well.
         source = (gate.ROOT / gate.LEGACY).read_bytes()
         self.assertEqual(hashlib.sha256(source).hexdigest(),
+                         '374055cd9c46622ae5c645fbc6b69aef68c013eac4abf76ac2634161e68da247')
+        self.assertEqual(hashlib.sha256(source + b'\n').hexdigest(),
                          '3b6c213460b2a0d63d8e673a5b718e4f3645c4506e53f93bde7979ba1ad5a14d')
         for name in ('dx_alloc', 'dx_w', 'dx_fits128', 'dx_b2q', 'dx_q2b'):
             body = gate.extract(source, name)
