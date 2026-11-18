@@ -7,3 +7,8 @@ fn dp_fee_before() -> u64 {
 @total fn dp_fee_logs() -> u64 {
     return 0;
 }
+
+// Plain exec has no handler-appended fee receipt log.
+@total fn dp_fee_dump_logs() -> u64 {
+    return 0;
+}

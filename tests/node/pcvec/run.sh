@@ -16,7 +16,30 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
 D=tests/node/pcvec
 TD=$(mktemp -d)
-trap 'rm -rf "$TD"' EXIT INT TERM
+# Optional failure-only evidence, never a fixture/reference override. Limit
+# retained text to 32 MiB per file and require a new outside-tree directory.
+if [ -n "${PCVEC_KEEP_OUT:-}" ]; then
+  PCVEC_KEEP_OUT=$(realpath -m "$PCVEC_KEEP_OUT")
+  case "$PCVEC_KEEP_OUT/" in "$ROOT/"*) echo "pcvec: evidence must be outside source" >&2; exit 2 ;; esac
+  [ ! -e "$PCVEC_KEEP_OUT" ] || { echo "pcvec: evidence path exists" >&2; exit 2; }
+fi
+finish() {
+  rc=$?
+  trap - EXIT INT TERM
+  if [ "$rc" -ne 0 ] && [ -n "${PCVEC_KEEP_OUT:-}" ]; then
+    mkdir -p "$PCVEC_KEEP_OUT"
+    for item in name actual labels actual-labels ref-labels compare; do
+      if [ -f "$TD/$item" ] && [ "$(wc -c < "$TD/$item")" -le 33554432 ]; then
+        cp "$TD/$item" "$PCVEC_KEEP_OUT/$item"
+      fi
+    done
+  fi
+  rm -rf "$TD"
+  exit "$rc"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 TL0C=${1:-$ROOT/seed/tlc}
 if [ $# -gt 0 ]; then shift; fi
 case $TL0C in /*) ;; *) TL0C=$ROOT/$TL0C ;; esac
@@ -30,6 +53,7 @@ fi
 files=0; cases=0; diffs=0
 for f in $D/*.txt; do
   n=$(basename "$f" .txt)
+  printf '%s\n' "$n" > "$TD/name"
   # Keep subprocess exits visible: a pipeline would hide an sd crash behind
   # the comparator's exit status. A truncated dump must not count as parity.
   "$TD/sd" run < "$f" > "$TD/actual"
