@@ -4,7 +4,7 @@ ledger for_count;
 state n: u256;
 state bound: map[address] bool;
 state eligible: map[address] bool;
-state legacy: map[address] u64;
+state legacy: map[address] u256;
 state policy: map[address] u256;
 invariant count_bound: n <= 4;
 
