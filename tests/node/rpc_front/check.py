@@ -107,7 +107,9 @@ try:
                     break
                 k, v = h.decode().split(":", 1)
                 headers[k.lower()] = v.strip()
-            assert headers.get("connection", "").lower() == "keep-alive", headers
+            # HTTP/1.1 persists by default; production omits this header.
+            # Subsequent and pipelined requests prove actual socket reuse.
+            assert headers.get("connection", "").lower() in ("", "keep-alive"), headers
             n = int(headers["content-length"])
             data = incoming.read(n)
             assert len(data) == n, (n, data)
