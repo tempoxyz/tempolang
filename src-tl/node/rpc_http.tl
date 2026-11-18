@@ -76,19 +76,23 @@ fn rh_listen(port: u64) -> u64 {
 }
 
 // Whether the follower's input holds a complete line (or ended).
-fn rh_line_ready() -> u64 {
+@total fn rh_line_ready() -> u64 {
     if fol_eof == 1 {
         return 1;
     }
+    let n = in_len;
+    if n > IN_CAP {
+        exit(5);
+    }
     // the previous line's newline (and blank lines) do not count
     let p = ip;
-    while p < in_len && (inb[p] == 10 || inb[p] == 13 || inb[p] == ' ') fuel IN_CAP {
+    while p < n && (inb[p] == 10 || inb[p] == 13 || inb[p] == ' ') fuel IN_CAP {
         p = p + 1;
     }
     if fol_scan > p {
         p = fol_scan;
     }
-    while p < in_len fuel IN_CAP {
+    while p < n fuel IN_CAP {
         if inb[p] == '\n' {
             return 1;
         }
