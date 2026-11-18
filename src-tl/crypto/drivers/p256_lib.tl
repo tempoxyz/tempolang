@@ -207,7 +207,7 @@ fn p256_drv_main() -> u64 {
             if got == 0 && dn == 32 {
                 let i = 0;
                 while i < 32 fuel 32 {
-                    if load8(wa_buf + 32 + i) != load8(dg + i) {
+                    if wa_dg[i] != load8(dg + i) {
                         got = 99;
                     }
                     i = i + 1;

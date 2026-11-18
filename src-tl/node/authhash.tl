@@ -94,7 +94,7 @@ fn tauth_authority(a: u64, out20: u64) -> u64 {
         return 2;
     }
     if sg_user == 0 {
-        return approval_recover(ah_h, out20);
+        return approval_recover(DEC_DEP, po[f], pl[f], ah_h, out20);
     }
     let h = ah_h;
     if sg_type == SG_KEYCHAIN2 {
@@ -105,7 +105,7 @@ fn tauth_authority(a: u64, out20: u64) -> u64 {
         h = ah_d;
     }
     let user = sg_user;
-    let e = approval_recover(h, ah_o);
+    let e = approval_recover(DEC_DEP, po[f], pl[f], h, ah_o);
     mem_copy(out20, user, 20);
     return e;
 }
@@ -128,7 +128,7 @@ fn keyauth_signer(ska: u64, out20: u64) -> u64 {
     if sig_parse(DEC_DEP, po[f], pl[f], SIGM_ACCOUNT) != 0 {
         return 2;
     }
-    return approval_recover(ah_h, out20);
+    return approval_recover(DEC_DEP, po[f], pl[f], ah_h, out20);
 }
 
 // configurable_account_digest and the owner quorum (ca_digest, ca_verify)
