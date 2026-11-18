@@ -38,17 +38,58 @@
 set -eu
 TL0C=$1
 export TL0C
+# Optional diagnostic capture: a NEW absolute directory outside this checkout.
+# Copy only named raw receipts and inputs, never the compiled bin-* cache.
+keep=${BUILD_BENCH_KEEP_OUT:-}
+if [ -n "$keep" ]; then
+  case $keep in /*) ;; *) echo "build_bench: KEEP_OUT must be absolute" >&2; exit 2 ;; esac
+  leaf=$(basename "$keep")
+  case $leaf in .|..|/) echo "build_bench: invalid KEEP_OUT root" >&2; exit 2 ;; esac
+  parent=$(cd "$(dirname "$keep")" && pwd -P)
+  keep=$parent/$leaf
+  root=$(cd "$(dirname "$0")/../../.." && pwd -P)
+  case $keep in "$root"|"$root"/*) echo "build_bench: KEEP_OUT must be outside checkout" >&2; exit 2 ;; esac
+  # mkdir (without -p) also refuses an existing directory or dangling symlink.
+  mkdir -m 700 "$keep"
+fi
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
+scenario=0
+capture() {
+  [ -n "$keep" ] || return 0
+  printf '%s\n' "$n" > "$d/name"
+  [ "$(printf '%s\n' "$o" | wc -c)" -le 33554432 ] || { echo "build_bench: capture log exceeds 32 MiB" >&2; exit 1; }
+  printf '%s\n' "$o" > "$d/bench.log"
+  printf '%s\n' "$rc" > "$d/exit_code"
+  for f in "$W/out" "$W/err" "$W/chain.raw" "$W/chain" "$W/check" "$W/check.err" "$W/genesis.json" "$W"/in-*; do
+    [ -f "$f" ] || continue
+    # Refuse oversized evidence rather than silently truncating it.
+    [ "$(wc -c < "$f")" -le 33554432 ] || { echo "build_bench: capture exceeds 32 MiB: $f" >&2; exit 1; }
+    cp "$f" "$d/$(basename "$f")"
+  done
+}
 fail=0
 S=${SIGNERS:-4}
 run() { # run <name> <env...>: the bench's output in $o
   n=$1; shift
-  o=$(env "$@" W=$W RCW=1 CHECK=1 SIGNERS=$S sh scripts/node-build/bench.sh 2>&1) || { echo "$o"; echo "build_bench: FAIL ($n: bench)"; exit 1; }
+  scenario=$((scenario + 1))
+  if [ -n "$keep" ]; then
+    d=$keep/$(printf '%02d' "$scenario")
+    mkdir "$d"
+    printf '%s\n' "$@" "W=$W" RCW=1 CHECK=1 "SIGNERS=$S" > "$d/settings"
+  fi
+  if o=$(env "$@" W=$W RCW=1 CHECK=1 SIGNERS=$S sh scripts/node-build/bench.sh 2>&1); then rc=0; else rc=$?; fi
+  capture
+  [ "$rc" = 0 ] || { echo "$o"; echo "build_bench: FAIL ($n: bench)"; exit 1; }
   echo "== $n"; echo "$o"
 }
 want() { # want <name> <pattern>
-  echo "$o" | grep -q "$2" || { echo "$1: FAIL"; fail=1; }
+  if echo "$o" | grep -q "$2"; then
+    [ -z "$keep" ] || printf 'PASS %s\n' "$1" >> "$d/assertions.log"
+  else
+    echo "$1: FAIL"; fail=1
+    [ -z "$keep" ] || printf 'FAIL %s\n' "$1" >> "$d/assertions.log"
+  fi
 }
 B='ACCOUNTS=600 PER=3 FEED=600'
 run sequential $B

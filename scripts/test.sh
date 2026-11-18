@@ -611,7 +611,7 @@ fi
 # in-block parallel execution (TL_PAR) against the sequential import (par);
 # random transaction streams built by the tl builder and imported
 # sequentially and under TL_PAR (difffuzz: 6 seeds, 48 with TL_HEAVY=1).
-for g in ca chan check0 devnet difffuzz dkg fee fin keychain loadgen_accounting mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_pool rpc_shed rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
+for g in abi_boundary ca chan check0 devnet difffuzz dkg fee fin keychain loadgen_accounting mempool mixnet par paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_pool rpc_shed rpc_ws rpc_tx senders snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
   case $g in
     pcvec) set -- sh tests/node/pcvec/run.sh "$TL0C" ;;
     pc) set -- env TLC="$ROOT/tests/crypto/tlc.sh" sh tests/node/pc/run.sh ;;
@@ -683,7 +683,13 @@ fi
 # pre-signed transfers built into blocks with a sender recovery worker, and
 # the built chain imported by the full-state validator, every root checked.
 if [ -f tests/node/build_bench/run.sh ] && grp val_full && want build_bench; then
-  if sh tests/node/build_bench/run.sh "$TL0C" > "$T/build_bench.log" 2>&1; then ok "build_bench"; else bad build_bench "$(tail -n 3 "$T/build_bench.log" | tr '\n' ' ')"; fi
+  if sh tests/node/build_bench/run.sh "$TL0C" > "$T/build_bench.log" 2>&1; then
+    ok "build_bench"
+  else
+    # Assertions accumulate across scenarios: the tail can hide the failure.
+    cat "$T/build_bench.log"
+    bad build_bench "complete scenario log above"
+  fi
   took build_bench
 fi
 
