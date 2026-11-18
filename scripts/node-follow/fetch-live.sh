@@ -11,7 +11,7 @@ C=$(command -v "${TL0C:-$R/seed/tlc}")
 K=$(
   sha256sum "$C" "$R/build-fetch-live.sh" "$R/scripts/build0.sh" \
     "$R/src-tl/rt.tl" "$R/src-tl/sys.tl" "$R/src-tl/fetch_live/config.tl" \
-    "$R/src-tl/fetch_live/linux.tl" "$R/src-tl/fetch_live/live.tl" \
+    "$R/src-tl/fetch_live/bytes.tl" "$R/src-tl/fetch_live/linux.tl" "$R/src-tl/fetch_live/live.tl" \
     "$R/src-tl/drivers/fetch_live.tl"
 )
 K=$(printf '%s\n' "$K" | sha256sum)

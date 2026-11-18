@@ -12,7 +12,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-PORT_SOURCES = ['rt.tl', 'sys.tl', 'fetch_live/config.tl', 'fetch_live/linux.tl',
+PORT_SOURCES = ['rt.tl', 'sys.tl', 'fetch_live/config.tl', 'fetch_live/bytes.tl', 'fetch_live/linux.tl',
                 'fetch_live/live.tl', 'drivers/fetch_live.tl']
 
 
@@ -43,13 +43,15 @@ class Bootstrap(unittest.TestCase):
         self.compiler.write_text('#!' + sys.executable + '\nimport os,sys\n'
             'assert sys.argv[1:]==["build0"]\n'
             'data=sys.stdin.buffer.read()\n'
-            'assert data.count(b"\\x1c")==6\n'
+            'from pathlib import Path\n'
+            'root=Path(os.environ["FL_FIXTURE_ROOT"])\n'
+            'assert data==b"".join((root/"src-tl"/p).read_bytes()+b"\\n\\x1c" for p in ' + repr(PORT_SOURCES) + ')\n'
             'with open(os.environ["FL_BUILDS"],"a") as f: f.write("build\\n")\n'
             'sys.stdout.buffer.write(' + repr(payload.encode()) + ')\n')
         self.compiler.chmod(0o755)
         self.env = os.environ.copy()
         self.env.pop('TL0C', None)
-        self.env.update(FL_BUILDS=str(self.d / 'builds'), FETCH_LIVE_ROOT='/stale/root')
+        self.env.update(FL_BUILDS=str(self.d / 'builds'), FL_FIXTURE_ROOT=str(self.repo), FETCH_LIVE_ROOT='/stale/root')
         self.env['FL_ENV_EXPECT'] = json.dumps({k: (hashlib.sha256(self.env[k].encode()).hexdigest()
             if k in self.env else None) for k in ['SHIPPY_REMOTE', 'CARGO_BUILD_RUSTC_WRAPPER', 'RUSTC_WRAPPER']})
 
@@ -77,10 +79,13 @@ class Bootstrap(unittest.TestCase):
         with (self.repo / 'src-tl/fetch_live/live.tl').open('a') as f:
             f.write('// changed without git or timestamps\n')
         self.run_bootstrap()
+        with (self.repo / 'src-tl/fetch_live/bytes.tl').open('a') as f:
+            f.write('// kernel changed\n')
+        self.run_bootstrap()
         with self.compiler.open('a') as f:
             f.write('# compiler changed\n')
         self.run_bootstrap()
-        self.assertEqual(len((self.d / 'builds').read_text().splitlines()), 3)
+        self.assertEqual(len((self.d / 'builds').read_text().splitlines()), 4)
 
     def test_failed_rebuild_never_reuses_old_binary(self):
         self.run_bootstrap()

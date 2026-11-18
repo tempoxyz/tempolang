@@ -1,9 +1,6 @@
 @legacy;
 // STATIC Linux x86-64 adapter. No proof claim. rt.tl + sys.tl are read-only
 // dependencies. Commands are argv arrays, never evaluated command strings.
-const FL_STR = 1048576;
-const FL_MEM = 16777216;
-const FL_FILE = 67108864;
 var fl_pool: u64;
 var fl_used: u64;
 var fl_floor: u64;
@@ -34,7 +31,7 @@ var fl_pathdefault: [u8; 32] = "/usr/local/bin:/usr/bin:/bin";
 var fl_clean: [u64; 16];
 var fl_nc: u64;
 
-fn fl_bad(v: u64) -> u64 { return slt(v, 0); }
+@total fn fl_bad(v: u64) -> u64 { return slt(v, 0); }
 fn fl_len(p: u64) -> u64 {
     if p == 0 { return 0; }
     let n = 0;
@@ -43,62 +40,39 @@ fn fl_len(p: u64) -> u64 {
 }
 fn fl_alloc(n: u64) -> u64 {
     if n > FL_MEM || fl_used > FL_MEM - n { return fl_die(70); }
-    let p = fl_pool + fl_used; fl_used = fl_used + n; return p;
+    let p = flb_alloc_at(fl_pool, FL_MEM, fl_used, n); fl_used = fl_used + n; return p;
 }
 fn fl_copy(p: u64, n: u64) -> u64 {
     if n >= FL_STR { return fl_die(70); }
-    let q = fl_alloc(n + 1); let i = 0;
-    while i < n fuel FL_STR { store8(q + i, load8(p + i)); i = i + 1; }
-    store8(q + n, 0); return q;
+    let q = fl_alloc(n + 1);
+    flb_copy(q, n + 1, p, n); return q;
 }
 fn fl_cat(a: u64, b: u64) -> u64 {
     let n = fl_len(a); let m = fl_len(b);
     if n + m >= FL_STR { return fl_die(70); }
-    let p = fl_alloc(n + m + 1); let i = 0;
-    while i < n fuel FL_STR { store8(p + i, load8(a + i)); i = i + 1; }
-    i = 0;
-    while i < m fuel FL_STR { store8(p + n + i, load8(b + i)); i = i + 1; }
-    store8(p + n + m, 0); return p;
+    let p = fl_alloc(n + m + 1);
+    if flb_cat(p, n + m + 1, a, n, b, m) != 0 { return fl_die(70); }
+    return p;
 }
 fn fl_eq(a: u64, b: u64) -> u64 {
     let n = fl_len(a); if n != fl_len(b) { return 0; }
-    let i = 0;
-    while i < n fuel FL_STR { if load8(a + i) != load8(b + i) { return 0; } i = i + 1; }
-    return 1;
+    return flb_eq(a, b, n);
 }
 fn fl_num(p: u64) -> u64 {
-    let n = fl_len(p); let base = 10; let i = 0; let v = 0;
-    if n > 2 && load8(p) == '0' && load8(p + 1) == 'x' { base = 16; i = 2; }
-    if n == i { return fl_die(64); }
-    while i < n fuel FL_STR {
-        let c = load8(p + i); let d = 255;
-        if c >= '0' && c <= '9' { d = c - '0'; }
-        if c >= 'a' && c <= 'f' { d = c - 'a' + 10; }
-        if c >= 'A' && c <= 'F' { d = c - 'A' + 10; }
-        if d >= base || v > (U64_ALL - d) / base { return fl_die(64); }
-        v = v * base + d; i = i + 1;
-    }
-    // Shell arithmetic is signed; keep range and END addition defined.
-    if v > 9223372036854775807 { return fl_die(64); }
+    let v = flb_num(p, fl_len(p));
+    if v == U64_ALL { return fl_die(64); }
     return v;
 }
 fn fl_fmt(v: u64, base: u64) -> u64 {
-    let q = fl_alloc(32); let n = 1; let t = v / base;
-    while t > 0 fuel 64 { n = n + 1; t = t / base; }
-    let i = n; t = v;
-    while i > 0 fuel 64 {
-        i = i - 1; let d = t % base; let c = '0' + d;
-        if d >= 10 { c = 'a' + d - 10; }
-        store8(q + i, c); t = t / base;
-    }
-    store8(q + n, 0); return q;
+    let q = fl_alloc(32);
+    if flb_fmt(q, 32, v, base) != 0 { return fl_die(70); }
+    return q;
 }
 fn fl_get(key: u64) -> u64 {
     let n = fl_len(key); let i = 0;
     while i < fl_ec fuel 8192 {
-        let p = fl_env[i]; let j = 0;
-        while j < n fuel FL_STR { if load8(p + j) != load8(key + j) { break; } j = j + 1; }
-        if j == n && load8(p + j) == '=' { return p + j + 1; }
+        let p = fl_env[i];
+        if flb_env_match(p, fl_len(p), key, n) != 0 { return p + n + 1; }
         i = i + 1;
     }
     return 0;
@@ -110,27 +84,55 @@ fn fl_export(key: u64, value: u64) -> u64 {
     let n = fl_len(key); let i = 0;
     let entry = fl_cat(fl_cat(key, bufaddr(fl_eqsign)), value);
     while i < fl_ec fuel 8192 {
-        let p = fl_env[i]; let j = 0;
-        while j < n fuel FL_STR { if load8(p + j) != load8(key + j) { break; } j = j + 1; }
-        if j == n && load8(p + j) == '=' { fl_env[i] = entry; return 0; }
+        let p = fl_env[i];
+        if flb_env_match(p, fl_len(p), key, n) != 0 { fl_env[i] = entry; return 0; }
         i = i + 1;
     }
     if fl_ec == 8192 { return fl_die(70); }
     fl_env[fl_ec] = entry; fl_ec = fl_ec + 1; fl_env[fl_ec] = 0; return 0;
 }
+// Parse a complete /proc/self/environ buffer into the fixed owned table.
+// Status preserves fl_init's capacity70 / unterminated-record71 policy.
+@total @span(p, n) fn fl_env_parse(p: u64, n: u64) -> u64 {
+    if n > FL_STR { return 71; }
+    fl_ec = 0;
+    let i = 0; let rows = 0;
+    while i < n && rows < 8192 fuel 8192 {
+        rows = rows + 1;
+        if fl_ec >= 8192 { return 70; }
+        fl_env[fl_ec] = p + i; fl_ec = fl_ec + 1;
+        while i < n fuel FL_STR {
+            let c = load8(p + i); i = i + 1;
+            if c == 0 { break; }
+        }
+        if i == 0 { return 71; }
+        let last = i - 1;
+        if last >= n { return 71; }
+        if load8(p + last) != 0 { return 71; }
+    }
+    if i < n || fl_ec > 8192 { return 70; }
+    fl_env[fl_ec] = 0;
+    return 0;
+}
 // Non-truncating bounded read into caller-owned buffer; NUL terminates.
-fn fl_read(path: u64, dst: u64, cap: u64) -> u64 {
+@total @span(dst, cap) fn fl_read(path: u64, dst: u64, cap: u64) -> u64 {
+    if cap == 0 || cap > FL_FILE { return U64_ALL; }
     let fd = sys_open(path, 524288, 0); if fl_bad(fd) { return U64_ALL; }
+    let room = cap - 1;
+    let buf = flb_prefix(dst, cap, room);
     let n = 0; let i = 0; let result = U64_ALL;
     while i < FL_FILE fuel FL_FILE {
         i = i + 1;
-        let r = syscall6(0, fd, dst + n, cap - 1 - n, 0, 0, 0);
+        if n > room { break; }
+        let r = syscall6(0, fd, buf + n, room - n, 0, 0, 0);
         if r == wsub(0, 4) { continue; }
         if r == 0 { result = n; break; }
-        if fl_bad(r) || r >= cap - n { break; }
-        n = n + r; if n == cap - 1 { break; }
+        if fl_bad(r) || r > room - n { break; }
+        n = n + r; if n == room { break; }
     }
-    sys_close(fd); store8(dst + n, 0); return result;
+    sys_close(fd);
+    if n >= cap { return U64_ALL; }
+    store8(dst + n, 0); return result;
 }
 fn fl_load(path: u64) -> u64 {
     fl_n = fl_read(path, fl_data, FL_FILE);
@@ -141,12 +143,13 @@ fn fl_fd(fd: u64) -> u64 {
     let copy = syscall6(72, fd, 1030, 3, 0, 0, 0);
     sys_close(fd); return copy;
 }
-fn fl_write(fd: u64, p: u64, n: u64) -> u64 {
+@total @span(p, n) fn fl_write(fd: u64, p: u64, n: u64) -> u64 {
+    if n > FL_FILE { return 1; }
     let i = 0; let tries = 0;
     while i < n && tries < FL_FILE fuel FL_FILE {
         tries = tries + 1; let r = syscall6(1, fd, p + i, n - i, 0, 0, 0);
         if r == wsub(0, 4) { continue; }
-        if r == wsub(0, 11) { syscall6(7, 0, 0, 10, 0, 0, 0); continue; }
+        if r == wsub(0, 11) { syscall6(7, bufaddr(fl_st), 0, 10, 0, 0, 0); continue; }
         if r == 0 || fl_bad(r) || r > n - i { return 1; }
         i = i + r;
     }
@@ -157,13 +160,13 @@ fn fl_save(path: u64, p: u64, n: u64) -> u64 {
     let fd = sys_open(path, 524865, 384); if fl_bad(fd) { return fl_die(74); }
     let r = fl_write(fd, p, n); sys_close(fd); if r != 0 { return fl_die(74); } return 0;
 }
-fn fl_now() -> u64 {
+@total fn fl_now() -> u64 {
     if syscall6(228, 1, bufaddr(fl_ts), 0, 0, 0, 0) != 0 { return U64_ALL; }
     let s = load64(bufaddr(fl_ts)); let ns = load64(bufaddr(fl_ts) + 8);
     if s > 18446744073709550 || ns >= 1000000000 { return U64_ALL; }
     return s * 1000 + ns / 1000000;
 }
-fn fl_signal() -> u64 {
+@total fn fl_signal() -> u64 {
     let r = syscall6(0, fl_sigfd, bufaddr(fl_info), 128, 0, 0, 0);
     if r == 128 { fl_cancel = load64(bufaddr(fl_info)) & 4294967295; }
     return fl_cancel;

@@ -11,14 +11,8 @@ fn fl_init() -> u64 {
     fl_pool = rt_mmap(FL_MEM); fl_data = rt_mmap(FL_FILE);
     let ep = rt_mmap(FL_STR); let en = fl_read(bufaddr(fl_envfile), ep, FL_STR);
     if en == U64_ALL { return fl_die(71); }
+    let parsed = fl_env_parse(ep, en); if parsed != 0 { return fl_die(parsed); }
     let i = 0;
-    while i < en fuel FL_STR {
-        if fl_ec >= 8192 { return fl_die(70); }
-        fl_env[fl_ec] = ep + i; fl_ec = fl_ec + 1;
-        while i < en fuel FL_STR { let c = load8(ep + i); i = i + 1; if c == 0 { break; } }
-        if load8(ep + i - 1) != 0 { return fl_die(71); }
-    }
-    fl_env[fl_ec] = 0;
     // Default SIGCHLD makes direct-child ownership observable; parent
     // blocks termination/PIPE and services them via signalfd between I/O.
     if syscall6(13, 17, bufaddr(fl_action), 0, 8, 0, 0) != 0 { return fl_die(71); }

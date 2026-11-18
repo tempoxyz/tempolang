@@ -70,6 +70,66 @@ class Controls(unittest.TestCase):
         self.assertIn('if fl_build_stdin == 0 {', build)
         self.assertIn('fl_run(0, bufaddr(fls_nullpath), 0, 3600000)', build)
 
+    def test_checked_kernel_build_and_cache_membership(self):
+        # Static contract only: compiler/native execution is run.sh's job.
+        kernels = (ROOT / 'src-tl/fetch_live/bytes.tl').read_text()
+        self.assertNotIn('@legacy', kernels)
+        self.assertNotIn('@trusted', kernels)
+        for path in ['build-fetch-live.sh', 'scripts/node-follow/fetch-live.sh']:
+            recipe = (ROOT / path).read_text()
+            names = re.findall(r'"\$R/src-tl/([^"]+)"', recipe)
+            self.assertEqual(names, ['rt.tl', 'sys.tl', 'fetch_live/config.tl',
+                                    'fetch_live/bytes.tl', 'fetch_live/linux.tl',
+                                    'fetch_live/live.tl', 'drivers/fetch_live.tl'])
+        callers = ''.join((ROOT / path).read_text() for path in
+                          ['src-tl/fetch_live/linux.tl', 'src-tl/fetch_live/live.tl'])
+        for name in re.findall(r'fn (flb_\w+)\(', kernels):
+            self.assertIn(name + '(', callers + kernels.split('fn ' + name + '(', 1)[0]
+                          + kernels.split('fn ' + name + '(', 1)[1].split('}', 1)[-1])
+
+    def test_bounded_live_helper_call_sites(self):
+        # These are static regression controls, not checker/native evidence.
+        code = (ROOT / 'src-tl/fetch_live/live.tl').read_text()
+        driver = (ROOT / 'src-tl/drivers/fetch_live.tl').read_text()
+        linux = (ROOT / 'src-tl/fetch_live/linux.tl').read_text()
+        self.assertIn('fl_env_parse(ep, en)', driver)
+        for name in ['fl_token', 'fl_trim']:
+            self.assertIn('@span(p, n) fn ' + name + '(', code)
+            self.assertNotIn('@total @span(p, n) fn ' + name + '(', code)
+            self.assertGreater(code.count(name + '('), 1, 'no live caller')
+        self.assertIn('if n > FL_FILE || i > n { return fl_die(70); }', code)
+        self.assertIn('if i < start || i > n { return fl_die(70); }', code)
+        self.assertIn('@total @span(dst, cap) fn fl_read(', linux)
+        self.assertIn('@total @span(p, n) fn fl_write(', linux)
+        native = (ROOT / 'tests/node/fetch_live/bounded_cases.tl').read_text()
+        self.assertIn('@total fn main() -> u64 {', native)
+        self.assertEqual(sorted(map(int, re.findall(r'return (\d+);', native))),
+                         list(range(26)) + [31])
+        # The real token/trim wrappers remain legacy. Keep all five exact
+        # calls/assertions in the existing legacy caller, not a total claim.
+        legacy = (ROOT / 'tests/node/fetch_live/write_retry.tl').read_text()
+        self.assertTrue(legacy.startswith('@legacy;\n'))
+        self.assertEqual(sorted(map(int, re.findall(r'return (\d+);', legacy))),
+                         [0, 1, 2, 3] + list(range(26, 31)))
+        # Preserve the full EAGAIN/canary setup and the original five cases.
+        self.assertIn('    if argc() != 2 { return 1; }\n    let fd = fl_num(sys_argv(1));\n    let i = 0;\n    while i < 256 fuel 256 { fl_st[i] = 165; i = i + 1; }\n    if fl_write(fd, bufaddr(fwr_byte), 1) != 0 { return 2; }\n    i = 0;\n    while i < 256 fuel 256 { if fl_st[i] != 165 { return 3; } i = i + 1; }\n', legacy)
+        self.assertIn('    fl_pool = rt_mmap(FL_MEM); fl_used = 0;\n    let token = fl_token(ff_token, 10, 2);\n    if fl_token_end != 5 || fl_eq(token, ff_hash) != 1 { return 26; }\n    token = fl_token(ff_token, 10, 5);\n    if fl_token_end != 5 || fl_len(token) != 0 { return 27; }\n    token = fl_token(ff_token, 10, 10);\n    if fl_token_end != 10 || fl_len(token) != 0 { return 28; }\n    let trimmed = fl_trim(ff_trim, 6);\n    if fl_eq(trimmed, ff_hash) != 1 { return 29; }\n    trimmed = fl_trim(ff_trim, 0);\n    if fl_len(trimmed) != 0 { return 30; }\n', legacy)
+        runner = (ROOT / 'tests/node/fetch_live/run.sh').read_text()
+        self.assertIn('set -eu\n', runner)
+        for binary in ['bounded-cases', 'write-retry']:
+            self.assertIn('TL0C="$C" /bin/sh "$R/scripts/build0.sh" -o "$T/'
+                          + binary + '" ', runner)
+        self.assertIn('"$R/src-tl/fetch_live/live.tl" '
+                      '"$R/tests/node/fetch_live/bounded_cases.tl"\n'
+                      '"$T/bounded-cases"\n', runner)
+        self.assertIn('"$R/src-tl/fetch_live/live.tl" '
+                      '"$R/tests/node/fetch_live/write_retry.tl"\n'
+                      'python3 -B "$R/tests/node/fetch_live/write_retry.py" '
+                      '"$T/write-retry"\n', runner)
+        retry_driver = (ROOT / 'tests/node/fetch_live/write_retry.py').read_text()
+        self.assertIn('assert child.returncode == 0, (child.returncode, stdout, stderr)',
+                      retry_driver)
+
     def test_static_symbol_and_delimiter_controls(self):
         files = list((ROOT / 'src-tl/fetch_live').glob('*.tl')) + [ROOT / 'src-tl/drivers/fetch_live.tl']
         code = '\n'.join(p.read_text() for p in files)

@@ -1,6 +1,6 @@
 @legacy;
-// UNACTIVATED fetch-live replacement. No machine-checked proof gain is
-// claimed. Linux ABI adapters and delegated helper behavior are trusted.
+// Live fetch orchestration. Only explicitly marked leaves are checked;
+// Linux ABI adapters and delegated helper behavior remain outside them.
 // Limits (fail closed): 64 MiB/file, 1 MiB/string, 1024 blocks/batch,
 // 4096 remembered proof sets, signed-63-bit heights, 16 MiB scratch/turn.
 var fl_rpc: u64;
@@ -44,32 +44,29 @@ var fl_fc: [u64; 1024];
 var fl_fp: [u64; 1024];
 var fl_fn: u64;
 var fl_token_end: u64;
+var fl_proof_scan: [u8; 24];
 
 fn fl_hexnum(n: u64) -> u64 { return fl_cat(bufaddr(fls_hexpre), fl_fmt(n, 16)); }
-fn fl_line_end(p: u64, n: u64, i: u64) -> u64 {
+@total @span(p, n) @pre(n <= FL_FILE) fn fl_line_end(p: u64, n: u64, i: u64) -> u64 {
     while i < n fuel FL_FILE { if load8(p + i) == 10 { break; } i = i + 1; } return i;
 }
-fn fl_token(p: u64, n: u64, i: u64) -> u64 {
+// Span covers the actual response/file, not an assumed C-string extent.
+@span(p, n) fn fl_token(p: u64, n: u64, i: u64) -> u64 {
+    if n > FL_FILE || i > n { return fl_die(70); }
     let start = i;
-    while i < n fuel FL_FILE { let c = load8(p + i); if c == 32 || c == 9 || c == 10 || c == 13 { break; } i = i + 1; }
+    i = flb_token_end(p, n, i);
+    if i < start || i > n { return fl_die(70); }
     fl_token_end = i; return fl_copy(p + start, i - start);
 }
-fn fl_skip_space(p: u64, n: u64, i: u64) -> u64 {
+@total @span(p, n) @pre(n <= FL_FILE) fn fl_skip_space(p: u64, n: u64, i: u64) -> u64 {
     while i < n fuel FL_FILE { let c = load8(p + i); if c != 32 && c != 9 { break; } i = i + 1; } return i;
 }
-fn fl_trim(p: u64, n: u64) -> u64 {
-    while n > 0 fuel FL_FILE { if load8(p + n - 1) != 10 { break; } n = n - 1; }
-    return fl_copy(p, n);
+@span(p, n) fn fl_trim(p: u64, n: u64) -> u64 {
+    if n > FL_FILE { return fl_die(70); }
+    return fl_copy(p, flb_trim_end(p, n));
 }
 fn fl_has(p: u64, n: u64, needle: u64) -> u64 {
-    let m = fl_len(needle); let i = 0;
-    if m > n { return 0; }
-    while i <= n - m fuel FL_FILE {
-        let j = 0;
-        while j < m fuel FL_STR { if load8(p + i + j) != load8(needle + j) { break; } j = j + 1; }
-        if j == m { return 1; } i = i + 1;
-    }
-    return 0;
+    return flb_has(p, n, needle, fl_len(needle));
 }
 fn fl_jq(input: u64, output: u64, mode: u64, program: u64) -> u64 {
     fl_args(bufaddr(fls_jq)); fl_arg(mode); fl_arg(program);
@@ -137,15 +134,16 @@ fn fl_fins(first: u64, count: u64) -> u64 {
     }
     return fl_fn;
 }
-fn fl_seen(height: u64) -> u64 {
+@total fn fl_seen(height: u64) -> u64 {
     let i = height % 1101;
     if fl_seen_valid[i] != 0 && fl_seen_height[i] == height { return bufaddr(fl_seen_hash) + i * 132; }
     return 0;
 }
-fn fl_remember(height: u64, hash: u64) -> u64 {
-    let i = height % 1101; let n = fl_len(hash); if n > 130 { return fl_die(70); }
-    let p = bufaddr(fl_seen_hash) + i * 132; let k = 0;
-    while k <= n fuel 132 { store8(p + k, load8(hash + k)); k = k + 1; }
+@total @span(hash, n) fn fl_remember(height: u64, hash: u64, n: u64) -> u64 {
+    if n > 130 { return 1; }
+    let i = height % 1101;
+    let p = bufaddr(fl_seen_hash) + i * 132;
+    flb_copy(p, 132, hash, n);
     fl_seen_height[i] = height; fl_seen_valid[i] = 1;
     // Match rm "$((b - 1100))" precisely, including reorg replay.
     if height >= 1100 {
@@ -161,36 +159,57 @@ fn fl_proof_call(input: u64) -> u64 {
     fl_load(fl_q); if fl_write(1, fl_data, fl_n) != 0 { return fl_die(2); }
     if st != 0 { fl_text(2, bufaddr(fls_proof_error)); } return 0;
 }
+// These stages accept only complete LF records. Every byte sent to
+// fl_write is a checked subspan; file creation/error cleanup stays above.
+@total @span(p, n) fn fl_proof_normalize(fd: u64, p: u64, n: u64, begin: u64, end: u64) -> u64 {
+    if n > FL_FILE || end > n || begin > end { return 1; }
+    let i = begin; let rounds = 0;
+    while i < end && rounds < FL_FILE fuel FL_FILE {
+        rounds = rounds + 1;
+        let e = fl_line_end(p, end, i); let start = i;
+        if e < i || e >= end { return 1; }
+        if e - i >= 11 && flb_match_at(p, end, i, bufaddr(fls_missprefix), 11) != 0 { start = i + 11; }
+        let upto = e + 1;
+        if upto > n || start > upto { return 1; }
+        if fl_write(fd, p + start, upto - start) != 0 { return 1; }
+        i = upto;
+    }
+    return i != end;
+}
+@total @span(p, n, match, m) fn fl_proof_select(fd: u64, p: u64, n: u64, match: u64, m: u64) -> u64 {
+    if n > FL_FILE || m >= FL_STR { return 1; }
+    let i = 0; let rounds = 0;
+    while i < n && rounds < FL_FILE fuel FL_FILE {
+        rounds = rounds + 1;
+        let e = fl_line_end(p, n, i);
+        if e < i || e >= n { return 1; }
+        let upto = e + 1;
+        if upto > n || i > upto { return 1; }
+        if flb_has(p + i, e - i, match, m) != 0 && fl_write(fd, p + i, upto - i) != 0 { return 1; }
+        i = upto;
+    }
+    return i != n;
+}
 fn fl_proof_new() -> u64 {
     if fl_len(fl_proofs) == 0 || fl_last == U64_ALL { return 0; }
     // Missing/nonregular log behaves like shell -f. Never create it.
     if syscall6(4, fl_proofs, bufaddr(fl_st), 0, 0, 0, 0) != 0 { return 0; }
     if (load64(bufaddr(fl_st) + 24) & 61440) != 32768 { return 0; }
-    fl_load(fl_proofs); let lines = 0; let begin = 0; let end = 0; let i = 0;
-    while i < fl_n fuel FL_FILE {
-        if load8(fl_data + i) == 10 { lines = lines + 1; end = i + 1; if lines == fl_pseen { begin = end; } }
-        i = i + 1;
-    }
+    fl_load(fl_proofs);
+    if flb_proof_tail(fl_data, fl_n, fl_pseen, bufaddr(fl_proof_scan)) != 0 { return fl_die(70); }
+    let lines = load64(bufaddr(fl_proof_scan)); let begin = load64(bufaddr(fl_proof_scan) + 8); let end = load64(bufaddr(fl_proof_scan) + 16);
     if lines <= fl_pseen { return 0; }
     fl_pseen = lines; fl_save(fl_new, fl_data + begin, end - begin);
     // Strip only a leading proof_miss, matching sed. Keep complete lines.
     let fd = sys_open(fl_norm, 524865, 384); if fl_bad(fd) { return fl_die(74); }
-    i = begin;
-    while i < end fuel FL_FILE {
-        let e = fl_line_end(fl_data, end, i); let start = i;
-        if e - i >= 11 {
-            let prefix = fl_copy(fl_data + i, 11);
-            if fl_eq(prefix, bufaddr(fls_missprefix)) { start = i + 11; }
-        }
-        if fl_write(fd, fl_data + start, e - start + 1) != 0 { return fl_die(74); } i = e + 1;
-    }
+    if fl_proof_normalize(fd, fl_data, fl_n, begin, end) != 0 { return fl_die(74); }
     sys_close(fd);
     // jq errors in original sed|jq|cat|awk pipeline do not fail proofs().
     fl_args(bufaddr(fls_jq)); fl_arg(bufaddr(fls_jq_c)); fl_arg(bufaddr(fls_q_miss));
     fl_run(fl_norm, fl_want2, bufaddr(fls_nullpath), 120000);
     fl_load(fl_want); let old_n = fl_n;
-    let old = rt_mmap(FL_FILE); let k = 0;
-    while k < old_n fuel FL_FILE { store8(old + k, load8(fl_data + k)); k = k + 1; }
+    let old = rt_mmap(FL_FILE);
+    if flb_copy_bytes(old, fl_data, old_n) != 0 { return fl_die(70); }
     fl_load(fl_want2);
     fd = sys_open(fl_norm, 524865, 384); if fl_bad(fd) { return fl_die(74); }
     let failed = fl_write(fd, old, old_n); if failed == 0 { failed = fl_write(fd, fl_data, fl_n); }
@@ -199,12 +218,8 @@ fn fl_proof_new() -> u64 {
     fl_arg(bufaddr(fls_jq_argjson)); fl_arg(bufaddr(fls_Karg)); fl_arg(fl_fmt(fl_keep, 10)); fl_arg(bufaddr(fls_q_keep));
     if fl_run(fl_norm, fl_want, 0, 120000) != 0 { return fl_die(1); }
     fl_load(fl_new); fd = sys_open(fl_norm, 524865, 384); if fl_bad(fd) { return fl_die(74); }
-    let match = fl_cat(fl_cat(bufaddr(fls_proof_match_pre), fl_hexnum(fl_last)), bufaddr(fls_proof_match_end)); i = 0;
-    while i < fl_n fuel FL_FILE {
-        let e = fl_line_end(fl_data, fl_n, i);
-        if fl_has(fl_data + i, e - i, match) != 0 && fl_write(fd, fl_data + i, e - i + 1) != 0 { return fl_die(74); }
-        i = e + 1;
-    }
+    let match = fl_cat(fl_cat(bufaddr(fls_proof_match_pre), fl_hexnum(fl_last)), bufaddr(fls_proof_match_end));
+    if fl_proof_select(fd, fl_data, fl_n, match, fl_len(match)) != 0 { return fl_die(74); }
     sys_close(fd); return fl_proof_call(fl_norm);
 }
 fn fl_again() -> u64 {
@@ -263,7 +278,7 @@ fn fl_emit() -> u64 {
         let e = fl_line_end(fl_data, fl_n, i);
         if e > i + 1 && load8(fl_data + i) == 'B' && load8(fl_data + i + 1) == 32 {
             current = fl_num(fl_token(fl_data, e, i + 2)); let start = fl_skip_space(fl_data, e, fl_token_end);
-            let h = fl_token(fl_data, e, start); fl_remember(current, h); fl_last = current;
+            let h = fl_token(fl_data, e, start); if fl_remember(current, h, fl_len(h)) != 0 { return fl_die(70); } fl_last = current;
         }
         i = e + 1;
     }
