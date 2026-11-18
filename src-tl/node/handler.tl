@@ -3223,7 +3223,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         }
     }
     let who = hd_kb(1);
-    let e = approval_recover(h, who);
+    let e = approval_recover(DEC_DEP, sg_off, sg_len, h, who);
     if e == 1 {
         hd_aa_unsup = 26;            // crypto hook unavailable
         return IF_UNAVAILABLE;

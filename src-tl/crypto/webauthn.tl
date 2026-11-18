@@ -24,9 +24,15 @@
 //  - digest = sha256(authenticatorData || sha256(clientDataJSON)), then
 //    p256_verify(digest, r, s, x, y) (low-s, public key on the curve).
 //
+// Checked: clientDataJSON is copied into wa_in (Tempo caps webauthn_data at
+// 1,920 bytes; longer than WA_MAX is a JSON error), and the parser's cursor,
+// end and recorded strings are offsets into it, each @range(WA_MAX), so every
+// read is an index proven inside the array.
+//
 // Build after sha256.tl and p256.tl. Names are prefixed wa_.
 
 const WA_EOF = 256;
+const WA_MAX = 8192;
 
 var wa_get: [u8; 12] = "webauthn.get";
 var wa_ktype: [u8; 4] = "type";
@@ -34,35 +40,65 @@ var wa_kchal: [u8; 9] = "challenge";
 var wa_alpha: [u8; 64] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 var wa_b64: [u8; 44];
 var wa_kb: [u8; 16];
-var wa_kl: u64;
-var wa_p: u64;
-var wa_e: u64;
+var wa_kl: u64;       // decoded key length, saturating at 17
+var wa_in: [u8; 8256];  // clientDataJSON (WA_MAX bytes and 64 of slack)
+@range(WA_MAX) var wa_p: u64;   // cursor (offset in wa_in)
+@range(WA_MAX) var wa_e: u64;   // end
 var wa_esc: u64;      // the last validated string held an escape
-var wa_ss: u64;       // its raw content start (address)
-var wa_sl: u64;       // and raw length
-var wa_tp: u64;       // type value start, length, count
-var wa_tl: u64;
+@range(WA_MAX) var wa_ss: u64;  // its raw content start
+@range(WA_MAX) var wa_sl: u64;  // and raw length
+@range(WA_MAX) var wa_tp: u64;  // type value start, length, count
+@range(WA_MAX) var wa_tl: u64;
 var wa_tn: u64;
-var wa_cp: u64;       // challenge value start, length, count
-var wa_cl: u64;
+@range(WA_MAX) var wa_cp: u64;  // challenge value start, length, count
+@range(WA_MAX) var wa_cl: u64;
 var wa_cn: u64;
-var wa_buf: u64;      // 64-byte arena scratch: clientDataJSON hash, digest
+var wa_h: [u8; 32];   // sha256(clientDataJSON)
+var wa_dg: [u8; 32];  // the digest
 var wa_err: u64;      // reason code of the last rejection (tests)
+
+// Moves the cursor k bytes on (callers only pass bytes they have read).
+fn wa_adv(k: u64) -> u64 {
+    if k > 4 {
+        rt_fatal(99);
+        return 0;
+    }
+    let q = wa_p + k;
+    if q > WA_MAX {
+        rt_fatal(99);
+        return 0;
+    }
+    wa_p = q;
+    return 0;
+}
 
 fn wa_peek() -> u64 {
     if wa_p < wa_e {
-        return load8(wa_p);
+        return wa_in[wa_p];
     }
     return WA_EOF;
 }
 
+// Bytes left after the cursor.
+fn wa_left() -> u64 {
+    if wa_p >= wa_e {
+        return 0;
+    }
+    return wa_e - wa_p;
+}
+
 fn wa_ws() -> u64 {
-    while wa_p < wa_e fuel 4096 {
-        let c = load8(wa_p);
+    let fk1 = 0;
+    while fk1 < 4096 && (wa_p < wa_e) fuel 4096 {
+        fk1 = fk1 + 1;
+        let c = wa_in[wa_p];
         if c != ' ' && c != '\n' && c != '\t' && c != '\r' {
             return 0;
         }
-        wa_p = wa_p + 1;
+        wa_adv(1);
+    }
+    if fk1 == 4096 && wa_p < wa_e {
+        rt_fatal(99);           // the loop's fuel ran out
     }
     return 0;
 }
@@ -82,31 +118,30 @@ fn wa_ws() -> u64 {
 
 // Four hex digits at wa_p -> value, or 65536 when malformed or short.
 fn wa_hex4() -> u64 {
-    if wa_e - wa_p < 4 {
+    if wa_left() < 4 {
         return 65536;
     }
-    let v = 0;
-    let i = 0;
-    while i < 4 fuel 4 {
-        let h = wa_hexv(load8(wa_p + i));
-        if h == 16 {
-            return 65536;
-        }
-        v = v * 16 + h;
-        i = i + 1;
+    let h0 = wa_hexv(wa_in[wa_p]);
+    let h1 = wa_hexv(wa_in[wa_p + 1]);
+    let h2 = wa_hexv(wa_in[wa_p + 2]);
+    let h3 = wa_hexv(wa_in[wa_p + 3]);
+    if h0 == 16 || h1 == 16 || h2 == 16 || h3 == 16 {
+        return 65536;
     }
-    wa_p = wa_p + 4;
-    return v;
+    wa_adv(4);
+    return (((h0 & 15) * 16 + (h1 & 15)) * 16 + (h2 & 15)) * 16 + (h3 & 15);
 }
 
 // serde_json ignore_str after the opening quote: 0 ok, 1 error.
 fn wa_ignore_str() -> u64 {
-    while 1 fuel 4096 {
+    let fk2 = 0;
+    while fk2 < 4096 fuel 4096 {
+        fk2 = fk2 + 1;
         let c = wa_peek();
         if c == WA_EOF || c < 0x20 {
             return 1;
         }
-        wa_p = wa_p + 1;
+        wa_adv(1);
         if c == '"' {
             return 0;
         }
@@ -115,7 +150,7 @@ fn wa_ignore_str() -> u64 {
             if x == WA_EOF {
                 return 1;
             }
-            wa_p = wa_p + 1;
+            wa_adv(1);
             if x == 'u' {
                 if wa_hex4() == 65536 {
                     return 1;
@@ -125,17 +160,21 @@ fn wa_ignore_str() -> u64 {
             }
         }
     }
+    if fk2 == 4096 {
+        rt_fatal(99);           // the loop's fuel ran out
+    }
     return 1;
 }
 
 fn wa_kpush(b: u64) -> u64 {
     if wa_kl < 16 {
-        wa_kb[wa_kl] = b;
+        wa_kb[wa_kl] = b & 255;
     }
-    wa_kl = wa_kl + 1;
+    if wa_kl < 17 {
+        wa_kl = wa_kl + 1;
+    }
     return 0;
 }
-
 // Appends code point u as UTF-8 to the decoded key.
 fn wa_kcp(u: u64) -> u64 {
     if u < 0x80 {
@@ -163,7 +202,7 @@ fn wa_cont(lo: u64, hi: u64) -> u64 {
         return 0;
     }
     wa_kpush(c);
-    wa_p = wa_p + 1;
+    wa_adv(1);
     return 1;
 }
 
@@ -216,14 +255,19 @@ fn wa_str() -> u64 {
     wa_kl = 0;
     wa_esc = 0;
     wa_ss = wa_p;
-    while 1 fuel 4096 {
+    let fk3 = 0;
+    while fk3 < 4096 fuel 4096 {
+        fk3 = fk3 + 1;
         let c = wa_peek();
         if c == WA_EOF || c < 0x20 {
             return 1;
         }
-        wa_p = wa_p + 1;
+        let q = wa_p;
+        wa_adv(1);
         if c == '"' {
-            wa_sl = wa_p - 1 - wa_ss;
+            if q >= wa_ss {
+                wa_sl = q - wa_ss;
+            }
             return 0;
         }
         if c == '\\' {
@@ -232,7 +276,7 @@ fn wa_str() -> u64 {
             if x == WA_EOF {
                 return 1;
             }
-            wa_p = wa_p + 1;
+            wa_adv(1);
             if x == 'u' {
                 let u = wa_hex4();
                 if u == 65536 || (u >= 0xdc00 && u <= 0xdfff) {
@@ -242,16 +286,16 @@ fn wa_str() -> u64 {
                     if wa_peek() != '\\' {
                         return 1;
                     }
-                    wa_p = wa_p + 1;
+                    wa_adv(1);
                     if wa_peek() != 'u' {
                         return 1;
                     }
-                    wa_p = wa_p + 1;
+                    wa_adv(1);
                     let u2 = wa_hex4();
                     if u2 == 65536 || u2 < 0xdc00 || u2 > 0xdfff {
                         return 1;
                     }
-                    u = (((u - 0xd800) << 10) | (u2 - 0xdc00)) + 0x10000;
+                    u = ((u - 0xd800) << 10) + (u2 - 0xdc00) + 0x10000;
                 }
                 wa_kcp(u);
             } else if x == '"' || x == '\\' || x == '/' {
@@ -277,6 +321,9 @@ fn wa_str() -> u64 {
         } else {
             wa_kpush(c);
         }
+    }
+    if fk3 == 4096 {
+        rt_fatal(99);           // the loop's fuel ran out
     }
     return 1;
 }
@@ -304,27 +351,32 @@ fn wa_key_is(which: u64) -> u64 {
     return 1;
 }
 
-// Digits for ignore_integer and friends: count of [0-9] consumed.
+// Digits for ignore_integer and friends: 1 if any [0-9] was consumed.
 fn wa_digits() -> u64 {
     let n = 0;
-    while 1 fuel 4096 {
+    let fk4 = 0;
+    while fk4 < 4096 fuel 4096 {
+        fk4 = fk4 + 1;
         let c = wa_peek();
         if c < '0' || c > '9' {
             return n;
         }
-        wa_p = wa_p + 1;
-        n = n + 1;
+        wa_adv(1);
+        n = 1;
+    }
+    if fk4 == 4096 {
+        rt_fatal(99);           // the loop's fuel ran out
     }
     return n;
 }
 
 fn wa_number() -> u64 {
     if wa_peek() == '-' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
     }
     let c = wa_peek();
     if c == '0' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         let d = wa_peek();
         if d >= '0' && d <= '9' {
             return 1;
@@ -335,17 +387,17 @@ fn wa_number() -> u64 {
         return 1;
     }
     if wa_peek() == '.' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         if wa_digits() == 0 {
             return 1;
         }
     }
     let e = wa_peek();
     if e == 'e' || e == 'E' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         let sg = wa_peek();
         if sg == '+' || sg == '-' {
-            wa_p = wa_p + 1;
+            wa_adv(1);
         }
         if wa_digits() == 0 {
             return 1;
@@ -356,80 +408,91 @@ fn wa_number() -> u64 {
 
 // The literal bytes t[0..n) of wa_get-like arrays are short: compare inline.
 fn wa_ident(a: u64, b: u64, c: u64, d: u64, n: u64) -> u64 {
-    if wa_e - wa_p < n {
+    if wa_left() < n || n > 4 {
         return 1;
     }
-    if load8(wa_p) != a || load8(wa_p + 1) != b || load8(wa_p + 2) != c {
+    if wa_in[wa_p] != a || wa_in[wa_p + 1] != b || wa_in[wa_p + 2] != c {
         return 1;
     }
-    if n == 4 && load8(wa_p + 3) != d {
+    if n == 4 && wa_in[wa_p + 3] != d {
         return 1;
     }
-    wa_p = wa_p + n;
+    wa_adv(n);
     return 0;
 }
 
-// serde_json ignore_value (after whitespace): 0 ok, 1 error. Recursion depth
-// is bounded by the 2048-byte webauthn_data.
-fn wa_value() -> u64 {
+// serde_json ignore_value (after whitespace): 0 ok, 1 error. Each level
+// reads a byte before it recurses, so the depth stays below the WA_MAX-byte
+// input and dep (WA_MAX at the top) never runs out.
+@rec(WA_MAX) fn wa_value(dep: u64) -> u64 {
+    if dep == 0 {
+        return 1;
+    }
     wa_ws();
     let c = wa_peek();
     if c == 'n' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         return wa_ident('u', 'l', 'l', 0, 3);
     }
     if c == 't' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         return wa_ident('r', 'u', 'e', 0, 3);
     }
     if c == 'f' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         return wa_ident('a', 'l', 's', 'e', 4);
     }
     if c == '-' || (c >= '0' && c <= '9') {
         return wa_number();
     }
     if c == '"' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         return wa_ignore_str();
     }
     if c == '[' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         wa_ws();
         if wa_peek() == ']' {
-            wa_p = wa_p + 1;
+            wa_adv(1);
             return 0;
         }
-        while 1 fuel 4096 {
-            if wa_value() != 0 {
+        let fk5 = 0;
+        while fk5 < 4096 fuel 4096 {
+            fk5 = fk5 + 1;
+            if wa_value(dep - 1) != 0 {
                 return 1;
             }
             wa_ws();
             let x = wa_peek();
             if x == ']' {
-                wa_p = wa_p + 1;
+                wa_adv(1);
                 return 0;
             }
             if x != ',' {
                 return 1;
             }
-            wa_p = wa_p + 1;
+            wa_adv(1);
+        }
+        if fk5 == 4096 {
+            rt_fatal(99);           // the loop's fuel ran out
         }
         return 1;
     }
     if c == '{' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         wa_ws();
         if wa_peek() == '}' {
-            wa_p = wa_p + 1;
+            wa_adv(1);
             return 0;
         }
-        while 1 fuel 4096 {
+        let fk6 = 0;
+        while fk6 < 4096 fuel 4096 {
+            fk6 = fk6 + 1;
             wa_ws();
             if wa_peek() != '"' {
                 return 1;
             }
-            wa_p = wa_p + 1;
+            wa_adv(1);
             if wa_ignore_str() != 0 {
                 return 1;
             }
@@ -437,20 +500,23 @@ fn wa_value() -> u64 {
             if wa_peek() != ':' {
                 return 1;
             }
-            wa_p = wa_p + 1;
-            if wa_value() != 0 {
+            wa_adv(1);
+            if wa_value(dep - 1) != 0 {
                 return 1;
             }
             wa_ws();
             let y = wa_peek();
             if y == '}' {
-                wa_p = wa_p + 1;
+                wa_adv(1);
                 return 0;
             }
             if y != ',' {
                 return 1;
             }
-            wa_p = wa_p + 1;
+            wa_adv(1);
+        }
+        if fk6 == 4096 {
+            rt_fatal(99);           // the loop's fuel ran out
         }
         return 1;
     }
@@ -464,23 +530,39 @@ fn wa_borrowed() -> u64 {
     if wa_peek() != '"' {
         return 1;
     }
-    wa_p = wa_p + 1;
+    wa_adv(1);
     if wa_str() != 0 {
         return 1;
     }
     return wa_esc;
 }
 
-// clientDataJSON at [a, a + n) -> wa_tp/wa_tl, wa_cp/wa_cl. 0 ok, 1 error.
-fn wa_client_data(a: u64, n: u64) -> u64 {
-    wa_p = a;
-    wa_e = a + n;
+
+// clientDataJSON, wa[37..wa_len) -> wa_tp/wa_tl, wa_cp/wa_cl. 0 ok, 1 error.
+@span(wa, wa_len) fn wa_client_data(wa: u64, wa_len: u64) -> u64 {
+    if wa_len < 37 {
+        return 1;
+    }
+    let n = wa_len - 37;
+    if n > WA_MAX {
+        return 1;
+    }
+    let j = 0;
+    while j < n fuel 8192 {
+        let k = j + 37;
+        if k < wa_len {
+            wa_in[j] = load8(wa + k);
+        }
+        j = j + 1;
+    }
+    wa_p = 0;
+    wa_e = n;
     wa_tn = 0;
     wa_cn = 0;
     wa_ws();
     let c = wa_peek();
     if c == '[' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         if wa_borrowed() != 0 {
             return 1;
         }
@@ -490,7 +572,7 @@ fn wa_client_data(a: u64, n: u64) -> u64 {
         if wa_peek() != ',' {
             return 1;
         }
-        wa_p = wa_p + 1;
+        wa_adv(1);
         if wa_borrowed() != 0 {
             return 1;
         }
@@ -500,22 +582,24 @@ fn wa_client_data(a: u64, n: u64) -> u64 {
         if wa_peek() != ']' {
             return 1;
         }
-        wa_p = wa_p + 1;
+        wa_adv(1);
         wa_tn = 1;
         wa_cn = 1;
     } else if c == '{' {
-        wa_p = wa_p + 1;
+        wa_adv(1);
         wa_ws();
         if wa_peek() == '}' {
-            wa_p = wa_p + 1;
+            wa_adv(1);
         } else {
             let more = 1;
-            while more == 1 fuel 4096 {
+            let fk7 = 0;
+            while fk7 < 4096 && (more == 1) fuel 4096 {
+                fk7 = fk7 + 1;
                 wa_ws();
                 if wa_peek() != '"' {
                     return 1;
                 }
-                wa_p = wa_p + 1;
+                wa_adv(1);
                 if wa_str() != 0 {
                     return 1;
                 }
@@ -530,9 +614,9 @@ fn wa_client_data(a: u64, n: u64) -> u64 {
                 if wa_peek() != ':' {
                     return 1;
                 }
-                wa_p = wa_p + 1;
+                wa_adv(1);
                 if which == 2 {
-                    if wa_value() != 0 {
+                    if wa_value(WA_MAX) != 0 {
                         return 1;
                     }
                 } else {
@@ -558,13 +642,16 @@ fn wa_client_data(a: u64, n: u64) -> u64 {
                 wa_ws();
                 let y = wa_peek();
                 if y == '}' {
-                    wa_p = wa_p + 1;
+                    wa_adv(1);
                     more = 0;
                 } else if y == ',' {
-                    wa_p = wa_p + 1;
+                    wa_adv(1);
                 } else {
                     return 1;
                 }
+            }
+            if fk7 == 4096 && more == 1 {
+                rt_fatal(99);           // the loop's fuel ran out
             }
         }
     } else {
@@ -581,32 +668,29 @@ fn wa_client_data(a: u64, n: u64) -> u64 {
 }
 
 // wa_b64[0..43] = base64url(32 bytes at h), no padding.
-fn wa_b64url(h: u64) -> u64 {
-    let i = 0;
-    let o = 0;
-    while i < 30 fuel 10 {
+@span(h, 32) fn wa_b64url(h: u64) -> u64 {
+    let j = 0;
+    while j < 10 fuel 10 {
+        let i = 3 * j;
+        let o = 4 * j;
         let v = (load8(h + i) << 16) | (load8(h + i + 1) << 8) | load8(h + i + 2);
-        wa_b64[o] = wa_alpha[v >> 18];
+        wa_b64[o] = wa_alpha[(v >> 18) & 63];
         wa_b64[o + 1] = wa_alpha[(v >> 12) & 63];
         wa_b64[o + 2] = wa_alpha[(v >> 6) & 63];
         wa_b64[o + 3] = wa_alpha[v & 63];
-        i = i + 3;
-        o = o + 4;
+        j = j + 1;
     }
     let w = (load8(h + 30) << 8) | load8(h + 31);
-    wa_b64[40] = wa_alpha[w >> 10];
+    wa_b64[40] = wa_alpha[(w >> 10) & 63];
     wa_b64[41] = wa_alpha[(w >> 4) & 63];
     wa_b64[42] = wa_alpha[(w << 2) & 63];
     return 0;
 }
 
-// verify_webauthn_data_internal: 0 with the digest at wa_buf + 32, else a
+// verify_webauthn_data_internal: 0 with the digest in wa_dg, else a
 // nonzero reason (1 short, 2 flags UP/UV, 3 AT, 4 ED, 5 JSON, 6 type,
 // 7 challenge).
-@once fn wa_digest(wa: u64, wa_len: u64, hash32: u64) -> u64 {
-    if wa_buf == 0 {
-        wa_buf = arena_alloc(64);
-    }
+@span(wa, wa_len, hash32, 32) fn wa_digest(wa: u64, wa_len: u64, hash32: u64) -> u64 {
     if wa_len < 69 {
         return 1;
     }
@@ -620,7 +704,7 @@ fn wa_b64url(h: u64) -> u64 {
     if (flags & 0x80) != 0 {
         return 4;
     }
-    if wa_client_data(wa + 37, wa_len - 37) != 0 {
+    if wa_client_data(wa, wa_len) != 0 {
         return 5;
     }
     if wa_tl != 12 {
@@ -628,7 +712,7 @@ fn wa_b64url(h: u64) -> u64 {
     }
     let i = 0;
     while i < 12 fuel 12 {
-        if load8(wa_tp + i) != wa_get[i] {
+        if wa_in[wa_tp + i] != wa_get[i] {
             return 6;
         }
         i = i + 1;
@@ -639,34 +723,40 @@ fn wa_b64url(h: u64) -> u64 {
     }
     i = 0;
     while i < 43 fuel 43 {
-        if load8(wa_cp + i) != wa_b64[i] {
+        if wa_in[wa_cp + i] != wa_b64[i] {
             return 7;
         }
         i = i + 1;
     }
-    sha256_to(wa + 37, wa_len - 37, wa_buf);
     sha256_init();
-    sha256_update(wa, 37);
-    sha256_update(wa_buf, 32);
+    sha256_update(bufaddr(wa_in), wa_e);
     sha256_final();
     i = 0;
     while i < 32 fuel 32 {
-        store8(wa_buf + 32 + i, s2out[i]);
+        wa_h[i] = s2out[i];
+        i = i + 1;
+    }
+    sha256_init();
+    sha256_update(wa, 37);
+    sha256_update(bufaddr(wa_h), 32);
+    sha256_final();
+    i = 0;
+    while i < 32 fuel 32 {
+        wa_dg[i] = s2out[i];
         i = i + 1;
     }
     return 0;
 }
 
 // Node hook: 0 valid, 2 invalid.
-fn webauthn_verify(wa: u64, wa_len: u64, hash32: u64, r32: u64, s32: u64, x32: u64, y32: u64) -> u64 {
+@span(wa, wa_len, hash32, 32, r32, 32, s32, 32, x32, 32, y32, 32) fn webauthn_verify(wa: u64, wa_len: u64, hash32: u64, r32: u64, s32: u64, x32: u64, y32: u64) -> u64 {
     wa_err = wa_digest(wa, wa_len, hash32);
     if wa_err != 0 {
         return 2;
     }
-    let e = p256_verify(wa_buf + 32, r32, s32, x32, y32);
+    let e = p256_verify(wa_dg, r32, s32, x32, y32);
     if e != 0 {
         wa_err = 8;
     }
     return e;
 }
-@legacy;
