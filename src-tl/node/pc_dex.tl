@@ -204,12 +204,23 @@ fn dx_rev_tick(sel: u64, tb: u64) -> u64 {
 
 // ---- packed fields of a 32-byte BE slot value v ----------------------------
 
-@span(v, 32) @pre(n <= 8 && off <= 31) fn dx_fget(v: u64, off: u64, n: u64) -> u64 {
+@total @span(v, 32) @pre(n <= 8 && off <= 31) fn dx_fget(v: u64, off: u64, n: u64) -> u64 {
     let e = 32 - off;
     if n > e {
-        return 0;                        // unreachable: every field fits its slot
+        return 0;
     }
-    return np_be(v + (e - n), n);
+    let start = e - n;
+    let value = 0;
+    let i = 0;
+    while i < n fuel 8 {
+        let p = start + i;
+        if p >= 32 {
+            return 0; // redundant slot bound, explicit for the byte-load proof
+        }
+        value = (value << 8) | load8(v + p);
+        i = i + 1;
+    }
+    return value;
 }
 
 @span(v, 32) @pre(n <= 8 && off <= 31) fn dx_fset(v: u64, off: u64, n: u64, x: u64) -> u64 {
@@ -1367,39 +1378,56 @@ fn dx_cd_flush() -> u64 {
 
 // ---- price math (orderbook.rs) -------------------------------------------------
 
-// base_to_quote(base, tb, up) into out; 0 when the result exceeds u128.
-fn dx_b2q(out: u64, base: u64, tb: u64, up: u64) -> u64 {
-    let p = dx_w();
-    w_set64(p, 67232 + tb);
-    let num = dx_w();
-    w_mul(num, base, p);
-    let s = dx_w();
-    w_set64(s, 100000);
-    if up {
-        let one = dx_w();
-        w_set64(one, 99999);
-        w_add(num, num, one);
-    }
-    w_div(out, num, s);
-    return dx_fits128(out);
+// ---- gen0 price binding begin ----
+// Node binding of examples/precompiles/dex_price_kernel.tl through genuine gen0 output.
+// No handwritten arithmetic twin, expected values, witness or fallback.
+// The generated price core is linked as node/pc_lg_dex_price_kernel.tl.
+var dx_price_args: [u8; 128];
+var dx_price_state: [u8; 128];
+
+// All four model cells are private scalar scratch, not protocol storage.
+@total @span(d, 32) fn tlg_dex_price_kernel_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s > 3 { exit(94); }
+    return lr_copy(d, bufaddr(dx_price_state) + 32 * s);
 }
 
-// quote_to_base(q, tb, up) into out; 0 when above u128.
-fn dx_q2b(out: u64, q: u64, tb: u64, up: u64) -> u64 {
-    let p = dx_w();
-    w_set64(p, 67232 + tb);
-    let s = dx_w();
-    w_set64(s, 100000);
-    let num = dx_w();
-    w_mul(num, q, s);
-    if up {
-        let pm = dx_w();
-        w_set64(pm, 67232 + tb - 1);
-        w_add(num, num, pm);
-    }
-    w_div(out, num, p);
-    return dx_fits128(out);
+@total @span(v, 32) fn tlg_dex_price_kernel_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if s > 3 { exit(94); }
+    return lr_copy(bufaddr(dx_price_state) + 32 * s, v);
 }
+
+fn dx_price_convert(out: u64, amount: u64, tick: u64, direction: u64, up: u64) -> u64 {
+    // EXACT old TL0 checked addition, not wadd and not a truncated word.
+    // Overflow traps before caller output is written, as both old helpers.
+    // All real node callers pass biased u16 ticks; raw u64 tests still
+    // retain the original checked-overflow behavior.
+    let price = 67232 + tick;
+    let a = bufaddr(dx_price_args);
+    // Snapshot every input byte BEFORE the first output byte is written:
+    // out==amount and either direction of partial overlap are supported.
+    lr_copy(a, amount);
+    lr_set(a + 32, price, 0, 0, 0);
+    lr_set(a + 64, direction != 0, 0, 0, 0);
+    lr_set(a + 96, up != 0, 0, 0, 0);
+    // Neither LR_FAULT nor any other nonzero status may look like fits=false.
+    if tlg_dex_price_kernel_convert(a) != 0 { exit(95); }
+    let b = bufaddr(dx_price_state);
+    // Full 32-byte LE write, including fits=false. Not numeric P_rd / BE ABI.
+    lr_copy(out, b + 32 * tlg_dex_price_kernel_S_output);
+    return load64(b + 32 * tlg_dex_price_kernel_S_fits);
+}
+
+fn dx_b2q(out: u64, base: u64, tb: u64, up: u64) -> u64 {
+    return dx_price_convert(out, base, tb, 0, up);
+}
+
+fn dx_q2b(out: u64, q: u64, tb: u64, up: u64) -> u64 {
+    return dx_price_convert(out, q, tb, 1, up);
+}
+
+// Only get/put request checked span validation; conversion stays legacy.
+// Their checked spans are validated by the production check0 builds.
+// ---- gen0 price binding end ----
 
 @total fn dx_wmin(out: u64, a: u64, b: u64) -> u64 {
     if w_lt(a, b) {

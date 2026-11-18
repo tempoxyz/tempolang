@@ -8,7 +8,7 @@
 
 const LR_FAULT = 4294967295;
 
-var lr_k: u64;      // one scratch word (constant operands)
+var lr_k: [u8; 32]; // one process-lifetime scratch word (constant operands)
 
 @total @span(d, 32) fn lr_zero(d: u64) -> u64 {
     store64(d, 0);
@@ -31,11 +31,11 @@ var lr_k: u64;      // one scratch word (constant operands)
 }
 
 // 0 if a < b, 1 if a == b, 2 if a > b (interp.tl's u_cmp).
-fn lr_cmp(a: u64, b: u64) -> u64 {
+@total @span(a, 32, b, 32) fn lr_cmp(a: u64, b: u64) -> u64 {
     let k = 0;
     while k < 4 fuel 4 {
-        let x = load64(a + 24 - 8 * k);
-        let y = load64(b + 24 - 8 * k);
+        let x = load64(a + (24 - 8 * k));
+        let y = load64(b + (24 - 8 * k));
         if x < y {
             return 0;
         }
@@ -79,8 +79,10 @@ fn lr_cmp(a: u64, b: u64) -> u64 {
 }
 
 // d = a * b; 1 on a product past 2^256 - 1.
-fn lr_mul(d: u64, a: u64, b: u64) -> u64 {
-    let p = w_mulp(a, b, 1);
+@total @span(d, 32, a, 32, b, 32) fn lr_mul(d: u64, a: u64, b: u64) -> u64 {
+    let s = w_s();
+    w_mulp_s(s, a, b, 1);
+    let p = s + W_P;
     if (load64(p + 32) | load64(p + 40) | load64(p + 48) | load64(p + 56)) != 0 {
         return 1;
     }
@@ -88,16 +90,14 @@ fn lr_mul(d: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn lr_kw(c: u64) -> u64 {
-    if lr_k == 0 {
-        lr_k = arena_alloc(32);
-    }
-    lr_set(lr_k, c, 0, 0, 0);
-    return lr_k;
+@total @span(return, 32) fn lr_kw(c: u64) -> u64 {
+    let k = bufaddr(lr_k);
+    lr_set(k, c, 0, 0, 0);
+    return k;
 }
 
 // d = a * c for a constant c < 2^64.
-fn lr_mulc(d: u64, a: u64, c: u64) -> u64 {
+@total @span(d, 32, a, 32) fn lr_mulc(d: u64, a: u64, c: u64) -> u64 {
     return lr_mul(d, a, lr_kw(c));
 }
 
@@ -108,7 +108,7 @@ fn lr_mulc(d: u64, a: u64, c: u64) -> u64 {
 }
 
 // d = floor(a / c) for a constant c, 0 < c < 2^64.
-fn lr_divc(d: u64, a: u64, c: u64) -> u64 {
+@total @span(d, 32, a, 32) fn lr_divc(d: u64, a: u64, c: u64) -> u64 {
     w_div(d, a, lr_kw(c));
     return 0;
 }
