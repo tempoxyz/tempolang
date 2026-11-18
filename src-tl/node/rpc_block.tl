@@ -1,7 +1,104 @@
 // Block objects of the node's Ethereum JSON-RPC, checked (no @legacy): the
-// consensus form of a block's transaction objects (rpc_strip_block_fields,
-// for consensus_getFinalization's body). rpc_block_json and rpc_tx_obj are
-// still in node/rpc.tl (rpc_tx_obj calls sighash.tl's tx_keyid, @legacy).
+// block object of eth_getBlockBy* and consensus_getFinalization
+// (rpc_block_json), its transaction objects (rpc_tx_obj) and their consensus
+// form (rpc_strip_block_fields).
+
+// Tx k of the open block (rpc_open) as eth_getTransactionBy*'s object.
+fn rpc_tx_obj(k: u64) -> u64 {
+    let e = rpc_txe(k);
+    let t = rpc_tx_slot(k);
+    rx_kid_ok = tx_keyid(t, rx_kid);
+    let h = rpc_hdr();
+    return rpc_tx_json(t, mem_sl(e, 128, 32, 32), mem_sl(e, 128, 0, 20), mem_sl(h, 80, 32, 32), load64(h), rpc_ts(), k, rpc_basefee());
+}
+
+// The block object of eth_getBlockBy*, or with full == 2 the
+// consensus_getFinalization form: the header without hash, size and
+// timestampMillis, and body {transactions (consensus form), ommers,
+// withdrawals}.
+var rbj_h: [u8; 32];    // an ommer's hash
+fn rpc_block_json(full: u64) -> u64 {
+    if rpc_head_json(full) == 1 {
+        return 0;
+    }
+    let hdr = fld(rpc_root, 0);
+    let inner = imp_inner(hdr);
+    let ntx = rpc_ntx();
+    if ntx > IMP_MAX_TX { return 0; }
+    if full == 2 {
+        rj_end_obj();
+        rj_key(rk_body);
+        rj_obj();
+        rj_key(rk_transactions);
+        rj_arr();
+        let k2 = 0;
+        while k2 < ntx fuel IMP_MAX_TX {
+            let at = rj_n;
+            rpc_tx_obj(k2);
+            rpc_strip_block_fields(at);
+            k2 = k2 + 1;
+        }
+        rj_end_arr();
+        rj_key(rk_ommers);
+        rj_arr();
+        rj_end_arr();
+        rj_key(rk_withdrawals);
+        rj_arr();
+        rj_end_arr();
+        rj_end_obj();
+        rj_end_obj();
+        return 0;
+    }
+    rj_key(rk_size); rj_qty(load64(rpc_hdr() + 16));
+    rj_key(rk_timestampMillis); rj_qty(wadd(wmul(pool_v(fld(inner, 11)), 1000), pool_v(fld(hdr, H_MILLIS))));
+    rj_key(rk_uncles);
+    rj_arr();
+    let om = fld(rpc_root, B_OMMERS);
+    let no = pool_l(om);
+    if no > 65536 { return 0; }
+    let i = 0;
+    while i < no fuel 65536 {
+        enc_init();
+        enc_field(DEC_DEP, wadd(pool_v(om), i));
+        keccak256(wb, wp, bufaddr(rbj_h));
+        rj_hex(rbj_h, 32);
+        i = i + 1;
+    }
+    rj_end_arr();
+    rj_key(rk_transactions);
+    rj_arr();
+    let k = 0;
+    while k < ntx fuel IMP_MAX_TX {
+        if full == 1 {
+            rpc_tx_obj(k);
+        } else {
+            rj_hex(mem_sl(rpc_txe(k), 128, 32, 32), 32);
+        }
+        k = k + 1;
+    }
+    rj_end_arr();
+    if pool_l(rpc_root) > B_WDS && pool_p(fld(rpc_root, B_WDS)) == 1 {
+        let wl = fld(rpc_root, B_WDS);
+        let nw = pool_l(wl);
+        if nw > 65536 { return 0; }
+        rj_key(rk_withdrawals);
+        rj_arr();
+        i = 0;
+        while i < nw fuel 65536 {
+            let wd = wadd(pool_v(wl), i);
+            rj_obj();
+            rj_key(rk_index); rj_qty(pool_v(fld(wd, 0)));
+            rj_key(rk_validatorIndex); rj_qty(pool_v(fld(wd, 1)));
+            rj_key(rk_address); rpc_span(fld(wd, 2));
+            rj_key(rk_amount); rj_qty(pool_v(fld(wd, 3)));
+            rj_end_obj();
+            i = i + 1;
+        }
+        rj_end_arr();
+    }
+    rj_end_obj();
+    return 0;
+}
 
 // The consensus form of the tx object written at rj[at..rj_n]: drops its
 // top-level blockHash, blockNumber, blockTimestamp, transactionIndex, from
