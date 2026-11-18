@@ -4772,7 +4772,6 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             } else {
                 imp_px_self = imp_px_self + 1;
             }
-            imp_po_push(imp_pa_g + k);   // its worker may run it still (window owners)
             break;
         }
         if tw0 == 0 {
@@ -4837,6 +4836,11 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
         imp_px_wn = imp_px_wn + 1;
     }
     let st = imp_px_state(h);
+    if imp_px_on == 2 && st == 0 {
+        // Any pending fallback may race a live worker, including a WAIT exit
+        // after sibling loss. Resolve its eventual writes before later records.
+        imp_po_push(imp_pa_g + k);
+    }
     let tag = 0;
     if imp_px_on == 1 {
         tag = load64(h + 64);
