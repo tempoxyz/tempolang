@@ -48,7 +48,7 @@ proven-generated function lines, compared with main's 62,094 and 5,912.
 The global meter measured 102,508 checked, 8,951 trusted and 182,221 legacy
 lines: 293,680 total, displayed 34.9% checked, meeting the existing 34.9%
 floor. These are deterministic source counts (one measurement; confidence
-interval not applicable), not performance results. 
+interval not applicable), not performance results.
 
 Ratchets are one-way count thresholds enforced in CI. The handwritten maximum is tightened to 62,046 and the proven minimum stays
 at 6,088. Other ratchets are unchanged. From the repository root, reproduce
