@@ -145,7 +145,7 @@ fn cv_hex32(dst: u64) -> u64 {
 fn cv_acct(addr20: u64) -> u64 {
     st_akey(addr20);
     let h = st_probe(st_atab, st_acap, st_tmp, 32);
-    return load64(st_atab + 8 * h);
+    return st_aent(h);
 }
 
 fn cvp_init() -> u64 {
