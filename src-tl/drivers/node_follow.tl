@@ -2392,6 +2392,13 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         if pend_n > 0 {
             pend_release(pend_n, 0, num, 11);
         }
+        // do_block can stop inside Y, before its ordinary worker teardown.
+        // Reap those workers before closing the async verifier's input: a
+        // fork may hold a copy of its pipe. Keep this block's verdict and
+        // exit 7, rather than EOF's root accounting or exit 44.
+        ys_stop();
+        pax_stop();
+        ta_finish();
         summary();
         exit(7);
     }
