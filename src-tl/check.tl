@@ -2747,11 +2747,43 @@ fn mul_nonlinear(d: u64, id: u64, l: u64, r: u64, dst: u64) -> u64 {
     return res;
 }
 
+// For an exact positive u256 constant C, every successful u256 x / C
+// satisfies q <= floor(max_u256 / C). This fact is useful even when C
+// does not fit quotient()'s u64 coefficient. Only an evaluated Lin with
+// ALL atom coefficients zero is a constant: a variable's constant term,
+// upper bound, or apparent key alias is not enough. Keep the existing
+// divisor-nonzero proof and q <= x fact; add no assumption on the input.
+fn div_const_bound(d: u64, divisor: u64, q: u64) -> u64 {
+    let cs = divisor * CK_LS;
+    if !l_is_constant(divisor) || v_neg_sign(cs) || v_is_zero(cs) || v_cmp(cs, CK_MAXL * CK_LS) == 2 {
+        return 0;
+    }
+    let b = ck_push();
+    let f = ck_push();
+    // Distinct quotient/numerator/divisor/remainder slots: v_div256 does
+    // not promise in-place division. The remainder is scratch, NOT a Lin
+    // coefficient; l_var clears b before it is used as a linear form.
+    v_div256(b * CK_LS, CK_MAXL * CK_LS, cs, b * CK_LS + 1);
+    l_zero(f);
+    v_copy(f * CK_LS, b * CK_LS);
+    l_var(b, q);
+    let res = 0;
+    if l_sub(f, f, b) {
+        res = ck_limit(d);
+    } else {
+        res = add_fact(d, f);
+    }
+    ck_pop();
+    ck_pop();
+    return res;
+}
+
 // x / y (DivV): the divisor must be provably nonzero (else a
 // division_by_zero diagnostic, with y = 0 when the path allows it); a u64
 // constant divisor is ek 10's exact quotient, else a fresh q with
-// 0 <= q <= x, recorded (the first two of a path) for q * y and, with a
-// constant C as x, as a quotient guard.
+// 0 <= q <= x, tightened to floor(max_u256 / y) when y is an exact
+// positive constant. Recorded quotients also support q * y and, with a
+// constant C as x, a quotient guard.
 fn eval_divv(d: u64, id: u64, dst: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
@@ -2803,6 +2835,8 @@ fn eval_divv(d: u64, id: u64, dst: u64) -> u64 {
         if l_sub(t, l, t) {
             res = ck_limit(d);
         } else if add_fact(d, t) {
+            res = 1;
+        } else if div_const_bound(d, r, q) {
             res = 1;
         } else {
             if d >= CK_DEPTHS {
