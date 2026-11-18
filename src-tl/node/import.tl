@@ -4758,6 +4758,7 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     }
     imp_px_pf(k);
     let i = 0;
+    let idle = 0;               // terminal WAIT looks since the last yield, 0..63
     let t0 = imp_px_us();
     let tw0 = 0;                 // imp_px_ww's clock at the first look that waits
     while imp_px_state(h) == 0 fuel 18446744073709551615 {
@@ -4820,6 +4821,14 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
             store64(ts, 0);
             store64(ts + 8, PX_AH_NAP_NS);
             syscall6(35, ts, 0, 0, 0, 0, 0);
+        } else if imp_px_on == 2 && imp_pa_wait == 1 && imp_ah_nap == 0 {
+            // No background work: reload shared state for 63 looks, then yield.
+            if idle == 63 {
+                idle = 0;
+                syscall6(24, 0, 0, 0, 0, 0, 0);
+            } else {
+                idle = idle + 1;
+            }
         } else {
             syscall6(24, 0, 0, 0, 0, 0, 0);
         }
