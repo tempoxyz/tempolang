@@ -1154,14 +1154,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 27.0% of src-tl function lines.
+Ratchet: checked >= 34.9% of src-tl function lines.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 60,025 | 22.7% |
-| `@trusted` | 3,410 | 1.3% |
-| legacy, unchecked (`@legacy;` files) | 200,815 | 76.0% |
-| total | 264,250 | |
+| checked (by default or `@total`) | 102,445 | 34.9% |
+| `@trusted` | 8,942 | 3.0% |
+| legacy, unchecked (`@legacy;` files) | 182,061 | 62.0% |
+| total | 293,448 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals

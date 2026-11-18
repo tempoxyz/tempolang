@@ -1113,55 +1113,17 @@ fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
     let m = 0;
     let j = 0;
     while j < l fuel TF_MAXL {
-        let c = load8(p + j);
-        let k = 0;
-        let lo = 0x80;
-        let hi = 0xbf;
-        let bad = 0;
-        if c < 0x80 {
-            k = 0;
-        } else if c >= 0xc2 && c <= 0xdf {
-            k = 1;
-        } else if c >= 0xe0 && c <= 0xef {
-            k = 2;
-            if c == 0xe0 { lo = 0xa0; }
-            if c == 0xed { hi = 0x9f; }
-        } else if c >= 0xf0 && c <= 0xf4 {
-            k = 3;
-            if c == 0xf0 { lo = 0x90; }
-            if c == 0xf4 { hi = 0x8f; }
-        } else {
-            bad = 1;
-        }
-        let t = 1;                           // bytes taken: lead + valid continuations
-        while bad == 0 && t <= k fuel 4 {
-            if j + t >= l {
-                bad = 1;
-            } else {
-                let d = load8(p + j + t);
-                let dlo = 0x80;
-                let dhi = 0xbf;
-                if t == 1 {
-                    dlo = lo;
-                    dhi = hi;
-                }
-                if d < dlo || d > dhi {
-                    bad = 1;
-                } else {
-                    t = t + 1;
-                }
-            }
-        }
-        if bad == 1 {
+        let r = pa_utf8_step(p, j, l);
+        if (r >> 63) != 0 {
             store8(o + m, 0xef);
             store8(o + m + 1, 0xbf);
             store8(o + m + 2, 0xbd);
             m = m + 3;
-            j = j + t;
+            j = r & ((1 << 63) - 1);
         } else {
-            hd_copy(o + m, p + j, k + 1);
-            m = m + k + 1;
-            j = j + k + 1;
+            hd_copy(o + m, p + j, r - j);
+            m = m + (r - j);
+            j = r;
         }
     }
     tf_sp = o;
