@@ -1072,6 +1072,23 @@ fn np_403_tip20(a: u64) -> u64 {
     return NP_OK;
 }
 
+// Per-element input host for the source migration batch. k0 is the
+// internal word key, NOT a pointer to ABI bytes. Consume it before any
+// result write (the generated getter may pass the same word as d/k0).
+// Guard the full TIP-20 prefix BEFORE the fallible metered account load;
+// a prefix miss is ordinary false, not OOG, even with no account gas left.
+// This helper needs no generated state and leaves the old ABI hosts and
+// np_tip403_rest/np_403_since/np_403_migrate intact until root validation.
+fn np_403_migration_tip20(k0: u64) -> u64 {
+    let p = np_pb(57);
+    w_to_be(p, 0, k0);
+    np_flag = 0;
+    if np_is_tip20(p + 12) == 0 {
+        return NP_OK;
+    }
+    return np_acct_code(p + 12);
+}
+
 // ---- TIP20Factory 0x20fc.. (tip20_factory/mod.rs, dispatch.rs) ------------
 // createToken, createToken with logoURI (T5+, an empty logoURI only),
 // isTIP20, getTokenAddress. The factory has no storage of its own; a token
