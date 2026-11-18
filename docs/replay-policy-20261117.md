@@ -38,8 +38,8 @@ A separate raw-log reread rederived all pairs and checked all eight summaries.
 ## Scope and evidence
 
 Observed affinity masks for both root-verifier processes were CPU 23 in A,
-versus CPUs 7–23 in B—not proof of continuous CPU residency. Automatic replay
-batches were 360448 transactions (7 windows) versus 98304 (26 windows).
+versus CPUs 7–23 in B—not proof of continuous CPU residency. Reported automatic replay-window caps
+were 360448 transactions (7 windows) versus 98304 (26 windows).
 Worker count also changes modulo-worker ownership, state/log copying,
 barriers and scheduling. This is **not current-main performance, sustainable
 network capacity or independent EVM-conformance proof**.

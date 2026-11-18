@@ -84,8 +84,8 @@
       "each_root_verifier_cpu_ids": [
         23
       ],
-      "realized_window_transactions": 360448,
-      "realized_windows": 7
+      "reported_window_transactions_cap": 360448,
+      "reported_windows": 7
     },
     "B": {
       "TL_PARX": 6,
@@ -119,8 +119,8 @@
         22,
         23
       ],
-      "realized_window_transactions": 98304,
-      "realized_windows": 26
+      "reported_window_transactions_cap": 98304,
+      "reported_windows": 26
     },
     "root_verifier_processes": 2,
     "state_verifier_workers": 1,
