@@ -43,7 +43,7 @@ var sh_pkh: [u8; 32];   // and its keccak256
         mem_st8(dst, 32, i, 0);
         i = i + 1;
     }
-    ex_copy_s(mem_sl(dst, 32, z, n), pool_span(f, n), n);
+    rlp_copy(mem_sl(dst, 32, z, n), pool_span(f, n), n);
     return 0;
 }
 
@@ -179,10 +179,10 @@ fn tx_sighash(t: u64, out: u64) -> u64 {
 
 // derive_p256_address: keccak256(x || y)[12..].
 @span(x32, 32, y32, 32, out20, 20) fn p256_address(x32: u64, y32: u64, out20: u64) -> u64 {
-    ex_copy_s(mem_sl(sh_pk, 64, 0, 32), x32, 32);
-    ex_copy_s(mem_sl(sh_pk, 64, 32, 32), y32, 32);
+    rlp_copy(mem_sl(sh_pk, 64, 0, 32), x32, 32);
+    rlp_copy(mem_sl(sh_pk, 64, 32, 32), y32, 32);
     keccak256(bufaddr(sh_pk), 64, bufaddr(sh_pkh));
-    return ex_copy_s(out20, mem_sl(sh_pkh, 32, 12, 20), 20);
+    return rlp_copy(out20, mem_sl(sh_pkh, 32, 12, 20), 20);
 }
 
 // Account that approved hash with the primitive or configurable approval in
@@ -220,7 +220,7 @@ fn tx_sighash(t: u64, out: u64) -> u64 {
     if pool_l(o) != 20 {
         return 2;
     }
-    ex_copy_s(out20, pool_span(o, 20), 20);
+    rlp_copy(out20, pool_span(o, 20), 20);
     return ca_verify(dep - 1, sg_ca, hash);
 }
 
@@ -239,8 +239,8 @@ var sh_cadom: [u8; 36] = "tempo:configurable-account:signature";
         mem_st8(sh_cad, 96, i, sh_cadom[i]);
         i = i + 1;
     }
-    ex_copy_s(mem_sl(sh_cad, 96, 36, 32), inner32, 32);
-    ex_copy_s(mem_sl(sh_cad, 96, 68, 20), acct20, 20);
+    rlp_copy(mem_sl(sh_cad, 96, 36, 32), inner32, 32);
+    rlp_copy(mem_sl(sh_cad, 96, 68, 20), acct20, 20);
     i = 0;
     while i < 8 fuel 8 {
         mem_st8(sh_cad, 96, 88 + i, (version >> ((7 - i) * 8)) & 255);
@@ -329,7 +329,7 @@ var sh_cadom: [u8; 36] = "tempo:configurable-account:signature";
         if k > 0 && mem_cmp(sh_cap, sh_cao, 20) != 0 {
             return 2;   // SignersNotAscending (mem_cmp: 0 when a < b)
         }
-        ex_copy_s(sh_cap, sh_cao, 20);
+        rlp_copy(sh_cap, sh_cao, 20);
         weight = mem_add(weight, w);
         if w < minw {
             minw = w;
@@ -424,14 +424,14 @@ fn sh_rs_empty(t: u64) -> u64 {
     let user = sig_fld(a, n, sg_user, 20);
     if sg_type == SG_KEYCHAIN2 {
         mem_st8(sh_kc, 53, 0, SG_KEYCHAIN2);
-        ex_copy_s(mem_sl(sh_kc, 53, 1, 32), sh_hash, 32);
-        ex_copy_s(mem_sl(sh_kc, 53, 33, 20), user, 20);
+        rlp_copy(mem_sl(sh_kc, 53, 1, 32), sh_hash, 32);
+        rlp_copy(mem_sl(sh_kc, 53, 33, 20), user, 20);
         keccak256(bufaddr(sh_kc), 53, bufaddr(sh_h2));
         e = approval_recover(DEC_DEP, a, n, sh_h2, kid);
     } else {
         e = approval_recover(DEC_DEP, a, n, sh_hash, kid);
     }
-    ex_copy_s(out20, user, 20);
+    rlp_copy(out20, user, 20);
     return e;
 }
 
@@ -460,11 +460,11 @@ var tk_h2: [u8; 32];    // the V2 hash
     }
     if sg_type == SG_KEYCHAIN2 {
         mem_st8(sh_kc, 53, 0, SG_KEYCHAIN2);
-        ex_copy_s(mem_sl(sh_kc, 53, 1, 32), tk_h, 32);
-        ex_copy_s(mem_sl(sh_kc, 53, 33, 20), sig_fld(a, n, sg_user, 20), 20);
+        rlp_copy(mem_sl(sh_kc, 53, 1, 32), tk_h, 32);
+        rlp_copy(mem_sl(sh_kc, 53, 33, 20), sig_fld(a, n, sg_user, 20), 20);
         keccak256(bufaddr(sh_kc), 53, bufaddr(tk_h2));
     } else {
-        ex_copy_s(tk_h2, tk_h, 32);
+        rlp_copy(tk_h2, tk_h, 32);
     }
     if sg_prim == SG_SECP {
         if secp256k1_recover(tk_h2, sg_par, sig_fld(a, n, sg_r, 32), sig_fld(a, n, sg_s, 32), out20) != 0 {
@@ -480,7 +480,7 @@ var tk_h2: [u8; 32];    // the V2 hash
         if pool_l(o) != 20 {
             return 0;
         }
-        ex_copy_s(out20, pool_span(o, 20), 20);
+        rlp_copy(out20, pool_span(o, 20), 20);
     }
     return 1;
 }
