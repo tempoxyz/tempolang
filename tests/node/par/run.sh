@@ -181,6 +181,14 @@ blk "$OUT/x" | cmp -s "$OUT/yseq.blk" - || { echo "parx placed: blk lines differ
 TL_PARX=2 TL_PARX_WIN=64 TL_PARX_WAIT=1 TL_PAR_CANARY=1 TL_PARX_PIN=0 "$OUT/nf" < "$OUT/y.txt" > "$OUT/xcan" 2> /dev/null || true
 c=$(sum all_ok "$OUT/xcan")
 if [ "${c:-0}" -lt 1201 ]; then echo "parx canary: caught (all_ok=$c)"; else echo "parx canary: NOT caught"; fail=1; fi
+# Q's early error exit must reap Y workers as well as the ordinary EOF.
+# Reuse this suite's actual compiled follower; no second build or swarm.
+if python3 -I -B tests/node/par/stop_bad.py "$OUT/nf" "$OUT/stop-bad" > "$OUT/stop-bad.log" 2>&1; then
+  echo "Q stop_bad: semantic state_root canary caught, no surviving workers"
+else
+  cat "$OUT/stop-bad.log"
+  exit 1                         # never continue after unconfirmed cleanup
+fi
 # the critical-path tracer (TL_CRIT, node/import.tl cr_) with the async
 # root verifier, alone (D 0 1) and split (D 0 2): the same blk lines as
 # untraced, a crit line per process, the path summed to the wall time and
