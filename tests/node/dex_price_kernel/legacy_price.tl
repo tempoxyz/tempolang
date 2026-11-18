@@ -49,4 +49,3 @@ fn dx_q2b(out: u64, q: u64, tb: u64, up: u64) -> u64 {
     w_div(out, num, p);
     return dx_fits128(out);
 }
-
