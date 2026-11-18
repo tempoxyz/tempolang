@@ -1,5 +1,5 @@
 @legacy;
-// Test-only driver: real validator admission and exactly one front worker.
+// Test-only driver: real validator admission and one or two front workers.
 // Stdin is the funded rpc_pool genesis. argv: port, control pipe read fd.
 // H/U force hold/unhold without changing production thresholds; S reports
 // ring/admission counters, Q exits. No blocks are built or workers renewed.
@@ -62,8 +62,13 @@ fn main() -> u64 {
         } else { skip_line(); }
     }
     // Fork only after genesis, so the worker sees the same funded state.
-    if vr_listen(port) != 0 || vr_fr_n != 1 { exit(44); }
-    put('R'); put(' '); put_num(rwp_pid[0]); put(10); flush();
+    if vr_listen(port) != 0 || vr_fr_n != vr_fr_k || vr_fr_n < 1 || vr_fr_n > 2 { exit(44); }
+    put('R');
+    let w = 0;
+    while w < vr_fr_n fuel 2 {
+        put(' '); put_num(rwp_pid[w]); w = w + 1;
+    }
+    put(10); flush();
     store64(bufaddr(fc_poll), ctl | (1 << 32));
     while 1 fuel 1000000000000 {
         vr_fr_drain(0);
@@ -86,7 +91,11 @@ fn main() -> u64 {
             put(10); flush();
         }
     }
-    syscall6(62, rwp_pid[0], 15, 0, 0, 0, 0);
-    syscall6(61, rwp_pid[0], bufaddr(rwp_st), 0, 0, 0, 0);
+    w = 0;
+    while w < vr_fr_n fuel 2 {
+        syscall6(62, rwp_pid[w], 15, 0, 0, 0, 0);
+        syscall6(61, rwp_pid[w], bufaddr(rwp_st), 0, 0, 0, 0);
+        w = w + 1;
+    }
     return 0;
 }
