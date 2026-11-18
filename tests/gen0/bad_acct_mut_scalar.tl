@@ -1,7 +1,7 @@
 // The mutable account binding rejects this shape before emitting code.
 ledger bad_acct_mut;
 state pad: u256;
-state their_word: u64;
+state their_word: u256;
 op touch(who: address) {
     their_word = 1;
 }

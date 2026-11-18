@@ -3,7 +3,7 @@
 // binding store is flushed before a fresh legacy read-modify-write.
 ledger acct_write;
 
-state legacy: map[address] u64;
+state legacy: map[address] u256;
 state policy: map[address] u256;
 state bound: map[address] bool;
 

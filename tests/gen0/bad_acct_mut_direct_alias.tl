@@ -3,7 +3,7 @@
 ledger bad_acct_mut_direct_alias;
 state pad: u256;
 state direct_word: map[address] u256;
-state their_word: map[address] u64;
+state their_word: map[address] u256;
 op touch(who: address) { their_word[who] = 1; }
 node account t_acct;
 node slot pad = 4 field 30 1;
