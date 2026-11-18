@@ -23,8 +23,17 @@ set -eu
 TLC=$1
 N=${N:-6000}
 OUT=$(mktemp -d)
-FP=
-trap '[ -n "$FP" ] && kill $FP 2> /dev/null; rm -rf "$OUT"' EXIT
+FP=; FEEDER=
+cleanup() {
+  for pid in "$FP" "$FEEDER"; do
+    [ -z "$pid" ] || kill "$pid" 2> /dev/null || true
+  done
+  for pid in "$FP" "$FEEDER"; do
+    [ -z "$pid" ] || wait "$pid" 2> /dev/null || true
+  done
+  rm -rf "$OUT"
+}
+trap cleanup EXIT
 STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow" > /dev/null
 S=src-tl
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl \
@@ -40,7 +49,8 @@ PORT=$((20000 + $$ % 20000))
 mkfifo "$OUT/in"
 "$OUT/follow" < "$OUT/in" > "$OUT/log" 2>&1 &
 FP=$!
-{ echo "H $PORT"; cat "$OUT/chain"; sleep 600; } > "$OUT/in" &
+{ echo "H $PORT"; cat "$OUT/chain"; exec sleep 600; } > "$OUT/in" &
+FEEDER=$!
 k=0
 while [ "$(q eth_blockNumber 2> /dev/null)" != "$(printf '0x%x' "$LAST")" ] && [ $k -lt 600 ]; do sleep 0.1; k=$((k + 1)); done
 [ $k -lt 600 ] || { echo "rpc_intake: the follower did not serve block $LAST on port $PORT"; tail -n 5 "$OUT/log"; exit 1; }
