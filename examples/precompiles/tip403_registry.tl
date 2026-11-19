@@ -282,11 +282,14 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
 
 // --- policy administration (get_policy_data, then the admin check) ---------------
 // get_policy_data reads the base word, and only when it is all zero (T2+)
-// the counter: a missing id is PolicyNotFound.
+// the counter, builtins 0 and 1 too (they have no record, so a cold SLOAD
+// of the counter is charged for them): a missing id is PolicyNotFound.
 
 op set_policy_admin(sender: address, policy_id: u64, admin: address) {
-    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {
-        require policy_id < policy_id_counter else PolicyNotFound;
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
+        if policy_id >= policy_id_counter {
+            require policy_id < FIRST_POLICY_ID else PolicyNotFound;
+        }
     }
     require policy_admin[policy_id] == sender else Unauthorized;
     policy_admin[policy_id] = admin;
@@ -294,8 +297,10 @@ op set_policy_admin(sender: address, policy_id: u64, admin: address) {
 
 op modify_policy_whitelist(sender: address, policy_id: u64, account: address, allowed: u256) {
     require !is_virtual[account] else VirtualAddressNotAllowed;
-    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {
-        require policy_id < policy_id_counter else PolicyNotFound;
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
+        if policy_id >= policy_id_counter {
+            require policy_id < FIRST_POLICY_ID else PolicyNotFound;
+        }
     }
     require policy_admin[policy_id] == sender else Unauthorized;
     if pre_t2 {
@@ -313,8 +318,10 @@ op modify_policy_whitelist(sender: address, policy_id: u64, account: address, al
 
 op modify_policy_blacklist(sender: address, policy_id: u64, account: address, restricted: u256) {
     require !is_virtual[account] else VirtualAddressNotAllowed;
-    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {
-        require policy_id < policy_id_counter else PolicyNotFound;
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
+        if policy_id >= policy_id_counter {
+            require policy_id < FIRST_POLICY_ID else PolicyNotFound;
+        }
     }
     require policy_admin[policy_id] == sender else Unauthorized;
     if pre_t2 {
