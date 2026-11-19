@@ -97,6 +97,20 @@ else
 fi
 if [ -z "${PC_FILES+x}" ] && [ -f "$S/node/pc.tl" ] && [ -f "$X/node_adapter.tl" ]; then PC_FILES="$S/node/pc*.tl"; fi
 PC=${PC_FILES:-$S/node/iface_pc_stub.tl}
+# pc_dex.tl owns its price binding. The default pc*.tl glob also includes
+# pc_lg.tl and pc_lg_dex_price_kernel.tl. Keep those dependencies when a
+# caller supplies explicit PC_FILES containing DEX but omitting the runtime/core.
+DEX_MODULES=""
+for f in $PC; do
+  case "$f" in */pc_dex.tl)
+    for module in pc_lg pc_lg_dex_price_kernel; do
+      found=0
+      for linked in $PC; do case "$linked" in */$module.tl) found=1 ;; esac; done
+      [ "$found" = 1 ] || DEX_MODULES="$DEX_MODULES $S/node/$module.tl"
+    done ;;
+  esac
+done
+PC="$PC$DEX_MODULES"
 # State: witness-backed sparse MPT (eth_getProof W lines) over the A/S
 # prestate table; STATE_FILES=src-tl/node/state_vec.tl for the old table.
 # STATE_FILES=full: the stateful node (node/state_full.tl over tl-store's
