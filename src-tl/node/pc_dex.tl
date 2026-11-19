@@ -1629,8 +1629,12 @@ fn dx_ev_pair(key32: u64, base20: u64, quote20: u64) -> u64 {
 
 // ---- TIP-20 movements through the token precompile ---------------------------------
 
-// TIP20Token::transfer(DEX -> to, amount).
+// TIP20Token::transfer(DEX -> to, amount). TIP20Token::from_address rejects a
+// token without the TIP-20 prefix (InvalidToken) before any storage access.
 fn dx_transfer(tok20: u64, to20: u64, amt: u64) -> u64 {
+    if np_is_tip20(tok20) == 0 {
+        return dx_rev(E_INVALID_TOKEN_T20);
+    }
     let r = np_t20_transfer(tok20, dx_a, 0, to20, amt, 0, 0);
     dx_panic = 0;
     return r;
@@ -1639,6 +1643,9 @@ fn dx_transfer(tok20: u64, to20: u64, amt: u64) -> u64 {
 // transfer_from(token, sender, amount) into the DEX: T5+ system_transfer_from
 // (implicit approval list), before transfer_from with the DEX as spender.
 fn dx_transfer_from(tok20: u64, from20: u64, amt: u64) -> u64 {
+    if np_is_tip20(tok20) == 0 {
+        return dx_rev(E_INVALID_TOKEN_T20);
+    }
     let r = 0;
     if gas_tempo >= Fork.T5 {
         r = np_t20_transfer(tok20, from20, 0, dx_a, amt, 0, 0);
