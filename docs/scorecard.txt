@@ -20,4 +20,4 @@ max dup_renames 16
 max dup_bodies 47
 max spec_only 14
 max spec_only_twins 12
-min proven_lines 6088
+min proven_lines 6194
