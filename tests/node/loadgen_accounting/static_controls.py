@@ -12,7 +12,27 @@ KEYS=['wr_bytes','wr_calls','wr_reqs','wr_txs','wr_retry0','wr_retryp','wr_pbyte
 TEXT=SOURCE.read_text()
 BLOCK=re.compile(r'^[ \t]*// write-accounting: begin\n.*?^[ \t]*// write-accounting: end\n',re.M|re.S)
 ADDED=BLOCK.findall(TEXT)
-ORIGINAL=BLOCK.sub('',TEXT)
+EVENT_BINS_LAYER_SHA256 = 'b72fe5e0b3778fd5db6d1a6b95f020e1360373d8ebf658c8ec9b18e766a13697'
+
+def reverse_event_bins_layer(text):
+    fixture = pathlib.Path(__file__).with_name('event_bins_layer.json').read_bytes()
+    if hashlib.sha256(fixture).hexdigest() != EVENT_BINS_LAYER_SHA256:
+        raise ValueError('event-bin layer fixture SHA256 mismatch')
+    layer = json.loads(fixture)
+    if set(layer) != {'version','old_source_sha256','new_source_sha256','pairs'} or layer['version'] != 1:
+        raise ValueError('event-bin layer schema mismatch')
+    if hashlib.sha256(text.encode()).hexdigest() != layer['new_source_sha256']:
+        raise ValueError('event-bin candidate source SHA256 mismatch')
+    for pair in reversed(layer['pairs']):
+        if (set(pair) != {'name','old','new'} or not pair['old'] or not pair['new'] or
+                pair['old'] == pair['new'] or text.count(pair['new']) != 1):
+            raise ValueError('event-bin exact-once mismatch')
+        text = text.replace(pair['new'], pair['old'], 1)
+    if hashlib.sha256(text.encode()).hexdigest() != 'c37fb9679a8aa22b7dfbb84cebcda047e23e84f6c2e3ce4b5213559ab6639419':
+        raise ValueError('event-bin baseline changed')
+    return text
+
+ORIGINAL=BLOCK.sub('',reverse_event_bins_layer(TEXT))
 # Normalize ONLY the separately tested MSG_NOSIGNAL fix to retain the
 # historical byte-exact accounting-only baseline check.
 SOCKET_SEND = ('        // sendto(MSG_NOSIGNAL): a closed peer must reach lg_lose, not SIGPIPE.\n'

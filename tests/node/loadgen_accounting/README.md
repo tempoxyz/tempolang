@@ -10,15 +10,17 @@ never signs transactions or contacts a blockchain node.
 
 ## Output contract
 
-A legacy `B <unix timestamp>` line reports per-second `sent`, `ok`, `err`, and
-`wait_ms`, in that order. The final `T` line starts with the unchanged ordered
+A `B <unix timestamp>` line reports per-second `sent`, `ok`, `err`, and
+`wait_ms`, in that order. Labels use one starting Unix second plus elapsed
+monotonic seconds. The final B alone appends `partial=1`; its counts remain in
+B/T reconciliation but it is excluded from full-second throughput comparisons. The final `T` line starts with the unchanged ordered
 keys `sent ok err batches ms offered acked wait_ms wait_max short`. In `T`,
 `sent` counts calls scheduled for writing, `batches` requests scheduled; `ok`/`err` count
 response outcomes, including connection losses as errors. The parser sums `B`
 `sent`/`ok`/`err` and compares each with `T`. Per-second `B sent` advances after
 the request-write function returns, not before it.
 
-New keys must appear only on `T`, appended in this exact order:
+The write-accounting keys appear only on `T`, appended in this exact order:
 
 ```text
 wr_bytes wr_calls wr_reqs wr_txs wr_retry0 wr_retryp wr_pbytes
@@ -61,7 +63,7 @@ git diff --check
 construction, and synthetic server-record-derived expectations. It does not open
 sockets, launch a compiler/driver, or exercise real syscall return values. It
 rejects missing/duplicate/negative/overflowed counters, changed counter order,
-changed legacy `B` fields, mismatched `B`/`T` totals, wrong request/call/byte
+changed ordered `B` fields, mismatched `B`/`T` totals, wrong request/call/byte
 counts, and nonzero retries/saturation in the no-write-failure fixtures. Multiple
 positive writes per request are accepted. Counter transition/overflow model
 controls belong to separately maintained
@@ -187,8 +189,15 @@ native coverage of those branches.
 The native checks reject `wr_sat=1`; the close/truncated byte reconciliation
 above does not treat server receipt as proof of accepted abandoned prefixes.
 
-The parser preserves the legacy final `T` prefix and `B` schema and requires the
-new keys appended only to `T`. It does not establish unchanged pacing. In the
+The accounting parser preserves the legacy final `T` prefix and ordered `B`
+fields, accepting the final `partial=1` marker. Every successful native fixture
+also calls `event_bins_check.parse_bins`, which requires contiguous B labels,
+exactly one final partial bin, and all existing B/T and final-T checks. The
+expected-SIGPIPE and intentionally aborted cleanup cases retain their original
+non-success-output assertions. `static_event_tests.py` adds 17 source/model/parser
+checks; it reconstructs the original source only through the pinned exact-once
+`event_bins_layer.json`. `run.sh` runs these and the historical 20 accounting
+checks before compilation. It does not establish unchanged pacing. In the
 uninstrumented driver at commit `6b2933376dd1b303cafd7ad07e310ba12b517264`, the
 main loop increments its cumulative local `sent` before `lg_write` (the
 socket-write function), unlike per-second `lg_ssent`, which advances afterward.

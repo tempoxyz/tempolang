@@ -53,13 +53,17 @@ def parse_output(raw):
     require(text.endswith('\n'), 'unterminated output')
     totals = None
     seconds = []
+    partial_seen = False
     for line in text.splitlines():
         words = line.split()
         require(words and totals is None, 'empty line or output after final T')
         if words[0] == 'B':
             require(len(words) >= 2 and words[1].isascii() and words[1].isdigit(),
                     'invalid B timestamp')
-            seconds.append(fields(words[2:], ('sent', 'ok', 'err', 'wait_ms')))
+            require(not partial_seen, 'B after final partial interval')
+            partial_seen = words[-1] == 'partial=1'
+            values = words[2:-1] if partial_seen else words[2:]
+            seconds.append(fields(values, ('sent', 'ok', 'err', 'wait_ms')))
         else:
             require(words[0] == 'T', f'unexpected output {line!r}')
             totals = fields(words[1:], LEGACY + WRITE)
@@ -282,7 +286,9 @@ def run_case(binary, case, out, global_deadline):
         require(receipt['exit'] == 0, f'native exit {receipt["exit"]}')
         server.close()
         require(not server.errors, f'server errors: {server.errors}')
-        totals = parse_output((out / 'stdout').read_bytes())
+        from event_bins_check import parse_bins
+        bins, totals = parse_bins((out / 'stdout').read_bytes())
+        receipt['event_bins'] = {'full_bins': len(bins) - 1, 'final_partial': bins[-1]}
         receipt['totals'] = totals
         receipt['checks'] = validate_case(case, totals, server.records, server.received)
         receipt['passed'] = True

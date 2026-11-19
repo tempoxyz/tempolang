@@ -9,6 +9,10 @@ mkdir -p "$OUT"
 echo "loadgen_accounting build/evidence: $OUT"
 # Disable remote build delegation, without blanking installed wrappers.
 export SHIPPY_REMOTE_BUILD=0
+export PYTHONDONTWRITEBYTECODE=1
+python3 "$D/static_controls.py"
+python3 "$D/static_event_tests.py"
+python3 "$D/check.py" --self-test
 TL0C=${TL0C:-$TLC} sh tests/crypto/tlc.sh build0 \
   src-tl/rt.tl src-tl/drivers/loadgen.tl -o "$OUT/loadgen"
 python3 "$D/check.py" "$OUT/loadgen" --out "$OUT/results"
