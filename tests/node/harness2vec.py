@@ -64,7 +64,8 @@ def vec(d, ordmap):
             return f
         s, e = item(hr, 0); f = fields(hr, s, e)
         # TempoHeader: [general_gas_limit, shared_gas_limit, timestamp_millis_part, inner (Ethereum) header]
-        if len(f) < 9 and hr[f[-1][0]] >= 0xc0: f = fields(hr, f[-1][1], f[-1][2])
+        lists = [x for x in f if hr[x[0]] >= 0xc0]
+        if len(f) < 9 and lists: f = fields(hr, lists[0][1], lists[0][2])
         number = int.from_bytes(hr[f[8][1]:f[8][2]], "big")
         txs = [hx(t) for t in blk["txs"]]
         out.append(f"B {number} {h.hex()} {len(txs)}")
