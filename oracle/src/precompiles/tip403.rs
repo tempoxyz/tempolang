@@ -20,8 +20,8 @@
 //! Externs come from the reference: is_virtual (TempoAddressExt),
 //! invalid_recovery_authority (is_precompile at the fork, or virtual, as
 //! set_receive_policy tests it), factory_is_tip20 and migration_is_tip20
-//! (TIP20Factory::is_tip20: prefix and deployed code), and pre_t2, pre_t6,
-//! pre_t9 (the forks).
+//! (TIP20Factory::is_tip20: prefix and deployed code), and pre_t2, pre_t4,
+//! pre_t6, pre_t9 (the forks).
 //!
 //! Entry points: the public mod.rs functions; migrate_transfer_policy_ids
 //! forwards the whole trailing address array in ONE reference call, with
@@ -184,6 +184,7 @@ pub fn cell(name: &str, k0: TlU256, k1: TlU256, counter: u64) -> TlU256 {
     let id = from_tl(k0);
     let base = || sload(REG, record(id));
     let compound = |off: usize| w(field(sload(REG, record(id) + U256::ONE), off, 8));
+    let compound_hi = || w(field(sload(REG, record(id) + U256::ONE), 24, 8));
     let recv = |off: usize, len: usize| w(field(receive_word(tl_addr(k0)), off, len));
     match name {
         "policy_id_counter" => u(counter),
@@ -193,6 +194,10 @@ pub fn cell(name: &str, k0: TlU256, k1: TlU256, counter: u64) -> TlU256 {
         "compound_sender" => compound(0),
         "compound_recipient" => compound(8),
         "compound_mint_recipient" => compound(16),
+        // The words' unused high bytes, kept before T4 and zero-filled from
+        // T4 by the reference's struct write: compared as stored.
+        "policy_reserved" => w(field(base(), 21, 11)),
+        "compound_reserved" => compound_hi(),
         // ReceivePolicyConfig, packed: has(1) sender_id(8) sender_type(1)
         // filter_id(8) filter_type(1) recovery_mode(1).
         "has_receive_policy" => recv(0, 1),
@@ -264,6 +269,7 @@ impl Harness for Tip403 {
                     let a = tl_addr(k.1);
                     match prog.states[k.0 as usize].name.as_str() {
                         "pre_t2" => tl_bool(!spec.is_t2()),
+                        "pre_t4" => tl_bool(!spec.is_t4()),
                         "pre_t6" => tl_bool(!spec.is_t6()),
                         "pre_t9" => tl_bool(!spec.is_t9()),
                         "is_virtual" => tl_bool(a.is_virtual()),
