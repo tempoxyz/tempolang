@@ -1,0 +1,92 @@
+[
+  {
+    "path": "docs/node-source-inventory/fetch-blocks-activation.json",
+    "bytes": 9481,
+    "sha256": "451d592632867106cdc26dee9b01cbdf847e9a5578453f9a3c9c9654bc57ca58"
+  },
+  {
+    "path": "scripts/test.sh",
+    "bytes": 41889,
+    "sha256": "604637ba34e0ecd974ece41e645cc0b581af7512ac170195d36089eacf00953e"
+  },
+  {
+    "path": "src-tl/drivers/fetch_blocks.tl",
+    "bytes": 3130,
+    "sha256": "2285a66a192d7857b1e6c931e60141b7ca44279bbab9af49c921b652d77d3d56"
+  },
+  {
+    "path": "src-tl/fetch_blocks/bytes.tl",
+    "bytes": 3144,
+    "sha256": "527d12f1ca875b5dcf570e577bb79eb8b51093135de3f162a15a31565a3f0051"
+  },
+  {
+    "path": "src-tl/fetch_blocks/policy.tl",
+    "bytes": 4248,
+    "sha256": "a2d789d3bcef6662099dc13b3d185b32eea7b4f6d3cc63eb90a1487346bf676b"
+  },
+  {
+    "path": "src-tl/fetch_blocks/request.tl",
+    "bytes": 2153,
+    "sha256": "e2990d07255140b3897d261c6d01975ce79ccf6efbb8a47de1c4934c8fdf157e"
+  },
+  {
+    "path": "src-tl/fetch_blocks/rpc.tl",
+    "bytes": 2702,
+    "sha256": "b65bea2b70da3119ae151915145345c1ace3b2714a4fe86187f7a03d9096538f"
+  },
+  {
+    "path": "src-tl/fetch_blocks/sources.list",
+    "bytes": 300,
+    "sha256": "2b13ac89200225973e2edf656e414abbbe0cd9051a3d278efb1cc9f9dedef0f2"
+  },
+  {
+    "path": "src-tl/fetch_blocks/text.tl",
+    "bytes": 11045,
+    "sha256": "ace8bcf14b3a1780e7743b604123eae1bf2957cfd883172733f33a4fec7ef5ac"
+  },
+  {
+    "path": "src-tl/node/fetch.sh",
+    "bytes": 1570,
+    "sha256": "2a2eae0120c6655e112a51e1edd926932e0160b3f1a888908ba55fa949b246fb"
+  },
+  {
+    "path": "tests/node/fetch_blocks/STATUS.json",
+    "bytes": 15693,
+    "sha256": "b493da8a98d22b19feb695ccb7d8ab4a75f13e7eddd3fe319f8bb3adf2fa07ee"
+  },
+  {
+    "path": "tests/node/fetch_blocks/bootstrap_test.py",
+    "bytes": 12890,
+    "sha256": "5a8a4a1670614db6c896cdcd69cebce58d2c65628e2d7ee2bd5a6bb7faf61ca6"
+  },
+  {
+    "path": "tests/node/fetch_blocks/check.py",
+    "bytes": 23334,
+    "sha256": "f791540d7333aea3f6f6d32e72c804edf9f7abf11ad88a101f5170d1e11a1588"
+  },
+  {
+    "path": "tests/node/fetch_blocks/gate.py",
+    "bytes": 8465,
+    "sha256": "f53ee695127315e720fdbddcc648280ca0cc4a9a8f88beaf156c83ae8700f317"
+  },
+  {
+    "path": "tests/node/fetch_blocks/ownership.py",
+    "bytes": 2486,
+    "sha256": "ad33d1de1d6cc7edfafcd03be7c2b49c9ca14f71a5e77cd190ec07f8e11d6de4"
+  },
+  {
+    "path": "tests/node/fetch_blocks/reference.sh",
+    "bytes": 4742,
+    "sha256": "fb950b96c7aac0b51dd064b39cf57ee8fd0e3269a62339544d7e779cac99625f"
+  },
+  {
+    "path": "tests/node/fetch_blocks/run.sh",
+    "bytes": 362,
+    "sha256": "7dc155748d2a4628be3877fb5e5ab87ec6d0dea2d30d89f5d9487164d1e8d8b9"
+  },
+  {
+    "path": "tests/node/fetch_blocks/static.py",
+    "bytes": 5137,
+    "sha256": "e773af4115c69806e3d4202c0cd3502066828a9a57d1c1c38fcbf3a9384c38d6"
+  }
+]
