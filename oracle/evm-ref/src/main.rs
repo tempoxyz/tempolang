@@ -281,6 +281,8 @@ fn main() -> io::Result<()> {
                     "key" => t.access.last_mut().expect("key before access").storage_keys.push(B256::from(num(s).to_be_bytes::<32>())),
                     "blob" => t.blobs.push(B256::from(num(s).to_be_bytes::<32>())),
                     "chainid" => t.chain = Some(num(s)),
+                    // tempolang fee build's channel open context (tests/evm/chctx.py); revm derives it itself
+                    "chctx" => {}
                     "auth" => {
                         let (nonce, y) = (u64_of(num(arg(4))), u64_of(num(arg(5))).filter(|y| *y <= 255));
                         t.bad_auth |= nonce.is_none() || y.is_none();

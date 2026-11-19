@@ -50,6 +50,7 @@ fn df_init() -> u64 {
 @trusted("handler.tl's hd_fsload, not checked yet: slot k of fee contract t (0 fee manager, 1 pathUSD, 2 OUSD) into the 32 bytes at v") @span(k, 32, v, 32) fn df_hd_fsload(t: u64, k: u64, v: u64) -> u64 { if t == 0 { return hd_fsload(hd_a_fm, k, v); } if t == 1 { return hd_fsload(hd_a_path, k, v); } return hd_fsload(hd_a_ousd, k, v); }
 @trusted("handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20 when t is 0, else fee contract t (1 pathUSD, else OUSD)") @span(a20, 20) fn df_hd_set_token(a20: u64, t: u64) -> u64 { if t == 0 { return hd_copy(hd_fee_token, a20, 20); } if t == 1 { return hd_copy(hd_fee_token, hd_a_path, 20); } return hd_copy(hd_fee_token, hd_a_ousd, 20); }
 @trusted("handler.tl's hd_valid_fee_token, not checked yet: the 32-byte address cell a") @span(a, 32) fn df_hd_valid(a: u64) -> u64 { return hd_valid_fee_token(a); }
+@trusted("handler.tl's hd_chctx (32 bytes, hd_init) and hd_ctx_ok, not checked yet: the channel open context of the case, from WORD w when on, else zero; hd_exec_tx computes it from the node tx, which this build has none of") @span(w, 32) fn df_hd_ctx(on: u64, w: u64) -> u64 { hd_zero(hd_chctx, 32); if on != 0 { w_to_be(hd_chctx, 0, w); } hd_ctx_ok = 1; return 0; }
 @trusted("handler.tl's hd_fee_log, not checked yet: 1 when the fee Transfer log is appended") fn df_hd_fee_log() -> u64 { return hd_fee_log; }
 
 // 20 big-endian bytes of address WORD w at dst.
@@ -88,6 +89,7 @@ fn dp_fee_before() -> u64 {
     store64(e + BE_BASE_FEE, w_low64(dp_env + 32 * ENV_BASEFEE));
     store64(e + BE_CHAIN_ID, 1);
     df_hd_tx(e, df_tx() + 32 * TX_SENDER);
+    df_hd_ctx(dp_chon, dp_chw);
     // max fee: gas limit * (max fee per gas, else gas price), scaled up
     let tw = df_tx();
     let maxw = w_new();

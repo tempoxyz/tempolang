@@ -20,7 +20,7 @@
 // node handler.tl (drivers/diff_fee.tl) instead of drivers/diff_nofee.tl.
 // EIP-7702: "tx auth <chain> <addr> <nonce> <y> <r> <s>" per tuple (type 4).
 
-var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|chainid|";
+var dp_pool: [u8; 512] = "case|fork|env|acct|slot|tx|run|coinbase|number|timestamp|gaslimit|basefee|prevrandao|difficulty|excessblobgas|type|from|to|value|gas|gasprice|maxfee|maxprio|nonce|maxblobfee|data|access|key|blob|Cancun|Prague|Osaka|auth|chainid|chctx|";
 const DP_CASE = 0;
 const DP_FORK = 1;
 const DP_ENV = 2;
@@ -48,6 +48,7 @@ const DP_PRAGUE = 30;
 const DP_OSAKA = 31;
 const DP_AUTH = 32;
 const DP_CHAINID = 33;    // "tx chainid <v>": the tx names chain v (the case's chain is 1)
+const DP_CHCTX = 34;      // "tx chctx <h>": the channel open context hash (tests/evm/chctx.py; fee build only)
 const DP_MAXTOK = 8;
 const DP_SORT = 1048576;
 
@@ -67,6 +68,8 @@ var dp_vw: [u8; 32];
 var dp_inited: u64;
 var dp_fee_mode: u64;     // 1: keep Tempo-fork fees, seed the pathUSD balance
 @range(140737488355328) var dp_txw: u64;          // TX_N words: the protocol's tx fields (fee hook reads them)
+@range(140737488355328) var dp_chw: u64;          // the "tx chctx" WORD (fee hook seeds handler.tl hd_chctx)
+var dp_chon: u64;         // 1: the case gave "tx chctx"
 
 fn dp_init() -> u64 {
     if dp_inited {
@@ -83,6 +86,7 @@ fn dp_init() -> u64 {
     let t = st_alloc(32 * TX_N);
     if t >= 140737488355328 { rt_fatal(99); return 0; }
     dp_txw = t;
+    dp_chw = w_new();
     return 0;
 }
 
@@ -730,6 +734,7 @@ fn dp_tok_blen(t: u64) -> u64 {
     }
     dp_fork = FORK_CANCUN;
     dp_tempo = Fork.None;
+    dp_chon = 0;
     // label: the line after "case "
     dp_ls = ls;
     dp_ll = 0;
@@ -842,6 +847,9 @@ fn dp_tx_field() -> u64 {
         dp_txset(TX_NONCE, dp_word(2));
     } else if f == DP_MAXBLOBFEE {
         dp_txset(TX_MAX_BLOB_FEE, dp_word(2));
+    } else if f == DP_CHCTX {
+        w_copy(dp_chw, dp_word(2));
+        dp_chon = 1;
     } else if f == DP_CHAINID {
         dp_txset(TX_CHAIN, dp_word(2));
         let one = w_new();
