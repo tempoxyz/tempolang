@@ -1,5 +1,12 @@
 # Node source inventory
 
+> **Scope correction:** the historical 16-file / 628-line shell ledger below is
+> not a complete runtime dependency inventory. The [expanded f19 inventory](expanded-runtime/README.md)
+> records 24 files / 988 lines across the four reviewed entrypoint closures,
+> 34 files / 1506 lines including operational/optional roots, and 11 executable
+> jq programs embedded in TL. Dynamic targets remain unresolved; neither table
+> establishes whole-repository zero foreign runtime policy.
+
 This inventories node source and the shell scripts that start it in `tempoxyz/tempolang`.
 Tempolang is the language used to implement this blockchain node. A follower
 replays blocks received from another node; its live fetcher polls an RPC
