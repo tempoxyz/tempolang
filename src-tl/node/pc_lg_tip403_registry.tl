@@ -2128,15 +2128,17 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                             if c == 1 {
                                                 tlg_tip403_registry_put(18, w, w, w);
                                             } else {
+                                                tlg_tip403_registry_get(w + 1056, 5, a, w);
+                                                tlg_tip403_registry_pforget(1, w + 1056, w);
+                                                tlg_tip403_registry_get(w + 1088, 1, w + 1056, w);
+                                                lr_copy(w + 32, w + 1088);
                                                 c = 0;
                                                 tlg_tip403_registry_get(w + 1056, 26, w, w);
                                                 if lr_cmp(w + 1056, w) == 1 {
-                                                    tlg_tip403_registry_get(w + 1088, 5, a, w);
-                                                    tlg_tip403_registry_get(w + 1120, 1, w + 1088, w);
-                                                    if lr_cmp(w + 1120, w) == 1 {
-                                                        tlg_tip403_registry_get(w + 1152, 5, a, w);
-                                                        tlg_tip403_registry_get(w + 1184, 2, w + 1152, w);
-                                                        if lr_cmp(w + 1184, w) == 1 {
+                                                    if lr_cmp(w + 32, w) == 1 {
+                                                        tlg_tip403_registry_get(w + 1088, 5, a, w);
+                                                        tlg_tip403_registry_get(w + 1120, 2, w + 1088, w);
+                                                        if lr_cmp(w + 1120, w) == 1 {
                                                             c = 1;
                                                         }
                                                     }
@@ -2345,15 +2347,17 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                             if c == 1 {
                                                 tlg_tip403_registry_put(18, w, w, w);
                                             } else {
+                                                tlg_tip403_registry_get(w + 1056, 5, a, w);
+                                                tlg_tip403_registry_pforget(1, w + 1056, w);
+                                                tlg_tip403_registry_get(w + 1088, 1, w + 1056, w);
+                                                lr_copy(w + 64, w + 1088);
                                                 c = 0;
                                                 tlg_tip403_registry_get(w + 1056, 26, w, w);
                                                 if lr_cmp(w + 1056, w) == 1 {
-                                                    tlg_tip403_registry_get(w + 1088, 5, a, w);
-                                                    tlg_tip403_registry_get(w + 1120, 1, w + 1088, w);
-                                                    if lr_cmp(w + 1120, w) == 1 {
-                                                        tlg_tip403_registry_get(w + 1152, 5, a, w);
-                                                        tlg_tip403_registry_get(w + 1184, 2, w + 1152, w);
-                                                        if lr_cmp(w + 1184, w) == 1 {
+                                                    if lr_cmp(w + 64, w) == 1 {
+                                                        tlg_tip403_registry_get(w + 1088, 5, a, w);
+                                                        tlg_tip403_registry_get(w + 1120, 2, w + 1088, w);
+                                                        if lr_cmp(w + 1120, w) == 1 {
                                                             c = 1;
                                                         }
                                                     }
@@ -3604,6 +3608,43 @@ fn tlg_tip403_registry_pfresh() -> u64 {
     if tlg_tip403_registry_pd == 0 {
         tlg_tip403_registry_pl = 0;
     }
+    return 0;
+}
+
+// A fresh let's packed word (node fresh OP CELL): the reference reads that
+// struct through its own getter into a local, so the word of cell (s, keys
+// at k0, k1), kept and not written, is forgotten and loaded again at its
+// next read; the other kept words stay.
+fn tlg_tip403_registry_pforget(s: u64, k0: u64, k1: u64) -> u64 {
+    if tlg_tip403_registry_pl == 0 {
+        return 0;
+    }
+    let sl = tlg_tip403_registry_slot(s, k0, k1);
+    let b = tlg_tip403_registry_pbuf();
+    let i = 0;
+    if hd_eq(sl, b, 32) == 1 {
+        if tlg_tip403_registry_pd != 0 {
+            return 0;
+        }
+        if tlg_tip403_registry_pc == 0 {
+            tlg_tip403_registry_pl = 0;
+            return 0;
+        }
+        hd_copy(b, b + 96, 64);
+    } else if tlg_tip403_registry_pc >= 1 && hd_eq(sl, b + 96, 32) == 1 {
+        i = 0;
+    } else if tlg_tip403_registry_pc >= 2 && hd_eq(sl, b + 160, 32) == 1 {
+        i = 1;
+    } else if tlg_tip403_registry_pc >= 3 && hd_eq(sl, b + 224, 32) == 1 {
+        i = 2;
+    } else {
+        return 0;
+    }
+    while i + 1 < tlg_tip403_registry_pc fuel 3 {
+        hd_copy(b + 96 + 64 * i, b + 160 + 64 * i, 64);
+        i = i + 1;
+    }
+    tlg_tip403_registry_pc = tlg_tip403_registry_pc - 1;
     return 0;
 }
 
