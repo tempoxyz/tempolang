@@ -31,10 +31,21 @@ def mock_curl(argv):
     h = harness()
     if os.environ.get('FB_CALLER_SMOKE') != '1':
         return h.mock_curl(argv)
-    assert len(argv) == 10 and argv[:8] == ['-sf','-m','120','-X','POST','-H','content-type: application/json','--data']
-    assert argv[9] == h.RPC
-    request = json.loads(Path(argv[8][1:]).read_text() if argv[8].startswith('@') else argv[8])
-    assert isinstance(request, list) and request
+    prefix = ['-sf','-m','120','-X','POST','-H','content-type: application/json']
+    if argv == prefix + ['--data-binary','@-','--url',h.RPC]:
+        # Promoted proof ELF sends the bounded real request via stdin. Only
+        # its proof phase may use this signature; BASE keeps --data below.
+        payload = sys.stdin.buffer.read(8388609)
+        assert len(payload) <= 8388608
+        request = json.loads(payload)
+        assert isinstance(request, list) and request
+        assert all(r['method'] == 'eth_getProof' for r in request)
+    else:
+        assert len(argv) == 10 and argv[:8] == prefix + ['--data']
+        assert argv[9] == h.RPC
+        request = json.loads(Path(argv[8][1:]).read_text() if argv[8].startswith('@') else argv[8])
+        assert isinstance(request, list) and request
+        assert all(r['method'] != 'eth_getProof' for r in request)
     result = []
     for r in request:
         method = r['method']
@@ -72,9 +83,16 @@ def run_gate(compiler, expected_build, out):
                          'actual_compiler_delegations':0,'error':None}
     try:
         sources = (ROOT/'src-tl/fetch_blocks/sources.list').read_text().splitlines()
-        base_paths = sources + ['src-tl/fetch_blocks/sources.list','src-tl/node/fetch.sh',
-                               'scripts/build0.sh','tests/spf/tlc.sh','tests/crypto/tlc.sh',
-                               'src-tl/node/fetch_witness.sh']
+        witness_sources = (ROOT/'src-tl/fetch_witness/sources.list').read_text().splitlines()
+        assert len(witness_sources) == len(set(witness_sources)) == 11
+        assert all(p.startswith('src-tl/') and p.endswith('.tl') and '..' not in Path(p).parts
+                   for p in witness_sources)
+        # Ordered union stages the actual caller's entire production closure;
+        # no copied seed/compiler or stub fetch/proof helper.
+        base_paths = list(dict.fromkeys(sources + witness_sources + [
+            'src-tl/fetch_blocks/sources.list','src-tl/fetch_witness/sources.list',
+            'src-tl/node/fetch.sh','scripts/build0.sh','tests/spf/tlc.sh','tests/crypto/tlc.sh',
+            'src-tl/node/fetch_witness.sh']))
         input_hashes = {p:hashlib.sha256((ROOT/p).read_bytes()).hexdigest() for p in base_paths}
         mock = out/'mock'; mock.mkdir()
         (mock/'curl').write_text('#!/bin/sh\nexec '+shlex.join([sys.executable,'-B',str(Path(__file__).resolve()),'--mock-curl'])+' "$@"\n')
@@ -173,11 +191,11 @@ def run_gate(compiler, expected_build, out):
                     'compiler_executions':2,'same_wrapper':True,'only_delegate_comment_changed':True,
                     'images':identities,'scope':'known SPF transitive TL0C bytes, not opaque TLC'})
             if mode == 'inherited':
-                # Actual unchanged caller, not a stub around canonical fetch.sh.
+                # Actual promoted proof caller, not a stub around canonical fetch.sh.
                 env.update(PRE='1',FROM='1',CHAIN='0',REQ='2',FB_CALLER_SMOKE='1',
                            FB_SMOKE_LOG=str(out/'witness-rpc.jsonl'),PROOF_BATCH='40',PROOF_JOBS='1',
                            MOCK_ESCAPED_QUANTITIES='0')
-                rc = ownership.command(['/bin/sh',stage/'src-tl/node/fetch_witness.sh',h.RPC,'2','1'],out/'witness-caller',timeout=90,env=env)
+                rc = ownership.command(['/bin/sh',stage/'src-tl/node/fetch_witness.sh',h.RPC,'2','1'],out/'witness-caller',timeout=390,env=env)
                 assert rc == 0
                 result['actual_launcher_invocations'] += 1
                 zero = '0'*64; one = '0'*63+'1'; account = 'a'*40
