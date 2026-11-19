@@ -11,6 +11,8 @@ at k and the chain keeps following the reference.
 
   tuner_chain.py sweep <rift-lowlevel dir> > plan.jsonl
   tuner_chain.py tst <fixture.tst.json>... > plan.jsonl   (Blockchain kind; needs coincurve)
+  tuner_chain.py proto <cases.proto> > plan.jsonl   (tst2proto.py output: one step each)
+  tuner_chain.py runproto <cases.proto> <outdir> <impl> <ref> [jobs]   (single-step, streamed)
   tuner_chain.py run <plan.jsonl> <outdir> <impl> <ref> [jobs]
 
 run writes <outdir>/results.jsonl (one line per step: label, step, block,
@@ -95,6 +97,20 @@ def tst_plan(paths):
             print(json.dumps({"label": d["name"] + "@" + fork, "fork": fork, "pre_extra": {k.lower(): v for k, v in ps["Genesis"]["accounts"].items()},
                               "devgen": True, "steps": steps, "expect": e}))
 
+def proto_plan(path):
+    # single-step chains from a tst2proto.py cases.proto
+    cur = None
+    for ln in open(path):
+        ln = ln.rstrip("\n")
+        if ln.startswith("case "):
+            if cur: print(json.dumps(cur))
+            cur = {"label": ln[5:], "fork": None, "pre_lines": [], "steps": [{"block": 1, "env": [], "tx": []}]}
+        elif ln.startswith("fork "): cur["fork"] = ln[5:]
+        elif ln.startswith("env "): cur["steps"][0]["env"].append(ln)
+        elif ln.startswith(("acct ", "slot ")): cur["pre_lines"].append(ln)
+        elif ln.startswith("tx "): cur["steps"][0]["tx"].append(ln)
+    if cur: print(json.dumps(cur))
+
 def parse_out(text):
     res = {}; cur = None
     for ln in text.splitlines():
@@ -141,9 +157,11 @@ def run(plan, outdir, impl, ref, jobs):
     for i, c in enumerate(chains):
         if "skip" in c:
             R.write(json.dumps({"label": c["label"], "skip": c["skip"]}) + "\n"); summ["chain_skipped"] += 1; continue
-        pre = dict(dev) if c.get("devgen") else {}
-        pre.update(c.get("pre_extra", {}))
-        st[i] = pre_lines(pre)
+        if "pre_lines" in c: st[i] = c["pre_lines"]
+        else:
+            pre = dict(dev) if c.get("devgen") else {}
+            pre.update(c.get("pre_extra", {}))
+            st[i] = pre_lines(pre)
         for ln in st[i]:
             w = ln.split()
             if w[0] == "acct" and w[4] != "-": codes[k256(bytes.fromhex(w[4][2:])).hex()] = w[4]
@@ -214,7 +232,55 @@ def run(plan, outdir, impl, ref, jobs):
     json.dump(summ, open(os.path.join(outdir, "summary.json"), "w"), indent=1)
     print(json.dumps(summ))
 
+def runproto(path, outdir, impl, ref, jobs):
+    # single-step cases straight from a (large) cases.proto, streamed into shards
+    os.makedirs(outdir, exist_ok=True)
+    n = int(os.environ.get("SHARD", "25")); j = 0; buf = []; cnt = 0
+    def emit():
+        nonlocal j, buf
+        fn = f"{outdir}/s{j:05d}.proto"
+        if not os.path.exists(fn):
+            raw = "".join(buf)
+            open(fn[:-6] + ".refproto", "w").write(raw)
+            if os.environ.get("CHCTX", "1") != "0":
+                raw = subprocess.run([sys.executable, os.path.join(HERE, "chctx.py")], input=raw, capture_output=True, text=True).stdout
+            open(fn, "w").write(raw)
+        j += 1; buf = []
+    cur = []
+    for ln in open(path):
+        if ln.startswith("case ") and cur:
+            buf.append("".join(cur)); cur = []; cnt += 1
+            if len(buf) == n: emit()
+        cur.append(ln)
+    if cur: buf.append("".join(cur)); cnt += 1
+    if buf: emit()
+    subprocess.run(["bash", "-c", SH], env=dict(os.environ, IMPL=impl, REF=ref, RD=outdir, JOBS=str(jobs)))
+    R = open(os.path.join(outdir, "results.jsonl"), "w")
+    summ = {"cases": cnt, "same": 0, "diff": 0, "ref_missing": 0, "impl_s": 0.0, "ref_s": 0.0, "max_shard_impl_s": 0.0, "max_shard_ratio": 0.0}
+    for k in range(j):
+        b = f"{outdir}/s{k:05d}"
+        t0, t1, t2 = map(float, open(b + ".time").read().split())
+        ti, tr = t1 - t0, t2 - t1
+        summ["impl_s"] += ti; summ["ref_s"] += tr; summ["max_shard_impl_s"] = max(summ["max_shard_impl_s"], ti)
+        summ["max_shard_ratio"] = max(summ["max_shard_ratio"], ti / max(tr, 1e-3))
+        oi = parse_out(open(b + ".tl").read()); orf = parse_out(open(b + ".ref").read())
+        for ln in open(b + ".refproto"):
+            if not ln.startswith("case "): continue
+            lab = ln[5:].strip(); a = oi.get(lab); r_ = orf.get(lab)
+            rec = {"label": lab, "shard": b, "impl_shard_s": round(ti, 3), "ref_shard_s": round(tr, 3)}
+            if r_ is None: rec["ref_missing"] = True; summ["ref_missing"] += 1
+            elif a == r_: rec["same"] = True; summ["same"] += 1
+            else:
+                rec["same"] = False; rec["kinds"] = kinds(a or ["impl-missing"], r_); summ["diff"] += 1
+                rec["impl_head"] = [x for x in (a or []) if x.startswith(("status", "gas ", "out", "logs"))]
+                rec["ref_head"] = [x for x in r_ if x.startswith(("status", "gas ", "out", "logs"))]
+            R.write(json.dumps(rec) + "\n")
+    json.dump(summ, open(os.path.join(outdir, "summary.json"), "w"), indent=1)
+    print(json.dumps(summ))
+
 if __name__ == "__main__":
     if sys.argv[1] == "sweep": sweep_plan(sys.argv[2])
     elif sys.argv[1] == "tst": tst_plan(sys.argv[2:])
+    elif sys.argv[1] == "proto": proto_plan(sys.argv[2])
+    elif sys.argv[1] == "runproto": runproto(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]) if len(sys.argv) > 6 else 3)
     elif sys.argv[1] == "run": run(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], int(sys.argv[6]) if len(sys.argv) > 6 else 3)

@@ -111,12 +111,18 @@ def main():
     mode = os.environ.get("FORKSET", "ends")
     P = open(f"{out}/cases.proto", "w"); M = open(f"{out}/meta.jsonl", "w"); S = open(f"{out}/skipped.jsonl", "w")
     for path in sys.argv[2:]:
-        d = json.load(open(path)); s = d["input"].get("State")
+        d = json.load(open(path))
+        if "input" not in d:
+            # a corpus-json export (<id>.json = TempoHarnessInput, <id>.ref.json beside it with the reference fork)
+            rp = path[:-5] + ".ref.json"
+            rf = json.load(open(rp)) if os.path.exists(rp) else {}
+            d = {"name": os.path.basename(path)[:-5], "input": d, "expect": [], "source": {"kind": "export"}, "_fork": rf.get("fork")}
+        s = d["input"].get("State")
         if not s: continue
         name = d["name"].replace(" ", "_")
         raw = bytes.fromhex(s["tx"][2:]); chain = s["chain_spec"]["chain_id"]
-        if d["source"]["kind"] == "eest":
-            S.write(json.dumps({"name": name, "path": path, "why": "eest profile not modelled"}) + "\n"); continue
+        if d["source"]["kind"] == "eest" and os.environ.get("EEST") != "1":
+            S.write(json.dumps({"name": name, "path": path, "why": "eest profile not modelled (EEST=1 runs it on dev genesis + funded sender)"}) + "\n"); continue
         try:
             txl, info = decode_tx(raw, chain)
         except Exception as e:
@@ -129,9 +135,18 @@ def main():
             head.append(f"acct {a} {hx(num(acc.get('nonce', 0)))} {acc.get('balance', '0x0')} {code if code != '0x' else '-'}")
             for k, v in sorted(acc.get("storage", {}).items()):
                 if num(v) != 0: head.append(f"slot {a} {k} {v}")
+        if d["source"]["kind"] == "eest":
+            # tempo's eest profile funds the sender's fee token; here: pathUSD balances[sender] (slot 9)
+            snd = bytes.fromhex(info["from"][2:]).rjust(32, b"\0")
+            head.append("slot 0x20c0000000000000000000000000000000000000 0x" + k256(snd + (9).to_bytes(32, "big")).hex() + " 0xffffffffffffffffffffffffffffffff")
         env = [f"env coinbase {bc['beneficiary']}", f"env number {hx(num(bc['block_number']))}", f"env timestamp {hx(num(bc['timestamp']))}",
                f"env gaslimit {hx(num(bc['gas_limit']))}", f"env basefee {hx(num(bc['basefee']))}"]
-        for fork, e in forks_of(d["expect"], mode):
+        fl = forks_of(d["expect"], mode)
+        if d.get("_fork"): fl = [(d["_fork"], {})]
+        if not d["expect"] and d["source"]["kind"] == "eest":
+            # eest-tst documents carry no expect: run them on EESTFORKS (default Osaka and the newest T fork)
+            fl = [(f, {}) for f in os.environ.get("EESTFORKS", "Osaka T15").split()]
+        for fork, e in fl:
             label = f"{name}@{fork}"
             P.write(f"case {label}\nfork {fork}\n" + "\n".join(env) + "\n" + "\n".join(head) + "\n" + "\n".join(txl) + "\nrun\n")
             M.write(json.dumps({"label": label, "path": path, "kind": d["source"]["kind"], "expect": e, "info": info}) + "\n")
