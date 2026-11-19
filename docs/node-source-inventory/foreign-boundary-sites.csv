@@ -723,3 +723,15 @@ src-tl/drivers/validator_launcher.tl,368,vl_execute,syscall6,"syscall6(13, 13, b
 src-tl/drivers/validator_launcher.tl,375,vl_start,syscall6,"syscall6(318, random, 8, 0, 0, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"
 src-tl/drivers/validator_launcher.tl,377,vl_start,syscall6,"syscall6(83, temp, 448, 0, 0, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"
 src-tl/drivers/validator_launcher.tl,398,vl_start,syscall6,"syscall6(39, 0, 0, 0, 0, 0, 0)","launcher separate ELF; Linux ABI / local process boundary; noncore lexical site, not a proof exemption"
+src-tl/mixnet_follow/follow.tl,109,mf_pipeline,syscall6,"syscall6(57, 0, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/follow.tl,111,mf_pipeline,syscall6,"syscall6(33, fd, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/follow.tl,136,mf_main,syscall6,"syscall6(21, mf_bin, 1, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/follow.tl,141,mf_main,syscall6,"syscall6(57, 0, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/follow.tl,144,mf_main,syscall6,"syscall6(80, mf_root, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/follow.tl,160,mf_main,syscall6,"syscall6(87, mf_snap, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,50,mf_exec_abi,syscall6,"syscall6(59, exe, av, env, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,57,mf_run,syscall6,"syscall6(57, 0, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,60,mf_run,syscall6,"syscall6(33, 2, 1, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,63,mf_run,syscall6,"syscall6(33, fd, 1, 0, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,88,mf_next,syscall6,"syscall6(0, fd, bufaddr(mf_header) + n, 24 - n, 0, 0, 0)",Linux ABI / local process boundary
+src-tl/mixnet_follow/process.tl,105,mf_genesis,syscall6,"syscall6(0, fd, bufaddr(mf_buf), 65536, 0, 0, 0)",Linux ABI / local process boundary

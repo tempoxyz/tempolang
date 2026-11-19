@@ -14,13 +14,24 @@ Baseline snapshot: **2026-11-18 PST (America/Los_Angeles)**, merged source
 source commit originally inventoried, `a1581fc36e728e203b126b501851680c83adf9c5`.
 This is a source-inventory milestone, not a performance result.
 
-This local source composition combines the DEX price-kernel, live-fetch and
-validator-launcher candidates on base
-`94376129e5d4ae5729ae25fd2e843f663b33bb4f`. The addenda retain their separate
-historical acceptance receipts. A later combined local acceptance run passed;
-see the dated Combined acceptance section for its exact scope. This is neither
-a default-branch merge nor deployment evidence. The tables below are a targeted static union,
-not a fresh capture of every build graph or transitive runtime dependency.
+The four ports discussed here are DEX price calculation (a decentralized-exchange
+kernel), the live RPC fetcher, validator startup orchestration (launcher), and
+mixnet follower orchestration (RPC failover, snapshot resume and restart).
+The global meter counts checked/trusted/legacy function-line spans across
+runtime sources and rejects a checked share below 34.9% or changed trusted
+contracts. The offline nested seam test runs launcher → mixnet → fetch together:
+a cold phase builds cached executables; a warm phase must reuse them unchanged.
+
+This local integration composes the final mixnet follower port from
+`ebe75b975cc7cabb47669f9680e8ecd375e1d059` onto landed PR 663,
+`c6d6d298e917a45e29d803f849842f2135cb6015`. The DEX, live-fetch and
+validator-launcher acceptance below predates this four-port composition.
+**This combined candidate passed the local native gate and offline nested
+launcher/mixnet/fetch cold/warm seam.** The unchanged global meter passed;
+see the four-port integration section below for scope and exact receipts.
+Its machine tables are a targeted static union, not a fresh build-graph capture,
+merge, deployment or performance result. The mixnet-only receipt on base
+`94376129e5d4ae5729ae25fd2e843f663b33bb4f` does not certify this integration.
 
 ## Counts and ledger
 
@@ -70,7 +81,7 @@ not exhaustive semantic equivalence. Neither count measures runtime speed.
 ## Machine tables
 
 The original inventory rows are preserved except for the targeted DEX source
-refresh, the fetch/launcher additions and shared build-membership updates.
+refresh, the fetch/launcher/mixnet additions and shared build memberships.
 CSV line endings are repository-style LF. A lexical function span includes
 attributes, internal comments and blanks through its closing brace, but not
 file-level declarations. A foreign-boundary site is a textual invocation of
@@ -78,25 +89,28 @@ an external interface found by the static inventory lexer described under
 Reproduction and evidence; `syscall6` invokes Linux with up to six arguments.
 These are source occurrences, not runtime call counts or correctness proofs.
 
-- [runtime-sources.csv](runtime-sources.csv): **210 unique TL inputs / 183367
+- [runtime-sources.csv](runtime-sources.csv): **214 unique TL inputs / 183917
   physical lines**. The two core builds use **196 unique inputs / 177195
-  physical lines**, including the generated DEX price kernel. Separate fetcher
-  and launcher inputs share one canonical `fetch_live/bytes.tl` row; existing
+  physical lines**, including the generated DEX price kernel. Separate fetcher,
+  launcher and mixnet inputs share one canonical `fetch_live/bytes.tl` row; existing
   shared runtime inputs gain build memberships, not duplicate rows or lines.
   The build-written `sf_exec_full` adapter remains separate, not an input file.
 - [runtime-orchestration.csv](runtime-orchestration.csv): the original **13 shell
-  entrypoints/helpers now total 725 physical lines**: launcher **240 → 29**,
-  fetch-live **157 → 34**. Both cold-cache recipes remain visible:
-  **35-line `scripts/node-devnet/build-launcher.sh`** and
-  **10-line `build-fetch-live.sh`**, classified separately as
-  `runtime_bootstrap_build_nonlinked`. The expanded table is **15 files / 770
-  physical lines**, a net **289 fewer shell lines** than the original 1059,
-  not 334: the recipes add 45 lines back. Four optional sparse-state witness
+  entrypoints/helpers now total 675 physical lines**: 586 unchanged lines
+  plus launcher **29** (was 240), fetch-live **34** (was 157), and mixnet
+  **26** (was 76). Thus 1059 − (240−29) − (157−34) − (76−26) = 675.
+  Three additional cold-cache recipes remain visible:
+  **35-line `scripts/node-devnet/build-launcher.sh`**,
+  **10-line `build-fetch-live.sh`** and **10-line `build-mixnet-follow.sh`**,
+  classified separately as
+  `runtime_bootstrap_build_nonlinked`. The expanded table is **16 files / 730
+  physical lines**, a net **329 fewer shell lines** than the original 1059,
+  not 384: the recipes add 55 lines back. Four optional sparse-state witness
   shell helpers still account for 295 lines. These are nonlinked runtime/build
   dependencies, not automatically ABI exceptions. This table does not count
   every pre-existing transitive build script or external program.
-- [foreign-boundary-sites.csv](foreign-boundary-sites.csv): **724 lexical sites**:
-  original 620 + 32 fetch + 72 launcher. Fetch adds 25 in `fetch_live/linux.tl`,
+- [foreign-boundary-sites.csv](foreign-boundary-sites.csv): **736 lexical sites**:
+  original 620 + 32 fetch + 72 launcher + 12 mixnet. Fetch adds 25 in `fetch_live/linux.tl`,
   2 in `fetch_live/live.tl` and 5 in `drivers/fetch_live.tl`, under `src-tl/`.
   Shared runtime sites appear once. Distinct calls on one source line remain
   distinct sites; this is not a complete dynamic-target proof.
@@ -272,7 +286,7 @@ kernel is counted once across fetch and launcher in the CSV, not twice.
 `tests/launcher/build_contract_test.py` explicitly pins the new full-file hash;
 its assertion is retained. The recipe automatically hashes the extended input
 into a new cache key. Historical native7 translation-unit/ELF hashes below do
-not cover this composition, which still needs combined validation.
+not cover this composition; later four-port local acceptance is recorded below.
 
 The source CSV records all eight ordered launcher compiler inputs exactly
 once: `rt.tl`, `sys.tl`, `fetch_live/bytes.tl`, `exec/span.tl`, `lib/json.tl`,
@@ -528,9 +542,9 @@ This local integration unions the pinned candidate CSVs, retains one extended
 shared-byte row, refreshes `pc_dex.tl` and `pc_lg.tl`, and adds the generated
 DEX input. It reads only the baseline script's lexer definitions, not its
 hardcoded old source-graph capture or output-writing code. Physical counts
-and source hashes were checked statically at that refresh. The later Combined
-acceptance section supersedes its then-unrun local compiler/checker/native/meter
-status. Remote CI remains separate from both the static refresh and local run.
+and source hashes were checked statically at that refresh. The later historical three-port Combined
+acceptance section supersedes that snapshot's then-unrun compiler/checker/native/meter
+status. The four-port section below records the later mixnet acceptance. Remote CI remains separate from the static refresh and local runs.
 
 Historical scorecard command, from the repository root (`TL0C` selects the compiler;
 `SHIPPY_REMOTE_BUILD=0` disables remote builds):
@@ -553,7 +567,7 @@ SHIPPY_REMOTE_BUILD=0 TL0C="$PWD/seed/tlc" sh scripts/meter.sh --check
 
 These are historical receipt commands, **not rerun for this documentation**.
 
-## Combined acceptance — 2026-11-18 PST
+## Historical three-port combined acceptance — 2026-11-18 PST
 
 The DEX, live-fetch and validator-launcher candidate passed one combined local
 acceptance run after the historical refresh above. N=1 deterministic; statistical
@@ -591,3 +605,73 @@ resource-event changes. External receipts are
 under the hosted workspace. Only this factual inventory update followed release.
 CI and merge are separate gates. No TPS, replay speed, deployment or witness-port
 completion is implied.
+
+## Four-port mixnet integration — local native and offline seam accepted
+
+The four incremental mixnet TL inputs add 550 physical lines, with 236 checked
+and 205 legacy function-span lines, and no new trust. The canonical 202-line
+byte module remains one source row shared by fetcher, launcher and mixnet;
+core membership stays 196 files / 177195 physical lines. Core ratchets remain
+62046 handwritten maximum / 6088 generated-proven minimum, and the global
+checked-share floor remains 34.9%. No threshold or trust-table changes.
+
+The original exact PR664 composition projected below that floor. The recovery
+bounds environment record lookup/decode/install, argv tables, allocation and
+string policy against the actual owned arena. Nine arena helpers have production
+callers. KEY=VALUE is formed in one allocation; two single-caller forwarding
+functions were removed. C-string discovery for argv/literals and Linux
+provenance remain legacy. The first actual c6 gate failed five proof obligations;
+the retained failure was not accepted. A narrow repair froze span lengths and
+added explicit separator/terminator bounds, leaving loops and contracts intact.
+The accepted checked.tl SHA256 is
+`4e07bf64213b20abcdc7c534c8e09058bc80a3a071abfcb650e974a57e7a4fb6`.
+No shared byte source, DEX, fetcher, launcher, seed or checker changed.
+
+On 2026-11-19 UTC, the repaired candidate passed one guarded native run:
+production and edge check0 summaries report zero violations, with all 36 / 37
+required scoped rows at zero unproven/raw sites. Fresh production and edge ELFs,
+all 63 finite TL assertions, and all 17 offline original-shell/ELF parity cases
+passed. The actual unchanged global meter reports **103474 checked / 8967
+trusted / 183801 legacy, total 296242**; its 34.9% floor passes. The full
+production TU still has 108 unproven and 9 raw sites outside the required scope:
+this is not whole-port proof. These are deterministic checks, N=1; statistical
+intervals do not apply.
+
+A separate guarded run passed the unchanged
+`tests/mixnet/follow/integration_seam.py` fixture. It traversed the actual
+launcher → mixnet → fetch shell entrypoints and cold-build recipes from a
+private fixture source copy, retaining real jq/genesis/forks/fetch conversion.
+All three cold-cache ELFs were present; their hashes and mtimes were identical
+on the warm snapshot-resume phase. Literal cwd/argv and inherited environment
+checks passed. Explicit curl/sleep and validator/follower backends keep it
+**offline, FIN=0 and WITNESS=0**. The controlled follower status 7 ends the
+otherwise infinite chain. It does not validate fresh validator status-3/key
+handling, authentic node execution, finalization, snapshot authentication,
+witness execution, live RPC, deployment or TPS.
+
+Both runs retained unchanged source/meter membership and source hashes, reported
+no cleanup survivors or resource-event deltas, and have independent root records
+confirming the original validation lock was free. External evidence, relative
+to `/home/hand/pyramid-workspace/` (not shipped repository files):
+
+- `artifacts/mixnet-c6-native-actual-v3/{GATE.json,FINAL.json,ROOT-RELEASE.json}`;
+  `gates/production.check0`, `gates/edges.check0`, `gates/meter.log` and compiler
+  captures bind the actual source, compiler, translation units and ELFs.
+- `artifacts/mixnet-c6-seam-actual-v1/{GATE.json,FINAL.json,ROOT-RELEASE.json}`;
+  `seam/RESULT.json` records the 26 input/compiler bindings and both cache phases.
+
+The dispatcher keeps DEX/fetch/launcher in shard 3/3 and adds mixnet follow in
+shard 2/3, using raw stdin compiler `$TL0C`; file-list `TLC` remains a separate
+helper contract. Local and default-CI mixnet adapters call the same bounded body.
+Remote CI and PR merge remain separate gates. Reuse these local receipts only
+under exact runtime source, compiler, dependency, framing and harness identity;
+this publication refresh changes documentation/inventory metadata only.
+
+Future authorized seam reproduction requires the existing external resource
+and descendant guard, a fresh output path and a new explicit root GO:
+
+```sh
+MF_SEAM_ROOT_GO=1 timeout --signal=TERM --kill-after=5s 400s \
+  python3 -B tests/mixnet/follow/integration_seam.py --authorized-run \
+  --compiler "$PWD/seed/tlc" --artifacts /absolute/new/seam-output
+```
