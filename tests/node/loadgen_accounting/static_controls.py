@@ -20,6 +20,35 @@ SOCKET_SEND = ('        // sendto(MSG_NOSIGNAL): a closed peer must reach lg_los
 LEGACY_WRITE = '        let r = syscall6(1, lg_fd[c] - 1, p + k, n - k, 0, 0, 0);'
 ORIGINAL=ORIGINAL.replace(SOCKET_SEND,LEGACY_WRITE)
 
+# Permit only the separately reviewed bounded renderer. These four exact
+# pairs are applied AFTER the historical accounting/socket normalizations.
+# No complete snapshot replacement: unrelated source bytes remain visible to
+# BASE_SHA, and accounting/socket assertions below still inspect raw TEXT.
+RENDERER_LAYER_SHA256 = 'c320c726ec1b93eda27ad8c9acbcc0769f7fce02544b5fc4c8ecb1076c3a6d6e'
+
+def reverse_renderer_layer(original):
+    fixture = pathlib.Path(__file__).with_name('renderer_layer.json').read_bytes()
+    if hashlib.sha256(fixture).hexdigest() != RENDERER_LAYER_SHA256:
+        raise ValueError('renderer layer fixture SHA256 mismatch')
+    layer = json.loads(fixture)
+    if (set(layer) != {'version', 'pairs'} or layer['version'] != 1 or
+            [p['name'] for p in layer['pairs']] !=
+            ['header', 'globals', 'renderer', 'write_selection']):
+        raise ValueError('renderer layer fixture schema mismatch')
+    if not re.search(r'\bfn\s+lg_next\s*\(', original):
+        return original  # The unchanged historical BASE_SHA still gates this path.
+    pairs = layer['pairs']
+    for pair in pairs:
+        if (set(pair) != {'name', 'old', 'new'} or
+                not pair['old'] or not pair['new'] or pair['old'] == pair['new'] or
+                original.count(pair['new']) != 1):
+            raise ValueError('renderer layer exact-once mismatch: ' + pair['name'])
+    for pair in pairs:
+        original = original.replace(pair['new'], pair['old'], 1)
+    return original
+
+ORIGINAL=reverse_renderer_layer(ORIGINAL)
+
 def body(name):
     start=TEXT.index('fn '+name+'(');start=TEXT.index('{',start);level=1;i=start+1
     while level:

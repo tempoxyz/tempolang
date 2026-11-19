@@ -3,10 +3,11 @@
 // <batch> <rate> [<seconds>] [<depth>] reads <file> (any size: mapped, not
 // stdin), one signed transaction per line (the last word of the line, from
 // 0x, so drivers/node_load.tl's "X <sender> <kind> 0x.." lines serve as
-// they are), renders every request before the first is sent (HTTP/1.1
-// POST / with a JSON batch of <batch> eth_sendRawTransaction calls) and
-// then only writes them. Connection c goes to address c mod the number of
-// addresses; each keeps up to <depth> requests in flight (HTTP/1.1
+// they are). It indexes batch counts before sending and renders one request
+// at a time (HTTP/1.1 POST / with a JSON batch of <batch>
+// eth_sendRawTransaction calls) into a reusable buffer. The mapped input
+// must stay unchanged until the process exits. Connection c goes to address
+// c mod the number of addresses; each keeps up to <depth> requests in flight (HTTP/1.1
 // pipelining, default 1, at most 64: answers come back in order), and a
 // new one starts while the transactions sent stay under <rate> per second
 // since the first
@@ -49,10 +50,12 @@ var lg_n: [u64; 512];        // response bytes buffered
 var lg_off: [u64; 512];      // the next response's offset in them
 var lg_buf: [u64; 512];
 var lg_pfd: u64;
-var lg_req: u64;             // every request, rendered
-var lg_ro: u64;              // per batch: offset, length, transactions
-var lg_rl: u64;
-var lg_rk: u64;
+var lg_req: u64;             // one request, stable throughout lg_write retries
+var lg_input: u64;           // immutable mapped input, size and next line
+var lg_size: u64;
+var lg_cursor: u64;
+var lg_id: u64;              // the next JSON-RPC id across batches
+var lg_rk: u64;              // per batch: transactions (no rendered HTTP index)
 var lg_nb: u64;
 var lg_ok: u64;
 var lg_err: u64;
@@ -244,7 +247,7 @@ fn lg_dec(o: u64, v: u64) -> u64 {
     return o;
 }
 
-fn lg_close(o: u64, bs: u64, body: u64, slot: u64, inb: u64) -> u64 {
+fn lg_close(o: u64, body: u64, slot: u64) -> u64 {
     store8(lg_req + o, ']');
     o = o + 1;
     let bn = o - body;
@@ -254,27 +257,20 @@ fn lg_close(o: u64, bs: u64, body: u64, slot: u64, inb: u64) -> u64 {
         bn = bn / 10;
         d = d + 1;
     }
-    store64(lg_ro + lg_nb * 8, bs);
-    store64(lg_rl + lg_nb * 8, o - bs);
-    store64(lg_rk + lg_nb * 8, inb);
-    lg_nb = lg_nb + 1;
     return o;
 }
 
-// Renders the batches: per request the header with a fixed-width
-// (10 digit, zero-padded) Content-Length filled in once the body is out.
+// Index counts, not HTTP bytes. The legacy line selection is repeated
+// below on demand; input must remain immutable. Request scratch is bounded
+// by one batch's longest word plus conservative JSON/header/ID padding.
 fn lg_render(f: u64, size: u64, batch: u64) -> u64 {
-    lg_req = mmap(size * 2 + 65536);
-    lg_ro = mmap(size / 64 * 8 + 64);
-    lg_rl = mmap(size / 64 * 8 + 64);
-    lg_rk = mmap(size / 64 * 8 + 64);
-    let o = 0;
+    lg_input = f;
+    lg_size = size;
+    lg_cursor = 0;
+    lg_id = 0;
+    let count = 0;
+    let longest = 0;
     let i = 0;
-    let inb = 0;        // transactions in the open batch
-    let bs = 0;         // its request start, body start, length slot
-    let body = 0;
-    let slot = 0;
-    let id = 0;
     while i < size fuel 1073741824 {
         let e = i;
         while e < size && load8(f + e) != 10 fuel 1048576 {
@@ -290,8 +286,77 @@ fn lg_render(f: u64, size: u64, batch: u64) -> u64 {
             s = s - 1;
         }
         if w > s + 2 && load8(f + s) == '0' && load8(f + s + 1) == 'x' {
+            count = count + 1;
+            if w - s > longest {
+                longest = w - s;
+            }
+        }
+        i = e + 1;
+    }
+    if count == 0 {
+        return 0;
+    }
+    lg_nb = (count - 1) / batch + 1;
+    if lg_nb > 0xffffffffffffffff / 8 {
+        exit(1);
+    }
+    lg_rk = mmap(lg_nb * 8);
+    let b = 0;
+    let left = count;
+    while b < lg_nb fuel 1073741824 {
+        let n = batch;
+        if left < n {
+            n = left;
+        }
+        store64(lg_rk + b * 8, n);
+        left = left - n;
+        b = b + 1;
+    }
+    let per = batch;
+    if count < per {
+        per = count;
+    }
+    // Each call adds <128 bytes besides its word (including a 20-digit
+    // u64 ID and comma); header/brackets and store64's tail fit in 128.
+    // Check the arithmetic before allocating the single reusable buffer.
+    if longest > 0xffffffffffffffff - 128 {
+        exit(1);
+    }
+    if per > (0xffffffffffffffff - 128) / (longest + 128) {
+        exit(1);
+    }
+    lg_req = mmap(128 + per * (longest + 128));
+    return lg_nb;
+}
+
+// Called once per new batch, never on retry. Blocking sendto copies the
+// whole request before another batch can reuse its bytes; the FIFO keeps
+// only batch numbers/counts, not pointers into this scratch buffer.
+fn lg_next(batch: u64) -> u64 {
+    let f = lg_input;
+    let size = lg_size;
+    let o = 0;
+    let i = lg_cursor;
+    let inb = 0;
+    let body = 0;
+    let slot = 0;
+    let id = lg_id;
+    while i < size && inb < batch fuel 1073741824 {
+        let e = i;
+        while e < size && load8(f + e) != 10 fuel 1048576 {
+            e = e + 1;
+        }
+        let w = e;
+        while w > i && (load8(f + w - 1) == 13 || load8(f + w - 1) == ' ') fuel 1048576 {
+            w = w - 1;
+        }
+        // the line's last word
+        let s = w;
+        while s > i && load8(f + s - 1) != ' ' fuel 1048576 {
+            s = s - 1;
+        }
+        if w > s + 2 && load8(f + s) == '0' && load8(f + s + 1) == 'x' {
             if inb == 0 {
-                bs = o;
                 o = lg_lit(o, bufaddr(lg_hd));
                 slot = o;
                 o = o + 10;
@@ -324,17 +389,16 @@ fn lg_render(f: u64, size: u64, batch: u64) -> u64 {
             store8(lg_req + o + 2, '}');
             o = o + 3;
             inb = inb + 1;
-            if inb == batch {
-                o = lg_close(o, bs, body, slot, inb);
-                inb = 0;
-            }
         }
         i = e + 1;
     }
-    if inb > 0 {
-        o = lg_close(o, bs, body, slot, inb);
+    if inb != batch {
+        exit(1);
     }
-    return lg_nb;
+    o = lg_close(o, body, slot);
+    lg_cursor = i;
+    lg_id = id;
+    return o;
 }
 
 fn lg_show(b: u64, n: u64) -> u64 {
@@ -393,8 +457,8 @@ fn lg_write(c: u64, b: u64) -> u64 {
     if lg_fd[c] == 0 {
         lg_fd[c] = lg_connect(c) + 1;
     }
-    let p = lg_req + load64(lg_ro + b * 8);
-    let n = load64(lg_rl + b * 8);
+    let p = lg_req;
+    let n = lg_next(load64(lg_rk + b * 8));
     let k = 0;
     while k < n fuel 1073741824 {
         // sendto(MSG_NOSIGNAL): a closed peer must reach lg_lose, not SIGPIPE.
