@@ -13,3 +13,6 @@ TL0C=${TL0C:-$TLC} sh tests/crypto/tlc.sh build0 \
   src-tl/rt.tl src-tl/drivers/loadgen.tl -o "$OUT/loadgen"
 python3 "$D/check.py" "$OUT/loadgen" --out "$OUT/results"
 # Keep owned output on success/failure for review; never delete a caller's OUT.
+python3 "$D/peer_close.py" "$OUT/loadgen" --out "$OUT/peer-close"
+python3 "$D/blast_clients.py"
+python3 "$D/peer_close.py" "$OUT/loadgen" --out "$OUT/peer-close-abort" --check-cleanup

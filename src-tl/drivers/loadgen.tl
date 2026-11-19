@@ -397,7 +397,8 @@ fn lg_write(c: u64, b: u64) -> u64 {
     let n = load64(lg_rl + b * 8);
     let k = 0;
     while k < n fuel 1073741824 {
-        let r = syscall6(1, lg_fd[c] - 1, p + k, n - k, 0, 0, 0);
+        // sendto(MSG_NOSIGNAL): a closed peer must reach lg_lose, not SIGPIPE.
+        let r = syscall6(44, lg_fd[c] - 1, p + k, n - k, 16384, 0, 0);
         if lg_bad(r) || r == 0 {
             // write-accounting: begin
             lg_wretry = 1;
@@ -414,7 +415,7 @@ fn lg_write(c: u64, b: u64) -> u64 {
             k = 0;
         } else {
             // write-accounting: begin
-            // Linux write returned r>0; only this branch accepts bytes.
+            // Linux socket send returned r>0; only this branch accepts bytes.
             lg_wadd(0, r);
             lg_wadd(1, 1);
             // write-accounting: end

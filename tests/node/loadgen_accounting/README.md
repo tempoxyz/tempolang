@@ -25,14 +25,15 @@ wr_bytes wr_calls wr_reqs wr_txs wr_retry0 wr_retryp wr_pbytes
 wr_rreqs wr_rtxs wr_preqs wr_ptxs wr_sat
 ```
 
-- `wr_bytes`: bytes accepted by positive application socket `write(2)` returns,
+- `wr_bytes`: bytes accepted by positive application socket-send returns (`sendto(2)` with `MSG_NOSIGNAL`),
   including HTTP headers/body and repeated prefixes; `wr_calls`: those positive
   returns, not necessarily one per request.
 - `wr_reqs`/`wr_txs`: fully written positive-length requests / contained JSON-RPC
-  calls. “Fully written” means all request bytes were accepted by `write(2)`.
-- `wr_retry0`: failed/zero-return attempt resets with no accepted prefix;
-  `wr_retryp`: resets abandoning a positive incomplete prefix; `wr_pbytes`: the
-  sum of those abandoned prefix lengths. Each reset resends from byte zero.
+  calls. “Fully written” means all request bytes were accepted by the socket send.
+- A send attempt is one socket-send syscall. A failed or zero-return attempt
+  reconnects and restarts the current request at byte zero (a reset).
+  `wr_retry0` counts resets with no accepted prefix; `wr_retryp` counts resets
+  abandoning a positive incomplete prefix; `wr_pbytes` sums abandoned prefixes.
 - `wr_rreqs`/`wr_rtxs`: completed requests/calls whose write operation had any
   retry; `wr_preqs`/`wr_ptxs`: the subset whose retries abandoned a positive
   prefix. Zero-only retries must not inflate accepted bytes, completed writes,
@@ -125,9 +126,10 @@ and verifies batch cardinalities 3, 3, 1 and IDs 0 through 6 exactly once.
 
 Closing happens only after the server reads a full request. Depth 1 prevents a
 new request from being written before the previous response/loss is handled.
-All cases explicitly ignore SIGPIPE in the Python parent and retain that
-ignored disposition in the child with `restore_signals=False`, so a failed
-socket write can return an error rather than terminating the driver.
+All cases launch the native child with `restore_signals=True` (default
+SIGPIPE). Socket sends use `sendto(MSG_NOSIGNAL)` so peer closure returns an
+error to the existing recovery path without relying on inherited signal state.
+The `wr_*` counter names and application-byte meanings are unchanged.
 
 Accounting expectations come from the complete recorded raw requests, not a
 configured request count: `wr_reqs` equals their count, `wr_txs` equals their
@@ -173,13 +175,13 @@ non-forking and the OS completing ordinary socket/process operations; SIGKILL,
 host death, uninterruptible kernel states, and inherited changes to that driver
 are outside the cooperative cleanup guarantee.
 
-A fake HTTP server cannot deterministically control the client's `write(2)`
-returns. These cases do **not** prove zero-return retry, partial-prefix retry,
+The five depth-1 HTTP fixtures cannot deterministically control socket-send
+returns. Neither they nor the peer-close regression below prove zero-return retry, partial-prefix retry,
 repeated-prefix resend, retry subset, saturation, or write-loop exhaustion
 branches. No such native coverage is claimed. There is no optional reset stress
 case pretending to fill that gap. Synthetic controls elsewhere model those
-branches; a future deterministic syscall-level facility would be needed for
-native branch coverage.
+branches; additional deterministic syscall fault injection would be needed for
+native coverage of those branches.
 
 `.received` records actual bytes read by this fake server, not accepted writes.
 The native checks reject `wr_sat=1`; the close/truncated byte reconciliation
@@ -194,3 +196,40 @@ The loop gates a whole
 batch against elapsed milliseconds, and polls for 1 ms when rate-limited or
 1000 ms otherwise. These are source-reading observations, not timing results;
 no per-call timing/logging or scheduling change is proposed by this harness.
+
+## Deterministic peer-close regression
+
+`run.sh` also runs `peer_close.py` (Linux x86-64, ptrace required, 8-second
+work deadline). It schedules only its own child's syscall entries/exits. The
+server reads request ID 0, sends its ACK and closes; before send 2 the test
+waits for client CLOSE_WAIT, and before send 3 waits for the peer RST. These
+are real kernel sends and EPIPE, not injected send return values. The original
+plain-write driver exits on default SIGPIPE with no T line; `--expect-sigpipe`
+checks that baseline when given the original binary.
+
+The fixed driver must complete: sent 7, ok 5, err 2, one zero-prefix retry,
+seven completed requests/calls, and no partial-prefix retry. The old connection's
+ACK must not be counted against the fresh connection. The tracer suppresses
+only close of the old descriptor to quarantine its number; the new connection
+must use a different descriptor, carrying IDs 2 through 6. This deliberate
+FD quarantine tests reconnect identity; it is not evidence of a cached-FD bug.
+An injected abort before the peer-close barrier also verifies failure cleanup
+and retention of a failing receipt. The receipt includes actual send descriptors,
+flags and returns, HTTP request
+identities, totals, and child/server cleanup. It does not cover repeated send
+failure, bounded reconnects, partial writes, or startup CONNECT timeouts.
+
+`scripts/mixnet/blast.sh` runs parallel loadgen senders for the capacity
+benchmark. Its `blast_wait_clients` function waits for their exits and checks
+each sender's final totals before aggregating results. The adjacent test
+`blast_clients.py` extracts this function between the script's
+`client-completeness` marker comments and executes it with two synthetic shell
+children. It checks complete success,
+a nonzero exit even with valid totals, missing/duplicate/malformed totals,
+saturation, and inconsistent totals; every test requires both children to be
+waited before returning. No signing, native loadgen or benchmark is run.
+
+The blast gate checks each process exit and exactly one ordered, 22-field,
+digit-valued T record plus the stated totals invariants. It is not a full-output
+or u64-range validator: non-T lines and trailing stream framing are not checked,
+and AWK arithmetic is not exact for arbitrarily large integers.
