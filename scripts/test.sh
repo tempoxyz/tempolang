@@ -620,10 +620,11 @@ fi
 # in-block parallel execution (TL_PAR) against the sequential import (par);
 # random transaction streams built by the tl builder and imported
 # sequentially and under TL_PAR (difffuzz: 6 seeds, 48 with TL_HEAVY=1).
-for g in abi_boundary ca chan check0 dex_price_kernel devnet difffuzz dkg fee fetch_live fin ip_fmt_hex utf8_step keychain launcher loadgen_accounting mempool mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc pc pc/dex pc/p384 pcvec; do
+for g in abi_boundary ca chan check0 dex_price_kernel devnet difffuzz dkg fee fetch_live fin ip_fmt_hex utf8_step keychain launcher loadgen_accounting mempool mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
   case $g in
     dex_price_kernel) set -- sh tests/node/dex_price_kernel/run.sh "$TL0C" ;;
     fetch_live) set -- sh tests/node/fetch_live/run.sh "$TL0C" ;;
+    witness_fix) set -- sh tests/node/witness_fix/run.sh "$TL0C" ;;
     launcher) set -- sh tests/node/launcher/run.sh "$TL0C" ;;
     mixnet_follow) set -- sh tests/node/mixnet_follow/run.sh "$TL0C" ;;
     ip_fmt_hex) set -- sh tests/node/ip_fmt_hex/run.sh "$TL0C" ;;
