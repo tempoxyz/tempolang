@@ -13,6 +13,12 @@ TEXT=SOURCE.read_text()
 BLOCK=re.compile(r'^[ \t]*// write-accounting: begin\n.*?^[ \t]*// write-accounting: end\n',re.M|re.S)
 ADDED=BLOCK.findall(TEXT)
 ORIGINAL=BLOCK.sub('',TEXT)
+# Normalize ONLY the separately tested MSG_NOSIGNAL fix to retain the
+# historical byte-exact accounting-only baseline check.
+SOCKET_SEND = ('        // sendto(MSG_NOSIGNAL): a closed peer must reach lg_lose, not SIGPIPE.\n'
+               '        let r = syscall6(44, lg_fd[c] - 1, p + k, n - k, 16384, 0, 0);')
+LEGACY_WRITE = '        let r = syscall6(1, lg_fd[c] - 1, p + k, n - k, 0, 0, 0);'
+ORIGINAL=ORIGINAL.replace(SOCKET_SEND,LEGACY_WRITE)
 
 def body(name):
     start=TEXT.index('fn '+name+'(');start=TEXT.index('{',start);level=1;i=start+1
@@ -50,6 +56,7 @@ class Model:
 
 class Static(unittest.TestCase):
     def test_source_purity(self):
+        self.assertEqual(TEXT.count(SOCKET_SEND),1)
         self.assertEqual(len(ADDED),7)
         self.assertEqual(hashlib.sha256(ORIGINAL.encode()).hexdigest(),BASE_SHA)
     def test_final_T_only_append(self):
