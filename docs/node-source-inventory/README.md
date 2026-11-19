@@ -5,6 +5,10 @@ Tempolang is the language used to implement this blockchain node. A follower
 replays blocks received from another node; its live fetcher polls an RPC
 endpoint and streams blocks and optional state proofs to that follower. This
 inventory distinguishes checked implementation from code still requiring trust.
+Checked functions satisfy the compiler's span/memory obligations; trusted
+functions rely on explicit declared contracts. Legacy functions are not yet
+checked. The global meter lexically counts the physical function-line spans
+in these categories; it does not prove runtime correctness.
 An ABI exception to that accounting covers an unavoidable operating-system or
 CPU interface, not an application or orchestration algorithm.
 
@@ -96,19 +100,19 @@ These are source occurrences, not runtime call counts or correctness proofs.
   shared runtime inputs gain build memberships, not duplicate rows or lines.
   The build-written `sf_exec_full` adapter remains separate, not an input file.
 - [runtime-orchestration.csv](runtime-orchestration.csv): the original **13 shell
-  entrypoints/helpers now total 675 physical lines**: 586 unchanged lines
-  plus launcher **29** (was 240), fetch-live **34** (was 157), and mixnet
-  **26** (was 76). Thus 1059 − (240−29) − (157−34) − (76−26) = 675.
+  entrypoints/helpers now total 573 physical lines**: launcher **240 → 29**,
+  fetch-live **157 → 34**, mixnet **76 → 26**, and witness-fix **145 → 43**.
+  Thus 1059 − (240−29) − (157−34) − (76−26) − (145−43) = 573.
   Three additional cold-cache recipes remain visible:
   **35-line `scripts/node-devnet/build-launcher.sh`**,
   **10-line `build-fetch-live.sh`** and **10-line `build-mixnet-follow.sh`**,
-  classified separately as
-  `runtime_bootstrap_build_nonlinked`. The expanded table is **16 files / 730
-  physical lines**, a net **329 fewer shell lines** than the original 1059,
-  not 384: the recipes add 55 lines back. Four optional sparse-state witness
-  shell helpers still account for 295 lines. These are nonlinked runtime/build
-  dependencies, not automatically ABI exceptions. This table does not count
-  every pre-existing transitive build script or external program.
+  classified separately as `runtime_bootstrap_build_nonlinked`.
+  The expanded table is **16 files / 628 physical lines**, a net **431 fewer
+  shell lines** than the original 1059: the recipes add 55 lines back.
+  Four optional sparse-state witness shell helpers now account for 193 lines.
+  These are nonlinked runtime/build dependencies, not automatically ABI
+  exceptions. This table does not count every pre-existing transitive build
+  script or external program.
 - [foreign-boundary-sites.csv](foreign-boundary-sites.csv): **736 lexical sites**:
   original 620 + 32 fetch + 72 launcher + 12 mixnet. Fetch adds 25 in `fetch_live/linux.tl`,
   2 in `fetch_live/live.tl` and 5 in `drivers/fetch_live.tl`, under `src-tl/`.
@@ -675,3 +679,33 @@ MF_SEAM_ROOT_GO=1 timeout --signal=TERM --kill-after=5s 400s \
   python3 -B tests/mixnet/follow/integration_seam.py --authorized-run \
   --compiler "$PWD/seed/tlc" --artifacts /absolute/new/seam-output
 ```
+
+### Witness-fix activation based on c07e4ca7
+
+This change builds on landed Mixnet commit
+`c07e4ca7aef2333e762429b99418c01a73ab8080`, preserving its dispatcher and
+inventory entries. The optional witness-fix entrypoint is a 43-line bootstrap
+for a separate 15-input Tempolang executable. The original 145-line shell is
+preserved verbatim in test-only `tests/node/witness_fix/reference.sh`.
+
+The 16-file table earlier in this document already includes this witness
+change and totals **628 physical shell/recipe lines**. Its landed Mixnet parent
+contained **730**; replacing the 145-line helper with the 43-line bootstrap
+accounts for the 102-line reduction, counted once. This is a foreign-shell
+count, not the checker result. The broader TL-source and call-site tables above
+retain their documented prior scope; this change does not claim to recount
+those tables or make bootstrap/syscall code proof-exempt.
+
+The first combined-tree native run exposed a same-group descendant-completion
+race and remains a failed attempt. The repair adopts and reaps tool descendants
+before returning. On November 18, 2026 PST, the repaired combined tree passed
+54 model controls, the original 40 native and 24 malformed-command-line cases
+through each direct/stdin/file-list path, and 12 extra held-pipe cases. Both
+canonical compiler interfaces passed real cold/warm cache checks. The unchanged
+meter and scorecard passed; no trust or ratchet was relaxed. Outer resource and
+ownership checks verified signal-free release.
+
+This is finite offline acceptance, not live RPC, exhaustive equivalence,
+consensus/finalization or throughput proof. Main-branch CI and merge remain
+separate shipment gates. Reproduction and boundaries are in
+[the witness test README](../../tests/node/witness_fix/README.md).

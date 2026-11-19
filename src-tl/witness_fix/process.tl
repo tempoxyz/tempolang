@@ -1,0 +1,127 @@
+var wf_s0_process: [u8; 12] = "witness-fix";
+
+// Linux x86_64 only, like sys.tl. No shell interpreter or shell-text exec.
+// Each child owns a fresh process group. A monotonic deadline and output
+// cap cover both it and inherited-pipe descendants; always kill/reap owner.
+// Stdin is an anonymous memfd, avoiding pipe write/read deadlock.
+var wf_av: [u64; 24];
+var wf_pipe: [u8; 8];
+var wf_clock: [u8; 16];
+var wf_wait: [u8; 128];
+var wf_poll: [u8; 8];
+var wf_capture: u64;
+var wf_captured: u64;
+var wf_status: u64;
+var wf_timeout: u64;
+// Exact inherited env entries, retained as raw NUL-separated bytes in memory.
+// No key allowlist, value substitution, logging or on-disk environment copy.
+var wf_env_data: u64;
+var wf_env_bytes: u64;
+var wf_envp: u64;
+fn wf_now() -> u64 {
+    if syscall6(228, 1, bufaddr(wf_clock), 0, 0, 0, 0) != 0 { wf_die(4); }
+    return load64(bufaddr(wf_clock)) * 1000 + load64(bufaddr(wf_clock) + 8) / 1000000;
+}
+fn wf_pause(ms: u64) -> u64 {
+    syscall6(7, 0, 0, ms, 0, 0, 0); return 0;
+}
+// Ordinary function arguments pass global aggregate addresses; syscall6's
+// intrinsic arguments require scalar values. Keep argv/envp bytes unchanged.
+fn wf_execve(exe: u64, av: u64, env: u64) -> u64 {
+    return syscall6(59, exe, av, env, 0, 0, 0);
+}
+// The dedicated witness process adopts same-group tool descendants. A group
+// SIGKILL is asynchronous: reaping only its leader does not prove quiescence.
+// Do not send another group signal after the reserved leader has been reaped.
+fn wf_group_drain(group: u64) -> u64 {
+    let deadline = wf_now() + 2000; let it = 0;
+    while it < 1000000 fuel 1000000 {
+        let r = syscall6(61, wsub(0, group), bufaddr(wf_wait), 1, 0, 0, 0);
+        if r == wsub(0, 10) { return 0; } // ECHILD: all adopted group children reaped.
+        if slt(r, 0) && r != wsub(0, 4) { return 1; } // only EINTR retries
+        if wf_now() >= deadline { return 1; }
+        if r == 0 { wf_pause(10); }
+        it = it + 1;
+    }
+    return 1;
+}
+fn wf_run(input: u64, n: u64, timeout: u64) -> u64 {
+    // PR_SET_CHILD_SUBREAPER is not inherited across fork; set it on this owner.
+    if syscall6(157, 36, 1, 0, 0, 0, 0) != 0 { wf_die(4); }
+    if wf_envp == 0 { wf_die(4); }
+    let fd = syscall6(319, bufaddr(wf_s0_process), 1, 0, 0, 0, 0);
+    if slt(fd, 0) { wf_die(4); }
+    if sys_write_all(fd, input, n) != 0 || syscall6(8, fd, 0, 0, 0, 0, 0) != 0 { sys_close(fd); wf_die(4); }
+    if syscall6(293, bufaddr(wf_pipe), 0, 0, 0, 0, 0) != 0 { sys_close(fd); wf_die(4); }
+    let rd = load64(bufaddr(wf_pipe)) & 4294967295;
+    let wr = load64(bufaddr(wf_pipe)) >> 32;
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) { sys_close(fd); sys_close(rd); sys_close(wr); wf_die(4); }
+    if pid == 0 {
+        if syscall6(109, 0, 0, 0, 0, 0, 0) != 0 { rt_fatal(127); }
+        if slt(syscall6(33, fd, 0, 0, 0, 0, 0), 0) || slt(syscall6(33, wr, 1, 0, 0, 0, 0), 0) { rt_fatal(127); }
+        sys_close(fd); sys_close(rd); sys_close(wr);
+        // Forward every inherited entry unchanged, including absent versus
+        // empty variables, duplicate names, order and wrapper settings.
+        wf_execve(wf_av[0], wf_av, wf_envp);
+        rt_fatal(127);
+    }
+    syscall6(109, pid, pid, 0, 0, 0, 0);
+    sys_close(fd); sys_close(wr);
+    if slt(syscall6(72, rd, 4, 2048, 0, 0, 0), 0) {
+        syscall6(62, wsub(0, pid), 9, 0, 0, 0, 0); sys_wait(pid); wf_group_drain(pid); sys_close(rd); wf_die(4);
+    }
+    let deadline = wf_now() + timeout;
+    let done = 0; let eof = 0; let bad = 0; let status = 0;
+    wf_captured = 0;
+    let it = 0;
+    while it < 100000000 fuel 100000000 {
+        it = it + 1;
+        if wf_captured >= WF_CAP { bad = 1; break; }
+        let r = syscall6(0, rd, wf_capture + wf_captured, WF_CAP - wf_captured, 0, 0, 0);
+        if r == 0 { eof = 1; }
+        else if slt(r, 0) == 0 { wf_captured = wf_captured + r; }
+        else if r != wsub(0, 11) && r != wsub(0, 4) { bad = 1; break; }
+        if done == 0 {
+            // WNOWAIT keeps the owner PID reserved until group cleanup.
+            ex_zero_s(bufaddr(wf_wait) + 16, 8);
+            let w = syscall6(247, 1, pid, bufaddr(wf_wait), 16777221, 0, 0);
+            if w == 0 && (load64(bufaddr(wf_wait) + 16) & 4294967295) == pid { done = 1; }
+            else if slt(w, 0) && w != wsub(0, 4) { bad = 1; break; }
+        }
+        if done == 1 && eof == 1 { break; }
+        if wf_now() >= deadline { bad = 1; break; }
+        if slt(r, 0) || eof == 1 { wf_pause(10); }
+    }
+    // Kill only this invocation's group (including leftover descendants).
+    syscall6(62, wsub(0, pid), 9, 0, 0, 0, 0);
+    status = sys_wait(pid);
+    let drained = wf_group_drain(pid);
+    sys_close(rd);
+    if drained != 0 { wf_die(4); }
+    wf_status = 1;
+    if bad == 0 && done == 1 && eof == 1 && status == 0 { wf_status = 0; }
+    return wf_captured;
+}
+fn wf_cmd(path: u64) -> u64 {
+    let i = 0;
+    while i < 24 fuel 24 { wf_av[i] = 0; i = i + 1; }
+    wf_av[0] = path; return 0;
+}
+
+// The parser/schema validator executes TL only, never tools, but still gets
+// a deadline. WNOWAIT prevents PID reuse before this exact child is reaped.
+fn wf_schema_wait(pid: u64) -> u64 {
+    let deadline = wf_now() + 10000; let it = 0;
+    while it < 1000000 fuel 1000000 {
+        ex_zero_s(bufaddr(wf_wait) + 16, 8);
+        let w = syscall6(247, 1, pid, bufaddr(wf_wait), 16777221, 0, 0);
+        if w == 0 && (load64(bufaddr(wf_wait) + 16) & 4294967295) == pid { return sys_wait(pid); }
+        if slt(w, 0) && w != wsub(0, 4) { break; }
+        if wf_now() >= deadline { break; }
+        wf_pause(10); it = it + 1;
+    }
+    syscall6(62, pid, 9, 0, 0, 0, 0); sys_wait(pid); return 1;
+}
+
+@legacy;
