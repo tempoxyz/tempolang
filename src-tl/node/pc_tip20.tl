@@ -208,7 +208,7 @@ fn np_t20_validate(tok: u64, spender20: u64, from20: u64, to0: u64, amount: u64)
         return r;
     }
     let pid = tlg_tip403_registry_rd_view_out;
-    r = tlg_tip403_registry_do_is_authorized_as(pid, from20, NP_ROLE_SENDER);
+    r = tlg_tip403_registry_do_is_authorized_as(pid, from20, np_auth_role(NP_ROLE_SENDER));
     if r != NP_OK {
         return r;
     }
@@ -216,7 +216,7 @@ fn np_t20_validate(tok: u64, spender20: u64, from20: u64, to0: u64, amount: u64)
     if gas_tempo >= Fork.T2 && s == 0 {
         return np_rev(E_POLICY_FORBIDS);
     }
-    r = tlg_tip403_registry_do_is_authorized_as(pid, to20, NP_ROLE_RECIPIENT);
+    r = tlg_tip403_registry_do_is_authorized_as(pid, to20, np_auth_role(NP_ROLE_RECIPIENT));
     if r != NP_OK {
         return r;
     }
@@ -770,7 +770,7 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
     if r != NP_OK {
         return r;
     }
-    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, to20, NP_ROLE_MINT);
+    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, to20, np_auth_role(NP_ROLE_MINT));
     if r != NP_OK {
         return r;
     }
@@ -2119,7 +2119,7 @@ fn np_t20_burn_blocked_x(tok: u64, sender20: u64, from20: u64, amount: u64, chk:
     if r != NP_OK {
         return r;
     }
-    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, from20, NP_ROLE_SENDER);
+    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, from20, np_auth_role(NP_ROLE_SENDER));
     if r != NP_OK {
         return r;
     }

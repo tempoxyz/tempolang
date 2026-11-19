@@ -2057,6 +2057,15 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                             tlg_tip403_registry_put(18, w, w, w);
                                             c = 0;
                                             tlg_tip403_registry_get(w + 1056, 5, a, w);
+                                            tlg_tip403_registry_get(w + 1088, 1, w + 1056, w);
+                                            if lr_cmp(w + 1088, w) == 1 {
+                                                c = 1;
+                                            }
+                                            if c == 1 {
+                                                tlg_tip403_registry_put(18, w, w, w);
+                                            }
+                                            c = 0;
+                                            tlg_tip403_registry_get(w + 1056, 5, a, w);
                                             tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
                                             lr_set(w + 1120, 1, 0, 0, 0);
                                             if lr_cmp(w + 1088, w + 1120) == 1 {
@@ -2240,6 +2249,15 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                                     tlg_tip403_registry_put(18, w, w, w);
                                                     c = 0;
                                                     tlg_tip403_registry_get(w + 1056, 5, a, w);
+                                                    tlg_tip403_registry_get(w + 1088, 1, w + 1056, w);
+                                                    if lr_cmp(w + 1088, w) == 1 {
+                                                        c = 1;
+                                                    }
+                                                    if c == 1 {
+                                                        tlg_tip403_registry_put(18, w, w, w);
+                                                    }
+                                                    c = 0;
+                                                    tlg_tip403_registry_get(w + 1056, 5, a, w);
                                                     tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
                                                     lr_set(w + 1120, 1, 0, 0, 0);
                                                     if lr_cmp(w + 1088, w + 1120) == 1 {
@@ -2311,6 +2329,15 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                                         }
                                                     }
                                                     tlg_tip403_registry_put(18, w, w, w);
+                                                    c = 0;
+                                                    tlg_tip403_registry_get(w + 1056, 5, a, w);
+                                                    tlg_tip403_registry_get(w + 1088, 1, w + 1056, w);
+                                                    if lr_cmp(w + 1088, w) == 1 {
+                                                        c = 1;
+                                                    }
+                                                    if c == 1 {
+                                                        tlg_tip403_registry_put(18, w, w, w);
+                                                    }
                                                     c = 0;
                                                     tlg_tip403_registry_get(w + 1056, 5, a, w);
                                                     tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);

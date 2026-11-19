@@ -342,7 +342,7 @@ fn dx_authorized(tok20: u64, from20: u64, to20: u64) -> u64 {
         return r;
     }
     let pid = tlg_tip403_registry_rd_view_out;
-    r = tlg_tip403_registry_do_is_authorized_as(pid, from20, NP_ROLE_SENDER);
+    r = tlg_tip403_registry_do_is_authorized_as(pid, from20, np_auth_role(NP_ROLE_SENDER));
     if r != NP_OK {
         return r;
     }
@@ -350,7 +350,7 @@ fn dx_authorized(tok20: u64, from20: u64, to20: u64) -> u64 {
     if gas_tempo >= Fork.T2 && s == 0 {
         return dx_rev(E_POLICY_FORBIDS);
     }
-    r = tlg_tip403_registry_do_is_authorized_as(pid, to20, NP_ROLE_RECIPIENT);
+    r = tlg_tip403_registry_do_is_authorized_as(pid, to20, np_auth_role(NP_ROLE_RECIPIENT));
     if r != NP_OK {
         return r;
     }
@@ -3378,7 +3378,7 @@ fn dx_auth_token(tok20: u64, user20: u64, role: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, user20, role);
+    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, user20, np_auth_role(role));
     if r == NP_REV && np_out_len >= 4 {
         let sel = np_be(np_o(), 4);
         let lookup = 0;
