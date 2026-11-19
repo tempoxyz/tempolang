@@ -1356,6 +1356,7 @@ fn exec_start() -> u64 {
     if HD_TXDEBUG == 1 && if_txquiet == 0 {
         put(84); put(88); put(71); put(32); put_num(load64(env + BE_NUMBER)); put(32); put_num(if_gas_used); put(32); put_num(r);
         if r == IF_UNAVAILABLE { put(32); put(85); put(32); put_num(hd_aa_unsup); put(32); put_num(evm_unsupported); }
+        if r == IF_INVALID { put(32); put(73); put(32); put_num(hd_inv_last); }
         put(10);
     }
     return 0;

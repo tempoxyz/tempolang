@@ -185,6 +185,22 @@ fn tempo_registered(addr_w: u64) -> u64 {
     return 0;
 }
 
+// Starts an independent case (exec drivers that run many prestates in one
+// process): no slot is registered or has a written commitment, and no
+// commitment is unavailable. state.tl's sx_reset reuses the slots, so a
+// registration left from an earlier case would otherwise retire the root
+// key of whatever account takes that slot next.
+@total fn tempo_case_reset() -> u64 {
+    let i = 0;
+    while i < 65536 fuel 65536 {
+        tp_reg[i] = 0;
+        tp_ccd[i] = 0;
+        i = i + 1;
+    }
+    tp_cc_bad = 0;
+    return 0;
+}
+
 // The TIP-1108 config commitment of account slot i (32 bytes, zero when
 // it has none): as loaded by tp_cc_load, or as tp_cc_set last wrote it.
 @trusted("tp_mb is 0 or the 128-byte block tp_init made (its only assignment); halts on 0") @span(return, 128) fn tp_mbb() -> u64 {
