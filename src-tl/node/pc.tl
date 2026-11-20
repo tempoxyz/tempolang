@@ -172,6 +172,21 @@ sealed Tip20Addr = np_is_tip20(a20);
 // slot that is not warm while the frame has less gas than the cold
 // surcharge is not loaded at all and the access runs out of gas; its
 // account is still warmed. 1 when that happens to a20 / k32.
+// The charged accessors' raw lookups (docs/PROPERTIES.md, @after): every
+// call of these comes after an ev_use (a gas charge) on every path of its
+// caller (132 otherwise), and the accessors that use them (np_sload,
+// np_tload, np_tstore, np_credit_read) hold no rawstate grant, so a read
+// before its charge, or one around these wrappers, does not compile.
+// np_sstore reads first and charges the dynamic cost after (the reference
+// prices SSTORE from the slot's values), so it keeps the grant.
+@grant(rawstate) @total @after(ev_use) @span(a20, 20, k32, 32) fn np_ent_c(a20: u64, k32: u64) -> u64 {
+    return hd_ent(a20, k32);
+}
+
+@grant(rawstate) @total @after(ev_use) fn np_find_c(t: u64, ai: u64, kw: u64) -> u64 {
+    return sx_sfind(t, ai, kw, 1);
+}
+
 @grant(rawstate) @total @after(ev_use) fn np_cold_skip(a20: u64, k32: u64) -> u64 {
     if gas_tempo < Fork.T4 || cf_gas >= wsub(gp(GP_COLD_SLOAD), gp(GP_WARM)) {
         return 0;
@@ -195,14 +210,14 @@ sealed Tip20Addr = np_is_tip20(a20);
 }
 
 // SLOAD of a20 at k32 into out32 (sload_inner).
-@grant(rawstate) fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
     if np_cold_skip(a20, k32) == 1 {
         return NP_OOG;
     }
-    let e = hd_ent(a20, k32);
+    let e = np_ent_c(a20, k32);
     if e >= SX_MAXS {
         rt_fatal(95); return NP_OOG;
     }
@@ -376,14 +391,14 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
 // sstore_storage_credits for an x -> 0 clear with minting off: the credit
 // balance of owner word aw is read (warm read, cold surcharge) and left as
 // is. 0 when out of gas.
-@grant(rawstate) @total fn np_credit_read(aw: u64) -> u64 {
+@total fn np_credit_read(aw: u64) -> u64 {
     if w_eq(aw, tp_cred) {
         return 1;
     }
     if ev_use(gp(GP_WARM)) == 0 {
         return 0;
     }
-    let e1 = sx_sfind(0, sx_slot(tp_cred), aw, 1);
+    let e1 = np_find_c(0, sx_slot(tp_cred), aw);
     if e1 == 0 {
         rt_fatal(95); return 0;
     }
@@ -415,7 +430,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
 }
 
 // TLOAD of a20 at k32 into out32.
-@grant(rawstate) @total fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
+@total fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -423,7 +438,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
     w_from_be(aw, a20, 0, 20);
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
-    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    let t1 = np_find_c(1, sx_slot(aw), kw);
     if t1 == 0 {
         rt_fatal(95); return NP_OOG;
     }
@@ -436,7 +451,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
 }
 
 // TSTORE of v32 to a20 at k32 (100).
-@grant(rawstate) @total fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@total fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }
@@ -447,7 +462,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
     w_from_be(aw, a20, 0, 20);
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
-    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    let t1 = np_find_c(1, sx_slot(aw), kw);
     if t1 == 0 {
         rt_fatal(95); return NP_OOG;
     }

@@ -250,6 +250,15 @@ the same contract. The reference itself (the Rust node) is outside the
 proof: the spec is the reference model, and the oracle, pcvec vectors and
 replay keep the spec equal to the Rust node.
 
+
+Applied to gas (G2-D): node/pc.tl's np_ent_c and np_find_c, the raw
+lookups behind np_sload, np_tload, np_tstore and np_credit_read, are
+`@after(ev_use)`, and those accessors hold no rawstate grant: a
+charged accessor that reads before its charge is 132
+(bugrev/sload_uncharged, bugrev/tload_charge_late), and one that reads
+around the wrappers is 90. np_sstore reads first and prices the write from
+the slot, so it keeps the grant.
+
 ## Errors
 
 Ledger diagnostics are kinds, as today: `diag ensures`, `diag modifies`,
