@@ -7,7 +7,9 @@
 // runs on and the store's own full root.
 //   node_store_load < node-input  ->  'store_load accounts=N slots=M
 //       genesis_root=0x.. node_root=0x.. store_root=0x.. ms=T' (T: the F
-//       load and the seal); exit 1 when node_root differs from store_root,
+//       load and the seal) open_ms=.. iter_ms=.. load_ms=.. seal_ms=..
+//       (eng_open, the engine's slot iterators, the F load, the seal);
+//       exit 1 when node_root differs from store_root,
 //       3 when the load fails (code printed)
 
 @legacy;
@@ -21,20 +23,20 @@ var if_code: u64;
 var if_code_len: u64;
 
 var nl_path: u64;
-var nl_w: [u8; 120] = "store_load accounts=| slots=| genesis_root=0x| node_root=0x| store_root=0x| ms=| fail |";
+var nl_w: [u8; 160] = "store_load accounts=| slots=| genesis_root=0x| node_root=0x| store_root=0x| ms=| fail | open_ms=| iter_ms=| load_ms=| seal_ms=|";
 var nl_hex: [u8; 16] = "0123456789abcdef";
 
 fn nl_say(k: u64) -> u64 {
     let base = bufaddr(nl_w);
     let i = 0;
     let c = 0;
-    while c < k && i < 120 fuel 120 {
+    while c < k && i < 160 fuel 160 {
         if load8(base + i) == '|' {
             c = c + 1;
         }
         i = i + 1;
     }
-    while i < 120 && load8(base + i) != '|' fuel 120 {
+    while i < 160 && load8(base + i) != '|' fuel 160 {
         put(load8(base + i));
         i = i + 1;
     }
@@ -93,6 +95,7 @@ fn main() -> u64 {
     }
     prestate_reset();
     let ms = 0;
+    let fms = 0;
     while 1 fuel 100000000 {
         let tag = get_tag();
         if tag == 0 {
@@ -114,6 +117,7 @@ fn main() -> u64 {
             let t0 = nl_ms();
             let e = prestate_load_file(nl_path);
             ms = ms + (nl_ms() - t0);
+            fms = fms + (nl_ms() - t0);
             if e != 0 {
                 nl_say(6);
                 put_num(e);
@@ -145,6 +149,14 @@ fn main() -> u64 {
     nl_hex32(b);
     nl_say(5);
     put_num(ms);
+    nl_say(7);
+    put_num(sb_store_ms_open());
+    nl_say(8);
+    put_num(sb_store_ms_iter());
+    nl_say(9);
+    put_num(fms);
+    nl_say(10);
+    put_num(ms - fms);
     put('\n');
     flush();
     let i = 0;

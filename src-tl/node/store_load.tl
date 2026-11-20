@@ -33,6 +33,8 @@
 //   sb_store_root(path, dst32) -> 1: the store's full root, 0 when it does
 //       not open
 //   sb_store_accounts() / sb_store_slots(): what the last load gave
+//   sb_store_ms_open() / sb_store_ms_iter(): its milliseconds in eng_open
+//       and in the engine's slot iterators (eng_slots_iter), of the load
 // Gap: mpt_mem.tl's MM_POOL default is 8 GiB (the L line raises it).
 // Build after node/state_full.tl (and its deps), crypto/keccak.tl and the
 // engine.
@@ -60,6 +62,14 @@ var sb_hout: u64;
 var sb_ksrc: u64;
 var sb_klen: u64;
 var sb_kdst: u64;
+var sb_ms_open: u64;
+var sb_ms_iter: u64;
+var sb_ts: u64;
+
+fn sb_ms() -> u64 {
+    syscall6(228, 1, sb_ts, 0, 0, 0, 0);
+    return load64(sb_ts) * 1000 + load64(sb_ts + 8) / 1000000;
+}
 
 fn sb_init() -> u64 {
     if sb_ready == 1 {
@@ -76,6 +86,7 @@ fn sb_init() -> u64 {
     sb_ksrc = mmap(SB_KB * 8);
     sb_klen = mmap(SB_KB * 8);
     sb_kdst = mmap(SB_KB * 8);
+    sb_ts = arena_alloc(16);
     st_keccak256(sb_code, 0, sb_empty);
     sb_ready = 1;
     return 0;
@@ -167,7 +178,9 @@ fn sb_load_account() -> u64 {
     if e != 0 {
         return e;
     }
+    let t0 = sb_ms();
     let k = eng_slots_iter(sb_addr);
+    sb_ms_iter = sb_ms_iter + (sb_ms() - t0);
     let m = 0;
     let got = 0;
     while eng_next(sb_keys + 32 * m, sb_vals + 32 * m) == 1 fuel 4294967296 {
@@ -202,9 +215,12 @@ fn sb_store_load(path: u64) -> u64 {
     sb_init();
     sb_nacc = 0;
     sb_nslots = 0;
+    sb_ms_iter = 0;
+    let t0 = sb_ms();
     if eng_open(path, SB_STORE_RAM_MIB) != 0 {
         return SB_E_STORE;
     }
+    sb_ms_open = sb_ms() - t0;
     let err = 0;
     eng_accounts_iter();
     while err == 0 && eng_next_account(sb_addr, sb_acc) == 1 fuel 4294967296 {
@@ -234,4 +250,12 @@ fn sb_store_accounts() -> u64 {
 
 fn sb_store_slots() -> u64 {
     return sb_nslots;
+}
+
+fn sb_store_ms_open() -> u64 {
+    return sb_ms_open;
+}
+
+fn sb_store_ms_iter() -> u64 {
+    return sb_ms_iter;
 }

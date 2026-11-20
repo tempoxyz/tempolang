@@ -11,6 +11,8 @@
 //                a fifth leaf item 0x00 || cc32 when cc32 is non-zero, as
 //                alloy-trie's account extension), then sr_slot(slot32,
 //                val32) for each of its storage slots
+//                (or sr_storage_root(root32): its storage root, computed
+//                elsewhere, instead of its slots)
 //   sr_root(out32)
 // Byte arguments are arena addresses (big-endian 32-byte words). Accounts
 // may come in any order; a later listing of the same address wins.
@@ -21,6 +23,7 @@ var sr_mark: u64;
 var sr_smark: u64;
 var sr_open: u64;
 var sr_ext: u64;     // 1: the open account has a commitment (sr_buf + 128)
+var sr_sfix: u64;    // 1: the open account's storage root is given (sr_buf + 512)
 
 // Startup only (a second call is a no-op).
 fn sr_init() -> u64 {
@@ -49,7 +52,9 @@ fn sr_close() -> u64 {
     }
     sr_open = 0;
     let sroot = sr_buf + 512;
-    mpt_root(sr_smark, sroot);
+    if sr_sfix == 0 {
+        mpt_root(sr_smark, sroot);
+    }
     mpt_truncate(sr_smark);
     let pay = sr_buf + 1024;
     // the payload in sr_buf[1024..1536)
@@ -83,6 +88,7 @@ fn sr_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
     rlp_copy(sr_buf + 64, bal32, 32);
     rlp_copy(sr_buf + 96, codehash32, 32);
     sr_ext = 0;
+    sr_sfix = 0;
     sr_open = 1;
     sr_smark = mpt_mark();
     return 0;
@@ -102,6 +108,17 @@ fn sr_account_ext(cc32: u64) -> u64 {
         i = i + 1;
     }
     rlp_copy(sr_buf + 128, cc32, 32);
+    return 0;
+}
+
+// The open account's storage root, instead of listing its slots (slots
+// listed for it are then left out).
+fn sr_storage_root(root32: u64) -> u64 {
+    if sr_open == 0 {
+        exit(77);
+    }
+    rlp_copy(sr_buf + 512, root32, 32);
+    sr_sfix = 1;
     return 0;
 }
 
