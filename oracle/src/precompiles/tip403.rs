@@ -184,7 +184,6 @@ pub fn cell(name: &str, k0: TlU256, k1: TlU256, counter: u64) -> TlU256 {
     let id = from_tl(k0);
     let base = || sload(REG, record(id));
     let compound = |off: usize| w(field(sload(REG, record(id) + U256::ONE), off, 8));
-    let compound_hi = || w(field(sload(REG, record(id) + U256::ONE), 24, 8));
     let recv = |off: usize, len: usize| w(field(receive_word(tl_addr(k0)), off, len));
     match name {
         "policy_id_counter" => u(counter),
@@ -194,10 +193,6 @@ pub fn cell(name: &str, k0: TlU256, k1: TlU256, counter: u64) -> TlU256 {
         "compound_sender" => compound(0),
         "compound_recipient" => compound(8),
         "compound_mint_recipient" => compound(16),
-        // The words' unused high bytes, kept before T4 and zero-filled from
-        // T4 by the reference's struct write: compared as stored.
-        "policy_reserved" => w(field(base(), 21, 11)),
-        "compound_reserved" => compound_hi(),
         // ReceivePolicyConfig, packed: has(1) sender_id(8) sender_type(1)
         // filter_id(8) filter_type(1) recovery_mode(1).
         "has_receive_policy" => recv(0, 1),
@@ -211,12 +206,11 @@ pub fn cell(name: &str, k0: TlU256, k1: TlU256, counter: u64) -> TlU256 {
             0,
             20,
         )),
-        // TokenTransferPolicy, packed: policy_id(8) is_set(1), with
-        // 23 high bytes zero-filled by the reference's struct write (T4+).
-        // Compare those bytes as stored, never normalize them on reads.
+        // TokenTransferPolicy, packed: policy_id(8) is_set(1); its 23 high
+        // bytes, zero-filled by the reference's struct write from T4, are
+        // tip403_registry.tl's node pad, checked by tests/node/pcvec.
         "binding_policy_id" => w(field(binding_word(tl_addr(k0)), 0, 8)),
         "binding_is_set" => w(field(binding_word(tl_addr(k0)), 8, 1)),
-        "binding_reserved" => w(field(binding_word(tl_addr(k0)), 9, 23)),
         // Slot 7, bytes 4..11 from the big-endian end of the token word;
         // the reference's offset constant counts from its low end.
         "legacy_transfer_policy_id" => w(field(
@@ -527,9 +521,8 @@ impl Harness for Tip403 {
                     reg.migrate_transfer_policy_ids(I::migrateTransferPolicyIdsCall { tokens: vec![ad(1)] }).map(|_| ())
                 }
                 // pub(crate): through TIP-20's change_transfer_policy_id (T9+), by the token's admin.
-                // Its struct write also clears binding_reserved. Keep the
-                // raw reference behavior: the canonical TL setter must
-                // model that clear, not hide the difference in this adapter.
+                // Its struct write also clears the binding word's unused
+                // bytes from T4 (gen0's node pad ... whole).
                 "set_token_transfer_policy" => TIP20Token::from_address(ad(0))?
                     .change_transfer_policy_id(actor(0), ITIP20::changeTransferPolicyIdCall { newPolicyId: id(1) }),
                 other => panic!("no reference entry point for tip403_registry.tl op {other}"),
