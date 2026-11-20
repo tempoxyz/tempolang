@@ -144,7 +144,7 @@ var p_over: u64;
 
 // ga = gcd(ga, gb) for nonzero 128-bit ga, gb: Euclid when both fit a
 // u64, else binary gcd.
-fn p_gcd() -> u64 {
+@total fn p_gcd() -> u64 {
     if ga_hi == 0 && gb_hi == 0 {
         let it = 0;
         while gb_lo != 0 && it < 200 fuel 200 {
@@ -206,7 +206,7 @@ fn p_gcd() -> u64 {
 // tighten: divide row b by the gcd of its coefficients and floor the
 // constant, when every coefficient fits an i128 and 1 < gcd < 2^64.
 // Zero coefficients (dropped columns) change nothing.
-fn p_tighten(b: u64) -> u64 {
+@total fn p_tighten(b: u64) -> u64 {
     if b >= W_LIMBS / 8 {
         rt_fatal(1);
     }
@@ -482,7 +482,7 @@ fn p_compact(n: u64) -> u64 {
 
 // Set aside the bound-only variables of rows 0..n (compacted, tightened):
 // returns the new row count.
-fn p_set_aside(n: u64) -> u64 {
+@total fn p_set_aside(n: u64) -> u64 {
     n_ph = 0;
     ph_live_rows = 0;
     let any = 0;

@@ -92,7 +92,7 @@ fn u_divmod32(d: u64, a: u64, k: u64) -> u64 {
 
 // U256::parse of src[s..e] into slot d: decimal, or 0x / 0X / 0o / 0b,
 // underscores anywhere (removed before the prefix is read). 1 if valid.
-fn u_parse(d: u64, s: u64, e: u64) -> u64 {
+@total fn u_parse(d: u64, s: u64, e: u64) -> u64 {
     if e > MAX_SRC {
         rt_fatal(1);
     }
@@ -470,7 +470,7 @@ fn i_len(a: u64) -> u64 {
 }
 
 // I512::checked_mul: d = a * b; 1 on overflow.
-fn i_mul(d: u64, a: u64, b: u64) -> u64 {
+@total fn i_mul(d: u64, a: u64, b: u64) -> u64 {
     if i_fits64(a) && i_fits64(b) {
         return i_mul_small(d, a, b);
     }
