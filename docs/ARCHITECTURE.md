@@ -1159,12 +1159,19 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 34.9% of src-tl function lines.
 
+The loadgen and witness-state work added legacy lines without losing checked
+code, temporarily lowering the ratchet to 34.8%. Proving the existing fe64
+multiply bounds adds 159 checked lines; removing three unused registry
+helpers removes 48 legacy lines. This restores the 34.9% ratchet without
+new trust. The fe64 proof covers an optional/reference implementation, not
+additional default-node code.
+
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 102,445 | 34.9% |
-| `@trusted` | 8,942 | 3.0% |
-| legacy, unchecked (`@legacy;` files) | 182,061 | 62.0% |
-| total | 293,448 | |
+| checked (by default or `@total`) | 104,384 | 34.9% |
+| `@trusted` | 8,967 | 3.0% |
+| legacy, unchecked (`@legacy;` files) | 185,679 | 62.1% |
+| total | 299,030 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
