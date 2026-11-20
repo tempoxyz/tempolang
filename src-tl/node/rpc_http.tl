@@ -42,8 +42,13 @@ var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
     return r >= 0xfffffffffffff000;
 }
 
-// A listening TCP socket on rh_addr:port (SO_REUSEADDR, backlog 1024):
-// its fd + 1, 0 when it could not be made.
+// A listening TCP socket on rh_addr:port (SO_REUSEADDR, backlog 65535,
+// which the kernel caps at net.core.somaxconn): its fd + 1, 0 when it
+// could not be made. A load generator opens its whole pool at once (txgen:
+// up to --max-concurrent 5000 connections per run); a full accept queue
+// drops their SYNs, which clients retry only after 1, 3 and 7 s, so a
+// short backlog showed up as requests stalling for seconds.
+const RH_BACKLOG = 65535;
 fn rh_sock(port: u64) -> u64 {
     let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
     if rh_bad(fd) {
@@ -71,7 +76,7 @@ fn rh_sock(port: u64) -> u64 {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 0;
     }
-    if rh_bad(syscall6(50, fd, 1024, 0, 0, 0, 0)) {
+    if rh_bad(syscall6(50, fd, RH_BACKLOG, 0, 0, 0, 0)) {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 0;
     }
