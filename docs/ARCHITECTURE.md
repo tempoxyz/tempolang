@@ -1298,7 +1298,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 38.2% of src-tl function lines.
+Ratchet: checked >= 39.0% of src-tl function lines.
 
 A gen0 module that gen0 regenerates byte for byte from the program its
 first line names counts as proven, inside the checked share, as the node
@@ -2641,6 +2641,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/eng_file.tl` | `eng_dev_open` | raw syscalls: open, flock(LOCK_EX   LOCK_NB), close and fstat into its own 256-byte eng_fst; the file's size from st_size at +48 |
 | `src-tl/store/eng_file.tl` | `eng_dev_close` | raw syscall: close of filedisk's open fd |
 | `src-tl/store/eng_sim.tl` | `eng_sim_init` | simdisk.tl's sd_init (@legacy): a fresh in-memory disk of size bytes |
+| `src-tl/store/mpt.tl` | `mpt_block` | arena_alloc and mmap halt when they fail, and give at least n bytes |
+| `src-tl/store/mpt.tl` | `mpt_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
+| `src-tl/store/mpt.tl` | `mpt_slw` | base maps n bytes (its declared span); k <= n / 8 and off <= n - 8 k are checked (halts otherwise), so base + off maps 8 k bytes |
+| `src-tl/store/mpt.tl` | `mpt_wrap` | out holds the list, its header and pl bytes (callers size it so), the span mpt_wrap_s is given |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |

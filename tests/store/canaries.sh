@@ -93,7 +93,7 @@ mutant sync_order_scatter state.tl 's/store64\(st_dsrt \+ 8 \* at, e\);/store64(
 # whatever the scratch held).
 mutant branch_batch_unhashed mpt.tl 's/        keccak256_many\(nq, qs, ql, qd\);\n//'
 # The sort merges nothing: every input is taken as one ascending run.
-mutant sort_one_run mpt.tl 's/if mpt_cmp\(load64\(a \+ 8 \* \(i - 1\)\), load64\(a \+ 8 \* i\)\) > 1 \{/if mpt_cmp(load64(a + 8 * (i - 1)), load64(a + 8 * i)) > 2 {/'
+mutant sort_one_run mpt.tl 's/if mpt_cmp\(prev, cur\) > 1 \{/if mpt_cmp(prev, cur) > 2 {/'
 # An in-place encoding's list header is written where the encoding does
 # not start (the reference hashes from the payload's first bytes).
 mutant enc_in_offset mpt_mem.tl 's/    mm_eo = 3 - h;/    mm_eo = 0;/'
