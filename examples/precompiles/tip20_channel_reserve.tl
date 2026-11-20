@@ -141,6 +141,18 @@ invariant close_at_fit[c: bytes32]: close_requested_at[c] <= U32_MAX;
 op mint(to: address, amount: u256)
     modifies balance[to], held
     ensures balance[to] == old(balance[to]) + amount && held == old(held) + amount
+    // Liveness (tip20 mint, validate_mint, _mint): an unpaused token, a
+    // valid recipient its policy lets receive, not the guard, and a new
+    // total supply (held + reserve_balance) within the cap, inclusive
+    // (new_supply > supply_cap fails; the amount is bounded to u128 so the
+    // sum is the reference's checked_add).
+    completes when !paused[TOKEN] && !invalid_recipient[to] && may_receive[to] && !reserved_recipient[to] && amount <= max_u128 && held + reserve_balance + amount <= max_u128
+    reverts when paused[TOKEN]
+    reverts when invalid_recipient[to]
+    reverts when !may_receive[to]
+    reverts when reserved_recipient[to]
+    reverts when amount > max_u128
+    reverts when amount <= max_u128 && held + reserve_balance + amount > max_u128
 {
     require !paused[TOKEN] else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
@@ -255,6 +267,15 @@ op top_up(sender: address, payer: address, payee: address, signer: address, chan
     ensures escrow[channel] == old(escrow[channel]) + additional && headroom[channel] + additional == old(headroom[channel])
     ensures balance[sender] + additional == old(balance[sender]) && held + additional == old(held)
     ensures reserve_balance == old(reserve_balance) + additional
+    // Liveness (mod.rs top_up): an existing channel and the payer calling;
+    // a zero top-up then completes (a no-op, or clearing a close request).
+    // A nonzero one also needs an active signer, deposit + additional within
+    // u96 (checked_add; additional <= headroom, inclusive), the payer's
+    // transfer to the payee and the payee's receive policy authorized, an
+    // unpaused token, the reserve accepting it, and the payer's balance
+    // (channel_reserve_transfer: amount <= balance, inclusive).
+    completes when additional == 0 && ch_open[channel] && sender == payer
+    completes when additional >= 1 && additional <= U96_MAX && ch_open[channel] && sender == payer && !signer_retired[payer][signer] && additional <= headroom[channel] && !transfer_forbidden[sender][payee] && !receive_blocked[sender][payee] && !paused[TOKEN] && !receive_blocked[sender][RESERVE] && additional <= balance[sender]
 {
     require additional <= U96_MAX else AbiDecodeError;
     require ch_open[channel] else ChannelNotFound;
@@ -290,6 +311,10 @@ op request_close(sender: address, payer: address, channel: bytes32)
     ensures close_requested_at[channel] == old(close_requested_at[channel]) when close_requested_at[channel] >= 1
     ensures close_requested_at[channel] == now when close_requested_at[channel] == 0 && now <= U32_MAX
     ensures close_requested_at[channel] == U32_MAX when close_requested_at[channel] == 0 && now >= U32_MAX + 1
+    // Liveness (mod.rs request_close): an existing channel and the payer
+    // calling; a repeat request is a no-op, not a revert. Its reverts are
+    // the first ensures.
+    completes when ch_open[channel] && sender == payer
 {
     require ch_open[channel] else ChannelNotFound;
     require sender == payer else NotPayer;
@@ -321,6 +346,23 @@ op close(sender: address, payer: address, payee: address, operator: address, cha
     ensures balance[payer] == old(balance[payer]) + old(escrow[channel]) when payee == payer
     ensures storage_credits[payer] == old(storage_credits[payer]) + 1 when storage_credits[payer] < U64_MAX
     ensures storage_credits[payer] == U64_MAX when storage_credits[payer] == U64_MAX
+    // Liveness (mod.rs close): capturing nothing new (capture == settled, so
+    // delta is 0: no voucher check, and capture <= deposit) closes an
+    // existing channel for the payee or its operator whenever the refund
+    // (the remaining escrow) can move to the payer. Captures above settled
+    // also need the voucher (signature over cumulative), the payer's
+    // transfer to the payee, an unpaused token, a non-reserved payee and its
+    // receive policy, and capture <= deposit (settled + escrow, inclusive).
+    completes when sender == payee && capture <= U96_MAX && ch_open[channel] && capture == settled[channel] && !capture_above_voucher[channel] && !paused[TOKEN] && !receive_blocked[RESERVE][payer]
+    completes when sender != payee && sender == operator && !is_zero[operator] && capture <= U96_MAX && ch_open[channel] && capture == settled[channel] && !capture_above_voucher[channel] && !paused[TOKEN] && !receive_blocked[RESERVE][payer]
+    completes when sender == payee && capture <= U96_MAX && ch_open[channel] && capture > settled[channel] && capture - settled[channel] <= escrow[channel] && !capture_above_voucher[channel] && voucher_ok[channel] && !transfer_forbidden[payer][payee] && !paused[TOKEN] && !reserved_recipient[payee] && !receive_blocked[payer][payee] && !receive_blocked[RESERVE][payer]
+    completes when sender != payee && sender == operator && !is_zero[operator] && capture <= U96_MAX && ch_open[channel] && capture > settled[channel] && capture - settled[channel] <= escrow[channel] && !capture_above_voucher[channel] && voucher_ok[channel] && !transfer_forbidden[payer][payee] && !paused[TOKEN] && !reserved_recipient[payee] && !receive_blocked[payer][payee] && !receive_blocked[RESERVE][payer]
+    // captureAmount is a uint96 (AbiDecodeError); load_existing_state
+    // (ChannelNotFound); capture > cumulative (CaptureAmountInvalid). The
+    // operator and capture-range reverts are the ensures above.
+    reverts when capture > U96_MAX
+    reverts when !ch_open[channel]
+    reverts when capture_above_voucher[channel]
 {
     require capture <= U96_MAX else AbiDecodeError;
     require ch_open[channel] else ChannelNotFound;
@@ -384,6 +426,16 @@ op withdraw(sender: address, payer: address, channel: bytes32)
     ensures reserve_balance + old(escrow[channel]) == old(reserve_balance)
     ensures storage_credits[payer] == old(storage_credits[payer]) + 1 when storage_credits[payer] < U64_MAX
     ensures storage_credits[payer] == U64_MAX when storage_credits[payer] == U64_MAX
+    // Liveness (mod.rs withdraw): an existing channel, the payer calling, a
+    // close requested (nonzero stamp) and now >= requested_at +
+    // CLOSE_GRACE_PERIOD (inclusive), and the refund (deposit - settled, the
+    // escrow) movable to the payer when nonzero (the stamp is a u32). The
+    // stamp and grace reverts are the first ensures.
+    completes when ch_open[channel] && sender == payer && close_requested_at[channel] >= 1 && close_requested_at[channel] <= U32_MAX && now >= close_requested_at[channel] + CLOSE_GRACE_PERIOD && escrow[channel] == 0
+    completes when ch_open[channel] && sender == payer && close_requested_at[channel] >= 1 && close_requested_at[channel] <= U32_MAX && now >= close_requested_at[channel] + CLOSE_GRACE_PERIOD && !paused[TOKEN] && !receive_blocked[RESERVE][payer]
+    reverts when !ch_open[channel]
+    reverts when escrow[channel] >= 1 && paused[TOKEN]
+    reverts when escrow[channel] >= 1 && receive_blocked[RESERVE][payer]
 {
     require ch_open[channel] else ChannelNotFound;
     require sender == payer else NotPayer;

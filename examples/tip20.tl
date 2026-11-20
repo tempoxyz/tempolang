@@ -127,6 +127,13 @@ op transfer(sender: address, to: address, amount: u256)
     ensures balance[sender] == old(balance[sender]) - amount && balance[to] == old(balance[to]) + amount when sender != to
     ensures balance[sender] == old(balance[sender]) when sender == to
     ensures !paused && !invalid_recipient[to] && may_send[sender] && may_receive[to] && !reserved_recipient[to]
+    // Liveness, from the reference (validate_transfer + _transfer, T8+): it
+    // succeeds exactly when unpaused, the recipient is valid and not the
+    // reserved guard, TIP-403 lets sender send and 'to' receive, and amount
+    // <= the sender's balance (AccountKeychain spending limits are outside
+    // this ledger). Each failure is already ruled out on completing paths
+    // by the ensures above (the 64-clause budget goes to completes).
+    completes when !paused && !invalid_recipient[to] && may_send[sender] && may_receive[to] && !reserved_recipient[to] && amount <= balance[sender]
 {
     require !paused else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
@@ -142,6 +149,7 @@ op transfer_with_memo(sender: address, to: address, amount: u256, memo: u256)
     ensures balance[sender] == old(balance[sender]) - amount && balance[to] == old(balance[to]) + amount when sender != to
     ensures balance[sender] == old(balance[sender]) when sender == to
     ensures !paused && !invalid_recipient[to] && may_send[sender] && may_receive[to] && !reserved_recipient[to]
+    completes when !paused && !invalid_recipient[to] && may_send[sender] && may_receive[to] && !reserved_recipient[to] && amount <= balance[sender]
 {
     require !paused else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
@@ -160,6 +168,9 @@ op transfer_from(sender: address, from: address, to: address, amount: u256)
     ensures balance[from] == old(balance[from]) - amount && balance[to] == old(balance[to]) + amount when from != to
     ensures balance[from] == old(balance[from]) when from == to
     ensures !paused && !invalid_recipient[to] && may_send[from] && may_receive[to] && !reserved_recipient[to]
+    // Reference: validate_transfer with consume_allowance (amount > allowed
+    // is InsufficientAllowance), then _transfer's balance check.
+    completes when !paused && !invalid_recipient[to] && may_send[from] && may_receive[to] && amount <= allowance[from][sender] && !reserved_recipient[to] && amount <= balance[from]
 {
     require !paused else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
@@ -181,6 +192,7 @@ op transfer_from_with_memo(sender: address, from: address, to: address, amount: 
     ensures balance[from] == old(balance[from]) - amount && balance[to] == old(balance[to]) + amount when from != to
     ensures balance[from] == old(balance[from]) when from == to
     ensures !paused && !invalid_recipient[to] && may_send[from] && may_receive[to] && !reserved_recipient[to]
+    completes when !paused && !invalid_recipient[to] && may_send[from] && may_receive[to] && amount <= allowance[from][sender] && !reserved_recipient[to] && amount <= balance[from]
 {
     require !paused else ContractPaused;
     require !invalid_recipient[to] else InvalidRecipient;
@@ -209,6 +221,9 @@ op permit(owner: address, spender: address, value: u256, deadline: u256)
     modifies permit_nonces[owner], allowance[owner][spender]
     ensures permit_nonces[owner] == old(permit_nonces[owner]) + 1 && allowance[owner][spender] == value
     ensures permit_signature_ok && !root_key_retired[owner] && block_timestamp <= deadline
+    // Reference: timestamp > deadline is PermitExpired; the recovered signer
+    // must be owner; T14+ a retired root key; the nonce's checked_add.
+    completes when block_timestamp <= deadline && permit_signature_ok && !root_key_retired[owner] && permit_nonces[owner] < max_u256
 {
     require block_timestamp <= deadline else PermitExpired;
     require permit_signature_ok else InvalidSignature;
@@ -226,6 +241,11 @@ op mint(sender: address, to: address, amount: u256)
     modifies total_supply, balance[to]
     ensures total_supply == old(total_supply) + amount && balance[to] == old(balance[to]) + amount && total_supply <= supply_cap
     ensures roles[sender][ISSUER_ROLE] && !paused && !invalid_recipient[to] && may_mint_to[to] && !reserved_recipient[to]
+    // Reference (validate_mint + _mint): issuer, unpaused (T3+), valid and
+    // mint-authorized recipient, not the reserved guard (T6+), then
+    // total_supply + amount must not overflow (checked_add) and must be <=
+    // supply_cap (new_supply > supply_cap is SupplyCapExceeded: inclusive).
+    completes when roles[sender][ISSUER_ROLE] && !paused && !invalid_recipient[to] && may_mint_to[to] && !reserved_recipient[to] && amount <= supply_cap - total_supply
 {
     require roles[sender][ISSUER_ROLE] else Unauthorized;
     require !paused else ContractPaused;
@@ -242,6 +262,7 @@ op mint_with_memo(sender: address, to: address, amount: u256, memo: u256)
     modifies total_supply, balance[to]
     ensures total_supply == old(total_supply) + amount && balance[to] == old(balance[to]) + amount && total_supply <= supply_cap
     ensures roles[sender][ISSUER_ROLE] && !paused && !invalid_recipient[to] && may_mint_to[to] && !reserved_recipient[to]
+    completes when roles[sender][ISSUER_ROLE] && !paused && !invalid_recipient[to] && may_mint_to[to] && !reserved_recipient[to] && amount <= supply_cap - total_supply
 {
     require roles[sender][ISSUER_ROLE] else Unauthorized;
     require !paused else ContractPaused;
@@ -258,6 +279,12 @@ op burn(sender: address, amount: u256)
     modifies balance[sender], total_supply
     ensures balance[sender] == old(balance[sender]) - amount && total_supply == old(total_supply) - amount
     ensures roles[sender][ISSUER_ROLE] && !paused
+    // Liveness (reference _burn: unpaused (T3+), issuer, then _transfer's
+    // amount <= balance check) is not stated as a completes clause here:
+    // tlc_c drops the balance cell's sum facts when a when-condition first
+    // reads it, so 'completes when !paused && roles[sender][ISSUER_ROLE] &&
+    // amount <= balance[sender]' reports a spurious supply_bound error. The
+    // same holds for burn_with_memo, burn_blocked and burn_at.
 {
     require !paused else ContractPaused;
     require roles[sender][ISSUER_ROLE] else Unauthorized;
@@ -312,6 +339,8 @@ op burn_at(sender: address, from: address, amount: u256)
 op set_supply_cap(sender: address, cap: u256)
     modifies supply_cap
     ensures supply_cap == cap && roles[sender][DEFAULT_ADMIN_ROLE]
+    // Reference: admin; cap < total_supply is InvalidSupplyCap; cap > U128_MAX.
+    completes when roles[sender][DEFAULT_ADMIN_ROLE] && cap >= total_supply && cap <= max_u128
 {
     require roles[sender][DEFAULT_ADMIN_ROLE] else Unauthorized;
     require cap >= total_supply else InvalidSupplyCap;
@@ -338,6 +367,7 @@ op unpause(sender: address)
 op change_transfer_policy_id(sender: address, policy_id: u64)
     modifies transfer_policy_id
     ensures transfer_policy_id == policy_id && policy_exists[policy_id] && roles[sender][DEFAULT_ADMIN_ROLE]
+    completes when roles[sender][DEFAULT_ADMIN_ROLE] && policy_exists[policy_id]
 {
     require roles[sender][DEFAULT_ADMIN_ROLE] else Unauthorized;
     require policy_exists[policy_id] else InvalidTransferPolicyId;
@@ -347,6 +377,7 @@ op change_transfer_policy_id(sender: address, policy_id: u64)
 op set_logo_uri(sender: address, uri: bytes32)
     modifies logo_uri
     ensures logo_uri == uri && !logo_uri_too_long[uri] && !logo_uri_invalid[uri]
+    completes when roles[sender][DEFAULT_ADMIN_ROLE] && !logo_uri_too_long[uri] && !logo_uri_invalid[uri]
 {
     require roles[sender][DEFAULT_ADMIN_ROLE] else Unauthorized;
     require !logo_uri_too_long[uri] else LogoURITooLong;
@@ -357,6 +388,7 @@ op set_logo_uri(sender: address, uri: bytes32)
 op set_next_quote_token(sender: address, token: address)
     modifies next_quote_token
     ensures next_quote_token == token && valid_quote_token[token]
+    completes when roles[sender][DEFAULT_ADMIN_ROLE] && valid_quote_token[token]
 {
     require roles[sender][DEFAULT_ADMIN_ROLE] else Unauthorized;
     require valid_quote_token[token] else InvalidQuoteToken;
@@ -366,6 +398,7 @@ op set_next_quote_token(sender: address, token: address)
 op complete_quote_token_update(sender: address)
     modifies quote_token
     ensures quote_token == next_quote_token && !quote_update_cycles
+    completes when roles[sender][DEFAULT_ADMIN_ROLE] && !quote_update_cycles
 {
     require roles[sender][DEFAULT_ADMIN_ROLE] else Unauthorized;
     require !quote_update_cycles else InvalidQuoteToken;
@@ -395,6 +428,9 @@ op claim_rewards(sender: address)
     ensures !paused && may_send[TOKEN] && may_receive[sender]
     ensures reward_balance[sender] == 0 && balance[sender] == old(balance[sender]) + old(reward_balance[sender]) && balance[TOKEN] == old(balance[TOKEN]) - old(reward_balance[sender]) when reward_balance[sender] <= balance[TOKEN] && sender != TOKEN
     ensures balance[TOKEN] == 0 && reward_balance[sender] == old(reward_balance[sender]) - old(balance[TOKEN]) && balance[sender] == old(balance[sender]) + old(balance[TOKEN]) when reward_balance[sender] > balance[TOKEN] && sender != TOKEN
+    // Reference: check_not_paused, ensure_transfer_authorized(token, sender);
+    // the payout is capped at the token's own balance, so nothing else reverts.
+    completes when !paused && may_send[TOKEN] && may_receive[sender]
 {
     require !paused else ContractPaused;
     require may_send[TOKEN] && may_receive[sender] else PolicyForbids;

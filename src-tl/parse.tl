@@ -725,6 +725,9 @@ var pe_x: u64;
     if n_exprs == MAX_EXPRS {
         fail_m(K_LIMIT, line_at(pos), 27, pos, 0);
     }
+    if n_exprs < MAX_EXPRS {
+        e_prop[n_exprs] = prp_inop != 0;
+    }
     if prp_old {
         // Inside old() or a when condition: a scalar or cell read is of
         // the pre-state; a sum has no pre-state form yet.
@@ -1648,18 +1651,24 @@ var pc_rb: [u8; 8] = "rollback";
 // without one.
 const MAX_ENS = 64;
 const MAX_MODS = 64;
-var pc_pw: [u8; 40] = "ensures\0modifies\0when\0old\0read\0";
+var pc_pw: [u8; 56] = "ensures\0modifies\0when\0old\0read\0completes\0reverts\0";
 const PW_ENSURES = 0;
 const PW_MODIFIES = 8;
 const PW_WHEN = 17;
 const PW_OLD = 22;
 const PW_READ = 26;
+const PW_COMPLETES = 31;
+const PW_REVERTS = 41;
 var prp_ea: [u64; MAX_ENS];
 var prp_en: [u64; MAX_ENS];
 var prp_wa: [u64; MAX_ENS];
 var prp_wn: [u64; MAX_ENS];
 var prp_ts: [u64; MAX_ENS];
 var prp_line: [u64; MAX_ENS];
+// 1 for a 'completes [when P]' clause (no goals): every require on a path
+// where P held in the pre-state holds (check.tl ck_completes); 2 for a
+// 'reverts when P' clause: no path where P held completes.
+var prp_cmp: [u64; MAX_ENS];
 var prp_te: [u64; MAX_ENS];
 var prp_n: u64;
 var op_pe0: [u64; MAX_OPS];
@@ -1678,6 +1687,10 @@ var op_prd: [u64; MAX_OPS];
 // prp_osv what it was outside the old().
 var prp_ens: u64;
 var prp_old: u64;
+// 1 while parsing an op's property clauses: their expressions are marked
+// (e_prop), so code generators can skip them (gen0 ignores properties).
+var prp_inop: u64;
+var e_prop: [u8; MAX_EXPRS];
 var prp_osv: u64;
 // 1 once old() was parsed (an invariant that uses it is a step invariant).
 var prp_uold: u64;
@@ -1711,7 +1724,7 @@ fn inv_when(i: u64) -> u64 {
 
 // 1 if token t is the word at pc_pw[w..] (not reserved: a name elsewhere).
 @total fn pw_is(t: u64, w: u64) -> u64 {
-    if t >= MAX_TOKS || w >= 30 {
+    if t >= MAX_TOKS || w >= 42 {
         fail(K_LIMIT, 0);
     }
     if tk_tag[t] != T_IDENT {
@@ -1719,15 +1732,15 @@ fn inv_when(i: u64) -> u64 {
     }
     let s = tk_s[t];
     let e = tk_e[t];
-    if e < s || s > PA_SRC8 {
+    if e < s || s >= PA_SRC8 {
         return 0;
     }
     let n = e - s;
-    if n > 8 {
+    if n > 9 {
         return 0;
     }
     let i = 0;
-    while i < n fuel 8 {
+    while i < n fuel 9 {
         if src[s + i] != pc_pw[w + i] {
             return 0;
         }
@@ -1831,13 +1844,18 @@ fn op_props(nt: u64) -> u64 {
     op_pm0[o] = prp_nm;
     op_pmn[o] = NIL;
     op_prd[o] = 0;
+    prp_inop = 1;
     let fk = 0;
     while fk < MAX_TOKS fuel MAX_TOKS {
         let ct = pos;
         if ct >= MAX_TOKS {
             fail(K_LIMIT, 0);
         }
-        if pw_is(ct, PW_ENSURES) {
+        let cmp = pw_is(ct, PW_COMPLETES);
+        if pw_is(ct, PW_REVERTS) {
+            cmp = 2;
+        }
+        if pw_is(ct, PW_ENSURES) || cmp != 0 {
             pa_next();
             let c = prp_n;
             if c >= MAX_ENS {
@@ -1845,15 +1863,22 @@ fn op_props(nt: u64) -> u64 {
             }
             prp_ens = 1;
             prp_line[c] = tk_line[ct];
+            prp_cmp[c] = cmp;
             prp_ts[c] = tk_s[pos];
             let a0 = n_atoms;
-            cond();
-            if n_atoms < a0 || pos == 0 {
-                fail(K_LIMIT, 0);
+            if cmp != 0 {
+                // completes, reverts: no goal; the clause's text starts at the word
+                prp_ts[c] = tk_s[ct];
+                prp_te[c] = tk_e[ct];
+            } else {
+                cond();
+                if n_atoms < a0 || pos == 0 {
+                    fail(K_LIMIT, 0);
+                }
+                prp_te[c] = tk_e[pos - 1];
             }
             prp_ea[c] = a0;
             prp_en[c] = n_atoms - a0;
-            prp_te[c] = tk_e[pos - 1];
             prp_wa[c] = n_atoms;
             prp_wn[c] = 0;
             if pw_is(pos, PW_WHEN) {
@@ -1923,6 +1948,7 @@ fn op_props(nt: u64) -> u64 {
         }
         fk = fk + 1;
     }
+    prp_inop = 0;
     return 0;
 }
 

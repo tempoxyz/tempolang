@@ -81,6 +81,27 @@ the op, clause, alias case and path, with a counterexample like lang3's
 checked products). Revert paths leave the pre-state, so they owe only
 clauses that hold of it; `ensures ... on revert` is not needed.
 
+### `completes` and `reverts`
+
+`ensures` binds only the paths that complete, so it cannot see a call that
+reverts when the reference succeeds (a narrowed `require`), nor a call that
+completes when the reference reverts (a dropped one). Two clauses state
+when an op must succeed or fail, both read in the pre-state:
+
+```
+op mint(to: address, amount: u256)
+    completes when amount <= U64_MAX && supply + amount <= cap
+    reverts when supply + amount > cap
+{ ... }
+```
+
+`completes [when P]`: at every `require` on a path where P held, the
+require's condition is proven from the path's facts, so the op does not
+revert there (check.tl ck_completes, at each require). `reverts when P`:
+a path that completes must contradict P (checked with the ensures, at the
+path's end). Both fail as `error[completes]` with the require's line or
+the clause. Tests: tests/lang3/prop_completes*.tl, prop_reverts.tl.
+
 ### `modifies`
 
 `modifies L`: the op writes no cell outside L. L lists scalars, maps
@@ -176,10 +197,10 @@ needs a "completes when P" clause (next), and a few change only a revert
 reason, which no clause names yet. The properties cost check time: tip403
 40 s to 98 s, account_keychain 33 s to 60 s, fees 2.5 s to 10 s.
 
-gen0 must ignore properties; the gen0 regeneration check guards that. An
-`ensures` that reads a list cell (current_committee's `ids == public_keys`)
-changed gen0's output, so that clause is left out until gen0 skips
-property atoms when it classifies list cells.
+gen0 ignores properties: parse.tl marks every expression of an op's
+property clauses (e_prop), and gen0 skips them where it scans expressions
+(its list-cell rules), so current_committee states `ids == public_keys` and
+the generated code is unchanged; the gen0 regeneration check guards that.
 
 ## tl0 properties
 

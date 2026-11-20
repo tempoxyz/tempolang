@@ -541,6 +541,11 @@ op authorize_approve(account: address, limit_key: bytes32, token: address, old_a
     ensures limit_remaining[limit_key][token] == old(limit_remaining[limit_key][token]) - (new_approval - old_approval) when transaction_key != 0 && account == tx_origin && new_approval > old_approval && key_enforce[account][transaction_key] && limit_period[limit_key][token] == 0
     ensures limit_remaining[limit_key][token] == old(limit_remaining[limit_key][token]) && limit_period_end[limit_key][token] == old(limit_period_end[limit_key][token]) when transaction_key == 0
     ensures limit_remaining[limit_key][token] == old(limit_remaining[limit_key][token]) && limit_period_end[limit_key][token] == old(limit_period_end[limit_key][token]) when new_approval <= old_approval
+    // Liveness (mod.rs:verify_and_update_spending): a periodic row whose
+    // period ended resets remaining to max, then fails only if amount > max
+    // (an increase equal to the cap completes). Key active; next_end is the
+    // witness. Paths that spend nothing complete trivially.
+    completes when new_approval > old_approval && !key_revoked[account][transaction_key] && block_timestamp < key_expiry[account][transaction_key] && limit_period[limit_key][token] != 0 && block_timestamp >= limit_period_end[limit_key][token] && next_end > block_timestamp && next_end - block_timestamp <= limit_period[limit_key][token] && new_approval - old_approval <= limit_max[limit_key][token]
 {
     if transaction_key != 0 && account == tx_origin && new_approval > old_approval {
         let increase = new_approval - old_approval;

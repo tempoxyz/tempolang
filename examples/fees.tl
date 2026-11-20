@@ -175,6 +175,10 @@ op set_validator_token(sender: address, token: address, beneficiary: address)
     // validator_tokens[sender].write(token), after is_tip20 and the USD check.
     modifies validator_tokens[sender]
     ensures validator_tokens[sender] == token && is_tip20[token] && usd[token]
+    // Liveness, from the reference (set_validator_token): is_tip20, then
+    // sender == beneficiary is CannotChangeWithinBlock, then USD.
+    completes when is_tip20[token] && sender != beneficiary && usd[token]
+    reverts when sender == beneficiary
 {
     require is_tip20[token] else InvalidToken;
     require sender != beneficiary else CannotChangeWithinBlock;
@@ -188,6 +192,8 @@ op set_user_token(sender: address, token: address)
     // user_tokens[sender].write(token) (T3 skips an unchanged write: same state).
     modifies user_tokens[sender]
     ensures user_tokens[sender] == token && is_tip20[token] && usd[token]
+    // Reference: is_tip20, then USD (T3's unchanged-token skip never reverts).
+    completes when is_tip20[token] && usd[token]
 {
     require is_tip20[token] else InvalidToken;
     require usd[token] else InvalidCurrency;
@@ -203,6 +209,12 @@ op distribute_fees(validator: address, token: address)
     ensures fm_balance[token] == old(fm_balance[token]) - old(collected_fees[validator][token])
     ensures balance[token][validator] == old(balance[token][validator]) + old(collected_fees[validator][token])
     ensures may_send[token][FEE_MANAGER] && may_receive[token][validator] && !token_paused[token] && !reserved_recipient[validator] && !invalid_recipient[validator] when collected_fees[validator][token] > 0
+    // Reference: a zero balance returns Ok at once; otherwise from_address
+    // (InvalidToken), then TIP20Token::transfer from the fee manager (pause,
+    // Recipient::validate, TIP-403 sender and recipient, the reserved guard,
+    // _transfer's balance check of the fee manager).
+    completes when collected_fees[validator][token] == 0
+    completes when is_tip20[token] && !token_paused[token] && !invalid_recipient[validator] && may_send[token][FEE_MANAGER] && may_receive[token][validator] && !reserved_recipient[validator] && collected_fees[validator][token] <= fm_balance[token]
 {
     if collected_fees[validator][token] > 0 {
         require is_tip20[token] else InvalidToken;
@@ -232,6 +244,18 @@ op mint(sender: address, user_token: address, validator_token: address, pool: by
     ensures lp_supply[pool] == old(lp_supply[pool]) + lp_minted when reserve_validator[user_token][validator_token] > 0
     ensures lp_supply[pool] == old(lp_supply[pool]) + lp_minted when reserve_user[user_token][validator_token] > 0
     ensures amount > 0 && usd[user_token] && usd[validator_token] && may_send[user_token][sender] && may_receive[user_token][FEE_MANAGER] && may_receive[user_token][to] && may_receive[validator_token][to] && may_send[validator_token][sender]
+    // Liveness, from the reference (mint, T8+): distinct tokens, amount != 0,
+    // both USD TIP-20s, TIP-403 (sender, FEE_MANAGER and 'to' on the user
+    // token, 'to' on the validator token). For an empty pool, amount / 2 >
+    // MIN_LIQUIDITY (amount > 2001) and the supply's checked_add of 1000.
+    // Otherwise the denominator N * reserve_user / SCALE + reserve_validator
+    // != 0 and the quotient. Then liquidity != 0, system_transfer_from,
+    // amount <= u128, the reserve's checked_add on u128 and the LP
+    // checked_adds. That success condition is not stated as completes: with
+    // either branch's clause, tlc_c reports a spurious underflow of
+    // max_u256 - sum(reserve_validator) - token_supply (it drops facts the
+    // when-condition first read), so only the reverts clause is stated.
+    reverts when user_token == validator_token
 {
     require !is_fee_manager[sender] else FeeManagerPays;
     require user_token != validator_token else IdenticalAddresses;
@@ -296,6 +320,15 @@ op burn(sender: address, user_token: address, validator_token: address, pool: by
     ensures balance[user_token][to] == old(balance[user_token][to]) + lp_burn_user
     ensures balance[validator_token][to] == old(balance[validator_token][to]) + lp_burn_validator
     ensures usd[user_token] && usd[validator_token] && may_send[user_token][sender] && may_send[validator_token][sender] && may_receive[user_token][to] && may_receive[validator_token][to] && !reserved_recipient[to]
+    // Reference (burn, T8+): distinct tokens, liquidity != 0, both USD
+    // TIP-20s, TIP-403 sender on both, liquidity <= the sender's LP balance,
+    // the pro-rata quotients, validator amount <= u128 and <= its reserve,
+    // T1C+ the reservation still covered, the supply's checked_sub, user
+    // amount <= u128 and <= its reserve, then both transfers out of the fee
+    // manager (pause, Recipient::validate, TIP-403, reserved guard, balance).
+    completes when user_token != validator_token && liquidity > 0 && is_tip20[user_token] && usd[user_token] && is_tip20[validator_token] && usd[validator_token] && may_send[user_token][sender] && may_send[validator_token][sender] && liquidity <= lp_balance[pool][sender] && !lp_calc_fails && lp_burn_validator <= max_u128 && lp_burn_validator <= reserve_validator[user_token][validator_token] && reservation[user_token][validator_token] <= reserve_validator[user_token][validator_token] - lp_burn_validator && liquidity <= lp_supply[pool] && lp_burn_user <= max_u128 && lp_burn_user <= reserve_user[user_token][validator_token] && !token_paused[user_token] && !invalid_recipient[to] && may_send[user_token][FEE_MANAGER] && may_receive[user_token][to] && !reserved_recipient[to] && lp_burn_user <= fm_balance[user_token] && !token_paused[validator_token] && may_send[validator_token][FEE_MANAGER] && may_receive[validator_token][to] && lp_burn_validator <= fm_balance[validator_token]
+    reverts when user_token == validator_token
+    reverts when token_paused[user_token]
 {
     require user_token != validator_token else IdenticalAddresses;
     require liquidity > 0 else InvalidAmount;
@@ -347,6 +380,16 @@ op rebalance_swap(sender: address, user_token: address, validator_token: address
     ensures balance[validator_token][sender] == old(balance[validator_token][sender]) - rebalance_in when user_token != validator_token
     ensures balance[user_token][to] == old(balance[user_token][to]) + amount_out when user_token != validator_token
     ensures may_send[validator_token][sender] && may_receive[validator_token][FEE_MANAGER] && may_send[user_token][FEE_MANAGER] && may_receive[user_token][to] && !reserved_recipient[to]
+    // Reference (rebalance_swap): amount_out != 0; amount_out * N must not
+    // overflow (amount_out <= floor(max_u256 / 9985) = MAX_REBALANCE_OUT,
+    // inclusive); amount_in and amount_out fit u128; the validator reserve's
+    // checked_add on u128; amount_out <= the user reserve (checked_sub);
+    // T1C+ the new validator reserve >= the reservation; then
+    // system_transfer_from(sender) and the fee manager's transfer to 'to',
+    // whose balance check is amount_out <= its balance (inclusive).
+    // !is_fee_manager[sender] is the spec's caller contract (header).
+    completes when !is_fee_manager[sender] && amount_out > 0 && amount_out <= MAX_REBALANCE_OUT && rebalance_in <= max_u128 && amount_out <= max_u128 && reserve_validator[user_token][validator_token] <= max_u128 - rebalance_in && amount_out <= reserve_user[user_token][validator_token] && reservation[user_token][validator_token] <= reserve_validator[user_token][validator_token] + rebalance_in && is_tip20[validator_token] && !token_paused[validator_token] && may_send[validator_token][sender] && may_receive[validator_token][FEE_MANAGER] && rebalance_in <= balance[validator_token][sender] && is_tip20[user_token] && !token_paused[user_token] && !invalid_recipient[to] && may_send[user_token][FEE_MANAGER] && may_receive[user_token][to] && !reserved_recipient[to] && amount_out <= fm_balance[user_token]
+    reverts when token_paused[validator_token]
 {
     require !is_fee_manager[sender] else FeeManagerPays;
     require amount_out > 0 else InvalidAmount;
@@ -395,6 +438,19 @@ op collect_fee_pre_tx(fee_payer: address, user_token: address, validator_token: 
     ensures two_hop[user_token] && hop[user_token] == quote_token[user_token] && reservation[user_token][quote_token[user_token]] == price_out && reservation[quote_token[user_token]][validator_token] == price_out2 when skip == 0 && user_token != validator_token && reserve_validator[user_token][validator_token] < price_out
     ensures two_hop[user_token] && hop[user_token] == quote_token[user_token] && reservation[user_token][quote_token[user_token]] == price_out && reservation[quote_token[user_token]][validator_token] == price_out2 when skip == 0 && user_token != validator_token && reserve_validator[user_token][validator_token] == 0
     ensures reservation[user_token][validator_token] == old(reservation[user_token][validator_token]) && hop[user_token] == old(hop[user_token]) when skip > 0
+    // Reference (collect_fee_pre_tx, T8+): from_address, TIP-403 sender,
+    // transfer_fee_pre_tx (pause, spending limit, balance), then unless
+    // skipped plan_fee_route: the same token needs nothing; otherwise
+    // compute_amount_out's checked_mul (max_amount * 9970 overflows above
+    // MAX_FEE_IN, inclusive bound) and a pool with reserve != 0 && reserve
+    // >= its output (has_enough_reserve_validator_token, inclusive): direct,
+    // else (T5+) both legs through a usable quote token.
+    // !is_fee_manager[fee_payer] is the spec's caller contract (header).
+    completes when !is_fee_manager[fee_payer] && is_tip20[user_token] && may_send[user_token][fee_payer] && !token_paused[user_token] && !spending_limit_exceeded[fee_payer][user_token] && max_amount <= balance[user_token][fee_payer] && skip != 0
+    completes when !is_fee_manager[fee_payer] && is_tip20[user_token] && may_send[user_token][fee_payer] && !token_paused[user_token] && !spending_limit_exceeded[fee_payer][user_token] && max_amount <= balance[user_token][fee_payer] && user_token == validator_token
+    completes when !is_fee_manager[fee_payer] && is_tip20[user_token] && may_send[user_token][fee_payer] && !token_paused[user_token] && !spending_limit_exceeded[fee_payer][user_token] && max_amount <= balance[user_token][fee_payer] && max_amount <= MAX_FEE_IN && reserve_validator[user_token][validator_token] > 0 && reserve_validator[user_token][validator_token] >= price_out
+    completes when !is_fee_manager[fee_payer] && is_tip20[user_token] && may_send[user_token][fee_payer] && !token_paused[user_token] && !spending_limit_exceeded[fee_payer][user_token] && max_amount <= balance[user_token][fee_payer] && max_amount <= MAX_FEE_IN && !no_hop[user_token][validator_token] && reserve_validator[user_token][quote_token[user_token]] > 0 && reserve_validator[user_token][quote_token[user_token]] >= price_out && reserve_validator[quote_token[user_token]][validator_token] > 0 && reserve_validator[quote_token[user_token]][validator_token] >= price_out2
+    reverts when skip == 0 && user_token != validator_token && max_amount > MAX_FEE_IN
 {
     require !is_fee_manager[fee_payer] else FeeManagerPays;
     require is_tip20[user_token] else InvalidToken;
@@ -441,6 +497,17 @@ op collect_fee_post_tx(fee_payer: address, fee_token: address, validator_token: 
     ensures collected_fees[beneficiary][validator_token] == old(collected_fees[beneficiary][validator_token]) + price_out && reserve_user[fee_token][validator_token] == old(reserve_user[fee_token][validator_token]) + actual_spending && reserve_validator[fee_token][validator_token] == old(reserve_validator[fee_token][validator_token]) - price_out when fee_token != validator_token && !two_hop[fee_token]
     ensures collected_fees[beneficiary][validator_token] == old(collected_fees[beneficiary][validator_token]) + price_out2 when fee_token != validator_token && two_hop[fee_token]
     ensures reserve_user[fee_token][hop[fee_token]] == old(reserve_user[fee_token][hop[fee_token]]) + actual_spending && reserve_validator[fee_token][hop[fee_token]] == old(reserve_validator[fee_token][hop[fee_token]]) - price_out && reserve_user[hop[fee_token]][validator_token] == old(reserve_user[hop[fee_token]][validator_token]) + price_out && reserve_validator[hop[fee_token]][validator_token] == old(reserve_validator[hop[fee_token]][validator_token]) - price_out2 when fee_token != validator_token && two_hop[fee_token] && hop[fee_token] != fee_token
+    // Reference (collect_fee_post_tx): from_address(fee_token) first
+    // (InvalidToken), the refund out of the fee manager's balance, then per
+    // hop execute_fee_swap (out <= the validator reserve, amounts fit u128,
+    // the user reserve's checked_add on u128); actual_spending <= MAX_FEE_IN
+    // is compute_amount_out's checked_mul. The FeeAccounting checks are the
+    // handler's contract (refund + actual <= the escrow). That success
+    // condition (per route) is not stated as completes: with any route's
+    // clause, tlc_c reports a spurious overflow of collected_fees += ... (it
+    // drops facts the when-condition first read), so only the reverts
+    // clause is stated.
+    reverts when !is_tip20[fee_token]
 {
     require refund_amount <= fee_escrow[fee_token][fee_payer] else FeeAccounting;
     require actual_spending <= fee_escrow[fee_token][fee_payer] - refund_amount else FeeAccounting;

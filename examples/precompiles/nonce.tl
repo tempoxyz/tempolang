@@ -95,6 +95,11 @@ op increment_nonce(account: address, nonce_key: bytes32)
     // Key 0 is the protocol nonce, kept in the account: the precompile never
     // writes it (InvalidNonceKey), so no completed increment touches key 0.
     ensures nonces[account][nonce_key] == old(nonces[account][nonce_key]) when nonce_key == 0
+    // Liveness (mod.rs increment_nonce): key 0 is InvalidNonceKey, and the
+    // u64 checked_add(1) fails only at u64::MAX (NonceOverflow; the ensures
+    // above already rule that out on a completing path).
+    completes when nonce_key != 0 && nonces[account][nonce_key] < U64_MAX
+    reverts when nonce_key == 0
 {
     require nonce_key != 0 else InvalidNonceKey;
     require nonces[account][nonce_key] < U64_MAX else NonceOverflow;
@@ -128,6 +133,18 @@ op check_and_mark_expiring_nonce(hash: bytes32, valid_before: u256, idx: u64)
     // (the slot it names, ring[ptr], is keyed by a state cell, not a
     // parameter, so a clause cannot name it).
     ensures read(expiring_nonce_seen[hash]) && read(expiring_nonce_ring_ptr)
+    // Liveness (mod.rs check_and_mark_expiring_nonce): valid_before in
+    // (now, now + max_expiry_secs] (300 s, 30 s before T11), the hash not
+    // live (seen <= now), and the ring slot at the pointer (idx, WITNESS)
+    // empty or holding an expired hash. The window and replay reverts are
+    // the ensures above. SetFull (an evicted hash still live) is not stated:
+    // a reverts clause is checked at the path's end, and its key
+    // expiring_nonce_ring[idx] is then read after the ring's write
+    // (error[limit]).
+    completes when !pre_t11 && valid_before > block_timestamp && valid_before - block_timestamp <= MAX_EXPIRY_SECS && expiring_nonce_seen[hash] <= block_timestamp && idx == expiring_nonce_ring_ptr && expiring_nonce_ring[expiring_nonce_ring_ptr] == 0
+    completes when !pre_t11 && valid_before > block_timestamp && valid_before - block_timestamp <= MAX_EXPIRY_SECS && expiring_nonce_seen[hash] <= block_timestamp && idx == expiring_nonce_ring_ptr && expiring_nonce_seen[expiring_nonce_ring[idx]] <= block_timestamp
+    completes when pre_t11 && valid_before > block_timestamp && valid_before - block_timestamp <= PRE_T11_MAX_EXPIRY_SECS && expiring_nonce_seen[hash] <= block_timestamp && idx == expiring_nonce_ring_ptr && expiring_nonce_ring[expiring_nonce_ring_ptr] == 0
+    completes when pre_t11 && valid_before > block_timestamp && valid_before - block_timestamp <= PRE_T11_MAX_EXPIRY_SECS && expiring_nonce_seen[hash] <= block_timestamp && idx == expiring_nonce_ring_ptr && expiring_nonce_seen[expiring_nonce_ring[idx]] <= block_timestamp
 {
     require valid_before > block_timestamp else InvalidExpiringNonceExpiry;
     if pre_t11 {
@@ -164,6 +181,9 @@ op get_nonce(account: address, nonce_key: bytes32)
     ensures read(nonces[account][nonce_key])
     // Key 0 is not served (ProtocolNonceNotSupported): nothing is returned.
     ensures nonce_out == old(nonce_out) when nonce_key == 0
+    // Liveness (mod.rs get_nonce): key 0 is ProtocolNonceNotSupported.
+    completes when nonce_key != 0
+    reverts when nonce_key == 0
 {
     require nonce_key != 0 else ProtocolNonceNotSupported;
     nonce_out = nonces[account][nonce_key];

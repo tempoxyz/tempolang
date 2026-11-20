@@ -154,6 +154,8 @@ invariant pubkey_once[k: bytes32]: pubkey_index[k] >= 1 when old(pubkey_index[k]
 op initialize(new_owner: address)
     modifies owner, is_init, cfg
     ensures owner == new_owner && is_init && cfg[V1_COUNT] == 0 && cfg[SKIPPED] == 0
+    // Liveness (mod.rs:initialize, genesis): no checks.
+    completes
 {
     owner = new_owner;
     is_init = true;
@@ -175,6 +177,11 @@ op add_validator(sender: address, validator: address, public_key: bytes32, ingre
     ensures is_init && owner == sender
     ensures 0 == 1 when public_key == 0
     ensures 0 == 1 when validator == 0
+    // Liveness (mod.rs:add_validator): require_init, require_owner,
+    // require_new_pubkey, require_new_address, validate_endpoints,
+    // require_unique_ingress, verify_validator_signature, then validators.push
+    // (fails at u32::MAX entries, storage/types/vec.rs).
+    completes when is_init && owner == sender && validator != 0 && !addr_active[validator] && public_key != 0 && pubkey_index[public_key] == 0 && endpoint_error[ingress] == 0 && ingress_holder[ingress] == 0 && signature_error[public_key] == 0 && validator_count < 4294967295
 {
     require is_init else NotInitialized;
     require owner == sender else Unauthorized;
@@ -209,6 +216,8 @@ op transfer_ownership(sender: address, new_owner: address)
     modifies owner
     ensures owner == new_owner && old(owner) == sender && is_init
     ensures 0 == 1 when new_owner == 0
+    // Liveness (mod.rs:transfer_ownership): newOwner != 0, require_init, require_owner.
+    completes when new_owner != 0 && is_init && owner == sender
 {
     require new_owner != 0 else InvalidOwner;
     require is_init else NotInitialized;
@@ -220,6 +229,8 @@ op set_network_identity_rotation_epoch(sender: address, epoch: u64)
     modifies cfg
     ensures cfg[NEXT_EPOCH] == epoch && cfg[V1_COUNT] == old(cfg[V1_COUNT]) && cfg[SKIPPED] == old(cfg[SKIPPED])
     ensures owner == sender && is_init
+    // Liveness: require_init, require_owner.
+    completes when is_init && owner == sender
 {
     require is_init else NotInitialized;
     require owner == sender else Unauthorized;
@@ -241,6 +252,12 @@ op deactivate_validator(sender: address, idx: u64, validator: address, moved: u6
     ensures ingress_holder[v_ingress[idx]] == 0
     ensures v_active_idx[moved] == old(v_active_idx[idx]) when v_active_idx[idx] != active_count
     ensures owner == sender when sender != validator
+    // Liveness (mod.rs:deactivate_validator): get_active_validator (idx in
+    // range, not deactivated), then the validator itself or the owner (no
+    // require_init in the reference). WITNESS atoms: validator is idx's
+    // address, moved holds the last active slot.
+    completes when idx < validator_count && v_live[idx] >= 1 && addr_index[validator] == idx + 1 && v_active_idx[moved] == active_count && sender == validator
+    completes when idx < validator_count && v_live[idx] >= 1 && addr_index[validator] == idx + 1 && v_active_idx[moved] == active_count && owner == sender
 {
     require idx < validator_count else ValidatorNotFound;
     require v_live[idx] >= 1 else ValidatorAlreadyDeactivated;
@@ -282,6 +299,12 @@ op rotate_validator(sender: address, idx: u64, public_key: bytes32, ingress: byt
     ensures old(pubkey_index[public_key]) == 0 && old(ingress_holder[ingress]) == 0
     ensures owner == sender when sender != validator
     ensures 0 == 1 when public_key == 0
+    // Liveness (mod.rs:rotate_validator): get_active_validator,
+    // require_init, require_owner_or_validator (WITNESS: validator is idx's
+    // address), require_new_pubkey, validate_endpoints,
+    // require_unique_ingress, the signature, then the snapshot push.
+    completes when idx < validator_count && v_live[idx] >= 1 && is_init && addr_index[validator] == idx + 1 && sender == validator && public_key != 0 && pubkey_index[public_key] == 0 && endpoint_error[ingress] == 0 && ingress_holder[ingress] == 0 && signature_error[public_key] == 0 && validator_count < 4294967295
+    completes when idx < validator_count && v_live[idx] >= 1 && is_init && addr_index[validator] == idx + 1 && owner == sender && public_key != 0 && pubkey_index[public_key] == 0 && endpoint_error[ingress] == 0 && ingress_holder[ingress] == 0 && signature_error[public_key] == 0 && validator_count < 4294967295
 {
     require idx < validator_count else ValidatorNotFound;
     require v_live[idx] >= 1 else ValidatorAlreadyDeactivated;
@@ -316,6 +339,10 @@ op set_fee_recipient(sender: address, idx: u64, fee: bytes32, validator: address
     modifies v_fee[idx]
     ensures v_fee[idx] == fee && idx < validator_count && v_live[idx] >= 1 && is_init
     ensures owner == sender when sender != validator
+    // Liveness (mod.rs:set_fee_recipient): get_active_validator, require_init,
+    // require_owner_or_validator (WITNESS: validator is idx's address).
+    completes when idx < validator_count && v_live[idx] >= 1 && is_init && addr_index[validator] == idx + 1 && sender == validator
+    completes when idx < validator_count && v_live[idx] >= 1 && is_init && addr_index[validator] == idx + 1 && owner == sender
 {
     require idx < validator_count else ValidatorNotFound;
     require v_live[idx] >= 1 else ValidatorAlreadyDeactivated;
@@ -335,6 +362,10 @@ op set_ip_addresses(sender: address, idx: u64, ingress: bytes32, egress: bytes32
     ensures v_ingress[idx] == ingress && old(ingress_holder[ingress]) == 0 when ingress_holder[ingress] != idx + 1
     ensures idx < validator_count && v_live[idx] >= 1 && is_init
     ensures owner == sender when sender != validator
+    // Liveness (mod.rs:set_ip_addresses): as set_fee_recipient, then
+    // validate_endpoints passes and the new ingress is free.
+    completes when idx < validator_count && v_live[idx] >= 1 && is_init && addr_index[validator] == idx + 1 && sender == validator && endpoint_error[ingress] == 0 && ingress_holder[ingress] == 0
+    completes when idx < validator_count && v_live[idx] >= 1 && is_init && addr_index[validator] == idx + 1 && owner == sender && endpoint_error[ingress] == 0 && ingress_holder[ingress] == 0
 {
     require idx < validator_count else ValidatorNotFound;
     require v_live[idx] >= 1 else ValidatorAlreadyDeactivated;
@@ -365,6 +396,10 @@ op transfer_validator_ownership(sender: address, idx: u64, new_address: address,
     ensures idx < validator_count && v_live[idx] >= 1 && is_init
     ensures owner == sender when sender != validator
     ensures 0 == 1 when new_address == 0
+    // Liveness (mod.rs:transfer_validator_ownership): as set_fee_recipient,
+    // then require_new_address (nonzero, not an active validator's).
+    completes when idx < validator_count && v_live[idx] >= 1 && is_init && addr_index[validator] == idx + 1 && sender == validator && new_address != 0 && !addr_active[new_address]
+    completes when idx < validator_count && v_live[idx] >= 1 && is_init && addr_index[validator] == idx + 1 && owner == sender && new_address != 0 && !addr_active[new_address]
 {
     require idx < validator_count else ValidatorNotFound;
     require v_live[idx] >= 1 else ValidatorAlreadyDeactivated;
@@ -503,6 +538,16 @@ op initialize_if_migrated(sender: address)
     ensures cfg[SKIPPED] == old(cfg[SKIPPED])
     ensures cfg[V1_COUNT] == v1_config[V1_COUNT] when owner == 0
     ensures cfg[V1_COUNT] == old(cfg[V1_COUNT]) when owner != 0
+    // Liveness (mod.rs:initialize_if_migrated): require_migration_owner (not
+    // init; owner 0: V1's count nonzero and sender V1's owner, else the owner),
+    // then V1's count nonzero and validator_count + skipped >= it (inclusive).
+    // migration_skipped_count is a u32 (the bound below).
+    completes when !is_init && owner == 0 && v1_config[V1_COUNT] >= 1 && v1_is_owner[sender] >= 1 && cfg[SKIPPED] <= 4294967295 && validator_count + cfg[SKIPPED] >= v1_config[V1_COUNT]
+    completes when !is_init && owner != 0 && owner == sender && cfg[V1_COUNT] >= 1 && cfg[SKIPPED] <= 4294967295 && validator_count + cfg[SKIPPED] >= cfg[V1_COUNT]
+    reverts when owner == 0 && v1_config[V1_COUNT] == 0
+    reverts when owner == 0 && cfg[SKIPPED] <= 4294967295 && validator_count + cfg[SKIPPED] < v1_config[V1_COUNT]
+    reverts when owner != 0 && cfg[V1_COUNT] == 0
+    reverts when owner != 0 && cfg[SKIPPED] <= 4294967295 && validator_count + cfg[SKIPPED] < cfg[V1_COUNT]
 {
     require !is_init else AlreadyInitialized;
     if owner == 0 {

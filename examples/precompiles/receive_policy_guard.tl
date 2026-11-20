@@ -86,6 +86,21 @@ op store_blocked(key: bytes32, amount: u256, reason: u256, kind: u256)
     ensures nonce == old(nonce) + 1 && old(nonce) < U64_MAX when nonce >= FIRST_NONCE
     ensures old(balances[key]) == 0 && balances[key] == amount
     ensures escrowed == old(escrowed) + amount
+    // Liveness (mod.rs store_blocked, next_receipt_nonce): a valid reason
+    // (TOKEN_FILTER or RECEIVE_POLICY) and kind, and a nonce max(nonce, 1)
+    // below u64::MAX (checked_add) store the receipt. The key is the receipt
+    // built with that nonce, fresh (WITNESS). The amount is funds the token
+    // already moved to the guard, so the guard's balance plus it fits
+    // (amount <= max_u256 - escrowed; the u128 supply cap bounds both, but
+    // stating that as two comparisons puts the clause over the checker's 8).
+    completes when nonce == 0 && key == receipt_key[FIRST_NONCE] && balances[key] == 0 && reason >= REASON_MIN && reason <= REASON_MAX && kind <= KIND_MAX && amount <= max_u256 - escrowed
+    completes when nonce >= FIRST_NONCE && nonce < U64_MAX && key == receipt_key[nonce] && balances[key] == 0 && reason >= REASON_MIN && reason <= REASON_MAX && kind <= KIND_MAX && amount <= max_u256 - escrowed
+    // BlockedReason NONE or out of range, InboundKind __Invalid: InvalidReceipt.
+    reverts when reason < REASON_MIN
+    reverts when reason > REASON_MAX
+    reverts when kind > KIND_MAX
+    // nonce is a u64: checked_add(1) of u64::MAX fails (UnderOverflow).
+    reverts when nonce >= U64_MAX
 {
     require reason >= REASON_MIN && reason <= REASON_MAX && kind <= KIND_MAX else InvalidReceipt;
     if nonce < FIRST_NONCE {
@@ -115,6 +130,22 @@ op claim(sender: address, to: address, key: bytes32)
     ensures !token_paused && !virtual_destination_invalid[to] && !destination_invalid[to] && !release_forbidden[to] && !spending_limit_exceeded
     ensures old(balances[key]) >= 1 && balances[key] == 0
     ensures escrowed + old(balances[key]) == old(escrowed)
+    // Liveness (mod.rs claim, resolve_receipt, release_blocked_funds): a
+    // destination other than the guard, a decodable receipt with a resolvable
+    // recipient, the recovery authority calling, a live receipt, and the
+    // token's release checks passing.
+    completes when to != RECEIVE_POLICY_GUARD_ADDRESS && !receipt_invalid && !receiver_invalid && is_recovery_authority[sender] && balances[key] >= 1 && !token_paused && !virtual_destination_invalid[to] && !destination_invalid[to] && !release_forbidden[to] && !spending_limit_exceeded
+    reverts when to == RECEIVE_POLICY_GUARD_ADDRESS
+    reverts when receipt_invalid
+    reverts when receiver_invalid
+    reverts when !is_recovery_authority[sender]
+    // amount.is_zero(): an unknown or already claimed receipt.
+    reverts when balances[key] == 0
+    reverts when token_paused
+    reverts when virtual_destination_invalid[to]
+    reverts when destination_invalid[to]
+    reverts when release_forbidden[to]
+    reverts when spending_limit_exceeded
 {
     require to != RECEIVE_POLICY_GUARD_ADDRESS else InvalidClaimAddress;
     require !receipt_invalid else InvalidReceipt;
@@ -141,6 +172,17 @@ op burn_blocked_receipt(sender: address, key: bytes32)
     ensures may_burn_blocked[sender] && !owner_may_send
     ensures old(balances[key]) >= 1 && balances[key] == 0
     ensures escrowed + old(balances[key]) == old(escrowed)
+    // Liveness (mod.rs burn_blocked_receipt, TIP20Token::burn_blocked with
+    // check_protected false): a decodable receipt with a resolvable
+    // recipient, a live receipt, an unpaused token, a BURN_BLOCKED_ROLE
+    // caller and a policy subject that may not send.
+    completes when !receipt_invalid && !receiver_invalid && balances[key] >= 1 && !token_paused && may_burn_blocked[sender] && !owner_may_send
+    reverts when receipt_invalid
+    reverts when receiver_invalid
+    reverts when balances[key] == 0
+    reverts when token_paused
+    reverts when !may_burn_blocked[sender]
+    reverts when owner_may_send
 {
     require !receipt_invalid else InvalidReceipt;
     require !receiver_invalid else InvalidClaimAddress;
@@ -161,6 +203,9 @@ state balance_out: u256;
 op balance_of(key: bytes32)
     modifies balance_out
     ensures balance_out == balances[key] && read(balances[key])
+    // ClaimReceiptV1::try_from is its only check.
+    completes when !receipt_invalid
+    reverts when receipt_invalid
 {
     require !receipt_invalid else InvalidReceipt;
     balance_out = balances[key];

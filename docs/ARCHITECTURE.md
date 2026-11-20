@@ -362,6 +362,11 @@ With lang3:
   Tests: `tests/lang3/prop_*.tl`; specs state them on nonce.tl's ops and
   tip403's admin ops and is_authorized_as; bugrevs `counter_read_670` and
   `recipient_read_674` (tests/bugrev) put those gas bugs back.
+- `completes [when P]` and `reverts when P` (docs/PROPERTIES.md): on a path
+  where P held in the pre-state, every `require` holds (ck_completes, at each
+  require), or no path completes (checked with the ensures); `error[completes]`.
+  The specs state the reference's success and failure conditions with them.
+  parse.tl marks property expressions (e_prop) and gen0 skips them.
 - Step invariants: `invariant N: C [when P]` with `old()` (or a `when`)
   holds across every op (inv_kind 3 scalar, 4 keyed: checked at each
   completing path, keyed ones at every key the op writes; never at genesis

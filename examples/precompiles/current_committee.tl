@@ -29,7 +29,7 @@ guard system_only: sender == 0 before epoch, ids;
 op set_committee_members(sender: address, new_epoch: u64, public_keys: bytes32)
     modifies epoch, ids
     ensures sender == 0
-    ensures epoch == new_epoch
+    ensures epoch == new_epoch && ids == public_keys
 {
     require sender == 0 else Unauthorized;
     epoch = new_epoch;

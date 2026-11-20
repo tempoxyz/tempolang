@@ -57,6 +57,9 @@ guard owner_only: sender == owner before owner, next_zone_id, zone_config;
 op transfer_ownership(sender: address, new_owner: address)
     modifies owner
     ensures old(owner) == sender && owner == new_owner
+    // Liveness (mod.rs:transfer_ownership): the owner's call never reverts.
+    completes when sender == owner
+    reverts when sender != owner
 {
     require sender == owner else NotOwner;
     owner = new_owner;
@@ -77,6 +80,17 @@ op create_zone(sender: address, token: address, config: bytes32)
     ensures is_tip20[token] && transfer_policy_set[token] && !metadata_too_long[token]
     ensures !closed_loop_invalid[config] && !admin_zero[config] && !sequencer_set_invalid[config]
     ensures next_zone_id == old(next_zone_id) + 1
+    // Liveness (mod.rs:create_zone): every check of the reference, one reverts
+    // clause each; the u32 counter's checked_add(1) fails only at u32::MAX.
+    completes when sender == owner && is_tip20[token] && transfer_policy_set[token] && !closed_loop_invalid[config] && !admin_zero[config] && !sequencer_set_invalid[config] && !metadata_too_long[token] && next_zone_id < 4294967295
+    reverts when sender != owner
+    reverts when !is_tip20[token]
+    reverts when !transfer_policy_set[token]
+    reverts when closed_loop_invalid[config]
+    reverts when admin_zero[config]
+    reverts when sequencer_set_invalid[config]
+    reverts when metadata_too_long[token]
+    reverts when next_zone_id >= 4294967295
 {
     require sender == owner else NotOwner;
     require is_tip20[token] else InvalidToken;

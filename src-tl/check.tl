@@ -82,10 +82,14 @@ const DK_COST = 9;
 // clause (inv: the state it does not list) fails on a path.
 const DK_ENSURES = 10;
 const DK_MODIFIES = 11;
+// An op's 'completes [when P]' clause (inv: the clause): a require on a
+// path where P held may fail; or its 'reverts when P': a path where P held
+// completes.
+const DK_COMPLETES = 12;
 
-var ck_names: [u8; 160] = "underflowoverflowinvariantguardconservationrequire_after_effectgenesislimitthenelsestats diag division_by_zerocostensuresmodifies";
-var ck_no: [u64; 16];
-var ck_nl: [u64; 16];
+var ck_names: [u8; 160] = "underflowoverflowinvariantguardconservationrequire_after_effectgenesislimitthenelsestats diag division_by_zerocostensuresmodifiescompletes";
+var ck_no: [u64; 17];
+var ck_nl: [u64; 17];
 
 var ck_lw: [u64; CK_WORDS];
 @capacity(CK_TEND, drop) var ck_tsp: u64;
@@ -123,6 +127,12 @@ var ck_nlost: u64;
 var c_atk: [u64; 1152];
 var c_atx: [u64; 1152];
 @range(CK_MAX_FACTS) var c_nfacts: [u64; CK_DEPTHS];
+// 1 for a fact a property clause assumed (its when, a step invariant's
+// pre-state): ck_restore drops those and keeps the facts that define the
+// atoms and entries a clause read first (their bounds), which stay
+// registered. ck_asm is 1 while such an assumption is added.
+var c_fas: [u8; 4608];
+var ck_asm: u64;
 var c_patom: [u64; 216];
 var c_satom: [u64; 576];
 // The atom of sum(m)'s pre-state value for each map m an invariant sums,
@@ -260,9 +270,10 @@ var st_obl: u64;
     ck_nl[13] = 4;
     ck_nl[14] = 7;
     ck_nl[15] = 8;
+    ck_nl[16] = 9;
     let i = 0;
     let o = 0;
-    while i < 16 fuel 16 {
+    while i < 17 fuel 17 {
         ck_no[i] = o;
         o = wadd(o, ck_nl[i]);
         i = i + 1;
@@ -280,7 +291,7 @@ var st_obl: u64;
 
 @total fn ck_word(n: u64) -> u64 {
     let i = 0;
-    if n >= 16 {
+    if n >= 17 {
         fail(K_LIMIT, 0);
     }
     let len = ck_nl[n];
@@ -1065,7 +1076,7 @@ fn ck_fail(kind: u64, inv: u64, d: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         put_name(st_s[inv], st_e[inv]);
-    } else if kind == DK_ENSURES {
+    } else if kind == DK_ENSURES || kind == DK_COMPLETES {
         if inv >= MAX_ENS {
             fail(K_LIMIT, 0);
         }
@@ -1257,6 +1268,7 @@ fn add_fact(d: u64, f: u64) -> u64 {
         return ck_limit(d);
     }
     l_copy(fact(d, n), f);
+    c_fas[d * CK_MAX_FACTS + n] = ck_asm != 0;
     c_nfacts[d] = n + 1;
     return 0;
 }
@@ -3570,6 +3582,11 @@ fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         l_copy(fact(d, i - de), fact(d, i));
+        let fi = d * CK_MAX_FACTS + i;
+        if fi >= 4608 || fi < de {
+            fail(K_LIMIT, 0);
+        }
+        c_fas[fi - de] = c_fas[fi];
         i = i + 1;
     }
     c_nfacts[d] = n - de;
@@ -3703,6 +3720,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     i = 0;
     while i < c_nfacts[d] && i < CK_MAX_FACTS fuel CK_MAX_FACTS {
         l_copy(fact(e, i), fact(d, i));
+        c_fas[e * CK_MAX_FACTS + i] = c_fas[d * CK_MAX_FACTS + i];
         i = i + 1;
     }
     i = 0;
@@ -4127,6 +4145,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                 if c_eff[d] && op_rollback(ck_op) == 0 {
                     return ck_fail(DK_RAE, NIL, d);
                 }
+                if ck_completes(d, s) {
+                    return 1;
+                }
                 if s >= MAX_STMTS {
                     fail(K_LIMIT, 0);
                 }
@@ -4367,23 +4388,35 @@ fn assume_when(d: u64, a: u64, n: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
-    if eval_cond(d, a, n) {
-        return 1;
-    }
-    if c_sfalse[d] {
-        return 2;
-    }
-    let i = 0;
-    while i < c_ncmp[d] && i < CK_MAX_CMPS fuel CK_MAX_CMPS {
-        if d >= 144 / 8 {
-            fail(K_LIMIT, 0);
-        }
-        if assume_c(d, d, i, c_cop[d * 8 + i]) {
+    // one atom at a time (a conjunction): any number of comparisons
+    let k = a;
+    let ke = ck_add(a, n);
+    while k < ke && k < MAX_ATOMS fuel MAX_ATOMS {
+        if eval_cond(d, k, 1) {
             return 1;
         }
-        i = i + 1;
+        if c_sfalse[d] {
+            return 2;
+        }
+        let i = 0;
+        while i < c_ncmp[d] && i < CK_MAX_CMPS fuel CK_MAX_CMPS {
+            if d >= 144 / 8 {
+                fail(K_LIMIT, 0);
+            }
+            ck_asm = 1;
+            let ar = assume_c(d, d, i, c_cop[d * 8 + i]);
+            ck_asm = 0;
+            if ar {
+                return 1;
+            }
+            i = i + 1;
+        }
+        if c_dead[d] {
+            return 2;
+        }
+        k = k + 1;
     }
-    if c_dead[d] || ck_infeasible(d) || ck_ne_broken(d) {
+    if ck_infeasible(d) || ck_ne_broken(d) {
         return 2;
     }
     return 0;
@@ -4393,6 +4426,22 @@ fn assume_when(d: u64, a: u64, n: u64) -> u64 {
 // completes): its goals, under its when condition read in the pre-state.
 // Each goal is proven with the ones before it assumed (as a guard's).
 fn ck_ensures(d: u64) -> u64 {
+    return ck_clauses(d, 0, NIL);
+}
+
+// Every 'completes [when P]' clause of the op at require s of Ctx d: on a
+// path where P held in the pre-state the require's condition holds, so the
+// op does not revert there.
+fn ck_completes(d: u64, s: u64) -> u64 {
+    return ck_clauses(d, 1, s);
+}
+
+// The op's ensures clauses (cmp 0: their goals, on the post-state of a path
+// that completes; a reverts clause there fails unless the path contradicts
+// its when) or completes clauses (cmp 1: require s's condition, at that
+// require), each under its when condition read in the pre-state; each goal
+// is proven with the ones before it assumed (as a guard's).
+fn ck_clauses(d: u64, cmp: u64, s: u64) -> u64 {
     if ck_op >= MAX_OPS || d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -4404,42 +4453,63 @@ fn ck_ensures(d: u64) -> u64 {
         if c >= MAX_ENS {
             fail(K_LIMIT, 0);
         }
-        let n0 = c_nfacts[d];
-        let nne = c_nne[d];
-        let nnn = c_nnn[d];
-        let dead = c_dead[d];
-        let skip = 0;
-        if prp_wn[c] != 0 {
-            // a when condition this path contradicts: nothing owed
-            skip = assume_when(d, prp_wa[c], prp_wn[c]);
-            if skip == 1 {
-                return 1;
-            }
-        }
-        if !skip {
-            if eval_cond(d, prp_ea[c], prp_en[c]) {
-                return 1;
-            }
-            let holds = !c_sfalse[d];
-            let i = 0;
-            while i < c_ncmp[d] && i < CK_MAX_CMPS && holds fuel CK_MAX_CMPS {
-                let l = d * CK_PER + CK_CM + 2 * i;
-                if d >= 144 / 8 {
-                    fail(K_LIMIT, 0);
-                }
-                let h = implied(d, c_cop[d * 8 + i], l, l + 1);
-                if h == 2 {
+        let pk = prp_cmp[c];
+        if pk == cmp || (cmp == 0 && pk == 2) {
+            let n0 = c_nfacts[d];
+            let nne = c_nne[d];
+            let nnn = c_nnn[d];
+            let dead = c_dead[d];
+            let skip = 0;
+            if prp_wn[c] != 0 {
+                // a when condition this path contradicts: nothing owed
+                skip = assume_when(d, prp_wa[c], prp_wn[c]);
+                if skip == 1 {
                     return 1;
                 }
-                holds = h;
-                i = i + 1;
             }
-            if !holds {
-                ck_line = prp_line[c];
-                return ck_fail(DK_ENSURES, c, d);
+            if !skip {
+                let ga = prp_ea[c];
+                let gn = prp_en[c];
+                let kind = DK_ENSURES;
+                let line = prp_line[c];
+                if cmp {
+                    if s >= MAX_STMTS {
+                        fail(K_LIMIT, 0);
+                    }
+                    ga = s_a[s];
+                    gn = s_b[s];
+                    kind = DK_COMPLETES;
+                    line = s_line[s];
+                }
+                if pk == 2 {
+                    // reverts when P: this path completes although P held
+                    ck_line = line;
+                    return ck_fail(DK_COMPLETES, c, d);
+                }
+                if eval_cond(d, ga, gn) {
+                    return 1;
+                }
+                let holds = !c_sfalse[d];
+                let i = 0;
+                while i < c_ncmp[d] && i < CK_MAX_CMPS && holds fuel CK_MAX_CMPS {
+                    let l = d * CK_PER + CK_CM + 2 * i;
+                    if d >= 144 / 8 {
+                        fail(K_LIMIT, 0);
+                    }
+                    let h = implied(d, c_cop[d * 8 + i], l, l + 1);
+                    if h == 2 {
+                        return 1;
+                    }
+                    holds = h;
+                    i = i + 1;
+                }
+                if !holds {
+                    ck_line = line;
+                    return ck_fail(kind, c, d);
+                }
             }
+            ck_restore(d, n0, nne, nnn, dead);
         }
-        ck_restore(d, n0, nne, nnn, dead);
         j = j + 1;
     }
     return 0;
@@ -5216,7 +5286,9 @@ fn kstep_atoms(d: u64, inv: u64, r: u64, a: u64, ke: u64, post: u64) -> u64 {
                 if post {
                     res = prove_inv_cmp(d, inv, a_x[k], l, rr);
                 } else {
+                    ck_asm = 1;
                     res = assume_cmp(d, a_x[k], l, rr);
+                    ck_asm = 0;
                 }
             }
             ck_pop();
@@ -5236,8 +5308,25 @@ fn kstep_atoms(d: u64, inv: u64, r: u64, a: u64, ke: u64, post: u64) -> u64 {
     if d >= CK_DEPTHS || nne > CK_MAX_NE || nnn > CK_MAX_NN {
         fail(K_LIMIT, 0);
     }
-    if c_nfacts[d] > n0 {
-        drop_facts(d, n0, c_nfacts[d]);
+    // keep the facts past n0 that define atoms and entries read since
+    let n = c_nfacts[d];
+    let w = n0;
+    let i = n0;
+    while i < n && i < CK_MAX_FACTS fuel CK_MAX_FACTS {
+        if w >= CK_MAX_FACTS {
+            fail(K_LIMIT, 0);
+        }
+        if c_fas[d * CK_MAX_FACTS + i] == 0 {
+            if w != i {
+                l_copy(fact(d, w), fact(d, i));
+                c_fas[d * CK_MAX_FACTS + w] = 0;
+            }
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    if w < n {
+        c_nfacts[d] = w;
     }
     c_nne[d] = nne;
     c_nnn[d] = nnn;
