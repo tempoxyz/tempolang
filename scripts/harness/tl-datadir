@@ -22,7 +22,8 @@
 # exists and v0 when D/tempolang-v0/STORE_FORMAT does. init and
 # init-from-binary-dump on a new datadir create v1 (V1_DEFAULT: the datadir
 # tool runs on the disk engine src-tl/store/eng.tl); TL_DATADIR_V1=0 selects
-# v0 instead. store-format
+# v0 instead. init-from-binary-dump's v1 import sizes the engine's page pool
+# from TL_DATADIR_RAM_MIB (default 8192 MiB). store-format
 # prints the format of D's backend with --datadir D, else the one a new
 # datadir gets: 1 (v0) or 2 (v1).
 #
@@ -294,7 +295,7 @@ v1_dump() {
   d=$(v1)
   same_genesis_or_die
   mkdir -p "$d"
-  out=$(genesis_lines "$CHAIN" | tool import "$d/state.kv" "$dump")
+  out=$(genesis_lines "$CHAIN" | tool import "$d/state.kv" "$dump" "${TL_DATADIR_RAM_MIB:-8192}")
   echo "$out"
   [ -f "$d/FORMAT" ] || v1_finish_init
   l=$(echo "$out" | grep '^import ' | head -1)

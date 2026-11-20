@@ -104,7 +104,11 @@ fn main() -> u64 {
         if dt_arg(3, bufaddr(dt_p2)) == 0 {
             dt_die();
         }
-        return dd_cmd_import(st, bufaddr(dt_p2));
+        let ram = 0;
+        if dt_arg(4, bufaddr(dt_p3)) != 0 {
+            ram = dt_num(bufaddr(dt_p3));
+        }
+        return dd_cmd_import(st, bufaddr(dt_p2), ram);
     }
     if c == 2 {
         let na = 0;

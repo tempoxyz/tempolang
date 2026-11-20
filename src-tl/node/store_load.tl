@@ -41,7 +41,7 @@
 
 const SB_CODE_CAP = 16777216;
 // the engine kv page pool while loading: the walk is sequential
-const SB_STORE_RAM_MIB = 256;
+const SB_STORE_RAM_MIB = 1024;
 const SB_KB = 256;
 const SB_E_STORE = 13;
 const SB_E_CODE = 14;
