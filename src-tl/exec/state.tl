@@ -97,17 +97,17 @@ fn sx_init() -> u64 {
         return 0;
     }
     sx_inited = 1;
-    sx_addr = ex_alloc(32 * SX_MAXA);
-    sx_bal = ex_alloc(32 * SX_MAXA);
-    sx_ahash = ex_alloc(8 * (SX_AMASK + 1));
-    sx_sto = ex_alloc(SX_SE * SX_MAXS);
-    sx_shash = ex_alloc(8 * (SX_SMASK + 1));
-    sx_ts = ex_alloc(SX_TE * SX_MAXT);
-    sx_thash = ex_alloc(8 * (SX_TMASK + 1));
-    jr_w = ex_alloc(32 * SX_JMAX);
-    sx_heap = ex_alloc(SX_HEAP);
+    sx_addr = rt_alloc(32 * SX_MAXA);
+    sx_bal = rt_alloc(32 * SX_MAXA);
+    sx_ahash = rt_alloc(8 * (SX_AMASK + 1));
+    sx_sto = rt_alloc(SX_SE * SX_MAXS);
+    sx_shash = rt_alloc(8 * (SX_SMASK + 1));
+    sx_ts = rt_alloc(SX_TE * SX_MAXT);
+    sx_thash = rt_alloc(8 * (SX_TMASK + 1));
+    jr_w = rt_alloc(32 * SX_JMAX);
+    sx_heap = rt_alloc(SX_HEAP);
     sx_htop = 0;
-    sx_zero = ex_alloc(32);
+    sx_zero = rt_alloc(32);
     return 0;
 }
 
@@ -115,12 +115,12 @@ fn sx_dl_on() -> u64 {
     if sx_lists == 1 {
         return 0;
     }
-    sx_dla = ex_alloc(8 * SX_MAXA);
-    sx_dlam = ex_alloc(8 * SX_MAXA);
-    sx_dle = ex_alloc(8 * SX_MAXS);
-    sx_dlem = ex_alloc(8 * SX_MAXS);
-    sx_nl = ex_alloc(8 * SX_MAXA);
-    sx_nlm = ex_alloc(8 * SX_MAXA);
+    sx_dla = rt_alloc(8 * SX_MAXA);
+    sx_dlam = rt_alloc(8 * SX_MAXA);
+    sx_dle = rt_alloc(8 * SX_MAXS);
+    sx_dlem = rt_alloc(8 * SX_MAXS);
+    sx_nl = rt_alloc(8 * SX_MAXA);
+    sx_nlm = rt_alloc(8 * SX_MAXA);
     sx_dser = 1;
     sx_nser = 1;
     sx_dln = 0;
@@ -582,12 +582,12 @@ var sx_rs_cnt: u64;      // 1024 words
     return i;
 }
 
-@trusted("sx_addr is 0 or sx_init's ex_alloc(32 * SX_MAXA) (its only assignment); halts on 0") @span(return, 32 * SX_MAXA) fn sx_addrp() -> u64 {
+@trusted("sx_addr is 0 or sx_init's rt_alloc(32 * SX_MAXA) (its only assignment); halts on 0") @span(return, 32 * SX_MAXA) fn sx_addrp() -> u64 {
     if sx_addr == 0 { rt_fatal(99); return 0; }
     return sx_addr;
 }
 
-@trusted("sx_bal is 0 or sx_init's ex_alloc(32 * SX_MAXA) (its only assignment); halts on 0") @span(return, 32 * SX_MAXA) fn sx_balp() -> u64 {
+@trusted("sx_bal is 0 or sx_init's rt_alloc(32 * SX_MAXA) (its only assignment); halts on 0") @span(return, 32 * SX_MAXA) fn sx_balp() -> u64 {
     if sx_bal == 0 { rt_fatal(99); return 0; }
     return sx_bal;
 }

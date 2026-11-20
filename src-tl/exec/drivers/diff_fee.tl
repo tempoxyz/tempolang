@@ -20,8 +20,8 @@ fn df_init() -> u64 {
     if df_env != 0 {
         return 0;
     }
-    df_env = ex_alloc(DF_ENV);
-    df_b = ex_alloc(64);
+    df_env = rt_alloc(DF_ENV);
+    df_b = rt_alloc(64);
     return 0;
 }
 
@@ -127,7 +127,7 @@ fn dp_fee_before() -> u64 {
 
 fn df_resolve(maxw: u64) -> u64 {
     df_hd_fr0();
-    let to = ex_alloc(32);
+    let to = rt_alloc(32);
     let hasto = w_is_zero(dp_txw + 32 * TX_IS_CREATE);
     if hasto {
         df_addr20(to, dp_txw + 32 * TX_TO);
@@ -214,7 +214,7 @@ fn dp_fee_dump_logs() -> u64 {
     if dp_fee_logs() == 0 {
         return 0;
     }
-    let f = ex_alloc(124);
+    let f = rt_alloc(124);
     df_hd_fee_fields(f);
     put_s('l', 'o', 'g', ' ');
     dp_log_hex(f, 20);

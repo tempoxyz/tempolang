@@ -48,6 +48,7 @@
 
 const ED_M26 = 67108863;
 const ED_M21 = 2097151;
+const ED_M36 = 68719476735;
 const ED_ONES = 18446744073709551615;
 
 // Field slots.
@@ -74,14 +75,21 @@ const ED_PS = 92;
 const ED_BT = 128;
 const ED_NSLOT = 1160;
 
-var edf: [u64; 11600];
+// Every stored limb is carried: below 2^26 + 2 (limb 9 below 2^21), so the
+// range 2^27 bounds the field ops' products; sums before their carry go
+// through edt.
+@range(134217727) var edf: [u64; 11600];
+// ct_ed_add / ct_ed_sub's limbs before the carry: below 2R + 2^28 < 2^29.
+@range(536870911) var edt: [u64; 10];
 var edl: [u64; 16];
 var edlb: [u8; 32];
 // ct-public: setup flag
 var ed_ready: u64;
 var ed_in: [u8; 40];
 var ed_out: [u8; 32];
-var edsc_w: [u64; 32];
+// 16-bit limbs, or ct_ed_sc_muladd's column sums: at most
+// 16 (2^16 - 1)^2 + 2^16 < 2^36 before its carry.
+@range(137438953471) var edsc_w: [u64; 32];
 var edsc_r: [u64; 16];
 var edsc_d: [u64; 16];
 var edsc_out: [u8; 32];
@@ -92,32 +100,44 @@ var ed_rb: [u8; 32];
 var ed_pf: [u8; 32];
 var ed_pk: [u8; 32];
 var ed_rr: [u8; 32];
-// ct-public: namespace on
-var ed_ns_on: u64;
-// ct-public: namespace address
-var ed_ns_addr: u64;
-// ct-public: namespace length
-var ed_ns_len: u64;
 
 // ---- field ----
 
-// Carries a's limbs (any values below 2^62) back to 26 bits, limb 9 to 21
-// bits with 2^255 = 19.
+// Carries the limbs in edt (below 2^29) into slot a: 26 bits, limb 9 21
+// bits with 2^255 = 19, limb 1 at most 2^26. Limbs 0 and 1 stay in locals
+// until the fold of limb 9's carry.
 // ct-public: a
 fn ct_ed_carry(a: u64) -> u64 {
-    let c = 0;
-    let i = 0;
-    while i < 9 fuel 9 {
-        let t = edf[a * 10 + i] + c;
-        c = t >> 26;
-        edf[a * 10 + i] = t & ED_M26;
+    let t = edt[0];
+    let l0 = t & ED_M26;
+    let c = t >> 26;
+    let t1 = edt[1] + c;
+    let l1 = t1 & ED_M26;
+    c = t1 >> 26;
+    let i = 2;
+    while i < 9 fuel 7 {
+        let ti = edt[i] + c;
+        c = ti >> 26;
+        edf[a * 10 + i] = ti & ED_M26;
         i = i + 1;
     }
-    let t9 = edf[a * 10 + 9] + c;
+    let t9 = edt[9] + c;
     edf[a * 10 + 9] = t9 & ED_M21;
-    let t0 = edf[a * 10] + 19 * (t9 >> 21);
+    let t0 = l0 + 19 * (t9 >> 21);
     edf[a * 10] = t0 & ED_M26;
-    edf[a * 10 + 1] = edf[a * 10 + 1] + (t0 >> 26);
+    edf[a * 10 + 1] = l1 + (t0 >> 26);
+    return 0;
+}
+
+// Carries slot a in place (ct_ed_carry of its own limbs).
+// ct-public: a
+fn ct_ed_recarry(a: u64) -> u64 {
+    let i = 0;
+    while i < 10 fuel 10 {
+        edt[i] = edf[a * 10 + i];
+        i = i + 1;
+    }
+    ct_ed_carry(a);
     return 0;
 }
 
@@ -125,23 +145,24 @@ fn ct_ed_carry(a: u64) -> u64 {
 fn ct_ed_add(d: u64, a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 10 fuel 10 {
-        edf[d * 10 + i] = edf[a * 10 + i] + edf[b * 10 + i];
+        edt[i] = edf[a * 10 + i] + edf[b * 10 + i];
         i = i + 1;
     }
     ct_ed_carry(d);
     return 0;
 }
 
-// d = a + 4p - b (b carried, so each limb of 4p covers b's).
+// d = a + 4p - b (b carried, so each limb of 4p covers b's; limb 9 of a
+// carried value is below 2^21, so its mask is the identity).
 // ct-public: d a b
 fn ct_ed_sub(d: u64, a: u64, b: u64) -> u64 {
-    edf[d * 10] = edf[a * 10] + 268435380 - edf[b * 10];
+    edt[0] = edf[a * 10] + 268435380 - edf[b * 10];
     let i = 1;
     while i < 9 fuel 8 {
-        edf[d * 10 + i] = edf[a * 10 + i] + 268435452 - edf[b * 10 + i];
+        edt[i] = edf[a * 10 + i] + 268435452 - edf[b * 10 + i];
         i = i + 1;
     }
-    edf[d * 10 + 9] = edf[a * 10 + 9] + 8388604 - edf[b * 10 + 9];
+    edt[9] = edf[a * 10 + 9] + 8388604 - (edf[b * 10 + 9] & ED_M21);
     ct_ed_carry(d);
     return 0;
 }
@@ -540,8 +561,8 @@ fn ct_ed_pow22523(d: u64, z: u64) -> u64 {
 // Reduces a to its canonical value < p in place (limbs exactly 26/21 bits).
 // ct-public: a
 fn ct_ed_freeze(a: u64) -> u64 {
-    ct_ed_carry(a);
-    ct_ed_carry(a);
+    ct_ed_recarry(a);
+    ct_ed_recarry(a);
     let c = (edf[a * 10] + 19) >> 26;
     let i = 1;
     while i < 9 fuel 8 {
@@ -549,10 +570,11 @@ fn ct_ed_freeze(a: u64) -> u64 {
         i = i + 1;
     }
     let q = (edf[a * 10 + 9] + c) >> 21;
-    edf[a * 10] = edf[a * 10] + 19 * q;
-    c = 0;
-    i = 0;
-    while i < 9 fuel 9 {
+    let t0 = edf[a * 10] + 19 * q;
+    c = t0 >> 26;
+    edf[a * 10] = t0 & ED_M26;
+    i = 1;
+    while i < 9 fuel 8 {
         let t = edf[a * 10 + i] + c;
         c = t >> 26;
         edf[a * 10 + i] = t & ED_M26;
@@ -922,10 +944,11 @@ fn ct_ed_sc_muladd() -> u64 {
         let k = ed_kb[2 * i] | (ed_kb[2 * i + 1] << 8);
         let j = 0;
         while j < 16 fuel 16 {
-            edsc_w[i + j] = edsc_w[i + j] + k * (ed_ab[2 * j] | (ed_ab[2 * j + 1] << 8));
+            // the partial column sum is below 2^36: the mask is the identity
+            edsc_w[i + j] = (edsc_w[i + j] & ED_M36) + k * (ed_ab[2 * j] | (ed_ab[2 * j + 1] << 8));
             j = j + 1;
         }
-        edsc_w[i] = edsc_w[i] + (ed_rb[2 * i] | (ed_rb[2 * i + 1] << 8));
+        edsc_w[i] = (edsc_w[i] & ED_M36) + (ed_rb[2 * i] | (ed_rb[2 * i + 1] << 8));
         i = i + 1;
     }
     let c = 0;
@@ -933,7 +956,8 @@ fn ct_ed_sc_muladd() -> u64 {
     while i < 32 fuel 32 {
         let t = edsc_w[i] + c;
         edsc_w[i] = t & 65535;
-        c = t >> 16;
+        // t < 2^37 + 2^22, so c < 2^22: the mask is the identity
+        c = (t >> 16) & 4194303;
         i = i + 1;
     }
     ct_ed_sc_reduce();
@@ -959,18 +983,22 @@ fn ed_hash_buf32(which: u64) -> u64 {
     return 0;
 }
 
-// The signed payload: msg, or union_unique(ns, msg) when ed_ns_on.
+// The signed payload: msg, or union_unique(ns, msg) when on.
 // ct-entry
-// ct-public: msg n
-fn ed_hash_msg(msg: u64, n: u64) -> u64 {
-    if ed_ns_on != 0 {
-        let v = ed_ns_len;
-        while v >= 128 fuel 10 {
+// ct-public: on ns nslen msg n
+@span(ns, nslen, msg, n) @pre(nslen <= 1099511627776 && n <= 1099511627776)
+fn ed_hash_msg(on: u64, ns: u64, nslen: u64, msg: u64, n: u64) -> u64 {
+    if on != 0 {
+        // varint(nslen): at most 6 bytes for nslen <= 2^40
+        let v = nslen;
+        let t = 0;
+        while t < 10 && v >= 128 fuel 10 {
             sha512_byte((v & 127) | 128);
             v = v >> 7;
+            t = t + 1;
         }
-        sha512_byte(v);
-        sha512_update(ed_ns_addr, ed_ns_len);
+        sha512_byte(v & 127);
+        sha512_update(ns, nslen);
     }
     sha512_update(msg, n);
     return 0;
@@ -982,6 +1010,7 @@ fn ed_hash_msg(msg: u64, n: u64) -> u64 {
 // the public key encoding.
 // ct-entry
 // ct-public: sk
+@span(sk, 32)
 fn ed_expand(sk: u64) -> u64 {
     // ct-trusted: builds the public base-point tables
     ed_setup();
@@ -1016,6 +1045,7 @@ fn ed_expand(sk: u64) -> u64 {
 
 // ct-entry
 // ct-public: sk out
+@span(sk, 32, out, 32)
 fn ed25519_pubkey(sk: u64, out: u64) -> u64 {
     ed_expand(sk);
     let i = 0;
@@ -1039,12 +1069,13 @@ fn ct_ed_take_r() -> u64 {
 }
 
 // ct-entry
-// ct-public: sk msg n out
-fn ed_sign_core(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
+// ct-public: sk on ns nslen msg n out
+@span(sk, 32, ns, nslen, msg, n, out, 64) @pre(nslen <= 1099511627776 && n <= 1099511627776)
+fn ed_sign_core(sk: u64, on: u64, ns: u64, nslen: u64, msg: u64, n: u64, out: u64) -> u64 {
     ed_expand(sk);
     sha512_init();
     ed_hash_buf32(2);
-    ed_hash_msg(msg, n);
+    ed_hash_msg(on, ns, nslen, msg, n);
     sha512_final();
     ct_ed_take_r();
     ct_ed_smul_base();
@@ -1057,7 +1088,7 @@ fn ed_sign_core(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
     sha512_init();
     ed_hash_buf32(0);
     ed_hash_buf32(1);
-    ed_hash_msg(msg, n);
+    ed_hash_msg(on, ns, nslen, msg, n);
     sha512_final();
     ct_ed_sc_hash();
     i = 0;
@@ -1077,24 +1108,22 @@ fn ed_sign_core(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
 
 // ct-entry
 // ct-public: sk msg n out
+@span(sk, 32, msg, n, out, 64) @pre(n <= 1099511627776)
 fn ed25519_sign(sk: u64, msg: u64, n: u64, out: u64) -> u64 {
-    ed_ns_on = 0;
-    return ed_sign_core(sk, msg, n, out);
+    return ed_sign_core(sk, 0, msg, 0, msg, n, out);
 }
 
 // ct-entry
 // ct-public: sk ns nslen msg n out
+@span(sk, 32, ns, nslen, msg, n, out, 64) @pre(nslen <= 1099511627776 && n <= 1099511627776)
 fn ed25519_sign_ns(sk: u64, ns: u64, nslen: u64, msg: u64, n: u64, out: u64) -> u64 {
-    ed_ns_on = 1;
-    ed_ns_addr = ns;
-    ed_ns_len = nslen;
-    ed_sign_core(sk, msg, n, out);
-    ed_ns_on = 0;
+    ed_sign_core(sk, 1, ns, nslen, msg, n, out);
     return 0;
 }
 
 // Decodes the 32 bytes at arena address a into point slot pt the way dalek
 // does (see the header); 1 on success, 0 when y has no x. Public data.
+@span(a, 32)
 fn ed_decode(pt: u64, a: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
@@ -1135,18 +1164,21 @@ fn ed_decode(pt: u64, a: u64) -> u64 {
     return 1;
 }
 
-fn ed_verify_core(pk: u64, msg: u64, n: u64, sig: u64) -> u64 {
+@span(pk, 32, ns, nslen, msg, n, sig, 64) @pre(nslen <= 1099511627776 && n <= 1099511627776)
+fn ed_verify_core(pk: u64, on: u64, ns: u64, nslen: u64, msg: u64, n: u64, sig: u64) -> u64 {
     ed_setup();
-    // s < l, compared from the top byte.
-    let j = 32;
+    // s < l, compared from the top byte: the first byte that differs.
+    let t = 0;
     let lt = 0;
-    while j > 0 fuel 32 {
-        j = j - 1;
+    let done = 0;
+    while t < 32 fuel 32 {
+        let j = 31 - t;
         let sb = load8(sig + 32 + j);
-        if sb != edlb[j] {
+        if done == 0 && sb != edlb[j] {
             lt = sb < edlb[j];
-            j = 0;
+            done = 1;
         }
+        t = t + 1;
     }
     if lt == 0 {
         return 2;
@@ -1167,7 +1199,7 @@ fn ed_verify_core(pk: u64, msg: u64, n: u64, sig: u64) -> u64 {
     sha512_init();
     ed_hash_buf32(0);
     ed_hash_buf32(1);
-    ed_hash_msg(msg, n);
+    ed_hash_msg(on, ns, nslen, msg, n);
     sha512_final();
     ct_ed_sc_hash();
     // Q = [s]B + [k](-A), joint double-and-add (public data).
@@ -1201,17 +1233,12 @@ fn ed_verify_core(pk: u64, msg: u64, n: u64, sig: u64) -> u64 {
     return 2;
 }
 
+@span(pk, 32, msg, n, sig, 64) @pre(n <= 1099511627776)
 fn ed25519_verify(pk: u64, msg: u64, n: u64, sig: u64) -> u64 {
-    ed_ns_on = 0;
-    return ed_verify_core(pk, msg, n, sig);
+    return ed_verify_core(pk, 0, msg, 0, msg, n, sig);
 }
 
+@span(pk, 32, ns, nslen, msg, n, sig, 64) @pre(nslen <= 1099511627776 && n <= 1099511627776)
 fn ed25519_verify_ns(pk: u64, ns: u64, nslen: u64, msg: u64, n: u64, sig: u64) -> u64 {
-    ed_ns_on = 1;
-    ed_ns_addr = ns;
-    ed_ns_len = nslen;
-    let r = ed_verify_core(pk, msg, n, sig);
-    ed_ns_on = 0;
-    return r;
+    return ed_verify_core(pk, 1, ns, nslen, msg, n, sig);
 }
-@legacy;

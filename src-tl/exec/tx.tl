@@ -38,12 +38,8 @@ var tz_vonly: u64;
 
 const TZ_TOP = 140737488355328;   // 2^47: every arena block lies below it
 
-@trusted("arena_alloc halts when the arena is full") @span(return, n) fn tz_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}
-
 // Authorization j's six words (chain, address, nonce, y, r, s).
-@trusted("tz_auth is 0 or tz_init's tz_alloc(32 * 6 * TZ_MAXAUTH) (its only assignment), so for j < TZ_MAXAUTH the 192 bytes at tz_auth + 192 * j lie inside; halts on 0") @pre(j < TZ_MAXAUTH) @span(return, 192) fn tz_authj(j: u64) -> u64 {
+@trusted("tz_auth is 0 or tz_init's rt_alloc(32 * 6 * TZ_MAXAUTH) (its only assignment), so for j < TZ_MAXAUTH the 192 bytes at tz_auth + 192 * j lie inside; halts on 0") @pre(j < TZ_MAXAUTH) @span(return, 192) fn tz_authj(j: u64) -> u64 {
     if tz_auth == 0 { rt_fatal(99); return 0; }
     return tz_auth + 192 * j;
 }
@@ -55,13 +51,13 @@ fn tz_init() -> u64 {
     tz_inited = 1;
     sx_init();
     ev_init();
-    let w = tz_alloc(32 * TX_N);
-    let d = tz_alloc(TZ_DATACAP);
-    let al = tz_alloc(32 * TZ_MAXAL);
-    let ks = tz_alloc(32 * TZ_MAXKEYS);
-    let t = tz_alloc(32 * 16);
-    let au = tz_alloc(32 * 6 * TZ_MAXAUTH);
-    let ab = tz_alloc(128);
+    let w = rt_alloc(32 * TX_N);
+    let d = rt_alloc(TZ_DATACAP);
+    let al = rt_alloc(32 * TZ_MAXAL);
+    let ks = rt_alloc(32 * TZ_MAXKEYS);
+    let t = rt_alloc(32 * 16);
+    let au = rt_alloc(32 * 6 * TZ_MAXAUTH);
+    let ab = rt_alloc(128);
     if w >= TZ_TOP { rt_fatal(99); return 0; }
     if d >= TZ_TOP { rt_fatal(99); return 0; }
     if al >= TZ_TOP { rt_fatal(99); return 0; }

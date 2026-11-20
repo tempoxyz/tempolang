@@ -297,73 +297,6 @@ fn v2_load_str(s32: u64, dst: u64) -> u64 {
     return NP_OK;
 }
 
-// store_bytes_like(p[0..l]) at s32; init = 1: LayoutCtx::INIT (no tail
-// cleanup), 0: FULL (T5+ reads the old head and zeroes a longer old tail).
-fn v2_store_str(s32: u64, p: u64, l: u64, init: u64) -> u64 {
-    let v = v2_w(11);
-    let ds = v2_w(12);
-    let ck = v2_w(13);
-    let r = NP_OK;
-    let nch = 0;
-    if l > 31 {
-        nch = (l + 31) / 32;
-    }
-    if init == 0 && gas_tempo >= Fork.T5 {
-        r = np_sload(v2_a, s32, v);
-        if r != NP_OK {
-            return r;
-        }
-        if (load8(v + 31) & 1) != 0 {
-            let pl = vc_long_len(v);
-            if pl == 0xffffffffffffffff || pl > VC_STRCAP {
-                return np_uns(143);             // unreachable: as in v2_load_str
-            }
-            let pch = (pl + 31) / 32;
-            if pch > nch {
-                keccak256(s32, 32, ds);
-                hd_zero(v, 32);
-                let j = nch;
-                while j < pch fuel VC_NCH {
-                    vc_slot(ck, ds, j);
-                    r = np_sstore(v2_a, ck, v);
-                    if r != NP_OK {
-                        return r;
-                    }
-                    j = j + 1;
-                }
-            }
-        }
-    }
-    hd_zero(v, 32);
-    if l <= 31 {
-        hd_copy(v, p, l);
-        store8(v + 31, l * 2);
-        return np_sstore(v2_a, s32, v);
-    }
-    hd_put64be(v + 24, l * 2 + 1);
-    r = np_sstore(v2_a, s32, v);
-    if r != NP_OK {
-        return r;
-    }
-    keccak256(s32, 32, ds);
-    let i = 0;
-    while i < nch fuel VC_NCH {
-        vc_slot(ck, ds, i);
-        hd_zero(v, 32);
-        let c = l - i * 32;
-        if c > 32 {
-            c = 32;
-        }
-        hd_copy(v, p + i * 32, c);
-        r = np_sstore(v2_a, ck, v);
-        if r != NP_OK {
-            return r;
-        }
-        i = i + 1;
-    }
-    return NP_OK;
-}
-
 // ---- records ---------------------------------------------------------------
 
 // validators[i].read() into the v2_* record.
@@ -443,12 +376,12 @@ fn v2_rec_store(i: u64, init: u64) -> u64 {
         return r;
     }
     vc_slot(s, b, 2);
-    r = v2_store_str(s, v2_in, v2_inl, init);
+    r = np_store_str(v2_a, s, v2_in, v2_inl, 1 - init);
     if r != NP_OK {
         return r;
     }
     vc_slot(s, b, 3);
-    r = v2_store_str(s, v2_eg, v2_egl, init);
+    r = np_store_str(v2_a, s, v2_eg, v2_egl, 1 - init);
     if r != NP_OK {
         return r;
     }

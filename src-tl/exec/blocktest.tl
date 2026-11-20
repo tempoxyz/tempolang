@@ -399,8 +399,8 @@ fn bt_inside(s: u64, l: u64, b: u64, bl: u64) -> u64 {
 }
 
 // A name's buffer for j_name_add: n bytes (and 8 more, as allocated before).
-@trusted("bz_arena_alloc(n + 8) is a span of n + 8 bytes, so its first n are one; arena_alloc halts when the arena is full") @span(return, n) fn bt_name_alloc(n: u64) -> u64 {
-    return bz_arena_alloc(n + 8);
+@trusted("rt_alloc(n + 8) is a span of n + 8 bytes, so its first n are one; arena_alloc halts when the arena is full") @span(return, n) fn bt_name_alloc(n: u64) -> u64 {
+    return rt_alloc(n + 8);
 }
 
 fn bt_names_init() -> u64 {
@@ -2026,29 +2026,29 @@ fn bt_main() -> u64 {
     st_names_init();
     bt_names_init();
     st_t0 = w_new();
-    let a_hbuf = bz_arena_alloc(64);
+    let a_hbuf = rt_alloc(64);
     if a_hbuf >= BT_TOP { rt_fatal(99); return 0; }
     st_hbuf = a_hbuf;
     // Arena and mmap addresses lie below BT_TOP (both halt on failure).
-    let a_w = bz_arena_alloc(32 * 32);
+    let a_w = rt_alloc(32 * 32);
     if a_w >= BT_TOP { rt_fatal(99); return 0; }
     bt_w = a_w;
-    let a_b = bz_arena_alloc(4096);
+    let a_b = rt_alloc(4096);
     if a_b >= BT_TOP { rt_fatal(99); return 0; }
     bt_b = a_b;
-    let a_head = bz_arena_alloc(H_SIZE);
+    let a_head = rt_alloc(H_SIZE);
     if a_head >= BT_TOP { rt_fatal(99); return 0; }
     bt_head = a_head;
-    let a_cur = bz_arena_alloc(H_SIZE);
+    let a_cur = rt_alloc(H_SIZE);
     if a_cur >= BT_TOP { rt_fatal(99); return 0; }
     bt_cur = a_cur;
-    let a_ring = bz_arena_alloc(256 * 32);
+    let a_ring = rt_alloc(256 * 32);
     if a_ring >= BT_TOP { rt_fatal(99); return 0; }
     bt_ring = a_ring;
-    let a_bloom = bz_arena_alloc(256);
+    let a_bloom = rt_alloc(256);
     if a_bloom >= BT_TOP { rt_fatal(99); return 0; }
     bt_bloom = a_bloom;
-    let a_tbloom = bz_arena_alloc(256);
+    let a_tbloom = rt_alloc(256);
     if a_tbloom >= BT_TOP { rt_fatal(99); return 0; }
     bt_tbloom = a_tbloom;
     let a_sbuf = rt_mmap(BT_SBUF);
@@ -2097,10 +2097,10 @@ fn bt_main() -> u64 {
     let a_mbuf = rt_mmap(BT_MBUFB);
     if a_mbuf >= BT_TOP { rt_fatal(99); return 0; }
     bt_mbuf = a_mbuf;
-    let a_mbase = bz_arena_alloc(H_SIZE);
+    let a_mbase = rt_alloc(H_SIZE);
     if a_mbase >= BT_TOP { rt_fatal(99); return 0; }
     bt_mbase = a_mbase;
-    let a_mzero = bz_arena_alloc(64);
+    let a_mzero = rt_alloc(64);
     if a_mzero >= BT_TOP { rt_fatal(99); return 0; }
     bt_mzero = a_mzero;
     bt_zero(bt_mzerop(), 64);
@@ -2510,6 +2510,3 @@ fn bt_mutants() -> u64 {
     return sha256_to(src, n, dst);
 }
 
-@trusted("arena_alloc halts when the arena is full") @span(return, n) fn bz_arena_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}

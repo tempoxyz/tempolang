@@ -38,6 +38,8 @@
 //                     hint-less mmap, trapping past its end), so
 //                     @range(140737488355328) holds an arena pointer
 //     @effect(name) @grant(name)  effect capabilities (90), in effects.tl
+//     @after(A)       every call comes after A on every path (132, 134),
+//                     in after.tl
 //     @roots          a dispatcher (an RPC method switch, a block pipeline
 //                     driver): every function it calls directly is a root,
 //                     and a root must carry @bound(N) or be @roots itself
@@ -134,7 +136,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 128] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots ";
+var sf_words: [u8; 128] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after ";
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).
@@ -463,6 +465,7 @@ fn sf_attrs() -> u64 {
     sf_ppre = 0;
     ef_pc = 0;
     ef_pg = 0;
+    af_pp = 0;
     sf_psl = 0;
     sf_proot = 0;
     cy_pn = 0;
@@ -607,6 +610,8 @@ fn sf_attrs() -> u64 {
             tp = sf_match(tp) + 1;
         } else if w == 12 || w == 13 {
             ef_attr(w - 12);
+        } else if w == 20 {
+            af_attr();
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -630,13 +635,13 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || sf_proot != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || sf_proot != 0 {
                 tp = j;
                 t0_fail(60);
             }
         }
         // @slots alone may also come before a const (tl0c/own.tl).
-        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0;
+        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0;
         if !(sf_tk(j) == TK_IDENT && sf_tv(j) == want) && !(lone && sf_iskw(j, S_CONST)) {
             tp = j;
             t0_fail(60);
@@ -679,6 +684,7 @@ fn sf_attrs() -> u64 {
     sf_pon = 0;
     sf_ptr = 0;
     ef_attr_fn(name);
+    af_attr_fn(name);
     sf_root[name] = sf_proot;
     sf_proot = 0;
     sf_pa = 0;
@@ -6024,6 +6030,7 @@ fn sf_check() -> u64 {
     rg_scan_addr();
     rg_gspans();
     ef_check();
+    af_check();
     cy_check();
     sf_once_reach();
     sf_once_assigns();
@@ -6599,6 +6606,7 @@ fn sf_report() -> u64 {
     sf_putn(35, sf_ndrop);
     sf_putw(24);
     ef_report();
+    af_report();
     sf_roots_report();
     cy_report();
     flush();

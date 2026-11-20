@@ -275,7 +275,6 @@ fn cj_py_build() -> u64 {
 }
 
 // 2: both generated; 1: Poly1305 only (no AVX-512).
-@trusted("start-up selection: x86_jit.tl's CPUID probe xjk_have, chacha20poly1305.tl's cp_jinit and the two JIT builds")
 fn cp_use_jit() -> u64 {
     cp_jit_py = cj_py_build();
     cp_jit_cc = 0;

@@ -37,6 +37,8 @@
 #     drops each table's last partial leaf page, 6 a layer view reads
 #     through the layers' deletes (a stage_end over the layer below ignores
 #     its deletes), 7 a layer view ignores del_account wipe markers
+#   eng_open_bench: reopens that file twice to the same root and refuses a
+#   missing one (the storage scorecard's eng.tl startup).
 #   eng_bench: a 50k-entry bulk import into a real file (filedisk +
 #     eng_file.tl: lock, reopen, root vs from-scratch)
 # Usage: sh tests/store/eng_dst.sh [BLOCKS] [SEEDS] [SCENARIOS]
@@ -53,6 +55,7 @@ S=src-tl/store
 BASE="src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/state_root.tl $S/lines.tl $S/kv_rng.tl"
 "$TLC" build0 $BASE $S/simdisk.tl $S/kv.tl $S/trie_db.tl $S/eng.tl $S/eng_layers.tl $S/eng_sim.tl $S/drivers/eng_dst.tl -o "$T/eng_dst" >/dev/null || { echo "eng_dst build FAILED"; exit 1; }
 "$TLC" build0 $BASE $S/filedisk.tl $S/kv.tl $S/trie_db.tl $S/eng.tl $S/eng_layers.tl $S/eng_file.tl $S/drivers/eng_bench.tl -o "$T/eng_bench" >/dev/null || { echo "eng_bench build FAILED"; exit 1; }
+"$TLC" build0 $BASE $S/filedisk.tl $S/kv.tl $S/trie_db.tl $S/eng.tl $S/eng_layers.tl $S/eng_file.tl $S/drivers/eng_open_bench.tl -o "$T/eng_open_bench" >/dev/null || { echo "eng_open_bench build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 num() { printf '%s\n' "$2" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
 fail=0
@@ -78,5 +81,12 @@ done
 out=$(run "$T/eng_bench" "$T/eng.img" 50000 256 5 64); rc=$?
 echo "$out" | tail -n 1 | sed 's/^/eng_dst /'
 [ $rc -eq 0 ] || { echo "eng_dst FAIL eng_bench rc=$rc"; fail=1; }
+# eng_open_bench (scripts/storage/startup.sh's eng mode) opens that datadir
+# twice to the same root, and refuses a missing one
+o1=$(run "$T/eng_open_bench" "$T/eng.img" 64); r1=$?
+o2=$(run "$T/eng_open_bench" "$T/eng.img" 64); r2=$?
+echo "$o1" | sed 's/^/eng_dst /'
+if [ $r1 -ne 0 ] || [ $r2 -ne 0 ] || [ -z "$(num root "$o1")" ] || [ "$(num root "$o1")" != "$(num root "$o2")" ]; then echo "eng_dst FAIL eng_open_bench rc=$r1/$r2"; fail=1; fi
+if "$T/eng_open_bench" "$T/missing.img" 64 > /dev/null 2>&1; then echo "eng_dst FAIL eng_open_bench opened a missing datadir"; fail=1; fi
 [ $fail -eq 0 ] && echo "eng_dst PASS"
 exit $fail

@@ -504,7 +504,7 @@ fn zk_authorize(sender: u64) -> u64 {
         enforce = zk_a_enforce;
         any_calls = zk_a_any_calls;
     }
-    if gas_tempo >= Fork.T0 && expiry <= zc_timestamp() {
+    if tempo_is_t0() && expiry <= zc_timestamp() {
         return zq_sel(0x79955a10);       // ExpiryInPast
     }
     let kv = zk_tw(5);

@@ -241,7 +241,32 @@ const PX_FDB = 1536;          // 96 * PX_FDMAX
 }
 @capacity(PX_FDMAX, drop) var px_fdn: u64;    // full: the slot is written to the node at once
 
+// One bit per deferred slot's key (px_fdbit), set where px_fdn grows and
+// cleared where it is reset: a key whose bit is clear is not in the list,
+// so most lookups (65% miss on synth, ~10 entries each) skip the scan.
+var px_fdm: u64;
+@span(a20, 20, k32, 32) fn px_fdbit(a20: u64, k32: u64) -> u64 {
+    let x = load64(a20 + 12) ^ load64(k32 + 24);
+    x = x ^ (x >> 29) ^ (x >> 47);
+    return 1 << (x & 63);
+}
+fn px_fdclr() -> u64 {
+    px_fdn = 0;
+    px_fdm = 0;
+    return 0;
+}
+// the entry just written at px_fdn joins the list
+@span(a20, 20, k32, 32) fn px_fdadd(a20: u64, k32: u64) -> u64 {
+    if px_fdn < PX_FDMAX {
+        px_fdn = px_fdn + 1;     // the caller wrote entry px_fdn only below PX_FDMAX
+        px_fdm = px_fdm | px_fdbit(a20, k32);
+    }
+    return 0;
+}
 @span(a20, 20, k32, 32) fn px_fd_find(a20: u64, k32: u64) -> u64 {
+    if (px_fdm & px_fdbit(a20, k32)) == 0 {
+        return 0;
+    }
     let j = 0;
     while j < px_fdn fuel PX_FDMAX {
         let e = px_fdg() + 96 * j;

@@ -206,65 +206,6 @@ fn vc_clear_chunks(s32: u64, from: u64, to: u64) -> u64 {
     return NP_OK;
 }
 
-// store_bytes_like(p[0..l]) at slot s32 (FULL context).
-fn vc_store_str(s32: u64, p: u64, l: u64) -> u64 {
-    let v = vc_w(23);
-    let ds = vc_w(24);
-    let ck = vc_w(25);
-    let r = NP_OK;
-    let nch = 0;
-    if l > 31 {
-        nch = (l + 31) / 32;
-    }
-    if gas_tempo >= Fork.T5 {
-        r = np_sload(vc_a, s32, v);
-        if r != NP_OK {
-            return r;
-        }
-        if (load8(v + 31) & 1) != 0 {
-            let pl = vc_long_len(v);
-            if pl == 0xffffffffffffffff {
-                return np_uns(122);             // unreachable: as above
-            }
-            let pch = wadd(pl, 31) / 32;    // pl <= 0xffffffff: no wrap
-            if pch > nch {
-                r = vc_clear_chunks(s32, nch, pch);
-                if r != NP_OK {
-                    return r;
-                }
-            }
-        }
-    }
-    hd_zero(v, 32);
-    if l <= 31 {
-        hd_copy(v, p, l);
-        store8(v + 31, l * 2);
-        return np_sstore(vc_a, s32, v);
-    }
-    hd_put64be(v + 24, l * 2 + 1);
-    r = np_sstore(vc_a, s32, v);
-    if r != NP_OK {
-        return r;
-    }
-    keccak256(s32, 32, ds);
-    let i = 0;
-    while i < nch fuel 16777216 {
-        vc_slot(ck, ds, i);
-        hd_zero(v, 32);
-        let c = l - i * 32;
-        if c > 32 {
-            c = 32;
-        }
-        hd_copy(v, p + i * 32, c);
-        r = np_sstore(vc_a, ck, v);
-        if r != NP_OK {
-            return r;
-        }
-        i = i + 1;
-    }
-    return NP_OK;
-}
-
 // delete_bytes_like at slot s32.
 fn vc_delete_str(s32: u64) -> u64 {
     let v = vc_w(26);
@@ -310,12 +251,12 @@ fn vc_store(base32: u64, pk: u64, active: u64, index: u64, addr20: u64, ip: u64,
         return r;
     }
     vc_slot(s, base32, 2);
-    r = vc_store_str(s, ip, il);
+    r = np_store_str(vc_a, s, ip, il, 1);
     if r != NP_OK {
         return r;
     }
     vc_slot(s, base32, 3);
-    return vc_store_str(s, op, ol);
+    return np_store_str(vc_a, s, op, ol, 1);
 }
 
 // Validator::delete at base32: the strings, then slots 0 and 1.
@@ -681,71 +622,13 @@ fn vc_set_active(base32: u64, active: u64) -> u64 {
     return r;
 }
 
-fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
+// The selectors pc_lg_validator_config.tl does not generate (its abi has
+// charged the input and checked the selector and its ABI shape).
+fn np_vc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     vc_init();
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        if gas_tempo >= Fork.T1 {
-            return np_rev_empty();
-        }
-        return NP_OOG;
-    }
-    let sel = np_be(inp, 4);
-    if np_abi_ok(PA_VC, inp, n) == 0 {
-        return np_rev_empty();
-    }
+    let r = NP_OK;
     let k = vc_w(6);
     let v = vc_w(7);
-    if sel == 0x8da5cb5b || sel == 0x281a69ec {
-        // owner() / getNextFullDkgCeremony()
-        if sel == 0x8da5cb5b {
-            np_u64_32(k, 0);
-        } else {
-            np_u64_32(k, 3);
-        }
-        r = np_sload(vc_a, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        if sel == 0x8da5cb5b {
-            return np_ret_addr(v + 12);
-        }
-        return np_ret64(np_be(v + 24, 8));
-    }
-    if sel == 0x0f43a677 {
-        // validatorCount()
-        r = vc_len();
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(np_pid);
-    }
-    if sel == 0x031fadbd {
-        // validatorsArray(uint256 index)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        if hd_iszero(np_arg(inp, 0), 24) == 0 {
-            return vc_panic(0x32);
-        }
-        let i = np_be(np_arg(inp, 0) + 24, 8);
-        r = vc_len();
-        if r != NP_OK {
-            return r;
-        }
-        if i >= np_pid {
-            return vc_panic(0x32);
-        }
-        vc_elem_slot(i, k);
-        r = np_sload(vc_a, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret_addr(v + 12);
-    }
     if sel == 0xfa52c7d8 {
         // validators(address)
         if np_need(n, 1) == 0 {
@@ -861,32 +744,6 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
         let b = vc_w(14);
         vc_base(v + 12, b);
         return vc_set_active(b, vc_bool(inp, 1));
-    }
-    if sel == 0xa6f9dae1 || sel == 0xc3576d46 {
-        // changeOwner(address) / setNextFullDkgCeremony(uint64)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        r = np_mut();
-        if r != NP_OK {
-            return r;
-        }
-        r = vc_check_owner(caller20);
-        if r != NP_OK {
-            return r;
-        }
-        // the decoded Address (low 20 bytes) / u64, stored canonical
-        if sel == 0xa6f9dae1 {
-            np_u64_32(k, 0);
-            hd_zero(v, 12);
-            hd_copy(v + 12, np_arg_addr(inp, 0), 20);
-        } else {
-            np_u64_32(k, 3);
-            np_u64_32(v, np_be(np_arg(inp, 0) + 24, 8));
-        }
-        r = np_sstore(vc_a, k, v);
-        np_out_len = 0;
-        return r;
     }
     return np_unknown_sel(sel);
 }

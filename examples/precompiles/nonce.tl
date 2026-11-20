@@ -135,7 +135,9 @@ node slot expiring_nonce_seen = 1 checked 8;
 node slot expiring_nonce_ring = 2;
 node slot expiring_nonce_ring_ptr = 3 checked 4;
 node ghost nonce_out;
-node input block_timestamp;
+// block_timestamp is a u256 the host sets from the block header's u64
+// timestamp (handler.tl), so a u64 var holds all of it.
+node input block_timestamp u64;
 node fork_before pre_t11 = T11;
 node entry increment_nonce;
 node event increment_nonce = 0x42d98041765078b1557c6a9fe7e4a27230ca413fc141df57d89acd6cc68ffb45 (account, nonce_key) nonces;

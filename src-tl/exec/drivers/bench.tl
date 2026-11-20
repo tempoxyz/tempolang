@@ -171,7 +171,7 @@ fn main() -> u64 {
     bn_b(5);
     bn_b(0x57);
     bn_b(0x00);
-    let code = tz_alloc(256);
+    let code = rt_alloc(256);
     let clen = bn_n / 2;
     if clen > 256 { rt_fatal(2); return 0; }    // code holds 256 bytes
     i = 0;

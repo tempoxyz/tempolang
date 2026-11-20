@@ -301,73 +301,6 @@ fn zc_load_str(a20: u64, s32: u64, dst: u64) -> u64 {
     return l;
 }
 
-// store_bytes_like(p[0..l]) at slot s32 of a20, FULL context (T5+: the old
-// head read first and a longer old tail zeroed).
-fn zc_store_str(a20: u64, s32: u64, p: u64, l: u64) -> u64 {
-    let v = zc_wd(3);
-    let ds = zc_wd(4);
-    let ck = zc_wd(5);
-    let r = NP_OK;
-    let nch = 0;
-    if l > 31 {
-        nch = (l + 31) / 32;
-    }
-    if gas_tempo >= Fork.T5 {
-        r = np_sload(a20, s32, v);
-        if r != NP_OK {
-            return r;
-        }
-        if (load8(v + 31) & 1) != 0 {
-            let pl = vc_long_len(v);
-            if pl == 0xffffffffffffffff {
-                return vc_panic(0x11);          // calc_string_length UnderOverflow
-            }
-            let pch = (pl + 31) / 32;
-            if pch > nch {
-                keccak256(s32, 32, ds);
-                hd_zero(v, 32);
-                let j = nch;
-                while j < pch fuel ZF_FUEL {
-                    vc_slot(ck, ds, j);
-                    r = np_sstore(a20, ck, v);
-                    if r != NP_OK {
-                        return r;
-                    }
-                    j = j + 1;
-                }
-            }
-        }
-    }
-    hd_zero(v, 32);
-    if l <= 31 {
-        hd_copy(v, p, l);
-        store8(v + 31, l * 2);
-        return np_sstore(a20, s32, v);
-    }
-    hd_put64be(v + 24, l * 2 + 1);
-    r = np_sstore(a20, s32, v);
-    if r != NP_OK {
-        return r;
-    }
-    keccak256(s32, 32, ds);
-    let i = 0;
-    while i < nch fuel ZF_FUEL {
-        vc_slot(ck, ds, i);
-        hd_zero(v, 32);
-        let c = l - i * 32;
-        if c > 32 {
-            c = 32;
-        }
-        hd_copy(v, p + i * 32, c);
-        r = np_sstore(a20, ck, v);
-        if r != NP_OK {
-            return r;
-        }
-        i = i + 1;
-    }
-    return NP_OK;
-}
-
 // Vec<Address>::store at length slot s32 of a20 (FULL: T5+ clears a longer
 // old tail first): the n addresses of list p.
 fn zc_store_list(a20: u64, s32: u64, p: u64, n: u64) -> u64 {
@@ -867,7 +800,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     np_u64_32(k2, 12);
-    r = zc_store_str(p, k2, zc_rp, zc_rn);
+    r = np_store_str(p, k2, zc_rp, zc_rn, 1);
     if r != NP_OK {
         return r;
     }
@@ -995,7 +928,7 @@ fn zc_create(caller20: u64, inp: u64, n: u64) -> u64 {
         return r;
     }
     vc_slot(k2, kz, 4);
-    r = zc_store_str(a, k2, zc_rp, zc_rn);
+    r = np_store_str(a, k2, zc_rp, zc_rn, 1);
     if r != NP_OK {
         return r;
     }

@@ -74,10 +74,12 @@ var np_uns_why: u64;      // reason code of the last NP_UNS
 var np_ncalls: u64;
 var np_a_403: u64;        // 20-byte constants
 var np_a_kc: u64;
+var np_a_zv: u64;
 var np_a_guard: u64;
 var np_a_fdc0: u64;
 var np_a_cred: u64;
 var np_a_cc: u64;         // CurrentCommittee 0xc077e000..
+var np_a_vc: u64;         // ValidatorConfig 0xcccccccc..00
 var np_t_transfer: u64;   // event topics (32 bytes each)
 var np_t_approval: u64;
 var np_t_mint: u64;
@@ -101,10 +103,12 @@ var np_v: u64;            // 32-byte value scratch
     np_out = nd_mmap(NP_OUTCAP);
     np_a_403 = np_c20(0x403c0000);
     np_a_kc = np_c20(0xaaaaaaaa);
+    np_a_zv = np_c20(0x5a560000);
     np_a_guard = np_c20(0xb10c0000);
     np_a_fdc0 = np_c20(0xfdc00000);
     np_a_cred = np_c20(0x10600000);
     np_a_cc = np_c20(0xc077e000);
+    np_a_vc = np_c20(0xcccccccc);
     np_t_transfer = np_c32(0xddf252ad1be2c89b, 0x69c2b068fc378daa, 0x952ba7f163c4a116, 0x28f55a4df523b3ef);
     np_t_approval = np_c32(0x8c5be1e5ebec7d5b, 0xd14f71427d1e84f3, 0xdd0314c0f7b2291e, 0x5b200ac8c7c3b925);
     np_t_mint = np_c32(0x0f6798a560793a54, 0xc3bcfe86a93cde1e, 0x73087d944c0ea205, 0x44137d4121396885);
@@ -166,7 +170,7 @@ sealed Tip20Addr = np_is_tip20(a20);
 // slot that is not warm while the frame has less gas than the cold
 // surcharge is not loaded at all and the access runs out of gas; its
 // account is still warmed. 1 when that happens to a20 / k32.
-@total fn np_cold_skip(a20: u64, k32: u64) -> u64 {
+@total @after(ev_use) fn np_cold_skip(a20: u64, k32: u64) -> u64 {
     if gas_tempo < Fork.T4 || cf_gas >= wsub(gp(GP_COLD_SLOAD), gp(GP_WARM)) {
         return 0;
     }
@@ -682,7 +686,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_zone_factory2(caller20, inp, n);
         }
         if hi == 0x5a560000 {
-            return np_zone_verifier(caller20, inp, n);
+            return np_zv_abi(caller20, inp, n);
         }
         if hi == 0x4d505000 {
             return np_chan(caller20, inp, n);
@@ -700,7 +704,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_factory(caller20, inp, n);
         }
         if hi == 0xcccccccc {
-            return np_valconf(caller20, inp, n);
+            return tlg_validator_config_abi(caller20, inp, n);
         }
         if hi == 0xb10c0000 {
             return tlg_receive_policy_guard_abi(caller20, inp, n);
@@ -808,4 +812,87 @@ fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64)
     }
     return IF_OK;
 }
+// store_bytes_like(p[0..l]) at slot s32 of account a20: the one string store
+// the precompiles use (tf_store_str, the validator configs, zones). full = 1
+// is LayoutCtx::FULL: from T5 the old head is read first and a long old
+// value's data slots past the new length are zeroed (#57: a shorter token
+// logo URI left its old tail slots, a state root mismatch); full = 0 is
+// INIT (a fresh slot: no read). The clear lives only here, so no caller can
+// store a string without it. Returns NP_OK, np_sload's or np_sstore's
+// error, or Panic(0x11) when the old head's length is past u32::MAX (the
+// reference's calc_string_length UnderOverflow).
+const NP_STR_CH = 134217728;            // (u32::MAX + 31) / 32 data slots
+fn np_store_str(a20: u64, s32: u64, p: u64, l: u64, full: u64) -> u64 {
+    let v = np_tw(25);
+    let ck = np_tw(26);
+    let base = np_tw(27);
+    let cw = np_tw(28);
+    let inc = np_tw(8);
+    let r = NP_OK;
+    let nch = 0;
+    if l > 31 {
+        nch = (l + 31) / 32;
+    }
+    keccak256(s32, 32, ck);
+    w_from_be(base, ck, 0, 32);
+    if full != 0 && gas_tempo >= Fork.T5 {
+        r = np_sload(a20, s32, v);
+        if r != NP_OK {
+            return r;
+        }
+        if (load8(v + 31) & 1) != 0 {
+            let pl = vc_long_len(v);
+            if pl == 0xffffffffffffffff {
+                return np_t20_ovf();
+            }
+            let pch = (pl + 31) / 32;
+            w_set64(inc, nch);
+            w_add(cw, base, inc);
+            w_set64(inc, 1);
+            hd_zero(v, 32);
+            let j = nch;
+            while j < pch fuel NP_STR_CH {
+                w_to_be(ck, 0, cw);
+                r = np_sstore(a20, ck, v);
+                if r != NP_OK {
+                    return r;
+                }
+                w_add(cw, cw, inc);
+                j = j + 1;
+            }
+        }
+    }
+    hd_zero(v, 32);
+    if l <= 31 {
+        hd_copy(v, p, l);
+        store8(v + 31, l * 2);
+        return np_sstore(a20, s32, v);
+    }
+    hd_put64be(v + 24, l * 2 + 1);
+    r = np_sstore(a20, s32, v);
+    if r != NP_OK {
+        return r;
+    }
+    w_set64(inc, 0);
+    w_add(cw, base, inc);
+    w_set64(inc, 1);
+    let i = 0;
+    while i < nch fuel NP_STR_CH {
+        w_to_be(ck, 0, cw);
+        hd_zero(v, 32);
+        let c = l - i * 32;
+        if c > 32 {
+            c = 32;
+        }
+        hd_copy(v, p + i * 32, c);
+        r = np_sstore(a20, ck, v);
+        if r != NP_OK {
+            return r;
+        }
+        w_add(cw, cw, inc);
+        i = i + 1;
+    }
+    return NP_OK;
+}
+
 @legacy;

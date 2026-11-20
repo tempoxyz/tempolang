@@ -86,12 +86,6 @@ var tp_wbl: [u64; 65536];    // code length
 var tp_n_wb_skip: u64;       // accounts not written again (stats)
 var tp_spend: [u8; 524288];  // SX_MAXS
 
-// The file's one allocator: arena_alloc's blocks lie below 2^47 (so a
-// @range(140737488355328) var holds one).
-@trusted("arena allocation; arena_alloc traps when the arena is full") fn tp_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}
-
 const TP_ENVB = 288;        // 32 * ENV_N: evm.tl ev_env
 
 @trusted("tp_env is 0 or the TPE_SIZE-byte block tp_init allocated (its only assignment); halts on 0") @span(return, TPE_SIZE) fn tp_envg() -> u64 {
@@ -99,7 +93,7 @@ const TP_ENVB = 288;        // 32 * ENV_N: evm.tl ev_env
     return tp_env;
 }
 
-@trusted("ev_env is 0 or the TP_ENVB-byte block evm.tl's init (ex_alloc(32 * ENV_N)) allocated (its only assignment); halts on 0") @span(return, TP_ENVB) fn tp_evenv() -> u64 {
+@trusted("ev_env is 0 or the TP_ENVB-byte block evm.tl's init (rt_alloc(32 * ENV_N)) allocated (its only assignment); halts on 0") @span(return, TP_ENVB) fn tp_evenv() -> u64 {
     if ev_env == 0 { rt_fatal(93); return 0; }
     return ev_env;
 }
@@ -121,10 +115,10 @@ fn tp_init() -> u64 {
         return 0;
     }
     tp_inited = 1;
-    tp_t = tp_alloc(32 * 16);
-    tp_env = tp_alloc(TPE_SIZE);
-    tp_mb = tp_alloc(128);
-    tp_cred = tp_cred_set(ex_alloc(32));
+    tp_t = rt_alloc(32 * 16);
+    tp_env = rt_alloc(TPE_SIZE);
+    tp_mb = rt_alloc(128);
+    tp_cred = tp_cred_set(rt_alloc(32));
     ev_io(0x4f, 0x4f, 0, 1);
     ev_io(0xef, 0xef, 0, 0);
     return 0;
@@ -209,25 +203,25 @@ const TP_CCB = 2097152;       // 32 * 65536: tp_cc's bytes
 // below 2^47 by arena_alloc): each allocates on first use.
 fn tp_cc_alloc() -> u64 {
     if tp_cc == 0 {
-        tp_cc = tp_alloc(32 * 65536);
+        tp_cc = rt_alloc(32 * 65536);
     }
     return 0;
 }
 fn tp_chh_alloc() -> u64 {
     if tp_chh == 0 {
-        tp_chh = tp_alloc(32 * 65536);
+        tp_chh = rt_alloc(32 * 65536);
     }
     return 0;
 }
 fn tp_cmiss_alloc() -> u64 {
     if tp_cmiss_h == 0 {
-        tp_cmiss_h = tp_alloc(32 * 65536);
+        tp_cmiss_h = rt_alloc(32 * 65536);
     }
     return 0;
 }
 fn tp_wbb_alloc() -> u64 {
     if tp_wbb == 0 {
-        tp_wbb = tp_alloc(32 * 65536);
+        tp_wbb = rt_alloc(32 * 65536);
     }
     return 0;
 }
@@ -964,7 +958,7 @@ var tp_pw_on: u64;
 
 fn tp_pw_reset() -> u64 {
     if tp_pw == 0 {
-        tp_pw = tp_alloc(32 * TP_PW_MAX);
+        tp_pw = rt_alloc(32 * TP_PW_MAX);
     }
     tp_pw_n = 0;
     tp_pw_on = 1;
@@ -1240,7 +1234,7 @@ fn px_room(n: u64) -> u64 {
 
 @span(buf, cap) fn px_begin(buf: u64, cap: u64) -> u64 {
     if px_ef == 0 {
-        px_ef = tp_alloc(8 * SX_MAXS);
+        px_ef = rt_alloc(8 * SX_MAXS);
     }
     if buf >= TP_PTR_MAX {
         rt_fatal(99); return 0;
@@ -1257,9 +1251,9 @@ fn px_room(n: u64) -> u64 {
     px_np = 0;
     px_nu = 0;
     if px_dt == 0 {
-        px_dt = tp_alloc(PX_DROW * PX_DMAX + 64);
-        px_pt = tp_alloc(PX_PROW * PX_PMAX + 96);
-        px_ut = tp_alloc(PX_UROW * PX_UMAX + 32);
+        px_dt = rt_alloc(PX_DROW * PX_DMAX + 64);
+        px_pt = rt_alloc(PX_PROW * PX_PMAX + 96);
+        px_ut = rt_alloc(PX_UROW * PX_UMAX + 32);
     }
     tp_wbb_alloc();
     tp_pcw_on = 0;
@@ -1622,7 +1616,7 @@ const PX_UROW = 96;       // a20(24) k32(32) room(32) failed(8)
 const PX_UMAX = 8;
 
 // Row i of the table.
-@trusted("px_ut is 0 or px_begin's tp_alloc(PX_UROW * PX_UMAX + 32) (its only assignment), so row i < PX_UMAX lies inside; halts on 0 or i >= PX_UMAX") @span(return, PX_UROW) fn px_urp(i: u64) -> u64 {
+@trusted("px_ut is 0 or px_begin's rt_alloc(PX_UROW * PX_UMAX + 32) (its only assignment), so row i < PX_UMAX lies inside; halts on 0 or i >= PX_UMAX") @span(return, PX_UROW) fn px_urp(i: u64) -> u64 {
     if px_ut == 0 || i >= PX_UMAX { rt_fatal(93); return 0; }
     return px_ut + PX_UROW * i;
 }
@@ -1972,8 +1966,8 @@ fn px_whas(h: u64) -> u64 {
 // Starts (on 1) or ends (0) the committer's notes for one block.
 fn px_wbegin(on: u64) -> u64 {
     if px_ws == 0 {
-        px_ws = tp_alloc(8 * PX_WSN);
-        px_wsl = tp_alloc(8 * PX_WSMAX);
+        px_ws = rt_alloc(8 * PX_WSN);
+        px_wsl = rt_alloc(8 * PX_WSMAX);
         let z = 0;
         while z < PX_WSN fuel PX_WSN {
             span_st64(px_wsg(), PX_WSN, z, 0);
@@ -2370,9 +2364,9 @@ const TP_WLB = 1048576;     // 8 * TP_WLN
 // The write-back lists, allocated on first use.
 fn tp_wb_alloc() -> u64 {
     if tp_wl == 0 {
-        tp_wl = tp_alloc(8 * TP_WLN);
-        tp_el = tp_alloc(8 * SX_MAXS);
-        tp_wlm = tp_alloc(8 * SX_MAXA);
+        tp_wl = rt_alloc(8 * TP_WLN);
+        tp_el = rt_alloc(8 * SX_MAXS);
+        tp_wlm = rt_alloc(8 * SX_MAXA);
     }
     return 0;
 }
@@ -2737,11 +2731,11 @@ const TP_BEOB = 16777216;   // 32 * SX_MAXS
         return 0;
     }
     if tp_ba == 0 {
-        tp_ba = tp_alloc(8 * SX_MAXA);
-        tp_bam = tp_alloc(8 * SX_MAXA);
-        tp_be = tp_alloc(8 * SX_MAXS);
-        tp_bem = tp_alloc(8 * SX_MAXS);
-        tp_beo = tp_alloc(32 * SX_MAXS);
+        tp_ba = rt_alloc(8 * SX_MAXA);
+        tp_bam = rt_alloc(8 * SX_MAXA);
+        tp_be = rt_alloc(8 * SX_MAXS);
+        tp_bem = rt_alloc(8 * SX_MAXS);
+        tp_beo = rt_alloc(32 * SX_MAXS);
     }
     tp_bat = 1;
     return 0;

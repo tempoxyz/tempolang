@@ -147,11 +147,14 @@ var ns_sum2: [u8; 32];
 }
 
 @trusted("call into crypto (chacha20poly1305.tl)") fn ns_cp_seal(key: u64, nonce: u64, pt: u64, n: u64, out: u64) -> u64 {
-    return cp_seal(key, nonce, 0, 0, pt, n, out);
+    return cp_seal(key, nonce, 0, 0, pt, n, out, out + n);
 }
 
 @trusted("call into crypto (chacha20poly1305.tl)") fn ns_cp_open(key: u64, nonce: u64, ct: u64, n: u64, out: u64) -> u64 {
-    return cp_open(key, nonce, 0, 0, ct, n, out);
+    if n < 16 {
+        return CP_FAIL;
+    }
+    return cp_open(key, nonce, 0, 0, ct, n - 16, ct + n - 16, out);
 }
 
 // --- the connection's fields and bytes ---------------------------------------

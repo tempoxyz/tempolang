@@ -23,6 +23,11 @@ var rt_fatal_code: u64;
     return arena_alloc(n);
 }
 
+// n fresh bytes from the bump arena, as a span; arena_alloc halts when the arena is full.
+@trusted("arena_alloc halts when the arena is full") @span(return, n) fn rt_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
 fn rt_call2(f: u64, a: u64, b: u64) -> u64 {
     return rt_fatal(98);
 }

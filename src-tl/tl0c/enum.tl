@@ -43,7 +43,14 @@
 //   85  an unreachable arm (one after _, or _ after every variant);
 //   86  an enum name declared twice or also naming another item;
 //   87  two variants with the same value (checked after pass 1, en_post);
-//   88  names on an enum with explicit values.
+//   88  names on an enum with explicit values;
+//   89  a comparison (== != < > <= >=) with a folded variant.
+//
+// A variant declared "V folded" is a value another state also runs as (the
+// node's Genesis hardfork runs as Fork.T0 with gas_genesis set), so a
+// comparison with it cannot tell them apart and is no gate: the enum's
+// owner gives a predicate that can (tempo_is_t0, #104). Assigning,
+// passing or returning a folded variant is fine.
 //
 // A value's type is known when it is a variant, a cast, a call of a
 // function returning an enum, a parameter, let or global declared (or a
@@ -57,7 +64,7 @@ const EN_MAXM = 1024;
 const EN_LIT = 4294967295;
 const EN_NONE = 18446744073709551615;
 
-var en_text: [u8; 48] = "enum match names count priv _ __en ";
+var en_text: [u8; 56] = "enum match names count priv _ __en folded ";
 var en_nbuf: [u8; 512];
 var en_sym_enum: u64;           // symbol + 1, 0 when the source never spells it
 var en_sym_match: u64;
@@ -65,6 +72,7 @@ var en_sym_names: u64;
 var en_sym_count: u64;
 var en_sym_priv: u64;
 var en_sym_us: u64;
+var en_sym_folded: u64;          // symbol + 1, 0 when the source never spells it
 
 // Per symbol.
 var en_ename: [u64; SYM_CAP];   // an enum's name: its id + 1
@@ -97,6 +105,7 @@ var en_cntsym: [u64; EN_MAXE];  // E.count
 var en_vs: [u64; EN_MAXV];      // the variant's own word
 var en_vm: [u64; EN_MAXV];      // its symbol E.V
 var en_cov: [u64; EN_MAXV];     // the stamp of the match that covered it
+var en_vfold: [u8; EN_MAXV];    // declared folded (error 89)
 @capacity(EN_MAXV, fatal) var en_nev: u64;
 
 // The rewritten tokens.
@@ -121,7 +130,7 @@ var en_mstamp: u64;             // the current match's coverage
 var en_fn: u64;                 // the current function's symbol + 1
 var en_tmp: u64;                // hidden scrutinee lets so far
 
-var en_msg: [u8; 512] = "match on | misses |expected |, found |a number or plain const|u64 (cast with |(x))|duplicate arm |no variant | in |arm |unreachable arm after _|_ arm after every variant|duplicate enum name |malformed enum|malformed match|duplicate value in |names need default values in |comparing | with | with arms of |duplicate variant |";
+var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain const|u64 (cast with |(x))|duplicate arm |no variant | in |arm |unreachable arm after _|_ arm after every variant|duplicate enum name |malformed enum|malformed match|duplicate value in |names need default values in |comparing | with | with arms of |duplicate variant | is folded (another state runs as it), so a comparison with it is no gate: use its predicate|";
 
 // ---- errors ----
 
@@ -151,7 +160,7 @@ var en_msg: [u8; 512] = "match on | misses |expected |, found |a number or plain
         fail_at(1, 0);
     }
     while j < k fuel 64 {
-        while p < 512 && en_msg[p] != '|' fuel 512 {
+        while p < 640 && en_msg[p] != '|' fuel 640 {
             p = p + 1;
         }
         if p >= 512 {
@@ -396,22 +405,22 @@ var en_msg: [u8; 512] = "match on | misses |expected |, found |a number or plain
         fail_at(1, 0);
     }
     while j < k fuel 16 {
-        while p < 48 && en_text[p] != ' ' fuel 48 {
+        while p < 56 && en_text[p] != ' ' fuel 56 {
             p = p + 1;
         }
         // Every word of en_text ends with a space.
-        if p >= 48 {
+        if p >= 56 {
             fail_at(1, 0);
         }
         p = p + 1;
         j = j + 1;
     }
     let n = 0;
-    if p >= 48 {
+    if p >= 56 {
         fail_at(1, 0);
     }
     let q = p;
-    while n < 48 && q < 48 && en_text[q] != ' ' fuel 48 {
+    while n < 56 && q < 56 && en_text[q] != ' ' fuel 56 {
         en_nbuf[n] = en_text[q];
         n = n + 1;
         q = q + 1;
@@ -728,11 +737,18 @@ fn en_want(want: u64, s: u64, e: u64, line: u64) -> u64 {
             t0_lim(14);
         }
         en_vs[en_nev] = v;
+        en_vfold[en_nev] = en_isid(j + 1, en_sym_folded);
         en_vm[en_nev] = m;
         en_vt[m] = id + 1;
         en_vix[m] = en_nev + 1;
         en_nev = en_nev + 1;
         j = j + 1;
+        if en_isid(j, en_sym_folded) {
+            j = j + 1;
+        }
+        if j >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if en_p(j, P_EQ) {
             en_explicit[id] = 1;
             j = en_expr_end(j + 1);
@@ -982,6 +998,12 @@ fn en_ty_at(i: u64) -> u64 {
         en_outid(m, vl);
         en_outp(P_EQ, vl);
         j = j + 1;
+        if en_isid(j, en_sym_folded) {
+            j = j + 1;
+        }
+        if j >= MAX_TOK {
+            fail_at(1, 0);
+        }
         if en_p(j, P_EQ) {
             let e = en_expr_end(j + 1);
             en_emit(j + 1, e);
@@ -1553,6 +1575,28 @@ fn en_match(i: u64, depth: u64) -> u64 {
     return tok_kind[i] == TK_EOF;
 }
 
+// Error 89 when s..e is a folded variant E.V.
+fn en_fold(s: u64, e: u64) -> u64 {
+    if e != s + 3 || s >= EN_TOK2 || en_enum_at(s) == 0 || en_p(s + 1, P_DOT) == 0 {
+        return 0;
+    }
+    let m = en_member(s);
+    if m >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let x = en_vix[m];
+    if x == 0 || x > EN_MAXV {
+        return 0;
+    }
+    if en_vfold[x - 1] {
+        en_err(89, tok_line[s]);
+        en_sym(m);
+        en_m(22);
+        en_end();
+    }
+    return 0;
+}
+
 // A comparison (== != < > <= >=) at i: two enums must be the same, and an
 // enum is no number.
 fn en_cmp(i: u64) -> u64 {
@@ -1606,6 +1650,8 @@ fn en_cmp(i: u64) -> u64 {
     if en_rbound(e) == 0 {
         return 0;
     }
+    en_fold(s, i);
+    en_fold(r, e);
     let a = en_type(s, i);
     let b = en_type(r, e);
     let bad = 0;
@@ -1888,6 +1934,7 @@ fn t0_enum() -> u64 {
     en_sym_count = en_word(3, 1);
     en_sym_priv = en_word(4, 1);
     en_sym_us = en_word(5, 1);
+    en_sym_folded = en_word(7, 0);
     en_pass1();
     en_rewrite();
     return 0;

@@ -599,3 +599,16 @@ check0 < tests/safety/ok_mulhi_range.tl => tests/safety/ok_mulhi_range.report
 !1 check0 < tests/safety/reject_val_view_next.tl => tests/safety/reject_val_view_next.report
 !1 build0 < tests/safety/reject_vt_keep_slot.tl => tests/safety/reject_vt_keep_slot.out
 !1 check0 < tests/safety/reject_vt_keep_slot.tl => tests/safety/reject_vt_keep_slot.report
+# @after (tl0c/after.tl): a call only after another on every path (132, 134).
+check0 < tests/safety/ok_after.tl => tests/safety/ok_after.report
+build0 < tests/safety/ok_after.tl
+!1 build0 < tests/safety/reject_after_branch.tl => tests/safety/reject_after_branch.out
+!1 check0 < tests/safety/reject_after_branch.tl => tests/safety/reject_after_branch.report
+!1 build0 < tests/safety/reject_after_loop.tl => tests/safety/reject_after_loop.out
+!1 check0 < tests/safety/reject_after_loop.tl => tests/safety/reject_after_loop.report
+!1 build0 < tests/safety/reject_after_short.tl => tests/safety/reject_after_short.out
+!1 check0 < tests/safety/reject_after_short.tl => tests/safety/reject_after_short.report
+!1 build0 < tests/safety/reject_after_order.tl => tests/safety/reject_after_order.out
+!1 check0 < tests/safety/reject_after_order.tl => tests/safety/reject_after_order.report
+!1 build0 < tests/safety/reject_after_name.tl => tests/safety/reject_after_name.out
+!1 check0 < tests/safety/reject_after_name.tl => tests/safety/reject_after_name.report

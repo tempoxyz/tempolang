@@ -231,12 +231,8 @@ fn pf_snappy_on() -> u64 {
     return 0;
 }
 
-@trusted("arena allocation of n bytes for this tool's buffers") @span(return, n) fn pf_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}
-
 // The arena buffers main allocates once (each global's only assignment is
-// its pf_alloc there, before the loop that uses it).
+// its rt_alloc there, before the loop that uses it).
 const PF_RCN = 262144;        // PF_RING * PF_CERT
 const PF_HBN = 8388608;
 const PF_BBN = 67108864;
@@ -244,7 +240,7 @@ const PF_RAWN = 8388608;
 const PF_MSGN = 4194432;
 const PF_TBLN = 8200;         // (PF_BMAX + 1) * 8
 const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
-@trusted("pf_rc is 0 or the PF_RCN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_RCN) fn pf_rcg() -> u64 {
+@trusted("pf_rc is 0 or the PF_RCN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_RCN) fn pf_rcg() -> u64 {
     if pf_rc == 0 {
         rt_fatal(70);
         return 0;
@@ -252,7 +248,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_rc;
 }
 
-@trusted("pf_hb is 0 or the PF_HBN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_HBN) fn pf_hbg() -> u64 {
+@trusted("pf_hb is 0 or the PF_HBN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_HBN) fn pf_hbg() -> u64 {
     if pf_hb == 0 {
         rt_fatal(70);
         return 0;
@@ -260,7 +256,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_hb;
 }
 
-@trusted("pf_bb is 0 or the PF_BBN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_BBN) fn pf_bbg() -> u64 {
+@trusted("pf_bb is 0 or the PF_BBN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_BBN) fn pf_bbg() -> u64 {
     if pf_bb == 0 {
         rt_fatal(70);
         return 0;
@@ -268,7 +264,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_bb;
 }
 
-@trusted("pf_raw is 0 or the PF_RAWN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_RAWN) fn pf_rawg() -> u64 {
+@trusted("pf_raw is 0 or the PF_RAWN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_RAWN) fn pf_rawg() -> u64 {
     if pf_raw == 0 {
         rt_fatal(70);
         return 0;
@@ -276,7 +272,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_raw;
 }
 
-@trusted("pf_msg is 0 or the PF_MSGN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_MSGN) fn pf_msgg() -> u64 {
+@trusted("pf_msg is 0 or the PF_MSGN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_MSGN) fn pf_msgg() -> u64 {
     if pf_msg == 0 {
         rt_fatal(70);
         return 0;
@@ -284,7 +280,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_msg;
 }
 
-@trusted("pf_hh is 0 or the PF_HHN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_HHN) fn pf_hhg() -> u64 {
+@trusted("pf_hh is 0 or the PF_HHN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_HHN) fn pf_hhg() -> u64 {
     if pf_hh == 0 {
         rt_fatal(70);
         return 0;
@@ -292,7 +288,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_hh;
 }
 
-@trusted("pf_hoff is 0 or the PF_TBLN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_hoffg() -> u64 {
+@trusted("pf_hoff is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_hoffg() -> u64 {
     if pf_hoff == 0 {
         rt_fatal(70);
         return 0;
@@ -300,7 +296,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_hoff;
 }
 
-@trusted("pf_hlen is 0 or the PF_TBLN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_hleng() -> u64 {
+@trusted("pf_hlen is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_hleng() -> u64 {
     if pf_hlen == 0 {
         rt_fatal(70);
         return 0;
@@ -308,7 +304,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_hlen;
 }
 
-@trusted("pf_boff is 0 or the PF_TBLN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_boffg() -> u64 {
+@trusted("pf_boff is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_boffg() -> u64 {
     if pf_boff == 0 {
         rt_fatal(70);
         return 0;
@@ -316,7 +312,7 @@ const PF_HHN = 32800;         // (PF_BMAX + 1) * 32
     return pf_boff;
 }
 
-@trusted("pf_blen is 0 or the PF_TBLN-byte mapping pf_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_bleng() -> u64 {
+@trusted("pf_blen is 0 or the PF_TBLN-byte mapping rt_alloc made in main (its only assignment); halts on 0") @span(return, PF_TBLN) fn pf_bleng() -> u64 {
     if pf_blen == 0 {
         rt_fatal(70);
         return 0;
@@ -1163,17 +1159,17 @@ fn main() -> u64 {
     } else {
         pf_batch = 256;
     }
-    pf_rc = pf_alloc(PF_RING * PF_CERT);
-    pf_hb = pf_alloc(8388608);
-    pf_hoff = pf_alloc((PF_BMAX + 1) * 8);
-    pf_hlen = pf_alloc((PF_BMAX + 1) * 8);
-    pf_hh = pf_alloc((PF_BMAX + 1) * 32);
-    pf_bb = pf_alloc(67108864);
-    pf_boff = pf_alloc((PF_BMAX + 1) * 8);
-    pf_blen = pf_alloc((PF_BMAX + 1) * 8);
-    pf_raw = pf_alloc(8388608);
-    pf_msg = pf_alloc(4194432);
-    let keys = pf_alloc(512);
+    pf_rc = rt_alloc(PF_RING * PF_CERT);
+    pf_hb = rt_alloc(8388608);
+    pf_hoff = rt_alloc((PF_BMAX + 1) * 8);
+    pf_hlen = rt_alloc((PF_BMAX + 1) * 8);
+    pf_hh = rt_alloc((PF_BMAX + 1) * 32);
+    pf_bb = rt_alloc(67108864);
+    pf_boff = rt_alloc((PF_BMAX + 1) * 8);
+    pf_blen = rt_alloc((PF_BMAX + 1) * 8);
+    pf_raw = rt_alloc(8388608);
+    pf_msg = rt_alloc(4194432);
+    let keys = rt_alloc(512);
     pf_fd = U64_ALL;
     pf_t0 = sk_now_ms();
     pf_tstat = pf_t0;

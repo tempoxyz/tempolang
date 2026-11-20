@@ -94,14 +94,14 @@ fn ev_io(lo: u64, hi: u64, i: u64, o: u64) -> u64 {
 fn ev_init_mem() -> u64 {
     ev_fh = rt_mmap(EV_FH);
     ev_ftop = 0;
-    ev_vals = ex_alloc(32 * (EV_MAXDEPTH + 2));
-    ev_t = ex_alloc(32 * 16);
-    ev_buf = ex_alloc(256);
-    ev_env = ex_alloc(32 * ENV_N);
-    ev_price = ex_alloc(32);
-    ev_blobfee = ex_alloc(32);
-    ev_blobs = ex_alloc(32 * 64);
-    ev_ch = ex_alloc(EV_CHB);
+    ev_vals = rt_alloc(32 * (EV_MAXDEPTH + 2));
+    ev_t = rt_alloc(32 * 16);
+    ev_buf = rt_alloc(256);
+    ev_env = rt_alloc(32 * ENV_N);
+    ev_price = rt_alloc(32);
+    ev_blobfee = rt_alloc(32);
+    ev_blobs = rt_alloc(32 * 64);
+    ev_ch = rt_alloc(EV_CHB);
     return 0;
 }
 

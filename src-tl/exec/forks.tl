@@ -21,13 +21,13 @@
 @range(140737488355328) var fk_code: u64;     // ZR_MAX bytes
 
 fn fk_init() -> u64 {
-    fk_a = fk_alloc(32);
-    fk_bal = fk_alloc(32);
-    fk_ch = fk_alloc(32);
-    fk_h = fk_alloc(32);
-    fk_k = fk_alloc(32);
-    fk_v = fk_alloc(32);
-    fk_code = fk_alloc(ZR_MAX);
+    fk_a = rt_alloc(32);
+    fk_bal = rt_alloc(32);
+    fk_ch = rt_alloc(32);
+    fk_h = rt_alloc(32);
+    fk_k = rt_alloc(32);
+    fk_v = rt_alloc(32);
+    fk_code = rt_alloc(ZR_MAX);
     return 0;
 }
 
@@ -62,10 +62,6 @@ fn fk_init() -> u64 {
 
 @trusted("node state interface: the embedder's state_sstore") fn fk_if_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     return state_sstore(addr20, slot32, val32);
-}
-
-@trusted("arena_alloc halts when the arena is full") @span(return, n) fn fk_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
 }
 
 // arena_alloc(n + 8), passed on as its first n bytes.
@@ -203,7 +199,7 @@ fn fk_rt_byte(id: u64, i: u64) -> u64 {
             span_st8(c, n, i, b);
             i = i + 1;
         }
-        let h = fk_alloc(32);
+        let h = rt_alloc(32);
         keccak256(c, n, h);
         fk_rt_hash[id] = h;
         fk_rt_code[id] = c;

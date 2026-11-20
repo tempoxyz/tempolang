@@ -1101,92 +1101,12 @@ fn tf_lossy(p: u64, l: u64, i: u64) -> u64 {
     return 1;
 }
 
-// store_bytes_like(bytes, slot s of tok) for a string field of a token.
-// T5+: when the stored value is a long string taking more data slots than
-// the new one, its stale tail slots are zeroed first.
+// store_bytes_like(bytes, slot s of tok) for a string field of a token:
+// np_store_str (pc.tl), FULL.
 fn tf_store_str(tok: u64, s: u64, p: u64, l: u64) -> u64 {
     let k = tf_w(0);
-    let v = tf_w(1);
     np_u64_32(k, s);
-    let r = NP_OK;
-    if gas_tempo >= Fork.T5 {
-        r = np_sload(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        if (load8(v + 31) & 1) != 0 {
-            // a long prior value: zero its data slots past the new length
-            if hd_iszero(v, 24) == 0 || (np_be(v + 24, 8) - 1) / 2 > 0xffffffff {
-                return np_t20_ovf();            // calc_string_length: past u32::MAX
-            }
-            let pc = ((np_be(v + 24, 8) - 1) / 2 + 31) / 32;
-            let nc = 0;
-            if l > 31 {
-                nc = (l + 31) / 32;
-            }
-            if pc > TF_MAXW {
-                // unreachable: the prior value is a fresh token's empty slot
-                // or a logo URI of at most 256 bytes
-                return np_uns(70);
-            }
-            if pc > nc {
-                let cb = tf_w(2);
-                keccak256(k, 32, cb);
-                let cw = np_tw(30);
-                w_from_be(cw, cb, 0, 32);
-                let cs = np_tw(31);
-                w_set64(cs, nc);
-                w_add(cw, cw, cs);
-                w_set64(cs, 1);
-                hd_zero(v, 32);
-                let j = nc;
-                while j < pc fuel TF_MAXW {
-                    w_to_be(k, 0, cw);
-                    r = np_sstore(tok, k, v);
-                    if r != NP_OK {
-                        return r;
-                    }
-                    w_add(cw, cw, cs);
-                    j = j + 1;
-                }
-                np_u64_32(k, s);
-            }
-        }
-    }
-    if l <= 31 {
-        hd_zero(v, 32);
-        hd_copy(v, p, l);
-        store8(v + 31, l * 2);
-        return np_sstore(tok, k, v);
-    }
-    np_u64_32(v, l * 2 + 1);
-    r = np_sstore(tok, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    let base = tf_w(2);
-    keccak256(k, 32, base);
-    let bw = np_tw(30);
-    w_from_be(bw, base, 0, 32);
-    let one = np_tw(31);
-    w_set64(one, 1);
-    let i = 0;
-    while i * 32 < l fuel TF_MAXW {
-        w_to_be(k, 0, bw);
-        hd_zero(v, 32);
-        let c = l - i * 32;
-        if c > 32 {
-            c = 32;
-        }
-        hd_copy(v, p + i * 32, c);
-        r = np_sstore(tok, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        w_add(bw, bw, one);
-        i = i + 1;
-    }
-    return NP_OK;
+    return np_store_str(tok, k, p, l, 1);
 }
 
 // One string into the TokenCreated data at tf_d + at: length word and padded

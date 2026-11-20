@@ -29,9 +29,9 @@ fn pc_init() -> u64 {
         return 0;
     }
     pc_ready = 1;
-    pc_out = ex_alloc(PC_OUT_CAP);
-    pc_blk = ex_alloc(256);
-    pc_memo_buf = ex_alloc(PC_MEMO_CAP + 8);
+    pc_out = rt_alloc(PC_OUT_CAP);
+    pc_blk = rt_alloc(256);
+    pc_memo_buf = rt_alloc(PC_MEMO_CAP + 8);
     return 0;
 }
 

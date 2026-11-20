@@ -32,9 +32,9 @@ fn na_init() -> u64 {
     exec_init();                     // every tl-exec one-time allocation (init.tl)
     sx_dl_on();                      // state.tl: per-tx dirty lists
     tx_reset();
-    na_w = fk_alloc(32 * 16);
-    na_b = fk_alloc(64);
-    na_logs = fk_alloc(8);
+    na_w = rt_alloc(32 * 16);
+    na_b = rt_alloc(64);
+    na_logs = rt_alloc(8);
     return 0;
 }
 

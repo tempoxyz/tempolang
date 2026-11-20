@@ -41,7 +41,7 @@ fn pc_check(c: u64) -> u64 {
 // value is a JUMPDEST gets it, and never for INVALID or SELFDESTRUCT; 0
 // elsewhere.
 @span(code, n, jd, n) fn pc_ref_same(code: u64, n: u64, jd: u64) -> u64 {
-    let isd = tz_alloc(n);
+    let isd = rt_alloc(n);
     // one byte at a time: PUSH data (up to skip) is never a JUMPDEST
     let i = 0;
     let skip = 0;
@@ -127,7 +127,7 @@ fn pc_an(p: u64, n: u64, m: u64) -> u64 {
 @span(code, n) fn pc_same(p: u64, code: u64, n: u64) -> u64 {
     let sz = ev_an_size(n);
     let fs = wadd(sz, 64);
-    let f = tz_alloc(fs);
+    let f = rt_alloc(fs);
     ev_zero(f, sz);
     ev_an_build(f, fs, code, n);
     let tot = 2 * ((n + 47) / 8 * 8) + 8;
@@ -242,8 +242,8 @@ fn pc_an(p: u64, n: u64, m: u64) -> u64 {
 fn main() -> u64 {
     exec_init();
     pc_rng = 7;
-    let code = tz_alloc(4096);
-    let h = tz_alloc(64);
+    let code = rt_alloc(4096);
+    let h = rt_alloc(64);
     let k = 0;
     while k < 300 fuel 300 {
         let n = 1 + pc_next() % 3000;
@@ -297,11 +297,11 @@ fn main() -> u64 {
         k = k + 1;
     }
     // JUMP through a cached copy: 6005 56 00 00 5b 6009 6000 55 -> slot0 = 9
-    let jc = tz_alloc(64);
-    let bytes = tz_alloc(16);
+    let jc = rt_alloc(64);
+    let bytes = rt_alloc(16);
     span_st8(jc, 64, 0, 0x60); span_st8(jc, 64, 1, 5); span_st8(jc, 64, 2, 0x56); span_st8(jc, 64, 3, 0); span_st8(jc, 64, 4, 0);
     span_st8(jc, 64, 5, 0x5b); span_st8(jc, 64, 6, 0x60); span_st8(jc, 64, 7, 9); span_st8(jc, 64, 8, 0x60); span_st8(jc, 64, 9, 0); span_st8(jc, 64, 10, 0x55);
-    let jh = tz_alloc(32);
+    let jh = rt_alloc(32);
     ev_zero(jh, 32);
     span_st8(jh, 32, 0, 0x42);
     let jp = ev_pac_get(jh, jc, 11);
@@ -345,13 +345,13 @@ fn main() -> u64 {
     let gv = gas_ver;
     gas_set_fork(FORK_CANCUN, gas_tempo);
     pc_check(gas_ver == gv);
-    let og = tz_alloc(8 * 256);
+    let og = rt_alloc(8 * 256);
     let q = 0;
     while q < 256 fuel 256 {
         span_st64(og, 256, q, wadd(wadd(op_gas[q], wmul(1000000, op_valid[q])), wmul(100000000, op_dyn[q])));
         q = q + 1;
     }
-    let stop = tz_alloc(8);
+    let stop = rt_alloc(8);
     span_st64(stop, 1, 0, 0);
     w_zero(w);
     gas_set_fork(FORK_OSAKA, gas_tempo);
@@ -371,7 +371,7 @@ fn main() -> u64 {
     }
     pc_check(same);
     // keccak256("") is the empty code hash; one byte off is not
-    let eh = tz_alloc(32);
+    let eh = rt_alloc(32);
     keccak256(eh, 0, eh);
     pc_check(tp_empty_hash_at(eh) == 1);
     q = 0;
@@ -381,8 +381,8 @@ fn main() -> u64 {
         span_st8(eh, 32, q, (span_ld8(eh, 32, q) ^ 0x80) & 255);
         q = q + 1;
     }
-    pc_sort_check(tz_alloc(8 * 6200));
-    pc_copy_check(tz_alloc(64), tz_alloc(64));
+    pc_sort_check(rt_alloc(8 * 6200));
+    pc_copy_check(rt_alloc(64), rt_alloc(64));
     if pc_bad != 0 {
         put('F');
         put('A');

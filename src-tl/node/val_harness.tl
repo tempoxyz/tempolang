@@ -255,7 +255,7 @@ fn vh_fund_line() -> u64 {
     let it = 0;
     while it < 64 && c != 256 && c != 10 && t < VH_TOK fuel 64 {
         it = it + 1;
-        if get_hex(wadd(bufaddr(vh_tok), 20 * t), 20) == 20 {
+        if get_hex(bufaddr(vh_tok) + 20 * t, 20) == 20 {
             t = t + 1;
         }
         vh_sp();

@@ -22,7 +22,8 @@
 // commitment), which tl cannot compute.
 //
 // Left out: the calldata cap (a proof past MAX_DOCUMENT_SIZE answers false
-// before decoding, as the Nitro checks would); gas.
+// before decoding, as the Nitro checks would); gas. The node's host does
+// both (below).
 
 ledger zone_verifier;
 
@@ -48,3 +49,21 @@ op verify(sender: address, zone_id: u64, config: u64, proof: u64) {
         }
     }
 }
+
+// How the node runs it (gen0's node bindings, node/pc_lg_zone_verifier.tl):
+// verify(...) -> bool, the configuration and proof the constant ids 0 the
+// host's inputs describe. pc_nitro.tl's np_zv_abi answers false past the
+// calldata cap before decoding. np_abi_ok checks the call's ABI (strict
+// from T11; the verifier is T13+), and the host np_zv_host sets portal_of,
+// the configuration and proof flags, and runs the Nitro checks, charging
+// their gas, only when verify reads attested (the portal calls with the
+// Nitro configuration and a proof).
+node account np_a_zv;
+node ghost verdict;
+node input portal_of;
+node input config_nitro;
+node input config_no_proof;
+node input proof_empty;
+node input attested;
+node abi_group PA_ZV;
+node abi verify = 0xebb2ddc9 caller sender arg config = 0 arg proof = 0 host np_zv_host returns verdict;

@@ -42,7 +42,6 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 @trusted("node/val_rpc.tl's spv_rput (@legacy, not checked yet)") fn spvl_spv_rput(base: u64, cap: u64, cw: u64, cr: u64, typ: u64, a: u64, an: u64, b: u64, bn: u64) -> u64 { return spv_rput(base, cap, cw, cr, typ, a, an, b, bn); }
 @trusted("node/val_rpc.tl's spv_rget (@legacy, not checked yet)") fn spvl_spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 { return spv_rget(base, cap, cw, cr, dst, dcap); }
 @trusted("node/val_rpc.tl's spv_take_block (@legacy, not checked yet)") fn spvl_spv_take_block(q: u64) -> u64 { return spv_take_block(q); }
-@trusted("node/state_full.tl's state_begin_block (@legacy, not checked yet)") fn spvl_state_begin_block(number: u64, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
 @trusted("node/state_full.tl's ovl_ws_apply (@legacy, not checked yet)") fn spvl_ovl_ws_apply(p: u64, n: u64) -> u64 { return ovl_ws_apply(p, n); }
 @trusted("node/rpc_workers.tl's rfr_start (@legacy, not checked yet)") fn spvl_rfr_start(k: u64) -> u64 { return rfr_start(k); }
 
@@ -275,7 +274,7 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
     let bad = 0;
     let e = spv_ehp();
     if op == 5 {
-        if spvl_state_begin_block(load64(e + 80), 0) != IF_OK {
+        if vpl_state_begin_block(load64(e + 80), 0) != IF_OK {
             bad = 1;
         } else if spvl_ovl_ws_apply(spv_sb, pn) != IF_OK {
             bad = 1;

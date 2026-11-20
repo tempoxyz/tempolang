@@ -31,11 +31,11 @@ fn pcm_init() -> u64 {
         return 0;
     }
     pcm_ready = 1;
-    pcm_m = ex_alloc(8 * PCM_LIMBS);
-    pcm_b = ex_alloc(8 * PCM_LIMBS);
-    pcm_r = ex_alloc(8 * PCM_LIMBS);
-    pcm_vn = ex_alloc(8 * PCM_LIMBS);
-    pcm_p = ex_alloc(8 * (4 * PCM_LIMBS + 4));
+    pcm_m = rt_alloc(8 * PCM_LIMBS);
+    pcm_b = rt_alloc(8 * PCM_LIMBS);
+    pcm_r = rt_alloc(8 * PCM_LIMBS);
+    pcm_vn = rt_alloc(8 * PCM_LIMBS);
+    pcm_p = rt_alloc(8 * (4 * PCM_LIMBS + 4));
     return 0;
 }
 

@@ -89,7 +89,7 @@ fn exec_par_begin(on: u64) -> u64 {
     if px_fd == 0 {
         px_fd = nd_alloc(96 * PX_FDMAX);
     }
-    px_fdn = 0;
+    px_fdclr();
     if px_pn == 0 {
         px_pn = nd_alloc(8 * PX_PNMAX);
     }
@@ -272,7 +272,7 @@ fn px_fd_flush() -> u64 {
         state_sstore(e, e + 24, e + 56);
         j = j + 1;
     }
-    px_fdn = 0;
+    px_fdclr();
     px_dirty = 1;
     px_ocur = oc;
     return 0;
@@ -667,7 +667,7 @@ fn exec_par_commit1(rec: u64, env: u64) -> u64 {
                 e = px_fd + 96 * px_fdn;
                 ev_move(e, p + 8, 24);
                 ev_move(e + 24, p + 32, 32);
-                px_fdn = px_fdn + 1;
+                px_fdadd(p + 8, p + 32);
             }
             let ocs = px_ocur;
             if (e != 0 || dl == 1) && px_ocur != 0 {

@@ -182,7 +182,11 @@ fn read_all() -> u64 {
     return mmap(n);
 }
 
-fn rt_call2(f: u64, a: u64, b: u64) -> u64 {
+// n fresh bytes from the bump arena, as a span; arena_alloc halts when the arena is full.
+@trusted("arena_alloc halts when the arena is full") @span(return, n) fn rt_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
+@trusted("call into generated code: f is the entry of a JIT page the caller built and made executable") fn rt_call2(f: u64, a: u64, b: u64) -> u64 {
     return call2(f, a, b);
 }
-@legacy;

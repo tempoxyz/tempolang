@@ -49,8 +49,8 @@ conditions, two-state (step) invariants, read-set and path properties,
 and refinement against a reference model.
 
 Status: ledger `ensures`/`old`/`when`/`modifies`, `read(x)` and step
-invariants are implemented (ARCHITECTURE.md, tl-ledger, Properties); the
-rest is design.
+invariants are implemented (ARCHITECTURE.md, tl-ledger, Properties), and tl0
+`@after` (132, 134, tl0c/after.tl); the rest is design.
 
 ## Ledger properties
 
@@ -138,6 +138,17 @@ invariants (implemented: inv_kind 3 scalar, 4 keyed; failures are
 conjunctive; `!=` is allowed in `when` only. "Only role R changes x" is
 a guard (`guard admin: sender == admin before x`).
 
+A keyed step invariant must also hold at keys the op leaves alone (its
+cells keep their values), so the checker proves it at a fresh key too: a
+non-reflexive one such as `old(n[a]) < n[a]` is rejected. Two bound
+variables, `invariant N[a: T][b: U]: C when P`, range over every pair,
+for maps keyed by account and key; every state the invariant reads must be
+a cell `m[a][b]`, and only step invariants take two variables (79, 80).
+account_keychain.tl states them: a burned authorization witness stays
+burned (no replay), a revoked key stays revoked and never gets an expiry
+back (no resurrection). Deleting `require !key_revoked[sender][key_id]`
+from authorize_key fails `revoked_once`.
+
 ### Every precompile spec states its invariants
 
 Each `examples/precompiles/*.tl` states the properties a reviewer would
@@ -176,16 +187,20 @@ A path property says what must, or must not, come before a call on every
 path. They are checked like `@effect`: modularly, over every function,
 `@trusted` and `@legacy` ones included.
 
-- `@after(A)` on function B: every call to B is preceded, on every path
-  from the start of the calling function, by a call to A whose `@must`
-  result was tested and whose failure edge left the function (a dominance
-  check on the caller's control-flow graph); or the caller is itself
-  `@after(A)`, which moves the obligation to its callers; or the caller is
-  `@grant(after A)`, an audited exception that counts in `tlc check0`.
-  Error 132 names the call and the path that misses A.
-  Examples: `@after(ev_use)` on the raw storage readers (every storage
-  read is charged), `@after(hd_validate)` on the state accessors (no
-  storage access before validation), and A happens before B in general.
+- `@after(A)` on function B (implemented, src-tl/tl0c/after.tl): every
+  call to B comes after a call to A on every path from the start of the
+  calling function, or the caller is itself `@after(A)`, which moves the
+  obligation to its callers. Paths are over the structured body: an if's
+  branches join (A on both, or a branch that never falls through, such as
+  `if ev_use(g) == 0 { return NP_OOG; }`), a while body may run zero
+  times, a call after a `&&` or `||` in the same condition may not run,
+  and a call's arguments run before it. Error 132 at the call; 134 when A
+  is no function. tlc check0 prints `after reqs N sites M`. Tests:
+  tests/safety/ok_after.tl and reject_after_{branch,loop,short,order,name}.
+  On the node: `@after(ev_use)` on np_cold_skip (from T4 the static warm
+  charge comes before the cold check). The raw storage readers (hd_ent,
+  hd_peek, hd_sload, hd_sstore) are an effect instead, @effect(rawstate),
+  since their audited uncharged uses are a list of grants, not an order.
 - `@not_after(A)` on B: no path calls B after a call to A in the same
   activation or a caller's continuation (error 133). Examples: no
   `require`-style revert after a journal write, no mempool removal

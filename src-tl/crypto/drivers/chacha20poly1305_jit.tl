@@ -97,9 +97,9 @@ fn cpj_cross() -> u64 {
                 i = i + 1;
             }
             cpj_jit();
-            cp_seal(key, key + 32, aad, an, pt, n, a);
+            cp_seal(key, key + 32, aad, an, pt, n, a, a + n);
             cp_use_generic();
-            cp_seal(key, key + 32, aad, an, pt, n, b);
+            cp_seal(key, key + 32, aad, an, pt, n, b, b + n);
             i = 0;
             while i < n + 16 fuel 1216 {
                 if load8(a + i) != load8(b + i) {
@@ -108,7 +108,7 @@ fn cpj_cross() -> u64 {
                 i = i + 1;
             }
             cpj_jit();
-            if cp_open(key, key + 32, aad, an, a, n + 16, o) != n {
+            if cp_open(key, key + 32, aad, an, a, n, a + n, o) != n {
                 cpj_fail(n, an, 2);
             }
             i = 0;
@@ -124,8 +124,8 @@ fn cpj_cross() -> u64 {
                 store8(a + i, load8(pt + i));
                 i = i + 1;
             }
-            cp_seal(key, key + 32, aad, an, a, n, a);
-            cp_open(key, key + 32, aad, an, a, n + 16, a);
+            cp_seal(key, key + 32, aad, an, a, n, a, a + n);
+            cp_open(key, key + 32, aad, an, a, n, a + n, a);
             i = 0;
             while i < n fuel 1200 {
                 if load8(a + i) != load8(pt + i) {
@@ -134,7 +134,7 @@ fn cpj_cross() -> u64 {
                 i = i + 1;
             }
             store8(b + n, load8(b + n) ^ 1);
-            if cp_open(key, key + 32, aad, an, b, n + 16, o) != CP_FAIL {
+            if cp_open(key, key + 32, aad, an, b, n, b + n, o) != CP_FAIL {
                 cpj_fail(n, an, 5);
             }
             cases = cases + 1;

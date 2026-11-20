@@ -64,7 +64,7 @@ fn cz_note(b: u64, c: u64) -> u64 {
 }
 
 fn cz_begin() -> u64 {
-    cz_buf = tz_alloc(256);
+    cz_buf = rt_alloc(256);
     cz_cap = 256;
     cz_note(cz_buf, 256);
     cz_n = 0;
@@ -79,7 +79,7 @@ fn cz_begin() -> u64 {
 }
 
 // code (one of the last CZ_NB buffers cz_begin or sb_code returned) as a span of n bytes.
-@trusted("cz_bs[k] maps cz_bc[k] bytes: only cz_note writes them, called by cz_begin and sb_code with the buffer they just tz_alloc'd and its size; code checked equal to a nonzero cz_bs[k] with n <= cz_bc[k]; halts otherwise") @span(return, n) fn cz_code(code: u64, n: u64) -> u64 {
+@trusted("cz_bs[k] maps cz_bc[k] bytes: only cz_note writes them, called by cz_begin and sb_code with the buffer they just rt_alloc'd and its size; code checked equal to a nonzero cz_bs[k] with n <= cz_bc[k]; halts otherwise") @span(return, n) fn cz_code(code: u64, n: u64) -> u64 {
     let k = 0;
     while k < CZ_NB fuel 16 {
         if code != 0 && cz_bs[k] == code && n <= cz_bc[k] {
@@ -107,7 +107,7 @@ fn cb2(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-@trusted("cz_tmp is 0 or tz_alloc(32) (its only assignment); halts on 0") @span(return, 32) fn cz_tp() -> u64 {
+@trusted("cz_tmp is 0 or rt_alloc(32) (its only assignment); halts on 0") @span(return, 32) fn cz_tp() -> u64 {
     if cz_tmp == 0 { rt_fatal(SPAN_BAD); return 0; }
     return cz_tmp;
 }
@@ -115,7 +115,7 @@ fn cb2(a: u64, b: u64) -> u64 {
 // PUSH20 of address word w.
 fn cpush_addr(w: u64) -> u64 {
     if cz_tmp == 0 {
-        cz_tmp = tz_alloc(32);
+        cz_tmp = rt_alloc(32);
     }
     w_to_be(cz_tmp, 0, w);
     cb(0x73);
@@ -386,14 +386,14 @@ var cz_mx: u64;
 
 // Header: three 32-byte big-endian lengths, each given as (byte index, value)
 // of one nonzero byte pattern written by the caller; then three data bytes.
-@trusted("cz_mx is 0 or tz_alloc(256) (its only assignment); halts on 0") @span(return, 256) fn cz_mxp() -> u64 {
+@trusted("cz_mx is 0 or rt_alloc(256) (its only assignment); halts on 0") @span(return, 256) fn cz_mxp() -> u64 {
     if cz_mx == 0 { rt_fatal(SPAN_BAD); return 0; }
     return cz_mx;
 }
 
 fn mx_begin() -> u64 {
     if cz_mx == 0 {
-        cz_mx = tz_alloc(256);
+        cz_mx = rt_alloc(256);
     }
     let i = 0;
     while i < 99 fuel 99 {
@@ -599,7 +599,7 @@ fn upfront_cost_overflow_is_invalid_tx() -> u64 {
 }
 
 fn sb_code(items: u64, op: u64) -> u64 {
-    cz_buf = tz_alloc(4096);
+    cz_buf = rt_alloc(4096);
     cz_cap = 4096;
     cz_note(cz_buf, 4096);
     cz_n = 0;
