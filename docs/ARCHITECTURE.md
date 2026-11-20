@@ -8495,7 +8495,7 @@ tables and `--check` validates (format only: nothing ratchets yet).
 | disk (disk.sh) | datadir_bytes, datadir_apparent_bytes, bytes_per_slot, bytes_per_account (mainnet), state_bytes (reth) | du of the datadir the import left (tempolang's current path: snap.bin), over the dataset's slots and accounts (the same denominators for every impl); reth's state tables alone from tempo db stats, since its datadir also holds history |
 | rss (startup.sh) | peak_rss_bytes, steady_rss_bytes, cgroup_peak_bytes | the process tree's VmRSS sampled every 0.2 s from start; steady = median of 1 s samples over STEADY_S (60) after ready |
 | cold (cold.sh) | every metric of import, startup and replay with cold=1, mem_cap | drop_caches, then the axis in a cgroup with memory.max below the state (default half the dump, or half reth's state tables for mainnet) and no swap; an in-memory impl shows oom=1 ok=0 |
-| startup (startup.sh) | ready_s, read_bytes | node start on the datadir to the first eth_blockNumber answer (reth/zempo as followers of an absent upstream, no peers); tempolang's current path: snap.bin load plus one block to the H line's RPC; eng.tl alone (tempolang@eng): src-tl/store/drivers/eng_open_bench.tl, eng_open plus the state root on the imported datadir (open_s; tests/store/eng_dst.sh checks it) |
+| startup (startup.sh) | ready_s, read_bytes | node start on the datadir to the first eth_blockNumber answer (reth/zempo as followers of an absent upstream, no peers); tempolang's current path: snap.bin load plus one block to the H line's RPC; tempolang's front on STATE_FILES=disk (tempolang@node, TL_FRONT a STATE_FILES=disk bundle): a lone validator of a generate-devnet genesis that regenesis wrote into the v1 datadir import.sh left (TL_DATADIR_V1=1; setup unmeasured, once per datadir); eng.tl alone (tempolang@eng): src-tl/store/drivers/eng_open_bench.tl, eng_open plus the state root on the imported datadir (open_s; tests/store/eng_dst.sh checks it) |
 | import (import.sh) | wall_s, cpu_s, entries_per_s, peak_rss_bytes, ok, oom | init (unmeasured), then init-from-binary-dump of the dataset's TEMPOSB dump |
 | replay (replay.sh) | blocks_per_s, mgas_per_s, wall_s, peak_rss_bytes | the K mainnet blocks after the snapshot block from local files: reth/zempo tempo import of blocks.rlp into a copy of the datadir, tempolang node_follow over snap.bin (its own summary) |
 | commit (commit.sh) | root_ms_avg/p50, commit_ms_avg/max, block_ms_avg, load_entries_per_s, bytes_per_slot, reopen_ms | tests/store/root_bench.sh (trie_db over kv over filedisk) at a state size, under dataset rb<slots>: tempolang's engine only; reth's and zempo's per-block cost is the replay axis |
@@ -8507,7 +8507,8 @@ or warm, and ram_mib, the impl's own pool when it has one; an impl label
 such as tempolang@eng-ram4096 carries the pool into the line); `-` when no round measured it, and
 `supported 0` when an implementation cannot run the axis on that dataset
 (zempo's node follows only the built-in chains, so no startup on a bloat
-genesis; tempolang has no init-from-binary-dump until scripts/harness/tempo).
+genesis). tempolang's front (scripts/harness/tempo) imports into a datadir v1
+(TL_DATADIR_V1=1, its pool TL_DATADIR_RAM_MIB, recorded as ram_mib).
 A group is one run.sh invocation on one host (`<dataset>-<utc>-<host>`); its
 JSON lines stay under $SD/results. A storage claim of a pull request gets a
 matched pair: `TL_FRONT_BEFORE=... TL_FRONT_AFTER=... scripts/storage/run.sh <dataset> <axes> tempolang@before tempolang@after`
