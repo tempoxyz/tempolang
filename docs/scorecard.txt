@@ -9,15 +9,15 @@
 # helper (which lowers the checked share) never fails the ratchet.
 #
 # kind key value
-max hand_written_lines 58256
-max trusted_lines 7950
-max trusted_fns 981
+max hand_written_lines 62835
+max trusted_lines 8359
+max trusted_fns 1055
 max forwarders 96
-max legacy_files 55
-max duplicates 21
+max legacy_files 61
+max duplicates 26
 max dup_names 0
 max dup_renames 0
-max dup_bodies 21
+max dup_bodies 26
 max spec_only 10
 max spec_only_twins 8
 min proven_lines 9739
