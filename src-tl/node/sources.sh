@@ -121,6 +121,9 @@ if [ "${STATE_FILES:-}" = full ]; then
   if [ -f "$T/drivers/state_kv_stub.tl" ]; then STATE_FILES="$STATE_FILES $T/drivers/state_kv_stub.tl"; fi
   if ! grep -q '^fn state_destroy' "$T/state.tl"; then STATE_FILES="$STATE_FILES $S/node/state_full_compat.tl"; fi
   STATE_FILES="$STATE_FILES $S/node/state_full.tl"
+  # sb_store_load (the node input's F line of a file that is no
+  # state-bloat dump): node/store_load.tl when this tree has it, else a stub
+  if [ -f "$S/node/store_load.tl" ]; then STATE_FILES="$STATE_FILES $S/node/store_load.tl"; else STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"; fi
   # tl-store's state.tl is linked from a staged copy: its state_begin_block
   # renamed st_begin_one (state_full.tl's state_begin_block stacks pending
   # blocks on it) and state_commit st_commit_one (state_full.tl's files the
