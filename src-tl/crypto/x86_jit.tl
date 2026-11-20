@@ -68,13 +68,6 @@ var xj_code: u64;
 var xj_b2_fn: u64;
 var xj_s2_fn: u64;
 
-// Exits with code: an encoder invariant failed (an immediate that does not
-// sign-extend, no free register), so no code is emitted.
-@trusted("exits the process with code: it never returns") fn xj_die(code: u64) -> u64 {
-    exit(code);
-    return 0;
-}
-
 @trusted("stores one byte at xj_pos in the JIT buffer xj_code (the 64 KiB page xj_begin maps); xj_pos is that page's fill counter, @capacity(XJ_PAGE, trusted)") fn xj_b(x: u64) -> u64 {
     store8(xj_code + xj_pos, x & 255);
     xj_pos = xj_pos + 1;
@@ -199,7 +192,7 @@ fn xj_addi(w: u64, r: u64, imm: u64) -> u64 {
 // imm: a u64 that sign-extends from 32 bits (exit 20 otherwise).
 fn xj_asm_addi64(r: u64, imm: u64) -> u64 {
     if imm >= 2147483648 && imm < 18446744071562067968 {
-        xj_die(20);
+        rt_fatal(20);
     }
     return xj_addi(1, r, imm);
 }
@@ -1287,7 +1280,7 @@ fn xjk_alloc() -> u64 {
         }
         r = r + 1;
     }
-    xj_die(20);
+    rt_fatal(20);
     return 0;
 }
 
@@ -1426,7 +1419,7 @@ fn xjk_home() -> u64 {
                 j = j + 1;
             }
             if j == 25 {
-                xj_die(20);
+                rt_fatal(20);
             }
             let f = xjk_alloc();
             xjk_vmovdqa64(f, left);
@@ -1435,7 +1428,7 @@ fn xjk_home() -> u64 {
         }
         n = n + 1;
     }
-    xj_die(20);
+    rt_fatal(20);
     return 0;
 }
 
@@ -1570,7 +1563,7 @@ fn xjk_build() -> u64 {
     }
     xj_asm_ret();
     if xj_pos > XJ_PAGE {
-        xj_die(20);
+        rt_fatal(20);
     }
     xjk_len = xj_pos;
     xjk_fn = xj_end();
@@ -1645,7 +1638,7 @@ fn xjk8_build() -> u64 {
     xj_asm_ret();
     xjk_ll = 0;
     if xj_pos > XJ_PAGE {
-        xj_die(20);
+        rt_fatal(20);
     }
     xjk8_len = xj_pos;
     xjk8_fn = xj_end();

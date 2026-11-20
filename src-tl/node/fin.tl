@@ -154,23 +154,6 @@ fn nfin_init() -> u64 {
     return 1;
 }
 
-// -1 / 0 / 1 as 0 / 1 / 2: a < b, equal, a > b over n bytes.
-@total @span(a, n, b, n) @pre(n <= 64) fn nfin_cmp(a: u64, b: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 64 {
-        let x = load8(a + i);
-        let y = load8(b + i);
-        if x < y {
-            return 0;
-        }
-        if x > y {
-            return 2;
-        }
-        i = i + 1;
-    }
-    return 1;
-}
-
 // base + off as a k-byte span inside base's n bytes.
 @trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn nfin_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
     if off > n || k > n - off {
@@ -200,7 +183,7 @@ fn nfin_init() -> u64 {
                 return 0;
             }
             let q = p - 32;
-            if nfin_cmp(nfin_sl(buf, bn, q, 32), nfin_sl(buf, bn, p, 32), 32) != 0 {
+            if mem_cmp(nfin_sl(buf, bn, q, 32), nfin_sl(buf, bn, p, 32), 32) != 0 {
                 cw_err = 1;
                 return 0;
             }
