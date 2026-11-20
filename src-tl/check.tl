@@ -25,10 +25,10 @@ const CK_DEPTHS = 18;
 const CK_BIG = 4294967296;
 const CK_LW = 520;
 // Lins of one depth: 256 facts, 32 scalars, 32 entry values, 8 locals, 8
-// comparison pairs, 8 opaque disequality pairs, and (lang3) CK_NQ quotient
-// guards' divisors and numerators.
+// comparison pairs, 8 opaque disequality pairs, (lang3) CK_NQ quotient
+// guards' divisors and numerators, and 8 number disequality pairs.
 const CK_NQ = 4;
-const CK_PER = 368;
+const CK_PER = 384;
 const CK_SC = 256;
 const CK_EN = 288;
 const CK_LO = 320;
@@ -37,17 +37,22 @@ const CK_NE = 344;
 const CK_MAX_NE = 8;
 const CK_QD = 360;
 const CK_QN = 364;
+// A path's number disequalities (a != b with neither side opaque), which
+// have no linear fact: when conditions (ck_ensures) use them to see that a
+// path contradicts the condition.
+const CK_NN = 368;
+const CK_MAX_NN = 8;
 // Temporaries after the depths, used as a stack by eval; the last is
 // max_u256.
-const CK_T0 = 6624;
+const CK_T0 = 6912;
 const CK_NT = 1022;
 // The end of the term stack (ck_tsp's capacity).
 const CK_TEND = CK_T0 + CK_NT;
 // The stack's spare slot: ck_push's answer once the stack is full.
-const CK_TSPARE = 7646;
-const CK_MAXL = 7647;
-const CK_NLINS = 7648;
-const CK_WORDS = 3976960;
+const CK_TSPARE = 7934;
+const CK_MAXL = 7935;
+const CK_NLINS = 7936;
+const CK_WORDS = 4126720;
 // Key terms of one operation (check.rs N_TERMS): its parameters
 // 0..MAX_PARAMS, then its constant, scalar, cell and node keys
 // (op_t0/op_nt into tm_k).
@@ -73,8 +78,12 @@ const DK_LIMIT = 7;
 // lang3: a divisor not proved nonzero; a path over the op's cost bound.
 const DK_DIVZERO = 8;
 const DK_COST = 9;
+// docs/PROPERTIES.md: an op's ensures clause (inv: the clause) or modifies
+// clause (inv: the state it does not list) fails on a path.
+const DK_ENSURES = 10;
+const DK_MODIFIES = 11;
 
-var ck_names: [u8; 128] = "underflowoverflowinvariantguardconservationrequire_after_effectgenesislimitthenelsestats diag division_by_zerocost";
+var ck_names: [u8; 160] = "underflowoverflowinvariantguardconservationrequire_after_effectgenesislimitthenelsestats diag division_by_zerocostensuresmodifies";
 var ck_no: [u64; 16];
 var ck_nl: [u64; 16];
 
@@ -138,6 +147,7 @@ var c_copq: [u64; 144];
 // Opaque disequalities l != r of the path (Lins at CK_NE, pairs), and
 // whether the path is dead (its opaque facts contradict).
 @range(CK_MAX_NE) var c_nne: [u64; CK_DEPTHS];
+@range(CK_MAX_NN) var c_nnn: [u64; CK_DEPTHS];
 // Keyed invariants (lang2 d), per depth: keyed-sum pre-state atoms (state,
 // key rep, atom) and the instances (invariant, key rep) already assumed.
 var c_ksn: [u64; CK_DEPTHS];
@@ -243,9 +253,11 @@ var st_obl: u64;
     ck_nl[11] = 5;
     ck_nl[12] = 16;
     ck_nl[13] = 4;
+    ck_nl[14] = 7;
+    ck_nl[15] = 8;
     let i = 0;
     let o = 0;
-    while i < 14 fuel 14 {
+    while i < 16 fuel 16 {
         ck_no[i] = o;
         o = wadd(o, ck_nl[i]);
         i = i + 1;
@@ -268,12 +280,12 @@ var st_obl: u64;
     }
     let len = ck_nl[n];
     let b = ck_no[n];
-    if len > 32 || b >= 128 {
+    if len > 32 || b >= 160 {
         fail(K_LIMIT, 0);
     }
     while i < len fuel 32 {
         let ix = b + i;
-        if ix >= 128 {
+        if ix >= 160 {
             fail(K_LIMIT, 0);
         }
         put(ck_names[ix]);
@@ -548,7 +560,7 @@ fn l_dec(d: u64, a: u64) -> u64 {
 }
 
 // The low limb of expression id's u256 literal (e_b is its limb slot).
-fn ck_elimb(id: u64) -> u64 {
+@total fn ck_elimb(id: u64) -> u64 {
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -703,7 +715,7 @@ fn put_alias() -> u64 {
 }
 
 // 1 if the alias case has an aliasing text (a key type with two terms).
-fn ck_alias_any() -> u64 {
+@total fn ck_alias_any() -> u64 {
     let t = 0;
     while t < 4 fuel 4 {
         let n = 0;
@@ -1043,6 +1055,16 @@ fn ck_fail(kind: u64, inv: u64, d: u64) -> u64 {
             fail(K_LIMIT, 0);
         }
         put_name(gd_s[inv], gd_e[inv]);
+    } else if kind == DK_MODIFIES {
+        if inv >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
+        put_name(st_s[inv], st_e[inv]);
+    } else if kind == DK_ENSURES {
+        if inv >= MAX_ENS {
+            fail(K_LIMIT, 0);
+        }
+        put_src(prp_ts[inv], prp_te[inv]);
     } else if inv != NIL {
         if inv >= MAX_INVS {
             fail(K_LIMIT, 0);
@@ -1318,7 +1340,7 @@ fn new_atom(d: u64, k: u64, x: u64) -> u64 {
 }
 
 // The representative term of KeyRef k (Checker::key_rep), or NO_KEY.
-fn key_rep(k: u64) -> u64 {
+@total fn key_rep(k: u64) -> u64 {
     if k == NO_KEY {
         return NO_KEY;
     }
@@ -1347,7 +1369,7 @@ fn key_rep(k: u64) -> u64 {
 
 // A key's type (pa_ty codes): a scalar key's is its state's opaque type,
 // else u64 (Program::key_ty).
-fn key_ty(k: u64) -> u64 {
+@total fn key_ty(k: u64) -> u64 {
     if k < KEY_CONST {
         if ck_op >= MAX_OPS {
             fail(K_LIMIT, 0);
@@ -1590,7 +1612,7 @@ fn assume_cmp(d: u64, op: u64, l: u64, r: u64) -> u64 {
     return 0;
 }
 
-fn copy_to_row(r: u64, l: u64) -> u64 {
+@total fn copy_to_row(r: u64, l: u64) -> u64 {
     if !p_row_fits(r) {
         return 0;
     }
@@ -1618,7 +1640,7 @@ fn copy_to_row(r: u64, l: u64) -> u64 {
 }
 
 // Prove goal >= 0 on the path of Ctx d: 1 if proved.
-fn prove(d: u64, goal: u64) -> u64 {
+@total fn prove(d: u64, goal: u64) -> u64 {
     st_obl = ck_inc(st_obl);
     if goal >= CK_NLINS {
         fail(K_LIMIT, 0);
@@ -1635,7 +1657,7 @@ fn prove(d: u64, goal: u64) -> u64 {
 
 // The prover rows of Ctx d's facts (and the sum bounds) into table 0:
 // their count.
-fn ck_rows(d: u64) -> u64 {
+@total fn ck_rows(d: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -1756,7 +1778,7 @@ fn ck_rows(d: u64) -> u64 {
 
 // 1 if expression id is a bytes32/address value (a parameter, scalar or
 // map cell of that type); a literal is not (its other operand decides).
-fn expr_opaque(id: u64) -> u64 {
+@total fn expr_opaque(id: u64) -> u64 {
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
@@ -1776,7 +1798,7 @@ fn expr_opaque(id: u64) -> u64 {
 
 // prove() without counting an obligation (the bookkeeping of opaque facts
 // keeps Rust's obligation counts).
-fn prove_nc(d: u64, g: u64) -> u64 {
+@total fn prove_nc(d: u64, g: u64) -> u64 {
     let r = prove(d, g);
     if st_obl < 1 {
         fail(K_LIMIT, 0);
@@ -1786,7 +1808,7 @@ fn prove_nc(d: u64, g: u64) -> u64 {
 }
 
 // 1 if Ctx d's facts imply l == r (uncounted).
-fn proves_eq(d: u64, l: u64, r: u64) -> u64 {
+@total fn proves_eq(d: u64, l: u64, r: u64) -> u64 {
     let t = ck_push();
     let res = 0;
     if !l_sub(t, l, r) {
@@ -1802,7 +1824,7 @@ fn proves_eq(d: u64, l: u64, r: u64) -> u64 {
 
 // 1 if a recorded disequality a != b of Ctx d has l == a and r == b (or
 // swapped) implied by the facts: then l != r holds.
-fn ne_known(d: u64, l: u64, r: u64) -> u64 {
+@total fn ne_known(d: u64, l: u64, r: u64) -> u64 {
     let i = 0;
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
@@ -1837,6 +1859,16 @@ fn assume_c(d: u64, src: u64, c: u64, op: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     if !c_copq[src * 8 + c] || c_dead[d] {
+        if op == 5 && !c_dead[d] {
+            // A number disequality has no linear fact: kept for when
+            // conditions (ck_ensures) only.
+            let m = c_nnn[d];
+            if m < CK_MAX_NN {
+                l_copy(d * CK_PER + CK_NN + 2 * m, l);
+                l_copy(d * CK_PER + CK_NN + 2 * m + 1, l + 1);
+                c_nnn[d] = m + 1;
+            }
+        }
         return 0;
     }
     if op == 5 {
@@ -1943,6 +1975,23 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
             return 1;
         }
         l_copy(dst, d * CK_PER + CK_EN + ck_out);
+        return 0;
+    }
+    if k == 13 {
+        // old(x): scalar x's pre-state atom.
+        l_var(dst, ck_satom(d, e_a[id]));
+        return 0;
+    }
+    if k == 14 {
+        // old(m[k]): the entry's pre-state atom.
+        if entry(d, e_a[id], e_b[id], e_c[id]) {
+            return 1;
+        }
+        let ob = d * CK_MAX_ENTRIES + ck_out;
+        if ob >= 576 {
+            fail(K_LIMIT, 0);
+        }
+        l_var(dst, c_eat[ob]);
         return 0;
     }
     if k == 9 || k == 10 {
@@ -2317,7 +2366,7 @@ fn v_div256(d: u64, a: u64, b: u64, t: u64) -> u64 {
 
 // Tighten slot o (an upper bound on Lin l) to the least fact constant c
 // below it with c - l >= 0 provable on Ctx d (at most 32 tries, uncounted).
-fn ub_refine(d: u64, l: u64, o: u64) -> u64 {
+@total fn ub_refine(d: u64, l: u64, o: u64) -> u64 {
     let g = ck_push();
     let tries = 0;
     let i = 0;
@@ -2360,7 +2409,7 @@ fn ub_refine(d: u64, l: u64, o: u64) -> u64 {
 
 // A quotient guard for x * y: some q = floor(C / y') with y' == y and
 // x <= q provable, so x * y <= y * floor(C / y) <= C; C into slot o.
-fn quot_guard(d: u64, x: u64, y: u64, o: u64) -> u64 {
+@total fn quot_guard(d: u64, x: u64, y: u64, o: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -2400,7 +2449,7 @@ fn quot_guard(d: u64, x: u64, y: u64, o: u64) -> u64 {
 
 // 1 unless the prover refutes Ctx d's facts with l1 == v1 and, unless l2
 // is NIL, l2 == v2 (v1, v2 slots): a candidate counterexample stands.
-fn feasible2(d: u64, l1: u64, v1: u64, l2: u64, v2: u64) -> u64 {
+@total fn feasible2(d: u64, l1: u64, v1: u64, l2: u64, v2: u64) -> u64 {
     let n = ck_rows(d);
     if n >= CK_ROWS - 4 {
         return 0;
@@ -3315,7 +3364,7 @@ fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
 }
 
 // Remove facts s..e of Ctx d.
-fn drop_facts(d: u64, s: u64, e: u64) -> u64 {
+@total fn drop_facts(d: u64, s: u64, e: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -3521,6 +3570,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     }
     c_dead[e] = c_dead[d];
     c_nne[e] = c_nne[d];
+    c_nnn[e] = c_nnn[d];
     c_ksn[e] = c_ksn[d];
     i = 0;
     while i < c_ksn[d] && i < 16 fuel 16 {
@@ -3545,6 +3595,11 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     i = 0;
     while i < 2 * c_nne[d] && i < 16 fuel 16 {
         l_copy(e * CK_PER + CK_NE + i, d * CK_PER + CK_NE + i);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 2 * c_nnn[d] && i < 16 fuel 16 {
+        l_copy(e * CK_PER + CK_NN + i, d * CK_PER + CK_NN + i);
         i = i + 1;
     }
     i = 0;
@@ -3999,7 +4054,219 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
     if ck_cost_end(d) {
         return 1;
     }
-    return ck_invariants(d);
+    if ck_invariants(d) {
+        return 1;
+    }
+    if ck_ensures(d) {
+        return 1;
+    }
+    return ck_modifies(d);
+}
+
+// ---- properties (docs/PROPERTIES.md) ----
+
+// 1 if Ctx d's facts imply a == b for one of its disequalities a != b.
+@total fn ck_ne_broken(d: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    let i = 0;
+    while i < c_nne[d] && i < CK_MAX_NE fuel CK_MAX_NE {
+        let a = d * CK_PER + CK_NE + 2 * i;
+        if proves_eq(d, a, a + 1) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < c_nnn[d] && i < CK_MAX_NN fuel CK_MAX_NN {
+        let a = d * CK_PER + CK_NN + 2 * i;
+        if proves_eq(d, a, a + 1) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1 if Ctx d's facts contradict each other.
+@total fn ck_infeasible(d: u64) -> u64 {
+    st_obl = ck_inc(st_obl);
+    let n = ck_rows(d);
+    let res = infeasible(n);
+    ck_prover_lim();
+    return res;
+}
+
+// Every ensures clause of the op on the post-state of Ctx d (a path that
+// completes): its goals, under its when condition read in the pre-state.
+// Each goal is proven with the ones before it assumed (as a guard's).
+fn ck_ensures(d: u64) -> u64 {
+    if ck_op >= MAX_OPS || d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    let c0 = op_pe0[ck_op];
+    let cn = op_pen[ck_op];
+    let j = 0;
+    while j < cn && j < MAX_ENS fuel MAX_ENS {
+        let c = c0 + j;
+        if c >= MAX_ENS {
+            fail(K_LIMIT, 0);
+        }
+        let n0 = c_nfacts[d];
+        let nne = c_nne[d];
+        let nnn = c_nnn[d];
+        let dead = c_dead[d];
+        let skip = 0;
+        if prp_wn[c] != 0 {
+            if eval_cond(d, prp_wa[c], prp_wn[c]) {
+                return 1;
+            }
+            if c_sfalse[d] {
+                skip = 1;
+            } else {
+                let i = 0;
+                while i < c_ncmp[d] && i < CK_MAX_CMPS fuel CK_MAX_CMPS {
+                    if d >= 144 / 8 {
+                        fail(K_LIMIT, 0);
+                    }
+                    if assume_c(d, d, i, c_cop[d * 8 + i]) {
+                        return 1;
+                    }
+                    i = i + 1;
+                }
+                skip = c_dead[d];
+                if !skip {
+                    // A when condition this path contradicts: nothing owed.
+                    skip = ck_infeasible(d) || ck_ne_broken(d);
+                }
+            }
+        }
+        if !skip {
+            if eval_cond(d, prp_ea[c], prp_en[c]) {
+                return 1;
+            }
+            let holds = !c_sfalse[d];
+            let i = 0;
+            while i < c_ncmp[d] && i < CK_MAX_CMPS && holds fuel CK_MAX_CMPS {
+                let l = d * CK_PER + CK_CM + 2 * i;
+                if d >= 144 / 8 {
+                    fail(K_LIMIT, 0);
+                }
+                let h = implied(d, c_cop[d * 8 + i], l, l + 1);
+                if h == 2 {
+                    return 1;
+                }
+                holds = h;
+                i = i + 1;
+            }
+            if !holds {
+                ck_line = prp_line[c];
+                return ck_fail(DK_ENSURES, c, d);
+            }
+        }
+        if c_nfacts[d] > n0 {
+            drop_facts(d, n0, c_nfacts[d]);
+        }
+        c_nne[d] = nne;
+        c_nnn[d] = nnn;
+        c_dead[d] = dead;
+        j = j + 1;
+    }
+    return 0;
+}
+
+// 1 if the op's modifies clause lists entry b of Ctx d (a cell of state
+// st at key representatives r0, r1, or a scalar when r0 is NIL).
+@total fn mod_listed(st: u64, r0: u64, r1: u64) -> u64 {
+    if ck_op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let m0 = op_pm0[ck_op];
+    let mn = op_pmn[ck_op];
+    let j = 0;
+    while j < mn && j < MAX_MODS fuel MAX_MODS {
+        let m = m0 + j;
+        if m >= MAX_MODS {
+            fail(K_LIMIT, 0);
+        }
+        if prp_mst[m] == st {
+            if prp_mk0[m] == NIL || r0 == NIL {
+                return 1;
+            }
+            if key_rep(prp_mk0[m]) == r0 && key_rep(prp_mk1[m]) == r1 {
+                return 1;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// 1 when Lin a equals pre-state atom at on every state Ctx d's facts admit.
+@total fn ck_unchanged(d: u64, a: u64, at: u64) -> u64 {
+    let t = ck_push();
+    let x = ck_push();
+    let y = ck_push();
+    let res = 1;
+    l_var(t, at);
+    if l_sub(x, a, t) {
+        res = 2;
+    } else if l_sub(y, t, a) {
+        res = 2;
+    } else if !prove(d, x) {
+        res = 0;
+    } else if !prove(d, y) {
+        res = 0;
+    }
+    ck_pop();
+    ck_pop();
+    ck_pop();
+    return res;
+}
+
+// The op's modifies clause on Ctx d: every scalar and cell it does not
+// list keeps its pre-state value.
+fn ck_modifies(d: u64) -> u64 {
+    if ck_op >= MAX_OPS || d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    if op_pmn[ck_op] == NIL {
+        return 0;
+    }
+    ck_line = op_line[ck_op];
+    let s = 0;
+    while s < n_states && s < 32 fuel 32 {
+        if st_kind[s] == 0 && ((c_wr[d] >> s) & 1) != 0 && !mod_listed(s, NIL, NIL) {
+            let u = ck_unchanged(d, ck_sc(d, s), ck_satom(d, s));
+            if u == 2 {
+                return ck_limit(d);
+            }
+            if u == 0 {
+                return ck_fail(DK_MODIFIES, s, d);
+            }
+        }
+        s = s + 1;
+    }
+    let i = 0;
+    while i < c_nent[d] && i < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
+        let b = d * CK_MAX_ENTRIES + i;
+        if b >= 576 {
+            fail(K_LIMIT, 0);
+        }
+        let st = c_est[b];
+        if st < 32 && ((c_wr[d] >> st) & 1) != 0 && !mod_listed(st, c_ek0[b], c_ek1[b]) {
+            let u = ck_unchanged(d, d * CK_PER + CK_EN + i, c_eat[b]);
+            if u == 2 {
+                return ck_limit(d);
+            }
+            if u == 0 {
+                return ck_fail(DK_MODIFIES, st, d);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
 }
 
 fn ck_invariants(d: u64) -> u64 {
@@ -4184,7 +4451,7 @@ const CK_GEN = 3000;
 
 // 1 if instance (inv, r) is already assumed on Ctx d, else mark it (0);
 // 2 when the table is full (then it is assumed again, harmlessly).
-fn kinst_mark(d: u64, inv: u64, r: u64) -> u64 {
+@total fn kinst_mark(d: u64, inv: u64, r: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -5034,7 +5301,7 @@ fn kinv_simple(inv: u64, st: u64) -> u64 {
 // ---- operations and alias cases ----
 
 // Literal n (not an arbitrary expression equal to n).
-fn ck_count_lit(id: u64, n: u64) -> u64 {
+@total fn ck_count_lit(id: u64, n: u64) -> u64 {
     if id >= MAX_EXPRS || id >= U_LIMBS / 4 {
         fail(K_LIMIT, 0);
     }
@@ -5156,6 +5423,7 @@ fn run_entry(body: u64) -> u64 {
     c_wr[0] = 0;
     c_npath[0] = 0;
     c_nne[0] = 0;
+    c_nnn[0] = 0;
     c_dead[0] = 0;
     c_ksn[0] = 0;
     c_kin[0] = 0;
@@ -5271,7 +5539,7 @@ fn run_entry(body: u64) -> u64 {
 }
 
 // 1 if constants a and b have equal values.
-fn ck_cn_eq(a: u64, b: u64) -> u64 {
+@total fn ck_cn_eq(a: u64, b: u64) -> u64 {
     if a >= U_LIMBS / 4 - CN_SLOT || b >= U_LIMBS / 4 - CN_SLOT {
         fail(K_LIMIT, 0);
     }

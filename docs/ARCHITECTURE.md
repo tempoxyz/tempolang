@@ -233,8 +233,8 @@ parameters (`from == to`, `from != to`, ...) and every path:
 - every invariant is preserved, including conservation (`sum(balance) ==
   total_supply`);
 - no `require` follows a state write, so reverts are atomic;
-- `ensures` and `modifies` clauses hold (in the deleted Rust checker only;
-  check.tl does not have them yet);
+- `ensures` and `modifies` clauses hold (docs/PROPERTIES.md; see
+  Properties below);
 - every invariant holds in the all-zero genesis state.
 
 Errors name the operation, the invariant, the alias case and the path.
@@ -338,6 +338,20 @@ With lang3:
   Tests: `tests/lang3/rollback*.tl` (and `rollback.cmds`: a revert leaves
   the state hash unchanged) and `tests/gen0/rb.tl` (each write before the
   revert metered).
+- Properties (docs/PROPERTIES.md): `ensures C [when P]` and `modifies L`
+  clauses between an op's other clauses and its body. `ensures` is proven
+  on the post-state of every path that completes, in every alias case;
+  `old(e)` reads e in the pre-state (the entry's or scalar's pre-state
+  atom, `check.tl` eval kinds 13 and 14), `when P` is read in the
+  pre-state and a path that contradicts it owes nothing (`check.tl`
+  ck_ensures; a number `!=` in P is kept as a disequality for this,
+  CK_NN). `modifies` lists scalars, maps (every key) and cells
+  (`balance[to]`); every written scalar or cell it does not list must be
+  proven equal to its pre-state value (ck_modifies). Failures are
+  `error[ensures]` and `error[modifies]`, with the path and aliasing.
+  gen0, the interpreter and the backends ignore both clauses. Not yet for
+  ops with `for` loops (rejected). Tests: `tests/lang3/prop_*.tl`; specs
+  state them on nonce.tl's ops and tip403's set_policy_admin.
 
 Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
 `tests/golden-tl/lang2/`), run by `scripts/test.sh`.
@@ -1173,7 +1187,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 34.6% of src-tl function lines.
+Ratchet: checked >= 35.1% of src-tl function lines.
 
 The state engine API v0 (store/eng.tl with its simdisk/filedisk glue, the
 eng_dst DST and the eng_bench driver) adds about 2,300 legacy lines with no
@@ -1187,7 +1201,11 @@ code, temporarily lowering the ratchet to 34.8%. Proving the existing fe64
 multiply bounds adds 159 checked lines; removing three unused registry
 helpers removes 48 legacy lines. This restores the 34.9% ratchet without
 new trust. The fe64 proof covers an optional/reference implementation, not
-additional default-node code.
+additional default-node code. The ledger properties (ensures, modifies)
+added about 420 legacy lines to parse.tl and check.tl; scripts/autototal.sh
+--apply over every build list with parse.tl, check.tl or tlc.tl marked 52 of
+their functions @total (about 1,650 checked lines), which raises the
+ratchet to 35.1%.
 
 | src-tl function lines | lines | share |
 |---|---|---|
