@@ -8,13 +8,15 @@
 // against state_root.tl's from-scratch root. Also checks the datadir lock
 // (a second flock fails while open).
 //
-//   eng_bench PATH N [RAM_MIB] [OWNERS] [LOG_MIB] [DUMP]
+//   eng_bench PATH N [RAM_MIB] [OWNERS] [LOG_MIB] [DUMP] [STATS]
 // With DUMP (a TEMPOSB v1 state dump: blocks of a 40-byte header "TEMPOSB\0",
 // version BE16 = 1, flags 0, address 20, pairs BE64, then pairs x (slot 32,
 // value 32)), N and OWNERS are ignored: each block's address becomes an
 // account (nonce 0, balance 0, empty code) and its pairs its slots; the
 // checks are the reopen root and the lock, and peak RSS is printed.
-// Last line: eng_bench ... ok=1; exit 0 iff ok.
+// DUMP '-' is none. With STATS = 1 the reopened tree is walked and its bytes counted per
+// table (eng_stats lines, below). Last line: eng_bench ... ok=1; exit 0
+// iff ok.
 
 var eb_words: [u8; 512] = "eng_bench|entries|owners|import_ms|finish_ms|entries_per_s|bytes_per_entry|file_mib|kv_commits|reopen_ms|ok|root_match|scratch_match|lock_held|rc|log_mib|ram_mib|peak_rss_mib|dump_blocks|root64|";
 var eb_dump: [u8; 4096];
@@ -206,6 +208,130 @@ fn eb_owner_addr(o: u64) -> u64 {
     return a;
 }
 
+// --- STATS (argument 7 = 1): where the bytes go. After the reopen, walk
+// kv's tree from the root page on disk and count, per table, leaf and
+// internal pages, entries, key, value and entry bytes (kv_esize: the 16-byte
+// header and both 8-byte paddings) and the 2-byte directory slots; leaves
+// hold one table each (the bulk build streams every table on its own), an
+// internal page counts under the table of its first child's key. Prints one
+// 'eng_stats' line per table and a total before the eng_bench line.
+
+var eb_swords: [u8; 512] = "eng_stats|table|leaf_pages|internal_pages|entries|key_bytes|value_bytes|entry_bytes|dir_bytes|free_bytes|pages|hw_pages|log_bytes|";
+var eb_sacc: u64;   // 16 tables x 10 words
+var eb_sbuf: u64;   // KV_MAXH + 1 pages
+
+fn eb_sword(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 512 fuel 512 {
+        let c = eb_swords[i];
+        if c == '|' {
+            if w == k {
+                return 0;
+            }
+            w = w + 1;
+        } else if w == k {
+            mv_put(c);
+        } else if c == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn eb_skv(k: u64, v: u64) -> u64 {
+    mv_put(' ');
+    eb_sword(k);
+    mv_put('=');
+    mv_num(v);
+    return 0;
+}
+
+fn eb_sadd(t: u64, f: u64, v: u64) -> u64 {
+    let a = eb_sacc + (t * 10 + f) * 8;
+    store64(a, load64(a) + v);
+    return 0;
+}
+
+fn eb_swalk(pg: u64, h: u64, lvl: u64) -> u64 {
+    if lvl > KV_MAXH || pg == 0 {
+        exit(81);
+    }
+    let b = eb_sbuf + lvl * KV_PAGE;
+    sd_read(kv_pgoff(pg), b, KV_PAGE);
+    let n = kv_n(b);
+    if h == 1 {
+        if n == 0 {
+            return 0;
+        }
+        let t = load64(b + kv_dir(b, 0)) & 15;
+        eb_sadd(t, 0, 1);
+        let i = 0;
+        let used = 0;
+        while i < n fuel 4096 {
+            let e = b + kv_dir(b, i);
+            let et = load64(e) & 15;
+            eb_sadd(et, 2, 1);
+            eb_sadd(et, 3, kv_klen(e));
+            eb_sadd(et, 4, kv_vlen(e));
+            eb_sadd(et, 5, kv_esize(e));
+            eb_sadd(et, 6, 2);
+            used = used + kv_esize(e) + 2;
+            i = i + 1;
+        }
+        eb_sadd(t, 7, KV_PAGE - KV_PH - used);
+        return 0;
+    }
+    let t = load64(kv_ikey(b, 0)) & 15;
+    if n > 1 {
+        t = load64(kv_ikey(b, 1)) & 15;
+    }
+    eb_sadd(t, 1, 1);
+    eb_sadd(t, 7, KV_PAGE - KV_PH - n * KV_IE);
+    let i = 0;
+    while i < n fuel 64 {
+        eb_swalk(load64(b + KV_PH + i * KV_IE), h - 1, lvl + 1);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn eb_stats() -> u64 {
+    eb_sacc = arena_alloc(16 * 10 * 8);
+    eb_sbuf = arena_alloc((KV_MAXH + 1) * KV_PAGE);
+    let i = 0;
+    while i < 160 fuel 160 {
+        store64(eb_sacc + i * 8, 0);
+        i = i + 1;
+    }
+    eb_swalk(load64(kv_spg + kv_root * 8), kv_height, 0);
+    let tot = 0;
+    let t = 0;
+    while t < 16 fuel 16 {
+        let a = eb_sacc + t * 80;
+        if load64(a) + load64(a + 8) > 0 {
+            eb_sword(0);
+            eb_skv(1, t);
+            let f = 0;
+            while f < 8 fuel 8 {
+                eb_skv(2 + f, load64(a + f * 8));
+                f = f + 1;
+            }
+            mv_put('\n');
+            tot = tot + load64(a) + load64(a + 8);
+        }
+        t = t + 1;
+    }
+    eb_sword(0);
+    eb_skv(10, tot);
+    eb_skv(11, kv_hw);
+    eb_skv(12, kv_log_size);
+    mv_put('\n');
+    mv_flush();
+    return 0;
+}
+
 fn main() -> u64 {
     if argc() < 3 {
         exit(64);
@@ -217,9 +343,16 @@ fn main() -> u64 {
     let owners = eb_argnum(4, 5);
     let log = eb_argnum(5, 256);
     let dump = 0;
+    let dl = 0;
     if argc() > 6 {
-        let dl = argv(6, eb_dump, 0, 4095);
+        dl = argv(6, eb_dump, 0, 4095);
         eb_dump[dl] = 0;
+    }
+    // DUMP '-': none (so STATS can follow a synthetic run)
+    if dl == 1 && eb_dump[0] == '-' {
+        dl = 0;
+    }
+    if dl > 0 {
         eb_fd = syscall6(2, bufaddr(eb_dump), 0, 0, 0, 0, 0);
         if eb_fd > 1000000 {
             exit(66);
@@ -296,6 +429,9 @@ fn main() -> u64 {
     syscall6(3, fd2, 0, 0, 0, 0, 0);
     if held == 0 {
         ok = 0;
+    }
+    if eb_argnum(7, 0) == 1 && orc == 0 {
+        eb_stats();
     }
     // sample slots
     let k = 0;

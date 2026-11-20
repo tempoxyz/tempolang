@@ -17,7 +17,8 @@
 #     4 an import keeps the smaller of duplicate keys, 5 kv's bulk build
 #     drops each table's last partial leaf page
 #   eng_bench: a 50k-entry bulk import into a real file (filedisk +
-#     eng_file.tl: lock, reopen, root vs from-scratch)
+#     eng_file.tl: lock, reopen, root vs from-scratch), then its STATS walk
+#     (bytes per table) must count every slot
 # Usage: sh tests/store/eng_dst.sh [BLOCKS] [SEEDS] [SCENARIOS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -49,8 +50,12 @@ for c in "d 1 60 1" "d 1 60 2" "d 2 60 2" "c 1 20 3" "b 1 4" "b 2 5"; do
     m=$(num violations "$(echo "$out" | tail -n 1)")
     if [ $rc -eq 0 ] && [ "${m:-0}" = 0 ]; then echo "eng_dst FAIL canary '$c' not caught"; fail=1; else echo "eng_dst canary '$c' caught: rc=$rc violations=${m:-none}"; fi
 done
-out=$(run "$T/eng_bench" "$T/eng.img" 50000 256 5 64); rc=$?
+out=$(run "$T/eng_bench" "$T/eng.img" 50000 256 5 64 - 1); rc=$?
 echo "$out" | tail -n 1 | sed 's/^/eng_dst /'
 [ $rc -eq 0 ] || { echo "eng_dst FAIL eng_bench rc=$rc"; fail=1; }
+# its stats walk: every slot in table 2's leaves, every page reached
+st2=$(echo "$out" | grep '^eng_stats table=2 ')
+sp=$(num pages "$(echo "$out" | grep '^eng_stats pages=')"); hw=$(num hw_pages "$(echo "$out" | grep '^eng_stats pages=')")
+if [ "$(num entries "$st2")" = 50000 ] && [ -n "$sp" ] && [ "$sp" -le "$hw" ]; then echo "eng_dst eng_bench stats: table 2 entries=50000 pages=$sp hw_pages=$hw"; else echo "eng_dst FAIL eng_bench stats"; fail=1; fi
 [ $fail -eq 0 ] && echo "eng_dst PASS"
 exit $fail

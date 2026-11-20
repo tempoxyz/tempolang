@@ -196,6 +196,96 @@ root, the opaque meta bytes (up to 256 B) and the root of the page index.
 - It is loaded at open with one sequential read.
 - A lookup is a binary search and then one page read.
 
+**Measured: today's bytes and the prototype (not yet the engine).** On the
+1 GiB harness dump (22,777,212 slots in 5 owners, no duplicate and no zero
+values; its values strip to 3 B for the four `20c0…` contracts and to
+1 or 32 B for the `NONCE…` account, 6.6 B on average; its raw slot keys
+are random 32 B), 5-core Hand (AMD EPYC 9255), RAM 4096, log 256.
+
+Today, eng.tl over kv.tl and trie_db (sort-based loader, 4 KiB pages,
+1,141,676 pages = 205.3 B/slot), counted by eng_bench's STATS walk of the
+reopened tree (per-slot bytes; header is kv's 16-byte entry header and
+padding, internal the tree's internal pages):
+
+| Table | Pages | B/slot | Key | Value | Header | Dir | Free | Internal |
+|---|---|---|---|---|---|---|---|---|
+| 2 HashedStorages (22,777,212 entries) | 666,653 | 119.9 | 64.0 | 32.0 | 16.0 | 2.0 | 1.9 | 2.9 |
+| 4 StoragesTrie (7,809,088 nodes) | 261,884 | 47.1 | 12.8 | 23.7 | 7.1 | 0.7 | 1.2 | 1.1 |
+| 7 Preimages (10,194,308, slot keys shared by the four contracts) | 213,124 | 38.3 | 14.3 | 14.3 | 7.2 | 0.9 | 0.4 | 0.9 |
+| 1, 3, 9 (accounts, account trie, meta) | 15 | 0.0 | | | | | | |
+| **Total** | **1,141,676** | **205.3** | | | | | | |
+
+A slot pays its owner (32 B) and an unstripped value (32 B) in every entry,
+and a trie node pays a full nibble path (37 B on average) and its own hash
+next to its children's (69 B per BranchNodeCompact value).
+
+The prototype, `src-tl/store/pages.tl` (checked, no `@legacy`), encodes
+the same sorted stream (hashed, radix-sorted per owner by hslot) into the
+pages above, and `pf_bench` decodes every FS and FP page and compares it
+with its input, looks up 1 in 64 slots (and as many absent keys) through the
+page index, and rebuilds every storage root from the TP pages plus the
+decoded FS entries; the state root equals eng.tl's (3ecd59f2...8e96) at both
+page sizes. B/slot counts whole pages:
+
+| Part | 4 KiB pages | B/slot | Fill | 16 KiB pages | B/slot | Fill |
+|---|---|---|---|---|---|---|
+| Flat: FS (shared prefix with the previous key) + 1 FA page | 229,099 | 41.20 | 99.4% | 56,483 | 40.63 | 99.8% |
+| Trie: TP (branch nodes only) + 1 account TP page | 74,812 | 13.45 | 96.5% | 17,910 | 12.88 | 99.1% |
+| Page index (16 B per FS, FA, TP page) | | 0.21 | | | 0.05 | |
+| **Without slot preimages** | | **54.87** | | | **53.56** | |
+| Slot preimages: FP pages (raw keys, zero-stripped) + 5 address preimages, and their index entries | 188,243 | 33.98 | 99.4% | 46,110 | 33.20 | 100% |
+| **With slot preimages** | | **88.85** | | | **86.76** | |
+
+Both meet the targets (at most 60 B/slot without slot preimages, 95 with
+them), against today's 205, reth's 165 and zempo's 256. FS entries with the
+prefix shared with the page's first key instead (bisectable in the page)
+cost 41.91 B/slot at 4 KiB (55.58 in all). An FS entry here is
+1 + 29.9 (hslot suffix) + 1 + 6.6 (value) + 2 (directory) B; the trie is
+7,809,088 branch nodes (as many as table 4 holds), 13 B per slot. FP pages
+do not share preimages across owners, as table 7 does: on this dump, whose
+four contracts use the same 4,194,303 random slot keys, they still cost
+less (33.9 against 38.3 B/slot), and on mainnet, where small slot keys are
+common, a zero-stripped raw key is shorter still.
+
+Speed, one core, 4 KiB: FS encode 7.8M slots/s (321 MB/s of pages), decode
+with checksum and order checks 13.0M slots/s (534 MB/s); FP encode and
+decode 9.3M slots/s; a lookup through the index and an in-page bisect
+1.06 µs; trie build from the sorted stream 0.9M slots/s, and the verifier
+rebuilding it from the pages 1.0M slots/s (both hash every leaf and node in
+one thread; keccak dominates). Hashing the dump's keys took 11.3 s, the
+radix sort 7.6 s. Peak RSS 1,657 MiB (the largest owner's 6M slots, held
+three times).
+
+The prototype's TP pages are a simplification: each trie's branch nodes go
+in DFS pre-order into a stream of pages, each page header naming the depth
+and path of its first node, rather than the top table plus 2-nibble subtrie
+pages above, which the engine still needs to update one subtrie in place. A
+TP page must be at least 1 KiB (a full branch with 16 branch children is
+517 B), and a branch child under 32 B (never with hashed keys) is stored
+itself, zero-padded, in its hash slot. FS and FA pages hold up to 32,767
+entries; one owner per FS page, so an owner with few slots still takes a
+page (the engine packs small owners together: open).
+
+Commands (worktree root; datadirs under /home/hand/pagefmt_runs, deleted
+after):
+
+```
+S=src-tl/store
+BASE="src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/state_root.tl $S/lines.tl $S/kv_rng.tl"
+sh tests/store/tlc build0 $BASE $S/filedisk.tl $S/kv.tl $S/tdb_kv.tl $S/trie_db.tl $S/eng.tl $S/eng_file.tl $S/drivers/eng_bench.tl -o eng_bench
+./eng_bench d1/eng.img 0 4096 1 256 /home/hand/bloat/bloat-1024.bin 1   # STATS=1: eng_stats lines per table
+sh tests/store/tlc build0 src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/lines.tl $S/pages.tl $S/drivers/pf_bench.tl -o pf_bench
+./pf_bench /home/hand/bloat/bloat-1024.bin 4096 3ecd59f2a6bbf0727b8c20c3bc3acb29fece5511b3fb68e9a784a40a38738e96
+./pf_bench /home/hand/bloat/bloat-1024.bin 16384 3ecd59f2a6bbf0727b8c20c3bc3acb29fece5511b3fb68e9a784a40a38738e96
+sh tests/store/pf_test.sh   # property tests and canaries (in tests/store/run.sh, part 1)
+```
+
+Still needed for the engine swap: the WAL and the delta index over these
+pages (3.2), the merge that splits and joins pages at 100% / 50% (here pages
+are only bulk-built), the top table and subtrie pages with in-place subtrie
+rewrites, packing small owners, page allocation and the free list in
+`state.eng`, and the crash DST over all of it.
+
 ### 3.2 Writes, WAL and merge
 
 Each block goes through four steps:
@@ -480,7 +570,7 @@ root of every block, as `STATE_FILES=full` does today.
 1. This document.
 2. `eng.tl` v0: the API over kv.tl and trie_db, with nothing loaded into RAM, plus `eng_dst`, crash and bulk-import tests. This unblocks the datadir thread.
 3. `state.tl` disk mode as a bounded record cache, and `STATE_FILES=disk`: validator and follower builds, and the differential root test against `mpt_mem`.
-4. The flat page store behind `eng.tl`: FS and FA pages, the page index, the WAL and delta, and an inline merge, with the crash DST extended to them.
+4. The flat page store behind `eng.tl`: FS and FA pages, the page index, the WAL and delta, and an inline merge, with the crash DST extended to them. The page format is prototyped and measured (`pages.tl`, 3.1: 54.9 B/slot without slot preimages, 88.9 with them, on the 1 GiB dump); the engine swap remains.
 5. Trie pages, roots hashed by level with `keccak256_many`, and the end of the per-root caps.
 6. The parallel bulk loader, measured on a box at 1 GiB, 10 GiB and 100 GiB, against v0 and zempo. The single-process sort-based loader (kv bulk build, bottom-up tries, external sort; 3.6) has landed in eng.tl, measured at 1 GiB; worker processes and keccak256_many remain.
 7. io_uring prefetch, the O_DIRECT cache and background merge workers, each with matched before and after runs.
