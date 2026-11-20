@@ -24,6 +24,16 @@
     return v;
 }
 
+// Copies n bytes from s to d, front to back.
+@total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 16777216 {
+        store8(d + i, load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Decodes hex digits at src (n digits, even) into dst (dn bytes); returns
 // bytes or 0xffffffff on a bad digit or when n / 2 bytes do not fit.
 @span(src, n, dst, dn) fn hex_decode(src: u64, n: u64, dst: u64, dn: u64) -> u64 {

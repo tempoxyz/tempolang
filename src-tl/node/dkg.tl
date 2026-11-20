@@ -185,15 +185,6 @@ fn dkg_add(out32: u64, base32: u64, k: u64) -> u64 {
     return 1;
 }
 
-@total @span(d, n, s, n) @pre(n <= 16777216) fn dkg_copy(d: u64, s: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 16777216 {
-        store8(d + i, load8(s + i));
-        i = i + 1;
-    }
-    return 0;
-}
-
 // Byte order of two 32-byte keys: 0 a < b, 1 equal, 2 a > b.
 @total @span(a, 32, b, 32) fn dkg_cmp(a: u64, b: u64) -> u64 {
     let i = 0;
@@ -287,7 +278,7 @@ fn dkg_load_str(s32: u64, dst: u64) -> u64 {
             dkg_reason = DKG_R_STATE;
             return DKG_REJECT;
         }
-        dkg_copy(dst, v, l);
+        hd_copy(dst, v, l);
     } else {
         // (value - 1) / 2 must fit a u32.
         if dkg_zero(v, 24) == 0 {
@@ -317,7 +308,7 @@ fn dkg_load_str(s32: u64, dst: u64) -> u64 {
             if c > 32 {
                 c = 32;
             }
-            dkg_copy(dst + i * 32, v, c);
+            hd_copy(dst + i * 32, v, c);
             i = i + 1;
         }
     }
@@ -598,7 +589,7 @@ fn dkg_config(number: u64) -> u64 {
         dkg_egl = dkg_sl;
         if dkg_sock_ok(dkg_in, dkg_inl) == 1 && dkg_ip_ok(dkg_eg, dkg_egl) == 1 {
             if ed_decode(ED_PA, dkg_pk) == 1 {
-                dkg_copy(dkg_keys + 32 * dkg_exp_n, dkg_pk, 32);
+                hd_copy(dkg_keys + 32 * dkg_exp_n, dkg_pk, 32);
                 dkg_exp_n = dkg_exp_n + 1;
             }
         }
@@ -624,16 +615,16 @@ fn dkg_sort() -> u64 {
     let t = dkg_w(3);
     let i = 1;
     while i < dkg_exp_n fuel DKG_MAXV {
-        dkg_copy(t, dkg_keys + 32 * i, 32);
+        hd_copy(t, dkg_keys + 32 * i, 32);
         let j = i;
         while j > 0 fuel DKG_MAXV {
             if dkg_cmp(dkg_keys + 32 * (j - 1), t) != 2 {
                 break;
             }
-            dkg_copy(dkg_keys + 32 * j, dkg_keys + 32 * (j - 1), 32);
+            hd_copy(dkg_keys + 32 * j, dkg_keys + 32 * (j - 1), 32);
             j = j - 1;
         }
-        dkg_copy(dkg_keys + 32 * j, t, 32);
+        hd_copy(dkg_keys + 32 * j, t, 32);
         i = i + 1;
     }
     let n = 0;
@@ -647,7 +638,7 @@ fn dkg_sort() -> u64 {
         }
         if keep == 1 {
             if n != i {
-                dkg_copy(dkg_keys + 32 * n, dkg_keys + 32 * i, 32);
+                hd_copy(dkg_keys + 32 * n, dkg_keys + 32 * i, 32);
             }
             n = n + 1;
         }

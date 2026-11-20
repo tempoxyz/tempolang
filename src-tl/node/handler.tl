@@ -125,15 +125,6 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return 0;
 }
 
-@total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 16777216 {
-        store8(d + i, load8(s + i));
-        i = i + 1;
-    }
-    return 0;
-}
-
 @trusted("raw byte loop: callers pass two n-byte buffers") fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
