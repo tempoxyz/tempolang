@@ -15,10 +15,10 @@
 //     genesis storage is fed after the dump (so a genesis slot wins over a
 //     the numerically larger value wins a key that both the genesis and the
 //     dump hold (RUST_SEMANTICS.md 3.1: reth's ETL merge keeps the larger
-//     CompactU256), done here with a hash table of the genesis slots; equal
-//     keys inside the dump are the engine's bulk dedupe (eng_bulk_finish must
-//     keep the larger value too; generated dumps never repeat a key), and the
-//     block-0 header keeps the alloc-only root;
+//     CompactU256), done here with a hash table of the genesis slots; a key
+//     the dump repeats keeps its larger value in the engine's bulk import
+//     (eng_bulk_finish, #759), and the block-0 header keeps the alloc-only
+//     root;
 //   - regenesis (bin/tempo/src/regenesis.rs): each synced account's account
 //     and whole storage replaced by the new genesis's, O(changes);
 //   - reth's 'db state --format json' output (storage v2, hashed state:
@@ -883,165 +883,6 @@ fn dd_fill(n: u64) -> u64 {
     return 1;
 }
 
-// ---- keys the dump repeats (RUST_SEMANTICS.md 3.1) ----
-// Rust's ETL keeps the numerically larger value of a key the dump repeats;
-// the engine's bulk keeps the last put. While streaming, a blocked Bloom
-// filter (DD_BF_BITS bits per pair, 6 bits in one 64-byte block) flags each
-// non-genesis key that may have been put before, and the flagged keys go to
-// an exact table (dd_dk, DD_GS_E entries). When any key is flagged, a second
-// pass over the dump raises each flagged key's value to its largest and puts
-// it again after the stream, so the engine's last put is the largest value
-// (false positives put their one value again). Generated dumps repeat no key:
-// the second pass then costs one more read of the dump and a lookup per pair
-// for the filter's false positives (about 0.1%).
-
-const DD_BF_BITS = 16;
-
-var dd_bf: u64;
-var dd_bf_mask: u64;
-var dd_dk: u64;
-var dd_dk_cap: u64;
-var dd_dk_n: u64;
-
-fn dd_dk_alloc(cap: u64) -> u64 {
-    dd_dk = mmap(cap * DD_GS_E);
-    dd_dk_cap = cap;
-    dd_dk_n = 0;
-    return 0;
-}
-
-fn dd_bf_alloc(pairs: u64) -> u64 {
-    let blocks = 1024;
-    while blocks * 512 < pairs * DD_BF_BITS fuel 64 {
-        blocks = blocks * 2;
-    }
-    dd_bf = mmap(blocks * 64);
-    dd_bf_mask = blocks - 1;
-    dd_dk_alloc(1024);
-    return 0;
-}
-
-// Adds (addr, slot) to the filter; 1 when it may have been added before.
-fn dd_bf_add(addr: u64, slot: u64) -> u64 {
-    let h = dd_gs_hash(addr, slot);
-    let b = dd_bf + (h & dd_bf_mask) * 64;
-    let g = wmul(h ^ (h >> 29), 13787848793156543929);
-    let seen = 1;
-    let i = 0;
-    while i < 6 fuel 8 {
-        let bit = (g >> (55 - 9 * i)) & 511;
-        let w = b + (bit >> 6) * 8;
-        let m = 1 << (bit & 63);
-        let x = load64(w);
-        if (x & m) == 0 {
-            seen = 0;
-            store64(w, x | m);
-        }
-        i = i + 1;
-    }
-    return seen;
-}
-
-fn dd_dk_grow() -> u64 {
-    let old = dd_dk;
-    let oc = dd_dk_cap;
-    dd_dk_alloc(oc * 2);
-    let i = 0;
-    while i < oc fuel 4294967296 {
-        let e = old + i * DD_GS_E;
-        if load64(e) != 0 {
-            let n = dd_dk_find(e + 8, e + 32, 1);
-            dd_cp(n + 64, e + 64, 32);
-        }
-        i = i + 1;
-    }
-    syscall6(11, old, oc * DD_GS_E, 0, 0, 0, 0);
-    return 0;
-}
-
-// The flagged entry of (addr, slot); a new one when create = 1; 0 when absent.
-fn dd_dk_find(addr: u64, slot: u64, create: u64) -> u64 {
-    if create == 1 && dd_dk_n * 4 >= dd_dk_cap * 3 {
-        dd_dk_grow();
-    }
-    let m = dd_dk_cap - 1;
-    let i = dd_gs_hash(addr, slot) & m;
-    let k = 0;
-    while k < dd_dk_cap fuel 4294967296 {
-        let e = dd_dk + i * DD_GS_E;
-        if load64(e) == 0 {
-            if create == 0 {
-                return 0;
-            }
-            store64(e, 1);
-            dd_cp(e + 8, addr, 20);
-            dd_cp(e + 32, slot, 32);
-            dd_dk_n = dd_dk_n + 1;
-            return e;
-        }
-        if dd_eq(e + 32, slot, 32) == 1 && dd_eq(e + 8, addr, 20) == 1 {
-            return e;
-        }
-        i = (i + 1) & m;
-        k = k + 1;
-    }
-    exit(60);
-    return 0;
-}
-
-// The second pass: each flagged key's largest dump value, put again.
-fn dd_sb_redo(fd: u64) -> u64 {
-    if dd_dk_n == 0 {
-        return 0;
-    }
-    syscall6(8, fd, 0, 0, 0, 0, 0);
-    dd_rfd = fd;
-    dd_rpos = 0;
-    dd_rend = 0;
-    while dd_fill(1) == 1 fuel 4294967296 {
-        if dd_fill(40) == 0 {
-            dd_fail(3, 3);
-        }
-        let h = dd_rb + dd_rpos;
-        let left = dd_check_header(h);
-        dd_cp(dd_cur, h + 12, 20);
-        dd_rpos = dd_rpos + 40;
-        while left > 0 fuel 4294967296 {
-            if dd_fill(64) == 0 {
-                dd_fail(8, 3);
-            }
-            let k = (dd_rend - dd_rpos) / 64;
-            if k > left {
-                k = left;
-            }
-            let p = dd_rb + dd_rpos;
-            let e = p + k * 64;
-            while p < e fuel 4294967296 {
-                if dd_z32(p + 32) == 0 {
-                    let f = dd_dk_find(dd_cur, p, 0);
-                    if f != 0 {
-                        if dd_cmp(p + 32, f + 64, 32) == 2 {
-                            dd_cp(f + 64, p + 32, 32);
-                        }
-                    }
-                }
-                p = p + 64;
-            }
-            dd_rpos = dd_rpos + k * 64;
-            left = left - k;
-        }
-    }
-    let i = 0;
-    while i < dd_dk_cap fuel 4294967296 {
-        let f = dd_dk + i * DD_GS_E;
-        if load64(f) != 0 {
-            eng_bulk_slot(f + 8, f + 32, f + 64);
-        }
-        i = i + 1;
-    }
-    return dd_dk_n;
-}
-
 // Streams the (validated) dump into eng_bulk_slot; returns non-zero entries.
 fn dd_sb_stream(fd: u64) -> u64 {
     if dd_rb == 0 {
@@ -1078,10 +919,9 @@ fn dd_sb_stream(fd: u64) -> u64 {
                         g = dd_gs_find(dd_cur, p, 0);
                     }
                     if g == 0 {
+                        // a key the dump repeats: eng_bulk_finish keeps the
+                        // larger value (RUST_SEMANTICS.md 3.1)
                         eng_bulk_slot(dd_cur, p, p + 32);
-                        if dd_bf_add(dd_cur, p) == 1 {
-                            dd_dk_find(dd_cur, p, 1);
-                        }
                     } else {
                         dd_gs_hits = dd_gs_hits + 1;
                         if dd_cmp(p + 32, g + 64, 32) == 2 {
@@ -1130,17 +970,7 @@ fn dd_peak_rss_kib() -> u64 {
 }
 
 var dd_procst: [u8; 24] = "/proc/self/status";
-var dd_kredo: [u8; 8] = " redo=";
 
-fn dd_puts(s: u64) -> u64 {
-    while load8(s) != 0 fuel 4096 {
-        put(load8(s));
-        s = s + 1;
-    }
-    return 0;
-}
-
-var dd_kflag: [u8; 16] = " flagged=";
 var dd_hwm: [u8; 8] = "VmHWM:";
 
 fn dd_cmd_import(path: u64, dump: u64, ram_mib: u64) -> u64 {
@@ -1170,10 +1000,7 @@ fn dd_cmd_import(path: u64, dump: u64, ram_mib: u64) -> u64 {
     let blocks = load64(dd_lim + 24);
     let t1 = dd_now_ms();
     eng_bulk_begin(path, pairs + dd_gslots + 1);
-    dd_bf_alloc(pairs);
     let entries = dd_sb_stream(fd);
-    let t15 = dd_now_ms();
-    let flagged = dd_sb_redo(fd);
     syscall6(3, fd, 0, 0, 0, 0, 0);
     let t2 = dd_now_ms();
     // genesis after the dump (import.rs appends genesis storage after it)
@@ -1244,11 +1071,7 @@ fn dd_cmd_import(path: u64, dump: u64, ram_mib: u64) -> u64 {
     put('a');
     put('m');
     put('=');
-    put_num(t15 - t1);
-    dd_puts(bufaddr(dd_kredo));
-    put_num(t2 - t15);
-    dd_puts(bufaddr(dd_kflag));
-    put_num(flagged);
+    put_num(t2 - t1);
     put(' ');
     put('f');
     put('i');

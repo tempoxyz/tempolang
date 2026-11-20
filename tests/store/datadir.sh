@@ -123,6 +123,30 @@ eq "meta" "$("$TOOL" meta "$W/a.kv" | tkv entries)/$("$TOOL" meta "$W/a.kv" | tk
 eq "get-account = genesis A line" "$("$TOOL" get-account "$W/a.kv" "$P1" | awk '{ print $2, $4 }')" \
   "$(grep "^A $P1 " "$W/g.lines" | awk '{ print $2, $4 }')"
 
+# ---- keys the dump repeats: the larger value wins, whatever the order ----
+# eng_bulk_finish keeps the larger value (#759); datadir.tl no longer puts a
+# repeated key again itself. One key repeated larger-first and one
+# smaller-first in one block, one across two blocks, one three times.
+python3 -I - "$W/dup.bin" "$NOSTOR" <<'EOF'
+import struct, sys
+out, ns = sys.argv[1:]
+def blk(addr, pairs):
+    b = b"TEMPOSB\0" + struct.pack(">HH", 1, 0) + bytes.fromhex(addr[2:]) + struct.pack(">Q", len(pairs))
+    return b + b"".join(bytes.fromhex(s) + v.to_bytes(32, "big") for s, v in pairs)
+k = lambda n: "00" * 31 + "%02x" % n
+with open(out, "wb") as f:
+    f.write(blk(ns, [(k(0xa1), 0x9000), (k(0xa1), 0x0500), (k(0xa2), 0x0500), (k(0xa2), 0x9000),
+                     (k(0xa3), 0x0100), (k(0xa4), 0x0007), (k(0xa4), 1 << 255), (k(0xa4), 0x0008)]))
+    f.write(blk(ns, [(k(0xa3), 0x7777), (k(0xa5), 0x0001)]))
+EOF
+OUT=$("$TOOL" import "$W/dup.kv" "$W/dup.bin" < "$W/g.lines")
+model "$W/g.lines" --dump "$W/dup.bin" > "$W/mdup.lines"
+eq "repeated keys: import root = model root" "$(echo "$OUT" | troot)" "$(oroot "$W/mdup.lines")"
+eq "repeated keys: each keeps its largest value" \
+  "$("$TOOL" slots "$W/dup.kv" "$NOSTOR" | awk '{ print substr($3, length($3) - 1) "=" $4 }' | sort | tr '\n' ' ')" \
+  "$(printf 'a1=%064x a2=%064x a3=%064x a4=8%063x a5=%064x ' 36864 36864 30583 0 1)"
+rm -f "$W/dup.kv" "$W/dup.bin"
+
 # ---- db-state (reth JSON) ----
 cat > "$W/vc2.json" <<'EOF'
 {
