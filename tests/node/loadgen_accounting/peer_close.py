@@ -205,7 +205,9 @@ def run(binary, out, expect_sigpipe=False, abort_before_close=False):
             require(writes[3]['fd'] != writes[2]['fd'], 'reconnect descriptor not distinct')
             require(all(w['fd'] == writes[3]['fd'] for w in writes[3:]), 'stale descriptor reused')
             require([r['ids'] for r in peer.records] == [[0], [2], [3], [4], [5], [6]], 'fresh request identities')
-            totals = parse_output((out / 'stdout').read_bytes())
+            from event_bins_check import parse_bins
+            bins, totals = parse_bins((out / 'stdout').read_bytes())
+            result['event_bins'] = {'full_bins': len(bins) - 1, 'final_partial': bins[-1]}
             result['totals'] = totals
             for key, value in dict(sent=7, ok=5, err=2, batches=7, wr_reqs=7, wr_txs=7,
                                    wr_retry0=1, wr_retryp=0, wr_pbytes=0, wr_rreqs=1,

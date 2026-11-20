@@ -15,7 +15,12 @@
 // or after <seconds> (0: no limit). Each second it prints "B <unix>
 // sent=<tx> ok=<tx> err=<tx> wait_ms=<ms>" (the second's transactions
 // written and answered with a result or an error, and its answers' mean
-// wait), and at the end "T sent=<n> ok=<n>
+// wait). B labels are the starting Unix second plus elapsed monotonic seconds,
+// not repeated wall-clock reads. Events are observed at their counter commit;
+// closed empty intervals mean no counted complete event was observed there.
+// The final B alone appends "partial=1" (even at an exact boundary); it is
+// excluded from full-second throughput comparisons, but included in B/T sums.
+// At the end "T sent=<n> ok=<n>
 // err=<n> batches=<n> ms=<first write to last answer> offered=<tx/s
 // written, over the first to the last write> acked=<tx/s answered>
 // wait_ms=<mean ms from a request's write to its answer> wait_max=<ms>
@@ -64,6 +69,11 @@ var lg_sok: u64;             // this second's
 var lg_serr: u64;
 var lg_ssent: u64;
 var lg_shown: u64;
+// Event-bin state belongs to the one synchronous client thread. No oracle data.
+var lg_bt0: u64;             // monotonic measurement origin
+var lg_bu0: u64;             // starting Unix label, sampled once
+var lg_bsec: u64;            // current open interval's monotonic index
+var lg_bkey: [u8; 16] = "partial\0";
 var lg_hd: [u8; 96] = "POST / HTTP/1.1|Host: loadgen|Content-Type: application/json|Content-Length: ";
 var lg_pre: [u8; 64] = "{\"jsonrpc\":\"2.0\",\"id\":";
 var lg_mid: [u8; 64] = ",\"method\":\"eth_sendRawTransaction\",\"params\":[\"";
@@ -414,7 +424,45 @@ fn lg_show(b: u64, n: u64) -> u64 {
     return 0;
 }
 
+// Close only intervals strictly before this observation. Capture the event
+// time ONCE: lg_line/flush may block, but cannot move an already observed event
+// to a later bin. No other counted event can occur during synchronous output.
+// The next event/idle tick accounts for that output gap, without padding counts.
+fn lg_tick() -> u64 {
+    let now = lg_now();
+    let sec = (now - lg_bt0) / 1000000000;
+    while lg_bsec < sec fuel 1073741824 {
+        lg_line(lg_bu0 + lg_bsec, 0);
+        lg_bsec = lg_bsec + 1;
+    }
+    // Do not silently merge events if the finite catch-up bound is exhausted.
+    if lg_bsec != sec {
+        exit(3);
+    }
+    return now;
+}
+
+// One fully framed/parsed answer is one indivisible accounting event. Preserve
+// the legacy wait sample (taken on discovering the whole response), all result/
+// error rules, and request-weighted wait means. No output between mutations.
+fn lg_answer(ok: u64, er: u64, w: u64) -> u64 {
+    lg_tick();
+    lg_wsum = lg_wsum + w;
+    lg_wn = lg_wn + 1;
+    lg_swsum = lg_swsum + w;
+    lg_swn = lg_swn + 1;
+    if w > lg_wmax {
+        lg_wmax = w;
+    }
+    lg_sok = lg_sok + ok;
+    lg_ok = lg_ok + ok;
+    lg_serr = lg_serr + er;
+    lg_err = lg_err + er;
+    return 0;
+}
+
 fn lg_fail(b: u64, n: u64, txs: u64) -> u64 {
+    lg_tick();
     lg_serr = lg_serr + txs;
     lg_err = lg_err + txs;
     lg_show(b, n);
@@ -504,6 +552,7 @@ fn lg_write(c: u64, b: u64) -> u64 {
     lg_fifo[c * LG_QD + (lg_qh[c] + lg_q[c]) % LG_QD] = b;
     lg_ft[c * LG_QD + (lg_qh[c] + lg_q[c]) % LG_QD] = lg_now();
     lg_q[c] = lg_q[c] + 1;
+    lg_tick();
     lg_ssent = lg_ssent + load64(lg_rk + b * 8);
     return lost;
 }
@@ -612,17 +661,11 @@ fn lg_take(c: u64) -> u64 {
         return 0;
     }
     let w = lg_now() - lg_ft[c * LG_QD + lg_qh[c]];
-    lg_wsum = lg_wsum + w;
-    lg_wn = lg_wn + 1;
-    lg_swsum = lg_swsum + w;
-    lg_swn = lg_swn + 1;
-    if w > lg_wmax {
-        lg_wmax = w;
-    }
     let txs = load64(lg_rk + lg_pop(c) * 8);
     lg_off[c] = lg_off[c] + he + cl;
     if load8(b + 9) != '2' || load8(b + 10) != '0' || load8(b + 11) != '0' {
-        lg_fail(b, he + cl, txs);
+        lg_answer(0, txs, w);
+        lg_show(b, he + cl);
         return 1;
     }
     let ok = lg_count(b + he, cl);
@@ -630,6 +673,7 @@ fn lg_take(c: u64) -> u64 {
     if ok + er < txs {
         er = txs - ok;
     }
+    lg_answer(ok, er, w);
     if er > 0 {
         // from the first error's object
         let x = he;
@@ -638,10 +682,6 @@ fn lg_take(c: u64) -> u64 {
         }
         lg_show(b + x, he + cl - x);
     }
-    lg_sok = lg_sok + ok;
-    lg_ok = lg_ok + ok;
-    lg_serr = lg_serr + er;
-    lg_err = lg_err + er;
     return 1;
 }
 
@@ -706,7 +746,7 @@ fn lg_wreport() -> u64 {
 }
 
 // write-accounting: end
-fn lg_line(t: u64) -> u64 {
+fn lg_line(t: u64, partial: u64) -> u64 {
     let kk = bufaddr(lg_k);
     put('B');
     put(' ');
@@ -718,6 +758,9 @@ fn lg_line(t: u64) -> u64 {
         lg_kv(kk + 37, lg_swsum / lg_swn / 1000000);
     } else {
         lg_kv(kk + 37, 0);
+    }
+    if partial != 0 {
+        lg_kv(bufaddr(lg_bkey), 1);
     }
     put(10);
     flush();
@@ -766,7 +809,9 @@ fn main() -> u64 {
     let next = 0;         // the next batch
     let sent = 0;         // transactions written
     let live = 0;         // requests in flight
-    let sec = u0;
+    lg_bt0 = t0;
+    lg_bu0 = u0;
+    lg_bsec = 0;
     let stop = 0;
     while (next < nb && stop == 0) || live > 0 fuel 1073741824 {
         let now = lg_now();
@@ -778,7 +823,10 @@ fn main() -> u64 {
         let wrote = next;
         c = 0;
         while c < conns && next < nb && stop == 0 && wait == 0 fuel LG_MAXC {
-            while lg_q[c] < depth && next < nb fuel LG_QD {
+            // lg_write can empty the queue on loss: bound attempts, not occupancy.
+            let issued = 0;
+            while issued < LG_QD && lg_q[c] < depth && next < nb fuel LG_QD {
+                issued = issued + 1;
                 if rate > 0 && (sent + load64(lg_rk + next * 8)) * 1000 > rate * ((now - t0) / 1000000 + 1) {
                     wait = 1;
                     break;
@@ -816,13 +864,10 @@ fn main() -> u64 {
             }
             c = c + 1;
         }
-        let u = u0 + (lg_now() - t0) / 1000000000;
-        if u != sec {
-            lg_line(sec);
-            sec = u;
-        }
+        lg_tick();
     }
-    lg_line(sec);
+    lg_tick();
+    lg_line(lg_bu0 + lg_bsec, 1);
     let ms = (lg_now() - t0) / 1000000;
     let wms = (tw - t0) / 1000000;
     if ms == 0 {
