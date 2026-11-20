@@ -8093,8 +8093,8 @@ state-gas reservoir.
 
 ### Node scorecard
 
-`scripts/scorecard.sh` measures the node that runs, and CI's `scorecard`
-job (a need of CI Gate) runs it with `--check` against the ratchet in
+`scripts/scorecard.sh` measures the node that runs; run it with `--check`
+before merging (there is no CI job) to compare against the ratchet in
 `docs/scorecard.txt`: a max there may only go down and a min only up. A
 pull request that improves a value lowers (or raises) its line in the
 same change; the script prints a note for each value that improved.
