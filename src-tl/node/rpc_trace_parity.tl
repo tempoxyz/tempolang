@@ -417,7 +417,7 @@ fn rpt_state_diff() -> u64 {
         let created = (load64(r + 144) >> 2) & 1;
         let pn = load64(r + 96);
         let qn = load64(r + 104);
-        let post_empty = qn == 0 && sx_wiszero(r + 64) == 1 && load64(r + 136) == 0;
+        let post_empty = qn == 0 && w_is_zero(r + 64) == 1 && load64(r + 136) == 0;
         let same_code = trf_same_code(r);
         let m = trf_slots(j, 1);
         let show = 1;

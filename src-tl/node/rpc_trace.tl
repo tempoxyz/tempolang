@@ -1036,7 +1036,7 @@ fn trf_prestate() -> u64 {
         let nonce = load64(r + 96);
         let clen = load64(r + 120);
         // geth omits accounts that were empty before the transaction
-        if (nonce != 0 || sx_wiszero(r + 32) == 0 || clen != 0) && trf_internal(j) == 0 {
+        if (nonce != 0 || w_is_zero(r + 32) == 0 || clen != 0) && trf_internal(j) == 0 {
             trf_addr_key(trf_aaddr(r));
             rj_obj();
             rj_key(rk_balance);
@@ -1102,10 +1102,10 @@ fn trf_diff() -> u64 {
             let pc = load64(r + 120);
             let dead = (load64(r + 152) >> 1) & 1;
             let created = (load64(r + 144) >> 2) & 1;
-            let pre_empty = pn == 0 && sx_wiszero(r + 32) == 1 && pc == 0;
+            let pre_empty = pn == 0 && w_is_zero(r + 32) == 1 && pc == 0;
             // an EIP-7702 delegation installed on an empty account counts
             // as its creation (evm2 marks the authority created)
-            if pre_empty == 1 && (qn != 0 || load64(r + 136) != 0 || sx_wiszero(r + 64) == 0) {
+            if pre_empty == 1 && (qn != 0 || load64(r + 136) != 0 || w_is_zero(r + 64) == 0) {
                 created = 1;                 // evm2 marks an account that comes into being created
             }
             let same_bal = sx_weq(r + 32, r + 64);
@@ -1162,7 +1162,7 @@ fn trf_diff() -> u64 {
                     if side == 1 {
                         v = s + 40;
                     }
-                    if sx_wiszero(v) == 0 {
+                    if w_is_zero(v) == 0 {
                         if nz == 0 {
                             rj_key(rk_storage);
                             rj_obj();

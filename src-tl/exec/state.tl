@@ -397,10 +397,6 @@ var sx_rs_cnt: u64;      // 1024 words
     return 0;
 }
 
-@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wiszero(a: u64) -> u64 {
-    return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
-}
-
 @trusted("raw limb access: its word arguments are 32-byte cells") fn sx_weq(a: u64, b: u64) -> u64 {
     return load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24);
 }
@@ -650,7 +646,7 @@ var sx_rs_cnt: u64;      // 1024 words
 
 // EIP-161 empty (or absent).
 @total @pre(i < SX_MAXA) fn sx_empty(i: u64) -> u64 {
-    return sx_nonce[i] == 0 && sx_clen[i] == 0 && sx_wiszero(sx_bal + 32 * i);
+    return sx_nonce[i] == 0 && sx_clen[i] == 0 && w_is_zero(sx_bal + 32 * i);
 }
 
 // ---- storage (t = 0) and transient storage (t = 1) ----
@@ -826,7 +822,7 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     let en = sx_sn;
     while e < en fuel SX_MAXS {
         let a = (sx_sto + SX_SE * e);
-        if sx_ef(e, 0) == i && sx_wiszero(a + 40) == 0 {
+        if sx_ef(e, 0) == i && w_is_zero(a + 40) == 0 {
             if c < SX_MAXS {
                 c = c + 1;
             }
@@ -842,7 +838,7 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     let en = sx_sn;
     while e < en fuel SX_MAXS {
         let a = (sx_sto + SX_SE * e);
-        if sx_ef(e, 0) == i && sx_wiszero(a + 40) == 0 {
+        if sx_ef(e, 0) == i && w_is_zero(a + 40) == 0 {
             if c == k {
                 sx_wcopy(key_out, a + 8);
                 sx_wcopy(val_out, a + 40);
@@ -864,7 +860,7 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     let en = sx_sn;
     while e < en fuel SX_MAXS {
         let a = (sx_sto + SX_SE * e);
-        if sx_ef(e, 0) == i && sx_wiszero(a + 40) == 0 {
+        if sx_ef(e, 0) == i && w_is_zero(a + 40) == 0 {
             return 1;
         }
         e = e + 1;
@@ -1137,7 +1133,7 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
         let a = (sx_sto + SX_SE * e);
         if sx_ef(e, 0) == i && sx_ef(e, 15) == 1 {
             sx_ef_set(e, 15, 0);
-            if keep == 0 || sx_wiszero(a + 40) {
+            if keep == 0 || w_is_zero(a + 40) {
                 sx_wcopy(a + 40, a + 128);
             }
             sx_wcopy(a + 72, a + 160);

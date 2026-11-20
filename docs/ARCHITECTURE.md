@@ -1495,8 +1495,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/chacha_jit.tl` | `cj_vpshufd` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
 | `src-tl/crypto/chacha_jit.tl` | `cj_vshufi64x2` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
 | `src-tl/crypto/chacha_jit.tl` | `cj_vbcast4` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
-| `src-tl/crypto/chacha_jit.tl` | `cj_mul` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
-| `src-tl/crypto/chacha_jit.tl` | `cj_imul` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
 | `src-tl/crypto/chacha_jit.tl` | `cj_qr` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
 | `src-tl/crypto/chacha_jit.tl` | `cj_cc_build` | JIT code emission: the ChaCha20 kernel, x86_jit.tl's encoders into a mapped page (xj_begin..xj_end), then jit_map's jm_fn |
 | `src-tl/crypto/chacha_jit.tl` | `cj_py_build` | JIT code emission: the Poly1305 kernel, x86_jit.tl's encoders into a mapped page (xj_begin..xj_end), then jit_map's jm_fn |
@@ -1849,7 +1847,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_rsort` | allocates the 8388608-byte scratch and 8192-byte counts once, then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
 | `src-tl/exec/state.tl` | `sx_wcopy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wzero` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/state.tl` | `sx_wiszero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_weq` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wget64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |

@@ -34,7 +34,7 @@ fn er_root(out32: u64) -> u64 {
             let e = 0;
             while e < sx_sn fuel SX_MAXS {
                 let a = sx_ent(e);
-                if sx_ef(e, 0) == i && sx_wiszero(a + 40) == 0 {
+                if sx_ef(e, 0) == i && w_is_zero(a + 40) == 0 {
                     w_to_be(b, 96, a + 8);
                     w_to_be(b, 128, a + 40);
                     er_sr_slot(wadd(b, 96), wadd(b, 128));
