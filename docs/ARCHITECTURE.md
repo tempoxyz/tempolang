@@ -1300,7 +1300,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.0% of src-tl function lines.
+Ratchet: checked >= 39.1% of src-tl function lines.
 
 A gen0 module that gen0 regenerates byte for byte from the program its
 first line names counts as proven, inside the checked share, as the node
