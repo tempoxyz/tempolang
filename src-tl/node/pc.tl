@@ -721,7 +721,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_chan(caller20, inp, n);
         }
         if hi == 0xaaaaaaaa {
-            return np_keychain(caller20, inp, n);
+            return tlg_account_keychain_abi(caller20, inp, n);
         }
         if hi == 0xfeec0000 {
             return np_fee_manager(caller20, inp, n);

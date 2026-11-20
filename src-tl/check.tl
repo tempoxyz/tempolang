@@ -3580,8 +3580,38 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     return 0;
 }
 
+// Whether Ctx d's facts imply the atom run a0..a0+n: 0 yes, 1 rejected (a
+// limit), 2 no.
+fn ck_guard_run(d: u64, a0: u64, n: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    if eval_cond(d, a0, n) {
+        return 1;
+    }
+    let holds = !c_sfalse[d];
+    let c = 0;
+    while c < c_ncmp[d] && c < CK_MAX_CMPS && holds fuel CK_MAX_CMPS {
+        let l = d * CK_PER + CK_CM + 2 * c;
+        if d >= 144 / 8 {
+            fail(K_LIMIT, 0);
+        }
+        let h = implied(d, c_cop[d * 8 + c], l, l + 1);
+        if h == 2 {
+            return 1;
+        }
+        holds = h;
+        c = c + 1;
+    }
+    if holds {
+        return 0;
+    }
+    return 2;
+}
+
 // Before a write to state st: every guard instance of the op on st must be
-// implied by the path's facts (Checker::check_guards).
+// implied by the path's facts, its condition or its unless run
+// (Checker::check_guards).
 fn check_guards(d: u64, st: u64) -> u64 {
     if d >= CK_DEPTHS || st >= MAX_STATES {
         fail(K_LIMIT, 0);
@@ -3590,33 +3620,17 @@ fn check_guards(d: u64, st: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     let i = op_g0[ck_op];
-    if ck_op >= MAX_OPS {
-        fail(K_LIMIT, 0);
-    }
     while i < op_g0[ck_op] + op_ng[ck_op] && i < MAX_GUARDS fuel MAX_GUARDS {
         let g = og_g[i];
         if (gd_mask[g] >> st) & 1 {
-            if eval_cond(d, og_a0[i], og_n[i]) {
+            let h = ck_guard_run(d, og_a0[i], og_n[i]);
+            if h == 2 && og_un[i] != 0 {
+                h = ck_guard_run(d, og_u0[i], og_un[i]);
+            }
+            if h == 1 {
                 return 1;
             }
-            if d >= CK_DEPTHS {
-                fail(K_LIMIT, 0);
-            }
-            let holds = !c_sfalse[d];
-            let c = 0;
-            while c < c_ncmp[d] && c < CK_MAX_CMPS && holds fuel CK_MAX_CMPS {
-                let l = d * CK_PER + CK_CM + 2 * c;
-                if d >= 144 / 8 {
-                    fail(K_LIMIT, 0);
-                }
-                let h = implied(d, c_cop[d * 8 + c], l, l + 1);
-                if h == 2 {
-                    return 1;
-                }
-                holds = h;
-                c = c + 1;
-            }
-            if !holds {
+            if h == 2 {
                 return ck_fail(DK_GUARD, g, d);
             }
         }

@@ -106,9 +106,11 @@ const W_MUL = 44;
 const W_DIV = 45;
 const W_NODE = 46;
 const W_BOUND = 47;
-const N_WORDS = 48;
+// 'unless' (48, not reserved): a guard's exemption run (resolve_guards).
+const W_UNLESS = 48;
+const N_WORDS = 49;
 
-var words: [u8; 512] = "ledgerstatemapaddressu256invariantrequireelseletifopsummax_u256max_u128truefalsesyntaxnametypelimitinvconservescalarparamlocalexprlitaddsubcmpaddrassignthenendboolexternguardu64bytes32constbeforeu128keyedksummuldivnodebound";
+var words: [u8; 512] = "ledgerstatemapaddressu256invariantrequireelseletifopsummax_u256max_u128truefalsesyntaxnametypelimitinvconservescalarparamlocalexprlitaddsubcmpaddrassignthenendboolexternguardu64bytes32constbeforeu128keyedksummuldivnodeboundunless";
 var wl: [u64; N_WORDS];
 var wo: [u64; N_WORDS];
 
@@ -177,6 +179,10 @@ var cur_nt: u64;
 var og_g: [u64; MAX_OGS];
 var og_a0: [u64; MAX_OGS];
 var og_n: [u64; MAX_OGS];
+// Its exemption run (og_u0/og_un, og_un 0 for none): guard NAME: COND
+// unless EXEMPT before ...; holds where COND or EXEMPT does.
+var og_u0: [u64; MAX_OGS];
+var og_un: [u64; MAX_OGS];
 @capacity(MAX_OGS, drop) var n_og: u64;
 
 var inv_s: [u64; MAX_INVS];
@@ -330,6 +336,7 @@ var op_bt: [u64; MAX_OPS];
     wl[45] = 3;
     wl[46] = 4;
     wl[47] = 5;
+    wl[48] = 6;
     let i = 0;
     let o = 0;
     while i < N_WORDS fuel N_WORDS {
@@ -1115,7 +1122,9 @@ fn pconst() -> u64 {
 
 // guard name: cond before s1, s2;  The condition is skipped here and parsed
 // once per op that writes a guarded state (resolve_guards). 'before' is not
-// reserved, so the condition ends at its first 'before'.
+// reserved, so the condition ends at its first 'before'. A condition may end
+// in 'unless' and a second run (guard name: cond unless exempt before ...),
+// which holds where either run does: a check a fork skips.
 fn pguard() -> u64 {
     let kw = expect_word(W_GUARD);
     let nt = new_name();
@@ -1270,6 +1279,22 @@ fn resolve_guards() -> u64 {
                     fail(K_LIMIT, 0);
                 }
                 og_n[n_og] = n_atoms - a0;
+                og_un[n_og] = 0;
+                if is_kw(pos, W_UNLESS) {
+                    pa_next();
+                    let u0 = n_atoms;
+                    pa_elem = 1;
+                    in_op = 1;
+                    cond();
+                    pa_elem = 0;
+                    in_op = 0;
+                    op_nt[o] = cur_nt;
+                    if n_atoms < u0 {
+                        fail(K_LIMIT, 0);
+                    }
+                    og_u0[n_og] = u0;
+                    og_un[n_og] = n_atoms - u0;
+                }
                 n_og = n_og + 1;
             }
             g = g + 1;

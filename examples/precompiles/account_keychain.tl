@@ -106,15 +106,33 @@ extern invalid_allow_any_with_scopes: bool;
 // validate_call_scope for a scope on this target.
 extern scope_invalid: map[address] bool;
 extern block_timestamp: u256;
+// The forks ensure_admin_caller reads: before T2 tx_origin is not checked,
+// before T6 a nonzero transaction_key is never an admin, and before T14 an
+// active access key with is_admin set is one (load_active_key clears
+// is_admin from T14, after reading the key).
+extern pre_t2: bool;
+extern pre_t6: bool;
+extern pre_t14: bool;
 
 // Only the root key (or the transaction's admin key) manages keys.
-guard admin_caller: tx_origin == sender before key_sig_type, key_expiry, key_revoked, key_admin, witnesses, is_scoped, scope_target;
+guard admin_caller: tx_origin == sender unless pre_t2 before key_sig_type, key_expiry, key_revoked, key_admin, witnesses, is_scoped, scope_target;
 
 op authorize_key(sender: address, key_id: address, sig_type: u256, expiry: u256, enforce: u256) {
     if transaction_key != 0 {
-        require transaction_key == sender && !retired_root[sender] else UnauthorizedCaller;
+        require !pre_t6 else UnauthorizedCaller;
+        // is_admin_key: the caller's own unretired root, else an active
+        // admin access key before T14 (read whole, then is_admin cleared
+        // from T14: the key is read at every fork).
+        if transaction_key != sender {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        } else if retired_root[sender] {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        }
     }
-    require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    if pre_t2 {
+    } else {
+        require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    }
     require !invalid_parent[sender] else InvalidKeyId;
     require key_id != 0 else ZeroPublicKey;
     // A T14 delegate grant (ConfigurableAccount) skips the retired-root check.
@@ -146,9 +164,20 @@ op authorize_key(sender: address, key_id: address, sig_type: u256, expiry: u256,
 
 op authorize_key_with_witness(sender: address, key_id: address, sig_type: u256, expiry: u256, enforce: u256, witness: bytes32) {
     if transaction_key != 0 {
-        require transaction_key == sender && !retired_root[sender] else UnauthorizedCaller;
+        require !pre_t6 else UnauthorizedCaller;
+        // is_admin_key: the caller's own unretired root, else an active
+        // admin access key before T14 (read whole, then is_admin cleared
+        // from T14: the key is read at every fork).
+        if transaction_key != sender {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        } else if retired_root[sender] {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        }
     }
-    require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    if pre_t2 {
+    } else {
+        require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    }
     require !invalid_parent[sender] else InvalidKeyId;
     require key_id != 0 else ZeroPublicKey;
     // A T14 delegate grant (ConfigurableAccount) skips the retired-root check.
@@ -207,19 +236,42 @@ op apply_limit(limit_key: bytes32, token: address, amount: u256, period: u64) {
 
 op burn_key_authorization_witness(sender: address, witness: bytes32) {
     if transaction_key != 0 {
-        require transaction_key == sender && !retired_root[sender] else UnauthorizedCaller;
+        require !pre_t6 else UnauthorizedCaller;
+        // is_admin_key: the caller's own unretired root, else an active
+        // admin access key before T14 (read whole, then is_admin cleared
+        // from T14: the key is read at every fork).
+        if transaction_key != sender {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        } else if retired_root[sender] {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        }
     }
-    require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    if pre_t2 {
+    } else {
+        require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    }
     require !witnesses[sender][witness] else KeyAuthorizationWitnessAlreadyBurned;
     witnesses[sender][witness] = true;
 }
 
 op revoke_key(sender: address, key_id: address) {
     if transaction_key != 0 {
-        require transaction_key == sender && !retired_root[sender] else UnauthorizedCaller;
+        require !pre_t6 else UnauthorizedCaller;
+        // is_admin_key: the caller's own unretired root, else an active
+        // admin access key before T14 (read whole, then is_admin cleared
+        // from T14: the key is read at every fork).
+        if transaction_key != sender {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        } else if retired_root[sender] {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        }
     }
-    require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
-    require key_expiry[sender][key_id] != 0 else KeyNotFound;
+    if pre_t2 {
+    } else {
+        require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    }
+    let expiry = key_expiry[sender][key_id];
+    require expiry != 0 else KeyNotFound;
     key_sig_type[sender][key_id] = 0;
     key_expiry[sender][key_id] = 0;
     key_enforce[sender][key_id] = false;
@@ -229,9 +281,20 @@ op revoke_key(sender: address, key_id: address) {
 
 op update_spending_limit(sender: address, key_id: address, limit_key: bytes32, token: address, new_limit: u256) {
     if transaction_key != 0 {
-        require transaction_key == sender && !retired_root[sender] else UnauthorizedCaller;
+        require !pre_t6 else UnauthorizedCaller;
+        // is_admin_key: the caller's own unretired root, else an active
+        // admin access key before T14 (read whole, then is_admin cleared
+        // from T14: the key is read at every fork).
+        if transaction_key != sender {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        } else if retired_root[sender] {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        }
     }
-    require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    if pre_t2 {
+    } else {
+        require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    }
     require !key_revoked[sender][key_id] else KeyAlreadyRevoked;
     require key_expiry[sender][key_id] != 0 else KeyNotFound;
     require block_timestamp < key_expiry[sender][key_id] else KeyExpired;
@@ -243,9 +306,20 @@ op update_spending_limit(sender: address, key_id: address, limit_key: bytes32, t
 
 op set_allowed_calls(sender: address, key_id: address, limit_key: bytes32, target: address) {
     if transaction_key != 0 {
-        require transaction_key == sender && !retired_root[sender] else UnauthorizedCaller;
+        require !pre_t6 else UnauthorizedCaller;
+        // is_admin_key: the caller's own unretired root, else an active
+        // admin access key before T14 (read whole, then is_admin cleared
+        // from T14: the key is read at every fork).
+        if transaction_key != sender {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        } else if retired_root[sender] {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        }
     }
-    require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    if pre_t2 {
+    } else {
+        require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    }
     require !key_revoked[sender][key_id] else KeyAlreadyRevoked;
     require key_expiry[sender][key_id] != 0 else KeyNotFound;
     require block_timestamp < key_expiry[sender][key_id] else KeyExpired;
@@ -256,9 +330,20 @@ op set_allowed_calls(sender: address, key_id: address, limit_key: bytes32, targe
 
 op remove_allowed_calls(sender: address, key_id: address, limit_key: bytes32, target: address) {
     if transaction_key != 0 {
-        require transaction_key == sender && !retired_root[sender] else UnauthorizedCaller;
+        require !pre_t6 else UnauthorizedCaller;
+        // is_admin_key: the caller's own unretired root, else an active
+        // admin access key before T14 (read whole, then is_admin cleared
+        // from T14: the key is read at every fork).
+        if transaction_key != sender {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        } else if retired_root[sender] {
+            require !key_revoked[sender][transaction_key] && key_expiry[sender][transaction_key] != 0 && block_timestamp < key_expiry[sender][transaction_key] && pre_t14 && key_admin[sender][transaction_key] else UnauthorizedCaller;
+        }
     }
-    require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    if pre_t2 {
+    } else {
+        require tx_origin != 0 && tx_origin == sender else UnauthorizedCaller;
+    }
     require !key_revoked[sender][key_id] else KeyAlreadyRevoked;
     require key_expiry[sender][key_id] != 0 else KeyNotFound;
     require block_timestamp < key_expiry[sender][key_id] else KeyExpired;
@@ -393,3 +478,61 @@ op refund_spending_limit(account: address, limit_key: bytes32, token: address, a
         }
     }
 }
+
+// ---- node bindings (gen0): the precompile at 0xaaaa..0000 ----
+// AccountKeychain's layout (account_keychain/mod.rs): keys slot 0
+// (AuthorizedKey: signature_type u8, expiry u64, enforce_limits, is_revoked,
+// is_admin, packed from the low byte), spending_limits slot 1
+// (SpendingLimitState: remaining, then max u128, period u64, period_end
+// u64), key_scopes slot 2, key_authorization_witnesses slot 3, and the
+// transient transaction_key 4 and tx_origin 5. revokeKey and
+// burnKeyAuthorizationWitness are generated; every other selector goes to
+// the node's np_kc_rest.
+node account np_a_kc;
+node slot key_sig_type = 0 field 31 1;
+node slot key_expiry = 0 field 23 8;
+node slot key_enforce = 0 field 22 1;
+node slot key_revoked = 0 field 21 1;
+node slot key_admin = 0 field 20 1;
+node slot limit_remaining = 1;
+node slot limit_max = 1 word 1 field 16 16;
+node slot limit_period = 1 word 1 field 8 8;
+node slot limit_period_end = 1 word 1 field 0 8;
+node slot is_scoped = 2 field 31 1;
+node slot scope_target = 2 word 2;
+node slot witnesses = 3;
+node slot transaction_key = 4 transient;
+node slot tx_origin = 5 transient;
+// AuthorizedKey is written whole (revokeKey writes a fresh record), so the
+// bytes above is_admin are zero after every write.
+node pad 0 field 0 20 whole;
+node input invalid_parent;
+node input valid_delegate;
+node input retired_root host np_kc_retired_root metered;
+node input invalid_duplicate_tokens;
+node input invalid_allow_any_with_scopes;
+node input scope_invalid;
+node input block_timestamp;
+node fork_before pre_t2 = T2;
+node fork_before pre_t6 = T6;
+node fork_before pre_t14 = T14;
+// revokeKey reads the key again after the admin check (load_active_key,
+// then its own keys[..].read()).
+node fresh revoke_key key_expiry;
+node event revoke_key = 0x14ce4f0c8c12936436b733974fb13d10fc13e8c41c06dc8e19d82001c93d7989 (sender, key_id);
+node event burn_key_authorization_witness = 0x90c05384a0773712c636a71fde10916abfd2af82c26066b33f082119b47786c2 (sender, witness);
+node abi_group PA_KC else np_kc_rest;
+node abi revoke_key = 0x5ae7ab32 caller sender mut host np_kc_host;
+node abi burn_key_authorization_witness = 0xcff31c46 caller sender mut host np_kc_host since T5;
+node revert UnauthorizedCaller = 0x5c427cd9;
+node revert KeyNotFound = 0x5f3f479c;
+node revert KeyAlreadyExists = 0xaa1ba2f8;
+node revert KeyAlreadyRevoked = 0xcdf0b34f;
+node revert KeyExpired = 0x2572e3a9;
+node revert InvalidSpendingLimit = 0x1761dd33;
+node revert InvalidSignatureType = 0x60cd402d;
+node revert ZeroPublicKey = 0xb1eddc82;
+node revert ExpiryInPast = 0x79955a10;
+node revert InvalidCallScope = 0x457cabe6;
+node revert InvalidKeyId = 0xb0aeb53e;
+node revert KeyAuthorizationWitnessAlreadyBurned = 0xc96f8deb;
