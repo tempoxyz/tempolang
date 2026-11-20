@@ -36,8 +36,6 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 // Raw syscalls without memory arguments, and the calls into files that are
 // not checked yet, each a one-line audited forwarder.
 @total fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
-@trusted("fork (57): no memory argument; the child runs spv_child") fn spv_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
-@total fn spv_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
 @trusted("exit_group (231): no memory argument, does not return") fn spv_exit_group() -> u64 { return syscall6(231, 0, 0, 0, 0, 0, 0); }
 @trusted("node/val_rpc.tl's spv_env (@legacy, not checked yet)") fn spvl_spv_env() -> u64 { return spv_env(); }
 @trusted("node/val_rpc.tl's spv_cg (@legacy, not checked yet)") fn spvl_spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 { return spv_cg(base, cap, p, dst, n); }
@@ -46,13 +44,11 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 @trusted("node/val_rpc.tl's spv_take_block (@legacy, not checked yet)") fn spvl_spv_take_block(q: u64) -> u64 { return spv_take_block(q); }
 @trusted("node/state_full.tl's state_begin_block (@legacy, not checked yet)") fn spvl_state_begin_block(number: u64, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
 @trusted("node/state_full.tl's ovl_ws_apply (@legacy, not checked yet)") fn spvl_ovl_ws_apply(p: u64, n: u64) -> u64 { return ovl_ws_apply(p, n); }
-@trusted("node/state_full.tl's state_par_settle (@legacy, not checked yet)") fn spvl_state_par_settle() -> u64 { return state_par_settle(); }
-@trusted("node/state_full.tl's ovl_mirror_init (@legacy, not checked yet)") fn spvl_ovl_mirror_init() -> u64 { return ovl_mirror_init(); }
 @trusted("node/rpc_workers.tl's rfr_start (@legacy, not checked yet)") fn spvl_rfr_start(k: u64) -> u64 { return rfr_start(k); }
 
 // The shared words, the record payload buffer and the state record header
 // as spans.
-@trusted("spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with spv_mmap (its only assignment; never unmapped); halts on 0") @span(return, 4096) fn spv_ctlp() -> u64 {
+@trusted("spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, 4096) fn spv_ctlp() -> u64 {
     if spv_ctl == 0 {
         exit(72);
     }
@@ -87,22 +83,22 @@ fn spv_start() -> u64 {
     if spv_role != 0 {
         return 0;
     }
-    spv_ctl = spv_mmap(4096);
-    spv_rdy = spv_mmap(SPV_RDY);
-    spv_gin = spv_mmap(SPV_GIN);
-    spv_m2 = spv_mmap(SPV_M2);
-    spv_ob = spv_mmap(SPV_OB);
+    spv_ctl = nd_shm(4096);
+    spv_rdy = nd_shm(SPV_RDY);
+    spv_gin = nd_shm(SPV_GIN);
+    spv_m2 = nd_shm(SPV_M2);
+    spv_ob = nd_shm(SPV_OB);
     if spv_ctl == 0 || spv_rdy == 0 || spv_gin == 0 || spv_m2 == 0 || spv_ob == 0 {
         vr_fr_n = spvl_rfr_start(vr_fr_k);
         return 0;
     }
     spv_sb = nd_mmap(SPV_SB);
     spv_eh = nd_alloc(SPV_EH);
-    spvl_ovl_mirror_init();
+    vpl_ovl_mirror_init();
     flush();
     na_eflush();
     spv_ppid = nd_getpid();
-    let pid = spv_fork();
+    let pid = nd_fork();
     if pid == 0 {
         spv_child();
     }
@@ -284,7 +280,7 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
         } else if spvl_ovl_ws_apply(spv_sb, pn) != IF_OK {
             bad = 1;
         }
-        spvl_state_par_settle();
+        vpl_state_par_settle();
     }
     if bad == 1 {
         spv_stale = 1;
@@ -426,7 +422,7 @@ fn spv_child() -> u64 {
         } else {
             idle = wadd(idle, 1);
             if idle < 32 {
-                spv_yield();
+                nd_yield();
             } else {
                 spv_nap(100);
             }
