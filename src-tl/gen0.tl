@@ -1704,6 +1704,376 @@ fn g0_pclear(i: u64) -> u64 {
     return g0_pf(4);
 }
 
+// List bindings ("node slot CELL = N list", "arg P list", "system N",
+// "entry OP raw") and scalar views ("view CELL [u64] .. = SEL"): their own
+// keywords and fragments, so every other program's module stays
+// byte-identical. g0_slst: whether a cell is a list; g0_lpar: per op, its
+// list parameter + 1 (the one it copies into a list cell); g0_lrd: whether
+// the op reads a persistent cell (a raw entry's op may not: its reads
+// would warm).
+var g0_lkw: [u8; 24] = "list|system|raw|";
+var g0_cx: [u8; 5701] = "// List cells (node slot CELL = N list): a Solidity Vec<bytes32> at slot N,\n// its length there and element i at keccak256(pad32(N)) + i. The program\n// models a list by its id, and an op only copies a list parameter into a\n// list cell (CELL = P;), so that write copies the parameter's elements:\n// the P_ln words at P_lp (an ABI bytes32[]'s, or a raw entry's pointer and\n// count). P_c: a raw entry runs (its writes neither meter nor warm: the\n// system's, outside any transaction).\nvar $_lp: u64;\nvar $_ln: u64;\nvar $_c: u64;\nvar $_lb: u64;\n\n// The lists' scratch: length slot 0, data base 32, value 64, element\n// slot 96, words 128 and 160, stored value 192.\nfn $_lbuf() -> u64 {\n    if $_lb == 0 {\n        $_lb = nd_alloc(256);\n        hd_zero($_lb, 256);\n    }\n    return $_lb;\n}\n\n// Slot word k32 := the word at v32, unmetered and without warming it.\nfn $_rawst(k32: u64, v32: u64) -> u64 {\n    let e = hd_ent(~, k32);\n    let w = $_lbuf() + 192;\n    w_from_be(w, v32, 0, 32);\n    if w_eq(sx_ent(e) + 40, w) == 0 {\n        sx_sto_write(e, w);\n    }\n    return 0;\n}\n\n// out32 := slot word k32, unmetered and without warming it.\nfn $_rawld(k32: u64, out32: u64) -> u64 {\n    let e = hd_ent(~, k32);\n    w_to_be(out32, 0, sx_ent(e) + 40);\n    return 0;\n}\n\n// out32 := slot base32 + i: element i of the list whose data starts at\n// base32.\nfn $_lslot(out32: u64, base32: u64, i: u64) -> u64 {\n    let b = $_lbuf();\n    w_from_be(b + 128, base32, 0, 32);\n    w_set64(b + 160, i);\n    w_add(b + 128, b + 128, b + 160);\n    return w_to_be(out32, 0, b + 128);\n}\n\n// The ABI bytes32[] whose offset is argument word j of the call inp[0..n]\n// (its selector first; np_need has checked word j), decoded as the\n// reference does: the offset and length words fit 8 bytes, and the length\n// word and the elements lie inside the calldata. Then P_lp and P_ln are\n// its elements; 0 when it does not decode.\nfn $_lst(inp: u64, n: u64, j: u64) -> u64 {\n    if hd_iszero(np_arg(inp, j), 24) == 0 {\n        return 0;\n    }\n    let off = np_be(np_arg(inp, j) + 24, 8);\n    if off > n - 4 || n - 4 - off < 32 {\n        return 0;\n    }\n    let lp = inp + 4 + off;\n    if hd_iszero(lp, 24) == 0 || np_be(lp + 24, 8) > (n - 4 - off - 32) / 32 {\n        return 0;\n    }\n    $_lp = lp + 32;\n    $_ln = np_be(lp + 24, 8);\n    return 1;\n}\n\n// The list at length slot sl := the P_ln words at P_lp, as the system\n// call writes a Vec<bytes32>: from T5 the stale tail is cleared first,\n// then the length and the elements.\nfn $_lset(sl: u64) -> u64 {\n    let b = $_lbuf();\n    hd_copy(b, sl, 32);\n    keccak256(b, 32, b + 32);\n    let n = $_ln;\n    if tz_tempo >= Fork.T5 {\n        $_rawld(b, b + 64);\n        let prev = np_be(b + 88, 8);\n        if hd_iszero(b + 64, 24) && prev > n {\n            hd_zero(b + 64, 32);\n            let i = n;\n            while i < prev fuel 16777216 {\n                $_lslot(b + 96, b + 32, i);\n                $_rawst(b + 96, b + 64);\n                i = i + 1;\n            }\n        }\n    }\n    np_u64_32(b + 64, n);\n    $_rawst(b, b + 64);\n    let j = 0;\n    while j < n fuel 16777216 {\n        $_lslot(b + 96, b + 32, j);\n        $_rawst(b + 96, $_lp + 32 * j);\n        j = j + 1;\n    }\n    return 0;\n}\n\n// A write in a raw entry, or to a list cell. A metered call's write to a\n// list cell is unreachable (the abi's system option answers a zero caller\n// first, and the op's require reverts any other): unsupported, not a\n// write.\nfn $_cput(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n    let sl = $_slot(s, k0, k1);\n    if $_c == 0 {\n        if $_err == NP_OK {\n            // unreachable: see above\n            $_err = np_uns(162);\n        }\n        return 0;\n    }\n~    if s == ~ {\n        return $_lset(sl);\n    }\n~    w_to_be(sl, 32, v);\n    return $_rawst(sl, sl + 32);\n}\n~    if $_c != 0~ || s == ~ {\n        return $_cput(s, k0, k1, v);\n    }\n~ || $_lst(inp, n, ~) == 0~        lr_zero(a~);\n~        if hd_iszero(c20, 20) {\n            // unreachable: only the system's call has a zero caller, and the\n            // node applies it through the raw entry; no transaction frame\n            // has that caller\n            return np_uns(~);\n        }\n~, n~    $_lp = x~;\n    $_ln = n~;\n    lr_zero(a~);\n~    $_c = 1;\n    let e = ~(a);\n    $_c = 0;\n    return e;\n}\n~    if sel == ~ {\n        let o = np_o();\n~        r = np_sload(~, $_slot(~, 0, 0), o~);\n        if r != NP_OK {\n            return r;\n        }\n~        if hd_iszero(o~, 24) == 0 {\n            // past u64: Panic(0x11), as the reference's checked load\n            np_rev(0x4e487b71);\n            hd_zero(np_o() + 4, 32);\n            store8(np_o() + 35, 17);\n            np_out_len = 36;\n            return NP_REV;\n        }\n~        let sl = $_slot(~, 0, 0);\n        r = np_sload(~, sl, o + ~);\n        if r != NP_OK {\n            return r;\n        }\n        if hd_iszero(o + ~, 28) == 0 {\n            // a length past u32: Panic(0x11), as the reference's checked load\n            np_rev(0x4e487b71);\n            hd_zero(np_o() + 4, 32);\n            store8(np_o() + 35, 17);\n            np_out_len = 36;\n            return NP_REV;\n        }\n        let cnt = np_be(o + ~ + 24, 8);\n        if cnt > 65536 {\n            // its reads cost past what a transaction's gas buys\n            return NP_OOG;\n        }\n        let b = $_lbuf();\n        keccak256(sl, 32, b + 32);\n        let i = 0;\n        while i < cnt fuel 65536 {\n            $_lslot(b + 96, b + 32, i);\n            r = np_sload(~, b + 96, o + ~ + 32 * i);\n            if r != NP_OK {\n                return r;\n            }\n            i = i + 1;\n        }\n        np_u64_32(o~);\n~ + 32 * cnt~";
+var g0_slst: [u64; MAX_STATES];
+var g0_hasl: u64;
+var g0_lpar: [u64; MAX_OPS];
+var g0_lrd: [u64; MAX_OPS];
+var g0_alst: [u64; 32];
+var g0_lph: u64;
+var g0_lop: u64;
+
+// Whether token t is keyword k of g0_lkw (0 list, 1 system, 2 raw).
+fn g0_cis(t: u64, k: u64) -> u64 {
+    if t >= n_tok || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let p = 0;
+    let n = 0;
+    while n < k fuel 3 {
+        while g0_lkw[p] != '|' fuel 24 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    let s = tk_s[t];
+    let i = 0;
+    while g0_lkw[p + i] != '|' fuel 8 {
+        if s + i >= tk_e[t] || src[s + i] != g0_lkw[p + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return s + i == tk_e[t];
+}
+
+fn g0_cf(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k fuel 40 {
+        while g0_cx[p] != '~' fuel 5701 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while g0_cx[p] != '~' fuel 5701 {
+        if g0_cx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_cx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// A use of op g0_lop's parameter p: only "CELL = P;" may use a list
+// parameter (pass 2).
+fn g0_luse(p: u64) -> u64 {
+    if g0_lph == 2 && g0_lpar[g0_lop] == p + 1 {
+        g0_nbad();
+    }
+    return 0;
+}
+
+fn g0_lcell(c: u64) -> u64 {
+    if g0_slst[c] {
+        // a list cell's value is its id, which the module never reads
+        g0_nbad();
+    }
+    if g0_sb[c] == 1 {
+        g0_lrd[g0_lop] = 1;
+    }
+    return 0;
+}
+
+fn g0_lkey(k: u64) -> u64 {
+    if k == NO_KEY || k == KEY_BOUND {
+        return 0;
+    }
+    if k < KEY_CONST {
+        return g0_luse(k);
+    }
+    if k < KEY_CELL {
+        return 0;
+    }
+    if k < KEY_SCALAR {
+        g0_lcell((k - KEY_CELL) >> 3);
+        return g0_luse((k - KEY_CELL) & 7);
+    }
+    if k < KEY_NODE {
+        return g0_lcell(k - KEY_SCALAR);
+    }
+    let n = k - KEY_NODE;
+    g0_lcell(kn_st[n]);
+    g0_lkey(kn_k0[n]);
+    return g0_lkey(kn_k1[n]);
+}
+
+fn g0_lexp(id: u64) -> u64 {
+    let k = ek[id];
+    if k == 1 {
+        return g0_luse(e_a[id]);
+    }
+    if k == 3 {
+        return g0_lcell(e_a[id]);
+    }
+    if k == 4 {
+        g0_lcell(e_a[id]);
+        g0_lkey(e_b[id]);
+        return g0_lkey(e_c[id]);
+    }
+    if k == 5 || k == 6 || k == 11 || k == 12 {
+        g0_lexp(e_a[id]);
+        return g0_lexp(e_b[id]);
+    }
+    if k == 9 || k == 10 {
+        return g0_lexp(e_a[id]);
+    }
+    if k != 0 && k != 2 {
+        g0_nbad();
+    }
+    return 0;
+}
+
+fn g0_latoms(a0: u64, n: u64) -> u64 {
+    let k = a0;
+    while k < a0 + n fuel MAX_ATOMS {
+        if ak[k] == 1 {
+            g0_luse(a_y[k]);
+            g0_luse(a_z[k]);
+        } else {
+            g0_lexp(a_y[k]);
+            g0_lexp(a_z[k]);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Op g0_lop's statements from s: pass 1 finds its list parameter (the
+// source of "CELL = P;", one per op), pass 2 rejects every other use of it.
+fn g0_lstm(s: u64) -> u64 {
+    while s != NIL fuel MAX_STMTS {
+        let k = sk[s];
+        if k == 0 {
+            g0_latoms(s_a[s], s_b[s]);
+        } else if k == 1 {
+            g0_lexp(s_b[s]);
+        } else if k == 2 && g0_slst[s_b[s]] {
+            let f = s_f[s];
+            if s_a[s] != 0 || s_e[s] != 0 || ek[f] != 1 {
+                g0_nbad();
+            }
+            if g0_lph == 1 {
+                if g0_lpar[g0_lop] != 0 && g0_lpar[g0_lop] != e_a[f] + 1 {
+                    g0_nbad();
+                }
+                g0_lpar[g0_lop] = e_a[f] + 1;
+            }
+        } else if k == 2 {
+            if s_a[s] != 0 {
+                g0_lkey(s_c[s]);
+                g0_lkey(s_d[s]);
+            }
+            if s_e[s] != 0 && g0_sb[s_b[s]] == 1 {
+                g0_lrd[g0_lop] = 1;
+            }
+            g0_lexp(s_f[s]);
+        } else if k == 3 {
+            g0_latoms(s_a[s], s_b[s]);
+            g0_lstm(s_c[s]);
+            g0_lstm(s_d[s]);
+        } else if k == 4 {
+            g0_lstm(s_c[s]);
+        } else {
+            g0_nbad();
+        }
+        s = s_next[s];
+    }
+    return 0;
+}
+
+// Whether token t names a list cell, or (o != NIL) op o's list parameter.
+fn g0_lname(t: u64, o: u64) -> u64 {
+    if t >= n_tok || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let s = find_state(tk_s[t], tk_e[t]);
+    if s != NIL && g0_slst[s] {
+        return 1;
+    }
+    if o == NIL || g0_lpar[o] == 0 {
+        return 0;
+    }
+    let p = op_p0[o] + g0_lpar[o] - 1;
+    return src_eq(pa_s[p], pa_e[p], tk_s[t], tk_e[t]);
+}
+
+// A program with list cells: plain word cells only (no packed, transient,
+// account, field or direct ones, nor fallible inputs: a raw entry's writes
+// are whole words), every list read nowhere and written only by
+// "CELL = P;" from a list parameter that is used nowhere else, and named in
+// node declarations only by its slot, views and "arg P list".
+fn g0_lcheck() -> u64 {
+    if g0_hasp || g0_hast || g0_hasaw || g0_hasi {
+        g0_nbad();
+    }
+    let i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sb[i] == 1 && (g0_sa[i] != 0 || g0_sd[i] != 0 || g0_sw[i] != 0 || g0_st[i] != 0) {
+            g0_nbad();
+        }
+        i = i + 1;
+    }
+    // reads anywhere (ops and invariants)
+    g0_lop = 0;
+    g0_lph = 1;
+    i = 0;
+    while i < n_exprs fuel MAX_EXPRS {
+        if (ek[i] == 3 || ek[i] == 4) && g0_slst[e_a[i]] {
+            g0_nbad();
+        }
+        if ek[i] == 4 {
+            g0_lkey(e_b[i]);
+            g0_lkey(e_c[i]);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_kn fuel MAX_KNODES {
+        g0_lcell(kn_st[i]);
+        g0_lkey(kn_k0[i]);
+        g0_lkey(kn_k1[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while i < n_ops fuel MAX_OPS {
+        g0_lrd[i] = 0;
+        i = i + 1;
+    }
+    let ph = 1;
+    while ph <= 2 fuel 2 {
+        g0_lph = ph;
+        i = 0;
+        while i < n_ops fuel MAX_OPS {
+            g0_lop = i;
+            g0_lstm(op_body[i]);
+            if ph == 2 && g0_lpar[i] != 0 && (has_for(op_body[i]) || pa_ty[op_p0[i] + g0_lpar[i] - 1] != 3 || pa_role[op_p0[i] + g0_lpar[i] - 1] != 0) {
+                g0_nbad();
+            }
+            i = i + 1;
+        }
+        ph = ph + 1;
+    }
+    let j = 0;
+    while j < n_nd fuel MAX_NODE {
+        let t = nd_t[j];
+        let o = NIL;
+        if t + 1 < n_tok && tk_tag[t + 1] == T_IDENT {
+            o = find_op(tk_s[t + 1], tk_e[t + 1]);
+        }
+        let q = t + 1;
+        if g0_nis(t, 1) || g0_nis(t, 21) {
+            q = nd_end[j];
+        }
+        while q < nd_end[j] fuel 64 {
+            if g0_lname(q, o) && !(g0_nis(t, 8) && g0_nis(q - 1, 17) && g0_cis(q + 1, 0)) {
+                g0_nbad();
+            }
+            q = q + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// "view CELL [u64] .. = SEL;": SEL returns scalar word cells (u64: a
+// uint64, Panic(0x11) past it) and at most one list cell (a bytes32[]), read
+// metered in order; a list's length past u32 is Panic(0x11), and past
+// 65536 elements its reads cost more than a transaction's gas.
+fn g0_lview(j: u64) -> u64 {
+    let t = nd_t[j];
+    let q = t + 1;
+    let nc = 0;
+    let li = NIL;
+    while q < nd_end[j] && tk_tag[q] != T_ASSIGN fuel 24 {
+        let s = g0_nstate(q);
+        if g0_sb[s] != 1 || st_kind[s] != 0 || g0_sa[s] != 0 || g0_sd[s] != 0 || g0_st[s] != 0 || g0_sp[s] != 0 || g0_sw[s] != 0 || nc >= 8 {
+            g0_nbad();
+        }
+        q = q + 1;
+        if g0_slst[s] {
+            if li != NIL {
+                g0_nbad();
+            }
+            li = nc;
+        } else if q < nd_end[j] && is_kw(q, W_U64) {
+            q = q + 1;
+        }
+        nc = nc + 1;
+    }
+    g0_ntag(q, T_ASSIGN);
+    if nc == 0 || q + 2 != nd_end[j] {
+        g0_nbad();
+    }
+    g0_cf(22);
+    g0_tok(g0_ntag(q + 1, T_NUMBER));
+    g0_cf(23);
+    let tl = 32 * nc;
+    q = t + 1;
+    let ci = 0;
+    while ci < nc fuel 8 {
+        let s = g0_nstate(q);
+        q = q + 1;
+        if g0_slst[s] {
+            g0_cf(30);
+            g0_sname(s);
+            g0_cf(31);
+            g0_acct();
+            g0_cf(32);
+            put_num(tl);
+            g0_cf(33);
+            put_num(tl);
+            g0_cf(34);
+            put_num(tl);
+            g0_cf(35);
+            g0_acct();
+            g0_cf(36);
+            put_num(tl + 32);
+            g0_cf(37);
+            g0_aoff(ci);
+            g0_n(33);
+            put_num(tl);
+            g0_cf(38);
+        } else {
+            g0_cf(24);
+            g0_acct();
+            g0_cf(25);
+            g0_sname(s);
+            g0_cf(26);
+            g0_aoff(ci);
+            g0_cf(27);
+            if q < nd_end[j] && is_kw(q, W_U64) {
+                g0_cf(28);
+                g0_aoff(ci);
+                g0_cf(29);
+                q = q + 1;
+            }
+        }
+        ci = ci + 1;
+    }
+    g0_n(116);
+    if li != NIL {
+        put_num(tl + 32);
+        g0_cf(39);
+    } else {
+        put_num(tl);
+    }
+    g0_n(117);
+    return 0;
+}
+
 fn g0_node() -> u64 {
     if n_nd == 0 {
         return 0;
@@ -1802,6 +2172,16 @@ fn g0_node() -> u64 {
                         g0_slotnum(g0_sv[s]);
                         q = q + 1;
                     }
+                }
+                if q < nd_end[i] && g0_cis(q, 0) {
+                    // "list": a bytes32 cell standing for a Vec<bytes32>
+                    // at slot N (its value is the list's id)
+                    if st_kind[s] != 0 || st_b32[s] == 0 || g0_sd[s] != 0 || g0_sk[s] != 0 || g0_sw[s] != 0 || g0_sa[s] != 0 {
+                        g0_nbad();
+                    }
+                    g0_slst[s] = 1;
+                    g0_hasl = 1;
+                    q = q + 1;
                 }
                 if q != nd_end[i] || g0_sf[s] + g0_sw[s] > 32 || (g0_sw[s] != 0 && g0_st[s] == 0 && g0_sd[s] != 0 && g0_sf[s] + g0_sw[s] != 32) {
                     g0_nbad();
@@ -1940,6 +2320,9 @@ fn g0_node() -> u64 {
     if g0_hasp && g0_hast && g0_nfind(5, 0) != NIL {
         g0_nbad();
     }
+    if g0_hasl {
+        g0_lcheck();
+    }
     g0_n(3);
     if g0_hast {
         g0_n(126);
@@ -1949,6 +2332,23 @@ fn g0_node() -> u64 {
     }
     if g0_hasaw {
         g0_af(0);
+    }
+    if g0_hasl {
+        g0_cf(0);
+        g0_acct();
+        g0_cf(1);
+        g0_acct();
+        g0_cf(2);
+        i = 0;
+        while i < n_states fuel MAX_STATES {
+            if g0_slst[i] {
+                g0_cf(3);
+                g0_sname(i);
+                g0_cf(4);
+            }
+            i = i + 1;
+        }
+        g0_cf(5);
     }
     i = 0;
     while i < n_states fuel MAX_STATES {
@@ -2196,6 +2596,18 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
+    if g0_hasl {
+        g0_cf(6);
+        i = 0;
+        while i < n_states fuel MAX_STATES {
+            if g0_slst[i] {
+                g0_cf(7);
+                g0_sname(i);
+            }
+            i = i + 1;
+        }
+        g0_cf(8);
+    }
     g0_n(28);
     i = 0;
     while i < n_states fuel MAX_STATES {
@@ -2364,6 +2776,20 @@ fn g0_entry(j: u64) -> u64 {
     let wc = 0;
     let me = 0;
     let rc = NIL;
+    let raw = 0;
+    if g0_cis(t + 2, 2) {
+        // raw: a system write outside any transaction (a list program's;
+        // its op reads no persistent cell)
+        if g0_hasl == 0 || g0_lrd[o] != 0 {
+            g0_nbad();
+        }
+        raw = 1;
+        t = t + 1;
+    }
+    if raw == 0 && g0_lpar[o] != 0 {
+        // a list parameter comes from the system's write
+        g0_nbad();
+    }
     if g0_nis(t + 2, 24) {
         // metered: a packed program's entry runs as its abi calls do
         if g0_hasp == 0 {
@@ -2413,6 +2839,12 @@ fn g0_entry(j: u64) -> u64 {
             put('x');
             put_num(i);
             g0_n(34);
+            if g0_lpar[o] == i + 1 {
+                // a list: its elements' pointer and count
+                g0_cf(15);
+                put_num(i);
+                g0_n(34);
+            }
             nx = nx + 1;
         }
         i = i + 1;
@@ -2431,6 +2863,14 @@ fn g0_entry(j: u64) -> u64 {
             g0_n(33);
             g0_sname(wc);
             g0_n(37);
+        } else if g0_lpar[o] == i + 1 {
+            g0_cf(16);
+            put_num(i);
+            g0_cf(17);
+            put_num(i);
+            g0_cf(18);
+            g0_aoff(i);
+            g0_cf(19);
         } else {
             if ty == 0 || ty == 3 {
                 g0_n(38);
@@ -2468,6 +2908,15 @@ fn g0_entry(j: u64) -> u64 {
             return 0;
         }
         g0_n(162);
+        return 0;
+    }
+    if raw != 0 {
+        if me != 0 || ev != NIL {
+            g0_nbad();
+        }
+        g0_cf(20);
+        g0_nopname(o);
+        g0_cf(21);
         return 0;
     }
     if ev == NIL && g0_hast {
@@ -2616,8 +3065,10 @@ fn g0_abi(g: u64) -> u64 {
         let ho = 0;
         let hn = NIL;
         let sf = NIL;
+        let sy = NIL;
         let i = 0;
         while i < 32 fuel 32 {
+            g0_alst[i] = 0;
             g0_abn[i] = 0;
             g0_aen[i] = 0;
             g0_abo[i] = 0;
@@ -2670,6 +3121,18 @@ fn g0_abi(g: u64) -> u64 {
                 }
                 g0_abo[ap] = 1;
                 p = p + 3;
+            } else if g0_nis(p, 17) && g0_cis(p + 2, 0) {
+                // arg P list: the op's list parameter, an ABI bytes32[]
+                let ap = g0_nparam(o, p + 1);
+                if g0_lpar[o] != ap + 1 {
+                    g0_nbad();
+                }
+                g0_alst[ap] = 1;
+                p = p + 3;
+            } else if g0_cis(p, 1) {
+                // system N: after np_mut a zero caller is np_uns(N)
+                sy = g0_ntag(p + 1, T_NUMBER);
+                p = p + 2;
             } else if g0_nis(p, 17) {
                 let ap = g0_nparam(o, p + 1);
                 let an = g0_nbytes(p + 2);
@@ -2684,6 +3147,9 @@ fn g0_abi(g: u64) -> u64 {
             } else {
                 g0_nbad();
             }
+        }
+        if (g0_lpar[o] != 0 && g0_alst[g0_lpar[o] - 1] == 0) || (sy != NIL && (mu == 0 || c == NIL)) {
+            g0_nbad();
         }
         // no "returns": the call returns no data
         let nore = 0;
@@ -2782,7 +3248,11 @@ fn g0_abi(g: u64) -> u64 {
                     g0_nbad();
                 }
             } else if i != w && !(i < 32 && g0_afx[i] != NIL) {
-                if ty == 0 {
+                if i < 32 && g0_alst[i] != 0 {
+                    g0_cf(9);
+                    put_num(jj);
+                    g0_cf(10);
+                } else if ty == 0 {
                     g0_n(60);
                     put_num(jj);
                     g0_n(61);
@@ -2810,6 +3280,11 @@ fn g0_abi(g: u64) -> u64 {
         g0_n(62);
         if mu != 0 {
             g0_n(84);
+        }
+        if sy != NIL {
+            g0_cf(13);
+            g0_tok(sy);
+            g0_cf(14);
         }
         jj = 0;
         i = 0;
@@ -2868,6 +3343,11 @@ fn g0_abi(g: u64) -> u64 {
                 g0_n(171);
                 put_num(jj);
                 g0_n(172);
+                jj = jj + 1;
+            } else if i < 32 && g0_alst[i] != 0 {
+                g0_cf(11);
+                g0_aoff(i);
+                g0_cf(12);
                 jj = jj + 1;
             } else if i != w {
                 g0_n(63);
@@ -3026,25 +3506,30 @@ fn g0_abi(g: u64) -> u64 {
     while j != NIL fuel MAX_NODE {
         let t = nd_t[j];
         let vs = g0_nstate(t + 1);
-        g0_ntag(t + 2, T_ASSIGN);
-        if g0_sb[vs] != 1 || st_kind[vs] != 1 || st_k0ty[vs] != 0 || t + 4 != nd_end[j] {
-            g0_nbad();
-        }
-        g0_n(57);
-        g0_tok(g0_ntag(t + 3, T_NUMBER));
-        g0_n(128);
-        g0_sname(vs);
-        g0_n(129);
-        if g0_hast {
-            g0_n(130);
-            if g0_hastn {
-                g0_n(194);
+        if st_kind[vs] == 0 {
+            // "view CELL [u64] .. = SEL;": scalar cells
+            g0_lview(j);
+        } else {
+            g0_ntag(t + 2, T_ASSIGN);
+            if g0_sb[vs] != 1 || st_kind[vs] != 1 || st_k0ty[vs] != 0 || t + 4 != nd_end[j] {
+                g0_nbad();
             }
+            g0_n(57);
+            g0_tok(g0_ntag(t + 3, T_NUMBER));
+            g0_n(128);
+            g0_sname(vs);
+            g0_n(129);
+            if g0_hast {
+                g0_n(130);
+                if g0_hastn {
+                    g0_n(194);
+                }
+            }
+            if g0_hasp {
+                g0_n(159);
+            }
+            g0_n(131);
         }
-        if g0_hasp {
-            g0_n(159);
-        }
-        g0_n(131);
         j = g0_nfind(21, j + 1);
     }
     let gt = nd_t[g];
