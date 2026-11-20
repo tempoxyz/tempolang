@@ -577,4 +577,3 @@ fn rjc_warm() -> u64 {
     }
     return 0;
 }
-@legacy;
