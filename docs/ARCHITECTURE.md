@@ -1366,13 +1366,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.2% of src-tl function lines.
+Ratchet: checked >= 39.3% of src-tl function lines.
 
 Lowered from 39.3% (#754) when the sort-based bulk loader (#759) merged
 main: its external sorter (kv_xs_*), bottom-up build (kv_bulk_*) and
 streaming trie builder (td_sb_*) are about 1,000 lines in the still
 `@legacy` kv.tl and trie_db.tl, so src-tl is 121,641 of 310,090
-function lines checked (39.2%). Checking kv.tl puts it back.
+function lines checked (39.2%). Checking kv.tl puts it back. The @total
+tl0c/after.tl (@after, error 132) took it to 39.3% (122,114 of 310,701).
 
 A gen0 module that gen0 regenerates byte for byte from the program its
 first line names counts as proven, inside the checked share, as the node
@@ -5594,6 +5595,20 @@ projection at 16 cores is about 19 us a transfer, 53k tx/s, about half of
 committer's replay, the state root, seal and finalization, each 1.6 to
 6.2 us: 100k tx/s needs them under 10 us together, or the next block's
 selection and seal pipelined against this block's execution.
+
+#### Path properties (@after)
+
+Path properties (`src-tl/tl0c/after.tl`, errors 132 and 134, docs/PROPERTIES.md):
+`@after(A)` on a function B means every call to B comes after a call to A on
+every path from the start of the calling function, or the caller is
+`@after(A)` itself (the obligation passes up). A function that calls A on every
+path that returns counts as A, to a fixed point, so a wrapper such as np_sload
+counts as ev_use. Paths are over the structured body (if branches join, a
+while body may run zero times, a call after `&&` or `||` may not run, a
+call's arguments run first). Like @effect it runs over every function,
+@trusted and @legacy ones included. The node states `@after(ev_use)` on
+np_cold_skip: from T4 the static warm charge is paid before the cold check.
+Tests: `tests/safety/ok_after` and `reject_after_{branch,loop,short,order,name}`.
 
 #### Pipelined building
 

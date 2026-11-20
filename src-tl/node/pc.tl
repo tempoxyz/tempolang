@@ -166,7 +166,7 @@ sealed Tip20Addr = np_is_tip20(a20);
 // slot that is not warm while the frame has less gas than the cold
 // surcharge is not loaded at all and the access runs out of gas; its
 // account is still warmed. 1 when that happens to a20 / k32.
-@total fn np_cold_skip(a20: u64, k32: u64) -> u64 {
+@total @after(ev_use) fn np_cold_skip(a20: u64, k32: u64) -> u64 {
     if gas_tempo < Fork.T4 || cf_gas >= wsub(gp(GP_COLD_SLOAD), gp(GP_WARM)) {
         return 0;
     }
