@@ -7,8 +7,10 @@
 //
 // Build after crypto/keccak.tl, crypto/keccak_f.tl, rlp.tl, store/mpt.tl,
 // store/mpt_mem.tl, store/kv_rng.tl, a disk (store/simdisk.tl or
-// store/filedisk.tl), store/kv.tl, store/tdb_kv.tl, store/trie_db.tl, and
-// the matching device glue (store/eng_sim.tl or store/eng_file.tl).
+// store/filedisk.tl), store/kv.tl, store/trie_db.tl, store/eng.tl,
+// store/eng_layers.tl (the block layers and the tdb_* seam, in place of
+// store/tdb_kv.tl), and the matching device glue (store/eng_sim.tl or
+// store/eng_file.tl).
 //
 // Pointers are arena addresses; byte strings are big-endian 32-byte words
 // unless noted. Return 0 = ok unless noted. Error codes:
@@ -20,13 +22,18 @@
 //   7 bad path or not an engine datadir (header magic), or device too small
 //   8 storage slots for an account that does not exist after the batch
 //   9 a staging cap is full (ENG_ACAP accounts, ENG_SCAP slots, ENG_CCAP
-//     codes / ENG_CBUF code bytes per batch): commit first
+//     codes / ENG_CBUF code bytes in the open batch, i.e. one block with
+//     layers), or the block layers' pool (eng_layers.tl's LY_SHARE of the
+//     RAM budget) is full: commit (finalize) first
 //  10 the batch does not fit kv's batch cap (log half): raise eng_config's
 //     log size, or commit smaller batches
 //  11 kv geometry differs from this process's first open (kv_config is
 //     once per process)
 //  12 not open / wrong mode (bulk calls outside eng_bulk_begin, or the
 //     staged path during a bulk import)
+//  13 bad block for the layers: eng_stage_end's block is not above the
+//     newest layer (or the last commit), or eng_commit's block is neither a
+//     layer's nor above the newest
 //
 // Datadir layout: one fixed-size file (or simdisk device). kv owns bytes
 // 0..1024 (superblocks) and 4096.. (log, pages). The engine header is the
@@ -85,8 +92,39 @@
 //   eng_put_code(hash32, ptr, len) -> rc        (hash not verified)
 //   eng_del_account(addr20) -> rc   the account and all its storage
 //   eng_root_pending(out32) -> rc   committed + staged; cached until a put
-//   eng_commit(block) -> rc         one kv_commit: atomic, durable on return
-//   eng_abort() -> 0
+//   eng_commit(block) -> rc         one kv_commit: atomic, durable on return.
+//     With no layers: commits the staged batch as block. With layers: every
+//     layer <= block in one kv_commit (Meta names block and its layer's
+//     root; a pending eng_set_meta lands with it); newer layers and the
+//     open batch stay. A block above the newest layer is eng_stage_end
+//     (block) first, then that commit. 10 when the layers <= block do not
+//     fit kv's batch cap (nothing changes: commit an older layer first)
+//   eng_abort() -> 0                drops the open staged batch only
+//
+// Unfinalized block layers (eng_layers.tl; RAM only, dropped by
+// eng_close, a crash or a reopen):
+//   eng_stage_end(block) -> rc      freezes the staged batch as layer
+//     block over the newest layer (or the committed state) and computes
+//     its root over that view: O(the block's writes) trie reads, not
+//     O(since finalization). Blocks increase (else 13). 9: the layers'
+//     pool is full (the partial layer is dropped, the batch stays staged)
+//   eng_root_at(block, out32) -> 1 / 0      a layer's root, or the
+//     committed root when block is the committed block; 0 otherwise
+//   eng_account_at(block, addr20, dst) -> 1 / 0    eng_account through
+//     layers <= block, then the committed state
+//   eng_slot_at(block, addr20, slot32, out32) -> 1 / 0
+//   eng_code_at(block, hash32, dst, cap) -> eng_code's result
+//   eng_has_slots(addr20) -> 1 / 0  the committed account's storage root
+//     is not the empty trie's (no scan); eng_has_slots_at(block, addr20)
+//   eng_drop_after(block) -> 0      drops layers > block (a reorg) and
+//     the open staged batch when a layer was dropped
+//   eng_layers() -> count; eng_layer_tip() -> newest layer's block (0: none)
+//   eng_config_layers(mib)          the layers' pool (MiB) before the
+//     process's first eng_open (default: a quarter of its RAM budget)
+//   Staging with layers reads through the newest layer: eng_root_pending
+//   is that layer's root plus the batch. A pending eng_set_meta is frozen
+//   into the layer eng_stage_end makes: it lands with eng_commit of that
+//   layer (or a newer one) and is dropped with it.
 //   eng_bulk_begin(path, expected_entries) -> rc   fresh datadir, marker
 //   eng_bulk_account(addr20, nonce, bal32, codehash32, cc32_or_0) -> rc
 //   eng_bulk_slot(addr20, slot32, val32) -> rc     (zero values skipped;
@@ -477,7 +515,21 @@ const ENG_MBN = 264;
     return kv_getk(table, key, klen, dst);
 }
 
-@trusted("kv_putk (@legacy) copies key's klen and val's vlen bytes into kv's batch (kv_rec exits past KV_KMAX or KV_VMAX)") @span(key, klen, val, vlen) fn eng_kv_put(table: u64, key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
+// A read through the block layers' view when one is on (ly_von, during a
+// staged root or an eng_*_at read), else kv's committed state.
+@span(key, klen, dst, KV_VMAX) fn eng_vget(table: u64, key: u64, klen: u64, dst: u64) -> u64 {
+    if ly_view() == 1 {
+        return ly_get(ly_vb, table, key, klen, dst);
+    }
+    return eng_kv_get(table, key, klen, dst);
+}
+
+// The staged writes: into kv's batch, or (ly_won, during eng_stage_end)
+// into the newest block layer.
+@trusted("kv_putk (@legacy) copies key's klen and val's vlen bytes into kv's batch (kv_rec exits past KV_KMAX or KV_VMAX); ly_put reads the same spans") @span(key, klen, val, vlen) fn eng_kv_put(table: u64, key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
+    if ly_won == 1 {
+        return ly_put(table, key, klen, val, vlen);
+    }
     kv_putk(table, key, klen, val, vlen);
     return 0;
 }
@@ -486,11 +538,17 @@ const ENG_MBN = 264;
     if voff > vn || n > vn - voff {
         eng_halt(ENG_HALT);
     }
+    if ly_won == 1 {
+        return ly_put(table, key, klen, v + voff, n);
+    }
     kv_putk(table, key, klen, v + voff, n);
     return 0;
 }
 
-@trusted("kv_delk (@legacy) copies key's klen bytes into kv's batch") @span(key, klen) fn eng_kv_del(table: u64, key: u64, klen: u64) -> u64 {
+@trusted("kv_delk (@legacy) copies key's klen bytes into kv's batch; ly_del reads the same span") @span(key, klen) fn eng_kv_del(table: u64, key: u64, klen: u64) -> u64 {
+    if ly_won == 1 {
+        return ly_del(table, key, klen);
+    }
     kv_delk(table, key, klen);
     return 0;
 }
@@ -925,7 +983,13 @@ fn eng_reset() -> u64 {
 // Load account entry a's committed record (table 1), or mark it absent.
 @span(a, ENG_AE) fn eng_load_acct(a: u64) -> u64 {
     let b = eng_bufp();
-    let r = eng_kv_get(1, a + A_HK, 32, b);
+    let r = 0;
+    if ly_nl > 0 {
+        // staging sits on the newest block layer
+        r = ly_get(ly_tip(), 1, a + A_HK, 32, b);
+    } else {
+        r = eng_kv_get(1, a + A_HK, 32, b);
+    }
     eng_z(a + A_NONCE, A_HEAD - A_NONCE);
     store64(a + A_HEAD, 0);
     store64(a + A_TAIL, 0);
@@ -1228,7 +1292,17 @@ fn eng_se_idx(e: u64) -> u64 {
     return 0;
 }
 
+// The staged root over the newest layer's view (the committed state with
+// no layers).
 fn eng_compute() -> u64 {
+    ly_vb = ly_tip();
+    ly_von = 1;
+    let rc = eng_compute0();
+    ly_von = 0;
+    return rc;
+}
+
+fn eng_compute0() -> u64 {
     eng_td_begin();
     let ov = eng_ovp();
     let i = 0;
@@ -1278,7 +1352,11 @@ fn eng_compute() -> u64 {
         return 12;
     }
     if eng_na == 0 {
-        eng_root(out);
+        if ly_nl > 0 {
+            ly_tip_root(out);
+        } else {
+            eng_root(out);
+        }
         return 0;
     }
     if eng_clean == 0 {
@@ -1407,6 +1485,25 @@ fn eng_commit(block: u64) -> u64 {
     if eng_staged_ok() != 0 {
         return 12;
     }
+    if ly_nl > 0 {
+        let ix = ly_index(block);
+        if ix == 0 {
+            if block <= ly_tip() {
+                return 13;
+            }
+            let rc = eng_stage_end(block);
+            if rc != 0 {
+                return rc;
+            }
+            ix = ly_nl;
+        }
+        return eng_commit_layers(ix, block);
+    }
+    return eng_commit0(block);
+}
+
+// The staged batch committed as block (no layers): v0's commit.
+fn eng_commit0(block: u64) -> u64 {
     if eng_clean == 0 {
         if eng_na == 0 {
             eng_root(eng_prootp());
@@ -1438,11 +1535,28 @@ fn eng_commit(block: u64) -> u64 {
     if eng_fits(est) == 0 {
         return 10;
     }
-    i = 0;
+    eng_stage_recs(0);
+    eng_stage_meta(block, eng_prootp());
+    eng_kv_commit(block);
+    eng_n_commits = wadd(eng_n_commits, 1);
+    eng_reset();
+    return 0;
+}
+
+// The staged batch's records, in commit order: wipes, accounts and
+// preimages, slots, td_stage's trie nodes, codes. layer 0: into kv's batch
+// (td_wipe stages the wiped accounts' deletes); layer 1 (eng_stage_end,
+// ly_won on): into the newest block layer, a wipe as one marker.
+fn eng_stage_recs(layer: u64) -> u64 {
+    let i = 0;
     while i < eng_na fuel ENG_FUEL {
         let aw = eng_ae(i);
         if load64(aw + A_WIPED) == 1 && eng_canary != 1 {
-            eng_td_wipe(aw + A_HK);
+            if layer == 1 {
+                ly_wipe(aw + A_HK);
+            } else {
+                eng_td_wipe(aw + A_HK);
+            }
             eng_n_wiped = wadd(eng_n_wiped, 1);
         }
         i = i + 1;
@@ -1496,10 +1610,254 @@ fn eng_commit(block: u64) -> u64 {
         eng_stage_code(ce, code, len);
         i = i + 1;
     }
-    eng_stage_meta(block, eng_prootp());
-    eng_kv_commit(block);
-    eng_n_commits = wadd(eng_n_commits, 1);
+    return 0;
+}
+
+// --- block layers (eng_layers.tl) ----------------------------------------------
+
+// Freeze the staged batch as layer block (see the API above).
+fn eng_stage_end(block: u64) -> u64 {
+    if eng_staged_ok() != 0 {
+        return 12;
+    }
+    if ly_nl > 0 {
+        if block <= ly_tip() {
+            return 13;
+        }
+    } else {
+        let cb = eng_block();
+        if block <= cb && cb != 0 {
+            return 13;
+        }
+    }
+    if ly_nl >= LY_LMAX {
+        return 9;
+    }
+    if eng_clean == 0 || eng_na == 0 {
+        if eng_na == 0 {
+            if ly_nl > 0 {
+                ly_tip_root(eng_prootp());
+            } else {
+                eng_root(eng_prootp());
+            }
+            eng_td_begin();
+        } else {
+            let rc = eng_compute();
+            if rc != 0 {
+                return rc;
+            }
+        }
+    }
+    ly_push(block, eng_prootp());
+    ly_oom = 0;
+    ly_won = 1;
+    eng_stage_recs(1);
+    // a pending eng_set_meta belongs to this block: it lands with the
+    // commit of this layer, and a drop of it drops it
+    let ml = eng_mlen;
+    if eng_mpend == 1 && ml <= ENG_MMAX {
+        eng_kv_put(9, eng_mkeyp(), 32, eng_mbufp(), 8 + ml);
+    }
+    ly_won = 0;
+    if ly_oom == 1 {
+        ly_drop_top();
+        ly_oom = 0;
+        // td_stage consumed its node lists: recompute on the next try
+        eng_clean = 0;
+        return 9;
+    }
     eng_reset();
+    return 0;
+}
+
+// Commit the oldest m layers (blocks <= k, the newest of them k) in one
+// kv_commit: per key its newest version <= k, after one td_wipe per account
+// wiped in them (kv applies a batch in order).
+fn eng_commit_layers(m: u64, k: u64) -> u64 {
+    if m == 0 || m > ly_nl {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    ly_von = 0;
+    ly_won = 0;
+    ly_collect(m);
+    let key = eng_keyp();
+    let est = 8 + 32 + 40 + 8 + 32 + 8 + ENG_MMAX;
+    let n = ly_wl;
+    let lc1 = 0;
+    while n != 0 && lc1 < ENG_FUEL fuel ENG_FUEL {
+        lc1 = lc1 + 1;
+        let np1 = ly_nd(n);
+        let t1 = load64(np1);
+        if t1 == 0 {
+            if ly_vis(n, k, 0) != 0 {
+                eng_cp(key, np1 + 16, 32);
+                est = eng_add(est, eng_mul(72, eng_add(eng_count(2, key), eng_count(4, key))));
+            }
+        } else {
+            // kv_rec's size: 8 + the key and the value rounded up to words
+            let kb = load64(np1 + 8);
+            let vb = 0;
+            let rv = ly_vis(n, k, 0);
+            if rv != 0 {
+                vb = load64(ly_vr(rv) + 8);
+            }
+            if kb > 64 || vb > KV_VMAX {
+                eng_halt(ENG_HALT);
+                return 0;
+            }
+            est = eng_add(est, 8 + (kb + 7) / 8 * 8 + (vb + 7) / 8 * 8);
+        }
+        n = load64(np1 + 232);
+    }
+    if eng_fits(est) == 0 {
+        ly_wl = 0;
+        return 10;
+    }
+    n = ly_wl;
+    let lc2 = 0;
+    while n != 0 && lc2 < ENG_FUEL fuel ENG_FUEL {
+        lc2 = lc2 + 1;
+        let np2 = ly_nd(n);
+        if load64(np2) == 0 && ly_vis(n, k, 0) != 0 {
+            eng_cp(key, np2 + 16, 32);
+            eng_td_wipe(key);
+        }
+        n = load64(np2 + 232);
+    }
+    n = ly_wl;
+    let lc3 = 0;
+    while n != 0 && lc3 < ENG_FUEL fuel ENG_FUEL {
+        lc3 = lc3 + 1;
+        let np3 = ly_nd(n);
+        let t2 = load64(np3);
+        let kl = load64(np3 + 8);
+        if kl > 64 {
+            eng_halt(ENG_HALT);
+            return 0;
+        }
+        if t2 != 0 {
+            let w = 0;
+            if ly_stor(t2, kl) == 1 {
+                w = ly_wipe_at(np3 + 16, k);
+            }
+            let r = ly_vis(n, k, w);
+            if r != 0 {
+                let rp = ly_vr(r);
+                eng_cp(key, np3 + 16, 64);
+                if load64(rp + 40) == LY_DEL {
+                    eng_kv_del(t2, key, kl);
+                } else {
+                    let vl = load64(rp + 8);
+                    if vl > KV_VMAX {
+                        eng_halt(ENG_HALT);
+                        return 0;
+                    }
+                    eng_kv_put(t2, key, kl, ly_at(wadd(r, LY_VH), vl), vl);
+                }
+            }
+        }
+        n = load64(np3 + 232);
+    }
+    let root = eng_bufp() + 3840;
+    ly_root(m - 1, root);
+    // the layers carry their own meta records; the open batch's stays
+    // pending
+    let mp = eng_mpend;
+    eng_mpend = 0;
+    eng_stage_meta(k, root);
+    eng_mpend = mp;
+    eng_kv_commit(k);
+    eng_n_commits = wadd(eng_n_commits, 1);
+    ly_prune(m, k);
+    return 0;
+}
+
+@span(out, 32) fn eng_root_at(block: u64, out: u64) -> u64 {
+    let ix = ly_index(block);
+    if ix != 0 {
+        ly_root(ix - 1, out);
+        return 1;
+    }
+    if eng_isopen == 1 && block == eng_block() {
+        eng_root(out);
+        return 1;
+    }
+    return 0;
+}
+
+@span(addr, 20, dst, 136) fn eng_account_at(block: u64, addr: u64, dst: u64) -> u64 {
+    ly_vb = block;
+    ly_von = 1;
+    let r = eng_acct_rd(addr, dst);
+    ly_von = 0;
+    return r;
+}
+
+@span(addr, 20, slot, 32, out, 32) fn eng_slot_at(block: u64, addr: u64, slot: u64, out: u64) -> u64 {
+    ly_vb = block;
+    ly_von = 1;
+    let r = eng_slot_rd(addr, slot, out);
+    ly_von = 0;
+    return r;
+}
+
+@span(hash, 32, dst, cap) fn eng_code_at(block: u64, hash: u64, dst: u64, cap: u64) -> u64 {
+    ly_vb = block;
+    ly_von = 1;
+    let r = eng_code_rd(hash, dst, cap);
+    ly_von = 0;
+    return r;
+}
+
+var eng_hsb: [u8; 136];
+
+@span(addr, 20) fn eng_has_slots(addr: u64) -> u64 {
+    let d = bufaddr(eng_hsb);
+    if eng_account(addr, d) == 0 {
+        return 0;
+    }
+    if eng_eq(d + 72, eng_erootp(), 32) == 1 {
+        return 0;
+    }
+    return 1;
+}
+
+@span(addr, 20) fn eng_has_slots_at(block: u64, addr: u64) -> u64 {
+    let d = bufaddr(eng_hsb);
+    if eng_account_at(block, addr, d) == 0 {
+        return 0;
+    }
+    if eng_eq(d + 72, eng_erootp(), 32) == 1 {
+        return 0;
+    }
+    return 1;
+}
+
+fn eng_drop_after(block: u64) -> u64 {
+    let dropped = 0;
+    let lc4 = 0;
+    while ly_nl > 0 && ly_tip() > block && lc4 < LY_LMAX fuel LY_LMAX {
+        lc4 = lc4 + 1;
+        ly_drop_top();
+        dropped = 1;
+    }
+    if dropped == 1 && eng_isopen == 1 && eng_bulk == 0 {
+        eng_reset();
+    }
+    return 0;
+}
+
+fn eng_layers() -> u64 {
+    return ly_nl;
+}
+
+fn eng_layer_tip() -> u64 {
+    return ly_tip();
+}
+
+@total fn eng_config_layers(mib: u64) -> u64 {
+    ly_cfg = mib;
     return 0;
 }
 
@@ -1544,10 +1902,16 @@ fn eng_block() -> u64 {
 // The committed account of addr in dst (nonce word, balance, code hash,
 // storage root, code-hash-or-zero: 136 bytes); 1, or 0 when absent.
 @span(addr, 20, dst, 136) fn eng_account(addr: u64, dst: u64) -> u64 {
+    ly_von = 0;
+    return eng_acct_rd(addr, dst);
+}
+
+// eng_account's read, through the layers' view when ly_von is on.
+@span(addr, 20, dst, 136) fn eng_acct_rd(addr: u64, dst: u64) -> u64 {
     let hk = eng_hkp();
     st_keccak256(addr, 20, hk);
     let b = eng_bufp();
-    let r = eng_kv_get(1, hk, 32, b);
+    let r = eng_vget(1, hk, 32, b);
     if r == 0 {
         return 0;
     }
@@ -1564,11 +1928,16 @@ fn eng_block() -> u64 {
 }
 
 @span(addr, 20, slot, 32, out, 32) fn eng_slot(addr: u64, slot: u64, out: u64) -> u64 {
+    ly_von = 0;
+    return eng_slot_rd(addr, slot, out);
+}
+
+@span(addr, 20, slot, 32, out, 32) fn eng_slot_rd(addr: u64, slot: u64, out: u64) -> u64 {
     let k = eng_keyp();
     st_keccak256(addr, 20, k);
     st_keccak256(slot, 32, k + 32);
     let b = eng_bufp();
-    if eng_kv_get(2, k, 64, b) == 33 {
+    if eng_vget(2, k, 64, b) == 33 {
         eng_cp(out, b, 32);
         return 1;
     }
@@ -1579,8 +1948,13 @@ fn eng_block() -> u64 {
 // The code with hash into dst[0..cap): len + 1, or 0 when absent (or a
 // chunk is missing); len + 1 with nothing copied when len > cap.
 @span(hash, 32, dst, cap) fn eng_code(hash: u64, dst: u64, cap: u64) -> u64 {
+    ly_von = 0;
+    return eng_code_rd(hash, dst, cap);
+}
+
+@span(hash, 32, dst, cap) fn eng_code_rd(hash: u64, dst: u64, cap: u64) -> u64 {
     let b = eng_bufp() + 2560;
-    if eng_kv_get(5, hash, 32, b) == 0 {
+    if eng_vget(5, hash, 32, b) == 0 {
         return 0;
     }
     let len = load64(b);
@@ -1608,7 +1982,7 @@ fn eng_block() -> u64 {
             n = len - off;
         }
         eng_ckey(hash, i, key);
-        if eng_kv_get(6, key, 32, v) != n + 1 {
+        if eng_vget(6, key, 32, v) != n + 1 {
             return 0;
         }
         eng_cpo(dst, cap, off, v, KV_VMAX, 0, n);
@@ -1778,6 +2152,8 @@ fn eng_open(path: u64, ram_mib: u64) -> u64 {
     eng_bulk = 0;
     eng_na = 0;
     eng_reset();
+    ly_init(ram_mib);
+    ly_reset();
     return 0;
 }
 
@@ -1789,6 +2165,7 @@ fn eng_close() -> u64 {
         eng_reset();
         eng_kv_ckpt();
     }
+    ly_reset();
     eng_dev_close();
     eng_isopen = 0;
     eng_bulk = 0;
@@ -1801,6 +2178,7 @@ fn eng_forget() -> u64 {
     if eng_ready == 1 {
         eng_reset();
     }
+    ly_reset();
     eng_isopen = 0;
     eng_bulk = 0;
     return 0;

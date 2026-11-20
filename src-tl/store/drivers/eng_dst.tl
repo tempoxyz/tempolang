@@ -30,7 +30,7 @@ const ED_CMAX = 3000;
 const ED_SIM = 16777216;
 const ED_FUEL = 1099511627776;
 
-var ed_words: [u8; 512] = "eng_dst|mode|seed|blocks|commits|aborts|crashes|survived|violations|VIOLATION|root|acct|slot|iter|accts|code|meta|open_rc|pending|bulk_root|staged_root|bulk_open|rc5|whole|fresh|reopens|wipes|canary|commit_rc|empty_root|bulk_rc|acct_sroot|";
+var ed_words: [u8; 512] = "eng_dst|mode|seed|blocks|commits|aborts|crashes|survived|violations|VIOLATION|root|acct|slot|iter|accts|code|meta|open_rc|pending|bulk_root|staged_root|bulk_open|rc5|whole|fresh|reopens|wipes|canary|commit_rc|empty_root|bulk_rc|acct_sroot|layers|drops|finals|items_first|items_last|layer_root|layer_acct|layer_slot|layer_rc|layer_count|crash_block|items_growth|layer_code|has_slots|";
 var ed_arg: [u8; 64];
 
 var ed_rng: u64;
@@ -1006,6 +1006,592 @@ fn ed_bulk_incr(t: u64) -> u64 {
     return 0;
 }
 
+// --- block layers (eng_stage_end / eng_commit(k) / eng_drop_after) ---------------
+// The model keeps one snapshot of the working model per layer (accounts,
+// code flags, meta), oldest first, over the committed model ed_mc.
+
+const ED_LM = 48;
+var ed_ls: u64;
+var ed_lmeta: u64;
+var ed_lb: [u64; 48];
+var ed_lcc: [u64; 192];
+var ed_nl: u64;
+var ed_cb: u64;
+var ed_n_layers: u64;
+var ed_n_drops: u64;
+var ed_n_finals: u64;
+var ed_items_first: u64;
+var ed_items_last: u64;
+var ed_kops: u64;   // disk ops of the last eng_commit (ed_final), for ed_lcrash
+
+fn ed_msz() -> u64 {
+    return ed_mr * ed_na;
+}
+
+fn ed_snap(i: u64) -> u64 {
+    return ed_ls + ed_msz() * i;
+}
+
+fn ed_lsetup() -> u64 {
+    if ed_ls == 0 {
+        ed_ls = arena_alloc(ed_msz() * ED_LM);
+        ed_lmeta = arena_alloc(512 * ED_LM);
+    }
+    ed_nl = 0;
+    ed_cb = 0;
+    return 0;
+}
+
+// The working model becomes layer b.
+fn ed_push(b: u64) -> u64 {
+    let i = ed_nl;
+    ed_cp(ed_snap(i), ed_mw, ed_msz());
+    let c = 0;
+    while c < ED_NC fuel ED_NC {
+        ed_lcc[i * ED_NC + c] = ed_cw[c];
+        c = c + 1;
+    }
+    store64(ed_lmeta + 512 * i, load64(ed_metaw));
+    ed_cp(ed_lmeta + 512 * i + 8, ed_metaw + 8, 256);
+    ed_lb[i] = b;
+    ed_nl = i + 1;
+    return 0;
+}
+
+// The working model back to the newest layer (or the committed model).
+fn ed_restore_top() -> u64 {
+    if ed_nl == 0 {
+        ed_cp(ed_mw, ed_mc, ed_msz());
+        let c = 0;
+        while c < ED_NC fuel ED_NC {
+            ed_cw[c] = ed_cc[c];
+            c = c + 1;
+        }
+        store64(ed_metaw, load64(ed_metac));
+        ed_cp(ed_metaw + 8, ed_metac + 8, 256);
+        return 0;
+    }
+    let i = ed_nl - 1;
+    ed_cp(ed_mw, ed_snap(i), ed_msz());
+    let c = 0;
+    while c < ED_NC fuel ED_NC {
+        ed_cw[c] = ed_lcc[i * ED_NC + c];
+        c = c + 1;
+    }
+    store64(ed_metaw, load64(ed_lmeta + 512 * i));
+    ed_cp(ed_metaw + 8, ed_lmeta + 512 * i + 8, 256);
+    return 0;
+}
+
+// Layer i of the model is now committed: it becomes ed_mc, the older
+// layers go and the newer ones move down.
+fn ed_lack(i: u64) -> u64 {
+    ed_cp(ed_mc, ed_snap(i), ed_msz());
+    let c = 0;
+    while c < ED_NC fuel ED_NC {
+        ed_cc[c] = ed_lcc[i * ED_NC + c];
+        c = c + 1;
+    }
+    store64(ed_metac, load64(ed_lmeta + 512 * i));
+    ed_cp(ed_metac + 8, ed_lmeta + 512 * i + 8, 256);
+    ed_cb = ed_lb[i];
+    let j = 0;
+    while j + i + 1 < ed_nl fuel ED_FUEL {
+        let f = j + i + 1;
+        ed_cp(ed_snap(j), ed_snap(f), ed_msz());
+        c = 0;
+        while c < ED_NC fuel ED_NC {
+            ed_lcc[j * ED_NC + c] = ed_lcc[f * ED_NC + c];
+            c = c + 1;
+        }
+        ed_cp(ed_lmeta + 512 * j, ed_lmeta + 512 * f, 264);
+        ed_lb[j] = ed_lb[f];
+        j = j + 1;
+    }
+    ed_nl = ed_nl - i - 1;
+    return 0;
+}
+
+// Every read at layer i (eng_root_at, eng_account_at, eng_slot_at,
+// eng_has_slots_at, eng_code_at) against the model's snapshot.
+fn ed_check_at(i: u64) -> u64 {
+    let t = ed_t;
+    let m = ed_snap(i);
+    let b = ed_lb[i];
+    ed_root_of(m, t);
+    if eng_root_at(b, t + 32) != 1 || ed_eq(t, t + 32, 32) == 0 {
+        ed_violation(37, b);
+    }
+    let k = 0;
+    while k < ed_na fuel ED_FUEL {
+        let r = ed_rec(m, k);
+        let a = ed_addr + 32 * k;
+        let f = eng_account_at(b, a, t + 64);
+        if f != load64(r) {
+            ed_violation(38, k);
+        } else if f == 1 {
+            if load64(t + 64) != load64(r + 8) || ed_eq(t + 72, r + 16, 32) == 0
+                || ed_eq(t + 104, r + 48, 32) == 0 || ed_eq(t + 168, r + 80, 32) == 0 {
+                ed_violation(38, 100 + k);
+            }
+        }
+        let nz = 0;
+        let j = 0;
+        while j < ed_ns fuel ED_FUEL {
+            let want = r + 112 + 32 * j;
+            let g = eng_slot_at(b, a, ed_skey + 32 * j, t + 256);
+            if ed_eq(t + 256, want, 32) == 0 || g != 1 - ed_is0(want, 32) {
+                ed_violation(39, k * 1000 + j);
+            }
+            nz = nz + 1 - ed_is0(want, 32);
+            j = j + 1;
+        }
+        let hs = 0;
+        if f == 1 && nz > 0 {
+            hs = 1;
+        }
+        if eng_has_slots_at(b, a) != hs {
+            ed_violation(45, k);
+        }
+        k = k + 1;
+    }
+    let c = 0;
+    while c < ED_NC fuel ED_NC {
+        let buf = t + 4096;
+        let r = eng_code_at(b, ed_codeh + 32 * c, buf, ED_CMAX);
+        if ed_lcc[i * ED_NC + c] == 1 {
+            if r != ed_codel[c] + 1 || ed_eq(buf, ed_code + ED_CMAX * c, ed_codel[c]) == 0 {
+                ed_violation(44, c);
+            }
+        } else if r != 0 {
+            ed_violation(44, 10 + c);
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+// The committed reads, eng_has_slots and the layer count.
+fn ed_check_c() -> u64 {
+    ed_check(ed_mc);
+    let k = 0;
+    while k < ed_na fuel ED_FUEL {
+        let r = ed_rec(ed_mc, k);
+        let nz = 0;
+        let j = 0;
+        while j < ed_ns fuel ED_FUEL {
+            nz = nz + 1 - ed_is0(r + 112 + 32 * j, 32);
+            j = j + 1;
+        }
+        let hs = 0;
+        if load64(r) == 1 && nz > 0 {
+            hs = 1;
+        }
+        if eng_has_slots(ed_addr + 32 * k) != hs {
+            ed_violation(45, 100 + k);
+        }
+        k = k + 1;
+    }
+    if eng_layers() != ed_nl {
+        ed_violation(41, eng_layers());
+    }
+    if ed_cb != 0 && eng_block() != ed_cb {
+        ed_violation(3, eng_block());
+    }
+    return 0;
+}
+
+// Commit layer i (eng_commit of its block) and check.
+fn ed_final(i: u64) -> u64 {
+    let o0 = sd_ops;
+    let rc = eng_commit(ed_lb[i]);
+    ed_kops = sd_ops - o0 + 2;
+    if rc != 0 {
+        ed_violation(40, 100 + rc);
+        return rc;
+    }
+    ed_lack(i);
+    ed_n_finals = ed_n_finals + 1;
+    ed_n_commits = ed_n_commits + 1;
+    ed_check_c();
+    return 0;
+}
+
+// Stage one block b as a layer (or abort it): 1 if a layer was made.
+fn ed_layer_block(b: u64) -> u64 {
+    ed_block = b;
+    if ed_stage_block() == 0 {
+        eng_abort();
+        ed_restore_top();
+        ed_n_aborts = ed_n_aborts + 1;
+        return 0;
+    }
+    if ed_nl >= ED_LM - 1 {
+        // the model is full: finalize through this block (eng_commit above
+        // the newest layer stages it first)
+        ed_push(b);
+        ed_final(ed_nl - 1);
+        return 0;
+    }
+    if ed_nl > 0 && ed_below(12) == 0 {
+        ed_push(b);
+        ed_final(ed_nl - 1);
+        return 0;
+    }
+    let rc = eng_stage_end(b);
+    if rc != 0 {
+        ed_violation(40, rc);
+        eng_abort();
+        ed_restore_top();
+        return 0;
+    }
+    ed_push(b);
+    ed_n_layers = ed_n_layers + 1;
+    ed_check_at(ed_nl - 1);
+    if eng_layers() != ed_nl || eng_layer_tip() != b {
+        ed_violation(41, eng_layers());
+    }
+    // blocks must increase: the same block again is 13, nothing changes
+    if ed_below(8) == 0 && eng_stage_end(b) != 13 {
+        ed_violation(40, 13);
+    }
+    return 1;
+}
+
+fn ed_layers(blocks: u64) -> u64 {
+    ed_setup(ED_NA, ED_NSD);
+    ed_lsetup();
+    sd_init(ED_SIM, ed_seed);
+    if ed_open() != 0 {
+        return 0;
+    }
+    ed_check_c();
+    let b = 1;
+    let steps = 0;
+    while steps < blocks fuel ED_FUEL {
+        steps = steps + 1;
+        ed_layer_block(b);
+        if ed_nl > 0 && ed_below(3) == 0 {
+            ed_check_at(ed_below(ed_nl));
+        }
+        let r = ed_below(100);
+        if r < 12 && ed_nl > 0 {
+            // a reorg: keep j layers
+            let j = ed_below(ed_nl);
+            let keep = ed_cb;
+            if j > 0 {
+                keep = ed_lb[j - 1];
+            }
+            let gone = ed_lb[j];
+            eng_drop_after(keep);
+            ed_nl = j;
+            ed_restore_top();
+            ed_n_drops = ed_n_drops + 1;
+            if eng_layers() != ed_nl || eng_root_at(gone, ed_t) != 0 {
+                ed_violation(41, 1000 + eng_layers());
+            }
+            if ed_nl > 0 {
+                ed_check_at(ed_nl - 1);
+            }
+            // the fork's next block may reuse the dropped numbers
+            b = gone - 1;
+        } else if r < 24 && ed_nl > 0 {
+            ed_final(ed_below(ed_nl));
+        } else if r < 28 {
+            eng_close();
+            ed_n_reopens = ed_n_reopens + 1;
+            if ed_open() != 0 {
+                return 0;
+            }
+            // layers live in RAM only
+            ed_nl = 0;
+            ed_restore_top();
+            ed_check_c();
+        }
+        b = b + 1 + ed_below(3);
+    }
+    if ed_nl > 0 {
+        ed_final(ed_nl - 1);
+    }
+    eng_close();
+    if ed_open() != 0 {
+        return 0;
+    }
+    ed_check_c();
+    eng_close();
+    return 0;
+}
+
+// Power loss at a random disk op during eng_commit(k) over a chain of
+// layers: after eng_open the state is the previous commit or k, whole.
+fn ed_lcrash(scen: u64) -> u64 {
+    ed_setup(ED_NA, ED_NSD);
+    ed_lsetup();
+    let s = 0;
+    while s < scen fuel ED_FUEL {
+        ed_zero(ed_mw, ed_msz());
+        ed_zero(ed_mc, ed_msz());
+        let c = 0;
+        while c < ED_NC fuel ED_NC {
+            ed_cw[c] = 0;
+            ed_cc[c] = 0;
+            c = c + 1;
+        }
+        store64(ed_metaw, 0);
+        store64(ed_metac, 0);
+        ed_nl = 0;
+        ed_cb = 0;
+        eng_forget();
+        sd_init(ED_SIM, ed_seed * 1000 + s);
+        if ed_open() != 0 {
+            return 0;
+        }
+        let nb = 3 + ed_below(8);
+        ed_kops = 8;
+        let b = 1;
+        while b <= nb fuel ED_FUEL {
+            ed_layer_block(b);
+            if ed_nl > 1 && ed_below(5) == 0 {
+                ed_final(ed_below(ed_nl - 1));
+            }
+            b = b + 1;
+        }
+        if ed_nl > 0 {
+            let i = ed_below(ed_nl);
+            let k = ed_lb[i];
+            let prev = eng_block();
+            ed_block = k;
+            sd_crash_at = sd_ops + 1 + ed_below(ed_kops);
+            let rc = eng_commit(k);
+            if sd_crashed == 1 {
+                sd_crash();
+                sd_clear_targets();
+                eng_forget();
+                ed_n_crashes = ed_n_crashes + 1;
+                if ed_open() != 0 {
+                    return 0;
+                }
+                let eb = eng_block();
+                if eb == k {
+                    ed_lack(i);
+                    ed_n_whole = ed_n_whole + 1;
+                } else if eb == prev {
+                    ed_n_fresh = ed_n_fresh + 1;
+                } else {
+                    ed_violation(42, eb);
+                }
+                ed_nl = 0;
+                ed_cb = eb;
+                let before = ed_bad;
+                ed_check_c();
+                if ed_bad == before {
+                    ed_n_surv = ed_n_surv + 1;
+                }
+            } else {
+                sd_clear_targets();
+                if rc != 0 {
+                    ed_violation(40, rc);
+                } else {
+                    ed_lack(i);
+                    ed_n_commits = ed_n_commits + 1;
+                }
+            }
+            ed_restore_top();
+        }
+        sd_clear_targets();
+        eng_close();
+        if ed_open() != 0 {
+            return 0;
+        }
+        ed_nl = 0;
+        ed_restore_top();
+        ed_check_c();
+        eng_close();
+        s = s + 1;
+    }
+    return 0;
+}
+
+// O(block): a chain of n layers over ED_ONA accounts, 4 writes a block;
+// the trie items, gets and seeks each eng_stage_end makes must not grow
+// with the chain's length.
+const ED_ONA = 256;
+
+fn ed_items() -> u64 {
+    return td_n_gets + td_n_seeks + td_n_hitems + td_n_litems;
+}
+
+// Block 1: ED_ONA accounts with two slots each, committed.
+fn ed_obase() -> u64 {
+    ed_setup(ED_ONA, 4);
+    ed_lsetup();
+    sd_init(ED_SIM, ed_seed);
+    if ed_open() != 0 {
+        return 1;
+    }
+    let i = 0;
+    while i < ED_ONA fuel ED_FUEL {
+        let rec = ed_rec(ed_mw, i);
+        store64(rec, 1);
+        store64(rec + 8, i + 1);
+        ed_word32(rec + 16);
+        ed_cp(rec + 48, ed_codeh, 32);
+        eng_put_account(ed_addr + 32 * i, i + 1, rec + 16, rec + 48, 0);
+        let j = 0;
+        while j < 2 fuel 2 {
+            ed_word32(rec + 112 + 32 * j);
+            eng_put_slot(ed_addr + 32 * i, ed_skey + 32 * j, rec + 112 + 32 * j);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    if eng_commit(1) != 0 {
+        ed_violation(28, 1);
+    }
+    ed_cp(ed_mc, ed_mw, ed_msz());
+    ed_cb = 1;
+    return 0;
+}
+
+// One block's 4 writes (a balance, three slots) into eng and ed_mw.
+fn ed_owrites() -> u64 {
+    let w = 0;
+    while w < 4 fuel 4 {
+        let a = ed_below(ED_ONA);
+        let rec = ed_rec(ed_mw, a);
+        if w == 0 {
+            ed_word32(rec + 16);
+            eng_put_account(ed_addr + 32 * a, load64(rec + 8), rec + 16, rec + 48, 0);
+        } else {
+            let j = ed_below(4);
+            ed_word32(rec + 112 + 32 * j);
+            eng_put_slot(ed_addr + 32 * a, ed_skey + 32 * j, rec + 112 + 32 * j);
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+fn ed_ochain(n: u64) -> u64 {
+    if ed_obase() != 0 {
+        return 0;
+    }
+    let q = n / 4;
+    if q == 0 {
+        q = 1;
+    }
+    let b = 2;
+    while b < n + 2 fuel ED_FUEL {
+        ed_block = b;
+        ed_owrites();
+        let t0 = ed_items();
+        let rc = eng_stage_end(b);
+        let d = ed_items() - t0;
+        if rc != 0 {
+            ed_violation(40, rc);
+        }
+        ed_n_layers = ed_n_layers + 1;
+        if b - 2 < q {
+            ed_items_first = ed_items_first + d;
+        }
+        if b - 2 >= n - q {
+            ed_items_last = ed_items_last + d;
+        }
+        if ed_dbg == 1 {
+            mv_num(b);
+            mv_put(' ');
+            mv_num(d);
+            mv_put('\n');
+            mv_flush();
+        }
+        if (b % 32) == 0 || b == n + 1 {
+            ed_root_of(ed_mw, ed_t);
+            if eng_root_at(b, ed_t + 32) != 1 || ed_eq(ed_t, ed_t + 32, 32) == 0 {
+                ed_violation(37, b);
+            }
+        }
+        b = b + 1;
+    }
+    ed_items_first = ed_items_first / q;
+    ed_items_last = ed_items_last / q;
+    // a restage-since-finalization engine grows linearly (about n / 2 x
+    // over the chain); allow 1.5x for the random trie paths
+    if ed_items_last * 2 > ed_items_first * 3 + 20 {
+        ed_violation(43, ed_items_last);
+    }
+    let crc = eng_commit(n + 1);
+    if crc != 0 {
+        ed_violation(28, crc);
+    }
+    eng_close();
+    if ed_open() != 0 {
+        return 0;
+    }
+    ed_root_of(ed_mw, ed_t);
+    eng_root(ed_t + 32);
+    if ed_eq(ed_t, ed_t + 32, 32) == 0 {
+        ed_violation(10, n + 1);
+    }
+    eng_close();
+    return 0;
+}
+
+// The layers' pool (eng_config_layers(1): 1 MiB) fills: eng_stage_end is 9
+// with the block still staged; finalizing older layers frees room and the
+// same block then stages.
+fn ed_pool() -> u64 {
+    if ed_obase() != 0 {
+        return 0;
+    }
+    let b = 2;
+    let got = 0;
+    while got == 0 && b < 100000 fuel ED_FUEL {
+        ed_block = b;
+        ed_owrites();
+        let rc = eng_stage_end(b);
+        if rc == 9 {
+            got = 1;
+            ed_root_of(ed_mw, ed_t);
+            if eng_root_pending(ed_t + 32) != 0 || ed_eq(ed_t, ed_t + 32, 32) == 0 {
+                ed_violation(18, b);
+            }
+            let half = eng_layers() / 2;
+            ed_n_finals = eng_layers();
+            if eng_commit(1 + half) != 0 {
+                ed_violation(40, 200);
+            }
+            if eng_stage_end(b) != 0 {
+                ed_violation(40, 300);
+            }
+            if eng_root_at(b, ed_t + 32) != 1 || ed_eq(ed_t, ed_t + 32, 32) == 0 {
+                ed_violation(37, b);
+            }
+        } else if rc != 0 {
+            ed_violation(40, rc);
+        } else {
+            ed_n_layers = ed_n_layers + 1;
+        }
+        b = b + 1;
+    }
+    if got == 0 {
+        ed_violation(40, 9);
+    }
+    if eng_commit(b - 1) != 0 {
+        ed_violation(28, b - 1);
+    }
+    eng_close();
+    if ed_open() != 0 {
+        return 0;
+    }
+    ed_root_of(ed_mw, ed_t);
+    eng_root(ed_t + 32);
+    if ed_eq(ed_t, ed_t + 32, 32) == 0 {
+        ed_violation(10, b);
+    }
+    eng_close();
+    return 0;
+}
+
 fn main() -> u64 {
     if argc() > 1 {
         argv(1, ed_arg, 0, 64);
@@ -1026,6 +1612,9 @@ fn main() -> u64 {
     eng_sim_seed = ed_seed;
     eng_config(16, 2);
     eng_config_ram(8);
+    if ed_mode == 'p' {
+        eng_config_layers(1);
+    }
     if ed_mode == 'b' {
         eng_canary = ed_argnum(3, 0);
         if eng_canary == 5 {
@@ -1039,8 +1628,21 @@ fn main() -> u64 {
             // kv commits without their fsync: acknowledged commits lost
             kv_canary = 1;
         }
+        if eng_canary == 6 || eng_canary == 7 {
+            // 6: a view reads through the layers' deletes; 7: a view
+            // ignores wipe markers (eng_layers.tl)
+            ly_canary = eng_canary;
+        }
         if ed_mode == 'c' {
             ed_crash(n);
+        } else if ed_mode == 'l' {
+            ed_layers(n);
+        } else if ed_mode == 'k' {
+            ed_lcrash(n);
+        } else if ed_mode == 'o' {
+            ed_ochain(n);
+        } else if ed_mode == 'p' {
+            ed_pool();
         } else {
             ed_dst(n);
         }
@@ -1059,6 +1661,15 @@ fn main() -> u64 {
     ed_kv(22, ed_n_rc5);
     ed_kv(23, ed_n_whole);
     ed_kv(24, ed_n_fresh);
+    if ed_mode == 'l' || ed_mode == 'k' || ed_mode == 'o' || ed_mode == 'p' {
+        ed_kv(32, ed_n_layers);
+        ed_kv(33, ed_n_drops);
+        ed_kv(34, ed_n_finals);
+    }
+    if ed_mode == 'o' {
+        ed_kv(35, ed_items_first);
+        ed_kv(36, ed_items_last);
+    }
     ed_kv(8, ed_bad);
     mv_put('\n');
     mv_flush();
