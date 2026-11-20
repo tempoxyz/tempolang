@@ -116,9 +116,15 @@ PC="$PC$DEX_MODULES"
 # STATE_FILES=full: the stateful node (node/state_full.tl over tl-store's
 # state.tl and mpt_mem.tl from STORE_DIR): full state from genesis, no
 # prestate or witness lines after it.
+# STATE_FILES=disk: the same stateful node over a tempolang datadir v1
+# store (node/state_disk.tl over store/eng.tl): tl-store's tables are a
+# cache over the store that the node input's F line opens, not the whole
+# state (design: STATE_DISK.md, thread a2afb516).
+SF_DISK=0
+if [ "${STATE_FILES:-}" = disk ]; then SF_DISK=1; STATE_FILES=full; fi
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"
-  if [ -f "$T/drivers/state_kv_stub.tl" ]; then STATE_FILES="$STATE_FILES $T/drivers/state_kv_stub.tl"; fi
+  if [ "$SF_DISK" = 0 ] && [ -f "$T/drivers/state_kv_stub.tl" ]; then STATE_FILES="$STATE_FILES $T/drivers/state_kv_stub.tl"; fi
   # state_full.tl's bk_state_begin_block stacks pending blocks on tl-store's
   # st_begin_one, and its bk_state_commit files the block's records (for
   # older-block proofs) around st_commit_one.
@@ -128,8 +134,12 @@ if [ "${STATE_FILES:-}" = full ]; then
   # over kv.tl and trie_db.tl, on a file: store/eng_file.tl) only with
   # STORE_LOAD=1 (tests/store/build_store_load.sh): the node does not link
   # the engine yet, so datadir v1 is opt-in (scripts/harness/tl-datadir,
-  # TL_DATADIR_V1=1); else a stub loader (SB_E_FORMAT)
-  if [ "${STORE_LOAD:-}" = 1 ] && [ -f "$S/node/store_load.tl" ] && [ -f "$T/eng.tl" ]; then
+  # TL_DATADIR_V1=1); else a stub loader (SB_E_FORMAT). STATE_FILES=disk
+  # links the engine and node/state_disk.tl (its own sb_store_load) in
+  # place of either, whatever STORE_LOAD says.
+  if [ "$SF_DISK" = 1 ]; then
+    STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/tdb_kv.tl $T/trie_db.tl $T/eng.tl $T/eng_file.tl $S/node/state_disk.tl"
+  elif [ "${STORE_LOAD:-}" = 1 ] && [ -f "$S/node/store_load.tl" ] && [ -f "$T/eng.tl" ]; then
     STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/tdb_kv.tl $T/trie_db.tl $T/eng.tl $T/eng_file.tl $S/node/store_load.tl"
   else
     STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"

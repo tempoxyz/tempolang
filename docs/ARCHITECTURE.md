@@ -2555,6 +2555,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_sf_file_size` | node/state_full.tl's sf_file_size (@legacy, not checked yet): stat(2) of the NUL-terminated path at p |
 | `src-tl/node/val_glue.tl` | `vgl_prestate_config` | node/state_full.tl's prestate_config (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_prestate_bloat_presize` | node/state_full.tl's prestate_bloat_presize (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_sf_store_block` | node/state_full.tl's sf_store_block (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_entries` | node/state_full.tl's sf_bl_entries (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_slots` | node/state_full.tl's sf_bl_slots (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded |

@@ -54,6 +54,19 @@ var st_ready: u64;
 var st_canary: u64;
 var st_eip161: u64;
 var st_pmode: u64;    // 1: the root comes from st_persist_root
+// 1: the tables are a cache over a disk store (node/state_disk.tl): a miss
+// asks st_back (ST_BK_*) for the record, writes and new code are reported
+// to it. 0 (memory mode, state_kv.tl): st_back is never called.
+var st_fetch: u64;
+const ST_BK_ACCT = 1;     // (addr20, cell): the account's record, created from the store
+const ST_BK_SLOT = 2;     // (a, e): fill new slot record e from the store
+const ST_BK_LOADALL = 3;  // (a, wipe): every stored slot of a into the tables
+const ST_BK_CODE = 4;     // (ch32, cell): the code entry from the store, or 0
+const ST_BK_DIRTY_A = 5;  // (a): account record a was written
+const ST_BK_DIRTY_S = 6;  // (s): slot record s was written
+const ST_BK_NEWCODE = 7;  // (e): code entry e was created by a write
+const ST_BK_FINAL = 8;    // (block): the state as it stands is final: commit it
+const ST_BK_BLOCK = 9;    // (): the store's last committed block
 // The table caps (st_acap, st_scap, st_ccap: powers of two at least twice
 // their slab's records) stay below ST_CAP_MAX, so the configured record
 // counts stay at most ST_CFG_MAX (st_init halts with exit 84 otherwise).
@@ -564,7 +577,11 @@ fn st_aget(addr20: u64) -> u64 {
         return st_mem_a;
     }
     st_akey(addr20);
-    let e = st_aent(st_probe(st_atab, st_acap, st_tmp, 32));
+    let h = st_probe(st_atab, st_acap, st_tmp, 32);
+    let e = st_aent(h);
+    if e == 0 && st_fetch == 1 {
+        e = st_back(ST_BK_ACCT, addr20, h, 0);
+    }
     if e != 0 {
         st_mem_set(e);
     }
@@ -689,6 +706,9 @@ fn st_amk(addr20: u64) -> u64 {
     st_akey(addr20);
     let h = st_probe(st_atab, st_acap, st_tmp, 32);
     let e = st_aent(h);
+    if e == 0 && st_fetch == 1 {
+        e = st_back(ST_BK_ACCT, addr20, h, 0);
+    }
     if e != 0 {
         st_mem_set(e);
         return e;
@@ -709,7 +729,12 @@ fn st_skey(a: u64, slot32: u64) -> u64 {
 
 fn st_sget(a: u64, slot32: u64) -> u64 {
     let k = st_skey(a, slot32);
-    return load64(st_sfind(k, 0));
+    let e = load64(st_sfind(k, 0));
+    if e == 0 && st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
+        // not cached and the account's stored slots are not all here
+        e = st_smk(a, slot32);
+    }
+    return e;
 }
 
 // The overlay for long-lived forks (TL_NOCOW; st_x_on below).
@@ -966,6 +991,9 @@ fn st_smk(a: u64, slot32: u64) -> u64 {
     e = st_snew(a, slot32, c);
     if e != ST_FULL {
         st_keccak256(slot32, 32, e + ST_S_HSLOT);
+        if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
+            st_back(ST_BK_SLOT, a, e, 0);
+        }
     }
     return e;
 }
@@ -981,6 +1009,9 @@ fn st_smk_h(a: u64, slot32: u64, hslot32: u64) -> u64 {
     e = st_snew(a, slot32, c);
     if e != ST_FULL {
         st_cp32(e + ST_S_HSLOT, hslot32);
+        if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
+            st_back(ST_BK_SLOT, a, e, 0);
+        }
     }
     return e;
 }
@@ -1006,6 +1037,9 @@ fn st_cnew_ent(ch32: u64, len: u64, h: u64) -> u64 {
 fn st_dirty_a(a: u64) -> u64 {
     st_root_ok = 0;
     if st_pmode == 1 {
+        if st_fetch == 1 {
+            st_back(ST_BK_DIRTY_A, a, 0, 0);
+        }
         return 0;
     }
     if st_trk == 1 {
@@ -1025,6 +1059,9 @@ fn st_dirty_a(a: u64) -> u64 {
 fn st_dirty_s(s: u64) -> u64 {
     st_root_ok = 0;
     if st_pmode == 1 {
+        if st_fetch == 1 {
+            st_back(ST_BK_DIRTY_S, s, 0, 0);
+        }
         return 0;
     }
     if st_trk == 1 {
@@ -1259,7 +1296,11 @@ fn bk_state_code(codehash32: u64) -> u64 {
         if_code_len = 0;
         return IF_OK;
     }
-    let e = st_cent(st_probe(st_ctab, st_ccap, codehash32, 32));
+    let ch = st_probe(st_ctab, st_ccap, codehash32, 32);
+    let e = st_cent(ch);
+    if e == 0 && st_fetch == 1 {
+        e = st_back(ST_BK_CODE, codehash32, ch, 0);
+    }
     if e == 0 {
         if_code = 0;
         if_code_len = 0;
@@ -1326,6 +1367,9 @@ fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
                 return IF_UNAVAILABLE;
             }
             rlp_copy(load64(e + 32), code, code_len);
+            if st_fetch == 1 {
+                st_back(ST_BK_NEWCODE, e, 0, 0);
+            }
             if st_cnewn < ST_CN_CAP {
                 store64(st_cnew + 8 * st_cnewn, e);
                 st_cnewn = st_cnewn + 1;
@@ -1395,6 +1439,10 @@ fn bk_state_destroy(addr20: u64) -> u64 {
     }
     if load64(a + ST_A_EXISTS) == 0 {
         return IF_OK;
+    }
+    if st_fetch == 1 {
+        // the stored slots first, so the loop below clears every one
+        st_back(ST_BK_LOADALL, a, 1, 0);
     }
     st_jacct(a);
     store64(a + ST_A_EXISTS, 0);
