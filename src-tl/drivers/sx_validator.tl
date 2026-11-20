@@ -1693,6 +1693,9 @@ fn vd_dv_tick(max: u64) -> u64 {
     if sb_parse(e, b, n) == 0 {
         return 0;
     }
+    if vd_tr != 0 {
+        vd_tr_ev('r', sb_view[e], n);
+    }
     rv_have(sb_digs(e));
     rv_store(sb_digs(e), b, n);
     sb_next = wadd(sb_next, 1);
