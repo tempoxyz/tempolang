@@ -530,8 +530,12 @@ fn rh_serve(fd: u64) -> u64 {
             return hu;
         }
     }
-    let en = n - body;
-    if rws_try_upgrade(fd, mem_sl(b, RH_BUF, 0, body), body, mem_sl(b, RH_BUF, body, en), en) == 1 {
+    let hl = body;
+    if hl > n {
+        return 1;
+    }
+    let en = n - hl;
+    if rws_try_upgrade(fd, mem_sl(b, RH_BUF, 0, hl), hl, mem_sl(b, RH_BUF, hl, en), en) == 1 {
         return 2;
     }
     // Content-Length (at most 64 spaces before its digits, 20 digits)
@@ -643,4 +647,3 @@ fn rh_serve(fd: u64) -> u64 {
     }
     return 4 * ka;
 }
-@legacy;
