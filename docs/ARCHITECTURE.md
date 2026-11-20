@@ -781,6 +781,7 @@ each ok_X.tl the fixed one and must build):
 | a certificate served to peers that nobody verified | (class) | net/resolver.tl: rv_cert takes a `CertOk`; verify.tl makes one in cwv_cert or cwv_known, which matches bytes cwv_cert or a verified batch checked (the last 64), so val_glue's vg_commit and every forward pass one without a second pairing | reject_cert_unverified |
 | a fee amount, price and token address passed in the wrong order | (class) | exec/abi.tl `AmountW`, `PriceW`, `Addr20` (addresses of words and 20-byte accounts) on handler.tl's fee paths (112) | reject_fee_args |
 | a units error in a checked function lost from check0's report | (class) | units run from sf_passes and report through sf_viol | reject_units_checked (tlc check0) |
+| under Genesis the 2D nonce gas was added before the intrinsic check, so a limit between the two was rejected instead of run unbounded | #676 | node/handler.tl: the nonce gas is a `NonceGas` that `Gas` cannot add (111); hd_intr_ok, the check, alone decides per fork whether it counts, and the total with it comes only from hd_intr_total, which takes the check's `IntrOk` (115, 116) | reject_intr_nonce_early, reject_intr_total_unchecked |
 
 Applied in the node: the follower (scripts/node-follow/build.sh) has 9
 types (4 sealed), 66 annotations and 449 checked sites (211 before
