@@ -286,7 +286,7 @@ fn st_fail(m: u64) -> u64 {
 }
 
 // The scratch word st_t0.
-@trusted("every assignment of st_t0 is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
+@trusted("every assignment of st_t0 (here and in blocktest.tl) is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
     if st_t0 == 0 { rt_fatal(99); return 0; }
     return st_t0;
 }

@@ -390,13 +390,8 @@ fn sx_quorum() -> u64 {
         return sx_modulo(seed, SX_SEEDLEN, n);
     }
     let t = sx_tmp_m() + 128;
-    sx_sha256(seed, SX_SEEDLEN, t);
+    sha256_to(seed, SX_SEEDLEN, t);
     return sx_modulo(t, 32, n);
-}
-
-// crypto/sha256.tl is not checked yet.
-@trusted("call into crypto/sha256.tl") fn sx_sha256(src: u64, n: u64, dst: u64) -> u64 {
-    return sha256_to(src, n, dst);
 }
 
 // Leader of view v, or SX_NOLEADER while its seed is unknown.

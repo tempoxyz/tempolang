@@ -2383,7 +2383,7 @@ fn tp_wb_lists() -> u64 {
         if n >= TP_WLN {
             rt_fatal(99); return 0;
         }
-        span_st64(tp_wlg(), TP_WLN, n, sx_al(sx_dla, q));
+        span_st64(tp_wlg(), TP_WLN, n, sx_lw(sx_dla, SX_MAXA, q));
         n = n + 1;
         q = q + 1;
     }
@@ -2392,7 +2392,7 @@ fn tp_wb_lists() -> u64 {
         if n >= TP_WLN {
             rt_fatal(99); return 0;
         }
-        span_st64(tp_wlg(), TP_WLN, n, sx_al(sx_nl, q));
+        span_st64(tp_wlg(), TP_WLN, n, sx_lw(sx_nl, SX_MAXA, q));
         n = n + 1;
         q = q + 1;
     }
@@ -2413,7 +2413,7 @@ fn tp_wb_lists() -> u64 {
     tp_wln = m;
     q = 0;
     while q < sx_dlen fuel SX_MAXS {
-        span_st64(tp_elg(), SX_MAXS, q, sx_el(sx_dle, q));
+        span_st64(tp_elg(), SX_MAXS, q, sx_lw(sx_dle, SX_MAXS, q));
         q = q + 1;
     }
     sx_sort(tp_elg(), sx_dlen);
@@ -2428,7 +2428,7 @@ fn tp_wb_lists_marked() -> u64 {
     let n = 0;
     let q = 0;
     while q < sx_dln fuel SX_MAXA {
-        let i = sx_al(sx_dla, q);
+        let i = sx_lw(sx_dla, SX_MAXA, q);
         if i >= SX_MAXA || n >= TP_WLN {
             rt_fatal(99); return 0;
         }
@@ -2441,7 +2441,7 @@ fn tp_wb_lists_marked() -> u64 {
     }
     q = 0;
     while q < sx_nln fuel SX_MAXA {
-        let i = sx_al(sx_nl, q);
+        let i = sx_lw(sx_nl, SX_MAXA, q);
         if i >= SX_MAXA || n >= TP_WLN {
             rt_fatal(99); return 0;
         }
@@ -2455,7 +2455,7 @@ fn tp_wb_lists_marked() -> u64 {
     tp_wln = n;
     q = 0;
     while q < sx_dlen fuel SX_MAXS {
-        span_st64(tp_elg(), SX_MAXS, q, sx_el(sx_dle, q));
+        span_st64(tp_elg(), SX_MAXS, q, sx_lw(sx_dle, SX_MAXS, q));
         q = q + 1;
     }
     tp_eln = sx_dlen;

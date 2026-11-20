@@ -32,6 +32,7 @@ var ei_z: [u8; 32];
 var ei_xy: [u8; 64];
 var ei_k: [u8; 64];
 var ei_mk: [u8; 32];
+var ei_km: [u8; 16];            // kM, ei_kdf's SHA-256 input
 var ei_tag: [u8; 32];
 var ei_cx: u64;              // the one AES-CTR context ECIES reuses
 
@@ -47,10 +48,6 @@ var ei_cx: u64;              // the one AES-CTR context ECIES reuses
 
 @trusted("call into crypto/aes_ctr.tl: CTR keystream over n caller bytes") fn ei_ctr(cx: u64, a: u64, n: u64) -> u64 {
     return ax_ctr(cx, a, n);
-}
-
-@trusted("call into crypto/sha256.tl: SHA-256 of n caller bytes") fn ei_sha(src: u64, n: u64, dst: u64) -> u64 {
-    return sha256_to(src, n, dst);
 }
 
 @trusted("call into crypto/secp256k1_ecdh.tl: the constant-time ladder") fn ei_mul(k: u64, p: u64, out: u64) -> u64 {
@@ -96,8 +93,13 @@ fn ei_kdf() -> u64 {
         ei_xy[4 + i] = ei_z[i];
         i = i + 1;
     }
-    ei_sha(bufaddr(ei_xy), 36, bufaddr(ei_k));
-    ei_sha(mem_at(bufaddr(ei_k), 64, 16), 16, bufaddr(ei_mk));
+    sha256_to(bufaddr(ei_xy), 36, bufaddr(ei_k));
+    i = 0;
+    while i < 16 fuel 16 {
+        ei_km[i] = ei_k[16 + i];
+        i = i + 1;
+    }
+    sha256_to(bufaddr(ei_km), 16, bufaddr(ei_mk));
     return 0;
 }
 

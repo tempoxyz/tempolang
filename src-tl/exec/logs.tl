@@ -279,9 +279,11 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     return o;
 }
 
-@total fn lg_addr(k: u64) -> u64 {
+// The record's 20-byte address at +24 (lg_head reserved the whole record, so
+// a real one always ends inside the heap).
+@total @span(return, 20) fn lg_addr(k: u64) -> u64 {
     let o = lg_ro(k);
-    if o >= LG_RTOP { rt_fatal(93); return 0; }
+    if o > LG_HEAP - 44 { rt_fatal(93); return lg_h(); }
     return lg_h() + o + 24;
 }
 
@@ -292,11 +294,13 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     return span_ld64(lg_h(), LG_HEAPW, w + 1);
 }
 
-@total fn lg_topic(k: u64, t: u64) -> u64 {
+// Topic t's 32 bytes at +44 + 32t (inside the heap for a real record).
+@total @span(return, 32) fn lg_topic(k: u64, t: u64) -> u64 {
     let o = lg_ro(k);
-    if o >= LG_RTOP { rt_fatal(93); return 0; }
-    if t >= 4 { rt_fatal(93); return 0; }
-    return lg_h() + o + 44 + 32 * t;
+    if t >= 4 { rt_fatal(93); return lg_h(); }
+    let e = o + 44 + 32 * t;
+    if e > LG_HEAP - 32 { rt_fatal(93); return lg_h(); }
+    return lg_h() + e;
 }
 
 @total @pre(k <= LG_MAX) fn lg_dlen(k: u64) -> u64 {

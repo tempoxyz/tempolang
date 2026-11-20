@@ -182,19 +182,9 @@ fn pf_recv(ms: u64) -> u64 {
     return dp_hello_tempo(b, pf_cg() + RX_PUB);
 }
 
-// The received message dp_msg[0..dp_n] (dp_take set both: the input
-// frame or dp_tmp), as dpeers.tl's dw_in_msg.
-@trusted("dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise") @span(return, n) fn pf_in_msg(a: u64, n: u64) -> u64 {
-    if a < dp_msg || n > dp_n || a - dp_msg > dp_n - n {
-        rt_fatal(70);
-        return 0;
-    }
-    return a;
-}
-
 fn pf_read_hello() -> u64 {
     let mn = dp_n;
-    return dp_read_hello(pf_in_msg(dp_msg, mn), mn);
+    return dp_read_hello(dw_in_msg(dp_msg, mn), mn);
 }
 
 fn pf_status_msg(b: u64, fh: u64, fnx: u64) -> u64 {
@@ -203,7 +193,7 @@ fn pf_status_msg(b: u64, fh: u64, fnx: u64) -> u64 {
 
 fn pf_read_status() -> u64 {
     let mn = dp_n;
-    return dp_read_status(pf_in_msg(dp_msg, mn), mn);
+    return dp_read_status(dw_in_msg(dp_msg, mn), mn);
 }
 
 @span(keys, 512, rpub, 64) fn pf_session(keys: u64, rpub: u64) -> u64 {
@@ -670,7 +660,7 @@ fn pf_other(id: u64) -> u64 {
     }
     if id == DP_NEW_FIN {
         let mn = dp_n;
-        pf_cert(pf_in_msg(dp_msg, mn), mn);
+        pf_cert(dw_in_msg(dp_msg, mn), mn);
         return 0;
     }
     if id == 0x13 {
@@ -747,7 +737,7 @@ fn pf_status_in() -> u64 {
         if pf_status_in() != 0 {
             return 7;
         }
-        pf_cp(bufaddr(pf_gen), pf_in_msg(dp_sgen, 32), 32);
+        pf_cp(bufaddr(pf_gen), dw_in_msg(dp_sgen, 32), 32);
         pf_anygen = 0;
     }
     let fh = fi_compute(bufaddr(pf_gen), 0, 0, now / 1000);
@@ -760,7 +750,7 @@ fn pf_status_in() -> u64 {
         return 7;
     }
     // (dp_sgen points into the receive buffer, which our send reused)
-    if (early == 0 && pf_eq(pf_in_msg(dp_sgen, 32), bufaddr(pf_gen)) == 0) || dp_snet != pf_net {
+    if (early == 0 && pf_eq(dw_in_msg(dp_sgen, 32), bufaddr(pf_gen)) == 0) || dp_snet != pf_net {
         return 9;
     }
     if fi_validate(bufaddr(pf_gen), 0, 0, now / 1000, dp_fhash, dp_fnext) != 0 {
@@ -820,7 +810,7 @@ fn pf_pump(want: u64, ms: u64) -> u64 {
             if rd_val == pf_rid {
                 let q = pf_sub(rd_end, dp_msg);
                 let n = dp_n;
-                pf_cp(mem_sl(pf_msgg(), PF_MSGN, 0, n), pf_in_msg(dp_msg, n), n);
+                pf_cp(mem_sl(pf_msgg(), PF_MSGN, 0, n), dw_in_msg(dp_msg, n), n);
                 if rlp_list(pf_add(pf_msg, q), pf_add(pf_msg, n)) != 0 {
                     return 5;
                 }

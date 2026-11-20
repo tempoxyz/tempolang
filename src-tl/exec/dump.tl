@@ -163,17 +163,6 @@ fn dp_put_addr(w: u64) -> u64 {
 // syncs before sx_tx_end clears the journal; do not sync again after it.
 // These span bridges follow blocktest.tl's receipt reader: the existing
 // lg_* pointer accessors do not expose their record spans to the checker.
-@trusted("logs.tl's lg_addr: lg_head reserved the complete record; k < lg_count() checked, address is its 20 bytes at +24") @span(return, 20) fn dp_lgaddr(k: u64) -> u64 {
-    if k >= lg_count() { rt_fatal(99); return 0; }
-    return lg_addr(k);
-}
-
-@trusted("logs.tl's lg_topic: lg_head reserved the complete record and its 32-byte topics; k < lg_count() and t < lg_ntop(k) checked") @span(return, 32) fn dp_lgtopic(k: u64, t: u64) -> u64 {
-    if k >= lg_count() || k > LG_MAX { rt_fatal(99); return 0; }
-    if t >= lg_ntop(k) { rt_fatal(99); return 0; }
-    return lg_topic(k, t);
-}
-
 @trusted("logs.tl's lg_data: lg_head reserved the complete record and lg_dlen(k) data bytes after its topics; live k and matching positive length checked") @span(return, n) fn dp_lgdata(k: u64, n: u64) -> u64 {
     if k >= lg_count() || k > LG_MAX { rt_fatal(99); return 0; }
     if n == 0 || n != lg_dlen(k) { rt_fatal(99); return 0; }
@@ -208,13 +197,13 @@ fn dp_dump_logs() -> u64 {
     let k = 0;
     while k < n fuel LG_MAX {
         put_s('l', 'o', 'g', ' ');
-        dp_log_hex(dp_lgaddr(k), 20);
+        dp_log_hex(lg_addr(k), 20);
         let nt = lg_ntop(k);
         if nt > 4 { rt_fatal(99); return 0; }
         let t = 0;
         while t < nt fuel 4 {
             put(' ');
-            dp_log_hex(dp_lgtopic(k, t), 32);
+            dp_log_hex(lg_topic(k, t), 32);
             t = t + 1;
         }
         put_s(' ', ':', ' ', 0);
