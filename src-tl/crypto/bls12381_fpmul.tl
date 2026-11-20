@@ -560,22 +560,6 @@ fn ct_fpw_mul(w: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-// Wide w = x + y.
-// ct-public: w x y
-@pre(w < BFW_NSLOT && x < BFW_NSLOT && y < BFW_NSLOT)
-fn ct_fpw_add(w: u64, x: u64, y: u64) -> u64 {
-    let wo = w * BFW_LIMBS; let xo = x * BFW_LIMBS; let yo = y * BFW_LIMBS;
-    bfw[wo + 0] = adc(bfw[xo + 0], bfw[yo + 0], 0); bfw[wo + 1] = adc(bfw[xo + 1], bfw[yo + 1], carry());
-    bfw[wo + 2] = adc(bfw[xo + 2], bfw[yo + 2], carry()); bfw[wo + 3] = adc(bfw[xo + 3], bfw[yo + 3], carry());
-    bfw[wo + 4] = adc(bfw[xo + 4], bfw[yo + 4], carry()); bfw[wo + 5] = adc(bfw[xo + 5], bfw[yo + 5], carry());
-    bfw[wo + 6] = adc(bfw[xo + 6], bfw[yo + 6], carry()); bfw[wo + 7] = adc(bfw[xo + 7], bfw[yo + 7], carry());
-    bfw[wo + 8] = adc(bfw[xo + 8], bfw[yo + 8], carry()); bfw[wo + 9] = adc(bfw[xo + 9], bfw[yo + 9], carry());
-    bfw[wo + 10] = adc(bfw[xo + 10], bfw[yo + 10], carry());
-    bfw[wo + 11] = adc(bfw[xo + 11], bfw[yo + 11], carry());
-    bfw[wo + 12] = adc(bfw[xo + 12], bfw[yo + 12], carry());
-    return 0;
-}
-
 // Wide w = x - y.
 // ct-public: w x y
 @pre(w < BFW_NSLOT && x < BFW_NSLOT && y < BFW_NSLOT)

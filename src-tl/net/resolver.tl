@@ -978,16 +978,6 @@ fn rv_bf_stored(h: u64) -> u64 {
     return 0;
 }
 
-// np_n, the members (at most NP_MAX: past it the old loops' fuel ran out).
-fn rv_np_n() -> u64 {
-    let nn = np_n;
-    if nn > NP_MAX {
-        rt_fatal(70);
-        return 0;
-    }
-    return nn;
-}
-
 // The height in flight failed with peer rv_bf_peer: the next peer, or skip.
 fn rv_bf_fail(now: u64) -> u64 {
     rv_bf_st = 1;

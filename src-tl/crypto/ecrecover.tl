@@ -110,18 +110,3 @@ fn ecrecover_precompile() -> u64 {
     return 32;
 }
 
-// The precompile on n bytes of memory at addr (load8); returns 32 or 0.
-@span(addr, n)
-fn ecrecover_precompile_mem(addr: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < 128 fuel 128 {
-        let b = 0;
-        if i < n {
-            b = load8(addr + i);
-        }
-        ec_pin[i] = b;
-        i = i + 1;
-    }
-    return ecrecover_precompile();
-}
-

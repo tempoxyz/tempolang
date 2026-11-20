@@ -1066,9 +1066,6 @@ fn vd_flush() -> u64 {
 }
 
 var vd_t48: [u8; 48];
-@span(return, 48) fn arena_tmp48() -> u64 {
-    return bufaddr(vd_t48);
-}
 
 @span(m, mn) fn vd_on_vote(now: u64, m: u64, mn: u64) -> u64 {
     if cw_decode_vote(m, mn) == 0 {
@@ -2084,12 +2081,6 @@ fn vd_put_epoch_end() -> u64 {
         rt_fatal(70);
     }
     return mem_sl(bufaddr(vd_cur), VD_OCAP, vd_poly, n);
-}
-
-// The group identity (the polynomial's first 96 bytes).
-// The current outcome's first n bytes (halts past VD_OCAP).
-@span(return, n) fn vd_cs(n: u64) -> u64 {
-    return mem_sl(bufaddr(vd_cur), VD_OCAP, 0, n);
 }
 
 // The n bytes at p, which ep_outcome pointed into the outcome at base.
