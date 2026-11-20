@@ -261,6 +261,10 @@ fn tlg_storage_credits_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
         hd_sload(np_a_cred, sl, sl + 32);
     }
     if s == tlg_storage_credits_S_credits {
+        if tlg_storage_credits_m != 0 && hd_iszero(sl + 32, 24) == 0 {
+            tlg_storage_credits_err = np_t20_ovf();
+            return 0;
+        }
         return w_from_be(d, sl, 56, 8);
     }
     return w_from_be(d, sl, 32, 32);

@@ -118,7 +118,9 @@ node account np_a_cred;
 // runs outside this module: the abi calls never read them.
 node input non_creditable;
 node input minting_enabled;
-node slot credits = direct field 24 8;
+// narrow: the reference reads the balance as u64::from_word, which reverts
+// Panic(0x11) when the stored word is above u64::MAX (#673).
+node slot credits = direct field 24 8 narrow;
 node slot credit_mode = direct field 24 8 transient;
 node slot budget = direct field 16 8 transient;
 node slot pending_refunds = direct field 0 8 transient;

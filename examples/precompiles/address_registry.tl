@@ -141,7 +141,8 @@ op is_implicitly_approved(addr: address) {
 // masterId, address indexed masterAddress) after it; every view over
 // metered storage, its address's externs from pc_reg.tl's np_reg_decode.
 node account np_a_fdc0;
-node slot master = 0 field 12 20;
+// wrap: Address::from_word takes the word's low 20 bytes.
+node slot master = 0 field 12 20 wrap;
 // Internal readers take a numeric master id and an out20 pointer, not ABI bytes4.
 node read master;
 node input valid_master;

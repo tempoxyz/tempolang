@@ -1144,7 +1144,8 @@ node slot recv_sender_policy_type = 3 field 22 1;
 node slot recv_token_filter_id = 3 field 14 8;
 node slot recv_token_filter_type = 3 field 13 1;
 node slot recv_recovery_mode = 3 field 12 1;
-node slot recv_recovery_address = 3 word 1 field 12 20;
+// wrap: Address::from_word takes the word's low 20 bytes.
+node slot recv_recovery_address = 3 word 1 field 12 20 wrap;
 node slot binding_policy_id = 4 field 24 8;
 node slot binding_is_set = 4 field 23 1;
 node slot binding_reserved = 4 field 0 23;

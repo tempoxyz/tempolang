@@ -11,6 +11,6 @@ op get_master(master_id: u64) {
 }
 
 node account t_acct;
-node slot master = 0 field 12 20;
+node slot master = 0 field 12 20 wrap;
 node ghost out_addr;
 node read master;

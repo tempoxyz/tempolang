@@ -4,7 +4,8 @@
 # (stub.tl, drive.tl), its words and metered calls checked, and packed_abi.tl's
 # behind the abi (drive_abi.tl), cond.tl's cached condition read
 # (drive_cond.tl), acct.tl's account cell (drive_acct.tl), fresh_let.tl's
-# fresh lets (drive_fresh_let.tl); gen0 rejects each bad_*.tl.
+# fresh lets (drive_fresh_let.tl), a narrow cell's checked read
+# (drive_narrow.tl); gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
 # built pre-change gen0 executable; compare all original fixtures byte-for-byte.
 set -eu
@@ -42,6 +43,7 @@ run arr tlr drive_arr "for loops over an ABI address[] argument, a revert before
 run ev tle drive_ev "several events of one op: each element, when, constants and ghosts"
 run rb tlb drive_rb "a rollback op: a revert after writes, each write metered"
 run fresh_let tlf drive_fresh_let "a fresh let loads its packed word again, other kept words stay"
+run narrow tln drive_narrow "a narrow cell: a metered read above its width reverts Panic(0x11)"
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2>&1; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1
