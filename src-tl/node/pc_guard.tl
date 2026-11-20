@@ -238,6 +238,13 @@ fn gd_resolve() -> u64 {
     if r != NP_OK {
         return r;
     }
+    return gd_resolve_recv();
+}
+
+// resolve_recipient of the decoded receipt (gd_resolve's second half): its
+// receiver at gd_recv and gd_mode.
+fn gd_resolve_recv() -> u64 {
+    let r = NP_OK;
     let rauth = gd_rc + 76;
     // resolve_recipient(receipt.recipient): a virtual recipient's master, an
     // unregistered one InvalidClaimAddress
@@ -261,30 +268,12 @@ fn gd_resolve() -> u64 {
         hd_copy(recv + 12, gd_rc + 140, 20);
     }
     recv = recv + 12;
+    gd_res = 1;
     gd_mode = 2;
     if hd_iszero(rauth, 20) {
         gd_mode = 0;
     } else if hd_eq(rauth, recv, 20) {
         gd_mode = 1;
-    }
-    return NP_OK;
-}
-
-// The receipt's balance into gd_bw(3), at key gd_bw(2) (gd_key):
-// InvalidReceipt when it is 0.
-fn gd_bal() -> u64 {
-    let key = gd_bw(2);
-    let r = gd_key(key);
-    if r != NP_OK {
-        return r;
-    }
-    let av = gd_bw(3);
-    r = np_sload(np_a_guard, key, av);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_iszero(av, 32) {
-        return np_rev(GD_E_INVALID_RECEIPT);
     }
     return NP_OK;
 }
@@ -323,106 +312,215 @@ fn gd_rlog(topic: u64, caller20: u64, to20: u64) -> u64 {
     return NP_OK;
 }
 
-// burnBlockedReceipt(receipt).
-fn gd_burn(caller20: u64) -> u64 {
+// burnBlockedReceipt(receipt), generated (tlg_receive_policy_guard_abi, node
+// abi burn_blocked_receipt): its receipt argument resolves here, its release
+// verdicts are the metered host inputs gd_paused_in, gd_may_burn_in and
+// gd_owner_send_in, its TIP-20 burn the escrowed hook gd_burn_hook and its
+// ReceiptBurned log gd_burn_log.
+
+// The key of a burnBlockedReceipt call's receipt, into d (node abi
+// burn_blocked_receipt ... arg key bytes gd_burn_key): resolve_receipt (a
+// short receipt InvalidReceipt, an unregistered virtual recipient
+// InvalidClaimAddress), then its hash.
+fn gd_burn_key(d: u64) -> u64 {
+    gd_init();
     let r = gd_resolve();
     if r != NP_OK {
         return r;
     }
-    let rc = gd_rc;
-    let tok = rc + 44;
-    r = gd_bal();
+    r = gd_hash();
     if r != NP_OK {
         return r;
     }
-    let key = gd_bw(2);
-    let av = gd_bw(3);
-    let owner = gd_recv + 12;
-    if gd_mode == 0 {
-        owner = rc + 108;
-    }
-    if np_is_tip20(tok) == 0 {
-        return np_uns(152);             // unreachable: a receipt of a non-TIP-20 has balance 0 (InvalidReceipt above)
-    }
-    let amount = np_tw(50);
-    w_from_be(amount, av, 0, 32);
-    r = np_t20_burn_blocked_x(tok, caller20, owner, amount, 0);
-    if r != NP_OK {
-        return r;
-    }
-    let z = gd_bw(5);
-    hd_zero(z, 32);
-    r = np_sstore(np_a_guard, key, z);
-    if r != NP_OK {
-        return r;
-    }
-    return gd_rlog(gd_t_burned, caller20, 0);
+    w_from_be(d, gd_bw(15), 0, 32);
+    return NP_OK;
 }
 
-// claim(to, receipt).
-fn gd_claim(caller20: u64, to20: u64) -> u64 {
-    if hd_eq(to20, np_a_guard, 20) {
-        return np_rev(GD_E_INVALID_CLAIM_ADDR);
+// The policy subject of the receipt being burnt: its recipient, or with no
+// recovery authority its original recipient.
+@total fn gd_owner() -> u64 {
+    if gd_mode == 0 {
+        return gd_rc + 108;
     }
-    let r = gd_resolve();
-    if r != NP_OK {
-        return r;
-    }
-    let rc = gd_rc;
-    let tok = rc + 44;
-    let rauth = rc + 76;
-    let orig = rc + 108;
-    let recv = gd_recv + 12;
-    let mode = gd_mode;
-    let auth = rauth;
-    if mode == 0 {
-        auth = orig;
-    }
-    if hd_eq(auth, caller20, 20) == 0 {
-        return np_rev(GD_E_UNAUTHORIZED);
-    }
-    r = gd_bal();
-    if r != NP_OK {
-        return r;
-    }
-    let key = gd_bw(2);
-    let av = gd_bw(3);
-    let z = gd_bw(5);
-    hd_zero(z, 32);
-    r = np_sstore(np_a_guard, key, z);
-    if r != NP_OK {
-        return r;
-    }
+    return gd_recv + 12;
+}
+
+// token_paused (burn_blocked checks it from T3, before the guard): the receipt's token's pause flag, in
+// np_flag.
+fn gd_paused_in(k0: u64) -> u64 {
+    np_flag = 0;
+    let tok = gd_rc + 44;
     if np_is_tip20(tok) == 0 {
-        return np_uns(152);             // unreachable: a receipt of a non-TIP-20 has balance 0 (InvalidReceipt above)
+        return np_uns(152);             // unreachable: a receipt of a non-TIP-20 has balance 0 (InvalidReceipt before)
     }
-    let amount = np_tw(50);
-    w_from_be(amount, av, 0, 32);
-    // release_blocked_funds
-    r = np_t20_paused(tok);
+    return np_t20_paused(tok);
+}
+
+// may_burn_blocked[sender]: BURN_BLOCKED_ROLE, whose check reverts
+// Unauthorized itself.
+fn gd_may_burn_in(k0: u64) -> u64 {
+    let tok = gd_rc + 44;
+    if np_is_tip20(tok) == 0 {
+        return np_uns(152);             // unreachable: as in gd_paused_in
+    }
+    let p = gd_bw(10);
+    w_to_be(p, 0, k0);
+    np_t20_role_consts();
+    let r = np_t20_role(tok, p + 12, np_r_bblocked);
+    np_flag = 1;
+    return r;
+}
+
+// owner_may_send: the token's policy authorizes the receipt's owner as a
+// sender, in np_flag.
+fn gd_owner_send_in(k0: u64) -> u64 {
+    let tok = gd_rc + 44;
+    if np_is_tip20(tok) == 0 {
+        return np_uns(152);             // unreachable: as in gd_paused_in
+    }
+    let r = tlg_tip403_registry_do_token_policy_id(tok);
     if r != NP_OK {
         return r;
     }
-    if np_flag {
-        return np_rev(E_PAUSED);
-    }
-    // destination = Recipient::resolve(to): balances and policies use its
-    // target, the reroute test the claim's own to
-    r = np_t20_recipient(to20);
+    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, gd_owner(), NP_ROLE_SENDER);
     if r != NP_OK {
         return r;
     }
-    let dst = np_t20_rto(to20);
-    r = np_t20_valid_to(dst);
-    if r != NP_OK {
-        return r;
+    np_flag = tlg_tip403_registry_rd_auth_out != 0;
+    return NP_OK;
+}
+
+// escrowed -= amount in burnBlockedReceipt (node hook): escrowed reads as
+// the all-ones word there, so v is its complement, the amount. burn_blocked
+// from the guard: the escrow's move to zero, the supply's fall and
+// BurnBlocked(owner, amount); the amount stays at gd_bw(3) for the log.
+fn gd_burn_hook(v: u64) -> u64 {
+    gd_claim_amt(v);
+    let tok = gd_rc + 44;
+    if np_is_tip20(tok) == 0 {
+        return np_uns(152);             // unreachable: as in gd_paused_in
     }
-    if mode == 0 || hd_eq(to20, recv, 20) == 0 {
-        let subj = recv;
-        if mode == 0 {
-            subj = orig;
+    return np_t20_bblk_burn(tok, np_a_guard, gd_owner(), gd_amt());
+}
+
+// ReceiptBurned, after a burnBlockedReceipt call (node emit), sender at a.
+fn gd_burn_log(a: u64) -> u64 {
+    let p = gd_bw(10);
+    w_to_be(p, 0, a);
+    return gd_rlog(gd_t_burned, p + 12, 0);
+}
+
+@legacy;
+
+// The guard's selectors the generated call (tlg_receive_policy_guard_abi,
+// node abi_group PA_GUARD else np_guard_rest) does not declare: it has
+// charged the input, checked the ABI shape (np_abi_ok) and read sel.
+fn np_guard_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+    gd_init();
+    return np_unknown_sel(sel);
+}
+
+
+// claim(to, receipt), generated (tlg_receive_policy_guard_abi, node abi
+// claim): its receipt argument decodes here without a charge or a revert,
+// and the node's checks run where the op reads them, as metered host
+// inputs: receipt_invalid gd_short_in, receiver_invalid gd_recv_in,
+// is_recovery_authority gd_auth_in (which charges the receipt's hash),
+// then release_blocked_funds' token_paused gd_paused_in,
+// virtual_destination_invalid gd_vdst_in, destination_invalid gd_dst_in,
+// release_forbidden gd_forbid_in and spending_limit_exceeded gd_limit_in.
+// The escrowed hook gd_claim_amt keeps the amount; gd_claim_log, after the
+// op, moves it to the destination and logs ReceiptClaimed.
+var gd_short: u64;      // 1: claim's receipt is shorter than a ClaimReceiptV1
+var gd_res: u64;        // 1: the receipt's recipient is resolved (gd_recv, gd_mode)
+
+// The key of a claim call's receipt, into d (node abi claim ... arg key
+// bytes gd_claim_key): its hash, uncharged (gd_auth_in charges it where the
+// node's claim hashed), or zero for a short receipt (gd_short).
+fn gd_claim_key(d: u64) -> u64 {
+    gd_init();
+    gd_short = 0;
+    gd_res = 0;
+    let h = gd_bw(15);
+    hd_zero(h, 32);
+    if np_dn < 320 {
+        gd_short = 1;
+    } else {
+        let r = gd_receipt();
+        if r != NP_OK {
+            return r;
         }
-        r = ch_xfer_auth(tok, subj, dst);
+        keccak256(gd_rc, 320, h);
+    }
+    w_from_be(d, h, 0, 32);
+    return NP_OK;
+}
+
+// receipt_invalid: claim's receipt is short (the other ops' keys revert).
+@total fn gd_short_in(k0: u64) -> u64 {
+    np_flag = gd_short;
+    return NP_OK;
+}
+
+// receiver_invalid: resolve_recipient of claim's receipt, which reverts
+// InvalidClaimAddress itself (also at the registry read's out of gas); 0
+// once resolved (burnBlockedReceipt's key resolved it).
+fn gd_recv_in(k0: u64) -> u64 {
+    np_flag = 0;
+    if gd_res {
+        return NP_OK;
+    }
+    return gd_resolve_recv();
+}
+
+// is_recovery_authority[sender]: RecoveryMode::authority(receipt) ==
+// sender; when it is, the receipt's hash is charged (the node's balance read
+// hashes it next).
+@total fn gd_auth_in(k0: u64) -> u64 {
+    let p = gd_bw(12);
+    w_to_be(p, 0, k0);
+    np_flag = hd_eq(gd_authority(), p + 12, 20);
+    if np_flag {
+        return np_use(30 + 6 * 10);
+    }
+    return NP_OK;
+}
+
+// virtual_destination_invalid[to]: Recipient::resolve(to), which reverts
+// VirtualAddressUnregistered itself; to stays at gd_to for the later steps.
+fn gd_vdst_in(k0: u64) -> u64 {
+    np_flag = 0;
+    w_to_be(gd_to, 0, k0);
+    return np_t20_recipient(gd_to + 12);
+}
+
+// destination_invalid[to]: the resolved destination's validation, which
+// reverts InvalidRecipient itself.
+fn gd_dst_in(k0: u64) -> u64 {
+    np_flag = 0;
+    return np_t20_valid_to(np_t20_rto(gd_to + 12));
+}
+
+// Whether claim pays its receipt's recipient back by its own policy (a
+// recovery to the receiver itself) rather than as a transfer.
+@total fn gd_reroute() -> u64 {
+    return gd_mode != 0 && hd_eq(gd_to + 12, gd_recv + 12, 20);
+}
+
+// release_forbidden[to]: a transfer from the policy subject (the
+// originator, or the receiver) must pass TIP-403 (ch_xfer_auth reverts
+// PolicyForbids itself) and the destination's receive policy; a reroute
+// needs the destination authorized as a recipient.
+fn gd_forbid_in(k0: u64) -> u64 {
+    np_flag = 0;
+    let tok = gd_rc + 44;
+    if np_is_tip20(tok) == 0 {
+        return np_uns(152);             // unreachable: as in gd_paused_in
+    }
+    let dst = np_t20_rto(gd_to + 12);
+    if gd_reroute() == 0 {
+        let subj = gd_owner();
+        let r = ch_xfer_auth(tok, subj, dst);
         if r != NP_OK {
             return r;
         }
@@ -430,29 +528,70 @@ fn gd_claim(caller20: u64, to20: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        if tlg_tip403_registry_rd_view_out != 0 {
-            return np_rev(E_POLICY_FORBIDS);
-        }
-        if mode != 2 {
-            r = np_kc_authorize(auth, tok, amount);
-            if r != NP_OK {
-                return r;
-            }
-        }
-    } else {
-        r = tlg_tip403_registry_do_token_policy_id(tok);
-        if r != NP_OK {
-            return r;
-        }
-        r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, dst, NP_ROLE_RECIPIENT);
-        if r != NP_OK {
-            return r;
-        }
-        if tlg_tip403_registry_rd_auth_out == 0 {
-            return np_rev(E_POLICY_FORBIDS);
-        }
+        np_flag = tlg_tip403_registry_rd_view_out != 0;
+        return NP_OK;
     }
-    r = np_t20_move(tok, np_a_guard, dst, amount);
+    let r = tlg_tip403_registry_do_token_policy_id(tok);
+    if r != NP_OK {
+        return r;
+    }
+    r = tlg_tip403_registry_do_is_authorized_as(tlg_tip403_registry_rd_view_out, dst, NP_ROLE_RECIPIENT);
+    if r != NP_OK {
+        return r;
+    }
+    np_flag = tlg_tip403_registry_rd_auth_out == 0;
+    return NP_OK;
+}
+
+// spending_limit_exceeded: a transfer's authority, unless a third party,
+// spends its AccountKeychain limit (np_kc_authorize reverts itself).
+fn gd_limit_in(k0: u64) -> u64 {
+    np_flag = 0;
+    if gd_reroute() || gd_mode == 2 {
+        return NP_OK;
+    }
+    let tok = gd_rc + 44;
+    if np_is_tip20(tok) == 0 {
+        return np_uns(152);             // unreachable: as in gd_paused_in
+    }
+    return np_kc_authorize(gd_authority(), tok, gd_amt());
+}
+
+// escrowed -= amount in claim (node hook): v is the amount's complement;
+// the amount stays at gd_bw(3) for gd_limit_in and the log.
+@total @span(v, 32) fn gd_claim_amt(v: u64) -> u64 {
+    let m = gd_bw(11);
+    lr_set(m, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    let amount = np_tw(50);
+    lr_sub(amount, m, v);
+    w_to_be(gd_bw(3), 0, amount);
+    return NP_OK;
+}
+
+// The amount gd_claim_amt kept at gd_bw(3), as a word.
+@total fn gd_amt() -> u64 {
+    let amount = np_tw(50);
+    w_from_be(amount, gd_bw(3), 0, 32);
+    return amount;
+}
+
+// The receipt's recovery authority (its originator in originator mode).
+@total fn gd_authority() -> u64 {
+    if gd_mode == 0 {
+        return gd_rc + 108;
+    }
+    return gd_rc + 76;
+}
+
+// After a claim (node emit), sender at a: the escrow's move to the resolved
+// destination, a virtual one's forwarding Transfer, then ReceiptClaimed.
+fn gd_claim_log(a: u64) -> u64 {
+    let tok = gd_rc + 44;
+    if np_is_tip20(tok) == 0 {
+        return np_uns(152);             // unreachable: as in gd_paused_in
+    }
+    let amount = gd_amt();
+    let r = np_t20_move(tok, np_a_guard, np_t20_rto(gd_to + 12), amount);
     if r != NP_OK {
         return r;
     }
@@ -460,37 +599,7 @@ fn gd_claim(caller20: u64, to20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    return gd_rlog(gd_t_claimed, caller20, to20);
+    let p = gd_bw(12);
+    w_to_be(p, 0, a);
+    return gd_rlog(gd_t_claimed, p + 12, gd_to + 12);
 }
-
-// The guard's selectors the generated call (tlg_receive_policy_guard_abi,
-// node abi_group PA_GUARD else np_guard_rest) does not declare: it has
-// charged the input, checked the ABI shape (np_abi_ok) and read sel.
-fn np_guard_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
-    gd_init();
-    if sel == 0xbb1757cf {
-        // claim(address to, bytes receipt)
-        if np_need(n, 2) == 0 || np_arg_bytes(inp, n, 1) == 0 {
-            return np_rev_empty();
-        }
-        let ms = np_mut();
-        if ms != NP_OK {
-            return ms;
-        }
-        return gd_claim(caller20, np_arg_addr(inp, 0));
-    }
-    if sel == 0x96c1264c {
-        // burnBlockedReceipt(bytes receipt)
-        if np_need(n, 1) == 0 || np_arg_bytes(inp, n, 0) == 0 {
-            return np_rev_empty();
-        }
-        let ms2 = np_mut();
-        if ms2 != NP_OK {
-            return ms2;
-        }
-        return gd_burn(caller20);
-    }
-    return np_unknown_sel(sel);
-}
-
-@legacy;

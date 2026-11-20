@@ -123,7 +123,7 @@ op store_blocked(key: bytes32, amount: u256, reason: u256, kind: u256)
 // claim: only the recovery authority, never to the guard itself, a live
 // receipt (amount > 0), and only once release_blocked_funds' checks pass;
 // the receipt is zeroed and its whole amount leaves the guard.
-op claim(sender: address, to: address, key: bytes32)
+op claim(sender: address, to: address, key: bytes32) rollback
     modifies balances[key], escrowed
     ensures to != RECEIVE_POLICY_GUARD_ADDRESS
     ensures is_recovery_authority[sender] && !receipt_invalid && !receiver_invalid
@@ -151,15 +151,17 @@ op claim(sender: address, to: address, key: bytes32)
     require !receipt_invalid else InvalidReceipt;
     require !receiver_invalid else InvalidClaimAddress;
     require is_recovery_authority[sender] else UnauthorizedClaimer;
-    require balances[key] > 0 else InvalidReceipt;
+    let amount = balances[key];
+    require amount > 0 else InvalidReceipt;
+    // the receipt's zeroing comes before release_blocked_funds' checks, as
+    // the reference orders them; the escrow leaves once they pass
+    escrowed -= amount;
+    balances[key] = 0;
     require !token_paused else ContractPaused;
     require !virtual_destination_invalid[to] else VirtualAddressUnregistered;
     require !destination_invalid[to] else InvalidRecipient;
     require !release_forbidden[to] else PolicyForbids;
     require !spending_limit_exceeded else SpendingLimitExceeded;
-    let amount = balances[key];
-    balances[key] -= amount;
-    escrowed -= amount;
 }
 
 // burn_blocked_receipt: a live receipt, an unpaused token, a
@@ -186,13 +188,14 @@ op burn_blocked_receipt(sender: address, key: bytes32)
 {
     require !receipt_invalid else InvalidReceipt;
     require !receiver_invalid else InvalidClaimAddress;
-    require balances[key] > 0 else InvalidReceipt;
+    let amount = balances[key];
+    require amount > 0 else InvalidReceipt;
     require !token_paused else ContractPaused;
     require may_burn_blocked[sender] else Unauthorized;
     require !owner_may_send else PolicyForbids;
-    let amount = balances[key];
-    balances[key] -= amount;
+    // burn_blocked's TIP-20 burn of the escrow, then the receipt's zeroing
     escrowed -= amount;
+    balances[key] = 0;
 }
 
 // balanceOf(receipt): the escrowed amount of the receipt's key (a view;
@@ -225,20 +228,34 @@ node account np_a_guard;
 node slot nonce = 0 field 24 8;
 node slot balances = 1;
 node ghost balance_out;
-node input receipt_invalid;
+node input receipt_invalid host gd_short_in metered;
 node ghost escrowed;
 node input receipt_key host gd_key_at metered;
-node model receiver_invalid;
-node model is_recovery_authority;
-node model token_paused;
-node model virtual_destination_invalid;
-node model destination_invalid;
-node model release_forbidden;
-node model spending_limit_exceeded;
-node model may_burn_blocked;
-node model owner_may_send;
+node input receiver_invalid host gd_recv_in metered;
+node input is_recovery_authority host gd_auth_in metered;
+node input token_paused host gd_paused_in metered;
+node input virtual_destination_invalid host gd_vdst_in metered;
+node input destination_invalid host gd_dst_in metered;
+node input release_forbidden host gd_forbid_in metered;
+node input spending_limit_exceeded host gd_limit_in metered;
+node input may_burn_blocked host gd_may_burn_in metered;
+node input owner_may_send host gd_owner_send_in metered;
 node entry store_blocked metered seed nonce arg amount word;
 node abi_group PA_GUARD else np_guard_rest;
 node abi balance_of = 0x78415365 arg key bytes gd_abi_key returns balances(key);
+node abi burn_blocked_receipt = 0x96c1264c caller sender mut arg key bytes gd_burn_key;
+node hook burn_blocked_receipt escrowed host gd_burn_hook;
+node emit burn_blocked_receipt host gd_burn_log;
+node abi claim = 0xbb1757cf caller sender mut arg key bytes gd_claim_key;
+node hook claim escrowed host gd_claim_amt;
+node emit claim host gd_claim_log;
 node revert InvalidReceipt = 0xc0098aac;
 node revert UnderOverflow = panic 0x11;
+node revert ContractPaused = 0xab35696f;
+node revert PolicyForbids = 0x54cfe659;
+node revert Unauthorized = 0x82b42900;
+node revert InvalidClaimAddress = 0x1f842a90;
+node revert UnauthorizedClaimer = 0x5c4aa7dc;
+node revert VirtualAddressUnregistered = 0xda56842c;
+node revert InvalidRecipient = 0x9c8d2cd2;
+node revert SpendingLimitExceeded = 0x8a9bd9b4;
