@@ -47,6 +47,7 @@ sed '1,/^ARGV$/d' "$out/argv.raw" > "$out/argv"; [ -s "$out/argv" ] || sb_die "l
 spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
 set --; while IFS= read -r a || [ -n "$a" ]; do set -- "$@" "$a"; done < "$out/argv"
 SB_DIR=$dd sb_start "$log" "$bin" "$@"
+stopped=0; trap '[ $stopped = 1 ] || sb_stop; rm -rf "$dd"' EXIT
 ok=0; end=$(( $(sb_now_ms) + READY_TIMEOUT * 1000 ))
 while kill -0 "$SB_PID" 2> /dev/null && [ "$(sb_now_ms)" -lt $end ]; do
   sb_sample > /dev/null
@@ -67,7 +68,7 @@ for phase in cold warm; do
   kill "$smp" 2> /dev/null || :; wait "$smp" 2> /dev/null || :
   r1=$(rsect "$dev")
   [ -f "$out/report-$phase.json" ] || continue
-  python3 -I - "$out/report-$phase.json" $(( (r1 - r0) * 512 )) > "$out/sum-$phase" << 'EOF'
+  python3 -I - "$out/report-$phase.json" $(( (r1 - r0) * 512 )) > "$out/sum-$phase" << 'EOF' && sok=1 || sok=0
 import json, sys
 bl = sorted(json.load(open(sys.argv[1])).get("blocks") or [], key=lambda b: b.get("timestamp_ms", b.get("timestamp", 0) * 1000))
 ts = lambda b: b.get("timestamp_ms", b.get("timestamp", 0) * 1000)
@@ -82,12 +83,13 @@ print("tps", round(tx / span, 1) if span else ""); print("mgas_s", round(gas / s
 print("block_p50_ms", q(0.5)); print("block_p99_ms", q(0.99))
 print("read_b_per_tx", round(int(sys.argv[2]) / tx, 1) if tx else "")
 EOF
+  [ $sok = 1 ] || { echo "storage: load $impl $ds $phase: no summary of $out/report-$phase.json" >&2; continue; }
   while read -r m v; do
     case $m in blocks | txs) u=1 ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms) u=ms ;; *) u=B ;; esac
     sb_emit "load_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum-$phase"
 done
-sb_stop
+sb_stop; stopped=1
 [ $ok = 1 ] || { echo "storage: load $impl $ds not ready (log $log):" >&2; tail -5 "$log" >&2; }
 sb_emit load "$impl" "$ds" oom "$SB_OOM" bool
 sb_emit load "$impl" "$ds" peak_rss_bytes "$SB_PEAK_RSS" B
