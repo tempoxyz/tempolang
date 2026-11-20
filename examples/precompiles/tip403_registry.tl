@@ -824,7 +824,11 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
                         } else if compound_recipient[policy_id] == REJECT_ALL {
                             auth_out = false;
                         } else {
-                            if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                            // the recipient policy's own read (node fresh is_authorized_as
+                            // policy_type): the reference loads its PolicyData again, even when
+                            // it is the sender policy just checked
+                            let w_recipient_type = policy_type[compound_recipient[policy_id]];
+                            if !pre_t2 && w_recipient_type == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
                                 require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
                             }
                             if policy_set[compound_recipient[policy_id]][user] {
@@ -891,7 +895,11 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
                         } else if compound_recipient[policy_id] == REJECT_ALL {
                             auth_out = false;
                         } else {
-                            if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                            // the recipient policy's own read (node fresh is_authorized_as
+                            // policy_type): the reference loads its PolicyData again, even when
+                            // it is the sender policy just checked
+                            let b_recipient_type = policy_type[compound_recipient[policy_id]];
+                            if !pre_t2 && b_recipient_type == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
                                 require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
                             }
                             if policy_set[compound_recipient[policy_id]][user] {
@@ -1116,6 +1124,7 @@ node ghost admin_out;
 node ghost created_out;
 node fresh create_compound_policy;
 node fresh set_receive_policy;
+node fresh is_authorized_as policy_type;
 node entry is_authorized_as metered returns auth_out;
 node entry token_policy_id metered returns view_out;
 node entry get_policy_id_counter metered returns view_out;

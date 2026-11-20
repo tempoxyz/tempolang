@@ -120,6 +120,12 @@ fn g0m_pfresh() -> u64 {
     return 0;
 }
 
+// A fresh let's packed word ("node fresh OP CELL"): likewise nothing to
+// forget.
+fn g0m_pforget(s: u64, k0: u64, k1: u64) -> u64 {
+    return 0;
+}
+
 // The error table (gen.tl's Program::errors, the module's numbering).
 // Native-only jcc mutants have no meaning here: 2 (the replay stops).
 fn nat_compile() -> u64 {

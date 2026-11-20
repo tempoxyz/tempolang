@@ -425,7 +425,10 @@ a write to that scalar, as the reference reads a getter once into a
 local. "node fresh OP" makes OP's unpacked reads forget the packed words
 it read (P_pfresh), for an op whose reference re-reads each struct through
 its own getter (createCompoundPolicy's validate_simple_policy per
-sub-policy). `src-tl/node/pc_lg_storage_credits.tl`, the module of
+sub-policy); "node fresh OP CELL" makes OP's lets of packed CELL forget
+that one word first (P_pforget), keeping the others, for a struct the
+reference reads again into a local (isAuthorizedAs's recipient sub-policy,
+even when it is the sender's). `src-tl/node/pc_lg_storage_credits.tl`, the module of
 examples/precompiles/storage_credits.tl, is the whole StorageCredits ABI
 (0x1060...): balanceOf (the low 8 bytes of the persistent word at the
 account's padded address), creditMode and budgetOf views, setMode and
