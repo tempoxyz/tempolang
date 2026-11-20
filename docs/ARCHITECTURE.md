@@ -809,7 +809,6 @@ each ok_X.tl the fixed one and must build):
 | a fee amount, price and token address passed in the wrong order | (class) | exec/abi.tl `AmountW`, `PriceW`, `Addr20` (addresses of words and 20-byte accounts) on handler.tl's fee paths (112) | reject_fee_args |
 | a units error in a checked function lost from check0's report | (class) | units run from sf_passes and report through sf_viol | reject_units_checked (tlc check0) |
 | under Genesis the 2D nonce gas was added before the intrinsic check, so a limit between the two was rejected instead of run unbounded | #676 | node/handler.tl: the nonce gas is a `NonceGas` that `Gas` cannot add (111); hd_intr_ok, the check, alone decides per fork whether it counts, and the total with it comes only from hd_intr_total, which takes the check's `IntrOk` (115, 116) | reject_intr_nonce_early, reject_intr_total_unchecked |
-| tip403's admin ops skipped the policy_id_counter read (a cold SLOAD, 2100 gas) for builtin policies 0 and 1 | #670 | lang3 read obligation (check.tl DK_READS): tip403_registry.tl's `reads policy_data: policy_id_counter in set_policy_admin, modify_policy_whitelist, modify_policy_blacklist when ...`; gen0 checks first, so pc_lg_tip403_registry.tl cannot be generated without the read | tests/bugc/tip403_counter_builtin_skip (mutant_check), tests/lang3 reads_skip, mutants/reads_builtin_skip |
 
 Applied in the node: the follower (scripts/node-follow/build.sh) has 9
 types (4 sealed), 66 annotations and 449 checked sites (211 before
