@@ -1,144 +1,204 @@
 // Validator Config (V1) as a tl-ledger program: the state-changing surface of
-// Tempo's reference node, crates/precompiles/src/validator_config/mod.rs in
-// tempoxyz/tempo at 18679029 (latest fork, so the T2+ error formatting and
-// the T1+ changeValidatorStatusByIndex apply).
+// Tempo's reference node, crates/precompiles/src/validator_config/mod.rs and
+// dispatch.rs in tempoxyz/tempo, with its state laid out as the reference
+// stores it (and as src-tl/node/pc_vc.tl reads and writes it), so a twin can
+// bind each state to its slot.
 //
-// Ops, each mirroring the reference function's checks in its order:
+// Ops, each mirroring the reference function's checks, reads and writes in
+// their order:
 //   initialize                         mod.rs:ValidatorConfig::initialize (genesis)
 //   add_validator                      mod.rs:add_validator
 //   update_validator                   mod.rs:update_validator
 //   change_validator_status            mod.rs:change_validator_status
 //   change_validator_status_by_index   mod.rs:change_validator_status_by_index
+//                                      (dispatch.rs: since T1)
 //   change_owner                       mod.rs:change_owner
 //   set_next_full_dkg_ceremony         mod.rs:set_next_full_dkg_ceremony
 //
 // Conventions (as in tip20.tl): a parameter named sender is msg.sender;
-// events are not state; error names are IValidatorConfig's.
+// events are not state (V1 emits none); error names are IValidatorConfig's.
 //
-// Layout. The reference keeps validators: Mapping<Address, Validator> and an
-// append-only validators_array: Vec<Address>. A record never moves index (a
-// rotation rewrites validators_array[index] to the new address and copies the
-// record), so here each record's fields are keyed by its index (u64), and the
-// address side keeps only what is keyed by address:
-//   - registered[a] is 1 while a's public key is non-zero (validator_exists),
-//     else 0, and sum(registered) == validator_count: every add and rotation
-//     keeps the number of live addresses equal to the array's length. (That
-//     each entry stays 0 or 1 rests on the existence checks; tl's linear
-//     invariants cannot state it, so dropping add_validator's
-//     ValidatorAlreadyExists check is not caught.)
-//   - index_of[a] is the record's index (Validator.index);
-//   - v_pubkey / v_addrs / v_active by index: the Ed25519 key, the hash of the
-//     (inboundAddress, outboundAddress) strings (opaque; only the reference's
-//     ensure_address_is_ip_port verdicts on them matter, and those are extern),
-//     and the active flag;
-//   - validators_array[i] itself (an address value) is the inverse of index_of
-//     and is not stored: maps hold no address values.
-// Owner: the owner address scalar, compared with the caller as the reference
-// does (check_owner); before initialize it is the zero address, as there.
+// Layout (#[contract] ValidatorConfig, one state per stored field):
+//   owner              slot 0
+//   validators_array   slot 1, Vec<Address>: validator_count is its length
+//                      (slot 1), validators_array[i] its element i (slot
+//                      keccak(1) + i)
+//   validators         slot 2, Mapping<Address, Validator>: the record of a
+//                      at b = keccak(pad(a) . 2), four slots, one state per
+//                      field, keyed by the mapping key:
+//                        v_pubkey[a]   b + 0  public_key (zero: no record)
+//                        v_active[a]   b + 1  byte 31
+//                        v_index[a]    b + 1  bytes 23..30
+//                        v_address[a]  b + 1  bytes 3..22
+//                        v_inbound[a]  b + 2  inbound_address (a string)
+//                        v_outbound[a] b + 3  outbound_address (a string)
+//   next_dkg_ceremony  slot 3
+// tl-ledger has no strings: v_inbound / v_outbound hold a string's id, the
+// oracle's keccak256 of its bytes with the empty string (what a cleared slot
+// reads as) id 0. The reference writes and deletes a record whole; so does
+// every op here, writing each of its six fields (an unchanged field is
+// written its own value), and a rotation deletes the old record by zeroing
+// all six.
 //
-// A new record's slot is keyed by validator_count itself. WITNESS parameters
-// (tl has no map keys from u256 map cells): idx names an existing record's
-// index (index_of[a]), checked against the cell with WitnessMismatch, an error
-// the reference never returns. add_validator's 'validator_count <
-// 2^64 - 1 else UnderOverflow' keeps the Vec length a u64 (unreachable in
-// practice: the reference's push would fail long before).
+// Externs (what tl-ledger cannot compute):
+//   - ip_port_invalid[s]: the reference's ensure_address_is_ip_port refuses
+//     the string with id s (SocketAddr parsing). One verdict per string: the
+//     same check gives NotHostPort for inboundAddress and NotIpPort for
+//     outboundAddress.
+//   - pre_t1: the block's fork is before T1, where dispatch does not know
+//     changeValidatorStatusByIndex (UnknownFunctionSelector).
 //
-// Left out: the strings themselves (event and view data only; their hash is
-// the record's v_addrs), the record's validator_address field (it equals the
-// mapping key), the Vec length's own bound (validator_count <= 2^64 is proved
-// from the u64 witness), and the pre-T2 Debug formatting of NotHostPort /
-// NotIpPort messages (same variants).
+// add_validator's 'validator_count < 2^64 - 1 else UnderOverflow' keeps the
+// Vec length a u64 (unreachable: the reference's push and the node's length
+// word fail long before), which count_bound needs.
+//
+// Left out, below this program's abstraction (the twin's codec, not its
+// state): the strings' bytes and their long-form data slots (keccak(b + 2)
+// + i; from T5 a store loads the old head first and zeroes a longer old
+// tail), the packed group's bytes 0..2 (kept before T4, zeroed from T4;
+// always zero here), calldata decoding (an invalid UTF-8 string is
+// from_utf8_lossy before T11 and a decode error from T11; uint64 and bool
+// words are checked from T11), and the pre-T2 Debug formatting of the
+// NotHostPort / NotIpPort messages (same variants).
 
 ledger validator_config;
 
 state owner: address;
+state validators_array: map[u64] address;
+state validator_count: u256;
+state v_pubkey: map[address] bytes32;
+state v_active: map[address] bool;
+state v_index: map[address] u256;
+state v_address: map[address] address;
+state v_inbound: map[address] bytes32;
+state v_outbound: map[address] bytes32;
 state next_dkg_ceremony: u256;
 
-state validator_count: u256;
-state registered: map[address] u256;
-state index_of: map[address] u256;
-state v_pubkey: map[u64] bytes32;
-state v_addrs: map[u64] bytes32;
-state v_active: map[u64] bool;
+const NO_ADDRESS: address = 0;
+const NO_WORD: bytes32 = 0;
 
-// ensure_address_is_ip_port on inboundAddress / outboundAddress, by the hash
-// of the (inbound, outbound) pair.
-extern inbound_invalid: map[bytes32] bool;
-extern outbound_invalid: map[bytes32] bool;
+extern pre_t1: bool;
+extern ip_port_invalid: map[bytes32] bool;
 
-invariant slots: sum(registered) == validator_count;
 invariant count_bound: validator_count <= 18446744073709551615;
+invariant index_bound[a: address]: v_index[a] <= 18446744073709551615;
 invariant epoch_bound: next_dkg_ceremony <= 18446744073709551615;
 
-guard owner_only: owner == sender before next_dkg_ceremony, validator_count, v_active;
+guard owner_only: owner == sender before validator_count, next_dkg_ceremony;
 
 // Genesis: the node calls initialize(owner) once (no checks, as there).
 op initialize(new_owner: address) {
     owner = new_owner;
 }
 
-op add_validator(sender: address, new_validator: address, public_key: bytes32, addrs: bytes32, active: u256) {
+// The record at index validator_count, then the push (element, length).
+op add_validator(sender: address, new_validator: address, public_key: bytes32, inbound: bytes32, outbound: bytes32, active: u256) {
     require public_key != 0 else InvalidPublicKey;
     require owner == sender else Unauthorized;
-    require registered[new_validator] == 0 else ValidatorAlreadyExists;
-    require !inbound_invalid[addrs] else NotHostPort;
-    require !outbound_invalid[addrs] else NotIpPort;
+    require v_pubkey[new_validator] == 0 else ValidatorAlreadyExists;
+    require !ip_port_invalid[inbound] else NotHostPort;
+    require !ip_port_invalid[outbound] else NotIpPort;
     require validator_count < 18446744073709551615 else UnderOverflow;
-    registered[new_validator] += 1;
-    index_of[new_validator] = validator_count;
-    v_pubkey[validator_count] = public_key;
-    v_addrs[validator_count] = addrs;
+    v_pubkey[new_validator] = public_key;
     if active == 0 {
-        v_active[validator_count] = false;
+        v_active[new_validator] = false;
     } else {
-        v_active[validator_count] = true;
+        v_active[new_validator] = true;
     }
+    v_index[new_validator] = validator_count;
+    v_address[new_validator] = new_validator;
+    v_inbound[new_validator] = inbound;
+    v_outbound[new_validator] = outbound;
+    validators_array[validator_count] = new_validator;
     validator_count += 1;
 }
 
-// A validator updates its own record, optionally rotating to a new address
-// (the record keeps its index and active flag).
-op update_validator(sender: address, new_validator: address, public_key: bytes32, addrs: bytes32, idx: u64) {
+// A validator updates its own record. Rotating to a new address points
+// validators_array[index] at it and deletes the old record before the
+// address checks (a revert undoes both); the new record keeps the old one's
+// index and active flag. The two rotation branches differ only in the
+// active flag they carry over.
+op update_validator(sender: address, new_validator: address, public_key: bytes32, inbound: bytes32, outbound: bytes32) rollback {
     require public_key != 0 else InvalidPublicKey;
-    require registered[sender] >= 1 else ValidatorNotFound;
-    require index_of[sender] == idx else WitnessMismatch; // WITNESS
+    require v_pubkey[sender] != 0 else ValidatorNotFound;
+    let idx = v_index[sender];
     if new_validator != sender {
-        require registered[new_validator] == 0 else ValidatorAlreadyExists;
-        require !inbound_invalid[addrs] else NotHostPort;
-        require !outbound_invalid[addrs] else NotIpPort;
-        registered[sender] -= 1;
-        index_of[sender] = 0;
-        registered[new_validator] += 1;
-        index_of[new_validator] = idx;
-        v_pubkey[idx] = public_key;
-        v_addrs[idx] = addrs;
+        require v_pubkey[new_validator] == 0 else ValidatorAlreadyExists;
+        validators_array[v_index[sender]] = new_validator;
+        if v_active[sender] {
+            v_pubkey[sender] = NO_WORD;
+            v_active[sender] = false;
+            v_index[sender] = 0;
+            v_address[sender] = NO_ADDRESS;
+            v_inbound[sender] = NO_WORD;
+            v_outbound[sender] = NO_WORD;
+            require !ip_port_invalid[inbound] else NotHostPort;
+            require !ip_port_invalid[outbound] else NotIpPort;
+            v_pubkey[new_validator] = public_key;
+            v_active[new_validator] = true;
+            v_index[new_validator] = idx;
+            v_address[new_validator] = new_validator;
+            v_inbound[new_validator] = inbound;
+            v_outbound[new_validator] = outbound;
+        } else {
+            v_pubkey[sender] = NO_WORD;
+            v_active[sender] = false;
+            v_index[sender] = 0;
+            v_address[sender] = NO_ADDRESS;
+            v_inbound[sender] = NO_WORD;
+            v_outbound[sender] = NO_WORD;
+            require !ip_port_invalid[inbound] else NotHostPort;
+            require !ip_port_invalid[outbound] else NotIpPort;
+            v_pubkey[new_validator] = public_key;
+            v_active[new_validator] = false;
+            v_index[new_validator] = idx;
+            v_address[new_validator] = new_validator;
+            v_inbound[new_validator] = inbound;
+            v_outbound[new_validator] = outbound;
+        }
     } else {
-        require !inbound_invalid[addrs] else NotHostPort;
-        require !outbound_invalid[addrs] else NotIpPort;
-        v_pubkey[idx] = public_key;
-        v_addrs[idx] = addrs;
+        require !ip_port_invalid[inbound] else NotHostPort;
+        require !ip_port_invalid[outbound] else NotIpPort;
+        v_pubkey[sender] = public_key;
+        v_index[sender] = idx;
+        v_address[sender] = sender;
+        v_inbound[sender] = inbound;
+        v_outbound[sender] = outbound;
     }
 }
 
-op change_validator_status(sender: address, validator: address, active: u256, idx: u64) {
+// The record read, then written back whole with the new active flag.
+op change_validator_status(sender: address, validator: address, active: u256) {
     require owner == sender else Unauthorized;
-    require registered[validator] >= 1 else ValidatorNotFound;
-    require index_of[validator] == idx else WitnessMismatch; // WITNESS
+    require v_pubkey[validator] != 0 else ValidatorNotFound;
+    v_pubkey[validator] = v_pubkey[validator];
     if active == 0 {
-        v_active[idx] = false;
+        v_active[validator] = false;
     } else {
-        v_active[idx] = true;
+        v_active[validator] = true;
     }
+    v_index[validator] = v_index[validator];
+    v_address[validator] = v_address[validator];
+    v_inbound[validator] = v_inbound[validator];
+    v_outbound[validator] = v_outbound[validator];
 }
 
+// No existence check: the element at index names a record (validators_array
+// holds only live addresses), read and written back whole as above.
 op change_validator_status_by_index(sender: address, index: u64, active: u256) {
+    require !pre_t1 else UnknownFunctionSelector;
     require owner == sender else Unauthorized;
     require index < validator_count else ValidatorNotFound;
+    v_pubkey[validators_array[index]] = v_pubkey[validators_array[index]];
     if active == 0 {
-        v_active[index] = false;
+        v_active[validators_array[index]] = false;
     } else {
-        v_active[index] = true;
+        v_active[validators_array[index]] = true;
     }
+    v_index[validators_array[index]] = v_index[validators_array[index]];
+    v_address[validators_array[index]] = v_address[validators_array[index]];
+    v_inbound[validators_array[index]] = v_inbound[validators_array[index]];
+    v_outbound[validators_array[index]] = v_outbound[validators_array[index]];
 }
 
 op change_owner(sender: address, new_owner: address) {

@@ -174,6 +174,15 @@ var pax_ah: u64;            // TL_PX_AHEAD
 var pax_fo: u64;            // worker: bytes of its window's log pax_ahf took in
 var pax_fb: u64;            // worker: the window transaction the log block it is in began at
 var pax_lbl6: [u8; 48] = " parx_wwait_us= parx_waits= parx_ahead=";
+// An unset TL_PARX_WAIT waits for each record once pax_place has put the
+// committer and every worker on a CPU of its own with at least 8 CPUs
+// allowed: the committer's spin then takes no worker's time, and running a
+// late record itself costs it more than the wait (box 1d7b, 16 cores, synth
+// 200 x 16000, N=3: 6,887 +-29 to 7,342 +-14 Mgas/s, every root checked).
+// On a host short of CPUs (the Hand's 4-CPU quota) the spin takes the
+// workers' quota, so it stays off there; TL_PARX_WAIT=0 or 1 overrides.
+var pax_wdef: u64;           // 1: TL_PARX_WAIT unset
+var pax_wauto: u64;          // 1: pax_place gave the committer and each worker a CPU, 8+ allowed
 var pax_ps: u64;             // TL_PX_PERSIST (default 0): the committer forks worker 0 alone, the rest fork in a tree (pax_tree); 2 the canary (no death signal in the tree)
 var pax_pp: u64;             // TL_PX_PERSIST: shared pid slots, worker w's in word w (0 not yet forked, PAX_NONE its fork failed)
 var pax_cpid: u64;           // TL_PX_PERSIST: the committer's pid (every worker dies with it)
@@ -434,6 +443,9 @@ fn pax_zero(m: u64) -> u64 {
     if n > PAX_MAXW {
         return pax_bad();        // n < w <= PAX_MAXW
     }
+    if na >= 8 {
+        pax_wauto = 1;           // the committer and each worker on a CPU of their own
+    }
     pax_cmask(n);
     // the roots verifier (TL_PARX_D) needs a core of its own: when the
     // workers took every other one, the last worker's goes to it, from three
@@ -574,7 +586,12 @@ fn pax_init() -> u64 {
     let n = pax_env_read(b, cap);
     let w = pax_getenv(b, n, bufaddr(pax_k1), 8, 0);
     let win = pax_getenv(b, n, bufaddr(pax_k2), 12, 1024);
-    imp_pa_wait = pax_getenv(b, n, bufaddr(pax_k3), 13, 0);
+    imp_pa_wait = pax_getenv(b, n, bufaddr(pax_k3), 13, 2);
+    pax_wdef = 0;
+    if imp_pa_wait == 2 {
+        imp_pa_wait = 0;         // unset: waiting when pax_place gives every worker its own core (pax_wauto)
+        pax_wdef = 1;
+    }
     let pin = pax_getenv(b, n, bufaddr(pax_k4), 12, 1);
     let smt = pax_getenv(b, n, bufaddr(pax_k5), 12, 0);
     pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1099511627776);
@@ -617,6 +634,9 @@ fn pax_init() -> u64 {
         if w > PAX_MAXW {
             return pax_bad();    // pax_place only lowers w
         }
+    }
+    if pax_wdef == 1 && pax_wauto == 1 {
+        imp_pa_wait = 1;
     }
     let m = nd_shm(PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG);
     let s = nd_shm(2 * PAX_SSZ);
@@ -2308,10 +2328,6 @@ fn pax_summary() -> u64 {
 
 @trusted("import.tl's imp_is_system on parse slot t") fn pax_is_system(t: u64) -> u64 {
     return imp_is_system(t);
-}
-
-@trusted("sighash.tl's recover_sender of parse slot t into the 20 bytes at out20") fn pax_recover(t: u64, out20: u64) -> u64 {
-    return recover_sender(t, out20);
 }
 
 @trusted("sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position") fn pax_recover_q(t: u64, out20: u64, arm: u64) -> u64 {

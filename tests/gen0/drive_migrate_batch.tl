@@ -60,14 +60,6 @@ fn np_arg(inp: u64, i: u64) -> u64 {
     return inp + 4 + 32 * i;
 }
 
-fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
-    return 1;
-}
-
-fn np_arg_uint_ok(inp: u64, i: u64, w: u64) -> u64 {
-    return 1;
-}
-
 
 fn np_mut() -> u64 { return NP_OK; }
 fn np_rev(sel: u64) -> u64 { return 95; }

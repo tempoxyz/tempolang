@@ -165,7 +165,7 @@ fi
 part 1 && [ -f tests/store/trie_db_canary.sh ] && { sh tests/store/trie_db_canary.sh || fail=1; }
 part 2 && [ -f tests/store/canaries.sh ] && { sh tests/store/canaries.sh || fail=1; }
 part 2 && [ -f tests/store/root_bench.sh ] && { sh tests/store/root_bench.sh || fail=1; }
-for t in kv_keys kv_scen; do
+for t in kv_keys kv_scen kv_evict; do
     part 1 && [ -f tests/store/$t.sh ] && { sh tests/store/$t.sh || fail=1; }
 done
 part 2 && [ -f tests/store/state_crash.sh ] && { sh tests/store/state_crash.sh || fail=1; }

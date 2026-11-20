@@ -4,9 +4,14 @@
 // node/voter.tl and node/propose.tl, whose hooks are renamed vt_node_*).
 //
 // Start (node_start, before the voter): reads the node input on stdin,
-// in node/genesis.sh's format (plus "H <port> [<ring bytes>]": serve the follower's
-// JSON-RPC on 127.0.0.1:port, node/val_rpc.tl, whose eth_sendRawTransaction
-// feeds the mempool; prints "node: rpc <port> ok|fail"): C <chain id>, B 0 <hash> 0, the genesis
+// in node/genesis.sh's format (plus "H <port> [<ring bytes>] [<a.b.c.d>]": serve the follower's
+// JSON-RPC on 127.0.0.1:port (or the address given, 0.0.0.0 for every
+// interface; ring 0 keeps the default), node/val_rpc.tl, whose eth_sendRawTransaction
+// feeds the mempool; prints "node: rpc <port> ok|fail"; and the harness lines of
+// node/val_harness.tl: "J <port>" a second RPC port (HTTP and WebSocket, as
+// --ws.port), "Q <secret> <amount> <token>..." the tempo_fundAddress faucet,
+// "X <a.b.c.d>:<port>" and "Y <a.b.c.d>:<port>" Prometheus metrics, as
+// --metrics and --consensus.metrics-address): C <chain id>, B 0 <hash> 0, the genesis
 // alloc as A/S lines (the full state), R <block 0>, which anchors the node
 // (vt_anchor) and becomes the voter's genesis digest; then, to catch up a
 // running chain, fetch.sh lines (B/R, no prestate) of finalized blocks
@@ -227,16 +232,6 @@ var vg_m_skip: [u8; 32] = " spec other leader ";
 var vg_m_px: [u8; 32] = " par blocks/rep/run ";      // with TL_PAR: verified, rebuilt and built (children's included)
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expired/fallback/max_ms/basefee ";
-
-// An n-byte message array printed up to its NUL (at most 4096 bytes).
-@span(s, n) fn vga_puts(s: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n && i < 4096 && load8(s + i) != 0 fuel 4096 {
-        put(load8(s + i));
-        i = i + 1;
-    }
-    return 0;
-}
 
 @total @span(a, 32) fn vg_hex32(a: u64) -> u64 {
     vd_puthex(a, 32);
@@ -653,7 +648,7 @@ fn vg_tr_init() -> u64 {
 // "L <accounts> <slots> <codes> <code bytes> <pool bytes>": the state
 // tables' capacity and the trie node pool (0: a default). Read before any
 // other line (vg_state_presize), like the F lines' total size, which sizes
-// them when there is no Y line.
+// them when there is no L line.
 var vg_m_sf: [u8; 16] = " state file ";
 var vg_m_ms: [u8; 8] = " ms";
 
@@ -722,7 +717,7 @@ fn vg_state_files_root() -> u64 {
     return 0;
 }
 
-// Before the input loop: the Y line, else the F lines' total size, sizes
+// Before the input loop: the L line, else the F lines' total size, sizes
 // the state (it must be set before the first A line maps the tables).
 fn vg_state_presize() -> u64 {
     let save = ip;
@@ -1217,6 +1212,17 @@ fn node_start(gen: u64) -> u64 {
             }
         } else if tag == 'D' {
             vg_devp2p_line();
+        } else if tag == 'J' || tag == 'Q' || tag == 'X' || tag == 'Y' {
+            // a second RPC port, the faucet, metrics (node/val_harness.tl)
+            let jp = vh_line(tag);
+            if tag == 'J' {
+                // node/val_rpc.tl vr_listen: bit 32, the second listener
+                let r = 1;
+                if jp < 65536 {
+                    r = vgl_vr_listen(jp | (1 << 32));
+                }
+                vh_ok(r);
+            }
         } else if tag == 'U' {
             vg_vx = get_dec();
         } else if tag == 'H' {
@@ -1227,6 +1233,8 @@ fn node_start(gen: u64) -> u64 {
             if ringb != 0 && rpc_on == 0 {
                 rs_cap = ringb;
             }
+            // [<a.b.c.d>]: the address it binds (node/val_harness.tl)
+            vh_addr();
             vga_puts(bufaddr(vg_m_node), 16);
             vga_puts(bufaddr(vg_m_rpc), 8);
             put_num(port);
@@ -1369,6 +1377,10 @@ fn node_start(gen: u64) -> u64 {
     }
     // TL_SPLITVAL (default 1): admission in a process of its own (node/spv.tl),
     // forked before the recovery workers so each process has its own
+    // the RPC's front workers and the metrics process (node/val_harness.tl)
+    // (vr_listen bit 33: after J, so its listener is in their set)
+    vgl_vr_listen(1 << 33);
+    vh_go();
     spv_start();
     if mp_fd != 0 || vr_on == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
@@ -3765,6 +3777,13 @@ var vg_pa_ms: u64;
     // lands inside it
     vg_commit(digest, epoch, view, cert, certlen);
     vgc_cert(digest, cert, certlen);
+    // the metrics page (node/val_harness.tl): the height, and whether this
+    // validator led the view
+    let led = 0;
+    if sxv_n[sx_inst] != 0 && sx_leader(view) == sx_me[sx_inst] {
+        led = 1;
+    }
+    vh_fin(vt_tip_num, led);
     if vd_tr != 0 {
         vd_tr_ev('c', view, 0);
     }

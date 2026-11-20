@@ -2532,10 +2532,6 @@ fn st_bit_set(m: u64, i: u64) -> u64 {
     return 0;
 }
 
-fn st_bit(m: u64, i: u64) -> u64 {
-    return (load64(m + 8 * (i >> 6)) >> (i & 63)) & 1;
-}
-
 fn st_track_begin() -> u64 {
     if st_trk_a == 0 {
         st_trk_a = mmap(st_cfg_acc / 8 + 16);

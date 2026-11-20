@@ -1,0 +1,47 @@
+# The implementations the storage scorecard compares (sourced by
+# scripts/storage/*.sh), behind one tempo-compatible command line:
+#   reth       Rust tempo (tempoxyz/tempo), $RETH_BIN
+#   zempo      tempoxyz/zempo, $ZEMPO_BIN
+#   tempolang  through the tempo-compatible front $TL_FRONT
+#              (scripts/harness/tempo) once it exists; until then its current
+#              path: whole-state snapshots (src-tl/node/snap.tl, $D/storage/
+#              <dataset>/snap.bin) loaded into memory by $TL_FOLLOW
+#              (STATE_FILES=full scripts/node-follow/build.sh). A dataset the
+#              current path cannot load (a state-bloat dump: no TEMPOSB loader
+#              before the front) is reported as supported=0, not skipped.
+# Datasets ($D/storage/<dataset>/, scripts/storage/setup.sh):
+#   bloat1g    tempo-xtask generate-localnet genesis.json + generate-state-bloat
+#              --size 1024 over tokens 0..3 (zempo tools/e2e/run.sh's dump)
+#   mainnet    tempo's newest mainnet snapshot: the reth datadir (reth/), the
+#              tempolang snapshot of the same block (snap.bin,
+#              scripts/node-replay/tempo-snap.sh) and K blocks after it
+#              (blocks.txt, scripts/node-replay/fetch.sh lines)
+
+D=${D:-/data}
+SD=${SD:-$D/storage}
+
+impl_bin() {
+  case $1 in
+  reth) echo "${RETH_BIN:-$SD/bin/tempo-reth}" ;;
+  zempo) echo "${ZEMPO_BIN:-$SD/bin/tempo-zempo}" ;;
+  tempolang) echo "${TL_FRONT:-}" ;;
+  *) sb_die "unknown impl $1 (reth|zempo|tempolang)" ;;
+  esac
+}
+# 1 when the impl runs the tempo command line (init, init-from-binary-dump, node)
+impl_cli() { [ "$1" != tempolang ] || [ -n "${TL_FRONT:-}" ]; }
+# 1 when tempolang is its store engine alone: $TL_ENG is an eng_bench binary
+# (src-tl/store/drivers/eng_bench.tl over eng.tl + eng_file.tl, built as
+# tests/store/eng_dst.sh builds it), which bulk-imports a TEMPOSB dump into a
+# datadir file, reopens it and checks the root (run.sh: tempolang@eng with
+# TL_ENG_ENG). No node runs on it yet: import and disk only.
+impl_eng() { [ "$1" = tempolang ] && [ -n "${TL_ENG:-}" ]; }
+impl_chain() { # dataset -> --chain argument
+  case $1 in mainnet) echo mainnet ;; *) echo "$SD/$1/genesis.json" ;; esac
+}
+impl_datadir() { echo "$SD/dd/$1-$2"; } # impl dataset
+# why an impl cannot run its node on a dataset, or nothing: zempo's node is a
+# certified follower of the built-in chains only (it refuses a genesis file)
+impl_node_unsupported() {
+  case $1:$2 in zempo:bloat*) echo "zempo node follows mainnet/moderato/testnet only" ;; esac
+}

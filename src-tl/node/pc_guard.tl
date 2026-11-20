@@ -466,7 +466,7 @@ fn np_guard_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     gd_init();
     if sel == 0xbb1757cf {
         // claim(address to, bytes receipt)
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bytes(inp, n, 1) == 0 {
+        if np_need(n, 2) == 0 || np_arg_bytes(inp, n, 1) == 0 {
             return np_rev_empty();
         }
         let ms = np_mut();

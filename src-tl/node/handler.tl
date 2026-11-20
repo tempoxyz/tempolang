@@ -125,15 +125,6 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return 0;
 }
 
-@total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 16777216 {
-        store8(d + i, load8(s + i));
-        i = i + 1;
-    }
-    return 0;
-}
-
 @trusted("raw byte loop: callers pass two n-byte buffers") fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
@@ -1456,22 +1447,6 @@ fn exec_fork_fresh() -> u64 {
     return 0;
 }
 
-// 1 when the 32-byte big-endian a is below b
-@total @span(a, 32, b, 32) fn hd_be_lt(a: u64, b: u64) -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        let x = load8(a + i);
-        let y = load8(b + i);
-        if x != y {
-            if x < y {
-                return 1;
-            }
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 0;
-}
 // hd_rpc_mw and the buffers made with it, on first use.
 @total @once fn hd_rpc_mw_once() -> u64 {
     if hd_rpc_mw == 0 {
@@ -2255,8 +2230,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         }
     }
     // the transaction's journal
-    tx_reset();
-    sx_tx_begin();
+    let txj = hd_tx_open();
     ev_ftop = 0;
     ev_logs = 0;
     ev_fork = FORK_OSAKA;
@@ -2271,9 +2245,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         intr = intr + gp(GP_NEW_ACCOUNT);
         if gl < intr {
             hd_intr_req = intr;
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(10);
+            return hd_tx_drop(txj, hd_inv(10));
         }
     }
     w_copy(ev_price, price);
@@ -2315,9 +2287,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         // must carry the marker; the outer configurable role is checked
         // against its account's state and pays for its registration
         if keychain && tp_reg[si] && (sx_clen[si] != 1 || load8(sx_code[si]) != 0xef) {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(72);       // ConfigurableAccountError::InvalidAccount
+            return hd_tx_drop(txj, hd_inv(72));       // ConfigurableAccountError::InvalidAccount
         }
         let paid = 0;
         if w_is_zero(nkw) && nonce == 0 {
@@ -2342,31 +2312,23 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             if rc != 0 {
                 let cg = hd_ca_role(rc, si, paid);
                 if cg == TP_MAX {
-                    jr_revert(0);
-                    sx_tx_end();
-                    return hd_inv(73);   // InvalidAccount / ConfigurationCommitmentMismatch
+                    return hd_tx_drop(txj, hd_inv(73));   // InvalidAccount / ConfigurationCommitmentMismatch
                 }
                 intr = intr + cg;
             }
             ri = ri + 1;
         }
         if keychain == 0 && hd_ca_outer == 0 && tp_root_key_retired(si) {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(70);       // RootKeyRetired (sender)
+            return hd_tx_drop(txj, hd_inv(70));       // RootKeyRetired (sender)
         }
         let rg = hd_t14_roles(si, keychain, has_ka, pp[fld(s, T_FEE_PAYER)] != 0);
         if rg == TP_MAX {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(70);       // RootKeyRetired
+            return hd_tx_drop(txj, hd_inv(70));       // RootKeyRetired
         }
         intr = intr + rg;
         if gl < intr {
             hd_intr_req = intr;
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(10);
+            return hd_tx_drop(txj, hd_inv(10));
         }
     }
     sx_warm_acct(sx_slot(ev_env + 32 * ENV_COINBASE));
@@ -2391,15 +2353,11 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         w_copy(hd_rpc_mw, maxw);
     }
     if hd_resolve_token(tx, sender, maxw) != IF_OK {
-        jr_revert(0);
-        sx_tx_end();
-        return hd_inv(13);
+        return hd_tx_drop(txj, hd_inv(13));
     }
     hd_fc_ty = TxType.Tempo;
     if hd_fee_check(maxw) != IF_OK {
-        jr_revert(0);
-        sx_tx_end();
-        return hd_inv(31);
+        return hd_tx_drop(txj, hd_inv(31));
     }
     if hd_rpc == 1 {
         // simulation (FEE_CHARGE off): resolve_fee_context's own reads of
@@ -2418,22 +2376,16 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     // [0xef] marker and may still send owner- or keychain-signed txs
     let ca_sender = gas_tempo >= Fork.T14 && (hd_ca_outer != 0 || keychain) && tp_reg[si] && sx_clen[si] == 1 && load8(sx_code[si]) == 0xef;
     if sx_clen[si] != 0 && ev_delegate(si) == 0 && ca_sender == 0 && hd_rpc == 0 {
-        jr_revert(0);
-        sx_tx_end();
-        return hd_inv(14);           // RejectCallerWithCode (EIP-3607)
+        return hd_tx_drop(txj, hd_inv(14));           // RejectCallerWithCode (EIP-3607)
     }
     sx_touch_j(si);
     let create_nonce = sx_nonce[si];
     if w_is_zero(nkw) {
         if sx_nonce[si] != nonce {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(15);
+            return hd_tx_drop(txj, hd_inv(15));
         }
         if nonce == 18446744073709551615 {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(25);       // NonceOverflowInTransaction
+            return hd_tx_drop(txj, hd_inv(25));       // NonceOverflowInTransaction
         }
         if load8(hd_ccr) == 0 {
             sx_set_nonce(si, nonce + 1);
@@ -2441,9 +2393,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         }
     } else if expiring == 1 {
         if vb == 0 {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(16);
+            return hd_tx_drop(txj, hd_inv(16));
         }
         let hh = hd_xw(17);
         if gas_tempo >= Fork.T1B {
@@ -2459,9 +2409,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         }
         tlg_nonce_in_block_timestamp = now;
         if tlg_nonce_do_check_and_mark_expiring_nonce(hh, vb) != 0 {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(17);
+            return hd_tx_drop(txj, hd_inv(17));
         }
     } else {
         let ns = hd_xw(18);
@@ -2471,16 +2419,12 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         let v = hd_xw(20);
         hd_sload(hd_a_nonce, ns, v);
         if hd_be64(v) != nonce || hd_iszero(v, 24) == 0 {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(18);
+            return hd_tx_drop(txj, hd_inv(18));
         }
         // The checked program's increment_nonce: NonceOverflow at 2^64 - 1
         // (the key is nonzero here, so not InvalidNonceKey).
         if tlg_nonce_do_increment_nonce(sender, kb) != 0 {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(25);       // NonceOverflowInTransaction
+            return hd_tx_drop(txj, hd_inv(25));       // NonceOverflowInTransaction
         }
     }
     if HD_KADEBUG == 1 && (keychain || has_ka) {
@@ -2513,9 +2457,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if keychain && same_tx == 0 {
         let kv = hd_kc_validate(sender, now, otype, has_ka);
         if kv != 0 {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(kv);
+            return hd_tx_drop(txj, hd_inv(kv));
         }
     }
     // collect_fee
@@ -2525,24 +2467,18 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         w_zero(coll);
     }
     if hd_aa_collect(cok, coll) != 0 {
-        jr_revert(0);
-        sx_tx_end();
-        return hd_inv(19);
+        return hd_tx_drop(txj, hd_inv(19));
     }
     // apply_key_authorization: after fee collection, outside the batch
     // checkpoint, unmetered (T1B+: intrinsic only)
     if has_ka {
         let ar = hd_ka_apply(ka, sender, now);
         if ar == 2 {
-            jr_revert(0);
-            sx_tx_end();
-            return hd_inv(68);       // KeychainPrecompileError
+            return hd_tx_drop(txj, hd_inv(68));       // KeychainPrecompileError
         }
         if ar != 0 {
             hd_aa_unsup = 29;
-            jr_revert(0);
-            sx_tx_end();
-            return IF_UNAVAILABLE;
+            return hd_tx_drop(txj, IF_UNAVAILABLE);
         }
         if same_tx {
             // set_transaction_key, then authorize_transfer of the fee
@@ -2564,17 +2500,13 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             sx_t_write(ke - 1, kv);
             if w_is_zero(coll) == 0 && hd_eq(hd_fee_payer, sender, 20) {
                 if hd_kc_spend(sender, hd_fee_token, coll) != 0 {
-                    jr_revert(0);
-                    sx_tx_end();
-                    return hd_inv(47);
+                    return hd_tx_drop(txj, hd_inv(47));
                 }
             }
         }
     }
     if hd_vonly == 1 {
-        jr_revert(0);
-        sx_tx_end();
-        return IF_OK;
+        return hd_tx_drop(txj, IF_OK);
     }
     // apply_authorization_list: after the key authorization, before the
     // commitments and the batch; its refund joins the batch's (record_refund)
@@ -2680,9 +2612,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         }
         if evm_unsupported != 0 {
             hd_aa_unsup = 100 + evm_unsupported;
-            jr_revert(0);
-            sx_tx_end();
-            return IF_UNAVAILABLE;
+            return hd_tx_drop(txj, IF_UNAVAILABLE);
         }
         remaining = ev_r_gas;
         if st != EV_OK {
@@ -2724,7 +2654,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_spend(actual, used, price);
     hd_fee_post(actual, coll, env);
     lg_sync();
-    sx_tx_end();
+    hd_tx_close(txj);
     if_success = st == EV_OK;
     if_gas_used = used;
     hd_logs_build();
@@ -2862,6 +2792,35 @@ fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
         }
     }
     return g;
+}
+
+// hd_aa's transaction journal as a session (tl0c/session.tl,
+// docs/TYPESTATE.md): opened once the static checks pass, then on every path
+// either dropped (its writes reverted, for an invalid or unavailable exit)
+// or closed (kept). A return that forgets either is error 124, a second
+// end is 123: no rejected transaction's writes reach the block.
+session TxJournal {
+    -> TxOpen by hd_tx_open;
+    TxOpen -> by hd_tx_drop;
+    TxOpen -> by hd_tx_close;
+}
+
+fn hd_tx_open() -> TxOpen {
+    tx_reset();
+    sx_tx_begin();
+    return 1;
+}
+
+// Reverts the journal's writes, ends it and gives v (hd_aa's result).
+fn hd_tx_drop(j: TxOpen, v: u64) -> u64 {
+    jr_revert(0);
+    sx_tx_end();
+    return v;
+}
+
+fn hd_tx_close(j: TxOpen) -> u64 {
+    sx_tx_end();
+    return 0;
 }
 
 fn hd_inv(k: u64) -> u64 {

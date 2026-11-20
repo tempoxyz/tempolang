@@ -2,7 +2,8 @@
 // early returns, loops that open and end a token per iteration, continue,
 // a token reassigned after it was consumed, a use, request/response
 // pairing (every Sent request gets exactly one response), and a call that
-// never returns (die: its body starts with exit) ending a path.
+// never returns (die: its body starts with exit) ending a path, and a start
+// that cannot fail (jr_open: its one return gives 1) needing no check.
 session Req {
     -> Sent by rq_send;
     Sent -> by rq_recv;
@@ -74,6 +75,26 @@ fn loopy(n: u64) -> u64 {
     }
     return 0;
 }
+session Jr {
+    -> Open by jr_open;
+    Open -> by jr_close;
+}
+var jr_depth: u64;
+fn jr_open() -> Open {
+    jr_depth = jr_depth + 1;
+    return 1;
+}
+fn jr_close(j: Open, v: u64) -> u64 {
+    jr_depth = jr_depth - 1;
+    return v;
+}
+fn journaled(k: u64) -> u64 {
+    let j = jr_open();
+    if k > 3 {
+        return jr_close(j, 1);
+    }
+    return jr_close(j, 0);
+}
 fn die(code: u64) -> u64 {
     exit(code);
     return 0;
@@ -103,6 +124,9 @@ fn main() -> u64 {
         return 1;
     }
     loopy(4);
+    if journaled(5) + journaled(1) != 1 || jr_depth != 0 {
+        return 4;
+    }
     fatal_path(3);
     let h = handoff(9);
     if h != 0 {

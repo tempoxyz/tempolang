@@ -1622,7 +1622,7 @@ fn sf_m2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 {
 //                            addr20 is no genesis account (the reference's
 //                            "state bloat references account ... that is
 //                            missing from genesis"); SB_E_FULL when the slot
-//                            slab is full (size it with the node input's Y
+//                            slab is full (size it with the node input's L
 //                            line). A zero value is skipped, as the
 //                            reference's import skips it
 // prestate_account / prestate_slot (above) overwrite instead.

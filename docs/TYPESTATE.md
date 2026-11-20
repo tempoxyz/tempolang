@@ -44,7 +44,7 @@ continue, early returns):
 | 124 | a token dropped: live at a return, break, continue or its block's end; a transition's result never bound (used as an operand, compared, discarded); a live token overwritten or shadowed |
 | 125 | a token consumed on some paths only: an if's branches disagree, or a loop body consumes a token from outside the loop |
 | 126 | a use consumes what it was lent: a function declared `A: f` passes its A on to a transition, returns it or overwrites it |
-| 127 | a token passed to a transition or a use before it is checked non-zero: the 0 of a failed step cannot be advanced (a function's own token parameters were checked by its caller) |
+| 127 | a token passed to a transition or a use before it is checked non-zero: the 0 of a failed step cannot be advanced (a function's own token parameters were checked by its caller; a start that cannot fail, whose one return is its last statement and gives a non-zero literal, makes a checked token) |
 
 The type rules of units and sealed types (110-116) apply too: a Pending
 goes only where a Pending is expected (112 for tx_exec(pending)). A token
@@ -107,6 +107,7 @@ storage handles (store/).
 | session | where | states and steps | bug it keeps out |
 |---|---|---|---|
 | FrontReq | node/rpc_workers.tl | `-> Staged by rfr_staged; Staged -> by rfr_answer;` a front worker's staged admissions are replayed once, only when there are some | #644 (bugrev/rfr_unstaged: 127) |
+| TxJournal | node/handler.tl hd_aa | `-> TxOpen by hd_tx_open; TxOpen -> by hd_tx_drop; TxOpen -> by hd_tx_close;` a transaction's journal, once opened, is on every path either reverted and ended (22 invalid or unavailable exits) or kept | none fixed yet (preventive: a forgotten revert would let a rejected transaction's writes reach the block; 124 for a forgotten end, 123 for a second) |
 
 Not a session: #629 (a vpx worker read the build generation after the
 fork instead of before) is an order between a read and fork(2); a token

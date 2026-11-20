@@ -106,20 +106,6 @@ fn ch_keccak(p: u64, n: u64, out32: u64) -> u64 {
 @total fn ch_token(inp: u64) -> u64 { return np_arg_addr(inp, 3); }
 @total fn ch_signer(inp: u64) -> u64 { return np_arg_addr(inp, 5); }
 
-// ABI checks of the descriptor's address words.
-@total fn ch_desc_ok(inp: u64) -> u64 {
-    return np_arg_addr_ok(inp, 0) && np_arg_addr_ok(inp, 1) && np_arg_addr_ok(inp, 2) && np_arg_addr_ok(inp, 3) && np_arg_addr_ok(inp, 5);
-}
-
-// A uint96 argument word: upper 20 bytes zero (from T11; before it the
-// word was truncated by ch_canon).
-@total fn ch_u96_ok(inp: u64, i: u64) -> u64 {
-    if gas_tempo < Fork.T11 {
-        return 1;
-    }
-    return hd_iszero(np_arg(inp, i), 20);
-}
-
 // Before T11 alloy decodes without validation: an address keeps its low 20
 // bytes and a uint96 its low 12, and Rust re-encodes them clean into the
 // channel-id preimage, the digest, events, storage and echoed descriptors.
@@ -234,14 +220,6 @@ fn ch_preserve() -> u64 {
     return tlg_storage_credits_do_end_budget(ch_a);
 }
 
-// TIP20Token::from_address prefix check.
-@total @span(tok, 12) fn ch_tok_ok(tok: u64) -> u64 {
-    if np_is_tip20(tok) == 0 {
-        return np_rev(CH_E_INVALID_TOKEN);
-    }
-    return NP_OK;
-}
-
 // ensure_transfer_authorized(from, to) (is_transfer_authorized).
 fn ch_xfer_auth(tok: u64, from20: u64, to20: u64) -> u64 {
     let r = tlg_tip403_registry_do_token_policy_id(tok);
@@ -280,7 +258,7 @@ fn ch_recv_auth(tok: u64, sender20: u64, recv20: u64) -> u64 {
 }
 
 // TIP20 channel_reserve_transfer(from, to, amount word, receive_policy_sender).
-fn ch_crt(tok: u64, from20: u64, to20: u64, amount: u64, rps20: u64) -> u64 {
+fn ch_crt(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, rps20: u64) -> u64 {
     let r = np_t20_paused(tok);
     if r != NP_OK {
         return r;
@@ -322,7 +300,7 @@ fn ch_target(a20: u64) -> u64 {
 // ensure_transfer_authorized(auth20, target), channel_reserve_transfer to
 // the target (its Transfer names a virtual to), then the forwarding
 // Transfer(virtual, master).
-fn ch_payout(tok: u64, to20: u64, amount: u64, rps20: u64, auth20: u64) -> u64 {
+fn ch_payout(tok: Tip20Addr, to20: u64, amount: u64, rps20: u64, auth20: u64) -> u64 {
     let r = np_t20_recipient(to20);
     if r != NP_OK {
         return r;
@@ -563,7 +541,7 @@ fn ch_auth_as(tok: u64, who20: u64, role: u64) -> u64 {
 }
 
 // TIP20 transfer(self, {to, amount}): the reserve sends amount word.
-fn ch_send(tok: u64, to20: u64, amount: u64) -> u64 {
+fn ch_send(tok: Tip20Addr, to20: u64, amount: u64) -> u64 {
     return np_t20_transfer(tok, ch_a, 0, to20, amount, 0, 0);
 }
 
@@ -624,9 +602,8 @@ fn ch_top_up(caller20: u64, inp: u64) -> u64 {
         }
         ch_put96(8, dep);
         let tok = ch_token(inp);
-        r = ch_tok_ok(tok);
-        if r != NP_OK {
-            return r;
+        if np_is_tip20(tok) == 0 {
+            return np_rev(CH_E_INVALID_TOKEN);
         }
         r = np_t20_recipient(ch_payee(inp));             // Recipient::resolve(payee)
         if r != NP_OK {
@@ -748,9 +725,8 @@ fn ch_settle(caller20: u64, inp: u64, n: u64) -> u64 {
     let delta = np_tw(53);
     w_sub(delta, cum, set);
     let tok = ch_token(inp);
-    r = ch_tok_ok(tok);
-    if r != NP_OK {
-        return r;
+    if np_is_tip20(tok) == 0 {
+        return np_rev(CH_E_INVALID_TOKEN);
     }
     let payer = ch_payer(inp);
     let payee = ch_payee(inp);
@@ -829,9 +805,8 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        r = ch_tok_ok(tok);
-        if r != NP_OK {
-            return r;
+        if np_is_tip20(tok) == 0 {
+            return np_rev(CH_E_INVALID_TOKEN);
         }
         if w_is_zero(delta) == 0 {
             r = ch_auth_as(tok, payer, NP_ROLE_SENDER);
@@ -851,9 +826,8 @@ fn ch_close(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return ch_closed_ev(payer, payee, cap, refund);
     }
-    r = ch_tok_ok(tok);
-    if r != NP_OK {
-        return r;
+    if np_is_tip20(tok) == 0 {
+        return np_rev(CH_E_INVALID_TOKEN);
     }
     if w_is_zero(delta) == 0 {
         r = ch_payout(tok, payee, delta, ch_rps(payer), payer);
@@ -910,9 +884,8 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
         }
         if w_is_zero(refund) == 0 {
             let t = ch_token(inp);
-            r = ch_tok_ok(t);
-            if r != NP_OK {
-                return r;
+            if np_is_tip20(t) == 0 {
+                return np_rev(CH_E_INVALID_TOKEN);
             }
             r = ch_send(t, payer, refund);
             if r != NP_OK {
@@ -923,9 +896,8 @@ fn ch_withdraw(caller20: u64, inp: u64) -> u64 {
     }
     if w_is_zero(refund) == 0 {
         let tok = ch_token(inp);
-        r = ch_tok_ok(tok);
-        if r != NP_OK {
-            return r;
+        if np_is_tip20(tok) == 0 {
+            return np_rev(CH_E_INVALID_TOKEN);
         }
         r = ch_payout(tok, payer, refund, ch_a, 0);
         if r != NP_OK {
@@ -1038,9 +1010,8 @@ fn ch_open(caller20: u64, inp: u64) -> u64 {
     if hd_iszero(payee, 20) || np_is_tip20(payee) || (np_is_virtual(payee) && (hd_iszero(oper, 20) || np_is_virtual(oper))) {
         return np_rev(CH_E_INVALID_PAYEE);
     }
-    r = ch_tok_ok(tok);
-    if r != NP_OK {
-        return r;
+    if np_is_tip20(tok) == 0 {
+        return np_rev(CH_E_INVALID_TOKEN);
     }
     let dep = np_tw(51);
     w_from_be(dep, np_arg(inp, 3), 0, 32);
@@ -1203,13 +1174,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         if sel == 0xdc48471e { na = 8; }
         if sel == 0x97fb5104 { na = 9; }
         if sel == 0x73b57f74 { na = 10; }
-        if np_need(n, na) == 0 || ch_desc_ok(inp) == 0 {
-            return np_rev_empty();
-        }
-        if na >= 8 && ch_u96_ok(inp, 7) == 0 {
-            return np_rev_empty();
-        }
-        if sel == 0x73b57f74 && ch_u96_ok(inp, 8) == 0 {
+        if np_need(n, na) == 0 {
             return np_rev_empty();
         }
         // the whole call decodes before anything runs: the voucher
@@ -1233,7 +1198,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xedc53b00 {
         // open(payee, operator, token, deposit, salt, authorizedSigner), all forks
-        if np_need(n, 6) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 || np_arg_addr_ok(inp, 5) == 0 || ch_u96_ok(inp, 3) == 0 {
+        if np_need(n, 6) == 0 {
             return np_rev_empty();
         }
         r = np_mut();                           // mutate: static calls rejected
@@ -1264,7 +1229,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xeef95313 {
         // getChannel(descriptor)
-        if np_need(n, 7) == 0 || ch_desc_ok(inp) == 0 {
+        if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
         r = ch_compute_id(ch_d(inp, 0));
@@ -1283,7 +1248,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x4d65338b && gas_tempo >= Fork.T7 {
         // storageCredits(address)
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let k = ch_bw(28);
@@ -1300,7 +1265,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x185eeeac {
         // computeChannelId(payer, payee, operator, token, salt, signer, nonceHash)
-        if np_need(n, 7) == 0 || ch_desc_ok(inp) == 0 {
+        if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
         r = ch_compute_id(ch_d(inp, 0));
@@ -1325,7 +1290,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xf3b349e8 {
         // getVoucherDigest(bytes32 channelId, uint96 cumulativeAmount)
-        if np_need(n, 2) == 0 || ch_u96_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         r = ch_digest(np_arg(inp, 0), np_arg(inp, 1), ch_bw(31));

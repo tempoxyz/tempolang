@@ -59,10 +59,8 @@ pub enum Alt {
 /// A program's WITNESS parameters: (op, param, state, key param) — the
 /// argument the reference fills with its own value of state[key param]
 /// (a scalar when None). The programs mark these "// WITNESS".
-const WITNESSES: [(&str, &str, usize, &str, Option<usize>); 3] = [
+const WITNESSES: [(&str, &str, usize, &str, Option<usize>); 1] = [
     ("nonce", "check_and_mark_expiring_nonce", 2, "expiring_nonce_ring_ptr", None),
-    ("validator_config", "update_validator", 4, "index_of", Some(0)),
-    ("validator_config", "change_validator_status", 3, "index_of", Some(1)),
 ];
 
 fn res(r: Result<(), String>) -> Frame {

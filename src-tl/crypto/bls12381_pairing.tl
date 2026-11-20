@@ -33,57 +33,6 @@
 const BLS_ABSX = 15132376222941642752;
 const BLS_Y3 = 5044125407647214251;
 
-// d = a * (c0 + c1 v) (Fp6 times a sparse Fp6); d may alias a.
-@slots(fe, d, a, c0, c1)
-@pre(d < BFP_NS6 && a < BFP_NS6 && c0 < BFP_NS2 && c1 < BFP_NS2)
-fn bp_fp6_mul01(d: u64, a: u64, c0: u64, c1: u64) -> u64 {
-    let aa = T_SP + 14;
-    let bb = T_SP + 16;
-    let x = T_SP + 18;
-    let y = T_SP + 20;
-    let r0 = T_SP + 22;
-    let r1 = T_SP + 24;
-    let r2 = T_SP + 26;
-    ct_fp2_mul(aa, a, c0);
-    ct_fp2_mul(bb, a + 2, c1);
-    // r0 = xi (c1 (a1 + a2) - bb) + aa
-    ct_fp2_add(x, a + 2, a + 4);
-    ct_fp2_mul(x, x, c1);
-    ct_fp2_sub(x, x, bb);
-    ct_fp2_mulxi(x, x);
-    ct_fp2_add(r0, x, aa);
-    // r2 = c0 (a0 + a2) - aa + bb
-    ct_fp2_add(x, a, a + 4);
-    ct_fp2_mul(x, x, c0);
-    ct_fp2_sub(x, x, aa);
-    ct_fp2_add(r2, x, bb);
-    // r1 = (c0 + c1)(a0 + a1) - aa - bb
-    ct_fp2_add(x, c0, c1);
-    ct_fp2_add(y, a, a + 2);
-    ct_fp2_mul(x, x, y);
-    ct_fp2_sub(x, x, aa);
-    ct_fp2_sub(r1, x, bb);
-    ct_fp2_copy(d, r0);
-    ct_fp2_copy(d + 2, r1);
-    ct_fp2_copy(d + 4, r2);
-    return 0;
-}
-
-// d = a * (c1 v); d may alias a.
-@slots(fe, d, a, c1)
-@pre(d < BFP_NS6 && a < BFP_NS6 && c1 < BFP_NS2)
-fn bp_fp6_mul1(d: u64, a: u64, c1: u64) -> u64 {
-    let r0 = T_SP + 28;
-    let r1 = T_SP + 30;
-    ct_fp2_mul(r0, a + 4, c1);
-    ct_fp2_mulxi(r0, r0);
-    ct_fp2_mul(r1, a, c1);
-    ct_fp2_mul(d + 4, a + 2, c1);
-    ct_fp2_copy(d, r0);
-    ct_fp2_copy(d + 2, r1);
-    return 0;
-}
-
 // ---- bls5: lazy sparse line product. Wide BW_LN = 40..79 (aa 40..45,
 // bb 46..51, s 52..57, the mul01w temps 58..63); Fp temps BP_LS =
 // T_SP + 32..39 and BP_LW = 6520..6527.
@@ -253,14 +202,6 @@ fn bp_final_easy(d: u64, f: u64) -> u64 {
     return 0;
 }
 
-
-// The Miller loop accumulator is f (12 slots); lines go to l (12 slots).
-@slots(fe, l)
-@pre(l < BFP_NS12)
-fn ml_line_zero(l: u64) -> u64 {
-    ct_fp12_zero(l);
-    return 0;
-}
 
 // l += P-dependence: the unscaled line c0 + c1' v + c3' v w (ml_dbl_u,
 // ml_add_u, a precomputed table) becomes c0 + (c1' xP) v + (c3' yP) v w.

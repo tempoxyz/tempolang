@@ -80,7 +80,7 @@ fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     let i = 0;
     while i < nd_ns fuel ND_MAXS {
         if dkg_cmp(nd_st + 64 * i, slot32) == 1 {
-            dkg_copy(out32, nd_st + 64 * i + 32, 32);
+            hd_copy(out32, nd_st + 64 * i + 32, 32);
             return IF_OK;
         }
         i = i + 1;
@@ -198,19 +198,19 @@ fn nd_mutate() -> u64 {
     }
     if c == 'e' {
         let n = nd_leb(nd_tmp, dkg_epoch + 1);
-        dkg_copy(nd_tmp + n, nd_extra + dkg_ep_len, nd_xl - dkg_ep_len);
+        hd_copy(nd_tmp + n, nd_extra + dkg_ep_len, nd_xl - dkg_ep_len);
         nd_xl = nd_xl - dkg_ep_len + n;
-        dkg_copy(nd_extra, nd_tmp, nd_xl);
+        hd_copy(nd_extra, nd_tmp, nd_xl);
         return 0;
     }
     if c == 'd' {
-        dkg_copy(nd_tmp, nd_extra, dkg_np_cnt_at);
+        hd_copy(nd_tmp, nd_extra, dkg_np_cnt_at);
         let at = dkg_np_cnt_at + nd_leb(nd_tmp + dkg_np_cnt_at, dkg_np - 1);
-        dkg_copy(nd_tmp + at, nd_extra + dkg_np_at, 32 * (dkg_np - 1));
+        hd_copy(nd_tmp + at, nd_extra + dkg_np_at, 32 * (dkg_np - 1));
         at = at + 32 * (dkg_np - 1);
-        dkg_copy(nd_tmp + at, nd_extra + dkg_full_at, nd_xl - dkg_full_at);
+        hd_copy(nd_tmp + at, nd_extra + dkg_full_at, nd_xl - dkg_full_at);
         nd_xl = at + nd_xl - dkg_full_at;
-        dkg_copy(nd_extra, nd_tmp, nd_xl);
+        hd_copy(nd_extra, nd_tmp, nd_xl);
         return 0;
     }
     if c == 'f' && d == 'l' {
@@ -220,9 +220,9 @@ fn nd_mutate() -> u64 {
     }
     if c == 's' {
         let a = nd_extra + dkg_np_at;
-        dkg_copy(nd_tmp, a, 32);
-        dkg_copy(a, a + 32, 32);
-        dkg_copy(a + 32, nd_tmp, 32);
+        hd_copy(nd_tmp, a, 32);
+        hd_copy(a, a + 32, 32);
+        hd_copy(a + 32, nd_tmp, 32);
         return 0;
     }
     if c == 'g' {

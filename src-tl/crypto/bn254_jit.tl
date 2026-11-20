@@ -1470,10 +1470,6 @@ fn bnj_f2xi(d: u64, a: u64) -> u64 {
     return call2(bnj_f_f2xi, d, a);
 }
 
-fn bnj_f6add(d: u64, a: u64, b: u64) -> u64 {
-    return call2(bnj_f_f6add, d, a | (b << 16));
-}
-
 fn bnj_f6sub(d: u64, a: u64, b: u64) -> u64 {
     return call2(bnj_f_f6sub, d, a | (b << 16));
 }

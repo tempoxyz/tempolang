@@ -45,7 +45,9 @@
 //          non-zero: a step that failed (returned 0) cannot be advanced,
 //          so the result of each step is checked ("if X == 0 { return
 //          ...; }" or inside "if X != 0 { ... }") before the next; a
-//          function's own token parameters were checked by its caller
+//          function's own token parameters were checked by its caller,
+//          and a token a start that cannot fail made (its body's one
+//          return is its last statement, a non-zero literal) is checked
 //
 // A token known to be 0 (in "if X == 0 { ... }", or on the path past
 // "if X != 0 { ... }" or "if X { ... }") holds nothing and may be dropped:
@@ -107,8 +109,13 @@ var ses_tmp: u64;
 // The last expression is the literal 0: a token that holds nothing, which
 // any function may make (a failed step returns it).
 var ses_zero: u64;
-// Per function symbol: it never returns (its body starts with exit).
+// Per function symbol: it never returns (its body starts with exit), it
+// cannot fail (its one return, its last statement, gives a non-zero
+// literal).
 var ses_noret: [u8; SYM_CAP];
+var ses_always: [u8; SYM_CAP];
+// The function whose call made the fresh token ses_tmp.
+var ses_tmpf: u64;
 // The path ended at such a call: what follows in its block is not reached.
 var ses_dead: u64;
 // The next name read is an assignment's target, not a read.
@@ -500,7 +507,37 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
         if un_tp(b, P_LB) && un_tk(b + 1) == TK_IDENT && un_tv(b + 1) == S_EXIT && un_tp(b + 2, P_LP) {
             ses_noret[s] = 1;
         }
+        if un_tp(b, P_LB) {
+            ses_always[s] = ses_one_ret(b);
+        }
         i = i + 1;
+    }
+    return 0;
+}
+
+// The body whose { is at b: whether its only return is its last statement
+// and gives a non-zero literal ("return 1;" then "}").
+@total fn ses_one_ret(b: u64) -> u64 {
+    let d = 0;
+    let n = 0;
+    let last = 0;
+    let t = b;
+    while t < MAX_TOK && un_tk(t) != TK_EOF fuel MAX_TOK {
+        if d >= MAX_TOK || n >= MAX_TOK {
+            return 0;
+        }
+        if un_tp(t, P_LB) {
+            d = d + 1;
+        } else if un_tp(t, P_RB) {
+            if d <= 1 {
+                return n == 1 && last != 0 && last + 3 == t && un_tk(last + 1) == TK_NUM && un_tv(last + 1) != 0 && un_tp(last + 2, P_SEMI);
+            }
+            d = d - 1;
+        } else if un_tk(t) == TK_IDENT && un_tv(t) == S_RETURN {
+            n = n + 1;
+            last = t;
+        }
+        t = t + 1;
     }
     return 0;
 }

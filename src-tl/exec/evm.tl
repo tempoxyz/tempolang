@@ -107,11 +107,6 @@ fn ev_init_mem() -> u64 {
 
 // Halting getters of the blocks ev_init_mem maps (each global's only
 // assignment); 0 before ev_init.
-@trusted("ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); halts on 0") @span(return, EV_ENV_BYTES) fn ev_envp() -> u64 {
-    if ev_env == 0 { rt_fatal(99); return 0; }
-    return ev_env;
-}
-
 // Word k of the transaction context.
 @trusted("ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); k < ENV_N checked; halts otherwise") @span(return, 32) fn ev_envw(k: u64) -> u64 {
     if ev_env == 0 || k >= ENV_N { rt_fatal(99); return 0; }
