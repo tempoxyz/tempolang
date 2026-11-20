@@ -123,6 +123,46 @@ eq "meta" "$("$TOOL" meta "$W/a.kv" | tkv entries)/$("$TOOL" meta "$W/a.kv" | tk
 eq "get-account = genesis A line" "$("$TOOL" get-account "$W/a.kv" "$P1" | awk '{ print $2, $4 }')" \
   "$(grep "^A $P1 " "$W/g.lines" | awk '{ print $2, $4 }')"
 
+# ---- repeated keys: the larger value wins, whatever the order ----
+# Keys the dump repeats with different values (the larger first, inside a
+# block and across blocks, with a zero between), on an account with genesis
+# storage (P1), one without (NOSTOR) and on genesis slots of P0 (a larger
+# dump value then smaller ones; only smaller ones). The engine's bulk
+# import keeps the larger value of equal keys (eng_bulk_finish, #759); a
+# store that kept the last put would hold K1=4, K2=1 and N1=8.
+mapfile -t GX < <(grep "^S $P0 " "$W/g.lines" | awk '$4 !~ /^0+$/ { print $3 }' | sed -n '4,5p')
+python3 -I - "$W/d3.bin" "$P0" "$P1" "$NOSTOR" "${GX[0]}" "${GX[1]}" <<'EOF'
+import struct, sys
+out, p0, p1, ns, g3, g4 = sys.argv[1:]
+k1, k2, n1 = "a1" * 32, "b2" * 32, "c3" * 32
+def blk(addr, pairs):
+    b = b"TEMPOSB\0" + struct.pack(">HH", 1, 0) + bytes.fromhex(addr[2:]) + struct.pack(">Q", len(pairs))
+    return b + b"".join(bytes.fromhex(s) + v.to_bytes(32, "big") for s, v in pairs)
+with open(out, "wb") as f:
+    f.write(blk(p1, [(k1, 5), (k2, 2), (k1, 3)]))
+    f.write(blk(p0, [(g3, (1 << 256) - 2), (g4, 1)]))
+    f.write(blk(ns, [(n1, 6), (n1, 0x10), (n1, 8)]))
+    f.write(blk(p1, [(k1, 4), (k2, 0), (k2, 9), (k2, 1)]))
+    f.write(blk(p0, [(g3, 1), (g4, 2), (g3, 7)]))
+EOF
+model "$W/g.lines" --dump "$W/d3.bin" > "$W/m3.lines"
+M3=$(oroot "$W/m3.lines")
+OUT=$("$TOOL" import "$W/c.kv" "$W/d3.bin" < "$W/g.lines")
+eq "repeated keys: import root = model root (node_state_full)" "$(echo "$OUT" | troot)" "$M3"
+eq "repeated keys: entries = non-zero dump entries" "$(echo "$OUT" | tkv entries)" 14
+eq "repeated keys: genesis_collisions" "$(echo "$OUT" | tkv genesis_collisions)" 5
+sv() { "$TOOL" slots "$W/c.kv" "$1" | awk -v s="$2" '$3 "" == s "" { print $4 }'; }
+eq "repeated keys: K1 keeps its first, larger value" "$(sv "$P1" "$(printf 'a1%.0s' $(seq 32))")" "$(printf '%064x' 5)"
+eq "repeated keys: K2 keeps its larger value from a later block" "$(sv "$P1" "$(printf 'b2%.0s' $(seq 32))")" "$(printf '%064x' 9)"
+eq "repeated keys: an account without genesis storage keeps the larger value" "$(sv "$NOSTOR" "$(printf 'c3%.0s' $(seq 32))")" "$(printf '%064x' 16)"
+eq "repeated keys: genesis slot takes the larger of repeated dump values" "$(sv "$P0" "${GX[0]}")" "$(printf 'f%.0s' $(seq 63))e"
+eq "repeated keys: genesis value kept over repeated smaller dump values" "$(sv "$P0" "${GX[1]}")" \
+  "$(awk -v a="$P0" -v s="${GX[1]}" '$1 == "S" && $2 "" == a "" && $3 "" == s "" { print $4 }' "$W/g.lines")"
+"$TOOL" dump-lines "$W/c.kv" > "$W/c.lines"
+eq "repeated keys: dump-lines = model lines" "$(grep '^S' "$W/c.lines" | sort | md5sum)" "$(grep '^S' "$W/m3.lines" | sort | md5sum)"
+OUT=$(nsl "$W/g.lines" "$W/c.kv")
+eq "repeated keys: store_load node root" "$(echo "$OUT" | tkv node_root)" "$M3"
+
 # ---- db-state (reth JSON) ----
 cat > "$W/vc2.json" <<'EOF'
 {

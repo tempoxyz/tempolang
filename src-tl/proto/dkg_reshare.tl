@@ -140,7 +140,6 @@ var rs_cov_maxrev: u64;
 var rs_cov_maxknown: u64;
 var rs_cov_over: u64;
 
-var pk_a: u64;
 var pk_w: u64;
 @range(64) var pk_b: u64;
 // trusted: packed-word cursor; the packed state is sized by KW words for the DK_NMAX bound, pk_put/pk_get step it once per word
@@ -277,18 +276,9 @@ fn proto_reset() -> u64 {
     return 0;
 }
 
-// pk_a is set only by proto_pack and proto_unpack, from their @span(addr, KW * 8)
-// parameter, so it maps KW words while a pack or unpack runs.
-@trusted("pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0") @span(return, KW * 8) fn pk_ap() -> u64 {
-    if pk_a == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return pk_a;
-}
-
 // Bit packing: fields never straddle a word.
-@pre(w <= 63) fn pk_put(v: u64, w: u64) -> u64 {
+// a is proto_pack's KW-word buffer
+@span(a, KW * 8) @pre(w <= 63) fn pk_put(a: u64, v: u64, w: u64) -> u64 {
     let b = pk_b;
     let e = b + w;
     if e > 64 {
@@ -297,7 +287,7 @@ fn proto_reset() -> u64 {
             rt_fatal(70);
             return 0;
         }
-        mem_st64(pk_ap(), KW, i, pk_w);
+        mem_st64(a, KW, i, pk_w);
         pk_i = i + 1;
         pk_w = 0;
         b = 0;
@@ -314,7 +304,8 @@ fn proto_reset() -> u64 {
     return 0;
 }
 
-@pre(w <= 63) fn pk_get(w: u64) -> u64 {
+// a is proto_unpack's KW-word buffer
+@span(a, KW * 8) @pre(w <= 63) fn pk_get(a: u64, w: u64) -> u64 {
     let b = pk_b;
     let e = b + w;
     if e > 64 {
@@ -324,7 +315,7 @@ fn proto_reset() -> u64 {
             return 0;
         }
         pk_i = j;
-        pk_w = mem_ld64(pk_ap(), KW, j);
+        pk_w = mem_ld64(a, KW, j);
         b = 0;
         e = w;
     }
@@ -342,7 +333,6 @@ fn proto_reset() -> u64 {
 @span(addr, KW * 8) fn proto_pack(addr: u64) -> u64 {
     let no = rs_no;
     let nn = rs_nn;
-    pk_a = addr;
     pk_w = 0;
     pk_b = 0;
     pk_i = 0;
@@ -350,30 +340,30 @@ fn proto_reset() -> u64 {
     while d < no fuel RS_NMAX {
         let p = 0;
         while p < nn fuel RS_NMAX {
-            pk_put(rs_rcv[d * RS_NMAX + p], 2);
+            pk_put(addr, rs_rcv[d * RS_NMAX + p], 2);
             p = p + 1;
         }
-        pk_put(rs_posted[d] | (rs_com[d] << 1), 3);
-        pk_put(rs_amask[d], rs_nn);
-        pk_put(rs_rmask[d], rs_nn);
+        pk_put(addr, rs_posted[d] | (rs_com[d] << 1), 3);
+        pk_put(addr, rs_amask[d], rs_nn);
+        pk_put(addr, rs_rmask[d], rs_nn);
         d = d + 1;
     }
     let p = 0;
     while p < nn fuel RS_NMAX {
-        pk_put(rs_fdone[p] | (rs_fok[p] << 1), 2);
-        pk_put(rs_fsel[p], rs_no);
+        pk_put(addr, rs_fdone[p] | (rs_fok[p] << 1), 2);
+        pk_put(addr, rs_fsel[p], rs_no);
         p = p + 1;
     }
-    pk_put(rs_closed | (rs_out_ok << 1), 2);
-    pk_put(rs_out_sel, rs_no);
-    pk_put(rs_out_rev, rs_nn);
+    pk_put(addr, rs_closed | (rs_out_ok << 1), 2);
+    pk_put(addr, rs_out_sel, rs_no);
+    pk_put(addr, rs_out_rev, rs_nn);
     let i = pk_i;
     if i < KW {
-        mem_st64(pk_ap(), KW, i, pk_w);
+        mem_st64(addr, KW, i, pk_w);
     }
     i = i + 1;
     while i < KW fuel KW {
-        mem_st64(pk_ap(), KW, i, 0);
+        mem_st64(addr, KW, i, 0);
         i = i + 1;
     }
     return 0;
@@ -382,7 +372,6 @@ fn proto_reset() -> u64 {
 @span(addr, KW * 8) fn proto_unpack(addr: u64) -> u64 {
     let no = rs_no;
     let nn = rs_nn;
-    pk_a = addr;
     pk_w = mem_ld64(addr, KW, 0);
     pk_b = 0;
     pk_i = 0;
@@ -390,29 +379,29 @@ fn proto_reset() -> u64 {
     while d < no fuel RS_NMAX {
         let p = 0;
         while p < nn fuel RS_NMAX {
-            rs_rcv[d * RS_NMAX + p] = pk_get(2);
+            rs_rcv[d * RS_NMAX + p] = pk_get(addr, 2);
             p = p + 1;
         }
-        let x = pk_get(3);
+        let x = pk_get(addr, 3);
         rs_posted[d] = x & 1;
         rs_com[d] = x >> 1;
-        rs_amask[d] = pk_get(rs_nn);
-        rs_rmask[d] = pk_get(rs_nn);
+        rs_amask[d] = pk_get(addr, rs_nn);
+        rs_rmask[d] = pk_get(addr, rs_nn);
         d = d + 1;
     }
     let p = 0;
     while p < nn fuel RS_NMAX {
-        let y = pk_get(2);
+        let y = pk_get(addr, 2);
         rs_fdone[p] = y & 1;
         rs_fok[p] = y >> 1;
-        rs_fsel[p] = pk_get(rs_no);
+        rs_fsel[p] = pk_get(addr, rs_no);
         p = p + 1;
     }
-    let z = pk_get(2);
+    let z = pk_get(addr, 2);
     rs_closed = z & 1;
     rs_out_ok = z >> 1;
-    rs_out_sel = pk_get(rs_no);
-    rs_out_rev = pk_get(rs_nn);
+    rs_out_sel = pk_get(addr, rs_no);
+    rs_out_rev = pk_get(addr, rs_nn);
     return 0;
 }
 

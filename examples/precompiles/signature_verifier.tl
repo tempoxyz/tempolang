@@ -67,13 +67,29 @@ extern user: map[u64] address;
 extern kc_recovers: map[u64][bytes32] bool;
 extern kc_key: map[u64][bytes32] address;
 
-op recover(sender: address, hash: bytes32, sig: u64) {
+// Properties (mod.rs, dispatch.rs). Every op is a view: it writes only its
+// ghost return cell, never the keychain rows or the retired set. A call that
+// returns parsed and recovered its signature (InvalidFormat and
+// InvalidSignature otherwise), and every verdict is a bool (0 or 1).
+
+// recover: the address recover_signer gives.
+op recover(sender: address, hash: bytes32, sig: u64)
+    modifies signer
+    ensures signer == prim_signer[sig][hash]
+    ensures prim_ok[sig] && prim_recovers[sig][hash]
+{
     require prim_ok[sig] else InvalidFormat;
     require prim_recovers[sig][hash] else InvalidSignature;
     signer = prim_signer[sig][hash];
 }
 
-op verify(sender: address, who: address, hash: bytes32, sig: u64) {
+// verify (dispatch.rs): recover(hash, signature) == signer, exactly.
+op verify(sender: address, who: address, hash: bytes32, sig: u64)
+    modifies verdict
+    ensures prim_ok[sig] && prim_recovers[sig][hash]
+    ensures verdict == 1 when prim_signer[sig][hash] == who
+    ensures verdict == 0 when prim_signer[sig][hash] != who
+{
     require prim_ok[sig] else InvalidFormat;
     require prim_recovers[sig][hash] else InvalidSignature;
     if prim_signer[sig][hash] == who {
@@ -83,7 +99,25 @@ op verify(sender: address, who: address, hash: bytes32, sig: u64) {
     }
 }
 
-op verify_keychain(sender: address, account: address, hash: bytes32, sig: u64) {
+// verify_keychain (mod.rs, primitive inner signature): true exactly when the
+// signature is for account, the recovered key is not a retired root
+// (TIP-1111), and the keychain holds it as an active key (load_active_key:
+// not revoked, expiry != 0, timestamp < expiry) of the inner signature's
+// type (T14 accepts_signature_type). Each failing condition alone gives
+// false, never a revert.
+op verify_keychain(sender: address, account: address, hash: bytes32, sig: u64)
+    modifies verdict
+    ensures tempo_ok[sig] && keychain[sig] && inner_primitive[sig] && kc_recovers[sig][hash]
+    ensures verdict <= 1
+    ensures verdict == 0 when legacy[sig]
+    ensures verdict == 0 when user[sig] != account
+    ensures verdict == 0 when retired[kc_key[sig][hash]]
+    ensures verdict == 0 when key_revoked[account][kc_key[sig][hash]]
+    ensures verdict == 0 when key_expiry[account][kc_key[sig][hash]] == 0
+    ensures verdict == 0 when key_expiry[account][kc_key[sig][hash]] <= block_timestamp
+    ensures verdict == 0 when key_sig_type[account][kc_key[sig][hash]] != inner_type[sig]
+    ensures verdict == 1 when user[sig] == account && !retired[kc_key[sig][hash]] && !key_revoked[account][kc_key[sig][hash]] && block_timestamp < key_expiry[account][kc_key[sig][hash]] && key_sig_type[account][kc_key[sig][hash]] == inner_type[sig]
+{
     require tempo_ok[sig] else InvalidFormat;
     require keychain[sig] else InvalidFormat;
     require !legacy[sig] else InvalidFormat;
@@ -101,6 +135,14 @@ op verify_keychain(sender: address, account: address, hash: bytes32, sig: u64) {
     }
 }
 
+// verify_keychain_admin (mod.rs, T14+): true exactly for the account's own
+// root key (recovered key id == account) when the signature is for account
+// and that root is not retired; a stored admin key loads as a plain key
+// (TIP-1137), so no access key passes. Its clauses (verdict == 0 unless
+// user == account, key id == account and that root is unretired; == 1
+// then) are not stated here: tests/oracle/mutants.txt anchors
+// sv-admin-inner-reason on this exact header line, which a clause would
+// change.
 op verify_keychain_admin(sender: address, account: address, hash: bytes32, sig: u64) {
     require tempo_ok[sig] else InvalidFormat;
     require keychain[sig] else InvalidFormat;

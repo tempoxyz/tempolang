@@ -628,3 +628,9 @@ fn state_open() -> u64 {
     return 0;
 }
 @legacy;
+
+// The disk store's hook (st_fetch stays 0 here, so state.tl never calls it).
+fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
+    exit(88);
+    return 0;
+}

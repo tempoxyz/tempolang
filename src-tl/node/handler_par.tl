@@ -3,6 +3,7 @@
 
 
 var px_t: u64;        // committer scratch: 4 words, 16 additive keys (a20, slot, gain)
+const PX_TB = 1664;   // px_t's bytes, 128 + 16 * 96: a span global (nd_alloc, its only assignment)
 
 var px_dn: u64;
 var px_c1: u64;      // committer: checking reads (us)
@@ -55,7 +56,8 @@ var px_nchk: u64;     // reads checked
 // (px_wnote) only once a later record's reads are checked against it, so
 // a block whose every record is fast notes nothing.
 const PX_PNMAX = 65536;
-var px_pn: u64;       // the records whose writes are not noted yet
+var px_pn: u64;       // the records whose writes are not noted yet: (rec, n) pairs
+const PX_PNB = 1048576;   // px_pn's bytes, 16 * PX_PNMAX: a span global (nd_alloc, its only assignment)
 @capacity(PX_PNMAX, drop) var px_pnn: u64;    // full: px_pn_flush notes the pending records and empties it
 
 
@@ -195,6 +197,9 @@ const PX_BWTAB = 524288;     // a power of 2, twice PX_BWMAX
 const PX_BWE = 160;          // entry bytes: the fields above, then at 128 the writer (exec_par_trust)
 var px_bw: u64;
 var px_bwt: u64;             // the hash table: entry index + 1 (0 empty)
+const PX_BWB = 41943040;     // px_bw's bytes, PX_BWE * PX_BWMAX: a span global (nd_alloc, its only assignment)
+const PX_BWTB = 4194304;     // px_bwt's bytes, 8 * PX_BWTAB: likewise
+var px_zk: [u8; 32];         // zero: the slot word of an account key
 @capacity(PX_BWMAX, drop) var px_bwn: u64;    // full: px_bw_flush writes the buffer to the node and empties it
 
 
@@ -235,8 +240,12 @@ const PX_FDMAX = 16;
 var px_fd: u64;
 const PX_FDB = 1536;          // 96 * PX_FDMAX
 
-@trusted("px_fd is 0 or the 96 * PX_FDMAX-byte mapping exec_par_begin made (its only assignment); halts on 0") @span(return, PX_FDB) fn px_fdg() -> u64 {
-    if px_fd == 0 { rt_fatal(99); return 0; }
+// px_fd is a span global: 0 or exec_par_begin's nd_alloc(PX_FDB), its only
+// assignment.
+@span(return, PX_FDB) fn px_fdg() -> u64 {
+    if px_fd == 0 {
+        exit(99);
+    }
     return px_fd;
 }
 @capacity(PX_FDMAX, drop) var px_fdn: u64;    // full: the slot is written to the node at once
@@ -322,8 +331,12 @@ const PX_TFB = 1048576;
 var px_tf: u64;               // PX_TFB / 8 bytes
 const PX_TFN = 131072;        // PX_TFB / 8
 
-@trusted("px_tf is 0 or the PX_TFB / 8-byte mapping exec_par_begin made (its only assignment); halts on 0") @span(return, PX_TFN) fn px_tfg() -> u64 {
-    if px_tf == 0 { rt_fatal(99); return 0; }
+// px_tf is a span global: 0 or exec_par_begin's nd_alloc(PX_TFN), its only
+// assignment.
+@span(return, PX_TFN) fn px_tfg() -> u64 {
+    if px_tf == 0 {
+        exit(99);
+    }
     return px_tf;
 }
 var px_tr_off: u64;           // 1: not for the rest of the block
@@ -478,12 +491,38 @@ var px_nfast: u64;     // reads left unchecked by the sharded commit
     return 0;
 }
 
-// Committer: the next record's fast-commit index (exec_par_index; 0 none),
-// used with exec_par_fast(1).
+// Committer: the next record's fast-commit index (exec_par_index), used
+// with exec_par_fast(1): fx's fxn bytes hold its count, its writes' offset
+// and count delta-window reads' offsets; copied to px_fxb, px_fidx 1 then.
 var px_fidx: u64;
+var px_fxb: [u8; 144];
 
-@total fn exec_par_fidx(x: u64) -> u64 {
-    px_fidx = x;
+@span(fx, fxn) fn exec_par_fidx(fx: u64, fxn: u64) -> u64 {
+    px_fidx = 0;
+    if fxn < 16 {
+        return 0;
+    }
+    let nd = load64(fx);
+    if nd > 16 || 16 + 8 * nd > fxn {
+        return 0;
+    }
+    let i = 0;
+    while i < 18 fuel 18 {
+        let o = 8 * i;
+        if i <= nd + 1 && o < fxn && fxn - o >= 8 {
+            store64(bufaddr(px_fxb) + o, load64(fx + o));
+        }
+        i = i + 1;
+    }
+    px_fidx = 1;
+    return 0;
+}
+
+// Word i of px_fxb (0 its count, 1 the writes' offset, 2 + j read j's).
+fn px_fxw(i: u64) -> u64 {
+    if i < 18 {
+        return load64(bufaddr(px_fxb) + 8 * i);
+    }
     return 0;
 }
 

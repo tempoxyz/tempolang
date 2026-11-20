@@ -4,6 +4,7 @@
 var ta_on: u64;
 var ta_canary: u64;
 var ta_shipped: u64;
+var ta_stale: u64;
 var ta_checked: u64;
 var ta_bad: u64;
 var ta_first_bad: u64;

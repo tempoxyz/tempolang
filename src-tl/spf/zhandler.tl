@@ -88,7 +88,7 @@ fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: u64) -> u64 {
 
 // tempo_tx_pre for the zone's own path, which checks the chain id itself
 // (zh_exec_aa).
-fn zh_tx_pre(sender: u64, gl: u64) -> u64 {
+@grant(rawstate) fn zh_tx_pre(sender: u64, gl: u64) -> u64 {
     // seed_precompile_tx_context: AccountKeychain.set_tx_origin(caller)
     // transient storage only: revm never loads the keychain account for it
     zx_in_pc = 1;
@@ -218,7 +218,7 @@ fn zh_soft_prewarm() -> u64 {
     return 0;
 }
 
-fn zh_exec_user() -> u64 {
+@grant(rawstate) fn zh_exec_user() -> u64 {
     if ztx_type == 0x76 {
         return zh_exec_aa();
     }
@@ -396,7 +396,7 @@ fn zh_call(c: u64, to_w: u64, data: u64, n: u64, gas: u64) -> u64 {
     return st;
 }
 
-fn zh_exec_aa() -> u64 {
+@grant(rawstate) fn zh_exec_aa() -> u64 {
     let ts = zv_timestamp;
     let tempo = zv_tempo;
     // ZoneBlockPhase::validate_transaction: subblock nonce keys

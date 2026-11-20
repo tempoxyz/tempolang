@@ -317,11 +317,6 @@ const BT_RINGB = 8192;      // 256 * 32: bt_ring bytes
     return bt_w;
 }
 
-@trusted("st_t0 is the 32-byte word w_new made (bt_main sets it before st_argv and reads byte 0); halts on 0") @span(return, 32) fn bt_t0p() -> u64 {
-    if st_t0 == 0 { rt_fatal(99); return 0; }
-    return st_t0;
-}
-
 // Accepted block a's rlp, n bytes: bt_run stores bt_acc[a] and bt_accl[a]
 // together from one block's st_hexb span (its only writer).
 @trusted("bt_acc[a] maps bt_accl[a] bytes (bt_run, the only writer, stores both from one st_hexb span of that length); a < bt_nacc <= BT_MAXBLK and n == bt_accl[a] checked; halts otherwise") @span(return, n) fn bt_accb(a: u64, n: u64) -> u64 {
@@ -379,17 +374,6 @@ fn bt_inside(s: u64, l: u64, b: u64, bl: u64) -> u64 {
 }
 
 // Log k's address, topic t and data (logs.tl), as spans.
-@trusted("logs.tl's lg_addr: lg_head reserved log k's whole record in the LG_HEAP-byte log heap before writing it, its 20-byte address at +24; k < lg_count() checked; halts otherwise") @span(return, 20) fn bt_lgaddr(k: u64) -> u64 {
-    if k >= lg_count() { rt_fatal(99); return 0; }
-    return lg_addr(k);
-}
-
-@trusted("logs.tl's lg_topic: lg_head reserved log k's whole record in the LG_HEAP-byte log heap, its lg_ntop(k) 32-byte topics from +44; k < lg_count() and t < lg_ntop(k) checked; halts otherwise") @span(return, 32) fn bt_lgtopic(k: u64, t: u64) -> u64 {
-    if k >= lg_count() || k > LG_MAX { rt_fatal(99); return 0; }
-    if t >= lg_ntop(k) { rt_fatal(99); return 0; }
-    return lg_topic(k, t);
-}
-
 @trusted("logs.tl's lg_data: lg_head reserved log k's whole record in the LG_HEAP-byte log heap, its lg_dlen(k) data bytes after the topics; k < lg_count() and n == lg_dlen(k) checked; halts otherwise") @span(return, n) fn bt_lgdata(k: u64, n: u64) -> u64 {
     if k >= lg_count() || k > LG_MAX { rt_fatal(99); return 0; }
     if n != lg_dlen(k) || n == 0 { rt_fatal(99); return 0; }
@@ -1224,15 +1208,15 @@ fn bt_bloom_add(bl: u64, src: u64, n: u64) -> u64 {
     if nl > LG_MAX { rt_fatal(99); return 0; }
     let k = 0;
     while k < nl fuel LG_MAX {
-        bt_bloom_add(bt_tbloomp(), bt_lgaddr(k), 20);
+        bt_bloom_add(bt_tbloomp(), lg_addr(k), 20);
         let nt = lg_ntop(k);
         if nt > 4 { rt_fatal(99); return 0; }
         let t = 0;
         while t < nt fuel 4 {
-            bt_bloom_add(bt_tbloomp(), bt_lgtopic(k, t), 32);
+            bt_bloom_add(bt_tbloomp(), lg_topic(k, t), 32);
             t = t + 1;
         }
-        if fork >= BF_PRAGUE && bt_eq(bt_lgaddr(k), bt_depaddr, 20) && nt > 0 && bt_eq(bt_lgtopic(k, 0), bt_depsig, 32) {
+        if fork >= BF_PRAGUE && bt_eq(lg_addr(k), bt_depaddr, 20) && nt > 0 && bt_eq(lg_topic(k, 0), bt_depsig, 32) {
             let dl = lg_dlen(k);
             if dl != 576 {
                 return BE_DEPOSIT;      // bt_deposit's layout check
@@ -2107,9 +2091,9 @@ fn bt_main() -> u64 {
     let count = 0;
     if argc() > 1 {
         st_argv(1);
-        if st_ld8(bt_t0p(), 32, 0) == 'w' {
+        if st_ld8(st_t0p(), 32, 0) == 'w' {
             bt_why = 1;
-        } else if st_ld8(bt_t0p(), 32, 0) == 'm' {
+        } else if st_ld8(st_t0p(), 32, 0) == 'm' {
             bt_mode_mut = 1;
         } else {
             count = 1;

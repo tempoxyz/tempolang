@@ -17,30 +17,22 @@ var sti_marks: [u64; STI_DEPTH];
 // A trie of one entry has a root that is a function of those bytes alone.
 const STI_MEMO = 4;
 const STI_MEMO_MAX = 1024;
+const STI_MBUF = STI_MEMO * STI_MEMO_MAX;
 var sti_mkl: [u64; STI_MEMO];
 var sti_mvl: [u64; STI_MEMO];
-var sti_mbuf: u64;
-var sti_mroot: u64;
-var sti_mnext: u64;
+// slot j's key then value bytes at j * STI_MEMO_MAX, and its root at 32 j
+var sti_mbuf: [u8; STI_MBUF];
+var sti_mroot: [u8; STI_MEMO * 32];
+@range(STI_MEMO - 1) var sti_mnext: u64;
 
 // Startup only (mpt_init; a second call is a no-op).
 fn trie_init() -> u64 {
-    if sti_mbuf == 0 {
-        sti_mbuf = arena_alloc(STI_MEMO * STI_MEMO_MAX);
-        sti_mroot = arena_alloc(STI_MEMO * 32);
-    }
     return mpt_init();
 }
 
-fn sti_eq(a: u64, b: u64, n: u64) -> u64 {
+@span(a, n, b, n) fn sti_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
-    while i + 8 <= n fuel 128 {
-        if load64(a + i) != load64(b + i) {
-            return 0;
-        }
-        i = i + 8;
-    }
-    while i < n fuel 8 {
+    while i < n fuel 1024 {
         if load8(a + i) != load8(b + i) {
             return 0;
         }
@@ -49,13 +41,22 @@ fn sti_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
+// Slot j's kl key bytes, then its vl value bytes (callers keep kl + vl
+// <= STI_MEMO_MAX; mpt_sl halts outside sti_mbuf).
+@span(return, kl) @pre(j < STI_MEMO && kl <= STI_MEMO_MAX) fn sti_mk(j: u64, kl: u64) -> u64 {
+    return mpt_sl(bufaddr(sti_mbuf), STI_MBUF, j * STI_MEMO_MAX, kl);
+}
+
+@span(return, vl) @pre(j < STI_MEMO && kl <= STI_MEMO_MAX) fn sti_mv(j: u64, kl: u64, vl: u64) -> u64 {
+    return mpt_sl(bufaddr(sti_mbuf), STI_MBUF, j * STI_MEMO_MAX + kl, vl);
+}
+
 // The memo slot holding entry e's key and value, or STI_MEMO.
-fn sti_find(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
+@span(k, kl, v, vl) @pre(kl <= STI_MEMO_MAX) fn sti_find(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
     let j = 0;
     while j < STI_MEMO fuel STI_MEMO {
         if sti_mkl[j] == kl && sti_mvl[j] == vl {
-            let b = sti_mbuf + j * STI_MEMO_MAX;
-            if sti_eq(b, k, kl) == 1 && sti_eq(b + kl, v, vl) == 1 {
+            if sti_eq(sti_mk(j, kl), k, kl) == 1 && sti_eq(sti_mv(j, kl, vl), v, vl) == 1 {
                 return j;
             }
         }
@@ -76,7 +77,7 @@ fn trie_begin() -> u64 {
     return 0;
 }
 
-fn trie_put(key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
+@span(key, klen, val, vlen) fn trie_put(key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
     if vlen == 0 {
         exit(75);
     }
@@ -84,30 +85,29 @@ fn trie_put(key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
     return 0;
 }
 
-fn trie_root(out32: u64) -> u64 {
+@span(out32, 32) fn trie_root(out32: u64) -> u64 {
     if sti_depth == 0 {
         exit(76);
     }
     sti_depth = sti_depth - 1;
     let m = sti_marks[sti_depth];
-    if mpt_n == m + 1 && sti_mbuf != 0 {
-        let k = load64(mpt_key + 8 * m);
-        let kl = load64(mpt_klen + 8 * m);
-        let v = load64(mpt_val + 8 * m);
-        let vl = load64(mpt_vlen + 8 * m);
-        if kl + vl <= STI_MEMO_MAX {
+    if m < mpt_n && mpt_n - m == 1 {
+        let kl = mpt_kl(m);
+        let vl = mpt_vl(m);
+        if kl <= STI_MEMO_MAX && vl <= STI_MEMO_MAX - kl {
+            let k = mpt_kp(m, kl);
+            let v = mpt_vp(m, vl);
             let j = sti_find(k, kl, v, vl);
-            if j == STI_MEMO {
+            if j >= STI_MEMO {
                 j = sti_mnext;
                 sti_mnext = (sti_mnext + 1) % STI_MEMO;
-                mpt_root(m, sti_mroot + 32 * j);
-                let b = sti_mbuf + j * STI_MEMO_MAX;
-                rlp_copy(b, k, kl);
-                rlp_copy(b + kl, v, vl);
+                mpt_root(m, mpt_sl(bufaddr(sti_mroot), STI_MEMO * 32, 32 * j, 32));
+                rlp_copy(sti_mk(j, kl), k, kl);
+                rlp_copy(sti_mv(j, kl, vl), v, vl);
                 sti_mkl[j] = kl;
                 sti_mvl[j] = vl;
             }
-            rlp_copy(out32, sti_mroot + 32 * j, 32);
+            rlp_copy(out32, mpt_sl(bufaddr(sti_mroot), STI_MEMO * 32, 32 * j, 32), 32);
             mpt_truncate(m);
             return 0;
         }
@@ -116,5 +116,3 @@ fn trie_root(out32: u64) -> u64 {
     mpt_truncate(m);
     return 0;
 }
-
-@legacy;

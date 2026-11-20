@@ -71,8 +71,22 @@ invariant nonce_bound: nonce <= 18446744073709551615;
 invariant solvent: sum(balances) == escrowed;
 // Step invariants (docs/PROPERTIES.md): hold across every op.
 invariant nonce_mono: old(nonce) <= nonce;
+// A stored receipt's amount never grows: no op tops up or re-stores a live
+// receipt (store_blocked writes only a fresh key; claim and burn zero it).
+invariant receipt_no_grow[k: bytes32]: balances[k] <= old(balances[k]) when old(balances[k]) >= 1;
 
-op store_blocked(key: bytes32, amount: u256, reason: u256, kind: u256) {
+// store_blocked: a valid reason (TOKEN_FILTER or RECEIVE_POLICY) and kind;
+// next_receipt_nonce takes max(nonce, 1) and stores it plus one
+// (checked_add); the receipt's fresh key holds the amount, and the guard's
+// token balance grows by it. Nothing else changes.
+op store_blocked(key: bytes32, amount: u256, reason: u256, kind: u256)
+    modifies nonce, balances[key], escrowed
+    ensures reason >= REASON_MIN && reason <= REASON_MAX && kind <= KIND_MAX
+    ensures nonce == 2 when nonce == 0
+    ensures nonce == old(nonce) + 1 && old(nonce) < U64_MAX when nonce >= FIRST_NONCE
+    ensures old(balances[key]) == 0 && balances[key] == amount
+    ensures escrowed == old(escrowed) + amount
+{
     require reason >= REASON_MIN && reason <= REASON_MAX && kind <= KIND_MAX else InvalidReceipt;
     if nonce < FIRST_NONCE {
         require key == receipt_key[FIRST_NONCE] else WitnessMismatch; // WITNESS
@@ -91,7 +105,17 @@ op store_blocked(key: bytes32, amount: u256, reason: u256, kind: u256) {
     escrowed += amount;
 }
 
-op claim(sender: address, to: address, key: bytes32) {
+// claim: only the recovery authority, never to the guard itself, a live
+// receipt (amount > 0), and only once release_blocked_funds' checks pass;
+// the receipt is zeroed and its whole amount leaves the guard.
+op claim(sender: address, to: address, key: bytes32)
+    modifies balances[key], escrowed
+    ensures to != RECEIVE_POLICY_GUARD_ADDRESS
+    ensures is_recovery_authority[sender] && !receipt_invalid && !receiver_invalid
+    ensures !token_paused && !virtual_destination_invalid[to] && !destination_invalid[to] && !release_forbidden[to] && !spending_limit_exceeded
+    ensures old(balances[key]) >= 1 && balances[key] == 0
+    ensures escrowed + old(balances[key]) == old(escrowed)
+{
     require to != RECEIVE_POLICY_GUARD_ADDRESS else InvalidClaimAddress;
     require !receipt_invalid else InvalidReceipt;
     require !receiver_invalid else InvalidClaimAddress;
@@ -107,7 +131,17 @@ op claim(sender: address, to: address, key: bytes32) {
     escrowed -= amount;
 }
 
-op burn_blocked_receipt(sender: address, key: bytes32) {
+// burn_blocked_receipt: a live receipt, an unpaused token, a
+// BURN_BLOCKED_ROLE caller and a policy subject that may not send
+// (burn_blocked's checks); the receipt is zeroed and its amount burned
+// from the guard.
+op burn_blocked_receipt(sender: address, key: bytes32)
+    modifies balances[key], escrowed
+    ensures !receipt_invalid && !receiver_invalid && !token_paused
+    ensures may_burn_blocked[sender] && !owner_may_send
+    ensures old(balances[key]) >= 1 && balances[key] == 0
+    ensures escrowed + old(balances[key]) == old(escrowed)
+{
     require !receipt_invalid else InvalidReceipt;
     require !receiver_invalid else InvalidClaimAddress;
     require balances[key] > 0 else InvalidReceipt;
@@ -123,7 +157,11 @@ op burn_blocked_receipt(sender: address, key: bytes32) {
 // balance_out is what it returned).
 state balance_out: u256;
 
-op balance_of(key: bytes32) {
+// balanceOf: a view; it returns the receipt's amount and writes nothing.
+op balance_of(key: bytes32)
+    modifies balance_out
+    ensures balance_out == balances[key] && read(balances[key])
+{
     require !receipt_invalid else InvalidReceipt;
     balance_out = balances[key];
 }

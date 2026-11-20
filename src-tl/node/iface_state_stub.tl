@@ -77,10 +77,6 @@ fn state_hint_hits() -> u64 {
     return 0;
 }
 
-fn state_hint_pf(h: u64) -> u64 {
-    return 0;
-}
-
 fn state_root(out32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }

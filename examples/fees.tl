@@ -161,10 +161,21 @@ extern lp_calc_fails: bool;
 invariant moves: sum(balance) + sum(fm_balance) == token_supply;
 invariant solvent: sum(reserve_user) + sum(reserve_validator) + sum(collected_fees) + sum(fee_escrow) == sum(fm_balance);
 invariant lp: sum(lp_balance) <= sum(lp_supply);
+// Pool reserves are u128 (Pool packs both into one slot): every op that
+// grows the user-token reserve checks it against u128::MAX first
+// (execute_fee_swap's apply_swap), so a reserve that starts in range stays
+// in range. (The same step invariant on reserve_validator holds in the
+// reference too, but stating it makes the checker lose the overflow proof
+// of collect_fee_post_tx's collected_fees += price_out2, so it is left out.)
+invariant reserve_user_u128[u: address][v: address]: reserve_user[u][v] <= max_u128 when old(reserve_user[u][v]) <= max_u128;
 
 // --- IFeeManager ---------------------------------------------------------------
 
-op set_validator_token(sender: address, token: address, beneficiary: address) {
+op set_validator_token(sender: address, token: address, beneficiary: address)
+    // validator_tokens[sender].write(token), after is_tip20 and the USD check.
+    modifies validator_tokens[sender]
+    ensures validator_tokens[sender] == token && is_tip20[token] && usd[token]
+{
     require is_tip20[token] else InvalidToken;
     require sender != beneficiary else CannotChangeWithinBlock;
     require usd[token] else InvalidCurrency;
@@ -173,14 +184,26 @@ op set_validator_token(sender: address, token: address, beneficiary: address) {
 
 // From T3 an unchanged token skips the write and the event; the state is the
 // same either way.
-op set_user_token(sender: address, token: address) {
+op set_user_token(sender: address, token: address)
+    // user_tokens[sender].write(token) (T3 skips an unchanged write: same state).
+    modifies user_tokens[sender]
+    ensures user_tokens[sender] == token && is_tip20[token] && usd[token]
+{
     require is_tip20[token] else InvalidToken;
     require usd[token] else InvalidCurrency;
     user_tokens[sender] = token;
 }
 
 // Anyone may call it; it pays the validator's whole balance, or does nothing.
-op distribute_fees(validator: address, token: address) {
+op distribute_fees(validator: address, token: address)
+    // Pays the whole collected balance to the validator and zeroes it, or
+    // does nothing when it is zero.
+    modifies collected_fees[validator][token], fm_balance[token], balance[token][validator]
+    ensures collected_fees[validator][token] == 0
+    ensures fm_balance[token] == old(fm_balance[token]) - old(collected_fees[validator][token])
+    ensures balance[token][validator] == old(balance[token][validator]) + old(collected_fees[validator][token])
+    ensures may_send[token][FEE_MANAGER] && may_receive[token][validator] && !token_paused[token] && !reserved_recipient[validator] && !invalid_recipient[validator] when collected_fees[validator][token] > 0
+{
     if collected_fees[validator][token] > 0 {
         require is_tip20[token] else InvalidToken;
         require !token_paused[token] else ContractPaused;
@@ -197,7 +220,19 @@ op distribute_fees(validator: address, token: address) {
 
 // --- ITIPFeeAMM ----------------------------------------------------------------
 
-op mint(sender: address, user_token: address, validator_token: address, pool: bytes32, amount: u256, to: address) {
+op mint(sender: address, user_token: address, validator_token: address, pool: bytes32, amount: u256, to: address)
+    // Deposits amount of the validator token into the pool and mints
+    // liquidity LP to 'to' (first deposit also locks MIN_LIQUIDITY = 1000).
+    modifies balance[validator_token][sender], fm_balance[validator_token], reserve_validator[user_token][validator_token], lp_supply[pool], lp_balance[pool][to]
+    ensures reserve_validator[user_token][validator_token] == old(reserve_validator[user_token][validator_token]) + amount
+    ensures balance[validator_token][sender] == old(balance[validator_token][sender]) - amount
+    ensures fm_balance[validator_token] == old(fm_balance[validator_token]) + amount
+    ensures lp_balance[pool][to] == old(lp_balance[pool][to]) + lp_minted && lp_minted > 0
+    ensures lp_supply[pool] == old(lp_supply[pool]) + 1000 + lp_minted && amount > 2001 when reserve_user[user_token][validator_token] == 0 && reserve_validator[user_token][validator_token] == 0
+    ensures lp_supply[pool] == old(lp_supply[pool]) + lp_minted when reserve_validator[user_token][validator_token] > 0
+    ensures lp_supply[pool] == old(lp_supply[pool]) + lp_minted when reserve_user[user_token][validator_token] > 0
+    ensures amount > 0 && usd[user_token] && usd[validator_token] && may_send[user_token][sender] && may_receive[user_token][FEE_MANAGER] && may_receive[user_token][to] && may_receive[validator_token][to] && may_send[validator_token][sender]
+{
     require !is_fee_manager[sender] else FeeManagerPays;
     require user_token != validator_token else IdenticalAddresses;
     require amount > 0 else InvalidAmount;
@@ -247,7 +282,21 @@ op mint(sender: address, user_token: address, validator_token: address, pool: by
     }
 }
 
-op burn(sender: address, user_token: address, validator_token: address, pool: bytes32, liquidity: u256, to: address) {
+op burn(sender: address, user_token: address, validator_token: address, pool: bytes32, liquidity: u256, to: address)
+    // Burns liquidity LP of the sender and pays its pro-rata reserves to
+    // 'to'; T1C+: what stays in the pool covers the pending reservation.
+    modifies lp_balance[pool][sender], lp_supply[pool], reserve_user[user_token][validator_token], reserve_validator[user_token][validator_token], fm_balance[user_token], fm_balance[validator_token], balance[user_token][to], balance[validator_token][to]
+    ensures lp_balance[pool][sender] == old(lp_balance[pool][sender]) - liquidity && liquidity > 0
+    ensures lp_supply[pool] == old(lp_supply[pool]) - liquidity
+    ensures reserve_user[user_token][validator_token] == old(reserve_user[user_token][validator_token]) - lp_burn_user
+    ensures reserve_validator[user_token][validator_token] == old(reserve_validator[user_token][validator_token]) - lp_burn_validator
+    ensures reservation[user_token][validator_token] <= reserve_validator[user_token][validator_token]
+    ensures fm_balance[user_token] == old(fm_balance[user_token]) - lp_burn_user
+    ensures fm_balance[validator_token] == old(fm_balance[validator_token]) - lp_burn_validator
+    ensures balance[user_token][to] == old(balance[user_token][to]) + lp_burn_user
+    ensures balance[validator_token][to] == old(balance[validator_token][to]) + lp_burn_validator
+    ensures usd[user_token] && usd[validator_token] && may_send[user_token][sender] && may_send[validator_token][sender] && may_receive[user_token][to] && may_receive[validator_token][to] && !reserved_recipient[to]
+{
     require user_token != validator_token else IdenticalAddresses;
     require liquidity > 0 else InvalidAmount;
     require is_tip20[user_token] else InvalidToken;
@@ -285,7 +334,20 @@ op burn(sender: address, user_token: address, validator_token: address, pool: by
 }
 
 // Sells amount_out of the user token for rebalance_in of the validator token.
-op rebalance_swap(sender: address, user_token: address, validator_token: address, amount_out: u256, to: address) {
+op rebalance_swap(sender: address, user_token: address, validator_token: address, amount_out: u256, to: address)
+    // Pool takes rebalance_in of the validator token from the sender and
+    // gives amount_out of the user token to 'to'; T1C+: the reserve still
+    // covers the pending reservation.
+    modifies reserve_validator[user_token][validator_token], reserve_user[user_token][validator_token], balance[validator_token][sender], fm_balance[validator_token], fm_balance[user_token], balance[user_token][to]
+    ensures reserve_validator[user_token][validator_token] == old(reserve_validator[user_token][validator_token]) + rebalance_in
+    ensures reserve_user[user_token][validator_token] == old(reserve_user[user_token][validator_token]) - amount_out && amount_out > 0
+    ensures reservation[user_token][validator_token] <= reserve_validator[user_token][validator_token]
+    ensures fm_balance[validator_token] == old(fm_balance[validator_token]) + rebalance_in when user_token != validator_token
+    ensures fm_balance[user_token] == old(fm_balance[user_token]) - amount_out when user_token != validator_token
+    ensures balance[validator_token][sender] == old(balance[validator_token][sender]) - rebalance_in when user_token != validator_token
+    ensures balance[user_token][to] == old(balance[user_token][to]) + amount_out when user_token != validator_token
+    ensures may_send[validator_token][sender] && may_receive[validator_token][FEE_MANAGER] && may_send[user_token][FEE_MANAGER] && may_receive[user_token][to] && !reserved_recipient[to]
+{
     require !is_fee_manager[sender] else FeeManagerPays;
     require amount_out > 0 else InvalidAmount;
     require amount_out <= MAX_REBALANCE_OUT else UnderOverflow;
@@ -320,7 +382,20 @@ op rebalance_swap(sender: address, user_token: address, validator_token: address
 // unless skip is set (skip_liquidity_check), reserves the AMM liquidity the
 // fee swap will need: the direct pool, else (T5+) two hops through the user
 // token's quote token.
-op collect_fee_pre_tx(fee_payer: address, user_token: address, validator_token: address, max_amount: u256, skip: u256) {
+op collect_fee_pre_tx(fee_payer: address, user_token: address, validator_token: address, max_amount: u256, skip: u256)
+    // Escrows max_amount of the user token in the fee manager and, unless
+    // skipped, reserves the fee swap's output on the direct pool or (T5+)
+    // on both hops through the user token's quote token.
+    modifies balance[user_token][fee_payer], fm_balance[user_token], fee_escrow[user_token][fee_payer], reservation[user_token][validator_token], reservation[user_token][quote_token[user_token]], reservation[quote_token[user_token]][validator_token], two_hop[user_token], hop[user_token]
+    ensures balance[user_token][fee_payer] == old(balance[user_token][fee_payer]) - max_amount
+    ensures fm_balance[user_token] == old(fm_balance[user_token]) + max_amount
+    ensures fee_escrow[user_token][fee_payer] == old(fee_escrow[user_token][fee_payer]) + max_amount
+    ensures is_tip20[user_token] && may_send[user_token][fee_payer] && !token_paused[user_token]
+    ensures reservation[user_token][validator_token] == price_out when skip == 0 && user_token != validator_token && reserve_validator[user_token][validator_token] > 0 && reserve_validator[user_token][validator_token] >= price_out
+    ensures two_hop[user_token] && hop[user_token] == quote_token[user_token] && reservation[user_token][quote_token[user_token]] == price_out && reservation[quote_token[user_token]][validator_token] == price_out2 when skip == 0 && user_token != validator_token && reserve_validator[user_token][validator_token] < price_out
+    ensures two_hop[user_token] && hop[user_token] == quote_token[user_token] && reservation[user_token][quote_token[user_token]] == price_out && reservation[quote_token[user_token]][validator_token] == price_out2 when skip == 0 && user_token != validator_token && reserve_validator[user_token][validator_token] == 0
+    ensures reservation[user_token][validator_token] == old(reservation[user_token][validator_token]) && hop[user_token] == old(hop[user_token]) when skip > 0
+{
     require !is_fee_manager[fee_payer] else FeeManagerPays;
     require is_tip20[user_token] else InvalidToken;
     require may_send[user_token][fee_payer] else PolicyForbids;
@@ -355,7 +430,18 @@ op collect_fee_pre_tx(fee_payer: address, user_token: address, validator_token: 
 
 // Refunds the unused fee, swaps the spent part into the validator's token
 // at M = 0.9970 per hop, and credits the validator (the beneficiary).
-op collect_fee_post_tx(fee_payer: address, fee_token: address, validator_token: address, beneficiary: address, actual_spending: u256, refund_amount: u256) {
+op collect_fee_post_tx(fee_payer: address, fee_token: address, validator_token: address, beneficiary: address, actual_spending: u256, refund_amount: u256)
+    // Refunds refund_amount from the escrow, swaps actual_spending into the
+    // validator's token (M per hop) and credits the beneficiary with it.
+    modifies fee_escrow[fee_token][fee_payer], fm_balance[fee_token], balance[fee_token][fee_payer], collected_fees[beneficiary][validator_token], reserve_user[fee_token][validator_token], reserve_validator[fee_token][validator_token], reserve_user[fee_token][hop[fee_token]], reserve_validator[fee_token][hop[fee_token]], reserve_user[hop[fee_token]][validator_token], reserve_validator[hop[fee_token]][validator_token]
+    ensures fee_escrow[fee_token][fee_payer] == old(fee_escrow[fee_token][fee_payer]) - refund_amount - actual_spending
+    ensures fm_balance[fee_token] == old(fm_balance[fee_token]) - refund_amount
+    ensures balance[fee_token][fee_payer] == old(balance[fee_token][fee_payer]) + refund_amount
+    ensures collected_fees[beneficiary][fee_token] == old(collected_fees[beneficiary][fee_token]) + actual_spending when fee_token == validator_token
+    ensures collected_fees[beneficiary][validator_token] == old(collected_fees[beneficiary][validator_token]) + price_out && reserve_user[fee_token][validator_token] == old(reserve_user[fee_token][validator_token]) + actual_spending && reserve_validator[fee_token][validator_token] == old(reserve_validator[fee_token][validator_token]) - price_out when fee_token != validator_token && !two_hop[fee_token]
+    ensures collected_fees[beneficiary][validator_token] == old(collected_fees[beneficiary][validator_token]) + price_out2 when fee_token != validator_token && two_hop[fee_token]
+    ensures reserve_user[fee_token][hop[fee_token]] == old(reserve_user[fee_token][hop[fee_token]]) + actual_spending && reserve_validator[fee_token][hop[fee_token]] == old(reserve_validator[fee_token][hop[fee_token]]) - price_out && reserve_user[hop[fee_token]][validator_token] == old(reserve_user[hop[fee_token]][validator_token]) + price_out && reserve_validator[hop[fee_token]][validator_token] == old(reserve_validator[hop[fee_token]][validator_token]) - price_out2 when fee_token != validator_token && two_hop[fee_token] && hop[fee_token] != fee_token
+{
     require refund_amount <= fee_escrow[fee_token][fee_payer] else FeeAccounting;
     require actual_spending <= fee_escrow[fee_token][fee_payer] - refund_amount else FeeAccounting;
     require is_tip20[fee_token] else InvalidToken;

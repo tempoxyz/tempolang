@@ -686,9 +686,9 @@ fn vg_state_file() -> u64 {
     }
     vga_puts(bufaddr(vg_m_ok), 8);
     put(32);
-    put_num(vgl_sf_bl_entries());
+    put_num(sf_bl_n);
     put(32);
-    put_num(vgl_sf_bl_slots());
+    put_num(st_sn);
     put(32);
     put_num(wsub(sk_now_ms(), t0));
     vga_puts(bufaddr(vg_m_ms), 8);
@@ -710,7 +710,7 @@ fn vg_state_files_root() -> u64 {
     vga_puts(bufaddr(vg_m_sfr), 24);
     vd_puthex(bufaddr(vg_sfr), 32);
     put(32);
-    put_num(vgl_sf_bl_seal_ms());
+    put_num(sf_bl_seal);
     vga_puts(bufaddr(vg_m_ms), 8);
     put(10);
     flush();
@@ -4003,8 +4003,21 @@ var vg_m_sr: [u8; 32] = " from the block store ";
 var vg_m_srb: [u8; 16] = " blocks ";
 var vg_sr_n: u64;
 
+var vg_m_sdk: [u8; 40] = " disk state ahead of the block store ";
+
 fn vg_store_replay() -> u64 {
+    // STATE_FILES=disk: the node's store already holds the state of every
+    // block up to sb; those blocks are anchored, not executed again
+    let sb = vgl_sf_store_block();
     if bs_n == 0 || vt_have_tip == 0 {
+        if sb > 0 {
+            vga_puts(bufaddr(vg_m_node), 16);
+            vga_puts(bufaddr(vg_m_sdk), 40);
+            put_num(sb);
+            put(10);
+            flush();
+            vd_die(64);
+        }
         return 0;
     }
     let buf = nd_alloc(BS_HDR + BS_CMAX + BS_BMAX);
@@ -4021,13 +4034,27 @@ fn vg_store_replay() -> u64 {
         let n = bs_bl;
         mem_copy(bh, buf + 24, 32);
         let sd = mem_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, 24, 32);
-        vt_node_block(bufaddr(vga_bh), b, n);
-        vg_commit(sd, 0, h, 0, 0);
+        if h <= sb {
+            if vt_anchor(b, n) != 0 {
+                break;
+            }
+        } else {
+            vt_node_block(bufaddr(vga_bh), b, n);
+            vg_commit(sd, 0, h, 0, 0);
+        }
         if vt_tip_num != h || mem_eq(vgc_v32(VT_N), sd, 32) == 0 {
             break;
         }
         vg_sr_n = wadd(vg_sr_n, 1);
         vg_input_boundary(mem_sl(buf, BS_HDR + BS_CMAX + BS_BMAX, BS_HDR + bs_cl, n), n);
+    }
+    if sb > vt_tip_num {
+        vga_puts(bufaddr(vg_m_node), 16);
+        vga_puts(bufaddr(vg_m_sdk), 40);
+        put_num(sb);
+        put(10);
+        flush();
+        vd_die(64);
     }
     if vg_sr_n > 0 {
         vga_puts(bufaddr(vg_m_node), 16);
@@ -4484,8 +4511,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/state_full.tl's sf_file_size (@legacy, not checked yet): stat(2) of the NUL-terminated path at p") fn vgl_sf_file_size(p: u64) -> u64 { return sf_file_size(p); }
 @trusted("node/state_full.tl's prestate_config (@legacy, not checked yet)") fn vgl_prestate_config(a: u64, s: u64, c: u64, cb: u64, pool: u64) -> u64 { return prestate_config(a, s, c, cb, pool); }
 @trusted("node/state_full.tl's prestate_bloat_presize (@legacy, not checked yet)") fn vgl_prestate_bloat_presize(n: u64) -> u64 { return prestate_bloat_presize(n); }
-@trusted("node/state_full.tl's sf_bl_entries (@legacy, not checked yet)") fn vgl_sf_bl_entries() -> u64 { return sf_bl_entries(); }
-@trusted("node/state_full.tl's sf_bl_slots (@legacy, not checked yet)") fn vgl_sf_bl_slots() -> u64 { return sf_bl_slots(); }
+@trusted("node/state_full.tl's sf_store_block (@legacy, not checked yet)") fn vgl_sf_store_block() -> u64 { return sf_store_block(); }
 @trusted("node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded") fn vgl_sf_bl_root(out32: u64) -> u64 {
     let r = sf_bl_root();
     if r == 0 {
@@ -4494,7 +4520,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     st_cp32(out32, r);
     return 1;
 }
-@trusted("node/state_full.tl's sf_bl_seal_ms (@legacy, not checked yet)") fn vgl_sf_bl_seal_ms() -> u64 { return sf_bl_seal_ms(); }
 @trusted("node/state_full.tl's state_genesis_root (@legacy, not checked yet): writes 32 bytes at out32") fn vgl_state_genesis_root(out32: u64) -> u64 { return state_genesis_root(out32); }
 @trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn vgl_imp_env(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }

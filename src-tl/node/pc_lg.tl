@@ -51,6 +51,15 @@ var lr_k: [u8; 32]; // one process-lifetime scratch word (constant operands)
     return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
 }
 
+// A bool cell's value from its stored word: 1 when nonzero (the
+// reference's FromWord for bool is !word.is_zero()).
+@total @span(d, 32) fn lr_bool(d: u64) -> u64 {
+    if lr_iszero(d) == 0 {
+        lr_set(d, 1, 0, 0, 0);
+    }
+    return 0;
+}
+
 // 1 when a is past 2^128 - 1 (a u128 cell's bound).
 @total @span(a, 32) fn lr_hi128(a: u64) -> u64 {
     return (load64(a + 16) | load64(a + 24)) != 0;

@@ -107,6 +107,7 @@ storage handles (store/).
 | session | where | states and steps | bug it keeps out |
 |---|---|---|---|
 | FrontReq | node/rpc_workers.tl | `-> Staged by rfr_staged; Staged -> by rfr_answer;` a front worker's staged admissions are replayed once, only when there are some | #644 (bugrev/rfr_unstaged: 127) |
+| WfChild | witness_fix/process.tl wf_run | `-> WfLive by wf_fork; WfLive: wf_exited; WfLive: wf_group_drain; WfLive -> by wf_end;` a tool child, once forked, ends only by wf_end: SIGKILL to its process group, the leader reaped, the group drained | #665 (bugrev/witness_group_wait: 122) |
 | TxJournal | node/handler.tl hd_aa | `-> TxOpen by hd_tx_open; TxOpen -> by hd_tx_drop; TxOpen -> by hd_tx_close;` a transaction's journal, once opened, is on every path either reverted and ended (22 invalid or unavailable exits) or kept | none fixed yet (preventive: a forgotten revert would let a rejected transaction's writes reach the block; 124 for a forgotten end, 123 for a second) |
 
 Not a session: #629 (a vpx worker read the build generation after the

@@ -410,7 +410,7 @@ fn zpc_keychain_authorize_transfer(payer_w: u64, token_w: u64, amount_w: u64) ->
 }
 
 // ensure_admin_caller(msg_sender).
-fn zk_ensure_admin(sender: u64) -> u64 {
+@grant(rawstate) fn zk_ensure_admin(sender: u64) -> u64 {
     let s = zk_tw(0);
     w_set64(s, 4);
     let tk = zk_tw(7);
@@ -812,7 +812,7 @@ fn zk_write_key(sender: u64, key: u64, v: u64) -> u64 {
 }
 
 // update_spending_limit(msg_sender, keyId, token, newLimit).
-fn zk_update_limit(sender: u64, key: u64, tok: u64, nl: u64) -> u64 {
+@grant(rawstate) fn zk_update_limit(sender: u64, key: u64, tok: u64, nl: u64) -> u64 {
     let r = zk_ensure_admin(sender);
     if r != 0 {
         return r;

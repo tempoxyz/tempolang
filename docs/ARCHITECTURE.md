@@ -567,7 +567,10 @@ failing emit's error is returned; an entry's log stays one plain
 declaration; tests/gen0/ev.tl), `abi_group G` with `abi OP = SEL
 returns CELL` (fn P_abi: selector dispatch, pc_abi.tl's group check,
 static ABI decoding, the op over metered storage, a uint64 result; `arg P
-bytesN` reads a bytesN parameter's first N bytes as a number, `arg P = N`
+bytesN` reads a bytesN parameter's first N bytes as a number, `arg P
+uintN` its last N/8 (a uint128 amount, laxly before T11 as alloy, the
+DEX's withdraw), `returns G word` a ghost as a whole ABI word (a u128,
+a sign-extended int16), `arg P = N`
 passes the constant N as P, not in the calldata (one op behind several
 selectors, such as is_authorized_as behind isAuthorized and the fixed-role
 isAuthorizedSender/Recipient/MintRecipient), `since F`
@@ -1422,7 +1425,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.9% of src-tl function lines.
+Ratchet: checked >= 42.2% of src-tl function lines.
 
 Lowered from 39.3% (#754) when the sort-based bulk loader (#759) merged
 main: its external sorter (kv_xs_*), bottom-up build (kv_bulk_*) and
@@ -1666,7 +1669,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/simplex.tl` | `sa_dig_m` | sa_dig is 0 or the SX_SAN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/simplex.tl` | `sx_cert_m` | sx_cert is 0 or the SX_CERTN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/simplex.tl` | `sx_pks_m` | sx_pks is 0 or the SX_PKSN-byte mapping sx_mem_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/simplex.tl` | `sx_sha256` | call into crypto/sha256.tl |
 | `src-tl/consensus/simplex.tl` | `sx_node_verify` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_certify` | node hook: defined by the node or driver |
 | `src-tl/consensus/simplex.tl` | `sx_node_propose` | node hook: defined by the node or driver |
@@ -1879,7 +1881,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
 | `src-tl/drivers/gen0.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
-| `src-tl/drivers/sx_validator.tl` | `vd_argv` | sys.tl's sys_argv (not checked yet): argument i as a new 4097-byte arena string |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/sx_validator.tl` | `vd_clock` | clock_gettime(2) syscall: writes the 16 bytes at ts |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
@@ -1919,12 +1920,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/blocktest.tl` | `bt_mzerop` | bt_mzero is 0 or the 64-byte block bt_main allocated (its only assignment); halts on 0 |
 | `src-tl/exec/blocktest.tl` | `bt_bp` | bt_b is 0 or the 4096-byte block bt_main allocated (its only assignment); halts on 0 |
 | `src-tl/exec/blocktest.tl` | `bt_wp` | bt_w is 0 or the 32 * 32-byte block bt_main allocated (its only assignment); halts on 0 |
-| `src-tl/exec/blocktest.tl` | `bt_t0p` | st_t0 is the 32-byte word w_new made (bt_main sets it before st_argv and reads byte 0); halts on 0 |
 | `src-tl/exec/blocktest.tl` | `bt_accb` | bt_acc[a] maps bt_accl[a] bytes (bt_run, the only writer, stores both from one st_hexb span of that length); a < bt_nacc <= BT_MAXBLK and n == bt_accl[a] checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_mutb` | bt_mbuf is 0 or the BT_MBUFB-byte mmap bt_main made (its only assignment); bt_mstart..bt_mstart + ml inside it checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_rw` | checks s..s + l inside the block rlp [bt_in, bt_in + bt_inl) bt_decode was given (its @span(p, n)), the genesis rlp [bt_gb, bt_gb + bt_gbl) (st_hexb's @span(return, n), bt_genesis its only writer), or an accepted block bt_accb(a) maps; halts otherwise |
-| `src-tl/exec/blocktest.tl` | `bt_lgaddr` | logs.tl's lg_addr: lg_head reserved log k's whole record in the LG_HEAP-byte log heap before writing it, its 20-byte address at +24; k < lg_count() checked; halts otherwise |
-| `src-tl/exec/blocktest.tl` | `bt_lgtopic` | logs.tl's lg_topic: lg_head reserved log k's whole record in the LG_HEAP-byte log heap, its lg_ntop(k) 32-byte topics from +44; k < lg_count() and t < lg_ntop(k) checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_lgdata` | logs.tl's lg_data: lg_head reserved log k's whole record in the LG_HEAP-byte log heap, its lg_dlen(k) data bytes after the topics; k < lg_count() and n == lg_dlen(k) checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_name_alloc` | rt_alloc(n + 8) is a span of n + 8 bytes, so its first n are one; arena_alloc halts when the arena is full |
 | `src-tl/exec/blocktest.tl` | `bz_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid |
@@ -1975,8 +1973,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/wordtest.tl` | `wt_by2p` | wt_by2 is 0 or rt_alloc(64) (main, its only assignment); halts on 0 |
 | `src-tl/exec/dump.tl` | `dp_hb` | dp_hash is 0 or rt_alloc(32) (dp_init, its only assignment); halts on 0 |
 | `src-tl/exec/dump.tl` | `dp_hexb` | json.tl's j_hex_bytes(n) returns an arena buffer of j_hex_len(n) bytes (its trusted contract, length checked on cached returns); halts unless j_hex_len(n) == m and m > 0 |
-| `src-tl/exec/dump.tl` | `dp_lgaddr` | logs.tl's lg_addr: lg_head reserved the complete record; k < lg_count() checked, address is its 20 bytes at +24 |
-| `src-tl/exec/dump.tl` | `dp_lgtopic` | logs.tl's lg_topic: lg_head reserved the complete record and its 32-byte topics; k < lg_count() and t < lg_ntop(k) checked |
 | `src-tl/exec/dump.tl` | `dp_lgdata` | logs.tl's lg_data: lg_head reserved the complete record and lg_dlen(k) data bytes after its topics; live k and matching positive length checked |
 | `src-tl/exec/dump.tl` | `dp_slot_kv` | dp_dump_slots' table sl holds only its rt_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space |
 | `src-tl/exec/dump.tl` | `dp_ibn` | dp_ib and dp_in are assigned only in dp_exec, from its p and n, and dp_exec's @span(p, n) makes callers prove p maps n bytes; halts on 0 or unless n == dp_in |
@@ -2017,7 +2013,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/forks.tl` | `fk_if_sstore` | node state interface: the embedder's state_sstore |
 | `src-tl/exec/forks.tl` | `fk_alloc8` | arena_alloc halts when the arena is full; the n + 8 bytes hold the first n |
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
-| `src-tl/exec/logs.tl` | `lg_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
 | `src-tl/exec/logs.tl` | `lg_h` | lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_t` | lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_cp` | passes out + off and lg_h() + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP |
@@ -2037,7 +2032,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_ent` | pax_lg_at: pax_lgm maps 2 * PAX_LOGCAP bytes; halts unless e >= pax_lgm and the n bytes at e - pax_lgm lie inside them |
-| `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32, or 0) |
+| `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32), px_onote_a when the slot is 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_ahown` | import.tl's imp_ah_own of a log entry's address (20 bytes) and slot (32, or 0) |
 | `src-tl/exec/par_ahead.tl` | `pax_ahnote` | import.tl's imp_ah_note: the writes of the record at rec (pax_par_run's, in this worker's region) as this worker's own |
 | `src-tl/exec/par_ahead.tl` | `pax_ahbegin` | import.tl's imp_ah_begin: the worker's own-write table emptied for window g |
@@ -2072,9 +2067,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_sq_rc` | crypto/hooks.tl's srq_rc: queued recovery p's code (2 past the queue) |
 | `src-tl/exec/par_ahead.tl` | `pax_sigbatch` | import.tl's imp_sigbatch: TL_SIGBATCH, read once |
 | `src-tl/exec/par_ahead.tl` | `pax_hint_hits` | the node state's state_hint_hits |
-| `src-tl/exec/par_ahead.tl` | `pax_hint_offers` | handler.tl's exec_par_stat |
-| `src-tl/exec/par_ahead.tl` | `pax_par_begin` | handler.tl's exec_par_begin |
-| `src-tl/exec/par_ahead.tl` | `pax_par_sync` | handler.tl's exec_par_sync |
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
 | `src-tl/exec/pc_jit.tl` | `pcj_secp` | crypto/secp256k1_jit.tl's secp256k1_use_jit (@legacy, not checked yet): one-time jit switch |
 | `src-tl/exec/pc_jit.tl` | `pcj_stp` | pcx_st and xjn_st are 0 or the 512-byte blocks pcj_setup and crypto/x86_jit.tl allocate (their only assignments); halts on 0 |
@@ -2112,15 +2104,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/span.tl` | `span_st64` | raw arena store; @pre and a halting check keep word i inside the n-word span |
 | `src-tl/exec/span.tl` | `span_ld8` | raw arena load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/span.tl` | `span_st8` | raw arena store; @pre and a halting check keep i inside the span |
-| `src-tl/exec/state.tl` | `sx_al` | raw load: the account lists hold SX_MAXA words |
-| `src-tl/exec/state.tl` | `sx_al_set` | raw store: the account lists hold SX_MAXA words |
-| `src-tl/exec/state.tl` | `sx_el` | raw load: the entry lists hold SX_MAXS words |
-| `src-tl/exec/state.tl` | `sx_el_set` | raw store: the entry lists hold SX_MAXS words |
+| `src-tl/exec/state.tl` | `sx_lw` | raw load: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
+| `src-tl/exec/state.tl` | `sx_lw_set` | raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_rsort` | allocates the 8388608-byte scratch and 8192-byte counts once, then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
 | `src-tl/exec/state.tl` | `sx_wcopy` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wzero` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_weq` | raw limb access: its word arguments are 32-byte cells |
-| `src-tl/exec/state.tl` | `sx_wget64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_wset64` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_heapb` | sx_heap is 0 or the SX_HEAP-byte state heap sx_init made; halts on 0 |
 | `src-tl/exec/state.tl` | `sx_bytes_copy` | passes its n-byte destination and source |
@@ -2144,7 +2133,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_h_tr_pre` | hook: trace.tl snapshots the state before a tx |
 | `src-tl/exec/state.tl` | `sx_h_tr_post` | hook: trace.tl reports the state after a tx |
 | `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
-| `src-tl/exec/statetest.tl` | `st_t0p` | every assignment of st_t0 is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0 |
+| `src-tl/exec/statetest.tl` | `st_t0p` | every assignment of st_t0 (here and in blocktest.tl) is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0 |
 | `src-tl/exec/statetest.tl` | `st_ld8` | raw byte load; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st8` | raw byte store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st64` | p maps n bytes (its @span); i < n / 8 is checked (halts otherwise), so p + 8 * i maps 8 bytes |
@@ -2212,6 +2201,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/trace.tl` | `tr_jw` | jr_w is 0 or the 32 * SX_JMAX-byte block sx_init made (its only assignment); halts on 0 or j >= SX_JMAX |
 | `src-tl/exec/trace.tl` | `tr_stm` | tr_st is 0 or the TR_STS * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_st2m` | tr_st2 is 0 or the TR_STS2 * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0 |
+| `src-tl/exec/trace.tl` | `tr_hm` | tr_heap is 0 or the TR_HEAP-byte mapping tr_init made (its only assignment); halts on 0 |
 | `src-tl/exec/tx.tl` | `tz_authj` | tz_auth is 0 or tz_init's rt_alloc(32 * 6 * TZ_MAXAUTH) (its only assignment), so for j < TZ_MAXAUTH the 192 bytes at tz_auth + 192 * j lie inside; halts on 0 |
 | `src-tl/exec/tx.tl` | `tz_tw` | tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 16 checked; halts otherwise |
 | `src-tl/exec/tx.tl` | `tz_tw2` | tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 15 checked; halts otherwise |
@@ -2321,11 +2311,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/dpeers.tl` | `dw_rtimeb` | dw_rtime is 0 or the 8 * DW_RT-byte block dw_start made (its only assignment); halts on 0 |
 | `src-tl/net/ecies.tl` | `ei_ctx` | call into crypto/aes_ctr.tl: the AES-128-CTR context under ei_k |
 | `src-tl/net/ecies.tl` | `ei_ctr` | call into crypto/aes_ctr.tl: CTR keystream over n caller bytes |
-| `src-tl/net/ecies.tl` | `ei_sha` | call into crypto/sha256.tl: SHA-256 of n caller bytes |
 | `src-tl/net/ecies.tl` | `ei_mul` | call into crypto/secp256k1_ecdh.tl: the constant-time ladder |
 | `src-tl/net/ecies.tl` | `ei_mac` | call into crypto/hmac_sha256.tl: the tag over caller bytes |
 | `src-tl/net/p2p_fetch.tl` | `pf_cg` | pf_c is 0 or the RX_SIZE-byte block pf_session got from rx_blk (pf_dial, its only assignment); halts on 0 |
-| `src-tl/net/p2p_fetch.tl` | `pf_in_msg` | dp_msg maps dp_n bytes (dp_take set both to the frame or dp_tmp); a..a+n inside it is checked here; halts otherwise |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_fk` | argv: copies argument i into pf_fk[0..4095), its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_exit` | exits the process with code |
@@ -2442,13 +2430,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/handler.tl` | `hd_lg_add` | logs.tl's record layout in lg_init's LG_HEAP-byte heap and LG_MAX-entry table; halts unless ntop <= 4 and the 44 + 32 * ntop + n record bytes at lg_hp fit in LG_HEAP, and past LG_MAX logs; copies a20 (20 bytes), ntop topic words and n data bytes |
 | `src-tl/node/handler.tl` | `hd_kb` | word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/handler_key.tl` | `hd_kct` | hd_kc_topic is 0 or the 32-byte nd_alloc of hd_kc_init (its only assignment); halts on 0 |
-| `src-tl/node/handler_par.tl` | `px_fdg` | px_fd is 0 or the 96 * PX_FDMAX-byte mapping exec_par_begin made (its only assignment); halts on 0 |
-| `src-tl/node/handler_par.tl` | `px_tfg` | px_tf is 0 or the PX_TFB / 8-byte mapping exec_par_begin made (its only assignment); halts on 0 |
-| `src-tl/node/handler_par_tail.tl` | `exec_par_oclear` | zeroes the PX_ON words of px_ot, or the ones px_olg lists, both allocated here (8 * PX_ON, 8 * PX_OLOG bytes) |
+| `src-tl/node/handler_par_tail.tl` | `px_pn_rec` | px_pn pair j holds a record and its length n, stored together by px_pn_put from its @span(rec, n) (records stay mapped for the block); halts unless n matches |
+| `src-tl/node/handler_par_tail.tl` | `px_exec_tx` | node interface: exec_tx (handler.tl) runs pool transaction tx from sender with env, its only effects the worker's state and the px record px_begin opened |
+| `src-tl/node/handler_par_tail.tl` | `px_hint_find` | node state interface: the embedder's state_hint_find, reading the key's 20 (and 32) bytes |
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
 | `src-tl/node/hex.tl` | `nd_mmap_shared` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes |
-| `src-tl/node/hex.tl` | `nd_getpid` | getpid(2): no memory argument |
 | `src-tl/node/hex.tl` | `nd_getppid` | getppid(2): no memory argument |
 | `src-tl/node/hex.tl` | `nd_shm` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails |
 | `src-tl/node/hex.tl` | `nd_fork` | fork(2): no memory argument; 0 in the child, the child's pid (or -errno) in the parent |
@@ -2493,6 +2480,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_dex_price_kernel.tl` | `tlg_dex_price_kernel_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_receive_policy_guard.tl` | `tlg_receive_policy_guard_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_stablecoin_dex_node.tl` | `tlg_stablecoin_dex_node_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
@@ -2509,20 +2497,18 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_zone.tl` | `zc_wd` | word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
-| `src-tl/node/rpc_call.tl` | `rc_al_at` | rc_al_a is 0 or the 32 * RC_ALMAX-byte block rc init allocated (its only assignment); halts on 0 and on i >= RC_ALMAX |
-| `src-tl/node/rpc_json.tl` | `rj_mem` | rj is 0 or an RJ_CAP-byte mapping: rj_buf (rj_init) or rpc_ws.tl's rw_nb, restored from rw_sv_rj; halts on 0 |
+| `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
+| `src-tl/node/rpc_http.tl` | `rhl_req` | node/rpc_workers.tl's rwp_req (@legacy, not checked yet) |
+| `src-tl/node/rpc_http.tl` | `rhl_poll_done` | node/rpc_workers.tl's rwp_poll_done (@legacy, not checked yet) |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
+| `src-tl/node/rpc_pool.tl` | `pl_tx_json_bufl` | node/rpc_pool.tl's pl_tx_json_buf (not checked yet: pl_decode, pl_fields, pl_pending_form): the n <= PL_BUFCAP bytes at pl_buf as a pending transaction object |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trf_result` | node/rpc_trace.tl's trf_result (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trp_run` | node/rpc_trace.tl's trp_run (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trq_parse` | node/rpc_trace.tl's trq_parse (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_trl_parse` | node/rpc_trace_struct.tl's trl_parse (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rpt_types_parse` | node/rpc_trace_parity.tl's rpt_types_parse (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_ro_parse_state` | node/rpc_override.tl's ro_parse_state (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_ro_parse_block` | node/rpc_override.tl's ro_parse_block (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rh_goto` | node/rpc.tl's rh_goto (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_init` | node/rpc_call.tl's rc_init (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_parse` | node/rpc_call.tl's rc_parse (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_prepare` | node/rpc_call.tl's rc_prepare (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_exec` | node/rpc_call.tl's rc_exec (@legacy, not checked yet) |
@@ -2531,15 +2517,14 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_open` | node/rpc_call.tl's rc_open (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_close` | node/rpc_call.tl's rc_close (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trc_emsg_inv` | node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0 |
-| `src-tl/node/spv.tl` | `spv_exit_group` | exit_group (231): no memory argument, does not return |
-| `src-tl/node/spv.tl` | `spvl_spv_env` | node/val_rpc.tl's spv_env (@legacy, not checked yet) |
-| `src-tl/node/spv.tl` | `spvl_spv_cg` | node/val_rpc.tl's spv_cg (@legacy, not checked yet) |
+| `src-tl/node/rpc_ws.tl` | `rw_rpc_handle` | node/rpc.tl's rpc_handle (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_rput` | node/val_rpc.tl's spv_rput (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_rget` | node/val_rpc.tl's spv_rget (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_take_block` | node/val_rpc.tl's spv_take_block (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_ovl_ws_apply` | node/state_full.tl's ovl_ws_apply (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_rfr_start` | node/rpc_workers.tl's rfr_start (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spv_ctlp` | spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
+| `src-tl/node/spv.tl` | `spv_m2p` | spv_m2 is 0 or the SPV_M2-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_sbp` | spv_sb is 0 or the SPV_SB-byte nd_mmap mapping spv_start made (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_ehp` | spv_eh is 0 or the SPV_EH-byte arena block spv_start allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_empty_root` | node/import.tl's imp_empty_root: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
@@ -2558,10 +2543,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_sf_file_size` | node/state_full.tl's sf_file_size (@legacy, not checked yet): stat(2) of the NUL-terminated path at p |
 | `src-tl/node/val_glue.tl` | `vgl_prestate_config` | node/state_full.tl's prestate_config (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_prestate_bloat_presize` | node/state_full.tl's prestate_bloat_presize (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_entries` | node/state_full.tl's sf_bl_entries (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_slots` | node/state_full.tl's sf_bl_slots (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_sf_store_block` | node/state_full.tl's sf_store_block (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_seal_ms` | node/state_full.tl's sf_bl_seal_ms (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_state_genesis_root` | node/state_full.tl's state_genesis_root (@legacy, not checked yet): writes 32 bytes at out32 |
 | `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
@@ -2649,9 +2632,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpl_sf_ml_op` | node/state_full.tl's sf_ml_op (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_pdone` | node/import.tl's imp_px_pdone (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_hot` | node/import.tl's imp_px_hot (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_trie_root` | store/trie_iface.tl's trie_root (@legacy, not checked yet) |
-| `src-tl/proto/dkg.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |
-| `src-tl/proto/dkg_reshare.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |
 | `src-tl/proto/mc.tl` | `mc_tp` | mc_tmp is 0 or the KW * 8 + 8-byte mapping mc_init made (its only assignment); halts on 0 |
 | `src-tl/proto/mc.tl` | `mc_rp` | mc_r1..mc_r4 are 0 or the KW * 8 + 8-byte mappings mc_init made (their only assignments); halts on 0 or k past 4 |
@@ -2673,8 +2653,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rlp.tl` | `rlp_hdr` | raw byte loads in [p, lim): each is checked against lim first |
 | `src-tl/rlp.tl` | `rlp_uint` | raw byte loads of rd_off..rd_off+rd_len, which rlp_str checked against lim |
 | `src-tl/rlp.tl` | `rlp_copy` | copies n bytes: dst and src are n-byte spans that callers prove |
-| `src-tl/rlp.tl` | `rlp_be_len` | loop of at most 8: v >> 8 reaches 0 |
-| `src-tl/rlp.tl` | `rlp_put_hdr_len` | rlp_be_len is at most 8 |
 | `src-tl/rlp.tl` | `rlp_bad` | traps: it never returns |
 | `src-tl/rlp.tl` | `rlp_copy_from` | copies src[i..i + n] to buf[o..o + n]: buf and src are spans of cap and sn bytes, and o + n <= cap and i + n <= sn are checked (halts otherwise) |
 | `src-tl/rlp.tl` | `rlp_check` | buf + off and buf + end are addresses in the caller's buffer |
@@ -2691,11 +2669,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/datadir_import.tl` | `dd_sys_open_ro` | raw syscall: open(path, O_RDONLY) of a path datadir_tool's dt_arg NUL-terminates within 4200 bytes |
 | `src-tl/store/datadir_import.tl` | `dd_sys_close` | raw syscall: close(fd) |
 | `src-tl/store/datadir_import.tl` | `dd_sys_fsize` | raw syscall: fstat into its own 256-byte dd_st (a struct stat is 144 bytes); st_size at +48 |
-| `src-tl/store/datadir_import.tl` | `dd_sys_rewind` | raw syscall: lseek(fd, 0, SEEK_SET) |
 | `src-tl/store/datadir_import.tl` | `dd_sys_pread` | raw syscall: pread(fd) of at most n bytes at off into the n-byte span p |
-| `src-tl/store/datadir_import.tl` | `dd_bfb` | dd_bf maps dd_bf_blocks blocks of 64 bytes (dd_bf_alloc); b < dd_bf_blocks is checked (halts otherwise) |
-| `src-tl/store/datadir_import.tl` | `dd_dke` | dd_dk maps dd_dk_cap and dd_dk_old dd_dk_ocap entries of DD_GS_E bytes (dd_dk_alloc, dd_dk_grow); i is checked against that count (halts otherwise) |
-| `src-tl/store/datadir_import.tl` | `dd_dk_free` | raw syscall: munmap of dd_dk_old's dd_dk_ocap entries, which nothing reads after dd_dk_grow |
 | `src-tl/store/drivers/datadir_tool.tl` | `dt_argv` | argv builtin: argument i into the 4200-byte dt_av, at most 4095 bytes; its length |
 | `src-tl/store/eng.tl` | `eng_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/store/eng.tl` | `eng_sub` | off + k <= n, checked: the k bytes at base + off lie inside base's n; halts otherwise |
@@ -2776,6 +2750,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/mpt.tl` | `mpt_block` | arena_alloc and mmap halt when they fail, and give at least n bytes |
 | `src-tl/store/mpt.tl` | `mpt_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/store/mpt.tl` | `mpt_slw` | base maps n bytes (its declared span); k <= n / 8 and off <= n - 8 k are checked (halts otherwise), so base + off maps 8 k bytes |
+| `src-tl/store/mpt_mem.tl` | `mm_at` | mm_pool maps mm_cap bytes once mm_init set it (mm_os_init halts unless it maps them; state.tl's pool sharing only remaps them MAP_FIXED, and mm_fork_skip's MADV_DONTFORK keeps them mapped in this process); p - mm_pool <= mm_cap and k <= mm_cap - (p - mm_pool) are checked (halts otherwise) |
+| `src-tl/store/mpt_mem.tl` | `mm_os_init` | mmap(2) of n bytes for the pool (halts when it fails, so the result maps n bytes) and madvise(2) MADV_HUGEPAGE on them; mprotect(2) read+exec of img, a page mapped for the stubs alone (mm_pf_build) that nothing writes after: mm_pf_code |
+| `src-tl/store/mpt_mem.tl` | `mm_pf` | call2 of a stub mm_pf_build assembled (mm_os_init sealed it read+exec): + 0 and + 64 only prefetch (never fault, write nothing); + 512 reads node words of the trie its cursor a (in mm_pw) names, and the cursor's 32-byte key, and writes only the cursor |
+| `src-tl/store/mpt_mem.tl` | `mm_madv` | madvise(2): 23 (MADV_POPULATE_WRITE) of pool pages keeps them mapped and zero; 10/11 (MADV_DONTFORK/DOFORK) of the pool around forks of workers that never touch the trie (node/import.tl imp_px_start), so the pool stays mapped in every process that reads it |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
@@ -2790,10 +2768,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/trie_async.tl` | `pv_now` | clock_gettime(CLOCK_MONOTONIC) into a scratch word pair |
 | `src-tl/store/trie_async.tl` | `pv_wait` | raw loads of shared progress words, sched_yield, nanosleep, wait4 WNOHANG on helpers |
 | `src-tl/store/trie_async.tl` | `pv_big` | raw load of the per-record big index table |
-| `src-tl/store/trie_async.tl` | `pv_pub` | raw stores of a cached node reference into a shared table entry |
 | `src-tl/store/trie_async.tl` | `pv_branch` | raw loads of shared references, encoding into pv_scr |
 | `src-tl/store/trie_async.tl` | `pv_slot_val` | rlp encoding of a slot record value into a caller buffer of 33 bytes |
-| `src-tl/store/trie_async.tl` | `pv_put_child` | mpt_mem insert or delete under child g of branch b, a node of the pool |
 | `src-tl/store/trie_async.tl` | `pv_touch` | raw byte flags and list entries of this process's touched children |
 | `src-tl/store/trie_async.tl` | `pv_child` | raw loads of a big account's storage root node |
 | `src-tl/store/trie_async.tl` | `pv_flush_touched` | raw loads of the touched lists; shared reference stores |
@@ -2921,7 +2897,8 @@ checks (the validator build must stop with error 90) and pinned by
 |---|---|---|---|
 | a verified block's transactions left the mempool; a nullified block lost them | #177 | `@effect(final)` on mp_seen, vt_set_tip, vt_fin_ovl, vt_committed; `@grant(final)` only on the finalization hook (node/voter.tl node_finalized) | 9 call sites in the validator |
 | a dealer's message got our ack again without matching the held dealing | #227 | `@effect(ack)` on dk_put_ack; `@grant(ack)` on dk_reack (match check) and dk_fresh (dealing checked and kept) | 2 call sites |
-| a precompile read or wrote storage without its gas charge (the class of #670 and the keychain gas fixes, node side) | #670, #49 | `@effect(rawstate)` on node/handler.tl's raw accessors hd_ent, hd_sload, hd_peek, hd_sstore; `@grant(rawstate)` on the charged accessors np_sload and np_sstore (node/pc.tl), gen0's node bindings and committee list accessors, the handler's own state code, and audited precompile reads: pc_kc kc_peek (a slot this call already read), pc_chan ch_open (its CH_CODEBUG trace only); a new uncharged precompile read is error 90 | safety/reject_cap_rawstate |
+| a precompile read or wrote storage without its gas charge (the class of #670 and the keychain gas fixes, node side) | #670, #49 | `@effect(rawstate)` on node/handler.tl's raw accessors hd_ent, hd_sload, hd_peek, hd_sstore and exec/state.tl's sx_sfind, sx_sfind_s, sto_get, sto_set (the EVM's SLOAD/SSTORE, exec and spf state code and test drivers hold the grant); `@grant(rawstate)` on the charged accessors np_sload and np_sstore (node/pc.tl), gen0's node bindings and committee list accessors, the handler's own state code, and audited precompile reads: pc_kc kc_peek (a slot this call already read), pc_chan ch_open (its CH_CODEBUG trace only); a new uncharged precompile read is error 90 | safety/reject_cap_rawstate |
+| the transaction handler's phase functions held the raw-state grant wholesale, so a new uncharged read there went unchecked | (class) | hd_aa, tempo_tx_pre, hd_fee_pre, hd_fee_post, hd_ka_apply (and rpc_call's fee simulation) hold `@grant(txstate)`, not rawstate; their accesses go through node/handler.tl's txstate accessors (hd_tx_sload, hd_tx_sstore, hd_tx_fee_warm, hd_tx_warm_slot, hd_tx_tset, hd_tx_peek, hd_balance, hd_validator_token, hd_paused_peek, hd_ka_store_u64, hd_set_ins, hd_set_write, hd_rw_update), which hold rawstate and carry `@effect(txstate)`; a raw call in a phase function, or a precompile calling a txstate accessor, is error 90 | safety/reject_cap_txstate, reject_cap_txstate_pc |
 | a run's top finalization failed above a gap block: the base was asked again and the bad top held forever (catch-up stalled) | #192, #211 | model check, not an attribute: cons_fuzz part D over the real rv_sy_* code, every gap and failing-answer pattern; bugrev/sync_stall | 2,048 cases (992 stall with the fix reverted) |
 
 `tlc check0` prints `effects caps N grants N sites N`. A syscall6 whose number
@@ -8858,7 +8835,11 @@ the checked-in traces of `tests/oracle/traces.txt` (gzipped v3, recorded from
 the reference) and expects every op matched on both sides and the listed
 cover; checks the mutator; and requires every planted bug of
 `tests/oracle/mutants.txt` to be caught: source edits of each program, and
-flipped jumps in native code that only the native side may report. TL_HEAVY=1
+flipped jumps in native code that only the native side may report. A source
+edit that `tlc check` rejects (a stated property rules it out,
+docs/PROPERTIES.md) is caught before it runs and reported as SKIP; those
+listed in `tests/oracle/static.txt` must stay rejected (`oracle/static` in
+scripts/test.sh; `sh tests/oracle/static.sh` measures them all). TL_HEAVY=1
 replays the programs' traces whole (by default their first 400 ops); TL_REF
 adds live sessions and the live-only mutants (a permit nonce that never
 moves needs a permit that succeeds). FRONT names another tl0 front end: the

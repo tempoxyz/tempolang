@@ -681,6 +681,8 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
     return tr_st2;
 }
 
+@trusted("tr_heap is 0 or the TR_HEAP-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_HEAP) fn tr_hm() -> u64 { if tr_heap == 0 { rt_fatal(99); return 0; } return tr_heap; }
+
 // Step i's records (node/rpc_trace*.tl read them).
 @total fn tr_sr(i: u64) -> u64 {
     if i >= TR_PIDX { rt_fatal(99); return 0; }

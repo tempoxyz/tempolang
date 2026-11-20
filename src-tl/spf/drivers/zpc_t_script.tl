@@ -220,7 +220,7 @@ fn zs_hook_end(rc: u64) -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+@grant(rawstate) fn main() -> u64 {
     exec_init();
     zpc_init();
     sx_reset();

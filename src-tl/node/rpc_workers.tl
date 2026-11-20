@@ -129,7 +129,7 @@ fn rwp_main_only(p: u64, n: u64) -> u64 {
 fn rwp_upgrade(hlen: u64) -> u64 {
     let i = 0;
     while i + 9 < hlen fuel 65536 {
-        if load8(rh_buf + i) == 10 && rh_ieq(rh_buf + i + 1, bufaddr(rwp_up)) == 1 {
+        if load8(rh_buf + i) == 10 && rh_ieq(rh_buf + i + 1, RH_BUF - i - 1, bufaddr(rwp_up), 16) == 1 {
             return 1;
         }
         i = i + 1;
@@ -139,25 +139,35 @@ fn rwp_upgrade(hlen: u64) -> u64 {
 
 // In a worker: whether to keep the connection after this request (an
 // HTTP/1.1 request line, no Connection: close among the hlen head bytes).
-fn rwp_keep(hlen: u64) -> u64 {
-    let i = 0;
-    while i + 10 < hlen && load8(rh_buf + i) != 13 fuel 65536 {
-        i = i + 1;
-    }
-    if i < 8 || rwp_has(rh_buf + i - 8, 8, bufaddr(rwp_h11), 8) == 0 {
+@total fn rwp_keep(hlen: u64) -> u64 {
+    if rh_buf == 0 || hlen > RH_BUF {
         return 0;
     }
-    while i + 12 < hlen fuel 65536 {
-        if load8(rh_buf + i) == 10 && rh_ieq(rh_buf + i + 1, bufaddr(rwp_conn)) == 1 {
+    let b = mem_sl(rh_buf, RH_BUF, 0, RH_BUF);
+    let i = 0;
+    while i + 10 < hlen && i < 65536 && mem_ld8(b, RH_BUF, i) != 13 fuel 65536 {
+        i = i + 1;
+    }
+    if i < 8 || rwp_has(mem_sl(b, RH_BUF, i - 8, 8), 8, bufaddr(rwp_h11), 8) == 0 {
+        return 0;
+    }
+    let t = 0;
+    while i + 12 < hlen && t < 65536 fuel 65536 {
+        let rn = RH_BUF - i - 1;
+        if mem_ld8(b, RH_BUF, i) == 10 && rh_ieq(mem_sl(b, RH_BUF, i + 1, rn), rn, bufaddr(rwp_conn), 24) == 1 {
             let j = i + 12;
-            while load8(rh_buf + j) == ' ' fuel 64 {
+            let u = 0;
+            while u < 64 && j < RH_BUF && mem_ld8(b, RH_BUF, j) == ' ' fuel 64 {
                 j = j + 1;
+                u = u + 1;
             }
-            if rh_ieq(rh_buf + j, bufaddr(rwp_close)) == 1 {
+            let jn = RH_BUF - j;
+            if j < RH_BUF && rh_ieq(mem_sl(b, RH_BUF, j, jn), jn, bufaddr(rwp_close), 8) == 1 {
                 return 0;
             }
         }
         i = i + 1;
+        t = t + 1;
     }
     return 1;
 }
@@ -221,6 +231,26 @@ fn rwp_handoff(fd: u64, n: u64) -> u64 {
     return 3;
 }
 
+// node/rpc_http.tl rh_serve's request on fd (n bytes read, its head hlen).
+// With p 0 (a read worker, its head read): rwp_handoff's result when it
+// asks for a WebSocket, else 0. Else its body p..p+pn: in a read worker
+// handed to the follower (rwp_handoff's result) when it calls a method only
+// the follower serves (rwp_main_only); else answered into rj (rfr_handle)
+// and 0.
+fn rwp_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 {
+    if p == 0 {
+        if rwp_upgrade(hlen) == 1 {
+            return rwp_handoff(fd, n);
+        }
+        return 0;
+    }
+    if rwp_role == 1 && rwp_main_only(p, pn) == 1 {
+        return rwp_handoff(fd, n);
+    }
+    rfr_handle(p, pn);
+    return 0;
+}
+
 // The follower: a handed-off request on a worker's socket, served here.
 fn rwp_recv(s: u64) -> u64 {
     let sock = rwp_sock[s] - 1;
@@ -257,18 +287,19 @@ fn rwp_recv(s: u64) -> u64 {
 }
 
 // pollfds for the workers' sockets at p; returns how many.
-fn rwp_poll_add(p: u64) -> u64 {
-    rwp_npoll = 0;
+@total fn rwp_poll_add() -> u64 {
+    let k = 0;
     let s = 0;
     while s < RWP_MAX fuel RWP_MAX {
-        if rwp_sock[s] != 0 {
-            store64(p + 8 * rwp_npoll, (rwp_sock[s] - 1) | (1 << 32));
-            rwp_pidx[rwp_npoll] = s;
-            rwp_npoll = rwp_npoll + 1;
+        if rwp_sock[s] != 0 && k < RWP_MAX {
+            mem_st64(bufaddr(rh_pfd), RH_PN, 2 + k, wsub(rwp_sock[s], 1) | (1 << 32));
+            rwp_pidx[k] = s;
+            k = k + 1;
         }
         s = s + 1;
     }
-    return rwp_npoll;
+    rwp_npoll = k;
+    return k;
 }
 
 fn rwp_poll_done(p: u64) -> u64 {
@@ -382,7 +413,12 @@ fn rwp_one(c: u64, armed: u64) -> u64 {
 }
 
 // In a worker: take ready connections from the shared set and answer them
-// until a fresh generation took over (or the follower is gone).
+// until a fresh generation took over (or the follower is gone). A connection
+// it accepts is answered at once only when its request is already here;
+// otherwise it goes into the set (one-shot) until it is readable, since a
+// client that opens connections ahead (txgen's pool, up to --max-concurrent)
+// would hold the worker in rh_serve's read for the 5 s receive timeout per
+// idle connection while every other client waits.
 fn rwp_child() -> u64 {
     n_out = 0;
     rwp_role = 1;
@@ -418,7 +454,7 @@ fn rwp_child() -> u64 {
             if fd == lfd || fd == lfd2 {
                 let c = syscall6(43, fd, 0, 0, 0, 0, 0);
                 if sk_bad(c) == 0 {
-                    rwp_one(c, 0);
+                    if rwp_ready(c) == 1 { rwp_one(c, 0); } else { rwp_ctl(1, c, RWP_ONESHOT); }
                 }
             } else {
                 rwp_one(fd, 1);

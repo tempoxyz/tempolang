@@ -21,7 +21,16 @@ invariant epoch_bound: epoch <= 18446744073709551615;
 
 guard system_only: sender == 0 before epoch, ids;
 
-op set_committee_members(sender: address, new_epoch: u64, public_keys: bytes32) {
+// Properties (docs/PROPERTIES.md), from mod.rs:set_committee_members: only
+// the system (msg.sender zero) completes it, and it stores the call's epoch
+// and key list as given, touching nothing else. The reference does not
+// require the epoch to move forward (correctness assumes the system calls it
+// once, in an epoch's last block), so no epoch_mono step invariant here.
+op set_committee_members(sender: address, new_epoch: u64, public_keys: bytes32)
+    modifies epoch, ids
+    ensures sender == 0
+    ensures epoch == new_epoch
+{
     require sender == 0 else Unauthorized;
     epoch = new_epoch;
     ids = public_keys;

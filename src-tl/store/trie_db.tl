@@ -101,7 +101,7 @@ var td_n_puts: u64;
 var td_n_dels: u64;
 var td_n_dels_saved: u64;  // deletes td_stage left out (the node is put)
 
-fn td_init() -> u64 {
+@once fn td_init() -> u64 {
     if td_ready == 1 {
         return 0;
     }
@@ -713,7 +713,7 @@ fn td_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
         let nl = load64(it + 8);
         if load64(it) == 1 {
             let p = pay;
-            p = p + mm_hp(p, it + 32 + d, 64 - d, 1);
+            p = p + mm_hp(pay, 256, p - pay, it + 32 + d, 64 - d, 1);
             p = p + rlp_put_bytes_s(pay, 256, p - pay, load64(it + 24), load64(it + 16));
             let el = mpt_wrap_s(enc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
             td_bk = 1;
@@ -730,7 +730,7 @@ fn td_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
         store8(cref, 0xa0);
         rlp_copy(cref + 1, it + 96, 32);
         let p = pay;
-        p = p + mm_hp(p, it + 32 + d, nl - d, 0);
+        p = p + mm_hp(pay, 256, p - pay, it + 32 + d, nl - d, 0);
         p = p + rlp_copy(p, cref, 33);
         let el = mpt_wrap_s(enc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
         td_bk = 2;
@@ -756,7 +756,7 @@ fn td_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
     }
     td_branch(lo, hi, l, cref);
     let p = pay;
-    p = p + mm_hp(p, a + d, l - d, 0);
+    p = p + mm_hp(pay, 256, p - pay, a + d, l - d, 0);
     p = p + rlp_copy(p, cref, 33);
     let el = mpt_wrap_s(enc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
     td_bk = 2;

@@ -132,18 +132,12 @@ fn sx_dl_on() -> u64 {
 }
 
 // The lists' words: the account lists (sx_dla, sx_dlam, sx_nl, sx_nlm)
-// hold SX_MAXA words, the entry lists (sx_dle, sx_dlem) SX_MAXS.
-@trusted("raw load: the account lists hold SX_MAXA words") @pre(i < SX_MAXA) fn sx_al(p: u64, i: u64) -> u64 {
+// hold SX_MAXA words, the entry lists (sx_dle, sx_dlem) SX_MAXS; callers pass
+// the list and its length n.
+@trusted("raw load: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists)") @pre(i < n) fn sx_lw(p: u64, n: u64, i: u64) -> u64 {
     return load64(p + 8 * i);
 }
-@trusted("raw store: the account lists hold SX_MAXA words") @pre(i < SX_MAXA) fn sx_al_set(p: u64, i: u64, v: u64) -> u64 {
-    store64(p + 8 * i, v);
-    return 0;
-}
-@trusted("raw load: the entry lists hold SX_MAXS words") @pre(i < SX_MAXS) fn sx_el(p: u64, i: u64) -> u64 {
-    return load64(p + 8 * i);
-}
-@trusted("raw store: the entry lists hold SX_MAXS words") @pre(i < SX_MAXS) fn sx_el_set(p: u64, i: u64, v: u64) -> u64 {
+@trusted("raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists)") @pre(i < n) fn sx_lw_set(p: u64, n: u64, i: u64, v: u64) -> u64 {
     store64(p + 8 * i, v);
     return 0;
 }
@@ -155,9 +149,9 @@ fn sx_dl_on() -> u64 {
     if i >= SX_MAXA || n >= SX_MAXA {
         rt_fatal(99); return 0;
     }
-    if sx_al(sx_dlam, i) != sx_dser {
-        sx_al_set(sx_dlam, i, sx_dser);
-        sx_al_set(sx_dla, n, i);
+    if sx_lw(sx_dlam, SX_MAXA, i) != sx_dser {
+        sx_lw_set(sx_dlam, SX_MAXA, i, sx_dser);
+        sx_lw_set(sx_dla, SX_MAXA, n, i);
         sx_dln = n + 1;
     }
     return 0;
@@ -168,9 +162,9 @@ fn sx_dl_on() -> u64 {
     if e >= SX_MAXS || n >= SX_MAXS {
         rt_fatal(99); return 0;
     }
-    if sx_el(sx_dlem, e) != sx_dser {
-        sx_el_set(sx_dlem, e, sx_dser);
-        sx_el_set(sx_dle, n, e);
+    if sx_lw(sx_dlem, SX_MAXS, e) != sx_dser {
+        sx_lw_set(sx_dlem, SX_MAXS, e, sx_dser);
+        sx_lw_set(sx_dle, SX_MAXS, n, e);
         sx_dlen = n + 1;
     }
     return 0;
@@ -189,9 +183,9 @@ fn sx_dl_on() -> u64 {
     if i >= SX_MAXA || n >= SX_MAXA {
         rt_fatal(99); return 0;
     }
-    if sx_al(sx_nlm, i) != sx_nser {
-        sx_al_set(sx_nlm, i, sx_nser);
-        sx_al_set(sx_nl, n, i);
+    if sx_lw(sx_nlm, SX_MAXA, i) != sx_nser {
+        sx_lw_set(sx_nlm, SX_MAXA, i, sx_nser);
+        sx_lw_set(sx_nl, SX_MAXA, n, i);
         sx_nln = n + 1;
     }
     return 0;
@@ -399,10 +393,6 @@ var sx_rs_cnt: u64;      // 1024 words
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn sx_weq(a: u64, b: u64) -> u64 {
     return load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24);
-}
-
-@trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wget64(a: u64) -> u64 {
-    return load64(a);
 }
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wset64(d: u64, v: u64) -> u64 {
@@ -658,7 +648,7 @@ var sx_rs_cnt: u64;      // 1024 words
 // Entry index + 1 of (acct i, key k) in table t; with create, made (zero) when absent.
 // The storage (t = 0) or transient (t = 1) entry for (account i, key k):
 // index + 1, or 0 when absent and create is 0.
-fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
+@effect(rawstate) fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
     if t == 1 {
         return sx_tfind(i, k, create);
     }
@@ -687,7 +677,7 @@ fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
 // sx_slookup's flag on an entry it just made (index + 1 is below it).
 const SX_NEW = 4294967296;
 
-fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
+@effect(rawstate) fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
     let r = sx_slookup(i, k, create);
     if r == 0 {
         return 0;
@@ -792,7 +782,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return sx_ts + SX_TE * e;
 }
 
-fn sto_set(i: u64, k: u64, v: u64) -> u64 {
+@effect(rawstate) fn sto_set(i: u64, k: u64, v: u64) -> u64 {
     let e1 = sx_sfind(0, i, k, 1);
     if e1 == 0 || e1 > SX_MAXS {
         rt_fatal(95); return 0;
@@ -803,7 +793,7 @@ fn sto_set(i: u64, k: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn sto_get(i: u64, k: u64, out: u64) -> u64 {
+@effect(rawstate) fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     let e = sx_sfind(0, i, k, 0);
     if e == 0 {
         sx_wzero(out);
@@ -957,7 +947,7 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
                 rt_fatal(94); return 0;
             }
             sx_code[a] = b;
-            sx_clen[a] = sx_wget64(w);
+            sx_clen[a] = w_low64(w);
         } else if k == J_STO {
             if a >= SX_MAXS {
                 rt_fatal(94); return 0;
@@ -1206,7 +1196,7 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
         let q = 0;
         let dn = sx_dln;
         while q < dn fuel SX_MAXA {
-            let x = sx_al(sx_dla, q);
+            let x = sx_lw(sx_dla, SX_MAXA, q);
             if x >= SX_MAXA {
                 rt_fatal(99); return 0;
             }
@@ -1219,7 +1209,7 @@ fn sto_get(i: u64, k: u64, out: u64) -> u64 {
         q = 0;
         let den = sx_dlen;
         while q < den fuel SX_MAXS {
-            let d = sx_el(sx_dle, q);
+            let d = sx_lw(sx_dle, SX_MAXS, q);
             if d >= SX_MAXS {
                 rt_fatal(99); return 0;
             }

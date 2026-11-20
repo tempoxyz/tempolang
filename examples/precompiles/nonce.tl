@@ -78,16 +78,57 @@ invariant ptr_bound: expiring_nonce_ring_ptr < 3000000;
 // Only an in-window expiring nonce marks or evicts anything.
 guard in_window: valid_before > block_timestamp before expiring_nonce_seen, expiring_nonce_ring, expiring_nonce_ring_ptr;
 
+// 2D nonces only go up (mod.rs increment_nonce: read, checked_add(1),
+// write): no op lowers or resets a nonce, so a used (account, key, nonce)
+// can never be replayed.
+invariant nonce_mono[a: address][k: bytes32]: old(nonces[a][k]) <= nonces[a][k];
+// A nonce stays a u64 (checked_add on a u64: NonceOverflow at u64::MAX).
+invariant nonce_u64[a: address][k: bytes32]: nonces[a][k] <= U64_MAX when old(nonces[a][k]) <= U64_MAX;
+
 op increment_nonce(account: address, nonce_key: bytes32)
     modifies nonces[account][nonce_key]
     ensures nonces[account][nonce_key] == old(nonces[account][nonce_key]) + 1
+    // checked_add(1) on the u64: a completed increment never passes u64::MAX.
+    ensures nonces[account][nonce_key] <= U64_MAX
+    // The reference reads the current nonce before writing it.
+    ensures read(nonces[account][nonce_key])
+    // Key 0 is the protocol nonce, kept in the account: the precompile never
+    // writes it (InvalidNonceKey), so no completed increment touches key 0.
+    ensures nonces[account][nonce_key] == old(nonces[account][nonce_key]) when nonce_key == 0
 {
     require nonce_key != 0 else InvalidNonceKey;
     require nonces[account][nonce_key] < U64_MAX else NonceOverflow;
     nonces[account][nonce_key] += 1;
 }
 
-op check_and_mark_expiring_nonce(hash: bytes32, valid_before: u256, idx: u64) {
+// What a completed mark leaves (mod.rs check_and_mark_expiring_nonce):
+// only the seen set (the new hash and the evicted one), the ring and the
+// pointer change (nonces never: 2D and expiring nonces are separate); the
+// hash is recorded at valid_before; valid_before was inside the fork's
+// window; the hash was not live (no replay); the pointer advanced by one and
+// wrapped at the fork's capacity. (The ring is listed whole, and 'the
+// evicted entry had expired' is not stated: its key, ring[idx], is two cells
+// deep, which a clause cannot name.)
+op check_and_mark_expiring_nonce(hash: bytes32, valid_before: u256, idx: u64)
+    modifies expiring_nonce_seen, expiring_nonce_ring, expiring_nonce_ring_ptr
+    ensures expiring_nonce_seen[hash] == valid_before
+    // The slot written is the one the pointer named before the op (the
+    // checker cannot tie ring[idx] == hash across its idx != ptr alias case,
+    // whose require idx == ptr it does not carry as a disequality).
+    ensures idx == old(expiring_nonce_ring_ptr)
+    ensures valid_before > block_timestamp
+    ensures valid_before - block_timestamp <= MAX_EXPIRY_SECS
+    ensures valid_before - block_timestamp <= PRE_T11_MAX_EXPIRY_SECS when pre_t11
+    ensures old(expiring_nonce_seen[hash]) <= block_timestamp
+    ensures expiring_nonce_ring_ptr == old(expiring_nonce_ring_ptr) + 1 when pre_t11 && expiring_nonce_ring_ptr + 1 < PRE_T11_CAPACITY
+    ensures expiring_nonce_ring_ptr == 0 when pre_t11 && expiring_nonce_ring_ptr + 1 >= PRE_T11_CAPACITY
+    ensures expiring_nonce_ring_ptr == old(expiring_nonce_ring_ptr) + 1 when !pre_t11 && expiring_nonce_ring_ptr + 1 < CAPACITY
+    ensures expiring_nonce_ring_ptr == 0 when !pre_t11 && expiring_nonce_ring_ptr + 1 >= CAPACITY
+    // Reads the reference charges for: the hash's expiry and the pointer
+    // (the slot it names, ring[ptr], is keyed by a state cell, not a
+    // parameter, so a clause cannot name it).
+    ensures read(expiring_nonce_seen[hash]) && read(expiring_nonce_ring_ptr)
+{
     require valid_before > block_timestamp else InvalidExpiringNonceExpiry;
     if pre_t11 {
         require valid_before - block_timestamp <= PRE_T11_MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;
@@ -120,6 +161,9 @@ op check_and_mark_expiring_nonce(hash: bytes32, valid_before: u256, idx: u64) {
 op get_nonce(account: address, nonce_key: bytes32)
     modifies nonce_out
     ensures nonce_out == nonces[account][nonce_key]
+    ensures read(nonces[account][nonce_key])
+    // Key 0 is not served (ProtocolNonceNotSupported): nothing is returned.
+    ensures nonce_out == old(nonce_out) when nonce_key == 0
 {
     require nonce_key != 0 else ProtocolNonceNotSupported;
     nonce_out = nonces[account][nonce_key];

@@ -34,11 +34,11 @@ fn tc_want(got: u64, want: u64) -> u64 {
 fn tc_word(p: u64, v: u64) -> u64 {
     hd_zero(p, 32); hd_put64be(p + 24, v); return 0;
 }
-fn tc_seed(a: u64, k: u64, v: u64) -> u64 {
+@grant(rawstate) fn tc_seed(a: u64, k: u64, v: u64) -> u64 {
     w_from_be(tc_kw, k, 0, 32); w_from_be(tc_vw, v, 0, 32);
     sto_set(a, tc_kw, tc_vw); return 0;
 }
-fn tc_load(a: u64, k: u64) -> u64 {
+@grant(rawstate) fn tc_load(a: u64, k: u64) -> u64 {
     w_from_be(tc_kw, k, 0, 32); sto_get(a, tc_kw, tc_vw);
     w_to_be(tc_read, 0, tc_vw); return 0;
 }
@@ -72,7 +72,7 @@ fn tc_counter(low: u64, high: u64) -> u64 {
 }
 // Observe without warming/creating an entry. Fresh builtin/auth-failure
 // cases must leave the seeded counter cold (no access is observable here).
-fn tc_counter_warm() -> u64 {
+@grant(rawstate) fn tc_counter_warm() -> u64 {
     tc_word(tc_k, 0); w_from_be(tc_kw, tc_k, 0, 32);
     let e = sx_sfind(0, tc_reg, tc_kw, 0);
     if e == 0 { return 0; }

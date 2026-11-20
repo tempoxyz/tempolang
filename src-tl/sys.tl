@@ -50,7 +50,7 @@ var sys_n: u64;
 fn sys_argv_raw(i: u64) -> u64 {
     return argv(i, sys_arg, 0, 4095);
 }
-fn sys_argv(i: u64) -> u64 {
+@span(return, 4097) fn sys_argv(i: u64) -> u64 {
     let n = sys_argv_raw(i);
     let p = rt_alloc(4097);
     let k = 0;

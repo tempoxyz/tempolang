@@ -132,7 +132,6 @@ var dk_cov_comp: u64;
 var dk_cov_censored: u64;
 var dk_cov_maxrev: u64;
 
-var pk_a: u64;
 var pk_w: u64;
 @range(64) var pk_b: u64;
 // trusted: packed-word cursor; the packed state is sized by KW words for the DK_NMAX bound, pk_put/pk_get step it once per word
@@ -234,18 +233,9 @@ fn proto_reset() -> u64 {
     return 0;
 }
 
-// pk_a is set only by proto_pack and proto_unpack, from their @span(addr, KW * 8)
-// parameter, so it maps KW words while a pack or unpack runs.
-@trusted("pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0") @span(return, KW * 8) fn pk_ap() -> u64 {
-    if pk_a == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return pk_a;
-}
-
 // Bit packing: fields never straddle a word.
-@pre(w <= 63) fn pk_put(v: u64, w: u64) -> u64 {
+// a is proto_pack's KW-word buffer
+@span(a, KW * 8) @pre(w <= 63) fn pk_put(a: u64, v: u64, w: u64) -> u64 {
     let b = pk_b;
     let e = b + w;
     if e > 64 {
@@ -254,7 +244,7 @@ fn proto_reset() -> u64 {
             rt_fatal(70);
             return 0;
         }
-        mem_st64(pk_ap(), KW, i, pk_w);
+        mem_st64(a, KW, i, pk_w);
         pk_i = i + 1;
         pk_w = 0;
         b = 0;
@@ -271,7 +261,8 @@ fn proto_reset() -> u64 {
     return 0;
 }
 
-@pre(w <= 63) fn pk_get(w: u64) -> u64 {
+// a is proto_unpack's KW-word buffer
+@span(a, KW * 8) @pre(w <= 63) fn pk_get(a: u64, w: u64) -> u64 {
     let b = pk_b;
     let e = b + w;
     if e > 64 {
@@ -281,7 +272,7 @@ fn proto_reset() -> u64 {
             return 0;
         }
         pk_i = j;
-        pk_w = mem_ld64(pk_ap(), KW, j);
+        pk_w = mem_ld64(a, KW, j);
         b = 0;
         e = w;
     }
@@ -297,7 +288,6 @@ fn proto_reset() -> u64 {
 }
 
 @span(addr, KW * 8) fn proto_pack(addr: u64) -> u64 {
-    pk_a = addr;
     pk_w = 0;
     pk_b = 0;
     pk_i = 0;
@@ -306,32 +296,31 @@ fn proto_reset() -> u64 {
     while d < n fuel DK_NMAX {
         let p = 0;
         while p < n fuel DK_NMAX {
-            pk_put(dk_rcv[d * DK_NMAX + p] | (dk_ackd[d * DK_NMAX + p] << 2), 5);
+            pk_put(addr, dk_rcv[d * DK_NMAX + p] | (dk_ackd[d * DK_NMAX + p] << 2), 5);
             p = p + 1;
         }
-        pk_put(dk_st[d] | (dk_com[d] << 2), 4);
-        pk_put(dk_amask[d], n);
-        pk_put(dk_rmask[d], n);
-        pk_put(dk_fdone[d] | (dk_fok[d] << 1), 2);
-        pk_put(dk_fsel[d], n);
+        pk_put(addr, dk_st[d] | (dk_com[d] << 2), 4);
+        pk_put(addr, dk_amask[d], n);
+        pk_put(addr, dk_rmask[d], n);
+        pk_put(addr, dk_fdone[d] | (dk_fok[d] << 1), 2);
+        pk_put(addr, dk_fsel[d], n);
         d = d + 1;
     }
-    pk_put(dk_closed | (dk_out_ok << 1), 2);
-    pk_put(dk_out_sel, n);
+    pk_put(addr, dk_closed | (dk_out_ok << 1), 2);
+    pk_put(addr, dk_out_sel, n);
     let i = pk_i;
     if i < KW {
-        mem_st64(pk_ap(), KW, i, pk_w);
+        mem_st64(addr, KW, i, pk_w);
     }
     i = i + 1;
     while i < KW fuel KW {
-        mem_st64(pk_ap(), KW, i, 0);
+        mem_st64(addr, KW, i, 0);
         i = i + 1;
     }
     return 0;
 }
 
 @span(addr, KW * 8) fn proto_unpack(addr: u64) -> u64 {
-    pk_a = addr;
     pk_w = mem_ld64(addr, KW, 0);
     pk_b = 0;
     pk_i = 0;
@@ -340,26 +329,26 @@ fn proto_reset() -> u64 {
     while d < n fuel DK_NMAX {
         let p = 0;
         while p < n fuel DK_NMAX {
-            let x = pk_get(5);
+            let x = pk_get(addr, 5);
             dk_rcv[d * DK_NMAX + p] = x & 3;
             dk_ackd[d * DK_NMAX + p] = x >> 2;
             p = p + 1;
         }
-        let y = pk_get(4);
+        let y = pk_get(addr, 4);
         dk_st[d] = y & 3;
         dk_com[d] = y >> 2;
-        dk_amask[d] = pk_get(n);
-        dk_rmask[d] = pk_get(n);
-        let z = pk_get(2);
+        dk_amask[d] = pk_get(addr, n);
+        dk_rmask[d] = pk_get(addr, n);
+        let z = pk_get(addr, 2);
         dk_fdone[d] = z & 1;
         dk_fok[d] = z >> 1;
-        dk_fsel[d] = pk_get(n);
+        dk_fsel[d] = pk_get(addr, n);
         d = d + 1;
     }
-    let c = pk_get(2);
+    let c = pk_get(addr, 2);
     dk_closed = c & 1;
     dk_out_ok = c >> 1;
-    dk_out_sel = pk_get(n);
+    dk_out_sel = pk_get(addr, n);
     return 0;
 }
 

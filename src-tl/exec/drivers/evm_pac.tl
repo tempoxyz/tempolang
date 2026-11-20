@@ -239,7 +239,7 @@ fn pc_an(p: u64, n: u64, m: u64) -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+@grant(rawstate) fn main() -> u64 {
     exec_init();
     pc_rng = 7;
     let code = rt_alloc(4096);

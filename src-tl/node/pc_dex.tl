@@ -75,7 +75,6 @@ var dx_t_pair: u64;
 var dx_u: u64;            // u64 result of the last dx_* getter
 var dx_has: u64;          // bool result
 var dx_nt: u64;           // next_initialized_tick result (biased)
-var dx_ncalls: [u64; 64];
 
 @once fn dx_init() -> u64 {
     if dx_inited == 1 {
@@ -2998,25 +2997,30 @@ fn dx_cancel(sender20: u64, id: u64) -> u64 {
     return NP_OK;
 }
 
-fn dx_withdraw(user20: u64, tok20: u64, amt: u64) -> u64 {
-    let cur = dx_w();
-    let r = dx_bal_read(cur, user20, tok20);
-    if r != NP_OK {
-        return r;
+// withdraw's host steps (examples/precompiles/stablecoin_dex_node.tl): its
+// input kept, preserve_storage_credits before the op's reads (always true:
+// a failure is the call's; the abi's mut ran np_mut), and after its
+// balance write the transfer of the amount from the DEX to the user, the
+// op's arguments (user, token, amount) at a. Neither maps memory (no
+// dx_init: a @run path may not reach mmap, error 61).
+fn np_dex_keep(k0: u64) -> u64 {
+    np_flag = 1;
+    if gas_tempo < Fork.T7 {
+        return NP_OK;
     }
-    if w_lt(cur, amt) {
-        return dx_rev(DXE_INSUF_BAL);
+    return tlg_storage_credits_do_end_budget(np_a_dex);
+}
+
+fn np_dex_wd_send(a: u64) -> u64 {
+    let b = np_tw(56);
+    w_to_be(b, 0, a + 32);
+    let tok = b + 12;
+    if np_is_tip20(tok) == 0 {
+        return np_rev(E_INVALID_TOKEN_T20);
     }
-    r = dx_bal_sub(user20, tok20, amt);
-    if r != NP_OK {
-        return r;
-    }
-    r = dx_transfer(tok20, user20, amt);
-    if r != NP_OK {
-        return r;
-    }
-    np_out_len = 0;
-    return NP_OK;
+    let u = np_tw(57);
+    w_to_be(u, 0, a);
+    return np_t20_transfer(tok, np_a_dex, 0, u + 12, a + 64, 0, 0);
 }
 
 // ---- dispatch ---------------------------------------------------------------------
@@ -3062,30 +3066,19 @@ fn dx_ret_u128(w: u64) -> u64 {
     return NP_REV;
 }
 
-fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
+// The DEX selectors the generated module (pc_lg_stablecoin_dex_node.tl,
+// examples/precompiles/stablecoin_dex_node.tl) does not run: it has charged
+// the input, checked the selector's ABI and found sel none of its own.
+fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     dx_init();
     dx_hp = 0;
     dx_cd_n = 0;
     dx_panic = 0;
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        if gas_tempo >= Fork.T1 {
-            return np_rev_empty();
-        }
-        return NP_OOG;
-    }
-    let sel = np_be(inp, 4);
-    if np_abi_ok(PA_DEX, inp, n) == 0 {
-        return np_rev_empty();
-    }
+    let r = NP_OK;
     let a0 = dx_w();
     let a1 = dx_w();
     if sel == 0xf8856c0f || sel == 0xf0122b75 {
         // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, amount, limit)
-        dx_ncalls[0] = wadd(dx_ncalls[0], 1);
         if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
@@ -3102,7 +3095,6 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xe7c98f1a || sel == 0x1576fa0e {
         // quoteSwapExactAmountIn / Out(tokenIn, tokenOut, amount)
-        dx_ncalls[1] = wadd(dx_ncalls[1], 1);
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
@@ -3111,7 +3103,6 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x63813125 || sel == 0x922828f1 {
         // place(token, amount, isBid, tick) / placeFlip(..., flipTick)
-        dx_ncalls[2] = wadd(dx_ncalls[2], 1);
         let fl = sel == 0x922828f1;
         if np_need(n, 4 + fl) == 0 {
             return np_rev_empty();
@@ -3139,7 +3130,6 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x81649d06 {
         // cancel(orderId)
-        dx_ncalls[3] = wadd(dx_ncalls[3], 1);
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
@@ -3153,22 +3143,8 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return dx_cancel(caller20, w_low64(a0));
     }
-    if sel == 0x08fab167 {
-        // withdraw(token, amount)
-        dx_ncalls[4] = wadd(dx_ncalls[4], 1);
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        dx_arg_u128(a0, inp, 1);
-        r = dx_preserve();
-        if r != NP_OK {
-            return r;
-        }
-        return dx_withdraw(caller20, np_arg_addr(inp, 0), a0);
-    }
     if sel == 0x9ccb0744 {
         // createPair(base)
-        dx_ncalls[5] = wadd(dx_ncalls[5], 1);
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
@@ -3181,25 +3157,6 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         return np_ret32(dx_key);
-    }
-    if sel == 0xf7888aec {
-        // balanceOf(user, token)
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        r = dx_bal_read(a0, np_arg_addr(inp, 0), np_arg_addr(inp, 1));
-        if r != NP_OK {
-            return r;
-        }
-        return dx_ret_u128(a0);
-    }
-    if sel == 0x2a58b330 {
-        // nextOrderId()
-        r = dx_next_id();
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(dx_u);
     }
     if sel == 0xcd27ca82 {
         // pairKey(tokenA, tokenB)
@@ -3269,23 +3226,6 @@ fn dx_view_level(base20: u64, tb: u64, is_bid: u64) -> u64 {
     hd_put64be(npo1 + 56, load64(lv + 8));
     w_to_be(npo1, 64, lv + 32);
     np_out_len = 96;
-    return NP_OK;
-}
-
-// books(pairKey) -> (base, quote, bestBidTick, bestAskTick).
-fn dx_view_book(key32: u64) -> u64 {
-    let bk = dx_book_new(key32);
-    let r = dx_book_read(bk);
-    if r != NP_OK {
-        return r;
-    }
-    let npo1 = np_o();
-    hd_zero(npo1, 64);
-    hd_copy(npo1 + 12, bk, 20);
-    hd_copy(npo1 + 44, bk + 32, 20);
-    dx_word_tick(npo1 + 64, load64(bk + 64));
-    dx_word_tick(npo1 + 96, load64(bk + 72));
-    np_out_len = 128;
     return NP_OK;
 }
 
@@ -3446,51 +3386,6 @@ fn dx_cancel_stale(id: u64) -> u64 {
 // Views and entry points not in np_dex's main list; NP_NOTPC when sel is none.
 fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let a0 = dx_w();
-    if sel == 0xa1634b14 {
-        return dx_ret_tick(DX_MIN_TB);
-    }
-    if sel == 0x6882a888 {
-        return dx_ret_tick(DX_MAX_TB);
-    }
-    if sel == 0x46ca626b {
-        return dx_ret_tick(32778);
-    }
-    if sel == 0xc33f59d3 {
-        return np_ret64(100000);
-    }
-    if sel == 0x40bf2aa4 {
-        return np_ret64(100000000);
-    }
-    if sel == 0xad9f20a6 {
-        return np_ret64(98000);
-    }
-    if sel == 0x01c11d96 {
-        return np_ret64(102000);
-    }
-    if sel == 0x269a311d {
-        // tickToPrice(int16)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        dx_arg_i16(inp, 0);
-        let tb = dx_u & 0xffff;              // dx_arg_i16: a biased 16-bit tick
-        if gas_tempo >= Fork.T2 {
-            // tick % 10 != 0 (sign-independent)
-            let t = tb;
-            if t < 32768 {
-                t = 32768 - t;
-            } else {
-                t = t - 32768;
-            }
-            if t % 10 != 0 {
-                return dx_rev(DXE_INVALID_TICK);
-            }
-        }
-        if tb < 32768 && 32768 - tb > 100000 {
-            return np_ret64(0);
-        }
-        return np_ret64(67232 + tb);
-    }
     if sel == 0x87b4e352 {
         // priceToTick(uint32)
         if np_need(n, 1) == 0 {
@@ -3518,13 +3413,6 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         let tb3 = dx_u;
         dx_arg_bool(inp, 2);
         return dx_view_level(np_arg_addr(inp, 0), tb3, dx_has);
-    }
-    if sel == 0x0c0dee70 {
-        // books(pairKey)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        return dx_view_book(np_arg(inp, 0));
     }
     if sel == 0x117d4128 || sel == 0x928b0e7f {
         // getOrder(orderId) / cancelStaleOrder(orderId)

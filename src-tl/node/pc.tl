@@ -80,6 +80,7 @@ var np_a_fdc0: u64;
 var np_a_cred: u64;
 var np_a_cc: u64;         // CurrentCommittee 0xc077e000..
 var np_a_vc: u64;         // ValidatorConfig 0xcccccccc..00
+var np_a_dex: u64;        // StablecoinDEX 0xdec0..00
 var np_t_transfer: u64;   // event topics (32 bytes each)
 var np_t_approval: u64;
 var np_t_mint: u64;
@@ -109,6 +110,7 @@ var np_v: u64;            // 32-byte value scratch
     np_a_cred = np_c20(0x10600000);
     np_a_cc = np_c20(0xc077e000);
     np_a_vc = np_c20(0xcccccccc);
+    np_a_dex = np_c20(0xdec00000);
     np_t_transfer = np_c32(0xddf252ad1be2c89b, 0x69c2b068fc378daa, 0x952ba7f163c4a116, 0x28f55a4df523b3ef);
     np_t_approval = np_c32(0x8c5be1e5ebec7d5b, 0xd14f71427d1e84f3, 0xdd0314c0f7b2291e, 0x5b200ac8c7c3b925);
     np_t_mint = np_c32(0x0f6798a560793a54, 0xc3bcfe86a93cde1e, 0x73087d944c0ea205, 0x44137d4121396885);
@@ -170,7 +172,22 @@ sealed Tip20Addr = np_is_tip20(a20);
 // slot that is not warm while the frame has less gas than the cold
 // surcharge is not loaded at all and the access runs out of gas; its
 // account is still warmed. 1 when that happens to a20 / k32.
-@total @after(ev_use) fn np_cold_skip(a20: u64, k32: u64) -> u64 {
+// The charged accessors' raw lookups (docs/PROPERTIES.md, @after): every
+// call of these comes after an ev_use (a gas charge) on every path of its
+// caller (132 otherwise), and the accessors that use them (np_sload,
+// np_tload, np_tstore, np_credit_read) hold no rawstate grant, so a read
+// before its charge, or one around these wrappers, does not compile.
+// np_sstore reads first and charges the dynamic cost after (the reference
+// prices SSTORE from the slot's values), so it keeps the grant.
+@grant(rawstate) @total @after(ev_use) @span(a20, 20, k32, 32) fn np_ent_c(a20: u64, k32: u64) -> u64 {
+    return hd_ent(a20, k32);
+}
+
+@grant(rawstate) @total @after(ev_use) fn np_find_c(t: u64, ai: u64, kw: u64) -> u64 {
+    return sx_sfind(t, ai, kw, 1);
+}
+
+@grant(rawstate) @total @after(ev_use) fn np_cold_skip(a20: u64, k32: u64) -> u64 {
     if gas_tempo < Fork.T4 || cf_gas >= wsub(gp(GP_COLD_SLOAD), gp(GP_WARM)) {
         return 0;
     }
@@ -193,14 +210,14 @@ sealed Tip20Addr = np_is_tip20(a20);
 }
 
 // SLOAD of a20 at k32 into out32 (sload_inner).
-@grant(rawstate) fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
     if np_cold_skip(a20, k32) == 1 {
         return NP_OOG;
     }
-    let e = hd_ent(a20, k32);
+    let e = np_ent_c(a20, k32);
     if e >= SX_MAXS {
         rt_fatal(95); return NP_OOG;
     }
@@ -381,7 +398,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return 0;
     }
-    let e1 = sx_sfind(0, sx_slot(tp_cred), aw, 1);
+    let e1 = np_find_c(0, sx_slot(tp_cred), aw);
     if e1 == 0 {
         rt_fatal(95); return 0;
     }
@@ -421,7 +438,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
     w_from_be(aw, a20, 0, 20);
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
-    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    let t1 = np_find_c(1, sx_slot(aw), kw);
     if t1 == 0 {
         rt_fatal(95); return NP_OOG;
     }
@@ -445,7 +462,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
     w_from_be(aw, a20, 0, 20);
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
-    let t1 = sx_sfind(1, sx_slot(aw), kw, 1);
+    let t1 = np_find_c(1, sx_slot(aw), kw);
     if t1 == 0 {
         rt_fatal(95); return NP_OOG;
     }
@@ -698,7 +715,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_fee_manager(caller20, inp, n);
         }
         if hi == 0xdec00000 {
-            return np_dex(caller20, inp, n);
+            return tlg_stablecoin_dex_node_abi(caller20, inp, n);
         }
         if hi == 0x20fc0000 {
             return np_factory(caller20, inp, n);

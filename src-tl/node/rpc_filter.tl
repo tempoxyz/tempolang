@@ -27,6 +27,8 @@
 
 const FLT_MAX = 1024;
 const FLT_JCAP = 16384;
+const FLT_IDB = 16384;         // FLT_MAX * 16: flt_id's bytes
+const FLT_JB = 16777216;       // FLT_MAX * FLT_JCAP: flt_json's bytes
 const FLT_TTL = 300;
 const FLT_NONE = 18446744073709551615;
 const FLT_LOG = 1;
@@ -34,6 +36,8 @@ const FLT_BLOCK = 2;
 const FLT_PEND = 3;
 const FLT_PEND_FULL = 4;
 const FLTQ_CAP = 65536;
+const FLTQ_RB = 2097152;       // FLTQ_CAP * 32: fltq_ring's bytes
+const FLTQ_TB = 524288;        // FLTQ_CAP * 8: fltq_tx's bytes
 const FLTQ_BUF = 2048;
 const FLT_MAX_RANGE = 100000;
 
@@ -76,10 +80,10 @@ var rk_pending_flt: [u8; 8] = "pending";
     if flt_id != 0 {
         return 0;
     }
-    flt_id = nd_mmap(FLT_MAX * 16);
-    flt_json = nd_mmap(FLT_MAX * FLT_JCAP);
-    fltq_ring = nd_mmap(FLTQ_CAP * 32);
-    fltq_tx = nd_mmap(FLTQ_CAP * 8);
+    flt_id = nd_mmap(FLT_IDB);
+    flt_json = nd_mmap(FLT_JB);
+    fltq_ring = nd_mmap(FLTQ_RB);
+    fltq_tx = nd_mmap(FLTQ_TB);
     return 0;
 }
 
@@ -88,10 +92,15 @@ fn flt_now() -> u64 {
     return load64(bufaddr(flt_ts));
 }
 
+// 16 random bytes into flt_rnd.
+@trusted("getrandom(2) of 16 bytes into flt_rnd, a 16-byte global") fn flt_getrandom() -> u64 {
+    return syscall6(318, bufaddr(flt_rnd), 16, 0, 0, 0, 0);
+}
+
 // splitmix64
-fn flt_rand() -> u64 {
+@total fn flt_rand() -> u64 {
     if flt_seeded != 2 && rh_lfd != 0 {
-        syscall6(318, bufaddr(flt_rnd), 16, 0, 0, 0, 0);
+        flt_getrandom();
         flt_s = load64(bufaddr(flt_rnd)) ^ load64(bufaddr(flt_rnd) + 8);
         flt_seeded = 2;
     }
@@ -113,10 +122,18 @@ fn flt_rand() -> u64 {
     return rs_head;
 }
 
+// The 16-byte id of slot i (flt_init mapped flt_id first; halts otherwise).
+@total @span(return, 16) @pre(i < FLT_MAX) fn flt_ida(i: u64) -> u64 {
+    if flt_id != 0 {
+        return mem_sl(flt_id, FLT_IDB, i * 16, 16);
+    }
+    rt_fatal(99);
+    return mem_sl(bufaddr(flt_idb), 48, 0, 16);
+}
 
 // The id of slot i as reth writes it (a quantity) into flt_idb / flt_idn.
-fn flt_fmt(i: u64) -> u64 {
-    let a = flt_id + i * 16;
+@total @pre(i < FLT_MAX) fn flt_fmt(i: u64) -> u64 {
+    let a = flt_ida(i);
     flt_idb[0] = '0';
     flt_idb[1] = 'x';
     let o = 2;
@@ -130,7 +147,7 @@ fn flt_fmt(i: u64) -> u64 {
         return 0;
     }
     let first = 1;
-    while k < 16 fuel 16 {
+    while k < 16 && o < 46 fuel 16 {
         let b = load8(a + k);
         let h = b >> 4;
         if first == 0 || h != 0 {
@@ -148,16 +165,19 @@ fn flt_fmt(i: u64) -> u64 {
 
 // The slot whose id is the JSON value a..a+n (a string, compared exactly
 // as reth's FilterId map does), or FLT_NONE.
-fn flt_find(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn flt_find(a: u64, n: u64) -> u64 {
     if n < 2 || load8(a) != '"' {
         return FLT_NONE;
     }
+    let k = n - 2;
     let i = 0;
     while i < FLT_MAX fuel FLT_MAX {
         if flt_kind[i] != 0 {
             flt_fmt(i);
-            if flt_idn == n - 2 && mem_eq(bufaddr(flt_idb), a + 1, n - 2) == 1 {
-                return i;
+            if flt_idn == k && k <= 48 {
+                if mem_eq(bufaddr(flt_idb), mem_sl(a, n, 1, k), k) == 1 {
+                    return i;
+                }
             }
         }
         i = i + 1;
@@ -166,7 +186,7 @@ fn flt_find(a: u64, n: u64) -> u64 {
 }
 
 // Drops the filters not polled for FLT_TTL seconds.
-fn flt_sweep() -> u64 {
+@total fn flt_sweep() -> u64 {
     let now = flt_now();
     let i = 0;
     while i < FLT_MAX fuel FLT_MAX {
@@ -197,30 +217,34 @@ fn flt_sweep() -> u64 {
     return old;
 }
 
-// Installs a filter of kind k; answers its id.
-fn flt_install(k: u64, jo: u64, jn: u64) -> u64 {
+// Installs a filter of kind k (jn <= FLT_JCAP bytes of filter JSON at jo);
+// answers its id.
+@total @span(jo, jn) @pre(jn <= FLT_JCAP) fn flt_install(k: u64, jo: u64, jn: u64) -> u64 {
     let i = flt_alloc();
+    if i >= FLT_MAX {
+        return rpc_inv(); // never: flt_alloc answers a slot
+    }
     flt_kind[i] = k;
     flt_block[i] = flt_best();
     flt_poll[i] = flt_now();
     flt_pseq[i] = fltq_seq;
     flt_jlen[i] = jn;
     if jn > 0 {
-        mem_copy(flt_json + i * FLT_JCAP, jo, jn);
+        ex_copy_s(flt_obj(i, jn), jo, jn);
     }
     let hi = flt_rand();
     let lo = flt_rand();
-    let a = flt_id + i * 16;
+    let a = flt_ida(i);
     let j = 0;
     while j < 8 fuel 8 {
-        store8(a + j, (hi >> (56 - 8 * j)) & 255);
-        store8(a + 8 + j, (lo >> (56 - 8 * j)) & 255);
+        span_st8(a, 16, j, (hi >> (56 - 8 * j)) & 255);
+        span_st8(a, 16, 8 + j, (lo >> (56 - 8 * j)) & 255);
         j = j + 1;
     }
     return rj_qty_be(a, 16);
 }
 
-fn flt_no_more() -> u64 {
+@total fn flt_no_more() -> u64 {
     rpc_inv();
     rpc_set_data(bufaddr(rm_nomore), 14);
     rpc_edata_str = 1;
@@ -228,42 +252,71 @@ fn flt_no_more() -> u64 {
 }
 
 // A serde error as Invalid params data: flt_msg[0..n).
-fn flt_serde(n: u64) -> u64 {
+@total fn flt_serde(n: u64) -> u64 {
     rpc_inv();
+    if n > 192 {
+        n = 192; // never: the flt_put_* writers stop at 192
+    }
     rpc_set_data(bufaddr(flt_msg), n);
     rpc_edata_str = 1;
     return 1;
 }
 
-fn flt_put_lit(o: u64, s: u64) -> u64 {
-    let i = 0;
-    while load8(s + i) != 0 && o + i < 192 fuel 192 {
-        flt_msg[o + i] = load8(s + i);
-        i = i + 1;
+// The NUL-terminated literal in the cap-byte array s into flt_msg at o
+// (cut at 192); the offset past it.
+@total @span(s, cap) fn flt_put_lit(o: u64, s: u64, cap: u64) -> u64 {
+    if o >= 192 {
+        return o;
     }
-    return o + i;
+    let i = 0;
+    let x = o;
+    while i < cap && x < 192 && load8(s + i) != 0 fuel 192 {
+        flt_msg[x] = load8(s + i);
+        i = i + 1;
+        x = x + 1;
+    }
+    return x;
 }
 
-fn flt_put_dec(o: u64, v: u64) -> u64 {
+// v in decimal into flt_msg at o (left out when it does not fit in 192);
+// the offset past it.
+@total fn flt_put_dec(o: u64, v: u64) -> u64 {
     let d = 1;
     let t = v;
-    while t >= 10 fuel 24 {
+    while t >= 10 && d < 24 fuel 24 {
         t = t / 10;
         d = d + 1;
+    }
+    if o > 192 || d > 192 - o {
+        return o; // never: messages are far shorter
     }
     let k = d;
     while k > 0 fuel 24 {
         k = k - 1;
-        flt_msg[o + k] = '0' + v % 10;
+        let x = o + k;
+        if x < 192 {
+            flt_msg[x] = '0' + v % 10;
+        }
         v = v / 10;
     }
     return o + d;
 }
 
+// flt_msg[0..m) as the error message of code -c.
+@total fn flt_fail_msg(c: u64, m: u64) -> u64 {
+    if m > 192 {
+        m = 192; // never: the flt_put_* writers stop at 192
+    }
+    return rpc_fail_buf(1, c, bufaddr(flt_msg), m);
+}
+
 // A filter's fromBlock / toBlock (the JSON value a..a+n) as reth converts
 // it: 1 with flt_tv set, 0 for none (pending), 2 when malformed.
 var flt_tv: u64;
-fn flt_tag(a: u64, n: u64) -> u64 {
+@total @span(a, n) fn flt_tag(a: u64, n: u64) -> u64 {
+    if n > 268435456 {
+        return 2; // never: values lie in a request body
+    }
     if rq_is_str(a, n, rk_pending_flt) == 1 {
         return 0;
     }
@@ -281,27 +334,63 @@ fn flt_tag(a: u64, n: u64) -> u64 {
     return 1;
 }
 
-// Checks a filter object o..oe the way alloy's Filter deserializer does
+// Key k of the filter object o[0..n]: 1 with its value's span in
+// flt_voff / flt_vn (inside o), 0 when absent or malformed.
+var flt_voff: u64;
+var flt_vn: u64;
+@total @span(o, n) fn flt_get(o: u64, n: u64, k: u64) -> u64 {
+    if rq_get(o, n, k) != 1 {
+        return 0;
+    }
+    let off = rq_voff;
+    let vn = rq_vn;
+    if off > n || vn > n - off {
+        return 0; // never: rq_get's value lies inside o
+    }
+    flt_voff = off;
+    flt_vn = vn;
+    return 1;
+}
+
+// The value flt_get found in o[0..n]: its first m = flt_vn bytes.
+@total @span(o, n, return, m) fn flt_val(o: u64, n: u64, m: u64) -> u64 {
+    return mem_sl(o, n, flt_voff, m);
+}
+
+// flt_tag of key k of o[0..n]: 3 when absent.
+@total @span(o, n) fn flt_tag_of(o: u64, n: u64, k: u64) -> u64 {
+    if flt_get(o, n, k) == 0 {
+        return 3;
+    }
+    let vn = flt_vn;
+    return flt_tag(flt_val(o, n, vn), vn);
+}
+// Checks a filter object o[0..n] the way alloy's Filter deserializer does
 // (the cases the fixture covers); 0 when good, else the error is set.
-fn flt_check(o: u64, oe: u64) -> u64 {
-    if rpc_filter(o, oe) != 0 {
+@total @span(o, n) fn flt_check(o: u64, n: u64) -> u64 {
+    if rpc_filter(o, n) != 0 {
         return rpc_inv();
     }
-    let hf = rq_get(o, oe - o, rk_fromBlock);
-    if hf == 1 && flt_tag(rq_vo, rq_vn) == 2 {
+    let tf = flt_tag_of(o, n, rk_fromBlock);
+    if tf == 2 {
         return rpc_inv();
     }
-    let ht = rq_get(o, oe - o, rk_toBlock);
-    if ht == 1 && flt_tag(rq_vo, rq_vn) == 2 {
+    let tt = flt_tag_of(o, n, rk_toBlock);
+    if tt == 2 {
         return rpc_inv();
     }
-    if rq_get(o, oe - o, rk_blockHash) == 1 {
-        if rq_hex(rq_vo, rq_vn, rs_tmp, 32) != 32 {
+    if flt_get(o, n, rk_blockHash) == 1 {
+        let vn = flt_vn;
+        if rs_tmp == 0 || vn > 268435456 {
+            return rpc_inv(); // never: rpc_init maps rs_tmp; values lie in a request body
+        }
+        if rq_hex(flt_val(o, n, vn), vn, rs_tmp, 32) != 32 {
             return rpc_inv();
         }
-        if hf == 1 || ht == 1 {
-            let m = flt_put_lit(0, bufaddr(rm_bothhash));
-            let col = oe - o;
+        if tf != 3 || tt != 3 {
+            let m = flt_put_lit(0, bufaddr(rm_bothhash), 96);
+            let col = n;
+            let oe = wadd(o, n);
             if rpc_req_base != 0 && oe > rpc_req_base {
                 col = oe - rpc_req_base;
             }
@@ -312,40 +401,40 @@ fn flt_check(o: u64, oe: u64) -> u64 {
     return 0;
 }
 
-fn m_new_filter() -> u64 {
+@total fn m_new_filter() -> u64 {
     flt_init();
     flt_sweep();
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let o = rq_param(0, rpc_pl[0]);
     let n = rpc_pl[0];
-    if load8(o) != '{' {
+    let o = rq_param(0, n);
+    if n == 0 || load8(o) != '{' {
         return rpc_inv();
     }
     if n > FLT_JCAP {
         return rpc_inv();
     }
-    if flt_check(o, o + n) != 0 {
+    if flt_check(o, n) != 0 {
         return 1;
     }
     return flt_install(FLT_LOG, o, n);
 }
 
-fn m_new_block_filter() -> u64 {
+@total fn m_new_block_filter() -> u64 {
     flt_init();
     flt_sweep();
-    return flt_install(FLT_BLOCK, 0, 0);
+    return flt_install(FLT_BLOCK, bufaddr(flt_ts), 0);
 }
 
 // eth_newPendingTransactionFilter [full]: true for whole transactions.
-fn m_new_pending_filter() -> u64 {
+@total fn m_new_pending_filter() -> u64 {
     flt_init();
     flt_sweep();
     let k = FLT_PEND;
     if rpc_np >= 1 {
-        let a = rq_param(0, rpc_pl[0]);
         let n = rpc_pl[0];
+        let a = rq_param(0, n);
         if n == 4 && load8(a) == 't' {
             k = FLT_PEND_FULL;
         } else if n == 5 && load8(a) == 'f' {
@@ -353,17 +442,18 @@ fn m_new_pending_filter() -> u64 {
         } else if n == 4 && load8(a) == 'n' {
             k = FLT_PEND;
         } else if n >= 2 && load8(a) == '"' {
-            let m = flt_put_lit(0, bufaddr(rm_invstr));
+            let m = flt_put_lit(0, bufaddr(rm_invstr), 32);
             let j = 1;
-            while j + 1 < n && m < 100 fuel 100 {
+            while j + 1 < n && j < 100 && m < 100 fuel 100 {
                 flt_msg[m] = load8(a + j);
                 m = m + 1;
                 j = j + 1;
             }
-            m = flt_put_lit(m, bufaddr(rm_expbool));
+            m = flt_put_lit(m, bufaddr(rm_expbool), 48);
             let col = n;
-            if rpc_req_base != 0 && a + n > rpc_req_base {
-                col = a + n - rpc_req_base;
+            let ae = wadd(a, n);
+            if rpc_req_base != 0 && ae > rpc_req_base {
+                col = ae - rpc_req_base;
             }
             m = flt_put_dec(m, col);
             return flt_serde(m);
@@ -371,22 +461,22 @@ fn m_new_pending_filter() -> u64 {
             return rpc_inv();
         }
     }
-    return flt_install(k, 0, 0);
+    return flt_install(k, bufaddr(flt_ts), 0);
 }
 
 // The logs of blocks from..to (inclusive) that pass rpc_filter's filter.
-fn flt_logs_range(from: u64, to: u64) -> u64 {
+@total fn flt_logs_range(from: u64, to: u64) -> u64 {
     if to < from {
         return rpc_fail(1, 32602, rm_badrange, 32);
     }
-    if to - from > FLT_MAX_RANGE {
+    let span = to - from;
+    if span > FLT_MAX_RANGE {
         return rpc_fail(1, 32602, rm_maxrange, 40);
     }
     rj_arr();
-    let span = to - from;
     let k = 0;
     while k <= span fuel 100001 {
-        let s = rs_slot(from + k);
+        let s = rs_slot(wadd(from, k)); // from + k <= to
         if s != RS_NONE {
             rpc_logs_block(s);
         }
@@ -396,30 +486,41 @@ fn flt_logs_range(from: u64, to: u64) -> u64 {
     return 0;
 }
 
-fn flt_beyond(t: u64, best: u64) -> u64 {
-    let m = flt_put_lit(0, bufaddr(rm_fl_beyond));
+@total fn flt_beyond(t: u64, best: u64) -> u64 {
+    let m = flt_put_lit(0, bufaddr(rm_fl_beyond), 64);
     m = flt_put_dec(m, t);
-    m = flt_put_lit(m, bufaddr(rm_head));
+    m = flt_put_lit(m, bufaddr(rm_head), 8);
     m = flt_put_dec(m, best);
-    return rpc_fail_buf(1, 32602, bufaddr(flt_msg), m);
+    return flt_fail_msg(32602, m);
 }
 
-// A blockHash filter's block: answers its logs, or reth's -32001.
-fn flt_logs_hash(o: u64, oe: u64) -> u64 {
-    rq_get(o, oe - o, rk_blockHash);
-    rq_hex(rq_vo, rq_vn, rs_tmp, 32);
+// A blockHash filter's block (o[0..n] has one): answers its logs, or
+// reth's -32001.
+@total @span(o, n) fn flt_logs_hash(o: u64, n: u64) -> u64 {
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: rpc_init maps rs_tmp
+    }
+    if flt_get(o, n, rk_blockHash) == 1 {
+        let vn = flt_vn;
+        if vn <= 268435456 && rs_tmp != 0 {
+            rq_hex(flt_val(o, n, vn), vn, rs_tmp, 32);
+        }
+    }
+    if rs_tmp == 0 {
+        return rpc_inv(); // never: as above (calls may store rs_tmp as far as check0 knows)
+    }
     let s = rs_by_hash(rs_tmp);
     if s == RS_NONE {
-        let m = flt_put_lit(0, bufaddr(rm_nohash));
+        let m = flt_put_lit(0, bufaddr(rm_nohash), 32);
         let i = 0;
-        while i < 32 fuel 32 {
-            let b = load8(rs_tmp + i);
+        while i < 32 && m < 190 && rs_tmp != 0 fuel 32 {
+            let b = span_ld8(rs_tmp, 256, i);
             flt_msg[m] = hex_nib(b >> 4);
             flt_msg[m + 1] = hex_nib(b & 15);
             m = m + 2;
             i = i + 1;
         }
-        return rpc_fail_buf(1, 32001, bufaddr(flt_msg), m);
+        return flt_fail_msg(32001, m);
     }
     rj_arr();
     rpc_logs_block(s);
@@ -427,20 +528,33 @@ fn flt_logs_hash(o: u64, oe: u64) -> u64 {
     return 0;
 }
 
+// The filter JSON of log filter slot i: its first n bytes (halts past the
+// table; flt_init mapped it first).
+@total @span(return, n) @pre(i < FLT_MAX && n <= FLT_JCAP) fn flt_obj(i: u64, n: u64) -> u64 {
+    if flt_json != 0 {
+        return mem_sl(flt_json, FLT_JB, i * FLT_JCAP, n);
+    }
+    rt_fatal(99);
+    return mem_sl(bufaddr(flt_msg), 192, 0, n);
+}
+
 // The log filter of slot i over its changes since start (getFilterChanges).
-fn flt_log_changes(i: u64, start: u64, best: u64) -> u64 {
-    let o = flt_json + i * FLT_JCAP;
-    let oe = o + flt_jlen[i];
-    rpc_filter(o, oe);
-    if rq_get(o, oe - o, rk_blockHash) == 1 {
-        return flt_logs_hash(o, oe);
+@total @pre(i < FLT_MAX) fn flt_log_changes(i: u64, start: u64, best: u64) -> u64 {
+    let n = flt_jlen[i];
+    if n > FLT_JCAP {
+        return rpc_inv(); // never: flt_install keeps at most FLT_JCAP
+    }
+    let o = flt_obj(i, n);
+    rpc_filter(o, n);
+    if rq_get(o, n, rk_blockHash) == 1 {
+        return flt_logs_hash(o, n);
     }
     let from = start;
     let to = best;
-    if rq_get(o, oe - o, rk_fromBlock) == 1 && flt_tag(rq_vo, rq_vn) == 1 {
+    if flt_tag_of(o, n, rk_fromBlock) == 1 {
         from = flt_tv;
     }
-    if rq_get(o, oe - o, rk_toBlock) == 1 && flt_tag(rq_vo, rq_vn) == 1 {
+    if flt_tag_of(o, n, rk_toBlock) == 1 {
         to = flt_tv;
     }
     if from > to {
@@ -454,30 +568,37 @@ fn flt_log_changes(i: u64, start: u64, best: u64) -> u64 {
 
 // The log filter of slot i over its whole range (getFilterLogs: reth's
 // logs_for_filter, without a pending block).
-fn flt_log_all(i: u64) -> u64 {
-    let o = flt_json + i * FLT_JCAP;
-    let oe = o + flt_jlen[i];
-    rpc_filter(o, oe);
-    if rq_get(o, oe - o, rk_blockHash) == 1 {
-        return flt_logs_hash(o, oe);
+@total @pre(i < FLT_MAX) fn flt_log_all(i: u64) -> u64 {
+    let n = flt_jlen[i];
+    if n > FLT_JCAP {
+        return rpc_inv(); // never: flt_install keeps at most FLT_JCAP
+    }
+    let o = flt_obj(i, n);
+    rpc_filter(o, n);
+    if rq_get(o, n, rk_blockHash) == 1 {
+        return flt_logs_hash(o, n);
     }
     let best = flt_best();
     let pf = 0;
     let from = best;
     let to = best;
-    if rq_get(o, oe - o, rk_fromBlock) == 1 {
-        if rq_is_str(rq_vo, rq_vn, rk_pending_flt) == 1 {
+    if flt_get(o, n, rk_fromBlock) == 1 {
+        let vn = flt_vn;
+        let v = flt_val(o, n, vn);
+        if vn <= 268435456 && rq_is_str(v, vn, rk_pending_flt) == 1 {
             pf = 1;
-        } else if flt_tag(rq_vo, rq_vn) == 1 {
+        } else if flt_tag(v, vn) == 1 {
             from = flt_tv;
         }
     }
     let tnum = 0;
     let tother = 0;
-    if rq_get(o, oe - o, rk_toBlock) == 1 {
-        if rq_is_str(rq_vo, rq_vn, rk_pending_flt) == 0 && flt_tag(rq_vo, rq_vn) == 1 {
+    if flt_get(o, n, rk_toBlock) == 1 {
+        let wn = flt_vn;
+        let w = flt_val(o, n, wn);
+        if wn <= 268435456 && rq_is_str(w, wn, rk_pending_flt) == 0 && flt_tag(w, wn) == 1 {
             to = flt_tv;
-            if load8(rq_vo) == '"' && load8(rq_vo + 1) == '0' {
+            if wn >= 2 && load8(w) == '"' && load8(w + 1) == '0' {
                 tnum = 1;
             } else {
                 tother = 1;
@@ -500,62 +621,84 @@ fn flt_log_all(i: u64) -> u64 {
 }
 
 // The pending hashes (or transactions) slot i has not reported.
-fn flt_drain(i: u64) -> u64 {
+@total @pre(i < FLT_MAX) fn flt_drain(i: u64) -> u64 {
+    if fltq_ring == 0 {
+        return rpc_inv(); // never: flt_init maps it
+    }
+    if fltq_tx == 0 {
+        return rpc_inv(); // never: flt_init maps it
+    }
     let s = flt_pseq[i];
     flt_pseq[i] = fltq_seq;
-    if fltq_seq - s > FLTQ_CAP {
+    if wsub(fltq_seq, s) > FLTQ_CAP {
         s = fltq_seq;
     }
-    let e = fltq_seq;
-    if e - s > FLTQ_BUF {
-        e = s + FLTQ_BUF;
+    let c = wsub(fltq_seq, s);
+    if c > FLTQ_BUF {
+        c = FLTQ_BUF;
     }
     rj_arr();
-    while s < e fuel FLTQ_CAP {
-        let r = s % FLTQ_CAP;
+    let j = 0;
+    while j < c fuel FLTQ_BUF {
+        let r = wadd(s, j) % FLTQ_CAP;
+        if fltq_ring == 0 {
+            return rpc_inv(); // never: checked above, and nothing unmaps it
+        }
+        let h = mem_sl(fltq_ring, FLTQ_RB, r * 32, 32);
         if flt_kind[i] == FLT_PEND_FULL {
+            if fltq_tx == 0 {
+                return rpc_inv(); // never: checked above, and nothing unmaps it
+            }
             // handle 0: a promotion, which the full listener does not see
-            if load64(fltq_tx + r * 8) != 0 {
-                rpc_pending_tx_json(load64(fltq_tx + r * 8), fltq_ring + r * 32);
+            let hd = span_ld64(fltq_tx, FLTQ_CAP, r);
+            if hd != 0 {
+                rpc_pending_tx_json(hd, h);
             }
         } else {
-            rj_hex(fltq_ring + r * 32, 32);
+            rj_hex(h, 32);
         }
-        s = s + 1;
+        j = j + 1;
     }
     rj_end_arr();
     return 0;
 }
 
-fn m_filter_changes() -> u64 {
+// The slot of param 0's filter id, or FLT_NONE.
+@total fn flt_param_slot() -> u64 {
+    let n = rpc_pl[0];
+    return flt_find(rq_param(0, n), n);
+}
+
+@total fn m_filter_changes() -> u64 {
     flt_init();
     flt_sweep();
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let i = flt_find(rq_param(0, rpc_pl[0]), rpc_pl[0]);
-    if i == FLT_NONE {
-        return rpc_fail(1, 32000, rm_nofilter, 24);
+    let i = flt_param_slot();
+    if i >= FLT_MAX {
+        return rpc_fail(1, 32000, rm_nofilter, 24); // FLT_NONE
     }
     let best = flt_best();
-    if flt_block[i] > best {
+    let start = flt_block[i];
+    if start > best {
         rj_arr();
         rj_end_arr();
         return 0;
     }
-    let start = flt_block[i];
-    flt_block[i] = best + 1;
+    flt_block[i] = wadd(best, 1);
     flt_poll[i] = flt_now();
     let k = flt_kind[i];
     if k == FLT_BLOCK {
         rj_arr();
-        let b = start;
-        while b <= best fuel 1048576 {
-            let s = rs_slot(b);
+        let c = best - start;
+        let j = 0;
+        while j <= c && j < 1048576 fuel 1048576 {
+            let s = rs_slot(wadd(start, j)); // start + j <= best
             if s != RS_NONE {
-                rj_hex(rs_rec(s) + 32, 32);
+                rj_hex(mem_sl(rs_rec(s), 80, 32, 32), 32);
             }
-            b = b + 1;
+            j = j + 1;
         }
         rj_end_arr();
         return 0;
@@ -566,27 +709,30 @@ fn m_filter_changes() -> u64 {
     return flt_drain(i);
 }
 
-fn m_filter_logs() -> u64 {
+@total fn m_filter_logs() -> u64 {
     flt_init();
     flt_sweep();
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let i = flt_find(rq_param(0, rpc_pl[0]), rpc_pl[0]);
-    if i == FLT_NONE || flt_kind[i] != FLT_LOG {
+    let i = flt_param_slot();
+    if i >= FLT_MAX {
+        return rpc_fail(1, 32000, rm_nofilter, 24); // FLT_NONE
+    }
+    if flt_kind[i] != FLT_LOG {
         return rpc_fail(1, 32000, rm_nofilter, 24);
     }
     flt_poll[i] = flt_now();
     return flt_log_all(i);
 }
 
-fn m_uninstall_filter() -> u64 {
+@total fn m_uninstall_filter() -> u64 {
     flt_init();
     flt_sweep();
     if rpc_np < 1 {
         return flt_no_more();
     }
-    let i = flt_find(rq_param(0, rpc_pl[0]), rpc_pl[0]);
+    let i = flt_param_slot();
     if i >= FLT_MAX {
         return rj_bool(0); // FLT_NONE
     }
@@ -597,19 +743,31 @@ fn m_uninstall_filter() -> u64 {
 // A transaction that entered the pending pool (h32: its hash; t: the
 // pool's handle for rpc_pending_tx_json, 0 for a promotion, which full
 // pending filters do not report), for pending filters.
-fn rpc_pending_add(h32: u64, t: u64) -> u64 {
+@total @span(h32, 32) fn rpc_pending_add(h32: u64, t: u64) -> u64 {
     flt_init();
+    if fltq_ring == 0 {
+        return 0; // never: flt_init maps it
+    }
+    if fltq_tx == 0 {
+        return 0; // never: flt_init maps it
+    }
     let r = fltq_seq % FLTQ_CAP;
-    mem_copy(fltq_ring + r * 32, h32, 32);
-    store64(fltq_tx + r * 8, t);
-    fltq_seq = fltq_seq + 1;
+    span_st64(fltq_tx, FLTQ_CAP, r, t);
+    if fltq_ring == 0 {
+        return 0; // never: flt_init maps it
+    }
+    ex_copy_s(mem_sl(fltq_ring, FLTQ_RB, r * 32, 32), h32, 32);
+    fltq_seq = wadd(fltq_seq, 1);
     // and to newPendingTransactions subscriptions (node/rpc_ws.tl)
     return rws_on_pending(h32, t);
 }
 
 // Called from rpc_dispatch (node/rpc.tl): 1 when m is a filter method, its
 // answer's return in rpc_extra_ret.
-@roots(report) fn rpc_filters(m: u64, mn: u64) -> u64 {
+@roots(report) @span(m, mn) fn rpc_filters(m: u64, mn: u64) -> u64 {
+    if mn > 65536 {
+        return 0; // no method name here is that long
+    }
     if rq_eq(m, mn, rn_newFilter) == 1 { rpc_extra_ret = m_new_filter(); return 1; }
     if rq_eq(m, mn, rn_newBlockFilter) == 1 { rpc_extra_ret = m_new_block_filter(); return 1; }
     if rq_eq(m, mn, rn_newPendingFilter) == 1 { rpc_extra_ret = m_new_pending_filter(); return 1; }
@@ -618,5 +776,3 @@ fn rpc_pending_add(h32: u64, t: u64) -> u64 {
     if rq_eq(m, mn, rn_uninstallFilter) == 1 { rpc_extra_ret = m_uninstall_filter(); return 1; }
     return 0;
 }
-
-@legacy;

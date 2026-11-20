@@ -286,7 +286,7 @@ fn st_fail(m: u64) -> u64 {
 }
 
 // The scratch word st_t0.
-@trusted("every assignment of st_t0 is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
+@trusted("every assignment of st_t0 (here and in blocktest.tl) is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
     if st_t0 == 0 { rt_fatal(99); return 0; }
     return st_t0;
 }
@@ -331,7 +331,7 @@ fn st_word(n: u64) -> u64 {
     return w;
 }
 
-fn st_load_pre(pre: u64) -> u64 {
+@grant(rawstate) fn st_load_pre(pre: u64) -> u64 {
     let n = j_len(pre);
     if n > ST_ACCTS { rt_fatal(99); return 0; }
     let k = 0;
@@ -475,7 +475,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
 
 // Compares the state with the expected post state; prints the FAIL line
 // and returns 1 on the first difference.
-fn st_compare(state: u64) -> u64 {
+@grant(rawstate) fn st_compare(state: u64) -> u64 {
     let n = j_len(state);
     if n > ST_ACCTS { rt_fatal(99); return 0; }
     let k = 0;
