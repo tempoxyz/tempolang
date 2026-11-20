@@ -213,31 +213,361 @@ var eng_hlog: u64;
 var eng_hflags: u64;
 var eng_cfg_ram: u64;
 
+var eng_ai_key: u64;
+var eng_ai_on: u64;
+var eng_ai_first: u64;
+
+// --- checked seams --------------------------------------------------------------
+//
+// eng.tl is checked code. kv.tl, trie_db.tl, mpt.tl and the disks are still
+// `@legacy;`, so every call into them goes through one of the small
+// @trusted forwarders below, which state the bytes the callee touches and
+// halt with ENG_HALT where a value falls outside them (only where the v0 code
+// would have trapped or written past a buffer). The arena blocks eng_init
+// makes are reached through @trusted getters that carry their sizes as
+// spans; the byte strings in them are then proven by the checker.
+
+const ENG_HALT = 97;
+const ENG_U64 = 18446744073709551615;
+// eng_buf: 4096 bytes of scratch, plus room for a KV_VMAX-byte value read
+// at any offset up to +4096 (kv_getk copies the whole value)
+const ENG_BUFN = 5120;
+// an account entry's leaf encoding: A_ENC up to A_HTI
+const ENG_ENCN = 192;
+// no buffer is longer than the 2^47-byte user address space
+const ENG_LMAX = 140737488355328;
+// chunks after a code's first 120 bytes: at most ENG_LMAX / KV_VMAX
+const ENG_CHMAX = 137438953472;
+const ENG_CHFUEL = 137438953473;
+// the word blocks of eng_ht, eng_ov and eng_sov, and eng_mbuf (length word and meta)
+const ENG_HTN = 2097152;
+const ENG_OVN = 524288;
+const ENG_SOVN = 1048576;
+const ENG_MBN = 264;
+
+@total fn eng_halt(code: u64) -> u64 {
+    exit(code);
+    return 0;
+}
+
+// a + b, halting where the v0 code's + trapped.
+@total fn eng_add(a: u64, b: u64) -> u64 {
+    if a > ENG_U64 - b {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    return wadd(a, b);
+}
+
+// a * b, halting where the v0 code's * trapped.
+@total fn eng_mul(a: u64, b: u64) -> u64 {
+    if b != 0 && a > ENG_U64 / b {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    return wmul(a, b);
+}
+
+@trusted("arena_alloc halts when the arena is full") @span(return, n) fn eng_alloc(n: u64) -> u64 {
+    return arena_alloc(n);
+}
+
+// base[off..off + k), inside base[0..n): halts unless off + k <= n.
+@trusted("off + k <= n, checked: the k bytes at base + off lie inside base's n; halts otherwise") @span(base, n, return, k) fn eng_sub(base: u64, n: u64, off: u64, k: u64) -> u64 {
+    if off > n || k > n - off {
+        eng_halt(ENG_HALT);
+    }
+    return base + off;
+}
+
+// n bytes from s[soff..] (inside s[0..sn)) to d[doff..] (inside d[0..dn)).
+@trusted("doff + n <= dn and soff + n <= sn, checked (the checker does not relate an offset and a length); halts otherwise") @span(d, dn, s, sn) fn eng_cpo(d: u64, dn: u64, doff: u64, s: u64, sn: u64, soff: u64, n: u64) -> u64 {
+    if doff > dn || n > dn - doff || soff > sn || n > sn - soff {
+        eng_halt(ENG_HALT);
+    }
+    rlp_copy(d + doff, s + soff, n);
+    return 0;
+}
+
+// The arena blocks of eng_init (each global's only assignment, so each is 0
+// or the block of its size; the getters halt on 0).
+
+@trusted("eng_accts is 0 or eng_init's ENG_ACAP entries of ENG_AE bytes; halts on 0 or i >= ENG_ACAP") @span(return, ENG_AE) fn eng_ae(i: u64) -> u64 {
+    if eng_accts == 0 || i >= ENG_ACAP {
+        eng_halt(ENG_HALT);
+    }
+    return eng_accts + ENG_AE * i;
+}
+
+@trusted("eng_slots is 0 or eng_init's ENG_SCAP entries of ENG_SE bytes; halts on 0 or i >= ENG_SCAP") @span(return, ENG_SE) fn eng_se(i: u64) -> u64 {
+    if eng_slots == 0 || i >= ENG_SCAP {
+        eng_halt(ENG_HALT);
+    }
+    return eng_slots + ENG_SE * i;
+}
+
+@trusted("eng_codes is 0 or eng_init's ENG_CCAP entries of ENG_CE bytes; halts on 0 or i >= ENG_CCAP") @span(return, ENG_CE) fn eng_ce(i: u64) -> u64 {
+    if eng_codes == 0 || i >= ENG_CCAP {
+        eng_halt(ENG_HALT);
+    }
+    return eng_codes + ENG_CE * i;
+}
+
+@trusted("eng_ht is 0 or eng_init's ENG_HCAP-word block; halts on 0") @span(return, ENG_HTN) fn eng_htp() -> u64 {
+    if eng_ht == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_ht;
+}
+
+@trusted("eng_ov is 0 or eng_init's ENG_ACAP-word block; halts on 0") @span(return, ENG_OVN) fn eng_ovp() -> u64 {
+    if eng_ov == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_ov;
+}
+
+@trusted("eng_sov is 0 or eng_init's ENG_SCAP-word block; halts on 0") @span(return, ENG_SOVN) fn eng_sovp() -> u64 {
+    if eng_sov == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_sov;
+}
+
+@trusted("eng_cbuf is 0 or eng_init's ENG_CBUF-byte block; halts on 0") @span(return, ENG_CBUF) fn eng_cbufp() -> u64 {
+    if eng_cbuf == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_cbuf;
+}
+
+@trusted("eng_mbuf is 0 or eng_init's ENG_MMAX + 8-byte block; halts on 0") @span(return, ENG_MBN) fn eng_mbufp() -> u64 {
+    if eng_mbuf == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_mbuf;
+}
+
+@trusted("eng_buf is 0 or eng_init's ENG_BUFN-byte block; halts on 0") @span(return, ENG_BUFN) fn eng_bufp() -> u64 {
+    if eng_buf == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_buf;
+}
+
+@trusted("eng_hdr is 0 or eng_init's 512-byte block; halts on 0") @span(return, 512) fn eng_hdrp() -> u64 {
+    if eng_hdr == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_hdr;
+}
+
+@trusted("eng_proot is 0 or eng_init's 32-byte block; halts on 0") @span(return, 32) fn eng_prootp() -> u64 {
+    if eng_proot == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_proot;
+}
+
+@trusted("eng_eroot is 0 or eng_init's 32-byte block; halts on 0") @span(return, 32) fn eng_erootp() -> u64 {
+    if eng_eroot == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_eroot;
+}
+
+@trusted("eng_zero is 0 or eng_init's 64-byte block; halts on 0") @span(return, 64) fn eng_zerop() -> u64 {
+    if eng_zero == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_zero;
+}
+
+@trusted("eng_mkey is 0 or eng_init's 32-byte block; halts on 0") @span(return, 32) fn eng_mkeyp() -> u64 {
+    if eng_mkey == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_mkey;
+}
+
+@trusted("eng_hk is 0 or eng_init's 64-byte block; halts on 0") @span(return, 64) fn eng_hkp() -> u64 {
+    if eng_hk == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_hk;
+}
+
+@trusted("eng_key is 0 or eng_init's 128-byte block; halts on 0") @span(return, 128) fn eng_keyp() -> u64 {
+    if eng_key == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_key;
+}
+
+@trusted("eng_it_key is 0 or eng_init's 64-byte block; halts on 0") @span(return, 64) fn eng_itkp() -> u64 {
+    if eng_it_key == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_it_key;
+}
+
+@trusted("eng_ai_key is 0 or eng_accounts_iter's 64-byte block; halts on 0") @span(return, 64) fn eng_aikp() -> u64 {
+    if eng_ai_key == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_ai_key;
+}
+
+// Forwarders into the @legacy stores.
+
+@trusted("trie_db.tl's td_init (@legacy): allocates its own blocks once") fn eng_td_init() -> u64 {
+    td_init();
+    return 0;
+}
+
+@trusted("trie_db.tl's td_begin (@legacy): clears its staged node lists") fn eng_td_begin() -> u64 {
+    td_begin();
+    return 0;
+}
+
+@trusted("trie_db.tl's td_stage (@legacy): stages its node lists into kv's batch") fn eng_td_stage() -> u64 {
+    td_stage();
+    return 0;
+}
+
+@trusted("td_sort (@legacy) sorts the n entry pointers at ov[0..8n) in place, keeping the last of equal keys; returns their new count, at most n") @span(ov, n * 8) fn eng_td_sort(ov: u64, n: u64) -> u64 {
+    return td_sort(ov, n);
+}
+
+@trusted("td_trie_root (@legacy) reads the n entry pointers at ov (eng_ae or eng_se entries: key 32, vlen at +32, value address at +40), pre's 32 bytes when pre is not 0, and writes out32's 32") @span(ov, n * 8, out32, 32) fn eng_td_root(tt: u64, lt: u64, pre: u64, ov: u64, n: u64, wiped: u64, out32: u64) -> u64 {
+    td_trie_root(tt, lt, pre, ov, n, wiped, out32);
+    return 0;
+}
+
+@trusted("td_wipe (@legacy) reads hk32's 32 bytes and stages deletes") @span(hk32, 32) fn eng_td_wipe(hk32: u64) -> u64 {
+    td_wipe(hk32);
+    return 0;
+}
+
+@trusted("st_keccak256 (@legacy mpt.tl) reads src's n bytes and writes dst's 32") @span(src, n, dst, 32) fn eng_keccak(src: u64, n: u64, dst: u64) -> u64 {
+    st_keccak256(src, n, dst);
+    return 0;
+}
+
+@trusted("mpt_wrap (@legacy mpt.tl) reads p's pl bytes and writes rlp_hlen(pl) + pl bytes at out, checked against ENG_ENCN; halts otherwise") @span(out, ENG_ENCN, p, pl) fn eng_wrap(out: u64, p: u64, pl: u64) -> u64 {
+    if pl > ENG_ENCN || rlp_hlen(pl) + pl > ENG_ENCN {
+        eng_halt(ENG_HALT);
+    }
+    return mpt_wrap(out, p, pl);
+}
+
+@trusted("kv_mix (@legacy kv.tl): a pure 64-bit mix") fn eng_mix(h: u64) -> u64 {
+    return kv_mix(h);
+}
+
+@trusted("kv_getk (@legacy) reads key's klen bytes and copies the value, at most KV_VMAX bytes (kv_rec's limit), to dst") @span(key, klen, dst, KV_VMAX) fn eng_kv_get(table: u64, key: u64, klen: u64, dst: u64) -> u64 {
+    return kv_getk(table, key, klen, dst);
+}
+
+@trusted("kv_putk (@legacy) copies key's klen and val's vlen bytes into kv's batch (kv_rec exits past KV_KMAX or KV_VMAX)") @span(key, klen, val, vlen) fn eng_kv_put(table: u64, key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
+    kv_putk(table, key, klen, val, vlen);
+    return 0;
+}
+
+@trusted("kv_putk (@legacy) of the n value bytes at v + voff, inside v[0..vn): voff + n <= vn, checked; halts otherwise") @span(key, klen, v, vn) fn eng_kv_puto(table: u64, key: u64, klen: u64, v: u64, vn: u64, voff: u64, n: u64) -> u64 {
+    if voff > vn || n > vn - voff {
+        eng_halt(ENG_HALT);
+    }
+    kv_putk(table, key, klen, v + voff, n);
+    return 0;
+}
+
+@trusted("kv_delk (@legacy) copies key's klen bytes into kv's batch") @span(key, klen) fn eng_kv_del(table: u64, key: u64, klen: u64) -> u64 {
+    kv_delk(table, key, klen);
+    return 0;
+}
+
+@trusted("kv_seekk (@legacy) reads key's klen bytes") @span(key, klen) fn eng_kv_seek(table: u64, key: u64, klen: u64) -> u64 {
+    return kv_seekk(table, key, klen);
+}
+
+@trusted("kv_next (@legacy): moves kv's cursor") fn eng_kv_next() -> u64 {
+    return kv_next();
+}
+
+@trusted("kv_cur_key (@legacy) writes the cursor's key, kv_cur_klen() bytes, checked against KV_KMAX; halts otherwise") @span(dst, KV_KMAX) fn eng_kv_ckey(dst: u64) -> u64 {
+    if kv_cur_klen() > KV_KMAX {
+        eng_halt(ENG_HALT);
+    }
+    return kv_cur_key(dst);
+}
+
+@trusted("kv_cur_val (@legacy) writes the cursor's value, kv_vlen(kv_cur_ent()) bytes, checked against cap; halts otherwise") @span(dst, cap) fn eng_kv_cval(dst: u64, cap: u64) -> u64 {
+    if kv_vlen(kv_cur_ent()) > cap {
+        eng_halt(ENG_HALT);
+    }
+    return kv_cur_val(dst);
+}
+
+@trusted("kv_commit (@legacy): writes kv's batch") fn eng_kv_commit(block: u64) -> u64 {
+    kv_commit(block);
+    return 0;
+}
+
+@trusted("kv_checkpoint (@legacy)") fn eng_kv_ckpt() -> u64 {
+    kv_checkpoint();
+    return 0;
+}
+
+@trusted("kv_open (@legacy): recovery over the attached disk") fn eng_kv_open1() -> u64 {
+    return kv_open();
+}
+
+@trusted("kv_config and kv_tune (@legacy): kv's geometry, once per process") fn eng_kv_config(disk: u64, log: u64, pool: u64) -> u64 {
+    kv_config(disk, log, pool);
+    kv_tune(0, 1);
+    return 0;
+}
+
+@trusted("sd_read (@legacy disk) writes dst's n bytes") @span(dst, n) fn eng_sd_read(off: u64, dst: u64, n: u64) -> u64 {
+    sd_read(off, dst, n);
+    return 0;
+}
+
+@trusted("sd_write and sd_fsync (@legacy disk): reads src's n bytes") @span(src, n) fn eng_sd_write(off: u64, src: u64, n: u64) -> u64 {
+    sd_write(off, src, n);
+    sd_fsync();
+    return 0;
+}
+
+// --- init -------------------------------------------------------------------------
+
 fn eng_init() -> u64 {
     if eng_ready == 1 {
         return 0;
     }
-    td_init();
-    eng_accts = arena_alloc(ENG_AE * ENG_ACAP);
-    eng_slots = arena_alloc(ENG_SE * ENG_SCAP);
-    eng_ht = arena_alloc(8 * ENG_HCAP);
-    eng_ov = arena_alloc(8 * ENG_ACAP);
-    eng_sov = arena_alloc(8 * ENG_SCAP);
-    eng_codes = arena_alloc(ENG_CE * ENG_CCAP);
-    eng_cbuf = arena_alloc(ENG_CBUF);
-    eng_mbuf = arena_alloc(ENG_MMAX + 8);
-    eng_proot = arena_alloc(32);
-    eng_eroot = arena_alloc(32);
-    eng_zero = arena_alloc(64);
-    eng_mkey = arena_alloc(32);
-    eng_buf = arena_alloc(4096);
-    eng_hdr = arena_alloc(512);
-    eng_hk = arena_alloc(64);
-    eng_key = arena_alloc(128);
-    eng_it_key = arena_alloc(64);
-    store8(eng_mkey + 31, 1);
-    store8(eng_buf, 0x80);
-    st_keccak256(eng_buf, 1, eng_eroot);
+    eng_td_init();
+    eng_accts = eng_alloc(ENG_AE * ENG_ACAP);
+    eng_slots = eng_alloc(ENG_SE * ENG_SCAP);
+    eng_ht = eng_alloc(ENG_HTN);
+    eng_ov = eng_alloc(ENG_OVN);
+    eng_sov = eng_alloc(ENG_SOVN);
+    eng_codes = eng_alloc(ENG_CE * ENG_CCAP);
+    eng_cbuf = eng_alloc(ENG_CBUF);
+    eng_mbuf = eng_alloc(ENG_MBN);
+    eng_proot = eng_alloc(32);
+    eng_eroot = eng_alloc(32);
+    eng_zero = eng_alloc(64);
+    eng_mkey = eng_alloc(32);
+    eng_buf = eng_alloc(ENG_BUFN);
+    eng_hdr = eng_alloc(512);
+    eng_hk = eng_alloc(64);
+    eng_key = eng_alloc(128);
+    eng_it_key = eng_alloc(64);
+    store8(eng_mkeyp() + 31, 1);
+    let b = eng_bufp();
+    store8(b, 0x80);
+    eng_keccak(b, 1, eng_erootp());
     if eng_cfg_disk == 0 {
         eng_cfg_disk = 4096 * ENG_MIB;
     }
@@ -250,35 +580,35 @@ fn eng_init() -> u64 {
 
 // Datadir size and kv log size for a new datadir (MiB; 0 keeps the
 // default: 4096 MiB sparse file, 256 MiB log = a 126 MiB batch cap).
-fn eng_config(disk_mib: u64, log_mib: u64) -> u64 {
+@total fn eng_config(disk_mib: u64, log_mib: u64) -> u64 {
     if disk_mib != 0 {
-        eng_cfg_disk = disk_mib * ENG_MIB;
+        eng_cfg_disk = eng_mul(disk_mib, ENG_MIB);
     }
     if log_mib != 0 {
-        eng_cfg_log = log_mib * ENG_MIB;
+        eng_cfg_log = eng_mul(log_mib, ENG_MIB);
     }
     return 0;
 }
 
 // --- small helpers ------------------------------------------------------------
 
-fn eng_cp(d: u64, s: u64, n: u64) -> u64 {
+@total @span(d, n, s, n) fn eng_cp(d: u64, s: u64, n: u64) -> u64 {
     rlp_copy(d, s, n);
     return 0;
 }
 
-fn eng_z(d: u64, n: u64) -> u64 {
+@total @span(d, n) @pre(n <= 512) fn eng_z(d: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel ENG_FUEL {
+    while i < n fuel 512 {
         store8(d + i, 0);
         i = i + 1;
     }
     return 0;
 }
 
-fn eng_is0(p: u64, n: u64) -> u64 {
+@total @span(p, n) @pre(n <= 512) fn eng_is0(p: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel ENG_FUEL {
+    while i < n fuel 512 {
         if load8(p + i) != 0 {
             return 0;
         }
@@ -287,9 +617,9 @@ fn eng_is0(p: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn eng_eq(a: u64, b: u64, n: u64) -> u64 {
+@total @span(a, n, b, n) @pre(n <= 64) fn eng_eq(a: u64, b: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel ENG_FUEL {
+    while i < n fuel 64 {
         if load8(a + i) != load8(b + i) {
             return 0;
         }
@@ -298,11 +628,12 @@ fn eng_eq(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn eng_r8(n: u64) -> u64 {
+@total @pre(n <= 2048) fn eng_r8(n: u64) -> u64 {
     return ((n + 7) / 8) * 8;
 }
 
-fn eng_wbe8(p: u64, v: u64) -> u64 {
+// The 8-byte big-endian encoding of v at p.
+@total @span(p, 8) fn eng_wbe8(p: u64, v: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         store8(p + i, (v >> (56 - 8 * i)) & 255);
@@ -311,7 +642,7 @@ fn eng_wbe8(p: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn eng_rbe8(p: u64) -> u64 {
+@total @span(p, 8) fn eng_rbe8(p: u64) -> u64 {
     let v = 0;
     let i = 0;
     while i < 8 fuel 8 {
@@ -321,9 +652,20 @@ fn eng_rbe8(p: u64) -> u64 {
     return v;
 }
 
-// Room for b more batch bytes (each kv_stage needs ENG_REC of slack).
+// Room for b more batch bytes (each kv_stage needs ENG_REC of slack):
+// kv_batch_len + b + 2 * ENG_REC <= kv_batch_cap.
 fn eng_fits(b: u64) -> u64 {
-    if kv_batch_len + b + 2 * ENG_REC > kv_batch_cap {
+    let l = kv_batch_len;
+    let c = kv_batch_cap;
+    if l > c {
+        return 0;
+    }
+    let room = c - l;
+    if b > room {
+        return 0;
+    }
+    room = room - b;
+    if 2 * ENG_REC > room {
         return 0;
     }
     return 1;
@@ -331,18 +673,20 @@ fn eng_fits(b: u64) -> u64 {
 
 // --- header -------------------------------------------------------------------
 
-fn eng_hsum(h: u64) -> u64 {
+// The checksum of the header's first five words (magic, version, disk, log,
+// flags), stored as its sixth.
+@span(h, 48) fn eng_hsum(h: u64) -> u64 {
     let s = 0x6A09E667F3BCC909;
     let i = 0;
     while i < 40 fuel 8 {
-        s = kv_mix(s ^ load64(h + i));
+        s = eng_mix(s ^ load64(h + i));
         i = i + 8;
     }
     return s;
 }
 
 fn eng_hwrite(disk: u64, log: u64, flags: u64) -> u64 {
-    let h = eng_hdr;
+    let h = eng_hdrp();
     eng_z(h, 512);
     store64(h, ENG_MAGIC);
     store64(h + 8, ENG_VER);
@@ -350,8 +694,7 @@ fn eng_hwrite(disk: u64, log: u64, flags: u64) -> u64 {
     store64(h + 24, log);
     store64(h + 32, flags);
     store64(h + 40, eng_hsum(h));
-    sd_write(ENG_HDR, h, 512);
-    sd_fsync();
+    eng_sd_write(ENG_HDR, h, 512);
     eng_hdisk = disk;
     eng_hlog = log;
     eng_hflags = flags;
@@ -360,8 +703,8 @@ fn eng_hwrite(disk: u64, log: u64, flags: u64) -> u64 {
 
 // 0 valid, 1 blank (all zero), 2 bad checksum, 7 not an engine header.
 fn eng_hread() -> u64 {
-    let h = eng_hdr;
-    sd_read(ENG_HDR, h, 512);
+    let h = eng_hdrp();
+    eng_sd_read(ENG_HDR, h, 512);
     if eng_is0(h, 512) == 1 {
         return 1;
     }
@@ -380,12 +723,11 @@ fn eng_hread() -> u64 {
 // kv geometry for this process (kv_config runs once per process).
 fn eng_kv_geom(disk: u64, log: u64, ram_mib: u64) -> u64 {
     if kv_pool == 0 {
-        let pool = ram_mib * 128;
+        let pool = eng_mul(ram_mib, 128);
         if pool < 256 {
             pool = 256;
         }
-        kv_config(disk, log, pool);
-        kv_tune(0, 1);
+        eng_kv_config(disk, log, pool);
         return 0;
     }
     if kv_disk != disk || kv_log_size != log {
@@ -395,8 +737,8 @@ fn eng_kv_geom(disk: u64, log: u64, ram_mib: u64) -> u64 {
 }
 
 fn eng_kv_open() -> u64 {
-    td_begin();
-    let rc = kv_open();
+    eng_td_begin();
+    let rc = eng_kv_open1();
     if rc == 0 {
         return 0;
     }
@@ -409,9 +751,11 @@ fn eng_kv_open() -> u64 {
 // --- staging --------------------------------------------------------------------
 
 fn eng_reset() -> u64 {
+    let ht = eng_htp();
     let i = 0;
     while i < eng_na fuel ENG_FUEL {
-        store64(eng_ht + 8 * load64(eng_accts + ENG_AE * i + A_HTI), 0);
+        // A_HTI holds the masked probe index eng_touch stored
+        store64(ht + 8 * (load64(eng_ae(i) + A_HTI) & (ENG_HCAP - 1)), 0);
         i = i + 1;
     }
     eng_na = 0;
@@ -420,14 +764,14 @@ fn eng_reset() -> u64 {
     eng_cused = 0;
     eng_mpend = 0;
     eng_clean = 0;
-    td_begin();
+    eng_td_begin();
     return 0;
 }
 
 // Load account entry a's committed record (table 1), or mark it absent.
-fn eng_load_acct(a: u64) -> u64 {
-    let b = eng_buf;
-    let r = kv_getk(1, a + A_HK, 32, b);
+@span(a, ENG_AE) fn eng_load_acct(a: u64) -> u64 {
+    let b = eng_bufp();
+    let r = eng_kv_get(1, a + A_HK, 32, b);
     eng_z(a + A_NONCE, A_HEAD - A_NONCE);
     store64(a + A_HEAD, 0);
     store64(a + A_TAIL, 0);
@@ -436,7 +780,7 @@ fn eng_load_acct(a: u64) -> u64 {
     if r == 0 {
         store64(a + A_EXISTS, 0);
         store64(a + A_WAS, 0);
-        eng_cp(a + A_SROOT, eng_eroot, 32);
+        eng_cp(a + A_SROOT, eng_erootp(), 32);
         return 0;
     }
     store64(a + A_EXISTS, 1);
@@ -451,72 +795,96 @@ fn eng_load_acct(a: u64) -> u64 {
     return 0;
 }
 
-// The staged entry of addr (created on first touch); 0 when full.
-fn eng_touch(addr: u64) -> u64 {
-    st_keccak256(addr, 20, eng_hk);
-    let j = load64(eng_hk) & (ENG_HCAP - 1);
-    while load64(eng_ht + 8 * j) != 0 fuel ENG_FUEL {
-        let a = eng_accts + ENG_AE * (load64(eng_ht + 8 * j) - 1);
-        if eng_eq(a + A_HK, eng_hk, 32) == 1 {
-            return a;
+// The staged entry of addr (created on first touch): its index + 1 (the
+// entry is eng_ae(index)); 0 when full.
+@span(addr, 20) fn eng_touch(addr: u64) -> u64 {
+    let hk = eng_hkp();
+    let ht = eng_htp();
+    eng_keccak(addr, 20, hk);
+    let j = load64(hk) & (ENG_HCAP - 1);
+    // linear probing over ENG_HCAP slots, at most ENG_ACAP of them used:
+    // an empty slot always comes within ENG_HCAP probes
+    let p = 0;
+    while p < ENG_HCAP fuel ENG_HCAP {
+        let v = load64(ht + 8 * j);
+        if v == 0 {
+            break;
+        }
+        let e = eng_ae(v - 1);
+        if eng_eq(e + A_HK, hk, 32) == 1 {
+            return v;
         }
         j = (j + 1) & (ENG_HCAP - 1);
+        p = p + 1;
+    }
+    if p == ENG_HCAP {
+        eng_halt(ENG_HALT);
+        return 0;
     }
     if eng_na == ENG_ACAP {
         return 0;
     }
-    let a = eng_accts + ENG_AE * eng_na;
+    let a = eng_ae(eng_na);
     eng_na = eng_na + 1;
-    store64(eng_ht + 8 * j, eng_na);
+    let t = eng_na;
+    store64(ht + 8 * j, t);
     store64(a + A_HTI, j);
-    eng_cp(a + A_HK, eng_hk, 32);
+    eng_cp(a + A_HK, hk, 32);
     eng_cp(a + A_ADDR, addr, 20);
     eng_load_acct(a);
-    return a;
+    return t;
 }
 
-fn eng_staged_ok() -> u64 {
+@total fn eng_staged_ok() -> u64 {
     if eng_isopen == 0 || eng_bulk == 1 {
         return 12;
     }
     return 0;
 }
 
-fn eng_put_account(addr: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
-    if eng_staged_ok() != 0 {
-        return 12;
-    }
-    let a = eng_touch(addr);
-    if a == 0 {
-        return 9;
-    }
-    store64(a + A_EXISTS, 1);
-    store64(a + A_NONCE, nonce);
-    eng_cp(a + A_BAL, bal, 32);
-    eng_cp(a + A_CH, ch, 32);
+// a's code hash: cc's 32 bytes, or zero when cc is 0 (no code hash).
+@trusted("cc is 0 or a caller's 32-byte code hash (eng_put_account's contract)") @span(a, ENG_AE) fn eng_set_cc(a: u64, cc: u64) -> u64 {
     if cc == 0 {
         eng_z(a + A_CC, 32);
     } else {
         eng_cp(a + A_CC, cc, 32);
     }
+    return 0;
+}
+
+@span(addr, 20, bal, 32, ch, 32) fn eng_put_account(addr: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    if eng_staged_ok() != 0 {
+        return 12;
+    }
+    let t = eng_touch(addr);
+    if t == 0 {
+        return 9;
+    }
+    let a = eng_ae(t - 1);
+    store64(a + A_EXISTS, 1);
+    store64(a + A_NONCE, nonce);
+    eng_cp(a + A_BAL, bal, 32);
+    eng_cp(a + A_CH, ch, 32);
+    eng_set_cc(a, cc);
     eng_clean = 0;
     return 0;
 }
 
-fn eng_put_slot(addr: u64, slot: u64, val: u64) -> u64 {
+@span(addr, 20, slot, 32, val, 32) fn eng_put_slot(addr: u64, slot: u64, val: u64) -> u64 {
     if eng_staged_ok() != 0 {
         return 12;
     }
-    let a = eng_touch(addr);
-    if a == 0 {
+    let t = eng_touch(addr);
+    if t == 0 {
         return 9;
     }
+    let a = eng_ae(t - 1);
     if eng_ns >= ENG_SCAP {
         return 9;
     }
-    let s = eng_slots + ENG_SE * eng_ns;
+    let s = eng_se(eng_ns);
     eng_ns = eng_ns + 1;
-    st_keccak256(slot, 32, s + S_HS);
+    eng_keccak(slot, 32, s + S_HS);
     eng_cp(s + S_RAW, slot, 32);
     eng_cp(s + S_VAL, val, 32);
     store64(s + S_VADDR, s + S_ENC);
@@ -526,27 +894,30 @@ fn eng_put_slot(addr: u64, slot: u64, val: u64) -> u64 {
         store64(s + S_VLEN, rlp_put_uint_be_s(s + S_ENC, 40, 0, val, 32));
     }
     store64(s + S_NEXT, 0);
-    if load64(a + A_TAIL) == 0 {
+    let tl = load64(a + A_TAIL);
+    if tl == 0 {
         store64(a + A_HEAD, eng_ns);
     } else {
-        store64(eng_slots + ENG_SE * (load64(a + A_TAIL) - 1) + S_NEXT, eng_ns);
+        store64(eng_se(tl - 1) + S_NEXT, eng_ns);
     }
     store64(a + A_TAIL, eng_ns);
-    store64(a + A_CNT, load64(a + A_CNT) + 1);
+    let cnt = load64(a + A_CNT);
+    store64(a + A_CNT, eng_add(cnt, 1));
     eng_clean = 0;
     return 0;
 }
 
-fn eng_del_account(addr: u64) -> u64 {
+@span(addr, 20) fn eng_del_account(addr: u64) -> u64 {
     if eng_staged_ok() != 0 {
         return 12;
     }
-    let a = eng_touch(addr);
-    if a == 0 {
+    let t = eng_touch(addr);
+    if t == 0 {
         return 9;
     }
+    let a = eng_ae(t - 1);
     eng_z(a + A_NONCE, A_HEAD - A_NONCE);
-    eng_cp(a + A_SROOT, eng_eroot, 32);
+    eng_cp(a + A_SROOT, eng_erootp(), 32);
     store64(a + A_EXISTS, 0);
     store64(a + A_WIPED, 1);
     store64(a + A_HEAD, 0);
@@ -556,32 +927,38 @@ fn eng_del_account(addr: u64) -> u64 {
     return 0;
 }
 
-fn eng_put_code(hash: u64, p: u64, len: u64) -> u64 {
+@span(hash, 32, p, len) fn eng_put_code(hash: u64, p: u64, len: u64) -> u64 {
     if eng_staged_ok() != 0 {
         return 12;
     }
-    if eng_nc == ENG_CCAP || eng_cused + len > ENG_CBUF {
+    // eng_cused + len > ENG_CBUF, without the sum's overflow (eng_cused
+    // never passes ENG_CBUF)
+    let used = eng_cused;
+    if eng_nc == ENG_CCAP || used > ENG_CBUF || len > ENG_CBUF - used {
         return 9;
     }
-    let c = eng_codes + ENG_CE * eng_nc;
+    let c = eng_ce(eng_nc);
     eng_nc = eng_nc + 1;
+    let cb = eng_cbufp();
+    let d = eng_sub(cb, ENG_CBUF, used, len);
     eng_cp(c, hash, 32);
-    store64(c + 32, eng_cbuf + eng_cused);
+    store64(c + 32, d);
     store64(c + 40, len);
-    eng_cp(eng_cbuf + eng_cused, p, len);
-    eng_cused = eng_cused + len;
+    eng_cp(d, p, len);
+    eng_cused = used + len;
     return 0;
 }
 
-fn eng_set_meta(p: u64, len: u64) -> u64 {
+@span(p, len) fn eng_set_meta(p: u64, len: u64) -> u64 {
     if eng_isopen == 0 {
         return 12;
     }
     if len > ENG_MMAX {
         return 9;
     }
-    store64(eng_mbuf, len);
-    eng_cp(eng_mbuf + 8, p, len);
+    let mb = eng_mbufp();
+    store64(mb, len);
+    eng_cp(mb + 8, p, len);
     eng_mlen = len;
     eng_mpend = 1;
     return 0;
@@ -597,29 +974,35 @@ fn eng_abort() -> u64 {
 // --- root -----------------------------------------------------------------------
 
 // Account a's leaf (trie_db.tl's td_db_leaf encoding) into a + A_ENC.
-fn eng_leaf(a: u64) -> u64 {
-    let pay = eng_buf + 512;
-    let nb = eng_buf + 1024;
+@span(a, ENG_AE) fn eng_leaf(a: u64) -> u64 {
+    let b = eng_bufp();
+    let pay = b + 512;
+    let nb = b + 1024;
     eng_wbe8(nb, load64(a + A_NONCE));
     let o = 0;
     o = o + rlp_put_uint_be_s(pay, 512, o, nb, 8);
     o = o + rlp_put_uint_be_s(pay, 512, o, a + A_BAL, 32);
     o = o + rlp_put_bytes_s(pay, 512, o, a + A_SROOT, 32);
     o = o + rlp_put_bytes_s(pay, 512, o, a + A_CH, 32);
-    let p = pay + o;
-    if eng_is0(a + A_CC, 32) == 0 {
-        store8(p, 0xa1);
-        store8(p + 1, 0);
-        eng_cp(p + 2, a + A_CC, 32);
-        p = p + 34;
+    // the four items take at most 9 + 33 + 33 + 33 bytes
+    if o > 512 - 34 {
+        eng_halt(ENG_HALT);
+        return 0;
     }
-    store64(a + A_VLEN, mpt_wrap(a + A_ENC, pay, p - pay));
+    if eng_is0(a + A_CC, 32) == 0 {
+        store8(pay + o, 0xa1);
+        store8(pay + o + 1, 0);
+        eng_cp(pay + o + 2, a + A_CC, 32);
+        o = o + 34;
+    }
+    store64(a + A_VLEN, eng_wrap(a + A_ENC, pay, o));
     store64(a + A_VADDR, a + A_ENC);
     return 0;
 }
 
-// Account a's table-1 record into dst; its length.
-fn eng_arec(a: u64, dst: u64) -> u64 {
+// Account a's table-1 record into dst; its length (104, or 136 with a code
+// hash).
+@total @span(a, ENG_AE, dst, 136) fn eng_arec(a: u64, dst: u64) -> u64 {
     eng_wbe8(dst, load64(a + A_NONCE));
     eng_cp(dst + 8, a + A_BAL, 32);
     eng_cp(dst + 40, a + A_SROOT, 32);
@@ -631,27 +1014,53 @@ fn eng_arec(a: u64, dst: u64) -> u64 {
     return 136;
 }
 
+// The index of the slot entry at address e (eng_sov holds only eng_se
+// entries): halts unless e is one.
+fn eng_se_idx(e: u64) -> u64 {
+    let base = eng_se(0);
+    if e < base || (e - base) % ENG_SE != 0 {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    return (e - base) / ENG_SE;
+}
+
 // Storage root of staged account a over its slot list.
-fn eng_sroot(a: u64) -> u64 {
+@span(a, ENG_AE) fn eng_sroot(a: u64) -> u64 {
+    let sov = eng_sovp();
     let n = 0;
     let k = load64(a + A_HEAD);
-    while k != 0 fuel ENG_FUEL {
-        let s = eng_slots + ENG_SE * (k - 1);
-        store64(eng_sov + 8 * n, s);
+    // the list holds at most eng_ns <= ENG_SCAP entries
+    while k != 0 && n < ENG_SCAP fuel ENG_SCAP {
+        let s = eng_se(k - 1);
+        store64(sov + 8 * n, s);
         n = n + 1;
         k = load64(s + S_NEXT);
     }
-    n = td_sort(eng_sov, n);
+    if k != 0 {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    n = eng_td_sort(sov, n);
+    if n > ENG_SCAP {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
     let w = load64(a + A_WIPED);
     if w == 1 {
         // a wiped trie starts empty: drop deletes (after td_sort's
         // last-write-wins dedup)
         let m = 0;
         let i = 0;
-        while i < n fuel ENG_FUEL {
-            let e = load64(eng_sov + 8 * i);
-            if load64(e + S_VLEN) != 0 {
-                store64(eng_sov + 8 * m, e);
+        while i < n fuel ENG_SCAP {
+            let e = load64(sov + 8 * i);
+            let se = eng_se(eng_se_idx(e));
+            if load64(se + S_VLEN) != 0 {
+                if m >= ENG_SCAP {
+                    eng_halt(ENG_HALT);
+                    return 0;
+                }
+                store64(sov + 8 * m, e);
                 m = m + 1;
             }
             i = i + 1;
@@ -661,24 +1070,27 @@ fn eng_sroot(a: u64) -> u64 {
     if eng_canary == 2 {
         w = 0;
     }
-    td_trie_root(4, 2, a + A_HK, eng_sov, n, w, a + A_SROOT);
+    eng_td_root(4, 2, a + A_HK, sov, n, w, a + A_SROOT);
     return 0;
 }
 
 fn eng_compute() -> u64 {
-    td_begin();
+    eng_td_begin();
+    let ov = eng_ovp();
     let i = 0;
     let n = 0;
     while i < eng_na fuel ENG_FUEL {
-        let a = eng_accts + ENG_AE * i;
+        let a = eng_ae(i);
         let skip = 0;
         if load64(a + A_EXISTS) == 0 {
             if load64(a + A_CNT) != 0 {
                 return 8;
             }
-            // absent before and after: no trie change (td_trie_root's
-            // deletes are for stored keys)
-            skip = 1 - load64(a + A_WAS);
+            // absent before and after (A_WAS 0): no trie change
+            // (td_trie_root's deletes are for stored keys)
+            if load64(a + A_WAS) == 0 {
+                skip = 1;
+            }
             store64(a + A_VLEN, 0);
             store64(a + A_VADDR, a + A_ENC);
         } else {
@@ -688,18 +1100,26 @@ fn eng_compute() -> u64 {
             eng_leaf(a);
         }
         if skip == 0 {
-            store64(eng_ov + 8 * n, a);
+            if n >= ENG_ACAP {
+                eng_halt(ENG_HALT);
+                return 0;
+            }
+            store64(ov + 8 * n, a);
             n = n + 1;
         }
         i = i + 1;
     }
-    n = td_sort(eng_ov, n);
-    td_trie_root(3, 1, 0, eng_ov, n, 0, eng_proot);
+    n = eng_td_sort(ov, n);
+    if n > ENG_ACAP {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    eng_td_root(3, 1, 0, ov, n, 0, eng_prootp());
     eng_clean = 1;
     return 0;
 }
 
-fn eng_root_pending(out: u64) -> u64 {
+@span(out, 32) fn eng_root_pending(out: u64) -> u64 {
     if eng_staged_ok() != 0 {
         return 12;
     }
@@ -713,86 +1133,117 @@ fn eng_root_pending(out: u64) -> u64 {
             return rc;
         }
     }
-    eng_cp(out, eng_proot, 32);
+    eng_cp(out, eng_prootp(), 32);
     return 0;
 }
 
 // --- commit ---------------------------------------------------------------------
 
 // Entries under the 32-byte prefix hk in table t.
-fn eng_count(t: u64, hk: u64) -> u64 {
-    eng_z(eng_key, 64);
-    eng_cp(eng_key, hk, 32);
+@span(hk, 32) fn eng_count(t: u64, hk: u64) -> u64 {
+    let key = eng_keyp();
+    eng_z(key, 64);
+    eng_cp(key, hk, 32);
     let n = 0;
-    let ok = kv_seekk(t, eng_key, 32);
-    while ok == 1 fuel ENG_FUEL {
-        kv_cur_key(eng_key + 64);
-        if eng_eq(eng_key + 64, hk, 32) == 0 {
+    let ok = eng_kv_seek(t, key, 32);
+    while ok == 1 && n < ENG_FUEL fuel ENG_FUEL {
+        eng_kv_ckey(key + 64);
+        if eng_eq(key + 64, hk, 32) == 0 {
             break;
         }
         n = n + 1;
-        ok = kv_next();
+        ok = eng_kv_next();
+    }
+    if ok == 1 && n == ENG_FUEL {
+        eng_halt(ENG_HALT);
+        return 0;
     }
     return n;
 }
 
-fn eng_ckey(ch: u64, i: u64, dst: u64) -> u64 {
-    let k = eng_buf + 2048;
+// The key of chunk i of the code with hash ch: keccak256(ch ++ be64(i)),
+// into dst.
+@span(ch, 32, dst, 32) fn eng_ckey(ch: u64, i: u64, dst: u64) -> u64 {
+    let k = eng_bufp() + 2048;
     eng_cp(k, ch, 32);
     eng_wbe8(k + 32, i);
-    st_keccak256(k, 40, dst);
-    return dst;
+    eng_keccak(k, 40, dst);
+    return 0;
 }
 
-// Batch bytes of code c (pointer, len).
-fn eng_code_bytes(len: u64) -> u64 {
-    let n0 = len;
-    if n0 > 120 {
-        n0 = 120;
+// Batch bytes of a code of len bytes: its head record (8-byte length and
+// the first 120 bytes) and one record per KV_VMAX-byte chunk after them.
+@total fn eng_code_bytes(len: u64) -> u64 {
+    if len > ENG_LMAX {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    let n0 = 120;
+    if len < 120 {
+        n0 = len;
     }
     let b = 8 + 32 + eng_r8(8 + n0);
-    let off = 120;
-    while off < len fuel ENG_FUEL {
-        let n = len - off;
-        if n > KV_VMAX {
-            n = KV_VMAX;
+    if len > 120 {
+        let rest = len - 120;
+        b = b + (rest / KV_VMAX) * (8 + 32 + KV_VMAX);
+        let t = rest % KV_VMAX;
+        if t != 0 {
+            b = b + 8 + 32 + eng_r8(t);
         }
-        b = b + 8 + 32 + eng_r8(n);
-        off = off + n;
     }
     return b;
 }
 
-fn eng_stage_code(ch: u64, c: u64, len: u64) -> u64 {
-    let b = eng_buf + 2560;
-    store64(b, len);
-    let n0 = len;
-    if n0 > 120 {
-        n0 = 120;
+// Chunks after a code's first 120 bytes, KV_VMAX bytes each (the last one
+// shorter).
+@total fn eng_nchunks(len: u64) -> u64 {
+    if len > ENG_LMAX {
+        eng_halt(ENG_HALT);
+        return 0;
     }
-    eng_cp(b + 8, c, n0);
-    kv_putk(5, ch, 32, b, 8 + n0);
-    let off = 120;
+    if len <= 120 {
+        return 0;
+    }
+    return (len - 120 + KV_VMAX - 1) / KV_VMAX;
+}
+
+@span(ch, 32, c, len) fn eng_stage_code(ch: u64, c: u64, len: u64) -> u64 {
+    let nch = eng_nchunks(len);
+    let b = eng_bufp() + 2560;
+    store64(b, len);
+    let n0 = 120;
+    if len < 120 {
+        n0 = len;
+    }
+    eng_cpo(b, 2560, 8, c, len, 0, n0);
+    eng_kv_put(5, ch, 32, b, 8 + n0);
+    let key = eng_bufp() + 2112;
     let i = 1;
-    while off < len fuel ENG_FUEL {
-        let n = len - off;
-        if n > KV_VMAX {
-            n = KV_VMAX;
+    while i <= nch fuel ENG_CHFUEL {
+        let off = 120 + (i - 1) * KV_VMAX;
+        if off >= len {
+            eng_halt(ENG_HALT);
+            return 0;
         }
-        kv_putk(6, eng_ckey(ch, i, eng_buf + 2112), 32, c + off, n);
-        off = off + n;
+        let n = KV_VMAX;
+        if len - off < KV_VMAX {
+            n = len - off;
+        }
+        eng_ckey(ch, i, key);
+        eng_kv_puto(6, key, 32, c, len, off, n);
         i = i + 1;
     }
     return 0;
 }
 
-fn eng_stage_meta(block: u64, root: u64) -> u64 {
-    let mb = eng_buf + 3584;
+@span(root, 32) fn eng_stage_meta(block: u64, root: u64) -> u64 {
+    let mb = eng_bufp() + 3584;
     store64(mb, block);
     eng_cp(mb + 8, root, 32);
-    kv_putk(9, eng_zero, 32, mb, 40);
-    if eng_mpend == 1 {
-        kv_putk(9, eng_mkey, 32, eng_mbuf, 8 + eng_mlen);
+    eng_kv_put(9, eng_zerop(), 32, mb, 40);
+    let ml = eng_mlen;
+    if eng_mpend == 1 && ml <= ENG_MMAX {
+        eng_kv_put(9, eng_mkeyp(), 32, eng_mbufp(), 8 + ml);
         eng_mpend = 0;
     }
     return 0;
@@ -804,8 +1255,8 @@ fn eng_commit(block: u64) -> u64 {
     }
     if eng_clean == 0 {
         if eng_na == 0 {
-            eng_root(eng_proot);
-            td_begin();
+            eng_root(eng_prootp());
+            eng_td_begin();
         } else {
             let rc = eng_compute();
             if rc != 0 {
@@ -814,20 +1265,20 @@ fn eng_commit(block: u64) -> u64 {
         }
     }
     // the batch's size, bounded from above, before anything is staged
-    let est = td_pl + td_dl + 8 + 32 + 40 + 8 + 32 + 8 + ENG_MMAX;
+    let est = eng_add(eng_add(td_pl, td_dl), 8 + 32 + 40 + 8 + 32 + 8 + ENG_MMAX);
     let i = 0;
     while i < eng_na fuel ENG_FUEL {
-        let a = eng_accts + ENG_AE * i;
-        est = est + 8 + 32 + 136 + 8 + 32 + 24;
+        let a = eng_ae(i);
+        est = eng_add(est, 8 + 32 + 136 + 8 + 32 + 24);
         if load64(a + A_WIPED) == 1 {
-            est = est + 72 * (eng_count(2, a + A_HK) + eng_count(4, a + A_HK));
+            est = eng_add(est, eng_mul(72, eng_add(eng_count(2, a + A_HK), eng_count(4, a + A_HK))));
         }
-        est = est + load64(a + A_CNT) * (104 + 72);
+        est = eng_add(est, eng_mul(load64(a + A_CNT), 104 + 72));
         i = i + 1;
     }
     i = 0;
     while i < eng_nc fuel ENG_FUEL {
-        est = est + eng_code_bytes(load64(eng_codes + ENG_CE * i + 40));
+        est = eng_add(est, eng_code_bytes(load64(eng_ce(i) + 40)));
         i = i + 1;
     }
     if eng_fits(est) == 0 {
@@ -835,88 +1286,114 @@ fn eng_commit(block: u64) -> u64 {
     }
     i = 0;
     while i < eng_na fuel ENG_FUEL {
-        let a = eng_accts + ENG_AE * i;
-        if load64(a + A_WIPED) == 1 && eng_canary != 1 {
-            td_wipe(a + A_HK);
-            eng_n_wiped = eng_n_wiped + 1;
+        let aw = eng_ae(i);
+        if load64(aw + A_WIPED) == 1 && eng_canary != 1 {
+            eng_td_wipe(aw + A_HK);
+            eng_n_wiped = wadd(eng_n_wiped, 1);
         }
         i = i + 1;
     }
-    let k = eng_buf + 3072;
+    let b = eng_bufp();
+    let k = b + 3072;
     i = 0;
     while i < eng_na fuel ENG_FUEL {
-        let a = eng_accts + ENG_AE * i;
-        if load64(a + A_EXISTS) == 0 {
-            kv_delk(1, a + A_HK, 32);
+        let ac = eng_ae(i);
+        if load64(ac + A_EXISTS) == 0 {
+            eng_kv_del(1, ac + A_HK, 32);
         } else {
-            let rl = eng_arec(a, eng_buf + 256);
-            kv_putk(1, a + A_HK, 32, eng_buf + 256, rl);
-            kv_putk(7, a + A_HK, 32, a + A_ADDR, 20);
-            eng_cp(k, a + A_HK, 32);
-            let j = load64(a + A_HEAD);
-            while j != 0 fuel ENG_FUEL {
-                let s = eng_slots + ENG_SE * (j - 1);
+            let rl = eng_arec(ac, b + 256);
+            eng_kv_put(1, ac + A_HK, 32, b + 256, rl);
+            eng_kv_put(7, ac + A_HK, 32, ac + A_ADDR, 20);
+            eng_cp(k, ac + A_HK, 32);
+            let j = load64(ac + A_HEAD);
+            let cnt = 0;
+            while j != 0 && cnt < ENG_SCAP fuel ENG_SCAP {
+                let s = eng_se(j - 1);
                 eng_cp(k + 32, s + S_HS, 32);
                 if load64(s + S_VLEN) == 0 {
-                    kv_delk(2, k, 64);
+                    eng_kv_del(2, k, 64);
                 } else {
-                    kv_putk(2, k, 64, s + S_VAL, 32);
-                    kv_putk(7, s + S_HS, 32, s + S_RAW, 32);
+                    eng_kv_put(2, k, 64, s + S_VAL, 32);
+                    eng_kv_put(7, s + S_HS, 32, s + S_RAW, 32);
                 }
                 j = load64(s + S_NEXT);
+                cnt = cnt + 1;
+            }
+            if j != 0 {
+                eng_halt(ENG_HALT);
+                return 0;
             }
         }
         i = i + 1;
     }
-    td_stage();
+    eng_td_stage();
+    let cb = eng_cbufp();
     i = 0;
     while i < eng_nc fuel ENG_FUEL {
-        let c = eng_codes + ENG_CE * i;
-        eng_stage_code(c, load64(c + 32), load64(c + 40));
+        let ce = eng_ce(i);
+        // eng_put_code stored the code's address in eng_cbuf and its length
+        let p = load64(ce + 32);
+        let len = load64(ce + 40);
+        if p < cb {
+            eng_halt(ENG_HALT);
+            return 0;
+        }
+        let code = eng_sub(cb, ENG_CBUF, p - cb, len);
+        eng_stage_code(ce, code, len);
         i = i + 1;
     }
-    eng_stage_meta(block, eng_proot);
-    kv_commit(block);
-    eng_n_commits = eng_n_commits + 1;
+    eng_stage_meta(block, eng_prootp());
+    eng_kv_commit(block);
+    eng_n_commits = wadd(eng_n_commits, 1);
     eng_reset();
     return 0;
 }
 
 // --- reads ------------------------------------------------------------------------
 
-fn eng_root(out: u64) -> u64 {
-    let b = eng_buf + 3584;
-    if kv_getk(9, eng_zero, 32, b) == 41 {
+@span(out, 32) fn eng_root(out: u64) -> u64 {
+    let b = eng_bufp() + 3584;
+    if eng_kv_get(9, eng_zerop(), 32, b) == 41 {
         eng_cp(out, b + 8, 32);
         return 0;
     }
-    eng_cp(out, eng_eroot, 32);
+    eng_cp(out, eng_erootp(), 32);
     return 0;
 }
 
 fn eng_block() -> u64 {
-    let b = eng_buf + 3584;
-    if kv_getk(9, eng_zero, 32, b) == 41 {
+    let b = eng_bufp() + 3584;
+    if eng_kv_get(9, eng_zerop(), 32, b) == 41 {
         return load64(b);
     }
     return 0;
 }
 
-fn eng_meta(dst: u64) -> u64 {
-    let b = eng_buf + 3072;
-    let r = kv_getk(9, eng_mkey, 32, b);
+// The meta bytes (eng_set_meta) into dst, which holds ENG_MMAX bytes; their
+// length.
+@span(dst, ENG_MMAX) fn eng_meta(dst: u64) -> u64 {
+    let b = eng_bufp() + 3072;
+    let r = eng_kv_get(9, eng_mkeyp(), 32, b);
     if r < 9 {
         return 0;
     }
     let n = load64(b);
+    // eng_set_meta and eng_bulk_finish store at most ENG_MMAX
+    if n > ENG_MMAX {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
     eng_cp(dst, b + 8, n);
     return n;
 }
 
-fn eng_account(addr: u64, dst: u64) -> u64 {
-    st_keccak256(addr, 20, eng_hk);
-    let b = eng_buf;
-    let r = kv_getk(1, eng_hk, 32, b);
+// The committed account of addr in dst (nonce word, balance, code hash,
+// storage root, code-hash-or-zero: 136 bytes); 1, or 0 when absent.
+@span(addr, 20, dst, 136) fn eng_account(addr: u64, dst: u64) -> u64 {
+    let hk = eng_hkp();
+    eng_keccak(addr, 20, hk);
+    let b = eng_bufp();
+    let r = eng_kv_get(1, hk, 32, b);
     if r == 0 {
         return 0;
     }
@@ -932,51 +1409,64 @@ fn eng_account(addr: u64, dst: u64) -> u64 {
     return 1;
 }
 
-fn eng_slot(addr: u64, slot: u64, out: u64) -> u64 {
-    let k = eng_key;
-    st_keccak256(addr, 20, k);
-    st_keccak256(slot, 32, k + 32);
-    if kv_getk(2, k, 64, eng_buf) == 33 {
-        eng_cp(out, eng_buf, 32);
+@span(addr, 20, slot, 32, out, 32) fn eng_slot(addr: u64, slot: u64, out: u64) -> u64 {
+    let k = eng_keyp();
+    eng_keccak(addr, 20, k);
+    eng_keccak(slot, 32, k + 32);
+    let b = eng_bufp();
+    if eng_kv_get(2, k, 64, b) == 33 {
+        eng_cp(out, b, 32);
         return 1;
     }
     eng_z(out, 32);
     return 0;
 }
 
-fn eng_code(hash: u64, dst: u64, cap: u64) -> u64 {
-    let b = eng_buf + 2560;
-    if kv_getk(5, hash, 32, b) == 0 {
+// The code with hash into dst[0..cap): len + 1, or 0 when absent (or a
+// chunk is missing); len + 1 with nothing copied when len > cap.
+@span(hash, 32, dst, cap) fn eng_code(hash: u64, dst: u64, cap: u64) -> u64 {
+    let b = eng_bufp() + 2560;
+    if eng_kv_get(5, hash, 32, b) == 0 {
         return 0;
     }
     let len = load64(b);
     if len > cap {
-        return len + 1;
+        return eng_add(len, 1);
     }
-    let n0 = len;
-    if n0 > 120 {
-        n0 = 120;
+    let nch = eng_nchunks(len);
+    let n0 = 120;
+    if len < 120 {
+        n0 = len;
     }
-    eng_cp(dst, b + 8, n0);
-    let off = 120;
+    eng_cpo(dst, cap, 0, b + 8, 2552, 0, n0);
+    let key = eng_bufp() + 2112;
+    // each chunk is read here, then copied to dst
+    let v = eng_bufp() + 3072;
     let i = 1;
-    while off < len fuel ENG_FUEL {
-        let n = len - off;
-        if n > KV_VMAX {
-            n = KV_VMAX;
-        }
-        if kv_getk(6, eng_ckey(hash, i, eng_buf + 2112), 32, dst + off) != n + 1 {
+    while i <= nch fuel ENG_CHFUEL {
+        let off = 120 + (i - 1) * KV_VMAX;
+        if off >= len {
+            eng_halt(ENG_HALT);
             return 0;
         }
-        off = off + n;
+        let n = KV_VMAX;
+        if len - off < KV_VMAX {
+            n = len - off;
+        }
+        eng_ckey(hash, i, key);
+        if eng_kv_get(6, key, 32, v) != n + 1 {
+            return 0;
+        }
+        eng_cpo(dst, cap, off, v, KV_VMAX, 0, n);
         i = i + 1;
     }
     return len + 1;
 }
 
-fn eng_slots_iter(addr: u64) -> u64 {
-    st_keccak256(addr, 20, eng_it_key);
-    eng_z(eng_it_key + 32, 32);
+@span(addr, 20) fn eng_slots_iter(addr: u64) -> u64 {
+    let ik = eng_itkp();
+    eng_keccak(addr, 20, ik);
+    eng_z(ik + 32, 32);
     eng_it_on = 1;
     eng_it_first = 1;
     return 0;
@@ -984,21 +1474,22 @@ fn eng_slots_iter(addr: u64) -> u64 {
 
 // Next slot of the eng_slots_iter account: raw key and value; 1, or 0 at
 // the end. Seeks again each call (other reads may run in between).
-fn eng_next(kout: u64, vout: u64) -> u64 {
+@span(kout, 32, vout, 32) fn eng_next(kout: u64, vout: u64) -> u64 {
     if eng_it_on == 0 {
         return 0;
     }
-    let ok = kv_seekk(2, eng_it_key, 64);
-    let k = eng_key + 64;
+    let ik = eng_itkp();
+    let ok = eng_kv_seek(2, ik, 64);
+    let k = eng_keyp() + 64;
     if ok == 1 && eng_it_first == 0 {
-        kv_cur_key(k);
-        if eng_eq(k, eng_it_key, 64) == 1 {
-            ok = kv_next();
+        eng_kv_ckey(k);
+        if eng_eq(k, ik, 64) == 1 {
+            ok = eng_kv_next();
         }
     }
     if ok == 1 {
-        kv_cur_key(k);
-        if eng_eq(k, eng_it_key, 32) == 0 {
+        eng_kv_ckey(k);
+        if eng_eq(k, ik, 32) == 0 {
             ok = 0;
         }
     }
@@ -1006,27 +1497,24 @@ fn eng_next(kout: u64, vout: u64) -> u64 {
         eng_it_on = 0;
         return 0;
     }
-    kv_cur_val(vout);
-    eng_cp(eng_it_key + 32, k + 32, 32);
+    eng_kv_cval(vout, 32);
+    eng_cp(ik + 32, k + 32, 32);
     eng_it_first = 0;
-    if kv_getk(7, k + 32, 32, eng_buf + 1536) != 33 {
+    let p = eng_bufp() + 1536;
+    if eng_kv_get(7, k + 32, 32, p) != 33 {
         eng_z(kout, 32);
         return 1;
     }
-    eng_cp(kout, eng_buf + 1536, 32);
+    eng_cp(kout, p, 32);
     return 1;
 }
-
-var eng_ai_key: u64;
-var eng_ai_on: u64;
-var eng_ai_first: u64;
 
 fn eng_accounts_iter() -> u64 {
     eng_init();
     if eng_ai_key == 0 {
-        eng_ai_key = arena_alloc(64);
+        eng_ai_key = eng_alloc(64);
     }
-    eng_z(eng_ai_key, 32);
+    eng_z(eng_aikp(), 32);
     eng_ai_on = 1;
     eng_ai_first = 1;
     return 0;
@@ -1034,26 +1522,27 @@ fn eng_accounts_iter() -> u64 {
 
 // Next account in hashed-address order: its address (Preimages) and its
 // record in eng_account's layout; 1, or 0 at the end. Seeks again each call.
-fn eng_next_account(aout: u64, dst: u64) -> u64 {
+@span(aout, 20, dst, 136) fn eng_next_account(aout: u64, dst: u64) -> u64 {
     if eng_ai_on == 0 {
         return 0;
     }
-    let k = eng_key + 64;
-    let ok = kv_seekk(1, eng_ai_key, 32);
+    let ak = eng_aikp();
+    let k = eng_keyp() + 64;
+    let ok = eng_kv_seek(1, ak, 32);
     if ok == 1 && eng_ai_first == 0 {
-        kv_cur_key(k);
-        if eng_eq(k, eng_ai_key, 32) == 1 {
-            ok = kv_next();
+        eng_kv_ckey(k);
+        if eng_eq(k, ak, 32) == 1 {
+            ok = eng_kv_next();
         }
     }
     if ok == 0 {
         eng_ai_on = 0;
         return 0;
     }
-    kv_cur_key(k);
-    let b = eng_buf + 1024;
-    let r = kv_cur_val(b);
-    eng_cp(eng_ai_key, k, 32);
+    eng_kv_ckey(k);
+    let b = eng_bufp() + 1024;
+    let r = eng_kv_cval(b, KV_VMAX);
+    eng_cp(ak, k, 32);
     eng_ai_first = 0;
     store64(dst, eng_rbe8(b));
     eng_cp(dst + 8, b + 8, 32);
@@ -1064,10 +1553,11 @@ fn eng_next_account(aout: u64, dst: u64) -> u64 {
     } else {
         eng_z(dst + 104, 32);
     }
-    if kv_getk(7, k, 32, eng_buf + 1536) != 21 {
+    let p = eng_bufp() + 1536;
+    if eng_kv_get(7, k, 32, p) != 21 {
         eng_z(aout, 20);
     } else {
-        eng_cp(aout, eng_buf + 1536, 20);
+        eng_cp(aout, p, 20);
     }
     return 1;
 }
@@ -1123,7 +1613,7 @@ fn eng_open(path: u64, ram_mib: u64) -> u64 {
         return rc;
     }
     if (eng_hflags & 1) == 1 {
-        if kv_getk(9, eng_zero, 32, eng_buf) != 41 {
+        if eng_kv_get(9, eng_zerop(), 32, eng_bufp()) != 41 {
             eng_dev_close();
             return 5;
         }
@@ -1143,7 +1633,7 @@ fn eng_close() -> u64 {
     }
     if eng_bulk == 0 {
         eng_reset();
-        kv_checkpoint();
+        eng_kv_ckpt();
     }
     eng_dev_close();
     eng_isopen = 0;
@@ -1163,7 +1653,7 @@ fn eng_forget() -> u64 {
 }
 
 // kv pool size (MiB) for eng_bulk_begin (eng_open takes its own).
-fn eng_config_ram(mib: u64) -> u64 {
+@total fn eng_config_ram(mib: u64) -> u64 {
     eng_cfg_ram = mib;
     return 0;
 }
@@ -1177,7 +1667,8 @@ fn eng_bulk_begin(path: u64, expected: u64) -> u64 {
     }
     let log = eng_cfg_log;
     let disk = eng_cfg_disk;
-    let need = ((expected * ENG_BPE + log + 8 * ENG_MIB) / ENG_MIB + 1) * ENG_MIB;
+    // ((expected * ENG_BPE + log + 8 MiB) / ENG_MIB + 1) * ENG_MIB
+    let need = eng_mul(eng_add(eng_add(eng_mul(expected, ENG_BPE), log), 8 * ENG_MIB) / ENG_MIB + 1, ENG_MIB);
     if need > disk {
         disk = need;
     }
@@ -1217,69 +1708,79 @@ fn eng_bulk_begin(path: u64, expected: u64) -> u64 {
 }
 
 fn eng_bulk_tick() -> u64 {
-    eng_bulk_n = eng_bulk_n + 1;
-    eng_bulk_since = eng_bulk_since + 1;
+    eng_bulk_n = wadd(eng_bulk_n, 1);
+    eng_bulk_since = wadd(eng_bulk_since, 1);
     if eng_fits(2 * ENG_REC) == 0 || (eng_bulk_p1 != 0 && eng_bulk_since >= eng_bulk_p1) {
-        kv_commit(0);
-        eng_n_kvc = eng_n_kvc + 1;
+        eng_kv_commit(0);
+        eng_n_kvc = wadd(eng_n_kvc, 1);
         eng_bulk_since = 0;
     }
     return 0;
 }
 
-fn eng_bulk_ok() -> u64 {
+@total fn eng_bulk_ok() -> u64 {
     if eng_isopen == 0 || eng_bulk == 0 {
         return 12;
     }
     return 0;
 }
 
-fn eng_bulk_account(addr: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+// Phase 1 of an import: the account's record (address, nonce, balance,
+// code hash, code-hash-or-zero: 124 bytes) under its hashed address in
+// scratch table 11.
+@span(addr, 20, bal, 32, ch, 32) fn eng_bulk_account(addr: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     if eng_bulk_ok() != 0 {
         return 12;
     }
-    st_keccak256(addr, 20, eng_hk);
-    let r = eng_buf;
+    let hk = eng_hkp();
+    eng_keccak(addr, 20, hk);
+    let r = eng_bufp();
     eng_cp(r, addr, 20);
     store64(r + 20, nonce);
     eng_cp(r + 28, bal, 32);
     eng_cp(r + 60, ch, 32);
-    if cc == 0 {
-        eng_z(r + 92, 32);
-    } else {
-        eng_cp(r + 92, cc, 32);
-    }
-    kv_putk(11, eng_hk, 32, r, 124);
+    eng_bulk_cc(r + 92, cc);
+    eng_kv_put(11, hk, 32, r, 124);
     eng_bulk_tick();
     return 0;
 }
 
-fn eng_bulk_slot(addr: u64, slot: u64, val: u64) -> u64 {
+// d's 32 bytes: cc's, or zero when cc is 0 (no code hash).
+@trusted("cc is 0 or a caller's 32-byte code hash (eng_bulk_account's contract)") @span(d, 32) fn eng_bulk_cc(d: u64, cc: u64) -> u64 {
+    if cc == 0 {
+        eng_z(d, 32);
+    } else {
+        eng_cp(d, cc, 32);
+    }
+    return 0;
+}
+
+@span(addr, 20, slot, 32, val, 32) fn eng_bulk_slot(addr: u64, slot: u64, val: u64) -> u64 {
     if eng_bulk_ok() != 0 {
         return 12;
     }
     if eng_is0(val, 32) == 1 {
         return 0;
     }
-    let k = eng_key;
-    st_keccak256(addr, 20, k);
-    st_keccak256(slot, 32, k + 32);
-    let v = eng_buf;
+    let k = eng_keyp();
+    eng_keccak(addr, 20, k);
+    eng_keccak(slot, 32, k + 32);
+    let v = eng_bufp();
     eng_cp(v, val, 32);
     eng_cp(v + 32, slot, 32);
-    kv_putk(10, k, 64, v, 64);
+    eng_kv_put(10, k, 64, v, 64);
     eng_bulk_tick();
     return 0;
 }
 
-fn eng_bulk_code(hash: u64, p: u64, len: u64) -> u64 {
+@span(hash, 32, p, len) fn eng_bulk_code(hash: u64, p: u64, len: u64) -> u64 {
     if eng_bulk_ok() != 0 {
         return 12;
     }
     let b = eng_code_bytes(len);
     if eng_fits(b) == 0 {
-        kv_commit(0);
-        eng_n_kvc = eng_n_kvc + 1;
+        eng_kv_commit(0);
+        eng_n_kvc = wadd(eng_n_kvc, 1);
         eng_bulk_since = 0;
         if eng_fits(b) == 0 {
             return 10;
@@ -1290,7 +1791,7 @@ fn eng_bulk_code(hash: u64, p: u64, len: u64) -> u64 {
     return 0;
 }
 
-fn eng_bulk_progress() -> u64 {
+@total fn eng_bulk_progress() -> u64 {
     return eng_bulk_n;
 }
 
@@ -1326,100 +1827,112 @@ fn eng_bulk_sizes() -> u64 {
 
 // Move account a's scratch slots (table 10) into table 2 / 7 chunk by
 // chunk, building its storage trie; its root to a + A_SROOT.
-fn eng_bulk_storage(a: u64) -> u64 {
-    let last = eng_it_key;
+@span(a, ENG_AE) fn eng_bulk_storage(a: u64) -> u64 {
+    let last = eng_itkp();
+    let sov = eng_sovp();
+    let b = eng_bufp();
     eng_z(last, 64);
     eng_cp(last, a + A_HK, 32);
-    eng_cp(a + A_SROOT, eng_eroot, 32);
+    eng_cp(a + A_SROOT, eng_erootp(), 32);
     let first = 1;
-    let k = eng_key + 64;
-    while 1 == 1 fuel ENG_FUEL {
+    let k = eng_keyp() + 64;
+    let it = 0;
+    while it < ENG_FUEL fuel ENG_FUEL {
+        it = it + 1;
         let n = 0;
-        let ok = kv_seekk(10, last, 64);
+        let ok = eng_kv_seek(10, last, 64);
         if ok == 1 && first == 0 {
-            kv_cur_key(k);
+            eng_kv_ckey(k);
             if eng_eq(k, last, 64) == 1 {
-                ok = kv_next();
+                ok = eng_kv_next();
             }
         }
-        while ok == 1 && n < eng_bulk_chunk fuel ENG_FUEL {
-            kv_cur_key(k);
+        // eng_bulk_sizes keeps eng_bulk_chunk <= ENG_SCAP
+        while ok == 1 && n < eng_bulk_chunk && n < ENG_SCAP fuel ENG_SCAP {
+            eng_kv_ckey(k);
             if eng_eq(k, a + A_HK, 32) == 0 {
                 break;
             }
-            let s = eng_slots + ENG_SE * n;
+            let s = eng_se(n);
             eng_cp(s + S_HS, k + 32, 32);
-            kv_cur_val(eng_buf);
-            eng_cp(s + S_VAL, eng_buf, 32);
-            eng_cp(s + S_RAW, eng_buf + 32, 32);
+            eng_kv_cval(b, KV_VMAX);
+            eng_cp(s + S_VAL, b, 32);
+            eng_cp(s + S_RAW, b + 32, 32);
             store64(s + S_VADDR, s + S_ENC);
             store64(s + S_VLEN, rlp_put_uint_be_s(s + S_ENC, 40, 0, s + S_VAL, 32));
-            store64(eng_sov + 8 * n, s);
+            store64(sov + 8 * n, s);
             eng_cp(last, k, 64);
             n = n + 1;
-            ok = kv_next();
+            ok = eng_kv_next();
         }
         if n == 0 {
             return 0;
         }
         first = 0;
-        td_begin();
-        td_trie_root(4, 2, a + A_HK, eng_sov, n, 0, a + A_SROOT);
-        let kb = eng_buf + 3072;
+        eng_td_begin();
+        eng_td_root(4, 2, a + A_HK, sov, n, 0, a + A_SROOT);
+        let kb = b + 3072;
         eng_cp(kb, a + A_HK, 32);
         let i = 0;
-        while i < n fuel ENG_FUEL {
-            let s = eng_slots + ENG_SE * i;
-            eng_cp(kb + 32, s + S_HS, 32);
-            kv_putk(2, kb, 64, s + S_VAL, 32);
-            kv_putk(7, s + S_HS, 32, s + S_RAW, 32);
-            kv_delk(10, kb, 64);
+        while i < n fuel ENG_SCAP {
+            let s2 = eng_se(i);
+            eng_cp(kb + 32, s2 + S_HS, 32);
+            eng_kv_put(2, kb, 64, s2 + S_VAL, 32);
+            eng_kv_put(7, s2 + S_HS, 32, s2 + S_RAW, 32);
+            eng_kv_del(10, kb, 64);
             i = i + 1;
         }
-        if eng_fits(td_pl + td_dl) == 0 {
+        if eng_fits(eng_add(td_pl, td_dl)) == 0 {
             return 10;
         }
-        td_stage();
-        kv_commit(0);
-        eng_n_kvc = eng_n_kvc + 1;
+        eng_td_stage();
+        eng_kv_commit(0);
+        eng_n_kvc = wadd(eng_n_kvc, 1);
     }
+    eng_halt(ENG_HALT);
     return 0;
 }
 
-// Accounts eng_accts[0..eng_na) into tables 1 / 7 and the account trie;
+// Accounts eng_ae(0 .. eng_na) into tables 1 / 7 and the account trie;
 // final: with Meta.
 fn eng_bulk_flush(final: u64) -> u64 {
-    td_begin();
+    eng_td_begin();
+    let ov = eng_ovp();
     let i = 0;
     while i < eng_na fuel ENG_FUEL {
-        store64(eng_ov + 8 * i, eng_accts + ENG_AE * i);
+        store64(ov + 8 * i, eng_ae(i));
         i = i + 1;
     }
-    let n = td_sort(eng_ov, eng_na);
-    td_trie_root(3, 1, 0, eng_ov, n, 0, eng_proot);
+    let n = eng_td_sort(ov, eng_na);
+    if n > ENG_ACAP {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    eng_td_root(3, 1, 0, ov, n, 0, eng_prootp());
+    let b = eng_bufp();
     i = 0;
     while i < eng_na fuel ENG_FUEL {
-        let a = eng_accts + ENG_AE * i;
-        let rl = eng_arec(a, eng_buf + 256);
-        kv_putk(1, a + A_HK, 32, eng_buf + 256, rl);
-        kv_putk(7, a + A_HK, 32, a + A_ADDR, 20);
-        kv_delk(11, a + A_HK, 32);
+        let a = eng_ae(i);
+        let rl = eng_arec(a, b + 256);
+        eng_kv_put(1, a + A_HK, 32, b + 256, rl);
+        eng_kv_put(7, a + A_HK, 32, a + A_ADDR, 20);
+        eng_kv_del(11, a + A_HK, 32);
         i = i + 1;
     }
-    if eng_fits(td_pl + td_dl + 1024) == 0 {
+    if eng_fits(eng_add(eng_add(td_pl, td_dl), 1024)) == 0 {
         return 10;
     }
-    td_stage();
+    eng_td_stage();
     if final == 1 {
-        eng_stage_meta(0, eng_proot);
+        eng_stage_meta(0, eng_prootp());
     }
-    kv_commit(0);
-    eng_n_kvc = eng_n_kvc + 1;
+    eng_kv_commit(0);
+    eng_n_kvc = wadd(eng_n_kvc, 1);
     eng_na = 0;
     return 0;
 }
 
-fn eng_bulk_finish(meta: u64, mlen: u64, root_out: u64) -> u64 {
+@span(meta, mlen, root_out, 32) fn eng_bulk_finish(meta: u64, mlen: u64, root_out: u64) -> u64 {
     if eng_bulk_ok() != 0 {
         return 12;
     }
@@ -1427,21 +1940,24 @@ fn eng_bulk_finish(meta: u64, mlen: u64, root_out: u64) -> u64 {
         return 9;
     }
     if kv_batch_len > 0 {
-        kv_commit(0);
-        eng_n_kvc = eng_n_kvc + 1;
+        eng_kv_commit(0);
+        eng_n_kvc = wadd(eng_n_kvc, 1);
     }
     eng_bulk_sizes();
     eng_na = 0;
-    let last = eng_buf + 3840;
+    let b = eng_bufp();
+    let last = b + 3840;
     eng_z(last, 32);
     let first = 1;
-    let k = eng_key + 64;
-    while 1 == 1 fuel ENG_FUEL {
-        let ok = kv_seekk(11, last, 32);
+    let k = eng_keyp() + 64;
+    let it = 0;
+    while it < ENG_FUEL fuel ENG_FUEL {
+        it = it + 1;
+        let ok = eng_kv_seek(11, last, 32);
         if ok == 1 && first == 0 {
-            kv_cur_key(k);
+            eng_kv_ckey(k);
             if eng_eq(k, last, 32) == 1 {
-                ok = kv_next();
+                ok = eng_kv_next();
             }
         }
         if ok == 0 {
@@ -1451,10 +1967,10 @@ fn eng_bulk_finish(meta: u64, mlen: u64, root_out: u64) -> u64 {
         if eng_na >= ENG_ACAP {
             return 9;
         }
-        let a = eng_accts + ENG_AE * eng_na;
-        kv_cur_key(a + A_HK);
-        kv_cur_val(eng_buf + 1536);
-        let r = eng_buf + 1536;
+        let a = eng_ae(eng_na);
+        eng_kv_ckey(a + A_HK);
+        let r = b + 1536;
+        eng_kv_cval(r, KV_VMAX);
         eng_cp(last, a + A_HK, 32);
         eng_cp(a + A_ADDR, r, 20);
         store64(a + A_EXISTS, 1);
@@ -1475,15 +1991,21 @@ fn eng_bulk_finish(meta: u64, mlen: u64, root_out: u64) -> u64 {
                 return rc;
             }
         }
+        if it == ENG_FUEL {
+            eng_halt(ENG_HALT);
+            return 0;
+        }
     }
     // slots whose account never came
-    eng_z(eng_key, 64);
-    if kv_seekk(10, eng_key, 0) == 1 {
+    let key = eng_keyp();
+    eng_z(key, 64);
+    if eng_kv_seek(10, key, 0) == 1 {
         return 8;
     }
     if mlen > 0 {
-        store64(eng_mbuf, mlen);
-        eng_cp(eng_mbuf + 8, meta, mlen);
+        let mb = eng_mbufp();
+        store64(mb, mlen);
+        eng_cp(mb + 8, meta, mlen);
         eng_mlen = mlen;
         eng_mpend = 1;
     }
@@ -1494,7 +2016,6 @@ fn eng_bulk_finish(meta: u64, mlen: u64, root_out: u64) -> u64 {
     eng_hwrite(eng_hdisk, eng_hlog, 0);
     eng_bulk = 0;
     eng_reset();
-    eng_cp(root_out, eng_proot, 32);
+    eng_cp(root_out, eng_prootp(), 32);
     return 0;
 }
-@legacy;
