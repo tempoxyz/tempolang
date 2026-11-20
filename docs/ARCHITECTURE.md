@@ -267,6 +267,9 @@ What tl-ledger expresses beyond scalars, maps and linear arithmetic:
 - Guards: `guard g: cond before states;` must hold on every path that writes
   those states, discharged by the path's facts, including `!=` on opaque
   values. A path whose opaque facts contradict each other is dead.
+  `guard g: cond unless exempt before states;` holds where either run does:
+  a check a fork skips (account_keychain.tl's `tx_origin == sender unless
+  pre_t2`, as ensure_admin_caller checks the origin only from T2).
 - Bounds: 32 states, 12 parameters (u256, u128, u64, address, bytes32), 16
   key terms per operation; the prover works with up to 64 symbolic values and
   256 facts per path.
@@ -387,8 +390,8 @@ replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
 nonce module diverges on 502 of its 4,000 ops).
 
-The node links five (nonce, address_registry, storage_credits,
-tip20_core, tip403_registry). `src-tl/node/pc_lg_tip403_registry.tl`,
+The node links six (account_keychain, nonce, address_registry,
+storage_credits, tip20_core, tip403_registry). `src-tl/node/pc_lg_tip403_registry.tl`,
 the module of examples/precompiles/tip403_registry.tl, runs the
 TIP-403 registry's administration selectors (setPolicyAdmin,
 modifyPolicyWhitelist, modifyPolicyBlacklist: get_policy_data, the admin
@@ -456,7 +459,21 @@ account's padded address), creditMode and budgetOf views, setMode and
 setBudget over the packed TransientState word (mode limb 0, budget limb 1,
 pending refunds limb 3): one TLOAD and one TSTORE per call, the reference's
 gas. The EVM handler's SSTORE credit accounting still runs outside it
-(pc_chan.tl). `src-tl/node/pc_lg_nonce.tl`, gen0's module of
+(pc_chan.tl). `src-tl/node/pc_lg_account_keychain.tl`, the module of
+examples/precompiles/account_keychain.tl, runs AccountKeychain's revokeKey
+and burnKeyAuthorizationWitness (T5+) and hands every other selector to
+pc_kc.tl's np_kc_rest (`abi_group PA_KC else np_kc_rest`). The spec's
+admin check is ensure_admin_caller at every fork: a nonzero
+transaction_key reverts before T6, an access key passes only when active
+and is_admin before T14 (its row read whole, then is_admin cleared from
+T14), and tx_origin == sender holds from T2 (the guard's `unless pre_t2`).
+The key row is one packed word (sig_type, expiry, enforce_limits,
+is_revoked, is_admin, the rest a whole pad), retired_root a metered host
+input (np_kc_retired_root), and revokeKey re-reads the row after the
+check (`node fresh revoke_key key_expiry`), as the reference's
+load_active_key then keys[..].read() do. tests/node/pcvec/keychain_admin
+pins both selectors direct and through a contract at T1, T2, T5, T6, T13,
+T14 and T15 against tl-evm-ref. `src-tl/node/pc_lg_nonce.tl`, gen0's module of
 examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
 the committed file is not gen0's output for the program as it stands):
 its storage, entries, log and ABI come from the program's own `node`
@@ -467,7 +484,17 @@ expiring-nonce check and ring update, its witness the ring pointer read
 from storage; its extern pre_t11 selects the pre-T11 30 s window and
 300,000-entry ring), and pc.tl calls tlg_nonce_abi for the precompile's
 one ABI function, the getNonce view (get_nonce over metered SLOADs, its
-result the ghost cell nonce_out), every fork.
+result the ghost cell nonce_out), every fork. `src-tl/node/pc_lg_current_committee.tl`, gen0's module of
+examples/precompiles/current_committee.tl (prefix tlg_current_committee),
+is the whole CurrentCommittee precompile (0xc077e000..): node_adapter.tl's
+na_np_committee writes each block header's committee through the raw entry
+tlg_current_committee_do_set_committee_members (zero sender, the keys as a
+pointer and count), and pc.tl calls tlg_current_committee_abi for
+getCommitteeMembers (a scalar view of epoch and the ids list) and
+setCommitteeMembers (an ABI bytes32[] decoded with the reference's checks;
+a zero caller is unsupported, any other reverts Unauthorized). It replaced
+the hand-written pc_committee.tl; tests/node/pcvec/committee.txt checks it
+against the reference.
 
 Node declarations (`node KIND ...;` after the program, parse.tl
 node_decl; the checker, interpreter and prover skip them: they bind cells
@@ -515,7 +542,12 @@ where several cells share one packed word: an abi call reads it with one
 np_tload on first use, its writes change only their bytes, and one
 np_tstore writes it back when the op succeeds and changed it, as the
 reference's read-modify-write of a packed struct (a transient cell is abi
-only). `slot CELL = N field OFF WIDTH` packs a persistent scalar, map or
+only). `slot CELL = N transient` (N below 8) binds a scalar to its own
+transient word at slot N, as the reference's t_read and t_write of a
+scalar field: an abi call reads it with one np_tload on first use and
+writes it straight through with one np_tstore, its cache cleared at the
+call's end (account_keychain.tl's transaction_key and tx_origin;
+tests/gen0/tscalar.tl). `slot CELL = N field OFF WIDTH` packs a persistent scalar, map or
 map2 cell into bytes OFF..OFF+WIDTH of slot N's word (or its key's), with
 the other field cells at N (the same kind and key types, their fields
 apart; a field not ending the word is packed alone too): an abi call loads
@@ -530,8 +562,9 @@ P_err or the op's revert returned). A `view` or `read` of a packed cell
 loads its word for that call alone. An abi's returns may name map cells
 `CELL(P)` at parameter P beside ghosts, read after the op (unmetered, as
 the op has read them): a struct getter's fields, in order, such as the
-reference's PolicyData. Packed cells are not in a program with transient
-cells; tests/gen0/run.sh runs modules of them over a stub node (packed.tl,
+reference's PolicyData. Packed cells share a program with transient
+cells only when it has no metered entry (an abi call ends by flushing the
+transient word, then the packed one); tests/gen0/run.sh runs modules of them over a stub node (packed.tl,
 and packed_abi.tl behind a stub abi) and the declarations gen0 rejects.
 Every byte of a packed persistent word belongs to a cell or to a `pad N
 [word K] field OFF WIDTH whole|kept`, which says how the reference writes
@@ -575,7 +608,37 @@ whole word != 0) and a ghost published as a u64 (an abi's single return,
 np_ret64, or an entry's P_rd_) assigned straight from a numeric
 whole-word cell without `checked W`. gen0 exits 4 on a declaration it cannot
 read, a name that is not the program's, two cells at one slot, or a cell
-or extern left unbound.
+or extern left unbound. List cells: `slot CELL = N list` binds a bytes32
+cell to a Solidity Vec<bytes32> at slot N (length there, element i at
+keccak256(pad32(N)) + i); the program models the list by its id, and gen0
+accepts a list cell only where copying the elements refines assigning the
+id: its one write is the plain statement `CELL = P;` from an op's bytes32
+parameter P (the op's list parameter, used nowhere else), the cell is read
+nowhere (no op, invariant, key or event), node declarations name it only
+in its slot and views, and a program with lists has only plain word cells
+(no packed, transient, account-field or direct cells, nor fallible inputs).
+The module keeps P as a handle: P_lp and P_ln point at the elements, and
+the list cell's put copies them (P_lset): from T5 (tz_tempo) the stale
+tail past the new length is zeroed first when the old length word fits 8
+bytes, then the length and the elements are stored. On an abi, `arg P
+list` decodes P as an ABI bytes32[] (offset and length words within 8
+bytes, the length word and elements inside the calldata, else empty
+revert), checked before np_mut. `entry OP raw` is the system's write
+outside any transaction: fn P_do_OP(a, .., xP, nP) takes a list parameter
+as a pointer and count, stores with hd_ent and sx_sto_write only when the
+word changes (unmetered, never warming), and its op may read no persistent
+cell; a metered call that reached a list cell's write would answer
+np_uns(162) instead. `system N` on an abi with `caller` and `mut`
+answers a zero caller np_uns(N) after np_mut without running the op (the
+system's call is not modelled). `view CELL [u64] .. = SEL` (no op) returns
+scalar word cells, in order, each one metered np_sload (`u64`: a uint64,
+Panic(0x11) when the word does not fit), and at most one list cell as a
+bytes32[]: its length word metered, Panic(0x11) past u32, NP_OOG past 65536
+elements, then each element metered. tests/gen0/list.tl is a positive
+module and tests/gen0/bad_list_*.tl the rejected uses (a list read in an
+op or invariant, compared, assigned another cell or copied to a word, a
+list behind a plain abi argument or metered entry, system without mut, a
+raw entry whose op reads a cell).
 
 Past bugs gen0 rejects (tests/gen0, run by tests/gen0/run.sh: each bad_X.tl
 is the buggy shape and gen0 must exit 4 on it; the fixed shape is the
@@ -596,7 +659,8 @@ moves balances, supply and cap, its cells metered SLOADs and SSTOREs (a
 cell read once is kept until written, so repeated reads load it once and
 a self-transfer's credit loads it again, as the reference does). Before
 T8 (reward accrual) the hand-written path stays. Every other precompile
-path is still the hand-written `src-tl/node/pc_*.tl`, checked against the
+path but CurrentCommittee (pc_lg_current_committee.tl) is still the
+hand-written `src-tl/node/pc_*.tl`, checked against the
 reference only by the pcvec vectors, the oracle traces of its program and
 replay.
 
@@ -1234,7 +1298,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 37.8% of src-tl function lines.
+Ratchet: checked >= 38.2% of src-tl function lines.
 
 A gen0 module that gen0 regenerates byte for byte from the program its
 first line names counts as proven, inside the checked share, as the node
@@ -1256,12 +1320,20 @@ and two trusted functions become checked) adds to the checked share. Checking
 crypto/secp256k1_sign.tl by default (its 321 legacy lines become checked)
 adds to it too.
 
+Generating the CurrentCommittee precompile replaces the hand-written
+pc_committee.tl with the proven module pc_lg_current_committee.tl (gen0's
+list bindings in gen0.tl stay `@legacy;`). The same change marks @total six
+more compiler functions that inference already proves (`tlc infer0` state I:
+every callee checked and every trap site proven): lex, u_parse, i_mul,
+p_gcd, p_tighten and p_set_aside (410 lines). The share rises from 37.90%
+to 38.21%, and the ratchet from 37.8% to 38.2%.
+
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 114,794 | 37.9% |
-| `@trusted` | 9,084 | 3.0% |
-| legacy, unchecked (`@legacy;` files) | 179,015 | 59.1% |
-| total | 302,893 | |
+| checked (by default or `@total`) | 116,482 | 38.2% |
+| `@trusted` | 9,099 | 3.0% |
+| legacy, unchecked (`@legacy;` files) | 179,268 | 58.8% |
+| total | 304,849 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -1833,7 +1905,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/node_adapter.tl` | `na_bh_put` | node/iface.tl's if_bh_put: block n's 32-byte hash at h32 into the ring |
 | `src-tl/exec/node_adapter.tl` | `na_bh_get` | node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32 |
 | `src-tl/exec/node_adapter.tl` | `na_extra` | if_extra..+if_extra_len is the extra-data field of the header import.tl decoded (both set together, before exec_block_end); halts unless l is that length and a non-empty field has a pointer |
-| `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and np_committee_set: the np 32-byte keys at a + off of the header's extra data |
+| `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender |
 | `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_off` | pax_off is 0, pax_init's fk_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_bn` | pax_bn is 0 or pax_init's fk_alloc(8 * 65536) (its only assignment); halts on 0 |
@@ -2305,14 +2377,15 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
 | `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_chan.tl` | `ch_bw` | word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults |
-| `src-tl/node/pc_committee.tl` | `cc_w` | word k of cc_b, its init: nd_alloc(32 * 8); k <= 7; before the init cc_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
 | `src-tl/node/pc_fee.tl` | `fe_bw` | word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_guard.tl` | `gd_bw` | word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_kc.tl` | `kc_w` | word k of kc_b, kc_init: nd_alloc(32 * 24); k <= 23; before the init kc_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_kc.tl` | `kc_sw` | word k of kc_s, allocated here on first use (nd_alloc(32 * 16)); k <= 15 |
 | `src-tl/node/pc_kc.tl` | `kc_rw` | word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19 |
+| `src-tl/node/pc_lg_account_keychain.tl` | `tlg_account_keychain_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_address_registry.tl` | `tlg_address_registry_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_current_committee.tl` | `tlg_current_committee_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_dex_price_kernel.tl` | `tlg_dex_price_kernel_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
