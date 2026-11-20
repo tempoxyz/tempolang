@@ -33,7 +33,8 @@
 //     123  a token used after a transition consumed it (or after it was
 //          moved into another local or returned)
 //     124  a token dropped: a live token at a return, break, continue or
-//          the end of its block, a transition's result left unbound (an
+//          the end of its block (or at a call that never returns, for a
+//          session with an "outlives;" line), a transition's result left unbound (an
 //          expression statement, an operand, a use's argument), or a live
 //          token overwritten or shadowed
 //     125  a token consumed on some paths only: the branches of an if
@@ -70,7 +71,13 @@ var ses_ul: [u64; SES_E];
 // Symbols of the words "session" and "by", + 1 (0: never spelled).
 var ses_wsess: u64;
 var ses_wby: u64;
-var ses_text: [u8; 16] = "sessionby";
+// "outlives": a session line "outlives;" marks a protocol whose token stands
+// for something the process's exit does not end (a child process): a call
+// that never returns with such a token live drops it (124). ses_sout per
+// session.
+var ses_wout: u64;
+var ses_sout: [u8; SYM_CAP];
+var ses_text: [u8; 32] = "sessionbyoutlives";
 // Per state symbol: its session + 1, and 1 when a transition leaves it.
 var ses_sid: [u64; SYM_CAP];
 var ses_out: [u8; SYM_CAP];
@@ -128,7 +135,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     if y >= SYM_CAP {
         fail_at(1, 0);
     }
-    if sym_len[y] != n || n > 16 || off > 16 {
+    if sym_len[y] != n || n > 16 || off > 16 || off + n > 32 {
         return 0;
     }
     let b = sym_start[y];
@@ -136,7 +143,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     while k < n fuel 16 {
         let p = b + k;
         let q = off + k;
-        if p >= POOL_CAP || q >= 16 {
+        if p >= POOL_CAP || q >= 32 {
             fail_at(1, 0);
         }
         if sym_pool[p] != ses_text[q] {
@@ -155,6 +162,8 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             ses_wsess = y + 1;
         } else if ses_word(y, 7, 2) {
             ses_wby = y + 1;
+        } else if ses_word(y, 9, 8) {
+            ses_wout = y + 1;
         }
         y = y + 1;
     }
@@ -191,7 +200,7 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     if n >= SYM_CAP || sid >= SYM_CAP {
         fail_at(1, 0);
     }
-    if n <= S_NW_LAST || (ses_wby != 0 && n == ses_wby - 1) {
+    if n <= S_NW_LAST || (ses_wby != 0 && n == ses_wby - 1) || (ses_wout != 0 && n == ses_wout - 1) {
         fail_at(114, line);
     }
     if un_kind[n] == 0 {
@@ -232,7 +241,10 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
     while i < end && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
         let line = ses_line(i);
-        if un_tk(i) == TK_IDENT && un_tp(i + 1, P_COLON) {
+        if ses_wout != 0 && un_tk(i) == TK_IDENT && un_tv(i) == ses_wout - 1 && un_tp(i + 1, P_SEMI) {
+            ses_sout[sid] = 1;
+            i = i + 2;
+        } else if un_tk(i) == TK_IDENT && un_tp(i + 1, P_COLON) {
             let a = un_tv(i);
             if a >= SYM_CAP {
                 fail_at(1, 0);
@@ -511,6 +523,72 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             ses_always[s] = ses_one_ret(b);
         }
         i = i + 1;
+    }
+    // Also a function whose only return is its last statement and calls one
+    // that never returns ("return rt_fatal(code);" after a message, as
+    // witness_fix's wf_die): a few rounds reach wrappers of wrappers.
+    let r = 0;
+    while r < 4 fuel 4 {
+        let j = 0;
+        while j < n_fl && j < MAX_FN fuel MAX_FN {
+            let s = fl_sym[j];
+            let t = fl_tok[j];
+            if s >= SYM_CAP || t >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            if ses_noret[s] == 0 {
+                let k = 0;
+                while k < 64 && t + k < MAX_TOK && un_tk(t + k) != TK_EOF && un_tp(t + k, P_LB) == 0 fuel 64 {
+                    k = k + 1;
+                }
+                if un_tp(t + k, P_LB) {
+                    let f = ses_ret_call(t + k);
+                    if f != 0 && f <= SYM_CAP && ses_noret[f - 1] != 0 {
+                        ses_noret[s] = 1;
+                    }
+                }
+            }
+            j = j + 1;
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+// The body whose { is at b: when its only return is its last statement and
+// reads "return F(...);" (no ";" inside), F's symbol + 1, else 0. F runs
+// first in that expression, so the function returns only if F does.
+@total fn ses_ret_call(b: u64) -> u64 {
+    let d = 0;
+    let n = 0;
+    let last = 0;
+    let semi = 0;               // a ";" after the last return, before the body's end
+    let t = b;
+    while t < MAX_TOK && un_tk(t) != TK_EOF fuel MAX_TOK {
+        if d >= MAX_TOK || n >= MAX_TOK {
+            return 0;
+        }
+        if un_tp(t, P_LB) {
+            d = d + 1;
+        } else if un_tp(t, P_RB) {
+            if d <= 1 {
+                if n == 1 && last != 0 && last < MAX_TOK && semi == 1 && t >= 2 && un_tp(t - 1, P_SEMI) && un_tp(t - 2, P_RP) && un_tk(last + 1) == TK_IDENT && un_tp(last + 2, P_LP) {
+                    let v = un_tv(last + 1);
+                    if v < SYM_CAP {
+                        return v + 1;
+                    }
+                }
+                return 0;
+            }
+            d = d - 1;
+        } else if un_tk(t) == TK_IDENT && un_tv(t) == S_RETURN {
+            n = n + 1;
+            last = t;
+            semi = 0;
+        } else if un_tp(t, P_SEMI) && last != 0 && semi < 2 {
+            semi = semi + 1;
+        }
+        t = t + 1;
     }
     return 0;
 }
@@ -803,6 +881,34 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
             }
             if ses_ls[n] == SES_LIVE {
                 un_fail(124, ses_ln[k]);
+                return 1;
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// A call that never returns at line: a live or owned token of a session
+// that outlives the process ("outlives;") is dropped there (124), since
+// the exit does not end what it stands for (#665, #651: children left
+// running).
+@total fn ses_exit_live(line: u64) -> u64 {
+    if ses_fany == 0 || ses_dead {
+        return 0;
+    }
+    let k = 0;
+    while k < un_nlog && k < UN_LOG fuel UN_LOG {
+        let n = un_ls[k];
+        if n >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let st = ses_ls[n];
+        let u = un_lu[n];
+        if (st == SES_LIVE || st == SES_OWN) && u != 0 && u <= SYM_CAP {
+            let sid = ses_sid[u - 1];
+            if sid != 0 && sid <= SYM_CAP && ses_sout[sid - 1] != 0 {
+                un_fail(124, line);
                 return 1;
             }
         }

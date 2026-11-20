@@ -998,6 +998,7 @@ fn un_stmt() -> u64 {
     }
     want_p(P_SEMI);
     if nr {
+        ses_exit_live(line);
         ses_dead = 1;
         un_lastx = 1;
     }

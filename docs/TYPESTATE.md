@@ -59,9 +59,16 @@ handled:
     }
     let e = tx_exec(ok);   ok is consumed; using it again is 123
 
-A call that never returns (`exit`, or a function whose body starts with
-it, such as rt.tl's rt_fatal) ends its path as a return does: a live token
-there is not dropped.
+A call that never returns (`exit`, a function whose body starts with
+it, such as rt.tl's rt_fatal, or one whose only return is its last
+statement and calls such a function, such as witness_fix's wf_die) ends
+its path as a return does: a live token there is not dropped, since the
+process's exit ends what most tokens stand for. A session whose tokens
+stand for something the exit does not end (a child process, which keeps
+running and holding its pipes) says so with a line `outlives;`: then a
+call that never returns with one of its tokens live or owned is a dropped
+token (124), so every exit path ends the token first (ok_outlives,
+reject_outlives_exit; #665, #651).
 
 A transition owns its source parameter: it may return it as the target
 (`return p;` in tx_validate), hand it to another transition, or end it by
@@ -107,7 +114,7 @@ storage handles (store/).
 | session | where | states and steps | bug it keeps out |
 |---|---|---|---|
 | FrontReq | node/rpc_workers.tl | `-> Staged by rfr_staged; Staged -> by rfr_answer;` a front worker's staged admissions are replayed once, only when there are some | #644 (bugrev/rfr_unstaged: 127) |
-| WfChild | witness_fix/process.tl wf_run | `-> WfLive by wf_fork; WfLive: wf_exited; WfLive: wf_group_drain; WfLive -> by wf_end;` a tool child, once forked, ends only by wf_end: SIGKILL to its process group, the leader reaped, the group drained | #665 (bugrev/witness_group_wait: 122) |
+| WfChild | witness_fix/process.tl wf_run | `-> WfLive by wf_fork; WfLive: wf_exited; WfLive: wf_group_drain; WfLive -> by wf_end; outlives;` a tool child, once forked, ends only by wf_end: SIGKILL to its process group, the leader reaped, the group drained, also before any exit | #665 (bugrev/witness_group_wait: 122; bugrev/witness_exit_live: 124) |
 | TxJournal | node/handler.tl hd_aa | `-> TxOpen by hd_tx_open; TxOpen -> by hd_tx_drop; TxOpen -> by hd_tx_close;` a transaction's journal, once opened, is on every path either reverted and ended (22 invalid or unavailable exits) or kept | none fixed yet (preventive: a forgotten revert would let a rejected transaction's writes reach the block; 124 for a forgotten end, 123 for a second) |
 
 Not a session: #629 (a vpx worker read the build generation after the
