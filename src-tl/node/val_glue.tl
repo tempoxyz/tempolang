@@ -224,7 +224,7 @@ var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
 var vg_m_px: [u8; 32] = " par blocks/rep/run ";      // with TL_PAR: verified, rebuilt and built (children's included)
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
-var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expired/fallback/max_ms/basefee ";
+var vg_m_bt: [u8; 80] = " built txs/blocks/retry/empty/skip/cut/fee/expired/fallback/max_ms/basefee ";
 
 // An n-byte message array printed up to its NUL (at most 4096 bytes).
 @span(s, n) fn vga_puts(s: u64, n: u64) -> u64 {
@@ -409,7 +409,7 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
         na_enum(mp_n_full);
         na_eput(47);
         na_enum(mp_n_refuse);
-        na_eputs(vg_m_bt, 88);
+        na_eputs(vg_m_bt, 80);
         na_enum(vt_n_prop_tx);
         na_eput(47);
         na_enum(vt_n_prop_txblk);
@@ -419,8 +419,6 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
         na_enum(vt_n_build_empty);
         na_eput(47);
         na_enum(vt_n_build_skip);
-        na_eput(47);
-        na_enum(vt_n_build_early);
         na_eput(47);
         na_enum(vt_n_build_cut);
         na_eput(47);
