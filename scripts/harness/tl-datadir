@@ -20,10 +20,9 @@
 #
 # Two backends share these subcommands. A datadir is v1 when D/tempolang/FORMAT
 # exists and v0 when D/tempolang-v0/STORE_FORMAT does. init and
-# init-from-binary-dump on a new datadir create v0 unless TL_DATADIR_V1=1:
-# V1_DEFAULT below flips to 1 once the real disk engine (src-tl/store/eng.tl)
-# is linked into the datadir tool, which until then runs on the TEST-ONLY
-# in-memory engine stub; TL_DATADIR_V1=0 then still selects v0. store-format
+# init-from-binary-dump on a new datadir create v1 (V1_DEFAULT: the datadir
+# tool runs on the disk engine src-tl/store/eng.tl); TL_DATADIR_V1=0 selects
+# v0 instead. store-format
 # prints the format of D's backend with --datadir D, else the one a new
 # datadir gets: 1 (v0) or 2 (v1).
 #
@@ -72,7 +71,7 @@ set -euo pipefail
 
 STORE_FORMAT=1
 STORE_FORMAT_V1=2
-V1_DEFAULT=0
+V1_DEFAULT=1
 VCV2=0xcccccccc00000000000000000000000000000001
 H=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 if [ -f "$H/node/genesis.sh" ]; then GENESIS_SH=$H/node/genesis.sh

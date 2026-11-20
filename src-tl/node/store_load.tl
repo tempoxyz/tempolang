@@ -18,15 +18,13 @@
 // alias), whose root is the store's full root.
 //
 // It walks the store through the disk engine's API (store/eng.tl, prefix
-// eng_; until it lands the TEST-ONLY store/drivers/eng_mem_stub.tl), slot
-// trie keys hashed SB_KB at a time with keccak256_many, and gives each
+// eng_), slot trie keys hashed SB_KB at a time with keccak256_many, and gives each
 // account's slot count (st_load_count) so st_compact can build the tries
 // with st_par_w workers.
 //
 //   sb_store_load(path) -> 0, or SB_E_STORE (the store does not open),
-//       SB_E_CODE (an account's code is missing), SB_E_COUNT (an account's
-//       slot count disagrees with its slots), or state_full.tl's SB_E_FULL /
-//       SB_E_SEALED / SB_E_ACCT
+//       SB_E_CODE (an account's code is missing or past SB_CODE_CAP), or
+//       state_full.tl's SB_E_FULL / SB_E_SEALED / SB_E_ACCT
 //   sb_store_config(path): sizes the state from the store's meta through
 //       prestate_config, as node-input's L line does (drivers and tests;
 //       before anything maps the state)
@@ -42,11 +40,11 @@
 @legacy;
 
 const SB_CODE_CAP = 16777216;
-const SB_STORE_RAM_MIB = 2048;
+// the engine kv page pool while loading: the walk is sequential
+const SB_STORE_RAM_MIB = 256;
 const SB_KB = 256;
 const SB_E_STORE = 13;
 const SB_E_CODE = 14;
-const SB_E_COUNT = 15;
 
 var sb_ready: u64;
 var sb_code: u64;
@@ -77,7 +75,7 @@ fn sb_init() -> u64 {
     }
     sb_code = mmap(SB_CODE_CAP);
     sb_addr = arena_alloc(32);
-    sb_acc = arena_alloc(128);
+    sb_acc = arena_alloc(160);
     sb_empty = arena_alloc(32);
     sb_meta = arena_alloc(512);
     sb_keys = mmap(SB_KB * 32);
@@ -165,21 +163,24 @@ fn sb_load_account() -> u64 {
     if sb_is_empty_code(ch) == 1 {
         ch = st_kempty;
     } else {
+        // eng_code: len + 1, 0 when absent (nothing copied past the cap)
         let cl = eng_code(ch, sb_code, SB_CODE_CAP);
-        if cl == ENG_NONE {
+        if cl == 0 || cl > SB_CODE_CAP + 1 {
             return SB_E_CODE;
         }
-        let ec = prestate_bloat_code(ch, sb_code, cl);
+        let ec = prestate_bloat_code(ch, sb_code, cl - 1);
         if ec != 0 {
             return ec;
         }
     }
-    let e = prestate_bloat_account(sb_addr, sb_be64(sb_acc), sb_acc + 8, ch, sb_acc + 72);
+    // eng_next_account's record: nonce u64 +0, balance +8, code hash +40,
+    // storage root +72, config commitment +104
+    let e = prestate_bloat_account(sb_addr, load64(sb_acc), sb_acc + 8, ch, sb_acc + 104);
     if e != 0 {
         return e;
     }
     let t0 = sb_ms();
-    let k = eng_slots_iter(sb_addr);
+    eng_slots_iter(sb_addr);
     sb_ms_iter = sb_ms_iter + (sb_ms() - t0);
     let m = 0;
     let got = 0;
@@ -200,9 +201,6 @@ fn sb_load_account() -> u64 {
             return e;
         }
         got = got + m;
-    }
-    if got != k {
-        return SB_E_COUNT;
     }
     if st_par_w > 1 {
         st_load_count(st_aget(sb_addr), got);

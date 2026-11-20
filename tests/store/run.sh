@@ -172,7 +172,7 @@ part 2 && [ -f tests/store/state_crash.sh ] && { sh tests/store/state_crash.sh |
 part 2 && [ -f tests/store/eng_dst.sh ] && { sh tests/store/eng_dst.sh || fail=1; }
 # STATE_KILL="seeds restarts" scales the real-process kill DST.
 part 2 && [ -f tests/store/state_kill.sh ] && { sh tests/store/state_kill.sh ${STATE_KILL:-2 4} || fail=1; }
-# datadir v1 (tool, tl-datadir, node store load) on the engine stub; needs
+# datadir v1 (tool, tl-datadir, node store load) on the disk engine; needs
 # bash, python3 and jq.
 if part 2 && [ -f tests/store/datadir.sh ] && command -v python3 >/dev/null && command -v jq >/dev/null; then
     bash tests/store/datadir.sh || fail=1

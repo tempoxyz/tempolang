@@ -212,13 +212,15 @@ eq "genesis = header genesis with the state alloc" "$(jq -S -c . "$GJ" | md5sum)
   "$(jq -S -c '.alloc |= with_entries(.key |= ascii_downcase)' "$G" | md5sum)"
 rc=0; $H run-dir --datadir "$W/none" > /dev/null 2>&1 || rc=$?
 eq "run-dir refuses a datadir that is not initialized" "$rc" 2
-# v0 stays the default for new datadirs without TL_DATADIR_V1, untouched
+# v1 is the default for new datadirs; TL_DATADIR_V1=0 still makes v0, and
+# an existing v0 datadir stays v0 without it
+eq "store-format without TL_DATADIR_V1" "$(TL_DATADIR_V1= $H store-format)" 2
+eq "store-format with TL_DATADIR_V1=0" "$(TL_DATADIR_V1=0 $H store-format)" 1
 D0=$W/datadir0
-eq "store-format without TL_DATADIR_V1" "$(TL_DATADIR_V1= $H store-format)" 1
-TL_DATADIR_V1= $H init --chain "$G" --datadir "$D0" > /dev/null
-TL_DATADIR_V1= $H init-from-binary-dump --chain "$G" --datadir "$D0" "$W/d1.bin" > /dev/null
+TL_DATADIR_V1=0 $H init --chain "$G" --datadir "$D0" > /dev/null
+TL_DATADIR_V1=0 $H init-from-binary-dump --chain "$G" --datadir "$D0" "$W/d1.bin" > /dev/null
 eq "v0 datadir" "$(cat "$D0/tempolang-v0/STORE_FORMAT")/$([ -e "$D0/tempolang" ] && echo v1 || echo none)" 1/none
-eq "v0 is kept with TL_DATADIR_V1=1" "$($H store-format --datadir "$D0")/$($H node-input --datadir "$D0" | tail -1)" "1/F $(readlink -m "$D0")/tempolang-v0/dump"
+eq "v0 is kept without TL_DATADIR_V1" "$(TL_DATADIR_V1= $H store-format --datadir "$D0")/$(TL_DATADIR_V1= $H node-input --datadir "$D0" | tail -1)" "1/F $(readlink -m "$D0")/tempolang-v0/dump"
 eq "v0 run-dir" "$($H run-dir --datadir "$D0")" "$(readlink -m "$D0")/tempolang-v0/run"
 
 # ---- regenesis ----
@@ -275,8 +277,18 @@ python3 -I - "$TOOL" "$W/k.kv" "$W/d2.bin" "$W/g.lines" <<'EOF'
 import os, signal, subprocess, sys, time
 t, kv, dump, lines = sys.argv[1:]
 p = subprocess.Popen([t, "import", kv, dump], stdin=open(lines), stdout=subprocess.DEVNULL)
+# the engine recreates the store at eng_bulk_begin (its header marks the
+# import incomplete until eng_bulk_finish): wait for the new file, then
+# for the stream to be under way
+ino = os.stat(kv).st_ino
 end = time.time() + 30
-while not os.path.exists(kv + ".bulk") and time.time() < end and p.poll() is None:
+def started():
+    try:
+        return os.stat(kv).st_ino != ino or os.stat(kv).st_mtime_ns > t0
+    except FileNotFoundError:
+        return False
+t0 = os.stat(kv).st_mtime_ns
+while not started() and time.time() < end and p.poll() is None:
     time.sleep(0.002)
 time.sleep(0.05)
 if p.poll() is None:
