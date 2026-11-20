@@ -2629,10 +2629,20 @@ fn pr_at_parent(parent: u64) -> u64 {
     return n;
 }
 
+// A block build as a session (tl0c/session.tl, docs/TYPESTATE.md): the
+// selection pr_begin makes (a Selected, 0 when it failed) is executed and
+// sealed by pr_end exactly once, and only once checked non-zero, so no
+// build seals a failed or previous selection, and none is left half done.
+// val_glue adds its wrappers as the same steps.
+session Build {
+    -> Selected by pr_begin;
+    Selected -> by pr_end;
+}
+
 // The first half of vt_node_propose: the state at parent and the selection
 // (pr_sel, pr_nsel; pr_b_ts the header timestamp). 1, else 0 (pr_fail).
 // val_glue sends the selection to tempolang peers between the halves.
-fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> u64 {
+fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected {
     vt_init();
     pr_init();
     pr_t0 = imp_now_ms();
@@ -2665,10 +2675,11 @@ fn pr_begin(parent: u64, view: u64, ts_ms: u64) -> u64 {
 
 // A block built now (vt_node_propose first takes a speculative one).
 fn pr_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
-    if pr_begin(parent, view, ts_ms) != 1 {
+    let b = pr_begin(parent, view, ts_ms);
+    if b == 0 {
         return 0;
     }
-    return pr_end(parent, view, out);
+    return pr_end(b, parent, view, out);
 }
 
 // A peer's streamed selection rebuilt (val_glue): the glue set pr_sel /
@@ -3065,10 +3076,8 @@ fn pr_pipe_build(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
 }
 
 // The second half: execute the selection, seal it (digest at out). 1, else 0.
-fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
+fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
     let ts = pr_b_ts;
-    let n = pr_b_n;
-    let ae = 0;
     let e = pr_build(ts, view);
     imp_sb_n = 0;
     // A struck tx may have held back another at its nonce (a replacement):
@@ -3083,7 +3092,7 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
             pr_sel2[i] = pr_sel[i];
             i = i + 1;
         }
-        ae = pr_reapply(n);
+        let ae = pr_reapply(pr_b_n);
         if ae != 0 {
             return pr_fail(ae);
         }
@@ -3109,13 +3118,13 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
     if e != 0 || (v != 1 && pr_skipped > 0) {
         // built again by re-execution
         vt_n_build_fallback = vt_n_build_fallback + 1;
-        ae = pr_reapply(n);
+        let ae = pr_reapply(pr_b_n);
         if ae != 0 {
             return pr_fail(ae);
         }
         pr_strict = 1;
         pr_select(ts, view);
-        e = pr_build_retry(ts, view, n);
+        e = pr_build_retry(ts, view, pr_b_n);
         pr_strict = 0;
         if e != 0 {
             return pr_fail(e);
@@ -3348,9 +3357,10 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64) -> u64 {
     let r = 0;
     if pr_fx_st == 1 {
         vt_stream = 1;
-        if pr_begin(parent, view, ts_ms) == 1 {
+        let b = pr_begin(parent, view, ts_ms);
+        if b != 0 {
             pr_fx_selrec(h);
-            r = pr_end(parent, view, h + 136);
+            r = pr_end(b, parent, view, h + 136);
         }
         vt_stream = 0;
     } else {

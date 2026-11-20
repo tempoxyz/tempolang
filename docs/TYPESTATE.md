@@ -27,7 +27,9 @@ a transition from A takes an A, one to B returns a B, a use of A takes an
 A. A function that takes a state but is neither a transition from it nor
 a use of it does not compile (122), so the declaration is the complete
 list of what may be done in each state. "session" and "by" are plain
-words outside a session item.
+words outside a session item. A session may be declared in pieces: a later
+`session Build { ... }` adds its lines to the first, so a file declares the
+steps it defines and a program built without that file keeps the rest.
 
 ## The rules
 
@@ -109,6 +111,7 @@ storage handles (store/).
 | FrontReq | node/rpc_workers.tl | `-> Staged by rfr_staged; Staged -> by rfr_answer;` a front worker's staged admissions are replayed once, only when there are some | #644 (bugrev/rfr_unstaged: 127) |
 | WfChild | witness_fix/process.tl wf_run | `-> WfLive by wf_fork; WfLive: wf_exited; WfLive: wf_group_drain; WfLive -> by wf_end;` a tool child, once forked, ends only by wf_end: SIGKILL to its process group, the leader reaped, the group drained | #665 (bugrev/witness_group_wait: 122) |
 | TxJournal | node/handler.tl hd_aa | `-> TxOpen by hd_tx_open; TxOpen -> by hd_tx_drop; TxOpen -> by hd_tx_close;` a transaction's journal, once opened, is on every path either reverted and ended (22 invalid or unavailable exits) or kept | none fixed yet (preventive: a forgotten revert would let a rejected transaction's writes reach the block; 124 for a forgotten end, 123 for a second) |
+| Build | node/propose.tl, node/val_glue.tl, drivers/node_build.tl | `-> Selected by pr_begin; Selected -> by pr_end;` (val_glue adds its vgl_ wrappers as the same steps) a block's selection is executed and sealed once, only when pr_begin succeeded | none fixed yet (preventive: sealing a failed or previous selection, or a build left half done; 127, 123, 124) |
 
 Not a session: #629 (a vpx worker read the build generation after the
 fork instead of before) is an order between a read and fork(2); a token

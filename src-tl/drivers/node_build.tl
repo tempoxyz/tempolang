@@ -188,7 +188,7 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
     let ok = pr_begin(bh, num, ts);
     pr_sb_np = 0;
     pr_sb_cap = 0;
-    if ok != 1 {
+    if ok == 0 {
         return 0;
     }
     pr_sb_ustart();
@@ -201,7 +201,7 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
     }
     imp_sb_n = pr_nsel;
     pr_sb_union = 1;
-    let r = pr_end(bh, num, out);
+    let r = pr_end(ok, bh, num, out);
     pr_sb_union = 0;
     imp_sb_n = 0;
     nb_sb_uni = nb_us() - t1;
