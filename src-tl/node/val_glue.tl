@@ -26,7 +26,7 @@
 // (node/genesis.sh with no RPC) in place of B 0 and R builds block 0 from
 // the genesis file and the alloc (vg_gen_synth): a validator then starts
 // from genesis with no tempo node. "F <path>" lines after the A/S lines
-// load genesis state files (a state-bloat dump) into the alloc; "Y ..."
+// load genesis state files (a state-bloat dump) into the alloc; "L ..."
 // sizes the state ("genesis state files" below).
 // "G *" (every peer) or "G <ed25519 key>" (that peer; one line each) names
 // the tempolang peers the transactions the RPC pool turns pending are
@@ -642,7 +642,7 @@ fn vg_tr_init() -> u64 {
     return 0;
 }
 
-// ---- genesis state files (node input "F <path>", "Y <sizes>") ----------
+// ---- genesis state files (node input "F <path>", "L <sizes>") ----------
 // "F <path>": a genesis state file loaded into the alloc: after the last
 // A/S line and before the first B line (block 0 is anchored there, or at
 // the end of a genesis-only input; an E line may come before both, as
@@ -655,10 +655,10 @@ fn vg_tr_init() -> u64 {
 // alloc-only state root, and block 1 runs on the alloc and the file's state
 // (state_full.tl's root alias). Prints "node: state file <path> ok
 // <entries> <slots> <ms> ms" (or "fail <code>" and exits 1, fail 63).
-// "Y <accounts> <slots> <codes> <code bytes> <pool bytes>": the state
+// "L <accounts> <slots> <codes> <code bytes> <pool bytes>": the state
 // tables' capacity and the trie node pool (0: a default). Read before any
 // other line (vg_state_presize), like the F lines' total size, which sizes
-// them when there is no Y line.
+// them when there is no L line.
 var vg_m_sf: [u8; 16] = " state file ";
 var vg_m_ms: [u8; 8] = " ms";
 
@@ -727,7 +727,7 @@ fn vg_state_files_root() -> u64 {
     return 0;
 }
 
-// Before the input loop: the Y line, else the F lines' total size, sizes
+// Before the input loop: the L line, else the F lines' total size, sizes
 // the state (it must be set before the first A line maps the tables).
 fn vg_state_presize() -> u64 {
     let save = ip;
@@ -745,7 +745,7 @@ fn vg_state_presize() -> u64 {
         if tag == 'F' {
             ip = k + 1;
             total = wadd(total, vgl_sf_file_size(vg_path_at()));
-        } else if tag == 'Y' {
+        } else if tag == 'L' {
             ip = k + 1;
             let a = get_dec();
             let s = get_dec();
@@ -1224,7 +1224,7 @@ fn node_start(gen: u64) -> u64 {
             vg_devp2p_line();
         } else if tag == 'J' || tag == 'Q' || tag == 'X' || tag == 'Y' {
             // a second RPC port, the faucet, metrics (node/val_harness.tl)
-            vgl_vh_line(tag);
+            vh_line(tag);
         } else if tag == 'U' {
             vg_vx = get_dec();
         } else if tag == 'H' {
@@ -1236,7 +1236,7 @@ fn node_start(gen: u64) -> u64 {
                 rs_cap = ringb;
             }
             // [<a.b.c.d>]: the address it binds (node/val_harness.tl)
-            vgl_vh_addr();
+            vh_addr();
             vga_puts(bufaddr(vg_m_node), 16);
             vga_puts(bufaddr(vg_m_rpc), 8);
             put_num(port);
@@ -1380,7 +1380,7 @@ fn node_start(gen: u64) -> u64 {
     // TL_SPLITVAL (default 1): admission in a process of its own (node/spv.tl),
     // forked before the recovery workers so each process has its own
     // the RPC's front workers and the metrics process (node/val_harness.tl)
-    vgl_vh_go();
+    vh_go();
     spv_start();
     if mp_fd != 0 || vr_on == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
@@ -3783,7 +3783,7 @@ var vg_pa_ms: u64;
     if sxv_n[sx_inst] != 0 && sx_leader(view) == sx_me[sx_inst] {
         led = 1;
     }
-    vgl_vh_fin(vt_tip_num, led);
+    vh_fin(vt_tip_num, led);
     if vd_tr != 0 {
         vd_tr_ev('c', view, 0);
     }
@@ -4522,10 +4522,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
 @trusted("node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet)") fn vgl_vr_gossip_in_job(p: u64, n: u64, jp: u64) -> u64 { return vr_gossip_in_job(p, n, jp); }
 @trusted("node/val_rpc.tl's vr_listen (@legacy, not checked yet)") fn vgl_vr_listen(port: u64) -> u64 { return vr_listen(port); }
-@trusted("node/val_harness.tl's vh_addr (@legacy, not checked yet)") fn vgl_vh_addr() -> u64 { return vh_addr(); }
-@trusted("node/val_harness.tl's vh_line (@legacy, not checked yet)") fn vgl_vh_line(tag: u64) -> u64 { return vh_line(tag); }
-@trusted("node/val_harness.tl's vh_go (@legacy, not checked yet)") fn vgl_vh_go() -> u64 { return vh_go(); }
-@trusted("node/val_harness.tl's vh_fin (@legacy, not checked yet)") fn vgl_vh_fin(height: u64, led: u64) -> u64 { return vh_fin(height, led); }
 @trusted("node/val_rpc.tl's vr_poll_until (@legacy, not checked yet)") fn vgl_vr_poll_until(end: u64) -> u64 { return vr_poll_until(end); }
 @trusted("node/val_rpc.tl's vr_pool_has (@legacy, not checked yet)") fn vgl_vr_pool_has(h32: u64) -> u64 { return vr_pool_has(h32); }
 @trusted("node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet)") fn vgl_vr_pool_raw(h32: u64) -> u64 { return vr_pool_raw(h32); }

@@ -53,7 +53,6 @@ src-tl/crypto/bn254_jit.tl,1458,bnj_f2sub,call2,"call2(bnj_f_f2sub, d, a | (b <<
 src-tl/crypto/bn254_jit.tl,1462,bnj_f2mul,call2,"call2(bnj_f_f2mul, d, a | (b << 16))",local TL JIT code or Linux ABI; see per-target assignment ledger
 src-tl/crypto/bn254_jit.tl,1466,bnj_f2sqr,call2,"call2(bnj_f_f2sqr, d, a)",local TL JIT code or Linux ABI; see per-target assignment ledger
 src-tl/crypto/bn254_jit.tl,1470,bnj_f2xi,call2,"call2(bnj_f_f2xi, d, a)",local TL JIT code or Linux ABI; see per-target assignment ledger
-src-tl/crypto/bn254_jit.tl,1474,bnj_f6add,call2,"call2(bnj_f_f6add, d, a | (b << 16))",local TL JIT code or Linux ABI; see per-target assignment ledger
 src-tl/crypto/bn254_jit.tl,1478,bnj_f6sub,call2,"call2(bnj_f_f6sub, d, a | (b << 16))",local TL JIT code or Linux ABI; see per-target assignment ledger
 src-tl/crypto/bn254_jit.tl,1482,bnj_f6v,call2,"call2(bnj_f_f6v, d, a)",local TL JIT code or Linux ABI; see per-target assignment ledger
 src-tl/crypto/bn254_jit.tl,1486,bnj_f6mul,call2,"call2(bnj_f_f6mul, d, a | (b << 16))",local TL JIT code or Linux ABI; see per-target assignment ledger

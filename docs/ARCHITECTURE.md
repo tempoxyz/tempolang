@@ -3434,7 +3434,7 @@ Tempo runs commonware-consensus 2026.10.0 Simplex per epoch
   height is re-proposed (payload = parent, commonware's marshal) and
   node_verify accepts such a re-proposal; every other proposal is checked
   against the epoch's context. The node applies Tempo's CurrentCommittee
-  system call at each boundary block (node/import.tl imp_committee, T8:
+  system call at each boundary block (exec/node_adapter.tl na_committee, T8:
   epoch and the outcome's players written to 0xc077e0..; on when
   imp_epoch_len is set, as val_glue does from genesis epochLength), without
   which the boundary's state root differs. Its proposals carry DKG data
