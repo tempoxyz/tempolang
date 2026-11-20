@@ -526,7 +526,14 @@ passes the constant N as P, not in the calldata (one op behind several
 selectors, such as is_authorized_as behind isAuthorized and the fixed-role
 isAuthorizedSender/Recipient/MintRecipient), `since F`
 makes SEL an unknown selector before fork F, `host F` calls F(a) for the
-input externs, and `returns G [bytesN] ..` over ghosts returns a view's
+input externs, `arg P bytes F` decodes a dynamic ABI `bytes` argument
+into bytes32 parameter P: the call's shape check adds np_arg_bytes (a bad
+offset or length reverts empty, as the other malformed calldata), which
+leaves the bytes at np_dp, np_dn long, and after any np_mut, at P's place
+among the arguments, F(word), a host function, writes P's word or returns
+the call's revert (one per declaration; P is not fixed, caller, witness or
+another arg form; the guard's balanceOf, whose host gd_abi_key decodes the
+claim receipt and hashes its key), and `returns G [bytesN] ..` over ghosts returns a view's
 words in order: an address or number right-aligned, bytesN left-aligned)
 and `revert ERR = SEL` (`revert ERR = panic K`: Solidity's Panic(uint256 K),
 such as the reference's checked-arithmetic 0x11). `arg P bool` decodes an
@@ -643,6 +650,13 @@ module and tests/gen0/bad_list_*.tl the rejected uses (a list read in an
 op or invariant, compared, assigned another cell or copied to a word, a
 list behind a plain abi argument or metered entry, system without mut, a
 raw entry whose op reads a cell).
+`model CELL` binds a cell or extern that only
+hand-written paths use (the guard's claim pre-checks and escrow while
+those stay in pc_guard.tl): it reads as an unsupported path (np_uns(75))
+and no generated call reaches it, which gen0 checks, rejecting a model
+cell that another declaration names or that the body of any op a
+declaration names (an entry's, abi's or event's) mentions; the oracle's
+replay drops the bindings, so the reference still runs every op over it.
 
 Past bugs gen0 rejects (tests/gen0, run by tests/gen0/run.sh: each bad_X.tl
 is the buggy shape and gen0 must exit 4 on it; the fixed shape is the
@@ -2405,6 +2419,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_current_committee.tl` | `tlg_current_committee_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_dex_price_kernel.tl` | `tlg_dex_price_kernel_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_receive_policy_guard.tl` | `tlg_receive_policy_guard_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
@@ -8994,6 +9009,15 @@ again), so reroute claims by that recovery authority are metered;
 store_blocked runs with the main key. Bounds: invalid reasons and kinds
 cannot reach the guard through TIP-20, and receiver_invalid needs a master
 to unregister: never drawn.
+Every third step then calls balance_of (the balanceOf view, its ghost
+balance_out) on the domain's bytes32 words in turn, without a draw, so a
+seed's other ops are those it drew before the view was added. In the node
+balanceOf is gen0's (`src-tl/node/pc_lg_receive_policy_guard.tl`, `node abi
+balance_of = 0x78415365 arg key bytes gd_abi_key returns balances(key)`):
+gd_abi_key in pc_guard.tl decodes the receipt and derives its key as the
+hand-written path did, and the other selectors go to pc_guard.tl's
+np_guard_rest (`node abi_group PA_GUARD else np_guard_rest`), the cells
+only they use declared `node model`.
 
 **configurable_account** (`configurable_account.rs`,
 `gen_configurable_account.tl`). Genesis: the precompile alone. update_config
