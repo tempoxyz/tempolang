@@ -4,6 +4,7 @@
 # end rejects); scripts/test.sh fails when a listed one compiles again.
 # Regenerate the list with sh tests/oracle/static.sh.
 claim_rewards-no-policy
+fm-no-cannot-change
 fm-pre-tx-no-send-policy
 fm-no-user-token-write
 fm-mint-no-min-lock
@@ -12,14 +13,19 @@ fm-post-tx-credits-payer
 fm-distribute-no-pause-check
 fm-rebalance-pays-sender
 fm-pre-tx-no-reservation
+fm-post-tx-no-token-check
+fm-two-hop-strict-first-leg
+fm-rebalance-strict-fm-balance
 fm-burn-no-reserved-check
 r-set-admin-no-auth
+r-create-type-lt
 r-binding-no-set
 r-whitelist-no-remove
 r-admin-exists-ne
 r-admin-exists-gt
 r-compound-next-id
 n-no-key-check
+n-expiry-lt
 n-no-seen-write
 v-add-no-exists
 v-by-index-le
@@ -31,6 +37,7 @@ dex-ask-no-policy
 dex-flip-tick-order
 dex-no-seq-inc
 dex-no-max-in
+dex-min-order-gt
 dex-bid-fill-pays-taker
 dex-ask-fill-pays-taker
 dex-cancel-rem-gt1
@@ -45,6 +52,7 @@ kc-sentinel-spend
 kc-period-end-gt
 kc-refund-zero-cap
 kc-expiry-boundary
+kc-approve-rollover-cap
 tf-usd-no-check
 tf-reserved-le
 tf-no-logo-check
@@ -58,14 +66,17 @@ ar-get-master-stale
 rg-no-authority
 rg-claim-ge
 rg-no-nonce-write
+rg-claim-gt1
 rg-no-spending-limit
 ca-no-primitive-root
 ca-version-le
 ca-no-version-write
 cc-no-epoch-write
+cc-no-ids-write
 cc-epoch-off
 z-no-policy-check
 z-no-sequencer-check
+z-id-end-off
 z-no-closed-loop-check
 z-no-admin-check
 z-no-metadata-check
@@ -81,14 +92,21 @@ sc-direct-credit-gt1
 sc-mint-cap-le
 sc-end-budget-no-write
 cr-no-zero-deposit
+cr-close-capture-lt
 cr-settle-no-settled-write
 cr-top-up-no-payer-check
+cr-withdraw-grace-off
+cr-top-up-headroom-lt
 cr-request-close-restamps
 cr-top-up-keeps-close-request
 cr-open-no-credit-spend
 cr-close-no-credit
 cr-withdraw-no-refund
+cr-mint-cap-lt
+cr-top-up-abi-lt
 cr-top-up-zero-keeps-stamp-1
+cr-top-up-balance-lt
+cr-withdraw-stamp-gt1
 sv-kc-no-revoked
 sv-kc-expiry-le
 sv-kc-type-ne
@@ -99,3 +117,4 @@ zv-portal-ne
 zv-no-proof-any
 zv-verdict-stays
 zv-attested-not
+mint-cap-lt

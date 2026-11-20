@@ -152,6 +152,9 @@ op create_pair(base: address, book: bytes32)
     // book_keys.push(key); book's index + 1 recorded once.
     modifies book_pos[book], book_keys_len
     ensures book_pos[book] == old(book_keys_len) + 1 && book_keys_len == old(book_keys_len) + 1 && old(book_pos[book]) == 0 && is_tip20[base] && !pair_not_usd[base]
+    // Liveness (mod.rs:create_pair): its four checks; book_keys.push fails
+    // at u32::MAX entries (storage/types/vec.rs push).
+    completes when is_tip20[base] && !pair_not_usd[base] && book_pos[book] == 0 && book_keys_len < U32_MAX
 {
     require is_tip20[base] else InvalidBaseToken;
     require !pair_not_usd[base] else InvalidCurrency;
@@ -164,7 +167,11 @@ op create_pair(base: address, book: bytes32)
 // book_key_for_index(index) is book_keys[index] (PairDoesNotExist past the
 // end); from T8 every book gets its index at creation and nothing changes it,
 // so book_key_index of that key is index itself and the op is a no-op.
-op set_book_index(index: u64) {
+op set_book_index(index: u64)
+    // Liveness (book_key_for_index): only an index past the end fails.
+    completes when index < book_keys_len
+    reverts when index >= book_keys_len
+{
     require index < book_keys_len else PairDoesNotExist;
 }
 
@@ -180,6 +187,15 @@ op place_ask(sender: address, amount: u256, tick: u64)
     ensures base_ok[sender][DEX] && !paused[BASE] && book_pos[BOOK] > 0
     ensures base_bal[sender] == old(base_bal[sender]) - amount when base_bal[sender] >= amount
     ensures base_bal[sender] == 0 when base_bal[sender] < amount
+    // Liveness (mod.rs:place, internal-balance route): tick in [MIN_TICK,
+    // MAX_TICK] inclusive and aligned, amount >= MIN_ORDER_AMOUNT inclusive,
+    // quote DEX -> sender authorized and unpaused (T4+), base sender -> DEX
+    // authorized and unpaused, escrow from the internal balance;
+    // book_keys_len < U32_MAX stands for validate_or_create_pair's push and
+    // order_seq < U64_MAX for the model's u64 order id.
+    completes when book_keys_len < U32_MAX && tick >= MIN_T && tick <= MAX_T && !misaligned[tick] && amount >= MIN_ORDER_AMOUNT && quote_ok[DEX][sender] && !paused[QUOTE] && base_ok[sender][DEX] && !paused[BASE] && base_bal[sender] >= amount && order_seq < U64_MAX
+    // Reverts (decrement_balance_or_transfer_from): a shortfall the wallet cannot cover.
+    reverts when base_bal[sender] < amount && base_wallet_short[sender]
 {
     // validate_or_create_pair: BASE is a USD TIP-20 whose quote is pathUSD
     // (fixed at token creation), so only the book_keys push can fail.
@@ -226,6 +242,11 @@ op place_bid(sender: address, amount: u256, tick: u64, quote_amount: u256)
     ensures !paused[BASE] && quote_ok[sender][DEX] && !paused[QUOTE] && book_pos[BOOK] > 0
     ensures quote_bal[sender] == old(quote_bal[sender]) - quote_amount when quote_bal[sender] >= quote_amount
     ensures quote_bal[sender] == 0 when quote_bal[sender] < quote_amount
+    // Reverts (decrement_balance_or_transfer_from): a shortfall the wallet cannot cover.
+    reverts when quote_bal[sender] < quote_amount && quote_wallet_short[sender]
+    // Liveness: as place_ask, escrowing quote_amount = base_to_quote(amount,
+    // tick, Up), which reverts past u128 (price_ok: the witness is right).
+    completes when book_keys_len < U32_MAX && tick >= MIN_T && tick <= MAX_T && !misaligned[tick] && amount >= MIN_ORDER_AMOUNT && quote_amount <= max_u128 && price_ok[order_seq] && base_ok[DEX][sender] && !paused[BASE] && quote_ok[sender][DEX] && !paused[QUOTE] && quote_bal[sender] >= quote_amount && order_seq < U64_MAX
 {
     // validate_or_create_pair: BASE is a USD TIP-20 whose quote is pathUSD
     // (fixed at token creation), so only the book_keys push can fail.
@@ -279,6 +300,8 @@ op place_flip_ask(sender: address, amount: u256, tick: u64, flip_tick: u64)
     ensures quote_ok[DEX][sender] && !paused[QUOTE] && base_ok[sender][DEX] && !paused[BASE] && book_pos[BOOK] > 0
     ensures base_bal[sender] == old(base_bal[sender]) - amount when base_bal[sender] >= amount
     ensures base_bal[sender] == 0 when base_bal[sender] < amount
+    // Reverts (decrement_balance_or_transfer_from): a shortfall the wallet cannot cover.
+    reverts when base_bal[sender] < amount && base_wallet_short[sender]
 {
     // validate_or_create_pair: BASE is a USD TIP-20 whose quote is pathUSD
     // (fixed at token creation), so only the book_keys push can fail.
@@ -328,6 +351,8 @@ op place_flip_bid(sender: address, amount: u256, tick: u64, flip_tick: u64, quot
     ensures !misaligned[tick] && base_ok[DEX][sender] && !paused[BASE] && quote_ok[sender][DEX] && !paused[QUOTE] && book_pos[BOOK] > 0
     ensures quote_bal[sender] == old(quote_bal[sender]) - quote_amount when quote_bal[sender] >= quote_amount
     ensures quote_bal[sender] == 0 when quote_bal[sender] < quote_amount
+    // Reverts (decrement_balance_or_transfer_from): a shortfall the wallet cannot cover.
+    reverts when quote_bal[sender] < quote_amount && quote_wallet_short[sender]
 {
     // validate_or_create_pair: BASE is a USD TIP-20 whose quote is pathUSD
     // (fixed at token creation), so only the book_keys push can fail.
@@ -383,6 +408,12 @@ op cancel(sender: address, id: u64, refund: u256)
     ensures bid_rem[id] == 0 && !order_maker[id][sender] && !order_flip[id] && old(order_maker[id][sender])
     ensures quote_bal[sender] == old(quote_bal[sender]) + refund && bid_escrow[id] == 0 && bid_total == old(bid_total) - old(bid_escrow[id]) && price_ok[id] when bid_rem[id] > 0
     ensures ask_rem[id] == 0 && base_bal[sender] == old(base_bal[sender]) + old(ask_rem[id]) && ask_total == old(ask_total) - old(ask_rem[id]) when bid_rem[id] == 0
+    // Liveness (mod.rs:cancel): a live order (nonzero maker, remaining > 0)
+    // whose maker is the sender; the refund itself cannot fail.
+    completes when bid_rem[id] > 0 && order_maker[id][sender] && price_ok[id] && refund <= bid_escrow[id]
+    completes when bid_rem[id] == 0 && ask_rem[id] > 0 && order_maker[id][sender]
+    reverts when !order_maker[id][sender]
+    reverts when bid_rem[id] == 0 && ask_rem[id] == 0
 {
     if bid_rem[id] > 0 {
         require order_maker[id][sender] else Unauthorized;
@@ -415,6 +446,11 @@ op cancel_stale_order(id: u64, maker: address, refund: u256)
     ensures !base_may_receive[maker] when bid_rem[id] > 0 && quote_may_send[maker]
     ensures ask_rem[id] == 0 && base_bal[maker] == old(base_bal[maker]) + old(ask_rem[id]) && ask_total == old(ask_total) - old(ask_rem[id]) when bid_rem[id] == 0
     ensures !quote_may_receive[maker] when bid_rem[id] == 0 && base_may_send[maker]
+    // Liveness (mod.rs:cancel_stale_order + is_maker_authorized): a live order
+    // whose maker may not send its escrow token is stale (T4+'s payout check
+    // only adds stale orders; the ensures above state the converse).
+    completes when bid_rem[id] > 0 && order_maker[id][maker] && price_ok[id] && refund <= bid_escrow[id] && !quote_may_send[maker]
+    completes when bid_rem[id] == 0 && ask_rem[id] > 0 && order_maker[id][maker] && !base_may_send[maker]
 {
     if bid_rem[id] > 0 {
         // WITNESS: maker is the order's maker.
@@ -484,6 +520,9 @@ op swap_exact_in_bid(sender: address, maker: address, id: u64, amount_in: u256, 
     ensures base_bal[sender] == old(base_bal[sender]) when maker == sender && base_bal[sender] >= amount_in
     ensures bid_escrow[id] == old(bid_escrow[id]) - quote_out && bid_total == old(bid_total) - quote_out && order_maker[id][maker] when amount_in < bid_rem[id]
     ensures bid_escrow[id] == 0 && bid_total == old(bid_total) - old(bid_escrow[id]) && !order_maker[id][maker] when amount_in == bid_rem[id]
+    // (Success needs 13 atoms, past the checker's 8: no completes clause.)
+    // Reverts (decrement_balance_or_transfer_from): a shortfall the wallet cannot cover.
+    reverts when base_bal[sender] < amount_in && base_wallet_short[sender]
 {
     // validate_and_build_route: token_in unpaused (T3+), the pair exists.
     require !paused[BASE] else ContractPaused;
@@ -538,6 +577,9 @@ op swap_exact_out_ask(sender: address, maker: address, id: u64, amount_out: u256
     ensures quote_bal[sender] == old(quote_bal[sender]) when maker == sender
     ensures !order_maker[id][maker] when amount_out == ask_rem[id]
     ensures order_maker[id][maker] when amount_out < ask_rem[id]
+    // (Success needs 12 atoms, past the checker's 8: no completes clause.)
+    // Reverts (decrement_balance_or_transfer_from): a shortfall the wallet cannot cover.
+    reverts when sender != maker && quote_bal[sender] < amount_in && quote_wallet_short[sender]
 {
     require !paused[QUOTE] else ContractPaused;
     require book_pos[BOOK] > 0 else PairDoesNotExist;

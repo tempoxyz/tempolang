@@ -66,3 +66,8 @@ check tests/lang3/prop_step2.tl => tests/golden-tl/lang3/prop_step2.out
 !1 check tests/lang3/prop_step2_resurrect.tl => tests/golden-tl/lang3/prop_step2_resurrect.out
 !1 check tests/lang3/prop_step2_scalar.tl => tests/golden-tl/lang3/prop_step2_scalar.out
 !1 check tests/lang3/prop_step_strict.tl => tests/golden-tl/lang3/prop_step_strict.out
+# completes [when P] / reverts when P: when an op must succeed or revert.
+check tests/lang3/prop_completes.tl => tests/golden-tl/lang3/prop_completes.out
+!1 check tests/lang3/prop_completes_narrow.tl => tests/golden-tl/lang3/prop_completes_narrow.out
+!1 check tests/lang3/prop_completes_extra.tl => tests/golden-tl/lang3/prop_completes_extra.out
+!1 check tests/lang3/prop_reverts.tl => tests/golden-tl/lang3/prop_reverts.out

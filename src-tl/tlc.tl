@@ -547,7 +547,7 @@ fn tlc_g(n: u64) -> u64 {
 // lang3 message pieces, NUL-separated: kind names (division_by_zero,
 // cost), then the division and cost texts, the counterexample's, and tlc
 // cost's.
-var tlc_l3s: [u8; 384] = "division_by_zero\0cost\0` is nonzero in `\0`: the worst path does \0 storage operations (\0 reads, \0 writes) but the op declares cost \0\n    counterexample: \0 = \0, \0 storage operations on the worst path (\0 writes)\0; declared cost \0 (incomplete: the op is rejected)\0ensures\0modifies\0 may break `ensures \0 may change `\0`, which its modifies clause does not list\0";
+var tlc_l3s: [u8; 448] = "division_by_zero\0cost\0` is nonzero in `\0`: the worst path does \0 storage operations (\0 reads, \0 writes) but the op declares cost \0\n    counterexample: \0 = \0, \0 storage operations on the worst path (\0 writes)\0; declared cost \0 (incomplete: the op is rejected)\0ensures\0modifies\0 may break `ensures \0 may change `\0`, which its modifies clause does not list\0completes\0 may revert here, against `\0 may complete, against `\0";
 
 // tl's own capacity limits (check.tl's CK_LIM_STACK.. as ck_mwhat 6..11),
 // then the texts of the dropped diagnostics' and a failed parse's limit
@@ -598,16 +598,16 @@ fn tlc_lost(path: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     while k < n fuel 24 {
-        while i < 384 && tlc_l3s[i] != 0 fuel 384 {
+        while i < 448 && tlc_l3s[i] != 0 fuel 448 {
             i = i + 1;
         }
-        if i >= 384 {
+        if i >= 448 {
             fail(K_LIMIT, 0);
         }
         i = i + 1;
         k = k + 1;
     }
-    while i < 384 && tlc_l3s[i] != 0 fuel 384 {
+    while i < 448 && tlc_l3s[i] != 0 fuel 448 {
         put(tlc_l3s[i]);
         i = i + 1;
     }
@@ -702,6 +702,8 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         tlc_l3(14);
     } else if kind == DK_MODIFIES {
         tlc_l3(15);
+    } else if kind == DK_COMPLETES {
+        tlc_l3(19);
     } else if kind >= DK_DIVZERO {
         tlc_l3(kind - DK_DIVZERO);
     } else {
@@ -828,6 +830,20 @@ fn tlc_diag(path: u64, r: u64) -> u64 {
         tlc_l3(17);
         tlc_put_st(inv);
         tlc_l3(18);
+    } else if kind == DK_COMPLETES {
+        // op `o` may revert here, against `completes when P`, or may
+        // complete, against `reverts when P`
+        put(96);
+        if inv >= MAX_ENS {
+            fail(K_LIMIT, 0);
+        }
+        if prp_cmp[inv] == 2 {
+            tlc_l3(21);
+        } else {
+            tlc_l3(20);
+        }
+        put_src(prp_ts[inv], prp_te[inv]);
+        put(96);
     } else if kind == DK_LIMIT && f48 >= CK_LIM_STACK {
         tlc_s(TS_QC);
         tlc_cap(f48 - CK_LIM_STACK);

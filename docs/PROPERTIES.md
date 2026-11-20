@@ -81,6 +81,27 @@ the op, clause, alias case and path, with a counterexample like lang3's
 checked products). Revert paths leave the pre-state, so they owe only
 clauses that hold of it; `ensures ... on revert` is not needed.
 
+### `completes` and `reverts`
+
+`ensures` binds only the paths that complete, so it cannot see a call that
+reverts when the reference succeeds (a narrowed `require`), nor a call that
+completes when the reference reverts (a dropped one). Two clauses state
+when an op must succeed or fail, both read in the pre-state:
+
+```
+op mint(to: address, amount: u256)
+    completes when amount <= U64_MAX && supply + amount <= cap
+    reverts when supply + amount > cap
+{ ... }
+```
+
+`completes [when P]`: at every `require` on a path where P held, the
+require's condition is proven from the path's facts, so the op does not
+revert there (check.tl ck_completes, at each require). `reverts when P`:
+a path that completes must contradict P (checked with the ensures, at the
+path's end). Both fail as `error[completes]` with the require's line or
+the clause. Tests: tests/lang3/prop_completes*.tl, prop_reverts.tl.
+
 ### `modifies`
 
 `modifies L`: the op writes no cell outside L. L lists scalars, maps
@@ -166,20 +187,20 @@ tempoxyz/tempo) does: the cells it writes and the values it leaves
 (`ensures`), the cells it must not touch (`modifies`), and the program's
 bounds, conservation, monotone counters and one-way flags. The measure is
 the oracle's planted bugs: `sh tests/oracle/static.sh` applies each source
-mutant of tests/oracle/mutants.txt and runs `tlc check`; 96 of 128 are
-now rejected at compile time (3 before), and tests/oracle/static.txt
+mutant of tests/oracle/mutants.txt and runs `tlc check`; 115 of 128 are
+now rejected at compile time (3 before properties, 96 before `completes`
+and `reverts`), and tests/oracle/static.txt
 lists them as a ratchet (scripts/test.sh's oracle/static fails when one
 compiles again; the oracle reports them as SKIP, the front end rejects).
-Of the 32 still caught only at run time, most narrow a `require` so a valid
-call reverts: `ensures` binds the paths that complete, so stating them
-needs a "completes when P" clause (next), and a few change only a revert
-reason, which no clause names yet. The properties cost check time: tip403
+Of the 13 still caught only at run time, 6 change only a revert reason,
+which no clause names yet; a narrowed `require`, which `ensures`
+cannot state, is a `completes when P` clause's (above). The properties cost check time: tip403
 40 s to 98 s, account_keychain 33 s to 60 s, fees 2.5 s to 10 s.
 
-gen0 must ignore properties; the gen0 regeneration check guards that. An
-`ensures` that reads a list cell (current_committee's `ids == public_keys`)
-changed gen0's output, so that clause is left out until gen0 skips
-property atoms when it classifies list cells.
+gen0 ignores properties: parse.tl marks every expression of an op's
+property clauses (e_prop), and gen0 skips them where it scans expressions
+(its list-cell rules), so current_committee states `ids == public_keys` and
+the generated code is unchanged; the gen0 regeneration check guards that.
 
 ## tl0 properties
 

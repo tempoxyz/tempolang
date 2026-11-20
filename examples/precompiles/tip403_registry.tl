@@ -173,6 +173,10 @@ op create_policy(sender: address, admin: address, requested_type: u256)
     ensures view_out == 255 when requested_type > BLACKLIST
     ensures 0 == 1 when !pre_t2 && requested_type > BLACKLIST
     ensures read(policy_id_counter)
+    // Liveness (mod.rs:create_policy): ensure_is_simple (type <= BLACKLIST
+    // inclusive; pre-T2 any type passes), then the u64 counter's checked_add(1).
+    completes when requested_type <= BLACKLIST && policy_id_counter < U64_MAX
+    completes when pre_t2 && policy_id_counter < U64_MAX
 {
     if !pre_t2 {
         require requested_type <= BLACKLIST else IncompatiblePolicyType;
@@ -340,6 +344,10 @@ op modify_policy_whitelist(sender: address, policy_id: u64, account: address, al
     // T2+: an all-zero record (WHITELIST, no admin) past the counter is not a
     // policy: PolicyNotFound (get_policy_data's existence check).
     ensures policy_id < policy_id_counter when !pre_t2 && policy_id >= FIRST_POLICY_ID && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
+    // Liveness (mod.rs:modify_policy_whitelist): account not virtual, the
+    // record non-default (admin != 0 skips get_policy_data's existence check),
+    // sender its admin, a whitelist.
+    completes when !is_virtual[account] && policy_admin[policy_id] == sender && sender != ZERO && policy_type[policy_id] == WHITELIST
 {
     require !is_virtual[account] else VirtualAddressNotAllowed;
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {

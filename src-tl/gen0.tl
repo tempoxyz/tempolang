@@ -2509,6 +2509,11 @@ fn g0_lcheck() -> u64 {
     g0_lph = 1;
     i = 0;
     while i < n_exprs fuel MAX_EXPRS {
+        // a property's expressions (ensures, completes) are not code
+        if e_prop[i] {
+            i = i + 1;
+            continue;
+        }
         if (ek[i] == 3 || ek[i] == 4) && g0_slst[e_a[i]] {
             g0_nbad();
         }
