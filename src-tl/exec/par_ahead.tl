@@ -1592,6 +1592,8 @@ var pax_bn: u64;            // worker: per window block, its transactions (phase
         }
     }
     let ns = (cnt + sub - 1) / sub;
+    pax_xn = 0;
+    pax_x0v = 0;
     exec_par_smode(pax_spec, 1);
     pax_wid = w;
     pax_cf = 0;
@@ -1757,6 +1759,61 @@ fn pax_bar(s: u64) -> u64 {
 // srq_arm, into the header's sender) and recovered TL_SIGBATCH at a time
 // across the window's blocks (pax_sq_resolve), each header written as for
 // one recovered at once when its batch is in.
+// The expiring ring pointer guess (TL_PAR_XPTR, as import.tl's TL_PAR
+// workers do): the Nonce precompile's slot 3 counts every expiring-nonce
+// transaction, so a worker running one reads the pointer as its own state
+// left it, without the other workers' increments, and the record was
+// refused. Phase 1 counts the window's expiring-nonce transactions before
+// each one (every worker decodes every block); before running one, phase 2
+// stores the window start's pointer plus that count in its own state, which
+// the window's state_abort drops. The committer checks every read of such a
+// record (import.tl imp_px_exec: full), so a wrong guess (a ring wrap, an
+// expiring transaction that failed) only sends it back.
+var pax_xc: [u64; 1048576];  // per window transaction: expiring-nonce transactions before it
+@capacity(PAX_CAP, drop) var pax_xn: u64;   // phase 1 running count; full (never: one per window transaction) stops counting
+var pax_x0: u64;             // the pointer at the window's start
+var pax_x0v: u64;            // 1 once pax_x0 is read
+var pax_xa: [u8; 32];        // the Nonce precompile's address (20 bytes)
+var pax_xk: [u8; 32];        // slot 3
+var pax_xv: [u8; 32];
+@pre(gk < PAX_CAP) fn pax_xguess(gk: u64) -> u64 {
+    if pax_x0v == 0 {
+        // no transaction of this window ran here yet: the state is the window start's
+        let i = 0;
+        while i < 32 fuel 32 {
+            pax_xa[i] = 0;
+            pax_xk[i] = 0;
+            i = i + 1;
+        }
+        pax_xa[0] = 0x4e;
+        pax_xa[1] = 0x4f;
+        pax_xa[2] = 0x4e;
+        pax_xa[3] = 0x43;
+        pax_xa[4] = 0x45;
+        pax_xk[31] = 3;
+        tp_if_sload(bufaddr(pax_xa), bufaddr(pax_xk), bufaddr(pax_xv));
+        let v = 0;
+        let j = 24;
+        while j < 32 fuel 32 {
+            v = (v << 8) | pax_xv[j];
+            j = j + 1;
+        }
+        pax_x0 = v;
+        pax_x0v = 1;
+    }
+    let p = wadd(pax_x0, pax_xc[gk]);
+    let q = 0;
+    while q < 32 fuel 32 {
+        let b = 0;
+        if q >= 24 {
+            b = (p >> (8 * (31 - q))) & 255;
+        }
+        pax_xv[q] = b;
+        q = q + 1;
+    }
+    return fk_if_sstore(bufaddr(pax_xa), bufaddr(pax_xk), bufaddr(pax_xv));
+}
+
 var pax_sq_g: [u64; 256];
 var pax_sq_p: [u64; 256];
 // The parse slot is gone by then, so its owner (pax_owner) is kept as a
@@ -1827,6 +1884,12 @@ fn pax_sq_resolve() -> u64 {
         let k = 0;
         while k < n fuel IMP_MAX_TX {
             let gk = g + k;
+            if gk < PAX_CAP {
+                pax_xc[gk] = pax_xn;     // expiring-nonce transactions before gk in the window
+                if pax_xn < PAX_CAP && pax_tkind(fld(txs, k)) == 2 {
+                    pax_xn = pax_xn + 1;   // at most one per window transaction
+                }
+            }
             if gk < PAX_CAP && gk % nw == w && gk >= past {
                 // the committer's transaction, read again only once it
                 // could have moved past this one
@@ -1841,10 +1904,10 @@ fn pax_sq_resolve() -> u64 {
                 pax_hst(gk, 7, 0);
                 let t = fld(txs, k);
                 let qd = 0;
-                if pax_sched != 0 && pax_is_system(t) == 0 {
+                if pax_sched != 0 && (pax_is_system(t) & 1) == 0 {
                     pax_keys(t, gk);
                 }
-                if pax_is_system(t) == 1 {
+                if (pax_is_system(t) & 1) == 1 {
                     pax_hst(gk, 3, 0);
                     pax_hst(gk, 0, gen | 2);
                 } else {
@@ -1954,6 +2017,9 @@ fn pax_sq_resolve() -> u64 {
             let len = 0;
             if pax_ah != 0 {
                 pax_ahf();       // the committer's latest blocks first
+            }
+            if pax_tkind(fld(txs, k)) == 2 {
+                pax_xguess(gk);
             }
             pax_par_sync();
             let pos = pax_pos;
@@ -2326,8 +2392,26 @@ fn pax_summary() -> u64 {
     return imp_px_sched_put(pax_tab);
 }
 
-@trusted("import.tl's imp_is_system on parse slot t") fn pax_is_system(t: u64) -> u64 {
-    return imp_is_system(t);
+@trusted("import.tl's imp_is_system on parse slot t (bit 0), and with TL_PAR_XPTR whether imp_px_ltag tags it PX_TEXP (bit 1)") fn pax_is_system(t: u64) -> u64 {
+    return imp_is_system(t) | 2 * imp_px_xptr * pax_eq(imp_px_ltag(t), PX_TEXP);
+}
+fn pax_eq(a: u64, b: u64) -> u64 {
+    if a == b {
+        return 1;
+    }
+    return 0;
+}
+// 1 for a system transaction; with TL_PAR_XPTR, 2 for an expiring-nonce
+// one (its record the committer checks in full); 0 otherwise
+fn pax_tkind(t: u64) -> u64 {
+    let k = pax_is_system(t);
+    if (k & 1) == 1 {
+        return 1;
+    }
+    if k == 2 {
+        return 2;
+    }
+    return 0;
 }
 
 @trusted("sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position") fn pax_recover_q(t: u64, out20: u64, arm: u64) -> u64 {
