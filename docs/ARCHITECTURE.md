@@ -512,7 +512,20 @@ loads its word for that call alone. An abi's returns may name map cells
 the op has read them): a struct getter's fields, in order, such as the
 reference's PolicyData. Packed cells are not in a program with transient
 cells; tests/gen0/run.sh runs modules of them over a stub node (packed.tl,
-and packed_abi.tl behind a stub abi) and the declarations gen0 rejects. `view CELL = SEL` returns map cell CELL at the call's address
+and packed_abi.tl behind a stub abi) and the declarations gen0 rejects.
+
+A persistent field cell alone in its word and narrower than it (`slot
+CELL = N field OFF WIDTH`, WIDTH < 32) reads the whole word as a narrower
+value, so it says what the reference does with the other bytes, or gen0
+stops with error[width_narrow]: `narrow,` the reference's uN::from_word,
+which fails with under_overflow when one is not zero, so the generated get
+of a metered call reverts Panic(0x11) there (storage-credits balanceOf of a
+word above u64::MAX, #673, which a hand-written wrapper in pc.tl did
+before); or `wrap,` they are dropped (Address::from_word: the registry's
+master and recovery addresses). A `view CELL = SEL` returns a uint64, so
+its cell is a field of at most 8 bytes (error[width_view]).
+tests/gen0/narrow.tl runs the narrow read; bad_width_* are the rejects,
+bad_width_narrow the #673 bug. `view CELL = SEL` returns map cell CELL at the call's address
 argument as a uint64 (metered); an abi op's u64 parameter decodes as an ABI
 uint64 and `arg P enum K` as a uint8 below K, both strict from T11 (a dirty
 word or out-of-range value reverts empty); an `abi` without `returns`

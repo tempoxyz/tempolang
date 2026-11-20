@@ -122,7 +122,7 @@ fn g0_sp(n: u64) -> u64 {
 }
 
 // 1 if the program has an array parameter (lang3).
-fn g0_has_arr() -> u64 {
+@total fn g0_has_arr() -> u64 {
     let i = 0;
     while i < n_pa fuel MAX_ALL_PARAMS {
         if pa_role[i] == 1 {
@@ -226,7 +226,7 @@ fn g0_f(k: u64) -> u64 {
     return 0;
 }
 
-fn g0_nl() -> u64 {
+@total fn g0_nl() -> u64 {
     put('\n');
     return 0;
 }
@@ -1326,13 +1326,13 @@ fn g0_account_overlap(a: u64, b: u64) -> u64 {
     return base <= sl && g0_sk[b] == sl - base;
 }
 
-fn g0_nbad() -> u64 {
+@total fn g0_nbad() -> u64 {
     flush();
     exit(4);
     return 0;
 }
 
-fn g0_tok(t: u64) -> u64 {
+@total fn g0_tok(t: u64) -> u64 {
     if t >= n_tok {
         g0_nbad();
     }
@@ -1383,7 +1383,7 @@ fn g0_nis(t: u64, k: u64) -> u64 {
     return s + i == tk_e[t];
 }
 
-fn g0_ntag(t: u64, tag: u64) -> u64 {
+@total fn g0_ntag(t: u64, tag: u64) -> u64 {
     if t >= n_tok || tk_tag[t] != tag {
         g0_nbad();
     }

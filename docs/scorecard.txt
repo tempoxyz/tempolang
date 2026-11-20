@@ -9,7 +9,7 @@
 # helper (which lowers the checked share) never fails the ratchet.
 #
 # kind key value
-max hand_written_lines 61999
+max hand_written_lines 61984
 max trusted_lines 8084
 max trusted_fns 989
 max forwarders 86
@@ -20,4 +20,4 @@ max dup_renames 16
 max dup_bodies 34
 max spec_only 14
 max spec_only_twins 12
-min proven_lines 6269
+min proven_lines 6273
