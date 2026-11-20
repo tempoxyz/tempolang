@@ -314,7 +314,7 @@ fn rw_frames(i: u64) -> u64 {
 fn rws_readable(i: u64) -> u64 {
     let b = rw_buf + i * RW_IN;
     let r = syscall6(0, rw_fd[i] - 1, b + rw_bn[i], RW_IN - rw_bn[i], 0, 0, 0);
-    if rh_bad(r) || r == 0 {
+    if sk_bad(r) || r == 0 {
         return rw_close(i);
     }
     rw_bn[i] = rw_bn[i] + r;
