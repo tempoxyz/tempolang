@@ -2519,8 +2519,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trq_parse` | node/rpc_trace.tl's trq_parse (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trl_parse` | node/rpc_trace_struct.tl's trl_parse (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rpt_types_parse` | node/rpc_trace_parity.tl's rpt_types_parse (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_ro_parse_state` | node/rpc_override.tl's ro_parse_state (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_ro_parse_block` | node/rpc_override.tl's ro_parse_block (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rh_goto` | node/rpc.tl's rh_goto (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_parse` | node/rpc_call.tl's rc_parse (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_prepare` | node/rpc_call.tl's rc_prepare (@legacy, not checked yet) |

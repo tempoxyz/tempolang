@@ -21,11 +21,12 @@
 // movePrecompileToAddress is parsed and ignored: reth moves precompiles for
 // eth_simulateV1 only. difficulty and beaconRoot have no effect after the
 // merge (the call env runs no beacon root call).
-
 const RO_AMAX = 256;            // overridden accounts
 const RO_SMAX = 65536;          // overridden slots
+const RO_SKB = 2097152;         // 32 * RO_SMAX: ro_sk's and ro_sv's bytes
 const RO_HEAP = 33554432;       // override code bytes
 const RO_BHMAX = 256;           // blockHash entries kept
+const RO_NMAX = 268435456;      // the readers' span bound (a param is at most RQ_CAP)
 
 const RO_BAL = 1;
 const RO_NONCE = 2;
@@ -35,20 +36,21 @@ const RO_DIFF = 16;
 
 var ro_inited: u64;
 @capacity(RO_AMAX, full) var ro_n: u64;
-var ro_addr: u64;               // 32 per account (20 used)
+var ro_addr: [u8; 8192];        // 32 per account (20 used)
 var ro_fl: [u64; RO_AMAX];
-var ro_bal: u64;                // 32 per account
+var ro_bal: [u8; 8192];         // 32 per account
 var ro_nonce: [u64; RO_AMAX];
 var ro_co: [u64; RO_AMAX];      // code offset in ro_heap
 var ro_cn: [u64; RO_AMAX];
 var ro_s0: [u64; RO_AMAX];      // first slot
 var ro_sn: [u64; RO_AMAX];
-var ro_sk: u64;                 // 32 per slot
+var ro_sk: u64;                 // 32 per slot (32 * RO_SMAX)
 var ro_sv: u64;
 @capacity(RO_SMAX, full) var ro_ns: u64;
-var ro_heap: u64;
+var ro_heap: u64;               // RO_HEAP
 var ro_hp: u64;
-var ro_w: u64;                  // scratch 32 x 8
+var ro_w: [u8; 256];            // scratch 32 x 8
+var ro_eh: [u8; 32];            // keccak("") (imp_ehash)
 
 // block overrides
 var ro_b_on: u64;               // any block field (blockHash aside)
@@ -58,44 +60,34 @@ var ro_b_time: u64;
 var ro_has_time: u64;
 var ro_b_gl: u64;
 var ro_has_gl: u64;
-var ro_b_cb: u64;               // 32 (20 used)
+var ro_b_cb: [u8; 32];          // 20 used
 var ro_has_cb: u64;
-var ro_b_rnd: u64;              // 32
+var ro_b_rnd: [u8; 32];
 var ro_has_rnd: u64;
 var ro_b_bf: u64;
 var ro_has_bf: u64;
-var ro_b_blob: u64;             // 32 BE
+var ro_b_blob: [u8; 32];        // BE
 var ro_has_blob: u64;
 @capacity(RO_BHMAX, full) var ro_bh_n: u64;
 var ro_bh_num: [u64; RO_BHMAX];
-var ro_bh_h: u64;               // 32 per entry
-var ro_benv: u64;               // BE_SIZE
+var ro_bh_h: [u8; 8192];        // 32 per entry
+var ro_benv: [u8; BE_SIZE];
 
 // saved around a run
-var ro_bh_save: u64;            // 256 x 32
+var ro_bh_save: [u8; 8192];     // 256 x 32
 var ro_bhn_save: [u64; 256];
 var ro_saved: u64;
 var ro_blob_save: u64;
-var ro_blobw_save: u64;         // 32: ev_blobfee
+var ro_blobw_save: [u8; 32];    // ev_blobfee
 
 @total fn ro_init() -> u64 {
     if ro_inited == 1 {
         return 0;
     }
     ro_inited = 1;
-    ro_addr = nd_alloc(32 * RO_AMAX);
-    ro_bal = nd_alloc(32 * RO_AMAX);
-    ro_sk = nd_mmap(32 * RO_SMAX);
-    ro_sv = nd_mmap(32 * RO_SMAX);
+    ro_sk = nd_mmap(RO_SKB);
+    ro_sv = nd_mmap(RO_SKB);
     ro_heap = nd_mmap(RO_HEAP);
-    ro_w = nd_alloc(32 * 8);
-    ro_b_cb = nd_alloc(32);
-    ro_b_rnd = nd_alloc(32);
-    ro_b_blob = nd_alloc(32);
-    ro_bh_h = nd_alloc(32 * RO_BHMAX);
-    ro_benv = nd_alloc(BE_SIZE);
-    ro_bh_save = nd_alloc(256 * 32);
-    ro_blobw_save = nd_alloc(32);
     return 0;
 }
 
@@ -124,6 +116,99 @@ var ro_blobw_save: u64;         // 32: ev_blobfee
     return ro_n != 0 || ro_b_on != 0 || ro_bh_n != 0;
 }
 
+// ---- error messages ------------------------------------------------------------------
+// Built in rom_mb, cut at 65536 bytes as rc_msg cut them (node/rpc_call.tl's
+// rc_m_b), so these error paths (and node/rpc_trace_call.tl's) need neither
+// rc_init's buffer nor the @legacy rc_m_* builders.
+var rom_mb: [u8; 65536];
+var rom_mn: u64;
+@total fn rom_m_b(c: u64) -> u64 {
+    let n = rom_mn;
+    if n < 65536 {
+        rom_mb[n] = c & 255;
+        rom_mn = n + 1;
+    }
+    return 0;
+}
+// Literal lit (NUL-terminated within its cap bytes).
+@total @span(lit, cap) fn rom_m_lit(lit: u64, cap: u64) -> u64 {
+    let i = 0;
+    while i < cap && i < 128 && load8(lit + i) != 0 fuel 128 {
+        rom_m_b(load8(lit + i));
+        i = i + 1;
+    }
+    return 0;
+}
+@total @span(p, n) @pre(n <= 16777216) fn rom_m_bytes(p: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && rom_mn < 65536 fuel 16777216 {
+        rom_m_b(load8(p + i));
+        i = i + 1;
+    }
+    return 0;
+}
+// p[1..n-1]: a JSON string's bytes without its quotes.
+@total @span(p, n) @pre(n <= 16777216) fn rom_m_inner(p: u64, n: u64) -> u64 {
+    let i = 1;
+    while i < n && rom_mn < 65536 fuel 16777216 {
+        if i + 1 == n {
+            break;              // the closing quote
+        }
+        rom_m_b(load8(p + i));
+        i = i + 1;
+    }
+    return 0;
+}
+// "0x" and p[0..n] in lowercase hex.
+@total @span(p, n) @pre(n <= 65536) fn rom_m_hex(p: u64, n: u64) -> u64 {
+    rom_m_b('0');
+    rom_m_b('x');
+    let i = 0;
+    while i < n fuel 65536 {
+        let c = load8(p + i);
+        rom_m_b(hex_nib((c >> 4) & 15));
+        rom_m_b(hex_nib(c & 15));
+        i = i + 1;
+    }
+    return 0;
+}
+var rom_dd: [u8; 24];
+@total fn rom_m_dec(v: u64) -> u64 {
+    if v == 0 {
+        return rom_m_b('0');
+    }
+    let k = 0;
+    while v > 0 && k < 24 fuel 24 {
+        rom_dd[k] = '0' + v % 10;
+        v = v / 10;
+        k = k + 1;
+    }
+    while k > 0 fuel 24 {
+        k = k - 1;
+        if k < 24 {
+            rom_m_b(rom_dd[k]);
+        }
+    }
+    return 0;
+}
+fn rom_m_fail(code: u64) -> u64 {
+    let n = rom_mn;
+    if n > 65536 {
+        n = 65536;              // never: rom_m_b stops at 65536
+    }
+    return rpc_fail_buf(1, code, rom_mb, n);
+}
+// The message as the error's data string (after rpc_inv).
+fn rom_m_data() -> u64 {
+    let n = rom_mn;
+    if n > 65536 {
+        n = 65536;              // never: rom_m_b stops at 65536
+    }
+    rpc_set_data(rom_mb, n);
+    rpc_edata_str = 1;
+    return 1;
+}
+
 // ---- serde errors ------------------------------------------------------------------
 // "Invalid params" with serde_json's message and the column (the byte
 // offset past the offending token within the param's text).
@@ -137,77 +222,79 @@ var ro_m_qte: [u8; 16] = "expected `\"`";
 var ro_m_num: [u8; 16] = "invalid number";
 var ro_pbase: u64;              // the param's first byte
 
-fn ro_serde_end(col: u64) -> u64 {
-    rc_m_lit(ro_m_at);
-    rc_m_dec(col);
+// at: the address past the offending token (the column counts from ro_pbase).
+fn ro_serde_end(at: u64) -> u64 {
+    rom_m_lit(ro_m_at, 24);
+    rom_m_dec(wsub(at, ro_pbase));
     rpc_inv();
-    rpc_set_data(rc_msg, rc_mn);
-    rpc_edata_str = 1;
-    return 1;
+    return rom_m_data();
 }
 
 fn ro_err_len(end: u64) -> u64 {
-    rc_m_reset();
-    rc_m_lit(ro_m_len);
-    return ro_serde_end(end - ro_pbase);
+    rom_mn = 0;
+    rom_m_lit(ro_m_len, 24);
+    return ro_serde_end(end);
 }
 
-fn ro_bad() -> u64 {
+@total fn ro_bad() -> u64 {
     rpc_inv();
     return 1;
 }
 
 // ---- object members ------------------------------------------------------------------
 
-var ro_ko: u64;                 // key span (quotes excluded)
+// Indexes into the object's span:
+var ro_kq: u64;                 // the key's opening quote
+var ro_ko: u64;                 // key (quotes excluded)
 var ro_kn: u64;
 var ro_ke: u64;                 // past the key's closing quote
 var ro_vo: u64;
 var ro_vn: u64;
 var ro_mend: u64;               // 1: the object ended
 
-// The member at p of an object ending by oe (p past '{' or ','): sets the
-// key and value spans and returns the position past the member's ',' or
-// '}' (ro_mend 1 at '}'); 0 when malformed. An empty object answers past
-// its '}' with ro_kn = 0xffffffff.
-fn ro_member(p: u64, oe: u64) -> u64 {
+// The member at index i of the object a[0..n] (i past '{' or ','): sets
+// the key and value indexes and returns the index past the member's ','
+// or '}' (ro_mend 1 at '}'); 0 when malformed. An empty object answers
+// past its '}' with ro_kn = 0xffffffff.
+@span(a, n) @pre(n <= 268435456) fn ro_member(a: u64, n: u64, i: u64) -> u64 {
     ro_mend = 0;
-    p = rq_ws(p, oe - p);
-    if p < oe && load8(p) == '}' {
+    let p = rq_ws_i(a, n, i);
+    if p < n && load8(a + p) == '}' {
         ro_mend = 1;
         ro_kn = 4294967295;
         return p + 1;
     }
-    if p >= oe || load8(p) != '"' {
+    if p >= n || load8(a + p) != '"' {
         return 0;
     }
-    let ke = rq_str_end(p, oe - p);
-    if ke == 0 {
-        return 0;
+    let ke = rq_str_end_i(a, n, p);
+    if ke == 0 || ke < p + 2 {
+        return 0;               // ke < p + 2 never: past the closing quote
     }
+    ro_kq = p;
     ro_ko = p + 1;
-    ro_kn = ke - p - 2;
+    ro_kn = wsub(ke, p + 2);     // no wrap: ke >= p + 2 above
     ro_ke = ke;
-    p = rq_ws(ke, oe - ke);
-    if p >= oe || load8(p) != ':' {
+    p = rq_ws_i(a, n, ke);
+    if p >= n || load8(a + p) != ':' {
         return 0;
     }
-    let vs = rq_ws(p + 1, oe - (p + 1));
-    let ve = rq_skip(vs, oe - vs);
-    if ve == 0 {
-        return 0;
+    let vs = rq_ws_i(a, n, p + 1);
+    let ve = rq_skip_i(a, n, vs);
+    if ve == 0 || ve < vs {
+        return 0;               // ve < vs never: the value's end
     }
     ro_vo = vs;
     ro_vn = ve - vs;
-    p = rq_ws(ve, oe - ve);
-    if p >= oe {
+    p = rq_ws_i(a, n, ve);
+    if p >= n {
         return 0;
     }
-    if load8(p) == '}' {
+    if load8(a + p) == '}' {
         ro_mend = 1;
         return p + 1;
     }
-    if load8(p) != ',' {
+    if load8(a + p) != ',' {
         return 0;
     }
     return p + 1;
@@ -217,14 +304,14 @@ fn ro_member(p: u64, oe: u64) -> u64 {
     return n == 4 && load8(p) == 'n';
 }
 
-// Fixed bytes (an address, a B256) from the string at a..a+n: exactly nb
-// bytes; 1 with the error set.
-fn ro_fixed(a: u64, n: u64, dst: u64, nb: u64) -> u64 {
-    if n < 2 || load8(a) != '"' {
-        return ro_bad();
+// Fixed bytes (an address, a B256) from the string a[0..n]: exactly nb
+// bytes into dst; 1 with the error set.
+@span(a, n, dst, nb) @pre(n <= 268435456) fn ro_fixed(a: u64, n: u64, dst: u64, nb: u64) -> u64 {
+    if n < 2 || nb > 32 || load8(a) != '"' {
+        return ro_bad();        // nb > 32 never: an address or a B256
     }
     if n != 2 * nb + 4 {
-        return ro_err_len(a + n);
+        return ro_err_len(wadd(a, n));
     }
     if rq_hex(a, n, dst, nb) != nb {
         return ro_bad();
@@ -233,7 +320,7 @@ fn ro_fixed(a: u64, n: u64, dst: u64, nb: u64) -> u64 {
 }
 
 // A 32-byte big-endian word from a U256 quantity string; 1 with the error set.
-fn ro_u256(a: u64, n: u64, dst: u64) -> u64 {
+@span(a, n, dst, 32) @pre(n <= 268435456) fn ro_u256(a: u64, n: u64, dst: u64) -> u64 {
     if rq_word(a, n, dst) != 0 {
         return ro_bad();
     }
@@ -270,50 +357,67 @@ var ro_k_diff: [u8; 16] = "stateDiff";
 var ro_k_mv1: [u8; 32] = "movePrecompileToAddress";
 var ro_k_mv2: [u8; 32] = "MovePrecompileToAddress";
 
-// The storage map (state or stateDiff) of account i at a..a+n.
-@must fn ro_slots(i: u64, a: u64, n: u64) -> u64 {
-    let oe = a + n;
-    if load8(a) != '{' {
+// The storage map (state or stateDiff) of account i at a[0..n]. A map
+// past the loop's bound is invalid (RO_SMAX stops it first).
+@must @span(a, n) @pre(i < RO_AMAX) fn ro_slots(i: u64, a: u64, n: u64) -> u64 {
+    if n == 0 || n > RO_NMAX || load8(a) != '{' {
         return ro_bad();
     }
-    let p = a + 1;
-    while p != 0 fuel 1048576 {
-        p = ro_member(p, oe);
+    let p = 1;
+    let it = 0;
+    while it < 1048576 fuel 1048576 {
+        it = it + 1;
+        p = ro_member(a, n, p);
         if p == 0 {
             return ro_bad();
         }
         if ro_kn == 4294967295 {
             return 0;
         }
-        if ro_ns >= RO_SMAX {
+        let s = ro_ns;
+        if s >= RO_SMAX {
             return ro_bad();
         }
         let end = ro_mend;
         let vo = ro_vo;
         let vn = ro_vn;
-        if ro_fixed(ro_ko - 1, ro_kn + 2, ro_sk + 32 * ro_ns, 32) != 0 {
+        let kq = ro_kq;
+        let kqn = wadd(ro_kn, 2);
+        if vn > RO_NMAX || kqn > RO_NMAX {
+            return ro_bad();    // never: within n
+        }
+        if ro_sk == 0 {
+            return ro_bad();    // never: ro_init mapped it
+        }
+        if ro_fixed(mem_sl(a, n, kq, kqn), kqn, mem_sl(ro_sk, RO_SKB, 32 * s, 32), 32) != 0 {
             return 1;
         }
-        if ro_fixed(vo, vn, ro_sv + 32 * ro_ns, 32) != 0 {
+        if ro_sv == 0 {
+            return ro_bad();    // never: ro_init mapped it
+        }
+        if ro_fixed(mem_sl(a, n, vo, vn), vn, mem_sl(ro_sv, RO_SKB, 32 * s, 32), 32) != 0 {
             return 1;
         }
-        ro_ns = ro_ns + 1;
-        ro_sn[i] = ro_sn[i] + 1;
+        ro_ns = s + 1;
+        ro_sn[i] = wadd(ro_sn[i], 1);
         if end == 1 {
             return 0;
         }
     }
-    return 0;
+    return ro_bad();
 }
 
-fn ro_account(i: u64, a: u64, n: u64) -> u64 {
-    let oe = a + n;
-    if load8(a) != '{' {
+// Account i's override at a[0..n]. More members than the loop's bound
+// (65 and up, so repeated fields) are invalid.
+@span(a, n) @pre(i < RO_AMAX) fn ro_account(i: u64, a: u64, n: u64) -> u64 {
+    if n == 0 || n > RO_NMAX || load8(a) != '{' {
         return ro_bad();
     }
-    let p = a + 1;
-    while p != 0 fuel 64 {
-        p = ro_member(p, oe);
+    let p = 1;
+    let it = 0;
+    while it < 64 fuel 64 {
+        it = it + 1;
+        p = ro_member(a, n, p);
         if p == 0 {
             return ro_bad();
         }
@@ -323,46 +427,53 @@ fn ro_account(i: u64, a: u64, n: u64) -> u64 {
         let ko = ro_ko;
         let kn = ro_kn;
         let ke = ro_ke;
-        let vo = ro_vo;
         let vn = ro_vn;
         let end = ro_mend;
-        let null = ro_is_null(vo, vn);
-        if rq_eq(ko, kn, ro_k_bal) == 1 {
+        if vn > RO_NMAX {
+            return ro_bad();    // never: within n
+        }
+        let v = mem_sl(a, n, ro_vo, vn);
+        let null = ro_is_null(v, vn);
+        if rq_eq_at(a, n, ko, kn, ro_k_bal) == 1 {
             if null == 0 {
-                if ro_u256(vo, vn, ro_bal + 32 * i) != 0 {
+                if ro_u256(v, vn, mem_sl(ro_bal, 8192, 32 * i, 32)) != 0 {
                     return 1;
                 }
                 ro_fl[i] = ro_fl[i] | RO_BAL;
             }
-        } else if rq_eq(ko, kn, ro_k_nonce) == 1 {
+        } else if rq_eq_at(a, n, ko, kn, ro_k_nonce) == 1 {
             if null == 0 {
-                ro_nonce[i] = rq_qty(vo, vn);
+                ro_nonce[i] = rq_qty(v, vn);
                 if rq_bad == 1 {
                     return ro_bad();
                 }
                 ro_fl[i] = ro_fl[i] | RO_NONCE;
             }
-        } else if rq_eq(ko, kn, ro_k_code) == 1 {
+        } else if rq_eq_at(a, n, ko, kn, ro_k_code) == 1 {
             if null == 0 {
-                if vn < 4 || load8(vo) != '"' || (vn % 2) != 0 {
+                if vn < 4 || load8(v) != '"' || (vn % 2) != 0 {
                     return ro_bad();
                 }
                 let nb = (vn - 4) / 2;
-                if ro_hp + nb > RO_HEAP {
+                let hp = ro_hp;
+                if hp > RO_HEAP || nb > RO_HEAP - hp {
                     return ro_bad();
                 }
-                if nb > 0 && rq_hex(vo, vn, ro_heap + ro_hp, nb) != nb {
+                if ro_heap == 0 {
+                    return ro_bad();    // never: ro_init mapped it
+                }
+                if nb > 0 && rq_hex(v, vn, mem_sl(ro_heap, RO_HEAP, hp, nb), nb) != nb {
                     return ro_bad();
                 }
-                ro_co[i] = ro_hp;
+                ro_co[i] = hp;
                 ro_cn[i] = nb;
-                ro_hp = ro_hp + nb;
+                ro_hp = hp + nb;
                 ro_fl[i] = ro_fl[i] | RO_CODE;
             }
-        } else if rq_eq(ko, kn, ro_k_state) == 1 || rq_eq(ko, kn, ro_k_diff) == 1 {
+        } else if rq_eq_at(a, n, ko, kn, ro_k_state) == 1 || rq_eq_at(a, n, ko, kn, ro_k_diff) == 1 {
             if null == 0 {
                 let f = RO_STATE;
-                if rq_eq(ko, kn, ro_k_diff) == 1 {
+                if rq_eq_at(a, n, ko, kn, ro_k_diff) == 1 {
                     f = RO_DIFF;
                 }
                 if (ro_fl[i] & (RO_STATE | RO_DIFF)) == 0 {
@@ -370,31 +481,38 @@ fn ro_account(i: u64, a: u64, n: u64) -> u64 {
                     ro_sn[i] = 0;
                 }
                 ro_fl[i] = ro_fl[i] | f;
-                if ro_slots(i, vo, vn) != 0 {
+                if ro_slots(i, v, vn) != 0 {
                     return 1;
                 }
             }
-        } else if rq_eq(ko, kn, ro_k_mv1) == 1 || rq_eq(ko, kn, ro_k_mv2) == 1 {
+        } else if rq_eq_at(a, n, ko, kn, ro_k_mv1) == 1 || rq_eq_at(a, n, ko, kn, ro_k_mv2) == 1 {
             if null == 0 {
-                if ro_fixed(vo, vn, ro_w, 20) != 0 {
+                if ro_fixed(v, vn, ro_w, 20) != 0 {
                     return 1;
                 }
             }
         } else {
-            rc_m_reset();
-            rc_m_lit(ro_m_unk1);
-            rc_m_bytes(ko, kn);
-            rc_m_lit(ro_m_unk2);
-            return ro_serde_end(ke - ro_pbase);
+            rom_mn = 0;
+            rom_m_lit(ro_m_unk1, 16);
+            if kn <= 65536 {
+                rom_m_bytes(mem_sl(a, n, ko, kn), kn);
+            } else {
+                rom_m_bytes(mem_sl(a, n, ko, 65536), 65536);   // the message stops at 65536 bytes
+            }
+            rom_m_lit(ro_m_unk2, 128);
+            return ro_serde_end(wadd(a, ke));
         }
         if end == 1 {
             return 0;
         }
     }
-    return 0;
+    return ro_bad();
 }
 
-@must fn ro_parse_state(a: u64, n: u64, base: u64) -> u64 {
+// The stateOverrides param a[0..n]; base: the param's first byte (a lies
+// within it). More accounts than the loop's bound are invalid (RO_AMAX
+// stops them first).
+@must @span(a, n) fn ro_parse_state(a: u64, n: u64, base: u64) -> u64 {
     ro_init();
     ro_n = 0;
     ro_ns = 0;
@@ -404,17 +522,19 @@ fn ro_account(i: u64, a: u64, n: u64) -> u64 {
     }
     ro_pbase = base;
     if load8(a) == '[' {
-        rc_m_reset();
-        rc_m_lit(ro_m_seq);
-        return ro_serde_end(a - base);
+        rom_mn = 0;
+        rom_m_lit(ro_m_seq, 40);
+        return ro_serde_end(a);
     }
-    if load8(a) != '{' {
+    if load8(a) != '{' || n > RO_NMAX {
         return ro_bad();
     }
-    let oe = a + n;
-    let p = a + 1;
-    while p != 0 fuel 1048576 {
-        p = ro_member(p, oe);
+    let ad = mem_sl(ro_w, 256, 32, 20);
+    let p = 1;
+    let it = 0;
+    while it < 1048576 fuel 1048576 {
+        it = it + 1;
+        p = ro_member(a, n, p);
         if p == 0 {
             return ro_bad();
         }
@@ -424,13 +544,17 @@ fn ro_account(i: u64, a: u64, n: u64) -> u64 {
         let vo = ro_vo;
         let vn = ro_vn;
         let end = ro_mend;
-        let ad = ro_w + 32;
-        if ro_fixed(ro_ko - 1, ro_kn + 2, ad, 20) != 0 {
+        let kq = ro_kq;
+        let kqn = wadd(ro_kn, 2);
+        if vn > RO_NMAX || kqn > RO_NMAX {
+            return ro_bad();    // never: within n
+        }
+        if ro_fixed(mem_sl(a, n, kq, kqn), kqn, ad, 20) != 0 {
             return 1;
         }
         // a repeated address replaces the earlier entry (serde's map)
         let i = 0;
-        while i < ro_n && mem_eq(ro_addr + 32 * i, ad, 20) == 0 fuel RO_AMAX {
+        while i < ro_n && i < RO_AMAX && mem_eq(mem_sl(ro_addr, 8192, 32 * i, 20), ad, 20) == 0 fuel RO_AMAX {
             i = i + 1;
         }
         if i == ro_n {
@@ -439,18 +563,21 @@ fn ro_account(i: u64, a: u64, n: u64) -> u64 {
             }
             ro_n = ro_n + 1;
         }
-        mem_copy(ro_addr + 32 * i, ad, 20);
+        if i >= RO_AMAX {
+            return ro_bad();    // never: i <= ro_n < RO_AMAX
+        }
+        mem_copy(mem_sl(ro_addr, 8192, 32 * i, 20), ad, 20);
         ro_fl[i] = 0;
         ro_sn[i] = 0;
         ro_s0[i] = ro_ns;
-        if ro_account(i, vo, vn) != 0 {
+        if ro_account(i, mem_sl(a, n, vo, vn), vn) != 0 {
             return 1;
         }
         if end == 1 {
             return 0;
         }
     }
-    return 0;
+    return ro_bad();
 }
 
 // ---- apply-time errors -----------------------------------------------------------------
@@ -462,12 +589,13 @@ var ro_m_7702b: [u8; 64] = "Invalid bytecode: Unsupported Eip7702 version.";
 
 fn ro_check() -> u64 {
     let i = 0;
-    while i < ro_n fuel RO_AMAX {
+    while i < ro_n && i < RO_AMAX fuel RO_AMAX {
         let f = ro_fl[i];
-        if (f & RO_CODE) != 0 && ro_cn[i] >= 2 {
-            let c = ro_heap + ro_co[i];
+        let cn = ro_cn[i];
+        if (f & RO_CODE) != 0 && cn >= 2 && ro_heap != 0 {
+            let c = mem_sl(ro_heap, RO_HEAP, ro_co[i], cn);
             if load8(c) == 0xef && load8(c + 1) == 0x01 {
-                if ro_cn[i] != 23 {
+                if cn != 23 {
                     return rpc_fail(1, 32602, ro_m_7702a, 64);
                 }
                 if load8(c + 2) != 0 {
@@ -476,11 +604,11 @@ fn ro_check() -> u64 {
             }
         }
         if (f & RO_STATE) != 0 && (f & RO_DIFF) != 0 {
-            rc_m_reset();
-            rc_m_lit(ro_m_both1);
-            rc_m_hex(ro_addr + 32 * i, 20);
-            rc_m_lit(ro_m_both2);
-            return rc_fail_msg(1, 32602);
+            rom_mn = 0;
+            rom_m_lit(ro_m_both1, 16);
+            rom_m_hex(mem_sl(ro_addr, 8192, 32 * i, 20), 20);
+            rom_m_lit(ro_m_both2, 40);
+            return rom_m_fail(32602);
         }
         i = i + 1;
     }
@@ -493,39 +621,49 @@ fn ro_check() -> u64 {
 // storage is removed, as the override touches it under EIP-161; a full
 // storage replacement wipes its slots first), then its slots.
 fn ro_apply() -> u64 {
+    if ro_n == 0 {
+        return 0;
+    }
+    if ro_heap == 0 || ro_sk == 0 || ro_sv == 0 {
+        return 0;               // never: parsing an account ran ro_init
+    }
+    mem_copy(ro_eh, imp_ehash, 32);
     let i = 0;
-    let bal = ro_w + 64;
-    let ch = ro_w + 96;
-    while i < ro_n fuel RO_AMAX {
-        let a = ro_addr + 32 * i;
+    let bal = mem_sl(ro_w, 256, 64, 32);
+    let ch = mem_sl(ro_w, 256, 96, 32);
+    while i < ro_n && i < RO_AMAX fuel RO_AMAX {
+        let a = mem_sl(ro_addr, 8192, 32 * i, 20);
         let f = ro_fl[i];
-        state_account(a, bal, ch);
+        tp_if_account(a, bal, ch);
         let nonce = if_nonce;
         if (f & RO_NONCE) != 0 {
             nonce = ro_nonce[i];
         }
         if (f & RO_BAL) != 0 {
-            mem_copy(bal, ro_bal + 32 * i, 32);
+            mem_copy(bal, mem_sl(ro_bal, 8192, 32 * i, 32), 32);
         }
         let c = 0;
         let cn = 0;
         if (f & RO_CODE) != 0 {
-            c = ro_heap + ro_co[i];
             cn = ro_cn[i];
+            if ro_heap == 0 {
+                return 0;       // never: ro_init mapped it
+            }
+            c = mem_sl(ro_heap, RO_HEAP, ro_co[i], cn);
             if cn == 0 {
-                mem_copy(ch, imp_ehash, 32);
+                mem_copy(ch, ro_eh, 32);
             } else {
                 keccak256(c, cn, ch);
             }
-        } else if (f & RO_STATE) != 0 && mem_eq(ch, imp_ehash, 32) == 0 {
+        } else if (f & RO_STATE) != 0 && mem_eq(ch, ro_eh, 32) == 0 {
             // the destroy below drops the code: keep it
-            if state_code(ch) == IF_OK {
+            if tp_if_code(ch) == IF_OK {
                 c = if_code;
                 cn = if_code_len;
             }
         }
         let empty = 0;
-        if nonce == 0 && hd_iszero(bal, 32) == 1 && mem_eq(ch, imp_ehash, 32) == 1 {
+        if nonce == 0 && hd_iszero(bal, 32) == 1 && mem_eq(ch, ro_eh, 32) == 1 {
             empty = 1;
         }
         let keep = 1;
@@ -533,18 +671,26 @@ fn ro_apply() -> u64 {
             keep = 0;
         }
         if (f & RO_STATE) != 0 || keep == 0 {
-            state_destroy(a);
+            tp_if_destroy(a);
         }
         if keep == 1 {
             if cn != 0 && ((f & RO_CODE) != 0 || (f & RO_STATE) != 0) {
-                state_set_code(a, c, cn);
+                tp_if_set_code(a, c, cn);
             }
-            state_set_account(a, nonce, bal, ch);
+            tp_if_set_account(a, nonce, bal, ch);
         }
         let k = 0;
-        while k < ro_sn[i] fuel RO_SMAX {
-            let s = ro_s0[i] + k;
-            state_sstore(a, ro_sk + 32 * s, ro_sv + 32 * s);
+        let s0 = ro_s0[i];
+        let sn = ro_sn[i];
+        while k < sn && k < RO_SMAX fuel RO_SMAX {
+            if s0 >= RO_SMAX || k >= RO_SMAX - s0 {
+                break;          // never: the slots lie below ro_ns <= RO_SMAX
+            }
+            let s = s0 + k;
+            if ro_sk == 0 || ro_sv == 0 {
+                return 0;       // never: ro_init mapped them
+            }
+            tp_if_sstore(a, mem_sl(ro_sk, RO_SKB, 32 * s, 32), mem_sl(ro_sv, RO_SKB, 32 * s, 32));
             k = k + 1;
         }
         i = i + 1;
@@ -571,15 +717,18 @@ var ro_k_br: [u8; 16] = "beaconRoot";
 var ro_k_br2: [u8; 24] = "parentBeaconBlockRoot";
 var ro_k_bh: [u8; 16] = "blockHash";
 
-// The blockHash map: u64 keys (decimal strings), B256 values.
-@must fn ro_bhash(a: u64, n: u64) -> u64 {
-    let oe = a + n;
-    if load8(a) != '{' {
+// The blockHash map at a[0..n]: u64 keys (decimal strings), B256 values. A
+// key past u64 is invalid.
+@must @span(a, n) fn ro_bhash(a: u64, n: u64) -> u64 {
+    if n == 0 || n > RO_NMAX || load8(a) != '{' {
         return ro_bad();
     }
-    let p = a + 1;
-    while p != 0 fuel 1048576 {
-        p = ro_member(p, oe);
+    let h = mem_sl(ro_w, 256, 128, 32);
+    let p = 1;
+    let it = 0;
+    while it < 1048576 fuel 1048576 {
+        it = it + 1;
+        p = ro_member(a, n, p);
         if p == 0 {
             return ro_bad();
         }
@@ -587,35 +736,48 @@ var ro_k_bh: [u8; 16] = "blockHash";
             return 0;
         }
         let end = ro_mend;
-        if ro_kn == 0 {
-            return ro_bad();
+        let ko = ro_ko;
+        let kn = ro_kn;
+        if kn == 0 || kn > RO_NMAX {
+            return ro_bad();    // kn > RO_NMAX never: within n
         }
+        let k = mem_sl(a, n, ko, kn);
         let v = 0;
         let j = 0;
-        while j < ro_kn fuel 32 {
-            let d = load8(ro_ko + j);
+        while j < kn && j < 32 fuel 32 {
+            let d = load8(k + j);
             if d < '0' || d > '9' || (j == 1 && v == 0) {
                 if j == 0 {
                     return ro_bad();
                 }
-                rc_m_reset();
+                rom_mn = 0;
                 if d >= '0' && d <= '9' {
-                    rc_m_lit(ro_m_num);     // a leading zero
+                    rom_m_lit(ro_m_num, 16);    // a leading zero
                 } else {
-                    rc_m_lit(ro_m_qte);
+                    rom_m_lit(ro_m_qte, 16);
                 }
-                return ro_serde_end(ro_ko + j + 1 - ro_pbase);
+                return ro_serde_end(wadd(wadd(a, ko), j + 1));
             }
-            v = v * 10 + d - '0';
+            let dv = d - '0';
+            if v > 1844674407370955161 || (v == 1844674407370955161 && dv > 5) {
+                return ro_bad();
+            }
+            v = wadd(v * 10, dv);   // no wrap: the bound above
             j = j + 1;
         }
-        let h = ro_w + 128;
-        if ro_fixed(ro_vo, ro_vn, h, 32) != 0 {
+        if j < kn {
+            return ro_bad();    // never: a 21st digit is past u64 first
+        }
+        let vn = ro_vn;
+        if vn > RO_NMAX {
+            return ro_bad();    // never: within n
+        }
+        if ro_fixed(mem_sl(a, n, ro_vo, vn), vn, h, 32) != 0 {
             return 1;
         }
         // a repeated number keeps the last hash (BTreeMap)
         let i = 0;
-        while i < ro_bh_n && ro_bh_num[i] != v fuel RO_BHMAX {
+        while i < ro_bh_n && i < RO_BHMAX && ro_bh_num[i] != v fuel RO_BHMAX {
             i = i + 1;
         }
         if i == ro_bh_n {
@@ -624,44 +786,55 @@ var ro_k_bh: [u8; 16] = "blockHash";
             }
             ro_bh_n = ro_bh_n + 1;
         }
+        if i >= RO_BHMAX {
+            return ro_bad();    // never: i <= ro_bh_n < RO_BHMAX
+        }
         ro_bh_num[i] = v;
-        mem_copy(ro_bh_h + 32 * i, h, 32);
+        mem_copy(mem_sl(ro_bh_h, 8192, 32 * i, 32), h, 32);
         if end == 1 {
             return 0;
         }
     }
-    return 0;
+    return ro_bad();
 }
 
-fn ro_parse_block(a: u64, n: u64, base: u64) -> u64 {
+// The blockOverrides param a[0..n]; base: the param's first byte (a lies
+// within it). More members than the loop's bound (65 and up) are invalid.
+@span(a, n) fn ro_parse_block(a: u64, n: u64, base: u64) -> u64 {
     ro_init();
     ro_block_clear();
     if n == 0 || ro_is_null(a, n) == 1 {
         return 0;
     }
     ro_pbase = base;
-    if load8(a) != '{' {
+    if load8(a) != '{' || n > RO_NMAX {
         return ro_bad();
     }
-    let oe = a + n;
-    let p = a + 1;
-    let w = ro_w + 160;
-    while p != 0 fuel 64 {
-        p = ro_member(p, oe);
+    let p = 1;
+    let w = mem_sl(ro_w, 256, 160, 32);
+    let it = 0;
+    let done = 0;
+    while it < 64 && done == 0 fuel 64 {
+        it = it + 1;
+        p = ro_member(a, n, p);
         if p == 0 {
             return ro_bad();
         }
         if ro_kn == 4294967295 {
+            done = 1;
             break;
         }
         let ko = ro_ko;
         let kn = ro_kn;
-        let vo = ro_vo;
         let vn = ro_vn;
         let end = ro_mend;
-        if ro_is_null(vo, vn) == 0 {
-            if rq_eq(ko, kn, ro_k_num) == 1 || rq_eq(ko, kn, ro_k_num2) == 1 {
-                if ro_u256(vo, vn, w) != 0 {
+        if vn > RO_NMAX {
+            return ro_bad();    // never: within n
+        }
+        let v = mem_sl(a, n, ro_vo, vn);
+        if ro_is_null(v, vn) == 0 {
+            if rq_eq_at(a, n, ko, kn, ro_k_num) == 1 || rq_eq_at(a, n, ko, kn, ro_k_num2) == 1 {
+                if ro_u256(v, vn, w) != 0 {
                     return 1;
                 }
                 ro_b_num = ro_low64(w);
@@ -669,34 +842,34 @@ fn ro_parse_block(a: u64, n: u64, base: u64) -> u64 {
                     ro_b_num = 18446744073709551615;
                 }
                 ro_has_num = 1;
-            } else if rq_eq(ko, kn, ro_k_diffy) == 1 {
-                if ro_u256(vo, vn, w) != 0 {
+            } else if rq_eq_at(a, n, ko, kn, ro_k_diffy) == 1 {
+                if ro_u256(v, vn, w) != 0 {
                     return 1;
                 }
-            } else if rq_eq(ko, kn, ro_k_time) == 1 || rq_eq(ko, kn, ro_k_time2) == 1 {
-                ro_b_time = rq_qty(vo, vn);
+            } else if rq_eq_at(a, n, ko, kn, ro_k_time) == 1 || rq_eq_at(a, n, ko, kn, ro_k_time2) == 1 {
+                ro_b_time = rq_qty(v, vn);
                 if rq_bad == 1 {
                     return ro_bad();
                 }
                 ro_has_time = 1;
-            } else if rq_eq(ko, kn, ro_k_gl) == 1 {
-                ro_b_gl = rq_qty(vo, vn);
+            } else if rq_eq_at(a, n, ko, kn, ro_k_gl) == 1 {
+                ro_b_gl = rq_qty(v, vn);
                 if rq_bad == 1 {
                     return ro_bad();
                 }
                 ro_has_gl = 1;
-            } else if rq_eq(ko, kn, ro_k_cb) == 1 || rq_eq(ko, kn, ro_k_cb2) == 1 {
-                if ro_fixed(vo, vn, ro_b_cb, 20) != 0 {
+            } else if rq_eq_at(a, n, ko, kn, ro_k_cb) == 1 || rq_eq_at(a, n, ko, kn, ro_k_cb2) == 1 {
+                if ro_fixed(v, vn, ro_b_cb, 20) != 0 {
                     return 1;
                 }
                 ro_has_cb = 1;
-            } else if rq_eq(ko, kn, ro_k_rnd) == 1 || rq_eq(ko, kn, ro_k_rnd2) == 1 {
-                if ro_fixed(vo, vn, ro_b_rnd, 32) != 0 {
+            } else if rq_eq_at(a, n, ko, kn, ro_k_rnd) == 1 || rq_eq_at(a, n, ko, kn, ro_k_rnd2) == 1 {
+                if ro_fixed(v, vn, ro_b_rnd, 32) != 0 {
                     return 1;
                 }
                 ro_has_rnd = 1;
-            } else if rq_eq(ko, kn, ro_k_bf) == 1 || rq_eq(ko, kn, ro_k_bf2) == 1 {
-                if ro_u256(vo, vn, w) != 0 {
+            } else if rq_eq_at(a, n, ko, kn, ro_k_bf) == 1 || rq_eq_at(a, n, ko, kn, ro_k_bf2) == 1 {
+                if ro_u256(v, vn, w) != 0 {
                     return 1;
                 }
                 ro_b_bf = ro_low64(w);       // saturating to u64
@@ -704,15 +877,15 @@ fn ro_parse_block(a: u64, n: u64, base: u64) -> u64 {
                     ro_b_bf = 18446744073709551615;
                 }
                 ro_has_bf = 1;
-            } else if rq_eq(ko, kn, ro_k_blob) == 1 {
-                if ro_u256(vo, vn, ro_b_blob) != 0 {
+            } else if rq_eq_at(a, n, ko, kn, ro_k_blob) == 1 {
+                if ro_u256(v, vn, ro_b_blob) != 0 {
                     return 1;
                 }
                 // saturating to u128
                 let big = 0;
                 let j = 0;
                 while j < 16 fuel 16 {
-                    if load8(ro_b_blob + j) != 0 {
+                    if ro_b_blob[j] != 0 {
                         big = 1;
                     }
                     j = j + 1;
@@ -721,27 +894,30 @@ fn ro_parse_block(a: u64, n: u64, base: u64) -> u64 {
                     j = 0;
                     while j < 32 fuel 32 {
                         if j < 16 {
-                            store8(ro_b_blob + j, 0);
+                            ro_b_blob[j] = 0;
                         } else {
-                            store8(ro_b_blob + j, 255);
+                            ro_b_blob[j] = 255;
                         }
                         j = j + 1;
                     }
                 }
                 ro_has_blob = 1;
-            } else if rq_eq(ko, kn, ro_k_br) == 1 || rq_eq(ko, kn, ro_k_br2) == 1 {
-                if ro_fixed(vo, vn, w, 32) != 0 {
+            } else if rq_eq_at(a, n, ko, kn, ro_k_br) == 1 || rq_eq_at(a, n, ko, kn, ro_k_br2) == 1 {
+                if ro_fixed(v, vn, w, 32) != 0 {
                     return 1;
                 }
-            } else if rq_eq(ko, kn, ro_k_bh) == 1 {
-                if ro_bhash(vo, vn) != 0 {
+            } else if rq_eq_at(a, n, ko, kn, ro_k_bh) == 1 {
+                if ro_bhash(v, vn) != 0 {
                     return 1;
                 }
             }
         }
         if end == 1 {
-            break;
+            done = 1;
         }
+    }
+    if done == 0 {
+        return ro_bad();
     }
     ro_b_on = ro_has_num | ro_has_time | ro_has_gl | ro_has_cb | ro_has_rnd | ro_has_bf | ro_has_blob;
     return 0;
@@ -754,29 +930,29 @@ fn ro_env(base: u64) -> u64 {
     }
     mem_copy(ro_benv, base, BE_SIZE);
     if ro_has_num == 1 {
-        store64(ro_benv + BE_NUMBER, ro_b_num);
+        span_st64(ro_benv, BE_SIZE / 8, BE_NUMBER / 8, ro_b_num);
     }
     if ro_has_time == 1 {
-        store64(ro_benv + BE_TIMESTAMP, ro_b_time);
+        span_st64(ro_benv, BE_SIZE / 8, BE_TIMESTAMP / 8, ro_b_time);
     }
     if ro_has_gl == 1 {
-        store64(ro_benv + BE_GAS_LIMIT, ro_b_gl);
+        span_st64(ro_benv, BE_SIZE / 8, BE_GAS_LIMIT / 8, ro_b_gl);
     }
     if ro_has_bf == 1 {
-        store64(ro_benv + BE_BASE_FEE, ro_b_bf);
+        span_st64(ro_benv, BE_SIZE / 8, BE_BASE_FEE / 8, ro_b_bf);
     }
     if ro_has_cb == 1 {
         let j = 0;
         while j < 32 fuel 32 {
-            store8(ro_benv + BE_COINBASE + j, 0);
+            ro_benv[BE_COINBASE + j] = 0;
             j = j + 1;
         }
-        mem_copy(ro_benv + BE_COINBASE, ro_b_cb, 20);
+        mem_copy(mem_sl(ro_benv, BE_SIZE, BE_COINBASE, 20), ro_b_cb, 20);
     }
     if ro_has_rnd == 1 {
-        mem_copy(ro_benv + BE_PREVRANDAO, ro_b_rnd, 32);
+        mem_copy(mem_sl(ro_benv, BE_SIZE, BE_PREVRANDAO, 32), ro_b_rnd, 32);
     }
-    return ro_benv;
+    return bufaddr(ro_benv);
 }
 
 // After exec_block_begin: the overridden number (num, the block's own
@@ -789,7 +965,7 @@ fn ro_begin(num: u64) -> u64 {
         return 0;
     }
     if ro_has_num == 1 {
-        let w = ro_w + 192;
+        let w = mem_sl(ro_w, 256, 192, 32);
         w_set64(w, ro_b_num);
         env_set(ENV_NUMBER, w);
     }
@@ -808,10 +984,10 @@ fn ro_begin(num: u64) -> u64 {
         }
         ro_saved = 1;
         i = 0;
-        while i < ro_bh_n fuel RO_BHMAX {
+        while i < ro_bh_n && i < RO_BHMAX fuel RO_BHMAX {
             let b = ro_bh_num[i];
-            if b < num && b + 256 >= num {
-                if_bh_put(b, ro_bh_h + 32 * i);
+            if b < num && num - b <= 256 {
+                if_bh_put(b, mem_sl(ro_bh_h, 8192, 32 * i, 32));
             }
             i = i + 1;
         }
@@ -835,4 +1011,3 @@ fn ro_end() -> u64 {
     }
     return 0;
 }
-@legacy;
