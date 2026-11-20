@@ -1127,6 +1127,7 @@ var pl_sink_new: u64;              // 1 while pl_sink_add gets an entry that fir
 var pl_sink_miss: u64;             // set by a sink that could not take it (TL_SPLITVAL's full
                                    // ready ring): rpool_on_block offers it again, still new
 var pl_sink_from: u64;             // and its sender (20 bytes; 0 outside pl_announce)
+var pl_sink_peer: u64;             // 1 while it is the transaction a peer just sent (not gossiped back)
 var pl_n_full: u64;                // refused: no room (pl_room)
 var pl_loc: [u64; PL_N];           // 1: sent to this node's RPC, 0: gossiped in
 var pl_gadm: u64;                  // 1 while rpool_gossip_in admits
@@ -2587,12 +2588,14 @@ fn pl_announce(i: u64) -> u64 {
     pl_gsp[i] = 1;
     pl_sink_from = pl_from + i * 32;
     pl_sink_miss = 0;
+    pl_sink_peer = pl_gadm == 1 && pl_direct == i + 1;   // the entries it promoted still go out
     pl_sink_add(pl_rawp(i), pl_len[i], pl_hash + i * 32);
     if pl_sink_miss == 1 && pl_sink_new == 1 {
         pl_gsp[i] = 0;
     }
     pl_sink_new = 0;
     pl_sink_from = 0;
+    pl_sink_peer = 0;
     if pl_direct != i + 1 {
         rpc_pending_add(pl_hash + i * 32, 0);
         return 0;

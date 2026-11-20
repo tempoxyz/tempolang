@@ -30,9 +30,16 @@
 #     --faucet.address T ...           "Q K N T ..." (tempo_fundAddress)
 #   --chain G                          checked: the node starts from the
 #                                      datadir's genesis (init/regenesis)
+#   --port P --p2p-secret-key F [--trusted-peers E,...]
+#                                      devp2p eth/68 for tempo (Rust) peers
+#                                      such as a follower: "D key F",
+#                                      "D port P", "D forks" from --chain G,
+#                                      "D peer E" for each enode but its own
 # tempolang's own knobs (as extra node args, or TL_* in the environment):
 #   --tl.gossip KEYS|*|off  transaction gossip peers (default *: every peer,
 #                           the network is tempolang only)   "G" lines
+#   --tl.devp2p 0|1         the D lines above (default 1 when --port and
+#                           --p2p-secret-key are given)
 #   --tl.spec N  "P N"   --tl.build-ms N  "K N"   --tl.block-ms N  "T N"
 #   --tl.recw N  "W N"   --tl.stream N    "Z N"   --tl.overlap N   "O N"
 #   --tl.vxlog 1 "U 1"   --tl.rpc-ring N  (H's ring bytes)
@@ -78,7 +85,11 @@ Options:
       --faucet.private-key <KEY>
       --faucet.amount <AMOUNT>
       --faucet.address <ADDRESS>
+      --port <PORT>
+      --p2p-secret-key <FILE>
+      --trusted-peers <ENODES>
       --tl.gossip <KEYS|*|off>
+      --tl.devp2p <0|1>
       --tl.spec <N>
       --tl.build-ms <MS>
       --tl.block-ms <MS>
@@ -132,9 +143,35 @@ show_verification_key() {
 
 hostport_port() { echo "${1##*:}"; }
 
+# the enode id (64-byte secp256k1 public key, hex) of a devp2p key file
+enode_id() {
+  local k der
+  k=$(tr -d ' \n\r' < "$1"); k=${k#0x}
+  [[ $k =~ ^[0-9a-fA-F]{64}$ ]] || return 1
+  der="\x30\x2e\x02\x01\x01\x04\x20$(echo "$k" | sed 's/../\\x&/g')\xa0\x07\x06\x05\x2b\x81\x04\x00\x0a"
+  printf "$der" | openssl ec -inform DER -pubout -outform DER 2> /dev/null | tail -c 64 | od -An -tx1 -v | tr -d ' \n'
+}
+
+# D lines (net/dpeers.tl), as tests/launcher/reference.sh writes them
+devp2p_lines() {
+  local key=$1 port=$2 peers=$3 chain=$4 gt=0 fk= me
+  [ -s "$key" ] || die "node: --p2p-secret-key $key is missing"
+  if [ -n "$chain" ] && [ -f "$chain" ]; then
+    gt=$(jq -r '.timestamp // "0x0"' "$chain"); gt=$(printf '%d' "$gt")
+    fk=$(jq -r '.config | to_entries[] | select((.key|test("(Block|Time)$")) and (.value|type=="number"))
+      | (if (.key|test("Time$")) then "t" else "b" end) + (.value|tostring)' "$chain" | paste -sd, -)
+  fi
+  me=$(enode_id "$key") || die "node: $key: devp2p reads a plain key, 64 hex digits"
+  echo "D key $key"
+  echo "D port $port"
+  echo "D forks $gt ${fk:-b0}"
+  echo "$peers" | tr , '\n' | sed '/^$/d' | grep -iv "^enode://$me@" | sed 's/^/D peer /' || :
+}
+
 run_node() {
   local datadir= sk_file= share_file= cport= cmetrics= http=0 haddr=127.0.0.1 hport=8545
   local ws=0 wport= metrics= faucet=0 fkey= famount= fadds=() chain=
+  local p2port= p2key= tpeers= devp2p=${TL_DEVP2P:-}
   local gossip=${TL_GOSSIP:-*} spec=${TL_SPEC:-} build_ms=${TL_BUILD_MS:-} block_ms=${TL_BLOCK_MS:-}
   local recw=${TL_RECW:-} stream=${TL_STREAM:-} overlap=${TL_OVERLAP:-} vxlog=${TL_VXLOG:-} ring=${TL_RPC_RING:-0}
   local tmo=${TL_TIMEOUT_MS:-2000} fetch=${TL_FETCH_MS:-300} alone=${TL_ALONE_MS:-20000} verbose=${TL_VERBOSE:-0}
@@ -170,6 +207,10 @@ run_node() {
       --faucet.private-key) fkey=$v ;;
       --faucet.amount) famount=$v ;;
       --faucet.address) fadds+=("$v") ;;
+      --port) p2port=$v ;;
+      --p2p-secret-key) p2key=$v ;;
+      --trusted-peers) tpeers=$v ;;
+      --tl.devp2p) devp2p=$v ;;
       --tl.gossip) gossip=$v ;;
       --tl.spec) spec=$v ;;
       --tl.build-ms) build_ms=$v ;;
@@ -204,7 +245,14 @@ run_node() {
   local run input g
   run=$(backend run-dir --datadir "$datadir")
   input=$run/node.input
+  if [ -z "$devp2p" ]; then
+    devp2p=0; [ -z "$p2port" ] || [ -z "$p2key" ] || devp2p=1
+  fi
   {
+    if [ "$devp2p" = 1 ]; then
+      [ -n "$p2port" ] && [ -n "$p2key" ] || die "node: --tl.devp2p 1 needs --port and --p2p-secret-key"
+      devp2p_lines "$p2key" "$p2port" "$tpeers" "$chain"
+    fi
     if [ "$http" = 1 ]; then
       echo "H $hport $ring $haddr"
       if [ "$ws" = 1 ] && [ -n "$wport" ] && [ "$wport" != "$hport" ]; then echo "J $wport"; fi

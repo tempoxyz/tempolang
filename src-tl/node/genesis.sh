@@ -3,6 +3,7 @@
 # chainspec genesis it must match.
 #   C <chain id>
 #   V <fork ordinal> <timestamp>              per scheduled hardfork (forks.sh)
+#   V g <gas>                                 config.generalGasLimit (forks.sh)
 #   G <nonce> <timestamp> <gas limit> <base fee> <extra data> <mix hash> <coinbase>
 #   B 0 <hash> 0
 #   A <addr> <balance32> <nonce> <code>     per genesis alloc account
