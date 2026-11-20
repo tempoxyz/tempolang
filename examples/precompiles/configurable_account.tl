@@ -62,6 +62,8 @@ extern next_duplicate_owner: map[address] bool; // DuplicateOwner
 extern next_bad_order: map[address] bool;       // InvalidOwnerOrder
 extern next_hash_invalid: map[address] bool;
 extern invalid_code: map[address] bool;
+// Step invariants (docs/PROPERTIES.md): hold across every op.
+invariant configurable_once[a: address]: configurable[a] when old(configurable[a]);
 
 op update_config(sender: address, current_version: u64) {
     require sender != 0 && directly_authorized_account == sender else UnauthorizedConfigurableAccountCaller;

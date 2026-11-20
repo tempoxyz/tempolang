@@ -213,7 +213,7 @@ fn rb_leaf(r: u64, out: u64) -> u64 {
     o = o + rlp_put_uint_be_s(pay, 6144, o, r + 8, 32);
     o = o + rlp_put_bytes_s(pay, 6144, o, r + 40, 32);
     o = o + rlp_put_bytes_s(pay, 6144, o, r + 72, 32);
-    return mpt_wrap(out, pay, o);
+    return mpt_wrap_s(out, rlp_hlen(o) + o, 0, pay, o);
 }
 
 fn rb_slot_leaf(v: u64, out: u64) -> u64 {

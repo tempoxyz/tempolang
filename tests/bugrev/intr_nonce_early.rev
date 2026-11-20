@@ -1,0 +1,11 @@
+# Before #676 hd_aa added the 2D nonce gas to the intrinsic gas before the
+# intrinsic check under Genesis too; the reference adds it after, and runs
+# the calls with an unbounded budget when it then exceeds the limit. Put
+# back by adding the NonceGas to the Gas total before hd_intr_ok.
+class=gas-order
+fix="#676 (eb6470f9)"
+file=node/handler.tl
+edit='s/(    intr = intr \+ ka_gas;\n    let iok = hd_intr_ok\(gl, intr, ng, floor\);)/    intr = intr + ng;\n$1/'
+build=validator
+expect=111
+at='intr = intr \+ ng;'

@@ -128,7 +128,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     hd_map(l0, lk, 32, 1);
     let st = np_pb(38);
     hd_map2(st, tok20, 20, l0);
-    let st1 = np_pb(39);
+    let st1: Packed = np_pb(39);
     let sw = np_tw(31);
     w_from_be(sw, st, 0, 32);
     let one = np_tw(32);
@@ -210,11 +210,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
         }
         // pre-T4 the struct store loads the packed group (max, period,
         // period_end) before writing it
-        let rg = np_group_load(np_a_kc, st1);
-        if rg != NP_OK {
-            return rg;
-        }
-        let r5 = np_sstore(np_a_kc, st1, pk);
+        let r5 = np_group_store(np_a_kc, st1, pk);
         if r5 != NP_OK {
             return r5;
         }
@@ -260,7 +256,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
     let v = np_pb(21);
     if sel == 0x266db436 || sel == 0x8da5cb5b || sel == 0x01b290d3 {
         if sel == 0x01b290d3 {
-            if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+            if np_need(n, 1) == 0 {
                 return np_rev_empty();
             }
             let p = np_arg_addr(inp, 0);
@@ -288,7 +284,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0x90b7f6fd {
         // zones(uint32 id) -> ZoneInfo
         // uint32: the low 4 bytes (the rest must be zero from T11)
-        if np_need(n, 1) == 0 || (gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 0), 28) == 0) {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let kb = np_pb(22);
@@ -778,7 +774,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x1a86b550 {
         // verify(address signer, bytes32 hash, bytes signature) -> bool
-        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bytes(inp, n, 2) == 0 {
+        if np_need(n, 3) == 0 || np_arg_bytes(inp, n, 2) == 0 {
             return np_rev_empty();
         }
         r = np_sig_recover(np_arg(inp, 1), np_dp, np_dn, a);
@@ -789,7 +785,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if (sel == 0x6c0c731e || sel == 0x5f6fc5b7) && gas_tempo >= Fork.T6 {
         // verifyKeychain / verifyKeychainAdmin(address account, bytes32 hash, bytes signature) -> bool
-        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bytes(inp, n, 2) == 0 {
+        if np_need(n, 3) == 0 || np_arg_bytes(inp, n, 2) == 0 {
             return np_rev_empty();
         }
         r = np_sv_keychain(np_arg_addr(inp, 0), np_arg(inp, 1), np_dp, np_dn, sel == 0x5f6fc5b7);
@@ -800,7 +796,7 @@ fn np_sigver(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x8a4c1645 && gas_tempo >= Fork.T14 {
         // verifyConfigurableAccount(address account, bytes32 hash, bytes signature) -> bool (T14)
-        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bytes(inp, n, 2) == 0 {
+        if np_need(n, 3) == 0 || np_arg_bytes(inp, n, 2) == 0 {
             return np_rev_empty();
         }
         r = np_ca_vsig(np_arg_addr(inp, 0), np_arg(inp, 1), np_dp, np_dn);
@@ -838,15 +834,6 @@ var np_t_padmin: u64;
     np_t_pcreated = np_c32(0x718d87917f0c4cfd, 0x1263707ef0e77c65, 0x6ed8d8bfaca06152, 0xbdb0b8094142ec27);
     np_t_padmin = np_c32(0x98925cfb1bc09c5b, 0x43dd0dd56d3d95aa, 0x04fb3300927580cc, 0x588c3f5dd58c15e1);
     return 0;
-}
-
-// 1 when argument i is a valid bool word: any word before T11 (alloy's
-// Bool detokenize is word != 0), 0 or 1 from T11 (strict decoding).
-fn np_arg_bool_ok(inp: u64, i: u64) -> u64 {
-    if gas_tempo < Fork.T11 {
-        return 1;
-    }
-    return hd_iszero(np_arg(inp, i), 31) && load8(wadd(np_arg(inp, i), 31)) <= 1;
 }
 
 // The model's is_virtual input at the key word k0 (TIP-1022, from T3; the
@@ -1344,7 +1331,7 @@ fn tf_args(inp: u64, n: u64, lg: u64) -> u64 {
 }
 
 fn tf_create(sender20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 6) == 0 || np_arg_addr_ok(inp, 3) == 0 || np_arg_addr_ok(inp, 4) == 0 {
+    if np_need(n, 6) == 0 {
         return np_rev_empty();
     }
     let i = 0;
@@ -1442,7 +1429,7 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x5323d222 && gas_tempo >= Fork.T5 {
         // createToken(..., logoURI): an empty logoURI is createToken.
-        if np_need(n, 7) == 0 || np_arg_addr_ok(inp, 3) == 0 || np_arg_addr_ok(inp, 4) == 0 {
+        if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
         r = tf_args(inp, n, 1);
@@ -1470,6 +1457,11 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let tok = tf_w(30);
         hd_copy(tok, np_o() + 12, 20);
+        if np_is_tip20(tok) == 0 {
+            // unreachable: tf_create returns a TIP-20 address; the check
+            // proves tok a Tip20Addr (the reference's from_address)
+            return np_rev_empty();
+        }
         r = np_t20_write_logo(tok, caller20, lp, ll);
         if r != NP_OK {
             return r;
@@ -1477,7 +1469,7 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_ret_addr(tok);
     }
     if sel == 0x35ec42c9 {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = np_arg_addr(inp, 0);
@@ -1491,7 +1483,7 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_ret64(np_flag);
     }
     if sel == 0x9ed7cd64 {
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let t = tf_w(10);

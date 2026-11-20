@@ -1910,6 +1910,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                 tlg_tip403_registry_put(17, w, w, w);
             } else {
                 c = 0;
+                tlg_tip403_registry_pforget(1, a, w);
                 tlg_tip403_registry_get(w + 1056, 1, a, w);
                 lr_set(w + 1088, 2, 0, 0, 0);
                 if lr_cmp(w + 1056, w + 1088) == 1 {
@@ -1953,6 +1954,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                     tlg_tip403_registry_get(w + 1056, 25, w, w);
                                     if lr_cmp(w + 1056, w) == 1 {
                                         tlg_tip403_registry_get(w + 1088, 5, a, w);
+                                        tlg_tip403_registry_pforget(1, w + 1088, w);
                                         tlg_tip403_registry_get(w + 1120, 1, w + 1088, w);
                                         if lr_cmp(w + 1120, w) == 1 {
                                             tlg_tip403_registry_get(w + 1152, 5, a, w);
@@ -2038,6 +2040,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                         tlg_tip403_registry_get(w + 1056, 25, w, w);
                                         if lr_cmp(w + 1056, w) == 1 {
                                             tlg_tip403_registry_get(w + 1088, 6, a, w);
+                                            tlg_tip403_registry_pforget(1, w + 1088, w);
                                             tlg_tip403_registry_get(w + 1120, 1, w + 1088, w);
                                             if lr_cmp(w + 1120, w) == 1 {
                                                 tlg_tip403_registry_get(w + 1152, 6, a, w);
@@ -2117,6 +2120,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                         tlg_tip403_registry_get(w + 1056, 25, w, w);
                                         if lr_cmp(w + 1056, w) == 1 {
                                             tlg_tip403_registry_get(w + 1088, 4, a, w);
+                                            tlg_tip403_registry_pforget(1, w + 1088, w);
                                             tlg_tip403_registry_get(w + 1120, 1, w + 1088, w);
                                             if lr_cmp(w + 1120, w) == 1 {
                                                 tlg_tip403_registry_get(w + 1152, 4, a, w);
@@ -3831,7 +3835,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     if sel == 0x25f7d376 {
-        if np_need(n, 2) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -3863,7 +3867,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0x71ec67a3 {
-        if np_need(n, 3) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_bool_ok(inp, 2) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -3896,7 +3900,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0xc62b27d4 {
-        if np_need(n, 3) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_bool_ok(inp, 2) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -3949,7 +3953,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_ret64(load64(tlg_tip403_registry_nw() + 672));
     }
     if sel == 0x330f5637 {
-        if np_need(n, 1) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -3970,7 +3974,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_ret64(load64(tlg_tip403_registry_nw() + 672));
     }
     if sel == 0x50214329 {
-        if np_need(n, 1) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -3998,7 +4002,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_unknown_sel(sel);
     }
     if sel == 0xb6266019 {
-        if np_need(n, 1) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4026,7 +4030,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0xca5d55f6 {
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_enum_ok(inp, 1, 3) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4057,7 +4061,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_ret64(load64(tlg_tip403_registry_nw() + 736));
     }
     if sel == 0xa2d3044f {
-        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_enum_ok(inp, 1, 3) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4095,7 +4099,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_unknown_sel(sel);
     }
     if sel == 0x5da414ee {
-        if np_need(n, 3) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 || np_arg_uint_ok(inp, 1, 8) == 0 || np_arg_uint_ok(inp, 2, 8) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4130,7 +4134,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_unknown_sel(sel);
     }
     if sel == 0xb72b0c59 {
-        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4192,7 +4196,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_unknown_sel(sel);
     }
     if sel == 0x23143aff {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4224,7 +4228,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_unknown_sel(sel);
     }
     if sel == 0xdda03d86 {
-        if np_need(n, 3) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 || np_arg_uint_ok(inp, 1, 8) == 0 || np_arg_addr_ok(inp, 2) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4264,7 +4268,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_unknown_sel(sel);
     }
     if sel == 0xe111e611 {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4298,7 +4302,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0x55a1179e {
-        if np_need(n, 2) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4324,7 +4328,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_unknown_sel(sel);
     }
     if sel == 0x14abd81d {
-        if np_need(n, 2) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4350,7 +4354,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_unknown_sel(sel);
     }
     if sel == 0x6fbc13d6 {
-        if np_need(n, 2) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;
@@ -4376,7 +4380,7 @@ fn tlg_tip403_registry_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_unknown_sel(sel);
     }
     if sel == 0xb389e305 {
-        if np_need(n, 2) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let a = tlg_tip403_registry_nw() + 128;

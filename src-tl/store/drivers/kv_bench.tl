@@ -24,7 +24,7 @@
 // walk of every table) and sampled kv_get checks. Wall time is measured
 // outside (the language has no clock).
 
-var kb_lbl: [u8; 512] = "kv_bench|mode|keys|batch|vlen|live|commits|checkpoints|pages_written|ckpt_pages_max|wal_bytes|height|pool_used|disk_pages_used|verify|gets_ok|gets_bad|crashes|survived|violations|reopen_rc|upd|load_ms|upd_ms|ckpt_ms|reopen_ms|verify_ms|evictions|loads|fsyncs|load_cpu_ms|upd_cpu_ms|reopen_cpu_ms|";
+var kb_lbl: [u8; 512] = "kv_bench|mode|keys|batch|vlen|live|commits|checkpoints|pages_written|ckpt_pages_max|wal_bytes|height|pool_used|disk_pages_used|verify|gets_ok|gets_bad|crashes|survived|violations|reopen_rc|upd|load_ms|upd_ms|ckpt_ms|reopen_ms|verify_ms|evictions|loads|fsyncs|load_cpu_ms|upd_cpu_ms|reopen_cpu_ms|evict_steps|spills|";
 var kb_arg: [u8; 32];
 var kb_key: u64;
 var kb_val: u64;
@@ -167,8 +167,9 @@ fn main() -> u64 {
     if kb_vlen > KV_VMAX || kb_batch == 0 {
         exit(64);
     }
-    // The pool and the per-page arrays outgrow the default 1 GiB arena.
-    arena_reserve(1073741824 + 2 * pool * 4096 + (disk / 4096) * 64);
+    // The pool, the per-page arrays and the simulated disk (two copies)
+    // outgrow the default 1 GiB arena.
+    arena_reserve(1073741824 + 2 * pool * 4096 + (disk / 4096) * 64 + 2 * disk);
     kb_key = arena_alloc(64);
     kb_val = arena_alloc(192);
     kb_tmp = arena_alloc(192);
@@ -300,6 +301,8 @@ fn main() -> u64 {
     kb_kv(30, c_load);
     kb_kv(31, c_upd);
     kb_kv(32, c_reopen);
+    kb_kv(33, kv_n_esteps);
+    kb_kv(34, kv_n_spills);
     put(10);
     flush();
     if v != 0 || kb_gets_bad != 0 || reopen != 0 {

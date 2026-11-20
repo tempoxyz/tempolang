@@ -361,7 +361,7 @@ fn td_db_leaf(k: u64) -> u64 {
             rlp_copy(p + 2, v + 104, 32);
             p = p + 34;
         }
-        let l = mpt_wrap(out, pay, p - pay);
+        let l = mpt_wrap_s(out, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
         td_item_leaf(k, out, l);
         return 0;
     }
@@ -672,7 +672,7 @@ fn td_branch(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
     store8(p, 0x80);
     p = p + 1;
     let enc = a + 1320;
-    let el = mpt_wrap(enc, pay, p - pay);
+    let el = mpt_wrap_s(enc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
     if el < 32 {
         exit(90);
     }
@@ -715,7 +715,7 @@ fn td_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
             let p = pay;
             p = p + mm_hp(p, it + 32 + d, 64 - d, 1);
             p = p + rlp_put_bytes_s(pay, 256, p - pay, load64(it + 24), load64(it + 16));
-            let el = mpt_wrap(enc, pay, p - pay);
+            let el = mpt_wrap_s(enc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
             td_bk = 1;
             td_bt = 0;
             return mpt_ref(out, enc, el);
@@ -732,7 +732,7 @@ fn td_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
         let p = pay;
         p = p + mm_hp(p, it + 32 + d, nl - d, 0);
         p = p + rlp_copy(p, cref, 33);
-        let el = mpt_wrap(enc, pay, p - pay);
+        let el = mpt_wrap_s(enc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
         td_bk = 2;
         td_bt = 1;
         return mpt_ref(out, enc, el);
@@ -758,7 +758,7 @@ fn td_build(lo: u64, hi: u64, d: u64, out: u64) -> u64 {
     let p = pay;
     p = p + mm_hp(p, a + d, l - d, 0);
     p = p + rlp_copy(p, cref, 33);
-    let el = mpt_wrap(enc, pay, p - pay);
+    let el = mpt_wrap_s(enc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
     td_bk = 2;
     td_bt = 1;
     return mpt_ref(out, enc, el);
@@ -1164,7 +1164,7 @@ fn td_full_root(out32: u64) -> u64 {
             rlp_copy(p + 2, e + 136, 32);
             p = p + 34;
         }
-        let l = mpt_wrap(acc, pay, p - pay);
+        let l = mpt_wrap_s(acc, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
         mpt_put(e, 32, acc, l);
         i = i + 1;
     }

@@ -362,6 +362,13 @@ With lang3:
   Tests: `tests/lang3/prop_*.tl`; specs state them on nonce.tl's ops and
   tip403's admin ops and is_authorized_as; bugrevs `counter_read_670` and
   `recipient_read_674` (tests/bugrev) put those gas bugs back.
+- Step invariants: `invariant N: C [when P]` with `old()` (or a `when`)
+  holds across every op (inv_kind 3 scalar, 4 keyed: checked at each
+  completing path, keyed ones at every key the op writes; never at genesis
+  or assumed of a pre-state; interp skips them). Precompile specs state
+  them: counters and sequence numbers monotone (tip403, stablecoin_dex,
+  zone_factory, receive_policy_guard, validator_config{,_v2}), one-way
+  flags (tip20_factory is_tip20, configurable_account, v2 is_init).
 
 Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
 `tests/golden-tl/lang2/`), run by `scripts/test.sh`.
@@ -453,7 +460,16 @@ its own getter (createCompoundPolicy's validate_simple_policy per
 sub-policy); "node fresh OP CELL" makes OP's lets of packed CELL forget
 that one word first (P_pforget), keeping the others, for a struct the
 reference reads again into a local (isAuthorizedAs's recipient sub-policy,
-even when it is the sender's). `src-tl/node/pc_lg_storage_credits.tl`, the module of
+even when it is the sender's), and makes OP's plain reads of CELL at a key
+OP has not read that word at reload it the same way. Without it gen0 stops
+with error[stale_read] at an op that reads a record word at a key other
+than its first read of that word: the cache would hand the second read the
+first's word when the keys are equal at run time, where the reference
+loads it again (100 gas, #677). Reads at the same key share the word, as
+one struct read; a P_pfresh read starts the count over. tests/gen0
+bad_stale_read and stale_ok, and tests/bugrev/stale_read_677, which drops
+tip403's node fresh and expects the error (a gen0= case: tests/bugrev
+builds gen0 from the checkout). `src-tl/node/pc_lg_storage_credits.tl`, the module of
 examples/precompiles/storage_credits.tl, is the whole StorageCredits ABI
 (0x1060...): balanceOf (the low 8 bytes of the persistent word at the
 account's padded address), creditMode and budgetOf views, setMode and
@@ -527,7 +543,14 @@ passes the constant N as P, not in the calldata (one op behind several
 selectors, such as is_authorized_as behind isAuthorized and the fixed-role
 isAuthorizedSender/Recipient/MintRecipient), `since F`
 makes SEL an unknown selector before fork F, `host F` calls F(a) for the
-input externs, and `returns G [bytesN] ..` over ghosts returns a view's
+input externs, `arg P bytes F` decodes a dynamic ABI `bytes` argument
+into bytes32 parameter P: the call's shape check adds np_arg_bytes (a bad
+offset or length reverts empty, as the other malformed calldata), which
+leaves the bytes at np_dp, np_dn long, and after any np_mut, at P's place
+among the arguments, F(word), a host function, writes P's word or returns
+the call's revert (one per declaration; P is not fixed, caller, witness or
+another arg form; the guard's balanceOf, whose host gd_abi_key decodes the
+claim receipt and hashes its key), and `returns G [bytesN] ..` over ghosts returns a view's
 words in order: an address or number right-aligned, bytesN left-aligned)
 and `revert ERR = SEL` (`revert ERR = panic K`: Solidity's Panic(uint256 K),
 such as the reference's checked-arithmetic 0x11). `arg P bool` decodes an
@@ -573,7 +596,11 @@ that struct: `whole` for a whole-record write (the storable macro's store
 loads the word first before T4, keeping the bytes no field holds, and from
 T4 writes it from zero), so every write of one of the word's cells clears
 the pad from T4 (the generated put checks gas_tempo) and keeps it before; `kept` for field
-writes, which leave it. A packed word with bytes neither covers is exit 4
+writes, which leave it. A field write is Packable::store (storage/types/mod.rs),
+which loads the word before splicing the field in, so from T4 a metered write
+of a kept word's cell loads it again (an np_sload of the warm slot) before the
+flush stores it; before T4 the flush's np_group_load is that load (pad_whole
+pins the counts). A packed word with bytes neither covers is exit 4
 at its cell's line, so no program can leave the write mode implied. Past
 bugs it rejects (tests/gen0):
 
@@ -640,6 +667,13 @@ module and tests/gen0/bad_list_*.tl the rejected uses (a list read in an
 op or invariant, compared, assigned another cell or copied to a word, a
 list behind a plain abi argument or metered entry, system without mut, a
 raw entry whose op reads a cell).
+`model CELL` binds a cell or extern that only
+hand-written paths use (the guard's claim pre-checks and escrow while
+those stay in pc_guard.tl): it reads as an unsupported path (np_uns(75))
+and no generated call reaches it, which gen0 checks, rejecting a model
+cell that another declaration names or that the body of any op a
+declaration names (an entry's, abi's or event's) mentions; the oracle's
+replay drops the bindings, so the reference still runs every op over it.
 
 Past bugs gen0 rejects (tests/gen0, run by tests/gen0/run.sh: each bad_X.tl
 is the buggy shape and gen0 must exit 4 on it; the fixed shape is the
@@ -801,7 +835,7 @@ differential fuzz identical). rt.tl's `put` and `put_num` check (`flush`
 and `rt_retry` are `@total` over typed syscalls), so driver and report
 code that only prints checks too. The parsers exec calls check behind
 `@trusted` raw-byte leaves: rlp.tl's `rlp_list`/`rlp_str`/`rlp_fixed`/`rlp_u64`
-over `rlp_hdr` and `rlp_uint`, json.tl's `j_get`/`j_is`/`j_hex_len` over the
+over `rlp_hdr` and `rlp_uint`, json.tl's `j_get`/`j_hex_len` over the
 node-table loads (`j_node` halts on a bad id), and `keccak256`. `w_divcore` checks as `w_divcore_s` over a span of the scratch cells (the
 first checked form, through w_sg/w_ss, ran 30% slower on 256-bit DIV). What still traps at run time
 is the interpreter (evm.tl, raw `cf_stk` stack access), json/rlp/keccak
@@ -871,6 +905,8 @@ annotations is identical to the node built without them.
     unit Wei = Gas * GasPrice;   // a product unit: Gas * GasPrice is Wei
     sealed TxValid = tx_run;     // a token only tx_run can make
     sealed T;                    // a token only T's own file can make
+    unit AuthRole = np_auth_role; // a value only np_auth_role makes, never invalid
+    sealed Tip20Addr = np_is_tip20(a20); // a value predicate p proved of a name
 
 Each expression gets a unit (plain u64 for unannotated code and literals,
 which mix with every unit, so annotations can be added a signature at a
@@ -879,7 +915,18 @@ compared with B, 112 an argument of unit B for a parameter of A, 113 a
 return of B from a function of A, 114 a unit declared twice, 115 a plain
 u64 turned into a sealed type outside its validator, 116 a sealed value
 passed on before its 0 (invalid) case was ruled out (it must be a name X
-under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). Struct
+under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). A minted unit
+(`unit N = f;`) is 115 outside f and has no 116 (every value f returns is
+valid; arithmetic on it is plain). For a predicate-sealed type (`sealed N =
+p(x);`, p non-zero when x is valid) a plain argument must be a name X under
+`if p(X) {` (or `!= 0`, `== 1`) or after `if p(X) == 0 { ...; return ...;
+}` (also `if p(X) == 0 || p(Y) == 0 { ...; return ...; }`, proving both)
+with no assignment to X since, else 116; a parameter of type N passes on
+as its caller proved it. A
+parameter of a sealed type counts as checked on entry, since every call
+had to pass a checked name, so a callee passes it on without testing it
+again; an assignment to it drops that (ok_sealed_param,
+reject_sealed_param_reassigned). Struct
 fields are not tracked yet (the tree has one struct; node records are
 `pv`/`fld` arrays, typed at their accessors). The pass runs from
 `sf_passes` (below) in every function, checked, `@trusted` or `@legacy`
@@ -906,6 +953,8 @@ each ok_X.tl the fixed one and must build):
 | a fee amount, price and token address passed in the wrong order | (class) | exec/abi.tl `AmountW`, `PriceW`, `Addr20` (addresses of words and 20-byte accounts) on handler.tl's fee paths (112) | reject_fee_args |
 | a units error in a checked function lost from check0's report | (class) | units run from sf_passes and report through sf_viol | reject_units_checked (tlc check0) |
 | under Genesis the 2D nonce gas was added before the intrinsic check, so a limit between the two was rejected instead of run unbounded | #676 | node/handler.tl: the nonce gas is a `NonceGas` that `Gas` cannot add (111); hd_intr_ok, the check, alone decides per fork whether it counts, and the total with it comes only from hd_intr_total, which takes the check's `IntrOk` (115, 116) | reject_intr_nonce_early, reject_intr_total_unchecked |
+| the TIP-403 registry asked with a directional role before T2, where the reference asks with AuthRole::Transfer | tempolang#674 | node/pc_sys.tl: `unit AuthRole = np_auth_role` (the fork-aware AuthRole::transfer_or); the registry's entry takes one (gen0 `node entry ... arg role AuthRole`, so the generated tlg_tip403_registry_do_is_authorized_as), so a raw NP_ROLE_* there is 115 | reject_auth_role |
+| a TIP-20 storage entry point run on an address nobody proved a TIP-20 (no TIP20Token::from_address first) | tempolang#675 | node/pc.tl: `sealed Tip20Addr = np_is_tip20(a20)`; np_tip20 and every np_t20_* take `tok: Tip20Addr`, so a caller passes a name only under its np_is_tip20 guard (116) | reject_t20_unchecked |
 
 Applied in the node: the follower (scripts/node-follow/build.sh) has 9
 types (4 sealed), 66 annotations and 449 checked sites (211 before
@@ -1301,7 +1350,13 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.0% of src-tl function lines.
+Ratchet: checked >= 39.2% of src-tl function lines.
+
+Lowered from 39.3% (#754) when the sort-based bulk loader (#759) merged
+main: its external sorter (kv_xs_*), bottom-up build (kv_bulk_*) and
+streaming trie builder (td_sb_*) are about 1,000 lines in the still
+`@legacy` kv.tl and trie_db.tl, so src-tl is 121,641 of 310,090
+function lines checked (39.2%). Checking kv.tl puts it back.
 
 A gen0 module that gen0 regenerates byte for byte from the program its
 first line names counts as proven, inside the checked share, as the node
@@ -1802,10 +1857,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/blocktest.tl` | `bt_lgdata` | logs.tl's lg_data: lg_head reserved log k's whole record in the LG_HEAP-byte log heap, its lg_dlen(k) data bytes after the topics; k < lg_count() and n == lg_dlen(k) checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_name_alloc` | bz_arena_alloc(n + 8) is a span of n + 8 bytes, so its first n are one; arena_alloc halts when the arena is full |
 | `src-tl/exec/blocktest.tl` | `bz_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid |
-| `src-tl/exec/blocktest.tl` | `bz_mpt_mark` | store/mpt.tl's mpt_mark, not checked yet: the trie entry mark |
-| `src-tl/exec/blocktest.tl` | `bz_mpt_put` | store/mpt.tl's mpt_put, not checked yet: adds a trie entry |
-| `src-tl/exec/blocktest.tl` | `bz_mpt_root` | store/mpt.tl's mpt_root, not checked yet: the root of the entries since mark m into out |
-| `src-tl/exec/blocktest.tl` | `bz_mpt_truncate` | store/mpt.tl's mpt_truncate, not checked yet: drops the entries since mark m |
+| `src-tl/exec/blocktest.tl` | `bz_mpt_put` | store/mpt.tl's mpt_put: k holds kl bytes (bt_kb) and v vl bytes of the block rlp bt_import decoded, whose bounds blocktest does not carry as spans yet |
 | `src-tl/exec/blocktest.tl` | `bz_sha256_to` | crypto/sha256.tl's sha256_to, not checked yet: sha256 of src[0..n] into dst |
 | `src-tl/exec/blocktest.tl` | `bz_arena_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/exec/drivers/authscratch.tl` | `as_guard` | tz_auth is the 32 * 6 * TZ_MAXAUTH-byte block tz_init made (its only assignment), at least 32 bytes; halts unless it starts where tz_t's 512-byte scratch block ends |
@@ -1858,7 +1910,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/dump.tl` | `dp_lgdata` | logs.tl's lg_data: lg_head reserved the complete record and lg_dlen(k) data bytes after its topics; live k and matching positive length checked |
 | `src-tl/exec/dump.tl` | `dp_slot_kv` | dp_dump_slots' table sl holds only its st_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space |
 | `src-tl/exec/dump.tl` | `dp_ibn` | dp_ib and dp_in are assigned only in dp_exec, from its p and n, and dp_exec's @span(p, n) makes callers prove p maps n bytes; halts on 0 or unless n == dp_in |
-| `src-tl/exec/evm.tl` | `ev_envp` | ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_envw` | ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); k < ENV_N checked; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_pricep` | ev_price is 0 or the 32-byte block ev_init_mem made (its only assignment); halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_blobfeep` | ev_blobfee is 0 or the 32-byte block ev_init_mem made (its only assignment); halts on 0 |
@@ -1947,7 +1998,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_sslice` | import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries |
 | `src-tl/exec/par_ahead.tl` | `pax_sched_put` | import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters |
 | `src-tl/exec/par_ahead.tl` | `pax_is_system` | import.tl's imp_is_system on parse slot t |
-| `src-tl/exec/par_ahead.tl` | `pax_recover` | sighash.tl's recover_sender of parse slot t into the 20 bytes at out20 |
 | `src-tl/exec/par_ahead.tl` | `pax_recover_q` | sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position |
 | `src-tl/exec/par_ahead.tl` | `pax_sq_flush` | crypto/hooks.tl's srq_flush: the queued recoveries, at once |
 | `src-tl/exec/par_ahead.tl` | `pax_sq_rc` | crypto/hooks.tl's srq_rc: queued recovery p's code (2 past the queue) |
@@ -1975,7 +2025,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/precompile.tl` | `pc_outp` | pc_out is 0 or the PC_OUT_CAP-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_blkp` | pc_blk is 0 or the 256-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_memop` | pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment); halts on 0 |
-| `src-tl/exec/precompile.tl` | `pc_memow` | pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment), so its first PC_MEMO_W * 8 = PC_MEMO_CAP bytes are mapped; halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_inp` | the caller's @span(buf, len) maps the input and every caller passes off 0 (pc_call's callers all do; halts otherwise) |
 | `src-tl/exec/precompile.tl` | `pc_x_sha256_to` | crypto: sha256 of the input span into the 32-byte out span |
 | `src-tl/exec/precompile.tl` | `pc_x_sha_blocks` | crypto: sha256 compression of the n 64-byte blocks at the start of the len-byte span p into pc_h; halts unless 64 * n <= len |
@@ -2153,7 +2202,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/json.tl` | `j_hexc_clr` | j_hexc is 0 or the J_NODE_CAP * 16-byte mapping j_init made (its only assignment); id < J_NODE_CAP checked |
 | `src-tl/lib/json.tl` | `j_sptr` | a string or number node's bytes lie in the JS_CAP-byte input from j_start(n); halts unless off + l fits below JS_CAP |
 | `src-tl/lib/json.tl` | `j_kbuf` | j_name_add stores only buffers its @span proves to map n bytes; k < J_NAMES and l == j_klen[k] checked |
-| `src-tl/lib/json.tl` | `j_is` | j_kaddr[k] holds the j_klen[k] bytes j_name_add registered (its caller's name, which outlives the parse) |
 | `src-tl/lib/json.tl` | `j_hex_word` | raw stores of a 32-byte word cell from at most 64 hex digits |
 | `src-tl/lib/json.tl` | `j_hex_bytes` | decodes into an arena buffer of j_hex_len bytes; the cache j_hexc (J_NODE_CAP * 16 bytes, private) holds (buffer, length) per node id < J_NODE_CAP, filled only here, and a cached buffer is returned only when its length equals j_hex_len(n); raw loads of the node's digits |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
@@ -2264,10 +2312,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/resolver.tl` | `rv_msgs` | rv_m and rv_mn are set only in rv_decode, from its @span(m, n) parameters, so rv_m maps rv_mn bytes; m == rv_m and n == rv_mn are checked |
 | `src-tl/net/resolver.tl` | `rv_ed` | bs_ed(e) is the 32-byte digest of entry e in bs_edig (32 * bs_cap bytes); it halts for e >= bs_cap |
 | `src-tl/net/resolver.tl` | `rv_np_send` | node hook: np_send of net/peers.tl or the driver |
-| `src-tl/net/resolver.tl` | `rv_trie_mark` | call into store/mpt.tl: mark the trie's arena |
-| `src-tl/net/resolver.tl` | `rv_trie_cut` | call into store/mpt.tl: drop the trie's nodes past mark m |
-| `src-tl/net/resolver.tl` | `rv_trie_put` | call into store/mpt.tl: put key k (kl bytes), value v (vl bytes) |
-| `src-tl/net/resolver.tl` | `rv_trie_root` | call into store/mpt.tl: the root of the nodes past mark m into out |
 | `src-tl/net/resolver.tl` | `rv_path_alloc` | arena allocation of the store's path (n bytes: its name and the extension) at open |
 | `src-tl/net/resolver.tl` | `rv_sy_alloc` | arena allocation of the catch-up window's buffers on first use |
 | `src-tl/net/resolver.tl` | `rv_sy_bufg` | rv_sy_buf is 0 or the RV_SY_BUFN-byte arena block rv_sy_alloc made (its only assignment); halts on 0 |
@@ -2391,6 +2435,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_current_committee.tl` | `tlg_current_committee_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_dex_price_kernel.tl` | `tlg_dex_price_kernel_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_receive_policy_guard.tl` | `tlg_receive_policy_guard_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
@@ -2426,10 +2471,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_set_env` | node/rpc_call.tl's rc_set_env (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_open` | node/rpc_call.tl's rc_open (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_close` | node/rpc_call.tl's rc_close (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_lit` | node/rpc_call.tl's rc_m_lit (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_dec` | node/rpc_call.tl's rc_m_dec (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_bytes` | node/rpc_call.tl's rc_m_bytes (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_fail_msg` | node/rpc_call.tl's rc_fail_msg (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trc_emsg_inv` | node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0 |
 | `src-tl/node/spv.tl` | `spv_exit_group` | exit_group (231): no memory argument, does not return |
 | `src-tl/node/spv.tl` | `spvl_spv_env` | node/val_rpc.tl's spv_env (@legacy, not checked yet) |
@@ -2619,8 +2660,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/eng.tl` | `eng_td_sort` | td_sort (@legacy) sorts the n entry pointers at ov[0..8n) in place, keeping the last of equal keys; returns their new count, at most n |
 | `src-tl/store/eng.tl` | `eng_td_root` | td_trie_root (@legacy) reads the n entry pointers at ov (eng_ae or eng_se entries: key 32, vlen at +32, value address at +40), pre's 32 bytes when pre is not 0, and writes out32's 32 |
 | `src-tl/store/eng.tl` | `eng_td_wipe` | td_wipe (@legacy) reads hk32's 32 bytes and stages deletes |
-| `src-tl/store/eng.tl` | `eng_keccak` | st_keccak256 (@legacy mpt.tl) reads src's n bytes and writes dst's 32 |
-| `src-tl/store/eng.tl` | `eng_wrap` | mpt_wrap (@legacy mpt.tl) reads p's pl bytes and writes rlp_hlen(pl) + pl bytes at out, checked against ENG_ENCN; halts otherwise |
 | `src-tl/store/eng.tl` | `eng_mix` | kv_mix (@legacy kv.tl): a pure 64-bit mix |
 | `src-tl/store/eng.tl` | `eng_kv_get` | kv_getk (@legacy) reads key's klen bytes and copies the value, at most KV_VMAX bytes (kv_rec's limit), to dst |
 | `src-tl/store/eng.tl` | `eng_kv_put` | kv_putk (@legacy) copies key's klen and val's vlen bytes into kv's batch (kv_rec exits past KV_KMAX or KV_VMAX) |
@@ -2672,7 +2711,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/mpt.tl` | `mpt_block` | arena_alloc and mmap halt when they fail, and give at least n bytes |
 | `src-tl/store/mpt.tl` | `mpt_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/store/mpt.tl` | `mpt_slw` | base maps n bytes (its declared span); k <= n / 8 and off <= n - 8 k are checked (halts otherwise), so base + off maps 8 k bytes |
-| `src-tl/store/mpt.tl` | `mpt_wrap` | out holds the list, its header and pl bytes (callers size it so), the span mpt_wrap_s is given |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
@@ -3917,7 +3955,7 @@ account value and `TLSNAP02` snapshots). An extension Tempo would not decode
 unavailable; the prestate table, which never sees extensions, answers
 unavailable from T14. tl-exec loads each account's registration from it at
 T14+ (`tempo.tl` `tp_cc_load`, behind `RootKeyRetired` and
-`tempo_registered`); an unknown commitment makes the tx unavailable. Writes
+the `tp_reg` table); an unknown commitment makes the tx unavailable. Writes
 go through tl-exec's journal (`tp_cc_set`, journal kind `J_CC`) and back to
 the node at write-back. They come from the ConfigurableAccount precompile at
 0xAACC (`pc_ca.tl`: deriveAccount, getConfigCommitment, updateConfig,
@@ -7252,6 +7290,9 @@ What the steps found, each fixed with a test:
   its last write: the longest block journal on a replay of the 400 tx/s
   mempool fell from 56,083 records to 6,696 (33 and 61 on val_full's
   t15 and mixnet runs, 57 and 121 before; val_full checks journal_max).
+  An account exec only loaded is never written either (tp_miss_acct
+  records the node's fields in every mode, #706): 17 and 22 on t15 and
+  the mixnet run.
 - With load.sh's default max fee (twice eth_gasPrice) the base fee rose
   past it under load; tempo's pool keeps such transactions queued, while
   the tl builder executed and struck them until they were dropped (28,576
@@ -8368,6 +8409,62 @@ as the source file it was made from. A one-line file a build writes
 | spec_only | tl-ledger programs under examples/ with no gen0 module in a build |
 | spec_only_twins | spec-only programs whose reference crate (crates/precompiles/src/<name>/, from the leading comment) a hand-written node file also cites |
 
+### Storage scorecard
+
+The storage axes of the node, measured on a box (not in CI: they need a
+dataset, root and minutes to hours), for Rust tempo (reth), zempo and
+tempolang side by side. One command per axis, each printing one JSON object
+per metric with the run line of scripts/run-id.sh; scripts/storage/run.sh
+runs a set of axes for every implementation on one host, interleaved, and
+scripts/storage/rows.sh turns its results into the `storage` lines of
+docs/scorecard.txt, which `scripts/scorecard.sh --storage` prints as
+tables and `--check` validates (format only: nothing ratchets yet).
+
+    sudo SD=/data/storage scripts/storage/setup.sh bin          # tempo-reth, tempo-xtask, tempo-zempo (ZEMPO_SRC), tl builds
+    sudo SD=/data/storage scripts/storage/setup.sh bloat1g      # 1 GiB state-bloat dataset
+    sudo SD=/data/storage K=2000 scripts/storage/setup.sh mainnet  # newest tempo snapshot + K blocks after it
+    sudo SD=/data/storage ROUNDS=3 scripts/storage/run.sh bloat1g "import disk startup cold" reth zempo tempolang
+    sudo SD=/data/storage scripts/storage/import.sh reth bloat1g   # one axis, one impl
+
+| axis (script) | metrics | how |
+|---|---|---|
+| disk (disk.sh) | datadir_bytes, datadir_apparent_bytes, bytes_per_slot, bytes_per_account (mainnet), state_bytes (reth) | du of the datadir the import left (tempolang's current path: snap.bin), over the dataset's slots and accounts (the same denominators for every impl); reth's state tables alone from tempo db stats, since its datadir also holds history |
+| rss (startup.sh) | peak_rss_bytes, steady_rss_bytes, cgroup_peak_bytes | the process tree's VmRSS sampled every 0.2 s from start; steady = median of 1 s samples over STEADY_S (60) after ready |
+| cold (cold.sh) | every metric of import, startup and replay with cold=1, mem_cap | drop_caches, then the axis in a cgroup with memory.max below the state (default half the dump, or half reth's state tables for mainnet) and no swap; an in-memory impl shows oom=1 ok=0 |
+| startup (startup.sh) | ready_s, read_bytes | node start on the datadir to the first eth_blockNumber answer (reth/zempo as followers of an absent upstream, no peers); tempolang's current path: snap.bin load plus one block to the H line's RPC |
+| import (import.sh) | wall_s, cpu_s, entries_per_s, peak_rss_bytes, ok, oom | init (unmeasured), then init-from-binary-dump of the dataset's TEMPOSB dump |
+| replay (replay.sh) | blocks_per_s, mgas_per_s, wall_s, peak_rss_bytes | the K mainnet blocks after the snapshot block from local files: reth/zempo tempo import of blocks.rlp into a copy of the datadir, tempolang node_follow over snap.bin (its own summary) |
+| commit (commit.sh) | root_ms_avg/p50, commit_ms_avg/max, block_ms_avg, load_entries_per_s, bytes_per_slot, reopen_ms | tests/store/root_bench.sh (trie_db over kv over filedisk) at a state size, under dataset rb<slots>: tempolang's engine only; reth's and zempo's per-block cost is the replay axis |
+| writeamp (import.sh, replay.sh) | device_write_bytes, proc_write_bytes, write_amp (over the dump's bytes), write_amp_datadir (over the datadir left), replay_bytes_per_mgas | /proc/diskstats delta of the datadir's device after sync, and the process tree's /proc/<pid>/io write_bytes; on a shared host the device delta counts other writers |
+
+A `storage` line is `storage <axis.metric> <impl> <dataset> <value> <unit> <group> <cold> <mem_cap>`,
+the median over the group's rounds (each JSON line also records cache, cold
+or warm, and ram_mib, the impl's own pool when it has one; an impl label
+such as tempolang@eng-ram4096 carries the pool into the line); `-` when no round measured it, and
+`supported 0` when an implementation cannot run the axis on that dataset
+(zempo's node follows only the built-in chains, so no startup on a bloat
+genesis; tempolang has no init-from-binary-dump until scripts/harness/tempo).
+A group is one run.sh invocation on one host (`<dataset>-<utc>-<host>`); its
+JSON lines stay under $SD/results. A storage claim of a pull request gets a
+matched pair: `TL_FRONT_BEFORE=... TL_FRONT_AFTER=... scripts/storage/run.sh <dataset> <axes> tempolang@before tempolang@after`
+(TL_FOLLOW_<LABEL> for the current path), both rows in docs/scorecard.txt and
+the claim in Results with the group as its run. Datasets: bloat<N> is tempo-xtask
+generate-localnet (two validators, seed 42) plus generate-state-bloat --size
+N MiB over tokens 0..3, as zempo's tools/e2e/run.sh makes it; mainnet is
+tempo's newest snapshot (scripts/node-replay/tempo-snap.sh) as a reth datadir,
+its tempolang snap.bin and zempo legacy-import of it. 100 GiB is a box-size and
+cost decision: ask before running it.
+
+The disk engine's targets (docs/STORAGE.md section 2) map onto these rows:
+disk bytes per slot and per account onto disk.bytes_per_slot and
+disk.bytes_per_account, compared at matched dump sizes (reth's 25 GB and
+zempo's 41.9 GB are the 10 GiB dump's datadirs, 152 and 256 B/slot; zempo's
+100 GiB datadir is 420.7 GB); RAM onto rss.* and import.peak_rss_bytes, and
+the budget onto the cold rows (mem_cap); import onto import.entries_per_s and
+writeamp.write_amp_datadir (the "written / final size" target); commit and
+root onto commit.* (random writes) and replay.* (mainnet blocks); startup
+from the datadir onto startup.ready_s.
+
 ### Build lists and the test runner
 
 A tl program is the concatenation of its files (each followed by a newline
@@ -8852,11 +8949,16 @@ compound policy naming the next id. Equivalent: `<=` on lines 98, 113 and
 tip403_registry-T15-2's pre-T2 record (ENV legacy, type 255) catches
 lines 175 and 190 dropped or naming the next error.
 
-**validator_config** (caught 111/113): unreachable: line 86's require naming
-ValidatorNotFound (validator_count at 2^64 - 1: the shim resets genesis at
-10 validators). Equivalent: line 92 dropped, since v_active at index
-validator_count is never written before an add (every write is below the
-count), so it already reads false.
+**validator_config** (caught 126/144): unreachable: line 101's require
+naming ValidatorNotFound (validator_count at 2^64 - 1: the shim resets
+genesis at 10 validators) and line 189's (pre_t1 is false at T15).
+Equivalent: the sixteen dropped writes that store a field's own value, as
+the reference writes a record whole: change_validator_status's and
+_by_index's write-backs of the five unchanged fields (lines 174, 180-183,
+192, 198-201), update_validator's index and address on a self-update (163,
+164) and every v_active = false onto a slot already false (104, 145, 153:
+a free address's record and an inactive one). The cells cannot tell them
+apart; a twin bound to the slots writes them as the reference does.
 
 **validator_config_v2** (caught 552/588): four former survivors (lines 330
 and 412 dropped or naming the next error) fall to validator_config_v2-T15-1,
@@ -8944,6 +9046,15 @@ again), so reroute claims by that recovery authority are metered;
 store_blocked runs with the main key. Bounds: invalid reasons and kinds
 cannot reach the guard through TIP-20, and receiver_invalid needs a master
 to unregister: never drawn.
+Every third step then calls balance_of (the balanceOf view, its ghost
+balance_out) on the domain's bytes32 words in turn, without a draw, so a
+seed's other ops are those it drew before the view was added. In the node
+balanceOf is gen0's (`src-tl/node/pc_lg_receive_policy_guard.tl`, `node abi
+balance_of = 0x78415365 arg key bytes gd_abi_key returns balances(key)`):
+gd_abi_key in pc_guard.tl decodes the receipt and derives its key as the
+hand-written path did, and the other selectors go to pc_guard.tl's
+np_guard_rest (`node abi_group PA_GUARD else np_guard_rest`), the cells
+only they use declared `node model`.
 
 **configurable_account** (`configurable_account.rs`,
 `gen_configurable_account.tl`). Genesis: the precompile alone. update_config
@@ -8981,6 +9092,37 @@ metadata, closed-loop and sequencer-set verdicts are the reference's own
 ENV next_zone_id (the u32 counter's end); the counter only moves up within a
 genesis, since a zone id created twice answers AlreadyInitialized from portal
 storage the program leaves out. Not modelled: the portal's storage and code.
+
+**validator_config** (examples/precompiles/validator_config.tl against
+ValidatorConfig V1; validator_config.rs, gen_validator_config.tl). The
+program's states are the reference's stored fields, in the order the node's
+twin (src-tl/node/pc_vc.tl) lays them out: owner (slot 0); the Vec
+validators_array as validator_count (its length, slot 1) and
+validators_array (element i at keccak(1) + i); the Mapping<Address,
+Validator> at slot 2 as one state per record field, keyed by the mapping key:
+v_pubkey (b + 0), v_active, v_index and v_address (the packed b + 1: byte
+31, bytes 23..30, bytes 3..22) and v_inbound, v_outbound (the strings at
+b + 2 and b + 3, as ids); next_dkg_ceremony (slot 3). Every op mirrors the
+reference function's checks in order and writes the record whole, as
+Mapping::write does: change_validator_status (and _by_index, which has no
+existence check and is UnknownFunctionSelector before T1, the extern pre_t1)
+rewrite all six fields, and update_validator's rotation points
+validators_array[index] at the new address and deletes the old record (six
+zero writes) before the address checks, so a refused address rolls both
+back. The shim reads every cell from raw storage at those slots and checks
+each record against the validators(a) getter, so a slot the program and the
+reference disagree on fails the session. A string's id is keccak256 of its
+bytes (the empty string, what a deleted slot holds, is 0); ip_port_invalid
+is the reference's verdict on a scratch genesis, one per string for both
+sides (NotHostPort inbound, NotIpPort outbound). ENV genesis resets at ten
+validators. Below the program, so left to a twin's codec: the strings'
+bytes and long-form data slots (keccak(b + 2) + i, and T5's zeroing of a
+longer old tail), bytes 0..2 of b + 1 (zero here; the twin keeps them before
+T4), the T11 calldata checks (UTF-8, uint64 and bool words) and the pre-T2
+error-message formatting. What gen0 needs to bind it: a Vec state (length
+slot plus keccak-indexed elements), record fields of one mapping as states
+sharing a base slot (packed sub-word fields at a byte offset and width), and
+string fields as ids over a codec the twin hand-writes.
 
 **validator_config_v2** (examples/precompiles/validator_config_v2.tl
 against ValidatorConfigV2, with ValidatorConfig V1 in the same storage as

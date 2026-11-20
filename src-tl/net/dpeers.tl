@@ -393,19 +393,6 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     return bufaddr(dw_bld) + off;
 }
 
-@total fn dw_nib(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 255;
-}
-
 // n bytes (n <= 64) from 2n hex digits at s into dst: 1, or 0 on a
 // non-digit.
 @span(s, sl, dst, dl) @pre(n <= 64) fn dw_unhex(s: u64, sl: u64, n: u64, dst: u64, dl: u64) -> u64 {
@@ -418,8 +405,8 @@ fn dw_mul(a: u64, b: u64) -> u64 {
             rt_fatal(70);
             return 0;
         }
-        let h = dw_nib(mem_ld8(s, sl, j));
-        let l = dw_nib(mem_ld8(s, sl, j1));
+        let h = hex_val(mem_ld8(s, sl, j));
+        let l = hex_val(mem_ld8(s, sl, j1));
         if h > 15 || l > 15 {
             return 0;
         }

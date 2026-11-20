@@ -48,8 +48,9 @@ Missing, and added by this page: two-state postconditions (`old`), frame
 conditions, two-state (step) invariants, read-set and path properties,
 and refinement against a reference model.
 
-Status: ledger `ensures`/`old`/`when`/`modifies` and `read(x)` are
-implemented (ARCHITECTURE.md, tl-ledger, Properties); the rest is design.
+Status: ledger `ensures`/`old`/`when`/`modifies`, `read(x)` and step
+invariants are implemented (ARCHITECTURE.md, tl-ledger, Properties); the
+rest is design.
 
 ## Ledger properties
 
@@ -117,21 +118,25 @@ it must satisfy it on every path: putting #670 back fails this clause.
 
 ### Step invariants
 
-`invariant N: C` where C mentions `old` is a step invariant: it holds
-across every op rather than in every state (there is no genesis check;
-it is about transitions). Keyed forms work as today:
+`invariant N: C [when P]` where C mentions `old`, or that has a `when`,
+is a step invariant: it holds across every op rather than in every state
+(there is no genesis check, and no op assumes it of its pre-state; it is
+about transitions). P is read in the pre-state, and a transition from a
+state where P fails owes nothing. Keyed forms work as for state invariants,
+instantiated at every key the op writes:
 
 ```
-invariant nonce_mono[a: address]: old(nonce_hi[a]) <= nonce_hi[a];
-invariant cap_admin_only: old(supply_cap) == supply_cap || roles[sender][ADMIN];
+invariant seq_mono: old(order_seq) <= order_seq;
+invariant nonce_mono[a: address]: old(nonces[a]) <= nonces[a];
+invariant kind_once[id: u64]: kind[id] == old(kind[id]) when old(kind[id]) >= 1;
+invariant init_once: is_init when old(is_init);
 ```
 
-Monotone nonces and counters, write-once fields (`old(x) == 0 || x ==
-old(x)`), and "only role R changes x" are step invariants. A step
-invariant is an `ensures` on every op, discharged the same way, and named
-in the diagnostic as `invariant`. (Conditions stay conjunctive; a
-disjunction is written as an `ensures ... when` per case, or as a guard
-when it is a role check before a write.)
+Monotone nonces and counters, write-once fields and one-way flags are step
+invariants (implemented: inv_kind 3 scalar, 4 keyed; failures are
+`error[invariant]`; tests `tests/lang3/prop_step*.tl`). Conditions stay
+conjunctive; `!=` is allowed in `when` only. "Only role R changes x" is
+a guard (`guard admin: sender == admin before x`).
 
 ### Every precompile spec states its invariants
 

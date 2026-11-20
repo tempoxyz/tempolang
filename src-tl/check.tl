@@ -3528,6 +3528,11 @@ fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
     if k == 7 {
         return sum_now(d, e_a[id], dst);
     }
+    if k == 13 {
+        // old(x) in a step invariant: scalar x's pre-state atom
+        l_var(dst, ck_satom(d, e_a[id]));
+        return 0;
+    }
     let l = ck_push();
     let r = ck_push();
     let res = 0;
@@ -4356,6 +4361,35 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
     return res;
 }
 
+// Assume a when condition (atoms a .. + n, pre-state reads) on Ctx d:
+// 0 when the path admits it, 2 when the path contradicts it (nothing is
+// owed), 1 on a limit. The caller restores the facts.
+fn assume_when(d: u64, a: u64, n: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    if eval_cond(d, a, n) {
+        return 1;
+    }
+    if c_sfalse[d] {
+        return 2;
+    }
+    let i = 0;
+    while i < c_ncmp[d] && i < CK_MAX_CMPS fuel CK_MAX_CMPS {
+        if d >= 144 / 8 {
+            fail(K_LIMIT, 0);
+        }
+        if assume_c(d, d, i, c_cop[d * 8 + i]) {
+            return 1;
+        }
+        i = i + 1;
+    }
+    if c_dead[d] || ck_infeasible(d) || ck_ne_broken(d) {
+        return 2;
+    }
+    return 0;
+}
+
 // Every ensures clause of the op on the post-state of Ctx d (a path that
 // completes): its goals, under its when condition read in the pre-state.
 // Each goal is proven with the ones before it assumed (as a guard's).
@@ -4548,10 +4582,38 @@ fn ck_invariants(d: u64) -> u64 {
             if check_conserve(d, i) {
                 return 1;
             }
-        } else if inv_kind[i] == 2 {
+        } else if inv_kind[i] == 2 || inv_kind[i] == 4 {
             if check_keyed(d, i) {
                 return 1;
             }
+        } else if inv_kind[i] == 3 {
+            // a scalar step invariant: old() reads the pre-state
+            let n0 = c_nfacts[d];
+            let nne = c_nne[d];
+            let nnn = c_nnn[d];
+            let dead = c_dead[d];
+            let w = 0;
+            if inv_wn[i] != 0 {
+                w = assume_when(d, inv_wa[i], inv_wn[i]);
+                if w == 1 {
+                    return 1;
+                }
+            }
+            let k = inv_a[i];
+            while w == 0 && k < ck_inv_end(i) && k < MAX_ATOMS fuel MAX_ATOMS {
+                if ak[k] == 0 {
+                    if check_scalar_atom(d, i, k) {
+                        return 1;
+                    }
+                }
+                k = k + 1;
+            }
+            if c_nfacts[d] > n0 {
+                drop_facts(d, n0, c_nfacts[d]);
+            }
+            c_nne[d] = nne;
+            c_nnn[d] = nnn;
+            c_dead[d] = dead;
         }
         i = i + 1;
     }
@@ -4864,7 +4926,11 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
-    let k = ek[id];
+    let k = ek_base(id);
+    if k != ek[id] {
+        // old(e) in a keyed step invariant: e in the pre-state
+        post = 0;
+    }
     if k == 0 {
         l_lit(dst, id);
         return 0;
@@ -5046,11 +5112,26 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
 
 // 1 if expression id reads anything not keyed by the bound variable
 // (a scalar, sum(m), a constant-keyed cell or keyed sum).
-fn kinst_global(id: u64) -> u64 {
+// Expression id's kind, old(x) and old(m[k]) (13, 14) as x and m[k].
+@total fn ek_base(id: u64) -> u64 {
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
     let k = ek[id];
+    if k == 13 {
+        return 3;
+    }
+    if k == 14 {
+        return 4;
+    }
+    return k;
+}
+
+fn kinst_global(id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    let k = ek_base(id);
     if k == 3 || k == 7 {
         return 1;
     }
@@ -5074,7 +5155,7 @@ fn kinst_reads(id: u64, st: u64) -> u64 {
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
-    let k = ek[id];
+    let k = ek_base(id);
     if k == 4 || k == 8 || k == 7 {
         return e_a[id] == st;
     }
@@ -5090,11 +5171,19 @@ fn kinst_reads(id: u64, st: u64) -> u64 {
 // Check keyed invariant inv's instance at r on Ctx d: assume it on the
 // pre-state, prove it on the post-state.
 fn check_kinst(d: u64, inv: u64, r: u64) -> u64 {
-    if kinv_eqs(inv) {
+    if inv >= MAX_INVS {
+        fail(K_LIMIT, 0);
+    }
+    // A step invariant (kind 4) is not a fact about the pre-state.
+    let step = inv_kind[inv] == 4;
+    if !step && kinv_eqs(inv) {
         return check_kinst_delta(d, inv, r);
     }
-    if kinst_assume(d, inv, r) {
+    if !step && kinst_assume(d, inv, r) {
         return 1;
+    }
+    if step {
+        return check_kstep(d, inv, r);
     }
     let k = inv_a[inv];
     while k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
@@ -5120,13 +5209,79 @@ fn check_kinst(d: u64, inv: u64, r: u64) -> u64 {
     return 0;
 }
 
+// A keyed step invariant's instance at r on Ctx d: under its when
+// condition (pre-state), its atoms on the post-state, old() the pre-state.
+fn check_kstep(d: u64, inv: u64, r: u64) -> u64 {
+    if inv >= MAX_INVS || d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    let n0 = c_nfacts[d];
+    let nne = c_nne[d];
+    let nnn = c_nnn[d];
+    let dead = c_dead[d];
+    let skip = 0;
+    let k = inv_wa[inv];
+    let ke = ck_add(k, inv_wn[inv]);
+    while k < ke && k < MAX_ATOMS fuel MAX_ATOMS {
+        if ak[k] == 0 {
+            let l = ck_push();
+            let rr = ck_push();
+            let res = 0;
+            if eval_kinst(d, a_y[k], r, 0, l) {
+                res = 1;
+            } else if eval_kinst(d, a_z[k], r, 0, rr) {
+                res = 1;
+            } else {
+                res = assume_cmp(d, a_x[k], l, rr);
+            }
+            ck_pop();
+            ck_pop();
+            if res {
+                return 1;
+            }
+        }
+        k = k + 1;
+    }
+    if inv_wn[inv] != 0 && (c_dead[d] || ck_infeasible(d) || ck_ne_broken(d)) {
+        skip = 1;
+    }
+    k = inv_a[inv];
+    while !skip && k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
+        if ak[k] == 0 {
+            let l = ck_push();
+            let rr = ck_push();
+            let res = 0;
+            if eval_kinst(d, a_y[k], r, 1, l) {
+                res = 1;
+            } else if eval_kinst(d, a_z[k], r, 1, rr) {
+                res = 1;
+            } else {
+                res = prove_inv_cmp(d, inv, a_x[k], l, rr);
+            }
+            ck_pop();
+            ck_pop();
+            if res {
+                return 1;
+            }
+        }
+        k = k + 1;
+    }
+    if c_nfacts[d] > n0 {
+        drop_facts(d, n0, c_nfacts[d]);
+    }
+    c_nne[d] = nne;
+    c_nnn[d] = nnn;
+    c_dead[d] = dead;
+    return 0;
+}
+
 // Key positions the bound variable indexes in map st's cells and keyed
 // sums of expression id: bit 0 the first key, bit 1 the second.
 fn kpos(id: u64, st: u64) -> u64 {
     if id >= MAX_EXPRS {
         fail(K_LIMIT, 0);
     }
-    let k = ek[id];
+    let k = ek_base(id);
     if k == 4 && e_a[id] == st {
         let m = 0;
         if e_b[id] == KEY_BOUND {

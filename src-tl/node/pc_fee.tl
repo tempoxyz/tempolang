@@ -217,7 +217,7 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
     }
     let pid32 = fe_bw(4);
     fe_pool_id(ut, vt, pid32);
-    let pk = fe_bw(5);
+    let pk: Packed = fe_bw(5);
     hd_map(pk, pid32, 32, 3);
     let pool = fe_bw(6);
     r = np_sload(hd_a_fm, pk, pool);
@@ -279,6 +279,9 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
         return np_rev(FE_E_INSUFF_LIQ);
     }
     // system_transfer_from(fee manager, caller, amount) on the validator token
+    if np_is_tip20(vt) == 0 {                    // fe_usd(vt) proved it; Tip20Addr wants it here
+        return np_rev(FE_E_INVALID_TOKEN);
+    }
     r = np_t20_validate(vt, 0, caller20, hd_a_fm, amount);
     if r != NP_OK {
         return r;
@@ -298,11 +301,7 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
         return np_rev(FE_E_INVALID_AMOUNT);
     }
     hd_copy(pool, ab + 16, 16);
-    r = np_group_load(hd_a_fm, pk);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_sstore(hd_a_fm, pk, pool);
+    r = np_group_store(hd_a_fm, pk, pool);
     if r != NP_OK {
         return r;
     }
@@ -411,7 +410,7 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
     let v = fe_bw(20);
     let k = fe_bw(21);
     if sel == 0xed498fa8 || sel == 0x6dc54a7a || sel == 0xe7897444 || sel == 0xb60d2ddb {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = np_arg_addr(inp, 0);
@@ -436,7 +435,7 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
         return np_ret32(v);
     }
     if sel == 0x4c97f766 || sel == 0xa6c07924 || sel == 0x2ef61c21 || sel == 0x531aa03e {
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let a0 = np_arg_addr(inp, 0);
@@ -497,7 +496,7 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0x4fb5bf7f {
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let b2 = fe_bw(22);
@@ -515,7 +514,7 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0x21b77d63 { return np_ret64(1000); }
     if sel == 0xf1aa8cb8 {
         // mint(userToken, validatorToken, amountValidatorToken, to)
-        if np_need(n, 4) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 3) == 0 {
+        if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
         let am = np_tw(49);
@@ -528,7 +527,7 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xfa291e53 || sel == 0x1bd94ac7 {
         // burn / rebalanceSwap(userToken, validatorToken, uint256, to)
-        if np_need(n, 4) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 3) == 0 {
+        if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
         let am2 = np_tw(49);
@@ -590,18 +589,14 @@ fn fe_reserved(pid32: u64, out: u64) -> u64 {
 }
 
 // pools[pk] = (ru, rv) (struct store: pre-T4 group load first).
-fn fe_pool_store(pk: u64, ru: u64, rv: u64) -> u64 {
+fn fe_pool_store(pk: Packed, ru: u64, rv: u64) -> u64 {
     let pool = fe_bw(27);
     let ab = fe_bw(28);
     w_to_be(ab, 0, rv);
     hd_copy(pool, ab + 16, 16);
     w_to_be(ab, 0, ru);
     hd_copy(pool + 16, ab + 16, 16);
-    let r = np_group_load(hd_a_fm, pk);
-    if r != NP_OK {
-        return r;
-    }
-    return np_sstore(hd_a_fm, pk, pool);
+    return np_group_store(hd_a_fm, pk, pool);
 }
 
 // rebalanceSwap(userToken, validatorToken, amountOut, to) (amm.rs rebalance_swap).
@@ -611,7 +606,7 @@ fn fe_rebalance(caller20: u64, ut: u64, vt: u64, aout: u64, to20: u64) -> u64 {
     }
     let pid32 = fe_bw(4);
     fe_pool_id(ut, vt, pid32);
-    let pk = fe_bw(5);
+    let pk: Packed = fe_bw(5);
     hd_map(pk, pid32, 32, 3);
     let pool = fe_bw(6);
     let r = np_sload(hd_a_fm, pk, pool);
@@ -750,7 +745,7 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     if w_lt(bal, liq) {
         return np_rev(FE_E_INSUFF_LIQ);
     }
-    let pk = fe_bw(5);
+    let pk: Packed = fe_bw(5);
     hd_map(pk, pid32, 32, 3);
     let pool = fe_bw(6);
     r = np_sload(hd_a_fm, pk, pool);
@@ -830,6 +825,9 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     r = fe_pool_store(pk, ru, rv);
     if r != NP_OK {
         return r;
+    }
+    if np_is_tip20(ut) == 0 || np_is_tip20(vt) == 0 {   // fe_usd proved both; Tip20Addr wants it here
+        return np_rev(FE_E_INVALID_TOKEN);
     }
     r = np_t20_transfer(ut, hd_a_fm, 0, to20, au, 0, 0);
     if r != NP_OK {

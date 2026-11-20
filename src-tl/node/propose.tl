@@ -450,10 +450,7 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64,
     if f >= HF_T4 {
         shared = 0;
     }
-    let general = T1_GENERAL_GAS;
-    if f < HF_T1 {
-        general = (gl - shared) / 2;
-    }
+    let general = imp_general_gas(f, gl, shared);
     pr_p = 0;
     pr_sp = 0;
     pr_open();                      // block
@@ -2130,14 +2127,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
     pr_shf = hf;
     pr_base = imp_next_base_fee(pr_now);
     let gl = imp_p_gas_limit;
-    let general = T1_GENERAL_GAS;
-    if hf < HF_T1 {
-        let shared = gl / 10;
-        if hf >= HF_T4 {
-            shared = 0;
-        }
-        general = (gl - shared) / 2;
-    }
+    let general = imp_general_gas(hf, gl, gl / 10);   // pre-T1 (so pre-T4): a tenth shared
     pr_glim = gl;
     pr_gen = general;
     pr_budget = PR_CAP - 65536 - vt_extra_n;

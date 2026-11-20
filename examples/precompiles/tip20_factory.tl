@@ -52,6 +52,8 @@ extern usd_token: map[u64] bool;
 // TIP20Token::validate_logo_uri, by the URI's hash (as tip20.tl).
 extern logo_uri_too_long: map[bytes32] bool;
 extern logo_uri_invalid: map[bytes32] bool;
+// Step invariants (docs/PROPERTIES.md): hold across every op.
+invariant tip20_once[id: u64]: is_tip20[id] when old(is_tip20[id]);
 
 // No deployment lands on an address that already carries a TIP-20.
 guard fresh: !is_tip20[token_id] before is_tip20;

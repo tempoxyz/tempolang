@@ -143,17 +143,12 @@ var np_v: u64;            // 32-byte value scratch
     return np_w + 32 * k;
 }
 
-// Big-endian u64 of n bytes at p.
-@total @span(p, n) @pre(n <= 8) fn np_be(p: u64, n: u64) -> u64 {
-    let v = 0;
-    let i = 0;
-    while i < n fuel 8 {
-        v = (v << 8) | load8(p + i);
-        i = i + 1;
-    }
-    return v;
-}
-
+// A TIP-20's address (pointer to its 20 bytes): only an address
+// np_is_tip20 was proved of (tl0c/units.tl "sealed NAME = p(x);") is one,
+// so the TIP-20 storage entry points (np_tip20, np_t20_*, tok: Tip20Addr)
+// never run on another precompile's or account's storage: as the
+// reference's TIP20Token::from_address, which fails InvalidToken first.
+sealed Tip20Addr = np_is_tip20(a20);
 @total @span(a20, 12) fn np_is_tip20(a20: u64) -> u64 {
     return load8(a20) == 0x20 && load8(a20 + 1) == 0xc0 && hd_iszero(a20 + 2, 10);
 }
@@ -220,7 +215,7 @@ fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
 
 // SSTORE of v32 to a20 at k32 (sstore_inner): the opcode's gas, TIP-1060
 // credits, T4+ refund.
-fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+fn np_sstore(a20: u64, k32: Slot, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }
@@ -482,12 +477,29 @@ var np_gl: u64;
     return 0;
 }
 
-fn np_group_load(a20: u64, k32: u64) -> u64 {
+// A struct's first word has a Packed key: np_sstore takes a Slot, which a
+// Packed key cannot be (tl0c units, 112), so a hand-written struct store
+// goes through np_group_store and cannot skip the pre-T4 group load (its
+// SLOAD, charged gas: #49 skipped it for the keychain's spending limit).
+unit Slot;
+unit Packed;
+
+fn np_group_load(a20: u64, k32: Packed) -> u64 {
     if gas_tempo >= Fork.T4 {
         return NP_OK;
     }
     np_gl_once();
     return np_sload(a20, k32, np_gl);
+}
+
+// Store v32 at a struct's first word k32: the pre-T4 group load, then SSTORE.
+fn np_group_store(a20: u64, k32: Packed, v32: u64) -> u64 {
+    let r = np_group_load(a20, k32);
+    if r != NP_OK {
+        return r;
+    }
+    let k: u64 = k32;
+    return np_sstore(a20, k, v32);
 }
 
 // with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash;
@@ -634,39 +646,14 @@ fn np_ret_addr(a20: u64) -> u64 {
     return inp + 4 + 32 * i;
 }
 
-// 1 when argument i is a valid address word (upper 12 bytes zero).
-// An address argument's 12 high bytes must be zero only from T11, where
-// precompile ABI decoding turns strict (dispatch.rs
-// abi_decoder_config_for_spec); before it alloy keeps the low 20 bytes.
-// Mainnet block 10,751,624 approves spender 0xaa..aa padded with 0xaa.
-@total fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
-    if gas_tempo < Fork.T11 {
-        return 1;
-    }
-    return hd_iszero(np_arg(inp, i), 12);
-}
-
-// An ABI uintN word (nb = N / 8 bytes): from T11 strict decoding rejects a
-// dirty word; before, the low nb bytes decode.
-@total fn np_arg_uint_ok(inp: u64, i: u64, nb: u64) -> u64 {
-    if gas_tempo < Fork.T11 || nb >= 32 {
-        return 1;
-    }
-    return hd_iszero(np_arg(inp, i), 32 - nb);
-}
-
-// An ABI enum word (a uint8 below k): from T11 strict decoding rejects a
-// dirty word or a value k and above; before, the low byte decodes.
-@total fn np_arg_enum_ok(inp: u64, i: u64, k: u64) -> u64 {
-    if gas_tempo < Fork.T11 {
-        return 1;
-    }
-    if hd_iszero(np_arg(inp, i), 31) == 0 {
-        return 0;
-    }
-    return load8(np_arg(inp, i) + 31) < k;
-}
-
+// Argument words decode laxly here at every fork: an address is its low 20
+// bytes, a uintN its low N/8, a bool any nonzero word, as alloy does before
+// T11. From T11 strict decoding rejects a dirty word, and that check is
+// np_abi_ok's (pc_abi.tl), the one fork gate: every precompile entry and
+// every generated module runs it on the whole call, from the reference's
+// own signatures, before it reads an argument. An entry never checks a
+// word's high bytes itself, so it cannot check them at the wrong fork
+// (#88, #99, #100, #101, #102).
 @total fn np_arg_addr(inp: u64, i: u64) -> u64 {
     return wadd(np_arg(inp, i), 12);
 }
@@ -716,7 +703,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_valconf(caller20, inp, n);
         }
         if hi == 0xb10c0000 {
-            return np_guard(caller20, inp, n);
+            return tlg_receive_policy_guard_abi(caller20, inp, n);
         }
         if hi == 0xc077e000 {
             // gen0's module of examples/precompiles/current_committee.tl

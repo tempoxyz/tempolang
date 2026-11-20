@@ -104,7 +104,7 @@ fn gen_signature_verifier_start(seed: u64) -> u64 {
 }
 
 // The key's own signature type: keyP's P256, else secp256k1.
-fn gsv_type_of(k: u64) -> u64 {
+@total fn gsv_type_of(k: u64) -> u64 {
     if k == 7 {
         return 1;
     }
@@ -112,7 +112,7 @@ fn gsv_type_of(k: u64) -> u64 {
 }
 
 // The key of keychain signature s < 16: actor s / 4's root, keyA, keyB, keyP.
-fn gsv_key_of(s: u64) -> u64 {
+@total fn gsv_key_of(s: u64) -> u64 {
     let j = s % 4;
     if j == 0 {
         return s / 4;
@@ -121,7 +121,7 @@ fn gsv_key_of(s: u64) -> u64 {
 }
 
 // The account a signature names (its keychain user), or 8 for none.
-fn gsv_user(s: u64) -> u64 {
+@total fn gsv_user(s: u64) -> u64 {
     if s < 16 {
         return s / 4;
     }
@@ -135,7 +135,7 @@ fn gsv_user(s: u64) -> u64 {
 }
 
 // The universe word a signature signs: H2 (2) for 18, 19 and 23, else H1.
-fn gsv_hash_of(s: u64) -> u64 {
+@total fn gsv_hash_of(s: u64) -> u64 {
     if s == 18 || s == 19 || s == 23 {
         return 2;
     }
@@ -143,7 +143,7 @@ fn gsv_hash_of(s: u64) -> u64 {
 }
 
 // The address a primitive signature recovers to (20..23), else 8.
-fn gsv_signer_of(s: u64) -> u64 {
+@total fn gsv_signer_of(s: u64) -> u64 {
     if s == 20 || s == 23 {
         return 5;
     }

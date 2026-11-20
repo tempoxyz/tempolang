@@ -423,23 +423,6 @@ var rv_m: u64;
     return np_send(peer, RV_CH, 0, m, n);
 }
 
-// The ordered trie (store/mpt.tl) rv_list_root builds a root with.
-@trusted("call into store/mpt.tl: mark the trie's arena") fn rv_trie_mark() -> u64 {
-    return mpt_mark();
-}
-
-@trusted("call into store/mpt.tl: drop the trie's nodes past mark m") fn rv_trie_cut(m: u64) -> u64 {
-    return mpt_truncate(m);
-}
-
-@trusted("call into store/mpt.tl: put key k (kl bytes), value v (vl bytes)") fn rv_trie_put(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
-    return mpt_put(k, kl, v, vl);
-}
-
-@trusted("call into store/mpt.tl: the root of the nodes past mark m into out") fn rv_trie_root(m: u64, out: u64) -> u64 {
-    return mpt_root(m, out);
-}
-
 // --- codec --------------------------------------------------------------------
 
 // varint v at out + at (at most 64): at + its length.
@@ -613,7 +596,7 @@ fn rv_key(k: u64) -> u64 {
 // is_tx: items are transactions (a string item's payload is the value,
 // a list item its whole encoding), else every item is a list (its whole
 // encoding). 1 ok.
-@span(b, bn) fn rv_list_root(b: u64, bn: u64, p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
+@span(b, bn, out, 32) fn rv_list_root(b: u64, bn: u64, p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
     if rlp_list(p, lim) != 0 {
         return 0;
     }
@@ -623,19 +606,19 @@ fn rv_key(k: u64) -> u64 {
     if mpt_ready != 1 {
         return 0;
     }
-    let m = rv_trie_mark();
+    let m = mpt_mark();
     let k = 0;
     // k == RV_MAXTX returns first: k < RV_MAXTX1 never ends the loop
     while k < RV_MAXTX1 && q < e fuel RV_MAXTX1 {
         if k == RV_MAXTX || rlp_hdr(q, e) != 0 {
-            rv_trie_cut(m);
+            mpt_truncate(m);
             return 0;
         }
         let re = rd_end;
         let ro = rd_off;
         let rl = rd_len;
         if re < q {
-            rv_trie_cut(m);
+            mpt_truncate(m);
             return 0;
         }
         let v = q;
@@ -643,23 +626,28 @@ fn rv_key(k: u64) -> u64 {
         if rd_list == 0 {
             // a typed transaction: its type byte, then its payload
             if is_tx == 0 || rl == 0 {
-                rv_trie_cut(m);
+                mpt_truncate(m);
                 return 0;
             }
             if mem_ld8(rv_at(b, bn, ro, rl), rl, 0) >= 0x80 {
-                rv_trie_cut(m);
+                mpt_truncate(m);
                 return 0;
             }
             v = ro;
             vl = rl;
         }
         let kl = rv_key(k);
-        rv_trie_put(bufaddr(rv_bk), kl, v, vl);
+        // the key in rv_bk, the value inside b (rv_at halts otherwise)
+        let kn = kl;
+        let kb = mem_sl(bufaddr(rv_bk), 16, 0, kn);
+        let vn = vl;
+        let vb = rv_at(b, bn, v, vn);
+        mpt_put(kb, kn, vb, vn);
         k = k + 1;
         q = re;
     }
-    rv_trie_root(m, out);
-    rv_trie_cut(m);
+    mpt_root(m, out);
+    mpt_truncate(m);
     return 1;
 }
 
@@ -976,16 +964,6 @@ fn rv_bf_stored(h: u64) -> u64 {
         e = e + 1;
     }
     return 0;
-}
-
-// np_n, the members (at most NP_MAX: past it the old loops' fuel ran out).
-fn rv_np_n() -> u64 {
-    let nn = np_n;
-    if nn > NP_MAX {
-        rt_fatal(70);
-        return 0;
-    }
-    return nn;
 }
 
 // The height in flight failed with peer rv_bf_peer: the next peer, or skip.

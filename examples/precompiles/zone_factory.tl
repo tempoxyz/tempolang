@@ -47,6 +47,8 @@ extern sequencer_set_invalid: map[bytes32] bool;
 
 // Zone ids are u32.
 invariant zone_id_bound: next_zone_id <= 4294967295;
+// Step invariants (docs/PROPERTIES.md): hold across every op.
+invariant zone_id_mono: old(next_zone_id) <= next_zone_id;
 
 guard owner_only: sender == owner before owner, next_zone_id, zone_config;
 

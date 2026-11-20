@@ -519,6 +519,14 @@ node fork_before pre_t14 = T14;
 // revokeKey reads the key again after the admin check (load_active_key,
 // then its own keys[..].read()).
 node fresh revoke_key key_expiry;
+// authorizeKey reads the signing key in the admin check (is_admin_key's
+// load_active_key), then keys[sender][key_id] through its own read: when
+// key_id is that key the word loads again (gen0 error[stale_read], #677).
+node fresh authorize_key key_expiry;
+node fresh authorize_key_with_witness key_expiry;
+node fresh remove_allowed_calls key_revoked;
+node fresh set_allowed_calls key_revoked;
+node fresh update_spending_limit key_revoked;
 node event revoke_key = 0x14ce4f0c8c12936436b733974fb13d10fc13e8c41c06dc8e19d82001c93d7989 (sender, key_id);
 node event burn_key_authorization_witness = 0x90c05384a0773712c636a71fde10916abfd2af82c26066b33f082119b47786c2 (sender, witness);
 node abi_group PA_KC else np_kc_rest;

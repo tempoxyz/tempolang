@@ -119,7 +119,6 @@ PC="$PC$DEX_MODULES"
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"
   if [ -f "$T/drivers/state_kv_stub.tl" ]; then STATE_FILES="$STATE_FILES $T/drivers/state_kv_stub.tl"; fi
-  if ! grep -q '^fn bk_state_destroy' "$T/state.tl"; then STATE_FILES="$STATE_FILES $S/node/state_full_compat.tl"; fi
   # state_full.tl's bk_state_begin_block stacks pending blocks on tl-store's
   # st_begin_one, and its bk_state_commit files the block's records (for
   # older-block proofs) around st_commit_one.

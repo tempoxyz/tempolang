@@ -420,8 +420,8 @@ fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
     }
     // gossiped and announced once, as it first turns pending, whether the
     // mempool takes it or not; not when the pool offers it again after a
-    // block (rpool_on_block), nor when a peer sent it
-    if pl_sink_new == 1 && vr_gin == 0 {
+    // block (rpool_on_block), nor the very entry a peer sent (pl_sink_peer)
+    if pl_sink_new == 1 && pl_sink_peer == 0 {
         if vr_backlog() == 1 {
             vr_n_gskip = vr_n_gskip + 1;
         } else {
@@ -819,7 +819,7 @@ fn spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 {
 fn spv_sink(p: u64, n: u64, h32: u64) -> u64 {
     let rh = bufaddr(spv_rh);
     let f = 0;
-    if pl_sink_new == 1 && vr_gin == 0 {
+    if pl_sink_new == 1 && pl_sink_peer == 0 {
         // announced either way; gossiped to the tempolang peers only while
         // the pending subpool is under TL_GOSSIP_DEEP (8: announce only)
         if vr_backlog() == 1 {

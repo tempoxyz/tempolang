@@ -206,13 +206,9 @@ fn v2_cfg_read() -> u64 {
 
 // config.write(v2_cfg): before T4 the packed group is loaded first.
 fn v2_cfg_write() -> u64 {
-    let k = v2_w(4);
+    let k: Packed = v2_w(4);
     np_u64_32(k, 0);
-    let r = np_group_load(v2_a, k);
-    if r != NP_OK {
-        return r;
-    }
-    return np_sstore(v2_a, k, v2_cfg);
+    return np_group_store(v2_a, k, v2_cfg);
 }
 
 fn v2_cfg_init() -> u64 {
@@ -1114,7 +1110,7 @@ fn v2_init_migrated(caller20: u64) -> u64 {
 
 // addValidator(validatorAddress, publicKey, ingress, egress, feeRecipient, signature)
 fn v2_add(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 6) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 4) == 0 {
+    if np_need(n, 6) == 0 {
         return np_rev_empty();
     }
     let k1 = vc_arg_str(inp, n, 2);
@@ -1303,7 +1299,7 @@ fn v2_deactivate(caller20: u64, idx: u64) -> u64 {
 
 // rotateValidator(idx, publicKey, ingress, egress, signature)
 fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 5) == 0 || vc_u64_ok(inp, 0) == 0 {
+    if np_need(n, 5) == 0 {
         return np_rev_empty();
     }
     let k1 = vc_arg_str(inp, n, 2);
@@ -1427,7 +1423,7 @@ fn v2_rotate(caller20: u64, inp: u64, n: u64) -> u64 {
 
 // setFeeRecipient / transferValidatorOwnership (idx, address)
 fn v2_idx_addr(sel: u64, caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 2) == 0 || vc_u64_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+    if np_need(n, 2) == 0 {
         return np_rev_empty();
     }
     let r = np_mut();
@@ -1494,7 +1490,7 @@ fn v2_idx_addr(sel: u64, caller20: u64, inp: u64, n: u64) -> u64 {
 
 // setIpAddresses(idx, ingress, egress)
 fn v2_set_ip(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 3) == 0 || vc_u64_ok(inp, 0) == 0 {
+    if np_need(n, 3) == 0 {
         return np_rev_empty();
     }
     let k1 = vc_arg_str(inp, n, 1);
@@ -1609,7 +1605,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xecb14a34 {
         // validatorByIndex(uint64)
-        if np_need(n, 1) == 0 || vc_u64_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let i = np_be(np_arg(inp, 0) + 24, 8);
@@ -1632,9 +1628,6 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
             return np_rev_empty();
         }
         if sel == 0x1a6dda94 {
-            if np_arg_addr_ok(inp, 0) == 0 {
-                return np_rev_empty();
-            }
             r = v2_map_u64(np_arg_addr(inp, 0), 20, 2);
         } else {
             r = v2_map_u64(np_arg(inp, 0), 32, 3);
@@ -1704,7 +1697,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x8f289544 || sel == 0xc8e73200 || sel == 0xcb8425d2 {
         // deactivateValidator / migrateValidator / setNetworkIdentityRotationEpoch (uint64)
-        if np_need(n, 1) == 0 || vc_u64_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -1740,7 +1733,7 @@ fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xf2fde38b {
         // transferOwnership(address)
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         r = np_mut();

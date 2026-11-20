@@ -148,6 +148,8 @@ const KV_MAGIC_C = 0x54454D504F434D54;
 const KV_MAGIC_MK = 0x54454D504F474E4D;
 const KV_CS_SEED = 0x6A09E667F3BCC909;
 const KV_FUEL = 1073741824;
+// kv_evict: slots looked at past the first dirty candidate for a clean one.
+const KV_ELOOK = 16;
 const KV_SP = 504;
 const KV_RES = 0x8000000000000000;
 const KV_FLH = 48;
@@ -251,6 +253,7 @@ var kv_n_runs: u64;
 var kv_pcs: u64;
 var kv_pinf: u64;
 var kv_n_spills: u64;
+var kv_n_esteps: u64;
 var kv_genok: u64;
 var kv_ftmp: u64;
 var kv_fi: u64;
@@ -496,8 +499,12 @@ fn kv_dirty(s: u64) -> u64 {
 // parent's entry then gets back its page number and checksum. A CLOCK
 // hand picks victims. Slot 0 is never used (0 means "no new sibling").
 
-fn kv_evictable(s: u64) -> u64 {
-    if load64(kv_sused + s * 8) == 0 || s == kv_root || load64(kv_sdirty + s * 8) != 0
+// 1 when node s may leave the pool once clean: in use, not the root, not
+// touched in the current operation, pinned or on the open cursor's path,
+// and no resident children (a leaf, or its children are on disk). A
+// dirty one is written out first (kv_spill).
+fn kv_movable(s: u64) -> u64 {
+    if load64(kv_sused + s * 8) == 0 || s == kv_root
         || load64(kv_stouch + s * 8) == kv_epoch || load64(kv_spin + s * 8) != 0 {
         return 0;
     }
@@ -524,20 +531,6 @@ fn kv_evictable(s: u64) -> u64 {
     return 1;
 }
 
-// 1 when dirty node s can be written out early (kv_spill): not the root,
-// not touched in the current operation, pinned or on the cursor's path,
-// and no resident children (it is a leaf or its children are on disk).
-fn kv_spillable(s: u64) -> u64 {
-    if load64(kv_sused + s * 8) == 0 || s == kv_root || load64(kv_sdirty + s * 8) == 0
-        || load64(kv_stouch + s * 8) == kv_epoch || load64(kv_spin + s * 8) != 0 {
-        return 0;
-    }
-    store64(kv_sdirty + s * 8, 0);
-    let r = kv_evictable(s);
-    store64(kv_sdirty + s * 8, 1);
-    return r;
-}
-
 // Writes dirty node s (no resident children) to a fresh page now, as the
 // next checkpoint would, so it becomes clean and evictable: a commit (or a
 // replay) that dirties more nodes than the pool holds goes on. The page
@@ -559,74 +552,74 @@ fn kv_spill(s: u64) -> u64 {
     return 0;
 }
 
-fn kv_evict() -> u64 {
-    if kv_evict1() == 0 {
-        return 0;
+// Frees clean movable node s: its parent's entry gets back s's page
+// number and checksum.
+fn kv_drop(s: u64) -> u64 {
+    let ps = load64(kv_spar + s * 8);
+    if ps >= kv_pool_n || load64(kv_sused + ps * 8) == 0 {
+        exit(85);
     }
-    // Every evictable node is dirty: write one out first.
-    let tries = 0;
-    while tries < kv_pool_n fuel KV_FUEL {
-        let s = kv_hand;
-        kv_hand = kv_hand + 1;
-        if kv_hand == kv_pool_n {
-            kv_hand = 1;
+    let pp = kv_pg(ps);
+    let n = kv_n(pp);
+    let i = 0;
+    while i < n fuel 128 {
+        let a = pp + KV_PH + i * KV_IE;
+        if load64(a) == (s | KV_RES) {
+            store64(a, load64(kv_spg + s * 8));
+            store64(a + 8, load64(kv_scs + s * 8));
+            break;
         }
-        tries = tries + 1;
-        if kv_spillable(s) == 1 {
-            kv_spill(s);
-            store64(kv_sref + s * 8, 0);
-            kv_hand = s;
-            if kv_evict1() == 0 {
-                return 0;
-            }
-        }
+        i = i + 1;
     }
-    exit(79);
+    if i == n {
+        exit(84);
+    }
+    store64(kv_sused + s * 8, 0);
+    store64(kv_sfree + kv_nsfree * 8, s);
+    kv_nsfree = kv_nsfree + 1;
+    kv_n_evict = kv_n_evict + 1;
     return 0;
 }
 
-// Evicts one clean node (CLOCK); 0 done, 1 none evictable.
-fn kv_evict1() -> u64 {
+// Evicts one node (CLOCK). A clean movable node with its reference bit
+// set gets the bit cleared (a second chance); one without is the victim.
+// A dirty movable node is a fallback (spilled, then evicted, whatever its
+// bit): from the first one the hand passes, it looks at most KV_ELOOK
+// more slots for a clean victim. So a pool full of dirty nodes (a batch
+// larger than the pool) costs O(KV_ELOOK) steps per eviction, not two
+// sweeps of the pool. exit 79 when no node is movable.
+fn kv_evict() -> u64 {
     let tries = 0;
-    while tries < 2 * kv_pool_n + 2 fuel KV_FUEL {
+    let lim = 2 * kv_pool_n + 2;
+    let cand = 0;
+    while tries < lim fuel KV_FUEL {
         let s = kv_hand;
         kv_hand = kv_hand + 1;
         if kv_hand == kv_pool_n {
             kv_hand = 1;
         }
         tries = tries + 1;
-        if kv_evictable(s) == 1 {
-            if load64(kv_sref + s * 8) != 0 {
+        kv_n_esteps = kv_n_esteps + 1;
+        if kv_movable(s) == 1 {
+            if load64(kv_sdirty + s * 8) != 0 {
+                if cand == 0 {
+                    cand = s;
+                    if tries + KV_ELOOK < lim {
+                        lim = tries + KV_ELOOK;
+                    }
+                }
+            } else if load64(kv_sref + s * 8) != 0 {
                 store64(kv_sref + s * 8, 0);
             } else {
-                let ps = load64(kv_spar + s * 8);
-                if ps >= kv_pool_n || load64(kv_sused + ps * 8) == 0 {
-                    exit(85);
-                }
-                let pp = kv_pg(ps);
-                let n = kv_n(pp);
-                let i = 0;
-                while i < n fuel 128 {
-                    let a = pp + KV_PH + i * KV_IE;
-                    if load64(a) == (s | KV_RES) {
-                        store64(a, load64(kv_spg + s * 8));
-                        store64(a + 8, load64(kv_scs + s * 8));
-                        break;
-                    }
-                    i = i + 1;
-                }
-                if i == n {
-                    exit(84);
-                }
-                store64(kv_sused + s * 8, 0);
-                store64(kv_sfree + kv_nsfree * 8, s);
-                kv_nsfree = kv_nsfree + 1;
-                kv_n_evict = kv_n_evict + 1;
-                return 0;
+                return kv_drop(s);
             }
         }
     }
-    return 1;
+    if cand == 0 {
+        exit(79);
+    }
+    kv_spill(cand);
+    return kv_drop(cand);
 }
 
 // A free pool slot (evicting when the pool is full), touched.

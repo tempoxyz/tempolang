@@ -99,30 +99,9 @@ fn p2_init() -> u64 {
 
 // ---- limb helpers ----
 
-@pre(d < P2_NS && a < P2_NS)
-fn p2_copy(d: u64, a: u64) -> u64 {
-    p2f[d * 8 + 0] = p2f[a * 8 + 0];
-    p2f[d * 8 + 1] = p2f[a * 8 + 1];
-    p2f[d * 8 + 2] = p2f[a * 8 + 2];
-    p2f[d * 8 + 3] = p2f[a * 8 + 3];
-    p2f[d * 8 + 4] = p2f[a * 8 + 4];
-    p2f[d * 8 + 5] = p2f[a * 8 + 5];
-    p2f[d * 8 + 6] = p2f[a * 8 + 6];
-    p2f[d * 8 + 7] = p2f[a * 8 + 7];
-    return 0;
-}
-
 @pre(a < P2_NS)
 fn p2_iszero(a: u64) -> u64 {
     if (p2f[a * 8 + 0] | p2f[a * 8 + 1] | p2f[a * 8 + 2] | p2f[a * 8 + 3] | p2f[a * 8 + 4] | p2f[a * 8 + 5] | p2f[a * 8 + 6] | p2f[a * 8 + 7]) == 0 {
-        return 1;
-    }
-    return 0;
-}
-
-@pre(a < P2_NS && b < P2_NS)
-fn p2_eq(a: u64, b: u64) -> u64 {
-    if ((p2f[a * 8 + 0] ^ p2f[b * 8 + 0]) | (p2f[a * 8 + 1] ^ p2f[b * 8 + 1]) | (p2f[a * 8 + 2] ^ p2f[b * 8 + 2]) | (p2f[a * 8 + 3] ^ p2f[b * 8 + 3]) | (p2f[a * 8 + 4] ^ p2f[b * 8 + 4]) | (p2f[a * 8 + 5] ^ p2f[b * 8 + 5]) | (p2f[a * 8 + 6] ^ p2f[b * 8 + 6]) | (p2f[a * 8 + 7] ^ p2f[b * 8 + 7])) == 0 {
         return 1;
     }
     return 0;
@@ -3103,11 +3082,6 @@ fn p6_u1u2(u1: u64, u2: u64, e: u64, r: u64, s: u64) -> u64 {
     p6_nmul(P6N_U, P6N_U, acc);
     p6_nto32(u2, P6N_U);
     return 0;
-}
-
-@pre(a < P2_NS && k < 256)
-fn p2_bit(a: u64, k: u64) -> u64 {
-    return (p2f[a * 8 + (k >> 5)] >> (k & 31)) & 1;
 }
 
 // ---- u1 G + u2 Q ----

@@ -135,6 +135,8 @@ invariant quote_internal: sum(quote_bal) == quote_bal_total;
 invariant quote_escrow: sum(bid_escrow) == bid_total;
 invariant books_bound: book_keys_len <= 4294967295;
 invariant seq_bound: order_seq <= 18446744073709551615;
+// Step invariants (docs/PROPERTIES.md): hold across every op.
+invariant seq_mono: old(order_seq) <= order_seq;
 
 // Withdrawals and swap payouts leave only unpaused tokens; the internal
 // balance totals drop only on paths that checked the token's pause flag or

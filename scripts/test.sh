@@ -485,7 +485,10 @@ if [ -f tests/bugrev/run.sh ]; then
   while IFS= read -r l; do
     case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
   done < "$T/bugrev"
-  grep -q '^\(PASS\|FAIL\) ' "$T/bugrev" || bad bugrev "$(tail -n 2 "$T/bugrev" | tr '\n' ' ' | cut -c1-200)"
+  # No line at all is a failure only when ONLY did not filter the cases out.
+  case ${ONLY:-bugrev} in *bugrev*)
+    grep -q '^\(PASS\|FAIL\) ' "$T/bugrev" || bad bugrev "$(tail -n 2 "$T/bugrev" | tr '\n' ' ' | cut -c1-200)" ;;
+  esac
 fi
 took bugrev
 fi

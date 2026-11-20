@@ -21,7 +21,10 @@
 //     destination mostly among the actors; EXTERNS2 (priced on the receipt
 //     and destination), then the claimer mostly among the receipt's recovery
 //     authority (is_recovery_authority, now loaded), the burner mostly actor
-//     1 (BURN_BLOCKED_ROLE); OP, CELLS.
+//     1 (BURN_BLOCKED_ROLE); OP, CELLS;
+//   - every third step, after its op: balance_of of a bytes32 word of the
+//     universe in turn (no draw, so a seed draws the ops it drew before
+//     balance_of was added); EXTERNS2 (receipt_invalid), OP, CELLS.
 // UNIVERSE (receive_policy_guard.rs): actors 0..3, address(0), the guard, a
 // registered and an unregistered virtual address, pathUSD; bytes32 words 0,
 // a stray word, then the receipt key of every (nonce, reason, kind), nonces
@@ -29,10 +32,10 @@
 // GRP_WINDOW + 1, 2^64 - 2, 2^64 - 1.
 
 const GRP_WINDOW = 10;
-const GRP_MSG_LEN = 93;
+const GRP_MSG_LEN = 103;
 
-var grp_msgs: [u8; GRP_MSG_LEN] = "store_blockedclaimburn_blocked_receiptnoncebalancesgenesispauseblackis_recovery_authorityakey";
-var grp_op: [u64; 3];
+var grp_msgs: [u8; GRP_MSG_LEN] = "store_blockedclaimburn_blocked_receiptnoncebalancesgenesispauseblackis_recovery_authorityakeybalance_of";
+var grp_op: [u64; 4];
 var grp_wt: [u64; 3];
 var grp_st_nonce: u64;
 var grp_st_bal: u64;
@@ -60,6 +63,8 @@ fn gen_receive_policy_guard_init() -> u64 {
     grp_name(rq_w, 18, 20);
     grp_op[2] = lv_need_op_w(rq_w);
     grp_wt[2] = 2;
+    grp_name(rq_w, 93, 10);
+    grp_op[3] = lv_need_op_w(rq_w);
     grp_name(rq_w, 38, 5);
     grp_st_nonce = lv_need_state_w(rq_w);
     grp_name(rq_w, 43, 8);
@@ -210,7 +215,7 @@ fn grp_akey() -> u64 {
     return 0;
 }
 
-fn gen_receive_policy_guard_step(step: u64) -> u64 {
+fn grp_step(step: u64) -> u64 {
     let n = grp_nonce();
     if (n > GRP_WINDOW && n < U64_MAX - 1) || (n == U64_MAX && lv_below(4) == 0) {
         let to = lv_below(GRP_WINDOW + 1);
@@ -277,5 +282,27 @@ fn gen_receive_policy_guard_step(step: u64) -> u64 {
     }
     grp_key(grp_kw);
     return grp_release(k, grp_kw);
+}
+// balance_of of the universe's bytes32 word (step / 3) mod lv_nb32, every
+// third step.
+fn grp_view(step: u64) -> u64 {
+    if step % 3 != 2 || lv_nb32 == 0 {
+        return 0;
+    }
+    let j = 0;
+    while j < 8 fuel 8 {
+        lv_wzero(lv_arg(j));
+        j = j + 1;
+    }
+    lv_wcopy(lv_arg(0), lv_b32 + ((step / 3) % lv_nb32) * 32);
+    lv_externs2(grp_op[3], 1);
+    lv_op(grp_op[3], 0);
+    lv_cells();
+    return 0;
+}
+
+fn gen_receive_policy_guard_step(step: u64) -> u64 {
+    grp_step(step);
+    return grp_view(step);
 }
 @legacy;
