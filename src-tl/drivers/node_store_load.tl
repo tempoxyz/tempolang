@@ -1,9 +1,14 @@
 // node_store_load.tl: test driver for node/store_load.tl (tests/store/
-// datadir.sh): loads a datadir v1 store through sb_store_load into the
-// node's state (node/state_full.tl prestate path), computes the state root
-// the node holds and prints it beside the store's own root.
-//   node_store_load <state.kv>  ->  'store_load accounts=N slots=M
-//       node_root=0x.. store_root=0x..'; exit 1 when the roots differ
+// datadir.sh): reads a node input on stdin as the node does (scripts/
+// harness/tl-datadir node-input: an "L" sizing line, the genesis A/S lines,
+// "F <state.kv>"), loads the alloc and then the store through state_full.tl's
+// prestate_load_file (the store overrides the alloc), seals it, and prints
+// block 0's root (the genesis file's alloc-only root), the root block 1
+// runs on and the store's own full root.
+//   node_store_load < node-input  ->  'store_load accounts=N slots=M
+//       genesis_root=0x.. node_root=0x.. store_root=0x.. ms=T' (T: the F
+//       load and the seal); exit 1 when node_root differs from store_root,
+//       3 when the load fails (code printed)
 
 @legacy;
 
@@ -15,21 +20,21 @@ var if_nonce: u64;
 var if_code: u64;
 var if_code_len: u64;
 
-var nl_path: [u8; 4200];
-var nl_w: [u8; 80] = "store_load accounts=| slots=| node_root=0x| store_root=0x|";
+var nl_path: u64;
+var nl_w: [u8; 120] = "store_load accounts=| slots=| genesis_root=0x| node_root=0x| store_root=0x| ms=| fail |";
 var nl_hex: [u8; 16] = "0123456789abcdef";
 
 fn nl_say(k: u64) -> u64 {
     let base = bufaddr(nl_w);
     let i = 0;
     let c = 0;
-    while c < k && i < 80 fuel 80 {
+    while c < k && i < 120 fuel 120 {
         if load8(base + i) == '|' {
             c = c + 1;
         }
         i = i + 1;
     }
-    while i < 80 && load8(base + i) != '|' fuel 80 {
+    while i < 120 && load8(base + i) != '|' fuel 120 {
         put(load8(base + i));
         i = i + 1;
     }
@@ -46,28 +51,100 @@ fn nl_hex32(p: u64) -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
-    if argc() < 2 {
-        exit(2);
+fn nl_ms() -> u64 {
+    let ts = arena_alloc(16);
+    syscall6(228, 1, ts, 0, 0, 0, 0);
+    return load64(ts) * 1000 + load64(ts + 8) / 1000000;
+}
+
+// the path after "F " up to the line's end, NUL-terminated
+fn nl_get_path() -> u64 {
+    skip_sp();
+    let p = arena_alloc(4200);
+    let n = 0;
+    while ip < in_len && inb[ip] != '\n' && n < 4095 fuel 4096 {
+        store8(p + n, inb[ip]);
+        n = n + 1;
+        ip = ip + 1;
     }
-    let n = argv(1, nl_path, 0, 4095);
-    store8(bufaddr(nl_path) + n, 0);
+    store8(p + n, 0);
+    return p;
+}
+
+fn main() -> u64 {
+    read_in();
+    let pa = arena_alloc(64);
+    let pb = arena_alloc(64);
+    let pc = arena_alloc(1048576);
+    let g = arena_alloc(32);
     let a = arena_alloc(32);
     let b = arena_alloc(32);
-    sb_store_config(bufaddr(nl_path));
+    // the L line sizes the state before anything maps it
+    let save = ip;
+    if get_tag() == 'L' {
+        let la = get_dec();
+        let ls = get_dec();
+        let lc = get_dec();
+        let lb = get_dec();
+        let lp = get_dec();
+        prestate_config(la, ls, lc, lb, lp);
+    } else {
+        ip = save;
+    }
     prestate_reset();
-    let na = sb_store_load(bufaddr(nl_path));
+    let ms = 0;
+    while 1 fuel 100000000 {
+        let tag = get_tag();
+        if tag == 0 {
+            break;
+        }
+        if tag == 'A' {
+            get_hex(pa, 64);
+            get_hex(pb, 64);
+            let nonce = get_dec();
+            let cl = get_hex(pc, 1048576);
+            prestate_account(pa, pb, nonce, pc, cl);
+        } else if tag == 'S' {
+            get_hex(pa, 64);
+            get_hex(pb, 64);
+            get_hex(pc, 1048576);
+            prestate_slot(pa, pb, pc);
+        } else if tag == 'F' {
+            nl_path = nl_get_path();
+            let t0 = nl_ms();
+            let e = prestate_load_file(nl_path);
+            ms = ms + (nl_ms() - t0);
+            if e != 0 {
+                nl_say(6);
+                put_num(e);
+                put('\n');
+                flush();
+                exit(3);
+            }
+        } else {
+            skip_line();
+        }
+    }
+    let t1 = nl_ms();
     prestate_reset();
+    ms = ms + (nl_ms() - t1);
+    state_genesis_root(g);
     state_root(a);
-    sb_store_root(b);
+    if nl_path != 0 {
+        sb_store_root(nl_path, b);
+    }
     nl_say(0);
-    put_num(na);
+    put_num(sb_store_accounts());
     nl_say(1);
     put_num(sb_store_slots());
     nl_say(2);
-    nl_hex32(a);
+    nl_hex32(g);
     nl_say(3);
+    nl_hex32(a);
+    nl_say(4);
     nl_hex32(b);
+    nl_say(5);
+    put_num(ms);
     put('\n');
     flush();
     let i = 0;

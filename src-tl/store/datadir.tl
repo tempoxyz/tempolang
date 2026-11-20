@@ -1422,6 +1422,8 @@ fn dd_cmd_meta(path: u64) -> u64 {
     put_num(dd_get_be64(dd_meta + 80));
     dd_kv(15);
     put_num(dd_get_be64(dd_meta + 88));
+    dd_kv(16);
+    put_num(dd_get_be64(dd_meta + 96));
     put('\n');
     flush();
     eng_close();
