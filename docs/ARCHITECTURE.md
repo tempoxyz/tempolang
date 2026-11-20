@@ -1217,20 +1217,13 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 36.7% of src-tl function lines.
+Ratchet: checked >= 37.8% of src-tl function lines.
 
 A gen0 module that gen0 regenerates byte for byte from the program its
 first line names counts as proven, inside the checked share, as the node
 scorecard counts it: its lines come from a program the checker proved, so
 moving a hand-written twin to one no longer lowers the share. Counting the
 six proven modules (6,184 lines) raised the share from 34.6% to 36.7%.
-
-The state engine API v0 (store/eng.tl with its simdisk/filedisk glue, the
-eng_dst DST and the eng_bench driver) adds about 2,300 legacy lines with no
-checked code lost, lowering the ratchet from 34.9% to 34.6%. v0 is a thin,
-interim layer over kv.tl and trie_db.tl (themselves `@legacy;`) that the
-disk engine of docs/STORAGE.md replaces behind the same API; that
-replacement is the place to win the share back.
 
 The loadgen and witness-state work added legacy lines without losing checked
 code, temporarily lowering the ratchet to 34.8%. Proving the existing fe64
@@ -1248,10 +1241,10 @@ adds to it too.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 104,767 | 35.0% |
-| `@trusted` | 8,898 | 3.0% |
-| legacy, unchecked (`@legacy;` files) | 185,339 | 62.0% |
-| total | 299,004 | |
+| checked (by default or `@total`) | 114,794 | 37.9% |
+| `@trusted` | 9,084 | 3.0% |
+| legacy, unchecked (`@legacy;` files) | 179,015 | 59.1% |
+| total | 302,893 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -2476,6 +2469,58 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
 | `src-tl/spf/rt_core.tl` | `rt_mmap` | n fresh zeroed bytes from the bump arena; arena_alloc halts when the arena is full |
+| `src-tl/store/eng.tl` | `eng_alloc` | arena_alloc halts when the arena is full |
+| `src-tl/store/eng.tl` | `eng_sub` | off + k <= n, checked: the k bytes at base + off lie inside base's n; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_cpo` | doff + n <= dn and soff + n <= sn, checked (the checker does not relate an offset and a length); halts otherwise |
+| `src-tl/store/eng.tl` | `eng_ae` | eng_accts is 0 or eng_init's ENG_ACAP entries of ENG_AE bytes; halts on 0 or i >= ENG_ACAP |
+| `src-tl/store/eng.tl` | `eng_se` | eng_slots is 0 or eng_init's ENG_SCAP entries of ENG_SE bytes; halts on 0 or i >= ENG_SCAP |
+| `src-tl/store/eng.tl` | `eng_ce` | eng_codes is 0 or eng_init's ENG_CCAP entries of ENG_CE bytes; halts on 0 or i >= ENG_CCAP |
+| `src-tl/store/eng.tl` | `eng_htp` | eng_ht is 0 or eng_init's ENG_HCAP-word block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_ovp` | eng_ov is 0 or eng_init's ENG_ACAP-word block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_sovp` | eng_sov is 0 or eng_init's ENG_SCAP-word block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_cbufp` | eng_cbuf is 0 or eng_init's ENG_CBUF-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_mbufp` | eng_mbuf is 0 or eng_init's ENG_MMAX + 8-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_bufp` | eng_buf is 0 or eng_init's ENG_BUFN-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_hdrp` | eng_hdr is 0 or eng_init's 512-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_prootp` | eng_proot is 0 or eng_init's 32-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_erootp` | eng_eroot is 0 or eng_init's 32-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_zerop` | eng_zero is 0 or eng_init's 64-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_mkeyp` | eng_mkey is 0 or eng_init's 32-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_hkp` | eng_hk is 0 or eng_init's 64-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_keyp` | eng_key is 0 or eng_init's 128-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_itkp` | eng_it_key is 0 or eng_init's 64-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_aikp` | eng_ai_key is 0 or eng_accounts_iter's 64-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_td_init` | trie_db.tl's td_init (@legacy): allocates its own blocks once |
+| `src-tl/store/eng.tl` | `eng_td_begin` | trie_db.tl's td_begin (@legacy): clears its staged node lists |
+| `src-tl/store/eng.tl` | `eng_td_stage` | trie_db.tl's td_stage (@legacy): stages its node lists into kv's batch |
+| `src-tl/store/eng.tl` | `eng_td_sort` | td_sort (@legacy) sorts the n entry pointers at ov[0..8n) in place, keeping the last of equal keys; returns their new count, at most n |
+| `src-tl/store/eng.tl` | `eng_td_root` | td_trie_root (@legacy) reads the n entry pointers at ov (eng_ae or eng_se entries: key 32, vlen at +32, value address at +40), pre's 32 bytes when pre is not 0, and writes out32's 32 |
+| `src-tl/store/eng.tl` | `eng_td_wipe` | td_wipe (@legacy) reads hk32's 32 bytes and stages deletes |
+| `src-tl/store/eng.tl` | `eng_keccak` | st_keccak256 (@legacy mpt.tl) reads src's n bytes and writes dst's 32 |
+| `src-tl/store/eng.tl` | `eng_wrap` | mpt_wrap (@legacy mpt.tl) reads p's pl bytes and writes rlp_hlen(pl) + pl bytes at out, checked against ENG_ENCN; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_mix` | kv_mix (@legacy kv.tl): a pure 64-bit mix |
+| `src-tl/store/eng.tl` | `eng_kv_get` | kv_getk (@legacy) reads key's klen bytes and copies the value, at most KV_VMAX bytes (kv_rec's limit), to dst |
+| `src-tl/store/eng.tl` | `eng_kv_put` | kv_putk (@legacy) copies key's klen and val's vlen bytes into kv's batch (kv_rec exits past KV_KMAX or KV_VMAX) |
+| `src-tl/store/eng.tl` | `eng_kv_puto` | kv_putk (@legacy) of the n value bytes at v + voff, inside v[0..vn): voff + n <= vn, checked; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_kv_del` | kv_delk (@legacy) copies key's klen bytes into kv's batch |
+| `src-tl/store/eng.tl` | `eng_kv_seek` | kv_seekk (@legacy) reads key's klen bytes |
+| `src-tl/store/eng.tl` | `eng_kv_next` | kv_next (@legacy): moves kv's cursor |
+| `src-tl/store/eng.tl` | `eng_kv_ckey` | kv_cur_key (@legacy) writes the cursor's key, kv_cur_klen() bytes, checked against KV_KMAX; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_kv_cval` | kv_cur_val (@legacy) writes the cursor's value, kv_vlen(kv_cur_ent()) bytes, checked against cap; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_kv_commit` | kv_commit (@legacy): writes kv's batch |
+| `src-tl/store/eng.tl` | `eng_kv_ckpt` | kv_checkpoint (@legacy) |
+| `src-tl/store/eng.tl` | `eng_kv_open1` | kv_open (@legacy): recovery over the attached disk |
+| `src-tl/store/eng.tl` | `eng_kv_config` | kv_config and kv_tune (@legacy): kv's geometry, once per process |
+| `src-tl/store/eng.tl` | `eng_sd_read` | sd_read (@legacy disk) writes dst's n bytes |
+| `src-tl/store/eng.tl` | `eng_sd_write` | sd_write and sd_fsync (@legacy disk): reads src's n bytes |
+| `src-tl/store/eng.tl` | `eng_set_cc` | cc is 0 or a caller's 32-byte code hash (eng_put_account's contract) |
+| `src-tl/store/eng.tl` | `eng_bulk_cc` | cc is 0 or a caller's 32-byte code hash (eng_bulk_account's contract) |
+| `src-tl/store/eng_file.tl` | `eng_dev_path` | reads the caller's NUL-terminated path, at most 4095 bytes, into filedisk's 4096-byte sd_path |
+| `src-tl/store/eng_file.tl` | `eng_file_attach` | filedisk.tl's sd_attach (@legacy): maps the file at size bytes |
+| `src-tl/store/eng_file.tl` | `eng_file_init` | filedisk.tl's sd_init (@legacy): truncates the open file to a fresh, zeroed size bytes |
+| `src-tl/store/eng_file.tl` | `eng_dev_open` | raw syscalls: open, flock(LOCK_EX   LOCK_NB), close and fstat into its own 256-byte eng_fst; the file's size from st_size at +48 |
+| `src-tl/store/eng_file.tl` | `eng_dev_close` | raw syscall: close of filedisk's open fd |
+| `src-tl/store/eng_sim.tl` | `eng_sim_init` | simdisk.tl's sd_init (@legacy): a fresh in-memory disk of size bytes |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |
