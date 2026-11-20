@@ -1635,6 +1635,171 @@ fn g0_bnames(o: u64, s: u64) -> u64 {
     return 0;
 }
 
+// Words and fragments of "node hook OP CELL host FN;" and "node emit OP
+// host FN;" (g0_hook): a host step inside an op's abi call, and one after
+// it.
+var g0_hw: [u8; 16] = "hook|emit|";
+var g0_hasis: u64;  // a scalar bool host input (node input C host FN metered)
+var g0_hx: [u8; 432] = "var $_hk: u64;\n~    if s == ~ && $_hk == ~ {\n        return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);\n    }\n~ {\n        if $_err == NP_OK {\n            let r = ~(v);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        return 0;\n    }\n~        $_hk = ~;\n~        $_hk = 0;\n~        r = ~(a);\n        if r != NP_OK {\n            return r;\n        }\n~";
+// hook j: its op, its cell and FN's token; emit j: its op and FN's token
+var g0_hko: [u64; 4];
+var g0_hkc: [u64; 4];
+var g0_hkf: [u64; 4];
+var g0_nhk: u64;
+var g0_emo: [u64; 4];
+var g0_emf: [u64; 4];
+var g0_nem: u64;
+
+fn g0_hxfrag(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k && n < 11 fuel 11 {
+        while p < 432 && g0_hx[p] != '~' fuel 432 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while p < 432 && g0_hx[p] != '~' fuel 432 {
+        if g0_hx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_hx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Whether token t is word k of g0_hw (hook, emit).
+@total fn g0_hwis(t: u64, k: u64) -> u64 {
+    if t >= n_tok || t >= MAX_TOKS || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let p = 0;
+    if k > 0 {
+        p = 5;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if s >= MAX_SRC {
+        return 0;
+    }
+    let i = 0;
+    while i < 5 && g0_hw[p + i] != '|' fuel 5 {
+        let j = s + i;
+        if j >= MAX_SRC || j >= e {
+            return 0;
+        }
+        if src[j] != g0_hw[p + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return s <= e && i == e - s;
+}
+
+// "hook OP CELL host FN": CELL, a ghost cell, stands for a host step inside
+// OP's metered abi call. There the cell reads as the all-ones word and a
+// write of v runs FN(v) in its place, where the op writes it (so its gas
+// falls between the op's reads and writes as the op orders them); FN's
+// failure is the call's P_err, after which the op's metered accesses do
+// nothing. Every other op and entry keeps the ghost. One per op and cell,
+// at most four, and OP has an abi declaration.
+// "emit OP host FN": once OP's metered abi call succeeds (after any event
+// declarations of it), FN(a), the op's arguments at a, emits a log no
+// event declaration expresses (its words from the host); its failure is
+// the call's. One per op, at most four, and OP has an abi declaration.
+fn g0_hook() -> u64 {
+    let i = 0;
+    while i < n_nd fuel MAX_NODE {
+        let t = nd_t[i];
+        if g0_hwis(t, 0) {
+            let o = g0_nop(t + 1);
+            let c = g0_nstate(t + 2);
+            let f = g0_ntag(t + 4, T_IDENT);
+            if g0_nhk >= 4 || nd_end[i] != t + 5 || g0_nis(t + 3, 14) == 0 || g0_sb[c] != 2 || g0_nkw(f) || g0_nfor(8, o) == NIL {
+                g0_nbad();
+            }
+            let j = 0;
+            while j < g0_nhk && j < 4 fuel 4 {
+                if g0_hko[j] == o && g0_hkc[j] == c {
+                    g0_nbad();
+                }
+                j = j + 1;
+            }
+            g0_hko[g0_nhk] = o;
+            g0_hkc[g0_nhk] = c;
+            g0_hkf[g0_nhk] = f;
+            g0_nhk = g0_nhk + 1;
+        } else if g0_hwis(t, 1) {
+            let o = g0_nop(t + 1);
+            let f = g0_ntag(t + 3, T_IDENT);
+            if g0_nem >= 4 || nd_end[i] != t + 4 || g0_nis(t + 2, 14) == 0 || g0_nkw(f) || g0_nfor(8, o) == NIL {
+                g0_nbad();
+            }
+            let j = 0;
+            while j < g0_nem && j < 4 fuel 4 {
+                if g0_emo[j] == o {
+                    g0_nbad();
+                }
+                j = j + 1;
+            }
+            g0_emo[g0_nem] = o;
+            g0_emf[g0_nem] = f;
+            g0_nem = g0_nem + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The P_get (wr 0) or P_put (wr 1) branches of the hooks' cells.
+fn g0_hook_br(wr: u64) -> u64 {
+    let j = 0;
+    while j < g0_nhk && j < 4 fuel 4 {
+        g0_hxfrag(1);
+        g0_sname(g0_hkc[j]);
+        g0_hxfrag(2);
+        put_num(j + 1);
+        if wr != 0 {
+            g0_hxfrag(4);
+            g0_tok(g0_hkf[j]);
+            g0_hxfrag(5);
+        } else {
+            g0_hxfrag(3);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Op o's abi call: arm its hook (at 1), disarm it (at 0), or run its emit
+// (at 2).
+fn g0_hook_call(o: u64, at: u64) -> u64 {
+    let j = 0;
+    while j < 4 fuel 4 {
+        if at < 2 && j < g0_nhk && g0_hko[j] == o {
+            if at == 1 {
+                g0_hxfrag(6);
+                put_num(j + 1);
+                g0_hxfrag(7);
+            } else {
+                g0_hxfrag(8);
+            }
+            return 0;
+        }
+        if at == 2 && j < g0_nem && g0_emo[j] == o {
+            g0_hxfrag(9);
+            g0_tok(g0_emf[j]);
+            g0_hxfrag(10);
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 // "model CELL" (declaration i): the cell, state or extern, is in the
 // program only for ops the node runs by hand, so the node binds it to
 // nothing: its P_get and P_put branches fail (np_uns(75)) and stay
@@ -2744,11 +2909,15 @@ fn g0_node() -> u64 {
                     } else if q < nd_end[i] && g0_nis(q, 24) {
                         // The status/result convention is deliberately
                         // narrow: a keyed factory predicate, not raw IO.
-                        if st_kind[s] != 1 || st_k0ty[s] != 0 || st_bool[s] == 0 {
+                        // A scalar bool too (no key: FN ignores k0).
+                        if st_bool[s] == 0 || (st_kind[s] != 0 && (st_kind[s] != 1 || st_k0ty[s] != 0)) {
                             g0_nbad();
                         }
                         g0_si[s] = 1;
                         g0_hasi = 1;
+                        if st_kind[s] == 0 {
+                            g0_hasis = 1;
+                        }
                         q = q + 1;
                     }
                     if q != nd_end[i] {
@@ -2773,6 +2942,7 @@ fn g0_node() -> u64 {
     if ng > 4 {
         g0_nbad();
     }
+    g0_hook();
     // an op's arguments are 8 words at P_nw() + 128 (with its loops'
     // elements)
     i = 0;
@@ -2850,9 +3020,15 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
-    // Keep mutable account and fallible input bindings in packed mode: its
-    // P_pflush defines the ordering against pending precompile writes.
-    if (g0_hasaw || g0_hasi) && g0_hasp == 0 {
+    // Keep mutable account bindings, and fallible inputs beside transient
+    // cells, in packed mode: its P_pflush defines the ordering against
+    // pending precompile writes. An unpacked program's writes are already
+    // through when an input's host runs, so it may hold bool host inputs,
+    // and only it a scalar one.
+    if (g0_hasaw || (g0_hasi && g0_hast)) && g0_hasp == 0 {
+        g0_nbad();
+    }
+    if g0_hasis && g0_hasp {
         g0_nbad();
     }
     if g0_hasi && g0_nfind(7, 0) == NIL {
@@ -2876,6 +3052,9 @@ fn g0_node() -> u64 {
         g0_lcheck();
     }
     g0_n(3);
+    if g0_nhk != 0 {
+        g0_hxfrag(0);
+    }
     if g0_hast {
         g0_n(126);
     }
@@ -2960,6 +3139,7 @@ fn g0_node() -> u64 {
         i = i + 1;
     }
     g0_n(17);
+    g0_hook_br(0);
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_sb[i] >= 2 && g0_sb[i] != 5 {
@@ -2976,9 +3156,12 @@ fn g0_node() -> u64 {
             } else if g0_si[i] != 0 {
                 g0_ifrag(0);
                 // Flush before the account-code load, including the
-                // failure check: no host call after a failed store.
-                g0_ifrag(1);
-                g0_ifrag(0);
+                // failure check: no host call after a failed store. An
+                // unpacked program's writes went through: nothing to flush.
+                if g0_hasp {
+                    g0_ifrag(1);
+                    g0_ifrag(0);
+                }
                 g0_ifrag(2);
                 g0_tok(g0_sv[i]);
                 g0_ifrag(3);
@@ -3114,6 +3297,7 @@ fn g0_node() -> u64 {
         i = i + 1;
     }
     g0_n(73);
+    g0_hook_br(1);
     if g0_sdn != 0 {
         g0_wfrag(10);
         g0_sname(g0_sdn - 1);
@@ -4055,9 +4239,11 @@ fn g0_abi(g: u64) -> u64 {
             g0_sname(wc);
             g0_n(37);
         }
+        g0_hook_call(o, 1);
         g0_n(66);
         g0_nopname(o);
         g0_n(67);
+        g0_hook_call(o, 0);
         if g0_hast {
             g0_n(127);
             if g0_hastn {
@@ -4100,6 +4286,7 @@ fn g0_abi(g: u64) -> u64 {
             put_src(op_s[o], op_e[o]);
             g0_n(87);
         }
+        g0_hook_call(o, 2);
         if nore != 0 {
             g0_n(138);
         } else if nr != 0 {

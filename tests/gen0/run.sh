@@ -26,7 +26,7 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
-  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ]; then
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ]; then
     if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
     fi
@@ -63,6 +63,7 @@ else
   echo "FAIL gen0 list: gen0 rejects tests/gen0/list.tl or its module lacks a list part"; fail=1
 fi
 run bytes_arg tlx drive_bytes_arg "a bytes argument decoded by a host before the op, a model cell"
+run hook tlo drive_hook "lazy bool host inputs in an unpacked op, a hook at a ghost's write, an emit after the op"
 # vec.tl: a vec cell (element i at keccak256(pad32(N)) + i), its view with
 # the reference's Panic(0x32) and Panic(0x11), and an address alone in its
 # word (field 12 20 whole: written whole, no group load); the node runs the
@@ -80,7 +81,7 @@ for b in "$D"/bad_*.tl; do
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_input_wide_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*)
+      bad_input_host_*|bad_input_wide_*|bad_hook_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue
