@@ -32,6 +32,13 @@
 #            the checkout) must accept the program and reject the copy
 #   diag=    a fixed string gen0's message must contain (its error[rule])
 #
+# or, for a bug a repository test catches (file= and edit= as above, on a
+# copy of the whole tree, tracked and untracked files):
+#
+#   test=    a shell command run in that copy's root ($TL0C: the compiler);
+#            it must fail
+#   want=    an extended regex its output must match
+#
 # or, for a class no compile rule closes yet but a test catches at run time:
 #
 #   run=     the built program's arguments ($d: the case's directory)
@@ -84,8 +91,23 @@ one() {
   name=$1
   case "bugrev/$name" in *"${ONLY:-}"*) ;; *) return 0 ;; esac
   [ -f "$D/$name.rev" ] || { fail "$name" "no tests/bugrev/$name.rev"; return; }
-  class= fix= file= edit= build= expect= at= run= want= spec= diag= gen0=
+  class= fix= file= edit= build= expect= at= run= want= spec= diag= gen0= test=
   . "$D/$name.rev"
+  if [ -n "$test" ]; then
+    for v in class fix file edit want; do
+      eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }
+    done
+    d=$T/$name; mkdir -p "$d/tree"
+    (cd "$ROOT" && { git ls-files -z; git ls-files -z --others --exclude-standard; } | xargs -0 cp --parents -t "$d/tree") 2> "$d/log" || { fail "$name" "could not copy the tree"; return; }
+    f=$d/tree/src-tl/$file
+    [ -f "$f" ] || { fail "$name" "no file src-tl/$file"; return; }
+    perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
+    if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "edit did not apply to src-tl/$file"; return; fi
+    if (cd "$d/tree" && eval "$test") < /dev/null > "$d/out" 2>&1; then fail "$name" "the reintroduced bug passed its test"; return; fi
+    if grep -Eq -- "$want" "$d/out"; then pass "$name" "$class: $(grep -Eom1 -- "$want" "$d/out")"
+    else fail "$name" "$(tail -n 2 "$d/out" | tr '\n' ' ' | cut -c1-200)"; fi
+    return
+  fi
   if [ -n "$gen0" ]; then
     for v in class fix edit diag; do
       eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }

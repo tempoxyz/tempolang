@@ -206,65 +206,6 @@ fn vc_clear_chunks(s32: u64, from: u64, to: u64) -> u64 {
     return NP_OK;
 }
 
-// store_bytes_like(p[0..l]) at slot s32 (FULL context).
-fn vc_store_str(s32: u64, p: u64, l: u64) -> u64 {
-    let v = vc_w(23);
-    let ds = vc_w(24);
-    let ck = vc_w(25);
-    let r = NP_OK;
-    let nch = 0;
-    if l > 31 {
-        nch = (l + 31) / 32;
-    }
-    if gas_tempo >= Fork.T5 {
-        r = np_sload(vc_a, s32, v);
-        if r != NP_OK {
-            return r;
-        }
-        if (load8(v + 31) & 1) != 0 {
-            let pl = vc_long_len(v);
-            if pl == 0xffffffffffffffff {
-                return np_uns(122);             // unreachable: as above
-            }
-            let pch = wadd(pl, 31) / 32;    // pl <= 0xffffffff: no wrap
-            if pch > nch {
-                r = vc_clear_chunks(s32, nch, pch);
-                if r != NP_OK {
-                    return r;
-                }
-            }
-        }
-    }
-    hd_zero(v, 32);
-    if l <= 31 {
-        hd_copy(v, p, l);
-        store8(v + 31, l * 2);
-        return np_sstore(vc_a, s32, v);
-    }
-    hd_put64be(v + 24, l * 2 + 1);
-    r = np_sstore(vc_a, s32, v);
-    if r != NP_OK {
-        return r;
-    }
-    keccak256(s32, 32, ds);
-    let i = 0;
-    while i < nch fuel 16777216 {
-        vc_slot(ck, ds, i);
-        hd_zero(v, 32);
-        let c = l - i * 32;
-        if c > 32 {
-            c = 32;
-        }
-        hd_copy(v, p + i * 32, c);
-        r = np_sstore(vc_a, ck, v);
-        if r != NP_OK {
-            return r;
-        }
-        i = i + 1;
-    }
-    return NP_OK;
-}
-
 // delete_bytes_like at slot s32.
 fn vc_delete_str(s32: u64) -> u64 {
     let v = vc_w(26);
@@ -310,12 +251,12 @@ fn vc_store(base32: u64, pk: u64, active: u64, index: u64, addr20: u64, ip: u64,
         return r;
     }
     vc_slot(s, base32, 2);
-    r = vc_store_str(s, ip, il);
+    r = np_store_str(vc_a, s, ip, il, 1);
     if r != NP_OK {
         return r;
     }
     vc_slot(s, base32, 3);
-    return vc_store_str(s, op, ol);
+    return np_store_str(vc_a, s, op, ol, 1);
 }
 
 // Validator::delete at base32: the strings, then slots 0 and 1.

@@ -808,4 +808,87 @@ fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64)
     }
     return IF_OK;
 }
+// store_bytes_like(p[0..l]) at slot s32 of account a20: the one string store
+// the precompiles use (tf_store_str, the validator configs, zones). full = 1
+// is LayoutCtx::FULL: from T5 the old head is read first and a long old
+// value's data slots past the new length are zeroed (#57: a shorter token
+// logo URI left its old tail slots, a state root mismatch); full = 0 is
+// INIT (a fresh slot: no read). The clear lives only here, so no caller can
+// store a string without it. Returns NP_OK, np_sload's or np_sstore's
+// error, or Panic(0x11) when the old head's length is past u32::MAX (the
+// reference's calc_string_length UnderOverflow).
+const NP_STR_CH = 134217728;            // (u32::MAX + 31) / 32 data slots
+fn np_store_str(a20: u64, s32: u64, p: u64, l: u64, full: u64) -> u64 {
+    let v = np_tw(25);
+    let ck = np_tw(26);
+    let base = np_tw(27);
+    let cw = np_tw(28);
+    let inc = np_tw(8);
+    let r = NP_OK;
+    let nch = 0;
+    if l > 31 {
+        nch = (l + 31) / 32;
+    }
+    keccak256(s32, 32, ck);
+    w_from_be(base, ck, 0, 32);
+    if full != 0 && gas_tempo >= Fork.T5 {
+        r = np_sload(a20, s32, v);
+        if r != NP_OK {
+            return r;
+        }
+        if (load8(v + 31) & 1) != 0 {
+            let pl = vc_long_len(v);
+            if pl == 0xffffffffffffffff {
+                return np_t20_ovf();
+            }
+            let pch = (pl + 31) / 32;
+            w_set64(inc, nch);
+            w_add(cw, base, inc);
+            w_set64(inc, 1);
+            hd_zero(v, 32);
+            let j = nch;
+            while j < pch fuel NP_STR_CH {
+                w_to_be(ck, 0, cw);
+                r = np_sstore(a20, ck, v);
+                if r != NP_OK {
+                    return r;
+                }
+                w_add(cw, cw, inc);
+                j = j + 1;
+            }
+        }
+    }
+    hd_zero(v, 32);
+    if l <= 31 {
+        hd_copy(v, p, l);
+        store8(v + 31, l * 2);
+        return np_sstore(a20, s32, v);
+    }
+    hd_put64be(v + 24, l * 2 + 1);
+    r = np_sstore(a20, s32, v);
+    if r != NP_OK {
+        return r;
+    }
+    w_set64(inc, 0);
+    w_add(cw, base, inc);
+    w_set64(inc, 1);
+    let i = 0;
+    while i < nch fuel NP_STR_CH {
+        w_to_be(ck, 0, cw);
+        hd_zero(v, 32);
+        let c = l - i * 32;
+        if c > 32 {
+            c = 32;
+        }
+        hd_copy(v, p + i * 32, c);
+        r = np_sstore(a20, ck, v);
+        if r != NP_OK {
+            return r;
+        }
+        w_add(cw, cw, inc);
+        i = i + 1;
+    }
+    return NP_OK;
+}
+
 @legacy;
