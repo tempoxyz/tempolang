@@ -5,10 +5,6 @@
 // charged either way (pc_call).
 
 @span(buf, len) fn pc_p256(buf: u64, off: u64, len: u64) -> u64 {
-    pc_out_len = pc_p256_verify(pc_inp(buf, off, len), len);
+    pc_out_len = p256_verify_precompile(pc_inp(buf, off, len), len, pc_outp());
     return 0;
-}
-
-@trusted("crypto/p256.tl's p256_verify_precompile, not checked yet: the len input bytes at p, at most 32 bytes into pc_out") fn pc_p256_verify(p: u64, len: u64) -> u64 {
-    return p256_verify_precompile(p, len, pc_out);
 }

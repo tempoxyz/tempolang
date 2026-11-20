@@ -10,9 +10,9 @@
 #
 # kind key value
 max hand_written_lines 58837
-max trusted_lines 8012
-max trusted_fns 995
-max forwarders 109
+max trusted_lines 7995
+max trusted_fns 982
+max forwarders 96
 max legacy_files 56
 max duplicates 21
 max dup_names 0

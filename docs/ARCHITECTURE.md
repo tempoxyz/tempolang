@@ -2034,7 +2034,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_par_begin` | handler.tl's exec_par_begin |
 | `src-tl/exec/par_ahead.tl` | `pax_par_sync` | handler.tl's exec_par_sync |
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
-| `src-tl/exec/pc_bls.tl` | `pc_bls_call` | crypto/bls12381_eip2537.tl's bls2537_call, not checked yet: operation n on the len input bytes at p into pc_out |
 | `src-tl/exec/pc_jit.tl` | `pcj_secp` | crypto/secp256k1_jit.tl's secp256k1_use_jit (@legacy, not checked yet): one-time jit switch |
 | `src-tl/exec/pc_jit.tl` | `pcj_stp` | pcx_st and xjn_st are 0 or the 512-byte blocks pcj_setup and crypto/x86_jit.tl allocate (their only assignments); halts on 0 |
 | `src-tl/exec/pc_jit.tl` | `pcj_run` | call into generated code: the sha256 block function on the 512-byte state st and the n blocks at src |
@@ -2048,7 +2047,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/pc_modexp.tl` | `pcm_vnp` | pcm_vn is 0 or the 8 * PCM_LIMBS-byte block pcm_init made; halts on 0 |
 | `src-tl/exec/pc_modexp.tl` | `pcm_pp` | pcm_p is 0 or the 8 * PCM_PL-byte block pcm_init made; halts on 0 |
 | `src-tl/exec/pc_modexp.tl` | `pcm_cost` | modexp gas: the caller checked iter <= PCM_HUGE / mc, so mc * iter fits |
-| `src-tl/exec/pc_p256.tl` | `pc_p256_verify` | crypto/p256.tl's p256_verify_precompile, not checked yet: the len input bytes at p, at most 32 bytes into pc_out |
 | `src-tl/exec/precompile.tl` | `pc_outp` | pc_out is 0 or the PC_OUT_CAP-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_blkp` | pc_blk is 0 or the 256-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_memop` | pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment); halts on 0 |
@@ -2443,7 +2441,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/mempool.tl` | `mp_key` | load64 of the caller's hash: every caller passes a 32-byte hash (mp_hh, a slot's mp_h entry, a driver's or RPC request's hash buffer), as callers pass mem_eq its buffers |
 | `src-tl/node/mempool.tl` | `mp_read_lb` | a raw read syscall from mp_fd into mp_lb + ll for MP_LB - ll bytes: mp_lb is the MP_LB-byte arena block mp_init allocated (its only assignment); halts on mp_lb 0 or ll > MP_LB |
 | `src-tl/node/mempool.tl` | `mp_tr_us` | a raw clock_gettime(CLOCK_REALTIME) syscall into the 16-byte global mp_trts and its two words read back; the sum's checked ops still trap |
-| `src-tl/node/mempool.tl` | `mp_enc_tx_2718` | node/tempo.tl's enc_tx_2718 (@legacy, not checked yet) |
 | `src-tl/node/mempool.tl` | `sc_sys_open` | open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall) |
 | `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
 | `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
@@ -2505,7 +2502,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/spv.tl` | `spvl_spv_rput` | node/val_rpc.tl's spv_rput (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_rget` | node/val_rpc.tl's spv_rget (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_take_block` | node/val_rpc.tl's spv_take_block (@legacy, not checked yet) |
-| `src-tl/node/spv.tl` | `spvl_state_begin_block` | node/state_full.tl's state_begin_block (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_ovl_ws_apply` | node/state_full.tl's ovl_ws_apply (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_rfr_start` | node/rpc_workers.tl's rfr_start (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spv_ctlp` | spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
@@ -2555,7 +2551,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_rcw_dispatch` | node/propose.tl's rcw_dispatch (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_start` | node/propose.tl's rcw_start (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_snap_write` | node/snap.tl's snap_write (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_state_root` | store/state.tl's state_root in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_state_sload` | store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_gossip_in_job` | node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet) |
@@ -2573,9 +2568,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_imp_header_parent` | node/import.tl's imp_header_parent (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_body` | node/import.tl's imp_body (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_enc_tx_2718` | node/tempo.tl's enc_tx_2718 (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_rcw_state` | node/propose.tl's rcw_state (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_if_bh_put` | node/iface.tl's if_bh_put (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_committed` | node/val_rpc.tl's vt_committed (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_state_abort` | store/state.tl's state_abort in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/voter.tl` | `vtx_state_commit` | node/state_full.tl's state_commit (@legacy, not checked yet) |
@@ -2616,18 +2609,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_exit` | exit(2) of this process with status c: does not return |
 | `src-tl/node/vpx.tl` | `vpx_nap` | nanosleep(2) of us microseconds (callers pass 50), its timespec the 16-byte vpx_ts |
 | `src-tl/node/vpx.tl` | `vpl_ovl_mirror_init` | node/state_full.tl's ovl_mirror_init (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_ovl_has` | node/state_full.tl's ovl_has (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_ovl_open` | node/state_full.tl's ovl_open (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_ovl_drop` | node/state_full.tl's ovl_drop (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_ovl_load` | node/state_full.tl's ovl_load (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_ovl_seal` | node/state_full.tl's ovl_seal (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_ovl_commit` | node/state_full.tl's ovl_commit (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_state_begin_block` | node/state_full.tl's state_begin_block (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_state_par_settle` | node/state_full.tl's state_par_settle (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_sf_ml_op` | node/state_full.tl's sf_ml_op (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_pdone` | node/import.tl's imp_px_pdone (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_hot` | node/import.tl's imp_px_hot (@legacy, not checked yet) |
-| `src-tl/node/vpx.tl` | `vpl_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_trie_root` | store/trie_iface.tl's trie_root (@legacy, not checked yet) |
 | `src-tl/proto/dkg.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |
 | `src-tl/proto/dkg_reshare.tl` | `pk_ap` | pk_a is 0 or the addr of proto_pack/proto_unpack (its only assignments), which @span(addr, KW * 8) proves; halts on 0 |

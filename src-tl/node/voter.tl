@@ -133,9 +133,7 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 @trusted("node/import.tl's imp_header_parent (@legacy, not checked yet)") fn vtx_imp_header_parent(hdr: u64) -> u64 { return imp_header_parent(hdr); }
 @trusted("node/import.tl's imp_body (@legacy, not checked yet)") fn vtx_imp_body(blk: u64) -> u64 { return imp_body(blk); }
 @trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vtx_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
-@trusted("node/tempo.tl's enc_tx_2718 (@legacy, not checked yet)") fn vtx_enc_tx_2718(i: u64) -> u64 { return enc_tx_2718(i); }
 @trusted("node/propose.tl's rcw_state (@legacy, not checked yet)") fn vtx_rcw_state(s: u64) -> u64 { return rcw_state(s); }
-@trusted("node/iface.tl's if_bh_put (@legacy, not checked yet)") fn vtx_if_bh_put(n: u64, h32: u64) -> u64 { return if_bh_put(n, h32); }
 @trusted("node/val_rpc.tl's vt_committed (@legacy, not checked yet)") @effect(final) fn vtx_committed(s: u64) -> u64 { return vt_committed(s); }
 @trusted("store/state.tl's state_abort in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vtx_state_abort() -> u64 { return state_abort(); }
 @trusted("node/state_full.tl's state_commit (@legacy, not checked yet)") fn vtx_state_commit() -> u64 { return state_commit(); }
@@ -465,7 +463,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     while k < n fuel IMP_MAX_TX {
         vtx_hint_flag(k, 1);
         enc_init();
-        vtx_enc_tx_2718(t0 + k);
+        enc_tx_2718(t0 + k);
         keccak256(wb, wp, mp_hh);
         let s = mp_find(mp_hhp());
         if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
@@ -571,7 +569,7 @@ fn vt_parent_at(k: u64) -> u64 {
     while i + 1 < k && i < VT_DEPTH fuel VT_DEPTH {
         let c = vt_link(i);
         if imp_b_defer == 0 {
-            vtx_if_bh_put(vt_num[c], bufaddr(vt_dig) + c * 32);    // provisional under deferred sealing
+            if_bh_put(vt_num[c], bufaddr(vt_dig) + c * 32);    // provisional under deferred sealing
         }
         i = i + 1;
     }

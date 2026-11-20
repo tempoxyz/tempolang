@@ -381,11 +381,11 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     if vpx_on == 1 && imp_px_pub == 1 && mem_eq(d, bufaddr(vpx_hd), 32) == 1 {
         return 1;
     }
-    if vt_st[s] != VT_HAVE || vpl_ovl_has(d) == 1 {
+    if vt_st[s] != VT_HAVE || vtx_ovl_has(d) == 1 {
         return 0;
     }
     let pd = vpx_vpar(s);
-    if (vt_have_tip == 0 || mem_eq(pd, bufaddr(vt_tip), 32) == 0) && vpl_ovl_has(pd) == 0 {
+    if (vt_have_tip == 0 || mem_eq(pd, bufaddr(vt_tip), 32) == 0) && vtx_ovl_has(pd) == 0 {
         return 0;
     }
     if vt_decode(vt_raw[s], vt_len[s]) != 0 {
@@ -512,15 +512,15 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
 // A sealed overlay of the verifier's: the same overlay here; 0 done.
 fn vpx_w_seal(wn: u64) -> u64 {
     let e = vpx_ehp();
-    if vpl_ovl_open(vpx_at(e, VPX_HDR, 48)) != IF_OK {
+    if vtx_ovl_open(vpx_at(e, VPX_HDR, 48)) != IF_OK {
         return 1;
     }
     if vpl_state_begin_block(vpx_ld64(e, VPX_HDR / 8, 10), 0) != IF_OK {
-        vpl_ovl_drop(0);
+        vtx_ovl_drop(0);
         return 1;
     }
-    if vpl_ovl_load(vpx_bufp(), wn) != IF_OK || vpl_ovl_seal(vpx_at(e, VPX_HDR, 16)) != IF_OK {
-        vpl_ovl_drop(0);
+    if vpl_ovl_load(vpx_bufp(), wn) != IF_OK || vtx_ovl_seal(vpx_at(e, VPX_HDR, 16)) != IF_OK {
+        vtx_ovl_drop(0);
         return 1;
     }
     vpl_state_par_settle();
@@ -536,11 +536,11 @@ fn vpx_w_exec(w: u64) -> u64 {
         return 1;                // not an entry vpx_hand wrote (24 + rl + hints <= VPX_BUF)
     }
     let pad = (rl + 7) / 8 * 8;
-    if vpl_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IF_OK && (imp_px_vcan == 0 || vpl_ovl_open(0) != IF_OK) {
+    if vtx_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IF_OK && (imp_px_vcan == 0 || vtx_ovl_open(0) != IF_OK) {
         return 1;
     }
     if vt_decode(vpx_at(p, VPX_BUF, 24), rl) != 0 {
-        vpl_ovl_drop(0);
+        vtx_ovl_drop(0);
         return 1;
     }
     imp_hint_n = 0;
@@ -569,14 +569,14 @@ fn vpx_w_exec(w: u64) -> u64 {
     let rd = imp_root_deferred;
     imp_root_deferred = 1;           // no parent root check: a worker has no tries
     imp_build = 0;
-    let e = vpl_imp_execute(0);
+    let e = vtx_imp_execute(0);
     imp_root_deferred = rd;
     exec_par_keep(0);
     if imp_trie_open == 1 {
         vpl_trie_root(imp_tmp);
         imp_trie_open = 0;
     }
-    vpl_ovl_drop(0);
+    vtx_ovl_drop(0);
     vpl_state_par_settle();
     if e == U_PXW {
         return 0;
@@ -595,11 +595,11 @@ fn vpx_w_build(w: u64) -> u64 {
         return 1;                // not a payload node/import.tl's imp_wm_hand wrote
     }
     let pad = (rl + 7) / 8 * 8;
-    if vpl_ovl_open(vpx_at(p, WM_PAY, 40)) != IF_OK {
+    if vtx_ovl_open(vpx_at(p, WM_PAY, 40)) != IF_OK {
         return 1;
     }
     if vt_decode(vpx_at(p, WM_PAY, WM_RAW), rl) != 0 {
-        vpl_ovl_drop(0);
+        vtx_ovl_drop(0);
         return 1;
     }
     imp_hint_n = 0;
@@ -638,7 +638,7 @@ fn vpx_w_build(w: u64) -> u64 {
     }
     imp_wm_cur = g;
     let t1 = imp_now_us();
-    let e = vpl_imp_execute(0);
+    let e = vtx_imp_execute(0);
     imp_wm_cur = 0;
     if w < PX_MAXW {
         // worker w's timings at imp_wm_box + 1024 + 32 w (word 128 + 4 w)
@@ -659,7 +659,7 @@ fn vpx_w_build(w: u64) -> u64 {
         vpl_trie_root(imp_tmp);
         imp_trie_open = 0;
     }
-    vpl_ovl_drop(0);
+    vtx_ovl_drop(0);
     vpl_state_par_settle();
     if e == U_PXW {
         return 0;
@@ -733,14 +733,14 @@ fn vpx_worker(w: u64) -> u64 {
             }
         } else if op == 2 && imp_px_vcan == 0 {
             if vpx_stale == 0 {
-                if vpl_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
+                if vtx_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
                     vpx_stale = 1;
                 }
                 vpl_state_par_settle();
             }
         } else if op == 3 && imp_px_vcan == 0 {
             if vpx_stale == 0 {
-                if vpl_ovl_drop(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
+                if vtx_ovl_drop(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
                     vpx_stale = 1;
                 }
                 vpl_state_par_settle();
@@ -761,16 +761,10 @@ fn vpx_worker(w: u64) -> u64 {
 
 // ---- calls into files not checked yet ----
 @trusted("node/state_full.tl's ovl_mirror_init (@legacy, not checked yet)") fn vpl_ovl_mirror_init() -> u64 { return ovl_mirror_init(); }
-@trusted("node/state_full.tl's ovl_has (@legacy, not checked yet)") fn vpl_ovl_has(d32: u64) -> u64 { return ovl_has(d32); }
-@trusted("node/state_full.tl's ovl_open (@legacy, not checked yet)") fn vpl_ovl_open(d32: u64) -> u64 { return ovl_open(d32); }
-@trusted("node/state_full.tl's ovl_drop (@legacy, not checked yet)") fn vpl_ovl_drop(d32: u64) -> u64 { return ovl_drop(d32); }
 @trusted("node/state_full.tl's ovl_load (@legacy, not checked yet)") fn vpl_ovl_load(p: u64, n: u64) -> u64 { return ovl_load(p, n); }
-@trusted("node/state_full.tl's ovl_seal (@legacy, not checked yet)") fn vpl_ovl_seal(d32: u64) -> u64 { return ovl_seal(d32); }
-@trusted("node/state_full.tl's ovl_commit (@legacy, not checked yet)") fn vpl_ovl_commit(d32: u64) -> u64 { return ovl_commit(d32); }
 @trusted("node/state_full.tl's state_begin_block (@legacy, not checked yet)") fn vpl_state_begin_block(number: u64, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
 @trusted("node/state_full.tl's state_par_settle (@legacy, not checked yet)") fn vpl_state_par_settle() -> u64 { return state_par_settle(); }
 @trusted("node/state_full.tl's sf_ml_op (@legacy, not checked yet)") fn vpl_sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return sf_ml_op(op, d32, par32, num, src, wn); }
 @trusted("node/import.tl's imp_px_pdone (@legacy, not checked yet)") fn vpl_imp_px_pdone(w: u64) -> u64 { return imp_px_pdone(w); }
 @trusted("node/import.tl's imp_px_hot (@legacy, not checked yet)") fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
-@trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vpl_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
 @trusted("store/trie_iface.tl's trie_root (@legacy, not checked yet)") fn vpl_trie_root(out32: u64) -> u64 { return trie_root(out32); }

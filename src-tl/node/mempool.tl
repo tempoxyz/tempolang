@@ -758,7 +758,7 @@ fn mp_poll(now: u64) -> u64 {
             rt_fatal(99);                   // where the old sum trapped
             return 0;
         }
-        mp_enc_tx_2718(q);
+        enc_tx_2718(q);
         keccak256(wb, wp, hh);
         if mp_tr != 0 {
             mp_tr_tx('C', hh);
@@ -772,7 +772,6 @@ fn mp_poll(now: u64) -> u64 {
     return 0;
 }
 
-@trusted("node/tempo.tl's enc_tx_2718 (@legacy, not checked yet)") fn mp_enc_tx_2718(i: u64) -> u64 { return enc_tx_2718(i); }
 
 // The transaction with hash h32 was included: remember it (the last MP_INC)
 // and drop its live entry.
