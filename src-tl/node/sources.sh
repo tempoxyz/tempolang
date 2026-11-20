@@ -138,9 +138,9 @@ if [ "${STATE_FILES:-}" = full ]; then
   # links the engine and node/state_disk.tl (its own sb_store_load) in
   # place of either, whatever STORE_LOAD says.
   if [ "$SF_DISK" = 1 ]; then
-    STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/tdb_kv.tl $T/trie_db.tl $T/eng.tl $T/eng_file.tl $S/node/state_disk.tl"
+    STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $S/node/state_disk.tl"
   elif [ "${STORE_LOAD:-}" = 1 ] && [ -f "$S/node/store_load.tl" ] && [ -f "$T/eng.tl" ]; then
-    STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/tdb_kv.tl $T/trie_db.tl $T/eng.tl $T/eng_file.tl $S/node/store_load.tl"
+    STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/trie_db.tl $T/eng.tl $T/eng_layers.tl $T/eng_file.tl $S/node/store_load.tl"
   else
     STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"
   fi
