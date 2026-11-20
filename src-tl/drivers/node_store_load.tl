@@ -54,6 +54,7 @@ fn main() -> u64 {
     store8(bufaddr(nl_path) + n, 0);
     let a = arena_alloc(32);
     let b = arena_alloc(32);
+    sb_store_config(bufaddr(nl_path));
     prestate_reset();
     let na = sb_store_load(bufaddr(nl_path));
     prestate_reset();
