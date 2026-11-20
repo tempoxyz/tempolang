@@ -3547,7 +3547,12 @@ trailing bytes allowed from T12, and a 16 MiB decoder memory limit throughout.
 State has two forms. `STATE_FILES=full` (`state_full.tl` over tl-store's
 `state.tl`) loads the genesis alloc and keeps the whole state, so a range
 replays from genesis with no prestate or proofs and every block's root must
-match. The follower snapshots that state (`snap.tl`; a `P <every> <path>`
+match. Each backend (`state_store.tl` over `witness.tl`, `state_vec.tl`, or
+`state_full.tl` over `state.tl`'s table, whose own block calls are
+`st_begin_one` and `st_commit_one`) defines the `bk_state_*` calls and none
+defines iface.tl's `state_*`: one front per build does, `state_api.tl`'s
+inlined forwarders or the follower's tracing `rpc_trace_state.tl`, so no
+build renames a definition. The follower snapshots that state (`snap.tl`; a `P <every> <path>`
 line): every account, nonzero slot and code entry plus the parent fields the
 next block's header checks and the fin identities, written to `<path>.tmp`
 and renamed; `U <path>` resumes from one instead of genesis, re-hashing every
@@ -4290,9 +4295,9 @@ creates), all matched byte for byte in `tests/node/rpc` (5.7 s and 0.19 s).
 debug_traceTransaction and debug_traceBlockBy{Number,Hash}
 (`node/rpc_trace.tl`) re-execute any block the RPC keeps. With "H" the
 follower captures each block's prestate as it imports it
-(`node/rpc_trace_state.tl`): the build renames the state backend's
-definitions `bk_state_*` (staged copies, `scripts/node-follow/build.sh`)
-and the seam in front of them records the first answer to every account,
+(`node/rpc_trace_state.tl`, in place of `node/state_api.tl`, which forwards
+the iface.tl state calls to the backend's `bk_state_*` in every other build):
+the seam in front of the backend records the first answer to every account,
 slot, config commitment, existence and storage-emptiness read of the block
 (a key written before it is read is not recorded), filed under the block at
 state_commit in a ring, with code by hash beside it. The ring covers the
@@ -8080,7 +8085,7 @@ scripts/node-follow/build.sh`, what `mixnet/tl-follow.sh` and
 scripts as written with a `tlc` that only records its input and a `sed`
 that records each file it reads into a file: the validator's sources are
 the files its build concatenates, the follower's the files it passes to
-build0, and a staged copy (a renamed voter.tl, store/state.tl, ...) counts
+build0, and a staged copy (a renamed voter.tl, ...) counts
 as the source file it was made from. A one-line file a build writes
 (sf_exec.tl) is listed, not metered. Each source file counts once, with
 `tlc meter0` (function lines, by kind).
@@ -8094,7 +8099,7 @@ as the source file it was made from. A one-line file a build writes
 | forwarders | `@trusted` functions whose reason says forwarder or names a target that is `@legacy, not checked yet` (vgl_ shown apart) |
 | legacy_files | files with `@legacy;`, but gen0 modules |
 | dup_names | a name defined in more than one source file of one build |
-| dup_renames | a (name, file) a build renames with sed (SED in node/sources.sh, TRS in node-follow/build.sh) in a file that defines it: two definitions linked under two names |
+| dup_renames | a (name, file) a build renames with sed (a staged copy a build script writes) in a file that defines it: two definitions linked under two names |
 | dup_bodies | groups of functions with one normalized body: tokens without whitespace or comments, the function's own name as `$F`, its parameters and let-locals as `$1`, `$2`, ... in order of first use, and its signature's types. Constant stubs (`{ return 0; }`) and pure forwarders (`{ return f($1, $2); }`) are not compared |
 | duplicates | names in dup_names or dup_renames, plus dup_bodies groups |
 | spec_only | tl-ledger programs under examples/ with no gen0 module in a build |

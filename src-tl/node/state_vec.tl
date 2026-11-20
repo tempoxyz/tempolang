@@ -243,13 +243,13 @@ fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
 
 // ---- iface.tl state hooks ----
 
-fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+fn bk_state_begin_block(number: u64, parent_root32: u64) -> u64 {
     sv_init();
     sj_n = 0;
     return IF_OK;
 }
 
-fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE {
@@ -264,7 +264,7 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     sv_save(i);
@@ -275,7 +275,7 @@ fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> 
     return IF_OK;
 }
 
-fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     sv_init();
     let a = sv_find(addr20);
     if a != SV_NONE {
@@ -289,7 +289,7 @@ fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     sv_init();
     let a = sv_get(addr20);
     sv_live(a);
@@ -314,7 +314,7 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_code(codehash32: u64) -> u64 {
+fn bk_state_code(codehash32: u64) -> u64 {
     sv_init();
     if_code = 0;
     if_code_len = 0;
@@ -333,7 +333,7 @@ fn state_code(codehash32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
-fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     sv_save(i);
@@ -390,7 +390,7 @@ fn state_revert(cp: u64) -> u64 {
 
 // Deletes addr20 and all its storage (journaled); a later write recreates
 // it empty. Storage outside the prestate table reads zero anyway here.
-fn state_destroy(addr20: u64) -> u64 {
+fn bk_state_destroy(addr20: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     sv_save(i);
@@ -429,7 +429,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
 // A lines carry no account extension, so before T14 (none can exist) it
 // is zero and from T14 on a commitment this block did not write is
 // unknown (IF_UNAVAILABLE).
-fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
     sv_init();
     sv_zero(out32, 32);
     let i = sv_find(addr20);
@@ -446,7 +446,7 @@ fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
-fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     sv_live(i);
@@ -457,7 +457,7 @@ fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
 // 1 when addr20 exists: written this block, or a non-empty prestate entry
 // not destroyed since (the prestate table cannot tell an existing empty
 // account from an absent one: those answer 0).
-fn state_exists(addr20: u64) -> u64 {
+fn bk_state_exists(addr20: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE || sv_st[i] == SVS_GONE {
@@ -474,7 +474,7 @@ fn state_exists(addr20: u64) -> u64 {
 
 // 1 when a table slot of addr20 is non-zero (the table holds only the
 // slots the block touched).
-fn state_has_storage(addr20: u64) -> u64 {
+fn bk_state_has_storage(addr20: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE || sv_st[i] == SVS_GONE {
@@ -517,12 +517,12 @@ fn state_root(out32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
-fn state_commit() -> u64 {
+fn bk_state_commit() -> u64 {
     sj_n = 0;
     return IF_OK;
 }
 
-fn state_abort() -> u64 {
+fn bk_state_abort() -> u64 {
     return state_revert(0);
 }
 
