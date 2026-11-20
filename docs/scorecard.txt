@@ -9,7 +9,7 @@
 # helper (which lowers the checked share) never fails the ratchet.
 #
 # kind key value
-max hand_written_lines 58774
+max hand_written_lines 58762
 max trusted_lines 7995
 max trusted_fns 982
 max forwarders 96
@@ -18,9 +18,9 @@ max duplicates 21
 max dup_names 0
 max dup_renames 0
 max dup_bodies 21
-max spec_only 11
-max spec_only_twins 9
-min proven_lines 9565
+max spec_only 10
+max spec_only_twins 8
+min proven_lines 9739
 
 # ---- the storage scorecard (scripts/scorecard.sh --storage; docs/ARCHITECTURE.md,
 # "Storage scorecard") ----

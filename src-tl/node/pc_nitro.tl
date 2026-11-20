@@ -984,18 +984,11 @@ var zv_pcrs: u64;
     return 1;
 }
 
-// verify_with_policy for the decoded call (args at inp + 4): pc_flag result.
-fn zv_policy(caller20: u64, inp: u64, cfg: u64, cfgn: u64, proof: u64, proofn: u64) -> u64 {
+// The Nitro checks of a non-empty proof under the Nitro configuration (the
+// call's arguments at inp + 4): np_flag, and their gas (verify_with_policy
+// past its configuration checks).
+fn zv_attest(inp: u64, cfg: u64, cfgn: u64, proof: u64, proofn: u64) -> u64 {
     np_flag = 0;
-    let zid = np_be(np_arg(inp, 0) + 28, 4);
-    // portal_address(zoneId) = 0x5ad0 prefix (12 bytes) || u64 zoneId
-    if load8(caller20) != 0x5a || load8(caller20 + 1) != 0xd0 || hd_iszero(caller20 + 2, 10) == 0 || np_be(caller20 + 12, 8) != zid {
-        return NP_OK;
-    }
-    if cfgn != 1 || load8(cfg) != 1 || proofn == 0 {
-        np_flag = cfgn == 1 && load8(cfg) == 2 && proofn == 0;
-        return NP_OK;
-    }
     let now = load64(np_env + BE_TIMESTAMP);
     if proofn > ZV_MAX_DOC {
         return NP_OK;
@@ -1040,48 +1033,59 @@ fn zv_policy(caller20: u64, inp: u64, cfg: u64, cfgn: u64, proof: u64, proofn: u
     return NP_OK;
 }
 
-fn np_zone_verifier(caller20: u64, inp: u64, n: u64) -> u64 {
+// The call for the generated module (pc_lg_zone_verifier.tl, from
+// examples/precompiles/zone_verifier.tl), for its host.
+var zv_inp: u64;
+var zv_n: u64;
+var zv_c20: u64;
+
+// 0x5a56.. ZoneVerifier: verify's calldata past the cap (a proof longer
+// than MAX_DOCUMENT_SIZE) answers false after its input cost, before
+// decoding; the rest is the generated module's.
+fn np_zv_abi(caller20: u64, inp: u64, n: u64) -> u64 {
     zv_init();
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        return np_nosel();
-    }
-    let sel = np_be(inp, 4);
-    if sel != 0xebb2ddc9 {
-        return np_unknown(sel);
-    }
-    if n > 4 + 17 * 32 + 64 + 32 + ZV_MAX_DOC {
+    if n > 4 + 17 * 32 + 64 + 32 + ZV_MAX_DOC && np_be(inp, 4) == 0xebb2ddc9 {
+        let r = np_use(np_input_cost(n));
+        if r != NP_OK {
+            return r;
+        }
         return np_ret64(0);
     }
-    if np_abi_ok(PA_ZV, inp, n) == 0 {
-        return np_rev_empty();
-    }
-    if np_need(n, 17) == 0 {
-        return np_rev_empty();
-    }
-    // static word ranges: uint32 zoneId, uint64 fields
-    if hd_iszero(np_arg(inp, 0), 28) == 0 || hd_iszero(np_arg(inp, 1), 24) == 0 || hd_iszero(np_arg(inp, 2), 24) == 0 || hd_iszero(np_arg(inp, 4), 24) == 0 {
-        return np_rev_empty();
-    }
-    if hd_iszero(np_arg(inp, 10), 24) == 0 || hd_iszero(np_arg(inp, 11), 24) == 0 || hd_iszero(np_arg(inp, 12), 24) == 0 || hd_iszero(np_arg(inp, 13), 24) == 0 {
-        return np_rev_empty();
-    }
-    if np_arg_bytes(inp, n, 15) == 0 {
-        return np_rev_empty();
-    }
+    zv_inp = inp;
+    zv_n = n;
+    zv_c20 = caller20;
+    return tlg_zone_verifier_abi(caller20, inp, n);
+}
+
+// The generated verify's host, after np_abi_ok decoded the call (strict
+// from T11, and the verifier is T13+): its inputs, portal_of
+// (portal_address(zoneId), the 0x5ad0 prefix and the zone id), the
+// configuration and proof flags, and attested, the Nitro checks with their
+// gas, run only when verify reads it.
+fn np_zv_host(a: u64) -> u64 {
+    let inp = zv_inp;
+    np_arg_bytes(inp, zv_n, 15);
     let cfg = np_dp;
     let cfgn = np_dn;
-    if np_arg_bytes(inp, n, 16) == 0 {
-        return np_rev_empty();
+    np_arg_bytes(inp, zv_n, 16);
+    let p = bufaddr(tlg_zone_verifier_in_portal_of);
+    hd_zero(p, 20);
+    store8(p, 0x5a);
+    store8(p + 1, 0xd0);
+    hd_put64be(p + 12, load64(a + 32));
+    let nitro = cfgn == 1 && load8(cfg) == 1;
+    tlg_zone_verifier_in_config_nitro = nitro;
+    tlg_zone_verifier_in_config_no_proof = cfgn == 1 && load8(cfg) == 2;
+    tlg_zone_verifier_in_proof_empty = np_dn == 0;
+    tlg_zone_verifier_in_attested = 0;
+    if nitro && np_dn != 0 && hd_eq(p, zv_c20, 20) == 1 {
+        let r = zv_attest(inp, cfg, cfgn, np_dp, np_dn);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_zone_verifier_in_attested = np_flag;
     }
-    r = zv_policy(caller20, inp, cfg, cfgn, np_dp, np_dn);
-    if r != NP_OK {
-        return r;
-    }
-    return np_ret64(np_flag);
+    return NP_OK;
 }
 
 @legacy;

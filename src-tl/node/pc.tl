@@ -74,6 +74,7 @@ var np_uns_why: u64;      // reason code of the last NP_UNS
 var np_ncalls: u64;
 var np_a_403: u64;        // 20-byte constants
 var np_a_kc: u64;
+var np_a_zv: u64;
 var np_a_guard: u64;
 var np_a_fdc0: u64;
 var np_a_cred: u64;
@@ -101,6 +102,7 @@ var np_v: u64;            // 32-byte value scratch
     np_out = nd_mmap(NP_OUTCAP);
     np_a_403 = np_c20(0x403c0000);
     np_a_kc = np_c20(0xaaaaaaaa);
+    np_a_zv = np_c20(0x5a560000);
     np_a_guard = np_c20(0xb10c0000);
     np_a_fdc0 = np_c20(0xfdc00000);
     np_a_cred = np_c20(0x10600000);
@@ -682,7 +684,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_zone_factory2(caller20, inp, n);
         }
         if hi == 0x5a560000 {
-            return np_zone_verifier(caller20, inp, n);
+            return np_zv_abi(caller20, inp, n);
         }
         if hi == 0x4d505000 {
             return np_chan(caller20, inp, n);

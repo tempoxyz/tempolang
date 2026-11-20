@@ -511,7 +511,17 @@ getCommitteeMembers (a scalar view of epoch and the ids list) and
 setCommitteeMembers (an ABI bytes32[] decoded with the reference's checks;
 a zero caller is unsupported, any other reverts Unauthorized). It replaced
 the hand-written pc_committee.tl; tests/node/pcvec/committee.txt checks it
-against the reference.
+against the reference. `src-tl/node/pc_lg_zone_verifier.tl`, gen0's module of
+examples/precompiles/zone_verifier.tl (prefix tlg_zone_verifier), is
+ZoneVerifier's verify (0x5a56..): the portal check and the choice between
+the Nitro configuration with a proof and the no-proof fallback with none,
+its result the ghost cell verdict. pc_nitro.tl keeps the attestation
+library (CBOR, X.509, COSE, P-384) and the glue: np_zv_abi answers false
+past the calldata cap before decoding, np_abi_ok checks the rest of the
+ABI, and the host np_zv_host sets portal_of (an address input, read
+whole) and the configuration and proof flags, and runs the Nitro checks, charging their 40000 and 150000 per signature, only when
+verify reads attested. tests/node/pcvec/zone_verifier.txt pins its
+dispatch, calldata shapes, the cap and its gas against the reference.
 
 Node declarations (`node KIND ...;` after the program, parse.tl
 node_decl; the checker, interpreter and prover skip them: they bind cells
@@ -2467,6 +2477,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_zone_verifier.tl` | `tlg_zone_verifier_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_nitro.tl` | `zv_c` | word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_b` | raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE |
 | `src-tl/node/pc_sys.tl` | `np_pb` | word k of np_b, np_init: arena_alloc(4096); k <= 63 keeps the word in its first 2048 bytes; before the init np_b is 0 and the word is below 64 KiB, so a use faults |
