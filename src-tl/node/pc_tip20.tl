@@ -67,7 +67,7 @@ fn np_allow_slot(k32: u64, owner20: u64, spender20: u64) -> u64 {
 }
 
 // np_flag = paused (check_not_paused reads it).
-fn np_t20_paused(tok: u64) -> u64 {
+fn np_t20_paused(tok: Tip20Addr) -> u64 {
     let k = np_tb(0);
     let v = np_tb(1);
     np_slot(k, T20_PAUSED);
@@ -80,7 +80,7 @@ fn np_t20_paused(tok: u64) -> u64 {
 }
 
 // check_role(account, role32).
-fn np_t20_role(tok: u64, acct20: u64, role32: u64) -> u64 {
+fn np_t20_role(tok: Tip20Addr, acct20: u64, role32: u64) -> u64 {
     let k1 = np_tb(2);
     hd_map(k1, acct20, 20, T20_ROLES);
     let k2 = np_tb(3);
@@ -98,7 +98,7 @@ fn np_t20_role(tok: u64, acct20: u64, role32: u64) -> u64 {
 
 // validate_inbound_or_block (T6+): a block leaves gd_pend set (pc_guard.tl);
 // the transfer or mint then moves the funds to the guard and calls gd_store.
-fn np_t20_inbound(tok: u64, orig20: u64, to20: u64) -> u64 {
+fn np_t20_inbound(tok: Tip20Addr, orig20: u64, to20: u64) -> u64 {
     gd_pend = 0;
     if gas_tempo < Fork.T6 {
         return NP_OK;
@@ -171,7 +171,7 @@ fn np_t20_recipient(to20: u64) -> u64 {
 }
 
 // The forwarding Transfer(virtual, master, amount) of a virtual recipient.
-fn np_t20_hop(tok: u64, amount: u64) -> u64 {
+fn np_t20_hop(tok: Tip20Addr, amount: u64) -> u64 {
     if np_rv == 0 {
         return NP_OK;
     }
@@ -186,7 +186,7 @@ fn np_t20_hop(tok: u64, amount: u64) -> u64 {
 }
 
 // validate_transfer(spender or 0, from, to, amount word).
-fn np_t20_validate(tok: u64, spender20: u64, from20: u64, to0: u64, amount: u64) -> u64 {
+fn np_t20_validate(tok: Tip20Addr, spender20: u64, from20: u64, to0: u64, amount: u64) -> u64 {
     let r = np_t20_recipient(to0);
     if r != NP_OK {
         return r;
@@ -235,7 +235,7 @@ fn np_t20_validate(tok: u64, spender20: u64, from20: u64, to0: u64, amount: u64)
 }
 
 // consume_allowance(owner, spender, amount).
-fn np_t20_consume(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
+fn np_t20_consume(tok: Tip20Addr, owner20: u64, spender20: u64, amount: u64) -> u64 {
     let k = np_tb(5);
     np_allow_slot(k, owner20, spender20);
     let v = np_tb(6);
@@ -258,7 +258,7 @@ fn np_t20_consume(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
 
 // balances[holder] -= amount (sdec); InsufficientBalance(current, amount, token).
 // Both are delta windows (exec/tempo.tl px_dval).
-fn np_t20_debit(tok: u64, holder20: u64, amount: u64) -> u64 {
+fn np_t20_debit(tok: Tip20Addr, holder20: u64, amount: u64) -> u64 {
     let pf = px_fee;
     px_fee = 2;
     px_fee_amt(amount);
@@ -267,7 +267,7 @@ fn np_t20_debit(tok: u64, holder20: u64, amount: u64) -> u64 {
     return r;
 }
 
-fn np_t20_debit_w(tok: u64, holder20: u64, amount: u64) -> u64 {
+fn np_t20_debit_w(tok: Tip20Addr, holder20: u64, amount: u64) -> u64 {
     let k = np_tb(7);
     np_bal_slot(k, holder20);
     let v = np_tb(8);
@@ -296,7 +296,7 @@ fn np_t20_debit_w(tok: u64, holder20: u64, amount: u64) -> u64 {
 }
 
 // balances[holder] += amount (sinc); overflow is SupplyCapExceeded.
-fn np_t20_credit(tok: u64, holder20: u64, amount: u64) -> u64 {
+fn np_t20_credit(tok: Tip20Addr, holder20: u64, amount: u64) -> u64 {
     let pf = px_fee;
     px_fee = 2;
     px_fee_amt(amount);
@@ -305,7 +305,7 @@ fn np_t20_credit(tok: u64, holder20: u64, amount: u64) -> u64 {
     return r;
 }
 
-fn np_t20_credit_w(tok: u64, holder20: u64, amount: u64) -> u64 {
+fn np_t20_credit_w(tok: Tip20Addr, holder20: u64, amount: u64) -> u64 {
     let k = np_tb(9);
     np_bal_slot(k, holder20);
     let v = np_tb(10);
@@ -328,7 +328,7 @@ fn np_t20_credit_w(tok: u64, holder20: u64, amount: u64) -> u64 {
 }
 
 // Event with indexed addresses a and b (b = 0 for one topic) and an amount.
-fn np_t20_ev(tok: u64, topic: u64, a20: u64, b20: u64, nadr: u64, amount: u64) -> u64 {
+fn np_t20_ev(tok: Tip20Addr, topic: u64, a20: u64, b20: u64, nadr: u64, amount: u64) -> u64 {
     let tp = np_ev;
     hd_copy(tp, topic, 32);
     hd_zero(tp + 32, 64);
@@ -341,7 +341,7 @@ fn np_t20_ev(tok: u64, topic: u64, a20: u64, b20: u64, nadr: u64, amount: u64) -
 }
 
 // TransferWithMemo(from indexed, to indexed, amount, memo indexed).
-fn np_t20_ev_memo(tok: u64, from20: u64, to20: u64, amount: u64, memo32: u64) -> u64 {
+fn np_t20_ev_memo(tok: Tip20Addr, from20: u64, to20: u64, amount: u64, memo32: u64) -> u64 {
     let tp = np_ev;
     hd_copy(tp, np_t_memo, 32);
     hd_zero(tp + 32, 64);
@@ -353,7 +353,7 @@ fn np_t20_ev_memo(tok: u64, from20: u64, to20: u64, amount: u64, memo32: u64) ->
 }
 
 // _transfer(from, to, amount), post-T8 path.
-fn np_t20_move(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+fn np_t20_move(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
     if gas_tempo < Fork.T8 {
         return np_t20_move_pre_t8(tok, from20, to20, amount);
     }
@@ -384,7 +384,7 @@ var np_lg_b: u64;        // 4 key and value buffers, then NP_LG_N cache rows
 var np_lg_c: [u64; 4];   // cache row states (+1), 0 free
 var np_lg_bv: u64;       // the last balance or supply word loaded (BE, 32 bytes)
 
-@total fn np_lg_init(tok: u64) -> u64 {
+@total fn np_lg_init(tok: Tip20Addr) -> u64 {
     if np_lg_b == 0 {
         np_lg_b = nd_alloc(32 * 4 + 96 * NP_LG_N + 32);
     }
@@ -510,7 +510,7 @@ fn tlg_tip20_core_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
 }
 
 // InsufficientBalance(current, amount, token): current the BE word at v32.
-fn np_lg_insufficient(tok: u64, v32: u64, amount: u64) -> u64 {
+fn np_lg_insufficient(tok: Tip20Addr, v32: u64, amount: u64) -> u64 {
     np_rev(E_INSUFFICIENT_BALANCE);
     hd_copy(np_out + 4, v32, 32);
     w_to_be(np_out, 36, amount);
@@ -538,7 +538,7 @@ fn np_lg_addr(d: u64, a20: u64) -> u64 {
 }
 
 // _transfer(from, to, amount) from T8, to nonzero: the module's transfer.
-fn np_lg_transfer(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+fn np_lg_transfer(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
     px_fee_amt(amount);
     np_lg_init(tok);
     let a = np_lg_args();
@@ -576,7 +576,7 @@ fn np_lg_transfer(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
 var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window)
 var np_tsk: [u8; 32];    // the total_supply slot (pre-T8 mint's window)
 
-fn np_lg_mint(tok: u64, to20: u64, amount: u64, ts: u64) -> u64 {
+fn np_lg_mint(tok: Tip20Addr, to20: u64, amount: u64, ts: u64) -> u64 {
     px_fee_amt(amount);
     np_lg_init(tok);
     let a = np_lg_args();
@@ -625,7 +625,7 @@ fn np_lg_mint(tok: u64, to20: u64, amount: u64, ts: u64) -> u64 {
 // against the amount and written back less it, nothing else.
 var np_lg_bw: u64;       // 1: in np_lg_burn (total_supply read and written in a delta window)
 
-fn np_lg_burn(tok: u64, sender20: u64, amount: u64) -> u64 {
+fn np_lg_burn(tok: Tip20Addr, sender20: u64, amount: u64) -> u64 {
     px_fee_amt(amount);
     np_lg_init(tok);
     let a = np_lg_args();
@@ -663,7 +663,7 @@ fn np_lg_burn(tok: u64, sender20: u64, amount: u64) -> u64 {
 
 // ---- ops ---------------------------------------------------------------------
 
-fn np_t20_transfer(tok: u64, from20: u64, spender20: u64, to20: u64, amount: u64, memo32: u64, ret: u64) -> u64 {
+fn np_t20_transfer(tok: Tip20Addr, from20: u64, spender20: u64, to20: u64, amount: u64, memo32: u64, ret: u64) -> u64 {
     let r = np_t20_validate(tok, spender20, from20, to20, amount);
     if r != NP_OK {
         return r;
@@ -704,7 +704,7 @@ fn np_t20_transfer(tok: u64, from20: u64, spender20: u64, to20: u64, amount: u64
     return NP_OK;
 }
 
-fn np_t20_approve(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
+fn np_t20_approve(tok: Tip20Addr, owner20: u64, spender20: u64, amount: u64) -> u64 {
     let k = np_tb(11);
     np_allow_slot(k, owner20, spender20);
     let v = np_tb(12);
@@ -730,7 +730,7 @@ fn np_t20_approve(tok: u64, owner20: u64, spender20: u64, amount: u64) -> u64 {
     return np_ret_true();
 }
 
-fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u64 {
+fn np_t20_mint(tok: Tip20Addr, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u64 {
     // validate_mint
     let r = np_t20_recipient(to0);
     if r != NP_OK {
@@ -873,7 +873,7 @@ fn np_t20_mint(tok: u64, sender20: u64, to0: u64, amount: u64, memo32: u64) -> u
     return NP_OK;
 }
 
-fn np_t20_burn(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
+fn np_t20_burn(tok: Tip20Addr, sender20: u64, amount: u64, memo32: u64) -> u64 {
     let r = NP_OK;
     if gas_tempo >= Fork.T3 {
         r = np_t20_paused(tok);
@@ -930,7 +930,7 @@ fn np_t20_burn(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
 }
 
 // burn's TransferWithMemo (with a memo) and Burn events.
-fn np_t20_burn_evs(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
+fn np_t20_burn_evs(tok: Tip20Addr, sender20: u64, amount: u64, memo32: u64) -> u64 {
     let z = np_tb(16);
     hd_zero(z, 32);
     if memo32 != 0 {
@@ -948,7 +948,7 @@ fn np_t20_burn_evs(tok: u64, sender20: u64, amount: u64, memo32: u64) -> u64 {
 }
 
 // A view of one plain slot, returned as the whole word.
-fn np_t20_view_slot(tok: u64, s: u64) -> u64 {
+fn np_t20_view_slot(tok: Tip20Addr, s: u64) -> u64 {
     let k = np_tb(17);
     let v = np_tb(18);
     np_slot(k, s);
@@ -976,7 +976,7 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
 // runs out of gas first. Not reachable on a valid chain, so NP_UNS: a
 // short length past 31 (tampered state, Rust's Fatal) and more than
 // NP_STR_MAXW chunk reads (52M gas at 100 each).
-@once fn np_t20_load_str(tok: u64, s: u64, dst: u64, cap: u64) -> u64 {
+@once fn np_t20_load_str(tok: Tip20Addr, s: u64, dst: u64, cap: u64) -> u64 {
     if np_ls == 0 {
         np_ls = nd_alloc(32 * 5);
     }
@@ -1041,7 +1041,7 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
 }
 
 // A string field (Solidity short / long string layout), ABI-encoded.
-fn np_t20_view_string(tok: u64, s: u64) -> u64 {
+fn np_t20_view_string(tok: Tip20Addr, s: u64) -> u64 {
     let npo1 = np_o();
     hd_zero(npo1, 64);
     store8(npo1 + 31, 32);
@@ -1141,7 +1141,7 @@ fn np_unknown_sel(sel: u64) -> u64 {
     return NP_REV;
 }
 
-fn np_tip20(tok: u64, caller20: u64, inp: u64, n: u64) -> u64 {
+fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -1544,7 +1544,7 @@ var np_deleg: u64;          // 32 bytes: the delegate update_rewards returned
 }
 
 // update_rewards(holder): delegate (20 bytes) into out20.
-fn np_t20_update(tok: u64, holder20: u64, out20: u64) -> u64 {
+fn np_t20_update(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
     let base = np_tb(23);
     hd_map(base, holder20, 20, T20_URI);
     let k = np_tb(24);
@@ -1660,7 +1660,7 @@ fn np_t20_update(tok: u64, holder20: u64, out20: u64) -> u64 {
 }
 
 // opted_in_supply += amount (add = 1) or -= amount, u128 checked.
-fn np_t20_opted(tok: u64, amount: u64, add: u64) -> u64 {
+fn np_t20_opted(tok: Tip20Addr, amount: u64, add: u64) -> u64 {
     let k = np_tb(24);
     let v = np_tb(25);
     np_slot(k, T20_OPTED);
@@ -1686,7 +1686,7 @@ fn np_t20_opted(tok: u64, amount: u64, add: u64) -> u64 {
 }
 
 // handle_rewards_on_transfer(from, to, amount), pre-T8.
-fn np_t20_rewards_xfer(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+fn np_t20_rewards_xfer(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
     let fd = np_pb(19);
     let td = np_pb(20);
     let r = np_t20_update(tok, from20, fd);
@@ -1706,7 +1706,7 @@ fn np_t20_rewards_xfer(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
 }
 
 // handle_rewards_on_mint(to, amount), pre-T8.
-fn np_t20_rewards_mint(tok: u64, to20: u64, amount: u64) -> u64 {
+fn np_t20_rewards_mint(tok: Tip20Addr, to20: u64, amount: u64) -> u64 {
     let td = np_pb(20);
     let r = np_t20_update(tok, to20, td);
     if r != NP_OK { return r; }
@@ -1717,7 +1717,7 @@ fn np_t20_rewards_mint(tok: u64, to20: u64, amount: u64) -> u64 {
 }
 
 // _transfer before T8: read-compare, rewards, write, credit, event.
-fn np_t20_move_pre_t8(tok: u64, from20: u64, to20: u64, amount: u64) -> u64 {
+fn np_t20_move_pre_t8(tok: Tip20Addr, from20: u64, to20: u64, amount: u64) -> u64 {
     let k = np_tb(7);
     np_bal_slot(k, from20);
     let v = np_tb(8);
@@ -1768,7 +1768,7 @@ var np_t_rau: u64;       // RoleAdminUpdated(role, newAdminRole, sender indexed)
 }
 
 // roles[acct][role32] = has (bool), then RoleMembershipUpdated.
-fn np_t20_set_role(tok: u64, acct20: u64, role32: u64, sender20: u64, has: u64) -> u64 {
+fn np_t20_set_role(tok: Tip20Addr, acct20: u64, role32: u64, sender20: u64, has: u64) -> u64 {
     let k1 = np_tb(2);
     hd_map(k1, acct20, 20, T20_ROLES);
     let k2 = np_tb(3);
@@ -1810,7 +1810,7 @@ var np_t_tpu: u64;
     return 0;
 }
 
-fn np_t20_set_policy(tok: u64, caller20: u64, pid: u64) -> u64 {
+fn np_t20_set_policy(tok: Tip20Addr, caller20: u64, pid: u64) -> u64 {
     let z = np_tb(5);
     hd_zero(z, 32);
     let r = np_t20_role(tok, caller20, z);
@@ -1876,7 +1876,7 @@ var np_t_urole: u64;
     return 0;
 }
 
-fn np_t20_set_cap(tok: u64, caller20: u64, cap32: u64) -> u64 {
+fn np_t20_set_cap(tok: Tip20Addr, caller20: u64, cap32: u64) -> u64 {
     let z = np_tb(5);
     hd_zero(z, 32);
     let r = np_t20_role(tok, caller20, z);
@@ -1933,7 +1933,7 @@ var np_r_burnat: u64;    // BURN_AT_ROLE
     return 0;
 }
 
-fn np_t20_set_paused(tok: u64, caller20: u64, on: u64) -> u64 {
+fn np_t20_set_paused(tok: Tip20Addr, caller20: u64, on: u64) -> u64 {
     np_t20_role_consts();
     let role = np_t_urole;
     if on == 1 {
@@ -1969,7 +1969,7 @@ fn np_t20_set_paused(tok: u64, caller20: u64, on: u64) -> u64 {
     return 0;
 }
 
-fn np_t20_roles(tok: u64, caller20: u64, op: u64, inp: u64, n: u64) -> u64 {
+fn np_t20_roles(tok: Tip20Addr, caller20: u64, op: u64, inp: u64, n: u64) -> u64 {
     let na = 2;
     if op == 26 {
         na = 1;
@@ -2034,7 +2034,7 @@ var np_t_bblk: u64;                       // BurnBlocked(address,uint256)
 
 // check_burn_address: PROTECTED (fee manager, DEX; T5 the channel reserve;
 // T6 the receive-policy guard), T5 the token itself, T12 a zone portal.
-@total @span(from20, 20) fn np_t20_burn_addr(tok: u64, from20: u64) -> u64 {
+@total @span(from20, 20) fn np_t20_burn_addr(tok: Tip20Addr, from20: u64) -> u64 {
     let hi = np_be(from20, 4);
     let low0 = hd_iszero(from20 + 4, 16);
     let prot = 0;
@@ -2050,7 +2050,7 @@ var np_t_bblk: u64;                       // BurnBlocked(address,uint256)
 }
 
 // total_supply -= amount, or InsufficientBalance(total, amount, token).
-fn np_t20_supply_sub(tok: u64, amount: u64) -> u64 {
+fn np_t20_supply_sub(tok: Tip20Addr, amount: u64) -> u64 {
     let k = np_tb(13);
     let v = np_tb(14);
     np_slot(k, T20_TOTAL);
@@ -2075,7 +2075,7 @@ fn np_t20_supply_sub(tok: u64, amount: u64) -> u64 {
     return np_sstore(tok, k, v);
 }
 
-fn np_t20_burn_blocked(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64 {
+fn np_t20_burn_blocked(tok: Tip20Addr, sender20: u64, from20: u64, amount: u64) -> u64 {
     return np_t20_burn_blocked_x(tok, sender20, from20, amount, 1);
 }
 
@@ -2090,7 +2090,7 @@ fn np_t20_burn_blocked(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64
 
 // burn_blocked(msg_sender, owner, amount, check_protected): without the
 // check (ReceivePolicyGuard burnBlockedReceipt) the funds burn from the guard.
-fn np_t20_burn_blocked_x(tok: u64, sender20: u64, from20: u64, amount: u64, chk: u64) -> u64 {
+fn np_t20_burn_blocked_x(tok: Tip20Addr, sender20: u64, from20: u64, amount: u64, chk: u64) -> u64 {
     let r = NP_OK;
     if gas_tempo >= Fork.T3 {
         r = np_t20_paused(tok);
@@ -2163,7 +2163,7 @@ var np_t_rrset: u64;                      // RewardRecipientSet(address,address)
 }
 
 // update_rewards with its T8 gate: the delegate into out20.
-fn np_t20_upd(tok: u64, holder20: u64, out20: u64) -> u64 {
+fn np_t20_upd(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
     if gas_tempo >= Fork.T8 {
         hd_zero(out20, 20);
         return NP_OK;
@@ -2172,7 +2172,7 @@ fn np_t20_upd(tok: u64, holder20: u64, out20: u64) -> u64 {
 }
 
 // user_reward_info[a] (3 slots) into b, b + 32, b + 64; its base key into kb.
-fn np_t20_uri_rd(tok: u64, a20: u64, kb: u64, b: u64) -> u64 {
+fn np_t20_uri_rd(tok: Tip20Addr, a20: u64, kb: u64, b: u64) -> u64 {
     hd_map(kb, a20, 20, T20_URI);
     let k = np_rx(1);
     let r = np_sload(tok, kb, b);
@@ -2185,7 +2185,7 @@ fn np_t20_uri_rd(tok: u64, a20: u64, kb: u64, b: u64) -> u64 {
 }
 
 // user_reward_info write of b, b + 32, b + 64 at base key kb.
-fn np_t20_uri_wr(tok: u64, kb: u64, b: u64) -> u64 {
+fn np_t20_uri_wr(tok: Tip20Addr, kb: u64, b: u64) -> u64 {
     let k = np_rx(1);
     let r = np_group_load(tok, kb);
     if r != NP_OK { return r; }
@@ -2198,19 +2198,19 @@ fn np_t20_uri_wr(tok: u64, kb: u64, b: u64) -> u64 {
     return np_sstore(tok, k, b + 64);
 }
 
-fn np_t20_bal_rd(tok: u64, a20: u64, out32: u64) -> u64 {
+fn np_t20_bal_rd(tok: Tip20Addr, a20: u64, out32: u64) -> u64 {
     let k = np_rx(2);
     np_bal_slot(k, a20);
     return np_sload(tok, k, out32);
 }
 
-fn np_t20_bal_wr(tok: u64, a20: u64, v32: u64) -> u64 {
+fn np_t20_bal_wr(tok: Tip20Addr, a20: u64, v32: u64) -> u64 {
     let k = np_rx(2);
     np_bal_slot(k, a20);
     return np_sstore(tok, k, v32);
 }
 
-fn np_t20_not_paused(tok: u64) -> u64 {
+fn np_t20_not_paused(tok: Tip20Addr) -> u64 {
     let r = np_t20_paused(tok);
     if r != NP_OK {
         return r;
@@ -2222,7 +2222,7 @@ fn np_t20_not_paused(tok: u64) -> u64 {
 }
 
 // claimRewards() -> uint256.
-fn np_t20_claim(tok: u64, sender20: u64) -> u64 {
+fn np_t20_claim(tok: Tip20Addr, sender20: u64) -> u64 {
     let r = np_t20_not_paused(tok);
     if r != NP_OK { return r; }
     r = ch_xfer_auth(tok, tok, sender20);
@@ -2291,7 +2291,7 @@ fn np_t20_claim(tok: u64, sender20: u64) -> u64 {
 }
 
 // setRewardRecipient(recipient).
-fn np_t20_set_rr(tok: u64, sender20: u64, rcpt20: u64) -> u64 {
+fn np_t20_set_rr(tok: Tip20Addr, sender20: u64, rcpt20: u64) -> u64 {
     np_out_len = 0;
     if gas_tempo >= Fork.T7 {
         return NP_OK;
@@ -2351,7 +2351,7 @@ fn np_t20_set_rr(tok: u64, sender20: u64, rcpt20: u64) -> u64 {
 }
 
 // distributeReward(amount).
-fn np_t20_distribute(tok: u64, sender20: u64, amount: u64) -> u64 {
+fn np_t20_distribute(tok: Tip20Addr, sender20: u64, amount: u64) -> u64 {
     np_out_len = 0;
     if gas_tempo >= Fork.T7 {
         return NP_OK;
@@ -2408,7 +2408,7 @@ fn np_t20_distribute(tok: u64, sender20: u64, amount: u64) -> u64 {
 }
 
 // optedInSupply() -> uint128.
-fn np_t20_view_opted(tok: u64) -> u64 {
+fn np_t20_view_opted(tok: Tip20Addr) -> u64 {
     let k = np_rx(1);
     let v = np_rx(8);
     np_slot(k, T20_OPTED);
@@ -2419,7 +2419,7 @@ fn np_t20_view_opted(tok: u64) -> u64 {
 }
 
 // userRewardInfo(account) -> (address, uint256, uint256).
-fn np_t20_view_uri(tok: u64, a20: u64) -> u64 {
+fn np_t20_view_uri(tok: Tip20Addr, a20: u64) -> u64 {
     let kb = np_rx(3);
     let b = np_rx(4);
     let r = np_t20_uri_rd(tok, a20, kb, b);
@@ -2433,7 +2433,7 @@ fn np_t20_view_uri(tok: u64, a20: u64) -> u64 {
 }
 
 // getPendingRewards(account) -> uint128.
-fn np_t20_view_pending(tok: u64, a20: u64) -> u64 {
+fn np_t20_view_pending(tok: Tip20Addr, a20: u64) -> u64 {
     let kb = np_rx(3);
     let b = np_rx(4);
     let r = np_t20_uri_rd(tok, a20, kb, b);
@@ -2502,7 +2502,7 @@ var np_t_qtu: u64;                        // QuoteTokenUpdate(address,address)
 // currency() == "USD" of tok into np_flag: the whole string read (every
 // chunk of a long one metered), then compared. Also the fee manager's and
 // the DEX's validate_usd_currency.
-@once fn np_t20_is_usd(tok: u64) -> u64 {
+@once fn np_t20_is_usd(tok: Tip20Addr) -> u64 {
     if np_ls == 0 {
         np_ls = nd_alloc(32 * 5);
     }
@@ -2514,7 +2514,7 @@ var np_t_qtu: u64;                        // QuoteTokenUpdate(address,address)
 }
 
 // An address event with two indexed addresses and no data.
-fn np_t20_ev_aa(tok: u64, topic: u64, a20: u64, b20: u64) -> u64 {
+fn np_t20_ev_aa(tok: Tip20Addr, topic: u64, a20: u64, b20: u64) -> u64 {
     let tp = np_ev;
     hd_copy(tp, topic, 32);
     hd_zero(tp + 32, 64);
@@ -2533,7 +2533,7 @@ fn np_t20_ev_aa(tok: u64, topic: u64, a20: u64, b20: u64) -> u64 {
     return 0;
 }
 
-fn np_t20_set_next_quote(tok: u64, caller20: u64, q20: u64) -> u64 {
+fn np_t20_set_next_quote(tok: Tip20Addr, caller20: u64, q20: u64) -> u64 {
     let z = np_rx(5);
     hd_zero(z, 32);
     let r = np_t20_role(tok, caller20, z);
@@ -2579,7 +2579,7 @@ fn np_t20_set_next_quote(tok: u64, caller20: u64, q20: u64) -> u64 {
     return 0;
 }
 
-fn np_t20_complete_quote(tok: u64, caller20: u64) -> u64 {
+fn np_t20_complete_quote(tok: Tip20Addr, caller20: u64) -> u64 {
     let z = np_rx(5);
     hd_zero(z, 32);
     let r = np_t20_role(tok, caller20, z);
@@ -2637,7 +2637,7 @@ fn np_t20_keccak(p: u64, n: u64, out32: u64) -> u64 {
 
 // domain_separator() into out32: name() (the whole string) hashed, then
 // the 5-word EIP-712 domain.
-@once fn np_t20_domain(tok: u64, out32: u64) -> u64 {
+@once fn np_t20_domain(tok: Tip20Addr, out32: u64) -> u64 {
     if np_sbuf == 0 {
         np_sbuf = nd_mmap(NP_OUTCAP);
     }
@@ -2661,7 +2661,7 @@ fn np_t20_keccak(p: u64, n: u64, out32: u64) -> u64 {
 }
 
 // permit(owner, spender, value, deadline, v, r, s).
-fn np_t20_permit(tok: u64, inp: u64) -> u64 {
+fn np_t20_permit(tok: Tip20Addr, inp: u64) -> u64 {
     let owner = np_arg_addr(inp, 0);
     let spender = np_arg_addr(inp, 1);
     let dl = np_rx(25);
@@ -2812,7 +2812,7 @@ fn np_logo_ok(p: u64, l: u64) -> u64 {
 }
 
 // setLogoURI(string): tf_sp / tf_sl hold the decoded argument.
-fn np_t20_set_logo(tok: u64, caller20: u64, p: u64, l: u64) -> u64 {
+fn np_t20_set_logo(tok: Tip20Addr, caller20: u64, p: u64, l: u64) -> u64 {
     let z = np_rx(5);
     hd_zero(z, 32);
     let r = np_t20_role(tok, caller20, z);
@@ -2837,7 +2837,7 @@ fn np_t20_set_logo(tok: u64, caller20: u64, p: u64, l: u64) -> u64 {
 
 // write_logo_uri after validate_logo_uri: store the string, emit
 // LogoURIUpdated(updater, newLogoURI).
-fn np_t20_write_logo(tok: u64, caller20: u64, p: u64, l: u64) -> u64 {
+fn np_t20_write_logo(tok: Tip20Addr, caller20: u64, p: u64, l: u64) -> u64 {
     let r = tf_store_str(tok, 5, p, l);
     if r != NP_OK { return r; }
     np_t_logo_once();
@@ -2869,7 +2869,7 @@ var np_t_bat: u64;                        // BurnAt(address,address,uint256)
     return 0;
 }
 
-fn np_t20_burn_at(tok: u64, sender20: u64, from20: u64, amount: u64) -> u64 {
+fn np_t20_burn_at(tok: Tip20Addr, sender20: u64, from20: u64, amount: u64) -> u64 {
     let r = np_t20_not_paused(tok);
     if r != NP_OK { return r; }
     np_t20_role_consts();

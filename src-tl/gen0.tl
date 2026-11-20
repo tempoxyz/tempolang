@@ -1071,7 +1071,7 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              pending packed writes, first error retained.
 //                              Requires packed mode and metered entries.
 //   fork_before CELL = F;      extern CELL is gas_tempo < Fork.F
-//   entry OP [metered [returns G]] [W = CELL];
+//   entry OP [metered [returns G]] [W = CELL] [arg P TYPE];
 //                              fn P_do_OP(x..): OP from the handler, an
 //                              address argument a pointer to its 20 bytes,
 //                              a bytes32 one to its 32, any other its value;
@@ -2831,13 +2831,31 @@ fn g0_entry(j: u64) -> u64 {
         // An unmetered entry does not reset/return the NP error channel.
         g0_nbad();
     }
-    if t + 2 < nd_end[j] {
+    // arg P TYPE (last): P_do_OP's parameter for P has type TYPE, a unit
+    // or sealed type the node declares (tl0c/units.tl), so a caller can
+    // pass only what TYPE's maker made.
+    let ne = nd_end[j];
+    let ap = NIL;
+    let at = 0;
+    if t + 5 <= ne && g0_nis(ne - 3, 17) {
+        ap = g0_nparam(o, ne - 2);
+        at = g0_ntag(ne - 1, T_IDENT);
+        ne = ne - 3;
+    }
+    if t + 2 < ne {
         w = g0_nparam(o, t + 2);
         g0_ntag(t + 3, T_ASSIGN);
         wc = g0_nstate(t + 4);
-        if t + 5 != nd_end[j] {
+        if t + 5 != ne {
             g0_nbad();
         }
+        if ap == w {
+            g0_nbad();
+        }
+    }
+    if ap != NIL && (pa_ty[op_p0[o] + ap] == 0 || pa_ty[op_p0[o] + ap] == 3) {
+        // a value (u64, u256), not an address's or bytes32's pointer
+        g0_nbad();
     }
     if rc != NIL && g0_rdv[rc] == 0 {
         // one var per ghost, however many entries return it
@@ -2858,12 +2876,18 @@ fn g0_entry(j: u64) -> u64 {
             }
             put('x');
             put_num(i);
-            g0_n(34);
-            if g0_lpar[o] == i + 1 {
-                // a list: its elements' pointer and count
-                g0_cf(15);
-                put_num(i);
+            if i == ap {
+                put(':');
+                put(' ');
+                g0_tok(at);
+            } else {
                 g0_n(34);
+                if g0_lpar[o] == i + 1 {
+                    // a list: its elements' pointer and count
+                    g0_cf(15);
+                    put_num(i);
+                    g0_n(34);
+                }
             }
             nx = nx + 1;
         }

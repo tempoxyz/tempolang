@@ -874,6 +874,8 @@ annotations is identical to the node built without them.
     unit Wei = Gas * GasPrice;   // a product unit: Gas * GasPrice is Wei
     sealed TxValid = tx_run;     // a token only tx_run can make
     sealed T;                    // a token only T's own file can make
+    unit AuthRole = np_auth_role; // a value only np_auth_role makes, never invalid
+    sealed Tip20Addr = np_is_tip20(a20); // a value predicate p proved of a name
 
 Each expression gets a unit (plain u64 for unannotated code and literals,
 which mix with every unit, so annotations can be added a signature at a
@@ -882,7 +884,14 @@ compared with B, 112 an argument of unit B for a parameter of A, 113 a
 return of B from a function of A, 114 a unit declared twice, 115 a plain
 u64 turned into a sealed type outside its validator, 116 a sealed value
 passed on before its 0 (invalid) case was ruled out (it must be a name X
-under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). A
+under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). A minted unit
+(`unit N = f;`) is 115 outside f and has no 116 (every value f returns is
+valid; arithmetic on it is plain). For a predicate-sealed type (`sealed N =
+p(x);`, p non-zero when x is valid) a plain argument must be a name X under
+`if p(X) {` (or `!= 0`, `== 1`) or after `if p(X) == 0 { ...; return ...;
+}` (also `if p(X) == 0 || p(Y) == 0 { ...; return ...; }`, proving both)
+with no assignment to X since, else 116; a parameter of type N passes on
+as its caller proved it. A
 parameter of a sealed type counts as checked on entry, since every call
 had to pass a checked name, so a callee passes it on without testing it
 again; an assignment to it drops that (ok_sealed_param,
@@ -913,6 +922,8 @@ each ok_X.tl the fixed one and must build):
 | a fee amount, price and token address passed in the wrong order | (class) | exec/abi.tl `AmountW`, `PriceW`, `Addr20` (addresses of words and 20-byte accounts) on handler.tl's fee paths (112) | reject_fee_args |
 | a units error in a checked function lost from check0's report | (class) | units run from sf_passes and report through sf_viol | reject_units_checked (tlc check0) |
 | under Genesis the 2D nonce gas was added before the intrinsic check, so a limit between the two was rejected instead of run unbounded | #676 | node/handler.tl: the nonce gas is a `NonceGas` that `Gas` cannot add (111); hd_intr_ok, the check, alone decides per fork whether it counts, and the total with it comes only from hd_intr_total, which takes the check's `IntrOk` (115, 116) | reject_intr_nonce_early, reject_intr_total_unchecked |
+| the TIP-403 registry asked with a directional role before T2, where the reference asks with AuthRole::Transfer | tempolang#674 | node/pc_sys.tl: `unit AuthRole = np_auth_role` (the fork-aware AuthRole::transfer_or); the registry's entry takes one (gen0 `node entry ... arg role AuthRole`, so the generated tlg_tip403_registry_do_is_authorized_as), so a raw NP_ROLE_* there is 115 | reject_auth_role |
+| a TIP-20 storage entry point run on an address nobody proved a TIP-20 (no TIP20Token::from_address first) | tempolang#675 | node/pc.tl: `sealed Tip20Addr = np_is_tip20(a20)`; np_tip20 and every np_t20_* take `tok: Tip20Addr`, so a caller passes a name only under its np_is_tip20 guard (116) | reject_t20_unchecked |
 
 Applied in the node: the follower (scripts/node-follow/build.sh) has 9
 types (4 sealed), 66 annotations and 449 checked sites (211 before
