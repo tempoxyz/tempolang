@@ -66,6 +66,7 @@
 2462 mutant r-binding-no-set
 1200 mutant r-whitelist-no-remove
 1200 mutant r-admin-exists-ne
+1200 mutant r-admin-exists-gt
 1200 mutant r-compound-next-id
 307 mutant n-no-key-check
 339 mutant n-expiry-lt

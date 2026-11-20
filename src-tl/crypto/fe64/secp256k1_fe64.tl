@@ -15,7 +15,7 @@ var fe64_v: [u64; 256];
 
 // d = a * b mod p (d may alias a or b).
 // ct-public: d a b
-fn ct_fe64_mul(d: u64, a: u64, b: u64) -> u64 {
+@total @pre(d <= 63 && a <= 63 && b <= 63) fn ct_fe64_mul(d: u64, a: u64, b: u64) -> u64 {
     let a0 = fe64_v[a * 4 + 0];
     let a1 = fe64_v[a * 4 + 1];
     let a2 = fe64_v[a * 4 + 2];
