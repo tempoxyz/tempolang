@@ -2282,7 +2282,54 @@ fn vg_st_in(p: u64, n: u64) -> u64 {
     vg_st_rxn = n;
     vg_st_have = 1;
     vg_st_t = sk_now_ms();
+    vg_st_pre();
     vg_st_try();
+    return 0;
+}
+
+// The stream's transactions our pool lacks go in as it arrives, and the
+// recovery workers get their jobs at once (propose.tl rcw_dispatch): the
+// rebuild waits for its parent meanwhile (~100 ms at load), and its
+// classification then takes the workers' senders instead of recovering
+// and decoding them on this thread. vg_st_try adds whatever is still
+// missing; adding early changes only when an entry enters the pool.
+fn vg_st_pre() -> u64 {
+    let b = vgb_blk(2, VG_ST_CAP);
+    let n = vg_st_rxn;
+    if n > VG_ST_CAP { rt_fatal(99); return 0; }   // vg_st_in keeps n <= VG_ST_CAP
+    if load8(b + 1) != 2 {
+        return 0;
+    }
+    let xn = load64(b + 118);
+    if xn > n || 126 + xn + 8 > n {
+        return 0;
+    }
+    let h = 126 + xn;
+    let k = load64(mem_sl(b, VG_ST_CAP, h, 8));
+    h = h + 8;
+    if k == 0 || k > PR_MAXTX {
+        return 0;
+    }
+    let i = 0;
+    let a = 0;
+    while i < k fuel PR_MAXTX {
+        if h > n || n - h < VG_ST_REC {
+            break;
+        }
+        let m = load64(mem_sl(b, VG_ST_CAP, h + 32, 8));
+        if m > n || h + VG_ST_REC + m > n {
+            break;
+        }
+        if m > 0 && mp_find(mem_sl(b, VG_ST_CAP, h, 32)) == MP_NONE && mp_add(mem_sl(b, VG_ST_CAP, h + VG_ST_REC, m), m) == 1 {
+            vg_n_st_add = wadd(vg_n_st_add, 1);
+            a = 1;
+        }
+        h = h + VG_ST_REC + m;
+        i = i + 1;
+    }
+    if a > 0 {
+        vgl_rcw_dispatch();
+    }
     return 0;
 }
 
