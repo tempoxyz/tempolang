@@ -817,23 +817,33 @@ fn rfr_stage(p: u64, n: u64) -> u64 {
     return rfr_main;
 }
 
-// In a front worker: the staged calls posted in order on its ring as it has
-// room, each answer copied back as the validator writes it, then the
+// A front worker's request as a session (tl0c/session.tl, docs/TYPESTATE.md):
+// its staged admissions (a Staged: their count, 0 for none) are replayed
+// on the ring exactly once, and only once checked non-zero (127): with no
+// admissions staging already answered, and a replay after rfr_shed clears
+// would read a previous request's entry (#644).
+session FrontReq {
+    -> Staged by rfr_staged;
+    Staged -> by rfr_answer;
+}
+
+// The admissions rfr_stage staged for this request (0: none).
+@total fn rfr_staged() -> Staged {
+    return rfr_ns;
+}
+
+// In a front worker: the s staged calls posted in order on its ring as it
+// has room, each answer copied back as the validator writes it, then the
 // request answered into rj (node/rpc.tl rpc_handle, answering).
-fn rfr_answer(p: u64, n: u64) -> u64 {
-    // No admissions: staging already answered (including fully shed calls).
-    // Replaying after rfr_shed clears would read a previous request's entry.
-    if rfr_ns == 0 {
-        return 0;
-    }
+fn rfr_answer(s: Staged, p: u64, n: u64) -> u64 {
     let h = rfr_hdr(rwp_ms);
     let base = rfr_post;
     let pi = 0;
     let ci = 0;
-    while ci < rfr_ns fuel 1000000000000 {
+    while ci < s fuel 1000000000000 {
         let moved = 0;
         let dn = load64(h + 64);
-        while pi < rfr_ns && rfr_post - load64(h + 64) < RFR_N fuel RFR_MAXB {
+        while pi < s && rfr_post - load64(h + 64) < RFR_N fuel RFR_MAXB {
             let e = rfr_ent(rwp_ms, rfr_post);
             let st = rfr_stg + pi * RFR_ES;
             mem_copy(e, st, 72);
@@ -871,7 +881,11 @@ fn rfr_answer(p: u64, n: u64) -> u64 {
 // node/rpc_http.tl rh_serve: the request body answered into rj.
 fn rfr_handle(p: u64, n: u64) -> u64 {
     if rwp_front == 1 && rwp_role == 1 {
-        return rfr_answer(p, n);
+        let s = rfr_staged();
+        if s == 0 {
+            return 0;
+        }
+        return rfr_answer(s, p, n);
     }
     return rpc_handle(p, n);
 }

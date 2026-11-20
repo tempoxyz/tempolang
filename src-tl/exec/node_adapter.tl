@@ -414,11 +414,16 @@ var na_cerr: u64;
     return na_write_back();
 }
 
-// pc.tl's committee precompile state (not checked yet): setCommitteeMembers
-// of epoch with the np 32-byte players at a + off.
-@trusted("node/pc.tl's np_init and np_committee_set: the np 32-byte keys at a + off of the header's extra data") fn na_np_committee(epoch: u64, a: u64, off: u64, np: u64) -> u64 {
+// The CurrentCommittee precompile's state: setCommitteeMembers of epoch
+// with the np 32-byte players at a + off, as the system (zero sender)
+// writes it, through the raw entry of gen0's module of
+// examples/precompiles/current_committee.tl (node/pc_lg_current_committee.tl:
+// unmetered, unwarmed stores, from T5 the stale tail cleared first).
+@trusted("node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender") fn na_np_committee(epoch: u64, a: u64, off: u64, np: u64) -> u64 {
     np_init();
-    return np_committee_set(epoch, a + off, np);
+    let z = np_tw(48);
+    hd_zero(z, 32);
+    return tlg_current_committee_do_set_committee_members(z, epoch, a + off, np);
 }
 
 // Loads addr (word) from the node state into state.tl unless already there.

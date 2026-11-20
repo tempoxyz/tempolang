@@ -267,6 +267,9 @@ What tl-ledger expresses beyond scalars, maps and linear arithmetic:
 - Guards: `guard g: cond before states;` must hold on every path that writes
   those states, discharged by the path's facts, including `!=` on opaque
   values. A path whose opaque facts contradict each other is dead.
+  `guard g: cond unless exempt before states;` holds where either run does:
+  a check a fork skips (account_keychain.tl's `tx_origin == sender unless
+  pre_t2`, as ensure_admin_caller checks the origin only from T2).
 - Bounds: 32 states, 12 parameters (u256, u128, u64, address, bytes32), 16
   key terms per operation; the prover works with up to 64 symbolic values and
   256 facts per path.
@@ -387,8 +390,8 @@ replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
 nonce module diverges on 502 of its 4,000 ops).
 
-The node links five (nonce, address_registry, storage_credits,
-tip20_core, tip403_registry). `src-tl/node/pc_lg_tip403_registry.tl`,
+The node links six (account_keychain, nonce, address_registry,
+storage_credits, tip20_core, tip403_registry). `src-tl/node/pc_lg_tip403_registry.tl`,
 the module of examples/precompiles/tip403_registry.tl, runs the
 TIP-403 registry's administration selectors (setPolicyAdmin,
 modifyPolicyWhitelist, modifyPolicyBlacklist: get_policy_data, the admin
@@ -456,7 +459,21 @@ account's padded address), creditMode and budgetOf views, setMode and
 setBudget over the packed TransientState word (mode limb 0, budget limb 1,
 pending refunds limb 3): one TLOAD and one TSTORE per call, the reference's
 gas. The EVM handler's SSTORE credit accounting still runs outside it
-(pc_chan.tl). `src-tl/node/pc_lg_nonce.tl`, gen0's module of
+(pc_chan.tl). `src-tl/node/pc_lg_account_keychain.tl`, the module of
+examples/precompiles/account_keychain.tl, runs AccountKeychain's revokeKey
+and burnKeyAuthorizationWitness (T5+) and hands every other selector to
+pc_kc.tl's np_kc_rest (`abi_group PA_KC else np_kc_rest`). The spec's
+admin check is ensure_admin_caller at every fork: a nonzero
+transaction_key reverts before T6, an access key passes only when active
+and is_admin before T14 (its row read whole, then is_admin cleared from
+T14), and tx_origin == sender holds from T2 (the guard's `unless pre_t2`).
+The key row is one packed word (sig_type, expiry, enforce_limits,
+is_revoked, is_admin, the rest a whole pad), retired_root a metered host
+input (np_kc_retired_root), and revokeKey re-reads the row after the
+check (`node fresh revoke_key key_expiry`), as the reference's
+load_active_key then keys[..].read() do. tests/node/pcvec/keychain_admin
+pins both selectors direct and through a contract at T1, T2, T5, T6, T13,
+T14 and T15 against tl-evm-ref. `src-tl/node/pc_lg_nonce.tl`, gen0's module of
 examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
 the committed file is not gen0's output for the program as it stands):
 its storage, entries, log and ABI come from the program's own `node`
@@ -467,7 +484,17 @@ expiring-nonce check and ring update, its witness the ring pointer read
 from storage; its extern pre_t11 selects the pre-T11 30 s window and
 300,000-entry ring), and pc.tl calls tlg_nonce_abi for the precompile's
 one ABI function, the getNonce view (get_nonce over metered SLOADs, its
-result the ghost cell nonce_out), every fork.
+result the ghost cell nonce_out), every fork. `src-tl/node/pc_lg_current_committee.tl`, gen0's module of
+examples/precompiles/current_committee.tl (prefix tlg_current_committee),
+is the whole CurrentCommittee precompile (0xc077e000..): node_adapter.tl's
+na_np_committee writes each block header's committee through the raw entry
+tlg_current_committee_do_set_committee_members (zero sender, the keys as a
+pointer and count), and pc.tl calls tlg_current_committee_abi for
+getCommitteeMembers (a scalar view of epoch and the ids list) and
+setCommitteeMembers (an ABI bytes32[] decoded with the reference's checks;
+a zero caller is unsupported, any other reverts Unauthorized). It replaced
+the hand-written pc_committee.tl; tests/node/pcvec/committee.txt checks it
+against the reference.
 
 Node declarations (`node KIND ...;` after the program, parse.tl
 node_decl; the checker, interpreter and prover skip them: they bind cells
@@ -515,7 +542,12 @@ where several cells share one packed word: an abi call reads it with one
 np_tload on first use, its writes change only their bytes, and one
 np_tstore writes it back when the op succeeds and changed it, as the
 reference's read-modify-write of a packed struct (a transient cell is abi
-only). `slot CELL = N field OFF WIDTH` packs a persistent scalar, map or
+only). `slot CELL = N transient` (N below 8) binds a scalar to its own
+transient word at slot N, as the reference's t_read and t_write of a
+scalar field: an abi call reads it with one np_tload on first use and
+writes it straight through with one np_tstore, its cache cleared at the
+call's end (account_keychain.tl's transaction_key and tx_origin;
+tests/gen0/tscalar.tl). `slot CELL = N field OFF WIDTH` packs a persistent scalar, map or
 map2 cell into bytes OFF..OFF+WIDTH of slot N's word (or its key's), with
 the other field cells at N (the same kind and key types, their fields
 apart; a field not ending the word is packed alone too): an abi call loads
@@ -530,8 +562,9 @@ P_err or the op's revert returned). A `view` or `read` of a packed cell
 loads its word for that call alone. An abi's returns may name map cells
 `CELL(P)` at parameter P beside ghosts, read after the op (unmetered, as
 the op has read them): a struct getter's fields, in order, such as the
-reference's PolicyData. Packed cells are not in a program with transient
-cells; tests/gen0/run.sh runs modules of them over a stub node (packed.tl,
+reference's PolicyData. Packed cells share a program with transient
+cells only when it has no metered entry (an abi call ends by flushing the
+transient word, then the packed one); tests/gen0/run.sh runs modules of them over a stub node (packed.tl,
 and packed_abi.tl behind a stub abi) and the declarations gen0 rejects.
 Every byte of a packed persistent word belongs to a cell or to a `pad N
 [word K] field OFF WIDTH whole|kept`, which says how the reference writes
@@ -575,7 +608,37 @@ whole word != 0) and a ghost published as a u64 (an abi's single return,
 np_ret64, or an entry's P_rd_) assigned straight from a numeric
 whole-word cell without `checked W`. gen0 exits 4 on a declaration it cannot
 read, a name that is not the program's, two cells at one slot, or a cell
-or extern left unbound.
+or extern left unbound. List cells: `slot CELL = N list` binds a bytes32
+cell to a Solidity Vec<bytes32> at slot N (length there, element i at
+keccak256(pad32(N)) + i); the program models the list by its id, and gen0
+accepts a list cell only where copying the elements refines assigning the
+id: its one write is the plain statement `CELL = P;` from an op's bytes32
+parameter P (the op's list parameter, used nowhere else), the cell is read
+nowhere (no op, invariant, key or event), node declarations name it only
+in its slot and views, and a program with lists has only plain word cells
+(no packed, transient, account-field or direct cells, nor fallible inputs).
+The module keeps P as a handle: P_lp and P_ln point at the elements, and
+the list cell's put copies them (P_lset): from T5 (tz_tempo) the stale
+tail past the new length is zeroed first when the old length word fits 8
+bytes, then the length and the elements are stored. On an abi, `arg P
+list` decodes P as an ABI bytes32[] (offset and length words within 8
+bytes, the length word and elements inside the calldata, else empty
+revert), checked before np_mut. `entry OP raw` is the system's write
+outside any transaction: fn P_do_OP(a, .., xP, nP) takes a list parameter
+as a pointer and count, stores with hd_ent and sx_sto_write only when the
+word changes (unmetered, never warming), and its op may read no persistent
+cell; a metered call that reached a list cell's write would answer
+np_uns(162) instead. `system N` on an abi with `caller` and `mut`
+answers a zero caller np_uns(N) after np_mut without running the op (the
+system's call is not modelled). `view CELL [u64] .. = SEL` (no op) returns
+scalar word cells, in order, each one metered np_sload (`u64`: a uint64,
+Panic(0x11) when the word does not fit), and at most one list cell as a
+bytes32[]: its length word metered, Panic(0x11) past u32, NP_OOG past 65536
+elements, then each element metered. tests/gen0/list.tl is a positive
+module and tests/gen0/bad_list_*.tl the rejected uses (a list read in an
+op or invariant, compared, assigned another cell or copied to a word, a
+list behind a plain abi argument or metered entry, system without mut, a
+raw entry whose op reads a cell).
 
 Past bugs gen0 rejects (tests/gen0, run by tests/gen0/run.sh: each bad_X.tl
 is the buggy shape and gen0 must exit 4 on it; the fixed shape is the
@@ -596,7 +659,8 @@ moves balances, supply and cap, its cells metered SLOADs and SSTOREs (a
 cell read once is kept until written, so repeated reads load it once and
 a self-transfer's credit loads it again, as the reference does). Before
 T8 (reward accrual) the hand-written path stays. Every other precompile
-path is still the hand-written `src-tl/node/pc_*.tl`, checked against the
+path but CurrentCommittee (pc_lg_current_committee.tl) is still the
+hand-written `src-tl/node/pc_*.tl`, checked against the
 reference only by the pcvec vectors, the oracle traces of its program and
 replay.
 
@@ -859,6 +923,23 @@ sealed), 131 annotations and 835 checked sites; both ELFs are byte for
 byte the ones built without the fee annotations. None of these sites is in
 a checked function yet ("0 in checked functions"): the node's files are
 `@legacy`, and the meter's checked share is 0.4%.
+
+#### Session types
+
+Multi-step type-state (`src-tl/tl0c/session.tl`, run inside the units
+pass, docs/TYPESTATE.md): `session Tx { -> Pending by tx_open; Pending ->
+Validated by tx_validate; Validated: tx_gas; ... }` declares a protocol's
+states and the only functions that move between them or read them. A
+state is a u64 to the code generator (the ELF is unchanged); a token of a
+state with a transition out is linear, followed through each function's
+paths and consumed exactly once. Errors 120 (a malformed session) to 127:
+121 a token made outside its transitions, 122 an undeclared operation,
+123 a token used after it was consumed, 124 one dropped, 125 one consumed
+on some paths only, 126 a use that consumes what it was lent, 127 a step
+taken before the previous step's result was checked non-zero. tests/session
+holds each rule's reject_X and the ok_X shapes (run from
+src-tl/tests/units.run). `tlc check0` ends with "sessions: ..." when the
+program declares one.
 
 #### Checks on by default
 
@@ -1217,20 +1298,13 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 36.7% of src-tl function lines.
+Ratchet: checked >= 38.2% of src-tl function lines.
 
 A gen0 module that gen0 regenerates byte for byte from the program its
 first line names counts as proven, inside the checked share, as the node
 scorecard counts it: its lines come from a program the checker proved, so
 moving a hand-written twin to one no longer lowers the share. Counting the
 six proven modules (6,184 lines) raised the share from 34.6% to 36.7%.
-
-The state engine API v0 (store/eng.tl with its simdisk/filedisk glue, the
-eng_dst DST and the eng_bench driver) adds about 2,300 legacy lines with no
-checked code lost, lowering the ratchet from 34.9% to 34.6%. v0 is a thin,
-interim layer over kv.tl and trie_db.tl (themselves `@legacy;`) that the
-disk engine of docs/STORAGE.md replaces behind the same API; that
-replacement is the place to win the share back.
 
 The loadgen and witness-state work added legacy lines without losing checked
 code, temporarily lowering the ratchet to 34.8%. Proving the existing fe64
@@ -1246,12 +1320,20 @@ and two trusted functions become checked) adds to the checked share. Checking
 crypto/secp256k1_sign.tl by default (its 321 legacy lines become checked)
 adds to it too.
 
+Generating the CurrentCommittee precompile replaces the hand-written
+pc_committee.tl with the proven module pc_lg_current_committee.tl (gen0's
+list bindings in gen0.tl stay `@legacy;`). The same change marks @total six
+more compiler functions that inference already proves (`tlc infer0` state I:
+every callee checked and every trap site proven): lex, u_parse, i_mul,
+p_gcd, p_tighten and p_set_aside (410 lines). The share rises from 37.90%
+to 38.21%, and the ratchet from 37.8% to 38.2%.
+
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 104,767 | 35.0% |
-| `@trusted` | 8,898 | 3.0% |
-| legacy, unchecked (`@legacy;` files) | 185,339 | 62.0% |
-| total | 299,004 | |
+| checked (by default or `@total`) | 116,482 | 38.2% |
+| `@trusted` | 9,099 | 3.0% |
+| legacy, unchecked (`@legacy;` files) | 179,268 | 58.8% |
+| total | 304,849 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -1823,7 +1905,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/node_adapter.tl` | `na_bh_put` | node/iface.tl's if_bh_put: block n's 32-byte hash at h32 into the ring |
 | `src-tl/exec/node_adapter.tl` | `na_bh_get` | node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32 |
 | `src-tl/exec/node_adapter.tl` | `na_extra` | if_extra..+if_extra_len is the extra-data field of the header import.tl decoded (both set together, before exec_block_end); halts unless l is that length and a non-empty field has a pointer |
-| `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and np_committee_set: the np 32-byte keys at a + off of the header's extra data |
+| `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and the generated committee entry: the np 32-byte keys at a + off of the header's extra data, a zeroed np_tw word as the sender |
 | `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_off` | pax_off is 0, pax_init's fk_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_bn` | pax_bn is 0 or pax_init's fk_alloc(8 * 65536) (its only assignment); halts on 0 |
@@ -2295,14 +2377,15 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
 | `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_chan.tl` | `ch_bw` | word k of ch_b, its init: arena_alloc(1024); k <= 31; before the init ch_b is 0 and the word is below 64 KiB, so a use faults |
-| `src-tl/node/pc_committee.tl` | `cc_w` | word k of cc_b, its init: nd_alloc(32 * 8); k <= 7; before the init cc_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_dex.tl` | `dx_alloc` | bump allocation inside dx_heap; halts (exit 93) past DX_HEAP |
 | `src-tl/node/pc_fee.tl` | `fe_bw` | word k of fe_b, its init: nd_alloc(1024); k <= 28; before the init fe_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_guard.tl` | `gd_bw` | word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_kc.tl` | `kc_w` | word k of kc_b, kc_init: nd_alloc(32 * 24); k <= 23; before the init kc_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_kc.tl` | `kc_sw` | word k of kc_s, allocated here on first use (nd_alloc(32 * 16)); k <= 15 |
 | `src-tl/node/pc_kc.tl` | `kc_rw` | word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19 |
+| `src-tl/node/pc_lg_account_keychain.tl` | `tlg_account_keychain_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_address_registry.tl` | `tlg_address_registry_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_current_committee.tl` | `tlg_current_committee_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_dex_price_kernel.tl` | `tlg_dex_price_kernel_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_nonce.tl` | `tlg_nonce_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
@@ -2324,6 +2407,27 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_trf_result` | node/rpc_trace.tl's trf_result (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_trp_run` | node/rpc_trace.tl's trp_run (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_trq_parse` | node/rpc_trace.tl's trq_parse (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_trl_parse` | node/rpc_trace_struct.tl's trl_parse (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rpt_types_parse` | node/rpc_trace_parity.tl's rpt_types_parse (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_ro_parse_state` | node/rpc_override.tl's ro_parse_state (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_ro_parse_block` | node/rpc_override.tl's ro_parse_block (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rh_goto` | node/rpc.tl's rh_goto (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_init` | node/rpc_call.tl's rc_init (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_parse` | node/rpc_call.tl's rc_parse (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_prepare` | node/rpc_call.tl's rc_prepare (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_exec` | node/rpc_call.tl's rc_exec (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_fail_invalid` | node/rpc_call.tl's rc_fail_invalid (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_set_env` | node/rpc_call.tl's rc_set_env (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_open` | node/rpc_call.tl's rc_open (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_close` | node/rpc_call.tl's rc_close (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_lit` | node/rpc_call.tl's rc_m_lit (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_dec` | node/rpc_call.tl's rc_m_dec (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_bytes` | node/rpc_call.tl's rc_m_bytes (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_fail_msg` | node/rpc_call.tl's rc_fail_msg (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trc_emsg_inv` | node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0 |
 | `src-tl/node/spv.tl` | `spv_exit_group` | exit_group (231): no memory argument, does not return |
 | `src-tl/node/spv.tl` | `spvl_spv_env` | node/val_rpc.tl's spv_env (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_cg` | node/val_rpc.tl's spv_cg (@legacy, not checked yet) |
@@ -2485,6 +2589,58 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
 | `src-tl/spf/rt_core.tl` | `rt_mmap` | n fresh zeroed bytes from the bump arena; arena_alloc halts when the arena is full |
+| `src-tl/store/eng.tl` | `eng_alloc` | arena_alloc halts when the arena is full |
+| `src-tl/store/eng.tl` | `eng_sub` | off + k <= n, checked: the k bytes at base + off lie inside base's n; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_cpo` | doff + n <= dn and soff + n <= sn, checked (the checker does not relate an offset and a length); halts otherwise |
+| `src-tl/store/eng.tl` | `eng_ae` | eng_accts is 0 or eng_init's ENG_ACAP entries of ENG_AE bytes; halts on 0 or i >= ENG_ACAP |
+| `src-tl/store/eng.tl` | `eng_se` | eng_slots is 0 or eng_init's ENG_SCAP entries of ENG_SE bytes; halts on 0 or i >= ENG_SCAP |
+| `src-tl/store/eng.tl` | `eng_ce` | eng_codes is 0 or eng_init's ENG_CCAP entries of ENG_CE bytes; halts on 0 or i >= ENG_CCAP |
+| `src-tl/store/eng.tl` | `eng_htp` | eng_ht is 0 or eng_init's ENG_HCAP-word block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_ovp` | eng_ov is 0 or eng_init's ENG_ACAP-word block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_sovp` | eng_sov is 0 or eng_init's ENG_SCAP-word block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_cbufp` | eng_cbuf is 0 or eng_init's ENG_CBUF-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_mbufp` | eng_mbuf is 0 or eng_init's ENG_MMAX + 8-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_bufp` | eng_buf is 0 or eng_init's ENG_BUFN-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_hdrp` | eng_hdr is 0 or eng_init's 512-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_prootp` | eng_proot is 0 or eng_init's 32-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_erootp` | eng_eroot is 0 or eng_init's 32-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_zerop` | eng_zero is 0 or eng_init's 64-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_mkeyp` | eng_mkey is 0 or eng_init's 32-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_hkp` | eng_hk is 0 or eng_init's 64-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_keyp` | eng_key is 0 or eng_init's 128-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_itkp` | eng_it_key is 0 or eng_init's 64-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_aikp` | eng_ai_key is 0 or eng_accounts_iter's 64-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_td_init` | trie_db.tl's td_init (@legacy): allocates its own blocks once |
+| `src-tl/store/eng.tl` | `eng_td_begin` | trie_db.tl's td_begin (@legacy): clears its staged node lists |
+| `src-tl/store/eng.tl` | `eng_td_stage` | trie_db.tl's td_stage (@legacy): stages its node lists into kv's batch |
+| `src-tl/store/eng.tl` | `eng_td_sort` | td_sort (@legacy) sorts the n entry pointers at ov[0..8n) in place, keeping the last of equal keys; returns their new count, at most n |
+| `src-tl/store/eng.tl` | `eng_td_root` | td_trie_root (@legacy) reads the n entry pointers at ov (eng_ae or eng_se entries: key 32, vlen at +32, value address at +40), pre's 32 bytes when pre is not 0, and writes out32's 32 |
+| `src-tl/store/eng.tl` | `eng_td_wipe` | td_wipe (@legacy) reads hk32's 32 bytes and stages deletes |
+| `src-tl/store/eng.tl` | `eng_keccak` | st_keccak256 (@legacy mpt.tl) reads src's n bytes and writes dst's 32 |
+| `src-tl/store/eng.tl` | `eng_wrap` | mpt_wrap (@legacy mpt.tl) reads p's pl bytes and writes rlp_hlen(pl) + pl bytes at out, checked against ENG_ENCN; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_mix` | kv_mix (@legacy kv.tl): a pure 64-bit mix |
+| `src-tl/store/eng.tl` | `eng_kv_get` | kv_getk (@legacy) reads key's klen bytes and copies the value, at most KV_VMAX bytes (kv_rec's limit), to dst |
+| `src-tl/store/eng.tl` | `eng_kv_put` | kv_putk (@legacy) copies key's klen and val's vlen bytes into kv's batch (kv_rec exits past KV_KMAX or KV_VMAX) |
+| `src-tl/store/eng.tl` | `eng_kv_puto` | kv_putk (@legacy) of the n value bytes at v + voff, inside v[0..vn): voff + n <= vn, checked; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_kv_del` | kv_delk (@legacy) copies key's klen bytes into kv's batch |
+| `src-tl/store/eng.tl` | `eng_kv_seek` | kv_seekk (@legacy) reads key's klen bytes |
+| `src-tl/store/eng.tl` | `eng_kv_next` | kv_next (@legacy): moves kv's cursor |
+| `src-tl/store/eng.tl` | `eng_kv_ckey` | kv_cur_key (@legacy) writes the cursor's key, kv_cur_klen() bytes, checked against KV_KMAX; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_kv_cval` | kv_cur_val (@legacy) writes the cursor's value, kv_vlen(kv_cur_ent()) bytes, checked against cap; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_kv_commit` | kv_commit (@legacy): writes kv's batch |
+| `src-tl/store/eng.tl` | `eng_kv_ckpt` | kv_checkpoint (@legacy) |
+| `src-tl/store/eng.tl` | `eng_kv_open1` | kv_open (@legacy): recovery over the attached disk |
+| `src-tl/store/eng.tl` | `eng_kv_config` | kv_config and kv_tune (@legacy): kv's geometry, once per process |
+| `src-tl/store/eng.tl` | `eng_sd_read` | sd_read (@legacy disk) writes dst's n bytes |
+| `src-tl/store/eng.tl` | `eng_sd_write` | sd_write and sd_fsync (@legacy disk): reads src's n bytes |
+| `src-tl/store/eng.tl` | `eng_set_cc` | cc is 0 or a caller's 32-byte code hash (eng_put_account's contract) |
+| `src-tl/store/eng.tl` | `eng_bulk_cc` | cc is 0 or a caller's 32-byte code hash (eng_bulk_account's contract) |
+| `src-tl/store/eng_file.tl` | `eng_dev_path` | reads the caller's NUL-terminated path, at most 4095 bytes, into filedisk's 4096-byte sd_path |
+| `src-tl/store/eng_file.tl` | `eng_file_attach` | filedisk.tl's sd_attach (@legacy): maps the file at size bytes |
+| `src-tl/store/eng_file.tl` | `eng_file_init` | filedisk.tl's sd_init (@legacy): truncates the open file to a fresh, zeroed size bytes |
+| `src-tl/store/eng_file.tl` | `eng_dev_open` | raw syscalls: open, flock(LOCK_EX   LOCK_NB), close and fstat into its own 256-byte eng_fst; the file's size from st_size at +48 |
+| `src-tl/store/eng_file.tl` | `eng_dev_close` | raw syscall: close of filedisk's open fd |
+| `src-tl/store/eng_sim.tl` | `eng_sim_init` | simdisk.tl's sd_init (@legacy): a fresh in-memory disk of size bytes |
 | `src-tl/store/state.tl` | `st_mapat` | mmap(2) of n read-write private anonymous MAP_NORESERVE bytes at a with MAP_FIXED_NOREPLACE (never over an existing mapping; one the kernel placed elsewhere is unmapped), else the mmap builtin, which halts when the mapping fails: maps at least n bytes |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_read_all` | raw read(2) loop of n bytes into a caller buffer at p |

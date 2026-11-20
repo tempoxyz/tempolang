@@ -28,6 +28,12 @@ code is tested against it.
   transaction that skipped tx_run's checks one. Zero-cost (the ELF is
   unchanged); so far applied to tx application and gas signatures in
   exec/, not to the rest of the node (docs/ARCHITECTURE.md).
+- **Session types in tl0** (src-tl/tl0c/session.tl, on by default):
+  `session Tx { Pending -> Validated by tx_validate; ... }` declares a
+  protocol's states and transitions; a token of a state is consumed exactly
+  once on every path, so a skipped, repeated or forgotten step or an
+  undeclared operation is a compile error (120-126). Zero-cost like units
+  (docs/TYPESTATE.md); being applied to the node's protocols.
 - **Checks on by default (in progress)**: tl0c checks every function as
   `@total` (trap sites proven unreachable) unless it is `@trusted("reason")`
   or its file still carries the transitional `@legacy;` marker. Today 34.9%

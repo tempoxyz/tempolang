@@ -1,0 +1,113 @@
+# Session types (typestate) in tl0
+
+A protocol (a transaction's lifecycle, a request and its response, a block
+being built) is declared once as states and the functions that move
+between them; tl0c (src-tl/tl0c/session.tl, run with tl0c/units.tl in
+build0 and check0) then rejects any program that takes an undeclared step,
+takes a step twice, or forgets one. It is zero-cost: a state is a u64 to
+the code generator, so a build with sessions is byte-identical to the same
+program with every state written as u64 (tests/session/ok_*.tl were
+checked that way, and the validator and follower build byte-identical
+with the compiler that has it).
+
+## Declaring a protocol
+
+    session Tx {
+        -> Pending by tx_open;              a start: tx_open makes a Pending
+        Pending -> Validated by tx_validate;
+        Validated -> Executed by tx_exec;
+        Executed -> Committed by tx_commit;
+        Pending -> by tx_drop;              an end: tx_drop takes a Pending
+        Validated: tx_gas;                  a use: tx_gas reads a Validated
+    }
+
+Each state is a type whose value is a token: a handle (a slot, an index) or
+a flag, with 0 meaning a step failed. The signatures must match the lines:
+a transition from A takes an A, one to B returns a B, a use of A takes an
+A. A function that takes a state but is neither a transition from it nor
+a use of it does not compile (122), so the declaration is the complete
+list of what may be done in each state. "session" and "by" are plain
+words outside a session item.
+
+## The rules
+
+A state with a transition out of it is linear. Its tokens are followed
+through each function's paths (ifs, else-if chains, loops with break and
+continue, early returns):
+
+| error | what it rejects |
+|---|---|
+| 120 | a malformed session line, or one that names no function |
+| 121 | a token made outside its transitions (a plain u64 becomes a B only in a function declared `-> B by f`; the literal 0 is any state, since it holds nothing) |
+| 122 | an undeclared operation: a function taking a state it neither leaves nor uses, a transition whose signature does not match, a global of a state type, or a live token passed, stored or returned as a plain u64 |
+| 123 | a token used after a transition consumed it (or after it was moved) |
+| 124 | a token dropped: live at a return, break, continue or its block's end; a transition's result never bound (used as an operand, compared, discarded); a live token overwritten or shadowed |
+| 125 | a token consumed on some paths only: an if's branches disagree, or a loop body consumes a token from outside the loop |
+| 126 | a use consumes what it was lent: a function declared `A: f` passes its A on to a transition, returns it or overwrites it |
+| 127 | a token passed to a transition or a use before it is checked non-zero: the 0 of a failed step cannot be advanced (a function's own token parameters were checked by its caller) |
+
+The type rules of units and sealed types (110-116) apply too: a Pending
+goes only where a Pending is expected (112 for tx_exec(pending)). A token
+known to be 0 (inside `if x == 0 { }`, or after `if x != 0 { ...; return; }`)
+holds nothing and may be dropped, and each step's result is checked
+before the next step takes it (127), which is how failed steps are
+handled:
+
+    let ok = tx_validate(p);
+    if ok == 0 {
+        return 2;          ok is 0 here: nothing to end
+    }
+    let e = tx_exec(ok);   ok is consumed; using it again is 123
+
+A call that never returns (`exit`, or a function whose body starts with
+it, such as rt.tl's rt_fatal) ends its path as a return does: a live token
+there is not dropped.
+
+A transition owns its source parameter: it may return it as the target
+(`return p;` in tx_validate), hand it to another transition, or end it by
+returning. A final state (no transition out) is a plain sealed value:
+copied and dropped freely. Request/response pairing is a two-state
+session: `-> Sent by send; Sent -> by on_response; Sent -> by on_timeout;`
+makes every sent request end exactly once, by a response or a timeout.
+
+Tokens cannot live in globals or arrays as states (122). A protocol that
+parks a token (a queue, a pending-request table) declares the parking as
+transitions: `Pending -> by queue_push; -> Pending by queue_pop;`.
+
+## From Hydro
+
+Hydro (github.com/hydro-project/hydro) types distributed dataflow by where
+a value lives (Process, Cluster, External locations), by stream
+guarantees (Bounded/Unbounded, TotalOrder/NoOrder, ExactlyOnce/AtLeastOnce
+retries) and by tick/atomic batching. What tl0 takes from it:
+
+- **Exactly-once as linearity.** Hydro's ExactlyOnce stream marker is a
+  token here: a Sent request or a Pending transaction is consumed exactly
+  once on every path (123/124/125), checked per function rather than per
+  dataflow edge.
+- **Locations as states.** Data from a peer is a location-tagged value in
+  Hydro; in tl0 it is a state that only a check moves into the consensus
+  side (`-> Received by p2p_read; Received -> Checked by verify;`), the
+  multi-state form of the sealed BodyOk and CertOk types, so peer bytes
+  cannot reach consensus state without the check.
+- **Not adopted (yet):** ordering markers on node queues (NoOrder vs
+  TotalOrder) and tick/atomic; tl0 has no stream type to carry them. The
+  queues that need them (the mempool, the resolver's request table) are
+  recorded as candidates once their protocols are declared as sessions.
+
+## Applied
+
+Each node protocol becomes a session in its own pull request, with the
+past bug it would have prevented as a reject test (tests/bugrev, rows in
+docs/BUGS.md): the tx lifecycle (exec/tx.tl, node/handler.tl), block
+building (node/propose.tl), consensus phases (src-tl/consensus), the p2p
+handshake and request/response flows (src-tl/net: rlpx, resolver) and
+storage handles (store/).
+
+| session | where | states and steps | bug it keeps out |
+|---|---|---|---|
+| FrontReq | node/rpc_workers.tl | `-> Staged by rfr_staged; Staged -> by rfr_answer;` a front worker's staged admissions are replayed once, only when there are some | #644 (bugrev/rfr_unstaged: 127) |
+
+Not a session: #629 (a vpx worker read the build generation after the
+fork instead of before) is an order between a read and fork(2); a token
+does not stop the worker from reading the mailbox again itself.
