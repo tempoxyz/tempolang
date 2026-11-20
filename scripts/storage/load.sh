@@ -69,9 +69,13 @@ awk 'f; /^ARGV$/ { f = 1 }' "$out/argv.raw" > "$out/argv"; [ -s "$out/argv" ] ||
 spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
 set --; while IFS= read -r a || [ -n "$a" ]; do set -- "$@" "$a"; done < "$out/argv"
 SB_DIR=$dd sb_start "$log" "$bin" "$@"
-# tempolang's validator forks workers that keep its ports: stop every process
-# whose argv names the copy
-reap() { pkill -f -- "$dd" 2> /dev/null || :; sleep 1; pkill -9 -f -- "$dd" 2> /dev/null || :; }
+# tempolang's validator (and the workers it forks) runs as sx_validator_full
+# with the lone devnet's key directory in its argv, not the datadir: stop every
+# process naming either
+reap() {
+  for _p in "$dd" "$nd/127.0.0.1:8000"; do pkill -f -- "$_p" 2> /dev/null || :; done; sleep 1
+  for _p in "$dd" "$nd/127.0.0.1:8000"; do pkill -9 -f -- "$_p" 2> /dev/null || :; done
+}
 stopped=0; trap '[ $stopped = 1 ] || sb_stop; reap; rm -rf "$dd"' EXIT
 ok=0; end=$(( $(sb_now_ms) + READY_TIMEOUT * 1000 ))
 while kill -0 "$SB_PID" 2> /dev/null && [ "$(sb_now_ms)" -lt $end ]; do
