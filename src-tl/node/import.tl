@@ -6180,6 +6180,7 @@ const CR_SZ = 8388608;        // per process: 524,284 events
 const CR_TBSZ = 8 * 5760;     // cr_tb
 const CR_HDR = 64;            // slot header: event count
 const CR_EVN = 524284;        // (CR_SZ - CR_HDR) / 16 events a slot
+const CR_MAPSZ = 536870912;    // CR_SLOTS * CR_SZ
 const CR_WORK = 31;           // kinds 1-31: work
 const CR_SPIN = 40;           // waits: arg is the slot waited on
 const CR_SLEEP = 41;
@@ -6240,7 +6241,7 @@ fn cr_init(on: u64) -> u64 {
         return 0;
     }
     // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, before any fork
-    cr_map = nd_mmap_shared(CR_SLOTS * CR_SZ);
+    cr_map = nd_mmap_shared(CR_MAPSZ);
     cr_me = 1;
     cr_cur = 0;
     cr_on = 1;
@@ -6283,7 +6284,7 @@ fn cr_self(s: u64) -> u64 {
     if cr_map == 0 || s >= CR_SLOTS {
         exit(70);
     }
-    return mem_sl(cr_map, CR_SLOTS * CR_SZ, s * CR_SZ, CR_SZ);
+    return mem_sl(cr_map, CR_MAPSZ, s * CR_SZ, CR_SZ);
 }
 
 fn cr_put(kind: u64, arg: u64) -> u64 {
