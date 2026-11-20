@@ -8357,6 +8357,62 @@ as the source file it was made from. A one-line file a build writes
 | spec_only | tl-ledger programs under examples/ with no gen0 module in a build |
 | spec_only_twins | spec-only programs whose reference crate (crates/precompiles/src/<name>/, from the leading comment) a hand-written node file also cites |
 
+### Storage scorecard
+
+The storage axes of the node, measured on a box (not in CI: they need a
+dataset, root and minutes to hours), for Rust tempo (reth), zempo and
+tempolang side by side. One command per axis, each printing one JSON object
+per metric with the run line of scripts/run-id.sh; scripts/storage/run.sh
+runs a set of axes for every implementation on one host, interleaved, and
+scripts/storage/rows.sh turns its results into the `storage` lines of
+docs/scorecard.txt, which `scripts/scorecard.sh --storage` prints as
+tables and `--check` validates (format only: nothing ratchets yet).
+
+    sudo SD=/data/storage scripts/storage/setup.sh bin          # tempo-reth, tempo-xtask, tempo-zempo (ZEMPO_SRC), tl builds
+    sudo SD=/data/storage scripts/storage/setup.sh bloat1g      # 1 GiB state-bloat dataset
+    sudo SD=/data/storage K=2000 scripts/storage/setup.sh mainnet  # newest tempo snapshot + K blocks after it
+    sudo SD=/data/storage ROUNDS=3 scripts/storage/run.sh bloat1g "import disk startup cold" reth zempo tempolang
+    sudo SD=/data/storage scripts/storage/import.sh reth bloat1g   # one axis, one impl
+
+| axis (script) | metrics | how |
+|---|---|---|
+| disk (disk.sh) | datadir_bytes, datadir_apparent_bytes, bytes_per_slot, bytes_per_account (mainnet), state_bytes (reth) | du of the datadir the import left (tempolang's current path: snap.bin), over the dataset's slots and accounts (the same denominators for every impl); reth's state tables alone from tempo db stats, since its datadir also holds history |
+| rss (startup.sh) | peak_rss_bytes, steady_rss_bytes, cgroup_peak_bytes | the process tree's VmRSS sampled every 0.2 s from start; steady = median of 1 s samples over STEADY_S (60) after ready |
+| cold (cold.sh) | every metric of import, startup and replay with cold=1, mem_cap | drop_caches, then the axis in a cgroup with memory.max below the state (default half the dump, or half reth's state tables for mainnet) and no swap; an in-memory impl shows oom=1 ok=0 |
+| startup (startup.sh) | ready_s, read_bytes | node start on the datadir to the first eth_blockNumber answer (reth/zempo as followers of an absent upstream, no peers); tempolang's current path: snap.bin load plus one block to the H line's RPC |
+| import (import.sh) | wall_s, cpu_s, entries_per_s, peak_rss_bytes, ok, oom | init (unmeasured), then init-from-binary-dump of the dataset's TEMPOSB dump |
+| replay (replay.sh) | blocks_per_s, mgas_per_s, wall_s, peak_rss_bytes | the K mainnet blocks after the snapshot block from local files: reth/zempo tempo import of blocks.rlp into a copy of the datadir, tempolang node_follow over snap.bin (its own summary) |
+| commit (commit.sh) | root_ms_avg/p50, commit_ms_avg/max, block_ms_avg, load_entries_per_s, bytes_per_slot, reopen_ms | tests/store/root_bench.sh (trie_db over kv over filedisk) at a state size, under dataset rb<slots>: tempolang's engine only; reth's and zempo's per-block cost is the replay axis |
+| writeamp (import.sh, replay.sh) | device_write_bytes, proc_write_bytes, write_amp (over the dump's bytes), write_amp_datadir (over the datadir left), replay_bytes_per_mgas | /proc/diskstats delta of the datadir's device after sync, and the process tree's /proc/<pid>/io write_bytes; on a shared host the device delta counts other writers |
+
+A `storage` line is `storage <axis.metric> <impl> <dataset> <value> <unit> <group> <cold> <mem_cap>`,
+the median over the group's rounds (each JSON line also records cache, cold
+or warm, and ram_mib, the impl's own pool when it has one; an impl label
+such as tempolang@eng-ram4096 carries the pool into the line); `-` when no round measured it, and
+`supported 0` when an implementation cannot run the axis on that dataset
+(zempo's node follows only the built-in chains, so no startup on a bloat
+genesis; tempolang has no init-from-binary-dump until scripts/harness/tempo).
+A group is one run.sh invocation on one host (`<dataset>-<utc>-<host>`); its
+JSON lines stay under $SD/results. A storage claim of a pull request gets a
+matched pair: `TL_FRONT_BEFORE=... TL_FRONT_AFTER=... scripts/storage/run.sh <dataset> <axes> tempolang@before tempolang@after`
+(TL_FOLLOW_<LABEL> for the current path), both rows in docs/scorecard.txt and
+the claim in Results with the group as its run. Datasets: bloat<N> is tempo-xtask
+generate-localnet (two validators, seed 42) plus generate-state-bloat --size
+N MiB over tokens 0..3, as zempo's tools/e2e/run.sh makes it; mainnet is
+tempo's newest snapshot (scripts/node-replay/tempo-snap.sh) as a reth datadir,
+its tempolang snap.bin and zempo legacy-import of it. 100 GiB is a box-size and
+cost decision: ask before running it.
+
+The disk engine's targets (docs/STORAGE.md section 2) map onto these rows:
+disk bytes per slot and per account onto disk.bytes_per_slot and
+disk.bytes_per_account, compared at matched dump sizes (reth's 25 GB and
+zempo's 41.9 GB are the 10 GiB dump's datadirs, 152 and 256 B/slot; zempo's
+100 GiB datadir is 420.7 GB); RAM onto rss.* and import.peak_rss_bytes, and
+the budget onto the cold rows (mem_cap); import onto import.entries_per_s and
+writeamp.write_amp_datadir (the "written / final size" target); commit and
+root onto commit.* (random writes) and replay.* (mainnet blocks); startup
+from the datadir onto startup.ready_s.
+
 ### Build lists and the test runner
 
 A tl program is the concatenation of its files (each followed by a newline
