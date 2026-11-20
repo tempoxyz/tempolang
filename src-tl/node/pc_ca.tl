@@ -412,7 +412,7 @@ fn ca_derive(inp: u64, n: u64) -> u64 {
 }
 
 fn ca_get(inp: u64, n: u64) -> u64 {
-    if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+    if np_need(n, 1) == 0 {
         return np_rev_empty();
     }
     let r = ca_acct(np_arg_addr(inp, 0));
@@ -918,7 +918,7 @@ fn ca_shim(account20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0x150b7a02 {
-        if np_need(n, 4) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_bytes(inp, n, 3) == 0 {
+        if np_need(n, 4) == 0 || np_arg_bytes(inp, n, 3) == 0 {
             return np_rev_empty();
         }
         let npo3 = np_o();

@@ -423,7 +423,7 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     if sel == 0x21175b4a {
-        if np_need(n, 1) == 0 || np_arg_enum_ok(inp, 0, 3) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_storage_credits_nw() + 128;
@@ -450,7 +450,7 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0xffe295c3 {
-        if np_need(n, 1) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_storage_credits_nw() + 128;
@@ -477,7 +477,7 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0x70a08231 {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_storage_credits_nw() + 128;
@@ -493,7 +493,7 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_ret64(load64(a + 32));
     }
     if sel == 0x13668995 {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_storage_credits_nw() + 128;
@@ -509,7 +509,7 @@ fn tlg_storage_credits_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_ret64(load64(a + 32));
     }
     if sel == 0x7865e71f {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_storage_credits_nw() + 128;

@@ -106,20 +106,6 @@ fn ch_keccak(p: u64, n: u64, out32: u64) -> u64 {
 @total fn ch_token(inp: u64) -> u64 { return np_arg_addr(inp, 3); }
 @total fn ch_signer(inp: u64) -> u64 { return np_arg_addr(inp, 5); }
 
-// ABI checks of the descriptor's address words.
-@total fn ch_desc_ok(inp: u64) -> u64 {
-    return np_arg_addr_ok(inp, 0) && np_arg_addr_ok(inp, 1) && np_arg_addr_ok(inp, 2) && np_arg_addr_ok(inp, 3) && np_arg_addr_ok(inp, 5);
-}
-
-// A uint96 argument word: upper 20 bytes zero (from T11; before it the
-// word was truncated by ch_canon).
-@total fn ch_u96_ok(inp: u64, i: u64) -> u64 {
-    if gas_tempo < Fork.T11 {
-        return 1;
-    }
-    return hd_iszero(np_arg(inp, i), 20);
-}
-
 // Before T11 alloy decodes without validation: an address keeps its low 20
 // bytes and a uint96 its low 12, and Rust re-encodes them clean into the
 // channel-id preimage, the digest, events, storage and echoed descriptors.
@@ -1203,13 +1189,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         if sel == 0xdc48471e { na = 8; }
         if sel == 0x97fb5104 { na = 9; }
         if sel == 0x73b57f74 { na = 10; }
-        if np_need(n, na) == 0 || ch_desc_ok(inp) == 0 {
-            return np_rev_empty();
-        }
-        if na >= 8 && ch_u96_ok(inp, 7) == 0 {
-            return np_rev_empty();
-        }
-        if sel == 0x73b57f74 && ch_u96_ok(inp, 8) == 0 {
+        if np_need(n, na) == 0 {
             return np_rev_empty();
         }
         // the whole call decodes before anything runs: the voucher
@@ -1233,7 +1213,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xedc53b00 {
         // open(payee, operator, token, deposit, salt, authorizedSigner), all forks
-        if np_need(n, 6) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 || np_arg_addr_ok(inp, 5) == 0 || ch_u96_ok(inp, 3) == 0 {
+        if np_need(n, 6) == 0 {
             return np_rev_empty();
         }
         r = np_mut();                           // mutate: static calls rejected
@@ -1264,7 +1244,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xeef95313 {
         // getChannel(descriptor)
-        if np_need(n, 7) == 0 || ch_desc_ok(inp) == 0 {
+        if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
         r = ch_compute_id(ch_d(inp, 0));
@@ -1283,7 +1263,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x4d65338b && gas_tempo >= Fork.T7 {
         // storageCredits(address)
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let k = ch_bw(28);
@@ -1300,7 +1280,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x185eeeac {
         // computeChannelId(payer, payee, operator, token, salt, signer, nonceHash)
-        if np_need(n, 7) == 0 || ch_desc_ok(inp) == 0 {
+        if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
         r = ch_compute_id(ch_d(inp, 0));
@@ -1325,7 +1305,7 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xf3b349e8 {
         // getVoucherDigest(bytes32 channelId, uint96 cumulativeAmount)
-        if np_need(n, 2) == 0 || ch_u96_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         r = ch_digest(np_arg(inp, 0), np_arg(inp, 1), ch_bw(31));

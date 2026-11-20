@@ -2278,7 +2278,7 @@ fn tlg_account_keychain_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     if sel == 0x5ae7ab32 {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_account_keychain_nw() + 128;
