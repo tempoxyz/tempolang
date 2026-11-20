@@ -20,10 +20,6 @@ var dd_st: [u8; 256];        // fstat's struct stat (dd_sys_fsize)
     return load64(bufaddr(dd_st) + 48);
 }
 
-@trusted("raw syscall: lseek(fd, 0, SEEK_SET)") fn dd_sys_rewind(fd: u64) -> u64 {
-    return syscall6(8, fd, 0, 0, 0, 0, 0);
-}
-
 @trusted("raw syscall: pread(fd) of at most n bytes at off into the n-byte span p") @span(p, n) fn dd_sys_pread(fd: u64, p: u64, n: u64, off: u64) -> u64 {
     return syscall6(17, fd, p, n, off, 0, 0);
 }
@@ -224,257 +220,14 @@ fn dd_sb_skip(k: u64) -> u64 {
 }
 
 // ---- keys the dump repeats (RUST_SEMANTICS.md 3.1) ----
-// Rust's ETL keeps the numerically larger value of a key the dump repeats;
-// the engine's bulk keeps the last put. While streaming, a blocked Bloom
-// filter (DD_BF_BITS bits per pair, 6 bits in one 64-byte block) flags each
-// non-genesis key that may have been put before, and the flagged keys go to
-// an exact table (dd_dk, DD_GS_E entries). When any key is flagged, a second
-// pass over the dump raises each flagged key's value to its largest and puts
-// it again after the stream, so the engine's last put is the largest value
-// (false positives put their one value again). Generated dumps repeat no key:
-// the second pass then costs one more read of the dump and a lookup per pair
-// for the filter's false positives (about 0.1%).
+// Rust's ETL keeps the numerically larger value of a key the dump repeats.
+// The engine's bulk import does the same whatever the order (eng_bulk_finish
+// keeps the larger value of equal keys, #759), so the stream puts every
+// non-genesis pair once and needs no second pass. A dump value of a genesis
+// slot is raised into the genesis slot table instead (dd_gs), which
+// dd_gen(DD_GEN_BULK) puts after the dump.
 
-const DD_BF_BITS = 16;
 const DD_PAIRS_MAX = 1099511627776;   // 64 TiB of pairs
-
-var dd_bf: u64;              // 0 or dd_bf_blocks blocks of 64 bytes
-var dd_bf_blocks: u64;
-var dd_bf_mask: u64;
-var dd_dk: u64;              // 0 or dd_dk_cap entries (dd_dke)
-@range(DD_GS_MAXE) var dd_dk_cap: u64;
-@range(DD_GS_MAXE) var dd_dk_n: u64;
-var dd_dk_old: u64;          // the table dd_dk_grow rehashes from
-var dd_dk_ocap: u64;
-
-@trusted("dd_bf maps dd_bf_blocks blocks of 64 bytes (dd_bf_alloc); b < dd_bf_blocks is checked (halts otherwise)") @span(return, 64) fn dd_bfb(b: u64) -> u64 {
-    if dd_bf == 0 || b >= dd_bf_blocks {
-        exit(70);
-    }
-    return dd_bf + b * 64;
-}
-
-// Entry i of the flagged table (old = 1: the one dd_dk_grow rehashes from).
-@trusted("dd_dk maps dd_dk_cap and dd_dk_old dd_dk_ocap entries of DD_GS_E bytes (dd_dk_alloc, dd_dk_grow); i is checked against that count (halts otherwise)") @span(return, DD_GS_E) fn dd_dke(old: u64, i: u64) -> u64 {
-    if old == 1 {
-        if dd_dk_old == 0 || i >= dd_dk_ocap {
-            exit(70);
-        }
-        return dd_dk_old + i * DD_GS_E;
-    }
-    if dd_dk == 0 || i >= dd_dk_cap {
-        exit(70);
-    }
-    return dd_dk + i * DD_GS_E;
-}
-
-@trusted("raw syscall: munmap of dd_dk_old's dd_dk_ocap entries, which nothing reads after dd_dk_grow") fn dd_dk_free() -> u64 {
-    syscall6(11, dd_dk_old, dd_dk_ocap * DD_GS_E, 0, 0, 0, 0);
-    dd_dk_old = 0;
-    dd_dk_ocap = 0;
-    return 0;
-}
-
-// A fresh flagged table of cap entries (a power of two).
-fn dd_dk_alloc(cap: u64) -> u64 {
-    if cap < 1024 || cap > DD_GS_MAXE {
-        exit(60);
-    }
-    dd_dk = mpt_block(cap * DD_GS_E, 1);
-    dd_dk_cap = cap;
-    dd_dk_n = 0;
-    return 0;
-}
-
-fn dd_bf_alloc(pairs: u64) -> u64 {
-    if pairs > DD_PAIRS_MAX {
-        exit(60);
-    }
-    // the smallest power of two from 1024 with 512 bits per block
-    let need = pairs * DD_BF_BITS / 512;
-    let sh = 10;
-    while sh < 40 && (1 << sh) < need fuel 40 {
-        sh = sh + 1;
-    }
-    let blocks = 1 << sh;
-    if blocks > DD_PAIRS_MAX {
-        exit(60);
-    }
-    dd_bf = mpt_block(blocks * 64, 1);
-    dd_bf_blocks = blocks;
-    dd_bf_mask = blocks - 1;
-    dd_dk_alloc(1024);
-    return 0;
-}
-
-// Adds (addr, slot) to the filter; 1 when it may have been added before.
-@span(addr, 20, slot, 32) fn dd_bf_add(addr: u64, slot: u64) -> u64 {
-    let h = dd_gs_hash(addr, slot);
-    let b = dd_bfb(h & dd_bf_mask);
-    let g = wmul(h ^ (h >> 29), 13787848793156543929);
-    let seen = 1;
-    let i = 0;
-    while i < 6 fuel 8 {
-        let bit = (g >> (55 - 9 * i)) & 511;
-        let w = mpt_sl(b, 64, (bit >> 6) * 8, 8);
-        let m = 1 << (bit & 63);
-        let x = load64(w);
-        if (x & m) == 0 {
-            seen = 0;
-            store64(w, x | m);
-        }
-        i = i + 1;
-    }
-    return seen;
-}
-
-// The flagged table's entry of (addr, slot), or the empty entry where it
-// goes, as its index + 1.
-@span(addr, 20, slot, 32) fn dd_dk_slot(addr: u64, slot: u64) -> u64 {
-    let cap = dd_dk_cap;
-    if cap == 0 {
-        exit(60);
-    }
-    let m = cap - 1;
-    let i = dd_gs_hash(addr, slot) & m;
-    let k = 0;
-    while k < cap fuel DD_GS_MAXE {
-        let e = dd_dke(0, i);
-        if load64(e) == 0 {
-            return i + 1;
-        }
-        if eng_eq(e + 32, slot, 32) == 1 && eng_eq(e + 8, addr, 20) == 1 {
-            return i + 1;
-        }
-        i = (i + 1) & m;
-        k = k + 1;
-    }
-    exit(60);
-    return 0;
-}
-
-// Claims the empty entry e for (addr, slot).
-@span(e, DD_GS_E, addr, 20, slot, 32) fn dd_dk_claim(e: u64, addr: u64, slot: u64) -> u64 {
-    let n = dd_dk_n;
-    if n >= dd_dk_cap / 4 * 3 {
-        exit(60);
-    }
-    store64(e, 1);
-    rlp_copy(e + 8, addr, 20);
-    rlp_copy(e + 32, slot, 32);
-    dd_dk_n = n + 1;
-    return 0;
-}
-
-// Doubles the flagged table, rehashing its entries.
-fn dd_dk_grow() -> u64 {
-    let oc = dd_dk_cap;
-    if oc > DD_GS_MAXE / 2 {
-        exit(60);
-    }
-    dd_dk_old = dd_dk;
-    dd_dk_ocap = oc;
-    dd_dk_alloc(oc * 2);
-    let i = 0;
-    while i < oc fuel DD_GS_MAXE {
-        let e = dd_dke(1, i);
-        if load64(e) != 0 {
-            let j = dd_dk_slot(e + 8, e + 32);
-            if j == 0 {
-                exit(60);
-            }
-            let f = dd_dke(0, j - 1);
-            dd_dk_claim(f, e + 8, e + 32);
-            rlp_copy(f + 64, e + 64, 32);
-        }
-        i = i + 1;
-    }
-    dd_dk_free();
-    return 0;
-}
-
-// The flagged entry of (addr, slot) as its index + 1; a new one when
-// create = 1; 0 when absent.
-@span(addr, 20, slot, 32) fn dd_dk_find(addr: u64, slot: u64, create: u64) -> u64 {
-    if create == 1 && dd_dk_n >= dd_dk_cap / 4 * 3 {
-        dd_dk_grow();
-    }
-    let j = dd_dk_slot(addr, slot);
-    if j == 0 {
-        exit(60);
-    }
-    let e = dd_dke(0, j - 1);
-    if load64(e) == 0 {
-        if create == 0 {
-            return 0;
-        }
-        dd_dk_claim(e, addr, slot);
-    }
-    return j;
-}
-
-// Raises the flagged entry of dd_cur's pair p (if any) to p's value.
-@span(p, 64) fn dd_dk_raise(p: u64) -> u64 {
-    let f = dd_dk_find(bufaddr(dd_cur), p, 0);
-    if f == 0 {
-        return 0;
-    }
-    let e = dd_dke(0, f - 1);
-    if dd_cmp(p + 32, e + 64, 32) == 2 {
-        rlp_copy(e + 64, p + 32, 32);
-    }
-    return 1;
-}
-
-// Puts every flagged entry again.
-fn dd_dk_flush() -> u64 {
-    let i = 0;
-    let cap = dd_dk_cap;
-    while i < cap fuel DD_GS_MAXE {
-        let e = dd_dke(0, i);
-        if load64(e) != 0 {
-            eng_bulk_slot(e + 8, e + 32, e + 64);
-        }
-        i = i + 1;
-    }
-    return 0;
-}
-
-// The second pass: each flagged key's largest dump value, put again.
-fn dd_sb_redo(fd: u64) -> u64 {
-    if dd_dk_n == 0 {
-        return 0;
-    }
-    dd_sys_rewind(fd);
-    dd_rfd = fd;
-    dd_rpos = 0;
-    dd_rend = 0;
-    let t = 0;
-    while t < 4294967296 && dd_fill(1) == 1 fuel 4294967296 {
-        t = t + 1;
-        let left = dd_sb_header();
-        let u = 0;
-        while u < DD_PAIRS_MAX && left > 0 fuel DD_PAIRS_MAX {
-            u = u + 1;
-            let k = dd_sb_run(left);
-            let j = 0;
-            while j < k fuel 262144 {
-                let p = dd_sb_pair(j);
-                if eng_is0(p + 32, 32) == 0 {
-                    dd_dk_raise(p);
-                }
-                j = j + 1;
-            }
-            dd_sb_skip(k);
-            if k > left {
-                exit(70);
-            }
-            left = left - k;
-        }
-    }
-    dd_dk_flush();
-    return dd_dk_n;
-}
 
 // Streams the (validated) dump into eng_bulk_slot; returns non-zero entries.
 fn dd_sb_stream(fd: u64) -> u64 {
@@ -505,9 +258,6 @@ fn dd_sb_stream(fd: u64) -> u64 {
                     }
                     if g == 0 {
                         eng_bulk_slot(bufaddr(dd_cur), p, p + 32);
-                        if dd_bf_add(bufaddr(dd_cur), p) == 1 {
-                            dd_dk_find(bufaddr(dd_cur), p, 1);
-                        }
                     } else {
                         dd_gs_hits = wadd(dd_gs_hits, 1);
                         let e = dd_gse(g - 1);
@@ -560,19 +310,7 @@ fn dd_peak_rss_kib() -> u64 {
 }
 
 var dd_procst: [u8; 4200] = "/proc/self/status";
-var dd_kredo: [u8; 16] = " redo=";
-var dd_kflag: [u8; 16] = " flagged=";
 var dd_hwm: [u8; 8] = "VmHWM:";
-
-// The NUL-terminated string in the 16-byte s.
-@span(s, 16) fn dd_puts(s: u64) -> u64 {
-    let i = 0;
-    while i < 16 && load8(s + i) != 0 fuel 16 {
-        put(load8(s + i));
-        i = i + 1;
-    }
-    return 0;
-}
 
 @span(dump, 4200) fn dd_cmd_import(path: u64, dump: u64, ram_mib: u64) -> u64 {
     // size the arena from the dump (64 B per entry) before any allocation
@@ -598,10 +336,7 @@ var dd_hwm: [u8; 8] = "VmHWM:";
     let blocks = dd_blocks;
     let t1 = dd_now_ms();
     eng_bulk_begin(path, wadd(wadd(pairs, dd_gslots), 1));
-    dd_bf_alloc(pairs);
     let entries = dd_sb_stream(fd);
-    let t15 = dd_now_ms();
-    let flagged = dd_sb_redo(fd);
     dd_sys_close(fd);
     let t2 = dd_now_ms();
     // genesis after the dump (import.rs appends genesis storage after it)
@@ -672,11 +407,7 @@ var dd_hwm: [u8; 8] = "VmHWM:";
     put('a');
     put('m');
     put('=');
-    put_num(wsub(t15, t1));
-    dd_puts(bufaddr(dd_kredo));
-    put_num(wsub(t2, t15));
-    dd_puts(bufaddr(dd_kflag));
-    put_num(flagged);
+    put_num(wsub(t2, t1));
     put(' ');
     put('f');
     put('i');
