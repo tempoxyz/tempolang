@@ -9,7 +9,7 @@
 # helper (which lowers the checked share) never fails the ratchet.
 #
 # kind key value
-max hand_written_lines 49920
+max hand_written_lines 49887
 max trusted_lines 7867
 max trusted_fns 954
 max forwarders 90
