@@ -26,6 +26,7 @@ set -eu
 impl=$1; ds=$2
 bin=$(impl_bin "$impl"); src=$(impl_datadir "$impl" "$ds")
 case ${CPUS:-} in *-*) [ -n "${TXGEN_CPUS:-}" ] || TXGEN_CPUS=$(( ${CPUS#*-} + 1 ))-$(( ${CPUS#*-} * 2 + 1 - ${CPUS%-*} )) ;; esac
+export TXGEN_CPUS=${TXGEN_CPUS:-} TXGEN_WORKERS=${TXGEN_WORKERS:-8}
 PORT=${PORT:-18545}; TPS=${TPS:-50000}; DURATION=${DURATION:-90}; PRESET=${PRESET:-tip20}
 READY_TIMEOUT=${READY_TIMEOUT:-1800}
 [ -d "$src" ] && [ -n "$bin" ] || { sb_emit load "$impl" "$ds" supported 0 bool; exit 0; }
