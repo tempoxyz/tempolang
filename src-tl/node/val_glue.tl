@@ -1384,7 +1384,7 @@ fn node_start(gen: u64) -> u64 {
     vgl_vr_listen(1 << 33);
     vh_go();
     spv_start();
-    if mp_fd != 0 || vr_on == 1 {
+    if vg_fed() == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
         flush();
         let nw = vgl_rcw_start(vg_recw);
@@ -2253,7 +2253,7 @@ const VG_CO_WAIT_MS = 300;
 // now, as on a verified proposal (vg_spec_want), with the stream's epoch.
 fn vg_co_want(digest: u64, v: u64, e: u64) -> u64 {
     // sub-block rounds build on the leader's request instead (vg_spec_want)
-    if v == U64_ALL || vg_co == 0 || vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 || vg_sb_cfg() == 1 {
+    if v == U64_ALL || vg_co == 0 || vg_spec == 0 || vg_inrun == 0 || vg_fed() == 0 || vg_sb_cfg() == 1 {
         return 0;
     }
     if e != sx_hook_epoch || (e == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && mem_eq(bufaddr(vg_sp_par), digest, 32) == 1))) {
@@ -3162,7 +3162,7 @@ var vg_gen_h: [u8; 32];
 // --- hooks ------------------------------------------------------------------------
 
 fn node_idle(now: u64) -> u64 {
-    if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
+    if vg_inrun == 1 && vg_fed() == 1 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
         mp_poll(now);
         vgl_rcw_dispatch();
@@ -3192,6 +3192,18 @@ fn node_idle(now: u64) -> u64 {
         return 1;
     }
     return vg_in_hot;
+}
+
+// 1 when transactions reach the mempool: from its source (an "M" line) or
+// from the RPC's pool (vr_on: the harness front's --http names no "M"
+// file). Speculative builds and the idle classification wait on it (on
+// mp_fd alone, every proposal of an RPC-fed validator was built inline,
+// after its parent's notarization, to the build deadline).
+@total fn vg_fed() -> u64 {
+    if mp_fd != 0 || vr_on == 1 {
+        return 1;
+    }
+    return 0;
 }
 
 // 1 when view v's leader is known (the seed of the view before it, or
@@ -3230,7 +3242,7 @@ fn vg_spec_cut() -> u64 {
 // of the same view replaces the one a rebuilt stream forked on.
 fn vg_spec_want(digest: u64, v: u64) -> u64 {
     // sub-block rounds build on the leader's request instead
-    if v == U64_ALL || vg_spec == 0 || vg_inrun == 0 || mp_fd == 0 || vg_sb_cfg() == 1 {
+    if v == U64_ALL || vg_spec == 0 || vg_inrun == 0 || vg_fed() == 0 || vg_sb_cfg() == 1 {
         return 0;
     }
     if sx_hook_epoch < vg_sp_epoch || (sx_hook_epoch == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && (vg_co == 0 || mem_eq(bufaddr(vg_sp_par), digest, 32) == 1)))) {
