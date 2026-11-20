@@ -1,92 +1,23 @@
-// node pc_zone.tl: ZoneFactory 0x5af2.. (TIP-1091, T10+) mutators at the
-// node level; the views (owner, nextZoneId, zones, isZonePortal) are
-// pc_sys.tl's np_zone_factory. Reference: tempoxyz/tempo
+// node pc_zone.tl: ZoneFactory 0x5af2.. (TIP-1091, T10+) createZone at the
+// node level; transferOwnership is generated (pc_lg_zone_factory.tl), the
+// views (owner, nextZoneId, zones, isZonePortal) are pc_sys.tl's
+// np_zone_factory. Reference: tempoxyz/tempo
 // crates/precompiles/src/zone_factory/{mod.rs,dispatch.rs,portal.rs}.
 //
 // Layout (#[contract] ZoneFactory): slot 0 next_zone_id u32 bytes 28..31 |
 // owner bytes 8..27; zones 1 (Mapping<u32, ZoneInfoStorage>).
-//
-// transferOwnership(newOwner): owner read, NotOwner unless the caller,
-// then the owner field written (read-modify-write of slot 0) and
-// OwnershipTransferred(previousOwner, newOwner). createZone: below.
+
+// The calls tlg_zone_factory_abi (pc_lg_zone_factory.tl, generated from
+// examples/precompiles/zone_factory.tl) leaves here, after it charged the
+// input and checked the selector's arguments: createZone and the views.
+fn np_zf_rest(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+    if sel == 0x89677d9e {
+        return zc_create(c20, inp, n);
+    }
+    return np_zone_factory(c20, inp, n, sel);
+}
 
 const ZF_E_NOT_OWNER = 0x30cd7471;      // NotOwner()
-
-var zf_b: u64;
-var zf_t_own: u64;       // OwnershipTransferred(address,address)
-
-@once fn zf_init() -> u64 {
-    if zf_b != 0 {
-        return 0;
-    }
-    zf_b = nd_alloc(32 * 8);
-    zf_t_own = np_c32(0x8be0079c53165914, 0x1344cd1fd0a4f284, 0x19497f9722a3daaf, 0xe3b4186f6b6457e0);
-    return 0;
-}
-
-fn np_zone_factory2(caller20: u64, inp: u64, n: u64) -> u64 {
-    if n < 4 {
-        return np_zone_factory(caller20, inp, n);
-    }
-    let sel = np_be(inp, 4);
-    if sel == 0x89677d9e {
-        let r = np_use(np_input_cost(n));
-        if r != NP_OK {
-            return r;
-        }
-        if np_abi_ok(PA_ZF, inp, n) == 0 {
-            return np_rev_empty();
-        }
-        return zc_create(caller20, inp, n);
-    }
-    if sel != 0xf2fde38b {
-        return np_zone_factory(caller20, inp, n);
-    }
-    zf_init();
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    // transferOwnership(address)
-    if np_abi_ok(PA_ZF, inp, n) == 0 {
-        return np_rev_empty();
-    }
-    if np_need(n, 1) == 0 {
-        return np_rev_empty();
-    }
-    r = np_mut();
-    if r != NP_OK {
-        return r;
-    }
-    let a = np_zf_a();
-    let k = zf_b;
-    let v = zf_b + 32;
-    np_u64_32(k, 0);
-    r = np_sload(a, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_eq(v + 8, caller20, 20) == 0 {
-        return np_rev(ZF_E_NOT_OWNER);
-    }
-    let t = zf_b + 64;
-    hd_copy(t, zf_t_own, 32);
-    hd_zero(t + 32, 12);
-    hd_copy(t + 44, v + 8, 20);
-    hd_zero(t + 64, 12);
-    hd_copy(t + 76, np_arg_addr(inp, 0), 20);
-    r = np_sload(a, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    hd_copy(v + 8, np_arg_addr(inp, 0), 20);
-    r = np_sstore(a, k, v);
-    if r != NP_OK {
-        return r;
-    }
-    np_out_len = 0;
-    return np_emit(a, 3, t, t, 0);
-}
 
 // ---- createZone (zone_factory/mod.rs create_zone, portal.rs initialize) ----
 //

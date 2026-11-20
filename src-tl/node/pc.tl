@@ -107,6 +107,7 @@ var np_v: u64;            // 32-byte value scratch
     np_a_fdc0 = np_c20(0xfdc00000);
     np_a_cred = np_c20(0x10600000);
     np_a_cc = np_c20(0xc077e000);
+    np_zf_a();
     np_t_transfer = np_c32(0xddf252ad1be2c89b, 0x69c2b068fc378daa, 0x952ba7f163c4a116, 0x28f55a4df523b3ef);
     np_t_approval = np_c32(0x8c5be1e5ebec7d5b, 0xd14f71427d1e84f3, 0xdd0314c0f7b2291e, 0x5b200ac8c7c3b925);
     np_t_mint = np_c32(0x0f6798a560793a54, 0xc3bcfe86a93cde1e, 0x73087d944c0ea205, 0x44137d4121396885);
@@ -681,7 +682,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return tlg_tip403_registry_abi(caller20, inp, n);
         }
         if hi == 0x5af20000 {
-            return np_zone_factory2(caller20, inp, n);
+            return tlg_zone_factory_abi(caller20, inp, n);
         }
         if hi == 0x5a560000 {
             return np_zv_abi(caller20, inp, n);
