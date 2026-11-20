@@ -475,7 +475,8 @@ fi
 
 took mutants
 
-# Past bugs as compile errors on the real tree (src-tl/tl0c/effects.tl):
+# Past bugs as compile errors on the real tree (src-tl/tl0c/effects.tl and
+# units.tl):
 # each reverts one fix (perl -0pe EXPR on FILE) in a copy of src-tl made of
 # symlinks and builds the validator (scripts/node-devnet/build-validator.sh);
 # tl0c must stop with the error named.
@@ -496,6 +497,9 @@ bugrev() { # name file expr error
 bugrev mempool_on_verify node/voter.tl 's/(    imp_advance\(0\);\n)(    return 0;\n\}\n)/$1    mp_seen(0);\n$2/' 90
 # A held dealer's message gets our ack again without the match check.
 bugrev reack_unchecked consensus/dkg.tl 's/        return dk_reack\(d, m, n\);/        dk_n_ack = dk_n_ack + 1;\n        return dk_put_ack(d);/' 90
+# #676: under Genesis the 2D nonce gas added to the intrinsic gas before
+# the intrinsic check (NonceGas does not add to Gas, tl0c/units.tl).
+bugrev intr_nonce_early node/handler.tl 's/(    intr = intr \+ ka_gas;\n    let iok = hd_intr_ok\(gl, intr, ng, floor\);)/    intr = intr + ng;\n$1/' 111
 # The same for the catch-up stall: cons_fuzz's part D (every gap and
 # failing-finalization pattern on a short chain, the real resolver code)
 # with a failing run above a gap failing the base again (rv_sy_done(0))
