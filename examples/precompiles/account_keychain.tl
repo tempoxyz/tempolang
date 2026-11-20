@@ -541,7 +541,9 @@ node input retired_root host np_kc_retired_root metered;
 node input invalid_duplicate_tokens;
 node input invalid_allow_any_with_scopes;
 node input scope_invalid;
-node input block_timestamp;
+// block_timestamp is a u256 the host sets from the block header's u64
+// timestamp (kc_now, pc_kc.tl), so a u64 var holds all of it.
+node input block_timestamp u64;
 node input limit_key_of;
 node fork_before pre_t2 = T2;
 node fork_before pre_t3 = T3;

@@ -1111,7 +1111,13 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              stay: the reference reads that struct
 //                              through its own getter into a local there
 //   ghost CELL;                CELL lives in a word of the module
-//   input CELL;                extern CELL reads var P_in_CELL
+//   input CELL;                extern CELL reads var P_in_CELL, as wide
+//                              as its value: a u64 for a bool or u64, a
+//                              word for an address or bytes32 (its bytes,
+//                              [u8; 20] or [u8; 32], read with w_from_be);
+//                              a u128 or u256 is rejected
+//   input CELL u64;            a u128 or u256 extern the host sets from a
+//                              u64 (a block timestamp): var P_in_CELL: u64
 //   input CELL host FN;        extern CELL at a key is FN(k0), k0 the
 //                              key's word (the node's own reading)
 //   input CELL host FN metered; extern map[address] bool: FN(k0) returns
@@ -1395,6 +1401,67 @@ fn g0_narrow(g: u64) -> u64 {
 
 // Fallible input fragments are separate, so the old template stays exact.
 var g0_ix: [u8; 1024] = "        if $_err != NP_OK {\n            lr_zero(d);\n            return 0;\n        }\n~        $_pflush();\n~        let r = ~(k0);\n        // Consume k0 before writing d: d may be k0 (an if's cached key).\n        if r != NP_OK {\n            $_err = r;\n            lr_zero(d);\n            return 0;\n        }\n        return lr_set(d, np_flag != 0, 0, 0, 0~    if $_err != NP_OK {\n        return $_err;\n    }\n~";
+
+// g0_iw[s]: a plain input whose value is an address (1) or bytes32 (2),
+// bound to its big-endian bytes (var P_in_CELL: [u8; 20] or [u8; 32]) and
+// read whole with w_from_be, rather than a u64 that would keep only its low
+// 8 bytes. Its fragments are separate, so modules without one keep their
+// bytes.
+var g0_iw: [u64; MAX_STATES];
+var g0_wx: [u8; 400] = ": [u8; 20];\n~: [u8; 32];\n~        return w_from_be(d, bufaddr($_in_~), 0, 20~), 0, 32~gen0: line ~: error[input_width]: node input ~ would keep only the low 8 bytes of its extern's value: a u128 or u256 input needs `node input CELL u64;`, the host's statement that it sets a u64, and an address, bytes32, bool or u64 one takes no bound\n~";
+
+fn g0_ifw(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k fuel 7 {
+        while g0_wx[p] != '~' fuel 400 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while g0_wx[p] != '~' fuel 400 {
+        if g0_wx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_wx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// A plain "node input CELL [u64]" at token t (the cell s): its var is as
+// wide as the extern's value, so the module reads what the host set, all of
+// it. An address or bytes32 is a word (g0_iw); a bool or u64 a u64; a u128
+// or u256 only with "u64", the host's statement that it sets a u64.
+fn g0_inw(s: u64, t: u64, e: u64) -> u64 {
+    let bad = 0;
+    if t + 2 < e {
+        if t + 3 != e || is_kw(t + 2, W_U64) == 0 || st_bool[s] != 0 || st_b32[s] != 0 || st_addr[s] != 0 || st_u128[s] == 2 {
+            bad = 1;
+        }
+    } else if st_addr[s] != 0 {
+        g0_iw[s] = 1;
+    } else if st_b32[s] != 0 {
+        g0_iw[s] = 2;
+    } else {
+        if st_bool[s] == 0 && st_u128[s] != 2 {
+            bad = 1;
+        }
+    }
+    if bad != 0 {
+        n_out = 0;
+        g0_ifw(5);
+        put_num(line_at(t));
+        g0_ifw(6);
+        put_src(st_s[s], st_e[s]);
+        g0_ifw(7);
+        tlc_eflush();
+        exit(4);
+    }
+    return 0;
+}
 
 fn g0_ifrag(k: u64) -> u64 {
     let p = 0;
@@ -2524,11 +2591,10 @@ fn g0_node() -> u64 {
                 ng = ng + 1;
             } else if k == 3 {
                 // "host FN": the extern's value at a key is FN(k0), the
-                // node's own reading of it (else var P_in_CELL)
-                if t + 2 < nd_end[i] {
-                    if g0_nis(t + 2, 14) == 0 {
-                        g0_nbad();
-                    }
+                // node's own reading of it (else var P_in_CELL, g0_inw)
+                if t + 2 >= nd_end[i] || g0_nis(t + 2, 14) == 0 {
+                    g0_inw(s, t, nd_end[i]);
+                } else {
                     g0_sv[s] = g0_ntag(t + 3, T_IDENT);
                     let q = t + 4;
                     if q < nd_end[i] && g0_nis(q, 24) && st_kind[s] == 1 && st_b32[s] != 0 {
@@ -2707,6 +2773,8 @@ fn g0_node() -> u64 {
             put_src(st_s[i], st_e[i]);
             if st_kind[i] == 0 && st_b32[i] != 0 {
                 g0_n(196);
+            } else if g0_iw[i] != 0 {
+                g0_ifw(g0_iw[i] - 1);
             } else {
                 g0_n(5);
             }
@@ -2782,6 +2850,10 @@ fn g0_node() -> u64 {
                 g0_n(197);
                 put_src(st_s[i], st_e[i]);
                 g0_n(198);
+            } else if g0_iw[i] != 0 {
+                g0_ifw(2);
+                put_src(st_s[i], st_e[i]);
+                g0_ifw(2 + g0_iw[i]);
             } else if g0_sb[i] == 3 {
                 g0_n(19);
                 put_src(st_s[i], st_e[i]);

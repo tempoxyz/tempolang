@@ -523,7 +523,11 @@ layout: a scalar at N, a map at keccak(key . N), a map2 at keccak(key1 .
 keccak(key0 . N)), an address key its 20 bytes), `ghost CELL` (a word of
 the module, at most four, at P_nw() + 640 past the log's words: an op's
 arguments, its loops' elements among them, are at most eight words at
-P_nw() + 128), `input CELL` (an extern read from var P_in_CELL),
+P_nw() + 128), `input CELL [u64]` (an extern read from var P_in_CELL, as
+wide as the extern's value: a u64 for a bool or u64, its bytes ([u8; 20]
+or [u8; 32], read whole) for an address or bytes32; a u128 or u256 only
+with `u64`, when the host sets it from a u64, such as the block
+timestamp; gen0 rejects the rest),
 `fork_before CELL = F`, `entry OP [W = CELL]` (fn P_do_OP: address and
 bytes32 arguments by pointer, a witness read from a cell), `event OP =
 TOPIC (P..) D.. [each XS] [when P N]` (a log after OP succeeds: topic
