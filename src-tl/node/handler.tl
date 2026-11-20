@@ -401,6 +401,12 @@ fn hd_valid_fee_token(a20: u64) -> u64 {
 }
 
 // ---- resolve_fee_context's reads -------------------------------------------
+// The resolution functions (hd_resolve_token, hd_usd, hd_fee_cover,
+// hd_fee_check) hold no rawstate grant: hd_fsload is their only storage
+// read, so a cold read that skips the warm log (#141) is error 90. The thin
+// raw wrappers (hd_balance, hd_validator_token, hd_paused_peek, hd_kload,
+// hd_ka_store_*) carry the effect rather than a grant, so they cannot
+// launder one either.
 // resolve_fee_token and resolve_fee_context (fee_manager.rs, handler/config.rs)
 // read through the transaction's journal: every slot they read, and its
 // account, stays warm for the transaction (common.rs TempoStateAccess for
@@ -520,7 +526,7 @@ fn hd_usd(a20: u64, ens: u64) -> u64 {
 }
 
 // Balance of holder20 in token20 into out32.
-@grant(rawstate) fn hd_balance(token20: u64, holder20: u64, out32: u64) -> u64 {
+@effect(rawstate) fn hd_balance(token20: u64, holder20: u64, out32: u64) -> u64 {
     hd_map(hd_k, holder20, 20, HD_T20_BALANCES);
     return hd_sload(token20, hd_k, out32);
 }
@@ -822,7 +828,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 
 // 1 when the fee token is paused (TIP20 transfer_fee_pre_tx check_not_paused,
 // tip20/mod.rs:1472: FeeTokenPaused), read without warming.
-@grant(rawstate) fn hd_paused_peek(a20: u64) -> u64 {
+@effect(rawstate) fn hd_paused_peek(a20: u64) -> u64 {
     let k = hd_tw(17);
     hd_zero(k, 32);
     store8(k + 31, HD_T20_PAUSED);
@@ -844,7 +850,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 
 // Validator token of the block beneficiary (env coinbase): stored
 // preference, else pathUSD.
-@grant(rawstate) fn hd_validator_token(env: u64) -> u64 {
+@effect(rawstate) fn hd_validator_token(env: u64) -> u64 {
     let k = hd_tw(13);
     hd_map(k, env + BE_COINBASE, 20, HD_FM_VALIDATOR);
     let v = hd_tw(14);
@@ -3081,7 +3087,7 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
 }
 
 // Storage word holding an address (right-aligned) or a u64.
-@grant(rawstate) fn hd_ka_store_addr(slot32: u64, a20: u64) -> u64 {
+@effect(rawstate) fn hd_ka_store_addr(slot32: u64, a20: u64) -> u64 {
     let v = hd_kb(39);
     hd_zero(v, 12);
     hd_copy(v + 12, a20, 20);
@@ -3089,7 +3095,7 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
     return 0;
 }
 
-@grant(rawstate) fn hd_ka_store_u64(slot32: u64, x: u64) -> u64 {
+@effect(rawstate) fn hd_ka_store_u64(slot32: u64, x: u64) -> u64 {
     let v = hd_kb(39);
     hd_u64_32(v, x);
     hd_sstore(hd_a_kc, slot32, v);

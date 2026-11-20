@@ -1005,7 +1005,7 @@ fn rc_open() -> u64 {
 
 // InsufficientFeeTokenBalance: required max_fee, have the larger fallback
 // balance (fee_manager.rs resolve_fee_token's richest candidate).
-fn rc_fee_numbers() -> u64 {
+@grant(rawstate) fn rc_fee_numbers() -> u64 {
     w_to_be(rc_freq, 0, hd_rpc_mw);
     let b2 = rc_tw(9);
     hd_balance(hd_a_path, bufaddr(rc_from), rc_fhave);
@@ -1777,7 +1777,7 @@ fn rc_fail_revert() -> u64 {
 // resolves to (or, when no fallback token covers the fee, the larger
 // candidate balance) times 1e12 over the max fee per gas, saturated to u64.
 var rc_allow: u64;
-fn rc_allowance(gl: u64) -> u64 {
+@grant(rawstate) fn rc_allowance(gl: u64) -> u64 {
     rc_allow = 0;
     if rc_open() != 0 {
         return 1;

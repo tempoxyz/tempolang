@@ -5,7 +5,7 @@
 // whose globals and helpers these use; checked (no @legacy).
 
 // SLOAD of keychain slot k32 into v32, metered.
-@grant(rawstate) @span(k32, 32, v32, 32) fn hd_kload(k32: u64, v32: u64) -> u64 {
+@effect(rawstate) @span(k32, 32, v32, 32) fn hd_kload(k32: u64, v32: u64) -> u64 {
     let e = hd_ent(hd_akc(), k32);
     if sx_warm_slot(e) {
         hd_sc_gas = wadd(hd_sc_gas, gp(GP_COLD_SLOAD));
@@ -17,7 +17,7 @@
 }
 
 // Walks the calls of the current tx for (account20, hd_kid).
-@span(acct20, 20) fn hd_scopes(acct20: u64) -> u64 {
+@grant(rawstate) @span(acct20, 20) fn hd_scopes(acct20: u64) -> u64 {
     hd_sc_gas = 0;
     hd_sc_fail = 0;
     let b = hd_bp() + 256;
