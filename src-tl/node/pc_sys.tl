@@ -42,31 +42,6 @@ fn np_auth_role(role: u64) -> u64 {
 
 // ---- TIP-403 (tip403_registry/mod.rs) --------------------------------------
 
-// get_policy_data(pid): the base slot into out32 (policy_type at byte 31);
-// T2+: an all-zero record with pid >= counter is PolicyNotFound.
-fn np_policy_data(pid: u64, out32: u64) -> u64 {
-    let k = np_pb(42);
-    let kb = np_pb(43);
-    np_u64_32(kb, pid);
-    hd_map(k, kb, 32, 1);
-    let r = np_sload(np_a_403, k, out32);
-    if r != NP_OK {
-        return r;
-    }
-    if gas_tempo >= Fork.T2 && hd_iszero(out32, 32) {
-        let c = np_pb(44);
-        np_u64_32(k, 0);
-        let r2 = np_sload(np_a_403, k, c);
-        if r2 != NP_OK {
-            return r2;
-        }
-        if pid >= np_be(c + 24, 8) {
-            return np_rev(0x720caa4f);       // PolicyNotFound()
-        }
-    }
-    return NP_OK;
-}
-
 // ---- AccountKeychain (account_keychain/mod.rs) -----------------------------
 
 // authorize_transfer(account, token, amount word): the transaction's access
@@ -880,36 +855,6 @@ fn np_arg_bool_ok(inp: u64, i: u64) -> u64 {
         return 1;
     }
     return hd_iszero(np_arg(inp, i), 31) && load8(wadd(np_arg(inp, i), 31)) <= 1;
-}
-
-// policy_records[pid].base slot into k32.
-fn np_403_base_slot(k32: u64, pid: u64) -> u64 {
-    let kb = np_pb(43);
-    np_u64_32(kb, pid);
-    hd_map(k32, kb, 32, 1);
-    return 0;
-}
-
-// PolicyX(policyId indexed, updater indexed, third indexed address or none, data word)
-fn np_403_ev(topic: u64, pid: u64, updater20: u64, a20: u64, ntop: u64, dword: u64) -> u64 {
-    let tp = np_ev;
-    hd_copy(tp, topic, 32);
-    hd_zero(tp + 32, 96);
-    np_u64_32(tp + 32, pid);
-    hd_copy(tp + 76, updater20, 20);
-    if ntop == 4 {
-        hd_copy(tp + 108, a20, 20);
-    } else if a20 != 0 {
-        // PolicyAdminUpdated: admin is the third topic
-        hd_copy(tp + 108, a20, 20);
-    }
-    let evd = np_evd;
-    np_u64_32(evd, dword);
-    let nd = 32;
-    if dword == TP_MAX {
-        nd = 0;
-    }
-    return np_emit(np_a_403, ntop, tp, evd, nd);
 }
 
 // The model's is_virtual input at the key word k0 (TIP-1022, from T3; the
