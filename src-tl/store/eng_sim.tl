@@ -48,3 +48,8 @@ fn eng_dev_create(path: u64, size: u64) -> u64 {
 fn eng_dev_close() -> u64 {
     return 0;
 }
+
+// The simulated disk keeps its size (the import's spool needs no trim).
+fn eng_dev_trim(size: u64) -> u64 {
+    return 0;
+}

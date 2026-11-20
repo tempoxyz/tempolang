@@ -184,6 +184,7 @@ document until it has them.
 | The voter and vpx check (node/voter.tl, node/vpx.tl leave `@legacy`; val_glue.tl's 13 vgl_vt_* / vgl_vpx_* forwarders and vpx.tl's 2 vpl_vt_* forwarders deleted, callers call the checked functions directly) | src-tl 95,878 of 284,777 lines checked (33.7%, from 33.2%), node/ 10,819 (16.0%, from 14.2%), 1,197 `@trusted` functions (from 1,124: the voter's and vpx's arena span accessors over vt_raw, vt_dig, vt_par and the vpx tables, each naming its allocation site); check0 on the validator build: 0 violations; tests/safety reject_vt_keep_slot shows the removed slot-index and size guards are compile errors | #571 | fd8074045 | scripts/meter.sh |
 | rlp, vectors, fin, spv and mempool check (node/rlp.tl, vectors.tl, fin.tl, spv.tl, mempool.tl leave `@legacy`; val_glue.tl's 20 `vgl_*` forwarders into them drop) | node 10,993 of 67,759 function lines checked (16.2%, from 9,530, 14.2%); the five files 0 checker violations in the validator build (from 342 with `@legacy` dropped) and the follower build still 0; their trust is span getters for arena and mmap blocks (enc_at, nfin_*p, spv_*p, mp_*p), raw syscalls (read, open, clock_gettime, fork, nanosleep) and one forwarder per call into a still-`@legacy` file; val_glue.tl keeps 48 `vgl_*` forwarders (from 68) and gains vg_empty_root / vg_empty_ommers for import.tl's 32-byte hashes; src-tl 97,362 checked lines (34.1%, from 33.2%), 1,217 `@trusted` functions (from 1,124); tests/node/run.sh vectors unchanged | #572 | f4df760c6 | scripts/meter.sh; tests/node/check0/run.sh |
 | Disk state baseline before the disk engine (docs/STORAGE.md): kv.tl + trie_db.tl under tests/store/root_bench.sh on a real file | 10M slots: load 185,910 entries/s, 256 B/entry on disk, 10,000 writes/block in 1,080 ms (root 373, commit 708); 100.1M slots: load 113,787 entries/s, 256 B/entry (28.3 GB), 3,000 writes/block in 658 ms (root 507, commit 151), lazy reopen 88 ms, peak RSS 1.25 GB; 10,000 writes/block at 100M exits 94 (TD_ICAP) | (this PR) | (next docs change) | Hand (5 cores, 14 GB): root_bench.sh 1000000 20 10000 10 100 40000 16384 64 0 and root_bench.sh 10000000 20 3000 10 100 262144 49152 256 1 on main 4c2c9da9 |
+| Sort-based bulk import for eng.tl (store/eng.tl eng_bulk_*, kv.tl kv_xs_* external sort and kv_bulk_* bottom-up build, trie_db.tl td_sb_* streaming trie builder): same tables, encodings and root as the staged path | 1 GiB harness dump (22,777,212 entries), RAM 4096, log 256, interleaved before/after: wall 1,361.0 / 1,380.6 s -> 79.8 / 84.0 s (16.7x), 409 -> 205 B/entry (8.69 -> 4.36 GiB allocated), 65.56 -> 10.04 GB written (write amplification 45.0x -> 6.9x), peak RSS 2,514 -> 2,071 MiB; same root, kv_verify 0 | (this PR) | (next docs change) | Hand (5 cores, 14 GB): eng_bench PATH 0 4096 1 256 /home/hand/bloat/bloat-1024.bin, page cache dropped before each run, base main 4db91101 |
 
 Unreferenced (no number here, or no run on record):
 
@@ -2635,6 +2636,30 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/eng.tl` | `eng_kv_config` | kv_config and kv_tune (@legacy): kv's geometry, once per process |
 | `src-tl/store/eng.tl` | `eng_sd_read` | sd_read (@legacy disk) writes dst's n bytes |
 | `src-tl/store/eng.tl` | `eng_sd_write` | sd_write and sd_fsync (@legacy disk): reads src's n bytes |
+| `src-tl/store/eng.tl` | `eng_bkep` | eng_bk_ent0 is 0 or eng_bulk_begin's ENG_EN-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_bkpp` | eng_bk_ent1 is 0 or eng_bulk_begin's ENG_EN-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_bkwp` | eng_bk_wk is 0 or eng_bulk_begin's 256-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_bklp` | eng_bk_last is 0 or eng_bulk_begin's 64-byte block; halts on 0 |
+| `src-tl/store/eng.tl` | `eng_xs_init` | kv_xs_init (@legacy kv.tl): the spool starts at device offset off |
+| `src-tl/store/eng.tl` | `eng_xs_open` | kv_xs_open (@legacy): sorter id over size bytes of eng_bk_mem, eng_bulk_begin's block of eng_bk_memn bytes; halts past it |
+| `src-tl/store/eng.tl` | `eng_xs_room` | kv_xs_room (@legacy) |
+| `src-tl/store/eng.tl` | `eng_xs_add` | kv_xs_add (@legacy) copies e's kv_esize(e) bytes, checked against ENG_EN; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_xs_need` | kv_xs_need (@legacy) |
+| `src-tl/store/eng.tl` | `eng_xs_spill` | kv_xs_spill (@legacy): sorts and writes one run to the spool past kv's disk |
+| `src-tl/store/eng.tl` | `eng_xs_runs` | kv_xs_g (@legacy): runs written |
+| `src-tl/store/eng.tl` | `eng_xs_done` | kv_xs_done (@legacy) |
+| `src-tl/store/eng.tl` | `eng_xs_next` | kv_xs_next (@legacy) copies the next entry, kv_esize bytes checked against ENG_EN, to dst; its size, 0 at the end; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_kvw` | kv_mkw (@legacy kv.tl) writes round8(n) bytes at d, n <= 64 checked; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_bk_begin` | kv_bulk_begin (@legacy): checkpoints, then starts a bulk build |
+| `src-tl/store/eng.tl` | `eng_bk_copy` | kv_bulk_copy (@legacy): the old tree's table t into the bulk build |
+| `src-tl/store/eng.tl` | `eng_bk_adde` | kv_bulk_adde (@legacy) reads e's kv_esize(e) bytes, checked against ENG_EN; halts otherwise |
+| `src-tl/store/eng.tl` | `eng_bk_put` | kv_bulk_put (@legacy) reads key's klen and val's vlen bytes |
+| `src-tl/store/eng.tl` | `eng_bk_end` | kv_bulk_end (@legacy): the root, one superblock, kv_open's rc |
+| `src-tl/store/eng.tl` | `eng_sb_begin` | td_sb_begin (@legacy trie_db.tl) copies pre's 32 bytes |
+| `src-tl/store/eng.tl` | `eng_sb_begin0` | td_sb_begin (@legacy) without a prefix |
+| `src-tl/store/eng.tl` | `eng_sb_add` | td_sb_add (@legacy) copies k's 32 and v's vl bytes |
+| `src-tl/store/eng.tl` | `eng_sb_end` | td_sb_end (@legacy) writes out's 32 bytes |
+| `src-tl/store/eng.tl` | `eng_sb_drain` | td_sb_drain (@legacy): the staged trie nodes into sorters ENG_S3 / ENG_S4; 0, or the sorter + 1 that must spill first |
 | `src-tl/store/eng.tl` | `eng_set_cc` | cc is 0 or a caller's 32-byte code hash (eng_put_account's contract) |
 | `src-tl/store/eng.tl` | `eng_bulk_cc` | cc is 0 or a caller's 32-byte code hash (eng_bulk_account's contract) |
 | `src-tl/store/eng_file.tl` | `eng_dev_path` | reads the caller's NUL-terminated path, at most 4095 bytes, into filedisk's 4096-byte sd_path |
@@ -2642,6 +2667,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/eng_file.tl` | `eng_file_init` | filedisk.tl's sd_init (@legacy): truncates the open file to a fresh, zeroed size bytes |
 | `src-tl/store/eng_file.tl` | `eng_dev_open` | raw syscalls: open, flock(LOCK_EX   LOCK_NB), close and fstat into its own 256-byte eng_fst; the file's size from st_size at +48 |
 | `src-tl/store/eng_file.tl` | `eng_dev_close` | raw syscall: close of filedisk's open fd |
+| `src-tl/store/eng_file.tl` | `eng_dev_trim` | filedisk.tl's sd_truncate (@legacy): cuts the file to size bytes when it is longer (the import's spool) |
 | `src-tl/store/eng_sim.tl` | `eng_sim_init` | simdisk.tl's sd_init (@legacy): a fresh in-memory disk of size bytes |
 | `src-tl/store/mpt.tl` | `mpt_block` | arena_alloc and mmap halt when they fail, and give at least n bytes |
 | `src-tl/store/mpt.tl` | `mpt_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |

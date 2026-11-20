@@ -2828,4 +2828,754 @@ fn kv_verify() -> u64 {
     }
     return 0;
 }
+// ---- bulk build (eng.tl's sort-based import) ---------------------------
+//
+// kv_bulk_begin, then kv_bulk_put / kv_bulk_adde per record, each table's
+// records in strictly ascending key order (tables may interleave: each
+// table is its own stream), then kv_bulk_end. Leaves are filled in order
+// and written as soon as full; each table keeps one partial internal page
+// per height, written when full (KV_IMAX children), so pages go out
+// bottom-up in ascending page runs (kv_wout) with their checksums held by
+// their parents, and RAM is (1 + KV_MAXH) pages per table. kv_bulk_end
+// closes every stream, pads lower tables' tops with one-child internal
+// pages to the tallest table's height, puts a root over the tops (a single
+// table's top is the root itself), frees the pages of the tree
+// kv_bulk_begin found (free once the new superblock is durable), writes the
+// superblock in one kv_checkpoint and reloads with kv_open. The new tree
+// holds exactly the records added (eng.tl copies the old tree's tables 5 /
+// 6 in first). A crash before kv_bulk_end's superblock leaves the old tree:
+// new pages come from the free stack and above the high-water mark, never
+// from the old tree. The batch must be empty (exit 74); a key not above its
+// table's last exits 73.
+
+const KV_BT = 16;
+var kv_bk: u64;       // per table: leaf page, then KV_MAXH internal pages
+var kv_bk_last: u64;  // per table: last key (KV_KS)
+var kv_bk_cnt: u64;   // per table: records
+var kv_bk_lv: u64;    // per table: internal levels in use
+var kv_bk_top: u64;   // per table: pg, cs, height, then first key (KV_KS)
+var kv_bk_pk: u64;    // per level: a promoted first key (KV_KS)
+var kv_bk_ent: u64;   // kv_bulk_put's entry
+var kv_bk_k: u64;     // scratch key
+var kv_bk_root: u64;
+var kv_bk_old: u64;
+var kv_bk_oldh: u64;
+var kv_bk_n: u64;
+var kv_bk_canary: u64; // DST: 1 drops each table's last partial leaf
+
+fn kv_bk_pg(t: u64, l: u64) -> u64 {
+    return kv_bk + (t * (KV_MAXH + 1) + l) * KV_PAGE;
+}
+
+fn kv_ld(a: u64, t: u64) -> u64 {
+    return load64(a + t * 8);
+}
+
+fn kv_bulk_begin() -> u64 {
+    if kv_batch_len != 0 {
+        exit(74);
+    }
+    if kv_bk == 0 {
+        kv_bk = arena_alloc(KV_BT * (KV_MAXH + 1) * KV_PAGE);
+        kv_bk_last = arena_alloc(KV_BT * KV_KS);
+        kv_bk_cnt = arena_alloc(KV_BT * 8);
+        kv_bk_lv = arena_alloc(KV_BT * 8);
+        kv_bk_top = arena_alloc(KV_BT * 128);
+        kv_bk_pk = arena_alloc((KV_MAXH + 2) * KV_KS);
+        kv_bk_ent = arena_alloc(16 + KV_KMAX + KV_VMAX + 8);
+        kv_bk_k = arena_alloc(2 * KV_KS);
+        kv_bk_root = arena_alloc(KV_PAGE);
+    }
+    kv_checkpoint();
+    kv_bk_old = load64(kv_spg + kv_root * 8);
+    kv_bk_oldh = kv_height;
+    let t = 0;
+    while t < KV_BT fuel KV_BT {
+        store64(kv_bk_cnt + t * 8, 0);
+        store64(kv_bk_lv + t * 8, 0);
+        sd_zero(kv_bk_pg(t, 0), KV_PAGE);
+        kv_leaf_reinit(kv_bk_pg(t, 0));
+        t = t + 1;
+    }
+    kv_bk_n = 0;
+    kv_wgen = kv_gen + 1;
+    kv_run_n = 0;
+    return 0;
+}
+
+// Page image p to a fresh page; its page number, its checksum in kv_fcs.
+fn kv_bk_write(p: u64) -> u64 {
+    sd_copy(kv_wbuf, p, KV_PAGE);
+    let pg = kv_palloc();
+    kv_wpage(pg);
+    return pg;
+}
+
+// Child (pg, cs, first key k) into table t's internal level l (height
+// l + 1), writing the level's page first when it is full.
+fn kv_bk_push(t: u64, l: u64, pg: u64, cs: u64, k: u64) -> u64 {
+    if l >= KV_MAXH {
+        exit(82);
+    }
+    let p = kv_bk_pg(t, l);
+    if kv_ld(kv_bk_lv, t) < l {
+        store64(kv_bk_lv + t * 8, l);
+        sd_zero(p, KV_PAGE);
+        store64(p, 2);
+    }
+    let n = kv_n(p);
+    if n == KV_IMAX {
+        let pk = kv_bk_pk + l * KV_KS;
+        sd_copy(pk, kv_ikey(p, 0), KV_KS);
+        let wpg = kv_bk_write(p);
+        kv_bk_push(t, l + 1, wpg, kv_fcs, pk);
+        store64(p, 2);
+        n = 0;
+    }
+    let e = p + KV_PH + n * KV_IE;
+    store64(e, pg);
+    store64(e + 8, cs);
+    sd_copy(e + 16, k, KV_KS);
+    kv_set_n(p, n + 1);
+    return 0;
+}
+
+// Table t's leaf page to disk, its first key up to level 1.
+fn kv_bk_leaf_out(t: u64) -> u64 {
+    let p = kv_bk_pg(t, 0);
+    let k = kv_bk_pk;
+    kv_ekey(k, p + kv_dir(p, 0));
+    let pg = kv_bk_write(p);
+    kv_bk_push(t, 1, pg, kv_fcs, k);
+    kv_leaf_reinit(p);
+    return 0;
+}
+
+// Leaf entry e (table word, klen | vlen << 8, key words, value) appended
+// to its table's stream.
+fn kv_bulk_adde(e: u64) -> u64 {
+    let t = load64(e);
+    if t >= KV_BT || kv_klen(e) > KV_KMAX || kv_vlen(e) > KV_VMAX {
+        exit(76);
+    }
+    let k = kv_bk_k;
+    kv_ekey(k, e);
+    let last = kv_bk_last + t * KV_KS;
+    if kv_ld(kv_bk_cnt, t) > 0 {
+        if kv_cmp(last, k) != 0 {
+            exit(73);
+        }
+    }
+    sd_copy(last, k, KV_KS);
+    let p = kv_bk_pg(t, 0);
+    if kv_heap(p) < KV_PH + 2 * kv_n(p) + 2 + kv_esize(e) {
+        kv_bk_leaf_out(t);
+    }
+    kv_leaf_app(p, e);
+    store64(kv_bk_cnt + t * 8, kv_ld(kv_bk_cnt, t) + 1);
+    kv_bk_n = kv_bk_n + 1;
+    return 0;
+}
+
+// (table, key bytes, value bytes) appended to the table's stream.
+fn kv_bulk_put(table: u64, key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
+    if klen > KV_KMAX || vlen > KV_VMAX {
+        exit(76);
+    }
+    let e = kv_bk_ent;
+    store64(e, table);
+    store64(e + 8, klen | (vlen << 8));
+    sd_zero(e + 16, KV_KMAX + KV_VMAX + 8);
+    kv_mkw(e + 16, key, klen);
+    sd_copy(e + 16 + kv_round(klen, 8), val, vlen);
+    return kv_bulk_adde(e);
+}
+
+// Table t's stream closed: its top (pg, cs, height, first key).
+fn kv_bk_close(t: u64) -> u64 {
+    let top = kv_bk_top + t * 128;
+    let p = kv_bk_pg(t, 0);
+    if kv_n(p) > 0 && kv_bk_canary != 1 {
+        kv_bk_leaf_out(t);
+    }
+    let lv = kv_ld(kv_bk_lv, t);
+    let l = 1;
+    while l < lv fuel KV_MAXH {
+        let q = kv_bk_pg(t, l);
+        if kv_n(q) > 0 {
+            let pk = kv_bk_pk + l * KV_KS;
+            sd_copy(pk, kv_ikey(q, 0), KV_KS);
+            let wpg = kv_bk_write(q);
+            kv_bk_push(t, l + 1, wpg, kv_fcs, pk);
+            store64(q, 2);
+        }
+        l = l + 1;
+    }
+    // the top level's page; a single child is the top itself
+    let q = kv_bk_pg(t, lv);
+    if kv_n(q) == 1 {
+        store64(top, kv_child(q, 0));
+        store64(top + 8, load64(q + KV_PH + 8));
+        store64(top + 16, lv);
+    } else {
+        store64(top, kv_bk_write(q));
+        store64(top + 8, kv_fcs);
+        store64(top + 16, lv + 1);
+    }
+    sd_copy(top + 24, kv_ikey(q, 0), KV_KS);
+    return 0;
+}
+
+// Pages of the on-disk subtree at pg (height h) become free with the next
+// superblock.
+fn kv_bk_free(pg: u64, h: u64, lvl: u64) -> u64 {
+    if pg == 0 || lvl > KV_MAXH {
+        exit(82);
+    }
+    kv_page_gone(pg);
+    if h > 1 {
+        let b = kv_scanb + lvl * KV_PAGE;
+        sd_read(kv_pgoff(pg), b, KV_PAGE);
+        let n = kv_n(b);
+        let i = 0;
+        while i < n fuel 128 {
+            kv_bk_free(kv_child(b, i), h - 1, lvl + 1);
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+// Closes every stream, writes the root and the superblock, reloads:
+// kv_open's rc (0 ok).
+fn kv_bulk_end() -> u64 {
+    let hmax = 0;
+    let nt = 0;
+    let t = 0;
+    while t < KV_BT fuel KV_BT {
+        if kv_ld(kv_bk_cnt, t) > 0 {
+            if kv_bk_canary == 1 && kv_ld(kv_bk_lv, t) == 0 {
+                // the canary drops a lone partial leaf: the table is gone
+                kv_bk_n = kv_bk_n - kv_ld(kv_bk_cnt, t);
+                store64(kv_bk_cnt + t * 8, 0);
+            } else {
+                kv_bk_close(t);
+                let h = load64(kv_bk_top + t * 128 + 16);
+                if h > hmax {
+                    hmax = h;
+                }
+                nt = nt + 1;
+            }
+        }
+        t = t + 1;
+    }
+    let root = kv_bk_root;
+    sd_zero(root, KV_PAGE);
+    let rh = 1;
+    let rcs = 0;
+    let rpg = 0;
+    if nt == 0 {
+        kv_leaf_reinit(root);
+        rpg = kv_bk_write(root);
+        rcs = kv_fcs;
+    } else {
+        // pad every top to hmax, then one root over them (or the only top)
+        store64(root, 2);
+        t = 0;
+        while t < KV_BT fuel KV_BT {
+            if kv_ld(kv_bk_cnt, t) > 0 {
+                let top = kv_bk_top + t * 128;
+                while load64(top + 16) < hmax fuel KV_MAXH {
+                    sd_zero(kv_wbuf, KV_PAGE);
+                    store64(kv_wbuf, 2 | (1 << 8));
+                    store64(kv_wbuf + KV_PH, load64(top));
+                    store64(kv_wbuf + KV_PH + 8, load64(top + 8));
+                    sd_copy(kv_wbuf + KV_PH + 16, top + 24, KV_KS);
+                    let pg = kv_palloc();
+                    kv_wpage(pg);
+                    store64(top, pg);
+                    store64(top + 8, kv_fcs);
+                    store64(top + 16, load64(top + 16) + 1);
+                }
+                let n = kv_n(root);
+                let e = root + KV_PH + n * KV_IE;
+                store64(e, load64(top));
+                store64(e + 8, load64(top + 8));
+                sd_copy(e + 16, top + 24, KV_KS);
+                kv_set_n(root, n + 1);
+                rpg = load64(top);
+                rcs = load64(top + 8);
+            }
+            t = t + 1;
+        }
+        rh = hmax;
+        if nt > 1 {
+            rpg = kv_bk_write(root);
+            rcs = kv_fcs;
+            rh = hmax + 1;
+        }
+    }
+    kv_wflush();
+    if kv_bk_old != 0 {
+        kv_bk_free(kv_bk_old, kv_bk_oldh, 0);
+    }
+    if load64(kv_sdirty + kv_root * 8) != 0 {
+        exit(74);
+    }
+    store64(kv_spg + kv_root * 8, rpg);
+    store64(kv_scs + kv_root * 8, rcs);
+    if rh > KV_MAXH {
+        exit(82);
+    }
+    kv_height = rh;
+    kv_live = kv_bk_n;
+    kv_checkpoint();
+    return kv_open();
+}
+
+// ---- external sort (eng.tl's sort-based import) -------------------------
+//
+// KV_XS_N sorters of kv leaf entries (table word, klen | vlen << 8, key
+// words, value: kv_bulk_adde's format), each in a caller's RAM region:
+// entries grow up from the region's base, 24-byte items (first key word,
+// the key word at byte kb or 0, offset) down from its top. A full region
+// is sorted (LSD radix, 16-bit digits, on the first word and the top half
+// of the second; runs of equal digits by the full key) and spilled as one
+// sorted run to the spool, a device area past kv's disk that the caller
+// grows (kv_xs_need) and trims. kv_xs_done then reads the entries back in
+// key order: from RAM when nothing was spilled, else by merging the runs,
+// each through a buffer carved from the region. Equal keys all come back
+// (the caller resolves them). Sorting never writes kv's pages.
+
+const KV_XS_N = 4;
+const KV_XS_RMAX = 256;
+const KV_XS_WB = 1048576;
+const KV_XS_EMAX = 1112;
+var kv_xs_st: u64;    // per id: 16 words (see kv_xs_g)
+var kv_xs_rs: u64;    // per id, run: start offset
+var kv_xs_re: u64;    // per id, run: end offset
+var kv_xs_mb: u64;    // per id, run: merge buffer
+var kv_xs_ml: u64;    // per id, run: bytes in the buffer
+var kv_xs_mp: u64;    // per id, run: position in the buffer
+var kv_xs_mf: u64;    // per id, run: next offset to read
+var kv_xs_hist: u64;
+var kv_xs_wb: u64;
+var kv_xs_wpos: u64;
+var kv_xs_woff: u64;
+var kv_xs_ka: u64;
+var kv_xs_kb: u64;
+var kv_xs_spool: u64; // next free spool offset
+var kv_xs_spilled: u64; // bytes spilled, all sorters
+
+// words: 0 base, 1 size, 2 entry bytes, 3 items, 4 kb, 5 runs, 6 mode
+// (0 adding, 1 RAM, 2 merge), 7 RAM cursor, 8 merge buffer bytes,
+// 9 run to advance + 1, 10 entries added
+fn kv_xs_g(id: u64, k: u64) -> u64 {
+    return load64(kv_xs_st + (id * 16 + k) * 8);
+}
+
+fn kv_xs_s(id: u64, k: u64, v: u64) -> u64 {
+    store64(kv_xs_st + (id * 16 + k) * 8, v);
+    return 0;
+}
+
+fn kv_xs_ra(a: u64, id: u64, r: u64) -> u64 {
+    return a + (id * KV_XS_RMAX + r) * 8;
+}
+
+// The spool starts at device offset off (512-aligned).
+fn kv_xs_init(off: u64) -> u64 {
+    if kv_xs_st == 0 {
+        kv_xs_st = arena_alloc(KV_XS_N * 16 * 8);
+        kv_xs_rs = arena_alloc(KV_XS_N * KV_XS_RMAX * 8);
+        kv_xs_re = arena_alloc(KV_XS_N * KV_XS_RMAX * 8);
+        kv_xs_mb = arena_alloc(KV_XS_N * KV_XS_RMAX * 8);
+        kv_xs_ml = arena_alloc(KV_XS_N * KV_XS_RMAX * 8);
+        kv_xs_mp = arena_alloc(KV_XS_N * KV_XS_RMAX * 8);
+        kv_xs_mf = arena_alloc(KV_XS_N * KV_XS_RMAX * 8);
+        kv_xs_hist = arena_alloc(65536 * 8);
+        kv_xs_wb = arena_alloc(KV_XS_WB);
+        kv_xs_ka = arena_alloc(KV_KS);
+        kv_xs_kb = arena_alloc(KV_KS);
+    }
+    if off % 512 != 0 {
+        exit(86);
+    }
+    kv_xs_spool = off;
+    kv_xs_spilled = 0;
+    return 0;
+}
+
+// Sorter id over the region [base, base + size), secondary key word at
+// key byte kb (a multiple of 8).
+fn kv_xs_open(id: u64, base: u64, size: u64, kb: u64) -> u64 {
+    if id >= KV_XS_N || size < 4 * KV_XS_EMAX + 1024 || kb % 8 != 0 || base % 8 != 0 {
+        exit(86);
+    }
+    let k = 0;
+    while k < 16 fuel 16 {
+        kv_xs_s(id, k, 0);
+        k = k + 1;
+    }
+    kv_xs_s(id, 0, base);
+    kv_xs_s(id, 1, size / 8 * 8);
+    kv_xs_s(id, 4, kb);
+    return 0;
+}
+
+// 1 when an entry of esz bytes fits without a spill.
+fn kv_xs_room(id: u64, esz: u64) -> u64 {
+    let need = kv_xs_g(id, 2) + esz + 48 * (kv_xs_g(id, 3) + 1) + 64;
+    if need <= kv_xs_g(id, 1) {
+        return 1;
+    }
+    return 0;
+}
+
+fn kv_xs_item(id: u64, i: u64) -> u64 {
+    return kv_xs_g(id, 0) + kv_xs_g(id, 1) - 24 * kv_xs_g(id, 3) + 24 * i;
+}
+
+// Appends entry e (call kv_xs_room first: exits 86 when full).
+fn kv_xs_add(id: u64, e: u64) -> u64 {
+    if kv_xs_g(id, 6) != 0 {
+        exit(86);
+    }
+    let esz = kv_esize(e);
+    if kv_xs_room(id, esz) == 0 {
+        exit(86);
+    }
+    let base = kv_xs_g(id, 0);
+    let used = kv_xs_g(id, 2);
+    sd_copy(base + used, e, esz);
+    let kl = kv_klen(e);
+    let w1 = 0;
+    if kl > 0 {
+        w1 = load64(e + 16);
+    }
+    let kb = kv_xs_g(id, 4);
+    let w2 = 0;
+    if kb < kl {
+        w2 = load64(e + 16 + kb);
+    }
+    let n = kv_xs_g(id, 3);
+    let it = base + kv_xs_g(id, 1) - 24 * (n + 1);
+    store64(it, w1);
+    store64(it + 8, w2);
+    store64(it + 16, used);
+    kv_xs_s(id, 2, used + esz);
+    kv_xs_s(id, 3, n + 1);
+    kv_xs_s(id, 10, kv_xs_g(id, 10) + 1);
+    return 0;
+}
+
+// Entries a and b: 0 a < b, 1 equal keys, 2 a > b.
+fn kv_xs_ecmp(a: u64, b: u64) -> u64 {
+    kv_ekey(kv_xs_ka, a);
+    kv_ekey(kv_xs_kb, b);
+    return kv_cmp(kv_xs_ka, kv_xs_kb);
+}
+
+// Sorts sorter id's items in place by key.
+fn kv_xs_sort(id: u64) -> u64 {
+    let n = kv_xs_g(id, 3);
+    if n < 2 {
+        return 0;
+    }
+    let base = kv_xs_g(id, 0);
+    let a = kv_xs_item(id, 0);
+    let t = base + kv_round(kv_xs_g(id, 2), 8);
+    let src = a;
+    let dst = t;
+    let pass = 0;
+    while pass < 6 fuel 6 {
+        // w2 bits 32..63, then w1 bits 0..63
+        let wo = 8;
+        let sh = 32 + 16 * pass;
+        if pass >= 2 {
+            wo = 0;
+            sh = 16 * (pass - 2);
+        }
+        sd_zero(kv_xs_hist, 65536 * 8);
+        let i = 0;
+        while i < n fuel KV_FUEL {
+            let d = (load64(src + 24 * i + wo) >> sh) & 65535;
+            store64(kv_xs_hist + d * 8, load64(kv_xs_hist + d * 8) + 1);
+            i = i + 1;
+        }
+        let d0 = (load64(src + wo) >> sh) & 65535;
+        if load64(kv_xs_hist + d0 * 8) != n {
+            let sum = 0;
+            let d = 0;
+            while d < 65536 fuel 65536 {
+                let c = load64(kv_xs_hist + d * 8);
+                store64(kv_xs_hist + d * 8, sum);
+                sum = sum + c;
+                d = d + 1;
+            }
+            i = 0;
+            while i < n fuel KV_FUEL {
+                let s = src + 24 * i;
+                let dd = (load64(s + wo) >> sh) & 65535;
+                let j = load64(kv_xs_hist + dd * 8);
+                store64(kv_xs_hist + dd * 8, j + 1);
+                let q = dst + 24 * j;
+                store64(q, load64(s));
+                store64(q + 8, load64(s + 8));
+                store64(q + 16, load64(s + 16));
+                i = i + 1;
+            }
+            let tmp = src;
+            src = dst;
+            dst = tmp;
+        }
+        pass = pass + 1;
+    }
+    if src != a {
+        sd_copy(a, src, 24 * n);
+    }
+    // runs of equal (w1, top of w2): insertion sort by the full key
+    let i = 0;
+    while i < n fuel KV_FUEL {
+        let j = i + 1;
+        while j < n fuel KV_FUEL {
+            let p = a + 24 * i;
+            let q = a + 24 * j;
+            if load64(p) != load64(q) || (load64(p + 8) >> 32) != (load64(q + 8) >> 32) {
+                break;
+            }
+            j = j + 1;
+        }
+        if j - i > 1 {
+            let x = i + 1;
+            while x < j fuel KV_FUEL {
+                let y = x;
+                while y > i fuel KV_FUEL {
+                    let p = a + 24 * (y - 1);
+                    let q = a + 24 * y;
+                    if kv_xs_ecmp(base + load64(q + 16), base + load64(p + 16)) != 0 {
+                        break;
+                    }
+                    let w0 = load64(p);
+                    let w1 = load64(p + 8);
+                    let w2 = load64(p + 16);
+                    store64(p, load64(q));
+                    store64(p + 8, load64(q + 8));
+                    store64(p + 16, load64(q + 16));
+                    store64(q, w0);
+                    store64(q + 8, w1);
+                    store64(q + 16, w2);
+                    y = y - 1;
+                }
+                x = x + 1;
+            }
+        }
+        i = j;
+    }
+    return 0;
+}
+
+// Device bytes the spool needs before sorter id spills.
+fn kv_xs_need(id: u64) -> u64 {
+    return kv_xs_spool + kv_round(kv_xs_g(id, 2), 512);
+}
+
+fn kv_xs_wput(src: u64, n: u64) -> u64 {
+    let o = 0;
+    while o < n fuel KV_FUEL {
+        let c = n - o;
+        if c > KV_XS_WB - kv_xs_wpos {
+            c = KV_XS_WB - kv_xs_wpos;
+        }
+        sd_copy(kv_xs_wb + kv_xs_wpos, src + o, c);
+        kv_xs_wpos = kv_xs_wpos + c;
+        o = o + c;
+        if kv_xs_wpos == KV_XS_WB {
+            sd_write(kv_xs_woff, kv_xs_wb, KV_XS_WB);
+            kv_xs_woff = kv_xs_woff + KV_XS_WB;
+            kv_xs_wpos = 0;
+        }
+    }
+    return 0;
+}
+
+// Sorts sorter id's entries and writes them to the spool as one run.
+fn kv_xs_spill(id: u64) -> u64 {
+    let n = kv_xs_g(id, 3);
+    if n == 0 {
+        return 0;
+    }
+    let r = kv_xs_g(id, 5);
+    if r >= KV_XS_RMAX {
+        exit(86);
+    }
+    kv_xs_sort(id);
+    let base = kv_xs_g(id, 0);
+    let a = kv_xs_item(id, 0);
+    let start = kv_xs_spool;
+    kv_xs_woff = start;
+    kv_xs_wpos = 0;
+    let bytes = 0;
+    let i = 0;
+    while i < n fuel KV_FUEL {
+        let e = base + load64(a + 24 * i + 16);
+        let sz = kv_esize(e);
+        kv_xs_wput(e, sz);
+        bytes = bytes + sz;
+        i = i + 1;
+    }
+    if kv_xs_wpos > 0 {
+        let pad = kv_round(kv_xs_wpos, 512);
+        sd_zero(kv_xs_wb + kv_xs_wpos, pad - kv_xs_wpos);
+        sd_write(kv_xs_woff, kv_xs_wb, pad);
+    }
+    store64(kv_xs_ra(kv_xs_rs, id, r), start);
+    store64(kv_xs_ra(kv_xs_re, id, r), start + bytes);
+    kv_xs_spool = kv_round(start + bytes, 512);
+    kv_xs_spilled = kv_xs_spilled + bytes;
+    kv_xs_s(id, 5, r + 1);
+    kv_xs_s(id, 2, 0);
+    kv_xs_s(id, 3, 0);
+    return 0;
+}
+
+// No more entries: start reading sorter id back in key order. When it
+// spilled, the caller spilled its last entries too (exits 86 otherwise).
+fn kv_xs_done(id: u64) -> u64 {
+    let nr = kv_xs_g(id, 5);
+    if nr == 0 {
+        kv_xs_sort(id);
+        kv_xs_s(id, 6, 1);
+        kv_xs_s(id, 7, 0);
+        return 0;
+    }
+    if kv_xs_g(id, 3) != 0 {
+        exit(86);
+    }
+    let bsz = kv_xs_g(id, 1) / nr / 512 * 512;
+    if bsz < 2 * KV_XS_EMAX + 512 {
+        exit(87);
+    }
+    let r = 0;
+    while r < nr fuel KV_XS_RMAX {
+        store64(kv_xs_ra(kv_xs_mb, id, r), kv_xs_g(id, 0) + r * bsz);
+        store64(kv_xs_ra(kv_xs_ml, id, r), 0);
+        store64(kv_xs_ra(kv_xs_mp, id, r), 0);
+        store64(kv_xs_ra(kv_xs_mf, id, r), load64(kv_xs_ra(kv_xs_rs, id, r)));
+        r = r + 1;
+    }
+    kv_xs_s(id, 8, bsz);
+    kv_xs_s(id, 9, 0);
+    kv_xs_s(id, 6, 2);
+    return 0;
+}
+
+// 1 when run r of sorter id has a whole entry at its position (reading
+// more of the run as needed), 0 when the run is done.
+fn kv_xs_fill(id: u64, r: u64) -> u64 {
+    let b = load64(kv_xs_ra(kv_xs_mb, id, r));
+    let l = load64(kv_xs_ra(kv_xs_ml, id, r));
+    let p = load64(kv_xs_ra(kv_xs_mp, id, r));
+    if l - p >= 16 {
+        if l - p >= kv_esize(b + p) {
+            return 1;
+        }
+    }
+    let f = load64(kv_xs_ra(kv_xs_mf, id, r));
+    let end = load64(kv_xs_ra(kv_xs_re, id, r));
+    if f >= end {
+        if p != l {
+            exit(88);
+        }
+        return 0;
+    }
+    let rem = l - p;
+    if rem > 0 {
+        sd_copy(b, b + p, rem);
+    }
+    let c = kv_xs_g(id, 8) - rem;
+    if c > end - f {
+        c = end - f;
+    }
+    sd_read(f, b + rem, c);
+    store64(kv_xs_ra(kv_xs_mf, id, r), f + c);
+    store64(kv_xs_ra(kv_xs_ml, id, r), rem + c);
+    store64(kv_xs_ra(kv_xs_mp, id, r), 0);
+    if rem + c < 16 || rem + c < kv_esize(b) {
+        exit(88);
+    }
+    return 1;
+}
+
+// The next entry in key order (valid until the next call), or 0.
+fn kv_xs_next(id: u64) -> u64 {
+    let mode = kv_xs_g(id, 6);
+    if mode == 1 {
+        let i = kv_xs_g(id, 7);
+        if i >= kv_xs_g(id, 3) {
+            return 0;
+        }
+        kv_xs_s(id, 7, i + 1);
+        return kv_xs_g(id, 0) + load64(kv_xs_item(id, i) + 16);
+    }
+    if mode != 2 {
+        exit(86);
+    }
+    let adv = kv_xs_g(id, 9);
+    if adv != 0 {
+        let r = adv - 1;
+        let p = load64(kv_xs_ra(kv_xs_mp, id, r));
+        let b = load64(kv_xs_ra(kv_xs_mb, id, r));
+        store64(kv_xs_ra(kv_xs_mp, id, r), p + kv_esize(b + p));
+        kv_xs_s(id, 9, 0);
+    }
+    let best = 0;
+    let be = 0;
+    let nr = kv_xs_g(id, 5);
+    let r = 0;
+    while r < nr fuel KV_XS_RMAX {
+        if kv_xs_fill(id, r) == 1 {
+            let e = load64(kv_xs_ra(kv_xs_mb, id, r)) + load64(kv_xs_ra(kv_xs_mp, id, r));
+            if be == 0 {
+                be = e;
+                best = r;
+            } else {
+                let x = load64(e + 16);
+                let y = load64(be + 16);
+                if x < y || (x == y && kv_xs_ecmp(e, be) == 0) {
+                    be = e;
+                    best = r;
+                }
+            }
+        }
+        r = r + 1;
+    }
+    if be == 0 {
+        return 0;
+    }
+    kv_xs_s(id, 9, best + 1);
+    return be;
+}
+
+// Room for cnt entries of bytes in all without a spill.
+fn kv_xs_roomn(id: u64, bytes: u64, cnt: u64) -> u64 {
+    let need = kv_xs_g(id, 2) + bytes + 48 * (kv_xs_g(id, 3) + cnt) + 64;
+    if need <= kv_xs_g(id, 1) {
+        return 1;
+    }
+    return 0;
+}
+
+// Every entry of the current tree's table t into the bulk build (its
+// stream must not have started).
+fn kv_bulk_copy(t: u64) -> u64 {
+    sd_zero(kv_bk_k, KV_KS);
+    let ok = kv_seekk(t, kv_bk_k, 0);
+    while ok == 1 fuel KV_FUEL {
+        kv_bulk_adde(kv_cur_ent());
+        ok = kv_next();
+    }
+    return 0;
+}
+
 @legacy;

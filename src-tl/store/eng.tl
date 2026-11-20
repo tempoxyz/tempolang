@@ -42,10 +42,7 @@
 //   7 Preimages       keccak(x) -> x (address 20 B, slot 32 B)
 //   9 Meta            key 0^32: block LE8 | root 32 (state_kv.tl's); key
 //                     0^31 01: len LE8 | opaque meta bytes (<= 256)
-//  10, 11             import scratch (eng_bulk_*): 10 keccak(addr) |
-//                     keccak(slot) -> value | slot; 11 keccak(addr) -> addr
-//                     20 | nonce LE8 | balance | code hash | commitment.
-//                     Empty once eng_bulk_finish returns 0.
+//  10, 11             unused (earlier imports' scratch); never written.
 //
 // Limits (v0): a staged batch holds up to ENG_ACAP (65,536) accounts,
 // ENG_SCAP (131,072) slot writes, ENG_CCAP (4,096) codes in ENG_CBUF
@@ -54,9 +51,11 @@
 // touch up to trie_db.tl's TD_ICAP (262,144) items (exit 94 past it). The
 // datadir file is sized once, at creation: eng_config's disk size, or for
 // an import ENG_BPE (1,024) bytes per expected entry + the log + 8 MiB,
-// sparse; it does not grow. Meta is at most 256 bytes. Imports run 65,536
-// slots per storage chunk and 4,096 accounts per account-trie chunk (less
-// with a small log), one kv commit each.
+// sparse; kv never grows it. An import's sorted runs go past that size
+// (the file grows while importing) and are cut off when it finishes. Meta
+// is at most 256 bytes. An import's sorters take about 768 bytes per
+// expected entry, at most half of eng_config_ram's budget (at least
+// 256 KiB).
 //
 // API (signatures; see each function):
 //   eng_config(disk_mib, log_mib)   before eng_open / eng_bulk_begin
@@ -91,9 +90,10 @@
 //   eng_bulk_begin(path, expected_entries) -> rc   fresh datadir, marker
 //   eng_bulk_account(addr20, nonce, bal32, codehash32, cc32_or_0) -> rc
 //   eng_bulk_slot(addr20, slot32, val32) -> rc     (zero values skipped;
-//     a repeated (addr, slot) or account keeps the LAST value: reth keeps
-//     the numerically larger; generated dumps never repeat keys; the v1
-//     sort-based loader will keep the max)
+//     a repeated (addr, slot) keeps the numerically larger value, reth's
+//     rule, whatever the order; a repeated account keeps the larger record
+//     (nonce big-endian, then balance, code hash, commitment); a repeated
+//     code is one code)
 //   eng_bulk_code(hash32, ptr, len) -> rc
 //   eng_bulk_progress() -> entries so far
 //   eng_bulk_finish(meta_ptr, meta_len, root_out32) -> rc
@@ -113,16 +113,24 @@
 // code, Meta; then one kv_commit(block). kv applies a batch in order, so a
 // wipe's deletes come before the re-created account's puts.
 //
-// Import: phase 1 (eng_bulk_*) writes entries as they come into the
-// scratch tables 10 / 11 (code straight to 5 / 6), committing whenever the
-// batch is near kv's cap. eng_bulk_finish walks table 11 in hashed-address
-// order; per account it moves its table-10 slots in hashed-slot chunks
-// (eng_bulk_chunk) into table 2 / 7 and builds the storage trie
-// incrementally (td_trie_root over the stored nodes plus the chunk, one
-// kv_commit per chunk); accounts go to table 1 / 7 and the account trie in
-// chunks of eng_bulk_ach. The last commit carries Meta; then the header's
-// import flag is cleared. A crash before that last commit leaves the flag
-// and no Meta: eng_open returns 5. RAM: one chunk, not the entries.
+// Import (sort-based): phase 1 (eng_bulk_account / eng_bulk_slot) hashes
+// each entry and appends it to RAM sorters (kv.tl's kv_xs_*: accounts and
+// slots keyed like table 2, an account's hashed address sorting just
+// before its slots; preimages keyed like table 7); a full sorter radix-
+// sorts and writes one sorted run to the end of the file, past kv's disk,
+// in large sequential writes. Codes go through kv's batch to tables 5 / 6
+// as before. eng_bulk_finish merges each sorter's runs, keeps the larger
+// value of equal keys, and builds the whole tree with kv's bulk build
+// (kv_bulk_*: leaves filled in key order and written once, internal pages
+// bottom-up, each table its own stream): tables 1 and 2 stream in while
+// each storage trie, then the account trie, is built bottom-up over its
+// sorted leaves (trie_db.tl's td_sb_*); the trie nodes (tables 3 / 4,
+// produced in post-order) go through two more sorters, then tables 3, 4, 7
+// and Meta stream in, and one superblock lands the tree (codes copied over
+// from the phase-1 tree). Then the header's import flag is cleared and the
+// runs are cut off. A crash before the superblock leaves the phase-1 tree
+// without Meta and the flag: eng_open returns 5. RAM: the sorters and
+// fixed buffers, not the entries.
 
 const ENG_ACAP = 65536;
 const ENG_SCAP = 131072;
@@ -171,7 +179,7 @@ const S_ENC = 128;
 var eng_ready: u64;
 var eng_isopen: u64;
 var eng_bulk: u64;
-var eng_canary: u64;     // 1: skip td_wipe on delete; 2: storage root of a deleted-then-recreated account over the stale storage
+var eng_canary: u64;     // 1: skip td_wipe on delete; 2: storage root of a deleted-then-recreated account over the stale storage; 4: an import keeps the smaller of equal keys
 var eng_cfg_disk: u64;
 var eng_cfg_log: u64;
 var eng_accts: u64;
@@ -201,10 +209,15 @@ var eng_it_key: u64;
 var eng_it_on: u64;
 var eng_it_first: u64;
 var eng_bulk_n: u64;
-var eng_bulk_since: u64;
-var eng_bulk_chunk: u64;  // slots per storage chunk in eng_bulk_finish (0: from the log size)
-var eng_bulk_ach: u64;    // accounts per account-trie chunk (0: from the log size)
-var eng_bulk_p1: u64;     // phase-1 entries per commit (0: only the batch cap)
+var eng_bulk_mem: u64;    // import sorter memory in bytes (0: from expected entries and RAM); the DST sets it small
+var eng_bk_mem: u64;      // the sorters' block, eng_bk_memn bytes
+var eng_bk_memn: u64;
+var eng_bk_ent0: u64;
+var eng_bk_ent1: u64;
+var eng_bk_wk: u64;
+var eng_bk_last: u64;
+var eng_bk_lastok: u64;
+var eng_bk_acct: u64;     // 1 while an imported account's storage trie is open
 var eng_n_commits: u64;
 var eng_n_wiped: u64;
 var eng_n_kvc: u64;
@@ -538,6 +551,152 @@ const ENG_MBN = 264;
     sd_write(off, src, n);
     sd_fsync();
     return 0;
+}
+
+// --- bulk-import seams (eng_bulk_*): the external sorter, kv's bulk build
+// and the streaming trie builder, all @legacy in kv.tl / trie_db.tl.
+
+@trusted("eng_bk_ent0 is 0 or eng_bulk_begin's ENG_EN-byte block; halts on 0") @span(return, ENG_EN) fn eng_bkep() -> u64 {
+    if eng_bk_ent0 == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_bk_ent0;
+}
+
+@trusted("eng_bk_ent1 is 0 or eng_bulk_begin's ENG_EN-byte block; halts on 0") @span(return, ENG_EN) fn eng_bkpp() -> u64 {
+    if eng_bk_ent1 == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_bk_ent1;
+}
+
+@trusted("eng_bk_wk is 0 or eng_bulk_begin's 256-byte block; halts on 0") @span(return, 256) fn eng_bkwp() -> u64 {
+    if eng_bk_wk == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_bk_wk;
+}
+
+@trusted("eng_bk_last is 0 or eng_bulk_begin's 64-byte block; halts on 0") @span(return, 64) fn eng_bklp() -> u64 {
+    if eng_bk_last == 0 {
+        eng_halt(ENG_HALT);
+    }
+    return eng_bk_last;
+}
+
+@trusted("kv_xs_init (@legacy kv.tl): the spool starts at device offset off") fn eng_xs_init(off: u64) -> u64 {
+    kv_xs_init(off);
+    return 0;
+}
+
+@trusted("kv_xs_open (@legacy): sorter id over size bytes of eng_bk_mem, eng_bulk_begin's block of eng_bk_memn bytes; halts past it") fn eng_xs_open(id: u64, off: u64, size: u64, kb: u64) -> u64 {
+    if off + size > eng_bk_memn {
+        eng_halt(ENG_HALT);
+    }
+    kv_xs_open(id, eng_bk_mem + off, size, kb);
+    return 0;
+}
+
+@trusted("kv_xs_room (@legacy)") fn eng_xs_room(id: u64, esz: u64) -> u64 {
+    return kv_xs_room(id, esz);
+}
+
+@trusted("kv_xs_add (@legacy) copies e's kv_esize(e) bytes, checked against ENG_EN; halts otherwise") @span(e, ENG_EN) fn eng_xs_add(id: u64, e: u64) -> u64 {
+    if kv_esize(e) > ENG_EN {
+        eng_halt(ENG_HALT);
+    }
+    kv_xs_add(id, e);
+    return 0;
+}
+
+@trusted("kv_xs_need (@legacy)") fn eng_xs_need(id: u64) -> u64 {
+    return kv_xs_need(id);
+}
+
+@trusted("kv_xs_spill (@legacy): sorts and writes one run to the spool past kv's disk") fn eng_xs_spill(id: u64) -> u64 {
+    kv_xs_spill(id);
+    return 0;
+}
+
+@trusted("kv_xs_g (@legacy): runs written") fn eng_xs_runs(id: u64) -> u64 {
+    return kv_xs_g(id, 5);
+}
+
+@trusted("kv_xs_done (@legacy)") fn eng_xs_done(id: u64) -> u64 {
+    kv_xs_done(id);
+    return 0;
+}
+
+@trusted("kv_xs_next (@legacy) copies the next entry, kv_esize bytes checked against ENG_EN, to dst; its size, 0 at the end; halts otherwise") @span(dst, ENG_EN) fn eng_xs_next(id: u64, dst: u64) -> u64 {
+    let e = kv_xs_next(id);
+    if e == 0 {
+        return 0;
+    }
+    let n = kv_esize(e);
+    if n > ENG_EN {
+        eng_halt(ENG_HALT);
+    }
+    sd_copy(dst, e, n);
+    return n;
+}
+
+@trusted("kv_mkw (@legacy kv.tl) writes round8(n) bytes at d, n <= 64 checked; halts otherwise") @span(d, 64, s, n) fn eng_kvw(d: u64, s: u64, n: u64) -> u64 {
+    if n > 64 {
+        eng_halt(ENG_HALT);
+    }
+    kv_mkw(d, s, n);
+    return 0;
+}
+
+@trusted("kv_bulk_begin (@legacy): checkpoints, then starts a bulk build") fn eng_bk_begin() -> u64 {
+    kv_bulk_begin();
+    return 0;
+}
+
+@trusted("kv_bulk_copy (@legacy): the old tree's table t into the bulk build") fn eng_bk_copy(t: u64) -> u64 {
+    kv_bulk_copy(t);
+    return 0;
+}
+
+@trusted("kv_bulk_adde (@legacy) reads e's kv_esize(e) bytes, checked against ENG_EN; halts otherwise") @span(e, ENG_EN) fn eng_bk_adde(e: u64) -> u64 {
+    if kv_esize(e) > ENG_EN {
+        eng_halt(ENG_HALT);
+    }
+    kv_bulk_adde(e);
+    return 0;
+}
+
+@trusted("kv_bulk_put (@legacy) reads key's klen and val's vlen bytes") @span(key, klen, val, vlen) fn eng_bk_put(table: u64, key: u64, klen: u64, val: u64, vlen: u64) -> u64 {
+    kv_bulk_put(table, key, klen, val, vlen);
+    return 0;
+}
+
+@trusted("kv_bulk_end (@legacy): the root, one superblock, kv_open's rc") fn eng_bk_end() -> u64 {
+    return kv_bulk_end();
+}
+
+@trusted("td_sb_begin (@legacy trie_db.tl) copies pre's 32 bytes") @span(pre, 32) fn eng_sb_begin(id: u64, tt: u64, pre: u64) -> u64 {
+    td_sb_begin(id, tt, pre);
+    return 0;
+}
+
+@trusted("td_sb_begin (@legacy) without a prefix") fn eng_sb_begin0(id: u64, tt: u64) -> u64 {
+    td_sb_begin(id, tt, 0);
+    return 0;
+}
+
+@trusted("td_sb_add (@legacy) copies k's 32 and v's vl bytes") @span(k, 32, v, vl) fn eng_sb_add(id: u64, k: u64, v: u64, vl: u64) -> u64 {
+    td_sb_add(id, k, v, vl);
+    return 0;
+}
+
+@trusted("td_sb_end (@legacy) writes out's 32 bytes") @span(out, 32) fn eng_sb_end(id: u64, out: u64) -> u64 {
+    td_sb_end(id, out);
+    return 0;
+}
+
+@trusted("td_sb_drain (@legacy): the staged trie nodes into sorters ENG_S3 / ENG_S4; 0, or the sorter + 1 that must spill first") fn eng_sb_drain() -> u64 {
+    return td_sb_drain(ENG_S3, ENG_S4);
 }
 
 // --- init -------------------------------------------------------------------------
@@ -1659,6 +1818,25 @@ fn eng_forget() -> u64 {
 }
 
 // --- bulk import ------------------------------------------------------------------
+//
+// Phase 1 appends each entry to RAM sorters (kv.tl's kv_xs_*): accounts and
+// slots as table-2-ordered entries (an account's key is its hashed address,
+// so it sorts just before its slots), preimages as table-7 entries. A full
+// sorter writes one sorted run to the spool, past kv's disk. Codes go
+// through kv's batch as before (tables 5 / 6). eng_bulk_finish reads the
+// sorted entries back, keeps the larger value of equal keys, and streams
+// tables 1 and 2 into kv's bulk build while the storage tries and then the
+// account trie are built bottom-up (trie_db.tl's td_sb_*); their nodes go
+// through two more sorters (key order is not build order), then tables 3,
+// 4 and 7 stream in, Meta last, and one kv superblock lands the tree. The
+// header's flag is cleared after that, and the spool is cut off.
+
+const ENG_EN = 1152;
+const ENG_SX = 0;
+const ENG_S3 = 1;
+const ENG_S4 = 2;
+const ENG_S7 = 3;
+const ENG_SMIN = 262144;
 
 fn eng_bulk_begin(path: u64, expected: u64) -> u64 {
     eng_init();
@@ -1698,23 +1876,59 @@ fn eng_bulk_begin(path: u64, expected: u64) -> u64 {
         eng_dev_close();
         return rc;
     }
+    eng_bulk_sorters(expected, ram);
     eng_na = 0;
     eng_reset();
     eng_isopen = 1;
     eng_bulk = 1;
     eng_bulk_n = 0;
-    eng_bulk_since = 0;
     return 0;
 }
 
-fn eng_bulk_tick() -> u64 {
-    eng_bulk_n = wadd(eng_bulk_n, 1);
-    eng_bulk_since = wadd(eng_bulk_since, 1);
-    if eng_fits(2 * ENG_REC) == 0 || (eng_bulk_p1 != 0 && eng_bulk_since >= eng_bulk_p1) {
-        eng_kv_commit(0);
-        eng_n_kvc = wadd(eng_n_kvc, 1);
-        eng_bulk_since = 0;
+// Sorter memory: about 768 bytes per expected entry (every entry in one
+// run), at most half of the RAM budget, at least ENG_SMIN; eng_bulk_mem
+// (the DST's) when set. Accounts and slots get half, preimages a quarter,
+// storage-trie nodes 3/16, account-trie nodes 1/16.
+fn eng_bulk_sorters(expected: u64, ram: u64) -> u64 {
+    let m = eng_mul(expected, 768);
+    let cap = eng_mul(ram, ENG_MIB / 2);
+    if m > cap {
+        m = cap;
     }
+    if m < ENG_SMIN {
+        m = ENG_SMIN;
+    }
+    if eng_bulk_mem != 0 {
+        // the DST's: each sorter gets eng_bulk_mem bytes
+        m = eng_mul(eng_bulk_mem / 4096, 16384);
+    }
+    m = eng_mul(m / 16384, 16384);
+    if eng_bk_ent0 == 0 {
+        eng_bk_ent0 = eng_alloc(ENG_EN);
+        eng_bk_ent1 = eng_alloc(ENG_EN);
+        eng_bk_wk = eng_alloc(256);
+        eng_bk_last = eng_alloc(64);
+    }
+    if m > eng_bk_memn {
+        eng_bk_mem = eng_alloc(m);
+        eng_bk_memn = m;
+    }
+    eng_xs_init(eng_hdisk);
+    if eng_bulk_mem != 0 {
+        let e = m / 4;
+        eng_xs_open(ENG_SX, 0, e, 32);
+        eng_xs_open(ENG_S7, e, e, 8);
+        eng_xs_open(ENG_S4, eng_mul(e, 2), e, 32);
+        eng_xs_open(ENG_S3, eng_mul(e, 3), e, 8);
+    } else {
+        let q = m / 16;
+        eng_xs_open(ENG_SX, 0, eng_mul(q, 8), 32);
+        eng_xs_open(ENG_S7, eng_mul(q, 8), eng_mul(q, 4), 8);
+        eng_xs_open(ENG_S4, eng_mul(q, 12), eng_mul(q, 3), 32);
+        eng_xs_open(ENG_S3, eng_mul(q, 15), q, 8);
+    }
+    eng_bk_lastok = 0;
+    eng_bk_acct = 0;
     return 0;
 }
 
@@ -1725,24 +1939,93 @@ fn eng_bulk_tick() -> u64 {
     return 0;
 }
 
-// Phase 1 of an import: the account's record (address, nonce, balance,
-// code hash, code-hash-or-zero: 124 bytes) under its hashed address in
-// scratch table 11.
+// Spill sorter id: grow the device for its run first (64 MiB at a time,
+// else exactly). 10 when the device cannot grow.
+fn eng_xspill(id: u64) -> u64 {
+    let need = eng_xs_need(id);
+    if need > eng_dev_size() {
+        let want = eng_mul(need / (64 * ENG_MIB) + 1, 64 * ENG_MIB);
+        if eng_dev_resize(want) != 0 {
+            if eng_dev_resize(need) != 0 {
+                return 10;
+            }
+        }
+    }
+    eng_xs_spill(id);
+    return 0;
+}
+
+// Entry e (esz bytes) into sorter id, spilling it first when full.
+@span(e, ENG_EN) fn eng_xadd(id: u64, e: u64, esz: u64) -> u64 {
+    if eng_xs_room(id, esz) == 0 {
+        let rc = eng_xspill(id);
+        if rc != 0 {
+            return rc;
+        }
+        if eng_xs_room(id, esz) == 0 {
+            return 10;
+        }
+    }
+    eng_xs_add(id, e);
+    return 0;
+}
+
+// Sorter id gets no more entries: spill its rest when it spilled before.
+fn eng_xfinal(id: u64) -> u64 {
+    if eng_xs_runs(id) > 0 {
+        let rc = eng_xspill(id);
+        if rc != 0 {
+            return rc;
+        }
+    }
+    eng_xs_done(id);
+    return 0;
+}
+
+// The hashed address of addr at eng_bklp() + 32 (the last one is kept:
+// a dump's slots come grouped by address).
+@span(addr, 20) fn eng_bk_hash(addr: u64) -> u64 {
+    let lp = eng_bklp();
+    if eng_bk_lastok == 1 && eng_eq(lp, addr, 20) == 1 {
+        return 0;
+    }
+    eng_cp(lp, addr, 20);
+    eng_keccak(addr, 20, lp + 32);
+    eng_bk_lastok = 1;
+    return 0;
+}
+
+// Phase 1 of an import: the account (nonce big-endian, balance, code hash,
+// code-hash-or-zero, address: 124 bytes) under its hashed address, and the
+// address's preimage.
 @span(addr, 20, bal, 32, ch, 32) fn eng_bulk_account(addr: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     if eng_bulk_ok() != 0 {
         return 12;
     }
-    let hk = eng_hkp();
-    eng_keccak(addr, 20, hk);
-    let r = eng_bufp();
-    eng_cp(r, addr, 20);
-    store64(r + 20, nonce);
-    eng_cp(r + 28, bal, 32);
-    eng_cp(r + 60, ch, 32);
-    eng_bulk_cc(r + 92, cc);
-    eng_kv_put(11, hk, 32, r, 124);
-    eng_bulk_tick();
-    return 0;
+    eng_bk_hash(addr);
+    let lp = eng_bklp();
+    let e = eng_bkep();
+    eng_z(e, 176);
+    store64(e, 2);
+    store64(e + 8, 32 | (124 << 8));
+    eng_kvw(e + 16, lp + 32, 32);
+    eng_wbe8(e + 48, nonce);
+    eng_cp(e + 56, bal, 32);
+    eng_cp(e + 88, ch, 32);
+    eng_bulk_cc(e + 120, cc);
+    eng_cp(e + 152, addr, 20);
+    let rc = eng_xadd(ENG_SX, e, 176);
+    if rc != 0 {
+        return rc;
+    }
+    eng_z(e, 72);
+    store64(e, 7);
+    store64(e + 8, 32 | (20 << 8));
+    eng_kvw(e + 16, lp + 32, 32);
+    eng_cp(e + 48, addr, 20);
+    rc = eng_xadd(ENG_S7, e, 72);
+    eng_bulk_n = wadd(eng_bulk_n, 1);
+    return rc;
 }
 
 // d's 32 bytes: cc's, or zero when cc is 0 (no code hash).
@@ -1755,6 +2038,8 @@ fn eng_bulk_tick() -> u64 {
     return 0;
 }
 
+// Phase 1: the slot under (hashed address, hashed slot), and the slot's
+// preimage. Zero values are skipped.
 @span(addr, 20, slot, 32, val, 32) fn eng_bulk_slot(addr: u64, slot: u64, val: u64) -> u64 {
     if eng_bulk_ok() != 0 {
         return 12;
@@ -1762,15 +2047,27 @@ fn eng_bulk_tick() -> u64 {
     if eng_is0(val, 32) == 1 {
         return 0;
     }
-    let k = eng_keyp();
-    eng_keccak(addr, 20, k);
-    eng_keccak(slot, 32, k + 32);
-    let v = eng_bufp();
-    eng_cp(v, val, 32);
-    eng_cp(v + 32, slot, 32);
-    eng_kv_put(10, k, 64, v, 64);
-    eng_bulk_tick();
-    return 0;
+    eng_bk_hash(addr);
+    let lp = eng_bklp();
+    let w = eng_bkwp();
+    eng_keccak(slot, 32, w);
+    let e = eng_bkep();
+    store64(e, 2);
+    store64(e + 8, 64 | (32 << 8));
+    eng_kvw(e + 16, lp + 32, 32);
+    eng_kvw(e + 48, w, 32);
+    eng_cp(e + 80, val, 32);
+    let rc = eng_xadd(ENG_SX, e, 112);
+    if rc != 0 {
+        return rc;
+    }
+    store64(e, 7);
+    store64(e + 8, 32 | (32 << 8));
+    eng_kvw(e + 16, w, 32);
+    eng_cp(e + 48, slot, 32);
+    rc = eng_xadd(ENG_S7, e, 80);
+    eng_bulk_n = wadd(eng_bulk_n, 1);
+    return rc;
 }
 
 @span(hash, 32, p, len) fn eng_bulk_code(hash: u64, p: u64, len: u64) -> u64 {
@@ -1781,13 +2078,12 @@ fn eng_bulk_tick() -> u64 {
     if eng_fits(b) == 0 {
         eng_kv_commit(0);
         eng_n_kvc = wadd(eng_n_kvc, 1);
-        eng_bulk_since = 0;
         if eng_fits(b) == 0 {
             return 10;
         }
     }
     eng_stage_code(hash, p, len);
-    eng_bulk_tick();
+    eng_bulk_n = wadd(eng_bulk_n, 1);
     return 0;
 }
 
@@ -1795,140 +2091,217 @@ fn eng_bulk_tick() -> u64 {
     return eng_bulk_n;
 }
 
-// Chunk sizes from kv's batch cap (about 300 B of batch per slot, 600 per
-// account with their trie nodes), unless set.
-fn eng_bulk_sizes() -> u64 {
-    if eng_bulk_chunk == 0 {
-        eng_bulk_chunk = kv_batch_cap / 640;
-        if eng_bulk_chunk > 65536 {
-            eng_bulk_chunk = 65536;
-        }
-    }
-    if eng_bulk_ach == 0 {
-        eng_bulk_ach = kv_batch_cap / 1280;
-        if eng_bulk_ach > 4096 {
-            eng_bulk_ach = 4096;
-        }
-    }
-    if eng_bulk_chunk > ENG_SCAP {
-        eng_bulk_chunk = ENG_SCAP;
-    }
-    if eng_bulk_ach > ENG_ACAP {
-        eng_bulk_ach = ENG_ACAP;
-    }
-    if eng_bulk_chunk == 0 {
-        eng_bulk_chunk = 1;
-    }
-    if eng_bulk_ach == 0 {
-        eng_bulk_ach = 1;
+// The n raw bytes of the big-endian key words at s (kv_mkw's inverse).
+@span(d, n, s, n) @pre(n <= 64) fn eng_kvunw(d: u64, s: u64, n: u64) -> u64 {
+    let w = 0;
+    while w < 64 && w + 8 <= n fuel 8 {
+        eng_wbe8(d + w, load64(s + w));
+        w = w + 8;
     }
     return 0;
 }
 
-// Move account a's scratch slots (table 10) into table 2 / 7 chunk by
-// chunk, building its storage trie; its root to a + A_SROOT.
-@span(a, ENG_AE) fn eng_bulk_storage(a: u64) -> u64 {
-    let last = eng_itkp();
-    let sov = eng_sovp();
-    let b = eng_bufp();
-    eng_z(last, 64);
-    eng_cp(last, a + A_HK, 32);
-    eng_cp(a + A_SROOT, eng_erootp(), 32);
-    let first = 1;
-    let k = eng_keyp() + 64;
-    let it = 0;
-    while it < ENG_FUEL fuel ENG_FUEL {
-        it = it + 1;
-        let n = 0;
-        let ok = eng_kv_seek(10, last, 64);
-        if ok == 1 && first == 0 {
-            eng_kv_ckey(k);
-            if eng_eq(k, last, 64) == 1 {
-                ok = eng_kv_next();
-            }
-        }
-        // eng_bulk_sizes keeps eng_bulk_chunk <= ENG_SCAP
-        while ok == 1 && n < eng_bulk_chunk && n < ENG_SCAP fuel ENG_SCAP {
-            eng_kv_ckey(k);
-            if eng_eq(k, a + A_HK, 32) == 0 {
-                break;
-            }
-            let s = eng_se(n);
-            eng_cp(s + S_HS, k + 32, 32);
-            eng_kv_cval(b, KV_VMAX);
-            eng_cp(s + S_VAL, b, 32);
-            eng_cp(s + S_RAW, b + 32, 32);
-            store64(s + S_VADDR, s + S_ENC);
-            store64(s + S_VLEN, rlp_put_uint_be_s(s + S_ENC, 40, 0, s + S_VAL, 32));
-            store64(sov + 8 * n, s);
-            eng_cp(last, k, 64);
-            n = n + 1;
-            ok = eng_kv_next();
-        }
-        if n == 0 {
-            return 0;
-        }
-        first = 0;
-        eng_td_begin();
-        eng_td_root(4, 2, a + A_HK, sov, n, 0, a + A_SROOT);
-        let kb = b + 3072;
-        eng_cp(kb, a + A_HK, 32);
-        let i = 0;
-        while i < n fuel ENG_SCAP {
-            let s2 = eng_se(i);
-            eng_cp(kb + 32, s2 + S_HS, 32);
-            eng_kv_put(2, kb, 64, s2 + S_VAL, 32);
-            eng_kv_put(7, s2 + S_HS, 32, s2 + S_RAW, 32);
-            eng_kv_del(10, kb, 64);
-            i = i + 1;
-        }
-        if eng_fits(eng_add(td_pl, td_dl)) == 0 {
-            return 10;
-        }
-        eng_td_stage();
-        eng_kv_commit(0);
-        eng_n_kvc = wadd(eng_n_kvc, 1);
-    }
-    eng_halt(ENG_HALT);
-    return 0;
-}
-
-// Accounts eng_ae(0 .. eng_na) into tables 1 / 7 and the account trie;
-// final: with Meta.
-fn eng_bulk_flush(final: u64) -> u64 {
-    eng_td_begin();
-    let ov = eng_ovp();
-    let i = 0;
-    while i < eng_na fuel ENG_FUEL {
-        store64(ov + 8 * i, eng_ae(i));
-        i = i + 1;
-    }
-    let n = eng_td_sort(ov, eng_na);
-    if n > ENG_ACAP {
+// Entry e's size (kv_esize), halting past ENG_EN.
+@span(e, ENG_EN) fn eng_esz(e: u64) -> u64 {
+    let w = load64(e + 8);
+    let n = 16 + eng_r8(w & 255) + eng_r8((w >> 8) & 1023);
+    if n > ENG_EN {
         eng_halt(ENG_HALT);
         return 0;
     }
-    eng_td_root(3, 1, 0, ov, n, 0, eng_prootp());
-    let b = eng_bufp();
-    i = 0;
-    while i < eng_na fuel ENG_FUEL {
-        let a = eng_ae(i);
-        let rl = eng_arec(a, b + 256);
-        eng_kv_put(1, a + A_HK, 32, b + 256, rl);
-        eng_kv_put(7, a + A_HK, 32, a + A_ADDR, 20);
-        eng_kv_del(11, a + A_HK, 32);
+    return n;
+}
+
+// 1 when entries a and b have the same table and key.
+@span(a, ENG_EN, b, ENG_EN) fn eng_samekey(a: u64, b: u64) -> u64 {
+    if load64(a) != load64(b) {
+        return 0;
+    }
+    let kl = load64(a + 8) & 255;
+    if kl != (load64(b + 8) & 255) {
+        return 0;
+    }
+    let r = (kl + 7) / 8 * 8;
+    if r > 64 {
+        return 0;
+    }
+    return eng_eq(a + 16, b + 16, r);
+}
+
+// 1 when entry a's value is numerically larger than entry b's (same key:
+// the values are big-endian, compared byte by byte, a longer one larger).
+@span(a, ENG_EN, b, ENG_EN) fn eng_vgt(a: u64, b: u64) -> u64 {
+    let kl = load64(a + 8) & 255;
+    let la = (load64(a + 8) >> 8) & 1023;
+    let lb = (load64(b + 8) >> 8) & 1023;
+    if kl > 64 {
+        return 0;
+    }
+    let o = 16 + (kl + 7) / 8 * 8;
+    let n = la;
+    if lb < n {
+        n = lb;
+    }
+    let i = 0;
+    while i < n && i < 1024 fuel 1024 {
+        if o + i >= ENG_EN {
+            return 0;
+        }
+        let x = load8(a + o + i);
+        let y = load8(b + o + i);
+        if x != y {
+            if x > y {
+                return 1;
+            }
+            return 0;
+        }
         i = i + 1;
     }
-    if eng_fits(eng_add(eng_add(td_pl, td_dl), 1024)) == 0 {
-        return 10;
+    if la > lb {
+        return 1;
     }
-    eng_td_stage();
-    if final == 1 {
-        eng_stage_meta(0, eng_prootp());
+    return 0;
+}
+
+// Drains the trie builder's nodes into their sorters (spilling as needed).
+fn eng_sbdrain() -> u64 {
+    let it = 0;
+    while it < 4 fuel 4 {
+        let x = eng_sb_drain();
+        if x == 0 {
+            return 0;
+        }
+        let rc = eng_xspill(x - 1);
+        if rc != 0 {
+            return rc;
+        }
+        it = it + 1;
     }
-    eng_kv_commit(0);
-    eng_n_kvc = wadd(eng_n_kvc, 1);
-    eng_na = 0;
+    return 10;
+}
+
+// The open account (eng_ae(0)): its storage root, its leaf into the
+// account trie, its table-1 record.
+fn eng_bk_close() -> u64 {
+    if eng_bk_acct == 0 {
+        return 0;
+    }
+    eng_bk_acct = 0;
+    let a = eng_ae(0);
+    eng_sb_end(0, a + A_SROOT);
+    let rc = eng_sbdrain();
+    if rc != 0 {
+        return rc;
+    }
+    eng_leaf(a);
+    let vl = load64(a + A_VLEN);
+    if vl > ENG_AE - A_ENC - 16 {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    eng_sb_add(1, a + A_HK, a + A_ENC, vl);
+    rc = eng_sbdrain();
+    if rc != 0 {
+        return rc;
+    }
+    let b = eng_bkwp();
+    let rl = eng_arec(a, b);
+    if rl > 136 {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    eng_bk_put(1, a + A_HK, 32, b, rl);
+    return 0;
+}
+
+// One sorted, deduplicated table-2-ordered entry: an account opens (the
+// previous one closes), a slot goes to table 2 and the open storage trie
+// (8: a slot whose account never came).
+@span(e, ENG_EN) fn eng_bk_rec(e: u64) -> u64 {
+    let kl = load64(e + 8) & 255;
+    let a = eng_ae(0);
+    if kl == 32 {
+        let rc = eng_bk_close();
+        if rc != 0 {
+            return rc;
+        }
+        eng_kvunw(a + A_HK, e + 16, 32);
+        store64(a + A_NONCE, eng_rbe8(e + 48));
+        eng_cp(a + A_BAL, e + 56, 32);
+        eng_cp(a + A_CH, e + 88, 32);
+        eng_cp(a + A_CC, e + 120, 32);
+        eng_cp(a + A_ADDR, e + 152, 20);
+        store64(a + A_EXISTS, 1);
+        store64(a + A_WIPED, 0);
+        eng_sb_begin(0, 4, a + A_HK);
+        eng_bk_acct = 1;
+        return 0;
+    }
+    if kl != 64 {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    let w = eng_bkwp();
+    eng_kvunw(w, e + 16, 64);
+    if eng_bk_acct == 0 || eng_eq(w, a + A_HK, 32) == 0 {
+        return 8;
+    }
+    eng_bk_adde(e);
+    let n = rlp_put_uint_be_s(w + 64, 40, 0, e + 80, 32);
+    if n > 40 {
+        eng_halt(ENG_HALT);
+        return 0;
+    }
+    eng_sb_add(0, w + 32, w + 64, n);
+    return eng_sbdrain();
+}
+
+// Reads sorter id back in key order, keeping the larger value of equal
+// keys: each entry to eng_bk_rec (x = 1) or straight to kv's bulk build.
+fn eng_bk_drain(id: u64, x: u64) -> u64 {
+    let rc = eng_xfinal(id);
+    if rc != 0 {
+        return rc;
+    }
+    let p = eng_bkpp();
+    let e = eng_bkep();
+    let have = 0;
+    let it = 0;
+    while it < ENG_FUEL fuel ENG_FUEL {
+        it = it + 1;
+        if eng_xs_next(id, e) == 0 {
+            break;
+        }
+        if have == 1 && eng_samekey(e, p) == 1 {
+            let gt = eng_vgt(e, p);
+            if eng_canary == 4 {
+                // canary: the smaller value wins
+                gt = eng_vgt(p, e);
+            }
+            if gt == 1 {
+                eng_cp(p, e, eng_esz(e));
+            }
+            continue;
+        }
+        if have == 1 {
+            if x == 1 {
+                rc = eng_bk_rec(p);
+                if rc != 0 {
+                    return rc;
+                }
+            } else {
+                eng_bk_adde(p);
+            }
+        }
+        eng_cp(p, e, eng_esz(e));
+        have = 1;
+    }
+    if have == 1 {
+        if x == 1 {
+            return eng_bk_rec(p);
+        }
+        eng_bk_adde(p);
+    }
     return 0;
 }
 
@@ -1943,79 +2316,58 @@ fn eng_bulk_flush(final: u64) -> u64 {
         eng_kv_commit(0);
         eng_n_kvc = wadd(eng_n_kvc, 1);
     }
-    eng_bulk_sizes();
     eng_na = 0;
-    let b = eng_bufp();
-    let last = b + 3840;
-    eng_z(last, 32);
-    let first = 1;
-    let k = eng_keyp() + 64;
-    let it = 0;
-    while it < ENG_FUEL fuel ENG_FUEL {
-        it = it + 1;
-        let ok = eng_kv_seek(11, last, 32);
-        if ok == 1 && first == 0 {
-            eng_kv_ckey(k);
-            if eng_eq(k, last, 32) == 1 {
-                ok = eng_kv_next();
-            }
-        }
-        if ok == 0 {
-            break;
-        }
-        first = 0;
-        if eng_na >= ENG_ACAP {
-            return 9;
-        }
-        let a = eng_ae(eng_na);
-        eng_kv_ckey(a + A_HK);
-        let r = b + 1536;
-        eng_kv_cval(r, KV_VMAX);
-        eng_cp(last, a + A_HK, 32);
-        eng_cp(a + A_ADDR, r, 20);
-        store64(a + A_EXISTS, 1);
-        store64(a + A_WIPED, 0);
-        store64(a + A_NONCE, load64(r + 20));
-        eng_cp(a + A_BAL, r + 28, 32);
-        eng_cp(a + A_CH, r + 60, 32);
-        eng_cp(a + A_CC, r + 92, 32);
-        eng_na = eng_na + 1;
-        let rc = eng_bulk_storage(a);
-        if rc != 0 {
-            return rc;
-        }
-        eng_leaf(a);
-        if eng_na == eng_bulk_ach {
-            rc = eng_bulk_flush(0);
-            if rc != 0 {
-                return rc;
-            }
-        }
-        if it == ENG_FUEL {
-            eng_halt(ENG_HALT);
-            return 0;
-        }
-    }
-    // slots whose account never came
-    let key = eng_keyp();
-    eng_z(key, 64);
-    if eng_kv_seek(10, key, 0) == 1 {
-        return 8;
-    }
-    if mlen > 0 {
-        let mb = eng_mbufp();
-        store64(mb, mlen);
-        eng_cp(mb + 8, meta, mlen);
-        eng_mlen = mlen;
-        eng_mpend = 1;
-    }
-    let rc = eng_bulk_flush(1);
+    eng_bk_begin();
+    eng_bk_copy(5);
+    eng_bk_copy(6);
+    eng_sb_begin0(1, 3);
+    eng_bk_acct = 0;
+    let rc = eng_bk_drain(ENG_SX, 1);
     if rc != 0 {
         return rc;
     }
+    rc = eng_bk_close();
+    if rc != 0 {
+        return rc;
+    }
+    let root = eng_prootp();
+    eng_sb_end(1, root);
+    rc = eng_sbdrain();
+    if rc != 0 {
+        return rc;
+    }
+    rc = eng_bk_drain(ENG_S3, 0);
+    if rc == 0 {
+        rc = eng_bk_drain(ENG_S4, 0);
+    }
+    if rc == 0 {
+        rc = eng_bk_drain(ENG_S7, 0);
+    }
+    if rc != 0 {
+        return rc;
+    }
+    // Meta: block 0 and the root, then the caller's meta
+    let mb = eng_bkwp();
+    store64(mb, 0);
+    eng_cp(mb + 8, root, 32);
+    eng_bk_put(9, eng_zerop(), 32, mb, 40);
+    eng_mpend = 0;
+    if mlen > 0 {
+        let m = eng_mbufp();
+        store64(m, mlen);
+        eng_cp(m + 8, meta, mlen);
+        eng_mlen = mlen;
+        eng_bk_put(9, eng_mkeyp(), 32, m, 8 + mlen);
+    }
+    if eng_bk_end() != 0 {
+        return 2;
+    }
+    eng_n_kvc = wadd(eng_n_kvc, 1);
+    // the tree is durable (kv_checkpoint's fsyncs): now the flag
     eng_hwrite(eng_hdisk, eng_hlog, 0);
+    eng_dev_trim(eng_hdisk);
     eng_bulk = 0;
     eng_reset();
-    eng_cp(root_out, eng_prootp(), 32);
+    eng_cp(root_out, root, 32);
     return 0;
 }

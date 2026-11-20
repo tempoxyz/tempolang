@@ -6,11 +6,16 @@
 #     read matches the model
 #   eng_dst c: power loss at random disk ops; after eng_open the state is the
 #     model at k with acked <= k <= acked + 1
-#   eng_dst b: bulk import in random order (small chunks) vs the from-scratch
-#     root and the staged path; power loss during imports: eng_open returns 5
-#     (or the import is whole)
+#   eng_dst b: bulk import in random order, with duplicate keys (the larger
+#     value wins) and zero values, through tiny sorters (several sorted runs
+#     per sorter, merged) vs the from-scratch root and the staged path, every
+#     read and kv_verify; then incremental blocks, del_account, reopens and
+#     kv_verify on the imported store; power loss during imports: eng_open
+#     returns 5 (or the import is whole)
 #   canaries: 1 del_account skips the storage wipe, 2 a re-created account's
-#     storage root over stale storage, 3 kv commits without fsync (crash)
+#     storage root over stale storage, 3 kv commits without fsync (crash),
+#     4 an import keeps the smaller of duplicate keys, 5 kv's bulk build
+#     drops each table's last partial leaf page
 #   eng_bench: a 50k-entry bulk import into a real file (filedisk +
 #     eng_file.tl: lock, reopen, root vs from-scratch)
 # Usage: sh tests/store/eng_dst.sh [BLOCKS] [SEEDS] [SCENARIOS]
@@ -39,7 +44,7 @@ while [ $s -le $SEEDS ]; do
     done
     s=$((s+1))
 done
-for c in "d 1 60 1" "d 1 60 2" "d 2 60 2" "c 1 20 3"; do
+for c in "d 1 60 1" "d 1 60 2" "d 2 60 2" "c 1 20 3" "b 1 4" "b 2 5"; do
     out=$(run "$T/eng_dst" $c 2>&1); rc=$?
     m=$(num violations "$(echo "$out" | tail -n 1)")
     if [ $rc -eq 0 ] && [ "${m:-0}" = 0 ]; then echo "eng_dst FAIL canary '$c' not caught"; fail=1; else echo "eng_dst canary '$c' caught: rc=$rc violations=${m:-none}"; fi

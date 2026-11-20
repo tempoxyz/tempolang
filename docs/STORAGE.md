@@ -339,6 +339,39 @@ the final size. zempo writes 941 GB for a 420 GB store. The CPU cost is about
 8 cores with 8-lane keccak, that is under one core-hour for 1.64B entries
 (est.). The import target (≥ 1M entries/s) is set by the disk, not by hashing.
 
+**What runs today (eng.tl's sort-based loader, single process).** The
+input is hashed and appended to four RAM sorters (kv.tl's kv_xs_*): accounts
+and slots keyed like table 2 (an account's hashed address sorts just before
+its slots), preimages keyed like table 7, and later the storage- and
+account-trie nodes. A full sorter radix-sorts its entries and writes them as
+one sorted run past the end of kv's disk; eng_bulk_finish merges each
+sorter's runs, keeps the numerically larger value of a repeated key (reth's
+rule), and builds the whole kv tree with kv.tl's bulk build (kv_bulk_*):
+leaves filled in key order and written once, internal pages bottom-up with
+their children's checksums, one table per stream, one superblock at the end.
+Each storage trie, then the account trie, is built bottom-up over its sorted
+leaves with a bounded stack (trie_db.tl's td_sb_*), with the same
+BranchNodeCompact nodes and roots as td_trie_root. The store is the same in
+meaning as the staged path's (same tables and encodings; tables 10 / 11 are
+no longer written), so eng_open, every reader and incremental commits work
+on it. The header's import flag is cleared after the superblock, and the
+runs are cut off. Sorter RAM is about 768 B per expected entry, at most half
+of the RAM budget. Not yet: worker processes, keccak256_many, 4,096 hash
+buckets.
+
+On the 1 GiB harness dump (22,777,212 entries, 1,457,744,168 bytes), RAM
+4096, log 256, 5-core Hand, page cache dropped before each run, interleaved
+before/after:
+
+| Loader | Wall s | User s | Sys s | Peak RSS | File (allocated) | B/entry | Bytes written | Write amp. |
+|---|---|---|---|---|---|---|---|---|
+| v0 (staged chunks, main 4db91101) | 1,361.0 / 1,380.6 | 1,327.2 / 1,346.0 | 19.1 / 19.1 | 2,514 MiB | 8.69 GiB | 409 | 65.56 GB | 45.0x |
+| sort-based | 79.8 / 84.0 | 70.9 / 75.5 | 7.0 / 6.9 | 2,071 MiB | 4.36 GiB | 205 | 10.04 GB | 6.9x |
+
+Both give the same state root (3ecd59f2...8e96) and pass kv_verify after a
+reopen. The writes are the sorted runs (about 4.4 GB) plus the final tree,
+each written once.
+
 ### 3.7 I/O
 
 - **Page cache.** Data pages use `O_DIRECT` and the engine owns the cache, so the RAM budget is real and the kernel page cache doesn't count twice.
@@ -449,7 +482,7 @@ root of every block, as `STATE_FILES=full` does today.
 3. `state.tl` disk mode as a bounded record cache, and `STATE_FILES=disk`: validator and follower builds, and the differential root test against `mpt_mem`.
 4. The flat page store behind `eng.tl`: FS and FA pages, the page index, the WAL and delta, and an inline merge, with the crash DST extended to them.
 5. Trie pages, roots hashed by level with `keccak256_many`, and the end of the per-root caps.
-6. The parallel bulk loader, measured on a box at 1 GiB, 10 GiB and 100 GiB, against v0 and zempo.
+6. The parallel bulk loader, measured on a box at 1 GiB, 10 GiB and 100 GiB, against v0 and zempo. The single-process sort-based loader (kv bulk build, bottom-up tries, external sort; 3.6) has landed in eng.tl, measured at 1 GiB; worker processes and keccak256_many remain.
 7. io_uring prefetch, the O_DIRECT cache and background merge workers, each with matched before and after runs.
 
 Each step lands with its Results row (PR, commit, run) in
