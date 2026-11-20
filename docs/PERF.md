@@ -105,12 +105,12 @@ Ranked by expected gain x confidence / cost. L = landed tx/s, R = replay.
 | # | Idea | Targets | Gain | Conf. | Cost | Status |
 |---|---|---|---|---|---|---|
 | 1 | Box baseline of main with ab.sh, then A/B #573's two halves as flags (strike, cold cap) at 60k and 90k offered | L | unknown (Hand 1.3x) | med | low | next |
-| 2 | Conflict-free hot slots: fee accumulator and expiring-nonce ring pointer as deferred / commutative writes merged at block end (pevm's beneficiary, Aptos aggregators); first measure which slots cause the remaining reruns | R, then L via a parallel builder | 1.5-2.5x R if they dominate | med | med | todo |
+| 2 | Late records: the summary's parx_late (a worker still behind the committer, so it reruns) dominated parx_inv 9,576 to 1,082 on a 4-core Hand synth run; measure both on the box at 16 cores and, if late dominates, give workers a lead (phase-1 slices further ahead, fewer per-window forks) | R | +10-30% if late dominates | med | med | todo |
 | 3 | Pipeline the next leader's parent re-execution with its build: verify-execute once, reuse the executed parent's state as the build base (not TL_OVERLAP's double build) | L | up to 1.5x blocks/s | low-med | high | todo |
-| 4 | Persistent sharded committer by key prefix (par-commit v3: warm processes, no per-window fork, cross-group write table built once), after #2 makes groups disjoint | R | 1.3-2x | med | high | todo |
+| 4 | Persistent sharded committer by key prefix (par-commit v3: warm processes, no per-window fork, cross-group write table built once); TL_PX_SCHED's conflict groups already make most groups disjoint | R | 1.3-2x | med | high | todo |
 | 5 | Version-stamped read checks in the committer (O(1) per slot) | R | +10-15% | med | low-med | todo |
 | 6 | MVCC speculation: workers read the latest predicted write before their tx, and the committer reuses validated results (reth #27894 / #28427) | R | +10-25% | med | med | todo |
-| 7 | Parallel builder over sender partitions (needs #2): bigger blocks within VG_BUILD_MS | L | +50-80% tx/block | med | med-high | todo |
+| 7 | Parallel builder over TL_PX_SCHED conflict groups (the replay's delta windows and groups applied to the build): bigger blocks within VG_BUILD_MS | L | +50-80% tx/block | med | med-high | todo |
 | 8 | Root work: prefault / hugepage the trie arena and keep it resident across blocks, compact node encoding, batched keccak | R, L | +5-15% | med | med | todo |
 | 9 | Replay worker policy above 16 cores (contention at 48 cores) | R | +5%, unlocks bigger boxes | high | low | todo |
 | 10 | Sender-sharded pool with per-sender queues (Hydro partitioning): selection O(selected) | L | +10-20% | med | med | todo |
@@ -118,9 +118,17 @@ Ranked by expected gain x confidence / cost. L = landed tx/s, R = replay.
 | 12 | Sub-blocks with sender-hash routing and h+1 sub-blocks built while h's union seals | L | 2-4x build capacity (theory) | low | high | parked |
 | 13 | Bytecode analysis cache per code hash | R | <5% (TIP-20 is a precompile) | med | low | parked |
 
+Already done, so not in the backlog: hot-slot conflicts. Fee-token
+debits and credits, the fee manager's collected fees, TIP-20 balances, the
+fee AMM pool and total supply are delta windows (ARCHITECTURE "In-block
+parallel execution"); the expiring-nonce ring pointer is guessed per
+worker (#546); TL_PX_SCHED groups transactions by predicted keys (refused
+records 13% -> 2.5-5% on h200). Owners by recipient gave +37% to +47%
+replay on the 48-thread box.
+
 Hydro's rule (Optimizing Distributed Protocols with Query Rewrites,
 SIGMOD'24: decoupling and partitioning, 2-5x on Paxos and 2PC) frames
 #2-#4, #7 and #10: find the bottleneck stage; partition it by key when it
-has no cross-key order, else decouple it onto its own cores. The committer
-and builder are the bottlenecks, and the hot fee and nonce slots are what
-keep them from being partitioned, so #2 comes first.
+has no cross-key order, else decouple it onto its own cores. The serial
+committer (replay) and the serial deliver / re-execute / build interval
+(landed) are the bottlenecks.
