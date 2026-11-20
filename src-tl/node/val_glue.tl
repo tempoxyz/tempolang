@@ -21,7 +21,7 @@
 // (node/genesis.sh with no RPC) in place of B 0 and R builds block 0 from
 // the genesis file and the alloc (vg_gen_synth): a validator then starts
 // from genesis with no tempo node. "F <path>" lines after the A/S lines
-// load genesis state files (a state-bloat dump) into the alloc; "Y ..."
+// load genesis state files (a state-bloat dump) into the alloc; "L ..."
 // sizes the state ("genesis state files" below).
 // "G *" (every peer) or "G <ed25519 key>" (that peer; one line each) names
 // the tempolang peers the transactions the RPC pool turns pending are
@@ -637,7 +637,7 @@ fn vg_tr_init() -> u64 {
     return 0;
 }
 
-// ---- genesis state files (node input "F <path>", "Y <sizes>") ----------
+// ---- genesis state files (node input "F <path>", "L <sizes>") ----------
 // "F <path>": a genesis state file loaded into the alloc: after the last
 // A/S line and before the first B line (block 0 is anchored there, or at
 // the end of a genesis-only input; an E line may come before both, as
@@ -650,7 +650,7 @@ fn vg_tr_init() -> u64 {
 // alloc-only state root, and block 1 runs on the alloc and the file's state
 // (state_full.tl's root alias). Prints "node: state file <path> ok
 // <entries> <slots> <ms> ms" (or "fail <code>" and exits 1, fail 63).
-// "Y <accounts> <slots> <codes> <code bytes> <pool bytes>": the state
+// "L <accounts> <slots> <codes> <code bytes> <pool bytes>": the state
 // tables' capacity and the trie node pool (0: a default). Read before any
 // other line (vg_state_presize), like the F lines' total size, which sizes
 // them when there is no Y line.
@@ -740,7 +740,7 @@ fn vg_state_presize() -> u64 {
         if tag == 'F' {
             ip = k + 1;
             total = wadd(total, vgl_sf_file_size(vg_path_at()));
-        } else if tag == 'Y' {
+        } else if tag == 'L' {
             ip = k + 1;
             let a = get_dec();
             let s = get_dec();

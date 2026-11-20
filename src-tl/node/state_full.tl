@@ -1897,7 +1897,7 @@ fn prestate_bloat_file(path: u64) -> u64 {
 // line): the state tables and the trie node pool grow with the dump's
 // entries. bytes: the dump files' total size (64 bytes an entry and less
 // headers, so at most bytes / 64 slots). Explicit sizes (the node input's
-// Y line, prestate_config) win; 0 keeps a default.
+// L line, prestate_config) win; 0 keeps a default.
 const SF_BL_POOL_SLOT = 512;      // trie pool bytes reserved per slot (virtual)
 var sf_cfg_set: u64;
 fn prestate_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64, pool: u64) -> u64 {

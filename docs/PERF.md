@@ -10,7 +10,8 @@ roots match).
 
 | Metric | Best | Measured | Target |
 |---|---|---|---|
-| Landed tx/s, 4 tl validators, 1.5G gas, 60k offered | 30,108 ±1,457 (N=3) | main 88a7e53e, box fd6d (m4-metal-large), Nov 16; old q/ driver | 50,000 |
+| Landed tx/s, 4 tl validators, 1.5G gas, ab.sh (~36k offered) | 31,642 ±711 (N=6) | main 10598699, f4-metal-small (EPYC 4484PX, 24 CPUs: validators 0-19, load 20-23), Nov 19 | 50,000 |
+| Landed tx/s, 4 tl validators, 1.5G gas, 60k offered (old driver) | 30,108 ±1,457 (N=3) | main 88a7e53e, box fd6d (m4-metal-large), Nov 16; old q/ driver | 50,000 |
 | Replay Mgas/s, 16 cores, Moderato 350001-355000 | 6,152 ±346 (N=3); TL_PX_AHEAD 6,396 ±158 | box fd6d, Nov 16 | 16,000 |
 | Replay Mgas/s, 16 cores, synth 200x16000 | not yet on a box | scripts/bench-box/ab.sh | 16,000 |
 
@@ -86,8 +87,21 @@ Rules (from the last two swarms' mistakes):
 | No write-back of accounts the node holds | #706 | Hand (4 CPUs, synth 40x16000, TL_PARX=4): checked record reads 4.08M / 4.14M -> 2.19M / 2.21M (the committer's no-op writes of four system accounts after each record replay noted them as its own); wall 12.0 -> 11.1 s (N=2, worker-bound at 4 CPUs); roots and receipts 40/40 | Hand | merged Nov 19; box A/B pending |
 | Smaller owner table (PX_ON 2M -> 512K entries, 16 -> 4 MB) | perf2/otable | windows fill 105k entries (max 128k) of 2M; committer samples in px_oput + px_oother 6.3% -> 4.9%; wall inside noise (N=3, worker-bound) | Hand | not landed: ~1-2% expected, under box noise |
 | TL_PARX_WAIT variants | - | WAIT0 2,911.6 beats WAIT1 2,654, yield64 -7.8% (4 CPUs) | Hand | rejected |
+| Offline builder: pipelined selector + sealer (PIPE=1 SEAL=1) vs serial | main 10598699, scripts/node-build/bench.sh ACCOUNTS=20000 PER=4 FEED=20000 BLOCKS=6 RCW=2 | 14,465 ±657 vs 29,107 ±2,513 tx/s (0.50x, N=3, interleaved); executor's exec 15.5-16.6k vs 42.8-50.2k tx/s; same with RCW=1, 8 blocks, SEAL=0 or 1 (N=2) | Hand (5 CPUs), Nov 19 | regressed since #432's +16%: find why before porting |
+| Offline builder: PAR=2 build execution vs serial | same bench | 27,101 ±2,650 vs 29,107 ±2,513 tx/s (N=3) | Hand (5 CPUs), Nov 19 | noise |
+| Pipelined builder sender fix (pr_hints needs MP_OK; broken since #560) | #725 | PIPE=1 SEAL=1 14,465 ±657 -> 33,008 ±5,463 tx/s; SEAL=0 34,531 ±649; serial 28,687 ±1,312 (N=3, roots checked) | Hand (5 CPUs), Nov 19 | landed |
+| Main vs main, landed (noise floor) | ab.sh, main 10598699 | 31,445 ±1,020 vs 31,838 ±331 (N=3 each; all 6: 31,642 ±711); b-a +1.25%, CI [-1,554, 2,339] | perf2's f4-metal-small, Nov 19 | baseline |
+| #573 nonce strike + cold cap, RATE=60000 (offered ~36k) | perf/573-off vs main | 31,554 ±750 without vs 31,332 ±256 with (N=3); b-a -0.70%, CI [-2,531, 2,087] | f4-metal-small, Nov 19 | noise |
+| #573, RATE=90000 (offered 36.6-38.8k) | same | 31,174 ±181 without vs 31,753 ±198 with (N=3); b-a +1.86%, CI [382, 777] | f4-metal-small, Nov 19 | small win: keep #573 |
+| Streamed selections on (TL_STREAM=0: default 300 ms budget) | flag on main | 30,644 ±727 off vs 31,218 ±440 on (N=3); b-a +1.87%, CI [-2,243, 3,391] | f4-metal-small, Nov 19 | noise: leave off in devnets |
 
-Where the time goes (Nov 15-16 profiles):
+Where the time goes (Nov 15-16 profiles; builder stages Nov 19):
+
+- Build, per transaction (offline builder bench, serial, Hand, main
+  10598699): ~34-38 us, of which execution 20-23 us (~60%), selection
+  3.1-3.7, root 2.5-3.1, finalization 2.3, seal 1.8-2.1, other ~2,
+  admission 1.1. Selection ahead (mojempo) can hide at most ~10% of a
+  build; execution is the lever.
 
 - Landed: execution limits, not the mempool or consensus. Per ~546 ms
   interval: build p50 ~190-217 ms, the next leader's re-execution of the
@@ -106,8 +120,8 @@ Ranked by expected gain x confidence / cost. L = landed tx/s, R = replay.
 
 | # | Idea | Targets | Gain | Conf. | Cost | Status |
 |---|---|---|---|---|---|---|
-| 1 | Box baseline of main with ab.sh, then A/B #573's two halves as flags (strike, cold cap) at 60k and 90k offered | L | unknown (Hand 1.3x) | med | low | next |
-| 2 | Pipelined selection and deferred sealing in the validator: the offline builder's PIPE=1 selector (next block selected up to two ahead, arrivals fed in as it goes) and SEAL=1 sealer (roots, seal, finalization of n beside n + 1's execution) run only in drivers/node_build.tl; the validator builds serially. Port them behind flags (borrowed: mojempo's selection ahead and self-feeding build) | L | offline +16% (PIPE) and +36% (SEAL); mojempo selection 30 -> 10 ms/block, +13% | med | high | todo |
+| 1 | Load headroom: on a 24-CPU box, 4 load CPUs write only 34.6-38.8k tx/s at RATE=60000 or 90000, and the validators land ~31.6k of it (~85%); measure with more load CPUs (or a second box for the load) to tell whether the validators or the load cap landed tx/s, before ranking landed ideas | L | measurement | high | low | next |
+| 2 | Pipelined selection and deferred sealing in the validator: the offline builder's PIPE=1 selector (next block selected up to two ahead, arrivals fed in as it goes) and SEAL=1 sealer (roots, seal, finalization of n beside n + 1's execution) run only in drivers/node_build.tl; the validator builds serially. Port them behind flags (borrowed: mojempo's selection ahead and self-feeding build) | L | offline +16% (PIPE) and +36% (SEAL) when they landed, but PIPE=1 is now 0.5x serial on the Hand (its executor runs transactions 3x slower): fix that regression first; mojempo selection 30 -> 10 ms/block, +13% | low-med | high | investigating |
 | 3 | Late records: the summary's parx_late (a worker still behind the committer, so it reruns) dominated parx_inv 9,576 to 1,082 on a 4-core Hand synth run; measure both on the box at 16 cores and, if late dominates, give workers a lead (phase-1 slices further ahead, fewer per-window forks) | R | +10-30% if late dominates | med | med | perf2 |
 | 4 | Pipeline the next leader's parent re-execution with its build: verify-execute once, reuse the executed parent's state as the build base (not TL_OVERLAP's double build) | L | up to 1.5x blocks/s | low-med | high | todo |
 | 5 | Pool work per block (rpool_on_block): a 131,072-slot scan whenever an expiring-nonce entry is pooled, and every pending entry re-offered to the builder whenever it dropped one (pl_sink_lost); time it per block, then make both O(changed) (borrowed: mojempo's "no redundant cleanup", 19 ms on 60-75% of finalizations) | L | 0-10% (unmeasured) | med | low | todo |

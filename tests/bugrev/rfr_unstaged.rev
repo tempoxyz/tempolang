@@ -1,0 +1,9 @@
+# A front worker replayed a request's staged admissions when none were
+# staged, reading a previous request's ring entry after rfr_shed cleared.
+class=stale-read
+fix="#644 (6b293337)"
+file=node/rpc_workers.tl
+edit='s/        let s = rfr_staged\(\);\n        if s == 0 \{\n            return 0;\n        \}\n/        let s = rfr_staged();\n/'
+build=validator
+expect=127
+at='rfr_answer\(s, p, n\)'
