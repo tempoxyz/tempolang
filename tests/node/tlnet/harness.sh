@@ -23,6 +23,20 @@
 #      default 18780), NFUND, KEEP (copy the logs there on failure)
 set -eu
 TLC=$1
+# Host limits that drop connections before the validator sees them: with
+# nf_conntrack loaded (Docker loads it), every short-lived connection holds
+# a conntrack entry for nf_conntrack_tcp_timeout_time_wait (120 s), so a
+# table of nf_conntrack_max 1024 (as on Pyramid's hosted Hands) fills after
+# ~1000 connections and the kernel drops new SYNs ("nf_conntrack: table
+# full" in dmesg): clients see connects stall 1, 3, 7 s, on main too. And
+# the accept queue is min(the RPC's backlog, net.core.somaxconn).
+ct=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2> /dev/null || echo none)
+sm=$(cat /proc/sys/net/core/somaxconn 2> /dev/null || echo 0)
+echo "host: nf_conntrack_max $ct, somaxconn $sm"
+if [ "$ct" != none ] && [ "$ct" -lt 65536 ]; then
+  echo "host: WARNING nf_conntrack_max $ct < 65536: concurrent RPC connections will stall (sysctl -w net.netfilter.nf_conntrack_max=262144)" >&2
+fi
+[ "$sm" -ge 4096 ] || echo "host: WARNING somaxconn $sm < 4096: connection bursts overflow the RPC's accept queue" >&2
 D=$(pwd)/tests/node/tlnet
 S=$(pwd)/src-tl
 OUT=$(mktemp -d)

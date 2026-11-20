@@ -115,8 +115,9 @@ for i in SLOTS:
 # ---- the faucet: N concurrent tempo_fundAddress, the pool drains, balances ----
 addrs = ["0x" + os.urandom(20).hex() for _ in range(N)]
 # as txgen's fund does: a request that fails is retried (here after a 10 s
-# timeout, up to 5 times); some connections to the RPC stall under many
-# concurrent clients (on main too), counted as retries
+# timeout, up to 5 times), counted as retries. Retries here came from the
+# host, not the RPC: a full nf_conntrack table drops SYNs (harness.sh
+# prints the limits); with it sized, 0 retries
 retries = 0
 def fund(a):
     global retries
