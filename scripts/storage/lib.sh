@@ -187,10 +187,10 @@ sb_collect() {
   SB_CPU_PROC=$(awk -v hz="$(getconf CLK_TCK)" '{ c[$1] = $3 } END { for (p in c) s += c[p]; print int(s * 1000 / hz) }' "$SB_WF" 2> /dev/null)
   rm -f "$SB_WF" "$SB_WF.s"
   SB_CPU_MS= SB_CG_PEAK= SB_WCG= SB_RCG= SB_OOM=0
-  if [ -n "$SB_CG" ]; then
-    SB_CPU_MS=$(awk '$1 == "usage_usec" { print int($2 / 1000) }' "$SB_CG/cpu.stat" 2> /dev/null || :)
-  else
+  if [ -z "$SB_CG" ]; then
     SB_CPU_MS=$SB_CPU_PROC # sampled: misses up to SB_TICK of each process's end
+  else
+    SB_CPU_MS=$(awk '$1 == "usage_usec" { print int($2 / 1000) }' "$SB_CG/cpu.stat" 2> /dev/null || :)
     SB_CG_PEAK=$(cat "$SB_CG/memory.peak" 2> /dev/null || :)
     SB_WCG=$(sb_cg_io wbytes); SB_RCG=$(sb_cg_io rbytes)
     _k=$(awk '$1 == "oom_kill" { print $2 }' "$SB_CG/memory.events" 2> /dev/null || :)
