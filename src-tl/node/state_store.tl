@@ -42,6 +42,14 @@ var sv_codelen: [u64; SV_MAXA];
 var ss_acct: [u64; SV_MAXS];
 var ss_key: u64;       // 32 per slot
 var ss_val: u64;       // 32 per slot
+// Slot index: ss_find hashes (account, key) to a bucket and walks its chain
+// instead of scanning every slot, which made a block's slot reads quadratic
+// in the slots it touches. Chains run newest first (each link to an older
+// slot), so dropping the newest slots (state_revert, prestate_reset) pops
+// them off their bucket heads.
+const SS_HN = 1048576;        // buckets (a power of two: ss_bucket keeps 20 bits)
+var ss_head: [u64; SS_HN];    // bucket: its newest slot + 1 (0: empty)
+var ss_next: [u64; SV_MAXS];  // slot: the next older slot of its bucket + 1 (0: end)
 @capacity(SV_MAXJ, drop) var sj_n: u64;
 var st_jmax: u64;      // the longest journal a block reached (stats; store/state.tl's in the full build)
 var sj_kind: [u64; SV_MAXJ];
@@ -180,15 +188,42 @@ fn sv_live(i: u64) -> u64 {
     return 0;
 }
 
+fn ss_bucket(acct: u64, key32: u64) -> u64 {
+    let x = load64(key32) ^ load64(key32 + 8) ^ load64(key32 + 16) ^ load64(key32 + 24);
+    return wmul(wadd(x, wmul(acct, 0x9E3779B97F4A7C15)), 0x9E3779B97F4A7C15) >> 44;
+}
+
 fn ss_find(acct: u64, key32: u64) -> u64 {
-    let i = 0;
-    while i < ss_n fuel SV_MAXS {
+    let e = ss_head[ss_bucket(acct, key32)];
+    while e != 0 fuel SV_MAXS {
+        let i = e - 1;
         if ss_acct[i] == acct && mem_eq(ss_key + i * 32, key32, 32) == 1 {
             return i;
         }
-        i = i + 1;
+        e = ss_next[i];
     }
     return SV_NONE;
+}
+
+// Indexes slot i, just appended (the newest slot).
+fn ss_link(i: u64) -> u64 {
+    let b = ss_bucket(ss_acct[i], ss_key + i * 32);
+    ss_next[i] = ss_head[b];
+    ss_head[b] = i + 1;
+    return 0;
+}
+
+// Drops slots n.. from the table, newest first, each off its bucket head.
+fn ss_trunc(n: u64) -> u64 {
+    while ss_n > n fuel SV_MAXS {
+        ss_n = ss_n - 1;
+        let i = ss_n;
+        let b = ss_bucket(ss_acct[i], ss_key + i * 32);
+        if ss_head[b] == i + 1 {
+            ss_head[b] = ss_next[i];
+        }
+    }
+    return 0;
 }
 
 // ---- loading the prestate (the import driver calls these) ----
@@ -197,7 +232,7 @@ fn prestate_reset() -> u64 {
     sv_init();
     ws_gen = ws_gen + 1;
     sv_n = 0;
-    ss_n = 0;
+    ss_trunc(0);
     sj_n = 0;
     ws_init();
     ws_first = 1;
@@ -236,12 +271,14 @@ fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
         if ss_n >= SV_MAXS {
             // Slot table full: the last entry is the sink (the block is U_CAP).
             cap_hit(CAP_SLOTS);
-            ss_n = SV_MAXS - 1;
+            ss_trunc(SV_MAXS - 1);   // the old sink leaves the index
+            ss_n = SV_MAXS - 1;      // (ss_trunc's bound, for the capacity check)
         }
         ss_acct[ss_n] = a;
         ss_dirty[ss_n] = 0;
         mem_copy(ss_key + ss_n * 32, key32, 32);
         mem_copy(ss_val + ss_n * 32, val32, 32);
+        ss_link(ss_n);
         ss_n = ss_n + 1;
     }
     sv_loading = 0;
@@ -431,12 +468,14 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
         if ss_n >= SV_MAXS {
             // Slot table full: the last entry is the sink (the block is U_CAP).
             cap_hit(CAP_SLOTS);
-            ss_n = SV_MAXS - 1;
+            ss_trunc(SV_MAXS - 1);   // the old sink leaves the index
+            ss_n = SV_MAXS - 1;      // (ss_trunc's bound, for the capacity check)
         }
         s = ss_n;
         ss_acct[s] = a;
         mem_copy(ss_key + s * 32, slot32, 32);
         sv_zero(ss_val + s * 32, 32);
+        ss_link(s);
         ss_n = ss_n + 1;
         sj_push(SVJ_NEWS, s);
         ss_dirty[s] = 0;
@@ -518,7 +557,7 @@ fn state_revert(cp: u64) -> u64 {
             sv_ccw[i] = sj_nonce[j];
         } else {
             if i <= SV_MAXS {
-                ss_n = i;
+                ss_trunc(i);
             }
         }
     }

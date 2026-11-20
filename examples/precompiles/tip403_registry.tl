@@ -315,11 +315,14 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
 
 // --- policy administration (get_policy_data, then the admin check) ---------------
 // get_policy_data reads the base word, and only when it is all zero (T2+)
-// the counter: a missing id is PolicyNotFound.
+// the counter, builtins 0 and 1 too (they have no record, so a cold SLOAD
+// of the counter is charged for them): a missing id is PolicyNotFound.
 
 op set_policy_admin(sender: address, policy_id: u64, admin: address) {
-    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {
-        require policy_id < policy_id_counter else PolicyNotFound;
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
+        if policy_id >= policy_id_counter {
+            require policy_id < FIRST_POLICY_ID else PolicyNotFound;
+        }
     }
     require policy_admin[policy_id] == sender else Unauthorized;
     policy_admin[policy_id] = admin;
@@ -330,8 +333,10 @@ op set_policy_admin(sender: address, policy_id: u64, admin: address) {
 
 op modify_policy_whitelist(sender: address, policy_id: u64, account: address, allowed: u256) {
     require !is_virtual[account] else VirtualAddressNotAllowed;
-    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {
-        require policy_id < policy_id_counter else PolicyNotFound;
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
+        if policy_id >= policy_id_counter {
+            require policy_id < FIRST_POLICY_ID else PolicyNotFound;
+        }
     }
     require policy_admin[policy_id] == sender else Unauthorized;
     if pre_t2 {
@@ -349,8 +354,10 @@ op modify_policy_whitelist(sender: address, policy_id: u64, account: address, al
 
 op modify_policy_blacklist(sender: address, policy_id: u64, account: address, restricted: u256) {
     require !is_virtual[account] else VirtualAddressNotAllowed;
-    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {
-        require policy_id < policy_id_counter else PolicyNotFound;
+    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
+        if policy_id >= policy_id_counter {
+            require policy_id < FIRST_POLICY_ID else PolicyNotFound;
+        }
     }
     require policy_admin[policy_id] == sender else Unauthorized;
     if pre_t2 {
@@ -777,8 +784,9 @@ op token_transfer_policy_id(token: address) {
 // authorized; built-in 0 rejects and 1 allows; a compound policy asks its
 // sub-policy for the role (is_authorized_simple: a transfer asks the
 // sender's, then, before T2 always and from T2 only when the sender passed,
-// the recipient's); a simple one is in its set (whitelist) or not
-// (blacklist). Storage is read in the reference's order (the gas it
+// the recipient's, its base word read even when the sender already failed,
+// as is_authorized_simple's get_policy_data reads it); a simple one is in its
+// set (whitelist) or not (blacklist). Storage is read in the reference's order (the gas it
 // charges): the base word, the counter when get_policy_data's record is
 // all-zero (from T2), the compound word, each sub-policy's base word, then
 // policy_set[id][user]. A sub-policy's type is never checked:
@@ -831,6 +839,9 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
                             require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
                         }
                         auth_out = false;
+                        if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                            auth_out = false;
+                        }
                         if policy_set[compound_recipient[policy_id]][user] {
                             auth_out = false;
                         }
@@ -849,7 +860,11 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
                         } else if compound_recipient[policy_id] == REJECT_ALL {
                             auth_out = false;
                         } else {
-                            if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                            // the recipient policy's own read (node fresh is_authorized_as
+                            // policy_type): the reference loads its PolicyData again, even when
+                            // it is the sender policy just checked
+                            let w_recipient_type = policy_type[compound_recipient[policy_id]];
+                            if !pre_t2 && w_recipient_type == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
                                 require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
                             }
                             if policy_set[compound_recipient[policy_id]][user] {
@@ -877,6 +892,9 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
                                     require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
                                 }
                                 auth_out = false;
+                                if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                                    auth_out = false;
+                                }
                                 if policy_set[compound_recipient[policy_id]][user] {
                                     auth_out = false;
                                 }
@@ -897,6 +915,9 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
                                     require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
                                 }
                                 auth_out = false;
+                                if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                                    auth_out = false;
+                                }
                                 if policy_set[compound_recipient[policy_id]][user] {
                                     auth_out = false;
                                 }
@@ -910,7 +931,11 @@ op is_authorized_as(policy_id: u64, user: address, role: u256) {
                         } else if compound_recipient[policy_id] == REJECT_ALL {
                             auth_out = false;
                         } else {
-                            if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                            // the recipient policy's own read (node fresh is_authorized_as
+                            // policy_type): the reference loads its PolicyData again, even when
+                            // it is the sender policy just checked
+                            let b_recipient_type = policy_type[compound_recipient[policy_id]];
+                            if !pre_t2 && b_recipient_type == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
                                 require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
                             }
                             if policy_set[compound_recipient[policy_id]][user] {
@@ -1138,6 +1163,7 @@ node ghost admin_out;
 node ghost created_out;
 node fresh create_compound_policy;
 node fresh set_receive_policy;
+node fresh is_authorized_as policy_type;
 node entry is_authorized_as metered returns auth_out;
 node entry token_policy_id metered returns view_out;
 node entry get_policy_id_counter metered returns view_out;

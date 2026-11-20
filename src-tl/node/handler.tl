@@ -2193,13 +2193,22 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             ng = ng + 200;
         }
     }
-    intr = intr + ng + ka_gas;
+    // Pre-T0 (Genesis) the 2D nonce gas is added after the intrinsic check
+    // (handler.rs validate_aa_tx); a limit it then exceeds runs the calls
+    // with an unbounded budget, settled against the limit (unb below).
+    if gas_genesis == 0 {
+        intr = intr + ng;
+    }
+    intr = intr + ka_gas;
     if gl < intr || gl < floor {
         hd_intr_req = intr;
         if gl >= intr {
             hd_intr_req = floor;
         }
         return hd_inv(10);
+    }
+    if gas_genesis != 0 {
+        intr = intr + ng;
     }
     // fee payer
     hd_copy(hd_fee_payer, sender, 20);
@@ -2560,7 +2569,11 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     }
     // execute_batch: one checkpoint over all calls; any failure reverts all
     let snap = jr_n;
-    let remaining = gl - intr;
+    let remaining = HD_UNBOUNDED;
+    let unb = gas_genesis != 0 && intr > gl;
+    if !unb {
+        remaining = gl - intr;
+    }
     let st = EV_OK;
     if keychain && gas_tempo >= Fork.T3 {
         hd_scopes(sender);
@@ -2662,7 +2675,12 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_out = ev_r_out;            // the last call's output (eth_call answers it)
     hd_aa_outn = ev_r_len;
     tp_settle_credits(st == EV_OK);
-    let used: Gas = gl - remaining;
+    // unbounded (Genesis): spent against the original limit saturates to
+    // zero, so the floor settles it
+    let used: Gas = 0;
+    if !unb {
+        used = gl - remaining;
+    }
     let rf = sx_refund + au_rf;
     let cap = used / gp(GP_MAX_REFUND_QUOTIENT);
     if slt(rf, 0) {
@@ -2687,6 +2705,10 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     return na_write_back();
 }
 
+
+// Genesis execution budget when the 2D nonce gas pushes intrinsic over the
+// gas limit (handler.rs: u64::MAX; any budget no call can exhaust).
+const HD_UNBOUNDED = 4611686018427387904;
 
 // Invalid-transaction exits of hd_aa carry a number; HD_DEBUG = 1 prints the
 // first 40 with the fee payer and token (INV k payer token).

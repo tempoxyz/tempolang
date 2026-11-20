@@ -10,9 +10,66 @@ BASE_SHA='6733e5eb32acc2b0293f44925411f418b051be62945ff923aa814c9a4b9208d8'
 MAX=18446744073709551615
 KEYS=['wr_bytes','wr_calls','wr_reqs','wr_txs','wr_retry0','wr_retryp','wr_pbytes','wr_rreqs','wr_rtxs','wr_preqs','wr_ptxs','wr_sat']
 TEXT=SOURCE.read_text()
+from refill_layer import reverse_refill_layer
+TEXT=reverse_refill_layer(TEXT)
 BLOCK=re.compile(r'^[ \t]*// write-accounting: begin\n.*?^[ \t]*// write-accounting: end\n',re.M|re.S)
 ADDED=BLOCK.findall(TEXT)
-ORIGINAL=BLOCK.sub('',TEXT)
+EVENT_BINS_LAYER_SHA256 = 'b72fe5e0b3778fd5db6d1a6b95f020e1360373d8ebf658c8ec9b18e766a13697'
+
+def reverse_event_bins_layer(text):
+    fixture = pathlib.Path(__file__).with_name('event_bins_layer.json').read_bytes()
+    if hashlib.sha256(fixture).hexdigest() != EVENT_BINS_LAYER_SHA256:
+        raise ValueError('event-bin layer fixture SHA256 mismatch')
+    layer = json.loads(fixture)
+    if set(layer) != {'version','old_source_sha256','new_source_sha256','pairs'} or layer['version'] != 1:
+        raise ValueError('event-bin layer schema mismatch')
+    if hashlib.sha256(text.encode()).hexdigest() != layer['new_source_sha256']:
+        raise ValueError('event-bin candidate source SHA256 mismatch')
+    for pair in reversed(layer['pairs']):
+        if (set(pair) != {'name','old','new'} or not pair['old'] or not pair['new'] or
+                pair['old'] == pair['new'] or text.count(pair['new']) != 1):
+            raise ValueError('event-bin exact-once mismatch')
+        text = text.replace(pair['new'], pair['old'], 1)
+    if hashlib.sha256(text.encode()).hexdigest() != 'c37fb9679a8aa22b7dfbb84cebcda047e23e84f6c2e3ce4b5213559ab6639419':
+        raise ValueError('event-bin baseline changed')
+    return text
+
+ORIGINAL=BLOCK.sub('',reverse_event_bins_layer(TEXT))
+# Normalize ONLY the separately tested MSG_NOSIGNAL fix to retain the
+# historical byte-exact accounting-only baseline check.
+SOCKET_SEND = ('        // sendto(MSG_NOSIGNAL): a closed peer must reach lg_lose, not SIGPIPE.\n'
+               '        let r = syscall6(44, lg_fd[c] - 1, p + k, n - k, 16384, 0, 0);')
+LEGACY_WRITE = '        let r = syscall6(1, lg_fd[c] - 1, p + k, n - k, 0, 0, 0);'
+ORIGINAL=ORIGINAL.replace(SOCKET_SEND,LEGACY_WRITE)
+
+# Permit only the separately reviewed bounded renderer. These four exact
+# pairs are applied AFTER the historical accounting/socket normalizations.
+# No complete snapshot replacement: unrelated source bytes remain visible to
+# BASE_SHA, and accounting/socket assertions below still inspect raw TEXT.
+RENDERER_LAYER_SHA256 = 'c320c726ec1b93eda27ad8c9acbcc0769f7fce02544b5fc4c8ecb1076c3a6d6e'
+
+def reverse_renderer_layer(original):
+    fixture = pathlib.Path(__file__).with_name('renderer_layer.json').read_bytes()
+    if hashlib.sha256(fixture).hexdigest() != RENDERER_LAYER_SHA256:
+        raise ValueError('renderer layer fixture SHA256 mismatch')
+    layer = json.loads(fixture)
+    if (set(layer) != {'version', 'pairs'} or layer['version'] != 1 or
+            [p['name'] for p in layer['pairs']] !=
+            ['header', 'globals', 'renderer', 'write_selection']):
+        raise ValueError('renderer layer fixture schema mismatch')
+    if not re.search(r'\bfn\s+lg_next\s*\(', original):
+        return original  # The unchanged historical BASE_SHA still gates this path.
+    pairs = layer['pairs']
+    for pair in pairs:
+        if (set(pair) != {'name', 'old', 'new'} or
+                not pair['old'] or not pair['new'] or pair['old'] == pair['new'] or
+                original.count(pair['new']) != 1):
+            raise ValueError('renderer layer exact-once mismatch: ' + pair['name'])
+    for pair in pairs:
+        original = original.replace(pair['new'], pair['old'], 1)
+    return original
+
+ORIGINAL=reverse_renderer_layer(ORIGINAL)
 
 def body(name):
     start=TEXT.index('fn '+name+'(');start=TEXT.index('{',start);level=1;i=start+1
@@ -50,6 +107,7 @@ class Model:
 
 class Static(unittest.TestCase):
     def test_source_purity(self):
+        self.assertEqual(TEXT.count(SOCKET_SEND),1)
         self.assertEqual(len(ADDED),7)
         self.assertEqual(hashlib.sha256(ORIGINAL.encode()).hexdigest(),BASE_SHA)
     def test_final_T_only_append(self):

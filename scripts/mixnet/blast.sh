@@ -200,12 +200,47 @@ done
 echo "blast: rpcs=${ADDRS[*]} chain=$CID senders=$SENDERS conns=$CONNS depth=$DEPTH batch=$BATCH cpus=${BLAST_CPUS:-any} rate=$RATE accounts=$ACCOUNTS groups=$NGROUPS per=$PER mix=[$MIX6 $MIXX] signed=$(cat "$W"/tx[0-9]* | wc -l) $SIGNED in ${SIGN}s"
 B0=0; [ "$OFFLINE" = 1 ] || B0=$(printf '%d' "$(q1 eth_blockNumber)")
 times > "$W/times1"
+# client-completeness: begin
+# Wait for EVERY owned sender even if an earlier one fails. Never aggregate
+# surviving senders as though they were the complete offered workload.
+blast_wait_clients() {
+  local s=0 failed=0 status pid
+  for pid in "${pids[@]}"; do
+    if wait "$pid"; then status=0; else status=$?; fi
+    if [ "$status" -ne 0 ]; then
+      echo "blast.sh: sender $s exited $status" >&2
+      failed=1
+    fi
+    if ! awk '
+      BEGIN { n=split("sent ok err batches ms offered acked wait_ms wait_max short wr_bytes wr_calls wr_reqs wr_txs wr_retry0 wr_retryp wr_pbytes wr_rreqs wr_rtxs wr_preqs wr_ptxs wr_sat", keys, " ") }
+      $1 == "T" {
+        count++; if (NF != n + 1) bad=1
+        for (i=1; i<=n; i++) {
+          parts=split($(i+1), kv, "=")
+          if (parts != 2 || kv[1] != keys[i] || kv[2] !~ /^[0-9]+$/) bad=1
+          v[keys[i]]=kv[2]
+        }
+        if (v["ms"] < 1 || v["wr_sat"] != 0 || v["sent"] != v["ok"] + v["err"] ||
+            v["wr_reqs"] != v["batches"] || v["wr_txs"] != v["sent"]) bad=1
+      }
+      END { exit (count != 1 || bad) }
+    ' "$W/out$s"; then
+      echo "blast.sh: sender $s missing or invalid final totals" >&2
+      failed=1
+    fi
+    s=$((s + 1))
+  done
+  [ "$s" -eq "$SENDERS" ] && [ "$failed" -eq 0 ]
+}
+# client-completeness: end
+pids=()
 s=0
 while [ "$s" -lt "$SENDERS" ]; do
   ${BLAST_CPUS:+taskset -c "$BLAST_CPUS"} "$W/loadgen" "${ADDRS[$((s % ${#ADDRS[@]}))]}" "$W/tx$s" "$CONNS" "$BATCH" $(( RATE / SENDERS )) "$SECS" "$DEPTH" > "$W/out$s" 2> "$W/err$s" &
+  pids+=("$!")
   s=$((s + 1))
 done
-wait
+blast_wait_clients || exit 1
 times > "$W/times2"
 # the children's user + system seconds: times' second line, "XmY.YYYs XmY.YYYs"
 cpu() { awk 'NR == 2 { s = 0; for (i = 1; i <= 2; i++) { split($i, p, "m"); s += p[1] * 60 + p[2] }; printf "%.2f", s }' "$1"; }
