@@ -334,6 +334,9 @@ impl Harness for Keychain {
                     "invalid_duplicate_tokens" => tl_bool(self.restrict.0 && enforce),
                     "invalid_allow_any_with_scopes" => tl_bool(self.restrict.1),
                     "block_timestamp" => u(self.now),
+                    "pre_t2" => tl_bool(!FORK.is_t2()),
+                    "pre_t6" => tl_bool(!FORK.is_t6()),
+                    "pre_t14" => tl_bool(!FORK.is_t14()),
                     other => panic!("no reference source for account_keychain.tl extern {other}"),
                 }
             })
