@@ -999,8 +999,12 @@ fn exec_par_pf(rec: u64) -> u64 {
 // would share a writer: about 1 in 10^5 windows of a million keys, and the
 // roots verifier would still catch the block); a full table, or a window
 // log that cannot be followed, turns the skips off until the next window.
-const PX_ON = 2097152;        // entries (a power of 2)
-const PX_OMAX = 1572864;      // 3/4: then every read is checked
+// A window notes ~105k keys (128k most) on the synth replay, so 512K
+// entries keep the table under a quarter full in 4 MB, which stays in
+// cache where 16 MB did not (box 1d7b, 16 cores, synth 200 x 16000, N=3:
+// +1.2%, and +1.8% with TL_PARX_WAIT=1).
+const PX_ON = 524288;         // entries (a power of 2)
+const PX_OMAX = 393216;       // 3/4: then every read is checked
 const PX_OFOR = 255;          // writer: the committer
 const PX_OKEY = 18446744073709551360;   // an entry's key bits: all but the low byte, its writer
 @range(140737488355328) var px_ot: u64;    // entries: key hash bits | last writer (0: empty)
