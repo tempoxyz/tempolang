@@ -2012,7 +2012,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/forks.tl` | `fk_if_sstore` | node state interface: the embedder's state_sstore |
 | `src-tl/exec/forks.tl` | `fk_alloc8` | arena_alloc halts when the arena is full; the n + 8 bytes hold the first n |
 | `src-tl/exec/hash.tl` | `w_keccak` | raw stores of the 32-byte digest into the WORD at d |
-| `src-tl/exec/logs.tl` | `lg_mmap` | rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails |
 | `src-tl/exec/logs.tl` | `lg_h` | lg_heap is 0 or the LG_HEAP-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_t` | lg_tab is 0 or the LG_TABB-byte mapping lg_init made (its only assignment); halts on 0 |
 | `src-tl/exec/logs.tl` | `lg_cp` | passes out + off and lg_h() + h, n bytes each, inside the checked ranges: off + n <= cap and h + n <= LG_HEAP |
@@ -2547,10 +2546,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_prestate_config` | node/state_full.tl's prestate_config (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_prestate_bloat_presize` | node/state_full.tl's prestate_bloat_presize (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sf_store_block` | node/state_full.tl's sf_store_block (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_entries` | node/state_full.tl's sf_bl_entries (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_slots` | node/state_full.tl's sf_bl_slots (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_seal_ms` | node/state_full.tl's sf_bl_seal_ms (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_state_genesis_root` | node/state_full.tl's state_genesis_root (@legacy, not checked yet): writes 32 bytes at out32 |
 | `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |

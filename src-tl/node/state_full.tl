@@ -1979,16 +1979,13 @@ fn prestate_load_file(path: u64) -> u64 {
     return sb_store_load(path);
 }
 
-@total fn sf_bl_entries() -> u64 { return sf_bl_n; }
 @total fn sf_bl_merges() -> u64 { return sf_bl_merged; }
-@total fn sf_bl_slots() -> u64 { return st_sn; }
 @total fn sf_bl_root() -> u64 {
     if sf_al_sealed == 0 {
         return 0;
     }
     return sf_al_to;
 }
-@total fn sf_bl_seal_ms() -> u64 { return sf_bl_seal; }
 @total fn sf_bl_root0() -> u64 { return sf_al_from; }
 
 @legacy;

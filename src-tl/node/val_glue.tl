@@ -686,9 +686,9 @@ fn vg_state_file() -> u64 {
     }
     vga_puts(bufaddr(vg_m_ok), 8);
     put(32);
-    put_num(vgl_sf_bl_entries());
+    put_num(sf_bl_n);
     put(32);
-    put_num(vgl_sf_bl_slots());
+    put_num(st_sn);
     put(32);
     put_num(wsub(sk_now_ms(), t0));
     vga_puts(bufaddr(vg_m_ms), 8);
@@ -710,7 +710,7 @@ fn vg_state_files_root() -> u64 {
     vga_puts(bufaddr(vg_m_sfr), 24);
     vd_puthex(bufaddr(vg_sfr), 32);
     put(32);
-    put_num(vgl_sf_bl_seal_ms());
+    put_num(sf_bl_seal);
     vga_puts(bufaddr(vg_m_ms), 8);
     put(10);
     flush();
@@ -4512,8 +4512,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/state_full.tl's prestate_config (@legacy, not checked yet)") fn vgl_prestate_config(a: u64, s: u64, c: u64, cb: u64, pool: u64) -> u64 { return prestate_config(a, s, c, cb, pool); }
 @trusted("node/state_full.tl's prestate_bloat_presize (@legacy, not checked yet)") fn vgl_prestate_bloat_presize(n: u64) -> u64 { return prestate_bloat_presize(n); }
 @trusted("node/state_full.tl's sf_store_block (@legacy, not checked yet)") fn vgl_sf_store_block() -> u64 { return sf_store_block(); }
-@trusted("node/state_full.tl's sf_bl_entries (@legacy, not checked yet)") fn vgl_sf_bl_entries() -> u64 { return sf_bl_entries(); }
-@trusted("node/state_full.tl's sf_bl_slots (@legacy, not checked yet)") fn vgl_sf_bl_slots() -> u64 { return sf_bl_slots(); }
 @trusted("node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded") fn vgl_sf_bl_root(out32: u64) -> u64 {
     let r = sf_bl_root();
     if r == 0 {
@@ -4522,7 +4520,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     st_cp32(out32, r);
     return 1;
 }
-@trusted("node/state_full.tl's sf_bl_seal_ms (@legacy, not checked yet)") fn vgl_sf_bl_seal_ms() -> u64 { return sf_bl_seal_ms(); }
 @trusted("node/state_full.tl's state_genesis_root (@legacy, not checked yet): writes 32 bytes at out32") fn vgl_state_genesis_root(out32: u64) -> u64 { return state_genesis_root(out32); }
 @trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn vgl_imp_env(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }

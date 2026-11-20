@@ -47,16 +47,12 @@ var lg_hp: u64;     // bytes used
 
 const LG_TOP = 140737488355328;   // 2^47: every mapping lies below it
 
-@trusted("rt_mmap: a fresh mapping (in the SPF an arena block); it traps when that fails") fn lg_mmap(n: u64) -> u64 {
-    return rt_mmap(n);
-}
-
 @once fn lg_init() -> u64 {
     if lg_ready == 0 {
         lg_ready = 1;
-        let t = lg_mmap(8 * (LG_MAX + 1));
-        let h = lg_mmap(LG_HEAP);
-        let o = lg_mmap(LG_HEAP);
+        let t = tr_mmap(8 * (LG_MAX + 1));
+        let h = tr_mmap(LG_HEAP);
+        let o = tr_mmap(LG_HEAP);
         if t >= LG_TOP { rt_fatal(93); return 0; }
         if h >= LG_TOP { rt_fatal(93); return 0; }
         if o >= LG_TOP { rt_fatal(93); return 0; }
