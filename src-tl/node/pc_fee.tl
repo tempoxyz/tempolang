@@ -217,7 +217,7 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
     }
     let pid32 = fe_bw(4);
     fe_pool_id(ut, vt, pid32);
-    let pk = fe_bw(5);
+    let pk: Packed = fe_bw(5);
     hd_map(pk, pid32, 32, 3);
     let pool = fe_bw(6);
     r = np_sload(hd_a_fm, pk, pool);
@@ -301,11 +301,7 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
         return np_rev(FE_E_INVALID_AMOUNT);
     }
     hd_copy(pool, ab + 16, 16);
-    r = np_group_load(hd_a_fm, pk);
-    if r != NP_OK {
-        return r;
-    }
-    r = np_sstore(hd_a_fm, pk, pool);
+    r = np_group_store(hd_a_fm, pk, pool);
     if r != NP_OK {
         return r;
     }
@@ -593,18 +589,14 @@ fn fe_reserved(pid32: u64, out: u64) -> u64 {
 }
 
 // pools[pk] = (ru, rv) (struct store: pre-T4 group load first).
-fn fe_pool_store(pk: u64, ru: u64, rv: u64) -> u64 {
+fn fe_pool_store(pk: Packed, ru: u64, rv: u64) -> u64 {
     let pool = fe_bw(27);
     let ab = fe_bw(28);
     w_to_be(ab, 0, rv);
     hd_copy(pool, ab + 16, 16);
     w_to_be(ab, 0, ru);
     hd_copy(pool + 16, ab + 16, 16);
-    let r = np_group_load(hd_a_fm, pk);
-    if r != NP_OK {
-        return r;
-    }
-    return np_sstore(hd_a_fm, pk, pool);
+    return np_group_store(hd_a_fm, pk, pool);
 }
 
 // rebalanceSwap(userToken, validatorToken, amountOut, to) (amm.rs rebalance_swap).
@@ -614,7 +606,7 @@ fn fe_rebalance(caller20: u64, ut: u64, vt: u64, aout: u64, to20: u64) -> u64 {
     }
     let pid32 = fe_bw(4);
     fe_pool_id(ut, vt, pid32);
-    let pk = fe_bw(5);
+    let pk: Packed = fe_bw(5);
     hd_map(pk, pid32, 32, 3);
     let pool = fe_bw(6);
     let r = np_sload(hd_a_fm, pk, pool);
@@ -753,7 +745,7 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     if w_lt(bal, liq) {
         return np_rev(FE_E_INSUFF_LIQ);
     }
-    let pk = fe_bw(5);
+    let pk: Packed = fe_bw(5);
     hd_map(pk, pid32, 32, 3);
     let pool = fe_bw(6);
     r = np_sload(hd_a_fm, pk, pool);

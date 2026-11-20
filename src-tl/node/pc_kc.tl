@@ -141,12 +141,8 @@ fn kc_limit_slot(acct20: u64, key20: u64, tok20: u64, out32: u64) -> u64 {
 }
 
 // Struct store of one packed word: the pre-T4 group load, then SSTORE.
-fn kc_put_group(k32: u64, v32: u64) -> u64 {
-    let r = np_group_load(np_a_kc, k32);
-    if r != NP_OK {
-        return r;
-    }
-    return np_sstore(np_a_kc, k32, v32);
+fn kc_put_group(k32: Packed, v32: u64) -> u64 {
+    return np_group_store(np_a_kc, k32, v32);
 }
 
 // is_admin_key(account, key) into np_flag: the root key itself (no retired
@@ -249,7 +245,7 @@ fn kc_update_limit(caller20: u64, key20: u64, tok20: u64, lim32: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let ks = kc_w(3);
+    let ks: Packed = kc_w(3);
     let v = kc_w(5);
     r = kc_active(caller20, key20, ks, v);
     if r != NP_OK {
@@ -273,7 +269,7 @@ fn kc_update_limit(caller20: u64, key20: u64, tok20: u64, lim32: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let ls1 = kc_w(8);
+        let ls1: Packed = kc_w(8);
         kc_add(ls1, ls, 1);
         let l1 = kc_w(9);
         r = np_sload(np_a_kc, ls1, l1);
@@ -475,7 +471,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     if gas_tempo >= Fork.T0 && gas_genesis == 0 && expiry <= kc_now() {
         return np_rev(KC_E_PAST);
     }
-    let ks = kc_w(3);
+    let ks: Packed = kc_w(3);
     kc_key_slot(caller20, key20, ks);
     let v = kc_w(5);
     r = np_sload(np_a_kc, ks, v);
@@ -568,7 +564,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
                     if r != NP_OK {
                         return r;
                     }
-                    let ls1 = kc_w(8);
+                    let ls1: Packed = kc_w(8);
                     kc_add(ls1, ls, 1);
                     let l1 = kc_w(9);
                     hd_copy(l1, e + 32, 32);
@@ -661,7 +657,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
 // getKey(account, keyId): KeyInfo (signatureType, keyId, expiry,
 // enforceLimits, isRevoked); blank for a missing or revoked key.
 fn kc_get_key(acct20: u64, key20: u64) -> u64 {
-    let ks = kc_w(3);
+    let ks: Packed = kc_w(3);
     kc_key_slot(acct20, key20, ks);
     let v = kc_w(5);
     let r = np_sload(np_a_kc, ks, v);
@@ -692,7 +688,7 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
     if gas_tempo >= Fork.T3 && hd_iszero(key20, 20) {
         return NP_OK;
     }
-    let ks = kc_w(3);
+    let ks: Packed = kc_w(3);
     kc_key_slot(acct20, key20, ks);
     let v = kc_w(5);
     let r = np_sload(np_a_kc, ks, v);
@@ -718,7 +714,7 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
         hd_copy(np_o(), rem, 32);
         return NP_OK;
     }
-    let ls1 = kc_w(8);
+    let ls1: Packed = kc_w(8);
     kc_add(ls1, ls, 1);
     let l1 = kc_w(9);
     r = np_sload(np_a_kc, ls1, l1);
@@ -1524,7 +1520,7 @@ fn kc_set_allowed(caller20: u64, key20: u64, l: u64, end: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let ks = kc_w(3);
+    let ks: Packed = kc_w(3);
     let v = kc_w(5);
     r = kc_active(caller20, key20, ks, v);
     if r != NP_OK {
@@ -1786,7 +1782,7 @@ fn kc_remove_allowed(caller20: u64, key20: u64, target20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let ks = kc_w(3);
+    let ks: Packed = kc_w(3);
     let v = kc_w(5);
     r = kc_active(caller20, key20, ks, v);
     if r != NP_OK {
@@ -1897,7 +1893,7 @@ fn kc_get_allowed(acct20: u64, key20: u64) -> u64 {
     if hd_iszero(key20, 20) {
         return NP_OK;                           // (false, [])
     }
-    let ks = kc_w(3);
+    let ks: Packed = kc_w(3);
     kc_key_slot(acct20, key20, ks);
     let v = kc_w(5);
     let r = np_sload(np_a_kc, ks, v);

@@ -128,7 +128,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
     hd_map(l0, lk, 32, 1);
     let st = np_pb(38);
     hd_map2(st, tok20, 20, l0);
-    let st1 = np_pb(39);
+    let st1: Packed = np_pb(39);
     let sw = np_tw(31);
     w_from_be(sw, st, 0, 32);
     let one = np_tw(32);
@@ -210,11 +210,7 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
         }
         // pre-T4 the struct store loads the packed group (max, period,
         // period_end) before writing it
-        let rg = np_group_load(np_a_kc, st1);
-        if rg != NP_OK {
-            return rg;
-        }
-        let r5 = np_sstore(np_a_kc, st1, pk);
+        let r5 = np_group_store(np_a_kc, st1, pk);
         if r5 != NP_OK {
             return r5;
         }

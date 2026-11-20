@@ -206,13 +206,9 @@ fn v2_cfg_read() -> u64 {
 
 // config.write(v2_cfg): before T4 the packed group is loaded first.
 fn v2_cfg_write() -> u64 {
-    let k = v2_w(4);
+    let k: Packed = v2_w(4);
     np_u64_32(k, 0);
-    let r = np_group_load(v2_a, k);
-    if r != NP_OK {
-        return r;
-    }
-    return np_sstore(v2_a, k, v2_cfg);
+    return np_group_store(v2_a, k, v2_cfg);
 }
 
 fn v2_cfg_init() -> u64 {

@@ -1545,7 +1545,7 @@ var np_deleg: u64;          // 32 bytes: the delegate update_rewards returned
 
 // update_rewards(holder): delegate (20 bytes) into out20.
 fn np_t20_update(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
-    let base = np_tb(23);
+    let base: Packed = np_tb(23);
     hd_map(base, holder20, 20, T20_URI);
     let k = np_tb(24);
     let rr = np_tb(25);
@@ -1610,7 +1610,7 @@ fn np_t20_update(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
             }
             w_to_be(rb, 0, s2);
         } else {
-            let db = np_tb(31);
+            let db: Packed = np_tb(31);
             hd_map(db, out20, 20, T20_URI);
             let dv = np_tb(29);
             let dk = np_tb(30);
@@ -1634,9 +1634,7 @@ fn np_t20_update(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
                 return np_t20_ovf();
             }
             w_to_be(d2, 0, s3);
-            r = np_group_load(tok, db);
-            if r != NP_OK { return r; }
-            r = np_sstore(tok, db, d0);
+            r = np_group_store(tok, db, d0);
             if r != NP_OK { return r; }
             np_slot_add(dk, db, 1);
             r = np_sstore(tok, dk, d1);
@@ -1648,9 +1646,7 @@ fn np_t20_update(tok: Tip20Addr, holder20: u64, out20: u64) -> u64 {
         }
     }
     hd_copy(rpt, g, 32);
-    r = np_group_load(tok, base);
-    if r != NP_OK { return r; }
-    r = np_sstore(tok, base, rr);
+    r = np_group_store(tok, base, rr);
     if r != NP_OK { return r; }
     np_slot_add(k, base, 1);
     r = np_sstore(tok, k, rpt);
@@ -2185,11 +2181,9 @@ fn np_t20_uri_rd(tok: Tip20Addr, a20: u64, kb: u64, b: u64) -> u64 {
 }
 
 // user_reward_info write of b, b + 32, b + 64 at base key kb.
-fn np_t20_uri_wr(tok: Tip20Addr, kb: u64, b: u64) -> u64 {
+fn np_t20_uri_wr(tok: Tip20Addr, kb: Packed, b: u64) -> u64 {
     let k = np_rx(1);
-    let r = np_group_load(tok, kb);
-    if r != NP_OK { return r; }
-    r = np_sstore(tok, kb, b);
+    let r = np_group_store(tok, kb, b);
     if r != NP_OK { return r; }
     np_slot_add(k, kb, 1);
     r = np_sstore(tok, k, b + 32);

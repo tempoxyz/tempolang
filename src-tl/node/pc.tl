@@ -215,7 +215,7 @@ fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
 
 // SSTORE of v32 to a20 at k32 (sstore_inner): the opcode's gas, TIP-1060
 // credits, T4+ refund.
-fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+fn np_sstore(a20: u64, k32: Slot, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }
@@ -477,12 +477,29 @@ var np_gl: u64;
     return 0;
 }
 
-fn np_group_load(a20: u64, k32: u64) -> u64 {
+// A struct's first word has a Packed key: np_sstore takes a Slot, which a
+// Packed key cannot be (tl0c units, 112), so a hand-written struct store
+// goes through np_group_store and cannot skip the pre-T4 group load (its
+// SLOAD, charged gas: #49 skipped it for the keychain's spending limit).
+unit Slot;
+unit Packed;
+
+fn np_group_load(a20: u64, k32: Packed) -> u64 {
     if gas_tempo >= Fork.T4 {
         return NP_OK;
     }
     np_gl_once();
     return np_sload(a20, k32, np_gl);
+}
+
+// Store v32 at a struct's first word k32: the pre-T4 group load, then SSTORE.
+fn np_group_store(a20: u64, k32: Packed, v32: u64) -> u64 {
+    let r = np_group_load(a20, k32);
+    if r != NP_OK {
+        return r;
+    }
+    let k: u64 = k32;
+    return np_sstore(a20, k, v32);
 }
 
 // with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash;

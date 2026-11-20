@@ -13,6 +13,7 @@
 !1 build0 < tests/units/reject_fee_args.tl => tests/units/reject_fee_args.out
 !1 build0 < tests/units/reject_intr_nonce_early.tl => tests/units/reject_intr_nonce_early.out
 !1 build0 < tests/units/reject_intr_total_unchecked.tl => tests/units/reject_intr_total_unchecked.out
+!1 build0 < tests/units/reject_packed_sstore.tl => tests/units/reject_packed_sstore.out
 !1 check0 < tests/units/reject_units_checked.tl => tests/units/reject_units_checked.out
 !1 build0 < tests/units/reject_chain_skipped.tl => tests/units/reject_chain_skipped.out
 !1 build0 < tests/units/reject_chain_unchecked.tl => tests/units/reject_chain_unchecked.out
@@ -32,6 +33,7 @@ build0 < tests/units/ok_catchup.tl
 build0 < tests/units/ok_body.tl
 build0 < tests/units/ok_tx.tl
 build0 < tests/units/ok_intr_order.tl
+build0 < tests/units/ok_packed_store.tl
 build0 < tests/units/ok_sealed_param.tl
 # Session types (src-tl/tl0c/session.tl, docs/TYPESTATE.md): protocol misuse as
 # compile errors. Each tests/session/reject_X.tl names in its header the
