@@ -108,10 +108,10 @@ OUT=$("$W/nsl" "$W/a.kv")
 eq "import: store_load node root" "$(echo "$OUT" | tkv node_root)" "$M1"
 eq "import: store_load slots = model slots" "$(echo "$OUT" | tkv slots)" "$(grep -c '^S' "$W/m1.lines")"
 eq "collision: genesis slot takes the larger dump value" \
-  "$("$TOOL" slots "$W/a.kv" "$P0" | awk -v s="${GS[0]}" '$3 == s { print $4 }')" "$(printf 'f%.0s' $(seq 64))"
+  "$("$TOOL" slots "$W/a.kv" "$P0" | awk -v s="${GS[0]}" '$3 "" == s "" { print $4 }')" "$(printf 'f%.0s' $(seq 64))"
 eq "collision: genesis value kept over a smaller dump value" \
-  "$("$TOOL" slots "$W/a.kv" "$P0" | awk -v s="${GS[1]}" '$3 == s { print $4 }')" \
-  "$(awk -v a="$P0" -v s="${GS[1]}" '$1 == "S" && $2 == a && $3 == s { print $4 }' "$W/g.lines")"
+  "$("$TOOL" slots "$W/a.kv" "$P0" | awk -v s="${GS[1]}" '$3 "" == s "" { print $4 }')" \
+  "$(awk -v a="$P0" -v s="${GS[1]}" '$1 == "S" && $2 "" == a "" && $3 "" == s "" { print $4 }' "$W/g.lines")"
 eq "meta" "$("$TOOL" meta "$W/a.kv" | tkv entries)/$("$TOOL" meta "$W/a.kv" | tkv flags)/$("$TOOL" meta "$W/a.kv" | tkv format)" "$NZ/1/2"
 eq "get-account = genesis A line" "$("$TOOL" get-account "$W/a.kv" "$P1" | awk '{ print $2, $4 }')" \
   "$(grep "^A $P1 " "$W/g.lines" | awk '{ print $2, $4 }')"
@@ -174,7 +174,7 @@ hdr TEMPOSB 1 0 "$P0" 2 100 > "$W/e5.bin"; dump_err "a truncated entry" "$W/e5.b
 hdr TEMPOSB 1 0 0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed 1 64 > "$W/e7.bin"; dump_err "an address missing from genesis" "$W/e7.bin"
 
 # ---- tl-datadir, harness argv ----
-export TL_DATADIR_TOOL=$TOOL
+export TL_DATADIR_TOOL=$TOOL TL_DATADIR_V1=1
 D=$W/datadir
 H=scripts/harness/tl-datadir
 eq "store-format" "$($H store-format)" 2
@@ -192,6 +192,24 @@ G9=$W/other.json
 jq '.config.chainId = 99' "$G" > "$G9"
 rc=0; $H init --chain "$G9" --datadir "$D" 2> /dev/null || rc=$?
 eq "init refuses a different genesis" "$rc" 2
+# genesis / run-dir / initialized (the front's node path), v0's contract
+eq "initialized" "$($H initialized --datadir "$D" && echo yes)" yes
+eq "not initialized" "$($H initialized --datadir "$W/none" || echo no)" no
+eq "store-format of the datadir" "$(TL_DATADIR_V1=0 $H store-format --datadir "$D")" 2
+eq "run-dir" "$($H run-dir --datadir "$D")" "$(readlink -m "$D")/tempolang/run"
+GJ=$($H genesis --datadir "$D")
+eq "genesis = header genesis with the state alloc" "$(jq -S -c . "$GJ" | md5sum)" \
+  "$(jq -S -c '.alloc |= with_entries(.key |= ascii_downcase)' "$G" | md5sum)"
+rc=0; $H run-dir --datadir "$W/none" > /dev/null 2>&1 || rc=$?
+eq "run-dir refuses a datadir that is not initialized" "$rc" 2
+# v0 stays the default for new datadirs without TL_DATADIR_V1, untouched
+D0=$W/datadir0
+eq "store-format without TL_DATADIR_V1" "$(TL_DATADIR_V1= $H store-format)" 1
+TL_DATADIR_V1= $H init --chain "$G" --datadir "$D0" > /dev/null
+TL_DATADIR_V1= $H init-from-binary-dump --chain "$G" --datadir "$D0" "$W/d1.bin" > /dev/null
+eq "v0 datadir" "$(cat "$D0/tempolang-v0/STORE_FORMAT")/$([ -e "$D0/tempolang" ] && echo v1 || echo none)" 1/none
+eq "v0 is kept with TL_DATADIR_V1=1" "$($H store-format --datadir "$D0")/$($H node-input --datadir "$D0" | tail -1)" "1/F $(readlink -m "$D0")/tempolang-v0/dump"
+eq "v0 run-dir" "$($H run-dir --datadir "$D0")" "$(readlink -m "$D0")/tempolang-v0/run"
 
 # ---- regenesis ----
 G2=$W/g2.json

@@ -21,22 +21,24 @@
 //       asked of 528f4af6 for eng.tl's bulk dedupe)
 //   eng_bulk_code(hash32, ptr, len)
 //   eng_bulk_progress(out8) -> slot entries fed so far
-//   eng_bulk_finish(meta_ptr, meta_len, root_out32) -> 0
+//   eng_bulk_finish(root_out32) -> 0 (meta: eng_set_meta before it)
 //   eng_account(addr20, dst104) -> 1 found (dst = nonce 8 BE | balance 32 |
 //       code hash 32 | commitment 32, zero when none) | 0 absent
 //   eng_slot(addr20, slot32, out32) -> 1 | 0 (out zeroed)
 //   eng_slots_iter(addr20) -> n; eng_next(key_out32, val_out32) -> 1 | 0:
 //       the account's non-zero slots, raw slot keys, in keccak(slot) order
-//   eng_meta(dst) -> len
+//   eng_meta(dst) -> len  (the last committed meta)
+//   eng_set_meta(ptr, len <= 256): staged, lands atomically with the next
+//       eng_commit or eng_bulk_finish
 //   eng_put_slot / eng_put_account / eng_del_account (staged; zero value =
 //       delete; del removes the account and all of its storage)
 //   eng_root_pending(out32); eng_commit(block) -> 0; eng_root(out32)
-// Extensions datadir needs that eng.tl's announced API lacks (asked of
-// 528f4af6; names are proposals):
+// eng_set_meta and eng_del_account's storage wipe are confirmed by 528f4af6.
+// Extensions datadir needs that eng.tl's announced API lacks (names are
+// proposals, not yet confirmed):
 //   eng_accounts_iter() -> n; eng_next_account(addr_out20, dst104) -> 1 | 0
 //   eng_code(hash32, dst, cap) -> len | ENG_NONE (absent)
 //   eng_put_code(hash32, ptr, len)              staged with the next commit
-//   eng_set_meta(ptr, len)                      staged with the next commit
 // Not modelled: flock, rc 3/4, rollback of staged writes, RAM budget.
 // Build after rt.tl, crypto/keccak*.tl, rlp.tl, store/mpt.tl,
 // store/state_root.tl.
@@ -51,7 +53,7 @@ const ES_CCAP = 65536;
 const ES_CE = 56;            // flag 8 | hash 32 | len 8 | ptr 8
 const ES_SCAP_MIN = 262144;
 const ES_SCAP_MAX = 67108864;
-const ES_META_CAP = 4096;
+const ES_META_CAP = 256;
 
 var es_ready: u64;
 var es_at: u64;
@@ -63,6 +65,9 @@ var es_sn: u64;
 var es_cn: u64;
 var es_meta: u64;
 var es_meta_len: u64;
+var es_smeta: u64;          // staged by eng_set_meta, lands with the next commit/finish
+var es_smeta_len: u64;
+var es_smeta_set: u64;
 var es_root: u64;
 var es_block: u64;
 var es_tmp: u64;
@@ -85,6 +90,7 @@ fn es_init() -> u64 {
     es_at = mmap(ES_ACAP * ES_AE);
     es_ct = mmap(ES_CCAP * ES_CE);
     es_meta = arena_alloc(ES_META_CAP);
+    es_smeta = arena_alloc(ES_META_CAP);
     es_root = arena_alloc(32);
     es_tmp = arena_alloc(512);
     es_itcap = 0;
@@ -213,6 +219,7 @@ fn es_reset(expected: u64) -> u64 {
     es_cn = 0;
     es_alloc_slots(expected);
     es_meta_len = 0;
+    es_smeta_set = 0;
     es_zero(es_root, 32);
     es_block = 0;
     es_fed = 0;
@@ -653,13 +660,23 @@ fn eng_set_meta(ptr: u64, len: u64) -> u64 {
     if len > ES_META_CAP {
         exit(67);
     }
-    es_cp(es_meta, ptr, len);
-    es_meta_len = len;
+    es_cp(es_smeta, ptr, len);
+    es_smeta_len = len;
+    es_smeta_set = 1;
     return 0;
 }
 
-fn eng_bulk_finish(meta: u64, meta_len: u64, root_out: u64) -> u64 {
-    eng_set_meta(meta, meta_len);
+fn es_land_meta() -> u64 {
+    if es_smeta_set == 1 {
+        es_cp(es_meta, es_smeta, es_smeta_len);
+        es_meta_len = es_smeta_len;
+        es_smeta_set = 0;
+    }
+    return 0;
+}
+
+fn eng_bulk_finish(root_out: u64) -> u64 {
+    es_land_meta();
     es_compute_root(es_root);
     es_block = 0;
     es_save();
@@ -807,6 +824,7 @@ fn eng_root_pending(out: u64) -> u64 {
 }
 
 fn eng_commit(block: u64) -> u64 {
+    es_land_meta();
     es_compute_root(es_root);
     es_block = block;
     es_save();

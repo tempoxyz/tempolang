@@ -28,7 +28,8 @@
 //       0 "TLDDMET1" | 8 format (2) | 16 chain id | 24 alloc-only root (32)
 //       | 56 dump entries imported (non-zero) | 64 dump pairs | 72 dump bytes
 //       | 80 flags (1 bloat imported, 2 regenesis synced accounts)
-//       | 88 genesis accounts; integers u64 big-endian. The full
+//       | 88 genesis accounts | 96 genesis slots; integers u64 big-endian
+//       (node/store_load.tl sizes the state tables from 56, 88 and 96). The full
 //       (alloc + bloat) root is the engine's eng_root.
 // Build after rt.tl, crypto/keccak*.tl, rlp.tl, store/mpt.tl,
 // store/state_root.tl and the engine (eng.tl or the stub).
@@ -36,7 +37,7 @@
 @legacy;
 
 const DD_FORMAT = 2;
-const DD_META_LEN = 96;
+const DD_META_LEN = 104;
 const DD_IN_CAP = 1073741824;
 const DD_CODE_CAP = 16777216;
 const DD_SET_CAP = 1048576;
@@ -690,6 +691,7 @@ fn dd_meta_build(entries: u64, pairs: u64, bytes: u64, flags: u64) -> u64 {
     dd_be64(dd_meta + 72, bytes);
     dd_be64(dd_meta + 80, flags);
     dd_be64(dd_meta + 88, dd_gaccts);
+    dd_be64(dd_meta + 96, dd_gslots);
     return DD_META_LEN;
 }
 
@@ -722,7 +724,8 @@ fn dd_cmd_init(path: u64) -> u64 {
     eng_bulk_begin(path, dd_gslots + 1);
     dd_gen(DD_GEN_SR | DD_GEN_BULK);
     dd_meta_build(0, 0, 0, 0);
-    let rc = eng_bulk_finish(dd_meta, DD_META_LEN, dd_root);
+    eng_set_meta(dd_meta, DD_META_LEN);
+    let rc = eng_bulk_finish(dd_root);
     if rc != 0 {
         dd_fail_num(11, rc, 4);
     }
@@ -966,7 +969,8 @@ fn dd_cmd_import(path: u64, dump: u64) -> u64 {
     // genesis after the dump (import.rs appends genesis storage after it)
     dd_gen(DD_GEN_SR | DD_GEN_BULK);
     dd_meta_build(entries, pairs, size, 1);
-    let rc = eng_bulk_finish(dd_meta, DD_META_LEN, dd_root);
+    eng_set_meta(dd_meta, DD_META_LEN);
+    let rc = eng_bulk_finish(dd_root);
     if rc != 0 {
         dd_fail_num(11, rc, 4);
     }
