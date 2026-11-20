@@ -85,6 +85,13 @@ state policy_set: map[u64][address] bool;
 state compound_sender: map[u64] u256;
 state compound_recipient: map[u64] u256;
 state compound_mint_recipient: map[u64] u256;
+// The unused high bytes of the base word (11, above the admin) and of the
+// compound word (8, above the mint recipient id). The reference's struct
+// write loads the word first before T4, keeping them, and zero-fills it
+// from T4 (precompiles-macros storable.rs), so each whole-record write
+// clears them from T4. Modelled as cells, as binding_reserved below.
+state policy_reserved: map[u64] u256;
+state compound_reserved: map[u64] u256;
 // receive_policies[a].config (TIP-1028).
 state has_receive_policy: map[address] bool;
 state recv_sender_policy_id: map[address] u256;
@@ -127,6 +134,8 @@ extern factory_is_tip20: map[address] bool;
 extern migration_is_tip20: map[address] bool;
 // The fork (the reference's spec): before T2.
 extern pre_t2: bool;
+// Before T4 (a struct write keeps the word's unused bytes).
+extern pre_t4: bool;
 // Before T6.
 extern pre_t6: bool;
 // Before T9 (no registry-owned token bindings).
@@ -173,6 +182,9 @@ op create_policy(sender: address, admin: address, requested_type: u256) {
             policy_type[FIRST_POLICY_ID] = 255;
         }
         policy_admin[FIRST_POLICY_ID] = admin;
+        if !pre_t4 {
+            policy_reserved[FIRST_POLICY_ID] = 0;
+        }
         policy_id_counter = 3;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
@@ -185,6 +197,9 @@ op create_policy(sender: address, admin: address, requested_type: u256) {
             policy_type[policy_id_counter] = 255;
         }
         policy_admin[policy_id_counter] = admin;
+        if !pre_t4 {
+            policy_reserved[policy_id_counter] = 0;
+        }
         policy_id_counter = policy_id_counter + 1;
     }
 }
@@ -206,6 +221,9 @@ op create_policy_with_accounts(sender: address, admin: address, requested_type: 
             policy_type[FIRST_POLICY_ID] = 255;
         }
         policy_admin[FIRST_POLICY_ID] = admin;
+        if !pre_t4 {
+            policy_reserved[FIRST_POLICY_ID] = 0;
+        }
         policy_id_counter = 3;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
@@ -218,6 +236,9 @@ op create_policy_with_accounts(sender: address, admin: address, requested_type: 
             policy_type[policy_id_counter] = 255;
         }
         policy_admin[policy_id_counter] = admin;
+        if !pre_t4 {
+            policy_reserved[policy_id_counter] = 0;
+        }
         policy_id_counter = policy_id_counter + 1;
     }
     for account in accounts {
@@ -264,18 +285,30 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
         policy_id_counter = 3;
         policy_type[FIRST_POLICY_ID] = COMPOUND;
         policy_admin[FIRST_POLICY_ID] = ZERO;
+        if !pre_t4 {
+            policy_reserved[FIRST_POLICY_ID] = 0;
+        }
         compound_sender[FIRST_POLICY_ID] = sender_policy_id;
         compound_recipient[FIRST_POLICY_ID] = recipient_policy_id;
         compound_mint_recipient[FIRST_POLICY_ID] = mint_recipient_policy_id;
+        if !pre_t4 {
+            compound_reserved[FIRST_POLICY_ID] = 0;
+        }
         created_out = FIRST_POLICY_ID;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
         created_out = policy_id_counter;
         policy_type[policy_id_counter] = COMPOUND;
         policy_admin[policy_id_counter] = ZERO;
+        if !pre_t4 {
+            policy_reserved[policy_id_counter] = 0;
+        }
         compound_sender[policy_id_counter] = sender_policy_id;
         compound_recipient[policy_id_counter] = recipient_policy_id;
         compound_mint_recipient[policy_id_counter] = mint_recipient_policy_id;
+        if !pre_t4 {
+            compound_reserved[policy_id_counter] = 0;
+        }
         policy_id_counter = policy_id_counter + 1;
     }
 }
@@ -293,6 +326,9 @@ op set_policy_admin(sender: address, policy_id: u64, admin: address) {
     }
     require policy_admin[policy_id] == sender else Unauthorized;
     policy_admin[policy_id] = admin;
+    if !pre_t4 {
+        policy_reserved[policy_id] = 0;
+    }
 }
 
 op modify_policy_whitelist(sender: address, policy_id: u64, account: address, allowed: u256) {
@@ -1100,6 +1136,8 @@ node slot policy_set = 2;
 node slot compound_sender = 1 word 1 field 24 8;
 node slot compound_recipient = 1 word 1 field 16 8;
 node slot compound_mint_recipient = 1 word 1 field 8 8;
+node slot policy_reserved = 1 field 0 11;
+node slot compound_reserved = 1 word 1 field 0 8;
 node slot has_receive_policy = 3 field 31 1;
 node slot recv_sender_policy_id = 3 field 23 8;
 node slot recv_sender_policy_type = 3 field 22 1;
@@ -1116,6 +1154,7 @@ node input factory_is_tip20;
 node input migration_is_tip20 host np_403_migration_tip20 metered;
 node slot legacy_transfer_policy_id = 7 field 4 8 account mut;
 node fork_before pre_t2 = T2;
+node fork_before pre_t4 = T4;
 node fork_before pre_t6 = T6;
 node fork_before pre_t9 = T9;
 node ghost auth_out;

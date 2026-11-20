@@ -122,6 +122,8 @@ pub const TIP403_REGISTRY: Table = Table {
         ("compound_sender", StateKind::Map1, [Ty::U64, Ty::U256], false),
         ("compound_recipient", StateKind::Map1, [Ty::U64, Ty::U256], false),
         ("compound_mint_recipient", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("policy_reserved", StateKind::Map1, [Ty::U64, Ty::U256], false),
+        ("compound_reserved", StateKind::Map1, [Ty::U64, Ty::U256], false),
         ("has_receive_policy", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("recv_sender_policy_id", StateKind::Map1, [Ty::Address, Ty::U256], false),
         ("recv_sender_policy_type", StateKind::Map1, [Ty::Address, Ty::U256], false),
