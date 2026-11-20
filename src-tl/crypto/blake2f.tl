@@ -82,19 +82,15 @@ var b2f_ready: u64;
     return 0;
 }
 
-fn b2f_ror(x: u64, n: u64) -> u64 {
-    return (x >> n) | (x << (64 - n));
-}
-
 fn b2f_g(a: u64, b: u64, c: u64, d: u64, x: u64, y: u64) -> u64 {
     let va = wadd(wadd(b2f_v[a], b2f_v[b]), x);
-    let vd = b2f_ror(b2f_v[d] ^ va, 32);
+    let vd = rotr(b2f_v[d] ^ va, 32);
     let vc = wadd(b2f_v[c], vd);
-    let vb = b2f_ror(b2f_v[b] ^ vc, 24);
+    let vb = rotr(b2f_v[b] ^ vc, 24);
     va = wadd(wadd(va, vb), y);
-    vd = b2f_ror(vd ^ va, 16);
+    vd = rotr(vd ^ va, 16);
     vc = wadd(vc, vd);
-    b2f_v[b] = b2f_ror(vb ^ vc, 63);
+    b2f_v[b] = rotr(vb ^ vc, 63);
     b2f_v[a] = va;
     b2f_v[c] = vc;
     b2f_v[d] = vd;

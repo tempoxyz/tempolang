@@ -25,12 +25,6 @@ var ae_nk: u64;
 var ae_blk: [u8; 64];
 var ae_mx: [u64; 16];
 
-// x rotated right by y, 0 < y < 64.
-// ct-public: y
-fn ct_ae_ror(x: u64, y: u64) -> u64 {
-    return (x >> y) | (x << (64 - y));
-}
-
 // read_reordered: bytes 0..4 and 8..12 of a into one column word.
 // ct-public: a
 fn ct_ae_rd(a: u64) -> u64 {
@@ -256,12 +250,12 @@ fn ct_ae_unbitslice(dst: u64) -> u64 {
 
 // rotate_rows_and_columns_1_1
 @total fn ct_ae_rrc11(x: u64) -> u64 {
-    return (ct_ae_ror(x, 20) & 0x0fff0fff0fff0fff) | (ct_ae_ror(x, 4) & 0xf000f000f000f000);
+    return (rotr(x, 20) & 0x0fff0fff0fff0fff) | (rotr(x, 4) & 0xf000f000f000f000);
 }
 
 // rotate_rows_and_columns_2_2
 @total fn ct_ae_rrc22(x: u64) -> u64 {
-    return (ct_ae_ror(x, 40) & 0x00ff00ff00ff00ff) | (ct_ae_ror(x, 24) & 0xff00ff00ff00ff00);
+    return (rotr(x, 40) & 0x00ff00ff00ff00ff) | (rotr(x, 24) & 0xff00ff00ff00ff00);
 }
 
 // mix_columns_0 (kind 0: rotate_rows_1 then rotate_rows_2) or mix_columns_1
@@ -273,7 +267,7 @@ fn ct_ae_unbitslice(dst: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
         let a = ae_w[AE_ST + i];
-        let b = (ct_ae_ror(a, 16) & k0) | (ct_ae_rrc11(a) & k1);
+        let b = (rotr(a, 16) & k0) | (ct_ae_rrc11(a) & k1);
         ae_mx[i] = b;
         ae_mx[8 + i] = a ^ b;
         i = i + 1;
@@ -282,7 +276,7 @@ fn ct_ae_unbitslice(dst: u64) -> u64 {
     let j = 0;
     while j < 8 fuel 8 {
         let cj = ae_mx[8 + j];
-        let r = (ct_ae_ror(cj, 32) & k0) | (ct_ae_rrc22(cj) & k1);
+        let r = (rotr(cj, 32) & k0) | (ct_ae_rrc22(cj) & k1);
         let prev = ae_mx[8 + ((j + 7) & 7)];
         let usep = wsub(0, ((j + 7) >> 3) & 1);
         let use7 = wsub(0, (0x1b >> j) & 1);
@@ -324,7 +318,7 @@ fn ct_ae_isr1(o: u64) -> u64 {
 @pre(o <= 120 && ix <= o && rr > 0 && rr < 64) fn ct_ae_xorcols(o: u64, ix: u64, rr: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
-        let rk = ae_w[o - ix + i] ^ (0x000f000f000f000f & ct_ae_ror(ae_w[o + i], rr));
+        let rk = ae_w[o - ix + i] ^ (0x000f000f000f000f & rotr(ae_w[o + i], rr));
         ae_w[o + i] = rk ^ (0xfff0fff0fff0fff0 & (rk << 4)) ^ (0xff00ff00ff00ff00 & (rk << 8)) ^ (0xf000f000f000f000 & (rk << 12));
         i = i + 1;
     }

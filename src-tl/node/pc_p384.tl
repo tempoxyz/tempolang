@@ -2426,10 +2426,6 @@ fn p384_verify(hash48: u64, r48: u64, s48: u64, x48: u64, y48: u64) -> u64 {
 
 // ---- SHA-384 (SHA-512 compression, 64-bit words) ----
 
-fn s384_rotr(x: u64, n: u64) -> u64 {
-    return (x >> n) | (x << (64 - n));
-}
-
 // One compression of s384blk into s384h.
 @total fn s384_block() -> u64 {
     let t = 0;
@@ -2441,8 +2437,8 @@ fn s384_rotr(x: u64, n: u64) -> u64 {
     while t < 80 fuel 64 {
         let x = s384w[t - 15];
         let y = s384w[t - 2];
-        let s0 = s384_rotr(x, 1) ^ s384_rotr(x, 8) ^ (x >> 7);
-        let s1 = s384_rotr(y, 19) ^ s384_rotr(y, 61) ^ (y >> 6);
+        let s0 = rotr(x, 1) ^ rotr(x, 8) ^ (x >> 7);
+        let s1 = rotr(y, 19) ^ rotr(y, 61) ^ (y >> 6);
         s384w[t] = wadd(wadd(s384w[t - 16], s0), wadd(s384w[t - 7], s1));
         t = t + 1;
     }
@@ -2456,10 +2452,10 @@ fn s384_rotr(x: u64, n: u64) -> u64 {
     let h = s384h[7];
     let i = 0;
     while i < 80 fuel 80 {
-        let bs1 = s384_rotr(e, 14) ^ s384_rotr(e, 18) ^ s384_rotr(e, 41);
+        let bs1 = rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41);
         let ch = (e & f) ^ ((e ^ 18446744073709551615) & g);
         let t1 = wadd(wadd(wadd(h, bs1), wadd(ch, s384k[i])), s384w[i]);
-        let bs0 = s384_rotr(a, 28) ^ s384_rotr(a, 34) ^ s384_rotr(a, 39);
+        let bs0 = rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39);
         let maj = (a & b) ^ (a & c) ^ (b & c);
         let t2 = wadd(bs0, maj);
         h = g;
