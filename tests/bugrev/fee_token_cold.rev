@@ -5,7 +5,7 @@
 class=parity-semantics
 fix="#141 (ba58870f)"
 file=node/handler.tl
-edit='s/    hd_fsload\(hd_a_fm, k, v\);/    hd_sload(hd_a_fm, k, v);/'
+edit='s/    hd_fsload\(hd_afm\(\), k, v\);/    hd_sload(hd_afm(), k, v);/'
 build=validator
 expect=90
-at='hd_sload\(hd_a_fm, k, v\)'
+at='hd_sload\(hd_afm\(\), k, v\)'

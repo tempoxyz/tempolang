@@ -1910,7 +1910,7 @@ var imp_px_nhot: u64;        // blocks run serially: their expiring lane was hot
 
 // Adds the last block's busiest and least busy worker to the sums and
 // clears the block's counts.
-fn imp_px_wfold() -> u64 {
+@total fn imp_px_wfold() -> u64 {
     let hi = 0;
     let lo = 18446744073709551615;
     let nh = 0;
@@ -1934,10 +1934,10 @@ fn imp_px_wfold() -> u64 {
         w = w + 1;
     }
     if nh != 0 {
-        imp_px_wmax = imp_px_wmax + hi;
-        imp_px_wmin = imp_px_wmin + lo;
-        imp_px_nmax = imp_px_nmax + nh;
-        imp_px_nmin = imp_px_nmin + nl;
+        imp_px_wmax = wadd(imp_px_wmax, hi);
+        imp_px_wmin = wadd(imp_px_wmin, lo);
+        imp_px_nmax = wadd(imp_px_nmax, nh);
+        imp_px_nmin = wadd(imp_px_nmin, nl);
     }
     return 0;
 }
@@ -2216,11 +2216,11 @@ var imp_wb_k1: [u8; 8] = "TL_WBTX=";
 var imp_wb_k2: [u8; 16] = "TL_WBCANARY=";
 var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec st_end st_rroot st_sroot st_commit st_snap";
 
-fn imp_st_mark(i: u64) -> u64 {
+@total fn imp_st_mark(i: u64) -> u64 {
     // imp_st_mark(i) ends stage i: the tracer's state is the stage after it
     // (kind 1 + its ST_ index; after ST_COMMIT the next block's ST_IO)
     if cr_on != 0 {
-        let nk = i + 2;
+        let nk = wadd(i, 2);
         if i >= ST_COMMIT {
             nk = 1;
         }
@@ -2231,25 +2231,28 @@ fn imp_st_mark(i: u64) -> u64 {
     }
     let t = imp_now_us();
     if imp_st_t != 0 && i < ST_N {
-        imp_st[i] = imp_st[i] + t - imp_st_t;
+        imp_st[i] = wadd(imp_st[i], wsub(t, imp_st_t));
     }
     imp_st_t = t;
     return 0;
 }
 
-fn imp_st_summary() -> u64 {
+@total fn imp_st_summary() -> u64 {
     if imp_st_on == 0 {
         return 0;
     }
     let s = bufaddr(imp_st_lbl);
     let i = 0;
     let q = 0;
-    while i < ST_N fuel 16 {
+    while i < ST_N && q < 96 fuel 16 {
         let e = q + 1;
-        while load8(s + e) != ' ' && load8(s + e) != 0 fuel 32 {
+        let k = 0;
+        while k < 31 && e < 128 && imp_st_lbl[e] != ' ' && imp_st_lbl[e] != 0 fuel 32 {
             e = e + 1;
+            k = k + 1;
         }
-        imp_px_put(s + q, e - q);
+        let len = wsub(e, q);
+        imp_px_put(mem_sl(s, 128, q, len), len);
         put('_');
         put('m');
         put('s');
@@ -2259,76 +2262,85 @@ fn imp_st_summary() -> u64 {
         i = i + 1;
     }
     // recoveries hd_aa took from hints (handler.tl hd_hx)
-    imp_px_put(bufaddr(imp_st_hx), 7);
+    imp_px_put(mem_sl(bufaddr(imp_st_hx), 8, 0, 7), 7);
     put_num(hd_hx_hit);
     return 0;
 }
 
 // The summary's parallel fields (with TL_PAR only): blocks run in parallel,
 // records replayed, txs run on the committer.
-fn imp_px_summary() -> u64 {
+// Word k (< 4) of worker w's block-mean record in the shared block imp_wm_box.
+@trusted("imp_wm_box is 0 or the shared 4096-byte mapping vpx_init made (its only assignment); w < PX_MAXW (16) and k < 4 keep 1024 + 32 * w + 8 * k + 8 <= 1536; halts otherwise") fn imp_wm_ld(w: u64, k: u64) -> u64 {
+    if imp_wm_box == 0 || w >= PX_MAXW || k >= 4 {
+        rt_fatal(70);
+        return 0;
+    }
+    return load64(imp_wm_box + 1024 + 32 * w + 8 * k);
+}
+
+@total fn imp_px_summary() -> u64 {
     if imp_px_w == 0 {
         return 0;
     }
     let s = bufaddr(imp_px_lbl);
-    imp_px_put(s, 12);
+    imp_px_put(mem_sl(s, 128, 0, 12), 12);
     put_num(imp_px_blocks);
-    imp_px_put(s + 12, 9);
+    imp_px_put(mem_sl(s, 128, 12, 9), 9);
     put_num(imp_px_rep);
-    imp_px_put(s + 21, 9);
+    imp_px_put(mem_sl(s, 128, 21, 9), 9);
     put_num(imp_px_run);
-    imp_px_put(s + 30, 13);
+    imp_px_put(mem_sl(s, 128, 30, 13), 13);
     put_num(imp_px_tw);
-    imp_px_put(s + 43, 15);
+    imp_px_put(mem_sl(s, 128, 43, 15), 15);
     put_num(imp_px_tc);
-    imp_px_put(s + 58, 14);
+    imp_px_put(mem_sl(s, 128, 58, 14), 14);
     put_num(imp_px_tl);
-    imp_px_put(s + 72, 8);
+    imp_px_put(mem_sl(s, 128, 72, 8), 8);
     put_num(imp_px_wr);
-    imp_px_put(s + 80, 8);
+    imp_px_put(mem_sl(s, 128, 80, 8), 8);
     put_num(imp_px_wx);
-    imp_px_put(s + 88, 8);
+    imp_px_put(mem_sl(s, 128, 88, 8), 8);
     put_num(exec_par_stat(0));
-    imp_px_put(s + 96, 8);
+    imp_px_put(mem_sl(s, 128, 96, 8), 8);
     put_num(exec_par_stat(1));
-    imp_px_put(s + 104, 10);
+    imp_px_put(mem_sl(s, 128, 104, 10), 10);
     put_num(exec_par_stat(2));
-    imp_px_put(s + 114, 9);
+    imp_px_put(mem_sl(s, 128, 114, 9), 9);
     put_num(exec_par_stat(3));
-    imp_px_put(bufaddr(imp_px_lbl2), 9);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl2), 16, 0, 9), 9);
     put_num(imp_px_ndiv);
-    imp_px_put(bufaddr(imp_px_lbl3), 10);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl3), 16, 0, 10), 10);
     put_num(imp_px_nfast);
-    imp_px_put(bufaddr(imp_px_lbl6), 11);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl6), 16, 0, 11), 11);
     put_num(exec_par_stat(7));
 
-    imp_px_put(bufaddr(imp_px_lbl4), 13);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl4), 16, 0, 13), 13);
     put_num(imp_px_troot);
     imp_px_wfold();
-    imp_px_put(bufaddr(imp_px_lbl7), 13);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl7), 64, 0, 13), 13);
     put_num(imp_px_wmax);
-    imp_px_put(bufaddr(imp_px_lbl7) + 13, 13);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl7), 64, 13, 13), 13);
     put_num(imp_px_wmin);
-    imp_px_put(bufaddr(imp_px_lbl7) + 26, 12);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl7), 64, 26, 12), 12);
     put_num(imp_px_nmax);
-    imp_px_put(bufaddr(imp_px_lbl7) + 38, 12);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl7), 64, 38, 12), 12);
     put_num(imp_px_nmin);
-    imp_px_put(bufaddr(imp_px_lbl7) + 50, 9);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl7), 64, 50, 9), 9);
     put_num(imp_px_nhot);
     if imp_px_tim != 0 {
-        imp_px_put(bufaddr(imp_px_lbl5), 13);
+        imp_px_put(mem_sl(bufaddr(imp_px_lbl5), 64, 0, 13), 13);
         put_num(imp_px_tm);
-        imp_px_put(bufaddr(imp_px_lbl5) + 13, 12);
+        imp_px_put(mem_sl(bufaddr(imp_px_lbl5), 64, 13, 12), 12);
         put_num(imp_px_ts);
-        imp_px_put(bufaddr(imp_px_lbl5) + 25, 13);
+        imp_px_put(mem_sl(bufaddr(imp_px_lbl5), 64, 25, 13), 13);
         put_num(imp_px_trc);
-        imp_px_put(bufaddr(imp_px_lbl5) + 38, 13);
+        imp_px_put(mem_sl(bufaddr(imp_px_lbl5), 64, 38, 13), 13);
         put_num(imp_px_tfk);
     }
     if imp_wm == 1 {
-        imp_px_put(bufaddr(imp_wm_lbl), 10);
+        imp_px_put(mem_sl(bufaddr(imp_wm_lbl), 64, 0, 10), 10);
         put_num(imp_wm_hands);
-        imp_px_put(bufaddr(imp_wm_lbl) + 10, 9);
+        imp_px_put(mem_sl(bufaddr(imp_wm_lbl), 64, 10, 9), 9);
         put_num(imp_wm_miss);
         // each worker's mean per build: post to its first transaction,
         // its decode and overlay, its run
@@ -2338,27 +2350,30 @@ fn imp_px_summary() -> u64 {
         let m = 0;
         let w = 0;
         while w < imp_px_w && imp_wm_box != 0 fuel PX_MAXW {
-            let q = imp_wm_box + 1024 + 32 * w;
-            a = a + load64(q);
-            b = b + load64(q + 8);
-            c = c + load64(q + 16);
-            m = m + load64(q + 24);
+            a = wadd(a, imp_wm_ld(w, 0));
+            b = wadd(b, imp_wm_ld(w, 1));
+            c = wadd(c, imp_wm_ld(w, 2));
+            m = wadd(m, imp_wm_ld(w, 3));
             w = w + 1;
         }
         if m == 0 {
             m = 1;
         }
-        imp_px_put(bufaddr(imp_wm_lbl) + 19, 11);
+        imp_px_put(mem_sl(bufaddr(imp_wm_lbl), 64, 19, 11), 11);
         put_num(a / m);
-        imp_px_put(bufaddr(imp_wm_lbl) + 30, 11);
+        imp_px_put(mem_sl(bufaddr(imp_wm_lbl), 64, 30, 11), 11);
         put_num(b / m);
-        imp_px_put(bufaddr(imp_wm_lbl) + 41, 11);
+        imp_px_put(mem_sl(bufaddr(imp_wm_lbl), 64, 41, 11), 11);
         put_num(c / m);
     }
     return 0;
 }
 
-fn imp_px_put(p: u64, n: u64) -> u64 {
+@total @span(p, n) fn imp_px_put(p: u64, n: u64) -> u64 {
+    if n > 64 {
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel 64 {
         put(load8(p + i));

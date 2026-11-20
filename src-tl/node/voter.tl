@@ -132,7 +132,6 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
     return 0;
 }
 @trusted("node/import.tl's imp_seal (@legacy, not checked yet)") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
-@trusted("node/import.tl's imp_st_mark (@legacy, not checked yet)") fn vtx_imp_st_mark(i: u64) -> u64 { return imp_st_mark(i); }
 @trusted("node/import.tl's imp_header_alone (@legacy, not checked yet)") fn vtx_imp_header_alone(hdr: u64) -> u64 { return imp_header_alone(hdr); }
 @trusted("node/import.tl's imp_header_parent (@legacy, not checked yet)") fn vtx_imp_header_parent(hdr: u64) -> u64 { return imp_header_parent(hdr); }
 @trusted("node/import.tl's imp_body (@legacy, not checked yet)") fn vtx_imp_body(blk: u64) -> u64 { return imp_body(blk); }
@@ -145,7 +144,6 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 @trusted("node/state_full.tl's ovl_has (@legacy, not checked yet)") fn vtx_ovl_has(d32: u64) -> u64 { return ovl_has(d32); }
 @trusted("node/state_full.tl's ovl_open (@legacy, not checked yet)") fn vtx_ovl_open(d32: u64) -> u64 { return ovl_open(d32); }
 @trusted("node/state_full.tl's ovl_seal (@legacy, not checked yet)") fn vtx_ovl_seal(d32: u64) -> u64 { return ovl_seal(d32); }
-@trusted("node/state_full.tl's ovl_nth (@legacy, not checked yet)") fn vtx_ovl_nth(i: u64) -> u64 { return ovl_nth(i); }
 @trusted("node/state_full.tl's ovl_drop (@legacy, not checked yet)") fn vtx_ovl_drop(d32: u64) -> u64 { return ovl_drop(d32); }
 @trusted("node/state_full.tl's ovl_head (@legacy, not checked yet)") fn vtx_ovl_head(d32: u64) -> u64 { return ovl_head(d32); }
 @trusted("node/state_full.tl's ovl_commit (@legacy, not checked yet)") fn vtx_ovl_commit(d32: u64) -> u64 { return ovl_commit(d32); }
@@ -380,9 +378,9 @@ fn vt_ctx_ok() -> u64 {
         rt_fatal(70);
         return 0;
     }
-    vtx_imp_st_mark(ST_IO);
+    imp_st_mark(ST_IO);
     let e = vt_decode(vt_raw[s], vt_len[s]);
-    vtx_imp_st_mark(ST_DEC);
+    imp_st_mark(ST_DEC);
     if e == U_CAP {
         return U_CAP;
     }
@@ -407,9 +405,9 @@ fn vt_ctx_ok() -> u64 {
             return e;
         }
     }
-    vtx_imp_st_mark(ST_HDR);
+    imp_st_mark(ST_HDR);
     e = vtx_imp_body(0);
-    vtx_imp_st_mark(ST_BODY);
+    imp_st_mark(ST_BODY);
     if e != 0 {
         return e;
     }
@@ -419,7 +417,7 @@ fn vt_ctx_ok() -> u64 {
         return e;
     }
     vtx_advance0();
-    vtx_imp_st_mark(ST_COMMIT);
+    imp_st_mark(ST_COMMIT);
     return 0;
 }
 
@@ -702,7 +700,7 @@ fn vt_prune() -> u64 {
     let m = ovl_max();
     let i = 0;
     while i < m fuel 65536 {
-        let d = vtx_ovl_nth(i);
+        let d = ovl_nth(i);
         if d != 0 {
             mem_copy(bufaddr(vt_pd), d, 32);
             let s = vt_find(bufaddr(vt_pd));

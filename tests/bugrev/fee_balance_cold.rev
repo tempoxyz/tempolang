@@ -4,7 +4,7 @@
 class=parity-semantics
 fix="#141 (ba58870f)"
 file=node/handler.tl
-edit='s/    hd_fsload\(hd_fee_token, k, v\);/    hd_balance(hd_fee_token, hd_fee_payer, v);/'
+edit='s/    hd_fsload\(hd_ftok\(\), k, v\);/    hd_balance(hd_ftok(), hd_fpay(), v);/'
 build=validator
 expect=90
-at='hd_balance\(hd_fee_token, hd_fee_payer, v\)'
+at='hd_balance\(hd_ftok\(\), hd_fpay\(\), v\)'

@@ -59,7 +59,7 @@ var ca_dom_cfg: [u8; 33] = "tempo:configurable-account:config";
 var ca_dom_upg: [u8; 34] = "tempo:configurable-account:upgrade";
 var ca_top8: [u64; 8];
 
-@once fn ca_init() -> u64 {
+@total @once fn ca_init() -> u64 {
     if ca_inited == 1 {
         return 0;
     }
@@ -72,8 +72,9 @@ var ca_top8: [u64; 8];
     ca_ev = nd_alloc(4096);
     ca_sarr = nd_alloc(32 + 64 * CA_MAX_OWNERS);
     ca_rh = nd_alloc(32);
-    ca_code = nd_alloc(32);
-    store8(ca_code, 0xef);
+    let cc = nd_alloc(32);
+    store8(cc, 0xef);
+    ca_code = cc;
     ca_t_upd = np_c32(0x30a5bc758053b4e2, 0xcab86cf2eb8332ad, 0x2abe9f2a115bf06d, 0xd8144b7ef20c70f8);
     ca_t_upg = np_c32(0xed7c30ef4cf895f1, 0x6a2829f39ee208ac, 0xe82cce15126bdf07, 0x160e27c5bc434007);
     return 0;
@@ -116,7 +117,7 @@ var ca_top8: [u64; 8];
 // ConfigurableAccount::set_authority (unmetered): origin20, direct20 (the
 // outer configurable signature's account, or 0 for none) and the
 // UpgradeEligibility of the transaction. Only from T14.
-fn ca_seed(origin20: u64, direct20: u64, elig: u64) -> u64 {
+@total fn ca_seed(origin20: u64, direct20: u64, elig: u64) -> u64 {
     if gas_tempo < Fork.T14 {
         return 0;
     }

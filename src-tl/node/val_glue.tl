@@ -742,7 +742,7 @@ fn vg_state_presize() -> u64 {
             let cs = get_dec();
             let cb = get_dec();
             let pool = get_dec();
-            vgl_prestate_config(a, s, cs, cb, pool);
+            prestate_config(a, s, cs, cb, pool);
         }
         bol = 0;
         if c == '
@@ -751,7 +751,7 @@ fn vg_state_presize() -> u64 {
         }
         k = k + 1;
     }
-    vgl_prestate_bloat_presize(total);
+    prestate_bloat_presize(total);
     ip = save;
     return 0;
 }
@@ -1352,13 +1352,13 @@ fn node_start(gen: u64) -> u64 {
         // TL_PAR's counts over the catch-up
         vga_puts(bufaddr(vg_m_node), 16);
         vga_puts(bufaddr(vg_m_vxs), 16);
-        vgl_imp_st_summary();
+        imp_st_summary();
         vga_puts(bufaddr(vg_m_vxh), 16);
         put_num(vt_n_mphint);
         vga_puts(bufaddr(vg_m_vxr), 16);
         put_num(vt_n_rwhint);
         vg_vpx_put();
-        vgl_imp_px_summary();
+        imp_px_summary();
         put(10);
     }
     if mp_fd != 0 {
@@ -4510,8 +4510,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 // forwarder each, so the glue itself is checked and the trust is counted here.
 @trusted("node/state_full.tl's prestate_load_file (@legacy, not checked yet): reads the NUL-terminated path at p") fn vgl_prestate_load_file(p: u64) -> u64 { return prestate_load_file(p); }
 @trusted("node/state_full.tl's sf_file_size (@legacy, not checked yet): stat(2) of the NUL-terminated path at p") fn vgl_sf_file_size(p: u64) -> u64 { return sf_file_size(p); }
-@trusted("node/state_full.tl's prestate_config (@legacy, not checked yet)") fn vgl_prestate_config(a: u64, s: u64, c: u64, cb: u64, pool: u64) -> u64 { return prestate_config(a, s, c, cb, pool); }
-@trusted("node/state_full.tl's prestate_bloat_presize (@legacy, not checked yet)") fn vgl_prestate_bloat_presize(n: u64) -> u64 { return prestate_bloat_presize(n); }
 @trusted("node/state_full.tl's sf_store_block (@legacy, not checked yet)") fn vgl_sf_store_block() -> u64 { return sf_store_block(); }
 @trusted("node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded") fn vgl_sf_bl_root(out32: u64) -> u64 {
     let r = sf_bl_root();
@@ -4525,8 +4523,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn vgl_imp_env(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }
 @trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
-@trusted("node/import.tl's imp_px_summary (@legacy, not checked yet)") fn vgl_imp_px_summary() -> u64 { return imp_px_summary(); }
-@trusted("node/import.tl's imp_st_summary (@legacy, not checked yet)") fn vgl_imp_st_summary() -> u64 { return imp_st_summary(); }
 // node/propose.tl's build session, through these wrappers.
 session Build {
     -> Selected by vgl_pr_begin;

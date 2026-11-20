@@ -1501,9 +1501,10 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 42.5% of src-tl function lines.
+Ratchet: checked >= 43.4% of src-tl function lines.
 
-Raised to 42.5% when the guard's burnBlockedReceipt and claim became
+Raised to 43.4% when handler.tl dropped @legacy (139,406 of 320,597
+function lines, 43.48%). Raised to 42.5% when the guard's burnBlockedReceipt and claim became
 generated (135,998 of 319,936 function lines, 42.51%); from 42.2% to the
 measured 42.4% (135,815 of 319,763, rounded down to a tenth as the check
 reads it, Nov 22 2026) after the generated zone factory, dedup and session
@@ -2024,19 +2025,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/diff_fee.tl` | `df_bp` | df_b is 0 or the 64-byte mapping df_init made (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_tx` | dp_txw is the 32 * TX_N-byte block dp_init allocates (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_data` | tz_data is the TZ_DATACAP-byte buffer tz_init allocates (its only assignment); halts on 0 |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_init` | handler.tl's hd_init and hd_fee_init, not checked yet: one-time allocation |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tx` | handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_spend` | handler.tl's hd_spend, not checked yet: d = gas * the price WORD p |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fee_check` | handler.tl's hd_fee_check, not checked yet: TIP-20 USD fee token and balance >= the max fee WORD |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fr0` | handler.tl's hd_fr_n, not checked yet: no fee route yet |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_user` | handler.tl's hd_fee_set_user, not checked yet: the 32-byte to (none when h is 0, a create) and n calldata bytes at data |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_dex_in` | handler.tl's hd_fee_dex_in, not checked yet: the 32-byte to (none when h is 0, a create) and n calldata bytes at data |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tw` | handler.tl's hd_tw, not checked yet: scratch word k < 24 of hd_w |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_map_payer` | handler.tl's hd_map, not checked yet: mapping slot of the 20-byte fee payer at base slot into the 32 bytes at k |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fsload` | handler.tl's hd_fsload, not checked yet: slot k of fee contract t (0 fee manager, 1 pathUSD, 2 OUSD) into the 32 bytes at v |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_token` | handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20 when t is 0, else fee contract t (1 pathUSD, else OUSD) |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_valid` | handler.tl's hd_valid_fee_token, not checked yet: the 32-byte address cell a |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fee_log` | handler.tl's hd_fee_log, not checked yet: 1 when the fee Transfer log is appended |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fee_fields` | handler.tl is not checked yet: hd_init allocates the 20/32/20/20/32-byte fee buffers; hd_logs_build reads these same fields when hd_fee_log == 1; destination is 124 bytes |
 | `src-tl/exec/drivers/diffgen.tl` | `dg_kbp` | dg_kb is 0 or rt_alloc(DG_KB) (main, its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diffgen.tl` | `dg_kdp` | dg_kd is 0 or rt_alloc(32) (main, its only assignment); halts on 0 |
@@ -2488,29 +2483,24 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/fin.tl` | `nfin_ltidp` | nfin_lt_id is 0 or the 96-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/fin.tl` | `nfin_id96` | id is a nonzero nfin_identity result: one of the NFIN_SLOTS 96-byte entries of nfin_ids or the 96-byte nfin_anchor (arena blocks nfin_init allocated, never freed); halts otherwise |
 | `src-tl/node/fin.tl` | `nfin_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
-| `src-tl/node/handler.tl` | `hd_afm` | hd_a_fm is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_ftok` | hd_fee_token is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_vtok` | hd_val_tok is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_tw` | scratch word k of hd_w, arena_alloc(32 * 24) at init |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
 | `src-tl/node/handler.tl` | `hd_eqs` | hd_eq on two n-byte buffers its checked callers prove |
 | `src-tl/node/handler.tl` | `hd_ent` | reads a20 (20 bytes) and k32 (32 bytes) through hd_acct and w_from_be into state.tl's tables; halts on an entry past SX_MAXS |
 | `src-tl/node/handler.tl` | `hd_sload` | hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); its 32-byte value goes to out32 |
 | `src-tl/node/handler.tl` | `hd_sstore` | hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); v32 is read as one 32-byte word |
-| `src-tl/node/handler.tl` | `hd_bp` | hd_b, nd_alloc(512) at init |
-| `src-tl/node/handler.tl` | `hd_mcp` | hd_mc, nd_mmap(2 * HD_MC_N * 128) at init |
 | `src-tl/node/handler.tl` | `hd_cto_at` | hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20 |
 | `src-tl/node/handler.tl` | `hd_cdata_at` | hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k] |
-| `src-tl/node/handler.tl` | `hd_fpw` | scratch word k of hd_fp, arena_alloc(32 * 20) at init |
-| `src-tl/node/handler.tl` | `hd_fhop` | hd_fp_hop is 0 or the nd_alloc(32) hd_fp_init made (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_fpb` | hd_fp_b is 0 or the nd_alloc(64) hd_fp_init made (its only assignment); halts on 0 |
+| `src-tl/node/handler.tl` | `hdl_np_fee_warm` | node/pc_sys.tl's np_fee_warm (@legacy, not checked yet) |
+| `src-tl/node/handler.tl` | `hdl_ca_sig_vgas` | node/pc_ca.tl's ca_sig_vgas (@legacy, not checked yet) |
+| `src-tl/node/handler.tl` | `hdl_ca_role_gas` | node/pc_ca.tl's ca_role_gas (@legacy, not checked yet) |
+| `src-tl/node/handler.tl` | `hdl_ca_register` | node/pc_ca.tl's register_commitments: ca_commit_ok, ca_sig_load and ca_register (@legacy, not checked yet) |
+| `src-tl/node/handler.tl` | `hdl_tlg_nonce_mark` | node/pc_lg_nonce.tl's generated check_and_mark_expiring_nonce (@legacy, not checked yet) |
+| `src-tl/node/handler.tl` | `hdl_tlg_nonce_incr` | node/pc_lg_nonce.tl's generated increment_nonce (@legacy, not checked yet) |
 | `src-tl/node/handler.tl` | `hd_envp` | hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_xw` | scratch word k of hd_x, arena_alloc(32 * 24) at init |
-| `src-tl/node/handler.tl` | `hd_akc` | hd_a_kc is 0 or the 32-byte nd_alloc of hd_aa_init (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_kidp` | hd_kid is 0 or the 32-byte nd_alloc of hd_aa_init (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_bufp` | hd_buf is 0 or the HD_BUFN-byte nd_mmap of hd_aa_init (its only assignment); halts on 0 |
+| `src-tl/node/handler.tl` | `hd_fk_madv` | hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh), their only stores; adv is one of its callers' literals 4, 18, 19, 23, which keep the range mapped |
 | `src-tl/node/handler.tl` | `hd_lg_add` | logs.tl's record layout in lg_init's LG_HEAP-byte heap and LG_MAX-entry table; halts unless ntop <= 4 and the 44 + 32 * ntop + n record bytes at lg_hp fit in LG_HEAP, and past LG_MAX logs; copies a20 (20 bytes), ntop topic words and n data bytes |
-| `src-tl/node/handler.tl` | `hd_kb` | word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/handler.tl` | `hd_wa_at` | sg_wa, sg_wa_len are set together (sig_prim: the WebAuthn data, inside the decoded span (a, n) sig_parse read, which stays mapped with the pool; saves restore both); halts unless k == sg_wa_len |
+| `src-tl/node/handler.tl` | `hd_hx_rec` | hd_hx is imp_hx, import.tl's arena_alloc(IMP_MAX_TX * HD_HX) (its only assignment, beside hd_hx_n, the block's tx count); 0 outside the block's hd_hx_n slots, else record tx - hd_hx_t0; halts unless hd_hx_n <= IMP_MAX_TX |
 | `src-tl/node/handler_key.tl` | `hd_kct` | hd_kc_topic is 0 or the 32-byte nd_alloc of hd_kc_init (its only assignment); halts on 0 |
 | `src-tl/node/handler_par_tail.tl` | `px_pn_rec` | px_pn pair j holds a record and its length n, stored together by px_pn_put from its @span(rec, n) (records stay mapped for the block); halts unless n matches |
 | `src-tl/node/handler_par_tail.tl` | `px_exec_tx` | node interface: exec_tx (handler.tl) runs pool transaction tx from sender with env, its only effects the worker's state and the px record px_begin opened |
@@ -2524,6 +2514,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/hex.tl` | `nd_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/node/hex.tl` | `nd_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR |
 | `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
+| `src-tl/node/import.tl` | `imp_wm_ld` | imp_wm_box is 0 or the shared 4096-byte mapping vpx_init made (its only assignment); w < PX_MAXW (16) and k < 4 keep 1024 + 32 * w + 8 * k + 8 <= 1536; halts otherwise |
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
 | `src-tl/node/import.tl` | `cr_slowdown` | nanosleep of a 2 ms timespec in cr_sl |
 | `src-tl/node/import.tl` | `cr_self` | raw store of the event count of slot s < CR_SLOTS of the trace map cr_init made |
@@ -2546,6 +2537,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/mempool.tl` | `sc_sys_open` | open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall) |
 | `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
 | `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
+| `src-tl/node/pc.tl` | `np_c20` | arena_alloc(32) maps 32 fresh bytes (it halts when full); stores at offsets 0..3 |
+| `src-tl/node/pc.tl` | `np_c32` | arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24 |
 | `src-tl/node/pc.tl` | `np_tw` | scratch word k of np_w, arena_alloc(32 * 64) at np_init |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
 | `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
@@ -2624,16 +2617,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgl_prestate_load_file` | node/state_full.tl's prestate_load_file (@legacy, not checked yet): reads the NUL-terminated path at p |
 | `src-tl/node/val_glue.tl` | `vgl_sf_file_size` | node/state_full.tl's sf_file_size (@legacy, not checked yet): stat(2) of the NUL-terminated path at p |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_config` | node/state_full.tl's prestate_config (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_bloat_presize` | node/state_full.tl's prestate_bloat_presize (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sf_store_block` | node/state_full.tl's sf_store_block (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded |
 | `src-tl/node/val_glue.tl` | `vgl_state_genesis_root` | node/state_full.tl's state_genesis_root (@legacy, not checked yet): writes 32 bytes at out32 |
 | `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_imp_px_summary` | node/import.tl's imp_px_summary (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_imp_st_summary` | node/import.tl's imp_st_summary (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_begin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_end` | node/propose.tl's pr_end (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_fork` | node/propose.tl's pr_fork (@legacy, not checked yet) |
@@ -2663,7 +2652,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vectors.tl` | `vec_read` | read(2) from stdin into inb[off..IN_CAP); halts unless off <= IN_CAP |
 | `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_seal` | node/import.tl's imp_seal (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_imp_st_mark` | node/import.tl's imp_st_mark (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_header_alone` | node/import.tl's imp_header_alone (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_header_parent` | node/import.tl's imp_header_parent (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_body` | node/import.tl's imp_body (@legacy, not checked yet) |
@@ -2676,7 +2664,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_ovl_has` | node/state_full.tl's ovl_has (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_ovl_open` | node/state_full.tl's ovl_open (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_ovl_seal` | node/state_full.tl's ovl_seal (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_ovl_nth` | node/state_full.tl's ovl_nth (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_ovl_drop` | node/state_full.tl's ovl_drop (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_ovl_head` | node/state_full.tl's ovl_head (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_ovl_commit` | node/state_full.tl's ovl_commit (@legacy, not checked yet) |
