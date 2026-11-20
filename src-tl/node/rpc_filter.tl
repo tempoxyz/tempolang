@@ -465,7 +465,7 @@ var flt_vn: u64;
 }
 
 // The logs of blocks from..to (inclusive) that pass rpc_filter's filter.
-fn flt_logs_range(from: u64, to: u64) -> u64 {
+@total fn flt_logs_range(from: u64, to: u64) -> u64 {
     if to < from {
         return rpc_fail(1, 32602, rm_badrange, 32);
     }
@@ -496,7 +496,7 @@ fn flt_logs_range(from: u64, to: u64) -> u64 {
 
 // A blockHash filter's block (o[0..n] has one): answers its logs, or
 // reth's -32001.
-@span(o, n) fn flt_logs_hash(o: u64, n: u64) -> u64 {
+@total @span(o, n) fn flt_logs_hash(o: u64, n: u64) -> u64 {
     if rs_tmp == 0 {
         return rpc_inv(); // never: rpc_init maps rs_tmp
     }
@@ -539,7 +539,7 @@ fn flt_logs_range(from: u64, to: u64) -> u64 {
 }
 
 // The log filter of slot i over its changes since start (getFilterChanges).
-@pre(i < FLT_MAX) fn flt_log_changes(i: u64, start: u64, best: u64) -> u64 {
+@total @pre(i < FLT_MAX) fn flt_log_changes(i: u64, start: u64, best: u64) -> u64 {
     let n = flt_jlen[i];
     if n > FLT_JCAP {
         return rpc_inv(); // never: flt_install keeps at most FLT_JCAP
@@ -568,7 +568,7 @@ fn flt_logs_range(from: u64, to: u64) -> u64 {
 
 // The log filter of slot i over its whole range (getFilterLogs: reth's
 // logs_for_filter, without a pending block).
-@pre(i < FLT_MAX) fn flt_log_all(i: u64) -> u64 {
+@total @pre(i < FLT_MAX) fn flt_log_all(i: u64) -> u64 {
     let n = flt_jlen[i];
     if n > FLT_JCAP {
         return rpc_inv(); // never: flt_install keeps at most FLT_JCAP
@@ -669,7 +669,7 @@ fn flt_logs_range(from: u64, to: u64) -> u64 {
     return flt_find(rq_param(0, n), n);
 }
 
-fn m_filter_changes() -> u64 {
+@total fn m_filter_changes() -> u64 {
     flt_init();
     flt_sweep();
     if rpc_np < 1 {
@@ -709,7 +709,7 @@ fn m_filter_changes() -> u64 {
     return flt_drain(i);
 }
 
-fn m_filter_logs() -> u64 {
+@total fn m_filter_logs() -> u64 {
     flt_init();
     flt_sweep();
     if rpc_np < 1 {
@@ -743,7 +743,7 @@ fn m_filter_logs() -> u64 {
 // A transaction that entered the pending pool (h32: its hash; t: the
 // pool's handle for rpc_pending_tx_json, 0 for a promotion, which full
 // pending filters do not report), for pending filters.
-@span(h32, 32) fn rpc_pending_add(h32: u64, t: u64) -> u64 {
+@total @span(h32, 32) fn rpc_pending_add(h32: u64, t: u64) -> u64 {
     flt_init();
     if fltq_ring == 0 {
         return 0; // never: flt_init maps it
@@ -776,5 +776,3 @@ fn m_filter_logs() -> u64 {
     if rq_eq(m, mn, rn_uninstallFilter) == 1 { rpc_extra_ret = m_uninstall_filter(); return 1; }
     return 0;
 }
-
-@legacy;

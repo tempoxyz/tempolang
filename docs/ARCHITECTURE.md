@@ -1881,7 +1881,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
 | `src-tl/drivers/gen0.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
-| `src-tl/drivers/sx_validator.tl` | `vd_argv` | sys.tl's sys_argv (not checked yet): argument i as a new 4097-byte arena string |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/sx_validator.tl` | `vd_clock` | clock_gettime(2) syscall: writes the 16 bytes at ts |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
@@ -2532,6 +2531,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_open` | node/rpc_call.tl's rc_open (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_close` | node/rpc_call.tl's rc_close (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trc_emsg_inv` | node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0 |
+| `src-tl/node/rpc_ws.tl` | `rw_rpc_handle` | node/rpc.tl's rpc_handle (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_rput` | node/val_rpc.tl's spv_rput (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_rget` | node/val_rpc.tl's spv_rget (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_take_block` | node/val_rpc.tl's spv_take_block (@legacy, not checked yet) |

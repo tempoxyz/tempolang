@@ -338,7 +338,6 @@ fn vd_node_start(gen: u64) -> u64 { return node_start(gen); }
 fn vd_node_intake(now: u64) -> u64 { return node_intake(now); }
 fn vd_node_idle(now: u64) -> u64 { return node_idle(now); }
 @span(p, n) fn vd_node_tx_in(p: u64, n: u64) -> u64 { return node_tx_in(p, n); }
-@trusted("sys.tl's sys_argv (not checked yet): argument i as a new 4097-byte arena string") @span(return, 4097) fn vd_argv(i: u64) -> u64 { return sys_argv(i); }
 
 // Whether genesis byte p is a quote, colon or space.
 @span(g, gn) fn vd_gq(g: u64, gn: u64, p: u64) -> u64 {
@@ -620,7 +619,7 @@ var sb_next: u64;
 // Argument ai (sys_argv) copied into the dn bytes at dst with its 0; halts
 // when it does not fit.
 @span(dst, dn) fn vd_argcpy(ai: u64, dst: u64, dn: u64) -> u64 {
-    let src = vd_argv(ai);
+    let src = sys_argv(ai);
     let sn = sys_n;
     if sn > 4096 {
         rt_fatal(70);
@@ -2795,8 +2794,8 @@ fn main() -> u64 {
     let sk = bufaddr(vd_skb);
     na_hex_s(2, sk, 32);
     vd_sk = sk;
-    let sharep = vd_argv(3);
-    let genp = vd_argv(4);
+    let sharep = sys_argv(3);
+    let genp = sys_argv(4);
     let secs = 60;
     if argc() > 5 {
         secs = na_num(5);

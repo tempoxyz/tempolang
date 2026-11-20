@@ -1201,7 +1201,7 @@ var rpc_tp_n: [u64; 4];
 }
 
 // The logs of slot s that pass the filter.
-fn rpc_logs_block(s: u64) -> u64 {
+@total fn rpc_logs_block(s: u64) -> u64 {
     if (load64(rs_rec(s) + 24) & RS_F_RCPT) == 0 {
         return 0;
     }
@@ -1211,6 +1211,10 @@ fn rpc_logs_block(s: u64) -> u64 {
         return 0;
     }
     let ntx = load64(rpc_hdr() + 8);
+    if ntx > IMP_MAX_TX {
+        rs_pool_release();
+        return 0; // never: a block holds at most IMP_MAX_TX transactions
+    }
     let li = 0;
     let k = 0;
     while k < ntx fuel IMP_MAX_TX {
@@ -1222,12 +1226,12 @@ fn rpc_logs_block(s: u64) -> u64 {
             rlp_list(q, qe);
             let next = rd_end;
             if rpc_log_match(q, qe) == 1 {
-                rpc_log_json(q, qe, k, li + i);
+                rpc_log_json(q, qe, k, wadd(li, i)); // a log index: far below 2^64
             }
             q = next;
             i = i + 1;
         }
-        li = li + nl;
+        li = wadd(li, nl);
         k = k + 1;
     }
     rs_pool_release();
