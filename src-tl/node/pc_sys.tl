@@ -14,24 +14,12 @@
 // Packed fields sit lowest-order first: byte offset o of a slot is
 // big-endian index 31 - o.
 
+// The registry's AuthRole for is_authorized_as. Callers pass the role they
+// mean at every fork: the registry asks every role as Transfer before T2
+// (examples/precompiles/tip403_registry.tl, #674).
 const NP_ROLE_SENDER = 1;
 const NP_ROLE_RECIPIENT = 2;
 const NP_ROLE_MINT = 3;
-
-// The role the node's callers ask the registry with: AuthRole::sender(),
-// recipient() and mint_recipient() are AuthRole::Transfer before T2
-// (AuthRole::transfer_or, tip403_registry/mod.rs), so a compound policy
-// checks both of its sub-policies for the user there. AuthRole is a unit
-// only np_auth_role makes (tl0c/units.tl): the registry's entry
-// (tlg_tip403_registry_do_is_authorized_as, gen0 "arg role AuthRole")
-// takes one, so passing a raw NP_ROLE_* there is error 115.
-unit AuthRole = np_auth_role;
-fn np_auth_role(role: u64) -> AuthRole {
-    if gas_tempo < Fork.T2 {
-        return 4;
-    }
-    return role;
-}
 
 @trusted("word k of np_b, np_init: arena_alloc(4096); k <= 63 keeps the word in its first 2048 bytes; before the init np_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 63) fn np_pb(k: u64) -> u64 {
     return np_b + 32 * k;
@@ -471,13 +459,13 @@ fn np_fee_warm(tok20: u64, payer20: u64, coinbase20: u64) -> u64 {
         let r = tlg_tip403_registry_do_token_policy_id(tok20);
         let pid = tlg_tip403_registry_rd_view_out;
         if r == NP_OK {
-            r = tlg_tip403_registry_do_is_authorized_as(pid, payer20, np_auth_role(NP_ROLE_SENDER));
+            r = tlg_tip403_registry_do_is_authorized_as(pid, payer20, NP_ROLE_SENDER);
         }
         if r == NP_OK && tlg_tip403_registry_rd_auth_out == 0 {
             forbid = 1;
         }
         if r == NP_OK && gas_tempo < Fork.T8 && (gas_tempo < Fork.T2 || tlg_tip403_registry_rd_auth_out == 1) {
-            r = tlg_tip403_registry_do_is_authorized_as(pid, hd_a_fm, np_auth_role(NP_ROLE_RECIPIENT));
+            r = tlg_tip403_registry_do_is_authorized_as(pid, hd_a_fm, NP_ROLE_RECIPIENT);
             if r == NP_OK && tlg_tip403_registry_rd_auth_out == 0 {
                 forbid = 1;
             }
@@ -1482,8 +1470,10 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let tok = tf_w(30);
         hd_copy(tok, np_o() + 12, 20);
-        if np_is_tip20(tok) == 0 {               // TIP20Token::from_address(token_address)?
-            return np_rev(E_INVALID_TOKEN);
+        if np_is_tip20(tok) == 0 {
+            // unreachable: tf_create returns a TIP-20 address; the check
+            // proves tok a Tip20Addr (the reference's from_address)
+            return np_rev_empty();
         }
         r = np_t20_write_logo(tok, caller20, lp, ll);
         if r != NP_OK {

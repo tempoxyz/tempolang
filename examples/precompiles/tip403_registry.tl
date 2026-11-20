@@ -67,7 +67,8 @@ const COMPOUND: u256 = 2;
 const REJECT_ALL: u64 = 0;
 const ALLOW_ALL: u64 = 1;
 const RECEIVE_POLICY_GUARD: address = 0xb10c000000000000000000000000000000000000;
-// is_authorized_as's role (AuthRole): sender, recipient, mint recipient, transfer.
+// is_authorized_as's role (AuthRole): sender, recipient, mint recipient,
+// transfer; before T2 the registry asks every role as transfer.
 const ROLE_SENDER: u256 = 1;
 const ROLE_RECIPIENT: u256 = 2;
 const ROLE_MINT: u256 = 3;
@@ -771,7 +772,82 @@ op is_authorized_as(policy_id: u64, user: address, role: u256)
     } else if policy_id == REJECT_ALL {
         auth_out = false;
     } else if policy_type[policy_id] == COMPOUND {
-        if role == ROLE_TRANSFER {
+        // The fork gate on the role, here and nowhere else: before T2 every
+        // caller asks as Transfer (AuthRole::sender(), recipient() and
+        // mint_recipient() are AuthRole::transfer_or), so a caller passes
+        // the role it means and cannot forget the gate (#674).
+        if role != ROLE_TRANSFER && !pre_t2 {
+            if role == ROLE_RECIPIENT {
+                if compound_recipient[policy_id] == ALLOW_ALL {
+                    auth_out = true;
+                } else if compound_recipient[policy_id] == REJECT_ALL {
+                    auth_out = false;
+                } else {
+                    if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
+                        require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
+                    }
+                    if policy_set[compound_recipient[policy_id]][user] {
+                        if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                            auth_out = true;
+                        } else {
+                            auth_out = false;
+                        }
+                    } else {
+                        if policy_type[compound_recipient[policy_id]] == WHITELIST {
+                            auth_out = false;
+                        } else {
+                            auth_out = true;
+                        }
+                    }
+                }
+            } else if role == ROLE_MINT {
+                if compound_mint_recipient[policy_id] == ALLOW_ALL {
+                    auth_out = true;
+                } else if compound_mint_recipient[policy_id] == REJECT_ALL {
+                    auth_out = false;
+                } else {
+                    if !pre_t2 && policy_type[compound_mint_recipient[policy_id]] == WHITELIST && policy_admin[compound_mint_recipient[policy_id]] == ZERO {
+                        require compound_mint_recipient[policy_id] < policy_id_counter else PolicyNotFound;
+                    }
+                    if policy_set[compound_mint_recipient[policy_id]][user] {
+                        if policy_type[compound_mint_recipient[policy_id]] == WHITELIST {
+                            auth_out = true;
+                        } else {
+                            auth_out = false;
+                        }
+                    } else {
+                        if policy_type[compound_mint_recipient[policy_id]] == WHITELIST {
+                            auth_out = false;
+                        } else {
+                            auth_out = true;
+                        }
+                    }
+                }
+            } else {
+                if compound_sender[policy_id] == ALLOW_ALL {
+                    auth_out = true;
+                } else if compound_sender[policy_id] == REJECT_ALL {
+                    auth_out = false;
+                } else {
+                    if !pre_t2 && policy_type[compound_sender[policy_id]] == WHITELIST && policy_admin[compound_sender[policy_id]] == ZERO {
+                        require compound_sender[policy_id] < policy_id_counter else PolicyNotFound;
+                    }
+                    if policy_set[compound_sender[policy_id]][user] {
+                        if policy_type[compound_sender[policy_id]] == WHITELIST {
+                            auth_out = true;
+                        } else {
+                            auth_out = false;
+                        }
+                    } else {
+                        if policy_type[compound_sender[policy_id]] == WHITELIST {
+                            auth_out = false;
+                        } else {
+                            auth_out = true;
+                        }
+                    }
+                }
+            }
+        } else {
             if compound_sender[policy_id] == ALLOW_ALL {
                 if compound_recipient[policy_id] == ALLOW_ALL {
                     auth_out = true;
@@ -922,75 +998,6 @@ op is_authorized_as(policy_id: u64, user: address, role: u256)
                     }
                 }
             }
-        } else if role == ROLE_RECIPIENT {
-            if compound_recipient[policy_id] == ALLOW_ALL {
-                auth_out = true;
-            } else if compound_recipient[policy_id] == REJECT_ALL {
-                auth_out = false;
-            } else {
-                if !pre_t2 && policy_type[compound_recipient[policy_id]] == WHITELIST && policy_admin[compound_recipient[policy_id]] == ZERO {
-                    require compound_recipient[policy_id] < policy_id_counter else PolicyNotFound;
-                }
-                if policy_set[compound_recipient[policy_id]][user] {
-                    if policy_type[compound_recipient[policy_id]] == WHITELIST {
-                        auth_out = true;
-                    } else {
-                        auth_out = false;
-                    }
-                } else {
-                    if policy_type[compound_recipient[policy_id]] == WHITELIST {
-                        auth_out = false;
-                    } else {
-                        auth_out = true;
-                    }
-                }
-            }
-        } else if role == ROLE_MINT {
-            if compound_mint_recipient[policy_id] == ALLOW_ALL {
-                auth_out = true;
-            } else if compound_mint_recipient[policy_id] == REJECT_ALL {
-                auth_out = false;
-            } else {
-                if !pre_t2 && policy_type[compound_mint_recipient[policy_id]] == WHITELIST && policy_admin[compound_mint_recipient[policy_id]] == ZERO {
-                    require compound_mint_recipient[policy_id] < policy_id_counter else PolicyNotFound;
-                }
-                if policy_set[compound_mint_recipient[policy_id]][user] {
-                    if policy_type[compound_mint_recipient[policy_id]] == WHITELIST {
-                        auth_out = true;
-                    } else {
-                        auth_out = false;
-                    }
-                } else {
-                    if policy_type[compound_mint_recipient[policy_id]] == WHITELIST {
-                        auth_out = false;
-                    } else {
-                        auth_out = true;
-                    }
-                }
-            }
-        } else {
-            if compound_sender[policy_id] == ALLOW_ALL {
-                auth_out = true;
-            } else if compound_sender[policy_id] == REJECT_ALL {
-                auth_out = false;
-            } else {
-                if !pre_t2 && policy_type[compound_sender[policy_id]] == WHITELIST && policy_admin[compound_sender[policy_id]] == ZERO {
-                    require compound_sender[policy_id] < policy_id_counter else PolicyNotFound;
-                }
-                if policy_set[compound_sender[policy_id]][user] {
-                    if policy_type[compound_sender[policy_id]] == WHITELIST {
-                        auth_out = true;
-                    } else {
-                        auth_out = false;
-                    }
-                } else {
-                    if policy_type[compound_sender[policy_id]] == WHITELIST {
-                        auth_out = false;
-                    } else {
-                        auth_out = true;
-                    }
-                }
-            }
         }
     } else {
         if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
@@ -1137,7 +1144,7 @@ node ghost created_out;
 node fresh create_compound_policy;
 node fresh set_receive_policy;
 node fresh is_authorized_as policy_type;
-node entry is_authorized_as metered returns auth_out arg role AuthRole;
+node entry is_authorized_as metered returns auth_out;
 node entry token_policy_id metered returns view_out;
 node entry get_policy_id_counter metered returns view_out;
 node entry check_receive_policy metered returns view_out;
