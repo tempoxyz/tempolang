@@ -182,7 +182,7 @@ var st_fixp: u64;
     mpt_init();
     // every slab, table and the node pool at fixed addresses (st_fmap)
     st_fix = 1;
-    st_fixp = ST_FIX + MM_MAP;
+    st_fixp = ST_FIX + mm_map();
     if mm_pool == 0 {
         mm_fix_at = ST_FIX;
     }
@@ -1460,7 +1460,7 @@ fn state_root(out32: u64) -> u64 {
         if st_pmode == 1 {
             st_persist_root(st_root);
         } else {
-            if mm_pp - mm_pool - mm_gap > MM_POOL / 4 * 3 {
+            if mm_pp - mm_pool - mm_gap > mm_pool_size() / 4 * 3 {
                 st_compact();
             }
             let saved = mpt_node_max;
@@ -2193,7 +2193,7 @@ fn st_compact_par() -> u64 {
         }
         i = i + 1;
     }
-    // the regions, at most MM_POOL in all
+    // the regions, at most the pool (mm_pool_size) in all
     let tot = 0;
     w = 0;
     while w < nw fuel ST_PAR_MAX {
@@ -2203,7 +2203,7 @@ fn st_compact_par() -> u64 {
         tot = tot + len;
         w = w + 1;
     }
-    if tot > MM_POOL {
+    if tot > mm_pool_size() {
         syscall6(11, st_tk, tsz, 0, 0, 0, 0);
         return 1;
     }
@@ -2626,7 +2626,7 @@ fn st_img_fp(w: u64) -> u64 {
     store64(w + 64, st_cfg_slots);
     store64(w + 72, st_cfg_codes);
     store64(w + 80, st_cfg_cbytes);
-    store64(w + 88, MM_MAP);
+    store64(w + 88, mm_map());
     store64(w + 96, ST_FIX);
     store64(w + 104, st_fix);
     store64(w + 112, 0);
@@ -2703,7 +2703,7 @@ fn st_img_same(w: u64) -> u64 {
     if load64(g) > st_cfg_acc || load64(g + 8) > st_cfg_slots || load64(g + 16) > st_cfg_codes || load64(g + 24) > st_cfg_cbytes {
         return 1;
     }
-    if load64(g + 56) < mm_pool || load64(g + 64) < load64(g + 56) || load64(g + 64) > mm_pool + MM_MAP {
+    if load64(g + 56) < mm_pool || load64(g + 64) < load64(g + 56) || load64(g + 64) > mm_pool + mm_map() {
         return 1;
     }
     return 0;
@@ -2724,7 +2724,7 @@ fn st_img_take(w: u64) -> u64 {
     mm_pp = load64(g + 56);
     mm_hw = load64(g + 64);
     mm_gap = load64(g + 72);
-    mm_lim = mm_pool + MM_MAP;
+    mm_lim = mm_pool + mm_map();
     mm_root_node = 0;
     // the rest of mm_pp's page came from the image: zero, as past mm_hw
     let z = mm_pp;

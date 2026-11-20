@@ -20,7 +20,7 @@
 #              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
-#              store, val_full (and par), sync_bench, fin_follow, spf; tlnet and rpconly run only when named
+#              store, val_full (and par), sync_bench, fin_follow, spf; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
@@ -738,6 +738,19 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
     took tlnet_p2p
   else
     bad tlnet "validator build: $(tail -n 3 "$T/tlnet_build.log" | tr '\n' ' ')"
+  fi
+fi
+
+# A state-bloat dump loaded into the genesis state (tests/node/bloat/run.sh,
+# node input "F <path>"): five validators finalize on alloc + dump with
+# tempo's block 0, one with another dump cannot join their quorum, and bad
+# dumps stop the validator. With tlnet (its ports, ~1 minute), or alone.
+if [ -f tests/node/bloat/run.sh ] && case ",${GROUP:-}," in *,tlnet,*|*,bloat,*) true ;; *) false ;; esac && want bloat; then
+  if [ -x "$T/tlnet_val" ] || sh scripts/node-devnet/build-validator.sh "$TL0C" "$T/tlnet_val" > "$T/bloat_build.log" 2>&1; then
+    if BLOAT_BIN=$T/tlnet_val sh tests/node/bloat/run.sh "$TL0C" > "$T/bloat.log" 2>&1; then ok "bloat ($(grep -c ': ok$\|of 5$' "$T/bloat.log") checks)"; else bad bloat "$(grep FAIL "$T/bloat.log" | head -n 3 | tr '\n' ' ')"; fi
+    took bloat
+  else
+    bad bloat "validator build: $(tail -n 3 "$T/bloat_build.log" | tr '\n' ' ')"
   fi
 fi
 

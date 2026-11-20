@@ -20,7 +20,9 @@
 // "node: caught up ...". Without block 0 it exits 1 (fail 60). An "E" line
 // (node/genesis.sh with no RPC) in place of B 0 and R builds block 0 from
 // the genesis file and the alloc (vg_gen_synth): a validator then starts
-// from genesis with no tempo node.
+// from genesis with no tempo node. "F <path>" lines after the A/S lines
+// load genesis state files (a state-bloat dump) into the alloc; "Y ..."
+// sizes the state ("genesis state files" below).
 // "G *" (every peer) or "G <ed25519 key>" (that peer; one line each) names
 // the tempolang peers the transactions the RPC pool turns pending are
 // gossiped to on channel 6 (node_gossip_tx); a transaction gossiped to us
@@ -635,6 +637,131 @@ fn vg_tr_init() -> u64 {
     return 0;
 }
 
+// ---- genesis state files (node input "F <path>", "Y <sizes>") ----------
+// "F <path>": a genesis state file loaded into the alloc: after the last
+// A/S line and before the first B line (block 0 is anchored there, or at
+// the end of a genesis-only input; an E line may come before both, as
+// genesis.sh writes it); several apply in order. A state-bloat dump v1
+// (tempo-xtask generate-state-bloat; node/state_full.tl
+// prestate_bloat_file), else node/store_load.tl's format (sb_store_load).
+// Its slots merge with the alloc (a slot both set keeps the greater value),
+// as the Rust reference's tempo init-from-binary-dump; every account it
+// names must be an A line. Block 0 keeps the genesis file's header and
+// alloc-only state root, and block 1 runs on the alloc and the file's state
+// (state_full.tl's root alias). Prints "node: state file <path> ok
+// <entries> <slots> <ms> ms" (or "fail <code>" and exits 1, fail 63).
+// "Y <accounts> <slots> <codes> <code bytes> <pool bytes>": the state
+// tables' capacity and the trie node pool (0: a default). Read before any
+// other line (vg_state_presize), like the F lines' total size, which sizes
+// them when there is no Y line.
+var vg_m_sf: [u8; 16] = " state file ";
+var vg_m_ms: [u8; 8] = " ms";
+
+// The path at ip (NUL-terminated, at most 4095 bytes), in a new buffer.
+fn vg_path_at() -> u64 {
+    skip_sp();
+    let p = nd_alloc(4096);
+    let n = 0;
+    let k = ip;
+    while k < in_len && k < IN_CAP && inb[k] != ' ' && inb[k] != '
+' && n < 4095 fuel 4096 {
+        store8(p + n, inb[k]);
+        n = n + 1;
+        k = k + 1;
+    }
+    ip = k;
+    store8(p + n, 0);
+    return p;
+}
+
+fn vg_state_file() -> u64 {
+    let p = vg_path_at();
+    let t0 = sk_now_ms();
+    let e = vgl_prestate_load_file(p);
+    vga_puts(bufaddr(vg_m_node), 16);
+    vga_puts(bufaddr(vg_m_sf), 16);
+    vga_puts(p, 4096);
+    if e != 0 {
+        vga_puts(bufaddr(vg_m_fail), 8);
+        put(32);
+        put_num(e);
+        put(10);
+        flush();
+        vd_die(63);
+    }
+    vga_puts(bufaddr(vg_m_ok), 8);
+    put(32);
+    put_num(vgl_sf_bl_entries());
+    put(32);
+    put_num(vgl_sf_bl_slots());
+    put(32);
+    put_num(wsub(sk_now_ms(), t0));
+    vga_puts(bufaddr(vg_m_ms), 8);
+    put(10);
+    flush();
+    return 0;
+}
+
+// After the genesis load: "node: state files root <alloc + files>
+// <ms> ms", the root block 1 runs on, and the time its first build took
+// (vg_gen_synth then prints block 0's, the alloc-only root).
+var vg_m_sfr: [u8; 24] = " state files root ";
+var vg_sfr: [u8; 32];
+fn vg_state_files_root() -> u64 {
+    if vgl_sf_bl_root(bufaddr(vg_sfr)) == 0 {
+        return 0;
+    }
+    vga_puts(bufaddr(vg_m_node), 16);
+    vga_puts(bufaddr(vg_m_sfr), 24);
+    vd_puthex(bufaddr(vg_sfr), 32);
+    put(32);
+    put_num(vgl_sf_bl_seal_ms());
+    vga_puts(bufaddr(vg_m_ms), 8);
+    put(10);
+    flush();
+    return 0;
+}
+
+// Before the input loop: the Y line, else the F lines' total size, sizes
+// the state (it must be set before the first A line maps the tables).
+fn vg_state_presize() -> u64 {
+    let save = ip;
+    let total = 0;
+    let k = 0;
+    let bol = 1;    // k starts a line
+    while k < in_len && k < IN_CAP fuel IN_CAP {
+        let c = inb[k];
+        let tag = 0;
+        if bol == 1 && k < IN_CAP - 1 && k + 1 < in_len {
+            if inb[k + 1] == ' ' {
+                tag = c;
+            }
+        }
+        if tag == 'F' {
+            ip = k + 1;
+            total = wadd(total, vgl_sf_file_size(vg_path_at()));
+        } else if tag == 'Y' {
+            ip = k + 1;
+            let a = get_dec();
+            let s = get_dec();
+            let cs = get_dec();
+            let cb = get_dec();
+            let pool = get_dec();
+            vgl_prestate_config(a, s, cs, cb, pool);
+        }
+        bol = 0;
+        if c == '
+' {
+            bol = 1;
+        }
+        k = k + 1;
+    }
+    vgl_prestate_bloat_presize(total);
+    ip = save;
+    return 0;
+}
+
+
 // ---- block 0 from the genesis file ---------------------------------------
 // "E <nonce> <timestamp> <gas limit> <base fee> <flags> <blob gas used>
 // <excess blob gas> <difficulty> <mix hash> <coinbase> <extra data>"
@@ -716,7 +843,9 @@ fn vg_gen_line() -> u64 {
 
 // Block 0 from the E line over the sealed alloc, into raw, anchored.
 fn vg_gen_synth(gen: u64) -> u64 {
-    if vgl_state_root(bufaddr(vg_e_root)) != IF_OK {
+    vg_state_files_root();
+    // the alloc's root: without the state files (F lines) block 1 runs on
+    if vgl_state_genesis_root(bufaddr(vg_e_root)) != IF_OK {
         vd_die(62);
     }
     let req = nd_alloc(32);
@@ -1050,6 +1179,7 @@ fn node_start(gen: u64) -> u64 {
     imp_epoch_len = ep_len;
     if_epoch_len = ep_len;
     read_in();
+    vg_state_presize();
     vg_recw = VG_RECW;
     vg_spec = VG_SPEC;
     vg_build_ms = VG_BUILD_MS;
@@ -1149,6 +1279,8 @@ fn node_start(gen: u64) -> u64 {
             num = 0;
             vgl_prestate_reset();
             vg_gen_line();
+        } else if tag == 'F' {
+            vg_state_file();
         } else if tag == 'A' {
             get_hex(pa, 64);
             get_hex(pb, 64);
@@ -4347,6 +4479,22 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 
 // The legacy files val_glue calls into (each @legacy, not checked yet): one
 // forwarder each, so the glue itself is checked and the trust is counted here.
+@trusted("node/state_full.tl's prestate_load_file (@legacy, not checked yet): reads the NUL-terminated path at p") fn vgl_prestate_load_file(p: u64) -> u64 { return prestate_load_file(p); }
+@trusted("node/state_full.tl's sf_file_size (@legacy, not checked yet): stat(2) of the NUL-terminated path at p") fn vgl_sf_file_size(p: u64) -> u64 { return sf_file_size(p); }
+@trusted("node/state_full.tl's prestate_config (@legacy, not checked yet)") fn vgl_prestate_config(a: u64, s: u64, c: u64, cb: u64, pool: u64) -> u64 { return prestate_config(a, s, c, cb, pool); }
+@trusted("node/state_full.tl's prestate_bloat_presize (@legacy, not checked yet)") fn vgl_prestate_bloat_presize(n: u64) -> u64 { return prestate_bloat_presize(n); }
+@trusted("node/state_full.tl's sf_bl_entries (@legacy, not checked yet)") fn vgl_sf_bl_entries() -> u64 { return sf_bl_entries(); }
+@trusted("node/state_full.tl's sf_bl_slots (@legacy, not checked yet)") fn vgl_sf_bl_slots() -> u64 { return sf_bl_slots(); }
+@trusted("node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded") fn vgl_sf_bl_root(out32: u64) -> u64 {
+    let r = sf_bl_root();
+    if r == 0 {
+        return 0;
+    }
+    st_cp32(out32, r);
+    return 1;
+}
+@trusted("node/state_full.tl's sf_bl_seal_ms (@legacy, not checked yet)") fn vgl_sf_bl_seal_ms() -> u64 { return sf_bl_seal_ms(); }
+@trusted("node/state_full.tl's state_genesis_root (@legacy, not checked yet): writes 32 bytes at out32") fn vgl_state_genesis_root(out32: u64) -> u64 { return state_genesis_root(out32); }
 @trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn vgl_imp_env(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }
 @trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
