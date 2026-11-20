@@ -78,7 +78,7 @@ fn p256_key() -> p256::ecdsa::SigningKey {
 }
 
 fn p256_addr() -> Address {
-    let p = p256_key().verifying_key().to_encoded_point(false);
+    let p = p256_key().verifying_key().to_sec1_point(false);
     derive_p256_address(&B256::from_slice(p.x().expect("x")), &B256::from_slice(p.y().expect("y")))
 }
 
@@ -106,8 +106,8 @@ impl Signer {
             }
             Signer::P256 => {
                 let key = p256_key();
-                let (sig, _) = key.sign_prehash_recoverable(digest.as_slice()).expect("sign");
-                let p = key.verifying_key().to_encoded_point(false);
+                let (sig, _) = key.sign_prehash_recoverable(digest.as_slice());
+                let p = key.verifying_key().to_sec1_point(false);
                 let s = normalize_p256_s(&sig.s().to_bytes()).expect("normalized s");
                 let mut b = vec![SIGNATURE_TYPE_P256];
                 b.extend_from_slice(&sig.r().to_bytes());
