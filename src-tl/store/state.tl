@@ -100,7 +100,7 @@ var st_number: u64;
 var st_nib: u64;
 var st_cnew: u64;     // code entries created since the last commit
 @capacity(ST_CN_CAP, drop) var st_cnewn: u64;
-var st_nwiped: u64;   // state_destroy calls this block
+var st_nwiped: u64;   // bk_state_destroy calls this block
 var st_n_full: u64;   // writes refused for a full slab
 var st_srt: u64;      // st_compact: an account's slot records
 var st_srt2: u64;     // the same grouped by trie key (st_put_slots)
@@ -182,7 +182,7 @@ var st_fixp: u64;
     mpt_init();
     // every slab, table and the node pool at fixed addresses (st_fmap)
     st_fix = 1;
-    st_fixp = ST_FIX + MM_MAP;
+    st_fixp = ST_FIX + mm_map();
     if mm_pool == 0 {
         mm_fix_at = ST_FIX;
     }
@@ -474,10 +474,10 @@ fn st_mem_set(a: u64) -> u64 {
 // address of the record its own tables gave for the key (state_hint_find).
 // Workers are forks of the committer, so a record that existed at the fork
 // sits at the same address in both; the committer offers that address
-// (state_hint_set) to its next state_account, state_sload, state_set_account
-// or state_sstore, which takes it
+// (state_hint_set) to its next bk_state_account, bk_state_sload, bk_state_set_account
+// or bk_state_sstore, which takes it
 // when it is a record of its own slab holding that very key, without the
-// table probes. Records are never freed or moved (st_reset clears the
+// table probes. Records are never freed or moved (st_tab_reset clears the
 // counts, so its old records fall outside the slab's range), and a key has
 // one record, so a record holding the key is the one the probe would find;
 // any other address (a record made after the fork, at an address where the
@@ -536,7 +536,7 @@ fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
     return st_sget(a, slot32);
 }
 
-// Offers record h to the next state_account / state_sload.
+// Offers record h to the next bk_state_account / bk_state_sload.
 @total fn state_hint_set(h: u64) -> u64 {
     st_want = h;
     return 0;
@@ -1118,7 +1118,7 @@ fn st_touch(a: u64) -> u64 {
 
 // --- the iface ------------------------------------------------------------
 
-fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+fn st_begin_one(number: u64, parent_root32: u64) -> u64 {
     if st_ready == 0 || st_in_block == 1 {
         return IF_INVALID;
     }
@@ -1136,7 +1136,7 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1161,7 +1161,7 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+fn bk_state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1190,7 +1190,7 @@ fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u6
     return IF_OK;
 }
 
-fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1217,7 +1217,7 @@ fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1250,7 +1250,7 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_code(codehash32: u64) -> u64 {
+fn bk_state_code(codehash32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1302,7 +1302,7 @@ fn st_code_same(a: u64, code: u64, code_len: u64) -> u64 {
     return 1;
 }
 
-fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1342,7 +1342,7 @@ fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
 // TIP-1108 config commitment (node/iface.tl): zero for a missing account.
 // The tables only hold what this node wrote, so there is nothing to
 // validate here (the extension rule applies where a leaf is decoded).
-fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1355,7 +1355,7 @@ fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1385,7 +1385,7 @@ fn st_put_ext(p: u64, cc32: u64) -> u64 {
 
 // SELFDESTRUCT: remove addr20's account and all of its storage (see the
 // header). A missing account is left alone.
-fn state_destroy(addr20: u64) -> u64 {
+fn bk_state_destroy(addr20: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1422,7 +1422,7 @@ fn state_destroy(addr20: u64) -> u64 {
 
 // EIP-161: delete a touched empty account (and anything in its storage).
 fn state_delete_account(addr20: u64) -> u64 {
-    return state_destroy(addr20);
+    return bk_state_destroy(addr20);
 }
 
 fn state_checkpoint() -> u64 {
@@ -1460,7 +1460,7 @@ fn state_root(out32: u64) -> u64 {
         if st_pmode == 1 {
             st_persist_root(st_root);
         } else {
-            if mm_pp - mm_pool - mm_gap > MM_POOL / 4 * 3 {
+            if mm_pp - mm_pool - mm_gap > mm_pool_size() / 4 * 3 {
                 st_compact();
             }
             let saved = mpt_node_max;
@@ -1476,7 +1476,7 @@ fn state_root(out32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_commit() -> u64 {
+fn st_commit_one() -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -1499,7 +1499,7 @@ fn state_commit() -> u64 {
     return IF_OK;
 }
 
-fn state_abort() -> u64 {
+fn bk_state_abort() -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
@@ -2193,7 +2193,7 @@ fn st_compact_par() -> u64 {
         }
         i = i + 1;
     }
-    // the regions, at most MM_POOL in all
+    // the regions, at most the pool (mm_pool_size) in all
     let tot = 0;
     w = 0;
     while w < nw fuel ST_PAR_MAX {
@@ -2203,7 +2203,7 @@ fn st_compact_par() -> u64 {
         tot = tot + len;
         w = w + 1;
     }
-    if tot > MM_POOL {
+    if tot > mm_pool_size() {
         syscall6(11, st_tk, tsz, 0, 0, 0, 0);
         return 1;
     }
@@ -2372,9 +2372,9 @@ fn state_root_full(out32: u64) -> u64 {
 // memory-only no-op) ---------------------------------------------------------
 // st_persist_root(out32): the root in persisted mode (state_root calls it
 // whenever a write happened since the last one). st_persist_block():
-// state_commit calls it while the journal still lists every record the
+// st_commit_one calls it while the journal still lists every record the
 // block changed and st_ds / WIPED are still set; it writes the block's net
-// changes as one kv commit. st_persist_abort(): state_abort calls it after
+// changes as one kv commit. st_persist_abort(): bk_state_abort calls it after
 // the revert. st_cnew lists the code entries created since the last commit
 // (also by aborted blocks: code is never undone), so the next commit
 // persists them; past ST_CN_CAP the rest stay memory-only (logged by
@@ -2404,7 +2404,7 @@ fn state_root_full(out32: u64) -> u64 {
 // Back to an empty state, reusing every slab and table (a store reopened
 // in the same process, as the crash DST does after each power loss):
 // clears only the table cells the records use.
-fn st_reset() -> u64 {
+fn st_tab_reset() -> u64 {
     if st_ready == 0 {
         return st_init();
     }
@@ -2626,7 +2626,7 @@ fn st_img_fp(w: u64) -> u64 {
     store64(w + 64, st_cfg_slots);
     store64(w + 72, st_cfg_codes);
     store64(w + 80, st_cfg_cbytes);
-    store64(w + 88, MM_MAP);
+    store64(w + 88, mm_map());
     store64(w + 96, ST_FIX);
     store64(w + 104, st_fix);
     store64(w + 112, 0);
@@ -2703,7 +2703,7 @@ fn st_img_same(w: u64) -> u64 {
     if load64(g) > st_cfg_acc || load64(g + 8) > st_cfg_slots || load64(g + 16) > st_cfg_codes || load64(g + 24) > st_cfg_cbytes {
         return 1;
     }
-    if load64(g + 56) < mm_pool || load64(g + 64) < load64(g + 56) || load64(g + 64) > mm_pool + MM_MAP {
+    if load64(g + 56) < mm_pool || load64(g + 64) < load64(g + 56) || load64(g + 64) > mm_pool + mm_map() {
         return 1;
     }
     return 0;
@@ -2724,7 +2724,7 @@ fn st_img_take(w: u64) -> u64 {
     mm_pp = load64(g + 56);
     mm_hw = load64(g + 64);
     mm_gap = load64(g + 72);
-    mm_lim = mm_pool + MM_MAP;
+    mm_lim = mm_pool + mm_map();
     mm_root_node = 0;
     // the rest of mm_pp's page came from the image: zero, as past mm_hw
     let z = mm_pp;

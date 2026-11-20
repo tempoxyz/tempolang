@@ -6,25 +6,12 @@
 // Answers 0 ok, 1 unavailable (a crypto hook is a stub), 2 invalid.
 
 const AUTH_MAGIC = 0x05;
-var ah_buf: u64;      // 128 scratch
-var ah_h: u64;        // 32
-var ah_d: u64;        // 32: keychain V2 hash
-var ah_o: u64;        // 32: recovered owner
-var ah_prev: u64;     // 32: previous owner
+var ah_kc: [u8; 53];  // the V2 keychain preimage 0x04 || hash || user
+var ah_h: [u8; 32];   // the signature hash
+var ah_d: [u8; 32];   // keychain V2 hash
+var ah_o: [u8; 20];   // recovered owner
 // secp256k1n / 2 (EIP-2 / EIP-7702 low-s bound)
 var ah_half: [u8; 64] = "7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0";
-
-@once fn ah_init() -> u64 {
-    if ah_buf == 0 {
-        ah_buf = arena_alloc(256);
-        ah_h = arena_alloc(32);
-        ah_d = arena_alloc(32);
-        ah_o = arena_alloc(32);
-        ah_prev = arena_alloc(32);
-    }
-    sh_init();
-    return 0;
-}
 
 // Authorization::signature_hash: keccak(0x05 || rlp([chain_id, address,
 // nonce])) for an EIP-7702 authorization slot (S_AUTH7702) or a Tempo one
@@ -59,12 +46,15 @@ fn auth_sighash(a: u64, out32: u64) -> u64 {
 // Authority of an EIP-7702 authorization (S_AUTH7702: chain_id, address,
 // nonce, y_parity, r, s): SignedAuthorization::recover_authority rejects a
 // y parity above 1 and a high s.
-fn auth7702_authority(a: u64, out20: u64) -> u64 {
-    ah_init();
+@span(out20, 20) fn auth7702_authority(a: u64, out20: u64) -> u64 {
+    sh_init();
+    if sh_r == 0 || sh_s == 0 {
+        return 2;                       // never: sh_init allocates them
+    }
     let yp = fld(a, 3);
     let par = 0;
-    if pl[yp] == 1 {
-        par = load8(po[yp]);
+    if pool_l(yp) == 1 {
+        par = mem_ld8(pool_span(yp, 1), 1, 0);
     }
     if par > 1 {
         return 2;
@@ -74,8 +64,12 @@ fn auth7702_authority(a: u64, out20: u64) -> u64 {
     if ah_high_s(sh_s) == 1 {
         return 2;
     }
-    auth_sighash(a, ah_h);
-    return secp256k1_recover(ah_h, par, sh_r, sh_s, out20);
+    let h = bufaddr(ah_h);
+    auth_sighash(a, h);
+    if sh_r == 0 || sh_s == 0 {
+        return 2;                       // never: sh_init allocates them
+    }
+    return secp256k1_recover(h, par, sh_r, sh_s, out20);
 }
 
 // Authority of a Tempo authorization (S_TAUTH: chain_id, address, nonce,
@@ -83,30 +77,34 @@ fn auth7702_authority(a: u64, out20: u64) -> u64 {
 // configurable account signature (bare or inside a keychain) and recovers
 // the rest like the tx signature (a keychain names its user, after the access
 // key's approval of the hash, wrapped for V2).
-fn tauth_authority(a: u64, out20: u64) -> u64 {
-    ah_init();
-    auth_sighash(a, ah_h);
+@span(out20, 20) fn tauth_authority(a: u64, out20: u64) -> u64 {
+    sh_init();
+    let h = bufaddr(ah_h);
+    auth_sighash(a, h);
     let f = fld(a, 3);
-    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO) != 0 {
+    let n = pool_l(f);
+    let s = pool_span(f, n);
+    if sig_parse(DEC_DEP, s, n, SIGM_TEMPO) != 0 {
         return 2;
     }
     if sg_prim == SG_CONFIG {
         return 2;
     }
     if sg_user == 0 {
-        return approval_recover(DEC_DEP, po[f], pl[f], ah_h, out20);
+        return approval_recover(DEC_DEP, s, n, h, out20);
     }
-    let h = ah_h;
+    let user = sig_fld(s, n, sg_user, 20);
+    let e = 0;
     if sg_type == SG_KEYCHAIN2 {
-        store8(ah_buf, SG_KEYCHAIN2);
-        mem_copy(ah_buf + 1, ah_h, 32);
-        mem_copy(ah_buf + 33, sg_user, 20);
-        keccak256(ah_buf, 53, ah_d);
-        h = ah_d;
+        ah_kc[0] = SG_KEYCHAIN2;
+        rlp_copy(mem_sl(bufaddr(ah_kc), 53, 1, 32), h, 32);
+        rlp_copy(mem_sl(bufaddr(ah_kc), 53, 33, 20), user, 20);
+        keccak256(bufaddr(ah_kc), 53, bufaddr(ah_d));
+        e = approval_recover(DEC_DEP, s, n, bufaddr(ah_d), bufaddr(ah_o));
+    } else {
+        e = approval_recover(DEC_DEP, s, n, h, bufaddr(ah_o));
     }
-    let user = sg_user;
-    let e = approval_recover(DEC_DEP, po[f], pl[f], h, ah_o);
-    mem_copy(out20, user, 20);
+    rlp_copy(out20, user, 20);
     return e;
 }
 
@@ -121,16 +119,18 @@ fn keyauth_sighash(ska: u64, out32: u64) -> u64 {
 
 // The account that signed a key authorization (an AccountSignature:
 // primitive or configurable account) into out20.
-fn keyauth_signer(ska: u64, out20: u64) -> u64 {
-    ah_init();
-    keyauth_sighash(ska, ah_h);
+@span(out20, 20) fn keyauth_signer(ska: u64, out20: u64) -> u64 {
+    sh_init();
+    let h = bufaddr(ah_h);
+    keyauth_sighash(ska, h);
     let f = fld(ska, 1);
-    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_ACCOUNT) != 0 {
+    let n = pool_l(f);
+    let s = pool_span(f, n);
+    if sig_parse(DEC_DEP, s, n, SIGM_ACCOUNT) != 0 {
         return 2;
     }
-    return approval_recover(DEC_DEP, po[f], pl[f], ah_h, out20);
+    return approval_recover(DEC_DEP, s, n, h, out20);
 }
 
 // configurable_account_digest and the owner quorum (ca_digest, ca_verify)
 // are in node/sighash.tl, which sender recovery links everywhere.
-@legacy;

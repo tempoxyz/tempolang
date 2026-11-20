@@ -1,0 +1,155 @@
+#!/bin/sh
+# Past bugs put back (docs/BUGS.md). Each tests/bugrev/NAME.rev reintroduces
+# one fixed bug into a private copy of src-tl and builds it: the build must
+# stop with the tl0c error the case names, on a line the case names, so the
+# bug cannot come back without the compiler refusing it. A .rev file is sh
+# that sets:
+#
+#   class=   the root-cause class (a row of docs/BUGS.md's class table)
+#   fix=     the commit or pull request that fixed it
+#   file=    the file under src-tl/ the bug goes back into
+#   edit=    a perl -0pe expression applied to that file; it must change it
+#   build=   validator (scripts/node-devnet/build-validator.sh, the node that
+#            runs) or files:NAME (src-tl/tests/NAME.files, in order)
+#   expect=  the tl0c error number: the first "tl0c: error N line L" must
+#            have N = expect
+#   at=      an extended regex the program's line L must match (the line the
+#            error names, read back from the program tl0c compiled)
+#
+# or, for a tl-ledger spec whose stated property (docs/PROPERTIES.md) rules
+# the bug out, instead of file=, build=, expect= and at=:
+#
+#   spec=    the spec under the repository root the bug goes back into
+#            (edit= applies to it); tlc check must reject the copy
+#   diag=    a fixed string tlc check's output must contain (the property's
+#            diagnostic, such as error[ensures]: op `f` may break `...`)
+#
+# or, for a class no compile rule closes yet but a test catches at run time:
+#
+#   run=     the built program's arguments ($d: the case's directory)
+#   want=    an extended regex its output must match (it must exit non-zero)
+#
+# The fixed tree builds in the scorecard job (validator) and in each list's
+# own group; FIXED=1 builds it here first as well. bugrev/table checks that
+# every case has its row in docs/BUGS.md and every bugrev/NAME there a case.
+#
+# usage: tests/bugrev/run.sh [NAME...]   env: TL0C (default seed/tlc), ONLY
+# (run the cases whose "bugrev/NAME" contains it), KEEP=1 (keep the work
+# directory). Prints PASS bugrev/NAME (...) or FAIL bugrev/NAME: why; exits
+# 1 when any case fails.
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
+TL0C=${TL0C:-$ROOT/seed/tlc}
+case $TL0C in /*) ;; *) TL0C=$ROOT/$TL0C ;; esac
+D=$ROOT/tests/bugrev
+T=$(mktemp -d "${TMPDIR:-/tmp}/tlbugrev.XXXXXX")
+[ -n "${KEEP:-}" ] && echo "bugrev: work directory $T" || trap 'rm -rf "$T"' EXIT INT TERM
+fails=0
+pass() { echo "PASS bugrev/$1${2:+ ($2)}"; }
+fail() { echo "FAIL bugrev/$1: $2"; }
+
+# compile DIR BUILD OUT: build DIR's src-tl as BUILD; the program tl0c read
+# is kept in OUT.src and its messages in OUT.log. Returns tl0c's status.
+compile() {
+  case $2 in
+    validator)
+      (cd "$1" && KEEP_SRC="$3.src" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$3") > "$3.log" 2>&1 ;;
+    files:*)
+      lst=$ROOT/src-tl/tests/${2#files:}.files
+      [ -f "$lst" ] || { echo "bugrev: no list $lst" > "$3.log"; return 2; }
+      (cd "$1/src-tl" && for f in $(cat "$lst"); do cat "$f"; printf '\n\034'; done) > "$3.src" || return 2
+      "$TL0C" build0 < "$3.src" > "$3" 2> "$3.log" && chmod +x "$3" ;;
+    *) echo "bugrev: unknown build $2" > "$3.log"; return 2 ;;
+  esac
+}
+
+# where SRC LINE FILE REL: REL:N when the program's line LINE is exactly one
+# line N of FILE, else the line's text.
+where() {
+  txt=$(sed -n "${2}p" "$1" | tr -d '\034')
+  n=$(grep -nxF -- "$txt" "$3" | cut -d: -f1)
+  case $n in ''|*[!0-9]*) echo "line $2: $(echo "$txt" | sed 's/^[[:space:]]*//' | cut -c1-80)" ;;
+    *) echo "$4:$n" ;; esac
+}
+
+one() {
+  name=$1
+  case "bugrev/$name" in *"${ONLY:-}"*) ;; *) return 0 ;; esac
+  [ -f "$D/$name.rev" ] || { fail "$name" "no tests/bugrev/$name.rev"; return; }
+  class= fix= file= edit= build= expect= at= run= want= spec= diag=
+  . "$D/$name.rev"
+  if [ -n "$spec" ]; then
+    for v in class fix edit diag; do
+      eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }
+    done
+    d=$T/$name; mkdir -p "$d"
+    [ -f "$ROOT/$spec" ] || { fail "$name" "no spec $spec"; return; }
+    perl -0pe "$edit" "$ROOT/$spec" > "$d/spec.tl"
+    if cmp -s "$ROOT/$spec" "$d/spec.tl"; then fail "$name" "edit did not apply to $spec"; return; fi
+    if "$TL0C" check "$d/spec.tl" > "$d/log" 2>&1; then fail "$name" "the reintroduced bug checked"; return; fi
+    if grep -qF -- "$diag" "$d/log"; then pass "$name" "$class: $(grep -m1 -F 'error[' "$d/log" | sed 's|^[^:]*:||' | cut -c1-140)"
+    else fail "$name" "$(head -n 2 "$d/log" | tr '\n' ' ' | cut -c1-200)"; fi
+    return
+  fi
+  for v in class fix file edit build; do
+    eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }
+  done
+  [ -n "$run$expect" ] || { fail "$name" "neither expect= nor run= in $name.rev"; return; }
+  d=$T/$name
+  # a real copy, never symlinks: an edit can't write through to the checkout
+  mkdir -p "$d/run" && cp -R "$ROOT/src-tl" "$d/src-tl" || { fail "$name" "could not copy src-tl"; return; }
+  f=$d/src-tl/$file
+  [ -f "$f" ] || { fail "$name" "no file src-tl/$file"; return; }
+  if [ -n "${FIXED:-}" ] && ! compile "$d" "$build" "$d/fixed"; then
+    fail "$name" "the fixed tree does not build: $(grep -m1 '^tl0c: error' "$d/fixed.log" || tail -n 1 "$d/fixed.log")"; return
+  fi
+  perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
+  if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "edit did not apply to src-tl/$file"; return; fi
+  if [ -n "$run" ]; then
+    compile "$d" "$build" "$d/bin" || { fail "$name" "build: $(grep -m1 '^tl0c: error' "$d/bin.log" || tail -n 1 "$d/bin.log" | cut -c1-200)"; return; }
+    if (cd "$d" && eval "\"$d/bin\" $run") < /dev/null > "$d/out" 2>&1; then fail "$name" "the reintroduced bug ran clean"; return; fi
+    if grep -Eq -- "$want" "$d/out"; then pass "$name" "$class: $(grep -Eom1 -- "$want" "$d/out")"
+    else fail "$name" "$(tail -n 2 "$d/out" | tr '\n' ' ' | cut -c1-200)"; fi
+    return
+  fi
+  if compile "$d" "$build" "$d/bin"; then fail "$name" "the reintroduced bug compiled"; return; fi
+  e=$(grep -m1 '^tl0c: error' "$d/bin.log")
+  [ -n "$e" ] || { fail "$name" "no tl0c error: $(tail -n 2 "$d/bin.log" | tr '\n' ' ' | cut -c1-200)"; return; }
+  num=$(echo "$e" | sed -n 's/^tl0c: error \([0-9]*\) line \([0-9]*\).*/\1/p')
+  ln=$(echo "$e" | sed -n 's/^tl0c: error \([0-9]*\) line \([0-9]*\).*/\2/p')
+  [ "$num" = "$expect" ] || { fail "$name" "want error $expect, got: $e"; return; }
+  if [ -n "$at" ] && ! sed -n "${ln:-0}p" "$d/bin.src" | grep -Eq -- "$at"; then
+    fail "$name" "error $num on the wrong line: $(where "$d/bin.src" "$ln" "$f" "$file")"; return
+  fi
+  pass "$name" "$class: error $num at $(where "$d/bin.src" "$ln" "$f" "$file")"
+}
+
+if [ $# -gt 0 ]; then names=$*; else names=$(cd "$D" && ls -- *.rev | sed 's/\.rev$//'); fi
+# The cases run at once, JOBS at a time (default nproc), printed in order.
+JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
+running=0
+for n in $names; do
+  one "$n" > "$T/$n.res" 2>&1 &
+  running=$((running + 1))
+  if [ "$running" -ge "$JOBS" ]; then wait; running=0; fi
+done
+wait
+for n in $names; do
+  [ -f "$T/$n.res" ] || continue
+  cat "$T/$n.res"
+  grep -q '^FAIL ' "$T/$n.res" && fails=$((fails + 1))
+done
+
+if [ $# -eq 0 ]; then
+  case "bugrev/table" in *"${ONLY:-}"*)
+    miss=
+    for n in $names; do grep -q "bugrev/$n\b" "$ROOT/docs/BUGS.md" || miss="$miss $n(no row)"; done
+    for n in $(grep -o 'bugrev/[a-z0-9_]*' "$ROOT/docs/BUGS.md" | sed 's|bugrev/||' | sort -u); do
+      case $n in table|run) continue ;; esac
+      [ -f "$D/$n.rev" ] || miss="$miss $n(no case)"
+    done
+    if [ -z "$miss" ]; then pass table "$(echo $names | wc -w | tr -d ' ') cases, each in docs/BUGS.md"
+    else fail table "docs/BUGS.md and tests/bugrev disagree:$miss"; fails=$((fails + 1)); fi ;;
+  esac
+fi
+[ "$fails" = 0 ]

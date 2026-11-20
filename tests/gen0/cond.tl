@@ -28,5 +28,7 @@ node account t_acct;
 node slot n = 2;
 node slot rec = 3;
 node slot pad = 4 field 30 1;
+node pad 4 field 0 30 kept;
+node pad 4 field 31 1 kept;
 node entry bump metered;
 node abi_group cond;

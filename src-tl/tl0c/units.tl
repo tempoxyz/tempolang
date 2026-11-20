@@ -146,6 +146,11 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
 // "unit NAME = A * B;", "unit NAME = f;", "sealed NAME;",
 // "sealed NAME = f;" or "sealed NAME = p(x);" (at the top level), else 0.
 @total fn un_item_at(t: u64) -> u64 {
+    // session items (tl0c/session.tl)
+    let sl = ses_item_at(t);
+    if sl != 0 {
+        return sl;
+    }
     if un_wunit == 0 && un_wseal == 0 {
         return 0;
     }
@@ -217,7 +222,8 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         }
         y = y + 1;
     }
-    if un_wunit == 0 && un_wseal == 0 {
+    ses_words();
+    if un_wunit == 0 && un_wseal == 0 && ses_wsess == 0 {
         return 0;
     }
     let d = 0;
@@ -235,7 +241,10 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
             d = d - 1;
         } else if d == 0 {
             let len = un_item_at(t);
-            if len > 0 {
+            if len > 0 && ses_item_at(t) != 0 {
+                ses_decl(t, len);
+                skip = len - 1;
+            } else if len > 0 {
                 let n = un_tv(t + 1);
                 if n >= SYM_CAP {
                     fail_at(1, 0);
@@ -430,6 +439,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
             un_gve[n] = e;
             un_gv[n] = g;
             un_ann(g != 0 || e != 0);
+            ses_gvar(g, e, tok_line[t]);
         }
         t = t + 1;
     }
@@ -462,6 +472,14 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         if un_kind[u] == 1 && un_mint[u] == 0 {
             return 0;
         }
+        // a session state (tl0c/session.tl): made by its transitions only
+        if un_kind[u] == 3 {
+            if ses_makes(un_cfn, dst) || ses_zero {
+                return 0;
+            }
+            un_fail(121, line);
+            return 0;
+        }
         let m = un_mint[u];
         let f = un_cfn;
         if f >= SYM_CAP {
@@ -474,6 +492,11 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
             return 0;
         }
         un_fail(115, line);
+        return 0;
+    }
+    // a transition turns its own source token into its target
+    if ses_turns(un_cfn, src, dst) {
+        return 0;
     }
     un_fail(code, line);
     return 0;
@@ -486,13 +509,13 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     return u != 0 && un_kind[u - 1] == 2;
 }
 
-// A sealed type or a minted unit ("unit NAME = f;"): arithmetic on it is
-// plain.
+// A sealed type, a session state (tl0c/session.tl) or a minted unit
+// ("unit NAME = f;"): arithmetic on it is plain.
 @total fn un_opaque(u: u64) -> u64 {
     if u > SYM_CAP {
         fail_at(1, 0);
     }
-    return u != 0 && (un_kind[u - 1] == 2 || un_mint[u - 1] != 0);
+    return u != 0 && (un_kind[u - 1] >= 2 || un_mint[u - 1] != 0);
 }
 
 // A predicate-sealed type ("sealed NAME = p(x);").
@@ -501,6 +524,15 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         fail_at(1, 0);
     }
     return u != 0 && un_pred[u - 1] != 0;
+}
+
+// A sealed type or a session state (tl0c/session.tl): arithmetic on one
+// is plain.
+@total fn un_tagged(u: u64) -> u64 {
+    if u > SYM_CAP {
+        fail_at(1, 0);
+    }
+    return u != 0 && un_kind[u - 1] >= 2;
 }
 
 // The product unit of a * b, or 0.
@@ -540,7 +572,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
             }
             un_sites = ns + 1;
         }
-        if a != 0 && b != 0 && a != b && un_sealed(a) == 0 && un_sealed(b) == 0 {
+        if a != 0 && b != 0 && a != b && un_tagged(a) == 0 && un_tagged(b) == 0 {
             un_fail(111, line);
         }
         if cmp || un_opaque(a) || un_opaque(b) {
@@ -596,6 +628,8 @@ fn un_expr(min: u64) -> u64 {
         fail_at(1, 0);
     }
     let u = un_unary_d(dep - 1);
+    // A fresh session token (tl0c/session.tl) as an operand is dropped.
+    let tm = ses_tmp;
     // Each operator takes a token, so the tokens bound the loop.
     let it = 0;
     while it < MAX_TOK fuel MAX_TOK {
@@ -611,13 +645,18 @@ fn un_expr(min: u64) -> u64 {
         let op = tok_val[t];
         let line = tok_line[t];
         tp = t + 1;
+        ses_barg(tm, line);
+        tm = 0;
         let v = un_expr_d(dep - 1, lv + 1);
+        ses_barg(ses_tmp, line);
         u = un_binop(op, u, v, line);
     }
+    ses_tmp = tm;
     if it >= MAX_TOK {
         fail_at(1, 0);
     }
     un_rname = 0;
+    ses_zero = tp == s0 + 1 && tok_kind[s0] == TK_NUM && tok_val[s0] == 0;
     if tp == s0 + 1 && tok_kind[s0] == TK_IDENT {
         let n = tok_val[s0];
         if n >= SYM_CAP {
@@ -640,6 +679,8 @@ fn un_unary() -> u64 {
     t0_deep();
     if eat_p(P_BANG) {
         un_unary_d(dep - 1);
+        ses_barg(ses_tmp, ses_line(tp));
+        ses_tmp = 0;
         return 0;
     }
     let u = 0;
@@ -648,6 +689,7 @@ fn un_unary() -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
+    ses_tmp = 0;
     if tok_kind[t] == TK_NUM || tok_kind[t] == TK_STR {
         tp = t + 1;
     } else if eat_p(P_LP) {
@@ -660,8 +702,10 @@ fn un_unary() -> u64 {
         }
         if eat_p(P_LP) {
             u = un_call_d(dep - 1, n);
+            ses_tmp = ses_lin(u);
         } else if un_isl[n] {
             u = un_lu[n];
+            ses_read(n, tok_line[t]);
         } else {
             u = un_gv[n];
             b = n;
@@ -671,8 +715,14 @@ fn un_unary() -> u64 {
     let it = 0;
     while it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
+        if un_tp(tp, P_LS) || un_tp(tp, P_DOT) {
+            ses_barg(ses_tmp, tok_line[t]);
+            ses_tmp = 0;
+        }
         if eat_p(P_LS) {
             un_expr_d(dep - 1, 1);
+            ses_barg(ses_tmp, tok_line[t]);
+            ses_tmp = 0;
             want_p(P_RS);
             u = 0;
             if b != SYM_CAP {
@@ -714,6 +764,8 @@ fn un_call(n: u64) -> u64 {
     let k = 0;
     while k < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
         let a = un_expr_d(dep - 1, 1);
+        let ar = un_rname;
+        let atm = ses_tmp;
         if user && k < fn_np[n] {
             let q = un_pb[n] + k;
             if q >= UN_PU {
@@ -733,6 +785,7 @@ fn un_call(n: u64) -> u64 {
             } else {
                 un_into(d, a, 112, line);
             }
+            ses_arg(n, d, a, ar, atm, line);
             if un_sealed(d) && un_ispred(d) == 0 {
                 let f = un_cfn;
                 let r = un_rname;
@@ -743,6 +796,8 @@ fn un_call(n: u64) -> u64 {
                     un_fail(116, line);
                 }
             }
+        } else {
+            ses_barg(atm, line);
         }
         k = k + 1;
         if eat_p(P_COMMA) == 0 {
@@ -767,6 +822,7 @@ fn un_call(n: u64) -> u64 {
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
+    ses_logged(un_nlog, n);
     un_ls[un_nlog] = n;
     un_lo[un_nlog] = un_lu[n];
     un_li[un_nlog] = un_isl[n];
@@ -820,6 +876,7 @@ fn un_set_ref(n: u64, r: u64) -> u64 {
         un_isl[n] = un_li[un_nlog];
         un_chk[n] = un_lc[un_nlog];
         un_ref[n] = un_lr[un_nlog];
+        ses_undo(un_nlog, n);
     }
     return 0;
 }
@@ -849,66 +906,93 @@ fn un_stmt() -> u64 {
         }
         want_p(P_EQ);
         let u = un_expr(1);
+        let r = un_rname;
+        let tm = ses_tmp;
         want_p(P_SEMI);
         if has {
             un_ann(d);
             un_into(d, u, 110, line);
             u = d;
         }
+        ses_let(n, u, r, tm, line);
         un_bind(n, u);
+        ses_bind(n, u, line);
         return 0;
     }
     if eat_kw(S_IF) {
+        // un_if_d leaves un_lastx set when both its branches leave.
         un_if_d(dep - 1);
-        un_lastx = 0;
         return 0;
     }
     if eat_kw(S_WHILE) {
         un_expr(1);
+        ses_barg(ses_tmp, line);
         want_kw(S_FUEL);
         let f = tp;
         if f >= MAX_TOK {
             fail_at(1, 0);
         }
         tp = f + 1;
+        ses_loop_begin();
         un_block_d(dep - 1);
+        ses_loop_end(un_lastx, line);
         un_lastx = 0;
         return 0;
     }
     if eat_kw(S_RETURN) {
+        let f = un_cfn;
+        if f >= SYM_CAP {
+            fail_at(1, 0);
+        }
         if eat_p(P_SEMI) == 0 {
             let u = un_expr(1);
+            let r = un_rname;
+            let tm = ses_tmp;
             want_p(P_SEMI);
-            let f = un_cfn;
-            if f >= SYM_CAP {
-                fail_at(1, 0);
-            }
             un_into(un_ret[f], u, 113, line);
+            ses_ret(r, tm, un_ret[f], line);
+        } else {
+            ses_ret(0, 0, un_ret[f], line);
         }
         un_lastx = 1;
         return 0;
     }
     if eat_kw(S_BREAK) || eat_kw(S_CONTINUE) {
         want_p(P_SEMI);
+        ses_jump(line);
         un_lastx = 1;
         return 0;
     }
+    // a call that never returns (exit, or a function whose body starts
+    // with it) ends the path, as a return does
+    let nr = ses_noret_at(tp);
+    ses_at_assign();
     let l = un_expr(1);
+    ses_lhs = 0;
     if eat_p(P_EQ) {
         let x = un_rname;
         if x > SYM_CAP {
             fail_at(1, 0);
         }
         let u = un_expr(1);
+        let r = un_rname;
+        let tm = ses_tmp;
         un_into(l, u, 110, line);
+        ses_assign(x, l, r, tm, line);
         if x != 0 && un_chk[x - 1] != 0 {
             un_set_chk(x - 1, 0);
         }
         if x != 0 && un_ref[x - 1] != 0 {
             un_set_ref(x - 1, 0);
         }
+    } else {
+        ses_expr_stmt(ses_tmp, line);
     }
     want_p(P_SEMI);
+    if nr {
+        ses_dead = 1;
+        un_lastx = 1;
+    }
     return 0;
 }
 
@@ -923,6 +1007,7 @@ fn un_block() -> u64 {
     }
     t0_deep();
     let m = un_nlog;
+    let d0 = ses_dead;
     want_p(P_LB);
     let lx = 0;
     // Each statement takes a token, so the tokens bound the loop.
@@ -935,6 +1020,11 @@ fn un_block() -> u64 {
     if k >= MAX_TOK {
         fail_at(1, 0);
     }
+    if ses_dead {
+        lx = 1;
+    }
+    ses_block_end(m, lx);
+    ses_dead = d0;
     un_undo(m);
     un_lastx = lx;
     return 0;
@@ -1042,8 +1132,26 @@ fn un_if() -> u64 {
             k2 = 0;
         }
     }
+    let line = tok_line[c];
     un_expr(1);
+    ses_barg(ses_tmp, line);
     let m = un_nlog;
+    // Session tokens (tl0c/session.tl): the branches' statuses joined; the
+    // guarded name is known 0 in the then block of "X == 0" and past the
+    // then block of "X != 0".
+    // ("X == 1" says nothing on the else path.)
+    let g = 0;
+    let gv = tok_val[c];
+    if (pos || neg) && (un_isp(c + 1, P_EQEQ) && un_isnum(c + 2, 1)) == 0 {
+        if gv >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        g = gv + 1;
+    }
+    let sb = ses_if_begin(m);
+    if neg {
+        ses_null(g);
+    }
     if pos {
         un_set_chk(tok_val[c], 1);
     }
@@ -1053,6 +1161,10 @@ fn un_if() -> u64 {
     un_block_d(dep - 1);
     let lx = un_lastx;
     un_undo(m);
+    ses_if_mid(sb, m);
+    if pos {
+        ses_null(g);
+    }
     if (neg || k == 2) && lx && tk_is_kw(S_ELSE) == 0 {
         if neg {
             un_set_chk(tok_val[c], 1);
@@ -1063,15 +1175,21 @@ fn un_if() -> u64 {
         if k2 == 2 {
             un_set_ref(rn2, rt2);
         }
+        ses_if_end(sb, m, lx, 0, line);
+        un_lastx = 0;
         return 0;
     }
+    let ex = 0;
     if eat_kw(S_ELSE) {
         if eat_kw(S_IF) {
             un_if_d(dep - 1);
         } else {
             un_block_d(dep - 1);
         }
+        ex = un_lastx;
     }
+    ses_if_end(sb, m, lx, ex, line);
+    un_lastx = lx && ex;
     return 0;
 }
 
@@ -1081,6 +1199,7 @@ fn un_func(i: u64) -> u64 {
     un_inck = sf_is_checked(i);
     un_cf = un_file_of(fl_tok[i]);
     tp = fl_tok[i];
+    ses_fstart();
     want_p(P_LP);
     let k = 0;
     while k < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
@@ -1095,6 +1214,8 @@ fn un_func(i: u64) -> u64 {
             fail_at(1, 0);
         }
         un_bind(p, un_pu[q]);
+        ses_bind(p, 0, 0);
+        ses_param(p, un_pu[q], s);
         k = k + 1;
         if eat_p(P_COMMA) == 0 {
             want_p(P_RP);
@@ -1134,6 +1255,8 @@ fn un_check() -> u64 {
         return 0;
     }
     un_sigs();
+    ses_noret_all();
+    ses_sigs();
     let i = 0;
     while i < n_fl fuel MAX_FN {
         un_func(i);

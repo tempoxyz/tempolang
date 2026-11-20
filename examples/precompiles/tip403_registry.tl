@@ -85,13 +85,6 @@ state policy_set: map[u64][address] bool;
 state compound_sender: map[u64] u256;
 state compound_recipient: map[u64] u256;
 state compound_mint_recipient: map[u64] u256;
-// The unused high bytes of the base word (11, above the admin) and of the
-// compound word (8, above the mint recipient id). The reference's struct
-// write loads the word first before T4, keeping them, and zero-fills it
-// from T4 (precompiles-macros storable.rs), so each whole-record write
-// clears them from T4. Modelled as cells, as binding_reserved below.
-state policy_reserved: map[u64] u256;
-state compound_reserved: map[u64] u256;
 // receive_policies[a].config (TIP-1028).
 state has_receive_policy: map[address] bool;
 state recv_sender_policy_id: map[address] u256;
@@ -103,11 +96,6 @@ state recv_recovery_address: map[address] address;
 // token_transfer_policies[token] (T9+).
 state binding_policy_id: map[address] u256;
 state binding_is_set: map[address] bool;
-// The WHOLE reference binding word is zero-filled before inserting the id
-// and isSet. Model its other 23 bytes explicitly, not as assumed-clean
-// storage: writing this field to zero covers node offsets 0..22 even when
-// the input word has arbitrary reserved bytes. No zero-padding invariant.
-state binding_reserved: map[address] u256;
 // The token's own legacy policy id (slot 7 bytes 4..11); migration owns its
 // deletion. account mut re-reads the word before writing just these bytes.
 state legacy_transfer_policy_id: map[address] u256;
@@ -134,8 +122,6 @@ extern factory_is_tip20: map[address] bool;
 extern migration_is_tip20: map[address] bool;
 // The fork (the reference's spec): before T2.
 extern pre_t2: bool;
-// Before T4 (a struct write keeps the word's unused bytes).
-extern pre_t4: bool;
 // Before T6.
 extern pre_t6: bool;
 // Before T9 (no registry-owned token bindings).
@@ -182,9 +168,6 @@ op create_policy(sender: address, admin: address, requested_type: u256) {
             policy_type[FIRST_POLICY_ID] = 255;
         }
         policy_admin[FIRST_POLICY_ID] = admin;
-        if !pre_t4 {
-            policy_reserved[FIRST_POLICY_ID] = 0;
-        }
         policy_id_counter = 3;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
@@ -197,9 +180,6 @@ op create_policy(sender: address, admin: address, requested_type: u256) {
             policy_type[policy_id_counter] = 255;
         }
         policy_admin[policy_id_counter] = admin;
-        if !pre_t4 {
-            policy_reserved[policy_id_counter] = 0;
-        }
         policy_id_counter = policy_id_counter + 1;
     }
 }
@@ -221,9 +201,6 @@ op create_policy_with_accounts(sender: address, admin: address, requested_type: 
             policy_type[FIRST_POLICY_ID] = 255;
         }
         policy_admin[FIRST_POLICY_ID] = admin;
-        if !pre_t4 {
-            policy_reserved[FIRST_POLICY_ID] = 0;
-        }
         policy_id_counter = 3;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
@@ -236,9 +213,6 @@ op create_policy_with_accounts(sender: address, admin: address, requested_type: 
             policy_type[policy_id_counter] = 255;
         }
         policy_admin[policy_id_counter] = admin;
-        if !pre_t4 {
-            policy_reserved[policy_id_counter] = 0;
-        }
         policy_id_counter = policy_id_counter + 1;
     }
     for account in accounts {
@@ -285,30 +259,18 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
         policy_id_counter = 3;
         policy_type[FIRST_POLICY_ID] = COMPOUND;
         policy_admin[FIRST_POLICY_ID] = ZERO;
-        if !pre_t4 {
-            policy_reserved[FIRST_POLICY_ID] = 0;
-        }
         compound_sender[FIRST_POLICY_ID] = sender_policy_id;
         compound_recipient[FIRST_POLICY_ID] = recipient_policy_id;
         compound_mint_recipient[FIRST_POLICY_ID] = mint_recipient_policy_id;
-        if !pre_t4 {
-            compound_reserved[FIRST_POLICY_ID] = 0;
-        }
         created_out = FIRST_POLICY_ID;
     } else {
         require policy_id_counter < U64_MAX else UnderOverflow;
         created_out = policy_id_counter;
         policy_type[policy_id_counter] = COMPOUND;
         policy_admin[policy_id_counter] = ZERO;
-        if !pre_t4 {
-            policy_reserved[policy_id_counter] = 0;
-        }
         compound_sender[policy_id_counter] = sender_policy_id;
         compound_recipient[policy_id_counter] = recipient_policy_id;
         compound_mint_recipient[policy_id_counter] = mint_recipient_policy_id;
-        if !pre_t4 {
-            compound_reserved[policy_id_counter] = 0;
-        }
         policy_id_counter = policy_id_counter + 1;
     }
 }
@@ -318,7 +280,11 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
 // the counter, builtins 0 and 1 too (they have no record, so a cold SLOAD
 // of the counter is charged for them): a missing id is PolicyNotFound.
 
-op set_policy_admin(sender: address, policy_id: u64, admin: address) {
+op set_policy_admin(sender: address, policy_id: u64, admin: address)
+    modifies policy_admin[policy_id]
+    ensures policy_admin[policy_id] == admin && old(policy_admin[policy_id]) == sender
+    ensures read(policy_id_counter) when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
+{
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
         if policy_id >= policy_id_counter {
             require policy_id < FIRST_POLICY_ID else PolicyNotFound;
@@ -326,12 +292,11 @@ op set_policy_admin(sender: address, policy_id: u64, admin: address) {
     }
     require policy_admin[policy_id] == sender else Unauthorized;
     policy_admin[policy_id] = admin;
-    if !pre_t4 {
-        policy_reserved[policy_id] = 0;
-    }
 }
 
-op modify_policy_whitelist(sender: address, policy_id: u64, account: address, allowed: u256) {
+op modify_policy_whitelist(sender: address, policy_id: u64, account: address, allowed: u256)
+    ensures read(policy_id_counter) when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
+{
     require !is_virtual[account] else VirtualAddressNotAllowed;
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
         if policy_id >= policy_id_counter {
@@ -352,7 +317,9 @@ op modify_policy_whitelist(sender: address, policy_id: u64, account: address, al
     }
 }
 
-op modify_policy_blacklist(sender: address, policy_id: u64, account: address, restricted: u256) {
+op modify_policy_blacklist(sender: address, policy_id: u64, account: address, restricted: u256)
+    ensures read(policy_id_counter) when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
+{
     require !is_virtual[account] else VirtualAddressNotAllowed;
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
         if policy_id >= policy_id_counter {
@@ -724,7 +691,6 @@ op migrate_transfer_policy_ids(sender: address, tokens: address[524288]) {
             if !binding_is_set[token] {
                 binding_policy_id[token] = legacy_transfer_policy_id[token];
                 binding_is_set[token] = true;
-                binding_reserved[token] = 0;
                 legacy_transfer_policy_id[token] = 0;
                 view_out += 1;
             }
@@ -740,7 +706,6 @@ op migrate_transfer_policy_id(sender: address, token: address) {
     if factory_is_tip20[token] && !binding_is_set[token] {
         binding_policy_id[token] = legacy_transfer_policy_id[token];
         binding_is_set[token] = true;
-        binding_reserved[token] = 0;
         legacy_transfer_policy_id[token] = 0;
     }
 }
@@ -750,8 +715,8 @@ op set_token_transfer_policy(token: address, policy_id: u64) {
     binding_policy_id[token] = policy_id;
     binding_is_set[token] = true;
     // The reference stores a whole TokenTransferPolicy struct, zeroing
-    // unused bytes from T4. It does NOT delete the token's legacy field.
-    binding_reserved[token] = 0;
+    // unused bytes from T4 (node pad 4 ... whole). It does NOT delete the
+    // token's legacy field.
 }
 
 // TIP20Token::transfer_policy_id: from T9 the registry's binding when set,
@@ -796,7 +761,9 @@ op token_transfer_policy_id(token: address) {
 // unreachable; a simple policy's type is (a policy created before T2 with an
 // invalid type stores 255): Panic(0x11) before T2, InvalidPolicyType from it.
 // A compound policy is never all-zero, so its PolicyNotFound check is dead.
-op is_authorized_as(policy_id: u64, user: address, role: u256) {
+op is_authorized_as(policy_id: u64, user: address, role: u256)
+    ensures read(policy_type[compound_recipient[policy_id]]) when pre_t2 && pre_t6 && policy_id >= FIRST_POLICY_ID && policy_type[policy_id] == COMPOUND && role == ROLE_TRANSFER && compound_recipient[policy_id] >= FIRST_POLICY_ID
+{
     if !pre_t6 && user == RECEIVE_POLICY_GUARD {
         auth_out = true;
     } else if policy_id == ALLOW_ALL {
@@ -1129,15 +1096,13 @@ op compound_policy_data(policy_id: u64) {
 // address the next; token_transfer_policies[t] (slot 4) the binding.
 // is_virtual comes from np_403_host (the account argument, from T3).
 node account np_a_403;
-node slot policy_id_counter = 0;
+node slot policy_id_counter = 0 checked 8;
 node slot policy_type = 1 field 31 1;
 node slot policy_admin = 1 field 11 20;
 node slot policy_set = 2;
 node slot compound_sender = 1 word 1 field 24 8;
 node slot compound_recipient = 1 word 1 field 16 8;
 node slot compound_mint_recipient = 1 word 1 field 8 8;
-node slot policy_reserved = 1 field 0 11;
-node slot compound_reserved = 1 word 1 field 0 8;
 node slot has_receive_policy = 3 field 31 1;
 node slot recv_sender_policy_id = 3 field 23 8;
 node slot recv_sender_policy_type = 3 field 22 1;
@@ -1147,14 +1112,22 @@ node slot recv_recovery_mode = 3 field 12 1;
 node slot recv_recovery_address = 3 word 1 field 12 20;
 node slot binding_policy_id = 4 field 24 8;
 node slot binding_is_set = 4 field 23 1;
-node slot binding_reserved = 4 field 0 23;
+// The packed words' bytes no cell holds. The reference writes each of
+// these structs whole (PolicyRecord's base and compound words,
+// ReceivePolicyConfig, TokenTransferPolicy): its store loads the word
+// first before T4, keeping them, and from T4 writes it from zero
+// (precompiles-macros storable.rs), so gen0 clears them from T4 on every
+// write of the word's cells.
+node pad 1 field 0 11 whole;
+node pad 1 word 1 field 0 8 whole;
+node pad 3 field 0 12 whole;
+node pad 4 field 0 23 whole;
 node input is_virtual host np_403_virtual;
 node input invalid_recovery_authority;
 node input factory_is_tip20;
 node input migration_is_tip20 host np_403_migration_tip20 metered;
 node slot legacy_transfer_policy_id = 7 field 4 8 account mut;
 node fork_before pre_t2 = T2;
-node fork_before pre_t4 = T4;
 node fork_before pre_t6 = T6;
 node fork_before pre_t9 = T9;
 node ghost auth_out;

@@ -4,7 +4,9 @@
 # (stub.tl, drive.tl), its words and metered calls checked, and packed_abi.tl's
 # behind the abi (drive_abi.tl), cond.tl's cached condition read
 # (drive_cond.tl), acct.tl's account cell (drive_acct.tl), fresh_let.tl's
-# fresh lets (drive_fresh_let.tl); gen0 rejects each bad_*.tl.
+# fresh lets (drive_fresh_let.tl), pad_whole.tl's whole and kept pads
+# (drive_pad_whole.tl), checked.tl's checked narrow reads
+# (drive_checked.tl); gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
 # built pre-change gen0 executable; compare all original fixtures byte-for-byte.
 set -eu
@@ -21,7 +23,7 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
-  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ]; then
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != checked ]; then
     if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
     fi
@@ -42,18 +44,24 @@ run arr tlr drive_arr "for loops over an ABI address[] argument, a revert before
 run ev tle drive_ev "several events of one op: each element, when, constants and ghosts"
 run rb tlb drive_rb "a rollback op: a revert after writes, each write metered"
 run fresh_let tlf drive_fresh_let "a fresh let loads its packed word again, other kept words stay"
+run pad_whole tlh drive_pad_whole "a whole pad cleared by its word's writes from T4, kept before; a kept pad stays"
+run checked tlk drive_checked "checked narrow reads: Panic(0x11) above the width, metered and unmetered; packed unchecked"
 for b in "$D"/bad_*.tl; do
-  if "$T/gen0" "$b" tlp > /dev/null 2>&1; then
+  if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_acct_mut_*|bad_acct.tl)
+      bad_input_host_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue
         fi ;;
     esac
+    # #672's shape stops at the packed cell's line, naming the unused bytes
+    if [ "$(basename "$b")" = bad_pad_unused.tl ] && ! grep -q '^gen0: line 19: the packed word of typ has bytes no cell holds' "$T/err"; then
+      echo "FAIL gen0 bad_pad_unused.tl: wanted line 19's unused-bytes error, got: $(head -c 300 "$T/err")"; fail=1; continue
+    fi
     echo "PASS gen0 rejects $(basename "$b")"
   fi
 done

@@ -435,6 +435,22 @@ fn ch_payee_or_op(inp: u64, caller20: u64) -> u64 {
     return np_rev(CH_E_NOT_PAYEE_OP);
 }
 
+// channel_storage_credits is a Mapping<Address, u64>: the reference reads it
+// with u64::from_word, which fails with under_overflow, Panic(0x11), when the
+// stored word is above u64::MAX (as StorageCredits' balanceOf, tempolang#673;
+// gen0 checks its own cells so, tests/gen0/bad_narrow_ret.tl). The word at v
+// fits, or the call reverts with Panic(0x11).
+fn ch_credits_fit(v: u64) -> u64 {
+    if hd_iszero(v, 24) == 1 {
+        return NP_OK;
+    }
+    np_rev(0x4e487b71);
+    hd_zero(np_o() + 4, 32);
+    store8(np_o() + 35, 0x11);
+    np_out_len = 36;
+    return NP_REV;
+}
+
 // credit_channel_storage_slots(payer, slots).
 fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
     if slots == 0 {
@@ -444,6 +460,10 @@ fn ch_credit_slots(payer20: u64, slots: u64) -> u64 {
     hd_map(k, payer20, 20, 1);
     let v = ch_bw(29);
     let r = np_sload(ch_a, k, v);
+    if r != NP_OK {
+        return r;
+    }
+    r = ch_credits_fit(v);
     if r != NP_OK {
         return r;
     }
@@ -942,6 +962,10 @@ fn ch_write_spending(payer20: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
+    r = ch_credits_fit(v);
+    if r != NP_OK {
+        return r;
+    }
     let cur = np_be(v + 24, 8);
     if cur == 0 {
         return np_sstore(ch_a, ch_sk, ch_st);
@@ -1250,6 +1274,10 @@ fn np_chan(caller20: u64, inp: u64, n: u64) -> u64 {
         let k = ch_bw(28);
         hd_map(k, np_arg_addr(inp, 0), 20, 1);
         r = np_sload(ch_a, k, ch_bw(29));
+        if r != NP_OK {
+            return r;
+        }
+        r = ch_credits_fit(ch_bw(29));
         if r != NP_OK {
             return r;
         }

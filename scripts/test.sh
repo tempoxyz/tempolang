@@ -20,7 +20,7 @@
 #              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
-#              store, val_full (and par), sync_bench, fin_follow, spf; tlnet and rpconly run only when named
+#              store, val_full (and par), sync_bench, fin_follow, spf; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
@@ -73,7 +73,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl u256.tl num.tl lex.tl parse.tl interp.tl x86.tl gen.tl dst/rng.tl dst/store.tl dst/native.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/capck.tl tl0c/effects.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/capck.tl tl0c/effects.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -475,41 +475,17 @@ fi
 
 took mutants
 
-# Past bugs as compile errors on the real tree (src-tl/tl0c/effects.tl):
-# each reverts one fix (perl -0pe EXPR on FILE) in a copy of src-tl made of
-# symlinks and builds the validator (scripts/node-devnet/build-validator.sh);
-# tl0c must stop with the error named.
-bugrev() { # name file expr error
-  want "bugrev/$1" || return 0
-  local d=$T/bugrev_$1
-  rm -rf "$d"; mkdir -p "$d"; cp -rs "$ROOT/src-tl" "$d/src-tl"
-  rm "$d/src-tl/$2"; perl -0pe "$3" "$ROOT/src-tl/$2" > "$d/src-tl/$2"
-  if cmp -s "$ROOT/src-tl/$2" "$d/src-tl/$2"; then bad "bugrev/$1" "edit did not apply"; return; fi
-  if (cd "$d" && sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$d/val") > "$d/log" 2>&1; then
-    bad "bugrev/$1" "the reverted fix compiled"; return
-  fi
-  if grep -q "^tl0c: error $4 line" "$d/log"; then ok "bugrev/$1 ($(grep -m1 '^tl0c: error' "$d/log"))"
-  else bad "bugrev/$1" "$(tail -n 2 "$d/log" | tr '\n' ' ' | cut -c1-200)"; fi
-}
-# A verified block's transactions leave the mempool (vt_apply calls
-# mp_seen): a nullified block loses them.
-bugrev mempool_on_verify node/voter.tl 's/(    imp_advance\(0\);\n)(    return 0;\n\}\n)/$1    mp_seen(0);\n$2/' 90
-# A held dealer's message gets our ack again without the match check.
-bugrev reack_unchecked consensus/dkg.tl 's/        return dk_reack\(d, m, n\);/        dk_n_ack = dk_n_ack + 1;\n        return dk_put_ack(d);/' 90
-# The same for the catch-up stall: cons_fuzz's part D (every gap and
-# failing-finalization pattern on a short chain, the real resolver code)
-# with a failing run above a gap failing the base again (rv_sy_done(0))
-# instead of the failing top must stall.
-if want bugrev/sync_stall; then
-  d=$T/bugrev_sync_stall; rm -rf "$d"; mkdir -p "$d/run"; cp -rs "$ROOT/src-tl" "$d/src-tl"
-  f=drivers/cons_fuzz.tl; rm "$d/src-tl/$f"
-  perl -0pe 's/rv_sy_fail_at\(bad, cf_now\);/rv_sy_done(0, cf_now);/' "$ROOT/src-tl/$f" > "$d/src-tl/$f"
-  if cmp -s "$ROOT/src-tl/$f" "$d/src-tl/$f"; then bad bugrev/sync_stall "edit did not apply"
-  elif ! (cd "$d" && TL0C="$TL0C" sh "$ROOT/scripts/build0.sh" -o "$d/cf" $(sed 's|^|src-tl/|' src-tl/tests/cons_fuzz.files)) > "$d/log" 2>&1; then
-    bad bugrev/sync_stall "build: $(tail -n 1 "$d/log" | cut -c1-200)"
-  elif "$d/cf" 0 "$d/run" < /dev/null > "$d/out" 2>&1; then bad bugrev/sync_stall "the reverted fix did not stall"
-  elif grep -q 'sync_stalls [1-9]' "$d/out"; then ok "bugrev/sync_stall ($(grep -m1 'FAIL' "$d/out"))"
-  else bad bugrev/sync_stall "$(tail -n 2 "$d/out" | tr '\n' ' ' | cut -c1-200)"; fi
+# Past bugs put back (tests/bugrev/run.sh, docs/BUGS.md): each case
+# reintroduces one fixed bug into a copy of src-tl and builds it; tl0c must
+# stop with the case's error number on the bug's line (or, for a class with no
+# compile rule yet, a test must catch it).
+# run.sh filters the cases by ONLY itself (bugrev/NAME).
+if [ -f tests/bugrev/run.sh ]; then
+  TL0C="$TL0C" ONLY="${ONLY:-}" sh tests/bugrev/run.sh > "$T/bugrev" 2>&1
+  while IFS= read -r l; do
+    case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
+  done < "$T/bugrev"
+  grep -q '^\(PASS\|FAIL\) ' "$T/bugrev" || bad bugrev "$(tail -n 2 "$T/bugrev" | tr '\n' ' ' | cut -c1-200)"
 fi
 took bugrev
 fi
@@ -738,6 +714,19 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
     took tlnet_p2p
   else
     bad tlnet "validator build: $(tail -n 3 "$T/tlnet_build.log" | tr '\n' ' ')"
+  fi
+fi
+
+# A state-bloat dump loaded into the genesis state (tests/node/bloat/run.sh,
+# node input "F <path>"): five validators finalize on alloc + dump with
+# tempo's block 0, one with another dump cannot join their quorum, and bad
+# dumps stop the validator. With tlnet (its ports, ~1 minute), or alone.
+if [ -f tests/node/bloat/run.sh ] && case ",${GROUP:-}," in *,tlnet,*|*,bloat,*) true ;; *) false ;; esac && want bloat; then
+  if [ -x "$T/tlnet_val" ] || sh scripts/node-devnet/build-validator.sh "$TL0C" "$T/tlnet_val" > "$T/bloat_build.log" 2>&1; then
+    if BLOAT_BIN=$T/tlnet_val sh tests/node/bloat/run.sh "$TL0C" > "$T/bloat.log" 2>&1; then ok "bloat ($(grep -c ': ok$\|of 5$' "$T/bloat.log") checks)"; else bad bloat "$(grep FAIL "$T/bloat.log" | head -n 3 | tr '\n' ' ')"; fi
+    took bloat
+  else
+    bad bloat "validator build: $(tail -n 3 "$T/bloat_build.log" | tr '\n' ' ')"
   fi
 fi
 

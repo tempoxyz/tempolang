@@ -617,28 +617,6 @@ fn np_ret32(p: u64) -> u64 {
     return NP_OK;
 }
 
-// The StorageCredits call (tlg_storage_credits_abi). balanceOf reads the
-// balance as u64::from_word (storage_credits/mod.rs balance_of), which fails
-// with under_overflow, Panic(0x11), when the stored word is above u64::MAX;
-// the module keeps only its low 8 bytes. The metered read leaves the whole
-// stored word at nw() + 96 (tlg_storage_credits_get: slot word at nw() + 64,
-// value after it), so the check costs no gas, as the reference's doesn't.
-fn np_cred_abi(caller20: u64, inp: u64, n: u64) -> u64 {
-    let r = tlg_storage_credits_abi(caller20, inp, n);
-    if r != NP_OK || np_be(inp, 4) != 0x70a08231 {
-        return r;
-    }
-    if hd_iszero(tlg_storage_credits_nw() + 96, 24) == 1 {
-        return r;
-    }
-    np_rev(0x4e487b71);
-    let o = np_o();
-    hd_zero(o + 4, 32);
-    store8(o + 35, 0x11);
-    np_out_len = 36;
-    return NP_REV;
-}
-
 fn np_ret64(v: u64) -> u64 {
     hd_zero(np_out, 24);
     hd_put64be(np_out + 24, v);
@@ -748,7 +726,7 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
             return np_committee(caller20, inp, n);
         }
         if hi == 0x10600000 {
-            return np_cred_abi(caller20, inp, n);
+            return tlg_storage_credits_abi(caller20, inp, n);
         }
         if hi == 0xaacc0000 {
             return np_ca(caller20, inp, n);

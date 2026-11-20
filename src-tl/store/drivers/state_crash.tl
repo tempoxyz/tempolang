@@ -5,9 +5,9 @@
 //   state_crash dst [scenarios] [seed] [canary] [kvcanary] [partial] [rec]
 //     Each scenario: a fresh disk, state_open, a few random blocks of
 //     state_* ops (set_account, sstore incl. zeroing, set_code with codes
-//     up to 1000 B, state_destroy (incl. re-creation in the same block),
+//     up to 1000 B, bk_state_destroy (incl. re-creation in the same block),
 //     EIP-161 deletes (st_eip161 = 1: empty account writes delete), TIP-1108
-//     config commitments (state_set_config_commitment: the leaf's
+//     config commitments (bk_state_set_config_commitment: the leaf's
 //     extension item, a 136-byte account value in the store), nested
 //     checkpoint/revert, reads, mid-block roots, 1 in 5 blocks aborted)
 //     checked against a model; after every block also trie_db's root from
@@ -209,7 +209,7 @@ fn sc_mtouch(m: u64) -> u64 {
     return 0;
 }
 
-// Model of state_destroy / an EIP-161 delete: the account and its slots.
+// Model of bk_state_destroy / an EIP-161 delete: the account and its slots.
 fn sc_mdestroy(m: u64) -> u64 {
     let i = 0;
     while i < SC_MREC fuel SC_MREC {
@@ -283,7 +283,7 @@ fn sc_check(m: u64) -> u64 {
     let a = 0;
     while a < SC_NA fuel SC_NA {
         let r = m + SC_MREC * a;
-        state_account(sc_addr + 32 * a, bal, ch);
+        bk_state_account(sc_addr + 32 * a, bal, ch);
         let ok = 1;
         if load64(r) == 1 {
             if if_nonce != load64(r + 8) || st_eq(bal, r + 16, 32) == 0 || st_eq(ch, r + 48, 32) == 0 {
@@ -292,7 +292,7 @@ fn sc_check(m: u64) -> u64 {
         } else if if_nonce != 0 || st_is_zero32(bal) == 0 || st_eq(ch, st_kempty, 32) == 0 {
             ok = 0;
         }
-        if state_config_commitment(sc_addr + 32 * a, v) != IF_OK || st_eq(v, r + SC_MCC, 32) == 0 {
+        if bk_state_config_commitment(sc_addr + 32 * a, v) != IF_OK || st_eq(v, r + SC_MCC, 32) == 0 {
             ok = 0;
         }
         if ok == 0 {
@@ -300,7 +300,7 @@ fn sc_check(m: u64) -> u64 {
         }
         let s = 0;
         while s < SC_NS fuel SC_NS {
-            state_sload(sc_addr + 32 * a, sc_slot + 32 * s, v);
+            bk_state_sload(sc_addr + 32 * a, sc_slot + 32 * s, v);
             if st_eq(v, r + 80 + 32 * s, 32) == 0 {
                 sc_violation(20, a * 100 + s);
             }
@@ -311,7 +311,7 @@ fn sc_check(m: u64) -> u64 {
     let c = 0;
     while c < SC_NC fuel SC_NC {
         if load64(m + SC_NA * SC_MREC + 8 * c) == 1 && sc_codel[c] > 0 {
-            if state_code(sc_codeh + 32 * c) != IF_OK || if_code_len != sc_codel[c] {
+            if bk_state_code(sc_codeh + 32 * c) != IF_OK || if_code_len != sc_codel[c] {
                 sc_violation(21, c);
             } else {
                 let i = 0;
@@ -381,7 +381,7 @@ fn sc_op(kind: u64) -> u64 {
             st_cp32(o + 64, st_kempty);
         }
         store64(o + 24, n);
-        state_set_account(addr, n, o + 32, o + 64);
+        bk_state_set_account(addr, n, o + 32, o + 64);
     } else if kind == 2 {
         let s = sc_below(SC_NS);
         store64(o + 16, s);
@@ -389,9 +389,9 @@ fn sc_op(kind: u64) -> u64 {
         if sc_below(4) == 0 {
             st_zero32(o + 32);
         }
-        state_sstore(addr, sc_slot + 32 * s, o + 32);
+        bk_state_sstore(addr, sc_slot + 32 * s, o + 32);
     } else if kind == 4 {
-        state_destroy(addr);
+        bk_state_destroy(addr);
         sc_n_destroys = sc_n_destroys + 1;
     } else if kind == 5 {
         if sc_below(4) == 0 {
@@ -399,12 +399,12 @@ fn sc_op(kind: u64) -> u64 {
         } else {
             sc_rand(o + 32, 32);
         }
-        state_set_config_commitment(addr, o + 32);
+        bk_state_set_config_commitment(addr, o + 32);
     } else {
         let c = sc_below(SC_NC);
         store64(o + 16, c);
         sc_cpend[c] = 1;
-        state_set_code(addr, sc_code + SC_CMAX * c, sc_codel[c]);
+        bk_state_set_code(addr, sc_code + SC_CMAX * c, sc_codel[c]);
     }
     sc_apply(sc_mw, o);
     sc_on = sc_on + 1;
@@ -415,7 +415,7 @@ fn sc_op(kind: u64) -> u64 {
 fn sc_block(maxops: u64, check: u64) -> u64 {
     let prev = sc_t + 704;
     state_root(prev);
-    if state_begin_block(sc_num + 1, prev) != IF_OK {
+    if st_begin_one(sc_num + 1, prev) != IF_OK {
         sc_violation(18, sc_num + 1);
     }
     sc_on = 0;
@@ -459,7 +459,7 @@ fn sc_block(maxops: u64, check: u64) -> u64 {
     }
     sc_n_blocks = sc_n_blocks + 1;
     if sc_below(5) == 0 {
-        state_abort();
+        bk_state_abort();
         sc_copy(sc_mw, sc_mc, SC_MSZ);
         sc_n_aborts = sc_n_aborts + 1;
         if check == 1 {
@@ -475,7 +475,7 @@ fn sc_block(maxops: u64, check: u64) -> u64 {
         }
         c = c + 1;
     }
-    state_commit();
+    st_commit_one();
     sc_n_commits = sc_n_commits + 1;
     return 1;
 }
@@ -735,7 +735,7 @@ fn sc_genesis() -> u64 {
     if rc != 0 {
         sc_violation(17, rc);
     }
-    state_begin_block(0, 0);
+    st_begin_one(0, 0);
     let accts = 0;
     let slots = 0;
     let want = sc_t + 960;
@@ -764,9 +764,9 @@ fn sc_genesis() -> u64 {
             sc_word32(ab + 64);
             mv_tok();
             let cl = mv_unhex(mv_kb);
-            state_set_account(ab, nonce, ab + 64, st_kempty);
+            bk_state_set_account(ab, nonce, ab + 64, st_kempty);
             if cl > 0 {
-                state_set_code(ab, mv_kb, cl);
+                bk_state_set_code(ab, mv_kb, cl);
             }
             accts = accts + 1;
         } else if c == 'K' {
@@ -774,7 +774,7 @@ fn sc_genesis() -> u64 {
             sc_word32(ab + 128);
             mv_tok();
             sc_word32(ab + 160);
-            state_sstore(ab, ab + 128, ab + 160);
+            bk_state_sstore(ab, ab + 128, ab + 160);
             slots = slots + 1;
         } else if c == 'R' {
             mv_tok();
@@ -793,7 +793,7 @@ fn sc_genesis() -> u64 {
     }
     sc_groot(want, 0);
     let t0 = sc_now_us();
-    state_commit();
+    st_commit_one();
     let t1 = sc_now_us();
     // power cycle (nothing pending after an acknowledged commit) + reopen
     sd_crash();
@@ -811,17 +811,17 @@ fn sc_genesis() -> u64 {
     let oc = stkv_open_codes;
     // genesis code must read back
     // a block on top, reopen: the root must follow
-    state_begin_block(1, want);
+    st_begin_one(1, want);
     store64(ab + 200, 0);
     st_zero32(ab + 200);
     store8(ab + 200 + 19, 0x42);
     st_zero32(ab + 240);
     store8(ab + 240 + 31, 7);
-    state_set_account(ab + 200, 1, ab + 240, st_kempty);
-    state_sstore(ab, ab + 128, ab + 240);
+    bk_state_set_account(ab + 200, 1, ab + 240, st_kempty);
+    bk_state_sstore(ab, ab + 128, ab + 240);
     let r1 = sc_t + 1100;
     state_root(r1);
-    state_commit();
+    st_commit_one();
     sd_crash();
     rc = state_open();
     if rc != 0 {
@@ -874,46 +874,46 @@ fn sc_perf() -> u64 {
     let val = sc_t + 96;
     let bal = sc_t + 128;
     let out = sc_t + 160;
-    state_begin_block(0, 0);
+    st_begin_one(0, 0);
     let i = 0;
     while i < nacc fuel 1099511627776 {
         sc_rand(addrs + 32 * i, 20);
         sc_val(bal);
-        state_set_account(addrs + 32 * i, i, bal, st_kempty);
+        bk_state_set_account(addrs + 32 * i, i, bal, st_kempty);
         let s = 0;
         while s < 4 fuel 4 {
             st_zero32(slot);
             store8(slot + 31, s);
             sc_rand(val, 32);
-            state_sstore(addrs + 32 * i, slot, val);
+            bk_state_sstore(addrs + 32 * i, slot, val);
             s = s + 1;
         }
         i = i + 1;
     }
     state_root(out);
-    state_commit();
+    st_commit_one();
     let t0 = sc_now_us();
     let ct = 0;
     let b = 0;
     while b < blocks fuel 1099511627776 {
-        state_begin_block(b + 1, 0);
+        st_begin_one(b + 1, 0);
         let k = 0;
         while k < dirty fuel 1099511627776 {
             let a = addrs + 32 * sc_below(nacc);
             if sc_below(4) == 0 {
                 sc_val(bal);
-                state_set_account(a, k, bal, st_kempty);
+                bk_state_set_account(a, k, bal, st_kempty);
             } else {
                 st_zero32(slot);
                 store8(slot + 31, sc_below(8));
                 sc_val(val);
-                state_sstore(a, slot, val);
+                bk_state_sstore(a, slot, val);
             }
             k = k + 1;
         }
         state_root(out);
         let c0 = sc_now_us();
-        state_commit();
+        st_commit_one();
         ct = ct + (sc_now_us() - c0);
         b = b + 1;
     }
