@@ -51,6 +51,28 @@ var mm_hw: u64;        // the highest pool address ever allocated (zero above)
 // gaps between its workers' regions: mm_gap counts them, and the
 // compaction trigger (state_root) counts only the bytes in use.
 const MM_MAP = 17179869184;
+var mm_mapv: u64;      // the mapping's size (0: MM_MAP; mm_set_pool)
+// The pool's mapping (twice its size), MM_MAP unless mm_set_pool changed it.
+@total fn mm_map() -> u64 {
+    if mm_mapv == 0 {
+        return MM_MAP;
+    }
+    return mm_mapv;
+}
+// The pool size in bytes (MM_POOL unless mm_set_pool changed it).
+@total fn mm_pool_size() -> u64 {
+    return mm_map() / 2;
+}
+// Startup, before mm_init: a pool of bytes (at least MM_POOL; the mapping
+// is twice that, MAP_NORESERVE, so only touched pages cost memory), for
+// states larger than mainnet's (a state-bloat dump, node/state_full.tl).
+@total fn mm_set_pool(bytes: u64) -> u64 {
+    if mm_pool != 0 || bytes <= MM_POOL || bytes > 1099511627776 {
+        return 0;
+    }
+    mm_mapv = (bytes + 1073741823) / 1073741824 * 2147483648;
+    return 0;
+}
 var mm_lim: u64;       // allocations stop here (a worker: its region's end)
 var mm_gap: u64;       // unused bytes below mm_pp (a parallel build's gaps)
 var mm_fix_at: u64;    // mm_init maps the pool here when it can (0: anywhere)
@@ -82,18 +104,18 @@ fn mm_alloc(n: u64) -> u64 {
         if mm_fix_at != 0 {
             fl = 0x104022;
         }
-        mm_pool = syscall6(9, mm_fix_at, MM_MAP, 3, fl, wsub(0, 1), 0);
+        mm_pool = syscall6(9, mm_fix_at, mm_map(), 3, fl, wsub(0, 1), 0);
         if slt(mm_pool, 0) == 1 && mm_fix_at != 0 {
-            mm_pool = syscall6(9, 0, MM_MAP, 3, 0x4022, wsub(0, 1), 0);
+            mm_pool = syscall6(9, 0, mm_map(), 3, 0x4022, wsub(0, 1), 0);
         }
         if slt(mm_pool, 0) == 1 {
             exit(80);
         }
         // huge pages where the kernel has them (MADV_HUGEPAGE)
-        syscall6(28, mm_pool, MM_MAP, 14, 0, 0, 0);
+        syscall6(28, mm_pool, mm_map(), 14, 0, 0, 0);
         mm_pf_build();
     }
-    mm_lim = mm_pool + MM_MAP;
+    mm_lim = mm_pool + mm_map();
     mm_gap = 0;
     mm_pp = mm_pool;
     mm_root_node = 0;
@@ -107,7 +129,7 @@ fn mm_reset() -> u64 {
     if mm_pool == 0 {
         exit(81);
     }
-    mm_lim = mm_pool + MM_MAP;
+    mm_lim = mm_pool + mm_map();
     mm_gap = 0;
     mm_pp = mm_pool;
     mm_root_node = 0;
@@ -801,9 +823,9 @@ fn mm_fork_skip(on: u64) -> u64 {
         return 0;
     }
     if on == 1 {
-        syscall6(28, mm_pool, MM_MAP, 10, 0, 0, 0);
+        syscall6(28, mm_pool, mm_map(), 10, 0, 0, 0);
     } else {
-        syscall6(28, mm_pool, MM_MAP, 11, 0, 0, 0);
+        syscall6(28, mm_pool, mm_map(), 11, 0, 0, 0);
     }
     return 0;
 }
@@ -831,7 +853,7 @@ var mm_popd: u64;      // pool pages below this one are populated
 // at a time (mm_cow_pop) instead of faulted one by one. The roots are the
 // same: a copy has the same words, and the old node is no longer reached.
 fn mm_cow_mark() -> u64 {
-    if mm_pool == 0 || mm_lim != mm_pool + MM_MAP {
+    if mm_pool == 0 || mm_lim != mm_pool + mm_map() {
         return 0;
     }
     let lim = mm_pp;
@@ -897,7 +919,7 @@ fn mm_cow_pop() -> u64 {
     return 0;
 }
 fn mm_prefault(n: u64) -> u64 {
-    if mm_pool == 0 || mm_lim != mm_pool + MM_MAP {
+    if mm_pool == 0 || mm_lim != mm_pool + mm_map() {
         return 0;
     }
     let want = mm_hw + n;

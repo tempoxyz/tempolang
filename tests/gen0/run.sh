@@ -6,7 +6,8 @@
 # (drive_cond.tl), acct.tl's account cell (drive_acct.tl), fresh_let.tl's
 # fresh lets (drive_fresh_let.tl), pad_whole.tl's whole and kept pads
 # (drive_pad_whole.tl), tscalar.tl's transient scalars beside packed cells
-# (drive_tscalar.tl); gen0 rejects each bad_*.tl.
+# (drive_tscalar.tl), checked.tl's checked narrow reads
+# (drive_checked.tl); gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
 # built pre-change gen0 executable; compare all original fixtures byte-for-byte.
 set -eu
@@ -23,7 +24,7 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
-  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ]; then
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ]; then
     if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
     fi
@@ -46,6 +47,7 @@ run rb tlb drive_rb "a rollback op: a revert after writes, each write metered"
 run fresh_let tlf drive_fresh_let "a fresh let loads its packed word again, other kept words stay"
 run pad_whole tlh drive_pad_whole "a whole pad cleared by its word's writes from T4, kept before; a kept pad stays"
 run tscalar tlt drive_tscalar "transient scalars beside packed cells: one tload each, a tstore when written"
+run checked tlk drive_checked "checked narrow reads: Panic(0x11) above the width, metered and unmetered; packed unchecked"
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1

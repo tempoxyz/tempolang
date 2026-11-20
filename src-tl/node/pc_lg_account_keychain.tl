@@ -1961,9 +1961,6 @@ fn tlg_account_keychain_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     } else {
         hd_sload(np_a_kc, sl, sl + 32);
     }
-    if s == tlg_account_keychain_S_is_scoped {
-        return w_from_be(d, sl, 63, 1);
-    }
     return w_from_be(d, sl, 32, 32);
 }
 
@@ -2046,13 +2043,6 @@ fn tlg_account_keychain_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
         return tlg_account_keychain_pdone();
     }
     let sl = tlg_account_keychain_slot(s, k0, k1);
-    if s == tlg_account_keychain_S_is_scoped && tlg_account_keychain_m != 0 && tlg_account_keychain_err == NP_OK {
-        let r = np_group_load(np_a_kc, sl);
-        if r != NP_OK {
-            tlg_account_keychain_err = r;
-            return 0;
-        }
-    }
     w_to_be(sl, 32, v);
     if tlg_account_keychain_m != 0 {
         if tlg_account_keychain_err != NP_OK {
