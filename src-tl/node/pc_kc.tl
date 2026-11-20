@@ -336,25 +336,12 @@ fn kc_wit_check(acct20: u64, wit32: u64) -> u64 {
 // Value words before T11 decode laxly (dispatch.rs: alloy without
 // validation): an address keeps its low 20 bytes, a uint64 its low 8, a
 // uint8 its low byte, a bytes4 its first 4, a bool is any nonzero word.
-// From T11 strict decoding rejects a dirty word (empty revert). Offsets
-// and lengths are checked at every fork (as_offset).
-@total fn kc_strict() -> u64 {
-    return gas_tempo >= Fork.T11;
-}
-
+// From T11 strict decoding rejects a dirty word (empty revert): np_abi_ok
+// has done that for the whole call before these run. Offsets and lengths
+// are checked here at every fork (as_offset).
 // A bool word: 1 when any byte is nonzero.
 @total @span(p, 32) fn kc_boolw(p: u64) -> u64 {
     return hd_iszero(p, 32) == 0;
-}
-
-// 1 when the bool word at p decodes (any word before T11, 0 or 1 from T11).
-@total @span(p, 32) fn kc_bool_ok(p: u64) -> u64 {
-    return kc_strict() == 0 || (hd_iszero(p, 31) && load8(p + 31) <= 1);
-}
-
-// 1 when the word at p decodes as a value of its low n bytes.
-fn kc_val_ok(p: u64, n: u64) -> u64 {
-    return kc_strict() == 0 || hd_iszero(p, 32 - n);
 }
 
 // The u64 of word p, or ~0 when its upper 24 bytes are not zero.
@@ -392,20 +379,9 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
         return 0;
     }
     let c = base + off;
-    if kc_val_ok(c, 8) == 0 || kc_bool_ok(c + 32) == 0 || kc_bool_ok(c + 96) == 0 {
-        return 0;
-    }
     let lim = kc_arr(c, end, c + 64, 3);
     if lim == 0 {
         return 0;
-    }
-    let i = 0;
-    while i < kc_len fuel KC_FUEL {
-        let e = lim + 32 + 96 * i;
-        if kc_val_ok(e, 20) == 0 || kc_val_ok(e + 64, 8) == 0 {
-            return 0;
-        }
-        i = i + 1;
     }
     kc_ka_limits = lim;
     kc_ka_lw = 3;
@@ -857,7 +833,7 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         } else if sel == 0xe3c154d2 {
             nh = 4;
         }
-        if np_need(n, nh) == 0 || np_arg_addr_ok(inp, 0) == 0 || kc_val_ok(np_arg(inp, 1), 1) == 0 {
+        if np_need(n, nh) == 0 {
             return np_rev_empty();
         }
         // before T11 the low byte; above 3 it is __Invalid, which reverts
@@ -871,20 +847,10 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         let is_admin = 0;
         if sel == 0x54063a55 {
             expiry = np_be(np_arg(inp, 2) + 24, 8);
-            if kc_val_ok(np_arg(inp, 2), 8) == 0 || kc_bool_ok(np_arg(inp, 3)) == 0 {
-                return np_rev_empty();
-            }
             enforce = kc_boolw(np_arg(inp, 3));
             let lim = kc_arr(a, end, np_arg(inp, 4), 2);
             if lim == 0 {
                 return np_rev_empty();
-            }
-            let i = 0;
-            while i < kc_len fuel KC_FUEL {
-                if kc_val_ok(lim + 32 + 64 * i, 20) == 0 {
-                    return np_rev_empty();
-                }
-                i = i + 1;
             }
             kc_ka_limits = lim;
             if gas_tempo >= Fork.T3 {
@@ -920,7 +886,7 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0xcbbb4480 {
         // updateSpendingLimit(address keyId, address token, uint256 newLimit)
-        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -942,7 +908,7 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0xbc298553 || sel == 0x9009a18d || sel == 0x0163e7ec {
         // getKey / isAdminKey / getAllowedCalls (address account, address keyId)
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         if sel == 0xbc298553 {
@@ -959,7 +925,7 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x63b4290d || sel == 0xa7f72cab {
         // getRemainingLimit / getRemainingLimitWithPeriod (account, keyId, token)
-        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || np_arg_addr_ok(inp, 2) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
         if sel == 0x63b4290d && gas_tempo < Fork.T2 {
@@ -985,7 +951,7 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x8e6c7e11 {
         // isKeyAuthorizationWitnessBurned(address account, bytes32 witness)
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let ws = kc_w(11);
@@ -999,7 +965,7 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0xf5456703 {
         // setAllowedCalls(address keyId, CallScope[] scopes)
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let l = kc_arr(a, end, np_arg(inp, 1), 0);
@@ -1013,7 +979,7 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         return kc_set_allowed(caller20, np_arg_addr(inp, 0), l, end);
     }
     // removeAllowedCalls(address keyId, address target)
-    if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+    if np_need(n, 2) == 0 {
         return np_rev_empty();
     }
     r = np_mut();
@@ -1060,7 +1026,7 @@ fn kc_scopes_ok(l: u64, end: u64) -> u64 {
     let i = 0;
     while i < n fuel KC_FUEL {
         let sc = kc_elem(l, end, i, 2);
-        if sc == 0 || kc_val_ok(sc, 20) == 0 {
+        if sc == 0 {
             return 0;
         }
         let rules = kc_arr(sc, end, sc + 32, 0);
@@ -1071,20 +1037,12 @@ fn kc_scopes_ok(l: u64, end: u64) -> u64 {
         let j = 0;
         while j < nr fuel KC_FUEL {
             let ru = kc_elem(rules, end, j, 2);
-            if ru == 0 || (kc_strict() && hd_iszero(ru + 4, 28) == 0) {
+            if ru == 0 {
                 return 0;
             }
             let rc = kc_arr(ru, end, ru + 32, 1);
             if rc == 0 {
                 return 0;
-            }
-            let nrc = kc_len;
-            let k = 0;
-            while k < nrc && kc_strict() fuel KC_FUEL {
-                if hd_iszero(rc + 32 + 32 * k, 12) == 0 {
-                    return 0;
-                }
-                k = k + 1;
             }
             j = j + 1;
         }

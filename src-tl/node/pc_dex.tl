@@ -3021,54 +3021,26 @@ fn dx_withdraw(user20: u64, tok20: u64, amt: u64) -> u64 {
 
 // ---- dispatch ---------------------------------------------------------------------
 
-// uint128 argument i into w; 0 when the word is not a valid uint128.
+// Argument decoders: the word's low bytes, as alloy decodes before T11;
+// from T11 np_abi_ok has already refused a word they would drop bytes of.
+// Each returns 1.
+
+// uint128 argument i into w.
 @total fn dx_arg_u128(w: u64, inp: u64, i: u64) -> u64 {
-    let p = np_arg(inp, i);
-    if gas_tempo < Fork.T11 {
-        w_from_be(w, p, 16, 16);               // lax decoding: the low 16 bytes
-        return 1;
-    }
-    if hd_iszero(p, 16) == 0 {
-        return 0;
-    }
-    w_from_be(w, p, 0, 32);
+    w_from_be(w, np_arg(inp, i), 16, 16);
     return 1;
 }
 
-// int16 argument i as a biased tick into dx_u; 0 when not sign-extended.
+// int16 argument i as a biased tick into dx_u.
 @total fn dx_arg_i16(inp: u64, i: u64) -> u64 {
     let p = np_arg(inp, i);
-    let hi = load8(p + 30);
-    if gas_tempo < Fork.T11 {
-        dx_u = ((hi << 8) | load8(p + 31)) ^ 0x8000;   // lax: the low 2 bytes
-        return 1;
-    }
-    let fill = 0;
-    if hi >= 128 {
-        fill = 255;
-    }
-    let k = 0;
-    while k < 30 fuel 30 {
-        if load8(p + k) != fill {
-            return 0;
-        }
-        k = k + 1;
-    }
-    dx_u = ((hi << 8) | load8(p + 31)) ^ 0x8000;
+    dx_u = ((load8(p + 30) << 8) | load8(p + 31)) ^ 0x8000;
     return 1;
 }
 
+// bool argument i into dx_has: any nonzero word is true.
 @total fn dx_arg_bool(inp: u64, i: u64) -> u64 {
-    let p = np_arg(inp, i);
-    if gas_tempo < Fork.T11 {
-        dx_has = hd_iszero(p, 32) == 0;          // lax: any nonzero word is true
-        return 1;
-    }
-    if hd_iszero(p, 31) == 0 || load8(p + 31) > 1 {
-        dx_has = 2;
-        return 0;
-    }
-    dx_has = load8(p + 31);
+    dx_has = hd_iszero(np_arg(inp, i), 32) == 0;
     return 1;
 }
 
@@ -3114,9 +3086,11 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0xf8856c0f || sel == 0xf0122b75 {
         // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, amount, limit)
         dx_ncalls[0] = wadd(dx_ncalls[0], 1);
-        if np_need(n, 4) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || dx_arg_u128(a0, inp, 2) == 0 || dx_arg_u128(a1, inp, 3) == 0 {
+        if np_need(n, 4) == 0 {
             return np_rev_empty();
         }
+        dx_arg_u128(a0, inp, 2);
+        dx_arg_u128(a1, inp, 3);
         r = dx_preserve();
         if r != NP_OK {
             return r;
@@ -3129,28 +3103,27 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0xe7c98f1a || sel == 0x1576fa0e {
         // quoteSwapExactAmountIn / Out(tokenIn, tokenOut, amount)
         dx_ncalls[1] = wadd(dx_ncalls[1], 1);
-        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || dx_arg_u128(a0, inp, 2) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
+        dx_arg_u128(a0, inp, 2);
         return dx_quote(np_arg_addr(inp, 0), np_arg_addr(inp, 1), a0, sel == 0xe7c98f1a);
     }
     if sel == 0x63813125 || sel == 0x922828f1 {
         // place(token, amount, isBid, tick) / placeFlip(..., flipTick)
         dx_ncalls[2] = wadd(dx_ncalls[2], 1);
         let fl = sel == 0x922828f1;
-        if np_need(n, 4 + fl) == 0 || np_arg_addr_ok(inp, 0) == 0 || dx_arg_u128(a0, inp, 1) == 0 || dx_arg_bool(inp, 2) == 0 {
+        if np_need(n, 4 + fl) == 0 {
             return np_rev_empty();
         }
+        dx_arg_u128(a0, inp, 1);
+        dx_arg_bool(inp, 2);
         let is_bid = dx_has;
-        if dx_arg_i16(inp, 3) == 0 {
-            return np_rev_empty();
-        }
+        dx_arg_i16(inp, 3);
         let tb = dx_u;
         let ftb = 32768;
         if fl {
-            if dx_arg_i16(inp, 4) == 0 {
-                return np_rev_empty();
-            }
+            dx_arg_i16(inp, 4);
             ftb = dx_u;
         }
         r = dx_preserve();
@@ -3167,9 +3140,10 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0x81649d06 {
         // cancel(orderId)
         dx_ncalls[3] = wadd(dx_ncalls[3], 1);
-        if np_need(n, 1) == 0 || dx_arg_u128(a0, inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
+        dx_arg_u128(a0, inp, 0);
         r = dx_preserve();
         if r != NP_OK {
             return r;
@@ -3182,9 +3156,10 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0x08fab167 {
         // withdraw(token, amount)
         dx_ncalls[4] = wadd(dx_ncalls[4], 1);
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || dx_arg_u128(a0, inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
+        dx_arg_u128(a0, inp, 1);
         r = dx_preserve();
         if r != NP_OK {
             return r;
@@ -3194,7 +3169,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0x9ccb0744 {
         // createPair(base)
         dx_ncalls[5] = wadd(dx_ncalls[5], 1);
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         r = dx_preserve();
@@ -3209,7 +3184,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xf7888aec {
         // balanceOf(user, token)
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         r = dx_bal_read(a0, np_arg_addr(inp, 0), np_arg_addr(inp, 1));
@@ -3228,7 +3203,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xcd27ca82 {
         // pairKey(tokenA, tokenB)
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let k = dx_alloc(32);
@@ -3462,17 +3437,9 @@ fn dx_cancel_stale(id: u64) -> u64 {
     return NP_OK;
 }
 
-// uint32 argument into dx_u; 0 when invalid.
+// uint32 argument into dx_u.
 @total fn dx_arg_u32(inp: u64, i: u64) -> u64 {
-    let p = np_arg(inp, i);
-    if gas_tempo < Fork.T11 {
-        dx_u = np_be(p + 28, 4);                 // lax: the low 4 bytes
-        return 1;
-    }
-    if hd_iszero(p, 28) == 0 {
-        return 0;
-    }
-    dx_u = np_be(p + 28, 4);
+    dx_u = np_be(np_arg(inp, i) + 28, 4);
     return 1;
 }
 
@@ -3502,9 +3469,10 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x269a311d {
         // tickToPrice(int16)
-        if np_need(n, 1) == 0 || dx_arg_i16(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
+        dx_arg_i16(inp, 0);
         let tb = dx_u & 0xffff;              // dx_arg_i16: a biased 16-bit tick
         if gas_tempo >= Fork.T2 {
             // tick % 10 != 0 (sign-independent)
@@ -3525,9 +3493,10 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x87b4e352 {
         // priceToTick(uint32)
-        if np_need(n, 1) == 0 || dx_arg_u32(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
+        dx_arg_u32(inp, 0);
         let price = dx_u & 0xffffffff;       // dx_arg_u32: 4 bytes
         if price < 98000 || price > 102000 {
             // (price as i32 - 100000) as i16
@@ -3542,13 +3511,12 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x949bc662 {
         // getTickLevel(base, tick, isBid)
-        if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || dx_arg_i16(inp, 1) == 0 {
+        if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
+        dx_arg_i16(inp, 1);
         let tb3 = dx_u;
-        if dx_arg_bool(inp, 2) == 0 {
-            return np_rev_empty();
-        }
+        dx_arg_bool(inp, 2);
         return dx_view_level(np_arg_addr(inp, 0), tb3, dx_has);
     }
     if sel == 0x0c0dee70 {
@@ -3560,9 +3528,10 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x117d4128 || sel == 0x928b0e7f {
         // getOrder(orderId) / cancelStaleOrder(orderId)
-        if np_need(n, 1) == 0 || dx_arg_u128(a0, inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
+        dx_arg_u128(a0, inp, 0);
         let r = 0;
         if sel == 0x928b0e7f {
             r = dx_preserve();
@@ -3583,7 +3552,7 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         if gas_tempo < Fork.T7 {
             return dx_unknown(sel);
         }
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let v = dx_alloc(32);
@@ -3615,9 +3584,10 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             np_out_len = 64;
             return NP_OK;
         }
-        if np_need(n, 1) == 0 || dx_arg_u32(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
+        dx_arg_u32(inp, 0);
         let index = dx_u;
         if sel == 0x3c047a7a {
             let k = dx_alloc(32);

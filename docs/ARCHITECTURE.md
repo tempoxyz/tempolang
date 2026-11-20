@@ -947,7 +947,9 @@ paths and consumed exactly once. Errors 120 (a malformed session) to 127:
 121 a token made outside its transitions, 122 an undeclared operation,
 123 a token used after it was consumed, 124 one dropped, 125 one consumed
 on some paths only, 126 a use that consumes what it was lent, 127 a step
-taken before the previous step's result was checked non-zero. tests/session
+taken before the previous step's result was checked non-zero (a
+start whose one return gives a non-zero literal cannot fail, so its token
+needs no check). tests/session
 holds each rule's reject_X and the ok_X shapes (run from
 src-tl/tests/units.run). `tlc check0` ends with "sessions: ..." when the
 program declares one.
@@ -8835,11 +8837,16 @@ compound policy naming the next id. Equivalent: `<=` on lines 98, 113 and
 tip403_registry-T15-2's pre-T2 record (ENV legacy, type 255) catches
 lines 175 and 190 dropped or naming the next error.
 
-**validator_config** (caught 111/113): unreachable: line 86's require naming
-ValidatorNotFound (validator_count at 2^64 - 1: the shim resets genesis at
-10 validators). Equivalent: line 92 dropped, since v_active at index
-validator_count is never written before an add (every write is below the
-count), so it already reads false.
+**validator_config** (caught 126/144): unreachable: line 101's require
+naming ValidatorNotFound (validator_count at 2^64 - 1: the shim resets
+genesis at 10 validators) and line 189's (pre_t1 is false at T15).
+Equivalent: the sixteen dropped writes that store a field's own value, as
+the reference writes a record whole: change_validator_status's and
+_by_index's write-backs of the five unchanged fields (lines 174, 180-183,
+192, 198-201), update_validator's index and address on a self-update (163,
+164) and every v_active = false onto a slot already false (104, 145, 153:
+a free address's record and an inactive one). The cells cannot tell them
+apart; a twin bound to the slots writes them as the reference does.
 
 **validator_config_v2** (caught 552/588): four former survivors (lines 330
 and 412 dropped or naming the next error) fall to validator_config_v2-T15-1,
@@ -8964,6 +8971,37 @@ metadata, closed-loop and sequencer-set verdicts are the reference's own
 ENV next_zone_id (the u32 counter's end); the counter only moves up within a
 genesis, since a zone id created twice answers AlreadyInitialized from portal
 storage the program leaves out. Not modelled: the portal's storage and code.
+
+**validator_config** (examples/precompiles/validator_config.tl against
+ValidatorConfig V1; validator_config.rs, gen_validator_config.tl). The
+program's states are the reference's stored fields, in the order the node's
+twin (src-tl/node/pc_vc.tl) lays them out: owner (slot 0); the Vec
+validators_array as validator_count (its length, slot 1) and
+validators_array (element i at keccak(1) + i); the Mapping<Address,
+Validator> at slot 2 as one state per record field, keyed by the mapping key:
+v_pubkey (b + 0), v_active, v_index and v_address (the packed b + 1: byte
+31, bytes 23..30, bytes 3..22) and v_inbound, v_outbound (the strings at
+b + 2 and b + 3, as ids); next_dkg_ceremony (slot 3). Every op mirrors the
+reference function's checks in order and writes the record whole, as
+Mapping::write does: change_validator_status (and _by_index, which has no
+existence check and is UnknownFunctionSelector before T1, the extern pre_t1)
+rewrite all six fields, and update_validator's rotation points
+validators_array[index] at the new address and deletes the old record (six
+zero writes) before the address checks, so a refused address rolls both
+back. The shim reads every cell from raw storage at those slots and checks
+each record against the validators(a) getter, so a slot the program and the
+reference disagree on fails the session. A string's id is keccak256 of its
+bytes (the empty string, what a deleted slot holds, is 0); ip_port_invalid
+is the reference's verdict on a scratch genesis, one per string for both
+sides (NotHostPort inbound, NotIpPort outbound). ENV genesis resets at ten
+validators. Below the program, so left to a twin's codec: the strings'
+bytes and long-form data slots (keccak(b + 2) + i, and T5's zeroing of a
+longer old tail), bytes 0..2 of b + 1 (zero here; the twin keeps them before
+T4), the T11 calldata checks (UTF-8, uint64 and bool words) and the pre-T2
+error-message formatting. What gen0 needs to bind it: a Vec state (length
+slot plus keccak-indexed elements), record fields of one mapping as states
+sharing a base slot (packed sub-word fields at a byte offset and width), and
+string fields as ids over a codec the twin hand-writes.
 
 **validator_config_v2** (examples/precompiles/validator_config_v2.tl
 against ValidatorConfigV2, with ValidatorConfig V1 in the same storage as

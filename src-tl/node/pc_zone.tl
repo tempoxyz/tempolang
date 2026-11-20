@@ -51,7 +51,7 @@ fn np_zone_factory2(caller20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_ZF, inp, n) == 0 {
         return np_rev_empty();
     }
-    if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+    if np_need(n, 1) == 0 {
         return np_rev_empty();
     }
     r = np_mut();
@@ -234,13 +234,6 @@ fn zc_list(tb: u64, ow: u64, ce: u64) -> u64 {
     let l = np_be(lp + 24, 8);
     if l > (ce - lp) / 32 || lp + 32 + 32 * l > ce {
         return 0;
-    }
-    let i = 0;
-    while i < l fuel ZF_FUEL {
-        if gas_tempo >= Fork.T11 && hd_iszero(lp + 32 + 32 * i, 12) == 0 {
-            return 0;
-        }
-        i = i + 1;
     }
     zc_lp = lp + 32;
     zc_ln = l;

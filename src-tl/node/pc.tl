@@ -640,39 +640,14 @@ fn np_ret_addr(a20: u64) -> u64 {
     return inp + 4 + 32 * i;
 }
 
-// 1 when argument i is a valid address word (upper 12 bytes zero).
-// An address argument's 12 high bytes must be zero only from T11, where
-// precompile ABI decoding turns strict (dispatch.rs
-// abi_decoder_config_for_spec); before it alloy keeps the low 20 bytes.
-// Mainnet block 10,751,624 approves spender 0xaa..aa padded with 0xaa.
-@total fn np_arg_addr_ok(inp: u64, i: u64) -> u64 {
-    if gas_tempo < Fork.T11 {
-        return 1;
-    }
-    return hd_iszero(np_arg(inp, i), 12);
-}
-
-// An ABI uintN word (nb = N / 8 bytes): from T11 strict decoding rejects a
-// dirty word; before, the low nb bytes decode.
-@total fn np_arg_uint_ok(inp: u64, i: u64, nb: u64) -> u64 {
-    if gas_tempo < Fork.T11 || nb >= 32 {
-        return 1;
-    }
-    return hd_iszero(np_arg(inp, i), 32 - nb);
-}
-
-// An ABI enum word (a uint8 below k): from T11 strict decoding rejects a
-// dirty word or a value k and above; before, the low byte decodes.
-@total fn np_arg_enum_ok(inp: u64, i: u64, k: u64) -> u64 {
-    if gas_tempo < Fork.T11 {
-        return 1;
-    }
-    if hd_iszero(np_arg(inp, i), 31) == 0 {
-        return 0;
-    }
-    return load8(np_arg(inp, i) + 31) < k;
-}
-
+// Argument words decode laxly here at every fork: an address is its low 20
+// bytes, a uintN its low N/8, a bool any nonzero word, as alloy does before
+// T11. From T11 strict decoding rejects a dirty word, and that check is
+// np_abi_ok's (pc_abi.tl), the one fork gate: every precompile entry and
+// every generated module runs it on the whole call, from the reference's
+// own signatures, before it reads an argument. An entry never checks a
+// word's high bytes itself, so it cannot check them at the wrong fork
+// (#88, #99, #100, #101, #102).
 @total fn np_arg_addr(inp: u64, i: u64) -> u64 {
     return wadd(np_arg(inp, i), 12);
 }

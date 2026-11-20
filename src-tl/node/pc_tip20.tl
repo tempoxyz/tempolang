@@ -1178,7 +1178,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     if op == 0 || op == 2 {
         // transfer(to, amount) / transferWithMemo(to, amount, memo)
         let na = 2 + (op == 2);
-        if np_need(n, na) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, na) == 0 {
             return np_rev_empty();
         }
         w_from_be(am, np_arg(inp, 1), 0, 32);
@@ -1195,7 +1195,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     if op == 1 || op == 3 {
         // transferFrom(from, to, amount) / transferFromWithMemo(from, to, amount, memo)
         let nb = 3 + (op == 3);
-        if np_need(n, nb) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, nb) == 0 {
             return np_rev_empty();
         }
         w_from_be(am, np_arg(inp, 2), 0, 32);
@@ -1210,7 +1210,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_t20_transfer(tok, np_arg_addr(inp, 0), caller20, np_arg_addr(inp, 1), am, memo2, 1);
     }
     if op == 4 {
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         w_from_be(am, np_arg(inp, 1), 0, 32);
@@ -1222,7 +1222,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if op == 5 || op == 6 {
         let nc = 2 + (op == 6);
-        if np_need(n, nc) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, nc) == 0 {
             return np_rev_empty();
         }
         w_from_be(am, np_arg(inp, 1), 0, 32);
@@ -1255,7 +1255,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     let k = np_tb(20);
     let v = np_tb(21);
     if op == 9 {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         np_bal_slot(k, np_arg_addr(inp, 0));
@@ -1266,7 +1266,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_ret32(v);
     }
     if op == 10 {
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         np_allow_slot(k, np_arg_addr(inp, 0), np_arg_addr(inp, 1));
@@ -1326,7 +1326,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_ret_addr(v + 12);
     }
     if op == 21 {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         hd_map(k, np_arg_addr(inp, 0), 20, T20_NONCES);
@@ -1337,7 +1337,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_ret32(v);
     }
     if op == 22 {
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         let k1 = np_tb(22);
@@ -1365,7 +1365,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if op == 28 {
         // changeTransferPolicyId(uint64): before T11 alloy keeps the low 8 bytes
-        if np_need(n, 1) == 0 || (gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 0), 24) == 0) {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let ms = np_mut();
@@ -1395,7 +1395,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if op == 32 || op == 38 {
         // burnBlocked(from, amount) / burnAt(from, amount)
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         w_from_be(am, np_arg(inp, 1), 0, 32);
@@ -1441,7 +1441,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if op == 41 {
         // setNextQuoteToken(address)
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let ms = np_mut();
@@ -1464,7 +1464,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     if op == 43 {
         // permit(owner, spender, value, deadline, uint8 v, r, s): before T11
         // v is the word's low byte
-        if np_need(n, 7) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 || (gas_tempo >= Fork.T11 && hd_iszero(np_arg(inp, 4), 31) == 0) {
+        if np_need(n, 7) == 0 {
             return np_rev_empty();
         }
         let ms = np_mut();
@@ -1494,7 +1494,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if op == 46 {
         // setRewardRecipient(address)
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         let ms = np_mut();
@@ -1510,7 +1510,7 @@ fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
         return np_t20_view_slot(tok, T20_GRPT);
     }
     if op == 50 || op == 51 {
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         if op == 50 {
@@ -1975,9 +1975,6 @@ fn np_t20_roles(tok: Tip20Addr, caller20: u64, op: u64, inp: u64, n: u64) -> u64
         na = 1;
     }
     if np_need(n, na) == 0 {
-        return np_rev_empty();
-    }
-    if (op == 24 || op == 25) && np_arg_addr_ok(inp, 1) == 0 {
         return np_rev_empty();
     }
     let r = np_mut();

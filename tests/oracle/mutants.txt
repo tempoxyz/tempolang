@@ -43,12 +43,15 @@ source|r-compound-next-id|examples/precompiles/tip403_registry.tl|tip403_registr
 source|n-no-key-check|examples/precompiles/nonce.tl|nonce-T15|    require nonce_key != 0 else InvalidNonceKey;|
 source|n-expiry-lt|examples/precompiles/nonce.tl|nonce-T15|    require valid_before - block_timestamp <= MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;|    require valid_before - block_timestamp < MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;
 source|n-no-seen-write|examples/precompiles/nonce.tl|nonce-T15|    expiring_nonce_seen[hash] = valid_before;|
-source|v-add-no-exists|examples/precompiles/validator_config.tl|validator_config-T15|    require registered[new_validator] == 0 else ValidatorAlreadyExists;|
+source|v-add-no-exists|examples/precompiles/validator_config.tl|validator_config-T15|    require v_pubkey[new_validator] == 0 else ValidatorAlreadyExists;|
 source|v-by-index-le|examples/precompiles/validator_config.tl|validator_config-T15|    require index < validator_count else ValidatorNotFound;|    require index <= validator_count else ValidatorNotFound;
-source|v-add-no-addrs-write|examples/precompiles/validator_config.tl|validator_config-T15|    v_addrs[validator_count] = addrs;|
+source|v-add-no-inbound-write|examples/precompiles/validator_config.tl|validator_config-T15|    v_inbound[new_validator] = inbound;|
+source|v-rotate-keeps-old-record|examples/precompiles/validator_config.tl|validator_config-T15|            v_pubkey[sender] = NO_WORD;|
+source|v-rotate-index-swapped|examples/precompiles/validator_config.tl|validator_config-T15|            v_index[new_validator] = idx;|            v_index[new_validator] = v_index[sender];
+source|v-add-index-off-by-one|examples/precompiles/validator_config.tl|validator_config-T15|    v_index[new_validator] = validator_count;|    v_index[new_validator] = validator_count + 1;
 native|v-add-jcc|examples/precompiles/validator_config.tl|validator_config-T15|add_validator|0
 native|v-change-owner-jcc|examples/precompiles/validator_config.tl|validator_config-T15|change_owner|0
-native|v-update-jcc|examples/precompiles/validator_config.tl|validator_config-T15|update_validator|1
+native|v-status-jcc|examples/precompiles/validator_config.tl|validator_config-T15|change_validator_status|1
 source|dex-ask-no-policy|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    require quote_ok[DEX][sender] else PolicyForbids;|
 source|dex-flip-tick-order|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    require flip_tick <= tick else InvalidFlipTick;|
 source|dex-no-seq-inc|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    order_seq += 1;|
@@ -182,7 +185,7 @@ live|r-set-admin-no-auth|examples/precompiles/tip403_registry.tl|-|    require p
 live|r-binding-no-set|examples/precompiles/tip403_registry.tl|-|        binding_is_set[token] = true;|
 live|n-no-key-check|examples/precompiles/nonce.tl|-|    require nonce_key != 0 else InvalidNonceKey;|
 live|n-expiry-lt|examples/precompiles/nonce.tl|-|    require valid_before - block_timestamp <= MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;|    require valid_before - block_timestamp < MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;
-live|v-add-no-exists|examples/precompiles/validator_config.tl|-|    require registered[new_validator] == 0 else ValidatorAlreadyExists;|
+live|v-add-no-exists|examples/precompiles/validator_config.tl|-|    require v_pubkey[new_validator] == 0 else ValidatorAlreadyExists;|
 live|v-by-index-le|examples/precompiles/validator_config.tl|-|    require index < validator_count else ValidatorNotFound;|    require index <= validator_count else ValidatorNotFound;
 live|dex-no-max-in|examples/precompiles/stablecoin_dex.tl|-|    require amount_in <= max_in else MaxInputExceeded;|
 live|kc-limit-no-max|examples/precompiles/account_keychain.tl|-|    limit_max[limit_key][token] = amount;|
