@@ -6,21 +6,21 @@
 //     adds can outrun the universe's indices), CELLS;
 //   - an op drawn by weight (add 8, update 6, status 4, status by index 4,
 //     change_owner 1, set_next_full_dkg_ceremony 2, initialize 1); senders
-//     mostly the owner or a live validator, new validators mostly free
-//     addresses, public keys 0 one time in ten, address pairs mostly the
-//     two valid ones, by-index indices a quarter of the time
-//     validator_count itself, active 0, 1 or 2; EXTERNS2, [WITNESS: idx of
-//     update_validator and change_validator_status, the reference's
-//     index_of], OP, CELLS.
-// UNIVERSE: the actors, then the zero address; bytes32 words 0, three
-// public keys, then the ids of validator_config.rs's PAIRS; u64 ids
-// 0..GV_CAP + 1 and 2^64 - 1.
+//     mostly the owner or a live validator (v_pubkey non-zero), new
+//     validators mostly free addresses, public keys 0 one time in ten,
+//     inbound and outbound strings drawn apart, mostly valid ones, by-index
+//     indices a quarter of the time validator_count itself, active 0, 1 or
+//     2; EXTERNS2, OP, CELLS.
+// UNIVERSE: the actors, then the zero address; bytes32 words 0 (the empty
+// string's id), three public keys, then the ids of validator_config.rs's
+// STRINGS (GV_VALID valid ones first); u64 ids 0..GV_CAP + 1 and 2^64 - 1.
 
 const GV_CAP = 10;
 const GV_NOPS = 7;
-const GV_MSG_LEN = 169;
+const GV_VALID = 5;
+const GV_MSG_LEN = 167;
 
-var gv_msgs: [u8; GV_MSG_LEN] = "add_validatorupdate_validatorchange_validator_statuschange_validator_status_by_indexchange_ownerset_next_full_dkg_ceremonyinitializeownervalidator_countregisteredgenesis";
+var gv_msgs: [u8; GV_MSG_LEN] = "add_validatorupdate_validatorchange_validator_statuschange_validator_status_by_indexchange_ownerset_next_full_dkg_ceremonyinitializeownervalidator_countv_pubkeygenesis";
 var gv_op: [u64; GV_NOPS];
 var gv_wt: [u64; GV_NOPS];
 var gv_st_owner: u64;
@@ -68,7 +68,7 @@ fn gen_validator_config_init() -> u64 {
     gv_st_owner = lv_need_state_w(rq_w);
     gv_name(rq_w, 137, 15);
     gv_st_count = lv_need_state_w(rq_w);
-    gv_name(rq_w, 152, 10);
+    gv_name(rq_w, 152, 8);
     gv_st_reg = lv_need_state_w(rq_w);
     gv_owner = arena_alloc(32);
     return 0;
@@ -153,13 +153,17 @@ fn gv_pk(w: u64) -> u64 {
     return 0;
 }
 
-// An address pair's id: mostly one of the two valid pairs.
-fn gv_pair(w: u64) -> u64 {
-    let n = lv_below(2);
+// A string's id: two times in three a valid one, else any (the empty
+// string, word 0, or one of STRINGS).
+fn gv_str(w: u64) -> u64 {
+    let i = 4 + lv_below(GV_VALID);
     if lv_below(3) == 0 {
-        n = lv_below(lv_nb32 - 4);
+        i = lv_below(lv_nb32 - 3);
+        if i > 0 {
+            i = i + 3;
+        }
     }
-    return lv_wcopy(w, lv_b32 + (4 + n) * 32);
+    return lv_wcopy(w, lv_b32 + i * 32);
 }
 
 fn gv_active(w: u64) -> u64 {
@@ -175,7 +179,7 @@ fn gv_active(w: u64) -> u64 {
 
 fn gen_validator_config_step(step: u64) -> u64 {
     if gv_count() >= GV_CAP {
-        gv_name(rq_w, 162, 7);
+        gv_name(rq_w, 160, 7);
         lv_wzero(rq_w + 32);
         lv_wzero(rq_w + 64);
         lv_wzero(rq_w + 96);
@@ -185,7 +189,8 @@ fn gen_validator_config_step(step: u64) -> u64 {
     let count = gv_count();
     lv_get(LV_X, gv_st_owner, lv_zw, lv_zw);
     lv_wslot(gv_owner, LV_X);
-    // Live validators: registered addresses; free: the rest.
+    // Live validators: addresses with a record (v_pubkey non-zero); free:
+    // the rest.
     gv_nlive = 0;
     gv_nfree = 0;
     let i = 0;
@@ -216,14 +221,14 @@ fn gen_validator_config_step(step: u64) -> u64 {
         k = k + 1;
     }
     let op = gv_op[k];
-    let wit = 0;
     let j = 0;
     while j < 8 fuel 8 {
         lv_wzero(lv_arg(j));
         j = j + 1;
     }
     if k == 0 {
-        // add_validator(sender, new_validator, public_key, addrs, active)
+        // add_validator(sender, new_validator, public_key, inbound, outbound,
+        // active)
         lv_wcopy(lv_arg(0), gv_owner_or_any());
         if lv_below(4) == 0 {
             lv_wcopy(lv_arg(1), gv_live_or_any());
@@ -231,10 +236,12 @@ fn gen_validator_config_step(step: u64) -> u64 {
             lv_wcopy(lv_arg(1), gv_free_or_any());
         }
         gv_pk(lv_arg(2));
-        gv_pair(lv_arg(3));
-        gv_active(lv_arg(4));
+        gv_str(lv_arg(3));
+        gv_str(lv_arg(4));
+        gv_active(lv_arg(5));
     } else if k == 1 {
-        // update_validator(sender, new_validator, public_key, addrs, idx)
+        // update_validator(sender, new_validator, public_key, inbound,
+        // outbound)
         lv_wcopy(lv_arg(0), gv_live_sender());
         let r = lv_below(3);
         if r == 0 {
@@ -245,14 +252,13 @@ fn gen_validator_config_step(step: u64) -> u64 {
             lv_wcopy(lv_arg(1), gv_free_or_any());
         }
         gv_pk(lv_arg(2));
-        gv_pair(lv_arg(3));
-        wit = 1;
+        gv_str(lv_arg(3));
+        gv_str(lv_arg(4));
     } else if k == 2 {
-        // change_validator_status(sender, validator, active, idx)
+        // change_validator_status(sender, validator, active)
         lv_wcopy(lv_arg(0), gv_owner_or_any());
         lv_wcopy(lv_arg(1), gv_live_or_any());
         gv_active(lv_arg(2));
-        wit = 1;
     } else if k == 3 {
         // change_validator_status_by_index(sender, index, active)
         // Index: half the time a live one, a quarter validator_count itself
@@ -293,9 +299,6 @@ fn gen_validator_config_step(step: u64) -> u64 {
         lv_wcopy(lv_arg(0), gv_addr(lv_below(lv_na)));
     }
     lv_externs2(op, 0);
-    if wit {
-        lv_witness(op);
-    }
     lv_op(op, 0);
     lv_cells();
     return 0;
