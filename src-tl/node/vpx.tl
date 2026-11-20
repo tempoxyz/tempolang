@@ -388,8 +388,11 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     if (vt_have_tip == 0 || mem_eq(pd, bufaddr(vt_tip), 32) == 0) && vtx_ovl_has(pd) == 0 {
         return 0;
     }
-    if vt_decode(vt_raw[s], vt_len[s]) != 0 {
-        return 0;
+    // node_block's vt_node_block left this block decoded in pool slot 0
+    if vt_dec_s != s + 1 || mem_eq(bufaddr(imp_hash), d, 32) == 0 {
+        if vt_decode(vt_raw[s], vt_len[s]) != 0 {
+            return 0;
+        }
     }
     let n = vpx_txs();
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {

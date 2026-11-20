@@ -60,6 +60,10 @@ const VT_NONE = 18446744073709551615;
 const VT_DEPTH = 256;
 
 var vt_ready: u64;
+// 1 + the slot vt_node_block just decoded into pool slot 0 and stored, while
+// node_block hands it to the workers (vpx_hand then skips its decode); 0
+// otherwise. Only node_block sets it, and clears it once vpx_hand returned.
+var vt_dec_s: u64;
 var vt_dig: [u8; VT_N * 32];            // VT_N * 32
 var vt_par: [u8; VT_N * 32];            // VT_N * 32
 var vt_raw: [u64; VT_N];
@@ -280,6 +284,7 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 
 @span(digest, 32) fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_init();
+    vt_dec_s = 0;
     vt_n_block = wadd(vt_n_block, 1);
     if vt_find(digest) != VT_NONE {
         return 0;
@@ -309,6 +314,9 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
     mem_copy(bufaddr(vt_par) + s * 32, vtx_po(fld(imp_inner(hdr), I_PARENT)), 32);
     vt_st[s] = VT_HAVE;
     vt_code[s] = 0;
+    if mem_eq(bufaddr(imp_hash), digest, 32) == 1 {
+        vt_dec_s = s + 1;        // vt_evict decodes too: only when ours was last
+    }
     return 0;
 }
 

@@ -3298,6 +3298,7 @@ fn vg_spec_run() -> u64 {
         // its workers start on it now (node/vpx.tl), before node_verify
         vpx_hand(s, 1);
     }
+    vt_dec_s = 0;
     vg_try_fin();
     return 0;
 }
