@@ -2523,17 +2523,17 @@ fn st_load_slot(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
 
 // A code entry of len bytes for hash ch32; returns where to copy the code,
 // 0 when full.
-fn st_load_code(ch32: u64, len: u64) -> u64 {
+@span(return, len) fn st_load_code(ch32: u64, len: u64) -> u64 {
     let h = st_probe(st_ctab, st_ccap, ch32, 32);
     let e = st_cent(h);
     if e != 0 {
-        return load64(e + 32);
+        return st_cdata(e, len);
     }
     e = st_cnew_ent(ch32, len, h);
     if e == ST_FULL {
         return 0;
     }
-    return load64(e + 32);
+    return st_cdata(e, len);
 }
 
 // Loading done: block number; memory mode rebuilds every trie.
@@ -2781,4 +2781,96 @@ fn st_delta_slot_h(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
     st_dirty_a(a);
     return s;
 }
+
+// ---- checked readers of the records (node/snap.tl) ----
+// Each is 0 or a span: the caller tests != 0. While this file is @legacy
+// their spans are believed; they check only what makes them true: the
+// address is a record of its slab below the count in use (the slabs are
+// mapped for their configured capacity, st_init), a code record's bytes
+// are its own length, a bitmap word lies in its map, an image region fits
+// its mapping (st_fmap maps whole pages).
+
+@span(return, ST_A_SIZE) fn st_arec(a: u64) -> u64 {
+    if st_aslab == 0 || a < st_aslab || (a - st_aslab) % ST_A_SIZE != 0 || (a - st_aslab) / ST_A_SIZE >= st_an {
+        return 0;
+    }
+    return a;
+}
+
+@span(return, ST_S_SIZE) fn st_srec(s: u64) -> u64 {
+    if st_sslab == 0 || s < st_sslab || (s - st_sslab) % ST_S_SIZE != 0 || (s - st_sslab) / ST_S_SIZE >= st_sn {
+        return 0;
+    }
+    return s;
+}
+
+@span(return, ST_C_SIZE) fn st_crec(e: u64) -> u64 {
+    if st_cslab == 0 || e < st_cslab || (e - st_cslab) % ST_C_SIZE != 0 || (e - st_cslab) / ST_C_SIZE >= st_cn {
+        return 0;
+    }
+    return e;
+}
+
+// The n bytes of code record e (n its length), else 0.
+@span(return, n) fn st_cdata(e: u64, n: u64) -> u64 {
+    if st_crec(e) == 0 || load64(e + 40) != n || n > st_cfg_cbytes {
+        return 0;
+    }
+    let d = load64(e + 32);
+    if d < st_cbytes || d - st_cbytes > st_cfg_cbytes - n {
+        return 0;
+    }
+    return d;
+}
+
+// Word w of the account (s 0) or slot (s 1) change bitmap, 0 past it.
+fn st_trk_w(s: u64, w: u64) -> u64 {
+    if s == 0 {
+        if st_trk_a == 0 || w > (st_cfg_acc / 8 + 16) / 8 - 1 {
+            return 0;
+        }
+        return load64(st_trk_a + 8 * w);
+    }
+    if st_trk_s == 0 || w > (st_cfg_slots / 8 + 16) / 8 - 1 {
+        return 0;
+    }
+    return load64(st_trk_s + 8 * w);
+}
+
+// Image region i (st_img_words' order) as n bytes when its mapping holds
+// them, else 0.
+@span(return, n) fn st_img_reg(i: u64, n: u64) -> u64 {
+    let a = 0;
+    let cap = 0;
+    if i == 0 {
+        a = st_atab;
+        cap = 8 * st_acap;
+    } else if i == 1 {
+        a = st_aslab;
+        cap = ST_A_SIZE * st_cfg_acc + 8;
+    } else if i == 2 {
+        a = st_stab;
+        cap = 8 * st_scap;
+    } else if i == 3 {
+        a = st_sslab;
+        cap = ST_S_SIZE * st_cfg_slots + 8;
+    } else if i == 4 {
+        a = st_ctab;
+        cap = 8 * st_ccap;
+    } else if i == 5 {
+        a = st_cslab;
+        cap = ST_C_SIZE * st_cfg_codes + 8;
+    } else if i == 6 {
+        a = st_cbytes;
+        cap = st_cfg_cbytes + 8;
+    } else if i == 7 {
+        a = mm_pool;
+        cap = mm_map();
+    }
+    if a == 0 || n > (cap + 4095) / 4096 * 4096 {
+        return 0;
+    }
+    return a;
+}
+
 @legacy;
