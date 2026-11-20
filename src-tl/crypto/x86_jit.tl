@@ -95,6 +95,21 @@ fn xj_modrm_rr(reg: u64, rm: u64) -> u64 {
     return xj_b(0xc0 | ((reg & 7) << 3) | (rm & 7));
 }
 
+// mul r (REX.W F7 /4): rdx:rax = rax * r.
+fn xj_mul(r: u64) -> u64 {
+    xj_rex(1, 0, r);
+    xj_b(0xf7);
+    return xj_modrm_rr(4, r);
+}
+
+// imul d, s (REX.W 0F AF): d = low 64 bits of d * s.
+fn xj_imul(d: u64, s: u64) -> u64 {
+    xj_rex(1, d, s);
+    xj_b(0x0f);
+    xj_b(0xaf);
+    return xj_modrm_rr(d, s);
+}
+
 // ModRM mod 10 [base + disp32] (+ SIB 24 for rsp/r12).
 fn xj_modrm_m(reg: u64, base: u64, disp: u64) -> u64 {
     xj_b(0x80 | ((reg & 7) << 3) | (base & 7));

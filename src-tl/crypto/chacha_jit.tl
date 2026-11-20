@@ -103,23 +103,6 @@ fn cj_vbcast4(d: u64, base: u64, disp: u64) -> u64 {
     return xj_modrm_m(d, base, disp);
 }
 
-// mul r (REX.W F7 /4): rdx:rax = rax * r.
-@trusted("JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page")
-fn cj_mul(r: u64) -> u64 {
-    xj_rex(1, 0, r);
-    xj_b(0xf7);
-    return xj_modrm_rr(4, r);
-}
-
-// imul d, s (REX.W 0F AF): d = low 64 bits of d * s.
-@trusted("JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page")
-fn cj_imul(d: u64, s: u64) -> u64 {
-    xj_rex(1, d, s);
-    xj_b(0x0f);
-    xj_b(0xaf);
-    return xj_modrm_rr(d, s);
-}
-
 // One ChaCha quarter round on the rows a b c d (zmm registers).
 @trusted("JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page")
 fn cj_qr(a: u64, b: u64, c: u64, d: u64) -> u64 {
@@ -235,28 +218,28 @@ fn cj_py_build() -> u64 {
     xj_alui64(2, CJ_R10, 1);
     // d0 = h0 r0 + h1 s1 in rbp:rbx
     xj_asm_rr64(XJ_MOV, CJ_RAX, CJ_R8);
-    cj_mul(CJ_R11);
+    xj_mul(CJ_R11);
     xj_asm_rr64(XJ_MOV, CJ_RBX, CJ_RAX);
     xj_asm_rr64(XJ_MOV, CJ_RBP, CJ_RDX);
     xj_asm_rr64(XJ_MOV, CJ_RAX, CJ_R9);
-    cj_mul(CJ_R13);
+    xj_mul(CJ_R13);
     xj_asm_rr64(XJ_ADD, CJ_RBX, CJ_RAX);
     xj_asm_rr64(0x11, CJ_RBP, CJ_RDX);
     // d1 = h0 r1 + h1 r0 + h2 s1 in r15:r8
     xj_asm_rr64(XJ_MOV, CJ_RAX, CJ_R8);
-    cj_mul(CJ_R12);
+    xj_mul(CJ_R12);
     xj_asm_rr64(XJ_MOV, CJ_R8, CJ_RAX);
     xj_asm_rr64(XJ_MOV, CJ_R15, CJ_RDX);
     xj_asm_rr64(XJ_MOV, CJ_RAX, CJ_R9);
-    cj_mul(CJ_R11);
+    xj_mul(CJ_R11);
     xj_asm_rr64(XJ_ADD, CJ_R8, CJ_RAX);
     xj_asm_rr64(0x11, CJ_R15, CJ_RDX);
     xj_asm_rr64(XJ_MOV, CJ_RAX, CJ_R10);
-    cj_imul(CJ_RAX, CJ_R13);
+    xj_imul(CJ_RAX, CJ_R13);
     xj_asm_rr64(XJ_ADD, CJ_R8, CJ_RAX);
     xj_alui64(2, CJ_R15, 0);
     // d2 = h2 r0; h1 = d1 + d0 hi, h2 = d2 + its carry, h0 = d0 lo
-    cj_imul(CJ_R10, CJ_R11);
+    xj_imul(CJ_R10, CJ_R11);
     xj_asm_rr64(XJ_ADD, CJ_R8, CJ_RBP);
     xj_alui64(2, CJ_R15, 0);
     xj_asm_rr64(XJ_ADD, CJ_R10, CJ_R15);

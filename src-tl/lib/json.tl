@@ -1497,19 +1497,6 @@ fn j_num(n: u64) -> u64 {
     return v;
 }
 
-@total fn j_hexval(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
-
 // Number of hex digits of a "0x.." string node (fails on anything else).
 fn j_hex_digits(n: u64) -> u64 {
     if j_kind(n) != J_STR {
@@ -1523,7 +1510,7 @@ fn j_hex_digits(n: u64) -> u64 {
     }
     let i = 2;
     while i < l fuel J_STEPS {
-        if j_hexval(span_ld8(p, l, i)) == 16 {
+        if js_hexval(span_ld8(p, l, i)) == 16 {
             j_fail(JE_HEX, s + i);
         }
         i = i + 1;
@@ -1545,7 +1532,7 @@ fn j_hex_digits(n: u64) -> u64 {
     let k = 0;
     while k < d fuel 64 {
         // digit k from the right: limb k / 16, nibble k % 16.
-        let v = j_hexval(load8(p + d - 1 - k));
+        let v = js_hexval(load8(p + d - 1 - k));
         let a = w + (k / 16) * 8;
         store64(a, load64(a) | (v << ((k % 16) * 4)));
         k = k + 1;
@@ -1564,7 +1551,7 @@ fn j_hex_u64(n: u64) -> u64 {
         if v >> 60 != 0 {
             j_fail(JE_LONG, s);
         }
-        v = (v << 4) | j_hexval(span_ld8(p, d, i));
+        v = (v << 4) | js_hexval(span_ld8(p, d, i));
         i = i + 1;
     }
     return v;
@@ -1593,12 +1580,12 @@ fn j_hex_u64(n: u64) -> u64 {
     let i = 0;
     let o = 0;
     if d % 2 == 1 {
-        store8(buf, j_hexval(load8(s)));
+        store8(buf, js_hexval(load8(s)));
         i = 1;
         o = 1;
     }
     while i < d fuel J_STEPS {
-        store8(buf + o, j_hexval(load8(s + i)) * 16 + j_hexval(load8(s + i + 1)));
+        store8(buf + o, js_hexval(load8(s + i)) * 16 + js_hexval(load8(s + i + 1)));
         i = i + 2;
         o = o + 1;
     }
