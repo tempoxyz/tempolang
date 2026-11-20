@@ -142,10 +142,12 @@ var st_mem_k2: u64;
     return 0;
 }
 
-fn st_pow2(n: u64) -> u64 {
+@total @pre(n <= ST_CAP_MAX) fn st_pow2(n: u64) -> u64 {
     let c = 16;
-    while c < n fuel 64 {
+    let k = 0;
+    while c < n && k < 64 fuel 64 {
         c = 2 * c;
+        k = k + 1;
     }
     return c;
 }
@@ -281,7 +283,7 @@ fn st_zero(p: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn st_zero32(p: u64) -> u64 {
+@total @span(p, 32) fn st_zero32(p: u64) -> u64 {
     store64(p, 0);
     store64(p + 8, 0);
     store64(p + 16, 0);
@@ -289,7 +291,7 @@ fn st_zero32(p: u64) -> u64 {
     return 0;
 }
 
-fn st_cp32(d: u64, s: u64) -> u64 {
+@total @span(d, 32, s, 32) fn st_cp32(d: u64, s: u64) -> u64 {
     store64(d, load64(s));
     store64(d + 8, load64(s + 8));
     store64(d + 16, load64(s + 16));
@@ -297,7 +299,7 @@ fn st_cp32(d: u64, s: u64) -> u64 {
     return 0;
 }
 
-fn st_is_zero32(p: u64) -> u64 {
+@total @span(p, 32) fn st_is_zero32(p: u64) -> u64 {
     if (load64(p) | load64(p + 8) | load64(p + 16) | load64(p + 24)) == 0 {
         return 1;
     }
@@ -463,7 +465,7 @@ fn st_akey(addr20: u64) -> u64 {
     return 0;
 }
 
-fn st_mem_hit(addr20: u64) -> u64 {
+@total @span(addr20, 20) fn st_mem_hit(addr20: u64) -> u64 {
     if st_mem_a != 0 && load64(addr20) == st_mem_k0 && load64(addr20 + 8) == st_mem_k1 && (load64(addr20 + 12) >> 32) == st_mem_k2 {
         return 1;
     }
