@@ -3288,6 +3288,9 @@ fn vg_spec_run() -> u64 {
 
 @span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_node_block(digest, bytes, len);
+    if vd_tr != 0 {
+        vd_tr_ev('d', sx_hook_view, len);
+    }
     let s = vt_find(digest);
     if s < VT_N {
         vg_want_missing(digest, sx_now[0]);
@@ -3297,6 +3300,9 @@ fn vg_spec_run() -> u64 {
         }
         // its workers start on it now (node/vpx.tl), before node_verify
         vpx_hand(s, 1);
+        if vd_tr != 0 {
+            vd_tr_ev('h', sx_hook_view, s);
+        }
     }
     vg_try_fin();
     return 0;
