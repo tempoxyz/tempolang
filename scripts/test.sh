@@ -475,41 +475,17 @@ fi
 
 took mutants
 
-# Past bugs as compile errors on the real tree (src-tl/tl0c/effects.tl):
-# each reverts one fix (perl -0pe EXPR on FILE) in a copy of src-tl made of
-# symlinks and builds the validator (scripts/node-devnet/build-validator.sh);
-# tl0c must stop with the error named.
-bugrev() { # name file expr error
-  want "bugrev/$1" || return 0
-  local d=$T/bugrev_$1
-  rm -rf "$d"; mkdir -p "$d"; cp -rs "$ROOT/src-tl" "$d/src-tl"
-  rm "$d/src-tl/$2"; perl -0pe "$3" "$ROOT/src-tl/$2" > "$d/src-tl/$2"
-  if cmp -s "$ROOT/src-tl/$2" "$d/src-tl/$2"; then bad "bugrev/$1" "edit did not apply"; return; fi
-  if (cd "$d" && sh "$ROOT/scripts/node-devnet/build-validator.sh" "$TL0C" "$d/val") > "$d/log" 2>&1; then
-    bad "bugrev/$1" "the reverted fix compiled"; return
-  fi
-  if grep -q "^tl0c: error $4 line" "$d/log"; then ok "bugrev/$1 ($(grep -m1 '^tl0c: error' "$d/log"))"
-  else bad "bugrev/$1" "$(tail -n 2 "$d/log" | tr '\n' ' ' | cut -c1-200)"; fi
-}
-# A verified block's transactions leave the mempool (vt_apply calls
-# mp_seen): a nullified block loses them.
-bugrev mempool_on_verify node/voter.tl 's/(    imp_advance\(0\);\n)(    return 0;\n\}\n)/$1    mp_seen(0);\n$2/' 90
-# A held dealer's message gets our ack again without the match check.
-bugrev reack_unchecked consensus/dkg.tl 's/        return dk_reack\(d, m, n\);/        dk_n_ack = dk_n_ack + 1;\n        return dk_put_ack(d);/' 90
-# The same for the catch-up stall: cons_fuzz's part D (every gap and
-# failing-finalization pattern on a short chain, the real resolver code)
-# with a failing run above a gap failing the base again (rv_sy_done(0))
-# instead of the failing top must stall.
-if want bugrev/sync_stall; then
-  d=$T/bugrev_sync_stall; rm -rf "$d"; mkdir -p "$d/run"; cp -rs "$ROOT/src-tl" "$d/src-tl"
-  f=drivers/cons_fuzz.tl; rm "$d/src-tl/$f"
-  perl -0pe 's/rv_sy_fail_at\(bad, cf_now\);/rv_sy_done(0, cf_now);/' "$ROOT/src-tl/$f" > "$d/src-tl/$f"
-  if cmp -s "$ROOT/src-tl/$f" "$d/src-tl/$f"; then bad bugrev/sync_stall "edit did not apply"
-  elif ! (cd "$d" && TL0C="$TL0C" sh "$ROOT/scripts/build0.sh" -o "$d/cf" $(sed 's|^|src-tl/|' src-tl/tests/cons_fuzz.files)) > "$d/log" 2>&1; then
-    bad bugrev/sync_stall "build: $(tail -n 1 "$d/log" | cut -c1-200)"
-  elif "$d/cf" 0 "$d/run" < /dev/null > "$d/out" 2>&1; then bad bugrev/sync_stall "the reverted fix did not stall"
-  elif grep -q 'sync_stalls [1-9]' "$d/out"; then ok "bugrev/sync_stall ($(grep -m1 'FAIL' "$d/out"))"
-  else bad bugrev/sync_stall "$(tail -n 2 "$d/out" | tr '\n' ' ' | cut -c1-200)"; fi
+# Past bugs put back (tests/bugrev/run.sh, docs/BUGS.md): each case
+# reintroduces one fixed bug into a copy of src-tl and builds it; tl0c must
+# stop with the case's error number on the bug's line (or, for a class with no
+# compile rule yet, a test must catch it).
+# run.sh filters the cases by ONLY itself (bugrev/NAME).
+if [ -f tests/bugrev/run.sh ]; then
+  TL0C="$TL0C" ONLY="${ONLY:-}" sh tests/bugrev/run.sh > "$T/bugrev" 2>&1
+  while IFS= read -r l; do
+    case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
+  done < "$T/bugrev"
+  grep -q '^\(PASS\|FAIL\) ' "$T/bugrev" || bad bugrev "$(tail -n 2 "$T/bugrev" | tr '\n' ' ' | cut -c1-200)"
 fi
 took bugrev
 fi

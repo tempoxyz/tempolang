@@ -503,7 +503,7 @@ var vga_wd: [u8; 32];        // a copy of a 32-byte digest to pass on
     }
     let k = 0;
     while k < VT_DEPTH fuel VT_DEPTH {
-        let pd = vga_vtpar(s);
+        let pd = vpx_vpar(s);
         if vt_have_tip == 1 && mem_eq(pd, bufaddr(vt_tip), 32) == 1 {
             return 0;
         }
@@ -811,14 +811,6 @@ var vg_rawa: u64;
 
 // Block 0 (n bytes in raw) as the anchor: the voter's genesis digest into
 // gen, epoch 0's identity from its extra data, kept for the devp2p peers.
-// vt_par's 32-byte parent digest of voter slot s.
-@span(return, 32) fn vga_vtpar(s: u64) -> u64 {
-    if s >= VT_N {
-        rt_fatal(70);
-    }
-    return mem_sl(bufaddr(vt_par), VT_N * 32, s * 32, 32);
-}
-
 fn vg_anchor0(gen: u64, n: u64) -> u64 {
     if vt_anchor(raw, n) != 0 {
         vd_die(60);
@@ -1005,11 +997,8 @@ fn vg_vx_line(num: u64) -> u64 {
 // setting box 20e5 measured. TL_PAR=<n> in the environment still wins,
 // TL_WARM_BUILD=0 keeps builds off the workers, TL_PAR=0 turns them off.
 var vg_cpu: [u8; 128];
-@trusted("sched_getaffinity(2) of this process into the 128-byte mask m") @span(m, 128) fn vga_getaff(m: u64) -> u64 {
-    return syscall6(204, 0, 128, m, 0, 0, 0);
-}
 fn vg_par_default() -> u64 {
-    let nb = vga_getaff(bufaddr(vg_cpu));
+    let nb = nd_getaff(bufaddr(vg_cpu));
     if slt(nb, 1) == 1 || nb > 128 {
         return 0;
     }
@@ -2057,7 +2046,7 @@ fn vg_co_send() -> u64 {
     if vgl_pr_fx_sel() == 0 {
         return 0;
     }
-    let h = vgc_fx();
+    let h = vpx_fxp();
     if sx_leader(load64(h + 32)) != sx_me[sx_inst] {
         return 0;                    // only once we know we lead its view
     }
@@ -2098,7 +2087,7 @@ fn vg_co_wait(view: u64) -> u64 {
     if vg_co == 0 || pr_fx_pid == 0 || pr_fx == 0 || pr_fx_gen == vg_co_gen {
         return 0;
     }
-    let h = vgc_fx();
+    let h = vpx_fxp();
     if load64(h) != pr_fx_gen || load64(h + 32) != view {
         return 0;
     }
@@ -3074,10 +3063,10 @@ var vg_n_sp_skip: u64;             // speculative builds not started or cut shor
 // The forked child still building for a view that another validator
 // turned out to lead (its seed came after the fork): stop it.
 fn vg_spec_cut() -> u64 {
-    if pr_fx_pid == 0 || pr_fx == 0 || mem_ld64(vgc_fx(), PR_FX_SZ / 8, 1) != 1 {
+    if pr_fx_pid == 0 || pr_fx == 0 || mem_ld64(vpx_fxp(), PR_FX_SZ / 8, 1) != 1 {
         return 0;
     }
-    if vg_other_leads(mem_ld64(vgc_fx(), PR_FX_SZ / 8, 4)) == 0 {
+    if vg_other_leads(mem_ld64(vpx_fxp(), PR_FX_SZ / 8, 4)) == 0 {
         return 0;
     }
     vgl_pr_fx_reap();
@@ -3311,15 +3300,6 @@ fn vgc_failed(d: u64) -> u64 {
         return bufaddr(vt_ctx_leader);
     }
     return mem_sl(bufaddr(vt_dig), VT_N * 32, k * 32, 32);
-}
-
-// The forked child's shared mapping (node/propose.tl pr_fx).
-@trusted("pr_fx is 0 or the PR_FX_SZ-byte shared mapping pr_fork made (its only assignment, never unmapped); halts on 0") @span(return, PR_FX_SZ) fn vgc_fx() -> u64 {
-    if pr_fx == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return pr_fx;
 }
 
 // node/snap.tl's path buffers: sn_path (t 0) or sn_tmp (t 1).

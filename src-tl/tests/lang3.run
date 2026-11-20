@@ -40,3 +40,12 @@ check tests/lang3/for_count.tl => tests/golden-tl/lang3/for_count.out
 !1 check tests/lang3/for_count_noreset.tl => tests/golden-tl/lang3/for_count_noreset.out
 !1 check tests/lang3/for_count_overstep.tl => tests/golden-tl/lang3/for_count_overstep.out
 !1 check tests/lang3/for_count_wrongscalar.tl => tests/golden-tl/lang3/for_count_wrongscalar.out
+# Properties (docs/PROPERTIES.md): an op's ensures (two-state, old() the
+# pre-state, 'when' a pre-state condition) and modifies clauses.
+check tests/lang3/prop_ensures.tl => tests/golden-tl/lang3/prop_ensures.out
+!1 check tests/lang3/prop_ensures_wrong.tl => tests/golden-tl/lang3/prop_ensures_wrong.out
+!1 check tests/lang3/prop_ensures_path.tl => tests/golden-tl/lang3/prop_ensures_path.out
+!1 check tests/lang3/prop_ensures_when.tl => tests/golden-tl/lang3/prop_ensures_when.out
+!1 check tests/lang3/prop_modifies.tl => tests/golden-tl/lang3/prop_modifies.out
+!1 check tests/lang3/prop_modifies_key.tl => tests/golden-tl/lang3/prop_modifies_key.out
+!1 check tests/lang3/prop_old_nested.tl => tests/golden-tl/lang3/prop_old_nested.out

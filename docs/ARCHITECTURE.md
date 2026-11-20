@@ -233,8 +233,8 @@ parameters (`from == to`, `from != to`, ...) and every path:
 - every invariant is preserved, including conservation (`sum(balance) ==
   total_supply`);
 - no `require` follows a state write, so reverts are atomic;
-- `ensures` and `modifies` clauses hold (in the deleted Rust checker only;
-  check.tl does not have them yet);
+- `ensures` and `modifies` clauses hold (docs/PROPERTIES.md; see
+  Properties below);
 - every invariant holds in the all-zero genesis state.
 
 Errors name the operation, the invariant, the alias case and the path.
@@ -338,6 +338,20 @@ With lang3:
   Tests: `tests/lang3/rollback*.tl` (and `rollback.cmds`: a revert leaves
   the state hash unchanged) and `tests/gen0/rb.tl` (each write before the
   revert metered).
+- Properties (docs/PROPERTIES.md): `ensures C [when P]` and `modifies L`
+  clauses between an op's other clauses and its body. `ensures` is proven
+  on the post-state of every path that completes, in every alias case;
+  `old(e)` reads e in the pre-state (the entry's or scalar's pre-state
+  atom, `check.tl` eval kinds 13 and 14), `when P` is read in the
+  pre-state and a path that contradicts it owes nothing (`check.tl`
+  ck_ensures; a number `!=` in P is kept as a disequality for this,
+  CK_NN). `modifies` lists scalars, maps (every key) and cells
+  (`balance[to]`); every written scalar or cell it does not list must be
+  proven equal to its pre-state value (ck_modifies). Failures are
+  `error[ensures]` and `error[modifies]`, with the path and aliasing.
+  gen0, the interpreter and the backends ignore both clauses. Not yet for
+  ops with `for` loops (rejected). Tests: `tests/lang3/prop_*.tl`; specs
+  state them on nonce.tl's ops and tip403's set_policy_admin.
 
 Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
 `tests/golden-tl/lang2/`), run by `scripts/test.sh`.
@@ -512,7 +526,21 @@ loads its word for that call alone. An abi's returns may name map cells
 the op has read them): a struct getter's fields, in order, such as the
 reference's PolicyData. Packed cells are not in a program with transient
 cells; tests/gen0/run.sh runs modules of them over a stub node (packed.tl,
-and packed_abi.tl behind a stub abi) and the declarations gen0 rejects. `view CELL = SEL` returns map cell CELL at the call's address
+and packed_abi.tl behind a stub abi) and the declarations gen0 rejects.
+Every byte of a packed persistent word belongs to a cell or to a `pad N
+[word K] field OFF WIDTH whole|kept`, which says how the reference writes
+that struct: `whole` for a whole-record write (the storable macro's store
+loads the word first before T4, keeping the bytes no field holds, and from
+T4 writes it from zero), so every write of one of the word's cells clears
+the pad from T4 (the generated put checks gas_tempo) and keeps it before; `kept` for field
+writes, which leave it. A packed word with bytes neither covers is exit 4
+at its cell's line, so no program can leave the write mode implied. Past
+bugs it rejects (tests/gen0):
+
+| bug | runtime fix | rule | test |
+|---|---|---|---|
+| TIP-403 whole-record writes kept a record word's stray unused bytes from T4 (and setReceivePolicy's config word, found by this rule) | #672 | every byte of a packed word is a cell's or a `node pad` with its write mode; `whole` pads are cleared from T4 by construction | bad_pad_unused (exit 4, line 19), pad_whole; tests/node/pcvec registry_padding, registry_recv_padding |
+ `view CELL = SEL` returns map cell CELL at the call's address
 argument as a uint64 (metered); an abi op's u64 parameter decodes as an ABI
 uint64 and `arg P enum K` as a uint8 below K, both strict from T11 (a dirty
 word or out-of-range value reverts empty); an `abi` without `returns`
@@ -1159,16 +1187,32 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 35.0% of src-tl function lines.
+Ratchet: checked >= 36.7% of src-tl function lines.
+
+A gen0 module that gen0 regenerates byte for byte from the program its
+first line names counts as proven, inside the checked share, as the node
+scorecard counts it: its lines come from a program the checker proved, so
+moving a hand-written twin to one no longer lowers the share. Counting the
+six proven modules (6,184 lines) raised the share from 34.6% to 36.7%.
+
+The state engine API v0 (store/eng.tl with its simdisk/filedisk glue, the
+eng_dst DST and the eng_bench driver) adds about 2,300 legacy lines with no
+checked code lost, lowering the ratchet from 34.9% to 34.6%. v0 is a thin,
+interim layer over kv.tl and trie_db.tl (themselves `@legacy;`) that the
+disk engine of docs/STORAGE.md replaces behind the same API; that
+replacement is the place to win the share back.
 
 The loadgen and witness-state work added legacy lines without losing checked
 code, temporarily lowering the ratchet to 34.8%. Proving the existing fe64
 multiply bounds adds 159 checked lines; removing three unused registry
 helpers removes 48 legacy lines. This restores the 34.9% ratchet without
 new trust. The fe64 proof covers an optional/reference implementation, not
-additional default-node code. Checking crypto/blake3.tl by default
-(its 296 legacy lines and two trusted functions become checked) raises it
-to 35.0%.
+additional default-node code. The ledger properties (ensures, modifies)
+added about 420 legacy lines to parse.tl and check.tl; scripts/autototal.sh
+--apply over every build list with parse.tl, check.tl or tlc.tl marked 52 of
+their functions @total (about 1,650 checked lines), which raises the
+ratchet to 35.1%. Checking crypto/blake3.tl by default (its 296 legacy lines
+and two trusted functions become checked) adds to the checked share.
 
 | src-tl function lines | lines | share |
 |---|---|---|
@@ -1748,14 +1792,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/node_adapter.tl` | `na_bh_get` | node/iface.tl's if_bh_get: block n's hash from the ring into the 32 bytes at out32 |
 | `src-tl/exec/node_adapter.tl` | `na_extra` | if_extra..+if_extra_len is the extra-data field of the header import.tl decoded (both set together, before exec_block_end); halts unless l is that length and a non-empty field has a pointer |
 | `src-tl/exec/node_adapter.tl` | `na_np_committee` | node/pc.tl's np_init and np_committee_set: the np 32-byte keys at a + off of the header's extra data |
-| `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the pax_shm map pax_init makes (its only assignment) of PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
+| `src-tl/exec/par_ahead.tl` | `pax_g_tab` | pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_off` | pax_off is 0, pax_init's fk_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_bn` | pax_bn is 0 or pax_init's fk_alloc(8 * 65536) (its only assignment); halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_g_snd` | pax_snd is 0 or pax_init's fk_alloc(64) (its only assignment); halts on 0 |
-| `src-tl/exec/par_ahead.tl` | `pax_shm` | mmap(2) of n bytes, shared and anonymous; 0 on failure |
 | `src-tl/exec/par_ahead.tl` | `pax_env_read` | open, read and close of /proc/self/environ into the caller's cap bytes at b |
-| `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the pax_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
-| `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte pax_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
+| `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
+| `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_ent` | pax_lg_at: pax_lgm maps 2 * PAX_LOGCAP bytes; halts unless e >= pax_lgm and the n bytes at e - pax_lgm lie inside them |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32, or 0) |
 | `src-tl/exec/par_ahead.tl` | `pax_ahown` | import.tl's imp_ah_own of a log entry's address (20 bytes) and slot (32, or 0) |
@@ -1763,19 +1806,15 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_ahbegin` | import.tl's imp_ah_begin: the worker's own-write table emptied for window g |
 | `src-tl/exec/par_ahead.tl` | `pax_getenv` | import.tl's imp_px_getenv: the decimal value of variable key (klen bytes) in the n environment bytes at e, else def |
 | `src-tl/exec/par_ahead.tl` | `pax_read` | open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable |
-| `src-tl/exec/par_ahead.tl` | `pax_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_affine` | sched_setaffinity(2) of this process to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_affine_pid` | sched_setaffinity(2) of process pid to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_nap` | sched_yield(2) for the first 64 looks, then nanosleep(2) of 50 us through pax_ts |
-| `src-tl/exec/par_ahead.tl` | `pax_yield` | sched_yield(2) |
 | `src-tl/exec/par_ahead.tl` | `pax_x_on` | node state interface: store/state.tl st_x_on (new slot entries in fresh pages while the workers live) |
 | `src-tl/exec/par_ahead.tl` | `pax_xcount` | node state interface: store/state.tl st_x_count, the committer's slot entries in the overlay |
 | `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
-| `src-tl/exec/par_ahead.tl` | `pax_fork` | fork(2): the child's pid, 0 in the child |
 | `src-tl/exec/par_ahead.tl` | `pax_clonep` | clone(2) CLONE_PARENT   SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it |
 | `src-tl/exec/par_ahead.tl` | `pax_kill` | kill(2) SIGKILL of pid |
-| `src-tl/exec/par_ahead.tl` | `pax_reap` | kill(2) SIGKILL of pid, then wait4(2) into import.tl's imp_px_st, retried on EINTR |
 | `src-tl/exec/par_ahead.tl` | `pax_dead` | import.tl's imp_px_dead: wait4(2) WNOHANG on worker w |
 | `src-tl/exec/par_ahead.tl` | `pax_us` | import.tl's imp_px_us: the monotonic clock in microseconds |
 | `src-tl/exec/par_ahead.tl` | `pax_settle` | node state interface: the backend's state_par_settle |
@@ -2192,6 +2231,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/hex.tl` | `nd_mmap_shared` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes |
 | `src-tl/node/hex.tl` | `nd_getpid` | getpid(2): no memory argument |
 | `src-tl/node/hex.tl` | `nd_getppid` | getppid(2): no memory argument |
+| `src-tl/node/hex.tl` | `nd_shm` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails |
+| `src-tl/node/hex.tl` | `nd_fork` | fork(2): no memory argument; 0 in the child, the child's pid (or -errno) in the parent |
+| `src-tl/node/hex.tl` | `nd_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
+| `src-tl/node/hex.tl` | `nd_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR |
 | `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
 | `src-tl/node/import.tl` | `cr_slowdown` | nanosleep of a 2 ms timespec in cr_sl |
@@ -2249,7 +2292,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
-| `src-tl/node/spv.tl` | `spv_fork` | fork (57): no memory argument; the child runs spv_child |
 | `src-tl/node/spv.tl` | `spv_exit_group` | exit_group (231): no memory argument, does not return |
 | `src-tl/node/spv.tl` | `spvl_spv_env` | node/val_rpc.tl's spv_env (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_cg` | node/val_rpc.tl's spv_cg (@legacy, not checked yet) |
@@ -2258,10 +2300,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/spv.tl` | `spvl_spv_take_block` | node/val_rpc.tl's spv_take_block (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_state_begin_block` | node/state_full.tl's state_begin_block (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_ovl_ws_apply` | node/state_full.tl's ovl_ws_apply (@legacy, not checked yet) |
-| `src-tl/node/spv.tl` | `spvl_state_par_settle` | node/state_full.tl's state_par_settle (@legacy, not checked yet) |
-| `src-tl/node/spv.tl` | `spvl_ovl_mirror_init` | node/state_full.tl's ovl_mirror_init (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_rfr_start` | node/rpc_workers.tl's rfr_start (@legacy, not checked yet) |
-| `src-tl/node/spv.tl` | `spv_ctlp` | spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with spv_mmap (its only assignment; never unmapped); halts on 0 |
+| `src-tl/node/spv.tl` | `spv_ctlp` | spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_sbp` | spv_sb is 0 or the SPV_SB-byte nd_mmap mapping spv_start made (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_ehp` | spv_eh is 0 or the SPV_EH-byte arena block spv_start allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vg_empty_root` | node/import.tl's imp_empty_root: the 32-byte arena block imp_init allocated (its only assignment; the arena never frees; import.tl is @legacy); halts on 0 |
@@ -2269,14 +2309,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
 | `src-tl/node/val_glue.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
 | `src-tl/node/val_glue.tl` | `vga_nap` | nanosleep(2) syscall: reads the 16-byte timespec at ts |
-| `src-tl/node/val_glue.tl` | `vga_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/node/val_glue.tl` | `vg_gkey` | vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX |
 | `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block node_gossip_tx allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
 | `src-tl/node/val_glue.tl` | `vgb_blk` | each block is 0 or the block of its size made at its only assignment, never freed: vg_st_tx and vg_st_rx nd_alloc(VG_ST_CAP) in vg_st_init, vg_sb_tx nd_alloc(VG_SB_CAP), vg_sb_rq nd_alloc(VG_ST_CAP) and vg_sb_buf nd_alloc(VG_SB_NMAX * VG_SB_CAP) in vg_sb_init; halts on 0, on another w and on n past the block's size |
 | `src-tl/node/val_glue.tl` | `vgb_job` | rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgb_from` | pr_from is 0 or the MP_N * 32-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on 0 and on s >= MP_N |
 | `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
-| `src-tl/node/val_glue.tl` | `vgc_fx` | pr_fx is 0 or the PR_FX_SZ-byte shared mapping pr_fork made (its only assignment, never unmapped); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
@@ -2310,7 +2348,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
-| `src-tl/node/val_rpc.tl` | `spv_mmap` | mmap(2), shared anonymous (MAP_NORESERVE) n bytes; 0 when the mapping fails |
 | `src-tl/node/vectors.tl` | `vec_read` | read(2) from stdin into inb[off..IN_CAP); halts unless off <= IN_CAP |
 | `src-tl/node/vectors.tl` | `get_hex` | decodes the hex at ip into dst with raw stores, at most cap bytes; callers pass dst's length |
 | `src-tl/node/voter.tl` | `vtx_advance0` | node/import.tl's imp_advance (@legacy, not checked yet) |
@@ -2343,13 +2380,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_rcw_from` | rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1: its bytes 32..52, the recovered sender; halts on 0 |
 | `src-tl/node/voter.tl` | `vtx_rx_unmap` | munmap(2) of vt_rx_mem[e], the vt_rx_cap[e]-byte mapping vt_rx_save made (the only assignment of both, made together); its caller zeroes vt_rx_cap[e] and maps a new one; halts on e >= VT_RXN |
 | `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_rx_save, to nd_mmap(cap) / cap, and unmapped only there after which vt_rx_cap[e] is 0, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
-| `src-tl/node/vpx.tl` | `vpx_ctlp` | vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with vpx_mmap_shared (its only assignment; never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_logp` | vpx_log is 0 or the VPX_LOG-byte shared ring vpx_init maps with vpx_mmap_shared (its only assignment; never unmapped); halts on 0 |
+| `src-tl/node/vpx.tl` | `vpx_ctlp` | vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
+| `src-tl/node/vpx.tl` | `vpx_logp` | vpx_log is 0 or the VPX_LOG-byte shared ring vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_bufp` | vpx_buf is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_ehp` | vpx_eh is 0 or the VPX_HDR-byte arena block vpx_init allocates (its only assignment; the arena never frees); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_boxp` | imp_wm_box is 0 or the 4096-byte shared mailbox vpx_init maps with vpx_mmap_shared (its only nonzero assignment; never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_wpayp` | imp_wm_pay is the WM_PAY-byte shared payload vpx_init maps with vpx_mmap_shared (its only assignment; imp_wm_box stays 0 unless both mapped; never unmapped); halts on 0 |
+| `src-tl/node/vpx.tl` | `vpx_boxp` | imp_wm_box is 0 or the 4096-byte shared mailbox vpx_init maps with nd_shm (its only nonzero assignment; never unmapped); halts on 0 |
+| `src-tl/node/vpx.tl` | `vpx_wpayp` | imp_wm_pay is the WM_PAY-byte shared payload vpx_init maps with nd_shm (its only assignment; imp_wm_box stays 0 unless both mapped; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_fxp` | pr_fx is 0 or the PR_FX_SZ-byte shared mapping node/propose.tl's pr_fork made (its only assignment, never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_hdrs` | imp_px_mem is 0 or the shared mapping of PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG + 4096 bytes node/import.tl's imp_px_init (or imp_px_own) maps, never unmapped while it holds it with imp_px_w != 0; its first PX_HDR * IMP_MAX_TX bytes are the transaction headers; halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_slots` | imp_px_mem as for vpx_hdrs: node/import.tl's imp_px_slots() is its last 4096-byte page (past the headers and the imp_px_w worker regions); halts on 0 |
@@ -2360,10 +2397,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_at` | address inside a span of n bytes; @pre and a halting check keep i within it |
 | `src-tl/node/vpx.tl` | `vpx_mmap` | mmap (tl's builtin) of n private bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_alloc` | arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init) |
-| `src-tl/node/vpx.tl` | `vpx_fork` | fork(2): 0 in the child, the child's pid (or -errno) in the parent |
 | `src-tl/node/vpx.tl` | `vpx_exit` | exit(2) of this process with status c: does not return |
-| `src-tl/node/vpx.tl` | `vpx_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte imp_px_st, again while wait4 returns -EINTR |
-| `src-tl/node/vpx.tl` | `vpx_mmap_shared` | mmap(2) of n read-write shared anonymous bytes (MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); 0 when it fails |
 | `src-tl/node/vpx.tl` | `vpx_nap` | nanosleep(2) of us microseconds (callers pass 50), its timespec the 16-byte vpx_ts |
 | `src-tl/node/vpx.tl` | `vpl_ovl_mirror_init` | node/state_full.tl's ovl_mirror_init (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_ovl_has` | node/state_full.tl's ovl_has (@legacy, not checked yet) |
@@ -3547,7 +3581,12 @@ trailing bytes allowed from T12, and a 16 MiB decoder memory limit throughout.
 State has two forms. `STATE_FILES=full` (`state_full.tl` over tl-store's
 `state.tl`) loads the genesis alloc and keeps the whole state, so a range
 replays from genesis with no prestate or proofs and every block's root must
-match. The follower snapshots that state (`snap.tl`; a `P <every> <path>`
+match. Each backend (`state_store.tl` over `witness.tl`, `state_vec.tl`, or
+`state_full.tl` over `state.tl`'s table, whose own block calls are
+`st_begin_one` and `st_commit_one`) defines the `bk_state_*` calls and none
+defines iface.tl's `state_*`: one front per build does, `state_api.tl`'s
+inlined forwarders or the follower's tracing `rpc_trace_state.tl`, so no
+build renames a definition. The follower snapshots that state (`snap.tl`; a `P <every> <path>`
 line): every account, nonzero slot and code entry plus the parent fields the
 next block's header checks and the fin identities, written to `<path>.tmp`
 and renamed; `U <path>` resumes from one instead of genesis, re-hashing every
@@ -4290,9 +4329,9 @@ creates), all matched byte for byte in `tests/node/rpc` (5.7 s and 0.19 s).
 debug_traceTransaction and debug_traceBlockBy{Number,Hash}
 (`node/rpc_trace.tl`) re-execute any block the RPC keeps. With "H" the
 follower captures each block's prestate as it imports it
-(`node/rpc_trace_state.tl`): the build renames the state backend's
-definitions `bk_state_*` (staged copies, `scripts/node-follow/build.sh`)
-and the seam in front of them records the first answer to every account,
+(`node/rpc_trace_state.tl`, in place of `node/state_api.tl`, which forwards
+the iface.tl state calls to the backend's `bk_state_*` in every other build):
+the seam in front of the backend records the first answer to every account,
 slot, config commitment, existence and storage-emptiness read of the block
 (a key written before it is read is not recorded), filed under the block at
 state_commit in a ring, with code by hash beside it. The ring covers the
@@ -8059,8 +8098,8 @@ state-gas reservoir.
 
 ### Node scorecard
 
-`scripts/scorecard.sh` measures the node that runs, and CI's `scorecard`
-job (a need of CI Gate) runs it with `--check` against the ratchet in
+`scripts/scorecard.sh` measures the node that runs; run it with `--check`
+before merging (there is no CI job) to compare against the ratchet in
 `docs/scorecard.txt`: a max there may only go down and a min only up. A
 pull request that improves a value lowers (or raises) its line in the
 same change; the script prints a note for each value that improved.
@@ -8080,7 +8119,7 @@ scripts/node-follow/build.sh`, what `mixnet/tl-follow.sh` and
 scripts as written with a `tlc` that only records its input and a `sed`
 that records each file it reads into a file: the validator's sources are
 the files its build concatenates, the follower's the files it passes to
-build0, and a staged copy (a renamed voter.tl, store/state.tl, ...) counts
+build0, and a staged copy (a renamed voter.tl, ...) counts
 as the source file it was made from. A one-line file a build writes
 (sf_exec.tl) is listed, not metered. Each source file counts once, with
 `tlc meter0` (function lines, by kind).
@@ -8094,7 +8133,7 @@ as the source file it was made from. A one-line file a build writes
 | forwarders | `@trusted` functions whose reason says forwarder or names a target that is `@legacy, not checked yet` (vgl_ shown apart) |
 | legacy_files | files with `@legacy;`, but gen0 modules |
 | dup_names | a name defined in more than one source file of one build |
-| dup_renames | a (name, file) a build renames with sed (SED in node/sources.sh, TRS in node-follow/build.sh) in a file that defines it: two definitions linked under two names |
+| dup_renames | a (name, file) a build renames with sed (a staged copy a build script writes) in a file that defines it: two definitions linked under two names |
 | dup_bodies | groups of functions with one normalized body: tokens without whitespace or comments, the function's own name as `$F`, its parameters and let-locals as `$1`, `$2`, ... in order of first use, and its signature's types. Constant stubs (`{ return 0; }`) and pure forwarders (`{ return f($1, $2); }`) are not compared |
 | duplicates | names in dup_names or dup_renames, plus dup_bodies groups |
 | spec_only | tl-ledger programs under examples/ with no gen0 module in a build |

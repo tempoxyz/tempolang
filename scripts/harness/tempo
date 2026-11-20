@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# tempo: a tempo-compatible command line in front of tempolang's validator,
+# for tempoxyz/tempo-multi-region-benchmark (the harness), which runs a
+# client as /opt/tempo/bin/tempo (and tempo-setup, a link to it). It takes
+# the harness's invocations (enumerated in scripts/harness/README.md):
+#
+#   tempo --version               "Store Format: N" from the datadir backend
+#   tempo node --help             the flags it maps (the harness greps them)
+#   tempo [-q] init | init-from-binary-dump | regenesis | db ... state ...
+#                                 passed verbatim to tl-datadir (the one
+#                                 datadir backend entry point)
+#   tempo regenesis --help        names --sync-validator-config-v2
+#   tempo consensus show-verification-key --private-key FILE
+#   tempo node <reth/consensus flags>
+#                                 execs sx_validator_full in the foreground
+#                                 (systemd's MainPID; SIGINT stops it) with
+#                                 the node input: config lines from the
+#                                 flags, then tl-datadir node-input
+#
+# node flags mapped (the rest are logged once and ignored):
+#   --datadir D                        the datadir (tl-datadir)
+#   --consensus.signing-key F          SK: F's "0x" + 64 hex digits
+#   --consensus.signing-share F        SHARE (missing: "-", follow only)
+#   --consensus.listen-address A:P     PORT (tempolang listens on 0.0.0.0)
+#   --consensus.metrics-address A:P    "Y A:P"
+#   --http --http.addr A --http.port P "H P <ring> A"
+#   --ws --ws.port P                   "J P" (when P is not the http port)
+#   --metrics A:P                      "X A:P"
+#   --faucet.enabled --faucet.private-key K --faucet.amount N
+#     --faucet.address T ...           "Q K N T ..." (tempo_fundAddress)
+#   --chain G                          checked: the node starts from the
+#                                      datadir's genesis (init/regenesis)
+# tempolang's own knobs (as extra node args, or TL_* in the environment):
+#   --tl.gossip KEYS|*|off  transaction gossip peers (default *: every peer,
+#                           the network is tempolang only)   "G" lines
+#   --tl.spec N  "P N"   --tl.build-ms N  "K N"   --tl.block-ms N  "T N"
+#   --tl.recw N  "W N"   --tl.stream N    "Z N"   --tl.overlap N   "O N"
+#   --tl.vxlog 1 "U 1"   --tl.rpc-ring N  (H's ring bytes)
+#   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
+#   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
+#   --tl.dry-run              print the argv and node input, do not start
+set -euo pipefail
+
+H=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+DATADIR_BACKEND=${TL_DATADIR:-$H/tl-datadir}
+BIN=${TL_VALIDATOR_BIN:-$H/bin/sx_validator_full}
+VERSION=$(cat "$H/VERSION" 2> /dev/null || echo "0.0.0-tempolang (unpacked)")
+
+die() { echo "tempo: $*" >&2; exit 1; }
+backend() { "$DATADIR_BACKEND" "$@"; }
+
+version() {
+  local f; f=$(backend store-format)
+  printf 'tempo %s\nVersion: %s\nClient: tempolang\nStore Format: %s\n' "$VERSION" "$VERSION" "$f"
+}
+
+node_help() {
+  cat << 'EOF'
+Start the node (tempolang: sx_validator_full behind a tempo-compatible front)
+
+Usage: tempo node [OPTIONS]
+
+Options:
+      --datadir <DATA_DIR>
+      --chain <CHAIN_OR_PATH>
+      --consensus.signing-key <PATH>
+      --consensus.signing-share <PATH>
+      --consensus.listen-address <ADDR>
+      --consensus.metrics-address <ADDR>
+      --http
+      --http.addr <HTTP_ADDR>
+      --http.port <HTTP_PORT>
+      --ws
+      --ws.addr <WS_ADDR>
+      --ws.port <WS_PORT>
+      --metrics <ADDR>
+      --faucet.enabled
+      --faucet.private-key <KEY>
+      --faucet.amount <AMOUNT>
+      --faucet.address <ADDRESS>
+      --tl.gossip <KEYS|*|off>
+      --tl.spec <N>
+      --tl.build-ms <MS>
+      --tl.block-ms <MS>
+      --tl.recw <N>
+      --tl.stream <MS>
+      --tl.overlap <0|1>
+      --tl.vxlog <0|1>
+      --tl.rpc-ring <BYTES>
+      --tl.timeout-ms <MS>
+      --tl.fetch-ms <MS>
+      --tl.alone-ms <MS>
+      --tl.verbose <N>
+      --tl.dry-run
+  -h, --help
+Any other reth or consensus flag is accepted and ignored.
+EOF
+}
+
+regenesis_help() {
+  cat << 'EOF'
+Rewrite block 0 to a new genesis, keeping the datadir's state
+
+Usage: tempo regenesis [OPTIONS] --chain <CHAIN> --datadir <DATA_DIR>
+
+Options:
+      --chain <CHAIN_OR_PATH>         the new genesis.json
+      --datadir <DATA_DIR>
+      --sync-validator-config-v2      replace the ValidatorConfigV2 account with the new genesis's
+      --sync-genesis-account <ADDR>   replace this account with the new genesis's
+  -h, --help
+EOF
+}
+
+# ed25519 public key of a "0x" + 64 hex digit private key file
+show_verification_key() {
+  local f= hex der
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --private-key) f=$2; shift 2 ;;
+      --private-key=*) f=${1#*=}; shift ;;
+      *) shift ;;
+    esac
+  done
+  [ -f "$f" ] || die "consensus show-verification-key: --private-key FILE"
+  hex=$(tr -d ' \n\r' < "$f"); hex=${hex#0x}
+  [[ $hex =~ ^[0-9a-fA-F]{64}$ ]] || die "$f: not a 0x-prefixed 32-byte hex key"
+  command -v openssl > /dev/null || die "show-verification-key needs openssl"
+  der=$(printf '302e020100300506032b657004220420%s' "$hex" | sed 's/../\\x&/g')
+  printf 'public key: 0x%s\n' "$(printf "$der" | openssl pkey -inform DER -pubout -outform DER | tail -c 32 | od -An -tx1 -v | tr -d ' \n')"
+}
+
+hostport_port() { echo "${1##*:}"; }
+
+run_node() {
+  local datadir= sk_file= share_file= cport= cmetrics= http=0 haddr=127.0.0.1 hport=8545
+  local ws=0 wport= metrics= faucet=0 fkey= famount= fadds=() chain=
+  local gossip=${TL_GOSSIP:-*} spec=${TL_SPEC:-} build_ms=${TL_BUILD_MS:-} block_ms=${TL_BLOCK_MS:-}
+  local recw=${TL_RECW:-} stream=${TL_STREAM:-} overlap=${TL_OVERLAP:-} vxlog=${TL_VXLOG:-} ring=${TL_RPC_RING:-0}
+  local tmo=${TL_TIMEOUT_MS:-2000} fetch=${TL_FETCH_MS:-300} alone=${TL_ALONE_MS:-20000} verbose=${TL_VERBOSE:-0}
+  local dry=${TL_DRY_RUN:-0} ignored=() a v
+  # boolean flags tempo and reth take (others take a value, or "--x=v")
+  local bools=" --http --ws --faucet.enabled --consensus.use-local-defaults --consensus.bypass-ip-check
+    --log.samply --log.tracy --jit --no-jit --dev --disable-discovery --no-persist-peers --full
+    --consensus.enable-subblocks --builder.disable-prewarming --engine.disable-prewarming
+    --txpool.disable-blobs-support --ipcdisable --auto-mine --tl.dry-run "
+  while [ $# -gt 0 ]; do
+    a=$1; v=
+    case $a in
+      --*=*) v=${a#*=}; a=${a%%=*}; shift ;;
+      --*) if [[ $bools == *" $a "* ]] || [ $# -lt 2 ] || [[ $2 == --* ]]; then shift; else v=$2; shift 2; fi ;;
+      -q|-v|-vv|-vvv|-vvvv) shift; continue ;;
+      *) ignored+=("$a"); shift; continue ;;
+    esac
+    case $a in
+      --datadir) datadir=$v ;;
+      --chain) chain=$v ;;
+      --consensus.signing-key) sk_file=$v ;;
+      --consensus.signing-share) share_file=$v ;;
+      --consensus.listen-address) cport=$(hostport_port "$v") ;;
+      --consensus.metrics-address) cmetrics=$v ;;
+      --http) http=1 ;;
+      --http.addr) haddr=$v ;;
+      --http.port) hport=$v ;;
+      --ws) ws=1 ;;
+      --ws.port) wport=$v ;;
+      --ws.addr) [ "$v" = "$haddr" ] || [ "$v" = 0.0.0.0 ] || ignored+=("$a=$v") ;;
+      --metrics) metrics=$v ;;
+      --faucet.enabled) faucet=1 ;;
+      --faucet.private-key) fkey=$v ;;
+      --faucet.amount) famount=$v ;;
+      --faucet.address) fadds+=("$v") ;;
+      --tl.gossip) gossip=$v ;;
+      --tl.spec) spec=$v ;;
+      --tl.build-ms) build_ms=$v ;;
+      --tl.block-ms) block_ms=$v ;;
+      --tl.recw) recw=$v ;;
+      --tl.stream) stream=$v ;;
+      --tl.overlap) overlap=$v ;;
+      --tl.vxlog) vxlog=$v ;;
+      --tl.rpc-ring) ring=$v ;;
+      --tl.timeout-ms) tmo=$v ;;
+      --tl.fetch-ms) fetch=$v ;;
+      --tl.alone-ms) alone=$v ;;
+      --tl.verbose) verbose=$v ;;
+      --tl.dry-run) dry=1 ;;
+      -h|--help) node_help; return 0 ;;
+      *) ignored+=("$a${v:+=$v}") ;;
+    esac
+  done
+  [ ${#ignored[@]} = 0 ] || echo "tempo: tempolang ignores: ${ignored[*]}" >&2
+  [ -n "$datadir" ] || die "node: --datadir is required"
+  backend initialized --datadir "$datadir" || die "node: $datadir is not initialized (tempo init)"
+  [ -n "$sk_file" ] || die "node: --consensus.signing-key is required (tempolang runs validators only)"
+  [ -n "$cport" ] || die "node: --consensus.listen-address is required"
+  local sk; sk=$(tr -d ' \n\r' < "$sk_file"); sk=${sk#0x}
+  [[ $sk =~ ^[0-9a-fA-F]{64}$ ]] || die "$sk_file: tempolang reads a plain key, 0x and 64 hex digits"
+  local share=-
+  if [ -n "$share_file" ] && [ -s "$share_file" ]; then share=$share_file; fi
+  if [ -n "$chain" ] && [ -f "$chain" ]; then
+    echo "tempo: --chain $chain: tempolang starts from the datadir's genesis ($(basename "$chain") as regenesis left it)" >&2
+  fi
+
+  local run input g
+  run=$(backend run-dir --datadir "$datadir")
+  input=$run/node.input
+  {
+    if [ "$http" = 1 ]; then
+      echo "H $hport $ring $haddr"
+      if [ "$ws" = 1 ] && [ -n "$wport" ] && [ "$wport" != "$hport" ]; then echo "J $wport"; fi
+    else
+      # no RPC: transactions come from the mempool file alone
+      : > "$run/mempool"; echo "M $run/mempool"
+    fi
+    if [ "$faucet" = 1 ]; then
+      [ -n "$fkey" ] && [ -n "$famount" ] && [ ${#fadds[@]} -gt 0 ] || die "node: --faucet.enabled needs --faucet.private-key, --faucet.amount and --faucet.address"
+      echo "Q $fkey $famount ${fadds[*]}"
+    fi
+    [ -z "$metrics" ] || echo "X $metrics"
+    [ -z "$cmetrics" ] || echo "Y $cmetrics"
+    case $gossip in
+      off|"") ;;
+      *) echo "$gossip" | tr , '\n' | sed '/^$/d; s/^0x//; s/^/G /' ;;
+    esac
+    [ -z "$spec" ] || echo "P $spec"
+    [ -z "$build_ms" ] || echo "K $build_ms"
+    [ -z "$block_ms" ] || echo "T $block_ms"
+    [ -z "$recw" ] || echo "W $recw"
+    [ -z "$vxlog" ] || echo "U $vxlog"
+    [ -z "$overlap" ] || echo "O $overlap"
+    [ -z "$stream" ] || echo "Z $stream"
+    backend node-input --datadir "$datadir"
+  } > "$input.part"
+  mv "$input.part" "$input"
+  g=$(backend genesis --datadir "$datadir")
+  local argv=("$BIN" "$cport" "$sk" "$share" "$g" 1000000000 "$run/journal" "$tmo" "$verbose" 0 "$fetch" 0 5 "$alone")
+  echo "tempo: tempolang validator on consensus port $cport, node input $input ($(grep -c '^[AS] ' "$input") A/S lines$(grep -q '^F ' "$input" && echo ", state-bloat dump"))" >&2
+  if [ "$dry" = 1 ]; then
+    printf '%s\n' "${argv[0]} $cport <sk> $share $g 1000000000 $run/journal $tmo $verbose 0 $fetch 0 5 $alone"
+    grep -v '^[AS] ' "$input"
+    return 0
+  fi
+  [ -x "$BIN" ] || die "no validator at $BIN (TL_VALIDATOR_BIN, or a packed tempo)"
+  exec "${argv[@]}" < "$input"
+}
+
+# global flags before the subcommand (tempo-setup -q db ...)
+args=("$@")
+while [ ${#args[@]} -gt 0 ]; do
+  case ${args[0]} in
+    -q|--quiet|-v|-vv|-vvv) args=("${args[@]:1}") ;;
+    *) break ;;
+  esac
+done
+set -- ${args[@]+"${args[@]}"}
+cmd=${1:-}; [ $# -gt 0 ] && shift
+case $cmd in
+  --version|-V|version) version ;;
+  -h|--help|help|"") echo "usage: tempo [--version] node|init|init-from-binary-dump|regenesis|db|consensus ..." ;;
+  node)
+    case " $* " in *" --help "*|*" -h "*) node_help; exit 0 ;; esac
+    run_node "$@" ;;
+  init|init-from-binary-dump)
+    case " $* " in *" --help "*) echo "Usage: tempo $cmd --chain <GENESIS> --datadir <DATA_DIR>$([ "$cmd" = init ] || echo " <DUMP>")"; exit 0 ;; esac
+    exec "$DATADIR_BACKEND" "$cmd" "$@" ;;
+  regenesis)
+    case " $* " in *" --help "*|*" -h "*) regenesis_help; exit 0 ;; esac
+    exec "$DATADIR_BACKEND" regenesis "$@" ;;
+  db)
+    case " $* " in *" state "*) exec "$DATADIR_BACKEND" db-state "$@" ;; esac
+    die "db: tempolang supports 'db ... state --format json [--limit N] ADDR' only" ;;
+  consensus)
+    sub=${1:-}; [ $# -gt 0 ] && shift
+    case $sub in
+      show-verification-key) show_verification_key "$@" ;;
+      *) die "consensus $sub: not supported by tempolang (show-verification-key only)" ;;
+    esac ;;
+  *) die "$cmd: not supported by tempolang's front" ;;
+esac

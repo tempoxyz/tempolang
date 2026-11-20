@@ -48,6 +48,9 @@ Missing, and added by this page: two-state postconditions (`old`), frame
 conditions, two-state (step) invariants, read-set and path properties,
 and refinement against a reference model.
 
+Status: ledger `ensures`/`old`/`when`/`modifies` are implemented
+(ARCHITECTURE.md, tl-ledger, Properties); the rest is design.
+
 ## Ledger properties
 
 ### `ensures` and `old`
@@ -225,6 +228,7 @@ error or diagnostic. The first ones:
 
 | bug | property | bugrev |
 |---|---|---|
+| #674 a compound's recipient base word not read when the sender failed (before T2) | `ensures read(policy_type[compound_recipient[id]]) when ...` on is_authorized_as | revert #674, expect `diag ensures` |
 | #670 builtin policy admin ops skip the counter read | `ensures read(policy_id_counter) when ...` on the admin ops | revert #670's spec edit, expect `diag ensures` |
 | #677 gen0's cached let skipped the reference's second read of a compound's policy word | `@refines` on the generated function (reads are part of refinement) | revert #677's `node fresh`, expect 135 |
 | nonce or counter moved backwards | step invariant `old(n) <= n` | an op that decrements, expect `diag invariant` |

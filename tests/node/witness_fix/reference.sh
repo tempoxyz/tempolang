@@ -14,7 +14,7 @@
 # fetch_witness_fix.sh rpc node_state grind ms.txt mw.txt (within the proof
 # window). The binaries (C = src-tl/crypto, S = src-tl):
 #   tlc build0 $S/rt.tl $S/node/hex.tl $C/keccak.tl $C/keccak_f.tl $S/rlp.tl $S/node/rlp.tl $S/node/vectors.tl \
-#     $S/node/iface.tl $S/node/witness.tl $S/node/state_store.tl $S/drivers/node_state.tl -o node_state
+#     $S/node/iface.tl $S/node/witness.tl $S/node/state_store.tl $S/node/state_api.tl $S/drivers/node_state.tl -o node_state
 #   tlc build0 $S/rt.tl $S/node/hex.tl $C/keccak.tl $C/keccak_f.tl $S/rlp.tl $S/node/rlp.tl $S/node/vectors.tl \
 #     $S/drivers/node_state_grind.tl -o grind
 # PROOF_BATCH (default 40): eth_getProof calls per JSON-RPC batch request.

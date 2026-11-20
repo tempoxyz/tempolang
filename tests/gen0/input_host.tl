@@ -50,6 +50,7 @@ node input virtual host t_virtual;
 node slot legacy = 7 field 4 8 account mut;
 node slot policy = 4 field 24 8;
 node slot bound = 4 field 23 1;
+node pad 4 field 0 23 kept;
 node entry install metered;
 node entry pair metered;
 node entry ordered metered;

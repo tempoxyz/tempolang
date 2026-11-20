@@ -197,7 +197,7 @@ fn pax_bad() -> u64 {
 
 // The shared and per-process tables as spans of their lengths. Each halts
 // while its table is unmapped (0).
-@trusted("pax_tab is 0 or the pax_shm map pax_init makes (its only assignment) of PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0") @span(return, PAX_TABW * 8) fn pax_g_tab() -> u64 {
+@trusted("pax_tab is 0 or the nd_shm map pax_init makes (its only assignment) of PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG bytes, at least PAX_TABW * 8; halts on 0") @span(return, PAX_TABW * 8) fn pax_g_tab() -> u64 {
     if pax_tab == 0 {
         return pax_bad();
     }
@@ -366,7 +366,7 @@ fn pax_zero(m: u64) -> u64 {
 @pre(w <= PAX_MAXW) fn pax_place(w: u64, smt: u64) -> u64 {
     let m = bufaddr(pax_am);
     pax_zero(m);
-    let nb = pax_getaff(m);
+    let nb = nd_getaff(m);
     if slt(nb, 1) == 1 {
         return w;
     }
@@ -544,15 +544,6 @@ fn pax_napn(i: u64) -> u64 {
     return i;
 }
 
-// MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write: 0 on failure.
-@trusted("mmap(2) of n bytes, shared and anonymous; 0 on failure") fn pax_shm(n: u64) -> u64 {
-    let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if m > 18446744073709547520 {
-        return 0;
-    }
-    return m;
-}
-
 // /proc/self/environ into b[0..cap): its length.
 @trusted("open, read and close of /proc/self/environ into the caller's cap bytes at b") fn pax_env_read(b: u64, cap: u64) -> u64 {
     let n = 0;
@@ -627,9 +618,9 @@ fn pax_init() -> u64 {
             return pax_bad();    // pax_place only lowers w
         }
     }
-    let m = pax_shm(PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG);
-    let s = pax_shm(2 * PAX_SSZ);
-    let l = pax_shm(2 * PAX_LOGCAP);
+    let m = nd_shm(PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG);
+    let s = nd_shm(2 * PAX_SSZ);
+    let l = nd_shm(2 * PAX_LOGCAP);
     if m == 0 || s == 0 || l == 0 {
         return 0;
     }
@@ -640,7 +631,7 @@ fn pax_init() -> u64 {
     pax_stg = s;
     pax_lgm = l;
     if pax_ps != 0 {
-        let q = pax_shm(8 * PAX_MAXW);
+        let q = nd_shm(8 * PAX_MAXW);
         if q == 0 || q >= 140737488355328 {
             pax_ps = 0;
         } else {
@@ -648,7 +639,7 @@ fn pax_init() -> u64 {
         }
     }
     if pax_sched != 0 && w >= 2 {
-        let k = pax_shm(8 * PAX_SKEW * PAX_CAP);
+        let k = nd_shm(8 * PAX_SKEW * PAX_CAP);
         if k == 0 || k >= 140737488355328 {
             pax_sched = 0;
         } else {
@@ -677,7 +668,7 @@ fn pax_droots() -> u64 {
     }
     let m = bufaddr(pax_dm);
     pax_zero(m);
-    if slt(pax_getaff(m), 1) == 1 {
+    if slt(nd_getaff(m), 1) == 1 {
         return 0;
     }
     let na = 0;
@@ -819,7 +810,7 @@ fn pax_await(g: u64) -> u64 {
                 return 0;
             }
             cr_wk(CR_SPIN, CR_WSLOT + w);
-            pax_yield();
+            nd_yield();
         }
     }
     cr_resume();
@@ -891,7 +882,7 @@ fn pax_start(base: u64, cnt: u64, txs: u64) -> u64 {
             tr = 1;
         }
         while w < pax_w && tr == 0 fuel PAX_MAXW {
-            let pid = pax_fork();
+            let pid = nd_fork();
             if pid == 0 {
                 pax_pinw(w);
                 if pax_nc != 0 {
@@ -966,7 +957,7 @@ fn pax_stop() -> u64 {
     while w < pax_live fuel PAX_MAXW {
         let pid = imp_px_pid[w];
         if pid != 0 {
-            pax_reap(pid);
+            nd_reap(pid, bufaddr(imp_px_st));
             imp_px_pid[w] = 0;
         }
         w = w + 1;
@@ -981,7 +972,7 @@ fn pax_stop() -> u64 {
 }
 
 // TL_PX_PERSIST: worker pid slot w.
-@trusted("pax_pp is 0 or the pax_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0") @span(return, PAX_MAXW * 8) fn pax_g_pp() -> u64 {
+@trusted("pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0") @span(return, PAX_MAXW * 8) fn pax_g_pp() -> u64 {
     if pax_pp == 0 {
         return pax_bad();
     }
@@ -1023,7 +1014,7 @@ fn pax_tree(ng: u64) -> u64 {
         i = i + 1;
     }
     pax_cpid = nd_getpid();
-    let pid = pax_fork();
+    let pid = nd_fork();
     if pid == 0 {
         pax_spawn(ng);
     }
@@ -1170,7 +1161,7 @@ fn pax_after() -> u64 {
 
 // The n bytes at offset off of the two write logs (pax_lgm, 2 * PAX_LOGCAP
 // bytes). Halts unless the logs are mapped and the n bytes lie inside them.
-@trusted("pax_lgm is 0 or the 2 * PAX_LOGCAP-byte pax_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off") @span(return, n) fn pax_lg_at(off: u64, n: u64) -> u64 {
+@trusted("pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off") @span(return, n) fn pax_lg_at(off: u64, n: u64) -> u64 {
     if pax_lgm == 0 || off > 2 * PAX_LOGCAP || n > 2 * PAX_LOGCAP - off {
         return pax_bad();
     }
@@ -2168,10 +2159,6 @@ fn pax_summary() -> u64 {
     return r;
 }
 
-@trusted("sched_getaffinity(2) of this process into the 128-byte mask m") fn pax_getaff(m: u64) -> u64 {
-    return syscall6(204, 0, 128, m, 0, 0, 0);
-}
-
 @trusted("sched_setaffinity(2) of this process to the 128-byte mask m") fn pax_affine(m: u64) -> u64 {
     syscall6(203, 0, 128, m, 0, 0, 0);
     return 0;
@@ -2191,10 +2178,6 @@ fn pax_summary() -> u64 {
     store64(bufaddr(pax_ts) + 8, 50000);
     syscall6(35, bufaddr(pax_ts), 0, 0, 0, 0, 0);
     return 0;
-}
-
-@trusted("sched_yield(2)") fn pax_yield() -> u64 {
-    return syscall6(24, 0, 0, 0, 0, 0, 0);
 }
 
 @trusted("node state interface: store/state.tl st_x_on (new slot entries in fresh pages while the workers live)") fn pax_x_on() -> u64 {
@@ -2232,25 +2215,13 @@ fn pax_summary() -> u64 {
     return 0;
 }
 
-@trusted("fork(2): the child's pid, 0 in the child") fn pax_fork() -> u64 {
-    return syscall6(57, 0, 0, 0, 0, 0, 0);
-}
-
 @trusted("clone(2) CLONE_PARENT | SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it") fn pax_clonep() -> u64 {
     return syscall6(56, 32785, 0, 0, 0, 0, 0);
 }
 
 
-
 @trusted("kill(2) SIGKILL of pid") fn pax_kill(pid: u64) -> u64 {
     return syscall6(62, pid, 9, 0, 0, 0, 0);
-}
-
-@trusted("kill(2) SIGKILL of pid, then wait4(2) into import.tl's imp_px_st, retried on EINTR") fn pax_reap(pid: u64) -> u64 {
-    syscall6(62, pid, 9, 0, 0, 0, 0);
-    while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
-    }
-    return 0;
 }
 
 @trusted("import.tl's imp_px_dead: wait4(2) WNOHANG on worker w") fn pax_dead(w: u64) -> u64 {

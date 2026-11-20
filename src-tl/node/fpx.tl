@@ -79,14 +79,6 @@ var fpx_restarts: u64;
 var fpx_r_bad: u64;              // of those, the mirror missed an operation
 var fpx_lbl: [u8; 64] = " fpx_forks= fpx_hands= fpx_waits= fpx_restarts= fpx_r_bad=";
 
-fn fpx_mmap_shared(n: u64) -> u64 {
-    let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if m > 18446744073709547520 {
-        return 0;
-    }
-    return m;
-}
-
 fn fpx_nap(us: u64) -> u64 {
     store64(bufaddr(fpx_ts), 0);
     store64(bufaddr(fpx_ts) + 8, us * 1000);
@@ -103,8 +95,8 @@ fn fpx_init() -> u64 {
     if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || fpx_ctl != 0 || ovl_on() == 0 {
         return 0;
     }
-    fpx_ctl = fpx_mmap_shared(4096);
-    fpx_log = fpx_mmap_shared(FPX_LOG);
+    fpx_ctl = nd_shm(4096);
+    fpx_log = nd_shm(FPX_LOG);
     fpx_pay = mmap(FPX_BUF);
     fpx_buf = mmap(FPX_BUF);
     fpx_eh = arena_alloc(FPX_HDR);

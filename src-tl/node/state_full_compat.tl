@@ -1,12 +1,12 @@
-// state_destroy for a tl-store state.tl that predates it (state_full.tl's
+// bk_state_destroy for a tl-store state.tl that predates it (state_full.tl's
 // build links this file only when STORE_DIR's state.tl has no
-// state_destroy; sources.sh STATE_FILES=full). Same semantics as tl-store's
+// bk_state_destroy; sources.sh STATE_FILES=full). Same semantics as tl-store's
 // later one: the account stops existing (nonce 0, balance 0, empty code)
 // and every non-zero slot of it is zeroed, all journaled, so state_revert
 // to an earlier checkpoint restores the account and its storage, and a
 // later write recreates it with empty storage.
 
-fn state_destroy(addr20: u64) -> u64 {
+fn bk_state_destroy(addr20: u64) -> u64 {
     let a = st_aget(addr20);
     if a == 0 {
         return IF_OK;
@@ -33,6 +33,6 @@ fn state_destroy(addr20: u64) -> u64 {
 }
 
 @total fn state_delete_account(addr20: u64) -> u64 {
-    return state_destroy(addr20);
+    return bk_state_destroy(addr20);
 }
 @legacy;

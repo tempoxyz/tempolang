@@ -34,6 +34,7 @@ node account t_acct;
 node slot legacy = 7 field 4 8 account mut;
 node slot policy = 4 field 24 8;
 node slot bound = 4 field 23 1;
+node pad 4 field 0 23 kept;
 node entry move metered;
 node entry move_pair metered;
 node abi_group acct_write;
