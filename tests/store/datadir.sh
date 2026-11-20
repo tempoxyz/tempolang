@@ -40,7 +40,7 @@ build_oracle() {
   # shellcheck disable=SC2086
   nice "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl \
     $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/store/mpt.tl $S/store/state_root.tl $SF \
-    $S/node/state_full.tl $S/drivers/node_state_full.tl -o "$W/sf"
+    $S/node/state_full.tl $S/node/state_api.tl $S/drivers/node_state_full.tl -o "$W/sf"
 }
 build_oracle
 oroot() { "$W/sf" 0 < "$1" | sed -n 's/.*genesis_root=\([0-9a-f]*\).*/0x\1/p' | head -1; }
