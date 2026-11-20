@@ -2152,16 +2152,6 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         if vt_stream == 0 {
             c = c * 9 / 8 + 64;
         }
-        // Never under PR_EST_MIN: a capped build then still measures, so
-        // one slow build cannot pin the estimate. A cold first build on a
-        // 1 GiB bloated datadir on disk (585 transfers in 1.2 s, the
-        // state's pages faulted in) measured 2 ms a transfer, capped every
-        // later selection at 233, and no later build reached PR_EST_MIN:
-        // 233-transfer blocks (570 tx/s) for the whole run, while the
-        // blocks themselves took 65 ms (docs/REAL_STATE.md).
-        if c < PR_EST_MIN {
-            c = PR_EST_MIN;
-        }
         if c < maxn {
             maxn = c;
             pr_selcap = c;
@@ -3144,7 +3134,14 @@ fn pr_end(parent: u64, view: u64, out: u64) -> u64 {
     if pr_ms > vt_build_ms_max {
         vt_build_ms_max = pr_ms;
     }
-    if pr_nsel >= PR_EST_MIN && pr_sb_union == 0 {
+    // A build the estimate capped measures too, whatever its size: else
+    // one slow build pins it. A cold first build on a 1 GiB bloated
+    // datadir on disk (585 transfers in 1.2 s, the state's pages faulted
+    // in) measured 2 ms a transfer and capped every later selection under
+    // PR_EST_MIN, so no later build measured: 233-transfer blocks
+    // (570 tx/s) for the whole run while each took 65 ms of its 300
+    // (docs/REAL_STATE.md).
+    if (pr_nsel >= PR_EST_MIN || (pr_selcap > 0 && pr_selcap < PR_COLD && pr_nsel * 8 >= pr_selcap * 7)) && pr_sb_union == 0 {
         let xs = pr_ms_exec * 1000000 / pr_nsel;
         let zs = 0;
         if pr_ms > pr_ms_sel + pr_ms_exec {
