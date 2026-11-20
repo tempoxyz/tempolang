@@ -15,11 +15,11 @@
 # txgen-run-preset-pipeline (txgen.nu pipeline; accounts funded by the dump):
 #   cold  right after the node answers (COLD=1: page cache dropped at start)
 #   warm  on the same running node, right after cold
-# Per phase, over the blocks after the first 5 (bench-e2e.nu's summary): tps
-# and mgas_s (included txs and gas of the kept blocks after the first, over the
-# first-to-last kept timestamp span), block time p50/p99, and read_b_per_tx:
-# bytes the block device holding the datadir read over the phase per included
-# tx (read amplification: the state bytes a payment costs from disk). Needs
+# Per phase, from the node's own blocks over RPC (load_sum.py; txgen's report
+# exists only when every transaction was included): tps, mgas_s, block time
+# p50/p99 over the blocks after the first 5, and read_b_per_tx: bytes the
+# block device holding the datadir read over the phase per included tx (read
+# amplification: the state bytes a payment costs from disk). Needs
 # TXGEN_TEMPO_BIN, TXGEN_BENCH_BIN and nu; the reference's source at $SD/src/tempo.
 set -eu
 . "$(dirname "$0")/lib.sh"; . "$(dirname "$0")/impl.sh"
@@ -84,7 +84,7 @@ dev=$(sb_dev "$dd")
 rsect() { awk -v d="$1" '$3 == d { print $6; exit }' /proc/diskstats; }
 for phase in cold warm; do
   [ $ok = 1 ] && kill -0 "$SB_PID" 2> /dev/null || break
-  r0=$(rsect "$dev")
+  r0=$(rsect "$dev"); h0=$(sb_head "$url")
   ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!
   TXGEN_TEMPO_BIN=$out/txgen-tempo TXGEN_BENCH_BIN=$out/bench tnu pipeline --preset "$PRESET" --preset-path "$spec" \
     --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase.json" \
@@ -92,25 +92,10 @@ for phase in cold warm; do
     > "$out/txgen-$phase.log" 2>&1 || echo "storage: load $impl $ds $phase: txgen exit $? ($out/txgen-$phase.log)" >&2
   kill "$smp" 2> /dev/null || :; wait "$smp" 2> /dev/null || :
   r1=$(rsect "$dev")
-  [ -f "$out/report-$phase.json" ] || continue
-  python3 -I - "$out/report-$phase.json" $(( (r1 - r0) * 512 )) > "$out/sum-$phase" << 'EOF' && sok=1 || sok=0
-import json, sys
-bl = sorted(json.load(open(sys.argv[1])).get("blocks") or [], key=lambda b: b.get("timestamp_ms", b.get("timestamp", 0) * 1000))
-ts = lambda b: b.get("timestamp_ms", b.get("timestamp", 0) * 1000)
-k = bl[5:]
-span = (ts(k[-1]) - ts(k[0])) / 1000 if len(k) > 1 else 0
-tx = sum(b.get("tx_count", b.get("transactions", 0)) for b in k[1:]); gas = sum(b.get("gas_used", 0) for b in k[1:])
-bt = sorted(ts(b) - ts(a) for a, b in zip(k, k[1:]))
-q = lambda p: bt[min(len(bt) - 1, int(len(bt) * p))] if bt else ""
-f = lambda x: "" if x == "" else x
-print("blocks", len(k)); print("txs", tx)
-print("tps", round(tx / span, 1) if span else ""); print("mgas_s", round(gas / span / 1e6, 2) if span else "")
-print("block_p50_ms", q(0.5)); print("block_p99_ms", q(0.99))
-print("read_b_per_tx", round(int(sys.argv[2]) / tx, 1) if tx else "")
-EOF
-  [ $sok = 1 ] || { echo "storage: load $impl $ds $phase: no summary of $out/report-$phase.json" >&2; continue; }
+  python3 -I "$SB_ROOT/scripts/storage/load_sum.py" "$url" "$h0" $(( (r1 - r0) * 512 )) "$out/blocks-$phase" > "$out/sum-$phase" && sok=1 || sok=0
+  [ $sok = 1 ] || { echo "storage: load $impl $ds $phase: no summary ($out/sum-$phase)" >&2; continue; }
   while read -r m v; do
-    case $m in blocks | txs) u=1 ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms) u=ms ;; *) u=B ;; esac
+    case $m in blocks | txs) u=1 ;; span_s) u=s ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms) u=ms ;; *) u=B ;; esac
     sb_emit "load_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum-$phase"
 done
