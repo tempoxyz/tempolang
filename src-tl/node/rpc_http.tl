@@ -11,19 +11,21 @@
 // are each answered, in order (rh_serve_all). A WebSocket upgrade goes to
 // node/rpc_ws.tl. Requests are served one at a time and never while a block
 // imports. Raw syscalls (socket 41, bind 49, listen 50, accept 43,
-// setsockopt 54, poll 7, read 0, write 1, close 3); names rh_.
+// setsockopt 54, poll 7, read 0, sendto 44, write 1 (a non-socket fd),
+// close 3); names rh_.
 
 const RH_BUF = 16777216;     // request bytes
 var rh_lfd: u64;             // listening socket + 1, 0 none
 var rh_lfd2: u64;            // a second listener (rh_listen2) + 1, 0 none
 var rh_addr: u64;            // the IPv4 address to bind: 1 << 32 | a << 24 | ... | d (node/val_harness.tl vh_addr); 0: 127.0.0.1
-var rh_buf: u64;
+var rh_buf: u64;             // 0 or the RH_BUF-byte nd_mmap mapping rh_listen made
 var rh_sa: [u8; 16];
 var rh_one: [u8; 8];
 var rh_tv: [u8; 16];
 const RH_KN = 128;           // kept HTTP connections
-var rh_pfd: [u8; 2072];      // stdin, the listener, read workers, WebSocket then kept HTTP connections, the second listener
-var rh_pmap: [u64; 259];     // pollfd slot -> WebSocket connection or kept HTTP slot
+const RH_PN = 259;           // pollfd slots: 2 + RWP_MAX + RW_N + RH_KN + 1 at most
+var rh_pfd: [u8; 2072];      // RH_PN pollfds (8 bytes each): stdin, the listener, read workers, WebSocket then kept HTTP connections, the second listener
+var rh_pmap: [u64; RH_PN];   // pollfd slot -> WebSocket connection or kept HTTP slot
 var rh_kfd: [u64; RH_KN];    // kept HTTP connections: fd + 1, 0 free
 var rh_kuse: [u64; RH_KN];   // when each was last served (rh_kseq)
 var rh_kseq: u64;
@@ -33,13 +35,15 @@ var rh_n_pipe: u64;          // requests answered from bytes read with an earlie
 var rh_keep_ok: u64;         // 1: the caller keeps this connection when the client asks
 var rh_used: u64;            // rh_serve: the request's bytes in rh_buf
 var rh_rest: u64;            // and the bytes read past it (the next pipelined request)
-var rh_hdr: u64;             // 256 bytes response header
+var rh_hd: [u8; 256];        // a response's head
 var rh_n_conn: u64;
-var rh_iov: [u8; 32];
-// rh_serve's struct msghdr { name, namelen, iov, iovlen, control,
-// controllen, flags }: only iov and iovlen are set (sendmsg reads it only)
-var rh_msg: [u8; 56];
 var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
+var rh_pf1: [u8; 8];         // rh_ready's pollfd
+
+// The calls into node/rpc_workers.tl, which is not checked yet, each a
+// one-line audited forwarder.
+@trusted("node/rpc_workers.tl's rwp_req (@legacy, not checked yet)") fn rhl_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 { return rwp_req(fd, n, hlen, p, pn); }
+@trusted("node/rpc_workers.tl's rwp_poll_done (@legacy, not checked yet)") fn rhl_poll_done(p: u64) -> u64 { return rwp_poll_done(p); }
 
 // A listening TCP socket on rh_addr:port (SO_REUSEADDR, backlog 65535,
 // which the kernel caps at net.core.somaxconn): its fd + 1, 0 when it
@@ -79,7 +83,7 @@ fn rh_sock(port: u64) -> u64 {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 0;
     }
-    return fd + 1;
+    return wadd(fd, 1);
 }
 
 fn rh_listen(port: u64) -> u64 {
@@ -87,8 +91,7 @@ fn rh_listen(port: u64) -> u64 {
     if port == 0 || rh_lfd != 0 {
         return 0;
     }
-    rh_buf = mmap(RH_BUF);
-    rh_hdr = arena_alloc(256);
+    rh_buf = nd_mmap(RH_BUF);
     let f = rh_sock(port);
     if f == 0 {
         return 1;
@@ -113,15 +116,26 @@ fn rh_listen2(port: u64) -> u64 {
     return 0;
 }
 
+// 1 when connection fd has bytes (or a close) waiting: poll(2) without
+// waiting.
+fn rh_ready(fd: u64) -> u64 {
+    mem_st64(bufaddr(rh_pf1), 1, 0, fd | (1 << 32));
+    let r = syscall6(7, bufaddr(rh_pf1), 1, 0, 0, 0, 0);
+    if sk_bad(r) || r == 0 {
+        return 0;
+    }
+    return 1;
+}
+
 // The connection accepted from listener l (fd + 1) served as rh_step
 // serves the first listener's.
 fn rh_accept(l: u64) -> u64 {
-    let c = syscall6(43, l - 1, 0, 0, 0, 0, 0);
+    let c = syscall6(43, wsub(l, 1), 0, 0, 0, 0, 0);
     if sk_bad(c) == 0 {
         // served now when its request is already here, else kept
         // until poll finds it readable (an idle keep-alive connection
         // a client opened ahead holds up nothing)
-        if rwp_ready(c) == 1 {
+        if rh_ready(c) == 1 {
             rh_conn(c, RH_KN);
         } else {
             rh_kput(c);
@@ -165,20 +179,24 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
     if sin == 0 {
         fd0 = 4294967295;    // -1: the slot is ignored
     }
-    store64(bufaddr(rh_pfd), fd0 | (1 << 32));
+    mem_st64(bufaddr(rh_pfd), RH_PN, 0, fd0 | (1 << 32));
     // with read workers (node/rpc_workers.tl) they accept, the follower
     // serves what they hand it
     if rwp_n == 0 {
-        store64(bufaddr(rh_pfd) + 8, (rh_lfd - 1) | (1 << 32));
+        mem_st64(bufaddr(rh_pfd), RH_PN, 1, wsub(rh_lfd, 1) | (1 << 32));
     } else {
-        store64(bufaddr(rh_pfd) + 8, 4294967295 | (1 << 32));
+        mem_st64(bufaddr(rh_pfd), RH_PN, 1, 4294967295 | (1 << 32));
     }
-    let np = 2 + rwp_poll_add(bufaddr(rh_pfd) + 16);
+    let na = rwp_poll_add();
+    if na > RWP_MAX {
+        na = RWP_MAX;
+    }
+    let np = 2 + na;
     let nk = np;
     let w = 0;
     while w < RW_N fuel RW_N {
-        if rw_fd[w] != 0 {
-            store64(bufaddr(rh_pfd) + 8 * np, (rw_fd[w] - 1) | (1 << 32));
+        if rw_fd[w] != 0 && np < RH_PN {
+            mem_st64(bufaddr(rh_pfd), RH_PN, np, wsub(rw_fd[w], 1) | (1 << 32));
             rh_pmap[np] = w;
             np = np + 1;
         }
@@ -188,11 +206,11 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
     // in the first slots are not always served first
     let nh = np;
     let ki = 0;
-    rh_krr = (rh_krr + 1) % RH_KN;
+    rh_krr = wadd(rh_krr, 1) % RH_KN;
     while ki < RH_KN fuel RH_KN {
-        let ks = (rh_krr + ki) % RH_KN;
-        if rh_kfd[ks] != 0 {
-            store64(bufaddr(rh_pfd) + 8 * np, (rh_kfd[ks] - 1) | (1 << 32));
+        let ks = wadd(rh_krr, ki) % RH_KN;
+        if rh_kfd[ks] != 0 && np < RH_PN {
+            mem_st64(bufaddr(rh_pfd), RH_PN, np, wsub(rh_kfd[ks], 1) | (1 << 32));
             rh_pmap[np] = ks;
             np = np + 1;
         }
@@ -200,19 +218,19 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
     }
     // the second listener (rh_listen2), last
     let nl2 = 0;
-    if rwp_n == 0 && rh_lfd2 != 0 {
+    if rwp_n == 0 && rh_lfd2 != 0 && np < RH_PN {
         nl2 = np;
-        store64(bufaddr(rh_pfd) + 8 * np, (rh_lfd2 - 1) | (1 << 32));
+        mem_st64(bufaddr(rh_pfd), RH_PN, np, wsub(rh_lfd2, 1) | (1 << 32));
         np = np + 1;
     }
     let r = syscall6(7, bufaddr(rh_pfd), np, ms, 0, 0, 0);
     if sk_bad(r) || r == 0 {
         return 0;
     }
-    rwp_poll_done(bufaddr(rh_pfd) + 16);
+    rhl_poll_done(bufaddr(rh_pfd) + 16);
     let pi = nk;
-    while pi < nh fuel RW_N {
-        if ((load64(bufaddr(rh_pfd) + 8 * pi) >> 48) & 65535) != 0 {
+    while pi < nh && pi < RH_PN fuel RH_PN {
+        if ((mem_ld64(bufaddr(rh_pfd), RH_PN, pi) >> 48) & 65535) != 0 {
             rws_readable(rh_pmap[pi]);
         }
         pi = pi + 1;
@@ -223,20 +241,20 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
     if nl2 != 0 {
         npk = nl2;
     }
-    while pi < npk fuel RH_KN {
-        if ((load64(bufaddr(rh_pfd) + 8 * pi) >> 48) & 65535) != 0 {
+    while pi < npk && pi < RH_PN fuel RH_PN {
+        if ((mem_ld64(bufaddr(rh_pfd), RH_PN, pi) >> 48) & 65535) != 0 {
             rh_kserve(rh_pmap[pi]);
         }
         pi = pi + 1;
     }
-    let ev1 = (load64(bufaddr(rh_pfd) + 8) >> 48) & 65535;
+    let ev1 = (mem_ld64(bufaddr(rh_pfd), RH_PN, 1) >> 48) & 65535;
     if ev1 != 0 {
         rh_accept(rh_lfd);
     }
-    if nl2 != 0 && ((load64(bufaddr(rh_pfd) + 8 * nl2) >> 48) & 65535) != 0 {
+    if nl2 != 0 && nl2 < RH_PN && ((mem_ld64(bufaddr(rh_pfd), RH_PN, nl2) >> 48) & 65535) != 0 {
         rh_accept(rh_lfd2);
     }
-    if sin == 1 && ((load64(bufaddr(rh_pfd)) >> 48) & 65535) != 0 {
+    if sin == 1 && ((mem_ld64(bufaddr(rh_pfd), RH_PN, 0) >> 48) & 65535) != 0 {
         return 1;
     }
     return 2;
@@ -256,12 +274,12 @@ fn rh_kput(c: u64) -> u64 {
         }
         k = k + 1;
     }
-    if k == RH_KN {
-        syscall6(3, rh_kfd[old] - 1, 0, 0, 0, 0, 0);
+    if k >= RH_KN {
+        syscall6(3, wsub(rh_kfd[old], 1), 0, 0, 0, 0, 0);
         k = old;
     }
-    rh_kseq = rh_kseq + 1;
-    rh_kfd[k] = c + 1;
+    rh_kseq = wadd(rh_kseq, 1);
+    rh_kfd[k] = wadd(c, 1);
     rh_kuse[k] = rh_kseq;
     return k;
 }
@@ -274,15 +292,15 @@ fn rh_conn(c: u64, k: u64) -> u64 {
     let r = rh_serve_all(c);
     rh_keep_ok = 0;
     if r == 4 {
-        if k == RH_KN {
+        if k >= RH_KN {
             rh_kput(c);
         } else {
-            rh_kseq = rh_kseq + 1;
+            rh_kseq = wadd(rh_kseq, 1);
             rh_kuse[k] = rh_kseq;
         }
         return 1;
     }
-    if k != RH_KN {
+    if k < RH_KN {
         rh_kfd[k] = 0;
     }
     if r != 2 {
@@ -292,11 +310,11 @@ fn rh_conn(c: u64, k: u64) -> u64 {
 }
 
 fn rh_kserve(k: u64) -> u64 {
-    if rh_kfd[k] == 0 {
+    if k >= RH_KN || rh_kfd[k] == 0 {
         return 0;
     }
-    rh_n_kept = rh_n_kept + 1;
-    return rh_conn(rh_kfd[k] - 1, k);
+    rh_n_kept = wadd(rh_n_kept, 1);
+    return rh_conn(wsub(rh_kfd[k], 1), k);
 }
 
 // rh_serve on fd, then each pipelined request read along with it (moved to
@@ -304,16 +322,24 @@ fn rh_kserve(k: u64) -> u64 {
 // having sent it already), while the connection stays kept (4).
 fn rh_serve_all(fd: u64) -> u64 {
     let r = rh_serve(fd);
-    while r == 4 && rh_rest > 0 fuel 1000000 {
-        mem_copy(rh_buf, rh_buf + rh_used, rh_rest);
-        rh_pre = rh_rest;
-        rh_n_pipe = rh_n_pipe + 1;
+    while r == 4 && rh_rest > 0 fuel 18446744073709551615 {
+        // rh_serve leaves rh_used + rh_rest <= RH_BUF
+        let u = rh_used;
+        let m = rh_rest;
+        if rh_buf == 0 || u > RH_BUF || m > RH_BUF - u {
+            return 1;
+        }
+        let b = mem_sl(rh_buf, RH_BUF, 0, RH_BUF);
+        mem_copy(b, mem_sl(b, RH_BUF, u, m), m);
+        rh_pre = m;
+        rh_n_pipe = wadd(rh_n_pipe, 1);
         r = rh_serve(fd);
     }
     return r;
 }
 
-// Serves connections until stdin has input.
+// Serves connections until stdin has input (the caller, drivers/
+// node_follow.tl, forks the head's read workers first: rwp_fresh).
 fn rh_wait() -> u64 {
     if rh_lfd == 0 {
         return 0;
@@ -321,8 +347,7 @@ fn rh_wait() -> u64 {
     if rh_line_ready() == 1 {
         return 0;
     }
-    rwp_fresh();
-    while 1 fuel 1000000000000 {
+    while 1 fuel 18446744073709551615 {
         if rh_step(1, 4294967295) == 1 {
             return 0;
         }
@@ -337,16 +362,20 @@ fn rh_serve_ready(n: u64) -> u64 {
         return 0;
     }
     let k = 0;
-    while k < n && rh_step(0, 0) == 2 fuel 1024 {
+    while k < n && k < 1024 && rh_step(0, 0) == 2 fuel 1024 {
         k = k + 1;
     }
     return k;
 }
 
-// Case-insensitive match of the literal s (lower case) at p.
-fn rh_ieq(p: u64, s: u64) -> u64 {
+// Case-insensitive match of the literal s (lower case, NUL-terminated in
+// its sn bytes) at p: 1 when every byte of it matches within p's n bytes.
+@total @span(p, n, s, sn) fn rh_ieq(p: u64, n: u64, s: u64, sn: u64) -> u64 {
     let i = 0;
-    while load8(s + i) != 0 fuel 64 {
+    while i < sn && i < 64 && load8(s + i) != 0 fuel 64 {
+        if i >= n {
+            return 0;
+        }
         let c = load8(p + i);
         if c >= 'A' && c <= 'Z' {
             c = c + 32;
@@ -365,17 +394,25 @@ var rh_ok: [u8; 96] = "HTTP/1.1 200 OK|Content-Type: application/json|Connection
 var rh_ok_ka: [u8; 80] = "HTTP/1.1 200 OK|Content-Type: application/json|Content-Length: ";
 var rh_bad_req: [u8; 96] = "HTTP/1.1 400 Bad Request|Content-Length: 0|Connection: close||";
 
-// The literal s into dst with each '|' as CRLF; returns the bytes written.
-fn rh_crlf(dst: u64, s: u64) -> u64 {
+// The literal s (NUL-terminated in its sn bytes) into dst's dn bytes with
+// each '|' as CRLF; returns the bytes written (it stops where dst is full).
+@total @span(dst, dn, s, sn) fn rh_crlf(dst: u64, dn: u64, s: u64, sn: u64) -> u64 {
     let i = 0;
     let o = 0;
-    while load8(s + i) != 0 fuel 4096 {
-        if load8(s + i) == '|' {
+    while i < sn && i < 4096 && load8(s + i) != 0 fuel 4096 {
+        let c = load8(s + i);
+        if c == '|' {
+            if o >= dn || dn - o < 2 {
+                return o;
+            }
             store8(dst + o, 13);
             store8(dst + o + 1, 10);
             o = o + 2;
         } else {
-            store8(dst + o, load8(s + i));
+            if o >= dn {
+                return o;
+            }
+            store8(dst + o, c);
             o = o + 1;
         }
         i = i + 1;
@@ -384,32 +421,59 @@ fn rh_crlf(dst: u64, s: u64) -> u64 {
 }
 
 fn rh_send_bad(fd: u64) -> u64 {
-    let n = rh_crlf(rh_hdr, bufaddr(rh_bad_req));
-    return rh_write(fd, rh_hdr, n);
+    let n = rh_crlf(bufaddr(rh_hd), 256, bufaddr(rh_bad_req), 96);
+    if n > 256 {
+        return 1;
+    }
+    return rh_write(fd, bufaddr(rh_hd), n);
 }
 
-// Every write to a client is send/sendmsg with MSG_NOSIGNAL: a client that
-// closed before its answer (txgen's request timeout, a pool it dropped) is
-// an EPIPE here, not a SIGPIPE that kills the whole RPC process and its
-// workers; a non-socket fd (ENOTSOCK: a test's stderr) is written plainly.
-// rh_serve sends head and body in one sendmsg, so a kept connection's
-// response leaves in one go rather than its body waiting on the head's ACK.
+// Every write to a client is send(2) (sendto 44) with MSG_NOSIGNAL: a
+// client that closed before its answer (txgen's request timeout, a pool it
+// dropped) is an EPIPE here, not a SIGPIPE that kills the whole RPC process
+// and its workers; a non-socket fd (ENOTSOCK: a test's stderr) is written
+// plainly.
 const RH_NOSIG = 16384;
+const RH_MORE = 32768;       // MSG_MORE
 
-fn rh_write(fd: u64, a: u64, n: u64) -> u64 {
+// The n bytes at a to fd; 0 when all were written.
+@total @span(a, n) fn rh_write(fd: u64, a: u64, n: u64) -> u64 {
     let k = 0;
-    while k < n fuel 1048576 {
+    while k < n fuel 18446744073709551615 {
         let r = syscall6(44, fd, a + k, n - k, RH_NOSIG, 0, 0);
-        if r == wsub(0, 88) { r = syscall6(1, fd, a + k, n - k, 0, 0, 0); }
-        if sk_bad(r) || r == 0 { return 1; }
+        if r == wsub(0, 88) {
+            r = syscall6(1, fd, a + k, n - k, 0, 0, 0);
+        }
+        if sk_bad(r) || r == 0 || r > n - k {
+            return 1;
+        }
         k = k + r;
     }
     return 0;
 }
 
-fn rh_lit_len(s: u64) -> u64 {
+// rh_write with MSG_MORE as well: the bytes wait for the next write on fd
+// and leave with it (a response's head with its body, in one segment rather
+// than the body waiting on the head's ACK).
+@total @span(a, n) fn rh_write_more(fd: u64, a: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n fuel 18446744073709551615 {
+        let r = syscall6(44, fd, a + k, n - k, RH_NOSIG | RH_MORE, 0, 0);
+        if r == wsub(0, 88) {
+            r = syscall6(1, fd, a + k, n - k, 0, 0, 0);
+        }
+        if sk_bad(r) || r == 0 || r > n - k {
+            return 1;
+        }
+        k = k + r;
+    }
+    return 0;
+}
+
+// The length of the literal s (NUL-terminated in its sn bytes).
+@total @span(s, sn) fn rh_lit_len(s: u64, sn: u64) -> u64 {
     let n = 0;
-    while load8(s + n) != 0 fuel 4096 {
+    while n < sn && n < 4096 && load8(s + n) != 0 fuel 4096 {
         n = n + 1;
     }
     return n;
@@ -417,7 +481,7 @@ fn rh_lit_len(s: u64) -> u64 {
 
 // One request on fd: headers, then Content-Length bytes of body.
 fn rh_serve(fd: u64) -> u64 {
-    rh_n_conn = rh_n_conn + 1;
+    rh_n_conn = wadd(rh_n_conn, 1);
     rh_rest = 0;
     // 5 s receive and send timeouts (SO_RCVTIMEO 20, SO_SNDTIMEO 21) so a
     // silent client, or one that reads no answers, cannot stall the follower
@@ -428,12 +492,16 @@ fn rh_serve(fd: u64) -> u64 {
     // bytes a read worker already read (node/rpc_workers.tl rwp_recv)
     let n = rh_pre;
     rh_pre = 0;
+    if rh_buf == 0 || n > RH_BUF {
+        return 1;
+    }
+    let b = mem_sl(rh_buf, RH_BUF, 0, RH_BUF);
     let body = 0;
     let clen = 0;
-    while body == 0 fuel 65536 {
+    while body == 0 fuel 18446744073709551615 {
         let i = 3;
-        while i < n fuel RH_BUF {
-            if load8(rh_buf + i) == 10 && load8(rh_buf + i - 1) == 13 && load8(rh_buf + i - 2) == 10 && load8(rh_buf + i - 3) == 13 {
+        while i < n && i < RH_BUF fuel RH_BUF {
+            if mem_ld8(b, RH_BUF, i) == 10 && mem_ld8(b, RH_BUF, i - 1) == 13 && mem_ld8(b, RH_BUF, i - 2) == 10 && mem_ld8(b, RH_BUF, i - 3) == 13 {
                 body = i + 1;
                 break;
             }
@@ -445,49 +513,64 @@ fn rh_serve(fd: u64) -> u64 {
         if n >= 65536 {
             return rh_send_bad(fd);
         }
-        let r = syscall6(0, fd, rh_buf + n, RH_BUF - n, 0, 0, 0);
-        if sk_bad(r) || r == 0 {
+        let room = RH_BUF - n;
+        let r = syscall6(0, fd, mem_sl(b, RH_BUF, n, room), room, 0, 0, 0);
+        if sk_bad(r) || r == 0 || r > room {
             return 1;
         }
         n = n + r;
     }
-    // a read worker hands WebSocket upgrades to the follower
-    if rwp_role == 1 && rwp_upgrade(body) == 1 {
-        return rwp_handoff(fd, n);
+    if body > n || n > RH_BUF {
+        return 1;
     }
-    if rws_try_upgrade(fd, rh_buf, body, rh_buf + body, n - body) == 1 {
+    // a read worker hands WebSocket upgrades to the follower
+    if rwp_role == 1 {
+        let hu = rhl_req(fd, n, body, 0, 0);
+        if hu != 0 {
+            return hu;
+        }
+    }
+    let en = n - body;
+    if rws_try_upgrade(fd, mem_sl(b, RH_BUF, 0, body), body, mem_sl(b, RH_BUF, body, en), en) == 1 {
         return 2;
     }
-    // Content-Length
+    // Content-Length (at most 64 spaces before its digits, 20 digits)
     let p = 0;
-    while p + 15 < body fuel RH_BUF {
-        if (p == 0 || load8(rh_buf + p - 1) == 10) && rh_ieq(rh_buf + p, bufaddr(rh_cl)) == 1 {
+    while p + 15 < body && p < RH_BUF fuel RH_BUF {
+        let pn = RH_BUF - p;
+        if (p == 0 || mem_ld8(b, RH_BUF, p - 1) == 10) && rh_ieq(mem_sl(b, RH_BUF, p, pn), pn, bufaddr(rh_cl), 24) == 1 {
             let q = p + 15;
-            while load8(rh_buf + q) == ' ' fuel 64 {
+            let t = 0;
+            while t < 64 && q < RH_BUF && mem_ld8(b, RH_BUF, q) == ' ' fuel 64 {
                 q = q + 1;
+                t = t + 1;
             }
-            while load8(rh_buf + q) >= '0' && load8(rh_buf + q) <= '9' fuel 20 {
-                clen = clen * 10 + load8(rh_buf + q) - '0';
+            t = 0;
+            while t < 20 && q < RH_BUF fuel 20 {
+                let c = mem_ld8(b, RH_BUF, q);
+                if c < '0' || c > '9' {
+                    break;
+                }
+                // wrapping, as a 20-digit length always has
+                clen = wadd(wmul(clen, 10), c - '0');
                 q = q + 1;
+                t = t + 1;
             }
             break;
         }
         p = p + 1;
     }
-    if clen > RH_BUF - body {
+    if body > RH_BUF || clen > RH_BUF - body {
         return rh_send_bad(fd);
     }
-    while n < body + clen fuel 1048576 {
-        let r2 = syscall6(0, fd, rh_buf + n, body + clen - n, 0, 0, 0);
-        if sk_bad(r2) || r2 == 0 {
+    let end = body + clen;
+    while n < end fuel 18446744073709551615 {
+        let want = end - n;
+        let r2 = syscall6(0, fd, mem_sl(b, RH_BUF, n, want), want, 0, 0, 0);
+        if sk_bad(r2) || r2 == 0 || r2 > want {
             return 1;
         }
         n = n + r2;
-    }
-    // and the methods that change or read the follower's own pool, filters
-    // or subscriptions
-    if rwp_role == 1 && rwp_main_only(rh_buf + body, clen) == 1 {
-        return rwp_handoff(fd, n);
     }
     // an HTTP/1.1 connection stays open (4) unless it asked for
     // Connection: close, in a read worker or where the caller keeps it
@@ -496,59 +579,66 @@ fn rh_serve(fd: u64) -> u64 {
     if rwp_role == 1 || rh_keep_ok == 1 {
         ka = rwp_keep(body);
     }
-    rh_used = body + clen;
-    rh_rest = n - rh_used;
+    rh_used = end;
+    rh_rest = n - end;
     if ka == 0 {
         rh_rest = 0;
     }
-    // (a front worker's eth_sendRawTransaction calls: node/rpc_workers.tl)
-    rfr_handle(rh_buf + body, clen);
+    // the request answered into rj (node/rpc_workers.tl rwp_req: a read
+    // worker hands the methods that change or read the follower's own pool,
+    // filters or subscriptions to it; a front worker stages
+    // eth_sendRawTransaction calls)
+    let hm = rhl_req(fd, n, body, mem_sl(b, RH_BUF, body, clen), clen);
+    if hm != 0 {
+        return hm;
+    }
+    let hd = bufaddr(rh_hd);
     let h = 0;
     if ka == 1 {
-        h = rh_crlf(rh_hdr, bufaddr(rh_ok_ka));
+        h = rh_crlf(hd, 256, bufaddr(rh_ok_ka), 80);
     } else {
-        h = rh_crlf(rh_hdr, bufaddr(rh_ok));
+        h = rh_crlf(hd, 256, bufaddr(rh_ok), 96);
     }
-    // decimal length + CRLF CRLF
+    // decimal length + CRLF CRLF (at most 20 digits)
+    if h > 200 {
+        return 1;
+    }
     let v = rj_n;
-    let d = 0;
+    let d = 1;
     let t = v;
-    while 1 fuel 24 {
+    while t >= 10 && d < 24 fuel 24 {
         d = d + 1;
         t = t / 10;
-        if t == 0 {
-            break;
-        }
     }
     let k = d;
     while k > 0 fuel 24 {
         k = k - 1;
-        store8(rh_hdr + h + k, '0' + v % 10);
+        store8(hd + h + k, '0' + v % 10);
         v = v / 10;
     }
     h = h + d;
-    store8(rh_hdr + h, 13);
-    store8(rh_hdr + h + 1, 10);
-    store8(rh_hdr + h + 2, 13);
-    store8(rh_hdr + h + 3, 10);
+    store8(hd + h, 13);
+    store8(hd + h + 1, 10);
+    store8(hd + h + 2, 13);
+    store8(hd + h + 3, 10);
     h = h + 4;
-    store64(bufaddr(rh_iov), rh_hdr);
-    store64(bufaddr(rh_iov) + 8, h);
-    store64(bufaddr(rh_iov) + 16, rj);
-    store64(bufaddr(rh_iov) + 24, rj_n);
-    store64(bufaddr(rh_msg) + 16, bufaddr(rh_iov));
-    store64(bufaddr(rh_msg) + 24, 2);
-    let w = syscall6(46, fd, bufaddr(rh_msg), RH_NOSIG, 0, 0, 0);
-    if sk_bad(w) {
+    // the head with MSG_MORE, so it leaves with the body in one segment (a
+    // kept connection's body never waits on the head's ACK)
+    let bn = rj_n;
+    if bn > RJ_CAP {
         return 1;
     }
-    if w < h {
-        if rh_write(fd, rh_hdr + w, h - w) != 0 {
+    if bn == 0 {
+        if rh_write(fd, hd, h) != 0 {
             return 1;
         }
-        w = h;
+        return 4 * ka;
     }
-    if rh_write(fd, rj + (w - h), rj_n - (w - h)) != 0 {
+    let m = rj_mem();
+    if rh_write_more(fd, hd, h) != 0 {
+        return 1;
+    }
+    if rh_write(fd, m, bn) != 0 {
         return 1;
     }
     return 4 * ka;

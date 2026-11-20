@@ -2604,6 +2604,11 @@ fn main() -> u64 {
     let num = 0;
     let nt = 0;
     while 1 fuel 1000000000 {
+        // the head's read workers (node/rpc_workers.tl), then the RPC
+        // served until the next input line
+        if rh_lfd != 0 && rh_line_ready() == 0 {
+            rwp_fresh();
+        }
         rh_wait();
         if fol_line() == 0 {
             break;

@@ -36,9 +36,7 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 // Raw syscalls without memory arguments, and the calls into files that are
 // not checked yet, each a one-line audited forwarder.
 @total fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
-@trusted("exit_group (231): no memory argument, does not return") fn spv_exit_group() -> u64 { return syscall6(231, 0, 0, 0, 0, 0, 0); }
-@trusted("node/val_rpc.tl's spv_env (@legacy, not checked yet)") fn spvl_spv_env() -> u64 { return spv_env(); }
-@trusted("node/val_rpc.tl's spv_cg (@legacy, not checked yet)") fn spvl_spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 { return spv_cg(base, cap, p, dst, n); }
+@total fn spv_exit_group() -> u64 { return syscall6(231, 0, 0, 0, 0, 0, 0); }
 @trusted("node/val_rpc.tl's spv_rput (@legacy, not checked yet)") fn spvl_spv_rput(base: u64, cap: u64, cw: u64, cr: u64, typ: u64, a: u64, an: u64, b: u64, bn: u64) -> u64 { return spv_rput(base, cap, cw, cr, typ, a, an, b, bn); }
 @trusted("node/val_rpc.tl's spv_rget (@legacy, not checked yet)") fn spvl_spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 { return spv_rget(base, cap, cw, cr, dst, dcap); }
 @trusted("node/val_rpc.tl's spv_take_block (@legacy, not checked yet)") fn spvl_spv_take_block(q: u64) -> u64 { return spv_take_block(q); }
@@ -53,6 +51,7 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
     }
     return spv_ctl;
 }
+@trusted("spv_m2 is 0 or the SPV_M2-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, SPV_M2) fn spv_m2p() -> u64 { if spv_m2 == 0 { exit(72); } return spv_m2; }
 @trusted("spv_sb is 0 or the SPV_SB-byte nd_mmap mapping spv_start made (its only assignment; never unmapped); halts on 0") @span(return, SPV_SB) fn spv_sbp() -> u64 {
     if spv_sb == 0 {
         exit(72);
@@ -76,7 +75,7 @@ fn spv_nap(us: u64) -> u64 {
 // node_start, before the recovery workers start: 1 when the mempool
 // process runs.
 fn spv_start() -> u64 {
-    if vr_on == 0 || spvl_spv_env() != 1 {
+    if vr_on == 0 || vgl_imp_env(bufaddr(spv_k), 12, spv_dflt) != 1 {
         return 0;
     }
     if spv_role != 0 {
@@ -298,7 +297,7 @@ fn spv_replay() -> u64 {
             break;
         }
         let eh = spv_ehp();
-        spvl_spv_cg(spv_m2, SPV_M2, r, eh, SPV_EH);
+        spv_cg(spv_m2p(), SPV_M2, r, eh, SPV_EH);
         let len = load64(eh);
         let op = load64(eh + 8);
         if len < SPV_EH {
@@ -317,7 +316,7 @@ fn spv_replay() -> u64 {
             return k;
         }
         if pn > 0 {
-            spvl_spv_cg(spv_m2, SPV_M2, wadd(r, SPV_EH), spv_sb, pn);
+            spv_cg(spv_m2p(), SPV_M2, wadd(r, SPV_EH), spv_sbp(), pn);
         }
         store64(c + SPV_C_MR, wadd(r, len));
         spv_apply(op, pn);

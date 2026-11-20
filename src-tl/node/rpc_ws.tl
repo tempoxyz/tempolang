@@ -103,15 +103,16 @@ var rw_m_var2: [u8; 128] = "`, expected one of `newHeads`, `logs`, `newPendingTr
 
 // ---- connections -------------------------------------------------------------
 
-// The value after header name k (lower case, with its colon) in the head
-// h..h+n, its offset in rw_vo and length in rw_vn; 1 when present.
+// The value after header name k (lower case, with its colon, NUL-terminated
+// in its kn bytes) in the head h..h+n, its offset in rw_vo and length in
+// rw_vn; 1 when present.
 var rw_vo: u64;
 var rw_vn: u64;
-fn rw_header(h: u64, n: u64, k: u64) -> u64 {
-    let kl = rh_lit_len(k);
+fn rw_header(h: u64, n: u64, k: u64, kn: u64) -> u64 {
+    let kl = rh_lit_len(k, kn);
     let p = 0;
     while p + kl < n fuel 65536 {
-        if (p == 0 || load8(h + p - 1) == 10) && rh_ieq(h + p, k) == 1 {
+        if (p == 0 || load8(h + p - 1) == 10) && rh_ieq(h + p, n - p, k, kn) == 1 {
             let q = p + kl;
             while q < n && load8(h + q) == ' ' fuel 256 {
                 q = q + 1;
@@ -137,10 +138,10 @@ fn rw_header(h: u64, n: u64, k: u64) -> u64 {
 // bytes already read after the head) and returns 1; else 0.
 fn rws_try_upgrade(fd: u64, h: u64, n: u64, extra: u64, en: u64) -> u64 {
     rw_init();
-    if rw_header(h, n, bufaddr(rw_k_upgrade)) == 0 || rw_vn != 9 || rh_ieq(rw_vo, bufaddr(rw_websocket)) == 0 {
+    if rw_header(h, n, bufaddr(rw_k_upgrade), 16) == 0 || rw_vn != 9 || rh_ieq(rw_vo, rw_vn, bufaddr(rw_websocket), 16) == 0 {
         return 0;
     }
-    if rw_header(h, n, bufaddr(rw_k_key)) == 0 || rw_vn == 0 || rw_vn > 64 {
+    if rw_header(h, n, bufaddr(rw_k_key), 24) == 0 || rw_vn == 0 || rw_vn > 64 {
         return 0;
     }
     let i = 0;
@@ -150,7 +151,7 @@ fn rws_try_upgrade(fd: u64, h: u64, n: u64, extra: u64, en: u64) -> u64 {
     if i == RW_N || en > RW_IN {
         return 0;
     }
-    let o = rh_crlf(rw_hd, bufaddr(rw_101));
+    let o = rh_crlf(rw_hd, 512, bufaddr(rw_101), 128);
     o = o + rws_accept(rw_vo, rw_vn, rw_hd + o);
     store8(rw_hd + o, 13);
     store8(rw_hd + o + 1, 10);

@@ -754,15 +754,25 @@ fn spv_cp(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 {
+@total @span(base, cap, dst, n) fn spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 {
+    if cap == 0 {
+        exit(9);
+    }
     let o = p % cap;
+    if o >= cap {
+        return 0;
+    }
     let a = n;
-    if o + a > cap {
+    if a > cap - o {
         a = cap - o;
     }
-    mem_copy(dst, base + o, a);
+    mem_copy(dst, mem_sl(base, cap, o, a), a);
     if a < n {
-        mem_copy(dst + a, base, n - a);
+        // a record never outgrows its ring (the writer checks)
+        if n - a > cap {
+            exit(9);
+        }
+        mem_copy(mem_sl(dst, n, a, n - a), base, n - a);
     }
     return 0;
 }

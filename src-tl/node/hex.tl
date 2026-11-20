@@ -101,7 +101,7 @@
 }
 
 // The process ids forked workers compare to find their parent gone.
-@trusted("getpid(2): no memory argument") fn nd_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
+@total fn nd_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
 @trusted("getppid(2): no memory argument") fn nd_getppid() -> u64 { return syscall6(110, 0, 0, 0, 0, 0, 0); }
 
 // Process control for the forked workers (node/vpx.tl, node/spv.tl,
