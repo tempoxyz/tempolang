@@ -1012,7 +1012,7 @@ fn rc_open() -> u64 {
 
 // InsufficientFeeTokenBalance: required max_fee, have the larger fallback
 // balance (fee_manager.rs resolve_fee_token's richest candidate).
-@grant(rawstate) fn rc_fee_numbers() -> u64 {
+@grant(rawstate) @effect(txstate) fn rc_fee_numbers() -> u64 {
     w_to_be(rc_freq, 0, hd_rpc_mw);
     let b2 = rc_tw(9);
     hd_balance(hd_a_path, bufaddr(rc_from), rc_fhave);
@@ -1067,7 +1067,7 @@ fn rc_take_out(p: u64, n: u64) -> u64 {
 // the block is dropped).
 var rc_trace: u64;
 var rc_tr: u64;
-fn rc_exec(gl: u64) -> u64 {
+@grant(txstate) fn rc_exec(gl: u64) -> u64 {
     rc_on = 0;
     rc_used = 0;
     rc_refund = 0;
@@ -1787,7 +1787,7 @@ fn rc_fail_revert() -> u64 {
 // resolves to (or, when no fallback token covers the fee, the larger
 // candidate balance) times 1e12 over the max fee per gas, saturated to u64.
 var rc_allow: u64;
-@grant(rawstate) fn rc_allowance(gl: u64) -> u64 {
+@grant(rawstate) @effect(txstate) fn rc_allowance(gl: u64) -> u64 {
     rc_allow = 0;
     if rc_open() != 0 {
         return 1;
@@ -1856,7 +1856,7 @@ var rc_allow: u64;
 // reth's prepare_call_env sets it for eth_call and eth_createAccessList
 // (node/rpc_access.tl); 1 when an error was set.
 var rc_gl: u64;
-fn rc_prepare(o: u64, oe: u64) -> u64 {
+@grant(txstate) fn rc_prepare(o: u64, oe: u64) -> u64 {
     rc_set_env();
     if rc_parse(o, oe) != 0 {
         return 1;
@@ -1953,7 +1953,7 @@ fn rc_fail_allow(gl: u64) -> u64 {
 
 var rc_runs: u64;               // executions of the last estimate (stats)
 
-fn rpc_eth_estimate(o: u64, oe: u64) -> u64 {
+@grant(txstate) fn rpc_eth_estimate(o: u64, oe: u64) -> u64 {
     rc_set_env();
     if rc_parse(o, oe) != 0 {
         return 1;

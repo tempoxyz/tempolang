@@ -400,6 +400,66 @@ fn hd_valid_fee_token(a20: u64) -> u64 {
     return hd_usd(a20, 0);
 }
 
+// ---- the transaction handler's own state accesses (txstate) ---------------
+// The handler's big phase functions (hd_aa, tempo_tx_pre, hd_fee_pre,
+// hd_fee_post, hd_ka_apply) touch state whose gas is the transaction's
+// (intrinsic, key-authorization or fee gas), not a precompile's. They hold
+// @grant(txstate), not @grant(rawstate): each access goes through one of
+// these accessors (or hd_balance, hd_validator_token, hd_paused_peek,
+// hd_ka_store_u64), which hold the rawstate grant and carry @effect(txstate),
+// so a precompile (no txstate grant) cannot call them, and a new raw
+// accessor call inside a phase function is error 90.
+@grant(rawstate) @effect(txstate) fn hd_tx_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+    return hd_sload(a20, k32, out32);
+}
+
+@grant(rawstate) @effect(txstate) fn hd_tx_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+    return hd_sstore(a20, k32, v32);
+}
+
+// The fee token's currency (when cur) and the payer's balance, read for
+// resolve_fee_context's warm set (k32 and out32: the caller's scratch).
+@grant(rawstate) @effect(txstate) fn hd_tx_fee_warm(cur: u64, k32: u64, out32: u64) -> u64 {
+    if cur {
+        hd_zero(k32, 32);
+        store8(k32 + 31, HD_T20_CURRENCY);
+        hd_sload(hd_fee_token, k32, out32);
+    }
+    return hd_balance(hd_fee_token, hd_fee_payer, out32);
+}
+
+// Warm slot kw of account slot ai (an access list entry: intrinsic gas).
+@grant(rawstate) @effect(txstate) @total fn hd_tx_warm_slot(ai: u64, kw: u64) -> u64 {
+    let e = sx_sfind(0, ai, kw, 1);
+    if e == 0 {
+        rt_fatal(95); return 0;
+    }
+    if e > SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    sx_warm_slot(e - 1);
+    return 0;
+}
+
+// Transient slot kk of account slot ai := kv.
+@grant(rawstate) @effect(txstate) @total fn hd_tx_tset(ai: u64, kk: u64, kv: u64) -> u64 {
+    let ke = sx_sfind(1, ai, kk, 1);
+    if ke == 0 {
+        rt_fatal(95); return 0;
+    }
+    if ke > SX_MAXT {
+        rt_fatal(95); return 0;
+    }
+    sx_t_write(ke - 1, kv);
+    return 0;
+}
+
+// out32 := slot k32 of a20 as it stands, unwarmed (HD_KADEBUG's trace).
+@grant(rawstate) @effect(txstate) fn hd_tx_peek(a20: u64, k32: u64, out32: u64) -> u64 {
+    w_to_be(out32, 0, sx_ent(hd_ent(a20, k32)) + 40);
+    return 0;
+}
+
 // ---- resolve_fee_context's reads -------------------------------------------
 // The resolution functions (hd_resolve_token, hd_usd, hd_fee_cover,
 // hd_fee_check) hold no rawstate grant: hd_fsload is their only storage
@@ -526,7 +586,7 @@ fn hd_usd(a20: u64, ens: u64) -> u64 {
 }
 
 // Balance of holder20 in token20 into out32.
-@effect(rawstate) fn hd_balance(token20: u64, holder20: u64, out32: u64) -> u64 {
+@grant(rawstate) @effect(txstate) fn hd_balance(token20: u64, holder20: u64, out32: u64) -> u64 {
     hd_map(hd_k, holder20, 20, HD_T20_BALANCES);
     return hd_sload(token20, hd_k, out32);
 }
@@ -828,7 +888,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 
 // 1 when the fee token is paused (TIP20 transfer_fee_pre_tx check_not_paused,
 // tip20/mod.rs:1472: FeeTokenPaused), read without warming.
-@effect(rawstate) fn hd_paused_peek(a20: u64) -> u64 {
+@grant(rawstate) @effect(txstate) fn hd_paused_peek(a20: u64) -> u64 {
     let k = hd_tw(17);
     hd_zero(k, 32);
     store8(k + 31, HD_T20_PAUSED);
@@ -850,7 +910,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 
 // Validator token of the block beneficiary (env coinbase): stored
 // preference, else pathUSD.
-@effect(rawstate) fn hd_validator_token(env: u64) -> u64 {
+@grant(rawstate) @effect(txstate) fn hd_validator_token(env: u64) -> u64 {
     let k = hd_tw(13);
     hd_map(k, env + BE_COINBASE, 20, HD_FM_VALIDATOR);
     let v = hd_tw(14);
@@ -869,7 +929,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 // the payer cannot cover it (the transaction is invalid). T1C+: the fee
 // swap's pool liquidity is reserved in the fee manager's transient storage
 // (reserve_fee_liquidity), which burn and rebalanceSwap check.
-@grant(rawstate) fn hd_fee_pre(coll: AmountW) -> u64 {
+@grant(txstate) fn hd_fee_pre(coll: AmountW) -> u64 {
     hd_fp_init();
     hd_zero(hd_fp_hop, 20);
     np_noncred_clear();              // resolve_fee_context: non_creditable_slots.clear()
@@ -889,7 +949,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
         let ck = hd_tw(13);
         hd_zero(ck, 32);
         store8(ck + 31, HD_T20_CURRENCY);
-        hd_sload(hd_fee_token, ck, hd_tw(14));
+        hd_tx_sload(hd_fee_token, ck, hd_tw(14));
     }
     if hd_is_tip20(hd_fee_token) && hd_paused_peek(hd_fee_token) {
         return 1;                    // FeeTokenPaused
@@ -939,7 +999,7 @@ fn hd_noncred_set() -> u64 {
 // coll - actual to the payer, credit collected_fees[beneficiary][validator
 // token] with actual (same-token route; cross-token AMM swaps at 9970/10000
 // counted in hd_nunsup), and arm the Transfer(payer, fee manager, actual) log.
-@grant(rawstate) fn hd_fee_post(actual_in: AmountW, coll: AmountW, env: u64) -> u64 {
+@grant(txstate) fn hd_fee_post(actual_in: AmountW, coll: AmountW, env: u64) -> u64 {
     hd_fp_init();
     // private copy: callers' scratch words (hd_xw) are reused by the
     // keychain refund below
@@ -1001,12 +1061,12 @@ fn hd_noncred_set() -> u64 {
     let v = hd_tw(19);
     px_fee = 1;
     px_fee_amt(amount);
-    hd_sload(hd_a_fm, k, v);
+    hd_tx_sload(hd_a_fm, k, v);
     let w = hd_fpw(4);
     w_from_be(w, v, 0, 32);
     w_add(w, w, amount);
     w_to_be(v, 0, w);
-    hd_sstore(hd_a_fm, k, v);
+    hd_tx_sstore(hd_a_fm, k, v);
     px_fee = 0;
     return 0;
 }
@@ -1534,7 +1594,7 @@ fn hd_chctx_get() -> u64 {
 // refunds and the floor, before the journal closes (settle_transaction).
 // chain: the tx passed validate_chain_id (tz_chain_ok), so fees are
 // collected only for a tx of this chain.
-@grant(rawstate) fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
+@grant(txstate) fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
     hd_aa_init();
     hd_kc_transient(hd_sender);      // resolve_fee_context: set_tx_origin
     // seed_upgrade_authority (T14+): an EIP-7702 authorization list makes
@@ -1555,13 +1615,7 @@ fn hd_chctx_get() -> u64 {
         }
         hd_resolve_token(hd_ctx_tx, hd_sender, hd_rpc_mw);
         if hd_is_tip20(hd_fee_token) {
-            if w_is_zero(hd_rpc_mw) == 0 {
-                let ck = hd_tw(13);
-                hd_zero(ck, 32);
-                store8(ck + 31, HD_T20_CURRENCY);
-                hd_sload(hd_fee_token, ck, hd_tw(14));
-            }
-            hd_balance(hd_fee_token, hd_fee_payer, hd_tw(14));
+            hd_tx_fee_warm(w_is_zero(hd_rpc_mw) == 0, hd_tw(13), hd_tw(14));
         }
         w_zero(coll);
     }
@@ -1937,7 +1991,7 @@ sealed IntrOk = hd_intr_ok;
     return intr + n;
 }
 
-@grant(rawstate) fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
+@grant(txstate) fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
     let s = pv[tx];
     hd_aa_unsup = 0;
@@ -2273,14 +2327,7 @@ sealed IntrOk = hd_intr_ok;
         while q < pl[ks] fuel 65536 {
             let kw = hd_xw(15);
             na_span(kw, fld(ks, q));
-            let e = sx_sfind(0, ai, kw, 1);
-            if e == 0 {
-                rt_fatal(95); return 0;
-            }
-            if e > SX_MAXS {
-                rt_fatal(95); return 0;
-            }
-            sx_warm_slot(e - 1);
+            hd_tx_warm_slot(ai, kw);
             q = q + 1;
         }
         k = k + 1;
@@ -2370,13 +2417,7 @@ sealed IntrOk = hd_intr_ok;
         // the fee token, which collect_fee would otherwise make
         hd_rpc_mw_once();
         w_copy(hd_rpc_mw, maxw);
-        if w_is_zero(maxw) == 0 {
-            let ck = hd_xw(14);
-            hd_zero(ck, 32);
-            store8(ck + 31, HD_T20_CURRENCY);
-            hd_sload(hd_fee_token, ck, hd_xw(15));
-        }
-        hd_balance(hd_fee_token, hd_fee_payer, hd_xw(15));
+        hd_tx_fee_warm(w_is_zero(maxw) == 0, hd_xw(14), hd_xw(15));
     }
     // apply_nonce: from T14 a registered configurable sender carries the
     // [0xef] marker and may still send owner- or keychain-signed txs
@@ -2423,7 +2464,7 @@ sealed IntrOk = hd_intr_ok;
         w_to_be(kb, 0, nkw);
         hd_nonce_slot(ns, sender, kb);
         let v = hd_xw(20);
-        hd_sload(hd_a_nonce, ns, v);
+        hd_tx_sload(hd_a_nonce, ns, v);
         if hd_be64(v) != nonce || hd_iszero(v, 24) == 0 {
             return hd_tx_drop(txj, hd_inv(18));
         }
@@ -2454,7 +2495,7 @@ sealed IntrOk = hd_intr_ok;
         let dk = hd_xw(8);
         hd_map2(dk, kk, 20, d0);
         let dv = hd_xw(7);
-        w_to_be(dv, 0, sx_ent(hd_ent(hd_a_kc, dk)) + 40);
+        hd_tx_peek(hd_a_kc, dk, dv);
         put(75); put(65); put(32); put_num(load64(env + BE_NUMBER)); put(32); put_num(now); put(32);
         put_num(md); put(32); hd_phex(sender, 20); put(32); hd_phex(kk, 20); put(32);
         hd_phex(dk, 32); put(32); hd_phex(dv, 32); put(10);
@@ -2496,14 +2537,7 @@ sealed IntrOk = hd_intr_ok;
             let kv = hd_xw(11);
             w_set64(kk, HD_KC_TKEY);
             w_from_be(kv, hd_kid, 0, 20);
-            let ke = sx_sfind(1, kai, kk, 1);
-            if ke == 0 {
-                rt_fatal(95); return 0;
-            }
-            if ke > SX_MAXT {
-                rt_fatal(95); return 0;
-            }
-            sx_t_write(ke - 1, kv);
+            hd_tx_tset(kai, kk, kv);
             if w_is_zero(coll) == 0 && hd_eq(hd_fee_payer, sender, 20) {
                 if hd_kc_spend(sender, hd_fee_token, coll) != 0 {
                     return hd_tx_drop(txj, hd_inv(47));
@@ -2932,7 +2966,7 @@ var hd_rw: u64;          // 16 scratch words
 }
 
 // update_rewards(holder) of token tok: the cached delegate into out20.
-@grant(rawstate) fn hd_rw_update(tok: u64, holder20: u64, out20: u64) -> u64 {
+@grant(rawstate) @effect(txstate) fn hd_rw_update(tok: u64, holder20: u64, out20: u64) -> u64 {
     let base = hd_rww(0);
     hd_map(base, holder20, 20, 17);
     let k = hd_rww(1);
@@ -3021,7 +3055,7 @@ var hd_rw: u64;          // 16 scratch words
 }
 
 // The fee path's rewards step for holder moving amount (add = 1: refund in).
-fn hd_rw_fee(tok: Addr20, holder20: Addr20, amount: AmountW, add: u64) -> u64 {
+@grant(txstate) fn hd_rw_fee(tok: Addr20, holder20: Addr20, amount: AmountW, add: u64) -> u64 {
     if gas_tempo >= Fork.T8 {
         return 0;
     }
@@ -3095,7 +3129,7 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
     return 0;
 }
 
-@effect(rawstate) fn hd_ka_store_u64(slot32: u64, x: u64) -> u64 {
+@grant(rawstate) @effect(txstate) fn hd_ka_store_u64(slot32: u64, x: u64) -> u64 {
     let v = hd_kb(39);
     hd_u64_32(v, x);
     hd_sstore(hd_a_kc, slot32, v);
@@ -3446,7 +3480,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
 }
 
 // Set::insert(el): nothing when present, else its position and a push.
-@grant(rawstate) fn hd_set_ins(len32: u64, el: u64, klen: u64) -> u64 {
+@grant(rawstate) @effect(txstate) fn hd_set_ins(len32: u64, el: u64, klen: u64) -> u64 {
     let p1 = hd_sw(4);
     hd_ka_add(p1, len32, 1);
     let ps = hd_sw(6);
@@ -3489,7 +3523,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
 
 // Set::write(recipients rl): the old values' positions cleared, the new
 // values and positions, the length, then the stale tail cleared.
-@grant(rawstate) fn hd_set_write(len32: u64, rl: u64) -> u64 {
+@grant(rawstate) @effect(txstate) fn hd_set_write(len32: u64, rl: u64) -> u64 {
     let r = hd_set_len(len32);
     if r != 0 {
         return r - 1;
@@ -3534,7 +3568,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
 // authorize_key for sender at time now (validated by hd_ka_check): the key
 // row, its limits and call-scope tree, and KeyAuthorized. 0, or 1 when the
 // state is not what a fresh key needs (unavailable).
-@grant(rawstate) fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
+@grant(txstate) fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
     hd_ka_init();
     let a = fld(ka, 0);
     let kid = hd_ka_kid;
@@ -3573,7 +3607,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
         return 2;                    // ExpiryInPast (is_t0(): not under Genesis)
     }
     let old = hd_kb(4);
-    hd_sload(hd_a_kc, ks, old);
+    hd_tx_sload(hd_a_kc, ks, old);
     if hd_iszero(old + 23, 8) == 0 || load8(old + 21) != 0 {
         return 2;                    // KeyAlreadyExists / KeyAlreadyRevoked
     }
@@ -3599,7 +3633,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
         let w1 = hd_kb(27);
         hd_map2(w1, po[wf0], 32, w0);
         let wv = hd_kb(28);
-        hd_sload(hd_a_kc, w1, wv);
+        hd_tx_sload(hd_a_kc, w1, wv);
         if hd_iszero(wv, 32) == 0 {
             return 2;                // KeyAuthorizationWitnessAlreadyBurned
         }
@@ -3611,7 +3645,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
     store8(row + 22, hd_ka_has(a, 4));
     let adm = hd_ka_has(a, 7);
     store8(row + 20, adm);
-    hd_sstore(hd_a_kc, ks, row);
+    hd_tx_sstore(hd_a_kc, ks, row);
     // spending_limits[keccak(account || key)][token]
     let b = hd_kb(6);
     hd_copy(b, sender, 20);
@@ -3630,7 +3664,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
             hd_zero(am, 32);
             let af = fld(it, 1);
             hd_copy(am + 32 - pl[af], po[af], pl[af]);
-            hd_sstore(hd_a_kc, st, am);
+            hd_tx_sstore(hd_a_kc, st, am);
             if gas_tempo >= Fork.T3 {
                 if hd_iszero(am, 16) == 0 {
                     return 2;        // InvalidSpendingLimit (> u128)
@@ -3653,7 +3687,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
                 hd_put64be(pk + 8, period);
                 let st1 = hd_kb(12);
                 hd_ka_add(st1, st, 1);
-                hd_sstore(hd_a_kc, st1, pk);
+                hd_tx_sstore(hd_a_kc, st1, pk);
             }
             j = j + 1;
         }
