@@ -70,11 +70,6 @@ var s5_ready: u64;
     return 0;
 }
 
-// x rotated right by n, 1 <= n <= 63.
-fn ct_s5_rotr(x: u64, n: u64) -> u64 {
-    return (x >> n) | (x << (64 - n));
-}
-
 // One compression of s5blk into s5h.
 fn ct_s5_block() -> u64 {
     let t = 0;
@@ -87,8 +82,8 @@ fn ct_s5_block() -> u64 {
     while t < 80 fuel 64 {
         let x = s5w[t - 15];
         let y = s5w[t - 2];
-        let s0 = ct_s5_rotr(x, 1) ^ ct_s5_rotr(x, 8) ^ (x >> 7);
-        let s1 = ct_s5_rotr(y, 19) ^ ct_s5_rotr(y, 61) ^ (y >> 6);
+        let s0 = rotr(x, 1) ^ rotr(x, 8) ^ (x >> 7);
+        let s1 = rotr(y, 19) ^ rotr(y, 61) ^ (y >> 6);
         s5w[t] = wadd(wadd(s5w[t - 16], s0), wadd(s5w[t - 7], s1));
         t = t + 1;
     }
@@ -102,10 +97,10 @@ fn ct_s5_block() -> u64 {
     let h = s5h[7];
     let i = 0;
     while i < 80 fuel 80 {
-        let bs1 = ct_s5_rotr(e, 14) ^ ct_s5_rotr(e, 18) ^ ct_s5_rotr(e, 41);
+        let bs1 = rotr(e, 14) ^ rotr(e, 18) ^ rotr(e, 41);
         let ch = (e & f) ^ ((e ^ 18446744073709551615) & g);
         let t1 = wadd(wadd(wadd(h, bs1), wadd(ch, s5k[i])), s5w[i]);
-        let bs0 = ct_s5_rotr(a, 28) ^ ct_s5_rotr(a, 34) ^ ct_s5_rotr(a, 39);
+        let bs0 = rotr(a, 28) ^ rotr(a, 34) ^ rotr(a, 39);
         let maj = (a & b) ^ (a & c) ^ (b & c);
         let t2 = wadd(bs0, maj);
         h = g;
