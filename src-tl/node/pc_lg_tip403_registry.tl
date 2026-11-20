@@ -947,6 +947,7 @@ fn tlg_tip403_registry_check_receive_policy(a: u64) -> u64 {
     let c = 0;
     c = 0;
     tlg_tip403_registry_get(w + 1056, 7, a + 64, w);
+    lr_bool(w + 1056);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
     }
@@ -1042,6 +1043,7 @@ fn tlg_tip403_registry_check_receive_policy(a: u64) -> u64 {
                         c = 0;
                         tlg_tip403_registry_get(w + 1056, 8, a + 64, w);
                         tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                        lr_bool(w + 1088);
                         lr_set(w + 1120, 1, 0, 0, 0);
                         if lr_cmp(w + 1088, w + 1120) == 1 {
                             c = 1;
@@ -1201,6 +1203,7 @@ fn tlg_tip403_registry_check_receive_policy(a: u64) -> u64 {
                 c = 0;
                 tlg_tip403_registry_get(w + 1056, 10, a + 64, w);
                 tlg_tip403_registry_get(w + 1088, 3, w + 1056, a);
+                lr_bool(w + 1088);
                 lr_set(w + 1120, 1, 0, 0, 0);
                 if lr_cmp(w + 1088, w + 1120) == 1 {
                     c = 1;
@@ -1259,6 +1262,7 @@ fn tlg_tip403_registry_check_receive_policy(a: u64) -> u64 {
                                 c = 0;
                                 tlg_tip403_registry_get(w + 1056, 8, a + 64, w);
                                 tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                lr_bool(w + 1088);
                                 lr_set(w + 1120, 1, 0, 0, 0);
                                 if lr_cmp(w + 1088, w + 1120) == 1 {
                                     c = 1;
@@ -1593,6 +1597,7 @@ fn tlg_tip403_registry_check_receive_policy(a: u64) -> u64 {
                                 c = 0;
                                 tlg_tip403_registry_get(w + 1056, 8, a + 64, w);
                                 tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                lr_bool(w + 1088);
                                 lr_set(w + 1120, 1, 0, 0, 0);
                                 if lr_cmp(w + 1088, w + 1120) == 1 {
                                     c = 1;
@@ -1772,6 +1777,7 @@ fn tlg_tip403_registry_migrate_transfer_policy_ids(a: u64) -> u64 {
         if c == 1 {
             c = 0;
             tlg_tip403_registry_get(w + 1056, 15, a + 64, w);
+            lr_bool(w + 1056);
             if lr_cmp(w + 1056, w) == 1 {
                 c = 1;
             }
@@ -1802,6 +1808,7 @@ fn tlg_tip403_registry_migrate_transfer_policy_id(a: u64) -> u64 {
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         tlg_tip403_registry_get(w + 1120, 15, a + 32, w);
+        lr_bool(w + 1120);
         if lr_cmp(w + 1120, w) == 1 {
             c = 1;
         }
@@ -1832,6 +1839,7 @@ fn tlg_tip403_registry_token_policy_id(a: u64) -> u64 {
     tlg_tip403_registry_get(w + 1056, 27, w, w);
     if lr_cmp(w + 1056, w) == 1 {
         tlg_tip403_registry_get(w + 1088, 15, a, w);
+        lr_bool(w + 1088);
         lr_set(w + 1120, 1, 0, 0, 0);
         if lr_cmp(w + 1088, w + 1120) == 1 {
             c = 1;
@@ -1861,6 +1869,7 @@ fn tlg_tip403_registry_token_transfer_policy_id(a: u64) -> u64 {
     }
     c = 0;
     tlg_tip403_registry_get(w + 1056, 15, a, w);
+    lr_bool(w + 1056);
     lr_set(w + 1088, 1, 0, 0, 0);
     if lr_cmp(w + 1056, w + 1088) == 1 {
         c = 1;
@@ -1978,6 +1987,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                     c = 0;
                                     tlg_tip403_registry_get(w + 1056, 5, a, w);
                                     tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                    lr_bool(w + 1088);
                                     lr_set(w + 1120, 1, 0, 0, 0);
                                     if lr_cmp(w + 1088, w + 1120) == 1 {
                                         c = 1;
@@ -2064,6 +2074,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                         c = 0;
                                         tlg_tip403_registry_get(w + 1056, 6, a, w);
                                         tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                        lr_bool(w + 1088);
                                         lr_set(w + 1120, 1, 0, 0, 0);
                                         if lr_cmp(w + 1088, w + 1120) == 1 {
                                             c = 1;
@@ -2144,6 +2155,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                         c = 0;
                                         tlg_tip403_registry_get(w + 1056, 4, a, w);
                                         tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                        lr_bool(w + 1088);
                                         lr_set(w + 1120, 1, 0, 0, 0);
                                         if lr_cmp(w + 1088, w + 1120) == 1 {
                                             c = 1;
@@ -2232,6 +2244,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                     c = 0;
                                     tlg_tip403_registry_get(w + 1056, 5, a, w);
                                     tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                    lr_bool(w + 1088);
                                     lr_set(w + 1120, 1, 0, 0, 0);
                                     if lr_cmp(w + 1088, w + 1120) == 1 {
                                         c = 1;
@@ -2333,6 +2346,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                             c = 0;
                                             tlg_tip403_registry_get(w + 1056, 5, a, w);
                                             tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                            lr_bool(w + 1088);
                                             lr_set(w + 1120, 1, 0, 0, 0);
                                             if lr_cmp(w + 1088, w + 1120) == 1 {
                                                 c = 1;
@@ -2373,6 +2387,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                 c = 0;
                                 tlg_tip403_registry_get(w + 1056, 4, a, w);
                                 tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                lr_bool(w + 1088);
                                 lr_set(w + 1120, 1, 0, 0, 0);
                                 if lr_cmp(w + 1088, w + 1120) == 1 {
                                     c = 1;
@@ -2432,6 +2447,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                                 c = 0;
                                                 tlg_tip403_registry_get(w + 1056, 5, a, w);
                                                 tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                                lr_bool(w + 1088);
                                                 lr_set(w + 1120, 1, 0, 0, 0);
                                                 if lr_cmp(w + 1088, w + 1120) == 1 {
                                                     c = 1;
@@ -2527,6 +2543,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                                     c = 0;
                                                     tlg_tip403_registry_get(w + 1056, 5, a, w);
                                                     tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                                    lr_bool(w + 1088);
                                                     lr_set(w + 1120, 1, 0, 0, 0);
                                                     if lr_cmp(w + 1088, w + 1120) == 1 {
                                                         c = 1;
@@ -2609,6 +2626,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                                     c = 0;
                                                     tlg_tip403_registry_get(w + 1056, 5, a, w);
                                                     tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                                    lr_bool(w + 1088);
                                                     lr_set(w + 1120, 1, 0, 0, 0);
                                                     if lr_cmp(w + 1088, w + 1120) == 1 {
                                                         c = 1;
@@ -2669,6 +2687,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                                 c = 0;
                                                 tlg_tip403_registry_get(w + 1056, 5, a, w);
                                                 tlg_tip403_registry_get(w + 1088, 3, w + 1056, a + 32);
+                                                lr_bool(w + 1088);
                                                 lr_set(w + 1120, 1, 0, 0, 0);
                                                 if lr_cmp(w + 1088, w + 1120) == 1 {
                                                     c = 1;
@@ -2731,6 +2750,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                     }
                     c = 0;
                     tlg_tip403_registry_get(w + 1056, 3, a, a + 32);
+                    lr_bool(w + 1056);
                     lr_set(w + 1088, 1, 0, 0, 0);
                     if lr_cmp(w + 1056, w + 1088) == 1 {
                         c = 1;

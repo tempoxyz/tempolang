@@ -7,7 +7,7 @@
 # fresh lets (drive_fresh_let.tl), pad_whole.tl's whole and kept pads
 # (drive_pad_whole.tl), tscalar.tl's transient scalars beside packed cells
 # (drive_tscalar.tl), checked.tl's checked narrow reads
-# (drive_checked.tl), bytes_arg.tl's host-decoded bytes argument and model
+# (drive_checked.tl), bool_word.tl's bool reads (drive_bool_word.tl), bytes_arg.tl's host-decoded bytes argument and model
 # cell (drive_bytes_arg.tl), input_word.tl's word-wide plain inputs
 # (drive_input_word.tl); gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
@@ -26,7 +26,7 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
-  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ]; then
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ] && [ "$1" != input_word ] && [ "$1" != hook ] && [ "$1" != bool_word ]; then
     if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
     fi
@@ -51,6 +51,7 @@ run stale_ok tls drive_stale_ok "a read of a record word at a new key reloads it
 run pad_whole tlh drive_pad_whole "a whole pad cleared by its word's writes from T4, kept before; a kept pad stays, its metered write loads the word again from T4"
 run tscalar tlt drive_tscalar "transient scalars beside packed cells: one tload each, a tstore when written"
 run checked tlk drive_checked "checked narrow reads: Panic(0x11) above the width, metered and unmetered; packed unchecked"
+run bool_word tlo drive_bool_word "a bool cell is its stored word's != 0: a whole word or packed byte of 2 reads true"
 run input_word tlw drive_input_word "plain inputs as wide as their externs: an address and a bytes32 read whole"
 # list.tl: list cells, a scalar view, system N and a raw entry (gen0 accepts
 # it; the node runs the generated current_committee module, whose behavior
