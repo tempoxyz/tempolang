@@ -2152,6 +2152,16 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
         if vt_stream == 0 {
             c = c * 9 / 8 + 64;
         }
+        // Never under PR_EST_MIN: a capped build then still measures, so
+        // one slow build cannot pin the estimate. A cold first build on a
+        // 1 GiB bloated datadir on disk (585 transfers in 1.2 s, the
+        // state's pages faulted in) measured 2 ms a transfer, capped every
+        // later selection at 233, and no later build reached PR_EST_MIN:
+        // 233-transfer blocks (570 tx/s) for the whole run, while the
+        // blocks themselves took 65 ms (docs/REAL_STATE.md).
+        if c < PR_EST_MIN {
+            c = PR_EST_MIN;
+        }
         if c < maxn {
             maxn = c;
             pr_selcap = c;
