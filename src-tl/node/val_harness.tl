@@ -532,7 +532,9 @@ fn vh_serve() -> u64 {
                         if n > VH_RS {
                             n = VH_RS;
                         }
-                        syscall6(1, c, bufaddr(vh_rs), n, 0, 0, 0);
+                        // send(MSG_NOSIGNAL): a scraper gone before
+                        // its answer must not SIGPIPE this process
+                        syscall6(44, c, bufaddr(vh_rs), n, 16384, 0, 0);
                         syscall6(3, c, 0, 0, 0, 0, 0);
                     }
                 }
