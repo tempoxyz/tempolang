@@ -168,7 +168,7 @@ var rp_edits: u64;
 var rp_okref: u64;
 var cov_ok: [u64; MAX_OPS];
 
-fn tr_die(code: u64) -> u64 {
+@total fn tr_die(code: u64) -> u64 {
     flush();
     exit(code);
     return 0;

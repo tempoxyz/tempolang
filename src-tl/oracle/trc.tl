@@ -36,7 +36,7 @@ fn tc_init() -> u64 {
 }
 
 // 0, 1, 2 for CELLS, EXTERNS, EXTERNS2; 3 for every other request.
-fn tc_slot(rq: u64) -> u64 {
+@total fn tc_slot(rq: u64) -> u64 {
     if rq == 3 {
         return 0;
     }

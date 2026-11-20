@@ -408,18 +408,8 @@ fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
     return 1;
 }
 
-// A uint64 / bool argument word as alloy decodes it: before T11 any word
-// (detokenize keeps the low 8 bytes; a bool is word != 0), from T11 only a
-// canonical one (strict: upper 24 bytes zero; 0 or 1), which pc_abi.tl's
-// np_abi_ok has already required by then.
-@total fn vc_u64_ok(inp: u64, i: u64) -> u64 {
-    return gas_tempo < Fork.T11 || hd_iszero(np_arg(inp, i), 24);
-}
-
-fn vc_bool_ok(inp: u64, i: u64) -> u64 {
-    return gas_tempo < Fork.T11 || np_arg_bool_ok(inp, i);
-}
-
+// A bool argument word as alloy decodes it before T11 (any nonzero word);
+// from T11 np_abi_ok has already required 0 or 1.
 @total fn vc_bool(inp: u64, i: u64) -> u64 {
     return hd_iszero(np_arg(inp, i), 32) == 0;
 }
@@ -519,7 +509,7 @@ fn vc_put_val(at: u64, a20: u64) -> u64 {
 
 // addValidator(newValidatorAddress, publicKey, active, inbound, outbound)
 fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 5) == 0 || np_arg_addr_ok(inp, 0) == 0 || vc_bool_ok(inp, 2) == 0 {
+    if np_need(n, 5) == 0 {
         return np_rev_empty();
     }
     let k = vc_arg_str(inp, n, 3);
@@ -599,7 +589,7 @@ fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
 
 // updateValidator(newValidatorAddress, publicKey, inbound, outbound)
 fn vc_update(caller20: u64, inp: u64, n: u64) -> u64 {
-    if np_need(n, 4) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+    if np_need(n, 4) == 0 {
         return np_rev_empty();
     }
     let k = vc_arg_str(inp, n, 2);
@@ -758,7 +748,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xfa52c7d8 {
         // validators(address)
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
+        if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
         vc_base(np_arg_addr(inp, 0), k);
@@ -819,7 +809,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0xa1b3f4a9 {
         // changeValidatorStatus(address validator, bool active)
-        if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || vc_bool_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -844,7 +834,7 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
     }
     if sel == 0x5aa3d0e1 && gas_tempo >= Fork.T1 {
         // changeValidatorStatusByIndex(uint64 index, bool active)
-        if np_need(n, 2) == 0 || vc_u64_ok(inp, 0) == 0 || vc_bool_ok(inp, 1) == 0 {
+        if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         r = np_mut();
@@ -875,12 +865,6 @@ fn np_valconf(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0xa6f9dae1 || sel == 0xc3576d46 {
         // changeOwner(address) / setNextFullDkgCeremony(uint64)
         if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        if sel == 0xa6f9dae1 && np_arg_addr_ok(inp, 0) == 0 {
-            return np_rev_empty();
-        }
-        if sel == 0xc3576d46 && vc_u64_ok(inp, 0) == 0 {
             return np_rev_empty();
         }
         r = np_mut();

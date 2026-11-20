@@ -50,12 +50,6 @@ fn pc_init() -> u64 {
     return pc_memo_buf;
 }
 
-// pc_memo_buf as its PC_MEMO_W whole words (PC_MEMO_W * 8 = PC_MEMO_CAP < PC_MEMO_SZ).
-@trusted("pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment), so its first PC_MEMO_W * 8 = PC_MEMO_CAP bytes are mapped; halts on 0") @span(return, PC_MEMO_W * 8) fn pc_memow() -> u64 {
-    if pc_memo_buf == 0 { rt_fatal(SPAN_BAD); return 0; }
-    return pc_memo_buf;
-}
-
 // Highest precompile address of the fork.
 // Also records the fork for pc_call (callers ask pc_count(fork) before
 // calling a precompile).
@@ -260,7 +254,7 @@ var pc_memo_out: [u64; 4];
     let nw = len / 8;
     let w = 0;
     while w < nw fuel PC_MEMO_W {
-        if pc_wld(p, len, w) != span_ld64(pc_memow(), PC_MEMO_W, w) {
+        if pc_wld(p, len, w) != span_ld64(pc_memop(), PC_MEMO_W, w) {
             return 0;
         }
         w = w + 1;
@@ -293,7 +287,7 @@ var pc_memo_out: [u64; 4];
     let nw = len / 8;
     let w = 0;
     while w < nw fuel PC_MEMO_W {
-        span_st64(pc_memow(), PC_MEMO_W, w, pc_wld(p, len, w));
+        span_st64(pc_memop(), PC_MEMO_W, w, pc_wld(p, len, w));
         w = w + 1;
     }
     let q = 8 * nw;

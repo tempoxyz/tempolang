@@ -35,7 +35,19 @@
 //          must be a name X under "if X != 0 {", "if X == 1 {" or
 //          "if X {", or after "if X == 0 { ... return/break/continue; }"
 //          with no assignment to X since (the validator returns 0 for
-//          invalid; inside the validator itself anything goes)
+//          invalid; inside the validator itself anything goes). A
+//          parameter of a sealed type is checked on entry, since every
+//          call had to pass a checked name.
+//
+// Two more forms: "unit NAME = f;" is a unit only f makes (115 anywhere
+// else), with no invalid value to rule out (no 116; arithmetic on it is
+// plain): a value only a constructor gives, such as a fork-aware role.
+// "sealed NAME = p(x);" is a sealed type a predicate p proves of a value
+// (p returns non-zero when x is valid): a plain name X is a NAME as an
+// argument only under "if p(X) {", "if p(X) != 0 {" or "if p(X) == 1 {",
+// or after "if p(X) == 0 { ... return/break/continue; }" with no
+// assignment to X since, and else 116; a NAME value (a parameter of that
+// type) passes on unchecked, as its caller proved it.
 //
 // Plain into a unit and a unit into plain are allowed (gradual adoption);
 // arithmetic on a sealed value is plain (a handle plus an offset is an
@@ -53,8 +65,13 @@ var un_py: [u64; UN_PR];
 var un_pz: [u64; UN_PR];
 @capacity(UN_PR, fatal) var un_npr: u64;
 var un_dtok: [u64; SYM_CAP];
-// A sealed type's validator: its function's symbol + 1 (0: its file).
+// A sealed type's validator, or a minted unit's maker: its function's
+// symbol + 1 (0: its file).
 var un_mint: [u64; SYM_CAP];
+// Per symbol: a predicate-sealed type ("sealed NAME = p(x);"), and per
+// function symbol, the predicate's type + 1.
+var un_pred: [u8; SYM_CAP];
+var un_predfn: [u64; SYM_CAP];
 var un_any: u64;
 var un_text: [u8; 16] = "unitsealed";
 // Symbols of the words "unit" and "sealed", + 1 (0: never spelled).
@@ -79,8 +96,11 @@ var un_ls: [u64; UN_LOG];
 var un_lo: [u64; UN_LOG];
 var un_li: [u64; UN_LOG];
 var un_lc: [u8; UN_LOG];
-// Per symbol: whether the sealed value it holds is known checked (116).
+// Per symbol: whether the sealed value it holds is known checked (116),
+// and the predicate-sealed type + 1 a predicate proved of it.
 var un_chk: [u8; SYM_CAP];
+var un_ref: [u64; SYM_CAP];
+var un_lr: [u64; UN_LOG];
 // The last expression's symbol + 1 when it was one name alone, else 0.
 var un_rname: u64;
 // Whether the last statement of the last block left it (return, break,
@@ -125,8 +145,8 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
 }
 
 // The length in tokens of the item at t if it is "unit NAME;",
-// "unit NAME = A * B;", "sealed NAME;" or "sealed NAME = f;" (at the top
-// level), else 0.
+// "unit NAME = A * B;", "unit NAME = f;", "sealed NAME;",
+// "sealed NAME = f;" or "sealed NAME = p(x);" (at the top level), else 0.
 @total fn un_item_at(t: u64) -> u64 {
     // session items (tl0c/session.tl)
     let sl = ses_item_at(t);
@@ -154,9 +174,12 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     if un_tp(t + 2, P_EQ) == 0 || un_tk(t + 3) != TK_IDENT {
         return 0;
     }
+    if un_tp(t + 4, P_SEMI) {
+        return 5;
+    }
     if iss {
-        if un_tp(t + 4, P_SEMI) {
-            return 5;
+        if un_tp(t + 4, P_LP) && un_tk(t + 5) == TK_IDENT && un_tp(t + 6, P_RP) && un_tp(t + 7, P_SEMI) {
+            return 8;
         }
         return 0;
     }
@@ -235,12 +258,20 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
                 let ws = un_wseal;
                 if ws != 0 && un_tv(t) == ws - 1 {
                     un_kind[n] = 2;
-                    if len == 5 {
-                        let m = un_tv(t + 3);
-                        if m >= SYM_CAP {
-                            fail_at(1, 0);
+                }
+                if len == 5 || len == 8 {
+                    let m = un_tv(t + 3);
+                    if m >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
+                    un_mint[n] = m + 1;
+                    if len == 8 {
+                        // one predicate per type, one type per predicate
+                        if un_predfn[m] != 0 {
+                            fail_at(114, tok_line[t]);
                         }
-                        un_mint[n] = m + 1;
+                        un_pred[n] = 1;
+                        un_predfn[m] = n + 1;
                     }
                 }
                 un_dtok[n] = t;
@@ -440,7 +471,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
             fail_at(1, 0);
         }
         let u = dst - 1;
-        if un_kind[u] == 1 {
+        if un_kind[u] == 1 && un_mint[u] == 0 {
             return 0;
         }
         // a session state (tl0c/session.tl): made by its transitions only
@@ -478,6 +509,23 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         fail_at(1, 0);
     }
     return u != 0 && un_kind[u - 1] == 2;
+}
+
+// A sealed type, a session state (tl0c/session.tl) or a minted unit
+// ("unit NAME = f;"): arithmetic on it is plain.
+@total fn un_opaque(u: u64) -> u64 {
+    if u > SYM_CAP {
+        fail_at(1, 0);
+    }
+    return u != 0 && (un_kind[u - 1] >= 2 || un_mint[u - 1] != 0);
+}
+
+// A predicate-sealed type ("sealed NAME = p(x);").
+@total fn un_ispred(u: u64) -> u64 {
+    if u > SYM_CAP {
+        fail_at(1, 0);
+    }
+    return u != 0 && un_pred[u - 1] != 0;
 }
 
 // A sealed type or a session state (tl0c/session.tl): arithmetic on one
@@ -529,7 +577,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         if a != 0 && b != 0 && a != b && un_tagged(a) == 0 && un_tagged(b) == 0 {
             un_fail(111, line);
         }
-        if cmp || un_tagged(a) || un_tagged(b) {
+        if cmp || un_opaque(a) || un_opaque(b) {
             return 0;
         }
         if a != 0 {
@@ -537,7 +585,7 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
         }
         return b;
     }
-    if un_tagged(a) || un_tagged(b) {
+    if un_opaque(a) || un_opaque(b) {
         return 0;
     }
     if op == P_STAR {
@@ -727,9 +775,21 @@ fn un_call(n: u64) -> u64 {
                 fail_at(1, 0);
             }
             let d = un_pu[q];
-            un_into(d, a, 112, line);
+            if un_ispred(d) && a == 0 {
+                // A plain argument for a predicate-sealed parameter: a
+                // name its predicate was proved of (116).
+                let r = un_rname;
+                if r > SYM_CAP {
+                    fail_at(1, 0);
+                }
+                if r == 0 || un_ref[r - 1] != d {
+                    un_fail(116, line);
+                }
+            } else {
+                un_into(d, a, 112, line);
+            }
             ses_arg(n, d, a, ar, atm, line);
-            if un_sealed(d) {
+            if un_sealed(d) && un_ispred(d) == 0 {
                 let f = un_cfn;
                 let r = un_rname;
                 if d == 0 || d > SYM_CAP || f >= SYM_CAP || r > SYM_CAP {
@@ -770,6 +830,7 @@ fn un_call(n: u64) -> u64 {
     un_lo[un_nlog] = un_lu[n];
     un_li[un_nlog] = un_isl[n];
     un_lc[un_nlog] = un_chk[n];
+    un_lr[un_nlog] = un_ref[n];
     un_nlog = un_nlog + 1;
     return 0;
 }
@@ -782,6 +843,7 @@ fn un_call(n: u64) -> u64 {
     un_lu[n] = u;
     un_isl[n] = 1;
     un_chk[n] = 0;
+    un_ref[n] = 0;
     return 0;
 }
 
@@ -791,6 +853,16 @@ fn un_set_chk(n: u64, c: u64) -> u64 {
         fail_at(1, 0);
     }
     un_chk[n] = c;
+    return 0;
+}
+
+// Name n is proved a value of predicate-sealed type r - 1 (0: not).
+fn un_set_ref(n: u64, r: u64) -> u64 {
+    un_log(n);
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    un_ref[n] = r;
     return 0;
 }
 
@@ -806,6 +878,7 @@ fn un_set_chk(n: u64, c: u64) -> u64 {
         un_lu[n] = un_lo[un_nlog];
         un_isl[n] = un_li[un_nlog];
         un_chk[n] = un_lc[un_nlog];
+        un_ref[n] = un_lr[un_nlog];
         ses_undo(un_nlog, n);
     }
     return 0;
@@ -917,6 +990,9 @@ fn un_stmt() -> u64 {
         if x != 0 && un_chk[x - 1] != 0 {
             un_set_chk(x - 1, 0);
         }
+        if x != 0 && un_ref[x - 1] != 0 {
+            un_set_ref(x - 1, 0);
+        }
     } else {
         ses_expr_stmt(ses_tmp, line);
     }
@@ -976,9 +1052,51 @@ fn un_block() -> u64 {
     return tok_kind[t] == TK_NUM && tok_val[t] == v;
 }
 
+// "p(X)" at token c, p the predicate of a predicate-sealed type: 1 if it
+// proves X in the then block ("p(X) {", "p(X) != 0 {", "p(X) == 1 {"),
+// 2 after a then block that leaves ("p(X) == 0 {"), 3 for "p(X) == 0 ||"
+// (the next guard at c + 7); X in un_pgx, its type + 1 in un_pgt; else 0.
+var un_pgx: u64;
+var un_pgt: u64;
+@total fn un_pg(c: u64) -> u64 {
+    if c >= MAX_TOK - 8 {
+        return 0;
+    }
+    if un_tk(c) != TK_IDENT || un_tk(c + 2) != TK_IDENT || un_isp(c + 1, P_LP) == 0 || un_isp(c + 3, P_RP) == 0 {
+        return 0;
+    }
+    let f = un_tv(c);
+    if f >= SYM_CAP {
+        return 0;
+    }
+    let t = un_predfn[f];
+    if t == 0 {
+        return 0;
+    }
+    un_pgt = t;
+    un_pgx = un_tv(c + 2);
+    let g = c + 4;
+    if un_isp(g, P_LB) {
+        return 1;
+    }
+    if un_isp(g + 2, P_LB) && ((un_isp(g, P_NE) && un_isnum(g + 1, 0)) || (un_isp(g, P_EQEQ) && un_isnum(g + 1, 1))) {
+        return 1;
+    }
+    if un_isp(g, P_EQEQ) && un_isnum(g + 1, 0) {
+        if un_isp(g + 2, P_LB) {
+            return 2;
+        }
+        if un_isp(g + 2, P_OROR) {
+            return 3;
+        }
+    }
+    return 0;
+}
+
 // After "if": a guard on a name X (116) is "X != 0", "X == 1" or "X"
 // (X is checked in the then block) or "X == 0" (X is checked after an if
-// with no else whose then block leaves).
+// with no else whose then block leaves); so is "p(X)" in place of X for a
+// predicate p of a predicate-sealed type, which proves X one.
 fn un_if() -> u64 {
     return un_if_d(ASM_MAX_DEPTH);
 }
@@ -1004,6 +1122,24 @@ fn un_if() -> u64 {
             neg = 1;
         }
     }
+    // "p(X)" guards (un_pg): one, or two joined by "||" that both leave
+    let k = un_pg(c);
+    let rn = un_pgx;
+    let rt = un_pgt;
+    let k2 = 0;
+    let rn2 = 0;
+    let rt2 = 0;
+    if k == 3 {
+        k2 = un_pg(c + 7);
+        rn2 = un_pgx;
+        rt2 = un_pgt;
+        if k2 == 2 {
+            k = 2;
+        } else {
+            k = 0;
+            k2 = 0;
+        }
+    }
     let line = tok_line[c];
     un_expr(1);
     ses_barg(ses_tmp, line);
@@ -1027,6 +1163,9 @@ fn un_if() -> u64 {
     if pos {
         un_set_chk(tok_val[c], 1);
     }
+    if k == 1 {
+        un_set_ref(rn, rt);
+    }
     un_block_d(dep - 1);
     let lx = un_lastx;
     un_undo(m);
@@ -1034,8 +1173,16 @@ fn un_if() -> u64 {
     if pos {
         ses_null(g);
     }
-    if neg && lx && tk_is_kw(S_ELSE) == 0 {
-        un_set_chk(tok_val[c], 1);
+    if (neg || k == 2) && lx && tk_is_kw(S_ELSE) == 0 {
+        if neg {
+            un_set_chk(tok_val[c], 1);
+        }
+        if k == 2 {
+            un_set_ref(rn, rt);
+        }
+        if k2 == 2 {
+            un_set_ref(rn2, rt2);
+        }
         ses_if_end(sb, m, lx, 0, line);
         un_lastx = 0;
         return 0;
@@ -1077,6 +1224,12 @@ fn un_func(i: u64) -> u64 {
         un_bind(p, un_pu[q]);
         ses_bind(p, 0, 0);
         ses_param(p, un_pu[q], s);
+        // A sealed parameter is checked on entry: every call passes a
+        // name already ruled non-zero (116 at the call), so the callee
+        // need not test it again.
+        if un_sealed(un_pu[q]) {
+            un_chk[p] = 1;
+        }
         k = k + 1;
         if eat_p(P_COMMA) == 0 {
             want_p(P_RP);

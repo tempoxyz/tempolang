@@ -180,7 +180,7 @@ fn rwp_sendfd(sock: u64, fd: u64, n: u64) -> u64 {
     store64(bufaddr(rwp_cm), 20);
     store64(bufaddr(rwp_cm) + 8, 1 | (1 << 32));
     store64(bufaddr(rwp_cm) + 16, fd);
-    if rh_bad(syscall6(46, sock, bufaddr(rwp_msg), 0, 0, 0, 0)) {
+    if sk_bad(syscall6(46, sock, bufaddr(rwp_msg), 0, 0, 0, 0)) {
         return 1;
     }
     return 0;
@@ -206,7 +206,7 @@ fn rwp_recvfd(sock: u64) -> u64 {
     store64(bufaddr(rwp_msg) + 32, bufaddr(rwp_cm));
     store64(bufaddr(rwp_msg) + 40, 24);
     let r = syscall6(47, sock, bufaddr(rwp_msg), 0, 0, 0, 0);
-    if rh_bad(r) || r != 8 || load64(bufaddr(rwp_cm)) != 20 {
+    if sk_bad(r) || r != 8 || load64(bufaddr(rwp_cm)) != 20 {
         return 0;
     }
     return (load64(bufaddr(rwp_cm) + 16) & 4294967295) + 1;
@@ -237,7 +237,7 @@ fn rwp_recv(s: u64) -> u64 {
     let k = 0;
     while k < n fuel 16777216 {
         let q = syscall6(0, sock, rh_buf + k, n - k, 0, 0, 0);
-        if rh_bad(q) || q == 0 {
+        if sk_bad(q) || q == 0 {
             syscall6(3, fd, 0, 0, 0, 0, 0);
             return 0;
         }
@@ -287,7 +287,7 @@ fn rwp_poll_done(p: u64) -> u64 {
 fn rwp_ready(fd: u64) -> u64 {
     store64(bufaddr(rwp_pf), fd | (1 << 32));
     let r = syscall6(7, bufaddr(rwp_pf), 1, 0, 0, 0, 0);
-    if rh_bad(r) || r == 0 {
+    if sk_bad(r) || r == 0 {
         return 0;
     }
     return 1;
@@ -300,7 +300,7 @@ fn rwp_reap() -> u64 {
     while s < RWP_MAX fuel RWP_MAX {
         if rwp_pid[s] != 0 {
             let r = syscall6(61, rwp_pid[s], bufaddr(rwp_st), 1, 0, 0, 0);
-            if r == rwp_pid[s] || (rh_bad(r) && r != wsub(0, 4)) {
+            if r == rwp_pid[s] || (sk_bad(r) && r != wsub(0, 4)) {
                 rwp_pid[s] = 0;
                 let k = 0;
                 while rwp_sock[s] != 0 && k < 64 && rwp_ready(rwp_sock[s] - 1) == 1 fuel 64 {
@@ -417,7 +417,7 @@ fn rwp_child() -> u64 {
         if r == 1 {
             if fd == lfd || fd == lfd2 {
                 let c = syscall6(43, fd, 0, 0, 0, 0, 0);
-                if rh_bad(c) == 0 {
+                if sk_bad(c) == 0 {
                     rwp_one(c, 0);
                 }
             } else {
@@ -457,13 +457,13 @@ fn rwp_fresh() -> u64 {
         } else {
             // the front workers' rings (shared, so mapped before any clone)
             let rg = syscall6(9, 0, 128 * RWP_MAX + rwp_n * RFR_N * RFR_ES, 3, 33, wsub(0, 1), 0);
-            if rh_bad(rg) {
+            if sk_bad(rg) {
                 return 1;
             }
             rfr_ring = rg;
         }
         let lv = syscall6(9, 0, 8192, 3, 33, wsub(0, 1), 0);
-        if rh_bad(lv) {
+        if sk_bad(lv) {
             return 1;
         }
         rwp_live = lv;
@@ -471,7 +471,7 @@ fn rwp_fresh() -> u64 {
         let nb = syscall6(204, 0, 128, bufaddr(rwp_cpu), 0, 0, 0);
         let nc = 0;
         let i = 0;
-        while rh_bad(nb) == 0 && i < nb * 8 && i < 1024 fuel 1024 {
+        while sk_bad(nb) == 0 && i < nb * 8 && i < 1024 fuel 1024 {
             nc = nc + ((load8(bufaddr(rwp_cpu) + i / 8) >> (i % 8)) & 1);
             i = i + 1;
         }
@@ -479,7 +479,7 @@ fn rwp_fresh() -> u64 {
             rwp_hold = 1;
         }
         let e = syscall6(291, 0, 0, 0, 0, 0, 0);
-        if rh_bad(e) {
+        if sk_bad(e) {
             return 1;
         }
         rwp_ep = e + 1;
@@ -502,7 +502,7 @@ fn rwp_fresh() -> u64 {
         if s == RWP_MAX {
             break;
         }
-        if rh_bad(syscall6(53, 1, 1, 0, bufaddr(rwp_fds), 0, 0)) {
+        if sk_bad(syscall6(53, 1, 1, 0, bufaddr(rwp_fds), 0, 0)) {
             break;
         }
         let a = load64(bufaddr(rwp_fds)) & 4294967295;
@@ -523,7 +523,7 @@ fn rwp_fresh() -> u64 {
             }
             rwp_child();
         }
-        if rh_bad(pid) {
+        if sk_bad(pid) {
             syscall6(3, a, 0, 0, 0, 0, 0);
             syscall6(3, b, 0, 0, 0, 0, 0);
             break;

@@ -356,16 +356,6 @@ fn sx_select(i: u64) -> u64 {
     return 1;
 }
 
-fn sx_f() -> u64 {
-    let n = sxv_n[sx_inst];
-    if n > 0 {
-        return (n - 1) / 3;
-    }
-    // n - 1 trapped for an instance without voters
-    rt_fatal(70);
-    return 0;
-}
-
 fn sx_quorum() -> u64 {
     let n = sxv_n[sx_inst];
     if n == 0 {

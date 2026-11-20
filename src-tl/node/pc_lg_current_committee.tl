@@ -259,7 +259,7 @@ fn tlg_current_committee_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_rev_empty();
     }
     if sel == 0x229bdd9c {
-        if np_need(n, 2) == 0 || np_arg_uint_ok(inp, 0, 8) == 0 || tlg_current_committee_lst(inp, n, 1) == 0 {
+        if np_need(n, 2) == 0 || tlg_current_committee_lst(inp, n, 1) == 0 {
             return np_rev_empty();
         }
         let a = tlg_current_committee_nw() + 128;

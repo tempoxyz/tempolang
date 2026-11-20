@@ -118,3 +118,42 @@ op burn_blocked_receipt(sender: address, key: bytes32) {
     balances[key] -= amount;
     escrowed -= amount;
 }
+
+// balanceOf(receipt): the escrowed amount of the receipt's key (a view;
+// balance_out is what it returned).
+state balance_out: u256;
+
+op balance_of(key: bytes32) {
+    require !receipt_invalid else InvalidReceipt;
+    balance_out = balances[key];
+}
+
+// How the node runs this program (gen0's node bindings): the guard's nonce
+// and balances at mod.rs's slots, and the balanceOf view (dispatch.rs). Its
+// receipt argument is ABI bytes: gd_abi_key (src-tl/node/pc_guard.tl)
+// decodes it into the key, reverting InvalidReceipt on a short receipt, so
+// the generated call reaches the op only with a valid receipt and
+// receipt_invalid reads 0. The other selectors (claim, burnBlockedReceipt)
+// and the TIP-20 inbound entry stay in pc_guard.tl's np_guard_rest, so the
+// cells only they use are models: escrowed is the token's balance of the
+// guard, not guard storage, and the externs are their pre-checks. gen0
+// rejects a model cell that any bound op or other declaration names.
+node account np_a_guard;
+node slot nonce = 0 field 24 8;
+node slot balances = 1;
+node ghost balance_out;
+node input receipt_invalid;
+node model escrowed;
+node model receipt_key;
+node model receiver_invalid;
+node model is_recovery_authority;
+node model token_paused;
+node model virtual_destination_invalid;
+node model destination_invalid;
+node model release_forbidden;
+node model spending_limit_exceeded;
+node model may_burn_blocked;
+node model owner_may_send;
+node abi_group PA_GUARD else np_guard_rest;
+node abi balance_of = 0x78415365 arg key bytes gd_abi_key returns balances(key);
+node revert InvalidReceipt = 0xc0098aac;

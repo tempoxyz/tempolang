@@ -132,7 +132,7 @@ fn gen_stablecoin_dex_init() -> u64 {
     return 0;
 }
 
-fn gd_reset() -> u64 {
+@total fn gd_reset() -> u64 {
     gd_pz[0] = 0;
     gd_pz[1] = 0;
     let i = 0;

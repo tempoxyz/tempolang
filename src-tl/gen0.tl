@@ -122,7 +122,7 @@ fn g0_sp(n: u64) -> u64 {
 }
 
 // 1 if the program has an array parameter (lang3).
-fn g0_has_arr() -> u64 {
+@total fn g0_has_arr() -> u64 {
     let i = 0;
     while i < n_pa fuel MAX_ALL_PARAMS {
         if pa_role[i] == 1 {
@@ -226,7 +226,7 @@ fn g0_f(k: u64) -> u64 {
     return 0;
 }
 
-fn g0_nl() -> u64 {
+@total fn g0_nl() -> u64 {
     put('\n');
     return 0;
 }
@@ -1047,7 +1047,9 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              every write of the word's cells clears them
 //                              from T4 (gas_tempo >= Fork.T4), keeping them
 //                              before;
-//                              kept (field writes): they stay. Every byte of
+//                              kept (field writes, Packable::store): they
+//                              stay, and from T4 a metered write of the
+//                              word loads it again first. Every byte of
 //                              a packed persistent word is a cell's or a
 //                              pad's, else gen0 exits 4 naming the cell's
 //                              line, so no write mode is left implied (#672)
@@ -1069,7 +1071,7 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              pending packed writes, first error retained.
 //                              Requires packed mode and metered entries.
 //   fork_before CELL = F;      extern CELL is gas_tempo < Fork.F
-//   entry OP [metered [returns G]] [W = CELL];
+//   entry OP [metered [returns G]] [W = CELL] [arg P TYPE];
 //                              fn P_do_OP(x..): OP from the handler, an
 //                              address argument a pointer to its 20 bytes,
 //                              a bytes32 one to its 32, any other its value;
@@ -1100,7 +1102,7 @@ fn gen0(px: u64, path: u64) -> u64 {
 // gen0 exits 4 on a declaration it cannot read, a name that is not the
 // program's, two cells at one slot, or a cell or extern left unbound.
 
-var g0_nt: [u8; 13867] = "b + 12, 20, ~b, 32, ~$_nw() + ~// ---- node bindings (gen0, from the program's node declarations) ----\n\nvar $_nb: u64;\nvar $_m: u64;\nvar $_err: u64;\n~var $_in_~: u64;\n~\n// The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23\nfn $_nw() -> u64 {\n    if $_nb == 0 {\n        $_nb = nd_alloc(864);\n        hd_zero($_nb, 864);\n    }\n    return $_nb;\n}\n\n// The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.\nfn $_slot(s: u64, k0: u64, k1: u64) -> u64 {\n    let b = $_nw();\n~    if s == ~ {\n~        hd_u64_32(b + 64, ~);\n~        w_to_be(b, 0, k0);\n~        hd_map(b + 64, ~        hd_map(b + 96, ~        w_to_be(b, 0, k1);\n        hd_map2(b + 64, ~b + 96);\n~        return b + 64;\n    }\n~    return b + 64;\n}\n\nfn $_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {\n~        return lr_copy(d, ~        return lr_set(d, $_in_~, 0, 0, 0~        return lr_set(d, gas_tempo < Fork.~);\n    }\n~    let sl = $_slot(s, k0, k1);\n    if $_m != 0 {\n        lr_zero(d);\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sload(~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    } else {\n        hd_sload(~, sl, sl + 32);\n    }\n~        return lr_copy(~, v~    let sl = $_slot(s, k0, k1);\n~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n        }\n        return 0;\n    }\n    return hd_sstore(~, sl, sl + 32);\n}\n~// ---- end of node bindings ----\n~\nfn $_do_~, ~: u64~) -> u64 {\n    let a = $_nw() + 128;\n~    $_get(a~, a, a);\n~    w_from_be(a~    lr_set(a~, 0, 20);\n~, 0, 32);\n~    return ~(a);\n}\n~    let e = ~(a);\n    if e != 0 {\n        return e;\n    }\n    let t = $_nw() + 384;\n~    hd_put64be(t~ + ~, 0x~    w_to_be(t, ~    $_get(t + 224, ~, t + 224);\n~    hd_lg_add(~, t, t + 128, ~);\n    return 0;\n}\n~\n// The precompile's call: input inp[0..n].\nfn $_abi(c20: u64, inp: u64, n: u64) -> u64 {\n    let r = np_use(np_input_cost(n));\n    if r != NP_OK {\n        return r;\n    }\n    if n < 4 {\n        return np_nosel();\n    }\n    let sel = np_be(inp, 4);\n    if np_abi_ok(~, inp, n) == 0 {\n        return np_rev_empty();\n    }\n~    if sel == ~ {\n        if np_need(n, ~) == 0~ || np_arg_addr_ok(inp, ~) == 0~ {\n            return np_rev_empty();\n        }\n        let a = $_nw() + 128;\n~        w_from_be(a~, np_arg(inp, ~), 0, 32);\n~        $_m = 1;\n        $_err = NP_OK;\n        let e = ~(a);\n        $_m = 0;\n~));\n    }\n~}\n\n// An op's result as the call's: a declared error's revert, P_err.\nfn $_rev(e: u64) -> u64 {\n~    if e == $_E_~ {\n        return np_rev(~    if e != 0 {\n        // unreachable: the checker proved the op faults nowhere, and\n        // every error it can revert with is declared\n        return np_uns(2);\n    }\n    return $_err;\n}\n~    return w_from_be(d, sl, 32, 32);\n}\n\nfn $_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n~    w_to_be(sl, 32, v);\n    if $_m != 0 {\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sstore(~        r = $_rev(e);\n        if r != NP_OK {\n            return r;\n        }\n~        return np_ret64(load64(~    return np_unknown_sel(sel);\n~        return w_from_be(d, sl, ~ && $_m != 0 && $_err == NP_OK {\n        let r = np_group_load(~, sl);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    }\n~    hd_copy(t + ~, t + ~    hd_zero(t + ~        r = np_mut();\n        if r != NP_OK {\n            return r;\n        }\n~, c20, 0, 20);\n~        r = $_host_~(a);\n        if r != NP_OK {\n            return r;\n        }\n~        $_get(a~        r = $_log_~        let o = np_o();\n        w_to_be(o, 0, a~);\n        hd_copy(o, o + ~);\n        hd_zero(o + ~);\n        np_out_len = 32;\n        return NP_OK;\n    }\n~        if e == $_E_~ {\n            if $_err != NP_OK {\n                return $_err;\n            }\n            let t = $_nw() + 384;\n            $_get(t, ~, a~);\n            np_rev(~);\n            w_to_be(np_o(), 4, t);\n            np_out_len = 36;\n            return NP_REV;\n        }\n~ {\n        // unreachable: the abi branch reverts it with its argument\n        return np_uns(3);\n    }\n~    return ~(c20, inp, n, sel);\n~\nfn $_log_~(a: u64) -> u64 {\n    let t = $_nw() + 384;\n~    return np_emit(~);\n}\n~ && gas_tempo < Fork.~ {\n        return np_unknown_sel(sel);\n    }\n~), 0, ~);\n~        r = ~        let o = np_o();\n~        w_to_be(o, ~        hd_copy(o + ~, o + ~        hd_zero(o + ~        np_out_len = ~;\n        return NP_OK;\n    }\n~), 12, 20);\n~        return w_from_be(d, $_tword(k0), ~        let tw = $_tword(k0);\n        let tv = $_nw() + 832;\n        w_to_be(tv, 0, v);\n        hd_copy(tw + ~, tv + ~);\n        $_td = 1;\n        return 0;\n    }\n~\n// A transient cell's word (key k0's TSTORE slot at P_nw() + 768, the word\n// at + 800), as the reference's read-modify-write of a packed word: one\n// np_tload per call, and one np_tstore at its end (P_tflush) when a write\n// changed it; a cell of another key flushes first.\nfn $_tword(k0: u64) -> u64 {\n    let b = $_nw();\n    w_to_be(b + 64, 0, k0);\n    if $_tl != 0 && hd_eq(b + 64, b + 768, 32) == 1 {\n        return b + 800;\n    }\n    $_tflush();\n    hd_copy(b + 768, b + 64, 32);\n    hd_zero(b + 800, 32);\n    $_tl = 1;\n    if $_err == NP_OK {\n        let r = np_tload(~, b + 768, b + 800);\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    return b + 800;\n}\n\nfn $_tflush() -> u64 {\n    if $_td != 0 && $_err == NP_OK {\n        let r = np_tstore(~, $_nw() + 768, $_nw() + 800);\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    $_td = 0;\n    $_tl = 0;\n    return 0;\n}\n~var $_tl: u64;\nvar $_td: u64;\n~        if e == 0 || $_td != 0 {\n            $_tflush();\n        }\n        $_tl = 0;\n        $_td = 0;\n~ {\n        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {\n            return np_rev_empty();\n        }\n        let a = $_nw() + 128;\n        w_from_be(a, np_arg(inp, 0), 12, 20);\n        $_m = 1;\n        $_err = NP_OK;\n        $_get(a + 32, ~, a, a);\n        $_m = 0;\n~        $_tl = 0;\n~        if $_err != NP_OK {\n            return $_err;\n        }\n        return np_ret64(load64(a + 32));\n    }\n~        w_to_be(b + 64, 0, k0);\n~ || np_arg_uint_ok(inp, ~, 8) == 0~ || np_arg_enum_ok(inp, ~), 31, 1);\n~), 24, 8);\n~        np_out_len = 0;\n        return NP_OK;\n    }\n~    $_m = 1;\n    $_err = NP_OK;\n    $_tl = 0;\n    $_td = 0;\n    let e = ~(a);\n    if e == 0 || $_td != 0 {\n        $_tflush();\n    }\n    $_tl = 0;\n    $_td = 0;\n    $_m = 0;\n    if $_err != NP_OK {\n        return $_err;\n    }\n    return $_rev(e);\n}\n~\nvar $_rd_~: u64;\n\n// The cell at the address at x0, read metered into P_rd_CELL: P_err.\nfn $_read_~(x0: u64) -> u64 {\n    let a = $_nw() + 128;\n    w_from_be(a, x0, 0, 20);\n    $_m = 1;\n    $_err = NP_OK;\n    $_get(a + 32, ~, a, a);\n    $_m = 0;\n    $_rd_~ = load64(a + 32);\n    return $_err;\n}\n~        return w_from_be(d, $_pword(s, k0, k1, 1), ~        let pw = $_pword(s, k0, k1, 0);\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~);\n        return $_pdone();\n    }\n~\n// A packed persistent cell's word (field cells of one slot), as the\n// reference's struct load and store (precompiles-macros storable.rs) of a\n// packed slot. Metered: the call's first access loads the word, an\n// np_sload when it is a read (a write first reads it unmetered and\n// unwarmed, as the struct store does not load it), and the call's end (P_pflush) stores it\n// when a write changed it: the struct store's np_group_load, then one\n// np_sstore; a cell of another word flushes first. Unmetered (an entry),\n// each access reads, and each write stores, through. The slot at P_pbuf(),\n// the word at + 32, scratch at + 64. A metered call also keeps the last\n// three words it read and did not write (slot and word at + 96, + 160,\n// + 224), as the reference reads a struct once into a local: a read of one\n// of them is not loaded again; any write forgets them.\nfn $_pbuf() -> u64 {\n    if $_pb == 0 {\n        $_pb = nd_alloc(288);\n        hd_zero($_pb, 288);\n    }\n    return $_pb;\n}\n\nfn $_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {\n    let sl = $_slot(s, k0, k1);\n    let b = $_pbuf();\n    if $_pl == 0 {\n        $_pc = 0;\n    }\n    if $_m != 0 && $_pl != 0 && hd_eq(sl, b, 32) == 1 {\n        return b + 32;\n    }\n    if $_m != 0 && rd != 0 {\n        if $_pc >= 1 && hd_eq(sl, b + 96, 32) == 1 {\n            return b + 128;\n        }\n        if $_pc >= 2 && hd_eq(sl, b + 160, 32) == 1 {\n            return b + 192;\n        }\n        if $_pc >= 3 && hd_eq(sl, b + 224, 32) == 1 {\n            return b + 256;\n        }\n        if $_pl != 0 && $_pd == 0 {\n            hd_copy(b + 224, b + 160, 64);\n            hd_copy(b + 160, b + 96, 64);\n            hd_copy(b + 96, b, 64);\n            if $_pc < 3 {\n                $_pc = $_pc + 1;\n            }\n        }\n    } else {\n        $_pc = 0;\n    }\n    let c = $_pc;\n    $_pflush();\n    $_pc = c;\n    hd_copy(b, sl, 32);\n    hd_zero(b + 32, 32);\n    if $_m != 0 && rd != 0 {\n        $_pl = 1;\n        if $_err == NP_OK {\n            let r = np_sload(~, b, b + 32);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        return b + 32;\n    }\n    $_pl = $_m;\n    hd_peek(~, b, b + 32);\n    return b + 32;\n}\n\nfn $_pdone() -> u64 {\n    let b = $_pbuf();\n    if $_m == 0 {\n        return hd_sstore(~, b, b + 32);\n    }\n    $_pd = 1;\n    return 0;\n}\n\nfn $_pflush() -> u64 {\n    if $_pd != 0 && $_err == NP_OK {\n        let b = $_pbuf();\n        let r = np_group_load(~, b);\n        if r == NP_OK {\n            r = np_sstore(~, b, b + 32);\n        }\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    $_pd = 0;\n    $_pl = 0;\n    return 0;\n}\n~~~var $_pb: u64;\nvar $_pl: u64;\nvar $_pd: u64;\nvar $_pc: u64;\n~        if e == 0 || $_pd != 0 {\n            $_pflush();\n        }\n        $_pl = 0;\n        $_pd = 0;\n~        $_pl = 0;\n~, a, a);\n    $_m = 0;\n    $_pl = 0;\n    $_rd_~    $_m = 1;\n    $_err = NP_OK;\n    $_pl = 0;\n    $_pd = 0;\n    let e = ~(a);\n    if e == 0 || $_pd != 0 {\n        $_pflush();\n    }\n    $_pl = 0;\n    $_pd = 0;\n    $_m = 0;\n    if $_err != NP_OK {\n        return $_err;\n    }\n    return $_rev(e);\n}\n~        $_get($_nw() + 384, ~);\n        w_to_be(o, ~, $_nw() + 384);\n~        np_slot_add(b + 64, b + 64, ~ || np_arg_bool_ok(inp, ~ {\n        np_rev(0x4e487b71);\n        hd_zero(np_o() + 4, 32);\n        store8(np_o() + 35, ~);\n        np_out_len = 36;\n        return NP_REV;\n    }\n~        lr_set(a~, np_abi_bool(inp, ~), 0, 0, 0);\n~(a);\n    if e == 0 || $_pd != 0 {\n        $_pflush();\n    }\n    $_pl = 0;\n    $_pd = 0;\n    $_m = 0;\n    $_get($_nw() + 384, ~, a, a);\n    $_rd_~ = load64($_nw() + 384);\n    if $_err != NP_OK {\n        return $_err;\n    }\n    return $_rev(e);\n}\n~: u64;\n~\n// A fresh op's unpacked read (node fresh OP): the reference reads each\n// struct through its own getter, so a packed word read before it and not\n// written is loaded again.\nfn $_pfresh() -> u64 {\n    $_pc = 0;\n    if $_pd == 0 {\n        $_pl = 0;\n    }\n    return 0;\n}\n~_pfresh();~        let b = $_nw();\n        w_to_be(b, 0, k0);\n        hd_u64_32(b + 64, ~);\n        if $_m != 0 {\n            lr_zero(d);\n            if $_err != NP_OK {\n                return 0;\n            }\n            let r = np_sload(b + 12, b + 64, b + 96);\n            if r != NP_OK {\n                $_err = r;\n                return 0;\n            }\n        } else {\n            hd_sload(b + 12, b + 64, b + 96);\n        }\n        return w_from_be(d, b + 64, ~, 0, 0, 0);\n~        return lr_set(d, ~(k0), 0, 0, 0~\n// A fresh let's packed word (node fresh OP CELL): the reference reads that\n// struct through its own getter into a local, so the word of cell (s, keys\n// at k0, k1), kept and not written, is forgotten and loaded again at its\n// next read; the other kept words stay.\nfn $_pforget(s: u64, k0: u64, k1: u64) -> u64 {\n    if $_pl == 0 {\n        return 0;\n    }\n    let sl = $_slot(s, k0, k1);\n    let b = $_pbuf();\n    let i = 0;\n    if hd_eq(sl, b, 32) == 1 {\n        if $_pd != 0 {\n            return 0;\n        }\n        if $_pc == 0 {\n            $_pl = 0;\n            return 0;\n        }\n        hd_copy(b, b + 96, 64);\n    } else if $_pc >= 1 && hd_eq(sl, b + 96, 32) == 1 {\n        i = 0;\n    } else if $_pc >= 2 && hd_eq(sl, b + 160, 32) == 1 {\n        i = 1;\n    } else if $_pc >= 3 && hd_eq(sl, b + 224, 32) == 1 {\n        i = 2;\n    } else {\n        return 0;\n    }\n    while i + 1 < $_pc fuel 3 {\n        hd_copy(b + 96 + 64 * i, b + 160 + 64 * i, 64);\n        i = i + 1;\n    }\n    $_pc = $_pc - 1;\n    return 0;\n}\n~_pforget(~~        return w_from_be(d, $_tsget(~), 0, 32);\n    }\n~        return $_tsput(~, v);\n    }\n~\n// A transient scalar (node slot C = N transient): its word in P_tsv by slot\n// N (below 8), read once per call (one np_tload, P_tsl's bit N set) and\n// written straight through (one np_tstore, no load first), as the\n// reference's t_read and t_write of a scalar field. Every call's end clears\n// P_tsl.\nvar $_tsv: [u8; 288];\nvar $_tsl: u64;\n\nfn $_tsget(n: u64) -> u64 {\n    let w = bufaddr($_tsv) + 32 * (n & 7);\n    if (($_tsl >> (n & 7)) & 1) == 0 {\n        hd_zero(w, 32);\n        $_tsl = $_tsl | (1 << (n & 7));\n        if $_err == NP_OK {\n            let k = bufaddr($_tsv) + 256;\n            hd_u64_32(k, n);\n            let r = np_tload(~, k, w);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n    }\n    return w;\n}\n\nfn $_tsput(n: u64, v: u64) -> u64 {\n    let w = bufaddr($_tsv) + 32 * (n & 7);\n    w_to_be(w, 0, v);\n    $_tsl = $_tsl | (1 << (n & 7));\n    if $_err == NP_OK {\n        let k = bufaddr($_tsv) + 256;\n        hd_u64_32(k, n);\n        let r = np_tstore(~, k, w);\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    return 0;\n}\n~        $_tsl = 0;\n~    $_tsl = 0;\n~";
+var g0_nt: [u8; 13836] = "b + 12, 20, ~b, 32, ~$_nw() + ~// ---- node bindings (gen0, from the program's node declarations) ----\n\nvar $_nb: u64;\nvar $_m: u64;\nvar $_err: u64;\n~var $_in_~: u64;\n~\n// The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23\nfn $_nw() -> u64 {\n    if $_nb == 0 {\n        $_nb = nd_alloc(864);\n        hd_zero($_nb, 864);\n    }\n    return $_nb;\n}\n\n// The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.\nfn $_slot(s: u64, k0: u64, k1: u64) -> u64 {\n    let b = $_nw();\n~    if s == ~ {\n~        hd_u64_32(b + 64, ~);\n~        w_to_be(b, 0, k0);\n~        hd_map(b + 64, ~        hd_map(b + 96, ~        w_to_be(b, 0, k1);\n        hd_map2(b + 64, ~b + 96);\n~        return b + 64;\n    }\n~    return b + 64;\n}\n\nfn $_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {\n~        return lr_copy(d, ~        return lr_set(d, $_in_~, 0, 0, 0~        return lr_set(d, gas_tempo < Fork.~);\n    }\n~    let sl = $_slot(s, k0, k1);\n    if $_m != 0 {\n        lr_zero(d);\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sload(~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    } else {\n        hd_sload(~, sl, sl + 32);\n    }\n~        return lr_copy(~, v~    let sl = $_slot(s, k0, k1);\n~, sl, sl + 32);\n        if r != NP_OK {\n            $_err = r;\n        }\n        return 0;\n    }\n    return hd_sstore(~, sl, sl + 32);\n}\n~// ---- end of node bindings ----\n~\nfn $_do_~, ~: u64~) -> u64 {\n    let a = $_nw() + 128;\n~    $_get(a~, a, a);\n~    w_from_be(a~    lr_set(a~, 0, 20);\n~, 0, 32);\n~    return ~(a);\n}\n~    let e = ~(a);\n    if e != 0 {\n        return e;\n    }\n    let t = $_nw() + 384;\n~    hd_put64be(t~ + ~, 0x~    w_to_be(t, ~    $_get(t + 224, ~, t + 224);\n~    hd_lg_add(~, t, t + 128, ~);\n    return 0;\n}\n~\n// The precompile's call: input inp[0..n].\nfn $_abi(c20: u64, inp: u64, n: u64) -> u64 {\n    let r = np_use(np_input_cost(n));\n    if r != NP_OK {\n        return r;\n    }\n    if n < 4 {\n        return np_nosel();\n    }\n    let sel = np_be(inp, 4);\n    if np_abi_ok(~, inp, n) == 0 {\n        return np_rev_empty();\n    }\n~    if sel == ~ {\n        if np_need(n, ~) == 0~ || np_arg_addr_ok(inp, ~) == 0~ {\n            return np_rev_empty();\n        }\n        let a = $_nw() + 128;\n~        w_from_be(a~, np_arg(inp, ~), 0, 32);\n~        $_m = 1;\n        $_err = NP_OK;\n        let e = ~(a);\n        $_m = 0;\n~));\n    }\n~}\n\n// An op's result as the call's: a declared error's revert, P_err.\nfn $_rev(e: u64) -> u64 {\n~    if e == $_E_~ {\n        return np_rev(~    if e != 0 {\n        // unreachable: the checker proved the op faults nowhere, and\n        // every error it can revert with is declared\n        return np_uns(2);\n    }\n    return $_err;\n}\n~    return w_from_be(d, sl, 32, 32);\n}\n\nfn $_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n~    w_to_be(sl, 32, v);\n    if $_m != 0 {\n        if $_err != NP_OK {\n            return 0;\n        }\n        let r = np_sstore(~        r = $_rev(e);\n        if r != NP_OK {\n            return r;\n        }\n~        return np_ret64(load64(~    return np_unknown_sel(sel);\n~        return w_from_be(d, sl, ~ && $_m != 0 && $_err == NP_OK {\n        let r = np_group_load(~, sl);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    }\n~    hd_copy(t + ~, t + ~    hd_zero(t + ~        r = np_mut();\n        if r != NP_OK {\n            return r;\n        }\n~, c20, 0, 20);\n~        r = $_host_~(a);\n        if r != NP_OK {\n            return r;\n        }\n~        $_get(a~        r = $_log_~        let o = np_o();\n        w_to_be(o, 0, a~);\n        hd_copy(o, o + ~);\n        hd_zero(o + ~);\n        np_out_len = 32;\n        return NP_OK;\n    }\n~        if e == $_E_~ {\n            if $_err != NP_OK {\n                return $_err;\n            }\n            let t = $_nw() + 384;\n            $_get(t, ~, a~);\n            np_rev(~);\n            w_to_be(np_o(), 4, t);\n            np_out_len = 36;\n            return NP_REV;\n        }\n~ {\n        // unreachable: the abi branch reverts it with its argument\n        return np_uns(3);\n    }\n~    return ~(c20, inp, n, sel);\n~\nfn $_log_~(a: u64) -> u64 {\n    let t = $_nw() + 384;\n~    return np_emit(~);\n}\n~ && gas_tempo < Fork.~ {\n        return np_unknown_sel(sel);\n    }\n~), 0, ~);\n~        r = ~        let o = np_o();\n~        w_to_be(o, ~        hd_copy(o + ~, o + ~        hd_zero(o + ~        np_out_len = ~;\n        return NP_OK;\n    }\n~), 12, 20);\n~        return w_from_be(d, $_tword(k0), ~        let tw = $_tword(k0);\n        let tv = $_nw() + 832;\n        w_to_be(tv, 0, v);\n        hd_copy(tw + ~, tv + ~);\n        $_td = 1;\n        return 0;\n    }\n~\n// A transient cell's word (key k0's TSTORE slot at P_nw() + 768, the word\n// at + 800), as the reference's read-modify-write of a packed word: one\n// np_tload per call, and one np_tstore at its end (P_tflush) when a write\n// changed it; a cell of another key flushes first.\nfn $_tword(k0: u64) -> u64 {\n    let b = $_nw();\n    w_to_be(b + 64, 0, k0);\n    if $_tl != 0 && hd_eq(b + 64, b + 768, 32) == 1 {\n        return b + 800;\n    }\n    $_tflush();\n    hd_copy(b + 768, b + 64, 32);\n    hd_zero(b + 800, 32);\n    $_tl = 1;\n    if $_err == NP_OK {\n        let r = np_tload(~, b + 768, b + 800);\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    return b + 800;\n}\n\nfn $_tflush() -> u64 {\n    if $_td != 0 && $_err == NP_OK {\n        let r = np_tstore(~, $_nw() + 768, $_nw() + 800);\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    $_td = 0;\n    $_tl = 0;\n    return 0;\n}\n~var $_tl: u64;\nvar $_td: u64;\n~        if e == 0 || $_td != 0 {\n            $_tflush();\n        }\n        $_tl = 0;\n        $_td = 0;\n~ {\n        if np_need(n, 1) == 0 {\n            return np_rev_empty();\n        }\n        let a = $_nw() + 128;\n        w_from_be(a, np_arg(inp, 0), 12, 20);\n        $_m = 1;\n        $_err = NP_OK;\n        $_get(a + 32, ~, a, a);\n        $_m = 0;\n~        $_tl = 0;\n~        if $_err != NP_OK {\n            return $_err;\n        }\n        return np_ret64(load64(a + 32));\n    }\n~        w_to_be(b + 64, 0, k0);\n~ || np_arg_uint_ok(inp, ~, 8) == 0~ || np_arg_enum_ok(inp, ~), 31, 1);\n~), 24, 8);\n~        np_out_len = 0;\n        return NP_OK;\n    }\n~    $_m = 1;\n    $_err = NP_OK;\n    $_tl = 0;\n    $_td = 0;\n    let e = ~(a);\n    if e == 0 || $_td != 0 {\n        $_tflush();\n    }\n    $_tl = 0;\n    $_td = 0;\n    $_m = 0;\n    if $_err != NP_OK {\n        return $_err;\n    }\n    return $_rev(e);\n}\n~\nvar $_rd_~: u64;\n\n// The cell at the address at x0, read metered into P_rd_CELL: P_err.\nfn $_read_~(x0: u64) -> u64 {\n    let a = $_nw() + 128;\n    w_from_be(a, x0, 0, 20);\n    $_m = 1;\n    $_err = NP_OK;\n    $_get(a + 32, ~, a, a);\n    $_m = 0;\n    $_rd_~ = load64(a + 32);\n    return $_err;\n}\n~        return w_from_be(d, $_pword(s, k0, k1, 1), ~        let pw = $_pword(s, k0, k1, 0);\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~);\n        return $_pdone();\n    }\n~\n// A packed persistent cell's word (field cells of one slot), as the\n// reference's struct load and store (precompiles-macros storable.rs) of a\n// packed slot. Metered: the call's first access loads the word, an\n// np_sload when it is a read (a write first reads it unmetered and\n// unwarmed, as the struct store does not load it), and the call's end (P_pflush) stores it\n// when a write changed it: the struct store's np_group_load, then one\n// np_sstore; a cell of another word flushes first. Unmetered (an entry),\n// each access reads, and each write stores, through. The slot at P_pbuf(),\n// the word at + 32, scratch at + 64. A metered call also keeps the last\n// three words it read and did not write (slot and word at + 96, + 160,\n// + 224), as the reference reads a struct once into a local: a read of one\n// of them is not loaded again; any write forgets them.\nfn $_pbuf() -> u64 {\n    if $_pb == 0 {\n        $_pb = nd_alloc(288);\n        hd_zero($_pb, 288);\n    }\n    return $_pb;\n}\n\nfn $_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {\n    let sl = $_slot(s, k0, k1);\n    let b = $_pbuf();\n    if $_pl == 0 {\n        $_pc = 0;\n    }\n    if $_m != 0 && $_pl != 0 && hd_eq(sl, b, 32) == 1 {\n        return b + 32;\n    }\n    if $_m != 0 && rd != 0 {\n        if $_pc >= 1 && hd_eq(sl, b + 96, 32) == 1 {\n            return b + 128;\n        }\n        if $_pc >= 2 && hd_eq(sl, b + 160, 32) == 1 {\n            return b + 192;\n        }\n        if $_pc >= 3 && hd_eq(sl, b + 224, 32) == 1 {\n            return b + 256;\n        }\n        if $_pl != 0 && $_pd == 0 {\n            hd_copy(b + 224, b + 160, 64);\n            hd_copy(b + 160, b + 96, 64);\n            hd_copy(b + 96, b, 64);\n            if $_pc < 3 {\n                $_pc = $_pc + 1;\n            }\n        }\n    } else {\n        $_pc = 0;\n    }\n    let c = $_pc;\n    $_pflush();\n    $_pc = c;\n    hd_copy(b, sl, 32);\n    hd_zero(b + 32, 32);\n    if $_m != 0 && rd != 0 {\n        $_pl = 1;\n        if $_err == NP_OK {\n            let r = np_sload(~, b, b + 32);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        return b + 32;\n    }\n    $_pl = $_m;\n    hd_peek(~, b, b + 32);\n    return b + 32;\n}\n\nfn $_pdone() -> u64 {\n    let b = $_pbuf();\n    if $_m == 0 {\n        return hd_sstore(~, b, b + 32);\n    }\n    $_pd = 1;\n    return 0;\n}\n\nfn $_pflush() -> u64 {\n    if $_pd != 0 && $_err == NP_OK {\n        let b = $_pbuf();\n        let r = np_group_load(~, b);\n        if r == NP_OK {\n            r = np_sstore(~, b, b + 32);\n        }\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    $_pd = 0;\n    $_pl = 0;\n    return 0;\n}\n~~~var $_pb: u64;\nvar $_pl: u64;\nvar $_pd: u64;\nvar $_pc: u64;\n~        if e == 0 || $_pd != 0 {\n            $_pflush();\n        }\n        $_pl = 0;\n        $_pd = 0;\n~        $_pl = 0;\n~, a, a);\n    $_m = 0;\n    $_pl = 0;\n    $_rd_~    $_m = 1;\n    $_err = NP_OK;\n    $_pl = 0;\n    $_pd = 0;\n    let e = ~(a);\n    if e == 0 || $_pd != 0 {\n        $_pflush();\n    }\n    $_pl = 0;\n    $_pd = 0;\n    $_m = 0;\n    if $_err != NP_OK {\n        return $_err;\n    }\n    return $_rev(e);\n}\n~        $_get($_nw() + 384, ~);\n        w_to_be(o, ~, $_nw() + 384);\n~        np_slot_add(b + 64, b + 64, ~ || np_arg_bool_ok(inp, ~ {\n        np_rev(0x4e487b71);\n        hd_zero(np_o() + 4, 32);\n        store8(np_o() + 35, ~);\n        np_out_len = 36;\n        return NP_REV;\n    }\n~        lr_set(a~, np_abi_bool(inp, ~), 0, 0, 0);\n~(a);\n    if e == 0 || $_pd != 0 {\n        $_pflush();\n    }\n    $_pl = 0;\n    $_pd = 0;\n    $_m = 0;\n    $_get($_nw() + 384, ~, a, a);\n    $_rd_~ = load64($_nw() + 384);\n    if $_err != NP_OK {\n        return $_err;\n    }\n    return $_rev(e);\n}\n~: u64;\n~\n// A fresh op's unpacked read (node fresh OP): the reference reads each\n// struct through its own getter, so a packed word read before it and not\n// written is loaded again.\nfn $_pfresh() -> u64 {\n    $_pc = 0;\n    if $_pd == 0 {\n        $_pl = 0;\n    }\n    return 0;\n}\n~_pfresh();~        let b = $_nw();\n        w_to_be(b, 0, k0);\n        hd_u64_32(b + 64, ~);\n        if $_m != 0 {\n            lr_zero(d);\n            if $_err != NP_OK {\n                return 0;\n            }\n            let r = np_sload(b + 12, b + 64, b + 96);\n            if r != NP_OK {\n                $_err = r;\n                return 0;\n            }\n        } else {\n            hd_sload(b + 12, b + 64, b + 96);\n        }\n        return w_from_be(d, b + 64, ~, 0, 0, 0);\n~        return lr_set(d, ~(k0), 0, 0, 0~\n// A fresh let's packed word (node fresh OP CELL): the reference reads that\n// struct through its own getter into a local, so the word of cell (s, keys\n// at k0, k1), kept and not written, is forgotten and loaded again at its\n// next read; the other kept words stay.\nfn $_pforget(s: u64, k0: u64, k1: u64) -> u64 {\n    if $_pl == 0 {\n        return 0;\n    }\n    let sl = $_slot(s, k0, k1);\n    let b = $_pbuf();\n    let i = 0;\n    if hd_eq(sl, b, 32) == 1 {\n        if $_pd != 0 {\n            return 0;\n        }\n        if $_pc == 0 {\n            $_pl = 0;\n            return 0;\n        }\n        hd_copy(b, b + 96, 64);\n    } else if $_pc >= 1 && hd_eq(sl, b + 96, 32) == 1 {\n        i = 0;\n    } else if $_pc >= 2 && hd_eq(sl, b + 160, 32) == 1 {\n        i = 1;\n    } else if $_pc >= 3 && hd_eq(sl, b + 224, 32) == 1 {\n        i = 2;\n    } else {\n        return 0;\n    }\n    while i + 1 < $_pc fuel 3 {\n        hd_copy(b + 96 + 64 * i, b + 160 + 64 * i, 64);\n        i = i + 1;\n    }\n    $_pc = $_pc - 1;\n    return 0;\n}\n~_pforget(~~        return w_from_be(d, $_tsget(~), 0, 32);\n    }\n~        return $_tsput(~, v);\n    }\n~\n// A transient scalar (node slot C = N transient): its word in P_tsv by slot\n// N (below 8), read once per call (one np_tload, P_tsl's bit N set) and\n// written straight through (one np_tstore, no load first), as the\n// reference's t_read and t_write of a scalar field. Every call's end clears\n// P_tsl.\nvar $_tsv: [u8; 288];\nvar $_tsl: u64;\n\nfn $_tsget(n: u64) -> u64 {\n    let w = bufaddr($_tsv) + 32 * (n & 7);\n    if (($_tsl >> (n & 7)) & 1) == 0 {\n        hd_zero(w, 32);\n        $_tsl = $_tsl | (1 << (n & 7));\n        if $_err == NP_OK {\n            let k = bufaddr($_tsv) + 256;\n            hd_u64_32(k, n);\n            let r = np_tload(~, k, w);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n    }\n    return w;\n}\n\nfn $_tsput(n: u64, v: u64) -> u64 {\n    let w = bufaddr($_tsv) + 32 * (n & 7);\n    w_to_be(w, 0, v);\n    $_tsl = $_tsl | (1 << (n & 7));\n    if $_err == NP_OK {\n        let k = bufaddr($_tsv) + 256;\n        hd_u64_32(k, n);\n        let r = np_tstore(~, k, w);\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    return 0;\n}\n~        $_tsl = 0;\n~    $_tsl = 0;\n~";
 var g0_nk: [u64; 198];
 var g0_nw: [u8; 219] = "account|slot|ghost|input|fork_before|entry|event|abi_group|abi|revert|returns|caller|witness|mut|host|field|else|arg|since|direct|transient|view|enum|read|metered|word|bool|panic|fresh|each|when|pad|whole|kept|checked|";
 var g0_nwk: [u64; 40];
@@ -1159,7 +1161,7 @@ var g0_pdm: [u64; 8];
 var g0_npd: u64;
 // the pads' fragments and gen0's message for a word with unused bytes
 // ('~'-separated, '$' the prefix; g0_pf)
-var g0_pz: [u8; 316] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~";
+var g0_pz: [u8; 706] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~        let pw = $_pword(s, k0, k1, 0);\n        if $_m != 0 && gas_tempo >= Fork.T4 && $_err == NP_OK {\n            // a field store loads its word again (Packable::store)\n            let r = np_sload(~, $_pbuf(), $_pbuf() + 64);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~";
 var g0_pzk: [u64; 16];
 // per op: 1 when a "node fresh OP;" declares it; g0_fo: the op being
 // generated is fresh; g0_hasf: some op is
@@ -1205,7 +1207,7 @@ fn g0_n(k: u64) -> u64 {
     if g0_nk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_nt[i] != 0 fuel 13867 {
+        while g0_nt[i] != 0 fuel 13836 {
             if g0_nt[i] == '~' {
                 g0_nk[n] = i + 1;
                 n = n + 1;
@@ -1351,6 +1353,165 @@ fn g0_ifrag(k: u64) -> u64 {
     return 0;
 }
 
+// Words and fragments of "node model CELL;" and "arg P bytes FN", in
+// tables of their own so the older templates stay exact.
+var g0_bw: [u8; 16] = "bytes|model|";
+var g0_bx: [u8; 512] = "        // unreachable: a node model cell no generated call reaches (gen0 checks)\n        $_err = np_uns(75);\n        lr_zero(d);\n        return 0;\n    }\n~        // unreachable: a node model cell no generated call reaches (gen0 checks)\n        $_err = np_uns(75);\n        return 0;\n    }\n~ || np_arg_bytes(inp, n, ~        r = ~(a~);\n        if r != NP_OK {\n            return r;\n        }\n~";
+// The abi declaration (index + 1) with an "arg P bytes FN" clause, its
+// parameter P and the token of FN.
+var g0_bxj: u64;
+var g0_bxp: u64;
+var g0_bxf: u64;
+
+fn g0_bfrag(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k fuel 6 {
+        while g0_bx[p] != '~' fuel 512 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while g0_bx[p] != '~' fuel 512 {
+        if g0_bx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_bx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Whether token t is word k of g0_bw (bytes, model).
+fn g0_bis(t: u64, k: u64) -> u64 {
+    if t >= n_tok || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let p = 0;
+    if k > 0 {
+        p = 6;
+    }
+    let s = tk_s[t];
+    let i = 0;
+    while g0_bw[p + i] != '|' fuel 8 {
+        if s + i >= tk_e[t] || src[s + i] != g0_bw[p + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return s + i == tk_e[t];
+}
+
+// Whether op o's body names cell s (a token with its name).
+fn g0_bnames(o: u64, s: u64) -> u64 {
+    let q = op_bt[o];
+    let d = 0;
+    while q < n_tok fuel MAX_TOKS {
+        if tk_tag[q] == T_LBRACE {
+            d = d + 1;
+        } else if tk_tag[q] == T_RBRACE {
+            if d <= 1 {
+                return 0;
+            }
+            d = d - 1;
+        } else if tk_tag[q] == T_IDENT && src_eq(tk_s[q], tk_e[q], st_s[s], st_e[s]) {
+            return 1;
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// "model CELL" (declaration i): the cell, state or extern, is in the
+// program only for ops the node runs by hand, so the node binds it to
+// nothing: its P_get and P_put branches fail (np_uns(75)) and stay
+// unreached. That is checked here: no other declaration names the cell,
+// and no op any declaration names (an entry's, abi's or event's op) has
+// it in its body. The oracle's gen0 replay strips the node bindings, so
+// every op still runs against the reference there.
+fn g0_model(i: u64) -> u64 {
+    let t = nd_t[i];
+    let s = g0_nstate(t + 1);
+    if g0_sb[s] != 0 || nd_end[i] != t + 2 {
+        g0_nbad();
+    }
+    g0_sb[s] = 5;
+    let j = 0;
+    while j < n_nd fuel MAX_NODE {
+        if j != i && g0_bis(nd_t[j], 1) == 0 {
+            let q = nd_t[j] + 1;
+            while q < nd_end[j] fuel MAX_TOKS {
+                if tk_tag[q] == T_IDENT {
+                    if src_eq(tk_s[q], tk_e[q], st_s[s], st_e[s]) {
+                        g0_nbad();
+                    }
+                    let o = find_op(tk_s[q], tk_e[q]);
+                    if o != NIL && g0_bnames(o, s) {
+                        g0_nbad();
+                    }
+                }
+                q = q + 1;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The P_get (wr 0) or P_put (wr 1) branches of model cells.
+fn g0_model_br(wr: u64) -> u64 {
+    let i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sb[i] == 5 {
+            g0_n(7);
+            g0_sname(i);
+            g0_n(8);
+            g0_bfrag(wr);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// "arg P bytes FN" at token p of abi declaration j (op o): P, a bytes32
+// parameter, is an ABI bytes argument; the call checks its offset and
+// length (np_arg_bytes, which leaves its data at np_dp, np_dn bytes), and
+// FN(d), a host function, decodes it into the word at d (w_from_be),
+// returning NP_OK or the call's revert or halt. One per declaration.
+fn g0_barg(j: u64, o: u64, p: u64) -> u64 {
+    let ap = g0_nparam(o, p + 1);
+    let f = g0_ntag(p + 3, T_IDENT);
+    if g0_bxj == j + 1 || ap >= 32 || pa_ty[op_p0[o] + ap] != 3 || pa_role[op_p0[o] + ap] != 0 || g0_nkw(f) || g0_bis(f, 0) || g0_bis(f, 1) {
+        g0_nbad();
+    }
+    g0_bxj = j + 1;
+    g0_bxp = ap;
+    g0_bxf = f;
+    return p + 4;
+}
+
+// Parameter i of abi declaration j (caller c, witness w) as the bytes
+// argument at calldata word jj: its check (wr 0) or its decoding (wr 1).
+fn g0_bdo(i: u64, c: u64, w: u64, jj: u64, wr: u64) -> u64 {
+    if i == c || i == w || g0_afx[i] != NIL || g0_abn[i] != 0 || g0_aen[i] != 0 || g0_abo[i] != 0 {
+        g0_nbad();
+    }
+    if wr == 0 {
+        g0_bfrag(2);
+        put_num(jj);
+        g0_n(61);
+    } else {
+        g0_bfrag(3);
+        g0_tok(g0_bxf);
+        g0_bfrag(4);
+        g0_aoff(i);
+        g0_bfrag(5);
+    }
+    return 0;
+}
+
 fn g0_account_branch(s: u64, wr: u64) -> u64 {
     g0_n(7);
     g0_sname(s);
@@ -1401,13 +1562,13 @@ fn g0_account_overlap(a: u64, b: u64) -> u64 {
     return base <= sl && g0_sk[b] == sl - base;
 }
 
-fn g0_nbad() -> u64 {
+@total fn g0_nbad() -> u64 {
     flush();
     exit(4);
     return 0;
 }
 
-fn g0_tok(t: u64) -> u64 {
+@total fn g0_tok(t: u64) -> u64 {
     if t >= n_tok {
         g0_nbad();
     }
@@ -1458,7 +1619,7 @@ fn g0_nis(t: u64, k: u64) -> u64 {
     return s + i == tk_e[t];
 }
 
-fn g0_ntag(t: u64, tag: u64) -> u64 {
+@total fn g0_ntag(t: u64, tag: u64) -> u64 {
     if t >= n_tok || tk_tag[t] != tag {
         g0_nbad();
     }
@@ -1557,7 +1718,7 @@ fn g0_pf(k: u64) -> u64 {
     if g0_pzk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_pz[i] != 0 fuel 316 {
+        while g0_pz[i] != 0 fuel 706 {
             if g0_pz[i] == '~' {
                 g0_pzk[n] = i + 1;
                 n = n + 1;
@@ -1570,7 +1731,7 @@ fn g0_pf(k: u64) -> u64 {
     if k > 0 {
         p = g0_pzk[k];
     }
-    while g0_pz[p] != '~' fuel 316 {
+    while g0_pz[p] != '~' fuel 706 {
         if g0_pz[p] == '$' {
             g0_pre();
         } else {
@@ -1676,6 +1837,24 @@ fn g0_nunused(i: u64) -> u64 {
     tlc_eflush();
     exit(4);
     return 0;
+}
+
+// The start of packed cell i's P_put arm. When its word has a kept pad the
+// reference stores the field alone (Packable::store loads the word, splices
+// the field, stores it): from T4 a metered write loads it again, an np_sload
+// of the (by then warm) slot. Before T4 the flush's np_group_load is that
+// load. Other words' arms stay as they were.
+fn g0_pput(i: u64) -> u64 {
+    let j = 0;
+    while j < g0_npd fuel G0_MAX_PADS {
+        if g0_pdm[j] == 2 && g0_sa[i] == 0 && g0_pon(j, i) {
+            g0_pf(8);
+            g0_acct();
+            return g0_pf(9);
+        }
+        j = j + 1;
+    }
+    return g0_n(147);
 }
 
 // The end of packed cell i's P_put arm: each whole pad of its word cleared
@@ -2222,6 +2401,8 @@ fn g0_node() -> u64 {
             } else if (k <= 2) == st_ext[s] {
                 g0_nbad();
             }
+        } else if g0_bis(t, 1) {
+            g0_model(i);
         }
         i = i + 1;
     }
@@ -2400,7 +2581,7 @@ fn g0_node() -> u64 {
     g0_n(17);
     i = 0;
     while i < n_states fuel MAX_STATES {
-        if g0_sb[i] >= 2 {
+        if g0_sb[i] >= 2 && g0_sb[i] != 5 {
             g0_n(7);
             g0_sname(i);
             g0_n(8);
@@ -2433,6 +2614,7 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
+    g0_model_br(0);
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_st[i] != 0 {
@@ -2553,6 +2735,7 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
+    g0_model_br(1);
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_st[i] != 0 {
@@ -2586,7 +2769,7 @@ fn g0_node() -> u64 {
             g0_n(7);
             g0_sname(i);
             g0_n(8);
-            g0_n(147);
+            g0_pput(i);
             put_num(g0_sf[i]);
             g0_n(121);
             put_num(32 - g0_sw[i]);
@@ -2811,13 +2994,31 @@ fn g0_entry(j: u64) -> u64 {
         // An unmetered entry does not reset/return the NP error channel.
         g0_nbad();
     }
-    if t + 2 < nd_end[j] {
+    // arg P TYPE (last): P_do_OP's parameter for P has type TYPE, a unit
+    // or sealed type the node declares (tl0c/units.tl), so a caller can
+    // pass only what TYPE's maker made.
+    let ne = nd_end[j];
+    let ap = NIL;
+    let at = 0;
+    if t + 5 <= ne && g0_nis(ne - 3, 17) {
+        ap = g0_nparam(o, ne - 2);
+        at = g0_ntag(ne - 1, T_IDENT);
+        ne = ne - 3;
+    }
+    if t + 2 < ne {
         w = g0_nparam(o, t + 2);
         g0_ntag(t + 3, T_ASSIGN);
         wc = g0_nstate(t + 4);
-        if t + 5 != nd_end[j] {
+        if t + 5 != ne {
             g0_nbad();
         }
+        if ap == w {
+            g0_nbad();
+        }
+    }
+    if ap != NIL && (pa_ty[op_p0[o] + ap] == 0 || pa_ty[op_p0[o] + ap] == 3) {
+        // a value (u64, u256), not an address's or bytes32's pointer
+        g0_nbad();
     }
     if rc != NIL && g0_rdv[rc] == 0 {
         // one var per ghost, however many entries return it
@@ -2838,12 +3039,18 @@ fn g0_entry(j: u64) -> u64 {
             }
             put('x');
             put_num(i);
-            g0_n(34);
-            if g0_lpar[o] == i + 1 {
-                // a list: its elements' pointer and count
-                g0_cf(15);
-                put_num(i);
+            if i == ap {
+                put(':');
+                put(' ');
+                g0_tok(at);
+            } else {
                 g0_n(34);
+                if g0_lpar[o] == i + 1 {
+                    // a list: its elements' pointer and count
+                    g0_cf(15);
+                    put_num(i);
+                    g0_n(34);
+                }
             }
             nx = nx + 1;
         }
@@ -3114,6 +3321,8 @@ fn g0_abi(g: u64) -> u64 {
                 }
                 g0_aen[ap] = ak;
                 p = p + 4;
+            } else if g0_nis(p, 17) && g0_bis(p + 2, 0) {
+                p = g0_barg(j, o, p);
             } else if g0_nis(p, 17) && g0_nis(p + 2, 26) {
                 let ap = g0_nparam(o, p + 1);
                 if ap >= 32 || pa_ty[op_p0[o] + ap] != 1 {
@@ -3243,6 +3452,9 @@ fn g0_abi(g: u64) -> u64 {
                     g0_nbad();
                 }
                 jj = jj + 1;
+            } else if g0_bxj == j + 1 && i == g0_bxp {
+                g0_bdo(i, c, w, jj, 0);
+                jj = jj + 1;
             } else if i == c {
                 if ty != 0 {
                     g0_nbad();
@@ -3252,25 +3464,10 @@ fn g0_abi(g: u64) -> u64 {
                     g0_cf(9);
                     put_num(jj);
                     g0_cf(10);
-                } else if ty == 0 {
-                    g0_n(60);
-                    put_num(jj);
-                    g0_n(61);
-                } else if i < 32 && g0_abo[i] != 0 {
-                    g0_n(167);
-                    put_num(jj);
-                    g0_n(61);
-                } else if i < 32 && g0_aen[i] != 0 {
-                    g0_n(135);
-                    put_num(jj);
-                    g0_n(33);
-                    put_num(g0_aen[i]);
-                    g0_n(61);
-                } else if ty == 2 && !(i < 32 && g0_abn[i] != 0) {
-                    g0_n(133);
-                    put_num(jj);
-                    g0_n(134);
-                } else if ty != 1 && ty != 2 && ty != 3 {
+                } else if ty != 0 && ty != 1 && ty != 2 && ty != 3 {
+                    // any other word: np_abi_ok has checked it from T11
+                    // (strict decoding's one fork gate, pc_abi.tl), and the
+                    // module reads its low bytes at every fork
                     g0_nbad();
                 }
                 jj = jj + 1;
@@ -3323,6 +3520,9 @@ fn g0_abi(g: u64) -> u64 {
                 g0_lf(26);
                 put_num(pa_alen[op_p0[o] + i]);
                 g0_lf(27);
+                jj = jj + 1;
+            } else if g0_bxj == j + 1 && i == g0_bxp {
+                g0_bdo(i, c, w, jj, 1);
                 jj = jj + 1;
             } else if i == c {
                 g0_n(63);

@@ -21,6 +21,13 @@ const MEM_BAD = 70;
     return 0;
 }
 
+// 1 when r, a raw syscall's result, is a -errno (the top 4095 u64 values).
+// net/sock.tl's name; the net and node/rpc_* socket code calls it too (the
+// follower links no sock.tl, every program links this file).
+@total fn sk_bad(r: u64) -> u64 {
+    return r >= 0xfffffffffffff000;
+}
+
 // Spans, at init: n words or n bytes.
 @init @trusted("arena allocation at init") fn mem_alloc64(n: u64) -> u64 {
     return arena_alloc(n * 8);

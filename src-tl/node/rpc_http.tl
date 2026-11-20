@@ -38,10 +38,6 @@ var rh_n_conn: u64;
 var rh_iov: [u8; 32];
 var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
 
-@total fn rh_bad(r: u64) -> u64 {
-    return r >= 0xfffffffffffff000;
-}
-
 // A listening TCP socket on rh_addr:port (SO_REUSEADDR, backlog 65535,
 // which the kernel caps at net.core.somaxconn): its fd + 1, 0 when it
 // could not be made. A load generator opens its whole pool at once (txgen:
@@ -51,7 +47,7 @@ var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
 const RH_BACKLOG = 65535;
 fn rh_sock(port: u64) -> u64 {
     let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
-    if rh_bad(fd) {
+    if sk_bad(fd) {
         return 0;
     }
     rh_one[0] = 1;
@@ -72,11 +68,11 @@ fn rh_sock(port: u64) -> u64 {
     rh_sa[5] = (a >> 16) & 255;
     rh_sa[6] = (a >> 8) & 255;
     rh_sa[7] = a & 255;
-    if rh_bad(syscall6(49, fd, bufaddr(rh_sa), 16, 0, 0, 0)) {
+    if sk_bad(syscall6(49, fd, bufaddr(rh_sa), 16, 0, 0, 0)) {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 0;
     }
-    if rh_bad(syscall6(50, fd, RH_BACKLOG, 0, 0, 0, 0)) {
+    if sk_bad(syscall6(50, fd, RH_BACKLOG, 0, 0, 0, 0)) {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 0;
     }
@@ -118,7 +114,7 @@ fn rh_listen2(port: u64) -> u64 {
 // serves the first listener's.
 fn rh_accept(l: u64) -> u64 {
     let c = syscall6(43, l - 1, 0, 0, 0, 0, 0);
-    if rh_bad(c) == 0 {
+    if sk_bad(c) == 0 {
         // served now when its request is already here, else kept
         // until poll finds it readable (an idle keep-alive connection
         // a client opened ahead holds up nothing)
@@ -207,7 +203,7 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
         np = np + 1;
     }
     let r = syscall6(7, bufaddr(rh_pfd), np, ms, 0, 0, 0);
-    if rh_bad(r) || r == 0 {
+    if sk_bad(r) || r == 0 {
         return 0;
     }
     rwp_poll_done(bufaddr(rh_pfd) + 16);
@@ -393,7 +389,7 @@ fn rh_write(fd: u64, a: u64, n: u64) -> u64 {
     let k = 0;
     while k < n fuel 1048576 {
         let r = syscall6(1, fd, a + k, n - k, 0, 0, 0);
-        if rh_bad(r) || r == 0 {
+        if sk_bad(r) || r == 0 {
             return 1;
         }
         k = k + r;
@@ -440,7 +436,7 @@ fn rh_serve(fd: u64) -> u64 {
             return rh_send_bad(fd);
         }
         let r = syscall6(0, fd, rh_buf + n, RH_BUF - n, 0, 0, 0);
-        if rh_bad(r) || r == 0 {
+        if sk_bad(r) || r == 0 {
             return 1;
         }
         n = n + r;
@@ -473,7 +469,7 @@ fn rh_serve(fd: u64) -> u64 {
     }
     while n < body + clen fuel 1048576 {
         let r2 = syscall6(0, fd, rh_buf + n, body + clen - n, 0, 0, 0);
-        if rh_bad(r2) || r2 == 0 {
+        if sk_bad(r2) || r2 == 0 {
             return 1;
         }
         n = n + r2;
@@ -533,7 +529,7 @@ fn rh_serve(fd: u64) -> u64 {
     store64(bufaddr(rh_iov) + 16, rj);
     store64(bufaddr(rh_iov) + 24, rj_n);
     let w = syscall6(20, fd, bufaddr(rh_iov), 2, 0, 0, 0);
-    if rh_bad(w) {
+    if sk_bad(w) {
         return 1;
     }
     if w < h {

@@ -88,7 +88,7 @@ fn lv_put(o: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn lv_die(code: u64) -> u64 {
+@total fn lv_die(code: u64) -> u64 {
     flush();
     exit(code);
     return 0;
@@ -98,7 +98,7 @@ fn lv_die(code: u64) -> u64 {
 
 var lv_rng: u64;
 
-fn lv_next() -> u64 {
+@total fn lv_next() -> u64 {
     lv_rng = wadd(lv_rng, 0x9e3779b97f4a7c15);
     let z = lv_rng;
     z = wmul(z ^ (z >> 30), 0xbf58476d1ce4e5b9);
@@ -377,7 +377,7 @@ fn lv_universe() -> u64 {
 }
 
 // The key domain of a key type (parse.tl: 0 address, 2 u64, 3 bytes32).
-fn lv_dom_n(ty: u64) -> u64 {
+@total fn lv_dom_n(ty: u64) -> u64 {
     if ty == 0 {
         return lv_naddr;
     }
@@ -473,7 +473,7 @@ var lv_skip: [u64; MAX_STATES];
 var lv_ctx: u64;
 
 // Program k's name in lv_msgs: its offset and length.
-fn lv_pn_o(k: u64) -> u64 {
+@total fn lv_pn_o(k: u64) -> u64 {
     if k == LV_FEES {
         return 780;
     }
@@ -528,7 +528,7 @@ fn lv_pn_o(k: u64) -> u64 {
     return 775;
 }
 
-fn lv_pn_n(k: u64) -> u64 {
+@total fn lv_pn_n(k: u64) -> u64 {
     if k == LV_FEES {
         return 11;
     }

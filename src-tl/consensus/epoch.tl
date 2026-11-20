@@ -503,12 +503,6 @@ fn ep_set(buf: u64, bn: u64, lo: u64) -> u64 {
     return ep_h_parent;
 }
 
-// Byte i of the 0-terminated string at s.
-// Byte i of the n bytes at s.
-@total @span(s, n) @pre(i < n) fn ep_sbyte(s: u64, n: u64, i: u64) -> u64 {
-    return mem_ld8(s, n, i);
-}
-
 // Byte i of the dn bytes at d; halts when i is out of range.
 @total @span(d, dn) fn ep_get8(d: u64, dn: u64, i: u64) -> u64 {
     if i >= dn {
