@@ -1,0 +1,21 @@
+{
+  "name": "tl-follower-dash",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@tempoxyz/ds": "latest",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zyzz": "latest"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "latest",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.6.0",
+    "vite": "latest"
+  }
+}
