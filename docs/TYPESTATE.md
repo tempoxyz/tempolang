@@ -95,7 +95,7 @@ retries) and by tick/atomic batching. What tl0 takes from it:
   queues that need them (the mempool, the resolver's request table) are
   recorded as candidates once their protocols are declared as sessions.
 
-## Applying it
+## Applied
 
 Each node protocol becomes a session in its own pull request, with the
 past bug it would have prevented as a reject test (tests/bugrev, rows in
@@ -103,3 +103,11 @@ docs/BUGS.md): the tx lifecycle (exec/tx.tl, node/handler.tl), block
 building (node/propose.tl), consensus phases (src-tl/consensus), the p2p
 handshake and request/response flows (src-tl/net: rlpx, resolver) and
 storage handles (store/).
+
+| session | where | states and steps | bug it keeps out |
+|---|---|---|---|
+| FrontReq | node/rpc_workers.tl | `-> Staged by rfr_staged; Staged -> by rfr_answer;` a front worker's staged admissions are replayed once, only when there are some | #644 (bugrev/rfr_unstaged: 127) |
+
+Not a session: #629 (a vpx worker read the build generation after the
+fork instead of before) is an order between a read and fork(2); a token
+does not stop the worker from reading the mailbox again itself.

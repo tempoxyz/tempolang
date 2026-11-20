@@ -267,6 +267,9 @@ What tl-ledger expresses beyond scalars, maps and linear arithmetic:
 - Guards: `guard g: cond before states;` must hold on every path that writes
   those states, discharged by the path's facts, including `!=` on opaque
   values. A path whose opaque facts contradict each other is dead.
+  `guard g: cond unless exempt before states;` holds where either run does:
+  a check a fork skips (account_keychain.tl's `tx_origin == sender unless
+  pre_t2`, as ensure_admin_caller checks the origin only from T2).
 - Bounds: 32 states, 12 parameters (u256, u128, u64, address, bytes32), 16
   key terms per operation; the prover works with up to 64 symbolic values and
   256 facts per path.
@@ -387,8 +390,8 @@ replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
 nonce module diverges on 502 of its 4,000 ops).
 
-The node links five (nonce, address_registry, storage_credits,
-tip20_core, tip403_registry). `src-tl/node/pc_lg_tip403_registry.tl`,
+The node links six (account_keychain, nonce, address_registry,
+storage_credits, tip20_core, tip403_registry). `src-tl/node/pc_lg_tip403_registry.tl`,
 the module of examples/precompiles/tip403_registry.tl, runs the
 TIP-403 registry's administration selectors (setPolicyAdmin,
 modifyPolicyWhitelist, modifyPolicyBlacklist: get_policy_data, the admin
@@ -456,7 +459,21 @@ account's padded address), creditMode and budgetOf views, setMode and
 setBudget over the packed TransientState word (mode limb 0, budget limb 1,
 pending refunds limb 3): one TLOAD and one TSTORE per call, the reference's
 gas. The EVM handler's SSTORE credit accounting still runs outside it
-(pc_chan.tl). `src-tl/node/pc_lg_nonce.tl`, gen0's module of
+(pc_chan.tl). `src-tl/node/pc_lg_account_keychain.tl`, the module of
+examples/precompiles/account_keychain.tl, runs AccountKeychain's revokeKey
+and burnKeyAuthorizationWitness (T5+) and hands every other selector to
+pc_kc.tl's np_kc_rest (`abi_group PA_KC else np_kc_rest`). The spec's
+admin check is ensure_admin_caller at every fork: a nonzero
+transaction_key reverts before T6, an access key passes only when active
+and is_admin before T14 (its row read whole, then is_admin cleared from
+T14), and tx_origin == sender holds from T2 (the guard's `unless pre_t2`).
+The key row is one packed word (sig_type, expiry, enforce_limits,
+is_revoked, is_admin, the rest a whole pad), retired_root a metered host
+input (np_kc_retired_root), and revokeKey re-reads the row after the
+check (`node fresh revoke_key key_expiry`), as the reference's
+load_active_key then keys[..].read() do. tests/node/pcvec/keychain_admin
+pins both selectors direct and through a contract at T1, T2, T5, T6, T13,
+T14 and T15 against tl-evm-ref. `src-tl/node/pc_lg_nonce.tl`, gen0's module of
 examples/precompiles/nonce.tl (prefix tlg_nonce; the gen0 job fails when
 the committed file is not gen0's output for the program as it stands):
 its storage, entries, log and ABI come from the program's own `node`
@@ -525,7 +542,12 @@ where several cells share one packed word: an abi call reads it with one
 np_tload on first use, its writes change only their bytes, and one
 np_tstore writes it back when the op succeeds and changed it, as the
 reference's read-modify-write of a packed struct (a transient cell is abi
-only). `slot CELL = N field OFF WIDTH` packs a persistent scalar, map or
+only). `slot CELL = N transient` (N below 8) binds a scalar to its own
+transient word at slot N, as the reference's t_read and t_write of a
+scalar field: an abi call reads it with one np_tload on first use and
+writes it straight through with one np_tstore, its cache cleared at the
+call's end (account_keychain.tl's transaction_key and tx_origin;
+tests/gen0/tscalar.tl). `slot CELL = N field OFF WIDTH` packs a persistent scalar, map or
 map2 cell into bytes OFF..OFF+WIDTH of slot N's word (or its key's), with
 the other field cells at N (the same kind and key types, their fields
 apart; a field not ending the word is packed alone too): an abi call loads
@@ -540,8 +562,9 @@ P_err or the op's revert returned). A `view` or `read` of a packed cell
 loads its word for that call alone. An abi's returns may name map cells
 `CELL(P)` at parameter P beside ghosts, read after the op (unmetered, as
 the op has read them): a struct getter's fields, in order, such as the
-reference's PolicyData. Packed cells are not in a program with transient
-cells; tests/gen0/run.sh runs modules of them over a stub node (packed.tl,
+reference's PolicyData. Packed cells share a program with transient
+cells only when it has no metered entry (an abi call ends by flushing the
+transient word, then the packed one); tests/gen0/run.sh runs modules of them over a stub node (packed.tl,
 and packed_abi.tl behind a stub abi) and the declarations gen0 rejects.
 Every byte of a packed persistent word belongs to a cell or to a `pad N
 [word K] field OFF WIDTH whole|kept`, which says how the reference writes
@@ -2360,6 +2383,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_kc.tl` | `kc_w` | word k of kc_b, kc_init: nd_alloc(32 * 24); k <= 23; before the init kc_b is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_kc.tl` | `kc_sw` | word k of kc_s, allocated here on first use (nd_alloc(32 * 16)); k <= 15 |
 | `src-tl/node/pc_kc.tl` | `kc_rw` | word k of kc_r, allocated here on first use (nd_alloc(32 * 20)); k <= 19 |
+| `src-tl/node/pc_lg_account_keychain.tl` | `tlg_account_keychain_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_address_registry.tl` | `tlg_address_registry_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_current_committee.tl` | `tlg_current_committee_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_dex_price_kernel.tl` | `tlg_dex_price_kernel_ws` | the words of this program, allocated here on first use |

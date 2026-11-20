@@ -87,6 +87,21 @@ fn kc_now() -> u64 {
     return load64(np_env + BE_TIMESTAMP);
 }
 
+// The generated module's inputs: the block timestamp (its block_timestamp
+// extern), set before revokeKey and burnKeyAuthorizationWitness run.
+fn np_kc_host(a: u64) -> u64 {
+    tlg_account_keychain_in_block_timestamp = kc_now();
+    return NP_OK;
+}
+
+// The generated module's retired_root[k0] (k0 an address word): np_flag set
+// when the root key of k0 is retired (np_retired_root, metered).
+fn np_kc_retired_root(k0: u64) -> u64 {
+    let p = np_pb(57);
+    w_to_be(p, 0, k0);
+    return np_retired_root(p + 12);
+}
+
 // keys[account][key] slot into out32.
 fn kc_key_slot(acct20: u64, key20: u64, out32: u64) -> u64 {
     let s0 = kc_w(23);
@@ -227,38 +242,6 @@ fn kc_active(acct20: u64, key20: u64, ks32: u64, v32: u64) -> u64 {
     return NP_OK;
 }
 
-// revoke_key(msg_sender, keyId).
-fn kc_revoke(caller20: u64, key20: u64) -> u64 {
-    let r = kc_admin_caller(caller20);
-    if r != NP_OK {
-        return r;
-    }
-    let ks = kc_w(3);
-    kc_key_slot(caller20, key20, ks);
-    let v = kc_w(5);
-    r = np_sload(np_a_kc, ks, v);
-    if r != NP_OK {
-        return r;
-    }
-    if hd_iszero(v + 23, 8) {
-        return np_rev(KC_E_NOT_FOUND);
-    }
-    hd_zero(v, 32);
-    store8(v + 21, 1);
-    r = kc_put_group(ks, v);
-    if r != NP_OK {
-        return r;
-    }
-    // KeyRevoked(account indexed, publicKey indexed)
-    let tp = kc_w(6);
-    hd_copy(tp, kc_t_revoked, 32);
-    hd_zero(tp + 32, 64);
-    hd_copy(tp + 44, caller20, 20);
-    hd_copy(tp + 76, key20, 20);
-    r = np_emit(np_a_kc, 3, tp, tp, 0);
-    np_out_len = 0;
-    return r;
-}
 
 // update_spending_limit(msg_sender, keyId, token, newLimit).
 fn kc_update_limit(caller20: u64, key20: u64, tok20: u64, lim32: u64) -> u64 {
@@ -347,31 +330,6 @@ fn kc_wit_check(acct20: u64, wit32: u64) -> u64 {
     return NP_OK;
 }
 
-// burn_key_authorization_witness(msg_sender, witness).
-fn kc_burn(caller20: u64, wit32: u64) -> u64 {
-    let r = kc_admin_caller(caller20);
-    if r != NP_OK {
-        return r;
-    }
-    r = kc_wit_check(caller20, wit32);
-    if r != NP_OK {
-        return r;
-    }
-    let one = kc_w(12);
-    np_u64_32(one, 1);
-    r = np_sstore(np_a_kc, kc_w(11), one);
-    if r != NP_OK {
-        return r;
-    }
-    let tp = kc_w(13);
-    hd_copy(tp, kc_t_burn, 32);
-    hd_zero(tp + 32, 32);
-    hd_copy(tp + 44, caller20, 20);
-    hd_copy(tp + 64, wit32, 32);
-    r = np_emit(np_a_kc, 3, tp, tp, 0);
-    np_out_len = 0;
-    return r;
-}
 
 // ---- ABI decoding of the authorize calls -----------------------------------
 
@@ -865,16 +823,12 @@ fn kc_limit_state(acct20: u64, key20: u64, tok20: u64) -> u64 {
     return 2;
 }
 
-fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
+// The selectors the generated module (pc_lg_account_keychain.tl, from
+// examples/precompiles/account_keychain.tl) does not dispatch: it has charged
+// the input, read the selector and checked its ABI (np_abi_ok PA_KC).
+fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     kc_init();
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        return np_nosel();
-    }
-    let sel = np_be(inp, 4);
+    let r = NP_OK;
     let isauth = sel == 0x54063a55 || sel == 0x980a6025 || sel == 0xe3c154d2 || sel == 0x9a424307;
     if isauth && gas_tempo >= Fork.T11 && gas_tempo < Fork.T14 && n >= 68 {
         // rejects_configurable_account_type: signatureType word == 3
@@ -964,17 +918,6 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return kc_authorize(caller20, np_arg_addr(inp, 0), sigty, expiry, enforce, is_admin);
     }
-    if sel == 0x5ae7ab32 {
-        // revokeKey(address keyId)
-        if np_need(n, 1) == 0 || np_arg_addr_ok(inp, 0) == 0 {
-            return np_rev_empty();
-        }
-        r = np_mut();
-        if r != NP_OK {
-            return r;
-        }
-        return kc_revoke(caller20, np_arg_addr(inp, 0));
-    }
     if sel == 0xcbbb4480 {
         // updateSpendingLimit(address keyId, address token, uint256 newLimit)
         if np_need(n, 3) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_addr_ok(inp, 1) == 0 {
@@ -985,17 +928,6 @@ fn np_keychain(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         return kc_update_limit(caller20, np_arg_addr(inp, 0), np_arg_addr(inp, 1), np_arg(inp, 2));
-    }
-    if sel == 0xcff31c46 {
-        // burnKeyAuthorizationWitness(bytes32 witness)
-        if np_need(n, 1) == 0 {
-            return np_rev_empty();
-        }
-        r = np_mut();
-        if r != NP_OK {
-            return r;
-        }
-        return kc_burn(caller20, np_arg(inp, 0));
     }
     if sel == 0xb07fbc1a {
         // getTransactionKey()
