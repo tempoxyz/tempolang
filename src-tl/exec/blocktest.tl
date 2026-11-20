@@ -1644,8 +1644,8 @@ fn bt_next_basefee(p: u64, d: u64) -> u64 {
 
 // Root of the trie entries since mark m into out; drops them.
 fn bt_root(m: u64, out: u64) -> u64 {
-    bz_mpt_root(m, out);
-    bz_mpt_truncate(m);
+    mpt_root(m, out);
+    mpt_truncate(m);
     return 0;
 }
 
@@ -1741,10 +1741,10 @@ fn bt_root(m: u64, out: u64) -> u64 {
     }
     // withdrawals (their trie built as they apply)
     let out = bt_bp() + 3584;
-    let m = bz_mpt_mark();
+    let m = mpt_mark();
     let we = bt_withdrawals();
     if we != 0 {
-        bz_mpt_truncate(m);
+        mpt_truncate(m);
         return bt_fail_blk(we);
     }
     bt_root(m, out);
@@ -1778,7 +1778,7 @@ fn bt_root(m: u64, out: u64) -> u64 {
         }
     }
     // roots
-    m = bz_mpt_mark();
+    m = mpt_mark();
     let ntx = bt_ntx;
     if ntx > BT_MAXTX { rt_fatal(99); return 1; }
     let k = 0;
@@ -1791,7 +1791,7 @@ fn bt_root(m: u64, out: u64) -> u64 {
     if bt_eq(out, h + H_TXROOT, 32) == 0 {
         return bt_fail_blk(BE_TXROOT);
     }
-    m = bz_mpt_mark();
+    m = mpt_mark();
     k = 0;
     while k < ntx fuel BT_MAXTX {
         let kl = rlp_put_u64_s(bt_kb, BT_HB, 0, k);
@@ -2502,20 +2502,8 @@ fn bt_mutants() -> u64 {
     return ecrecover_address(v);
 }
 
-@trusted("store/mpt.tl's mpt_mark, not checked yet: the trie entry mark") fn bz_mpt_mark() -> u64 {
-    return mpt_mark();
-}
-
-@trusted("store/mpt.tl's mpt_put, not checked yet: adds a trie entry") fn bz_mpt_put(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
+@trusted("store/mpt.tl's mpt_put: k holds kl bytes (bt_kb) and v vl bytes of the block rlp bt_import decoded, whose bounds blocktest does not carry as spans yet") fn bz_mpt_put(k: u64, kl: u64, v: u64, vl: u64) -> u64 {
     return mpt_put(k, kl, v, vl);
-}
-
-@trusted("store/mpt.tl's mpt_root, not checked yet: the root of the entries since mark m into out") fn bz_mpt_root(m: u64, out: u64) -> u64 {
-    return mpt_root(m, out);
-}
-
-@trusted("store/mpt.tl's mpt_truncate, not checked yet: drops the entries since mark m") fn bz_mpt_truncate(m: u64) -> u64 {
-    return mpt_truncate(m);
 }
 
 @trusted("crypto/sha256.tl's sha256_to, not checked yet: sha256 of src[0..n] into dst") fn bz_sha256_to(src: u64, n: u64, dst: u64) -> u64 {
