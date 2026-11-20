@@ -1187,7 +1187,13 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 35.1% of src-tl function lines.
+Ratchet: checked >= 36.7% of src-tl function lines.
+
+A gen0 module that gen0 regenerates byte for byte from the program its
+first line names counts as proven, inside the checked share, as the node
+scorecard counts it: its lines come from a program the checker proved, so
+moving a hand-written twin to one no longer lowers the share. Counting the
+six proven modules (6,184 lines) raised the share from 34.6% to 36.7%.
 
 The state engine API v0 (store/eng.tl with its simdisk/filedisk glue, the
 eng_dst DST and the eng_bench driver) adds about 2,300 legacy lines with no
