@@ -48,8 +48,8 @@ Missing, and added by this page: two-state postconditions (`old`), frame
 conditions, two-state (step) invariants, read-set and path properties,
 and refinement against a reference model.
 
-Status: ledger `ensures`/`old`/`when`/`modifies` are implemented
-(ARCHITECTURE.md, tl-ledger, Properties); the rest is design.
+Status: ledger `ensures`/`old`/`when`/`modifies` and `read(x)` are
+implemented (ARCHITECTURE.md, tl-ledger, Properties); the rest is design.
 
 ## Ledger properties
 
@@ -95,9 +95,14 @@ op's write set as a node-side contract (below).
 Gas follows reads. A spec that skips a storage read the reference performs
 charges too little (#670: setPolicyAdmin and modifyPolicy*list skipped the
 counter read for builtin policies 0 and 1). `read(cell)` is a
-predicate true on a path that read that cell (the checker counts reads for
-`cost` already), usable in `ensures`, and unlike state it is checked on
-revert paths too, because a reverted call still pays for its reads:
+predicate true on a path that read that cell, usable in `ensures` goals
+(not inside `old()` or `when`; externs are inputs, not storage). A path
+reads what `cost` counts, with `&&` short-circuiting: an `if`'s then
+branch read every comparison of its condition, its else path only up to
+the one that failed (check.tl runs the else of `A && B` as the exact paths
+`!A` and `A && !B` in an op with `ensures`), and a `require` on a path
+that completes read all of its. Revert paths also pay for their reads;
+checking `read` there is not done yet:
 
 ```
 op set_policy_admin(sender: address, policy_id: u64, admin: address)
@@ -228,8 +233,8 @@ error or diagnostic. The first ones:
 
 | bug | property | bugrev |
 |---|---|---|
-| #674 a compound's recipient base word not read when the sender failed (before T2) | `ensures read(policy_type[compound_recipient[id]]) when ...` on is_authorized_as | revert #674, expect `diag ensures` |
-| #670 builtin policy admin ops skip the counter read | `ensures read(policy_id_counter) when ...` on the admin ops | revert #670's spec edit, expect `diag ensures` |
+| #674 a compound's recipient base word not read when the sender failed (before T2) | `ensures read(policy_type[compound_recipient[policy_id]]) when pre_t2 ...` on is_authorized_as | `bugrev/recipient_read_674` (landed) |
+| #670 builtin policy admin ops skip the counter read | `ensures read(policy_id_counter) when ...` on set_policy_admin, modify_policy_*list | `bugrev/counter_read_670` (landed) |
 | #677 gen0's cached let skipped the reference's second read of a compound's policy word | `@refines` on the generated function (reads are part of refinement) | revert #677's `node fresh`, expect 135 |
 | nonce or counter moved backwards | step invariant `old(n) <= n` | an op that decrements, expect `diag invariant` |
 

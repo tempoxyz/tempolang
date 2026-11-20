@@ -350,8 +350,14 @@ With lang3:
   proven equal to its pre-state value (ck_modifies). Failures are
   `error[ensures]` and `error[modifies]`, with the path and aliasing.
   gen0, the interpreter and the backends ignore both clauses. Not yet for
-  ops with `for` loops (rejected). Tests: `tests/lang3/prop_*.tl`; specs
-  state them on nonce.tl's ops and tip403's set_policy_admin.
+  ops with `for` loops (rejected). `read(cell)` in an ensures goal is 1
+  when the path read the cell (the reads `cost` counts, with `&&`
+  short-circuiting: in an op with ensures the else of `A && B` runs as the
+  exact paths `!A`, `A && !B`; check.tl mark_stmt, mark_if, eval kinds 15
+  and 16), so a spec states the reads the reference charges gas for.
+  Tests: `tests/lang3/prop_*.tl`; specs state them on nonce.tl's ops and
+  tip403's admin ops and is_authorized_as; bugrevs `counter_read_670` and
+  `recipient_read_674` (tests/bugrev) put those gas bugs back.
 
 Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
 `tests/golden-tl/lang2/`), run by `scripts/test.sh`.

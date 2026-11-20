@@ -49,3 +49,8 @@ check tests/lang3/prop_ensures.tl => tests/golden-tl/lang3/prop_ensures.out
 !1 check tests/lang3/prop_modifies.tl => tests/golden-tl/lang3/prop_modifies.out
 !1 check tests/lang3/prop_modifies_key.tl => tests/golden-tl/lang3/prop_modifies_key.out
 !1 check tests/lang3/prop_old_nested.tl => tests/golden-tl/lang3/prop_old_nested.out
+# read(cell) in ensures: the cells a path reads, && short-circuiting.
+check tests/lang3/prop_read.tl => tests/golden-tl/lang3/prop_read.out
+!1 check tests/lang3/prop_read_short.tl => tests/golden-tl/lang3/prop_read_short.out
+!1 check tests/lang3/prop_read_skip.tl => tests/golden-tl/lang3/prop_read_skip.out
+!1 check tests/lang3/prop_read_extern.tl => tests/golden-tl/lang3/prop_read_extern.out

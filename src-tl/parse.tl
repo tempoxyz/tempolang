@@ -1512,11 +1512,12 @@ var pc_rb: [u8; 8] = "rollback";
 // without one.
 const MAX_ENS = 64;
 const MAX_MODS = 64;
-var pc_pw: [u8; 32] = "ensures\0modifies\0when\0old\0";
+var pc_pw: [u8; 40] = "ensures\0modifies\0when\0old\0read\0";
 const PW_ENSURES = 0;
 const PW_MODIFIES = 8;
 const PW_WHEN = 17;
 const PW_OLD = 22;
+const PW_READ = 26;
 var prp_ea: [u64; MAX_ENS];
 var prp_en: [u64; MAX_ENS];
 var prp_wa: [u64; MAX_ENS];
@@ -1533,6 +1534,9 @@ var prp_mk1: [u64; MAX_MODS];
 var prp_nm: u64;
 var op_pm0: [u64; MAX_OPS];
 var op_pmn: [u64; MAX_OPS];
+// 1 if an ensures clause of the op uses read(): check.tl then records the
+// cells each path reads.
+var op_prd: [u64; MAX_OPS];
 // 1 while parsing an ensures clause (old() is allowed); prp_old is 1 in a
 // when condition and 2 inside old() (state reads are of the pre-state),
 // prp_osv what it was outside the old().
@@ -1542,7 +1546,7 @@ var prp_osv: u64;
 
 // 1 if token t is the word at pc_pw[w..] (not reserved: a name elsewhere).
 @total fn pw_is(t: u64, w: u64) -> u64 {
-    if t >= MAX_TOKS || w >= 24 {
+    if t >= MAX_TOKS || w >= 30 {
         fail(K_LIMIT, 0);
     }
     if tk_tag[t] != T_IDENT {
@@ -1596,6 +1600,39 @@ var prp_osv: u64;
     return find_state(s, e);
 }
 
+// read( at token rt (after a '!' when neg): the atom cell-read == !neg.
+fn read_atom(neg: u64, rt: u64) -> u64 {
+    if rt >= MAX_TOKS || n_ops >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    if prp_old {
+        fail_m(K_TYPE, tk_line[rt], 78, rt, 0);
+    }
+    pa_skip(2 + neg);
+    let mt = expect(T_IDENT);
+    if mt >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    let st = find_state(tk_s[mt], tk_e[mt]);
+    if st == NIL || st >= MAX_STATES {
+        fail_m(K_NAME, tk_line[mt], 24, mt, 0);
+    }
+    if st_ext[st] {
+        fail_m(K_TYPE, tk_line[mt], 77, mt, 0);
+    }
+    let x = 0;
+    if st_kind[st] == 0 {
+        x = add_expr(15, st, 0, 0);
+    } else {
+        map_keys(st);
+        x = add_expr(16, st, mk0, mk1);
+    }
+    expect(T_RPAREN);
+    op_prd[n_ops] = 1;
+    let one = add_small(!neg);
+    return add_atom(0, 4, x, one);
+}
+
 // Consume old( at token t: what follows reads the pre-state.
 @total fn old_open(t: u64) -> u64 {
     if t >= MAX_TOKS {
@@ -1627,6 +1664,7 @@ fn op_props(nt: u64) -> u64 {
     op_pen[o] = 0;
     op_pm0[o] = prp_nm;
     op_pmn[o] = NIL;
+    op_prd[o] = 0;
     let fk = 0;
     while fk < MAX_TOKS fuel MAX_TOKS {
         let ct = pos;
@@ -2769,6 +2807,11 @@ fn atom() -> u64 {
     let bt = pos;
     if neg {
         bt = peek_at(1);
+    }
+    // read(x) or read(m[k]) in an ensures goal: 1 if the path read the
+    // cell (expression kinds 15 and 16).
+    if bt < MAX_TOKS && bt + 1 < MAX_TOKS && pw_is(bt, PW_READ) && tk_tag[bt + 1] == T_LPAREN && prp_ens {
+        return read_atom(neg, bt);
     }
     // old(flag) of a bool state.
     let ob = 0;

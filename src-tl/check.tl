@@ -148,6 +148,11 @@ var c_copq: [u64; 144];
 // whether the path is dead (its opaque facts contradict).
 @range(CK_MAX_NE) var c_nne: [u64; CK_DEPTHS];
 @range(CK_MAX_NN) var c_nnn: [u64; CK_DEPTHS];
+// Reads of an op whose ensures uses read() (docs/PROPERTIES.md): scalars
+// read on the path (a bit per state) and, per entry, 1 if the path read
+// its cell, as cost_stmt counts reads.
+var c_rds: [u64; CK_DEPTHS];
+var c_erd: [u64; 576];
 // Keyed invariants (lang2 d), per depth: keyed-sum pre-state atoms (state,
 // key rep, atom) and the instances (invariant, key rep) already assumed.
 var c_ksn: [u64; CK_DEPTHS];
@@ -1549,6 +1554,7 @@ fn entry_r(d: u64, st: u64, r0: u64, r1: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     c_ek1[b] = r1;
+    c_erd[b] = 0;
     if b >= 576 {
         fail(K_LIMIT, 0);
     }
@@ -1975,6 +1981,31 @@ fn eval(d: u64, id: u64, dst: u64) -> u64 {
             return 1;
         }
         l_copy(dst, d * CK_PER + CK_EN + ck_out);
+        return 0;
+    }
+    if k == 15 || k == 16 {
+        // read(x), read(m[k]): 1 if the path read the cell.
+        let st = e_a[id];
+        let v = 0;
+        if k == 15 {
+            if st < 64 {
+                v = (c_rds[d] >> st) & 1;
+            }
+        } else {
+            if entry(d, st, e_b[id], e_c[id]) {
+                return 1;
+            }
+            let rb = d * CK_MAX_ENTRIES + ck_out;
+            if rb >= 576 {
+                fail(K_LIMIT, 0);
+            }
+            v = c_erd[rb];
+        }
+        l_zero(dst);
+        if dst >= CK_WORDS / CK_LW {
+            fail(K_LIMIT, 0);
+        }
+        ck_lw[dst * CK_LW] = v;
         return 0;
     }
     if k == 13 {
@@ -3051,6 +3082,159 @@ fn cost_stmt(d: u64, s: u64) -> u64 {
     return 0;
 }
 
+// ---- properties: the cells a path reads (read() in ensures) ----
+
+// Mark the cell of map state st at keys k0, k1 read on Ctx d, and its keys.
+fn mark_cell(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if mark_key(d, k0) || mark_key(d, k1) {
+        return 1;
+    }
+    if st_ext[st] {
+        return 0;
+    }
+    if entry(d, st, k0, k1) {
+        return 1;
+    }
+    let b = d * CK_MAX_ENTRIES + ck_out;
+    if b >= 576 {
+        fail(K_LIMIT, 0);
+    }
+    c_erd[b] = 1;
+    return 0;
+}
+
+// Mark scalar state st read on Ctx d.
+fn mark_scalar(d: u64, st: u64) -> u64 {
+    if st >= MAX_STATES || d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    if !st_ext[st] && st < 64 {
+        c_rds[d] = c_rds[d] | (1 << st);
+    }
+    return 0;
+}
+
+// Mark what evaluating KeyRef k reads (cost_key's reads).
+fn mark_key(d: u64, k: u64) -> u64 {
+    if k == NO_KEY || k < KEY_CELL {
+        return 0;
+    }
+    if k < KEY_SCALAR {
+        let ks = (k - KEY_CELL) >> 3;
+        if ks >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
+        if st_ext[ks] {
+            return 0;
+        }
+        if entry(d, ks, (k - KEY_CELL) & 7, NO_KEY) {
+            return 1;
+        }
+        let b = d * CK_MAX_ENTRIES + ck_out;
+        if b >= 576 {
+            fail(K_LIMIT, 0);
+        }
+        c_erd[b] = 1;
+        return 0;
+    }
+    if k < KEY_NODE {
+        return mark_scalar(d, k - KEY_SCALAR);
+    }
+    let n = k - KEY_NODE;
+    if n >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
+    return mark_cell(d, kn_st[n], kn_k0[n], kn_k1[n]);
+}
+
+// Mark what evaluating expression id reads (cost_expr's reads).
+fn mark_expr(d: u64, id: u64) -> u64 {
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    let k = ek[id];
+    if k == 3 {
+        return mark_scalar(d, e_a[id]);
+    }
+    if k == 4 {
+        return mark_cell(d, e_a[id], e_b[id], e_c[id]);
+    }
+    if k == 5 || k == 6 || k == 11 || k == 12 {
+        return mark_expr(d, e_a[id]) || mark_expr(d, e_b[id]);
+    }
+    if k == 9 || k == 10 {
+        return mark_expr(d, e_a[id]);
+    }
+    return 0;
+}
+
+// Mark what a condition's first m comparisons read (eval_cond's order;
+// key atoms compare key terms and read nothing). && short-circuits, so an
+// if's else path has read only the comparisons up to the one that failed.
+fn mark_atoms(d: u64, a0: u64, n: u64, m: u64) -> u64 {
+    let k = a0;
+    let kend = ck_add(a0, n);
+    let c = 0;
+    while k < kend && k < MAX_ATOMS && c < m fuel MAX_ATOMS {
+        if ak[k] != 1 {
+            if mark_expr(d, a_y[k]) || mark_expr(d, a_z[k]) {
+                return 1;
+            }
+            c = c + 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Mark an if's condition (statement s) read up to comparison m on Ctx d,
+// when the op's ensures use read().
+fn mark_if(d: u64, s: u64, m: u64) -> u64 {
+    if ck_op >= MAX_OPS || s >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    if !op_prd[ck_op] {
+        return 0;
+    }
+    return mark_atoms(d, s_a[s], s_b[s], m);
+}
+
+// Mark statement s's own reads on Ctx d, before it runs (cost_stmt's).
+fn mark_stmt(d: u64, s: u64) -> u64 {
+    if s >= MAX_STMTS || d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    let t = sk[s];
+    if t == 0 {
+        // a require on a path that completes held: every comparison ran
+        return mark_atoms(d, s_a[s], s_b[s], MAX_ATOMS);
+    }
+    if t == 1 {
+        return mark_expr(d, s_b[s]);
+    }
+    if t != 2 {
+        return 0;
+    }
+    if mark_expr(d, s_f[s]) {
+        return 1;
+    }
+    if s_a[s] != 0 {
+        if mark_key(d, s_c[s]) || mark_key(d, s_d[s]) {
+            return 1;
+        }
+    }
+    if s_e[s] != 0 {
+        if s_a[s] == 0 {
+            return mark_scalar(d, s_b[s]);
+        }
+        return mark_cell(d, s_b[s], s_c[s], s_d[s]);
+    }
+    return 0;
+}
+
 // A path of Ctx d ends (completes or always reverts): keep the op's worst,
 // and reject it when it exceeds the op's declared cost.
 fn ck_cost_end(d: u64) -> u64 {
@@ -3545,6 +3729,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
         c_ek0[e * CK_MAX_ENTRIES + i] = c_ek0[d * CK_MAX_ENTRIES + i];
         c_ek1[e * CK_MAX_ENTRIES + i] = c_ek1[d * CK_MAX_ENTRIES + i];
         c_eat[e * CK_MAX_ENTRIES + i] = c_eat[d * CK_MAX_ENTRIES + i];
+        c_erd[e * CK_MAX_ENTRIES + i] = c_erd[d * CK_MAX_ENTRIES + i];
         l_copy(e * CK_PER + CK_EN + i, d * CK_PER + CK_EN + i);
         i = i + 1;
     }
@@ -3557,6 +3742,7 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     c_wr[e] = c_wr[d];
     c_crd[e] = c_crd[d];
     c_cwr[e] = c_cwr[d];
+    c_rds[e] = c_rds[d];
     c_nqd[e] = c_nqd[d];
     i = 0;
     while i < c_nqd[d] && i < CK_NQ fuel CK_NQ {
@@ -3910,6 +4096,12 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
             }
             let t = sk[s];
             cost_stmt(d, s);
+            if ck_op >= MAX_OPS {
+                fail(K_LIMIT, 0);
+            }
+            if op_prd[ck_op] && mark_stmt(d, s) {
+                return 1;
+            }
             if t == 0 {
                 // A rollback op's revert after a write leaves the pre-state
                 // (the journal rolls it back): its require only constrains
@@ -3981,6 +4173,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     if fork(d, s, 1) {
                         return 1;
                     }
+                    if mark_if(d + 1, s, nc) {
+                        return 1;
+                    }
                     let i = 0;
                     while i < nc fuel CK_MAX_CMPS {
                         if d >= 144 / 8 {
@@ -4008,8 +4203,57 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                         return 1;
                     }
                 }
-                if sf || nc != 0 {
+                if !sf && nc >= 2 && nc <= CK_MAX_CMPS && op_pen[ck_op] != 0 {
+                    // An op with ensures clauses: the else of A && B && ...
+                    // runs as the exact paths !A, A && !B, ..., so a when
+                    // condition sees which of them it contradicts.
+                    let j = 0;
+                    while j < nc fuel CK_MAX_CMPS {
+                        if fork(d, s, 0) {
+                            return 1;
+                        }
+                        let i = 0;
+                        while i < j fuel CK_MAX_CMPS {
+                            if d >= 144 / 8 {
+                                fail(K_LIMIT, 0);
+                            }
+                            if assume_c(d + 1, d, i, c_cop[d * 8 + i]) {
+                                return 1;
+                            }
+                            i = i + 1;
+                        }
+                        if d >= 144 / 8 || j >= 8 {
+                            fail(K_LIMIT, 0);
+                        }
+                        if assume_c(d + 1, d, j, negate(c_cop[d * 8 + j])) {
+                            return 1;
+                        }
+                        if mark_if(d + 1, s, j + 1) {
+                            return 1;
+                        }
+                        let top = ck_ktop;
+                        if s >= MAX_STMTS {
+                            fail(K_LIMIT, 0);
+                        }
+                        let nb = ck_join(s_d[s], rest, kb, k + 1, kn);
+                        if nb == NIL {
+                            return ck_limit(d);
+                        }
+                        if k >= kn {
+                            fail(K_LIMIT, 0);
+                        }
+                        let r = exec_seq(d + 1, nb, 1 + (kn - k));
+                        ck_ktop = top;
+                        if r {
+                            return 1;
+                        }
+                        j = j + 1;
+                    }
+                } else if sf || nc != 0 {
                     if fork(d, s, 0) {
+                        return 1;
+                    }
+                    if nc != 0 && mark_if(d + 1, s, 1) {
                         return 1;
                     }
                     if !sf && nc == 1 {
@@ -5424,6 +5668,7 @@ fn run_entry(body: u64) -> u64 {
     c_npath[0] = 0;
     c_nne[0] = 0;
     c_nnn[0] = 0;
+    c_rds[0] = 0;
     c_dead[0] = 0;
     c_ksn[0] = 0;
     c_kin[0] = 0;
