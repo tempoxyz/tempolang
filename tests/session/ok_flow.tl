@@ -3,7 +3,8 @@
 // a token reassigned after it was consumed, a use, request/response
 // pairing (every Sent request gets exactly one response), and a call that
 // never returns (die: its body starts with exit) ending a path, and a start
-// that cannot fail (jr_open: its one return gives 1) needing no check.
+// that cannot fail (jr_open: its one return gives 1) needing no check, and
+// a session declared in two pieces (the second adds jr_peek).
 session Req {
     -> Sent by rq_send;
     Sent -> by rq_recv;
@@ -88,8 +89,17 @@ fn jr_close(j: Open, v: u64) -> u64 {
     jr_depth = jr_depth - 1;
     return v;
 }
+session Jr {
+    Open: jr_peek;
+}
+fn jr_peek(j: Open) -> u64 {
+    return jr_depth;
+}
 fn journaled(k: u64) -> u64 {
     let j = jr_open();
+    if jr_peek(j) == 0 {
+        return jr_close(j, 2);
+    }
     if k > 3 {
         return jr_close(j, 1);
     }

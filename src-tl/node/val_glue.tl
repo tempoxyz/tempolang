@@ -2995,7 +2995,7 @@ fn vg_sb_count(q: u64) -> u64 {
     let ok = vgl_pr_begin(parent, view, vg_sb_ts);
     pr_sb_np = 0;
     pr_sb_cap = 0;
-    if ok != 1 {
+    if ok == 0 {
         vt_stream = 0;
         return 0;
     }
@@ -3036,7 +3036,7 @@ fn vg_sb_count(q: u64) -> u64 {
         vg_st_send(view);
     }
     pr_sb_union = 1;
-    let r = vgl_pr_end(parent, view, out);
+    let r = vgl_pr_end(ok, parent, view, out);
     pr_sb_union = 0;
     imp_sb_n = 0;
     vt_stream = 0;
@@ -3621,9 +3621,10 @@ var vg_pa_ms: u64;
         // execute it, so they rebuild the block while we do
         vt_build_ms = vg_st_ms;
         vt_stream = 1;
-        if vgl_pr_begin(parent, view, ts_ms) == 1 {
+        let b = vgl_pr_begin(parent, view, ts_ms);
+        if b != 0 {
             vg_st_send(view);
-            r = vgl_pr_end(parent, view, out);
+            r = vgl_pr_end(b, parent, view, out);
         }
         vt_stream = 0;
     } else {
@@ -4526,8 +4527,13 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
 @trusted("node/import.tl's imp_px_summary (@legacy, not checked yet)") fn vgl_imp_px_summary() -> u64 { return imp_px_summary(); }
 @trusted("node/import.tl's imp_st_summary (@legacy, not checked yet)") fn vgl_imp_st_summary() -> u64 { return imp_st_summary(); }
-@trusted("node/propose.tl's pr_begin (@legacy, not checked yet)") fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_begin(parent, view, ts_ms); }
-@trusted("node/propose.tl's pr_end (@legacy, not checked yet)") fn vgl_pr_end(parent: u64, view: u64, out: u64) -> u64 { return pr_end(parent, view, out); }
+// node/propose.tl's build session, through these wrappers.
+session Build {
+    -> Selected by vgl_pr_begin;
+    Selected -> by vgl_pr_end;
+}
+@trusted("node/propose.tl's pr_begin (@legacy, not checked yet)") fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
+@trusted("node/propose.tl's pr_end (@legacy, not checked yet)") fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
 @trusted("node/propose.tl's pr_fork (@legacy, not checked yet)") fn vgl_pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_fork(parent, view, ts_ms); }
 @trusted("node/propose.tl's pr_fx_sel (@legacy, not checked yet)") fn vgl_pr_fx_sel() -> u64 { return pr_fx_sel(); }
 @trusted("node/propose.tl's pr_fx_reap (@legacy, not checked yet)") fn vgl_pr_fx_reap() -> u64 { return pr_fx_reap(); }

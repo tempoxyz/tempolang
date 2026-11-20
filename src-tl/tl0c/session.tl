@@ -75,6 +75,10 @@ var ses_text: [u8; 16] = "sessionby";
 var ses_sid: [u64; SYM_CAP];
 var ses_out: [u8; SYM_CAP];
 var ses_nsess: u64;
+// Per session name symbol: its session + 1 (a session may be declared in
+// pieces: a later "session NAME { ... }" adds to the first, so a file adds
+// the steps it defines, and a program without that file keeps the rest).
+var ses_sname: [u64; SYM_CAP];
 var ses_nstate: u64;
 // Per local of the function being checked, a token's status: 0 not a
 // linear token, 1 live, 2 consumed, 3 known 0, 4 a transition's own
@@ -219,11 +223,27 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
 
 // From un_scan: the session item at t, len tokens long (ses_item_at).
 @total fn ses_decl(t: u64, len: u64) -> u64 {
-    let sid = ses_nsess;
-    if sid >= SYM_CAP || t >= MAX_TOK || len >= MAX_TOK || len < 4 {
+    if t >= MAX_TOK || len >= MAX_TOK || len < 4 {
         fail_at(1, 0);
     }
-    ses_nsess = sid + 1;
+    let nm = un_tv(t + 1);
+    if nm >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let sid = ses_nsess;
+    let known = ses_sname[nm];
+    if known != 0 {
+        sid = known - 1;
+    } else {
+        if sid >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        ses_nsess = sid + 1;
+        ses_sname[nm] = sid + 1;
+    }
+    if sid >= SYM_CAP {
+        fail_at(1, 0);
+    }
     un_any = 1;
     let end = t + len - 1;
     let i = t + 3;
