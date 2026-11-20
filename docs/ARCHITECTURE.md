@@ -1424,7 +1424,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.9% of src-tl function lines.
+Ratchet: checked >= 40.8% of src-tl function lines.
 
 Lowered from 39.3% (#754) when the sort-based bulk loader (#759) merged
 main: its external sorter (kv_xs_*), bottom-up build (kv_bulk_*) and
@@ -2214,6 +2214,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/trace.tl` | `tr_jw` | jr_w is 0 or the 32 * SX_JMAX-byte block sx_init made (its only assignment); halts on 0 or j >= SX_JMAX |
 | `src-tl/exec/trace.tl` | `tr_stm` | tr_st is 0 or the TR_STS * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0 |
 | `src-tl/exec/trace.tl` | `tr_st2m` | tr_st2 is 0 or the TR_STS2 * TR_MAXST-byte mapping tr_steps_init made (its only assignment); halts on 0 |
+| `src-tl/exec/trace.tl` | `tr_hm` | tr_heap is 0 or the TR_HEAP-byte mapping tr_init made (its only assignment); halts on 0 |
 | `src-tl/exec/tx.tl` | `tz_authj` | tz_auth is 0 or tz_init's rt_alloc(32 * 6 * TZ_MAXAUTH) (its only assignment), so for j < TZ_MAXAUTH the 192 bytes at tz_auth + 192 * j lie inside; halts on 0 |
 | `src-tl/exec/tx.tl` | `tz_tw` | tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 16 checked; halts otherwise |
 | `src-tl/exec/tx.tl` | `tz_tw2` | tz_t is 0 or the 32 * 16-byte block tz_init made (its only assignment); k < 15 checked; halts otherwise |
@@ -2521,7 +2522,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trf_result` | node/rpc_trace.tl's trf_result (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trp_run` | node/rpc_trace.tl's trp_run (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trq_parse` | node/rpc_trace.tl's trq_parse (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_trl_parse` | node/rpc_trace_struct.tl's trl_parse (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rpt_types_parse` | node/rpc_trace_parity.tl's rpt_types_parse (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rh_goto` | node/rpc.tl's rh_goto (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_parse` | node/rpc_call.tl's rc_parse (@legacy, not checked yet) |

@@ -21,7 +21,6 @@ var rn_trCall: [u8; 16] = "trace_call";
 @trusted("node/rpc_trace.tl's trf_result (@legacy, not checked yet)") fn trcl_trf_result() -> u64 { return trf_result(); }
 @trusted("node/rpc_trace.tl's trp_run (@legacy, not checked yet)") fn trcl_trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 { return trp_run(s, last, want, block); }
 @trusted("node/rpc_trace.tl's trq_parse (@legacy, not checked yet)") fn trcl_trq_parse(i: u64) -> u64 { return trq_parse(i); }
-@trusted("node/rpc_trace_struct.tl's trl_parse (@legacy, not checked yet)") fn trcl_trl_parse(i: u64) -> u64 { return trl_parse(i); }
 @trusted("node/rpc_trace_parity.tl's rpt_types_parse (@legacy, not checked yet)") fn trcl_rpt_types_parse(i: u64) -> u64 { return rpt_types_parse(i); }
 @trusted("node/rpc.tl's rh_goto (@legacy, not checked yet)") fn trcl_rh_goto(s: u64, b: u64) -> u64 { return rh_goto(s, b); }
 @trusted("node/rpc_call.tl's rc_parse (@legacy, not checked yet)") fn trcl_rc_parse(o: u64, oe: u64) -> u64 { return rc_parse(o, oe); }
@@ -372,7 +371,7 @@ fn m_trace_call() -> u64 {
         }
     }
     trcl_trq_parse(2);
-    trcl_trl_parse(2);
+    trl_parse(2);
     if has_idx == 1 {
         if trq_t == TRQ_BAD {
             return rpc_fail(1, 32603, rm_tracer, 32);
