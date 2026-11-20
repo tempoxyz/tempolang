@@ -23,7 +23,7 @@ evm2 = { git = "https://github.com/alloy-rs/evm2", rev = "66687c18b34d3bdbb899f5
 # Signs permits for key-derived actors (already in the graph through alloy-consensus).
 k256 = { version = "=0.13.4", default-features = false, features = ["ecdsa"] }
 # Signs SignatureVerifier's P256 signatures (already in the graph through tempo-primitives).
-p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa"] }
+p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 # tl-trie: the state root Tempo and reth compute (alloy-trie's HashBuilder).
 alloy-trie = { version = "0.9.9", default-features = false, features = ["std", "ethereum"] }
 alloy-rlp = { version = "0.3", default-features = false, features = ["std"] }
