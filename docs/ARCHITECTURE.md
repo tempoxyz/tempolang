@@ -544,12 +544,13 @@ ZoneFactory's (0x5af2..) entry: pc.tl calls tlg_zone_factory_abi, which
 charges the input, checks the selector's arguments and runs
 transferOwnership (NotOwner unless the caller is the owner, then the owner
 field of slot 0 written under its kept pad, from T4 after a warm reload of
-the word, and OwnershipTransferred). Every other selector falls to
+the word, and OwnershipTransferred) and the views owner() and nextZoneId()
+(scalar views of slot 0's two field cells). Every other selector falls to
 pc_zone.tl's np_zf_rest (`abi_group PA_ZF else np_zf_rest`), which does not
 charge the input again: createZone, which deploys a portal and messenger
 and writes the 5-word zones record (the spec models the record as
 zone_config, not the deployments), and pc_sys.tl's np_zone_factory for the
-views. tests/node/pcvec/zones.txt checks it against the reference.
+views zones() and isZonePortal(). tests/node/pcvec/zones.txt checks it against the reference.
 
 Node declarations (`node KIND ...;` after the program, parse.tl
 node_decl; the checker, interpreter and prover skip them: they bind cells
@@ -709,7 +710,10 @@ np_uns(162) instead. `system N` on an abi with `caller` and `mut`
 answers a zero caller np_uns(N) after np_mut without running the op (the
 system's call is not modelled). `view CELL [u64] .. = SEL` (no op) returns
 scalar word cells, in order, each one metered np_sload (`u64`: a uint64,
-Panic(0x11) when the word does not fit), and at most one list cell as a
+Panic(0x11) when the word does not fit; a field cell, `field OFF WIDTH`
+under no key, returns its bytes right-aligned, as the reference's packed
+load, and takes no `u64`: tests/gen0/view_field.tl, the zone factory's
+owner() and nextZoneId()), and at most one list cell as a
 bytes32[]: its length word metered, Panic(0x11) past u32, NP_OOG past 65536
 elements, then each element metered. tests/gen0/list.tl is a positive
 module and tests/gen0/bad_list_*.tl the rejected uses (a list read in an
@@ -771,7 +775,8 @@ a self-transfer's credit loads it again, as the reference does). Before
 T8 (reward accrual) the hand-written path stays. Every other precompile
 path but CurrentCommittee (pc_lg_current_committee.tl), ValidatorConfig's
 owner, DKG and Vec selectors (pc_lg_validator_config.tl) and the
-ZoneFactory's transferOwnership and views (pc_lg_zone_factory.tl) is still the
+ZoneFactory's transferOwnership, owner() and nextZoneId()
+(pc_lg_zone_factory.tl) is still the
 hand-written `src-tl/node/pc_*.tl`, checked against the
 reference only by the pcvec vectors, the oracle traces of its program and
 replay.

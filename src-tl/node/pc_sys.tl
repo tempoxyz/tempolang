@@ -239,39 +239,30 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
 // { zone_id u32 | portal | access_mode | gateway_mode (+0), admin (+1),
 // sequencers address[] (+2), threshold u8 | verifier (+3), rpc_url (+4) }.
 
-// The views, after tlg_zone_factory_abi charged the input and checked the
-// selector's arguments (pc_zone.tl's np_zf_rest).
+// The views zones() and isZonePortal(), after tlg_zone_factory_abi charged
+// the input, checked the selector's arguments and answered owner() and
+// nextZoneId() (pc_zone.tl's np_zf_rest).
 fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let r = NP_OK;
     let a = np_zf_a();
     let k = np_pb(20);
     let v = np_pb(21);
-    if sel == 0x266db436 || sel == 0x8da5cb5b || sel == 0x01b290d3 {
-        if sel == 0x01b290d3 {
-            if np_need(n, 1) == 0 {
-                return np_rev_empty();
-            }
-            let p = np_arg_addr(inp, 0);
-            let id = np_be(p + 12, 8);
-            if load8(p) != 0x5a || load8(p + 1) != 0xd0 || hd_iszero(p + 2, 10) == 0 || id == 0 {
-                return np_ret64(0);
-            }
-            np_u64_32(k, 0);
-            r = np_sload(a, k, v);
-            if r != NP_OK {
-                return r;
-            }
-            return np_ret64(id < np_be(v + 28, 4));
+    if sel == 0x01b290d3 {
+        // isZonePortal(address)
+        if np_need(n, 1) == 0 {
+            return np_rev_empty();
+        }
+        let p = np_arg_addr(inp, 0);
+        let id = np_be(p + 12, 8);
+        if load8(p) != 0x5a || load8(p + 1) != 0xd0 || hd_iszero(p + 2, 10) == 0 || id == 0 {
+            return np_ret64(0);
         }
         np_u64_32(k, 0);
         r = np_sload(a, k, v);
         if r != NP_OK {
             return r;
         }
-        if sel == 0x266db436 {
-            return np_ret64(np_be(v + 28, 4));
-        }
-        return np_ret_addr(v + 8);
+        return np_ret64(id < np_be(v + 28, 4));
     }
     if sel == 0x90b7f6fd {
         // zones(uint32 id) -> ZoneInfo
