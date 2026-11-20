@@ -5,7 +5,7 @@
 #   cd $SD/src/tempo && nu -I $SD/src/tempo <tempolang>/scripts/storage/txgen.nu <subcommand> ...
 source bench-e2e.nu
 
-# A lone validator's `tempo node` argv, one argument per line: bench-e2e.nu's
+# A lone validator's `tempo node` argv, one argument per line after a line ARGV: bench-e2e.nu's
 # base args and E2E_LOCAL_RETH_ARGS (those the binary's `node --help` lists;
 # each it lacks goes to stderr as "REMOVED <arg>"), consensus on
 # 127.0.0.1:<port> with the keys in <keys>, no peers, and the e2e gas limit.
@@ -33,6 +33,9 @@ def "main node-args" [
         | append $filter.supported
         | append (log-filter-args false)
         | append ["--builder.gaslimit" $E2E_GAS_LIMIT]
+    # supported-node-arg-filter prints its own notes to stdout: the argv
+    # follows the ARGV line
+    print "ARGV"
     $args | str join "\n" | print
 }
 
