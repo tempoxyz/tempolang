@@ -261,6 +261,9 @@ fn tlg_storage_credits_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
         hd_sload(np_a_cred, sl, sl + 32);
     }
     if s == tlg_storage_credits_S_credits {
+        if hd_iszero(sl + 32, 24) == 0 {
+            return tlg_storage_credits_ovf(d);
+        }
         return w_from_be(d, sl, 56, 8);
     }
     return w_from_be(d, sl, 32, 32);
@@ -308,6 +311,9 @@ fn tlg_storage_credits_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
         if r != NP_OK {
             tlg_storage_credits_err = r;
         }
+        return 0;
+    }
+    if tlg_storage_credits_err != NP_OK {
         return 0;
     }
     return hd_sstore(np_a_cred, sl, sl + 32);
@@ -532,6 +538,23 @@ fn tlg_storage_credits_rev(e: u64) -> u64 {
         return np_uns(2);
     }
     return tlg_storage_credits_err;
+}
+
+// A checked cell's stored word does not fit its value (from_word's
+// under_overflow): Panic(0x11). Metered, the call reverts with it (P_err);
+// an unmetered entry returns P_err.
+fn tlg_storage_credits_ovf(d: u64) -> u64 {
+    lr_zero(d);
+    if tlg_storage_credits_err == NP_OK {
+        tlg_storage_credits_err = NP_REV;
+        if tlg_storage_credits_m != 0 {
+            np_rev(0x4e487b71);
+            hd_zero(np_o() + 4, 32);
+            store8(np_o() + 35, 0x11);
+            np_out_len = 36;
+        }
+    }
+    return 0;
 }
 // ---- end of node bindings ----
 @legacy;

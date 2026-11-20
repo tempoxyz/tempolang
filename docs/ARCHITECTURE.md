@@ -559,9 +559,33 @@ it), and returns P_err or the op's error as the abi's revert (P_rev); such
 a program needs an `abi_group`. `read CELL` (a persistent map cell by
 address) is fn P_read_CELL(x0): the cell at the address at x0, read with
 one metered np_sload into var P_rd_CELL, returning P_err (the credit
-balance those callers check). gen0 exits 4 on a declaration it cannot
+balance those callers check). Narrow persistent reads are checked as
+the reference's from_word is (precompiles-macros storable_primitives.rs):
+an unsigned value with a persistent word to itself (a `field OFF WIDTH`
+ending the word with no other field at its slot, such as StorageCredits'
+balances, or a whole word declared `slot CELL = N checked W` for a
+reference uN of W bytes, such as the NonceManager's nonces, `checked 8`)
+is read with its high 32 - W bytes zero, else fails with under_overflow,
+Panic(0x11): a metered call reverts with it (P_err, the Panic output), an
+unmetered entry returns P_err and writes nothing after it. A packed field
+is masked, as the reference's packed read is, and an address or bytesN
+keeps its low bytes, as from_word does. gen0 rejects the narrowings it
+cannot check: a bool field alone in its word (bool::from_word is the
+whole word != 0) and a ghost published as a u64 (an abi's single return,
+np_ret64, or an entry's P_rd_) assigned straight from a numeric
+whole-word cell without `checked W`. gen0 exits 4 on a declaration it cannot
 read, a name that is not the program's, two cells at one slot, or a cell
-or extern left unbound. `src-tl/node/pc_lg_tip20_core.tl`, the module of
+or extern left unbound.
+
+Past bugs gen0 rejects (tests/gen0, run by tests/gen0/run.sh: each bad_X.tl
+is the buggy shape and gen0 must exit 4 on it; the fixed shape is the
+module run over the stub node):
+
+| bug | runtime fix | rule | test |
+|---|---|---|---|
+| balanceOf returned the low 8 bytes of a credit word above u64::MAX where the reference reverts Panic(0x11) | #673 | a u64 field alone in its persistent word, or a `checked W` whole word, is read checked (Panic(0x11), P_err); a numeric whole word published as a u64 without `checked W` is rejected | bad_narrow_ret (checked.tl, drive_checked.tl) |
+| a bool alone in its word read as one byte, missing a nonzero high byte | (class) | a bool field must be packed or the whole word | bad_narrow_bool |
+| `checked W` on a field cell, or W outside 1..31 | (class) | `checked W` is for a whole word only | bad_narrow_checked_field | `src-tl/node/pc_lg_tip20_core.tl`, the module of
 examples/tip20_core.tl: from T8 every TIP-20 `_transfer` to a nonzero
 address (transfer, transferFrom and their memo forms, and the other
 precompiles' pulls through np_t20_move), mint and burn run its transfer,
