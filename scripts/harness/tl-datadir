@@ -52,8 +52,10 @@
 #   run/               the validator's journal and block store, mempool file
 # The dump is streamed into the store (accounts must be genesis accounts,
 # zeros are skipped, the larger value wins a repeated key) and not kept. The
-# node input is genesis.sh's lines of genesis.json, then "F <state.kv>"
-# (node/store_load.tl loads it); genesis gives, as v0, the header genesis
+# node input is an "L" line sizing the state from the store's meta,
+# genesis.sh's lines of genesis.json (block 0's header and alloc-only root),
+# then "F <state.kv>" (node/store_load.tl loads it: the store's state
+# replaces the alloc, as Rust's datadir keeps init's state); genesis gives, as v0, the header genesis
 # with the state alloc (init's alloc, synced accounts replaced). db-state
 # reads the store: reth's JSON byte for byte (hashed slot keys in hashed
 # order). The tool is $TL_DATADIR_TOOL, else bin/datadir_tool next to this
@@ -325,8 +327,22 @@ v1_db_state() {
   tool db-state "$(v1)/state.kv" "$addr" "${LIMIT:-100}"
 }
 
+# the L line: the state's sizes from the store's meta, as store_load.tl's
+# sb_store_config (accounts, slots with headroom, codes, code bytes (0: the
+# default), the trie node pool)
+v1_sizes() {
+  local m acc sl
+  m=$(tool meta "$(v1)/state.kv")
+  kv() { echo "$m" | tr ' ' '
+' | sed -n "s/^$1=//p"; }
+  acc=$(kv meta_accounts); sl=$(( $(kv entries) + $(kv genesis_slots) ))
+  sl=$(( sl + sl / 4 + 16777216 ))
+  echo "L $(( acc + acc / 4 + 4194304 )) $sl 262144 0 $(( 8589934592 + 512 * sl ))"
+}
+
 v1_node_input() {
   need_v1
+  v1_sizes
   genesis_lines "$(v1)/genesis.json"
   echo "F $(v1)/state.kv"
 }

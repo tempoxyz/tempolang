@@ -54,6 +54,7 @@ sh src-tl/node/genesis.sh "$G" - > "$W/g.lines"
 VEC=$(awk '$1 == "tempo_dev" { print $2 }' tests/store/vectors/state_roots.txt)
 P0=0x20c0000000000000000000000000000000000000
 P1=0x20c0000000000000000000000000000000000001
+P3=0x20c0000000000000000000000000000000000003
 FE=0xfeec000000000000000000000000000000000000
 VC2=0xcccccccc00000000000000000000000000000001
 NOSTOR=0x4e4f4e4345000000000000000000000000000000  # nonce precompile: code, no genesis storage
@@ -66,7 +67,12 @@ eq "init alloc_root = vector" "$(echo "$OUT" | tkv alloc_root)" "$VEC"
 eq "init accounts" "$(echo "$OUT" | tkv accounts)" "$(grep -c '^A' "$W/g.lines")"
 "$TOOL" dump-lines "$W/a.kv" > "$W/a.lines"
 eq "init: dump-lines root (node_state_full) = vector" "$(oroot "$W/a.lines")" "$VEC"
-eq "init: store_load root" "$("$W/nsl" "$W/a.kv" | tkv node_root)" "$VEC"
+# store_load.tl reads the node input (genesis lines, then F <store>)
+nsl() { { cat "$1"; echo "F $2"; } | "$W/nsl"; }
+OUT=$(nsl "$W/g.lines" "$W/a.kv")
+eq "init: store_load root" "$(echo "$OUT" | tkv node_root)" "$VEC"
+eq "init: store_load block 0 root" "$(echo "$OUT" | tkv genesis_root)" "$VEC"
+eq "init: store_load store root" "$(echo "$OUT" | tkv store_root)" "$VEC"
 
 # ---- a small synthetic dump ----
 # random slots over three genesis tokens/precompiles, two blocks each, zero
@@ -104,7 +110,8 @@ eq "import entries = non-zero dump entries" "$(echo "$OUT" | tkv entries)" "$NZ"
 eq "import genesis_collisions" "$(echo "$OUT" | tkv genesis_collisions)" 2
 "$TOOL" dump-lines "$W/a.kv" > "$W/b.lines"
 eq "import: dump-lines root (node_state_full)" "$(oroot "$W/b.lines")" "$M1"
-OUT=$("$W/nsl" "$W/a.kv")
+OUT=$(nsl "$W/g.lines" "$W/a.kv")
+eq "import: store_load block 0 root = alloc root" "$(echo "$OUT" | tkv genesis_root)" "$VEC"
 eq "import: store_load node root" "$(echo "$OUT" | tkv node_root)" "$M1"
 eq "import: store_load slots = model slots" "$(echo "$OUT" | tkv slots)" "$(grep -c '^S' "$W/m1.lines")"
 eq "collision: genesis slot takes the larger dump value" \
@@ -187,7 +194,10 @@ if $H db-state -q db --datadir "$D" --chain "$G" state --format json --limit 144
   ok "tl-datadir db-state with the harness argv"; else bad "tl-datadir db-state with the harness argv"; fi
 $H node-input --datadir "$D" > "$W/ni"
 eq "node-input ends with F <state.kv>" "$(tail -1 "$W/ni")" "F $D/tempolang/state.kv"
-eq "node-input genesis lines" "$(head -n -1 "$W/ni" | md5sum)" "$(md5sum < "$W/g.lines")"
+eq "node-input starts with the L sizes" "$(head -1 "$W/ni" | awk '{ print $1, NF, ($3 > 16777216) }')" "L 6 1"
+eq "node-input genesis lines" "$(sed '1d;$d' "$W/ni" | md5sum)" "$(md5sum < "$W/g.lines")"
+OUT=$("$W/nsl" < "$W/ni")
+eq "node-input: store_load node root = store root" "$(echo "$OUT" | tkv node_root)/$(echo "$OUT" | tkv store_root)" "$M1/$M1"
 G9=$W/other.json
 jq '.config.chainId = 99' "$G" > "$G9"
 rc=0; $H init --chain "$G9" --datadir "$D" 2> /dev/null || rc=$?
@@ -217,10 +227,14 @@ jq --arg vc "$VC2" --arg p0 "$P0" '
   .alloc[$vc].balance = "0x5" |
   .alloc[$vc].storage["0x0000000000000000000000000000000000000000000000000000000000000001"] = "0x0000000000000000000000000000000000000000000000000000000000000004" |
   .alloc[$p0].storage = {"0x0000000000000000000000000000000000000000000000000000000000000009": "0x00000000000000000000000000000000000000000000000000000000000000aa",
-                         "0x000000000000000000000000000000000000000000000000000000000000000a": "0x0000000000000000000000000000000000000000000000000000000000000000"}' "$G" > "$G2"
+                         "0x000000000000000000000000000000000000000000000000000000000000000a": "0x0000000000000000000000000000000000000000000000000000000000000000"} |
+  .alloc[$p1].balance = "0x77" | .alloc[$p1].storage = {"0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000002"} |
+  .alloc["0x4444444444444444444444444444444444444444"] = {"balance": "0x1", "storage": {"0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000003"}} |
+  del(.alloc[$p3])' --arg p1 "$P1" --arg p3 "$P3" "$G" > "$G2"
 sh src-tl/node/genesis.sh "$G2" - > "$W/g2.lines"
 model "$W/g.lines" --dump "$W/d1.bin" --regenesis "$W/g2.lines" "$VC2" "$P0" > "$W/m2.lines"
 M2=$(oroot "$W/m2.lines")
+P13="$("$TOOL" slots "$D/tempolang/state.kv" "$P1" | md5sum)/$("$TOOL" slots "$D/tempolang/state.kv" "$P3" | md5sum)"
 OUT=$($H regenesis --chain "$G2" --datadir "$D" --sync-validator-config-v2 --sync-genesis-account "$P0,$VC2" 2> "$W/rg.err")
 eq "regenesis root = model root" "$(echo "$OUT" | troot)" "$M2"
 eq "regenesis synced 2 accounts (sorted, deduplicated)" "$(echo "$OUT" | tkv synced)" 2
@@ -229,7 +243,13 @@ if grep -q 'warning: synced account state root differs' "$W/rg.err"; then ok "re
 eq "regenesis: P0's bloat replaced by the new genesis storage" "$("$TOOL" slots "$D/tempolang/state.kv" "$P0" | wc -l)" 1
 eq "regenesis: db-state VC2 slots" "$($H db-state -q db --datadir "$D" --chain "$G2" state --format json --limit 144 "$VC2" | jq '.storage | length')" 2
 eq "regenesis: genesis.json is the new genesis" "$(md5sum < "$D/tempolang/genesis.json")" "$(md5sum < "$G2")"
-eq "regenesis: store_load root" "$("$W/nsl" "$D/tempolang/state.kv" | tkv node_root)" "$M2"
+# the node after regenesis: block 0 is G2's (its alloc-only root), block 1
+# runs on the store's state, which keeps G's P1 and P3 and lacks G2's new
+# account (the store overrides the alloc)
+OUT=$($H node-input --datadir "$D" | "$W/nsl")
+eq "regenesis: store_load block 0 root = new genesis root" "$(echo "$OUT" | tkv genesis_root)" "$("$TOOL" alloc-root < "$W/g2.lines")"
+eq "regenesis: store_load node root = store root = model" "$(echo "$OUT" | tkv node_root)/$(echo "$OUT" | tkv store_root)" "$M2/$M2"
+eq "regenesis: the store keeps G's P1 and P3, not G2's" "$("$TOOL" slots "$D/tempolang/state.kv" "$P1" | md5sum)/$("$TOOL" slots "$D/tempolang/state.kv" "$P3" | md5sum)" "$P13"
 rc=0; $H regenesis --chain "$G2" --datadir "$D" --sync-genesis-account 0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed > /dev/null 2>&1 || rc=$?
 eq "regenesis refuses an account missing from the new alloc" "$rc" 3
 eq "  ... and leaves the store as it was" "$("$TOOL" meta "$D/tempolang/state.kv" | troot)" "$M2"

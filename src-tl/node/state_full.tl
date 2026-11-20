@@ -1750,6 +1750,88 @@ fn prestate_bloat_slot(addr20: u64, key32: u64, hkey32: u64, val32: u64) -> u64 
     }
     return sf_bl_slot_rec(a, key32, hkey32, val32);
 }
+// node/store_load.tl's loaders. A datadir v1 store (Store Format 2) holds
+// the whole genesis state: the alloc init wrote, the imported bloat, the
+// accounts regenesis synced. So it REPLACES the alloc of the node input
+// (the current genesis file's, whose root block 0's header keeps) instead
+// of merging with it: after prestate_bloat_begin,
+//   prestate_bloat_account(addr20, nonce, bal32, ch32, cc32)
+//                            gives addr20 the store's fields (an alloc
+//                            account or a new one) and drops every slot the
+//                            alloc gave it, so prestate_bloat_slot then adds
+//                            exactly the store's (over a zero, the greater
+//                            is the store's); 0, SB_E_FULL, SB_E_SEALED
+//   prestate_bloat_code(ch32, ptr, len)
+//                            the code of hash ch32; 0, SB_E_FULL, SB_E_SEALED
+//   prestate_bloat_prune()   once all accounts are given: every alloc
+//                            account no prestate_bloat_account named is
+//                            removed with its slots; the accounts removed
+// A dropped slot keeps its record with value zero (the trie build skips
+// zeros; the tables have no unlink that keeps their probe chains).
+var sf_bl_mark: u64;          // bit per account record: named by the store
+
+fn sf_bl_wipe(a: u64) -> u64 {
+    let s = load64(a + ST_A_SLOTS);
+    while s != 0 fuel 1099511627776 {
+        st_zero32(s + ST_S_VAL);
+        s = load64(s + ST_S_NEXT);
+    }
+    return 0;
+}
+
+fn prestate_bloat_account(addr20: u64, nonce: u64, bal32: u64, ch32: u64, cc32: u64) -> u64 {
+    if sf_gen == 0 || sf_al_on == 0 {
+        return SB_E_SEALED;
+    }
+    if sf_bl_mark == 0 {
+        sf_bl_mark = mmap(st_cfg_acc / 8 + 16);
+    }
+    let a = st_aget(addr20);
+    if a != 0 {
+        sf_bl_wipe(a);
+    }
+    st_keccak256(addr20, 20, sf_tmp);
+    a = st_load_acct(addr20, sf_tmp, nonce, bal32, ch32);
+    if a == ST_FULL {
+        return SB_E_FULL;
+    }
+    st_load_cc(a, cc32);
+    st_bit_set(sf_bl_mark, (a - st_aslab) / ST_A_SIZE);
+    return 0;
+}
+
+fn prestate_bloat_code(ch32: u64, ptr: u64, len: u64) -> u64 {
+    if sf_gen == 0 || sf_al_on == 0 {
+        return SB_E_SEALED;
+    }
+    let d = st_load_code(ch32, len);
+    if d == 0 {
+        return SB_E_FULL;
+    }
+    rlp_copy(d, ptr, len);
+    return 0;
+}
+
+fn prestate_bloat_prune() -> u64 {
+    if sf_gen == 0 || sf_al_on == 0 {
+        return 0;
+    }
+    if sf_bl_mark == 0 {
+        sf_bl_mark = mmap(st_cfg_acc / 8 + 16);
+    }
+    let n = 0;
+    let i = 0;
+    while i < st_an fuel 1099511627776 {
+        let a = st_aslab + ST_A_SIZE * i;
+        if load64(a + ST_A_EXISTS) == 1 && ((load64(sf_bl_mark + 8 * (i >> 6)) >> (i & 63)) & 1) == 0 {
+            sf_bl_wipe(a);
+            store64(a + ST_A_EXISTS, 0);
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
 
 // The dump reader: n bytes from fd into p, as many as there are; the bytes
 // read, or SF_NONE on a read error.
