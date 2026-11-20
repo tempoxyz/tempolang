@@ -572,7 +572,11 @@ that struct: `whole` for a whole-record write (the storable macro's store
 loads the word first before T4, keeping the bytes no field holds, and from
 T4 writes it from zero), so every write of one of the word's cells clears
 the pad from T4 (the generated put checks gas_tempo) and keeps it before; `kept` for field
-writes, which leave it. A packed word with bytes neither covers is exit 4
+writes, which leave it. A field write is Packable::store (storage/types/mod.rs),
+which loads the word before splicing the field in, so from T4 a metered write
+of a kept word's cell loads it again (an np_sload of the warm slot) before the
+flush stores it; before T4 the flush's np_group_load is that load (pad_whole
+pins the counts). A packed word with bytes neither covers is exit 4
 at its cell's line, so no program can leave the write mode implied. Past
 bugs it rejects (tests/gen0):
 

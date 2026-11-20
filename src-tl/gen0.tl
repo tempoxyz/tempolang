@@ -1047,7 +1047,9 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              every write of the word's cells clears them
 //                              from T4 (gas_tempo >= Fork.T4), keeping them
 //                              before;
-//                              kept (field writes): they stay. Every byte of
+//                              kept (field writes, Packable::store): they
+//                              stay, and from T4 a metered write of the
+//                              word loads it again first. Every byte of
 //                              a packed persistent word is a cell's or a
 //                              pad's, else gen0 exits 4 naming the cell's
 //                              line, so no write mode is left implied (#672)
@@ -1159,7 +1161,7 @@ var g0_pdm: [u64; 8];
 var g0_npd: u64;
 // the pads' fragments and gen0's message for a word with unused bytes
 // ('~'-separated, '$' the prefix; g0_pf)
-var g0_pz: [u8; 316] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~";
+var g0_pz: [u8; 706] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~        let pw = $_pword(s, k0, k1, 0);\n        if $_m != 0 && gas_tempo >= Fork.T4 && $_err == NP_OK {\n            // a field store loads its word again (Packable::store)\n            let r = np_sload(~, $_pbuf(), $_pbuf() + 64);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~";
 var g0_pzk: [u64; 16];
 // per op: 1 when a "node fresh OP;" declares it; g0_fo: the op being
 // generated is fresh; g0_hasf: some op is
@@ -1557,7 +1559,7 @@ fn g0_pf(k: u64) -> u64 {
     if g0_pzk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_pz[i] != 0 fuel 316 {
+        while g0_pz[i] != 0 fuel 706 {
             if g0_pz[i] == '~' {
                 g0_pzk[n] = i + 1;
                 n = n + 1;
@@ -1570,7 +1572,7 @@ fn g0_pf(k: u64) -> u64 {
     if k > 0 {
         p = g0_pzk[k];
     }
-    while g0_pz[p] != '~' fuel 316 {
+    while g0_pz[p] != '~' fuel 706 {
         if g0_pz[p] == '$' {
             g0_pre();
         } else {
@@ -1676,6 +1678,24 @@ fn g0_nunused(i: u64) -> u64 {
     tlc_eflush();
     exit(4);
     return 0;
+}
+
+// The start of packed cell i's P_put arm. When its word has a kept pad the
+// reference stores the field alone (Packable::store loads the word, splices
+// the field, stores it): from T4 a metered write loads it again, an np_sload
+// of the (by then warm) slot. Before T4 the flush's np_group_load is that
+// load. Other words' arms stay as they were.
+fn g0_pput(i: u64) -> u64 {
+    let j = 0;
+    while j < g0_npd fuel G0_MAX_PADS {
+        if g0_pdm[j] == 2 && g0_sa[i] == 0 && g0_pon(j, i) {
+            g0_pf(8);
+            g0_acct();
+            return g0_pf(9);
+        }
+        j = j + 1;
+    }
+    return g0_n(147);
 }
 
 // The end of packed cell i's P_put arm: each whole pad of its word cleared
@@ -2586,7 +2606,7 @@ fn g0_node() -> u64 {
             g0_n(7);
             g0_sname(i);
             g0_n(8);
-            g0_n(147);
+            g0_pput(i);
             put_num(g0_sf[i]);
             g0_n(121);
             put_num(32 - g0_sw[i]);
