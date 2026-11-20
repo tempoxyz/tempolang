@@ -2407,6 +2407,27 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_trf_result` | node/rpc_trace.tl's trf_result (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_trp_run` | node/rpc_trace.tl's trp_run (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_trq_parse` | node/rpc_trace.tl's trq_parse (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_trl_parse` | node/rpc_trace_struct.tl's trl_parse (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rpt_types_parse` | node/rpc_trace_parity.tl's rpt_types_parse (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_ro_parse_state` | node/rpc_override.tl's ro_parse_state (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_ro_parse_block` | node/rpc_override.tl's ro_parse_block (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rh_goto` | node/rpc.tl's rh_goto (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_init` | node/rpc_call.tl's rc_init (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_parse` | node/rpc_call.tl's rc_parse (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_prepare` | node/rpc_call.tl's rc_prepare (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_exec` | node/rpc_call.tl's rc_exec (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_fail_invalid` | node/rpc_call.tl's rc_fail_invalid (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_set_env` | node/rpc_call.tl's rc_set_env (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_open` | node/rpc_call.tl's rc_open (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_close` | node/rpc_call.tl's rc_close (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_lit` | node/rpc_call.tl's rc_m_lit (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_dec` | node/rpc_call.tl's rc_m_dec (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_bytes` | node/rpc_call.tl's rc_m_bytes (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_fail_msg` | node/rpc_call.tl's rc_fail_msg (@legacy, not checked yet) |
+| `src-tl/node/rpc_trace_call.tl` | `trc_emsg_inv` | node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0 |
 | `src-tl/node/spv.tl` | `spv_exit_group` | exit_group (231): no memory argument, does not return |
 | `src-tl/node/spv.tl` | `spvl_spv_env` | node/val_rpc.tl's spv_env (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spvl_spv_cg` | node/val_rpc.tl's spv_cg (@legacy, not checked yet) |
