@@ -94,6 +94,7 @@ const PAX_BAD = 96;          // exit code of the halting checks below
 @range(64) var pax_w: u64;   // workers (0: off)
 @range(65536) var pax_win: u64;  // blocks per window
 @range(140737488355328) var pax_tab: u64;  // the shared mapping
+var pax_tsz: u64;            // its bytes (assigned with it)
 @range(140737488355328) var pax_stg: u64;  // the two staging buffers
 @range(140737488355328) var pax_lgm: u64;  // the two write logs
 var pax_off: u64;            // per window block: offset, length (worker: in its staging buffer)
@@ -647,6 +648,7 @@ fn pax_init() -> u64 {
     if m >= 140737488355328 || s >= 140737488355328 || l >= 140737488355328 {
         return pax_bad();        // user mappings lie below 2^47
     }
+    pax_tsz = PAX_HDR0 + PX_HDR * PAX_CAP + w * PAX_WREG;
     pax_tab = m;
     pax_stg = s;
     pax_lgm = l;
@@ -1135,6 +1137,7 @@ fn pax_before() -> u64 {
         return 0;
     }
     imp_pa_on = 1;
+    imp_pa_sz = pax_tsz;
     imp_pa_tab = pax_tab;
     imp_pa_hdr = pax_tab + PAX_HDR0;
     imp_pa_g = pax_g;

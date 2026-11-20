@@ -1789,6 +1789,7 @@ const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
 var imp_px_w: u64;          // workers (0: off)
 var imp_px_min: u64;
 var imp_px_mem: u64;        // shared mapping: headers, then a region per worker
+var imp_px_sz: u64;         // its bytes (assigned with it)
 var imp_px_pid: [u64; 64];  // live workers (0: reaped; exec/par_ahead.tl's too)
 var imp_px_nk: u64;         // workers forked for this block
 var imp_px_unk: [u64; 64];  // 1: worker w is still being forked (imp_px_spawn), its pid not read yet
@@ -1815,6 +1816,7 @@ var imp_px_wx: u64;         // workers' recorded execution (us, summed over txs)
 // in imp_pa_tab, of generation imp_pa_gen; imp_pa_n gets the block's txs.
 var imp_pa_on: u64;
 var imp_pa_tab: u64;
+var imp_pa_sz: u64;         // its bytes (exec/par_ahead.tl's pax_tsz, assigned with it)
 var imp_pa_hdr: u64;
 var imp_pa_g: u64;
 var imp_pa_cap: u64;
@@ -2021,6 +2023,7 @@ var imp_px_lbl3: [u8; 16] = " par_fast=";
 const PX_KLN = 1048576;
 const PX_KTB = 33558528;     // 64 + 16 * 2^21, page-rounded
 var imp_px_kmem: u64;
+var imp_px_ksz: u64;         // its bytes (assigned with it)
 var imp_px_ep: u64;          // the barrier's epoch when not 0 (node/fpx.tl's workers, which count no blocks)
 var imp_px_run0: u64;
 var imp_px_ndiv0: u64;
@@ -3673,6 +3676,7 @@ fn imp_px_init() -> u64 {
     if m == 0 {
         return 0;
     }
+    imp_px_sz = PX_HDR * IMP_MAX_TX + w * PX_WREG + 4096;
     imp_px_mem = m;
     imp_px_w = w;
     // private and zero in the committer, so each worker forks clear tables
@@ -3682,7 +3686,8 @@ fn imp_px_init() -> u64 {
     imp_px_hu = nd_mmap(IMP_GW_SZ);
     imp_px_hk = nd_mmap(IMP_MAX_TX);
     let km = nd_shm(4096 + w * (8 * PX_KLN + PX_KTB));
-    if imp_px_shd != 0 {
+    if imp_px_shd != 0 && km != 0 {
+        imp_px_ksz = 4096 + w * (8 * PX_KLN + PX_KTB);
         imp_px_kmem = km;
     }
     return 0;
@@ -4622,11 +4627,12 @@ fn imp_px_own() -> u64 {
     }
     let sz = PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG + 4096;
     let m = nd_shm(sz);
-    syscall6(11, imp_px_mem, sz, 0, 0, 0, 0);    // munmap the parent's
+    imp_px_unmap();
     if m == 0 {
         imp_px_w = 0;            // no mapping: this process runs blocks alone
         return 0;
     }
+    imp_px_sz = sz;
     imp_px_mem = m;
     let w = 0;
     while w < PX_MAXW fuel PX_MAXW {
@@ -4640,18 +4646,48 @@ fn imp_px_own() -> u64 {
     return 0;
 }
 
+// The shared mappings as spans. m 0: imp_px_mem (the headers, then a
+// region per worker, then the pid slots page), 1: exec/par_ahead.tl's
+// table imp_pa_tab, 2: imp_px_kmem. n bytes at off, checked against the
+// mapping's size (halts otherwise, and while it is unmapped).
+@trusted("imp_px_mem, imp_pa_tab and imp_px_kmem are each 0 or a shared mapping of imp_px_sz, imp_pa_sz and imp_px_ksz bytes (nd_shm in imp_px_init or imp_px_own, exec/par_ahead.tl's pax_init through pax_before, imp_px_init; each size is assigned with its pointer, and the only unmap, imp_px_unmap, zeroes both); off <= size and n <= size - off are checked (halts otherwise)") @span(return, n) fn imp_px_at(m: u64, off: u64, n: u64) -> u64 {
+    let b = imp_px_mem;
+    let sz = imp_px_sz;
+    if m == 1 {
+        b = imp_pa_tab;
+        sz = imp_pa_sz;
+    } else if m == 2 {
+        b = imp_px_kmem;
+        sz = imp_px_ksz;
+    }
+    if b == 0 || off > sz || n > sz - off {
+        rt_fatal(70);
+        return 0;
+    }
+    return b + off;
+}
+@trusted("munmap(2) of imp_px_mem's imp_px_sz bytes, zeroing both first") fn imp_px_unmap() -> u64 {
+    let m = imp_px_mem;
+    let sz = imp_px_sz;
+    imp_px_mem = 0;
+    imp_px_sz = 0;
+    if m != 0 {
+        syscall6(11, m, sz, 0, 0, 0, 0);
+    }
+    return 0;
+}
+// The transaction headers, PX_HDR bytes each.
+@span(return, PX_HDR * IMP_MAX_TX) fn vpx_hdrs() -> u64 {
+    return imp_px_at(0, 0, PX_HDR * IMP_MAX_TX);
+}
 // The pid slots after the worker regions (one u64 per worker; 0 not yet
-// forked, all ones the fork failed).
-fn imp_px_slots() -> u64 {
-    return wadd(imp_px_mem, wadd(PX_HDR * IMP_MAX_TX, imp_px_w * PX_WREG));
-}
-@trusted("imp_px_mem is 0 or the shared mapping of PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG + 4096 bytes node/import.tl's imp_px_init (or imp_px_own) maps, never unmapped while it holds it with imp_px_w != 0; its first PX_HDR * IMP_MAX_TX bytes are the transaction headers; halts on 0") @span(return, PX_HDR * IMP_MAX_TX) fn vpx_hdrs() -> u64 {
-    if imp_px_mem == 0 || imp_px_w == 0 { rt_fatal(70); return 0; }
-    return imp_px_mem;
-}
-@trusted("imp_px_mem as for vpx_hdrs: node/import.tl's imp_px_slots() is its last 4096-byte page (past the headers and the imp_px_w worker regions); halts on 0") @span(return, 4096) fn vpx_slots() -> u64 {
-    if imp_px_mem == 0 || imp_px_w == 0 { rt_fatal(70); return 0; }
-    return imp_px_slots();
+// forked, all ones the fork failed), the last 4096-byte page.
+@span(return, 4096) fn vpx_slots() -> u64 {
+    let w = imp_px_w;
+    if w > PX_MAXW {
+        exit(70);
+    }
+    return imp_px_at(0, PX_HDR * IMP_MAX_TX + w * PX_WREG, 4096);
 }
 @trusted("imp_px_ht is 0 or the 8 * PX_HTN-byte private mapping node/import.tl's imp_px_init made (its only assignment, never unmapped); halts on 0") @span(return, PX_HTN * 8) fn vpx_htp() -> u64 {
     if imp_px_ht == 0 { rt_fatal(70); return 0; }

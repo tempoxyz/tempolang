@@ -87,7 +87,7 @@ fn fpx_nap(us: u64) -> u64 {
 }
 
 fn fpx_done_w(w: u64) -> u64 {
-    return imp_px_slots() + PX_DONE_OFF + 8 * w;
+    return vpx_slots() + PX_DONE_OFF + 8 * w;
 }
 
 // The mappings, once, at the first block the workers could take.
