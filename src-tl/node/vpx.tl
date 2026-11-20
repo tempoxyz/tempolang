@@ -167,6 +167,9 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     return 0;
 }
 
+// trie_root's output when a worker closes its trie frame (the root is not used)
+var vpl_root_out: [u8; 32];
+
 // Worker w's done word (w < imp_px_w <= PX_MAXW).
 fn vpx_done_st(w: u64, v: u64) -> u64 {
     if w >= PX_MAXW { rt_fatal(70); return 0; }
@@ -572,7 +575,7 @@ fn vpx_w_exec(w: u64) -> u64 {
     imp_root_deferred = rd;
     exec_par_keep(0);
     if imp_trie_open == 1 {
-        vpl_trie_root(imp_tmp);
+        trie_root(bufaddr(vpl_root_out));
         imp_trie_open = 0;
     }
     vtx_ovl_drop(0);
@@ -655,7 +658,7 @@ fn vpx_w_build(w: u64) -> u64 {
     imp_root_deferred = rd;
     exec_par_keep(0);
     if imp_trie_open == 1 {
-        vpl_trie_root(imp_tmp);
+        trie_root(bufaddr(vpl_root_out));
         imp_trie_open = 0;
     }
     vtx_ovl_drop(0);
@@ -766,4 +769,3 @@ fn vpx_worker(w: u64) -> u64 {
 @trusted("node/state_full.tl's sf_ml_op (@legacy, not checked yet)") fn vpl_sf_ml_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return sf_ml_op(op, d32, par32, num, src, wn); }
 @trusted("node/import.tl's imp_px_pdone (@legacy, not checked yet)") fn vpl_imp_px_pdone(w: u64) -> u64 { return imp_px_pdone(w); }
 @trusted("node/import.tl's imp_px_hot (@legacy, not checked yet)") fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
-@trusted("store/trie_iface.tl's trie_root (@legacy, not checked yet)") fn vpl_trie_root(out32: u64) -> u64 { return trie_root(out32); }
