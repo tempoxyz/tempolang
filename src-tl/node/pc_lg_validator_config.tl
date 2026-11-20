@@ -428,6 +428,177 @@ var tlg_validator_config_pb: u64;
 var tlg_validator_config_pl: u64;
 var tlg_validator_config_pd: u64;
 var tlg_validator_config_pc: u64;
+// A record (node record N LOAD STORE): the map slot's cells are one
+// struct, read and written whole by the node's LOAD and STORE (the
+// reference's Storable load and store). A metered call's first access
+// loads it, its writes change the loaded words, and its end stores them
+// once when it wrote and the op returned. A probe op's first read is a
+// load of its own, not kept (the reference's existence check).
+var tlg_validator_config_rb: u64;
+var tlg_validator_config_rl: u64;
+var tlg_validator_config_rd: u64;
+var tlg_validator_config_rp: u64;
+var tlg_validator_config_ol: u64;
+
+fn tlg_validator_config_rbuf() -> u64 {
+    if tlg_validator_config_rb == 0 {
+        tlg_validator_config_rb = nd_alloc(416);
+        hd_zero(tlg_validator_config_rb, 416);
+    }
+    return tlg_validator_config_rb;
+}
+
+// The record at key k0, loaded on the call's first access: 1, or 0 with
+// tlg_validator_config_err set
+@grant(rawstate) fn tlg_validator_config_rat(k0: u64) -> u64 {
+    let b = tlg_validator_config_rbuf();
+    w_to_be(b + 288, 0, k0);
+    if tlg_validator_config_rl == 0 {
+        hd_copy(b + 256, b + 288, 32);
+        let r = vc_rload(b + 300, b);
+        if r != NP_OK {
+            tlg_validator_config_err = r;
+            return 0;
+        }
+        tlg_validator_config_rl = 1;
+        return 1;
+    }
+    if hd_eq(b + 256, b + 288, 32) == 0 {
+        // unreachable: an op reads one record (gen0 checks)
+        tlg_validator_config_err = np_uns(76);
+        return 0;
+    }
+    return 1;
+}
+
+@grant(rawstate) fn tlg_validator_config_rget(d: u64, s: u64, k0: u64) -> u64 {
+    lr_zero(d);
+    if tlg_validator_config_err != NP_OK {
+        return 0;
+    }
+    let b = tlg_validator_config_rbuf();
+    let w = b;
+    if tlg_validator_config_rp != 0 {
+        tlg_validator_config_rp = 0;
+        w = b + 128;
+        w_to_be(b + 288, 0, k0);
+        let r = vc_rload(b + 300, w);
+        if r != NP_OK {
+            tlg_validator_config_err = r;
+            return 0;
+        }
+    } else if tlg_validator_config_rat(k0) == 0 {
+        return 0;
+    }
+    if s == tlg_validator_config_S_v_pubkey {
+        return w_from_be(d, w, 0, 32);
+    }
+    if s == tlg_validator_config_S_v_active {
+        return w_from_be(d, w, 63, 1);
+    }
+    if s == tlg_validator_config_S_v_index {
+        return w_from_be(d, w, 55, 8);
+    }
+    if s == tlg_validator_config_S_v_address {
+        return w_from_be(d, w, 35, 20);
+    }
+    if s == tlg_validator_config_S_v_inbound {
+        return w_from_be(d, w, 64, 32);
+    }
+    if s == tlg_validator_config_S_v_outbound {
+        return w_from_be(d, w, 96, 32);
+    }
+    return 0;
+}
+
+@grant(rawstate) fn tlg_validator_config_rput(s: u64, k0: u64, v: u64) -> u64 {
+    if tlg_validator_config_err != NP_OK {
+        return 0;
+    }
+    if tlg_validator_config_rat(k0) == 0 {
+        return 0;
+    }
+    let b = tlg_validator_config_rbuf();
+    w_to_be(b + 288, 0, v);
+    tlg_validator_config_rd = 1;
+    if s == tlg_validator_config_S_v_pubkey {
+        hd_copy(b + 0, b + 288 + 0, 32);
+        return 0;
+    }
+    if s == tlg_validator_config_S_v_active {
+        hd_copy(b + 63, b + 288 + 31, 1);
+        return 0;
+    }
+    if s == tlg_validator_config_S_v_index {
+        hd_copy(b + 55, b + 288 + 24, 8);
+        return 0;
+    }
+    if s == tlg_validator_config_S_v_address {
+        hd_copy(b + 35, b + 288 + 12, 20);
+        return 0;
+    }
+    if s == tlg_validator_config_S_v_inbound {
+        if hd_eq(b + 64, b + 288, 32) == 0 {
+            // unreachable: a string's word is only copied to itself
+            tlg_validator_config_err = np_uns(76);
+        }
+        return 0;
+    }
+    if s == tlg_validator_config_S_v_outbound {
+        if hd_eq(b + 96, b + 288, 32) == 0 {
+            // unreachable: a string's word is only copied to itself
+            tlg_validator_config_err = np_uns(76);
+        }
+        return 0;
+    }
+    return 0;
+}
+
+fn tlg_validator_config_rend(e: u64) -> u64 {
+    let b = tlg_validator_config_rbuf();
+    if tlg_validator_config_rd != 0 && e == 0 && tlg_validator_config_err == NP_OK {
+        let r = vc_rstore(b + 268, b);
+        if r != NP_OK {
+            tlg_validator_config_err = r;
+        }
+    }
+    tlg_validator_config_rl = 0;
+    tlg_validator_config_rd = 0;
+    tlg_validator_config_rp = 0;
+    tlg_validator_config_ol = 0;
+    return 0;
+}
+
+fn tlg_validator_config_risr(s: u64) -> u64 {
+    return s == tlg_validator_config_S_v_pubkey || s == tlg_validator_config_S_v_active || s == tlg_validator_config_S_v_index || s == tlg_validator_config_S_v_address || s == tlg_validator_config_S_v_inbound || s == tlg_validator_config_S_v_outbound;
+}
+
+// A once vec cell: a call reads each element once (the reference reads
+// it into a local); a write forgets it.
+@grant(rawstate) fn tlg_validator_config_oget(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    let b = tlg_validator_config_rbuf();
+    w_to_be(b + 320, 0, k0);
+    if tlg_validator_config_ol != 0 && hd_eq(b + 352, b + 320, 32) {
+        hd_copy(d, b + 384, 32);
+        return 0;
+    }
+    lr_zero(d);
+    if tlg_validator_config_err != NP_OK {
+        return 0;
+    }
+    let sl = tlg_validator_config_slot(s, k0, k1);
+    let r = np_sload(np_a_vc, sl, sl + 32);
+    if r != NP_OK {
+        tlg_validator_config_err = r;
+        return 0;
+    }
+    w_from_be(d, sl, 44, 20);
+    hd_copy(b + 352, b + 320, 32);
+    hd_copy(b + 384, d, 32);
+    tlg_validator_config_ol = 1;
+    return 0;
+}
+
 var tlg_validator_config_in_ip_port_invalid: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
@@ -500,6 +671,12 @@ fn tlg_validator_config_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_validator_config_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if tlg_validator_config_m != 0 && tlg_validator_config_risr(s) {
+        return tlg_validator_config_rget(d, s, k0);
+    }
+    if tlg_validator_config_m != 0 && s == tlg_validator_config_S_validators_array {
+        return tlg_validator_config_oget(d, s, k0, k1);
+    }
     if s == tlg_validator_config_S_pre_t1 {
         return lr_set(d, gas_tempo < Fork.T1, 0, 0, 0);
     }
@@ -551,6 +728,12 @@ fn tlg_validator_config_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_validator_config_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if tlg_validator_config_m != 0 && tlg_validator_config_risr(s) {
+        return tlg_validator_config_rput(s, k0, v);
+    }
+    if s == tlg_validator_config_S_validators_array {
+        tlg_validator_config_ol = 0;
+    }
     if s == tlg_validator_config_S_v_active {
         let pw = tlg_validator_config_pword(s, k0, k1, 0);
         let tv = tlg_validator_config_pbuf() + 64;
@@ -730,6 +913,7 @@ fn tlg_validator_config_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         tlg_validator_config_pl = 0;
         tlg_validator_config_pd = 0;
+        tlg_validator_config_rend(e);
         r = tlg_validator_config_rev(e);
         if r != NP_OK {
             return r;
@@ -757,6 +941,69 @@ fn tlg_validator_config_abi(c20: u64, inp: u64, n: u64) -> u64 {
         }
         tlg_validator_config_pl = 0;
         tlg_validator_config_pd = 0;
+        tlg_validator_config_rend(e);
+        r = tlg_validator_config_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        np_out_len = 0;
+        return NP_OK;
+    }
+    if sel == 0xa1b3f4a9 {
+        if np_need(n, 2) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_validator_config_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, c20, 0, 20);
+        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        tlg_validator_config_rp = 1;
+        tlg_validator_config_m = 1;
+        tlg_validator_config_err = NP_OK;
+        let e = tlg_validator_config_change_validator_status(a);
+        tlg_validator_config_m = 0;
+        if e == 0 || tlg_validator_config_pd != 0 {
+            tlg_validator_config_pflush();
+        }
+        tlg_validator_config_pl = 0;
+        tlg_validator_config_pd = 0;
+        tlg_validator_config_rend(e);
+        r = tlg_validator_config_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        np_out_len = 0;
+        return NP_OK;
+    }
+    if sel == 0x5aa3d0e1 && gas_tempo < Fork.T1 {
+        return np_unknown_sel(sel);
+    }
+    if sel == 0x5aa3d0e1 {
+        if np_need(n, 2) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_validator_config_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, c20, 0, 20);
+        w_from_be(a + 32, np_arg(inp, 0), 24, 8);
+        w_from_be(a + 64, np_arg(inp, 1), 0, 32);
+        tlg_validator_config_m = 1;
+        tlg_validator_config_err = NP_OK;
+        let e = tlg_validator_config_change_validator_status_by_index(a);
+        tlg_validator_config_m = 0;
+        if e == 0 || tlg_validator_config_pd != 0 {
+            tlg_validator_config_pflush();
+        }
+        tlg_validator_config_pl = 0;
+        tlg_validator_config_pd = 0;
+        tlg_validator_config_rend(e);
         r = tlg_validator_config_rev(e);
         if r != NP_OK {
             return r;
@@ -859,6 +1106,9 @@ fn tlg_validator_config_abi(c20: u64, inp: u64, n: u64) -> u64 {
 fn tlg_validator_config_rev(e: u64) -> u64 {
     if e == tlg_validator_config_E_Unauthorized {
         return np_rev(0x82b42900);
+    }
+    if e == tlg_validator_config_E_ValidatorNotFound {
+        return np_rev(0x580e542f);
     }
     if e != 0 {
         // unreachable: the checker proved the op faults nowhere, and

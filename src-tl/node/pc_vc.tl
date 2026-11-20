@@ -604,20 +604,44 @@ fn vc_update(caller20: u64, inp: u64, n: u64) -> u64 {
 
 // Sets the active flag of the record at base32 (read, then the whole
 // record written back).
-fn vc_set_active(base32: u64, active: u64) -> u64 {
-    let r = vc_load(base32);
-    if r != NP_OK {
-        return r;
-    }
-    let a20 = vc_w(17);
-    hd_copy(a20, vc_s1 + 3, 20);
-    r = vc_store(base32, vc_pk, active, np_be(vc_s1 + 23, 8), a20, vc_in, vc_in_len, vc_out, vc_out_len);
-    np_out_len = 0;
-    return r;
-}
 
 // The selectors pc_lg_validator_config.tl does not generate (its abi has
 // charged the input and checked the selector and its ABI shape).
+// The record of the generated V1 ops (node record 2 vc_rload vc_rstore in
+// examples/precompiles/validator_config.tl): the validator at a20 loaded
+// whole (vc_load) as its four words at w, a string's word its id (keccak256
+// of its bytes, 0 when empty), and stored whole (vc_store) from them, the
+// strings from the bytes the load read (those ops only copy them).
+fn vc_rload(a20: u64, w: u64) -> u64 {
+    vc_init();
+    let b = vc_w(14);
+    vc_base(a20, b);
+    let r = vc_load(b);
+    if r != NP_OK {
+        return r;
+    }
+    hd_copy(w, vc_pk, 32);
+    hd_copy(w + 32, vc_s1, 32);
+    vc_sid(vc_in, vc_in_len, w + 64);
+    vc_sid(vc_out, vc_out_len, w + 96);
+    return NP_OK;
+}
+fn vc_sid(p: u64, n: u64, out: u64) -> u64 {
+    if n == 0 {
+        hd_zero(out, 32);
+        return 0;
+    }
+    keccak256(p, n, out);
+    return 0;
+}
+fn vc_rstore(a20: u64, w: u64) -> u64 {
+    vc_init();
+    let b = vc_w(14);
+    vc_base(a20, b);
+    let a = vc_w(17);
+    hd_copy(a, w + 35, 20);
+    return vc_store(b, w, load8(w + 63), np_be(w + 55, 8), a, vc_in, vc_in_len, vc_out, vc_out_len);
+}
 fn np_vc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     vc_init();
     let r = NP_OK;
@@ -683,61 +707,6 @@ fn np_vc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     }
     if sel == 0x09970c76 {
         return vc_update(caller20, inp, n);
-    }
-    if sel == 0xa1b3f4a9 {
-        // changeValidatorStatus(address validator, bool active)
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        r = np_mut();
-        if r != NP_OK {
-            return r;
-        }
-        r = vc_check_owner(caller20);
-        if r != NP_OK {
-            return r;
-        }
-        let a = np_arg_addr(inp, 0);
-        r = vc_exists(a);
-        if r != NP_OK {
-            return r;
-        }
-        if np_flag == 0 {
-            return np_rev(VC_E_NOT_FOUND);
-        }
-        let b = vc_w(14);
-        vc_base(a, b);
-        return vc_set_active(b, np_abi_bool(inp, 1));
-    }
-    if sel == 0x5aa3d0e1 && gas_tempo >= Fork.T1 {
-        // changeValidatorStatusByIndex(uint64 index, bool active)
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        r = np_mut();
-        if r != NP_OK {
-            return r;
-        }
-        r = vc_check_owner(caller20);
-        if r != NP_OK {
-            return r;
-        }
-        let i = np_be(np_arg(inp, 0) + 24, 8);
-        r = vc_len();
-        if r != NP_OK {
-            return r;
-        }
-        if i >= np_pid {
-            return np_rev(VC_E_NOT_FOUND);
-        }
-        vc_elem_slot(i, k);
-        r = np_sload(vc_a, k, v);
-        if r != NP_OK {
-            return r;
-        }
-        let b = vc_w(14);
-        vc_base(v + 12, b);
-        return vc_set_active(b, np_abi_bool(inp, 1));
     }
     return np_unknown_sel(sel);
 }
