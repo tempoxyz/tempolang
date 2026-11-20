@@ -105,18 +105,20 @@ Ranked by expected gain x confidence / cost. L = landed tx/s, R = replay.
 | # | Idea | Targets | Gain | Conf. | Cost | Status |
 |---|---|---|---|---|---|---|
 | 1 | Box baseline of main with ab.sh, then A/B #573's two halves as flags (strike, cold cap) at 60k and 90k offered | L | unknown (Hand 1.3x) | med | low | next |
-| 2 | Late records: the summary's parx_late (a worker still behind the committer, so it reruns) dominated parx_inv 9,576 to 1,082 on a 4-core Hand synth run; measure both on the box at 16 cores and, if late dominates, give workers a lead (phase-1 slices further ahead, fewer per-window forks) | R | +10-30% if late dominates | med | med | todo |
-| 3 | Pipeline the next leader's parent re-execution with its build: verify-execute once, reuse the executed parent's state as the build base (not TL_OVERLAP's double build) | L | up to 1.5x blocks/s | low-med | high | todo |
-| 4 | Persistent sharded committer by key prefix (par-commit v3: warm processes, no per-window fork, cross-group write table built once); TL_PX_SCHED's conflict groups already make most groups disjoint | R | 1.3-2x | med | high | todo |
-| 5 | Version-stamped read checks in the committer (O(1) per slot) | R | +10-15% | med | low-med | todo |
-| 6 | MVCC speculation: workers read the latest predicted write before their tx, and the committer reuses validated results (reth #27894 / #28427) | R | +10-25% | med | med | todo |
-| 7 | Parallel builder over TL_PX_SCHED conflict groups (the replay's delta windows and groups applied to the build): bigger blocks within VG_BUILD_MS | L | +50-80% tx/block | med | med-high | todo |
-| 8 | Root work: prefault / hugepage the trie arena and keep it resident across blocks, compact node encoding, batched keccak | R, L | +5-15% | med | med | todo |
-| 9 | Replay worker policy above 16 cores (contention at 48 cores) | R | +5%, unlocks bigger boxes | high | low | todo |
-| 10 | Sender-sharded pool with per-sender queues (Hydro partitioning): selection O(selected) | L | +10-20% | med | med | todo |
-| 11 | Recover the sender once at intake and carry it through gossip and the block | L | <=10% | high | low | todo |
-| 12 | Sub-blocks with sender-hash routing and h+1 sub-blocks built while h's union seals | L | 2-4x build capacity (theory) | low | high | parked |
-| 13 | Bytecode analysis cache per code hash | R | <5% (TIP-20 is a precompile) | med | low | parked |
+| 2 | Pipelined selection and deferred sealing in the validator: the offline builder's PIPE=1 selector (next block selected up to two ahead, arrivals fed in as it goes) and SEAL=1 sealer (roots, seal, finalization of n beside n + 1's execution) run only in drivers/node_build.tl; the validator builds serially. Port them behind flags (borrowed: mojempo's selection ahead and self-feeding build) | L | offline +16% (PIPE) and +36% (SEAL); mojempo selection 30 -> 10 ms/block, +13% | med | high | todo |
+| 3 | Late records: the summary's parx_late (a worker still behind the committer, so it reruns) dominated parx_inv 9,576 to 1,082 on a 4-core Hand synth run; measure both on the box at 16 cores and, if late dominates, give workers a lead (phase-1 slices further ahead, fewer per-window forks) | R | +10-30% if late dominates | med | med | perf2 |
+| 4 | Pipeline the next leader's parent re-execution with its build: verify-execute once, reuse the executed parent's state as the build base (not TL_OVERLAP's double build) | L | up to 1.5x blocks/s | low-med | high | todo |
+| 5 | Pool work per block (rpool_on_block): a 131,072-slot scan whenever an expiring-nonce entry is pooled, and every pending entry re-offered to the builder whenever it dropped one (pl_sink_lost); time it per block, then make both O(changed) (borrowed: mojempo's "no redundant cleanup", 19 ms on 60-75% of finalizations) | L | 0-10% (unmeasured) | med | low | todo |
+| 6 | Persistent sharded committer by key prefix (par-commit v3: warm processes, no per-window fork, cross-group write table built once); TL_PX_SCHED's conflict groups already make most groups disjoint | R | 1.3-2x | med | high | perf2 |
+| 7 | Version-stamped read checks in the committer (O(1) per slot) | R | +10-15% | med | low-med | perf2 |
+| 8 | MVCC speculation: workers read the latest predicted write before their tx, and the committer reuses validated results (reth #27894 / #28427) | R | +10-25% | med | med | perf2 |
+| 9 | Parallel builder over TL_PX_SCHED conflict groups (the replay's delta windows and groups applied to the build): bigger blocks within VG_BUILD_MS | L | +50-80% tx/block | med | med-high | todo |
+| 10 | Root work: prefault / hugepage the trie arena and keep it resident across blocks, compact node encoding | R, L | +5-15% | med | med | perf2 |
+| 11 | Validator thread placement: the validator, its recovery workers and TL_PAR workers each on their own cores (TL_RC pins only the replay's root process; up.sh pins the whole devnet to one CPU list) (borrowed: mojempo's core layout, AWS 10,575 -> 11,220 TPS) | L | +0-6% | med | low | todo |
+| 12 | Replay worker policy above 16 cores (contention at 48 cores) | R | +5%, unlocks bigger boxes | high | low | perf2 |
+| 13 | Sender-sharded pool with per-sender queues (Hydro partitioning): selection O(selected) | L | +10-20% | med | med | todo |
+| 14 | Sub-blocks with sender-hash routing and h+1 sub-blocks built while h's union seals | L | 2-4x build capacity (theory) | low | high | parked |
+| 15 | Bytecode analysis cache per code hash | R | <5% (TIP-20 is a precompile) | med | low | parked |
 
 Already done, so not in the backlog: hot-slot conflicts. Fee-token
 debits and credits, the fee manager's collected fees, TIP-20 balances, the
@@ -128,7 +130,36 @@ replay on the 48-thread box.
 
 Hydro's rule (Optimizing Distributed Protocols with Query Rewrites,
 SIGMOD'24: decoupling and partitioning, 2-5x on Paxos and 2PC) frames
-#2-#4, #7 and #10: find the bottleneck stage; partition it by key when it
+#2-#4, #6, #9, #11 and #13: find the bottleneck stage; partition it by key when it
 has no cross-key order, else decouple it onto its own cores. The serial
 committer (replay) and the serial deliver / re-execute / build interval
 (landed) are the bottlenecks.
+
+## Borrowed ideas
+
+From mojempo (tempoxyz/mojempo, a zero-dependency Tempo node in Mojo; best
+~11.2k TPS on AWS, 9 validators in 3 regions; numbers from its thread
+/threads/97b2e7e6-08a9-4e78-9e99-1b4ff79217dd and its docs/sel.md,
+gap.md, warm.md, perf-log.md). Status: adopted (tempolang already has it
+or landed it), rejected (with why), not yet tested (backlog row).
+
+| Technique (mojempo) | mojempo's measurement | tempolang | Status |
+|---|---|---|---|
+| Next selection ahead on a worker: when the chunk that ends a selection executes, a worker selects the next one assuming the chunk all goes in, kept only if it did (exp-sel, 6c73918) | tile selection 8.5-16 -> 3-4 ms/block; TPS inside noise (ABBA 5,175 -> 6,328 on a generator-capped box) | the offline builder's PIPE=1 selector runs up to two blocks ahead (+16% offline, #432); not in the validator | not yet tested: backlog #2 |
+| Self-feeding execution: the exec thread pulls arrivals into the open block at each build step and keeps stepping through dry steps (exp-gap, d97c7e2) | gap between steps 173 -> 140 ms (budget blocks), 68 -> 45 ms (deadline blocks); AWS 10,184 -> 9,962 TPS, not a win | PIPE=1 feeds the next block's arrivals after each selection; the validator selects once per block | not yet tested: part of #2 |
+| Selection window and early build (--sel-window 2048, --build-early, --step-burst-ms, 70d1dfa) | selection 30 -> 10 ms/block, block p90 590-809 -> 500 ms; AWS +13% | tempolang selects per block under VG_BUILD_MS; #573 caps cold selection and strikes failing nonces | not yet tested: #1 measures #573, #2 the pipeline |
+| No redundant mempool cleanup: drop a second removal of confirmed txs (A10148d, ~10 ms/block); compact only at 16,384 marks (was 19 ms on 60-75% of finalizations) | ~10 ms + ~19 ms per block | rpool_on_block drops included txs by hash (O(block)) but scans all 131,072 slots with an expiring entry pooled and re-offers every pending entry when the builder dropped one | not yet tested: backlog #5 |
+| Parallel transaction verification on workers (speculative execution, 8 workers) | 2.3k-tx block verified in 87-103 ms, ~half one thread; 16 workers slower | TL_PAR / TL_PARX workers with a committer, conflict groups, delta windows; senders from recovery workers | adopted |
+| Batched Keccak (keccak256_x8, AVX-512, 8 keys per call; key hashing split over idle root workers) | hash_keys 160 -> 113 ns/key (AVX2), 72 -> 38 ns/key (AVX-512) | keccak_jit.tl's 8-way AVX-512 code (xjk8_build) behind keccak256_many, used by store/mpt.tl for a level's children and by snapshot load | adopted; splitting key hashing over workers is perf2's (#10) |
+| Batched secp256k1 recovery (one shared inversion per batch, affine R tables) | 46.9 us single, 43.2 us/sig batch-64 | ec_recover_batch on the 8-lane AVX-512 IFMA engine: 5.4-5.5 us/recovery at batch 256 (21.5 us scalar); in recovery workers, import and replay | adopted (8x faster than mojempo's) |
+| Vote re-send as keepalive: resend the latest vote over links idle 80 ms | simulated cross-region block time ~1,000 -> 380 ms; not confirmed on AWS | simplex.tl re-sends a view's votes and the SX_RETX = 4 before it only after a timeout (sx_rebroadcast) | not yet tested: matters cross-region; our landed bench is one box (~0 RTT), so it needs a netem/cross-region harness first |
+| Faster block transport (6f035c9) | large-block send 15-24 -> 6 ms | blocks go over commonware stream (CUPS, ChaCha20-Poly1305) per peer | not yet tested: measure send time per block on the box first (4 validators: 3 peers) |
+| Per-peer block encryption in parallel (seal one message for N peers on a pool, f3250be) | 2.3 MB to 9 peers 15 -> 3 ms locally; AWS 33-35 ms serial -> 2.7 ms, block ~9 ms sooner | ns_cp_seal per peer, serially, on the validator thread | not yet tested: with 3 peers and ~2 MB blocks at most a few ms of a ~546 ms interval (<1%); worth it only cross-region or with 9+ validators |
+| Thread placement: mempool off the exec core, selection and value readers pinned (b72f074) | AWS 10,575 -> 11,220 TPS (+6%), selection worker 49 -> 14 ms | TL_RC pins the replay's root process (+10%, #562); the validator's processes share up.sh's CPU list | not yet tested: backlog #11 |
+
+perf2 (/threads/6eedc5fb-3e60-4e2d-8f55-1f0ddb8c8fbc) owns the execution
+and state/roots ideas (rows marked perf2 above). Every port follows the
+rules above: a box A/B against main with ab.sh, N >= 3, digests and roots
+identical, and no new @legacy or growth of @trusted on the hot path
+without the typestate / props threads agreeing.
+
