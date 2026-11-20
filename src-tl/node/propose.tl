@@ -518,18 +518,6 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64,
     return pr_p;
 }
 
-// The gas limit field of a decoded transaction (handler.tl hd_gas_limit).
-fn pr_tx_gas(t: u64) -> u64 {
-    let ty = TxType(po[t]);
-    let c = pv[t];
-    if ty == TxType.Legacy {
-        return pv[fld(c, 2)];
-    }
-    if ty == TxType.Eip2930 || ty == TxType.Tempo {
-        return pv[fld(c, 3)];
-    }
-    return pv[fld(c, 4)];
-}
 // The max fee per gas field of a decoded transaction (a legacy or 2930
 // one's gas price; handler.tl hd_prices), 2^64 - 1 when wider than 8 bytes.
 fn pr_tx_maxfee(t: u64) -> u64 {
@@ -754,7 +742,7 @@ fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
             return 0;
         }
     }
-    pr_g[s] = pr_tx_gas(t);
+    pr_g[s] = imp_tx_gaslim(t);
     pr_mf[s] = pr_tx_maxfee(t);
     pr_bfc[s] = 0;
     pr_pay[s] = imp_is_payment(t, hf);
@@ -1865,7 +1853,7 @@ fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
     if wp != len || mem_eq(wb, j + RCW_HDR, wp) == 0 || imp_is_system(t) == 1 {
         return 0;
     }
-    pr_g[0] = pr_tx_gas(t);
+    pr_g[0] = imp_tx_gaslim(t);
     mem_copy(pr_from, j + 32, 20);
     if pr_fee_class(t, 0, hf) != 1 {
         return 0;

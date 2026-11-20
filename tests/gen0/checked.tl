@@ -40,6 +40,7 @@ node slot cred = direct field 24 8;
 node slot ptr = 2 checked 4;
 node slot lo = 3 field 24 8;
 node slot hi = 3 field 16 8;
+node pad 3 field 0 16 kept;
 node ghost out;
 node entry bump;
 node abi_group checked;

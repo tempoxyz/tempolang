@@ -10,6 +10,9 @@ set -eu
 TLC=$1; OUTB=$2
 S=src-tl
 export FIN=1
+# node/rpc_trace_state.tl (below, with the RPC) is this build's front for the
+# node/iface.tl state calls, in place of node/state_api.tl
+STATE_API=""
 . "$S/node/sources.sh" > /dev/null
 # snapshots (P / U lines) need the full state
 # and so do asynchronous state roots (D line)
@@ -17,18 +20,9 @@ case " $ST " in *"/state_full.tl "*) SNAP="$S/node/snap.tl $S/store/trie_async.t
 # the JSON-RPC (node/rpc*.tl; "H <port>" / "J <request>" lines)
 . "$S/node/rpc_files.sh"
 RPC="$RPC_FILES $S/node/rpc_sink_none.tl"
-# tracing (node/rpc_trace.tl): the state backend's definitions are renamed
-# bk_state_* in staged copies and node/rpc_trace_state.tl answers the
-# iface.tl state calls in front of them (per-block capture and replay)
-TRS='state_begin_block|state_commit|state_abort|state_account|state_set_account|state_sload|state_sstore|state_code|state_set_code|state_config_commitment|state_set_config_commitment|state_exists|state_has_storage|state_destroy'
-TD=$(mktemp -d); NH=""; i=0
-for f in $HOOKS; do
-  case " $ST " in
-    *" $f "*) i=$((i + 1)); sed -E "s/\b($TRS)\b/bk_\1/g" "$f" > "$TD/$i-$(basename "$f")"; NH="$NH $TD/$i-$(basename "$f")";;
-    *) NH="$NH $f";;
-  esac
-done
-HOOKS=$NH
+# tracing (node/rpc_trace.tl): node/rpc_trace_state.tl answers the
+# node/iface.tl state calls in front of the backend's bk_state_* (per-block
+# capture and replay)
 RPC="$RPC $S/node/rpc_trace_state.tl $S/node/rpc_trace.tl $S/node/rpc_trace_struct.tl $S/node/rpc_trace_parity.tl $S/node/rpc_trace_call.tl"
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
   $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl $S/exec/par_ahead.tl $S/node/fpx.tl \

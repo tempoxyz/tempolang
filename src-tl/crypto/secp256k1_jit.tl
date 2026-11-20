@@ -118,20 +118,6 @@ fn kj_mulm(base: u64, disp: u64) -> u64 {
     return xj_modrm_m(4, base, disp);
 }
 
-fn kj_mulr(r: u64) -> u64 {
-    xj_rex(1, 0, r);
-    xj_b(0xf7);
-    return xj_modrm_rr(4, r);
-}
-
-// imul dst, src (low 64 bits).
-fn kj_imul(dst: u64, src: u64) -> u64 {
-    xj_rex(1, dst, src);
-    xj_b(0x0f);
-    xj_b(0xaf);
-    return xj_modrm_rr(dst, src);
-}
-
 // mov r, imm64.
 fn kj_movi(r: u64, imm: u64) -> u64 {
     xj_rex(1, 0, r);
@@ -158,12 +144,6 @@ fn kj_lea(r: u64, base: u64, disp: u64) -> u64 {
     xj_rex(1, r, base);
     xj_b(0x8d);
     return xj_modrm_m(r, base, disp);
-}
-
-// call / jcc rel32 to an emitted buffer offset.
-fn kj_call(target: u64) -> u64 {
-    xj_b(0xe8);
-    return xj_d32(wsub(target, xj_pos + 4));
 }
 
 fn kj_jcc(cc: u64, target: u64) -> u64 {
@@ -291,13 +271,13 @@ fn kj_copym(dbase: u64, ddisp: u64, abase: u64, adisp: u64) -> u64 {
     kj_lea(KJ_RSI, KJ_RBX, kj_ds(a));
     kj_lea(KJ_RCX, KJ_RBX, kj_ds(b));
     kj_lea(KJ_RDI, KJ_RBX, kj_ds(d));
-    return kj_call(kj_off_mul);
+    return xj_asm_call32(kj_off_mul);
 }
 
 @slots(k6v, d, a) fn kj_sqr(d: u64, a: u64) -> u64 {
     kj_lea(KJ_RSI, KJ_RBX, kj_ds(a));
     kj_lea(KJ_RDI, KJ_RBX, kj_ds(d));
-    return kj_call(kj_off_sqr);
+    return xj_asm_call32(kj_off_sqr);
 }
 
 // rdx:rax added k times into column c's accumulator r(8+c), r(9+c),
@@ -321,7 +301,7 @@ fn kj_reduce(canon: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
         kj_rr(KJ_OMOV, KJ_RAX, KJ_RBP);
-        kj_mulr(KJ_R12 + i);
+        xj_mul(KJ_R12 + i);
         if i > 0 {
             kj_rr(KJ_OADD, KJ_RAX, KJ_RCX);
             kj_i8(2, KJ_RDX, 0);
@@ -333,7 +313,7 @@ fn kj_reduce(canon: u64) -> u64 {
     }
     // the top word (< 2^34) times 2^32 + 977
     kj_rr(KJ_OMOV, KJ_RAX, KJ_RBP);
-    kj_mulr(KJ_RCX);
+    xj_mul(KJ_RCX);
     kj_rr(KJ_OADD, KJ_R8, KJ_RAX);
     kj_rr(KJ_OADC, KJ_R8 + 1, KJ_RDX);
     kj_i8(2, KJ_R8 + 2, 0);
@@ -856,11 +836,6 @@ fn kj_neg(r: u64) -> u64 {
     return xj_modrm_rr(3, r);
 }
 
-fn kj_jmp(target: u64) -> u64 {
-    xj_b(0xe9);
-    return xj_d32(wsub(target, xj_pos + 4));
-}
-
 // rax, rcx, rdx, rsi = slot m's limbs and rbp (rbp = 0 or all ones).
 @slots(k6v, m) fn kj_masked(m: u64) -> u64 {
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, kj_ds(m));
@@ -1070,10 +1045,10 @@ fn kj_ibatch(which: u64) -> u64 {
     kj_i8(4, KJ_RDX, 63);
     // w = f g (f^2 - 2) mod 2^6
     kj_rr(KJ_OMOV, KJ_RAX, KJ_R8);
-    kj_imul(KJ_RAX, KJ_R8);
+    xj_imul(KJ_RAX, KJ_R8);
     kj_i8(5, KJ_RAX, 2);
-    kj_imul(KJ_RAX, KJ_R8 + 1);
-    kj_imul(KJ_RAX, KJ_R8);
+    xj_imul(KJ_RAX, KJ_R8 + 1);
+    xj_imul(KJ_RAX, KJ_R8);
     kj_rr(KJ_OAND, KJ_RAX, KJ_RDX);
     let upd = kj_jmp_fwd();
     kj_patch(pos);
@@ -1091,20 +1066,20 @@ fn kj_ibatch(which: u64) -> u64 {
     kj_rr(KJ_OADD, KJ_RAX, KJ_RAX);
     kj_rr(KJ_OADD, KJ_RAX, KJ_R8);
     kj_neg(KJ_RAX);
-    kj_imul(KJ_RAX, KJ_R8 + 1);
+    xj_imul(KJ_RAX, KJ_R8 + 1);
     kj_rr(KJ_OAND, KJ_RAX, KJ_RDX);
     kj_patch(upd);
     // g += f w, q += u w, r += v w
     kj_rr(KJ_OMOV, KJ_RDX, KJ_R8);
-    kj_imul(KJ_RDX, KJ_RAX);
+    xj_imul(KJ_RDX, KJ_RAX);
     kj_rr(KJ_OADD, KJ_R8 + 1, KJ_RDX);
     kj_rr(KJ_OMOV, KJ_RDX, KJ_R8 + 2);
-    kj_imul(KJ_RDX, KJ_RAX);
+    xj_imul(KJ_RDX, KJ_RAX);
     kj_rr(KJ_OADD, KJ_R12, KJ_RDX);
     kj_rr(KJ_OMOV, KJ_RDX, KJ_R8 + 3);
-    kj_imul(KJ_RDX, KJ_RAX);
+    xj_imul(KJ_RDX, KJ_RAX);
     kj_rr(KJ_OADD, KJ_R13, KJ_RDX);
-    kj_jmp(top);
+    xj_asm_jmp32(top);
     kj_patch(done);
     kj_m(KJ_OMOV, KJ_R14, KJ_RSP, KJ_IETA);
     kj_movi(KJ_RSI, KJ_M62);
@@ -1152,12 +1127,12 @@ fn kj_ibatch(which: u64) -> u64 {
         if i == 0 {
             // md -= (minv cd + md) & M62, me likewise
             kj_movi(KJ_RBX, kj_minv(which));
-            kj_imul(KJ_RBX, KJ_R8);
+            xj_imul(KJ_RBX, KJ_R8);
             kj_rr(KJ_OADD, KJ_RBX, KJ_RBP);
             kj_rr(KJ_OAND, KJ_RBX, KJ_RSI);
             kj_rr(KJ_OSUB, KJ_RBP, KJ_RBX);
             kj_movi(KJ_RBX, kj_minv(which));
-            kj_imul(KJ_RBX, KJ_R14);
+            xj_imul(KJ_RBX, KJ_R14);
             kj_rr(KJ_OADD, KJ_RBX, KJ_RDI);
             kj_rr(KJ_OAND, KJ_RBX, KJ_RSI);
             kj_rr(KJ_OSUB, KJ_RDI, KJ_RBX);
@@ -1509,7 +1484,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
         } else {
             // X (beta X), Y or -Y at RTAB + 5 i, + 2 or + 3 (Z = zg)
             kj_movi(KJ_RDX, 160);
-            kj_imul(KJ_RAX, KJ_RDX);
+            xj_imul(KJ_RAX, KJ_RDX);
             kj_rr(KJ_OMOV, KJ_RSI, KJ_RAX);
             kj_rr(KJ_OADD, KJ_RSI, KJ_RBX);
             kj_rr(KJ_OADD, KJ_RCX, KJ_RSI);
@@ -1520,7 +1495,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
         kj_patch(skip);
         j = j + 1;
     }
-    kj_jmp(top);
+    xj_asm_jmp32(top);
     // affine: zi = 1/Z (the binv entry), x = X zi^2, y = Y zi^3
     kj_patch(done);
     kj_mul(K6_ACC + 2, K6_ACC + 2, zgs);
@@ -1535,7 +1510,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
     kj_m(KJ_OMOV, KJ_RAX, KJ_RBX, kj_ds(KJ_W));
     kj_lea(KJ_RDI, KJ_RBX, kj_ds(zi));
     kj_lea(KJ_RSI, KJ_RBX, kj_ds(K6_ACC + 2));
-    kj_call(o_binv);
+    xj_asm_call32(o_binv);
     kj_sqr(zi2, zi);
     kj_mul(K6_AX, K6_ACC, zi2);
     kj_mul(zi2, zi2, zi);
@@ -1570,7 +1545,7 @@ fn kj_gen_mulentry(base: u64, sub: u64) -> u64 {
     let at = xj_pos;
     kj_prologue(base);
     kj_m(KJ_OMOV + 2, KJ_RCX, KJ_RBX, kj_ds(KJ_W));
-    kj_call(sub);
+    xj_asm_call32(sub);
     kj_epilogue_bail();
     return at;
 }
@@ -1580,12 +1555,12 @@ fn kj_gen_mulentry(base: u64, sub: u64) -> u64 {
 fn kj_gen_sqrn(base: u64) -> u64 {
     let at = xj_pos;
     kj_prologue(base);
-    kj_call(kj_off_sqr);
+    xj_asm_call32(kj_off_sqr);
     xj_asm_dec64_m(KJ_RBX, kj_ds(KJ_W) + 8);
     let done = kj_jcc_fwd(KJ_CC_Z);
     kj_rr(KJ_OMOV, KJ_RSI, KJ_RDI);
     let top = xj_pos;
-    kj_call(kj_off_sqr);
+    xj_asm_call32(kj_off_sqr);
     xj_asm_dec64_m(KJ_RBX, kj_ds(KJ_W) + 8);
     kj_jcc(KJ_CC_NZ, top);
     kj_patch(done);
@@ -1938,12 +1913,12 @@ fn kv_args(d: u64, a: u64, b: u64) -> u64 {
 
 fn kv_mul(d: u64, a: u64, b: u64) -> u64 {
     kv_args(d, a, b);
-    return kj_call(kv_off_mul);
+    return xj_asm_call32(kv_off_mul);
 }
 
 fn kv_sqr(d: u64, a: u64) -> u64 {
     kv_args(d, a, a);
-    return kj_call(kv_off_sqr);
+    return xj_asm_call32(kv_off_sqr);
 }
 
 // One term c a of kv_lc into zmm0..4: c = magnitude | 256 when negative.
@@ -2141,7 +2116,7 @@ fn kv_gen_add(g: u64, col: u64) -> u64 {
         kv_mul(kv_s(KV_PX), kv_s(KV_PX), kv_s(KV_ZR2));
         kv_mul(kv_s(KV_PY), kv_s(KV_PY), kv_s(KV_ZR3));
     }
-    kj_call(kv_off_madd);
+    xj_asm_call32(kv_off_madd);
     xj_asm_addi64(KJ_R12, 80);
     xj_asm_ret();
     return off;
@@ -2160,7 +2135,7 @@ fn kv_gen_main() -> u64 {
         i = i + 1;
     }
     kj_rr(KJ_OMOV, KJ_R15, KJ_RSI);
-    kj_call(kv_off_prep);
+    xj_asm_call32(kv_off_prep);
     kj_lea(KJ_R12, KJ_RDI, KV_REC);
     kj_lea(KJ_R14, KJ_RDI, 0);
     let ax = kv_s(KV_AX);
@@ -2170,7 +2145,7 @@ fn kv_gen_main() -> u64 {
     kv_copy(ax, kv_s(KV_RX));
     kv_copy(ay, kv_s(KV_RY));
     kv_copy(az, kv_s(KV_ONE));
-    kj_call(kv_off_dbl);
+    xj_asm_call32(kv_off_dbl);
     kv_copy(kv_s(KV_PX), ax);
     kv_copy(kv_s(KV_PY), ay);
     kv_copy(kv_s(KV_Z2), az);
@@ -2183,7 +2158,7 @@ fn kv_gen_main() -> u64 {
     kv_copy(kv_rt(0, 2), ay);
     let j = 1;
     while j < 16 fuel 15 {
-        kj_call(kv_off_madd);
+        xj_asm_call32(kv_off_madd);
         kv_copy(kv_s(KV_HS + j), kv_s(KV_T + 4));
         kv_copy(kv_rt(j, 0), ax);
         kv_copy(kv_rt(j, 2), ay);
@@ -2215,21 +2190,21 @@ fn kv_gen_main() -> u64 {
     kv_gather(0, 0, ax, ay);
     kv_copy(az, kv_s(KV_ONE));
     xj_asm_addi64(KJ_R12, 80);
-    kj_call(kv_off_add[1]);
+    xj_asm_call32(kv_off_add[1]);
     // 25 positions
     kj_movi(KJ_R13, 24);
     let top = xj_pos;
     i = 0;
     while i < 5 fuel 5 {
-        kj_call(kv_off_dbl);
+        xj_asm_call32(kv_off_dbl);
         i = i + 1;
     }
-    kj_call(kv_off_add[0]);
-    kj_call(kv_off_add[1]);
+    xj_asm_call32(kv_off_add[0]);
+    xj_asm_call32(kv_off_add[1]);
     kj_test(KJ_R13, 1);
     let odd = kj_jcc_fwd(KJ_CC_NZ);
-    kj_call(kv_off_add[2]);
-    kj_call(kv_off_add[3]);
+    xj_asm_call32(kv_off_add[2]);
+    xj_asm_call32(kv_off_add[3]);
     kj_patch(odd);
     xj_asm_subi64(KJ_R13, 1);
     kj_jcc(KJ_CC_NS, top);
@@ -2238,7 +2213,7 @@ fn kv_gen_main() -> u64 {
     i = 0;
     while i < 4 fuel 4 {
         xjk_kmovw_load(3, KJ_R12, 72);
-        kj_call(kv_off_add[i]);
+        xj_asm_call32(kv_off_add[i]);
         j = 0;
         while j < 15 fuel 15 {
             xjk_vmovdqu64_load(j, KJ_RDI, KV_NX * KV_SL + 64 * j);
@@ -2260,7 +2235,7 @@ fn kv_gen_main() -> u64 {
 fn kv_sqrn(d: u64, a: u64, n: u64) -> u64 {
     kv_args(d, a, a);
     kj_movi(11, n);
-    return kj_call(kv_off_sqrn);
+    return xj_asm_call32(kv_off_sqrn);
 }
 
 // The displacement of kv's constant k (a u64 at KV_CST + 8 k).
@@ -2669,17 +2644,17 @@ fn kv_gen_prep() -> u64 {
     kv_zero(0);
     xjk_vmovdqu64_store_k(KJ_RDI, KV_BADH * KV_SL, 0, 0);
     kv_args(kv_s(KV_W), kv_s(KV_RN), kv_s(KV_R2S));
-    kj_call(kv_off_nmul);
+    xj_asm_call32(kv_off_nmul);
     kv_args(kv_s(KV_U2), kv_s(KV_SN), kv_s(KV_W));
-    kj_call(kv_off_nmul);
+    xj_asm_call32(kv_off_nmul);
     kv_args(kv_s(KV_U1), kv_s(KV_ZN), kv_s(KV_W));
-    kj_call(kv_off_nmul);
+    xj_asm_call32(kv_off_nmul);
     kj_lea(9, KJ_RDI, KV_U2 * KV_SL);
     kj_lea(8, KJ_RDI, KV_H * KV_SL);
-    kj_call(kv_off_split);
+    xj_asm_call32(kv_off_split);
     kj_lea(9, KJ_RDI, KV_U1 * KV_SL);
     kj_lea(8, KJ_RDI, (KV_H + 2) * KV_SL);
-    kj_call(kv_off_split);
+    xj_asm_call32(kv_off_split);
     let s = 2;
     while s < 4 fuel 2 {
         xjk_vmovdqu64_load(0, KJ_RDI, (KV_H + s) * KV_SL + 192);
@@ -2808,7 +2783,7 @@ fn kv_gen_ninv_pre() -> u64 {
     let top = kv_loop_up();
     kv_to52(kv_grp(1), kv_grp(0));
     kv_args(kv_grp(2), kv_prevg(2), kv_grp(1));
-    kj_call(kv_off_nmul);
+    xj_asm_call32(kv_off_nmul);
     kv_next_up(top);
     kv_outn(kv_s(KV_NI), kv_prevg(2));
     xjk_vzeroupper();
@@ -2826,10 +2801,10 @@ fn kv_gen_ninv_post() -> u64 {
     kv_to52(u, kv_s(KV_NI));
     let top = kv_loop_down();
     kv_args(t, u, kv_prevg(2));
-    kj_call(kv_off_nmul);
+    xj_asm_call32(kv_off_nmul);
     kv_outn(kv_grp(0), t);
     kv_args(u, u, kv_grp(1));
-    kj_call(kv_off_nmul);
+    xj_asm_call32(kv_off_nmul);
     kv_next_down(top);
     xjk_vzeroupper();
     xj_asm_ret();

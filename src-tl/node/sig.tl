@@ -156,23 +156,6 @@ var sg_depth: u64;
     return 1;
 }
 
-// <0 / 0 / >0 as 0 / 1 / 2.
-@total @span(a, n, b, n) @pre(n <= 64) fn mem_cmp(a: u64, b: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 64 {
-        let x = load8(a + i);
-        let y = load8(b + i);
-        if x < y {
-            return 0;
-        }
-        if x > y {
-            return 2;
-        }
-        i = i + 1;
-    }
-    return 1;
-}
-
 var ca_top: [u64; 8];
 
 // ConfigurableAccountConfig::validate_inner(Some(account)) and the signature

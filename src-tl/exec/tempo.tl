@@ -2125,9 +2125,13 @@ fn px_wbegin(on: u64) -> u64 {
         tp_chp[i] = sx_code[i];
         tp_chl[i] = sx_clen[i];
         tp_chv[i] = 1;
-        if px_rec == 1 && tp_wbb != 0 {
-            // a worker's record writes the account back only when the tx
-            // changed it (the committer checks this read, so the node
+        if tp_wbb != 0 {
+            // the node holds these fields, so write-back skips the account
+            // unless the tx changes it: a committer that reloads after a
+            // record replay (px_dirty) writes no unchanged account, which
+            // would note it as its own for the window (exec_par_onote) and
+            // make every later record check its read; a worker's record
+            // leaves it out (the committer checks the read, so the node
             // still holds these fields when the record replays)
             w_copy(tp_wbb + 32 * i, bw);
             tp_wbn[i] = sx_nonce[i];

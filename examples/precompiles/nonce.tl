@@ -78,7 +78,10 @@ invariant ptr_bound: expiring_nonce_ring_ptr < 3000000;
 // Only an in-window expiring nonce marks or evicts anything.
 guard in_window: valid_before > block_timestamp before expiring_nonce_seen, expiring_nonce_ring, expiring_nonce_ring_ptr;
 
-op increment_nonce(account: address, nonce_key: bytes32) {
+op increment_nonce(account: address, nonce_key: bytes32)
+    modifies nonces[account][nonce_key]
+    ensures nonces[account][nonce_key] == old(nonces[account][nonce_key]) + 1
+{
     require nonce_key != 0 else InvalidNonceKey;
     require nonces[account][nonce_key] < U64_MAX else NonceOverflow;
     nonces[account][nonce_key] += 1;
@@ -114,7 +117,10 @@ op check_and_mark_expiring_nonce(hash: bytes32, valid_before: u256, idx: u64) {
     }
 }
 
-op get_nonce(account: address, nonce_key: bytes32) {
+op get_nonce(account: address, nonce_key: bytes32)
+    modifies nonce_out
+    ensures nonce_out == nonces[account][nonce_key]
+{
     require nonce_key != 0 else ProtocolNonceNotSupported;
     nonce_out = nonces[account][nonce_key];
 }

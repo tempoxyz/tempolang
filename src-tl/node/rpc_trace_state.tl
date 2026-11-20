@@ -1,6 +1,6 @@
 // The follower's state seam for tracing (node/rpc_trace.tl): every
-// node/iface.tl state call goes through here to the backend (the build
-// renames the backend's definitions bk_state_*, scripts/node-follow/build.sh).
+// node/iface.tl state call goes through here to the backend's bk_state_*
+// (it takes node/state_api.tl's place, scripts/node-follow/build.sh).
 //
 // Capture: while the RPC keeps blocks ("H" line), each block's first answer
 // to every read (account, storage slot, config commitment, existence,

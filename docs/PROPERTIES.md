@@ -1,0 +1,279 @@
+# Properties
+
+How a tempolang program states what must be true, and how the compiler
+proves it. The rule (Georgios): every bug class we hit is either
+unwritable by construction (syntax, types, typestate) or ruled out by a
+property the compiler proves at compile time, with a bugrev test that puts
+the original bug back and shows the build fails. This page is the property
+half. Construction rules (gas charged inside a storage access, fork gates
+as typed values, records that clear unused bytes, session types) live in
+their own sections of ARCHITECTURE.md; docs/BUGS.md maps each bug to one
+or the other.
+
+Properties come at two levels, because the code does:
+
+- **tl-ledger** (`examples/*.tl`, `examples/precompiles/*.tl`, and the
+  `src-tl/node/pc_lg_*` modules gen0 generates from them): straight-line
+  operations over scalars and maps. `src-tl/check.tl` already executes
+  every op symbolically over every alias case and path and proves
+  linear facts with `src-tl/prover.tl` (Fourier-Motzkin over the
+  integers). Properties here are exact and path-sensitive.
+- **tl0** (the node, the compiler, everything else): functions, loops,
+  raw memory. `src-tl/tl0c/safety.tl`'s interval prover already proves
+  `@pre`, `@range`, `@capacity`, `@bound`, `@total` and `@must`, and
+  `effects.tl` proves `@effect`/`@grant` over the call graph.
+  Properties here are modular: each function is checked against its own
+  contract and its callees' contracts, never by inlining.
+
+Every property is checked by default: a program that states one and breaks
+it does not build. Nothing here is a runtime assertion.
+
+## What exists
+
+| construct | level | meaning | discharged by |
+|---|---|---|---|
+| `invariant N: C` | ledger | C holds at genesis and after every op | check.tl, per path |
+| `invariant N[v: T]: C` | ledger | C holds for every key v | check.tl, keyed instances |
+| `sum(m) == x` | ledger | conservation | check.tl, sum deltas |
+| `guard g: C before s1, s2` | ledger | every path writing s1/s2 has established C | check.tl, path facts |
+| require-before-write | ledger | reverts are atomic (DK_RAE) unless `rollback` | check.tl |
+| `cost N` | ledger | storage accesses on the worst path <= N | check.tl |
+| `secret(Z)`, `zone(Z)` | ledger | information flow | flow.tl |
+| `@pre(C)`, `@range(N)` | tl0 | precondition / global bound | safety.tl |
+| `@capacity(N, policy)` | tl0 | fill counter bound and full policy | capck.tl |
+| `@total`, `@bound(N)`, `@must`, `@roots` | tl0 | no trap, cost bound, result used, every root bounded | safety.tl |
+| `@effect(e)`, `@grant(e)` | tl0 | only granted callers reach e | effects.tl (90) |
+
+Missing, and added by this page: two-state postconditions (`old`), frame
+conditions, two-state (step) invariants, read-set and path properties,
+and refinement against a reference model.
+
+Status: ledger `ensures`/`old`/`when`/`modifies` are implemented
+(ARCHITECTURE.md, tl-ledger, Properties); the rest is design.
+
+## Ledger properties
+
+### `ensures` and `old`
+
+```
+op increment_nonce(account: address, nonce_key: bytes32)
+    modifies nonces[account][nonce_key], nonce_out
+    ensures nonces[account][nonce_key] == old(nonces[account][nonce_key]) + 1
+{ ... }
+```
+
+Clauses follow the parameters and the existing `zone`, `rollback` and
+`cost` words, before the body. `ensures C [when P];` (one per clause,
+several allowed): on every path of every alias case that returns, C holds
+of the post-state, where `old(e)` is e in the pre-state. C and P are
+conditions in the invariant grammar (comparisons joined by `&&`); `when P`
+makes it an implication, P read in the pre-state, so a property that holds
+only under a fork gate or a role is still one clause. A path on which P is
+infeasible owes nothing.
+
+Discharge: check.tl already keeps both states per path: the pre-state as
+atoms (`c_satom`, an entry's initial atom) and the post-state as linear
+forms (`ck_sc`, the entry's current value). `old(x)` evaluates to the
+atom, `x` to the form, and the clause is one more proof obligation at
+each path end, next to the invariants (diagnostic kind `ensures`, naming
+the op, clause, alias case and path, with a counterexample like lang3's
+checked products). Revert paths leave the pre-state, so they owe only
+clauses that hold of it; `ensures ... on revert` is not needed.
+
+### `modifies`
+
+`modifies L`: the op writes no cell outside L. L lists scalars, maps
+(every key) and cells with key terms (`balance[from]`). Discharge: every
+write on every path (the checker already records each) must be a listed
+scalar or map, or its key must be proven equal to a listed key term under
+the path's facts and alias case (diagnostic kind `modifies`). An op
+without `modifies` is unconstrained, as today. gen0 can then emit the
+op's write set as a node-side contract (below).
+
+### `read(x)`: read-set properties
+
+Gas follows reads. A spec that skips a storage read the reference performs
+charges too little (#670: setPolicyAdmin and modifyPolicy*list skipped the
+counter read for builtin policies 0 and 1). `read(cell)` is a
+predicate true on a path that read that cell (the checker counts reads for
+`cost` already), usable in `ensures`, and unlike state it is checked on
+revert paths too, because a reverted call still pays for its reads:
+
+```
+op set_policy_admin(sender: address, policy_id: u64, admin: address)
+    ensures read(policy_id_counter)
+        when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
+{ ... }
+```
+
+This is the reference's read rule stated once (get_policy_data reads the
+counter whenever the record is default), and every op that goes through
+it must satisfy it on every path: putting #670 back fails this clause.
+
+### Step invariants
+
+`invariant N: C` where C mentions `old` is a step invariant: it holds
+across every op rather than in every state (there is no genesis check;
+it is about transitions). Keyed forms work as today:
+
+```
+invariant nonce_mono[a: address]: old(nonce_hi[a]) <= nonce_hi[a];
+invariant cap_admin_only: old(supply_cap) == supply_cap || roles[sender][ADMIN];
+```
+
+Monotone nonces and counters, write-once fields (`old(x) == 0 || x ==
+old(x)`), and "only role R changes x" are step invariants. A step
+invariant is an `ensures` on every op, discharged the same way, and named
+in the diagnostic as `invariant`. (Conditions stay conjunctive; a
+disjunction is written as an `ensures ... when` per case, or as a guard
+when it is a role check before a write.)
+
+### Every precompile spec states its invariants
+
+Each `examples/precompiles/*.tl` states the properties a reviewer would
+check by hand: supply and escrow conservation (tip20, channel reserve,
+receive_policy_guard, stablecoin_dex already do), counter and nonce
+monotonicity (nonce, tip403 policy_id_counter, stablecoin_dex order_seq,
+current_committee epoch), write-once records (address_registry master,
+tip403 policy types), role and policy rules as guards or step invariants,
+and the read rules of the reference as `ensures read(...)`. A spec PR
+that changes behaviour changes its properties in the same diff.
+
+## tl0 properties
+
+### `@ensures` and `@modifies`
+
+```
+@ensures(result <= old(n) && sx_n >= old(sx_n))
+@modifies(sx_n, sx_tab)
+fn sx_insert(n: u64) -> u64 { ... }
+```
+
+`@pre` is tl0's `@requires` (the name stays). `@ensures(C)`: at every
+`return`, C holds, where `result` is the returned value and `old(g)` a
+parameter or global at entry; safety.tl proves it with the same interval
+and relational facts it uses for `@pre` at call sites, and callers
+assume it after the call (error 130). `@modifies(g, ...)`: the function
+and everything it calls store no other global; checked against the
+per-function write summaries safety.tl already computes for
+`@capacity` (error 131). A caller's facts about every global outside a
+callee's `@modifies` survive the call, which makes guards on globals
+outlive calls without the span analysis.
+
+### Path properties over the call graph
+
+A path property says what must, or must not, come before a call on every
+path. They are checked like `@effect`: modularly, over every function,
+`@trusted` and `@legacy` ones included.
+
+- `@after(A)` on function B: every call to B is preceded, on every path
+  from the start of the calling function, by a call to A whose `@must`
+  result was tested and whose failure edge left the function (a dominance
+  check on the caller's control-flow graph); or the caller is itself
+  `@after(A)`, which moves the obligation to its callers; or the caller is
+  `@grant(after A)`, an audited exception that counts in `tlc check0`.
+  Error 132 names the call and the path that misses A.
+  Examples: `@after(ev_use)` on the raw storage readers (every storage
+  read is charged), `@after(hd_validate)` on the state accessors (no
+  storage access before validation), and A happens before B in general.
+- `@not_after(A)` on B: no path calls B after a call to A in the same
+  activation or a caller's continuation (error 133). Examples: no
+  `require`-style revert after a journal write, no mempool removal
+  after finalization other than the hook.
+- A function that calls A on all its paths (proven by the same dominance
+  pass, inferred, not written) counts as A at its call sites, so wrappers
+  such as `np_sload` satisfy `@after(ev_use)` for their callers.
+
+The gas workstream builds the by-construction API (a storage access that
+cannot be called without its charge); the path checker is the general
+tool for every "X before Y" rule that has no type yet, and the proof that
+the by-construction API is the only way in.
+
+### Refinement: `@refines(spec.op)`
+
+`@refines(ledger.op)` on a tl0 function says its result, every state
+cell it writes and the gas it charges equal the tl-ledger op's on every
+input (error 135). Discharge is translation validation, as
+`src-tl/tv.tl` does for the native x86 backend against `interp.tl`:
+both sides run symbolically over u256 terms per alias case and path,
+and must agree on outcome, cells and reads. gen0 emits `@refines` on every
+`pc_lg_*` function it generates, so "proven-generated" is a checked
+property of the output rather than of the generator; hand-written node
+code that replaces a spec (the scorecard's hand_written_lines) can carry
+the same contract. The reference itself (the Rust node) is outside the
+proof: the spec is the reference model, and the oracle, pcvec vectors and
+replay keep the spec equal to the Rust node.
+
+## Errors
+
+Ledger diagnostics are kinds, as today: `diag ensures`, `diag modifies`,
+step invariants as `diag invariant`; parse errors name the clause.
+tl0c reserves 130 to 139 for properties:
+
+| error | rule |
+|---|---|
+| 130 | `@ensures` not proven at a return |
+| 131 | `@modifies`: a store, or a callee's store, outside the list |
+| 132 | `@after(A)`: a call not preceded by A on some path |
+| 133 | `@not_after(A)`: a call reachable after A |
+| 134 | a malformed property (unknown function, `old` outside a postcondition) |
+| 135 | `@refines`: the function and the spec op differ |
+
+## Bug classes and bugrev
+
+Every class docs/BUGS.md marks *property* gets a bugrev test that applies
+the original bug to the real tree (`scripts/test.sh`'s `bugrev`, or a
+spec edit for the ledger) and requires the build to stop with the rule's
+error or diagnostic. The first ones:
+
+| bug | property | bugrev |
+|---|---|---|
+| #674 a compound's recipient base word not read when the sender failed (before T2) | `ensures read(policy_type[compound_recipient[id]]) when ...` on is_authorized_as | revert #674, expect `diag ensures` |
+| #670 builtin policy admin ops skip the counter read | `ensures read(policy_id_counter) when ...` on the admin ops | revert #670's spec edit, expect `diag ensures` |
+| #677 gen0's cached let skipped the reference's second read of a compound's policy word | `@refines` on the generated function (reads are part of refinement) | revert #677's `node fresh`, expect 135 |
+| nonce or counter moved backwards | step invariant `old(n) <= n` | an op that decrements, expect `diag invariant` |
+
+## Hydro
+
+Hydro (hydro-project/hydro) puts distributed properties in types:
+`Stream<T, Location, Bounded|Unbounded, TotalOrder|NoOrder,
+ExactlyOnce|AtLeastOnce>`, typed locations (`Process`, `Cluster`,
+`Tick`, `Atomic`), a `nondet!` guard on every API whose result
+timing or duplication can change, and a simulator that exhaustively
+explores exactly those marked points. What fits tempolang:
+
+- **Adopted: properties in the signature, defaulting to the strong
+  one.** Hydro's stream parameters are what `@bound`, `@capacity` and
+  `@must` are for us; `ensures`/`modifies`/`@after` extend the same
+  style: stated where the function is declared, checked at every use.
+- **Adopted: explicit non-determinism.** Hydro makes non-determinism
+  impossible to introduce silently. Our version is an effect: clocks,
+  randomness, thread scheduling and hash-order iteration are
+  `@effect(nondet)`, and nothing `@consensus` reaches them without a
+  `@grant(nondet)` that says why the result cannot reach consensus state
+  (effects.tl, no new checker).
+- **Adopted: AtLeastOnce inputs need idempotent handlers.** Network
+  messages (votes, certificates, dealings, acks) arrive at least once.
+  A handler of such input states `@ensures` that a second delivery leaves
+  the state unchanged (the #227 re-ack class), checked by the tl0 prover
+  where it can and by the exhaustive simulators (cons_fuzz, simplex_dst)
+  where it cannot.
+- **Adopted: exhaustive simulation at the marked points.** cons_fuzz part D
+  and simplex_dst's exhaustive mode already enumerate every delivery and
+  failure choice up to a depth; `@effect(nondet)` sites are where new
+  choices come from.
+- **Not adopted: the DFIR dataflow IR and stream algebra.** The node is
+  sequential handlers over shared state, not a dataflow graph; a tick is a
+  ledger op (atomic by require-before-write or `rollback`), which we have.
+  Locations map to node roles and zones, which `secret(Z)` and
+  `@effect` already separate.
+
+## Order of work
+
+1. ledger `ensures`/`old`/`modifies` in check.tl, with tests/lang3-style
+   reject/ok programs and the #670 bugrev;
+2. step invariants and `read(x)`, then the invariants of every precompile
+   spec;
+3. tl0 path properties (`@after`, `@not_after`) over tl0c's call graph,
+   with the #676 bugrev, coordinated with the gas workstream;
+4. tl0 `@ensures`/`@modifies`; then `@refines` on gen0 output.

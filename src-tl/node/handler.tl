@@ -1922,6 +1922,40 @@ fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
     return 0;
 }
 
+// validate_aa_tx's intrinsic gas check (handler.rs). The 2D / expiring
+// nonce and new-account gas is a NonceGas, which Gas cannot add (tl0c units,
+// 111), so the order the fork sets is the API's: hd_intr_ok is the check
+// and the only place that decides whether the nonce gas counts in it (from
+// T0; pre-T0, Genesis, it is added after the check, and a limit it then
+// exceeds runs the calls with an unbounded budget settled against the
+// limit: unb below), and the intrinsic total with the nonce gas comes only
+// from hd_intr_total, which takes the check's IntrOk (115, 116). #676 added
+// it before the check under Genesis. On failure hd_intr_req is the gas the
+// check needed.
+unit NonceGas;
+sealed IntrOk = hd_intr_ok;
+
+@total @pre(intr <= 4611686018427387904 && ng <= 4611686018427387904) fn hd_intr_ok(gl: Gas, intr: Gas, ng: NonceGas, floor: Gas) -> IntrOk {
+    let need: Gas = intr;
+    if gas_genesis == 0 {
+        let n: u64 = ng;
+        need = intr + n;
+    }
+    if gl < need || gl < floor {
+        hd_intr_req = need;
+        if gl >= need {
+            hd_intr_req = floor;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+@total @pre(intr <= 4611686018427387904 && ng <= 4611686018427387904) fn hd_intr_total(ok: IntrOk, intr: Gas, ng: NonceGas) -> Gas {
+    let n: u64 = ng;
+    return intr + n;
+}
+
 fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
     let s = pv[tx];
@@ -2158,7 +2192,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
         k = k + 1;
     }
     // intrinsic (pre-T14 order: before the warm set)
-    let intr = tp_aa_intrinsic(sg, hd_ctw, hd_ccr, n, nal, nkeys, au_gas);
+    let intr: Gas = tp_aa_intrinsic(sg, hd_ctw, hd_ccr, n, nal, nkeys, au_gas);
     let tokens = 0;
     k = 0;
     while k < n fuel HD_MAXC {
@@ -2178,7 +2212,7 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     if gp(GP_TX_FLOOR_PER_TOKEN) != 0 {
         floor = gp(GP_TX) + gp(GP_TX_FLOOR_PER_TOKEN) * tokens;
     }
-    let ng = 0;
+    let ng: NonceGas = 0;
     if expiring == 1 {
         ng = HD_EXP_GAS;
     } else if gas_tempo >= Fork.T1 && nonce == 0 {
@@ -2193,23 +2227,15 @@ fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
             ng = ng + 200;
         }
     }
-    // Pre-T0 (Genesis) the 2D nonce gas is added after the intrinsic check
-    // (handler.rs validate_aa_tx); a limit it then exceeds runs the calls
-    // with an unbounded budget, settled against the limit (unb below).
-    if gas_genesis == 0 {
-        intr = intr + ng;
-    }
+    // The nonce gas is a NonceGas: hd_intr_ok decides whether the check
+    // counts it, and the total with it comes only from hd_intr_total, after
+    // the check (#676).
     intr = intr + ka_gas;
-    if gl < intr || gl < floor {
-        hd_intr_req = intr;
-        if gl >= intr {
-            hd_intr_req = floor;
-        }
+    let iok = hd_intr_ok(gl, intr, ng, floor);
+    if iok == 0 {
         return hd_inv(10);
     }
-    if gas_genesis != 0 {
-        intr = intr + ng;
-    }
+    intr = hd_intr_total(iok, intr, ng);
     // fee payer
     hd_copy(hd_fee_payer, sender, 20);
     if pp[fld(s, T_FEE_PAYER)] != 0 {

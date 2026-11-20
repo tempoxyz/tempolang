@@ -81,11 +81,11 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 
 // ---- checked access: the mappings' spans, the raw syscalls ----
 
-@trusted("vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with vpx_mmap_shared (its only assignment; never unmapped); halts on 0") @span(return, 4096) fn vpx_ctlp() -> u64 {
+@trusted("vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, 4096) fn vpx_ctlp() -> u64 {
     if vpx_ctl == 0 { rt_fatal(70); return 0; }
     return vpx_ctl;
 }
-@trusted("vpx_log is 0 or the VPX_LOG-byte shared ring vpx_init maps with vpx_mmap_shared (its only assignment; never unmapped); halts on 0") @span(return, VPX_LOG) fn vpx_logp() -> u64 {
+@trusted("vpx_log is 0 or the VPX_LOG-byte shared ring vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, VPX_LOG) fn vpx_logp() -> u64 {
     if vpx_log == 0 { rt_fatal(70); return 0; }
     return vpx_log;
 }
@@ -101,11 +101,11 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if vpx_eh == 0 { rt_fatal(70); return 0; }
     return vpx_eh;
 }
-@trusted("imp_wm_box is 0 or the 4096-byte shared mailbox vpx_init maps with vpx_mmap_shared (its only nonzero assignment; never unmapped); halts on 0") @span(return, 4096) fn vpx_boxp() -> u64 {
+@trusted("imp_wm_box is 0 or the 4096-byte shared mailbox vpx_init maps with nd_shm (its only nonzero assignment; never unmapped); halts on 0") @span(return, 4096) fn vpx_boxp() -> u64 {
     if imp_wm_box == 0 { rt_fatal(70); return 0; }
     return imp_wm_box;
 }
-@trusted("imp_wm_pay is the WM_PAY-byte shared payload vpx_init maps with vpx_mmap_shared (its only assignment; imp_wm_box stays 0 unless both mapped; never unmapped); halts on 0") @span(return, WM_PAY) fn vpx_wpayp() -> u64 {
+@trusted("imp_wm_pay is the WM_PAY-byte shared payload vpx_init maps with nd_shm (its only assignment; imp_wm_box stays 0 unless both mapped; never unmapped); halts on 0") @span(return, WM_PAY) fn vpx_wpayp() -> u64 {
     if imp_wm_pay == 0 { rt_fatal(70); return 0; }
     return imp_wm_pay;
 }
@@ -158,23 +158,7 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 }
 @trusted("mmap (tl's builtin) of n private bytes, at start-up only (vpx_init)") fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
 @trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
-@trusted("fork(2): 0 in the child, the child's pid (or -errno) in the parent") fn vpx_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
 @trusted("exit(2) of this process with status c: does not return") fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
-@total fn vpx_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
-@trusted("kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte imp_px_st, again while wait4 returns -EINTR") fn vpx_reap(pid: u64) -> u64 {
-    syscall6(62, pid, 9, 0, 0, 0, 0);
-    while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
-    }
-    return 0;
-}
-
-@trusted("mmap(2) of n read-write shared anonymous bytes (MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); 0 when it fails") fn vpx_mmap_shared(n: u64) -> u64 {
-    let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if m > 18446744073709547520 {
-        return 0;
-    }
-    return m;
-}
 
 @trusted("nanosleep(2) of us microseconds (callers pass 50), its timespec the 16-byte vpx_ts") fn vpx_nap(us: u64) -> u64 {
     store64(bufaddr(vpx_ts), 0);
@@ -202,8 +186,8 @@ fn vpx_init() -> u64 {
     if imp_px_w == 0 || imp_px_mem == 0 || imp_px_vpx == 0 || vpx_ctl != 0 {
         return 0;
     }
-    vpx_ctl = vpx_mmap_shared(4096);
-    vpx_log = vpx_mmap_shared(VPX_LOG);
+    vpx_ctl = nd_shm(4096);
+    vpx_log = nd_shm(VPX_LOG);
     vpx_pay = vpx_mmap(VPX_BUF);
     vpx_buf = vpx_mmap(VPX_BUF);
     vpx_eh = vpx_alloc(VPX_HDR);
@@ -213,8 +197,8 @@ fn vpx_init() -> u64 {
     }
     if imp_wm == 1 && imp_px_vpx == 1 {
         // warm builds' mailbox (node/import.tl imp_wm_hand)
-        imp_wm_box = vpx_mmap_shared(4096);
-        imp_wm_pay = vpx_mmap_shared(WM_PAY);
+        imp_wm_box = nd_shm(4096);
+        imp_wm_pay = nd_shm(WM_PAY);
         if imp_wm_box == 0 || imp_wm_pay == 0 {
             imp_wm_box = 0;
         }
@@ -273,7 +257,7 @@ fn vpx_stop() -> u64 {
     while w < vpx_n fuel 64 {
         let pid = imp_px_pid[w];
         if pid != 0 {
-            vpx_reap(pid);
+            nd_reap(pid, bufaddr(imp_px_st));
             imp_px_pid[w] = 0;
         }
         w = w + 1;
@@ -319,7 +303,7 @@ fn vpx_start() -> u64 {
     }
     w = 0;
     while w < vpx_n fuel 64 {
-        let pid = vpx_fork();
+        let pid = nd_fork();
         if pid == 0 {
             imp_pdeath(vpx_ppid);
             vpx_worker(w);
@@ -371,7 +355,7 @@ fn vpx_idle() -> u64 {
             }
             vpx_nap(50);
         } else {
-            vpx_yield();
+            nd_yield();
         }
     }
     imp_px_bad = 0;
@@ -715,7 +699,7 @@ fn vpx_worker(w: u64) -> u64 {
         if wl == vpx_rd {
             idle = wadd(idle, 1);
             if idle < 64 {
-                vpx_yield();
+                nd_yield();
             } else {
                 if (idle & 4095) == 0 && nd_getppid() != vpx_ppid {
                     vpx_exit(0);

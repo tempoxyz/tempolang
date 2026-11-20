@@ -1,0 +1,179 @@
+# Node performance
+
+The tempolang node's two headline numbers, how to measure them, every
+measured result, and the ranked backlog of ideas. Only box-measured wins
+land: a change ships when scripts/bench-box/ab.sh shows its 95% interval
+above zero on a box, with every run valid (finalized digests agree, replay
+roots match).
+
+## Scorecard
+
+| Metric | Best | Measured | Target |
+|---|---|---|---|
+| Landed tx/s, 4 tl validators, 1.5G gas, 60k offered | 30,108 ±1,457 (N=3) | main 88a7e53e, box fd6d (m4-metal-large), Nov 16; old q/ driver | 50,000 |
+| Replay Mgas/s, 16 cores, Moderato 350001-355000 | 6,152 ±346 (N=3); TL_PX_AHEAD 6,396 ±158 | box fd6d, Nov 16 | 16,000 |
+| Replay Mgas/s, 16 cores, synth 200x16000 | not yet on a box | scripts/bench-box/ab.sh | 16,000 |
+
+The Nov 16 numbers came from drivers that lived on the old lead's Hand
+(q/bj-*.sh) and are gone; the Moderato snapshot is not in the repository.
+New numbers come from scripts/bench-box/ab.sh, whose replay is the
+reproducible synth chain (scripts/node-replay/synth.sh), so its Mgas/s is
+a new series, not comparable to 6,152.
+
+## Measuring
+
+    sh scripts/bench-box/setup.sh            # once per box: tools, localnet, funded senders
+    N=3 bash scripts/bench-box/ab.sh origin/main pr/<n>
+    N=3 ENV_B="TL_PX_AHEAD=1" bash scripts/bench-box/ab.sh origin/main origin/main
+
+ab.sh builds both refs (validator and full-state follower, seed/tlc), then
+runs N rounds, arms alternating (a b, b a, ...):
+
+- landed: a fresh 4-validator devnet from the same funded genesis (1.5G
+  gas, 10,000 senders), validators pinned to all but the last nproc/6 CPUs,
+  the pre-signed open-loop blast (scripts/mixnet/blast.sh, RATE=60000,
+  SECS=60) on the rest. Value: finalized transactions in blocks built from
+  the blast's first second + WARM (15 s) to its last, per second
+  (scripts/mixnet/landed.sh over the validators' logs). Valid when every
+  validator's F line for a view names the same digest, no import failed and
+  blocks landed. Each line also reports blast's offered= (what the clients
+  actually wrote), acc=, wait_ms=, short= and the built blocks' p50 txs,
+  build and execution ms: an under-offered run is visible, not hidden.
+- replay: the synth chain (BLOCKS=200 TXS=16000, 3.2M transactions, built
+  once by arm a) into each arm's follower from the genesis snapshot on 16
+  cores, TL_PARX=15. Valid when every block's state root, receipts root,
+  bloom and gas match.
+
+It prints each run and stats.awk's summary: each arm's mean ±sd and N, and
+b - a paired by round with its 95% interval (Student t) and a verdict (win
+only when the interval is above zero). Runs, logs and the summary stay
+under ~/bench-box/runs/<id>/.
+
+Rules (from the last two swarms' mistakes):
+
+- A Hand is not a box. Workers-ahead was slower on a Hand and +4% on a box;
+  overlap was neutral on a Hand and -24% on a box; #573's 2.3x on a Hand
+  was 1.3x against newer main and unconfirmed on a box.
+- Offered is not achieved: report offered= and short=, and claim capacity
+  only from runs whose clients wrote the load. Count landed from the logs,
+  never the RPC (evicted blocks answer null; #644 fixed shed calls reported
+  as accepted).
+- Same box, interleaved arms, fresh chain each run, N>=3, 95% intervals;
+  never pool harness versions or boxes. A gain inside the interval is not a
+  gain.
+- Model and microbenchmark wins (MP2 2.5x, sub-blocks 1.96x) became <=1x end
+  to end: measure end to end before building further.
+- Build every binary before measuring; install tools once (age is required:
+  the validators decrypt their keys with it).
+
+## Measured results
+
+| Idea | PR / branch | Result (mean ±sd, N) | Box | Verdict |
+|---|---|---|---|---|
+| Warm parallel builds (TL_WARM_BUILD, persistent TL_PAR workers) | #560 | 31,144 ±702 vs 25,818 ±206 tx/s (+20.6%, N=3); build p50 310 -> 188 ms | 20e5 | landed, default on |
+| Root process pinning (TL_RC) | #562 | 5,977 ±125 vs 5,417 ±94 Mgas/s (+10.1%, N=3) | 20e5 | landed, default on |
+| Pipelined split roots | #547, #554 | +30% at 16 cores (6,375 vs 4,912) on a Hand; 5,672 vs 5,636 on a box | ba0e | #554 landed, no box gain |
+| Workers ahead (TL_PX_AHEAD) | #566 | 6,396 ±158 vs 6,152 ±346 Mgas/s (+4%, N=3); reruns halved, committer 89% -> 79% busy | fd6d | merged off: inside noise |
+| Overlapped build (TL_OVERLAP) | #567 | 22,979 ±3,513 (N=2) vs 30,108 ±1,457 tx/s (-23.7%); 1.83 -> 1.47 blocks/s | fd6d | merged off: loss |
+| Sub-blocks (TL_SUBBLK) | #559, #563, #568 | Hand, 15k offered: 10,040 vs 11,738 tx/s; build-bench serial round 1.18x | Hand | merged off: loss |
+| Multi-proposer MP2/MP3 | #565 | Hand: 0.8-0.94x main landed (modeled 2.5x) | Hand | closed |
+| Nonce strike / cold selection cap | #573 | Hand 6,263 vs 4,772 (~1.3x); 7-validator box-class A/B Nov 18: -1,410 tx/s (CI -1,589..-1,231) at 90k requested, under-offered (~28k written) | Hand, 9a71d422 | merged Nov 16; needs a clean box A/B |
+| get_hex bound | #574 | not measured (safety fix) | - | merged Nov 16 |
+| Parallel commit v1 (TL_PCOMMIT) | lane/par-commit | seal 234 / 268 / 396 ms at 1 / 2 / 4 committers | Hand | dropped |
+| Parallel commit v2 | lane/par-commit2 | 32,768-transfer commit 100-125 vs 145-165 ms (~1.4x vs a 1.5x bar); replay not run | Hand | rejected: build-side union commit only, under the bar, and +1,130 hand-written lines (handler_par_tail.tl +588, import.tl +541) against the scorecard's goal; the committer-side lever is #6 |
+| State accessors | #643 | -1.05% (CI 0.07..2.03%); rewrite 5,710 vs 5,772 Mgas/s (N=3) | 9a71d422 | closed |
+| 6 vs 22 replay workers | 9a71d422 | +5.39% (CI +0.91..+9.86%, N=3) | 9a71d422 box | opt-in |
+| No write-back of accounts the node holds | #706 | Hand (4 CPUs, synth 40x16000, TL_PARX=4): checked record reads 4.08M / 4.14M -> 2.19M / 2.21M (the committer's no-op writes of four system accounts after each record replay noted them as its own); wall 12.0 -> 11.1 s (N=2, worker-bound at 4 CPUs); roots and receipts 40/40 | Hand | merged Nov 19; box A/B pending |
+| Smaller owner table (PX_ON 2M -> 512K entries, 16 -> 4 MB) | perf2/otable | windows fill 105k entries (max 128k) of 2M; committer samples in px_oput + px_oother 6.3% -> 4.9%; wall inside noise (N=3, worker-bound) | Hand | not landed: ~1-2% expected, under box noise |
+| TL_PARX_WAIT variants | - | WAIT0 2,911.6 beats WAIT1 2,654, yield64 -7.8% (4 CPUs) | Hand | rejected |
+
+Where the time goes (Nov 15-16 profiles):
+
+- Landed: execution limits, not the mempool or consensus. Per ~546 ms
+  interval: build p50 ~190-217 ms, the next leader's re-execution of the
+  parent ~55%, voting ~7%. The interval is serial (deliver, re-execute,
+  build). VG_BUILD_MS=300 caps a block at ~14-16k transfers (~13-17 us/tx).
+  RPC admission was 25-30% of the validator thread at 45-60k.
+- Replay at 16 cores: the single committer is the wall (83-89% busy;
+  reruns 34-42% of its CPU, read checks 15-25%, per-window forks 7-13%).
+  Root work: page faults 30%, keccak 28%, node encoding 21%. Scaling is flat
+  past 4 cores (Moderato: 1,033 / 1,618 / 1,819 / 1,900 / 1,912 Mgas/s at
+  1 / 2 / 4 / 8 / 16 cores, 1,260 at 48).
+
+## Backlog
+
+Ranked by expected gain x confidence / cost. L = landed tx/s, R = replay.
+
+| # | Idea | Targets | Gain | Conf. | Cost | Status |
+|---|---|---|---|---|---|---|
+| 1 | Box baseline of main with ab.sh, then A/B #573's two halves as flags (strike, cold cap) at 60k and 90k offered | L | unknown (Hand 1.3x) | med | low | next |
+| 2 | Pipelined selection and deferred sealing in the validator: the offline builder's PIPE=1 selector (next block selected up to two ahead, arrivals fed in as it goes) and SEAL=1 sealer (roots, seal, finalization of n beside n + 1's execution) run only in drivers/node_build.tl; the validator builds serially. Port them behind flags (borrowed: mojempo's selection ahead and self-feeding build) | L | offline +16% (PIPE) and +36% (SEAL); mojempo selection 30 -> 10 ms/block, +13% | med | high | todo |
+| 3 | Late records: the summary's parx_late (a worker still behind the committer, so it reruns) dominated parx_inv 9,576 to 1,082 on a 4-core Hand synth run; measure both on the box at 16 cores and, if late dominates, give workers a lead (phase-1 slices further ahead, fewer per-window forks) | R | +10-30% if late dominates | med | med | perf2 |
+| 4 | Pipeline the next leader's parent re-execution with its build: verify-execute once, reuse the executed parent's state as the build base (not TL_OVERLAP's double build) | L | up to 1.5x blocks/s | low-med | high | todo |
+| 5 | Pool work per block (rpool_on_block): a 131,072-slot scan whenever an expiring-nonce entry is pooled, and every pending entry re-offered to the builder whenever it dropped one (pl_sink_lost); time it per block, then make both O(changed) (borrowed: mojempo's "no redundant cleanup", 19 ms on 60-75% of finalizations) | L | 0-10% (unmeasured) | med | low | todo |
+| 6 | Persistent sharded committer by key prefix (par-commit v3: warm processes, no per-window fork, cross-group write table built once); TL_PX_SCHED's conflict groups already make most groups disjoint | R | 1.3-2x | med | high | perf2 |
+| 7 | Version-stamped read checks in the committer (O(1) per slot) | R | +10-15% | med | low-med | perf2 |
+| 8 | MVCC speculation: workers read the latest predicted write before their tx, and the committer reuses validated results (reth #27894 / #28427) | R | +10-25% | med | med | perf2 |
+| 9 | Parallel builder over TL_PX_SCHED conflict groups (the replay's delta windows and groups applied to the build): bigger blocks within VG_BUILD_MS | L | +50-80% tx/block | med | med-high | todo |
+| 10 | Root work: prefault / hugepage the trie arena and keep it resident across blocks, compact node encoding | R, L | +5-15% | med | med | perf2 |
+| 11 | Validator thread placement: the validator, its recovery workers and TL_PAR workers each on their own cores (TL_RC pins only the replay's root process; up.sh pins the whole devnet to one CPU list) (borrowed: mojempo's core layout, AWS 10,575 -> 11,220 TPS) | L | +0-6% | med | low | todo |
+| 12 | Replay worker policy above 16 cores (contention at 48 cores) | R | +5%, unlocks bigger boxes | high | low | perf2 |
+| 13 | Sender-sharded pool with per-sender queues (Hydro partitioning): selection O(selected) | L | +10-20% | med | med | todo |
+| 14 | Sub-blocks with sender-hash routing and h+1 sub-blocks built while h's union seals | L | 2-4x build capacity (theory) | low | high | parked |
+| 15 | Bytecode analysis cache per code hash | R | <5% (TIP-20 is a precompile) | med | low | parked |
+
+Already done, so not in the backlog: hot-slot conflicts. Fee-token
+debits and credits, the fee manager's collected fees, TIP-20 balances, the
+fee AMM pool and total supply are delta windows (ARCHITECTURE "In-block
+parallel execution"); the expiring-nonce ring pointer is guessed per
+worker (#546); TL_PX_SCHED groups transactions by predicted keys (refused
+records 13% -> 2.5-5% on h200). Owners by recipient gave +37% to +47%
+replay on the 48-thread box.
+
+Hydro's rule (Optimizing Distributed Protocols with Query Rewrites,
+SIGMOD'24: decoupling and partitioning, 2-5x on Paxos and 2PC) frames
+#2-#4, #6, #9, #11 and #13: find the bottleneck stage; partition it by key when it
+has no cross-key order, else decouple it onto its own cores. The serial
+committer (replay) and the serial deliver / re-execute / build interval
+(landed) are the bottlenecks.
+
+## Borrowed ideas
+
+From mojempo (tempoxyz/mojempo, a zero-dependency Tempo node in Mojo; best
+~11.2k TPS on AWS, 9 validators in 3 regions; numbers from its thread
+/threads/97b2e7e6-08a9-4e78-9e99-1b4ff79217dd and its docs/sel.md,
+gap.md, warm.md, perf-log.md). Status: adopted (tempolang already has it
+or landed it), rejected (with why), not yet tested (backlog row).
+
+| Technique (mojempo) | mojempo's measurement | tempolang | Status |
+|---|---|---|---|
+| Next selection ahead on a worker: when the chunk that ends a selection executes, a worker selects the next one assuming the chunk all goes in, kept only if it did (exp-sel, 6c73918) | tile selection 8.5-16 -> 3-4 ms/block; TPS inside noise (ABBA 5,175 -> 6,328 on a generator-capped box) | the offline builder's PIPE=1 selector runs up to two blocks ahead (+16% offline, #432); not in the validator | not yet tested: backlog #2 |
+| Self-feeding execution: the exec thread pulls arrivals into the open block at each build step and keeps stepping through dry steps (exp-gap, d97c7e2) | gap between steps 173 -> 140 ms (budget blocks), 68 -> 45 ms (deadline blocks); AWS 10,184 -> 9,962 TPS, not a win | PIPE=1 feeds the next block's arrivals after each selection; the validator selects once per block | not yet tested: part of #2 |
+| Selection window and early build (--sel-window 2048, --build-early, --step-burst-ms, 70d1dfa) | selection 30 -> 10 ms/block, block p90 590-809 -> 500 ms; AWS +13% | tempolang selects per block under VG_BUILD_MS; #573 caps cold selection and strikes failing nonces | not yet tested: #1 measures #573, #2 the pipeline |
+| No redundant mempool cleanup: drop a second removal of confirmed txs (A10148d, ~10 ms/block); compact only at 16,384 marks (was 19 ms on 60-75% of finalizations) | ~10 ms + ~19 ms per block | rpool_on_block drops included txs by hash (O(block)) but scans all 131,072 slots with an expiring entry pooled and re-offers every pending entry when the builder dropped one | not yet tested: backlog #5 |
+| Parallel transaction verification on workers (speculative execution, 8 workers) | 2.3k-tx block verified in 87-103 ms, ~half one thread; 16 workers slower | TL_PAR / TL_PARX workers with a committer, conflict groups, delta windows; senders from recovery workers | adopted |
+| Batched Keccak (keccak256_x8, AVX-512, 8 keys per call; key hashing split over idle root workers) | hash_keys 160 -> 113 ns/key (AVX2), 72 -> 38 ns/key (AVX-512) | keccak_jit.tl's 8-way AVX-512 code (xjk8_build) behind keccak256_many, used by store/mpt.tl for a level's children and by snapshot load | adopted; splitting key hashing over workers is perf2's (#10) |
+| Batched secp256k1 recovery (one shared inversion per batch, affine R tables) | 46.9 us single, 43.2 us/sig batch-64 | ec_recover_batch on the 8-lane AVX-512 IFMA engine: 5.4-5.5 us/recovery at batch 256 (21.5 us scalar); in recovery workers, import and replay | adopted (8x faster than mojempo's) |
+| Vote re-send as keepalive: resend the latest vote over links idle 80 ms | simulated cross-region block time ~1,000 -> 380 ms; not confirmed on AWS | simplex.tl re-sends a view's votes and the SX_RETX = 4 before it only after a timeout (sx_rebroadcast) | not yet tested: matters cross-region; our landed bench is one box (~0 RTT), so it needs a netem/cross-region harness first |
+| Faster block transport (6f035c9) | large-block send 15-24 -> 6 ms | blocks go over commonware stream (CUPS, ChaCha20-Poly1305) per peer | not yet tested: measure send time per block on the box first (4 validators: 3 peers) |
+| Per-peer block encryption in parallel (seal one message for N peers on a pool, f3250be) | 2.3 MB to 9 peers 15 -> 3 ms locally; AWS 33-35 ms serial -> 2.7 ms, block ~9 ms sooner | ns_cp_seal per peer, serially, on the validator thread | not yet tested: with 3 peers and ~2 MB blocks at most a few ms of a ~546 ms interval (<1%); worth it only cross-region or with 9+ validators |
+| Thread placement: mempool off the exec core, selection and value readers pinned (b72f074) | AWS 10,575 -> 11,220 TPS (+6%), selection worker 49 -> 14 ms | TL_RC pins the replay's root process (+10%, #562); the validator's processes share up.sh's CPU list | not yet tested: backlog #11 |
+| Fused opcode pairs in dispatch (ISZERO PUSH2 JUMPI, DUPn ADD, SWAPn POP, PUSH1 MLOAD; cold CALL/CREATE/SSTORE out of the loop, 9a0905d) | -5.6% instructions, -2% cycles on an EarnVault tx; a flat 256-case dispatch was -6.5% instructions but +37% cycles (branch misses) | ev_loop runs a PUSH/DUP/SWAP/JUMPDEST chain (up to 16) and JUMP/JUMPI per step | not yet tested: the replay and landed loads are TIP-20 transfers (a native precompile), so the EVM interpreter is under 5% of the committer (backlog #15); worth it only on EVM-heavy chains |
+| One static gas and stack check per basic block (evm/analysis.mojo) | part of a 16-24% EVM-time change; no number for it alone | one ev_tab load per op packs gas, input count and height limit (one compare each) | not yet tested: same gate as the row above |
+| PUSH immediates decoded at analysis (61254b0) | a few % instructions in tx_bench | PUSH reads its immediate with load64 from the padded analysed code | not yet tested: same gate |
+| Memoized Keccak of slot keys and STATICCALL results (f8ecc9f) | 42 of a vault tx's 46 Keccaks are 64-byte slot keys; STATICCALL memo -4 to -5.6% lane CPU (-26% instructions only for repeated identical txs) | committer and workers share one hashed-key table (ARCHITECTURE "In-block parallel execution"); EVM KECCAK256 results are not memoized | adopted for state keys; the opcode memo is not yet tested (same gate) |
+| Cheaper fee math (50cef6c) | ~40 us/tx on a 2,275-tx block verify; no visible change in AWS run 7 | fee debits, credits and the fee AMM are delta windows applied once per block | rejected: no end-to-end gain there, and ours is off the per-tx path already |
+| Warm trie paths: planned paths, level-batched reads, fadvise WILLNEED (warm.md) | proposer root median 439 -> 59 ms with the page cache dropped every second (5 GiB state); verifier root flat (151 -> 153 ms) | prefetch walk two levels deep (#415, state_root -10%); the replay and devnet run in-memory state (STATE_FILES=full), so no cold reads | adopted in memory; the cold-read half is the disk engine's (docs/STORAGE.md), not yet tested |
+| Worker-parallel state roots | 5 vs 3 root workers: proposer root 122.8 -> 78.6 ms; TPS +2% (noise) | split roots (#547, #554) and the pinned root process (TL_RC, +10.1%) | adopted; more root workers rank low: the committer, not the root, is the replay's wall |
+| Root overlapped with execution (partial roots while the block fills; verify computes the root in parts, 6aa5265) | 0 partial roots taken on GCP, no gain; verify -8% | the replay checks block k's root beside block k + 1's execution; the build computes it after execution | adopted for the replay; for building it is backlog #2's SEAL=1 |
+| Batched cold reads (level by level, WILLNEED) | -77% store reads | no cold reads in full-state builds | not yet tested: disk engine only |
+| LRU eviction of storage tries under a resident cap (e771acc) | final root 103-263 ms -> under 1 ms once the cap was below one block's tries | tries stay resident | not yet tested: disk engine only |
+| Disk-first store that rebuilds low trie nodes on demand | +21% TPS (4.4-4.5k -> 5.3k), root 189-236 -> 70-73 ms on a 100 GiB bench; 20 GiB state restarts in ~1 s | docs/STORAGE.md's engine (STATE_FILES=disk) | not yet tested: input for the storage design, not a replay change |
+| Parallel transaction execution on workers (Block-STM over MVMemory; txs whose last call hits the same contract run in order on one worker whose overlay carries over) | 4 workers: execution -43 to -46% vs one thread; 2 and 8 slower, 16 no faster than 8; chain-mode Jacobi passes dropped (never converge on vault derivations) | TL_PARX workers and one committer, delta windows, TL_PX_SCHED conflict groups, workers ahead (TL_PX_AHEAD); scaling flat past 4 cores too | adopted (same design); carried overlays are backlog #8 (MVCC speculation), not yet tested |
+
+perf2 (/threads/6eedc5fb-3e60-4e2d-8f55-1f0ddb8c8fbc) owns the execution
+and state/roots ideas (rows marked perf2 above). Every port follows the
+rules above: a box A/B against main with ab.sh, N >= 3, digests and roots
+identical, and no new @legacy or growth of @trusted on the hot path
+without the typestate / props threads agreeing.
+

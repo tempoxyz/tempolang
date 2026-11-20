@@ -247,61 +247,61 @@ fn sc_root() -> u64 {
         j = j + 1;
     }
     sc_word32(bal, 1000);
-    state_begin_block(1, 0);
-    state_set_account(addr, 1, bal, st_kempty);
+    st_begin_one(1, 0);
+    bk_state_set_account(addr, 1, bal, st_kempty);
     i = 0;
     while i < SC_NFIX - 1 fuel SC_NFIX {
         sc_word32(slot, sc_fixslot(i));
         sc_word32(val, i + 1);
-        state_sstore(addr, slot, val);
+        bk_state_sstore(addr, slot, val);
         i = i + 1;
     }
     state_root(r1);
     state_root_full(f2);
     sc_check(sc_eq(r1, f2, 32), 9, 2, 1);
-    state_commit();
-    sc_check(state_begin_block(2, r1) == IF_OK, 9, 2, 2);
+    st_commit_one();
+    sc_check(st_begin_one(2, r1) == IF_OK, 9, 2, 2);
     sc_word32(slot, sc_fixslot(SC_NFIX - 1));
     sc_word32(val, SC_NFIX);
-    state_sstore(addr, slot, val);
+    bk_state_sstore(addr, slot, val);
     state_root(r2);
     state_root_full(f2);
     sc_check(sc_eq(r2, f2, 32), 9, 2, 3);
     sc_check(1 - sc_eq(r2, r1, 32), 9, 2, 4);
-    state_commit();
+    st_commit_one();
     // 3. A rebuild (st_compact, as a snapshot load does) of a storage trie
     //    past ST_SORT_MIN slots, which it inserts grouped by key prefix:
     //    the same root as the incremental one and the full recompute, and
     //    blocks after it (splits of the rebuilt nodes) still agree.
     store8(addr, 0x70);
-    sc_check(state_begin_block(3, r2) == IF_OK, 9, 3, 1);
-    state_set_account(addr, 1, bal, st_kempty);
+    sc_check(st_begin_one(3, r2) == IF_OK, 9, 3, 1);
+    bk_state_set_account(addr, 1, bal, st_kempty);
     i = 0;
     while i < 5000 fuel 5000 {
         sc_word32(slot, i * 7919 + 3);
         sc_word32(val, i + 1);
-        state_sstore(addr, slot, val);
+        bk_state_sstore(addr, slot, val);
         i = i + 1;
     }
     state_root(r1);
-    state_commit();
+    st_commit_one();
     st_compact();
     state_root(r2);
     state_root_full(f2);
     sc_check(sc_eq(r2, r1, 32), 9, 3, 2);
     sc_check(sc_eq(r2, f2, 32), 9, 3, 3);
-    sc_check(state_begin_block(4, r2) == IF_OK, 9, 3, 4);
+    sc_check(st_begin_one(4, r2) == IF_OK, 9, 3, 4);
     i = 0;
     while i < 64 fuel 64 {
         sc_word32(slot, i * 104729 + 11);
         sc_word32(val, i + 9);
-        state_sstore(addr, slot, val);
+        bk_state_sstore(addr, slot, val);
         i = i + 1;
     }
     state_root(r1);
     state_root_full(f2);
     sc_check(sc_eq(r1, f2, 32), 9, 3, 5);
-    state_commit();
+    st_commit_one();
     // 4. The same rebuild in 3 forked workers (st_compact_par, a snapshot
     //    load's), the 5,064-slot trie split into 16 subtries (split 1000):
     //    the same root, and blocks after it (writes into the pages the
@@ -325,19 +325,19 @@ fn sc_root() -> u64 {
     sc_check(mm_gap > 0, 9, 4, 1);
     state_root(r2);
     sc_check(sc_eq(r2, r1, 32), 9, 4, 2);
-    sc_check(state_begin_block(5, r2) == IF_OK, 9, 4, 3);
+    sc_check(st_begin_one(5, r2) == IF_OK, 9, 4, 3);
     i = 0;
     while i < 64 fuel 64 {
         sc_word32(slot, i * 7919 + 3);
         sc_word32(val, i + 77);
-        state_sstore(addr, slot, val);
+        bk_state_sstore(addr, slot, val);
         i = i + 1;
     }
     state_root(r1);
     state_root_full(f2);
     sc_check(sc_eq(r1, f2, 32), 9, 4, 4);
     sc_check(1 - sc_eq(r1, r2, 32), 9, 4, 5);
-    state_commit();
+    st_commit_one();
     return sc_summary(0);
 }
 

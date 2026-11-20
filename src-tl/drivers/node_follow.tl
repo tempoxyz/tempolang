@@ -298,21 +298,14 @@ fn kv2(k: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn hex_digit(d: u64) -> u64 {
-    if d < 10 {
-        return '0' + d;
-    }
-    return 'a' + d - 10;
-}
-
 fn put_hash(a: u64) -> u64 {
     put('0');
     put('x');
     let i = 0;
     while i < 32 fuel 32 {
         let b = load8(a + i);
-        put(hex_digit(b / 16));
-        put(hex_digit(b % 16));
+        put(hex_nib(b / 16));
+        put(hex_nib(b % 16));
         i = i + 1;
     }
     return 0;

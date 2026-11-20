@@ -337,15 +337,6 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     return dw_mvt(dst + o, n - o, src + o, n - o, r);
 }
 
-// n bytes from (s, sn) to (d, dn); halts unless n fits both.
-@span(d, dn, s, sn) fn dw_cps(d: u64, dn: u64, s: u64, sn: u64, n: u64) -> u64 {
-    if n > dn || n > sn {
-        rt_fatal(70);
-        return 0;
-    }
-    return rx_cp(d, s, n);
-}
-
 // n bytes from byte soff of (s, sn) to byte doff of (d, dn); halts unless
 // they fit.
 @span(d, dn, s, sn) fn dw_cp2(d: u64, dn: u64, doff: u64, s: u64, sn: u64, soff: u64, n: u64) -> u64 {
@@ -353,7 +344,7 @@ fn dw_mul(a: u64, b: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    return dw_cps(d + doff, dn - doff, s + soff, sn - soff, n);
+    return rx_cps(d + doff, dn - doff, s + soff, sn - soff, n);
 }
 
 // dw_eq of n bytes of (a, an) and (b, bn); halts unless n fits both.

@@ -378,20 +378,6 @@ const RV_LBUFN = 8389696;
     return rv_bf_dig;
 }
 
-// The NUL-terminated string in the n-byte array s to stderr.
-@span(s, n) fn rv_eputs(s: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 4096 {
-        let c = mem_ld8(s, n, i);
-        if c == 0 {
-            return 0;
-        }
-        na_eput(c);
-        i = i + 1;
-    }
-    return 0;
-}
-
 // The message rv_decode was given last (rv_m, rv_mn), as a span of n
 // bytes: halts unless m == rv_m and n == rv_mn.
 var rv_m: u64;
@@ -908,13 +894,13 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
     let t0 = sk_now_ms();
     let ok = bs_open(p, RV_SCAP);
     rv_open_ms = mem_sub(sk_now_ms(), t0);
-    rv_eputs(rv_m_open, 32);
+    na_eputs(rv_m_open, 32);
     na_enum(bs_n);
     na_eput(47);
     na_enum(bs_size);
-    rv_eputs(rv_m_cut, 16);
+    na_eputs(rv_m_cut, 16);
     na_enum(bs_trunc);
-    rv_eputs(rv_m_ms, 8);
+    na_eputs(rv_m_ms, 8);
     na_enum(rv_open_ms);
     na_eput(10);
     na_eflush();
@@ -1880,7 +1866,7 @@ fn rv_serve(from: u64, m: u64) -> u64 {
 // " hist in/ok b/f/n I/O I/O I/O store N/BYTES notar want/got W/G" on
 // stderr (net/args.tl).
 fn rv_stats() -> u64 {
-    rv_eputs(rv_m_hist, 32);
+    na_eputs(rv_m_hist, 32);
     let i = 0;
     while i < 3 fuel 3 {
         if i > 0 {
@@ -1891,15 +1877,15 @@ fn rv_stats() -> u64 {
         na_enum(rv_kok[i]);
         i = i + 1;
     }
-    rv_eputs(rv_m_store, 16);
+    na_eputs(rv_m_store, 16);
     na_enum(bs_n);
     na_eput(47);
     na_enum(bs_size);
-    rv_eputs(rv_m_nw, 24);
+    na_eputs(rv_m_nw, 24);
     na_enum(rv_nwant);
     na_eput(47);
     na_enum(rv_ngot);
-    rv_eputs(rv_m_bf, 32);
+    na_eputs(rv_m_bf, 32);
     na_enum(rv_bf_req);
     na_eput(47);
     na_enum(rv_bf_got);
@@ -1909,14 +1895,14 @@ fn rv_stats() -> u64 {
     na_enum(rv_bf_err);
     na_eput(47);
     na_enum(rv_bf_skip);
-    rv_eputs(rv_m_lh, 16);
+    na_eputs(rv_m_lh, 16);
     na_enum(rv_lhit);
     if rv_body_bad != 0 {
-        rv_eputs(rv_m_body, 16);
+        na_eputs(rv_m_body, 16);
         na_enum(rv_body_bad);
     }
     if rv_sy_req != 0 {
-        rv_eputs(rv_m_sy, 48);
+        na_eputs(rv_m_sy, 48);
         na_enum(rv_sy_req);
         na_eput(47);
         na_enum(rv_sy_got);
@@ -1929,7 +1915,7 @@ fn rv_stats() -> u64 {
         na_eput(47);
         na_enum(rv_sy_app);
         if rv_sy_gap != 0 {
-            rv_eputs(rv_m_sygap, 16);
+            na_eputs(rv_m_sygap, 16);
             na_enum(rv_sy_gap);
         }
     }

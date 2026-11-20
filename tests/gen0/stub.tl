@@ -161,6 +161,14 @@ fn np_group_load(a20: u64, k32: u64) -> u64 {
     return 0;
 }
 
+// gen0's whole pads (node pad ... whole) are cleared from T4: the stub is
+// before T4 (as its np_group_load) unless a driver sets gas_tempo.
+enum Fork {
+    T0,
+    T4,
+}
+var gas_tempo: Fork;
+
 fn t_want(what: u64, got: u64, want: u64) -> u64 {
     if got != want {
         // the failing check, what it got, what it wanted

@@ -1291,10 +1291,6 @@ var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
     return imp_zero(a + 3, 17);
 }
 
-@total @span(p, 4) fn imp_sel(p: u64) -> u64 {
-    return (load8(p) << 24) | (load8(p + 1) << 16) | (load8(p + 2) << 8) | load8(p + 3);
-}
-
 // tip20.rs is_static_call: the selector, then exactly size bytes of static
 // arguments and at most maxtr trailing bytes.
 @total @span(p, 4) fn imp_static_call(p: u64, n: u64, sel: u64, size: u64, maxtr: u64) -> u64 {
@@ -1308,7 +1304,7 @@ var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
     if m - size > maxtr {
         return 0;
     }
-    if imp_sel(p) != sel {
+    if hd_get32be(p) != sel {
         return 0;
     }
     return 1;
@@ -1319,7 +1315,7 @@ var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
     if n < 4 {
         return 0;
     }
-    let s = imp_sel(p);
+    let s = hd_get32be(p);
     let size = 0;
     if s == 0xa9059cbb || s == 0x095ea7b3 || s == 0x40c10f19 || s == 0x38f23b0b {
         size = 64;    // transfer, approve, mint, burnWithMemo
@@ -1424,7 +1420,7 @@ fn imp_chan_payment(p: u64, n: u64, maxtr: u64) -> u64 {
     if n < 4 {
         return 0;
     }
-    let s = imp_sel(p);
+    let s = hd_get32be(p);
     if s == 0xedc53b00 {
         return imp_static_call(p, n, s, 192, maxtr);     // open
     }

@@ -10,11 +10,11 @@
 //             load the state with st_load_*; the next prestate_reset (the
 //             B line of block 1) seals it. Later A/S lines and every W line
 //             are ignored: the state is the node's own. state.tl's
-//             state_begin_block compares the parent root the import passes
+//             bk_state_begin_block compares the parent root the import passes
 //             (the parent header's state root) with the current root, so
 //             block 1 checks the genesis root and every block checks that
 //             its parent was applied exactly.
-//   exists    state_exists / state_has_storage (EIP-161, EIP-7610) over the
+//   exists    bk_state_exists / bk_state_has_storage (EIP-161, EIP-7610) over the
 //             account table and the account's slot list.
 //   overlays  candidate blocks for the voter, on different parents, that
 //             can be executed, kept and discarded without touching the
@@ -22,7 +22,7 @@
 //               ovl_head(d32)      digest of the committed head (genesis)
 //               ovl_open(d32)      position the state at parent d32 (the
 //                                  committed head or a sealed overlay);
-//                                  then state_begin_block / exec / state_root
+//                                  then bk_state_begin_block / exec / state_root
 //               ovl_seal(d32)      keep the open block as overlay d32
 //               ovl_drop(d32)      discard overlay d32 and its descendants;
 //                                  ovl_drop(0) discards the open block
@@ -52,20 +52,20 @@
 //             overlay holds them) for the last blocks, in a ring, so the
 //             state can be positioned at an older block and back
 //             (sfh_goto / sfh_home: node/rpc_proof_full.tl's eth_getProof at
-//             an older block). state_commit files the journal's records
+//             an older block). bk_state_commit files the journal's records
 //             under the block (the first of a stack of blocks to the last),
 //             ovl_commit each committed overlay's. A block whose records
 //             the ring overwrote, or whose chain down to the target has a
 //             gap, cannot be positioned at (sfh_goto answers 1).
-// Build note: tl-store's state.tl is linked with its state_begin_block
-// renamed st_begin_one and its state_commit st_commit_one (sources.sh
-// stages the copy), since this file's state_begin_block stacks blocks and
-// its state_commit files the history. sources.sh also generates
+// Build note: tl-store's state.tl is linked with its bk_state_begin_block
+// renamed st_begin_one and its bk_state_commit st_commit_one (sources.sh
+// stages the copy), since this file's bk_state_begin_block stacks blocks and
+// its bk_state_commit files the history. sources.sh also generates
 // sf_exec_full(), which sets tl-exec's na_full_state when the exec seam
 // has it (the EIP-2935 write is skipped for a code-less history contract
 // only on a full state).
 // Memory mode only (state.tl's st_pmode 0): ovl_seal ends the block with
-// state_commit, whose persistence hook must be the no-op.
+// bk_state_commit, whose persistence hook must be the no-op.
 // Build (sources.sh STATE_FILES): store mpt_mem.tl, state.tl,
 // drivers/state_kv_stub.tl, then this file.
 
@@ -113,7 +113,7 @@ var sf_ov_first: [u64; SF_OV_MAX]; // and the first block its records cover
 // again with no trie change since, every table record holds the value its
 // trie leaf has, so sf_tclean drops the marks and keeps the root instead
 // of inserting and hashing each record again (the next block's parent root
-// check, state_begin_block, then costs nothing).
+// check, bk_state_begin_block, then costs nothing).
 var sf_tpos: u64;
 var sf_tgen: u64;
 var sf_n_tclean: u64;         // positionings that kept the root (stats)
@@ -139,7 +139,7 @@ var sf_n_tclean: u64;         // positionings that kept the root (stats)
     st_zero32(sf_head);
     sf_set_key = mmap(8 * SF_SET);
     sf_set_ep = mmap(8 * SF_SET);
-    // only the committer's state_commit and ovl_seal touch the capture
+    // only the committer's bk_state_commit and ovl_seal touch the capture
     // set: the TL_PAR workers' forks leave it out, so its pages stay
     // writable (no copy-on-write fault per random cell)
     mm_fork_add(sf_set_key, 8 * SF_SET);
@@ -155,8 +155,8 @@ fn prestate_reset() -> u64 {
     sf_init();
     if st_in_block == 1 && sf_open == 0 {
         // a block the driver neither committed nor aborted (an unavailable
-        // seam after state_begin_block): drop it so the next can open
-        state_abort();
+        // seam after bk_state_begin_block): drop it so the next can open
+        bk_state_abort();
     }
     if sf_gen == 1 && sf_gen_n > 0 {
         st_load_done(0);
@@ -213,18 +213,18 @@ fn witness_node(p: u64, n: u64) -> u64 {
 
 // ---- stacked blocks ----
 // The voter applies a candidate's unfinalized ancestors and then the
-// candidate itself, each with state_begin_block ... state_root, with no
-// commit in between, and then state_abort (all of them) or state_commit
-// (all of them). The first state_begin_block since the last commit or abort
+// candidate itself, each with bk_state_begin_block ... state_root, with no
+// commit in between, and then bk_state_abort (all of them) or bk_state_commit
+// (all of them). The first bk_state_begin_block since the last commit or abort
 // opens the journal (tl-store's, st_begin_one); a later one stacks on it:
 // it checks the parent root against the root of everything applied so far
 // and keeps the journal, so state_root covers the committed state plus
 // every pending block, state_revert works per tx inside the top block and
-// state_abort / state_commit take every pending block.
+// bk_state_abort / bk_state_commit take every pending block.
 
 var sf_stacked: u64;          // blocks stacked on an open one (stats)
 
-fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+fn bk_state_begin_block(number: u64, parent_root32: u64) -> u64 {
     sf_init();
     sf_exec_full();
     if st_in_block == 0 {
@@ -244,7 +244,7 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
 
 // ---- existence ----
 
-fn state_exists(addr20: u64) -> u64 {
+fn bk_state_exists(addr20: u64) -> u64 {
     let a = st_aget(addr20);
     if a == 0 {
         return 0;
@@ -252,7 +252,7 @@ fn state_exists(addr20: u64) -> u64 {
     return load64(a + ST_A_EXISTS);
 }
 
-fn state_has_storage(addr20: u64) -> u64 {
+fn bk_state_has_storage(addr20: u64) -> u64 {
     let a = st_aget(addr20);
     if a == 0 || load64(a + ST_A_EXISTS) == 0 {
         return 0;
@@ -396,7 +396,7 @@ fn ovl_open(d32: u64) -> u64 {
         sf_gen = 0;
     }
     if st_in_block == 1 {
-        state_abort();
+        bk_state_abort();
     }
     sf_open = 0;
     let x = SF_NONE;
@@ -567,7 +567,7 @@ fn ovl_drop(d32: u64) -> u64 {
     sf_init();
     if d32 == 0 {
         if st_in_block == 1 {
-            state_abort();
+            bk_state_abort();
         }
         sf_open = 0;
         return IF_OK;
@@ -740,7 +740,7 @@ fn ovl_home() -> u64 {
         sf_gen = 0;
     }
     if st_in_block == 1 {
-        state_abort();
+        bk_state_abort();
     }
     sf_open = 0;
     sf_position(SF_NONE);
@@ -880,7 +880,7 @@ fn sfh_file_journal() -> u64 {
     return sfh_close(c, st_number);
 }
 
-fn state_commit() -> u64 {
+fn bk_state_commit() -> u64 {
     sf_init();
     if st_in_block == 1 && sf_gen == 0 {
         sfh_file_journal();
@@ -1223,7 +1223,7 @@ fn ovl_mirror_init() -> u64 {
 @total fn ovl_mirror_bad() -> u64 { return sf_mlbad; }
 
 // node/fpx.tl (the follower's persistent TL_PAR workers): on 1, every
-// state_commit of this process (never a child forked later) also logs the
+// bk_state_commit of this process (never a child forked later) also logs the
 // block's write set as op 5, number and records as ovl_dump's; a code or
 // destroy in it cannot be carried (sf_mlbad).
 var sf_mlc: u64;
@@ -1433,7 +1433,7 @@ fn sf_ml_put1(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64
 
 // ---- the mempool process's stream (node/val_rpc.tl spv_*, TL_SPLITVAL) ----
 // The same seal, commit and drop entries as the mirror's, every
-// state_commit's write set as op 5 (as node/fpx.tl's), and what
+// bk_state_commit's write set as op 5 (as node/fpx.tl's), and what
 // ovl_mirror2_op adds (spv's committed blocks), to one more ring with one
 // reader: the mempool process, which replays them over its own copy of the
 // state as a TL_PAR worker does, so its RPC and pool read the committed

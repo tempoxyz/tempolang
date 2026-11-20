@@ -569,7 +569,7 @@ fn stkv_load_slots() -> u64 {
 fn state_open() -> u64 {
     st_init();
     stkv_init();
-    st_reset();
+    st_tab_reset();
     stkv_on = 0;
     stkv_fresh = 0;
     stkv_open_accts = 0;

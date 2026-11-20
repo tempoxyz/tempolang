@@ -401,4 +401,3 @@ const T_SIG = 14;
     enc_field(dep - 1, pv[i]);
     return enc_wrap_end(s, 0x80);
 }
-@legacy;
