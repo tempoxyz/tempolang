@@ -39,7 +39,9 @@ impl_eng() { [ "$1" = tempolang ] && [ -n "${TL_ENG:-}" ]; }
 impl_chain() { # dataset -> --chain argument
   case $1 in mainnet) echo mainnet ;; *) echo "$SD/$1/genesis.json" ;; esac
 }
-impl_datadir() { echo "$SD/dd/$1-$2"; } # impl dataset
+# impl dataset; run.sh's SB_LABEL (tempolang@eng-main) gives each labelled
+# build its own datadir, so a later label's import cannot replace an earlier one's
+impl_datadir() { echo "$SD/dd/${SB_LABEL:-$1}-$2"; }
 # why an impl cannot run its node on a dataset, or nothing: zempo's node is a
 # certified follower of the built-in chains only (it refuses a genesis file)
 impl_node_unsupported() {

@@ -40,6 +40,16 @@ min proven_lines 9433
 #     only: this host has no cgroup memory controller, so mem_cap 0 (capped
 #     rows wait for a box). reth mainnet disk is its state tables at B
 #     (tempo db stats); its whole datadir holds history the others lack.
+#   bloat1g-loader-cold-hand: eng.tl's sort-based bulk loader, matched: the
+#     same hosted Hand (AMD EPYC 9255, 5 cores), 2 rounds interleaved in
+#     rotated order, page cache dropped and datadir deleted before every run
+#     (cold=1, no mem_cap), Nov 20 2026. reth = tempo v1.19.0, zempo =
+#     536f414; tempolang@eng-main = eng_bench at main 262923e8 (with #747,
+#     bounded eviction: the new matched eng.tl baseline, was 1,495 s before
+#     #747), tempolang@eng-loader = #759 465f277e (sorted bulk loader, without
+#     #747); both RAM 4096, log 256, root_match=1. eng-main's disk rows are
+#     its import.datadir_bytes: the run's disk axis read the loader's
+#     datadir (both labels shared one path, fixed in scripts/storage/impl.sh).
 #   a2afb516-hand3c: the datadir thread's matched 1 GiB runs (same Hand, 3
 #     cores, interleaved x2), as reported Nov 19 2026; not rerun here.
 #   528f4af6-eng-ram8192-warm: eng.tl RAM 8192 (unmatched, warm cache): the
@@ -211,3 +221,52 @@ storage startup.ready_s zempo bloat1g 2.4 s a2afb516-hand3c 0 0
 storage import.wall_s tempolang@eng-ram8192 bloat1g 545 s 528f4af6-eng-ram8192-warm 0 0
 storage import.peak_rss_bytes tempolang@eng-ram8192 bloat1g 4600000000 B 528f4af6-eng-ram8192-warm 0 0
 storage disk.datadir_bytes tempolang@eng-ram8192 bloat1g 9341553868 B 528f4af6-eng-ram8192-warm 0 0
+storage import.ok reth bloat1g 1 bool bloat1g-loader-cold-hand 1 0
+storage import.wall_s reth bloat1g 88.0285 s bloat1g-loader-cold-hand 1 0
+storage import.cpu_s reth bloat1g 125.415 s bloat1g-loader-cold-hand 1 0
+storage import.entries_per_s reth bloat1g 258758 1/s bloat1g-loader-cold-hand 1 0
+storage import.peak_rss_bytes reth bloat1g 4735102976 B bloat1g-loader-cold-hand 1 0
+storage writeamp.device_write_bytes reth bloat1g 11320592384 B bloat1g-loader-cold-hand 1 0
+storage writeamp.write_amp reth bloat1g 7.765 x bloat1g-loader-cold-hand 1 0
+storage writeamp.write_amp_datadir reth bloat1g 3.005 x bloat1g-loader-cold-hand 1 0
+storage import.datadir_bytes reth bloat1g 3764426752 B bloat1g-loader-cold-hand 1 0
+storage import.ok zempo bloat1g 1 bool bloat1g-loader-cold-hand 1 0
+storage import.wall_s zempo bloat1g 85.9765 s bloat1g-loader-cold-hand 1 0
+storage import.cpu_s zempo bloat1g 82.86 s bloat1g-loader-cold-hand 1 0
+storage import.entries_per_s zempo bloat1g 264928 1/s bloat1g-loader-cold-hand 1 0
+storage import.peak_rss_bytes zempo bloat1g 5923174400 B bloat1g-loader-cold-hand 1 0
+storage writeamp.device_write_bytes zempo bloat1g 12726994944 B bloat1g-loader-cold-hand 1 0
+storage writeamp.write_amp zempo bloat1g 8.73 x bloat1g-loader-cold-hand 1 0
+storage writeamp.write_amp_datadir zempo bloat1g 2.19 x bloat1g-loader-cold-hand 1 0
+storage import.datadir_bytes zempo bloat1g 5820995584 B bloat1g-loader-cold-hand 1 0
+storage import.eng_ram_mib tempolang@eng-main bloat1g 4096 MiB bloat1g-loader-cold-hand 1 0
+storage import.root_match tempolang@eng-main bloat1g 1 bool bloat1g-loader-cold-hand 1 0
+storage import.ok tempolang@eng-main bloat1g 1 bool bloat1g-loader-cold-hand 1 0
+storage import.wall_s tempolang@eng-main bloat1g 192.815 s bloat1g-loader-cold-hand 1 0
+storage import.cpu_s tempolang@eng-main bloat1g 173.165 s bloat1g-loader-cold-hand 1 0
+storage import.entries_per_s tempolang@eng-main bloat1g 118132 1/s bloat1g-loader-cold-hand 1 0
+storage import.peak_rss_bytes tempolang@eng-main bloat1g 2637398016 B bloat1g-loader-cold-hand 1 0
+storage writeamp.device_write_bytes tempolang@eng-main bloat1g 65763563520 B bloat1g-loader-cold-hand 1 0
+storage writeamp.write_amp tempolang@eng-main bloat1g 45.11 x bloat1g-loader-cold-hand 1 0
+storage writeamp.write_amp_datadir tempolang@eng-main bloat1g 7.04 x bloat1g-loader-cold-hand 1 0
+storage import.datadir_bytes tempolang@eng-main bloat1g 9335238656 B bloat1g-loader-cold-hand 1 0
+storage import.eng_ram_mib tempolang@eng-loader bloat1g 4096 MiB bloat1g-loader-cold-hand 1 0
+storage import.root_match tempolang@eng-loader bloat1g 1 bool bloat1g-loader-cold-hand 1 0
+storage import.ok tempolang@eng-loader bloat1g 1 bool bloat1g-loader-cold-hand 1 0
+storage import.wall_s tempolang@eng-loader bloat1g 84.229 s bloat1g-loader-cold-hand 1 0
+storage import.cpu_s tempolang@eng-loader bloat1g 82.15 s bloat1g-loader-cold-hand 1 0
+storage import.entries_per_s tempolang@eng-loader bloat1g 270422 1/s bloat1g-loader-cold-hand 1 0
+storage import.peak_rss_bytes tempolang@eng-loader bloat1g 2172647424 B bloat1g-loader-cold-hand 1 0
+storage writeamp.device_write_bytes tempolang@eng-loader bloat1g 10047123456 B bloat1g-loader-cold-hand 1 0
+storage writeamp.write_amp tempolang@eng-loader bloat1g 6.89 x bloat1g-loader-cold-hand 1 0
+storage writeamp.write_amp_datadir tempolang@eng-loader bloat1g 2.15 x bloat1g-loader-cold-hand 1 0
+storage import.datadir_bytes tempolang@eng-loader bloat1g 4676329472 B bloat1g-loader-cold-hand 1 0
+storage disk.datadir_bytes reth bloat1g 3764426752 B bloat1g-loader-cold-hand 1 0
+storage disk.bytes_per_slot reth bloat1g 165.3 B bloat1g-loader-cold-hand 1 0
+storage disk.state_bytes reth bloat1g 1588670464 B bloat1g-loader-cold-hand 1 0
+storage disk.datadir_bytes zempo bloat1g 5820995584 B bloat1g-loader-cold-hand 1 0
+storage disk.bytes_per_slot zempo bloat1g 255.6 B bloat1g-loader-cold-hand 1 0
+storage disk.datadir_bytes tempolang@eng-main bloat1g 9335238656 B bloat1g-loader-cold-hand 1 0
+storage disk.bytes_per_slot tempolang@eng-main bloat1g 409.8 B bloat1g-loader-cold-hand 1 0
+storage disk.datadir_bytes tempolang@eng-loader bloat1g 4676329472 B bloat1g-loader-cold-hand 1 0
+storage disk.bytes_per_slot tempolang@eng-loader bloat1g 205.3 B bloat1g-loader-cold-hand 1 0
