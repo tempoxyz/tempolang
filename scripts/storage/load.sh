@@ -25,6 +25,7 @@ set -eu
 . "$(dirname "$0")/lib.sh"; . "$(dirname "$0")/impl.sh"
 impl=$1; ds=$2
 bin=$(impl_bin "$impl"); src=$(impl_datadir "$impl" "$ds")
+case ${CPUS:-} in *-*) [ -n "${TXGEN_CPUS:-}" ] || TXGEN_CPUS=$(( ${CPUS#*-} + 1 ))-$(( ${CPUS#*-} * 2 + 1 - ${CPUS%-*} )) ;; esac
 PORT=${PORT:-18545}; TPS=${TPS:-50000}; DURATION=${DURATION:-90}; PRESET=${PRESET:-tip20}
 READY_TIMEOUT=${READY_TIMEOUT:-1800}
 [ -d "$src" ] && [ -n "$bin" ] || { sb_emit load "$impl" "$ds" supported 0 bool; exit 0; }
@@ -45,11 +46,20 @@ rm -rf "$dd"; cp -a "$src" "$dd"
 # samples (tempolang's validator RPC has no eth_simulateV1). A one-template
 # preset (tip20: tip20_weight=1.0, the rest 0) generates the same stream
 # either way; a mixed preset would not, so only one-template presets run here.
+# Its generate gets --signing-workers TXGEN_WORKERS (default 8; txgen's own
+# default of 2 signs about 1,400 tx/s, under what either node includes), and
+# txgen runs on TXGEN_CPUS (default: the cores after CPUS's, off the node's).
 cat > "$out/txgen-tempo" << EOF
 #!/bin/sh
-for a; do shift; [ "\$a" = --gas-weighted-mix ] || set -- "\$@" "\$a"; done
-exec "$TXGEN_TEMPO_BIN" "\$@"
+g=0; for a; do shift; [ "\$a" = --gas-weighted-mix ] || set -- "\$@" "\$a"; [ "\$a" != generate ] || g=1; done
+[ \$g = 0 ] || set -- "\$@" --signing-workers ${TXGEN_WORKERS:-8}
+exec ${TXGEN_CPUS:+taskset -c $TXGEN_CPUS} "$TXGEN_TEMPO_BIN" "\$@"
 EOF
+cat > "$out/bench" << EOF
+#!/bin/sh
+exec ${TXGEN_CPUS:+taskset -c $TXGEN_CPUS} "$TXGEN_BENCH_BIN" "\$@"
+EOF
+chmod +x "$out/bench"
 chmod +x "$out/txgen-tempo"
 tnu() { (cd "$SD/src/tempo" && nu -I "$SD/src/tempo" "$SB_ROOT/scripts/storage/txgen.nu" "$@"); }
 tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --log-dir "$out/node" \
@@ -72,7 +82,7 @@ for phase in cold warm; do
   [ $ok = 1 ] && kill -0 "$SB_PID" 2> /dev/null || break
   r0=$(rsect "$dev")
   ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!
-  TXGEN_TEMPO_BIN=$out/txgen-tempo TXGEN_BENCH_BIN=$TXGEN_BENCH_BIN tnu pipeline --preset "$PRESET" --preset-path "$spec" \
+  TXGEN_TEMPO_BIN=$out/txgen-tempo TXGEN_BENCH_BIN=$out/bench tnu pipeline --preset "$PRESET" --preset-path "$spec" \
     --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase.json" \
     --tps "$TPS" --duration "$DURATION" --bloat-mib "$bloat_mib" --phase "$phase" --git-ref "$SB_IMPL_VERSION" \
     > "$out/txgen-$phase.log" 2>&1 || echo "storage: load $impl $ds $phase: txgen exit $? ($out/txgen-$phase.log)" >&2
