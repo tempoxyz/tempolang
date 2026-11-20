@@ -33,6 +33,8 @@ const MAX_KNODES = 224;
 const MAX_KDEPTH = 3;
 // The bound variable of a keyed invariant.
 const KEY_BOUND = 254;
+// The second bound variable of a two-variable keyed step invariant.
+const KEY_BOUND2 = 253;
 // Constant values live in the U256 limb pool at slot CN_SLOT + c.
 const CN_SLOT = 65600;
 const MAX_PARAMS = 12;
@@ -150,6 +152,11 @@ var kb_on: u64;
 var kb_s: u64;
 var kb_e: u64;
 var kb_ty: u64;
+// The second bound variable (kb2_on), in a two-variable invariant.
+var kb2_on: u64;
+var kb2_s: u64;
+var kb2_e: u64;
+var kb2_ty: u64;
 
 // Constants: name, type, line; the value is limb slot CN_SLOT + c.
 var cn_s: [u64; MAX_CONSTS];
@@ -193,6 +200,28 @@ var inv_te: [u64; MAX_INVS];
 var inv_kind: [u64; MAX_INVS];
 var inv_a: [u64; MAX_INVS];
 var inv_b: [u64; MAX_INVS];
+// A two-variable keyed step invariant (inv_two, inv_vty2 its second
+// variable's type; KEY_BOUND2 in its cells' second key).
+var inv_two: [u64; MAX_INVS];
+var inv_vty2: [u64; MAX_INVS];
+
+// 1 if an atom from a on (the invariant's and its when's) reads a state
+// that is not a cell m[a][b] of the two bound variables.
+@total fn inv2_atoms(a: u64) -> u64 {
+    let k = a;
+    let e = n_atoms;
+    while k < e && k < MAX_ATOMS fuel MAX_ATOMS {
+        if ak[k] == 1 {
+            return 1;
+        }
+        if !inv2_ok(a_y[k]) || !inv2_ok(a_z[k]) {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 // Keyed invariants (inv_kind 2, or 4 a keyed step invariant): bound
 // variable type and name. Kind 3 is a scalar step invariant.
 var inv_vty: [u64; MAX_INVS];
@@ -1325,30 +1354,74 @@ fn resolve_guards() -> u64 {
     return 0;
 }
 
+// A keyed invariant's ': ty]' after its bound variable's name: the type
+// code (0 address, 2 u64, 3 bytes32).
+@total fn inv_var_ty() -> u64 {
+    expect(T_COLON);
+    let tt = expect(T_IDENT);
+    let vty = 0;
+    if is_kw(tt, W_ADDRESS) {
+        vty = 0;
+    } else if is_kw(tt, W_U64) {
+        vty = 2;
+    } else if is_kw(tt, W_BYTES32) {
+        vty = 3;
+    } else {
+        if tt >= MAX_TOKS {
+            fail(K_LIMIT, 0);
+        }
+        fail_m(K_SYNTAX, tk_line[tt], 32, tt, 0);
+    }
+    expect(T_RBRACKET);
+    return vty;
+}
+
+// 1 if every state expression under expression id is a cell m[a][b] of
+// a two-variable invariant's bound variables (no scalars, sums, nodes).
+@total fn inv2_ok(id: u64) -> u64 {
+    return inv2_ok_d(PS_DEPTH, id);
+}
+
+// inv2_ok with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(PS_DEPTH) @total fn inv2_ok_d(dep: u64, id: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if id >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    let k = ek[id];
+    if k == 4 || k == 14 {
+        return e_b[id] == KEY_BOUND && e_c[id] == KEY_BOUND2;
+    }
+    if k == 3 || k == 7 || k == 8 || k == 13 || k == 15 || k == 16 {
+        return 0;
+    }
+    if k == 5 || k == 6 || k == 9 || k == 10 || k == 11 || k == 12 {
+        return inv2_ok_d(dep - 1, e_a[id]) && inv2_ok_d(dep - 1, e_b[id]);
+    }
+    return 1;
+}
+
 fn invariant() -> u64 {
     let kw = expect_word(W_INVARIANT);
     let nt = new_name();
     let vtk = NIL;
     let vty = 0;
+    let vtk2 = NIL;
+    let vty2 = 0;
     if tk_tag[pos] == T_LBRACKET {
         // invariant NAME[v: ty]: cond;  cond holds for every v.
         pa_next();
         vtk = new_name();
-        expect(T_COLON);
-        let tt = expect(T_IDENT);
-        if is_kw(tt, W_ADDRESS) {
-            vty = 0;
-        } else if is_kw(tt, W_U64) {
-            vty = 2;
-        } else if is_kw(tt, W_BYTES32) {
-            vty = 3;
-        } else {
-            if tt >= MAX_TOKS {
-                fail(K_LIMIT, 0);
-            }
-            fail_m(K_SYNTAX, tk_line[tt], 32, tt, 0);
+        vty = inv_var_ty();
+        if tk_tag[pos] == T_LBRACKET {
+            // invariant NAME[a: ty][b: ty]: a step invariant over every
+            // pair (docs/PROPERTIES.md); each map it reads is m[a][b].
+            pa_next();
+            vtk2 = new_name();
+            vty2 = inv_var_ty();
         }
-        expect(T_RBRACKET);
     }
     expect(T_COLON);
     let start = tk_s[pos];
@@ -1370,6 +1443,16 @@ fn invariant() -> u64 {
         kb_s = tk_s[vtk];
         kb_e = tk_e[vtk];
         kb_ty = vty;
+        kb2_on = 0;
+        if vtk2 != NIL {
+            if vtk2 >= MAX_TOKS {
+                fail(K_LIMIT, 0);
+            }
+            kb2_on = 1;
+            kb2_s = tk_s[vtk2];
+            kb2_e = tk_e[vtk2];
+            kb2_ty = vty2;
+        }
         a = n_atoms;
         cond();
         let nab = n_atoms;
@@ -1379,6 +1462,7 @@ fn invariant() -> u64 {
         b = nab - a;
         inv_when(n_invs);
         kb_on = 0;
+        kb2_on = 0;
         kind = 2;
         let k = a;
         while k < a + b && k < n_atoms fuel MAX_ATOMS {
@@ -1424,6 +1508,18 @@ fn invariant() -> u64 {
     if prp_uold && (kind == 0 || kind == 2) {
         kind = kind / 2 + 3;
     }
+    if vtk2 != NIL {
+        // two bound variables: a step invariant whose every state is m[a][b]
+        if kw >= MAX_TOKS {
+            fail(K_LIMIT, 0);
+        }
+        if kind != 4 {
+            fail_m(K_TYPE, tk_line[kw], 79, nt, 0);
+        }
+        if inv2_atoms(a) {
+            fail_m(K_TYPE, tk_line[kw], 80, nt, 0);
+        }
+    }
     let end = expect(T_SEMI);
     if n_invs == MAX_INVS {
         if kw >= MAX_TOKS {
@@ -1452,6 +1548,8 @@ fn invariant() -> u64 {
     inv_a[n_invs] = a;
     inv_b[n_invs] = b;
     inv_vty[n_invs] = vty;
+    inv_two[n_invs] = vtk2 != NIL;
+    inv_vty2[n_invs] = vty2;
     if vtk != NIL {
         if vtk >= MAX_TOKS {
             fail(K_LIMIT, 0);
@@ -2535,6 +2633,14 @@ fn key(ty: u64) -> u64 {
             fail_m(K_TYPE, tk_line[t], 50, t, 0);
         }
         k = KEY_BOUND;
+    } else if kb2_on && src_eq(kb2_s, kb2_e, s, e) {
+        if kb2_ty != ty {
+            if t >= MAX_TOKS {
+                fail(K_LIMIT, 0);
+            }
+            fail_m(K_TYPE, tk_line[t], 50, t, 0);
+        }
+        k = KEY_BOUND2;
     } else {
         let p = find_param(s, e);
         if p != NIL {
@@ -3321,7 +3427,7 @@ fn term() -> u64 {
     if k == NO_KEY {
         return 0;
     }
-    if k == KEY_BOUND {
+    if k == KEY_BOUND || k == KEY_BOUND2 {
         put_word(W_BOUND);
     } else if k < KEY_CONST {
         if op >= MAX_OPS {
@@ -3438,7 +3544,7 @@ fn term() -> u64 {
     if dep == 0 {
         rt_fatal(2);
     }
-    if k == KEY_BOUND {
+    if k == KEY_BOUND || k == KEY_BOUND2 {
         put_word(W_BOUND);
     } else if k < KEY_CONST {
         put_num(k);

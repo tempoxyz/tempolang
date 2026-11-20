@@ -3095,14 +3095,22 @@ fn mark_cell(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
     if st_ext[st] {
         return 0;
     }
+    return mark_entry(d, st, k0, k1);
+}
+
+// Mark the entry of state st at keys k0, k1 read on Ctx d.
+fn mark_entry(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
     if entry(d, st, k0, k1) {
         return 1;
     }
-    let b = d * CK_MAX_ENTRIES + ck_out;
-    if b >= 576 {
+    let o = ck_out;
+    if o >= CK_MAX_ENTRIES {
         fail(K_LIMIT, 0);
     }
-    c_erd[b] = 1;
+    c_erd[d * CK_MAX_ENTRIES + o] = 1;
     return 0;
 }
 
@@ -3130,15 +3138,7 @@ fn mark_key(d: u64, k: u64) -> u64 {
         if st_ext[ks] {
             return 0;
         }
-        if entry(d, ks, (k - KEY_CELL) & 7, NO_KEY) {
-            return 1;
-        }
-        let b = d * CK_MAX_ENTRIES + ck_out;
-        if b >= 576 {
-            fail(K_LIMIT, 0);
-        }
-        c_erd[b] = 1;
-        return 0;
+        return mark_entry(d, ks, (k - KEY_CELL) & 7, NO_KEY);
     }
     if k < KEY_NODE {
         return mark_scalar(d, k - KEY_SCALAR);
@@ -4859,6 +4859,9 @@ fn kref_rep(d: u64, st: u64, k: u64, r: u64) -> u64 {
     if k == KEY_BOUND {
         return r;
     }
+    if k == KEY_BOUND2 {
+        return ck_kr2;
+    }
     let i = 0;
     if ck_op >= MAX_OPS {
         fail(K_LIMIT, 0);
@@ -5106,7 +5109,7 @@ fn kinst_global(id: u64) -> u64 {
         return 1;
     }
     if k == 4 {
-        return e_b[id] != KEY_BOUND && e_c[id] != KEY_BOUND;
+        return e_b[id] != KEY_BOUND && e_c[id] != KEY_BOUND && e_c[id] != KEY_BOUND2;
     }
     if k == 8 {
         return e_b[id] != KEY_BOUND;
@@ -5498,6 +5501,12 @@ fn prove_inv_cmp(d: u64, inv: u64, op: u64, l: u64, r: u64) -> u64 {
 var ck_kreps: [u64; 64];
 
 fn check_keyed(d: u64, inv: u64) -> u64 {
+    if inv >= MAX_INVS {
+        fail(K_LIMIT, 0);
+    }
+    if inv_two[inv] {
+        return check_keyed2(d, inv);
+    }
     // Instances: key reps (of the bound variable's type) of written
     // entries of the maps the invariant reads.
     let n = 0;
@@ -5581,7 +5590,47 @@ fn check_keyed(d: u64, inv: u64) -> u64 {
     if glob && (reads_written || c_wr[d] != 0) {
         return check_kinst(d, inv, CK_GEN);
     }
+    if inv_kind[inv] == 4 {
+        // a step invariant at a key the op leaves alone: its cells keep
+        // their values, so it must hold of an unchanged state (reflexive)
+        return check_kinst(d, inv, CK_GEN);
+    }
     return 0;
+}
+
+// The second key of a two-variable invariant's instance (kref_rep).
+var ck_kr2: u64;
+
+// A two-variable keyed step invariant on Ctx d: at the key pair of every
+// entry the op wrote of a map it reads (each read is m[a][b]; its when
+// atoms follow its own), and at a fresh pair (cells the op leaves alone:
+// it must hold of an unchanged state).
+fn check_keyed2(d: u64, inv: u64) -> u64 {
+    if d >= CK_DEPTHS || inv >= MAX_INVS {
+        fail(K_LIMIT, 0);
+    }
+    let kend = ck_add(ck_inv_end(inv), inv_wn[inv]);
+    let e = 0;
+    while e < c_nent[d] && e < CK_MAX_ENTRIES fuel CK_MAX_ENTRIES {
+        let b = d * CK_MAX_ENTRIES + e;
+        let rd = 0;
+        let k = inv_a[inv];
+        while k < kend && k < MAX_ATOMS fuel MAX_ATOMS {
+            if ak[k] == 0 && (kinst_reads(a_y[k], c_est[b]) || kinst_reads(a_z[k], c_est[b])) {
+                rd = 1;
+            }
+            k = k + 1;
+        }
+        if rd && c_ek1[b] != NO_KEY {
+            ck_kr2 = c_ek1[b];
+            if check_kstep(d, inv, c_ek0[b]) {
+                return 1;
+            }
+        }
+        e = e + 1;
+    }
+    ck_kr2 = CK_GEN + 1;
+    return check_kstep(d, inv, CK_GEN);
 }
 
 // The key type (pa_ty codes) of key term representative r.

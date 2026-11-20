@@ -123,6 +123,13 @@ extern pre_t14: bool;
 // Only the root key (or the transaction's admin key) manages keys.
 guard admin_caller: tx_origin == sender unless pre_t2 before key_sig_type, key_expiry, key_revoked, key_admin, witnesses, is_scoped, scope_target;
 
+// Step invariants (docs/PROPERTIES.md) over every account and key: a burned
+// authorization witness stays burned (no replay), a revoked key stays
+// revoked and never gets an expiry again (no resurrection).
+invariant witness_burned[a: address][w: bytes32]: witnesses[a][w] when old(witnesses[a][w]);
+invariant revoked_once[a: address][k: address]: key_revoked[a][k] when old(key_revoked[a][k]);
+invariant revoked_dead[a: address][k: address]: key_expiry[a][k] == 0 when old(key_revoked[a][k]) && old(key_expiry[a][k]) == 0;
+
 op authorize_key(sender: address, key_id: address, sig_type: u256, expiry: u256, enforce: u256) {
     if transaction_key != 0 {
         require !pre_t6 else UnauthorizedCaller;

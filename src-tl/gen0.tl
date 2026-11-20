@@ -441,7 +441,7 @@ fn g0_key(k: u64) -> u64 {
     if k == NO_KEY {
         return 0;
     }
-    if k == KEY_BOUND {
+    if k == KEY_BOUND || k == KEY_BOUND2 {
         exit(4);
     }
     if k < KEY_CONST {
@@ -2188,7 +2188,7 @@ fn g0_lcell(c: u64) -> u64 {
 }
 
 fn g0_lkey(k: u64) -> u64 {
-    if k == NO_KEY || k == KEY_BOUND {
+    if k == NO_KEY || k == KEY_BOUND || k == KEY_BOUND2 {
         return 0;
     }
     if k < KEY_CONST {

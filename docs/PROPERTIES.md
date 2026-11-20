@@ -138,6 +138,17 @@ invariants (implemented: inv_kind 3 scalar, 4 keyed; failures are
 conjunctive; `!=` is allowed in `when` only. "Only role R changes x" is
 a guard (`guard admin: sender == admin before x`).
 
+A keyed step invariant must also hold at keys the op leaves alone (its
+cells keep their values), so the checker proves it at a fresh key too: a
+non-reflexive one such as `old(n[a]) < n[a]` is rejected. Two bound
+variables, `invariant N[a: T][b: U]: C when P`, range over every pair,
+for maps keyed by account and key; every state the invariant reads must be
+a cell `m[a][b]`, and only step invariants take two variables (79, 80).
+account_keychain.tl states them: a burned authorization witness stays
+burned (no replay), a revoked key stays revoked and never gets an expiry
+back (no resurrection). Deleting `require !key_revoked[sender][key_id]`
+from authorize_key fails `revoked_once`.
+
 ### Every precompile spec states its invariants
 
 Each `examples/precompiles/*.tl` states the properties a reviewer would

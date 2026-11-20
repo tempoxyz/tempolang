@@ -368,7 +368,12 @@ With lang3:
   or assumed of a pre-state; interp skips them). Precompile specs state
   them: counters and sequence numbers monotone (tip403, stablecoin_dex,
   zone_factory, receive_policy_guard, validator_config{,_v2}), one-way
-  flags (tip20_factory is_tip20, configurable_account, v2 is_init).
+  flags (tip20_factory is_tip20, configurable_account, v2 is_init). A keyed
+  one is also proven at a fresh key (reflexive: keys the op leaves alone).
+  Two bound variables (`invariant N[a: T][b: U]`, KEY_BOUND2, inv_two;
+  step invariants only, every state read a cell m[a][b]) are checked at
+  the key pair of every written entry and a fresh pair (check_keyed2);
+  account_keychain states witness and revocation one-wayness with them.
 
 Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
 `tests/golden-tl/lang2/`), run by `scripts/test.sh`.
