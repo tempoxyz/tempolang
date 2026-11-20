@@ -411,6 +411,28 @@ fn tlg_zone_factory_abi(c20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 0;
         return NP_OK;
     }
+    if sel == 0x8da5cb5b {
+        let o = np_o();
+        r = np_sload(np_zf_addr, tlg_zone_factory_slot(tlg_zone_factory_S_owner, 0, 0), o);
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(tlg_zone_factory_nw() + 128, o, 8, 20);
+        w_to_be(o, 0, tlg_zone_factory_nw() + 128);
+        np_out_len = 32;
+        return NP_OK;
+    }
+    if sel == 0x266db436 {
+        let o = np_o();
+        r = np_sload(np_zf_addr, tlg_zone_factory_slot(tlg_zone_factory_S_next_zone_id, 0, 0), o);
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(tlg_zone_factory_nw() + 128, o, 28, 4);
+        w_to_be(o, 0, tlg_zone_factory_nw() + 128);
+        np_out_len = 32;
+        return NP_OK;
+    }
     return np_zf_rest(c20, inp, n, sel);
 }
 

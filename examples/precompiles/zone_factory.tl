@@ -74,7 +74,8 @@ op create_zone(sender: address, token: address, config: bytes32) {
 // packs next_zone_id (u32, bytes 28..31) and owner (bytes 8..27); bytes
 // 0..7 are unused and every write of the word keeps them (the reference
 // stores each field alone). zone_config stands for the 5-word zones record
-// at slot 1; createZone and the views stay hand-written (pc_zone.tl's
+// at slot 1; owner() and nextZoneId() are views of the two fields;
+// createZone, zones() and isZonePortal() stay hand-written (pc_zone.tl's
 // np_zf_rest), so the inputs below are never read by a generated call.
 node account np_zf_addr;
 node slot owner = 0 field 8 20;
@@ -90,6 +91,8 @@ node input sequencer_set_invalid;
 node event transfer_ownership = 0x8be0079c531659141344cd1fd0a4f28419497f9722a3daafe3b4186f6b6457e0 (sender, new_owner);
 node abi_group PA_ZF else np_zf_rest;
 node abi transfer_ownership = 0xf2fde38b caller sender mut;
+node view owner = 0x8da5cb5b;
+node view next_zone_id = 0x266db436;
 node revert NotOwner = 0x30cd7471;
 node revert InvalidToken = 0xc1ab6dc1;
 node revert TokenTransferPolicyNotSet = 0x8074d401;

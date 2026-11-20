@@ -1143,6 +1143,8 @@ fn gen0(px: u64, path: u64) -> u64 {
 //   revert ERR = SEL;          error ERR reverts with selector SEL
 //   view CELL = SEL;           selector SEL returns map cell CELL at its
 //                              address argument as a uint64 (metered)
+//   view CELL [u64] .. = SEL;  selector SEL returns scalar cells (a field
+//                              cell's bytes right-aligned), metered
 //   read CELL;                 a metered address-keyed numeric field into
 //                              P_rd_CELL; a u64-keyed address at field 12 20
 //                              instead takes (numeric_key, out20), writing
@@ -2112,7 +2114,7 @@ fn g0_pclear(i: u64) -> u64 {
 // the op reads a persistent cell (a raw entry's op may not: its reads
 // would warm).
 var g0_lkw: [u8; 24] = "list|system|raw|";
-var g0_cx: [u8; 5701] = "// List cells (node slot CELL = N list): a Solidity Vec<bytes32> at slot N,\n// its length there and element i at keccak256(pad32(N)) + i. The program\n// models a list by its id, and an op only copies a list parameter into a\n// list cell (CELL = P;), so that write copies the parameter's elements:\n// the P_ln words at P_lp (an ABI bytes32[]'s, or a raw entry's pointer and\n// count). P_c: a raw entry runs (its writes neither meter nor warm: the\n// system's, outside any transaction).\nvar $_lp: u64;\nvar $_ln: u64;\nvar $_c: u64;\nvar $_lb: u64;\n\n// The lists' scratch: length slot 0, data base 32, value 64, element\n// slot 96, words 128 and 160, stored value 192.\nfn $_lbuf() -> u64 {\n    if $_lb == 0 {\n        $_lb = nd_alloc(256);\n        hd_zero($_lb, 256);\n    }\n    return $_lb;\n}\n\n// Slot word k32 := the word at v32, unmetered and without warming it.\n@grant(rawstate) fn $_rawst(k32: u64, v32: u64) -> u64 {\n    let e = hd_ent(~, k32);\n    let w = $_lbuf() + 192;\n    w_from_be(w, v32, 0, 32);\n    if w_eq(sx_ent(e) + 40, w) == 0 {\n        sx_sto_write(e, w);\n    }\n    return 0;\n}\n\n// out32 := slot word k32, unmetered and without warming it.\n@grant(rawstate) fn $_rawld(k32: u64, out32: u64) -> u64 {\n    let e = hd_ent(~, k32);\n    w_to_be(out32, 0, sx_ent(e) + 40);\n    return 0;\n}\n\n// out32 := slot base32 + i: element i of the list whose data starts at\n// base32.\nfn $_lslot(out32: u64, base32: u64, i: u64) -> u64 {\n    let b = $_lbuf();\n    w_from_be(b + 128, base32, 0, 32);\n    w_set64(b + 160, i);\n    w_add(b + 128, b + 128, b + 160);\n    return w_to_be(out32, 0, b + 128);\n}\n\n// The ABI bytes32[] whose offset is argument word j of the call inp[0..n]\n// (its selector first; np_need has checked word j), decoded as the\n// reference does: the offset and length words fit 8 bytes, and the length\n// word and the elements lie inside the calldata. Then P_lp and P_ln are\n// its elements; 0 when it does not decode.\nfn $_lst(inp: u64, n: u64, j: u64) -> u64 {\n    if hd_iszero(np_arg(inp, j), 24) == 0 {\n        return 0;\n    }\n    let off = np_be(np_arg(inp, j) + 24, 8);\n    if off > n - 4 || n - 4 - off < 32 {\n        return 0;\n    }\n    let lp = inp + 4 + off;\n    if hd_iszero(lp, 24) == 0 || np_be(lp + 24, 8) > (n - 4 - off - 32) / 32 {\n        return 0;\n    }\n    $_lp = lp + 32;\n    $_ln = np_be(lp + 24, 8);\n    return 1;\n}\n\n// The list at length slot sl := the P_ln words at P_lp, as the system\n// call writes a Vec<bytes32>: from T5 the stale tail is cleared first,\n// then the length and the elements.\nfn $_lset(sl: u64) -> u64 {\n    let b = $_lbuf();\n    hd_copy(b, sl, 32);\n    keccak256(b, 32, b + 32);\n    let n = $_ln;\n    if tz_tempo >= Fork.T5 {\n        $_rawld(b, b + 64);\n        let prev = np_be(b + 88, 8);\n        if hd_iszero(b + 64, 24) && prev > n {\n            hd_zero(b + 64, 32);\n            let i = n;\n            while i < prev fuel 16777216 {\n                $_lslot(b + 96, b + 32, i);\n                $_rawst(b + 96, b + 64);\n                i = i + 1;\n            }\n        }\n    }\n    np_u64_32(b + 64, n);\n    $_rawst(b, b + 64);\n    let j = 0;\n    while j < n fuel 16777216 {\n        $_lslot(b + 96, b + 32, j);\n        $_rawst(b + 96, $_lp + 32 * j);\n        j = j + 1;\n    }\n    return 0;\n}\n\n// A write in a raw entry, or to a list cell. A metered call's write to a\n// list cell is unreachable (the abi's system option answers a zero caller\n// first, and the op's require reverts any other): unsupported, not a\n// write.\nfn $_cput(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n    let sl = $_slot(s, k0, k1);\n    if $_c == 0 {\n        if $_err == NP_OK {\n            // unreachable: see above\n            $_err = np_uns(162);\n        }\n        return 0;\n    }\n~    if s == ~ {\n        return $_lset(sl);\n    }\n~    w_to_be(sl, 32, v);\n    return $_rawst(sl, sl + 32);\n}\n~    if $_c != 0~ || s == ~ {\n        return $_cput(s, k0, k1, v);\n    }\n~ || $_lst(inp, n, ~) == 0~        lr_zero(a~);\n~        if hd_iszero(c20, 20) {\n            // unreachable: only the system's call has a zero caller, and the\n            // node applies it through the raw entry; no transaction frame\n            // has that caller\n            return np_uns(~);\n        }\n~, n~    $_lp = x~;\n    $_ln = n~;\n    lr_zero(a~);\n~    $_c = 1;\n    let e = ~(a);\n    $_c = 0;\n    return e;\n}\n~    if sel == ~ {\n        let o = np_o();\n~        r = np_sload(~, $_slot(~, 0, 0), o~);\n        if r != NP_OK {\n            return r;\n        }\n~        if hd_iszero(o~, 24) == 0 {\n            // past u64: Panic(0x11), as the reference's checked load\n            np_rev(0x4e487b71);\n            hd_zero(np_o() + 4, 32);\n            store8(np_o() + 35, 17);\n            np_out_len = 36;\n            return NP_REV;\n        }\n~        let sl = $_slot(~, 0, 0);\n        r = np_sload(~, sl, o + ~);\n        if r != NP_OK {\n            return r;\n        }\n        if hd_iszero(o + ~, 28) == 0 {\n            // a length past u32: Panic(0x11), as the reference's checked load\n            np_rev(0x4e487b71);\n            hd_zero(np_o() + 4, 32);\n            store8(np_o() + 35, 17);\n            np_out_len = 36;\n            return NP_REV;\n        }\n        let cnt = np_be(o + ~ + 24, 8);\n        if cnt > 65536 {\n            // its reads cost past what a transaction's gas buys\n            return NP_OOG;\n        }\n        let b = $_lbuf();\n        keccak256(sl, 32, b + 32);\n        let i = 0;\n        while i < cnt fuel 65536 {\n            $_lslot(b + 96, b + 32, i);\n            r = np_sload(~, b + 96, o + ~ + 32 * i);\n            if r != NP_OK {\n                return r;\n            }\n            i = i + 1;\n        }\n        np_u64_32(o~);\n~ + 32 * cnt~";
+var g0_cx: [u8; 5780] = "// List cells (node slot CELL = N list): a Solidity Vec<bytes32> at slot N,\n// its length there and element i at keccak256(pad32(N)) + i. The program\n// models a list by its id, and an op only copies a list parameter into a\n// list cell (CELL = P;), so that write copies the parameter's elements:\n// the P_ln words at P_lp (an ABI bytes32[]'s, or a raw entry's pointer and\n// count). P_c: a raw entry runs (its writes neither meter nor warm: the\n// system's, outside any transaction).\nvar $_lp: u64;\nvar $_ln: u64;\nvar $_c: u64;\nvar $_lb: u64;\n\n// The lists' scratch: length slot 0, data base 32, value 64, element\n// slot 96, words 128 and 160, stored value 192.\nfn $_lbuf() -> u64 {\n    if $_lb == 0 {\n        $_lb = nd_alloc(256);\n        hd_zero($_lb, 256);\n    }\n    return $_lb;\n}\n\n// Slot word k32 := the word at v32, unmetered and without warming it.\n@grant(rawstate) fn $_rawst(k32: u64, v32: u64) -> u64 {\n    let e = hd_ent(~, k32);\n    let w = $_lbuf() + 192;\n    w_from_be(w, v32, 0, 32);\n    if w_eq(sx_ent(e) + 40, w) == 0 {\n        sx_sto_write(e, w);\n    }\n    return 0;\n}\n\n// out32 := slot word k32, unmetered and without warming it.\n@grant(rawstate) fn $_rawld(k32: u64, out32: u64) -> u64 {\n    let e = hd_ent(~, k32);\n    w_to_be(out32, 0, sx_ent(e) + 40);\n    return 0;\n}\n\n// out32 := slot base32 + i: element i of the list whose data starts at\n// base32.\nfn $_lslot(out32: u64, base32: u64, i: u64) -> u64 {\n    let b = $_lbuf();\n    w_from_be(b + 128, base32, 0, 32);\n    w_set64(b + 160, i);\n    w_add(b + 128, b + 128, b + 160);\n    return w_to_be(out32, 0, b + 128);\n}\n\n// The ABI bytes32[] whose offset is argument word j of the call inp[0..n]\n// (its selector first; np_need has checked word j), decoded as the\n// reference does: the offset and length words fit 8 bytes, and the length\n// word and the elements lie inside the calldata. Then P_lp and P_ln are\n// its elements; 0 when it does not decode.\nfn $_lst(inp: u64, n: u64, j: u64) -> u64 {\n    if hd_iszero(np_arg(inp, j), 24) == 0 {\n        return 0;\n    }\n    let off = np_be(np_arg(inp, j) + 24, 8);\n    if off > n - 4 || n - 4 - off < 32 {\n        return 0;\n    }\n    let lp = inp + 4 + off;\n    if hd_iszero(lp, 24) == 0 || np_be(lp + 24, 8) > (n - 4 - off - 32) / 32 {\n        return 0;\n    }\n    $_lp = lp + 32;\n    $_ln = np_be(lp + 24, 8);\n    return 1;\n}\n\n// The list at length slot sl := the P_ln words at P_lp, as the system\n// call writes a Vec<bytes32>: from T5 the stale tail is cleared first,\n// then the length and the elements.\nfn $_lset(sl: u64) -> u64 {\n    let b = $_lbuf();\n    hd_copy(b, sl, 32);\n    keccak256(b, 32, b + 32);\n    let n = $_ln;\n    if tz_tempo >= Fork.T5 {\n        $_rawld(b, b + 64);\n        let prev = np_be(b + 88, 8);\n        if hd_iszero(b + 64, 24) && prev > n {\n            hd_zero(b + 64, 32);\n            let i = n;\n            while i < prev fuel 16777216 {\n                $_lslot(b + 96, b + 32, i);\n                $_rawst(b + 96, b + 64);\n                i = i + 1;\n            }\n        }\n    }\n    np_u64_32(b + 64, n);\n    $_rawst(b, b + 64);\n    let j = 0;\n    while j < n fuel 16777216 {\n        $_lslot(b + 96, b + 32, j);\n        $_rawst(b + 96, $_lp + 32 * j);\n        j = j + 1;\n    }\n    return 0;\n}\n\n// A write in a raw entry, or to a list cell. A metered call's write to a\n// list cell is unreachable (the abi's system option answers a zero caller\n// first, and the op's require reverts any other): unsupported, not a\n// write.\nfn $_cput(s: u64, k0: u64, k1: u64, v: u64) -> u64 {\n    let sl = $_slot(s, k0, k1);\n    if $_c == 0 {\n        if $_err == NP_OK {\n            // unreachable: see above\n            $_err = np_uns(162);\n        }\n        return 0;\n    }\n~    if s == ~ {\n        return $_lset(sl);\n    }\n~    w_to_be(sl, 32, v);\n    return $_rawst(sl, sl + 32);\n}\n~    if $_c != 0~ || s == ~ {\n        return $_cput(s, k0, k1, v);\n    }\n~ || $_lst(inp, n, ~) == 0~        lr_zero(a~);\n~        if hd_iszero(c20, 20) {\n            // unreachable: only the system's call has a zero caller, and the\n            // node applies it through the raw entry; no transaction frame\n            // has that caller\n            return np_uns(~);\n        }\n~, n~    $_lp = x~;\n    $_ln = n~;\n    lr_zero(a~);\n~    $_c = 1;\n    let e = ~(a);\n    $_c = 0;\n    return e;\n}\n~    if sel == ~ {\n        let o = np_o();\n~        r = np_sload(~, $_slot(~, 0, 0), o~);\n        if r != NP_OK {\n            return r;\n        }\n~        if hd_iszero(o~, 24) == 0 {\n            // past u64: Panic(0x11), as the reference's checked load\n            np_rev(0x4e487b71);\n            hd_zero(np_o() + 4, 32);\n            store8(np_o() + 35, 17);\n            np_out_len = 36;\n            return NP_REV;\n        }\n~        let sl = $_slot(~, 0, 0);\n        r = np_sload(~, sl, o + ~);\n        if r != NP_OK {\n            return r;\n        }\n        if hd_iszero(o + ~, 28) == 0 {\n            // a length past u32: Panic(0x11), as the reference's checked load\n            np_rev(0x4e487b71);\n            hd_zero(np_o() + 4, 32);\n            store8(np_o() + 35, 17);\n            np_out_len = 36;\n            return NP_REV;\n        }\n        let cnt = np_be(o + ~ + 24, 8);\n        if cnt > 65536 {\n            // its reads cost past what a transaction's gas buys\n            return NP_OOG;\n        }\n        let b = $_lbuf();\n        keccak256(sl, 32, b + 32);\n        let i = 0;\n        while i < cnt fuel 65536 {\n            $_lslot(b + 96, b + 32, i);\n            r = np_sload(~, b + 96, o + ~ + 32 * i);\n            if r != NP_OK {\n                return r;\n            }\n            i = i + 1;\n        }\n        np_u64_32(o~);\n~ + 32 * cnt~        w_from_be($_nw() + 128, o~, ~);\n        w_to_be(o~, 0, $_nw() + 128);\n~";
 var g0_slst: [u64; MAX_STATES];
 var g0_hasl: u64;
 var g0_lpar: [u64; MAX_OPS];
@@ -2149,14 +2151,14 @@ fn g0_cis(t: u64, k: u64) -> u64 {
 fn g0_cf(k: u64) -> u64 {
     let p = 0;
     let n = 0;
-    while n < k fuel 40 {
-        while g0_cx[p] != '~' fuel 5701 {
+    while n < k fuel 44 {
+        while g0_cx[p] != '~' fuel 5780 {
             p = p + 1;
         }
         p = p + 1;
         n = n + 1;
     }
-    while g0_cx[p] != '~' fuel 5701 {
+    while g0_cx[p] != '~' fuel 5780 {
         if g0_cx[p] == '$' {
             g0_pre();
         } else {
@@ -2389,8 +2391,9 @@ fn g0_lcheck() -> u64 {
 }
 
 // "view CELL [u64] .. = SEL;": SEL returns scalar word cells (u64: a
-// uint64, Panic(0x11) past it) and at most one list cell (a bytes32[]), read
-// metered in order; a list's length past u32 is Panic(0x11), and past
+// uint64, Panic(0x11) past it), field cells ("field OFF WIDTH": the word's
+// bytes OFF..OFF+WIDTH, right-aligned, as the reference's packed load; no
+// u64) and at most one list cell (a bytes32[]), read metered in order; a list's length past u32 is Panic(0x11), and past
 // 65536 elements its reads cost more than a transaction's gas.
 fn g0_lview(j: u64) -> u64 {
     let t = nd_t[j];
@@ -2399,10 +2402,14 @@ fn g0_lview(j: u64) -> u64 {
     let li = NIL;
     while q < nd_end[j] && tk_tag[q] != T_ASSIGN fuel 24 {
         let s = g0_nstate(q);
-        if g0_sb[s] != 1 || st_kind[s] != 0 || g0_sa[s] != 0 || g0_sd[s] != 0 || g0_st[s] != 0 || g0_sp[s] != 0 || g0_sw[s] != 0 || nc >= 8 {
+        if g0_sb[s] != 1 || st_kind[s] != 0 || g0_sa[s] != 0 || g0_sd[s] != 0 || g0_st[s] != 0 || (g0_sp[s] != 0 && g0_sw[s] == 0) || nc >= 8 {
             g0_nbad();
         }
         q = q + 1;
+        if g0_sw[s] != 0 && (g0_slst[s] || (q < nd_end[j] && is_kw(q, W_U64))) {
+            // a field fits its width: no u64 check
+            g0_nbad();
+        }
         if g0_slst[s] {
             if li != NIL {
                 g0_nbad();
@@ -2454,6 +2461,18 @@ fn g0_lview(j: u64) -> u64 {
             g0_cf(26);
             g0_aoff(ci);
             g0_cf(27);
+            if g0_sw[s] != 0 {
+                // a field cell: its bytes, right-aligned in the word
+                g0_cf(40);
+                g0_aoff(ci);
+                g0_cf(41);
+                put_num(g0_sf[s]);
+                g0_cf(41);
+                put_num(g0_sw[s]);
+                g0_cf(42);
+                g0_aoff(ci);
+                g0_cf(43);
+            }
             if q < nd_end[j] && is_kw(q, W_U64) {
                 g0_cf(28);
                 g0_aoff(ci);
