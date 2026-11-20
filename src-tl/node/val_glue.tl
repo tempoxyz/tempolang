@@ -1181,6 +1181,8 @@ fn node_start(gen: u64) -> u64 {
         }
         if tag == 'C' {
             chain = get_dec();
+        } else if tag == 'V' {
+            imp_v_gas();   // V g only: other V lines leave the forks as built
         } else if tag == 'M' {
             vg_mempool_open();
         } else if tag == 'W' {

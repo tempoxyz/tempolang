@@ -127,6 +127,7 @@ var imp_chain: u64;
 var imp_cfg_set: [u64; HF_N];
 var imp_cfg_ts: [Timestamp; HF_N];
 var imp_cfg_any: u64;     // a V line was read
+var imp_cfg_ggl: u64;     // "V g": genesis config.generalGasLimit (0: none)
 var imp_inited: u64;
 
 var imp_tmp: u64;        // 64 bytes scratch
@@ -328,9 +329,13 @@ fn imp_init(chain: u64) -> u64 {
 }
 
 // V <ordinal> <timestamp | n>: one chainspec fork line (node/genesis.sh,
-// scripts/node-devnet/follow.sh); n is not scheduled. The drivers call this
-// with the input at the line's first argument.
+// scripts/node-devnet/follow.sh); n is not scheduled. V g <gas>: the
+// chainspec's general gas limit override (genesis config.generalGasLimit).
+// The drivers call this with the input at the line's first argument.
 fn imp_v_line() -> u64 {
+    if imp_v_gas() == 1 {
+        return 0;
+    }
     let f = get_dec();
     skip_sp();
     if ip < in_len && inb[ip] == 'n' {
@@ -494,11 +499,7 @@ fn imp_header_alone(hdr: u64) -> u64 {
     if pv[fld(hdr, H_SHARED_GAS)] != shared {
         return E_SHARED_GAS;
     }
-    let general = T1_GENERAL_GAS;
-    if f < HF_T1 {
-        general = (gl - shared) / 2;
-    }
-    if pv[fld(hdr, H_GENERAL_GAS)] != general {
+    if pv[fld(hdr, H_GENERAL_GAS)] != imp_general_gas(f, gl, shared) {
         return E_GENERAL_GAS;
     }
     return 0;
@@ -5548,6 +5549,36 @@ fn imp_advance(blk: u64) -> u64 {
     return 0;
 }
 @legacy;
+
+// The general (non-payment) gas limit of a block of fork f, gas limit gl and
+// shared gas limit shared: the chainspec's override (V g), else T1's fixed
+// 30M, else half what the shared part leaves (tempo-chainspec
+// general_gas_limit_at).
+@total fn imp_general_gas(f: u64, gl: Gas, shared: Gas) -> Gas {
+    if imp_cfg_ggl != 0 {
+        return imp_cfg_ggl;
+    }
+    if f >= HF_T1 {
+        return T1_GENERAL_GAS;
+    }
+    if shared > gl {
+        return 0;
+    }
+    return (gl - shared) / 2;
+}
+
+// V g <gas> (imp_v_line, and drivers that read no fork lines): 1 if read
+@total fn imp_v_gas() -> u64 {
+    skip_sp();
+    let p = ip;
+    if in_len <= IN_CAP && p < in_len && inb[p] == 'g' {
+        ip = p + 1;
+        imp_cfg_ggl = get_dec();
+        return 1;
+    }
+    return 0;
+}
+
 
 // ---- critical-path tracer (TL_CRIT=1, read at imp_init) ---------------------
 // Every process of a replay (the committer, the TL_PARX workers, the root
