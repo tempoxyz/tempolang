@@ -36,11 +36,11 @@ var fz_vec: [u8; 128] = "600356600560060100|6001600557808001005b00|6005565b0000|
     if fz_w == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_w;
 }
-@trusted("fz_h is 0 or tz_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn fz_hp() -> u64 {
+@trusted("fz_h is 0 or rt_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn fz_hp() -> u64 {
     if fz_h == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_h;
 }
-@trusted("fz_out is 0 or tz_alloc(4096) (main, its only assignment); halts on 0") @span(return, 4096) fn fz_outp() -> u64 {
+@trusted("fz_out is 0 or rt_alloc(4096) (main, its only assignment); halts on 0") @span(return, 4096) fn fz_outp() -> u64 {
     if fz_out == 0 { rt_fatal(SPAN_BAD); return 0; }
     return fz_out;
 }
@@ -345,8 +345,8 @@ fn main() -> u64 {
     fz_rng = 11;
     let a = w_new();
     fz_w = w_new();
-    fz_h = tz_alloc(32);
-    fz_out = tz_alloc(4096);
+    fz_h = rt_alloc(32);
+    fz_out = rt_alloc(4096);
     sx_reset();
     w_zero(a);
     store64(a, 0xcccccccccccccccc);
@@ -355,7 +355,7 @@ fn main() -> u64 {
     store64(a, 0xaaaaaaaaaaaaaaaa);
     fz_s = acct_get(a);
     gas_set_fork(FORK_CANCUN, gas_tempo);
-    let code = tz_alloc(FZ_CODE);
+    let code = rt_alloc(FZ_CODE);
     // fixed vectors, fused (ev_trace 0)
     // PUSH1 3 JUMP | PUSH1 5 PUSH1 6 ADD STOP: 3 is a PUSH marked as a pair
     let n = fz_hex(code, 0);
@@ -427,7 +427,7 @@ fn main() -> u64 {
     // a PUSH run long enough that the jump pairs overflow ev_an_build's list:
     // PUSH2 x JUMP JUMPDEST ... with x the next JUMPDEST, then a bad one
     // (built in big itself: the 35000 bytes do not fit the code buffer)
-    let big = tz_alloc(FZ_BIG);
+    let big = rt_alloc(FZ_BIG);
     n = 0;
     let it = 0;
     while n < 7000 * 5 && it < 7000 fuel 7000 {

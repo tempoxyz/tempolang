@@ -48,9 +48,9 @@ var dp_hs: [u8; 1024];
 
 @once fn dp_bufs() -> u64 {
     if dp_in == 0 {
-        dp_in = rx_alloc(DP_CAP + 64);
-        dp_out = rx_alloc(DP_CAP + DP_CAP / 6 + 128);
-        dp_tmp = rx_alloc(DP_CAP + DP_CAP / 6 + 64);
+        dp_in = rt_alloc(DP_CAP + 64);
+        dp_out = rt_alloc(DP_CAP + DP_CAP / 6 + 128);
+        dp_tmp = rt_alloc(DP_CAP + DP_CAP / 6 + 64);
     }
     return 0;
 }

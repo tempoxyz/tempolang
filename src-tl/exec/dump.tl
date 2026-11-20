@@ -73,21 +73,21 @@ fn dp_init() -> u64 {
         return 0;
     }
     dp_inited = 1;
-    let e = st_alloc(32 * ENV_N);
+    let e = rt_alloc(32 * ENV_N);
     if e >= 140737488355328 { rt_fatal(99); return 0; }
     dp_env = e;
     dp_kw = w_new();
-    let h = st_alloc(32);
+    let h = rt_alloc(32);
     if h >= 140737488355328 { rt_fatal(99); return 0; }
     dp_hash = h;
-    let t = st_alloc(32 * TX_N);
+    let t = rt_alloc(32 * TX_N);
     if t >= 140737488355328 { rt_fatal(99); return 0; }
     dp_txw = t;
     return 0;
 }
 
 // dp_hash as a 32-byte span.
-@trusted("dp_hash is 0 or st_alloc(32) (dp_init, its only assignment); halts on 0") @span(return, 32) fn dp_hb() -> u64 {
+@trusted("dp_hash is 0 or rt_alloc(32) (dp_init, its only assignment); halts on 0") @span(return, 32) fn dp_hb() -> u64 {
     if dp_hash == 0 { rt_fatal(99); return 0; }
     return dp_hash;
 }
@@ -287,7 +287,7 @@ fn dp_emit_fee_bal(sender_node: u64, pre: u64) -> u64 {
 // "slot 0x20c0..00 keccak(pad32(addr) || pad32(9)) <bal>\n" (words).
 fn dp_put_fee_bal(addr_w: u64, bal: u64) -> u64 {
     dp_init();
-    let b = st_alloc(64);
+    let b = rt_alloc(64);
     w_to_be(b, 0, addr_w);
     let i = 32;
     while i < 64 fuel 64 {
@@ -701,7 +701,7 @@ fn dp_tok_blen(t: u64) -> u64 {
             i = 2;
         }
     }
-    return dp_hexfill(st_alloc(nb), nb, p, i, m);
+    return dp_hexfill(rt_alloc(nb), nb, p, i, m);
 }
 
 // b[k] = the byte of hex digits i + 2k, i + 2k + 1 of the token at p, for k < m.
@@ -891,7 +891,7 @@ fn dp_dump_state() -> u64 {
     let c = acct_count();
     if c > SX_MAXA { rt_fatal(99); return 0; }
     let nb = 8 * c + 8;
-    dp_dump_accts(st_alloc(nb), nb, c);
+    dp_dump_accts(rt_alloc(nb), nb, c);
     put('e');
     put('n');
     put('d');
@@ -936,7 +936,7 @@ fn dp_dump_state() -> u64 {
         if m > J_STEPS { rt_fatal(99); return 0; }
         if m > 0 {
             let snb = 8 * m + 8;
-            dp_dump_slots(a, st_alloc(snb), snb, m);
+            dp_dump_slots(a, rt_alloc(snb), snb, m);
         }
         k = k + 1;
     }
@@ -944,7 +944,7 @@ fn dp_dump_state() -> u64 {
 }
 
 // Entry r of dp_dump_slots' table sl: a 64-byte key and value.
-@trusted("dp_dump_slots' table sl holds only its st_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space") @span(sl, snb, return, 64) fn dp_slot_kv(sl: u64, snb: u64, r: u64) -> u64 {
+@trusted("dp_dump_slots' table sl holds only its rt_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space") @span(sl, snb, return, 64) fn dp_slot_kv(sl: u64, snb: u64, r: u64) -> u64 {
     let kw = dp_ld64(sl, snb, r);
     if kw >= 140737488355328 || kw == 0 { rt_fatal(99); return 0; }
     return kw;
@@ -963,7 +963,7 @@ fn dp_dump_state() -> u64 {
     if a >= SX_MAXA || m > J_STEPS || snb != 8 * m + 8 { rt_fatal(99); return 0; }
     let q = 0;
     while q < m fuel J_STEPS {
-        let kw = st_alloc(64);
+        let kw = rt_alloc(64);
         if kw >= 140737488355328 { rt_fatal(99); return 0; }
         if sto_slot(a, q, kw, kw + 32) == 0 {
             break;

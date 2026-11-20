@@ -94,7 +94,7 @@ fn st_names_init() -> u64 {
             let n = i - s;
             if n > 64 { rt_fatal(99); return 0; }
             let m = n + 8;
-            st_name_put(st_alloc(m), m, n, s);
+            st_name_put(rt_alloc(m), m, n, s);
             s = i + 1;
         }
         i = i + 1;
@@ -120,7 +120,7 @@ fn st_names_init() -> u64 {
 fn st_argv(i: u64) -> u64 {
     let n = st_argv_raw(i);
     if n > 64 { rt_fatal(99); return 0; }
-    let b = st_alloc(72);
+    let b = rt_alloc(72);
     let k = 0;
     while k < n fuel 64 {
         span_st8(b, 72, k, st_arg[k]);
@@ -286,7 +286,7 @@ fn st_fail(m: u64) -> u64 {
 }
 
 // The scratch word st_t0.
-@trusted("every assignment of st_t0 is a w_new() (32 bytes) or st_argv's st_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
+@trusted("every assignment of st_t0 is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0") @span(return, 32) fn st_t0p() -> u64 {
     if st_t0 == 0 { rt_fatal(99); return 0; }
     return st_t0;
 }
@@ -778,7 +778,7 @@ fn st_main() -> u64 {
     j_init();
     st_names_init();
     st_t0 = w_new();
-    let hb = st_alloc(64);
+    let hb = rt_alloc(64);
     if hb >= 140737488355328 { rt_fatal(99); return 0; }
     st_hbuf = hb;
     if argc() < 2 {
@@ -898,21 +898,16 @@ fn st_main() -> u64 {
     return 0;
 }
 
-// Forwarders to the harness's unchecked or raw callees (json.tl, root.tl, init.tl, the runtime).
-@trusted("arena allocation; arena_alloc halts when the arena is full") @span(return, n) fn st_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}
-
 @trusted("argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes") fn st_argv_raw(i: u64) -> u64 {
     return argv(i, st_arg, 0, 64);
 }
 
-@trusted("st_ab and st_fbuf are 0 or st_argv's 72-byte st_alloc buffers (their only assignments); halts on 0 or l > 64") @span(return, l) fn st_argb(l: u64) -> u64 {
+@trusted("st_ab and st_fbuf are 0 or st_argv's 72-byte rt_alloc buffers (their only assignments); halts on 0 or l > 64") @span(return, l) fn st_argb(l: u64) -> u64 {
     if st_ab == 0 || l > 64 { rt_fatal(99); return 0; }
     return st_ab;
 }
 
-@trusted("st_fbuf is 0 or st_argv(1)'s 72-byte st_alloc buffer (its only assignment); halts on 0 or l > 64") @span(return, l) fn st_fb(l: u64) -> u64 {
+@trusted("st_fbuf is 0 or st_argv(1)'s 72-byte rt_alloc buffer (its only assignment); halts on 0 or l > 64") @span(return, l) fn st_fb(l: u64) -> u64 {
     if st_fbuf == 0 || l > 64 { rt_fatal(99); return 0; }
     return st_fbuf;
 }

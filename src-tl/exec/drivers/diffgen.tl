@@ -71,20 +71,20 @@ var dg_sig: u64;         // 72 bytes
 var dg_ca: [u8; 20];     // a computed CREATE address
 const DG_KB = 256;
 
-// The scratch buffers as spans: each is 0 or its tz_alloc in main (its only assignment).
-@trusted("dg_kb is 0 or tz_alloc(DG_KB) (main, its only assignment); halts on 0") @span(return, DG_KB) fn dg_kbp() -> u64 {
+// The scratch buffers as spans: each is 0 or its rt_alloc in main (its only assignment).
+@trusted("dg_kb is 0 or rt_alloc(DG_KB) (main, its only assignment); halts on 0") @span(return, DG_KB) fn dg_kbp() -> u64 {
     if dg_kb == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_kb;
 }
-@trusted("dg_kd is 0 or tz_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn dg_kdp() -> u64 {
+@trusted("dg_kd is 0 or rt_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn dg_kdp() -> u64 {
     if dg_kd == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_kd;
 }
-@trusted("dg_key is 0 or tz_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn dg_keyp() -> u64 {
+@trusted("dg_key is 0 or rt_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn dg_keyp() -> u64 {
     if dg_key == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_key;
 }
-@trusted("dg_sig is 0 or tz_alloc(72) (main, its only assignment); halts on 0") @span(return, 72) fn dg_sigp() -> u64 {
+@trusted("dg_sig is 0 or rt_alloc(72) (main, its only assignment); halts on 0") @span(return, 72) fn dg_sigp() -> u64 {
     if dg_sig == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_sig;
 }
@@ -2062,10 +2062,10 @@ fn dg_num_arg(i: u64) -> u64 {
 fn main() -> u64 {
     exec_init();
     dp_init();
-    dg_kb = tz_alloc(DG_KB);
-    dg_kd = tz_alloc(32);
-    dg_key = tz_alloc(32);
-    dg_sig = tz_alloc(72);
+    dg_kb = rt_alloc(DG_KB);
+    dg_kd = rt_alloc(32);
+    dg_key = rt_alloc(32);
+    dg_sig = rt_alloc(72);
     if argc() < 4 {
         dg_str('u', 's', 'a', 'g');
         dg_str('e', ':', ' ', 'd');

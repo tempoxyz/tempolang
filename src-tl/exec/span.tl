@@ -42,10 +42,6 @@ const SPAN_BAD = 70;
     return 0;
 }
 
-@trusted("arena_alloc halts when the arena is full") @span(return, n) fn ex_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}
-
 // d[0..n] = s[0..n], 8 bytes at a time then the tail, front to back (the
 // ranges do not overlap, or d < s).
 @span(d, n, s, n) @pre(n <= 8589934592) fn ex_copy_s(d: u64, s: u64, n: u64) -> u64 {

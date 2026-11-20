@@ -857,10 +857,6 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
 
 // --- the persistent store: finalized blocks ---------------------------------------
 
-@trusted("arena allocation of the store's path (n bytes: its name and the extension) at open") @span(return, n) fn rv_path_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}
-
 // path: pn bytes (pn <= 4096), up to its first NUL.
 @span(path, pn) fn rv_open(path: u64, pn: u64) -> u64 {
     if pn > 4096 {
@@ -876,7 +872,7 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
     }
     let ln = n;
     let qn = ln + 8;
-    let p = rv_path_alloc(qn);
+    let p = rt_alloc(qn);
     rv_cpy(mem_sl(p, qn, 0, ln), mem_sl(path, pn, 0, ln), ln);
     rv_cpy(mem_sl(p, qn, ln, 8), rv_m_ext, 8);
     let t0 = sk_now_ms();

@@ -46,9 +46,13 @@ var sys_envp: [u8; 8];
 
 // Argument i as a NUL-terminated string in the arena; its length in sys_n.
 var sys_n: u64;
+@trusted("copies argument i into sys_arg[0..4095] (4096 bytes): its length")
+fn sys_argv_raw(i: u64) -> u64 {
+    return argv(i, sys_arg, 0, 4095);
+}
 fn sys_argv(i: u64) -> u64 {
-    let n = argv(i, sys_arg, 0, 4095);
-    let p = arena_alloc(4097);
+    let n = sys_argv_raw(i);
+    let p = rt_alloc(4097);
     let k = 0;
     if n > 4096 {
         rt_fatal(1);
@@ -240,6 +244,14 @@ fn sys_fork_capture() -> u64 {
     return n;
 }
 
+// execve(2) of av[0] with argv av and the saved environment; returns only
+// when execve fails.
+@trusted("execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp")
+fn sys_execve(av: u64) -> u64 {
+    let envp = bufaddr(sys_envp);
+    return syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
+}
+
 // Wait for pid: its exit code, or 128 + the signal that killed it.
 fn sys_wait(pid: u64) -> u64 {
     let st = bufaddr(sys_stb);
@@ -262,8 +274,7 @@ var sys_status: u64;
 @span(dst, cap) fn sys_run_capture(av: u64, dst: u64, cap: u64) -> u64 {
     let pid = sys_fork_capture();
     if pid == 0 {
-        let envp = bufaddr(sys_envp);
-        syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
+        sys_execve(av);
         rt_fatal(127);
     }
     let n = sys_collect(dst, cap);
@@ -303,8 +314,7 @@ fn sys_spawn_pipes(av: u64) -> u64 {
         sys_close(in_w);
         sys_close(out_r);
         sys_close(out_w);
-        let envp = bufaddr(sys_envp);
-        syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
+        sys_execve(av);
         rt_fatal(127);
     }
     sys_close(in_r);
@@ -334,4 +344,3 @@ fn sys_spawn_pipes(av: u64) -> u64 {
     }
     return 0;
 }
-@legacy;

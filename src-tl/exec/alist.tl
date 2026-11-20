@@ -49,13 +49,13 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     if al_ready == 1 {
         return 0;
     }
-    al_a = ex_alloc(20 * AL_AMAX);
-    al_aht = ex_alloc(8 * AL_AHT);
-    al_k = ex_alloc(32 * AL_KMAX);
-    al_ka = ex_alloc(8 * AL_KMAX);
-    al_kht = ex_alloc(8 * AL_KHT);
-    al_x = ex_alloc(20 * AL_XMAX);
-    al_t = ex_alloc(64);
+    al_a = rt_alloc(20 * AL_AMAX);
+    al_aht = rt_alloc(8 * AL_AHT);
+    al_k = rt_alloc(32 * AL_KMAX);
+    al_ka = rt_alloc(8 * AL_KMAX);
+    al_kht = rt_alloc(8 * AL_KHT);
+    al_x = rt_alloc(20 * AL_XMAX);
+    al_t = rt_alloc(64);
     al_ready = 1;
     return 0;
 }

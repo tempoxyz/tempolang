@@ -161,17 +161,13 @@ fn nc_room(n: u64) -> u64 {
         return 0;
     }
     nc_cap = cap;
-    nc_out = nc_alloc(cap);
+    nc_out = rt_alloc(cap);
     return 0;
-}
-
-@trusted("arena allocation of the record buffer when a record outgrows it") @span(return, n) fn nc_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
 }
 
 // The record buffer: at least NC_OMIN bytes (nc_room's smallest cap).
 const NC_OMIN = 65536;
-@trusted("nc_out is 0 or the nc_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0") @span(return, NC_OMIN) fn nc_g_out() -> u64 {
+@trusted("nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0") @span(return, NC_OMIN) fn nc_g_out() -> u64 {
     if nc_out == 0 {
         rt_fatal(70);
         return 0;

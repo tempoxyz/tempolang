@@ -202,7 +202,7 @@ fn dw_mul(a: u64, b: u64) -> u64 {
     return 0;
 }
 
-// --- leaves: syscalls and calls into unchecked files (rlpx.tl's rx_alloc
+// --- leaves: syscalls and calls into unchecked files (rlpx.tl's rt_alloc
 // allocates the rest) -----------------------------------------------------
 
 @trusted("recvfrom(2) of at most n bytes into buf, MSG_DONTWAIT") fn dw_sys_recv(fd: u64, buf: u64, n: u64) -> u64 {
@@ -772,9 +772,9 @@ fn dw_slot(now: u64) -> u64 {
     while i < DW_MAX fuel DW_MAX {
         if dw_st[i] == DW_FREE {
             if dw_ib[i] == 0 {
-                dw_ib[i] = rx_alloc(DW_IN);
-                dw_ob[i] = rx_alloc(DW_OUT);
-                let nc = rx_alloc(RX_SIZE);
+                dw_ib[i] = rt_alloc(DW_IN);
+                dw_ob[i] = rt_alloc(DW_OUT);
+                let nc = rt_alloc(RX_SIZE);
                 dw_c[i] = nc;
                 let k = 0;
                 while k < RX_SIZE fuel RX_SIZE {
@@ -824,7 +824,7 @@ fn dw_slot(now: u64) -> u64 {
 
 // Slot i's connection: dw_c[i] is 0 or the RX_SIZE-byte block dw_slot
 // made (its only assignment).
-@trusted("dw_c[i] is 0 or the RX_SIZE-byte rx_alloc block dw_slot made (its only assignment); halts on 0 or i >= DW_MAX") @span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
+@trusted("dw_c[i] is 0 or the RX_SIZE-byte rt_alloc block dw_slot made (its only assignment); halts on 0 or i >= DW_MAX") @span(return, RX_SIZE) fn dw_conn(i: u64) -> u64 {
     if i >= DW_MAX {
         rt_fatal(70);
         return 0;
@@ -2094,10 +2094,10 @@ var dw_m_lfail: [u8; 40] = "devp2p: cannot listen on port ";
         dw_net = chain;
     }
     dw_lfd = U64_ALL;
-    dw_ah = rx_alloc(32 * DW_ANN);
-    dw_want = rx_alloc(32 * DW_WANT);
-    dw_rtag = rx_alloc(8 * DW_RT);
-    dw_rtime = rx_alloc(8 * DW_RT);
+    dw_ah = rt_alloc(32 * DW_ANN);
+    dw_want = rt_alloc(32 * DW_WANT);
+    dw_rtag = rt_alloc(8 * DW_RT);
+    dw_rtime = rt_alloc(8 * DW_RT);
     dp_bufs();
     let kr = 2;
     if dw_haskey == 1 {

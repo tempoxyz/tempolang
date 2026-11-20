@@ -61,7 +61,7 @@ fn pc_sha_blocks(src: u64, n: u64) -> u64 {
 // ---- calls into crypto and generated code ----
 
 fn pcj_setup() -> u64 {
-    pcx_st = ex_alloc(512);
+    pcx_st = rt_alloc(512);
     b2f_init();
     bnp_setup();     // crypto/bn254_precompile.tl's scratch (0x06-0x08)
     return 0;

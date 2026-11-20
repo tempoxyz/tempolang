@@ -213,21 +213,21 @@ fn pax_bad() -> u64 {
     return pax_tab;
 }
 
-@trusted("pax_off is 0, pax_init's fk_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0") @span(return, 131072 * 8) fn pax_g_off() -> u64 {
+@trusted("pax_off is 0, pax_init's rt_alloc(16 * 65536) or a worker's pax_stg + p * PAX_SSZ + PAX_STAGE (the 16 * 65536 slot bytes ending its PAX_SSZ staging buffer); halts on 0") @span(return, 131072 * 8) fn pax_g_off() -> u64 {
     if pax_off == 0 {
         return pax_bad();
     }
     return pax_off;
 }
 
-@trusted("pax_bn is 0 or pax_init's fk_alloc(8 * 65536) (its only assignment); halts on 0") @span(return, 65536 * 8) fn pax_g_bn() -> u64 {
+@trusted("pax_bn is 0 or pax_init's rt_alloc(8 * 65536) (its only assignment); halts on 0") @span(return, 65536 * 8) fn pax_g_bn() -> u64 {
     if pax_bn == 0 {
         return pax_bad();
     }
     return pax_bn;
 }
 
-@trusted("pax_snd is 0 or pax_init's fk_alloc(64) (its only assignment); halts on 0") @span(return, 64) fn pax_g_snd() -> u64 {
+@trusted("pax_snd is 0 or pax_init's rt_alloc(64) (its only assignment); halts on 0") @span(return, 64) fn pax_g_snd() -> u64 {
     if pax_snd == 0 {
         return pax_bad();
     }
@@ -577,9 +577,9 @@ fn pax_init() -> u64 {
     if pax_off != 0 {
         return 0;
     }
-    pax_off = fk_alloc(16 * 65536);
-    pax_snd = fk_alloc(64);
-    pax_bn = fk_alloc(8 * 65536);
+    pax_off = rt_alloc(16 * 65536);
+    pax_snd = rt_alloc(64);
+    pax_bn = rt_alloc(8 * 65536);
     pax_lb = PAX_NONE;
     let cap = 1048576;
     let b = rt_mmap(cap);

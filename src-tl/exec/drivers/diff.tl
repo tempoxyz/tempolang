@@ -39,19 +39,19 @@ var df_nb: u64;
 const DF_TBYTES = 67108864;   // 8 * DF_MAXL: one line table
 
 // The line tables as spans for the checker.
-@trusted("df_a is 0 or tz_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_ga() -> u64 {
+@trusted("df_a is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_ga() -> u64 {
     if df_a == 0 { rt_fatal(SPAN_BAD); return 0; }
     return df_a;
 }
-@trusted("df_al is 0 or tz_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gal() -> u64 {
+@trusted("df_al is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gal() -> u64 {
     if df_al == 0 { rt_fatal(SPAN_BAD); return 0; }
     return df_al;
 }
-@trusted("df_b is 0 or tz_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gb() -> u64 {
+@trusted("df_b is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gb() -> u64 {
     if df_b == 0 { rt_fatal(SPAN_BAD); return 0; }
     return df_b;
 }
-@trusted("df_bl is 0 or tz_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gbl() -> u64 {
+@trusted("df_bl is 0 or rt_alloc(8 * DF_MAXL) = DF_TBYTES bytes (main, its only assignment); halts on 0") @span(return, DF_TBYTES) fn df_gbl() -> u64 {
     if df_bl == 0 { rt_fatal(SPAN_BAD); return 0; }
     return df_bl;
 }
@@ -303,10 +303,10 @@ fn main() -> u64 {
     if bstart < e {
         bstart = bstart + 1;
     }
-    df_a = tz_alloc(8 * DF_MAXL);
-    df_al = tz_alloc(8 * DF_MAXL);
-    df_b = tz_alloc(8 * DF_MAXL);
-    df_bl = tz_alloc(8 * DF_MAXL);
+    df_a = rt_alloc(8 * DF_MAXL);
+    df_al = rt_alloc(8 * DF_MAXL);
+    df_b = rt_alloc(8 * DF_MAXL);
+    df_bl = rt_alloc(8 * DF_MAXL);
     df_na = df_lines(p, sep, df_ga(), df_gal());
     df_nb = df_lines(bstart, e, df_gb(), df_gbl());
     let cases = 0;

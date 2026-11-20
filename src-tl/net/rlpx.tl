@@ -122,13 +122,9 @@ var rx_sig: [u8; 65];
     return ecrecover_bytes(v);
 }
 
-@trusted("arena allocation of n bytes (a connection, devp2p's frame buffers)") @span(return, n) fn rx_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}
-
 // A fresh connection block (zeroed by rx_keys).
 @span(return, RX_SIZE) fn rx_blk() -> u64 {
-    return rx_alloc(RX_SIZE);
+    return rt_alloc(RX_SIZE);
 }
 
 // --- the connection's fields and bytes ---------------------------------------

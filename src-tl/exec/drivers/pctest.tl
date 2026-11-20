@@ -61,7 +61,7 @@ fn main() -> u64 {
         return 3;                       // rt.tl's read_all limit
     }
     let len = js_len;
-    let buf = tz_alloc(PT_BUF);
+    let buf = rt_alloc(PT_BUF);
     pt_pos = 0;
     let line = 0;
     while pt_pos < len && line < PT_LINES fuel PT_LINES {

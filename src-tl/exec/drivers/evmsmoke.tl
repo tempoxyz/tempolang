@@ -21,7 +21,7 @@ fn sm_addr(d: u64, b: u64) -> u64 {
 var sm_code: u64;
 
 // sm_code as a span for the checker.
-@trusted("sm_code is 0 or tz_alloc(SM_CAP) (main, its only assignment); halts on 0") @span(return, SM_CAP) fn sm_g() -> u64 {
+@trusted("sm_code is 0 or rt_alloc(SM_CAP) (main, its only assignment); halts on 0") @span(return, SM_CAP) fn sm_g() -> u64 {
     if sm_code == 0 { rt_fatal(SPAN_BAD); return 0; }
     return sm_code;
 }
@@ -90,7 +90,7 @@ fn sm_set(i: u64, b: u64) -> u64 {
 
 fn main() -> u64 {
     exec_init();
-    sm_code = tz_alloc(SM_CAP);
+    sm_code = rt_alloc(SM_CAP);
     // 1: PUSH1 1 PUSH1 2 ADD PUSH1 0 SSTORE : slot0 = 3; gas 21000 + 3*3+3 + 22100 = 43112
     sm_set(0, 0x60); sm_set(1, 1); sm_set(2, 0x60); sm_set(3, 2); sm_set(4, 0x01); sm_set(5, 0x60); sm_set(6, 0); sm_set(7, 0x55);
     sm_case(1, 8, 0, 3, 43112);

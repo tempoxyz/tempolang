@@ -81,10 +81,6 @@ var tns_destroys: u64;    // state_destroy calls
 
 const TNS_TOP = 140737488355328;   // 2^47: every arena block lies below it
 
-@trusted("arena_alloc halts when the arena is full") @span(return, n) fn tns_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
-}
-
 // n bytes of code and 8 zero-pad bytes after them (n <= 2^20).
 @trusted("arena_alloc(n + 8) maps n + 8 >= n bytes and halts when the arena is full") @span(return, n) @pre(n <= 1048576) fn tns_alloc_pad(n: u64) -> u64 {
     return arena_alloc(n + 8);
@@ -92,10 +88,10 @@ const TNS_TOP = 140737488355328;   // 2^47: every arena block lies below it
 
 fn tns_reset() -> u64 {
     if tns_a == 0 {
-        let a = tns_alloc(TNS_AE * TNS_MAXA);
-        let s = tns_alloc(TNS_SE * TNS_MAXS);
-        let h = tns_alloc(32);
-        let d = tns_alloc(32);
+        let a = rt_alloc(TNS_AE * TNS_MAXA);
+        let s = rt_alloc(TNS_SE * TNS_MAXS);
+        let h = rt_alloc(32);
+        let d = rt_alloc(32);
         if a >= TNS_TOP || s >= TNS_TOP || h >= TNS_TOP || d >= TNS_TOP {
             rt_fatal(99);
             return 0;

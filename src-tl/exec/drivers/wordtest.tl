@@ -14,11 +14,11 @@ var wt_by: u64;
 var wt_by2: u64;           // 64 bytes
 
 // The byte buffers as spans for the checker.
-@trusted("wt_by is 0 or tz_alloc(WT_BY) (main, its only assignment); halts on 0") @span(return, WT_BY) fn wt_byp() -> u64 {
+@trusted("wt_by is 0 or rt_alloc(WT_BY) (main, its only assignment); halts on 0") @span(return, WT_BY) fn wt_byp() -> u64 {
     if wt_by == 0 { rt_fatal(SPAN_BAD); return 0; }
     return wt_by;
 }
-@trusted("wt_by2 is 0 or tz_alloc(64) (main, its only assignment); halts on 0") @span(return, 64) fn wt_by2p() -> u64 {
+@trusted("wt_by2 is 0 or rt_alloc(64) (main, its only assignment); halts on 0") @span(return, 64) fn wt_by2p() -> u64 {
     if wt_by2 == 0 { rt_fatal(SPAN_BAD); return 0; }
     return wt_by2;
 }
@@ -300,8 +300,8 @@ fn main() -> u64 {
     if js_len >= MAX_SRC {
         return 3;                    // rt.tl's read_all limit
     }
-    wt_by = tz_alloc(WT_BY);
-    wt_by2 = tz_alloc(64);
+    wt_by = rt_alloc(WT_BY);
+    wt_by2 = rt_alloc(64);
     let len = js_len;
     let pos = 0;
     let line = 0;
