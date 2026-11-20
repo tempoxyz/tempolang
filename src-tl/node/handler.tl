@@ -21,6 +21,15 @@
 
 const HD_OUTCAP = 268435456;     // receipt log list bytes (mmap'd)
 const HD_SCALE = 1000000000000;  // TEMPO_GAS_PRICE_SCALING_FACTOR (1e12)
+// Byte sizes of the fixed scratch allocations (constants, so the checker
+// gives the globals that hold them their spans: span globals).
+const HD_W_BYTES = 32 * 24;      // hd_w, hd_x: 24 words
+const HD_FP_BYTES = 32 * 20;     // hd_fp: 20 words
+const HD_RK_BYTES = 32 * 8;      // hd_rk_w: 8 words
+const HD_RW_BYTES = 32 * 16;     // hd_rw: 16 words
+const HD_KAB_BYTES = 32 * 40;    // hd_kab: 40 words
+const HD_KAW_BYTES = 32 * 4;     // hd_kaw: 4 words
+const HD_SB_BYTES = 32 * 12;     // hd_sb: 12 words
 
 var hd_inited: u64;
 @range(140737488355328) var hd_w: u64;          // scratch words hd_w + 32k, k < 24
@@ -43,7 +52,6 @@ var hd_v2: u64;
 var hd_nunsup: u64;     // fee routes not modelled in state (cross-token swap)
 var hd_chctx: u64;      // 32: channel open context hash of the current tx
 var hd_ctx_tx: u64;     // its tx slot and sender, hashed on first use
-var hd_ctx_snd: u64;
 var hd_ctx_ok: u64;
 @capacity(HD_FR_MAX, drop) var hd_fr_n: u64;       // resolve_fee_context reads of the current tx (hd_fsload)
 var hd_fr_a: u64;       // their accounts, 20 bytes each (HD_FR_MAX)
@@ -55,9 +63,9 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
         return 0;
     }
     hd_inited = 1;
-    hd_w = nd_alloc(32 * 24);
+    hd_w = nd_alloc(HD_W_BYTES);
     hd_b = nd_alloc(512);
-    hd_mc = nd_mmap(2 * HD_MC_N * 128);
+    hd_mc = nd_mmap(HD_MC_BYTES);
     hd_out = nd_mmap(HD_OUTCAP);
     hd_a_fm = nd_alloc(32);
     hd_a_path = nd_alloc(32);
@@ -72,9 +80,13 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     hd_v = nd_alloc(32);
     hd_v2 = nd_alloc(32);
     hd_chctx = nd_alloc(32);
-    hd_fr_a = nd_alloc(20 * HD_FR_MAX);
-    hd_fr_k = nd_alloc(32 * HD_FR_MAX);
+    hd_fr_a = nd_alloc(HD_FR_A_BYTES);
+    hd_fr_k = nd_alloc(HD_FR_K_BYTES);
     hd_uk = nd_alloc(96);
+    hd_sender = nd_alloc(32);
+    if hd_a_fm == 0 || hd_a_path == 0 || hd_a_dex == 0 || hd_a_ousd == 0 || hd_topic == 0 {
+        exit(99);                       // nd_alloc halts rather than return 0
+    }
     hd_zero(hd_a_fm, 20);
     store8(hd_a_fm, 0xfe);
     store8(hd_a_fm + 1, 0xec);
@@ -97,22 +109,43 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 }
 
 // Getters of hd_init's fixed allocations for checked callers (node/handler_fee.tl).
-@trusted("hd_a_fm is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0") @span(return, 32) fn hd_afm() -> u64 {
-    if hd_a_fm == 0 { rt_fatal(99); return 0; }
+@span(return, 32) fn hd_afm() -> u64 {
+    if hd_a_fm == 0 { exit(99); }
     return hd_a_fm;
 }
 
-@trusted("hd_fee_token is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0") @span(return, 32) fn hd_ftok() -> Addr20 {
-    if hd_fee_token == 0 { rt_fatal(99); return 0; }
+@span(return, 32) fn hd_ftok() -> Addr20 {
+    if hd_fee_token == 0 { exit(99); }
     return hd_fee_token;
 }
 
-@trusted("hd_val_tok is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0") @span(return, 32) fn hd_vtok() -> Addr20 {
-    if hd_val_tok == 0 { rt_fatal(99); return 0; }
+@span(return, 32) fn hd_vtok() -> Addr20 {
+    if hd_val_tok == 0 { exit(99); }
     return hd_val_tok;
 }
 
-@trusted("scratch word k of hd_w, arena_alloc(32 * 24) at init") @span(return, 32) @pre(k < 24) fn hd_tw(k: u64) -> u64 {
+@span(return, 32) fn hd_fpay() -> Addr20 {
+    if hd_fee_payer == 0 { exit(99); }
+    return hd_fee_payer;
+}
+
+@span(return, 32) fn hd_apath() -> u64 {
+    if hd_a_path == 0 { exit(99); }
+    return hd_a_path;
+}
+
+@span(return, 32) fn hd_aousd() -> u64 {
+    if hd_a_ousd == 0 { exit(99); }
+    return hd_a_ousd;
+}
+
+@span(return, 32) fn hd_adex() -> u64 {
+    if hd_a_dex == 0 { exit(99); }
+    return hd_a_dex;
+}
+
+@span(return, 32) @pre(k < 24) fn hd_tw(k: u64) -> u64 {
+    if hd_w == 0 { exit(99); }
     return hd_w + 32 * k;
 }
 
@@ -174,7 +207,7 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 const HD_AC_N = 64;
 var hd_ac: [u64; 512];
 
-fn hd_acct(a20: u64) -> u64 {
+@span(a20, 20) fn hd_acct(a20: u64) -> u64 {
     let r0 = load64(a20);
     let r1 = load64(a20 + 8);
     let r2 = load64(a20 + 12);
@@ -263,16 +296,19 @@ fn hd_acct(a20: u64) -> u64 {
 // block's senders, recipients and their nonce keys come back blocks later,
 // past what 4,096 entries kept.
 const HD_MC_N = 262144;
+const HD_MC_BYTES = 2 * HD_MC_N * 128;  // hd_mc
 const HD_MC_SH = 46;     // 64 - log2(HD_MC_N)
 var hd_mc: u64;
 var hd_mc_hit: u64;     // lookups that found their digest (stats)
 var hd_mc_miss: u64;
 
-@trusted("hd_b, nd_alloc(512) at init") @span(return, 512) fn hd_bp() -> u64 {
+@span(return, 512) fn hd_bp() -> u64 {
+    if hd_b == 0 { exit(99); }
     return hd_b;
 }
 
-@trusted("hd_mc, nd_mmap(2 * HD_MC_N * 128) at init") @span(return, 67108864) fn hd_mcp() -> u64 {
+@span(return, 67108864) fn hd_mcp() -> u64 {
+    if hd_mc == 0 { exit(99); }
     return hd_mc;
 }
 
@@ -393,7 +429,7 @@ const HD_FM_COLLECTED = 2;
 
 // is_valid_fee_token (evm/src/common.rs:222): TIP-20 prefix and currency
 // "USD" (hd_usd as is_tip20_usd): 1 yes, 0 no, 2 Fatal (the tx is invalid).
-fn hd_valid_fee_token(a20: u64) -> u64 {
+@span(a20, 20) fn hd_valid_fee_token(a20: u64) -> u64 {
     if hd_is_tip20(a20) == 0 {
         return 0;
     }
@@ -417,13 +453,17 @@ fn hd_valid_fee_token(a20: u64) -> u64 {
 // data), pathUSD and OUSD balances (T13), the fee token's currency (and
 // data) and balance.
 const HD_FR_MAX = 16;
+const HD_FR_A_BYTES = 20 * HD_FR_MAX;   // hd_fr_a
+const HD_FR_K_BYTES = 32 * HD_FR_MAX;   // hd_fr_k
 
-@grant(rawstate) fn hd_fsload(a20: u64, k32: u64, out32: u64) -> u64 {
+@grant(rawstate) @span(a20, 20, k32, 32, out32, 32) fn hd_fsload(a20: u64, k32: u64, out32: u64) -> u64 {
     hd_sload(a20, k32, out32);
-    if hd_fr_n < HD_FR_MAX {
-        hd_copy(hd_fr_a + 20 * hd_fr_n, a20, 20);
-        hd_copy(hd_fr_k + 32 * hd_fr_n, k32, 32);
-        hd_fr_n = hd_fr_n + 1;
+    let n = hd_fr_n;
+    if n < HD_FR_MAX {
+        if hd_fr_a == 0 || hd_fr_k == 0 { exit(99); }
+        hd_copy(hd_fr_a + 20 * n, a20, 20);
+        hd_copy(hd_fr_k + 32 * n, k32, 32);
+        hd_fr_n = n + 1;
     }
     return 0;
 }
@@ -434,7 +474,9 @@ const HD_FR_MAX = 16;
     let pf = px_fee;
     px_fee = 2;
     let i = 0;
-    while i < hd_fr_n fuel HD_FR_MAX {
+    let n = hd_fr_n;
+    while i < n && i < HD_FR_MAX fuel HD_FR_MAX {
+        if hd_fr_a == 0 || hd_fr_k == 0 || hd_uk == 0 { exit(99); }
         hd_sload(hd_fr_a + 20 * i, hd_fr_k + 32 * i, hd_uk);
         i = i + 1;
     }
@@ -444,42 +486,41 @@ const HD_FR_MAX = 16;
 
 // 1 when the n bytes at p are UTF-8 (String::from_utf8, which the stored
 // string's read() uses).
-fn hd_utf8_ok(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n <= 64) fn hd_utf8_ok(p: u64, n: u64) -> u64 {
+    // one byte per step: need continuation bytes still owed by the current
+    // sequence, the next of which must lie in [lo, hi]
+    let need = 0;
+    let lo = 0x80;
+    let hi = 0xbf;
     let i = 0;
     while i < n fuel 64 {
         let c = load8(p + i);
-        let m = 0;
-        let lo = 0x80;
-        let hi = 0xbf;
-        if c < 0x80 {
-            m = 0;
+        if need != 0 {
+            if c < lo || c > hi {
+                return 0;
+            }
+            lo = 0x80;
+            hi = 0xbf;
+            need = need - 1;
+        } else if c < 0x80 {
+            need = 0;
         } else if c >= 0xc2 && c <= 0xdf {
-            m = 1;
+            need = 1;
         } else if c >= 0xe0 && c <= 0xef {
-            m = 2;
+            need = 2;
             if c == 0xe0 { lo = 0xa0; }
             if c == 0xed { hi = 0x9f; }
         } else if c >= 0xf0 && c <= 0xf4 {
-            m = 3;
+            need = 3;
             if c == 0xf0 { lo = 0x90; }
             if c == 0xf4 { hi = 0x8f; }
         } else {
             return 0;
         }
-        if i + m >= n && m != 0 {
-            return 0;
-        }
-        let j = 1;
-        while j <= m fuel 4 {
-            let d = load8(p + i + j);
-            if j == 1 {
-                if d < lo || d > hi { return 0; }
-            } else if d < 0x80 || d > 0xbf {
-                return 0;
-            }
-            j = j + 1;
-        }
-        i = i + 1 + m;
+        i = i + 1;
+    }
+    if need != 0 {
+        return 0;
     }
     return 1;
 }
@@ -492,10 +533,12 @@ fn hd_utf8_ok(p: u64, n: u64) -> u64 {
 // len > 31 Fatal; an odd slot is the long form, 2 * len + 1, its bytes from
 // keccak(slot). read() is Fatal on bytes that are not UTF-8.
 fn hd_usd(a20: u64, ens: u64) -> u64 {
+    if hd_uk == 0 { exit(99); }
     let k = hd_uk;
     hd_zero(k, 32);
     store8(k + 31, HD_T20_CURRENCY);
-    let v = hd_uk + 32;
+    let v = k + 32;
+    let h = k + 64;
     hd_fsload(a20, k, v);
     let b = load8(v + 31);
     let n = b / 2;
@@ -509,12 +552,15 @@ fn hd_usd(a20: u64, ens: u64) -> u64 {
         }
         hd_zero(v, 32);
         if n > 0 {
-            keccak256(k, 32, hd_uk + 64);
-            hd_fsload(a20, hd_uk + 64, v);
+            keccak256(k, 32, h);
+            hd_fsload(a20, h, v);
         }
     }
     if n != 3 && ens == 0 {
         return 0;
+    }
+    if n > 31 {
+        return 0;                    // unreachable: both forms returned above
     }
     if hd_utf8_ok(v, n) == 0 {
         return 2;
@@ -526,9 +572,11 @@ fn hd_usd(a20: u64, ens: u64) -> u64 {
 }
 
 // Balance of holder20 in token20 into out32.
-@effect(rawstate) fn hd_balance(token20: u64, holder20: u64, out32: u64) -> u64 {
-    hd_map(hd_k, holder20, 20, HD_T20_BALANCES);
-    return hd_sload(token20, hd_k, out32);
+@effect(rawstate) @span(token20, 20, holder20, 20, out32, 32) fn hd_balance(token20: u64, holder20: u64, out32: u64) -> u64 {
+    if hd_k == 0 { exit(99); }
+    let k = hd_k;
+    hd_map(k, holder20, 20, HD_T20_BALANCES);
+    return hd_sload(token20, k, out32);
 }
 
 // balances[holder] += d (add = 1) or -= d, d a word; returns 1 on underflow.
@@ -572,37 +620,37 @@ var hd_cdata: [u64; 1024];
 var hd_clen: [u64; 1024];
 var hd_ctol: [u64; 1024];     // byte length of hd_cto[k] (pl of the decoded to)
 @trusted("hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20") @span(return, 20) @pre(k < 1024) fn hd_cto_at(k: u64) -> u64 {
-    if k >= hd_ncalls { rt_fatal(95); return 0; }
+    if k >= hd_ncalls { exit(95); }
     let p = hd_cto[k];
-    if p == 0 || hd_ctol[k] != 20 { rt_fatal(95); return 0; }
+    if p == 0 || hd_ctol[k] != 20 { exit(95); }
     return p;
 }
 
 @trusted("hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k]") @span(return, n) @pre(k < 1024) fn hd_cdata_at(k: u64, n: u64) -> u64 {
-    if k >= hd_ncalls { rt_fatal(95); return 0; }
-    if n > hd_clen[k] { rt_fatal(95); return 0; }
+    if k >= hd_ncalls { exit(95); }
+    if n > hd_clen[k] { exit(95); }
     return hd_cdata[k];
 }
 
 fn hd_calls_of(tx: u64) -> u64 {
-    let ty = TxType(po[tx]);
-    let s = pv[tx];
+    let ty = TxType(pool_o(tx));
+    let s = pool_v(tx);
     hd_ncalls = 0;
     if ty == TxType.Tempo {
         let cs = fld(s, 4);
         let k = 0;
-        while k < pl[cs] && k < 1024 fuel 1024 {
+        while k < pool_l(cs) && k < 1024 fuel 1024 {
             let c = fld(cs, k);
             let tf = fld(c, 0);
             hd_cto[k] = 0;
             hd_ctol[k] = 0;
-            if pp[tf] != 0 {
-                hd_cto[k] = po[tf];
-                hd_ctol[k] = pl[tf];
+            if pool_p(tf) != 0 {
+                hd_cto[k] = pool_o(tf);
+                hd_ctol[k] = pool_l(tf);
             }
             let df = fld(c, 2);
-            hd_cdata[k] = po[df];
-            hd_clen[k] = pl[df];
+            hd_cdata[k] = pool_o(df);
+            hd_clen[k] = pool_l(df);
             k = k + 1;
         }
         hd_ncalls = k;
@@ -618,30 +666,30 @@ fn hd_calls_of(tx: u64) -> u64 {
     let tf = fld(s, fto);
     hd_cto[0] = 0;
     hd_ctol[0] = 0;
-    if pp[tf] != 0 {
-        hd_cto[0] = po[tf];
-        hd_ctol[0] = pl[tf];
+    if pool_p(tf) != 0 {
+        hd_cto[0] = pool_o(tf);
+        hd_ctol[0] = pool_l(tf);
     }
     let df = fld(s, fd);
-    hd_cdata[0] = po[df];
-    hd_clen[0] = pl[df];
+    hd_cdata[0] = pool_o(df);
+    hd_clen[0] = pool_l(df);
     hd_ncalls = 1;
     return 0;
 }
 
-fn hd_sel(k: u64) -> u64 {
+@pre(k < 1024) fn hd_sel(k: u64) -> u64 {
     if hd_clen[k] < 4 {
         return 0;
     }
-    return hd_get32be(hd_cdata[k]);
+    return hd_get32be(hd_cdata_at(k, 4));
 }
 
 
 // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, uint128,
 // uint128) to the DEX with a valid fee token tokenIn: into hd_fee_token, 1;
 // 2 when tokenIn's currency check is Fatal (the tx is invalid).
-fn hd_fee_dex_in(to20: u64, data: u64, n: u64) -> u64 {
-    if to20 == 0 || hd_eq(to20, hd_a_dex, 20) == 0 || n < 4 + 128 {
+@span(data, n) fn hd_fee_dex_in(to20: u64, data: u64, n: u64) -> u64 {
+    if to20 == 0 || hd_eq(to20, hd_adex(), 20) == 0 || n < 4 + 128 {
         return 0;
     }
     let s = hd_get32be(data);
@@ -650,7 +698,7 @@ fn hd_fee_dex_in(to20: u64, data: u64, n: u64) -> u64 {
     }
     let ok = hd_valid_fee_token(data + 16);
     if ok == 1 {
-        hd_copy(hd_fee_token, data + 16, 20);
+        hd_copy(hd_ftok(), data + 16, 20);
     }
     return ok;
 }
@@ -660,39 +708,44 @@ fn hd_fee_dex_in(to20: u64, data: u64, n: u64) -> u64 {
 // maxw). Returns IF_OK or IF_INVALID (no fallback token covers max_fee).
 fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     hd_fr_n = 0;
-    let ty = TxType(po[tx]);
+    let ty = TxType(pool_o(tx));
     let aa = ty == TxType.Tempo;
     hd_calls_of(tx);
     if aa {
-        let ft = fld(pv[tx], T_FEE_TOKEN);
-        if pp[ft] != 0 {
-            hd_copy(hd_fee_token, po[ft], 20);
+        let ft = fld(pool_v(tx), T_FEE_TOKEN);
+        if pool_p(ft) != 0 {
+            hd_copy(hd_ftok(), pool_span(ft, 20), 20);
             return IF_OK;
         }
     }
-    let self_pay = hd_eq(hd_fee_payer, sender20, 20);
+    let self_pay = hd_eq(hd_fpay(), sender20, 20);
     // setUserToken(address) to the fee manager by the payer itself (non-AA)
-    if aa == 0 && self_pay && hd_ncalls > 0 && hd_fee_set_user(hd_cto[0], hd_cto[0], hd_cdata[0], hd_clen[0]) {
-        return IF_OK;
+    if aa == 0 && self_pay && hd_ncalls > 0 && hd_cto[0] != 0 {
+        let ul = hd_clen[0];
+        let ut = hd_cto_at(0);
+        let ud = hd_cdata_at(0, ul);
+        if hd_fee_set_user(1, ut, ud, ul) {
+            return IF_OK;
+        }
     }
     // stored user preference
     let k = hd_tw(13);
-    hd_map(k, hd_fee_payer, 20, HD_FM_USER);
+    hd_map(k, hd_fpay(), 20, HD_FM_USER);
     let v = hd_tw(14);
-    hd_fsload(hd_a_fm, k, v);
+    hd_fsload(hd_afm(), k, v);
     if hd_iszero(v, 32) == 0 {
-        hd_copy(hd_fee_token, v + 12, 20);
+        hd_copy(hd_ftok(), v + 12, 20);
         return IF_OK;
     }
     // inferred from TIP-20 transfer / transferWithMemo calls to one token
     if hd_ncalls > 0 && hd_cto[0] != 0 {
-        let to = hd_cto[0];
+        let to = hd_cto_at(0);
         let can = 1;
         if aa && self_pay == 0 {
             can = 0;
         }
         let j = 0;
-        while can == 1 && j < hd_ncalls fuel 1024 {
+        while can == 1 && j < hd_ncalls && j < 1024 fuel 1024 {
             let s = hd_sel(j);
             if hd_cto[j] == 0 || hd_eq(hd_cto[j], to, 20) == 0 {
                 can = 0;
@@ -709,14 +762,17 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
                 return IF_INVALID;
             }
             if vt == 1 {
-                hd_copy(hd_fee_token, to, 20);
+                hd_copy(hd_ftok(), to, 20);
                 return IF_OK;
             }
         }
     }
     // Stablecoin DEX swaps: tokenIn (one call for AA)
-    if hd_ncalls > 0 && (aa == 0 || hd_ncalls == 1) {
-        let dx = hd_fee_dex_in(hd_cto[0], hd_cdata[0], hd_clen[0]);
+    if hd_ncalls > 0 && (aa == 0 || hd_ncalls == 1) && hd_cto[0] != 0 {
+        let xl = hd_clen[0];
+        let xt = hd_cto_at(0);
+        let xd = hd_cdata_at(0, xl);
+        let dx = hd_fee_dex_in(xt, xd, xl);
         if dx == 2 {
             return IF_INVALID;
         }
@@ -725,7 +781,7 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
         }
     }
     if gas_tempo < Fork.T13 || w_is_zero(maxw) {
-        hd_copy(hd_fee_token, hd_a_path, 20);
+        hd_copy(hd_ftok(), hd_apath(), 20);
         return IF_OK;
     }
     // T13 fallback list: pathUSD, then OUSD, the first covering max_fee.
@@ -733,13 +789,13 @@ fn hd_resolve_token(tx: u64, sender20: u64, maxw: u64) -> u64 {
     // (exec/tempo.tl px_dcheck), so a TL_PARX record stays good on any
     // balance that still covers it; one that did not is compared exactly.
     let bw = hd_tw(15);
-    hd_map(k, hd_fee_payer, 20, HD_T20_BALANCES);
-    if hd_fee_cover(hd_a_path, k, v, bw, maxw) == 1 {
-        hd_copy(hd_fee_token, hd_a_path, 20);
+    hd_map(k, hd_fpay(), 20, HD_T20_BALANCES);
+    if hd_fee_cover(hd_apath(), k, v, bw, maxw) == 1 {
+        hd_copy(hd_ftok(), hd_apath(), 20);
         return IF_OK;
     }
-    if hd_fee_cover(hd_a_ousd, k, v, bw, maxw) == 1 {
-        hd_copy(hd_fee_token, hd_a_ousd, 20);
+    if hd_fee_cover(hd_aousd(), k, v, bw, maxw) == 1 {
+        hd_copy(hd_ftok(), hd_aousd(), 20);
         return IF_OK;
     }
     return IF_INVALID;
@@ -768,7 +824,7 @@ const HD_T20_PAUSED = 12;
 
 // Storage read outside the journal's warm set (StorageActions::disabled /
 // read-only storage ctx): the value as this block sees it, nothing warmed.
-@effect(rawstate) fn hd_peek(a20: u64, k32: u64, out32: u64) -> u64 {
+@effect(rawstate) @span(a20, 20, k32, 32, out32, 32) fn hd_peek(a20: u64, k32: u64, out32: u64) -> u64 {
     let e = hd_ent(a20, k32);
     w_to_be(out32, 0, sx_ent(e) + 40);
     return 0;
@@ -791,31 +847,31 @@ var hd_fc_ty: TxType;    // tx type of the current hd_fee_check (FC lines)
 // Returns IF_OK or IF_INVALID (the block is invalid).
 fn hd_fee_check(maxw: AmountW) -> u64 {
     hd_fc_last = 0;
-    if hd_is_tip20(hd_fee_token) == 0 {
+    if hd_is_tip20(hd_ftok()) == 0 {
         hd_fc_last = 1;
         return IF_INVALID;
     }
-    if w_is_zero(maxw) == 0 && hd_usd(hd_fee_token, 1) != 1 {
+    if w_is_zero(maxw) == 0 && hd_usd(hd_ftok(), 1) != 1 {
         hd_fc_last = 2;
         return IF_INVALID;
     }
     let k = hd_tw(17);
-    hd_map(k, hd_fee_payer, 20, HD_T20_BALANCES);
+    hd_map(k, hd_fpay(), 20, HD_T20_BALANCES);
     let v = hd_tw(18);
     let pf = px_fee;
     px_fee = 2;
-    hd_fsload(hd_fee_token, k, v);
+    hd_fsload(hd_ftok(), k, v);
     px_fee = pf;
     let bw = hd_tw(19);
     w_from_be(bw, v, 0, 32);
-    px_dcheck(hd_fee_token, k, bw, maxw);
+    px_dcheck(hd_ftok(), k, bw, maxw);
     if HD_FCDEBUG == 1 {
         // "FC <block> <payer> <token> <balance> <slot> <type> <sponsored> <max_fee>" (tests/node/fee)
-        put(70); put(67); put(32); put_num(load64(hd_env + BE_NUMBER)); put(32);
-        hd_phex(hd_fee_payer, 20); put(32); hd_phex(hd_fee_token, 20); put(32);
+        put(70); put(67); put(32); put_num(load64(hd_envp() + BE_NUMBER)); put(32);
+        hd_phex(hd_fpay(), 20); put(32); hd_phex(hd_ftok(), 20); put(32);
         hd_phex(v, 32); put(32);
         hd_phex(k, 32); put(32); put_num(hd_fc_ty); put(32);
-        put(48 + (hd_eq(hd_fee_payer, hd_sender, 20) == 0)); put(32);
+        put(48 + (hd_eq(hd_fpay(), hd_snd(), 20) == 0)); put(32);
         w_to_be(hd_tw(18), 0, maxw);
         hd_phex(hd_tw(18), 32); put(10);
     }
@@ -828,7 +884,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 
 // 1 when the fee token is paused (TIP20 transfer_fee_pre_tx check_not_paused,
 // tip20/mod.rs:1472: FeeTokenPaused), read without warming.
-@effect(rawstate) fn hd_paused_peek(a20: u64) -> u64 {
+@effect(rawstate) @span(a20, 20) fn hd_paused_peek(a20: u64) -> u64 {
     let k = hd_tw(17);
     hd_zero(k, 32);
     store8(k + 31, HD_T20_PAUSED);
@@ -850,15 +906,15 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 
 // Validator token of the block beneficiary (env coinbase): stored
 // preference, else pathUSD.
-@effect(rawstate) fn hd_validator_token(env: u64) -> u64 {
+@effect(rawstate) @span(env, BE_SIZE) fn hd_validator_token(env: u64) -> u64 {
     let k = hd_tw(13);
     hd_map(k, env + BE_COINBASE, 20, HD_FM_VALIDATOR);
     let v = hd_tw(14);
-    hd_sload(hd_a_fm, k, v);
+    hd_sload(hd_afm(), k, v);
     if hd_iszero(v, 32) {
-        hd_copy(hd_val_tok, hd_a_path, 20);
+        hd_copy(hd_vtok(), hd_apath(), 20);
     } else {
-        hd_copy(hd_val_tok, v + 12, 20);
+        hd_copy(hd_vtok(), v + 12, 20);
     }
     return 0;
 }
@@ -871,46 +927,46 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 // (reserve_fee_liquidity), which burn and rebalanceSwap check.
 @grant(rawstate) fn hd_fee_pre(coll: AmountW) -> u64 {
     hd_fp_init();
-    hd_zero(hd_fp_hop, 20);
+    hd_zero(hd_fhop(), 20);
     np_noncred_clear();              // resolve_fee_context: non_creditable_slots.clear()
     if w_is_zero(coll) {
         return 0;
     }
-    let fw = np_fee_warm(hd_fee_token, hd_fee_payer, hd_env + BE_COINBASE);
+    let fw = hdl_np_fee_warm(hd_ftok(), hd_fpay(), hd_envp() + BE_COINBASE);
     if fw == 1 {
         return 1;                    // PolicyForbids
     }
     if fw == 2 {
-        hd_nunsup = hd_nunsup + 1;
+        hd_nunsup = wadd(hd_nunsup, 1);
     }
     // validate_fee_token (config.rs:359 -> ensure_tip20_usd): the fee
     // token's currency slot is read through the journal, warm afterwards
-    if hd_is_tip20(hd_fee_token) {
+    if hd_is_tip20(hd_ftok()) {
         let ck = hd_tw(13);
         hd_zero(ck, 32);
         store8(ck + 31, HD_T20_CURRENCY);
-        hd_sload(hd_fee_token, ck, hd_tw(14));
+        hd_sload(hd_ftok(), ck, hd_tw(14));
     }
-    if hd_is_tip20(hd_fee_token) && hd_paused_peek(hd_fee_token) {
+    if hd_is_tip20(hd_ftok()) && hd_paused_peek(hd_ftok()) {
         return 1;                    // FeeTokenPaused
     }
-    if hd_kc_on == 1 && hd_eq(hd_fee_payer, hd_sender, 20) {
-        if hd_kc_spend(hd_sender, hd_fee_token, coll) != 0 {
+    if hd_kc_on == 1 && hd_eq(hd_fpay(), hd_snd(), 20) {
+        if hd_kc_spend(hd_snd(), hd_ftok(), coll) != 0 {
             return 1;
         }
     }
-    hd_rw_fee(hd_fee_token, hd_fee_payer, coll, 0);
-    if hd_bal_add(hd_fee_token, hd_fee_payer, coll, 0) != 0 {
+    hd_rw_fee(hd_ftok(), hd_fpay(), coll, 0);
+    if hd_bal_add(hd_ftok(), hd_fpay(), coll, 0) != 0 {
         return 1;
     }
     px_fee = 1;
     px_fee_amt(coll);
-    hd_bal_add(hd_fee_token, hd_a_fm, coll, 1);
+    hd_bal_add(hd_ftok(), hd_afm(), coll, 1);
     px_fee = 0;
     // plan_fee_route + reserve_fee_liquidity (amm.rs:587, mod.rs:190): the
     // route is fixed here from max_amount = coll; no route is invalid.
-    hd_validator_token(hd_env);
-    if hd_fee_route(hd_fee_token, hd_val_tok, coll) == 0 {
+    hd_validator_token(hd_envp());
+    if hd_fee_route(hd_ftok(), hd_vtok(), coll) == 0 {
         return 1;
     }
     if hd_fee_reserve() != 0 {
@@ -927,19 +983,22 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 // access key that enforces limits, that key.
 fn hd_noncred_set() -> u64 {
     np_noncred_init();
-    hd_map(np_nc_s1, hd_fee_payer, 20, T20_BAL);
+    if np_nc_s1 == 0 || np_nc_s2 == 0 { exit(99); }   // np_noncred_init allocates both
+    let s1 = np_nc_s1;
+    let s2 = np_nc_s2;
+    hd_map(s1, hd_fpay(), 20, T20_BAL);
     let hk = 0;
-    if hd_kc_on == 1 && hd_eq(hd_fee_payer, hd_sender, 20) {
-        hk = hd_kc_row(hd_sender, hd_fee_token, np_nc_s2);
+    if hd_kc_on == 1 && hd_eq(hd_fpay(), hd_snd(), 20) {
+        hk = hd_kc_row(hd_snd(), hd_ftok(), s2);
     }
-    return np_noncred_set(hd_fee_token, hd_a_kc, np_nc_s1, hk, np_nc_s2);
+    return np_noncred_set(hd_ftok(), hd_akc(), s1, hk, s2);
 }
 
 // collect_fee_post_tx (mod.rs:234 -> transfer_fee_post_tx): refund
 // coll - actual to the payer, credit collected_fees[beneficiary][validator
 // token] with actual (same-token route; cross-token AMM swaps at 9970/10000
 // counted in hd_nunsup), and arm the Transfer(payer, fee manager, actual) log.
-@grant(rawstate) fn hd_fee_post(actual_in: AmountW, coll: AmountW, env: u64) -> u64 {
+@grant(rawstate) @span(env, BE_SIZE) fn hd_fee_post(actual_in: AmountW, coll: AmountW, env: u64) -> u64 {
     hd_fp_init();
     // private copy: callers' scratch words (hd_xw) are reused by the
     // keychain refund below
@@ -956,15 +1015,15 @@ fn hd_noncred_set() -> u64 {
     let refund: AmountW = hd_fpw(1);
     w_sub(refund, coll, actual);
     if w_is_zero(refund) == 0 {
-        if hd_kc_on == 1 && hd_eq(hd_fee_payer, hd_sender, 20) {
-            hd_kc_refund(hd_sender, hd_fee_token, refund);
+        if hd_kc_on == 1 && hd_eq(hd_fpay(), hd_snd(), 20) {
+            hd_kc_refund(hd_snd(), hd_ftok(), refund);
         }
-        hd_rw_fee(hd_fee_token, hd_fee_payer, refund, 1);
+        hd_rw_fee(hd_ftok(), hd_fpay(), refund, 1);
         px_fee = 1;
         px_fee_amt(refund);
-        hd_bal_add(hd_fee_token, hd_a_fm, refund, 0);
+        hd_bal_add(hd_ftok(), hd_afm(), refund, 0);
         px_fee = 0;
-        hd_bal_add(hd_fee_token, hd_fee_payer, refund, 1);
+        hd_bal_add(hd_ftok(), hd_fpay(), refund, 1);
     }
     if w_is_zero(actual) {
         return 0;
@@ -973,21 +1032,21 @@ fn hd_noncred_set() -> u64 {
     // mod.rs:234: same token, else the AMM swap at M = 9970/10000 (direct,
     // or two hops through the route's intermediate fixed in hd_fee_pre)
     let amount: AmountW = hd_fpw(2);
-    if hd_eq(hd_fee_token, hd_val_tok, 20) {
+    if hd_eq(hd_ftok(), hd_vtok(), 20) {
         w_copy(amount, actual);
-    } else if hd_iszero(hd_fp_hop, 20) {
-        if hd_fee_swap(hd_fee_token, hd_val_tok, actual, amount) != 0 {
-            hd_nunsup = hd_nunsup + 1;
+    } else if hd_iszero(hd_fhop(), 20) {
+        if hd_fee_swap(hd_ftok(), hd_vtok(), actual, amount) != 0 {
+            hd_nunsup = wadd(hd_nunsup, 1);
             return 0;
         }
     } else {
         let mid: AmountW = hd_fpw(3);
-        if hd_fee_swap(hd_fee_token, hd_fp_hop, actual, mid) != 0 {
-            hd_nunsup = hd_nunsup + 1;
+        if hd_fee_swap(hd_ftok(), hd_fhop(), actual, mid) != 0 {
+            hd_nunsup = wadd(hd_nunsup, 1);
             return 0;
         }
-        if hd_fee_swap(hd_fp_hop, hd_val_tok, mid, amount) != 0 {
-            hd_nunsup = hd_nunsup + 1;
+        if hd_fee_swap(hd_fhop(), hd_vtok(), mid, amount) != 0 {
+            hd_nunsup = wadd(hd_nunsup, 1);
             return 0;
         }
     }
@@ -997,16 +1056,16 @@ fn hd_noncred_set() -> u64 {
     let base = hd_tw(17);
     hd_map(base, env + BE_COINBASE, 20, HD_FM_COLLECTED);
     let k = hd_tw(18);
-    hd_map2(k, hd_val_tok, 20, base);
+    hd_map2(k, hd_vtok(), 20, base);
     let v = hd_tw(19);
     px_fee = 1;
     px_fee_amt(amount);
-    hd_sload(hd_a_fm, k, v);
+    hd_sload(hd_afm(), k, v);
     let w = hd_fpw(4);
     w_from_be(w, v, 0, 32);
     w_add(w, w, amount);
     w_to_be(v, 0, w);
-    hd_sstore(hd_a_fm, k, v);
+    hd_sstore(hd_afm(), k, v);
     px_fee = 0;
     return 0;
 }
@@ -1026,24 +1085,25 @@ var hd_fp_b: u64;     // 64 bytes scratch
     if hd_fp != 0 {
         return 0;
     }
-    hd_fp = nd_alloc(32 * 20);
+    hd_fp = nd_alloc(HD_FP_BYTES);
     hd_fp_hop = nd_alloc(32);
     hd_fp_b = nd_alloc(64);
-    hd_zero(hd_fp_hop, 32);
+    hd_zero(hd_fhop(), 32);
     return 0;
 }
 
-@trusted("scratch word k of hd_fp, arena_alloc(32 * 20) at init") @span(return, 32) @pre(k < 20) fn hd_fpw(k: u64) -> u64 {
+@span(return, 32) @pre(k < 20) fn hd_fpw(k: u64) -> u64 {
+    if hd_fp == 0 { exit(99); }
     return hd_fp + 32 * k;
 }
 
-@trusted("hd_fp_hop is 0 or the nd_alloc(32) hd_fp_init made (its only assignment); halts on 0") @span(return, 32) fn hd_fhop() -> Addr20 {
-    if hd_fp_hop == 0 { rt_fatal(99); return 0; }
+@span(return, 32) fn hd_fhop() -> Addr20 {
+    if hd_fp_hop == 0 { exit(99); }
     return hd_fp_hop;
 }
 
-@trusted("hd_fp_b is 0 or the nd_alloc(64) hd_fp_init made (its only assignment); halts on 0") @span(return, 64) fn hd_fpb() -> u64 {
-    if hd_fp_b == 0 { rt_fatal(99); return 0; }
+@span(return, 64) fn hd_fpb() -> u64 {
+    if hd_fp_b == 0 { exit(99); }
     return hd_fp_b;
 }
 
@@ -1057,8 +1117,8 @@ var hd_fp_b: u64;     // 64 bytes scratch
 }
 
 // Storage slot of pools[pool_id(user20, val20)] into out32.
-fn hd_pool_slot(out32: u64, user20: u64, val20: u64) -> u64 {
-    let b = hd_fp_b;
+@span(out32, 32, user20, 20, val20, 20) fn hd_pool_slot(out32: u64, user20: u64, val20: u64) -> u64 {
+    let b = hd_fpb();
     hd_zero(b, 64);
     hd_copy(b + 12, user20, 20);
     hd_copy(b + 44, val20, 20);
@@ -1076,25 +1136,25 @@ fn hd_pool_slot(out32: u64, user20: u64, val20: u64) -> u64 {
     let v = hd_fpw(6);
     let pf = px_fee;
     px_fee = 2;
-    hd_sload(hd_a_fm, k, v);
+    hd_sload(hd_afm(), k, v);
     px_fee = pf;
     let r = hd_fpw(7);
     w_from_be(r, v, 0, 16);
     let u = hd_fpw(16);
     w_from_be(u, v, 16, 16);
-    px_pval(hd_a_fm, k, r, u);
+    px_pval(hd_afm(), k, r, u);
     if hd_iszero(v, 16) {
-        px_pfail(hd_a_fm, k);
+        px_pfail(hd_afm(), k);
         return 0;
     }
-    px_pcheck(hd_a_fm, k, r, amount);
+    px_pcheck(hd_afm(), k, r, amount);
     return w_lt(r, amount) == 0;
 }
 
 // plan_fee_route: 1 with hd_fp_hop set (zero = same token or direct pool),
 // 0 when no pool route covers compute_amount_out(max).
 @grant(rawstate) fn hd_fee_route(user20: Addr20, val20: Addr20, max: AmountW) -> u64 {
-    hd_zero(hd_fp_hop, 20);
+    hd_zero(hd_fhop(), 20);
     if hd_eq(user20, val20, 20) {
         return 1;
     }
@@ -1123,13 +1183,13 @@ fn hd_pool_slot(out32: u64, user20: u64, val20: u64) -> u64 {
     if hd_pool_enough(mid, val20, out2) == 0 {
         return 0;
     }
-    hd_copy(hd_fp_hop, mid, 20);
+    hd_copy(hd_fhop(), mid, 20);
     return 1;
 }
 
 @grant(rawstate) @total fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
     let aw = hd_fpw(15);
-    w_from_be(aw, hd_a_fm, 0, 20);
+    w_from_be(aw, hd_afm(), 0, 20);
     let ai = sx_slot(aw);
     let kw = hd_fpw(9);
     w_from_be(kw, k32, 0, 32);
@@ -1157,32 +1217,32 @@ fn hd_pool_slot(out32: u64, user20: u64, val20: u64) -> u64 {
     let v = hd_fpw(13);
     let pf = px_fee;
     px_fee = 2;
-    hd_sload(hd_a_fm, k, v);
+    hd_sload(hd_afm(), k, v);
     px_fee = pf;
     let rv = hd_fpw(7);
     w_from_be(rv, v, 0, 16);
     let ru = hd_fpw(14);
     w_from_be(ru, v, 16, 16);
-    px_pval(hd_a_fm, k, rv, ru);
+    px_pval(hd_afm(), k, rv, ru);
     if w_lt(rv, aout) {
-        px_pfail(hd_a_fm, k);
+        px_pfail(hd_afm(), k);
         return 1;
     }
-    px_pcheck(hd_a_fm, k, rv, aout);
+    px_pcheck(hd_afm(), k, rv, aout);
     w_sub(rv, rv, aout);
     w_add(ru, ru, ain);
-    let t = hd_fp_b;
+    let t = hd_fpb();
     w_to_be(t, 0, ru);
     if hd_iszero(t, 16) == 0 {
-        px_pfail(hd_a_fm, k);
+        px_pfail(hd_afm(), k);
         return 1;
     }
-    px_pval(hd_a_fm, k, rv, ru);
+    px_pval(hd_afm(), k, rv, ru);
     hd_copy(v + 16, t + 16, 16);
     w_to_be(t, 0, rv);
     hd_copy(v, t + 16, 16);
     px_fee = 2;
-    hd_sstore(hd_a_fm, k, v);
+    hd_sstore(hd_afm(), k, v);
     px_fee = pf;
     return 0;
 }
@@ -1197,62 +1257,44 @@ fn hd_logs_build() -> u64 {
     let k = 0;
     while k < lg_n fuel LG_MAX {
         let pl_ = lg_plen(k);
+        // the items' lengths add up to at most lg_hp <= LG_HEAP (lg_rlp's guards)
+        if pl_ >= LG_HEAP || total >= LG_HEAP { exit(99); }
         total = total + lg_hlen(pl_) + pl_;
         k = k + 1;
     }
     if hd_fee_log == 1 {
-        total = total + lg_hlen(HD_FEE_PLEN) + HD_FEE_PLEN;
+        total = total + 2 + HD_FEE_PLEN;        // lg_hlen(HD_FEE_PLEN) == 2
     }
-    let p = hd_out;
-    p = p + lg_hdr(p, 0xc0, total);
+    if hd_out == 0 || hd_topic == 0 || hd_fee_amt == 0 { exit(99); }   // hd_init's allocations halt rather than return 0
+    let off = lg_hdr_at(hd_out, HD_OUTCAP, 0, 0xc0, total);
     k = 0;
     while k < lg_n fuel LG_MAX {
-        let r = lg_heap + load64(lg_tab + 8 * k);
-        let ntop = load64(r + 8);
-        let n = load64(r + 16);
-        p = p + lg_hdr(p, 0xc0, lg_plen(k));
-        store8(p, 0x80 + 20);
-        hd_copy(p + 1, r + 24, 20);
-        p = p + 21;
-        p = p + lg_hdr(p, 0xc0, 33 * ntop);
-        let t = 0;
-        while t < ntop fuel 4 {
-            store8(p, 0x80 + 32);
-            hd_copy(p + 1, r + 44 + 32 * t, 32);
-            p = p + 33;
-            t = t + 1;
-        }
-        let d = r + 44 + 32 * ntop;
-        if n == 1 && load8(d) < 128 {
-            store8(p, load8(d));
-            p = p + 1;
-        } else {
-            p = p + lg_hdr(p, 0x80, n);
-            hd_copy(p, d, n);
-            p = p + n;
-        }
+        let m = lg_item_at(k, hd_out, HD_OUTCAP, off);   // halts past HD_OUTCAP
+        if m >= LG_HEAP || off >= HD_OUTCAP { exit(99); }   // an item is shorter than its LG_HEAP-byte heap; lg_item_at halted past HD_OUTCAP
+        off = off + m;
         k = k + 1;
     }
     if hd_fee_log == 1 {
-        p = p + lg_hdr(p, 0xc0, HD_FEE_PLEN);
-        store8(p, 0x80 + 20);
-        hd_copy(p + 1, hd_fee_token, 20);
-        p = p + 21;
-        p = p + lg_hdr(p, 0xc0, 99);
-        store8(p, 0x80 + 32);
-        hd_copy(p + 1, hd_topic, 32);
-        store8(p + 33, 0x80 + 32);
-        hd_zero(p + 34, 12);
-        hd_copy(p + 46, hd_fee_payer, 20);
-        store8(p + 66, 0x80 + 32);
-        hd_zero(p + 67, 12);
-        hd_copy(p + 79, hd_a_fm, 20);
-        p = p + 99;
-        store8(p, 0x80 + 32);
-        hd_copy(p + 1, hd_fee_amt, 32);
-        p = p + 33;
+        // [0xf8 155, 0x94 token, [0xf8 99, 0xa0 topic, 0xa0 payer word, 0xa0 manager word], 0xa0 amount]
+        if off > HD_OUTCAP - 2 - HD_FEE_PLEN { exit(99); }   // no room: mem_sl would halt too
+        let p = mem_sl(hd_out, HD_OUTCAP, off, 2 + HD_FEE_PLEN);
+        lg_hdr(p, 0xc0, HD_FEE_PLEN);
+        store8(p + 2, 0x80 + 20);
+        hd_copy(p + 3, hd_ftok(), 20);
+        lg_hdr(p + 23, 0xc0, 99);
+        store8(p + 25, 0x80 + 32);
+        hd_copy(p + 26, hd_topic, 32);
+        store8(p + 58, 0x80 + 32);
+        hd_zero(p + 59, 12);
+        hd_copy(p + 71, hd_fpay(), 20);
+        store8(p + 91, 0x80 + 32);
+        hd_zero(p + 92, 12);
+        hd_copy(p + 104, hd_afm(), 20);
+        store8(p + 124, 0x80 + 32);
+        hd_copy(p + 125, hd_fee_amt, 32);
+        off = off + 2 + HD_FEE_PLEN;
     }
-    hd_out_len = p - hd_out;
+    hd_out_len = off;
     if_logs = hd_out;
     if_logs_len = hd_out_len;
     return 0;
@@ -1262,8 +1304,8 @@ fn hd_logs_build() -> u64 {
 
 // Effective gas price (word d) and max fee per gas (word m) of a non-0x76 tx.
 fn hd_prices(tx: u64, env: u64, d: u64, m: u64) -> u64 {
-    let ty = TxType(po[tx]);
-    let s = pv[tx];
+    let ty = TxType(pool_o(tx));
+    let s = pool_v(tx);
     if ty == TxType.Legacy {
         na_span(d, fld(s, 1));
         w_copy(m, d);
@@ -1286,23 +1328,34 @@ fn hd_prices(tx: u64, env: u64, d: u64, m: u64) -> u64 {
 }
 
 fn hd_gas_limit(tx: u64) -> Gas {
-    let ty = TxType(po[tx]);
-    let s = pv[tx];
+    let ty = TxType(pool_o(tx));
+    let s = pool_v(tx);
     if ty == TxType.Legacy {
-        return pv[fld(s, 2)];
+        return pool_v(fld(s, 2));
     }
     if ty == TxType.Eip2930 {
-        return pv[fld(s, 3)];
+        return pool_v(fld(s, 3));
     }
     if ty == TxType.Tempo {
-        return pv[fld(s, 3)];
+        return pool_v(fld(s, 3));
     }
-    return pv[fld(s, 4)];
+    return pool_v(fld(s, 4));
 }
 
 var hd_env: u64;        // block env of the current tx (BE_* record)
+// Seams to callees in @legacy files (not checked yet).
+@trusted("node/pc_sys.tl's np_fee_warm (@legacy, not checked yet)") fn hdl_np_fee_warm(tok20: u64, payer20: u64, cb20: u64) -> u64 { return np_fee_warm(tok20, payer20, cb20); }
+@trusted("node/pc_ca.tl's ca_sig_vgas (@legacy, not checked yet)") fn hdl_ca_sig_vgas(c: u64) -> u64 { return ca_sig_vgas(c); }
+@trusted("node/pc_ca.tl's ca_role_gas (@legacy, not checked yet)") fn hdl_ca_role_gas(c: u64, si: u64, paid: u64) -> u64 { return ca_role_gas(c, si, paid); }
+@trusted("node/pc_ca.tl's register_commitments: ca_commit_ok, ca_sig_load and ca_register (@legacy, not checked yet)") fn hdl_ca_register(c: u64, si: u64) -> u64 {
+    ca_commit_ok(ca_sig_load(c), tp_cc_ptr(si));
+    return ca_register(c, si);
+}
+@trusted("node/pc_lg_nonce.tl's generated check_and_mark_expiring_nonce (@legacy, not checked yet)") fn hdl_tlg_nonce_mark(h: u64, vb: u64) -> u64 { return tlg_nonce_do_check_and_mark_expiring_nonce(h, vb); }
+@trusted("node/pc_lg_nonce.tl's generated increment_nonce (@legacy, not checked yet)") fn hdl_tlg_nonce_incr(a: u64, k: u64) -> u64 { return tlg_nonce_do_increment_nonce(a, k); }
+
 @trusted("hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0") @span(return, BE_SIZE) fn hd_envp() -> u64 {
-    if hd_env == 0 { rt_fatal(95); return 0; }
+    if hd_env == 0 { exit(95); }
     return hd_env;
 }
 // 1: an eth_call / eth_estimateGas simulation (node/rpc_call.tl): reth
@@ -1316,7 +1369,12 @@ var hd_rpc: u64;
 var hd_vonly: u64;
 var hd_rpc_ferr: u64;   // simulation: resolve_fee_context's error, raised at before_execution (0, hd_fc_last's 1 / 2, 4 no fee token covers max_fee)
 var hd_rpc_mw: u64;     // simulation: max_fee (word) of the current tx
-var hd_sender: Addr20;     // sender (20 bytes) of the current tx
+var hd_sender: Addr20;     // sender (20 bytes) of the current tx, copied in by hd_exec_tx
+
+@span(return, 32) fn hd_snd() -> Addr20 {
+    if hd_sender == 0 { exit(99); }
+    return hd_sender;
+}
 var hd_gprice: u64;     // word: effective gas price of the current tx
 
 // 1: print "TXG <block> <gas used> <status>" per transaction.
@@ -1337,7 +1395,7 @@ fn exec_start() -> u64 {
     return IF_OK;
 }
 
-@roots(report) fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
+@roots(report) @span(sender, 20, env, BE_SIZE) fn exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let r = hd_exec_tx(tx, sender, env);
     if tp_cc_bad != 0 {
         // a T14+ account's config commitment (TIP-1113 root-key
@@ -1369,7 +1427,7 @@ fn exec_start() -> u64 {
 // random and a zeroed page costs less than a copy-on-write fault; the
 // transient index is left to fault as used. madvise only: the worker
 // maps nothing (a @run path may not reach mmap).
-var hd_fk_a: [u64; 4];
+var hd_fk_a: [u64; 4];   // 0-2: hd_fk_set, 3: hd_mc
 var hd_fk_l: [u64; 4];
 
 fn hd_fk_set() -> u64 {
@@ -1382,8 +1440,13 @@ fn hd_fk_set() -> u64 {
     let i = 0;
     while i < 3 fuel 3 {
         let a = hd_fk_a[i];
-        let lo = (a + 4095) & 18446744073709547520;
-        let hi = (a + hd_fk_l[i]) & 18446744073709547520;
+        let l = hd_fk_l[i];
+        let lo = 0;
+        let hi = 0;
+        if a != 0 && a < 140737488355328 && l < 140737488355328 {
+            lo = (a + 4095) & 18446744073709547520;
+            hi = (a + l) & 18446744073709547520;
+        }
         if a == 0 || hi <= lo {
             hd_fk_a[i] = 0;
             hd_fk_l[i] = 0;
@@ -1396,6 +1459,14 @@ fn hd_fk_set() -> u64 {
     return 0;
 }
 
+// madvise(2) of entry i of hd_fk_a / hd_fk_l with advice adv, unless empty.
+@trusted("hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh), their only stores; adv is one of its callers' literals 4, 18, 19, 23, which keep the range mapped") @pre(i < 4) fn hd_fk_madv(i: u64, adv: u64) -> u64 {
+    if hd_fk_l[i] != 0 {
+        syscall6(28, hd_fk_a[i], hd_fk_l[i], adv, 0, 0, 0);
+    }
+    return 0;
+}
+
 // TL_NOCOW, in the committer and each TL_PARX worker right after the
 // workers' fork: the digest cache (hd_mc) and the account and slot indexes
 // made present and this process's own in one batch each (madvise
@@ -1403,14 +1474,14 @@ fn hd_fk_set() -> u64 {
 // (or a copy-on-write fault) per page as lookups first touch them at random.
 fn exec_nocow_fresh() -> u64 {
     if hd_mc != 0 {
-        syscall6(28, hd_mc, 2 * HD_MC_N * 128, 23, 0, 0, 0);
+        hd_fk_a[3] = hd_mc;
+        hd_fk_l[3] = HD_MC_BYTES;
+        hd_fk_madv(3, 23);
     }
     hd_fk_set();
     let i = 0;
     while i < 2 fuel 2 {
-        if hd_fk_l[i] != 0 {
-            syscall6(28, hd_fk_a[i], hd_fk_l[i], 23, 0, 0, 0);
-        }
+        hd_fk_madv(i, 23);
         i = i + 1;
     }
     return 0;
@@ -1430,9 +1501,7 @@ fn exec_fork_wipe(on: u64) -> u64 {
     }
     let i = 0;
     while i < 3 fuel 3 {
-        if hd_fk_l[i] != 0 {
-            syscall6(28, hd_fk_a[i], hd_fk_l[i], adv, 0, 0, 0);
-        }
+        hd_fk_madv(i, adv);
         i = i + 1;
     }
     return 0;
@@ -1442,11 +1511,9 @@ fn exec_fork_fresh() -> u64 {
     hd_fk_set();
     let i = 0;
     while i < 3 fuel 3 {
-        if hd_fk_l[i] != 0 {
-            syscall6(28, hd_fk_a[i], hd_fk_l[i], 4, 0, 0, 0);       // MADV_DONTNEED
-            if i < 2 {
-                syscall6(28, hd_fk_a[i], hd_fk_l[i], 23, 0, 0, 0);  // MADV_POPULATE_WRITE
-            }
+        hd_fk_madv(i, 4);            // MADV_DONTNEED
+        if i < 2 {
+            hd_fk_madv(i, 23);       // MADV_POPULATE_WRITE
         }
         i = i + 1;
     }
@@ -1465,14 +1532,13 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     lg_reset();
     hd_fee_log = 0;
     hd_env = env;
-    hd_sender = sender;
+    hd_copy(hd_snd(), sender, 20);
     hd_kc_on = 0;
     hd_ctx_tx = tx;
-    hd_ctx_snd = sender;
     hd_ctx_ok = 0;
     tx_set_tempo(na_tempo(load64(env + BE_HARDFORK)));
     gas_set_fork(FORK_OSAKA, na_tempo(load64(env + BE_HARDFORK)));
-    if TxType(po[tx]) == TxType.Tempo {
+    if TxType(pool_o(tx)) == TxType.Tempo {
         return hd_aa(tx, sender, env);
     }
     let price: PriceW = hd_tw(0);
@@ -1482,7 +1548,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
     let gl = hd_gas_limit(tx);
     let maxw: AmountW = hd_tw(2);
     hd_spend(maxw, gl, maxp);
-    hd_copy(hd_fee_payer, sender, 20);
+    hd_copy(hd_fpay(), sender, 20);
     hd_rpc_ferr = 0;
     if hd_rpc == 1 {
         // a simulation resolves the fee context at before_execution
@@ -1498,7 +1564,7 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
         if hd_resolve_token(tx, sender, maxw) != IF_OK {
             return IF_INVALID;
         }
-        hd_fc_ty = TxType(po[tx]);
+        hd_fc_ty = TxType(pool_o(tx));
         if hd_fee_check(maxw) != IF_OK {
             return IF_INVALID;
         }
@@ -1517,16 +1583,18 @@ fn hd_exec_tx(tx: u64, sender: u64, env: u64) -> u64 {
 // expiring nonce hash for 0x76. Computed when the reserve's open first
 // reads it.
 fn hd_chctx_get() -> u64 {
+    if hd_chctx == 0 { exit(99); }
+    let c = hd_chctx;
     if hd_ctx_ok == 0 {
         hd_ctx_ok = 1;
-        if tx_sighash(hd_ctx_tx, hd_chctx) != 0 || wp + 20 > ENC_CAP {
-            hd_zero(hd_chctx, 32);
-            return hd_chctx;
+        if tx_sighash(hd_ctx_tx, c) != 0 || wp + 20 > ENC_CAP {
+            hd_zero(c, 32);
+            return c;
         }
-        hd_copy(wb + wp, hd_ctx_snd, 20);
-        keccak256(wb, wp + 20, hd_chctx);
+        hd_copy(enc_at(wp, 20), hd_snd(), 20);
+        keccak256(wb, wp + 20, c);
     }
-    return hd_chctx;
+    return c;
 }
 
 // tx.tl hooks: before the frame, after the nonce
@@ -1536,39 +1604,39 @@ fn hd_chctx_get() -> u64 {
 // collected only for a tx of this chain.
 @grant(rawstate) fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
     hd_aa_init();
-    hd_kc_transient(hd_sender);      // resolve_fee_context: set_tx_origin
+    hd_kc_transient(hd_snd());      // resolve_fee_context: set_tx_origin
     // seed_upgrade_authority (T14+): an EIP-7702 authorization list makes
     // upgradeAccount a non-direct call; every other non-0x76 tx is signed
     // by a primitive root key.
     let el = CA_ELIG_ROOT;
-    if TxType(po[hd_ctx_tx]) == TxType.Eip7702 && pl[fld(pv[hd_ctx_tx], 9)] != 0 {
+    if TxType(pool_o(hd_ctx_tx)) == TxType.Eip7702 && pool_l(fld(pool_v(hd_ctx_tx), 9)) != 0 {
         el = CA_ELIG_AUTHLIST;
     }
-    ca_seed(hd_sender, 0, el);
+    ca_seed(hd_snd(), 0, el);
     let coll: AmountW = hd_tw(4);
-    hd_spend(coll, gl, ev_price);
-    if hd_rpc == 1 && TxType(po[hd_ctx_tx]) != TxType.Tempo {
+    hd_spend(coll, gl, ev_pricep());
+    if hd_rpc == 1 && TxType(pool_o(hd_ctx_tx)) != TxType.Tempo {
         // FEE_CHARGE off: resolve_fee_context's reads, in the journal (the
         // slots they read stay warm), and its error; nothing is collected
         if hd_rpc_ferr != 0 {
             return 1;
         }
-        hd_resolve_token(hd_ctx_tx, hd_sender, hd_rpc_mw);
-        if hd_is_tip20(hd_fee_token) {
+        hd_resolve_token(hd_ctx_tx, hd_snd(), hd_rpc_mw);
+        if hd_is_tip20(hd_ftok()) {
             if w_is_zero(hd_rpc_mw) == 0 {
                 let ck = hd_tw(13);
                 hd_zero(ck, 32);
                 store8(ck + 31, HD_T20_CURRENCY);
-                hd_sload(hd_fee_token, ck, hd_tw(14));
+                hd_sload(hd_ftok(), ck, hd_tw(14));
             }
-            hd_balance(hd_fee_token, hd_fee_payer, hd_tw(14));
+            hd_balance(hd_ftok(), hd_fpay(), hd_tw(14));
         }
         w_zero(coll);
     }
     // resolve_fee_context runs inside the transaction's journal and its
     // reads stay warm; non-0x76 txs resolve before sx_tx_begin, so they are
     // read again here (hd_fsload's log)
-    if hd_rpc == 0 && TxType(po[hd_ctx_tx]) != TxType.Tempo {
+    if hd_rpc == 0 && TxType(pool_o(hd_ctx_tx)) != TxType.Tempo {
         hd_fr_replay();
     }
     return hd_fee_pre(coll);
@@ -1580,15 +1648,16 @@ fn tempo_tx_post(sender: u64, used: Gas, gl: Gas) -> u64 {
     }
     let actual: AmountW = hd_tw(3);
     let coll: AmountW = hd_tw(4);
-    hd_spend(actual, used, ev_price);
-    hd_spend(coll, gl, ev_price);
-    return hd_fee_post(actual, coll, hd_env);
+    hd_spend(actual, used, ev_pricep());
+    hd_spend(coll, gl, ev_pricep());
+    return hd_fee_post(actual, coll, hd_envp());
 }
 
 
 // ---- 0x76 TempoTransaction (handler.rs prepare_aa / execute_aa) -----------
 
 const HD_MAXC = 1024;
+const HD_CTW_BYTES = 32 * HD_MAXC;   // hd_ctw
 const HD_EXP_GAS = 13000;        // EXPIRING_NONCE_GAS (handler.rs:85)
 const HD_NEW_ACCT = 250000;      // TIP-1000 NewAccountCost (T1+)
 const HD_KC_GAS = 3000;          // KEYCHAIN_VALIDATION_GAS = COLD_SLOAD + 900
@@ -1613,7 +1682,8 @@ var hd_aa_unsup: u64;    // reason of the last IF_UNAVAILABLE from hd_aa
 var hd_aa_out: u64;      // the output of the batch's last call (frame heap)
 var hd_aa_outn: u64;
 
-@trusted("scratch word k of hd_x, arena_alloc(32 * 24) at init") @span(return, 32) @pre(k <= 23) fn hd_xw(k: u64) -> u64 {
+@span(return, 32) @pre(k <= 23) fn hd_xw(k: u64) -> u64 {
+    if hd_x == 0 { exit(99); }
     return hd_x + 32 * k;
 }
 
@@ -1622,39 +1692,42 @@ var hd_aa_outn: u64;
         return 0;
     }
     hd_aa_inited = 1;
-    hd_x = nd_alloc(32 * 24);
+    hd_x = nd_alloc(HD_W_BYTES);
     hd_a_kc = nd_alloc(32);
-    hd_zero(hd_a_kc, 20);
-    store8(hd_a_kc, 0xaa);
-    store8(hd_a_kc + 1, 0xaa);
-    store8(hd_a_kc + 2, 0xaa);
-    store8(hd_a_kc + 3, 0xaa);
+    let kc = hd_akc();
+    hd_zero(kc, 20);
+    store8(kc, 0xaa);
+    store8(kc + 1, 0xaa);
+    store8(kc + 2, 0xaa);
+    store8(kc + 3, 0xaa);
     hd_kid = nd_alloc(32);
     hd_a_nonce = nd_alloc(32);
-    hd_zero(hd_a_nonce, 20);
-    store8(hd_a_nonce, 0x4e);
-    store8(hd_a_nonce + 1, 0x4f);
-    store8(hd_a_nonce + 2, 0x4e);
-    store8(hd_a_nonce + 3, 0x43);
-    store8(hd_a_nonce + 4, 0x45);
+    if hd_a_nonce == 0 { exit(99); }
+    let an = hd_a_nonce;
+    hd_zero(an, 20);
+    store8(an, 0x4e);
+    store8(an + 1, 0x4f);
+    store8(an + 2, 0x4e);
+    store8(an + 3, 0x43);
+    store8(an + 4, 0x45);
     hd_buf = nd_mmap(HD_BUFN);
-    hd_ctw = nd_alloc(32 * HD_MAXC);
+    hd_ctw = nd_alloc(HD_CTW_BYTES);
     hd_ccr = nd_alloc(HD_MAXC);
     return 0;
 }
 
-@trusted("hd_a_kc is 0 or the 32-byte nd_alloc of hd_aa_init (its only assignment); halts on 0") @span(return, 32) fn hd_akc() -> u64 {
-    if hd_a_kc == 0 { rt_fatal(95); return 0; }
+@span(return, 32) fn hd_akc() -> u64 {
+    if hd_a_kc == 0 { exit(95); }
     return hd_a_kc;
 }
 
-@trusted("hd_kid is 0 or the 32-byte nd_alloc of hd_aa_init (its only assignment); halts on 0") @span(return, 32) fn hd_kidp() -> u64 {
-    if hd_kid == 0 { rt_fatal(95); return 0; }
+@span(return, 32) fn hd_kidp() -> u64 {
+    if hd_kid == 0 { exit(95); }
     return hd_kid;
 }
 
-@trusted("hd_buf is 0 or the HD_BUFN-byte nd_mmap of hd_aa_init (its only assignment); halts on 0") @span(return, HD_BUFN) fn hd_bufp() -> u64 {
-    if hd_buf == 0 { rt_fatal(95); return 0; }
+@span(return, HD_BUFN) fn hd_bufp() -> u64 {
+    if hd_buf == 0 { exit(95); }
     return hd_buf;
 }
 
@@ -1696,7 +1769,7 @@ var hd_aa_outn: u64;
 }
 
 // 2D nonce slot nonces[account][key] (key32: 32 bytes) into out32.
-fn hd_nonce_slot(out32: u64, acct20: u64, key32: u64) -> u64 {
+@span(out32, 32, acct20, 20, key32, 32) fn hd_nonce_slot(out32: u64, acct20: u64, key32: u64) -> u64 {
     let base = hd_tw(6);
     hd_map(base, acct20, 20, HD_NONCE);
     return hd_map2(out32, key32, 32, base);
@@ -1718,6 +1791,11 @@ fn hd_nonce_slot(out32: u64, acct20: u64, key32: u64) -> u64 {
     return v;
 }
 
+@trusted("sg_wa, sg_wa_len are set together (sig_prim: the WebAuthn data, inside the decoded span (a, n) sig_parse read, which stays mapped with the pool; saves restore both); halts unless k == sg_wa_len") @span(return, k) fn hd_wa_at(k: u64) -> u64 {
+    if k != sg_wa_len { exit(99); }
+    return sg_wa;
+}
+
 // TempoSignature verification gas of the parsed approval (signature_gas.rs
 // intrinsic_verification_gas): secp256k1 0, P256 5000, WebAuthn 5000 plus
 // its data's calldata cost.
@@ -1730,8 +1808,12 @@ fn hd_prim_sig_gas() -> u64 {
     }
     let g = 5000;
     let i = 0;
-    while i < sg_wa_len fuel 4096 {
-        if load8(sg_wa + i) == 0 {
+    let wl = sg_wa_len;
+    if wl > MAX_WEBAUTHN { exit(99); }      // sig_prim keeps it below MAX_WEBAUTHN
+    let wa = hd_wa_at(wl);
+    while i < wl fuel MAX_WEBAUTHN {
+        if g > 5000 + 16 * MAX_WEBAUTHN { exit(99); }   // at most 16 per byte
+        if load8(wa + i) == 0 {
             g = g + 4;
         } else {
             g = g + 16;
@@ -1755,15 +1837,18 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
     if hd_au_b == 0 {
         hd_au_b = nd_alloc(192);
     }
+    if hd_au_b == 0 { exit(99); }    // just allocated
+    let b = hd_au_b;
     let t0 = sg_type; let t1 = sg_prim; let t2 = sg_r; let t3 = sg_s;
     let t4 = sg_v; let t5 = sg_par; let t6 = sg_x; let t7 = sg_y;
     let t8 = sg_pre; let t9 = sg_wa; let t10 = sg_wa_len; let t11 = sg_user;
     let t12 = sg_ca; let t13 = sg_off; let t14 = sg_len;
-    let aw = hd_au_b;
-    let cw = hd_au_b + 32;
-    let a20 = hd_au_b + 64;
+    let aw = b;
+    let cw = b + 32;
+    let a20 = b + 64;
     let rf = 0;
-    let n = pl[auths];
+    let n = pool_l(auths);
+    if n > 4096 { exit(99); }        // hd_aa's walk of the same list has this fuel
     let j = 0;
     while j < n fuel 4096 {
         let au = fld(auths, j);
@@ -1772,7 +1857,7 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
         if w_is_zero(cw) == 0 && w_eq(cw, ev_env + 32 * ENV_CHAINID) == 0 {
             ok = 0;
         }
-        let nonce = pv[fld(au, 2)];
+        let nonce = pool_v(fld(au, 2));
         if nonce == 18446744073709551615 {
             ok = 0;
         }
@@ -1796,22 +1881,26 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
         }
         if ok == 1 {
             if sx_live[ai] == 1 || hd_eq(a20, sender, 20) {
-                rf = rf + gp(GP_AUTH_REFUND);
+                let gr = gp(GP_AUTH_REFUND);
+                if rf > 4611686018427387904 || gr > 4611686018427387904 { exit(99); }   // n <= 4096 refunds of a gas constant
+                rf = rf + gr;
             }
             let ad = fld(au, 1);
-            if hd_iszero(po[ad], 20) {
-                sx_set_code(ai, hd_au_b + 96, 0);
+            if hd_iszero(pool_span(ad, 20), 20) {      // K_FIX 20 (S_TAUTH)
+                sx_set_code(ai, b + 96, 0);
             } else {
                 let cb = sx_halloc(23);      // sx_set_code keeps the pointer
                 store8(cb, 0xef);
                 store8(cb + 1, 0x01);
                 store8(cb + 2, 0x00);
-                hd_copy(cb + 3, po[ad], 20);
+                hd_copy(cb + 3, pool_span(ad, 20), 20);
                 sx_set_code(ai, cb, 23);
             }
             sx_make_live(ai);
             sx_touch_j(ai);
-            sx_set_nonce(ai, sx_nonce[ai] + 1);
+            let nn = sx_nonce[ai];
+            if nn == 18446744073709551615 { exit(99); }   // it is nonce, below u64::MAX
+            sx_set_nonce(ai, nn + 1);
         }
         j = j + 1;
     }
@@ -1839,7 +1928,7 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
 sealed AaChainOk = hd_chain_ok;
 
 fn hd_chain_ok(s: u64, env: u64) -> AaChainOk {
-    if hd_rpc == 0 && pv[fld(s, 0)] != load64(env + BE_CHAIN_ID) {
+    if hd_rpc == 0 && pool_v(fld(s, 0)) != load64(hd_envp() + BE_CHAIN_ID) {   // env is hd_env (hd_aa's only caller sets it)
         return 0;
     }
     return 1;
@@ -1864,7 +1953,8 @@ var hd_hx_n: u64;
 var hd_hx_hit: u64;      // recoveries a hint saved (a count)
 var hd_hx_h: u64;        // arena 32
 
-fn hd_hx_rec(tx: u64) -> u64 {
+@trusted("hd_hx is imp_hx, import.tl's arena_alloc(IMP_MAX_TX * HD_HX) (its only assignment, beside hd_hx_n, the block's tx count); 0 outside the block's hd_hx_n slots, else record tx - hd_hx_t0; halts unless hd_hx_n <= IMP_MAX_TX") @span(return, HD_HX) fn hd_hx_rec(tx: u64) -> u64 {
+    if hd_hx_n > 65536 { exit(99); }   // IMP_MAX_TX (import.tl, not in every build)
     if hd_hx_n == 0 || tx < hd_hx_t0 || tx - hd_hx_t0 >= hd_hx_n {
         return 0;
     }
@@ -1874,24 +1964,30 @@ fn hd_hx_rec(tx: u64) -> u64 {
 // Right after recover_sender(t, sender) returned IF_OK: t's record at rec.
 // The key id is kept for a Tempo tx with a keychain signature; with fp != 0
 // the fee payer is recovered too.
-fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
+@span(sender, 20, rec, HD_HX) fn hd_hx_fill(t: u64, sender: u64, rec: u64, fp: u64) -> u64 {
     store8(rec, 1);
     store8(rec + 21, 1);
-    if TxType(po[t]) != TxType.Tempo {
+    if TxType(pool_o(t)) != TxType.Tempo {
         return 0;
     }
     mem_copy(rec + 1, sh_buf + 64, 20);
-    let s = pv[t];
+    let s = pool_v(t);
     let f = fld(s, T_SIG);
-    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO) == 0 && sg_user != 0 {
+    let fl = pool_l(f);
+    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO) == 0 && sg_user != 0 {
         store8(rec, 0);
     }
-    if fp != 0 && pp[fld(s, T_FEE_PAYER)] != 0 {
+    if fp != 0 && pool_p(fld(s, T_FEE_PAYER)) != 0 {
         if hd_hx_h == 0 {
             hd_hx_h = nd_alloc(32);
         }
-        if tx_fee_payer_hash(t, sender, hd_hx_h) == 0 && secp256k1_recover(hd_hx_h, sh_recid, sh_r, sh_s, rec + 22) == 0 {
-            store8(rec + 21, 0);
+        if hd_hx_h == 0 { exit(99); }     // just allocated
+        let h = hd_hx_h;
+        if tx_fee_payer_hash(t, sender, h) == 0 {
+            if sh_r == 0 || sh_s == 0 { exit(99); }   // it returned 1 without them
+            if secp256k1_recover(h, sh_recid, sh_r, sh_s, rec + 22) == 0 {
+                store8(rec + 21, 0);
+            }
         }
     }
     return 0;
@@ -1939,7 +2035,9 @@ sealed IntrOk = hd_intr_ok;
 
 @grant(rawstate) fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
-    let s = pv[tx];
+    if hd_ccr == 0 || hd_ctw == 0 || hd_kid == 0 || hd_a_nonce == 0 || hd_b == 0 { exit(99); }   // hd_aa_init and hd_init allocated them
+    let ccr = hd_ccr; let ctw = hd_ctw; let kid = hd_kid; let anon = hd_a_nonce; let hb = hd_b;   // assigned once: spans kept across calls
+    let s = pool_v(tx);
     hd_aa_unsup = 0;
     hd_ca_outer = 0;
     hd_ca_kc = 0;
@@ -1950,13 +2048,14 @@ sealed IntrOk = hd_intr_ok;
     // each entry costs the per-authorization gas, its signature's
     // verification gas and, from T1, NewAccountCost when its nonce is 0
     let auths = fld(s, T_AUTHS);
-    let nau = pl[auths];
+    let nau = pool_l(auths);
     let au_gas: Gas = 0;
     let ai0 = 0;
-    while ai0 < nau fuel 4096 {
+    while ai0 < nau && ai0 < 4096 fuel 4096 {
         let au = fld(auths, ai0);
         let af = fld(au, 3);
-        if sig_parse(DEC_DEP, po[af], pl[af], SIGM_TEMPO) != 0 {
+        let afl = pool_l(af);
+        if sig_parse(DEC_DEP, pool_span(af, afl), afl, SIGM_TEMPO) != 0 {
             return hd_inv(74);
         }
         if sg_prim == SG_CONFIG {
@@ -1965,22 +2064,23 @@ sealed IntrOk = hd_intr_ok;
         if hd_kc_version_bad() {
             return hd_inv(23);
         }
-        au_gas = au_gas + gp(GP_AUTH_EMPTY) + hd_prim_sig_gas();
+        au_gas = tp_add(tp_add(au_gas, gp(GP_AUTH_EMPTY)), hd_prim_sig_gas());
         if sg_user != 0 {
-            au_gas = au_gas + HD_KC_GAS;
+            au_gas = tp_add(au_gas, HD_KC_GAS);
         }
-        if gas_tempo >= Fork.T1 && pv[fld(au, 2)] == 0 {
-            au_gas = au_gas + gp(GP_NEW_ACCOUNT);
+        if gas_tempo >= Fork.T1 && pool_v(fld(au, 2)) == 0 {
+            au_gas = tp_add(au_gas, gp(GP_NEW_ACCOUNT));
         }
         ai0 = ai0 + 1;
     }
+    if ai0 < nau { exit(99); }   // where the loop's fuel (4096) trapped before
     let cok = hd_chain_ok(s, env);
     if cok == 0 {
         return hd_inv(20);
     }
     let ka = fld(s, T_KEYAUTH);
-    let has_ka = pp[ka] != 0;
-    let gl: Gas = pv[fld(s, 3)];
+    let has_ka = pool_p(ka) != 0;
+    let gl: Gas = pool_v(fld(s, 3));
     let prio = hd_xw(0);
     let maxf: PriceW = hd_xw(1);
     let price: PriceW = hd_xw(2);
@@ -2010,9 +2110,9 @@ sealed IntrOk = hd_intr_ok;
     // the calls reach hd_kc_spend, which reuses hd_xw(4)): whether this is
     // the protocol nonce is kept for burn_create_nonce_on_failure.
     let nk_zero = w_is_zero(nkw);
-    let nonce = pv[fld(s, 7)];
-    let vb = pv[fld(s, 8)];
-    let va = pv[fld(s, 9)];
+    let nonce = pool_v(fld(s, 7));
+    let vb = pool_v(fld(s, 8));
+    let va = pool_v(fld(s, 9));
     let now = load64(env + BE_TIMESTAMP);
     if va != 0 && now < va {
         return hd_inv(3);
@@ -2030,10 +2130,11 @@ sealed IntrOk = hd_intr_ok;
     // calls
     hd_calls_of(tx);
     let n = hd_ncalls;
+    if n > HD_MAXC { exit(99); }     // hd_calls_of stores at most HD_MAXC calls
     if n == 0 {
         return hd_inv(6);
     }
-    if pl[fld(s, 4)] > HD_MAXC {
+    if pool_l(fld(s, 4)) > HD_MAXC {
         // Rust has no consensus cap on calls (the pool takes at most 32);
         // past HD_MAXC tl would drop the rest, so it stops instead
         hd_aa_unsup = 31;
@@ -2044,13 +2145,15 @@ sealed IntrOk = hd_intr_ok;
     while k < n fuel HD_MAXC {
         let c = fld(cs, k);
         let vf = fld(c, 1);
-        if pl[vf] != 0 && hd_iszero(po[vf], pl[vf]) == 0 {
+        let vl = pool_l(vf);
+        if vl > 32 { exit(99); }     // K_UINT 32: the decoder keeps the value within 32 bytes
+        if vl != 0 && hd_iszero(pool_span(vf, vl), vl) == 0 {
             return hd_inv(7);       // ValueTransferNotAllowedInAATx
         }
-        w_zero(hd_ctw + 32 * k);
-        store8(hd_ccr + k, 0);
+        w_zero(ctw + 32 * k);
+        store8(ccr + k, 0);
         if hd_cto[k] == 0 {
-            store8(hd_ccr + k, 1);
+            store8(ccr + k, 1);
             if k != 0 {
                 return hd_inv(8);   // validate_calls: CREATE only first
             }
@@ -2061,14 +2164,16 @@ sealed IntrOk = hd_intr_ok;
                 return hd_inv(22);  // validate_create_initcode (EIP-3860)
             }
         } else {
-            w_from_be(hd_ctw + 32 * k, hd_cto[k], 0, 20);
+            w_from_be(ctw + 32 * k, hd_cto[k], 0, 20);
         }
-        tp_cd_set(k, hd_cdata[k], hd_clen[k]);
+        let cl = hd_clen[k];
+        tp_cd_set(k, hd_cdata_at(k, cl), cl);
         k = k + 1;
     }
     // signature gas
     let f = fld(s, T_SIG);
-    if sig_parse(DEC_DEP, po[f], pl[f], SIGM_TEMPO) != 0 {
+    let fl = pool_l(f);
+    if sig_parse(DEC_DEP, pool_span(f, fl), fl, SIGM_TEMPO) != 0 {
         return hd_inv(9);
     }
     let sg = hd_prim_sig_gas();
@@ -2083,9 +2188,9 @@ sealed IntrOk = hd_intr_ok;
             hd_ca_kc = sg_ca;
         } else {
             hd_ca_sig = sg_ca;
-            hd_ca_outer = po[fld(sg_ca, 0)];
+            hd_ca_outer = pool_o(fld(sg_ca, 0));
         }
-        sg = ca_sig_vgas(sg_ca) - 3000;
+        sg = tp_sub(hdl_ca_sig_vgas(sg_ca), 3000);
     }
     let keychain = sg_user != 0;
     if hd_kc_version_bad() {
@@ -2100,17 +2205,18 @@ sealed IntrOk = hd_intr_ok;
         otype = 3;                   // SignatureType::ConfigurableAccount
     }
     if keychain {
-        sg = sg + HD_KC_GAS;
-        hd_nkc = hd_nkc + 1;
+        sg = tp_add(sg, HD_KC_GAS);
+        hd_nkc = wadd(hd_nkc, 1);
         let hk = hd_hx_rec(tx);
         if hk != 0 && load8(hk) == 0 {
-            hd_copy(hd_kid, hk + 1, 20);
-            hd_hx_hit = hd_hx_hit + 1;
+            hd_copy(kid, hk + 1, 20);
+            hd_hx_hit = wadd(hd_hx_hit, 1);
         } else {
-            if recover_sender(tx, hd_b + 448) != 0 {
+            if recover_sender(tx, hb + 448) != 0 {
                 return hd_inv(30);
             }
-            hd_copy(hd_kid, sh_buf + 64, 20);
+            if sh_buf == 0 { exit(99); }   // recover_sender ran sh_init, which allocated it
+            hd_copy(kid, sh_buf + 64, 20);
         }
         hd_kc_on = 1;
     }
@@ -2126,8 +2232,8 @@ sealed IntrOk = hd_intr_ok;
         hd_ka_deleg = 0;
         // validate_key_authorization (handler.rs), the access-key parts
         if keychain {
-            if hd_eq(hd_ka_kid, hd_kid, 20) {
-                if gas_tempo >= Fork.T3 && pv[fld(fld(ka, 0), 1)] != otype {
+            if hd_eq(hd_ka_kid, kid, 20) {
+                if gas_tempo >= Fork.T3 && pool_v(fld(fld(ka, 0), 1)) != otype {
                     return hd_inv(55);   // key_type does not match the keychain signature type
                 }
                 if gas_tempo >= Fork.T6 && hd_ka_root == 0 {
@@ -2142,7 +2248,7 @@ sealed IntrOk = hd_intr_ok;
                 if hd_ka_root {
                     return hd_inv(58);   // root-signed: must use the root tx signature
                 }
-                if hd_eq(hd_ka_signer, hd_kid, 20) == 0 || hd_ka_sigty != otype {
+                if hd_eq(hd_ka_signer, kid, 20) == 0 || hd_ka_sigty != otype {
                     return hd_inv(59);   // admin-signed: signed by the tx key, same type
                 }
                 hd_ka_deleg = 1;         // prepare_keychain checks the key is admin
@@ -2153,11 +2259,12 @@ sealed IntrOk = hd_intr_ok;
     }
     // access list counts
     let al = fld(s, 5);
-    let nal = pl[al];
+    let nal = pool_l(al);
+    if nal > 4096 { exit(99); }      // the loops' fuel (4096) trapped past it before
     let nkeys = 0;
     k = 0;
     while k < nal fuel 4096 {
-        nkeys = nkeys + pl[fld(fld(al, k), 1)];
+        nkeys = tp_add(nkeys, pool_l(fld(fld(al, k), 1)));
         k = k + 1;
     }
     // T14 batch-target access reads the prewarm set (tempo.tl tp_pw_*): the
@@ -2169,21 +2276,24 @@ sealed IntrOk = hd_intr_ok;
     }
     k = 0;
     while k < nal fuel 4096 {
-        tp_pw_add20(po[fld(fld(al, k), 0)]);
+        tp_pw_add20(pool_o(fld(fld(al, k), 0)));
         k = k + 1;
     }
     // intrinsic (pre-T14 order: before the warm set)
-    let intr: Gas = tp_aa_intrinsic(sg, hd_ctw, hd_ccr, n, nal, nkeys, au_gas);
+    if ctw >= TP_PTR_MAX { exit(99); }   // the arena lies below 2^47
+    let intr: Gas = tp_aa_intrinsic(sg, ctw, ccr, n, nal, nkeys, au_gas);
     let tokens = 0;
     k = 0;
     while k < n fuel HD_MAXC {
-        let d = hd_cdata[k];
+        let zl = hd_clen[k];
+        if zl > 16777216 { exit(99); }   // the loop's fuel trapped past it before
+        let zd = hd_cdata_at(k, zl);
         let i = 0;
-        while i < hd_clen[k] fuel 16777216 {
-            if load8(d + i) == 0 {
-                tokens = tokens + 1;
+        while i < zl fuel 16777216 {
+            if load8(mem_sl(zd, zl, i, 1)) == 0 {
+                tokens = wadd(tokens, 1);   // at most 4 * HD_MAXC * 2^24: no wrap
             } else {
-                tokens = tokens + 4;
+                tokens = wadd(tokens, 4);
             }
             i = i + 1;
         }
@@ -2191,7 +2301,7 @@ sealed IntrOk = hd_intr_ok;
     }
     let floor = 0;
     if gp(GP_TX_FLOOR_PER_TOKEN) != 0 {
-        floor = gp(GP_TX) + gp(GP_TX_FLOOR_PER_TOKEN) * tokens;
+        floor = tp_add(gp(GP_TX), tp_mul(gp(GP_TX_FLOOR_PER_TOKEN), tokens));
     }
     let ng: NonceGas = 0;
     if expiring == 1 {
@@ -2211,27 +2321,29 @@ sealed IntrOk = hd_intr_ok;
     // The nonce gas is a NonceGas: hd_intr_ok decides whether the check
     // counts it, and the total with it comes only from hd_intr_total, after
     // the check (#676).
-    intr = intr + ka_gas;
+    intr = tp_add(intr, ka_gas);
+    if intr > 4611686018427387904 { exit(99); }   // fuel-bounded counts (1024 calls of 2^24 bytes, 4096 x 65536 keys) times gas constants: far under 2^62
     let iok = hd_intr_ok(gl, intr, ng, floor);
     if iok == 0 {
         return hd_inv(10);
     }
     intr = hd_intr_total(iok, intr, ng);
     // fee payer
-    hd_copy(hd_fee_payer, sender, 20);
-    if pp[fld(s, T_FEE_PAYER)] != 0 {
+    hd_copy(hd_fpay(), sender, 20);
+    if pool_p(fld(s, T_FEE_PAYER)) != 0 {
         let hf = hd_hx_rec(tx);
         if hf != 0 && load8(hf + 21) == 0 {
-            hd_copy(hd_fee_payer, hf + 22, 20);
-            hd_hx_hit = hd_hx_hit + 1;
+            hd_copy(hd_fpay(), hf + 22, 20);
+            hd_hx_hit = wadd(hd_hx_hit, 1);
         } else {
             let h = hd_xw(5);
             tx_fee_payer_hash(tx, sender, h);
-            if secp256k1_recover(h, sh_recid, sh_r, sh_s, hd_fee_payer) != 0 {
+            if sh_r == 0 || sh_s == 0 { exit(99); }   // tx_fee_payer_hash ran sh_init, which allocated them
+            if secp256k1_recover(h, sh_recid, sh_r, sh_s, hd_fpay()) != 0 {
                 return hd_inv(11);
             }
         }
-        if gas_tempo >= Fork.T2 && hd_eq(hd_fee_payer, sender, 20) {
+        if gas_tempo >= Fork.T2 && hd_eq(hd_fpay(), sender, 20) {
             return hd_inv(12);       // SelfSponsoredFeePayer
         }
     }
@@ -2242,13 +2354,13 @@ sealed IntrOk = hd_intr_ok;
     ev_fork = FORK_OSAKA;
     let sw = hd_xw(12);
     w_from_be(sw, sender, 0, 20);
-    let si = sx_slot(sw);
+    let si = sx_slot(sw); if si >= SX_MAXA { exit(99); }   // sx_slot halts rather than return a slot past SX_MAXA
     ev_origin = si;
     // CREATE with a 2D or expiring nonce key from a caller whose account nonce is
     // zero creates the caller: NewAccountCost on top of intrinsic (handler.rs
     // validate_aa_tx, after the nonce gas), checked against the gas limit again.
-    if w_is_zero(nkw) == 0 && load8(hd_ccr) == 1 && sx_nonce[si] == 0 {
-        intr = intr + gp(GP_NEW_ACCOUNT);
+    if w_is_zero(nkw) == 0 && load8(ccr) == 1 && sx_nonce[si] == 0 {
+        intr = tp_add(intr, gp(GP_NEW_ACCOUNT));
         if gl < intr {
             hd_intr_req = intr;
             return hd_tx_drop(txj, hd_inv(10));
@@ -2257,20 +2369,22 @@ sealed IntrOk = hd_intr_ok;
     w_copy(ev_price, price);
     // warm_aa_accounts + warm_beneficiary
     sx_warm_acct(si);
-    if load8(hd_ccr) == 0 {
-        sx_warm_acct(sx_slot(hd_ctw));
+    if load8(ccr) == 0 {
+        sx_warm_acct(sx_slot(ctw));
     }
     tp_warm_precompiles(FORK_OSAKA);    // the base set: Prague's before T1C, Osaka's (0x100) after
     k = 0;
     while k < nal fuel 4096 {
         let it = fld(al, k);
         let aw = hd_xw(14);
-        w_from_be(aw, po[fld(it, 0)], 0, 20);
+        w_from_be(aw, pool_o(fld(it, 0)), 0, 20);
         let ai = sx_slot(aw);
         sx_warm_acct(ai);
         let ks = fld(it, 1);
+        let nq = pool_l(ks);
+        if nq > 65536 { exit(99); }   // the loop's fuel trapped past it before
         let q = 0;
-        while q < pl[ks] fuel 65536 {
+        while q < nq fuel 65536 {
             let kw = hd_xw(15);
             na_span(kw, fld(ks, q));
             let e = sx_sfind(0, ai, kw, 1);
@@ -2292,14 +2406,14 @@ sealed IntrOk = hd_intr_ok;
         // validate_configurable_roles: a keychain tx's registered sender
         // must carry the marker; the outer configurable role is checked
         // against its account's state and pays for its registration
-        if keychain && tp_reg[si] && (sx_clen[si] != 1 || load8(sx_code[si]) != 0xef) {
+        if keychain && tp_reg[si] && (sx_clen[si] != 1 || load8(tp_sxcode(si, 1)) != 0xef) {
             return hd_tx_drop(txj, hd_inv(72));       // ConfigurableAccountError::InvalidAccount
         }
         let paid = 0;
         if w_is_zero(nkw) && nonce == 0 {
             paid = 1;                // the nonce-zero NewAccountCost
         }
-        if w_is_zero(nkw) == 0 && load8(hd_ccr) == 1 && sx_nonce[si] == 0 {
+        if w_is_zero(nkw) == 0 && load8(ccr) == 1 && sx_nonce[si] == 0 {
             paid = 1;                // the first-call CREATE charge
         }
         hd_rk_init();
@@ -2320,18 +2434,18 @@ sealed IntrOk = hd_intr_ok;
                 if cg == TP_MAX {
                     return hd_tx_drop(txj, hd_inv(73));   // InvalidAccount / ConfigurationCommitmentMismatch
                 }
-                intr = intr + cg;
+                intr = tp_add(intr, cg);
             }
             ri = ri + 1;
         }
         if keychain == 0 && hd_ca_outer == 0 && tp_root_key_retired(si) {
             return hd_tx_drop(txj, hd_inv(70));       // RootKeyRetired (sender)
         }
-        let rg = hd_t14_roles(si, keychain, has_ka, pp[fld(s, T_FEE_PAYER)] != 0);
+        let rg = hd_t14_roles(si, keychain, has_ka, pool_p(fld(s, T_FEE_PAYER)) != 0);
         if rg == TP_MAX {
             return hd_tx_drop(txj, hd_inv(70));       // RootKeyRetired
         }
-        intr = intr + rg;
+        intr = tp_add(intr, rg);
         if gl < intr {
             hd_intr_req = intr;
             return hd_tx_drop(txj, hd_inv(10));
@@ -2374,13 +2488,13 @@ sealed IntrOk = hd_intr_ok;
             let ck = hd_xw(14);
             hd_zero(ck, 32);
             store8(ck + 31, HD_T20_CURRENCY);
-            hd_sload(hd_fee_token, ck, hd_xw(15));
+            hd_sload(hd_ftok(), ck, hd_xw(15));
         }
-        hd_balance(hd_fee_token, hd_fee_payer, hd_xw(15));
+        hd_balance(hd_ftok(), hd_fpay(), hd_xw(15));
     }
     // apply_nonce: from T14 a registered configurable sender carries the
     // [0xef] marker and may still send owner- or keychain-signed txs
-    let ca_sender = gas_tempo >= Fork.T14 && (hd_ca_outer != 0 || keychain) && tp_reg[si] && sx_clen[si] == 1 && load8(sx_code[si]) == 0xef;
+    let ca_sender = gas_tempo >= Fork.T14 && (hd_ca_outer != 0 || keychain) && tp_reg[si] && sx_clen[si] == 1 && load8(tp_sxcode(si, 1)) == 0xef;
     if sx_clen[si] != 0 && ev_delegate(si) == 0 && ca_sender == 0 && hd_rpc == 0 {
         return hd_tx_drop(txj, hd_inv(14));           // RejectCallerWithCode (EIP-3607)
     }
@@ -2393,7 +2507,7 @@ sealed IntrOk = hd_intr_ok;
         if nonce == 18446744073709551615 {
             return hd_tx_drop(txj, hd_inv(25));       // NonceOverflowInTransaction
         }
-        if load8(hd_ccr) == 0 {
+        if load8(ccr) == 0 {
             sx_set_nonce(si, nonce + 1);
             sx_make_live(si);        // a fresh sender exists from now on
         }
@@ -2404,8 +2518,9 @@ sealed IntrOk = hd_intr_ok;
         let hh = hd_xw(17);
         if gas_tempo >= Fork.T1B {
             tx_sighash(tx, hh);
-            hd_copy(hd_buf, wb, wp);
-            hd_copy(hd_buf + wp, sender, 20);
+            let wn = wp; if wn > 16777216 { exit(99); }   // a signing payload fits hd_buf (HD_BUFN) with the sender
+            hd_copy(hd_bufp(), enc_at(0, wn), wn);
+            hd_copy(mem_sl(hd_bufp(), HD_BUFN, wn, 20), sender, 20);
             keccak256(hd_buf, wp + 20, hh);
         } else {
             // pre-T1B replay hash: the transaction hash (envelope.tx_hash)
@@ -2414,7 +2529,7 @@ sealed IntrOk = hd_intr_ok;
             keccak256(wb, wp, hh);
         }
         tlg_nonce_in_block_timestamp = now;
-        if tlg_nonce_do_check_and_mark_expiring_nonce(hh, vb) != 0 {
+        if hdl_tlg_nonce_mark(hh, vb) != 0 {
             return hd_tx_drop(txj, hd_inv(17));
         }
     } else {
@@ -2423,13 +2538,13 @@ sealed IntrOk = hd_intr_ok;
         w_to_be(kb, 0, nkw);
         hd_nonce_slot(ns, sender, kb);
         let v = hd_xw(20);
-        hd_sload(hd_a_nonce, ns, v);
+        hd_sload(anon, ns, v);
         if hd_be64(v) != nonce || hd_iszero(v, 24) == 0 {
             return hd_tx_drop(txj, hd_inv(18));
         }
         // The checked program's increment_nonce: NonceOverflow at 2^64 - 1
         // (the key is nonzero here, so not InvalidNonceKey).
-        if tlg_nonce_do_increment_nonce(sender, kb) != 0 {
+        if hdl_tlg_nonce_incr(sender, kb) != 0 {
             return hd_tx_drop(txj, hd_inv(25));       // NonceOverflowInTransaction
         }
     }
@@ -2439,14 +2554,14 @@ sealed IntrOk = hd_intr_ok;
         // authorization, 2 root-signed authorization in a root tx, 3 admin
         // delegation (key: the acting admin key)
         let md = 0;
-        let kk = hd_kid;
+        let kk = hd_xw(10); hd_copy(kk, kid, 20);   // a copy: reassigning kk would drop its span
         if has_ka {
             md = 3;
             if same_tx {
                 md = 1;
             } else if keychain == 0 {
                 md = 2;
-                kk = hd_ka_kid;
+                if hd_ka_kid == 0 { exit(99); } hd_copy(kk, hd_ka_kid, 20);   // allocated with the key authorization's buffers
             }
         }
         let d0 = hd_xw(9);
@@ -2454,7 +2569,7 @@ sealed IntrOk = hd_intr_ok;
         let dk = hd_xw(8);
         hd_map2(dk, kk, 20, d0);
         let dv = hd_xw(7);
-        w_to_be(dv, 0, sx_ent(hd_ent(hd_a_kc, dk)) + 40);
+        w_to_be(dv, 0, sx_ent(hd_ent(hd_akc(), dk)) + 40);
         put(75); put(65); put(32); put_num(load64(env + BE_NUMBER)); put(32); put_num(now); put(32);
         put_num(md); put(32); hd_phex(sender, 20); put(32); hd_phex(kk, 20); put(32);
         hd_phex(dk, 32); put(32); hd_phex(dv, 32); put(10);
@@ -2490,13 +2605,13 @@ sealed IntrOk = hd_intr_ok;
             // set_transaction_key, then authorize_transfer of the fee
             hd_kc_on = 1;
             let kaw = hd_xw(13);
-            w_from_be(kaw, hd_a_kc, 0, 20);
+            w_from_be(kaw, hd_akc(), 0, 20);
             let kai = sx_slot(kaw);
-            let kk = hd_xw(12);
+            let tk = hd_xw(12);
             let kv = hd_xw(11);
-            w_set64(kk, HD_KC_TKEY);
-            w_from_be(kv, hd_kid, 0, 20);
-            let ke = sx_sfind(1, kai, kk, 1);
+            w_set64(tk, HD_KC_TKEY);
+            w_from_be(kv, kid, 0, 20);
+            let ke = sx_sfind(1, kai, tk, 1);
             if ke == 0 {
                 rt_fatal(95); return 0;
             }
@@ -2504,8 +2619,8 @@ sealed IntrOk = hd_intr_ok;
                 rt_fatal(95); return 0;
             }
             sx_t_write(ke - 1, kv);
-            if w_is_zero(coll) == 0 && hd_eq(hd_fee_payer, sender, 20) {
-                if hd_kc_spend(sender, hd_fee_token, coll) != 0 {
+            if w_is_zero(coll) == 0 && hd_eq(hd_fpay(), sender, 20) {
+                if hd_kc_spend(sender, hd_ftok(), coll) != 0 {
                     return hd_tx_drop(txj, hd_inv(47));
                 }
             }
@@ -2522,12 +2637,13 @@ sealed IntrOk = hd_intr_ok;
     }
     // register_commitments: an unregistered signing account gets its
     // initial commitment and marker, outside the batch checkpoint
+    let crn = hd_cr_n;
+    if crn > 2 { exit(99); }         // hd_ca_role keeps at most two roles
     let rr = 0;
-    while rr < hd_cr_n fuel 2 {
+    while rr < crn fuel 2 {
         let rs = hd_cr_s[rr];
         if tp_reg[rs] == 0 {
-            ca_commit_ok(ca_sig_load(hd_cr_c[rr]), tp_cc_ptr(rs));
-            ca_register(hd_cr_c[rr], rs);
+            hdl_ca_register(hd_cr_c[rr], rs);
         }
         rr = rr + 1;
     }
@@ -2536,7 +2652,7 @@ sealed IntrOk = hd_intr_ok;
     let remaining = HD_UNBOUNDED;
     let unb = gas_genesis != 0 && intr > gl;
     if !unb {
-        remaining = gl - intr;
+        remaining = tp_sub(gl, intr);
     }
     let st = EV_OK;
     if keychain && gas_tempo >= Fork.T3 {
@@ -2565,23 +2681,24 @@ sealed IntrOk = hd_intr_ok;
     }
     k = 0;
     while k < n && st == EV_OK fuel HD_MAXC {
-        let d = hd_cdata[k];
         let dl = hd_clen[k];
-        if load8(hd_ccr + k) == 1 {
-            if sx_nonce[si] == 18446744073709551615 {
+        let d = hd_cdata_at(k, dl);
+        if load8(ccr + k) == 1 {
+            let sn = sx_nonce[si];
+            if sn == 18446744073709551615 {
                 ev_r_gas = remaining;
             } else {
-                sx_set_nonce(si, sx_nonce[si] + 1);
+                sx_set_nonce(si, sn + 1);
                 sx_make_live(si);
-                let aw = hd_xw(23);
-                ev_create_addr(aw, si, create_nonce);
-                let t = sx_slot(aw);
-                sx_warm_acct(t);
-                st = ev_do_create(EV_REC, si, t, zero, d, dl, remaining, 0);
+                let caw = hd_xw(23);
+                ev_create_addr(caw, si, create_nonce);
+                let nt = sx_slot(caw); if nt >= SX_MAXA { exit(99); }   // as si
+                sx_warm_acct(nt);
+                st = ev_do_create(EV_REC, si, nt, zero, d, dl, remaining, 0);
             }
         } else {
-            let tw = hd_ctw + 32 * k;
-            let t = sx_slot(tw);
+            let tw = mem_sl(ctw, HD_CTW_BYTES, 32 * k, 32);
+            let t = sx_slot(tw); if t >= SX_MAXA { exit(99); }   // as si
             sx_warm_acct(t);
             let codei = t;
             let dg = ev_delegate(t);
@@ -2609,7 +2726,8 @@ sealed IntrOk = hd_intr_ok;
                 } else if sx_clen[codei] == 0 {
                     ev_r_gas = remaining;
                 } else {
-                    st = ev_exec_frame(EV_REC, sx_code[codei], sx_clen[codei], t, si, zero, d, dl, 0, remaining, 0);
+                    let ccl = sx_clen[codei];
+                    st = ev_exec_frame(EV_REC, tp_sxcode(codei, ccl), ccl, t, si, zero, d, dl, 0, remaining, 0);
                 }
             }
             if tr_on == 1 {
@@ -2623,8 +2741,8 @@ sealed IntrOk = hd_intr_ok;
         remaining = ev_r_gas;
         if st != EV_OK {
             jr_revert(snap);
-            if nk_zero && load8(hd_ccr) == 1 {
-                sx_set_nonce(si, sx_nonce[si] + 1);   // burn_create_nonce_on_failure
+            if nk_zero && load8(ccr) == 1 {
+                sx_set_nonce(si, tp_add(sx_nonce[si], 1));   // burn_create_nonce_on_failure
                 sx_make_live(si);
             }
         }
@@ -2641,10 +2759,12 @@ sealed IntrOk = hd_intr_ok;
     // zero, so the floor settles it
     let used: Gas = 0;
     if !unb {
-        used = gl - remaining;
+        used = tp_sub(gl, remaining);
     }
-    let rf = sx_refund + au_rf;
-    let cap = used / gp(GP_MAX_REFUND_QUOTIENT);
+    let rf = tp_add(sx_refund, au_rf);
+    let rq = gp(GP_MAX_REFUND_QUOTIENT);
+    if rq == 0 { exit(99); }         // the division trapped on 0 before
+    let cap = used / rq;
     if slt(rf, 0) {
         rf = cap;                    // config.rs:255 net-negative refund -> full cap
     }
@@ -2652,7 +2772,7 @@ sealed IntrOk = hd_intr_ok;
         rf = cap;
     }
     tz_refund = rf;
-    used = used - rf;
+    used = tp_sub(used, rf);
     if used < floor {
         used = floor;
     }
@@ -2687,14 +2807,14 @@ var hd_intr_req: u64;    // hd_inv(10): the intrinsic gas it needed (node/rpc_po
 // retired (tx invalid). Configurable signers and delegates are not checked:
 // their accounts (hd_ca_role) only count as charged.
 var hd_rk_w: u64;        // 8 words: the role accounts so far
-var hd_rk_n: u64;
+@range(8) var hd_rk_n: u64;
 var hd_cr_c: [u64; 2];   // the configurable roles (S_CA_SIG slots) for register_commitments
 var hd_cr_s: [u64; 2];   //   and their account slots
-var hd_cr_n: u64;
+@range(2) var hd_cr_n: u64;
 
 @total @once fn hd_rk_init() -> u64 {
     if hd_rk_w == 0 {
-        hd_rk_w = nd_alloc(32 * 8);
+        hd_rk_w = nd_alloc(HD_RK_BYTES);
     }
     hd_rk_n = 0;
     hd_cr_n = 0;
@@ -2713,10 +2833,12 @@ fn hd_rk_seen(w: u64) -> u64 {
 }
 
 fn hd_rk_role(a20: u64, si: u64) -> u64 {
-    let w = hd_rk_w + 32 * hd_rk_n;
+    let n = hd_rk_n;
+    if hd_rk_w == 0 || n >= 8 { exit(99); }   // hd_rk_init ran; at most 2 + 3 roles a tx
+    let w = hd_rk_w + 32 * n;
     w_from_be(w, a20, 0, 20);
     let g = tp_root_key_gas(sx_slot(w), si, hd_rk_seen(w));
-    hd_rk_n = hd_rk_n + 1;
+    hd_rk_n = n + 1;
     return g;
 }
 
@@ -2727,8 +2849,11 @@ fn hd_rk_role(a20: u64, si: u64) -> u64 {
 // access when it is not the caller; an account already charged pays only
 // its derivation again. TP_MAX: invalid.
 fn hd_ca_role(c: u64, si: u64, paid: u64) -> u64 {
-    let w = hd_rk_w + 32 * hd_rk_n;
-    w_from_be(w, po[fld(c, 0)], 0, 20);
+    let n = hd_rk_n;
+    let m = hd_cr_n;
+    if hd_rk_w == 0 || n >= 8 || m >= 2 { exit(99); }   // hd_rk_init ran; hd_aa calls this at most twice a tx
+    let w = hd_rk_w + 32 * n;
+    w_from_be(w, pool_o(fld(c, 0)), 0, 20);
     let ri = sx_slot(w);
     let seen = hd_rk_seen(w);
     let cold = sx_warm_acct(ri);
@@ -2736,25 +2861,27 @@ fn hd_ca_role(c: u64, si: u64, paid: u64) -> u64 {
     if ri == si {
         p = paid;
     }
-    let g = ca_role_gas(c, ri, p);
+    let g = hdl_ca_role_gas(c, ri, p);
     if g == TP_MAX {
         return TP_MAX;
     }
-    hd_rk_n = hd_rk_n + 1;
-    hd_cr_c[hd_cr_n] = c;
-    hd_cr_s[hd_cr_n] = ri;
-    hd_cr_n = hd_cr_n + 1;
+    hd_rk_n = n + 1;
+    hd_cr_c[m] = c;
+    hd_cr_s[m] = ri;
+    hd_cr_n = m + 1;
     if seen {
         if ca_reg == 1 {
-            return ca_kgas(34 + 32 + 2 + 21 * ca_sn);
+            let sn = ca_sn;
+            if sn > POOL { exit(99); }   // an owner list's length: it fits the decode pool
+            return ca_kgas(34 + 32 + 2 + 21 * sn);
         }
         return 0;
     }
     if ri != si {
         if cold {
-            g = g + gp(GP_COLD_ACCOUNT);
+            g = wadd(g, gp(GP_COLD_ACCOUNT));   // gas: far below 2^64
         } else {
-            g = g + gp(GP_WARM);
+            g = wadd(g, gp(GP_WARM));
         }
     }
     return g;
@@ -2769,31 +2896,33 @@ fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
         if r == TP_MAX {
             return TP_MAX;
         }
-        g = g + r;
+        g = wadd(g, r);   // gas: far below 2^64
     }
     if sponsored {
-        r = hd_rk_role(hd_fee_payer, si);
+        r = hd_rk_role(hd_fpay(), si);
         if r == TP_MAX {
             return TP_MAX;
         }
-        g = g + r;
+        g = wadd(g, r);
     }
     if keychain && hd_ca_kc == 0 {
         r = hd_rk_role(hd_kid, si);
         if r == TP_MAX {
             return TP_MAX;
         }
-        g = g + r;
+        g = wadd(g, r);
     }
     if has_ka {
-        let w = hd_rk_w + 32 * hd_rk_n;
+        let n = hd_rk_n;
+        if hd_rk_w == 0 || n >= 8 { exit(99); }   // hd_rk_init ran; at most 2 + 3 roles a tx
+        let w = hd_rk_w + 32 * n;
         w_from_be(w, hd_ka_kid, 0, 20);
         let i = sx_slot(w);
         if i != si && hd_rk_seen(w) == 0 {
             if sx_warm_acct(i) {
-                g = g + gp(GP_COLD_ACCOUNT);
+                g = wadd(g, gp(GP_COLD_ACCOUNT));
             } else {
-                g = g + gp(GP_WARM);
+                g = wadd(g, gp(GP_WARM));
             }
         }
     }
@@ -2834,7 +2963,7 @@ fn hd_inv(k: u64) -> u64 {
     if HD_DEBUG == 1 && hd_dbg < 40 {
         hd_dbg = wadd(hd_dbg, 1);
         put(73); put(78); put(86); put(32); put_num(k); put(32);
-        hd_phex(hd_fee_payer, 20); put(32); hd_phex(hd_fee_token, 20); put(10);
+        hd_phex(hd_fpay(), 20); put(32); hd_phex(hd_ftok(), 20); put(10);
     }
     return IF_INVALID;
 }
@@ -2913,11 +3042,12 @@ var hd_kc_topic: u64;    // AccessKeySpend topic
 
 var hd_rw: u64;          // 16 scratch words
 
-@once fn hd_rww(k: u64) -> u64 {
+@once @span(return, 32) @pre(k < 16) fn hd_rww(k: u64) -> u64 {
     if hd_rw == 0 {
-        hd_rw = nd_alloc(32 * 16);
+        hd_rw = nd_alloc(HD_RW_BYTES);
     }
-    return hd_rw + 32 * k;
+    if hd_rw == 0 { exit(99); }
+    return mem_sl(hd_rw, HD_RW_BYTES, 32 * k, 32);
 }
 
 // k32 = base32 + i
@@ -2932,7 +3062,7 @@ var hd_rw: u64;          // 16 scratch words
 }
 
 // update_rewards(holder) of token tok: the cached delegate into out20.
-@grant(rawstate) fn hd_rw_update(tok: u64, holder20: u64, out20: u64) -> u64 {
+@grant(rawstate) @span(tok, 20, holder20, 20, out20, 20) fn hd_rw_update(tok: u64, holder20: u64, out20: u64) -> u64 {
     let base = hd_rww(0);
     hd_map(base, holder20, 20, 17);
     let k = hd_rww(1);
@@ -2998,7 +3128,7 @@ var hd_rw: u64;          // 16 scratch words
 }
 
 // opted_in_supply (u128) += amount (add = 1) or -= amount.
-@grant(rawstate) fn hd_rw_opted(tok: Addr20, amount: AmountW, add: u64) -> u64 {
+@grant(rawstate) @span(tok, 20, amount, 32) fn hd_rw_opted(tok: Addr20, amount: AmountW, add: u64) -> u64 {
     let k = hd_rww(0);
     hd_zero(k, 32);
     store8(k + 31, 16);
@@ -3021,11 +3151,11 @@ var hd_rw: u64;          // 16 scratch words
 }
 
 // The fee path's rewards step for holder moving amount (add = 1: refund in).
-fn hd_rw_fee(tok: Addr20, holder20: Addr20, amount: AmountW, add: u64) -> u64 {
+@span(tok, 20, holder20, 20, amount, 32) fn hd_rw_fee(tok: Addr20, holder20: Addr20, amount: AmountW, add: u64) -> u64 {
     if gas_tempo >= Fork.T8 {
         return 0;
     }
-    let d = hd_b + 448;
+    let d = hd_bp() + 448;
     hd_rw_update(tok, holder20, d);
     if hd_iszero(d, 20) == 0 {
         hd_rw_opted(tok, amount, add);
@@ -3059,11 +3189,12 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
     if hd_kab != 0 {
         return 0;
     }
-    hd_kab = nd_alloc(32 * 40);
-    hd_kaw = nd_alloc(32 * 4);
+    hd_kab = nd_alloc(HD_KAB_BYTES);
+    hd_kaw = nd_alloc(HD_KAW_BYTES);
     hd_ka_kid = nd_alloc(32);
     hd_ka_signer = nd_alloc(32);
     hd_ka_topic = nd_alloc(32);
+    if hd_ka_topic == 0 { exit(99); }   // nd_alloc halts rather than return 0
     hd_put64be(hd_ka_topic, 0x7c46af0758d3eca5);
     hd_put64be(hd_ka_topic + 8, 0xe8195833bff1e515);
     hd_put64be(hd_ka_topic + 16, 0x3f6249fc0f2968a8);
@@ -3071,7 +3202,8 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
     return 0;
 }
 
-@trusted("word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 39) fn hd_kb(k: u64) -> u64 {
+@span(return, 32) @pre(k <= 39) fn hd_kb(k: u64) -> u64 {
+    if hd_kab == 0 { exit(99); }
     return hd_kab + 32 * k;
 }
 
@@ -3091,24 +3223,24 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
     let v = hd_kb(39);
     hd_zero(v, 12);
     hd_copy(v + 12, a20, 20);
-    hd_sstore(hd_a_kc, slot32, v);
+    hd_sstore(hd_akc(), slot32, v);
     return 0;
 }
 
 @effect(rawstate) fn hd_ka_store_u64(slot32: u64, x: u64) -> u64 {
     let v = hd_kb(39);
     hd_u64_32(v, x);
-    hd_sstore(hd_a_kc, slot32, v);
+    hd_sstore(hd_akc(), slot32, v);
     return 0;
 }
 
 // 1 when trailing-option field j of struct slot x is present (omitted
-// trailing fields leave the pool slot stale: j >= pl[x]).
+// trailing fields leave the pool slot stale: j >= pool_l(x)).
 fn hd_ka_has(x: u64, j: u64) -> u64 {
-    if j >= pl[x] {
+    if j >= pool_l(x) {
         return 0;
     }
-    return pp[fld(x, j)] != 0;
+    return pool_p(fld(x, j)) != 0;
 }
 
 // The child of trailing-option field j of x, or 0 when absent.
@@ -3116,7 +3248,7 @@ fn hd_ka_optf(x: u64, j: u64) -> u64 {
     if hd_ka_has(x, j) == 0 {
         return 0;
     }
-    return pv[fld(x, j)];
+    return pool_v(fld(x, j));
 }
 
 // Storage-creating scope rows (call_scope_storage_slots) and the T4 surcharge
@@ -3127,10 +3259,11 @@ fn hd_ka_scope_slots(c: u64) -> u64 {
     if c == 0 {
         return 0;
     }
-    let n = pl[c];
+    let n = pool_l(c);
     if n == 0 {
         return 1;
     }
+    if n > 65536 { exit(99); }   // past the loop's fuel it trapped
     let sets = 0;
     let sels = 0;
     let cons = 0;
@@ -3138,22 +3271,24 @@ fn hd_ka_scope_slots(c: u64) -> u64 {
     let j = 0;
     while j < n fuel 65536 {
         let rules = fld(fld(c, j), 1);
-        let nr = pl[rules];
+        let nr = pool_l(rules);
+        if nr > 65536 { exit(99); }   // past the loop's fuel it trapped
         if nr != 0 {
-            sets = sets + 1;
+            sets = wadd(sets, 1);    // the counts below each count distinct pool slots
         }
-        sels = sels + nr;
+        sels = wadd(sels, nr);
         let k = 0;
         while k < nr fuel 65536 {
-            let nrec = pl[fld(fld(rules, k), 1)];
+            let nrec = pool_l(fld(fld(rules, k), 1));
             if nrec != 0 {
-                cons = cons + 1;
-                recips = recips + nrec;
+                cons = wadd(cons, 1);
+                recips = wadd(recips, nrec);
             }
             k = k + 1;
         }
         j = j + 1;
     }
+    if sets > POOL || sels > POOL || cons > POOL || recips > POOL { exit(99); }   // distinct decoded slots
     hd_ka_extra = 5000 + 7000 * n + 7000 * sels + 5000 * recips;
     if gas_tempo >= Fork.T4 {
         return 1 + n * 2 + 1 + sels * 2 + sets + cons + recips * 2;
@@ -3167,14 +3302,15 @@ fn hd_ka_scope_slots(c: u64) -> u64 {
 fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     hd_ka_init();
     let a = fld(ka, 0);
-    let cid = pv[fld(a, 0)];
+    let cid = pool_v(fld(a, 0));
     if cid != chain && (cid != 0 || gas_tempo >= Fork.T1C) {
         return hd_inv(40);
     }
-    if pv[fld(a, 1)] > 3 || (pv[fld(a, 1)] == 3 && gas_tempo < Fork.T14) {
+    if pool_v(fld(a, 1)) > 3 || (pool_v(fld(a, 1)) == 3 && gas_tempo < Fork.T14) {
         return hd_inv(50);           // UnsupportedContext / InvalidSignatureType
     }
-    hd_copy(hd_ka_kid, po[fld(a, 2)], 20);
+    if hd_ka_kid == 0 { exit(99); }   // hd_ka_init allocated it
+    hd_copy(hd_ka_kid, pool_span(fld(a, 2), 20), 20);   // K_FIX 20
     if hd_iszero(hd_ka_kid, 20) {
         return hd_inv(41);           // ZeroPublicKey
     }
@@ -3197,7 +3333,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         if gas_tempo < Fork.T6 {
             return hd_inv(52);       // T6 key authorization fields before T6
         }
-        if hd_eq(po[pv[acct]], sender, 20) == 0 {
+        if hd_eq(pool_o(pool_v(acct)), sender, 20) == 0 {
             return hd_inv(53);       // key authorization account mismatch
         }
     }
@@ -3207,7 +3343,9 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     enc_field(DEC_DEP, a);
     keccak256(wb, wp, h);
     let sf = fld(ka, 1);
-    if sig_parse(DEC_DEP, po[sf], pl[sf], SIGM_ACCOUNT) != 0 {
+    let sl = pool_l(sf);
+    let sp = pool_span(sf, sl);
+    if sig_parse(DEC_DEP, sp, sl, SIGM_ACCOUNT) != 0 {
         return hd_inv(42);
     }
     hd_ka_sigty = sg_prim;
@@ -3220,23 +3358,28 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         }
         hd_ka_ca = sg_ca;
         hd_ka_sigty = 3;
-        sg = ca_sig_vgas(sg_ca);
+        sg = hdl_ca_sig_vgas(sg_ca);
     } else if sg_prim == SG_P256 {
         sg = 8000;
     } else if sg_prim == SG_WEBAUTHN {
         sg = 8000;
+        let wl = sg_wa_len;
+        let wo = sg_wa;
+        if wo < sp || wl > MAX_WEBAUTHN { exit(99); }   // sig_parse: inside its span, its length checked
+        let wa = mem_sl(sp, sl, wo - sp, wl);
         let i = 0;
-        while i < sg_wa_len fuel 4096 {
-            if load8(sg_wa + i) == 0 {
-                sg = sg + 4;
+        while i < wl fuel 4096 {
+            if load8(wa + i) == 0 {
+                sg = wadd(sg, 4);    // at most 8000 + 16 * 2048
             } else {
-                sg = sg + 16;
+                sg = wadd(sg, 16);
             }
             i = i + 1;
         }
     }
     let who = hd_kb(1);
-    let e = approval_recover(DEC_DEP, sg_off, sg_len, h, who);
+    if sg_off != sp || sg_len != sl { exit(99); }   // sig_parse set them; nothing since parses
+    let e = approval_recover(DEC_DEP, sp, sl, h, who);
     if e == 1 {
         hd_aa_unsup = 26;            // crypto hook unavailable
         return IF_UNAVAILABLE;
@@ -3244,6 +3387,7 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     if e != 0 {
         return hd_inv(43);
     }
+    if hd_ka_signer == 0 { exit(99); }   // hd_ka_init allocated it
     hd_copy(hd_ka_signer, who, 20);
     hd_ka_root = hd_eq(who, sender, 20);
     if hd_ka_root == 0 {
@@ -3259,7 +3403,8 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
     let lim = hd_ka_optf(a, 4);
     let nlim = 0;
     if lim != 0 {
-        nlim = pl[lim];
+        nlim = pool_l(lim);
+        if nlim > 65536 { exit(99); }   // past the loop's fuel it trapped
         let j = 0;
         while j < nlim fuel 65536 {
             if hd_ka_has(fld(lim, j), 2) && gas_tempo < Fork.T3 {
@@ -3281,25 +3426,25 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
         let ns = 1 + slots;
         let sc = hd_ka_scope_slots(calls);
         if gas_tempo >= Fork.T3 {
-            ns = ns + sc;
+            ns = wadd(ns, sc);       // gas terms here stay far below 2^64
         }
-        let ss = gp(GP_SSTORE_SET) - gp(GP_WARM);   // SstoreSetWithoutLoadCost
+        let ss = wsub(gp(GP_SSTORE_SET), gp(GP_WARM));   // SstoreSetWithoutLoadCost
         if gas_tempo >= Fork.T7 {
-            ss = ss + 245000;        // STORAGE_CREDIT_VALUE
+            ss = wadd(ss, 245000);   // STORAGE_CREDIT_VALUE
         }
-        let g = sg + sload + ss * ns + 2000;
+        let g = wadd(wadd(sg, sload), wadd(wmul(ss, ns), 2000));
         if wit {
-            g = g + sload + 1500;    // KEY_AUTH_EXTRA_EVENT_BUFFER
+            g = wadd(wadd(g, sload), 1500);   // KEY_AUTH_EXTRA_EVENT_BUFFER
         }
         if adm && gas_tempo >= Fork.T6 {
-            g = g + 1500;
+            g = wadd(g, 1500);
         }
         if gas_tempo >= Fork.T4 {
-            g = g + hd_ka_extra;
+            g = wadd(g, hd_ka_extra);
         }
         hd_ka_gas = g;
     } else {
-        hd_ka_gas = 27000 + sg + 22000 * nlim;
+        hd_ka_gas = wadd(27000 + 22000 * nlim, sg);
         if gas_tempo >= Fork.T1 {
             // T1/T1A (apply_key_authorization metered): authorize_key runs
             // with every gas parameter zero but SstoreSetWithoutLoadCost and
@@ -3307,23 +3452,26 @@ fn hd_ka_check(ka: u64, sender: u64, chain: u64) -> u64 {
             // transaction_key, SLOAD of the key row, the pre-T4 group load,
             // one SSTORE set per new row (the key, each nonzero limit) and
             // KeyAuthorized's LOG base (375).
-            let ss = gp(GP_SSTORE_SET) - gp(GP_WARM);
+            let ss = wsub(gp(GP_SSTORE_SET), gp(GP_WARM));
             let rows = 1;
             let j2 = 0;
             while j2 < nlim fuel 65536 {
                 let af = fld(fld(lim, j2), 1);
+                let al = pool_l(af);
+                if al > 32 { exit(99); }   // K_UINT 32: at most 32 bytes
+                let ap = pool_span(af, al);
                 let k2 = 0;
                 let nz = 0;
-                while k2 < pl[af] fuel 64 {
-                    if load8(po[af] + k2) != 0 {
+                while k2 < al fuel 64 {
+                    if load8(ap + k2) != 0 {
                         nz = 1;
                     }
                     k2 = k2 + 1;
                 }
-                rows = rows + nz;
+                rows = wadd(rows, nz);
                 j2 = j2 + 1;
             }
-            hd_ka_gas = hd_ka_gas + 3 * gp(GP_WARM) + 375 + ss * rows;
+            hd_ka_gas = wadd(wadd(hd_ka_gas, wmul(3, gp(GP_WARM))), wadd(375, wmul(ss, rows)));
         }
     }
     return IF_OK;
@@ -3340,17 +3488,18 @@ const HD_SET_CAP = 1048576;
 var hd_sb: u64;          // 12 scratch words
 var hd_sn: u64;          // length of the last hd_set_len
 
-@once fn hd_sw(k: u64) -> u64 {
+@once @span(return, 32) @pre(k <= 11) fn hd_sw(k: u64) -> u64 {
     if hd_sb == 0 {
-        hd_sb = nd_alloc(32 * 12);
+        hd_sb = nd_alloc(HD_SB_BYTES);
     }
+    if hd_sb == 0 { exit(99); }
     return hd_sb + 32 * k;
 }
 
 // load_checked_len into hd_sn: 0, or 1 + the helper code above.
-@grant(rawstate) fn hd_set_len(len32: u64) -> u64 {
+@grant(rawstate) @span(len32, 32) fn hd_set_len(len32: u64) -> u64 {
     let v = hd_sw(0);
-    hd_sload(hd_a_kc, len32, v);
+    hd_sload(hd_akc(), len32, v);
     if hd_iszero(v, 28) == 0 {
         return 3;
     }
@@ -3361,31 +3510,32 @@ var hd_sn: u64;          // length of the last hd_set_len
     return 0;
 }
 
-@grant(rawstate) fn hd_set_get(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
+@grant(rawstate) @span(len32, 32, out, 32) fn hd_set_get(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
     let d = hd_sw(1);
     keccak256(len32, 32, d);
     let es = hd_sw(2);
     let v = hd_sw(3);
     if klen == 4 {
         hd_ka_add(es, d, i / 8);
-        hd_sload(hd_a_kc, es, v);
-        hd_copy(out, v + 28 - (i % 8) * 4, 4);
+        hd_sload(hd_akc(), es, v);
+        hd_copy(out, mem_sl(v, 32, 28 - (i % 8) * 4, 4), 4);
         return 0;
     }
     hd_ka_add(es, d, i);
-    hd_sload(hd_a_kc, es, v);
-    hd_copy(out, v + 12, 20);
+    hd_sload(hd_akc(), es, v);
+    hd_copy(out, mem_sl(v, 32, 12, 20), 20);
     return 0;
 }
 
 // SetHandler::delete: every position cleared, the length zeroed, the value
 // slots zeroed.
-@grant(rawstate) fn hd_set_del(len32: u64, klen: u64) -> u64 {
+@grant(rawstate) @span(len32, 32) @pre(klen <= 32) fn hd_set_del(len32: u64, klen: u64) -> u64 {
     let r = hd_set_len(len32);
     if r != 0 {
         return r - 1;
     }
     let n = hd_sn;
+    if n > HD_SET_CAP { exit(99); }   // hd_set_len returned 0
     let p1 = hd_sw(4);
     hd_ka_add(p1, len32, 1);
     let e = hd_sw(5);
@@ -3396,10 +3546,10 @@ var hd_sn: u64;          // length of the last hd_set_len
     while i < n fuel HD_SET_CAP {
         hd_set_get(len32, i, klen, e);
         hd_map2(ps, e, klen, p1);
-        hd_sstore(hd_a_kc, ps, z);
+        hd_sstore(hd_akc(), ps, z);
         i = i + 1;
     }
-    hd_sstore(hd_a_kc, len32, z);
+    hd_sstore(hd_akc(), len32, z);
     let slots = n;
     if klen == 4 {
         slots = (n + 7) / 8;
@@ -3410,7 +3560,7 @@ var hd_sn: u64;          // length of the last hd_set_len
     i = 0;
     while i < slots fuel HD_SET_CAP {
         hd_ka_add(es, d, i);
-        hd_sstore(hd_a_kc, es, z);
+        hd_sstore(hd_akc(), es, z);
         i = i + 1;
     }
     return 0;
@@ -3418,7 +3568,7 @@ var hd_sn: u64;          // length of the last hd_set_len
 
 // clear_target_selectors(target) under key_scopes base32: each stored
 // selector's recipients deleted, then the selectors set.
-fn hd_clear_target(base32: u64, t20: u64) -> u64 {
+@span(base32, 32, t20, 20) fn hd_clear_target(base32: u64, t20: u64) -> u64 {
     let t3 = hd_sw(10);
     hd_ka_add(t3, base32, 3);
     let ts = hd_kb(37);
@@ -3428,6 +3578,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
         return r - 1;
     }
     let n = hd_sn;
+    if n > HD_SET_CAP { exit(99); }   // hd_set_len returned 0
     let ts2 = hd_kb(38);
     hd_ka_add(ts2, ts, 2);
     let sel = hd_sw(11);
@@ -3446,13 +3597,13 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
 }
 
 // Set::insert(el): nothing when present, else its position and a push.
-@grant(rawstate) fn hd_set_ins(len32: u64, el: u64, klen: u64) -> u64 {
+@grant(rawstate) @span(len32, 32, el, klen) @pre(klen >= 1 && klen <= 20) fn hd_set_ins(len32: u64, el: u64, klen: u64) -> u64 {
     let p1 = hd_sw(4);
     hd_ka_add(p1, len32, 1);
     let ps = hd_sw(6);
     hd_map2(ps, el, klen, p1);
     let v = hd_sw(5);
-    hd_sload(hd_a_kc, ps, v);
+    hd_sload(hd_akc(), ps, v);
     if hd_iszero(v, 32) == 0 {
         return 0;
     }
@@ -3461,7 +3612,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
         return 2;
     }
     let len = hd_sn;
-    if len == 0xffffffff {
+    if len >= 0xffffffff {           // below 2^32: hd_set_len read 4 bytes
         return 2;                    // checked_position
     }
     if klen <= 16 && len >= 0xffffffff / klen {
@@ -3475,11 +3626,13 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
         let per = 32 / klen;
         hd_ka_add(es, d, len / per);
         let w = hd_sw(3);
-        hd_sload(hd_a_kc, es, w);
-        let off = (len % per) * klen;
-        hd_copy(w + 32 - off - klen, el, klen);
-        hd_sstore(hd_a_kc, es, w);
+        hd_sload(hd_akc(), es, w);
+        let end = (len % per) * klen + klen;
+        if end > 32 { exit(99); }   // len % per < 32 / klen
+        hd_copy(mem_sl(w, 32, 32 - end, klen), el, klen);
+        hd_sstore(hd_akc(), es, w);
     } else {
+        if klen != 20 { exit(99); }   // an address set
         hd_ka_add(es, d, len);
         hd_ka_store_addr(es, el);
     }
@@ -3489,12 +3642,13 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
 
 // Set::write(recipients rl): the old values' positions cleared, the new
 // values and positions, the length, then the stale tail cleared.
-@grant(rawstate) fn hd_set_write(len32: u64, rl: u64) -> u64 {
+@grant(rawstate) @span(len32, 32) fn hd_set_write(len32: u64, rl: u64) -> u64 {
     let r = hd_set_len(len32);
     if r != 0 {
         return r - 1;
     }
     let old = hd_sn;
+    if old > HD_SET_CAP { exit(99); }   // hd_set_len returned 0
     let p1 = hd_sw(4);
     hd_ka_add(p1, len32, 1);
     let e = hd_sw(5);
@@ -3505,16 +3659,17 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
     while i < old fuel HD_SET_CAP {
         hd_set_get(len32, i, 20, e);
         hd_map2(ps, e, 20, p1);
-        hd_sstore(hd_a_kc, ps, z);
+        hd_sstore(hd_akc(), ps, z);
         i = i + 1;
     }
     let d = hd_sw(8);
     keccak256(len32, 32, d);
     let es = hd_sw(9);
-    let n = pl[rl];
+    let n = pool_l(rl);
+    if n > 65536 { exit(99); }   // a decoded list's length
     i = 0;
     while i < n fuel 65536 {
-        let el = po[fld(rl, i)];
+        let el = pool_span(fld(rl, i), 20);
         hd_map2(ps, el, 20, p1);
         hd_ka_store_u64(ps, i + 1);
         hd_ka_add(es, d, i);
@@ -3525,7 +3680,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
     i = n;
     while i < old fuel HD_SET_CAP {
         hd_ka_add(es, d, i);
-        hd_sstore(hd_a_kc, es, z);
+        hd_sstore(hd_akc(), es, z);
         i = i + 1;
     }
     return 0;
@@ -3537,7 +3692,12 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
 @grant(rawstate) fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
     hd_ka_init();
     let a = fld(ka, 0);
+    if hd_ka_kid == 0 || hd_kab == 0 || hd_ka_topic == 0 { exit(99); }   // hd_ka_init allocated them
     let kid = hd_ka_kid;
+    let kb = hd_kab;
+    let topic = hd_ka_topic;
+    let kt = pool_v(fld(a, 1));
+    if kt > 3 { exit(99); }          // K_ENUM 3: the decoder rejects key types past 3
     let s0 = hd_kb(2);
     hd_map(s0, sender, 20, HD_KC_KEYS);
     let ks = hd_kb(3);
@@ -3545,20 +3705,20 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
     let ef = hd_ka_optf(a, 3);
     let expiry = TP_MAX;
     if ef != 0 {
-        expiry = pv[ef];
+        expiry = pool_v(ef);
     }
     if gas_tempo >= Fork.T14 {
         // with_warm_caller_info: a caller with a commitment carries [0xef]
         let cw = hd_kb(35);
         w_from_be(cw, sender, 0, 20);
         let ci = sx_slot(cw);
-        if tp_reg[ci] && (acct_code_len(ci) != 1 || load8(sx_code[ci]) != 0xef) {
+        if tp_reg[ci] && (acct_code_len(ci) != 1 || load8(tp_sxcode(ci, 1)) != 0xef) {
             return 2;                // InvalidKeyId
         }
         let kw = hd_kb(36);
         w_from_be(kw, kid, 0, 20);
         let ki = sx_slot(kw);
-        if pv[fld(a, 1)] == 3 {
+        if kt == 3 {
             // TIP-1111 delegate grant: not the caller, a native account,
             // code matching its registration
             kc_init();
@@ -3573,18 +3733,23 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
         return 2;                    // ExpiryInPast (is_t0(): not under Genesis)
     }
     let old = hd_kb(4);
-    hd_sload(hd_a_kc, ks, old);
+    hd_sload(hd_akc(), ks, old);
     if hd_iszero(old + 23, 8) == 0 || load8(old + 21) != 0 {
         return 2;                    // KeyAlreadyExists / KeyAlreadyRevoked
     }
     let lim = hd_ka_optf(a, 4);
+    let nl = 0;
+    if lim != 0 {
+        nl = pool_l(lim);
+    }
+    if nl > 65536 { exit(99); }   // past the loop's fuel it trapped
     if lim != 0 && gas_tempo >= Fork.T3 {
         // seen_tokens: a token twice is InvalidSpendingLimit
         let j0 = 0;
-        while j0 < pl[lim] fuel 65536 {
+        while j0 < nl fuel 65536 {
             let j1 = j0 + 1;
-            while j1 < pl[lim] fuel 65536 {
-                if hd_eq(po[fld(fld(lim, j0), 0)], po[fld(fld(lim, j1), 0)], 20) {
+            while j1 < nl fuel 65536 {
+                if hd_eq(pool_o(fld(fld(lim, j0), 0)), pool_o(fld(fld(lim, j1), 0)), 20) {
                     return 2;
                 }
                 j1 = j1 + 1;
@@ -3597,23 +3762,23 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
         let w0 = hd_kb(26);
         hd_map(w0, sender, 20, 3);
         let w1 = hd_kb(27);
-        hd_map2(w1, po[wf0], 32, w0);
+        hd_map2(w1, pool_span(wf0, 32), 32, w0);   // K_FIX 32
         let wv = hd_kb(28);
-        hd_sload(hd_a_kc, w1, wv);
+        hd_sload(hd_akc(), w1, wv);
         if hd_iszero(wv, 32) == 0 {
             return 2;                // KeyAuthorizationWitnessAlreadyBurned
         }
     }
     let row = hd_kb(5);
     hd_zero(row, 32);
-    store8(row + 31, pv[fld(a, 1)]);
+    store8(row + 31, kt);
     hd_put64be(row + 23, expiry);
     store8(row + 22, hd_ka_has(a, 4));
     let adm = hd_ka_has(a, 7);
     store8(row + 20, adm);
-    hd_sstore(hd_a_kc, ks, row);
+    hd_sstore(hd_akc(), ks, row);
     // spending_limits[keccak(account || key)][token]
-    let b = hd_kb(6);
+    let b = mem_sl(kb, HD_KAB_BYTES, 32 * 6, 40);   // words 6-7
     hd_copy(b, sender, 20);
     hd_copy(b + 20, kid, 20);
     let lk = hd_kb(7);
@@ -3622,15 +3787,17 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
         let l0 = hd_kb(8);
         hd_map(l0, lk, 32, HD_KC_LIMITS);
         let j = 0;
-        while j < pl[lim] fuel 65536 {
+        while j < nl fuel 65536 {
             let it = fld(lim, j);
             let st = hd_kb(9);
-            hd_map2(st, po[fld(it, 0)], 20, l0);
+            hd_map2(st, pool_span(fld(it, 0), 20), 20, l0);   // K_FIX 20
             let am = hd_kb(10);
             hd_zero(am, 32);
             let af = fld(it, 1);
-            hd_copy(am + 32 - pl[af], po[af], pl[af]);
-            hd_sstore(hd_a_kc, st, am);
+            let al = pool_l(af);
+            if al > 32 { exit(99); }   // K_UINT 32: at most 32 bytes
+            hd_copy(mem_sl(am, 32, 32 - al, al), pool_span(af, al), al);
+            hd_sstore(hd_akc(), st, am);
             if gas_tempo >= Fork.T3 {
                 if hd_iszero(am, 16) == 0 {
                     return 2;        // InvalidSpendingLimit (> u128)
@@ -3638,7 +3805,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
                 let pf = hd_ka_optf(it, 2);
                 let period = 0;
                 if pf != 0 {
-                    period = pv[pf];
+                    period = pool_v(pf);
                 }
                 let pend = 0;
                 if period != 0 {
@@ -3653,7 +3820,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
                 hd_put64be(pk + 8, period);
                 let st1 = hd_kb(12);
                 hd_ka_add(st1, st, 1);
-                hd_sstore(hd_a_kc, st1, pk);
+                hd_sstore(hd_akc(), st1, pk);
             }
             j = j + 1;
         }
@@ -3671,6 +3838,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
             return r - 1;
         }
         let nt = hd_sn;
+        if nt > HD_SET_CAP { exit(99); }   // hd_set_len returned 0
         let t0 = hd_kb(15);
         let j0 = 0;
         while j0 < nt fuel HD_SET_CAP {
@@ -3692,11 +3860,13 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
             hd_ka_store_u64(base, 1);
             let tsb = hd_kb(16);
             hd_ka_add(tsb, base, 3);
+            let nc = pool_l(calls);
+            if nc > 65536 { exit(99); }   // past the loop's fuel it trapped
             let j2 = 0;
-            while j2 < pl[calls] fuel 65536 {
+            while j2 < nc fuel 65536 {
                 // upsert_target_scope
                 let sc = fld(calls, j2);
-                let tgt = po[fld(sc, 0)];
+                let tgt = pool_span(fld(sc, 0), 20);   // K_FIX 20
                 r = hd_set_ins(tl, tgt, 20);
                 if r != 0 {
                     return r;
@@ -3710,10 +3880,12 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
                 let rules = fld(sc, 1);
                 let ssb = hd_kb(19);
                 hd_ka_add(ssb, t, 2);
+                let nr = pool_l(rules);
+                if nr > 65536 { exit(99); }   // past the loop's fuel it trapped
                 let k = 0;
-                while k < pl[rules] fuel 65536 {
+                while k < nr fuel 65536 {
                     let ru = fld(rules, k);
-                    let sel = po[fld(ru, 0)];
+                    let sel = pool_span(fld(ru, 0), 4);   // K_FIX 4
                     r = hd_set_ins(t, sel, 4);
                     if r != 0 {
                         return r;
@@ -3721,7 +3893,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
                     let rl = fld(ru, 1);
                     let sv = hd_kb(20);
                     hd_map2(sv, sel, 4, ssb);
-                    if pl[rl] != 0 {
+                    if pool_l(rl) != 0 {
                         r = hd_set_write(sv, rl);
                     } else if gas_tempo < Fork.T4 {
                         r = hd_set_del(sv, 20);
@@ -3738,35 +3910,34 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
     let wf = hd_ka_optf(a, 6);
     if wf != 0 {
         // KeyAuthorizationWitness(account indexed, witness indexed)
-        let tw = hd_kb(21);
+        let tw = mem_sl(kb, HD_KAB_BYTES, 32 * 21, 96);   // words 21-23
         hd_put64be(tw, 0x1f09d8956d18ea18);
         hd_put64be(tw + 8, 0x5372a3f7f40aca24);
         hd_put64be(tw + 16, 0xbb45f303920c37c5);
         hd_put64be(tw + 24, 0xf0605f4871da41f6);
         hd_zero(tw + 32, 12);
         hd_copy(tw + 44, sender, 20);
-        hd_copy(tw + 64, po[wf], 32);
-        hd_lg_add(hd_a_kc, 3, tw, tw, 0);
+        hd_copy(tw + 64, pool_span(wf, 32), 32);
+        hd_lg_add(hd_akc(), 3, tw, tw, 0);
     }
     // KeyAuthorized(account indexed, publicKey indexed, signatureType, expiry)
-    let tp = hd_kb(21);
-    hd_copy(tp, hd_ka_topic, 32);
+    let tp = mem_sl(kb, HD_KAB_BYTES, 32 * 21, 96);
+    hd_copy(tp, topic, 32);
     hd_zero(tp + 32, 64);
     hd_copy(tp + 44, sender, 20);
     hd_copy(tp + 76, kid, 20);
-    let d = hd_kb(25);
-    hd_u64_32(d, pv[fld(a, 1)]);
+    let d = mem_sl(kb, HD_KAB_BYTES, 32 * 25, 64);   // words 25-26
+    hd_u64_32(d, kt);
     hd_u64_32(d + 32, expiry);
-    hd_lg_add(hd_a_kc, 3, tp, d, 64);
+    hd_lg_add(hd_akc(), 3, tp, d, 64);
     if adm {
         // AdminKeyAuthorized(account indexed, publicKey indexed)
         hd_put64be(tp, 0x493bc0240c1da6c7);
         hd_put64be(tp + 8, 0x92754dc5247d39ed);
         hd_put64be(tp + 16, 0x76c71c99a43e1677);
         hd_put64be(tp + 24, 0x7538687f8d05e88e);
-        hd_lg_add(hd_a_kc, 3, tp, d, 0);
+        hd_lg_add(hd_akc(), 3, tp, d, 0);
     }
     return 0;
 }
 
-@legacy;

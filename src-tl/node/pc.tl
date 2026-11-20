@@ -126,7 +126,7 @@ var np_v: u64;            // 32-byte value scratch
 }
 
 // 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
-@span(return, 32) fn np_c20(hi32: u64) -> u64 {
+@trusted("arena_alloc(32) maps 32 fresh bytes (it halts when full); stores at offsets 0..3") @span(return, 32) fn np_c20(hi32: u64) -> u64 {
     let a = arena_alloc(32);
     hd_zero(a, 32);
     store8(a, (hi32 >> 24) & 255);
@@ -136,7 +136,7 @@ var np_v: u64;            // 32-byte value scratch
     return a;
 }
 
-@span(return, 32) fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
+@trusted("arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24") @span(return, 32) fn np_c32(a: u64, b: u64, c: u64, d: u64) -> u64 {
     let p = arena_alloc(32);
     hd_put64be(p, a);
     hd_put64be(p + 8, b);
@@ -347,8 +347,9 @@ var np_nc_s2: u64;       // 32 bytes
 
 // initialize(fee_payer, fee_token, keychain_fee_key): s1 the payer's balance
 // slot, s2 (when haskey) the key's remaining-limit slot.
-fn np_noncred_set(tok20: u64, kc20: u64, s1: u64, haskey: u64, s2: u64) -> u64 {
+@total @span(tok20, 20, kc20, 20, s1, 32, s2, 32) fn np_noncred_set(tok20: u64, kc20: u64, s1: u64, haskey: u64, s2: u64) -> u64 {
     np_noncred_init();
+    if np_nc_tok == 0 || np_nc_kc == 0 || np_nc_s1 == 0 || np_nc_s2 == 0 { exit(99); }   // np_noncred_init allocates all four
     np_nc_on = 1;
     hd_copy(np_nc_tok, tok20, 20);
     hd_copy(np_nc_kc, kc20, 20);

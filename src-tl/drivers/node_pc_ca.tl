@@ -448,7 +448,7 @@ fn cd_any() -> u64 {
             w_from_be(cd_b, cd_a, 0, 20);
             let ui = sx_slot(cd_b);
             if tp_cmiss_h == 0 {
-                tp_cmiss_h = arena_alloc(32 * 65536);
+                tp_cmiss_h = arena_alloc(2097152);   // 32 * SX_MAXA
             }
             keccak256(acct_code(ui), acct_code_len(ui), tp_cmiss_h + 32 * ui);
             tp_cmiss[ui] = 1;

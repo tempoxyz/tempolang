@@ -215,7 +215,7 @@ fn tp_chh_alloc() -> u64 {
 }
 fn tp_cmiss_alloc() -> u64 {
     if tp_cmiss_h == 0 {
-        tp_cmiss_h = rt_alloc(32 * 65536);
+        tp_cmiss_h = rt_alloc(2097152);   // 32 * SX_MAXA
     }
     return 0;
 }

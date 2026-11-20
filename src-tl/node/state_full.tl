@@ -1908,10 +1908,11 @@ fn prestate_config(accounts: u64, slots: u64, codes: u64, code_bytes: u64, pool:
     sf_cfg_set = 1;
     return 0;
 }
-fn prestate_bloat_presize(bytes: u64) -> u64 {
+@total fn prestate_bloat_presize(bytes: u64) -> u64 {
     if sf_cfg_set == 1 || bytes == 0 {
         return 0;
     }
+    if bytes > 1152921504606846976 { exit(99); }   // state files' bytes, far below 2^60
     let slots = 16777216 + bytes / 64 + bytes / 640;
     let pool = 8589934592 + SF_BL_POOL_SLOT * (bytes / 64);
     st_config(0, slots, 0, 0);

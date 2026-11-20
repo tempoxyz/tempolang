@@ -1878,7 +1878,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
 | `src-tl/drivers/gen0.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/drivers/proto_ext_dst.tl` | `arg_copy` | argv: copies command-line argument i into argbuf |
-| `src-tl/drivers/sx_validator.tl` | `vd_argv` | sys.tl's sys_argv (not checked yet): argument i as a new 4097-byte arena string |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/sx_validator.tl` | `vd_clock` | clock_gettime(2) syscall: writes the 16 bytes at ts |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
@@ -2414,29 +2413,24 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/fin.tl` | `nfin_ltidp` | nfin_lt_id is 0 or the 96-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0 |
 | `src-tl/node/fin.tl` | `nfin_id96` | id is a nonzero nfin_identity result: one of the NFIN_SLOTS 96-byte entries of nfin_ids or the 96-byte nfin_anchor (arena blocks nfin_init allocated, never freed); halts otherwise |
 | `src-tl/node/fin.tl` | `nfin_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
-| `src-tl/node/handler.tl` | `hd_afm` | hd_a_fm is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_ftok` | hd_fee_token is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_vtok` | hd_val_tok is 0 or the nd_alloc(32) hd_init made (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_tw` | scratch word k of hd_w, arena_alloc(32 * 24) at init |
 | `src-tl/node/handler.tl` | `hd_eq` | raw byte loop: callers pass two n-byte buffers |
 | `src-tl/node/handler.tl` | `hd_eqs` | hd_eq on two n-byte buffers its checked callers prove |
 | `src-tl/node/handler.tl` | `hd_ent` | reads a20 (20 bytes) and k32 (32 bytes) through hd_acct and w_from_be into state.tl's tables; halts on an entry past SX_MAXS |
 | `src-tl/node/handler.tl` | `hd_sload` | hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); its 32-byte value goes to out32 |
 | `src-tl/node/handler.tl` | `hd_sstore` | hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); v32 is read as one 32-byte word |
-| `src-tl/node/handler.tl` | `hd_bp` | hd_b, nd_alloc(512) at init |
-| `src-tl/node/handler.tl` | `hd_mcp` | hd_mc, nd_mmap(2 * HD_MC_N * 128) at init |
 | `src-tl/node/handler.tl` | `hd_cto_at` | hd_cto[k] is 0 (a create) or po[tf], the decoded to of call k, and hd_ctol[k] its length pl[tf] (hd_calls_of, their only stores); halts unless k < hd_ncalls, the pointer is nonzero and its length is 20 |
 | `src-tl/node/handler.tl` | `hd_cdata_at` | hd_cdata[k] is po[df], the decoded data of call k, hd_clen[k] bytes (hd_calls_of stores both); halts unless k < hd_ncalls and n <= hd_clen[k] |
-| `src-tl/node/handler.tl` | `hd_fpw` | scratch word k of hd_fp, arena_alloc(32 * 20) at init |
-| `src-tl/node/handler.tl` | `hd_fhop` | hd_fp_hop is 0 or the nd_alloc(32) hd_fp_init made (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_fpb` | hd_fp_b is 0 or the nd_alloc(64) hd_fp_init made (its only assignment); halts on 0 |
+| `src-tl/node/handler.tl` | `hdl_np_fee_warm` | node/pc_sys.tl's np_fee_warm (@legacy, not checked yet) |
+| `src-tl/node/handler.tl` | `hdl_ca_sig_vgas` | node/pc_ca.tl's ca_sig_vgas (@legacy, not checked yet) |
+| `src-tl/node/handler.tl` | `hdl_ca_role_gas` | node/pc_ca.tl's ca_role_gas (@legacy, not checked yet) |
+| `src-tl/node/handler.tl` | `hdl_ca_register` | node/pc_ca.tl's register_commitments: ca_commit_ok, ca_sig_load and ca_register (@legacy, not checked yet) |
+| `src-tl/node/handler.tl` | `hdl_tlg_nonce_mark` | node/pc_lg_nonce.tl's generated check_and_mark_expiring_nonce (@legacy, not checked yet) |
+| `src-tl/node/handler.tl` | `hdl_tlg_nonce_incr` | node/pc_lg_nonce.tl's generated increment_nonce (@legacy, not checked yet) |
 | `src-tl/node/handler.tl` | `hd_envp` | hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_xw` | scratch word k of hd_x, arena_alloc(32 * 24) at init |
-| `src-tl/node/handler.tl` | `hd_akc` | hd_a_kc is 0 or the 32-byte nd_alloc of hd_aa_init (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_kidp` | hd_kid is 0 or the 32-byte nd_alloc of hd_aa_init (its only assignment); halts on 0 |
-| `src-tl/node/handler.tl` | `hd_bufp` | hd_buf is 0 or the HD_BUFN-byte nd_mmap of hd_aa_init (its only assignment); halts on 0 |
+| `src-tl/node/handler.tl` | `hd_fk_madv` | hd_fk_a[i], hd_fk_l[i] are 0 or a page-aligned interior of an exec index (hd_fk_set) or hd_mc's HD_MC_BYTES (exec_nocow_fresh), their only stores; adv is one of its callers' literals 4, 18, 19, 23, which keep the range mapped |
 | `src-tl/node/handler.tl` | `hd_lg_add` | logs.tl's record layout in lg_init's LG_HEAP-byte heap and LG_MAX-entry table; halts unless ntop <= 4 and the 44 + 32 * ntop + n record bytes at lg_hp fit in LG_HEAP, and past LG_MAX logs; copies a20 (20 bytes), ntop topic words and n data bytes |
-| `src-tl/node/handler.tl` | `hd_kb` | word k of hd_kab, its init: arena_alloc(32 * 40); k <= 39; before the init hd_kab is 0 and the word is below 64 KiB, so a use faults |
+| `src-tl/node/handler.tl` | `hd_wa_at` | sg_wa, sg_wa_len are set together (sig_prim: the WebAuthn data, inside the decoded span (a, n) sig_parse read, which stays mapped with the pool; saves restore both); halts unless k == sg_wa_len |
+| `src-tl/node/handler.tl` | `hd_hx_rec` | hd_hx is imp_hx, import.tl's arena_alloc(IMP_MAX_TX * HD_HX) (its only assignment, beside hd_hx_n, the block's tx count); 0 outside the block's hd_hx_n slots, else record tx - hd_hx_t0; halts unless hd_hx_n <= IMP_MAX_TX |
 | `src-tl/node/handler_key.tl` | `hd_kct` | hd_kc_topic is 0 or the 32-byte nd_alloc of hd_kc_init (its only assignment); halts on 0 |
 | `src-tl/node/handler_par_tail.tl` | `px_pn_rec` | px_pn pair j holds a record and its length n, stored together by px_pn_put from its @span(rec, n) (records stay mapped for the block); halts unless n matches |
 | `src-tl/node/handler_par_tail.tl` | `px_exec_tx` | node interface: exec_tx (handler.tl) runs pool transaction tx from sender with env, its only effects the worker's state and the px record px_begin opened |
@@ -2474,6 +2468,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/mempool.tl` | `sc_sys_open` | open(2) of the 0-terminated global path sc_envp, read-only (a raw syscall) |
 | `src-tl/node/mempool.tl` | `sc_slot` | sc_tab is 0 or the SC_N * SC_SZ-byte arena block sc_enabled allocated (its only assignment; callers call sc_enabled first), halts on 0; the entry index is masked below SC_N; reads the first 8 bytes of the caller's 32-byte hash h32 (mp_key) |
 | `src-tl/node/pc.tl` | `np_o` | np_out, np_init: mmap(NP_OUTCAP), never reassigned; halts (rt_fatal) while np_out is 0, before the init |
+| `src-tl/node/pc.tl` | `np_c20` | arena_alloc(32) maps 32 fresh bytes (it halts when full); stores at offsets 0..3 |
+| `src-tl/node/pc.tl` | `np_c32` | arena_alloc(32) maps 32 fresh bytes (it halts when full); four 8-byte stores at offsets 0..24 |
 | `src-tl/node/pc.tl` | `np_tw` | scratch word k of np_w, arena_alloc(32 * 64) at np_init |
 | `src-tl/node/pc.tl` | `np_arg` | address of ABI word i of the call input: callers check np_need(n, i + 1) first, so the input holds its 32 bytes |
 | `src-tl/node/pc_ca.tl` | `ca_w` | word k of ca_x, its init: arena_alloc(32 * 8); k <= 7; before the init ca_x is 0 and the word is below 64 KiB, so a use faults |
@@ -2553,12 +2549,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgl_prestate_load_file` | node/state_full.tl's prestate_load_file (@legacy, not checked yet): reads the NUL-terminated path at p |
 | `src-tl/node/val_glue.tl` | `vgl_sf_file_size` | node/state_full.tl's sf_file_size (@legacy, not checked yet): stat(2) of the NUL-terminated path at p |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_config` | node/state_full.tl's prestate_config (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_prestate_bloat_presize` | node/state_full.tl's prestate_bloat_presize (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_entries` | node/state_full.tl's sf_bl_entries (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_slots` | node/state_full.tl's sf_bl_slots (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | node/state_full.tl's sf_bl_root (@legacy, not checked yet): the state files' root into the 32 bytes at out32, 0 when none was loaded |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_seal_ms` | node/state_full.tl's sf_bl_seal_ms (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_state_genesis_root` | node/state_full.tl's state_genesis_root (@legacy, not checked yet): writes 32 bytes at out32 |
 | `src-tl/node/val_glue.tl` | `vgl_imp_env` | node/import.tl's imp_env (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |

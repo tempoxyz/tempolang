@@ -64,7 +64,7 @@ var kc_ka_wit: u64;      //   witness (32 bytes) or 0
 var kc_ka_cptr: u64;     //   allowedCalls (length word)
 var kc_ka_end: u64;      //   end of the calldata
 
-@once fn kc_init() -> u64 {
+@total @once fn kc_init() -> u64 {
     if kc_inited == 1 {
         return 0;
     }
@@ -349,9 +349,10 @@ fn kc_restrictions(base: u64, end: u64, w: u64) -> u64 {
 var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
 
 // kc_efh and the buffers made with it, on first use.
-@once fn kc_efh_once() -> u64 {
+@total @once fn kc_efh_once() -> u64 {
     if kc_efh == 0 {
         kc_efh = nd_alloc(33);
+        if kc_efh == 0 { exit(99); }   // nd_alloc halts rather than return 0
         store8(kc_efh + 32, 0xef);
         keccak256(kc_efh + 32, 1, kc_efh);
     }
@@ -362,18 +363,20 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
 // commitment, else exactly [0xef]; for code the witness left out (its code
 // hash is never the empty one), that hash against keccak256([0xef]). Shared
 // with pc_ca.tl.
-fn kc_code_ok(i: u64) -> u64 {
+@total fn kc_code_ok(i: u64) -> u64 {
+    if i >= SX_MAXA { exit(99); }   // an account slot
     if tp_cmiss[i] == 1 {
         if hd_iszero(tp_cc_ptr(i), 32) {
             return 0;
         }
         kc_efh_once();
-        return hd_eq(kc_efh, tp_cmiss_h + 32 * i, 32);
+        if kc_efh == 0 || tp_cmiss_h == 0 { exit(99); }   // kc_efh_once and tp_cmiss_alloc ran
+        return hd_eqs(kc_efh, mem_sl(tp_cmiss_h, 2097152, 32 * i, 32), 32);
     }
     if hd_iszero(tp_cc_ptr(i), 32) {
         return acct_code_len(i) == 0;
     }
-    return acct_code_len(i) == 1 && load8(acct_code(i)) == 0xef;
+    return acct_code_len(i) == 1 && load8(ev_sxcode(i, 1)) == 0xef;
 }
 
 // authorize_key_internal(msg_sender, keyId, signatureType, expiry,
