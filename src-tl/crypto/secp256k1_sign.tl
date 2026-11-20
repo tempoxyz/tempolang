@@ -92,12 +92,14 @@ fn sg_init() -> u64 {
 // SHA-256 of sg_hb[0..n] (n <= 183, public): pads in place, then
 // compresses; the state is left in s2h.
 // ct-public: n
+@pre(n <= 183)
 fn ct_sg_sha(n: u64) -> u64 {
     let nb = (n + 72) / 64;
     let tot = nb * 64;
     sg_hb[n] = 0x80;
     let j = n + 1;
-    while j < tot - 8 fuel 256 {
+    let lim = tot - 8;
+    while j < lim fuel 256 {
         sg_hb[j] = 0;
         j = j + 1;
     }
@@ -138,6 +140,7 @@ fn ct_sg_sha(n: u64) -> u64 {
 
 // sg_dig = HMAC-SHA256(key sg_k, sg_msg[0..n]).
 // ct-public: n
+@pre(n <= 119)
 fn ct_sg_hmac(n: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
@@ -170,6 +173,7 @@ fn ct_sg_hmac(n: u64) -> u64 {
 
 // sg_msg = V || b || key || h when n is 97, V || b when 33, V when 32.
 // ct-public: b n
+@pre(b <= 1 && n <= 97)
 fn ct_sg_msg(b: u64, n: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
@@ -340,7 +344,7 @@ fn ct_sg_mulg(k: u64) -> u64 {
 
 // Big-endian 32 bytes at arena address a -> slot d.
 // ct-public: d a
-@slots(skf, d)
+@slots(skf, d) @span(a, 32)
 fn ct_sg_load_be(d: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -353,7 +357,7 @@ fn ct_sg_load_be(d: u64, a: u64) -> u64 {
 
 // Slot s -> big-endian 32 bytes at arena address a.
 // ct-public: s a
-@slots(skf, s)
+@slots(skf, s) @span(a, 32)
 fn ct_sg_store_be(s: u64, a: u64) -> u64 {
     let k = 0;
     while k < 8 fuel 8 {
@@ -371,6 +375,7 @@ fn ct_sg_store_be(s: u64, a: u64) -> u64 {
 // Signs with the key already in SG_KEY (valid). Returns 1 when r or s is
 // zero, else 0; the signature is at out65.
 // ct-public: hash32 key32 out65
+@span(hash32, 32, key32, 32, out65, 65)
 fn ct_sg_sign(hash32: u64, key32: u64, out65: u64) -> u64 {
     ct_sg_load_be(SG_TMP, hash32);
     ct_sc_reduce(SG_Z, SG_TMP);
@@ -425,6 +430,7 @@ fn ct_sg_sign(hash32: u64, key32: u64, out65: u64) -> u64 {
 // validity (also in the result) decides a branch.
 // ct-entry
 // ct-public: hash32 key32 out65
+@span(hash32, 32, key32, 32, out65, 65)
 fn sign_hash(hash32: u64, key32: u64, out65: u64) -> u64 {
     // ct-trusted: builds the public tables of multiples of G
     sg_init();
@@ -442,4 +448,3 @@ fn sign_hash(hash32: u64, key32: u64, out65: u64) -> u64 {
     }
     return 0;
 }
-@legacy;

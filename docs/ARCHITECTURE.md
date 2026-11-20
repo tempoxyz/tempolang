@@ -1212,7 +1212,9 @@ added about 420 legacy lines to parse.tl and check.tl; scripts/autototal.sh
 --apply over every build list with parse.tl, check.tl or tlc.tl marked 52 of
 their functions @total (about 1,650 checked lines), which raises the
 ratchet to 35.1%. Checking crypto/blake3.tl by default (its 296 legacy lines
-and two trusted functions become checked) adds to the checked share.
+and two trusted functions become checked) adds to the checked share. Checking
+crypto/secp256k1_sign.tl by default (its 321 legacy lines become checked)
+adds to it too.
 
 | src-tl function lines | lines | share |
 |---|---|---|
