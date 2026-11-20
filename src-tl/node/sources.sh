@@ -124,8 +124,16 @@ if [ "${STATE_FILES:-}" = full ]; then
   # older-block proofs) around st_commit_one.
   STATE_FILES="$STATE_FILES $S/node/state_full.tl"
   # sb_store_load (the node input's F line of a file that is no
-  # state-bloat dump): node/store_load.tl when this tree has it, else a stub
-  if [ -f "$S/node/store_load.tl" ]; then STATE_FILES="$STATE_FILES $S/node/store_load.tl"; else STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"; fi
+  # state-bloat dump): node/store_load.tl over the disk engine (store/eng.tl
+  # over kv.tl and trie_db.tl, on a file: store/eng_file.tl) only with
+  # STORE_LOAD=1 (tests/store/build_store_load.sh): the node does not link
+  # the engine yet, so datadir v1 is opt-in (scripts/harness/tl-datadir,
+  # TL_DATADIR_V1=1); else a stub loader (SB_E_FORMAT)
+  if [ "${STORE_LOAD:-}" = 1 ] && [ -f "$S/node/store_load.tl" ] && [ -f "$T/eng.tl" ]; then
+    STATE_FILES="$STATE_FILES $T/kv_rng.tl $T/filedisk.tl $T/kv.tl $T/tdb_kv.tl $T/trie_db.tl $T/eng.tl $T/eng_file.tl $S/node/store_load.tl"
+  else
+    STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"
+  fi
   SD=$(mktemp -d)
   # sf_exec_full (state_full.tl calls it before each block): tells tl-exec it
   # runs on the full state (na_full_state: absent accounts are known absent)

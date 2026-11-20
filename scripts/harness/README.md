@@ -7,13 +7,15 @@ tempolang one:
 - `tempo`: the tempo-compatible CLI front. It maps the harness's flags to
   `sx_validator_full`'s argv and node input, and passes every datadir
   operation through unchanged to the backend.
-- `tl-datadir`: the datadir backend, the only code that touches the datadir.
-  This is v0 (Store Format 1): state lives in memory, and the datadir keeps
-  what the node input is built from, under `D/tempolang-v0/`. A disk backend
-  (Store Format 2, under `D/tempolang/`) can replace this file and keep the
-  same subcommands: `store-format`, `init`, `init-from-binary-dump`,
+- `tl-datadir`: the datadir backend, the only code that touches the datadir,
+  with the subcommands `store-format`, `init`, `init-from-binary-dump`,
   `regenesis`, `db-state`, `node-input`, `genesis`, `run-dir` and
-  `initialized`.
+  `initialized`. v0 (Store Format 1): state lives in memory, and the datadir
+  keeps what the node input is built from, under `D/tempolang-v0/`. v1
+  (Store Format 2): a disk store under `D/tempolang/`, written by the datadir
+  tool (`build-datadir.sh`). A datadir with `D/tempolang/FORMAT` is v1; new
+  datadirs are v0 until the disk engine is linked, v1 with `TL_DATADIR_V1=1`
+  (the script's header has the details).
 - `pack.sh OUT [ELF]`: packs the front, the backend, genesis.sh, forks.sh and
   the static validator ELF into ONE self-extracting `tempo` file, for upload
   to `s3://.../tempolang/<sha>/tempo`. On first run it unpacks next to itself,

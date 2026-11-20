@@ -2691,6 +2691,19 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
 | `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
 | `src-tl/spf/rt_core.tl` | `rt_mmap` | n fresh zeroed bytes from the bump arena; arena_alloc halts when the arena is full |
+| `src-tl/store/datadir.tl` | `dd_gse` | dd_gs maps dd_gs_cap entries of DD_GS_E bytes (dd_gs_alloc); i < dd_gs_cap is checked (halts otherwise) |
+| `src-tl/store/datadir.tl` | `dd_now_ms` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte dd_ts |
+| `src-tl/store/datadir.tl` | `dd_sys_read` | raw syscall: read(fd) of at most n bytes into the n-byte span p |
+| `src-tl/store/datadir.tl` | `dd_reserve` | arena_reserve halts when it fails |
+| `src-tl/store/datadir_import.tl` | `dd_sys_open_ro` | raw syscall: open(path, O_RDONLY) of a path datadir_tool's dt_arg NUL-terminates within 4200 bytes |
+| `src-tl/store/datadir_import.tl` | `dd_sys_close` | raw syscall: close(fd) |
+| `src-tl/store/datadir_import.tl` | `dd_sys_fsize` | raw syscall: fstat into its own 256-byte dd_st (a struct stat is 144 bytes); st_size at +48 |
+| `src-tl/store/datadir_import.tl` | `dd_sys_rewind` | raw syscall: lseek(fd, 0, SEEK_SET) |
+| `src-tl/store/datadir_import.tl` | `dd_sys_pread` | raw syscall: pread(fd) of at most n bytes at off into the n-byte span p |
+| `src-tl/store/datadir_import.tl` | `dd_bfb` | dd_bf maps dd_bf_blocks blocks of 64 bytes (dd_bf_alloc); b < dd_bf_blocks is checked (halts otherwise) |
+| `src-tl/store/datadir_import.tl` | `dd_dke` | dd_dk maps dd_dk_cap and dd_dk_old dd_dk_ocap entries of DD_GS_E bytes (dd_dk_alloc, dd_dk_grow); i is checked against that count (halts otherwise) |
+| `src-tl/store/datadir_import.tl` | `dd_dk_free` | raw syscall: munmap of dd_dk_old's dd_dk_ocap entries, which nothing reads after dd_dk_grow |
+| `src-tl/store/drivers/datadir_tool.tl` | `dt_argv` | argv builtin: argument i into the 4200-byte dt_av, at most 4095 bytes; its length |
 | `src-tl/store/eng.tl` | `eng_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/store/eng.tl` | `eng_sub` | off + k <= n, checked: the k bytes at base + off lie inside base's n; halts otherwise |
 | `src-tl/store/eng.tl` | `eng_cpo` | doff + n <= dn and soff + n <= sn, checked (the checker does not relate an offset and a length); halts otherwise |
