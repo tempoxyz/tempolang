@@ -19,6 +19,11 @@
 //
 // Modelled: balanceOf, claim (resume and reroute), burnBlockedReceipt,
 // virtual recipients, receipts with dirty ABI words.
+//
+// balanceOf is gen0's (pc_lg_receive_policy_guard.tl, from
+// examples/precompiles/receive_policy_guard.tl): its call decodes the
+// receipt with gd_abi_key, and the selectors it does not declare come to
+// np_guard_rest.
 
 const GD_E_INVALID_RECEIPT = 0xc0098aac;
 const GD_E_INVALID_CLAIM_ADDR = 0x1f842a90;
@@ -82,16 +87,42 @@ fn gd_block(orig20: u64, to20: u64) -> u64 {
     return NP_OK;
 }
 
-// receipt_key: storage.keccak256 of the receipt at gd_rc, as the balances
-// slot into out32.
-fn gd_key(out32: u64) -> u64 {
+// receipt_key: storage.keccak256 of the receipt at gd_rc, metered, into
+// gd_bw(15).
+fn gd_hash() -> u64 {
     let r = np_use(30 + 6 * 10);
     if r != NP_OK {
         return r;
     }
-    let h = gd_bw(15);
-    keccak256(gd_rc, 320, h);
-    hd_map(out32, h, 32, 1);
+    keccak256(gd_rc, 320, gd_bw(15));
+    return NP_OK;
+}
+
+// receipt_key as the balances slot into out32.
+fn gd_key(out32: u64) -> u64 {
+    let r = gd_hash();
+    if r != NP_OK {
+        return r;
+    }
+    hd_map(out32, gd_bw(15), 32, 1);
+    return NP_OK;
+}
+
+// The generated balanceOf's receipt argument (node abi balance_of, arg key
+// bytes gd_abi_key): the receipt np_arg_bytes left at np_dp, decoded as
+// gd_receipt does (InvalidReceipt when short), and its key into the word
+// at d.
+fn gd_abi_key(d: u64) -> u64 {
+    gd_init();
+    let r = gd_receipt();
+    if r != NP_OK {
+        return r;
+    }
+    r = gd_hash();
+    if r != NP_OK {
+        return r;
+    }
+    w_from_be(d, gd_bw(15), 0, 32);
     return NP_OK;
 }
 
@@ -428,40 +459,11 @@ fn gd_claim(caller20: u64, to20: u64) -> u64 {
     return gd_rlog(gd_t_claimed, caller20, to20);
 }
 
-fn np_guard(caller20: u64, inp: u64, n: u64) -> u64 {
+// The guard's selectors the generated call (tlg_receive_policy_guard_abi,
+// node abi_group PA_GUARD else np_guard_rest) does not declare: it has
+// charged the input, checked the ABI shape (np_abi_ok) and read sel.
+fn np_guard_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     gd_init();
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        return np_rev_empty();
-    }
-    let sel = np_be(inp, 4);
-    if np_abi_ok(PA_GUARD, inp, n) == 0 {
-        return np_rev_empty();
-    }
-    if sel == 0x78415365 {
-        // balanceOf(bytes receipt)
-        if np_need(n, 1) == 0 || np_arg_bytes(inp, n, 0) == 0 {
-            return np_rev_empty();
-        }
-        r = gd_receipt();
-        if r != NP_OK {
-            return r;
-        }
-        let key = gd_bw(2);
-        r = gd_key(key);
-        if r != NP_OK {
-            return r;
-        }
-        let v = gd_bw(3);
-        r = np_sload(np_a_guard, key, v);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret32(v);
-    }
     if sel == 0xbb1757cf {
         // claim(address to, bytes receipt)
         if np_need(n, 2) == 0 || np_arg_addr_ok(inp, 0) == 0 || np_arg_bytes(inp, n, 1) == 0 {

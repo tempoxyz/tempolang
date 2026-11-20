@@ -361,11 +361,13 @@ pub const RECEIVE_POLICY_GUARD: Table = Table {
         ("spending_limit_exceeded", StateKind::Scalar, [Ty::U256, Ty::U256], true),
         ("may_burn_blocked", StateKind::Map1, [Ty::Address, Ty::U256], true),
         ("owner_may_send", StateKind::Scalar, [Ty::U256, Ty::U256], true),
+        ("balance_out", StateKind::Scalar, [Ty::U256, Ty::U256], false),
     ],
     ops: &[
         ("store_blocked", &[Ty::Bytes32, Ty::U256, Ty::U256, Ty::U256]),
         ("claim", &[Ty::Address, Ty::Address, Ty::Bytes32]),
         ("burn_blocked_receipt", &[Ty::Address, Ty::Bytes32]),
+        ("balance_of", &[Ty::Bytes32]),
     ],
 };
 

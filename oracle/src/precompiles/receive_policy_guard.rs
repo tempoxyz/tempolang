@@ -125,6 +125,8 @@ pub struct Guard {
     /// The transaction's (origin, access key) set by ENV akey, and the keys made.
     pub akey: Option<(Address, Address)>,
     pub nkeys: u32,
+    /// The ghost cell balance_out: what the last balance_of returned.
+    pub out: U256,
 }
 
 fn set_tx(origin: Address, key: Address) -> Result<(), TempoPrecompileError> {
@@ -191,7 +193,7 @@ impl Guard {
         }
         let mut ids: Vec<u64> = (0..=WINDOW + 1).collect();
         ids.extend([u64::MAX - 1, u64::MAX]);
-        Guard { storage: st, u: Universe { addrs, words, ids }, now, blacklist, receipts, akey: None, nkeys: 0 }
+        Guard { storage: st, u: Universe { addrs, words, ids }, now, blacklist, receipts, akey: None, nkeys: 0, out: U256::ZERO }
     }
 }
 
@@ -219,12 +221,14 @@ impl Harness for Guard {
     }
 
     fn read(&mut self, prog: &Program, cells: &[Cell]) -> Vec<TlU256> {
+        let out = self.out;
         StorageCtx::enter(&mut self.storage, || {
             cells
                 .iter()
                 .map(|c| match prog.states[c.0 as usize].name.as_str() {
                     "nonce" => u(raw_nonce()),
                     "balances" => w(sload(GUARD, mslot(from_tl(c.1), slots::BALANCES))),
+                    "balance_out" => to_tl(out),
                     "escrowed" => to_tl(
                         TIP20Token::from_address(TOKEN)
                             .and_then(|t| t.balance_of(ITIP20::balanceOfCall { account: GUARD }))
@@ -257,6 +261,7 @@ impl Harness for Guard {
         let (to, key) = match op.as_str() {
             "claim" if opw.len() >= 4 => (Some(tl_addr(opw[2])), Some(opw[3])),
             "burn_blocked_receipt" if opw.len() >= 3 => (None, Some(opw[2])),
+            "balance_of" if opw.len() >= 2 => (None, Some(opw[1])),
             _ => (None, None),
         };
         let rc = key.and_then(|k| self.receipts.get(&tl_b256(k)).cloned());
@@ -394,6 +399,18 @@ impl Harness for Guard {
     }
 
     fn call(&mut self, name: &str, a: &[TlU256]) -> Res {
+        if name == "balance_of" {
+            let mut got = U256::ZERO;
+            let rc = bytes_of(&self.receipts, a[0]);
+            let r = call_ref(&mut self.storage, || {
+                got = ReceivePolicyGuard::new().balance_of(rc)?;
+                Ok(())
+            });
+            if r.is_ok() {
+                self.out = got;
+            }
+            return r;
+        }
         let name = name.to_string();
         let a = a.to_vec();
         let a0 = actor(0);

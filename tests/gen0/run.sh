@@ -7,7 +7,8 @@
 # fresh lets (drive_fresh_let.tl), pad_whole.tl's whole and kept pads
 # (drive_pad_whole.tl), tscalar.tl's transient scalars beside packed cells
 # (drive_tscalar.tl), checked.tl's checked narrow reads
-# (drive_checked.tl); gen0 rejects each bad_*.tl.
+# (drive_checked.tl), bytes_arg.tl's host-decoded bytes argument and model
+# cell (drive_bytes_arg.tl); gen0 rejects each bad_*.tl.
 # TL0C: the compiler (default seed/tlc). Optional GEN0_BASELINE: an already
 # built pre-change gen0 executable; compare all original fixtures byte-for-byte.
 set -eu
@@ -24,7 +25,7 @@ chmod +x "$T/gen0"
 # run NAME PREFIX DRIVER WHAT: NAME.tl's module over the stub node and DRIVER
 run() {
   "$T/gen0" "$D/$1.tl" "$2" > "$T/$1.mod.tl" || { echo "FAIL gen0 $1: gen0 rejects it"; fail=1; return; }
-  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ]; then
+  if [ -n "${GEN0_BASELINE:-}" ] && [ "$1" != input_host ] && [ "$1" != pad_whole ] && [ "$1" != tscalar ] && [ "$1" != checked ] && [ "$1" != bytes_arg ]; then
     if ! "$GEN0_BASELINE" "$D/$1.tl" "$2" > "$T/$1.old.tl" || ! cmp -s "$T/$1.old.tl" "$T/$1.mod.tl"; then
       echo "FAIL gen0 $1: legacy module differs from baseline"; fail=1; return
     fi
@@ -58,13 +59,14 @@ if "$T/gen0" "$D/list.tl" tll > "$T/list.mod.tl" && grep -q 'fn tll_lset' "$T/li
 else
   echo "FAIL gen0 list: gen0 rejects tests/gen0/list.tl or its module lacks a list part"; fail=1
 fi
+run bytes_arg tlx drive_bytes_arg "a bytes argument decoded by a host before the op, a model cell"
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*)
+      bad_input_host_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue

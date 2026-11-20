@@ -122,7 +122,7 @@ fn g0_sp(n: u64) -> u64 {
 }
 
 // 1 if the program has an array parameter (lang3).
-fn g0_has_arr() -> u64 {
+@total fn g0_has_arr() -> u64 {
     let i = 0;
     while i < n_pa fuel MAX_ALL_PARAMS {
         if pa_role[i] == 1 {
@@ -226,7 +226,7 @@ fn g0_f(k: u64) -> u64 {
     return 0;
 }
 
-fn g0_nl() -> u64 {
+@total fn g0_nl() -> u64 {
     put('\n');
     return 0;
 }
@@ -1351,6 +1351,165 @@ fn g0_ifrag(k: u64) -> u64 {
     return 0;
 }
 
+// Words and fragments of "node model CELL;" and "arg P bytes FN", in
+// tables of their own so the older templates stay exact.
+var g0_bw: [u8; 16] = "bytes|model|";
+var g0_bx: [u8; 512] = "        // unreachable: a node model cell no generated call reaches (gen0 checks)\n        $_err = np_uns(75);\n        lr_zero(d);\n        return 0;\n    }\n~        // unreachable: a node model cell no generated call reaches (gen0 checks)\n        $_err = np_uns(75);\n        return 0;\n    }\n~ || np_arg_bytes(inp, n, ~        r = ~(a~);\n        if r != NP_OK {\n            return r;\n        }\n~";
+// The abi declaration (index + 1) with an "arg P bytes FN" clause, its
+// parameter P and the token of FN.
+var g0_bxj: u64;
+var g0_bxp: u64;
+var g0_bxf: u64;
+
+fn g0_bfrag(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k fuel 6 {
+        while g0_bx[p] != '~' fuel 512 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while g0_bx[p] != '~' fuel 512 {
+        if g0_bx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_bx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Whether token t is word k of g0_bw (bytes, model).
+fn g0_bis(t: u64, k: u64) -> u64 {
+    if t >= n_tok || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let p = 0;
+    if k > 0 {
+        p = 6;
+    }
+    let s = tk_s[t];
+    let i = 0;
+    while g0_bw[p + i] != '|' fuel 8 {
+        if s + i >= tk_e[t] || src[s + i] != g0_bw[p + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return s + i == tk_e[t];
+}
+
+// Whether op o's body names cell s (a token with its name).
+fn g0_bnames(o: u64, s: u64) -> u64 {
+    let q = op_bt[o];
+    let d = 0;
+    while q < n_tok fuel MAX_TOKS {
+        if tk_tag[q] == T_LBRACE {
+            d = d + 1;
+        } else if tk_tag[q] == T_RBRACE {
+            if d <= 1 {
+                return 0;
+            }
+            d = d - 1;
+        } else if tk_tag[q] == T_IDENT && src_eq(tk_s[q], tk_e[q], st_s[s], st_e[s]) {
+            return 1;
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// "model CELL" (declaration i): the cell, state or extern, is in the
+// program only for ops the node runs by hand, so the node binds it to
+// nothing: its P_get and P_put branches fail (np_uns(75)) and stay
+// unreached. That is checked here: no other declaration names the cell,
+// and no op any declaration names (an entry's, abi's or event's op) has
+// it in its body. The oracle's gen0 replay strips the node bindings, so
+// every op still runs against the reference there.
+fn g0_model(i: u64) -> u64 {
+    let t = nd_t[i];
+    let s = g0_nstate(t + 1);
+    if g0_sb[s] != 0 || nd_end[i] != t + 2 {
+        g0_nbad();
+    }
+    g0_sb[s] = 5;
+    let j = 0;
+    while j < n_nd fuel MAX_NODE {
+        if j != i && g0_bis(nd_t[j], 1) == 0 {
+            let q = nd_t[j] + 1;
+            while q < nd_end[j] fuel MAX_TOKS {
+                if tk_tag[q] == T_IDENT {
+                    if src_eq(tk_s[q], tk_e[q], st_s[s], st_e[s]) {
+                        g0_nbad();
+                    }
+                    let o = find_op(tk_s[q], tk_e[q]);
+                    if o != NIL && g0_bnames(o, s) {
+                        g0_nbad();
+                    }
+                }
+                q = q + 1;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The P_get (wr 0) or P_put (wr 1) branches of model cells.
+fn g0_model_br(wr: u64) -> u64 {
+    let i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sb[i] == 5 {
+            g0_n(7);
+            g0_sname(i);
+            g0_n(8);
+            g0_bfrag(wr);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// "arg P bytes FN" at token p of abi declaration j (op o): P, a bytes32
+// parameter, is an ABI bytes argument; the call checks its offset and
+// length (np_arg_bytes, which leaves its data at np_dp, np_dn bytes), and
+// FN(d), a host function, decodes it into the word at d (w_from_be),
+// returning NP_OK or the call's revert or halt. One per declaration.
+fn g0_barg(j: u64, o: u64, p: u64) -> u64 {
+    let ap = g0_nparam(o, p + 1);
+    let f = g0_ntag(p + 3, T_IDENT);
+    if g0_bxj == j + 1 || ap >= 32 || pa_ty[op_p0[o] + ap] != 3 || pa_role[op_p0[o] + ap] != 0 || g0_nkw(f) || g0_bis(f, 0) || g0_bis(f, 1) {
+        g0_nbad();
+    }
+    g0_bxj = j + 1;
+    g0_bxp = ap;
+    g0_bxf = f;
+    return p + 4;
+}
+
+// Parameter i of abi declaration j (caller c, witness w) as the bytes
+// argument at calldata word jj: its check (wr 0) or its decoding (wr 1).
+fn g0_bdo(i: u64, c: u64, w: u64, jj: u64, wr: u64) -> u64 {
+    if i == c || i == w || g0_afx[i] != NIL || g0_abn[i] != 0 || g0_aen[i] != 0 || g0_abo[i] != 0 {
+        g0_nbad();
+    }
+    if wr == 0 {
+        g0_bfrag(2);
+        put_num(jj);
+        g0_n(61);
+    } else {
+        g0_bfrag(3);
+        g0_tok(g0_bxf);
+        g0_bfrag(4);
+        g0_aoff(i);
+        g0_bfrag(5);
+    }
+    return 0;
+}
+
 fn g0_account_branch(s: u64, wr: u64) -> u64 {
     g0_n(7);
     g0_sname(s);
@@ -1401,13 +1560,13 @@ fn g0_account_overlap(a: u64, b: u64) -> u64 {
     return base <= sl && g0_sk[b] == sl - base;
 }
 
-fn g0_nbad() -> u64 {
+@total fn g0_nbad() -> u64 {
     flush();
     exit(4);
     return 0;
 }
 
-fn g0_tok(t: u64) -> u64 {
+@total fn g0_tok(t: u64) -> u64 {
     if t >= n_tok {
         g0_nbad();
     }
@@ -1458,7 +1617,7 @@ fn g0_nis(t: u64, k: u64) -> u64 {
     return s + i == tk_e[t];
 }
 
-fn g0_ntag(t: u64, tag: u64) -> u64 {
+@total fn g0_ntag(t: u64, tag: u64) -> u64 {
     if t >= n_tok || tk_tag[t] != tag {
         g0_nbad();
     }
@@ -2222,6 +2381,8 @@ fn g0_node() -> u64 {
             } else if (k <= 2) == st_ext[s] {
                 g0_nbad();
             }
+        } else if g0_bis(t, 1) {
+            g0_model(i);
         }
         i = i + 1;
     }
@@ -2400,7 +2561,7 @@ fn g0_node() -> u64 {
     g0_n(17);
     i = 0;
     while i < n_states fuel MAX_STATES {
-        if g0_sb[i] >= 2 {
+        if g0_sb[i] >= 2 && g0_sb[i] != 5 {
             g0_n(7);
             g0_sname(i);
             g0_n(8);
@@ -2433,6 +2594,7 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
+    g0_model_br(0);
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_st[i] != 0 {
@@ -2553,6 +2715,7 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
+    g0_model_br(1);
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_st[i] != 0 {
@@ -3114,6 +3277,8 @@ fn g0_abi(g: u64) -> u64 {
                 }
                 g0_aen[ap] = ak;
                 p = p + 4;
+            } else if g0_nis(p, 17) && g0_bis(p + 2, 0) {
+                p = g0_barg(j, o, p);
             } else if g0_nis(p, 17) && g0_nis(p + 2, 26) {
                 let ap = g0_nparam(o, p + 1);
                 if ap >= 32 || pa_ty[op_p0[o] + ap] != 1 {
@@ -3243,6 +3408,9 @@ fn g0_abi(g: u64) -> u64 {
                     g0_nbad();
                 }
                 jj = jj + 1;
+            } else if g0_bxj == j + 1 && i == g0_bxp {
+                g0_bdo(i, c, w, jj, 0);
+                jj = jj + 1;
             } else if i == c {
                 if ty != 0 {
                     g0_nbad();
@@ -3323,6 +3491,9 @@ fn g0_abi(g: u64) -> u64 {
                 g0_lf(26);
                 put_num(pa_alen[op_p0[o] + i]);
                 g0_lf(27);
+                jj = jj + 1;
+            } else if g0_bxj == j + 1 && i == g0_bxp {
+                g0_bdo(i, c, w, jj, 1);
                 jj = jj + 1;
             } else if i == c {
                 g0_n(63);
