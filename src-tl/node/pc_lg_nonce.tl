@@ -302,6 +302,24 @@ fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     } else {
         hd_sload(hd_a_nonce, sl, sl + 32);
     }
+    if s == tlg_nonce_S_nonces {
+        if hd_iszero(sl + 32, 24) == 0 {
+            return tlg_nonce_ovf(d);
+        }
+        return w_from_be(d, sl, 32, 32);
+    }
+    if s == tlg_nonce_S_expiring_nonce_seen {
+        if hd_iszero(sl + 32, 24) == 0 {
+            return tlg_nonce_ovf(d);
+        }
+        return w_from_be(d, sl, 32, 32);
+    }
+    if s == tlg_nonce_S_expiring_nonce_ring_ptr {
+        if hd_iszero(sl + 32, 28) == 0 {
+            return tlg_nonce_ovf(d);
+        }
+        return w_from_be(d, sl, 32, 32);
+    }
     return w_from_be(d, sl, 32, 32);
 }
 
@@ -321,14 +339,21 @@ fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
         }
         return 0;
     }
+    if tlg_nonce_err != NP_OK {
+        return 0;
+    }
     return hd_sstore(hd_a_nonce, sl, sl + 32);
 }
 
 fn tlg_nonce_do_increment_nonce(x0: u64, x1: u64) -> u64 {
     let a = tlg_nonce_nw() + 128;
+    tlg_nonce_err = NP_OK;
     w_from_be(a, x0, 0, 20);
     w_from_be(a + 32, x1, 0, 32);
     let e = tlg_nonce_increment_nonce(a);
+    if tlg_nonce_err != NP_OK {
+        return tlg_nonce_err;
+    }
     if e != 0 {
         return e;
     }
@@ -347,10 +372,15 @@ fn tlg_nonce_do_increment_nonce(x0: u64, x1: u64) -> u64 {
 
 fn tlg_nonce_do_check_and_mark_expiring_nonce(x0: u64, x1: u64) -> u64 {
     let a = tlg_nonce_nw() + 128;
+    tlg_nonce_err = NP_OK;
     w_from_be(a, x0, 0, 32);
     lr_set(a + 32, x1, 0, 0, 0);
     tlg_nonce_get(a + 64, tlg_nonce_S_expiring_nonce_ring_ptr, a, a);
-    return tlg_nonce_check_and_mark_expiring_nonce(a);
+    let e = tlg_nonce_check_and_mark_expiring_nonce(a);
+    if tlg_nonce_err != NP_OK {
+        return tlg_nonce_err;
+    }
+    return e;
 }
 
 // The precompile's call: input inp[0..n].
@@ -397,6 +427,23 @@ fn tlg_nonce_rev(e: u64) -> u64 {
         return np_uns(2);
     }
     return tlg_nonce_err;
+}
+
+// A checked cell's stored word does not fit its value (from_word's
+// under_overflow): Panic(0x11). Metered, the call reverts with it (P_err);
+// an unmetered entry returns P_err.
+fn tlg_nonce_ovf(d: u64) -> u64 {
+    lr_zero(d);
+    if tlg_nonce_err == NP_OK {
+        tlg_nonce_err = NP_REV;
+        if tlg_nonce_m != 0 {
+            np_rev(0x4e487b71);
+            hd_zero(np_o() + 4, 32);
+            store8(np_o() + 35, 0x11);
+            np_out_len = 36;
+        }
+    }
+    return 0;
 }
 // ---- end of node bindings ----
 @legacy;

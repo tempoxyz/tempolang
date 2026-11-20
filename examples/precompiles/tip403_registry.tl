@@ -1129,7 +1129,7 @@ op compound_policy_data(policy_id: u64) {
 // address the next; token_transfer_policies[t] (slot 4) the binding.
 // is_virtual comes from np_403_host (the account argument, from T3).
 node account np_a_403;
-node slot policy_id_counter = 0;
+node slot policy_id_counter = 0 checked 8;
 node slot policy_type = 1 field 31 1;
 node slot policy_admin = 1 field 11 20;
 node slot policy_set = 2;

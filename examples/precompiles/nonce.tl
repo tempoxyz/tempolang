@@ -124,10 +124,10 @@ op get_nonce(account: address, nonce_key: bytes32) {
 // the fork, the handler's entries and NonceIncremented log, and the
 // precompile's getNonce view (dispatch.rs).
 node account hd_a_nonce;
-node slot nonces = 0;
-node slot expiring_nonce_seen = 1;
+node slot nonces = 0 checked 8;
+node slot expiring_nonce_seen = 1 checked 8;
 node slot expiring_nonce_ring = 2;
-node slot expiring_nonce_ring_ptr = 3;
+node slot expiring_nonce_ring_ptr = 3 checked 4;
 node ghost nonce_out;
 node input block_timestamp;
 node fork_before pre_t11 = T11;
