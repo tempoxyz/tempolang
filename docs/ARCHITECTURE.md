@@ -7249,6 +7249,9 @@ What the steps found, each fixed with a test:
   its last write: the longest block journal on a replay of the 400 tx/s
   mempool fell from 56,083 records to 6,696 (33 and 61 on val_full's
   t15 and mixnet runs, 57 and 121 before; val_full checks journal_max).
+  An account exec only loaded is never written either (tp_miss_acct
+  records the node's fields in every mode, #706): 17 and 22 on t15 and
+  the mixnet run.
 - With load.sh's default max fee (twice eth_gasPrice) the base fee rose
   past it under load; tempo's pool keeps such transactions queued, while
   the tl builder executed and struck them until they were dropped (28,576
