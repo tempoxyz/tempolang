@@ -1159,7 +1159,14 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 34.9% of src-tl function lines.
+Ratchet: checked >= 34.6% of src-tl function lines.
+
+The state engine API v0 (store/eng.tl with its simdisk/filedisk glue, the
+eng_dst DST and the eng_bench driver) adds about 2,300 legacy lines with no
+checked code lost, lowering the ratchet from 34.9% to 34.6%. v0 is a thin,
+interim layer over kv.tl and trie_db.tl (themselves `@legacy;`) that the
+disk engine of docs/STORAGE.md replaces behind the same API; that
+replacement is the place to win the share back.
 
 The loadgen and witness-state work added legacy lines without losing checked
 code, temporarily lowering the ratchet to 34.8%. Proving the existing fe64
