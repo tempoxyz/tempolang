@@ -1209,8 +1209,8 @@ var g0_pdm: [u64; 8];
 var g0_npd: u64;
 // the pads' fragments and gen0's message for a word with unused bytes
 // ('~'-separated, '$' the prefix; g0_pf)
-var g0_pz: [u8; 980] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~        let pw = $_pword(s, k0, k1, 0);\n        if $_m != 0 && gas_tempo >= Fork.T4 && $_err == NP_OK {\n            // a field store loads its word again (Packable::store)\n            let r = np_sload(~, $_pbuf(), $_pbuf() + 64);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~gen0: line ~: error[stale_read]: op reads `~` at a key other than its first read of that record word (`~`): the reference reads each through its getter, so when the keys are equal it loads the word again; declare node fresh OP CELL (its reads at a new key reload the word)\n~";
-var g0_pzk: [u64; 16];
+var g0_pz: [u8; 1250] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~        let pw = $_pword(s, k0, k1, 0);\n        if $_m != 0 && gas_tempo >= Fork.T4 && $_err == NP_OK {\n            // a field store loads its word again (Packable::store)\n            let r = np_sload(~, $_pbuf(), $_pbuf() + 64);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~gen0: line ~: error[stale_read]: op reads `~` at a key other than its first read of that record word (`~`): the reference reads each through its getter, so when the keys are equal it loads the word again; declare node fresh OP CELL (its reads at a new key reload the word)\n~gen0: line ~: error[width_view]: `~` is published as a uint64 (node view, node read), so it is a field of at most 8 bytes, or for a view a whole word declared checked W with W at most 8 (the reference reads it as uN::from_word; a wider value would lose its high bytes)\n~";
+var g0_pzk: [u64; 32];
 // Stale reads (#677): each read an op's code makes (g0_get) with the key
 // codes it reads at, canonical KeyRefs that g0_keq compares, and whether it
 // is a fresh let (it reloads the word). g0_xk0/g0_xk1/g0_xf: the next
@@ -1782,7 +1782,7 @@ fn g0_pf(k: u64) -> u64 {
     if g0_pzk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_pz[i] != 0 fuel 980 {
+        while g0_pz[i] != 0 fuel 1250 {
             if g0_pz[i] == '~' {
                 g0_pzk[n] = i + 1;
                 n = n + 1;
@@ -1795,7 +1795,7 @@ fn g0_pf(k: u64) -> u64 {
     if k > 0 {
         p = g0_pzk[k];
     }
-    while g0_pz[p] != '~' fuel 980 {
+    while g0_pz[p] != '~' fuel 1250 {
         if g0_pz[p] == '$' {
             g0_pre();
         } else {
@@ -2952,8 +2952,11 @@ fn g0_node() -> u64 {
         } else {
             // The legacy numeric publication is load64: never silently
             // truncate an opaque value or a field wider than eight bytes.
-            if st_k0ty[rs] != 0 || st_addr[rs] != 0 || st_b32[rs] != 0 || g0_sw[rs] == 0 || g0_sw[rs] > 8 {
+            if st_k0ty[rs] != 0 || st_addr[rs] != 0 || st_b32[rs] != 0 {
                 g0_nbad();
+            }
+            if g0_sw[rs] == 0 || g0_sw[rs] > 8 {
+                g0_wview(t, rs);
             }
             g0_n(141);
             put_src(st_s[rs], st_e[rs]);
@@ -3778,6 +3781,9 @@ fn g0_abi(g: u64) -> u64 {
             if g0_sb[vs] != 1 || st_kind[vs] != 1 || st_k0ty[vs] != 0 || t + 4 != nd_end[j] {
                 g0_nbad();
             }
+            if !((g0_sw[vs] >= 1 && g0_sw[vs] <= 8) || (g0_cw[vs] >= 1 && g0_cw[vs] <= 8)) {
+                g0_wview(t, vs);
+            }
             g0_n(57);
             g0_tok(g0_ntag(t + 3, T_NUMBER));
             g0_n(128);
@@ -4163,7 +4169,7 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
 // the same key share the word, as the reference's one struct read does.
 
 // The next g0_get reads at key codes a, b.
-fn g0_xk(a: u64, b: u64) -> u64 {
+@total fn g0_xk(a: u64, b: u64) -> u64 {
     g0_xs = 1;
     g0_xk0 = a;
     g0_xk1 = b;
@@ -4298,5 +4304,19 @@ fn g0_stale() -> u64 {
         }
         i = i + 1;
     }
+    return 0;
+}
+
+// error[width_view] at token t: cell c is published as a uint64 (a node
+// view's return, a node read's load64) but may hold a wider value. Exits 4.
+fn g0_wview(t: u64, c: u64) -> u64 {
+    n_out = 0;
+    g0_pf(14);
+    put_num(line_at(t));
+    g0_pf(15);
+    put_src(st_s[c], st_e[c]);
+    g0_pf(16);
+    tlc_eflush();
+    exit(4);
     return 0;
 }

@@ -607,7 +607,11 @@ bugs it rejects (tests/gen0):
 |---|---|---|---|
 | TIP-403 whole-record writes kept a record word's stray unused bytes from T4 (and setReceivePolicy's config word, found by this rule) | #672 | every byte of a packed word is a cell's or a `node pad` with its write mode; `whole` pads are cleared from T4 by construction | bad_pad_unused (exit 4, line 19), pad_whole; tests/node/pcvec registry_padding, registry_recv_padding |
  `view CELL = SEL` returns map cell CELL at the call's address
-argument as a uint64 (metered); an abi op's u64 parameter decodes as an ABI
+argument as a uint64 (metered), so CELL is a field of at most 8 bytes or a
+whole word declared `checked W` with W at most 8, and a `read CELL`'s
+cell a field of at most 8 bytes, else gen0 stops with error[width_view]
+(a wider value would lose its high bytes where the reference's from_word
+reverts: bugrev/credits_width_673 puts #673's whole-word balance back); an abi op's u64 parameter decodes as an ABI
 uint64 and `arg P enum K` as a uint8 below K, both strict from T11 (a dirty
 word or out-of-range value reverts empty); an `abi` without `returns`
 returns no data. In a program with transient cells, `entry OP` (no event)

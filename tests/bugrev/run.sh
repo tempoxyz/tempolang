@@ -98,7 +98,7 @@ one() {
     perl -0pe "$edit" "$ROOT/$gen0" > "$d/prog.tl"
     if cmp -s "$ROOT/$gen0" "$d/prog.tl"; then fail "$name" "edit did not apply to $gen0"; return; fi
     if "$d/gen0" "$d/prog.tl" tlbr > /dev/null 2> "$d/log"; then fail "$name" "gen0 accepts the reintroduced bug"; return; fi
-    if grep -qF -- "$diag" "$d/log"; then pass "$name" "$class: $(grep -m1 -o 'error\[[a-z_]*\].*' "$d/log" | cut -c1-120)"
+    if grep -qF -- "$diag" "$d/log"; then pass "$name" "$class: $( (grep -m1 -o 'error\[[a-z_]*\].*' "$d/log" || sed -n '1s/^gen0: //p' "$d/log") | cut -c1-120)"
     else fail "$name" "$(head -c 200 "$d/log")"; fi
     return
   fi
