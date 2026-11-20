@@ -21,8 +21,12 @@ const NP_ROLE_MINT = 3;
 // The role the node's callers ask the registry with: AuthRole::sender(),
 // recipient() and mint_recipient() are AuthRole::Transfer before T2
 // (AuthRole::transfer_or, tip403_registry/mod.rs), so a compound policy
-// checks both of its sub-policies for the user there.
-fn np_auth_role(role: u64) -> u64 {
+// checks both of its sub-policies for the user there. AuthRole is a unit
+// only np_auth_role makes (tl0c/units.tl): the registry's entry
+// (tlg_tip403_registry_do_is_authorized_as, gen0 "arg role AuthRole")
+// takes one, so passing a raw NP_ROLE_* there is error 115.
+unit AuthRole = np_auth_role;
+fn np_auth_role(role: u64) -> AuthRole {
     if gas_tempo < Fork.T2 {
         return 4;
     }
@@ -1478,6 +1482,9 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let tok = tf_w(30);
         hd_copy(tok, np_o() + 12, 20);
+        if np_is_tip20(tok) == 0 {               // TIP20Token::from_address(token_address)?
+            return np_rev(E_INVALID_TOKEN);
+        }
         r = np_t20_write_logo(tok, caller20, lp, ll);
         if r != NP_OK {
             return r;

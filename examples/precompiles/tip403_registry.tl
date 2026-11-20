@@ -1164,7 +1164,7 @@ node ghost created_out;
 node fresh create_compound_policy;
 node fresh set_receive_policy;
 node fresh is_authorized_as policy_type;
-node entry is_authorized_as metered returns auth_out;
+node entry is_authorized_as metered returns auth_out arg role AuthRole;
 node entry token_policy_id metered returns view_out;
 node entry get_policy_id_counter metered returns view_out;
 node entry check_receive_policy metered returns view_out;

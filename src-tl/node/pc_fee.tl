@@ -279,6 +279,9 @@ fn fe_mint(caller20: u64, ut: u64, vt: u64, amount: u64, to20: u64) -> u64 {
         return np_rev(FE_E_INSUFF_LIQ);
     }
     // system_transfer_from(fee manager, caller, amount) on the validator token
+    if np_is_tip20(vt) == 0 {                    // fe_usd(vt) proved it; Tip20Addr wants it here
+        return np_rev(FE_E_INVALID_TOKEN);
+    }
     r = np_t20_validate(vt, 0, caller20, hd_a_fm, amount);
     if r != NP_OK {
         return r;
@@ -830,6 +833,9 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     r = fe_pool_store(pk, ru, rv);
     if r != NP_OK {
         return r;
+    }
+    if np_is_tip20(ut) == 0 || np_is_tip20(vt) == 0 {   // fe_usd proved both; Tip20Addr wants it here
+        return np_rev(FE_E_INVALID_TOKEN);
     }
     r = np_t20_transfer(ut, hd_a_fm, 0, to20, au, 0, 0);
     if r != NP_OK {

@@ -836,7 +836,7 @@ fn decls() -> u64 {
         // unit and sealed items (tl0c/units.tl).
         let len = un_item_at(t);
         if len != 0 {
-            if len > 7 {
+            if len > 8 {
                 fail_at(1, 0);
             }
             tp = t + len;

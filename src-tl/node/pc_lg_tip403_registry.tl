@@ -3798,7 +3798,7 @@ fn tlg_tip403_registry_pforget(s: u64, k0: u64, k1: u64) -> u64 {
 
 var tlg_tip403_registry_rd_auth_out: u64;
 
-fn tlg_tip403_registry_do_is_authorized_as(x0: u64, x1: u64, x2: u64) -> u64 {
+fn tlg_tip403_registry_do_is_authorized_as(x0: u64, x1: u64, x2: AuthRole) -> u64 {
     let a = tlg_tip403_registry_nw() + 128;
     lr_set(a, x0, 0, 0, 0);
     w_from_be(a + 32, x1, 0, 20);

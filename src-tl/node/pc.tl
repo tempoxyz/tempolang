@@ -152,6 +152,12 @@ var np_v: u64;            // 32-byte value scratch
     return v;
 }
 
+// A TIP-20's address (pointer to its 20 bytes): only an address
+// np_is_tip20 was proved of (tl0c/units.tl "sealed NAME = p(x);") is one,
+// so the TIP-20 storage entry points (np_tip20, np_t20_*, tok: Tip20Addr)
+// never run on another precompile's or account's storage: as the
+// reference's TIP20Token::from_address, which fails InvalidToken first.
+sealed Tip20Addr = np_is_tip20(a20);
 @total @span(a20, 12) fn np_is_tip20(a20: u64) -> u64 {
     return load8(a20) == 0x20 && load8(a20 + 1) == 0xc0 && hd_iszero(a20 + 2, 10);
 }

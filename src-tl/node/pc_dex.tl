@@ -134,7 +134,7 @@ var dx_ncalls: [u64; 64];
 }
 
 // TempoPrecompileError::under_overflow(): Panic(0x11), a system error.
-fn dx_overflow() -> u64 {
+@total fn dx_overflow() -> u64 {
     np_rev(0x4e487b71);
     let o = np_o();
     hd_zero(o + 4, 32);
@@ -145,7 +145,7 @@ fn dx_overflow() -> u64 {
 }
 
 // TickOutOfBounds(int16 tick): the tick sign-extended.
-fn dx_rev_tick(sel: u64, tb: u64) -> u64 {
+@total fn dx_rev_tick(sel: u64, tb: u64) -> u64 {
     let p = dx_alloc(32);
     if tb < 32768 {
         let i = 0;
@@ -324,7 +324,7 @@ fn dx_quote_of(tok20: u64, out20: u64) -> u64 {
 }
 
 // check_not_paused.
-fn dx_not_paused(tok20: u64) -> u64 {
+fn dx_not_paused(tok20: Tip20Addr) -> u64 {
     let r = np_t20_paused(tok20);
     if r != NP_OK {
         return r;
@@ -362,7 +362,7 @@ fn dx_authorized(tok20: u64, from20: u64, to20: u64) -> u64 {
 
 // TIP20 currency() == "USD" (validate_usd_currency): the whole string, every
 // chunk of a long one metered (pc_tip20.tl np_t20_is_usd).
-fn dx_usd(tok20: u64) -> u64 {
+fn dx_usd(tok20: Tip20Addr) -> u64 {
     let r = np_t20_is_usd(tok20);
     if r != NP_OK {
         if r == NP_REV {
@@ -1658,6 +1658,9 @@ fn dx_transfer_from(tok20: u64, from20: u64, amt: u64) -> u64 {
 
 // decrement_balance_or_transfer_from(sender, token, amount, check_pause).
 fn dx_debit(sender20: u64, tok20: u64, amt: u64, check_pause: u64) -> u64 {
+    if np_is_tip20(tok20) == 0 {                 // TIP20Token::from_address(token)?
+        return dx_rev(E_INVALID_TOKEN_T20);
+    }
     let r = dx_authorized(tok20, sender20, dx_a);
     if r != NP_OK {
         return r;
@@ -1889,6 +1892,9 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
     if r != NP_OK {
         return r;
     }
+    if np_is_tip20(non20) == 0 {                 // TIP20Token::from_address(non_escrow_token)?
+        return dx_rev(E_INVALID_TOKEN_T20);
+    }
     r = dx_authorized(non20, dx_a, sender20);
     if r != NP_OK {
         return r;
@@ -1900,6 +1906,9 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
         }
     }
     if ibo {
+        if np_is_tip20(esc20) == 0 {             // TIP20Token::from_address(escrow_token)?
+            return dx_rev(E_INVALID_TOKEN_T20);
+        }
         r = dx_authorized(esc20, sender20, dx_a);
         if r != NP_OK {
             return r;
@@ -2149,6 +2158,9 @@ const E_INVALID_TOKEN_T20 = 0xc1ab6dc1;
     if w_lt(ub, esc) {
         return dx_rev(DXE_INSUF_BAL);
     }
+    if np_is_tip20(esc20) == 0 {                 // TIP20Token::from_address(escrow_token)?
+        return dx_rev(E_INVALID_TOKEN_T20);
+    }
     r = dx_not_paused(esc20);
     if r != NP_OK {
         return r;
@@ -2156,6 +2168,9 @@ const E_INVALID_TOKEN_T20 = 0xc1ab6dc1;
     r = dx_authorized(esc20, f + 64, dx_a);
     if r != NP_OK {
         return r;
+    }
+    if np_is_tip20(non20) == 0 {                 // TIP20Token::from_address(non_escrow_token)?
+        return dx_rev(E_INVALID_TOKEN_T20);
     }
     r = dx_not_paused(non20);
     if r != NP_OK {
@@ -3063,7 +3078,7 @@ fn dx_ret_u128(w: u64) -> u64 {
     return np_ret32(p);
 }
 
-fn dx_unknown(sel: u64) -> u64 {
+@total fn dx_unknown(sel: u64) -> u64 {
     np_rev(0xaa4bc69a);
     let npo1 = np_o();
     hd_zero(npo1 + 4, 32);
@@ -3231,7 +3246,7 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
 // ---- views and the remaining entry points ---------------------------------------------
 
 // int16 return word.
-fn dx_ret_tick(tb: u64) -> u64 {
+@total fn dx_ret_tick(tb: u64) -> u64 {
     dx_word_tick(np_o(), tb);
     np_out_len = 32;
     return NP_OK;
