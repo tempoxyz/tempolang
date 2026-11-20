@@ -146,6 +146,18 @@ fn vh_addr() -> u64 {
     return 0;
 }
 
+// An n-byte message array printed up to its NUL (at most 4096 bytes).
+@span(s, n) fn vga_puts(s: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && i < 4096 && load8(s + i) != 0 fuel 4096 {
+        put(load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+// (node/val_glue.tl prints with it too; the RPC-only build has no val_glue.)
+
 // "node: <what> <n>" without its end (vh_ok).
 @span(what, 16) fn vh_say(what: u64, n: u64) -> u64 {
     vga_puts(bufaddr(vh_m_node), 16);
@@ -258,16 +270,17 @@ fn vh_fund_line() -> u64 {
 }
 
 // One of the lines above (its tag read); prints a node: line for each.
+// For J, its port (65536 when none), which node/val_glue.tl listens on
+// and ends the line with vh_ok.
 fn vh_line(tag: u64) -> u64 {
+    let ret = 0;
     if tag == 'J' {
         let port = get_dec();
         vh_say(bufaddr(vh_m_ws), port);
-        // node/val_rpc.tl vr_listen: bit 32, the second listener
-        let r = 1;
+        ret = 65536;
         if port < 65536 {
-            r = vgl_vr_listen(port | (1 << 32));
+            ret = port;
         }
-        vh_ok(r);
     } else if tag == 'Q' {
         vh_fund_line();
     } else if tag == 'X' || tag == 'Y' {
@@ -292,7 +305,7 @@ fn vh_line(tag: u64) -> u64 {
         vh_ok(vh_mfd[k] == 0);
     }
     skip_line();
-    return 0;
+    return ret;
 }
 
 // ---- metrics --------------------------------------------------------------
@@ -530,11 +543,9 @@ fn vh_serve() -> u64 {
     return 0;
 }
 
-// Before the mempool process forks (node/val_glue.tl, before spv_start):
-// the RPC's front workers (node/val_rpc.tl vr_listen), then the metrics
-// process when X or Y listens.
+// Before the mempool process forks (node/val_glue.tl, before spv_start,
+// after the RPC's front workers): the metrics process when X or Y listens.
 fn vh_go() -> u64 {
-    vgl_vr_listen(1 << 33);
     if vh_mfd[0] == 0 && vh_mfd[1] == 0 {
         return 0;
     }
