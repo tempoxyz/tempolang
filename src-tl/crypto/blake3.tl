@@ -84,13 +84,14 @@ fn ct_b3_g(a: u64, b: u64, c: u64, d: u64, x: u64, y: u64) -> u64 {
     let vb = b3_v[b];
     let vc = b3_v[c];
     let vd = b3_v[d];
-    va = (va + vb + b3_m[x]) & B3_M32;
+    // wadd: 32-bit words, every sum masked to 32 bits
+    va = wadd(wadd(va, vb), b3_m[x]) & B3_M32;
     vd = ct_b3_rotr(vd ^ va, 16);
-    vc = (vc + vd) & B3_M32;
+    vc = wadd(vc, vd) & B3_M32;
     vb = ct_b3_rotr(vb ^ vc, 12);
-    va = (va + vb + b3_m[y]) & B3_M32;
+    va = wadd(wadd(va, vb), b3_m[y]) & B3_M32;
     vd = ct_b3_rotr(vd ^ va, 8);
-    vc = (vc + vd) & B3_M32;
+    vc = wadd(vc, vd) & B3_M32;
     vb = ct_b3_rotr(vb ^ vc, 7);
     b3_v[a] = va;
     b3_v[b] = vb;
@@ -171,6 +172,7 @@ fn ct_b3_compress(ctr: u64, blen: u64, flags: u64) -> u64 {
 
 // b3_bw = the k <= 64 bytes at a as little-endian words, zero padded.
 // ct-public: a k
+@span(a, k) @pre(k <= 64)
 fn ct_b3_ldblk(a: u64, k: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
@@ -218,6 +220,7 @@ fn ct_b3_ldkey(a: u64) -> u64 {
 
 // Compress the chunk's full buffered block into its chaining value.
 // ct-public: a ctr flags
+@span(a, 64)
 fn ct_b3_chunk_block(a: u64, ctr: u64, flags: u64) -> u64 {
     ct_b3_ldblk(a, 64);
     let i = 0;
@@ -234,12 +237,20 @@ fn ct_b3_chunk_block(a: u64, ctr: u64, flags: u64) -> u64 {
     return 0;
 }
 
-// b3_cblk[at..at+k] = src[0..k].
-// ct-public: src at k
-fn ct_b3_fill(src: u64, at: u64, k: u64) -> u64 {
+// b3_cblk[at..at+k] = src[p..p+k] of the n bytes at src; 1 (the rest
+// uncopied) when at + k > 64 or p + k > n, which no caller passes.
+// ct-entry
+// ct-public: src n p at k
+@span(src, n) @pre(k <= 64 && at <= 64 && p <= n)
+fn b3_fill(src: u64, n: u64, p: u64, at: u64, k: u64) -> u64 {
     let i = 0;
     while i < k fuel 64 {
-        b3_cblk[at + i] = load8(src + i);
+        let d = at + i;
+        let s = p + i;
+        if d >= 64 || s >= n {
+            return 1;
+        }
+        b3_cblk[d] = load8(src + s);
         i = i + 1;
     }
     return 0;
@@ -247,6 +258,7 @@ fn ct_b3_fill(src: u64, at: u64, k: u64) -> u64 {
 
 // The output node of the current chunk into b3_ocv/b3_obw/... .
 // ct-public: a blen
+@span(a, blen) @pre(blen <= 64)
 fn ct_b3_chunk_node(a: u64, blen: u64) -> u64 {
     ct_b3_ldblk(a, blen);
     let i = 0;
@@ -286,6 +298,7 @@ fn ct_b3_node_cv(ctr: u64, blen: u64, flags: u64) -> u64 {
 
 // The output node becomes the parent of stack entry s and b3_ncv.
 // ct-public: s
+@pre(s < 54)
 fn ct_b3_parent_node(s: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -298,6 +311,7 @@ fn ct_b3_parent_node(s: u64) -> u64 {
 }
 
 // ct-public: s
+@pre(s < 54)
 fn ct_b3_push(s: u64) -> u64 {
     let i = 0;
     while i < 8 fuel 8 {
@@ -323,13 +337,21 @@ fn ct_b3_root_block(ctr: u64, blen: u64, flags: u64) -> u64 {
     return ct_b3_compress(ctr, blen, flags);
 }
 
-// dst[0..k] = bytes off..off+k of b3_o (little-endian), off + k <= 64.
-// ct-public: dst off k
-fn ct_b3_emit(dst: u64, off: u64, k: u64) -> u64 {
+// out[p..p+k] = bytes off..off+k of b3_o (little-endian), of the n bytes
+// at out; 1 (the rest unwritten) when off + k > 64 or p + k > n, which no
+// caller passes.
+// ct-entry
+// ct-public: out n p off k
+@span(out, n) @pre(k <= 64 && off <= 64 && p <= n)
+fn b3_emit(out: u64, n: u64, p: u64, off: u64, k: u64) -> u64 {
     let i = 0;
     while i < k fuel 64 {
         let b = off + i;
-        store8(dst + i, (b3_o[b >> 2] >> (8 * (b & 3))) & 255);
+        let s = p + i;
+        if b >= 64 || s >= n {
+            return 1;
+        }
+        store8(out + s, (b3_o[b >> 2] >> (8 * (b & 3))) & 255);
         i = i + 1;
     }
     return 0;
@@ -404,22 +426,36 @@ fn ct_b3_load(a: u64) -> u64 {
     return 0;
 }
 
-// Feed n bytes that fit in the current chunk.
-fn b3_chunk_update(src: u64, n: u64) -> u64 {
-    let p = 0;
-    while p < n fuel 2048 {
-        if b3_cblen == 64 {
+// Feed src[p..e] of the n bytes at src (e <= n: the caller's chunk room).
+@span(src, n) @pre(p <= n)
+fn b3_chunk_update(src: u64, n: u64, p: u64, e: u64) -> u64 {
+    let q = p;
+    let it = 0;
+    while q < e && q < n && it < 2048 fuel 2048 {
+        let bl = b3_cblen;
+        if bl >= 64 {
+            if bl > 64 {
+                rt_fatal(70);
+                return 0;
+            }
             ct_b3_chunk_block(bufaddr(b3_cblk), b3_cctr, b3_flags | b3_start_flag());
-            b3_cnb = b3_cnb + 1;
+            // wadd: at most 15 blocks per chunk (b3_update), no wrap
+            b3_cnb = wadd(b3_cnb, 1);
             b3_cblen = 0;
+            bl = 0;
         }
-        let k = 64 - b3_cblen;
-        if n - p < k {
-            k = n - p;
+        let k = 64 - bl;
+        let r = e - q;
+        if r < k {
+            k = r;
         }
-        ct_b3_fill(src + p, b3_cblen, k);
-        b3_cblen = b3_cblen + k;
-        p = p + k;
+        if b3_fill(src, n, q, bl, k) != 0 {
+            rt_fatal(70);
+            return 0;
+        }
+        b3_cblen = bl + k;
+        q = q + k;
+        it = it + 1;
     }
     return 0;
 }
@@ -428,71 +464,113 @@ fn b3_chunk_update(src: u64, n: u64) -> u64 {
 // subtrees: total is the number of chunks so far.
 fn b3_add_cv(total: u64) -> u64 {
     let t = total;
-    while (t & 1) == 0 fuel 64 {
-        b3_sn = b3_sn - 1;
-        ct_b3_parent_node(b3_sn);
+    let d = 0;
+    while d < 64 && (t & 1) == 0 fuel 64 {
+        let s = b3_sn;
+        if s == 0 || s > 54 {
+            rt_fatal(70);
+            return 0;
+        }
+        b3_sn = s - 1;
+        ct_b3_parent_node(s - 1);
         ct_b3_node_cv(0, 64, b3_flags | B3_PARENT);
         t = t >> 1;
+        d = d + 1;
     }
-    ct_b3_push(b3_sn);
-    b3_sn = b3_sn + 1;
+    let top = b3_sn;
+    if top >= 54 {
+        rt_fatal(70);
+        return 0;
+    }
+    ct_b3_push(top);
+    b3_sn = top + 1;
     return 0;
 }
 
-@trusted("absorbs n caller bytes at src; b3_cnb * 64 + b3_cblen <= 1024 and b3_sn < 54 hold between calls (b3_init, b3_init_keyed and every writer keep them)") fn b3_update(src: u64, n: u64) -> u64 {
+// The hasher globals keep b3_cnb <= 15, b3_cblen <= 64 and b3_sn <= 54
+// between calls (b3_init, b3_init_keyed and every writer); a state that
+// breaks them (a bad ct_b3_load) halts with 70.
+@span(src, n)
+fn b3_update(src: u64, n: u64) -> u64 {
     let p = 0;
-    while p < n fuel 1099511627776 {
-        if b3_cnb * 64 + b3_cblen == 1024 {
-            ct_b3_chunk_node(bufaddr(b3_cblk), b3_cblen);
-            ct_b3_node_cv(b3_cctr, b3_cblen, b3_flags | b3_start_flag() | B3_CHUNK_END);
-            let total = b3_cctr + 1;
+    let it = 0;
+    while p < n && it < 1099511627776 fuel 1099511627776 {
+        let nb = b3_cnb;
+        let bl = b3_cblen;
+        if nb > 15 || bl > 64 {
+            rt_fatal(70);
+            return 0;
+        }
+        if nb * 64 + bl == 1024 {
+            ct_b3_chunk_node(bufaddr(b3_cblk), bl);
+            ct_b3_node_cv(b3_cctr, bl, b3_flags | b3_start_flag() | B3_CHUNK_END);
+            // wadd: the chunk counter stays far below 2^64, no wrap
+            let total = wadd(b3_cctr, 1);
             b3_add_cv(total);
             b3_chunk_reset(total);
+            nb = 0;
+            bl = 0;
         }
-        let k = 1024 - (b3_cnb * 64 + b3_cblen);
-        if n - p < k {
-            k = n - p;
+        let k = 1024 - (nb * 64 + bl);
+        let r = n - p;
+        if r < k {
+            k = r;
         }
-        b3_chunk_update(src + p, k);
+        b3_chunk_update(src, n, p, p + k);
         p = p + k;
+        it = it + 1;
     }
     return 0;
 }
 
 // Output bytes seek..seek+outn of the XOF stream into out. Leaves the
 // hasher state as it was.
-@trusted("writes outn bytes at out from the hasher globals, whose bounds hold between calls (see b3_update)") fn b3_finalize_seek(out: u64, outn: u64, seek: u64) -> u64 {
-    ct_b3_chunk_node(bufaddr(b3_cblk), b3_cblen);
+@span(out, outn)
+fn b3_finalize_seek(out: u64, outn: u64, seek: u64) -> u64 {
+    let bl = b3_cblen;
+    let sn = b3_sn;
+    if bl > 64 || sn > 54 {
+        rt_fatal(70);
+        return 0;
+    }
+    ct_b3_chunk_node(bufaddr(b3_cblk), bl);
     let ctr = b3_cctr;
-    let blen = b3_cblen;
+    let blen = bl;
     let flg = b3_flags | b3_start_flag() | B3_CHUNK_END;
-    let i = b3_sn;
-    while i > 0 fuel 64 {
-        i = i - 1;
+    let d = 1;
+    while d <= sn && d < 65 fuel 64 {
         ct_b3_node_cv(ctr, blen, flg);
-        ct_b3_parent_node(i);
+        ct_b3_parent_node(sn - d);
         ctr = 0;
         blen = 64;
         flg = b3_flags | B3_PARENT;
+        d = d + 1;
     }
     let bc = seek / 64;
     let off = seek % 64;
     let p = 0;
-    while p < outn fuel 1099511627776 {
+    let it = 0;
+    while p < outn && it < 1099511627776 fuel 1099511627776 {
         ct_b3_root_block(bc, blen, flg | B3_ROOT);
         let k = 64 - off;
-        if outn - p < k {
-            k = outn - p;
+        let r = outn - p;
+        if r < k {
+            k = r;
         }
-        ct_b3_emit(out + p, off, k);
+        if b3_emit(out, outn, p, off, k) != 0 {
+            rt_fatal(70);
+            return 0;
+        }
         p = p + k;
         off = 0;
-        bc = bc + 1;
+        // wadd: seek / 64 plus the blocks written stays below 2^59, no wrap
+        bc = wadd(bc, 1);
+        it = it + 1;
     }
     return 0;
 }
 
-@total fn b3_finalize(out: u64, outn: u64) -> u64 {
+@total @span(out, outn) fn b3_finalize(out: u64, outn: u64) -> u64 {
     return b3_finalize_seek(out, outn, 0);
 }
 
@@ -515,6 +593,7 @@ fn b3_init_keyed(key: u64) -> u64 {
 
 // derive_key: the context string is hashed into the key of a second hasher
 // that takes the key material through b3_update.
+@span(ctx, ctxn)
 fn b3_init_derive(ctx: u64, ctxn: u64) -> u64 {
     b3_ivs();
     ct_b3_ivkey();
@@ -529,21 +608,23 @@ fn b3_init_derive(ctx: u64, ctxn: u64) -> u64 {
     return b3_chunk_reset(0);
 }
 
+@span(src, n, out, outn)
 fn b3_hash(src: u64, n: u64, out: u64, outn: u64) -> u64 {
     b3_init();
     b3_update(src, n);
     return b3_finalize(out, outn);
 }
 
+@span(key, 32, src, n, out, outn)
 fn b3_keyed(key: u64, src: u64, n: u64, out: u64, outn: u64) -> u64 {
     b3_init_keyed(key);
     b3_update(src, n);
     return b3_finalize(out, outn);
 }
 
+@span(ctx, ctxn, src, n, out, outn)
 fn b3_derive(ctx: u64, ctxn: u64, src: u64, n: u64, out: u64, outn: u64) -> u64 {
     b3_init_derive(ctx, ctxn);
     b3_update(src, n);
     return b3_finalize(out, outn);
 }
-@legacy;

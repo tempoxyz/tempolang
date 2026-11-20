@@ -1211,14 +1211,15 @@ additional default-node code. The ledger properties (ensures, modifies)
 added about 420 legacy lines to parse.tl and check.tl; scripts/autototal.sh
 --apply over every build list with parse.tl, check.tl or tlc.tl marked 52 of
 their functions @total (about 1,650 checked lines), which raises the
-ratchet to 35.1%.
+ratchet to 35.1%. Checking crypto/blake3.tl by default (its 296 legacy lines
+and two trusted functions become checked) adds to the checked share.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 104,384 | 34.9% |
-| `@trusted` | 8,967 | 3.0% |
-| legacy, unchecked (`@legacy;` files) | 185,679 | 62.1% |
-| total | 299,030 | |
+| checked (by default or `@total`) | 104,767 | 35.0% |
+| `@trusted` | 8,898 | 3.0% |
+| legacy, unchecked (`@legacy;` files) | 185,339 | 62.0% |
+| total | 299,004 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
@@ -1486,8 +1487,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/aes_ctr.tl` | `ax_iv8` | byte i < 16 of the caller's 16-byte IV, or 0 when iv is 0 |
 | `src-tl/crypto/blake2f.tl` | `b2f_rounds` | b2f_sg[s + 15] with s a multiple of 16 below 160 (wraps at 160), entries < 16 index b2f_m; r < 2^32 rounds |
 | `src-tl/crypto/blake2f.tl` | `b2f_jit_run` | calls b2f_jit, the code of crypto/x86_jit.tl xj_blake2b_build, which reads and writes only the 33 words of b2f_st |
-| `src-tl/crypto/blake3.tl` | `b3_update` | absorbs n caller bytes at src; b3_cnb * 64 + b3_cblen <= 1024 and b3_sn < 54 hold between calls (b3_init, b3_init_keyed and every writer keep them) |
-| `src-tl/crypto/blake3.tl` | `b3_finalize_seek` | writes outn bytes at out from the hasher globals, whose bounds hold between calls (see b3_update) |
 | `src-tl/crypto/bls12381_curve.tl` | `curve_init` | calls bj_init, the run-once JIT emitter |
 | `src-tl/crypto/bls12381_curve.tl` | `g1_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
 | `src-tl/crypto/bls12381_curve.tl` | `g2_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
