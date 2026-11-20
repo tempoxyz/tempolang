@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds src-tl/drivers/node_store_load.tl (node/store_load.tl over the node's
-# state stack, as tests/node/state_full/run.sh builds node_state_full) with
-# the engine stub. Usage: sh tests/store/build_store_load.sh OUT
+# state stack, as tests/node/state_full/run.sh builds node_state_full) over
+# the disk engine (store/eng.tl and its deps, from node/sources.sh's state
+# files). Usage: sh tests/store/build_store_load.sh OUT
 set -eu
 cd "$(dirname "$0")/../.."
 OUT=$1
@@ -18,4 +19,4 @@ echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TMPD/sf_exec.tl"
 SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| $S/node/store_load[_a-z]*.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
 # shellcheck disable=SC2086
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
-  $S/node/state_full.tl ${ENG_SRC:-$T/drivers/eng_mem_stub.tl} $S/node/store_load.tl $S/drivers/node_store_load.tl -o "$OUT"
+  $S/node/state_full.tl $S/node/store_load.tl $S/drivers/node_store_load.tl -o "$OUT"
