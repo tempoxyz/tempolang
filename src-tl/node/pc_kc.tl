@@ -831,31 +831,13 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         return kc_authorize(caller20, np_arg_addr(inp, 0), sigty, expiry, enforce, is_admin);
     }
-    if sel == 0xb07fbc1a {
-        // getTransactionKey()
-        let k = kc_w(0);
-        np_u64_32(k, 4);
-        let tk = kc_w(1);
-        r = np_tload(np_a_kc, k, tk);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret32(tk);
-    }
-    if sel == 0xbc298553 || sel == 0x9009a18d || sel == 0x0163e7ec {
-        // getKey / isAdminKey / getAllowedCalls (address account, address keyId)
+    if sel == 0xbc298553 || sel == 0x0163e7ec {
+        // getKey / getAllowedCalls (address account, address keyId)
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
         if sel == 0xbc298553 {
             return kc_get_key(np_arg_addr(inp, 0), np_arg_addr(inp, 1));
-        }
-        if sel == 0x9009a18d {
-            r = kc_is_admin(np_arg_addr(inp, 0), np_arg_addr(inp, 1));
-            if r != NP_OK {
-                return r;
-            }
-            return np_ret64(np_flag);
         }
         return kc_get_allowed(np_arg_addr(inp, 0), np_arg_addr(inp, 1));
     }
@@ -884,20 +866,6 @@ fn np_kc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
             np_out_len = 32;
         }
         return NP_OK;
-    }
-    if sel == 0x8e6c7e11 {
-        // isKeyAuthorizationWitnessBurned(address account, bytes32 witness)
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        let ws = kc_w(11);
-        kc_wit_slot(np_arg_addr(inp, 0), np_arg(inp, 1), ws);
-        let wv = kc_w(12);
-        r = np_sload(np_a_kc, ws, wv);
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(hd_iszero(wv, 32) == 0);
     }
     if sel == 0xf5456703 {
         // setAllowedCalls(address keyId, CallScope[] scopes)

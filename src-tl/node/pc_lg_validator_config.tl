@@ -155,6 +155,7 @@ fn tlg_validator_config_update_validator(a: u64) -> u64 {
         tlg_validator_config_put(1, w + 1056, w, a + 32);
         c = 0;
         tlg_validator_config_get(w + 1056, 4, a, w);
+        lr_bool(w + 1056);
         lr_set(w + 1088, 1, 0, 0, 0);
         if lr_cmp(w + 1056, w + 1088) == 1 {
             c = 1;
