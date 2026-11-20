@@ -2877,9 +2877,14 @@ tags list; tempo v1.18.3 adds T15, which the node's `HF_N` = 20 covers), and
 `zv_tempo_of` maps it to a Fork by a match with no `_` arm, so a variant added
 for a zones bump is error 80 until it names its Fork, instead of the old
 ordinal cast whose search stopped at 18 (`tests/tl0/enum_hardfork_new.tl`). What the enum does not catch is a gate that
-is missing or lossy: Genesis folded into T0 still needs `gas_genesis` for
-the checks T0 makes and Genesis skips (#104), and the lax pre-T11 decoding
-(#88, #99-#102) stays a vector test.
+is missing; a lossy one it does. Genesis runs as Fork.T0 (the node and the
+Zone EVM set `gas_genesis` with it), so `T0` is declared `folded`: a
+comparison (== != < > <= >=) with a folded variant is error 89, since it
+cannot tell the states apart, and the T0 gate is `tempo_is_t0()` (Rust's
+is_t0(): not Genesis), so the keychain's expiry check cannot run under
+Genesis again (#104; tests/tl0/enum_fold_*.tl, bugrev/genesis_t0_104).
+The lax pre-T11 decoding (#88, #99-#102) is one gate, np_abi_ok
+(bugrev/lax_gate_t11).
 
 Three more kinds are enums the same way. A transaction's type is `TxType`
 (`node/tempo.tl`: Legacy 0, Eip2930 1, Eip1559 2, Eip7702 4, Tempo 0x76, the

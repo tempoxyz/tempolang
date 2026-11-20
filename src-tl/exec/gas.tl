@@ -66,7 +66,7 @@ const DYN_TEMPO_ACCOUNT = 14; // Tempo 0xef configurable-account marker (T14+): 
 // runs on Ethereum Osaka; Fork.None is plain Ethereum (state tests).
 enum Fork {
     None,
-    T0,
+    T0 folded,    // also the node's Genesis (gas_genesis): compare through tempo_is_t0
     T1,       // TIP-1000 creation costs
     T1A,      // 30M per-tx gas cap
     T1B,
@@ -97,6 +97,13 @@ var gas_tempo: Fork;
 // blocks): gas_tempo is Fork.T0, but hardfork is_t0() checks fail (the
 // keychain's expiry-in-past check). Set per block by node_adapter.tl.
 var gas_genesis: u64;
+
+// Rust's is_t0(): a Tempo fork from T0 on, not Genesis. Fork.T0 is folded
+// (error 89 on any comparison with it: Genesis runs as it), so a T0 gate is
+// this call and cannot forget gas_genesis (#104).
+@total fn tempo_is_t0() -> u64 {
+    return gas_tempo != Fork.None && gas_genesis == 0;
+}
 @range(1) var gas_zone: u64;      // 1: a zone's schedule (gas_set_zone), 0: Tempo L1 / Ethereum
 
 // TIP-1154 (crates/hardfork/src/constants.rs L1_COMMITMENT_READ_GAS): a zone
@@ -280,7 +287,7 @@ var gas_set_tempo: u64;
     // Tempo's opcode table (crates/evm/src/handler/config.rs,
     // tempo_opcode_config): MILLIS_TIMESTAMP before T1C, the SSTORE override
     // (storage credits from T7, same static entry), 0xef from T14.
-    if tempo >= Fork.T0 && tempo < Fork.T1C {
+    if tempo != Fork.None && tempo < Fork.T1C {
         op_set(0x4f, 2, DYN_NONE);            // MILLIS_TIMESTAMP
     }
     if tempo >= Fork.T14 {

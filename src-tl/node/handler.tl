@@ -3569,7 +3569,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
             return 2;                // retired root: InvalidSignatureType
         }
     }
-    if gas_tempo >= Fork.T0 && gas_genesis == 0 && expiry <= now {
+    if tempo_is_t0() && expiry <= now {
         return 2;                    // ExpiryInPast (is_t0(): not under Genesis)
     }
     let old = hd_kb(4);

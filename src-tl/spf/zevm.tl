@@ -582,6 +582,11 @@ fn zv_env(ph: u64) -> u64 {
     tx_set_fork(FORK_OSAKA);
     tx_set_tempo(zv_tempo);
     gas_set_fork(FORK_OSAKA, zv_tempo);
+    // Genesis runs as Fork.T0 but is_t0() fails (tempo_is_t0, #104)
+    gas_genesis = 0;
+    if zv_spec == Hardfork.Genesis {
+        gas_genesis = 1;
+    }
     ev_fork = FORK_OSAKA;
     tempo_set_millis(zv_millis);
     zpc_set_millis(zv_millis);

@@ -419,7 +419,7 @@ fn kc_authorize(caller20: u64, key20: u64, sigty: u64, expiry: u64, enforce: u64
     }
     // is_t0(): not under Genesis (gas_genesis), where an expiry of 0 or in
     // the past is stored as given
-    if gas_tempo >= Fork.T0 && gas_genesis == 0 && expiry <= kc_now() {
+    if tempo_is_t0() && expiry <= kc_now() {
         return np_rev(KC_E_PAST);
     }
     let ks: Packed = kc_w(3);
