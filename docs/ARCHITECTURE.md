@@ -1159,21 +1159,22 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 34.9% of src-tl function lines.
+Ratchet: checked >= 35.0% of src-tl function lines.
 
 The loadgen and witness-state work added legacy lines without losing checked
 code, temporarily lowering the ratchet to 34.8%. Proving the existing fe64
 multiply bounds adds 159 checked lines; removing three unused registry
 helpers removes 48 legacy lines. This restores the 34.9% ratchet without
 new trust. The fe64 proof covers an optional/reference implementation, not
-additional default-node code.
+additional default-node code. Checking crypto/secp256k1_sign.tl by
+default (its 321 legacy lines become checked) raises it to 35.0%.
 
 | src-tl function lines | lines | share |
 |---|---|---|
-| checked (by default or `@total`) | 104,384 | 34.9% |
-| `@trusted` | 8,967 | 3.0% |
-| legacy, unchecked (`@legacy;` files) | 185,679 | 62.1% |
-| total | 299,030 | |
+| checked (by default or `@total`) | 104,675 | 35.0% |
+| `@trusted` | 8,947 | 3.0% |
+| legacy, unchecked (`@legacy;` files) | 185,314 | 62.0% |
+| total | 298,936 | |
 
 Range facts. The checker (`src-tl/tl0c/safety.tl`) proves trap sites
 with intervals per local, and also: scalar globals tracked like locals
