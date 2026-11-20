@@ -30,7 +30,7 @@ const ED_CMAX = 3000;
 const ED_SIM = 16777216;
 const ED_FUEL = 1099511627776;
 
-var ed_words: [u8; 512] = "eng_dst|mode|seed|blocks|commits|aborts|crashes|survived|violations|VIOLATION|root|acct|slot|iter|accts|code|meta|open_rc|pending|bulk_root|staged_root|bulk_open|rc5|whole|fresh|reopens|wipes|canary|commit_rc|empty_root|bulk_rc|";
+var ed_words: [u8; 512] = "eng_dst|mode|seed|blocks|commits|aborts|crashes|survived|violations|VIOLATION|root|acct|slot|iter|accts|code|meta|open_rc|pending|bulk_root|staged_root|bulk_open|rc5|whole|fresh|reopens|wipes|canary|commit_rc|empty_root|bulk_rc|acct_sroot|";
 var ed_arg: [u8; 64];
 
 var ed_rng: u64;
@@ -265,6 +265,31 @@ fn ed_root_of(m: u64, out: u64) -> u64 {
     return 0;
 }
 
+// The empty trie's root, keccak(0x80) =
+// 0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421, from
+// the literal (not from the code under test).
+var ed_eroot_hex: [u8; 65] = "56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421";
+var ed_eroot_b: u64;
+
+fn ed_hexv(c: u64) -> u64 {
+    if c >= 'a' {
+        return c - 'a' + 10;
+    }
+    return c - '0';
+}
+
+fn ed_eroot() -> u64 {
+    if ed_eroot_b == 0 {
+        ed_eroot_b = arena_alloc(32);
+        let i = 0;
+        while i < 32 fuel 32 {
+            store8(ed_eroot_b + i, ed_hexv(ed_eroot_hex[2 * i]) * 16 + ed_hexv(ed_eroot_hex[2 * i + 1]));
+            i = i + 1;
+        }
+    }
+    return ed_eroot_b;
+}
+
 // Every read against model m (committed state, nothing staged).
 fn ed_check(m: u64) -> u64 {
     let t = ed_t;
@@ -321,6 +346,10 @@ fn ed_check(m: u64) -> u64 {
         }
         if cnt != nz {
             ed_violation(13, i);
+        }
+        // an account with no slots reports the empty trie's root at +72
+        if f == 1 && nz == 0 && ed_eq(t + 136, ed_eroot(), 32) == 0 {
+            ed_violation(31, i);
         }
         i = i + 1;
     }
