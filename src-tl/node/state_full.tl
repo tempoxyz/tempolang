@@ -1647,7 +1647,11 @@ var sf_bl_merged: u64;        // of which on a slot already set
 
 // parent_root32 as the state block number must start from (the alias).
 fn sf_parent_root(number: u64, parent_root32: u64) -> u64 {
-    if parent_root32 != 0 && number == 1 && sf_al_sealed == 1 && st_eq(parent_root32, sf_al_from, 32) == 1 {
+    // block 1's parent is block 0 (pinned by its hash elsewhere): whatever
+    // root its header carries (the alloc's, or a regenesis's new genesis
+    // root over the same accounts, Rust bin/tempo/src/regenesis.rs), block
+    // 1 runs on alloc + the state files
+    if parent_root32 != 0 && number == 1 && sf_al_sealed == 1 {
         return sf_al_to;
     }
     return parent_root32;
