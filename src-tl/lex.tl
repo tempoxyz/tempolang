@@ -106,7 +106,7 @@ var lex_pos: u64;
     return 0;
 }
 
-fn lex() -> u64 {
+@total fn lex() -> u64 {
     let i = 0;
     let line = 1;
     let n = len;

@@ -46,13 +46,23 @@ run rb tlb drive_rb "a rollback op: a revert after writes, each write metered"
 run fresh_let tlf drive_fresh_let "a fresh let loads its packed word again, other kept words stay"
 run pad_whole tlh drive_pad_whole "a whole pad cleared by its word's writes from T4, kept before; a kept pad stays"
 run checked tlk drive_checked "checked narrow reads: Panic(0x11) above the width, metered and unmetered; packed unchecked"
+# list.tl: list cells, a scalar view, system N and a raw entry (gen0 accepts
+# it; the node runs the generated current_committee module, whose behavior
+# tests/node/pcvec/committee.txt checks against the reference)
+if "$T/gen0" "$D/list.tl" tll > "$T/list.mod.tl" && grep -q 'fn tll_lset' "$T/list.mod.tl" &&
+   grep -q 'fn tll_lst' "$T/list.mod.tl" && grep -q 'return np_uns(153)' "$T/list.mod.tl" &&
+   grep -q 'fn tll_do_set(' "$T/list.mod.tl"; then
+  echo "PASS gen0 list: list cells, a scalar view, system N, a raw entry"
+else
+  echo "FAIL gen0 list: gen0 rejects tests/gen0/list.tl or its module lacks a list part"; fail=1
+fi
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*)
+      bad_input_host_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue

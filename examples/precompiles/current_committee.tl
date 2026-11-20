@@ -26,3 +26,17 @@ op set_committee_members(sender: address, new_epoch: u64, public_keys: bytes32) 
     epoch = new_epoch;
     ids = public_keys;
 }
+
+// The node's binding (gen0, src-tl/node/pc_lg_current_committee.tl). ids
+// is the Vec<bytes32> at slot 1: a list cell, so ids = public_keys copies
+// the keys (the node entry's, from the block header; the call's, an ABI
+// bytes32[]). getCommitteeMembers has no op: a view of both cells. A call
+// from the zero address is the system's, not modelled: unsupported.
+node account np_a_cc;
+node slot epoch = 0;
+node slot ids = 1 list;
+node entry set_committee_members raw;
+node abi_group PA_COMMITTEE;
+node view epoch u64 ids = 0xb2a275f9;
+node abi set_committee_members = 0x229bdd9c caller sender arg public_keys list mut system 153;
+node revert Unauthorized = 0x82b42900;
