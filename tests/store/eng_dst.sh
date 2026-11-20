@@ -1,0 +1,51 @@
+#!/bin/sh
+# Engine API v0 (src-tl/store/eng.tl) tests over simdisk, against a model:
+#   eng_dst d: random blocks (puts, slot deletes, del_account wipes and
+#     re-creates, code, meta, staged roots, aborts, reopens); after every
+#     commit the root equals the from-scratch root (state_root.tl) and every
+#     read matches the model
+#   eng_dst c: power loss at random disk ops; after eng_open the state is the
+#     model at k with acked <= k <= acked + 1
+#   eng_dst b: bulk import in random order (small chunks) vs the from-scratch
+#     root and the staged path; power loss during imports: eng_open returns 5
+#     (or the import is whole)
+#   canaries: 1 del_account skips the storage wipe, 2 a re-created account's
+#     storage root over stale storage, 3 kv commits without fsync (crash)
+#   eng_bench: a 50k-entry bulk import into a real file (filedisk +
+#     eng_file.tl: lock, reopen, root vs from-scratch)
+# Usage: sh tests/store/eng_dst.sh [BLOCKS] [SEEDS] [SCENARIOS]
+set -u
+cd "$(dirname "$0")/../.."
+TLC=${TLC:-tests/store/tlc}
+BLOCKS=${1:-60}
+SEEDS=${2:-3}
+SCEN=${3:-30}
+T=${TMPDIR:-/tmp}/tl-store-eng.$$
+mkdir -p "$T"
+trap 'rm -rf "$T"' EXIT
+S=src-tl/store
+BASE="src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/mpt_mem.tl $S/state_root.tl $S/lines.tl $S/kv_rng.tl"
+"$TLC" build0 $BASE $S/simdisk.tl $S/kv.tl $S/tdb_kv.tl $S/trie_db.tl $S/eng.tl $S/eng_sim.tl $S/drivers/eng_dst.tl -o "$T/eng_dst" >/dev/null || { echo "eng_dst build FAILED"; exit 1; }
+"$TLC" build0 $BASE $S/filedisk.tl $S/kv.tl $S/tdb_kv.tl $S/trie_db.tl $S/eng.tl $S/eng_file.tl $S/drivers/eng_bench.tl -o "$T/eng_bench" >/dev/null || { echo "eng_bench build FAILED"; exit 1; }
+run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
+num() { printf '%s\n' "$2" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+fail=0
+s=1
+while [ $s -le $SEEDS ]; do
+    for m in "d $s $BLOCKS" "c $s $SCEN" "b $s"; do
+        out=$(run "$T/eng_dst" $m); rc=$?
+        echo "$out" | tail -n 2
+        [ $rc -eq 0 ] || { echo "eng_dst FAIL $m rc=$rc"; fail=1; }
+    done
+    s=$((s+1))
+done
+for c in "d 1 60 1" "d 1 60 2" "d 2 60 2" "c 1 20 3"; do
+    out=$(run "$T/eng_dst" $c 2>&1); rc=$?
+    m=$(num violations "$(echo "$out" | tail -n 1)")
+    if [ $rc -eq 0 ] && [ "${m:-0}" = 0 ]; then echo "eng_dst FAIL canary '$c' not caught"; fail=1; else echo "eng_dst canary '$c' caught: rc=$rc violations=${m:-none}"; fi
+done
+out=$(run "$T/eng_bench" "$T/eng.img" 50000 256 5 64); rc=$?
+echo "$out" | tail -n 1 | sed 's/^/eng_dst /'
+[ $rc -eq 0 ] || { echo "eng_dst FAIL eng_bench rc=$rc"; fail=1; }
+[ $fail -eq 0 ] && echo "eng_dst PASS"
+exit $fail
