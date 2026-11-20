@@ -45,13 +45,15 @@ impl_datadir() { echo "$SD/dd/${SB_LABEL:-$1}-$2"; }
 # dataset log -> the one-validator devnet a lone validator runs on (made once
 # per dataset, unmeasured): $SD/<dataset>/node-devnet/genesis.json and the
 # plain consensus keys in its 127.0.0.1:8000/ (generate-localnet's are
-# age-encrypted); startup.sh and load.sh regenesis a datadir onto it
+# age-encrypted), on the dataset's chain id (the dump's accounts sign for it);
+# startup.sh and load.sh regenesis a datadir onto it
 impl_lone_devnet() {
   _nd=$SD/$1/node-devnet; _k=$_nd/127.0.0.1:8000
   if [ ! -f "$_k/signing.key" ]; then
     rm -rf "$_nd"
     "$SD/bin/tempo-xtask" generate-devnet --output "$_nd" --force --image-tag x \
-      --genesis-url file:///opt/tempo/config/genesis.json --chain-id 42429 --gas-limit 5000000000 \
+      --genesis-url file:///opt/tempo/config/genesis.json --chain-id "$(jq -r .config.chainId "$SD/$1/genesis.json")" \
+      --gas-limit 5000000000 \
       --general-gas-limit 1500000000 --epoch-length 302400 --accounts 20 \
       --validators 127.0.0.1:8000 --seed 1 > "$2.devnet" 2>&1 || sb_die "generate-devnet failed ($2.devnet)"
     mkdir -p "$_k"
