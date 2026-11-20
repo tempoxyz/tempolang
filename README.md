@@ -86,3 +86,4 @@ The native backend, tl0 and the DST need x86-64 Linux.
 - `tests/`: goldens frozen from the deleted Rust implementation, tl0 programs and inputs
 - `oracle/`: the differential oracle against Tempo's reference
 - `docs/ARCHITECTURE.md`: the design
+- `docs/STORAGE.md`: the disk-backed state engine (design, targets, baseline numbers)
