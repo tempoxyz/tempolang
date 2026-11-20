@@ -860,6 +860,23 @@ byte the ones built without the fee annotations. None of these sites is in
 a checked function yet ("0 in checked functions"): the node's files are
 `@legacy`, and the meter's checked share is 0.4%.
 
+#### Session types
+
+Multi-step type-state (`src-tl/tl0c/session.tl`, run inside the units
+pass, docs/TYPESTATE.md): `session Tx { -> Pending by tx_open; Pending ->
+Validated by tx_validate; Validated: tx_gas; ... }` declares a protocol's
+states and the only functions that move between them or read them. A
+state is a u64 to the code generator (the ELF is unchanged); a token of a
+state with a transition out is linear, followed through each function's
+paths and consumed exactly once. Errors 120 (a malformed session) to 127:
+121 a token made outside its transitions, 122 an undeclared operation,
+123 a token used after it was consumed, 124 one dropped, 125 one consumed
+on some paths only, 126 a use that consumes what it was lent, 127 a step
+taken before the previous step's result was checked non-zero. tests/session
+holds each rule's reject_X and the ok_X shapes (run from
+src-tl/tests/units.run). `tlc check0` ends with "sessions: ..." when the
+program declares one.
+
 #### Checks on by default
 
 tl0 is becoming one language, tl, whose checker proves what tl-ledger

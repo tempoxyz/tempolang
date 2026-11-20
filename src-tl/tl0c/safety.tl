@@ -6379,6 +6379,7 @@ fn tl0c_check0() -> u64 {
     sf_infer_report();
     // Units and sealed types (tl0c/units.tl; checked from sf_passes).
     un_report();
+    ses_report();
     if sf_nv != 0 {
         rt_fatal(1);
     }
