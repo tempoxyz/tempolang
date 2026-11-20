@@ -80,6 +80,18 @@ var es_ik: u64;      // iterator: hashed keys (32 each)
 var es_itn: u64;
 var es_iti: u64;
 var es_itcap: u64;
+var es_it2: u64;     // the sort's second buffers (es_it_room)
+var es_ik2: u64;
+var es_cnt: u64;     // bucket counts (65537 words)
+var es_linked: u64;  // 1: the per-account slot lists (a + 136, e + 96) are current
+var es_orphans: u64; // live slots of no live account seen by es_link
+var es_bh: u64;      // es_big_sroot: hashed keys and entries, then by bucket
+var es_bp: u64;
+var es_bh2: u64;
+var es_bp2: u64;
+var es_bcap: u64;
+var es_brefs: u64;   // 256 + 16 child references (32 each)
+var es_bnode: u64;   // one branch node's encoding
 var es_magic: [u8; 16] = "ESTUB001ESTUBEND";
 
 fn es_init() -> u64 {
@@ -94,6 +106,9 @@ fn es_init() -> u64 {
     es_root = arena_alloc(32);
     es_tmp = arena_alloc(512);
     es_itcap = 0;
+    es_cnt = mmap(65537 * 8);
+    es_brefs = mmap(272 * 32);
+    es_bnode = mmap(1024);
     es_ready = 1;
     return 0;
 }
@@ -213,6 +228,7 @@ fn es_alloc_slots(expected: u64) -> u64 {
 }
 
 fn es_reset(expected: u64) -> u64 {
+    es_linked = 0;
     es_zero(es_at, ES_ACAP * ES_AE);
     es_zero(es_ct, ES_CCAP * ES_CE);
     es_an = 0;
@@ -244,6 +260,7 @@ fn es_afind(addr: u64, create: u64) -> u64 {
             store64(e, 2);
             es_cp(e + 8, addr, 20);
             es_an = es_an + 1;
+            es_linked = 0;
             return e;
         }
         if es_eq(e + 8, addr, 20) == 1 {
@@ -273,6 +290,7 @@ fn es_sfind(addr: u64, slot: u64, create: u64) -> u64 {
             es_cp(e + 8, addr, 20);
             es_cp(e + 32, slot, 32);
             es_sn = es_sn + 1;
+            es_linked = 0;
             return e;
         }
         if es_eq(e + 32, slot, 32) == 1 && es_eq(e + 8, addr, 20) == 1 {
@@ -359,42 +377,186 @@ fn es_set_code(hash: u64, ptr: u64, len: u64) -> u64 {
 
 // ---- root (store/state_root.tl over every live account) ----
 
-fn es_compute_root(out: u64) -> u64 {
-    sr_begin();
+// The per-account slot lists: account a's first live slot entry at
+// a + 136 (index + 1), each entry's next at e + 96; kept until a new
+// account or slot entry appears (entries never move). Live slots whose
+// account is not live are left out and counted in es_orphans.
+fn es_link() -> u64 {
+    if es_linked == 1 {
+        return 0;
+    }
     let i = 0;
     while i < ES_ACAP fuel 1048577 {
         store64(es_at + i * ES_AE + 136, 0);
         i = i + 1;
     }
+    es_orphans = 0;
     i = 0;
     while i < es_scap fuel 67108865 {
         let e = es_st + i * ES_SE;
         if load64(e) == 1 {
             let a = es_afind(e + 8, 0);
-            if a == 0 {
-                exit(63);
+            if a == 0 || load64(a) != 1 {
+                es_orphans = es_orphans + 1;
+            } else {
+                store64(e + 96, load64(a + 136));
+                store64(a + 136, i + 1);
             }
-            if load64(a) != 1 {
-                exit(63);
-            }
-            store64(e + 96, load64(a + 136));
-            store64(a + 136, i + 1);
         }
         i = i + 1;
     }
-    i = 0;
+    es_linked = 1;
+    return 0;
+}
+
+fn es_list_count(a: u64) -> u64 {
+    let n = 0;
+    let s = load64(a + 136);
+    while s != 0 fuel 67108865 {
+        let e = es_st + (s - 1) * ES_SE;
+        if load64(e) == 1 {
+            n = n + 1;
+        }
+        s = load64(e + 96);
+    }
+    return n;
+}
+
+fn es_big_room(n: u64) -> u64 {
+    if n > es_bcap {
+        if es_bcap != 0 {
+            syscall6(11, es_bh, es_bcap * 32, 0, 0, 0, 0);
+            syscall6(11, es_bp, es_bcap * 8, 0, 0, 0, 0);
+            syscall6(11, es_bh2, es_bcap * 32, 0, 0, 0, 0);
+            syscall6(11, es_bp2, es_bcap * 8, 0, 0, 0, 0);
+        }
+        es_bh = mmap(n * 32);
+        es_bp = mmap(n * 8);
+        es_bh2 = mmap(n * 32);
+        es_bp2 = mmap(n * 8);
+        es_bcap = n;
+    }
+    return 0;
+}
+
+// A branch node of 16 hashed children (refs at r, 32 each) and no value:
+// its hash at out.
+fn es_branch16(r: u64, out: u64) -> u64 {
+    store8(es_bnode, 0xf9);
+    store8(es_bnode + 1, 0x02);
+    store8(es_bnode + 2, 0x11);
+    let j = 0;
+    while j < 16 fuel 16 {
+        store8(es_bnode + 3 + 33 * j, 0xa0);
+        es_cp(es_bnode + 4 + 33 * j, r + 32 * j, 32);
+        j = j + 1;
+    }
+    store8(es_bnode + 531, 0x80);
+    st_keccak256(es_bnode, 532, out);
+    return 0;
+}
+
+// The storage root of account a with n live slots, for tries past mpt.tl's
+// MPT_CAP leaves: one mpt.tl trie per first byte of the hashed key (31-byte
+// suffixes), then the two branch levels above them. Exact when all 256
+// first bytes occur (then both levels are full branches and every subtrie
+// root is hashed): exit 65 otherwise (never with uniform hashes at this
+// size).
+fn es_big_sroot(a: u64, n: u64, out: u64) -> u64 {
+    es_big_room(n);
+    es_zero(es_cnt, 257 * 8);
+    let j = 0;
+    let s = load64(a + 136);
+    while s != 0 fuel 67108865 {
+        let e = es_st + (s - 1) * ES_SE;
+        if load64(e) == 1 {
+            st_keccak256(e + 32, 32, es_bh + 32 * j);
+            store64(es_bp + 8 * j, e);
+            let b = load8(es_bh + 32 * j);
+            store64(es_cnt + 8 * (b + 1), load64(es_cnt + 8 * (b + 1)) + 1);
+            j = j + 1;
+        }
+        s = load64(e + 96);
+    }
+    let b = 0;
+    while b < 256 fuel 256 {
+        if load64(es_cnt + 8 * (b + 1)) == 0 {
+            exit(65);
+        }
+        store64(es_cnt + 8 * (b + 1), load64(es_cnt + 8 * (b + 1)) + load64(es_cnt + 8 * b));
+        b = b + 1;
+    }
+    j = 0;
+    while j < n fuel 67108865 {
+        let b2 = load8(es_bh + 32 * j);
+        let d = load64(es_cnt + 8 * b2);
+        store64(es_cnt + 8 * b2, d + 1);
+        es_cp(es_bh2 + 32 * d, es_bh + 32 * j, 32);
+        store64(es_bp2 + 8 * d, load64(es_bp + 8 * j));
+        j = j + 1;
+    }
+    // es_cnt[b] is now bucket b's end
+    let v = es_tmp + 256;
+    let lo = 0;
+    b = 0;
+    while b < 256 fuel 256 {
+        let hi = load64(es_cnt + 8 * b);
+        let m = mpt_mark();
+        j = lo;
+        while j < hi fuel 67108865 {
+            let e = load64(es_bp2 + 8 * j);
+            let w = rlp_put_uint_be_s(es_tmp, 512, 256, e + 64, 32);
+            if !(w == 1 && load8(v) == 0x80) {
+                mpt_put(es_bh2 + 32 * j + 1, 31, v, w);
+            }
+            j = j + 1;
+        }
+        mpt_root(m, es_brefs + 32 * b);
+        mpt_truncate(m);
+        lo = hi;
+        b = b + 1;
+    }
+    let h = 0;
+    while h < 16 fuel 16 {
+        es_branch16(es_brefs + 32 * 16 * h, es_brefs + 32 * (256 + h));
+        h = h + 1;
+    }
+    es_branch16(es_brefs + 32 * 256, out);
+    return 0;
+}
+
+const ES_BIG = 1048576;
+
+fn es_compute_root(out: u64) -> u64 {
+    es_link();
+    if es_orphans != 0 {
+        exit(63);
+    }
+    sr_begin();
+    let i = 0;
     while i < ES_ACAP fuel 1048577 {
         let a = es_at + i * ES_AE;
         if load64(a) == 1 {
+            let n = es_list_count(a);
+            let sroot = es_tmp + 384;
+            if n > ES_BIG {
+                es_big_sroot(a, n, sroot);
+            }
             sr_account(a + 8, load64(a + 32), a + 40, a + 72);
             if es_iszero(a + 104, 32) == 0 {
                 sr_account_ext(a + 104);
             }
-            let s = load64(a + 136);
-            while s != 0 fuel 67108865 {
-                let e = es_st + (s - 1) * ES_SE;
-                sr_slot(e + 32, e + 64);
-                s = load64(e + 96);
+            if n > ES_BIG {
+                sr_storage_root(sroot);
+            } else {
+                let s = load64(a + 136);
+                while s != 0 fuel 67108865 {
+                    let e = es_st + (s - 1) * ES_SE;
+                    if load64(e) == 1 {
+                        sr_slot(e + 32, e + 64);
+                    }
+                    s = load64(e + 96);
+                }
             }
         }
         i = i + 1;
@@ -725,55 +887,88 @@ fn es_it_room(n: u64) -> u64 {
         }
         es_it = mmap(c * 8);
         es_ik = mmap(c * 32);
+        es_it2 = mmap(c * 8);
+        es_ik2 = mmap(c * 32);
         es_itcap = c;
     }
     return 0;
 }
 
-fn eng_slots_iter(addr: u64) -> u64 {
-    let n = 0;
-    let i = 0;
-    while i < es_scap fuel 67108865 {
-        let e = es_st + i * ES_SE;
-        if load64(e) == 1 && es_eq(e + 8, addr, 20) == 1 {
-            n = n + 1;
+// es_it / es_ik (n entries) by hashed key: a counting sort on its first two
+// bytes, then an insertion sort (which only moves entries within a bucket).
+fn es_sort_it(n: u64) -> u64 {
+    if n > 64 {
+        es_zero(es_cnt, 65537 * 8);
+        let j = 0;
+        while j < n fuel 67108865 {
+            let b = load8(es_ik + 32 * j) * 256 + load8(es_ik + 32 * j + 1);
+            store64(es_cnt + 8 * (b + 1), load64(es_cnt + 8 * (b + 1)) + 1);
+            j = j + 1;
         }
-        i = i + 1;
+        let b = 0;
+        while b < 65536 fuel 65536 {
+            store64(es_cnt + 8 * (b + 1), load64(es_cnt + 8 * (b + 1)) + load64(es_cnt + 8 * b));
+            b = b + 1;
+        }
+        j = 0;
+        while j < n fuel 67108865 {
+            let k = load8(es_ik + 32 * j) * 256 + load8(es_ik + 32 * j + 1);
+            let d = load64(es_cnt + 8 * k);
+            store64(es_cnt + 8 * k, d + 1);
+            store64(es_it2 + 8 * d, load64(es_it + 8 * j));
+            es_cp(es_ik2 + 32 * d, es_ik + 32 * j, 32);
+            j = j + 1;
+        }
+        let t = es_it;
+        es_it = es_it2;
+        es_it2 = t;
+        t = es_ik;
+        es_ik = es_ik2;
+        es_ik2 = t;
+    }
+    let j = 1;
+    while j < n fuel 67108865 {
+        let p = load64(es_it + j * 8);
+        es_cp(es_tmp, es_ik + j * 32, 32);
+        let q = j;
+        while q >= 1 fuel 67108865 {
+            if es_cmp(es_ik + (q - 1) * 32, es_tmp, 32) != 2 {
+                break;
+            }
+            store64(es_it + q * 8, load64(es_it + (q - 1) * 8));
+            es_cp(es_ik + q * 32, es_ik + (q - 1) * 32, 32);
+            q = q - 1;
+        }
+        store64(es_it + q * 8, p);
+        es_cp(es_ik + q * 32, es_tmp, 32);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The account's live slots through its list (es_link), in hashed-key order.
+fn eng_slots_iter(addr: u64) -> u64 {
+    es_link();
+    let a = es_afind(addr, 0);
+    let n = 0;
+    if a != 0 && load64(a) == 1 {
+        n = es_list_count(a);
     }
     es_it_room(n + 1);
     let k = 0;
-    i = 0;
-    while i < es_scap && k < n fuel 67108865 {
-        let e = es_st + i * ES_SE;
-        if load64(e) == 1 && es_eq(e + 8, addr, 20) == 1 {
-            store64(es_it + k * 8, e);
-            st_keccak256(e + 32, 32, es_ik + k * 32);
-            k = k + 1;
-        }
-        i = i + 1;
-    }
-    // shell sort by hashed key
-    let gap = n / 2;
-    while gap > 0 fuel 64 {
-        let j = gap;
-        while j < n fuel 67108865 {
-            let p = load64(es_it + j * 8);
-            es_cp(es_tmp, es_ik + j * 32, 32);
-            let q = j;
-            while q >= gap fuel 67108865 {
-                if es_cmp(es_ik + (q - gap) * 32, es_tmp, 32) != 2 {
-                    break;
-                }
-                store64(es_it + q * 8, load64(es_it + (q - gap) * 8));
-                es_cp(es_ik + q * 32, es_ik + (q - gap) * 32, 32);
-                q = q - gap;
+    if n > 0 {
+        let s = load64(a + 136);
+        while s != 0 && k < n fuel 67108865 {
+            let e = es_st + (s - 1) * ES_SE;
+            if load64(e) == 1 {
+                store64(es_it + k * 8, e);
+                st_keccak256(e + 32, 32, es_ik + k * 32);
+                k = k + 1;
             }
-            store64(es_it + q * 8, p);
-            es_cp(es_ik + q * 32, es_tmp, 32);
-            j = j + 1;
+            s = load64(e + 96);
         }
-        gap = gap / 2;
     }
+    es_sort_it(n);
     es_itn = n;
     es_iti = 0;
     return n;

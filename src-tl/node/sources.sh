@@ -126,12 +126,13 @@ if [ "${STATE_FILES:-}" = full ]; then
   # sb_store_load (the node input's F line of a file that is no
   # state-bloat dump): node/store_load.tl over the disk engine (store/eng.tl)
   # when this tree has both; STORE_ENGINE=stub links it over the TEST-ONLY
-  # in-memory engine stub (store/drivers/eng_mem_stub.tl, with
-  # store/state_root.tl) instead; else a stub loader (SB_E_FORMAT)
+  # in-memory engine stub (store/drivers/eng_mem_stub.tl; it needs
+  # store/state_root.tl, which the validator's list links) instead; else a
+  # stub loader (SB_E_FORMAT)
   if [ -f "$S/node/store_load.tl" ] && [ -f "$T/eng.tl" ]; then
     STATE_FILES="$STATE_FILES $T/eng.tl $S/node/store_load.tl"
   elif [ -f "$S/node/store_load.tl" ] && [ "${STORE_ENGINE:-}" = stub ]; then
-    STATE_FILES="$STATE_FILES $T/state_root.tl $T/drivers/eng_mem_stub.tl $S/node/store_load.tl"
+    STATE_FILES="$STATE_FILES $T/drivers/eng_mem_stub.tl $S/node/store_load.tl"
   else
     STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"
   fi
