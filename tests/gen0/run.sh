@@ -63,13 +63,24 @@ else
   echo "FAIL gen0 list: gen0 rejects tests/gen0/list.tl or its module lacks a list part"; fail=1
 fi
 run bytes_arg tlx drive_bytes_arg "a bytes argument decoded by a host before the op, a model cell"
+# vec.tl: a vec cell (element i at keccak256(pad32(N)) + i), its view with
+# the reference's Panic(0x32) and Panic(0x11), and an address alone in its
+# word (field 12 20 whole: written whole, no group load); the node runs the
+# generated validator_config module, which tests/node/pcvec/valconf.txt checks
+if "$T/gen0" "$D/vec.tl" tlv > "$T/vec.mod.tl" && grep -q 'keccak256(b + 96, 32, b + 64)' "$T/vec.mod.tl" &&
+   grep -q 'store8(np_o() + 35, 50)' "$T/vec.mod.tl" && grep -q 'store8(np_o() + 35, 17)' "$T/vec.mod.tl" &&
+   ! grep -q 'np_group_load' "$T/vec.mod.tl"; then
+  echo "PASS gen0 vec: a vec cell and its view, an address alone in its word"
+else
+  echo "FAIL gen0 vec: gen0 rejects tests/gen0/vec.tl or its module lacks a vec part"; fail=1
+fi
 for b in "$D"/bad_*.tl; do
   if "$T/gen0" "$b" tlp > /dev/null 2> "$T/err"; then
     echo "FAIL gen0 accepts $(basename "$b")"; fail=1
   else
     status=$?
     case "$(basename "$b")" in
-      bad_input_host_*|bad_input_wide_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*)
+      bad_input_host_*|bad_input_wide_*|bad_acct_mut_*|bad_acct.tl|bad_pad_*|bad_list_*|bad_bytes_*|bad_model_*|bad_vec_*|bad_whole_*)
         # These must reach binding validation, not fail the ledger checker.
         if [ "$status" -ne 4 ]; then
           echo "FAIL gen0 $(basename "$b"): exit $status, wanted binding rejection 4"; fail=1; continue

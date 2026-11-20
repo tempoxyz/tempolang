@@ -212,3 +212,38 @@ op set_next_full_dkg_ceremony(sender: address, epoch: u64) {
     require owner == sender else Unauthorized;
     next_dkg_ceremony = epoch;
 }
+
+// The node's binding (gen0, src-tl/node/pc_lg_validator_config.tl), for
+// changeOwner, setNextFullDkgCeremony and the views owner,
+// getNextFullDkgCeremony, validatorCount and validatorsArray; the other
+// selectors fall through to pc_vc.tl's np_vc_rest. validators_array is a vec
+// cell (element i at keccak(1) + i) whose length validator_count binds at
+// slot 1, read as the reference's u32 Vec length (Panic(0x11) past it).
+// owner and the elements are addresses alone in their words (field 12 20
+// whole: read as their low 20 bytes, written whole with no group load);
+// next_dkg_ceremony a checked u64. The record is the mapping at slot 2, its
+// fields at their word offsets; the string ids are bound to their head
+// words only for gen0 to read the program (no generated selector reaches
+// them yet).
+node account np_a_vc;
+node slot owner = 0 field 12 20 whole;
+node slot validators_array = 1 vec field 12 20 whole;
+node slot validator_count = 1 checked 4;
+node slot v_pubkey = 2;
+node slot v_active = 2 word 1 field 31 1;
+node slot v_index = 2 word 1 field 23 8;
+node slot v_address = 2 word 1 field 3 20;
+node slot v_inbound = 2 word 2;
+node slot v_outbound = 2 word 3;
+node slot next_dkg_ceremony = 3 checked 8;
+node pad 2 word 1 field 0 3 whole;
+node input ip_port_invalid;
+node fork_before pre_t1 = T1;
+node abi_group PA_VC else np_vc_rest;
+node abi change_owner = 0xa6f9dae1 caller sender mut;
+node abi set_next_full_dkg_ceremony = 0xc3576d46 caller sender mut;
+node view owner = 0x8da5cb5b;
+node view next_dkg_ceremony = 0x281a69ec;
+node view validator_count = 0x0f43a677;
+node view validators_array = 0x031fadbd;
+node revert Unauthorized = 0x82b42900;

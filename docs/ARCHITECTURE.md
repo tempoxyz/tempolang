@@ -527,6 +527,15 @@ ABI, and the host np_zv_host sets portal_of (an address input, read
 whole) and the configuration and proof flags, and runs the Nitro checks, charging their 40000 and 150000 per signature, only when
 verify reads attested. tests/node/pcvec/zone_verifier.txt pins its
 dispatch, calldata shapes, the cap and its gas against the reference.
+against the reference. `src-tl/node/pc_lg_validator_config.tl`, gen0's
+module of examples/precompiles/validator_config.tl (prefix
+tlg_validator_config), is the ValidatorConfig V1 precompile's call path
+(0xcccccccc..): pc.tl calls tlg_validator_config_abi, which answers
+changeOwner, setNextFullDkgCeremony and the views owner,
+getNextFullDkgCeremony, validatorCount and validatorsArray(uint256), and
+passes every other selector to pc_vc.tl's hand-written np_vc_rest
+(`abi_group PA_VC else np_vc_rest`). tests/node/pcvec/valconf.txt checks
+it against the reference.
 
 Node declarations (`node KIND ...;` after the program, parse.tl
 node_decl; the checker, interpreter and prover skip them: they bind cells
@@ -709,6 +718,20 @@ and no generated call reaches it, which gen0 checks, rejecting a model
 cell that another declaration names or that the body of any op a
 declaration names (an entry's, abi's or event's) mentions; the oracle's
 replay drops the bindings, so the reference still runs every op over it.
+Vec cells: `slot CELL = N vec` binds a map[u64] cell to the elements of a
+Vec at slot N (element i at keccak256(pad32(N)) + i), and a scalar cell
+bound to slot N with `checked 4` is its length, read as the reference's
+u32 Vec length (Panic(0x11) past it). `view CELL = SEL` (no op) on a vec
+cell is the reference's indexed getter SEL(uint256): an index past u64 or
+not below the metered length is Panic(0x32), and the element is read
+metered and narrowed as the cell's view (an address field its low bytes, a
+`checked W` value Panic(0x11) past W bytes). `field OFF WIDTH whole` (OFF +
+WIDTH = 32) says the value is alone in its word, as the reference stores
+an Address field or Vec<Address> element: read as its low bytes, written
+whole without the packed store's pre-T4 group load. tests/gen0/vec.tl is a
+positive module, and tests/gen0/bad_vec_*.tl and bad_whole_packed.tl the
+rejected uses (vec on a scalar or a map not keyed by u64, whole short of
+the word's end).
 
 Past bugs gen0 rejects (tests/gen0, run by tests/gen0/run.sh: each bad_X.tl
 is the buggy shape and gen0 must exit 4 on it; the fixed shape is the
@@ -729,7 +752,8 @@ moves balances, supply and cap, its cells metered SLOADs and SSTOREs (a
 cell read once is kept until written, so repeated reads load it once and
 a self-transfer's credit loads it again, as the reference does). Before
 T8 (reward accrual) the hand-written path stays. Every other precompile
-path but CurrentCommittee (pc_lg_current_committee.tl) is still the
+path but CurrentCommittee (pc_lg_current_committee.tl) and ValidatorConfig's
+owner, DKG and Vec selectors (pc_lg_validator_config.tl) is still the
 hand-written `src-tl/node/pc_*.tl`, checked against the
 reference only by the pcvec vectors, the oracle traces of its program and
 replay.
@@ -2482,6 +2506,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_storage_credits.tl` | `tlg_storage_credits_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_validator_config.tl` | `tlg_validator_config_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_zone_verifier.tl` | `tlg_zone_verifier_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_nitro.tl` | `zv_c` | word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_b` | raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE |
@@ -9176,10 +9201,21 @@ validators. Below the program, so left to a twin's codec: the strings'
 bytes and long-form data slots (keccak(b + 2) + i, and T5's zeroing of a
 longer old tail), bytes 0..2 of b + 1 (zero here; the twin keeps them before
 T4), the T11 calldata checks (UTF-8, uint64 and bool words) and the pre-T2
-error-message formatting. What gen0 needs to bind it: a Vec state (length
-slot plus keccak-indexed elements), record fields of one mapping as states
-sharing a base slot (packed sub-word fields at a byte offset and width), and
-string fields as ids over a codec the twin hand-writes.
+error-message formatting. Its node declarations bind every state: owner and
+the Vec elements as addresses alone in their words (`field 12 20 whole`),
+validators_array as a vec cell over slot 1 and validator_count as its
+`checked 4` length, the record fields as cells of the mapping at slot 2
+(`word K` and `field OFF WIDTH`, bytes 0..2 of b + 1 a whole pad) and the
+string ids at their head words, which no generated selector reaches yet.
+gen0 generates changeOwner, setNextFullDkgCeremony, owner,
+getNextFullDkgCeremony, validatorCount and validatorsArray
+(src-tl/node/pc_lg_validator_config.tl); its views revert Panic(0x11) on a
+DKG word past u64 or a length past u32, as the reference does (the twin
+returned the DKG word's low 8 bytes and answered the length unsupported).
+Still hand-written behind `else np_vc_rest` in pc_vc.tl and pc_vc2.tl:
+validators, getValidators, addValidator, updateValidator and the two
+status changes, which need the strings' codec (Solidity short and long
+string storage, T5's tail clearing) and the whole-record rewrite.
 
 **validator_config_v2** (examples/precompiles/validator_config_v2.tl
 against ValidatorConfigV2, with ValidatorConfig V1 in the same storage as
