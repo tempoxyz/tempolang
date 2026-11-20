@@ -119,41 +119,37 @@ var if_pc_gas: u64;
 // history slot in the node's state; a hash neither holds (a witness replay
 // or snapshot resume younger than 256 blocks) sets if_bh_miss, which makes
 // the block's execution unavailable rather than wrong.
-var if_bh: u64;               // 256 x 32 bytes
+const IF_BH_N = 8192;         // 256 x 32 bytes
+var if_bh: u64;               // IF_BH_N bytes
 var if_bh_num: [u64; 256];    // number + 1 of the hash in each slot, 0 empty
 var if_bh_miss: u64;
 
 // The BLOCKHASH ring, made on first use.
 @total @once fn if_bh_init() -> u64 {
     if if_bh == 0 {
-        if_bh = nd_alloc(256 * 32);
+        if_bh = nd_alloc(IF_BH_N);
     }
     return if_bh;
 }
 
-fn if_bh_put(n: u64, h32: u64) -> u64 {
+@span(h32, 32) fn if_bh_put(n: u64, h32: u64) -> u64 {
     if_bh_init();
+    if if_bh == 0 {
+        return 0;                       // never: if_bh_init allocates it
+    }
     let s = n % 256;
-    let d = if_bh + 32 * s;
-    store64(d, load64(h32));
-    store64(d + 8, load64(h32 + 8));
-    store64(d + 16, load64(h32 + 16));
-    store64(d + 24, load64(h32 + 24));
-    if_bh_num[s] = n + 1;
+    rlp_copy(mem_sl(if_bh, IF_BH_N, 32 * s, 32), h32, 32);
+    if_bh_num[s] = wadd(n, 1);
     return 0;
 }
 
 // The hash of block n into out32: 1 when the ring holds it, else 0.
-fn if_bh_get(n: u64, out32: u64) -> u64 {
+@span(out32, 32) fn if_bh_get(n: u64, out32: u64) -> u64 {
     let s = n % 256;
-    if if_bh == 0 || if_bh_num[s] != n + 1 {
+    if if_bh == 0 || if_bh_num[s] != wadd(n, 1) {
         return 0;
     }
-    let p = if_bh + 32 * s;
-    store64(out32, load64(p));
-    store64(out32 + 8, load64(p + 8));
-    store64(out32 + 16, load64(p + 16));
-    store64(out32 + 24, load64(p + 24));
+    rlp_copy(out32, mem_sl(if_bh, IF_BH_N, 32 * s, 32), 32);
     return 1;
 }
 
@@ -245,4 +241,3 @@ var if_code_len: u64;
 // Makes this block's writes the new parent state (after the roots matched).
 
 // Drops this block's writes (block rejected).
-@legacy;
