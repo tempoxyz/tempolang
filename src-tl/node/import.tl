@@ -2007,7 +2007,6 @@ var imp_px_k12: [u8; 8] = "TL_VPX=";
 var imp_px_vcan: u64;        // TL_VPX_CANARY=1 (tests): the persistent workers skip the mirror
 var imp_px_k13: [u8; 16] = "TL_VPX_CANARY=";
 var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hints (handler.tl px_hints)
-const PX_PF_D = 4;           // the committer prefetches the hinted records of the record this many ahead
 
 // Warm build (TL_WARM_BUILD=1, with TL_PAR=): a build's transactions run on
 // the persistent workers (node/vpx.tl) rather than on workers forked for
@@ -4500,24 +4499,6 @@ fn imp_px_waitall(n: u64) -> u64 {
     return 0;
 }
 
-// The hinted state records of the record PX_PF_D after tx k, when it is
-// in, into the cache (handler.tl exec_par_pf).
-// TL_PARX only (imp_px_on 2), whose headers carry their window's generation.
-fn imp_px_pf(k: u64) -> u64 {
-    if imp_px_on != 2 {
-        return 0;
-    }
-    let g = imp_pa_g + k + PX_PF_D;
-    if g >= imp_pa_cap {
-        return 0;
-    }
-    let h = imp_pa_hdr + PX_HDR * g;
-    if imp_px_state(h) == 1 {
-        exec_par_pf(imp_pa_tab + load64(h + 8));
-    }
-    return 0;
-}
-
 // Sub-blocks (TL_SUBBLK, node/val_glue.tl vg_sb_*). A builder (imp_sb_rec
 // 1) runs each transaction of its build through exec_par_run, keeping its
 // writes, and notes its record (imp_sb_rof: offset + 1 in imp_sb_rbuf, 0
@@ -4607,7 +4588,6 @@ fn imp_px_exec(k: u64, t: u64, env: u64) -> u64 {
     } else {
         w = k % imp_px_w;
     }
-    imp_px_pf(k);
     let i = 0;
     let t0 = imp_px_us();
     let tw0 = 0;                 // imp_px_ww's clock at the first look that waits

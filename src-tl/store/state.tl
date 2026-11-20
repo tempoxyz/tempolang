@@ -252,10 +252,6 @@ var st_fixp: u64;
     st_srt = mmap(8 * st_cfg_slots + 8);
     st_srt2 = mmap(8 * st_cfg_slots + 8);
     st_scnt = mmap(8 * 65536);
-    // state_hint_pf's stub: 0f 18 0f, 0f 18 4f 40, c3
-    st_pf_code = mmap(4096);
-    store64(st_pf_code, 0xc3404f180f0f180f);
-    mprotect(st_pf_code, 4096, 5);
     st_keccak256(st_tmp, 0, st_kempty);
     st_atrie = 0;
     st_root_ok = 0;
@@ -497,7 +493,6 @@ fn st_mem_set(a: u64) -> u64 {
 // committer keeps another key) is refused and the probe runs as before.
 var st_want: u64;     // the record offered to the next read (0: none)
 var st_hint_n: u64;   // offers taken
-var st_pf_code: u64;  // prefetcht0 [rdi], [rdi + 64]; ret (state_hint_pf)
 
 // 1 when a is an account record of the slab whose key is addr20.
 fn st_hint_acct(a: u64, addr20: u64) -> u64 {
@@ -558,18 +553,6 @@ fn state_hint_find(addr20: u64, slot32: u64) -> u64 {
 // The offers taken so far.
 @total fn state_hint_hits() -> u64 {
     return st_hint_n;
-}
-
-// Brings record h's first two cache lines in (prefetcht0, which never
-// faults and writes nothing), when it lies in the account or slot slab.
-fn state_hint_pf(h: u64) -> u64 {
-    if st_ready == 0 || h == 0 || st_pf_code == 0 {
-        return 0;
-    }
-    if (h >= st_sslab && h < st_sslab + ST_S_SIZE * st_sn) || (h >= st_aslab && h < st_aslab + ST_A_SIZE * st_an) {
-        call2(st_pf_code, h, 0);
-    }
-    return 0;
 }
 
 fn st_aget(addr20: u64) -> u64 {

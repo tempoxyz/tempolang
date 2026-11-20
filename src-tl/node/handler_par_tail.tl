@@ -927,9 +927,9 @@ fn exec_par_index(rec: u64, out: u64, room: u64) -> u64 {
 // record the address of the state record its own tables hold for the key
 // (0: none). The committer offers it to the node state with the read's check
 // (state_hint_set), which takes it only when it is the committer's own
-// record of that key, and, a few records ahead, brings those records into
-// the cache (exec_par_pf), so the check finds them without probing the
-// tables.
+// record of that key, so the check finds it without probing the tables.
+// (Prefetching the hinted records a few records ahead lost 2.1% at 16
+// cores once the owner table and delta-window mask cut the probes it hid.)
 @total fn exec_par_hints(on: u64) -> u64 {
     px_hon = on;
     return 0;
@@ -955,32 +955,6 @@ fn px_hints(p: u64) -> u64 {
 // The committer, a few records ahead of rec's replay: its reads' hinted
 // records into the cache. Reads come first in a record and have fixed
 // lengths, so the walk stops at the first write or after 64 reads.
-fn exec_par_pf(rec: u64) -> u64 {
-    if px_hon == 0 {
-        return 0;
-    }
-    let p = rec + 32;
-    let n = 0;
-    while n < 64 fuel 64 {
-        let k = load64(p);
-        if k == PX_R_ACCT {
-            state_hint_pf(load64(p + 128));
-            p = p + 136;
-        } else if k == PX_R_SLOT {
-            state_hint_pf(load64(p + 152));
-            p = p + 160;
-        } else if k == PX_R_EXISTS || k == PX_R_HASST {
-            p = p + 40;
-        } else if k == PX_R_CC {
-            p = p + 72;
-        } else {
-            return 0;
-        }
-        n = n + 1;
-    }
-    return 0;
-}
-
 // ---- window owners (TL_PARX_OWN, default 1; node/import.tl imp_px_exec) ----
 // Under TL_PARX a worker runs window g's transactions over the committer's
 // state at g's start (it followed g - 1's log to its end first, or forked
