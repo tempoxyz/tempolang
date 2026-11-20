@@ -6,7 +6,9 @@
 # Starts the node on the datadir import.sh (or setup.sh, for mainnet) left,
 # without peers, as a follower of an upstream that is not there (the one
 # node mode reth and zempo share: no signing keys), and times it to the
-# first eth_blockNumber answer on its JSON-RPC (ready_s); eng.tl alone
+# first eth_blockNumber answer on its JSON-RPC (ready_s). tempolang's front
+# ($TL_FRONT, STATE_FILES=disk: node/state_disk.tl opens the v1 store and
+# walks nothing) starts as a lone validator instead (below); eng.tl alone
 # (tempolang@eng, TL_ENG) has an open-only mode, below. tempolang's current path has no datadir: it loads the
 # whole-state snapshot snap.bin (U line), imports the first block after it
 # (blocks.txt) and serves the JSON-RPC (H line); ready means eth_blockNumber
@@ -52,7 +54,39 @@ if impl_eng "$impl"; then
   exit 0
 fi
 up=
-if impl_cli "$impl"; then
+if [ "$impl" = tempolang ] && impl_cli "$impl"; then
+  # tempolang's front ($TL_FRONT, a STATE_FILES=disk bundle) runs validators
+  # only, so its node is the one validator of a generate-devnet genesis (plain
+  # keys; generate-localnet's are age-encrypted) that regenesis wrote into the
+  # v1 datadir import.sh left, as the benchmark and tests/harness/disk-net.sh
+  # do. That setup runs once per datadir, unmeasured; ready_s is then the
+  # node's start to its first eth_blockNumber answer, as for reth. No peers:
+  # it serves RPC and proposes alone.
+  [ -d "$dd" ] || { sb_emit startup "$impl" "$ds" supported 0 bool; exit 0; }
+  export TL_DATADIR_V1=${TL_DATADIR_V1:-1}
+  nd=$SD/$ds/node-devnet; keys=$nd/127.0.0.1:8000
+  if [ ! -f "$keys/signing.key" ]; then
+    rm -rf "$nd"
+    "$SD/bin/tempo-xtask" generate-devnet --output "$nd" --force --image-tag x \
+      --genesis-url file:///opt/tempo/config/genesis.json --chain-id 42429 --gas-limit 5000000000 \
+      --general-gas-limit 1500000000 --epoch-length 302400 --accounts 20 \
+      --validators 127.0.0.1:8000 --seed 1 > "$log.devnet" 2>&1 || sb_die "startup: generate-devnet failed ($log.devnet)"
+    mkdir -p "$keys"
+    for k in signing_key signing_share; do
+      jq -r ".consensus_on_disk_$k" "$nd/127.0.0.1:8000.json" | tr -d '\n' > "$keys/$(echo $k | tr _ .)"
+    done
+  fi
+  if [ ! -f "$dd/.sb-regenesis" ]; then
+    "$bin" regenesis --chain "$nd/genesis.json" --datadir "$dd" --sync-validator-config-v2 > "$log.regenesis" 2>&1 ||
+      sb_die "startup: regenesis failed ($log.regenesis)"
+    : > "$dd/.sb-regenesis"
+  fi
+  "$bin" --version > /dev/null 2>&1 || : # the bundle unpacks itself once, before the clock
+  SB_DIR=$dd sb_start "$log" "$bin" node --chain "$nd/genesis.json" --datadir "$dd" \
+    --consensus.signing-key "$keys/signing.key" --consensus.signing-share "$keys/signing.share" \
+    --consensus.listen-address 127.0.0.1:8000 \
+    --http --http.addr 127.0.0.1 --http.port "$PORT" ${NODE_ARGS:-}
+elif impl_cli "$impl"; then
   [ -d "$dd" ] || { sb_emit startup "$impl" "$ds" supported 0 bool; exit 0; }
   # the follow upstream: a listener that accepts and never answers, so neither
   # node gets blocks nor gives up (zempo stops when the upstream refuses)

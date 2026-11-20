@@ -34,6 +34,9 @@ if impl_eng "$impl"; then
   sb_emit import "$impl" "$ds" eng_ram_mib "${ENG_RAM_MIB:-1024}" MiB
   grep -q 'root_match=1' "$log" && sb_emit import "$impl" "$ds" root_match 1 bool || sb_emit import "$impl" "$ds" root_match 0 bool
 else
+  # tempolang's front makes a datadir v1 (store/eng.tl, what STATE_FILES=disk
+  # opens) with TL_DATADIR_V1=1; TL_DATADIR_RAM_MIB is its import page pool
+  if [ "$impl" = tempolang ]; then export TL_DATADIR_V1=${TL_DATADIR_V1:-1}; SB_RAM_MIB=${TL_DATADIR_RAM_MIB:-}; fi
   "$bin" init --chain "$chain" --datadir "$dd" > "$log.init" 2>&1 || { cat "$log.init" >&2; sb_die "import: $impl init failed"; }
   SB_DIR=$dd sb_run "$log" "$bin" init-from-binary-dump --chain "$chain" --datadir "$dd" "$dump"
 fi

@@ -61,6 +61,23 @@ min proven_lines 11411
 #     to its first RPC answer as for reth; zempo's node refuses a bloat
 #     genesis (supported 0). Mainnet startup for comparison: reth 0.77 s,
 #     zempo 1.23 s (mainnet-hand).
+#   bloat1g-node-import-hand, bloat1g-node-startup-hand: tempolang's node
+#     on STATE_FILES=disk (#765, main f158924f), through its tempo front (a
+#     STATE_FILES=disk scripts/harness/pack.sh bundle), same hosted Hand (5
+#     cores), Nov 20 2026. Import + disk: tempolang@node is the front's
+#     init-from-binary-dump into a datadir v1 (TL_DATADIR_V1=1,
+#     TL_DATADIR_RAM_MIB=4096), tempolang@eng is eng_bench at the same commit
+#     (RAM 4096, log 256, root_match=1): 2 rounds interleaved in rotated
+#     order, cold, datadir deleted before every run. The front's
+#     proc_write_bytes double-counts (device writes match eng_bench's).
+#     Startup: 3 rounds interleaved with reth v1.19.0, cold cache.
+#     tempolang@node is a node's start to its first eth_blockNumber answer,
+#     as for reth: a lone validator of a generate-devnet genesis that
+#     regenesis (unmeasured, once) wrote into the imported datadir, as the
+#     benchmark does; reth is a follower without upstream. About 0.45 s of
+#     tempolang's 0.77 s is the front's shell before the validator starts
+#     (tl-datadir node-input and genesis re-read genesis.json); the state
+#     file opens in 52 ms. Its RSS is the validator's, not state pages.
 #   a2afb516-hand3c: the datadir thread's matched 1 GiB runs (same Hand, 3
 #     cores, interleaved x2), as reported Nov 19 2026; not rerun here.
 #   528f4af6-eng-ram8192-warm: eng.tl RAM 8192 (unmatched, warm cache): the
@@ -325,3 +342,45 @@ storage startup.ok tempolang@eng bloat1g 1 bool bloat1g-main759-startup-hand 1 0
 storage startup.ready_s tempolang@eng bloat1g 0.078 s bloat1g-main759-startup-hand 1 0
 storage startup.open_s tempolang@eng bloat1g 0.078 s bloat1g-main759-startup-hand 1 0
 storage rss.peak_rss_bytes tempolang@eng bloat1g 152043520 B bloat1g-main759-startup-hand 1 0
+storage import.ok tempolang@node bloat1g 1 bool bloat1g-node-import-hand 1 0
+storage import.oom tempolang@node bloat1g 0 bool bloat1g-node-import-hand 1 0
+storage import.wall_s tempolang@node bloat1g 101.174 s bloat1g-node-import-hand 1 0
+storage import.cpu_s tempolang@node bloat1g 98.91 s bloat1g-node-import-hand 1 0
+storage import.entries_per_s tempolang@node bloat1g 225902 1/s bloat1g-node-import-hand 1 0
+storage import.peak_rss_bytes tempolang@node bloat1g 2258106368 B bloat1g-node-import-hand 1 0
+storage writeamp.device_write_bytes tempolang@node bloat1g 10048548864 B bloat1g-node-import-hand 1 0
+storage writeamp.proc_write_bytes tempolang@node bloat1g 20087455744 B bloat1g-node-import-hand 1 0
+storage writeamp.write_amp tempolang@node bloat1g 6.89 x bloat1g-node-import-hand 1 0
+storage writeamp.write_amp_datadir tempolang@node bloat1g 2.15 x bloat1g-node-import-hand 1 0
+storage import.datadir_bytes tempolang@node bloat1g 4676952064 B bloat1g-node-import-hand 1 0
+storage import.eng_ram_mib tempolang@eng bloat1g 4096 MiB bloat1g-node-import-hand 1 0
+storage import.root_match tempolang@eng bloat1g 1 bool bloat1g-node-import-hand 1 0
+storage import.ok tempolang@eng bloat1g 1 bool bloat1g-node-import-hand 1 0
+storage import.oom tempolang@eng bloat1g 0 bool bloat1g-node-import-hand 1 0
+storage import.wall_s tempolang@eng bloat1g 93.514 s bloat1g-node-import-hand 1 0
+storage import.cpu_s tempolang@eng bloat1g 91.615 s bloat1g-node-import-hand 1 0
+storage import.entries_per_s tempolang@eng bloat1g 243588 1/s bloat1g-node-import-hand 1 0
+storage import.peak_rss_bytes tempolang@eng bloat1g 2172651520 B bloat1g-node-import-hand 1 0
+storage writeamp.device_write_bytes tempolang@eng bloat1g 10047764480 B bloat1g-node-import-hand 1 0
+storage writeamp.proc_write_bytes tempolang@eng bloat1g 10042908672 B bloat1g-node-import-hand 1 0
+storage writeamp.write_amp tempolang@eng bloat1g 6.89 x bloat1g-node-import-hand 1 0
+storage writeamp.write_amp_datadir tempolang@eng bloat1g 2.15 x bloat1g-node-import-hand 1 0
+storage import.datadir_bytes tempolang@eng bloat1g 4676329472 B bloat1g-node-import-hand 1 0
+storage disk.datadir_bytes tempolang@node bloat1g 4676952064 B bloat1g-node-import-hand 1 0
+storage disk.datadir_apparent_bytes tempolang@node bloat1g 23601606454.5 B bloat1g-node-import-hand 1 0
+storage disk.bytes_per_slot tempolang@node bloat1g 205.3 B bloat1g-node-import-hand 1 0
+storage disk.datadir_bytes tempolang@eng bloat1g 4676329472 B bloat1g-node-import-hand 1 0
+storage disk.datadir_apparent_bytes tempolang@eng bloat1g 23601348608 B bloat1g-node-import-hand 1 0
+storage disk.bytes_per_slot tempolang@eng bloat1g 205.3 B bloat1g-node-import-hand 1 0
+storage startup.ok reth bloat1g 1 bool bloat1g-node-startup-hand 1 0
+storage startup.oom reth bloat1g 0 bool bloat1g-node-startup-hand 1 0
+storage startup.ready_s reth bloat1g 0.31 s bloat1g-node-startup-hand 1 0
+storage rss.peak_rss_bytes reth bloat1g 301010944 B bloat1g-node-startup-hand 1 0
+storage rss.steady_rss_bytes reth bloat1g 300617728 B bloat1g-node-startup-hand 1 0
+storage rss.steady_samples reth bloat1g 60 1 bloat1g-node-startup-hand 1 0
+storage startup.ok tempolang@node bloat1g 1 bool bloat1g-node-startup-hand 1 0
+storage startup.oom tempolang@node bloat1g 0 bool bloat1g-node-startup-hand 1 0
+storage startup.ready_s tempolang@node bloat1g 0.766 s bloat1g-node-startup-hand 1 0
+storage rss.peak_rss_bytes tempolang@node bloat1g 1288163328 B bloat1g-node-startup-hand 1 0
+storage rss.steady_rss_bytes tempolang@node bloat1g 1286264832 B bloat1g-node-startup-hand 1 0
+storage rss.steady_samples tempolang@node bloat1g 60 1 bloat1g-node-startup-hand 1 0
