@@ -13,16 +13,16 @@
 // leaves (td_full_root, stored storage roots and branch nodes verified)
 // equal to the model's root from scratch after k blocks; prints "open <k>".
 // Then it commits blocks k + 1 .. blocks, printing (and flushing) "acked
-// <b>" after each state_commit returns, a full check every 4 blocks, and
+// <b>" after each st_commit_one returns, a full check every 4 blocks, and
 // exits 0. Block b is a function of (seed, b) only (its own RNG stream:
-// random set_account, sstore incl. zeroing, set_code, state_destroy,
+// random set_account, sstore incl. zeroing, set_code, bk_state_destroy,
 // EIP-161 deletes, nested checkpoint / revert, mid-block roots; 1 in 5
 // attempts aborted and retried), so a restarted process continues the
 // same chain and the model at any k is a replay of blocks 1..k. kill > 0
 // kills the process with SIGKILL at disk op 1 + below(kill) of an RNG
 // seeded by (seed, run) (filedisk's sd_kill_at; recovery's own writes
 // count, so it can die inside recovery): then the run is a pure function
-// of its arguments. canary 1 prints "acked <b>" before state_commit (an
+// of its arguments. canary 1 prints "acked <b>" before st_commit_one (an
 // early acknowledgement the script must catch); stkv_canary sets
 // state_kv.tl's. Exit 0 ok, 1 on a violation (a "state_kill VIOLATION ..."
 // line), 137 when killed. A SIGKILL keeps the page cache: process crash,
@@ -199,7 +199,7 @@ fn sk_mtouch(m: u64) -> u64 {
     return 0;
 }
 
-// Model of state_destroy / an EIP-161 delete: the account and its slots.
+// Model of bk_state_destroy / an EIP-161 delete: the account and its slots.
 fn sk_mdestroy(m: u64) -> u64 {
     let i = 0;
     while i < SK_MREC fuel SK_MREC {
@@ -273,7 +273,7 @@ fn sk_check(m: u64) -> u64 {
     let a = 0;
     while a < SK_NA fuel SK_NA {
         let r = m + SK_MREC * a;
-        state_account(sk_addr + 32 * a, bal, ch);
+        bk_state_account(sk_addr + 32 * a, bal, ch);
         let ok = 1;
         if load64(r) == 1 {
             if if_nonce != load64(r + 8) || st_eq(bal, r + 16, 32) == 0 || st_eq(ch, r + 48, 32) == 0 {
@@ -287,7 +287,7 @@ fn sk_check(m: u64) -> u64 {
         }
         let s = 0;
         while s < SK_NS fuel SK_NS {
-            state_sload(sk_addr + 32 * a, sk_slot + 32 * s, v);
+            bk_state_sload(sk_addr + 32 * a, sk_slot + 32 * s, v);
             if st_eq(v, r + 80 + 32 * s, 32) == 0 {
                 sk_violation(15, a * 100 + s);
             }
@@ -298,7 +298,7 @@ fn sk_check(m: u64) -> u64 {
     let c = 0;
     while c < SK_NC fuel SK_NC {
         if load64(m + SK_NA * SK_MREC + 8 * c) == 1 && sk_codel[c] > 0 {
-            if state_code(sk_codeh + 32 * c) != IF_OK || if_code_len != sk_codel[c] {
+            if bk_state_code(sk_codeh + 32 * c) != IF_OK || if_code_len != sk_codel[c] {
                 sk_violation(16, c);
             } else {
                 let i = 0;
@@ -365,7 +365,7 @@ fn sk_op(kind: u64) -> u64 {
         }
         store64(o + 24, n);
         if sk_live == 1 {
-            state_set_account(addr, n, o + 32, o + 64);
+            bk_state_set_account(addr, n, o + 32, o + 64);
         }
     } else if kind == 2 {
         let s = sk_below(SK_NS);
@@ -375,18 +375,18 @@ fn sk_op(kind: u64) -> u64 {
             st_zero32(o + 32);
         }
         if sk_live == 1 {
-            state_sstore(addr, sk_slot + 32 * s, o + 32);
+            bk_state_sstore(addr, sk_slot + 32 * s, o + 32);
         }
     } else if kind == 4 {
         if sk_live == 1 {
-            state_destroy(addr);
+            bk_state_destroy(addr);
         }
     } else {
         let c = sk_below(SK_NC);
         store64(o + 16, c);
         sk_cpend[c] = 1;
         if sk_live == 1 {
-            state_set_code(addr, sk_code + SK_CMAX * c, sk_codel[c]);
+            bk_state_set_code(addr, sk_code + SK_CMAX * c, sk_codel[c]);
         }
     }
     sk_apply(sk_mw, o);
@@ -408,7 +408,7 @@ fn sk_attempt(b: u64) -> u64 {
     if sk_live == 1 {
         let prev = sk_t + 704;
         state_root(prev);
-        if state_begin_block(b, prev) != IF_OK {
+        if st_begin_one(b, prev) != IF_OK {
             sk_violation(13, b);
         }
     }
@@ -456,7 +456,7 @@ fn sk_attempt(b: u64) -> u64 {
     }
     if sk_below(5) == 0 {
         if sk_live == 1 {
-            state_abort();
+            bk_state_abort();
             sk_n_aborts = sk_n_aborts + 1;
         }
         sk_copy(sk_mw, sk_mc, SK_MSZ);
@@ -475,7 +475,7 @@ fn sk_attempt(b: u64) -> u64 {
         if sk_canary == 1 {
             sk_ack(b);
         }
-        state_commit();
+        st_commit_one();
         sk_n_commits = sk_n_commits + 1;
         if sk_canary != 1 {
             sk_ack(b);
