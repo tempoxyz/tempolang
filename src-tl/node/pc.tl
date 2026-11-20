@@ -143,17 +143,6 @@ var np_v: u64;            // 32-byte value scratch
     return np_w + 32 * k;
 }
 
-// Big-endian u64 of n bytes at p.
-@total @span(p, n) @pre(n <= 8) fn np_be(p: u64, n: u64) -> u64 {
-    let v = 0;
-    let i = 0;
-    while i < n fuel 8 {
-        v = (v << 8) | load8(p + i);
-        i = i + 1;
-    }
-    return v;
-}
-
 @total @span(a20, 12) fn np_is_tip20(a20: u64) -> u64 {
     return load8(a20) == 0x20 && load8(a20 + 1) == 0xc0 && hd_iszero(a20 + 2, 10);
 }

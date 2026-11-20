@@ -1974,7 +1974,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/precompile.tl` | `pc_outp` | pc_out is 0 or the PC_OUT_CAP-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_blkp` | pc_blk is 0 or the 256-byte block pc_init made (its only assignment); halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_memop` | pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment); halts on 0 |
-| `src-tl/exec/precompile.tl` | `pc_memow` | pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment), so its first PC_MEMO_W * 8 = PC_MEMO_CAP bytes are mapped; halts on 0 |
 | `src-tl/exec/precompile.tl` | `pc_inp` | the caller's @span(buf, len) maps the input and every caller passes off 0 (pc_call's callers all do; halts otherwise) |
 | `src-tl/exec/precompile.tl` | `pc_x_sha256_to` | crypto: sha256 of the input span into the 32-byte out span |
 | `src-tl/exec/precompile.tl` | `pc_x_sha_blocks` | crypto: sha256 compression of the n 64-byte blocks at the start of the len-byte span p into pc_h; halts unless 64 * n <= len |
