@@ -656,7 +656,8 @@ first record read a load of its own, not kept, for an op whose reference
 checks the record exists (a struct load) before loading it again. `slot
 CELL = N word K string` is a record word holding a Solidity string's head
 word (short form len*2 inline, long form len*2+1 with the bytes at
-keccak(slot)+i); gen0 lets a program read it only as `CELL[k] = CELL[k]`
+keccak(slot)+i); gen0 lets a program read it only as `CELL[k] = CELL[k]` (or compare it in an
+`ensures` property, which emits no code)
 and lets a node abi op write it only that way, so the record's STORE
 writes back the bytes its LOAD read (pc_vc.tl's vc_rstore, through
 vc_store's tail clearing), and rejects a compare, any other read or

@@ -5010,7 +5010,7 @@ var g0_ronce: u64;
 var g0_rpo: [u64; MAX_OPS];
 var g0_sstr: [u64; MAX_STATES];
 var g0_rc: [u64; MAX_STATES];
-var g0_rok: [u64; 64];
+var g0_rok: [u64; 256];
 var g0_nrok: u64;
 var g0_rxk: [u64; 32];
 var g0_rx: [u8; 3418] = "// A record (node record N LOAD STORE): the map slot's cells are one\n// struct, read and written whole by the node's LOAD and STORE (the\n// reference's Storable load and store). A metered call's first access\n// loads it, its writes change the loaded words, and its end stores them\n// once when it wrote and the op returned. A probe op's first read is a\n// load of its own, not kept (the reference's existence check).\nvar $_rb: u64;\nvar $_rl: u64;\nvar $_rd: u64;\nvar $_rp: u64;\nvar $_ol: u64;\n\nfn $_rbuf() -> u64 {\n    if $_rb == 0 {\n        $_rb = nd_alloc(416);\n        hd_zero($_rb, 416);\n    }\n    return $_rb;\n}\n\n// The record at key k0, loaded on the call's first access: 1, or 0 with\n// $_err set\n@grant(rawstate) fn $_rat(k0: u64) -> u64 {\n    let b = $_rbuf();\n    w_to_be(b + 288, 0, k0);\n    if $_rl == 0 {\n        hd_copy(b + 256, b + 288, 32);\n        let r = ~(b + 300, b);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n        $_rl = 1;\n        return 1;\n    }\n    if hd_eq(b + 256, b + 288, 32) == 0 {\n        // unreachable: an op reads one record (gen0 checks)\n        $_err = np_uns(76);\n        return 0;\n    }\n    return 1;\n}\n\n@grant(rawstate) fn $_rget(d: u64, s: u64, k0: u64) -> u64 {\n    lr_zero(d);\n    if $_err != NP_OK {\n        return 0;\n    }\n    let b = $_rbuf();\n    let w = b;\n    if $_rp != 0 {\n        $_rp = 0;\n        w = b + 128;\n        w_to_be(b + 288, 0, k0);\n        let r = ~(b + 300, w);\n        if r != NP_OK {\n            $_err = r;\n            return 0;\n        }\n    } else if $_rat(k0) == 0 {\n        return 0;\n    }\n~    if s == ~ {\n        return w_from_be(d, w, ~, ~);\n    }\n~    return 0;\n}\n\n@grant(rawstate) fn $_rput(s: u64, k0: u64, v: u64) -> u64 {\n    if $_err != NP_OK {\n        return 0;\n    }\n    if $_rat(k0) == 0 {\n        return 0;\n    }\n    let b = $_rbuf();\n    w_to_be(b + 288, 0, v);\n    $_rd = 1;\n~ {\n        if hd_eq(b + ~, b + 288, 32) == 0 {\n            // unreachable: a string's word is only copied to itself\n            $_err = np_uns(76);\n        }\n        return 0;\n    }\n~ {\n        hd_copy(b + ~, b + 288 + ~);\n        return 0;\n    }\n~    return 0;\n}\n\nfn $_rend(e: u64) -> u64 {\n    let b = $_rbuf();\n    if $_rd != 0 && e == 0 && $_err == NP_OK {\n        let r = ~(b + 268, b);\n        if r != NP_OK {\n            $_err = r;\n        }\n    }\n    $_rl = 0;\n    $_rd = 0;\n    $_rp = 0;\n    $_ol = 0;\n    return 0;\n}\n\nfn $_risr(s: u64) -> u64 {\n    return ~ || ~;\n}\n\n~// A once vec cell: a call reads each element once (the reference reads\n// it into a local); a write forgets it.\n@grant(rawstate) fn $_oget(d: u64, s: u64, k0: u64, k1: u64) -> u64 {\n    let b = $_rbuf();\n    w_to_be(b + 320, 0, k0);\n    if $_ol != 0 && hd_eq(b + 352, b + 320, 32) {\n        hd_copy(d, b + 384, 32);\n        return 0;\n    }\n    lr_zero(d);\n    if $_err != NP_OK {\n        return 0;\n    }\n    let sl = $_slot(s, k0, k1);\n    let r = np_sload(~, sl, sl + 32);\n    if r != NP_OK {\n        $_err = r;\n        return 0;\n    }\n    w_from_be(d, sl, ~);\n    hd_copy(b + 352, b + 320, 32);\n    hd_copy(b + 384, d, 32);\n    $_ol = 1;\n    return 0;\n}\n\n~    if $_m != 0 && $_risr(s) {\n        return $_rget(d, s, k0);\n    }\n~    if $_m != 0 && s == ~ {\n        return $_oget(d, s, k0, k1);\n    }\n~    if $_m != 0 && $_risr(s) {\n        return $_rput(s, k0, v);\n    }\n~ {\n        $_ol = 0;\n    }\n~        $_rp = 1;\n~        $_rend(e);\n~";
@@ -5144,7 +5144,7 @@ fn g0_rcopy(s: u64) -> u64 {
 
 // A program with a record: no list cells or entries (a record is stored at
 // a node abi call's end); a string cell is read only by "C[k] = C[k];"
-// and keys nothing.
+// or compared in a property, and keys nothing.
 fn g0_rcheck() -> u64 {
     if g0_hasl || g0_nfind(5, 0) != NIL {
         g0_nbad();
@@ -5152,19 +5152,23 @@ fn g0_rcheck() -> u64 {
     let s = 0;
     while s < n_stmts fuel MAX_STMTS {
         if sk[s] == 2 && g0_sstr[s_b[s]] && g0_rcopy(s) {
-            if g0_nrok >= 64 {
-                g0_nbad();
-            }
-            g0_rok[g0_nrok] = s_f[s];
-            g0_nrok = g0_nrok + 1;
+            g0_rok1(s_f[s]);
         }
         s = s + 1;
+    }
+    // a property (ensures C when P) compares a string cell: gen0 emits
+    // nothing for it
+    let c = 0;
+    while c < prp_n fuel MAX_ENS {
+        g0_rprop(prp_ea[c], prp_en[c]);
+        g0_rprop(prp_wa[c], prp_wn[c]);
+        c = c + 1;
     }
     let i = 0;
     while i < n_exprs fuel MAX_EXPRS {
         if (ek[i] == 3 || ek[i] == 4) && g0_sstr[e_a[i]] {
             let j = 0;
-            while j < g0_nrok && g0_rok[j] != i fuel 64 {
+            while j < g0_nrok && g0_rok[j] != i fuel 256 {
                 j = j + 1;
             }
             if j == g0_nrok {
@@ -5177,6 +5181,28 @@ fn g0_rcheck() -> u64 {
     while i < n_kn fuel MAX_KNODES {
         if g0_sstr[kn_st[i]] {
             g0_nbad();
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn g0_rok1(e: u64) -> u64 {
+    if g0_nrok >= 256 {
+        g0_nbad();
+    }
+    g0_rok[g0_nrok] = e;
+    g0_nrok = g0_nrok + 1;
+    return 0;
+}
+
+// The compared expressions of atoms a .. a + n (a property's)
+fn g0_rprop(a: u64, n: u64) -> u64 {
+    let i = a;
+    while i < a + n && i < n_atoms fuel MAX_ATOMS {
+        if ak[i] == 0 {
+            g0_rok1(a_y[i]);
+            g0_rok1(a_z[i]);
         }
         i = i + 1;
     }
