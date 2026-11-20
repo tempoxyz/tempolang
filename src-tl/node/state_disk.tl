@@ -81,7 +81,7 @@ fn sdk_ms() -> u64 {
     return load64(sdk_ts) * 1000 + load64(sdk_ts + 8) / 1000000;
 }
 
-fn sdk_init() -> u64 {
+@once fn sdk_init() -> u64 {
     if sdk_ready == 1 {
         return 0;
     }
@@ -215,8 +215,26 @@ fn sdk_code(ch32: u64, h: u64) -> u64 {
     return e;
 }
 
-fn sdk_rc(rc: u64) -> u64 {
+var sdk_m_rc: [u8; 28] = "state_disk: engine call    ";
+
+// rc of engine call tag (1 del_account, 2 put_account, 3 put_slot,
+// 4 root_pending, 5 put_code, 6 commit): a message and exit 90 + rc % 10.
+fn sdk_rc2(rc: u64, tag: u64) -> u64 {
     if rc != 0 {
+        flush();
+        let i = 0;
+        while i < 27 fuel 27 {
+            put(load8(bufaddr(sdk_m_rc) + i));
+            i = i + 1;
+        }
+        put_num(tag);
+        put(' ');
+        put('r');
+        put('c');
+        put(' ');
+        put_num(rc);
+        put(10);
+        flush();
         sdk_die(90 + rc % 10);
     }
     return 0;
@@ -231,21 +249,21 @@ fn sdk_stage() -> u64 {
         let addr = a + ST_A_ADDR;
         let ex = load64(a + ST_A_EXISTS);
         if load64(a + ST_A_DSL) == 1 {
-            sdk_rc(eng_del_account(addr));
+            sdk_rc2(eng_del_account(addr), 1);
             if ex == 1 {
-                sdk_rc(eng_put_account(addr, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC));
+                sdk_rc2(eng_put_account(addr, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC), 2);
                 let s = load64(a + ST_A_SLOTS);
                 while s != 0 fuel 1099511627776 {
                     if st_is_zero32(s + ST_S_VAL) == 0 {
-                        sdk_rc(eng_put_slot(addr, s + ST_S_RAW, s + ST_S_VAL));
+                        sdk_rc2(eng_put_slot(addr, s + ST_S_RAW, s + ST_S_VAL), 3);
                     }
                     s = load64(s + ST_S_NEXT);
                 }
             }
         } else if ex == 1 {
-            sdk_rc(eng_put_account(addr, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC));
+            sdk_rc2(eng_put_account(addr, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC), 2);
         } else if load64(a + ST_A_PRE) == 1 {
-            sdk_rc(eng_del_account(addr));
+            sdk_rc2(eng_del_account(addr), 1);
         }
         i = i + 1;
     }
@@ -254,7 +272,7 @@ fn sdk_stage() -> u64 {
         let s = load64(sdk_ls + 8 * i);
         let a = load64(s + ST_S_ACCT);
         if load64(a + ST_A_DSL) == 0 && load64(a + ST_A_EXISTS) == 1 {
-            sdk_rc(eng_put_slot(a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL));
+            sdk_rc2(eng_put_slot(a + ST_A_ADDR, s + ST_S_RAW, s + ST_S_VAL), 3);
         }
         i = i + 1;
     }
@@ -269,7 +287,7 @@ fn st_persist_root(out32: u64) -> u64 {
         return 0;
     }
     sdk_stage();
-    sdk_rc(eng_root_pending(out32));
+    sdk_rc2(eng_root_pending(out32), 4);
     return 0;
 }
 
@@ -292,10 +310,10 @@ fn sdk_final(block: u64) -> u64 {
     let i = 0;
     while i < sdk_lcn fuel SDK_CCAP {
         let e = load64(sdk_lc + 8 * i);
-        sdk_rc(eng_put_code(e, load64(e + 32), load64(e + 40)));
+        sdk_rc2(eng_put_code(e, load64(e + 32), load64(e + 40)), 5);
         i = i + 1;
     }
-    sdk_rc(eng_commit(block));
+    sdk_rc2(eng_commit(block), 6);
     sdk_commits = sdk_commits + 1;
     i = 0;
     while i < sdk_lan fuel 1099511627776 {
@@ -349,6 +367,9 @@ fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
     }
     if op == ST_BK_FINAL {
         return sdk_final(x);
+    }
+    if op == ST_BK_BLOCK {
+        return eng_block();
     }
     return z;
 }

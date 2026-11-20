@@ -101,7 +101,7 @@ var td_n_puts: u64;
 var td_n_dels: u64;
 var td_n_dels_saved: u64;  // deletes td_stage left out (the node is put)
 
-fn td_init() -> u64 {
+@once fn td_init() -> u64 {
     if td_ready == 1 {
         return 0;
     }

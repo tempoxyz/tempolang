@@ -66,6 +66,7 @@ const ST_BK_DIRTY_A = 5;  // (a): account record a was written
 const ST_BK_DIRTY_S = 6;  // (s): slot record s was written
 const ST_BK_NEWCODE = 7;  // (e): code entry e was created by a write
 const ST_BK_FINAL = 8;    // (block): the state as it stands is final: commit it
+const ST_BK_BLOCK = 9;    // (): the store's last committed block
 // The table caps (st_acap, st_scap, st_ccap: powers of two at least twice
 // their slab's records) stay below ST_CAP_MAX, so the configured record
 // counts stay at most ST_CFG_MAX (st_init halts with exit 84 otherwise).
