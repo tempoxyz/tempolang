@@ -82,3 +82,24 @@
 // The process ids forked workers compare to find their parent gone.
 @trusted("getpid(2): no memory argument") fn nd_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
 @trusted("getppid(2): no memory argument") fn nd_getppid() -> u64 { return syscall6(110, 0, 0, 0, 0, 0, 0); }
+
+// Process control for the forked workers (node/vpx.tl, node/spv.tl,
+// node/fpx.tl, exec/par_ahead.tl, node/val_glue.tl): one copy each.
+@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails") fn nd_shm(n: u64) -> u64 {
+    let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
+    if m > 18446744073709547520 {
+        return 0;
+    }
+    return m;
+}
+@trusted("fork(2): no memory argument; 0 in the child, the child's pid (or -errno) in the parent") fn nd_fork() -> u64 { return syscall6(57, 0, 0, 0, 0, 0, 0); }
+@total fn nd_yield() -> u64 { return syscall6(24, 0, 0, 0, 0, 0, 0); }
+@trusted("sched_getaffinity(2) of this process into the 128-byte mask m") @span(m, 128) fn nd_getaff(m: u64) -> u64 {
+    return syscall6(204, 0, 128, m, 0, 0, 0);
+}
+@trusted("kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR") @span(st, 16) fn nd_reap(pid: u64, st: u64) -> u64 {
+    syscall6(62, pid, 9, 0, 0, 0, 0);
+    while syscall6(61, pid, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+    }
+    return 0;
+}

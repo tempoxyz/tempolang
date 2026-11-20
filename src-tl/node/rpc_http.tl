@@ -15,15 +15,13 @@
 
 const RH_BUF = 16777216;     // request bytes
 var rh_lfd: u64;             // listening socket + 1, 0 none
-var rh_lfd2: u64;            // a second listener (rh_listen2) + 1, 0 none
-var rh_addr: u64;            // the IPv4 address to bind: 1 << 32 | a << 24 | ... | d (node/val_harness.tl vh_addr); 0: 127.0.0.1
 var rh_buf: u64;
 var rh_sa: [u8; 16];
 var rh_one: [u8; 8];
 var rh_tv: [u8; 16];
 const RH_KN = 128;           // kept HTTP connections
-var rh_pfd: [u8; 2072];      // stdin, the listener, read workers, WebSocket then kept HTTP connections, the second listener
-var rh_pmap: [u64; 259];     // pollfd slot -> WebSocket connection or kept HTTP slot
+var rh_pfd: [u8; 2064];      // stdin, the listener, read workers, WebSocket then kept HTTP connections
+var rh_pmap: [u64; 258];     // pollfd slot -> WebSocket connection or kept HTTP slot
 var rh_kfd: [u64; RH_KN];    // kept HTTP connections: fd + 1, 0 free
 var rh_kuse: [u64; RH_KN];   // when each was last served (rh_kseq)
 var rh_kseq: u64;
@@ -42,12 +40,16 @@ var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
     return r >= 0xfffffffffffff000;
 }
 
-// A listening TCP socket on rh_addr:port (SO_REUSEADDR, backlog 1024):
-// its fd + 1, 0 when it could not be made.
-fn rh_sock(port: u64) -> u64 {
+fn rh_listen(port: u64) -> u64 {
+    rpc_init();
+    if port == 0 || rh_lfd != 0 {
+        return 0;
+    }
+    rh_buf = mmap(RH_BUF);
+    rh_hdr = arena_alloc(256);
     let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
     if rh_bad(fd) {
-        return 0;
+        return 1;
     }
     rh_one[0] = 1;
     syscall6(54, fd, 1, 2, bufaddr(rh_one), 4, 0);
@@ -56,73 +58,20 @@ fn rh_sock(port: u64) -> u64 {
         rh_sa[i] = 0;
         i = i + 1;
     }
-    let a = 2130706433;    // 127.0.0.1
-    if (rh_addr >> 32) != 0 {
-        a = rh_addr & 4294967295;
-    }
     rh_sa[0] = 2;
     rh_sa[2] = (port >> 8) & 255;
     rh_sa[3] = port & 255;
-    rh_sa[4] = (a >> 24) & 255;
-    rh_sa[5] = (a >> 16) & 255;
-    rh_sa[6] = (a >> 8) & 255;
-    rh_sa[7] = a & 255;
+    rh_sa[4] = 127;
+    rh_sa[7] = 1;
     if rh_bad(syscall6(49, fd, bufaddr(rh_sa), 16, 0, 0, 0)) {
         syscall6(3, fd, 0, 0, 0, 0, 0);
-        return 0;
+        return 1;
     }
     if rh_bad(syscall6(50, fd, 1024, 0, 0, 0, 0)) {
         syscall6(3, fd, 0, 0, 0, 0, 0);
-        return 0;
-    }
-    return fd + 1;
-}
-
-fn rh_listen(port: u64) -> u64 {
-    rpc_init();
-    if port == 0 || rh_lfd != 0 {
-        return 0;
-    }
-    rh_buf = mmap(RH_BUF);
-    rh_hdr = arena_alloc(256);
-    let f = rh_sock(port);
-    if f == 0 {
         return 1;
     }
-    rh_lfd = f;
-    return 0;
-}
-
-// A second port serving the same JSON-RPC (HTTP and WebSocket upgrades),
-// as a node's --ws.port beside its --http.port: after rh_listen, before
-// the read or front workers start (they take it into their set). 0 when
-// listening.
-fn rh_listen2(port: u64) -> u64 {
-    if rh_lfd == 0 || rh_lfd2 != 0 || rwp_ep != 0 {
-        return 1;
-    }
-    let f = rh_sock(port);
-    if f == 0 {
-        return 1;
-    }
-    rh_lfd2 = f;
-    return 0;
-}
-
-// The connection accepted from listener l (fd + 1) served as rh_step
-// serves the first listener's.
-fn rh_accept(l: u64) -> u64 {
-    let c = syscall6(43, l - 1, 0, 0, 0, 0, 0);
-    if rh_bad(c) == 0 {
-        // served now when its request is already here, else kept
-        // until poll finds it readable (an idle keep-alive connection
-        // a client opened ahead holds up nothing)
-        if rwp_ready(c) == 1 {
-            rh_conn(c, RH_KN);
-        } else {
-            rh_kput(c);
-        }
-    }
+    rh_lfd = fd + 1;
     return 0;
 }
 
@@ -194,13 +143,6 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
         }
         ki = ki + 1;
     }
-    // the second listener (rh_listen2), last
-    let nl2 = 0;
-    if rwp_n == 0 && rh_lfd2 != 0 {
-        nl2 = np;
-        store64(bufaddr(rh_pfd) + 8 * np, (rh_lfd2 - 1) | (1 << 32));
-        np = np + 1;
-    }
     let r = syscall6(7, bufaddr(rh_pfd), np, ms, 0, 0, 0);
     if rh_bad(r) || r == 0 {
         return 0;
@@ -215,11 +157,7 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
     }
     // kept HTTP connections with a request (or a close) waiting
     pi = nh;
-    let npk = np;
-    if nl2 != 0 {
-        npk = nl2;
-    }
-    while pi < npk fuel RH_KN {
+    while pi < np fuel RH_KN {
         if ((load64(bufaddr(rh_pfd) + 8 * pi) >> 48) & 65535) != 0 {
             rh_kserve(rh_pmap[pi]);
         }
@@ -227,10 +165,17 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
     }
     let ev1 = (load64(bufaddr(rh_pfd) + 8) >> 48) & 65535;
     if ev1 != 0 {
-        rh_accept(rh_lfd);
-    }
-    if nl2 != 0 && ((load64(bufaddr(rh_pfd) + 8 * nl2) >> 48) & 65535) != 0 {
-        rh_accept(rh_lfd2);
+        let c = syscall6(43, rh_lfd - 1, 0, 0, 0, 0, 0);
+        if rh_bad(c) == 0 {
+            // served now when its request is already here, else kept
+            // until poll finds it readable (an idle keep-alive connection
+            // a client opened ahead holds up nothing)
+            if rwp_ready(c) == 1 {
+                rh_conn(c, RH_KN);
+            } else {
+                rh_kput(c);
+            }
+        }
     }
     if sin == 1 && ((load64(bufaddr(rh_pfd)) >> 48) & 65535) != 0 {
         return 1;

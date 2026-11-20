@@ -3390,6 +3390,12 @@ fn tlg_tip403_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     } else {
         hd_sload(np_a_403, sl, sl + 32);
     }
+    if s == tlg_tip403_registry_S_policy_id_counter {
+        if hd_iszero(sl + 32, 24) == 0 {
+            return tlg_tip403_registry_ovf(d);
+        }
+        return w_from_be(d, sl, 32, 32);
+    }
     if s == tlg_tip403_registry_S_recv_recovery_address {
         return w_from_be(d, sl, 44, 20);
     }
@@ -3561,6 +3567,9 @@ fn tlg_tip403_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
         }
         return 0;
     }
+    if tlg_tip403_registry_err != NP_OK {
+        return 0;
+    }
     return hd_sstore(np_a_403, sl, sl + 32);
 }
 
@@ -3637,6 +3646,9 @@ fn tlg_tip403_registry_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
 fn tlg_tip403_registry_pdone() -> u64 {
     let b = tlg_tip403_registry_pbuf();
     if tlg_tip403_registry_m == 0 {
+        if tlg_tip403_registry_err != NP_OK {
+            return 0;
+        }
         return hd_sstore(np_a_403, b, b + 32);
     }
     tlg_tip403_registry_pd = 1;
@@ -4594,6 +4606,23 @@ fn tlg_tip403_registry_log_set_receive_policy(a: u64) -> u64 {
     w_to_be(t, 160, a + 64);
     w_to_be(t, 192, a + 96);
     return np_emit(np_a_403, 2, t, t + 128, 96);
+}
+
+// A checked cell's stored word does not fit its value (from_word's
+// under_overflow): Panic(0x11). Metered, the call reverts with it (P_err);
+// an unmetered entry returns P_err.
+fn tlg_tip403_registry_ovf(d: u64) -> u64 {
+    lr_zero(d);
+    if tlg_tip403_registry_err == NP_OK {
+        tlg_tip403_registry_err = NP_REV;
+        if tlg_tip403_registry_m != 0 {
+            np_rev(0x4e487b71);
+            hd_zero(np_o() + 4, 32);
+            store8(np_o() + 35, 0x11);
+            np_out_len = 36;
+        }
+    }
+    return 0;
 }
 // ---- end of node bindings ----
 @legacy;

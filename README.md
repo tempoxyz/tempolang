@@ -83,6 +83,10 @@ takes from git history.
 
 The native backend, tl0 and the DST need x86-64 Linux.
 
+There is no test CI. Whoever opens a pull request runs `bash scripts/test.sh`
+and `sh scripts/scorecard.sh --check` (the ratchet in docs/scorecard.txt) on
+the branch rebased onto main, then squash-merges it. Nothing gates a merge.
+
 ## Layout
 
 - `src-tl/`: tlc in tl0 (and tl0c, the tl0 compiler), plus its DST and test drivers

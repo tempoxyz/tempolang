@@ -393,10 +393,6 @@ fn rwp_child() -> u64 {
         syscall6(231, 9, 0, 0, 0, 0, 0);
     }
     let lfd = rh_lfd - 1;
-    let lfd2 = 4294967295;
-    if rh_lfd2 != 0 {
-        lfd2 = rh_lfd2 - 1;
-    }
     let ev = arena_alloc(16);
     let idle = rwp_live + 64 + 64 * rwp_ms;
     while 1 fuel 1000000000000 {
@@ -409,14 +405,14 @@ fn rwp_child() -> u64 {
         }
         if rwp_old() == 1 || (r != 1 && syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid) {
             // retired: an event taken goes back for the next generation
-            if r == 1 && fd != lfd && fd != lfd2 {
+            if r == 1 && fd != lfd {
                 rwp_ctl(3, fd, RWP_ONESHOT);
             }
             exit(0);
         }
         if r == 1 {
-            if fd == lfd || fd == lfd2 {
-                let c = syscall6(43, fd, 0, 0, 0, 0, 0);
+            if fd == lfd {
+                let c = syscall6(43, lfd, 0, 0, 0, 0, 0);
                 if rh_bad(c) == 0 {
                     rwp_one(c, 0);
                 }
@@ -447,9 +443,6 @@ fn rwp_fresh() -> u64 {
     if rwp_ep == 0 {
         // non-blocking: a worker that loses an accept goes back to the set
         syscall6(72, rh_lfd - 1, 4, 2048, 0, 0, 0);
-        if rh_lfd2 != 0 {
-            syscall6(72, rh_lfd2 - 1, 4, 2048, 0, 0, 0);
-        }
         // the answers the workers share (node/rpc_memo.tl) and the live
         // generation, mapped before any clone
         if rwp_front == 0 {
@@ -484,9 +477,6 @@ fn rwp_fresh() -> u64 {
         }
         rwp_ep = e + 1;
         rwp_ctl(1, rh_lfd - 1, 1);
-        if rh_lfd2 != 0 {
-            rwp_ctl(1, rh_lfd2 - 1, 1);
-        }
     }
     rwp_reap();
     flush();

@@ -9,11 +9,6 @@ fn pl_sink_del(h32: u64) -> u64 {
     return 0;
 }
 
-// No methods of a validator's own (node/val_rpc.tl pl_sink_more).
-@total fn pl_sink_more(m: u64, mn: u64) -> u64 {
-    return 0;
-}
-
 @total fn pl_sink_lost() -> u64 {
     return 0;
 }

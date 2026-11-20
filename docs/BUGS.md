@@ -29,7 +29,7 @@ gas), tests/oracle/mutants.txt, tests/bugc, and ARCHITECTURE.md's "tl0 safety",
 | stale read (cached value reused after a change) | 3 | construction: gen0 `node fresh OP CELL` re-reads; property: no read of a cell after a write without a re-read | gen0 bad_fresh_cell (#677); rest TODO: records | records |
 | uncleared padding (stale bytes in record words) | 2 | construction: whole-record writes always clear the unused bytes | TODO: records | records |
 | missing validation | 2 | construction: sealed tokens (ChainOk, BodyOk, TxValid …) only their validator makes | 115/116 | closed |
-| missing gas charge | 2 | construction: gas charged as part of the storage access (no uncharged SLOAD/SSTORE) | TODO: gas | gas |
+| missing gas charge | 2 | construction: gas charged as part of the storage access (no uncharged SLOAD/SSTORE); property: the spec states the reads the reference charges (`ensures read(cell) when ...`, docs/PROPERTIES.md) | spec reads: `error[ensures]` (bugrev/counter_read_670, recipient_read_674); node-side construction TODO: gas | gas, props |
 | overflow / width | 1 | construction: widths and overflow checked by default (u64 decode of a u256 word must check the high bytes) | 65 for arithmetic traps in checked code; word-to-u64 narrowing TODO: records | records |
 | validate before access | 1 | property: no storage access (gas-charged or not) before the input's validity check on every path | TODO: G2-A | G2-A (bugs) |
 | codegen | 1 | property: translation validation of gen.tl's code against the tl0 interpreter | scripts/tv.sh + native mutants | closed |
@@ -113,10 +113,10 @@ are under tests/).
 | #651 `7b743db6` | node_follow.tl do_block exit(7) on first bad block skipped ys_stop/pax_stop/ta_finish, leaving Y workers alive; also pc_sys.tl duplicated v normalization, now shared sig_normalize_v | resource-lifecycle | construction | TODO: G2-A | none |
 | #654 `84af7b17` | import.tl parallel exec: workers waiting at cross-block phase-1 barrier never recovered when a sibling died, and fallback push to imp_po happened too early; also ip_fmt_hex lacked bound proof | resource-lifecycle | construction | TODO: G2-A | none |
 | #659 `76628c9e` | check.tl eval_divv gave no q <= floor(max_u256/C) bound when the constant divisor C didn't fit quotient()'s u64 coefficient; added div_const_bound. Tests cover it | checker-unsound | property | the compiler fix itself (36, 64, 65, 69, 73 …), pinned in tests/safety, tests/tl0 | none |
-| #670 `679b84cc` | setPolicyAdmin and modifyPolicy{White,Black}list guarded the policy_id_counter SLOAD with policy_id >= FIRST_POLICY_ID, skipping it for builtin ids 0/1 and undercharging 2100 gas at T2+ | missing-gas-charge | construction | TODO: gas | node/pcvec/registry_builtin |
+| #670 `679b84cc` | setPolicyAdmin and modifyPolicy{White,Black}list guarded the policy_id_counter SLOAD with policy_id >= FIRST_POLICY_ID, skipping it for builtin ids 0/1 and undercharging 2100 gas at T2+ | missing-gas-charge | construction + property | spec states the read: `ensures read(policy_id_counter) when ...` (docs/PROPERTIES.md); node-side construction TODO: gas | bugrev/counter_read_670, node/pcvec/registry_builtin |
 | #672 `4c2c9da9` | From T4 the reference's packed struct write zero-fills the word, but createPolicy/WithAccounts/setPolicyAdmin/createCompoundPolicy kept stale high bytes of policy and compound record words | uncleared-padding | construction | TODO: records | node/pcvec/registry_padding |
 | #673 `09fe4ec6` | StorageCredits balanceOf kept only low 8 bytes of a stored word above u64::MAX; the reference reverts Panic(0x11) (u64::from_word under_overflow). Added np_cred_abi check in pc.tl | overflow-width | construction | 65 for arithmetic traps in checked code | node/pcvec/credits_overflow |
-| #674 `82fee1fb` | Pre-T2 callers passed Sender/Recipient roles to is_authorized_as instead of Transfer (no np_auth_role fork mapping); compound recipient base word wasn't read after a failed sender, so its gas was missed | wrong-fork-gate | construction | 80/82 (enum forks, exhaustive matches) | node/pcvec/registry_compound_pre_t2 |
+| #674 `82fee1fb` | Pre-T2 callers passed Sender/Recipient roles to is_authorized_as instead of Transfer (no np_auth_role fork mapping); compound recipient base word wasn't read after a failed sender, so its gas was missed | wrong-fork-gate | construction + property | 80/82 (enum forks, exhaustive matches); the missed read: `ensures read(policy_type[compound_recipient[policy_id]]) when pre_t2 ...` on is_authorized_as | bugrev/recipient_read_674, node/pcvec/registry_compound_pre_t2 |
 | #675 `431ae287` | dx_transfer and dx_transfer_from in pc_dex.tl did not check np_is_tip20(token) first, so withdraw touched token storage before returning InvalidToken like Rust from_address | validate-before-access | property | TODO: G2-A | node/pcvec/dex_withdraw_token |
 | #676 `eb6470f9` | hd_aa added 2D nonce gas (ng) to intrinsic before the gl<intr check under Genesis; Rust adds it after, and runs calls with unbounded budget if it then exceeds the limit | gas-order | property | TODO: gas | node/vectors/moderato_genesis_nonce_gas |
 | #677 `9893f29f` | Compound policy with same sender/recipient sub-policy reused the cached PolicyData word, so the recipient policy_type read charged 100 gas less than reference; fixed via gen0 'node fresh OP CELL' forget | stale-read | construction | gen0 `node fresh` (bad_fresh_cell) | gen0/bad_fresh_cell, gen0/bad_fresh_cell_twice, gen0/drive_fresh_let |
@@ -168,7 +168,8 @@ catch it instead. bugrev/table checks this table and tests/bugrev agree:
 every case has a row here, every bugrev/NAME here has a case.
 
 To add one: write tests/bugrev/NAME.rev (class=, fix=, file=, edit=,
-build=, expect=, at=; see run.sh), run `sh tests/bugrev/run.sh NAME`, and
+build=, expect=, at=; or, for a tl-ledger spec's property, spec= and diag=
+in place of file=, build=, expect= and at=; see run.sh), run `sh tests/bugrev/run.sh NAME`, and
 name bugrev/NAME in the bug's row above. Classes already closed with a small
 program keep their tests/safety or tests/units reject_ case; bugrev is for
 showing the rule catches the bug where it was, in the real file.
