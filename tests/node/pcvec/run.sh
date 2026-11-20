@@ -11,6 +11,8 @@
 #                                             rewrite the named refs (all
 #                                             when none) from tl-evm-ref
 #                                             (cargo build -p tl-evm-ref in oracle/)
+#   PCVEC_ONLY='name...' sh tests/node/pcvec/run.sh TLC
+#                                             check only the named files
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -53,6 +55,7 @@ fi
 files=0; cases=0; diffs=0
 for f in $D/*.txt; do
   n=$(basename "$f" .txt)
+  case " ${PCVEC_ONLY:-$n} " in *" $n "*) ;; *) continue ;; esac
   printf '%s\n' "$n" > "$TD/name"
   # Keep subprocess exits visible: a pipeline would hide an sd crash behind
   # the comparator's exit status. A truncated dump must not count as parity.
