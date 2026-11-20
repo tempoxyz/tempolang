@@ -454,6 +454,9 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64,
     if f < HF_T1 {
         general = (gl - shared) / 2;
     }
+    if imp_gen_gas != 0 {
+        general = imp_gen_gas;
+    }
     pr_p = 0;
     pr_sp = 0;
     pr_open();                      // block
@@ -2149,6 +2152,9 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             shared = 0;
         }
         general = (gl - shared) / 2;
+    }
+    if imp_gen_gas != 0 {
+        general = imp_gen_gas;
     }
     pr_glim = gl;
     pr_gen = general;

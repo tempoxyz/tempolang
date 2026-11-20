@@ -675,6 +675,18 @@ const SPV_C_OPS = 88;
 const SPV_C_GDROP = 96;       // gin records refused (consensus)
 const SPV_C_TIP = 104;        // the mempool process's RPC head
 const SPV_C_PID = 112;
+const SPV_C_PEERS = 120;      // consensus peers connected (consensus, for net_peerCount)
+
+// net_peerCount: the consensus peers connected, as node/val_glue.tl
+// node_intake records them (in the consensus process; the mempool process
+// reads its SPV_C_PEERS word). 0 in a build without consensus peers.
+var vr_peers: u64;
+fn rpc_peer_count() -> u64 {
+    if spv_role == 2 && spv_ctl != 0 {
+        return load64(spv_ctl + SPV_C_PEERS);
+    }
+    return vr_peers;
+}
 
 @trusted("mmap(2), shared anonymous (MAP_NORESERVE) n bytes; 0 when the mapping fails") fn spv_mmap(n: u64) -> u64 {
     let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);

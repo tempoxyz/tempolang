@@ -127,6 +127,7 @@ var imp_chain: u64;
 var imp_cfg_set: [u64; HF_N];
 var imp_cfg_ts: [Timestamp; HF_N];
 var imp_cfg_any: u64;     // a V line was read
+var imp_gen_gas: u64;     // "V g <gas>": the genesis generalGasLimit override, 0 none
 var imp_inited: u64;
 
 var imp_tmp: u64;        // 64 bytes scratch
@@ -331,6 +332,15 @@ fn imp_init(chain: u64) -> u64 {
 // scripts/node-devnet/follow.sh); n is not scheduled. The drivers call this
 // with the input at the line's first argument.
 fn imp_v_line() -> u64 {
+    // V g <gas>: the chain spec's general gas limit override (genesis
+    // config.generalGasLimit; chainspec general_gas_limit_at prefers it to
+    // every fork's own)
+    skip_sp();
+    if ip < in_len && inb[ip] == 'g' {
+        ip = ip + 1;
+        imp_gen_gas = get_dec();
+        return 0;
+    }
     let f = get_dec();
     skip_sp();
     if ip < in_len && inb[ip] == 'n' {
@@ -497,6 +507,9 @@ fn imp_header_alone(hdr: u64) -> u64 {
     let general = T1_GENERAL_GAS;
     if f < HF_T1 {
         general = (gl - shared) / 2;
+    }
+    if imp_gen_gas != 0 {
+        general = imp_gen_gas;
     }
     if pv[fld(hdr, H_GENERAL_GAS)] != general {
         return E_GENERAL_GAS;

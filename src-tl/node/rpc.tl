@@ -499,6 +499,7 @@ var rn_getTxCount: [u8; 32] = "eth_getTransactionCount";
 var rn_call: [u8; 16] = "eth_call";
 var rn_estimateGas: [u8; 16] = "eth_estimateGas";
 var rn_netVersion: [u8; 16] = "net_version";
+var rn_peerCount: [u8; 16] = "net_peerCount";
 var rn_syncing: [u8; 16] = "eth_syncing";
 var rn_sha3: [u8; 16] = "web3_sha3";
 var rn_unclesByNumber: [u8; 40] = "eth_getUncleCountByBlockNumber";
@@ -1856,6 +1857,8 @@ var rpc_extra_ret: u64;
     if rq_eq(m, mn, rn_getProof) == 1 { return m_get_proof(); }
     if rq_eq(m, mn, rn_createAccessList) == 1 { return m_create_access_list(); }
     if rq_eq(m, mn, rn_netVersion) == 1 { return m_net_version(); }
+    // the consensus peers connected (node/val_rpc.tl; 0 without consensus)
+    if rq_eq(m, mn, rn_peerCount) == 1 { return rj_qty(rpc_peer_count()); }
     if rq_eq(m, mn, rn_syncing) == 1 { return rj_bool(0); }
     if rq_eq(m, mn, rn_sha3) == 1 { return m_sha3(); }
     if rq_eq(m, mn, rn_rawBlock) == 1 { return m_raw_block(0); }

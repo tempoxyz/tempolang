@@ -14,3 +14,5 @@ jq -r '
   | (if $n == 0 then 1 elif $n == 1 then 2 + ({"": 0, "a": 1, "b": 2, "c": 3}[$m.s]) else $n + 4 end) as $o
   | select($o < 20)
   | "V \($o) \(.value | num)"' "$1"
+# the general gas limit override (TempoGenesisInfo general_gas_limit)
+jq -r '.config.generalGasLimit // empty | "V g \(.)"' "$1"

@@ -1067,6 +1067,12 @@ fn node_start(gen: u64) -> u64 {
         }
         if tag == 'C' {
             chain = get_dec();
+        } else if tag == 'V' {
+            // V <fork ordinal> <activation | n>, V g <gas>: the chain spec
+            // (node/forks.sh), read before the genesis line inits it
+            if vgl_imp_v_line() != 0 {
+                vd_die(41);
+            }
         } else if tag == 'M' {
             vg_mempool_open();
         } else if tag == 'W' {
@@ -1740,7 +1746,9 @@ fn vg_iq_admit(end: u64) -> u64 {
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
 fn node_intake(now: u64) -> u64 {
+    vr_peers = np_connected();
     if spv_role == 1 {
+        store64(spv_ctlp() + SPV_C_PEERS, vr_peers);
         return spv_pump(now);
     }
     let t0 = imp_now_us();
@@ -4349,6 +4357,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 // forwarder each, so the glue itself is checked and the trust is counted here.
 @trusted("node/import.tl's imp_env (@legacy, not checked yet)") fn vgl_imp_env(key: u64, klen: u64, def: u64) -> u64 { return imp_env(key, klen, def); }
 @trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }
+@trusted("node/import.tl's imp_v_line (@legacy, not checked yet)") fn vgl_imp_v_line() -> u64 { return imp_v_line(); }
 @trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
 @trusted("node/import.tl's imp_px_summary (@legacy, not checked yet)") fn vgl_imp_px_summary() -> u64 { return imp_px_summary(); }
 @trusted("node/import.tl's imp_st_summary (@legacy, not checked yet)") fn vgl_imp_st_summary() -> u64 { return imp_st_summary(); }
