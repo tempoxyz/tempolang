@@ -28,7 +28,7 @@ echo "storage: group $group -> $SB_OUT" >&2
 one() { # axis impl
   base=${2%%@*}; label=; case $2 in *@*) label=${2#*@} ;; esac
   (
-    SB_OUT=; export SB_OUT
+    SB_OUT=; SB_LABEL=$2; export SB_OUT SB_LABEL
     if [ -n "$label" ]; then
       L=$(echo "$label" | tr 'a-z-' 'A-Z_')
       eval "TL_FRONT=\${TL_FRONT_$L:-}; TL_FOLLOW=\${TL_FOLLOW_$L:-}; TL_ENG=\${TL_ENG_$L:-}"
