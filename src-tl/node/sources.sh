@@ -124,6 +124,9 @@ if [ "${STATE_FILES:-}" = full ]; then
   # st_begin_one, and its bk_state_commit files the block's records (for
   # older-block proofs) around st_commit_one.
   STATE_FILES="$STATE_FILES $S/node/state_full.tl"
+  # sb_store_load (the node input's F line of a file that is no
+  # state-bloat dump): node/store_load.tl when this tree has it, else a stub
+  if [ -f "$S/node/store_load.tl" ]; then STATE_FILES="$STATE_FILES $S/node/store_load.tl"; else STATE_FILES="$STATE_FILES $S/node/store_load_stub.tl"; fi
   SD=$(mktemp -d)
   # sf_exec_full (state_full.tl calls it before each block): tells tl-exec it
   # runs on the full state (na_full_state: absent accounts are known absent)
