@@ -33,7 +33,7 @@ fn wf_execve(exe: u64, av: u64, env: u64) -> u64 {
 // The dedicated witness process adopts same-group tool descendants. A group
 // SIGKILL is asynchronous: reaping only its leader does not prove quiescence.
 // Do not send another group signal after the reserved leader has been reaped.
-fn wf_group_drain(group: u64) -> u64 {
+fn wf_group_drain(group: WfLive) -> u64 {
     let deadline = wf_now() + 2000; let it = 0;
     while it < 1000000 fuel 1000000 {
         let r = syscall6(61, wsub(0, group), bufaddr(wf_wait), 1, 0, 0, 0);
@@ -45,6 +45,58 @@ fn wf_group_drain(group: u64) -> u64 {
     }
     return 1;
 }
+// A tool child (#665). The group SIGKILL is asynchronous and the tool's
+// descendants keep the capture pipe open, so a child is finished only once
+// its whole process group is gone. WfLive is linear (session types,
+// docs/TYPESTATE.md): wf_fork makes one and wf_end is the only way to end
+// it, and wf_end always kills the group, reaps the leader and drains the
+// group. A leader-only wait cannot be written: the token goes nowhere else
+// (122), and dropping it is 124.
+session WfChild {
+    -> WfLive by wf_fork;
+    WfLive: wf_exited;
+    WfLive: wf_group_drain;
+    WfLive -> by wf_end;
+}
+var wf_drain_bad: u64;
+// fork(2) for wf_run: 0 in the child. In the parent the child gets its own
+// process group (parent-side setpgid closes the fork/exec race; the child
+// sets it too). A fork error closes the three descriptors and dies.
+fn wf_fork(fd: u64, rd: u64, wr: u64) -> WfLive {
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) { sys_close(fd); sys_close(rd); sys_close(wr); wf_die(4); }
+    if pid != 0 { syscall6(109, pid, pid, 0, 0, 0, 0); }
+    return pid;
+}
+// 1 once the leader exited, 2 on a wait error, else 0. WNOWAIT keeps the
+// owner PID reserved until wf_end's group cleanup.
+fn wf_exited(c: WfLive) -> u64 {
+    ex_zero_s(bufaddr(wf_wait) + 16, 8);
+    let w = syscall6(247, 1, c, bufaddr(wf_wait), 16777221, 0, 0);
+    if w == 0 && (load64(bufaddr(wf_wait) + 16) & 4294967295) == c { return 1; }
+    if slt(w, 0) && w != wsub(0, 4) { return 2; }
+    return 0;
+}
+// Kills only this invocation's group (with leftover descendants), reaps the
+// leader and drains the group: the leader's status; wf_drain_bad is 1 when
+// the group did not drain.
+fn wf_end(c: WfLive) -> u64 {
+    syscall6(62, wsub(0, c), 9, 0, 0, 0, 0);
+    // sys_wait on the leader: wait4, retried on EINTR, then its status.
+    let st = bufaddr(sys_stb);
+    store64(st, 0);
+    let it = 0;
+    while it < 1048576 && syscall6(SYS_WAIT4, c, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+        it = it + 1;
+    }
+    let w = load64(st) & 65535;
+    let status = 128 + (w & 127);
+    if (w & 127) == 0 {
+        status = (w >> 8) & 255;
+    }
+    wf_drain_bad = wf_group_drain(c);
+    return status;
+}
 fn wf_run(input: u64, n: u64, timeout: u64) -> u64 {
     // PR_SET_CHILD_SUBREAPER is not inherited across fork; set it on this owner.
     if syscall6(157, 36, 1, 0, 0, 0, 0) != 0 { wf_die(4); }
@@ -55,8 +107,7 @@ fn wf_run(input: u64, n: u64, timeout: u64) -> u64 {
     if syscall6(293, bufaddr(wf_pipe), 0, 0, 0, 0, 0) != 0 { sys_close(fd); wf_die(4); }
     let rd = load64(bufaddr(wf_pipe)) & 4294967295;
     let wr = load64(bufaddr(wf_pipe)) >> 32;
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
-    if slt(pid, 0) { sys_close(fd); sys_close(rd); sys_close(wr); wf_die(4); }
+    let pid = wf_fork(fd, rd, wr);
     if pid == 0 {
         if syscall6(109, 0, 0, 0, 0, 0, 0) != 0 { rt_fatal(127); }
         if slt(syscall6(33, fd, 0, 0, 0, 0, 0), 0) || slt(syscall6(33, wr, 1, 0, 0, 0, 0), 0) { rt_fatal(127); }
@@ -66,10 +117,9 @@ fn wf_run(input: u64, n: u64, timeout: u64) -> u64 {
         wf_execve(wf_av[0], wf_av, wf_envp);
         rt_fatal(127);
     }
-    syscall6(109, pid, pid, 0, 0, 0, 0);
     sys_close(fd); sys_close(wr);
     if slt(syscall6(72, rd, 4, 2048, 0, 0, 0), 0) {
-        syscall6(62, wsub(0, pid), 9, 0, 0, 0, 0); sys_wait(pid); wf_group_drain(pid); sys_close(rd); wf_die(4);
+        wf_end(pid); sys_close(rd); return wf_die(4);
     }
     let deadline = wf_now() + timeout;
     let done = 0; let eof = 0; let bad = 0; let status = 0;
@@ -83,20 +133,17 @@ fn wf_run(input: u64, n: u64, timeout: u64) -> u64 {
         else if slt(r, 0) == 0 { wf_captured = wf_captured + r; }
         else if r != wsub(0, 11) && r != wsub(0, 4) { bad = 1; break; }
         if done == 0 {
-            // WNOWAIT keeps the owner PID reserved until group cleanup.
-            ex_zero_s(bufaddr(wf_wait) + 16, 8);
-            let w = syscall6(247, 1, pid, bufaddr(wf_wait), 16777221, 0, 0);
-            if w == 0 && (load64(bufaddr(wf_wait) + 16) & 4294967295) == pid { done = 1; }
-            else if slt(w, 0) && w != wsub(0, 4) { bad = 1; break; }
+            let x = wf_exited(pid);
+            if x == 1 { done = 1; }
+            else if x == 2 { bad = 1; break; }
         }
         if done == 1 && eof == 1 { break; }
         if wf_now() >= deadline { bad = 1; break; }
         if slt(r, 0) || eof == 1 { wf_pause(10); }
     }
     // Kill only this invocation's group (including leftover descendants).
-    syscall6(62, wsub(0, pid), 9, 0, 0, 0, 0);
-    status = sys_wait(pid);
-    let drained = wf_group_drain(pid);
+    status = wf_end(pid);
+    let drained = wf_drain_bad;
     sys_close(rd);
     if drained != 0 { wf_die(4); }
     wf_status = 1;
