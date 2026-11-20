@@ -27,3 +27,22 @@ build0 < tests/units/ok_catchup.tl
 build0 < tests/units/ok_body.tl
 build0 < tests/units/ok_tx.tl
 build0 < tests/units/ok_intr_order.tl
+
+# Session types (src-tl/tl0c/session.tl, docs/TYPESTATE.md): protocol misuse as
+# compile errors. Each tests/session/reject_X.tl names in its header the
+# "tl0c: error N line L" build0 stops with (its .out); each ok_X.tl builds
+# (its "Runs: exit 0" was checked by running the binary).
+!1 build0 < tests/session/reject_double_exec.tl => tests/session/reject_double_exec.out
+!1 build0 < tests/session/reject_dropped.tl => tests/session/reject_dropped.out
+!1 build0 < tests/session/reject_exec_unvalidated.tl => tests/session/reject_exec_unvalidated.out
+!1 build0 < tests/session/reject_forge.tl => tests/session/reject_forge.out
+!1 build0 < tests/session/reject_loop_consume.tl => tests/session/reject_loop_consume.out
+!1 build0 < tests/session/reject_malformed.tl => tests/session/reject_malformed.out
+!1 build0 < tests/session/reject_plain_copy.tl => tests/session/reject_plain_copy.out
+!1 build0 < tests/session/reject_some_paths.tl => tests/session/reject_some_paths.out
+!1 build0 < tests/session/reject_unbound.tl => tests/session/reject_unbound.out
+!1 build0 < tests/session/reject_unchecked.tl => tests/session/reject_unchecked.out
+!1 build0 < tests/session/reject_undeclared_op.tl => tests/session/reject_undeclared_op.out
+!1 build0 < tests/session/reject_use_consumes.tl => tests/session/reject_use_consumes.out
+build0 < tests/session/ok_flow.tl
+build0 < tests/session/ok_tx.tl
