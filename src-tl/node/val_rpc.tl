@@ -107,10 +107,25 @@ fn vr_listen(port: u64) -> u64 {
     vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, 2);
     // TL_SPLITVAL: the front workers share the fd table of the process
     // that starts them, so the mempool process starts them (node/spv.tl)
-    if spv_env() != 1 {
+    // started by vr_fr_go once the node input is read, so a second
+    // listener (node/val_harness.tl, J) is in their set
+    vr_fr_pend = 1;
+    return 0;
+}
+
+var vr_fr_pend: u64;
+fn vr_fr_go() -> u64 {
+    if vr_fr_pend == 1 && spv_env() != 1 {
         vr_fr_n = rfr_start(vr_fr_k);
     }
+    vr_fr_pend = 0;
     return 0;
+}
+
+// node/rpc_fee.tl rpc_more's hook: the validator's own methods
+// (node/val_harness.tl).
+fn pl_sink_more(m: u64, mn: u64) -> u64 {
+    return vh_more(m, mn);
 }
 
 // The hold (TL_RPC_HOLD) from the pool's pending count: set at vr_hold_n,
