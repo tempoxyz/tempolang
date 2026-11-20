@@ -613,7 +613,7 @@ fn np_rev_addr(sel: u64, a20: u64) -> u64 {
 
 // A selector the precompile's interface lacks (dispatch.rs
 // unknown_selector_result): revert UnknownFunctionSelector(bytes4).
-fn np_unknown(sel: u64) -> u64 {
+@total fn np_unknown_sel(sel: u64) -> u64 {
     np_rev(0xaa4bc69a);
     let npo1 = np_o();
     hd_zero(npo1 + 4, 32);

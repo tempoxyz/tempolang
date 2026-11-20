@@ -3054,18 +3054,6 @@ fn dx_ret_u128(w: u64) -> u64 {
     return np_ret32(p);
 }
 
-@total fn dx_unknown(sel: u64) -> u64 {
-    np_rev(0xaa4bc69a);
-    let npo1 = np_o();
-    hd_zero(npo1 + 4, 32);
-    store8(npo1 + 4, (sel >> 24) & 255);
-    store8(npo1 + 5, (sel >> 16) & 255);
-    store8(npo1 + 6, (sel >> 8) & 255);
-    store8(npo1 + 7, sel & 255);
-    np_out_len = 36;
-    return NP_REV;
-}
-
 // The DEX selectors the generated module (pc_lg_stablecoin_dex_node.tl,
 // examples/precompiles/stablecoin_dex_node.tl) does not run: it has charged
 // the input, checked the selector's ABI and found sel none of its own.
@@ -3171,7 +3159,7 @@ fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if r != NP_NOTPC {
         return r;
     }
-    return dx_unknown(sel);
+    return np_unknown_sel(sel);
 }
 
 
@@ -3438,7 +3426,7 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0x4d65338b {
         // storageCredits(user), T7+
         if gas_tempo < Fork.T7 {
-            return dx_unknown(sel);
+            return np_unknown_sel(sel);
         }
         if np_need(n, 1) == 0 {
             return np_rev_empty();
@@ -3453,7 +3441,7 @@ fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     if sel == 0x61285475 || sel == 0x3c047a7a || sel == 0xaecbd005 {
         // bookIndexForKey(bytes32) / bookKeyForIndex(uint32) / setBookIndex(uint32), T8+
         if gas_tempo < Fork.T8 {
-            return dx_unknown(sel);
+            return np_unknown_sel(sel);
         }
         if sel == 0x61285475 {
             if np_need(n, 1) == 0 {

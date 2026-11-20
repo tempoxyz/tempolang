@@ -637,7 +637,7 @@ fn np_ca(caller20: u64, inp: u64, n: u64) -> u64 {
     if sel == 0x5f5fdc31 {
         return ca_upgrade(caller20, inp, n);
     }
-    return np_unknown(sel);
+    return np_unknown_sel(sel);
 }
 
 // ---- configurable-account signatures (crates/evm/src/handler/configurable_account) ----

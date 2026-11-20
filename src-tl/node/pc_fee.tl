@@ -544,15 +544,6 @@ fn np_fee_manager(caller20: u64, inp: u64, n: u64) -> u64 {
     return np_unknown_sel(sel);                 // not in IFeeManager / ITIPFeeAMM
 }
 
-// TempoPrecompileError::under_overflow(): Panic(0x11).
-fn fe_panic() -> u64 {
-    np_rev(0x4e487b71);
-    hd_zero(np_out + 4, 32);
-    store8(np_out + 35, 0x11);
-    np_out_len = 36;
-    return NP_REV;
-}
-
 // 1 when word w fits in u128.
 @total fn fe_fits128(w: u64) -> u64 {
     let b = fe_bw(24);
@@ -623,14 +614,14 @@ fn fe_rebalance(caller20: u64, ut: u64, vt: u64, aout: u64, to20: u64) -> u64 {
     let t = np_tw(44);
     w_set64(t, 9985);
     if fe_mul_ok(ain, aout, t) == 0 {
-        return fe_panic();
+        return np_t20_ovf();
     }
     w_set64(t, 10000);
     w_div(ain, ain, t);
     w_set64(t, 1);
     w_add(ain, ain, t);
     if w_is_zero(ain) {
-        return fe_panic();                      // checked_add wrapped
+        return np_t20_ovf();                    // checked_add wrapped
     }
     if fe_fits128(ain) == 0 || fe_fits128(aout) == 0 {
         return np_rev(FE_E_INVALID_AMOUNT);
@@ -771,11 +762,11 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     let au = np_tw(43);
     let av = np_tw(44);
     if fe_mul_ok(au, liq, ru) == 0 || w_is_zero(ts) {
-        return fe_panic();
+        return np_t20_ovf();
     }
     w_div(au, au, ts);
     if fe_mul_ok(av, liq, rv) == 0 {
-        return fe_panic();
+        return np_t20_ovf();
     }
     w_div(av, av, ts);
     if fe_fits128(av) == 0 {
@@ -806,7 +797,7 @@ fn fe_burn(caller20: u64, ut: u64, vt: u64, liq: u64, to20: u64) -> u64 {
     }
     w_from_be(ts, tsv, 0, 32);
     if w_lt(ts, liq) {
-        return fe_panic();
+        return np_t20_ovf();
     }
     w_sub(ts, ts, liq);
     w_to_be(tsv, 0, ts);

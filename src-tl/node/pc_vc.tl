@@ -349,12 +349,6 @@ fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
     return 1;
 }
 
-// A bool argument word as alloy decodes it before T11 (any nonzero word);
-// from T11 np_abi_ok has already required 0 or 1.
-@total fn vc_bool(inp: u64, i: u64) -> u64 {
-    return hd_iszero(np_arg(inp, i), 32) == 0;
-}
-
 // The decoded String of the argument at vc_sp / vc_sn: invalid UTF-8 is
 // from_utf8_lossy into buf before T11 (vc_sp / vc_sn moved there), a decode
 // error (0) from T11 (String::valid_token under strict decoding).
@@ -502,7 +496,7 @@ fn vc_add(caller20: u64, inp: u64, n: u64) -> u64 {
     let count = np_pid;
     let b = vc_w(14);
     vc_base(nv, b);
-    r = vc_store(b, pk, vc_bool(inp, 2), count, nv, ip, il, op, ol);
+    r = vc_store(b, pk, np_abi_bool(inp, 2), count, nv, ip, il, op, ol);
     if r != NP_OK {
         return r;
     }
@@ -713,7 +707,7 @@ fn np_vc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         let b = vc_w(14);
         vc_base(a, b);
-        return vc_set_active(b, vc_bool(inp, 1));
+        return vc_set_active(b, np_abi_bool(inp, 1));
     }
     if sel == 0x5aa3d0e1 && gas_tempo >= Fork.T1 {
         // changeValidatorStatusByIndex(uint64 index, bool active)
@@ -743,7 +737,7 @@ fn np_vc_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
         }
         let b = vc_w(14);
         vc_base(v + 12, b);
-        return vc_set_active(b, vc_bool(inp, 1));
+        return vc_set_active(b, np_abi_bool(inp, 1));
     }
     return np_unknown_sel(sel);
 }

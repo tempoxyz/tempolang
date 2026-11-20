@@ -1128,19 +1128,6 @@ fn np_need(n: u64, nargs: u64) -> u64 {
     return 0;
 }
 
-// UnknownFunctionSelector(bytes4 selector) (dispatch.rs unknown_selector_result).
-fn np_unknown_sel(sel: u64) -> u64 {
-    np_rev(0xaa4bc69a);
-    let npo1 = np_o();
-    hd_zero(npo1 + 4, 32);
-    store8(npo1 + 4, (sel >> 24) & 255);
-    store8(npo1 + 5, (sel >> 16) & 255);
-    store8(npo1 + 6, (sel >> 8) & 255);
-    store8(npo1 + 7, sel & 255);
-    np_out_len = 36;
-    return NP_REV;
-}
-
 fn np_tip20(tok: Tip20Addr, caller20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {

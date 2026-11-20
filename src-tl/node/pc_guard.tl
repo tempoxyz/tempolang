@@ -152,7 +152,7 @@ fn gd_store(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
         nonce = 1;
     }
     if nonce == 0xffffffffffffffff {
-        return fe_panic();
+        return np_t20_ovf();
     }
     let at = load64(np_env + BE_TIMESTAMP);
     let rc = gd_rc;
