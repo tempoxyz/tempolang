@@ -425,10 +425,9 @@ fn vpx_hand(s: u64, early: u64) -> u64 {
     if vpx_on == 0 && vpx_start() == 0 {
         return 0;
     }
-    // the hints, as vt_apply would make them (kept for it: vt_hint_d)
-    if vt_decode(vt_raw[s], vt_len[s]) != 0 {
-        return 0;
-    }
+    // the hints, as vt_apply would make them (kept for it: vt_hint_d), from
+    // the decode above: nothing since (imp_px_hot, vpx_stop, vpx_start, the
+    // forks) writes pool slot 0
     imp_hint_n = 0;
     vt_mempool_hints(fld(0, 0));
     let nh = 0;
