@@ -991,13 +991,11 @@ fn kc_scopes_ok(l: u64, end: u64) -> u64 {
 fn kc_scope(l: u64, end: u64, i: u64) -> u64 {
     return kc_elem(l, end, i, 2);
 }
-@total @span(sc, 64) fn kc_rules(sc: u64) -> u64 {
+// A two-word tuple head at sc: its dynamic member at sc + the offset in word 1
+// (CallScope.rules, SelectorRule.recipients).
+@total @span(sc, 64) fn kc_tail1(sc: u64) -> u64 {
     return wadd(sc, kc_u64w(sc + 32));
 }
-@total @span(ru, 64) fn kc_recips(ru: u64) -> u64 {
-    return wadd(ru, kc_u64w(ru + 32));
-}
-
 @total @span(sel4, 4) fn kc_is_constrained(sel4: u64) -> u64 {
     let s = np_be(sel4, 4);
     return s == 0xa9059cbb || s == 0x095ea7b3 || s == 0x95777d59;
@@ -1139,7 +1137,7 @@ fn kc_validate_scope(sc: u64) -> u64 {
     if hd_iszero(sc + 12, 20) {
         return np_rev(KC_E_BAD_SCOPE);
     }
-    let rules = kc_rules(sc);
+    let rules = kc_tail1(sc);
     let nr = kc_u64w(rules);
     if nr == 0 {
         return NP_OK;
@@ -1180,7 +1178,7 @@ fn kc_validate_rules_upto(sc: u64, rules: u64, stop: u64) -> u64 {
             return np_rev(KC_E_BAD_SCOPE);
         }
         let ru = kc_elem(rules, 0xffffffffffffffff, i, 2);
-        let rc = kc_recips(ru);
+        let rc = kc_tail1(ru);
         let n = kc_u64w(rc);
         if n != 0 {
             if kc_is_constrained(ru) == 0 {
@@ -1282,7 +1280,7 @@ fn kc_set_insert(len32: u64, el: u64, klen: u64) -> u64 {
     // load_checked_len past u32, then checked_position(len): UnderOverflow
     let len = np_be(v + 28, 4);
     if hd_iszero(v, 28) == 0 || len >= 0xffffffff {
-        return kc_panic11();                    // len is at most 0xffffffff
+        return np_t20_ovf();                    // len is at most 0xffffffff
     }
     let pv = kc_sw(13);
     np_u64_32(pv, len + 1);
@@ -1352,7 +1350,7 @@ fn kc_upsert(sc: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let rules = kc_rules(sc);
+    let rules = kc_tail1(sc);
     let nr = kc_u64w(rules);
     let ts2 = kc_sw(3);
     kc_add(ts2, ts, 2);
@@ -1365,7 +1363,7 @@ fn kc_upsert(sc: u64) -> u64 {
         }
         let ss = kc_sw(4);
         hd_map2(ss, ru, 4, ts2);
-        let rc = kc_recips(ru);
+        let rc = kc_tail1(ru);
         let n = kc_u64w(rc);
         if n == 0 {
             if gas_tempo < Fork.T4 {
@@ -1522,19 +1520,10 @@ fn kc_vlen(len32: u64) -> u64 {
         return r;
     }
     if hd_iszero(v, 28) == 0 {
-        return kc_panic11();                    // load_checked_len: past u32
+        return np_t20_ovf();                    // load_checked_len: past u32
     }
     kc_n = np_be(v + 28, 4);
     return NP_OK;
-}
-
-// TempoPrecompileError::under_overflow(): Panic(0x11).
-fn kc_panic11() -> u64 {
-    np_rev(0x4e487b71);
-    hd_zero(np_out + 4, 32);
-    store8(np_out + 35, 0x11);
-    np_out_len = 36;
-    return NP_REV;
 }
 
 // The current value of keychain slot k32 into out32, unmetered: a slot

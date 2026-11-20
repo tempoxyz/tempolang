@@ -906,6 +906,8 @@ fn np_abi_ok(gid: u64, inp: u64, n: u64) -> u64 {
     return v;
 }
 
+// A bool argument word as alloy decodes it before T11 (any nonzero word);
+// from T11 np_abi_ok has already required 0 or 1.
 @total fn np_abi_bool(inp: u64, i: u64) -> u64 {
     return hd_iszero(np_arg(inp, i), 32) == 0;
 }

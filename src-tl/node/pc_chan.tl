@@ -84,16 +84,6 @@ var ch_dom_buf: u64;     // domain_separator_inner's ABI encoding (160)
     return ch_b + 32 * k;      // k < 32
 }
 
-// storage.keccak256: 30 + 6 per word, then the hash.
-fn ch_keccak(p: u64, n: u64, out32: u64) -> u64 {
-    let r = np_use(30 + 6 * ((n + 31) / 32));
-    if r != NP_OK {
-        return r;
-    }
-    keccak256(p, n, out32);
-    return NP_OK;
-}
-
 // ---- descriptor (7 static words at argument 0) ------------------------------
 
 @total fn ch_d(inp: u64, i: u64) -> u64 {
@@ -168,7 +158,7 @@ fn ch_compute_id(w7: u64) -> u64 {
     hd_copy(b + 236, ch_a, 20);
     hd_zero(b + 256, 24);
     hd_put64be(b + 280, load64(np_env + BE_CHAIN_ID));
-    return ch_keccak(b, 288, ch_id);
+    return np_t20_keccak(b, 288, ch_id);
 }
 
 // channel_states[ch_id] into ch_st (slot ch_sk).
@@ -364,7 +354,7 @@ fn ch_digest(id32: u64, cum32: u64, out32: u64) -> u64 {
     hd_copy(b + 32, id32, 32);
     hd_copy(b + 64, cum32, 32);
     let sh = ch_bw(25);
-    let r = ch_keccak(b, 96, sh);
+    let r = np_t20_keccak(b, 96, sh);
     if r != NP_OK {
         return r;
     }
@@ -375,7 +365,7 @@ fn ch_digest(id32: u64, cum32: u64, out32: u64) -> u64 {
         return r;
     }
     hd_copy(b + 34, sh, 32);
-    return ch_keccak(b, 66, out32);
+    return np_t20_keccak(b, 66, out32);
 }
 
 // validate_voucher: the signature (bytes argument at head index si) over

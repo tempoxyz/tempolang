@@ -423,7 +423,7 @@ fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         return NP_OK;
     }
-    return np_unknown(sel);
+    return np_unknown_sel(sel);
 }
 
 // ---- fee collection reads (collect_fee_pre_tx) -----------------------------
