@@ -2817,6 +2817,7 @@ checks (the validator build must stop with error 90) and pinned by
 |---|---|---|---|
 | a verified block's transactions left the mempool; a nullified block lost them | #177 | `@effect(final)` on mp_seen, vt_set_tip, vt_fin_ovl, vt_committed; `@grant(final)` only on the finalization hook (node/voter.tl node_finalized) | 9 call sites in the validator |
 | a dealer's message got our ack again without matching the held dealing | #227 | `@effect(ack)` on dk_put_ack; `@grant(ack)` on dk_reack (match check) and dk_fresh (dealing checked and kept) | 2 call sites |
+| a precompile read or wrote storage without its gas charge (the class of #670 and the keychain gas fixes, node side) | #670, #49 | `@effect(rawstate)` on node/handler.tl's raw accessors hd_ent, hd_sload, hd_peek, hd_sstore; `@grant(rawstate)` on the charged accessors np_sload and np_sstore (node/pc.tl), gen0's node bindings and committee list accessors, the handler's own state code, and audited precompile reads: pc_kc kc_peek (a slot this call already read), pc_chan ch_open (its CH_CODEBUG trace only); a new uncharged precompile read is error 90 | safety/reject_cap_rawstate |
 | a run's top finalization failed above a gap block: the base was asked again and the bad top held forever (catch-up stalled) | #192, #211 | model check, not an attribute: cons_fuzz part D over the real rv_sy_* code, every gap and failing-answer pattern; bugrev/sync_stall | 2,048 cases (992 stall with the fix reverted) |
 
 `tlc check0` prints `effects caps N grants N sites N`. A syscall6 whose number

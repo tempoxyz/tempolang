@@ -88,7 +88,7 @@ fn df_x1(s: u64, a20: u64, v: u64) -> u64 {
 }
 
 // Node storage helpers (big-endian 32-byte values).
-fn df_store(a20: u64, k32: u64, v32: u64) -> u64 {
+@grant(rawstate) fn df_store(a20: u64, k32: u64, v32: u64) -> u64 {
     let e = hd_ent(a20, k32);
     let w = df_w;
     w_from_be(w, v32, 0, 32);
@@ -96,7 +96,7 @@ fn df_store(a20: u64, k32: u64, v32: u64) -> u64 {
     return 0;
 }
 
-fn df_load(a20: u64, k32: u64, v32: u64) -> u64 {
+@grant(rawstate) fn df_load(a20: u64, k32: u64, v32: u64) -> u64 {
     let e = hd_ent(a20, k32);
     w_to_be(v32, 0, sx_ent(e) + 40);
     return 0;

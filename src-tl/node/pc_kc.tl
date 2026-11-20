@@ -1599,7 +1599,7 @@ fn kc_panic11() -> u64 {
 
 // The current value of keychain slot k32 into out32, unmetered: a slot
 // this call already read (a set element read again).
-fn kc_peek(k32: u64, out32: u64) -> u64 {
+@grant(rawstate) fn kc_peek(k32: u64, out32: u64) -> u64 {
     w_to_be(out32, 0, sx_ent(hd_ent(np_a_kc, k32)) + 40);
     return 0;
 }

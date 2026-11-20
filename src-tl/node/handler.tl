@@ -206,7 +206,7 @@ fn hd_acct(a20: u64) -> u64 {
 }
 
 // state.tl entry of slot k32 (32 bytes) of account a20, loaded on first sight.
-@trusted("reads a20 (20 bytes) and k32 (32 bytes) through hd_acct and w_from_be into state.tl's tables; halts on an entry past SX_MAXS") @span(a20, 20, k32, 32) fn hd_ent(a20: u64, k32: u64) -> u64 {
+@effect(rawstate) @trusted("reads a20 (20 bytes) and k32 (32 bytes) through hd_acct and w_from_be into state.tl's tables; halts on an entry past SX_MAXS") @span(a20, 20, k32, 32) fn hd_ent(a20: u64, k32: u64) -> u64 {
     let ai = hd_acct(a20);
     let kw = hd_tw(21);
     w_from_be(kw, k32, 0, 32);
@@ -220,7 +220,7 @@ fn hd_acct(a20: u64) -> u64 {
     return e - 1;
 }
 
-@trusted("hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); its 32-byte value goes to out32") @span(a20, 20, k32, 32, out32, 32) fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+@effect(rawstate) @trusted("hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); its 32-byte value goes to out32") @span(a20, 20, k32, 32, out32, 32) fn hd_sload(a20: u64, k32: u64, out32: u64) -> u64 {
     let e = hd_ent(a20, k32);
     hd_warm(a20, e);
     w_to_be(out32, 0, sx_ent(e) + 40);
@@ -243,7 +243,7 @@ fn hd_acct(a20: u64) -> u64 {
     return 0;
 }
 
-@trusted("hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); v32 is read as one 32-byte word") @span(a20, 20, k32, 32, v32, 32) fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@effect(rawstate) @trusted("hd_ent's entry is below SX_MAXS (hd_warm halts otherwise); v32 is read as one 32-byte word") @span(a20, 20, k32, 32, v32, 32) fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     let e = hd_ent(a20, k32);
     hd_warm(a20, e);
     let vw = hd_tw(22);
@@ -412,7 +412,7 @@ fn hd_valid_fee_token(a20: u64) -> u64 {
 // data) and balance.
 const HD_FR_MAX = 16;
 
-fn hd_fsload(a20: u64, k32: u64, out32: u64) -> u64 {
+@grant(rawstate) fn hd_fsload(a20: u64, k32: u64, out32: u64) -> u64 {
     hd_sload(a20, k32, out32);
     if hd_fr_n < HD_FR_MAX {
         hd_copy(hd_fr_a + 20 * hd_fr_n, a20, 20);
@@ -424,7 +424,7 @@ fn hd_fsload(a20: u64, k32: u64, out32: u64) -> u64 {
 
 // The values are not used: a delta window (exec/tempo.tl px_dval) that
 // names no slot.
-fn hd_fr_replay() -> u64 {
+@grant(rawstate) fn hd_fr_replay() -> u64 {
     let pf = px_fee;
     px_fee = 2;
     let i = 0;
@@ -520,14 +520,14 @@ fn hd_usd(a20: u64, ens: u64) -> u64 {
 }
 
 // Balance of holder20 in token20 into out32.
-fn hd_balance(token20: u64, holder20: u64, out32: u64) -> u64 {
+@grant(rawstate) fn hd_balance(token20: u64, holder20: u64, out32: u64) -> u64 {
     hd_map(hd_k, holder20, 20, HD_T20_BALANCES);
     return hd_sload(token20, hd_k, out32);
 }
 
 // balances[holder] += d (add = 1) or -= d, d a word; returns 1 on underflow.
 // A delta window (exec/tempo.tl px_dval) unless the caller opened a fee window.
-fn hd_bal_add(token20: u64, holder20: u64, d: u64, add: u64) -> u64 {
+@grant(rawstate) fn hd_bal_add(token20: u64, holder20: u64, d: u64, add: u64) -> u64 {
     let pf = px_fee;
     if pf == 0 {
         px_fee = 2;
@@ -762,7 +762,7 @@ const HD_T20_PAUSED = 12;
 
 // Storage read outside the journal's warm set (StorageActions::disabled /
 // read-only storage ctx): the value as this block sees it, nothing warmed.
-fn hd_peek(a20: u64, k32: u64, out32: u64) -> u64 {
+@effect(rawstate) fn hd_peek(a20: u64, k32: u64, out32: u64) -> u64 {
     let e = hd_ent(a20, k32);
     w_to_be(out32, 0, sx_ent(e) + 40);
     return 0;
@@ -822,7 +822,7 @@ fn hd_fee_check(maxw: AmountW) -> u64 {
 
 // 1 when the fee token is paused (TIP20 transfer_fee_pre_tx check_not_paused,
 // tip20/mod.rs:1472: FeeTokenPaused), read without warming.
-fn hd_paused_peek(a20: u64) -> u64 {
+@grant(rawstate) fn hd_paused_peek(a20: u64) -> u64 {
     let k = hd_tw(17);
     hd_zero(k, 32);
     store8(k + 31, HD_T20_PAUSED);
@@ -844,7 +844,7 @@ fn hd_paused_peek(a20: u64) -> u64 {
 
 // Validator token of the block beneficiary (env coinbase): stored
 // preference, else pathUSD.
-fn hd_validator_token(env: u64) -> u64 {
+@grant(rawstate) fn hd_validator_token(env: u64) -> u64 {
     let k = hd_tw(13);
     hd_map(k, env + BE_COINBASE, 20, HD_FM_VALIDATOR);
     let v = hd_tw(14);
@@ -863,7 +863,7 @@ fn hd_validator_token(env: u64) -> u64 {
 // the payer cannot cover it (the transaction is invalid). T1C+: the fee
 // swap's pool liquidity is reserved in the fee manager's transient storage
 // (reserve_fee_liquidity), which burn and rebalanceSwap check.
-fn hd_fee_pre(coll: AmountW) -> u64 {
+@grant(rawstate) fn hd_fee_pre(coll: AmountW) -> u64 {
     hd_fp_init();
     hd_zero(hd_fp_hop, 20);
     np_noncred_clear();              // resolve_fee_context: non_creditable_slots.clear()
@@ -933,7 +933,7 @@ fn hd_noncred_set() -> u64 {
 // coll - actual to the payer, credit collected_fees[beneficiary][validator
 // token] with actual (same-token route; cross-token AMM swaps at 9970/10000
 // counted in hd_nunsup), and arm the Transfer(payer, fee manager, actual) log.
-fn hd_fee_post(actual_in: AmountW, coll: AmountW, env: u64) -> u64 {
+@grant(rawstate) fn hd_fee_post(actual_in: AmountW, coll: AmountW, env: u64) -> u64 {
     hd_fp_init();
     // private copy: callers' scratch words (hd_xw) are reused by the
     // keychain refund below
@@ -1064,7 +1064,7 @@ fn hd_pool_slot(out32: u64, user20: u64, val20: u64) -> u64 {
 // has_enough_reserve_validator_token: pool (user20, val20) holds a nonzero
 // validator reserve >= amount (word). A packed delta window (exec/tempo.tl
 // px_pval): a check of the validator half only.
-fn hd_pool_enough(user20: Addr20, val20: Addr20, amount: AmountW) -> u64 {
+@grant(rawstate) fn hd_pool_enough(user20: Addr20, val20: Addr20, amount: AmountW) -> u64 {
     let k = hd_fpw(5);
     hd_pool_slot(k, user20, val20);
     let v = hd_fpw(6);
@@ -1087,7 +1087,7 @@ fn hd_pool_enough(user20: Addr20, val20: Addr20, amount: AmountW) -> u64 {
 
 // plan_fee_route: 1 with hd_fp_hop set (zero = same token or direct pool),
 // 0 when no pool route covers compute_amount_out(max).
-fn hd_fee_route(user20: Addr20, val20: Addr20, max: AmountW) -> u64 {
+@grant(rawstate) fn hd_fee_route(user20: Addr20, val20: Addr20, max: AmountW) -> u64 {
     hd_zero(hd_fp_hop, 20);
     if hd_eq(user20, val20, 20) {
         return 1;
@@ -1144,7 +1144,7 @@ fn hd_fee_route(user20: Addr20, val20: Addr20, max: AmountW) -> u64 {
 // -= out. Returns 1 on insufficient liquidity or u128 overflow (state
 // untouched). A packed delta window (exec/tempo.tl px_pval): the validator
 // half checked and subtracted from, the user half added to.
-fn hd_fee_swap(user20: Addr20, val20: Addr20, ain: AmountW, aout: AmountW) -> u64 {
+@grant(rawstate) fn hd_fee_swap(user20: Addr20, val20: Addr20, ain: AmountW, aout: AmountW) -> u64 {
     hd_amm_out(aout, ain);
     let k = hd_fpw(12);
     hd_pool_slot(k, user20, val20);
@@ -1528,7 +1528,7 @@ fn hd_chctx_get() -> u64 {
 // refunds and the floor, before the journal closes (settle_transaction).
 // chain: the tx passed validate_chain_id (tz_chain_ok), so fees are
 // collected only for a tx of this chain.
-fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
+@grant(rawstate) fn tempo_tx_pre(chain: ChainOk, sender: u64, gl: Gas) -> u64 {
     hd_aa_init();
     hd_kc_transient(hd_sender);      // resolve_fee_context: set_tx_origin
     // seed_upgrade_authority (T14+): an EIP-7702 authorization list makes
@@ -1931,7 +1931,7 @@ sealed IntrOk = hd_intr_ok;
     return intr + n;
 }
 
-fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
+@grant(rawstate) fn hd_aa(tx: u64, sender: u64, env: u64) -> u64 {
     hd_aa_init();
     let s = pv[tx];
     hd_aa_unsup = 0;
@@ -2926,7 +2926,7 @@ var hd_rw: u64;          // 16 scratch words
 }
 
 // update_rewards(holder) of token tok: the cached delegate into out20.
-fn hd_rw_update(tok: u64, holder20: u64, out20: u64) -> u64 {
+@grant(rawstate) fn hd_rw_update(tok: u64, holder20: u64, out20: u64) -> u64 {
     let base = hd_rww(0);
     hd_map(base, holder20, 20, 17);
     let k = hd_rww(1);
@@ -2992,7 +2992,7 @@ fn hd_rw_update(tok: u64, holder20: u64, out20: u64) -> u64 {
 }
 
 // opted_in_supply (u128) += amount (add = 1) or -= amount.
-fn hd_rw_opted(tok: Addr20, amount: AmountW, add: u64) -> u64 {
+@grant(rawstate) fn hd_rw_opted(tok: Addr20, amount: AmountW, add: u64) -> u64 {
     let k = hd_rww(0);
     hd_zero(k, 32);
     store8(k + 31, 16);
@@ -3081,7 +3081,7 @@ var hd_ka_topic: u64;    // KeyAuthorized(address,address,uint8,uint64)
 }
 
 // Storage word holding an address (right-aligned) or a u64.
-fn hd_ka_store_addr(slot32: u64, a20: u64) -> u64 {
+@grant(rawstate) fn hd_ka_store_addr(slot32: u64, a20: u64) -> u64 {
     let v = hd_kb(39);
     hd_zero(v, 12);
     hd_copy(v + 12, a20, 20);
@@ -3089,7 +3089,7 @@ fn hd_ka_store_addr(slot32: u64, a20: u64) -> u64 {
     return 0;
 }
 
-fn hd_ka_store_u64(slot32: u64, x: u64) -> u64 {
+@grant(rawstate) fn hd_ka_store_u64(slot32: u64, x: u64) -> u64 {
     let v = hd_kb(39);
     hd_u64_32(v, x);
     hd_sstore(hd_a_kc, slot32, v);
@@ -3342,7 +3342,7 @@ var hd_sn: u64;          // length of the last hd_set_len
 }
 
 // load_checked_len into hd_sn: 0, or 1 + the helper code above.
-fn hd_set_len(len32: u64) -> u64 {
+@grant(rawstate) fn hd_set_len(len32: u64) -> u64 {
     let v = hd_sw(0);
     hd_sload(hd_a_kc, len32, v);
     if hd_iszero(v, 28) == 0 {
@@ -3355,7 +3355,7 @@ fn hd_set_len(len32: u64) -> u64 {
     return 0;
 }
 
-fn hd_set_get(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
+@grant(rawstate) fn hd_set_get(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
     let d = hd_sw(1);
     keccak256(len32, 32, d);
     let es = hd_sw(2);
@@ -3374,7 +3374,7 @@ fn hd_set_get(len32: u64, i: u64, klen: u64, out: u64) -> u64 {
 
 // SetHandler::delete: every position cleared, the length zeroed, the value
 // slots zeroed.
-fn hd_set_del(len32: u64, klen: u64) -> u64 {
+@grant(rawstate) fn hd_set_del(len32: u64, klen: u64) -> u64 {
     let r = hd_set_len(len32);
     if r != 0 {
         return r - 1;
@@ -3440,7 +3440,7 @@ fn hd_clear_target(base32: u64, t20: u64) -> u64 {
 }
 
 // Set::insert(el): nothing when present, else its position and a push.
-fn hd_set_ins(len32: u64, el: u64, klen: u64) -> u64 {
+@grant(rawstate) fn hd_set_ins(len32: u64, el: u64, klen: u64) -> u64 {
     let p1 = hd_sw(4);
     hd_ka_add(p1, len32, 1);
     let ps = hd_sw(6);
@@ -3483,7 +3483,7 @@ fn hd_set_ins(len32: u64, el: u64, klen: u64) -> u64 {
 
 // Set::write(recipients rl): the old values' positions cleared, the new
 // values and positions, the length, then the stale tail cleared.
-fn hd_set_write(len32: u64, rl: u64) -> u64 {
+@grant(rawstate) fn hd_set_write(len32: u64, rl: u64) -> u64 {
     let r = hd_set_len(len32);
     if r != 0 {
         return r - 1;
@@ -3528,7 +3528,7 @@ fn hd_set_write(len32: u64, rl: u64) -> u64 {
 // authorize_key for sender at time now (validated by hd_ka_check): the key
 // row, its limits and call-scope tree, and KeyAuthorized. 0, or 1 when the
 // state is not what a fresh key needs (unavailable).
-fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
+@grant(rawstate) fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
     hd_ka_init();
     let a = fld(ka, 0);
     let kid = hd_ka_kid;

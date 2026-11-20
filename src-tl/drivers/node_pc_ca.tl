@@ -358,7 +358,7 @@ fn cd_any() -> u64 {
     return cd_r_line(tempo_precompile_call(cd_a, cd_c, cd_b, cd_in, n, gas, cd_env));
 }
 
-fn main() -> u64 {
+@grant(rawstate) fn main() -> u64 {
     hash_use_jit();
     tempo_schemas();
     na_init();

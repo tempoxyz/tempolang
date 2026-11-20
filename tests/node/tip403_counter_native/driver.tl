@@ -46,7 +46,7 @@ fn tc_counter(low: u64, high: u64) -> u64 {
     tc_word(tc_k, 0); tc_word(tc_v, low); store8(tc_v, high);
     tc_seed(tc_reg, tc_k, tc_v); return 0;
 }
-fn tc_fixture(fork: Fork, low: u64, high: u64, auth: u64, warm: u64) -> u64 {
+@grant(rawstate) fn tc_fixture(fork: Fork, low: u64, high: u64, auth: u64, warm: u64) -> u64 {
     sx_reset(); lg_reset(); gas_set_fork(FORK_OSAKA, fork);
     tp_miss = 0; ev_pc_static = 0; ev_pc_delegate = 0;
     w_from_be(tc_kw, tc_tok, 0, 20); tc_token = acct_get(tc_kw);

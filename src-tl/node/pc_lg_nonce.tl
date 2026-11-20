@@ -278,7 +278,7 @@ fn tlg_nonce_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_nonce_S_nonce_out {
         return lr_copy(d, tlg_nonce_nw() + 640);
     }
@@ -323,7 +323,7 @@ fn tlg_nonce_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) fn tlg_nonce_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_nonce_S_nonce_out {
         return lr_copy(tlg_nonce_nw() + 640, v);
     }

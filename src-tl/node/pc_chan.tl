@@ -998,7 +998,7 @@ fn ch_write_spending(payer20: u64) -> u64 {
 }
 
 // open(payee, operator, token, uint96 deposit, bytes32 salt, authorizedSigner).
-fn ch_open(caller20: u64, inp: u64) -> u64 {
+@grant(rawstate) fn ch_open(caller20: u64, inp: u64) -> u64 {
     let r = ch_preserve();
     if r != NP_OK {
         return r;

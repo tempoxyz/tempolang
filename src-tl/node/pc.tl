@@ -189,7 +189,7 @@ sealed Tip20Addr = np_is_tip20(a20);
 }
 
 // SLOAD of a20 at k32 into out32 (sload_inner).
-fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+@grant(rawstate) fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -215,7 +215,7 @@ fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
 
 // SSTORE of v32 to a20 at k32 (sstore_inner): the opcode's gas, TIP-1060
 // credits, T4+ refund.
-fn np_sstore(a20: u64, k32: Slot, v32: u64) -> u64 {
+@grant(rawstate) fn np_sstore(a20: u64, k32: Slot, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }

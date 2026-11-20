@@ -224,6 +224,8 @@ check0 < tests/safety/ok_module_trusted.tl => tests/safety/ok_module_trusted.rep
 !1 check0 < tests/safety/reject_cap_mempool_verify.tl => tests/safety/reject_cap_mempool_verify.report
 !1 build0 < tests/safety/reject_cap_reack.tl => tests/safety/reject_cap_reack.out
 !1 check0 < tests/safety/reject_cap_reack.tl => tests/safety/reject_cap_reack.report
+!1 build0 < tests/safety/reject_cap_rawstate.tl => tests/safety/reject_cap_rawstate.out
+!1 check0 < tests/safety/reject_cap_rawstate.tl => tests/safety/reject_cap_rawstate.report
 !1 build0 < tests/safety/reject_effect_trusted.tl => tests/safety/reject_effect_trusted.out
 !1 check0 < tests/safety/reject_effect_trusted.tl => tests/safety/reject_effect_trusted.report
 !1 build0 < tests/safety/reject_cap_name.tl => tests/safety/reject_cap_name.out
@@ -232,6 +234,8 @@ check0 < tests/safety/ok_cap_mempool_final.tl => tests/safety/ok_cap_mempool_fin
 check0 < tests/safety/ok_cap_reack.tl => tests/safety/ok_cap_reack.report
 build0 < tests/safety/ok_cap_mempool_final.tl
 build0 < tests/safety/ok_cap_reack.tl
+check0 < tests/safety/ok_cap_rawstate.tl => tests/safety/ok_cap_rawstate.report
+build0 < tests/safety/ok_cap_rawstate.tl
 !1 build0 < tests/safety/reject_cap_full_silent.tl => tests/safety/reject_cap_full_silent.out
 !1 check0 < tests/safety/reject_cap_full_silent.tl => tests/safety/reject_cap_full_silent.report
 !1 build0 < tests/safety/reject_cap_journal.tl => tests/safety/reject_cap_journal.out

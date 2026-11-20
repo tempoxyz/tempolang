@@ -289,7 +289,7 @@ fn tlg_address_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-fn tlg_address_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) fn tlg_address_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_address_registry_S_valid_master {
         return lr_set(d, tlg_address_registry_in_valid_master, 0, 0, 0);
     }
@@ -343,7 +343,7 @@ fn tlg_address_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-fn tlg_address_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) fn tlg_address_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_address_registry_S_out_addr {
         return lr_copy(tlg_address_registry_nw() + 640, v);
     }

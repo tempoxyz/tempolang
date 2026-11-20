@@ -5,7 +5,7 @@
 // whose globals and helpers these use; checked (no @legacy).
 
 // SLOAD of keychain slot k32 into v32, metered.
-@span(k32, 32, v32, 32) fn hd_kload(k32: u64, v32: u64) -> u64 {
+@grant(rawstate) @span(k32, 32, v32, 32) fn hd_kload(k32: u64, v32: u64) -> u64 {
     let e = hd_ent(hd_akc(), k32);
     if sx_warm_slot(e) {
         hd_sc_gas = wadd(hd_sc_gas, gp(GP_COLD_SLOAD));
@@ -112,7 +112,7 @@
 
 // Transient keychain context the TIP-20 precompile reads (set_tx_origin in
 // resolve_fee_context, set_transaction_key in prepare_keychain).
-@span(origin20, 20) fn hd_kc_transient(origin20: u64) -> u64 {
+@grant(rawstate) @span(origin20, 20) fn hd_kc_transient(origin20: u64) -> u64 {
     let aw = hd_xw(13);
     w_from_be(aw, hd_a_kc, 0, 20);
     let ai = sx_slot(aw);
@@ -152,7 +152,7 @@
 
 // The limit row of (sender, hd_kid, token) into st32; returns 1 when the key
 // enforces limits.
-@span(sender20, 20, token20, 20, st32, 32) fn hd_kc_row(sender20: u64, token20: u64, st32: u64) -> u64 {
+@grant(rawstate) @span(sender20, 20, token20, 20, st32, 32) fn hd_kc_row(sender20: u64, token20: u64, st32: u64) -> u64 {
     let s0 = hd_xw(12);
     hd_map(s0, sender20, 20, HD_KC_KEYS);
     let ks = hd_xw(11);
@@ -178,7 +178,7 @@
 // from T1, or with a key authorization, its type must be the tx's signature
 // type; with a key authorization (T6 admin delegation) it must be an admin
 // key (from T14 no stored key acts as admin). Returns 0 or the hd_inv reason.
-@span(sender20, 20) fn hd_kc_validate(sender20: u64, now: u64, otype: u64, has_ka: u64) -> u64 {
+@grant(rawstate) @span(sender20, 20) fn hd_kc_validate(sender20: u64, now: u64, otype: u64, has_ka: u64) -> u64 {
     let s0 = hd_xw(12);
     hd_map(s0, sender20, 20, HD_KC_KEYS);
     let ks = hd_xw(11);
@@ -225,7 +225,7 @@
 }
 
 // Spends amount (word) of token from the key's limit; 1 = SpendingLimitExceeded.
-@span(sender20, 20, token20, 20) fn hd_kc_spend(sender20: Addr20, token20: Addr20, amount: AmountW) -> u64 {
+@grant(rawstate) @span(sender20, 20, token20, 20) fn hd_kc_spend(sender20: Addr20, token20: Addr20, amount: AmountW) -> u64 {
     hd_kc_init();
     let st = hd_xw(8);
     if hd_kc_row(sender20, token20, st) == 0 {
@@ -315,7 +315,7 @@
     return 0;
 }
 
-@span(sender20, 20, token20, 20) fn hd_kc_refund(sender20: Addr20, token20: Addr20, amount: AmountW) -> u64 {
+@grant(rawstate) @span(sender20, 20, token20, 20) fn hd_kc_refund(sender20: Addr20, token20: Addr20, amount: AmountW) -> u64 {
     if gas_tempo < Fork.T1C || w_is_zero(amount) {
         return 0;
     }

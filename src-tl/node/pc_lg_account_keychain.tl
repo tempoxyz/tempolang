@@ -1878,7 +1878,7 @@ fn tlg_account_keychain_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-fn tlg_account_keychain_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) fn tlg_account_keychain_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_account_keychain_S_invalid_parent {
         return lr_set(d, tlg_account_keychain_in_invalid_parent, 0, 0, 0);
     }
@@ -1972,7 +1972,7 @@ fn tlg_account_keychain_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-fn tlg_account_keychain_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) fn tlg_account_keychain_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_account_keychain_S_transaction_key {
         return tlg_account_keychain_tsput(4, v);
     }
@@ -2160,7 +2160,7 @@ fn tlg_account_keychain_pbuf() -> u64 {
     return tlg_account_keychain_pb;
 }
 
-fn tlg_account_keychain_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
+@grant(rawstate) fn tlg_account_keychain_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
     let sl = tlg_account_keychain_slot(s, k0, k1);
     let b = tlg_account_keychain_pbuf();
     if tlg_account_keychain_pl == 0 {
@@ -2210,7 +2210,7 @@ fn tlg_account_keychain_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
     return b + 32;
 }
 
-fn tlg_account_keychain_pdone() -> u64 {
+@grant(rawstate) fn tlg_account_keychain_pdone() -> u64 {
     let b = tlg_account_keychain_pbuf();
     if tlg_account_keychain_m == 0 {
         return hd_sstore(np_a_kc, b, b + 32);

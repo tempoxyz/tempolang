@@ -388,7 +388,7 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-fn tlg_receive_policy_guard_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) fn tlg_receive_policy_guard_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_receive_policy_guard_S_receipt_invalid {
         return lr_set(d, tlg_receive_policy_guard_in_receipt_invalid, 0, 0, 0);
     }
@@ -484,7 +484,7 @@ fn tlg_receive_policy_guard_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-fn tlg_receive_policy_guard_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) fn tlg_receive_policy_guard_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_receive_policy_guard_S_balance_out {
         return lr_copy(tlg_receive_policy_guard_nw() + 640, v);
     }

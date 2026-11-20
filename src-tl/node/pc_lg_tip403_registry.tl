@@ -3125,7 +3125,7 @@ fn tlg_tip403_registry_abuf() -> u64 {
     return tlg_tip403_registry_ab;
 }
 
-fn tlg_tip403_registry_aget(d: u64, k0: u64, slot: u64, off: u64, width: u64) -> u64 {
+@grant(rawstate) fn tlg_tip403_registry_aget(d: u64, k0: u64, slot: u64, off: u64, width: u64) -> u64 {
     if tlg_tip403_registry_m != 0 {
         if tlg_tip403_registry_err != NP_OK {
             lr_zero(d);
@@ -3154,7 +3154,7 @@ fn tlg_tip403_registry_aget(d: u64, k0: u64, slot: u64, off: u64, width: u64) ->
     return w_from_be(d, b + 64, off, width);
 }
 
-fn tlg_tip403_registry_aput(k0: u64, v: u64, slot: u64, off: u64, width: u64) -> u64 {
+@grant(rawstate) fn tlg_tip403_registry_aput(k0: u64, v: u64, slot: u64, off: u64, width: u64) -> u64 {
     if tlg_tip403_registry_m != 0 {
         if tlg_tip403_registry_err != NP_OK {
             return 0;
@@ -3291,7 +3291,7 @@ fn tlg_tip403_registry_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-fn tlg_tip403_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) fn tlg_tip403_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_tip403_registry_S_auth_out {
         return lr_copy(d, tlg_tip403_registry_nw() + 640);
     }
@@ -3409,7 +3409,7 @@ fn tlg_tip403_registry_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-fn tlg_tip403_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) fn tlg_tip403_registry_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_tip403_registry_S_legacy_transfer_policy_id {
         return tlg_tip403_registry_aput(k0, v, 7, 4, 8);
     }
@@ -3600,7 +3600,7 @@ fn tlg_tip403_registry_pbuf() -> u64 {
     return tlg_tip403_registry_pb;
 }
 
-fn tlg_tip403_registry_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
+@grant(rawstate) fn tlg_tip403_registry_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
     let sl = tlg_tip403_registry_slot(s, k0, k1);
     let b = tlg_tip403_registry_pbuf();
     if tlg_tip403_registry_pl == 0 {
@@ -3650,7 +3650,7 @@ fn tlg_tip403_registry_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
     return b + 32;
 }
 
-fn tlg_tip403_registry_pdone() -> u64 {
+@grant(rawstate) fn tlg_tip403_registry_pdone() -> u64 {
     let b = tlg_tip403_registry_pbuf();
     if tlg_tip403_registry_m == 0 {
         if tlg_tip403_registry_err != NP_OK {

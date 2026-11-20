@@ -71,7 +71,7 @@ fn tlg_current_committee_lbuf() -> u64 {
 }
 
 // Slot word k32 := the word at v32, unmetered and without warming it.
-fn tlg_current_committee_rawst(k32: u64, v32: u64) -> u64 {
+@grant(rawstate) fn tlg_current_committee_rawst(k32: u64, v32: u64) -> u64 {
     let e = hd_ent(np_a_cc, k32);
     let w = tlg_current_committee_lbuf() + 192;
     w_from_be(w, v32, 0, 32);
@@ -82,7 +82,7 @@ fn tlg_current_committee_rawst(k32: u64, v32: u64) -> u64 {
 }
 
 // out32 := slot word k32, unmetered and without warming it.
-fn tlg_current_committee_rawld(k32: u64, out32: u64) -> u64 {
+@grant(rawstate) fn tlg_current_committee_rawld(k32: u64, out32: u64) -> u64 {
     let e = hd_ent(np_a_cc, k32);
     w_to_be(out32, 0, sx_ent(e) + 40);
     return 0;
@@ -195,7 +195,7 @@ fn tlg_current_committee_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-fn tlg_current_committee_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) fn tlg_current_committee_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     let sl = tlg_current_committee_slot(s, k0, k1);
     if tlg_current_committee_m != 0 {
         lr_zero(d);
@@ -213,7 +213,7 @@ fn tlg_current_committee_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-fn tlg_current_committee_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) fn tlg_current_committee_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if tlg_current_committee_c != 0 || s == tlg_current_committee_S_ids {
         return tlg_current_committee_cput(s, k0, k1, v);
     }

@@ -230,7 +230,7 @@ fn tlg_storage_credits_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-fn tlg_storage_credits_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) fn tlg_storage_credits_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_storage_credits_S_non_creditable {
         return lr_set(d, tlg_storage_credits_in_non_creditable, 0, 0, 0);
     }
@@ -269,7 +269,7 @@ fn tlg_storage_credits_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-fn tlg_storage_credits_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) fn tlg_storage_credits_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_storage_credits_S_credit_mode {
         let tw = tlg_storage_credits_tword(k0);
         let tv = tlg_storage_credits_nw() + 832;
