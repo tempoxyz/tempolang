@@ -34,10 +34,6 @@ var rn_trCall: [u8; 16] = "trace_call";
 @trusted("node/rpc_call.tl's rc_set_env (@legacy, not checked yet)") fn trcl_rc_set_env() -> u64 { return rc_set_env(); }
 @trusted("node/rpc_call.tl's rc_open (@legacy, not checked yet)") fn trcl_rc_open() -> u64 { return rc_open(); }
 @trusted("node/rpc_call.tl's rc_close (@legacy, not checked yet)") fn trcl_rc_close() -> u64 { return rc_close(); }
-@trusted("node/rpc_call.tl's rc_m_lit (@legacy, not checked yet)") fn trcl_rc_m_lit(lit: u64) -> u64 { return rc_m_lit(lit); }
-@trusted("node/rpc_call.tl's rc_m_dec (@legacy, not checked yet)") fn trcl_rc_m_dec(v: u64) -> u64 { return rc_m_dec(v); }
-@trusted("node/rpc_call.tl's rc_m_bytes (@legacy, not checked yet)") fn trcl_rc_m_bytes(p: u64, n: u64) -> u64 { return rc_m_bytes(p, n); }
-@trusted("node/rpc_call.tl's rc_fail_msg (@legacy, not checked yet)") fn trcl_rc_fail_msg(neg: u64, code: u64) -> u64 { return rc_fail_msg(neg, code); }
 @trusted("node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0") fn trc_emsg_inv() -> u64 { return rq_eq(rpc_emsg, rpc_emsg_n, rm_inv); }
 
 // node/rpc_call.tl's hooks around a traced run.
@@ -111,47 +107,113 @@ var rm_trc_nf1: [u8; 8] = "block ";
 var rm_trc_nf2: [u8; 16] = " not found";
 var rm_trc_nf3: [u8; 24] = "block not found: ";
 var rm_trc_hash: [u8; 8] = "hash ";
-// The message is built in trc_nfb (at most 17 + 5 + 2 + 64 + 10 = 98 bytes).
-var trc_nfb: [u8; 128];
-@total fn trc_nf_b(n: u64, c: u64) -> u64 {
-    if n < 128 {
-        trc_nfb[n] = c & 255;
+// Error messages are built in trc_mb, cut at 65536 bytes as rc_msg cut
+// them (node/rpc_call.tl's rc_m_b), so these error paths need neither
+// rc_init's buffer nor a forwarder into the @legacy rc_m_* builders.
+var trc_mb: [u8; 65536];
+var trc_mn: u64;
+@total fn trc_m_b(c: u64) -> u64 {
+    let n = trc_mn;
+    if n < 65536 {
+        trc_mb[n] = c & 255;
+        trc_mn = n + 1;
     }
-    if n > 4096 {
-        return n;               // never: at most 98
-    }
-    return n + 1;
+    return 0;
 }
-// Literal lit (NUL-terminated in its cap bytes) at n; the new length.
-@total @span(lit, cap) fn trc_nf_lit(n: u64, lit: u64, cap: u64) -> u64 {
+// Literal lit (NUL-terminated within its cap bytes).
+@total @span(lit, cap) fn trc_m_lit(lit: u64, cap: u64) -> u64 {
     let i = 0;
-    while i < cap && i < 32 && load8(lit + i) != 0 fuel 32 {
-        n = trc_nf_b(n, load8(lit + i));
+    while i < cap && i < 128 && load8(lit + i) != 0 fuel 128 {
+        trc_m_b(load8(lit + i));
         i = i + 1;
     }
-    return n;
+    return 0;
 }
+@total @span(p, n) @pre(n <= 16777216) fn trc_m_bytes(p: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && trc_mn < 65536 fuel 16777216 {
+        trc_m_b(load8(p + i));
+        i = i + 1;
+    }
+    return 0;
+}
+// p[1..n-1]: a JSON string's bytes without its quotes.
+@total @span(p, n) @pre(n <= 16777216) fn trc_m_inner(p: u64, n: u64) -> u64 {
+    let i = 1;
+    while i < n && trc_mn < 65536 fuel 16777216 {
+        if i + 1 == n {
+            break;              // the closing quote
+        }
+        trc_m_b(load8(p + i));
+        i = i + 1;
+    }
+    return 0;
+}
+var trc_dd: [u8; 24];
+@total fn trc_m_dec(v: u64) -> u64 {
+    if v == 0 {
+        return trc_m_b('0');
+    }
+    let k = 0;
+    while v > 0 && k < 24 fuel 24 {
+        trc_dd[k] = '0' + v % 10;
+        v = v / 10;
+        k = k + 1;
+    }
+    while k > 0 fuel 24 {
+        k = k - 1;
+        if k < 24 {
+            trc_m_b(trc_dd[k]);
+        }
+    }
+    return 0;
+}
+fn trc_m_fail(code: u64) -> u64 {
+    let n = trc_mn;
+    if n > 65536 {
+        n = 65536;              // never: trc_m_b stops at 65536
+    }
+    return rpc_fail_buf(1, code, trc_mb, n);
+}
+// The message as the error's data string (after rpc_inv).
+fn trc_m_data() -> u64 {
+    let n = trc_mn;
+    if n > 65536 {
+        n = 65536;              // never: trc_m_b stops at 65536
+    }
+    rpc_set_data(trc_mb, n);
+    rpc_edata_str = 1;
+    return 1;
+}
+
+var trc_hb: [u8; 32];
 fn trc_nf(nf: u64) -> u64 {
-    let n = 0;
+    trc_mn = 0;
     if nf == 1 {
-        n = trc_nf_lit(n, rm_trc_nf3, 24);
+        trc_m_lit(rm_trc_nf3, 24);
         if rpc_sel_hash == 1 {
-            n = trc_nf_lit(n, rm_trc_hash, 8);
+            trc_m_lit(rm_trc_hash, 8);
         }
     } else {
-        n = trc_nf_lit(n, rm_trc_nf1, 8);
+        trc_m_lit(rm_trc_nf1, 8);
     }
-    n = trc_nf_b(n, '0');
-    n = trc_nf_b(n, 'x');
+    trc_m_b('0');
+    trc_m_b('x');
     if rpc_sel_hash == 1 {
         if rs_tmp == 0 {
             return rpc_inv();   // never: rpc_sel_id left the hash in rs_tmp
         }
+        // the hash's bytes first: trc_m_b's stores come after
         let k = 0;
         while k < 32 fuel 32 {
-            let c = load8(rs_tmp + k);
-            n = trc_nf_b(n, hex_nib((c >> 4) & 15));
-            n = trc_nf_b(n, hex_nib(c & 15));
+            trc_hb[k] = load8(rs_tmp + k);
+            k = k + 1;
+        }
+        k = 0;
+        while k < 32 fuel 32 {
+            let c = trc_hb[k];
+            trc_m_b(hex_nib((c >> 4) & 15));
+            trc_m_b(hex_nib(c & 15));
             k = k + 1;
         }
     } else {
@@ -161,21 +223,17 @@ fn trc_nf(nf: u64) -> u64 {
             d = d - 1;
         }
         while d > 0 fuel 16 {
-            n = trc_nf_b(n, hex_nib((v >> (4 * (d - 1))) & 15));
+            trc_m_b(hex_nib((v >> (4 * (d - 1))) & 15));
             d = d - 1;
         }
     }
-    if nf == 0 {
-        n = trc_nf_lit(n, rm_trc_nf2, 16);
-    }
-    if n > 128 {
-        n = 128;                // never: at most 98 bytes
-    }
     if nf == 1 {
-        return rpc_fail_buf(1, 32001, trc_nfb, n);
+        return trc_m_fail(32001);
     }
-    return rpc_fail_buf(1, 32000, trc_nfb, n);
+    trc_m_lit(rm_trc_nf2, 16);
+    return trc_m_fail(32000);
 }
+
 
 // "Invalid params" with jsonrpsee's "No more params" (a required param absent).
 fn trc_no_more() -> u64 {
@@ -293,13 +351,13 @@ fn trc_at_index(i: u64) -> u64 {
     let n = pool_l(fld(rpc_root, B_TXS));
     if i >= n {
         rs_pool_release();
-        rc_m_reset();
-        trcl_rc_m_lit(rm_trc_idx1);
-        trcl_rc_m_dec(i);
-        trcl_rc_m_lit(rm_trc_idx2);
-        trcl_rc_m_dec(n);
-        trcl_rc_m_lit(rm_trc_idx3);
-        return trcl_rc_fail_msg(1, 32602);
+        trc_mn = 0;
+        trc_m_lit(rm_trc_idx1, 16);
+        trc_m_dec(i);
+        trc_m_lit(rm_trc_idx2, 32);
+        trc_m_dec(n);
+        trc_m_lit(rm_trc_idx3, 16);
+        return trc_m_fail(32602);
     }
     let n0 = rpc_pl[0];
     trc_idx_co = rq_param(0, n0);
@@ -352,15 +410,13 @@ fn m_trace_call() -> u64 {
                         return rpc_inv();
                     }
                 } else if load8(vo) == '-' {
-                    rc_m_reset();
-                    trcl_rc_m_lit(rm_trc_idxty);
-                    trcl_rc_m_bytes(vo, vn);
-                    trcl_rc_m_lit(rm_trc_idxty2);
-                    trcl_rc_m_dec(voff + vn);
+                    trc_mn = 0;
+                    trc_m_lit(rm_trc_idxty, 64);
+                    trc_m_bytes(vo, vn);
+                    trc_m_lit(rm_trc_idxty2, 64);
+                    trc_m_dec(voff + vn);
                     rpc_inv();
-                    rpc_set_data(rc_msg, rc_mn);
-                    rpc_edata_str = 1;
-                    return 1;
+                    return trc_m_data();
                 } else {
                     idx = 0;
                     let j = 0;
@@ -469,10 +525,10 @@ var rm_trc_cap: [u8; 48] = "the request's calls exceed the RPC gas cap of ";
 const TRC_MANY_MAX = 1024;
 
 fn trc_cap_err() -> u64 {
-    rc_m_reset();
-    trcl_rc_m_lit(rm_trc_cap);
-    trcl_rc_m_dec(RC_GASCAP);
-    return trcl_rc_fail_msg(1, 32000);
+    trc_mn = 0;
+    trc_m_lit(rm_trc_cap, 48);
+    trc_m_dec(RC_GASCAP);
+    return trc_m_fail(32000);
 }
 
 // The next element of the array a[0..n], from offset p (past '[' or ','):
@@ -527,15 +583,13 @@ var rm_trc_var2: [u8; 80] = "`, expected one of `trace`, `vmTrace`, `stateDiff` 
             if sn < 2 || load8(s) != '"' {
                 return rpc_inv();
             }
-            rc_m_reset();
-            trcl_rc_m_lit(rm_trc_var1);
-            trcl_rc_m_bytes(wadd(s, 1), sn - 2);
-            trcl_rc_m_lit(rm_trc_var2);
-            trcl_rc_m_dec(wsub(wadd(s, sn), rq_param(0, 0)));
+            trc_mn = 0;
+            trc_m_lit(rm_trc_var1, 24);
+            trc_m_inner(s, sn);
+            trc_m_lit(rm_trc_var2, 80);
+            trc_m_dec(wsub(wadd(s, sn), rq_param(0, 0)));
             rpc_inv();
-            rpc_set_data(rc_msg, rc_mn);
-            rpc_edata_str = 1;
-            return 1;
+            return trc_m_data();
         }
         k = k + 1;
     }
@@ -665,11 +719,11 @@ fn m_ptrace_call_many() -> u64 {
         }
     }
     if cnt > TRC_MANY_MAX {
-        rc_m_reset();
-        trcl_rc_m_lit(rm_trc_many1);
-        trcl_rc_m_dec(cnt);
-        trcl_rc_m_lit(rm_trc_many2);
-        return trcl_rc_fail_msg(1, 32602);
+        trc_mn = 0;
+        trc_m_lit(rm_trc_many1, 16);
+        trc_m_dec(cnt);
+        trc_m_lit(rm_trc_many2, 24);
+        return trc_m_fail(32602);
     }
     if trc_block(1, 1) != 0 {
         return 1;

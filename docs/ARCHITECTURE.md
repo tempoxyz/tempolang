@@ -2455,10 +2455,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_set_env` | node/rpc_call.tl's rc_set_env (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_open` | node/rpc_call.tl's rc_open (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_close` | node/rpc_call.tl's rc_close (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_lit` | node/rpc_call.tl's rc_m_lit (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_dec` | node/rpc_call.tl's rc_m_dec (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_m_bytes` | node/rpc_call.tl's rc_m_bytes (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_fail_msg` | node/rpc_call.tl's rc_fail_msg (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trc_emsg_inv` | node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0 |
 | `src-tl/node/spv.tl` | `spv_exit_group` | exit_group (231): no memory argument, does not return |
 | `src-tl/node/spv.tl` | `spvl_spv_env` | node/val_rpc.tl's spv_env (@legacy, not checked yet) |
