@@ -1140,6 +1140,7 @@ fn nbp_fill(k: u64) -> u64 {
         mp_cap[i] = len;                 // mp_raw_of: the entry's bytes, inside the selection
         mp_len[i] = len;
         mp_strk[i] = 0;
+        mp_st[i] = MP_OK;                // classified by the selector: pr_hints passes its sender
         pr_hs[i] = 1;
         pr_out[i] = 0;
         pr_sel[i] = i;
