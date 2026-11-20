@@ -257,6 +257,27 @@ moderato_genesis replay: type 0 9 0
 moderato_genesis canary: canary_blocks=10 mutants=390 rejected=390 accepted=0 skipped=0
 moderato_genesis sighash: blocks=10 bad=0 txs=9 sig_reenc_ok=0 sig_reenc_bad=0 keyauth=0 auths=0 feepayers=0 auths7702=0 authority_ok=0 authority_bad=0 keyauth_ok=0 keyauth_bad=0 keyauth_unavail=0
 moderato_genesis sighash: type 0 9
+moderato_genesis_nonce_gas import: lane_canary 626180 hf=0 np_gas=1023576 at_budget=105 below_budget=105
+moderato_genesis_nonce_gas import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=44 genesis=0 genesis_root=0 unlinked=0
+moderato_genesis_nonce_gas import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
+moderato_genesis_nonce_gas import: lanes payment=31 non_payment=12 system=1 np_gas_max=1023576 incentive_blocks=0
+moderato_genesis_nonce_gas import: classify txs=43 payment_v1=31 payment_v2=30 payment_v3=30
+moderato_genesis_nonce_gas import: canary parent_hash tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary number tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary gas_used tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary millis tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary timestamp tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary base_fee tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary general_gas tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary shared_gas tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary gas_limit_delta tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary ommers_hash tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary nonce tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary tx_root tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary wd_root tried=0 rejected=0
+moderato_genesis_nonce_gas import: canary extra tried=0 rejected=0
+moderato_genesis_nonce_gas replay: replay exited 4
+moderato_genesis_nonce_gas canary: canary exited 4
 moderato_guard_virtual_block import: lane_canary 41399996 hf=16 np_gas=8503345 at_budget=105 below_budget=incentive_gas
 moderato_guard_virtual_block import: blocks=1 decoded=1 hash_ok=1 header_valid=1 with_parent=0 linked=0 body_valid=1 tx_root=1 senders=1 executed=1 matched=0 gas_ok=1 receipts_ok=1 exec_with_txs=1 txs=35 genesis=0 genesis_root=0 unlinked=0
 moderato_guard_virtual_block import: unavailable sender=0 state=0 exec=0 trie=0 state_root=1
