@@ -657,6 +657,7 @@ fn un_unary() -> u64 {
         if eat_p(P_LP) {
             u = un_call_d(dep - 1, n);
             ses_tmp = ses_lin(u);
+            ses_tmpf = n;
         } else if un_isl[n] {
             u = un_lu[n];
             ses_read(n, tok_line[t]);
@@ -846,6 +847,11 @@ fn un_stmt() -> u64 {
         ses_let(n, u, r, tm, line);
         un_bind(n, u);
         ses_bind(n, u, line);
+        // a start that cannot fail (tl0c/session.tl ses_one_ret) made a
+        // checked token
+        if tm && ses_always[ses_tmpf] {
+            un_set_chk(n, 1);
+        }
         return 0;
     }
     if eat_kw(S_IF) {

@@ -936,7 +936,9 @@ paths and consumed exactly once. Errors 120 (a malformed session) to 127:
 121 a token made outside its transitions, 122 an undeclared operation,
 123 a token used after it was consumed, 124 one dropped, 125 one consumed
 on some paths only, 126 a use that consumes what it was lent, 127 a step
-taken before the previous step's result was checked non-zero. tests/session
+taken before the previous step's result was checked non-zero (a
+start whose one return gives a non-zero literal cannot fail, so its token
+needs no check). tests/session
 holds each rule's reject_X and the ok_X shapes (run from
 src-tl/tests/units.run). `tlc check0` ends with "sessions: ..." when the
 program declares one.
