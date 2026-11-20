@@ -404,8 +404,9 @@ replay's native side over each program's traces (gen0 jobs: all 18
 programs, 0 divergences; a planted constant or error-index edit in the
 nonce module diverges on 502 of its 4,000 ops).
 
-The node links six (account_keychain, nonce, address_registry,
-storage_credits, tip20_core, tip403_registry). `src-tl/node/pc_lg_tip403_registry.tl`,
+The node links nine (account_keychain, nonce, address_registry,
+storage_credits, tip20_core, tip403_registry, current_committee,
+zone_factory, zone_verifier). `src-tl/node/pc_lg_tip403_registry.tl`,
 the module of examples/precompiles/tip403_registry.tl, runs the
 TIP-403 registry's administration selectors (setPolicyAdmin,
 modifyPolicyWhitelist, modifyPolicyBlacklist: get_policy_data, the admin
@@ -537,6 +538,18 @@ getNextFullDkgCeremony, validatorCount and validatorsArray(uint256), and
 passes every other selector to pc_vc.tl's hand-written np_vc_rest
 (`abi_group PA_VC else np_vc_rest`). tests/node/pcvec/valconf.txt checks
 it against the reference.
+`src-tl/node/pc_lg_zone_factory.tl`, gen0's module of
+examples/precompiles/zone_factory.tl (prefix tlg_zone_factory), is the
+ZoneFactory's (0x5af2..) entry: pc.tl calls tlg_zone_factory_abi, which
+charges the input, checks the selector's arguments and runs
+transferOwnership (NotOwner unless the caller is the owner, then the owner
+field of slot 0 written under its kept pad, from T4 after a warm reload of
+the word, and OwnershipTransferred). Every other selector falls to
+pc_zone.tl's np_zf_rest (`abi_group PA_ZF else np_zf_rest`), which does not
+charge the input again: createZone, which deploys a portal and messenger
+and writes the 5-word zones record (the spec models the record as
+zone_config, not the deployments), and pc_sys.tl's np_zone_factory for the
+views. tests/node/pcvec/zones.txt checks it against the reference.
 
 Node declarations (`node KIND ...;` after the program, parse.tl
 node_decl; the checker, interpreter and prover skip them: they bind cells
@@ -756,8 +769,9 @@ moves balances, supply and cap, its cells metered SLOADs and SSTOREs (a
 cell read once is kept until written, so repeated reads load it once and
 a self-transfer's credit loads it again, as the reference does). Before
 T8 (reward accrual) the hand-written path stays. Every other precompile
-path but CurrentCommittee (pc_lg_current_committee.tl) and ValidatorConfig's
-owner, DKG and Vec selectors (pc_lg_validator_config.tl) is still the
+path but CurrentCommittee (pc_lg_current_committee.tl), ValidatorConfig's
+owner, DKG and Vec selectors (pc_lg_validator_config.tl) and the
+ZoneFactory's transferOwnership and views (pc_lg_zone_factory.tl) is still the
 hand-written `src-tl/node/pc_*.tl`, checked against the
 reference only by the pcvec vectors, the oracle traces of its program and
 replay.
@@ -2485,6 +2499,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_lg_tip20_core.tl` | `tlg_tip20_core_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_tip403_registry.tl` | `tlg_tip403_registry_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_validator_config.tl` | `tlg_validator_config_ws` | the words of this program, allocated here on first use |
+| `src-tl/node/pc_lg_zone_factory.tl` | `tlg_zone_factory_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_lg_zone_verifier.tl` | `tlg_zone_verifier_ws` | the words of this program, allocated here on first use |
 | `src-tl/node/pc_nitro.tl` | `zv_c` | word k of zv_w, its init: nd_alloc(64 * 64); k <= 4; before the init zv_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/pc_p384_jit.tl` | `p384j_b` | raw store of one emitted byte into the mmap code page; the fixed-size emitters keep p384j_pos below P384J_PAGE |

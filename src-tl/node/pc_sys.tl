@@ -239,19 +239,11 @@ fn np_kc_spend(acct20: u64, key20: u64, tok20: u64, amount: u64) -> u64 {
 // { zone_id u32 | portal | access_mode | gateway_mode (+0), admin (+1),
 // sequencers address[] (+2), threshold u8 | verifier (+3), rpc_url (+4) }.
 
-fn np_zone_factory(caller20: u64, inp: u64, n: u64) -> u64 {
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        return np_nosel();
-    }
+// The views, after tlg_zone_factory_abi charged the input and checked the
+// selector's arguments (pc_zone.tl's np_zf_rest).
+fn np_zone_factory(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+    let r = NP_OK;
     let a = np_zf_a();
-    let sel = np_be(inp, 4);
-    if np_abi_ok(PA_ZF, inp, n) == 0 {
-        return np_rev_empty();
-    }
     let k = np_pb(20);
     let v = np_pb(21);
     if sel == 0x266db436 || sel == 0x8da5cb5b || sel == 0x01b290d3 {
