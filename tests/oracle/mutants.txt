@@ -37,7 +37,7 @@ source|r-create-type-lt|examples/precompiles/tip403_registry.tl|tip403_registry-
 # the batch has a separate, deeper-indented assignment. Indentation is exact.
 source|r-binding-no-set|examples/precompiles/tip403_registry.tl|tip403_registry-T15|        binding_is_set[token] = true;|
 source|r-whitelist-no-remove|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|        policy_set[policy_id][account] = false;|
-source|r-admin-exists-gt|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id >= FIRST_POLICY_ID {|    if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO && policy_id > FIRST_POLICY_ID {
+source|r-admin-exists-gt|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|            require policy_id < FIRST_POLICY_ID else PolicyNotFound;|            require policy_id <= FIRST_POLICY_ID else PolicyNotFound;
 source|r-compound-next-id|examples/precompiles/tip403_registry.tl|tip403_registry-T15-1|        policy_id_counter = policy_id_counter + 1;|        policy_id_counter = policy_id_counter + 2;
 source|n-no-key-check|examples/precompiles/nonce.tl|nonce-T15|    require nonce_key != 0 else InvalidNonceKey;|
 source|n-expiry-lt|examples/precompiles/nonce.tl|nonce-T15|    require valid_before - block_timestamp <= MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;|    require valid_before - block_timestamp < MAX_EXPIRY_SECS else InvalidExpiringNonceExpiry;

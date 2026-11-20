@@ -9,6 +9,7 @@
 // (ct_x2_mul); 8..13 are the fe64 ops, timed by f6d_time_new (drivers/fe64.tl;
 // drivers/fe64_old.tl stubs it). Inputs: skf and p2f slots 200, 201, p6v
 // slots 448, 449, x2_f slots 0, 1.
+@slots(skf, 6) const F6D_SK = 200;
 var f6d_ts: [u8; 16];
 var f6d_r: [u64; 7];
 var f6d_n: u64;
@@ -124,12 +125,12 @@ fn f6d_time_old(op: u64) -> u64 {
     let k = 0;
     if op == 0 {
         while k < f6d_n fuel 1000000000 {
-            ct_fe_mul(200, 200, 201);
+            ct_fe_mul(F6D_SK, F6D_SK, F6D_SK + 1);
             k = k + 1;
         }
     } else if op == 1 {
         while k < f6d_n fuel 1000000000 {
-            ct_fe_sqr(200, 200);
+            ct_fe_sqr(F6D_SK, F6D_SK);
             k = k + 1;
         }
     } else if op == 2 {
