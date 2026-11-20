@@ -193,7 +193,8 @@ var inv_te: [u64; MAX_INVS];
 var inv_kind: [u64; MAX_INVS];
 var inv_a: [u64; MAX_INVS];
 var inv_b: [u64; MAX_INVS];
-// Keyed invariants (inv_kind 2): bound variable type and name.
+// Keyed invariants (inv_kind 2, or 4 a keyed step invariant): bound
+// variable type and name. Kind 3 is a scalar step invariant.
 var inv_vty: [u64; MAX_INVS];
 var inv_vs: [u64; MAX_INVS];
 var inv_ve: [u64; MAX_INVS];
@@ -1355,6 +1356,13 @@ fn invariant() -> u64 {
     let a = 0;
     let b = 0;
     let exact_sum_first = is_kw(pos, W_SUM) && tk_tag[peek_at(4)] == T_EQ && tk_tag[peek_at(5)] == T_IDENT && tk_tag[peek_at(6)] == T_SEMI;
+    // old() makes it a step invariant (docs/PROPERTIES.md): kind 3 (or 4
+    // when keyed) holds across every op, not in every state.
+    prp_ens = 1;
+    prp_uold = 0;
+    if n_invs < MAX_INVS {
+        inv_wn[n_invs] = 0;
+    }
     if vtk != NIL {
         if vtk >= MAX_TOKS {
             fail(K_LIMIT, 0);
@@ -1370,10 +1378,11 @@ fn invariant() -> u64 {
             fail(K_LIMIT, 0);
         }
         b = nab - a;
+        inv_when(n_invs);
         kb_on = 0;
         kind = 2;
         let k = a;
-        while k < n_atoms fuel MAX_ATOMS {
+        while k < a + b && k < n_atoms fuel MAX_ATOMS {
             if ak[k] == 0 && a_x[k] == 5 {
                 if kw >= MAX_TOKS {
                     fail(K_LIMIT, 0);
@@ -1400,8 +1409,9 @@ fn invariant() -> u64 {
             fail(K_LIMIT, 0);
         }
         b = nab - a;
+        inv_when(n_invs);
         let k = a;
-        while k < n_atoms fuel MAX_ATOMS {
+        while k < a + b && k < n_atoms fuel MAX_ATOMS {
             if ak[k] == 0 && a_x[k] == 5 {
                 if kw >= MAX_TOKS {
                     fail(K_LIMIT, 0);
@@ -1410,6 +1420,10 @@ fn invariant() -> u64 {
             }
             k = k + 1;
         }
+    }
+    prp_ens = 0;
+    if prp_uold && (kind == 0 || kind == 2) {
+        kind = kind / 2 + 3;
     }
     let end = expect(T_SEMI);
     if n_invs == MAX_INVS {
@@ -1568,6 +1582,35 @@ var op_prd: [u64; MAX_OPS];
 var prp_ens: u64;
 var prp_old: u64;
 var prp_osv: u64;
+// 1 once old() was parsed (an invariant that uses it is a step invariant).
+var prp_uold: u64;
+// A step invariant's 'when P' (atoms inv_wa[i] .. + inv_wn[i], read in the
+// pre-state): it is owed only by transitions from a state where P holds.
+var inv_wa: [u64; MAX_INVS];
+var inv_wn: [u64; MAX_INVS];
+
+// An invariant's optional 'when P' at pos, for invariant i: makes it a
+// step invariant.
+fn inv_when(i: u64) -> u64 {
+    if !pw_is(pos, PW_WHEN) {
+        return 0;
+    }
+    if i >= MAX_INVS {
+        fail(K_LIMIT, 0);
+    }
+    pa_next();
+    prp_old = 1;
+    let w0 = n_atoms;
+    cond();
+    prp_old = 0;
+    if n_atoms < w0 {
+        fail(K_LIMIT, 0);
+    }
+    inv_wa[i] = w0;
+    inv_wn[i] = n_atoms - w0;
+    prp_uold = 1;
+    return 0;
+}
 
 // 1 if token t is the word at pc_pw[w..] (not reserved: a name elsewhere).
 @total fn pw_is(t: u64, w: u64) -> u64 {
@@ -1669,6 +1712,7 @@ fn read_atom(neg: u64, rt: u64) -> u64 {
     pa_skip(2);
     prp_osv = prp_old;
     prp_old = 2;
+    prp_uold = 1;
     return 0;
 }
 

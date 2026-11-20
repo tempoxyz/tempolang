@@ -141,6 +141,8 @@ invariant recv_sender_fit[a: address]: recv_sender_policy_id[a] <= 1844674407370
 invariant recv_filter_fit[a: address]: recv_token_filter_id[a] <= 18446744073709551615;
 // set_receive_policy writes RecoveryMode's three values alone.
 invariant recv_mode_fit[a: address]: recv_recovery_mode[a] <= MODE_THIRD_PARTY;
+// Step invariants (docs/PROPERTIES.md): hold across every op.
+invariant counter_mono: old(policy_id_counter) <= policy_id_counter;
 
 // Virtual addresses are never policy members (T3+) and never set a receive policy.
 guard members: !is_virtual[account] before policy_set;

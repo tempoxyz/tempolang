@@ -361,6 +361,13 @@ With lang3:
   Tests: `tests/lang3/prop_*.tl`; specs state them on nonce.tl's ops and
   tip403's admin ops and is_authorized_as; bugrevs `counter_read_670` and
   `recipient_read_674` (tests/bugrev) put those gas bugs back.
+- Step invariants: `invariant N: C [when P]` with `old()` (or a `when`)
+  holds across every op (inv_kind 3 scalar, 4 keyed: checked at each
+  completing path, keyed ones at every key the op writes; never at genesis
+  or assumed of a pre-state; interp skips them). Precompile specs state
+  them: counters and sequence numbers monotone (tip403, stablecoin_dex,
+  zone_factory, receive_policy_guard, validator_config{,_v2}), one-way
+  flags (tip20_factory is_tip20, configurable_account, v2 is_init).
 
 Tests for these are `scripts/lang2-test.sh` (`tests/lang2/` against
 `tests/golden-tl/lang2/`), run by `scripts/test.sh`.

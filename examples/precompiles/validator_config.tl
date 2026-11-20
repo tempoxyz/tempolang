@@ -83,6 +83,8 @@ extern ip_port_invalid: map[bytes32] bool;
 invariant count_bound: validator_count <= 18446744073709551615;
 invariant index_bound[a: address]: v_index[a] <= 18446744073709551615;
 invariant epoch_bound: next_dkg_ceremony <= 18446744073709551615;
+// Step invariants (docs/PROPERTIES.md): hold across every op.
+invariant count_mono: old(validator_count) <= validator_count;
 
 guard owner_only: owner == sender before validator_count, next_dkg_ceremony;
 
