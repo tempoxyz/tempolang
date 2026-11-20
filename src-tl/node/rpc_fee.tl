@@ -1006,16 +1006,11 @@ fn m_raw_receipts() -> u64 {
     return 0;
 }
 
-// A validator's own methods (node/val_harness.tl, through node/val_rpc.tl
-// pl_sink_more; node/rpc_sink_none.tl's answers none): 1 when m is one.
-@trusted("node/val_rpc.tl's pl_sink_more (@legacy, node/val_harness.tl) or node/rpc_sink_none.tl's") fn rf_sink_more(m: u64, mn: u64) -> u64 { return pl_sink_more(m, mn); }
-
 // Called from rpc_extra (node/rpc.tl): 1 when m is one of these methods,
 // its answer's return in rpc_extra_ret. m holds the mn bytes of the
 // request's method name; a name past 65536 bytes is none of them.
 @roots(report) @span(m, mn) fn rpc_more(m: u64, mn: u64) -> u64 {
     if mn > 65536 { return 0; }
-    if rf_sink_more(m, mn) == 1 { return 1; }
     if rq_eq(m, mn, rn_feeHistory) == 1 { rpc_extra_ret = m_fee_history(); return 1; }
     if rq_eq(m, mn, rn_headerByNumber) == 1 { rpc_extra_ret = m_header_by(0); return 1; }
     if rq_eq(m, mn, rn_headerByHash) == 1 { rpc_extra_ret = m_header_by(1); return 1; }

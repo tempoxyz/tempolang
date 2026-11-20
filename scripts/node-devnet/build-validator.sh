@@ -18,7 +18,7 @@ export STATE_FILES=full
 # joins it to the validator: its pool feeds the mempool, committed blocks
 # move its head)
 . "$S/node/rpc_files.sh"
-RPC="$RPC_FILES $S/node/rpc_trace_none.tl $S/node/val_rpc.tl $S/node/val_harness.tl"
+RPC="$RPC_FILES $S/node/rpc_trace_none.tl $S/node/val_rpc.tl"
 # devp2p to tempo nodes ("D" lines: net/dpeers.tl, when this tree has it),
 # less what the node links already
 DP=""

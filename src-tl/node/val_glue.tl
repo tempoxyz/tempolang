@@ -4,14 +4,9 @@
 // node/voter.tl and node/propose.tl, whose hooks are renamed vt_node_*).
 //
 // Start (node_start, before the voter): reads the node input on stdin,
-// in node/genesis.sh's format (plus "H <port> [<ring bytes>] [<a.b.c.d>]": serve the follower's
-// JSON-RPC on 127.0.0.1:port (or the address given, 0.0.0.0 for every
-// interface; ring 0 keeps the default), node/val_rpc.tl, whose eth_sendRawTransaction
-// feeds the mempool; prints "node: rpc <port> ok|fail"; and the harness lines of
-// node/val_harness.tl: "J <port>" a second RPC port (HTTP and WebSocket, as
-// --ws.port), "Q <secret> <amount> <token>..." the tempo_fundAddress faucet,
-// "X <a.b.c.d>:<port>" and "Y <a.b.c.d>:<port>" Prometheus metrics, as
-// --metrics and --consensus.metrics-address): C <chain id>, B 0 <hash> 0, the genesis
+// in node/genesis.sh's format (plus "H <port> [<ring bytes>]": serve the follower's
+// JSON-RPC on 127.0.0.1:port, node/val_rpc.tl, whose eth_sendRawTransaction
+// feeds the mempool; prints "node: rpc <port> ok|fail"): C <chain id>, B 0 <hash> 0, the genesis
 // alloc as A/S lines (the full state), R <block 0>, which anchors the node
 // (vt_anchor) and becomes the voter's genesis digest; then, to catch up a
 // running chain, fetch.sh lines (B/R, no prestate) of finalized blocks
@@ -1103,9 +1098,6 @@ fn node_start(gen: u64) -> u64 {
             }
         } else if tag == 'D' {
             vg_devp2p_line();
-        } else if tag == 'J' || tag == 'Q' || tag == 'X' || tag == 'Y' {
-            // a second RPC port, the faucet, metrics (node/val_harness.tl)
-            vgl_vh_line(tag);
         } else if tag == 'U' {
             vg_vx = get_dec();
         } else if tag == 'H' {
@@ -1116,8 +1108,6 @@ fn node_start(gen: u64) -> u64 {
             if ringb != 0 && rpc_on == 0 {
                 rs_cap = ringb;
             }
-            // [<a.b.c.d>]: the address it binds (node/val_harness.tl)
-            vgl_vh_addr();
             vga_puts(bufaddr(vg_m_node), 16);
             vga_puts(bufaddr(vg_m_rpc), 8);
             put_num(port);
@@ -1258,8 +1248,6 @@ fn node_start(gen: u64) -> u64 {
     }
     // TL_SPLITVAL (default 1): admission in a process of its own (node/spv.tl),
     // forked before the recovery workers so each process has its own
-    // the RPC's front workers and the metrics process (node/val_harness.tl)
-    vgl_vh_go();
     spv_start();
     if mp_fd != 0 || vr_on == 1 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
@@ -3665,13 +3653,6 @@ var vg_pa_ms: u64;
     // lands inside it
     vg_commit(digest, epoch, view, cert, certlen);
     vgc_cert(digest, cert, certlen);
-    // the metrics page (node/val_harness.tl): the height, and whether this
-    // validator led the view
-    let led = 0;
-    if sxv_n[sx_inst] != 0 && sx_leader(view) == sx_me[sx_inst] {
-        led = 1;
-    }
-    vgl_vh_fin(vt_tip_num, led);
     if vd_tr != 0 {
         vd_tr_ev('c', view, 0);
     }
@@ -4394,10 +4375,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 @trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
 @trusted("node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet)") fn vgl_vr_gossip_in_job(p: u64, n: u64, jp: u64) -> u64 { return vr_gossip_in_job(p, n, jp); }
 @trusted("node/val_rpc.tl's vr_listen (@legacy, not checked yet)") fn vgl_vr_listen(port: u64) -> u64 { return vr_listen(port); }
-@trusted("node/val_harness.tl's vh_addr (@legacy, not checked yet)") fn vgl_vh_addr() -> u64 { return vh_addr(); }
-@trusted("node/val_harness.tl's vh_line (@legacy, not checked yet)") fn vgl_vh_line(tag: u64) -> u64 { return vh_line(tag); }
-@trusted("node/val_harness.tl's vh_go (@legacy, not checked yet)") fn vgl_vh_go() -> u64 { return vh_go(); }
-@trusted("node/val_harness.tl's vh_fin (@legacy, not checked yet)") fn vgl_vh_fin(height: u64, led: u64) -> u64 { return vh_fin(height, led); }
 @trusted("node/val_rpc.tl's vr_poll_until (@legacy, not checked yet)") fn vgl_vr_poll_until(end: u64) -> u64 { return vr_poll_until(end); }
 @trusted("node/val_rpc.tl's vr_pool_has (@legacy, not checked yet)") fn vgl_vr_pool_has(h32: u64) -> u64 { return vr_pool_has(h32); }
 @trusted("node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet)") fn vgl_vr_pool_raw(h32: u64) -> u64 { return vr_pool_raw(h32); }
