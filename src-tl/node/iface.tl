@@ -61,7 +61,8 @@ var if_logs_len: u64;
 // calls exec_par_run(tx, sender, env, rec, cap) -> the length of the record
 // it wrote at rec (the tx's node reads with their answers, its writes, its
 // result), or 0 when the tx must run on the committer. The committer calls
-// exec_par_commit(rec, env) -> IF_OK after replaying a record whose reads
+// exec_par_commit(rec, n, env) -> IF_OK after replaying a record (n bytes:
+// every record call takes its length after it) whose reads
 // still hold (if_success, if_gas_used and if_logs set as exec_tx would),
 // IF_INVALID when one does not (nothing written), IF_UNAVAILABLE when a
 // write failed; exec_par_sync() before it runs exec itself; and
@@ -70,14 +71,16 @@ var if_logs_len: u64;
 // of a key no tx of the block wrote needs no check). Sender affinity:
 // exec_par_keep(1) in a worker keeps its txs' writes in its own state;
 // exec_par_full(1) before a commit checks every read of that record.
-// Sharded commit: exec_par_wkeys(rec, out, cap) lists a record's written
-// keys, exec_par_kinit(tab, cap) / exec_par_kput(tab, key, w) build an
-// owner table part, exec_par_cls(rec, tabs, stride, n, w) -> 1 when no other
-// worker wrote a key the record reads (2 else), and exec_par_fast(1) before
-// a commit checks only that record's delta-window slots;
-// exec_par_index(rec, out, room) in the worker writes the record's
-// fast-commit index (its delta-window reads' and first write's offsets),
-// exec_par_fidx(index) hands it to the committer with exec_par_fast(1).
+// Sharded commit: exec_par_wkeys(rec, n, out, ob) lists a record's written
+// keys (ob bytes at out), exec_par_kinit(tab, cap) / exec_par_kput(tab,
+// key, w) build an owner table part, exec_par_cls(rec, n, tabs, tn, nw, w)
+// -> 1 when no other worker wrote a key the record reads (2 else; nw parts
+// in tn bytes at tabs), and exec_par_fast(1) before a commit checks only
+// that record's delta-window slots; exec_par_index(rec, n, out, room) in
+// the worker writes the record's fast-commit index (its delta-window
+// reads' and first write's offsets), exec_par_fidx(index, its bytes) hands
+// it to the committer with exec_par_fast(1); exec_par_trust(rec, n, env,
+// w, index, its bytes) takes a record on its index alone when it can.
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture): no workers
 
 
