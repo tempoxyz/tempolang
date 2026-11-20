@@ -1392,7 +1392,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.7% of src-tl function lines.
+Ratchet: checked >= 39.9% of src-tl function lines.
 
 Lowered from 39.3% (#754) when the sort-based bulk loader (#759) merged
 main: its external sorter (kv_xs_*), bottom-up build (kv_bulk_*) and
@@ -1747,6 +1747,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_one` | call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_begin` | call into crypto (bn254.tl's bn_pair_begin) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_check` | call into crypto (bn254.tl's bn_pair_check) |
+| `src-tl/crypto/chacha20poly1305.tl` | `ct_cp_jcall` | calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) reads the control block c (cp_jctl) and the 256 n bytes at its src and writes the 256 n bytes at its dst; k 1 cp_jit_py (cj_py_build) updates the accumulator in c (cp_jpc) and reads the 16 n bytes at the address in its word 6 |
 | `src-tl/crypto/chacha_jit.tl` | `cj_vpaddd` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
 | `src-tl/crypto/chacha_jit.tl` | `cj_vpaddd_m` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
 | `src-tl/crypto/chacha_jit.tl` | `cj_vprold` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
@@ -1756,7 +1757,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/chacha_jit.tl` | `cj_qr` | JIT code emission: x86_jit.tl's encoders write instruction bytes into the mapped JIT page |
 | `src-tl/crypto/chacha_jit.tl` | `cj_cc_build` | JIT code emission: the ChaCha20 kernel, x86_jit.tl's encoders into a mapped page (xj_begin..xj_end), then jit_map's jm_fn |
 | `src-tl/crypto/chacha_jit.tl` | `cj_py_build` | JIT code emission: the Poly1305 kernel, x86_jit.tl's encoders into a mapped page (xj_begin..xj_end), then jit_map's jm_fn |
-| `src-tl/crypto/chacha_jit.tl` | `cp_use_jit` | start-up selection: x86_jit.tl's CPUID probe xjk_have, chacha20poly1305.tl's cp_jinit and the two JIT builds |
 | `src-tl/crypto/ctx86.tl` | `cx_open` | open(2) of a NUL-terminated path in a 512-byte global (cx_path, cx_arg) |
 | `src-tl/crypto/ctx86.tl` | `cx_read_src` | read(2) into src[off..MAX_SRC], off <= MAX_SRC checked here |
 | `src-tl/crypto/ctx86.tl` | `cx_read_lst` | read(2) into cx_list[m..65535], m <= 65535 checked here |

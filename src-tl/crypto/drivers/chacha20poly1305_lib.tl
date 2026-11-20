@@ -250,15 +250,15 @@ fn cd_vec() -> u64 {
         let n = cd_blen(4);
         let pt = cd_bytes(4);
         let o = cd_alloc(n + 16);
-        let r = cp_seal(key, nonce, aad, an, pt, n, o);
+        let r = cp_seal(key, nonce, aad, an, pt, n, o, o + n);
         let good = r == n + 16 && cd_eq(o, n + 16, 5);
         let back = cd_alloc(n);
-        let m = cp_open(key, nonce, aad, an, o, n + 16, back);
+        let m = cp_open(key, nonce, aad, an, o, n, o + n, back);
         good = good && m == n && cd_eq(back, n, 4);
         // in place: seal over pt, open over it again
-        cp_seal(key, nonce, aad, an, pt, n, pt);
+        cp_seal(key, nonce, aad, an, pt, n, pt, pt + n);
         good = good && cd_eq(pt, n + 16, 5);
-        m = cp_open(key, nonce, aad, an, pt, n + 16, pt);
+        m = cp_open(key, nonce, aad, an, pt, n, pt + n, pt);
         good = good && m == n && cd_eq(pt, n, 4);
         return cd_check(good, o, n + 16);
     }
@@ -266,7 +266,10 @@ fn cd_vec() -> u64 {
         let n = cd_blen(4);
         let ct = cd_bytes(4);
         let o = cd_alloc(n);
-        let m = cp_open(key, nonce, aad, an, ct, n, o);
+        let m = CP_FAIL;
+        if n >= 16 {
+            m = cp_open(key, nonce, aad, an, ct, n - 16, ct + n - 16, o);
+        }
         if cd_isfail(5) {
             return cd_check(m == CP_FAIL, o, 0);
         }
@@ -283,7 +286,7 @@ fn chacha20poly1305_drv_main() -> u64 {
         let k = arena_alloc(64);
         let i = 0;
         while i < n fuel 100000 {
-            cp_seal(k, k + 32, k, 16, buf, 1048576 - 16, buf);
+            cp_seal(k, k + 32, k, 16, buf, 1048576 - 16, buf, buf + 1048576 - 16);
             i = i + 1;
         }
         return 0;
