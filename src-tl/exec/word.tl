@@ -66,10 +66,6 @@ const W_CDR = 93;
     return w_scr;
 }
 
-@total fn w_scratch() -> u64 {
-    return w_scr;
-}
-
 @trusted("arena allocation of one 32-byte WORD; arena_alloc traps when full") fn w_new() -> u64 {
     return arena_alloc(32);
 }

@@ -122,7 +122,7 @@ fn g0_sp(n: u64) -> u64 {
 }
 
 // 1 if the program has an array parameter (lang3).
-fn g0_has_arr() -> u64 {
+@total fn g0_has_arr() -> u64 {
     let i = 0;
     while i < n_pa fuel MAX_ALL_PARAMS {
         if pa_role[i] == 1 {
@@ -226,7 +226,7 @@ fn g0_f(k: u64) -> u64 {
     return 0;
 }
 
-fn g0_nl() -> u64 {
+@total fn g0_nl() -> u64 {
     put('\n');
     return 0;
 }
@@ -1047,7 +1047,9 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              every write of the word's cells clears them
 //                              from T4 (gas_tempo >= Fork.T4), keeping them
 //                              before;
-//                              kept (field writes): they stay. Every byte of
+//                              kept (field writes, Packable::store): they
+//                              stay, and from T4 a metered write of the
+//                              word loads it again first. Every byte of
 //                              a packed persistent word is a cell's or a
 //                              pad's, else gen0 exits 4 naming the cell's
 //                              line, so no write mode is left implied (#672)
@@ -1069,7 +1071,7 @@ fn gen0(px: u64, path: u64) -> u64 {
 //                              pending packed writes, first error retained.
 //                              Requires packed mode and metered entries.
 //   fork_before CELL = F;      extern CELL is gas_tempo < Fork.F
-//   entry OP [metered [returns G]] [W = CELL];
+//   entry OP [metered [returns G]] [W = CELL] [arg P TYPE];
 //                              fn P_do_OP(x..): OP from the handler, an
 //                              address argument a pointer to its 20 bytes,
 //                              a bytes32 one to its 32, any other its value;
@@ -1159,7 +1161,7 @@ var g0_pdm: [u64; 8];
 var g0_npd: u64;
 // the pads' fragments and gen0's message for a word with unused bytes
 // ('~'-separated, '$' the prefix; g0_pf)
-var g0_pz: [u8; 316] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~";
+var g0_pz: [u8; 706] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~        let pw = $_pword(s, k0, k1, 0);\n        if $_m != 0 && gas_tempo >= Fork.T4 && $_err == NP_OK {\n            // a field store loads its word again (Packable::store)\n            let r = np_sload(~, $_pbuf(), $_pbuf() + 64);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~";
 var g0_pzk: [u64; 16];
 // per op: 1 when a "node fresh OP;" declares it; g0_fo: the op being
 // generated is fresh; g0_hasf: some op is
@@ -1351,6 +1353,165 @@ fn g0_ifrag(k: u64) -> u64 {
     return 0;
 }
 
+// Words and fragments of "node model CELL;" and "arg P bytes FN", in
+// tables of their own so the older templates stay exact.
+var g0_bw: [u8; 16] = "bytes|model|";
+var g0_bx: [u8; 512] = "        // unreachable: a node model cell no generated call reaches (gen0 checks)\n        $_err = np_uns(75);\n        lr_zero(d);\n        return 0;\n    }\n~        // unreachable: a node model cell no generated call reaches (gen0 checks)\n        $_err = np_uns(75);\n        return 0;\n    }\n~ || np_arg_bytes(inp, n, ~        r = ~(a~);\n        if r != NP_OK {\n            return r;\n        }\n~";
+// The abi declaration (index + 1) with an "arg P bytes FN" clause, its
+// parameter P and the token of FN.
+var g0_bxj: u64;
+var g0_bxp: u64;
+var g0_bxf: u64;
+
+fn g0_bfrag(k: u64) -> u64 {
+    let p = 0;
+    let n = 0;
+    while n < k fuel 6 {
+        while g0_bx[p] != '~' fuel 512 {
+            p = p + 1;
+        }
+        p = p + 1;
+        n = n + 1;
+    }
+    while g0_bx[p] != '~' fuel 512 {
+        if g0_bx[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_bx[p]);
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Whether token t is word k of g0_bw (bytes, model).
+fn g0_bis(t: u64, k: u64) -> u64 {
+    if t >= n_tok || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let p = 0;
+    if k > 0 {
+        p = 6;
+    }
+    let s = tk_s[t];
+    let i = 0;
+    while g0_bw[p + i] != '|' fuel 8 {
+        if s + i >= tk_e[t] || src[s + i] != g0_bw[p + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return s + i == tk_e[t];
+}
+
+// Whether op o's body names cell s (a token with its name).
+fn g0_bnames(o: u64, s: u64) -> u64 {
+    let q = op_bt[o];
+    let d = 0;
+    while q < n_tok fuel MAX_TOKS {
+        if tk_tag[q] == T_LBRACE {
+            d = d + 1;
+        } else if tk_tag[q] == T_RBRACE {
+            if d <= 1 {
+                return 0;
+            }
+            d = d - 1;
+        } else if tk_tag[q] == T_IDENT && src_eq(tk_s[q], tk_e[q], st_s[s], st_e[s]) {
+            return 1;
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// "model CELL" (declaration i): the cell, state or extern, is in the
+// program only for ops the node runs by hand, so the node binds it to
+// nothing: its P_get and P_put branches fail (np_uns(75)) and stay
+// unreached. That is checked here: no other declaration names the cell,
+// and no op any declaration names (an entry's, abi's or event's op) has
+// it in its body. The oracle's gen0 replay strips the node bindings, so
+// every op still runs against the reference there.
+fn g0_model(i: u64) -> u64 {
+    let t = nd_t[i];
+    let s = g0_nstate(t + 1);
+    if g0_sb[s] != 0 || nd_end[i] != t + 2 {
+        g0_nbad();
+    }
+    g0_sb[s] = 5;
+    let j = 0;
+    while j < n_nd fuel MAX_NODE {
+        if j != i && g0_bis(nd_t[j], 1) == 0 {
+            let q = nd_t[j] + 1;
+            while q < nd_end[j] fuel MAX_TOKS {
+                if tk_tag[q] == T_IDENT {
+                    if src_eq(tk_s[q], tk_e[q], st_s[s], st_e[s]) {
+                        g0_nbad();
+                    }
+                    let o = find_op(tk_s[q], tk_e[q]);
+                    if o != NIL && g0_bnames(o, s) {
+                        g0_nbad();
+                    }
+                }
+                q = q + 1;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The P_get (wr 0) or P_put (wr 1) branches of model cells.
+fn g0_model_br(wr: u64) -> u64 {
+    let i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sb[i] == 5 {
+            g0_n(7);
+            g0_sname(i);
+            g0_n(8);
+            g0_bfrag(wr);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// "arg P bytes FN" at token p of abi declaration j (op o): P, a bytes32
+// parameter, is an ABI bytes argument; the call checks its offset and
+// length (np_arg_bytes, which leaves its data at np_dp, np_dn bytes), and
+// FN(d), a host function, decodes it into the word at d (w_from_be),
+// returning NP_OK or the call's revert or halt. One per declaration.
+fn g0_barg(j: u64, o: u64, p: u64) -> u64 {
+    let ap = g0_nparam(o, p + 1);
+    let f = g0_ntag(p + 3, T_IDENT);
+    if g0_bxj == j + 1 || ap >= 32 || pa_ty[op_p0[o] + ap] != 3 || pa_role[op_p0[o] + ap] != 0 || g0_nkw(f) || g0_bis(f, 0) || g0_bis(f, 1) {
+        g0_nbad();
+    }
+    g0_bxj = j + 1;
+    g0_bxp = ap;
+    g0_bxf = f;
+    return p + 4;
+}
+
+// Parameter i of abi declaration j (caller c, witness w) as the bytes
+// argument at calldata word jj: its check (wr 0) or its decoding (wr 1).
+fn g0_bdo(i: u64, c: u64, w: u64, jj: u64, wr: u64) -> u64 {
+    if i == c || i == w || g0_afx[i] != NIL || g0_abn[i] != 0 || g0_aen[i] != 0 || g0_abo[i] != 0 {
+        g0_nbad();
+    }
+    if wr == 0 {
+        g0_bfrag(2);
+        put_num(jj);
+        g0_n(61);
+    } else {
+        g0_bfrag(3);
+        g0_tok(g0_bxf);
+        g0_bfrag(4);
+        g0_aoff(i);
+        g0_bfrag(5);
+    }
+    return 0;
+}
+
 fn g0_account_branch(s: u64, wr: u64) -> u64 {
     g0_n(7);
     g0_sname(s);
@@ -1401,13 +1562,13 @@ fn g0_account_overlap(a: u64, b: u64) -> u64 {
     return base <= sl && g0_sk[b] == sl - base;
 }
 
-fn g0_nbad() -> u64 {
+@total fn g0_nbad() -> u64 {
     flush();
     exit(4);
     return 0;
 }
 
-fn g0_tok(t: u64) -> u64 {
+@total fn g0_tok(t: u64) -> u64 {
     if t >= n_tok {
         g0_nbad();
     }
@@ -1458,7 +1619,7 @@ fn g0_nis(t: u64, k: u64) -> u64 {
     return s + i == tk_e[t];
 }
 
-fn g0_ntag(t: u64, tag: u64) -> u64 {
+@total fn g0_ntag(t: u64, tag: u64) -> u64 {
     if t >= n_tok || tk_tag[t] != tag {
         g0_nbad();
     }
@@ -1557,7 +1718,7 @@ fn g0_pf(k: u64) -> u64 {
     if g0_pzk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_pz[i] != 0 fuel 316 {
+        while g0_pz[i] != 0 fuel 706 {
             if g0_pz[i] == '~' {
                 g0_pzk[n] = i + 1;
                 n = n + 1;
@@ -1570,7 +1731,7 @@ fn g0_pf(k: u64) -> u64 {
     if k > 0 {
         p = g0_pzk[k];
     }
-    while g0_pz[p] != '~' fuel 316 {
+    while g0_pz[p] != '~' fuel 706 {
         if g0_pz[p] == '$' {
             g0_pre();
         } else {
@@ -1676,6 +1837,24 @@ fn g0_nunused(i: u64) -> u64 {
     tlc_eflush();
     exit(4);
     return 0;
+}
+
+// The start of packed cell i's P_put arm. When its word has a kept pad the
+// reference stores the field alone (Packable::store loads the word, splices
+// the field, stores it): from T4 a metered write loads it again, an np_sload
+// of the (by then warm) slot. Before T4 the flush's np_group_load is that
+// load. Other words' arms stay as they were.
+fn g0_pput(i: u64) -> u64 {
+    let j = 0;
+    while j < g0_npd fuel G0_MAX_PADS {
+        if g0_pdm[j] == 2 && g0_sa[i] == 0 && g0_pon(j, i) {
+            g0_pf(8);
+            g0_acct();
+            return g0_pf(9);
+        }
+        j = j + 1;
+    }
+    return g0_n(147);
 }
 
 // The end of packed cell i's P_put arm: each whole pad of its word cleared
@@ -2222,6 +2401,8 @@ fn g0_node() -> u64 {
             } else if (k <= 2) == st_ext[s] {
                 g0_nbad();
             }
+        } else if g0_bis(t, 1) {
+            g0_model(i);
         }
         i = i + 1;
     }
@@ -2400,7 +2581,7 @@ fn g0_node() -> u64 {
     g0_n(17);
     i = 0;
     while i < n_states fuel MAX_STATES {
-        if g0_sb[i] >= 2 {
+        if g0_sb[i] >= 2 && g0_sb[i] != 5 {
             g0_n(7);
             g0_sname(i);
             g0_n(8);
@@ -2433,6 +2614,7 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
+    g0_model_br(0);
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_st[i] != 0 {
@@ -2553,6 +2735,7 @@ fn g0_node() -> u64 {
         }
         i = i + 1;
     }
+    g0_model_br(1);
     i = 0;
     while i < n_states fuel MAX_STATES {
         if g0_st[i] != 0 {
@@ -2586,7 +2769,7 @@ fn g0_node() -> u64 {
             g0_n(7);
             g0_sname(i);
             g0_n(8);
-            g0_n(147);
+            g0_pput(i);
             put_num(g0_sf[i]);
             g0_n(121);
             put_num(32 - g0_sw[i]);
@@ -2811,13 +2994,31 @@ fn g0_entry(j: u64) -> u64 {
         // An unmetered entry does not reset/return the NP error channel.
         g0_nbad();
     }
-    if t + 2 < nd_end[j] {
+    // arg P TYPE (last): P_do_OP's parameter for P has type TYPE, a unit
+    // or sealed type the node declares (tl0c/units.tl), so a caller can
+    // pass only what TYPE's maker made.
+    let ne = nd_end[j];
+    let ap = NIL;
+    let at = 0;
+    if t + 5 <= ne && g0_nis(ne - 3, 17) {
+        ap = g0_nparam(o, ne - 2);
+        at = g0_ntag(ne - 1, T_IDENT);
+        ne = ne - 3;
+    }
+    if t + 2 < ne {
         w = g0_nparam(o, t + 2);
         g0_ntag(t + 3, T_ASSIGN);
         wc = g0_nstate(t + 4);
-        if t + 5 != nd_end[j] {
+        if t + 5 != ne {
             g0_nbad();
         }
+        if ap == w {
+            g0_nbad();
+        }
+    }
+    if ap != NIL && (pa_ty[op_p0[o] + ap] == 0 || pa_ty[op_p0[o] + ap] == 3) {
+        // a value (u64, u256), not an address's or bytes32's pointer
+        g0_nbad();
     }
     if rc != NIL && g0_rdv[rc] == 0 {
         // one var per ghost, however many entries return it
@@ -2838,12 +3039,18 @@ fn g0_entry(j: u64) -> u64 {
             }
             put('x');
             put_num(i);
-            g0_n(34);
-            if g0_lpar[o] == i + 1 {
-                // a list: its elements' pointer and count
-                g0_cf(15);
-                put_num(i);
+            if i == ap {
+                put(':');
+                put(' ');
+                g0_tok(at);
+            } else {
                 g0_n(34);
+                if g0_lpar[o] == i + 1 {
+                    // a list: its elements' pointer and count
+                    g0_cf(15);
+                    put_num(i);
+                    g0_n(34);
+                }
             }
             nx = nx + 1;
         }
@@ -3114,6 +3321,8 @@ fn g0_abi(g: u64) -> u64 {
                 }
                 g0_aen[ap] = ak;
                 p = p + 4;
+            } else if g0_nis(p, 17) && g0_bis(p + 2, 0) {
+                p = g0_barg(j, o, p);
             } else if g0_nis(p, 17) && g0_nis(p + 2, 26) {
                 let ap = g0_nparam(o, p + 1);
                 if ap >= 32 || pa_ty[op_p0[o] + ap] != 1 {
@@ -3243,6 +3452,9 @@ fn g0_abi(g: u64) -> u64 {
                     g0_nbad();
                 }
                 jj = jj + 1;
+            } else if g0_bxj == j + 1 && i == g0_bxp {
+                g0_bdo(i, c, w, jj, 0);
+                jj = jj + 1;
             } else if i == c {
                 if ty != 0 {
                     g0_nbad();
@@ -3308,6 +3520,9 @@ fn g0_abi(g: u64) -> u64 {
                 g0_lf(26);
                 put_num(pa_alen[op_p0[o] + i]);
                 g0_lf(27);
+                jj = jj + 1;
+            } else if g0_bxj == j + 1 && i == g0_bxp {
+                g0_bdo(i, c, w, jj, 1);
                 jj = jj + 1;
             } else if i == c {
                 g0_n(63);

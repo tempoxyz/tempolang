@@ -96,14 +96,24 @@ Rules (from the last two swarms' mistakes):
 | Main vs main, landed (noise floor) | ab.sh, main 10598699 | 31,445 ±1,020 vs 31,838 ±331 (N=3 each; all 6: 31,642 ±711); b-a +1.25%, CI [-1,554, 2,339] | perf2's f4-metal-small, Nov 19 | baseline |
 | #573 nonce strike + cold cap, RATE=60000 (offered ~36k) | perf/573-off vs main | 31,554 ±750 without vs 31,332 ±256 with (N=3); b-a -0.70%, CI [-2,531, 2,087] | f4-metal-small, Nov 19 | noise |
 | #573, RATE=90000 (offered 36.6-38.8k) | same | 31,174 ±181 without vs 31,753 ±198 with (N=3); b-a +1.86%, CI [382, 777] | f4-metal-small, Nov 19 | small win: keep #573 |
-| Streamed selections on (TL_STREAM=0: default 300 ms budget) | flag on main | 30,644 ±727 off vs 31,218 ±440 on (N=3); b-a +1.87%, CI [-2,243, 3,391] | f4-metal-small, Nov 19 | noise: leave off in devnets |
+| Streamed selections on (TL_STREAM=0: default 300 ms budget) | flag on main | 30,644 ±727 off vs 31,218 ±440 on (N=3); b-a +1.87%, CI [-2,243, 3,391] | f4-metal-small, Nov 19 | invalid: never streamed. With the speculative next-block child on (the default), node_propose takes the child's block (pr_fx_take) and skips vg_st_send; Hand run with STREAM=0: stream counters 0, spec built/used 62/61 |
 | Load split 16 validator / 8 load CPUs, RATE=60000 | main 21da3878 vs itself | 30,886 ±476 tx/s (N=4); offered 34.6-37.5k, same as with 4 load CPUs; wait_ms ~4,000, short 1.3-1.5M | perf2's f4-metal-small fc36, Nov 19 | load CPUs don't cap the offer |
 | Rate ladder (landed vs offered), default split | main 21da3878 vs itself, N=1 per arm | 20k: landed 20,060 / 19,885 at offered 19,962 (wait_ms 288-302, short 0, p50 9-12k txs, build 124-137 ms); 30k: 29,702 / 29,900 at 30,000 (wait_ms 830-1,452, short 0, p50 16-17k txs, build 188-194 ms); 45k: 32,842 / 31,932 at 36.1-36.4k (wait_ms ~2,525, short ~0.5M, err 11-12k, p50 20-21k txs, build 220-222 ms) | fc36, Nov 19 | blocks are the limit: see below |
 | RPC hold vs blocks (node: lines, arm a run 0) | same runs | 20k: 4-7 holds totalling 2.5-6.5 s per validator, 1.94 blocks/s (271 views in 139 s); 45k: 20-28 holds totalling 46-57 s, 250-305k peers' txs dropped while held, 1.84 blocks/s (366 in 198 s), ~17k txs per block | fc36, Nov 19 | landed = blocks/s x txs per block; RPC hold is backpressure |
 | Build budget BUILD_MS=400 vs 300 | flag on main 746c939c, N=2 | 31,349 ±427 vs 30,781 ±1,077 (b-a -1.81%, CI [-6,407, 5,270]); p50 txs 19-20k -> 22-24k, build 220 -> 250-270 ms, but 1.853 -> 1.729 blocks/s | fc36, Nov 19 | noise: keep 300 |
 | Build budget BUILD_MS=450 vs 300 | same | 30,867 ±347 vs 30,138 ±176 (b-a -2.36%, CI [-5,430, 3,972]); p50 txs +17-25%, 1.871 -> 1.690 blocks/s | fc36, Nov 19 | noise: the interval stretches with the block, so per-transaction critical-path cost, not the budget, sets landed tx/s |
 
-Where the time goes (Nov 15-16 profiles; builder stages Nov 19):
+Where the time goes (Nov 15-16 profiles; builder stages and the landed interval Nov 19):
+
+- Landed, per view at 60k offered (TL_TRACE=1, scripts in the Nov 19 rows
+  above, f4-metal-small, main c1a18e09, 2 runs): interval ~550 ms =
+  leader's build ~258 (b -> p) + transport ~50 (p -> a peer's verify
+  start) + peers' verify ~198 (re-executing ~20k transactions: slower than
+  the leader's ~136 ms execution) + vote 1 + notarization ~20 + the next
+  leader's start 0. Above 30k the leader never waits on the 550 ms cadence
+  (pace_ms 0), and a bigger build budget stretches build and verify alike,
+  so landed tx/s is ~1 / (build + verify cost per transaction): the two run
+  one after the other on the critical path.
 
 - Build, per transaction (offline builder bench, serial, Hand, main
   10598699): ~34-38 us, of which execution 20-23 us (~60%), selection
@@ -129,7 +139,9 @@ Ranked by expected gain x confidence / cost. L = landed tx/s, R = replay.
 | # | Idea | Targets | Gain | Conf. | Cost | Status |
 |---|---|---|---|---|---|---|
 | 1 | Done (Nov 19): landed tracks offered to 30k; from ~32k the validators' pending pools reach TL_RPC_HOLD (32,768) and their RPCs hold requests (wait_ms 0.3 s at 20k -> 2.5 s at 45k -> 4 s at 60k, -32003 after 8 s), so the offer stops at ~36k whatever the load CPUs. The cap is how many transactions blocks take per second (~20k per block, build p50 ~220 ms of VG_BUILD_MS=300), not the RPC or the load | L | - | - | - | done |
-| 2 | Pipelined selection and deferred sealing in the validator: the offline builder's PIPE=1 selector (next block selected up to two ahead, arrivals fed in as it goes) and SEAL=1 sealer (roots, seal, finalization of n beside n + 1's execution) run only in drivers/node_build.tl; the validator builds serially. Port them behind flags (borrowed: mojempo's selection ahead and self-feeding build) | L | offline +16% (PIPE) and +36% (SEAL) when they landed, but PIPE=1 is now 0.5x serial on the Hand (its executor runs transactions 3x slower): fix that regression first; mojempo selection 30 -> 10 ms/block, +13% | low-med | high | investigating |
+| 1b | Take verify off the critical path: peers execute the leader's block while it builds (streamed selections, TL_STREAM, gave noise on the box: find its hit rate and why) or verify with parallel workers; up to ~198 of ~550 ms per view | L | up to 1.5x | med | med-high | next (perf lead: overlap; perf2: verify cost) |
+| 1c | Block transport: ~50 ms from proposal sent to a peer's verify start for a ~2-3 MB block on one box (encode, encrypt, send, decode, queue) | L | up to +9% | med | med | todo |
+| 2 | Pipelined selection and deferred sealing in the validator: the offline builder's PIPE=1 selector (next block selected up to two ahead, arrivals fed in as it goes) and SEAL=1 sealer (roots, seal, finalization of n beside n + 1's execution) run only in drivers/node_build.tl; the validator builds serially. Port them behind flags (borrowed: mojempo's selection ahead and self-feeding build) | L | offline +16% (PIPE) and +36% (SEAL) when they landed, but PIPE=1 is now 0.5x serial on the Hand (its executor ran transactions 3x slower; fixed by #725, now 1.15-1.2x serial on the Hand); mojempo selection 30 -> 10 ms/block, +13% | low-med | high | investigating |
 | 3 | Late records: the summary's parx_late (a worker still behind the committer, so it reruns) dominated parx_inv 9,576 to 1,082 on a 4-core Hand synth run; measure both on the box at 16 cores and, if late dominates, give workers a lead (phase-1 slices further ahead, fewer per-window forks) | R | +10-30% if late dominates | med | med | perf2 |
 | 4 | Pipeline the next leader's parent re-execution with its build: verify-execute once, reuse the executed parent's state as the build base (not TL_OVERLAP's double build) | L | up to 1.5x blocks/s | low-med | high | todo |
 | 5 | Pool work per block (rpool_on_block): a 131,072-slot scan whenever an expiring-nonce entry is pooled, and every pending entry re-offered to the builder whenever it dropped one (pl_sink_lost); time it per block, then make both O(changed) (borrowed: mojempo's "no redundant cleanup", 19 ms on 60-75% of finalizations) | L | 0-10% (unmeasured) | med | low | todo |

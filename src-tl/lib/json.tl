@@ -1451,15 +1451,6 @@ fn j_start(n: u64) -> u64 {
     return j_get_buf(obj, j_kbuf(k, l), l);
 }
 
-// 1 when string node s equals registered name k.
-@trusted("j_kaddr[k] holds the j_klen[k] bytes j_name_add registered (its caller's name, which outlives the parse)") fn j_is(s: u64, k: u64) -> u64 {
-    if k >= J_NAMES {
-        return 0;
-    }
-    let l = j_klen[k];
-    return j_str_eq(s, j_kbuf(k, l), l);
-}
-
 // Decimal value of a non-negative integer number node (at most 32 digits,
 // failing on a value of 2^64 or more).
 fn j_num(n: u64) -> u64 {

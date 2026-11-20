@@ -65,31 +65,6 @@ fn fp2_sgn0(a: u64) -> u64 {
     return s0 | (z0 & s1);
 }
 
-// d = x^3 + A' x + B' on E2' (d may not alias x).
-@slots(fe, d, x)
-@pre(d < BFP_NS2 && x < BFP_NS2)
-fn h2g_gx(d: u64, x: u64) -> u64 {
-    ct_fp2_sqr(d, x);
-    ct_fp2_add(d, d, H2G_K + H2K_A);
-    ct_fp2_mul(d, d, x);
-    ct_fp2_add(d, d, H2G_K + H2K_B);
-    return 0;
-}
-
-// Horner over the 4 Fp2 coefficients at H2G_K + base (ascending degree).
-@slots(fe, d, x)
-@pre(d < BFP_NS2 && base < H2K_COUNT && x < BFP_NS2)
-fn h2g_poly(d: u64, base: u64, x: u64) -> u64 {
-    ct_fp2_copy(d, H2G_K + base + 6);
-    let i = 3;
-    while i > 0 fuel 3 {
-        i = i - 1;
-        ct_fp2_mul(d, d, x);
-        ct_fp2_add(d, d, H2G_K + base + 2 * i);
-    }
-    return 0;
-}
-
 // sqrt(-N(Z)) in Fp (h2g_init; N(Z) = Z0^2 + Z1^2 is not a square in Fp,
 // Z not being one in Fp2, so -N(Z) is) and the map's temps (H2G_MT, 32
 // slots): bls12381_h2c.tl's range.

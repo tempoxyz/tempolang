@@ -283,31 +283,6 @@ fn fp_sgn0(a: u64) -> u64 {
     return fe[(H_T + 2) * NL] & 1;
 }
 
-// d = x^3 + A' x + B' on E1'.
-@slots(fe, d, x)
-@pre(d < NSLOT && x < NSLOT)
-fn h2c_gx(d: u64, x: u64) -> u64 {
-    ct_fp_sqr(H_T + 3, x);
-    ct_fp_add(H_T + 3, H_T + 3, H_K + HK_A);
-    ct_fp_mul(H_T + 3, H_T + 3, x);
-    ct_fp_add(d, H_T + 3, H_K + HK_B);
-    return 0;
-}
-
-// Horner: d = sum_i k[base + i] x^i over n coefficients (d may not alias x).
-@slots(fe, d, x)
-@pre(d < NSLOT && base < HK_COUNT && n >= 1 && n <= 16 && x < NSLOT)
-fn h2c_poly(d: u64, base: u64, n: u64, x: u64) -> u64 {
-    ct_fp_copy(d, H_K + base + n - 1);
-    let i = n - 1;
-    while i > 0 fuel 16 {
-        i = i - 1;
-        ct_fp_mul(d, d, x);
-        ct_fp_add(d, d, H_K + base + i);
-    }
-    return 0;
-}
-
 // Homogeneous Horner: d = sum_i k[base + i] xn^i xd^(n-1-i) over n
 // coefficients, xd^j at H_XDP + j (d may not alias xn); each step one
 // double product d xn + k[base + i] xd^(n-1-i).

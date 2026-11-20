@@ -1461,6 +1461,11 @@ fn np_factory(caller20: u64, inp: u64, n: u64) -> u64 {
         }
         let tok = tf_w(30);
         hd_copy(tok, np_o() + 12, 20);
+        if np_is_tip20(tok) == 0 {
+            // unreachable: tf_create returns a TIP-20 address; the check
+            // proves tok a Tip20Addr (the reference's from_address)
+            return np_rev_empty();
+        }
         r = np_t20_write_logo(tok, caller20, lp, ll);
         if r != NP_OK {
             return r;

@@ -72,15 +72,6 @@ var rfb_t: [u8; 40];
     return 0;
 }
 
-@total @span(d, 40, a, 40) fn rfb_copy(d: u64, a: u64) -> u64 {
-    let i = 0;
-    while i < RFB_L fuel 8 {
-        store64(d + i * 8, load64(a + i * 8));
-        i = i + 1;
-    }
-    return 0;
-}
-
 // a *= m (m < 2^32)
 @total @span(a, 40) fn rfb_mul(a: u64, m: u64) -> u64 {
     let c = 0;

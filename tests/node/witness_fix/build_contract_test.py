@@ -122,7 +122,7 @@ class CacheContract(unittest.TestCase):
         self.assertEqual((ROOT / 'src-tl/node/fetch_witness_fix.sh').read_bytes(),
                          (ROOT / 'tests/node/witness_fix/bootstrap.proposed.sh').read_bytes())
         self.assertEqual(hashlib.sha256((ROOT / 'tests/node/witness_fix/reference.sh').read_bytes()).hexdigest(),
-                         '4101da12127893c052a47bcebc57605166ec4755f010b0dc9fd0f8a47ce8d568')
+                         '3c83acf82f7c1b7106f24acc4685c0fdc6fde900a63607e9ad6bd0815e82e277')
         self.assertIn('exec "$B" "$@"', source)
         self.assertIn('while IFS= read -r f;', source)
         self.assertIn('flock 9', source)

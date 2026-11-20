@@ -20,6 +20,12 @@
 #                                  it gates absolute counts only, the shares
 #                                  (%, checked_permille) are reported
 #   scripts/scorecard.sh --files   only the node's source files, per build
+#   scripts/scorecard.sh --storage the storage scorecard: the measured rows
+#                                  of docs/scorecard.txt ("storage" lines,
+#                                  scripts/storage/rows.sh), one table per
+#                                  dataset and group (docs/ARCHITECTURE.md,
+#                                  "Storage scorecard"); --check validates
+#                                  those lines too
 #
 # The compiler is $TL0C (default seed/tlc). Linux only (/proc/self/fd).
 set -eu
@@ -28,6 +34,37 @@ cd "$root"
 tlc=${TL0C:-$root/seed/tlc}
 mode=${1:-}
 ratchet=docs/scorecard.txt
+
+# ---- the storage scorecard: rows measured on a box (scripts/storage/) ----
+# storage <axis.metric> <impl> <dataset> <value> <unit> <group> <cold> <mem_cap>
+storage_lines() { awk '$1 == "storage"' "$ratchet"; }
+storage_check() { # malformed storage lines -> stderr; status 1 if any
+  storage_lines | awk '
+    NF != 9 { print "scorecard: FAIL: storage line has " NF " fields, want 9: " $0; bad = 1; next }
+    $2 !~ /^(import|writeamp|disk|startup|rss|replay|commit)\.[a-z0-9_]+$/ { print "scorecard: FAIL: storage line: unknown axis.metric " $2; bad = 1 }
+    $3 !~ /^(reth|zempo|tempolang)(@[A-Za-z0-9._-]+)?$/ { print "scorecard: FAIL: storage line: unknown impl " $3; bad = 1 }
+    $5 !~ /^(-|-?[0-9]+(\.[0-9]+)?(e[+-]?[0-9]+)?)$/ { print "scorecard: FAIL: storage line: value " $5 " is not a number or -"; bad = 1 }
+    $8 !~ /^[01]$/ || $9 !~ /^[0-9]+$/ { print "scorecard: FAIL: storage line: cold/mem_cap " $8 " " $9; bad = 1 }
+    END { exit bad }' >&2
+}
+storage_report() {
+  echo "storage scorecard (docs/scorecard.txt storage lines; scripts/storage/run.sh, matched runs: every row of a group on one host, interleaved; docs/ARCHITECTURE.md, \"Storage scorecard\")"
+  storage_lines | awk '
+    { cond = ($8 == 1 ? " cold" ($9 > 0 ? " cap=" sprintf("%.1fG", $9 / 1073741824) : " (no cap)") : "")
+      t = $4 " " $7 cond; if (!(t in seen)) { seen[t] = 1; tabs[++nt] = t }
+      if (!((t, $3) in hi)) { hi[t, $3] = 1; impls[t] = impls[t] " " $3 }
+      if (!((t, $2) in hm)) { hm[t, $2] = 1; mets[t] = mets[t] " " $2; unit[t, $2] = $6 }
+      v[t, $2, $3] = $5 }
+    function fmt(x, u) { if (x == "-" || x == "") return "-"
+      if (u == "B") { if (x >= 1073741824) return sprintf("%.2fG", x / 1073741824); if (x >= 1048576) return sprintf("%.1fM", x / 1048576); if (x >= 1024) return sprintf("%.1fK", x / 1024) }
+      return x }
+    END { for (i = 1; i <= nt; i++) { t = tabs[i]; ni = split(impls[t], im, " "); nm = split(mets[t], me, " ")
+        printf "\n%s\n  %-34s", t, "metric"; for (j = 1; j <= ni; j++) printf " %16s", im[j]; printf "\n"
+        for (k = 1; k <= nm; k++) { printf "  %-34s", me[k] " (" unit[t, me[k]] ")"
+          for (j = 1; j <= ni; j++) printf " %16s", fmt(v[t, me[k], im[j]], unit[t, me[k]]); printf "\n" } } }'
+}
+if [ "$mode" = --storage ]; then storage_report; storage_check; exit; fi
+
 T=$(mktemp -d "${TMPDIR:-/tmp}/scorecard.XXXXXX")
 trap 'rm -rf "$T"' EXIT INT TERM
 mkdir -p "$T/bin" "$T/log" "$T/tmp" "$T/out"
@@ -317,5 +354,6 @@ while read -r kind key want; do
   elif [ "$have" != "$want" ]; then echo "scorecard: note: $key improved ($want -> $have): set it to $have in $ratchet"
   fi
 done < "$ratchet"
+storage_check || ok=1
 [ $ok = 0 ] && echo "scorecard: ok: no count went the wrong way ($ratchet)"
 exit $ok

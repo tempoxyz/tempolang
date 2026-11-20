@@ -2330,10 +2330,6 @@ fn pax_summary() -> u64 {
     return imp_is_system(t);
 }
 
-@trusted("sighash.tl's recover_sender of parse slot t into the 20 bytes at out20") fn pax_recover(t: u64, out20: u64) -> u64 {
-    return recover_sender(t, out20);
-}
-
 @trusted("sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position") fn pax_recover_q(t: u64, out20: u64, arm: u64) -> u64 {
     let pos = srq_n;
     if arm == 1 {

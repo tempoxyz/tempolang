@@ -279,12 +279,6 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     return o;
 }
 
-@total fn lg_rec(k: u64) -> u64 {
-    let o = lg_ro(k);
-    if o >= LG_RTOP { rt_fatal(93); return 0; }
-    return lg_h() + o;
-}
-
 @total fn lg_addr(k: u64) -> u64 {
     let o = lg_ro(k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
@@ -402,18 +396,6 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
         i = i + 1;
     }
     return 1 + k;
-}
-
-// RLP length of the data string (single byte < 0x80 is itself).
-@total @pre(n < LG_HEAP) @span(d, n) fn lg_slen(d: u64, n: u64) -> u64 {
-    if n == 1 {
-        if span_ld8(d, n, 0) < 128 {
-            return 1;
-        }
-    }
-    let h = lg_hlen(n);
-    if h > 9 { rt_fatal(93); return 0; }
-    return h + n;
 }
 
 // Payload length of log k's list.

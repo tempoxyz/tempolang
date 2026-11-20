@@ -91,14 +91,6 @@ fn ct_fp_neg(d: u64, a: u64) -> u64 {
     return 0;
 }
 
-// ct-public: d a
-@slots(fe, d, a)
-@pre(d < NSLOT && a < NSLOT)
-fn ct_fp_dbl(d: u64, a: u64) -> u64 {
-    ct_fp_add(d, a, a);
-    return 0;
-}
-
 // ct_fp_mul, ct_fp_sqr, ct_fp_mul2, ct_fp_copy, ct_fp_select, ct_fp_add,
 // ct_fp_addnr and ct_fp_sub are straight-line code in bls12381_fpmul.tl.
 
@@ -627,24 +619,6 @@ fn fp_load_k(d: u64, k: u64) -> u64 {
     let i = 0;
     while i < 96 fuel 96 {
         fp_push_hex(d, hexval(bls_khex[k * 96 + i]));
-        i = i + 1;
-    }
-    return 0;
-}
-
-// Print a raw slot as 96 hex chars (384 bits).
-@slots(fe, a)
-@pre(a < NSLOT)
-fn fp_put_hex_raw(a: u64) -> u64 {
-    let i = 0;
-    while i < 96 fuel 96 {
-        let bit = (95 - i) * 4;
-        let h = (fe[a * NL + bit / 64] >> (bit % 64)) & 15;
-        if h < 10 {
-            put('0' + h);
-        } else {
-            put('a' + h - 10);
-        }
         i = i + 1;
     }
     return 0;
