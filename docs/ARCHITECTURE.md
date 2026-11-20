@@ -882,7 +882,11 @@ compared with B, 112 an argument of unit B for a parameter of A, 113 a
 return of B from a function of A, 114 a unit declared twice, 115 a plain
 u64 turned into a sealed type outside its validator, 116 a sealed value
 passed on before its 0 (invalid) case was ruled out (it must be a name X
-under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). Struct
+under `if X != 0 {`, or after `if X == 0 { ...; return ...; }`). A
+parameter of a sealed type counts as checked on entry, since every call
+had to pass a checked name, so a callee passes it on without testing it
+again; an assignment to it drops that (ok_sealed_param,
+reject_sealed_param_reassigned). Struct
 fields are not tracked yet (the tree has one struct; node records are
 `pv`/`fld` arrays, typed at their accessors). The pass runs from
 `sf_passes` (below) in every function, checked, `@trusted` or `@legacy`
