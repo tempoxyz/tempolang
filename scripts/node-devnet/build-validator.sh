@@ -12,7 +12,8 @@
 set -eu
 TLC=$1; O=$2
 S=src-tl
-export STATE_FILES=full
+# STATE_FILES=disk (node/state_disk.tl: the state in a datadir v1 store) or full
+case "${STATE_FILES:-}" in disk) export STATE_FILES=disk;; *) export STATE_FILES=full;; esac
 . "$S/node/sources.sh" > /dev/null
 # the follower's JSON-RPC ("H <port>" on the node input; node/val_rpc.tl
 # joins it to the validator: its pool feeds the mempool, committed blocks

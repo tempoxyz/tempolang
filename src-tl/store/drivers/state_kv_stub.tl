@@ -14,3 +14,9 @@ fn st_persist_root(out32: u64) -> u64 {
 fn st_persist_abort() -> u64 {
     return 0;
 }
+
+// The disk store's hook (st_fetch stays 0 here, so state.tl never calls it).
+fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
+    exit(88);
+    return 0;
+}

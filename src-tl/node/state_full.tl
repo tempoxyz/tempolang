@@ -263,6 +263,9 @@ fn bk_state_has_storage(addr20: u64) -> u64 {
     if a == 0 || load64(a + ST_A_EXISTS) == 0 {
         return 0;
     }
+    if st_fetch == 1 && load64(a + ST_A_PSEQ) == 0 {
+        st_back(ST_BK_LOADALL, a, 0, 0);
+    }
     let s = load64(a + ST_A_SLOTS);
     while s != 0 fuel 1099511627776 {
         if st_is_zero32(s + ST_S_VAL) == 0 {
@@ -621,6 +624,10 @@ fn ovl_commit(d32: u64) -> u64 {
         return IF_INVALID;
     }
     sf_position(x);
+    if st_fetch == 1 {
+        // the disk store (node/state_disk.tl): the path is final
+        st_back(ST_BK_FINAL, sf_ov_num[x], 0, 0);
+    }
     // the mempool process's stream: each overlay on the committed path,
     // oldest first, as a commit's write set (op 5)
     if sf_m2on() == 1 {
@@ -895,6 +902,10 @@ fn bk_state_commit() -> u64 {
         sf_ml_commit();
     }
     sf_tpos = 0;
+    if st_fetch == 1 && st_in_block == 1 {
+        // the disk store (node/state_disk.tl): the block is final
+        st_back(ST_BK_FINAL, st_number, 0, 0);
+    }
     return st_commit_one();
 }
 
