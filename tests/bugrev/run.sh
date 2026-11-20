@@ -16,6 +16,14 @@
 #   at=      an extended regex the program's line L must match (the line the
 #            error names, read back from the program tl0c compiled)
 #
+# or, for a tl-ledger spec whose stated property (docs/PROPERTIES.md) rules
+# the bug out, instead of file=, build=, expect= and at=:
+#
+#   spec=    the spec under the repository root the bug goes back into
+#            (edit= applies to it); tlc check must reject the copy
+#   diag=    a fixed string tlc check's output must contain (the property's
+#            diagnostic, such as error[ensures]: op `f` may break `...`)
+#
 # or, for a class no compile rule closes yet but a test catches at run time:
 #
 #   run=     the built program's arguments ($d: the case's directory)
@@ -68,8 +76,21 @@ one() {
   name=$1
   case "bugrev/$name" in *"${ONLY:-}"*) ;; *) return 0 ;; esac
   [ -f "$D/$name.rev" ] || { fail "$name" "no tests/bugrev/$name.rev"; return; }
-  class= fix= file= edit= build= expect= at= run= want=
+  class= fix= file= edit= build= expect= at= run= want= spec= diag=
   . "$D/$name.rev"
+  if [ -n "$spec" ]; then
+    for v in class fix edit diag; do
+      eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }
+    done
+    d=$T/$name; mkdir -p "$d"
+    [ -f "$ROOT/$spec" ] || { fail "$name" "no spec $spec"; return; }
+    perl -0pe "$edit" "$ROOT/$spec" > "$d/spec.tl"
+    if cmp -s "$ROOT/$spec" "$d/spec.tl"; then fail "$name" "edit did not apply to $spec"; return; fi
+    if "$TL0C" check "$d/spec.tl" > "$d/log" 2>&1; then fail "$name" "the reintroduced bug checked"; return; fi
+    if grep -qF -- "$diag" "$d/log"; then pass "$name" "$class: $(grep -m1 -F 'error[' "$d/log" | sed 's|^[^:]*:||' | cut -c1-140)"
+    else fail "$name" "$(head -n 2 "$d/log" | tr '\n' ' ' | cut -c1-200)"; fi
+    return
+  fi
   for v in class fix file edit build; do
     eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }
   done

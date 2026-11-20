@@ -283,6 +283,7 @@ op create_compound_policy(sender: address, sender_policy_id: u64, recipient_poli
 op set_policy_admin(sender: address, policy_id: u64, admin: address)
     modifies policy_admin[policy_id]
     ensures policy_admin[policy_id] == admin && old(policy_admin[policy_id]) == sender
+    ensures read(policy_id_counter) when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
 {
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
         if policy_id >= policy_id_counter {
@@ -293,7 +294,9 @@ op set_policy_admin(sender: address, policy_id: u64, admin: address)
     policy_admin[policy_id] = admin;
 }
 
-op modify_policy_whitelist(sender: address, policy_id: u64, account: address, allowed: u256) {
+op modify_policy_whitelist(sender: address, policy_id: u64, account: address, allowed: u256)
+    ensures read(policy_id_counter) when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
+{
     require !is_virtual[account] else VirtualAddressNotAllowed;
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
         if policy_id >= policy_id_counter {
@@ -314,7 +317,9 @@ op modify_policy_whitelist(sender: address, policy_id: u64, account: address, al
     }
 }
 
-op modify_policy_blacklist(sender: address, policy_id: u64, account: address, restricted: u256) {
+op modify_policy_blacklist(sender: address, policy_id: u64, account: address, restricted: u256)
+    ensures read(policy_id_counter) when !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO
+{
     require !is_virtual[account] else VirtualAddressNotAllowed;
     if !pre_t2 && policy_type[policy_id] == WHITELIST && policy_admin[policy_id] == ZERO {
         if policy_id >= policy_id_counter {
@@ -756,7 +761,9 @@ op token_transfer_policy_id(token: address) {
 // unreachable; a simple policy's type is (a policy created before T2 with an
 // invalid type stores 255): Panic(0x11) before T2, InvalidPolicyType from it.
 // A compound policy is never all-zero, so its PolicyNotFound check is dead.
-op is_authorized_as(policy_id: u64, user: address, role: u256) {
+op is_authorized_as(policy_id: u64, user: address, role: u256)
+    ensures read(policy_type[compound_recipient[policy_id]]) when pre_t2 && pre_t6 && policy_id >= FIRST_POLICY_ID && policy_type[policy_id] == COMPOUND && role == ROLE_TRANSFER && compound_recipient[policy_id] >= FIRST_POLICY_ID
+{
     if !pre_t6 && user == RECEIVE_POLICY_GUARD {
         auth_out = true;
     } else if policy_id == ALLOW_ALL {
