@@ -6179,6 +6179,7 @@ const CR_SLOTS = 64;
 const CR_SZ = 8388608;        // per process: 524,284 events
 const CR_TBSZ = 8 * 5760;     // cr_tb
 const CR_HDR = 64;            // slot header: event count
+const CR_EVN = 524284;        // (CR_SZ - CR_HDR) / 16 events a slot
 const CR_WORK = 31;           // kinds 1-31: work
 const CR_SPIN = 40;           // waits: arg is the slot waited on
 const CR_SLEEP = 41;
@@ -6209,7 +6210,7 @@ const CR_RSLOT = 48;          // the receipts verifier
 const CR_SEQ = 1099511627776; // a root event's argument: 1 << 40 | the block's place in the run (from 1), else its number
 var cr_on: u64;
 var cr_map: u64;
-var cr_me: u64;               // this process's slot (0: not traced)
+var cr_me: u64;               // this process's slot + 1 (0: not traced)
 var cr_cur: u64;              // this process's state
 var cr_carg: u64;             // its argument (a wait's slot)
 var cr_res: u64;              // the work state a wait interrupted
@@ -6227,7 +6228,7 @@ var ta_hold: u64;
 fn cr_now() -> u64 {
     let t = bufaddr(cr_ts);
     syscall6(228, 1, t, 0, 0, 0, 0);
-    return load64(t) * 1000000000 + load64(t + 8);
+    return wadd(wmul(load64(t), 1000000000), load64(t + 8));
 }
 
 fn cr_init(on: u64) -> u64 {
@@ -6239,12 +6240,8 @@ fn cr_init(on: u64) -> u64 {
         return 0;
     }
     // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, before any fork
-    let m = syscall6(9, 0, CR_SLOTS * CR_SZ, 3, 16417, 18446744073709551615, 0);
-    if slt(m, 0) == 1 {
-        return 0;
-    }
-    cr_map = m;
-    cr_me = m;
+    cr_map = nd_mmap_shared(CR_SLOTS * CR_SZ);
+    cr_me = 1;
     cr_cur = 0;
     cr_on = 1;
     if on == 2 {
@@ -6255,7 +6252,7 @@ fn cr_init(on: u64) -> u64 {
 
 // The tracer's canary (TL_CRIT=2): the root verifier sleeps 2 ms a block
 // (in its root's state), so the report must name it the critical stage.
-@trusted("nanosleep of a 2 ms timespec in cr_sl") fn cr_slowdown() -> u64 {
+fn cr_slowdown() -> u64 {
     if cr_slow == 0 || cr_me == 0 {
         return 0;
     }
@@ -6267,7 +6264,7 @@ fn cr_init(on: u64) -> u64 {
 }
 
 // A forked process takes slot s (0 and past CR_SLOTS: untraced).
-@trusted("raw store of the event count of slot s < CR_SLOTS of the trace map cr_init made") fn cr_self(s: u64) -> u64 {
+fn cr_self(s: u64) -> u64 {
     if cr_on == 0 {
         return 0;
     }
@@ -6276,25 +6273,38 @@ fn cr_init(on: u64) -> u64 {
     if s == 0 || s >= CR_SLOTS {
         return 0;
     }
-    cr_me = cr_map + s * CR_SZ;
-    store64(cr_me, 0);
+    cr_me = s + 1;
+    store64(cr_slot(s), 0);
     return 0;
 }
 
+// Slot s's CR_SZ bytes of the trace map (halts when there is none).
+@span(return, CR_SZ) fn cr_slot(s: u64) -> u64 {
+    if cr_map == 0 || s >= CR_SLOTS {
+        exit(70);
+    }
+    return mem_sl(cr_map, CR_SLOTS * CR_SZ, s * CR_SZ, CR_SZ);
+}
+
 fn cr_put(kind: u64, arg: u64) -> u64 {
-    let n = load64(cr_me);
-    if CR_HDR + 16 * (n + 1) > CR_SZ {
+    let s = cr_me;
+    if s == 0 {
+        exit(70);
+    }
+    let b = cr_slot(s - 1);
+    let n = load64(b);
+    if n >= CR_EVN {
         return 0;
     }
-    let p = cr_me + CR_HDR + 16 * n;
+    let p = b + CR_HDR + 16 * n;
     store64(p, cr_now());
     store64(p + 8, (arg << 8) | kind);
-    store64(cr_me, n + 1);
+    store64(b, n + 1);
     return 0;
 }
 
 // Enters state kind (a wait: on slot arg); the previous state.
-@trusted("appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ") fn cr_ev(kind: u64, arg: u64) -> u64 {
+fn cr_ev(kind: u64, arg: u64) -> u64 {
     if cr_on == 0 || cr_me == 0 {
         return 0;
     }
@@ -6310,7 +6320,7 @@ fn cr_put(kind: u64, arg: u64) -> u64 {
 
 // A wait of kind k (CR_SPIN, CR_SLEEP, CR_BLOCK) on slot to; cr_resume
 // returns to the work it interrupted.
-@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_wk(k: u64, to: u64) -> u64 {
+fn cr_wk(k: u64, to: u64) -> u64 {
     if cr_on == 0 || cr_me == 0 {
         return 0;
     }
@@ -6322,14 +6332,14 @@ fn cr_put(kind: u64, arg: u64) -> u64 {
 }
 
 // exec/par_ahead.tl pax_nap's look i: a spin, from the 64th a sleep
-@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_nap(i: u64, to: u64) -> u64 {
+fn cr_nap(i: u64, to: u64) -> u64 {
     if i >= 64 {
         return cr_wk(CR_SLEEP, to);
     }
     return cr_wk(CR_SPIN, to);
 }
 
-@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_resume() -> u64 {
+fn cr_resume() -> u64 {
     if cr_on == 0 || cr_me == 0 {
         return 0;
     }
@@ -6340,14 +6350,14 @@ fn cr_put(kind: u64, arg: u64) -> u64 {
 }
 
 // Back to state kind after a wait (work states only; 0: nothing).
-@trusted("cr_ev: an append to the trace map, bounded by CR_SZ") fn cr_back(kind: u64) -> u64 {
+fn cr_back(kind: u64) -> u64 {
     if kind == 0 || kind > CR_WORK {
         return 0;
     }
     return cr_ev(kind, 0);
 }
 
-@trusted("appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ") fn cr_mark(kind: u64, arg: u64) -> u64 {
+fn cr_mark(kind: u64, arg: u64) -> u64 {
     if cr_on == 0 || cr_me == 0 {
         return 0;
     }
@@ -6419,16 +6429,23 @@ fn cr_lbl(c: u64, kind: u64) -> u64 {
 }
 
 fn cr_n(s: u64) -> u64 {
-    return load64(cr_map + s * CR_SZ);
+    return load64(cr_slot(s));
+}
+// Event i of slot s (its 16 bytes; halts past the slot).
+@span(return, 16) fn cr_e(s: u64, i: u64) -> u64 {
+    if i >= CR_EVN {
+        exit(70);
+    }
+    return cr_slot(s) + CR_HDR + 16 * i;
 }
 fn cr_t(s: u64, i: u64) -> u64 {
-    return load64(cr_map + s * CR_SZ + CR_HDR + 16 * i);
+    return load64(cr_e(s, i));
 }
 fn cr_kd(s: u64, i: u64) -> u64 {
-    return load64(cr_map + s * CR_SZ + CR_HDR + 16 * i + 8) & 255;
+    return load64(cr_e(s, i) + 8) & 255;
 }
 fn cr_ag(s: u64, i: u64) -> u64 {
-    return load64(cr_map + s * CR_SZ + CR_HDR + 16 * i + 8) >> 8;
+    return load64(cr_e(s, i) + 8) >> 8;
 }
 
 var cr_fn: [u8; 16] = "tl-crit.bin";
@@ -6805,7 +6822,11 @@ fn cr_report() -> u64 {
         store64(h, s);
         store64(h + 8, cr_n(s));
         cr_wr(fd, h, 16);
-        cr_wr(fd, cr_map + s * CR_SZ + CR_HDR, 16 * cr_n(s));
+        let n = cr_n(s);
+        if n > CR_EVN {
+            exit(70);
+        }
+        cr_wr(fd, mem_sl(cr_slot(s), CR_SZ, CR_HDR, 16 * n), 16 * n);
         s = s + 1;
     }
     store64(h, cr_nb);
