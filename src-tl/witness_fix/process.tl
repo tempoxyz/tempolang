@@ -57,6 +57,7 @@ session WfChild {
     WfLive: wf_exited;
     WfLive: wf_group_drain;
     WfLive -> by wf_end;
+    outlives;
 }
 var wf_drain_bad: u64;
 // fork(2) for wf_run: 0 in the child. In the parent the child gets its own

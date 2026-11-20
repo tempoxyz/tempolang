@@ -41,6 +41,7 @@ build0 < tests/units/ok_sealed_param.tl
 # (its "Runs: exit 0" was checked by running the binary).
 !1 build0 < tests/session/reject_double_exec.tl => tests/session/reject_double_exec.out
 !1 build0 < tests/session/reject_dropped.tl => tests/session/reject_dropped.out
+!1 build0 < tests/session/reject_outlives_exit.tl => tests/session/reject_outlives_exit.out
 !1 build0 < tests/session/reject_exec_unvalidated.tl => tests/session/reject_exec_unvalidated.out
 !1 build0 < tests/session/reject_forge.tl => tests/session/reject_forge.out
 !1 build0 < tests/session/reject_loop_consume.tl => tests/session/reject_loop_consume.out
@@ -53,3 +54,4 @@ build0 < tests/units/ok_sealed_param.tl
 !1 build0 < tests/session/reject_use_consumes.tl => tests/session/reject_use_consumes.out
 build0 < tests/session/ok_flow.tl
 build0 < tests/session/ok_tx.tl
+build0 < tests/session/ok_outlives.tl
