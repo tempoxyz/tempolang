@@ -1,0 +1,12 @@
+# Catch-up through heights with no finalization: a failing run above a gap
+# failed the base again (rv_sy_done(0)) instead of the failing top, and the
+# node stalled. No compile rule yet (TODO: typestate); cons_fuzz's part D
+# (every gap and failing-finalization pattern on a short chain over the real
+# resolver code) must report the stall.
+class=out-of-order-state
+fix="#192 (86ef9dde), test #211 (fd14332e)"
+file=drivers/cons_fuzz.tl
+edit='s/rv_sy_fail_at\(bad, cf_now\);/rv_sy_done(0, cf_now);/'
+build=files:cons_fuzz
+run='0 "$d/run"'
+want='sync_stalls [1-9]'
