@@ -1356,8 +1356,7 @@ fn invariant() -> u64 {
     let a = 0;
     let b = 0;
     let exact_sum_first = is_kw(pos, W_SUM) && tk_tag[peek_at(4)] == T_EQ && tk_tag[peek_at(5)] == T_IDENT && tk_tag[peek_at(6)] == T_SEMI;
-    // old() makes it a step invariant (docs/PROPERTIES.md): kind 3 (or 4
-    // when keyed) holds across every op, not in every state.
+    // old() or when: a step invariant (kind 3, keyed 4; docs/PROPERTIES.md)
     prp_ens = 1;
     prp_uold = 0;
     if n_invs < MAX_INVS {

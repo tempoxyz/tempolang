@@ -147,7 +147,7 @@ fn ip_alloc(n: u64) -> u64 {
 // result has 112 bytes mapped, so accesses into an entry, a journal record
 // or a value stack slot prove against it.
 @span(t, n)
-fn ip_rec(t: u64, n: u64, off: u64) -> u64 {
+@total fn ip_rec(t: u64, n: u64, off: u64) -> u64 {
     if off > n {
         fail(K_LIMIT, 0);
     }
@@ -992,7 +992,7 @@ fn exec_block(s: u64) -> u64 {
 var it_aptr: [u64; MAX_PARAMS];
 @range(1048577) var it_alen: [u64; MAX_PARAMS];
 
-fn it_arr_set(p: u64, ptr: u64, n: u64) -> u64 {
+@total fn it_arr_set(p: u64, ptr: u64, n: u64) -> u64 {
     if p >= MAX_PARAMS || n > MAX_ALEN {
         fail(K_LIMIT, 0);
     }
@@ -1270,8 +1270,7 @@ fn it_check_invariants() -> u64 {
         } else if inv_kind[i] == 2 {
             h = inv_keyed_hold(i);
         } else if inv_kind[i] >= 3 {
-            // a step invariant is about one op's transition (check.tl)
-            h = 1;
+            h = 1; // a step invariant is about one op's transition (check.tl)
         } else {
             h = inv_atoms_hold(i);
         }

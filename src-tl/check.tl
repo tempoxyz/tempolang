@@ -3107,7 +3107,7 @@ fn mark_cell(d: u64, st: u64, k0: u64, k1: u64) -> u64 {
 }
 
 // Mark scalar state st read on Ctx d.
-fn mark_scalar(d: u64, st: u64) -> u64 {
+@total fn mark_scalar(d: u64, st: u64) -> u64 {
     if st >= MAX_STATES || d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
@@ -3528,8 +3528,7 @@ fn eval_pure(d: u64, id: u64, dst: u64) -> u64 {
     if k == 7 {
         return sum_now(d, e_a[id], dst);
     }
-    if k == 13 {
-        // old(x) in a step invariant: scalar x's pre-state atom
+    if k == 13 { // old(x) in a step invariant: x's pre-state atom
         l_var(dst, ck_satom(d, e_a[id]));
         return 0;
     }
@@ -4411,27 +4410,10 @@ fn ck_ensures(d: u64) -> u64 {
         let dead = c_dead[d];
         let skip = 0;
         if prp_wn[c] != 0 {
-            if eval_cond(d, prp_wa[c], prp_wn[c]) {
+            // a when condition this path contradicts: nothing owed
+            skip = assume_when(d, prp_wa[c], prp_wn[c]);
+            if skip == 1 {
                 return 1;
-            }
-            if c_sfalse[d] {
-                skip = 1;
-            } else {
-                let i = 0;
-                while i < c_ncmp[d] && i < CK_MAX_CMPS fuel CK_MAX_CMPS {
-                    if d >= 144 / 8 {
-                        fail(K_LIMIT, 0);
-                    }
-                    if assume_c(d, d, i, c_cop[d * 8 + i]) {
-                        return 1;
-                    }
-                    i = i + 1;
-                }
-                skip = c_dead[d];
-                if !skip {
-                    // A when condition this path contradicts: nothing owed.
-                    skip = ck_infeasible(d) || ck_ne_broken(d);
-                }
             }
         }
         if !skip {
@@ -4457,12 +4439,7 @@ fn ck_ensures(d: u64) -> u64 {
                 return ck_fail(DK_ENSURES, c, d);
             }
         }
-        if c_nfacts[d] > n0 {
-            drop_facts(d, n0, c_nfacts[d]);
-        }
-        c_nne[d] = nne;
-        c_nnn[d] = nnn;
-        c_dead[d] = dead;
+        ck_restore(d, n0, nne, nnn, dead);
         j = j + 1;
     }
     return 0;
@@ -4587,7 +4564,6 @@ fn ck_invariants(d: u64) -> u64 {
                 return 1;
             }
         } else if inv_kind[i] == 3 {
-            // a scalar step invariant: old() reads the pre-state
             let n0 = c_nfacts[d];
             let nne = c_nne[d];
             let nnn = c_nnn[d];
@@ -4608,12 +4584,7 @@ fn ck_invariants(d: u64) -> u64 {
                 }
                 k = k + 1;
             }
-            if c_nfacts[d] > n0 {
-                drop_facts(d, n0, c_nfacts[d]);
-            }
-            c_nne[d] = nne;
-            c_nnn[d] = nnn;
-            c_dead[d] = dead;
+            ck_restore(d, n0, nne, nnn, dead);
         }
         i = i + 1;
     }
@@ -4927,8 +4898,7 @@ fn eval_kinst(d: u64, id: u64, r: u64, post: u64, dst: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     let k = ek_base(id);
-    if k != ek[id] {
-        // old(e) in a keyed step invariant: e in the pre-state
+    if k != ek[id] { // old(e) in a keyed step invariant: the pre-state
         post = 0;
     }
     if k == 0 {
@@ -5219,20 +5189,32 @@ fn check_kstep(d: u64, inv: u64, r: u64) -> u64 {
     let nne = c_nne[d];
     let nnn = c_nnn[d];
     let dead = c_dead[d];
-    let skip = 0;
-    let k = inv_wa[inv];
-    let ke = ck_add(k, inv_wn[inv]);
+    if kstep_atoms(d, inv, r, inv_wa[inv], ck_add(inv_wa[inv], inv_wn[inv]), 0) {
+        return 1;
+    }
+    if inv_wn[inv] == 0 || !(c_dead[d] || ck_infeasible(d) || ck_ne_broken(d)) {
+        if kstep_atoms(d, inv, r, inv_a[inv], ck_inv_end(inv), 1) {
+            return 1;
+        }
+    }
+    return ck_restore(d, n0, nne, nnn, dead);
+}
+
+// A keyed step invariant's atoms a .. ke at instance r on Ctx d: assumed
+// (post 0, the when condition, pre-state) or proven (post 1, the goals).
+fn kstep_atoms(d: u64, inv: u64, r: u64, a: u64, ke: u64, post: u64) -> u64 {
+    let k = a;
     while k < ke && k < MAX_ATOMS fuel MAX_ATOMS {
         if ak[k] == 0 {
             let l = ck_push();
             let rr = ck_push();
-            let res = 0;
-            if eval_kinst(d, a_y[k], r, 0, l) {
-                res = 1;
-            } else if eval_kinst(d, a_z[k], r, 0, rr) {
-                res = 1;
-            } else {
-                res = assume_cmp(d, a_x[k], l, rr);
+            let res = 1;
+            if !eval_kinst(d, a_y[k], r, post, l) && !eval_kinst(d, a_z[k], r, post, rr) {
+                if post {
+                    res = prove_inv_cmp(d, inv, a_x[k], l, rr);
+                } else {
+                    res = assume_cmp(d, a_x[k], l, rr);
+                }
             }
             ck_pop();
             ck_pop();
@@ -5242,29 +5224,14 @@ fn check_kstep(d: u64, inv: u64, r: u64) -> u64 {
         }
         k = k + 1;
     }
-    if inv_wn[inv] != 0 && (c_dead[d] || ck_infeasible(d) || ck_ne_broken(d)) {
-        skip = 1;
-    }
-    k = inv_a[inv];
-    while !skip && k < ck_inv_end(inv) && k < MAX_ATOMS fuel MAX_ATOMS {
-        if ak[k] == 0 {
-            let l = ck_push();
-            let rr = ck_push();
-            let res = 0;
-            if eval_kinst(d, a_y[k], r, 1, l) {
-                res = 1;
-            } else if eval_kinst(d, a_z[k], r, 1, rr) {
-                res = 1;
-            } else {
-                res = prove_inv_cmp(d, inv, a_x[k], l, rr);
-            }
-            ck_pop();
-            ck_pop();
-            if res {
-                return 1;
-            }
-        }
-        k = k + 1;
+    return 0;
+}
+
+// Restore Ctx d's facts to what a property check found (n0 facts, the
+// disequality counts and the dead flag).
+@total fn ck_restore(d: u64, n0: u64, nne: u64, nnn: u64, dead: u64) -> u64 {
+    if d >= CK_DEPTHS || nne > CK_MAX_NE || nnn > CK_MAX_NN {
+        fail(K_LIMIT, 0);
     }
     if c_nfacts[d] > n0 {
         drop_facts(d, n0, c_nfacts[d]);
