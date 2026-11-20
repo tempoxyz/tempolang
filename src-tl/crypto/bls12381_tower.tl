@@ -206,16 +206,6 @@ const W12 = 16;
 @slots(fe, 4) const T6W = 266;
 @slots(fe, 12) const T12W = 270;
 
-// Fp2 sum into d without the final reduction (< 4p for inputs < 2p).
-// ct-public: d a b
-@slots(fe, d, a, b)
-@pre(d < BFP_NS2 && a < BFP_NS2 && b < BFP_NS2)
-fn ct_fp2_addnr(d: u64, a: u64, b: u64) -> u64 {
-    ct_fp_addnr(d, a, b);
-    ct_fp_addnr(d + 1, a + 1, b + 1);
-    return 0;
-}
-
 // ct_fp6_mulw (w..w+5 wide = a b) is straight-line code in bls12381_fpmul.tl.
 
 // d..d+5 = the 6 wide slots w..w+5 reduced.
@@ -346,18 +336,6 @@ fn ct_fp12_one(d: u64) -> u64 {
         i = i + 1;
     }
     ct_fp_copy(d, S_ONE);
-    return 0;
-}
-
-// ct-public: d
-@slots(fe, d)
-@pre(d < BFP_NS12)
-fn ct_fp12_zero(d: u64) -> u64 {
-    let i = 0;
-    while i < 12 fuel 12 {
-        ct_fp_copy(d + i, S_ZERO);
-        i = i + 1;
-    }
     return 0;
 }
 

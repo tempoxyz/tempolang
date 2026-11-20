@@ -800,7 +800,7 @@ differential fuzz identical). rt.tl's `put` and `put_num` check (`flush`
 and `rt_retry` are `@total` over typed syscalls), so driver and report
 code that only prints checks too. The parsers exec calls check behind
 `@trusted` raw-byte leaves: rlp.tl's `rlp_list`/`rlp_str`/`rlp_fixed`/`rlp_u64`
-over `rlp_hdr` and `rlp_uint`, json.tl's `j_get`/`j_is`/`j_hex_len` over the
+over `rlp_hdr` and `rlp_uint`, json.tl's `j_get`/`j_hex_len` over the
 node-table loads (`j_node` halts on a bad id), and `keccak256`. `w_divcore` checks as `w_divcore_s` over a span of the scratch cells (the
 first checked form, through w_sg/w_ss, ran 30% slower on 256-bit DIV). What still traps at run time
 is the interpreter (evm.tl, raw `cf_stk` stack access), json/rlp/keccak
@@ -1300,7 +1300,7 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.0% of src-tl function lines.
+Ratchet: checked >= 39.1% of src-tl function lines.
 
 A gen0 module that gen0 regenerates byte for byte from the program its
 first line names counts as proven, inside the checked share, as the node
@@ -1857,7 +1857,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/dump.tl` | `dp_lgdata` | logs.tl's lg_data: lg_head reserved the complete record and lg_dlen(k) data bytes after its topics; live k and matching positive length checked |
 | `src-tl/exec/dump.tl` | `dp_slot_kv` | dp_dump_slots' table sl holds only its st_alloc(64) results (its dp_st64 stores), which dp_sort permutes; halts on 0 or an address past user space |
 | `src-tl/exec/dump.tl` | `dp_ibn` | dp_ib and dp_in are assigned only in dp_exec, from its p and n, and dp_exec's @span(p, n) makes callers prove p maps n bytes; halts on 0 or unless n == dp_in |
-| `src-tl/exec/evm.tl` | `ev_envp` | ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_envw` | ev_env is 0 or the 32 * ENV_N-byte block ev_init_mem made (its only assignment); k < ENV_N checked; halts otherwise |
 | `src-tl/exec/evm.tl` | `ev_pricep` | ev_price is 0 or the 32-byte block ev_init_mem made (its only assignment); halts on 0 |
 | `src-tl/exec/evm.tl` | `ev_blobfeep` | ev_blobfee is 0 or the 32-byte block ev_init_mem made (its only assignment); halts on 0 |
@@ -1946,7 +1945,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_sslice` | import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries |
 | `src-tl/exec/par_ahead.tl` | `pax_sched_put` | import.tl's imp_px_sched_put: the summary's TL_PX_SCHED counters |
 | `src-tl/exec/par_ahead.tl` | `pax_is_system` | import.tl's imp_is_system on parse slot t |
-| `src-tl/exec/par_ahead.tl` | `pax_recover` | sighash.tl's recover_sender of parse slot t into the 20 bytes at out20 |
 | `src-tl/exec/par_ahead.tl` | `pax_recover_q` | sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position |
 | `src-tl/exec/par_ahead.tl` | `pax_sq_flush` | crypto/hooks.tl's srq_flush: the queued recoveries, at once |
 | `src-tl/exec/par_ahead.tl` | `pax_sq_rc` | crypto/hooks.tl's srq_rc: queued recovery p's code (2 past the queue) |
@@ -2151,7 +2149,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/lib/json.tl` | `j_hexc_clr` | j_hexc is 0 or the J_NODE_CAP * 16-byte mapping j_init made (its only assignment); id < J_NODE_CAP checked |
 | `src-tl/lib/json.tl` | `j_sptr` | a string or number node's bytes lie in the JS_CAP-byte input from j_start(n); halts unless off + l fits below JS_CAP |
 | `src-tl/lib/json.tl` | `j_kbuf` | j_name_add stores only buffers its @span proves to map n bytes; k < J_NAMES and l == j_klen[k] checked |
-| `src-tl/lib/json.tl` | `j_is` | j_kaddr[k] holds the j_klen[k] bytes j_name_add registered (its caller's name, which outlives the parse) |
 | `src-tl/lib/json.tl` | `j_hex_word` | raw stores of a 32-byte word cell from at most 64 hex digits |
 | `src-tl/lib/json.tl` | `j_hex_bytes` | decodes into an arena buffer of j_hex_len bytes; the cache j_hexc (J_NODE_CAP * 16 bytes, private) holds (buffer, length) per node id < J_NODE_CAP, filled only here, and a cached buffer is returned only when its length equals j_hex_len(n); raw loads of the node's digits |
 | `src-tl/lib/mem.tl` | `mem_alloc64` | arena allocation at init |
@@ -3890,7 +3887,7 @@ account value and `TLSNAP02` snapshots). An extension Tempo would not decode
 unavailable; the prestate table, which never sees extensions, answers
 unavailable from T14. tl-exec loads each account's registration from it at
 T14+ (`tempo.tl` `tp_cc_load`, behind `RootKeyRetired` and
-`tempo_registered`); an unknown commitment makes the tx unavailable. Writes
+the `tp_reg` table); an unknown commitment makes the tx unavailable. Writes
 go through tl-exec's journal (`tp_cc_set`, journal kind `J_CC`) and back to
 the node at write-back. They come from the ConfigurableAccount precompile at
 0xAACC (`pc_ca.tl`: deriveAccount, getConfigCommitment, updateConfig,

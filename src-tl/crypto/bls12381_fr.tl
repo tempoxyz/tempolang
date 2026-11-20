@@ -507,26 +507,6 @@ fn g1_msm_pub(d: u64, n: u64) -> u64 {
     return 0;
 }
 
-// d = k p (projective) for a public raw scalar slot k (256 bits scanned).
-@slots(fe, d, p, k)
-@pre(d < BFP_NS3 && p < BFP_NS3 && k < NSLOT)
-fn g1_mul_pub(d: u64, p: u64, k: u64) -> u64 {
-    let acc = TH_ACC + 6;
-    let b = TH_ACC + 9;
-    ct_g1_copy(b, p);
-    ct_g1_set_inf(acc);
-    let i = 256;
-    while i > 0 fuel 256 {
-        i = i - 1;
-        ct_g1_dbl(acc, acc);
-        if fp_raw_bit(k, i) == 1 {
-            ct_g1_add(acc, acc, b);
-        }
-    }
-    ct_g1_copy(d, acc);
-    return 0;
-}
-
 @slots(fe, d)
 @pre(d < BFP_NS3 && n <= TH_MAX)
 fn threshold_recover(d: u64, n: u64) -> u64 {

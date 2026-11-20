@@ -1447,22 +1447,6 @@ fn exec_fork_fresh() -> u64 {
     return 0;
 }
 
-// 1 when the 32-byte big-endian a is below b
-@total @span(a, 32, b, 32) fn hd_be_lt(a: u64, b: u64) -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        let x = load8(a + i);
-        let y = load8(b + i);
-        if x != y {
-            if x < y {
-                return 1;
-            }
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 0;
-}
 // hd_rpc_mw and the buffers made with it, on first use.
 @total @once fn hd_rpc_mw_once() -> u64 {
     if hd_rpc_mw == 0 {

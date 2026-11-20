@@ -171,14 +171,6 @@ fn tempo_set_registered(addr_w: u64, on: u64) -> u64 {
     return 0;
 }
 
-// 1 when the account at addr_w (loaded into state.tl if new) is a
-// registered configurable account: from T14 on, its root key is retired
-// (TIP-1113). The node fills tp_reg from the account's config commitment
-// when exec first loads it (tp_miss_acct); precompiles ask here.
-fn tempo_registered(addr_w: u64) -> u64 {
-    return tp_reg[sx_slot(addr_w)];
-}
-
 // Starts a block: forgets an earlier block's unavailable commitment.
 @total fn tempo_cc_reset() -> u64 {
     tp_cc_bad = 0;
@@ -797,17 +789,6 @@ fn tp_env_rec() -> u64 {
 
 @total fn tp_pc_is_delegate() -> u64 {
     return ev_pc_delegate;
-}
-
-// The reference's storage access (sload_journal / sstore) warms the account
-// whose storage it touches, so a later CALL to it costs 100. The node calls
-// this for every account its precompile code touches storage of (addr20 =
-// 20 big-endian bytes at an arena address).
-fn tp_warm_addr20(addr20: u64) -> u64 {
-    let w = tp_tw(15);
-    w_from_be(w, addr20, 0, 20);
-    sx_warm_acct(sx_slot(w));
-    return 0;
 }
 
 fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
