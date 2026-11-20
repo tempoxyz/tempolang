@@ -1140,6 +1140,8 @@ fn gen0(px: u64, path: u64) -> u64 {
 //   abi OP = SEL returns CELL; selector SEL runs OP over metered storage
 //                              (np_sload, np_sstore) with its arguments
 //                              ABI-decoded, returning CELL as a uint64
+//                              ("returns CELL word": as a full ABI word,
+//                              a u128 or a sign-extended int16 as is)
 //   revert ERR = SEL;          error ERR reverts with selector SEL
 //   view CELL = SEL;           selector SEL returns map cell CELL at its
 //                              address argument as a uint64 (metered)
@@ -4022,10 +4024,16 @@ fn g0_abi(g: u64) -> u64 {
         let rp = NIL;
         let rn = 0;
         let nr = 0;
+        // "returns G word": one ghost as a full ABI word (a u128 or u256,
+        // or a sign-extended int), not a uint64
+        let qe = nd_end[j];
+        if nore == 0 && rs != NIL && p + 3 == qe && g0_nis(p + 2, 25) {
+            qe = p + 2;
+        }
         if nore == 0 && rs != NIL && (p + 2 != nd_end[j] || st_addr[rs]) {
             // a view's ghosts
             let q = p + 1;
-            while q < nd_end[j] fuel 16 {
+            while q < qe fuel 16 {
                 let gs = g0_nstate(q);
                 if nr >= 8 {
                     g0_nbad();
@@ -4043,7 +4051,10 @@ fn g0_abi(g: u64) -> u64 {
                 } else if g0_sb[gs] != 2 {
                     g0_nbad();
                 }
-                g0_rn[nr] = g0_nbytes(q + 1);
+                g0_rn[nr] = 0;
+                if q + 1 < qe {
+                    g0_rn[nr] = g0_nbytes(q + 1);
+                }
                 if g0_rn[nr] != 0 && g0_retk[nr] != NIL {
                     g0_nbad();
                 }
@@ -4053,7 +4064,7 @@ fn g0_abi(g: u64) -> u64 {
                 }
                 nr = nr + 1;
             }
-            if q != nd_end[j] {
+            if q != qe {
                 g0_nbad();
             }
         } else if nore == 0 && rs != NIL {

@@ -3062,25 +3062,15 @@ fn dx_ret_u128(w: u64) -> u64 {
     return NP_REV;
 }
 
-fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
+// The DEX selectors the generated module (pc_lg_stablecoin_dex_node.tl,
+// examples/precompiles/stablecoin_dex_node.tl) does not run: it has charged
+// the input, checked the selector's ABI and found sel none of its own.
+fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     dx_init();
     dx_hp = 0;
     dx_cd_n = 0;
     dx_panic = 0;
-    let r = np_use(np_input_cost(n));
-    if r != NP_OK {
-        return r;
-    }
-    if n < 4 {
-        if gas_tempo >= Fork.T1 {
-            return np_rev_empty();
-        }
-        return NP_OOG;
-    }
-    let sel = np_be(inp, 4);
-    if np_abi_ok(PA_DEX, inp, n) == 0 {
-        return np_rev_empty();
-    }
+    let r = NP_OK;
     let a0 = dx_w();
     let a1 = dx_w();
     if sel == 0xf8856c0f || sel == 0xf0122b75 {
@@ -3181,25 +3171,6 @@ fn np_dex(caller20: u64, inp: u64, n: u64) -> u64 {
             return r;
         }
         return np_ret32(dx_key);
-    }
-    if sel == 0xf7888aec {
-        // balanceOf(user, token)
-        if np_need(n, 2) == 0 {
-            return np_rev_empty();
-        }
-        r = dx_bal_read(a0, np_arg_addr(inp, 0), np_arg_addr(inp, 1));
-        if r != NP_OK {
-            return r;
-        }
-        return dx_ret_u128(a0);
-    }
-    if sel == 0x2a58b330 {
-        // nextOrderId()
-        r = dx_next_id();
-        if r != NP_OK {
-            return r;
-        }
-        return np_ret64(dx_u);
     }
     if sel == 0xcd27ca82 {
         // pairKey(tokenA, tokenB)
@@ -3446,27 +3417,6 @@ fn dx_cancel_stale(id: u64) -> u64 {
 // Views and entry points not in np_dex's main list; NP_NOTPC when sel is none.
 fn dx_more(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     let a0 = dx_w();
-    if sel == 0xa1634b14 {
-        return dx_ret_tick(DX_MIN_TB);
-    }
-    if sel == 0x6882a888 {
-        return dx_ret_tick(DX_MAX_TB);
-    }
-    if sel == 0x46ca626b {
-        return dx_ret_tick(32778);
-    }
-    if sel == 0xc33f59d3 {
-        return np_ret64(100000);
-    }
-    if sel == 0x40bf2aa4 {
-        return np_ret64(100000000);
-    }
-    if sel == 0xad9f20a6 {
-        return np_ret64(98000);
-    }
-    if sel == 0x01c11d96 {
-        return np_ret64(102000);
-    }
     if sel == 0x269a311d {
         // tickToPrice(int16)
         if np_need(n, 1) == 0 {
