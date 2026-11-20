@@ -391,18 +391,17 @@ fn rh_send_bad(fd: u64) -> u64 {
 // Every write to a client is send/sendmsg with MSG_NOSIGNAL: a client that
 // closed before its answer (txgen's request timeout, a pool it dropped) is
 // an EPIPE here, not a SIGPIPE that kills the whole RPC process and its
-// workers. rh_serve sends head and body in one sendmsg, so a kept
-// connection's response leaves in one go rather than its body waiting on
-// the head's ACK.
+// workers; a non-socket fd (ENOTSOCK: a test's stderr) is written plainly.
+// rh_serve sends head and body in one sendmsg, so a kept connection's
+// response leaves in one go rather than its body waiting on the head's ACK.
 const RH_NOSIG = 16384;
 
 fn rh_write(fd: u64, a: u64, n: u64) -> u64 {
     let k = 0;
     while k < n fuel 1048576 {
         let r = syscall6(44, fd, a + k, n - k, RH_NOSIG, 0, 0);
-        if sk_bad(r) || r == 0 {
-            return 1;
-        }
+        if r == wsub(0, 88) { r = syscall6(1, fd, a + k, n - k, 0, 0, 0); }
+        if sk_bad(r) || r == 0 { return 1; }
         k = k + r;
     }
     return 0;
