@@ -139,15 +139,6 @@ fn rc_init() -> u64 {
     return rc_w + 32 * k;
 }
 
-@total @span(a, n) @pre(n <= 1048576) fn rc_zero(a: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel 1048576 {
-        store8(a + i, 0);
-        i = i + 1;
-    }
-    return 0;
-}
-
 @total fn rc_min(a: u64, b: u64) -> u64 {
     if a < b {
         return a;
@@ -361,7 +352,7 @@ fn rc_get(o: u64, oe: u64, k: u64) -> u64 {
 
 // A quantity at key k as a word at dst: 0 absent, 1 present, 2 malformed.
 fn rc_word_opt(o: u64, oe: u64, k: u64, dst: u64) -> u64 {
-    rc_zero(dst, 32);
+    hd_zero(dst, 32);
     if rc_get(o, oe, k) == 0 {
         return 0;
     }
@@ -373,8 +364,8 @@ fn rc_word_opt(o: u64, oe: u64, k: u64, dst: u64) -> u64 {
 
 fn rc_parse(o: u64, oe: u64) -> u64 {
     rc_init();
-    rc_zero(bufaddr(rc_from), 32);
-    rc_zero(rc_to, 32);
+    hd_zero(bufaddr(rc_from), 32);
+    hd_zero(rc_to, 32);
     rc_has_to = 0;
     rc_dlen = 0;
     rc_has_gas = 0;
@@ -503,12 +494,12 @@ fn rc_parse_aa(o: u64, oe: u64) -> u64 {
     rc_nc = 0;
     rc_vb = 0;
     rc_va = 0;
-    rc_zero(rc_nk, 32);
+    hd_zero(rc_nk, 32);
     if rc_get(o, oe, rc_k_un1) + rc_get(o, oe, rc_k_un2) + rc_get(o, oe, rc_k_un3) + rc_get(o, oe, rc_k_un4) + rc_get(o, oe, rc_k_un5) + rc_get(o, oe, rc_k_un6) != 0 {
         return rpc_fail(1, 32603, rc_m_unsup, 64);
     }
     if rc_get(o, oe, rc_k_ft) == 1 {
-        rc_zero(rc_ft, 32);
+        hd_zero(rc_ft, 32);
         if rq_hex(rq_vo, rq_vn, rc_ft, 20) != 20 {
             return rpc_fail(1, 32602, rc_m_badp, 32);
         }
@@ -553,7 +544,7 @@ fn rc_parse_aa(o: u64, oe: u64) -> u64 {
             let co = rc_ceo[i];
             let ce = co + rc_cen[i];
             rc_c_hto[i] = 0;
-            rc_zero(rc_c_to + 32 * i, 32);
+            hd_zero(rc_c_to + 32 * i, 32);
             if rc_get(co, ce, rc_k_to) == 1 {
                 if rq_hex(rq_vo, rq_vn, rc_c_to + 32 * i, 20) != 20 {
                     return rpc_fail(1, 32602, rc_m_badp, 32);
