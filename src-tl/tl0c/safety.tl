@@ -282,6 +282,7 @@ var sf_crlo: u64;
 var sf_crhi: u64;
 var sf_cret8: u64;
 var sf_ifx: u64;
+var sf_iftx: u64;                // sf_if: its then block left on every path
 // The last statement never goes on (sf_dvx), the last if on no branch
 // (sf_ifdv).
 var sf_dvx: u64;
@@ -4127,6 +4128,227 @@ fn sf_pend(s: u64, line: u64) -> u64 {
 
 // A statement's worst-case steps; sf_lastx: it was return, break or
 // continue.
+// Probe tables (error 128). A loop "while L < K && T[I] != 0 fuel F" walks
+// the global table T from index I looking for an empty cell, and also stops
+// when L reaches K: then T[I] is a live cell (the table is full). A store
+// T[I] = v (v not 0) after it overwrote that cell silently (#460's full
+// mempool index answered a lookup absent and dropped an insert). So a store
+// T[I] = v after such a loop in the same function, I and L not assigned
+// since, needs L < K proven there: the full-table halt the code writes
+// ("if L == K { rt_fatal(..); }") or a return. Recorded per walk, PB_N at
+// a time (the oldest goes).
+const PB_N = 16;
+var pb_t: [u64; PB_N];          // T's symbol + 1, 0 an empty record
+var pb_i: [u64; PB_N];
+var pb_iv: [u64; PB_N];
+var pb_l: [u64; PB_N];
+var pb_lv: [u64; PB_N];
+var pb_k: [u64; PB_N];
+var pb_fn: [u64; PB_N];
+var pb_gs: [u64; PB_N];         // a guard "if T[I] == 0 {" (or "|| T[I] == e"): its block's span
+var pb_ge: [u64; PB_N];
+var pb_nx: u64;
+var pb_ex: u64;                 // sf_pb_find: the store writes T[I] itself
+var pb_h: [u8; PB_N];           // the full-table halt ran: "if L == K [&& T[I] != 0] { leave }"
+var pb_ft: u64;                 // sf_pb_scan's finds: T, I, L, K
+var pb_fi: u64;
+var pb_fl: u64;
+var pb_fk: u64;
+
+// t is the start of a conjunct of a condition spanning [cs, ce): the
+// condition's start or just after an &&.
+@total fn sf_pb_at(t: u64, cs: u64) -> u64 {
+    if t == cs {
+        return 1;
+    }
+    if t == 0 {
+        return 0;
+    }
+    return sf_isp(t - 1, P_ANDAND);
+}
+
+// The condition [cs, ce) is a probe "L < K && T[I] != 0" (more conjuncts
+// allowed, no ||): sets pb_ft, pb_fi, pb_fl, pb_fk and returns 1, else 0.
+fn sf_pb_scan(cs: u64, ce: u64) -> u64 {
+    pb_ft = SF_NONE;
+    pb_fl = SF_NONE;
+    if ce >= MAX_TOK - 8 {
+        return 0;
+    }
+    let q = cs;
+    while q < ce fuel MAX_TOK {
+        if sf_isp(q, P_OROR) {
+            return 0;
+        }
+        if sf_tk(q) == TK_IDENT && sf_pb_at(q, cs) {
+            let e = q + 6;
+            if sf_isp(q + 1, P_LS) && sf_tk(q + 2) == TK_IDENT && sf_isp(q + 3, P_RS) && sf_isp(q + 4, P_NE) && sf_tk(q + 5) == TK_NUM && sf_tv(q + 5) == 0 && (e == ce || sf_isp(e, P_ANDAND)) {
+                let tt = sf_ts(q);
+                let ii = sf_ts(q + 2);
+                if sf_loc[tt] == 0 && gv_def[tt] && sf_loc[ii] == 1 {
+                    let ty = gv_ty[tt];
+                    if ty >= MAX_TY {
+                        fail_at(1, 0);
+                    }
+                    if ty_kind[ty] == TYK_ARR || ty_kind[ty] == TYK_ARRN {
+                        pb_ft = tt;
+                        pb_fi = ii;
+                    }
+                }
+            }
+            let f = q + 3;
+            if sf_isp(q + 1, P_LT) && sf_loc[sf_ts(q)] == 1 && (f == ce || sf_isp(f, P_ANDAND)) {
+                let kv = sf_tv(q + 2);
+                if sf_tk(q + 2) == TK_NUM {
+                    pb_fl = sf_ts(q);
+                    pb_fk = kv;
+                } else if sf_tk(q + 2) == TK_IDENT && kv < SYM_CAP && cn_def[kv] {
+                    pb_fl = sf_ts(q);
+                    pb_fk = cn_val[kv];
+                }
+            }
+        }
+        q = q + 1;
+    }
+    return pb_ft != SF_NONE && pb_fl != SF_NONE;
+}
+
+// Records the probe sf_pb_scan found, after its loop's walk.
+fn sf_pb_put() -> u64 {
+    if sf_quiet || sf_infer {
+        return 0;
+    }
+    if pb_ft >= SYM_CAP || pb_fi >= SYM_CAP || pb_fl >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let j = pb_nx & (PB_N - 1);
+    pb_t[j] = pb_ft + 1;
+    pb_i[j] = pb_fi;
+    pb_iv[j] = sf_ver[pb_fi];
+    pb_l[j] = pb_fl;
+    pb_lv[j] = sf_ver[pb_fl];
+    pb_k[j] = pb_fk;
+    pb_fn[j] = sf_cur;
+    pb_gs[j] = 1;
+    pb_ge[j] = 0;
+    pb_h[j] = 0;
+    pb_nx = (pb_nx + 1) & (PB_N - 1);
+    return 0;
+}
+
+// t starts "T [ I ] ==" for probe record j's table and index.
+fn sf_pb_cell(t: u64, j: u64) -> u64 {
+    if t >= MAX_TOK - 5 || j >= PB_N {
+        return 0;
+    }
+    return sf_tk(t) == TK_IDENT && sf_ts(t) + 1 == pb_t[j] && sf_isp(t + 1, P_LS) && sf_tk(t + 2) == TK_IDENT && sf_ts(t + 2) == pb_i[j] && sf_isp(t + 3, P_RS) && sf_isp(t + 4, P_EQEQ);
+}
+
+// An if at token t (its condition's start) whose condition is "T[I] == 0"
+// or "T[I] == 0 || T[I] == e" for a probe of this function, I unassigned
+// since: its then block writes an empty cell or the key's own, so stores
+// to T[I] inside it need no full-table halt. Records the block's span.
+fn sf_pb_guard(t: u64) -> u64 {
+    if t >= MAX_TOK - 16 {
+        return 0;
+    }
+    let j = 0;
+    while j < PB_N fuel PB_N {
+        if pb_t[j] != 0 && pb_fn[j] == sf_cur && pb_iv[j] == sf_ver[pb_i[j]] && sf_pb_cell(t, j) && sf_tk(t + 5) == TK_NUM && sf_tv(t + 5) == 0 {
+            let lb = t + 6;
+            if sf_isp(lb, P_OROR) && sf_pb_cell(t + 7, j) {
+                lb = t + 12;
+                let q = 0;
+                while q < 16 && !sf_isp(lb, P_LB) && !sf_isp(lb, P_ANDAND) && !sf_isp(lb, P_OROR) && lb < MAX_TOK - 1 fuel 16 {
+                    lb = lb + 1;
+                    q = q + 1;
+                }
+            }
+            if sf_isp(lb, P_LB) {
+                pb_gs[j] = lb;
+                pb_ge[j] = sf_match(lb);
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// An if at token t (its condition's start) whose condition is the
+// full-table test "L == K" or "L == K && T[I] != 0" of probe record j
+// (L and I unassigned since), else PB_N.
+fn sf_pb_halt(t: u64) -> u64 {
+    if t >= MAX_TOK - 12 {
+        return PB_N;
+    }
+    let j = 0;
+    while j < PB_N fuel PB_N {
+        if pb_t[j] != 0 && pb_fn[j] == sf_cur && pb_iv[j] == sf_ver[pb_i[j]] && pb_lv[j] == sf_ver[pb_l[j]] && sf_tk(t) == TK_IDENT && sf_ts(t) == pb_l[j] && sf_isp(t + 1, P_EQEQ) {
+            let kv = sf_tv(t + 2);
+            let kk = (sf_tk(t + 2) == TK_NUM && kv == pb_k[j]) || (sf_tk(t + 2) == TK_IDENT && kv < SYM_CAP && cn_def[kv] && cn_val[kv] == pb_k[j]);
+            if kk && sf_isp(t + 3, P_LB) {
+                return j;
+            }
+            if kk && sf_isp(t + 3, P_ANDAND) && sf_tk(t + 4) == TK_IDENT && sf_ts(t + 4) + 1 == pb_t[j] && sf_isp(t + 5, P_LS) && sf_tk(t + 6) == TK_IDENT && sf_ts(t + 6) == pb_i[j] && sf_isp(t + 7, P_RS) && sf_isp(t + 8, P_NE) && sf_tk(t + 9) == TK_NUM && sf_tv(t + 9) == 0 && sf_isp(t + 10, P_LB) {
+                return j;
+            }
+        }
+        j = j + 1;
+    }
+    return PB_N;
+}
+
+// The probe record of this function a store T[..] = .. at token s writes
+// through (a probe of T ran here before), its index + 1, or 0; pb_ex is 1
+// when the store writes T[I] with I unassigned since the probe.
+fn sf_pb_find(s: u64) -> u64 {
+    pb_ex = 0;
+    if s >= MAX_TOK - 5 {
+        return 0;
+    }
+    if sf_tk(s) != TK_IDENT || !sf_isp(s + 1, P_LS) {
+        return 0;
+    }
+    let tt = sf_ts(s);
+    let j = 0;
+    let r = 0;
+    while j < PB_N fuel PB_N {
+        if pb_t[j] == tt + 1 && pb_fn[j] == sf_cur {
+            r = j + 1;
+            if sf_tk(s + 2) == TK_IDENT && sf_ts(s + 2) == pb_i[j] && sf_isp(s + 3, P_RS) && sf_isp(s + 4, P_EQ) && pb_iv[j] == sf_ver[pb_i[j]] {
+                pb_ex = 1;
+                return r;
+            }
+        }
+        j = j + 1;
+    }
+    return r;
+}
+
+// 128 for a store at token s (v not 0) through probe record r
+// (sf_pb_find's) unless it writes T[I] itself and either sits in a guard
+// block (sf_pb_guard) or has its loop's L < K proven, L unassigned since.
+fn sf_pb_check(r: u64, ex: u64, s: u64, line: u64) -> u64 {
+    if r == 0 || r > PB_N || sf_rhi == 0 {
+        return 0;
+    }
+    let j = r - 1;
+    if ex == 0 {
+        return sf_viol(128, line);
+    }
+    if pb_h[j] || (pb_gs[j] <= s && s <= pb_ge[j]) {
+        return 0;
+    }
+    let l = pb_l[j];
+    if l >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_ver[l] != pb_lv[j] || sf_vhi[l] >= pb_k[j] {
+        return sf_viol(128, line);
+    }
+    return 0;
+}
+
 fn sf_stmt() -> u64 {
     let line = sf_tl(tp);
     sf_dvx = 0;
@@ -4150,13 +4372,31 @@ fn sf_stmt() -> u64 {
         return sf_sadd(sf_unit, sf_ecost);
     }
     if eat_kw(S_IF) {
+        sf_pb_guard(tp);
+        let ph = sf_pb_halt(tp);
         let c = sf_if();
+        if ph < PB_N && sf_iftx && pb_lv[ph] == sf_ver[pb_l[ph]] && pb_iv[ph] == sf_ver[pb_i[ph]] {
+            pb_h[ph] = 1;
+        }
         sf_lastx = sf_ifx;
         sf_dvx = sf_ifdv;
         return c;
     }
     if eat_kw(S_WHILE) {
+        // A nested loop's scan reuses pb_f*: keep this loop's finds.
+        let pb = sf_pb_scan(tp, sf_find_kw(tp, S_FUEL));
+        let ft = pb_ft;
+        let fi = pb_fi;
+        let fl = pb_fl;
+        let fk = pb_fk;
         let c = sf_while();
+        if pb {
+            pb_ft = ft;
+            pb_fi = fi;
+            pb_fl = fl;
+            pb_fk = fk;
+            sf_pb_put();
+        }
         sf_lastx = 0;
         sf_dvx = 0;
         return c;
@@ -4236,6 +4476,8 @@ fn sf_stmt() -> u64 {
         return sf_sadd(sf_unit, sf_ecost);
     }
     let s0 = tp;
+    let pbr = sf_pb_find(s0);
+    let pbx = pb_ex;
     let k = sf_expr(1);
     if eat_p(P_EQ) {
         let t = TY_U64;
@@ -4263,6 +4505,7 @@ fn sf_stmt() -> u64 {
         }
         sf_val(sf_expr(1));
         want_p(P_SEMI);
+        sf_pb_check(pbr, pbx, s0, line);
         if t >= MAX_TY {
             fail_at(1, 0);
         }
@@ -4687,6 +4930,7 @@ fn sf_if() -> u64 {
         sf_assume(cs, ce, 1);
     }
     sf_ifx = tx && ex;
+    sf_iftx = tx;
     sf_ifdv = tdv && edv;
     if jx > SYM_CAP {
         fail_at(1, 0);
@@ -4697,6 +4941,7 @@ fn sf_if() -> u64 {
         sf_set(jx - 1, 1, jlo, jhi);
     }
     sf_ifx = tx && ex;
+    sf_iftx = tx;
     sf_ifdv = tdv && edv;
     return sf_sadd(c, sf_max(ct, ce2));
 }

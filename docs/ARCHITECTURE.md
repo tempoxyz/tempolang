@@ -800,6 +800,18 @@ allocation), so a program without them compiles as before:
   function increments by a literal and compares with a bare const but that
   has no `@capacity` is error 76, in build0 and check0: every program
   declares its fill counters.
+- Probe tables without a counter (error 128, `sf_pb_*` in
+  src-tl/tl0c/safety.tl): a loop `while L < K && T[I] != 0 fuel F` over a
+  global table T looks for an empty cell, and it also stops when L reaches K
+  with T[I] a live cell (the table is full). A later store `T[I] = v` (v
+  not 0) in the same function, I unassigned since, must be proven to write
+  an empty cell: L < K proven there (the code's full-table halt, `if L == K
+  { rt_fatal(97); }` or `if L == K && T[I] != 0 { ...; return ...; }`, a
+  then block that leaves on every path), or the store sits in `if T[I] == 0
+  {` (or `T[I] == 0 || T[I] == key`, the same key's cell). Any other
+  store to T through a different index after the probe is 128 too. #460's
+  full mempool index overwrote a live entry this way (tests/safety
+  reject_probe_full and ok_probe_full, tests/bugrev/mempool_index_full).
 - `@roots` on a dispatcher (an RPC method switch, a block pipeline driver):
   every function it calls directly is a root, found from the call graph, and
   a root must carry `@bound` or be `@roots` itself (a nested dispatcher),

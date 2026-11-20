@@ -137,6 +137,8 @@ check0 < tests/safety/ok_rec_loop.tl => tests/safety/ok_rec_loop.report
 build0 < tests/safety/ok_range.tl
 check0 < tests/safety/ok_range.tl => tests/safety/ok_range.report
 build0 < tests/safety/ok_arena_range.tl
+build0 < tests/safety/ok_probe_full.tl
+check0 < tests/safety/ok_probe_full.tl => tests/safety/ok_probe_full.report
 check0 < tests/safety/ok_arena_range.tl => tests/safety/ok_arena_range.report
 build0 < tests/safety/ok_rw_bound.tl
 check0 < tests/safety/ok_rw_bound.tl => tests/safety/ok_rw_bound.report
@@ -223,6 +225,8 @@ check0 < tests/safety/ok_module_trusted.tl => tests/safety/ok_module_trusted.rep
 !1 build0 < tests/safety/reject_cap_mempool_verify.tl => tests/safety/reject_cap_mempool_verify.out
 !1 check0 < tests/safety/reject_cap_mempool_verify.tl => tests/safety/reject_cap_mempool_verify.report
 !1 build0 < tests/safety/reject_cap_reack.tl => tests/safety/reject_cap_reack.out
+!1 build0 < tests/safety/reject_probe_full.tl => tests/safety/reject_probe_full.out
+!1 check0 < tests/safety/reject_probe_full.tl => tests/safety/reject_probe_full.report
 !1 check0 < tests/safety/reject_cap_reack.tl => tests/safety/reject_cap_reack.report
 !1 build0 < tests/safety/reject_cap_rawstate.tl => tests/safety/reject_cap_rawstate.out
 !1 check0 < tests/safety/reject_cap_rawstate.tl => tests/safety/reject_cap_rawstate.report
