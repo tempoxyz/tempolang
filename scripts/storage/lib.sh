@@ -29,7 +29,8 @@
 #   recorded as ram_mib; null when the impl sizes itself), COLD (1: drop the
 #   page cache first; every row records cache "cold", or "warm" = whatever
 #   the page cache held, typically the dataset just read), MEM_CAP (bytes or a
-#   size with a K/M/G suffix; empty: no cap), SB_TICK.
+#   size with a K/M/G suffix; empty: no cap), CPUS (a taskset -c list: the run
+#   is pinned to those cores; empty: unpinned), SB_TICK.
 
 SB_ROOT=${SB_ROOT:-$(cd "$(dirname "$0")/../.." && pwd -P)}
 SB_TICK=${SB_TICK:-0.2}
@@ -137,6 +138,7 @@ sb_cg_io() { # rbytes|wbytes
 # sb_start <log> cmd...: starts cmd in the background in a fresh cgroup; SB_PID
 sb_start() {
   _log=$1; shift
+  [ -z "${CPUS:-}" ] || set -- taskset -c "$CPUS" "$@" # matched cores: CPUS=0-7
   [ -z "${MEM_CAP:-}" ] || [ -w /sys/fs/cgroup/cgroup.subtree_control ] ||
     echo "storage: MEM_CAP needs root and cgroup v2: not capped" >&2
   [ "${COLD:-0}" != 1 ] || sb_drop_caches || :

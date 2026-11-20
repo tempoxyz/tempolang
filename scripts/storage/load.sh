@@ -1,0 +1,95 @@
+#!/bin/sh
+# Storage scorecard axis "load": sustained txgen load on the datadir import.sh
+# left (docs/ARCHITECTURE.md, "Storage scorecard"; docs/REAL_STATE.md).
+#   scripts/storage/load.sh <impl> <dataset>
+#   CPUS=0-7 MEM_CAP=24G COLD=1 scripts/storage/load.sh tempolang bloat10g
+# Both implementations run the same way: the imported datadir is copied
+# (unmeasured) to $SD/dd/load-<impl>-<dataset>, regenesis writes the
+# one-validator devnet genesis of startup.sh into the copy, and the node runs as
+# a lone validator (consensus on 127.0.0.1:8000, HTTP RPC on $PORT) with the
+# argv of tempo's bench-e2e.nu (scripts/storage/txgen.nu node-args: its base
+# args and E2E_LOCAL_RETH_ARGS, each one the binary lacks dropped and logged),
+# taskset -c $CPUS, MEM_CAP and COLD as every axis. The copy is deleted after.
+# Then two txgen phases of DURATION s (default 90) at TPS offered (default
+# 50000), bench-e2e.nu's PRESET (default tip20) through its own
+# txgen-run-preset-pipeline (txgen.nu pipeline; accounts funded by the dump):
+#   cold  right after the node answers (COLD=1: page cache dropped at start)
+#   warm  on the same running node, right after cold
+# Per phase, over the blocks after the first 5 (bench-e2e.nu's summary): tps
+# and mgas_s (included txs and gas of the kept blocks after the first, over the
+# first-to-last kept timestamp span), block time p50/p99, and read_b_per_tx:
+# bytes the block device holding the datadir read over the phase per included
+# tx (read amplification: the state bytes a payment costs from disk). Needs
+# TXGEN_TEMPO_BIN, TXGEN_BENCH_BIN and nu; the reference's source at $SD/src/tempo.
+set -eu
+. "$(dirname "$0")/lib.sh"; . "$(dirname "$0")/impl.sh"
+impl=$1; ds=$2
+bin=$(impl_bin "$impl"); src=$(impl_datadir "$impl" "$ds")
+PORT=${PORT:-18545}; TPS=${TPS:-50000}; DURATION=${DURATION:-90}; PRESET=${PRESET:-tip20}
+READY_TIMEOUT=${READY_TIMEOUT:-1800}
+[ -d "$src" ] && [ -n "$bin" ] || { sb_emit load "$impl" "$ds" supported 0 bool; exit 0; }
+export TL_DATADIR_V1=${TL_DATADIR_V1:-1}
+SB_IMPL_VERSION=$(sb_impl_version "$impl" "$bin")
+sb_counts "$SD/$ds"; bloat_mib=$(( ${DUMP_BYTES:-0} / 1048576 ))
+mkdir -p "$SD/logs"; log=$SD/logs/load-$impl-$ds-$(date +%s).log; out=$log.d; mkdir -p "$out"
+url=http://127.0.0.1:$PORT
+[ -z "$(sb_head "$url")" ] || sb_die "load: something already answers on $url"
+nd=$(impl_lone_devnet "$ds" "$log")
+dd=$SD/dd/load-$impl-$ds
+rm -rf "$dd"; cp -a "$src" "$dd"
+"$bin" regenesis --chain "$nd/genesis.json" --datadir "$dd" --sync-validator-config-v2 > "$log.regenesis" 2>&1 ||
+  sb_die "load: regenesis failed ($log.regenesis)"
+"$bin" --version > /dev/null 2>&1 || :
+tnu() { (cd "$SD/src/tempo" && nu -I "$SD/src/tempo" "$SB_ROOT/scripts/storage/txgen.nu" "$@"); }
+tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --log-dir "$out/node" \
+  --keys "$nd/127.0.0.1:8000" --http-port "$PORT" > "$out/argv" 2> "$out/argv.removed"
+spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
+set --; while IFS= read -r a; do set -- "$@" "$a"; done < "$out/argv"
+SB_DIR=$dd sb_start "$log" "$bin" "$@"
+ok=0; end=$(( $(sb_now_ms) + READY_TIMEOUT * 1000 ))
+while kill -0 "$SB_PID" 2> /dev/null && [ "$(sb_now_ms)" -lt $end ]; do
+  sb_sample > /dev/null
+  h=$(sb_head "$url"); [ -z "$h" ] || [ "$h" -lt 1 ] || { ok=1; break; }
+  sleep "$SB_TICK"
+done
+sb_emit load "$impl" "$ds" ok $ok bool
+dev=$(sb_dev "$dd")
+rsect() { awk -v d="$1" '$3 == d { print $6; exit }' /proc/diskstats; }
+for phase in cold warm; do
+  [ $ok = 1 ] && kill -0 "$SB_PID" 2> /dev/null || break
+  r0=$(rsect "$dev")
+  ( while :; do sb_sample > /dev/null 2>&1 || :; sleep 1; done ) & smp=$!
+  TXGEN_TEMPO_BIN=$TXGEN_TEMPO_BIN TXGEN_BENCH_BIN=$TXGEN_BENCH_BIN tnu pipeline --preset "$PRESET" --preset-path "$spec" \
+    --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase.json" \
+    --tps "$TPS" --duration "$DURATION" --bloat-mib "$bloat_mib" --phase "$phase" --git-ref "$SB_IMPL_VERSION" \
+    > "$out/txgen-$phase.log" 2>&1 || echo "storage: load $impl $ds $phase: txgen exit $? ($out/txgen-$phase.log)" >&2
+  kill "$smp" 2> /dev/null || :; wait "$smp" 2> /dev/null || :
+  r1=$(rsect "$dev")
+  [ -f "$out/report-$phase.json" ] || continue
+  python3 -I - "$out/report-$phase.json" $(( (r1 - r0) * 512 )) > "$out/sum-$phase" << 'EOF'
+import json, sys
+bl = sorted(json.load(open(sys.argv[1])).get("blocks") or [], key=lambda b: b.get("timestamp_ms", b.get("timestamp", 0) * 1000))
+ts = lambda b: b.get("timestamp_ms", b.get("timestamp", 0) * 1000)
+k = bl[5:]
+span = (ts(k[-1]) - ts(k[0])) / 1000 if len(k) > 1 else 0
+tx = sum(b.get("tx_count", b.get("transactions", 0)) for b in k[1:]); gas = sum(b.get("gas_used", 0) for b in k[1:])
+bt = sorted(ts(b) - ts(a) for a, b in zip(k, k[1:]))
+q = lambda p: bt[min(len(bt) - 1, int(len(bt) * p))] if bt else ""
+f = lambda x: "" if x == "" else x
+print("blocks", len(k)); print("txs", tx)
+print("tps", round(tx / span, 1) if span else ""); print("mgas_s", round(gas / span / 1e6, 2) if span else "")
+print("block_p50_ms", q(0.5)); print("block_p99_ms", q(0.99))
+print("read_b_per_tx", round(int(sys.argv[2]) / tx, 1) if tx else "")
+EOF
+  while read -r m v; do
+    case $m in blocks | txs) u=1 ;; tps) u=tx/s ;; mgas_s) u=Mgas/s ;; *_ms) u=ms ;; *) u=B ;; esac
+    sb_emit "load_$phase" "$impl" "$ds" "$m" "$v" "$u"
+  done < "$out/sum-$phase"
+done
+sb_stop
+[ $ok = 1 ] || { echo "storage: load $impl $ds not ready (log $log):" >&2; tail -5 "$log" >&2; }
+sb_emit load "$impl" "$ds" oom "$SB_OOM" bool
+sb_emit load "$impl" "$ds" peak_rss_bytes "$SB_PEAK_RSS" B
+sb_emit load "$impl" "$ds" cgroup_peak_bytes "$SB_CG_PEAK" B
+sb_emit load "$impl" "$ds" cpu_ms "$SB_CPU_MS" ms
+rm -rf "$dd"

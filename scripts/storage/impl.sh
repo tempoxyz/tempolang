@@ -42,6 +42,25 @@ impl_chain() { # dataset -> --chain argument
 # impl dataset; run.sh's SB_LABEL (tempolang@eng-main) gives each labelled
 # build its own datadir, so a later label's import cannot replace an earlier one's
 impl_datadir() { echo "$SD/dd/${SB_LABEL:-$1}-$2"; }
+# dataset log -> the one-validator devnet a lone validator runs on (made once
+# per dataset, unmeasured): $SD/<dataset>/node-devnet/genesis.json and the
+# plain consensus keys in its 127.0.0.1:8000/ (generate-localnet's are
+# age-encrypted); startup.sh and load.sh regenesis a datadir onto it
+impl_lone_devnet() {
+  _nd=$SD/$1/node-devnet; _k=$_nd/127.0.0.1:8000
+  if [ ! -f "$_k/signing.key" ]; then
+    rm -rf "$_nd"
+    "$SD/bin/tempo-xtask" generate-devnet --output "$_nd" --force --image-tag x \
+      --genesis-url file:///opt/tempo/config/genesis.json --chain-id 42429 --gas-limit 5000000000 \
+      --general-gas-limit 1500000000 --epoch-length 302400 --accounts 20 \
+      --validators 127.0.0.1:8000 --seed 1 > "$2.devnet" 2>&1 || sb_die "generate-devnet failed ($2.devnet)"
+    mkdir -p "$_k"
+    for _f in signing_key signing_share; do
+      jq -r ".consensus_on_disk_$_f" "$_nd/127.0.0.1:8000.json" | tr -d '\n' > "$_k/$(echo $_f | tr _ .)"
+    done
+  fi
+  echo "$_nd"
+}
 # why an impl cannot run its node on a dataset, or nothing: zempo's node is a
 # certified follower of the built-in chains only (it refuses a genesis file)
 impl_node_unsupported() {

@@ -1,0 +1,94 @@
+# txgen and node argv for scripts/storage/load.sh, from tempo's own bench-e2e.nu
+# (the reference's e2e benchmark), so the load axis drives both implementations
+# with the reference's txgen pipeline, presets and node flags rather than copies.
+# Run it in the reference's source tree (setup.sh bin checks it out at $SD/src/tempo):
+#   cd $SD/src/tempo && nu -I $SD/src/tempo <tempolang>/scripts/storage/txgen.nu <subcommand> ...
+source bench-e2e.nu
+
+# A lone validator's `tempo node` argv, one argument per line: bench-e2e.nu's
+# base args and E2E_LOCAL_RETH_ARGS (those the binary's `node --help` lists;
+# each it lacks goes to stderr as "REMOVED <arg>"), consensus on
+# 127.0.0.1:<port> with the keys in <keys>, no peers, and the e2e gas limit.
+def "main node-args" [
+    --tempo-bin: string
+    --genesis: string
+    --datadir: string
+    --log-dir: string
+    --keys: string                 # holds signing.key and signing.share (plain, as startup.sh writes them)
+    --http-port: int
+    --port: int = 8000
+] {
+    let filter = (supported-node-arg-filter $tempo_bin $E2E_LOCAL_RETH_ARGS)
+    for r in $filter.removed { print -e $"REMOVED ($r)" }
+    let args = (build-base-args $genesis $datadir $log_dir "127.0.0.1" $http_port ($http_port + 2))
+        | append [
+            "--consensus.signing-key" $"($keys)/signing.key"
+            "--consensus.signing-share" $"($keys)/signing.share"
+            "--consensus.listen-address" $"127.0.0.1:($port)"
+            "--consensus.metrics-address" $"127.0.0.1:($port + 2)"
+            "--port" $"($port + 1)" "--discovery.port" $"($port + 1)" "--discovery.v5.port" $"($port + 4)"
+            "--authrpc.port" $"($port + 3)"
+            "--consensus.use-local-defaults" "--consensus.bypass-ip-check"
+        ]
+        | append $filter.supported
+        | append (log-filter-args false)
+        | append ["--builder.gaslimit" $E2E_GAS_LIMIT]
+    $args | str join "\n" | print
+}
+
+# The txgen spec path for a preset (the workflow's "Render txgen spec" step).
+def "main render-spec" [--preset: string, --out-dir: string] {
+    let spec = (txgen-resolve-bench-spec $preset $out_dir)
+    print $spec.spec_path
+}
+
+# One txgen phase against one node: txgen-run-preset-pipeline with the
+# arguments bench-e2e.nu's run-local-e2e-phase passes. TXGEN_TEMPO_BIN and
+# TXGEN_BENCH_BIN select the binaries.
+def "main pipeline" [
+    --preset: string
+    --preset-path: string
+    --rpc-url: string
+    --metrics-url: string
+    --report-path: string
+    --tps: int
+    --duration: int
+    --accounts: int = 1000
+    --max-concurrent-requests: int = 500
+    --bloat-mib: int
+    --token-count: int = 4
+    --phase: string
+    --git-ref: string
+] {
+    let txgen = txgen-resolve-binaries
+    let result = (txgen-run-preset-pipeline
+        --txgen-tempo-bin $txgen.txgen_tempo_bin
+        --txgen-bench-bin $txgen.txgen_bench_bin
+        --preset-path $preset_path
+        --generate-rpc-url $rpc_url
+        --submit-rpc-url $rpc_url
+        --metrics-url [$metrics_url]
+        --report-path $report_path
+        --tps $tps
+        --duration $duration
+        --accounts $accounts
+        --max-concurrent-requests $max_concurrent_requests
+        --bench-args ""
+        --bench-env ""
+        --git-ref $git_ref
+        --git-ref-label $git_ref
+        --build-profile $DEFAULT_PROFILE
+        --benchmark-mode "e2e"
+        --benchmark-id $"storage-load-($phase)"
+        --benchmark-run $phase
+        --run-type "local"
+        --platform "tempo"
+        --scenario $preset
+        --bloat-mib $bloat_mib
+        --tip20-token-count $token_count
+        --bloat-token-count ($TIP20_TOKEN_IDS | length)
+        --victoriametrics-url ""
+        --clickhouse-url ""
+        --skip-funding=($bloat_mib > 0))
+    if not $result.ok { exit $result.exit_code }
+}
