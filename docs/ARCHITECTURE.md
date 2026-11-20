@@ -512,7 +512,21 @@ loads its word for that call alone. An abi's returns may name map cells
 the op has read them): a struct getter's fields, in order, such as the
 reference's PolicyData. Packed cells are not in a program with transient
 cells; tests/gen0/run.sh runs modules of them over a stub node (packed.tl,
-and packed_abi.tl behind a stub abi) and the declarations gen0 rejects. `view CELL = SEL` returns map cell CELL at the call's address
+and packed_abi.tl behind a stub abi) and the declarations gen0 rejects.
+Every byte of a packed persistent word belongs to a cell or to a `pad N
+[word K] field OFF WIDTH whole|kept`, which says how the reference writes
+that struct: `whole` for a whole-record write (the storable macro's store
+loads the word first before T4, keeping the bytes no field holds, and from
+T4 writes it from zero), so every write of one of the word's cells clears
+the pad from T4 (the generated put checks gas_tempo) and keeps it before; `kept` for field
+writes, which leave it. A packed word with bytes neither covers is exit 4
+at its cell's line, so no program can leave the write mode implied. Past
+bugs it rejects (tests/gen0):
+
+| bug | runtime fix | rule | test |
+|---|---|---|---|
+| TIP-403 whole-record writes kept a record word's stray unused bytes from T4 (and setReceivePolicy's config word, found by this rule) | #672 | every byte of a packed word is a cell's or a `node pad` with its write mode; `whole` pads are cleared from T4 by construction | bad_pad_unused (exit 4, line 19), pad_whole; tests/node/pcvec registry_padding, registry_recv_padding |
+ `view CELL = SEL` returns map cell CELL at the call's address
 argument as a uint64 (metered); an abi op's u64 parameter decodes as an ABI
 uint64 and `arg P enum K` as a uint8 below K, both strict from T11 (a dirty
 word or out-of-range value reverts empty); an `abi` without `returns`

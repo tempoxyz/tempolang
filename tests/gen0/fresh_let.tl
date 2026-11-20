@@ -58,6 +58,8 @@ node slot tag = 3 field 16 8;
 node slot other = 5 field 24 8;
 node slot pad = 5 field 16 8;
 node slot res = 6;
+node pad 3 field 0 16 kept;
+node pad 5 field 0 16 kept;
 node entry set;
 node entry check;
 node entry check2;

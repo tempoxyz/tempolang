@@ -35,6 +35,8 @@ node slot kind = 5 field 31 1;
 node slot owner = 5 field 11 20;
 node slot bal = 6 field 24 8;
 node slot tag = 6 field 23 1;
+node pad 5 field 0 11 kept;
+node pad 6 field 0 23 kept;
 node abi_group packed_abi;
 node abi make = 0x11111111 caller sender;
 node abi make = 0x44444444 caller sender arg k = 4;
