@@ -24,6 +24,14 @@
 #   diag=    a fixed string tlc check's output must contain (the property's
 #            diagnostic, such as error[ensures]: op `f` may break `...`)
 #
+# or, for a ledger program whose gen0 rule (docs/ARCHITECTURE.md, gen0) rules
+# the bug out:
+#
+#   gen0=    the program under the repository root the bug goes back into
+#            (edit= applies to it); gen0 (src-tl/drivers/gen0.tl, built from
+#            the checkout) must accept the program and reject the copy
+#   diag=    a fixed string gen0's message must contain (its error[rule])
+#
 # or, for a class no compile rule closes yet but a test catches at run time:
 #
 #   run=     the built program's arguments ($d: the case's directory)
@@ -76,8 +84,24 @@ one() {
   name=$1
   case "bugrev/$name" in *"${ONLY:-}"*) ;; *) return 0 ;; esac
   [ -f "$D/$name.rev" ] || { fail "$name" "no tests/bugrev/$name.rev"; return; }
-  class= fix= file= edit= build= expect= at= run= want= spec= diag=
+  class= fix= file= edit= build= expect= at= run= want= spec= diag= gen0=
   . "$D/$name.rev"
+  if [ -n "$gen0" ]; then
+    for v in class fix edit diag; do
+      eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }
+    done
+    d=$T/$name; mkdir -p "$d"
+    [ -f "$ROOT/$gen0" ] || { fail "$name" "no program $gen0"; return; }
+    (cd "$ROOT/src-tl" && for f in rt.tl sys.tl u256.tl num.tl lex.tl parse.tl prover.tl check.tl x86.tl flow.tl gen.tl gen0.tl drivers/gen0.tl; do cat "$f"; echo; done) > "$d/g.src"
+    "$TL0C" build0 < "$d/g.src" > "$d/gen0" 2> "$d/log" && chmod +x "$d/gen0" || { fail "$name" "gen0 does not build"; return; }
+    "$d/gen0" "$ROOT/$gen0" tlbr > /dev/null 2> "$d/log" || { fail "$name" "gen0 rejects the fixed $gen0: $(head -c 200 "$d/log")"; return; }
+    perl -0pe "$edit" "$ROOT/$gen0" > "$d/prog.tl"
+    if cmp -s "$ROOT/$gen0" "$d/prog.tl"; then fail "$name" "edit did not apply to $gen0"; return; fi
+    if "$d/gen0" "$d/prog.tl" tlbr > /dev/null 2> "$d/log"; then fail "$name" "gen0 accepts the reintroduced bug"; return; fi
+    if grep -qF -- "$diag" "$d/log"; then pass "$name" "$class: $(grep -m1 -o 'error\[[a-z_]*\].*' "$d/log" | cut -c1-120)"
+    else fail "$name" "$(head -c 200 "$d/log")"; fi
+    return
+  fi
   if [ -n "$spec" ]; then
     for v in class fix edit diag; do
       eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }

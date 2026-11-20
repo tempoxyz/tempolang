@@ -384,7 +384,37 @@ fn g0_unpk(s: u64) -> u64 {
 // P_get(t, s, k0, k1) into a new temp; in a fresh op an unpacked
 // persistent cell's read first calls P_pfresh.
 fn g0_get(s: u64, k0: u64, k1: u64) -> u64 {
+    if g0_xs != 0 && g0_xf == 0 && g0_fw[g0_cop] == s + 1 && g0_rseen(s) == 0 {
+        // node fresh OP CELL: a read of CELL at a key not read since the
+        // op last forgot its words reloads the word (P_pforget), as the
+        // reference's own getter call does (#677)
+        g0_ind();
+        g0_pre();
+        g0_n(185);
+        put_num(s);
+        g0_f(20);
+        g0_loc(k0);
+        g0_f(20);
+        g0_loc(k1);
+        g0_f(39);
+        g0_nl();
+        g0_xf = 3;
+    }
+    let r = g0_nrd;
+    if g0_xs == 0 || r >= G0_MAX_RD {
+        g0_nbad();
+    } else {
+        g0_rdo[r] = g0_cop;
+        g0_rds[r] = s;
+        g0_rd0[r] = g0_xk0;
+        g0_rd1[r] = g0_xk1;
+        g0_rdf[r] = g0_xf;
+        g0_nrd = r + 1;
+    }
+    g0_xs = 0;
+    g0_xf = 0;
     if g0_fo != 0 && !st_ext[s] && g0_unpk(s) {
+        g0_xf = 2;
         g0_ind();
         g0_pre();
         g0_n(178);
@@ -422,17 +452,20 @@ fn g0_key(k: u64) -> u64 {
     }
     if k < KEY_SCALAR {
         let c = k - KEY_CELL;
+        g0_xk(c & 7, NO_KEY);
         return g0_get(c >> 3, G0_ARG + (c & 7), 0);
     }
     if k < KEY_NODE {
         if k - KEY_SCALAR == g0_cs {
             return g0_cl;
         }
+        g0_xk(NO_KEY, NO_KEY);
         return g0_get(k - KEY_SCALAR, 0, 0);
     }
     let n = k - KEY_NODE;
     let a = g0_key(kn_k0[n]);
     let b = g0_key(kn_k1[n]);
+    g0_xk(kn_k0[n], kn_k1[n]);
     return g0_get(kn_st[n], a, b);
 }
 
@@ -459,6 +492,9 @@ fn g0_expr(id: u64) -> u64 {
         if k == 4 {
             k0 = g0_key(e_b[id]);
             k1 = g0_key(e_c[id]);
+            g0_xk(e_b[id], e_c[id]);
+        } else {
+            g0_xk(NO_KEY, NO_KEY);
         }
         let t = g0_get(e_a[id], k0, k1);
         if rq && !st_ext[e_a[id]] {
@@ -651,6 +687,12 @@ fn g0_block(s: u64) -> u64 {
                 g0_loc(fk1);
                 g0_f(39);
                 g0_nl();
+                if ek[fe] == 4 {
+                    g0_xk(e_b[fe], e_c[fe]);
+                } else {
+                    g0_xk(NO_KEY, NO_KEY);
+                }
+                g0_xf = 1;
                 l = g0_get(e_a[fe], fk0, fk1);
             } else {
                 l = g0_expr(fe);
@@ -675,6 +717,11 @@ fn g0_block(s: u64) -> u64 {
             }
             let nv = v;
             if s_e[s] != 0 {
+                if s_a[s] != 0 {
+                    g0_xk(s_c[s], s_d[s]);
+                } else {
+                    g0_xk(NO_KEY, NO_KEY);
+                }
                 let cur = g0_get(s_b[s], k0, k1);
                 nv = g0_new();
                 if s_e[s] == 1 {
@@ -994,6 +1041,7 @@ fn gen0(px: u64, path: u64) -> u64 {
     g0_f(6);
     g0_nl();
     g0_node();
+    g0_stale();
     // The module is legacy tl0 until gen0 emits checked code
     // (tl0c/checked.tl): tlc build0 compiles it with checks off.
     put('@');
@@ -1161,8 +1209,24 @@ var g0_pdm: [u64; 8];
 var g0_npd: u64;
 // the pads' fragments and gen0's message for a word with unused bytes
 // ('~'-separated, '$' the prefix; g0_pf)
-var g0_pz: [u8; 706] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~        let pw = $_pword(s, k0, k1, 0);\n        if $_m != 0 && gas_tempo >= Fork.T4 && $_err == NP_OK {\n            // a field store loads its word again (Packable::store)\n            let r = np_sload(~, $_pbuf(), $_pbuf() + 64);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~";
+var g0_pz: [u8; 980] = ");\n        if gas_tempo >= Fork.T4 {\n~            hd_zero(pw + ~, ~);\n~        }\n        return $_pdone();\n    }\n~gen0: line ~: the packed word of ~ has bytes no cell holds: declare them (node pad SLOT [word K] field OFF WIDTH whole|kept), whole when the reference writes the struct whole (it clears them from T4)\n~        let pw = $_pword(s, k0, k1, 0);\n        if $_m != 0 && gas_tempo >= Fork.T4 && $_err == NP_OK {\n            // a field store loads its word again (Packable::store)\n            let r = np_sload(~, $_pbuf(), $_pbuf() + 64);\n            if r != NP_OK {\n                $_err = r;\n            }\n        }\n        let tv = $_pbuf() + 64;\n        w_to_be(tv, 0, v);\n        hd_copy(pw + ~gen0: line ~: error[stale_read]: op reads `~` at a key other than its first read of that record word (`~`): the reference reads each through its getter, so when the keys are equal it loads the word again; declare node fresh OP CELL (its reads at a new key reload the word)\n~";
 var g0_pzk: [u64; 16];
+// Stale reads (#677): each read an op's code makes (g0_get) with the key
+// codes it reads at, canonical KeyRefs that g0_keq compares, and whether it
+// is a fresh let (it reloads the word). g0_xk0/g0_xk1/g0_xf: the next
+// g0_get's, set by its caller (g0_xs: set; a caller that sets none stops
+// gen0). g0_stale checks them once the cells are bound.
+const G0_MAX_RD = 8192;
+var g0_xs: u64;
+var g0_xk0: u64;
+var g0_xk1: u64;
+var g0_xf: u64;
+var g0_rdo: [u64; 8192];
+var g0_rds: [u64; 8192];
+var g0_rd0: [u64; 8192];
+var g0_rd1: [u64; 8192];
+var g0_rdf: [u64; 8192];
+var g0_nrd: u64;
 // per op: 1 when a "node fresh OP;" declares it; g0_fo: the op being
 // generated is fresh; g0_hasf: some op is
 var g0_fr: [u64; MAX_OPS];
@@ -1718,7 +1782,7 @@ fn g0_pf(k: u64) -> u64 {
     if g0_pzk[0] == 0 {
         let i = 0;
         let n = 1;
-        while g0_pz[i] != 0 fuel 706 {
+        while g0_pz[i] != 0 fuel 980 {
             if g0_pz[i] == '~' {
                 g0_pzk[n] = i + 1;
                 n = n + 1;
@@ -1731,7 +1795,7 @@ fn g0_pf(k: u64) -> u64 {
     if k > 0 {
         p = g0_pzk[k];
     }
-    while g0_pz[p] != '~' fuel 706 {
+    while g0_pz[p] != '~' fuel 980 {
         if g0_pz[p] == '$' {
             g0_pre();
         } else {
@@ -4083,5 +4147,156 @@ fn g0_evbody(ev: u64, o: u64) -> u64 {
     }
     g0_entop = ntop;
     g0_endata = nd;
+    return 0;
+}
+
+// ---- stale reads (#677) ----
+//
+// gen0 caches each packed word an op loads (P_pword), keyed by its slot, so
+// a later read of the same record word at another key gets the cached word
+// when the two keys are equal at run time. The reference reads each through
+// its own getter and loads the word again (warm, 100 gas): a compound policy
+// whose sender and recipient sub-policies are the same charged 100 gas less
+// (#677). So in an op, a read of a record word at a key other than the
+// key of the op's first read of that word must reload it: a fresh let
+// (node fresh OP CELL; let x = CELL[k];), else error[stale_read]. Reads at
+// the same key share the word, as the reference's one struct read does.
+
+// The next g0_get reads at key codes a, b.
+fn g0_xk(a: u64, b: u64) -> u64 {
+    g0_xs = 1;
+    g0_xk0 = a;
+    g0_xk1 = b;
+    return 0;
+}
+
+// Whether key codes a and b name the same key: equal codes, or nested reads
+// (KEY_NODE) of the same cell at keys that are (depth d).
+fn g0_keq(a: u64, b: u64, d: u64) -> u64 {
+    if a == b {
+        return 1;
+    }
+    if d == 0 || a < KEY_NODE || b < KEY_NODE || a == NO_KEY || b == NO_KEY {
+        return 0;
+    }
+    let x = a - KEY_NODE;
+    let y = b - KEY_NODE;
+    if kn_st[x] != kn_st[y] {
+        return 0;
+    }
+    return g0_keq(kn_k0[x], kn_k0[y], d - 1) && g0_keq(kn_k1[x], kn_k1[y], d - 1);
+}
+
+// Whether packed cells i and j share a record word (slot token and word).
+fn g0_sameword(i: u64, j: u64) -> u64 {
+    if g0_sp[i] == 0 || g0_sp[j] == 0 || g0_sk[i] != g0_sk[j] {
+        return 0;
+    }
+    return src_eq(tk_s[g0_sv[i]], tk_e[g0_sv[i]], tk_s[g0_sv[j]], tk_e[g0_sv[j]]);
+}
+
+// The declaration token of slot cell s ("node slot S = N ..."), else NIL.
+fn g0_dslot(s: u64) -> u64 {
+    let i = g0_nfind(1, 0);
+    while i != NIL fuel MAX_NODE {
+        let t = nd_t[i];
+        if tk_tag[t + 1] == T_IDENT && find_state(tk_s[t + 1], tk_e[t + 1]) == s {
+            return i;
+        }
+        i = g0_nfind(1, i + 1);
+    }
+    return NIL;
+}
+
+// The word index K of declaration i ("word K"), else 0.
+fn g0_dk(i: u64) -> u64 {
+    let q = nd_t[i] + 4;
+    if q + 1 < nd_end[i] && g0_nis(q, 25) {
+        return g0_nnum(q + 1);
+    }
+    return 0;
+}
+
+// Whether field cells a and b share a record word, from their declarations
+// (before g0_node binds them).
+fn g0_dword(a: u64, b: u64) -> u64 {
+    if g0_unpk(a) || g0_unpk(b) {
+        return 0;
+    }
+    let x = g0_dslot(a);
+    let y = g0_dslot(b);
+    if x == NIL || y == NIL {
+        return 0;
+    }
+    let tx = nd_t[x] + 3;
+    let ty = nd_t[y] + 3;
+    return g0_dk(x) == g0_dk(y) && src_eq(tk_s[tx], tk_e[tx], tk_s[ty], tk_e[ty]);
+}
+
+// Whether the current op read cell s's word at the next read's keys
+// (g0_xk0, g0_xk1) since it last forgot its words.
+fn g0_rseen(s: u64) -> u64 {
+    let j = g0_nrd;
+    while j > 0 fuel G0_MAX_RD {
+        j = j - 1;
+        if g0_rdo[j] == g0_cop {
+            if g0_rdf[j] == 2 {
+                return 0;
+            }
+            if g0_dword(g0_rds[j], s) && g0_keq(g0_rd0[j], g0_xk0, 4) && g0_keq(g0_rd1[j], g0_xk1, 4) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// Whether read i's keys equal read j's.
+fn g0_rkeq(i: u64, j: u64) -> u64 {
+    return g0_keq(g0_rd0[i], g0_rd0[j], 4) && g0_keq(g0_rd1[i], g0_rd1[j], 4);
+}
+
+// Each plain read i of a record word, in its op since the op last forgot
+// every packed word (a fresh op's read of an unpacked cell, P_pfresh): its
+// keys are the first read's of that word, or a fresh let's (each reloaded
+// it: rdf 1, or 3 for node fresh OP CELL's own), else error[stale_read]
+// naming the first.
+fn g0_stale() -> u64 {
+    let i = 0;
+    while i < g0_nrd fuel G0_MAX_RD {
+        let s = g0_rds[i];
+        if g0_rdf[i] == 0 && g0_sp[s] != 0 {
+            let first = NIL;
+            let ok = 0;
+            let j = i;
+            let more = 1;
+            while j > 0 && more fuel G0_MAX_RD {
+                j = j - 1;
+                if g0_rdo[j] == g0_rdo[i] {
+                    if g0_rdf[j] == 2 {
+                        more = 0;
+                    } else if g0_sameword(g0_rds[j], s) {
+                        first = j;
+                        if g0_rdf[j] != 0 && g0_rkeq(i, j) {
+                            ok = 1;
+                        }
+                    }
+                }
+            }
+            if first != NIL && ok == 0 && g0_rkeq(i, first) == 0 {
+                n_out = 0;
+                g0_pf(10);
+                put_num(op_line[g0_rdo[i]]);
+                g0_pf(11);
+                put_src(st_s[s], st_e[s]);
+                g0_pf(12);
+                put_src(st_s[g0_rds[first]], st_e[g0_rds[first]]);
+                g0_pf(13);
+                tlc_eflush();
+                exit(4);
+            }
+        }
+        i = i + 1;
+    }
     return 0;
 }

@@ -37,4 +37,7 @@ node slot bound = 4 field 23 1;
 node pad 4 field 0 23 kept;
 node entry move metered;
 node entry move_pair metered;
+// bound[second] after bound[first]: the same word when first == second
+// (gen0 error[stale_read] without it).
+node fresh move_pair bound;
 node abi_group acct_write;

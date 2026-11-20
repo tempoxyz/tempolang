@@ -46,6 +46,7 @@ run arr tlr drive_arr "for loops over an ABI address[] argument, a revert before
 run ev tle drive_ev "several events of one op: each element, when, constants and ghosts"
 run rb tlb drive_rb "a rollback op: a revert after writes, each write metered"
 run fresh_let tlf drive_fresh_let "a fresh let loads its packed word again, other kept words stay"
+run stale_ok tls drive_stale_ok "a read of a record word at a new key reloads it (node fresh), one key shares it"
 run pad_whole tlh drive_pad_whole "a whole pad cleared by its word's writes from T4, kept before; a kept pad stays, its metered write loads the word again from T4"
 run tscalar tlt drive_tscalar "transient scalars beside packed cells: one tload each, a tstore when written"
 run checked tlk drive_checked "checked narrow reads: Panic(0x11) above the width, metered and unmetered; packed unchecked"

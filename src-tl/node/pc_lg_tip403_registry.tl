@@ -1910,6 +1910,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                 tlg_tip403_registry_put(17, w, w, w);
             } else {
                 c = 0;
+                tlg_tip403_registry_pforget(1, a, w);
                 tlg_tip403_registry_get(w + 1056, 1, a, w);
                 lr_set(w + 1088, 2, 0, 0, 0);
                 if lr_cmp(w + 1056, w + 1088) == 1 {
@@ -1953,6 +1954,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                     tlg_tip403_registry_get(w + 1056, 25, w, w);
                                     if lr_cmp(w + 1056, w) == 1 {
                                         tlg_tip403_registry_get(w + 1088, 5, a, w);
+                                        tlg_tip403_registry_pforget(1, w + 1088, w);
                                         tlg_tip403_registry_get(w + 1120, 1, w + 1088, w);
                                         if lr_cmp(w + 1120, w) == 1 {
                                             tlg_tip403_registry_get(w + 1152, 5, a, w);
@@ -2038,6 +2040,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                         tlg_tip403_registry_get(w + 1056, 25, w, w);
                                         if lr_cmp(w + 1056, w) == 1 {
                                             tlg_tip403_registry_get(w + 1088, 6, a, w);
+                                            tlg_tip403_registry_pforget(1, w + 1088, w);
                                             tlg_tip403_registry_get(w + 1120, 1, w + 1088, w);
                                             if lr_cmp(w + 1120, w) == 1 {
                                                 tlg_tip403_registry_get(w + 1152, 6, a, w);
@@ -2117,6 +2120,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
                                         tlg_tip403_registry_get(w + 1056, 25, w, w);
                                         if lr_cmp(w + 1056, w) == 1 {
                                             tlg_tip403_registry_get(w + 1088, 4, a, w);
+                                            tlg_tip403_registry_pforget(1, w + 1088, w);
                                             tlg_tip403_registry_get(w + 1120, 1, w + 1088, w);
                                             if lr_cmp(w + 1120, w) == 1 {
                                                 tlg_tip403_registry_get(w + 1152, 4, a, w);

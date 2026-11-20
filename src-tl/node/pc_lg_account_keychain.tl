@@ -202,6 +202,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
             return 4;
         }
         c = 0;
+        tlg_account_keychain_pforget(1, a, a + 32);
         tlg_account_keychain_get(w + 1056, 1, a, a + 32);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
@@ -437,6 +438,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
             return 4;
         }
         c = 0;
+        tlg_account_keychain_pforget(1, a, a + 32);
         tlg_account_keychain_get(w + 1056, 1, a, a + 32);
         if lr_cmp(w + 1056, w) == 1 {
             c = 1;
@@ -846,6 +848,7 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
+            tlg_account_keychain_pforget(3, a, w + 1056);
             tlg_account_keychain_get(w + 1088, 3, a, w + 1056);
             if lr_cmp(w + 1088, w) == 1 {
                 tlg_account_keychain_get(w + 1120, 1, a, w + 1056);
@@ -923,6 +926,7 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
         }
     }
     c = 0;
+    tlg_account_keychain_pforget(3, a, a + 32);
     tlg_account_keychain_get(w + 1056, 3, a, a + 32);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
@@ -985,6 +989,7 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
+            tlg_account_keychain_pforget(3, a, w + 1056);
             tlg_account_keychain_get(w + 1088, 3, a, w + 1056);
             if lr_cmp(w + 1088, w) == 1 {
                 tlg_account_keychain_get(w + 1120, 1, a, w + 1056);
@@ -1062,6 +1067,7 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
         }
     }
     c = 0;
+    tlg_account_keychain_pforget(3, a, a + 32);
     tlg_account_keychain_get(w + 1056, 3, a, a + 32);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;
@@ -1124,6 +1130,7 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
         }
         if c == 1 {
             c = 0;
+            tlg_account_keychain_pforget(3, a, w + 1056);
             tlg_account_keychain_get(w + 1088, 3, a, w + 1056);
             if lr_cmp(w + 1088, w) == 1 {
                 tlg_account_keychain_get(w + 1120, 1, a, w + 1056);
@@ -1201,6 +1208,7 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
         }
     }
     c = 0;
+    tlg_account_keychain_pforget(3, a, a + 32);
     tlg_account_keychain_get(w + 1056, 3, a, a + 32);
     if lr_cmp(w + 1056, w) == 1 {
         c = 1;

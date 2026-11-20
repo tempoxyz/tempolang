@@ -459,7 +459,16 @@ its own getter (createCompoundPolicy's validate_simple_policy per
 sub-policy); "node fresh OP CELL" makes OP's lets of packed CELL forget
 that one word first (P_pforget), keeping the others, for a struct the
 reference reads again into a local (isAuthorizedAs's recipient sub-policy,
-even when it is the sender's). `src-tl/node/pc_lg_storage_credits.tl`, the module of
+even when it is the sender's), and makes OP's plain reads of CELL at a key
+OP has not read that word at reload it the same way. Without it gen0 stops
+with error[stale_read] at an op that reads a record word at a key other
+than its first read of that word: the cache would hand the second read the
+first's word when the keys are equal at run time, where the reference
+loads it again (100 gas, #677). Reads at the same key share the word, as
+one struct read; a P_pfresh read starts the count over. tests/gen0
+bad_stale_read and stale_ok, and tests/bugrev/stale_read_677, which drops
+tip403's node fresh and expects the error (a gen0= case: tests/bugrev
+builds gen0 from the checkout). `src-tl/node/pc_lg_storage_credits.tl`, the module of
 examples/precompiles/storage_credits.tl, is the whole StorageCredits ABI
 (0x1060...): balanceOf (the low 8 bytes of the persistent word at the
 account's padded address), creditMode and budgetOf views, setMode and
