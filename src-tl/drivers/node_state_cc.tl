@@ -163,7 +163,7 @@ fn cc_leaf(k: u64, nonce: u64, bal: u64, ef: u64, ext: u64, elen: u64) -> u64 {
     mem_copy(p, ext, elen);
     p = p + elen;
     let v = cc_buf + 3072;
-    let l = mpt_wrap(v, pay, p - pay);
+    let l = mpt_wrap_s(v, rlp_hlen(p - pay) + (p - pay), 0, pay, p - pay);
     wt_hkey(cc_a(k), 20, cc_key);
     cc_atrie = wt_put(cc_atrie, cc_key, 64, 0, v, l);
     cc_strie = 0;

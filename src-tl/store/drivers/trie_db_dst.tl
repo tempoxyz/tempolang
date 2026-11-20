@@ -202,7 +202,7 @@ fn tq_leaf(r: u64, sr: u64, out: u64) -> u64 {
     o = o + rlp_put_uint_be_s(pay, 6144, o, r + 16, 32);
     o = o + rlp_put_bytes_s(pay, 6144, o, sr, 32);
     o = o + rlp_put_bytes_s(pay, 6144, o, r + 48, 32);
-    return mpt_wrap(out, pay, o);
+    return mpt_wrap_s(out, rlp_hlen(o) + o, 0, pay, o);
 }
 
 fn tq_slot_leaf(v: u64, out: u64) -> u64 {
@@ -901,7 +901,7 @@ fn tq_gclose(rec: u64, sov: u64, n: u64, aov: u64, na: u64) -> u64 {
     o = o + rlp_put_uint_be_s(pay, 6144, o, rec + 40, 32);
     o = o + rlp_put_bytes_s(pay, 6144, o, sroot, 32);
     o = o + rlp_put_bytes_s(pay, 6144, o, rec + 72, 32);
-    let l = mpt_wrap(acc, pay, o);
+    let l = mpt_wrap_s(acc, rlp_hlen(o) + o, 0, pay, o);
     store64(aov + 8 * na, tq_ent(rec, acc, l));
     return 0;
 }
