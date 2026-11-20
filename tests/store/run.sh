@@ -169,6 +169,7 @@ for t in kv_keys kv_scen; do
     part 1 && [ -f tests/store/$t.sh ] && { sh tests/store/$t.sh || fail=1; }
 done
 part 2 && [ -f tests/store/state_crash.sh ] && { sh tests/store/state_crash.sh || fail=1; }
+part 2 && [ -f tests/store/eng_dst.sh ] && { sh tests/store/eng_dst.sh || fail=1; }
 # STATE_KILL="seeds restarts" scales the real-process kill DST.
 part 2 && [ -f tests/store/state_kill.sh ] && { sh tests/store/state_kill.sh ${STATE_KILL:-2 4} || fail=1; }
 if part 2 && [ -f $S/drivers/kv_dst.tl ] && [ -f tests/store/kv_dst.sh ]; then

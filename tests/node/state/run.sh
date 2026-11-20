@@ -30,11 +30,11 @@ for mode in witness vec; do
   else
     ST="$S/node/state_store.tl"; printf 'const SD_VEC = 0;\nconst CC_VEC = 0;\n' > "$OUT/mode.tl"
   fi
-  "$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $S/node/iface.tl $S/node/witness.tl $ST "$OUT/mode.tl" $S/drivers/node_state_destroy.tl -o "$OUT/sd_$mode" > /dev/null
+  "$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $S/node/iface.tl $S/node/witness.tl $ST $S/node/state_api.tl "$OUT/mode.tl" $S/drivers/node_state_destroy.tl -o "$OUT/sd_$mode" > /dev/null
   "$OUT/sd_$mode" < /dev/null || { echo "$mode exited $?"; bad=1; }
-  "$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $S/node/iface.tl $S/node/witness.tl $ST "$OUT/mode.tl" $S/drivers/node_state_cc.tl -o "$OUT/cc_$mode" > /dev/null
+  "$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $S/node/iface.tl $S/node/witness.tl $ST $S/node/state_api.tl "$OUT/mode.tl" $S/drivers/node_state_cc.tl -o "$OUT/cc_$mode" > /dev/null
   "$OUT/cc_$mode" < /dev/null || { echo "cc $mode exited $?"; bad=1; }
 done
-"$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $S/node/iface.tl $S/node/witness.tl $S/node/state_store.tl $S/drivers/node_state_slots.tl -o "$OUT/slots" > /dev/null
+"$TLC" build0 $HEAD $CRYPTO $REF "$OUT/units.tl" $S/node/iface.tl $S/node/witness.tl $S/node/state_store.tl $S/node/state_api.tl $S/drivers/node_state_slots.tl -o "$OUT/slots" > /dev/null
 timeout 20 "$OUT/slots" < /dev/null || { echo "slots exited $? (124: over the 20 s timeout)"; bad=1; }
 exit $bad

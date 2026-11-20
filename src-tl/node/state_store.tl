@@ -6,7 +6,7 @@
 // fall back to the trie; state_root applies every account and slot written
 // this block to the parent trie and rehashes, so the root is checked per
 // block without the full state (stateless, as reth's execution witness).
-// TIP-1108 config commitments (node/iface.tl state_config_commitment):
+// TIP-1108 config commitments (node/iface.tl bk_state_config_commitment):
 // an account leaf may carry Tempo's extension item (0x00 || hash) after the
 // code hash; ws_acct_leaf decodes it into ws_cc under Tempo's rules and the
 // write-back re-encodes it, so a leaf with one hashes back identically. A
@@ -34,7 +34,7 @@ var sv_addr: u64;      // 20 per account
 var sv_bal: u64;       // 32 per account
 var sv_ch: u64;        // 32 per account
 var sv_cc: u64;        // 32 per account: config commitment written this block (sv_ccw)
-var sv_ccw: [u8; SV_MAXA];  // 1: sv_cc holds it (set, or cleared by state_destroy, this block)
+var sv_ccw: [u8; SV_MAXA];  // 1: sv_cc holds it (set, or cleared by bk_state_destroy, this block)
 var sv_nonce: [Nonce; SV_MAXA];
 var sv_code: [u64; SV_MAXA];
 var sv_codelen: [u64; SV_MAXA];
@@ -290,7 +290,7 @@ fn prestate_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
 // The post-state trie of the last block whose root was computed (for
 // node/rpc_proof_sparse.tl's eth_getProof): its root node and each
 // account's changed storage trie (node id + 1, 0: unchanged), valid while
-// ws_gen is still ws_post_gen (the next state_begin_block drops the
+// ws_gen is still ws_post_gen (the next bk_state_begin_block drops the
 // block's nodes).
 var ws_gen: u64;
 var ws_post: u64;
@@ -300,7 +300,7 @@ var ws_post_st: u64;          // SV_MAXA u64
 
 // A simulated block (eth_call, estimateGas, the pool's checks: parent root
 // 0 on the block after one whose post-state trie is kept) keeps the trie:
-// its nodes are allocated above a mark that state_abort goes back to (no
+// its nodes are allocated above a mark that bk_state_abort goes back to (no
 // node is changed in place: puts are functional and resolving decodes a
 // new node), so eth_getProof still answers after it.
 var ws_sim: u64;              // 1 while such a block is open
@@ -311,7 +311,7 @@ var ws_sim_need: u64;
 var ws_sim_num: u64;
 var ws_beg_miss: u64;         // wt_missing when the block opened
 
-fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+fn bk_state_begin_block(number: u64, parent_root32: u64) -> u64 {
     sv_init();
     ws_init();
     sj_n = 0;
@@ -364,7 +364,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
 // (zero when absent; a missing witness node is unavailable, an extension
 // Tempo would reject invalid). Prestate lines carry no extension, so
 // without the witness a T14+ commitment is unknown.
-fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
+fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
     sv_init();
     ws_init();
     sv_zero(out32, 32);
@@ -398,7 +398,7 @@ fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
+fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     sv_live(i);
@@ -406,7 +406,7 @@ fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+fn bk_state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE && ws_live == 1 {
@@ -424,7 +424,7 @@ fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     sv_save(i);
@@ -436,7 +436,7 @@ fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> 
     return IF_OK;
 }
 
-fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     sv_init();
     let a = sv_find(addr20);
     if a != SV_NONE {
@@ -459,7 +459,7 @@ fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     sv_init();
     let a = sv_get(addr20);
     sv_live(a);
@@ -488,7 +488,7 @@ fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     return IF_OK;
 }
 
-fn state_code(codehash32: u64) -> u64 {
+fn bk_state_code(codehash32: u64) -> u64 {
     sv_init();
     if_code = 0;
     if_code_len = 0;
@@ -507,7 +507,7 @@ fn state_code(codehash32: u64) -> u64 {
     return IF_UNAVAILABLE;
 }
 
-fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+fn bk_state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     sv_save(i);
@@ -595,7 +595,7 @@ fn state_root(out32: u64) -> u64 {
     return ws_root(out32);
 }
 
-fn state_commit() -> u64 {
+fn bk_state_commit() -> u64 {
     sj_n = 0;
     if ws_sim == 1 {
         // committed without a root: the kept trie is no longer the state's
@@ -605,7 +605,7 @@ fn state_commit() -> u64 {
     return IF_OK;
 }
 
-fn state_abort() -> u64 {
+fn bk_state_abort() -> u64 {
     let r = state_revert(0);
     if ws_sim == 1 {
         let sn = ws_sim_n;
@@ -661,7 +661,7 @@ var ws_num: u64;
 var ws_read_miss: u64;          // witness misses on reads (all blocks)
 const WS_DEBUG = 0;           // 1: print this block's write set (wx/wy) and misses
 var ws_need_acct: u64;        // index of the account whose trie missed a node
-var ws_need_storage: u64;     // 1: its storage trie, 0: the account trie              // the parent trie is open (state_begin_block)
+var ws_need_storage: u64;     // 1: its storage trie, 0: the account trie              // the parent trie is open (bk_state_begin_block)
 
 fn ws_init() -> u64 {
     if ws_ready == 1 {
@@ -843,7 +843,7 @@ fn ws_u64(out: u64, v: u64) -> u64 {
     return wt_str(out, b + k, 8 - k);
 }
 
-fn state_destroy(addr20: u64) -> u64 {
+fn bk_state_destroy(addr20: u64) -> u64 {
     sv_init();
     let i = sv_get(addr20);
     sv_save(i);
@@ -870,7 +870,7 @@ fn state_destroy(addr20: u64) -> u64 {
 // 1 when addr20 exists: in the parent state (witness leaf; without the
 // witness node, a non-empty prestate entry) and not destroyed since, or
 // written / created this block.
-fn state_exists(addr20: u64) -> u64 {
+fn bk_state_exists(addr20: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE && ws_live == 1 {
@@ -911,7 +911,7 @@ fn state_exists(addr20: u64) -> u64 {
 // vectors, or a fresh address the trace never touched) the answer is 0:
 // a derived CREATE address has no storage in practice, and the block's
 // state root check still catches a wrong answer.
-fn state_has_storage(addr20: u64) -> u64 {
+fn bk_state_has_storage(addr20: u64) -> u64 {
     sv_init();
     let i = sv_find(addr20);
     if i == SV_NONE && ws_live == 1 {

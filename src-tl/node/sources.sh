@@ -119,18 +119,12 @@ PC="$PC$DEX_MODULES"
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"
   if [ -f "$T/drivers/state_kv_stub.tl" ]; then STATE_FILES="$STATE_FILES $T/drivers/state_kv_stub.tl"; fi
-  if ! grep -q '^fn state_destroy' "$T/state.tl"; then STATE_FILES="$STATE_FILES $S/node/state_full_compat.tl"; fi
+  if ! grep -q '^fn bk_state_destroy' "$T/state.tl"; then STATE_FILES="$STATE_FILES $S/node/state_full_compat.tl"; fi
+  # state_full.tl's bk_state_begin_block stacks pending blocks on tl-store's
+  # st_begin_one, and its bk_state_commit files the block's records (for
+  # older-block proofs) around st_commit_one.
   STATE_FILES="$STATE_FILES $S/node/state_full.tl"
-  # tl-store's state.tl is linked from a staged copy: its state_begin_block
-  # renamed st_begin_one (state_full.tl's state_begin_block stacks pending
-  # blocks on it) and state_commit st_commit_one (state_full.tl's files the
-  # block's records for older-block proofs), and, while tl-exec's state.tl (abi) also defines st_reset,
-  # its st_reset renamed st_tab_reset (state_full.tl does not call it).
   SD=$(mktemp -d)
-  SED='s/\bstate_begin_block\b/st_begin_one/g; s/\bstate_commit\b/st_commit_one/g'
-  if [ -f "$X/state.tl" ] && grep -q '^fn st_reset' "$X/state.tl"; then SED="$SED; s/\bst_reset\b/st_tab_reset/g"; fi
-  sed "$SED" "$T/state.tl" > "$SD/state.tl"
-  STATE_FILES=$(echo " $STATE_FILES " | sed "s| $T/state.tl | $SD/state.tl |")
   # sf_exec_full (state_full.tl calls it before each block): tells tl-exec it
   # runs on the full state (na_full_state: absent accounts are known absent)
   # when the exec seam has the flag; a no-op otherwise.
@@ -155,7 +149,13 @@ case " $EXEC " in *"/bls12381_pairing.tl "*)
     DKG=$(echo "$DKG" | sed "s|$C/ed25519.tl $C/sha512.tl|$C/sha512.tl $C/ed25519.tl|")
   fi;;
 esac
-HOOKS="$PC $ST $EXEC ${HANDLER_FILES:-} $DKG"
+# The node/iface.tl state calls: node/state_api.tl forwards them to the
+# backend's bk_state_* (every backend above defines those, none state_*).
+# It links ahead of the precompiles and exec so the forwarders inline. A
+# build with its own front sets STATE_API (scripts/node-follow/build.sh sets
+# it empty: node/rpc_trace_state.tl answers them).
+STATE_API=${STATE_API-$S/node/state_api.tl}
+HOOKS="$STATE_API $PC $ST $EXEC ${HANDLER_FILES:-} $DKG"
 # FIN=1: node/fin.tl (finalization certificates, network identity) over
 # consensus/codec.tl + verify.tl and CRYPTO_DIR's BLS files; FINS links
 # after HOOKS (exec, when it lists them, already carries the BLS files).
