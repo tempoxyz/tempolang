@@ -1397,7 +1397,15 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 39.9% of src-tl function lines.
+Ratchet: checked >= 39.7% of src-tl function lines.
+
+Lowered from 39.9% by the datadir v1 store (#744): store/datadir.tl, its
+tool driver and node/store_load.tl add about 1,800 function lines that are
+mostly file and syscall I/O over raw buffers; scripts/autototal.sh --apply
+over the datadir tool's build marks 6 of their functions @total and over
+node_store_load's build 5 more, which leaves src-tl at 124,313 of 313,054
+function lines checked (39.71%; main 2b143544 is at 124,228 of 311,219,
+39.92%).
 
 Lowered from 39.3% (#754) when the sort-based bulk loader (#759) merged
 main: its external sorter (kv_xs_*), bottom-up build (kv_bulk_*) and

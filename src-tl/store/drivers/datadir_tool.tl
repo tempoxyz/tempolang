@@ -28,7 +28,7 @@ var dt_p3: [u8; 4200];
 var dt_cmds: [u8; 200] = "init|import|regenesis|db-state|dump-lines|get-account|slots|meta|put-lines|set-meta|alloc-root|";
 var dt_usage: [u8; 64] = "usage: datadir_tool <command> <state> [args] (see source)\n";
 
-fn dt_die() -> u64 {
+@total fn dt_die() -> u64 {
     syscall6(1, 2, bufaddr(dt_usage), 59, 0, 0, 0);
     exit(2);
     return 0;
