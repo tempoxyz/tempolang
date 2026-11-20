@@ -174,16 +174,6 @@ fn dkg_add(out32: u64, base32: u64, k: u64) -> u64 {
     return 0;
 }
 
-@total @span(p, n) @pre(n <= 8) fn dkg_be(p: u64, n: u64) -> u64 {
-    let v = 0;
-    let i = 0;
-    while i < n fuel 8 {
-        v = (v << 8) | load8(p + i);
-        i = i + 1;
-    }
-    return v;
-}
-
 @total @span(p, n) @pre(n <= 32) fn dkg_zero(p: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 32 {
@@ -304,7 +294,7 @@ fn dkg_load_str(s32: u64, dst: u64) -> u64 {
             dkg_reason = DKG_R_STATE;
             return DKG_REJECT;
         }
-        l = dkg_be(v + 24, 8) >> 1;
+        l = np_be(v + 24, 8) >> 1;
         if l > 4294967295 {
             dkg_reason = DKG_R_STATE;
             return DKG_REJECT;
@@ -556,7 +546,7 @@ fn dkg_config(number: u64) -> u64 {
     if number > 0 {
         parent = number - 1;
     }
-    if dkg_be(v + 3, 8) > parent {
+    if np_be(v + 3, 8) > parent {
         return 3;
     }
     // getActiveValidators: active_indices, then each record.
@@ -569,7 +559,7 @@ fn dkg_config(number: u64) -> u64 {
         dkg_reason = DKG_R_STATE;
         return DKG_REJECT;
     }
-    let cnt = dkg_be(v + 24, 8);
+    let cnt = np_be(v + 24, 8);
     if cnt > DKG_MAXV {
         dkg_cap = 1;
         return DKG_UNAVAILABLE;
@@ -584,7 +574,7 @@ fn dkg_config(number: u64) -> u64 {
         if r != 0 {
             return r;
         }
-        let idx1 = dkg_be(v + 24 - 8 * (i % 4), 8);
+        let idx1 = np_be(v + 24 - 8 * (i % 4), 8);
         if idx1 == 0 || idx1 > 4294967296 {
             dkg_reason = DKG_R_STATE;
             return DKG_REJECT;
@@ -624,7 +614,7 @@ fn dkg_config(number: u64) -> u64 {
         dkg_reason = DKG_R_STATE;
         return DKG_REJECT;
     }
-    dkg_next_full = dkg_be(v + 24, 8);
+    dkg_next_full = np_be(v + 24, 8);
     dkg_sort();
     return 0;
 }
@@ -795,7 +785,7 @@ fn dkg_decode(extra: u64, len: u64) -> u64 {
         return 1;
     }
     dkg_cp = dkg_cp + 1;
-    let total = dkg_be(dkg_buf + dkg_cp, 4);
+    let total = np_be(dkg_buf + dkg_cp, 4);
     if total == 0 || total > DKG_MAXP {
         return 1;
     }

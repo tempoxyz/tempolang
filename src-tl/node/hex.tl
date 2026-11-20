@@ -13,6 +13,17 @@
     return 255;
 }
 
+// Big-endian u64 of n <= 8 bytes at p.
+@total @span(p, n) @pre(n <= 8) fn np_be(p: u64, n: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    while i < n fuel 8 {
+        v = (v << 8) | load8(p + i);
+        i = i + 1;
+    }
+    return v;
+}
+
 // Decodes hex digits at src (n digits, even) into dst (dn bytes); returns
 // bytes or 0xffffffff on a bad digit or when n / 2 bytes do not fit.
 @span(src, n, dst, dn) fn hex_decode(src: u64, n: u64, dst: u64, dn: u64) -> u64 {
