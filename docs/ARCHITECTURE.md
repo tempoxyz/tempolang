@@ -712,11 +712,33 @@ store_blocked reads its nonce once) is charged once. "arg P word" passes
 a u256 argument as a pointer to its 32 big-endian bytes. `input CELL host
 FN metered` on a bytes32-valued map calls FN(k0, out32) for each read,
 which returns an NP status and writes the value's bytes (the guard's
-receipt_key: gd_key_at returns the key gd_store hashed). The op's scalar
-ghosts start at zero on each call (the guard's escrowed, which no slot
-holds). `model CELL` binds a cell or extern that only
-hand-written paths use (the guard's claim pre-checks while
-those stay in pc_guard.tl): it reads as an unsupported path (np_uns(75))
+receipt_key: gd_key_at returns the key gd_store hashed). On a bool extern
+(scalar, or map[address] bool) the same declaration is a lazy, ordered,
+metered verdict: FN(k0) runs where the op reads it, returns an NP status
+(a failure, or a revert FN raised itself, is the call's) and leaves the
+value in np_flag; an unpacked program may hold such inputs (its writes are
+already through, so there is nothing to flush first) unless it also has
+transient cells, and only an unpacked one a scalar input (the guard's
+release checks: gd_paused_in, gd_may_burn_in, gd_auth_in, gd_vdst_in and
+the rest). The op's scalar ghosts start at zero on each call (the guard's
+escrowed, which no slot holds). `hook OP CELL host FN` (CELL a ghost, OP
+with an abi declaration; one per op and cell, at most four) puts a host
+step inside OP's metered abi call: there CELL reads as the all-ones word,
+and the op's write of v to it runs FN(v) in its place, so the step's gas
+and failure fall where the op orders the write among its reads and writes
+(FN's failure is the call's P_err; the op's later metered accesses then do
+nothing); every other op keeps the plain ghost. The guard writes `escrowed
+-= amount`, so v is the amount's complement: burnBlockedReceipt's hook
+gd_burn_hook runs burn_blocked's TIP-20 burn there, before the receipt's
+zeroing, and claim's gd_claim_amt keeps the amount. `emit OP host FN` (one
+per op, at most four) runs FN(a), the op's arguments at a, once OP's
+metered abi call succeeds, after its event declarations: a log whose words
+come from the host, which an event declaration cannot express (the guard's
+ReceiptBurned, and claim's transfer to the resolved destination with its
+ReceiptClaimed). tests/gen0/hook.tl drives both with lazy scalar and keyed
+inputs, and tests/gen0/bad_hook_*.tl and bad_input_host_scalar*.tl are the
+rejected forms. `model CELL` binds a cell or extern that only
+hand-written paths use: it reads as an unsupported path (np_uns(75))
 and no generated call reaches it, which gen0 checks, rejecting a model
 cell that another declaration names or that the body of any op a
 declaration names (an entry's, abi's or event's) mentions; the oracle's
@@ -9155,6 +9177,27 @@ receipt_key host gd_key_at metered`, escrowed a ghost); gd_store then
 emits TransferBlocked. tests/node/pcvec/guard_store.txt pins the path:
 first and later receipts, the last nonces, a dirty nonce word and gas
 sweeps across the guard's reads and writes.
+burnBlockedReceipt and claim are gen0's as well (`node abi
+burn_blocked_receipt = 0x96c1264c caller sender mut arg key bytes
+gd_burn_key` and `node abi claim = 0xbb1757cf caller sender mut arg key
+bytes gd_claim_key`, each with a `node hook` on escrowed and a `node
+emit`). burn's key host resolves the receipt (InvalidReceipt,
+InvalidClaimAddress) and hashes it; the op reads the balance once, then
+the metered verdicts token_paused (T3+), may_burn_blocked[sender] (the
+role check reverts Unauthorized itself) and owner_may_send (the policy
+subject authorized as a sender), and the hook burns before the receipt's
+zeroing. claim's key host only decodes (a short receipt is the verdict
+receipt_invalid), and the op orders the reference's checks: the
+destination is not the guard, the receipt is long enough, its recipient
+resolves, the caller is its recovery authority (which charges the hash),
+then the balance read and its zeroing come before release_blocked_funds'
+checks (paused, the destination's resolution and validity, the transfer
+or reroute policy, the access key's spending limit; `op claim ... rollback`
+keeps the checks after the write); gd_claim_log moves the escrow and logs.
+tests/node/pcvec/guard_burn.txt and guard_claim.txt pin both paths: every
+recovery mode, each revert, T6 before the guard, T7, T12 and T15, and
+call-gas sweeps across the success threshold, recorded with tl-evm-ref and
+passing identically before and after.
 
 **configurable_account** (`configurable_account.rs`,
 `gen_configurable_account.tl`). Genesis: the precompile alone. update_config

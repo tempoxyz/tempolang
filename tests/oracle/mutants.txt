@@ -99,11 +99,11 @@ source|ar-implicit-no-dex|examples/precompiles/address_registry.tl|address_regis
 source|ar-get-master-stale|examples/precompiles/address_registry.tl|address_registry-T15|    out_addr = master[master_id];|
 native|ar-resolve-jcc|examples/precompiles/address_registry.tl|address_registry-T15|resolve_recipient|1
 source|rg-no-authority|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require is_recovery_authority[sender] else UnauthorizedClaimer;|
-source|rg-claim-ge|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require balances[key] > 0 else InvalidReceipt;|    require balances[key] >= 0 else InvalidReceipt;
+source|rg-claim-ge|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require amount > 0 else InvalidReceipt;|    require amount >= 0 else InvalidReceipt;
 source|rg-no-nonce-write|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|        nonce += 1;|
-source|rg-claim-gt1|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require balances[key] > 0 else InvalidReceipt;|    require balances[key] > 1 else InvalidReceipt;
+source|rg-claim-gt1|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require amount > 0 else InvalidReceipt;|    require amount > 1 else InvalidReceipt;
 source|rg-no-spending-limit|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15-1|    require !spending_limit_exceeded else SpendingLimitExceeded;|
-native|rg-claim-jcc|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|claim|0
+native|rg-burn-jcc|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|burn_blocked_receipt|0
 native|rg-store-jcc|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|store_blocked|1
 source|ca-no-primitive-root|examples/precompiles/configurable_account.tl|configurable_account-T15|    require upgrade_eligibility == PRIMITIVE_ROOT else PrimitiveRootRequired;|
 source|ca-version-le|examples/precompiles/configurable_account.tl|configurable_account-T15|    require current_version < U64_MAX else InvalidConfig;|    require current_version <= U64_MAX else InvalidConfig;
@@ -195,7 +195,7 @@ live|ar-no-master-write|examples/precompiles/address_registry.tl|-|    master[ma
 live|ar-valid-reason|examples/precompiles/address_registry.tl|-|    require valid_master[sender] else InvalidMasterAddress;|    require valid_master[sender] else ProofOfWorkFailed;
 live|ar-resolve-no-check|examples/precompiles/address_registry.tl|-|            require master[virt_id[to]] != ZERO else VirtualAddressUnregistered;|
 live|rg-no-authority|examples/precompiles/receive_policy_guard.tl|-|    require is_recovery_authority[sender] else UnauthorizedClaimer;|
-live|rg-claim-ge|examples/precompiles/receive_policy_guard.tl|-|    require balances[key] > 0 else InvalidReceipt;|    require balances[key] >= 0 else InvalidReceipt;
+live|rg-claim-ge|examples/precompiles/receive_policy_guard.tl|-|    require amount > 0 else InvalidReceipt;|    require amount >= 0 else InvalidReceipt;
 live|rg-no-spending-limit|examples/precompiles/receive_policy_guard.tl|-|    require !spending_limit_exceeded else SpendingLimitExceeded;|
 live|ca-no-primitive-root|examples/precompiles/configurable_account.tl|-|    require upgrade_eligibility == PRIMITIVE_ROOT else PrimitiveRootRequired;|
 live|ca-version-le|examples/precompiles/configurable_account.tl|-|    require current_version < U64_MAX else InvalidConfig;|    require current_version <= U64_MAX else InvalidConfig;

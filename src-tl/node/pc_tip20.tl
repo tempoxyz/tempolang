@@ -2119,13 +2119,19 @@ fn np_t20_burn_blocked_x(tok: Tip20Addr, sender20: u64, from20: u64, amount: u64
     if tlg_tip403_registry_rd_auth_out {
         return np_rev(E_POLICY_FORBIDS);
     }
-    let z = np_tb(16);
-    hd_zero(z, 32);
     let bf = from20;
     if chk == 0 {
         bf = np_a_guard;
     }
-    r = np_t20_move(tok, bf, z, amount);
+    return np_t20_bblk_burn(tok, bf, from20, amount);
+}
+
+// burn_blocked's burn: amount from bf's balance to zero, the supply's fall
+// and BurnBlocked(from20, amount).
+fn np_t20_bblk_burn(tok: Tip20Addr, bf: u64, from20: u64, amount: u64) -> u64 {
+    let z = np_tb(16);
+    hd_zero(z, 32);
+    let r = np_t20_move(tok, bf, z, amount);
     if r != NP_OK {
         return r;
     }

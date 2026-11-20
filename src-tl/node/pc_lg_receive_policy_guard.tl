@@ -172,14 +172,21 @@ fn tlg_receive_policy_guard_claim(a: u64) -> u64 {
     if c == 0 {
         return 5;
     }
-    c = 0;
     tlg_receive_policy_guard_get(w + 1056, 1, a + 64, w);
-    if lr_cmp(w + 1056, w) == 2 {
+    lr_copy(w + 32, w + 1056);
+    c = 0;
+    if lr_cmp(w + 32, w) == 2 {
         c = 1;
     }
     if c == 0 {
         return 1;
     }
+    tlg_receive_policy_guard_get(w + 1056, 2, w, w);
+    if lr_sub(w + 1088, w + 1056, w + 32) != 0 {
+        return LR_FAULT;
+    }
+    tlg_receive_policy_guard_put(2, w, w, w + 1088);
+    tlg_receive_policy_guard_put(1, a + 64, w, w);
     c = 0;
     tlg_receive_policy_guard_get(w + 1056, 7, w, w);
     if lr_cmp(w + 1056, w) == 1 {
@@ -220,18 +227,6 @@ fn tlg_receive_policy_guard_claim(a: u64) -> u64 {
     if c == 0 {
         return 10;
     }
-    tlg_receive_policy_guard_get(w + 1056, 1, a + 64, w);
-    lr_copy(w + 32, w + 1056);
-    tlg_receive_policy_guard_get(w + 1056, 1, a + 64, w);
-    if lr_sub(w + 1088, w + 1056, w + 32) != 0 {
-        return LR_FAULT;
-    }
-    tlg_receive_policy_guard_put(1, a + 64, w, w + 1088);
-    tlg_receive_policy_guard_get(w + 1056, 2, w, w);
-    if lr_sub(w + 1088, w + 1056, w + 32) != 0 {
-        return LR_FAULT;
-    }
-    tlg_receive_policy_guard_put(2, w, w, w + 1088);
     return 0;
 }
 
@@ -254,9 +249,10 @@ fn tlg_receive_policy_guard_burn_blocked_receipt(a: u64) -> u64 {
     if c == 0 {
         return 4;
     }
-    c = 0;
     tlg_receive_policy_guard_get(w + 1056, 1, a + 32, w);
-    if lr_cmp(w + 1056, w) == 2 {
+    lr_copy(w + 32, w + 1056);
+    c = 0;
+    if lr_cmp(w + 32, w) == 2 {
         c = 1;
     }
     if c == 0 {
@@ -287,18 +283,12 @@ fn tlg_receive_policy_guard_burn_blocked_receipt(a: u64) -> u64 {
     if c == 0 {
         return 9;
     }
-    tlg_receive_policy_guard_get(w + 1056, 1, a + 32, w);
-    lr_copy(w + 32, w + 1056);
-    tlg_receive_policy_guard_get(w + 1056, 1, a + 32, w);
-    if lr_sub(w + 1088, w + 1056, w + 32) != 0 {
-        return LR_FAULT;
-    }
-    tlg_receive_policy_guard_put(1, a + 32, w, w + 1088);
     tlg_receive_policy_guard_get(w + 1056, 2, w, w);
     if lr_sub(w + 1088, w + 1056, w + 32) != 0 {
         return LR_FAULT;
     }
     tlg_receive_policy_guard_put(2, w, w, w + 1088);
+    tlg_receive_policy_guard_put(1, a + 32, w, w);
     return 0;
 }
 
@@ -358,7 +348,7 @@ fn tlg_receive_policy_guard_call(op: u64, a: u64) -> u64 {
 var tlg_receive_policy_guard_nb: u64;
 var tlg_receive_policy_guard_m: u64;
 var tlg_receive_policy_guard_err: u64;
-var tlg_receive_policy_guard_in_receipt_invalid: u64;
+var tlg_receive_policy_guard_hk: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
 fn tlg_receive_policy_guard_nw() -> u64 {
@@ -385,6 +375,12 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_receive_policy_guard_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    if s == tlg_receive_policy_guard_S_escrowed && tlg_receive_policy_guard_hk == 1 {
+        return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    }
+    if s == tlg_receive_policy_guard_S_escrowed && tlg_receive_policy_guard_hk == 2 {
+        return lr_set(d, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+    }
     if s == tlg_receive_policy_guard_S_escrowed {
         return lr_copy(d, tlg_receive_policy_guard_nw() + 672);
     }
@@ -402,64 +398,147 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
         return w_from_be(d, tlg_receive_policy_guard_nw() + 800, 0, 32);
     }
     if s == tlg_receive_policy_guard_S_receipt_invalid {
-        return lr_set(d, tlg_receive_policy_guard_in_receipt_invalid, 0, 0, 0);
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_short_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_receive_policy_guard_S_receiver_invalid {
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_recv_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_receive_policy_guard_S_is_recovery_authority {
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_auth_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_receive_policy_guard_S_token_paused {
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_paused_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_receive_policy_guard_S_virtual_destination_invalid {
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_vdst_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_receive_policy_guard_S_destination_invalid {
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_dst_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_receive_policy_guard_S_release_forbidden {
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_forbid_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_receive_policy_guard_S_spending_limit_exceeded {
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_limit_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_receive_policy_guard_S_may_burn_blocked {
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_may_burn_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
+    }
+    if s == tlg_receive_policy_guard_S_owner_may_send {
+        if tlg_receive_policy_guard_err != NP_OK {
+            lr_zero(d);
+            return 0;
+        }
+        let r = gd_owner_send_in(k0);
+        // Consume k0 before writing d: d may be k0 (an if's cached key).
+        if r != NP_OK {
+            tlg_receive_policy_guard_err = r;
+            lr_zero(d);
+            return 0;
+        }
+        return lr_set(d, np_flag != 0, 0, 0, 0);
     }
     if s == tlg_receive_policy_guard_S_balance_out {
         return lr_copy(d, tlg_receive_policy_guard_nw() + 640);
-    }
-    if s == tlg_receive_policy_guard_S_receiver_invalid {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_is_recovery_authority {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_token_paused {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_virtual_destination_invalid {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_destination_invalid {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_release_forbidden {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_spending_limit_exceeded {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_may_burn_blocked {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_owner_may_send {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        lr_zero(d);
-        return 0;
     }
     let sl = tlg_receive_policy_guard_slot(s, k0, k1);
     if s == tlg_receive_policy_guard_S_nonce && tlg_receive_policy_guard_sd != 0 {
@@ -487,6 +566,24 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
 }
 
 @grant(rawstate) fn tlg_receive_policy_guard_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    if s == tlg_receive_policy_guard_S_escrowed && tlg_receive_policy_guard_hk == 1 {
+        if tlg_receive_policy_guard_err == NP_OK {
+            let r = gd_burn_hook(v);
+            if r != NP_OK {
+                tlg_receive_policy_guard_err = r;
+            }
+        }
+        return 0;
+    }
+    if s == tlg_receive_policy_guard_S_escrowed && tlg_receive_policy_guard_hk == 2 {
+        if tlg_receive_policy_guard_err == NP_OK {
+            let r = gd_claim_amt(v);
+            if r != NP_OK {
+                tlg_receive_policy_guard_err = r;
+            }
+        }
+        return 0;
+    }
     if s == tlg_receive_policy_guard_S_nonce {
         tlg_receive_policy_guard_sd = 0;
     }
@@ -495,51 +592,6 @@ fn tlg_receive_policy_guard_slot(s: u64, k0: u64, k1: u64) -> u64 {
     }
     if s == tlg_receive_policy_guard_S_balance_out {
         return lr_copy(tlg_receive_policy_guard_nw() + 640, v);
-    }
-    if s == tlg_receive_policy_guard_S_receiver_invalid {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_is_recovery_authority {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_token_paused {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_virtual_destination_invalid {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_destination_invalid {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_release_forbidden {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_spending_limit_exceeded {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_may_burn_blocked {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
-    }
-    if s == tlg_receive_policy_guard_S_owner_may_send {
-        // unreachable: a node model cell no generated call reaches (gen0 checks)
-        tlg_receive_policy_guard_err = np_uns(75);
-        return 0;
     }
     let sl = tlg_receive_policy_guard_slot(s, k0, k1);
     if s == tlg_receive_policy_guard_S_nonce && tlg_receive_policy_guard_m != 0 && tlg_receive_policy_guard_err == NP_OK {
@@ -626,11 +678,77 @@ fn tlg_receive_policy_guard_abi(c20: u64, inp: u64, n: u64) -> u64 {
         np_out_len = 32;
         return NP_OK;
     }
+    if sel == 0x96c1264c {
+        if np_need(n, 1) == 0 || np_arg_bytes(inp, n, 0) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_receive_policy_guard_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, c20, 0, 20);
+        r = gd_burn_key(a + 32);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_receive_policy_guard_hk = 1;
+        tlg_receive_policy_guard_m = 1;
+        tlg_receive_policy_guard_err = NP_OK;
+        let e = tlg_receive_policy_guard_burn_blocked_receipt(a);
+        tlg_receive_policy_guard_m = 0;
+        tlg_receive_policy_guard_hk = 0;
+        r = tlg_receive_policy_guard_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        r = gd_burn_log(a);
+        if r != NP_OK {
+            return r;
+        }
+        np_out_len = 0;
+        return NP_OK;
+    }
+    if sel == 0xbb1757cf {
+        if np_need(n, 2) == 0 || np_arg_bytes(inp, n, 1) == 0 {
+            return np_rev_empty();
+        }
+        let a = tlg_receive_policy_guard_nw() + 128;
+        r = np_mut();
+        if r != NP_OK {
+            return r;
+        }
+        w_from_be(a, c20, 0, 20);
+        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
+        r = gd_claim_key(a + 64);
+        if r != NP_OK {
+            return r;
+        }
+        tlg_receive_policy_guard_hk = 2;
+        tlg_receive_policy_guard_m = 1;
+        tlg_receive_policy_guard_err = NP_OK;
+        let e = tlg_receive_policy_guard_claim(a);
+        tlg_receive_policy_guard_m = 0;
+        tlg_receive_policy_guard_hk = 0;
+        r = tlg_receive_policy_guard_rev(e);
+        if r != NP_OK {
+            return r;
+        }
+        r = gd_claim_log(a);
+        if r != NP_OK {
+            return r;
+        }
+        np_out_len = 0;
+        return NP_OK;
+    }
     return np_guard_rest(c20, inp, n, sel);
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
 fn tlg_receive_policy_guard_rev(e: u64) -> u64 {
+    if tlg_receive_policy_guard_err != NP_OK {
+        return tlg_receive_policy_guard_err;
+    }
     if e == tlg_receive_policy_guard_E_InvalidReceipt {
         return np_rev(0xc0098aac);
     }
@@ -640,6 +758,30 @@ fn tlg_receive_policy_guard_rev(e: u64) -> u64 {
         store8(np_o() + 35, 0x11);
         np_out_len = 36;
         return NP_REV;
+    }
+    if e == tlg_receive_policy_guard_E_ContractPaused {
+        return np_rev(0xab35696f);
+    }
+    if e == tlg_receive_policy_guard_E_PolicyForbids {
+        return np_rev(0x54cfe659);
+    }
+    if e == tlg_receive_policy_guard_E_Unauthorized {
+        return np_rev(0x82b42900);
+    }
+    if e == tlg_receive_policy_guard_E_InvalidClaimAddress {
+        return np_rev(0x1f842a90);
+    }
+    if e == tlg_receive_policy_guard_E_UnauthorizedClaimer {
+        return np_rev(0x5c4aa7dc);
+    }
+    if e == tlg_receive_policy_guard_E_VirtualAddressUnregistered {
+        return np_rev(0xda56842c);
+    }
+    if e == tlg_receive_policy_guard_E_InvalidRecipient {
+        return np_rev(0x9c8d2cd2);
+    }
+    if e == tlg_receive_policy_guard_E_SpendingLimitExceeded {
+        return np_rev(0x8a9bd9b4);
     }
     if e != 0 {
         // unreachable: the checker proved the op faults nowhere, and
