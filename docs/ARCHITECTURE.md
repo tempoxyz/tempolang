@@ -2441,6 +2441,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/hex.tl` | `nd_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/node/hex.tl` | `nd_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR |
 | `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
+| `src-tl/node/import.tl` | `vpx_boxp` | imp_wm_box is 0 or the 4096-byte shared mailbox vpx_init maps with nd_shm (its only nonzero assignment; never unmapped); halts on 0 |
+| `src-tl/node/import.tl` | `vpx_wpayp` | imp_wm_pay is the WM_PAY-byte shared payload vpx_init maps with nd_shm (its only assignment; imp_wm_box stays 0 unless both mapped; never unmapped); halts on 0 |
+| `src-tl/node/import.tl` | `vpx_hdrs` | imp_px_mem is 0 or the shared mapping of PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG + 4096 bytes node/import.tl's imp_px_init (or imp_px_own) maps, never unmapped while it holds it with imp_px_w != 0; its first PX_HDR * IMP_MAX_TX bytes are the transaction headers; halts on 0 |
+| `src-tl/node/import.tl` | `vpx_slots` | imp_px_mem as for vpx_hdrs: node/import.tl's imp_px_slots() is its last 4096-byte page (past the headers and the imp_px_w worker regions); halts on 0 |
+| `src-tl/node/import.tl` | `vpx_htp` | imp_px_ht is 0 or the 8 * PX_HTN-byte private mapping node/import.tl's imp_px_init made (its only assignment, never unmapped); halts on 0 |
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
 | `src-tl/node/import.tl` | `cr_slowdown` | nanosleep of a 2 ms timespec in cr_sl |
 | `src-tl/node/import.tl` | `cr_self` | raw store of the event count of slot s < CR_SLOTS of the trace map cr_init made |
@@ -2610,12 +2615,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_bufp` | vpx_buf is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_ehp` | vpx_eh is 0 or the VPX_HDR-byte arena block vpx_init allocates (its only assignment; the arena never frees); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_boxp` | imp_wm_box is 0 or the 4096-byte shared mailbox vpx_init maps with nd_shm (its only nonzero assignment; never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_wpayp` | imp_wm_pay is the WM_PAY-byte shared payload vpx_init maps with nd_shm (its only assignment; imp_wm_box stays 0 unless both mapped; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_fxp` | pr_fx is 0 or the PR_FX_SZ-byte shared mapping node/propose.tl's pr_fork made (its only assignment, never unmapped); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_hdrs` | imp_px_mem is 0 or the shared mapping of PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG + 4096 bytes node/import.tl's imp_px_init (or imp_px_own) maps, never unmapped while it holds it with imp_px_w != 0; its first PX_HDR * IMP_MAX_TX bytes are the transaction headers; halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_slots` | imp_px_mem as for vpx_hdrs: node/import.tl's imp_px_slots() is its last 4096-byte page (past the headers and the imp_px_w worker regions); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_htp` | imp_px_ht is 0 or the 8 * PX_HTN-byte private mapping node/import.tl's imp_px_init made (its only assignment, never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_ld64` | raw load; @pre and a halting check keep word i inside the n-word span |
 | `src-tl/node/vpx.tl` | `vpx_st64` | raw store; @pre and a halting check keep word i inside the n-word span |
 | `src-tl/node/vpx.tl` | `vpx_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |

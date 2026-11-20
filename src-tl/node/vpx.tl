@@ -101,29 +101,9 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if vpx_eh == 0 { rt_fatal(70); return 0; }
     return vpx_eh;
 }
-@trusted("imp_wm_box is 0 or the 4096-byte shared mailbox vpx_init maps with nd_shm (its only nonzero assignment; never unmapped); halts on 0") @span(return, 4096) fn vpx_boxp() -> u64 {
-    if imp_wm_box == 0 { rt_fatal(70); return 0; }
-    return imp_wm_box;
-}
-@trusted("imp_wm_pay is the WM_PAY-byte shared payload vpx_init maps with nd_shm (its only assignment; imp_wm_box stays 0 unless both mapped; never unmapped); halts on 0") @span(return, WM_PAY) fn vpx_wpayp() -> u64 {
-    if imp_wm_pay == 0 { rt_fatal(70); return 0; }
-    return imp_wm_pay;
-}
 @trusted("pr_fx is 0 or the PR_FX_SZ-byte shared mapping node/propose.tl's pr_fork made (its only assignment, never unmapped); halts on 0") @span(return, PR_FX_SZ) fn vpx_fxp() -> u64 {
     if pr_fx == 0 { rt_fatal(70); return 0; }
     return pr_fx;
-}
-@trusted("imp_px_mem is 0 or the shared mapping of PX_HDR * IMP_MAX_TX + imp_px_w * PX_WREG + 4096 bytes node/import.tl's imp_px_init (or imp_px_own) maps, never unmapped while it holds it with imp_px_w != 0; its first PX_HDR * IMP_MAX_TX bytes are the transaction headers; halts on 0") @span(return, PX_HDR * IMP_MAX_TX) fn vpx_hdrs() -> u64 {
-    if imp_px_mem == 0 || imp_px_w == 0 { rt_fatal(70); return 0; }
-    return imp_px_mem;
-}
-@trusted("imp_px_mem as for vpx_hdrs: node/import.tl's imp_px_slots() is its last 4096-byte page (past the headers and the imp_px_w worker regions); halts on 0") @span(return, 4096) fn vpx_slots() -> u64 {
-    if imp_px_mem == 0 || imp_px_w == 0 { rt_fatal(70); return 0; }
-    return imp_px_slots();
-}
-@trusted("imp_px_ht is 0 or the 8 * PX_HTN-byte private mapping node/import.tl's imp_px_init made (its only assignment, never unmapped); halts on 0") @span(return, PX_HTN * 8) fn vpx_htp() -> u64 {
-    if imp_px_ht == 0 { rt_fatal(70); return 0; }
-    return imp_px_ht;
 }
 @span(return, 32) fn vpx_vdig(s: u64) -> u64 {
     if s >= VT_N {
