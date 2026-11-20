@@ -607,16 +607,6 @@ fn pl_nonce_addr() -> u64 {
     return bufaddr(pl_na);
 }
 
-@total @span(p, 32) fn pl_be64(p: u64) -> u64 {
-    let v = 0;
-    let i = 24;
-    while i < 32 fuel 32 {
-        v = (v << 8) | load8(p + i);
-        i = i + 1;
-    }
-    return v;
-}
-
 // The head state's nonce for (a20, kind, key32): the account nonce, or the
 // 2D key's.
 fn pl_state_nonce(a20: u64, kind: u64, key32: u64) -> u64 {
@@ -626,7 +616,7 @@ fn pl_state_nonce(a20: u64, kind: u64, key32: u64) -> u64 {
         if state_sload(pl_nonce_addr(), sl, pl_tw(13)) != IF_OK {
             return 0;
         }
-        return pl_be64(pl_tw(13));
+        return hd_be64(pl_tw(13));
     }
     state_account(a20, pl_tw(10), pl_tw(11));
     return if_nonce;
