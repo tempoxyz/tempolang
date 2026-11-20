@@ -18,5 +18,6 @@ done | awk -F '\t' -v keepnull="${KEEP_NULL:-0}" '
       if (c == 0) med = "-"
       else { for (a = 1; a <= c; a++) x[a] = v[k, a] + 0
         for (a = 1; a <= c; a++) for (b = a + 1; b <= c; b++) if (x[b] < x[a]) { t = x[a]; x[a] = x[b]; x[b] = t }
-        med = (c % 2) ? x[(c + 1) / 2] : (x[c / 2] + x[c / 2 + 1]) / 2 }
+        med = (c % 2) ? x[(c + 1) / 2] : (x[c / 2] + x[c / 2 + 1]) / 2
+        if (med >= 1000000 || med <= -1000000) med = sprintf("%.15g", med) } # awk prints 2.36e+10 otherwise
       printf "storage %s %s %s %s %s %s %s %s\n", f[1], f[2], f[3], med, f[4], f[5], f[6], f[7] } }'
