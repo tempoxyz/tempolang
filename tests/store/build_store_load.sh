@@ -1,0 +1,21 @@
+#!/bin/sh
+# Builds src-tl/drivers/node_store_load.tl (node/store_load.tl over the node's
+# state stack, as tests/node/state_full/run.sh builds node_state_full) with
+# the engine stub. Usage: sh tests/store/build_store_load.sh OUT
+set -eu
+cd "$(dirname "$0")/../.."
+OUT=$1
+TLC=tests/store/tlc
+S=src-tl
+export STATE_FILES=full
+. "$S/node/sources.sh" > /dev/null
+T=$S/store
+K="$S/crypto/keccak.tl $S/crypto/keccak_f.tl"
+TMPD=$(mktemp -d)
+trap 'rm -rf "$TMPD"' EXIT
+echo 'fn sf_exec_full() -> u64 { return 0; }' > "$TMPD/sf_exec.tl"
+# shellcheck disable=SC2154
+SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+# shellcheck disable=SC2086
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
+  $S/node/state_full.tl ${ENG_SRC:-$T/drivers/eng_mem_stub.tl} $S/node/store_load.tl $S/drivers/node_store_load.tl -o "$OUT"
