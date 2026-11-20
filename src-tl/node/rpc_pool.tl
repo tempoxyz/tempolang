@@ -2561,6 +2561,7 @@ fn pl_tx_json(i: u64) -> u64 {
 // the pool (reth's listener holds the transaction). A ring of PL_AN entries
 // over PL_ABYTES bytes; the handle is its number + 1.
 const PL_AN = 4096;
+const PL_ANB = 131072;         // PL_AN * 32: pla_hash's and pla_from's bytes
 const PL_ABYTES = 33554432;
 var pla_off: [u64; PL_AN];
 var pla_len: [u64; PL_AN];
@@ -2577,8 +2578,8 @@ var pl_direct: u64;                // the entry m_send_raw just added + 1
 @total @once fn pla_ring_once() -> u64 {
     if pla_ring == 0 {
         pla_ring = nd_mmap(PL_ABYTES);
-        pla_hash = nd_mmap(PL_AN * 32);
-        pla_from = nd_mmap(PL_AN * 32);
+        pla_hash = nd_mmap(PL_ANB);
+        pla_from = nd_mmap(PL_ANB);
     }
     return 0;
 }
@@ -2617,18 +2618,54 @@ fn pl_announce(i: u64) -> u64 {
     return 0;
 }
 
-// A full pending filter's entry (node/rpc_filter.tl) by its handle.
-fn rpc_pending_tx_json(hd: u64, h32: u64) -> u64 {
-    if hd == 0 || hd > pla_seq || pla_seq - (hd - 1) > PL_AN {
+// A full pending filter's entry (node/rpc_filter.tl, node/rpc_ws.tl) by its
+// handle: null once the ring has dropped it.
+@total @span(h32, 32) fn rpc_pending_tx_json(hd: u64, h32: u64) -> u64 {
+    if hd == 0 || hd > pla_seq {
         return rj_null();
     }
-    let e = (hd - 1) % PL_AN;
-    if mem_eq(pla_hash + e * 32, h32, 32) == 0 || pla_pos - pla_off[e] > PL_ABYTES {
+    if pla_seq - hd >= PL_AN {
+        return rj_null(); // the ring has dropped it: pla_seq - (hd - 1) > PL_AN
+    }
+    let d = hd - 1;
+    let e = d % PL_AN;
+    // Each mapping is checked right before its use (pl_announce maps the
+    // ring before the first handle, pl_init maps pl_buf; nothing unmaps
+    // them): calls may store them as far as check0 knows.
+    if pla_hash == 0 {
         return rj_null();
     }
-    mem_copy(pl_buf, pla_ring + pla_off[e] % PL_ABYTES, pla_len[e]);
-    return pl_tx_json_buf(pla_len[e], pla_hash + e * 32, pla_from + e * 32);
+    let hh = mem_sl(pla_hash, PL_ANB, e * 32, 32);
+    if mem_eq(hh, h32, 32) == 0 {
+        return rj_null();
+    }
+    let off = pla_off[e];
+    if off > pla_pos {
+        return rj_null(); // never: an entry starts before the ring's end
+    }
+    if pla_pos - off > PL_ABYTES {
+        return rj_null();
+    }
+    let n = pla_len[e];
+    if n > PL_BUFCAP {
+        return rj_null(); // never: entries are pool transactions
+    }
+    if pl_buf == 0 {
+        return rj_null();
+    }
+    let dst = mem_sl(pl_buf, PL_BUFCAP, 0, n);
+    if pla_ring == 0 {
+        return rj_null();
+    }
+    let src = mem_sl(pla_ring, PL_ABYTES, off % PL_ABYTES, n);
+    if pla_from == 0 {
+        return rj_null();
+    }
+    let fr = mem_sl(pla_from, PL_ANB, e * 32, 32);
+    ex_copy_s(dst, src, n);
+    return pl_tx_json_bufl(n, hh, fr);
 }
+@trusted("node/rpc_pool.tl's pl_tx_json_buf (not checked yet: pl_decode, pl_fields, pl_pending_form): the n <= PL_BUFCAP bytes at pl_buf as a pending transaction object") @span(h32, 32, from20, 32) @pre(n <= PL_BUFCAP) fn pl_tx_json_bufl(n: u64, h32: u64, from20: u64) -> u64 { return pl_tx_json_buf(n, h32, from20); }
 
 // eth_getTransactionCount at "pending" (node/rpc.tl): the account nonce n
 // past the sender's pooled transactions at n, n + 1, ... (reth's highest

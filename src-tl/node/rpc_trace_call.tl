@@ -26,7 +26,6 @@ var rn_trCall: [u8; 16] = "trace_call";
 @trusted("node/rpc_override.tl's ro_parse_state (@legacy, not checked yet)") fn trcl_ro_parse_state(a: u64, n: u64, base: u64) -> u64 { return ro_parse_state(a, n, base); }
 @trusted("node/rpc_override.tl's ro_parse_block (@legacy, not checked yet)") fn trcl_ro_parse_block(a: u64, n: u64, base: u64) -> u64 { return ro_parse_block(a, n, base); }
 @trusted("node/rpc.tl's rh_goto (@legacy, not checked yet)") fn trcl_rh_goto(s: u64, b: u64) -> u64 { return rh_goto(s, b); }
-@trusted("node/rpc_call.tl's rc_init (@legacy, not checked yet)") fn trcl_rc_init() -> u64 { return rc_init(); }
 @trusted("node/rpc_call.tl's rc_parse (@legacy, not checked yet)") fn trcl_rc_parse(o: u64, oe: u64) -> u64 { return rc_parse(o, oe); }
 @trusted("node/rpc_call.tl's rc_prepare (@legacy, not checked yet)") fn trcl_rc_prepare(o: u64, oe: u64) -> u64 { return rc_prepare(o, oe); }
 @trusted("node/rpc_call.tl's rc_exec (@legacy, not checked yet)") fn trcl_rc_exec(gl: u64) -> u64 { return rc_exec(gl); }
@@ -686,7 +685,7 @@ fn m_ptrace_call_many() -> u64 {
     }
     // jsonrpsee reads every call and its types first, then the handler
     // counts them (CallManyBudget::new)
-    trcl_rc_init();
+    rc_init();
     let cnt = 0;
     let p = rq_ws_i(a, n0, 1);
     let empty = p < n0 && load8(a + p) == ']';

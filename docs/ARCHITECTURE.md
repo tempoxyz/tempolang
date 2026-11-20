@@ -2509,11 +2509,11 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_zone.tl` | `zc_wd` | word k of zc_w, its init: arena_alloc(32 * 24); k <= 23; before the init zc_w is 0 and the word is below 64 KiB, so a use faults |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
-| `src-tl/node/rpc_call.tl` | `rc_al_at` | rc_al_a is 0 or the 32 * RC_ALMAX-byte block rc init allocated (its only assignment); halts on 0 and on i >= RC_ALMAX |
-| `src-tl/node/rpc_json.tl` | `rj_mem` | rj is 0 or an RJ_CAP-byte mapping: rj_buf (rj_init) or rpc_ws.tl's rw_nb, restored from rw_sv_rj; halts on 0 |
+| `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
+| `src-tl/node/rpc_pool.tl` | `pl_tx_json_bufl` | node/rpc_pool.tl's pl_tx_json_buf (not checked yet: pl_decode, pl_fields, pl_pending_form): the n <= PL_BUFCAP bytes at pl_buf as a pending transaction object |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trf_result` | node/rpc_trace.tl's trf_result (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trp_run` | node/rpc_trace.tl's trp_run (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_trq_parse` | node/rpc_trace.tl's trq_parse (@legacy, not checked yet) |
@@ -2522,7 +2522,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_trace_call.tl` | `trcl_ro_parse_state` | node/rpc_override.tl's ro_parse_state (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_ro_parse_block` | node/rpc_override.tl's ro_parse_block (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rh_goto` | node/rpc.tl's rh_goto (@legacy, not checked yet) |
-| `src-tl/node/rpc_trace_call.tl` | `trcl_rc_init` | node/rpc_call.tl's rc_init (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_parse` | node/rpc_call.tl's rc_parse (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_prepare` | node/rpc_call.tl's rc_prepare (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rc_exec` | node/rpc_call.tl's rc_exec (@legacy, not checked yet) |

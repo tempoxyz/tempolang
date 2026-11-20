@@ -25,6 +25,7 @@
 const RC_GASCAP = 50000000;     // reth RPC_DEFAULT_GAS_CAP (--rpc.gascap)
 const RC_DCAP = 16777216;       // call data bytes
 const RC_OUTCAP = 16777216;     // return data bytes
+const RC_ALB = 131072;          // 32 * RC_ALMAX: rc_al_a's bytes
 const RC_ALMAX = 4096;          // access list addresses (a request's: 64; node/rpc_access.tl's answers more)
 const RC_AKMAX = 16384;         // access list keys
 const RC_STIPEND = 2300;        // CALL_STIPEND_GAS (estimate's optimistic limit)
@@ -58,9 +59,15 @@ var rc_al_n: u64;
 var rc_al_a: u64;               // 32 per address (20 used)
 
 // Address i of the request's access list (its 20 bytes).
-@trusted("rc_al_a is 0 or the 32 * RC_ALMAX-byte block rc init allocated (its only assignment); halts on 0 and on i >= RC_ALMAX") @span(return, 20) fn rc_al_at(i: u64) -> u64 {
-    if rc_al_a == 0 || i >= RC_ALMAX { rt_fatal(99); return 0; }
-    return rc_al_a + 32 * i;
+// (halts before rc_init and on i >= RC_ALMAX)
+@total @span(return, 20) fn rc_al_at(i: u64) -> u64 {
+    if rc_al_a == 0 {
+        rt_fatal(99);
+    }
+    if i >= RC_ALMAX {
+        rt_fatal(99);
+    }
+    return mem_sl(rc_al_a, RC_ALB, 32 * i, 20);
 }
 var rc_al_k0: [u64; RC_ALMAX];  // first key index of each address
 var rc_al_kn: [u64; RC_ALMAX];
@@ -104,7 +111,8 @@ var rc_inv: u64;                // handler.tl hd_inv_last of an invalid AA reque
 var rc_freq: u64;               // 32: InsufficientFeeTokenBalance fee
 var rc_fhave: u64;              // 32: and balance
 
-fn rc_init() -> u64 {
+// (rc_et_init's error table is parsed on first use, by rc_fail_revert.)
+@total fn rc_init() -> u64 {
     if rc_inited == 1 {
         return 0;
     }
@@ -116,7 +124,7 @@ fn rc_init() -> u64 {
     rc_mf = nd_alloc(32);
     rc_mp = nd_alloc(32);
     rc_value = nd_alloc(32);
-    rc_al_a = nd_alloc(32 * RC_ALMAX);
+    rc_al_a = nd_alloc(RC_ALB);
     rc_ak = nd_alloc(32 * RC_AKMAX);
     rc_env = nd_alloc(BE_SIZE);
     rc_txb = nd_mmap(RC_DCAP + 1048576);
@@ -131,7 +139,6 @@ fn rc_init() -> u64 {
     rc_c_to = nd_alloc(32 * RC_CMAX);
     rc_c_val = nd_alloc(32 * RC_CMAX);
     rc_fhave = nd_alloc(32);
-    rc_et_init();
     return 0;
 }
 
@@ -1695,6 +1702,9 @@ var rc_m_unk: [u8; 16] = "unknown code";
 // The revert error (code 3, data the revert bytes) of rc_out / rc_on.
 var rc_rev_tempo: u64;          // the last revert read as a Tempo precompile error
 fn rc_fail_revert() -> u64 {
+    if rc_et_n == 0 && rc_inited == 1 {
+        rc_et_init(); // the Tempo error table, once (rc_init leaves it to its first use)
+    }
     let d = rc_out;
     let n = rc_on;
     rc_rev_tempo = 0;

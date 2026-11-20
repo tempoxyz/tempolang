@@ -362,7 +362,7 @@ fn rw_end(j: u64) -> u64 {
 // (removed as node/rpc.tl's rpc_log_removed says).
 fn rw_logs(j: u64) -> u64 {
     let o = rw_json + j * RW_JCAP;
-    rpc_filter(o, o + rw_jlen[j]);
+    rpc_filter(o, rw_jlen[j]);
     let ntx = load64(rpc_hdr() + 8);
     let li = 0;
     let k = 0;
@@ -523,14 +523,14 @@ fn m_subscribe() -> u64 {
         kind = SubKind.Quiet;
     } else if n >= 2 && load8(a) == '"' {
         // serde: unknown variant
-        let m = flt_put_lit(0, bufaddr(rw_m_var1));
+        let m = flt_put_lit(0, bufaddr(rw_m_var1), 24);
         let k = 1;
         while k + 1 < n && m < 40 fuel 40 {
             flt_msg[m] = load8(a + k);
             m = m + 1;
             k = k + 1;
         }
-        m = flt_put_lit(m, bufaddr(rw_m_var2));
+        m = flt_put_lit(m, bufaddr(rw_m_var2), 128);
         let col = n;
         if rpc_req_base != 0 && a + n > rpc_req_base {
             col = a + n - rpc_req_base;
@@ -549,7 +549,7 @@ fn m_subscribe() -> u64 {
             if bn > RW_JCAP {
                 return rpc_inv();
             }
-            if flt_check(b, b + bn) != 0 {
+            if flt_check(b, bn) != 0 {
                 return 1;
             }
             jo = b;

@@ -946,39 +946,74 @@ var rpc_ft: u64;             // 4 x 16 x 32
 var rpc_ft_n: [u64; 4];      // 0: any
 var rpc_ft_k: u64;           // topic positions given
 
-// Reads a topics filter entry (null, a hash, or a list of hashes) into
-// position j; 1 when malformed.
-fn rpc_topic_pos(j: u64, a: u64, n: u64) -> u64 {
+// Element i of the last rq_elems over a[0..n]: its first m bytes (they
+// lie in a; halts otherwise).
+@total @span(a, n, return, m) fn rpc_fel(a: u64, n: u64, i: u64, m: u64) -> u64 {
+    if i >= 64 {
+        return mem_sl(a, n, n + 1, m); // never: halts (rq_elems keeps 64)
+    }
+    let e = rq_eo[i];
+    if e < a {
+        return mem_sl(a, n, n + 1, m); // never: halts (elements lie in a)
+    }
+    return mem_sl(a, n, e - a, m);
+}
+
+// Reads a topics filter entry (null, a hash, or a list of hashes, the JSON
+// value a[0..n]) into position j; 1 when malformed.
+@total @span(a, n) fn rpc_topic_pos(j: u64, a: u64, n: u64) -> u64 {
+    if j >= 4 || n > 268435456 {
+        return 1; // never: 4 positions, a request body
+    }
+    if rpc_ft == 0 {
+        return 1; // never: rpc_filter maps it
+    }
     rpc_ft_n[j] = 0;
     if n == 4 && load8(a) == 'n' {
         return 0;
     }
-    if load8(a) == '[' {
+    if n > 0 && load8(a) == '[' {
         let c = rq_elems(a, n);
         if c == 4294967295 || c > 16 {
             return 1;
         }
-        return rpc_topic_list(j, c);
+        return rpc_topic_list(j, c, a, n);
     }
-    if rq_hex(a, n, rpc_ft + (j * 16) * 32, 32) != 32 {
+    if rpc_ft == 0 {
+        return 1; // never: as above (the guard is again here: calls may store rpc_ft as far as check0 knows)
+    }
+    if rq_hex(a, n, mem_sl(rpc_ft, RPC_FTB, j * 512, 32), 32) != 32 {
         return 1;
     }
     rpc_ft_n[j] = 1;
     return 0;
 }
 
-fn rpc_topic_list(j: u64, c: u64) -> u64 {
+// The c <= 16 hashes of the list a[0..n] rq_elems just read into position j.
+@total @span(a, n) fn rpc_topic_list(j: u64, c: u64, a: u64, n: u64) -> u64 {
+    if j >= 4 || c > 16 {
+        return 1; // never: rpc_topic_pos checked them
+    }
+    if rpc_ft == 0 {
+        return 1; // never: rpc_filter maps it
+    }
     let i = 0;
     let m = 0;
     while i < c fuel 16 {
-        let a = rq_eo[i];
-        let n = rq_en[i];
-        if n == 4 && load8(a) == 'n' {
+        let en = rq_en[i];
+        if en > n || en > 268435456 {
+            return 1; // never: elements lie in a
+        }
+        let e = rpc_fel(a, n, i, en);
+        if en == 4 && load8(e) == 'n' {
             // a null inside the list matches anything
             rpc_ft_n[j] = 0;
             return 0;
         }
-        if rq_hex(a, n, rpc_ft + (j * 16 + m) * 32, 32) != 32 {
+        if rpc_ft == 0 {
+            return 1; // never: as above
+        }
+        if rq_hex(e, en, mem_sl(rpc_ft, RPC_FTB, j * 512 + m * 32, 32), 32) != 32 {
             return 1;
         }
         m = m + 1;
@@ -988,59 +1023,117 @@ fn rpc_topic_list(j: u64, c: u64) -> u64 {
     return 0;
 }
 
-var rpc_tp_o: [u64; 4];
-var rpc_tp_n: [u64; 4];
-@once fn rpc_filter(o: u64, oe: u64) -> u64 {
+// The c <= RPC_FA addresses of the list a[0..n] rq_elems just read, into
+// rpc_fa; 1 when one is malformed.
+@total @span(a, n) fn rpc_addr_list(c: u64, a: u64, n: u64) -> u64 {
+    if c > RPC_FA {
+        return 1; // never: rpc_filter checked it
+    }
+    let i = 0;
+    while i < c fuel RPC_FA {
+        let en = rq_en[i];
+        if en > n {
+            return 1; // never: elements lie in a
+        }
+        let e = rpc_fel(a, n, i, en);
+        if rpc_fa == 0 {
+            return 1; // never: rpc_filter maps it
+        }
+        if rq_hex(e, en, mem_sl(rpc_fa, RPC_FAB, i * 20, 20), 20) != 20 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+@once @total fn rpc_fbuf() -> u64 {
     if rpc_fa == 0 {
         rpc_fa = nd_alloc(RPC_FAB);
         rpc_ft = nd_alloc(RPC_FTB);
     }
+    return 0;
+}
+
+// Reads the filter object o[0..n] (eth_getLogs, a log filter or a logs
+// subscription) into rpc_fa / rpc_ft; 1 when malformed.
+var rpc_tp_o: [u64; 4];      // topic position j: its offset in the topics value
+var rpc_tp_n: [u64; 4];
+@total @span(o, n) fn rpc_filter(o: u64, n: u64) -> u64 {
+    rpc_fbuf();
     rpc_fa_n = 0;
     rpc_ft_k = 0;
-    if rq_get(o, oe - o, rk_address) == 1 {
-        let a = rq_vo;
-        let n = rq_vn;
-        if load8(a) == '[' {
-            let c = rq_elems(a, n);
+    if rpc_fa == 0 {
+        return 1; // never: rpc_fbuf maps it
+    }
+    if rpc_ft == 0 {
+        return 1; // never: rpc_fbuf maps it
+    }
+    if rq_get(o, n, rk_address) == 1 {
+        let ao = rq_voff;
+        let an = rq_vn;
+        if ao > n || an > n - ao || an > 268435456 {
+            return 1; // never: rq_get's value lies in o
+        }
+        let a = mem_sl(o, n, ao, an);
+        if an > 0 && load8(a) == '[' {
+            let c = rq_elems(a, an);
             if c == 4294967295 || c > RPC_FA {
                 return 1;
             }
-            let i = 0;
-            while i < c fuel RPC_FA {
-                if rq_hex(rq_eo[i], rq_en[i], rpc_fa + i * 20, 20) != 20 {
-                    return 1;
-                }
-                i = i + 1;
+            if rpc_addr_list(c, a, an) != 0 {
+                return 1;
             }
             rpc_fa_n = c;
-        } else if n == 4 && load8(a) == 'n' {
+        } else if an == 4 && load8(a) == 'n' {
             rpc_fa_n = 0;
         } else {
-            if rq_hex(a, n, rpc_fa, 20) != 20 {
+            if rpc_fa == 0 {
+                return 1; // never: as above
+            }
+            if rq_hex(a, an, mem_sl(rpc_fa, RPC_FAB, 0, 20), 20) != 20 {
                 return 1;
             }
             rpc_fa_n = 1;
         }
     }
-    if rq_get(o, oe - o, rk_topics) == 1 {
-        let a2 = rq_vo;
-        let n2 = rq_vn;
-        if n2 == 4 && load8(a2) == 'n' {
+    if rq_get(o, n, rk_topics) == 1 {
+        let bo = rq_voff;
+        let a2n = rq_vn;
+        if bo > n || a2n > n - bo || a2n > 268435456 {
+            return 1; // never: rq_get's value lies in o
+        }
+        let a2 = mem_sl(o, n, bo, a2n);
+        if a2n == 4 && load8(a2) == 'n' {
             return 0;
         }
-        let c2 = rq_elems(a2, n2);
+        let c2 = rq_elems(a2, a2n);
         if c2 == 4294967295 || c2 > 4 {
             return 1;
         }
         let j = 0;
         while j < c2 fuel 4 {
-            rpc_tp_o[j] = rq_eo[j];
-            rpc_tp_n[j] = rq_en[j];
+            let e = rq_eo[j];
+            let en = rq_en[j];
+            if e < a2 {
+                return 1; // never: elements lie in a2
+            }
+            let eo = e - a2;
+            if eo > a2n || en > a2n - eo {
+                return 1; // never: elements lie in a2
+            }
+            rpc_tp_o[j] = eo;
+            rpc_tp_n[j] = en;
             j = j + 1;
         }
         j = 0;
         while j < c2 fuel 4 {
-            if rpc_topic_pos(j, rpc_tp_o[j], rpc_tp_n[j]) != 0 {
+            let to = rpc_tp_o[j];
+            let tn = rpc_tp_n[j];
+            if to > a2n || tn > a2n - to {
+                return 1; // never: checked as they were stored
+            }
+            if rpc_topic_pos(j, mem_sl(a2, a2n, to, tn), tn) != 0 {
                 return 1;
             }
             j = j + 1;
@@ -1152,7 +1245,7 @@ fn m_logs() -> u64 {
     }
     let o = rq_param(0, rpc_pl[0]);
     let oe = o + rpc_pl[0];
-    if rpc_filter(o, oe) != 0 {
+    if rpc_filter(rq_param(0, rpc_pl[0]), rpc_pl[0]) != 0 {
         return rpc_inv();
     }
     rjc_logs_begin();
