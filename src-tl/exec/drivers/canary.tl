@@ -187,7 +187,7 @@ fn txrun(to: u64, value: u64, gl: u64, price: u64, data: u64, dlen: u64) -> u64 
     return tx_run();
 }
 
-fn sto(addr: u64, key: u64) -> u64 {
+@grant(rawstate) fn sto(addr: u64, key: u64) -> u64 {
     let o = w_new();
     sto_get(acct_get(addr), w64(key), o);
     return w_low64(o);
@@ -658,7 +658,7 @@ fn stack_bounds_of_every_opcode() -> u64 {
 // ---- 9xx: an account slot reused after sx_reset starts empty (a state
 // test or block that follows another one in the same process) ----
 
-fn reused_slot_starts_empty() -> u64 {
+@grant(rawstate) fn reused_slot_starts_empty() -> u64 {
     setup(FORK_CANCUN, Fork.None);
     let x = acct_get(wl(0, 0x5107a000, 0, 1));
     w_set64(acct_balance(x), 7);

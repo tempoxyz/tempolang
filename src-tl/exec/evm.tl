@@ -541,7 +541,7 @@ fn ev_cold_acct_skip(k: u64, pre: u64) -> u64 {
     return left - pre < ev_sub(gp(GP_COLD_ACCOUNT), gp(GP_WARM));
 }
 
-fn ev_cold_slot_skip(key: u64, cold: u64) -> u64 {
+@grant(rawstate) fn ev_cold_slot_skip(key: u64, cold: u64) -> u64 {
     if cf_gas < gp(GP_WARM) {
         return 1;
     }
@@ -2146,7 +2146,7 @@ fn ev_jump_ok(d: u64) -> u64 {
     return 1;
 }
 
-@span(stk, EV_STKB) fn ev_flow(op: u64, stk: u64) -> u64 {
+@grant(rawstate) @span(stk, EV_STKB) fn ev_flow(op: u64, stk: u64) -> u64 {
     if op == 0x56 {
         let d = ev_a(0);
         let h = cf_sp;
@@ -2287,7 +2287,7 @@ fn ev_jump_ok(d: u64) -> u64 {
 }
 
 // EIP-2200 / 2929 / 3529 SSTORE.
-fn ev_sstore() -> u64 {
+@grant(rawstate) fn ev_sstore() -> u64 {
     if cf_static {
         return EV_ERR;
     }

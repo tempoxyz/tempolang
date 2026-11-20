@@ -1045,7 +1045,7 @@ fn dp_run() -> u64 {
 }
 
 // Runs every protocol line in [p, p + n); returns the number of cases run.
-@span(p, n) fn dp_exec(p: u64, n: u64) -> u64 {
+@grant(rawstate) @span(p, n) fn dp_exec(p: u64, n: u64) -> u64 {
     if p >= 140737488355328 || n >= 140737488355328 { rt_fatal(99); return 0; }
     dp_ib = p;
     dp_in = n;

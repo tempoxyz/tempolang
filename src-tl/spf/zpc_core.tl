@@ -354,7 +354,7 @@ fn zc_add64(d: u64, a: u64, v: u64) -> u64 {
 
 // Storage entry of (address word, key word) in the state journal, warming
 // the account like revm's load_account_mut. Returns entry index.
-fn zs_entry(a: u64, k: u64) -> u64 {
+@grant(rawstate) fn zs_entry(a: u64, k: u64) -> u64 {
     let i = sx_slot(a);
     sx_warm_acct(i);
     return sx_sfind(0, i, k, 1) - 1;
@@ -369,7 +369,7 @@ fn zs_cold_extra() -> u64 {
 
 // Raw journaled SLOAD (sload_journal): out = present value, returns
 // 1 + is_cold, or 0 when skip_cold and the slot is cold (ColdLoadSkipped).
-fn zs_sload_raw(a: u64, k: u64, out: u64, skip_cold: u64) -> u64 {
+@grant(rawstate) fn zs_sload_raw(a: u64, k: u64, out: u64, skip_cold: u64) -> u64 {
     let i = sx_slot(a);
     let cold_acct = sx_warm[i] == 0;
     let e = sx_sfind(0, i, k, 1) - 1;
@@ -465,7 +465,7 @@ var zs_pres: u64;    // scratch: present value before a store
 var zs_orig: u64;
 
 // sstore_inner: metered SSTORE (with TIP-1060 credits when enabled).
-fn zs_sstore(a: u64, k: u64, v: u64) -> u64 {
+@grant(rawstate) fn zs_sstore(a: u64, k: u64, v: u64) -> u64 {
     if zc_static {
         return ZQ_STATIC;
     }
@@ -555,7 +555,7 @@ var zs_cw: u64;   // credit scratch words (4)
 // storage_credits/accounting.rs sstore_storage_credits for the precompile
 // backend (after the write is journaled). orig/pres/val: original, present
 // before the write, new value.
-fn zs_credits(owner: u64, k: u64, orig: u64, pres: u64, val: u64) -> u64 {
+@grant(rawstate) fn zs_credits(owner: u64, k: u64, orig: u64, pres: u64, val: u64) -> u64 {
     let pz = w_is_zero(pres);
     let nz = w_is_zero(val);
     if pz == nz {
@@ -715,7 +715,7 @@ fn zq_norm(r: u64) -> u64 {
 }
 
 // Transient storage (tload/tstore charge a warm read).
-fn zs_tload(a: u64, k: u64, out: u64) -> u64 {
+@grant(rawstate) fn zs_tload(a: u64, k: u64, out: u64) -> u64 {
     let r = zc_use(gp(GP_WARM));
     if r != 0 {
         return r;
@@ -730,7 +730,7 @@ fn zs_tload(a: u64, k: u64, out: u64) -> u64 {
     return 0;
 }
 
-fn zs_tload_raw(a: u64, k: u64, out: u64) -> u64 {
+@grant(rawstate) fn zs_tload_raw(a: u64, k: u64, out: u64) -> u64 {
     let i = zs_tslot(a);
     let e = sx_sfind(1, i, k, 0);
     if e == 0 {
@@ -750,7 +750,7 @@ fn zs_tslot(a: u64) -> u64 {
     return i;
 }
 
-fn zs_tstore_raw(a: u64, k: u64, v: u64) -> u64 {
+@grant(rawstate) fn zs_tstore_raw(a: u64, k: u64, v: u64) -> u64 {
     let i = zs_tslot(a);
     let e = sx_sfind(1, i, k, 1) - 1;
     if w_eq(sx_tent(e) + 40, v) == 0 {

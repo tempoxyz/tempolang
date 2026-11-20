@@ -58,12 +58,12 @@ fn tm_reserved() -> u64 {
 }
 
 // Genesis/prestate writes through production state.tl, not metered hosts.
-fn tm_seed(a: u64) -> u64 {
+@grant(rawstate) fn tm_seed(a: u64) -> u64 {
     w_from_be(tm_kw, tm_k, 0, 32); w_from_be(tm_vw, tm_v, 0, 32);
     sto_set(a, tm_kw, tm_vw); return 0;
 }
 
-fn tm_load(a20: u64) -> u64 {
+@grant(rawstate) fn tm_load(a20: u64) -> u64 {
     w_from_be(tm_kw, tm_k, 0, 32);
     sto_get(hd_acct(a20), tm_kw, tm_vw);
     w_to_be(tm_read, 0, tm_vw); return 0;

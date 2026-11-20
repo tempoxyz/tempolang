@@ -1065,7 +1065,7 @@ fn zst_state_root(out32: u64) -> u64 {
 // read_zone_storage (lib.rs) through the state cache: out32 = big-endian
 // value of slot32 of addr20 now. Returns 0, or 1 after spf_fail (the read's
 // database error).
-fn zst_storage(addr20: u64, slot32: u64, out32: u64) -> u64 {
+@grant(rawstate) fn zst_storage(addr20: u64, slot32: u64, out32: u64) -> u64 {
     zx_first = 0;
     let aw = zv_tw(14);
     w_from_be(aw, addr20, 0, 20);

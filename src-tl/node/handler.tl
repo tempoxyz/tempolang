@@ -1127,7 +1127,7 @@ fn hd_pool_slot(out32: u64, user20: u64, val20: u64) -> u64 {
     return 1;
 }
 
-@total fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
+@grant(rawstate) @total fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
     let aw = hd_fpw(15);
     w_from_be(aw, hd_a_fm, 0, 20);
     let ai = sx_slot(aw);

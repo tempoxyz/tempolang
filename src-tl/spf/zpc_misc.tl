@@ -552,7 +552,7 @@ fn zk_call(inp: u64, n: u64, caller: u64) -> u64 {
 }
 
 // The key word load_active_key just read (already warm: same slot, value unchanged).
-fn zk_read_key_nometer(acct: u64, key: u64, out: u64) -> u64 {
+@grant(rawstate) fn zk_read_key_nometer(acct: u64, key: u64, out: u64) -> u64 {
     let s1 = zf_tw(10);
     zc_map64(s1, acct, 0);
     let s2 = zf_tw(11);

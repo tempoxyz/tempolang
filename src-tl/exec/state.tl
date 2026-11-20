@@ -658,7 +658,7 @@ var sx_rs_cnt: u64;      // 1024 words
 // Entry index + 1 of (acct i, key k) in table t; with create, made (zero) when absent.
 // The storage (t = 0) or transient (t = 1) entry for (account i, key k):
 // index + 1, or 0 when absent and create is 0.
-fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
+@effect(rawstate) fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
     if t == 1 {
         return sx_tfind(i, k, create);
     }
@@ -687,7 +687,7 @@ fn sx_sfind(t: u64, i: u64, k: u64, create: u64) -> u64 {
 // sx_slookup's flag on an entry it just made (index + 1 is below it).
 const SX_NEW = 4294967296;
 
-fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
+@effect(rawstate) fn sx_sfind_s(i: u64, k: u64, create: u64) -> u64 {
     let r = sx_slookup(i, k, create);
     if r == 0 {
         return 0;
@@ -792,7 +792,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return sx_ts + SX_TE * e;
 }
 
-fn sto_set(i: u64, k: u64, v: u64) -> u64 {
+@effect(rawstate) fn sto_set(i: u64, k: u64, v: u64) -> u64 {
     let e1 = sx_sfind(0, i, k, 1);
     if e1 == 0 || e1 > SX_MAXS {
         rt_fatal(95); return 0;
@@ -803,7 +803,7 @@ fn sto_set(i: u64, k: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn sto_get(i: u64, k: u64, out: u64) -> u64 {
+@effect(rawstate) fn sto_get(i: u64, k: u64, out: u64) -> u64 {
     let e = sx_sfind(0, i, k, 0);
     if e == 0 {
         sx_wzero(out);

@@ -89,7 +89,7 @@ fn call(to: u64, data: u64, dlen: u64, gl: u64, ty: u64) -> u64 {
     return tx_run();
 }
 
-fn sto(addr: u64, key: u64) -> u64 {
+@grant(rawstate) fn sto(addr: u64, key: u64) -> u64 {
     let o = w_new();
     sto_get(acct_get(addr), w64(key), o);
     return w_low64(o);
@@ -206,7 +206,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: u64) -> 
     return r;
 }
 
-fn tn_vectors() -> u64 {
+@grant(rawstate) fn tn_vectors() -> u64 {
     // (11) EIP-6780: a create tx onto a balance-only address X (balance 7 in
     // the node state) whose initcode selfdestructs to 0xbb (60 bb ff). X is
     // deleted at tx end: the node state must lose it (state_destroy), not
@@ -540,7 +540,7 @@ fn tf_vectors() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+@grant(rawstate) fn main() -> u64 {
     exec_init();
     let c = wl(0, 0xc0de0000, 0, 0);
 

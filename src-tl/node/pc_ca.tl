@@ -90,7 +90,7 @@ var ca_top8: [u64; 8];
 
 // ---- transient context ------------------------------------------------------
 
-@total fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
+@grant(rawstate) @total fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
     let aw = ca_w(0);
     w_from_be(aw, ca_a, 0, 20);
     let ai = sx_slot(aw);

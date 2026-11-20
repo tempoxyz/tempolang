@@ -170,7 +170,7 @@ sealed Tip20Addr = np_is_tip20(a20);
 // slot that is not warm while the frame has less gas than the cold
 // surcharge is not loaded at all and the access runs out of gas; its
 // account is still warmed. 1 when that happens to a20 / k32.
-@total @after(ev_use) fn np_cold_skip(a20: u64, k32: u64) -> u64 {
+@grant(rawstate) @total @after(ev_use) fn np_cold_skip(a20: u64, k32: u64) -> u64 {
     if gas_tempo < Fork.T4 || cf_gas >= wsub(gp(GP_COLD_SLOAD), gp(GP_WARM)) {
         return 0;
     }
@@ -374,7 +374,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
 // sstore_storage_credits for an x -> 0 clear with minting off: the credit
 // balance of owner word aw is read (warm read, cold surcharge) and left as
 // is. 0 when out of gas.
-@total fn np_credit_read(aw: u64) -> u64 {
+@grant(rawstate) @total fn np_credit_read(aw: u64) -> u64 {
     if w_eq(aw, tp_cred) {
         return 1;
     }
@@ -413,7 +413,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
 }
 
 // TLOAD of a20 at k32 into out32.
-@total fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
+@grant(rawstate) @total fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -434,7 +434,7 @@ fn np_noncred(a20: u64, k32: u64) -> u64 {
 }
 
 // TSTORE of v32 to a20 at k32 (100).
-@total fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@grant(rawstate) @total fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }

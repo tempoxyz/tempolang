@@ -331,7 +331,7 @@ fn st_word(n: u64) -> u64 {
     return w;
 }
 
-fn st_load_pre(pre: u64) -> u64 {
+@grant(rawstate) fn st_load_pre(pre: u64) -> u64 {
     let n = j_len(pre);
     if n > ST_ACCTS { rt_fatal(99); return 0; }
     let k = 0;
@@ -475,7 +475,7 @@ fn st_expected(state: u64, a: u64) -> u64 {
 
 // Compares the state with the expected post state; prints the FAIL line
 // and returns 1 on the first difference.
-fn st_compare(state: u64) -> u64 {
+@grant(rawstate) fn st_compare(state: u64) -> u64 {
     let n = j_len(state);
     if n > ST_ACCTS { rt_fatal(99); return 0; }
     let k = 0;

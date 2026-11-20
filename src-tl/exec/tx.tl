@@ -692,7 +692,7 @@ fn tx_run() -> u64 {
 // The validity checks tx_run made (tx_run alone makes a TxValid; a
 // ChainOk comes only from tz_chain_ok), so no path applies a transaction
 // that skipped them (tl0c/units.tl).
-@pre(sender < SX_MAXA && nonce < 18446744073709551615 && intr <= gl && floor <= gl) fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> u64 {
+@grant(rawstate) @pre(sender < SX_MAXA && nonce < 18446744073709551615 && intr <= gl && floor <= gl) fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> u64 {
     let tempo = tz_tempo != Fork.None;
     let basefee = ev_env + 32 * ENV_BASEFEE;
     let t2 = tz_tw(3);

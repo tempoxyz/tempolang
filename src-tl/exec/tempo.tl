@@ -392,7 +392,7 @@ fn tp_op_millis() -> u64 {
 // owner is the storage account slot, cur/val the slot's present and new
 // values (read before the write). Returns 1, or 0 when out of gas (the
 // frame halts; the journal undoes the credit writes).
-fn tp_sstore_credits(owner: u64, cur: u64, val: u64) -> u64 {
+@grant(rawstate) fn tp_sstore_credits(owner: u64, cur: u64, val: u64) -> u64 {
     let pz = w_is_zero(cur);
     let nz = w_is_zero(val);
     if pz == nz {
@@ -499,7 +499,7 @@ fn tp_sstore_credits(owner: u64, cur: u64, val: u64) -> u64 {
 // success, for every transient credit state of the credits account with
 // pending refunds, burn min(pending, balance) credits and refund 245k gas
 // each. Returns the gas refunded (already added to sx_refund).
-fn tp_settle_credits(success: u64) -> u64 {
+@grant(rawstate) fn tp_settle_credits(success: u64) -> u64 {
     if gas_tempo < Fork.T7 || success == 0 {
         return 0;
     }
